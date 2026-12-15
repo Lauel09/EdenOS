@@ -729,7 +729,7 @@ CFArrayRef CTFontCopyVariationAxes(CTFontRef font) {
     if (kt == NULL) return NULL;
     _EdenVarAxis *axes = NULL;
     int count = _EdenReadVarAxes([kt cgFont], &axes);
-    if (count < 0) return NULL;
+    if (count <= 0) { free(axes); return NULL; }
     CFMutableArrayRef result = CFArrayCreateMutable(NULL, count, &kCFTypeArrayCallBacks);
     for (int i = 0; i < count && result; i++) {
         CFMutableDictionaryRef axis = CFDictionaryCreateMutable(NULL, 6, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -757,7 +757,7 @@ CFDictionaryRef CTFontCopyVariation(CTFontRef font) {
     if (kt == NULL) return NULL;
     _EdenVarAxis *axes = NULL;
     int count = _EdenReadVarAxes([kt cgFont], &axes);
-    if (count < 0) return NULL;
+    if (count <= 0) { free(axes); return NULL; }
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
     NSDictionary *explicitVariation = [kt variation];
     if ([explicitVariation isKindOfClass:[NSDictionary class]]) [result addEntriesFromDictionary:explicitVariation];

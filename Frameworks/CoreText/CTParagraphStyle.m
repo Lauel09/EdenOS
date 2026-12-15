@@ -25,11 +25,18 @@
 }
 @end
 
+/* The default tab array is a process-wide singleton returned borrowed: the
+   host hands out the same array on every call with retain count 1, so
+   releasing it corrupts the process (host probe). */
 static CFArrayRef _EdenDefaultTabStops(void) {
-    CFMutableArrayRef tabs = CFArrayCreateMutable(NULL, 12, &kCFTypeArrayCallBacks);
-    for (int i = 1; i <= 12; i++) {
-        CTTextTabRef tab = CTTextTabCreate(kCTTextAlignmentLeft, i * 28.0, NULL);
-        if (tab) { CFArrayAppendValue(tabs, tab); CFRelease(tab); }
+    static CFArrayRef tabs = NULL;
+    if (tabs == NULL) {
+        CFMutableArrayRef mutable = CFArrayCreateMutable(NULL, 12, &kCFTypeArrayCallBacks);
+        for (int i = 1; i <= 12; i++) {
+            CTTextTabRef tab = CTTextTabCreate(kCTTextAlignmentLeft, i * 28.0, NULL);
+            if (tab) { CFArrayAppendValue(mutable, tab); CFRelease(tab); }
+        }
+        tabs = mutable;
     }
     return tabs;
 }
@@ -81,11 +88,11 @@ CTParagraphStyleRef CTParagraphStyleCreateCopy(CTParagraphStyleRef paragraphStyl
 bool CTParagraphStyleGetValueForSpecifier(CTParagraphStyleRef paragraphStyle, CTParagraphStyleSpecifier spec, size_t valueBufferSize, void *valueBuffer) {
     _EdenCTParagraphStyle *style = (_EdenCTParagraphStyle *)paragraphStyle;
     if (valueBuffer == NULL) return false;
+    if (style != NULL && ![style isKindOfClass:[_EdenCTParagraphStyle class]]) return false;
     if (spec >= kCTParagraphStyleSpecifierCount) return false;
     NSData *value = style ? [style valueForSpecifier:spec] : nil;
     if (value == nil && spec == kCTParagraphStyleSpecifierTabStops) {
         if (valueBufferSize < sizeof(CFArrayRef)) return false;
-        /* The default tab stop array is returned +1: the caller owns it. */
         CFArrayRef tabs = _EdenDefaultTabStops();
         memcpy(valueBuffer, &tabs, sizeof(tabs));
         return true;

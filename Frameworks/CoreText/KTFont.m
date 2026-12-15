@@ -61,7 +61,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(CGFloat)leading {
    CGFloat leading=CGFontGetLeading(_font);
-   
+   if(leading==0 && _font){
+    /* Eden O2Font reports no leading; Apple returns the hhea lineGap. */
+    CFDataRef hhea=CGFontCopyTableForTag(_font,'hhea');
+    if(hhea){
+     if(CFDataGetLength(hhea)>=10){
+      const uint8_t *p=CFDataGetBytePtr(hhea);
+      int gap=(p[8]<<8)|p[9];
+      if(gap>=32768) gap-=65536;
+      leading=gap;
+     }
+     CFRelease(hhea);
+    }
+   }
    return (leading/_unitsPerEm)*_size;
 }
 

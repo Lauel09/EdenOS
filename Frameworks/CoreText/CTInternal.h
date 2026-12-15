@@ -64,6 +64,10 @@ enum {
    registered through CTFontManager, or NULL. */
 CGFontRef _EdenCTFontManagerCopyFontForName(CFStringRef name);
 
+/* Installed faces matching every family/name attribute in the query
+   attributes; NULL when nothing matches (host: plural descriptor matching). */
+CFArrayRef _EdenCTFontManagerCreateMatchingDescriptors(CFDictionaryRef query);
+
 /* Callbacks stored in a CTRunDelegate (CTRunDelegate.m). */
 const CTRunDelegateCallbacks *_EdenCTRunDelegateCallbacks(CTRunDelegateRef delegate);
 BOOL _EdenCTRunDelegateIsDelegate(CFTypeRef obj);

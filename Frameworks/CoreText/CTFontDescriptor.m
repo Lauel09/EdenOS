@@ -193,12 +193,9 @@ CTFontDescriptorRef _EdenCTFontDescriptorCreateMatching(CTFontDescriptorRef desc
 
 CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef descriptor, CFSetRef mandatoryAttributes) {
     (void)mandatoryAttributes;
-    CTFontDescriptorRef match = _EdenCTFontDescriptorCreateMatching(descriptor);
-    if (match == NULL) return NULL;
-    const void *one = match;
-    CFArrayRef array = CFArrayCreate(NULL, &one, 1, &kCFTypeArrayCallBacks);
-    CFRelease(match);
-    return array;
+    _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)descriptor;
+    if (desc == NULL) return NULL;
+    return _EdenCTFontManagerCreateMatchingDescriptors((CFDictionaryRef)[desc attributes]);
 }
 
 CTFontDescriptorRef CTFontDescriptorCreateMatchingFontDescriptor(CTFontDescriptorRef descriptor, CFSetRef mandatoryAttributes) {

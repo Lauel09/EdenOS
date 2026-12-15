@@ -118,6 +118,7 @@ static CTFontDescriptorRef _EdenFontDescriptorForURL(CFURLRef url) {
 
 - (CFArrayRef)matchingFontDescriptors {
     CFMutableArrayRef results = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    bool hadQuery = false, anyMatches = false;
     if (_allAvailable && _queryDescriptors == NULL) {
         CFArrayRef urls = _EdenAvailableFontURLs();
         for (CFIndex i = 0; i < CFArrayGetCount(urls); i++) {
@@ -128,10 +129,12 @@ static CTFontDescriptorRef _EdenFontDescriptorForURL(CFURLRef url) {
     } else if (_queryDescriptors) {
         for (CFIndex i = 0; i < CFArrayGetCount(_queryDescriptors); i++) {
             CTFontDescriptorRef q = (CTFontDescriptorRef)CFArrayGetValueAtIndex(_queryDescriptors, i);
+            hadQuery = true;
             CFDictionaryRef qattrs = CTFontDescriptorCopyAttributes(q);
             bool empty = qattrs == NULL || CFDictionaryGetCount(qattrs) == 0;
             if (qattrs) CFRelease(qattrs);
             if (empty) {
+                anyMatches = true;
                 CFArrayRef urls = _EdenAvailableFontURLs();
                 for (CFIndex j = 0; j < CFArrayGetCount(urls); j++) {
                     CTFontDescriptorRef desc = _EdenFontDescriptorForURL((CFURLRef)CFArrayGetValueAtIndex(urls, j));
@@ -142,11 +145,16 @@ static CTFontDescriptorRef _EdenFontDescriptorForURL(CFURLRef url) {
             }
             CFArrayRef matches = CTFontDescriptorCreateMatchingFontDescriptors(q, NULL);
             if (matches) {
+                anyMatches = true;
                 for (CFIndex j = 0; j < CFArrayGetCount(matches); j++)
                     CFArrayAppendValue(results, CFArrayGetValueAtIndex(matches, j));
                 CFRelease(matches);
             }
         }
+    }
+    if (hadQuery && !anyMatches) {
+        CFRelease(results);
+        return NULL;
     }
     if (_exclusionDescriptors) {
         for (CFIndex i = CFArrayGetCount(results) - 1; i >= 0; i--) {
@@ -290,7 +298,9 @@ CFArrayRef CTFontCollectionCreateMatchingFontDescriptorsForFamily(CTFontCollecti
 
 CFArrayRef CTFontCollectionCopyFontAttribute(CTFontCollectionRef collection, CFStringRef attributeName, CTFontCollectionCopyOptions options) {
     CFArrayRef matches = CTFontCollectionCreateMatchingFontDescriptors(collection);
-    if (matches == NULL) return NULL;
+    /* Host: an attribute copy of a collection whose matching returned NULL is
+       an empty array, not NULL. */
+    if (matches == NULL) return CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
     CFMutableArrayRef values = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
     for (CFIndex i = 0; i < CFArrayGetCount(matches); i++) {
         CTFontDescriptorRef d = (CTFontDescriptorRef)CFArrayGetValueAtIndex(matches, i);

@@ -1,0 +1,210 @@
+F78-PROBE
+lang-text: nonempty=1 hasEn=1 hasJa=0
+lang-mono: nonempty=1 hasEn=1 hasJa=0
+lb-latin-plain: 0 -2.89453 29.2793 14.5195
+lb-latin-lang: -2.23829 -6.2793 32.8616 19.6152
+lb-latin-lang-nolead: -2.23829 -6.2793 32.8616 19.6152
+lb-latin-glyph-eq-lang: 1
+lb-punct-plain: 0 -2.89453 28.7461 14.5195
+lb-punct-lang: -2.23829 -6.2793 32.3284 19.6152
+lb-punct-lang-nolead: -2.23829 -6.2793 32.3284 19.6152
+lb-punct-glyph-eq-lang: 1
+lb-greek-plain: 0 -2.89453 23.3496 14.5195
+lb-greek-lang: -2.23829 -6.2793 26.9319 19.6152
+lb-greek-lang-nolead: -2.23829 -6.2793 26.9319 19.6152
+lb-greek-glyph-eq-lang: 1
+lb-cyrillic-plain: 0 -2.89453 43.2129 14.5195
+lb-cyrillic-lang: -2.23829 -6.2793 46.7952 19.6152
+lb-cyrillic-lang-nolead: -2.23829 -6.2793 46.7952 19.6152
+lb-cyrillic-glyph-eq-lang: 1
+lb-second-plain: 0 -2.89453 29.2793 14.5195
+lb-second-lang: -2.23829 -6.2793 32.8616 19.6152
+ruby-nonnull: 1
+ruby-typeid-nonzero: 1
+ruby-align: 2
+ruby-overhang: 2
+ruby-sizefactor: 0.5
+ruby-text-0: rb
+ruby-text-1: ra
+ruby-text-2: (null)
+ruby-text-3: ri
+ruby-text-invalid: 1
+ruby-copy-nonnull: 1
+ruby-copy-align: 2
+ruby-copy-text-3: ri
+ruby-invalid-align: 255
+ruby-invalid-overhang: 255
+ruby-invalid-sizefactor: 1.25
+ruby-attrs-nonnull: 1
+ruby-attrs-align: 1
+ruby-attrs-overhang: 3
+ruby-attrs-sizefactor: 0.6
+ruby-attrs-text-after: xy
+ruby-attrs-text-before: (null)
+ruby-attr-size-factor: CTRubyAnnotationSizeFactor
+ruby-attr-scale-to-fit: CTRubyAnnotationScaleToFit
+rl-plain: 21.1582 11.625 2.89453 0
+rl-plain-bounds: 0 -2.89453 21.1582 14.5195
+rl-plain-lang: -2.23829 -6.2793 24.7405 19.6152
+rl-before: 21.1582 18.8848 2.89453 0
+rl-before-bounds: 0 -2.89453 21.1582 21.7793
+rl-before-lang: -2.23829 -6.2793 24.7405 25.1641
+rl-before-glyphs: 3
+rl-run-count: 3
+rl-run-0: range=0,1 glyphs=1 width=6.81445 asc=11.625 desc=2.89453 lead=0 pos=0
+rl-run-1: range=1,1 glyphs=1 width=7.41797 asc=18.8848 desc=2.89453 lead=0 pos=6.81445
+rl-run-2: range=2,1 glyphs=1 width=6.92578 asc=11.625 desc=2.89453 lead=0 pos=14.2324
+rl-after: 21.1582 11.625 10.1543 0
+rl-full: 21.1582 26.1445 2.89453 0
+rl-mono: 21.1582 23.625 2.89453 0
+rl-inline: 31.2188 11.625 2.89453 0
+rl-ic-0: 61.2129 11.625 2.89453 0
+rl-ic-1: 61.2129 11.625 2.89453 0
+rl-ic-2: 21.1582 11.625 2.89453 0
+rl-ic-half: 41.1855 11.625 2.89453 0
+rl-ic-mono: 32.2207 11.625 2.89453 0
+rl-ic-two: 108.686 11.625 2.89453 0
+rl-ic-adjacent: 68.6309 11.625 2.89453 0
+rd-line: 44.2324 20 5 0
+rd-glyph-count: 3
+rd-run-count: 3
+rd-run-0: range=0,1 glyphs=1 width=6.81445 asc=11.625 desc=2.89453 lead=0 pos=0
+rd-run-1: range=1,1 glyphs=1 width=30 asc=20 desc=5 lead=0 pos=6.81445
+rd-run-2: range=2,1 glyphs=1 width=7.41797 asc=11.625 desc=2.89453 lead=0 pos=36.8145
+rd-range-line: 104.232 20 5 0
+rdrange-run-count: 3
+rdrange-run-0: range=0,1 glyphs=1 width=6.81445 asc=11.625 desc=2.89453 lead=0 pos=0
+rdrange-run-1: range=1,3 glyphs=3 width=90 asc=20 desc=5 lead=0 pos=6.81445
+rdrange-run-2: range=4,1 glyphs=1 width=7.41797 asc=11.625 desc=2.89453 lead=0 pos=96.8145
+rd-zero-line: 14.2324 11.625 2.89453 0
+rd-break-100: 15
+prog-tb-lines: 2
+prog-tb-origin-0: 0 68
+prog-tb-origin-1: 0 53
+prog-tb-visible: 0 47
+prog-tb-suggest: 115.031 30 0 47
+prog-rtl-lines: 2
+prog-rtl-origin-0: 108 80
+prog-rtl-origin-1: 93 80
+prog-rtl-visible: 0 47
+prog-rtl-suggest: 24 146.145 0 47
+prog-ltr-lines: 2
+prog-ltr-origin-0: 3 80
+prog-ltr-origin-1: 18 80
+prog-ltr-visible: 0 47
+prog-ltr-suggest: 15 146.145 0 47
+mf2-line: 20.4141 11.625 2.89453 1.79883
+mf2-run-count: 3
+mf2-run-0: range=0,1 glyphs=1 status=0 idx=0..0 pos=0 adv=6.81445 matrix=1,0,0,1,0,0
+mf2-run-1: range=1,1 glyphs=1 status=0 idx=1..1 pos=6.81445 adv=6.67383 matrix=1,0,0,1,0,0
+mf2-run-2: range=2,1 glyphs=1 status=0 idx=2..2 pos=13.4883 adv=6.92578 matrix=1,0,0,1,0,0
+mf3-line: 20.6895 11.625 2.89453 1.79883
+mf3-run-count: 3
+mf3-run-0: range=0,1 glyphs=1 status=0 idx=0..0 pos=0 adv=6.81445 matrix=1,0,0,1,0,0
+mf3-run-1: range=1,1 glyphs=1 status=0 idx=1..1 pos=6.81445 adv=6.67383 matrix=1,0,0,1,0,0
+mf3-run-2: range=2,1 glyphs=1 status=0 idx=2..2 pos=13.4883 adv=7.20117 matrix=1,0,0,1,0,0
+bidi-ltr-spaces-glyphs: 5
+bidi-ltr-spaces-run-count: 1
+bidi-ltr-spaces-run-0: range=0,5 glyphs=5 status=0 idx=0..4 matrix=1,0,0,1,0,0
+ts-break-20: 2
+ts-break-20-off10: 2
+ts-break-20-off20: 2
+ts-break-60: 5
+ts-break-60-off10: 5
+ts-break-5-from3: 2
+ts-break-5-from3-off7: 2
+ts-cluster-20: 2
+ts-cluster-20-off10: 2
+ts-line-0: 63.3281 11.625 2.89453 0
+ts-line-10: 63.3281 11.625 2.89453 0
+ts-pen-0-0: 0
+ts-pen-10-0: 0
+ts-pen-0-1: 19.9355
+ts-pen-10-1: 19.9355
+ts-pen-0-2: 39.8711
+ts-pen-10-2: 39.8711
+ts-idx-0-3: 20.4434
+ts-idx-10-3: 20.4434
+ts-idx-10-3-sec: 20.4434
+ts-pos-0: 0
+ts-pos-10: 0
+tr-wide-same: 1
+tr-tiny-null: 1
+ju-0: 40.1777 11.625 2.89453 0
+ju-0-idx-6: 40.1777 40.1777
+ju-0-glyphs: 6
+ju-0.5: 120.089 11.625 2.89453 0
+ju-0.5-idx-6: 120.089 120.089
+ju-0.5-glyphs: 6
+ju-1: 200 11.625 2.89453 0
+ju-1-idx-6: 200 200
+ju-1-glyphs: 6
+ju-1.5: 200 11.625 2.89453 0
+ju-1.5-idx-6: 200 200
+ju-1.5-glyphs: 6
+ju-narrow: 50 11.625 2.89453 0
+tab-default: 62.9258 11.625 2.89453 0
+tab-default-i-0: 0
+tab-default-i-1: 6.81445
+tab-default-i-2: 28
+tab-default-i-3: 35.418
+tab-default-i-4: 56
+tab-default-i-5: 62.9258
+tab-custom: 30 11.625 2.89453 0
+tab-custom-i-0: 0
+tab-custom-i-1: 6.81445
+tab-custom-i-2: 10
+tab-custom-i-3: 17.418
+tab-custom-i-4: 23.0742
+tab-custom-i-5: 30
+ps-def-0: 1 v=4
+ps-def-1: 1 v=0
+ps-def-2: 1 v=0
+ps-def-3: 1 v=0
+ps-def-4: 1 tabs=12 same=1
+ps-def-4-tab-0: 28 0
+ps-def-4-tab-1: 56 0
+ps-def-4-tab-2: 84 0
+ps-def-4-tab-3: 112 0
+ps-def-4-tab-4: 140 0
+ps-def-4-tab-5: 168 0
+ps-def-4-tab-6: 196 0
+ps-def-4-tab-7: 224 0
+ps-def-4-tab-8: 252 0
+ps-def-4-tab-9: 280 0
+ps-def-4-tab-10: 308 0
+ps-def-4-tab-11: 336 0
+ps-def-5: 1 v=0
+ps-def-6: 1 v=0
+ps-def-7: 1 v=0
+ps-def-8: 1 v=0
+ps-def-9: 1 v=0
+ps-def-10: 1 v=0
+ps-def-11: 1 v=0
+ps-def-12: 1 v=0
+ps-def-13: 1 v=255
+ps-def-14: 1 v=1e+07
+ps-def-15: 1 v=0
+ps-def-16: 1 v=0
+ps-def-17: 1 v=0
+ps-rt-align: 1 v=2
+ps-rt-indent: 1 v=12.5
+ps-rt-lbm: 1 v=1
+ps-rt-tabs: 1 n=1
+ps-rt-tab-0: 72 1
+ps-small-buf: 0
+ps-invalid-spec: 0
+ps-copy-align: 1 v=2
+fm-desc-nonnull: 1
+fm-desc-url: 0
+fm-match-nonnull: 1
+fm-match-family: Inter
+fm-match-name: Inter-Medium
+fm-match-format: 2
+fm-matches-count: -1
+fm-coll-count: -1
+fm-coll-unique: 0
+ft-settings: -1
+ft-axes: -1
+ft-copy-feature: 1
+ft-copy-feature-count: 1

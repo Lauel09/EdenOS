@@ -2,7 +2,7 @@
 #import <CoreText/CoreTextExport.h>
 #import <CoreFoundation/CFDictionary.h>
 #import <CoreFoundation/CFString.h>
-#import <CoreGraphics/CGBase.h>
+#import <CoreGraphics/CGGeometry.h>
 
 typedef const struct __CTRubyAnnotation *CTRubyAnnotationRef;
 

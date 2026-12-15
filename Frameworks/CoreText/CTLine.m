@@ -35,6 +35,7 @@ static CGFloat _EdenMeasureString(NSString *str, CTFontRef font, CGColorRef colo
     CGPoint *_positions;
     CFIndex *_indices;
     CTRunStatus _status;
+    int _level;
     CGFloat _width, _ascent, _descent, _leading;
 }
 @end
@@ -60,6 +61,8 @@ static CGFloat _EdenMeasureString(NSString *str, CTFontRef font, CGColorRef colo
     CGFloat _trailingWhitespace;
     CFIndex _offset;
     CFIndex _rangeLength;
+    BOOL _justified;
+    CGFloat _justDelta;
 }
 @end
 
@@ -85,7 +88,16 @@ static CGFloat _EdenMeasureString(NSString *str, CTFontRef font, CGColorRef colo
 
 /* Advances of the line's characters in logical order, with tab stops
    resolved against the running position (host-measured: a tab advances to
-   the next multiple of the tab interval). */
+   the next multiple of the tab interval). Each character uses its own font
+   attribute, so mixed-font lines get the right advances. */
+static CTFontRef _EdenFontAt(_EdenCTLine *line, CFIndex index) {
+    if (line->_attributed) {
+        CFTypeRef f = CFAttributedStringGetAttribute(line->_attributed, index, kCTFontAttributeName, NULL);
+        if (_EdenCTFontIsFont(f)) return (CTFontRef)f;
+    }
+    return line->_font;
+}
+
 static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph **glyphsOut, CGSize **advOut, NSUInteger *nOut) {
     NSUInteger n = [line->_string length];
     *charsOut = NULL; *glyphsOut = NULL; *advOut = NULL; *nOut = n;
@@ -95,15 +107,59 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
     CGSize *adv = calloc(n, sizeof(CGSize));
     if (chars && glyphs && adv) {
         [line->_string getCharacters:chars range:NSMakeRange(0, n)];
-        [(KTFont *)line->_font getGlyphs:glyphs forCharacters:chars length:(unsigned)n];
-        [(KTFont *)line->_font getAdvancements:adv forGlyphs:glyphs count:(unsigned)n];
+        for (NSUInteger i = 0; i < n; i++) {
+            CTFontRef font = _EdenFontAt(line, (CFIndex)i);
+            if (font == NULL) font = line->_font;
+            unichar c = chars[i];
+            [(KTFont *)font getGlyphs:&glyphs[i] forCharacters:&c length:1];
+            [(KTFont *)font getAdvancements:&adv[i] forGlyphs:&glyphs[i] count:1];
+        }
+        /* Tabs resolve against the paragraph style's tab stops (a left stop
+           puts the next segment at the stop, a right stop ends it there, a
+           center stop centers it; host probe), falling back to the default
+           interval. */
         CGFloat pos = 0;
         for (NSUInteger i = 0; i < n; i++) {
             if (chars[i] == '\t') {
-                CGFloat next = (floor(pos / EDEN_DEFAULT_TAB_INTERVAL) + 1) * EDEN_DEFAULT_TAB_INTERVAL;
-                adv[i].width = next - pos;
+                CFArrayRef tabStops = NULL;
+                CGFloat interval = EDEN_DEFAULT_TAB_INTERVAL;
+                if (line->_attributed) {
+                    CFTypeRef ps = CFAttributedStringGetAttribute(line->_attributed, (CFIndex)i, kCTParagraphStyleAttributeName, NULL);
+                    if (ps != NULL) {
+                        CTParagraphStyleGetValueForSpecifier((CTParagraphStyleRef)ps, kCTParagraphStyleSpecifierTabStops, sizeof(tabStops), &tabStops);
+                        CTParagraphStyleGetValueForSpecifier((CTParagraphStyleRef)ps, kCTParagraphStyleSpecifierDefaultTabInterval, sizeof(interval), &interval);
+                    }
+                }
+                CGFloat stop = -1;
+                CTTextAlignment align = kCTTextAlignmentLeft;
+                CFIndex tabCount = tabStops ? CFArrayGetCount(tabStops) : 0;
+                for (CFIndex t = 0; t < tabCount; t++) {
+                    CTTextTabRef tab = (CTTextTabRef)CFArrayGetValueAtIndex(tabStops, t);
+                    CGFloat loc = CTTextTabGetLocation(tab);
+                    if (loc > pos) { stop = loc; align = CTTextTabGetAlignment(tab); break; }
+                }
+                if (stop < 0) {
+                    CGFloat step = interval > 0 ? interval : EDEN_DEFAULT_TAB_INTERVAL;
+                    stop = (floor(pos / step) + 1) * step;
+                }
+                CGFloat segW = 0;
+                for (NSUInteger j = i + 1; j < n && chars[j] != '\t' && chars[j] != '\n'; j++) segW += adv[j].width;
+                CGFloat width = stop - pos;
+                if (align == kCTTextAlignmentRight) width -= segW;
+                else if (align == kCTTextAlignmentCenter) width -= segW / 2;
+                if (width < 0) width = 0;
+                adv[i].width = width;
             }
             pos += adv[i].width;
+        }
+        /* Justification spreads its extra width over the gaps between
+           glyphs with weights 1/2 at the two ends and 1 in between (host
+           probe), so the line width is exactly the requested one. */
+        if (line->_justified && n > 0) {
+            for (NSUInteger i = 0; i < n; i++) {
+                CGFloat weight = (i == 0 || i + 1 == n) ? 0.5 : 1.0;
+                adv[i].width += line->_justDelta * weight;
+            }
         }
         /* A run delegate replaces the advance of every character it covers
            (host probe: a 3-character delegate range adds its width 3 times). */
@@ -160,39 +216,91 @@ static CGFloat _EdenRubyLineHeight(_EdenCTLine *line, CTRubyAnnotationRef ruby) 
     return h;
 }
 
-/* Splits the line into visual-order runs at run delegate and ruby annotation
-   boundaries (host-measured: "aXb" with a delegate on X gives three runs with
-   the delegate's own ascent/descent/width; a ruby range gives a run whose
-   ascent includes the annotation). A line without such attributes keeps the
-   single whole-line run, so existing single-run behavior is unchanged. */
+/* Width an inter-character ruby annotation adds to its line: the font's
+   bounding-box width, quantized to a 1024-unit em (host probe: independent
+   of the annotation text and of the annotated range length; on 2048-upem
+   fonts the width truncates to even font units), scaled by the ruby font
+   size. */
+static CGFloat _EdenRubyFontBoxWidth(CTFontRef font) {
+    KTFont *kt = (KTFont *)font;
+    if (kt == NULL) return 0;
+    CGFloat upem = CTFontGetUnitsPerEm(font);
+    if (upem <= 0) return 0;
+    CGRect box = CGFontGetFontBBox([kt cgFont]);
+    CGFloat units = floor(box.size.width * 1024.0 / upem);
+    return units * CTFontGetSize(font) / 1024.0;
+}
+
+/* Minimal bidi model (host probe): the base direction is the first strong
+   character's; right-to-left characters get level 1, left-to-right characters
+   level 0 (level 2 when the base is RTL), and neutrals take the base level.
+   Full UBA neutral and number resolution is not implemented. */
+static BOOL _EdenCharIsRightToLeft(unichar c) {
+    return (c >= 0x0590 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFF);
+}
+
+static BOOL _EdenCharIsLeftToRight(unichar c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+static void _EdenLevelsForString(NSString *string, int *levels, NSUInteger n) {
+    BOOL baseRTL = _EdenStringIsRightToLeft(string);
+    for (NSUInteger i = 0; i < n; i++) {
+        unichar c = [string characterAtIndex:i];
+        if (baseRTL) levels[i] = _EdenCharIsRightToLeft(c) ? 1 : (_EdenCharIsLeftToRight(c) ? 2 : 1);
+        else levels[i] = _EdenCharIsRightToLeft(c) ? 1 : 0;
+    }
+}
+
+/* Standard bidi run reordering (UBA rule L2). */
+static void _EdenReorderRuns(NSMutableArray *runs) {
+    NSInteger count = (NSInteger)[runs count];
+    int maxLevel = 0;
+    for (NSInteger i = 0; i < count; i++) {
+        int l = ((_EdenCTRun *)[runs objectAtIndex:i])->_level;
+        if (l > maxLevel) maxLevel = l;
+    }
+    for (int level = maxLevel; level >= 1; level--) {
+        NSInteger i = 0;
+        while (i < count) {
+            if (((_EdenCTRun *)[runs objectAtIndex:i])->_level < level) { i++; continue; }
+            NSInteger j = i;
+            while (j < count && ((_EdenCTRun *)[runs objectAtIndex:j])->_level >= level) j++;
+            for (NSInteger a = i, b = j - 1; a < b; a++, b--)
+                [runs exchangeObjectAtIndex:a withObjectAtIndex:b];
+            i = j;
+        }
+    }
+}
+
+/* Splits the line into visual-order runs at bidi level, font, run delegate
+   and ruby annotation boundaries (host-measured: a font change gives one run
+   per font with that font's metrics; RTL runs report decreasing string
+   indices and left-to-right positions; runs are listed in visual order). A
+   line that needs no split keeps the single whole-line run, so existing
+   single-run behavior is unchanged. */
 static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, NSUInteger n) {
     if (line->_runs) { CFRelease(line->_runs); line->_runs = NULL; }
-    BOOL rtl = _EdenStringIsRightToLeft(line->_string);
-    BOOL split = NO;
-    CFTypeRef prevDel = NULL, prevRuby = NULL;
-    for (NSUInteger i = 0; i < n && line->_attributed; i++) {
-        CFTypeRef del = CFAttributedStringGetAttribute(line->_attributed, (CFIndex)i, kCTRunDelegateAttributeName, NULL);
-        CFTypeRef ruby = CFAttributedStringGetAttribute(line->_attributed, (CFIndex)i, kCTRubyAnnotationAttributeName, NULL);
-        if (!_EdenCTRunDelegateIsDelegate(del)) del = NULL;
-        if (!_EdenCTRubyAnnotationIsRuby(ruby)) ruby = NULL;
-        if (i > 0 && (del != prevDel || ruby != prevRuby)) split = YES;
-        prevDel = del; prevRuby = ruby;
-    }
-    if (!split || rtl || n == 0) {
+    int *levels = n > 0 ? malloc(n * sizeof(int)) : NULL;
+    if (levels == NULL) {
         const void *ptr = line->_run;
         line->_runs = CFArrayCreate(NULL, &ptr, 1, &kCFTypeArrayCallBacks);
         return;
     }
-    CFMutableArrayRef runs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-    CGFloat x = 0;
+    _EdenLevelsForString(line->_string, levels, n);
+    NSMutableArray *runs = [NSMutableArray array];
     NSUInteger start = 0;
     while (start < n) {
-        CFTypeRef del = CFAttributedStringGetAttribute(line->_attributed, (CFIndex)start, kCTRunDelegateAttributeName, NULL);
-        CFTypeRef ruby = CFAttributedStringGetAttribute(line->_attributed, (CFIndex)start, kCTRubyAnnotationAttributeName, NULL);
+        int lvl = levels[start];
+        CTFontRef font = _EdenFontAt(line, (CFIndex)start);
+        CFTypeRef del = line->_attributed ? CFAttributedStringGetAttribute(line->_attributed, (CFIndex)start, kCTRunDelegateAttributeName, NULL) : NULL;
+        CFTypeRef ruby = line->_attributed ? CFAttributedStringGetAttribute(line->_attributed, (CFIndex)start, kCTRubyAnnotationAttributeName, NULL) : NULL;
         if (!_EdenCTRunDelegateIsDelegate(del)) del = NULL;
         if (!_EdenCTRubyAnnotationIsRuby(ruby)) ruby = NULL;
         NSUInteger end = start + 1;
         while (end < n) {
+            if (levels[end] != lvl) break;
+            if (_EdenFontAt(line, (CFIndex)end) != font) break;
             CFTypeRef d = CFAttributedStringGetAttribute(line->_attributed, (CFIndex)end, kCTRunDelegateAttributeName, NULL);
             CFTypeRef r = CFAttributedStringGetAttribute(line->_attributed, (CFIndex)end, kCTRubyAnnotationAttributeName, NULL);
             if (!_EdenCTRunDelegateIsDelegate(d)) d = NULL;
@@ -203,25 +311,31 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, NSUI
         _EdenCTRun *run = [[_EdenCTRun alloc] init];
         NSUInteger cnt = end - start;
         run->_range = CFRangeMake((CFIndex)start, (CFIndex)cnt);
-        run->_font = line->_font ? (CTFontRef)[(id)line->_font retain] : NULL;
+        run->_level = lvl;
+        run->_status = (lvl & 1) ? kCTRunStatusRightToLeft : kCTRunStatusNoStatus;
+        run->_font = font ? (CTFontRef)[(id)font retain] : NULL;
         run->_color = line->_color ? (CGColorRef)CGColorRetain(line->_color) : NULL;
         run->_glyphCount = cnt;
         run->_glyphs = malloc(cnt * sizeof(CGGlyph));
         run->_advances = malloc(cnt * sizeof(CGSize));
         run->_positions = malloc(cnt * sizeof(CGPoint));
         run->_indices = malloc(cnt * sizeof(CFIndex));
-        CGFloat pos = x;
         for (NSUInteger i = start; i < end; i++) {
             NSUInteger j = i - start;
             if (run->_glyphs) run->_glyphs[j] = glyphs[i];
             if (run->_advances) run->_advances[j] = adv[i];
             if (run->_indices) run->_indices[j] = (CFIndex)i;
-            if (run->_positions) { run->_positions[j] = CGPointMake(pos, 0); pos += adv[i].width; }
         }
-        run->_width = pos - x;
-        CGFloat a = line->_font ? CTFontGetAscent(line->_font) : 0;
-        CGFloat d = line->_font ? CTFontGetDescent(line->_font) : 0;
-        CGFloat l = line->_font ? CTFontGetLeading(line->_font) : 0;
+        if (lvl & 1) {
+            for (NSUInteger a = 0, b = cnt - 1; a < b; a++, b--) {
+                CGGlyph g = run->_glyphs[a]; run->_glyphs[a] = run->_glyphs[b]; run->_glyphs[b] = g;
+                CGSize s = run->_advances[a]; run->_advances[a] = run->_advances[b]; run->_advances[b] = s;
+                CFIndex ix = run->_indices[a]; run->_indices[a] = run->_indices[b]; run->_indices[b] = ix;
+            }
+        }
+        CGFloat a = font ? CTFontGetAscent(font) : 0;
+        CGFloat d = font ? CTFontGetDescent(font) : 0;
+        CGFloat l = font ? CTFontGetLeading(font) : 0;
         if (del) {
             const CTRunDelegateCallbacks *cb = _EdenCTRunDelegateCallbacks((CTRunDelegateRef)del);
             void *refCon = CTRunDelegateGetRefCon((CTRunDelegateRef)del);
@@ -235,12 +349,30 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, NSUI
             if (CTRubyAnnotationGetTextForPosition((CTRubyAnnotationRef)ruby, kCTRubyPositionAfter)) d += h;
         }
         run->_ascent = a; run->_descent = d; run->_leading = l;
-        CFArrayAppendValue(runs, run);
+        [runs addObject:run];
         [run release];
-        x = pos;
         start = end;
     }
-    line->_runs = runs;
+    free(levels);
+    if ([runs count] == 1) {
+        const void *ptr = line->_run;
+        line->_runs = CFArrayCreate(NULL, &ptr, 1, &kCFTypeArrayCallBacks);
+        return;
+    }
+    _EdenReorderRuns(runs);
+    CGFloat x = 0;
+    for (_EdenCTRun *run in runs) {
+        CGFloat pos = x;
+        for (NSUInteger j = 0; j < run->_glyphCount; j++) {
+            if (run->_positions) run->_positions[j] = CGPointMake(pos, 0);
+            pos += run->_advances ? run->_advances[j].width : 0;
+        }
+        run->_width = pos - x;
+        x = pos;
+    }
+    CFMutableArrayRef array = CFArrayCreateMutable(NULL, (CFIndex)[runs count], &kCFTypeArrayCallBacks);
+    for (_EdenCTRun *run in runs) CFArrayAppendValue(array, run);
+    line->_runs = array;
 }
 
 @implementation _EdenCTLine (Measure)
@@ -251,6 +383,15 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, NSUI
     _ascent = CTFontGetAscent(_font);
     _descent = CTFontGetDescent(_font);
     _leading = CTFontGetLeading(_font);
+    NSUInteger count = [_string length];
+    for (NSUInteger i = 0; i < count; i++) {
+        CTFontRef font = _EdenFontAt(self, (CFIndex)i);
+        if (font == NULL) continue;
+        CGFloat a = CTFontGetAscent(font), d = CTFontGetDescent(font), l = CTFontGetLeading(font);
+        if (a > _ascent) _ascent = a;
+        if (d > _descent) _descent = d;
+        if (l > _leading) _leading = l;
+    }
     _run->_ascent = _ascent; _run->_descent = _descent; _run->_leading = _leading;
     unichar *chars; CGGlyph *glyphs; CGSize *adv; NSUInteger n;
     _EdenAdvancesForLine(self, &chars, &glyphs, &adv, &n);
@@ -306,15 +447,23 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, NSUI
                 CGFloat h = _EdenRubyLineHeight(self, ruby);
                 if (CTRubyAnnotationGetTextForPosition(ruby, kCTRubyPositionBefore)) _ascent += h;
                 if (CTRubyAnnotationGetTextForPosition(ruby, kCTRubyPositionAfter)) _descent += h;
-                /* Inter-character and inline annotations sit beside the base
-                   text and widen the line instead (host probe: ascent
-                   unchanged, width grows by the annotation advance). */
+                /* Inter-character annotations sit beside the base text and
+                   widen the line by the ruby font's box width; inline ones
+                   widen it by the annotation advance (host probe:
+                   inter-character width ignores the annotation text). */
                 CFStringRef side = CTRubyAnnotationGetTextForPosition(ruby, kCTRubyPositionInterCharacter);
-                if (side == NULL) side = CTRubyAnnotationGetTextForPosition(ruby, kCTRubyPositionInline);
-                if (side) {
+                if (side && CFStringGetLength(side) > 0) {
                     CTFontRef rubyFont = _EdenRubyFontCreate(self, ruby);
                     if (rubyFont) {
-                        _width += _EdenMeasureString((NSString *)side, rubyFont, NULL);
+                        _width += _EdenRubyFontBoxWidth(rubyFont);
+                        CFRelease(rubyFont);
+                    }
+                }
+                CFStringRef inlineAnn = CTRubyAnnotationGetTextForPosition(ruby, kCTRubyPositionInline);
+                if (inlineAnn && CFStringGetLength(inlineAnn) > 0) {
+                    CTFontRef rubyFont = _EdenRubyFontCreate(self, ruby);
+                    if (rubyFont) {
+                        _width += _EdenMeasureString((NSString *)inlineAnn, rubyFont, NULL);
                         CFRelease(rubyFont);
                     }
                 }
@@ -402,7 +551,7 @@ CFTypeRef _EdenCTLineCreateWithAttributedStringRange(CFAttributedStringRef strin
     return line;
 }
 
-CTLineRef CTLineCreateWithAttributedString(CFAttributedStringRef attributed) {
+static _EdenCTLine *_EdenCTLineAlloc(CFAttributedStringRef attributed) {
     if (attributed == NULL) return NULL;
     _EdenCTLine *line = [[_EdenCTLine alloc] init];
     line->_rangeLength = -1;
@@ -425,6 +574,12 @@ CTLineRef CTLineCreateWithAttributedString(CFAttributedStringRef attributed) {
     line->_run->_range = CFRangeMake(0, (CFIndex)[line->_string length]);
     line->_run->_font = line->_font ? (CTFontRef)[(id)line->_font retain] : NULL;
     line->_run->_color = line->_color ? (CGColorRef)CGColorRetain(line->_color) : NULL;
+    return line;
+}
+
+CTLineRef CTLineCreateWithAttributedString(CFAttributedStringRef attributed) {
+    _EdenCTLine *line = _EdenCTLineAlloc(attributed);
+    if (line == NULL) return NULL;
     [line measure];
     return (CTLineRef)line;
 }
@@ -575,7 +730,8 @@ double CTLineGetPenOffsetForFlush(CTLineRef lineRef, CGFloat flushFactor, double
     if (!line) return 0;
     if (flushFactor < 0) flushFactor = 0;
     if (flushFactor > 1) flushFactor = 1;
-    return flushFactor * (flushWidth - line->_width);
+    /* Host probe: trailing whitespace does not count as line width here. */
+    return flushFactor * (flushWidth - (line->_width - line->_trailingWhitespace));
 }
 
 CFTypeID CTLineGetTypeID(void) { return (CFTypeID)11; }
@@ -857,6 +1013,31 @@ CTLineRef CTLineCreateTruncatedLine(CTLineRef lineRef, double width, CTLineTrunc
         ((_EdenCTLine *)result)->_rangeLength = (CFIndex)[line->_string length];
     }
     return result;
+}
+
+/* Host probe: factor <= 0 leaves the line untouched; factor >= 1 sets the
+   width to justificationWidth exactly (also when squishing); partial factors
+   interpolate between the line width and justificationWidth. The extra width
+   is spread over the gaps between glyphs, the last glyph keeping its
+   advance. */
+CTLineRef CTLineCreateJustifiedLine(CTLineRef lineRef, CGFloat justificationFactor, double justificationWidth) {
+    _EdenCTLine *line = (_EdenCTLine *)lineRef;
+    if (line == NULL) return NULL;
+    if (justificationFactor <= 0) return (CTLineRef)[(id)line retain];
+    _EdenCTLine *just = _EdenCTLineAlloc(line->_attributed);
+    if (just == NULL) return NULL;
+    just->_offset = line->_offset;
+    just->_rangeLength = line->_rangeLength;
+    NSUInteger n = [just->_string length];
+    if (n > 1) {
+        CGFloat target = justificationFactor >= 1
+            ? (CGFloat)justificationWidth
+            : line->_width + justificationFactor * ((CGFloat)justificationWidth - line->_width);
+        just->_justified = YES;
+        just->_justDelta = (target - line->_width) / (CGFloat)(n - 1);
+    }
+    [just measure];
+    return (CTLineRef)just;
 }
 
 /* ---- framesetter / frame ---- */

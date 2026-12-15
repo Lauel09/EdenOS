@@ -325,6 +325,56 @@ CFArrayRef CTFontManagerCopyAvailableFontURLs(void) {
     return (CFArrayRef)[urls copy];
 }
 
+/* Host probe: plural matching searches the installed fonts by family and
+   PostScript name and returns NULL when nothing matches; it never resolves
+   the descriptor's own font file (a data-provider descriptor does not match
+   itself unless the font is installed). */
+CFArrayRef _EdenCTFontManagerCreateMatchingDescriptors(CFDictionaryRef query) {
+    if (query == NULL) return NULL;
+    CFTypeRef family = CFDictionaryGetValue(query, kCTFontFamilyNameAttribute);
+    CFTypeRef name = CFDictionaryGetValue(query, kCTFontNameAttribute);
+    if (family == NULL && name == NULL) return NULL;
+    initState();
+    CFMutableArrayRef result = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    NSMutableArray *paths = [NSMutableArray array];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *dir in fontDirectories()) {
+        for (NSString *file in [fm contentsOfDirectoryAtPath:dir error:NULL]) {
+            NSString *path = [dir stringByAppendingPathComponent:file];
+            if (fontFileExtension(path)) [paths addObject:path];
+        }
+    }
+    [paths addObjectsFromArray:sRegisteredURLs];
+    for (NSString *path in paths) {
+        NSData *data = [NSData dataWithContentsOfFile:path];
+        if (data == nil) continue;
+        CFURLRef url = CFURLCreateWithFileSystemPath(NULL, (CFStringRef)path, kCFURLPOSIXPathStyle, false);
+        unsigned *offsets = NULL;
+        int count = faceOffsets((CFDataRef)data, &offsets);
+        for (int i = 0; i < count; i++) {
+            CFStringRef fam = copyFamilyName((CFDataRef)data, offsets[i]);
+            CFStringRef ps = copyPostScriptName((CFDataRef)data, offsets[i]);
+            bool ok = true;
+            if (family && (fam == NULL || !CFEqual(fam, family))) ok = false;
+            if (name && (ps == NULL || !CFEqual(ps, name))) ok = false;
+            if (ok) {
+                CTFontDescriptorRef desc = createDescriptor((CFDataRef)data, offsets[i], url);
+                if (desc) {
+                    if (fam) [(_EdenCTFontDescriptor *)desc setAttribute:(id)fam forKey:kCTFontFamilyNameAttribute];
+                    CFArrayAppendValue(result, desc);
+                    CFRelease(desc);
+                }
+            }
+            if (fam) CFRelease(fam);
+            if (ps) CFRelease(ps);
+        }
+        free(offsets);
+        if (url) CFRelease(url);
+    }
+    if (CFArrayGetCount(result) == 0) { CFRelease(result); return NULL; }
+    return result;
+}
+
 CFComparisonResult CTFontManagerCompareFontFamilyNames(CFStringRef family1, CFStringRef family2, void *context) {
     (void)context;
     if (family1 == NULL || family2 == NULL) return kCFCompareEqualTo;
