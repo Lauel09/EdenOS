@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - B62 gate PASS: Security breadth 21 (SecTransform encrypt/decrypt/sign/verify + 23 attribute constants, AES ECB/CBC with PKCS7, RSA OAEP and PKCS1 DigestInfo, SecKeyDeriveFromPassword default PRF SHA1->HMAC-SHA256 host fix; host golden x2 identical 102/102, warm PASS x2 8/8 incl B61/B57/B31/B60/B59/B58/B56; promoted Security 876726b8)
 ## 2026-12-15 - F99 gate PASS: CoreText breadth 8 (52 host-measured constants, CTRunGetBaseAdvancesAndOrigins, CTRunDraw/CTFrameDraw, CTLineEnumerateCaretOffsets, CTFramesetterCreateWithTypesetter; host gate 68 checks exports=380, warm PASS 1/1; promoted CoreText cae05447)
 ## 2026-12-15 - C117 gate PASS: libxpc breadth 7 (basic_description, reply_with_format, codesign grammar/match-desc, activity extras, _xpc_session_create_from_connection_4SWIFT, xpc_main direct-run abort; host golden byte-equal, warm 7/7 incl C113/C103x3; promoted libxpc d8672d7f)
 ## 2026-12-15 - C118 gate PASS: libsystem_c breadth 11 (vis trunc/CSTYLE/forms, wide _l, rune helpers, rand48 data, devname_r, TZ=UTC0; host 235/235 x2, warm 28/28 incl C116/C115/C114/C112/C110; promoted libsystem_c 36700c81)

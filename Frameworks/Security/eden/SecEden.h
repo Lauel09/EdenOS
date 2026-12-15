@@ -247,6 +247,7 @@ CFTypeID SecPolicyGetTypeID(void);
 CFTypeID SecTrustGetTypeID(void);
 CFTypeID SecKeyGetTypeID(void);
 CFTypeID SecIdentityGetTypeID(void);
+size_t SecKeyGetSymmetricKeyData(SecKeyRef key, const uint8_t **bytes);
 
 #define SEC_EC_P256 1
 #define SEC_EC_P384 2

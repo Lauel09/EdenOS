@@ -1241,6 +1241,14 @@ size_t SecKeyGetBlockSize(SecKeyRef key) {
     return 0;
 }
 
+size_t SecKeyGetSymmetricKeyData(SecKeyRef key, const uint8_t **bytes) {
+    if (!is_key_obj(key)) return 0;
+    struct __SecKey *k = (struct __SecKey *)key;
+    if (k->kind != 3 || !k->symKey || !k->symLen) return 0;
+    if (bytes) *bytes = k->symKey;
+    return (size_t)k->symLen;
+}
+
 static int rsa_enc_kind(CFStringRef alg, int *hashCode) {
     char buf[256];
     *hashCode = 0;
@@ -2240,8 +2248,8 @@ SecKeyRef SecKeyDeriveFromPassword(CFStringRef password, CFDictionaryRef paramet
         CFNumberGetValue(rn, kCFNumberLongType, &rv);
         if (rv > 0) rounds = rv;
     }
-    eden_hash_fn hash = (eden_hash_fn)CC_SHA1;
-    uint32_t block = 64, outlen = 20;
+    eden_hash_fn hash = (eden_hash_fn)CC_SHA256;
+    uint32_t block = 64, outlen = 32;
     CFTypeRef prf = CFDictionaryGetValue(parameters, kSecAttrPRF);
     if (prf && CFGetTypeID(prf) == CFStringGetTypeID()) {
         if (CFEqual(prf, kSecAttrPRFHmacAlgSHA224)) { hash = eden_sha224; outlen = 28; }

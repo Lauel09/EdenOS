@@ -1005,6 +1005,17 @@ SecTransformRef SecDigestTransformCreate(CFTypeRef digestType, CFIndex digestLen
 CFTypeID SecDigestTransformGetTypeID(void);
 SecTransformRef SecEncodeTransformCreate(CFTypeRef encodeType, CFErrorRef *error);
 SecTransformRef SecDecodeTransformCreate(CFTypeRef decodeType, CFErrorRef *error);
+extern const CFStringRef kSecPaddingNoneKey, kSecPaddingPKCS1Key, kSecPaddingPKCS5Key, kSecPaddingPKCS7Key, kSecPaddingOAEPKey;
+extern const CFStringRef kSecModeNoneKey, kSecModeECBKey, kSecModeCBCKey, kSecModeCFBKey, kSecModeOFBKey;
+extern const CFStringRef kSecEncryptKey, kSecPaddingKey, kSecIVKey, kSecEncryptionMode;
+extern const CFStringRef kSecOAEPMessageLengthAttributeName, kSecOAEPEncodingParametersAttributeName, kSecOAEPMGF1DigestAlgorithmAttributeName;
+extern const CFStringRef kSecKeyAttributeName, kSecSignatureAttributeName, kSecInputIsAttributeName, kSecInputIsPlainText, kSecInputIsDigest, kSecInputIsRaw;
+SecTransformRef SecEncryptTransformCreate(SecKeyRef keyRef, CFErrorRef *error);
+SecTransformRef SecDecryptTransformCreate(SecKeyRef keyRef, CFErrorRef *error);
+CFTypeID SecEncryptTransformGetTypeID(void);
+CFTypeID SecDecryptTransformGetTypeID(void);
+SecTransformRef SecSignTransformCreate(SecKeyRef key, CFErrorRef *error);
+SecTransformRef SecVerifyTransformCreate(SecKeyRef key, CFDataRef signature, CFErrorRef *error);
 CFTypeRef SecTransformCustomSetAttribute(SecTransformImplementationRef ref, SecTransformMetaAttributeType type, CFStringRef attribute, CFTypeRef value);
 CFTypeRef SecTransformCustomGetAttribute(SecTransformImplementationRef ref, SecTransformMetaAttributeType type, CFStringRef attribute);
 CFTypeRef SecTranformCustomGetAttribute(SecTransformImplementationRef ref, SecTransformMetaAttributeType type, CFStringRef attribute);
