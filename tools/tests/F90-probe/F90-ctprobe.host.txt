@@ -1,0 +1,166 @@
+fonts: inter=1 c059=1 mono=1 heb=1 ave=1
+ju-spaceless60 nat=40.1777 jw=100.178 adv=18.8145,19.418,18.9258,19.418,19.0488,4.55273
+ju-spaceless-10 nat=40.1777 jw=30.1777 adv=4.81445,5.41797,4.92578,5.41797,5.04883,4.55273
+ju-spaceless5 nat=40.1777 jw=45.1777 adv=7.81445,8.41797,7.92578,8.41797,8.04883,4.55273
+ju-abcd1 nat=31.7754 jw=32.7754 adv=6.81445,7.41797,4.19922,6.92578,7.41797
+ju-abcd3 nat=31.7754 jw=34.7754 adv=6.81445,7.41797,6.19922,6.92578,7.41797
+ju-abcd7 nat=31.7754 jw=38.7754 adv=7.21445,7.41797,9.39922,7.32578,7.41797
+ju-abcd14 nat=31.7754 jw=45.7754 adv=10.0145,7.41797,10.7992,10.1258,7.41797
+ju-abcd60 nat=31.7754 jw=91.7754 adv=10.2832,7.41797,56.2617,10.3945,7.41797
+ju-abcd180 nat=31.7754 jw=211.775 adv=10.2832,7.41797,176.262,10.3945,7.41797
+ju-abcd-1 nat=31.7754 jw=30.7754 adv=6.6207,7.41797,2.58672,6.73203,7.41797
+ju-abcd-3 nat=31.7754 jw=28.7754 adv=5.8207,7.41797,2.18672,5.93203,7.41797
+ju-abcd-10 nat=31.7754 jw=21.7754 adv=5.7832,7.41797,-4.73828,5.89453,7.41797
+ju-abcd-20 nat=31.7754 jw=11.7754 adv=5.7832,7.41797,-14.7383,5.89453,7.41797
+ju-a1b60 nat=17.4316 jw=77.4316 adv=6.81445,63.1992,7.41797
+ju-a1b-5 nat=17.4316 jw=12.4316 adv=6.81445,-1.80078,7.41797
+ju-a2b1 nat=20.6309 jw=21.6309 adv=6.81445,3.86589,3.53255,7.41797
+ju-a2b14 nat=20.6309 jw=34.6309 adv=6.81445,12.5326,7.86589,7.41797
+ju-a2b18 nat=20.6309 jw=38.6309 adv=6.81445,15.1992,9.19922,7.41797
+ju-a2b19 nat=20.6309 jw=39.6309 adv=6.81445,15.1992,10.1992,7.41797
+ju-a2b20 nat=20.6309 jw=40.6309 adv=6.81445,15.3763,11.0221,7.41797
+ju-a2b60 nat=20.6309 jw=80.6309 adv=6.81445,42.043,24.3555,7.41797
+ju-a2b180 nat=20.6309 jw=200.631 adv=6.81445,122.043,64.3555,7.41797
+ju-a2b-2 nat=20.6309 jw=18.6309 adv=6.81445,2.16797,2.23047,7.41797
+ju-a2neg3 nat=20.6309 jw=17.6309 adv=6.81445,1.54297,1.85547,7.41797
+ju-a3b60 nat=23.8301 jw=83.8301 adv=6.81445,26.5055,26.5055,16.5867,7.41797
+ju-a3b28 nat=23.8301 jw=51.8301 adv=6.81445,14.3992,14.3992,8.79922,7.41797
+ju-a4b60 nat=27.0293 jw=87.0293 adv=6.81445,19.8465,19.8465,19.8465,13.2573,7.41797
+ju-a5b60 nat=30.2285 jw=90.2285 adv=6.81445,16.1471,16.1471,16.1471,16.1471,11.4076,7.41797
+ju-words60 nat=46.5762 jw=106.576 adv=10.2832,7.41797,27.9961,10.3945,7.41797,27.9961,10.5176,4.55273
+ju-words7 nat=46.5762 jw=53.5762 adv=6.81445,7.41797,6.69922,6.92578,7.41797,6.69922,7.04883,4.55273
+ju-words14 nat=46.5762 jw=60.5762 adv=7.31445,7.41797,9.44922,7.42578,7.41797,9.44922,7.54883,4.55273
+ju-leadsp nat=17.4316 jw=77.4316 adv=59.7305,10.2832,7.41797
+ju-lead2sp nat=20.6309 jw=80.6309 adv=39.7305,23.1992,10.2832,7.41797
+ju-trailsp nat=17.4316 jw=77.4316 adv=70.0137,7.41797,0
+ju-trail2sp nat=20.6309 jw=80.6309 adv=73.2129,7.41797,0,0
+ju-allsp nat=6.39844 jw=6.39844 adv=3.19922,3.19922
+ju-single nat=6.81445 jw=6.81445 adv=6.81445
+ju-empty nat=0 jw=0 adv=
+ju-abc90 nat=48.4219 jw=138.422 adv=6.81445,25.6992,7.41797,25.6992,6.92578,25.6992,7.41797,25.6992,7.04883
+ju-tab1 nat=42.3438 jw=102.344 adv=6.81445,7.41797,13.7676,66.9258,7.41797
+ju-tab2 nat=34.9258 jw=34.9258 adv=6.81445,7.41797,13.7676,6.92578
+ju-tab3 nat=42.3438 jw=102.344 adv=6.81445,21.1855,67.418,6.92578
+ju-tab4 nat=57.1445 jw=117.145 adv=6.81445,7.41797,13.7676,10.3945,7.41797,56.2617,10.5176,4.55273
+ju-neg31 nat=31.7754 jw=0.775391 adv=5.7832,7.41797,-25.7383,5.89453,7.41797
+ju-neg32 nat=31.7754 jw=(null) adv=
+ju-factor-half nat=31.7754 jw=61.7754 adv=10.2832,7.41797,26.2617,10.3945,7.41797
+ju-factor0 nat=31.7754 jw=31.7754 adv=6.81445,7.41797,3.19922,6.92578,7.41797
+ju-c059-7 nat=28.8926 jw=35.8926 adv=7.07383,6.67383,9.53398,5.72617,6.88477
+ju-c059-60 nat=28.8926 jw=88.8926 adv=10.1426,6.67383,56.3965,8.79492,6.88477
+ju-c059-a2b nat=20.0156 jw=80.0156 adv=6.67383,42.1777,24.4902,6.67383
+ju-c059-neg nat=28.8926 jw=18.8926 adv=5.64258,6.67383,-4.60352,4.29492,6.88477
+rb-inter-f1: delta=40.0547 deltaFull=40.0547
+rb-inter-f0.5: delta=20.0273 deltaFull=20.0273
+rb-inter-f0.34: delta=13.6186 deltaFull=13.6186
+rb-inter-empty: delta=0
+rb-c059-f1: delta=16.0078 deltaFull=16.0078
+rb-c059-f0.5: delta=8.00391 deltaFull=8.00391
+rb-c059-f0.34: delta=5.44266 deltaFull=5.44266
+rb-c059-empty: delta=0
+rb-mono-f1: delta=11.0625 deltaFull=11.0625
+rb-mono-f0.5: delta=5.53125 deltaFull=5.53125
+rb-mono-f0.34: delta=3.76125 deltaFull=3.76125
+rb-mono-empty: delta=0
+ft-inter-count: 29
+ft-inter-0: t=0 nm=All Typographic Features ex=- sels=0:On:Y
+ft-inter-1: t=1 nm=Ligatures ex=- sels=4:Rare Ligatures:-
+ft-inter-2: t=6 nm=Number Spacing ex=Y sels=0:Monospaced Numbers:-;1:Proportional Numbers:-;4:Default:Y
+ft-inter-3: t=10 nm=Vertical Position ex=Y sels=0:Normal Vertical Position:Y;1:Superiors/Superscripts:-;2:Inferiors/Subscripts:-;3:Ordinals:-;4:Scientific Inferiors:-
+ft-inter-4: t=11 nm=Contextual Fractional Forms ex=Y sels=0:No Fractional Forms:Y;2:Diagonal:-
+ft-inter-5: t=14 nm=Typographic Extras ex=- sels=4:Slashed Zero:-
+ft-inter-6: t=17 nm=Alternates ex=Y sels=0:No Alternates:Y;1:Alternate 1:-;2:Alternate 2:-;3:Alternate 3:-;4:Alternate 4:-;5:Alternate 5:-;6:Alternate 6:-
+ft-inter-7: t=22 nm=Text Spacing ex=Y sels=7:Default:Y;8:No Kerning:-
+ft-inter-8: t=33 nm=Case-Sensitive Layout ex=- sels=0:Capital Forms:-;2:Capital Spacing:-
+ft-inter-9: t=35 nm=Alternative Stylistic Sets ex=- sels=2:Open digits:-;4:Disambiguation:-;6:Round quotes & commas:-;8:Disambiguation (no slashed zero):-;10:Circled characters:-;12:Squared characters:-;14:Square punctuation:-;16:Square quotes:-
+ft-inter-10: t=36 nm=Contextual Alternates ex=- sels=0:Contextual Alternates:Y
+ft-inter-11: t=37 nm=Lower Case ex=Y sels=0:Default:Y;1:Small Capitals:-
+ft-inter-12: t=38 nm=Upper Case ex=Y sels=0:Default:Y;1:Small Capitals:-
+ft-inter-13: t=- nm=Alternate one ex=Y sels=-:Off:Y;-:On:-
+ft-inter-14: t=- nm=Open four ex=Y sels=-:Off:Y;-:On:-
+ft-inter-15: t=- nm=Open six ex=Y sels=-:Off:Y;-:On:-
+ft-inter-16: t=- nm=Open nine ex=Y sels=-:Off:Y;-:On:-
+ft-inter-17: t=- nm=Lower-case L with tail ex=Y sels=-:Off:Y;-:On:-
+ft-inter-18: t=- nm=Simplified u ex=Y sels=-:Off:Y;-:On:-
+ft-inter-19: t=- nm=Alternate German double s ex=Y sels=-:Off:Y;-:On:-
+ft-inter-20: t=- nm=Upper-case i with serif ex=Y sels=-:Off:Y;-:On:-
+ft-inter-21: t=- nm=Flat-top three ex=Y sels=-:Off:Y;-:On:-
+ft-inter-22: t=- nm=Capital G with spur ex=Y sels=-:Off:Y;-:On:-
+ft-inter-23: t=- nm=Single-story a ex=Y sels=-:Off:Y;-:On:-
+ft-inter-24: t=- nm=Compact f ex=Y sels=-:Off:Y;-:On:-
+ft-inter-25: t=- nm=Compact t ex=Y sels=-:Off:Y;-:On:-
+ft-inter-26: t=- nm=Denominators ex=Y sels=-:Off:Y;-:On:-
+ft-inter-27: t=- nm=Numerators ex=Y sels=-:Off:Y;-:On:-
+ft-inter-28: t=- nm=Stylistic Alternates ex=Y sels=-:Off:Y;-:On:-
+ft-inter-settings: -1
+ft-c059-count: -1
+ft-c059-settings: -1
+ft-mono-count: -1
+ft-mono-settings: -1
+ft-heb-count: 5
+ft-heb-0: t=0 nm=All Typographic Features ex=- sels=0:On:Y
+ft-heb-1: t=1 nm=Ligatures ex=- sels=4:Rare Ligatures:-
+ft-heb-2: t=17 nm=Alternates ex=Y sels=0:No Alternates:Y;1:Alternate 1:-
+ft-heb-3: t=22 nm=Text Spacing ex=Y sels=7:Default:Y;8:No Kerning:-
+ft-heb-4: t=35 nm=Alternative Stylistic Sets ex=- sels=14:Informal:-
+ft-heb-settings: -1
+hasf-inter-1-4: 1
+hasf-inter-1-2: 0
+hasf-inter-6-0: 1
+hasf-inter-6-1: 1
+hasf-inter-6-4: 1
+hasf-inter-35-2: 1
+hasf-inter-35-16: 1
+hasf-inter-17-6: 1
+hasf-inter-17-7: 0
+hasf-inter-0-0: 1
+hasf-inter-22-8: 1
+hasf-inter-99-0: 0
+hasf-heb-35-14: 1
+hasf-heb-17-1: 1
+hasf-heb-17-2: 0
+hass-inter-1-4: 0
+lang-text: nonempty=1 hasEn=1 hasJa=0
+lang-serif: nonempty=1 hasEn=1 hasJa=0
+lang-mono: nonempty=1 hasEn=1 hasJa=0
+heb-runs: 1
+ heb-run0 range=0,4 status=1:[3][2][1][0]
+hebm-runs: 3
+ hebm-run0 range=0,2 status=0:[0][1]
+ hebm-run1 range=2,2 status=1:[3][2]
+ hebm-run2 range=4,2 status=0:[4][5]
+rtl: abc=0 heb=1 mixed=0 empty=0
+frame-vis range=0,38 str=hello world this is a long string for 
+cfs-covered: nonnull=1 same=1
+cfs-heb: nonnull=1 covers=1 size=12
+cfsl-heb: nonnull=1 covers=1
+cfs-heb-self: nonnull=1 same=1
+cfs-empty: same=1
+cfs-oob: null=1
+lig-inter-fi: glyph=0 n=0
+lig-ave72-s12: n=1 pos=10.872
+lig-ave72-s24: n=1 pos=21.744
+lig-ave72-max0: n=1
+var-a glyph=508 count=5
+ var-a-548: [cv11:val=1:t=-:s=-] [salt:val=1:t=-:s=-]
+ var-a-1562:
+ var-a-1577: [sups:val=1:t=10:s=1]
+ var-a-1626: [sinf:val=1:t=10:s=4] [subs:val=1:t=10:s=2]
+ var-a-2873: [c2sc:val=1:t=38:s=1] [smcp:val=1:t=37:s=1]
+var-f glyph=648 count=3
+ var-f-649: [cv12:val=1:t=-:s=-] [salt:val=1:t=-:s=-]
+ var-f-1582: [sups:val=1:t=10:s=1]
+ var-f-1631: [sinf:val=1:t=10:s=4] [subs:val=1:t=10:s=2]
+var-1 glyph=1344 count=8
+ var-1-1356: [cv01:val=1:t=-:s=-] [salt:val=1:t=-:s=-]
+ var-1-1362: [tnum:val=1:t=6:s=0]
+ var-1-1605: [sups:val=1:t=10:s=1]
+ var-1-1654: [sinf:val=1:t=10:s=4] [subs:val=1:t=10:s=2]
+ var-1-1678: [dnom:val=1:t=-:s=-]
+ var-1-1699: [frac:val=1:t=11:s=2] [numr:val=1:t=-:s=-]
+ var-1-1924: [ss05:val=1:t=35:s=10]
+ var-1-1986: [ss06:val=1:t=35:s=12]
+var-x glyph=995 count=2
+ var-x-1600: [sups:val=1:t=10:s=1]
+ var-x-1649: [sinf:val=1:t=10:s=4] [subs:val=1:t=10:s=2]
+var-c059a glyph=68 count=0
