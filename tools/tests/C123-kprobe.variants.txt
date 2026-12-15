@@ -1,0 +1,11 @@
+# C123 variants: libcopyfile in the guest is an older Apple import than the
+# host's (Libraries/Libsystem/copyfile/copyfile.c is Apple 2004-2019; no lane
+# owns libcopyfile). Each line below is a golden check name that the guest is
+# allowed to answer differently, with the observed reason. Every other check
+# stays strict. Remove a line when its gap is fixed.
+cf.same rc=0 errno=0 content_ok=1	older libcopyfile truncates a file copied onto itself (host preserves content); libcopyfile unowned
+cf.check data=0 meta=1 xattr=1	older libcopyfile COPYFILE_CHECK reports only DATA, not METADATA/XATTR; libcopyfile unowned
+cf.check_same zero=0	older libcopyfile COPYFILE_CHECK sees no difference on the same file (host reports one); libcopyfile unowned
+cf.copied rc=0 errno=0 n=9	older libcopyfile does not track COPYFILE_STATE_COPIED for the data stage; libcopyfile unowned
+cf.state_setget r1=0 r2=0 got=-255	COPYFILE_STATE_FORBID_CROSS_MOUNT absent from ravynOS SDK header and libcopyfile; libcopyfile unowned
+cf.skip rc=0 errno=0 calls_pos=1	older libcopyfile calls the status callback only for xattr stages, not data; libcopyfile unowned

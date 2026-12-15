@@ -91,13 +91,16 @@ spawn_wait(const char *label, posix_spawn_file_actions_t *fa,
 	child_argv(argv, mode);
 	printf("-- %s\n", label);
 	rc = posix_spawn(&pid, self_path, fa, attr, argv, environ);
-	printf("%s.rc %d\n", label, rc);
-	if (rc != 0)
+	if (rc != 0) {
+		printf("%s.rc %d\n", label, rc);
 		return rc;
+	}
 	if (waitpid(pid, &status, 0) != pid) {
+		printf("%s.rc 0\n", label);
 		printf("%s.wait errno=%d\n", label, errno);
 		return -1;
 	}
+	printf("%s.rc 0\n", label);
 	printf("%s.status exited=%d code=%d signaled=%d\n", label,
 	    WIFEXITED(status), WIFEXITED(status) ? WEXITSTATUS(status) : -1,
 	    WIFSIGNALED(status));
@@ -476,6 +479,8 @@ main(int argc, char **argv)
 
 	if (argc >= 3 && strcmp(argv[1], "child") == 0)
 		return child_main(argv[2]);
+	for (int fd = 3; fd < 64; fd++)
+		close(fd);
 	if (argc >= 3 && strcmp(argv[1], "--check") == 0) {
 		check = 1;
 		golden = argv[2];
@@ -487,7 +492,7 @@ main(int argc, char **argv)
 	strlcpy(self_path, resolved, sizeof(self_path));
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	if (check) {
-		int saved = dup(1);
+		int saved = fcntl(1, F_DUPFD, 20);
 		int tfd;
 
 		if (saved < 0)

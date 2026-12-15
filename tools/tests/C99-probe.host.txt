@@ -10,7 +10,6 @@ attr.getsigmask rc=0 usr1=1
 attr.setsigdefault rc=0
 attr.getsigdefault rc=0 usr2=1
 -- plain
-plain.rc 0
 child.sigmask usr1=0 usr2=0
 child.sigdef usr2=0
 child.fd1 open=1
@@ -20,9 +19,9 @@ child.fd7 open=0
 child.fd8 open=0
 child.fd9 open=0
 child.marker mode=plain
+plain.rc 0
 plain.status exited=1 code=0 signaled=0
 -- sigmask
-sigmask.rc 0
 child.sigmask usr1=1 usr2=0
 child.sigdef usr2=0
 child.fd1 open=1
@@ -32,9 +31,9 @@ child.fd7 open=0
 child.fd8 open=0
 child.fd9 open=0
 child.marker mode=sigmask
+sigmask.rc 0
 sigmask.status exited=1 code=0 signaled=0
 -- sigdef_inherit
-sigdef_inherit.rc 0
 child.sigmask usr1=0 usr2=0
 child.sigdef usr2=1
 child.fd1 open=1
@@ -44,9 +43,9 @@ child.fd7 open=0
 child.fd8 open=0
 child.fd9 open=0
 child.marker mode=sigdef_inherit
+sigdef_inherit.rc 0
 sigdef_inherit.status exited=1 code=0 signaled=0
 -- sigdef
-sigdef.rc 0
 child.sigmask usr1=0 usr2=0
 child.sigdef usr2=0
 child.fd1 open=1
@@ -56,9 +55,9 @@ child.fd7 open=0
 child.fd8 open=0
 child.fd9 open=0
 child.marker mode=sigdef
+sigdef.rc 0
 sigdef.status exited=1 code=0 signaled=0
 -- pgroup
-pgroup.rc 0
 child.sigmask usr1=0 usr2=0
 child.sigdef usr2=0
 child.pgrp leader=1
@@ -69,9 +68,9 @@ child.fd7 open=0
 child.fd8 open=0
 child.fd9 open=0
 child.marker mode=pgroup
+pgroup.rc 0
 pgroup.status exited=1 code=0 signaled=0
 -- combined
-combined.rc 0
 child.sigmask usr1=1 usr2=0
 child.sigdef usr2=0
 child.pgrp leader=1
@@ -82,6 +81,7 @@ child.fd7 open=0
 child.fd8 open=0
 child.fd9 open=0
 child.marker mode=pgroup
+combined.rc 0
 combined.status exited=1 code=0 signaled=0
 -- start_suspended
 suspended.rc 0
@@ -100,7 +100,6 @@ suspended.resumed exited=1 code=0
 setexec.parent exited=1 code=7
 fd.open ok=1
 -- inherit
-inherit.rc 0
 child.sigmask usr1=0 usr2=0
 child.sigdef usr2=0
 child.fd1 open=1
@@ -110,10 +109,10 @@ child.fd7 open=0
 child.fd8 open=0
 child.fd9 open=1
 child.marker mode=inherit
+inherit.rc 0
 inherit.status exited=1 code=0 signaled=0
 cloexec.inherit_stdout rc=0
 -- cloexec
-cloexec.rc 0
 child.sigmask usr1=0 usr2=0
 child.sigdef usr2=0
 child.fd1 open=1
@@ -123,11 +122,11 @@ child.fd7 open=0
 child.fd8 open=0
 child.fd9 open=0
 child.marker mode=cloexec
+cloexec.rc 0
 cloexec.status exited=1 code=0 signaled=0
 cloexec_inherit.stdout rc=0
 inherit_np.rc 0
 -- cloexec_inherit
-cloexec_inherit.rc 0
 child.sigmask usr1=0 usr2=0
 child.sigdef usr2=0
 child.fd1 open=1
@@ -137,12 +136,12 @@ child.fd7 open=0
 child.fd8 open=0
 child.fd9 open=1
 child.marker mode=cloexec_inherit
+cloexec_inherit.rc 0
 cloexec_inherit.status exited=1 code=0 signaled=0
 fa.addopen rc=0
 fa.adddup2 rc=0
 fa.addclose rc=0
 -- factions
-factions.rc 0
 child.sigmask usr1=0 usr2=0
 child.sigdef usr2=0
 child.fd1 open=1
@@ -152,10 +151,10 @@ child.fd7 open=1
 child.fd8 open=0
 child.fd9 open=0
 child.marker mode=factions
+factions.rc 0
 factions.status exited=1 code=0 signaled=0
 fa.addchdir rc=0
 -- chdir
-chdir.rc 0
 child.sigmask usr1=0 usr2=0
 child.sigdef usr2=0
 child.cwd_root 1
@@ -166,11 +165,11 @@ child.fd7 open=0
 child.fd8 open=0
 child.fd9 open=0
 child.marker mode=chdir
+chdir.rc 0
 chdir.status exited=1 code=0 signaled=0
 dirfd.open ok=1
 fa.addfchdir rc=0
 -- fchdir
-fchdir.rc 0
 child.sigmask usr1=0 usr2=0
 child.sigdef usr2=0
 child.cwd_root 1
@@ -181,6 +180,7 @@ child.fd7 open=0
 child.fd8 open=0
 child.fd9 open=0
 child.marker mode=fchdir
+fchdir.rc 0
 fchdir.status exited=1 code=0 signaled=0
 -- iovec
 iovec.nfd ok=1
