@@ -1,5 +1,5 @@
-# Ranked free-only model pool, Ember & Savant first (#variant = thinking level).
-# User 2026-12-14: free models only; NO DeepSeek V4.1 Flash until explicitly allowed.
+# Ranked free-only model pool for HARD lanes (DeepSeek V4.1 Flash first; authorized 2026-12-15 13:35..21:35 IST).
+opencode/deepseek-v4.1-flash-free
 opencode-go/muse-ember-1.1-free
 opencode-go/subq-savant-1.4-free#max
 opencode/muse-ember-1.1-free
