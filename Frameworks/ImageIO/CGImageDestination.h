@@ -14,6 +14,8 @@ extern const CFStringRef kCGImageDestinationMergeMetadata;
 extern const CFStringRef kCGImageDestinationDateTime;
 extern const CFStringRef kCGImageDestinationOrientation;
 extern const CFStringRef kCGImageDestinationPreserveGainMap;
+extern const CFStringRef kCGImageMetadataShouldExcludeXMP;
+extern const CFStringRef kCGImageMetadataShouldExcludeGPS;
 
 void CGImageDestinationAddImageAndMetadata(CGImageDestinationRef dst, CGImageRef image, CGImageMetadataRef metadata, CFDictionaryRef options);
 void CGImageDestinationAddImageWithMetadata(CGImageDestinationRef dst, CGImageRef image, CGImageMetadataRef metadata, CFDictionaryRef options);

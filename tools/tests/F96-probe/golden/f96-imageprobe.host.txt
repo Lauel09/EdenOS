@@ -1,0 +1,203 @@
+F96 MARK copy_errors
+F96 c_empty ok=0 err=2 dom=kCFErrorDomainCGImageMetadata
+F96 c_unknown ok=0 err=2 dom=kCFErrorDomainCGImageMetadata
+F96 c_mergeonly ok=0 err=2 dom=kCFErrorDomainCGImageMetadata
+F96 c_mergefalseonly ok=0 err=2 dom=kCFErrorDomainCGImageMetadata
+F96 c_exclfalseonly ok=0 err=2 dom=kCFErrorDomainCGImageMetadata
+F96 c_mdbadval ok=0 err=2 dom=kCFErrorDomainCGImageMetadata
+F96 c_dtnum ok=0 err=2 dom=kCFErrorDomainCGImageMetadata
+F96 c_dtbad ok=0 err=2 dom=kCFErrorDomainCGImageMetadata
+F96 c_orient9 ok=0 err=2 dom=kCFErrorDomainCGImageMetadata
+F96 c_orient0 ok=0 err=2 dom=kCFErrorDomainCGImageMetadata
+F96 c_orientstrx ok=0 err=2 dom=kCFErrorDomainCGImageMetadata
+F96 c_dtandmd ok=0 err=3 dom=kCFErrorDomainCGImageMetadata
+F96 c_orientandmd ok=0 err=3 dom=kCFErrorDomainCGImageMetadata
+F96 c_dt_exclgps ok=0 err=3 dom=kCFErrorDomainCGImageMetadata
+F96 c_orient_exclgps ok=0 err=3 dom=kCFErrorDomainCGImageMetadata
+F96 c_gif_md ok=0 err=1 dom=kCFErrorDomainCGImageMetadata
+F96 c_gif_empty ok=0 err=2 dom=kCFErrorDomainCGImageMetadata
+F96 c_gif_excl ok=0 err=1 dom=kCFErrorDomainCGImageMetadata
+F96 c_mismatch ok=0 err=-50 dom=NSOSStatusErrorDomain
+F96 MARK copy_jpeg
+F96 cj_none ok=1 err=-1 dom=-
+F96 cj_none same=1 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cj_none orient=6 soft=JpgSoft artist=JpgArtist tdt=2026:02:03 04:05:06 dto=- gps=y iptc=JpgDesc
+F96 cj_none img=1 w=16 h=10
+F96 cj_md ok=1 err=-1 dom=-
+F96 cj_md same=0 xmp=1 newsoft=1 newartist=1 y2030=1
+F96 cj_md orient=- soft=- artist=- tdt=- dto=2030:01:01 00:00:00 gps=- iptc=-
+F96 cj_md img=1 w=16 h=10
+F96 cj_mdmerge ok=1 err=-1 dom=-
+F96 cj_mdmerge same=0 xmp=1 newsoft=1 newartist=0 y2030=1
+F96 cj_mdmerge orient=6 soft=JpgSoft artist=JpgArtist tdt=2026:02:03 04:05:06 dto=2030:01:01 00:00:00 gps=y iptc=JpgDesc
+F96 cj_mdmerge img=1 w=16 h=10
+F96 cj_mdmerge_exclxmp ok=1 err=-1 dom=-
+F96 cj_mdmerge_exclxmp same=0 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cj_mdmerge_exclxmp orient=6 soft=JpgSoft artist=JpgArtist tdt=2026:02:03 04:05:06 dto=- gps=y iptc=JpgDesc
+F96 cj_mdmerge_exclxmp img=1 w=16 h=10
+F96 cj_mdmerge_exclgps ok=1 err=-1 dom=-
+F96 cj_mdmerge_exclgps same=0 xmp=1 newsoft=1 newartist=0 y2030=1
+F96 cj_mdmerge_exclgps orient=6 soft=JpgSoft artist=JpgArtist tdt=2026:02:03 04:05:06 dto=2030:01:01 00:00:00 gps=- iptc=JpgDesc
+F96 cj_mdmerge_exclgps img=1 w=16 h=10
+F96 cj_md_exclxmp ok=1 err=-1 dom=-
+F96 cj_md_exclxmp same=0 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cj_md_exclxmp orient=- soft=- artist=- tdt=- dto=- gps=- iptc=-
+F96 cj_md_exclxmp img=1 w=16 h=10
+F96 cj_dtstr ok=1 err=-1 dom=-
+F96 cj_dtstr same=0 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cj_dtstr orient=6 soft=JpgSoft artist=JpgArtist tdt=2031:02:03 04:05:06 dto=2031:02:03 04:05:06 gps=y iptc=JpgDesc
+F96 cj_dtstr img=1 w=16 h=10
+F96 cj_dtiso ok=1 err=-1 dom=-
+F96 cj_dtiso same=0 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cj_dtiso orient=6 soft=JpgSoft artist=JpgArtist tdt=2031:02:03 04:05:06 dto=2031:02:03 04:05:06 gps=y iptc=JpgDesc
+F96 cj_dtiso img=1 w=16 h=10
+F96 cj_dtdate ok=1 err=-1
+F96 cj_dtdate consistent=1
+F96 cj_orient3 ok=1 err=-1 dom=-
+F96 cj_orient3 same=0 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cj_orient3 orient=3 soft=JpgSoft artist=JpgArtist tdt=2026:02:03 04:05:06 dto=- gps=y iptc=JpgDesc
+F96 cj_orient3 img=1 w=16 h=10
+F96 cj_orientstr ok=1 err=-1 dom=-
+F96 cj_orientstr same=0 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cj_orientstr orient=3 soft=JpgSoft artist=JpgArtist tdt=2026:02:03 04:05:06 dto=- gps=y iptc=JpgDesc
+F96 cj_orientstr img=1 w=16 h=10
+F96 cj_orient6 ok=1 err=-1 dom=-
+F96 cj_orient6 same=1 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cj_orient6 orient=6 soft=JpgSoft artist=JpgArtist tdt=2026:02:03 04:05:06 dto=- gps=y iptc=JpgDesc
+F96 cj_orient6 img=1 w=16 h=10
+F96 cj_orientdt ok=1 err=-1 dom=-
+F96 cj_orientdt same=0 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cj_orientdt orient=3 soft=JpgSoft artist=JpgArtist tdt=2026:02:03 04:05:06 dto=- gps=y iptc=JpgDesc
+F96 cj_orientdt img=1 w=16 h=10
+F96 cj_dt_exclxmp ok=1 err=-1 dom=-
+F96 cj_dt_exclxmp same=0 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cj_dt_exclxmp orient=6 soft=JpgSoft artist=JpgArtist tdt=2031:02:03 04:05:06 dto=2031:02:03 04:05:06 gps=y iptc=JpgDesc
+F96 cj_dt_exclxmp img=1 w=16 h=10
+F96 cj_exclxmp ok=1 err=-1 dom=-
+F96 cj_exclxmp same=0 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cj_exclxmp orient=- soft=- artist=- tdt=- dto=- gps=- iptc=-
+F96 cj_exclxmp img=1 w=16 h=10
+F96 cj_exclgps ok=1 err=-1 dom=-
+F96 cj_exclgps same=0 xmp=1 newsoft=0 newartist=0 y2030=0
+F96 cj_exclgps orient=- soft=- artist=- tdt=- dto=- gps=- iptc=-
+F96 cj_exclgps img=1 w=16 h=10
+F96 cj_exclboth ok=1 err=-1 dom=-
+F96 cj_exclboth same=0 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cj_exclboth orient=- soft=- artist=- tdt=- dto=- gps=- iptc=-
+F96 cj_exclboth img=1 w=16 h=10
+F96 MARK copy_png_tiff
+F96 cp_none ok=1 err=-1 dom=-
+F96 cp_none same=1 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cp_none orient=6 soft=- artist=- tdt=- dto=2026:01:02 03:04:05 gps=- iptc=-
+F96 cp_none img=1 w=8 h=6
+F96 cp_orientdt ok=1 err=-1 dom=-
+F96 cp_orientdt same=0 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cp_orientdt orient=3 soft=- artist=- tdt=- dto=2026:01:02 03:04:05 gps=- iptc=-
+F96 cp_orientdt img=1 w=8 h=6
+F96 cp_md ok=1 err=-1 dom=-
+F96 cp_md same=0 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cp_md orient=6 soft=- artist=- tdt=- dto=2026:01:02 03:04:05 gps=- iptc=-
+F96 cp_md img=1 w=8 h=6
+F96 cp_exclxmp ok=1 err=-1 dom=-
+F96 cp_exclxmp same=1 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cp_exclxmp orient=6 soft=- artist=- tdt=- dto=2026:01:02 03:04:05 gps=- iptc=-
+F96 cp_exclxmp img=1 w=8 h=6
+F96 cp_exclgps ok=1 err=-1 dom=-
+F96 cp_exclgps same=1 xmp=0 newsoft=0 newartist=0 y2030=0
+F96 cp_exclgps orient=6 soft=- artist=- tdt=- dto=2026:01:02 03:04:05 gps=- iptc=-
+F96 cp_exclgps img=1 w=8 h=6
+F96 ct_none ok=1 err=-1 dom=-
+F96 ct_none same=1
+F96 ct_none orient=1 soft=DiscSoft artist=DiscArtist tdt=2026:01:01 00:00:01 gps=- iptc=DiscDesc
+F96 ct_none img=1 w=4 h=3
+F96 ct_orient ok=1 err=-1 dom=-
+F96 ct_orient same=0
+F96 ct_orient orient=3 soft=DiscSoft artist=DiscArtist tdt=2026:01:01 00:00:01 gps=- iptc=DiscDesc
+F96 ct_orient img=1 w=4 h=3
+F96 ct_dt ok=1 err=-1 dom=-
+F96 ct_dt same=0
+F96 ct_dt orient=1 soft=DiscSoft artist=DiscArtist tdt=2031:02:03 04:05:06 gps=- iptc=DiscDesc
+F96 ct_dt img=1 w=4 h=3
+F96 MARK inc_jpeg
+F96 ij0 st=-4 s0=-2 cnt=0 type=0 props=0 img=0
+F96 ij1 st=-1 s0=-1 cnt=0 type=1 props=0 img=0
+F96 ij2 st=-1 s0=-1 cnt=0 type=1 props=0 img=0
+F96 ij3 st=-1 s0=-1 cnt=0 type=1 props=0 img=0
+F96 ij4 st=-1 s0=-1 cnt=0 type=1 props=0 img=0
+F96 ij5 st=0 s0=0 cnt=0 type=1 props=0 img=0
+F96 ij_first0 fin st=0 cnt=1 img=1
+F96 ij_first300 fin st=0 cnt=1 img=1
+F96 MARK inc_gif_png
+F96 ig0 st=-4 s0=-2 s1=-2 s2=-2 cnt=0
+F96 ig1 st=-1 s0=-1 s1=-1 s2=-1 cnt=0
+F96 ig2 st=-1 s0=-1 s1=-4 s2=-4 cnt=1
+F96 ig2 ix0 props=1 img=1
+F96 ig2 ix1 props=0 img=0
+F96 ig2 ix2 props=0 img=0
+F96 ig3 st=-1 s0=0 s1=-1 s2=-4 cnt=2
+F96 ig4 st=0 s0=0 s1=0 s2=0 cnt=3
+F96 ig4 ix0 props=1 img=1
+F96 ig4 ix1 props=1 img=1
+F96 ig4 ix2 props=1 img=1
+F96 ip4 st=-4 s0=-2 cnt=0 type=0
+F96 ip8 st=-4 s0=-3 cnt=0 type=0
+F96 ip12 st=-1 s0=-1 cnt=1 type=1
+F96 ip20 st=-1 s0=-1 cnt=1 type=1
+F96 igarbage pre st=-4 s0=-3 cnt=0
+F96 igarbage fin st=-4 s0=-3 cnt=0
+F96 itrunc_png_pre st=0 cnt=1
+F96 itrunc_png st=0 cnt=1 img=1
+F96 itrunc_jpg_pre st=0 cnt=1
+F96 itrunc_jpg st=0 cnt=1 img=0
+F96 itrunc_gif_pre st=0 cnt=1
+F96 itrunc_gif st=0 cnt=1 img=1
+F96 ipostfin st=0 cnt=1 type=public.jpeg
+F96 iprov half st=-1 cnt=1 type=1
+F96 iprov full st=0 cnt=1 img=1
+F96 MARK thumbs_ext
+F96 th_max0 img=1 w=16 alpha=6
+F96 th_nomaxalways img=1 w=16 alpha=5
+F96 th_nomaxnoflag img=1 w=16 alpha=6
+F96 th_maxstr img=1 w=16 alpha=6
+F96 th_idx99 img=0
+F96 ext_0 -> public.jpeg
+F96 ext_1 -> public.jpeg
+F96 ext_2 -> -
+F96 ext_3 -> -
+F96 MARK dest_edges
+F96 de_bogus=0
+F96 de_count0 fin=1 len=186
+F96 de_fin2 f1=1 len1nz=1 f2=0 len2=0
+F96 de_overadd fin=0 len=0
+F96 de_setpropsafter fin=1 netscape=0
+F96 MARK mdprops_empty
+F96 mdprops_empty md=1 tags=0
+F96 MARK anim_stop
+F96 an_stop rc=0 calls=3 seq=0,1,2,
+F96 MARK anim_loop0
+F96 an_loop0 rc=0 calls=3
+F96 MARK anim_loopneg
+F96 an_loopneg rc=0 calls=4
+F96 MARK anim_negstart
+F96 an_negstart rc=0 calls=3 seq=0,1,2,
+F96 MARK anim_bad
+F96 an_garbage rc=-22141
+F96 an_singlepng rc=-22141
+F96 an_nulldata rc=-50
+F96 an_badsurl rc=-50
+F96 MARK allowable_main
+F96 al_mainjpg=11
+F96 MARK allowable_set
+F96 al_set1=0
+F96 al_jpg1=11
+F96 al_png1=0
+F96 al_set2=-50
+F96 al_png2=0
+F96 al_jpg2=11
+F96 MARK allowable_null
+F96 al_null=-50
+F96 al_null_jpg=11
+F96 MARK allowable_empty
+F96 al_empty=0
+F96 al_empty_jpg=0
+F96 DONE

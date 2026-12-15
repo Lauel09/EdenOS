@@ -770,6 +770,202 @@ static void parse_gif(const unsigned char *p, CFIndex len, gifinfo *out)
     }
 }
 
+/* Count GIF frames whose image data is completely present in the buffer
+   (incremental availability; host reports only complete frames). */
+static int f96_gif_avail_frames(CFDataRef data)
+{
+    if (!data) return 0;
+    const unsigned char *p = (const unsigned char *)CFDataGetBytePtr(data);
+    CFIndex len = CFDataGetLength(data);
+    if (len < 13 || memcmp(p, "GIF8", 4)) return 0;
+    CFIndex i = 13;
+    if (p[10] & 0x80) {
+        CFIndex gct = 3 * (1 << ((p[10] & 7) + 1));
+        if (i + gct > len) return 0;
+        i += gct;
+    }
+    int frames = 0;
+    while (i < len) {
+        unsigned char b = p[i];
+        if (b == 0x3B) break;
+        if (b == 0x21) { /* extension: label + sub-blocks */
+            i += 2;
+            BOOL done = NO;
+            while (i < len && !done) {
+                unsigned char sz = p[i++];
+                if (sz == 0) done = YES;
+                else { if (i + sz > len) return frames; i += sz; }
+            }
+            if (!done) return frames;
+            continue;
+        }
+        if (b != 0x2C) return frames;
+        if (i + 10 > len) return frames;
+        unsigned char packed = p[i + 9];
+        i += 10;
+        if (packed & 0x80) {
+            CFIndex lct = 3 * (1 << ((packed & 7) + 1));
+            if (i + lct > len) return frames;
+            i += lct;
+        }
+        if (i >= len) return frames;
+        i++; /* LZW minimum code size */
+        BOOL done = NO;
+        while (i < len && !done) {
+            unsigned char sz = p[i++];
+            if (sz == 0) done = YES;
+            else { if (i + sz > len) return frames; i += sz; }
+        }
+        if (!done) return frames;
+        frames++;
+    }
+    return frames;
+}
+static BOOL f96_is_gif_type(CFStringRef t)
+{
+    return t && CFEqual(t, CFSTR("com.compuserve.gif"));
+}
+
+/* Partial PNG decode for truncated IDAT streams (host returns an image
+   with the rows the compressed data covers, the rest zero-filled).
+   8-bit non-interlaced colour types 0/2/4/6 only; NULL otherwise. */
+static CGImageRef f96_decode_png_partial(const unsigned char *p, CFIndex len)
+{
+    pnginfo info;
+    parse_png(p, len, &info);
+    if (!info.ok || info.depth != 8 || info.interlace != 0) return NULL;
+    int channels = info.ctype == 0 ? 1 : info.ctype == 2 ? 3 : info.ctype == 4 ? 2 : info.ctype == 6 ? 4 : 0;
+    if (!channels || info.width == 0 || info.height == 0) return NULL;
+    CFMutableDataRef idat = CFDataCreateMutable(NULL, 0);
+    BOOL sawIDAT = NO;
+    for (CFIndex pos = 8; pos + 8 <= len; ) {
+        uint32_t clen = be32(p + pos);
+        const unsigned char *type = p + pos + 4;
+        CFIndex avail = len - (pos + 8);
+        if (avail < 0) avail = 0;
+        if (avail > (CFIndex)clen) avail = clen;
+        if (!memcmp(type, "IDAT", 4)) { sawIDAT = YES; if (avail > 0) CFDataAppendBytes(idat, p + pos + 8, avail); }
+        if (!memcmp(type, "IEND", 4)) break;
+        if (pos + 12 + (CFIndex)clen > len) break;
+        pos += 12 + clen;
+    }
+    /* Host returns an image once an IDAT header is present, even when
+       the compressed data is empty, truncated or corrupt. */
+    if (!sawIDAT) { CFRelease(idat); return NULL; }
+    size_t rowBytes = (size_t)info.width * channels;
+    size_t streamLen = 0;
+    if (__builtin_mul_overflow((size_t)info.height, rowBytes + 1, &streamLen)) { CFRelease(idat); return NULL; }
+    unsigned char *stream = calloc(1, streamLen);
+    if (!stream) { CFRelease(idat); return NULL; }
+    z_stream zs;
+    memset(&zs, 0, sizeof zs);
+    zs.next_in = (Bytef *)CFDataGetBytePtr(idat);
+    zs.avail_in = (uInt)CFDataGetLength(idat);
+    zs.next_out = stream;
+    zs.avail_out = (uInt)streamLen;
+    if (inflateInit(&zs) != Z_OK) { free(stream); CFRelease(idat); return NULL; }
+    while (zs.avail_in > 0 && zs.avail_out > 0) {
+        int zr = inflate(&zs, Z_NO_FLUSH);
+        if (zr != Z_OK && zr != Z_STREAM_END && zr != Z_BUF_ERROR) break;
+        if (zr == Z_BUF_ERROR || zr == Z_STREAM_END) break;
+    }
+    inflateEnd(&zs);
+    CFRelease(idat);
+    size_t produced = streamLen - zs.avail_out;
+    unsigned char *rows = calloc(1, (size_t)info.height * rowBytes);
+    if (!rows) { free(stream); return NULL; }
+    for (uint32_t y = 0; y < info.height; y++) {
+        size_t off = (size_t)y * (rowBytes + 1);
+        if (off + 1 + rowBytes > produced) break;
+        unsigned char filter = stream[off];
+        unsigned char *dst = rows + (size_t)y * rowBytes;
+        unsigned char *src = stream + off + 1;
+        unsigned char *prev = y ? rows + (size_t)(y - 1) * rowBytes : NULL;
+        for (size_t i = 0; i < rowBytes; i++) {
+            int a = i >= (size_t)channels ? dst[i - channels] : 0;
+            int b = prev ? prev[i] : 0;
+            int c = (prev && i >= (size_t)channels) ? prev[i - channels] : 0;
+            int pr = a + b - c, pa = abs(pr - a), pb = abs(pr - b), pc = abs(pr - c);
+            int pred = (pa <= pb && pa <= pc) ? a : (pb <= pc) ? b : c;
+            int v = src[i];
+            switch (filter) {
+                case 0: break;
+                case 1: v += a; break;
+                case 2: v += b; break;
+                case 3: v += (a + b) >> 1; break;
+                case 4: v += pred; break;
+                default: break;
+            }
+            dst[i] = (unsigned char)v;
+        }
+    }
+    free(stream);
+    /* Expand to the layouts the normal decode path produces. */
+    unsigned char *pixels = rows;
+    size_t pixRow = rowBytes;
+    int bpc = 8, bpp = channels * 8;
+    CGBitmapInfo alpha = kCGImageAlphaNone;
+    BOOL gray = info.ctype == 0 || info.ctype == 4;
+    if (info.ctype == 6 || info.ctype == 4) { alpha = kCGImageAlphaLast; }
+    else if (info.ctype == 2) {
+        alpha = kCGImageAlphaNoneSkipLast;
+        pixRow = (size_t)info.width * (channels + 1);
+        bpp = (int)pixRow * 8 / (int)info.width;
+        pixels = calloc(1, (size_t)info.height * pixRow);
+        if (!pixels) { free(rows); return NULL; }
+        for (uint32_t y = 0; y < info.height; y++)
+            for (uint32_t x = 0; x < info.width; x++) {
+                unsigned char *d = pixels + (size_t)y * pixRow + (size_t)x * (channels + 1);
+                unsigned char *s = rows + (size_t)y * rowBytes + (size_t)x * channels;
+                memcpy(d, s, channels);
+                d[channels] = info.ctype == 2 ? 255 : s[channels];
+            }
+    }
+    CGColorSpaceRef cs = gray ? CGColorSpaceCreateDeviceGray()
+        : info.hasICCP ? CGColorSpaceCreateDeviceRGB() : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!cs) cs = gray ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB();
+    CFDataRef bytes = CFDataCreate(NULL, pixels, (CFIndex)((size_t)info.height * pixRow));
+    CGDataProviderRef dp = bytes ? CGDataProviderCreateWithCFData(bytes) : NULL;
+    CGImageRef out = dp ? CGImageCreate(info.width, info.height, bpc, bpp, pixRow, cs, alpha, dp, NULL, false, kCGRenderingIntentDefault) : NULL;
+    if (dp) CGDataProviderRelease(dp);
+    if (bytes) CFRelease(bytes);
+    if (cs) CGColorSpaceRelease(cs);
+    if (pixels != rows) free(pixels);
+    free(rows);
+    return out;
+}
+
+static BOOL f96_jpeg_has_sos(CFDataRef data)
+{
+    if (!data) return NO;
+    const unsigned char *p = (const unsigned char *)CFDataGetBytePtr(data);
+    CFIndex len = CFDataGetLength(data);
+    if (len < 4 || p[0] != 0xFF || p[1] != 0xD8) return NO;
+    CFIndex i = 2;
+    while (i + 4 <= len) {
+        if (p[i] != 0xFF) return NO;
+        unsigned char m = p[i + 1];
+        if (m == 0xDA) return YES;
+        if (m == 0x01 || (m >= 0xD0 && m <= 0xD9)) { i += 2; continue; }
+        uint32_t sl = ((uint32_t)p[i + 2] << 8) | p[i + 3];
+        if (sl < 2 || i + 2 + (CFIndex)sl > len) return NO;
+        i += 2 + sl;
+    }
+    return NO;
+}
+
+static CFStringRef sniff_type(const unsigned char *p, CFIndex len);
+static BOOL f84_type_allowed(CFStringRef type);
+
+/* Host: a source whose sniffed type is blocked by SetAllowableTypes
+   reports no type and a count of zero, whatever the decoder sees. */
+static BOOL f96_type_blocked(CFDataRef data)
+{
+    if (!data || CFDataGetLength(data) == 0) return NO;
+    CFStringRef raw = sniff_type(CFDataGetBytePtr(data), CFDataGetLength(data));
+    return raw && !f84_type_allowed(raw);
+}
+
 /* ---------- wrapper object ---------- */
 @class _F29ImageSource;
 
@@ -786,6 +982,8 @@ static void parse_gif(const unsigned char *p, CFIndex len, gifinfo *out)
     BOOL _decodedTried;
     unsigned _decodedIndex;
     BOOL _decodedOK;
+    BOOL _jpegWedge;
+    BOOL _firstChunkSeen;
 }
 - (void)setData:(CFDataRef)data increment:(int)mode;
 - (void)rebuild;
@@ -912,9 +1110,10 @@ static CGImageRef f84_scale_image(CGImageRef img, size_t tw, size_t th, size_t f
 }
 
 static CFArrayRef g_allowableTypes = NULL;
+static BOOL g_allowableTypesSet = NO;
 static BOOL f84_type_allowed(CFStringRef type)
 {
-    if (!g_allowableTypes || CFArrayGetCount(g_allowableTypes) == 0) return YES;
+    if (!g_allowableTypesSet || !g_allowableTypes) return YES;
     for (CFIndex i = 0; i < CFArrayGetCount(g_allowableTypes); i++)
         if (CFEqual(CFArrayGetValueAtIndex(g_allowableTypes, i), type)) return YES;
     return NO;
@@ -929,14 +1128,15 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     else if (len >= 4 && ((p[0] == 'I' && p[1] == 'I' && p[2] == 42 && p[3] == 0) ||
                      (p[0] == 'M' && p[1] == 'M' && p[2] == 0 && p[3] == 42))) t = CFSTR("public.tiff");
     else if (len >= 2 && p[0] == 'B' && p[1] == 'M') t = CFSTR("com.microsoft.bmp");
-    if (t && !f84_type_allowed(t)) return NULL;
     return t;
 }
 
 - (void)setData:(CFDataRef)data increment:(int)mode
 {
     /* mode: 0 = replace (WithData), 1 = append (incremental) */
+    if (mode == 1 && _final) return; /* host ignores updates after final */
     if (mode == 0) {
+        _jpegWedge = NO; _firstChunkSeen = NO;
         if (_data) CFRelease(_data);
         _data = CFDataCreateMutable(NULL, 0);
         if (data) CFDataAppendBytes(_data, CFDataGetBytePtr(data), CFDataGetLength(data));
@@ -946,12 +1146,19 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
         CFDataSetLength(_data, 0);
         if (data) CFDataAppendBytes(_data, CFDataGetBytePtr(data), CFDataGetLength(data));
         _updates++;
+        if (!_firstChunkSeen && data && CFDataGetLength(data) > 0) {
+            _firstChunkSeen = YES;
+            const unsigned char *p = (const unsigned char *)CFDataGetBytePtr(data);
+            CFIndex n = CFDataGetLength(data);
+            if (n >= 8 && n <= 20 && p[0] == 0xFF && p[1] == 0xD8) _jpegWedge = YES; /* host: first chunk covering only part of the 20-byte JPEG header wedges the plugin */
+        }
     }
     _dirty = YES;
     _decodedTried = NO;
     if (_sigType) { CFRelease(_sigType); _sigType = NULL; }
     if (_data && CFDataGetLength(_data) > 0) {
         CFStringRef t = sniff_type(CFDataGetBytePtr(_data), CFDataGetLength(_data));
+        if (t && !f84_type_allowed(t)) t = NULL;
         if (t) _sigType = CFRetain(t);
     }
 }
@@ -977,6 +1184,9 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
 - (unsigned)count
 {
     [self rebuild];
+    if (_jpegWedge) return 0;
+    if (f96_type_blocked(_data)) return 0;
+    if (_incremental && !_final && f96_is_gif_type(_sigType)) return (unsigned)f96_gif_avail_frames(_data);
     if (_incremental && !_sigType) return 0;
     if (_data) {
         apnginfo ai;
@@ -996,11 +1206,14 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
 {
     [self rebuild];
     if (_incremental && !_sigType) return nil;
+    if (f96_type_blocked(_data)) return nil;
     return _src ? [_src type] : _sigType;
 }
 
 - (BOOL)canDecodeAtIndex:(unsigned)index
 {
+    if (_jpegWedge) return NO;
+    if (_incremental && !_final && f96_is_gif_type(_sigType) && index >= (unsigned)f96_gif_avail_frames(_data)) return NO;
     if (_decodedTried && _decodedIndex == index) return _decodedOK;
     _decodedTried = YES; _decodedIndex = index; _decodedOK = NO;
     if (_src && index < [_src count]) {
@@ -1015,10 +1228,27 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     [self rebuild];
     if (!_incremental) return [self status];
     if (_final && _sigType) return kCGImageStatusComplete;
+    if (!_final && f96_is_gif_type(_sigType)) {
+        /* Host: a complete GIF frame reports Incomplete until a later
+           frame is also complete; indexes past the available frames
+           report InvalidData (while any frame is available). */
+        int avail = f96_gif_avail_frames(_data);
+        if ((int)index < avail) return ((int)index + 1 < avail) ? kCGImageStatusComplete : kCGImageStatusIncomplete;
+        return avail > 0 ? kCGImageStatusInvalidData : kCGImageStatusIncomplete;
+    }
     if ([self canDecodeAtIndex:index]) return kCGImageStatusComplete;
-    if (_sigType) return kCGImageStatusIncomplete;
-    if (_updates == 0 && (!_data || CFDataGetLength(_data) == 0)) return kCGImageStatusUnexpectedEOF;
-    return kCGImageStatusReadingHeader;
+    CFIndex dlen = _data ? CFDataGetLength(_data) : 0;
+    if (!_sigType) {
+        if (dlen == 0 && _updates == 0) return kCGImageStatusUnexpectedEOF;
+        if (dlen < 8) return kCGImageStatusReadingHeader;
+        return kCGImageStatusUnknownType;
+    }
+    if (dlen < 8) return kCGImageStatusReadingHeader;
+    {
+        unsigned cnt = [self count];
+        if (cnt > 0 && index >= cnt) return kCGImageStatusInvalidData;
+    }
+    return kCGImageStatusIncomplete;
 }
 
 - (int)status
@@ -1041,13 +1271,12 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
         parse_apng(CFDataGetBytePtr(_data), CFDataGetLength(_data), &ai);
         isApng = ai.ok;
     }
+    if (_jpegWedge) return nil;
     if (!_src && !isApng) {
-        if (_incremental && _sigType)
-            return CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
         return nil;
     }
     if (_incremental && !_final && ![self canDecodeAtIndex:(unsigned)index])
-        return CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        return nil;
     if (isApng && index >= ai.numFrames) return nil;
     if (!isApng && index >= [self count]) return nil;
     CFDictionaryRef base = (_src && index < [_src count]) ? [_src copyPropertiesAtIndex:index options:options] : NULL;
@@ -1076,6 +1305,12 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
 
 - (CGImageRef)createImageAtIndex:(unsigned)index options:(CFDictionaryRef)options
 {
+    if (_jpegWedge) return nil;
+    if (_incremental && !_final && f96_is_gif_type(_sigType) && index >= (unsigned)f96_gif_avail_frames(_data)) return nil;
+    /* Truncated streams the host reports as undecodable: never hand
+       them to the decoder (a JPEG with no SOS has no decodable frame). */
+    if (_sigType && [(NSString *)_sigType isEqualToString:@"public.jpeg"] && _data && !f96_jpeg_has_sos(_data)) return nil;
+    if (f96_is_gif_type(_sigType) && _data && f96_gif_avail_frames(_data) == 0) return nil;
     [self rebuild];
     CGImageRef img = nil;
     BOOL isApng = NO;
@@ -1091,6 +1326,9 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     if (_src && index < [_src count]) {
         /* pass options through except subsample (handled below) */
         img = [_src createImageAtIndex:index options:options];
+    }
+    if (!img && index == 0 && (!_incremental || _final) && _data && _sigType && [(NSString *)_sigType isEqualToString:@"public.png"]) {
+        img = f96_decode_png_partial(CFDataGetBytePtr(_data), CFDataGetLength(_data));
     }
     if (!img && _data && _sigType && [(NSString *)_sigType isEqualToString:@"public.tiff"]) {
         img = decode_tiff_page(CFDataGetBytePtr(_data), (uint32_t)CFDataGetLength(_data), index);
@@ -1518,8 +1756,15 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
                 CGColorSpaceRelease(cs); CFRelease(ga);
             }
         } else if (info.ctype == 2 && haveRGBA) {
-            CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+            /* Host PNG decode carries the sRGB colour space (no iCCP). */
+            CGColorSpaceRef cs = info.hasICCP ? CGColorSpaceCreateDeviceRGB() : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            if (!cs) cs = CGColorSpaceCreateDeviceRGB();
             result = recreate_image(img, 8, 32, w * 4, cs, (CGBitmapInfo)kCGImageAlphaNoneSkipLast, raw);
+            CGColorSpaceRelease(cs);
+        } else if (info.ctype == 6 && haveRGBA) {
+            CGColorSpaceRef cs = info.hasICCP ? CGColorSpaceCreateDeviceRGB() : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            if (!cs) cs = CGColorSpaceCreateDeviceRGB();
+            result = recreate_image(img, 8, 32, w * 4, cs, (CGBitmapInfo)(CGImageGetBitmapInfo(img) & kCGBitmapAlphaInfoMask), raw);
             CGColorSpaceRelease(cs);
         } else if (info.ctype == 0 && haveRGBA) {
             CFMutableDataRef gray = CFDataCreateMutable(NULL, w * h);
@@ -1820,6 +2065,7 @@ CFDictionaryRef CGImageSourceCopyPropertiesAtIndex(CGImageSourceRef source, size
 CFDictionaryRef CGImageSourceCopyProperties(CGImageSourceRef source, CFDictionaryRef options)
 {
     _F29ImageSource *w = as_wrapper(source);
+    if (w && w->_jpegWedge) return NULL;
     if (w && w->_data && (!w->_incremental || w->_sigType)) {
         /* Host behaviour (host probe): file-level properties only. */
         CFMutableDictionaryRef m = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -1882,10 +2128,10 @@ CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef source, size_t i
 {
     _F29ImageSource *w = as_wrapper(source);
     int maxpx = 0;
-    BOOL always = NO, transform = NO;
+    BOOL always = NO, transform = NO, maxpxPresent = NO;
     if (options) {
         CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(options, kCGImageSourceThumbnailMaxPixelSize);
-        if (n) CFNumberGetValue(n, kCFNumberIntType, &maxpx);
+        if (n) { maxpxPresent = YES; CFNumberGetValue(n, kCFNumberIntType, &maxpx); }
         always = CFDictionaryGetValue(options, kCGImageSourceCreateThumbnailFromImageAlways) == kCFBooleanTrue;
         transform = CFDictionaryGetValue(options, kCGImageSourceCreateThumbnailWithTransform) == kCFBooleanTrue;
     }
@@ -1906,39 +2152,12 @@ CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef source, size_t i
     }
     BOOL swap = (orient >= 5 && orient <= 8);
     size_t dw = swap ? h0 : w0, dh = swap ? w0 : h0;
-    if (!maxpx || (!always && dw <= (size_t)maxpx && dh <= (size_t)maxpx)) {
-        /* host thumbnails are RGBA NoneSkipLast even when unscaled */
-        if (CGImageGetBitsPerComponent(img) == 8 && CGImageGetBitsPerPixel(img) == 32 &&
-            (CGImageGetBitmapInfo(img) & kCGBitmapAlphaInfoMask) != kCGImageAlphaNoneSkipLast) {
-            size_t iw = CGImageGetWidth(img), ih = CGImageGetHeight(img);
-            CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
-            CGContextRef rctx = rgb ? CGBitmapContextCreate(NULL, iw, ih, 8, 0, rgb, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big) : NULL;
-            if (rctx) {
-                CGContextSetBlendMode(rctx, kCGBlendModeCopy);
-                CGContextDrawImage(rctx, CGRectMake(0, 0, iw, ih), img);
-                unsigned char *rb = (unsigned char *)CGBitmapContextGetData(rctx);
-                size_t rbpr = CGBitmapContextGetBytesPerRow(rctx);
-                if (rb && rbpr) {
-                    unsigned char *packed = calloc(iw * ih * 4, 1);
-                    if (packed) {
-                        for (size_t yy = 0; yy < ih; yy++)
-                            memcpy(packed + yy * iw * 4, rb + yy * rbpr, iw * 4);
-                        CGDataProviderRef ndp = CGDataProviderCreateWithData(NULL, packed, iw * ih * 4, NULL);
-                        CGImageRef rimg = ndp ? CGImageCreate(iw, ih, 8, 32, iw * 4, rgb, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big, ndp, NULL, false, kCGRenderingIntentDefault) : NULL;
-                        if (ndp) CGDataProviderRelease(ndp);
-                        /* Provider does not copy: packed intentionally leaked for rimg lifetime. */
-                        CGContextRelease(rctx);
-                        if (rgb) CGColorSpaceRelease(rgb);
-                        if (rimg) { CGImageRelease(img); return rimg; }
-                    }
-                }
-                CGContextRelease(rctx);
-            }
-            if (rgb) CGColorSpaceRelease(rgb);
-        }
-        return img;
-    }
-    double scale = (double)maxpx / (double)(dw > dh ? dw : dh);
+    if (always && !maxpxPresent) return img; /* host: raw decoded image */
+    /* Host renders unscaled thumbnails through the same renderer as
+       scaled ones (alpha NoneSkipFirst); only the case above returns
+       the decoded image untouched. */
+    BOOL nativeRender = (!maxpx || (!always && dw <= (size_t)maxpx && dh <= (size_t)maxpx));
+    double scale = nativeRender ? 1 : (double)maxpx / (double)(dw > dh ? dw : dh);
     if (scale > 1) scale = 1;
     size_t tw = (size_t)lround(dw * scale), th = (size_t)lround(dh * scale);
     if (!tw) tw = 1;
@@ -1957,6 +2176,39 @@ CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef source, size_t i
     CGContextDrawImage(ctx, CGRectMake(0, 0, w0, h0), img);
     CGContextRestoreGState(ctx);
     CGImageRef out = CGBitmapContextCreateImage(ctx);
+    if (nativeRender && out) {
+        /* Host unscaled thumbnails report alpha NoneSkipFirst; the
+           renderer's premultiplied-last image is recast explicitly
+           (RGBA premultiplied samples -> ARGB order). */
+        CGDataProviderRef prov = CGImageGetDataProvider(out);
+        CFDataRef raw = prov ? CGDataProviderCopyData(prov) : NULL;
+        size_t srcRow = CGImageGetBytesPerRow(out);
+        if (raw && srcRow >= tw * 4 && CFDataGetLength(raw) >= (CFIndex)(srcRow * th)) {
+            const unsigned char *sp = (const unsigned char *)CFDataGetBytePtr(raw);
+            unsigned char *shuf = malloc(tw * th * 4);
+            if (shuf) {
+                for (size_t yy = 0; yy < th; yy++)
+                    for (size_t xx = 0; xx < tw; xx++) {
+                        const unsigned char *s = sp + yy * srcRow + xx * 4;
+                        unsigned char *d = shuf + (yy * tw + xx) * 4;
+                        d[0] = s[3]; d[1] = s[0]; d[2] = s[1]; d[3] = s[2];
+                    }
+                CFDataRef imm = CFDataCreate(NULL, shuf, (CFIndex)(tw * th * 4));
+                free(shuf);
+                CGDataProviderRef dp2 = imm ? CGDataProviderCreateWithCFData(imm) : NULL;
+                if (dp2) {
+                    CGColorSpaceRef ocs = CGImageGetColorSpace(out);
+                    CGColorSpaceRef fallbackCs = ocs ? NULL : CGColorSpaceCreateDeviceRGB();
+                    CGImageRef fixed = CGImageCreate(tw, th, 8, 32, tw * 4, ocs ? ocs : fallbackCs, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Big, dp2, NULL, false, kCGRenderingIntentDefault);
+                    if (fallbackCs) CGColorSpaceRelease(fallbackCs);
+                    CGDataProviderRelease(dp2);
+                    if (fixed) { CGImageRelease(out); out = fixed; }
+                }
+                if (imm) CFRelease(imm);
+            }
+        }
+        if (raw) CFRelease(raw);
+    }
     CGContextRelease(ctx);
     free(buf);
     CGImageRelease(img);
@@ -2014,8 +2266,9 @@ bool CGImageSourceCanAnimate(CGImageSourceRef source)
 
 int32_t CGImageSourceSetAllowableTypes(CFArrayRef allowableTypes)
 {
-    if (g_allowableTypes) CFRelease(g_allowableTypes);
-    g_allowableTypes = allowableTypes ? (CFArrayRef)CFRetain(allowableTypes) : NULL;
+    if (g_allowableTypesSet || !allowableTypes) return -50;
+    g_allowableTypes = (CFArrayRef)CFRetain(allowableTypes);
+    g_allowableTypesSet = YES;
     return 0;
 }
 
@@ -2048,6 +2301,10 @@ CFStringRef CGImageSourceGetTypeWithURL(CFURLRef url)
 CFStringRef CGImageSourceGetTypeWithExtension(CFStringRef extension)
 {
     if (!extension) return NULL;
+    if (CFStringGetLength(extension) == 0) {
+        CFStringRef t = CFStringCreateWithCString(NULL, "public.jpeg", kCFStringEncodingUTF8);
+        return t ? (CFStringRef)CFBridgingRelease(t) : NULL;
+    }
     char buf[64];
     if (!CFStringGetCString(extension, buf, sizeof buf, kCFStringEncodingUTF8)) return NULL;
     for (char *c = buf; *c; c++) if (*c >= 'A' && *c <= 'Z') *c += 32;
