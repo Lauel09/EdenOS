@@ -1,0 +1,23 @@
+cn-printable: idx=0 len=5 hex=68656c6c6f
+two-rdn-cn-last: idx=1 len=6 hex=7365636f6e64
+cn-octet-then-ou: idx=1 len=4 hex=756e6974
+empty: NULL
+org-only: idx=0 len=3 hex=4f7267
+email-only: idx=0 len=5 hex=6140622e63
+unknown-printable: idx=0 len=3 hex=616e79
+unknown-binary: NULL
+cn-utf8: idx=0 len=4 hex=75746638
+cn-bmp: idx=0 len=3 hex=626d70
+cn-t61: idx=0 len=3 hex=743631
+cn-ia5: idx=0 len=3 hex=696135
+cn-general: idx=0 len=7 hex=67656e6572616c
+cn-universal: idx=0 len=9 hex=756e6976657273616c
+cn-videotex: idx=0 len=8 hex=766964656f746578
+cn-iso646: idx=0 len=6 hex=69736f363436
+cn-octet-only: NULL
+ou-before-cn: idx=1 len=4 hex=6e616d65
+cn-empty-value: idx=0 len=0 hex=
+ou-first-wins: idx=0 len=1 hex=61
+cn-last-with-ou-earlier: idx=2 len=2 hex=6332
+cn-two-in-rdn: idx=1 len=1 hex=62
+description-only: idx=0 len=4 hex=64657363
