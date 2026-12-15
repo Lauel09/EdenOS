@@ -14,6 +14,9 @@
 #include "Libinfo/libinfo_common.h"
 #include "si_module.h"
 
+#include <errno.h>
+#include <uuid/uuid.h>
+
 int _ds_running(void);
 
 LIBINFO_EXPORT
@@ -33,4 +36,32 @@ int
 _ds_running(void)
 {
 	return 0;
+}
+
+/*
+ * getsgroups_np/getwgroups_np (SDK: unistd.h). Host probe
+ * (tools/tests/C115-mprobe.c): -1/EOPNOTSUPP with *ngroups unchanged
+ * for zero, NULL and random UUIDs, and for a NULL ngroups pointer.
+ * DirectoryService is absent here just as on the probe host
+ * (dscl fails eServerError there), so no UUID can resolve; a valid
+ * user's groups remain INFO_NEEDED. Setters are not implemented.
+ */
+LIBINFO_EXPORT
+int
+getsgroups_np(int *ngroups, uuid_t uuid)
+{
+	(void)ngroups;
+	(void)uuid;
+	errno = EOPNOTSUPP;
+	return -1;
+}
+
+LIBINFO_EXPORT
+int
+getwgroups_np(int *ngroups, uuid_t uuid)
+{
+	(void)ngroups;
+	(void)uuid;
+	errno = EOPNOTSUPP;
+	return -1;
 }
