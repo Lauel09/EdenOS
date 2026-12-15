@@ -27,6 +27,20 @@
 #import <libkern/OSByteOrder.h>
 #import <stdint.h>
 
+/* The SDK declares these as endianness macros; define the real symbols. */
+#if defined(ntohl)
+#undef ntohl
+#endif
+#if defined(htonl)
+#undef htonl
+#endif
+#if defined(ntohs)
+#undef ntohs
+#endif
+#if defined(htons)
+#undef htons
+#endif
+
 LIBINFO_EXPORT
 uint32_t ntohl(uint32_t x)
 {
