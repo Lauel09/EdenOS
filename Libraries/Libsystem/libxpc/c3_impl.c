@@ -334,22 +334,17 @@ xpc_dictionary_set_connection(xpc_object_t xdict, const char *key,
 	}
 }
 
-xpc_object_t
-xpc_dictionary_get_connection(xpc_object_t xdict, const char *key)
+xpc_connection_t
+xpc_dictionary_get_connection(xpc_object_t xdict)
 {
-	xpc_object_t obj = xpc_dictionary_get_value(xdict, key);
-	struct xpc_object *xo = obj;
-	if (xo == NULL)
+	struct xpc_object *xo = xdict;
+
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_DICTIONARY)
 		return NULL;
-	if (xo->xo_xpc_type == _XPC_TYPE_CONNECTION)
-		return obj;
-	/* Host probe C174 dictconn: a locally stored endpoint (its creator is
-	 * still attached) yields no connection, but an endpoint that arrived
-	 * over the wire yields the connection the message came in on - even
-	 * when the endpoint belongs to an unrelated listener. */
-	if (xo->xo_xpc_type == _XPC_TYPE_ENDPOINT && xo->xo_remote_conn == NULL)
-		return ((struct xpc_object *)xdict)->xo_remote_conn;
-	return NULL;
+	/* SPI (one argument, like the host): the connection the message
+	 * arrived on, which is also where a reply is sent. Host probe C182
+	 * reply: non-NULL on a reply received by the requester. */
+	return ((xpc_connection_t)xo->xo_remote_conn);
 }
 
 bool

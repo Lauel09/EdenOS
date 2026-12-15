@@ -1,0 +1,33 @@
+C182 data: len=7 ptr=1 full=7 ok=1 part=3 pok=1 off7=0 off8=0 zero=0 empty_len=0 empty_ptr=0 nondata_len=0 nondata_ptr=0 nondata_get=0
+C182 array: count=11 s=s gv=1 gi=-5 gu=7 gb=1 gd=2.5 gd_str_nan=1 gdate=1000 guuid=80 gdata=2 gdata_ok=1 ga=1 gdict=1 gs_int=1 gi_str=0
+C182 array apply: all=0 visits=3 sum=3
+C182 array set: count=11 s0=R s1=S
+C182 array create: count=2 i=1 s=z
+C182 array set prim: b=1 i=-9 u=9 d=0.25
+C182 dict empty: count=0 v=1 s=1 i=0 dnan=1 data=1
+C182 dict: count=11 s=S s_on_i=1 i=-5 i_on_s=0 u=7 b=1 d=2.5 d_on_s_nan=1 t=1000 y=96 xlen=2 xok=1 a=1 o=1 a_on_s=1
+C182 dict dup: count=11 s=T
+C182 dict remove: count=10 v=1
+C182 dict apply: all=0 visits=3
+C182 dict create: count=1 a=1 b_null=1
+C182 equal prim: str=1 str_hash=1 i_u=0 i_u_hash=1 i_b=0 i_b_hash=0 null=1
+C182 copy prim: str_same=1 i_same=1 null_same=1 data_same=1
+C182 copy array: same=0 equal=1
+C182 copy array mut: orig=3 copy=4 equal=0
+C182 equal dict: eq=1 hash=1 copy_eq=1 copy_same=0
+C182 equal cross: arr_dict=0 arr_int=0 str_data=0
+C182 copy conn: copy_same=0 equal_other=0 equal_self=1
+C182 error: type=error is_error=1 equal_self=1 equal_other=0 equal_str=0 copy_same=0 hash_self=1 count=1 desc_type=string desc=Connection invalid term_type=error
+C182 reply local: create=0
+C182 reply msg1: w=0 peer_expects=0 r1=1 r2=0 got=1 ok=1 rc_null=0 gc_null=0
+C182 reply msg2: w=0 peer_expects=0 reply=0
+C182 reply sync: type=dictionary ok=4
+C182 reply msg3: w=0 got=1 type=error inv=0 intr=1
+C182 reply sync cancelled: type=error inv=1 intr=0
+C182 conn name: listener_null=1 named=1 from_ep_null=1 ctx=1 target_w=0 on_target=1
+C182 conn pre-resume: w=0 seen=1
+C182 conn cancel-pre: w=0 err=1 inv=1
+C182 conn replace: w=1 h1=0 h2=0
+C182 conn barrier: w=0,0 a=1 b=1 b_at_barrier=1
+C182 pipe: bogus_null=1 from_port=1
+C182-END cases=9

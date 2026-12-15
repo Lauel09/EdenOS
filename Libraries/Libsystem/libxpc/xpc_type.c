@@ -794,7 +794,10 @@ xpc_hash(xpc_object_t obj)
 	xo = obj;
 	switch (xo->xo_xpc_type) {
 	case _XPC_TYPE_BOOL:
-		return (xpc_data_hash((const uint8_t *)&xo->xo_bool, 1));
+		/* Host probe C182: BOOL hashes are the host's singleton
+		 * constants, not the INT64 byte hash (which would make true
+		 * and 1 collide). */
+		return (xo->xo_bool ? 0xB001 : 0x100B);
 
 	case _XPC_TYPE_INT64:
 	case _XPC_TYPE_DATE:

@@ -605,6 +605,26 @@ xpc_connection_send_barrier(xpc_connection_t xconn, dispatch_block_t barrier)
 	xpc_connection_send_async(conn, barrier);
 }
 
+/* A client observes INTERRUPTED when its server side goes away: its
+ * event handler gets the error once and outstanding replies fail with it
+ * (host probes C174 cancel2, C182 reply). The connection stays usable. */
+static void
+xpc_connection_interrupt_client(struct xpc_connection *client)
+{
+	xpc_connection_fail_pending(client, XPC_ERROR_CONNECTION_INTERRUPTED);
+	if (client->xc_handler != NULL &&
+	    (client->xc_flags & XPC_CONNECTION_INVALID_SENT) == 0 &&
+	    xpc_connection_claim_flag(client, XPC_CONNECTION_ERROR_SENT)) {
+		xpc_retain((xpc_object_t)client);
+		dispatch_async(client->xc_target_queue, ^{
+			if (client->xc_handler != NULL)
+				client->xc_handler(
+				    XPC_ERROR_CONNECTION_INTERRUPTED);
+			xpc_release((xpc_object_t)client);
+		});
+	}
+}
+
 void
 xpc_connection_cancel(xpc_connection_t connection)
 {
@@ -708,21 +728,31 @@ xpc_connection_cancel(xpc_connection_t connection)
 			xpc_release((xpc_object_t)client);
 			continue;
 		}
-		xpc_connection_fail_pending(client,
-		    XPC_ERROR_CONNECTION_INTERRUPTED);
-		if (client->xc_handler != NULL &&
-		    (client->xc_flags & XPC_CONNECTION_INVALID_SENT) == 0 &&
-		    xpc_connection_claim_flag(client,
-			XPC_CONNECTION_ERROR_SENT)) {
-			xpc_retain((xpc_object_t)client);
-			dispatch_async(client->xc_target_queue, ^{
-				if (client->xc_handler != NULL)
-					client->xc_handler(
-					    XPC_ERROR_CONNECTION_INTERRUPTED);
-				xpc_release((xpc_object_t)client);
-			});
-		}
+		xpc_connection_interrupt_client(client);
 		xpc_release((xpc_object_t)client);
+	}
+
+	/* A peer going away interrupts its client: the client's receive
+	 * port is the peer's remote port. A later explicit cancel still
+	 * delivers INVALID (host probe C182 reply msg3). */
+	if (conn->xc_is_peer && conn->xc_parent != NULL) {
+		struct xpc_connection *client = NULL, *cand;
+
+		pthread_mutex_lock(&xpc_conn_lock);
+		TAILQ_FOREACH(cand, &conn->xc_parent->xc_clients,
+		    xc_client_link) {
+			if (xpc_get_transport()->xt_port_compare(
+			    conn->xc_remote_port, cand->xc_local_port)) {
+				client = cand;
+				xpc_retain((xpc_object_t)cand);
+				break;
+			}
+		}
+		pthread_mutex_unlock(&xpc_conn_lock);
+		if (client != NULL) {
+			xpc_connection_interrupt_client(client);
+			xpc_release((xpc_object_t)client);
+		}
 	}
 	free(peers);
 	free(clients);

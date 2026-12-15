@@ -93,7 +93,9 @@ mach_lookup(const char *name, xpc_port_t *local, xpc_port_t *remote)
 	}
 
 	kr = bootstrap_look_up(bootstrap_port, name, &rmp);
-	if (kr != KERN_SUCCESS) {
+	if (kr != KERN_SUCCESS || !MACH_PORT_VALID(rmp)) {
+		/* A "success" with no port is a failure: a pipe to a null
+		 * port can never work (host: unknown name returns NULL). */
 		debugf("bootstrap_look_up failed kr=%d", kr);
 		mach_trace("B14MACH lookup name=%s kr=%d\n", name, kr);
 		errno = EBUSY;
