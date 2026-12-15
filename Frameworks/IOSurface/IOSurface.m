@@ -810,6 +810,12 @@ static int32_t Z2CatAdd(__IOSurface *s, uint32_t cat, int32_t d, int32_t *oldp) 
     if (oldp) *oldp = old;
     return n;
 }
+/* Live IOSurfaceWiringAssertion objects per surface ID, this process. */
+static CFMutableDictionaryRef Z2WireCounts(void) {
+    static CFMutableDictionaryRef d = NULL;
+    if (!d) d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    return d;
+}
 static kern_return_t Z2CallOut1(uint32_t sel, uint64_t in0, uint64_t *out0) {
     io_connect_t c = Z2Conn();
     if (!c) return KERN_FAILURE;
@@ -1006,7 +1012,7 @@ static BOOL Z2FillSurface(__IOSurface *s, CFDictionaryRef properties, __IOSurfac
        zero bytesPerElement, one zero dimension, a plane list without top
        dimensions, a plane without width/height or a nonzero plane base all
        yield NULL; explicit allocSize must cover the last row's pixels. */
-    if (wv < 0 || hv < 0 || bpev <= 0 || ewv <= 0 || ehv <= 0 || offv < 0) return NO;
+    if (wv < 0 || hv < 0 || bpev <= 0 || bpev > 65535 || ewv <= 0 || ehv <= 0 || offv < 0) return NO;
     size_t w = (size_t)wv, h = (size_t)hv, bpe = (size_t)bpev, ew = (size_t)ewv, eh = (size_t)ehv, off = (size_t)offv;
     /* Host-measured asymmetric zero rule: height 0 with nonzero width
        always fails; width 0 needs an allocation (for a child, the
@@ -1111,19 +1117,32 @@ static BOOL Z2FillSurface(__IOSurface *s, CFDictionaryRef properties, __IOSurfac
                 if (first == 0) return NO;
             }
             size_t pew = (size_t)Z2Num(pd, kIOSurfacePlaneElementWidth, 1);
+            long long pehv = Z2Num(pd, kIOSurfacePlaneElementHeight, 1);
+            if (pehv <= 0) return NO;
+            size_t peh = (size_t)pehv;
             long long pbprv = Z2Num(pd, kIOSurfacePlaneBytesPerRow, -1);
             size_t pbpr = pbprv >= 0 ? (size_t)pbprv : Z2DefaultBPR(pw, pew, pbpe);
             long long poffv = Z2Num(pd, kIOSurfacePlaneOffset, -1);
             size_t poff = poffv >= 0 ? (size_t)poffv : Z2_ALIGN(i ? end : off2, Z2_PAGE);
             long long psizev = Z2Num(pd, kIOSurfacePlaneSize, -1);
-            size_t psize = psizev >= 0 ? (size_t)psizev : pbpr * ph;
+            /* Host-measured: the default plane size covers the element
+               rows, ceil(ph/peh) rows of bytesPerRow. */
+            size_t psize = psizev >= 0 ? (size_t)psizev : pbpr * ((ph + peh - 1) / peh);
             long long pbasev = Z2Num(pd, kIOSurfacePlaneBase, -1);
             /* Host-measured (macOS 26, 2026-12-15): a nonzero plane
                compression type makes IOSurfaceCreate fail; tile geometry
                alone is accepted and ignored. */
             if (Z2Num(pd, kIOSurfacePlaneCompressionType, 0) != 0) return NO;
-            if (pw == 0 || ph == 0 || pbpe == 0) return NO;
+            if (pw == 0 || ph == 0 || pbpe == 0 || pbpe > 65535) return NO;
             if (pbprv >= 0 && pbpr < pw * pbpe) return NO;
+            /* Host-measured: an explicit plane size must cover the last
+               element row: pbpr*(ceil(ph/peh)-1) + ceil(pw/pew)*pbpe. */
+            {
+                size_t prows = (ph + peh - 1) / peh;
+                size_t pelems = pew ? (pw + pew - 1) / pew : pw;
+                size_t preq = pbpr * (prows - 1) + pelems * pbpe;
+                if (psizev >= 0 && psize < preq) return NO;
+            }
             if (poff < end) return NO;
             if (pbasev >= 0 && (size_t)pbasev != poff) return NO;
             off2 = poff + psize;
@@ -1147,7 +1166,14 @@ static BOOL Z2FillSurface(__IOSurface *s, CFDictionaryRef properties, __IOSurfac
         total = end;
         if (!parent && allocv >= 0 && (size_t)allocv < total) return NO;
     }
-    size_t required = (h > 0) ? (s->_offset + s->_bpr * (h - 1) + w * bpe) : 0;
+    /* Host-measured: an explicit allocSize must cover the last element
+       row, counting ceil(h/eh) element rows and ceil(w/ew) elements. */
+    size_t required = 0;
+    if (h > 0) {
+        size_t prows = (h + eh - 1) / eh;
+        size_t pelems = (w + ew - 1) / ew;
+        required = s->_offset + s->_bpr * (prows - 1) + pelems * bpe;
+    }
     if (!planeInfo && !parent && allocv >= 0 && (size_t)allocv < required) return NO;
     if (parent) {
         /* Host-measured: a child shares the parent allocation; its size
@@ -1524,9 +1550,18 @@ IOSurfaceSubsampling IOSurfaceGetSubsampling(IOSurfaceRef b) {
 /* Host-measured: CreationProperties cannot be overwritten through the
    value APIs, and the three base keys cannot be removed individually. */
 static int Z2KeyIs(CFStringRef key, CFStringRef other) { return key && CFEqual(key, other); }
+/* Host-measured: HorizontalDisparityAdjustment is typed numeric; a
+   string or boolean value is ignored (the previous value stays).
+   Other keys, including IOSurfaceName, accept any value type. */
+static int Z2ValueTypeOK(CFStringRef key, CFTypeRef value) {
+    if (Z2KeyIs(key, CFSTR("HorizontalDisparityAdjustment")))
+        return value && CFGetTypeID(value) == CFNumberGetTypeID();
+    return 1;
+}
 void IOSurfaceSetValue(IOSurfaceRef b, CFStringRef key, CFTypeRef value) {
     if (!Z2Valid(b) || !key) return;
     if (Z2KeyIs(key, CFSTR("CreationProperties"))) return;
+    if (!Z2ValueTypeOK(key, value)) return;
     __IOSurface *s = (__IOSurface *)b;
     if (s->_kernel) Z2MetaRead(s);
     if (value) CFDictionarySetValue(s->_values, key, value);
@@ -1550,6 +1585,7 @@ void IOSurfaceRemoveValue(IOSurfaceRef b, CFStringRef key) {
 }
 static void Z2SetOne(const void *key, const void *value, void *ctx) {
     if (Z2KeyIs((CFStringRef)key, CFSTR("CreationProperties"))) return;
+    if (!Z2ValueTypeOK((CFStringRef)key, (CFTypeRef)value)) return;
     CFDictionarySetValue((CFMutableDictionaryRef)ctx, key, value);
 }
 void IOSurfaceSetValues(IOSurfaceRef b, CFDictionaryRef kv) {
@@ -1652,6 +1688,10 @@ IOSurfaceRef IOSurfaceLookupFromMachPort(mach_port_t port) {
         }
         if (held) return Z2Wrapper((__IOSurface *)held);
     }
+    /* Host-measured: the task port is never a surface port.  It can pass
+       the send-rights gate below, and the watcher query would block
+       sending to it, so reject it up front. */
+    if (port == mach_task_self()) return NULL;
     {
         uint64_t kid = Z2PortTableGet(port);
         if (kid) {
@@ -1719,7 +1759,12 @@ size_t IOSurfaceGetPropertyAlignment(CFStringRef p) {
 }
 size_t IOSurfaceAlignProperty(CFStringRef property, size_t value) {
     size_t a = IOSurfaceGetPropertyAlignment(property);
-    return a > 1 ? Z2_ALIGN(value, a) : value;
+    if (a <= 1) return value;
+    /* Host-measured: the alignment is computed on the low 32 bits of
+       the value, wrapping at 2^32 (0xFFFFFFFF aligns to 0). */
+    uint32_t v = (uint32_t)value;
+    uint32_t r = (v + (uint32_t)(a - 1)) & ~(uint32_t)(a - 1);
+    return (size_t)r;
 }
 size_t IOSurfaceGetPropertyMaximum(CFStringRef p) {
     if (!p) return 0;
@@ -1967,8 +2012,8 @@ uint32_t IOSurfaceGetProhibitUseCount(IOSurfaceRef b) {
     return 0;
 }
 uint32_t IOSurfaceGetWiringAssertionCount(IOSurfaceRef b) {
-    (void)b;
-    return 0;
+    if (!Z2Valid(b)) return 0;
+    return (uint32_t)Z2CountGet(Z2WireCounts(), ((__IOSurface *)b)->_id);
 }
 uint32_t IOSurfaceGetTileFormat(IOSurfaceRef b) {
     return Z2Valid(b) ? ((__IOSurface *)b)->_tilefmt : 0;
@@ -2330,11 +2375,19 @@ static id Z2Autoreleased(CFTypeRef v) {
 @implementation IOSurfaceWiringAssertion
 - (instancetype)initWithIOSurface:(IOSurfaceRef)surface {
     self = [super init];
-    if (self) _surface = surface ? (IOSurfaceRef)CFRetain(surface) : NULL;
+    if (self) {
+        _surface = surface ? (IOSurfaceRef)CFRetain(surface) : NULL;
+        if (_surface && Z2Valid(_surface))
+            Z2CountAdd(Z2WireCounts(), ((__IOSurface *)_surface)->_id, 1, NULL);
+    }
     return self;
 }
 - (void)dealloc {
-    if (_surface) CFRelease(_surface);
+    if (_surface) {
+        if (Z2Valid(_surface))
+            Z2CountAdd(Z2WireCounts(), ((__IOSurface *)_surface)->_id, -1, NULL);
+        CFRelease(_surface);
+    }
     [super dealloc];
 }
 @end

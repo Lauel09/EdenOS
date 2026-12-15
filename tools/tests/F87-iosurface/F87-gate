@@ -1,0 +1,33 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+probe=/usr/local/bin/f87-probe
+gold=/usr/local/share/f87-golden.txt
+act=/tmp/f87-act.$$
+raw=/tmp/f87-raw.$$
+trap 'rm -f "$act" "$raw"' EXIT INT TERM
+if [ ! -x "$probe" ] || [ ! -f "$gold" ]; then
+    echo "F87-GATE FAIL missing probe or golden"
+    exit 1
+fi
+"$probe" > "$raw" 2>&1
+grep '^F87 ' "$raw" > "$act" || true
+awk '!/^F87/ && NR <= 8' "$raw"
+grep '^F87X' "$raw" || true
+echo "F87-DIAG lines=$(wc -l < "$act" | tr -d ' ') last=$(awk 'END{print}' "$act")"
+if ! awk -v act="$act" '
+BEGIN { while ((getline l < act) > 0) A[++n] = l }
+{ G[++m] = $0 }
+END {
+    bad = 0
+    if (m != n) { printf "F87-GATE FAIL linecount host=%d guest=%d\n", m, n; bad = 1 }
+    for (i = 1; i <= m && i <= n; i++) {
+        if (G[i] == A[i]) continue
+        printf "F87-GATE DIFF host=[%s] guest=[%s]\n", G[i], A[i]
+        bad = 1
+    }
+    exit bad
+}' "$gold"; then
+    echo "F87-GATE FAIL golden"
+    exit 1
+fi
+echo "F87-GATE PASS checks=$(wc -l < "$act" | tr -d ' ')"
