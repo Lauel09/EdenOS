@@ -1,0 +1,716 @@
+ec-key: nonnull
+ec-key: block=32
+ec-key-attrs: count=23
+ec-key-attrs: key=asen value: bool=0
+ec-key-attrs: key=bsiz value: num=256
+ec-key-attrs: key=class value: utf8[4]=keys
+ec-key-attrs: key=decr value: bool=0
+ec-key-attrs: key=drve value: bool=0
+ec-key-attrs: key=encr value: bool=1
+ec-key-attrs: key=esiz value: num=256
+ec-key-attrs: key=extr value: bool=1
+ec-key-attrs: key=kcls value: utf8[1]=0
+ec-key-attrs: key=klbl value: len=20 hex=7414010baa0c0806a48f85352aa3e725685b19d5
+ec-key-attrs: key=modi value: bool=1
+ec-key-attrs: key=next value: bool=0
+ec-key-attrs: key=perm value: bool=1
+ec-key-attrs: key=priv value: bool=1
+ec-key-attrs: key=sens value: bool=0
+ec-key-attrs: key=sign value: bool=0
+ec-key-attrs: key=snrc value: bool=0
+ec-key-attrs: key=type value: utf8[2]=73
+ec-key-attrs: key=unwp value: bool=0
+ec-key-attrs: key=v_Data value: len=65 hex=04d2475bf4b54d4b656b5a68082066f7581c6c99fa7c29ace42bb6a88a4888b0f34c7714adecce0f91cfd8bb43f498cca52c95942d62b901d95d488b88ccc68f80
+ec-key-attrs: key=vrfy value: bool=1
+ec-key-attrs: key=vyrc value: bool=0
+ec-key-attrs: key=wrap value: bool=1
+ec-key-ext: len=65 hex=04d2475bf4b54d4b656b5a68082066f7581c6c99fa7c29ace42bb6a88a4888b0f34c7714adecce0f91cfd8bb43f498cca52c95942d62b901d95d488b88ccc68f80
+ec-key-pub: nonnull
+ec-key-pub-ext: len=65 hex=04d2475bf4b54d4b656b5a68082066f7581c6c99fa7c29ace42bb6a88a4888b0f34c7714adecce0f91cfd8bb43f498cca52c95942d62b901d95d488b88ccc68f80
+ec-key-pub-attrs: count=23
+ec-key-pub-attrs: key=asen value: bool=0
+ec-key-pub-attrs: key=bsiz value: num=256
+ec-key-pub-attrs: key=class value: utf8[4]=keys
+ec-key-pub-attrs: key=decr value: bool=0
+ec-key-pub-attrs: key=drve value: bool=0
+ec-key-pub-attrs: key=encr value: bool=1
+ec-key-pub-attrs: key=esiz value: num=256
+ec-key-pub-attrs: key=extr value: bool=1
+ec-key-pub-attrs: key=kcls value: utf8[1]=0
+ec-key-pub-attrs: key=klbl value: len=20 hex=7414010baa0c0806a48f85352aa3e725685b19d5
+ec-key-pub-attrs: key=modi value: bool=1
+ec-key-pub-attrs: key=next value: bool=0
+ec-key-pub-attrs: key=perm value: bool=1
+ec-key-pub-attrs: key=priv value: bool=1
+ec-key-pub-attrs: key=sens value: bool=0
+ec-key-pub-attrs: key=sign value: bool=0
+ec-key-pub-attrs: key=snrc value: bool=0
+ec-key-pub-attrs: key=type value: utf8[2]=73
+ec-key-pub-attrs: key=unwp value: bool=0
+ec-key-pub-attrs: key=v_Data value: len=65 hex=04d2475bf4b54d4b656b5a68082066f7581c6c99fa7c29ace42bb6a88a4888b0f34c7714adecce0f91cfd8bb43f498cca52c95942d62b901d95d488b88ccc68f80
+ec-key-pub-attrs: key=vrfy value: bool=1
+ec-key-pub-attrs: key=vyrc value: bool=0
+ec-key-pub-attrs: key=wrap value: bool=1
+ec-key-alg[verify-ecdsa256]: 1
+ec-key-alg[verify-ecdsa384]: 1
+ec-key-alg[sign-ecdsa256]: 0
+ec-key-alg[verify-rsa256]: 0
+ec-key-alg[encrypt-rsa]: 0
+ec-key-alg[keyexchange-ecdh]: 0
+ec-import-src: len=65
+ec-import: nonnull err=0 block=32
+ec-import-roundtrip: match=1
+norm[leaf-rsa]:
+norm-issuer: len=161 hex=30819e310b30090603550406130255533113301106035504080c0a43616c69666f726e69613112301006035504070c09437570657274696e6f31163014060355040a0c0d4564656e2054657374204f726731123010060355040b0c095465737420556e69743119301706035504030c106c6561662e6578616d706c652e636f6d311f301d06092a864886f70d01090116106c656166406578616d706c652e636f...
+norm-subject: len=161 hex=30819e310b30090603550406130255533113301106035504080c0a43616c69666f726e69613112301006035504070c09437570657274696e6f31163014060355040a0c0d4564656e2054657374204f726731123010060355040b0c095465737420556e69743119301706035504030c106c6561662e6578616d706c652e636f6d311f301d06092a864886f70d01090116106c656166406578616d706c652e636f...
+norm[ca-ec]:
+norm-issuer: len=72 hex=3046310b300906035504061302444531123010060355040a0c094564656e20526f6f74310c300a060355040b0c03504b493115301306035504030c0c4564656e2054657374204341
+norm-subject: len=72 hex=3046310b300906035504061302444531123010060355040a0c094564656e20526f6f74310c300a060355040b0c03504b493115301306035504030c0c4564656e2054657374204341
+norm[expired-rsa]:
+norm-issuer: len=63 hex=303d310b30090603550406130255533110300e060355040a0c074f6c64204f7267311c301a06035504030c13657870697265642e6578616d706c652e636f6d
+norm-subject: len=63 hex=303d310b30090603550406130255533110300e060355040a0c074f6c64204f7267311c301a06035504030c13657870697265642e6578616d706c652e636f6d
+norm[future-rsa]:
+norm-issuer: len=62 hex=303c310b30090603550406130255533110300e060355040a0c074e6577204f7267311b301906035504030c126675747572652e6578616d706c652e636f6d
+norm-subject: len=62 hex=303c310b30090603550406130255533110300e060355040a0c074e6577204f7267311b301906035504030c126675747572652e6578616d706c652e636f6d
+norm[nosan-cn]:
+norm-issuer: len=81 hex=304f310b300906035504061302465231133011060355040a0c0a4e6f2053414e204f7267310f300d060355040b0c06556e69742041311a301806035504030c116e6f73616e2e6578616d706c652e6f7267
+norm-subject: len=81 hex=304f310b300906035504061302465231133011060355040a0c0a4e6f2053414e204f7267310f300d060355040b0c06556e69742041311a301806035504030c116e6f73616e2e6578616d706c652e6f7267
+norm[multi-cn]:
+norm-issuer: len=118 hex=3074310b300906035504061302474231123010060355040a0c094d756c7469204f72673116301406035504030c0d66697273742e6578616d706c653117301506035504030c0e7365636f6e642e6578616d706c653120301e06092a864886f70d01090116116d756c7469406578616d706c652e6e6574
+norm-subject: len=118 hex=3074310b300906035504061302474231123010060355040a0c094d756c7469204f72673116301406035504030c0d66697273742e6578616d706c653117301506035504030c0e7365636f6e642e6578616d706c653120301e06092a864886f70d01090116116d756c7469406578616d706c652e6e6574
+norm[san-only]:
+norm-issuer: len=2 hex=3000
+norm-subject: len=2 hex=3000
+norm[desc-cn]:
+norm-issuer: len=88 hex=3056310b30090603550406130255533111300f060355040a0c0844657363204f72673119301706035504030c10646573632e6578616d706c652e636f6d31193017060355040d0c10536f6d65204465736372697074696f6e
+norm-subject: len=88 hex=3056310b30090603550406130255533111300f060355040a0c0844657363204f72673119301706035504030c10646573632e6578616d706c652e636f6d31193017060355040d0c10536f6d65204465736372697074696f6e
+norm[email-order]:
+norm-issuer: len=74 hex=3048310b30090603550406130255533119301706035504030c106d61696c2e6578616d706c652e636f6d311e301c06092a864886f70d010901160f737562406578616d706c652e636f6d
+norm-subject: len=74 hex=3048310b30090603550406130255533119301706035504030c106d61696c2e6578616d706c652e636f6d311e301c06092a864886f70d010901160f737562406578616d706c652e636f6d
+policy[ssl-server]: nonnull
+name: utf8[9]=sslServer
+oid: utf8[24]=1.2.840.113635.100.1.3.1
+props: count=2
+props: key=SecPolicyName value: utf8[11]=example.com
+props: key=SecPolicyOid value: utf8[22]=1.2.840.113635.100.1.3
+policy[ssl-client]: nonnull
+name: utf8[9]=sslClient
+oid: utf8[24]=1.2.840.113635.100.1.3.2
+props: count=2
+props: key=SecPolicyClient value: bool=1
+props: key=SecPolicyOid value: utf8[22]=1.2.840.113635.100.1.3
+policy[ssl-wildcard]: nonnull
+name: utf8[9]=sslServer
+oid: utf8[24]=1.2.840.113635.100.1.3.1
+props: count=2
+props: key=SecPolicyName value: utf8[13]=*.example.com
+props: key=SecPolicyOid value: utf8[22]=1.2.840.113635.100.1.3
+policy[ssl-empty-host]: nonnull
+name: utf8[9]=sslServer
+oid: utf8[24]=1.2.840.113635.100.1.3.1
+props: count=2
+props: key=SecPolicyName value: utf8[0]=
+props: key=SecPolicyOid value: utf8[22]=1.2.840.113635.100.1.3
+policy[rev-0]: NULL
+policy[rev-1]: nonnull
+name: utf8[10]=revocation
+oid: utf8[23]=1.2.840.113635.100.1.21
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.21
+policy[rev-2]: nonnull
+name: utf8[10]=revocation
+oid: utf8[23]=1.2.840.113635.100.1.21
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.21
+policy[rev-4]: nonnull
+name: utf8[10]=revocation
+oid: utf8[23]=1.2.840.113635.100.1.21
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.21
+policy[rev-8]: nonnull
+name: utf8[10]=revocation
+oid: utf8[23]=1.2.840.113635.100.1.21
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.21
+policy[rev-16]: nonnull
+name: utf8[10]=revocation
+oid: utf8[23]=1.2.840.113635.100.1.21
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.21
+policy[rev-3]: nonnull
+name: utf8[10]=revocation
+oid: utf8[23]=1.2.840.113635.100.1.21
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.21
+policy[rev-15]: nonnull
+name: utf8[10]=revocation
+oid: utf8[23]=1.2.840.113635.100.1.21
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.21
+policy[oid-basic]: NULL
+policy[oid-ssl]: nonnull
+name: utf8[9]=sslServer
+oid: utf8[24]=1.2.840.113635.100.1.3.1
+props: count=1
+props: key=SecPolicyOid value: utf8[22]=1.2.840.113635.100.1.3
+policy[oid-pkix]: NULL
+policy[props-basic]: nonnull
+name: utf8[9]=basicX509
+oid: utf8[22]=1.2.840.113635.100.1.2
+props: count=1
+props: key=SecPolicyOid value: utf8[22]=1.2.840.113635.100.1.2
+policy[props-ssl]: nonnull
+name: utf8[9]=sslServer
+oid: utf8[24]=1.2.840.113635.100.1.3.1
+props: count=1
+props: key=SecPolicyOid value: utf8[22]=1.2.840.113635.100.1.3
+policy[props-rev]: nonnull
+name: utf8[10]=revocation
+oid: utf8[23]=1.2.840.113635.100.1.21
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.21
+policy[props-mas]: nonnull
+name: utf8[18]=MacAppStoreReceipt
+oid: utf8[23]=1.2.840.113635.100.1.19
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.19
+req[identifier "com.eden.test"]: status=0 nonnull=1
+req-str-status: 0
+req-str: utf8[26]=identifier "com.eden.test"
+req-data-status: 0
+req-data: len=36 hex=fade0c000000002400000001000000020000000d636f6d2e6564656e2e74657374000000
+req[anchor apple generic]: status=0 nonnull=1
+req-str-status: 0
+req-str: utf8[20]=anchor apple generic
+req-data-status: 0
+req-data: len=16 hex=fade0c0000000010000000010000000f
+req[certificate leaf[subject.CN] = "Test"]: status=0 nonnull=1
+req-str-status: 0
+req-str: utf8[35]=certificate leaf[subject.CN] = Test
+req-data-status: 0
+req-data: len=48 hex=fade0c0000000030000000010000000b000000000000000a7375626a6563742e434e0000000000010000000454657374
+req[info[CFBundleIdentifier] = "x" and anchor apple]: status=0 nonnull=1
+req-str-status: 0
+req-str: utf8[45]=info[CFBundleIdentifier] = x and anchor apple
+req-data-status: 0
+req-data: len=60 hex=fade0c000000003c00000001000000060000000a00000012434642756e646c654964656e746966696572000000000001000000017800000000000003
+req[identifier "x" or anchor trusted]: status=0 nonnull=1
+req-str-status: 0
+req-str: utf8[30]=identifier x or anchor trusted
+req-data-status: 0
+req-data: len=32 hex=fade0c000000002000000001000000070000000200000001780000000000000d
+req[notarized]: status=0 nonnull=1
+req-str-status: 0
+req-str: utf8[9]=notarized
+req-data-status: 0
+req-data: len=16 hex=fade0c00000000100000000100000015
+req[anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists]: status=0 nonnull=1
+req-str-status: 0
+req-str: utf8[83]=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */
+req-data-status: 0
+req-data: len=48 hex=fade0c000000003000000001000000060000000f0000000e000000010000000a2a864886f76364060206000000000000
+req[cdhash H"0123456789abcdef0123456789abcdef01234567"]: status=0 nonnull=1
+req-str-status: 0
+req-str: utf8[50]=cdhash H"0123456789abcdef0123456789abcdef01234567"
+req-data-status: 0
+req-data: len=40 hex=fade0c00000000280000000100000008000000140123456789abcdef0123456789abcdef01234567
+req[garbage]: status=-67052 nonnull=0
+req[]: status=-67052 nonnull=0
+req[identifier]: status=-67052 nonnull=0
+req[anchor]: status=-67052 nonnull=0
+req[identifier "x" and]: status=-67052 nonnull=0
+hmac-md5: nonnull
+hmac-md5: len=16 hex=e8f4945510609b670c39a4202bcf4e05
+hmac-sha1: nonnull
+hmac-sha1: len=20 hex=8dc2a47abf46e679a4d410262e6cbcdd7ce6ba26
+hmac-sha256: nonnull
+hmac-sha256: len=32 hex=f8a0527000ade77911653f8d0ed7af014eb1bd4a6a468a1f8b2850911d9fa8e2
+hmac-sha384: nonnull
+hmac-sha384: len=48 hex=1d66c485831f8ffdc9d322c783588475c1c6cbf68d477666719990e2fc9bccdfc1a0417e81e9d49fffbfb5e5f2b9847c
+asn1-create: status=0 nonnull=1
+asn1-decode[oid]: status=0 len=9 hex=2a864886f70d010105
+asn1-encode[oid]: status=0 len=11 hex=06092a864886f70d010105
+asn1-decode[int]: status=0 len=3 hex=010001
+asn1-encode[int]: status=0 len=5 hex=0203010001
+asn1-decode[ia5]: status=0 len=5 hex=6564656e31
+asn1-encode[ia5]: status=0 len=7 hex=16056564656e31
+asn1-release: status=0
+err[errSecMissingQualifiedCertStatement]: msg: utf8[59]=A qualified certificate statement was expected but missing.
+err[errSecCertificateDuplicateExtension]: msg: utf8[72]=The certificate contains multiple extensions with the same extension ID.
+err[errSecCertificateIsCA]: msg: utf8[58]=The verified certificate is a CA rather than an end-entity
+err[errSecCertificateValidityPeriodTooLong]: msg: utf8[67]=The validity period in the certificate exceeds the maximum allowed.
+err[errSecCertificateNameNotAllowed]: msg: utf8[55]=The requested name is not allowed for this certificate.
+err[errSecCertificatePolicyNotAllowed]: msg: utf8[57]=The requested policy is not allowed for this certificate.
+err[errSecTimestampRevocationNotification]: msg: utf8[57]=A timestamp authority revocation notification was issued.
+err[errSecTimestampRevocationWarning]: msg: utf8[52]=A timestamp authority revocation warning was issued.
+err[errSecTimestampWaiting]: msg: utf8[35]=A timestamp transaction is waiting.
+err[errSecTimestampRejection]: msg: utf8[37]=A timestamp transaction was rejected.
+err[errSecSigningTimeMissing]: msg: utf8[46]=A signing time was expected but was not found.
+err[errSecTimestampSystemFailure]: msg: utf8[62]=The timestamp request cannot be handled due to system failure.
+err[errSecTimestampAddInfoNotAvailable]: msg: utf8[54]=The additional information requested is not available.
+err[errSecTimestampUnacceptedExtension]: msg: utf8[68]=The requested extension is not supported by the Timestamp Authority.
+err[errSecTimestampUnacceptedPolicy]: msg: utf8[65]=The requested policy is not supported by the Timestamp Authority.
+err[errSecTimestampTimeNotAvailable]: msg: utf8[61]=The time source for the Timestamp Authority is not available.
+err[errSecTimestampBadDataFormat]: msg: utf8[50]=The timestamp data submitted has the wrong format.
+err[errSecTimestampBadRequest]: msg: utf8[56]=The timestamp transaction is not permitted or supported.
+err[errSecTimestampBadAlg]: msg: utf8[65]=An unrecognized or unsupported Algorithm Identifier in timestamp.
+err[errSecTimestampServiceNotAvailable]: msg: utf8[39]=The timestamp service is not available.
+err[errSecTimestampNotTrusted]: msg: utf8[30]=The timestamp was not trusted.
+err[errSecTimestampInvalid]: msg: utf8[28]=The timestamp was not valid.
+err[errSecTimestampMissing]: msg: utf8[43]=A timestamp was expected but was not found.
+err[errSecExtendedKeyUsageNotCritical]: msg: utf8[57]=The extended key usage extension was not marked critical.
+err[errSecMissingRequiredExtension]: msg: utf8[44]=A required certificate extension is missing.
+err[errSecInvalidModifyMode]: msg: utf8[29]=The modify mode is not valid.
+err[errSecInvalidNewOwner]: msg: utf8[27]=The new owner is not valid.
+err[errSecInvalidIndexInfo]: msg: utf8[35]=The index information is not valid.
+err[errSecInvalidAccessRequest]: msg: utf8[32]=The access request is not valid.
+err[errSecInvalidDBLocation]: msg: utf8[35]=The database location is not valid.
+err[errSecUnsupportedOperator]: msg: utf8[30]=The operator is not supported.
+err[errSecUnsupportedNumSelectionPreds]: msg: utf8[52]=The number of selection predicates is not supported.
+err[errSecUnsupportedQueryLimits]: msg: utf8[35]=The query limits are not supported.
+err[errSecMissingValue]: msg: utf8[29]=A missing value was detected.
+err[errSecDatastoreIsOpen]: msg: utf8[23]=The data store is open.
+err[errSecDatabaseLocked]: msg: utf8[23]=The database is locked.
+err[errSecInvalidParsingModule]: msg: utf8[33]=The parsing module was not valid.
+err[errSecIncompatibleFieldFormat]: msg: utf8[34]=The field format was incompatible.
+err[errSecFieldSpecifiedMultiple]: msg: utf8[31]=Too many fields were specified.
+err[errSecUnsupportedNumRecordTypes]: msg: utf8[44]=The number of record types is not supported.
+err[errSecUnsupportedNumIndexes]: msg: utf8[39]=The number of indexes is not supported.
+err[errSecUnsupportedNumAttributes]: msg: utf8[42]=The number of attributes is not supported.
+err[errSecUnsupportedLocality]: msg: utf8[30]=The locality is not supported.
+err[errSecUnsupportedIndexInfo]: msg: utf8[39]=The index information is not supported.
+err[errSecUnsupportedFieldFormat]: msg: utf8[34]=The field format is not supported.
+err[errSecNoFieldValues]: msg: utf8[30]=No field values were detected.
+err[errSecInvalidCRLIndex]: msg: utf8[28]=The CRL index was not valid.
+err[errSecInvalidBundleInfo]: msg: utf8[37]=The bundle information was not valid.
+err[errSecRequestDescriptor]: msg: utf8[37]=The request descriptor was not valid.
+err[errSecInvalidRequestor]: msg: utf8[28]=The requestor was not valid.
+err[errSecInvalidValidityPeriod]: msg: utf8[34]=The validity period was not valid.
+err[errSecInvalidEncoding]: msg: utf8[27]=The encoding was not valid.
+err[errSecInvalidTupleCredentials]: msg: utf8[36]=The tuple credentials are not valid.
+err[errSecInvalidBaseACLs]: msg: utf8[28]=The base ACLs are not valid.
+err[errSecInvalidTupleGroup]: msg: utf8[30]=The tuple group was not valid.
+err[errSecUnsupportedService]: msg: utf8[29]=The service is not supported.
+err[errSecUnsupportedAddressType]: msg: utf8[34]=The address type is not supported.
+err[errSecRequestRejected]: msg: utf8[25]=The request was rejected.
+err[errSecRequestLost]: msg: utf8[21]=The request was lost.
+err[errSecRejectedForm]: msg: utf8[37]=The trust policy had a rejected form.
+err[errSecNoDefaultAuthority]: msg: utf8[34]=No default authority was detected.
+err[errSecNotTrusted]: msg: utf8[32]=The certificate was not trusted.
+err[errSecMultipleValuesUnsupported]: msg: utf8[34]=Multiple values are not supported.
+err[errSecInvalidTuple]: msg: utf8[24]=The tuple was not valid.
+err[errSecInvalidStopOnPolicy]: msg: utf8[33]=The stop-on policy was not valid.
+err[errSecInvalidResponseVector]: msg: utf8[34]=The response vector was not valid.
+err[errSecInvalidRequestInputs]: msg: utf8[33]=The request inputs are not valid.
+err[errSecInvalidReason]: msg: utf8[38]=The trust policy reason was not valid.
+err[errSecInvalidTimeString]: msg: utf8[33]=The time specified was not valid.
+err[errSecInvalidPolicyIdentifiers]: msg: utf8[37]=The policy identifiers are not valid.
+err[errSecInvalidIndex]: msg: utf8[24]=The index was not valid.
+err[errSecInvalidIdentifier]: msg: utf8[29]=The identifier was not valid.
+err[errSecInvalidID]: msg: utf8[21]=The ID was not valid.
+err[errSecInvalidFormType]: msg: utf8[28]=The form type was not valid.
+err[errSecInvalidCRL]: msg: utf8[22]=The CRL was not valid.
+err[errSecInvalidCRLType]: msg: utf8[27]=The CRL type was not valid.
+err[errSecInvalidCRLEncoding]: msg: utf8[31]=The CRL encoding was not valid.
+err[errSecInvalidCRLAuthority]: msg: utf8[32]=The CRL authority was not valid.
+err[errSecInvalidCertAuthority]: msg: utf8[40]=The certificate authority was not valid.
+err[errSecVerifyActionFailed]: msg: utf8[27]=A verify action has failed.
+err[errSecInvalidAuthority]: msg: utf8[28]=The authority was not valid.
+err[errSecInvalidAction]: msg: utf8[25]=The action was not valid.
+err[errSecInsufficientCredentials]: msg: utf8[39]=Insufficient credentials were detected.
+err[errSecCertificateSuspended]: msg: utf8[30]=The certificate was suspended.
+err[errSecCertificateRevoked]: msg: utf8[28]=The certificate was revoked.
+err[errSecCertificateNotValidYet]: msg: utf8[33]=The certificate is not yet valid.
+err[errSecCertificateExpired]: msg: utf8[36]=An expired certificate was detected.
+err[errSecCertificateCannotOperate]: msg: utf8[31]=The certificate cannot operate.
+err[errSecInvalidCRLGroup]: msg: utf8[34]=An invalid CRL group was detected.
+err[errSecInvalidDigestAlgorithm]: msg: utf8[41]=An invalid digest algorithm was detected.
+err[errSecAlreadyLoggedIn]: msg: utf8[30]=The user is already logged in.
+err[errSecInvalidLoginName]: msg: utf8[35]=An invalid login name was detected.
+err[errSecDeviceVerifyFailed]: msg: utf8[43]=A device verification failure has occurred.
+err[errSecPublicKeyInconsistent]: msg: utf8[32]=The public key was inconsistent.
+err[errSecBlockSizeMismatch]: msg: utf8[31]=A block size mismatch occurred.
+err[errSecQuerySizeUnknown]: msg: utf8[26]=The query size is unknown.
+err[errSecVerifyFailed]: msg: utf8[50]=A cryptographic verification failure has occurred.
+err[errSecStagedOperationNotStarted]: msg: utf8[35]=A staged operation was not started.
+err[errSecStagedOperationInProgress]: msg: utf8[34]=A staged operation is in progress.
+err[errSecMissingAttributeWrappedKeyFormat]: msg: utf8[43]=A wrapped key format attribute was missing.
+err[errSecInvalidAttributeWrappedKeyFormat]: msg: utf8[45]=A wrapped key format attribute was not valid.
+err[errSecMissingAttributeSymmetricKeyFormat]: msg: utf8[45]=A symmetric key format attribute was missing.
+err[errSecInvalidAttributeSymmetricKeyFormat]: msg: utf8[47]=A symmetric key format attribute was not valid.
+err[errSecMissingAttributePrivateKeyFormat]: msg: utf8[43]=A private key format attribute was missing.
+err[errSecInvalidAttributePrivateKeyFormat]: msg: utf8[45]=A private key format attribute was not valid.
+err[errSecMissingAttributePublicKeyFormat]: msg: utf8[42]=A public key format attribute was missing.
+err[errSecInvalidAttributePublicKeyFormat]: msg: utf8[44]=A public key format attribute was not valid.
+err[errSecMissingAttributeAccessCredentials]: msg: utf8[44]=An access credentials attribute was missing.
+err[errSecInvalidAttributeAccessCredentials]: msg: utf8[46]=An access credentials attribute was not valid.
+err[errSecMissingAttributeDLDBHandle]: msg: utf8[40]=A database handle attribute was missing.
+err[errSecInvalidAttributeDLDBHandle]: msg: utf8[42]=A database handle attribute was not valid.
+err[errSecMissingAttributeIterationCount]: msg: utf8[41]=An iteration count attribute was missing.
+err[errSecInvalidAttributeIterationCount]: msg: utf8[43]=An iteration count attribute was not valid.
+err[errSecMissingAttributeSubprime]: msg: utf8[33]=A subprime attribute was missing.
+err[errSecInvalidAttributeSubprime]: msg: utf8[35]=A subprime attribute was not valid.
+err[errSecMissingAttributeBase]: msg: utf8[29]=A base attribute was missing.
+err[errSecInvalidAttributeBase]: msg: utf8[31]=A base attribute was not valid.
+err[errSecMissingAttributePrime]: msg: utf8[30]=A prime attribute was missing.
+err[errSecInvalidAttributePrime]: msg: utf8[32]=A prime attribute was not valid.
+err[errSecMissingAttributeVersion]: msg: utf8[32]=A version attribute was missing.
+err[errSecInvalidAttributeVersion]: msg: utf8[34]=A version attribute was not valid.
+err[errSecMissingAttributeEndDate]: msg: utf8[34]=An end date attribute was missing.
+err[errSecInvalidAttributeEndDate]: msg: utf8[36]=An end date attribute was not valid.
+err[errSecMissingAttributeStartDate]: msg: utf8[35]=A start date attribute was missing.
+err[errSecInvalidAttributeStartDate]: msg: utf8[37]=A start date attribute was not valid.
+err[errSecMissingAttributeEffectiveBits]: msg: utf8[40]=An effective bits attribute was missing.
+err[errSecInvalidAttributeEffectiveBits]: msg: utf8[42]=An effective bits attribute was not valid.
+err[errSecMissingAttributeMode]: msg: utf8[29]=A mode attribute was missing.
+err[errSecInvalidAttributeMode]: msg: utf8[31]=A mode attribute was not valid.
+err[errSecMissingAttributeKeyType]: msg: utf8[33]=A key type attribute was missing.
+err[errSecInvalidAttributeKeyType]: msg: utf8[35]=A key type attribute was not valid.
+err[errSecMissingAttributeLabel]: msg: utf8[30]=A label attribute was missing.
+err[errSecInvalidAttributeLabel]: msg: utf8[32]=A label attribute was not valid.
+err[errSecMissingAlgorithmParms]: msg: utf8[46]=An algorithm parameters attribute was missing.
+err[errSecInvalidAlgorithmParms]: msg: utf8[48]=An algorithm parameters attribute was not valid.
+err[errSecMissingAttributeRounds]: msg: utf8[43]=The number of rounds attribute was missing.
+err[errSecInvalidAttributeRounds]: msg: utf8[45]=The number of rounds attribute was not valid.
+err[errSecMissingAttributeOutputSize]: msg: utf8[37]=An output size attribute was missing.
+err[errSecInvalidAttributeOutputSize]: msg: utf8[39]=An output size attribute was not valid.
+err[errSecMissingAttributeBlockSize]: msg: utf8[35]=A block size attribute was missing.
+err[errSecInvalidAttributeBlockSize]: msg: utf8[37]=A block size attribute was not valid.
+err[errSecMissingAttributeKeyLength]: msg: utf8[35]=A key length attribute was missing.
+err[errSecInvalidAttributeKeyLength]: msg: utf8[37]=A key length attribute was not valid.
+err[errSecMissingAttributePassphrase]: msg: utf8[35]=A passphrase attribute was missing.
+err[errSecInvalidAttributePassphrase]: msg: utf8[37]=A passphrase attribute was not valid.
+err[errSecMissingAttributeSeed]: msg: utf8[29]=A seed attribute was missing.
+err[errSecInvalidAttributeSeed]: msg: utf8[31]=A seed attribute was not valid.
+err[errSecMissingAttributeRandom]: msg: utf8[38]=A random number attribute was missing.
+err[errSecInvalidAttributeRandom]: msg: utf8[40]=A random number attribute was not valid.
+err[errSecMissingAttributePadding]: msg: utf8[32]=A padding attribute was missing.
+err[errSecInvalidAttributePadding]: msg: utf8[34]=A padding attribute was not valid.
+err[errSecMissingAttributeSalt]: msg: utf8[29]=A salt attribute was missing.
+err[errSecInvalidAttributeSalt]: msg: utf8[31]=A salt attribute was not valid.
+err[errSecMissingAttributeInitVector]: msg: utf8[37]=An init vector attribute was missing.
+err[errSecInvalidAttributeInitVector]: msg: utf8[39]=An init vector attribute was not valid.
+err[errSecMissingAttributeKey]: msg: utf8[28]=A key attribute was missing.
+err[errSecInvalidAttributeKey]: msg: utf8[30]=A key attribute was not valid.
+err[errSecInvalidAlgorithm]: msg: utf8[37]=An invalid algorithm was encountered.
+err[errSecInvalidContext]: msg: utf8[35]=An invalid context was encountered.
+err[errSecInvalidOutputVector]: msg: utf8[31]=The output vector is not valid.
+err[errSecInvalidInputVector]: msg: utf8[30]=The input vector is not valid.
+err[errSecUnsupportedVectorOfBuffers]: msg: utf8[39]=The vector of buffers is not supported.
+err[errSecInvalidKeyFormat]: msg: utf8[28]=The key format is not valid.
+err[errSecUnsupportedKeyLabel]: msg: utf8[31]=The key label is not supported.
+err[errSecInvalidKeyLabel]: msg: utf8[27]=The key label is not valid.
+err[errSecUnsupportedKeyAttributeMask]: msg: utf8[40]=The key attribute mask is not supported.
+err[errSecInvalidKeyAttributeMask]: msg: utf8[36]=The key attribute mask is not valid.
+err[errSecUnsupportedKeyUsageMask]: msg: utf8[36]=The key usage mask is not supported.
+err[errSecInvalidKeyUsageMask]: msg: utf8[32]=The key usage mask is not valid.
+err[errSecUnsupportedKeySize]: msg: utf8[30]=The key size is not supported.
+err[errSecUnsupportedKeyFormat]: msg: utf8[39]=The key header format is not supported.
+err[errSecKeyHeaderInconsistent]: msg: utf8[31]=The key header is inconsistent.
+err[errSecKeyBlobTypeIncorrect]: msg: utf8[31]=The key blob type is incorrect.
+err[errSecKeyUsageIncorrect]: msg: utf8[27]=The key usage is incorrect.
+err[errSecAlgorithmMismatch]: msg: utf8[38]=An algorithm mismatch was encountered.
+err[errSecNotLoggedIn]: msg: utf8[22]=You are not logged in.
+err[errSecAttachHandleBusy]: msg: utf8[24]=The CSP handle was busy.
+err[errSecDeviceError]: msg: utf8[31]=A device error was encountered.
+err[errSecPrivilegeNotSupported]: msg: utf8[31]=The privilege is not supported.
+err[errSecOutputLengthError]: msg: utf8[39]=An output length error was encountered.
+err[errSecInputLengthError]: msg: utf8[38]=An input length error was encountered.
+err[errSecEventNotificationCallbackNotFound]: msg: utf8[45]=An event notification callback was not found.
+err[errSecModuleManagerNotFound]: msg: utf8[23]=A module was not found.
+err[errSecModuleManagerInitializeFailed]: msg: utf8[30]=A module failed to initialize.
+err[errSecAttributeNotInContext]: msg: utf8[36]=An attribute was not in the context.
+err[errSecInvalidSubServiceID]: msg: utf8[41]=An invalid subservice ID was encountered.
+err[errSecModuleNotLoaded]: msg: utf8[24]=A module was not loaded.
+err[errSecInvalidServiceMask]: msg: utf8[40]=An invalid service mask was encountered.
+err[errSecInvalidAddinFunctionTable]: msg: utf8[49]=An invalid add-in function table was encountered.
+err[errSecLibraryReferenceNotFound]: msg: utf8[34]=A library reference was not found.
+err[errSecAddinUnloadFailed]: msg: utf8[39]=The add-in unload operation has failed.
+err[errSecInvalidKeyHierarchy]: msg: utf8[41]=An invalid key hierarchy was encountered.
+err[errSecInvalidKeyRef]: msg: utf8[31]=An invalid key was encountered.
+err[errSecAddinLoadFailed]: msg: utf8[37]=The add-in load operation has failed.
+err[errSecEMMUnloadFailed]: msg: utf8[26]=The EMM unload has failed.
+err[errSecEMMLoadFailed]: msg: utf8[24]=The EMM load has failed.
+err[errSecInvalidPVC]: msg: utf8[31]=An invalid PVC was encountered.
+err[errSecPVCAlreadyConfigured]: msg: utf8[30]=The PVC is already configured.
+err[errSecInvalidScope]: msg: utf8[33]=An invalid scope was encountered.
+err[errSecPrivilegeNotGranted]: msg: utf8[30]=The privilege was not granted.
+err[errSecIncompatibleVersion]: msg: utf8[40]=An incompatible version was encountered.
+err[errSecInvalidSampleValue]: msg: utf8[40]=An invalid sample value was encountered.
+err[errSecInvalidACL]: msg: utf8[31]=An invalid ACL was encountered.
+err[errSecInvalidRecord]: msg: utf8[34]=An invalid record was encountered.
+err[errSecInvalidAccessCredentials]: msg: utf8[44]=Invalid access credentials were encountered.
+err[errSecACLChangeFailed]: msg: utf8[35]=An ACL change operation has failed.
+err[errSecACLAddFailed]: msg: utf8[32]=An ACL add operation has failed.
+err[errSecACLReplaceFailed]: msg: utf8[36]=An ACL replace operation has failed.
+err[errSecACLDeleteFailed]: msg: utf8[35]=An ACL delete operation has failed.
+err[errSecCallbackFailed]: msg: utf8[22]=A callback has failed.
+err[errSecInvalidValue]: msg: utf8[30]=An invalid value was detected.
+err[errSecInvalidQuery]: msg: utf8[34]=The specified query was not valid.
+err[errSecTagNotFound]: msg: utf8[32]=The specified tag was not found.
+err[errSecInvalidCertificateGroup]: msg: utf8[45]=An invalid certificate group was encountered.
+err[errSecInvalidCertificateRef]: msg: utf8[49]=An invalid certificate reference was encountered.
+err[errSecInvalidName]: msg: utf8[32]=An invalid name was encountered.
+err[errSecInvalidSignature]: msg: utf8[37]=An invalid signature was encountered.
+err[errSecUnknownTag]: msg: utf8[31]=An unknown tag was encountered.
+err[errSecVerificationFailure]: msg: utf8[32]=A verification failure occurred.
+err[errSecInvalidNumberOfFields]: msg: utf8[45]=An invalid number of fields were encountered.
+err[errSecCRLAlreadySigned]: msg: utf8[50]=The certificate revocation list is already signed.
+err[errSecInvalidNetworkAddress]: msg: utf8[43]=An invalid network address was encountered.
+err[errSecInvalidPassthroughID]: msg: utf8[42]=An invalid passthrough ID was encountered.
+err[errSecInvalidDBList]: msg: utf8[35]=An invalid DB list was encountered.
+err[errSecInvalidHandle]: msg: utf8[34]=An invalid handle was encountered.
+err[errSecInvalidGUID]: msg: utf8[32]=An invalid GUID was encountered.
+err[errSecModuleManifestVerifyFailed]: msg: utf8[52]=A module manifest verification failure has occurred.
+err[errSecFunctionFailed]: msg: utf8[22]=A function has failed.
+err[errSecSelfCheckFailed]: msg: utf8[22]=Self-check has failed.
+err[errSecInvalidPointer]: msg: utf8[35]=An invalid pointer was encountered.
+err[errSecMDSError]: msg: utf8[46]=A Module Directory Service error has occurred.
+err[errSecInvalidData]: msg: utf8[29]=Invalid data was encountered.
+err[errSecMemoryError]: msg: utf8[28]=A memory error has occurred.
+err[errSecInternalError]: msg: utf8[31]=An internal error has occurred.
+err[errSecFunctionIntegrityFail]: msg: utf8[54]=A function address was not within the verified module.
+err[errSecPVCReferentNotFound]: msg: utf8[82]=A reference to the calling module was not found in the list of authorized callers.
+err[errSecInvalidHandleUsage]: msg: utf8[53]=The CSSM handle does not match with the service type.
+err[errSecNotInitialized]: msg: utf8[48]=A function was called without initializing CSSM.
+err[errSecMobileMeFailedConsistencyCheck]: msg: utf8[36]=errSecMobileMeFailedConsistencyCheck
+err[errSecMobileMeCSRVerifyFailure]: msg: utf8[30]=errSecMobileMeCSRVerifyFailure
+err[errSecMobileMeNoRequestPending]: msg: utf8[30]=errSecMobileMeNoRequestPending
+err[errSecMobileMeRequestAlreadyPending]: msg: utf8[35]=errSecMobileMeRequestAlreadyPending
+err[errSecMobileMeServerServiceErr]: msg: utf8[30]=errSecMobileMeServerServiceErr
+err[errSecMobileMeServerAlreadyExists]: msg: utf8[33]=errSecMobileMeServerAlreadyExists
+err[errSecMobileMeServerNotAvailable]: msg: utf8[32]=errSecMobileMeServerNotAvailable
+err[errSecMobileMeServerError]: msg: utf8[25]=errSecMobileMeServerError
+err[errSecMobileMeRequestRedirected]: msg: utf8[31]=errSecMobileMeRequestRedirected
+err[errSecMobileMeRequestQueued]: msg: utf8[27]=errSecMobileMeRequestQueued
+err[errSecUnknownQualifiedCertStatement]: msg: utf8[59]=An unknown qualified certificate statement was encountered.
+err[errSecInvalidSubjectName]: msg: utf8[52]=An invalid certificate subject name was encountered.
+err[errSecTrustSettingDeny]: msg: utf8[50]=The trust setting for this policy was set to Deny.
+err[errSecResourceSignBadExtKeyUsage]: msg: utf8[68]=Resource signing has encountered an error in the extended key usage.
+err[errSecResourceSignBadCertChainLength]: msg: utf8[71]=Resource signing has encountered an incorrect certificate chain length.
+err[errSecCodeSigningDevelopment]: msg: utf8[61]=Code signing indicated use of a development-only certificate.
+err[errSecCodeSigningNoExtendedKeyUsage]: msg: utf8[41]=Code signing found no extended key usage.
+err[errSecCodeSigningBadPathLengthConstraint]: msg: utf8[61]=Code signing encountered an incorrect path length constraint.
+err[errSecCodeSigningNoBasicConstraints]: msg: utf8[40]=Code signing found no basic constraints.
+err[errSecCodeSigningBadCertChainLength]: msg: utf8[63]=Code signing encountered an incorrect certificate chain length.
+err[errSecOCSPResponseNonceMismatch]: msg: utf8[50]=The OCSP response nonce did not match the request.
+err[errSecOCSPResponderUnauthorized]: msg: utf8[57]=The OCSP responder rejected this request as unauthorized.
+err[errSecOCSPResponderSignatureRequired]: msg: utf8[40]=The OCSP responder requires a signature.
+err[errSecOCSPResponderTryLater]: msg: utf8[44]=The OCSP responder is busy, try again later.
+err[errSecOCSPResponderInternalError]: msg: utf8[49]=The OCSP responder encountered an internal error.
+err[errSecOCSPResponderMalformedReq]: msg: utf8[49]=The OCSP responder was given a malformed request.
+err[errSecOCSPNoSigner]: msg: utf8[32]=The OCSP response had no signer.
+err[errSecOCSPSignatureError]: msg: utf8[43]=The OCSP response had an invalid signature.
+err[errSecRecordModified]: msg: utf8[24]=The record was modified.
+err[errSecOCSPNotTrustedToAnchor]: msg: utf8[66]=The OCSP response was not trusted to a root or anchor certificate.
+err[errSecNetworkFailure]: msg: utf8[27]=A network failure occurred.
+err[errSecIncompleteCertRevocationCheck]: msg: utf8[52]=An incomplete certificate revocation check occurred.
+err[errSecEndOfData]: msg: utf8[28]=An end-of-data was detected.
+err[errSecOCSPStatusUnrecognized]: msg: utf8[51]=The OCSP server did not recognize this certificate.
+err[errSecOCSPUnavailable]: msg: utf8[28]=OCSP service is unavailable.
+err[errSecOCSPBadRequest]: msg: utf8[54]=The OCSP request was incorrect or could not be parsed.
+err[errSecOCSPBadResponse]: msg: utf8[55]=The OCSP response was incorrect or could not be parsed.
+err[errSecSSLBadExtendedKeyUsage]: msg: utf8[57]=The appropriate extended key usage for SSL was not found.
+err[errSecSMIMESubjAltNameNotCritical]: msg: utf8[65]=The subject alternative name extension is not marked as critical.
+err[errSecSMIMENoEmailAddress]: msg: utf8[46]=No email address was found in the certificate.
+err[errSecSMIMEKeyUsageNotCritical]: msg: utf8[50]=The key usage extension is not marked as critical.
+err[errSecSMIMEBadKeyUsage]: msg: utf8[43]=The key usage is not compatible with SMIME.
+err[errSecSMIMEBadExtendedKeyUsage]: msg: utf8[59]=The appropriate extended key usage for SMIME was not found.
+err[errSecSMIMEEmailAddressesNotFound]: msg: utf8[42]=An email address mismatch was encountered.
+err[errSecIDPFailure]: msg: utf8[45]=The issuing distribution point was not valid.
+err[errSecCRLPolicyFailed]: msg: utf8[22]=The CRL policy failed.
+err[errSecCRLNotTrusted]: msg: utf8[23]=The CRL is not trusted.
+err[errSecUnknownCRLExtension]: msg: utf8[41]=An unknown CRL extension was encountered.
+err[errSecUnknownCertExtension]: msg: utf8[49]=An unknown certificate extension was encountered.
+err[errSecCRLBadURI]: msg: utf8[46]=The CRL has a bad Uniform Resource Identifier.
+err[errSecCRLServerDown]: msg: utf8[23]=The CRL server is down.
+err[errSecCRLNotFound]: msg: utf8[22]=The CRL was not found.
+err[errSecCRLNotValidYet]: msg: utf8[25]=The CRL is not yet valid.
+err[errSecCRLExpired]: msg: utf8[20]=The CRL has expired.
+err[errSecInvalidRoot]: msg: utf8[44]=The root or anchor certificate is not valid.
+err[errSecPathLengthConstraintExceeded]: msg: utf8[40]=The path length constraint was exceeded.
+err[errSecInvalidIDLinkage]: msg: utf8[28]=The ID linkage is not valid.
+err[errSecInvalidExtendedKeyUsage]: msg: utf8[36]=The extended key usage is not valid.
+err[errSecInvalidKeyUsageForPolicy]: msg: utf8[52]=The key usage is not valid for the specified policy.
+err[errSecInvalidSubjectKeyID]: msg: utf8[32]=The subject key ID is not valid.
+err[errSecInvalidAuthorityKeyID]: msg: utf8[34]=The authority key ID is not valid.
+err[errSecNoBasicConstraintsCA]: msg: utf8[35]=No basic CA constraints were found.
+err[errSecNoBasicConstraints]: msg: utf8[32]=No basic constraints were found.
+err[errSecUnknownCriticalExtensionFlag]: msg: utf8[44]=There is an unknown critical extension flag.
+err[errSecHostNameMismatch]: msg: utf8[34]=A host name mismatch has occurred.
+err[errSecIncompatibleKeyBlob]: msg: utf8[52]=The specified database has an incompatible key blob.
+err[errSecIncompatibleDatabaseBlob]: msg: utf8[48]=The specified database has an incompatible blob.
+err[errSecInvalidKeyBlob]: msg: utf8[47]=The specified database has an invalid key blob.
+err[errSecInvalidDatabaseBlob]: msg: utf8[43]=The specified database has an invalid blob.
+err[errSecFileTooBig]: msg: utf8[20]=The file is too big.
+err[errSecQuotaExceeded]: msg: utf8[23]=The quota was exceeded.
+err[errSecAppleSSLv2Rollback]: msg: utf8[36]=A SSLv2 rollback error has occurred.
+err[errSecConversionError]: msg: utf8[32]=A conversion error has occurred.
+err[errSecAppleInvalidKeyEndDate]: msg: utf8[42]=The specified key has an invalid end date.
+err[errSecAppleInvalidKeyStartDate]: msg: utf8[44]=The specified key has an invalid start date.
+err[errSecAppleSignatureMismatch]: msg: utf8[34]=A signature mismatch has occurred.
+err[errSecApplePublicKeyIncomplete]: msg: utf8[29]=The public key is incomplete.
+err[errSecAppleAddAppACLSubject]: msg: utf8[41]=Adding an application ACL subject failed.
+err[errSecDeviceFailed]: msg: utf8[30]=A device failure has occurred.
+err[errSecDeviceReset]: msg: utf8[28]=A device reset has occurred.
+err[errSecInsufficientClientID]: msg: utf8[29]=The client ID is not correct.
+err[errSecServiceNotAvailable]: msg: utf8[38]=The required service is not available.
+err[errSecRestrictedAPI]: msg: utf8[68]=Client is restricted and is not permitted to perform this operation.
+err[errSecMissingEntitlement]: msg: utf8[37]=A required entitlement isn't present.
+err[errSecDecode]: msg: utf8[35]=Unable to decode the provided data.
+err[errSecNotSigner]: msg: utf8[52]=A certificate was not signed by its proposed parent.
+err[errSecInDarkWake]: msg: utf8[28]=In dark wake, no UI possible
+err[errSecInvalidPrefsDomain]: msg: utf8[46]=The specified preferences domain is not valid.
+err[errSecCreateChainFailed]: msg: utf8[79]=One or more certificates required to validate this certificate cannot be found.
+err[errSecDataNotModifiable]: msg: utf8[45]=The contents of this item cannot be modified.
+err[errSecDataNotAvailable]: msg: utf8[46]=The contents of this item cannot be retrieved.
+err[errSecInteractionRequired]: msg: utf8[59]=User interaction is required, but is currently not allowed.
+err[errSecNoPolicyModule]: msg: utf8[96]=A required component (policy module) could not be loaded. You may need to restart your computer.
+err[errSecNoCertificateModule]: msg: utf8[101]=A required component (certificate module) could not be loaded. You may need to restart your computer.
+err[errSecNoStorageModule]: msg: utf8[102]=A required component (data storage module) could not be loaded. You may need to restart your computer.
+err[errSecKeySizeNotAllowed]: msg: utf8[63]=This item specifies a key size which is too large or too small.
+err[errSecWrongSecVersion]: msg: utf8[93]=This keychain was created by a different version of the system software and cannot be opened.
+err[errSecReadOnlyAttr]: msg: utf8[46]=The specified attribute could not be modified.
+err[errSecInteractionNotAllowed]: msg: utf8[32]=User interaction is not allowed.
+err[errSecNoDefaultKeychain]: msg: utf8[38]=A default keychain could not be found.
+err[errSecNoSuchClass]: msg: utf8[63]=The specified item does not appear to be a valid keychain item.
+err[errSecInvalidSearchRef]: msg: utf8[38]=Unable to search the current keychain.
+err[errSecInvalidItemRef]: msg: utf8[82]=The specified item is no longer valid. It may have been deleted from the keychain.
+err[errSecNoSuchAttr]: msg: utf8[39]=The specified attribute does not exist.
+err[errSecDataTooLarge]: msg: utf8[90]=This item contains information which is too large or in a format that cannot be displayed.
+err[errSecBufferTooSmall]: msg: utf8[63]=There is not enough memory available to use the specified item.
+err[errSecItemNotFound]: msg: utf8[54]=The specified item could not be found in the keychain.
+err[errSecDuplicateItem]: msg: utf8[50]=The specified item already exists in the keychain.
+err[errSecInvalidCallback]: msg: utf8[45]=The specified callback function is not valid.
+err[errSecDuplicateCallback]: msg: utf8[53]=The specified callback function is already installed.
+err[errSecDuplicateKeychain]: msg: utf8[45]=A keychain with the same name already exists.
+err[errSecInvalidKeychain]: msg: utf8[52]=The specified keychain is not a valid keychain file.
+err[errSecNoSuchKeychain]: msg: utf8[42]=The specified keychain could not be found.
+err[errSecAuthFailed]: msg: utf8[55]=The user name or passphrase you entered is not correct.
+err[errSecReadOnly]: msg: utf8[33]=This keychain cannot be modified.
+err[errSecNotAvailable]: msg: utf8[64]=No keychain is available. You may need to restart your computer.
+err[errSecPkcs12VerifyFailure]: msg: utf8[62]=MAC verification failed during PKCS12 import (wrong password?)
+err[errSecNoTrustSettings]: msg: utf8[29]=No Trust Settings were found.
+err[errSecInvalidTrustSettings]: msg: utf8[40]=The Trust Settings Record was corrupted.
+err[errSecInvalidPasswordRef]: msg: utf8[35]=The password reference was invalid.
+err[errSecPassphraseRequired]: msg: utf8[41]=Passphrase is required for import/export.
+err[errSecMultiplePrivKeys]: msg: utf8[52]=An attempt was made to import multiple private keys.
+err[errSecKeyIsSensitive]: msg: utf8[40]=Key material must be wrapped for export.
+err[errSecUnknownFormat]: msg: utf8[25]=Unknown format in import.
+err[errSecUnsupportedFormat]: msg: utf8[33]=Import/Export format unsupported.
+err[errSecTrustNotAvailable]: msg: utf8[31]=No trust results are available.
+err[errSecInvalidOwnerEdit]: msg: utf8[49]=Invalid attempt to change the owner of this item.
+err[errSecNoAccessForItem]: msg: utf8[41]=The specified item has no access control.
+err[errSecInvalidTrustSetting]: msg: utf8[39]=The specified trust setting is invalid.
+err[errSecPolicyNotFound]: msg: utf8[37]=The specified policy cannot be found.
+err[errSecACLNotSimple]: msg: utf8[67]=The specified access control list is not in standard (simple) form.
+err[errSecCoreFoundationUnknown]: msg: utf8[27]=errSecCoreFoundationUnknown
+err[errSecInternalComponent]: msg: utf8[23]=errSecInternalComponent
+err[errSecBadReq]: msg: utf8[45]=Bad parameter or invalid state for operation.
+err[errSecUserCanceled]: msg: utf8[28]=User canceled the operation.
+err[errSecAllocate]: msg: utf8[26]=Failed to allocate memory.
+err[errSecWrPerm]: msg: utf8[24]=Write permissions error.
+err[errSecParam]: msg: utf8[59]=One or more parameters passed to a function were not valid.
+err[errSecOpWr]: msg: utf8[40]=File already open with write permission.
+err[errSecIO]: msg: utf8[10]=I/O error.
+err[errSecDiskFull]: msg: utf8[17]=The disk is full.
+err[errSecUnimplemented]: msg: utf8[38]=Function or operation not implemented.
+err[errSecSuccess]: msg: utf8[9]=No error.
+oid[1.2.840.113635.100.1.1]: is=1 data: len=9 hex=2a864886f763640101
+oid[1.2.840.113635.100.1.2]: is=1 data: len=9 hex=2a864886f763640102
+oid[1.2.840.113635.100.1.3]: is=1 data: len=9 hex=2a864886f763640103
+oid[1.2.840.113635.100.2.1]: is=1 data: len=9 hex=2a864886f763640201
+oid[1.2.840.113635.100.6.1.13]: is=1 data: len=10 hex=2a864886f7636406010d
+oid[1.2.840.113635.100.6.2.1]: is=1 data: len=10 hex=2a864886f76364060201
+oid[1.2.840.113549.1.1.1]: is=1 data: len=9 hex=2a864886f70d010101
+oid[1.2.840.113549.1.1.5]: is=1 data: len=9 hex=2a864886f70d010105
+oid[1.2.840.113549.1.1.11]: is=1 data: len=9 hex=2a864886f70d01010b
+oid[1.2.840.113549.1.9.1]: is=1 data: len=9 hex=2a864886f70d010901
+oid[1.2.840.10045.2.1]: is=1 data: len=7 hex=2a8648ce3d0201
+oid[1.2.840.10045.4.3.2]: is=1 data: len=8 hex=2a8648ce3d040302
+oid[2.5.29.14]: is=1 data: len=3 hex=551d0e
+oid[2.5.29.15]: is=1 data: len=3 hex=551d0f
+oid[2.5.29.17]: is=1 data: len=3 hex=551d11
+oid[2.5.29.19]: is=1 data: len=3 hex=551d13
+oid[2.5.29.31]: is=1 data: len=3 hex=551d1f
+oid[2.5.29.32]: is=1 data: len=3 hex=551d20
+oid[2.5.29.35]: is=1 data: len=3 hex=551d23
+oid[2.5.29.37]: is=1 data: len=3 hex=551d25
+oid[2.5.4.3]: is=1 data: len=3 hex=550403
+oid[2.5.4.6]: is=1 data: len=3 hex=550406
+oid[2.5.4.10]: is=1 data: len=3 hex=55040a
+oid[2.5.4.11]: is=1 data: len=3 hex=55040b
+oid[1.3.6.1.5.5.7.1.1]: is=1 data: len=8 hex=2b06010505070101
+oid[1.3.6.1.4.1.11129.2.4.2]: is=1 data: len=10 hex=2b06010401d679020402
+oid[0.9.2342.19200300.100.1.25]: is=1 data: len=10 hex=0992268993f22c640119
+oid[1.2.3.4.5.6.7.8.9]: is=1 data: len=8 hex=2a03040506070809
+oid[2.16.840.1.101.3.4.2.1]: is=1 data: len=9 hex=608648016503040201
+oid[1]: is=0 data: NULL
+oid[1.2]: is=1 data: len=1 hex=2a
+oid[1.2.3]: is=1 data: len=2 hex=2a03
+oid[2.999.1]: is=1 data: NULL
+oid[1..2]: is=1 data: NULL
+oid[1.2.]: is=1 data: len=1 hex=2a
+oid[.1]: is=0 data: NULL
+oid[abc]: is=0 data: NULL
+oid[1.2.840.113635.100]: is=1 data: len=7 hex=2a864886f76364
+oid[1.2.840.113635.100.6]: is=1 data: len=8 hex=2a864886f7636406
+oid[3.0.1]: is=0 data: NULL
+ext-cert[leaf-rsa]:
+ext[2.5.29.14]: len=22 hex=0414515a5e42d6ea4bb75d33931efc491ebc04be7cf2
+ext[2.5.29.15]: len=4 hex=030205a0
+ext[2.5.29.17]: len=61 hex=303b82106c6561662e6578616d706c652e636f6d820f616c742e6578616d706c652e636f6d8704c000020a81106c656166406578616d706c652e636f6d
+ext[2.5.29.19]: len=2 hex=3000
+ext[2.5.29.31]: NULL
+ext[2.5.29.32]: NULL
+ext[2.5.29.35]: NULL
+ext[2.5.29.37]: len=22 hex=301406082b0601050507030106082b06010505070302
+ext[1.3.6.1.5.5.7.1.1]: NULL
+ext-cert[ca-ec]:
+ext[2.5.29.14]: len=22 hex=04147414010baa0c0806a48f85352aa3e725685b19d5
+ext[2.5.29.15]: len=4 hex=03020106
+ext[2.5.29.17]: NULL
+ext[2.5.29.19]: len=8 hex=30060101ff020100
+ext[2.5.29.31]: NULL
+ext[2.5.29.32]: NULL
+ext[2.5.29.35]: NULL
+ext[2.5.29.37]: NULL
+ext[1.3.6.1.5.5.7.1.1]: NULL
+ext-cert[nosan-cn]:
+ext[2.5.29.14]: len=22 hex=0414593e46da4ff722e471ab8c48926f0dc54d44b02c
+ext[2.5.29.15]: NULL
+ext[2.5.29.17]: NULL
+ext[2.5.29.19]: len=5 hex=30030101ff
+ext[2.5.29.31]: NULL
+ext[2.5.29.32]: NULL
+ext[2.5.29.35]: NULL
+ext[2.5.29.37]: NULL
+ext[1.3.6.1.5.5.7.1.1]: NULL
+alg-cert[leaf-rsa]: nonnull verify-rsa256=1 verify-rsa1=1 encrypt-rsa=1 verify-ecdsa256=0 verify-ecdsa384=0 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=1
+alg-cert[ca-ec]: nonnull verify-rsa256=0 verify-rsa1=0 encrypt-rsa=0 verify-ecdsa256=1 verify-ecdsa384=1 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=0
+alg-cert[expired-rsa]: nonnull verify-rsa256=1 verify-rsa1=1 encrypt-rsa=1 verify-ecdsa256=0 verify-ecdsa384=0 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=1
+alg-cert[future-rsa]: nonnull verify-rsa256=1 verify-rsa1=1 encrypt-rsa=1 verify-ecdsa256=0 verify-ecdsa384=0 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=1
+alg-cert[nosan-cn]: nonnull verify-rsa256=1 verify-rsa1=1 encrypt-rsa=1 verify-ecdsa256=0 verify-ecdsa384=0 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=1
+alg-cert[multi-cn]: nonnull verify-rsa256=1 verify-rsa1=1 encrypt-rsa=1 verify-ecdsa256=0 verify-ecdsa384=0 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=1
+alg-cert[san-only]: nonnull verify-rsa256=1 verify-rsa1=1 encrypt-rsa=1 verify-ecdsa256=0 verify-ecdsa384=0 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=1
+alg-cert[desc-cn]: nonnull verify-rsa256=1 verify-rsa1=1 encrypt-rsa=1 verify-ecdsa256=0 verify-ecdsa384=0 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=1
+alg-cert[email-order]: nonnull verify-rsa256=1 verify-rsa1=1 encrypt-rsa=1 verify-ecdsa256=0 verify-ecdsa384=0 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=1
+access2[app-password]: nonnull err=0
+access2-constraints: count=2
+access2-constraints: key=dacl value: bool=1
+access2-constraints: key=prp value: bool=1
+access2-data: len=44 hex=312a300a0c0470726f740c02616b301c0c0361636c311530080c0370727001010130090c046461636c010101
+access2[device-passcode]: nonnull err=0
+access2-constraints: count=3
+access2-constraints: key=od value: count=1
+value: key=cup value: bool=1
+access2-constraints: key=odel value: bool=1
+access2-constraints: key=oe value: bool=1
+access2-data: len=61 hex=313b300a0c0470726f740c02616b302d0c0361636c312630070c026f6501010130090c046f64656c01010130100c026f64310a30080c03637570010101
+access2[watch]: nonnull err=0
+access2-constraints: count=3
+access2-constraints: key=od value: count=1
+value: key=cwtch value: bool=1
+access2-constraints: key=odel value: bool=1
+access2-constraints: key=oe value: bool=1
+access2-data: len=63 hex=313d300a0c0470726f740c02616b302f0c0361636c312830070c026f6501010130090c046f64656c01010130120c026f64310c300a0c056377746368010101

@@ -297,6 +297,7 @@ static SecPolicyRef policy_new(int kind, bool server, CFStringRef hostname) {
     if (p->options && hostname) CFDictionarySetValue((CFMutableDictionaryRef)p->options, CFSTR("SSLHostname"), hostname);
     CFStringRef oidS = kind == 0 ? CFSTR("1.2.840.113635.100.1.2") :
                        kind == 2 ? CFSTR("1.2.840.113635.100.1.21") :
+                       kind == 3 ? CFSTR("1.2.840.113635.100.1.19") :
                        server ? CFSTR("1.2.840.113635.100.1.3.1") : CFSTR("1.2.840.113635.100.1.3.2");
     p->oidStr = xstrdup_cf(oidS);
     if (p->oidStr) {
@@ -305,7 +306,7 @@ static SecPolicyRef policy_new(int kind, bool server, CFStringRef hostname) {
         p->oidDerLen = oid_str_to_der(derSrc, p->oidDer, (uint32_t)sizeof p->oidDer);
         p->oid = CFStringCreateWithCString(kCFAllocatorDefault, p->oidStr, kCFStringEncodingUTF8);
     }
-    const char *n = kind == 0 ? "basicX509" : kind == 1 ? (server ? "sslServer" : "sslClient") : kind == 2 ? "revocation" : NULL;
+    const char *n = kind == 0 ? "basicX509" : kind == 1 ? (server ? "sslServer" : "sslClient") : kind == 2 ? "revocation" : kind == 3 ? "MacAppStoreReceipt" : NULL;
     if (n) p->name = CFStringCreateWithCString(kCFAllocatorDefault, n, kCFStringEncodingUTF8);
     return p;
 }
@@ -353,6 +354,7 @@ static int policy_kind_for_oid(CFTypeRef oid, bool *serverOut) {
         {"1.2.840.113635.100.1.2", 0, true},
         {"1.2.840.113635.100.1.3", 1, true},
         {"1.2.840.113635.100.1.21", 2, true},
+        {"1.2.840.113635.100.1.19", 3, true},
     };
     if (serverOut) *serverOut = true;
     if (!oid || CFGetTypeID(oid) != CFStringGetTypeID()) return -1;
@@ -1875,7 +1877,7 @@ static int ac_key_rank(CFStringRef k) {
      * host runs); unknown keys sort after these, lexicographically. */
     static const char *order[] = {
         "oe", "odel", "od", "cbio", "cup", "pkofn", "pbioc", "pbioh",
-        "oa", "ock", "okd", "osgn", "cpo", "dacl", "prp"
+        "oa", "ock", "okd", "osgn", "cpo", "prp", "dacl"
     };
     char buf[64];
     if (!k || CFGetTypeID(k) != CFStringGetTypeID()) return 1000;
@@ -2021,6 +2023,7 @@ static CFMutableDictionaryRef ac_constraints_for_flags(uint64_t flags) {
     bool bio = ac_flags(flags, (1ull << 1) | (1ull << 3));
     bool biocur = ac_flags(flags, 1ull << 3);
     bool cup = ac_flags(flags, 1ull << 4);
+    bool comp = ac_flags(flags, 1ull << 5);
     bool up = ac_flags(flags, 1ull << 0);
     bool pw = ac_flags(flags, 1ull << 31);
     bool orr = ac_flags(flags, 1ull << 14);
@@ -2037,10 +2040,11 @@ static CFMutableDictionaryRef ac_constraints_for_flags(uint64_t flags) {
             CFDictionarySetValue(c, k, d);
             CFRelease(k); CFRelease(d);
         }
-    } else if (bio || cup) {
+    } else if (bio || cup || comp) {
         CFDictionarySetValue(c, CFSTR("oe"), kCFBooleanTrue);
         CFDictionarySetValue(c, CFSTR("odel"), kCFBooleanTrue);
         CFMutableDictionaryRef od = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        if (comp) CFDictionarySetValue(od, CFSTR("cwtch"), kCFBooleanTrue);
         if (bio) {
             CFMutableDictionaryRef cb = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
             CFDataRef empty = CFDataCreate(kCFAllocatorDefault, NULL, 0);

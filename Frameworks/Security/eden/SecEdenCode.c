@@ -452,9 +452,9 @@ static int trunc_len(SliceInfo *s) { return s->fullHashLen >= 20 ? 20 : s->fullH
 /* ---------------- requirement expressions ---------------- */
 
 enum {
-    R_FALSE = 0, R_TRUE = 1, R_IDENT = 2, R_ANCHOR_APPLE = 3, R_ANCHOR_TRUSTED = 4,
-    R_AND = 6, R_OR = 7, R_CDHASH = 8, R_NOT = 9, R_CERT_GENERIC = 11, R_CERT_FIELD = 14,
-    R_ANCHOR_GENERIC = 15,
+    R_FALSE = 0, R_TRUE = 1, R_IDENT = 2, R_ANCHOR_APPLE = 3, R_INFO = 10,
+    R_AND = 6, R_OR = 7, R_CDHASH = 8, R_NOT = 9, R_CERT_GENERIC = 11, R_ANCHOR_TRUSTED = 13,
+    R_CERT_FIELD = 14, R_ANCHOR_GENERIC = 15, R_NOTARIZED = 21,
 };
 typedef struct RExpr {
     int kind;
@@ -516,10 +516,15 @@ static bool buf_data_padded(Buf *b, const uint8_t *p, size_t n) {
 static bool rexpr_encode(RExpr *e, Buf *b) {
     if (!buf_word(b, (uint32_t)e->kind)) return false;
     switch (e->kind) {
-    case R_FALSE: case R_TRUE: case R_ANCHOR_APPLE: case R_ANCHOR_TRUSTED: case R_ANCHOR_GENERIC:
+    case R_FALSE: case R_TRUE: case R_ANCHOR_APPLE: case R_ANCHOR_TRUSTED: case R_ANCHOR_GENERIC: case R_NOTARIZED:
         return true;
     case R_IDENT:
         return buf_data_padded(b, (const uint8_t *)(e->str ? e->str : ""), e->str ? strlen(e->str) : 0);
+    case R_INFO:
+        if (!buf_data_padded(b, (const uint8_t *)(e->field ? e->field : ""), e->field ? strlen(e->field) : 0)) return false;
+        if (!buf_word(b, (uint32_t)e->match)) return false;
+        if (e->match == 1) return buf_data_padded(b, (const uint8_t *)(e->str ? e->str : ""), e->str ? strlen(e->str) : 0);
+        return true;
     case R_CDHASH:
         return buf_data_padded(b, e->data ? e->data : (const uint8_t *)"", e->dataLen);
     case R_AND: case R_OR:
@@ -528,7 +533,7 @@ static bool rexpr_encode(RExpr *e, Buf *b) {
         return rexpr_encode(e->l, b);
     case R_CERT_FIELD: {
         if (!buf_word(b, (uint32_t)e->slot)) return false;
-        if (!buf_word(b, 0)) return false;
+        if (!buf_data_padded(b, e->data ? e->data : (const uint8_t *)"", e->dataLen)) return false;
         if (!buf_word(b, (uint32_t)e->match)) return false;
         if (e->match == 1) return buf_data_padded(b, (const uint8_t *)(e->str ? e->str : ""), e->str ? strlen(e->str) : 0);
         return true;
@@ -575,6 +580,60 @@ static bool cur_data(Cursor *c, const uint8_t **ptr, uint32_t *n) {
     return true;
 }
 static RExpr *rexpr_decode_expr(Cursor *c);
+static char *oid_der_to_text(const uint8_t *d, uint32_t n) {
+    char out[256];
+    if (!d || n < 1) return NULL;
+    unsigned a = d[0] / 40, b = d[0] % 40;
+    if (a > 2) { a = 2; b = d[0] - 80u; }
+    size_t len = (size_t)snprintf(out, sizeof out, "%u.%u", a, b);
+    uint64_t v = 0;
+    bool pending = false;
+    for (uint32_t i = 1; i < n; i++) {
+        v = (v << 7) | (d[i] & 0x7f);
+        pending = true;
+        if (!(d[i] & 0x80)) {
+            int w = snprintf(out + len, sizeof out - len, ".%llu", (unsigned long long)v);
+            if (w < 0 || (size_t)w >= sizeof out - len) return NULL;
+            len += (size_t)w;
+            v = 0;
+            pending = false;
+        }
+    }
+    return pending ? NULL : strdup(out);
+}
+static bool oid_text_into_expr(RExpr *e, const char *text) {
+    if (!text) return false;
+    uint32_t arcs[64];
+    int n = 0;
+    const char *p = text;
+    while (*p) {
+        if (!isdigit((unsigned char)*p)) return false;
+        char *end = NULL;
+        unsigned long v = strtoul(p, &end, 10);
+        if (end == p || v > 0xfffffffful || n >= 64) return false;
+        arcs[n++] = (uint32_t)v;
+        p = end;
+        if (*p == '.') p++;
+        else if (*p) return false;
+    }
+    if (n < 2 || arcs[0] > 2 || arcs[1] > 39) return false;
+    Buf b = {0, 0, 0};
+    uint8_t first = (uint8_t)(arcs[0] * 40 + arcs[1]);
+    if (!buf_put(&b, &first, 1)) { free(b.buf); return false; }
+    for (int i = 2; i < n; i++) {
+        uint32_t v = arcs[i];
+        uint8_t tmp[5];
+        int k = 0;
+        do { tmp[k++] = (uint8_t)(v & 0x7f); v >>= 7; } while (v);
+        while (k-- > 0) {
+            uint8_t byte = (uint8_t)(tmp[k] | (k ? 0x80 : 0));
+            if (!buf_put(&b, &byte, 1)) { free(b.buf); return false; }
+        }
+    }
+    e->data = b.buf;
+    e->dataLen = (uint32_t)b.len;
+    return true;
+}
 static RExpr *rexpr_decode_expr(Cursor *c) {
     uint32_t op;
     if (!cur_word(c, &op)) return NULL;
@@ -583,13 +642,25 @@ static RExpr *rexpr_decode_expr(Cursor *c) {
     const uint8_t *ptr;
     uint32_t n;
     switch ((int)op) {
-    case R_FALSE: case R_TRUE: case R_ANCHOR_APPLE: case R_ANCHOR_TRUSTED: case R_ANCHOR_GENERIC:
+    case R_FALSE: case R_TRUE: case R_ANCHOR_APPLE: case R_ANCHOR_TRUSTED: case R_ANCHOR_GENERIC: case R_NOTARIZED:
         return e;
     case R_IDENT:
         if (!cur_data(c, &ptr, &n)) goto fail;
         e->str = xstrdup_range(ptr, n);
         if (e->str && strlen(e->str) != n) { /* embedded NUL: keep non-terminated copy */ free(e->str); e->str = malloc(n + 1); memcpy(e->str, ptr, n); e->str[n] = 0; }
         return e;
+    case R_INFO: {
+        uint32_t match;
+        if (!cur_data(c, &ptr, &n)) goto fail;
+        e->field = xstrdup_range(ptr, n);
+        if (!cur_word(c, &match)) goto fail;
+        e->match = (int)match;
+        if (match == 1) {
+            if (!cur_data(c, &ptr, &n)) goto fail;
+            e->str = xstrdup_range(ptr, n);
+        }
+        return e;
+    }
     case R_CDHASH:
         if (!cur_data(c, &ptr, &n)) goto fail;
         e->data = malloc(n ? n : 1);
@@ -607,10 +678,17 @@ static RExpr *rexpr_decode_expr(Cursor *c) {
         if (!e->l) goto fail;
         return e;
     case R_CERT_FIELD: {
-        uint32_t slot, fieldW, match;
-        if (!cur_word(c, &slot) || !cur_word(c, &fieldW) || !cur_word(c, &match)) goto fail;
-        (void)fieldW;
+        uint32_t slot, match;
+        if (!cur_word(c, &slot)) goto fail;
+        if (!cur_data(c, &ptr, &n)) goto fail;
         e->slot = (int32_t)slot;
+        if (n) {
+            e->data = malloc(n);
+            if (e->data) memcpy(e->data, ptr, n);
+            e->dataLen = n;
+            e->field = oid_der_to_text(ptr, n);
+        }
+        if (!cur_word(c, &match)) goto fail;
         e->match = (int)match;
         if (match == 1) {
             if (!cur_data(c, &ptr, &n)) goto fail;
@@ -708,7 +786,15 @@ static void rexpr_render(RExpr *e, StrBuf *s, int parentPrec) {
     }
     case R_ANCHOR_APPLE: sb_puts(s, "anchor apple"); break;
     case R_ANCHOR_GENERIC: sb_puts(s, "anchor apple generic"); break;
-    case R_ANCHOR_TRUSTED: sb_puts(s, "anchor apple trusted"); break;
+    case R_ANCHOR_TRUSTED: sb_puts(s, "anchor trusted"); break;
+    case R_NOTARIZED: sb_puts(s, "notarized"); break;
+    case R_INFO:
+        sb_puts(s, "info[");
+        sb_puts(s, e->field ? e->field : "");
+        sb_puts(s, "]");
+        if (e->match == 0) sb_puts(s, " /* exists */");
+        else { sb_puts(s, " = "); sb_put_value(s, e->str); }
+        break;
     case R_AND:
         rexpr_render(e->l, s, 2); sb_puts(s, " and "); rexpr_render(e->r, s, 2);
         break;
@@ -724,7 +810,7 @@ static void rexpr_render(RExpr *e, StrBuf *s, int parentPrec) {
         else if (e->slot == 0) sb_puts(s, "leaf");
         else { snprintf(tmp, sizeof tmp, "%d", (int)e->slot); sb_puts(s, tmp); }
         sb_puts(s, "[");
-        if (e->kind == R_CERT_FIELD) sb_puts(s, "field.");
+        if (e->kind == R_CERT_FIELD) { sb_puts(s, "field."); sb_puts(s, e->field ? e->field : ""); }
         else sb_puts(s, e->field ? e->field : "");
         sb_puts(s, "]");
         if (e->match == 0) sb_puts(s, " /* exists */");
@@ -843,7 +929,9 @@ static RExpr *rp_parse_primary(RParser *rp) {
     }
     if (!strcmp(w, "anchor")) {
         char a[64];
-        if (!rp_word(rp, a, sizeof a) || strcmp(a, "apple")) return NULL;
+        if (!rp_word(rp, a, sizeof a)) return NULL;
+        if (!strcmp(a, "trusted")) return rexpr_new(R_ANCHOR_TRUSTED);
+        if (strcmp(a, "apple")) return NULL;
         RExpr *e;
         if (rp_peek_word(rp, "generic")) {
             char g[64];
@@ -852,6 +940,37 @@ static RExpr *rp_parse_primary(RParser *rp) {
         } else {
             e = rexpr_new(R_ANCHOR_APPLE);
         }
+        return e;
+    }
+    if (!strcmp(w, "notarized")) return rexpr_new(R_NOTARIZED);
+    if (!strcmp(w, "info")) {
+        rp_skip(rp);
+        if (*rp->p != '[') return NULL;
+        rp->p++;
+        const char *close = strchr(rp->p, ']');
+        if (!close) return NULL;
+        size_t flen = (size_t)(close - rp->p);
+        char *field = malloc(flen + 1);
+        if (!field) return NULL;
+        memcpy(field, rp->p, flen);
+        field[flen] = 0;
+        rp->p = close + 1;
+        RExpr *e = rexpr_new(R_INFO);
+        if (!e) { free(field); return NULL; }
+        e->field = field;
+        if (rp_peek_word(rp, "exists")) {
+            char ex[64];
+            rp_word(rp, ex, sizeof ex);
+            e->match = 0;
+            return e;
+        }
+        rp_skip(rp);
+        if (*rp->p != '=') { rexpr_free(e); return NULL; }
+        rp->p++;
+        if (*rp->p == '=') rp->p++;
+        e->str = rp_string(rp);
+        if (!e->str) { rexpr_free(e); return NULL; }
+        e->match = 1;
         return e;
     }
     if (!strcmp(w, "certificate")) {
@@ -887,7 +1006,12 @@ static RExpr *rp_parse_primary(RParser *rp) {
         RExpr *e = rexpr_new(kind);
         if (!e) { free(field); return NULL; }
         e->slot = slot;
-        if (kind == R_CERT_GENERIC) e->field = genericField; else free(field);
+        if (kind == R_CERT_GENERIC) e->field = genericField;
+        else if (kind == R_CERT_FIELD) {
+            e->field = strdup(field + 6);
+            oid_text_into_expr(e, e->field);
+            free(field);
+        } else free(field);
         if (rp_peek_word(rp, "exists")) {
             char ex[64];
             rp_word(rp, ex, sizeof ex);

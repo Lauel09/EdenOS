@@ -104,6 +104,7 @@ static SecKeyRef key_copy_public_inner(struct __SecKey *src) {
     SecKeyRef k = key_new();
     if (!k) return NULL;
     k->permanent = src->permanent;
+    k->fromCert = src->fromCert;
     if (src->kind == 1 && src->n && src->e) {
         k->kind = 1;
         k->n = dupb(src->n, src->nLen); k->nLen = src->nLen;
