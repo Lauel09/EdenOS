@@ -506,7 +506,11 @@ pthread_attr_setstacksize(pthread_attr_t *attr, size_t stacksize)
 			stacksize > 0 &&
 			(stacksize % PTHREAD_ATTR_MIN_PAGE) == 0 &&
 			stacksize <= SIZE_MAX - (vm_page_size - 1)) {
-		attr->stacksize = stacksize;
+		/* Host probe: getstack and getstacksize both report the
+		 * page-rounded size, and create() accepts it; storing the raw
+		 * size makes _pthread_allocate trip on sizes below
+		 * PTHREAD_STACK_MIN that the host rounds up (8192 -> 16384). */
+		attr->stacksize = round_page(stacksize);
 		ret = 0;
 	}
 	return ret;
