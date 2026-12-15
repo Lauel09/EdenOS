@@ -1,0 +1,111 @@
+F91 SER fresh-null placeholder=1 isnull=0 isdate=0 isstr=1
+F91 SER fresh-date placeholder=1 isnull=0 isdate=0 isstr=1
+F91 SER fresh-uuid placeholder=1 isnull=0 isdate=0 isstr=1
+F91 SER fresh-url placeholder=1 isnull=0 isdate=0 isstr=1
+F91 SER fresh-str placeholder=0 isnull=0 isdate=0 isstr=1
+F91 SER fresh-data placeholder=0 isnull=0 isdate=0 isstr=0
+F91 SER precopy-null isnull=1 placeholder=0
+F91 SER precopy-other-date isdate=1 placeholder=0
+F91 SER preall-null isnull=1 placeholder=0
+F91 SER wrapcopy-null isnull=1 placeholder=0
+F91 SER getwidth-null placeholder=1 isnull=0
+F91 SER remove-null placeholder=1 isnull=0
+F91 SER setvalues-null placeholder=1 isnull=0
+F91 SER arr p0=1 p1=1 strx=1 cnt=3
+F91 SER dict-inner placeholder=1
+F91 SER setvalues-fresh-null placeholder=1
+F91 SER createname-null topplaceholder=1 cpplaceholder=1
+F91 SER createname-date topplaceholder=1
+F91 HDA initial ll=0 type-sint32=1
+F91 HDA 32767 ll=32767 type-sint32=1
+F91 HDA 32768 ll=-32768 type-sint32=1
+F91 HDA 65535 ll=-1 type-sint32=1
+F91 HDA 65536 ll=0 type-sint32=1
+F91 HDA 100000 ll=-31072 type-sint32=1
+F91 HDA -32769 ll=32767 type-sint32=1
+F91 HDA 2147483647 ll=-1 type-sint32=1
+F91 HDA 4294967309 ll=13 type-sint32=1
+F91 HDA dbl40000.9 ll=-25536 type-sint32=1
+F91 HDA dbl9.7 ll=9 type-sint32=1
+F91 HDA flt1.5 ll=1 type-sint32=1
+F91 HDA set-str ll=0
+F91 HDA set-bool ll=0 isbool=0
+F91 HDA setvalues-100000 ll=-31072
+F91 HDA create33 top=0
+F91 HDA fieldcount-num9 ll=9
+F91 HDA fieldcount-str ll=9 has=1
+F91 HDA colorspaceid-num9 ll=9
+F91 HDA colorspaceid-bool ll=-999
+F91 CP base16 cnt=5 bpe=4 casttrue=1 castisbool=1 nameisstr=1 nameeq=1
+F91 CP nobpe cnt=4 hasbpe=0
+F91 CP dimless cnt=3 alloc=32768 hasw=0 hascast=1
+F91 CP full cnt=14 custcv=1 cp-hda=33 cp-pf=1111970369 cp-globaltrue=1 topcust=0
+F91 CP cast-absent cptrue=1 cpisbool=1 allows=1
+F91 CP cast-boolF cptrue=0 cpisbool=1 allows=0
+F91 CP cast-num0 cptrue=1 cpisbool=1 allows=1
+F91 CP cast-strx cptrue=1 cpisbool=1 allows=1
+F91 CP name-num cp=42 topnone=1
+F91 CP name-bool cpisbool=1 topnone=1
+F91 CP name-data cpdata=1 topnone=1
+F91 CP name-empty cpemptystr=1 cnt=4
+F91 CP width-dbl cpisdbl=1 cpval16f9=1
+F91 CP cust-date cpplaceholder=1
+F91 CP planar cnt=5 hasplaneinfo=1
+F91 CP setattempt cntbefore=5 cntafter=5
+F91 SNF IOSurfaceColorPrimaries=[ITU_R_709_2] stored=1 match=1
+F91 SNF IOSurfaceColorPrimaries=[DCI_P3] stored=1 match=1
+F91 SNF IOSurfaceColorPrimaries=[ITU_R_2020] stored=1 match=1
+F91 SNF IOSurfaceColorPrimaries=[JEDEC_P22] stored=1 match=1
+F91 SNF IOSurfaceColorPrimaries=[EBU_3213] stored=1 match=1
+F91 SNF IOSurfaceColorPrimaries=[P3_D65] stored=1 match=1
+F91 SNF IOSurfaceColorPrimaries=[SMPTE_C] stored=1 match=1
+F91 SNF IOSurfaceColorPrimaries=[hello] stored=0 match=0
+F91 SNF IOSurfaceColorPrimaries=[] stored=0 match=0
+F91 SNF IOSurfaceTransferFunction=[ITU_R_709_2] stored=1 match=1
+F91 SNF IOSurfaceTransferFunction=[IEC_sRGB] stored=1 match=1
+F91 SNF IOSurfaceTransferFunction=[sRGB] stored=1 match=0
+F91 SNF IOSurfaceTransferFunction=[Linear] stored=1 match=1
+F91 SNF IOSurfaceTransferFunction=[UseGamma] stored=1 match=1
+F91 SNF IOSurfaceTransferFunction=[ITU_R_2020] stored=1 match=0
+F91 SNF IOSurfaceTransferFunction=[hello] stored=0 match=0
+F91 SNF TF sRGB canonical=1
+F91 SNF TF 2020 canonical709=1
+F91 SNF IOSurfaceChromaSubsampling=[4:2:0] stored=1 match=1
+F91 SNF IOSurfaceChromaSubsampling=[4:2:2] stored=1 match=1
+F91 SNF IOSurfaceChromaSubsampling=[4:1:1] stored=1 match=1
+F91 SNF IOSurfaceChromaSubsampling=[hello] stored=0 match=0
+F91 SNF IOSurfaceFieldDetail=[SpatialFirstLineEarly] stored=1 match=1
+F91 SNF IOSurfaceFieldDetail=[TemporalTopFirst] stored=1 match=1
+F91 SNF IOSurfaceFieldDetail=[hello] stored=0 match=0
+F91 SNF IOSurfaceChromaLocation=[hello] stored=1 match=1
+F91 SNF IOSurfaceAlphaChannelMode=[hello] stored=1 match=1
+F91 SNF chromasubs-num stored=0
+F91 SNF setvalues cp=0 tf=1 custcv=1
+F91 SNF remove-after-set none=1
+F91 SNF create-cp topnone=1 cp709=1
+F91 CHD parentprot0 childcreated=1
+F91 CHD parentprot15 childcreated=0
+F91 CHD parentprot1 childcreated=0
+F91 CHD childprot-1 created=1 cprot=0
+F91 CHD childprot99 created=1 cprot=0
+F91 CHD empty pf0=1 cm0=1 subs0=1 tile0=1 allocEq=1 ycbcr=0 custnone=1 cpcnt=2
+F91 CHD explicit created=1 pf=42475241 bpe=8 allocEq=1
+F91 CHD parent-set-after childcustnone=1
+F91 CHD child-set parentcust=1
+F91 PRG to-empty kr=0 old=0 byte=0
+F91 PRG empty-writeread byte=205
+F91 PRG empty-to-volatile kr=0 old=2 byte=0
+F91 PRG volatile-to-nonvolatile kr=0 old=2 byte=119
+F91 PRG empty-to-nonvolatile kr=0 old=2 byte=205
+F91 PRG write-then-empty byte=0
+F91 PRG locked-empty kr=0,0 old=0
+F91 PRG locked-empty-volatile kr=0 old=2
+F91 MCH ports distinct=1
+F91 MCH lookups sameid=1,1 tracesame=1,1
+F91 MCH xpc sameid=1 tracesame=1
+F91 MCH after-dealloc-p1 lookupnone=1
+F91 MCH p2-still sameid=1
+F91 MCH xpc-after-p1dealloc sameid=1
+F91 MCH after-dealloc-p2 lookupnone=1
+F91 MCH xpc-after-bothdealloc sameid=1
+F91 MCH createxpc-null=0 lookupport-null=0

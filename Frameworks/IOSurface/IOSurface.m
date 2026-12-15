@@ -291,6 +291,7 @@ typedef struct Z2Shared {
     uint64_t ycbcr;
     uint32_t cseed, cread, cwrite;
     int32_t ccat[2];
+    int mat;
 } Z2Shared;
 /* Per-allocation state shared by a surface, its wrappers and its children
    (the host global use-count token behind IOSurfaceIsInUse). */
@@ -506,6 +507,59 @@ static int Z2Bool(CFDictionaryRef d, CFStringRef k, int def) {
     if (v && CFGetTypeID(v) == CFBooleanGetTypeID()) return CFBooleanGetValue(v);
     return def;
 }
+/* Host-measured: before the first CopyValue/CopyAllValues read, set values
+   pass through a serializer; non-serializable CF types (null, date, uuid,
+   url, a surface itself) become a placeholder string naming the CF typeID.
+   Containers are converted element-wise; sets pass through untouched. */
+static CFTypeRef Z2SerVal(CFTypeRef v) {
+    if (!v) return NULL;
+    CFTypeID t = CFGetTypeID(v);
+    if (t == CFStringGetTypeID() || t == CFNumberGetTypeID() || t == CFBooleanGetTypeID() ||
+        t == CFDataGetTypeID() || t == CFSetGetTypeID()) return (CFTypeRef)CFRetain(v);
+    if (t == CFArrayGetTypeID()) {
+        CFMutableArrayRef a = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+        if (!a) return (CFTypeRef)CFRetain(v);
+        for (CFIndex i = 0; i < CFArrayGetCount((CFArrayRef)v); i++) {
+            CFTypeRef e = Z2SerVal(CFArrayGetValueAtIndex((CFArrayRef)v, i));
+            if (e) { CFArrayAppendValue(a, e); CFRelease(e); }
+        }
+        return (CFTypeRef)a;
+    }
+    if (t == CFDictionaryGetTypeID()) {
+        CFMutableDictionaryRef d = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, (CFDictionaryRef)v);
+        if (!d) return (CFTypeRef)CFRetain(v);
+        CFIndex cnt = CFDictionaryGetCount((CFDictionaryRef)v);
+        const void **keys = (const void **)malloc(sizeof(void *) * (cnt ? cnt : 1));
+        const void **vals = (const void **)malloc(sizeof(void *) * (cnt ? cnt : 1));
+        if (keys && vals) {
+            CFDictionaryGetKeysAndValues((CFDictionaryRef)v, keys, vals);
+            for (CFIndex i = 0; i < cnt; i++) {
+                CFTypeRef e = Z2SerVal((CFTypeRef)vals[i]);
+                if (e) { CFDictionarySetValue(d, keys[i], e); CFRelease(e); }
+            }
+        }
+        free(keys); free(vals);
+        return (CFTypeRef)d;
+    }
+    return (CFTypeRef)CFStringCreateWithFormat(NULL, NULL,
+        CFSTR("<string>typeID 0x%lx not serializable</string>"), (unsigned long)t);
+}
+/* Host-measured: HorizontalDisparityAdjustment stores an SInt32 number of
+   the (int16_t) truncation of the numeric value. */
+static CFNumberRef Z2HDANumber(CFTypeRef v) {
+    long long ll = -1;
+    if (!v || CFGetTypeID(v) != CFNumberGetTypeID()) return NULL;
+    CFNumberType nt = CFNumberGetType(v);
+    if (nt == kCFNumberFloatType || nt == kCFNumberFloat64Type || nt == kCFNumberFloat32Type) {
+        double d = 0;
+        if (CFNumberGetValue(v, kCFNumberDoubleType, &d) && d > -9223372036854775808.0 && d < 9223372036854775808.0)
+            ll = (long long)d;
+    } else {
+        CFNumberGetValue(v, kCFNumberLongLongType, &ll);
+    }
+    int32_t t = (int32_t)(int16_t)ll;
+    return CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &t);
+}
 static int Z2HasNumber(CFDictionaryRef d, CFStringRef k, long long *out) {
     CFTypeRef v = d ? CFDictionaryGetValue(d, k) : NULL;
     if (!v || CFGetTypeID(v) != CFNumberGetTypeID()) return 0;
@@ -706,6 +760,11 @@ static void Z2MetaRead(__IOSurface *s) {
             if (list && CFGetTypeID(list) == CFDictionaryGetTypeID() && s->_values) {
                 CFDictionaryRemoveAllValues(s->_values);
                 CFDictionaryApplyFunction((CFDictionaryRef)list, Z2MetaCopyDict, s->_values);
+                /* The plist round-trip loses the SInt32 type of the
+                   HorizontalDisparityAdjustment number; restore it. */
+                CFTypeRef hv = CFDictionaryGetValue(s->_values, CFSTR("HorizontalDisparityAdjustment"));
+                CFNumberRef hn = Z2HDANumber(hv);
+                if (hn) { CFDictionarySetValue(s->_values, CFSTR("HorizontalDisparityAdjustment"), hn); CFRelease(hn); }
             }
             if (list) CFRelease(list);
             if (d) CFRelease(d);
@@ -1006,29 +1065,46 @@ static CFStringRef Z2ProcessName(void) {
    IOSurfaceWidth is NULL).  CreationProperties holds width, height, name and
    pixel-size-casting-allowed. */
 static CFMutableDictionaryRef Z2NewValues(CFDictionaryRef properties, size_t w, size_t h, int cast) {
+    (void)w; (void)h;
     CFMutableDictionaryRef v = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
         &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    /* Host-measured: CreationProperties is a serialized copy of the whole
+       creation dictionary, with Name (process name when absent) and the
+       normalized PixelSizeCastingAllowed boolean filled in.  The top-level
+       name is the serialized name only when it is a string after
+       serialization; other non-string names stay only in CreationProperties. */
+    CFMutableDictionaryRef cp = properties
+        ? CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, properties)
+        : CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (cp && properties) {
+        CFIndex cnt = CFDictionaryGetCount(properties);
+        const void **keys = (const void **)malloc(sizeof(void *) * (cnt ? cnt : 1));
+        const void **vals = (const void **)malloc(sizeof(void *) * (cnt ? cnt : 1));
+        if (keys && vals) {
+            CFDictionaryGetKeysAndValues(properties, keys, vals);
+            for (CFIndex i = 0; i < cnt; i++) {
+                CFTypeRef sv = Z2SerVal((CFTypeRef)vals[i]);
+                if (sv) { CFDictionarySetValue(cp, keys[i], sv); CFRelease(sv); }
+            }
+        }
+        free(keys); free(vals);
+    }
     CFTypeRef nv = properties ? CFDictionaryGetValue(properties, kIOSurfaceName) : NULL;
-    /* Host-measured: a non-string name value is dropped entirely (no
-       process-name fallback, CopyAllValues then has only two keys). */
     CFStringRef name = NULL;
-    if (nv) { if (CFGetTypeID(nv) == CFStringGetTypeID()) name = (CFStringRef)nv; }
-    else name = Z2ProcessName();
+    if (!nv) name = Z2ProcessName();
+    if (cp) {
+        if (!nv && name) CFDictionarySetValue(cp, kIOSurfaceName, name);
+        CFTypeRef cpname = CFDictionaryGetValue(cp, kIOSurfaceName);
+        if (cpname && CFGetTypeID(cpname) == CFStringGetTypeID()) name = (CFStringRef)cpname;
+        else if (nv) name = NULL;
+        CFDictionarySetValue(cp, kIOSurfacePixelSizeCastingAllowed, cast ? kCFBooleanTrue : kCFBooleanFalse);
+    }
     if (name) CFDictionarySetValue(v, kIOSurfaceName, name);
-    long long hda = 0;
-    CFNumberRef hn = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &hda);
+    int32_t hda = 0;
+    CFNumberRef hn = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &hda);
     if (hn) { CFDictionarySetValue(v, CFSTR("HorizontalDisparityAdjustment"), hn); CFRelease(hn); }
-    CFMutableDictionaryRef cp = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
-        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    long long lw = (long long)w, lh = (long long)h;
-    CFNumberRef nw = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &lw);
-    CFNumberRef nh = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &lh);
-    if (nw) { CFDictionarySetValue(cp, kIOSurfaceWidth, nw); CFRelease(nw); }
-    if (nh) { CFDictionarySetValue(cp, kIOSurfaceHeight, nh); CFRelease(nh); }
-    if (name) CFDictionarySetValue(cp, kIOSurfaceName, name);
-    CFDictionarySetValue(cp, kIOSurfacePixelSizeCastingAllowed, cast ? kCFBooleanTrue : kCFBooleanFalse);
-    CFDictionarySetValue(v, CFSTR("CreationProperties"), cp);
-    CFRelease(cp);
+    if (cp) { CFDictionarySetValue(v, CFSTR("CreationProperties"), cp); CFRelease(cp); }
     return v;
 }
 
@@ -1104,7 +1180,12 @@ static BOOL Z2FillSurface(__IOSurface *s, CFDictionaryRef properties, __IOSurfac
        three bits expand cumulatively (bit2 set fills 0b111, bit1 fills
        0b011) and bit3 passes through.  SysMemOnly/IsDisplayable echo the
        creation booleans. */
-    {
+    if (parent) {
+        /* Host-measured: a child's protection options are the parent
+           allocation's (always 0, since a protected parent rejects child
+           creation); a child ProtectionOptions key is ignored entirely. */
+        s->_prot = 0;
+    } else {
         long long pv = Z2Num(properties, kIOSurfaceProtectionOptions, 0);
         if (pv < 0 || pv > 15) return NO;
         uint64_t lo = (uint64_t)pv & 7u;
@@ -1475,7 +1556,12 @@ kern_return_t IOSurfaceSetPurgeable(IOSurfaceRef buffer, uint32_t newState, uint
     /* Host-measured (macOS 26, 2026-12-15): requesting Empty discards the
        contents (zeroed) even while the surface is in use or locked; Volatile
        keeps them.  Empty stays current when Volatile is requested. */
-    if (newState == kIOSurfacePurgeableVolatile && cur == kIOSurfacePurgeableEmpty) return KERN_SUCCESS;
+    if (newState == kIOSurfacePurgeableVolatile && cur == kIOSurfacePurgeableEmpty) {
+        /* Host-measured: Empty -> Volatile discards the contents again
+           (writes made while Empty do not survive it); state stays Empty. */
+        if (s->_buf) memset(s->_buf, 0, s->_alloc);
+        return KERN_SUCCESS;
+    }
     if (newState == kIOSurfacePurgeableEmpty && s->_buf) memset(s->_buf, 0, s->_alloc);
     *Z2PurgeP(s) = newState;
     if (s->_kernel || (s->_isChild && s->_meta)) Z2MetaSetPurge(s, newState);
@@ -1625,13 +1711,72 @@ static int Z2KeyIs(CFStringRef key, CFStringRef other) { return key && CFEqual(k
 /* Host-measured: HorizontalDisparityAdjustment is typed numeric; a
    string or boolean value is ignored (the previous value stays).
    Other keys, including IOSurfaceName, accept any value type. */
+static int Z2StrInList(CFTypeRef v, const char *const *list) {
+    if (!v || CFGetTypeID(v) != CFStringGetTypeID()) return 0;
+    char buf[64];
+    if (!CFStringGetCString((CFStringRef)v, buf, sizeof(buf), kCFStringEncodingUTF8)) return 0;
+    for (int i = 0; list[i]; i++) if (!strcmp(buf, list[i])) return 1;
+    return 0;
+}
+/* Host-measured: codepoint keys accept only recognized string values;
+   anything else is dropped (the host raises on non-strings for the
+   ColorPrimaries/TransferFunction handlers; Eden drops instead). */
+static int Z2SniffOK(CFStringRef key, CFTypeRef value) {
+    static const char *const cpList[] = {"DCI_P3", "EBU_3213", "ITU_R_2020", "ITU_R_709_2", "JEDEC_P22", "P3_D65", "SMPTE_C", NULL};
+    static const char *const tfList[] = {"ITU_R_2100_HLG", "ITU_R_2020", "ITU_R_709_2", "Linear", "SMPTE_240M_1995", "SMPTE_ST_2084_PQ", "SMPTE_ST_428_1", "UseGamma", "aYCC", "IEC_sRGB", "sRGB", NULL};
+    static const char *const csList[] = {"4:1:1", "4:2:0", "4:2:2", NULL};
+    static const char *const fdList[] = {"SpatialFirstLineEarly", "SpatialFirstLineLate", "TemporalBottomFirst", "TemporalTopFirst", NULL};
+    if (Z2KeyIs(key, CFSTR("IOSurfaceColorPrimaries"))) return Z2StrInList(value, cpList);
+    if (Z2KeyIs(key, CFSTR("IOSurfaceTransferFunction"))) return Z2StrInList(value, tfList);
+    if (Z2KeyIs(key, CFSTR("IOSurfaceChromaSubsampling"))) return Z2StrInList(value, csList);
+    if (Z2KeyIs(key, CFSTR("IOSurfaceFieldDetail"))) return Z2StrInList(value, fdList);
+    return 1;
+}
 static int Z2ValueTypeOK(CFStringRef key, CFTypeRef value) {
     /* Host-measured: the YCbCrMatrix key cannot be set through the
        value APIs at all; the matrix lives behind its own accessors. */
     if (Z2KeyIs(key, kIOSurfaceYCbCrMatrix)) return 0;
-    if (Z2KeyIs(key, CFSTR("HorizontalDisparityAdjustment")))
+    if (!Z2SniffOK(key, value)) return 0;
+    if (Z2KeyIs(key, CFSTR("HorizontalDisparityAdjustment")) ||
+        Z2KeyIs(key, CFSTR("IOSurfaceFieldCount")))
         return value && CFGetTypeID(value) == CFNumberGetTypeID();
     return 1;
+}
+/* Host-measured: IOSurfaceColorSpaceID accepts numbers and any
+   non-number set clears the stored value. */
+static int Z2CSIDClear(CFStringRef key, CFTypeRef value) {
+    return Z2KeyIs(key, CFSTR("IOSurfaceColorSpaceID")) &&
+        (!value || CFGetTypeID(value) != CFNumberGetTypeID());
+}
+/* Converts a value for storage (HDA int16 coercion, pre-read serialization);
+   returns a retained object, or NULL to skip storing. */
+static CFTypeRef Z2StoredValue(__IOSurface *s, CFStringRef key, CFTypeRef value) {
+    if (!value) return NULL;
+    CFTypeRef v = value;
+    CFNumberRef hn = NULL;
+    CFStringRef canon = NULL;
+    if (Z2KeyIs(key, CFSTR("HorizontalDisparityAdjustment"))) {
+        hn = Z2HDANumber(value);
+        if (!hn) return NULL;
+        v = (CFTypeRef)hn;
+    }
+    /* Host-measured: two TransferFunction aliases store under their
+       canonical codepoint names. */
+    if (Z2KeyIs(key, CFSTR("IOSurfaceTransferFunction")) && CFGetTypeID(value) == CFStringGetTypeID()) {
+        char buf[32];
+        if (CFStringGetCString((CFStringRef)value, buf, sizeof(buf), kCFStringEncodingUTF8)) {
+            const char *cn = NULL;
+            if (!strcmp(buf, "sRGB")) cn = "IEC_sRGB";
+            else if (!strcmp(buf, "ITU_R_2020")) cn = "ITU_R_709_2";
+            if (cn) { canon = CFStringCreateWithCString(kCFAllocatorDefault, cn, kCFStringEncodingUTF8); v = (CFTypeRef)canon; }
+        }
+    }
+    CFTypeRef out;
+    if (s->_shared && !s->_shared->mat) out = Z2SerVal(v);
+    else out = (CFTypeRef)CFRetain(v);
+    if (hn) CFRelease(hn);
+    if (canon) CFRelease(canon);
+    return out;
 }
 void IOSurfaceSetValue(IOSurfaceRef b, CFStringRef key, CFTypeRef value) {
     if (!Z2Valid(b) || !key) return;
@@ -1639,12 +1784,19 @@ void IOSurfaceSetValue(IOSurfaceRef b, CFStringRef key, CFTypeRef value) {
     if (!Z2ValueTypeOK(key, value)) return;
     __IOSurface *s = (__IOSurface *)b;
     if (s->_kernel) Z2MetaRead(s);
-    if (value) CFDictionarySetValue(s->_values, key, value);
+    if (Z2CSIDClear(key, value)) {
+        CFDictionaryRemoveValue(s->_values, key);
+        if (s->_kernel) Z2MetaWrite(s);
+        return;
+    }
+    CFTypeRef stored = Z2StoredValue(s, key, value);
+    if (stored) { CFDictionarySetValue(s->_values, key, stored); CFRelease(stored); }
     if (s->_kernel) Z2MetaWrite(s);
 }
 CFTypeRef IOSurfaceCopyValue(IOSurfaceRef b, CFStringRef key) {
     if (!Z2Valid(b) || !key) return NULL;
     __IOSurface *s = (__IOSurface *)b;
+    if (s->_shared) s->_shared->mat = 1;
     if (s->_kernel) Z2MetaRead(s);
     CFTypeRef v = CFDictionaryGetValue(s->_values, key);
     return v ? CFRetain(v) : NULL;
@@ -1661,20 +1813,27 @@ void IOSurfaceRemoveValue(IOSurfaceRef b, CFStringRef key) {
     if (s->_kernel) Z2MetaWrite(s);
 }
 static void Z2SetOne(const void *key, const void *value, void *ctx) {
+    __IOSurface *s = (__IOSurface *)ctx;
     if (Z2KeyIs((CFStringRef)key, CFSTR("CreationProperties"))) return;
     if (!Z2ValueTypeOK((CFStringRef)key, (CFTypeRef)value)) return;
-    CFDictionarySetValue((CFMutableDictionaryRef)ctx, key, value);
+    if (Z2CSIDClear((CFStringRef)key, (CFTypeRef)value)) {
+        CFDictionaryRemoveValue(s->_values, key);
+        return;
+    }
+    CFTypeRef stored = Z2StoredValue(s, (CFStringRef)key, (CFTypeRef)value);
+    if (stored) { CFDictionarySetValue(s->_values, key, stored); CFRelease(stored); }
 }
 void IOSurfaceSetValues(IOSurfaceRef b, CFDictionaryRef kv) {
     if (!Z2Valid(b) || !kv) return;
     __IOSurface *s = (__IOSurface *)b;
     if (s->_kernel) Z2MetaRead(s);
-    CFDictionaryApplyFunction(kv, Z2SetOne, s->_values);
+    CFDictionaryApplyFunction(kv, Z2SetOne, s);
     if (s->_kernel) Z2MetaWrite(s);
 }
 CFDictionaryRef IOSurfaceCopyAllValues(IOSurfaceRef b) {
     if (!Z2Valid(b)) return NULL;
     __IOSurface *s = (__IOSurface *)b;
+    if (s->_shared) s->_shared->mat = 1;
     if (s->_kernel) Z2MetaRead(s);
     return CFDictionaryCreateCopy(kCFAllocatorDefault, s->_values);
 }
@@ -1748,22 +1907,36 @@ mach_port_t IOSurfaceCreateMachPort(IOSurfaceRef b) {
     Z2PortAdd(s, port);
     return port;
 }
-IOSurfaceRef IOSurfaceLookupFromMachPort(mach_port_t port) {
+static int Z2PortLive(mach_port_t port) {
+    mach_port_urefs_t refs = 0;
+    return mach_port_get_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND, &refs) == KERN_SUCCESS && refs > 0;
+}
+static IOSurfaceRef Z2LookupFromMachPort(mach_port_t port, int checkRefs) {
     if (port == MACH_PORT_NULL) return NULL;
     /* Ports registered by IOSurfaceCreateMachPort in this process resolve
        locally: Eden libxpc mach-send objects store the name without
        retaining a send right, so the extracted port can have zero send
-       urefs while its xpc object is alive.  The send-rights gate below
-       still rejects unregistered names (host-measured). */
+       urefs while its xpc object is alive (the XPC path passes
+       checkRefs=0).  Direct lookups follow the host: a port whose send
+       rights are all deallocated no longer resolves.  The send-rights
+       gate below still rejects unregistered names (host-measured). */
     {
         CFNumberRef pn = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &port);
         IOSurfaceRef held = NULL;
         if (pn) {
             CFTypeRef v = CFDictionaryGetValue(Z2PortRegistry(), pn);
             if (v && CFGetTypeID(v) == Z2TypeID()) held = (IOSurfaceRef)v;
-            CFRelease(pn);
         }
-        if (held) return Z2Wrapper((__IOSurface *)held);
+        if (held) {
+            if (checkRefs && !Z2PortLive(port)) {
+                if (pn) CFDictionaryRemoveValue(Z2PortRegistry(), pn);
+                if (pn) CFRelease(pn);
+                return NULL;
+            }
+            if (pn) CFRelease(pn);
+            return Z2Wrapper((__IOSurface *)held);
+        }
+        if (pn) CFRelease(pn);
     }
     /* Host-measured: the task port is never a surface port.  It can pass
        the send-rights gate below, and the watcher query would block
@@ -1772,6 +1945,7 @@ IOSurfaceRef IOSurfaceLookupFromMachPort(mach_port_t port) {
     {
         uint64_t kid = Z2PortTableGet(port);
         if (kid) {
+            if (checkRefs && !Z2PortLive(port)) return NULL;
             io_connect_t c = Z2Conn();
             if (c) {
                 W8SurfaceInfo info;
@@ -1823,6 +1997,9 @@ IOSurfaceRef IOSurfaceLookupFromMachPort(mach_port_t port) {
         CFRelease(pn);
     }
     return held ? Z2Wrapper((__IOSurface *)held) : NULL;
+}
+IOSurfaceRef IOSurfaceLookupFromMachPort(mach_port_t port) {
+    return Z2LookupFromMachPort(port, 1);
 }
 
 /* Alignment/maximum values measured on the macOS host (2026-12-12):
@@ -1991,10 +2168,10 @@ IOSurfaceRef IOSurfaceLookupFromXPCObject(xpc_object_t xobj) {
            address can be reused by an unrelated xpc object). */
         mach_port_t port = getFn(xobj);
         if (port != MACH_PORT_NULL) {
-            IOSurfaceRef r = IOSurfaceLookupFromMachPort(port);
+            IOSurfaceRef r = Z2LookupFromMachPort(port, 0);
             if (r) return r;
             mach_port_t mp = Z2XpcPtrMapGet(xobj);
-            if (mp != MACH_PORT_NULL && mp != port) return IOSurfaceLookupFromMachPort(mp);
+            if (mp != MACH_PORT_NULL && mp != port) return Z2LookupFromMachPort(mp, 0);
             return NULL;
         }
     }
@@ -2040,6 +2217,9 @@ IOSurfaceRef IOSurfaceCreateChildSurface(IOSurfaceRef parent, CFDictionaryRef pr
     if (!Z2Valid(parent)) return NULL;
     __IOSurface *p = (__IOSurface *)parent;
     if (p->_isChild) return NULL;
+    /* Host-measured: any nonzero protection options on the parent make
+       child creation fail. */
+    if (p->_prot != 0) return NULL;
     __IOSurface *s = (__IOSurface *)_CFRuntimeCreateInstance(kCFAllocatorDefault, Z2TypeID(),
         sizeof(__IOSurface) - sizeof(CFRuntimeBase), 0);
     if (s == NULL) return NULL;
