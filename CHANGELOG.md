@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - C161 gate PASS: libsystem_pthread breadth 1 (pthread_getspecific out-of-range key returns NULL like the host, pthread_attr_setstacksize rejects sizes whose round_page overflows; 578-check fork-per-case host golden x2, warm C161-SURVEY lines=578 diffs=0; promoted libsystem_pthread 1bb9aef8)
 ## 2026-12-15 - B78 gate PASS: networking CLI parity 2 (netstat -r from NET_RT_DUMP2 with Apple column widths, flags legend, -n/-a/-f inet|inet6 and the unknown-family error; socket/-i/-l/stats print an explicit stderr not-implemented; host golden x2, warm B78-GATE PASS 3/3; promoted netstat 39fc9743)
 ## 2026-12-15 - B79 gate PASS: Security breadth 31 (cssmErrorString with exactly host-pinned CSSM code texts, errno range via strerror, unknown fallback; NULL how -> "error"; 417-line host golden x2, 3x warm B79-CHECK PASS; promoted Security 2bd1374b)
 ## 2026-12-15 - F127 gate PASS: CoreGraphics offscreen breadth 11 (transparency layers, global alpha as a real gstate property applied by spans to fills/strokes/images/layer composites, blend modes; 60-line host golden x2, warm F127-GATE PASS; promoted CoreGraphics 3078b6a6, Onyx2D fa52541c)

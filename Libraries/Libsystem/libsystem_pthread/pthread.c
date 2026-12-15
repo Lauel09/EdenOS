@@ -500,9 +500,12 @@ int
 pthread_attr_setstacksize(pthread_attr_t *attr, size_t stacksize)
 {
 	int ret = EINVAL;
+	/* The getter rounds up to a page; the host rejects sizes whose
+	 * rounding would overflow instead of storing them. */
 	if (attr->sig == _PTHREAD_ATTR_SIG &&
 			stacksize > 0 &&
-			(stacksize % PTHREAD_ATTR_MIN_PAGE) == 0) {
+			(stacksize % PTHREAD_ATTR_MIN_PAGE) == 0 &&
+			stacksize <= SIZE_MAX - (vm_page_size - 1)) {
 		attr->stacksize = stacksize;
 		ret = 0;
 	}

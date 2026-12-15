@@ -233,7 +233,14 @@ _pthread_setspecific_static(pthread_key_t key, void *value)
 void*
 pthread_getspecific(pthread_key_t key)
 {
+#if !VARIANT_DYLD
+	if (key >= __pthread_tsd_first && key < __pthread_tsd_end) {
+		return _pthread_getspecific_direct(key);
+	}
+	return NULL;
+#else
 	return _pthread_getspecific_direct(key);
+#endif
 }
 
 #if !VARIANT_DYLD
