@@ -124,6 +124,7 @@ const char *get_VPATH(void);
 struct opt {
 	char    *op_name;
 	char    *op_value;
+	int      op_header;
 	struct  opt *op_next;
 };
 

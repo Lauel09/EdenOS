@@ -199,7 +199,9 @@ makefile(void)
 	}
 
 	for (op = opt; op; op = op->op_next) {
-		if (op->op_value) {
+		if (op->op_header) {
+			fprintf(ofp, " -D%s=1", op->op_name);
+		} else if (op->op_value) {
 			fprintf(ofp, " -D%s=\"%s\"", op->op_name, op->op_value);
 		} else {
 			fprintf(ofp, " -D%s", op->op_name);
@@ -406,18 +408,12 @@ nextopt:
 			 */
 			if (strcmp(op->op_name, od) == 0) {
 				tdev.d_slave = 1;
-				if (lop == 0) {
-					opt = op->op_next;
-				} else {
-					lop->op_next = op->op_next;
-				}
-				free(op);
-				op = 0;
-			}
-			free(od);
-			if (op == 0) {
+				op->op_header = 1;
+				(void)lop;
+				free(od);
 				break;
 			}
+			free(od);
 		}
 		newdev(&tdev);
 	}
@@ -434,7 +430,7 @@ nextopt:
 		goto nextopt;           /* want file if option missing */
 	}
 	for (op = opt; op != 0; op = op->op_next) {
-		if (op->op_value == 0 && opteq(op->op_name, wd)) {
+		if (!op->op_header && op->op_value == 0 && opteq(op->op_name, wd)) {
 			if (nreqs == 1) {
 				free(needs);
 				needs = 0;
