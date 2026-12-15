@@ -1,0 +1,14 @@
+c160.host.ok_ret=1
+c160.host.ok_errno0=1
+c160.host.ok_errno_dom=1
+c160.host.einval_ret=1
+c160.host.einval_errno0=1
+c160.fresh.given=1
+c160.fresh.loaded=1
+c160.fresh.sym=1
+c160.fresh.ok_ret=1
+c160.fresh.first_errno0=1
+c160.fresh.ok_errno_dom=1
+c160.fresh.einval_ret=1
+c160.fresh.einval_errno0=1
+C160-DONE n=13

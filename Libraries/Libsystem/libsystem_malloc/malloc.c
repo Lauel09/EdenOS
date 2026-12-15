@@ -868,7 +868,12 @@ MALLOC_ALWAYS_INLINE
 static inline void
 _malloc_initialize_once(void)
 {
+	// First-use initialization (zone creation, entropy, environment) can set
+	// errno; a successful allocation must not, so preserve the caller's value.
+	int saved_errno = errno;
+
 	os_once(&_malloc_initialize_pred, NULL, _malloc_initialize);
+	errno = saved_errno;
 }
 
 static inline malloc_zone_t *
