@@ -173,11 +173,13 @@ CFStringRef SecCertificateCopySubjectString(SecCertificateRef certificate) {
             if (label) CFStringAppendCString(out, label, kCFStringEncodingUTF8);
             else append_oid_string(out, oid, oidlen);
             CFStringAppend(out, CFSTR("="));
-            CFStringRef raw = der_value_string(vt, vc, vl);
+            /* Host: only the labelled attributes are decoded; any other OID
+               (emailAddress, description, ...) prints #der-hex. */
+            CFStringRef raw = label ? der_value_string(vt, vc, vl) : NULL;
             if (raw) { append_rfc2253_escaped(out, raw); CFRelease(raw); }
             else {
                 CFStringAppend(out, CFSTR("#"));
-                for (CFIndex i = 0; i < vl; i++) CFStringAppendFormat(out, NULL, CFSTR("%02X"), vc[i]);
+                for (CFIndex i = 0; i < vwl; i++) CFStringAppendFormat(out, NULL, CFSTR("%02X"), vw[i]);
             }
             rdnIX++;
         }
@@ -386,8 +388,12 @@ CFDataRef SecCertificateCreateOidDataFromString(CFAllocatorRef allocator, CFStri
 }
 
 bool SecCertificateHasSubject(SecCertificateRef certificate) {
-    if (!certificate) return false;
-    return certificate->subjectLen != 0;
+    if (!certificate || !certificate->subject || certificate->subjectLen <= 0) return false;
+    ECursor c = { certificate->subject, certificate->subject + certificate->subjectLen };
+    int tag; const uint8_t *ct; CFIndex cl; const uint8_t *wh; CFIndex wl;
+    /* Host: a present but empty Name sequence has no subject. */
+    if (!e_tlv(&c, &tag, &ct, &cl, &wh, &wl) || tag != 0x30) return false;
+    return cl > 0;
 }
 
 bool SecCertificateIsValid(SecCertificateRef certificate, CFAbsoluteTime verifyTime) {
@@ -524,29 +530,27 @@ DERItem *SecCertificateGetExtensionValue(SecCertificateRef certificate, CFTypeRe
 CFArrayRef SecCertificateCopyOrganizationFromX501NameContent(const DERItem *nameContent) {
     if (!nameContent || !nameContent->data || nameContent->length == 0) return NULL;
     static const uint8_t oid[] = {0x55,0x04,0x0a};
-    CFArrayRef a;
-    if (nameContent->data[0] == 0x30) {
-        a = sec_dn_copy_values(nameContent->data, (CFIndex)nameContent->length, oid, sizeof oid);
-    } else {
-        CFMutableDataRef d = CFDataCreateMutable(kCFAllocatorDefault, 0);
-        if (!d) return NULL;
-        uint8_t hdr[8];
-        CFIndex hl = 0;
-        hdr[hl++] = 0x30;
-        if (nameContent->length < 0x80) hdr[hl++] = (uint8_t)nameContent->length;
-        else {
-            uint8_t tmp[8];
-            int n = 0;
-            size_t v = nameContent->length;
-            while (v) { tmp[n++] = (uint8_t)(v & 0xff); v >>= 8; }
-            hdr[hl++] = (uint8_t)(0x80 | n);
-            while (n) hdr[hl++] = tmp[--n];
+    /* Host: the argument is the content of a Name (a sequence of RDNs), not
+       the Name SEQUENCE itself; a full Name yields NULL. */
+    CFMutableArrayRef a = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!a) return NULL;
+    ECursor rdns = { nameContent->data, nameContent->data + nameContent->length };
+    int tag; const uint8_t *ct; CFIndex cl; const uint8_t *wh; CFIndex wl;
+    while (e_tlv(&rdns, &tag, &ct, &cl, &wh, &wl)) {
+        if (tag != 0x31) continue;
+        ECursor avas = { ct, ct + cl };
+        while (e_tlv(&avas, &tag, &ct, &cl, &wh, &wl)) {
+            if (tag != 0x30) continue;
+            ECursor ava = { ct, ct + cl };
+            const uint8_t *ao; CFIndex aol;
+            if (!e_tlv(&ava, &tag, &ao, &aol, &wh, &wl) || tag != 0x06) continue;
+            if (aol != (CFIndex)sizeof oid || memcmp(ao, oid, sizeof oid) != 0) continue;
+            int vt; const uint8_t *vc; CFIndex vl; const uint8_t *vw; CFIndex vwl;
+            if (!e_tlv(&ava, &vt, &vc, &vl, &vw, &vwl)) continue;
+            CFStringRef s = der_value_string(vt, vc, vl);
+            if (s) { CFArrayAppendValue(a, s); CFRelease(s); }
         }
-        CFDataAppendBytes(d, hdr, hl);
-        CFDataAppendBytes(d, nameContent->data, (CFIndex)nameContent->length);
-        a = sec_dn_copy_values(CFDataGetBytePtr(d), CFDataGetLength(d), oid, sizeof oid);
-        CFRelease(d);
     }
-    if (a && CFArrayGetCount(a) == 0) { CFRelease(a); return NULL; }
+    if (CFArrayGetCount(a) == 0) { CFRelease(a); return NULL; }
     return a;
 }

@@ -295,13 +295,18 @@ static SecTransformInstanceBlock digest_factory(CFStringRef name, SecTransformRe
             return kind_error(kSecTransformErrorInvalidAlgorithm);
         }
         SecTransformSetDataAction(ref, kSecTransformActionProcessData, ^CFTypeRef(CFTypeRef value) {
+            /* Host: a digest only takes CFData input; other types fail the
+               transform instead of being read as data. */
+            if (!value || CFGetTypeID(value) != CFDataGetTypeID())
+                return (CFTypeRef)kind_error(kSecTransformErrorInvalidType);
             CFDataRef d = (CFDataRef)value;
             size_t n = digest_length_for(dkind);
             unsigned char out[CC_SHA512_DIGEST_LENGTH];
             const void *bytes = d ? CFDataGetBytePtr(d) : NULL;
             size_t len = d ? (size_t)CFDataGetLength(d) : 0;
             if (dkind >= K_HMAC_MD5) {
-                CFDataRef hmacKey = (CFDataRef)SecTransformCustomGetAttribute(ref, kSecTransformMetaAttributeValue, kSecDigestHMACKeyAttribute);
+                CFTypeRef kv = SecTransformCustomGetAttribute(ref, kSecTransformMetaAttributeValue, kSecDigestHMACKeyAttribute);
+                CFDataRef hmacKey = kv && CFGetTypeID(kv) == CFDataGetTypeID() ? (CFDataRef)kv : NULL;
                 const void *key = hmacKey ? CFDataGetBytePtr(hmacKey) : NULL;
                 size_t keyLen = hmacKey ? (size_t)CFDataGetLength(hmacKey) : 0;
                 hmac_compute(dkind, key, keyLen, bytes, len, out);

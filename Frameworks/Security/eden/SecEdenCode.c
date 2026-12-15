@@ -1472,10 +1472,10 @@ static OSStatus signing_information(CFURLRef url, bool isCode, uint32_t flags, C
     }
     if (flags & kSecCSSigningInformationE) {
         if (ch->team && ch->team[0]) dict_set_str(d, kSecCodeInfoTeamIdentifier, ch->team);
-        CFDataRef cmsd = CFDataCreate(kCFAllocatorDefault, ch->cms ? ch->cms : (const uint8_t *)"", ch->cmsLen);
-        if (cmsd) { CFDictionarySetValue(d, kSecCodeInfoCMS, cmsd); }
         bool haveTrust = false;
-        if (cmsd && ch->cmsLen > 0) {
+        if (ch->cms && ch->cmsLen > 0) {
+            CFDataRef cmsd = CFDataCreate(kCFAllocatorDefault, ch->cms, ch->cmsLen);
+            if (cmsd) { CFDictionarySetValue(d, kSecCodeInfoCMS, cmsd); }
             CFArrayRef certs = cms_certificates(ch->cms, ch->cmsLen);
             if (certs) {
                 SecTrustRef trust = NULL;
@@ -1486,9 +1486,9 @@ static OSStatus signing_information(CFURLRef url, bool isCode, uint32_t flags, C
                 }
                 CFRelease(certs);
             }
+            if (!haveTrust) dict_set_num(d, kSecCodeInfoValidationCategory, 10);
+            if (cmsd) CFRelease(cmsd);
         }
-        if (cmsd) CFRelease(cmsd);
-        if (!haveTrust) dict_set_num(d, kSecCodeInfoValidationCategory, 10);
     }
     if (flags & kSecCSRequirementInformationE) {
         bool explicit = false;
@@ -1535,28 +1535,8 @@ static OSStatus signing_information(CFURLRef url, bool isCode, uint32_t flags, C
             CFDictionarySetValue(d, kSecCodeInfoDefaultDesignatedLightweightCodeRequirement, lw);
             CFRelease(lw);
         }
-        /* requirements string + data */
-        if (drb && explicit) {
-            RExpr *e = rexpr_from_blob(CFDataGetBytePtr(drb), (size_t)CFDataGetLength(drb));
-            if (e) {
-                CFStringRef s = rexpr_to_string(e);
-                if (s) {
-                    CFStringRef full = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("designated => %@\n"), s);
-                    if (full) { CFDictionarySetValue(d, kSecCodeInfoRequirements, full); CFRelease(full); }
-                    CFRelease(s);
-                }
-                rexpr_free(e);
-            }
-        }
-        if (!CFDictionaryContainsKey(d, kSecCodeInfoRequirements)) dict_set_str(d, kSecCodeInfoRequirements, "");
-        if (ch->reqBlob && ch->reqLen) {
-            CFDataRef rd = CFDataCreate(kCFAllocatorDefault, ch->reqBlob, ch->reqLen);
-            if (rd) { CFDictionarySetValue(d, kSecCodeInfoRequirementData, rd); CFRelease(rd); }
-        } else {
-            static const uint8_t emptyReq[12] = {0xfa, 0xde, 0x0c, 0x01, 0, 0, 0, 12, 0, 0, 0, 0};
-            CFDataRef rd = CFDataCreate(kCFAllocatorDefault, emptyReq, 12);
-            if (rd) { CFDictionarySetValue(d, kSecCodeInfoRequirementData, rd); CFRelease(rd); }
-        }
+        /* The host exposes the designated/implicit requirement objects, not
+           their blob or string form, for this ad-hoc signature. */
         if (drb) CFRelease(drb);
     }
     if (flags & kSecCSContentInformationE) {
@@ -1716,9 +1696,27 @@ static OSStatus check_validity_common(CFTypeRef any) {
     if (!any || !code_url_of(any, &url, &isCode)) return ERR_CS_INVALID_OBJECT;
     return 0;
 }
+static OSStatus req_check_siginfo(SigInfo *si, SecRequirementRef req);
 OSStatus SecCodeCheckValidity(SecCodeRef code, uint32_t flags, SecRequirementRef req) {
-    (void)flags; (void)req;
-    return check_validity_common(code);
+    (void)flags;
+    OSStatus st = check_validity_common(code);
+    if (st || !req) return st;
+    if (CFGetTypeID(req) != SecRequirementGetTypeID()) return ERR_CS_INVALID_OBJECT;
+    CFURLRef u = code->url;
+    CFURLRef owned = NULL;
+    if (!u && code->pid > 0) { u = url_for_pid(code->pid); owned = u; }
+    if (!u) return ERR_CS_STATIC_NOT_FOUND;
+    uint8_t *data = NULL;
+    size_t len = 0;
+    if (!load_file(u, &data, &len)) { if (owned) CFRelease(owned); return ERR_CS_UNSIGNED; }
+    SigInfo si;
+    parse_signature(data, len, &si);
+    free(data);
+    if (owned) CFRelease(owned);
+    if (si.chosen < 0) { sig_free(&si); return ERR_CS_UNSIGNED; }
+    st = req_check_siginfo(&si, req);
+    sig_free(&si);
+    return st;
 }
 OSStatus SecCodeCheckValidityWithErrors(SecCodeRef code, uint32_t flags, SecRequirementRef req, CFErrorRef *errors) {
     OSStatus st = SecCodeCheckValidity(code, flags, req);
@@ -1765,6 +1763,17 @@ static int rexpr_match(RExpr *e, SliceInfo *ch) {
         return -1;
     }
 }
+static OSStatus req_check_siginfo(SigInfo *si, SecRequirementRef req) {
+    if (!req) return 0;
+    struct __SecRequirement *r = (struct __SecRequirement *)req;
+    const uint8_t *blob = r->blob ? CFDataGetBytePtr(r->blob) : NULL;
+    CFIndex blen = r->blob ? CFDataGetLength(r->blob) : 0;
+    RExpr *e = (blob && blen > 0) ? rexpr_from_blob(blob, (size_t)blen) : NULL;
+    if (!e) return ERR_CS_REQ_INVALID;
+    int m = rexpr_match(e, &si->slices[si->chosen]);
+    rexpr_free(e);
+    return m == 1 ? 0 : ERR_CS_REQ_FAILED;
+}
 OSStatus SecStaticCodeCheckValidity(SecStaticCodeRef code, uint32_t flags, SecRequirementRef req) {
     (void)flags;
     if (!code || code->magic != STATIC_MAGIC) return ERR_CS_INVALID_OBJECT;
@@ -1777,20 +1786,7 @@ OSStatus SecStaticCodeCheckValidity(SecStaticCodeRef code, uint32_t flags, SecRe
     parse_signature(data, len, &si);
     free(data);
     if (si.chosen < 0) { sig_free(&si); return ERR_CS_UNSIGNED; }
-    OSStatus st = 0;
-    if (req) {
-        struct __SecRequirement *r = (struct __SecRequirement *)req;
-        const uint8_t *blob = r->blob ? CFDataGetBytePtr(r->blob) : NULL;
-        CFIndex blen = r->blob ? CFDataGetLength(r->blob) : 0;
-        RExpr *e = (blob && blen > 0) ? rexpr_from_blob(blob, (size_t)blen) : NULL;
-        if (!e) {
-            st = ERR_CS_REQ_INVALID;
-        } else {
-            int m = rexpr_match(e, &si.slices[si.chosen]);
-            if (m != 1) st = ERR_CS_REQ_FAILED;
-            rexpr_free(e);
-        }
-    }
+    OSStatus st = req_check_siginfo(&si, req);
     sig_free(&si);
     return st;
 }

@@ -3147,13 +3147,18 @@ OSStatus SecPolicySearchCopyNext(SecPolicySearchRef searchRef, SecPolicyRef *pol
     struct __SecPolicySearch *s = (struct __SecPolicySearch *)searchRef;
     if (s->magic != 0x5ec00031u) return ERR_PARAM;
     if (s->done || !s->oid) return -25241;
-    /* Only these two policy OIDs are registered for search on the host;
+    /* Only these three policy OIDs are registered for search on the host;
        one result each, then errSecItemNotFound. */
+    static const uint8_t basicOid[] = {0x2a,0x86,0x48,0x86,0xf7,0x63,0x64,0x01,0x02};
     static const uint8_t sslOid[] = {0x2a,0x86,0x48,0x86,0xf7,0x63,0x64,0x01,0x03};
     static const uint8_t masrOid[] = {0x2a,0x86,0x48,0x86,0xf7,0x63,0x64,0x01,0x13};
     const uint8_t *o = CFDataGetBytePtr(s->oid);
     CFIndex n = CFDataGetLength(s->oid);
     s->done = true;
+    if (n == (CFIndex)sizeof basicOid && memcmp(o, basicOid, sizeof basicOid) == 0) {
+        *policyRef = SecPolicyCreateBasicX509();
+        return *policyRef ? 0 : ERR_PARAM;
+    }
     if (n == (CFIndex)sizeof sslOid && memcmp(o, sslOid, sizeof sslOid) == 0) {
         *policyRef = SecPolicyCreateSSL(true, NULL);
         return *policyRef ? 0 : ERR_PARAM;

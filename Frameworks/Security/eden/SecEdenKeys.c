@@ -1151,7 +1151,7 @@ Boolean SecKeyVerifySignature(SecKeyRef key, SecKeyAlgorithm algorithm, CFDataRe
     const uint8_t *sig = CFDataGetBytePtr(signature);
     CFIndex siglen = CFDataGetLength(signature);
     if (!a.isEC) {
-        if (k->kind != 1 || !k->n || !k->e) return false;
+        if (k->kind != 1 || !k->n || !k->e) { set_err(error, ERR_PARAM); return false; }
         int ok = 0;
         if (a.raw) {
             if (siglen == k->nLen && k->nLen <= 1024) {
@@ -1191,7 +1191,7 @@ Boolean SecKeyVerifySignature(SecKeyRef key, SecKeyAlgorithm algorithm, CFDataRe
         if (!ok) set_err(error, -67808);
         return ok ? true : false;
     }
-    if (k->kind != 2 || !k->ecX || !k->ecY) return false;
+    if (k->kind != 2 || !k->ecX || !k->ecY) { set_err(error, ERR_PARAM); return false; }
     uint8_t hash[64];
     CFIndex hlen = 0;
     if (a.noHash) {

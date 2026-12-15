@@ -1466,7 +1466,11 @@ OSStatus SecKeychainCreate(const char *pathName, uint32_t passwordLength, const 
 
 OSStatus SecKeychainGetStatus(SecKeychainRef keychain, SecKeychainStatus *status) {
     if (!is_kc(keychain) || !status) return ERR_PARAM;
-    *status = ((struct __SecKeychain *)keychain)->locked ? 0 : 1;
+    /* <Security/SecKeychain.h> flag values: the file-backed keychain is
+       always readable and writable; unlock state follows the lock. */
+    enum { kSecUnlockStateStatus = 1, kSecReadPermStatus = 2, kSecWritePermStatus = 4 };
+    *status = kSecReadPermStatus | kSecWritePermStatus;
+    if (!((struct __SecKeychain *)keychain)->locked) *status |= kSecUnlockStateStatus;
     return 0;
 }
 OSStatus SecKeychainLock(SecKeychainRef keychain) {

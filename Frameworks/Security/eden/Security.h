@@ -41,6 +41,8 @@ typedef uint32_t uint32;
 typedef struct cssm_acl_keychain_prompt_selector { uint16_t version; uint16_t flags; } CSSM_ACL_KEYCHAIN_PROMPT_SELECTOR;
 typedef struct OpaquePolicySearchRef *SecPolicySearchRef;
 enum {
+    CSSM_CERT_X_509v1 = 0x01,
+    CSSM_CERT_X_509v2 = 0x02,
     CSSM_CERT_X_509v3 = 0x03,
     CSSM_CERT_ENCODING_DER = 0x03,
     CSSM_TP_ACTION_FETCH_CERT_FROM_NET = 0x00000004
@@ -1021,6 +1023,15 @@ enum {
     kSecCSContentInformation = 1 << 4,
     kSecCSSkipResourceDirectory = 1 << 5,
     kSecCSCalculateCMSDigest = 1 << 6
+};
+enum {
+    kSecCSCheckAllArchitectures = 1 << 0,
+    kSecCSDoNotValidateExecutable = 1 << 1,
+    kSecCSDoNotValidateResources = 1 << 2,
+    kSecCSCheckNestedCode = 1 << 3,
+    kSecCSStrictValidate = 1 << 4,
+    kSecCSFullReport = 1 << 5,
+    kSecCSBasicValidateOnly = kSecCSDoNotValidateExecutable | kSecCSDoNotValidateResources
 };
 CFTypeID SecCodeGetTypeID(void);
 CFTypeID SecStaticCodeGetTypeID(void);

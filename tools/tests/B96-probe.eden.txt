@@ -1,0 +1,2631 @@
+ec-key: nonnull
+ec-key: block=32
+ec-key-attrs: count=23
+ec-key-attrs: key=asen value: bool=0
+ec-key-attrs: key=bsiz value: num=256
+ec-key-attrs: key=class value: utf8[4]=keys
+ec-key-attrs: key=decr value: bool=0
+ec-key-attrs: key=drve value: bool=0
+ec-key-attrs: key=encr value: bool=1
+ec-key-attrs: key=esiz value: num=256
+ec-key-attrs: key=extr value: bool=1
+ec-key-attrs: key=kcls value: utf8[1]=0
+ec-key-attrs: key=klbl value: len=20 hex=7414010baa0c0806a48f85352aa3e725685b19d5
+ec-key-attrs: key=modi value: bool=1
+ec-key-attrs: key=next value: bool=0
+ec-key-attrs: key=perm value: bool=1
+ec-key-attrs: key=priv value: bool=1
+ec-key-attrs: key=sens value: bool=0
+ec-key-attrs: key=sign value: bool=0
+ec-key-attrs: key=snrc value: bool=0
+ec-key-attrs: key=type value: utf8[2]=73
+ec-key-attrs: key=unwp value: bool=0
+ec-key-attrs: key=v_Data value: len=65 hex=04d2475bf4b54d4b656b5a68082066f7581c6c99fa7c29ace42bb6a88a4888b0f34c7714adecce0f91cfd8bb43f498cca52c95942d62b901d95d488b88ccc68f80
+ec-key-attrs: key=vrfy value: bool=1
+ec-key-attrs: key=vyrc value: bool=0
+ec-key-attrs: key=wrap value: bool=1
+ec-key-ext: len=65 hex=04d2475bf4b54d4b656b5a68082066f7581c6c99fa7c29ace42bb6a88a4888b0f34c7714adecce0f91cfd8bb43f498cca52c95942d62b901d95d488b88ccc68f80
+ec-key-pub: nonnull
+ec-key-pub-ext: len=65 hex=04d2475bf4b54d4b656b5a68082066f7581c6c99fa7c29ace42bb6a88a4888b0f34c7714adecce0f91cfd8bb43f498cca52c95942d62b901d95d488b88ccc68f80
+ec-key-pub-attrs: count=23
+ec-key-pub-attrs: key=asen value: bool=0
+ec-key-pub-attrs: key=bsiz value: num=256
+ec-key-pub-attrs: key=class value: utf8[4]=keys
+ec-key-pub-attrs: key=decr value: bool=0
+ec-key-pub-attrs: key=drve value: bool=0
+ec-key-pub-attrs: key=encr value: bool=1
+ec-key-pub-attrs: key=esiz value: num=256
+ec-key-pub-attrs: key=extr value: bool=1
+ec-key-pub-attrs: key=kcls value: utf8[1]=0
+ec-key-pub-attrs: key=klbl value: len=20 hex=7414010baa0c0806a48f85352aa3e725685b19d5
+ec-key-pub-attrs: key=modi value: bool=1
+ec-key-pub-attrs: key=next value: bool=0
+ec-key-pub-attrs: key=perm value: bool=1
+ec-key-pub-attrs: key=priv value: bool=1
+ec-key-pub-attrs: key=sens value: bool=0
+ec-key-pub-attrs: key=sign value: bool=0
+ec-key-pub-attrs: key=snrc value: bool=0
+ec-key-pub-attrs: key=type value: utf8[2]=73
+ec-key-pub-attrs: key=unwp value: bool=0
+ec-key-pub-attrs: key=v_Data value: len=65 hex=04d2475bf4b54d4b656b5a68082066f7581c6c99fa7c29ace42bb6a88a4888b0f34c7714adecce0f91cfd8bb43f498cca52c95942d62b901d95d488b88ccc68f80
+ec-key-pub-attrs: key=vrfy value: bool=1
+ec-key-pub-attrs: key=vyrc value: bool=0
+ec-key-pub-attrs: key=wrap value: bool=1
+ec-key-alg[verify-ecdsa256]: 1
+ec-key-alg[verify-ecdsa384]: 1
+ec-key-alg[sign-ecdsa256]: 0
+ec-key-alg[verify-rsa256]: 0
+ec-key-alg[encrypt-rsa]: 0
+ec-key-alg[keyexchange-ecdh]: 0
+ec-import-src: len=65
+ec-import: nonnull err=0 block=32
+ec-import-roundtrip: match=1
+norm[leaf-rsa]:
+norm-issuer: len=161 hex=30819e310b30090603550406130255533113301106035504080c0a43616c69666f726e69613112301006035504070c09437570657274696e6f31163014060355040a0c0d4564656e2054657374204f726731123010060355040b0c095465737420556e69743119301706035504030c106c6561662e6578616d706c652e636f6d311f301d06092a864886f70d01090116106c656166406578616d706c652e636f...
+norm-subject: len=161 hex=30819e310b30090603550406130255533113301106035504080c0a43616c69666f726e69613112301006035504070c09437570657274696e6f31163014060355040a0c0d4564656e2054657374204f726731123010060355040b0c095465737420556e69743119301706035504030c106c6561662e6578616d706c652e636f6d311f301d06092a864886f70d01090116106c656166406578616d706c652e636f...
+norm[ca-ec]:
+norm-issuer: len=72 hex=3046310b300906035504061302444531123010060355040a0c094564656e20526f6f74310c300a060355040b0c03504b493115301306035504030c0c4564656e2054657374204341
+norm-subject: len=72 hex=3046310b300906035504061302444531123010060355040a0c094564656e20526f6f74310c300a060355040b0c03504b493115301306035504030c0c4564656e2054657374204341
+norm[expired-rsa]:
+norm-issuer: len=63 hex=303d310b30090603550406130255533110300e060355040a0c074f6c64204f7267311c301a06035504030c13657870697265642e6578616d706c652e636f6d
+norm-subject: len=63 hex=303d310b30090603550406130255533110300e060355040a0c074f6c64204f7267311c301a06035504030c13657870697265642e6578616d706c652e636f6d
+norm[future-rsa]:
+norm-issuer: len=62 hex=303c310b30090603550406130255533110300e060355040a0c074e6577204f7267311b301906035504030c126675747572652e6578616d706c652e636f6d
+norm-subject: len=62 hex=303c310b30090603550406130255533110300e060355040a0c074e6577204f7267311b301906035504030c126675747572652e6578616d706c652e636f6d
+norm[nosan-cn]:
+norm-issuer: len=81 hex=304f310b300906035504061302465231133011060355040a0c0a4e6f2053414e204f7267310f300d060355040b0c06556e69742041311a301806035504030c116e6f73616e2e6578616d706c652e6f7267
+norm-subject: len=81 hex=304f310b300906035504061302465231133011060355040a0c0a4e6f2053414e204f7267310f300d060355040b0c06556e69742041311a301806035504030c116e6f73616e2e6578616d706c652e6f7267
+norm[multi-cn]:
+norm-issuer: len=118 hex=3074310b300906035504061302474231123010060355040a0c094d756c7469204f72673116301406035504030c0d66697273742e6578616d706c653117301506035504030c0e7365636f6e642e6578616d706c653120301e06092a864886f70d01090116116d756c7469406578616d706c652e6e6574
+norm-subject: len=118 hex=3074310b300906035504061302474231123010060355040a0c094d756c7469204f72673116301406035504030c0d66697273742e6578616d706c653117301506035504030c0e7365636f6e642e6578616d706c653120301e06092a864886f70d01090116116d756c7469406578616d706c652e6e6574
+norm[san-only]:
+norm-issuer: len=2 hex=3000
+norm-subject: len=2 hex=3000
+norm[desc-cn]:
+norm-issuer: len=88 hex=3056310b30090603550406130255533111300f060355040a0c0844657363204f72673119301706035504030c10646573632e6578616d706c652e636f6d31193017060355040d0c10536f6d65204465736372697074696f6e
+norm-subject: len=88 hex=3056310b30090603550406130255533111300f060355040a0c0844657363204f72673119301706035504030c10646573632e6578616d706c652e636f6d31193017060355040d0c10536f6d65204465736372697074696f6e
+norm[email-order]:
+norm-issuer: len=74 hex=3048310b30090603550406130255533119301706035504030c106d61696c2e6578616d706c652e636f6d311e301c06092a864886f70d010901160f737562406578616d706c652e636f6d
+norm-subject: len=74 hex=3048310b30090603550406130255533119301706035504030c106d61696c2e6578616d706c652e636f6d311e301c06092a864886f70d010901160f737562406578616d706c652e636f6d
+policy[ssl-server]: nonnull
+name: utf8[9]=sslServer
+oid: utf8[24]=1.2.840.113635.100.1.3.1
+props: count=2
+props: key=SecPolicyName value: utf8[11]=example.com
+props: key=SecPolicyOid value: utf8[22]=1.2.840.113635.100.1.3
+policy[ssl-client]: nonnull
+name: utf8[9]=sslClient
+oid: utf8[24]=1.2.840.113635.100.1.3.2
+props: count=2
+props: key=SecPolicyClient value: bool=1
+props: key=SecPolicyOid value: utf8[22]=1.2.840.113635.100.1.3
+policy[ssl-wildcard]: nonnull
+name: utf8[9]=sslServer
+oid: utf8[24]=1.2.840.113635.100.1.3.1
+props: count=2
+props: key=SecPolicyName value: utf8[13]=*.example.com
+props: key=SecPolicyOid value: utf8[22]=1.2.840.113635.100.1.3
+policy[ssl-empty-host]: nonnull
+name: utf8[9]=sslServer
+oid: utf8[24]=1.2.840.113635.100.1.3.1
+props: count=2
+props: key=SecPolicyName value: utf8[0]=
+props: key=SecPolicyOid value: utf8[22]=1.2.840.113635.100.1.3
+policy[rev-0]: NULL
+policy[rev-1]: nonnull
+name: utf8[10]=revocation
+oid: utf8[23]=1.2.840.113635.100.1.21
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.21
+policy[rev-2]: nonnull
+name: utf8[10]=revocation
+oid: utf8[23]=1.2.840.113635.100.1.21
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.21
+policy[rev-4]: nonnull
+name: utf8[10]=revocation
+oid: utf8[23]=1.2.840.113635.100.1.21
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.21
+policy[rev-8]: nonnull
+name: utf8[10]=revocation
+oid: utf8[23]=1.2.840.113635.100.1.21
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.21
+policy[rev-16]: nonnull
+name: utf8[10]=revocation
+oid: utf8[23]=1.2.840.113635.100.1.21
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.21
+policy[rev-3]: nonnull
+name: utf8[10]=revocation
+oid: utf8[23]=1.2.840.113635.100.1.21
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.21
+policy[rev-15]: nonnull
+name: utf8[10]=revocation
+oid: utf8[23]=1.2.840.113635.100.1.21
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.21
+policy[oid-basic]: NULL
+policy[oid-ssl]: nonnull
+name: utf8[9]=sslServer
+oid: utf8[24]=1.2.840.113635.100.1.3.1
+props: count=1
+props: key=SecPolicyOid value: utf8[22]=1.2.840.113635.100.1.3
+policy[oid-pkix]: NULL
+policy[props-basic]: nonnull
+name: utf8[9]=basicX509
+oid: utf8[22]=1.2.840.113635.100.1.2
+props: count=1
+props: key=SecPolicyOid value: utf8[22]=1.2.840.113635.100.1.2
+policy[props-ssl]: nonnull
+name: utf8[9]=sslServer
+oid: utf8[24]=1.2.840.113635.100.1.3.1
+props: count=1
+props: key=SecPolicyOid value: utf8[22]=1.2.840.113635.100.1.3
+policy[props-rev]: nonnull
+name: utf8[10]=revocation
+oid: utf8[23]=1.2.840.113635.100.1.21
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.21
+policy[props-mas]: nonnull
+name: utf8[18]=MacAppStoreReceipt
+oid: utf8[23]=1.2.840.113635.100.1.19
+props: count=1
+props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.19
+req[identifier "com.eden.test"]: status=0 nonnull=1
+req-str-status: 0
+req-str: utf8[26]=identifier "com.eden.test"
+req-data-status: 0
+req-data: len=36 hex=fade0c000000002400000001000000020000000d636f6d2e6564656e2e74657374000000
+req[anchor apple generic]: status=0 nonnull=1
+req-str-status: 0
+req-str: utf8[20]=anchor apple generic
+req-data-status: 0
+req-data: len=16 hex=fade0c0000000010000000010000000f
+req[certificate leaf[subject.CN] = "Test"]: status=0 nonnull=1
+req-str-status: 0
+req-str: utf8[35]=certificate leaf[subject.CN] = Test
+req-data-status: 0
+req-data: len=48 hex=fade0c0000000030000000010000000b000000000000000a7375626a6563742e434e0000000000010000000454657374
+req[info[CFBundleIdentifier] = "x" and anchor apple]: status=0 nonnull=1
+req-str-status: 0
+req-str: utf8[45]=info[CFBundleIdentifier] = x and anchor apple
+req-data-status: 0
+req-data: len=60 hex=fade0c000000003c00000001000000060000000a00000012434642756e646c654964656e746966696572000000000001000000017800000000000003
+req[identifier "x" or anchor trusted]: status=0 nonnull=1
+req-str-status: 0
+req-str: utf8[30]=identifier x or anchor trusted
+req-data-status: 0
+req-data: len=32 hex=fade0c000000002000000001000000070000000200000001780000000000000d
+req[notarized]: status=0 nonnull=1
+req-str-status: 0
+req-str: utf8[9]=notarized
+req-data-status: 0
+req-data: len=16 hex=fade0c00000000100000000100000015
+req[anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists]: status=0 nonnull=1
+req-str-status: 0
+req-str: utf8[83]=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */
+req-data-status: 0
+req-data: len=48 hex=fade0c000000003000000001000000060000000f0000000e000000010000000a2a864886f76364060206000000000000
+req[cdhash H"0123456789abcdef0123456789abcdef01234567"]: status=0 nonnull=1
+req-str-status: 0
+req-str: utf8[50]=cdhash H"0123456789abcdef0123456789abcdef01234567"
+req-data-status: 0
+req-data: len=40 hex=fade0c00000000280000000100000008000000140123456789abcdef0123456789abcdef01234567
+req[garbage]: status=-67052 nonnull=0
+req[]: status=-67052 nonnull=0
+req[identifier]: status=-67052 nonnull=0
+req[anchor]: status=-67052 nonnull=0
+req[identifier "x" and]: status=-67052 nonnull=0
+hmac-md5: nonnull
+hmac-md5: len=16 hex=e8f4945510609b670c39a4202bcf4e05
+hmac-sha1: nonnull
+hmac-sha1: len=20 hex=8dc2a47abf46e679a4d410262e6cbcdd7ce6ba26
+hmac-sha256: nonnull
+hmac-sha256: len=32 hex=f8a0527000ade77911653f8d0ed7af014eb1bd4a6a468a1f8b2850911d9fa8e2
+hmac-sha384: nonnull
+hmac-sha384: len=48 hex=1d66c485831f8ffdc9d322c783588475c1c6cbf68d477666719990e2fc9bccdfc1a0417e81e9d49fffbfb5e5f2b9847c
+asn1-create: status=0 nonnull=1
+asn1-decode[oid]: status=0 len=9 hex=2a864886f70d010105
+asn1-encode[oid]: status=0 len=11 hex=06092a864886f70d010105
+asn1-decode[int]: status=0 len=3 hex=010001
+asn1-encode[int]: status=0 len=5 hex=0203010001
+asn1-decode[ia5]: status=0 len=5 hex=6564656e31
+asn1-encode[ia5]: status=0 len=7 hex=16056564656e31
+asn1-release: status=0
+err[errSecMissingQualifiedCertStatement]: msg: utf8[59]=A qualified certificate statement was expected but missing.
+err[errSecCertificateDuplicateExtension]: msg: utf8[72]=The certificate contains multiple extensions with the same extension ID.
+err[errSecCertificateIsCA]: msg: utf8[58]=The verified certificate is a CA rather than an end-entity
+err[errSecCertificateValidityPeriodTooLong]: msg: utf8[67]=The validity period in the certificate exceeds the maximum allowed.
+err[errSecCertificateNameNotAllowed]: msg: utf8[55]=The requested name is not allowed for this certificate.
+err[errSecCertificatePolicyNotAllowed]: msg: utf8[57]=The requested policy is not allowed for this certificate.
+err[errSecTimestampRevocationNotification]: msg: utf8[57]=A timestamp authority revocation notification was issued.
+err[errSecTimestampRevocationWarning]: msg: utf8[52]=A timestamp authority revocation warning was issued.
+err[errSecTimestampWaiting]: msg: utf8[35]=A timestamp transaction is waiting.
+err[errSecTimestampRejection]: msg: utf8[37]=A timestamp transaction was rejected.
+err[errSecSigningTimeMissing]: msg: utf8[46]=A signing time was expected but was not found.
+err[errSecTimestampSystemFailure]: msg: utf8[62]=The timestamp request cannot be handled due to system failure.
+err[errSecTimestampAddInfoNotAvailable]: msg: utf8[54]=The additional information requested is not available.
+err[errSecTimestampUnacceptedExtension]: msg: utf8[68]=The requested extension is not supported by the Timestamp Authority.
+err[errSecTimestampUnacceptedPolicy]: msg: utf8[65]=The requested policy is not supported by the Timestamp Authority.
+err[errSecTimestampTimeNotAvailable]: msg: utf8[61]=The time source for the Timestamp Authority is not available.
+err[errSecTimestampBadDataFormat]: msg: utf8[50]=The timestamp data submitted has the wrong format.
+err[errSecTimestampBadRequest]: msg: utf8[56]=The timestamp transaction is not permitted or supported.
+err[errSecTimestampBadAlg]: msg: utf8[65]=An unrecognized or unsupported Algorithm Identifier in timestamp.
+err[errSecTimestampServiceNotAvailable]: msg: utf8[39]=The timestamp service is not available.
+err[errSecTimestampNotTrusted]: msg: utf8[30]=The timestamp was not trusted.
+err[errSecTimestampInvalid]: msg: utf8[28]=The timestamp was not valid.
+err[errSecTimestampMissing]: msg: utf8[43]=A timestamp was expected but was not found.
+err[errSecExtendedKeyUsageNotCritical]: msg: utf8[57]=The extended key usage extension was not marked critical.
+err[errSecMissingRequiredExtension]: msg: utf8[44]=A required certificate extension is missing.
+err[errSecInvalidModifyMode]: msg: utf8[29]=The modify mode is not valid.
+err[errSecInvalidNewOwner]: msg: utf8[27]=The new owner is not valid.
+err[errSecInvalidIndexInfo]: msg: utf8[35]=The index information is not valid.
+err[errSecInvalidAccessRequest]: msg: utf8[32]=The access request is not valid.
+err[errSecInvalidDBLocation]: msg: utf8[35]=The database location is not valid.
+err[errSecUnsupportedOperator]: msg: utf8[30]=The operator is not supported.
+err[errSecUnsupportedNumSelectionPreds]: msg: utf8[52]=The number of selection predicates is not supported.
+err[errSecUnsupportedQueryLimits]: msg: utf8[35]=The query limits are not supported.
+err[errSecMissingValue]: msg: utf8[29]=A missing value was detected.
+err[errSecDatastoreIsOpen]: msg: utf8[23]=The data store is open.
+err[errSecDatabaseLocked]: msg: utf8[23]=The database is locked.
+err[errSecInvalidParsingModule]: msg: utf8[33]=The parsing module was not valid.
+err[errSecIncompatibleFieldFormat]: msg: utf8[34]=The field format was incompatible.
+err[errSecFieldSpecifiedMultiple]: msg: utf8[31]=Too many fields were specified.
+err[errSecUnsupportedNumRecordTypes]: msg: utf8[44]=The number of record types is not supported.
+err[errSecUnsupportedNumIndexes]: msg: utf8[39]=The number of indexes is not supported.
+err[errSecUnsupportedNumAttributes]: msg: utf8[42]=The number of attributes is not supported.
+err[errSecUnsupportedLocality]: msg: utf8[30]=The locality is not supported.
+err[errSecUnsupportedIndexInfo]: msg: utf8[39]=The index information is not supported.
+err[errSecUnsupportedFieldFormat]: msg: utf8[34]=The field format is not supported.
+err[errSecNoFieldValues]: msg: utf8[30]=No field values were detected.
+err[errSecInvalidCRLIndex]: msg: utf8[28]=The CRL index was not valid.
+err[errSecInvalidBundleInfo]: msg: utf8[37]=The bundle information was not valid.
+err[errSecRequestDescriptor]: msg: utf8[37]=The request descriptor was not valid.
+err[errSecInvalidRequestor]: msg: utf8[28]=The requestor was not valid.
+err[errSecInvalidValidityPeriod]: msg: utf8[34]=The validity period was not valid.
+err[errSecInvalidEncoding]: msg: utf8[27]=The encoding was not valid.
+err[errSecInvalidTupleCredentials]: msg: utf8[36]=The tuple credentials are not valid.
+err[errSecInvalidBaseACLs]: msg: utf8[28]=The base ACLs are not valid.
+err[errSecInvalidTupleGroup]: msg: utf8[30]=The tuple group was not valid.
+err[errSecUnsupportedService]: msg: utf8[29]=The service is not supported.
+err[errSecUnsupportedAddressType]: msg: utf8[34]=The address type is not supported.
+err[errSecRequestRejected]: msg: utf8[25]=The request was rejected.
+err[errSecRequestLost]: msg: utf8[21]=The request was lost.
+err[errSecRejectedForm]: msg: utf8[37]=The trust policy had a rejected form.
+err[errSecNoDefaultAuthority]: msg: utf8[34]=No default authority was detected.
+err[errSecNotTrusted]: msg: utf8[32]=The certificate was not trusted.
+err[errSecMultipleValuesUnsupported]: msg: utf8[34]=Multiple values are not supported.
+err[errSecInvalidTuple]: msg: utf8[24]=The tuple was not valid.
+err[errSecInvalidStopOnPolicy]: msg: utf8[33]=The stop-on policy was not valid.
+err[errSecInvalidResponseVector]: msg: utf8[34]=The response vector was not valid.
+err[errSecInvalidRequestInputs]: msg: utf8[33]=The request inputs are not valid.
+err[errSecInvalidReason]: msg: utf8[38]=The trust policy reason was not valid.
+err[errSecInvalidTimeString]: msg: utf8[33]=The time specified was not valid.
+err[errSecInvalidPolicyIdentifiers]: msg: utf8[37]=The policy identifiers are not valid.
+err[errSecInvalidIndex]: msg: utf8[24]=The index was not valid.
+err[errSecInvalidIdentifier]: msg: utf8[29]=The identifier was not valid.
+err[errSecInvalidID]: msg: utf8[21]=The ID was not valid.
+err[errSecInvalidFormType]: msg: utf8[28]=The form type was not valid.
+err[errSecInvalidCRL]: msg: utf8[22]=The CRL was not valid.
+err[errSecInvalidCRLType]: msg: utf8[27]=The CRL type was not valid.
+err[errSecInvalidCRLEncoding]: msg: utf8[31]=The CRL encoding was not valid.
+err[errSecInvalidCRLAuthority]: msg: utf8[32]=The CRL authority was not valid.
+err[errSecInvalidCertAuthority]: msg: utf8[40]=The certificate authority was not valid.
+err[errSecVerifyActionFailed]: msg: utf8[27]=A verify action has failed.
+err[errSecInvalidAuthority]: msg: utf8[28]=The authority was not valid.
+err[errSecInvalidAction]: msg: utf8[25]=The action was not valid.
+err[errSecInsufficientCredentials]: msg: utf8[39]=Insufficient credentials were detected.
+err[errSecCertificateSuspended]: msg: utf8[30]=The certificate was suspended.
+err[errSecCertificateRevoked]: msg: utf8[28]=The certificate was revoked.
+err[errSecCertificateNotValidYet]: msg: utf8[33]=The certificate is not yet valid.
+err[errSecCertificateExpired]: msg: utf8[36]=An expired certificate was detected.
+err[errSecCertificateCannotOperate]: msg: utf8[31]=The certificate cannot operate.
+err[errSecInvalidCRLGroup]: msg: utf8[34]=An invalid CRL group was detected.
+err[errSecInvalidDigestAlgorithm]: msg: utf8[41]=An invalid digest algorithm was detected.
+err[errSecAlreadyLoggedIn]: msg: utf8[30]=The user is already logged in.
+err[errSecInvalidLoginName]: msg: utf8[35]=An invalid login name was detected.
+err[errSecDeviceVerifyFailed]: msg: utf8[43]=A device verification failure has occurred.
+err[errSecPublicKeyInconsistent]: msg: utf8[32]=The public key was inconsistent.
+err[errSecBlockSizeMismatch]: msg: utf8[31]=A block size mismatch occurred.
+err[errSecQuerySizeUnknown]: msg: utf8[26]=The query size is unknown.
+err[errSecVerifyFailed]: msg: utf8[50]=A cryptographic verification failure has occurred.
+err[errSecStagedOperationNotStarted]: msg: utf8[35]=A staged operation was not started.
+err[errSecStagedOperationInProgress]: msg: utf8[34]=A staged operation is in progress.
+err[errSecMissingAttributeWrappedKeyFormat]: msg: utf8[43]=A wrapped key format attribute was missing.
+err[errSecInvalidAttributeWrappedKeyFormat]: msg: utf8[45]=A wrapped key format attribute was not valid.
+err[errSecMissingAttributeSymmetricKeyFormat]: msg: utf8[45]=A symmetric key format attribute was missing.
+err[errSecInvalidAttributeSymmetricKeyFormat]: msg: utf8[47]=A symmetric key format attribute was not valid.
+err[errSecMissingAttributePrivateKeyFormat]: msg: utf8[43]=A private key format attribute was missing.
+err[errSecInvalidAttributePrivateKeyFormat]: msg: utf8[45]=A private key format attribute was not valid.
+err[errSecMissingAttributePublicKeyFormat]: msg: utf8[42]=A public key format attribute was missing.
+err[errSecInvalidAttributePublicKeyFormat]: msg: utf8[44]=A public key format attribute was not valid.
+err[errSecMissingAttributeAccessCredentials]: msg: utf8[44]=An access credentials attribute was missing.
+err[errSecInvalidAttributeAccessCredentials]: msg: utf8[46]=An access credentials attribute was not valid.
+err[errSecMissingAttributeDLDBHandle]: msg: utf8[40]=A database handle attribute was missing.
+err[errSecInvalidAttributeDLDBHandle]: msg: utf8[42]=A database handle attribute was not valid.
+err[errSecMissingAttributeIterationCount]: msg: utf8[41]=An iteration count attribute was missing.
+err[errSecInvalidAttributeIterationCount]: msg: utf8[43]=An iteration count attribute was not valid.
+err[errSecMissingAttributeSubprime]: msg: utf8[33]=A subprime attribute was missing.
+err[errSecInvalidAttributeSubprime]: msg: utf8[35]=A subprime attribute was not valid.
+err[errSecMissingAttributeBase]: msg: utf8[29]=A base attribute was missing.
+err[errSecInvalidAttributeBase]: msg: utf8[31]=A base attribute was not valid.
+err[errSecMissingAttributePrime]: msg: utf8[30]=A prime attribute was missing.
+err[errSecInvalidAttributePrime]: msg: utf8[32]=A prime attribute was not valid.
+err[errSecMissingAttributeVersion]: msg: utf8[32]=A version attribute was missing.
+err[errSecInvalidAttributeVersion]: msg: utf8[34]=A version attribute was not valid.
+err[errSecMissingAttributeEndDate]: msg: utf8[34]=An end date attribute was missing.
+err[errSecInvalidAttributeEndDate]: msg: utf8[36]=An end date attribute was not valid.
+err[errSecMissingAttributeStartDate]: msg: utf8[35]=A start date attribute was missing.
+err[errSecInvalidAttributeStartDate]: msg: utf8[37]=A start date attribute was not valid.
+err[errSecMissingAttributeEffectiveBits]: msg: utf8[40]=An effective bits attribute was missing.
+err[errSecInvalidAttributeEffectiveBits]: msg: utf8[42]=An effective bits attribute was not valid.
+err[errSecMissingAttributeMode]: msg: utf8[29]=A mode attribute was missing.
+err[errSecInvalidAttributeMode]: msg: utf8[31]=A mode attribute was not valid.
+err[errSecMissingAttributeKeyType]: msg: utf8[33]=A key type attribute was missing.
+err[errSecInvalidAttributeKeyType]: msg: utf8[35]=A key type attribute was not valid.
+err[errSecMissingAttributeLabel]: msg: utf8[30]=A label attribute was missing.
+err[errSecInvalidAttributeLabel]: msg: utf8[32]=A label attribute was not valid.
+err[errSecMissingAlgorithmParms]: msg: utf8[46]=An algorithm parameters attribute was missing.
+err[errSecInvalidAlgorithmParms]: msg: utf8[48]=An algorithm parameters attribute was not valid.
+err[errSecMissingAttributeRounds]: msg: utf8[43]=The number of rounds attribute was missing.
+err[errSecInvalidAttributeRounds]: msg: utf8[45]=The number of rounds attribute was not valid.
+err[errSecMissingAttributeOutputSize]: msg: utf8[37]=An output size attribute was missing.
+err[errSecInvalidAttributeOutputSize]: msg: utf8[39]=An output size attribute was not valid.
+err[errSecMissingAttributeBlockSize]: msg: utf8[35]=A block size attribute was missing.
+err[errSecInvalidAttributeBlockSize]: msg: utf8[37]=A block size attribute was not valid.
+err[errSecMissingAttributeKeyLength]: msg: utf8[35]=A key length attribute was missing.
+err[errSecInvalidAttributeKeyLength]: msg: utf8[37]=A key length attribute was not valid.
+err[errSecMissingAttributePassphrase]: msg: utf8[35]=A passphrase attribute was missing.
+err[errSecInvalidAttributePassphrase]: msg: utf8[37]=A passphrase attribute was not valid.
+err[errSecMissingAttributeSeed]: msg: utf8[29]=A seed attribute was missing.
+err[errSecInvalidAttributeSeed]: msg: utf8[31]=A seed attribute was not valid.
+err[errSecMissingAttributeRandom]: msg: utf8[38]=A random number attribute was missing.
+err[errSecInvalidAttributeRandom]: msg: utf8[40]=A random number attribute was not valid.
+err[errSecMissingAttributePadding]: msg: utf8[32]=A padding attribute was missing.
+err[errSecInvalidAttributePadding]: msg: utf8[34]=A padding attribute was not valid.
+err[errSecMissingAttributeSalt]: msg: utf8[29]=A salt attribute was missing.
+err[errSecInvalidAttributeSalt]: msg: utf8[31]=A salt attribute was not valid.
+err[errSecMissingAttributeInitVector]: msg: utf8[37]=An init vector attribute was missing.
+err[errSecInvalidAttributeInitVector]: msg: utf8[39]=An init vector attribute was not valid.
+err[errSecMissingAttributeKey]: msg: utf8[28]=A key attribute was missing.
+err[errSecInvalidAttributeKey]: msg: utf8[30]=A key attribute was not valid.
+err[errSecInvalidAlgorithm]: msg: utf8[37]=An invalid algorithm was encountered.
+err[errSecInvalidContext]: msg: utf8[35]=An invalid context was encountered.
+err[errSecInvalidOutputVector]: msg: utf8[31]=The output vector is not valid.
+err[errSecInvalidInputVector]: msg: utf8[30]=The input vector is not valid.
+err[errSecUnsupportedVectorOfBuffers]: msg: utf8[39]=The vector of buffers is not supported.
+err[errSecInvalidKeyFormat]: msg: utf8[28]=The key format is not valid.
+err[errSecUnsupportedKeyLabel]: msg: utf8[31]=The key label is not supported.
+err[errSecInvalidKeyLabel]: msg: utf8[27]=The key label is not valid.
+err[errSecUnsupportedKeyAttributeMask]: msg: utf8[40]=The key attribute mask is not supported.
+err[errSecInvalidKeyAttributeMask]: msg: utf8[36]=The key attribute mask is not valid.
+err[errSecUnsupportedKeyUsageMask]: msg: utf8[36]=The key usage mask is not supported.
+err[errSecInvalidKeyUsageMask]: msg: utf8[32]=The key usage mask is not valid.
+err[errSecUnsupportedKeySize]: msg: utf8[30]=The key size is not supported.
+err[errSecUnsupportedKeyFormat]: msg: utf8[39]=The key header format is not supported.
+err[errSecKeyHeaderInconsistent]: msg: utf8[31]=The key header is inconsistent.
+err[errSecKeyBlobTypeIncorrect]: msg: utf8[31]=The key blob type is incorrect.
+err[errSecKeyUsageIncorrect]: msg: utf8[27]=The key usage is incorrect.
+err[errSecAlgorithmMismatch]: msg: utf8[38]=An algorithm mismatch was encountered.
+err[errSecNotLoggedIn]: msg: utf8[22]=You are not logged in.
+err[errSecAttachHandleBusy]: msg: utf8[24]=The CSP handle was busy.
+err[errSecDeviceError]: msg: utf8[31]=A device error was encountered.
+err[errSecPrivilegeNotSupported]: msg: utf8[31]=The privilege is not supported.
+err[errSecOutputLengthError]: msg: utf8[39]=An output length error was encountered.
+err[errSecInputLengthError]: msg: utf8[38]=An input length error was encountered.
+err[errSecEventNotificationCallbackNotFound]: msg: utf8[45]=An event notification callback was not found.
+err[errSecModuleManagerNotFound]: msg: utf8[23]=A module was not found.
+err[errSecModuleManagerInitializeFailed]: msg: utf8[30]=A module failed to initialize.
+err[errSecAttributeNotInContext]: msg: utf8[36]=An attribute was not in the context.
+err[errSecInvalidSubServiceID]: msg: utf8[41]=An invalid subservice ID was encountered.
+err[errSecModuleNotLoaded]: msg: utf8[24]=A module was not loaded.
+err[errSecInvalidServiceMask]: msg: utf8[40]=An invalid service mask was encountered.
+err[errSecInvalidAddinFunctionTable]: msg: utf8[49]=An invalid add-in function table was encountered.
+err[errSecLibraryReferenceNotFound]: msg: utf8[34]=A library reference was not found.
+err[errSecAddinUnloadFailed]: msg: utf8[39]=The add-in unload operation has failed.
+err[errSecInvalidKeyHierarchy]: msg: utf8[41]=An invalid key hierarchy was encountered.
+err[errSecInvalidKeyRef]: msg: utf8[31]=An invalid key was encountered.
+err[errSecAddinLoadFailed]: msg: utf8[37]=The add-in load operation has failed.
+err[errSecEMMUnloadFailed]: msg: utf8[26]=The EMM unload has failed.
+err[errSecEMMLoadFailed]: msg: utf8[24]=The EMM load has failed.
+err[errSecInvalidPVC]: msg: utf8[31]=An invalid PVC was encountered.
+err[errSecPVCAlreadyConfigured]: msg: utf8[30]=The PVC is already configured.
+err[errSecInvalidScope]: msg: utf8[33]=An invalid scope was encountered.
+err[errSecPrivilegeNotGranted]: msg: utf8[30]=The privilege was not granted.
+err[errSecIncompatibleVersion]: msg: utf8[40]=An incompatible version was encountered.
+err[errSecInvalidSampleValue]: msg: utf8[40]=An invalid sample value was encountered.
+err[errSecInvalidACL]: msg: utf8[31]=An invalid ACL was encountered.
+err[errSecInvalidRecord]: msg: utf8[34]=An invalid record was encountered.
+err[errSecInvalidAccessCredentials]: msg: utf8[44]=Invalid access credentials were encountered.
+err[errSecACLChangeFailed]: msg: utf8[35]=An ACL change operation has failed.
+err[errSecACLAddFailed]: msg: utf8[32]=An ACL add operation has failed.
+err[errSecACLReplaceFailed]: msg: utf8[36]=An ACL replace operation has failed.
+err[errSecACLDeleteFailed]: msg: utf8[35]=An ACL delete operation has failed.
+err[errSecCallbackFailed]: msg: utf8[22]=A callback has failed.
+err[errSecInvalidValue]: msg: utf8[30]=An invalid value was detected.
+err[errSecInvalidQuery]: msg: utf8[34]=The specified query was not valid.
+err[errSecTagNotFound]: msg: utf8[32]=The specified tag was not found.
+err[errSecInvalidCertificateGroup]: msg: utf8[45]=An invalid certificate group was encountered.
+err[errSecInvalidCertificateRef]: msg: utf8[49]=An invalid certificate reference was encountered.
+err[errSecInvalidName]: msg: utf8[32]=An invalid name was encountered.
+err[errSecInvalidSignature]: msg: utf8[37]=An invalid signature was encountered.
+err[errSecUnknownTag]: msg: utf8[31]=An unknown tag was encountered.
+err[errSecVerificationFailure]: msg: utf8[32]=A verification failure occurred.
+err[errSecInvalidNumberOfFields]: msg: utf8[45]=An invalid number of fields were encountered.
+err[errSecCRLAlreadySigned]: msg: utf8[50]=The certificate revocation list is already signed.
+err[errSecInvalidNetworkAddress]: msg: utf8[43]=An invalid network address was encountered.
+err[errSecInvalidPassthroughID]: msg: utf8[42]=An invalid passthrough ID was encountered.
+err[errSecInvalidDBList]: msg: utf8[35]=An invalid DB list was encountered.
+err[errSecInvalidHandle]: msg: utf8[34]=An invalid handle was encountered.
+err[errSecInvalidGUID]: msg: utf8[32]=An invalid GUID was encountered.
+err[errSecModuleManifestVerifyFailed]: msg: utf8[52]=A module manifest verification failure has occurred.
+err[errSecFunctionFailed]: msg: utf8[22]=A function has failed.
+err[errSecSelfCheckFailed]: msg: utf8[22]=Self-check has failed.
+err[errSecInvalidPointer]: msg: utf8[35]=An invalid pointer was encountered.
+err[errSecMDSError]: msg: utf8[46]=A Module Directory Service error has occurred.
+err[errSecInvalidData]: msg: utf8[29]=Invalid data was encountered.
+err[errSecMemoryError]: msg: utf8[28]=A memory error has occurred.
+err[errSecInternalError]: msg: utf8[31]=An internal error has occurred.
+err[errSecFunctionIntegrityFail]: msg: utf8[54]=A function address was not within the verified module.
+err[errSecPVCReferentNotFound]: msg: utf8[82]=A reference to the calling module was not found in the list of authorized callers.
+err[errSecInvalidHandleUsage]: msg: utf8[53]=The CSSM handle does not match with the service type.
+err[errSecNotInitialized]: msg: utf8[48]=A function was called without initializing CSSM.
+err[errSecMobileMeFailedConsistencyCheck]: msg: utf8[36]=errSecMobileMeFailedConsistencyCheck
+err[errSecMobileMeCSRVerifyFailure]: msg: utf8[30]=errSecMobileMeCSRVerifyFailure
+err[errSecMobileMeNoRequestPending]: msg: utf8[30]=errSecMobileMeNoRequestPending
+err[errSecMobileMeRequestAlreadyPending]: msg: utf8[35]=errSecMobileMeRequestAlreadyPending
+err[errSecMobileMeServerServiceErr]: msg: utf8[30]=errSecMobileMeServerServiceErr
+err[errSecMobileMeServerAlreadyExists]: msg: utf8[33]=errSecMobileMeServerAlreadyExists
+err[errSecMobileMeServerNotAvailable]: msg: utf8[32]=errSecMobileMeServerNotAvailable
+err[errSecMobileMeServerError]: msg: utf8[25]=errSecMobileMeServerError
+err[errSecMobileMeRequestRedirected]: msg: utf8[31]=errSecMobileMeRequestRedirected
+err[errSecMobileMeRequestQueued]: msg: utf8[27]=errSecMobileMeRequestQueued
+err[errSecUnknownQualifiedCertStatement]: msg: utf8[59]=An unknown qualified certificate statement was encountered.
+err[errSecInvalidSubjectName]: msg: utf8[52]=An invalid certificate subject name was encountered.
+err[errSecTrustSettingDeny]: msg: utf8[50]=The trust setting for this policy was set to Deny.
+err[errSecResourceSignBadExtKeyUsage]: msg: utf8[68]=Resource signing has encountered an error in the extended key usage.
+err[errSecResourceSignBadCertChainLength]: msg: utf8[71]=Resource signing has encountered an incorrect certificate chain length.
+err[errSecCodeSigningDevelopment]: msg: utf8[61]=Code signing indicated use of a development-only certificate.
+err[errSecCodeSigningNoExtendedKeyUsage]: msg: utf8[41]=Code signing found no extended key usage.
+err[errSecCodeSigningBadPathLengthConstraint]: msg: utf8[61]=Code signing encountered an incorrect path length constraint.
+err[errSecCodeSigningNoBasicConstraints]: msg: utf8[40]=Code signing found no basic constraints.
+err[errSecCodeSigningBadCertChainLength]: msg: utf8[63]=Code signing encountered an incorrect certificate chain length.
+err[errSecOCSPResponseNonceMismatch]: msg: utf8[50]=The OCSP response nonce did not match the request.
+err[errSecOCSPResponderUnauthorized]: msg: utf8[57]=The OCSP responder rejected this request as unauthorized.
+err[errSecOCSPResponderSignatureRequired]: msg: utf8[40]=The OCSP responder requires a signature.
+err[errSecOCSPResponderTryLater]: msg: utf8[44]=The OCSP responder is busy, try again later.
+err[errSecOCSPResponderInternalError]: msg: utf8[49]=The OCSP responder encountered an internal error.
+err[errSecOCSPResponderMalformedReq]: msg: utf8[49]=The OCSP responder was given a malformed request.
+err[errSecOCSPNoSigner]: msg: utf8[32]=The OCSP response had no signer.
+err[errSecOCSPSignatureError]: msg: utf8[43]=The OCSP response had an invalid signature.
+err[errSecRecordModified]: msg: utf8[24]=The record was modified.
+err[errSecOCSPNotTrustedToAnchor]: msg: utf8[66]=The OCSP response was not trusted to a root or anchor certificate.
+err[errSecNetworkFailure]: msg: utf8[27]=A network failure occurred.
+err[errSecIncompleteCertRevocationCheck]: msg: utf8[52]=An incomplete certificate revocation check occurred.
+err[errSecEndOfData]: msg: utf8[28]=An end-of-data was detected.
+err[errSecOCSPStatusUnrecognized]: msg: utf8[51]=The OCSP server did not recognize this certificate.
+err[errSecOCSPUnavailable]: msg: utf8[28]=OCSP service is unavailable.
+err[errSecOCSPBadRequest]: msg: utf8[54]=The OCSP request was incorrect or could not be parsed.
+err[errSecOCSPBadResponse]: msg: utf8[55]=The OCSP response was incorrect or could not be parsed.
+err[errSecSSLBadExtendedKeyUsage]: msg: utf8[57]=The appropriate extended key usage for SSL was not found.
+err[errSecSMIMESubjAltNameNotCritical]: msg: utf8[65]=The subject alternative name extension is not marked as critical.
+err[errSecSMIMENoEmailAddress]: msg: utf8[46]=No email address was found in the certificate.
+err[errSecSMIMEKeyUsageNotCritical]: msg: utf8[50]=The key usage extension is not marked as critical.
+err[errSecSMIMEBadKeyUsage]: msg: utf8[43]=The key usage is not compatible with SMIME.
+err[errSecSMIMEBadExtendedKeyUsage]: msg: utf8[59]=The appropriate extended key usage for SMIME was not found.
+err[errSecSMIMEEmailAddressesNotFound]: msg: utf8[42]=An email address mismatch was encountered.
+err[errSecIDPFailure]: msg: utf8[45]=The issuing distribution point was not valid.
+err[errSecCRLPolicyFailed]: msg: utf8[22]=The CRL policy failed.
+err[errSecCRLNotTrusted]: msg: utf8[23]=The CRL is not trusted.
+err[errSecUnknownCRLExtension]: msg: utf8[41]=An unknown CRL extension was encountered.
+err[errSecUnknownCertExtension]: msg: utf8[49]=An unknown certificate extension was encountered.
+err[errSecCRLBadURI]: msg: utf8[46]=The CRL has a bad Uniform Resource Identifier.
+err[errSecCRLServerDown]: msg: utf8[23]=The CRL server is down.
+err[errSecCRLNotFound]: msg: utf8[22]=The CRL was not found.
+err[errSecCRLNotValidYet]: msg: utf8[25]=The CRL is not yet valid.
+err[errSecCRLExpired]: msg: utf8[20]=The CRL has expired.
+err[errSecInvalidRoot]: msg: utf8[44]=The root or anchor certificate is not valid.
+err[errSecPathLengthConstraintExceeded]: msg: utf8[40]=The path length constraint was exceeded.
+err[errSecInvalidIDLinkage]: msg: utf8[28]=The ID linkage is not valid.
+err[errSecInvalidExtendedKeyUsage]: msg: utf8[36]=The extended key usage is not valid.
+err[errSecInvalidKeyUsageForPolicy]: msg: utf8[52]=The key usage is not valid for the specified policy.
+err[errSecInvalidSubjectKeyID]: msg: utf8[32]=The subject key ID is not valid.
+err[errSecInvalidAuthorityKeyID]: msg: utf8[34]=The authority key ID is not valid.
+err[errSecNoBasicConstraintsCA]: msg: utf8[35]=No basic CA constraints were found.
+err[errSecNoBasicConstraints]: msg: utf8[32]=No basic constraints were found.
+err[errSecUnknownCriticalExtensionFlag]: msg: utf8[44]=There is an unknown critical extension flag.
+err[errSecHostNameMismatch]: msg: utf8[34]=A host name mismatch has occurred.
+err[errSecIncompatibleKeyBlob]: msg: utf8[52]=The specified database has an incompatible key blob.
+err[errSecIncompatibleDatabaseBlob]: msg: utf8[48]=The specified database has an incompatible blob.
+err[errSecInvalidKeyBlob]: msg: utf8[47]=The specified database has an invalid key blob.
+err[errSecInvalidDatabaseBlob]: msg: utf8[43]=The specified database has an invalid blob.
+err[errSecFileTooBig]: msg: utf8[20]=The file is too big.
+err[errSecQuotaExceeded]: msg: utf8[23]=The quota was exceeded.
+err[errSecAppleSSLv2Rollback]: msg: utf8[36]=A SSLv2 rollback error has occurred.
+err[errSecConversionError]: msg: utf8[32]=A conversion error has occurred.
+err[errSecAppleInvalidKeyEndDate]: msg: utf8[42]=The specified key has an invalid end date.
+err[errSecAppleInvalidKeyStartDate]: msg: utf8[44]=The specified key has an invalid start date.
+err[errSecAppleSignatureMismatch]: msg: utf8[34]=A signature mismatch has occurred.
+err[errSecApplePublicKeyIncomplete]: msg: utf8[29]=The public key is incomplete.
+err[errSecAppleAddAppACLSubject]: msg: utf8[41]=Adding an application ACL subject failed.
+err[errSecDeviceFailed]: msg: utf8[30]=A device failure has occurred.
+err[errSecDeviceReset]: msg: utf8[28]=A device reset has occurred.
+err[errSecInsufficientClientID]: msg: utf8[29]=The client ID is not correct.
+err[errSecServiceNotAvailable]: msg: utf8[38]=The required service is not available.
+err[errSecRestrictedAPI]: msg: utf8[68]=Client is restricted and is not permitted to perform this operation.
+err[errSecMissingEntitlement]: msg: utf8[37]=A required entitlement isn't present.
+err[errSecDecode]: msg: utf8[35]=Unable to decode the provided data.
+err[errSecNotSigner]: msg: utf8[52]=A certificate was not signed by its proposed parent.
+err[errSecInDarkWake]: msg: utf8[28]=In dark wake, no UI possible
+err[errSecInvalidPrefsDomain]: msg: utf8[46]=The specified preferences domain is not valid.
+err[errSecCreateChainFailed]: msg: utf8[79]=One or more certificates required to validate this certificate cannot be found.
+err[errSecDataNotModifiable]: msg: utf8[45]=The contents of this item cannot be modified.
+err[errSecDataNotAvailable]: msg: utf8[46]=The contents of this item cannot be retrieved.
+err[errSecInteractionRequired]: msg: utf8[59]=User interaction is required, but is currently not allowed.
+err[errSecNoPolicyModule]: msg: utf8[96]=A required component (policy module) could not be loaded. You may need to restart your computer.
+err[errSecNoCertificateModule]: msg: utf8[101]=A required component (certificate module) could not be loaded. You may need to restart your computer.
+err[errSecNoStorageModule]: msg: utf8[102]=A required component (data storage module) could not be loaded. You may need to restart your computer.
+err[errSecKeySizeNotAllowed]: msg: utf8[63]=This item specifies a key size which is too large or too small.
+err[errSecWrongSecVersion]: msg: utf8[93]=This keychain was created by a different version of the system software and cannot be opened.
+err[errSecReadOnlyAttr]: msg: utf8[46]=The specified attribute could not be modified.
+err[errSecInteractionNotAllowed]: msg: utf8[32]=User interaction is not allowed.
+err[errSecNoDefaultKeychain]: msg: utf8[38]=A default keychain could not be found.
+err[errSecNoSuchClass]: msg: utf8[63]=The specified item does not appear to be a valid keychain item.
+err[errSecInvalidSearchRef]: msg: utf8[38]=Unable to search the current keychain.
+err[errSecInvalidItemRef]: msg: utf8[82]=The specified item is no longer valid. It may have been deleted from the keychain.
+err[errSecNoSuchAttr]: msg: utf8[39]=The specified attribute does not exist.
+err[errSecDataTooLarge]: msg: utf8[90]=This item contains information which is too large or in a format that cannot be displayed.
+err[errSecBufferTooSmall]: msg: utf8[63]=There is not enough memory available to use the specified item.
+err[errSecItemNotFound]: msg: utf8[54]=The specified item could not be found in the keychain.
+err[errSecDuplicateItem]: msg: utf8[50]=The specified item already exists in the keychain.
+err[errSecInvalidCallback]: msg: utf8[45]=The specified callback function is not valid.
+err[errSecDuplicateCallback]: msg: utf8[53]=The specified callback function is already installed.
+err[errSecDuplicateKeychain]: msg: utf8[45]=A keychain with the same name already exists.
+err[errSecInvalidKeychain]: msg: utf8[52]=The specified keychain is not a valid keychain file.
+err[errSecNoSuchKeychain]: msg: utf8[42]=The specified keychain could not be found.
+err[errSecAuthFailed]: msg: utf8[55]=The user name or passphrase you entered is not correct.
+err[errSecReadOnly]: msg: utf8[33]=This keychain cannot be modified.
+err[errSecNotAvailable]: msg: utf8[64]=No keychain is available. You may need to restart your computer.
+err[errSecPkcs12VerifyFailure]: msg: utf8[62]=MAC verification failed during PKCS12 import (wrong password?)
+err[errSecNoTrustSettings]: msg: utf8[29]=No Trust Settings were found.
+err[errSecInvalidTrustSettings]: msg: utf8[40]=The Trust Settings Record was corrupted.
+err[errSecInvalidPasswordRef]: msg: utf8[35]=The password reference was invalid.
+err[errSecPassphraseRequired]: msg: utf8[41]=Passphrase is required for import/export.
+err[errSecMultiplePrivKeys]: msg: utf8[52]=An attempt was made to import multiple private keys.
+err[errSecKeyIsSensitive]: msg: utf8[40]=Key material must be wrapped for export.
+err[errSecUnknownFormat]: msg: utf8[25]=Unknown format in import.
+err[errSecUnsupportedFormat]: msg: utf8[33]=Import/Export format unsupported.
+err[errSecTrustNotAvailable]: msg: utf8[31]=No trust results are available.
+err[errSecInvalidOwnerEdit]: msg: utf8[49]=Invalid attempt to change the owner of this item.
+err[errSecNoAccessForItem]: msg: utf8[41]=The specified item has no access control.
+err[errSecInvalidTrustSetting]: msg: utf8[39]=The specified trust setting is invalid.
+err[errSecPolicyNotFound]: msg: utf8[37]=The specified policy cannot be found.
+err[errSecACLNotSimple]: msg: utf8[67]=The specified access control list is not in standard (simple) form.
+err[errSecCoreFoundationUnknown]: msg: utf8[27]=errSecCoreFoundationUnknown
+err[errSecInternalComponent]: msg: utf8[23]=errSecInternalComponent
+err[errSecBadReq]: msg: utf8[45]=Bad parameter or invalid state for operation.
+err[errSecUserCanceled]: msg: utf8[28]=User canceled the operation.
+err[errSecAllocate]: msg: utf8[26]=Failed to allocate memory.
+err[errSecWrPerm]: msg: utf8[24]=Write permissions error.
+err[errSecParam]: msg: utf8[59]=One or more parameters passed to a function were not valid.
+err[errSecOpWr]: msg: utf8[40]=File already open with write permission.
+err[errSecIO]: msg: utf8[10]=I/O error.
+err[errSecDiskFull]: msg: utf8[17]=The disk is full.
+err[errSecUnimplemented]: msg: utf8[38]=Function or operation not implemented.
+err[errSecSuccess]: msg: utf8[9]=No error.
+oid[1.2.840.113635.100.1.1]: is=1 data: len=9 hex=2a864886f763640101
+oid[1.2.840.113635.100.1.2]: is=1 data: len=9 hex=2a864886f763640102
+oid[1.2.840.113635.100.1.3]: is=1 data: len=9 hex=2a864886f763640103
+oid[1.2.840.113635.100.2.1]: is=1 data: len=9 hex=2a864886f763640201
+oid[1.2.840.113635.100.6.1.13]: is=1 data: len=10 hex=2a864886f7636406010d
+oid[1.2.840.113635.100.6.2.1]: is=1 data: len=10 hex=2a864886f76364060201
+oid[1.2.840.113549.1.1.1]: is=1 data: len=9 hex=2a864886f70d010101
+oid[1.2.840.113549.1.1.5]: is=1 data: len=9 hex=2a864886f70d010105
+oid[1.2.840.113549.1.1.11]: is=1 data: len=9 hex=2a864886f70d01010b
+oid[1.2.840.113549.1.9.1]: is=1 data: len=9 hex=2a864886f70d010901
+oid[1.2.840.10045.2.1]: is=1 data: len=7 hex=2a8648ce3d0201
+oid[1.2.840.10045.4.3.2]: is=1 data: len=8 hex=2a8648ce3d040302
+oid[2.5.29.14]: is=1 data: len=3 hex=551d0e
+oid[2.5.29.15]: is=1 data: len=3 hex=551d0f
+oid[2.5.29.17]: is=1 data: len=3 hex=551d11
+oid[2.5.29.19]: is=1 data: len=3 hex=551d13
+oid[2.5.29.31]: is=1 data: len=3 hex=551d1f
+oid[2.5.29.32]: is=1 data: len=3 hex=551d20
+oid[2.5.29.35]: is=1 data: len=3 hex=551d23
+oid[2.5.29.37]: is=1 data: len=3 hex=551d25
+oid[2.5.4.3]: is=1 data: len=3 hex=550403
+oid[2.5.4.6]: is=1 data: len=3 hex=550406
+oid[2.5.4.10]: is=1 data: len=3 hex=55040a
+oid[2.5.4.11]: is=1 data: len=3 hex=55040b
+oid[1.3.6.1.5.5.7.1.1]: is=1 data: len=8 hex=2b06010505070101
+oid[1.3.6.1.4.1.11129.2.4.2]: is=1 data: len=10 hex=2b06010401d679020402
+oid[0.9.2342.19200300.100.1.25]: is=1 data: len=10 hex=0992268993f22c640119
+oid[1.2.3.4.5.6.7.8.9]: is=1 data: len=8 hex=2a03040506070809
+oid[2.16.840.1.101.3.4.2.1]: is=1 data: len=9 hex=608648016503040201
+oid[1]: is=0 data: NULL
+oid[1.2]: is=1 data: len=1 hex=2a
+oid[1.2.3]: is=1 data: len=2 hex=2a03
+oid[2.999.1]: is=1 data: NULL
+oid[1..2]: is=1 data: NULL
+oid[1.2.]: is=1 data: len=1 hex=2a
+oid[.1]: is=0 data: NULL
+oid[abc]: is=0 data: NULL
+oid[1.2.840.113635.100]: is=1 data: len=7 hex=2a864886f76364
+oid[1.2.840.113635.100.6]: is=1 data: len=8 hex=2a864886f7636406
+oid[3.0.1]: is=0 data: NULL
+ext-cert[leaf-rsa]:
+ext[2.5.29.14]: len=22 hex=0414515a5e42d6ea4bb75d33931efc491ebc04be7cf2
+ext[2.5.29.15]: len=4 hex=030205a0
+ext[2.5.29.17]: len=61 hex=303b82106c6561662e6578616d706c652e636f6d820f616c742e6578616d706c652e636f6d8704c000020a81106c656166406578616d706c652e636f6d
+ext[2.5.29.19]: len=2 hex=3000
+ext[2.5.29.31]: NULL
+ext[2.5.29.32]: NULL
+ext[2.5.29.35]: NULL
+ext[2.5.29.37]: len=22 hex=301406082b0601050507030106082b06010505070302
+ext[1.3.6.1.5.5.7.1.1]: NULL
+ext-cert[ca-ec]:
+ext[2.5.29.14]: len=22 hex=04147414010baa0c0806a48f85352aa3e725685b19d5
+ext[2.5.29.15]: len=4 hex=03020106
+ext[2.5.29.17]: NULL
+ext[2.5.29.19]: len=8 hex=30060101ff020100
+ext[2.5.29.31]: NULL
+ext[2.5.29.32]: NULL
+ext[2.5.29.35]: NULL
+ext[2.5.29.37]: NULL
+ext[1.3.6.1.5.5.7.1.1]: NULL
+ext-cert[nosan-cn]:
+ext[2.5.29.14]: len=22 hex=0414593e46da4ff722e471ab8c48926f0dc54d44b02c
+ext[2.5.29.15]: NULL
+ext[2.5.29.17]: NULL
+ext[2.5.29.19]: len=5 hex=30030101ff
+ext[2.5.29.31]: NULL
+ext[2.5.29.32]: NULL
+ext[2.5.29.35]: NULL
+ext[2.5.29.37]: NULL
+ext[1.3.6.1.5.5.7.1.1]: NULL
+alg-cert[leaf-rsa]: nonnull verify-rsa256=1 verify-rsa1=1 encrypt-rsa=1 verify-ecdsa256=0 verify-ecdsa384=0 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=1
+alg-cert[ca-ec]: nonnull verify-rsa256=0 verify-rsa1=0 encrypt-rsa=0 verify-ecdsa256=1 verify-ecdsa384=1 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=0
+alg-cert[expired-rsa]: nonnull verify-rsa256=1 verify-rsa1=1 encrypt-rsa=1 verify-ecdsa256=0 verify-ecdsa384=0 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=1
+alg-cert[future-rsa]: nonnull verify-rsa256=1 verify-rsa1=1 encrypt-rsa=1 verify-ecdsa256=0 verify-ecdsa384=0 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=1
+alg-cert[nosan-cn]: nonnull verify-rsa256=1 verify-rsa1=1 encrypt-rsa=1 verify-ecdsa256=0 verify-ecdsa384=0 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=1
+alg-cert[multi-cn]: nonnull verify-rsa256=1 verify-rsa1=1 encrypt-rsa=1 verify-ecdsa256=0 verify-ecdsa384=0 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=1
+alg-cert[san-only]: nonnull verify-rsa256=1 verify-rsa1=1 encrypt-rsa=1 verify-ecdsa256=0 verify-ecdsa384=0 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=1
+alg-cert[desc-cn]: nonnull verify-rsa256=1 verify-rsa1=1 encrypt-rsa=1 verify-ecdsa256=0 verify-ecdsa384=0 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=1
+alg-cert[email-order]: nonnull verify-rsa256=1 verify-rsa1=1 encrypt-rsa=1 verify-ecdsa256=0 verify-ecdsa384=0 keyexchange-ecdh=0 sign-rsa256=0 decrypt-rsa=1
+access2[app-password]: nonnull err=0
+access2-constraints: count=2
+access2-constraints: key=dacl value: bool=1
+access2-constraints: key=prp value: bool=1
+access2-data: len=44 hex=312a300a0c0470726f740c02616b301c0c0361636c311530080c0370727001010130090c046461636c010101
+access2[device-passcode]: nonnull err=0
+access2-constraints: count=3
+access2-constraints: key=od value: count=1
+value: key=cup value: bool=1
+access2-constraints: key=odel value: bool=1
+access2-constraints: key=oe value: bool=1
+access2-data: len=61 hex=313b300a0c0470726f740c02616b302d0c0361636c312630070c026f6501010130090c046f64656c01010130100c026f64310a30080c03637570010101
+access2[watch]: nonnull err=0
+access2-constraints: count=3
+access2-constraints: key=od value: count=1
+value: key=cwtch value: bool=1
+access2-constraints: key=odel value: bool=1
+access2-constraints: key=oe value: bool=1
+access2-data: len=63 hex=313d300a0c0470726f740c02616b302f0c0361636c312830070c026f6501010130090c046f64656c01010130120c026f64310c300a0c056377746368010101
+values-cert[leaf-rsa]:
+values-status: nonnull err=0
+values: count=21
+values: key=1.2.840.113549.1.9.1 value: count=4
+value: key=label value: utf8[3]=DNS
+value: key=localized label value: utf8[3]=DNS
+value: key=type value: utf8[5]=array
+value: key=value value: array count=2 leaf.example.com alt.example.com
+values: key=2.16.840.1.113741.2.1.1.1.10 value: count=4
+value: key=label value: utf8[15]=Public Key Data
+value: key=localized label value: utf8[15]=Public Key Data
+value: key=type value: utf8[4]=data
+value: key=value value: len=270 hex=3082010a0282010100aa4e408c95974e010914fa6044b33939be1e94d1df644b46b79024aa3dd690cc36441b245e1c162cfa67ceb6fc06f27303cb9b86f01adaa5d2af7a68ec0e35fd39ff9c4767aa812c1be1c71c7325d59dfc39d27b407ec02a99b51607cccbcce48b24aff0d5135f8203fbfdff6fbf1e52daf979ebaf0a89a6972923f9f922ab6907009605a8d6488bd79224e8034a522c82157e598b26ce...
+values: key=2.16.840.1.113741.2.1.1.1.2 value: count=4
+value: key=label value: utf8[7]=Version
+value: key=localized label value: utf8[7]=Version
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[1]=3
+values: key=2.16.840.1.113741.2.1.1.1.3 value: count=4
+value: key=label value: utf8[13]=Serial Number
+value: key=localized label value: utf8[13]=Serial Number
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[59]=4B C3 58 F5 A4 07 CC 18 9F 1B 35 3F 67 B4 DE C6 3C BD 96 4C
+values: key=2.16.840.1.113741.2.1.1.1.5 value: count=4
+value: key=label value: utf8[11]=Issuer Name
+value: key=localized label value: utf8[11]=Issuer Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=7 type18 type18 type18 type18 type18 type18 type18
+values: key=2.16.840.1.113741.2.1.1.1.6 value: count=4
+value: key=label value: utf8[16]=Not Valid Before
+value: key=localized label value: utf8[16]=Not Valid Before
+value: key=type value: utf8[6]=number
+value: key=value value: num=599529600.000000
+values: key=2.16.840.1.113741.2.1.1.1.7 value: count=4
+value: key=label value: utf8[15]=Not Valid After
+value: key=localized label value: utf8[15]=Not Valid After
+value: key=type value: utf8[6]=number
+value: key=value value: num=1230681600.000000
+values: key=2.16.840.1.113741.2.1.1.1.8 value: count=4
+value: key=label value: utf8[12]=Subject Name
+value: key=localized label value: utf8[12]=Subject Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=7 type18 type18 type18 type18 type18 type18 type18
+values: key=2.16.840.1.113741.2.1.1.1.9 value: count=4
+value: key=label value: utf8[20]=Public Key Algorithm
+value: key=localized label value: utf8[20]=Public Key Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.1 value: count=4
+value: key=label value: utf8[19]=Signature Algorithm
+value: key=localized label value: utf8[19]=Signature Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.2 value: count=4
+value: key=label value: utf8[9]=Signature
+value: key=localized label value: utf8[9]=Signature
+value: key=type value: utf8[4]=data
+value: key=value value: len=256 hex=923d9d7a2efee782a2c93794db8861f900bab1faceaaf8afc3caef12eee3ee6a88c2bd66cdc374e86976482ce3391283e8d28a3dd7bd40c0a1c4a8f5c58faa19c2be96a7ef5e909c1cbe789e2452765933a48361465b60044c80bb910ec6c36eb20cec0d1ac20a9da0f49d385bae35d34363c100b5889c15176b827d2a12550390a092ace36f9e0df6af928e9a5389435349e3a6db0fb6c736eabbb53a97bd3c...
+values: key=2.5.29.14 value: count=4
+value: key=label value: utf8[9]=2.5.29.14
+value: key=localized label value: utf8[9]=2.5.29.14
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.29.15 value: count=4
+value: key=label value: utf8[9]=Key Usage
+value: key=localized label value: utf8[9]=Key Usage
+value: key=type value: utf8[6]=number
+value: key=value value: num=-2147483643
+values: key=2.5.29.17 value: count=4
+value: key=label value: utf8[9]=2.5.29.17
+value: key=localized label value: utf8[9]=2.5.29.17
+value: key=type value: utf8[7]=section
+value: key=value value: array count=5 type18 type18 type18 type18 type18
+values: key=2.5.29.19 value: count=4
+value: key=label value: utf8[9]=2.5.29.19
+value: key=localized label value: utf8[9]=2.5.29.19
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.29.24 value: count=4
+value: key=label value: utf8[7]=Expires
+value: key=localized label value: utf8[7]=Expires
+value: key=type value: utf8[4]=date
+value: key=value value: date=1230681600
+values: key=2.5.29.37 value: count=4
+value: key=label value: utf8[18]=Extended Key Usage
+value: key=localized label value: utf8[18]=Extended Key Usage
+value: key=type value: utf8[5]=array
+value: key=value value: array count=2 type20 type20
+values: key=2.5.4.3 value: count=4
+value: key=label value: utf8[2]=CN
+value: key=localized label value: utf8[2]=CN
+value: key=type value: utf8[5]=array
+value: key=value value: array count=1 leaf.example.com
+values: key=DNSNAMES value: count=4
+value: key=label value: utf8[3]=DNS
+value: key=localized label value: utf8[3]=DNS
+value: key=type value: utf8[5]=array
+value: key=value value: array count=2 leaf.example.com alt.example.com
+values: key=Fingerprints value: count=4
+value: key=label value: utf8[12]=Fingerprints
+value: key=localized label value: utf8[12]=Fingerprints
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=IPADDRESSES value: count=4
+value: key=label value: utf8[2]=IP
+value: key=localized label value: utf8[2]=IP
+value: key=type value: utf8[5]=array
+value: key=value value: array count=2 leaf.example.com alt.example.com
+values-cert[ca-ec]:
+values-status: nonnull err=0
+values: count=16
+values: key=2.16.840.1.113741.2.1.1.1.10 value: count=4
+value: key=label value: utf8[15]=Public Key Data
+value: key=localized label value: utf8[15]=Public Key Data
+value: key=type value: utf8[4]=data
+value: key=value value: len=65 hex=04d2475bf4b54d4b656b5a68082066f7581c6c99fa7c29ace42bb6a88a4888b0f34c7714adecce0f91cfd8bb43f498cca52c95942d62b901d95d488b88ccc68f80
+values: key=2.16.840.1.113741.2.1.1.1.2 value: count=4
+value: key=label value: utf8[7]=Version
+value: key=localized label value: utf8[7]=Version
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[1]=3
+values: key=2.16.840.1.113741.2.1.1.1.3 value: count=4
+value: key=label value: utf8[13]=Serial Number
+value: key=localized label value: utf8[13]=Serial Number
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[59]=1B 43 C4 67 58 75 87 55 24 89 A7 01 2A 8E C4 3A 19 50 FC 5E
+values: key=2.16.840.1.113741.2.1.1.1.5 value: count=4
+value: key=label value: utf8[11]=Issuer Name
+value: key=localized label value: utf8[11]=Issuer Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=4 type18 type18 type18 type18
+values: key=2.16.840.1.113741.2.1.1.1.6 value: count=4
+value: key=label value: utf8[16]=Not Valid Before
+value: key=localized label value: utf8[16]=Not Valid Before
+value: key=type value: utf8[6]=number
+value: key=value value: num=567993600.000000
+values: key=2.16.840.1.113741.2.1.1.1.7 value: count=4
+value: key=label value: utf8[15]=Not Valid After
+value: key=localized label value: utf8[15]=Not Valid After
+value: key=type value: utf8[6]=number
+value: key=value value: num=1199145600.000000
+values: key=2.16.840.1.113741.2.1.1.1.8 value: count=4
+value: key=label value: utf8[12]=Subject Name
+value: key=localized label value: utf8[12]=Subject Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=4 type18 type18 type18 type18
+values: key=2.16.840.1.113741.2.1.1.1.9 value: count=4
+value: key=label value: utf8[20]=Public Key Algorithm
+value: key=localized label value: utf8[20]=Public Key Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.1 value: count=4
+value: key=label value: utf8[19]=Signature Algorithm
+value: key=localized label value: utf8[19]=Signature Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=1 type18
+values: key=2.16.840.1.113741.2.1.3.2.2 value: count=4
+value: key=label value: utf8[9]=Signature
+value: key=localized label value: utf8[9]=Signature
+value: key=type value: utf8[4]=data
+value: key=value value: len=72 hex=3046022100806915ff3805b87ecea098055041b3f7d8a96974818c5ec3214e749f0784fee4022100ac1edc68f598584614cae5db4fde89d099e17f1baa182bfaab65bb6bb6f39ded
+values: key=2.5.29.14 value: count=4
+value: key=label value: utf8[9]=2.5.29.14
+value: key=localized label value: utf8[9]=2.5.29.14
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.29.15 value: count=4
+value: key=label value: utf8[9]=Key Usage
+value: key=localized label value: utf8[9]=Key Usage
+value: key=type value: utf8[6]=number
+value: key=value value: num=-2147483552
+values: key=2.5.29.19 value: count=4
+value: key=label value: utf8[9]=2.5.29.19
+value: key=localized label value: utf8[9]=2.5.29.19
+value: key=type value: utf8[7]=section
+value: key=value value: array count=3 type18 type18 type18
+values: key=2.5.29.24 value: count=4
+value: key=label value: utf8[7]=Expires
+value: key=localized label value: utf8[7]=Expires
+value: key=type value: utf8[4]=date
+value: key=value value: date=1199145600
+values: key=2.5.4.3 value: count=4
+value: key=label value: utf8[2]=CN
+value: key=localized label value: utf8[2]=CN
+value: key=type value: utf8[5]=array
+value: key=value value: array count=1 Eden Test CA
+values: key=Fingerprints value: count=4
+value: key=label value: utf8[12]=Fingerprints
+value: key=localized label value: utf8[12]=Fingerprints
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values-cert[expired-rsa]:
+values-status: nonnull err=0
+values: count=17
+values: key=2.16.840.1.113741.2.1.1.1.10 value: count=4
+value: key=label value: utf8[15]=Public Key Data
+value: key=localized label value: utf8[15]=Public Key Data
+value: key=type value: utf8[4]=data
+value: key=value value: len=270 hex=3082010a0282010100b9b1a6e04b1afc979376260d3a48cf5f1a8852109b26ed55ec6363070710c3c3596b6597af7adf6482f224de1a03b8ca5c83b645321fa46f7c6112ca2b700e6cec92cc1d8ec9b38cc44a7feffe9160ce5f3d4b0513fc3132b576a3c5023dd94ccc7c7d4e04a8830071749bb437c9b7327efd29dd5559c2825d9490bdc89ca62e71dd38b53444aaac04feb9dc4d1acce89ec6a81778215d...
+values: key=2.16.840.1.113741.2.1.1.1.2 value: count=4
+value: key=label value: utf8[7]=Version
+value: key=localized label value: utf8[7]=Version
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[1]=3
+values: key=2.16.840.1.113741.2.1.1.1.3 value: count=4
+value: key=label value: utf8[13]=Serial Number
+value: key=localized label value: utf8[13]=Serial Number
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[59]=71 8D 84 8B D0 08 C8 DD D2 58 98 73 CB 33 1E 8A 9E 0D 19 65
+values: key=2.16.840.1.113741.2.1.1.1.5 value: count=4
+value: key=label value: utf8[11]=Issuer Name
+value: key=localized label value: utf8[11]=Issuer Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=3 type18 type18 type18
+values: key=2.16.840.1.113741.2.1.1.1.6 value: count=4
+value: key=label value: utf8[16]=Not Valid Before
+value: key=localized label value: utf8[16]=Not Valid Before
+value: key=type value: utf8[6]=number
+value: key=value value: num=536457600.000000
+values: key=2.16.840.1.113741.2.1.1.1.7 value: count=4
+value: key=label value: utf8[15]=Not Valid After
+value: key=localized label value: utf8[15]=Not Valid After
+value: key=type value: utf8[6]=number
+value: key=value value: num=567993600.000000
+values: key=2.16.840.1.113741.2.1.1.1.8 value: count=4
+value: key=label value: utf8[12]=Subject Name
+value: key=localized label value: utf8[12]=Subject Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=3 type18 type18 type18
+values: key=2.16.840.1.113741.2.1.1.1.9 value: count=4
+value: key=label value: utf8[20]=Public Key Algorithm
+value: key=localized label value: utf8[20]=Public Key Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.1 value: count=4
+value: key=label value: utf8[19]=Signature Algorithm
+value: key=localized label value: utf8[19]=Signature Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.2 value: count=4
+value: key=label value: utf8[9]=Signature
+value: key=localized label value: utf8[9]=Signature
+value: key=type value: utf8[4]=data
+value: key=value value: len=256 hex=a6c4a1393a6f667425311888f45ce561168709a6dac51a665519295d66b41dd4e3f60ec3dbcadf267510b9a81c60dd6f5128d7043d028403d5d54d6409e23341ccd2474d28bd067018f8a25752e2c2e21c91492bc8e3b179da69cb5beeddf62d7cedadbe64efdb743b33b59f2e6e41cbafe7c1cbb4ef8e5205fdb72d2404f53a351a1d27f10d8fd255778e32e60231c13cc1a9bbac7788247c5828da0b6b1a83...
+values: key=2.5.29.14 value: count=4
+value: key=label value: utf8[9]=2.5.29.14
+value: key=localized label value: utf8[9]=2.5.29.14
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.29.15 value: count=4
+value: key=label value: utf8[9]=Key Usage
+value: key=localized label value: utf8[9]=Key Usage
+value: key=type value: utf8[6]=number
+value: key=value value: num=0
+values: key=2.5.29.19 value: count=4
+value: key=label value: utf8[9]=2.5.29.19
+value: key=localized label value: utf8[9]=2.5.29.19
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.4.3 value: count=4
+value: key=label value: utf8[2]=CN
+value: key=localized label value: utf8[2]=CN
+value: key=type value: utf8[5]=array
+value: key=value value: array count=1 expired.example.com
+values: key=DNSNAMES value: count=4
+value: key=label value: utf8[3]=DNS
+value: key=localized label value: utf8[3]=DNS
+value: key=type value: utf8[5]=array
+value: key=value value: array count=1 expired.example.com
+values: key=Expired value: count=4
+value: key=label value: utf8[7]=Expired
+value: key=localized label value: utf8[7]=Expired
+value: key=type value: utf8[4]=date
+value: key=value value: date=567993600
+values: key=Fingerprints value: count=4
+value: key=label value: utf8[12]=Fingerprints
+value: key=localized label value: utf8[12]=Fingerprints
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values-cert[future-rsa]:
+values-status: nonnull err=0
+values: count=17
+values: key=2.16.840.1.113741.2.1.1.1.10 value: count=4
+value: key=label value: utf8[15]=Public Key Data
+value: key=localized label value: utf8[15]=Public Key Data
+value: key=type value: utf8[4]=data
+value: key=value value: len=270 hex=3082010a0282010100fd440c3b6d5364a8457a6c2deb4860f06a325832f64f9565ed800d81f4cd771f3f24d575bf47f51719425af4bf1c33b084e6ac93049e57c3f66f16e5d00e174cbc71dd8189b05bb3960718bd4c4f102e7fadb7ab58796c55c69e94efd709527683e40c8b884bc951d610a92f6e0e459635ff8f5eaed6b76ac9ee7c46268fe945698b8a53337c1e6d6e232af7ce4a3b639744ca8fcb2157...
+values: key=2.16.840.1.113741.2.1.1.1.2 value: count=4
+value: key=label value: utf8[7]=Version
+value: key=localized label value: utf8[7]=Version
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[1]=3
+values: key=2.16.840.1.113741.2.1.1.1.3 value: count=4
+value: key=label value: utf8[13]=Serial Number
+value: key=localized label value: utf8[13]=Serial Number
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[59]=32 3D 5C D9 98 EE 99 5F 61 9D 1E 94 59 CA F0 D9 FB 97 53 FB
+values: key=2.16.840.1.113741.2.1.1.1.5 value: count=4
+value: key=label value: utf8[11]=Issuer Name
+value: key=localized label value: utf8[11]=Issuer Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=3 type18 type18 type18
+values: key=2.16.840.1.113741.2.1.1.1.6 value: count=4
+value: key=label value: utf8[16]=Not Valid Before
+value: key=localized label value: utf8[16]=Not Valid Before
+value: key=type value: utf8[6]=number
+value: key=value value: num=1072915200.000000
+values: key=2.16.840.1.113741.2.1.1.1.7 value: count=4
+value: key=label value: utf8[15]=Not Valid After
+value: key=localized label value: utf8[15]=Not Valid After
+value: key=type value: utf8[6]=number
+value: key=value value: num=1104451200.000000
+values: key=2.16.840.1.113741.2.1.1.1.8 value: count=4
+value: key=label value: utf8[12]=Subject Name
+value: key=localized label value: utf8[12]=Subject Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=3 type18 type18 type18
+values: key=2.16.840.1.113741.2.1.1.1.9 value: count=4
+value: key=label value: utf8[20]=Public Key Algorithm
+value: key=localized label value: utf8[20]=Public Key Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.1 value: count=4
+value: key=label value: utf8[19]=Signature Algorithm
+value: key=localized label value: utf8[19]=Signature Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.2 value: count=4
+value: key=label value: utf8[9]=Signature
+value: key=localized label value: utf8[9]=Signature
+value: key=type value: utf8[4]=data
+value: key=value value: len=256 hex=14b8e9fe009b44c832dcbf712557c67e40eecf73299a61ef52dc61ee3e9027af16706a66b063fd37d6e2b283d08d5bce4a84e5fc0b91d72d68e421d8aa04309bfe0a60eef479d37cc52e672701ef928f43105fa15929b0c7a015ac27d2373dd14450f355e9e1eab17bb7cfdcb12b16c12ac4b58f297627c127926fabdfa7b3a66e1fc97f1a2a5e045a07a7ab7479f414e2e48d6f422e10c965fcbeaaf5c5153d...
+values: key=2.5.29.14 value: count=4
+value: key=label value: utf8[9]=2.5.29.14
+value: key=localized label value: utf8[9]=2.5.29.14
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.29.15 value: count=4
+value: key=label value: utf8[9]=Key Usage
+value: key=localized label value: utf8[9]=Key Usage
+value: key=type value: utf8[6]=number
+value: key=value value: num=0
+values: key=2.5.29.19 value: count=4
+value: key=label value: utf8[9]=2.5.29.19
+value: key=localized label value: utf8[9]=2.5.29.19
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.4.3 value: count=4
+value: key=label value: utf8[2]=CN
+value: key=localized label value: utf8[2]=CN
+value: key=type value: utf8[5]=array
+value: key=value value: array count=1 future.example.com
+values: key=DNSNAMES value: count=4
+value: key=label value: utf8[3]=DNS
+value: key=localized label value: utf8[3]=DNS
+value: key=type value: utf8[5]=array
+value: key=value value: array count=1 future.example.com
+values: key=Fingerprints value: count=4
+value: key=label value: utf8[12]=Fingerprints
+value: key=localized label value: utf8[12]=Fingerprints
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=Valid from value: count=4
+value: key=label value: utf8[10]=Valid from
+value: key=localized label value: utf8[10]=Valid from
+value: key=type value: utf8[4]=date
+value: key=value value: date=1072915200
+values-cert[nosan-cn]:
+values-status: nonnull err=0
+values: count=17
+values: key=2.16.840.1.113741.2.1.1.1.10 value: count=4
+value: key=label value: utf8[15]=Public Key Data
+value: key=localized label value: utf8[15]=Public Key Data
+value: key=type value: utf8[4]=data
+value: key=value value: len=270 hex=3082010a0282010100b89135099aab4c491917186304fc33595bd1201d0e61b91488963d553ff13f7d5de51d816a3539639918609bc9542fc281fdc267d4f0cc9f9b2e480b3dc74464f90454e6b2b36718aa915e360926d4b8b3ca64a65544f82dd6664a24e6a77fcfd800e3c30f2d28016bfc491fc399064d6d2a1d716fd14552e8a89456d5f2e722bf828d15d2f3e0587b0b081a23b0f61aeb763244717b27...
+values: key=2.16.840.1.113741.2.1.1.1.2 value: count=4
+value: key=label value: utf8[7]=Version
+value: key=localized label value: utf8[7]=Version
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[1]=3
+values: key=2.16.840.1.113741.2.1.1.1.3 value: count=4
+value: key=label value: utf8[13]=Serial Number
+value: key=localized label value: utf8[13]=Serial Number
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[59]=37 0C CA 7F E0 97 48 DA FE 87 0E 24 F8 91 AE E5 6B A4 32 40
+values: key=2.16.840.1.113741.2.1.1.1.5 value: count=4
+value: key=label value: utf8[11]=Issuer Name
+value: key=localized label value: utf8[11]=Issuer Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=4 type18 type18 type18 type18
+values: key=2.16.840.1.113741.2.1.1.1.6 value: count=4
+value: key=label value: utf8[16]=Not Valid Before
+value: key=localized label value: utf8[16]=Not Valid Before
+value: key=type value: utf8[6]=number
+value: key=value value: num=631152000.000000
+values: key=2.16.840.1.113741.2.1.1.1.7 value: count=4
+value: key=label value: utf8[15]=Not Valid After
+value: key=localized label value: utf8[15]=Not Valid After
+value: key=type value: utf8[6]=number
+value: key=value value: num=1262304000.000000
+values: key=2.16.840.1.113741.2.1.1.1.8 value: count=4
+value: key=label value: utf8[12]=Subject Name
+value: key=localized label value: utf8[12]=Subject Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=4 type18 type18 type18 type18
+values: key=2.16.840.1.113741.2.1.1.1.9 value: count=4
+value: key=label value: utf8[20]=Public Key Algorithm
+value: key=localized label value: utf8[20]=Public Key Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.1 value: count=4
+value: key=label value: utf8[19]=Signature Algorithm
+value: key=localized label value: utf8[19]=Signature Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.2 value: count=4
+value: key=label value: utf8[9]=Signature
+value: key=localized label value: utf8[9]=Signature
+value: key=type value: utf8[4]=data
+value: key=value value: len=256 hex=245186fa83f13454485319a01ab9f9e27e798c0894cf9c7b643582b50fdf74bdbb225e31ca62370dd229f484c371d11b249fe6915e4b2d5f8e891b5669db6ef964baa058fc315d72d7f9ca02287e44a2feb74dac660f151dba67d60f325a182621cbf99a4f8c4cf79cf1732a2a24d2eabbe67115b56ebb1b9138569522a2f86cdaeee233981db63f21a8b547dd84667983606aa71e39ec3f254058743139ee91...
+values: key=2.5.29.14 value: count=4
+value: key=label value: utf8[9]=2.5.29.14
+value: key=localized label value: utf8[9]=2.5.29.14
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.29.15 value: count=4
+value: key=label value: utf8[9]=Key Usage
+value: key=localized label value: utf8[9]=Key Usage
+value: key=type value: utf8[6]=number
+value: key=value value: num=0
+values: key=2.5.29.19 value: count=4
+value: key=label value: utf8[9]=2.5.29.19
+value: key=localized label value: utf8[9]=2.5.29.19
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.29.24 value: count=4
+value: key=label value: utf8[7]=Expires
+value: key=localized label value: utf8[7]=Expires
+value: key=type value: utf8[4]=date
+value: key=value value: date=1262304000
+values: key=2.5.4.3 value: count=4
+value: key=label value: utf8[2]=CN
+value: key=localized label value: utf8[2]=CN
+value: key=type value: utf8[5]=array
+value: key=value value: array count=1 nosan.example.org
+values: key=DNSNAMES value: count=4
+value: key=label value: utf8[3]=DNS
+value: key=localized label value: utf8[3]=DNS
+value: key=type value: utf8[5]=array
+value: key=value value: array count=1 nosan.example.org
+values: key=Fingerprints value: count=4
+value: key=label value: utf8[12]=Fingerprints
+value: key=localized label value: utf8[12]=Fingerprints
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values-cert[multi-cn]:
+values-status: nonnull err=0
+values: count=18
+values: key=1.2.840.113549.1.9.1 value: count=4
+value: key=label value: utf8[3]=DNS
+value: key=localized label value: utf8[3]=DNS
+value: key=type value: utf8[5]=array
+value: key=value value: array count=2 first.example second.example
+values: key=2.16.840.1.113741.2.1.1.1.10 value: count=4
+value: key=label value: utf8[15]=Public Key Data
+value: key=localized label value: utf8[15]=Public Key Data
+value: key=type value: utf8[4]=data
+value: key=value value: len=270 hex=3082010a0282010100a242c39a7fe0095c6fb6f3d4098f771e142a56f32c76bdd64de4147b3114bd02abf0852a23899cfe0e4f2a42888047a0df7db6be957377f6be55ea1d6adbca961edab9cf4f4aa34de4dc8f1cefe079cc5af39d59ab9e57fcc7b63d407bd9afce80b48e67fe25d8562dfd1d2a1ba5cfb3aaa705c6855681960f898d36fce0e21a66cbd8514bea67accd53caf02f97c8b7e9d2029b4ea117...
+values: key=2.16.840.1.113741.2.1.1.1.2 value: count=4
+value: key=label value: utf8[7]=Version
+value: key=localized label value: utf8[7]=Version
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[1]=3
+values: key=2.16.840.1.113741.2.1.1.1.3 value: count=4
+value: key=label value: utf8[13]=Serial Number
+value: key=localized label value: utf8[13]=Serial Number
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[59]=22 0D 50 A4 93 27 46 5A ED 36 DE 51 F7 41 99 7F 38 B5 1C 7C
+values: key=2.16.840.1.113741.2.1.1.1.5 value: count=4
+value: key=label value: utf8[11]=Issuer Name
+value: key=localized label value: utf8[11]=Issuer Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=5 type18 type18 type18 type18 type18
+values: key=2.16.840.1.113741.2.1.1.1.6 value: count=4
+value: key=label value: utf8[16]=Not Valid Before
+value: key=localized label value: utf8[16]=Not Valid Before
+value: key=type value: utf8[6]=number
+value: key=value value: num=631152000.000000
+values: key=2.16.840.1.113741.2.1.1.1.7 value: count=4
+value: key=label value: utf8[15]=Not Valid After
+value: key=localized label value: utf8[15]=Not Valid After
+value: key=type value: utf8[6]=number
+value: key=value value: num=1262304000.000000
+values: key=2.16.840.1.113741.2.1.1.1.8 value: count=4
+value: key=label value: utf8[12]=Subject Name
+value: key=localized label value: utf8[12]=Subject Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=5 type18 type18 type18 type18 type18
+values: key=2.16.840.1.113741.2.1.1.1.9 value: count=4
+value: key=label value: utf8[20]=Public Key Algorithm
+value: key=localized label value: utf8[20]=Public Key Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.1 value: count=4
+value: key=label value: utf8[19]=Signature Algorithm
+value: key=localized label value: utf8[19]=Signature Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.2 value: count=4
+value: key=label value: utf8[9]=Signature
+value: key=localized label value: utf8[9]=Signature
+value: key=type value: utf8[4]=data
+value: key=value value: len=256 hex=6e0ccb36f7e3e17ef552ac08f0f79cdb8ac588cf9d9a1c109b14d9b39e5acb0393f47bc5ee5e86dc51412d507a774c4f734d9808d051f0281ed234315ca119d9b0899e79b24c722b590c9812f7e9066072d249764d3039505295bce872e630bb9d4b8c1f140610d1e886799aa360325defc3a1c053c7244625cd22d45333ba07422dc51c026d3649a7dd67f4b6fa8b91d6fe1fa18cc54cbf005d75c129457858...
+values: key=2.5.29.14 value: count=4
+value: key=label value: utf8[9]=2.5.29.14
+value: key=localized label value: utf8[9]=2.5.29.14
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.29.15 value: count=4
+value: key=label value: utf8[9]=Key Usage
+value: key=localized label value: utf8[9]=Key Usage
+value: key=type value: utf8[6]=number
+value: key=value value: num=0
+values: key=2.5.29.19 value: count=4
+value: key=label value: utf8[9]=2.5.29.19
+value: key=localized label value: utf8[9]=2.5.29.19
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.29.24 value: count=4
+value: key=label value: utf8[7]=Expires
+value: key=localized label value: utf8[7]=Expires
+value: key=type value: utf8[4]=date
+value: key=value value: date=1262304000
+values: key=2.5.4.3 value: count=4
+value: key=label value: utf8[2]=CN
+value: key=localized label value: utf8[2]=CN
+value: key=type value: utf8[5]=array
+value: key=value value: array count=2 first.example second.example
+values: key=DNSNAMES value: count=4
+value: key=label value: utf8[3]=DNS
+value: key=localized label value: utf8[3]=DNS
+value: key=type value: utf8[5]=array
+value: key=value value: array count=2 first.example second.example
+values: key=Fingerprints value: count=4
+value: key=label value: utf8[12]=Fingerprints
+value: key=localized label value: utf8[12]=Fingerprints
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values-cert[san-only]:
+values-status: nonnull err=0
+values: count=18
+values: key=2.16.840.1.113741.2.1.1.1.10 value: count=4
+value: key=label value: utf8[15]=Public Key Data
+value: key=localized label value: utf8[15]=Public Key Data
+value: key=type value: utf8[4]=data
+value: key=value value: len=270 hex=3082010a028201010092094121a0805f29d6acc77d0a23d4adc44f3a04404c37946258361e6fda54fdc8e023e9d0c8102dd4696cfe1757a89deee1344088baf228a3dd6a2d21e69059e07a7ac31ea44c2559c2911d75b713484a8976dc3584adbd4e711893f4fbdcfc819b6a2ffff5e5c40754c88638d11974ae66b6a817995ae9accbecb267ed338958bb55f4243402ded798bad2be9caccd325a3327221e01...
+values: key=2.16.840.1.113741.2.1.1.1.2 value: count=4
+value: key=label value: utf8[7]=Version
+value: key=localized label value: utf8[7]=Version
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[1]=3
+values: key=2.16.840.1.113741.2.1.1.1.3 value: count=4
+value: key=label value: utf8[13]=Serial Number
+value: key=localized label value: utf8[13]=Serial Number
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[59]=4B DC E8 D1 AF 3B A6 03 46 20 F3 68 09 7E FB BD BC 85 3F 76
+values: key=2.16.840.1.113741.2.1.1.1.5 value: count=4
+value: key=label value: utf8[11]=Issuer Name
+value: key=localized label value: utf8[11]=Issuer Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=0
+values: key=2.16.840.1.113741.2.1.1.1.6 value: count=4
+value: key=label value: utf8[16]=Not Valid Before
+value: key=localized label value: utf8[16]=Not Valid Before
+value: key=type value: utf8[6]=number
+value: key=value value: num=631152000.000000
+values: key=2.16.840.1.113741.2.1.1.1.7 value: count=4
+value: key=label value: utf8[15]=Not Valid After
+value: key=localized label value: utf8[15]=Not Valid After
+value: key=type value: utf8[6]=number
+value: key=value value: num=1262304000.000000
+values: key=2.16.840.1.113741.2.1.1.1.8 value: count=4
+value: key=label value: utf8[12]=Subject Name
+value: key=localized label value: utf8[12]=Subject Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=0
+values: key=2.16.840.1.113741.2.1.1.1.9 value: count=4
+value: key=label value: utf8[20]=Public Key Algorithm
+value: key=localized label value: utf8[20]=Public Key Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.1 value: count=4
+value: key=label value: utf8[19]=Signature Algorithm
+value: key=localized label value: utf8[19]=Signature Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.2 value: count=4
+value: key=label value: utf8[9]=Signature
+value: key=localized label value: utf8[9]=Signature
+value: key=type value: utf8[4]=data
+value: key=value value: len=256 hex=76cbd8c55e6e934ad99308ba1b5bd82cd776a9e34d4d27fcabbb218577fed960c14a7c7dd24a83047018f4a8d6198c7cfa8fe1b3fafc32c16cc0e9089e934a45fcb346dbbb0b5934567f29e230daee5217baccbd2bfbb59f02c9ec90fd9cee3717c332c9a47073f5a19438f5c91b082e4f2ac41c8cb304c79afd41577b992b9361dd16d6978d7caaad8997de42b13205a7708384fa416fa653c844dd9eb009c3...
+values: key=2.5.29.14 value: count=4
+value: key=label value: utf8[9]=2.5.29.14
+value: key=localized label value: utf8[9]=2.5.29.14
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.29.15 value: count=4
+value: key=label value: utf8[9]=Key Usage
+value: key=localized label value: utf8[9]=Key Usage
+value: key=type value: utf8[6]=number
+value: key=value value: num=0
+values: key=2.5.29.17 value: count=4
+value: key=label value: utf8[9]=2.5.29.17
+value: key=localized label value: utf8[9]=2.5.29.17
+value: key=type value: utf8[7]=section
+value: key=value value: array count=3 type18 type18 type18
+values: key=2.5.29.19 value: count=4
+value: key=label value: utf8[9]=2.5.29.19
+value: key=localized label value: utf8[9]=2.5.29.19
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.29.24 value: count=4
+value: key=label value: utf8[7]=Expires
+value: key=localized label value: utf8[7]=Expires
+value: key=type value: utf8[4]=date
+value: key=value value: date=1262304000
+values: key=DNSNAMES value: count=4
+value: key=label value: utf8[3]=DNS
+value: key=localized label value: utf8[3]=DNS
+value: key=type value: utf8[5]=array
+value: key=value value: array count=1 sanonly.example
+values: key=Fingerprints value: count=4
+value: key=label value: utf8[12]=Fingerprints
+value: key=localized label value: utf8[12]=Fingerprints
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=IPADDRESSES value: count=4
+value: key=label value: utf8[2]=IP
+value: key=localized label value: utf8[2]=IP
+value: key=type value: utf8[5]=array
+value: key=value value: array count=1 sanonly.example
+values-cert[desc-cn]:
+values-status: nonnull err=0
+values: count=17
+values: key=2.16.840.1.113741.2.1.1.1.10 value: count=4
+value: key=label value: utf8[15]=Public Key Data
+value: key=localized label value: utf8[15]=Public Key Data
+value: key=type value: utf8[4]=data
+value: key=value value: len=270 hex=3082010a0282010100fbc768d1dd598cc8c78403886de5353ae20a9b39de3e6cbd4d375159438643901e0cf809b43689cd599d1711d438396e21104ed0f62896d8a01b4517a49e731b6c95e0e17a407292ab1b5446ccea9c49dd94c009da1adf5c8aed28cba823cad36bff86ede163f8c466dde22f3479f8072bf0c362c84d00a68c37968753dccadc290feb54a6ed2511693b5d358793fcd9e610203d539649...
+values: key=2.16.840.1.113741.2.1.1.1.2 value: count=4
+value: key=label value: utf8[7]=Version
+value: key=localized label value: utf8[7]=Version
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[1]=3
+values: key=2.16.840.1.113741.2.1.1.1.3 value: count=4
+value: key=label value: utf8[13]=Serial Number
+value: key=localized label value: utf8[13]=Serial Number
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[59]=75 0A 98 B9 82 6E CE 0B 2A C4 A7 A4 2B A8 10 F0 5F 95 48 EB
+values: key=2.16.840.1.113741.2.1.1.1.5 value: count=4
+value: key=label value: utf8[11]=Issuer Name
+value: key=localized label value: utf8[11]=Issuer Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=4 type18 type18 type18 type18
+values: key=2.16.840.1.113741.2.1.1.1.6 value: count=4
+value: key=label value: utf8[16]=Not Valid Before
+value: key=localized label value: utf8[16]=Not Valid Before
+value: key=type value: utf8[6]=number
+value: key=value value: num=631152000.000000
+values: key=2.16.840.1.113741.2.1.1.1.7 value: count=4
+value: key=label value: utf8[15]=Not Valid After
+value: key=localized label value: utf8[15]=Not Valid After
+value: key=type value: utf8[6]=number
+value: key=value value: num=1262304000.000000
+values: key=2.16.840.1.113741.2.1.1.1.8 value: count=4
+value: key=label value: utf8[12]=Subject Name
+value: key=localized label value: utf8[12]=Subject Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=4 type18 type18 type18 type18
+values: key=2.16.840.1.113741.2.1.1.1.9 value: count=4
+value: key=label value: utf8[20]=Public Key Algorithm
+value: key=localized label value: utf8[20]=Public Key Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.1 value: count=4
+value: key=label value: utf8[19]=Signature Algorithm
+value: key=localized label value: utf8[19]=Signature Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.2 value: count=4
+value: key=label value: utf8[9]=Signature
+value: key=localized label value: utf8[9]=Signature
+value: key=type value: utf8[4]=data
+value: key=value value: len=256 hex=8c844571c68894b963528bb216ba69a7e4b614da95c20320bcb87ad08857dee11965b4721733dbe8715bc0f5cd141900dc9bf871a3a375d12b25b7efe2e7a5af4f9f5fbc196bd2d2448dfd917a8d2bf472bd2dcc064c41b849ee346e5b048c61be4f46adfbc15ab11cd4b7a4711d19e5629c55b11b7e32d0bb3ee07fbbbf3d605cd8f6dd4a4ea826f8874e58b24b19cbc41cde47309f9ba125a6911b720e3998...
+values: key=2.5.29.14 value: count=4
+value: key=label value: utf8[9]=2.5.29.14
+value: key=localized label value: utf8[9]=2.5.29.14
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.29.15 value: count=4
+value: key=label value: utf8[9]=Key Usage
+value: key=localized label value: utf8[9]=Key Usage
+value: key=type value: utf8[6]=number
+value: key=value value: num=0
+values: key=2.5.29.19 value: count=4
+value: key=label value: utf8[9]=2.5.29.19
+value: key=localized label value: utf8[9]=2.5.29.19
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.29.24 value: count=4
+value: key=label value: utf8[7]=Expires
+value: key=localized label value: utf8[7]=Expires
+value: key=type value: utf8[4]=date
+value: key=value value: date=1262304000
+values: key=2.5.4.3 value: count=4
+value: key=label value: utf8[2]=CN
+value: key=localized label value: utf8[2]=CN
+value: key=type value: utf8[5]=array
+value: key=value value: array count=1 desc.example.com
+values: key=DNSNAMES value: count=4
+value: key=label value: utf8[3]=DNS
+value: key=localized label value: utf8[3]=DNS
+value: key=type value: utf8[5]=array
+value: key=value value: array count=1 desc.example.com
+values: key=Fingerprints value: count=4
+value: key=label value: utf8[12]=Fingerprints
+value: key=localized label value: utf8[12]=Fingerprints
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values-cert[email-order]:
+values-status: nonnull err=0
+values: count=19
+values: key=1.2.840.113549.1.9.1 value: count=4
+value: key=label value: utf8[3]=DNS
+value: key=localized label value: utf8[3]=DNS
+value: key=type value: utf8[5]=array
+value: key=value value: array count=1 mail.example.com
+values: key=2.16.840.1.113741.2.1.1.1.10 value: count=4
+value: key=label value: utf8[15]=Public Key Data
+value: key=localized label value: utf8[15]=Public Key Data
+value: key=type value: utf8[4]=data
+value: key=value value: len=270 hex=3082010a0282010100d175956237d78d0b7ea856aa9e5b066be041bae9481b5022465523b8705601488a3b140d50e033222746e3969605b77368d274072c4190626bd601947a4b41b54862cc441b7e4b145e42f13f50f04af003ce86a47d9ef192cb12585f8148a69f489efbc2f289f9a931d4f750ec6abd5e8f1bac59a1e7e5a9a0f49886468cb14c9febd375397e82dfe01cff6d93cbbdcfffe009287afb22...
+values: key=2.16.840.1.113741.2.1.1.1.2 value: count=4
+value: key=label value: utf8[7]=Version
+value: key=localized label value: utf8[7]=Version
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[1]=3
+values: key=2.16.840.1.113741.2.1.1.1.3 value: count=4
+value: key=label value: utf8[13]=Serial Number
+value: key=localized label value: utf8[13]=Serial Number
+value: key=type value: utf8[6]=string
+value: key=value value: utf8[59]=71 B8 CD 0F D5 E2 41 C6 44 C0 CD 29 4F 3C A8 E9 3D 54 78 6A
+values: key=2.16.840.1.113741.2.1.1.1.5 value: count=4
+value: key=label value: utf8[11]=Issuer Name
+value: key=localized label value: utf8[11]=Issuer Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=3 type18 type18 type18
+values: key=2.16.840.1.113741.2.1.1.1.6 value: count=4
+value: key=label value: utf8[16]=Not Valid Before
+value: key=localized label value: utf8[16]=Not Valid Before
+value: key=type value: utf8[6]=number
+value: key=value value: num=631152000.000000
+values: key=2.16.840.1.113741.2.1.1.1.7 value: count=4
+value: key=label value: utf8[15]=Not Valid After
+value: key=localized label value: utf8[15]=Not Valid After
+value: key=type value: utf8[6]=number
+value: key=value value: num=1262304000.000000
+values: key=2.16.840.1.113741.2.1.1.1.8 value: count=4
+value: key=label value: utf8[12]=Subject Name
+value: key=localized label value: utf8[12]=Subject Name
+value: key=type value: utf8[7]=section
+value: key=value value: array count=3 type18 type18 type18
+values: key=2.16.840.1.113741.2.1.1.1.9 value: count=4
+value: key=label value: utf8[20]=Public Key Algorithm
+value: key=localized label value: utf8[20]=Public Key Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.1 value: count=4
+value: key=label value: utf8[19]=Signature Algorithm
+value: key=localized label value: utf8[19]=Signature Algorithm
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.16.840.1.113741.2.1.3.2.2 value: count=4
+value: key=label value: utf8[9]=Signature
+value: key=localized label value: utf8[9]=Signature
+value: key=type value: utf8[4]=data
+value: key=value value: len=256 hex=87ee32fdb9fb14c6ab4301674302ad38be9ff8f63fa716b10ddf1429e2c4311466fa447cb8cd3b004f12aa8a4776eb3efc8f549b76e3809a3f683658ed445438ccf630515b5ccdb023d1885fd839a71aa970c398827ce41452e91a1a01172b9f9a28b8c4ce1054c8d18e377abb7b6e76843f39252c95efc2731aa0c141b1506bd33e80a7e1ebefeacf84996a50e7b53973449de74e7b92bcc7600c73110f5d5f...
+values: key=2.5.29.14 value: count=4
+value: key=label value: utf8[9]=2.5.29.14
+value: key=localized label value: utf8[9]=2.5.29.14
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.29.15 value: count=4
+value: key=label value: utf8[9]=Key Usage
+value: key=localized label value: utf8[9]=Key Usage
+value: key=type value: utf8[6]=number
+value: key=value value: num=0
+values: key=2.5.29.17 value: count=4
+value: key=label value: utf8[9]=2.5.29.17
+value: key=localized label value: utf8[9]=2.5.29.17
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.29.19 value: count=4
+value: key=label value: utf8[9]=2.5.29.19
+value: key=localized label value: utf8[9]=2.5.29.19
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+values: key=2.5.29.24 value: count=4
+value: key=label value: utf8[7]=Expires
+value: key=localized label value: utf8[7]=Expires
+value: key=type value: utf8[4]=date
+value: key=value value: date=1262304000
+values: key=2.5.4.3 value: count=4
+value: key=label value: utf8[2]=CN
+value: key=localized label value: utf8[2]=CN
+value: key=type value: utf8[5]=array
+value: key=value value: array count=1 mail.example.com
+values: key=DNSNAMES value: count=4
+value: key=label value: utf8[3]=DNS
+value: key=localized label value: utf8[3]=DNS
+value: key=type value: utf8[5]=array
+value: key=value value: array count=1 mail.example.com
+values: key=Fingerprints value: count=4
+value: key=label value: utf8[12]=Fingerprints
+value: key=localized label value: utf8[12]=Fingerprints
+value: key=type value: utf8[7]=section
+value: key=value value: array count=2 type18 type18
+search[1.2.840.113635.100.1.1]: oidlen=9
+search-create: status=0 nonnull=1
+search-next[0]: status=-25241 nonnull=0
+search[1.2.840.113635.100.1.3]: oidlen=9
+search-create: status=0 nonnull=1
+search-next[0]: status=0 nonnull=1
+search-name: utf8[9]=sslServer
+search-oid: utf8[24]=1.2.840.113635.100.1.3.1
+search-props: count=1
+search-props: key=SecPolicyOid value: utf8[22]=1.2.840.113635.100.1.3
+search-next[1]: status=-25241 nonnull=0
+search[2.5.29.32]: oidlen=3
+search-create: status=0 nonnull=1
+search-next[0]: status=-25241 nonnull=0
+search[1.2.840.113635.100.1.19]: oidlen=9
+search-create: status=0 nonnull=1
+search-next[0]: status=0 nonnull=1
+search-name: utf8[18]=MacAppStoreReceipt
+search-oid: utf8[23]=1.2.840.113635.100.1.19
+search-props: count=1
+search-props: key=SecPolicyOid value: utf8[23]=1.2.840.113635.100.1.19
+search-next[1]: status=-25241 nonnull=0
+search[1.2]: oidlen=1
+search-create: status=0 nonnull=1
+search-next[0]: status=-25241 nonnull=0
+search[1.3.1]: oidlen=2
+search-create: status=0 nonnull=1
+search-next[0]: status=-25241 nonnull=0
+search[1]: oidlen=0
+search-create: status=0 nonnull=1
+search-next[0]: status=-25241 nonnull=0
+search[1.2.840.113635.100.1]: oidlen=8
+search-create: status=0 nonnull=1
+search-next[0]: status=-25241 nonnull=0
+tx[md5]: nonnull
+tx-input[md5]: set=1
+tx-exec[md5]: nonnull err=0
+md5: len=16 hex=7b412e00d38c31b0845a4f502d39d5e3
+tx[sha1]: nonnull
+tx-input[sha1]: set=1
+tx-exec[sha1]: nonnull err=0
+sha1: len=20 hex=54305ee7e4c7bc5a96afc6d1994fc52d9bcb665f
+tx[sha224]: nonnull
+tx-input[sha224]: set=1
+tx-exec[sha224]: nonnull err=0
+sha224: len=28 hex=f7ebe2caa6adf802424414ed9ae3d1887a1f662b56706704edb54027
+tx[sha256]: nonnull
+tx-input[sha256]: set=1
+tx-exec[sha256]: nonnull err=0
+sha256: len=32 hex=66bd4633ed6f71c4ecfa4763bf7ba1c8ec7612de9aa6c0578a7b675207c71e0b
+tx[sha384]: nonnull
+tx-input[sha384]: set=1
+tx-exec[sha384]: nonnull err=0
+sha384: len=48 hex=5c03431a001926e1861dcac42a1d51fcabb7f957cd1fba2b78e14288d2e903c62b86c3e7106310515fd9350df7c73579
+tx[sha512]: nonnull
+tx-input[sha512]: set=1
+tx-exec[sha512]: nonnull err=0
+sha512: len=64 hex=1df51ad9960b51cd1d186dc402e9070ead3d517047225dee450a3d0a6a85c2e33759bea36f40ab8ef53360529e8a49fb83e9d9d2f03d49be1faa06c3054925f7
+tx[sha2-len0]: nonnull
+tx-input[sha2-len0]: set=1
+tx-exec[sha2-len0]: nonnull err=0
+sha2-len0: len=64 hex=1df51ad9960b51cd1d186dc402e9070ead3d517047225dee450a3d0a6a85c2e33759bea36f40ab8ef53360529e8a49fb83e9d9d2f03d49be1faa06c3054925f7
+tx[hmac256-k0]: nonnull
+tx-key[hmac256-k0]: set=1
+tx-input[hmac256-k0]: set=1
+tx-exec[hmac256-k0]: nonnull err=0
+hmac256-k0: len=32 hex=66bd4633ed6f71c4ecfa4763bf7ba1c8ec7612de9aa6c0578a7b675207c71e0b
+tx[hmac256-k1]: nonnull
+tx-key[hmac256-k1]: set=1
+tx-input[hmac256-k1]: set=1
+tx-exec[hmac256-k1]: nonnull err=0
+hmac256-k1: len=32 hex=66bd4633ed6f71c4ecfa4763bf7ba1c8ec7612de9aa6c0578a7b675207c71e0b
+tx[hmac256-k16]: nonnull
+tx-key[hmac256-k16]: set=1
+tx-input[hmac256-k16]: set=1
+tx-exec[hmac256-k16]: nonnull err=0
+hmac256-k16: len=32 hex=66bd4633ed6f71c4ecfa4763bf7ba1c8ec7612de9aa6c0578a7b675207c71e0b
+tx[hmac256-k33]: nonnull
+tx-key[hmac256-k33]: set=1
+tx-input[hmac256-k33]: set=1
+tx-exec[hmac256-k33]: nonnull err=0
+hmac256-k33: len=32 hex=66bd4633ed6f71c4ecfa4763bf7ba1c8ec7612de9aa6c0578a7b675207c71e0b
+tx[hmac256-k64]: nonnull
+tx-key[hmac256-k64]: set=1
+tx-input[hmac256-k64]: set=1
+tx-exec[hmac256-k64]: nonnull err=0
+hmac256-k64: len=32 hex=66bd4633ed6f71c4ecfa4763bf7ba1c8ec7612de9aa6c0578a7b675207c71e0b
+tx[hmac256-k65]: nonnull
+tx-key[hmac256-k65]: set=1
+tx-input[hmac256-k65]: set=1
+tx-exec[hmac256-k65]: nonnull err=0
+hmac256-k65: len=32 hex=66bd4633ed6f71c4ecfa4763bf7ba1c8ec7612de9aa6c0578a7b675207c71e0b
+tx[hmac256-k128]: nonnull
+tx-key[hmac256-k128]: set=1
+tx-input[hmac256-k128]: set=1
+tx-exec[hmac256-k128]: nonnull err=0
+hmac256-k128: len=32 hex=66bd4633ed6f71c4ecfa4763bf7ba1c8ec7612de9aa6c0578a7b675207c71e0b
+tx[hmac-md5-k16]: nonnull
+tx-key[hmac-md5-k16]: set=1
+tx-input[hmac-md5-k16]: set=1
+tx-exec[hmac-md5-k16]: nonnull err=0
+hmac-md5-k16: len=16 hex=7b412e00d38c31b0845a4f502d39d5e3
+tx-unknown-attr: 1
+tx-no-input: NULL err=14
+b64-enc: nonnull
+b64-enc-out: len=44 hex=415167504668306b4b7a49355145644f5656786a616e46346634614e6c4a7569716243337673584d30397268
+b64-enc-str: nonnull
+b64-enc-str-out: len=0 hex=
+b64-dec: nonnull
+b64-dec-out: len=0 hex=
+b64-dec-data: nonnull
+b64-dec-data-out: len=14 hex=6564656e206239342070726f6265
+kedge-cert[leaf-rsa]: nonnull block=256
+kedge-attrs: count=23
+kedge-attrs: key=asen value: bool=0
+kedge-attrs: key=bsiz value: num=2048
+kedge-attrs: key=class value: utf8[4]=keys
+kedge-attrs: key=decr value: bool=1
+kedge-attrs: key=drve value: bool=0
+kedge-attrs: key=encr value: bool=1
+kedge-attrs: key=esiz value: num=2048
+kedge-attrs: key=extr value: bool=1
+kedge-attrs: key=kcls value: utf8[1]=0
+kedge-attrs: key=klbl value: len=20 hex=515a5e42d6ea4bb75d33931efc491ebc04be7cf2
+kedge-attrs: key=modi value: bool=1
+kedge-attrs: key=next value: bool=0
+kedge-attrs: key=perm value: bool=1
+kedge-attrs: key=priv value: bool=1
+kedge-attrs: key=sens value: bool=0
+kedge-attrs: key=sign value: bool=0
+kedge-attrs: key=snrc value: bool=0
+kedge-attrs: key=type value: utf8[2]=42
+kedge-attrs: key=unwp value: bool=0
+kedge-attrs: key=v_Data value: len=270 hex=3082010a0282010100aa4e408c95974e010914fa6044b33939be1e94d1df644b46b79024aa3dd690cc36441b245e1c162cfa67ceb6fc06f27303cb9b86f01adaa5d2af7a68ec0e35fd39ff9c4767aa812c1be1c71c7325d59dfc39d27b407ec02a99b51607cccbcce48b24aff0d5135f8203fbfdff6fbf1e52daf979ebaf0a89a6972923f9f922ab6907009605a8d6488bd79224e8034a522c82157e598b26ce...
+kedge-attrs: key=vrfy value: bool=1
+kedge-attrs: key=vyrc value: bool=0
+kedge-attrs: key=wrap value: bool=1
+kedge-pub: nonnull
+kedge-pub-attrs: count=23
+kedge-pub-attrs: key=asen value: bool=0
+kedge-pub-attrs: key=bsiz value: num=2048
+kedge-pub-attrs: key=class value: utf8[4]=keys
+kedge-pub-attrs: key=decr value: bool=1
+kedge-pub-attrs: key=drve value: bool=0
+kedge-pub-attrs: key=encr value: bool=1
+kedge-pub-attrs: key=esiz value: num=2048
+kedge-pub-attrs: key=extr value: bool=1
+kedge-pub-attrs: key=kcls value: utf8[1]=0
+kedge-pub-attrs: key=klbl value: len=20 hex=515a5e42d6ea4bb75d33931efc491ebc04be7cf2
+kedge-pub-attrs: key=modi value: bool=1
+kedge-pub-attrs: key=next value: bool=0
+kedge-pub-attrs: key=perm value: bool=1
+kedge-pub-attrs: key=priv value: bool=1
+kedge-pub-attrs: key=sens value: bool=0
+kedge-pub-attrs: key=sign value: bool=0
+kedge-pub-attrs: key=snrc value: bool=0
+kedge-pub-attrs: key=type value: utf8[2]=42
+kedge-pub-attrs: key=unwp value: bool=0
+kedge-pub-attrs: key=v_Data value: len=270 hex=3082010a0282010100aa4e408c95974e010914fa6044b33939be1e94d1df644b46b79024aa3dd690cc36441b245e1c162cfa67ceb6fc06f27303cb9b86f01adaa5d2af7a68ec0e35fd39ff9c4767aa812c1be1c71c7325d59dfc39d27b407ec02a99b51607cccbcce48b24aff0d5135f8203fbfdff6fbf1e52daf979ebaf0a89a6972923f9f922ab6907009605a8d6488bd79224e8034a522c82157e598b26ce...
+kedge-pub-attrs: key=vrfy value: bool=1
+kedge-pub-attrs: key=vyrc value: bool=0
+kedge-pub-attrs: key=wrap value: bool=1
+kedge-cert[ca-ec]: nonnull block=32
+kedge-attrs: count=23
+kedge-attrs: key=asen value: bool=0
+kedge-attrs: key=bsiz value: num=256
+kedge-attrs: key=class value: utf8[4]=keys
+kedge-attrs: key=decr value: bool=0
+kedge-attrs: key=drve value: bool=0
+kedge-attrs: key=encr value: bool=1
+kedge-attrs: key=esiz value: num=256
+kedge-attrs: key=extr value: bool=1
+kedge-attrs: key=kcls value: utf8[1]=0
+kedge-attrs: key=klbl value: len=20 hex=7414010baa0c0806a48f85352aa3e725685b19d5
+kedge-attrs: key=modi value: bool=1
+kedge-attrs: key=next value: bool=0
+kedge-attrs: key=perm value: bool=1
+kedge-attrs: key=priv value: bool=1
+kedge-attrs: key=sens value: bool=0
+kedge-attrs: key=sign value: bool=0
+kedge-attrs: key=snrc value: bool=0
+kedge-attrs: key=type value: utf8[2]=73
+kedge-attrs: key=unwp value: bool=0
+kedge-attrs: key=v_Data value: len=65 hex=04d2475bf4b54d4b656b5a68082066f7581c6c99fa7c29ace42bb6a88a4888b0f34c7714adecce0f91cfd8bb43f498cca52c95942d62b901d95d488b88ccc68f80
+kedge-attrs: key=vrfy value: bool=1
+kedge-attrs: key=vyrc value: bool=0
+kedge-attrs: key=wrap value: bool=1
+kedge-pub: nonnull
+kedge-pub-attrs: count=23
+kedge-pub-attrs: key=asen value: bool=0
+kedge-pub-attrs: key=bsiz value: num=256
+kedge-pub-attrs: key=class value: utf8[4]=keys
+kedge-pub-attrs: key=decr value: bool=0
+kedge-pub-attrs: key=drve value: bool=0
+kedge-pub-attrs: key=encr value: bool=1
+kedge-pub-attrs: key=esiz value: num=256
+kedge-pub-attrs: key=extr value: bool=1
+kedge-pub-attrs: key=kcls value: utf8[1]=0
+kedge-pub-attrs: key=klbl value: len=20 hex=7414010baa0c0806a48f85352aa3e725685b19d5
+kedge-pub-attrs: key=modi value: bool=1
+kedge-pub-attrs: key=next value: bool=0
+kedge-pub-attrs: key=perm value: bool=1
+kedge-pub-attrs: key=priv value: bool=1
+kedge-pub-attrs: key=sens value: bool=0
+kedge-pub-attrs: key=sign value: bool=0
+kedge-pub-attrs: key=snrc value: bool=0
+kedge-pub-attrs: key=type value: utf8[2]=73
+kedge-pub-attrs: key=unwp value: bool=0
+kedge-pub-attrs: key=v_Data value: len=65 hex=04d2475bf4b54d4b656b5a68082066f7581c6c99fa7c29ace42bb6a88a4888b0f34c7714adecce0f91cfd8bb43f498cca52c95942d62b901d95d488b88ccc68f80
+kedge-pub-attrs: key=vrfy value: bool=1
+kedge-pub-attrs: key=vyrc value: bool=0
+kedge-pub-attrs: key=wrap value: bool=1
+kedge-cert[expired-rsa]: nonnull block=256
+kedge-attrs: count=23
+kedge-attrs: key=asen value: bool=0
+kedge-attrs: key=bsiz value: num=2048
+kedge-attrs: key=class value: utf8[4]=keys
+kedge-attrs: key=decr value: bool=1
+kedge-attrs: key=drve value: bool=0
+kedge-attrs: key=encr value: bool=1
+kedge-attrs: key=esiz value: num=2048
+kedge-attrs: key=extr value: bool=1
+kedge-attrs: key=kcls value: utf8[1]=0
+kedge-attrs: key=klbl value: len=20 hex=c132932c0a0fec7ac0fcf1d73c5710723e5e0984
+kedge-attrs: key=modi value: bool=1
+kedge-attrs: key=next value: bool=0
+kedge-attrs: key=perm value: bool=1
+kedge-attrs: key=priv value: bool=1
+kedge-attrs: key=sens value: bool=0
+kedge-attrs: key=sign value: bool=0
+kedge-attrs: key=snrc value: bool=0
+kedge-attrs: key=type value: utf8[2]=42
+kedge-attrs: key=unwp value: bool=0
+kedge-attrs: key=v_Data value: len=270 hex=3082010a0282010100b9b1a6e04b1afc979376260d3a48cf5f1a8852109b26ed55ec6363070710c3c3596b6597af7adf6482f224de1a03b8ca5c83b645321fa46f7c6112ca2b700e6cec92cc1d8ec9b38cc44a7feffe9160ce5f3d4b0513fc3132b576a3c5023dd94ccc7c7d4e04a8830071749bb437c9b7327efd29dd5559c2825d9490bdc89ca62e71dd38b53444aaac04feb9dc4d1acce89ec6a81778215d...
+kedge-attrs: key=vrfy value: bool=1
+kedge-attrs: key=vyrc value: bool=0
+kedge-attrs: key=wrap value: bool=1
+kedge-pub: nonnull
+kedge-pub-attrs: count=23
+kedge-pub-attrs: key=asen value: bool=0
+kedge-pub-attrs: key=bsiz value: num=2048
+kedge-pub-attrs: key=class value: utf8[4]=keys
+kedge-pub-attrs: key=decr value: bool=1
+kedge-pub-attrs: key=drve value: bool=0
+kedge-pub-attrs: key=encr value: bool=1
+kedge-pub-attrs: key=esiz value: num=2048
+kedge-pub-attrs: key=extr value: bool=1
+kedge-pub-attrs: key=kcls value: utf8[1]=0
+kedge-pub-attrs: key=klbl value: len=20 hex=c132932c0a0fec7ac0fcf1d73c5710723e5e0984
+kedge-pub-attrs: key=modi value: bool=1
+kedge-pub-attrs: key=next value: bool=0
+kedge-pub-attrs: key=perm value: bool=1
+kedge-pub-attrs: key=priv value: bool=1
+kedge-pub-attrs: key=sens value: bool=0
+kedge-pub-attrs: key=sign value: bool=0
+kedge-pub-attrs: key=snrc value: bool=0
+kedge-pub-attrs: key=type value: utf8[2]=42
+kedge-pub-attrs: key=unwp value: bool=0
+kedge-pub-attrs: key=v_Data value: len=270 hex=3082010a0282010100b9b1a6e04b1afc979376260d3a48cf5f1a8852109b26ed55ec6363070710c3c3596b6597af7adf6482f224de1a03b8ca5c83b645321fa46f7c6112ca2b700e6cec92cc1d8ec9b38cc44a7feffe9160ce5f3d4b0513fc3132b576a3c5023dd94ccc7c7d4e04a8830071749bb437c9b7327efd29dd5559c2825d9490bdc89ca62e71dd38b53444aaac04feb9dc4d1acce89ec6a81778215d...
+kedge-pub-attrs: key=vrfy value: bool=1
+kedge-pub-attrs: key=vyrc value: bool=0
+kedge-pub-attrs: key=wrap value: bool=1
+kedge-cert[future-rsa]: nonnull block=256
+kedge-attrs: count=23
+kedge-attrs: key=asen value: bool=0
+kedge-attrs: key=bsiz value: num=2048
+kedge-attrs: key=class value: utf8[4]=keys
+kedge-attrs: key=decr value: bool=1
+kedge-attrs: key=drve value: bool=0
+kedge-attrs: key=encr value: bool=1
+kedge-attrs: key=esiz value: num=2048
+kedge-attrs: key=extr value: bool=1
+kedge-attrs: key=kcls value: utf8[1]=0
+kedge-attrs: key=klbl value: len=20 hex=08103f5ca3e5ca550ede10bea80660a0aa69e3fc
+kedge-attrs: key=modi value: bool=1
+kedge-attrs: key=next value: bool=0
+kedge-attrs: key=perm value: bool=1
+kedge-attrs: key=priv value: bool=1
+kedge-attrs: key=sens value: bool=0
+kedge-attrs: key=sign value: bool=0
+kedge-attrs: key=snrc value: bool=0
+kedge-attrs: key=type value: utf8[2]=42
+kedge-attrs: key=unwp value: bool=0
+kedge-attrs: key=v_Data value: len=270 hex=3082010a0282010100fd440c3b6d5364a8457a6c2deb4860f06a325832f64f9565ed800d81f4cd771f3f24d575bf47f51719425af4bf1c33b084e6ac93049e57c3f66f16e5d00e174cbc71dd8189b05bb3960718bd4c4f102e7fadb7ab58796c55c69e94efd709527683e40c8b884bc951d610a92f6e0e459635ff8f5eaed6b76ac9ee7c46268fe945698b8a53337c1e6d6e232af7ce4a3b639744ca8fcb2157...
+kedge-attrs: key=vrfy value: bool=1
+kedge-attrs: key=vyrc value: bool=0
+kedge-attrs: key=wrap value: bool=1
+kedge-pub: nonnull
+kedge-pub-attrs: count=23
+kedge-pub-attrs: key=asen value: bool=0
+kedge-pub-attrs: key=bsiz value: num=2048
+kedge-pub-attrs: key=class value: utf8[4]=keys
+kedge-pub-attrs: key=decr value: bool=1
+kedge-pub-attrs: key=drve value: bool=0
+kedge-pub-attrs: key=encr value: bool=1
+kedge-pub-attrs: key=esiz value: num=2048
+kedge-pub-attrs: key=extr value: bool=1
+kedge-pub-attrs: key=kcls value: utf8[1]=0
+kedge-pub-attrs: key=klbl value: len=20 hex=08103f5ca3e5ca550ede10bea80660a0aa69e3fc
+kedge-pub-attrs: key=modi value: bool=1
+kedge-pub-attrs: key=next value: bool=0
+kedge-pub-attrs: key=perm value: bool=1
+kedge-pub-attrs: key=priv value: bool=1
+kedge-pub-attrs: key=sens value: bool=0
+kedge-pub-attrs: key=sign value: bool=0
+kedge-pub-attrs: key=snrc value: bool=0
+kedge-pub-attrs: key=type value: utf8[2]=42
+kedge-pub-attrs: key=unwp value: bool=0
+kedge-pub-attrs: key=v_Data value: len=270 hex=3082010a0282010100fd440c3b6d5364a8457a6c2deb4860f06a325832f64f9565ed800d81f4cd771f3f24d575bf47f51719425af4bf1c33b084e6ac93049e57c3f66f16e5d00e174cbc71dd8189b05bb3960718bd4c4f102e7fadb7ab58796c55c69e94efd709527683e40c8b884bc951d610a92f6e0e459635ff8f5eaed6b76ac9ee7c46268fe945698b8a53337c1e6d6e232af7ce4a3b639744ca8fcb2157...
+kedge-pub-attrs: key=vrfy value: bool=1
+kedge-pub-attrs: key=vyrc value: bool=0
+kedge-pub-attrs: key=wrap value: bool=1
+kedge-cert[nosan-cn]: nonnull block=256
+kedge-attrs: count=23
+kedge-attrs: key=asen value: bool=0
+kedge-attrs: key=bsiz value: num=2048
+kedge-attrs: key=class value: utf8[4]=keys
+kedge-attrs: key=decr value: bool=1
+kedge-attrs: key=drve value: bool=0
+kedge-attrs: key=encr value: bool=1
+kedge-attrs: key=esiz value: num=2048
+kedge-attrs: key=extr value: bool=1
+kedge-attrs: key=kcls value: utf8[1]=0
+kedge-attrs: key=klbl value: len=20 hex=593e46da4ff722e471ab8c48926f0dc54d44b02c
+kedge-attrs: key=modi value: bool=1
+kedge-attrs: key=next value: bool=0
+kedge-attrs: key=perm value: bool=1
+kedge-attrs: key=priv value: bool=1
+kedge-attrs: key=sens value: bool=0
+kedge-attrs: key=sign value: bool=0
+kedge-attrs: key=snrc value: bool=0
+kedge-attrs: key=type value: utf8[2]=42
+kedge-attrs: key=unwp value: bool=0
+kedge-attrs: key=v_Data value: len=270 hex=3082010a0282010100b89135099aab4c491917186304fc33595bd1201d0e61b91488963d553ff13f7d5de51d816a3539639918609bc9542fc281fdc267d4f0cc9f9b2e480b3dc74464f90454e6b2b36718aa915e360926d4b8b3ca64a65544f82dd6664a24e6a77fcfd800e3c30f2d28016bfc491fc399064d6d2a1d716fd14552e8a89456d5f2e722bf828d15d2f3e0587b0b081a23b0f61aeb763244717b27...
+kedge-attrs: key=vrfy value: bool=1
+kedge-attrs: key=vyrc value: bool=0
+kedge-attrs: key=wrap value: bool=1
+kedge-pub: nonnull
+kedge-pub-attrs: count=23
+kedge-pub-attrs: key=asen value: bool=0
+kedge-pub-attrs: key=bsiz value: num=2048
+kedge-pub-attrs: key=class value: utf8[4]=keys
+kedge-pub-attrs: key=decr value: bool=1
+kedge-pub-attrs: key=drve value: bool=0
+kedge-pub-attrs: key=encr value: bool=1
+kedge-pub-attrs: key=esiz value: num=2048
+kedge-pub-attrs: key=extr value: bool=1
+kedge-pub-attrs: key=kcls value: utf8[1]=0
+kedge-pub-attrs: key=klbl value: len=20 hex=593e46da4ff722e471ab8c48926f0dc54d44b02c
+kedge-pub-attrs: key=modi value: bool=1
+kedge-pub-attrs: key=next value: bool=0
+kedge-pub-attrs: key=perm value: bool=1
+kedge-pub-attrs: key=priv value: bool=1
+kedge-pub-attrs: key=sens value: bool=0
+kedge-pub-attrs: key=sign value: bool=0
+kedge-pub-attrs: key=snrc value: bool=0
+kedge-pub-attrs: key=type value: utf8[2]=42
+kedge-pub-attrs: key=unwp value: bool=0
+kedge-pub-attrs: key=v_Data value: len=270 hex=3082010a0282010100b89135099aab4c491917186304fc33595bd1201d0e61b91488963d553ff13f7d5de51d816a3539639918609bc9542fc281fdc267d4f0cc9f9b2e480b3dc74464f90454e6b2b36718aa915e360926d4b8b3ca64a65544f82dd6664a24e6a77fcfd800e3c30f2d28016bfc491fc399064d6d2a1d716fd14552e8a89456d5f2e722bf828d15d2f3e0587b0b081a23b0f61aeb763244717b27...
+kedge-pub-attrs: key=vrfy value: bool=1
+kedge-pub-attrs: key=vyrc value: bool=0
+kedge-pub-attrs: key=wrap value: bool=1
+kedge-cert[multi-cn]: nonnull block=256
+kedge-attrs: count=23
+kedge-attrs: key=asen value: bool=0
+kedge-attrs: key=bsiz value: num=2048
+kedge-attrs: key=class value: utf8[4]=keys
+kedge-attrs: key=decr value: bool=1
+kedge-attrs: key=drve value: bool=0
+kedge-attrs: key=encr value: bool=1
+kedge-attrs: key=esiz value: num=2048
+kedge-attrs: key=extr value: bool=1
+kedge-attrs: key=kcls value: utf8[1]=0
+kedge-attrs: key=klbl value: len=20 hex=27427e4f0babc1109f5d38e8783752fbc84bc74d
+kedge-attrs: key=modi value: bool=1
+kedge-attrs: key=next value: bool=0
+kedge-attrs: key=perm value: bool=1
+kedge-attrs: key=priv value: bool=1
+kedge-attrs: key=sens value: bool=0
+kedge-attrs: key=sign value: bool=0
+kedge-attrs: key=snrc value: bool=0
+kedge-attrs: key=type value: utf8[2]=42
+kedge-attrs: key=unwp value: bool=0
+kedge-attrs: key=v_Data value: len=270 hex=3082010a0282010100a242c39a7fe0095c6fb6f3d4098f771e142a56f32c76bdd64de4147b3114bd02abf0852a23899cfe0e4f2a42888047a0df7db6be957377f6be55ea1d6adbca961edab9cf4f4aa34de4dc8f1cefe079cc5af39d59ab9e57fcc7b63d407bd9afce80b48e67fe25d8562dfd1d2a1ba5cfb3aaa705c6855681960f898d36fce0e21a66cbd8514bea67accd53caf02f97c8b7e9d2029b4ea117...
+kedge-attrs: key=vrfy value: bool=1
+kedge-attrs: key=vyrc value: bool=0
+kedge-attrs: key=wrap value: bool=1
+kedge-pub: nonnull
+kedge-pub-attrs: count=23
+kedge-pub-attrs: key=asen value: bool=0
+kedge-pub-attrs: key=bsiz value: num=2048
+kedge-pub-attrs: key=class value: utf8[4]=keys
+kedge-pub-attrs: key=decr value: bool=1
+kedge-pub-attrs: key=drve value: bool=0
+kedge-pub-attrs: key=encr value: bool=1
+kedge-pub-attrs: key=esiz value: num=2048
+kedge-pub-attrs: key=extr value: bool=1
+kedge-pub-attrs: key=kcls value: utf8[1]=0
+kedge-pub-attrs: key=klbl value: len=20 hex=27427e4f0babc1109f5d38e8783752fbc84bc74d
+kedge-pub-attrs: key=modi value: bool=1
+kedge-pub-attrs: key=next value: bool=0
+kedge-pub-attrs: key=perm value: bool=1
+kedge-pub-attrs: key=priv value: bool=1
+kedge-pub-attrs: key=sens value: bool=0
+kedge-pub-attrs: key=sign value: bool=0
+kedge-pub-attrs: key=snrc value: bool=0
+kedge-pub-attrs: key=type value: utf8[2]=42
+kedge-pub-attrs: key=unwp value: bool=0
+kedge-pub-attrs: key=v_Data value: len=270 hex=3082010a0282010100a242c39a7fe0095c6fb6f3d4098f771e142a56f32c76bdd64de4147b3114bd02abf0852a23899cfe0e4f2a42888047a0df7db6be957377f6be55ea1d6adbca961edab9cf4f4aa34de4dc8f1cefe079cc5af39d59ab9e57fcc7b63d407bd9afce80b48e67fe25d8562dfd1d2a1ba5cfb3aaa705c6855681960f898d36fce0e21a66cbd8514bea67accd53caf02f97c8b7e9d2029b4ea117...
+kedge-pub-attrs: key=vrfy value: bool=1
+kedge-pub-attrs: key=vyrc value: bool=0
+kedge-pub-attrs: key=wrap value: bool=1
+kedge-cert[san-only]: nonnull block=256
+kedge-attrs: count=23
+kedge-attrs: key=asen value: bool=0
+kedge-attrs: key=bsiz value: num=2048
+kedge-attrs: key=class value: utf8[4]=keys
+kedge-attrs: key=decr value: bool=1
+kedge-attrs: key=drve value: bool=0
+kedge-attrs: key=encr value: bool=1
+kedge-attrs: key=esiz value: num=2048
+kedge-attrs: key=extr value: bool=1
+kedge-attrs: key=kcls value: utf8[1]=0
+kedge-attrs: key=klbl value: len=20 hex=5d4e099abd1279bd4caf617513d0cbff4f9f6b95
+kedge-attrs: key=modi value: bool=1
+kedge-attrs: key=next value: bool=0
+kedge-attrs: key=perm value: bool=1
+kedge-attrs: key=priv value: bool=1
+kedge-attrs: key=sens value: bool=0
+kedge-attrs: key=sign value: bool=0
+kedge-attrs: key=snrc value: bool=0
+kedge-attrs: key=type value: utf8[2]=42
+kedge-attrs: key=unwp value: bool=0
+kedge-attrs: key=v_Data value: len=270 hex=3082010a028201010092094121a0805f29d6acc77d0a23d4adc44f3a04404c37946258361e6fda54fdc8e023e9d0c8102dd4696cfe1757a89deee1344088baf228a3dd6a2d21e69059e07a7ac31ea44c2559c2911d75b713484a8976dc3584adbd4e711893f4fbdcfc819b6a2ffff5e5c40754c88638d11974ae66b6a817995ae9accbecb267ed338958bb55f4243402ded798bad2be9caccd325a3327221e01...
+kedge-attrs: key=vrfy value: bool=1
+kedge-attrs: key=vyrc value: bool=0
+kedge-attrs: key=wrap value: bool=1
+kedge-pub: nonnull
+kedge-pub-attrs: count=23
+kedge-pub-attrs: key=asen value: bool=0
+kedge-pub-attrs: key=bsiz value: num=2048
+kedge-pub-attrs: key=class value: utf8[4]=keys
+kedge-pub-attrs: key=decr value: bool=1
+kedge-pub-attrs: key=drve value: bool=0
+kedge-pub-attrs: key=encr value: bool=1
+kedge-pub-attrs: key=esiz value: num=2048
+kedge-pub-attrs: key=extr value: bool=1
+kedge-pub-attrs: key=kcls value: utf8[1]=0
+kedge-pub-attrs: key=klbl value: len=20 hex=5d4e099abd1279bd4caf617513d0cbff4f9f6b95
+kedge-pub-attrs: key=modi value: bool=1
+kedge-pub-attrs: key=next value: bool=0
+kedge-pub-attrs: key=perm value: bool=1
+kedge-pub-attrs: key=priv value: bool=1
+kedge-pub-attrs: key=sens value: bool=0
+kedge-pub-attrs: key=sign value: bool=0
+kedge-pub-attrs: key=snrc value: bool=0
+kedge-pub-attrs: key=type value: utf8[2]=42
+kedge-pub-attrs: key=unwp value: bool=0
+kedge-pub-attrs: key=v_Data value: len=270 hex=3082010a028201010092094121a0805f29d6acc77d0a23d4adc44f3a04404c37946258361e6fda54fdc8e023e9d0c8102dd4696cfe1757a89deee1344088baf228a3dd6a2d21e69059e07a7ac31ea44c2559c2911d75b713484a8976dc3584adbd4e711893f4fbdcfc819b6a2ffff5e5c40754c88638d11974ae66b6a817995ae9accbecb267ed338958bb55f4243402ded798bad2be9caccd325a3327221e01...
+kedge-pub-attrs: key=vrfy value: bool=1
+kedge-pub-attrs: key=vyrc value: bool=0
+kedge-pub-attrs: key=wrap value: bool=1
+kedge-cert[desc-cn]: nonnull block=256
+kedge-attrs: count=23
+kedge-attrs: key=asen value: bool=0
+kedge-attrs: key=bsiz value: num=2048
+kedge-attrs: key=class value: utf8[4]=keys
+kedge-attrs: key=decr value: bool=1
+kedge-attrs: key=drve value: bool=0
+kedge-attrs: key=encr value: bool=1
+kedge-attrs: key=esiz value: num=2048
+kedge-attrs: key=extr value: bool=1
+kedge-attrs: key=kcls value: utf8[1]=0
+kedge-attrs: key=klbl value: len=20 hex=b73aae03895c41adca9653adb72411e9f8f8d3a7
+kedge-attrs: key=modi value: bool=1
+kedge-attrs: key=next value: bool=0
+kedge-attrs: key=perm value: bool=1
+kedge-attrs: key=priv value: bool=1
+kedge-attrs: key=sens value: bool=0
+kedge-attrs: key=sign value: bool=0
+kedge-attrs: key=snrc value: bool=0
+kedge-attrs: key=type value: utf8[2]=42
+kedge-attrs: key=unwp value: bool=0
+kedge-attrs: key=v_Data value: len=270 hex=3082010a0282010100fbc768d1dd598cc8c78403886de5353ae20a9b39de3e6cbd4d375159438643901e0cf809b43689cd599d1711d438396e21104ed0f62896d8a01b4517a49e731b6c95e0e17a407292ab1b5446ccea9c49dd94c009da1adf5c8aed28cba823cad36bff86ede163f8c466dde22f3479f8072bf0c362c84d00a68c37968753dccadc290feb54a6ed2511693b5d358793fcd9e610203d539649...
+kedge-attrs: key=vrfy value: bool=1
+kedge-attrs: key=vyrc value: bool=0
+kedge-attrs: key=wrap value: bool=1
+kedge-pub: nonnull
+kedge-pub-attrs: count=23
+kedge-pub-attrs: key=asen value: bool=0
+kedge-pub-attrs: key=bsiz value: num=2048
+kedge-pub-attrs: key=class value: utf8[4]=keys
+kedge-pub-attrs: key=decr value: bool=1
+kedge-pub-attrs: key=drve value: bool=0
+kedge-pub-attrs: key=encr value: bool=1
+kedge-pub-attrs: key=esiz value: num=2048
+kedge-pub-attrs: key=extr value: bool=1
+kedge-pub-attrs: key=kcls value: utf8[1]=0
+kedge-pub-attrs: key=klbl value: len=20 hex=b73aae03895c41adca9653adb72411e9f8f8d3a7
+kedge-pub-attrs: key=modi value: bool=1
+kedge-pub-attrs: key=next value: bool=0
+kedge-pub-attrs: key=perm value: bool=1
+kedge-pub-attrs: key=priv value: bool=1
+kedge-pub-attrs: key=sens value: bool=0
+kedge-pub-attrs: key=sign value: bool=0
+kedge-pub-attrs: key=snrc value: bool=0
+kedge-pub-attrs: key=type value: utf8[2]=42
+kedge-pub-attrs: key=unwp value: bool=0
+kedge-pub-attrs: key=v_Data value: len=270 hex=3082010a0282010100fbc768d1dd598cc8c78403886de5353ae20a9b39de3e6cbd4d375159438643901e0cf809b43689cd599d1711d438396e21104ed0f62896d8a01b4517a49e731b6c95e0e17a407292ab1b5446ccea9c49dd94c009da1adf5c8aed28cba823cad36bff86ede163f8c466dde22f3479f8072bf0c362c84d00a68c37968753dccadc290feb54a6ed2511693b5d358793fcd9e610203d539649...
+kedge-pub-attrs: key=vrfy value: bool=1
+kedge-pub-attrs: key=vyrc value: bool=0
+kedge-pub-attrs: key=wrap value: bool=1
+kedge-cert[email-order]: nonnull block=256
+kedge-attrs: count=23
+kedge-attrs: key=asen value: bool=0
+kedge-attrs: key=bsiz value: num=2048
+kedge-attrs: key=class value: utf8[4]=keys
+kedge-attrs: key=decr value: bool=1
+kedge-attrs: key=drve value: bool=0
+kedge-attrs: key=encr value: bool=1
+kedge-attrs: key=esiz value: num=2048
+kedge-attrs: key=extr value: bool=1
+kedge-attrs: key=kcls value: utf8[1]=0
+kedge-attrs: key=klbl value: len=20 hex=8dbf14861c18353682b4672acd16c3b74444ade3
+kedge-attrs: key=modi value: bool=1
+kedge-attrs: key=next value: bool=0
+kedge-attrs: key=perm value: bool=1
+kedge-attrs: key=priv value: bool=1
+kedge-attrs: key=sens value: bool=0
+kedge-attrs: key=sign value: bool=0
+kedge-attrs: key=snrc value: bool=0
+kedge-attrs: key=type value: utf8[2]=42
+kedge-attrs: key=unwp value: bool=0
+kedge-attrs: key=v_Data value: len=270 hex=3082010a0282010100d175956237d78d0b7ea856aa9e5b066be041bae9481b5022465523b8705601488a3b140d50e033222746e3969605b77368d274072c4190626bd601947a4b41b54862cc441b7e4b145e42f13f50f04af003ce86a47d9ef192cb12585f8148a69f489efbc2f289f9a931d4f750ec6abd5e8f1bac59a1e7e5a9a0f49886468cb14c9febd375397e82dfe01cff6d93cbbdcfffe009287afb22...
+kedge-attrs: key=vrfy value: bool=1
+kedge-attrs: key=vyrc value: bool=0
+kedge-attrs: key=wrap value: bool=1
+kedge-pub: nonnull
+kedge-pub-attrs: count=23
+kedge-pub-attrs: key=asen value: bool=0
+kedge-pub-attrs: key=bsiz value: num=2048
+kedge-pub-attrs: key=class value: utf8[4]=keys
+kedge-pub-attrs: key=decr value: bool=1
+kedge-pub-attrs: key=drve value: bool=0
+kedge-pub-attrs: key=encr value: bool=1
+kedge-pub-attrs: key=esiz value: num=2048
+kedge-pub-attrs: key=extr value: bool=1
+kedge-pub-attrs: key=kcls value: utf8[1]=0
+kedge-pub-attrs: key=klbl value: len=20 hex=8dbf14861c18353682b4672acd16c3b74444ade3
+kedge-pub-attrs: key=modi value: bool=1
+kedge-pub-attrs: key=next value: bool=0
+kedge-pub-attrs: key=perm value: bool=1
+kedge-pub-attrs: key=priv value: bool=1
+kedge-pub-attrs: key=sens value: bool=0
+kedge-pub-attrs: key=sign value: bool=0
+kedge-pub-attrs: key=snrc value: bool=0
+kedge-pub-attrs: key=type value: utf8[2]=42
+kedge-pub-attrs: key=unwp value: bool=0
+kedge-pub-attrs: key=v_Data value: len=270 hex=3082010a0282010100d175956237d78d0b7ea856aa9e5b066be041bae9481b5022465523b8705601488a3b140d50e033222746e3969605b77368d274072c4190626bd601947a4b41b54862cc441b7e4b145e42f13f50f04af003ce86a47d9ef192cb12585f8148a69f489efbc2f289f9a931d4f750ec6abd5e8f1bac59a1e7e5a9a0f49886468cb14c9febd375397e82dfe01cff6d93cbbdcfffe009287afb22...
+kedge-pub-attrs: key=vrfy value: bool=1
+kedge-pub-attrs: key=vyrc value: bool=0
+kedge-pub-attrs: key=wrap value: bool=1
+kimp[ec-empty]: NULL err=-50 block=0
+kimp[ec-junk]: NULL err=-50 block=0
+kimp[null-data]: NULL err=-50 block=0
+kimp[ec-junk-private]: NULL err=-50 block=0
+kimp[rsa-junk]: NULL err=-50 block=0
+kimp[no-class]: NULL err=-50 block=0
+kimp[no-type]: NULL err=-50 block=0
+kimp[rsa-junk-size]: NULL err=-50 block=0
+kimp-rsa-ext: len=270
+kimp[rsa-roundtrip]: nonnull err=0 block=256
+kimp-attrs: count=23
+kimp-attrs: key=asen value: bool=0
+kimp-attrs: key=bsiz value: num=2048
+kimp-attrs: key=class value: utf8[4]=keys
+kimp-attrs: key=decr value: bool=1
+kimp-attrs: key=drve value: bool=0
+kimp-attrs: key=encr value: bool=1
+kimp-attrs: key=esiz value: num=2048
+kimp-attrs: key=extr value: bool=1
+kimp-attrs: key=kcls value: utf8[1]=0
+kimp-attrs: key=klbl value: len=20 hex=515a5e42d6ea4bb75d33931efc491ebc04be7cf2
+kimp-attrs: key=modi value: bool=1
+kimp-attrs: key=next value: bool=0
+kimp-attrs: key=perm value: bool=1
+kimp-attrs: key=priv value: bool=1
+kimp-attrs: key=sens value: bool=0
+kimp-attrs: key=sign value: bool=0
+kimp-attrs: key=snrc value: bool=0
+kimp-attrs: key=type value: utf8[2]=42
+kimp-attrs: key=unwp value: bool=0
+kimp-attrs: key=v_Data value: len=270 hex=3082010a0282010100aa4e408c95974e010914fa6044b33939be1e94d1df644b46b79024aa3dd690cc36441b245e1c162cfa67ceb6fc06f27303cb9b86f01adaa5d2af7a68ec0e35fd39ff9c4767aa812c1be1c71c7325d59dfc39d27b407ec02a99b51607cccbcce48b24aff0d5135f8203fbfdff6fbf1e52daf979ebaf0a89a6972923f9f922ab6907009605a8d6488bd79224e8034a522c82157e598b26ce...
+kimp-attrs: key=vrfy value: bool=1
+kimp-attrs: key=vyrc value: bool=0
+kimp-attrs: key=wrap value: bool=1
+kimp[rsa-as-ec]: NULL err=-50 block=0
+kimp-ec-ext: len=65
+kimp[ec-roundtrip-public]: nonnull err=0 block=32
+kimp-attrs: count=23
+kimp-attrs: key=asen value: bool=0
+kimp-attrs: key=bsiz value: num=256
+kimp-attrs: key=class value: utf8[4]=keys
+kimp-attrs: key=decr value: bool=0
+kimp-attrs: key=drve value: bool=0
+kimp-attrs: key=encr value: bool=1
+kimp-attrs: key=esiz value: num=256
+kimp-attrs: key=extr value: bool=1
+kimp-attrs: key=kcls value: utf8[1]=0
+kimp-attrs: key=klbl value: len=20 hex=7414010baa0c0806a48f85352aa3e725685b19d5
+kimp-attrs: key=modi value: bool=1
+kimp-attrs: key=next value: bool=0
+kimp-attrs: key=perm value: bool=1
+kimp-attrs: key=priv value: bool=1
+kimp-attrs: key=sens value: bool=0
+kimp-attrs: key=sign value: bool=0
+kimp-attrs: key=snrc value: bool=0
+kimp-attrs: key=type value: utf8[2]=73
+kimp-attrs: key=unwp value: bool=0
+kimp-attrs: key=v_Data value: len=65 hex=04d2475bf4b54d4b656b5a68082066f7581c6c99fa7c29ace42bb6a88a4888b0f34c7714adecce0f91cfd8bb43f498cca52c95942d62b901d95d488b88ccc68f80
+kimp-attrs: key=vrfy value: bool=1
+kimp-attrs: key=vyrc value: bool=0
+kimp-attrs: key=wrap value: bool=1
+kimp[ec-roundtrip-private]: NULL err=-50 block=0
+kimp[ec-spki-public]: NULL err=-50 block=0
+kimp[ec-as-rsa]: NULL err=-50 block=0
+sc-fixture-write: rc=0
+sc-create: status=0 nonnull=1
+sc-path: status=0
+sc-path-url: utf8[29]=file:///tmp/B96-probe-fixture
+sc-signing-info: status=0
+sc-info[fixture]: nonnull
+sc-info-format: utf8[19]=Mach-O thin (arm64)
+sc-info-flags: num=2
+sc-info-digest-alg: num=2
+sc-info-identifier: utf8[43]=fx-8964a67fbaecd16f2a88e912a74e55ab5b46027b
+sc-info-team: NULL
+sc-info-platform: NULL
+sc-info-runtime: NULL
+sc-info-source: utf8[8]=embedded
+sc-info-unique: len=20 hex=495c894286c49bc3eb677525ed45318472e2b7d5
+sc-info-cdhashes: count=1 [0]=495c894286c49bc3eb677525ed45318472e2b7d5
+sc-info-cert-count: -1
+sc-info-designated: none
+sc-info-reqdata: NULL
+sc-designated: status=0 nonnull=1
+sc-designated-str: utf8[50]=cdhash H"495c894286c49bc3eb677525ed45318472e2b7d5"
+sc-valid-no-req: status=0
+sc-cdhash-req: status=0 nonnull=1
+sc-valid-cdhash: status=0
+sc-valid-wrong-id: status=-67050
+scplain-create: status=0 nonnull=1
+scplain-info: status=0 nonnull=1
+scplain-valid: status=-67062
+self-code: status=0 nonnull=1
+self-static: status=0 nonnull=1
+self-info: status=0
+self-format: utf8[19]=Mach-O thin (arm64)
+self-digest-alg: num=2
+self-has-identifier: 1
+self-cert-count: -1
+self-valid: status=0
+cmeta[leaf-rsa]:
+summary: utf8[16]=leaf.example.com
+cn-status: 0
+cn: utf8[16]=leaf.example.com
+email-status: 0
+emails: array count=2 leaf@example.com leaf@example.com
+not-before: date=599529600
+not-after: date=1230681600
+serial: len=20 hex=4bc358f5a407cc189f1b353f67b4dec63cbd964c
+version: 3
+sighash: 6
+weak-hash: 0 weak-key: 0 strong-key: 1
+key-usage: 0x80000005 critical-san: 0 has-subject: 1
+dns-san: array count=2 leaf.example.com alt.example.com
+email-san: array count=1 leaf@example.com
+email-subject: array count=1 leaf@example.com
+eku: array count=2 type20 type20
+akid: NULL
+pk-sha1: len=20 hex=515a5e42d6ea4bb75d33931efc491ebc04be7cf2
+spki-sha1: len=20 hex=4f00984eba02dea9d89cb69bddbf855b0714fe24
+spki-sha256: len=32 hex=571c2c90c0a008125b8cf4a08b8ef03bc8a43c478195b6ae5b93f0c587f58c0e
+issuer-sha1: len=20 hex=99053a234031cadf88f3f2ddf4b09ec01da0e269
+san: len=61 hex=303b82106c6561662e6578616d706c652e636f6d820f616c742e6578616d706c652e636f6d8704c000020a81106c656166406578616d706c652e636f
+subject-string: utf8[138]=C=US,ST=California,L=Cupertino,O=Eden Test Org,OU=Test Unit,CN=leaf.example.com,1.2.840.113549.1.9.1=#16106C656166406578616D706C652E636F6D
+country: array count=1 US
+company: utf8[13]=Eden Test Org
+valid: 0=0 700000000=1 760000000=1 790000000=1 820000000=1
+org-from-subject: NULL
+org-from-subject-inner: array count=1 Eden Test Org
+length: 1142
+cmeta[ca-ec]:
+summary: utf8[12]=Eden Test CA
+cn-status: 0
+cn: utf8[12]=Eden Test CA
+email-status: 0
+emails: array count=0
+not-before: date=567993600
+not-after: date=1199145600
+serial: len=20 hex=1b43c467587587552489a7012a8ec43a1950fc5e
+version: 3
+sighash: 6
+weak-hash: 0 weak-key: 0 strong-key: 1
+key-usage: 0x80000060 critical-san: 0 has-subject: 1
+dns-san: NULL
+email-san: NULL
+email-subject: NULL
+eku: NULL
+akid: NULL
+pk-sha1: len=20 hex=7414010baa0c0806a48f85352aa3e725685b19d5
+spki-sha1: len=20 hex=427df77da0d28eae06ab4ab1d5d987933581a323
+spki-sha256: len=32 hex=f72abeb84009fe79f667f5662ee94535b7d0178ca1294982826ba9e710933b99
+issuer-sha1: len=20 hex=fd3dd7e0a0d2690b482f2aee12bf64ac0e012c3e
+san: NULL
+subject-string: utf8[39]=C=DE,O=Eden Root,OU=PKI,CN=Eden Test CA
+country: array count=1 DE
+company: utf8[9]=Eden Root
+valid: 0=0 700000000=1 760000000=1 790000000=1 820000000=1
+org-from-subject: NULL
+org-from-subject-inner: array count=1 Eden Root
+length: 472
+cmeta[expired-rsa]:
+summary: utf8[19]=expired.example.com
+cn-status: 0
+cn: utf8[19]=expired.example.com
+email-status: 0
+emails: array count=0
+not-before: date=536457600
+not-after: date=567993600
+serial: len=20 hex=718d848bd008c8ddd2589873cb331e8a9e0d1965
+version: 3
+sighash: 6
+weak-hash: 0 weak-key: 0 strong-key: 1
+key-usage: 0x0 critical-san: 0 has-subject: 1
+dns-san: NULL
+email-san: NULL
+email-subject: NULL
+eku: NULL
+akid: NULL
+pk-sha1: len=20 hex=c132932c0a0fec7ac0fcf1d73c5710723e5e0984
+spki-sha1: len=20 hex=b5c03875c656b14913730f85b01e2892600ed7fb
+spki-sha256: len=32 hex=649460e177c8091f37a2399c6deff66dfeb1f0f5671703412d6a059b52a5f52b
+issuer-sha1: len=20 hex=2e80a8e7b332b52ce34a0e8f93ba34f03717ffe5
+san: NULL
+subject-string: utf8[37]=C=US,O=Old Org,CN=expired.example.com
+country: array count=1 US
+company: utf8[7]=Old Org
+valid: 0=0 700000000=0 760000000=0 790000000=0 820000000=0
+org-from-subject: NULL
+org-from-subject-inner: array count=1 Old Org
+length: 830
+cmeta[future-rsa]:
+summary: utf8[18]=future.example.com
+cn-status: 0
+cn: utf8[18]=future.example.com
+email-status: 0
+emails: array count=0
+not-before: date=1072915200
+not-after: date=1104451200
+serial: len=20 hex=323d5cd998ee995f619d1e9459caf0d9fb9753fb
+version: 3
+sighash: 6
+weak-hash: 0 weak-key: 0 strong-key: 1
+key-usage: 0x0 critical-san: 0 has-subject: 1
+dns-san: NULL
+email-san: NULL
+email-subject: NULL
+eku: NULL
+akid: NULL
+pk-sha1: len=20 hex=08103f5ca3e5ca550ede10bea80660a0aa69e3fc
+spki-sha1: len=20 hex=2484a16f622b39567b118dca1c322be2ea93d604
+spki-sha256: len=32 hex=bc973040fed1f2332059009632eea039a72bc13661ac9d6bfa0154738fe039b2
+issuer-sha1: len=20 hex=45a4e37e86b36a55de94fe400fafea7b858ddae7
+san: NULL
+subject-string: utf8[36]=C=US,O=New Org,CN=future.example.com
+country: array count=1 US
+company: utf8[7]=New Org
+valid: 0=0 700000000=0 760000000=0 790000000=0 820000000=0
+org-from-subject: NULL
+org-from-subject-inner: array count=1 New Org
+length: 828
+cmeta[nosan-cn]:
+summary: utf8[17]=nosan.example.org
+cn-status: 0
+cn: utf8[17]=nosan.example.org
+email-status: 0
+emails: array count=0
+not-before: date=631152000
+not-after: date=1262304000
+serial: len=20 hex=370cca7fe09748dafe870e24f891aee56ba43240
+version: 3
+sighash: 6
+weak-hash: 0 weak-key: 0 strong-key: 1
+key-usage: 0x0 critical-san: 0 has-subject: 1
+dns-san: NULL
+email-san: NULL
+email-subject: NULL
+eku: NULL
+akid: NULL
+pk-sha1: len=20 hex=593e46da4ff722e471ab8c48926f0dc54d44b02c
+spki-sha1: len=20 hex=5b246cf17d3ccdf8c86e9fb1ea37f8dbbce0e114
+spki-sha256: len=32 hex=6865b5ade0d762ffaeda6d672744b4294e54344362c1bc4b5097f3737f0083f0
+issuer-sha1: len=20 hex=e4ece406f416e51e558d467fc41bc3289432a9e2
+san: NULL
+subject-string: utf8[48]=C=FR,O=No SAN Org,OU=Unit A,CN=nosan.example.org
+country: array count=1 FR
+company: utf8[10]=No SAN Org
+valid: 0=0 700000000=1 760000000=1 790000000=1 820000000=1
+org-from-subject: NULL
+org-from-subject-inner: array count=1 No SAN Org
+length: 866
+cmeta[multi-cn]:
+summary: utf8[29]=second.example, first.example
+cn-status: 0
+cn: utf8[14]=second.example
+email-status: 0
+emails: array count=1 multi@example.net
+not-before: date=631152000
+not-after: date=1262304000
+serial: len=20 hex=220d50a49327465aed36de51f741997f38b51c7c
+version: 3
+sighash: 6
+weak-hash: 0 weak-key: 0 strong-key: 1
+key-usage: 0x0 critical-san: 0 has-subject: 1
+dns-san: NULL
+email-san: NULL
+email-subject: array count=1 multi@example.net
+eku: NULL
+akid: NULL
+pk-sha1: len=20 hex=27427e4f0babc1109f5d38e8783752fbc84bc74d
+spki-sha1: len=20 hex=fc0f51d988287c91f68e645144053447c7b85792
+spki-sha256: len=32 hex=4b8bd022357c761fdb1ef8ba235d7b40d4045870bcaad205a0e8c9c540eaecfa
+issuer-sha1: len=20 hex=83f143005fbdedaf8551b22cb55e3190724ab84e
+san: NULL
+subject-string: utf8[112]=C=GB,O=Multi Org,CN=first.example,CN=second.example,1.2.840.113549.1.9.1=#16116D756C7469406578616D706C652E6E6574
+country: array count=1 GB
+company: utf8[9]=Multi Org
+valid: 0=0 700000000=1 760000000=1 790000000=1 820000000=1
+org-from-subject: NULL
+org-from-subject-inner: array count=1 Multi Org
+length: 940
+cmeta[san-only]:
+summary: utf8[15]=sanonly.example
+cn-status: -26276
+cn: NULL
+email-status: 0
+emails: array count=0
+not-before: date=631152000
+not-after: date=1262304000
+serial: len=20 hex=4bdce8d1af3ba6034620f368097efbbdbc853f76
+version: 3
+sighash: 6
+weak-hash: 0 weak-key: 0 strong-key: 1
+key-usage: 0x0 critical-san: 0 has-subject: 0
+dns-san: array count=1 sanonly.example
+email-san: NULL
+email-subject: NULL
+eku: NULL
+akid: NULL
+pk-sha1: len=20 hex=5d4e099abd1279bd4caf617513d0cbff4f9f6b95
+spki-sha1: len=20 hex=53f0b4a4bc80c95993633eed7c80f3a7173ceb72
+spki-sha256: len=32 hex=fbfcbbe96890765b79fa618a451c6bb34e0a67fbafbc13fb338371f7f81de3dd
+issuer-sha1: len=20 hex=f944dcd635f9801f7ac90a407fbc479964dec024
+san: len=37 hex=3023820f73616e6f6e6c792e6578616d706c65871020010db8000000000000000000000001
+subject-string: NULL
+country: NULL
+company: NULL
+valid: 0=0 700000000=1 760000000=1 790000000=1 820000000=1
+org-from-subject: NULL
+length: 754
+cmeta[desc-cn]:
+summary: utf8[35]=desc.example.com (Some Description)
+cn-status: 0
+cn: utf8[16]=desc.example.com
+email-status: 0
+emails: array count=0
+not-before: date=631152000
+not-after: date=1262304000
+serial: len=20 hex=750a98b9826ece0b2ac4a7a42ba810f05f9548eb
+version: 3
+sighash: 6
+weak-hash: 0 weak-key: 0 strong-key: 1
+key-usage: 0x0 critical-san: 0 has-subject: 1
+dns-san: NULL
+email-san: NULL
+email-subject: NULL
+eku: NULL
+akid: NULL
+pk-sha1: len=20 hex=b73aae03895c41adca9653adb72411e9f8f8d3a7
+spki-sha1: len=20 hex=c1e2c958e1d00610ae9dc0b278110067560fe289
+spki-sha256: len=32 hex=be2ae2ff7076ba998f026f717225797b4abb44cefa1033b21054d745b19ebf88
+issuer-sha1: len=20 hex=fd81d319788b2a6b9a6722ee075445f8d77d00f3
+san: NULL
+subject-string: utf8[82]=C=US,O=Desc Org,CN=desc.example.com,2.5.4.13=#0C10536F6D65204465736372697074696F6E
+country: array count=1 US
+company: utf8[8]=Desc Org
+valid: 0=0 700000000=1 760000000=1 790000000=1 820000000=1
+org-from-subject: NULL
+org-from-subject-inner: array count=1 Desc Org
+length: 880
+cmeta[email-order]:
+summary: utf8[16]=mail.example.com
+cn-status: 0
+cn: utf8[16]=mail.example.com
+email-status: 0
+emails: array count=2 san@example.com sub@example.com
+not-before: date=631152000
+not-after: date=1262304000
+serial: len=20 hex=71b8cd0fd5e241c644c0cd294f3ca8e93d54786a
+version: 3
+sighash: 6
+weak-hash: 0 weak-key: 0 strong-key: 1
+key-usage: 0x0 critical-san: 0 has-subject: 1
+dns-san: NULL
+email-san: array count=1 san@example.com
+email-subject: array count=1 sub@example.com
+eku: NULL
+akid: NULL
+pk-sha1: len=20 hex=8dbf14861c18353682b4672acd16c3b74444ade3
+spki-sha1: len=20 hex=701569a610efb8171bb62c2737668ce326017c19
+spki-sha256: len=32 hex=11a1baa6d656f5278b43aeb765d893d64f4fcb32cffc9b5cbb0f505998f98551
+issuer-sha1: len=20 hex=4f0f0621f4fcb7c081103e8354e8a2a166995456
+san: len=19 hex=3011810f73616e406578616d706c652e636f6d
+subject-string: utf8[81]=C=US,CN=mail.example.com,1.2.840.113549.1.9.1=#160F737562406578616D706C652E636F6D
+country: array count=1 US
+company: NULL
+valid: 0=0 700000000=1 760000000=1 790000000=1 820000000=1
+org-from-subject: NULL
+org-from-subject-inner: NULL
+length: 880
+trust-create: status=0 nonnull=1
+trust-cert-count: 1
+trust-cert[0]: nonnull
+trust-cert[1]: skip
+trust-chain: count=1 first-eq=1
+trust-props: count=1
+trust-prop: count=2
+trust-prop: key=error value: utf8[22]=CSSMERR_TP_NOT_TRUSTED
+trust-prop: key=title value: utf8[16]=leaf.example.com
+trust-result: count=3
+trust-result-value: num=5
+trust-result-details: array count=1 type18
+trust-result-has-date: 1
+trust-copy-policies: status=0 count=1
+trust-get-result-pre: status=0 result=5
+trust-set-date: status=0 get=750000000
+trust-set-anchors: status=0
+trust-copy-anchors: status=0 count=1
+trust-set-anchors-only: status=0
+trust-fetch: set=0 get=0 allow=0
+trust-set-options: status=0
+trust-exceptions: len=151 hex=62706c6973743030a101d402030405060608065f10184f74686572547275737456616c6964697479506572696f645d416e63686f72547275737465645a534841314469676573745b53534c486f73746e616d6508084f101467eee07908e263a8ff4581db2ad898624ffdb4cf08080a132e3c475354556c0000000000000101000000000000000a0000000000000000000000000000006d
+trust-set-exceptions: 1
+trust-set-policies: status=0
+trust-create-bad: status=-50 nonnull=0
+trust-create-nopolicy: status=0 nonnull=1
+trust-nopolicy-count: 1
+trust-create-pair: status=0 nonnull=1
+trust-pair-count: 1
+trust-pair-chain: count=1
+reqdata[identifier "com.eden.b96"]: create=0 nonnull=1
+reqdata-copy: status=0
+reqdata-bytes: len=32 hex=fade0c000000002000000001000000020000000c636f6d2e6564656e2e623936
+reqdata-from-data: status=0 nonnull=1
+reqdata-str-status: 0
+reqdata-str: utf8[25]=identifier "com.eden.b96"
+reqdata[anchor apple generic and identifier "x"]: create=0 nonnull=1
+reqdata-copy: status=0
+reqdata-bytes: len=32 hex=fade0c000000002000000001000000060000000f000000020000000178000000
+reqdata-from-data: status=0 nonnull=1
+reqdata-str-status: 0
+reqdata-str: utf8[37]=anchor apple generic and identifier x
+reqdata[cdhash H"0123456789abcdef0123456789abcdef01234567"]: create=0 nonnull=1
+reqdata-copy: status=0
+reqdata-bytes: len=40 hex=fade0c00000000280000000100000008000000140123456789abcdef0123456789abcdef01234567
+reqdata-from-data: status=0 nonnull=1
+reqdata-str-status: 0
+reqdata-str: utf8[50]=cdhash H"0123456789abcdef0123456789abcdef01234567"
+reqdata[certificate leaf[subject.CN] = "Test" or anchor trusted]: create=0 nonnull=1
+reqdata-copy: status=0
+reqdata-bytes: len=56 hex=fade0c000000003800000001000000070000000b000000000000000a7375626a6563742e434e00000000000100000004546573740000000d
+reqdata-from-data: status=0 nonnull=1
+reqdata-str-status: 0
+reqdata-str: utf8[53]=certificate leaf[subject.CN] = Test or anchor trusted
+reqdata-garbage: status=-67052 nonnull=0
+reqdata-empty: status=-67052 nonnull=0
+scf-self: status=0 nonnull=1
+scf-static: status=0 nonnull=1
+scf-info[default]: status=0 count=10 keys:scf-keys: cdhashes cdhashes-full digest-algorithm digest-algorithms flags format identifier main-executable source unique
+ format=1 identifier=1 flags=1 unique=1 cdhashes=1 digest-alg=1 designated=0 reqdata=0 certs=0 platform=0 source=1 runtime=0 team=0 entitlements=0 entitlements-der=0
+scf-info[signing]: status=0 count=10 keys:scf-keys: cdhashes cdhashes-full digest-algorithm digest-algorithms flags format identifier main-executable source unique
+ format=1 identifier=1 flags=1 unique=1 cdhashes=1 digest-alg=1 designated=0 reqdata=0 certs=0 platform=0 source=1 runtime=0 team=0 entitlements=0 entitlements-der=0
+scf-info[requirement]: status=0 count=13 keys:scf-keys: cdhashes cdhashes-full default-designated-lwcr designated-requirement digest-algorithm digest-algorithms flags format identifier implicit-requirement main-executable source unique
+ format=1 identifier=1 flags=1 unique=1 cdhashes=1 digest-alg=1 designated=1 reqdata=0 certs=0 platform=0 source=1 runtime=0 team=0 entitlements=0 entitlements-der=0
+scf-info[content]: status=0 count=11 keys:scf-keys: cdhashes cdhashes-full changed-files digest-algorithm digest-algorithms flags format identifier main-executable source unique
+ format=1 identifier=1 flags=1 unique=1 cdhashes=1 digest-alg=1 designated=0 reqdata=0 certs=0 platform=0 source=1 runtime=0 team=0 entitlements=0 entitlements-der=0
+scf-info[internal]: status=0 count=14 keys:scf-keys: CodeDirectory CodeOffset DiskRepInfo SignatureVersion cdhashes cdhashes-full digest-algorithm digest-algorithms flags format identifier main-executable source unique
+ format=1 identifier=1 flags=1 unique=1 cdhashes=1 digest-alg=1 designated=0 reqdata=0 certs=0 platform=0 source=1 runtime=0 team=0 entitlements=0 entitlements-der=0
+scf-info[all]: status=0 count=14 keys:scf-keys: cdhashes cdhashes-full changed-files default-designated-lwcr designated-requirement digest-algorithm digest-algorithms flags format identifier implicit-requirement main-executable source unique
+ format=1 identifier=1 flags=1 unique=1 cdhashes=1 digest-alg=1 designated=1 reqdata=0 certs=0 platform=0 source=1 runtime=0 team=0 entitlements=0 entitlements-der=0
+scf-designated: status=0 nonnull=1
+scf-valid[default]: status=0
+scf-valid[all-arch]: status=0
+scf-valid[no-resources]: status=0
+scf-valid[basic]: status=0
+scf-valid-wrong-id: status=-67050
+scf-dyn-valid-wrong-id: status=-67050
+scf-dyn-valid: status=0
+txm-b64-lines: nonnull
+txm-b64-lines-out: len=138 hex=425249664c446c4755324274656f65556f613637794e5869372f774a46694d77505570585a48462b6935696c73722f4d3265627a414130614a7a5242546c746f0a64594b506e4b6d327739446436766345455234724f4556535832783568704f6772627248314f48752b7767564969383853565a6a6348324b6c365378767376590a35664c2f44413d3d
+txm-b32: nonnull
+txm-b32-out: len=56 hex=41554a42364c425a495a4a5741334c3251364b4b444c56335a444b364633373442454c43474d42354a4a4c5749344c36524f4d4b4b3d3d3d
+txm-dec[invalid-chars]: nonnull
+txm-dec-exec[invalid-chars]: nonnull err=0
+txm-dec-out: len=0 hex=
+txm-dec[short]: nonnull
+txm-dec-exec[short]: nonnull err=0
+txm-dec-out: len=0 hex=
+txm-dec[two]: nonnull
+txm-dec-exec[two]: nonnull err=0
+txm-dec-out: len=0 hex=
+txm-dec[three]: nonnull
+txm-dec-exec[three]: nonnull err=0
+txm-dec-out: len=0 hex=
+txm-dec[newline]: nonnull
+txm-dec-exec[newline]: nonnull err=0
+txm-dec-out: len=0 hex=
+txm-dec[no-pad]: nonnull
+txm-dec-exec[no-pad]: nonnull err=0
+txm-dec-out: len=0 hex=
+txm-dec-empty: nonnull
+txm-dec-empty-out: len=0 hex=
+txm-digest-str: NULL
+txm-unknown-digest: NULL
+txm-hmac-strkey: len=32 hex=09eb2cb24c0f8b02130009dd4e51ca64ed1261d45b0290a07d0c8ebd32934e1c
+txm-twice: first=nonnull second=NULL eq=0
+search2[1.2.840.113635.100.1.1 type=3]: oidlen=9
+search2-create: status=0 nonnull=1
+search2-next[0]: status=-25241 nonnull=0
+search2[1.2.840.113635.100.1.2 type=3]: oidlen=9
+search2-create: status=0 nonnull=1
+search2-next[0]: status=0 nonnull=1
+search2-name: utf8[9]=basicX509
+search2-oid: utf8[22]=1.2.840.113635.100.1.2
+search2-next[1]: status=-25241 nonnull=0
+search2[1.2.840.113635.100.1.4 type=3]: oidlen=9
+search2-create: status=0 nonnull=1
+search2-next[0]: status=-25241 nonnull=0
+search2[1.2.840.113635.100.1.3 type=1]: oidlen=9
+search2-create: status=0 nonnull=1
+search2-next[0]: status=0 nonnull=1
+search2-name: utf8[9]=sslServer
+search2-oid: utf8[24]=1.2.840.113635.100.1.3.1
+search2-next[1]: status=-25241 nonnull=0
+search2[1.2.840.113635.100.1.3 type=2]: oidlen=9
+search2-create: status=0 nonnull=1
+search2-next[0]: status=0 nonnull=1
+search2-name: utf8[9]=sslServer
+search2-oid: utf8[24]=1.2.840.113635.100.1.3.1
+search2-next[1]: status=-25241 nonnull=0
+search2[1.2.840.113635.100.1.3 type=999]: oidlen=9
+search2-create: status=0 nonnull=1
+search2-next[0]: status=0 nonnull=1
+search2-name: utf8[9]=sslServer
+search2-oid: utf8[24]=1.2.840.113635.100.1.3.1
+search2-next[1]: status=-25241 nonnull=0
+search2[2.5.29.32 type=1]: oidlen=3
+search2-create: status=0 nonnull=1
+search2-next[0]: status=-25241 nonnull=0
+km[rsa]: nonnull block=256 encrypt-oaep256=1 encrypt-oaep1=1 verify-pss256=1 verify-digest-pkcs1=1 verify-ecdsa-digest=0 sign-ecdsa-digest=0 decrypt-oaep256=1
+km-pub[rsa]: nonnull
+km-pub-again[rsa]: nonnull
+km-verify-bogus[rsa]: ok=0 err=-67808
+km-sign-pub[rsa]: NULL err=-50
+km[ec]: nonnull block=32 encrypt-oaep256=0 encrypt-oaep1=0 verify-pss256=0 verify-digest-pkcs1=0 verify-ecdsa-digest=1 sign-ecdsa-digest=0 decrypt-oaep256=0
+km-pub[ec]: nonnull
+km-pub-again[ec]: nonnull
+km-verify-bogus[ec]: ok=0 err=-50
+km-sign-pub[ec]: NULL err=-50
+kc-ui: status=0 allowed=1
+kc-version: status=0 vers=33718272
+kc-default: status=0 nonnull=1
+kc-default-typeid: 1
+kc-status: status=0 value=0x7
+kc-item-noclass: status=-50 result=0
+kc-item-badclass: status=-50 result=0
+kc-item-missing: status=-25300 result=0

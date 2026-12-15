@@ -336,6 +336,12 @@ static CFTypeRef xf_run_one(Xf *x, CFErrorRef *error) {
     CFTypeRef out = NULL;
     if (x->dataAction) {
         out = x->dataAction(input);
+        /* A process action reports failure by returning a CFError; the
+           execute call then yields NULL, not the error object. */
+        if (out && CFGetTypeID(out) == CFErrorGetTypeID()) {
+            if (error) *error = (CFErrorRef)out; else CFRelease(out);
+            out = NULL;
+        }
     } else {
         out = input ? CFRetain(input) : NULL;
     }
