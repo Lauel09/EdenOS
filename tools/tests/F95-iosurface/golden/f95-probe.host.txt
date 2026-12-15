@@ -1,0 +1,62 @@
+F95 HDA d1e9 ll=-13824 sint32=1
+F95 HDA d1e10 ll=-7168 sint32=1
+F95 HDA d2^63 ll=-1 sint32=1
+F95 HDA d9.3e18 ll=-1 sint32=1
+F95 HDA d1e20 ll=-1 sint32=1
+F95 HDA d1e300 ll=-1 sint32=1
+F95 HDA dinf ll=-1 sint32=1
+F95 HDA d-inf ll=0 sint32=1
+F95 HDA dnan ll=0 sint32=1
+F95 HDA d-1e20 ll=0 sint32=1
+F95 HDA d-9.3e18 ll=0 sint32=1
+F95 HDA d-2^63 ll=0 sint32=1
+F95 HDA d-40000.9 ll=25536 sint32=1
+F95 HDA f1e30 ll=-1 sint32=1
+F95 HDA f-1e30 ll=0 sint32=1
+F95 HDA initial ll=0 sint32=1
+F95 SNF IOSurfaceColorPrimaries num EXC NSInvalidArgumentException
+F95 SNF IOSurfaceColorPrimaries bool EXC NSInvalidArgumentException
+F95 SNF IOSurfaceColorPrimaries null EXC NSInvalidArgumentException
+F95 SNF IOSurfaceColorPrimaries data stored=none
+F95 SNF IOSurfaceColorPrimaries array EXC NSInvalidArgumentException
+F95 SNF IOSurfaceColorPrimaries dict EXC NSInvalidArgumentException
+F95 SNF IOSurfaceColorPrimaries set EXC NSInvalidArgumentException
+F95 SNF IOSurfaceColorPrimaries date EXC NSInvalidArgumentException
+F95 SNF IOSurfaceTransferFunction num EXC NSInvalidArgumentException
+F95 SNF IOSurfaceTransferFunction date EXC NSInvalidArgumentException
+F95 SNF IOSurfaceTransferFunction bool EXC NSInvalidArgumentException
+F95 SNF IOSurfaceTransferFunction data stored=none
+F95 SNF IOSurfaceChromaSubsampling num stored=none
+F95 SNF IOSurfaceChromaSubsampling null stored=none
+F95 SNF IOSurfaceFieldDetail bool stored=none
+F95 SNF IOSurfaceColorPrimaries num EXC NSInvalidArgumentException
+F95 SNF IOSurfaceColorPrimaries num catchstored=none
+F95 SNF IOSurfaceColorPrimaries datacp stored=none
+F95 SNF cp-nullcptr stored=none
+F95 SNF cp-create-num created=1 stored=none
+F95 PRP align SIG 5
+F95 PRP max SIG 5
+F95 PRP alignval SIG 5
+F95 PRP width align=1 max=16384
+F95 META local CustNull=null
+F95 META local CustDate=date dateeq=1
+F95 META local CustSet=set cnt=3 hasdate=1 hasstr=1 hasnull=1
+F95 META local CustArr=array cnt=4 e0=null e1=date e2=string e3=number
+F95 META local CustDict=dict inner=null when=date
+F95 META local CustUuid=uuid uuidEq=1
+F95 META local CustUrl=url urlEq=1
+F95 META local CustStr=string
+F95 META local allcnt=11 hasnull=1
+F95 META wrapnull=0
+F95 META wrap CustNull=null
+F95 META wrap CustDate=date dateeq=1
+F95 META wrap CustSet=set cnt=3 hasdate=1 hasstr=1 hasnull=1
+F95 META wrap CustArr=array cnt=4 e0=null e1=date e2=string e3=number
+F95 META wrap CustDict=dict inner=null when=date
+F95 META wrap CustUuid=uuid uuidEq=1
+F95 META wrap CustUrl=url urlEq=1
+F95 META wrap CustStr=string
+F95 META wrap allcnt=11 hasnull=1
+F95 META local-after null=1
+F95 META local-after dateeq=1
+F95 META creatset wrapcp=set
