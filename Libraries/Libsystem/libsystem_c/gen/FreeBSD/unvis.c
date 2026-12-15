@@ -317,8 +317,13 @@ unvis(char *cp, int c, int *astate, int flag)
 			 */
 			*astate = SS(0, S_GROUND);
 			return UNVIS_NOCHAR;
+		default:
+			if (!isgraph(uc))
+				goto bad;
+			*cp = c;
+			*astate = SS(0, S_GROUND);
+			return UNVIS_VALID;
 		}
-		goto bad;
 
 	case S_META:
 		if (c == '-')

@@ -44,7 +44,7 @@ _ds_running(void)
  * for zero, NULL and random UUIDs, and for a NULL ngroups pointer.
  * DirectoryService is absent here just as on the probe host
  * (dscl fails eServerError there), so no UUID can resolve; a valid
- * user's groups remain INFO_NEEDED. Setters are not implemented.
+ * user's groups remain INFO_NEEDED.
  */
 LIBINFO_EXPORT
 int
@@ -62,6 +62,32 @@ getwgroups_np(int *ngroups, uuid_t uuid)
 {
 	(void)ngroups;
 	(void)uuid;
+	errno = EOPNOTSUPP;
+	return -1;
+}
+
+/*
+ * setsgroups_np/setwgroups_np (SDK: unistd.h). Host probe
+ * (tools/tests/C116-mprobe.c): -1/EOPNOTSUPP for ngroups 0, 1, 3 and
+ * -1 and for zero, random and NULL UUIDs, same absent-DirectoryService
+ * reason as the getters above.
+ */
+LIBINFO_EXPORT
+int
+setsgroups_np(int ngroups, const uuid_t creator)
+{
+	(void)ngroups;
+	(void)creator;
+	errno = EOPNOTSUPP;
+	return -1;
+}
+
+LIBINFO_EXPORT
+int
+setwgroups_np(int ngroups, const uuid_t creator)
+{
+	(void)ngroups;
+	(void)creator;
 	errno = EOPNOTSUPP;
 	return -1;
 }

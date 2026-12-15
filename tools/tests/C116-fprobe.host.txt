@@ -1,0 +1,17 @@
+c116.rune.fgetrune0=65/0/0
+c116.rune.fgetrune1=195/0/0
+c116.rune.fgetrune2=169/0/0
+c116.rune.fgetrune3=90/0/0
+c116.rune.fgetrune4=255/0/0
+c116.rune.fgetrune5=66/0/0
+c116.rune.fgetrune_eof=-1/0/1
+c116.runew.fputrune=0/0/0
+c116.runew.bytes=3:41e95a
+c116.runew.ungetrune=65/233/0/65
+c116.pw.putwchar=65/25
+c116.pw.putwchar_l=66/0
+c116.vd.vdprintf=12
+c116.vd.vdprintf_content="n=42 hi 3.50"
+c116.vd.vdprintf_l=7
+c116.vd.vdprintf_l_content=""
+c116.vd.badfd=-1/9
