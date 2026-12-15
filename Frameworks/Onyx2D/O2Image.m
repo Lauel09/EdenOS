@@ -935,6 +935,19 @@ static O2Float shortLittleToFloat(const uint8_t *p){
    return (O2Float)((p[1]<<8)|p[0])/(O2Float)0xFFFF;
 }
 
+/* 16-bit samples go through the same 8-bit rounding the host uses for
+   RGBA64: round to 8 bits, premultiply in 8 bits, back to float. */
+static O2Float shortToFloat8(uint16_t v){
+   return (O2Float)((v*255u+32767u)/65535u)/(O2Float)0xFF;
+}
+
+static O2Float premultiplyFloat8(O2Float c,O2Float a){
+   int ci=(int)(c*(O2Float)0xFF+(O2Float)0.5f);
+   int ai=(int)(a*(O2Float)0xFF+(O2Float)0.5f);
+
+   return (O2Float)((ci*ai+127)/255)/(O2Float)0xFF;
+}
+
 O2argb32f *O2ImageRead_RGBA64BE_to_argb32f(O2Image *self,int x,int y,O2argb32f *span,int length){
    const uint8_t *scanline = scanlineAtY(self,y);
    int i;
@@ -946,12 +959,14 @@ O2argb32f *O2ImageRead_RGBA64BE_to_argb32f(O2Image *self,int x,int y,O2argb32f *
    for(i=0;i<length;i++){
     O2argb32f result;
 
-    result.r=shortBigToFloat(scanline); scanline+=2;
-    result.g=shortBigToFloat(scanline); scanline+=2;
-    result.b=shortBigToFloat(scanline); scanline+=2;
-    result.a=shortBigToFloat(scanline); scanline+=2;
+    result.r=shortToFloat8((scanline[0]<<8)|scanline[1]); scanline+=2;
+    result.g=shortToFloat8((scanline[0]<<8)|scanline[1]); scanline+=2;
+    result.b=shortToFloat8((scanline[0]<<8)|scanline[1]); scanline+=2;
+    result.a=shortToFloat8((scanline[0]<<8)|scanline[1]); scanline+=2;
     if((self->_bitmapInfo&kO2BitmapAlphaInfoMask)==kO2ImageAlphaLast){
-     result.r*=result.a; result.g*=result.a; result.b*=result.a;
+     result.r=premultiplyFloat8(result.r,result.a);
+     result.g=premultiplyFloat8(result.g,result.a);
+     result.b=premultiplyFloat8(result.b,result.a);
     }
     *span++=result;
    }
@@ -969,12 +984,14 @@ O2argb32f *O2ImageRead_RGBA64LE_to_argb32f(O2Image *self,int x,int y,O2argb32f *
    for(i=0;i<length;i++){
     O2argb32f result;
 
-    result.r=shortLittleToFloat(scanline); scanline+=2;
-    result.g=shortLittleToFloat(scanline); scanline+=2;
-    result.b=shortLittleToFloat(scanline); scanline+=2;
-    result.a=shortLittleToFloat(scanline); scanline+=2;
+    result.r=shortToFloat8((scanline[1]<<8)|scanline[0]); scanline+=2;
+    result.g=shortToFloat8((scanline[1]<<8)|scanline[0]); scanline+=2;
+    result.b=shortToFloat8((scanline[1]<<8)|scanline[0]); scanline+=2;
+    result.a=shortToFloat8((scanline[1]<<8)|scanline[0]); scanline+=2;
     if((self->_bitmapInfo&kO2BitmapAlphaInfoMask)==kO2ImageAlphaLast){
-     result.r*=result.a; result.g*=result.a; result.b*=result.a;
+     result.r=premultiplyFloat8(result.r,result.a);
+     result.g=premultiplyFloat8(result.g,result.a);
+     result.b=premultiplyFloat8(result.b,result.a);
     }
     *span++=result;
    }

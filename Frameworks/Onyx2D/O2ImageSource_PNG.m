@@ -50,6 +50,25 @@ enum
 #if LIBPNG_PRESENT
 #include <png.h>
 
+/* Apple's decoded PNG component layout: gray stays 1 component, gray+alpha
+   2, 8-bit RGB becomes 4 with a skipped alpha, 16-bit RGB stays 3, RGBA is 4,
+   palette stays 1 index component. */
+static void png_layout(int depth, int colorType, int channels, int *model, int *alpha, int *components) {
+    if (colorType == 3 && channels == 1) {
+        *model = 5; *alpha = kO2ImageAlphaNone; *components = 1;
+    } else if (channels == 1) {
+        *model = 0; *alpha = kO2ImageAlphaNone; *components = 1;
+    } else if (channels == 2) {
+        *model = 0; *alpha = kO2ImageAlphaLast; *components = 2;
+    } else if (channels == 3) {
+        *model = 1;
+        if (depth == 16) { *alpha = kO2ImageAlphaNone; *components = 3; }
+        else { *alpha = kO2ImageAlphaNoneSkipLast; *components = 4; }
+    } else {
+        *model = 1; *alpha = kO2ImageAlphaLast; *components = 4;
+    }
+}
+
 typedef struct png_data_t {
 	const uint8_t *data;
 	int len;
@@ -63,6 +82,13 @@ static void png_read_data(png_structp pngPtr, png_bytep data, png_size_t length)
     //Cast the pointer to std::istream* and read 'length' bytes into 'data'
     memcpy(data, a->data, length);
 	a->data += length;
+}
+
+static void png_silent_error(png_structp pngPtr, png_const_charp message) {
+    png_longjmp(pngPtr, 1);
+}
+
+static void png_silent_warning(png_structp pngPtr, png_const_charp message) {
 }
 
 // Load a PNG into outData using the component layout Apple's decoder exposes:
@@ -85,7 +111,7 @@ bool load_png_image(const unsigned char *buffer, int length, int *outWidth, int 
      * of the library.  REQUIRED
      */
     png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
-									 NULL, NULL, NULL);
+									 NULL, png_silent_error, png_silent_warning);
 	
     if (png_ptr == NULL) {
         return false;
@@ -152,17 +178,7 @@ bool load_png_image(const unsigned char *buffer, int length, int *outWidth, int 
     int sample = depth / 8;
 
     int model, alpha, components;
-    if (colorType == PNG_COLOR_TYPE_PALETTE && !hasTRNS) {
-        model = 5; alpha = kO2ImageAlphaNone; components = 1;
-    } else if (channels == 1) {
-        model = 0; alpha = kO2ImageAlphaNone; components = 1;
-    } else if (channels == 2) {
-        model = 0; alpha = kO2ImageAlphaLast; components = 2;
-    } else if (channels == 3) {
-        model = 1; alpha = kO2ImageAlphaNoneSkipLast; components = 4;
-    } else {
-        model = 1; alpha = kO2ImageAlphaLast; components = 4;
-    }
+    png_layout(depth, colorType, channels, &model, &alpha, &components);
 
     size_t stride = (size_t)width * components * sample;
     unsigned char *out = (unsigned char *)malloc(stride * height);
@@ -204,7 +220,9 @@ bool load_png_image(const unsigned char *buffer, int length, int *outWidth, int 
                 memcpy(dest, src, channels * sample);
             } else if (channels == 3) {
                 memcpy(dest, src, 3 * sample);
-                if (sample == 2) { dest[6] = 0xff; dest[7] = 0xff; } else dest[3] = 0xff;
+                if (components == 4) {
+                    if (sample == 2) { dest[6] = 0xff; dest[7] = 0xff; } else dest[3] = 0xff;
+                }
             } else {
                 memcpy(dest, src, 4 * sample);
             }

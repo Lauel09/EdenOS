@@ -23,6 +23,7 @@
 #import <Foundation/NSObjCRuntime.h>
 #import <Onyx2D/O2ImageSource.h>
 #import <Onyx2D/O2ColorSpace.h>
+#import <Onyx2D/O2DataProvider.h>
 #import <ImageIO/CGImageMetadata.h>
 #include "../../Libraries/Libsystem/eden_unimpl.h"
 #include <zlib.h>
@@ -849,22 +850,45 @@ static BOOL f96_is_gif_type(CFStringRef t)
 /* Partial PNG decode for truncated IDAT streams (host returns an image
    with the rows the compressed data covers, the rest zero-filled).
    8-bit non-interlaced colour types 0/2/4/6 only; NULL otherwise. */
-static CGImageRef f96_decode_png_partial(const unsigned char *p, CFIndex len)
+static void f96_png_layout(const pnginfo *info, int channels, int *bpc, int *bpp, CGBitmapInfo *alpha, CGBitmapInfo *order)
+{
+    int sample = info->depth / 8;
+    int components = channels;
+    *alpha = kCGImageAlphaNone;
+    if (info->ctype == 6 || info->ctype == 4) *alpha = kCGImageAlphaLast;
+    else if (info->ctype == 2 && sample == 1) { *alpha = kCGImageAlphaNoneSkipLast; components = 4; }
+    *bpc = info->depth;
+    *bpp = components * info->depth;
+    *order = sample == 2 ? kCGBitmapByteOrder16Host : kCGBitmapByteOrderDefault;
+}
+
+static const void *f96_no_png_bytes(void *info)
+{
+    (void)info;
+    return NULL;
+}
+
+static CGImageRef f96_decode_png_partial(const unsigned char *p, CFIndex len, BOOL incremental)
 {
     pnginfo info;
     parse_png(p, len, &info);
-    if (!info.ok || info.depth != 8 || info.interlace != 0) return NULL;
+    if (!info.ok || (info.depth != 8 && info.depth != 16) || info.interlace != 0) return NULL;
     int channels = info.ctype == 0 ? 1 : info.ctype == 2 ? 3 : info.ctype == 4 ? 2 : info.ctype == 6 ? 4 : 0;
     if (!channels || info.width == 0 || info.height == 0) return NULL;
+    int sample = info.depth / 8;
     CFMutableDataRef idat = CFDataCreateMutable(NULL, 0);
-    BOOL sawIDAT = NO;
+    BOOL sawIDAT = NO, idatIncomplete = NO;
     for (CFIndex pos = 8; pos + 8 <= len; ) {
         uint32_t clen = be32(p + pos);
         const unsigned char *type = p + pos + 4;
         CFIndex avail = len - (pos + 8);
         if (avail < 0) avail = 0;
         if (avail > (CFIndex)clen) avail = clen;
-        if (!memcmp(type, "IDAT", 4)) { sawIDAT = YES; if (avail > 0) CFDataAppendBytes(idat, p + pos + 8, avail); }
+        if (!memcmp(type, "IDAT", 4)) {
+            sawIDAT = YES;
+            if (avail < (CFIndex)clen) idatIncomplete = YES;
+            if (avail > 0) CFDataAppendBytes(idat, p + pos + 8, avail);
+        }
         if (!memcmp(type, "IEND", 4)) break;
         if (pos + 12 + (CFIndex)clen > len) break;
         pos += 12 + clen;
@@ -872,7 +896,41 @@ static CGImageRef f96_decode_png_partial(const unsigned char *p, CFIndex len)
     /* Host returns an image once an IDAT header is present, even when
        the compressed data is empty, truncated or corrupt. */
     if (!sawIDAT) { CFRelease(idat); return NULL; }
-    size_t rowBytes = (size_t)info.width * channels;
+    if (incremental && idatIncomplete) {
+        /* Host keeps the image empty (no pixel data yet) until the IDAT
+           payload is complete; the zero mask keeps the empty image from
+           painting uninitialized spans.  Its provider has no bytes at
+           all (CopyData returns NULL), not an empty data object. */
+        CFRelease(idat);
+        int bpc, bpp;
+        CGBitmapInfo alpha, order;
+        f96_png_layout(&info, channels, &bpc, &bpp, &alpha, &order);
+        BOOL gray = info.ctype == 0 || info.ctype == 4;
+        CGColorSpaceRef cs = gray ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB();
+        if (!cs) return NULL;
+        static const O2DataProviderDirectCallbacks noBytes = { 0, f96_no_png_bytes, NULL, NULL, NULL };
+        CGDataProviderRef dp = (CGDataProviderRef)O2DataProviderCreateDirect(NULL, 0, &noBytes);
+        CGImageRef img = dp ? CGImageCreate(info.width, info.height, (size_t)bpc, (size_t)bpp,
+            (size_t)info.width * (size_t)(bpp / 8), cs, alpha | order, dp, NULL, false, kCGRenderingIntentDefault) : NULL;
+        if (dp) CGDataProviderRelease(dp);
+        CGColorSpaceRelease(cs);
+        CGImageRef mask = NULL;
+        size_t mlen = (size_t)info.width * info.height;
+        unsigned char *mzero = calloc(1, mlen ? mlen : 1);
+        if (mzero) {
+            CFDataRef md = CFDataCreate(NULL, mzero, (CFIndex)mlen);
+            CGDataProviderRef mdp = md ? CGDataProviderCreateWithCFData(md) : NULL;
+            if (mdp) mask = CGImageMaskCreate(info.width, info.height, 8, 8, info.width, mdp, NULL, false);
+            if (mdp) CGDataProviderRelease(mdp);
+            if (md) CFRelease(md);
+            free(mzero);
+        }
+        CGImageRef out = (img && mask) ? CGImageCreateWithMask(img, mask) : NULL;
+        if (mask) CGImageRelease(mask);
+        if (img) CGImageRelease(img);
+        return out;
+    }
+    size_t rowBytes = (size_t)info.width * channels * sample;
     size_t streamLen = 0;
     if (__builtin_mul_overflow((size_t)info.height, rowBytes + 1, &streamLen)) { CFRelease(idat); return NULL; }
     unsigned char *stream = calloc(1, streamLen);
@@ -892,6 +950,7 @@ static CGImageRef f96_decode_png_partial(const unsigned char *p, CFIndex len)
     inflateEnd(&zs);
     CFRelease(idat);
     size_t produced = streamLen - zs.avail_out;
+    size_t filterBpp = (size_t)channels * sample;
     unsigned char *rows = calloc(1, (size_t)info.height * rowBytes);
     if (!rows) { free(stream); return NULL; }
     for (uint32_t y = 0; y < info.height; y++) {
@@ -902,9 +961,9 @@ static CGImageRef f96_decode_png_partial(const unsigned char *p, CFIndex len)
         unsigned char *src = stream + off + 1;
         unsigned char *prev = y ? rows + (size_t)(y - 1) * rowBytes : NULL;
         for (size_t i = 0; i < rowBytes; i++) {
-            int a = i >= (size_t)channels ? dst[i - channels] : 0;
+            int a = i >= filterBpp ? dst[i - filterBpp] : 0;
             int b = prev ? prev[i] : 0;
-            int c = (prev && i >= (size_t)channels) ? prev[i - channels] : 0;
+            int c = (prev && i >= filterBpp) ? prev[i - filterBpp] : 0;
             int pr = a + b - c, pa = abs(pr - a), pb = abs(pr - b), pc = abs(pr - c);
             int pred = (pa <= pb && pa <= pc) ? a : (pb <= pc) ? b : c;
             int v = src[i];
@@ -921,16 +980,19 @@ static CGImageRef f96_decode_png_partial(const unsigned char *p, CFIndex len)
     }
     free(stream);
     /* Expand to the layouts the normal decode path produces. */
+    if (sample == 2 && (kCGBitmapByteOrder16Host & kCGBitmapByteOrderMask) == kCGBitmapByteOrder16Little) {
+        for (size_t i = 0; i + 1 < (size_t)info.height * rowBytes; i += 2) {
+            unsigned char t = rows[i]; rows[i] = rows[i + 1]; rows[i + 1] = t;
+        }
+    }
     unsigned char *pixels = rows;
     size_t pixRow = rowBytes;
-    int bpc = 8, bpp = channels * 8;
-    CGBitmapInfo alpha = kCGImageAlphaNone;
+    int bpc, bpp;
+    CGBitmapInfo alpha, order;
+    f96_png_layout(&info, channels, &bpc, &bpp, &alpha, &order);
     BOOL gray = info.ctype == 0 || info.ctype == 4;
-    if (info.ctype == 6 || info.ctype == 4) { alpha = kCGImageAlphaLast; }
-    else if (info.ctype == 2) {
-        alpha = kCGImageAlphaNoneSkipLast;
+    if (info.ctype == 2 && sample == 1) {
         pixRow = (size_t)info.width * (channels + 1);
-        bpp = (int)pixRow * 8 / (int)info.width;
         pixels = calloc(1, (size_t)info.height * pixRow);
         if (!pixels) { free(rows); return NULL; }
         for (uint32_t y = 0; y < info.height; y++)
@@ -938,7 +1000,7 @@ static CGImageRef f96_decode_png_partial(const unsigned char *p, CFIndex len)
                 unsigned char *d = pixels + (size_t)y * pixRow + (size_t)x * (channels + 1);
                 unsigned char *s = rows + (size_t)y * rowBytes + (size_t)x * channels;
                 memcpy(d, s, channels);
-                d[channels] = info.ctype == 2 ? 255 : s[channels];
+                d[channels] = 255;
             }
     }
     CGColorSpaceRef cs = gray ? CGColorSpaceCreateDeviceGray()
@@ -946,7 +1008,7 @@ static CGImageRef f96_decode_png_partial(const unsigned char *p, CFIndex len)
     if (!cs) cs = gray ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB();
     CFDataRef bytes = CFDataCreate(NULL, pixels, (CFIndex)((size_t)info.height * pixRow));
     CGDataProviderRef dp = bytes ? CGDataProviderCreateWithCFData(bytes) : NULL;
-    CGImageRef out = dp ? CGImageCreate(info.width, info.height, bpc, bpp, pixRow, cs, alpha, dp, NULL, false, kCGRenderingIntentDefault) : NULL;
+    CGImageRef out = dp ? CGImageCreate(info.width, info.height, bpc, bpp, pixRow, cs, alpha | order, dp, NULL, false, kCGRenderingIntentDefault) : NULL;
     if (dp) CGDataProviderRelease(dp);
     if (bytes) CFRelease(bytes);
     if (cs) CGColorSpaceRelease(cs);
@@ -1259,6 +1321,12 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
         CGImageRef img = apng_decode_image(CFDataGetBytePtr(_data), CFDataGetLength(_data), index);
         if (img) { _decodedOK = YES; CGImageRelease(img); }
     }
+    if (!_decodedOK && isPng && !ai.ok && index == 0 && _data) {
+        /* Truncated PNG: the public decode falls back to the partial
+           decoder, so the status must agree with it. */
+        CGImageRef img = f96_decode_png_partial(CFDataGetBytePtr(_data), CFDataGetLength(_data), _incremental && !_final);
+        if (img) { _decodedOK = YES; CGImageRelease(img); }
+    }
     return _decodedOK;
 }
 
@@ -1456,8 +1524,8 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
         /* pass options through except subsample (handled below) */
         img = [_src createImageAtIndex:index options:options];
     }
-    if (!img && index == 0 && (!_incremental || _final) && _data && _sigType && [(NSString *)_sigType isEqualToString:@"public.png"]) {
-        img = f96_decode_png_partial(CFDataGetBytePtr(_data), CFDataGetLength(_data));
+    if (!img && index == 0 && _data && _sigType && [(NSString *)_sigType isEqualToString:@"public.png"]) {
+        img = f96_decode_png_partial(CFDataGetBytePtr(_data), CFDataGetLength(_data), _incremental && !_final);
     }
     if (!img && _data && _sigType && [(NSString *)_sigType isEqualToString:@"public.tiff"]) {
         img = decode_tiff_page(CFDataGetBytePtr(_data), (uint32_t)CFDataGetLength(_data), index);
