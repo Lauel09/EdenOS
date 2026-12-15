@@ -592,17 +592,17 @@ DNSNAMES=dict4{
     type=str:number
   }
 }
-certpref.copyunset st=-50 untouched=1
+certpref.copyunset st=-25300 untouched=1
 certpref.copynullname st=4 untouched=1
 certpref.copynullout st=4
 certpref.setnullname st=-50
 certpref.setpreferrednullname st=-50
 certpreferred.copyunset nonnull=0
 certpreferred.copynullname nonnull=0
-cert.getsubject st=-50 nm=0
-cert.getissuer st=-50 nm=0
-cert.getalg st=-50 alg=0
-cert.getclh st=-50 h=0
+cert.getsubject st=0 nm=1
+cert.getissuer st=0 nm=1
+cert.getalg st=0 alg=1
+cert.getclh st=0 h!=0=1
 cert.getsubject.null st=-25304
 cert.getissuer.null st=-25304
 cert.getalg.null st=-25304
@@ -615,15 +615,15 @@ policy.setvalue st=-50
 policy.gettp st=-67585 h=0
 mkid key=1 err=0
 mkid ident=1
-key.getcssmkey st=-25304 ck=0
-key.getcsp st=-25304 h=0
+key.getcssmkey st=0 ck=1
+key.getcsp st=0 h!=0=1
 key.getcssmkey.null st=-25304
 kc.default st=0 kc=1
-kc.getcsp st=-50 h=0
-kc.getdldb st=-50 h=0
+kc.getcsp st=0 h!=0=1
+kc.getdldb st=0 h!=0=1
 keyitem.getuid st=-25304 uid=0
 trust.create=0
-trust.copypubkey.preeval=0
+trust.copypubkey.preeval=1
 trust.copykey=1 extlen=270 fnv=4866e132
 trust.setpolicies.array st=0
 trust.setpolicies.single st=0
@@ -636,7 +636,7 @@ kc.getstatus.null st=-50
 kc.prefdom st=0 dom=0
 kc.interact st=0 allowed=1
 kc.domdefault st=0 kc=1
-kc.searchlist st=-50 slnull=1
+kc.searchlist st=0 slnull=0
 kc.domsearchlist st=0 count=1
 kc.version st=0 ver=33718272
 kc.version.null st=0
@@ -669,17 +669,13 @@ p12certonly.ok item0 dict1{
 chain=arr1[cert:776/8ea41821]
 }
 p12certonly.ok item0 label=0 keyid=0 trust=0 chain=1
-p12chain.ok ok=1 items=2
+p12chain.ok ok=1 items=1
 p12chain.ok item0 dict3{
 trust=trust
 identity=ident{certst=0 keyst=0 cert:754/db4970e1}
-chain=arr1[cert:754/db4970e1]
+chain=arr2[cert:754/db4970e1,cert:758/879638b2]
 }
 p12chain.ok item0 keyext len=1191 fnv=ca08e572
 p12chain.ok item0 label=0 keyid=0 trust=1 chain=1
-p12chain.ok item1 dict1{
-chain=arr1[cert:758/879638b2]
-}
-p12chain.ok item1 label=0 keyid=0 trust=0 chain=1
 p12empty ok=0 items=-1
 p12empty st=-26275

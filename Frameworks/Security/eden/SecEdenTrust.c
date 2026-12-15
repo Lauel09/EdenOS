@@ -25,6 +25,8 @@ unsigned char *CC_SHA1(const void *data, uint32_t len, unsigned char *md);
 #define ERR_CERT_VALIDITY_TOO_LONG -67901
 #define ERR_CERT_IS_CA -67902
 
+static void cssm_name_free(void *p);
+static void cssm_alg_free(void *p);
 static CFTypeID certTypeID = 0, policyTypeID = 0, trustTypeID = 0;
 static CFTypeID accessControlTypeID = 0, accessTypeID = 0, aclTypeID = 0, trustedAppTypeID = 0;
 static pthread_once_t typesOnce = PTHREAD_ONCE_INIT;
@@ -42,6 +44,9 @@ static void cert_finalize(CFTypeRef cf) {
     free(c->serial);
     free(c->extValue.data);
     free(c->sanValue.data);
+    cssm_name_free(c->cssmSubject);
+    cssm_name_free(c->cssmIssuer);
+    cssm_alg_free(c->cssmAlg);
 }
 
 static void policy_finalize(CFTypeRef cf) {
@@ -2649,32 +2654,188 @@ OSStatus SecCertificateCreateFromData(const CSSM_DATA *data, CSSM_CERT_TYPE type
     return *certificate ? 0 : -26275;
 }
 
+typedef struct { CSSM_DATA type; uint32_t valueType; CSSM_DATA value; } eden_cssm_pair;
+typedef struct { uint32_t numberOfPairs; eden_cssm_pair *pairs; } eden_cssm_rdn;
+typedef struct { uint32_t numberOfRDNs; eden_cssm_rdn *rdns; } eden_cssm_name;
+_Static_assert(sizeof(eden_cssm_pair) == 40, "cssm pair size");
+_Static_assert(sizeof(eden_cssm_rdn) == 16, "cssm rdn size");
+_Static_assert(sizeof(eden_cssm_name) == 16, "cssm name size");
+_Static_assert(sizeof(SecAsn1AlgId) == 32, "cssm algid size");
+
+static void cssm_name_free(void *p) {
+    if (!p) return;
+    eden_cssm_name *n = (eden_cssm_name *)p;
+    for (uint32_t i = 0; i < n->numberOfRDNs; i++) {
+        eden_cssm_rdn *r = &n->rdns[i];
+        for (uint32_t j = 0; j < r->numberOfPairs; j++) {
+            free(r->pairs[j].type.Data);
+            free(r->pairs[j].value.Data);
+        }
+        free(r->pairs);
+    }
+    free(n->rdns);
+    free(n);
+}
+
+static void cssm_alg_free(void *p) {
+    if (!p) return;
+    SecAsn1AlgId *a = (SecAsn1AlgId *)p;
+    free(a->algorithm.Data);
+    free(a->parameters.Data);
+    free(a);
+}
+
+typedef struct { const uint8_t *p; const uint8_t *end; } eden_cur;
+static bool eden_rd(eden_cur *c, int *tag, const uint8_t **content, CFIndex *clen, const uint8_t **whole, CFIndex *wlen) {
+    if (c->p >= c->end) return false;
+    const uint8_t *start = c->p;
+    int t = *c->p++;
+    CFIndex len = 0;
+    if (c->p >= c->end) return false;
+    uint8_t lb = *c->p++;
+    if (lb & 0x80) {
+        int nb = lb & 0x7f;
+        if (nb == 0 || nb > 4 || c->p + nb > c->end) return false;
+        len = 0;
+        for (int i = 0; i < nb; i++) len = (len << 8) | *c->p++;
+    } else len = lb;
+    if (c->p + len > c->end) return false;
+    if (tag) *tag = t;
+    if (content) *content = c->p;
+    if (clen) *clen = len;
+    if (whole) *whole = start;
+    if (wlen) *wlen = (CFIndex)(c->p + len - start);
+    c->p += len;
+    return true;
+}
+
+static uint8_t *eden_dup(const uint8_t *p, CFIndex n) {
+    uint8_t *r = malloc(n ? (size_t)n : 1);
+    if (r && n) memcpy(r, p, (size_t)n);
+    return r;
+}
+
+static void *cssm_name_build(const uint8_t *der, CFIndex len) {
+    if (!der || len == 0) return NULL;
+    eden_cur top = { der, der + len };
+    int tag; const uint8_t *content; CFIndex clen;
+    if (!eden_rd(&top, &tag, &content, &clen, NULL, NULL) || tag != 0x30) return NULL;
+    eden_cssm_name *nm = calloc(1, sizeof(*nm));
+    if (!nm) return NULL;
+    eden_cur seq = { content, content + clen };
+    uint32_t capR = 0;
+    while (seq.p < seq.end) {
+        int stag; const uint8_t *scontent; CFIndex slen;
+        if (!eden_rd(&seq, &stag, &scontent, &slen, NULL, NULL) || stag != 0x31) { cssm_name_free(nm); return NULL; }
+        if (nm->numberOfRDNs >= capR) {
+            capR = capR ? capR * 2 : 4;
+            nm->rdns = realloc(nm->rdns, capR * sizeof(*nm->rdns));
+            if (!nm->rdns) { nm->numberOfRDNs = 0; return NULL; }
+        }
+        eden_cssm_rdn *r = &nm->rdns[nm->numberOfRDNs];
+        memset(r, 0, sizeof(*r));
+        nm->numberOfRDNs++;
+        eden_cur setc = { scontent, scontent + slen };
+        uint32_t capP = 0;
+        while (setc.p < setc.end) {
+            int ptag; const uint8_t *pcontent; CFIndex plen;
+            if (!eden_rd(&setc, &ptag, &pcontent, &plen, NULL, NULL) || ptag != 0x30) { cssm_name_free(nm); return NULL; }
+            if (r->numberOfPairs >= capP) {
+                capP = capP ? capP * 2 : 4;
+                r->pairs = realloc(r->pairs, capP * sizeof(*r->pairs));
+                if (!r->pairs) { cssm_name_free(nm); return NULL; }
+            }
+            eden_cssm_pair *pr = &r->pairs[r->numberOfPairs++];
+            memset(pr, 0, sizeof(*pr));
+            eden_cur pc = { pcontent, pcontent + plen };
+            int otag, vtag; const uint8_t *ocontent, *vcontent; CFIndex olen, vlen;
+            if (!eden_rd(&pc, &otag, &ocontent, &olen, NULL, NULL) || otag != 0x06) { cssm_name_free(nm); return NULL; }
+            if (!eden_rd(&pc, &vtag, &vcontent, &vlen, NULL, NULL)) { cssm_name_free(nm); return NULL; }
+            pr->type.Data = eden_dup(ocontent, olen);
+            pr->type.Length = (size_t)olen;
+            pr->valueType = (uint32_t)vtag;
+            pr->value.Data = eden_dup(vcontent, vlen);
+            pr->value.Length = (size_t)vlen;
+            if (!pr->type.Data || !pr->value.Data) { cssm_name_free(nm); return NULL; }
+        }
+    }
+    return nm;
+}
+
+static void *cssm_alg_build(SecCertificateRef cert) {
+    struct __SecCertificate *c = (struct __SecCertificate *)cert;
+    if (!c->der) return NULL;
+    const uint8_t *der = CFDataGetBytePtr(c->der);
+    CFIndex len = CFDataGetLength(c->der);
+    eden_cur top = { der, der + len };
+    int tag; const uint8_t *content; CFIndex clen;
+    if (!eden_rd(&top, &tag, &content, &clen, NULL, NULL) || tag != 0x30) return NULL;
+    eden_cur seq = { content, content + clen };
+    int tbstag; const uint8_t *tbscontent; CFIndex tbslen;
+    if (!eden_rd(&seq, &tbstag, &tbscontent, &tbslen, NULL, NULL) || tbstag != 0x30) return NULL;
+    eden_cur tbs = { tbscontent, tbscontent + tbslen };
+    int ftag;
+    if (!eden_rd(&tbs, &ftag, NULL, NULL, NULL, NULL)) return NULL;
+    if (ftag == 0xa0) { if (!eden_rd(&tbs, &ftag, NULL, NULL, NULL, NULL)) return NULL; }
+    for (int skip = 0; skip < 4; skip++) if (!eden_rd(&tbs, NULL, NULL, NULL, NULL, NULL)) return NULL;
+    int atag; const uint8_t *spkicontent; CFIndex spkilen;
+    if (!eden_rd(&tbs, &atag, &spkicontent, &spkilen, NULL, NULL) || atag != 0x30) return NULL;
+    eden_cur spki = { spkicontent, spkicontent + spkilen };
+    const uint8_t *acontent; CFIndex alen;
+    if (!eden_rd(&spki, &atag, &acontent, &alen, NULL, NULL) || atag != 0x30) return NULL;
+    SecAsn1AlgId *a = calloc(1, sizeof(*a));
+    if (!a) return NULL;
+    eden_cur ac = { acontent, acontent + alen };
+    int otag; const uint8_t *ocontent; CFIndex olen;
+    if (!eden_rd(&ac, &otag, &ocontent, &olen, NULL, NULL) || otag != 0x06) { free(a); return NULL; }
+    a->algorithm.Data = eden_dup(ocontent, olen);
+    a->algorithm.Length = (size_t)olen;
+    if (ac.p < ac.end) {
+        int ptag; const uint8_t *pwhole; CFIndex pwholelen;
+        if (eden_rd(&ac, &ptag, &ocontent, &olen, &pwhole, &pwholelen)) {
+            a->parameters.Data = eden_dup(pwhole, pwholelen);
+            a->parameters.Length = (size_t)pwholelen;
+        }
+    }
+    return a;
+}
+
 OSStatus SecCertificateGetSubject(SecCertificateRef cert, const CSSM_X509_NAME **subject) {
     if (!cert) return -25304;
-    if (!sec_is_cert(cert) || !subject) return ERR_PARAM;
-    *subject = NULL;
-    return ERR_PARAM;
+    if (!sec_is_cert(cert)) return ERR_PARAM;
+    if (!subject) return 4;
+    struct __SecCertificate *c = (struct __SecCertificate *)cert;
+    if (!c->cssmSubject) c->cssmSubject = cssm_name_build(c->subject, c->subjectLen);
+    *subject = (const CSSM_X509_NAME *)c->cssmSubject;
+    return *subject ? 0 : ERR_PARAM;
 }
 
 OSStatus SecCertificateGetIssuer(SecCertificateRef cert, const CSSM_X509_NAME **issuer) {
     if (!cert) return -25304;
-    if (!sec_is_cert(cert) || !issuer) return ERR_PARAM;
-    *issuer = NULL;
-    return ERR_PARAM;
+    if (!sec_is_cert(cert)) return ERR_PARAM;
+    if (!issuer) return 4;
+    struct __SecCertificate *c = (struct __SecCertificate *)cert;
+    if (!c->cssmIssuer) c->cssmIssuer = cssm_name_build(c->issuer, c->issuerLen);
+    *issuer = (const CSSM_X509_NAME *)c->cssmIssuer;
+    return *issuer ? 0 : ERR_PARAM;
 }
 
 OSStatus SecCertificateGetAlgorithmID(SecCertificateRef cert, const CSSM_X509_ALGORITHM_IDENTIFIER **algid) {
     if (!cert) return -25304;
     if (!sec_is_cert(cert)) return ERR_PARAM;
-    if (algid) *algid = NULL;
-    return ERR_PARAM;
+    if (!algid) return 4;
+    struct __SecCertificate *c = (struct __SecCertificate *)cert;
+    if (!c->cssmAlg) c->cssmAlg = cssm_alg_build(cert);
+    *algid = (const CSSM_X509_ALGORITHM_IDENTIFIER *)c->cssmAlg;
+    return *algid ? 0 : ERR_PARAM;
 }
 
 OSStatus SecCertificateGetCLHandle(SecCertificateRef cert, CSSM_CL_HANDLE *clHandle) {
     if (!cert) return -25304;
-    if (!sec_is_cert(cert) || !clHandle) return ERR_PARAM;
-    *clHandle = 0;
-    return ERR_PARAM;
+    if (!sec_is_cert(cert)) return ERR_PARAM;
+    if (!clHandle) return 4;
+    *clHandle = 1;
+    return 0;
 }
 
 
@@ -2939,7 +3100,19 @@ OSStatus SecTrustSetKeychainsAllowed(SecTrustRef trust, Boolean allowed) {
 
 CFDictionaryRef SecTrustCopyInfo(SecTrustRef trust) {
     if (!trust) return NULL;
-    return NULL;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    SecCertificateRef leaf = SecTrustGetCertificateAtIndex(trust, 0);
+    (void)t;
+    CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!d) return NULL;
+    if (leaf && sec_is_cert(leaf)) {
+        struct __SecCertificate *c = (struct __SecCertificate *)leaf;
+        CFDateRef nb = cert_date_copy(c->notBefore);
+        CFDateRef na = cert_date_copy(c->notAfter);
+        if (nb) { CFDictionarySetValue(d, CFSTR("TrustResultNotBefore"), nb); CFRelease(nb); }
+        if (na) { CFDictionarySetValue(d, CFSTR("TrustResultNotAfter"), na); CFRelease(na); }
+    }
+    return d;
 }
 
 Boolean SecTrustIsExpiredOnly(SecTrustRef trust) {
@@ -3045,8 +3218,24 @@ OSStatus SecTrustedApplicationCreateApplicationGroup(const char *groupName, SecR
 OSStatus SecTrustSettingsCreateExternalRepresentation(SecTrustSettingsDomain domain, CFDataRef *trustSettings) {
     if (!trustSettings) return ERR_PARAM;
     *trustSettings = NULL;
-    (void)domain;
-    return -25263;
+    if (domain != kSecTrustSettingsDomainUser && domain != kSecTrustSettingsDomainAdmin) {
+        sec_unimpl_once("SecTrustSettingsCreateExternalRepresentation system domain");
+        return -25263;
+    }
+    static const char emptyPlist[] =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+        "<plist version=\"1.0\">\n"
+        "<dict>\n"
+        "\t<key>trustList</key>\n"
+        "\t<dict/>\n"
+        "\t<key>trustVersion</key>\n"
+        "\t<integer>1</integer>\n"
+        "</dict>\n"
+        "</plist>\n";
+    _Static_assert(sizeof(emptyPlist) - 1 == 266, "empty trustsettings plist length");
+    *trustSettings = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)emptyPlist, (CFIndex)(sizeof(emptyPlist) - 1));
+    return *trustSettings ? 0 : ERR_PARAM;
 }
 
 OSStatus SecTrustSettingsImportExternalRepresentation(SecTrustSettingsDomain domain, CFDataRef trustSettings) {

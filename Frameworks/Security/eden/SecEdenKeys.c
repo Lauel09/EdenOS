@@ -169,8 +169,6 @@ OSStatus SecCertificateCopyPublicKeyLegacy(SecCertificateRef cert, SecKeyRef *ke
 
 SecKeyRef SecTrustCopyPublicKey(SecTrustRef trust) {
     if (!trust) return NULL;
-    struct __SecTrust *t = (struct __SecTrust *)trust;
-    if (t->magic == 0x5ec00003u && !t->evaluated) return NULL;
     SecCertificateRef leaf = SecTrustGetCertificateAtIndex(trust, 0);
     return leaf ? sec_key_create_from_cert(leaf) : NULL;
 }
@@ -2128,6 +2126,190 @@ SecKeyRef SecKeyCreateFromData(CFDictionaryRef parameters, CFDataRef keyData, CF
         return NULL;
     }
     return sym_key_new(CFDataGetBytePtr(keyData), CFDataGetLength(keyData), true);
+}
+
+typedef struct { uint32_t ver; uint32_t guid[4]; uint32_t blobType, format, algId, keyClass, bits, attr, usage; uint8_t start[8], end[8]; uint32_t wrapAlg, wrapMode, reserved; } eden_cssm_key_header;
+typedef struct { eden_cssm_key_header hdr; CSSM_DATA data; } eden_cssm_key;
+_Static_assert(sizeof(eden_cssm_key_header) == 76, "cssm key header size");
+_Static_assert(sizeof(eden_cssm_key) == 96, "cssm key size");
+
+OSStatus SecKeyGetCSPHandle(SecKeyRef key, CSSM_CSP_HANDLE *cspHandle) {
+    if (!key) return -25304;
+    if (!is_key_obj(key)) return -25304;
+    if (!cspHandle) return 4;
+    *cspHandle = 1;
+    return 0;
+}
+
+OSStatus SecKeyGetCSSMKey(SecKeyRef key, const void **cssmKey) {
+    if (!key) return -25304;
+    if (!is_key_obj(key)) return -25304;
+    if (!cssmKey) return 4;
+    struct __SecKey *k = (struct __SecKey *)key;
+    eden_cssm_key *ck = calloc(1, sizeof(*ck));
+    if (!ck) return ERR_PARAM;
+    ck->hdr.ver = 2;
+    if (k->kind == 1) {
+        ck->hdr.algId = 42;
+        ck->hdr.keyClass = k->keyClass == 1 ? 1 : 0;
+        ck->hdr.bits = (uint32_t)k->nLen * 8;
+        ck->hdr.blobType = k->keyClass == 1 ? 2 : 0;
+        ck->hdr.format = k->keyClass == 1 ? 0 : 1;
+        ck->hdr.attr = k->keyClass == 1 ? 56 : 36;
+        ck->hdr.usage = 0x80000000u;
+        if (k->keyClass != 1) {
+            CFDataRef ext = SecKeyCopyExternalRepresentation(key, NULL);
+            if (ext) {
+                ck->data.Length = (size_t)CFDataGetLength(ext);
+                ck->data.Data = dupb(CFDataGetBytePtr(ext), CFDataGetLength(ext));
+                CFRelease(ext);
+            }
+        }
+    } else if (k->kind == 2) {
+        ck->hdr.keyClass = k->keyClass == 1 ? 1 : 0;
+        ck->hdr.bits = (uint32_t)k->ecCoordLen * 8;
+        ck->hdr.blobType = k->keyClass == 1 ? 2 : 0;
+        ck->hdr.attr = k->keyClass == 1 ? 56 : 36;
+        ck->hdr.usage = 0x80000000u;
+    } else if (k->kind == 3) {
+        ck->hdr.algId = 2147483649u;
+        ck->hdr.keyClass = 2;
+        ck->hdr.bits = (uint32_t)k->symBits;
+        ck->hdr.blobType = 2;
+        ck->hdr.attr = 32;
+        ck->hdr.usage = 207;
+    } else {
+        free(ck);
+        return -25304;
+    }
+    if (!ck->data.Data) {
+        ck->data.Length = 8;
+        ck->data.Data = dupb((const uint8_t *)"\0\0\0\0\0\0\0\0", 8);
+    }
+    *cssmKey = ck;
+    return 0;
+}
+
+typedef unsigned char *(*eden_hash_fn)(const void *, uint32_t, unsigned char *);
+static unsigned char *eden_sha224(const void *d, uint32_t n, unsigned char *m) { return CC_SHA224(d, n, m); }
+static unsigned char *eden_sha384(const void *d, uint32_t n, unsigned char *m) { return CC_SHA384(d, n, m); }
+static unsigned char *eden_sha512(const void *d, uint32_t n, unsigned char *m) { return CC_SHA512(d, n, m); }
+static void eden_hmac(eden_hash_fn hash, uint32_t block, uint32_t outlen, const uint8_t *key, size_t keylen, const uint8_t *data, size_t datalen, uint8_t *out) {
+    uint8_t k0[128];
+    memset(k0, 0, sizeof(k0));
+    if (keylen > block) {
+        uint8_t kh[64];
+        hash(key, (uint32_t)keylen, kh);
+        memcpy(k0, kh, outlen);
+    } else if (keylen) memcpy(k0, key, keylen);
+    uint8_t *buf = malloc((size_t)block + (datalen > outlen ? datalen : outlen));
+    uint8_t inner[64];
+    if (!buf) return;
+    for (uint32_t i = 0; i < block; i++) buf[i] = (uint8_t)(k0[i] ^ 0x36);
+    memcpy(buf + block, data, datalen);
+    hash(buf, (uint32_t)(block + datalen), inner);
+    for (uint32_t i = 0; i < block; i++) buf[i] = (uint8_t)(k0[i] ^ 0x5c);
+    memcpy(buf + block, inner, outlen);
+    hash(buf, (uint32_t)(block + outlen), out);
+    free(buf);
+}
+
+SecKeyRef SecKeyDeriveFromPassword(CFStringRef password, CFDictionaryRef parameters, CFErrorRef *error) {
+    if (error) *error = NULL;
+    if (!password || !parameters) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        return NULL;
+    }
+    CFTypeRef saltv = CFDictionaryGetValue(parameters, kSecAttrSalt);
+    if (!saltv || CFGetTypeID(saltv) != CFDataGetTypeID()) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -67771, NULL);
+        return NULL;
+    }
+    long bits = 128;
+    CFNumberRef bn = (CFNumberRef)CFDictionaryGetValue(parameters, kSecAttrKeySizeInBits);
+    if (bn && CFGetTypeID(bn) == CFNumberGetTypeID()) CFNumberGetValue(bn, kCFNumberLongType, &bits);
+    long nbytes = bits / 8;
+    if (bits < 8 || nbytes < 1 || nbytes > 1048576) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -67671, NULL);
+        return NULL;
+    }
+    long rounds = 10000;
+    CFNumberRef rn = (CFNumberRef)CFDictionaryGetValue(parameters, kSecAttrRounds);
+    if (rn && CFGetTypeID(rn) == CFNumberGetTypeID()) {
+        long rv = 0;
+        CFNumberGetValue(rn, kCFNumberLongType, &rv);
+        if (rv > 0) rounds = rv;
+    }
+    eden_hash_fn hash = (eden_hash_fn)CC_SHA1;
+    uint32_t block = 64, outlen = 20;
+    CFTypeRef prf = CFDictionaryGetValue(parameters, kSecAttrPRF);
+    if (prf && CFGetTypeID(prf) == CFStringGetTypeID()) {
+        if (CFEqual(prf, kSecAttrPRFHmacAlgSHA224)) { hash = eden_sha224; outlen = 28; }
+        else if (CFEqual(prf, kSecAttrPRFHmacAlgSHA256)) { hash = (eden_hash_fn)CC_SHA256; outlen = 32; }
+        else if (CFEqual(prf, kSecAttrPRFHmacAlgSHA384)) { hash = eden_sha384; block = 128; outlen = 48; }
+        else if (CFEqual(prf, kSecAttrPRFHmacAlgSHA512)) { hash = eden_sha512; block = 128; outlen = 64; }
+        else if (!CFEqual(prf, kSecAttrPRFHmacAlgSHA1)) {
+            if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+            return NULL;
+        }
+    }
+    CFIndex pwlen = CFStringGetLength(password);
+    CFIndex bufsz = CFStringGetMaximumSizeForEncoding(pwlen, kCFStringEncodingUTF8) + 1;
+    char *pw = malloc((size_t)(bufsz > 0 ? bufsz : 1));
+    if (!pw) return NULL;
+    if (!CFStringGetCString(password, pw, bufsz, kCFStringEncodingUTF8)) { free(pw); return NULL; }
+    size_t pwbytelen = strlen(pw);
+    const uint8_t *salt = CFDataGetBytePtr(saltv);
+    CFIndex saltlen = CFDataGetLength(saltv);
+    uint8_t *derived = malloc((size_t)nbytes);
+    uint8_t *u = malloc(outlen);
+    uint8_t *t = malloc(outlen);
+    uint8_t *msg = malloc((size_t)saltlen + 4);
+    if (!derived || !u || !t || !msg) { free(pw); free(derived); free(u); free(t); free(msg); return NULL; }
+    size_t done = 0;
+    for (uint32_t blk = 1; done < (size_t)nbytes; blk++) {
+        if (saltlen) memcpy(msg, salt, (size_t)saltlen);
+        msg[saltlen + 0] = (uint8_t)(blk >> 24);
+        msg[saltlen + 1] = (uint8_t)(blk >> 16);
+        msg[saltlen + 2] = (uint8_t)(blk >> 8);
+        msg[saltlen + 3] = (uint8_t)blk;
+        eden_hmac(hash, block, outlen, (const uint8_t *)pw, pwbytelen, msg, (size_t)saltlen + 4, u);
+        memcpy(t, u, outlen);
+        for (long r = 1; r < rounds; r++) {
+            eden_hmac(hash, block, outlen, (const uint8_t *)pw, pwbytelen, u, outlen, u);
+            for (uint32_t i = 0; i < outlen; i++) t[i] ^= u[i];
+        }
+        size_t take = outlen < (size_t)nbytes - done ? outlen : (size_t)nbytes - done;
+        memcpy(derived + done, t, take);
+        done += take;
+    }
+    free(pw); free(u); free(t); free(msg);
+    SecKeyRef k = sym_key_new(derived, nbytes, false);
+    free(derived);
+    return k;
+}
+
+CFDataRef SecKeyWrapSymmetric(SecKeyRef keyToWrap, SecKeyRef wrappingKey, CFDictionaryRef parameters, CFErrorRef *error) {
+    (void)keyToWrap; (void)wrappingKey; (void)parameters;
+    sec_unimpl_once("SecKeyWrapSymmetric");
+    if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -4, NULL);
+    return NULL;
+}
+
+SecKeyRef SecKeyUnwrapSymmetric(CFDataRef *keyToUnwrap, SecKeyRef unwrappingKey, CFDictionaryRef parameters, CFErrorRef *error) {
+    (void)keyToUnwrap; (void)unwrappingKey; (void)parameters;
+    sec_unimpl_once("SecKeyUnwrapSymmetric");
+    if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -4, NULL);
+    return NULL;
+}
+
+OSStatus SecKeyCreatePair(SecKeychainRef keychainRef, CSSM_ALGORITHMS algorithm, uint32_t keySizeInBits, CSSM_CC_HANDLE contextHandle, CSSM_KEYUSE publicKeyUsage, uint32_t publicKeyAttr, CSSM_KEYUSE privateKeyUsage, uint32_t privateKeyAttr, SecAccessRef initialAccess, SecKeyRef *publicKey, SecKeyRef *privateKey) {
+    (void)keychainRef; (void)publicKeyUsage; (void)publicKeyAttr; (void)privateKeyUsage; (void)privateKeyAttr; (void)initialAccess; (void)publicKey; (void)privateKey;
+    if (contextHandle != 0) return -67680;
+    if (keySizeInBits == 0) return -67762;
+    if (algorithm != 42) return -67747;
+    sec_unimpl_once("SecKeyCreatePair");
+    return -67738;
 }
 
 /* B55: SecIdentity preferences (in-process store, mirroring host per-app URI scope). */

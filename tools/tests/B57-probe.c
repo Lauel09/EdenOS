@@ -169,7 +169,7 @@ static void cssm_checks(void) {
     const CSSM_X509_ALGORITHM_IDENTIFIER *alg = NULL;
     CSSM_CL_HANDLE clh = 0;
     printf("cert.getalg st=%d alg=%d\n", (int)SecCertificateGetAlgorithmID(c, &alg), alg != NULL);
-    printf("cert.getclh st=%d h=%llu\n", (int)SecCertificateGetCLHandle(c, &clh), (unsigned long long)clh);
+    printf("cert.getclh st=%d h!=0=%d\n", (int)SecCertificateGetCLHandle(c, &clh), clh != 0);
     printf("cert.getsubject.null st=%d\n", (int)SecCertificateGetSubject(NULL, &nm));
     printf("cert.getissuer.null st=%d\n", (int)SecCertificateGetIssuer(NULL, &nm));
     printf("cert.getalg.null st=%d\n", (int)SecCertificateGetAlgorithmID(NULL, &alg));
@@ -206,17 +206,16 @@ static void handles_checks(void) {
     SecIdentityRef id = make_id(&cert, &key);
     CSSM_KEY *ck = NULL;
     printf("key.getcssmkey st=%d ck=%d\n", (int)SecKeyGetCSSMKey(key, &ck), ck != NULL);
-    if (ck) free(ck);
     CSSM_CSP_HANDLE ch = 0;
-    printf("key.getcsp st=%d h=%llu\n", (int)SecKeyGetCSPHandle(key, &ch), (unsigned long long)ch);
+    printf("key.getcsp st=%d h!=0=%d\n", (int)SecKeyGetCSPHandle(key, &ch), ch != 0);
     printf("key.getcssmkey.null st=%d\n", (int)SecKeyGetCSSMKey(NULL, &ck));
     SecKeychainRef kc = NULL;
     printf("kc.default st=%d kc=%d\n", (int)SecKeychainCopyDefault(&kc), kc != NULL);
     if (kc) {
         CSSM_CSP_HANDLE h1 = 0;
-        printf("kc.getcsp st=%d h=%llu\n", (int)SecKeychainGetCSPHandle(kc, &h1), (unsigned long long)h1);
+        printf("kc.getcsp st=%d h!=0=%d\n", (int)SecKeychainGetCSPHandle(kc, &h1), h1 != 0);
         uint64_t h2 = 0;
-        printf("kc.getdldb st=%d h=%llu\n", (int)SecKeychainGetDLDBHandle(kc, (CSSM_DL_DB_HANDLE *)&h2), (unsigned long long)h2);
+        printf("kc.getdldb st=%d h!=0=%d\n", (int)SecKeychainGetDLDBHandle(kc, (CSSM_DL_DB_HANDLE *)&h2), h2 != 0);
         CFRelease(kc);
     }
     if (key) {

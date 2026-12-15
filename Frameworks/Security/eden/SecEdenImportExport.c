@@ -913,8 +913,35 @@ OSStatus SecPKCS12Import(CFDataRef pkcs12_data, CFDictionaryRef options, CFArray
         if (!ident) continue;
         CFMutableDictionaryRef item = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
         if (!item) { CFRelease(ident); continue; }
+        CFMutableArrayRef chainMut = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+        CFArrayAppendValue(chainMut, cert);
+        SecCertificateRef chainTail = cert;
+        for (;;) {
+            CFDataRef iss = SecCertificateCopyIssuerSequence(chainTail);
+            bool advanced = false;
+            if (iss) {
+                for (CFIndex ci2 = 0; ci2 < ncerts; ci2++) {
+                    if (used[ci2]) continue;
+                    SecCertificateRef cand = (SecCertificateRef)CFArrayGetValueAtIndex(certs, ci2);
+                    CFDataRef sub = SecCertificateCopySubjectSequence(cand);
+                    bool eq = sub && CFDataGetLength(sub) == CFDataGetLength(iss) &&
+                              memcmp(CFDataGetBytePtr(sub), CFDataGetBytePtr(iss), (size_t)CFDataGetLength(iss)) == 0;
+                    if (sub) CFRelease(sub);
+                    if (eq) {
+                        used[ci2] = true;
+                        CFArrayAppendValue(chainMut, cand);
+                        chainTail = cand;
+                        advanced = true;
+                        break;
+                    }
+                }
+                CFRelease(iss);
+            }
+            if (!advanced) break;
+        }
         const void *cv[1] = { cert };
-        CFArrayRef chain = CFArrayCreate(kCFAllocatorDefault, cv, 1, &kCFTypeArrayCallBacks);
+        CFArrayRef chain = chainMut ? CFArrayCreateCopy(kCFAllocatorDefault, chainMut) : CFArrayCreate(kCFAllocatorDefault, cv, 1, &kCFTypeArrayCallBacks);
+        if (chainMut) CFRelease(chainMut);
         SecPolicyRef pol = SecPolicyCreateBasicX509();
         SecTrustRef trust = NULL;
         if (chain && pol) SecTrustCreateWithCertificates(chain, pol, &trust);

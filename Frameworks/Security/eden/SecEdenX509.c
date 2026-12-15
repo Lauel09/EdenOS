@@ -1524,7 +1524,7 @@ OSStatus SecCertificateCopyPreference(CFStringRef name, uint32_t keyUsage, SecCe
     CFMutableDictionaryRef store = cert_pref_store(true);
     CFTypeRef v = key && store ? CFDictionaryGetValue(store, key) : NULL;
     if (key) CFRelease(key);
-    if (!v) return -50;
+    if (!v) return -25300;
     *certificate = (SecCertificateRef)CFRetain(v);
     return 0;
 }

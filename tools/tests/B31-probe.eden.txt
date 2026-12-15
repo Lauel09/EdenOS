@@ -25,10 +25,10 @@ ca.short="B28 Test CA"
 ca.long="B28 Test CA"
 ca.getdata st=0 len=782
 ca.gettype st=0 t=3
-ca.getsubject st=-50 p=0
-ca.getissuer st=-50 p=0
-ca.getalgid st=-50
-ca.getclhandle st=-50 h=0
+ca.getsubject st=0 p=1
+ca.getissuer st=0 p=1
+ca.getalgid st=0
+ca.getclhandle st=0 h=1
 ca.copypubkey k=1
 ca.copypubkey.ios k=1
 ca.copypubkey.legacy st=0 k=1
@@ -60,10 +60,10 @@ leaf.short="example.test"
 leaf.long="example.test"
 leaf.getdata st=0 len=895
 leaf.gettype st=0 t=3
-leaf.getsubject st=-50 p=0
-leaf.getissuer st=-50 p=0
-leaf.getalgid st=-50
-leaf.getclhandle st=-50 h=0
+leaf.getsubject st=0 p=1
+leaf.getissuer st=0 p=1
+leaf.getalgid st=0
+leaf.getclhandle st=0 h=1
 leaf.copypubkey k=1
 leaf.copypubkey.ios k=1
 leaf.copypubkey.legacy st=0 k=1
@@ -95,10 +95,10 @@ self.short="example.test"
 self.long="example.test"
 self.getdata st=0 len=861
 self.gettype st=0 t=3
-self.getsubject st=-50 p=0
-self.getissuer st=-50 p=0
-self.getalgid st=-50
-self.getclhandle st=-50 h=0
+self.getsubject st=0 p=1
+self.getissuer st=0 p=1
+self.getalgid st=0
+self.getclhandle st=0 h=1
 self.copypubkey k=1
 self.copypubkey.ios k=1
 self.copypubkey.legacy st=0 k=1
@@ -125,7 +125,7 @@ trust.getkeychainsallowed st=0 v=1
 trust.setkeychainsallowed st=0
 trust.setkeychains st=0
 trust.setparameters st=0
-trust.copyinfo p=0
+trust.copyinfo p=1
 trust.isexpiredonly=0
 trust.copyextended st=0 p=1
 trust.evaluate st=0 r=4
@@ -139,5 +139,5 @@ tapp.setdata st=100002
 tapp.copyreq st=0 p=1
 tapp.validate st=0
 tapp.creategroup st=0 p=1
-trustsettings.createext st=-25263
+trustsettings.createext st=0 len=266
 trustsettings.importext st=-25263

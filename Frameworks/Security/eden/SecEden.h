@@ -123,6 +123,9 @@ struct __SecCertificate {
     CFDataRef normSubject;
     DERItem extValue;
     DERItem sanValue;
+    void *cssmSubject;
+    void *cssmIssuer;
+    void *cssmAlg;
 };
 
 struct __SecPolicy {

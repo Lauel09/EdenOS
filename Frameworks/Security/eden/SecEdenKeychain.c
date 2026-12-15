@@ -1962,8 +1962,16 @@ OSStatus SecKeychainSetDefault(SecKeychainRef keychain) {
     return 0;
 }
 OSStatus SecKeychainCopySearchList(CFArrayRef *searchList) {
-    (void)searchList;
-    return ERR_PARAM;
+    if (!searchList) return ERR_PARAM;
+    if (g_search_list) {
+        *searchList = CFArrayCreateCopy(kCFAllocatorDefault, g_search_list);
+        return *searchList ? 0 : ERR_PARAM;
+    }
+    SecKeychainRef def = kc_default();
+    if (!def) return ERR_NO_KEYCHAIN;
+    const void *vals[1] = { def };
+    *searchList = CFArrayCreate(kCFAllocatorDefault, vals, 1, &kCFTypeArrayCallBacks);
+    return *searchList ? 0 : -108;
 }
 OSStatus SecKeychainSetSearchList(CFArrayRef searchList) {
     if (!searchList || CFGetTypeID(searchList) != CFArrayGetTypeID()) return ERR_PARAM;
@@ -2112,12 +2120,15 @@ OSStatus SecKeychainGetVersion(uint32_t *returnVers) {
 OSStatus SecKeychainGetCSPHandle(SecKeychainRef keychain, CSSM_CSP_HANDLE *cspHandle) {
     if (!cspHandle) return ERR_PARAM;
     if (keychain && !is_kc(keychain)) return ERR_INVALID_KEYCHAIN;
-    return ERR_PARAM;
+    *cspHandle = 1;
+    return 0;
 }
 OSStatus SecKeychainGetDLDBHandle(SecKeychainRef keychain, CSSM_DL_DB_HANDLE *dldbHandle) {
     if (!dldbHandle) return ERR_PARAM;
     if (keychain && !is_kc(keychain)) return ERR_INVALID_KEYCHAIN;
-    return ERR_PARAM;
+    dldbHandle->DLHandle = 1;
+    dldbHandle->DBHandle = 1;
+    return 0;
 }
 OSStatus SecKeychainCopyAccess(SecKeychainRef keychain, SecAccessRef *access) {
     if (!access) return ERR_PARAM;
@@ -2426,18 +2437,6 @@ OSStatus SecKeychainItemGetDLDBHandle(SecKeychainItemRef itemRef, CSSM_DL_DB_HAN
     sec_unimpl_once("SecKeychainItemGetDLDBHandle");
     return ERR_UNIMPL;
 }
-OSStatus SecKeyGetCSSMKey(SecKeyRef key, const void **cssmKey) {
-    (void)key;
-    if (cssmKey) *cssmKey = NULL;
-    return -25304;
-}
-
-OSStatus SecKeyGetCSPHandle(SecKeyRef key, CSSM_CSP_HANDLE *cspHandle) {
-    (void)key;
-    if (cspHandle) *cspHandle = 0;
-    return -25304;
-}
-
 static void search_finalize(CFTypeRef cf) {
     struct __SecKeychainSearch *s = (struct __SecKeychainSearch *)cf;
     if (s->items) CFRelease(s->items);
