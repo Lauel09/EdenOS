@@ -858,24 +858,8 @@ CFDictionaryRef SecKeyCopyAttributes(SecKeyRef key) {
     CFDictionarySetValue(d, CFSTR("snrc"), kCFBooleanFalse);
     CFDictionarySetValue(d, CFSTR("priv"), priv ? kCFBooleanTrue : kCFBooleanFalse);
     if (k->fromCert) {
-        CFDictionarySetValue(d, kSecAttrCanEncrypt, kCFBooleanFalse);
-        CFDictionarySetValue(d, kSecAttrCanDecrypt, kCFBooleanFalse);
-        CFDictionarySetValue(d, kSecAttrCanVerify, kCFBooleanFalse);
-        CFDictionarySetValue(d, kSecAttrCanWrap, kCFBooleanFalse);
-        if (k->kind == 1 && k->e && k->n) {
-            CFDataRef ed = CFDataCreate(kCFAllocatorDefault, k->e, k->eLen);
-            if (ed) { CFDictionarySetValue(d, CFSTR("_rsae"), ed); CFRelease(ed); }
-            if (k->nLen > 0 && (k->n[0] & 0x80)) {
-                uint8_t *mb = malloc((size_t)k->nLen + 1);
-                if (mb) { mb[0] = 0; memcpy(mb + 1, k->n, (size_t)k->nLen);
-                    CFDataRef md = CFDataCreate(kCFAllocatorDefault, mb, k->nLen + 1);
-                    if (md) { CFDictionarySetValue(d, CFSTR("_rsam"), md); CFRelease(md); }
-                    free(mb); }
-            } else {
-                CFDataRef md = CFDataCreate(kCFAllocatorDefault, k->n, k->nLen);
-                if (md) { CFDictionarySetValue(d, CFSTR("_rsam"), md); CFRelease(md); }
-            }
-        }
+        CFDictionarySetValue(d, kSecAttrIsPermanent, kCFBooleanTrue);
+        CFDictionarySetValue(d, CFSTR("priv"), kCFBooleanTrue);
     }
     CFDictionarySetValue(d, CFSTR("vyrc"), kCFBooleanFalse);
     CFDataRef ext = SecKeyCopyExternalRepresentation(key, NULL);
