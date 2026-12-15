@@ -25,69 +25,42 @@ const CFStringRef kCTFontCollectionDisallowAutoActivationOption = (CFStringRef)@
 @end
 
 static CFArrayRef _EdenAvailableFontURLs(void) {
-    static const char *dirs[] = {
-        "/System/Library/Fonts", "/Library/Fonts",
-        "/System/Library/Frameworks/CoreText.framework/Resources/Fonts"
-    };
     CFMutableArrayRef urls = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSArray *exts = [NSArray arrayWithObjects:@"ttf", @"otf", @"ttc", @"TTF", @"OTF", @"TTC", nil];
-    for (unsigned d = 0; d < sizeof(dirs) / sizeof(dirs[0]); d++) {
-        NSString *dir = [NSString stringWithUTF8String:dirs[d]];
-        NSArray *entries = [fm contentsOfDirectoryAtPath:dir error:NULL];
-        NSArray *sorted = [entries sortedArrayUsingSelector:@selector(compare:)];
-        for (NSString *entry in sorted) {
-            if (![exts containsObject:[entry pathExtension]]) continue;
-            NSString *path = [dir stringByAppendingPathComponent:entry];
-            CFURLRef url = CFURLCreateWithFileSystemPath(NULL, (CFStringRef)path, kCFURLPOSIXPathStyle, false);
-            if (url) { CFArrayAppendValue(urls, url); CFRelease(url); }
-        }
-    }
-    NSString *home = NSHomeDirectory();
-    if (home) {
-        NSString *dir = [home stringByAppendingPathComponent:@"Library/Fonts"];
-        NSArray *entries = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL];
-        for (NSString *entry in [entries sortedArrayUsingSelector:@selector(compare:)]) {
-            if (![exts containsObject:[entry pathExtension]]) continue;
-            CFURLRef url = CFURLCreateWithFileSystemPath(NULL, (CFStringRef)[dir stringByAppendingPathComponent:entry], kCFURLPOSIXPathStyle, false);
-            if (url) { CFArrayAppendValue(urls, url); CFRelease(url); }
-        }
+    NSMutableArray *paths = [NSMutableArray arrayWithArray:_EdenCopyInstalledFontPaths()];
+    for (NSString *path in _EdenCopyRegisteredFontPaths())
+        if (![paths containsObject:path]) [paths addObject:path];
+    for (NSString *path in paths) {
+        CFURLRef url = CFURLCreateWithFileSystemPath(NULL, (CFStringRef)path, kCFURLPOSIXPathStyle, false);
+        if (url) { CFArrayAppendValue(urls, url); CFRelease(url); }
     }
     return urls;
 }
 
-/* A descriptor for a font file: URL plus the names read from the file. */
+/* A descriptor for a font file: the PostScript name only, as the host
+   stores it; the URL and source font are object state, and the other
+   attributes are derived from the font on demand. */
 static CTFontDescriptorRef _EdenFontDescriptorForURL(CFURLRef url) {
-    CFMutableDictionaryRef attrs = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    CFDictionarySetValue(attrs, kCTFontURLAttribute, url);
     CFStringRef path = CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle);
     NSData *data = path ? [NSData dataWithContentsOfFile:(NSString *)path] : nil;
     if (path) CFRelease(path);
-    if (data) {
-        CFDataRef cfData = CFDataCreate(NULL, [data bytes], (CFIndex)[data length]);
-        CGDataProviderRef provider = cfData ? CGDataProviderCreateWithCFData(cfData) : NULL;
-        if (cfData) CFRelease(cfData);
-        if (provider) {
-            CGFontRef cg = CGFontCreateWithDataProvider(provider);
-            CGDataProviderRelease(provider);
-            if (cg) {
-                CTFontRef font = CTFontCreateWithGraphicsFont(cg, 12, NULL, nil);
-                CGFontRelease(cg);
-                if (font) {
-                    CFStringRef family = CTFontCopyFamilyName(font);
-                    CFStringRef full = CTFontCopyFullName(font);
-                    CFStringRef ps = CTFontCopyPostScriptName(font);
-                    if (family) { CFDictionarySetValue(attrs, kCTFontFamilyNameAttribute, family); CFRelease(family); }
-                    if (full) { CFDictionarySetValue(attrs, kCTFontDisplayNameAttribute, full); CFRelease(full); }
-                    if (ps) { CFDictionarySetValue(attrs, kCTFontNameAttribute, ps); CFRelease(ps); }
-                    CFRelease(font);
-                }
-            }
-        }
-    }
-    CTFontDescriptorRef desc = CTFontDescriptorCreateWithAttributes(attrs);
-    CFRelease(attrs);
-    return desc;
+    if (data == nil) return NULL;
+    CFDataRef cfData = CFDataCreate(NULL, [data bytes], (CFIndex)[data length]);
+    CGDataProviderRef provider = cfData ? CGDataProviderCreateWithCFData(cfData) : NULL;
+    if (cfData) CFRelease(cfData);
+    if (provider == NULL) return NULL;
+    CGFontRef cg = CGFontCreateWithDataProvider(provider);
+    CGDataProviderRelease(provider);
+    if (cg == NULL) return NULL;
+    CFStringRef ps = CGFontCopyFullName(cg);
+    if (ps == NULL) { CGFontRelease(cg); return NULL; }
+    NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
+    [attrs setObject:(id)ps forKey:(id)kCTFontNameAttribute];
+    CFRelease(ps);
+    _EdenCTFontDescriptor *desc = [[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)attrs];
+    [desc setURL:url];
+    [desc setSourceCGFont:cg];
+    CGFontRelease(cg);
+    return (CTFontDescriptorRef)desc;
 }
 
 @implementation _EdenCTFontCollection
@@ -156,18 +129,36 @@ static CTFontDescriptorRef _EdenFontDescriptorForURL(CFURLRef url) {
         CFRelease(results);
         return NULL;
     }
+    /* A collection with no query descriptors matches nothing (host: NULL),
+       unlike one built from available fonts. */
+    if (_queryDescriptors == NULL && !_allAvailable) {
+        CFRelease(results);
+        return NULL;
+    }
     if (_exclusionDescriptors) {
         for (CFIndex i = CFArrayGetCount(results) - 1; i >= 0; i--) {
             CTFontDescriptorRef d = (CTFontDescriptorRef)CFArrayGetValueAtIndex(results, i);
-            CFTypeRef name = CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute);
             bool excluded = false;
             for (CFIndex j = 0; j < CFArrayGetCount(_exclusionDescriptors) && !excluded; j++) {
                 CTFontDescriptorRef x = (CTFontDescriptorRef)CFArrayGetValueAtIndex(_exclusionDescriptors, j);
-                CFTypeRef xn = CTFontDescriptorCopyAttribute(x, kCTFontNameAttribute);
-                if (name && xn && CFEqual(name, xn)) excluded = true;
-                if (xn) CFRelease(xn);
+                CFDictionaryRef xa = CTFontDescriptorCopyAttributes(x);
+                bool match = xa != NULL && CFDictionaryGetCount(xa) > 0;
+                if (match) {
+                    CFIndex n = CFDictionaryGetCount(xa);
+                    const void **keys = malloc(sizeof(void *) * n);
+                    const void **vals = malloc(sizeof(void *) * n);
+                    CFDictionaryGetKeysAndValues(xa, keys, vals);
+                    for (CFIndex k = 0; k < n && match; k++) {
+                        CFTypeRef dv = CTFontDescriptorCopyAttribute(d, (CFStringRef)keys[k]);
+                        if (dv == NULL || !CFEqual(dv, vals[k])) match = false;
+                        if (dv) CFRelease(dv);
+                    }
+                    free(vals);
+                    free(keys);
+                }
+                if (xa) CFRelease(xa);
+                if (match) excluded = true;
             }
-            if (name) CFRelease(name);
             if (excluded) CFArrayRemoveValueAtIndex(results, i);
         }
     }
@@ -281,15 +272,20 @@ CFArrayRef CTFontCollectionCreateMatchingFontDescriptorsSortedWithCallback(CTFon
 }
 
 CFArrayRef CTFontCollectionCreateMatchingFontDescriptorsForFamily(CTFontCollectionRef collection, CFStringRef familyName, CFDictionaryRef options) {
+    _EdenCTFontCollection *c = (_EdenCTFontCollection *)collection;
+    if (c == NULL || familyName == NULL) return NULL;
+    /* Host: the family replaces the collection's query descriptors; the
+       exclusions and options carry over. */
     CFMutableDictionaryRef query = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFDictionarySetValue(query, kCTFontFamilyNameAttribute, familyName);
     CTFontDescriptorRef qd = CTFontDescriptorCreateWithAttributes(query);
     CFRelease(query);
     if (qd == NULL) return NULL;
     CFArrayRef qa = CFArrayCreate(NULL, (const void **)&qd, 1, &kCFTypeArrayCallBacks);
-    CTFontCollectionRef copy = CTFontCollectionCreateCopyWithFontDescriptors(collection, qa, options);
-    CFRelease(qa);
     CFRelease(qd);
+    _EdenCTFontCollection *copy = [[_EdenCTFontCollection alloc] initWithQuery:qa
+        exclusion:[c exclusionDescriptors] options:options ? options : c->_options allAvailable:false];
+    CFRelease(qa);
     if (copy == NULL) return NULL;
     CFArrayRef result = CTFontCollectionCreateMatchingFontDescriptors(copy);
     CFRelease(copy);

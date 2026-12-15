@@ -65,8 +65,16 @@ enum {
 CGFontRef _EdenCTFontManagerCopyFontForName(CFStringRef name);
 
 /* Installed faces matching every family/name attribute in the query
-   attributes; NULL when nothing matches (host: plural descriptor matching). */
+   attributes; NULL when nothing matches (host: plural descriptor matching).
+   An empty query returns every available font descriptor. */
 CFArrayRef _EdenCTFontManagerCreateMatchingDescriptors(CFDictionaryRef query);
+
+/* Paths of every font file under the standard font directories, via POSIX
+   readdir (NSFileManager's listing is not reliable here). */
+NSArray *_EdenCopyInstalledFontPaths(void);
+
+/* Font files registered in this process, in registration order. */
+NSArray *_EdenCopyRegisteredFontPaths(void);
 
 /* Callbacks stored in a CTRunDelegate (CTRunDelegate.m). */
 const CTRunDelegateCallbacks *_EdenCTRunDelegateCallbacks(CTRunDelegateRef delegate);
