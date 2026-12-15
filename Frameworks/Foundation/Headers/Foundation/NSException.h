@@ -14,6 +14,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 FOUNDATION_EXPORT NSString *const NSGenericException;
 FOUNDATION_EXPORT NSString *const NSInvalidArgumentException;
 FOUNDATION_EXPORT NSString *const NSRangeException;
+FOUNDATION_EXPORT NSString *const NSInvalidSendPortException;
+FOUNDATION_EXPORT NSString *const NSInvalidReceivePortException;
+FOUNDATION_EXPORT NSString *const NSPortSendException;
+FOUNDATION_EXPORT NSString *const NSPortReceiveException;
 
 FOUNDATION_EXPORT NSString *const NSInternalInconsistencyException;
 FOUNDATION_EXPORT NSString *const NSMallocException;

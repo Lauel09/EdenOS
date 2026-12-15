@@ -15,7 +15,7 @@ NSString * const NSPortDidBecomeInvalidNotification=@"NSPortDidBecomeInvalidNoti
 
 +allocWithZone:(NSZone *)zone {
    if(self==[NSPort class])
-    return NSAllocateObject([NSPort class],0,zone); // replace with NSMachPort
+    return NSAllocateObject([NSMachPort class],0,zone);
    else
     return NSAllocateObject(self,0,zone);
 }
