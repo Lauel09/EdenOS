@@ -527,7 +527,13 @@ dns_res_send(res_state statp, const u_char *buf, int buflen, u_char *ans, int *a
 	int notify_token, status, send_status, reply_buf_size;
 	uint64_t exit_requested;
 
-	if (statp->nscount == 0)
+	if (statp->nscount == 0
+#ifdef __RAVYNOS__
+	    /* Host: a res_state that res_init never set up (no ext) is
+	     * invalid too, even when nscount was set by hand. */
+	    || EXT(statp).ext == NULL
+#endif
+	    )
 	{
 		errno = ESRCH;
 		return DNS_RES_STATUS_INVALID_RES_STATE;
