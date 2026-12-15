@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - F109 gate PASS: IOSurface breadth 16 (Mach-port face: special-port rejection in Z2LookupFromMachPort, send-only right from IOSurfaceCreateMachPort, stored-value ownership; 17-line host golden x3, warm 8/8 incl F106/F102/F97/F95/F91/F89/F87)
 ## 2026-12-15 - B65 gate PASS: Security breadth 23 (126 Security CFString constants with exact values, cssmPerror matrix, SSLSetEncryptionCertificate, SSLSetDatagramHelloCookie; host golden x2, warm 10/10 incl B64/B62/B61/B60/B59/B58/B57/B56/B31; Security promoted)
 ## 2026-12-15 - B63 gate PASS: Homebrew breadth 6, the real CLT story (CommandLineTools + /usr/bin proxies + GNU make/install in the image, per-uid TMPDIR; brew install --build-from-source hello prints Hello, world!; B51 installer/bottle gate green; cold 25/25)
 ## 2026-12-15 - F108 gate PASS: CoreText breadth 11 (descriptor matching, available-font collections, exclusion matching, CreateMatchingFontDescriptorsForFamily replace semantics, register/unregister; 32-check host golden x2, warm 6/6 incl F103/F101/F96/F92/F84; CoreText 004fa036 promoted)

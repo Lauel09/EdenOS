@@ -2223,6 +2223,21 @@ void IOSurfaceRemoveAllValues(IOSurfaceRef b) {
     if (s->_kernel) Z2MetaWrite(s);
 }
 
+/* Host-measured: IOSurfaceCreateMachPort hands out a send-only right.  The
+   watcher keeps the receive name of the same port so it can answer ID
+   queries; the caller only ever sees a send right. */
+static mach_port_t Z2WatcherPort(uint64_t kid) {
+    mach_port_t rcv = MACH_PORT_NULL, snd = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &rcv) != KERN_SUCCESS) return MACH_PORT_NULL;
+    mach_port_t tmp = rcv;
+    if (mach_port_extract_right(mach_task_self(), rcv, MACH_MSG_TYPE_MAKE_SEND, &tmp, &snd) != KERN_SUCCESS) {
+        mach_port_destroy(mach_task_self(), rcv);
+        return MACH_PORT_NULL;
+    }
+    Z2PortTableSet(snd, kid);
+    Z2StartWatcher(rcv, kid);
+    return snd;
+}
 mach_port_t IOSurfaceCreateMachPort(IOSurfaceRef b) {
     if (!Z2Valid(b)) return MACH_PORT_NULL;
     __IOSurface *s = (__IOSurface *)b;
@@ -2242,25 +2257,12 @@ mach_port_t IOSurfaceCreateMachPort(IOSurfaceRef b) {
                externalMethod bound), newer IOUserClient returns Unsupported. */
             if ((kr == (kern_return_t)0xE00002C7 || kr == (kern_return_t)0xE00002C2) &&
                 IOConnectCallScalarMethod(c, kW8SelMachPortRef, &in, 1, NULL, NULL) == KERN_SUCCESS) {
-                mach_port_t port = MACH_PORT_NULL;
-                kern_return_t k2 = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port);
-                if (k2 == KERN_SUCCESS) k2 = mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND);
-                if (k2 == KERN_SUCCESS) {
-                    Z2PortTableSet(port, s->_kid);
-                    Z2StartWatcher(port, s->_kid);
-                    Z2PortAdd(s, port);
-                    return port;
-                }
-                if (port != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), port);
+                mach_port_t port = Z2WatcherPort(s->_kid);
+                if (port != MACH_PORT_NULL) { Z2PortAdd(s, port); return port; }
             }
         }
     }
-    mach_port_t port = MACH_PORT_NULL;
-    kern_return_t kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port);
-    if (kr == KERN_SUCCESS) {
-        kr = mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND);
-        if (kr != KERN_SUCCESS) { mach_port_deallocate(mach_task_self(), port); port = MACH_PORT_NULL; }
-    }
+    mach_port_t port = Z2WatcherPort(s->_kid);
     if (port == MACH_PORT_NULL) {
         static mach_port_t synth = 0x10000;
         port = synth++;
@@ -2305,10 +2307,18 @@ static IOSurfaceRef Z2LookupFromMachPort(mach_port_t port, int checkRefs) {
         }
         if (pn) CFRelease(pn);
     }
-    /* Host-measured: the task port is never a surface port.  It can pass
-       the send-rights gate below, and the watcher query would block
-       sending to it, so reject it up front. */
+    /* Host-measured: the task, host and thread ports are never surface
+       ports.  Passing a special port to the kext lookup trips a kernel port
+       guard and kills the process, so reject them first. */
     if (port == mach_task_self()) return NULL;
+    {
+        mach_port_t hp = mach_host_self();
+        mach_port_t tp = mach_thread_self();
+        int special = (port == hp || port == tp);
+        mach_port_deallocate(mach_task_self(), hp);
+        mach_port_deallocate(mach_task_self(), tp);
+        if (special) return NULL;
+    }
     {
         uint64_t kid = Z2PortTableGet(port);
         if (kid) {
