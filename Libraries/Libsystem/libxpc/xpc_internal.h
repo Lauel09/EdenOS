@@ -372,5 +372,7 @@ __private_extern__ int xpc_pipe_send(xpc_object_t obj, uint64_t id,
     xpc_port_t local, xpc_port_t remote);
 __private_extern__ int xpc_pipe_receive(xpc_port_t local, xpc_port_t *remote,
     xpc_object_t *result, uint64_t *id, struct xpc_credentials *creds);
+__private_extern__ xpc_object_t xpc_create_from_bplist(const uint8_t *buf,
+    size_t length);
 
 #endif	/* _LIBXPC_XPC_INTERNAL_H */
