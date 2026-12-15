@@ -204,6 +204,7 @@ struct xpc_connection {
     xpc_port_t		xc_remote_port;
 	xpc_handler_t		xc_handler;
 	dispatch_source_t	xc_recv_source;
+	xpc_port_t		xc_notify_port;	/* peer: dead-name port of its client */
 	dispatch_queue_t	xc_send_queue;
 	dispatch_queue_t	xc_recv_queue;
 	dispatch_queue_t	xc_target_queue;

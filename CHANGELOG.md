@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - C108 gate PASS: libxpc breadth 4 (peer connection destruction, cancel serialization, sync send-with-reply, endpoint transfer, activity CHECK_IN; host-golden xpc probe 4/4 warm)
 ## 2026-12-15 - F79 gate PASS: IOSurface breadth 5 (creation matrix, lock edges, lookup paths, purge states, property max/align 47 keys, compressed planes; 174 host-golden checks, warm 1/1)
 ## 2026-12-15 - F74 gate PASS: CoreGraphics/Onyx2D offscreen breadth 4 (context state/clip/CTM, CGPath build/apply/bounds/contains, consumers/providers, image decode arrays; 137-line host golden, warm 2/2)
 ## 2026-12-15 - B53 gate PASS: Security breadth 12 (SecCms content-info accessors, message copy/decode/encode, Enveloped/Encrypted/Digested wrappers, signer-info getters, certs-only verify path, status strings; 31-line host golden, warm 1/1)

@@ -1,0 +1,17 @@
+C108 peer_fin seen=1 fin=1 count=1 err=1 inv=1 intr=0 lerr=0
+C108 peer_fin_listener_cancel seen=1 fin=1 count=1 err=1 inv=1 intr=0 lerr=1
+C108 peer_fin_client_release seen=1 fin=1 count=1 err=1 inv=1 intr=0 lerr=0
+C108 cancel_race peers=4 count=4 all_once=1 errs=4 errs_ok=1
+C108 mach_deadname req=1 dealloc=1 fired=0
+C108 mach_deadname_modrefs req=1 modrefs=1 fired=1 send=1
+C108 sync_reply got=1 is_dict=1 echo_ok=1
+C108 sync_invalid is_error=1 is_invalid=1
+C108 sync_cancel got=1 is_error=1 is_invalid=1
+C108 sync_dead_peer dead=1 is_error=1 is_invalid=1 is_interrupted=0
+C108 endpoint_inproc peer=1 msg=1
+C108 endpoint_send second_peer=1 back_msg=1 peers=2
+C108 endpoint_create_client nonnull=1
+C108 activity_state got=1 checkin=1 defer=1 set_done=0 set_running=0
+C108 activity_reregister runs=2
+C108 event_stream called=0 is_error=0
+C108-DONE fails=0

@@ -162,6 +162,15 @@ xpc_object_destroy(struct xpc_object *xo)
 	    (xo->xo_flags & _XPC_OWNS_BYTES))
 		free((void *)xo->xo_str);
 
+	if (xo->xo_xpc_type == _XPC_TYPE_ENDPOINT) {
+#ifdef __MACH__
+		/* The endpoint owns one send right (xpc_endpoint_create,
+		 * or the right received with the message). */
+		if (xo->xo_port != MACH_PORT_NULL)
+			mach_port_deallocate(mach_task_self(), xo->xo_port);
+#endif
+	}
+
 	if (xo->xo_xpc_type == _XPC_TYPE_SHMEM) {
 		struct xpc_shmem_state *sh = (struct xpc_shmem_state *)xo->xo_u.ptr;
 		if (sh != NULL) {
