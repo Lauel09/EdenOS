@@ -265,39 +265,39 @@ static bool fontFileExtension(NSString *path) {
     return [ext isEqualToString:@"ttf"] || [ext isEqualToString:@"otf"] || [ext isEqualToString:@"ttc"] || [ext isEqualToString:@"dfont"];
 }
 
+NSArray *_EdenCopyInstalledFontPaths(void) {
+    NSMutableArray *paths = [NSMutableArray array];
+    for (NSString *dir in fontDirectories()) {
+        DIR *dh = opendir([dir UTF8String]);
+        if (dh == NULL) continue;
+        struct dirent *ent;
+        while ((ent = readdir(dh)) != NULL) {
+            if (ent->d_name[0] == '.') continue;
+            NSString *path = [dir stringByAppendingPathComponent:[NSString stringWithUTF8String:ent->d_name]];
+            if (fontFileExtension(path)) [paths addObject:path];
+        }
+        closedir(dh);
+    }
+    return paths;
+}
+
 /* Names of every face in every font file under the standard directories. */
 static void collectInstalled(bool wantFamilies, bool wantURLs, NSMutableArray *names, NSMutableArray *urls) {
-    for (NSString *dir in fontDirectories()) {
-        /* Eden NSFileManager contentsOfDirectoryAtPath: is unimplemented (nil);
-           list with POSIX readdir instead. */
-        NSMutableArray *files = [NSMutableArray array];
-        DIR *dh = opendir([dir UTF8String]);
-        if (dh != NULL) {
-            struct dirent *ent;
-            while ((ent = readdir(dh)) != NULL) {
-                if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
-                [files addObject:[NSString stringWithUTF8String:ent->d_name]];
+    for (NSString *path in _EdenCopyInstalledFontPaths()) {
+        NSData *data = [NSData dataWithContentsOfFile:path];
+        if (data == nil) continue;
+        if (wantURLs && urls) [urls addObject:[NSURL fileURLWithPath:path]];
+        if (!wantFamilies && names == NULL) continue;
+        unsigned *offsets = NULL;
+        int count = faceOffsets((CFDataRef)data, &offsets);
+        for (int i = 0; i < count; i++) {
+            CFStringRef n = wantFamilies ? copyFamilyName((CFDataRef)data, offsets[i]) : copyPostScriptName((CFDataRef)data, offsets[i]);
+            if (n) {
+                if (names && ![names containsObject:(id)n]) [names addObject:(id)n];
+                CFRelease(n);
             }
-            closedir(dh);
         }
-        for (NSString *file in files) {
-            NSString *path = [dir stringByAppendingPathComponent:file];
-            if (!fontFileExtension(path)) continue;
-            NSData *data = [NSData dataWithContentsOfFile:path];
-            if (data == nil) continue;
-            if (wantURLs && urls) [urls addObject:[NSURL fileURLWithPath:path]];
-            if (!wantFamilies && names == NULL) continue;
-            unsigned *offsets = NULL;
-            int count = faceOffsets((CFDataRef)data, &offsets);
-            for (int i = 0; i < count; i++) {
-                CFStringRef n = wantFamilies ? copyFamilyName((CFDataRef)data, offsets[i]) : copyPostScriptName((CFDataRef)data, offsets[i]);
-                if (n) {
-                    if (names && ![names containsObject:(id)n]) [names addObject:(id)n];
-                    CFRelease(n);
-                }
-            }
-            free(offsets);
-        }
+        free(offsets);
     }
 }
 
@@ -348,25 +348,38 @@ CFArrayRef CTFontManagerCopyAvailableFontURLs(void) {
     return (CFArrayRef)[urls copy];
 }
 
+/* A matched descriptor stores only the PostScript name, as the host does;
+   the URL, format and source font are object state, and the remaining
+   attributes are derived from the font on demand. */
+static CTFontDescriptorRef createMatchedDescriptor(CFDataRef data, unsigned face, CFURLRef url) {
+    CFStringRef name = copyPostScriptName(data, face);
+    if (name == NULL) return NULL;
+    NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
+    [attrs setObject:(id)name forKey:(id)kCTFontNameAttribute];
+    CFRelease(name);
+    _EdenCTFontDescriptor *desc = [[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)attrs];
+    [desc setURL:url];
+    [desc setFormat:fontFormat(data, face)];
+    CGFontRef cg = createCGFont(data, face);
+    if (cg) { [desc setSourceCGFont:cg]; CGFontRelease(cg); }
+    return (CTFontDescriptorRef)desc;
+}
+
 /* Host probe: plural matching searches the installed fonts by family and
    PostScript name and returns NULL when nothing matches; it never resolves
    the descriptor's own font file (a data-provider descriptor does not match
-   itself unless the font is installed). */
+   itself unless the font is installed). An empty query returns every
+   available font, while a query with other keys but no family/name returns
+   NULL. */
 CFArrayRef _EdenCTFontManagerCreateMatchingDescriptors(CFDictionaryRef query) {
     if (query == NULL) return NULL;
     CFTypeRef family = CFDictionaryGetValue(query, kCTFontFamilyNameAttribute);
     CFTypeRef name = CFDictionaryGetValue(query, kCTFontNameAttribute);
-    if (family == NULL && name == NULL) return NULL;
+    bool all = CFDictionaryGetCount(query) == 0;
+    if (!all && family == NULL && name == NULL) return NULL;
     initState();
     CFMutableArrayRef result = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-    NSMutableArray *paths = [NSMutableArray array];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    for (NSString *dir in fontDirectories()) {
-        for (NSString *file in [fm contentsOfDirectoryAtPath:dir error:NULL]) {
-            NSString *path = [dir stringByAppendingPathComponent:file];
-            if (fontFileExtension(path)) [paths addObject:path];
-        }
-    }
+    NSMutableArray *paths = [NSMutableArray arrayWithArray:_EdenCopyInstalledFontPaths()];
     [paths addObjectsFromArray:sRegisteredURLs];
     for (NSString *path in paths) {
         NSData *data = [NSData dataWithContentsOfFile:path];
@@ -375,15 +388,17 @@ CFArrayRef _EdenCTFontManagerCreateMatchingDescriptors(CFDictionaryRef query) {
         unsigned *offsets = NULL;
         int count = faceOffsets((CFDataRef)data, &offsets);
         for (int i = 0; i < count; i++) {
-            CFStringRef fam = copyFamilyName((CFDataRef)data, offsets[i]);
-            CFStringRef ps = copyPostScriptName((CFDataRef)data, offsets[i]);
             bool ok = true;
-            if (family && (fam == NULL || !CFEqual(fam, family))) ok = false;
-            if (name && (ps == NULL || !CFEqual(ps, name))) ok = false;
+            CFStringRef fam = NULL, ps = NULL;
+            if (!all) {
+                fam = copyFamilyName((CFDataRef)data, offsets[i]);
+                ps = copyPostScriptName((CFDataRef)data, offsets[i]);
+                if (family && (fam == NULL || !CFEqual(fam, family))) ok = false;
+                if (name && (ps == NULL || !CFEqual(ps, name))) ok = false;
+            }
             if (ok) {
-                CTFontDescriptorRef desc = createDescriptor((CFDataRef)data, offsets[i], url);
+                CTFontDescriptorRef desc = createMatchedDescriptor((CFDataRef)data, offsets[i], url);
                 if (desc) {
-                    if (fam) [(_EdenCTFontDescriptor *)desc setAttribute:(id)fam forKey:kCTFontFamilyNameAttribute];
                     CFArrayAppendValue(result, desc);
                     CFRelease(desc);
                 }
@@ -394,7 +409,7 @@ CFArrayRef _EdenCTFontManagerCreateMatchingDescriptors(CFDictionaryRef query) {
         free(offsets);
         if (url) CFRelease(url);
     }
-    if (CFArrayGetCount(result) == 0) { CFRelease(result); return NULL; }
+    if (!all && CFArrayGetCount(result) == 0) { CFRelease(result); return NULL; }
     return result;
 }
 
@@ -402,6 +417,11 @@ CFComparisonResult CTFontManagerCompareFontFamilyNames(CFStringRef family1, CFSt
     (void)context;
     if (family1 == NULL || family2 == NULL) return kCFCompareEqualTo;
     return CFStringCompare(family1, family2, 0);
+}
+
+NSArray *_EdenCopyRegisteredFontPaths(void) {
+    initState();
+    return [sRegisteredURLs copy];
 }
 
 bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef *error) {
