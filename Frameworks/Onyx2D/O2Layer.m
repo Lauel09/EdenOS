@@ -17,6 +17,19 @@ O2Surface *O2LayerGetSurface(O2LayerRef self) {
    return [self->_context surface];
 }
 
+void O2LayerSetBounds(O2LayerRef self, O2Rect bounds) {
+   self->_bounds = bounds;
+   self->_hasBounds = true;
+}
+
+O2Rect O2LayerGetBounds(O2LayerRef self) {
+   return self->_bounds;
+}
+
+bool O2LayerHasBounds(O2LayerRef self) {
+   return self->_hasBounds;
+}
+
 O2LayerRef O2LayerCreateWithContext(O2ContextRef context,O2Size size,NSDictionary *unused) {
    O2LayerRef self=NSAllocateObject([O2Layer class],0,NULL);
 

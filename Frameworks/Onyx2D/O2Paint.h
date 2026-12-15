@@ -51,6 +51,18 @@ void O2PaintRelease(O2PaintRef self);
 
 @end
 
+/* Scales every source span by a constant alpha; used for the graphics state
+   global alpha, which Apple applies to fills, strokes, images and layers. */
+@interface O2Paint_alpha : O2Paint {
+  @public
+    O2Paint *_base;
+    O2Float _alpha;
+}
+
+- initWithPaint:(O2Paint *)paint alpha:(O2Float)alpha;
+
+@end
+
 // _always_ generates alpha=1.0
 static inline bool O2PaintIsOpaque(O2PaintRef self) {
     return self->isOpaque;

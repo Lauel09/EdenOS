@@ -165,6 +165,10 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self,int fillRuleMask);
    return O2SizeMake(O2ImageGetWidth(_surface),O2ImageGetHeight(_surface));
 }
 
+-(BOOL)supportsGlobalAlpha {
+   return YES;
+}
+
 -(void)beginTransparencyLayerWithInfo:(NSDictionary *)unused {
    O2LayerRef layer=O2LayerCreateWithContext(self,[self size],unused);
    
@@ -180,6 +184,12 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self,int fillRuleMask);
 	O2GStateSetBlendMode(O2ContextCurrentGState(self), kO2BlendModeNormal);
 	[O2ContextCurrentGState(self) setShadowOffset:O2SizeZero blur:0. color:nil];
 	O2GStateSetAlpha(O2ContextCurrentGState(self), 1.);
+}
+
+-(void)beginTransparencyLayerWithRect:(O2Rect)rect info:(NSDictionary *)unused {
+   [self beginTransparencyLayerWithInfo:unused];
+   O2LayerSetBounds([self->_layerStack lastObject],rect);
+   O2ContextClipToRect(self,rect);
 }
 
 /* Hard shadow (blur 0): tint the layer by the shadow colour and let the
@@ -211,6 +221,9 @@ static void O2CompositeHardShadow(O2Surface *dst,O2Surface *src,O2ColorRef color
 }
 
 -(void)endTransparencyLayer {
+   if([self->_layerStack count]==0)
+    return;
+
    O2LayerRef layer=O2LayerRetain([self->_layerStack lastObject]);
 
    O2ContextRestoreGState(self);
@@ -246,29 +259,11 @@ static void O2CompositeHardShadow(O2Surface *dst,O2Surface *src,O2ColorRef color
     O2ColorRelease(shadowColor);
    }
 
-   if(shadowState->_alpha<1.0f && O2ImageGetBitsPerComponent(_surface)==8){
-    O2Surface *layerSurface=O2LayerGetSurface(layer);
-    size_t lw=O2ImageGetWidth(layerSurface),lh=O2ImageGetHeight(layerSurface);
-    unsigned alpha=(unsigned)(shadowState->_alpha*255.0f+0.5f);
-    O2argb8u *row=__builtin_alloca(lw*sizeof(O2argb8u));
-    size_t x,y;
-
-    for(y=0;y<lh;y++){
-     O2argb8u *span=layerSurface->_read_argb8u(layerSurface,0,(int)y,row,(int)lw);
-
-     if(span==NULL)
-      span=row;
-     for(x=0;x<lw;x++){
-      row[x].a=(uint8_t)(((unsigned)span[x].a*alpha+127)/255);
-      row[x].r=(uint8_t)(((unsigned)span[x].r*alpha+127)/255);
-      row[x].g=(uint8_t)(((unsigned)span[x].g*alpha+127)/255);
-      row[x].b=(uint8_t)(((unsigned)span[x].b*alpha+127)/255);
-     }
-     O2SurfaceWriteSpan_argb8u_PRE(layerSurface,0,(int)y,row,(int)lw);
-    }
-   }
-
+   O2ContextSaveGState(self);
+   if(O2LayerHasBounds(layer))
+    O2ContextClipToRect(self,O2LayerGetBounds(layer));
    O2ContextDrawLayerInRect(self,O2RectMake(0,0,size.width,size.height),layer);
+   O2ContextRestoreGState(self);
    O2LayerRelease(layer);
 }
 
@@ -1596,7 +1591,9 @@ void O2ContextSetupPaintAndBlendMode(O2Context_builtin *self,O2PaintRef paint,O2
    
    O2ContextSetPaint(self,paint);
 
-   if(O2PaintIsOpaque(self->_paint) && (blendMode==kO2BlendModeNormal))
+   O2Float globalAlpha=O2GStateAlpha(O2ContextCurrentGState(self));
+
+   if(O2PaintIsOpaque(self->_paint) && (blendMode==kO2BlendModeNormal) && globalAlpha>=1.0f)
     blendMode=kO2BlendModeCopy;
    
    switch(blendMode){
@@ -1720,6 +1717,12 @@ void O2ContextSetupPaintAndBlendMode(O2Context_builtin *self,O2PaintRef paint,O2
      self->_blend_argb8u_PRE=O2BlendSpanPlusLighter_8888;
      self->_blend_argb32f_PRE=O2BlendSpanPlusLighter_ffff;
      break;
+   }
+
+   if(globalAlpha<1.0f){
+    O2Paint *alphaPaint=[[O2Paint_alpha alloc] initWithPaint:self->_paint alpha:globalAlpha];
+    O2ContextSetPaint(self,alphaPaint);
+    [alphaPaint release];
    }
 
    BOOL highPrecision = O2ImageGetBitsPerComponent(self->_surface) > 8;

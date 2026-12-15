@@ -395,6 +395,13 @@ void O2ContextBeginTransparencyLayer(O2ContextRef self,NSDictionary *unused) {
    [self beginTransparencyLayerWithInfo:unused];
 }
 
+void O2ContextBeginTransparencyLayerWithRect(O2ContextRef self,O2Rect rect,NSDictionary *unused) {
+   if(self==nil)
+    return;
+
+   [self beginTransparencyLayerWithRect:rect info:unused];
+}
+
 void O2ContextEndTransparencyLayer(O2ContextRef self) {
    if(self==nil)
     return;

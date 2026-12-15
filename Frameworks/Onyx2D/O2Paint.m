@@ -46,3 +46,53 @@ void O2PaintRelease(O2PaintRef self) {
 
 @end
 
+static int O2PaintAlphaReadSpan_largb8u_PRE(O2Paint *selfX,int x,int y,O2argb8u *span,int length){
+   O2Paint_alpha *self=(O2Paint_alpha *)selfX;
+   int result=self->_base->_paint_largb8u_PRE(self->_base,x,y,span,length);
+
+   if(result>0){
+    int i;
+    for(i=0;i<result;i++){
+     span[i].r=(uint8_t)(span[i].r*self->_alpha+0.5f);
+     span[i].g=(uint8_t)(span[i].g*self->_alpha+0.5f);
+     span[i].b=(uint8_t)(span[i].b*self->_alpha+0.5f);
+     span[i].a=(uint8_t)(span[i].a*self->_alpha+0.5f);
+    }
+   }
+   return result;
+}
+
+static int O2PaintAlphaReadSpan_largb32f_PRE(O2Paint *selfX,int x,int y,O2argb32f *span,int length){
+   O2Paint_alpha *self=(O2Paint_alpha *)selfX;
+   int result=self->_base->_paint_largb32f_PRE(self->_base,x,y,span,length);
+
+   if(result>0){
+    int i;
+    for(i=0;i<result;i++){
+     span[i].r*=self->_alpha;
+     span[i].g*=self->_alpha;
+     span[i].b*=self->_alpha;
+     span[i].a*=self->_alpha;
+    }
+   }
+   return result;
+}
+
+@implementation O2Paint_alpha
+
+- initWithPaint:(O2Paint *)paint alpha:(O2Float)alpha {
+   _base=O2PaintRetain(paint);
+   _alpha=alpha;
+   isOpaque=false;
+   _paint_largb8u_PRE=O2PaintAlphaReadSpan_largb8u_PRE;
+   _paint_largb32f_PRE=O2PaintAlphaReadSpan_largb32f_PRE;
+   return self;
+}
+
+- (void)dealloc {
+   O2PaintRelease(_base);
+   [super dealloc];
+}
+
+@end
+

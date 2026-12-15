@@ -147,6 +147,7 @@ typedef void (*O2ContextShowGlyphsFunction)(O2ContextRef, SEL, const O2Glyph *, 
 - (O2Surface *)createSurfaceWithWidth:(size_t)width height:(size_t)height;
 
 - (void)beginTransparencyLayerWithInfo:(NSDictionary *)unused;
+- (void)beginTransparencyLayerWithRect:(O2Rect)rect info:(NSDictionary *)unused;
 - (void)endTransparencyLayer;
 
 O2ColorRef O2ContextStrokeColor(O2ContextRef self);
@@ -209,6 +210,7 @@ void O2ContextSetAllowsFontSubpixelQuantization(O2ContextRef self, BOOL yesOrNo)
 
 // layers
 void O2ContextBeginTransparencyLayer(O2ContextRef self, NSDictionary *unused);
+void O2ContextBeginTransparencyLayerWithRect(O2ContextRef self, O2Rect rect, NSDictionary *unused);
 void O2ContextEndTransparencyLayer(O2ContextRef self);
 
 // path

@@ -48,6 +48,10 @@ void CGContextBeginTransparencyLayer(CGContextRef context,CFDictionaryRef unused
    O2ContextBeginTransparencyLayer(context,(NSDictionary *)unused);
 }
 
+void CGContextBeginTransparencyLayerWithRect(CGContextRef context,CGRect rect,CFDictionaryRef unused) {
+   O2ContextBeginTransparencyLayerWithRect(context,rect,(NSDictionary *)unused);
+}
+
 void CGContextEndTransparencyLayer(CGContextRef context) {
    O2ContextEndTransparencyLayer(context);
 }
