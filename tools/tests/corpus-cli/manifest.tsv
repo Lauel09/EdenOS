@@ -108,3 +108,4 @@ du	/usr/bin/du
 pax	/bin/pax
 test	/bin/test
 link	/bin/link
+arch	/usr/bin/arch

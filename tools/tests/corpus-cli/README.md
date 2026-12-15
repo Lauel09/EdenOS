@@ -1,8 +1,8 @@
 # corpus-cli
 - stage.sh: copies the binaries in manifest.tsv (fat, unmodified bytes) into the output bin dir plus a sha256.txt; also makes hostlinks symlinks to the originals. Default output out/corpus-cli.
 - Host expected output must run via hostlinks: macOS AMFI SIGKILLs copies of platform binaries outside their system paths (verified 2026-12-12 with /usr/bin/uname copies; symlinks to the originals run). Inside the ravynOS guest cs_process_enforcement is off, so real copies are staged and run.
-- run.sh: deterministic cases, same script on host and guest. Env CORPUS_BIN (bin dir), CORPUS_WORK (scratch dir, default /tmp/corpus-work). 110 binaries, 150 cases (2026-12-14, LC_ALL=C).
-- arch is not in the manifest: host /usr/bin/arch prints "arm64" without a trailing newline, the same staged copy printed "arm64\n" in the guest (open, see Docs/compat/C95.md). uname -m covers the machine string.
+- run.sh: deterministic cases, same script on host and guest. Env CORPUS_BIN (bin dir), CORPUS_WORK (scratch dir, default /tmp/corpus-work). 111 binaries, 151 cases (2026-12-15, LC_ALL=C).
+- arch is in the manifest: Apple /usr/bin/arch checks isatty(STDIN_FILENO), so run() redirects < /dev/null for deterministic host/guest parity ("arm64", 5 bytes).
 - Host expected: tools/tests/corpus-cli/corpus.host.txt. Guest: compare case-by-case against it; known-variable fields are excluded by case design.
 - xz comes from /opt/homebrew/bin/xz (pure arm64) because macOS 26 ships no /usr/bin/xz.
 - compare.py: per-case differential (PASS/DIFF/MISSING + first differing line) for host vs guest corpus output; run: python3 tools/tests/corpus-cli/compare.py corpus.host.txt guest.txt

@@ -19,6 +19,9 @@ CASE-END uname-s rc=0
 CASE-BEGIN uname-m
 | arm64
 CASE-END uname-m rc=0
+CASE-BEGIN arch
+| arm64|5
+CASE-END arch rc=0
 CASE-BEGIN uname-p
 | arm
 CASE-END uname-p rc=0

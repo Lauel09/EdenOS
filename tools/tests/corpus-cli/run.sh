@@ -34,7 +34,7 @@ run() {
 	name=$1
 	shift
 	echo "CASE-BEGIN $name"
-	"$@" > "$WORK/.out" 2> "$WORK/.err"
+	"$@" < /dev/null > "$WORK/.out" 2> "$WORK/.err"
 	rc=$?
 	sed 's/^/| /' "$WORK/.out"
 	grep -v '^\[EDEN-UNIMPL\]' "$WORK/.err" | sed 's/^/|ERR| /'
@@ -47,6 +47,7 @@ run env "$BIN/env" -i CORPUS=1
 run env-two "$BIN/env" -i A=1 B=2
 run uname-s "$BIN/uname" -s
 run uname-m "$BIN/uname" -m
+run arch sh -c 'printf "%s|%s\n" "$("$1")" "$("$1" | wc -c | tr -d " ")"' _ "$BIN/arch"
 run uname-p "$BIN/uname" -p
 run tar-list sh -c 'LC_ALL=C "$1" -cf a.tar f.txt sub/g.txt && LC_ALL=C "$1" -tf a.tar' _ "$BIN/tar"
 run tar-extract sh -c 'LC_ALL=C "$1" -cf b.tar f.txt sub && mkdir x && cd x && LC_ALL=C "$1" -xf ../b.tar && cat f.txt' _ "$BIN/tar"
