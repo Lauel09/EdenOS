@@ -1,5 +1,6 @@
 # Changelog
 ## 2026-12-15 - B56 gate PASS: Security breadth 15 (SecTrustCopyResult multi-failure collection, CopyValues extension tails, SecKeyGenerateSymmetric/CreateFromData symmetric keys, SecIdentity sentinel -25300; 1978-line host golden, warm PASS x2)
+## 2026-12-15 - C115 gate PASS: libsystem_c breadth 9 (unlocked stdio, _l printf/scanf completions, plain wide regex, devname console synth, getsgroups_np/getwgroups_np EOPNOTSUPP; host 162/162, warm 20/20 incl C114/C112/C110 regressions)
 ## 2026-12-15 - F85 gate PASS: IOSurface breadth 8 (timestamps/YCbCr/subsample storage, boolean creation keys, base-key protections, component arrays, plane BitsPerElement, child surfaces, ownership validation, XPC mach-send; 118 host-golden checks, warm 1/1)
 ## 2026-12-15 - C114 gate PASS: libsystem_c breadth 8 (*_l surface, entropy/identity; arc4random_uniform(0)==0 fix; 596 host + warm 16/16 incl C112/C110 regressions)
 ## 2026-12-15 - K13 gate PASS: IOHIDFamily arm64 builds from tree (-F Frameworks in arm64 blocks, x86_64 untouched) + 17-kext sweep rebuilt/staged; K13-gate PASS, REQ-RUN cold 7/7 x2 (kernelcache 7df7ff16)
