@@ -100,7 +100,7 @@ struct __SecCertificate {
     bool hasKU;
     uint8_t kuByte0;
     bool hasEKU;
-    uint32_t ekuMask; /* 1 serverAuth 2 clientAuth 4 codeSigning 8 emailProtection 16 timeStamping 32 OCSPSigning 64 anyEKU */
+    uint32_t ekuMask; /* 1 serverAuth 2 clientAuth 4 codeSigning 8 emailProtection 16 timeStamping 32 OCSPSigning 64 anyEKU 128 SGC-MS 256 SGC-NS */
     char **sanDns;
     int sanCount;
     char **sanIps;
@@ -158,6 +158,13 @@ struct __SecTrust {
     OSStatus evalStatus;
     CFIndex evalResult;
     bool temporalFail;
+    struct {
+        const char *name;
+        int cssmCode;
+        OSStatus status;
+        int subtype;
+    } fails[16][8];
+    int failCount[16];
     double evalAbsTime;
     uint32_t options;
     bool fetchSet;

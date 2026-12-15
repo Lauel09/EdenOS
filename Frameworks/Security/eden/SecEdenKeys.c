@@ -38,6 +38,10 @@ struct __SecKey {
     uint8_t *ecY;
     CFIndex ecCoordLen;
     uint8_t *ecPriv;
+    uint8_t *symKey;
+    CFIndex symLen;
+    int symBits;
+    bool symFromData;
     bool permanent;
     bool fromCert;
 };
@@ -61,7 +65,7 @@ static uint8_t *dupb(const uint8_t *p, CFIndex n) {
 static void key_finalize(CFTypeRef cf) {
     struct __SecKey *k = (struct __SecKey *)cf;
     free(k->n); free(k->e); free(k->d); free(k->p); free(k->q);
-    free(k->ecX); free(k->ecY); free(k->ecPriv);
+    free(k->ecX); free(k->ecY); free(k->ecPriv); free(k->symKey);
 }
 
 static void identity_finalize(CFTypeRef cf) {
@@ -347,6 +351,10 @@ CFDataRef SecKeyCopyExternalRepresentation(SecKeyRef key, CFErrorRef *error) {
         CFDataRef d = CFDataCreate(kCFAllocatorDefault, buf, total);
         free(buf);
         return d;
+    }
+    if (k->kind == 3) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -67747, NULL);
+        return NULL;
     }
     if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
     return NULL;
@@ -802,6 +810,28 @@ CFDictionaryRef SecKeyCopyAttributes(SecKeyRef key) {
     } else if (k->kind == 2) {
         bits = k->ecCurve == SEC_EC_P256 ? 256 : k->ecCurve == SEC_EC_P384 ? 384 : 521;
         CFDictionarySetValue(d, kSecAttrKeyType, kSecAttrKeyTypeEC);
+    } else if (k->kind == 3) {
+        CFDictionarySetValue(d, kSecClass, kSecClassKey);
+        CFNumberRef sbn = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongType, &(long){(long)k->symBits});
+        if (sbn) { CFDictionarySetValue(d, kSecAttrKeySizeInBits, sbn); CFDictionarySetValue(d, kSecAttrEffectiveKeySize, sbn); CFRelease(sbn); }
+        CFBooleanRef can = k->symFromData ? kCFBooleanFalse : kCFBooleanTrue;
+        CFDictionarySetValue(d, kSecAttrIsPermanent, kCFBooleanFalse);
+        CFDictionarySetValue(d, kSecAttrIsExtractable, kCFBooleanTrue);
+        CFDictionarySetValue(d, kSecAttrIsSensitive, kCFBooleanFalse);
+        CFDictionarySetValue(d, kSecAttrCanEncrypt, can);
+        CFDictionarySetValue(d, kSecAttrCanDecrypt, can);
+        CFDictionarySetValue(d, kSecAttrCanDerive, kCFBooleanFalse);
+        CFDictionarySetValue(d, kSecAttrCanSign, can);
+        CFDictionarySetValue(d, kSecAttrCanVerify, can);
+        CFDictionarySetValue(d, kSecAttrCanWrap, can);
+        CFDictionarySetValue(d, kSecAttrCanUnwrap, can);
+        CFDictionarySetValue(d, CFSTR("asen"), kCFBooleanFalse);
+        CFDictionarySetValue(d, CFSTR("modi"), kCFBooleanFalse);
+        CFDictionarySetValue(d, CFSTR("next"), kCFBooleanFalse);
+        CFDictionarySetValue(d, CFSTR("snrc"), kCFBooleanFalse);
+        CFDictionarySetValue(d, CFSTR("priv"), kCFBooleanFalse);
+        CFDictionarySetValue(d, CFSTR("vyrc"), kCFBooleanFalse);
+        return d;
     } else {
         CFRelease(d);
         return NULL;
@@ -1205,6 +1235,7 @@ size_t SecKeyGetBlockSize(SecKeyRef key) {
     struct __SecKey *k = (struct __SecKey *)key;
     if (k->kind == 1) return (size_t)k->nLen;
     if (k->kind == 2) return (size_t)k->ecCoordLen;
+    if (k->kind == 3) return (size_t)k->symLen;
     return 0;
 }
 
@@ -2038,18 +2069,61 @@ void SecKeyGeneratePairAsync(CFDictionaryRef parameters, dispatch_queue_t delive
     if (priv) CFRelease(priv);
 }
 
+static bool param_cfstring_eq(CFDictionaryRef params, CFStringRef key, CFStringRef value) {
+    CFStringRef v = params ? (CFStringRef)CFDictionaryGetValue(params, key) : NULL;
+    return v && CFGetTypeID(v) == CFStringGetTypeID() && CFEqual(v, value);
+}
+
+static SecKeyRef sym_key_new(const uint8_t *bytes, CFIndex len, bool fromData) {
+    SecKeyRef k = key_new();
+    if (!k) return NULL;
+    k->kind = 3;
+    k->symKey = dupb(bytes, len);
+    if (!k->symKey && len > 0) { CFRelease(k); return NULL; }
+    k->symLen = len;
+    k->symBits = (int)(len * 8);
+    k->symFromData = fromData;
+    return k;
+}
+
 SecKeyRef SecKeyGenerateSymmetric(CFDictionaryRef parameters, CFErrorRef *error) {
-    (void)parameters;
-    if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_UNIMPL, NULL);
-    sec_unimpl_once("SecKeyGenerateSymmetric");
-    return NULL;
+    if (!parameters) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        return NULL;
+    }
+    bool isAES = !CFDictionaryGetValue(parameters, kSecAttrKeyType) || param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyTypeAES);
+    bool isDES = param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyTypeDES) || param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyType3DES);
+    if (!isAES && !isDES) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -67737, NULL);
+        return NULL;
+    }
+    long bits = 128;
+    CFNumberRef bn = (CFNumberRef)CFDictionaryGetValue(parameters, kSecAttrKeySizeInBits);
+    if (bn && CFGetTypeID(bn) == CFNumberGetTypeID()) CFNumberGetValue(bn, kCFNumberLongType, &bits);
+    if (!isAES || (bits != 128 && bits != 192 && bits != 256)) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -67735, NULL);
+        return NULL;
+    }
+    uint8_t buf[32];
+    arc4random_buf(buf, (size_t)(bits / 8));
+    return sym_key_new(buf, bits / 8, false);
 }
 
 SecKeyRef SecKeyCreateFromData(CFDictionaryRef parameters, CFDataRef keyData, CFErrorRef *error) {
-    (void)parameters; (void)keyData;
-    if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_UNIMPL, NULL);
-    sec_unimpl_once("SecKeyCreateFromData");
-    return NULL;
+    if (!parameters || !keyData) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        return NULL;
+    }
+    bool isSym = !CFDictionaryGetValue(parameters, kSecAttrKeyType) ||
+        param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyTypeAES) ||
+        param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyTypeDES) ||
+        param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyType3DES);
+    if (!isSym) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_UNIMPL, NULL);
+        sec_unimpl_once("SecKeyCreateFromData asymmetric");
+        return NULL;
+    }
+    return sym_key_new(CFDataGetBytePtr(keyData), CFDataGetLength(keyData), true);
 }
 
 /* B55: SecIdentity preferences (in-process store, mirroring host per-app URI scope). */
@@ -2091,9 +2165,8 @@ SecIdentityRef sec_identity_preferred_lookup(CFStringRef name) {
 
 OSStatus SecIdentityCopyPreference(CFStringRef name, uint32_t keyUsage, CFArrayRef validIssuers, SecIdentityRef *identity) {
     (void)validIssuers;
-    if (!identity) return ERR_PARAM;
-    *identity = NULL;
-    if (!name) return ERR_PARAM;
+    if (!identity) return ERR_NOT_FOUND;
+    if (!name) return ERR_NOT_FOUND;
     CFStringRef key = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("%@#%u"), name, (unsigned)keyUsage);
     CFMutableDictionaryRef store = identity_pref_store(true);
     CFTypeRef v = key && store ? CFDictionaryGetValue(store, key) : NULL;

@@ -635,10 +635,61 @@ static void fail_trust(SecTrustRef t, OSStatus status, CFIndex result) {
     t->evalResult = result;
 }
 
+/* Subtype ranks follow SecTrustInternal.h SecTrustErrorSubType order (lower wins). */
+#define SUBTYPE_BLOCKED 0
+#define SUBTYPE_COMPLIANCE 5
+#define SUBTYPE_TRUST 7
+#define SUBTYPE_USAGE 8
+#define SUBTYPE_NAME 9
+#define SUBTYPE_EXPIRED 10
+
+static void add_fail(SecTrustRef t, CFIndex certIx, const char *name, int cssmCode, OSStatus status, int subtype) {
+    if (certIx < 0 || certIx >= 16) return;
+    for (int i = 0; i < t->failCount[certIx]; i++) {
+        if (!strcmp(t->fails[certIx][i].name, name)) return;
+    }
+    if (t->failCount[certIx] >= 8) return;
+    int n = t->failCount[certIx]++;
+    t->fails[certIx][n].name = name;
+    t->fails[certIx][n].cssmCode = cssmCode;
+    t->fails[certIx][n].status = status;
+    t->fails[certIx][n].subtype = subtype;
+}
+
+static bool der_in_default_roots(SecCertificateRef c) {
+    if (!c || !c->der) return false;
+    const uint8_t *cd = CFDataGetBytePtr(c->der);
+    CFIndex cl = CFDataGetLength(c->der);
+    CFIndex n = 0;
+    SecCertificateRef *roots = sec_default_roots(&n);
+    for (CFIndex i = 0; i < n; i++) {
+        if (roots[i] && roots[i]->der && CFDataGetLength(roots[i]->der) == cl && !memcmp(CFDataGetBytePtr(roots[i]->der), cd, cl)) return true;
+    }
+    return false;
+}
+
+static bool validity_period_too_long(SecTrustRef t, SecCertificateRef leaf) {
+    int64_t period = leaf->notAfter - leaf->notBefore;
+    double nbCF = (double)leaf->notBefore - 978307200.0;
+    bool systemRoot = t->chainComplete && t->chainCount > 0 &&
+        der_in_default_roots(t->chain[t->chainCount - 1]) &&
+        !der_in_anchors(t, t->chain[t->chainCount - 1], false);
+    if (systemRoot) {
+        int64_t maxPeriod;
+        if (nbCF < 489024000.0) maxPeriod = (int64_t)60 * 60 * 24 * (365 * 5 + 2) + 3600;
+        else if (nbCF < 541555200.0) maxPeriod = (int64_t)60 * 60 * 24 * (365 * 3 + 2 * 31 + 30 + 1) + 3600;
+        else maxPeriod = (int64_t)60 * 60 * 24 * 825 + 3600;
+        return period > maxPeriod;
+    }
+    if (nbCF > 583628400.0) return period > (int64_t)60 * 60 * 24 * 825 + 3600;
+    return false;
+}
+
 static void evaluate_core(SecTrustRef t) {
     build_chain(t);
     t->evalStatus = 0;
     t->evalResult = 4;
+    for (int i = 0; i < 16; i++) t->failCount[i] = 0;
     double cfnow = t->verifyDate ? CFDateGetAbsoluteTime(t->verifyDate) : CFAbsoluteTimeGetCurrent();
     int64_t epoch = (int64_t)(cfnow + 978307200.0);
     bool allowExpired = (t->options & 0x1u) != 0;
@@ -650,53 +701,70 @@ static void evaluate_core(SecTrustRef t) {
         if (allowExpired || (isAnchor && allowExpiredRoot)) continue;
         if (epoch < c->notBefore || epoch > c->notAfter) { t->temporalFail = true; break; }
     }
+    if (t->temporalFail) add_fail(t, 0, "TemporalValidity", -2147409654, ERR_CERT_EXPIRED, SUBTYPE_EXPIRED);
     if (!t->chainComplete) {
         SecCertificateRef leaf = t->chainCount > 0 ? t->chain[0] : NULL;
         bool selfIssuedLeaf = leaf && name_equal(leaf->subject, leaf->subjectLen, leaf->issuer, leaf->issuerLen);
         SecCertificateRef last = t->chainCount > 0 ? t->chain[t->chainCount - 1] : NULL;
         bool selfIssuedRoot = last && name_equal(last->subject, last->subjectLen, last->issuer, last->issuerLen);
-        /* AnchorTrusted vs MissingIntermediate (SecPolicyChecks.list). */
-        fail_trust(t, (selfIssuedLeaf || selfIssuedRoot) ? ERR_NOT_TRUSTED : ERR_CREATE_CHAIN, 5);
-        return;
+        if (selfIssuedLeaf || selfIssuedRoot) add_fail(t, 0, "AnchorTrusted", -2147409622, ERR_NOT_TRUSTED, SUBTYPE_TRUST);
+        else add_fail(t, 0, "MissingIntermediate", -2147409622, ERR_CREATE_CHAIN, SUBTYPE_TRUST);
     }
-    if (t->temporalFail) { fail_trust(t, ERR_CERT_EXPIRED, 5); return; }
     for (CFIndex i = 1; i < t->chainCount; i++) {
         SecCertificateRef issuer = t->chain[i];
-        if (issuer->hasBC && !issuer->isCA) { fail_trust(t, ERR_NO_BASIC_CONSTRAINTS_CA, 5); return; }
-        if (issuer->hasKU && !(issuer->kuByte0 & 0x04)) { fail_trust(t, ERR_INVALID_KEY_USAGE, 5); return; }
+        if (issuer->hasBC && !issuer->isCA) add_fail(t, i, "BasicConstraintsCA", -2147408893, ERR_NO_BASIC_CONSTRAINTS_CA, SUBTYPE_COMPLIANCE);
+        if (issuer->hasKU && !(issuer->kuByte0 & 0x04)) add_fail(t, i, "KeyUsage", -2147408890, ERR_INVALID_KEY_USAGE, SUBTYPE_USAGE);
         if (issuer->hasBC && issuer->bcPathLen >= 0) {
             CFIndex below = 0;
             for (CFIndex j = 1; j < i; j++) below++;
-            if (below > issuer->bcPathLen) { fail_trust(t, ERR_PATH_LEN, 5); return; }
+            if (below > issuer->bcPathLen) add_fail(t, i, "BasicConstraintsPathLen", -2147408887, ERR_PATH_LEN, SUBTYPE_COMPLIANCE);
         }
     }
-    if (t->policies) {
+    if (t->policies && t->chainCount > 0) {
         CFIndex pn = CFArrayGetCount(t->policies);
         for (CFIndex i = 0; i < pn; i++) {
             SecPolicyRef p = (SecPolicyRef)CFArrayGetValueAtIndex(t->policies, i);
             if (!p || (p->magic != SEC_MAGIC_POLICY && CFGetTypeID(p) != SecPolicyGetTypeID())) continue;
-            if (p->kind == 1 && t->chainCount > 0) {
-                SecCertificateRef leaf = t->chain[0];
-                if (leaf->hasBC && leaf->isCA && !(t->options & 0x2u)) { fail_trust(t, ERR_CERT_IS_CA, 5); return; }
-                if (leaf->hasEKU && !(leaf->ekuMask & 64u)) {
-                    uint32_t need = p->server ? 1u : 2u;
-                    if (!(leaf->ekuMask & need)) { fail_trust(t, ERR_INVALID_EKU, 5); return; }
-                }
-                if (leaf->hasKU) {
-                    bool kuok = p->server ? ((leaf->kuByte0 & 0x80) || (leaf->kuByte0 & 0x20)) : (leaf->kuByte0 & 0x80);
-                    if (!kuok) { fail_trust(t, ERR_INVALID_KEY_USAGE, 5); return; }
-                }
+            if (p->kind != 1) continue;
+            SecCertificateRef leaf = t->chain[0];
+            if (leaf->hasEKU && !(leaf->ekuMask & 64u)) {
+                uint32_t need = p->server ? 1u : 2u;
+                bool ok = (leaf->ekuMask & need) != 0 || (p->server && (leaf->ekuMask & 384u) != 0);
+                if (!ok) add_fail(t, 0, "ExtendedKeyUsage", -2147408889, ERR_INVALID_EKU, SUBTYPE_USAGE);
             }
-            if (p->kind == 1 && t->chainCount > 0 && t->chain[0]->notAfter - t->chain[0]->notBefore > (int64_t)398 * 86400) { fail_trust(t, ERR_CERT_VALIDITY_TOO_LONG, 5); return; }
-            if (p->kind == 1 && p->hostname) {
-                SecCertificateRef leaf = t->chain[0];
+            if (leaf->hasKU) {
+                bool kuok = p->server ? ((leaf->kuByte0 & 0x80) || (leaf->kuByte0 & 0x20)) : (leaf->kuByte0 & 0x80);
+                if (!kuok) add_fail(t, 0, "KeyUsage", -2147408890, ERR_INVALID_KEY_USAGE, SUBTYPE_USAGE);
+            }
+            if (p->server) {
+                if (validity_period_too_long(t, leaf))
+                    add_fail(t, 0, "OtherTrustValidityPeriod", -2147409651, ERR_CERT_VALIDITY_TOO_LONG, SUBTYPE_COMPLIANCE);
+                if (!(leaf->ekuMask & 1u))
+                    add_fail(t, 0, "ServerAuthEKU", -2147408889, ERR_INVALID_EKU, SUBTYPE_USAGE);
+            }
+            if (p->hostname) {
                 bool ok = false;
                 for (int s = 0; s < leaf->sanCount; s++) if (hostname_matches(leaf->sanDns[s], p->hostname)) ok = true;
                 for (int s = 0; s < leaf->sanIpCount; s++) if (hostname_matches(leaf->sanIps[s], p->hostname)) ok = true;
                 if (!ok && leaf->sanCount == 0 && leaf->cn) ok = hostname_matches(leaf->cn, p->hostname);
-                if (!ok) { fail_trust(t, ERR_NAME_MISMATCH, 5); return; }
+                if (!ok) add_fail(t, 0, "SSLHostname", -2147408896, ERR_NAME_MISMATCH, SUBTYPE_NAME);
             }
         }
+    }
+    int bestSubtype = 99;
+    for (CFIndex ci = 0; ci < t->chainCount && ci < 16; ci++) {
+        for (int fi = 0; fi < t->failCount[ci]; fi++) {
+            if (t->fails[ci][fi].subtype < bestSubtype) {
+                bestSubtype = t->fails[ci][fi].subtype;
+                t->evalStatus = t->fails[ci][fi].status;
+            }
+        }
+    }
+    if (t->chainCount == 0) {
+        t->evalStatus = ERR_CREATE_CHAIN;
+        t->evalResult = 5;
+    } else if (bestSubtype != 99) {
+        t->evalResult = 5;
     }
 }
 
@@ -936,13 +1004,13 @@ CFArrayRef SecTrustCopyProperties(SecTrustRef trust) {
     return out;
 }
 
-static int trust_status_code(OSStatus st) {
-    switch (st) {
-    case ERR_NOT_TRUSTED: return -2147409622;
-    case ERR_CERT_EXPIRED:
-    case ERR_CERT_NOT_YET: return -2147409654;
-    default: return (int)st;
+static int trust_fail_code(struct __SecTrust *t, CFIndex certIx, CFStringRef name) {
+    char buf[96];
+    if (!CFStringGetCString(name, buf, sizeof buf, kCFStringEncodingUTF8)) return (int)t->evalStatus;
+    for (int i = 0; i < t->failCount[certIx]; i++) {
+        if (!strcmp(t->fails[certIx][i].name, buf)) return t->fails[certIx][i].cssmCode;
     }
+    return (int)t->evalStatus;
 }
 
 CFDictionaryRef SecTrustCopyResult(SecTrustRef trust) {
@@ -963,24 +1031,38 @@ CFDictionaryRef SecTrustCopyResult(SecTrustRef trust) {
         for (CFIndex i = 0; i < n; i++) {
             CFMutableDictionaryRef dd = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
             if (!dd) continue;
-            if (i == 0 && t->evalStatus != 0) {
-                CFMutableArrayRef codes = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-                if (codes) {
-                    if (t->temporalFail) {
-                        int c = -2147409654;
-                        CFNumberRef cn = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &c);
-                        if (cn) { CFArrayAppendValue(codes, cn); CFRelease(cn); }
+            if (i < 16 && t->failCount[i] > 0) {
+                static const char *const checkOrder[] = {
+                    "SSLHostname", "TemporalValidity", "KeyUsage", "ExtendedKeyUsage",
+                    "BasicConstraintsCA", "BasicConstraintsPathLen",
+                    "AnchorTrusted", "MissingIntermediate",
+                    "OtherTrustValidityPeriod", "ServerAuthEKU",
+                };
+                CFMutableDictionaryRef checkdict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                for (size_t oi = 0; oi < sizeof checkOrder / sizeof checkOrder[0]; oi++) {
+                    for (int fi = 0; fi < t->failCount[i]; fi++) {
+                        if (strcmp(t->fails[i][fi].name, checkOrder[oi])) continue;
+                        CFStringRef nm = CFStringCreateWithCString(kCFAllocatorDefault, t->fails[i][fi].name, kCFStringEncodingUTF8);
+                        if (nm) {
+                            if (checkdict) CFDictionarySetValue(checkdict, nm, kCFBooleanFalse);
+                            CFDictionarySetValue(dd, nm, kCFBooleanFalse);
+                            CFRelease(nm);
+                        }
                     }
-                    if (!t->chainComplete || !t->temporalFail) {
-                        int c = trust_status_code(t->evalStatus);
-                        CFNumberRef cn = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &c);
-                        if (cn) { CFArrayAppendValue(codes, cn); CFRelease(cn); }
-                    }
-                    CFDictionarySetValue(dd, CFSTR("StatusCodes"), codes);
-                    CFRelease(codes);
                 }
-                if (!t->chainComplete) CFDictionarySetValue(dd, CFSTR("AnchorTrusted"), kCFBooleanFalse);
-                if (t->temporalFail) CFDictionarySetValue(dd, CFSTR("TemporalValidity"), kCFBooleanFalse);
+                CFMutableArrayRef codes = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+                if (codes && checkdict) {
+                    const void *keys[8];
+                    CFDictionaryGetKeysAndValues(checkdict, keys, NULL);
+                    for (int fi = 0; fi < t->failCount[i]; fi++) {
+                        int c = trust_fail_code(t, i, (CFStringRef)keys[fi]);
+                        CFNumberRef cn = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &c);
+                        if (cn) { CFArrayAppendValue(codes, cn); CFRelease(cn); }
+                    }
+                    if (CFArrayGetCount(codes) > 0) CFDictionarySetValue(dd, CFSTR("StatusCodes"), codes);
+                }
+                if (codes) CFRelease(codes);
+                if (checkdict) CFRelease(checkdict);
             }
             CFArrayAppendValue(details, dd);
             CFRelease(dd);
