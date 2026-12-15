@@ -406,6 +406,23 @@ static void parse_png(const unsigned char *p, CFIndex len, pnginfo *out)
     }
 }
 
+static BOOL apng_frame_closed(const unsigned char *p, CFIndex len, unsigned index)
+{
+    if (len < 8 || memcmp(p, "\x89PNG\r\n\x1a\n", 8)) return NO;
+    CFIndex pos = 8; unsigned fctlSeen = 0;
+    while (pos + 12 <= len) {
+        uint32_t clen = be32(p + pos);
+        const unsigned char *type = p + pos + 4;
+        if (pos + 12 + (CFIndex)clen > len) break;
+        if (!memcmp(type, "fcTL", 4) && clen >= 26) fctlSeen++;
+        else if (!memcmp(type, "IEND", 4)) return YES;
+        pos += 12 + clen;
+    }
+    /* Host keeps frame k incomplete until the next frame's fcTL (or IEND)
+       proves its data ended. */
+    return fctlSeen > index + 1;
+}
+
 /* ---------- APNG (animated PNG) ---------- */
 #define APNG_MAX_FRAMES 128
 typedef struct {
@@ -1220,8 +1237,26 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     if (_incremental && !_final && f96_is_gif_type(_sigType) && index >= (unsigned)f96_gif_avail_frames(_data)) return NO;
     if (_decodedTried && _decodedIndex == index) return _decodedOK;
     _decodedTried = YES; _decodedIndex = index; _decodedOK = NO;
+    apnginfo ai;
+    ai.ok = NO;
+    BOOL isPng = NO;
+    if (_data && _sigType && [(NSString *)_sigType isEqualToString:@"public.png"]) {
+        isPng = YES;
+        parse_apng(CFDataGetBytePtr(_data), CFDataGetLength(_data), &ai);
+        /* Host keeps an APNG frame incomplete until the next frame's
+           fcTL (or IEND) proves its data ended, even when zlib already
+           yields a full frame. */
+        if (ai.ok && !apng_frame_closed(CFDataGetBytePtr(_data), CFDataGetLength(_data), index))
+            return NO;
+    }
     if (_src && index < [_src count]) {
         CGImageRef img = [_src createImageAtIndex:index options:NULL];
+        if (img) { _decodedOK = YES; CGImageRelease(img); }
+    }
+    if (!_decodedOK && isPng && ai.ok) {
+        /* APNG frames decode outside O2ImageSource, so the cached
+           decodability check must try the same path the public decode uses. */
+        CGImageRef img = apng_decode_image(CFDataGetBytePtr(_data), CFDataGetLength(_data), index);
         if (img) { _decodedOK = YES; CGImageRelease(img); }
     }
     return _decodedOK;
@@ -1244,7 +1279,7 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     CFIndex dlen = _data ? CFDataGetLength(_data) : 0;
     if (!_sigType) {
         if (dlen == 0 && _updates == 0) return kCGImageStatusUnexpectedEOF;
-        if (dlen < 8) return kCGImageStatusReadingHeader;
+        if (dlen < 5) return kCGImageStatusReadingHeader;
         return kCGImageStatusUnknownType;
     }
     if (dlen < 8) return kCGImageStatusReadingHeader;
@@ -1279,8 +1314,14 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     if (!_src && !isApng) {
         return nil;
     }
-    if (_incremental && !_final && ![self canDecodeAtIndex:(unsigned)index])
-        return nil;
+    if (_incremental && !_final) {
+        if (index >= [self count]) return nil;
+        /* Host returns a dictionary from the first header bytes on, but
+           fills per-image pixel properties only once the frame decodes. */
+        if (![self canDecodeAtIndex:(unsigned)index])
+            return CFDictionaryCreate(NULL, NULL, NULL, 0,
+                &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    }
     if (isApng && index >= ai.numFrames) return nil;
     if (!isApng && index >= [self count]) return nil;
     CFDictionaryRef base = (_src && index < [_src count]) ? [_src copyPropertiesAtIndex:index options:options] : NULL;

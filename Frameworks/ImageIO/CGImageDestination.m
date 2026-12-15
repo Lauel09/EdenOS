@@ -1213,6 +1213,9 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
                                 const f84exifextra *metaExtra, int metaOrientation)
 {
     if (!w || !image) return;
+    /* Host probe: an add after finalize leaves the sink untouched (and
+       must not touch the already-finalized Onyx2D destination). */
+    if (w->_finalized) return;
     w->_added++;
     CGImageRef img = image;
     CGImageRef scaled = NULL, flat = NULL;
