@@ -1,0 +1,45 @@
+attrs fsNumber=12345
+attrs fsFileNumber=678
+attrs extHidden=1
+attrs hfsCreator=0x74787421
+attrs hfsType=0x54455854
+attrs immutable=1
+attrs appendOnly=1
+attrs creationSame=1 creation=1000.0
+attrs ownerSame=1 owner=501
+attrs groupSame=1 group=20
+attrs size=-2
+attrs posix=420
+empty fsNumber=0 fsFileNumber=0 extHidden=0
+empty hfsCreator=0x0 hfsType=0x0 immutable=0 appendOnly=0
+empty creation=nil owner=nil group=nil size=0
+str fsNumber=99 extHidden=1 size=123 immutable=1
+write good=1
+  err=nil
+written len>0=1 xml=1
+written roundtrip=k=v n=3
+read good count=2 k=v
+  err=nil
+read missing r=nil
+  err=NSCocoaErrorDomain/260
+read bad r=nil
+  err=NSCocoaErrorDomain/259
+read array r=nil
+  err=NSCocoaErrorDomain/259
+write http=0
+  err=NSCocoaErrorDomain/518
+write nodir=0
+  err=NSCocoaErrorDomain/4
+init read count=2
+  err=nil
+ks class=NSSharedKeySet count=3
+ks key=a inrange=1 roundtrip=1
+ks key=b inrange=1 roundtrip=1
+ks key=c inrange=1 roundtrip=1
+ks distinct=1 dense=1
+ks absent=1
+md mutable=1 count=0
+md count=2 a=A z=Z b=nil
+md removed count=1 a=nil
+emptyks count=0 absent=1
+dupks count=2 a=1 b=1

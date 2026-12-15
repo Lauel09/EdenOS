@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSObject.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSDirectoryEnumerator.h>
+#import <CoreFoundation/CFBase.h>
 
 @class NSData, NSDate, NSError, NSURL;
 
@@ -50,6 +51,13 @@ FOUNDATION_EXPORT NSString *const NSFileSystemSize;
 FOUNDATION_EXPORT NSString *const NSFileSystemFreeSize;
 FOUNDATION_EXPORT NSString *const NSFileSystemNodes;
 FOUNDATION_EXPORT NSString *const NSFileSystemFreeNodes;
+FOUNDATION_EXPORT NSString *const NSFileSystemFileNumber;
+FOUNDATION_EXPORT NSString *const NSFileHFSCreatorCode;
+FOUNDATION_EXPORT NSString *const NSFileHFSTypeCode;
+FOUNDATION_EXPORT NSString *const NSFileImmutable;
+FOUNDATION_EXPORT NSString *const NSFileAppendOnly;
+FOUNDATION_EXPORT NSString *const NSFileOwnerAccountID;
+FOUNDATION_EXPORT NSString *const NSFileGroupOwnerAccountID;
 FOUNDATION_EXPORT NSString *NSFileTypeForHFSTypeCode(unsigned int hfsFileTypeCode);
 
 @interface NSFileManager : NSObject
@@ -151,11 +159,21 @@ FOUNDATION_EXPORT NSString *NSFileTypeForHFSTypeCode(unsigned int hfsFileTypeCod
 
 @end
 
-@interface NSDictionary (NSFileManager_fileAttributes)
+@interface NSDictionary (NSFileAttributes)
+- (unsigned long long)fileSize;
 - (NSDate *)fileModificationDate;
+- (NSString *)fileType;
 - (NSUInteger)filePosixPermissions;
 - (NSString *)fileOwnerAccountName;
 - (NSString *)fileGroupOwnerAccountName;
-- (NSString *)fileType;
-- (uint64_t)fileSize;
+- (NSInteger)fileSystemNumber;
+- (NSUInteger)fileSystemFileNumber;
+- (BOOL)fileExtensionHidden;
+- (OSType)fileHFSCreatorCode;
+- (OSType)fileHFSTypeCode;
+- (BOOL)fileIsImmutable;
+- (BOOL)fileIsAppendOnly;
+- (NSDate *)fileCreationDate;
+- (NSNumber *)fileOwnerAccountID;
+- (NSNumber *)fileGroupOwnerAccountID;
 @end

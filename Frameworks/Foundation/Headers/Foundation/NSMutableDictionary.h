@@ -13,6 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - initWithCapacity:(NSUInteger)capacity;
 
 + dictionaryWithCapacity:(NSUInteger)capacity;
++ dictionaryWithSharedKeySet:(id)keyset;
 
 - (void)setObject:object forKey:key;
 - (void)setObject:object forKeyedSubscript:key;

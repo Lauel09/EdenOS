@@ -379,7 +379,47 @@ stringByAppendingPathComponent:[files objectAtIndex:x]] paths:paths];
 }
 
 -(uint64_t)fileSize {
-   return [[self objectForKey:NSFileSize] unsignedLongLongValue];
+   return [[self objectForKey:NSFileSize] longLongValue];
+}
+
+-(NSInteger)fileSystemNumber {
+   return [[self objectForKey:NSFileSystemNumber] integerValue];
+}
+
+-(NSUInteger)fileSystemFileNumber {
+   return [[self objectForKey:NSFileSystemFileNumber] unsignedIntegerValue];
+}
+
+-(BOOL)fileExtensionHidden {
+   return [[self objectForKey:NSFileExtensionHidden] boolValue];
+}
+
+-(OSType)fileHFSCreatorCode {
+   return [[self objectForKey:NSFileHFSCreatorCode] unsignedLongValue];
+}
+
+-(OSType)fileHFSTypeCode {
+   return [[self objectForKey:NSFileHFSTypeCode] unsignedLongValue];
+}
+
+-(BOOL)fileIsImmutable {
+   return [[self objectForKey:NSFileImmutable] boolValue];
+}
+
+-(BOOL)fileIsAppendOnly {
+   return [[self objectForKey:NSFileAppendOnly] boolValue];
+}
+
+-(NSDate *)fileCreationDate {
+   return [self objectForKey:NSFileCreationDate];
+}
+
+-(NSNumber *)fileOwnerAccountID {
+   return [self objectForKey:NSFileOwnerAccountID];
+}
+
+-(NSNumber *)fileGroupOwnerAccountID {
+   return [self objectForKey:NSFileGroupOwnerAccountID];
 }
 
 @end

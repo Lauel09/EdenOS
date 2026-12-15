@@ -305,15 +305,17 @@ struct F53BlockLayout {
 - (id)init { return [self initWithKeys:NULL count:0]; }
 - (id)initWithKeys:(id *)keys count:(NSUInteger)count {
     if ((self = [super init])) {
-        _numKey = (unsigned)count;
-        _M = _numKey ? _numKey : 1;
         _factor = 1;
         NSMutableArray *list = [NSMutableArray arrayWithCapacity:count];
         NSMutableDictionary *index = [NSMutableDictionary dictionaryWithCapacity:count];
         for (NSUInteger i = 0; i < count; i++) {
+            if ([index objectForKey:keys[i]] != nil)
+                continue;
+            [index setObject:[NSNumber numberWithUnsignedInteger:[list count]] forKey:keys[i]];
             [list addObject:keys[i]];
-            [index setObject:[NSNumber numberWithUnsignedInteger:i] forKey:keys[i]];
         }
+        _numKey = (unsigned)[list count];
+        _M = _numKey ? _numKey : 1;
         _keys = [list copy];
         _index = [index copy];
         _rankTable = calloc(_M, sizeof(unsigned));
@@ -335,7 +337,7 @@ struct F53BlockLayout {
 - (BOOL)isEmpty { return [_keys count] == 0; }
 - (id)allKeys { return _keys; }
 - (id)keys { return _keys; }
-- (NSUInteger)indexForKey:(id)key { return [(NSNumber *)[_index objectForKey:key] unsignedIntegerValue]; }
+- (NSUInteger)indexForKey:(id)key { NSNumber *index = [_index objectForKey:key]; return index ? [index unsignedIntegerValue] : NSNotFound; }
 - (id)keyAtIndex:(NSUInteger)index { return index < [_keys count] ? [_keys objectAtIndex:index] : nil; }
 - (unsigned)M { return _M; }
 - (unsigned)factor { return _factor; }

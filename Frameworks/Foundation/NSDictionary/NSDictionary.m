@@ -21,7 +21,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedUnarchiver.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSURL.h>
+#import <Foundation/NSFileManager.h>
+#import <Foundation/FoundationErrors.h>
+#import <Foundation/NSError.h>
 #import <Foundation/NSAutoreleasePool.h>
+
+// NSSharedKeySet is implemented in CoreFoundation, which does not export the
+// class symbol; it can only be reached at runtime.
+@interface NSObject (F129SharedKeySet)
++ (id)keySetWithKeys:(NSArray *)keys;
+@end
 
 #import "../NSPropertyList/NSPropertyListWriter_vintage.h"
 
@@ -152,6 +161,41 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	}
 }
 
+-initWithContentsOfURL:(NSURL *)url error:(NSError **)error {
+   NSData *data=[NSData dataWithContentsOfURL:url options:0 error:NULL];
+
+   if(data==nil){
+    if(error!=NULL){
+     NSInteger code=NSFileReadUnknownError;
+
+     if([url isFileURL]){
+      NSString *path=[url path];
+      NSFileManager *manager=[NSFileManager defaultManager];
+
+      if(![manager fileExistsAtPath:path])
+       code=NSFileReadNoSuchFileError;
+      else if(![manager isReadableFileAtPath:path])
+       code=NSFileReadNoPermissionError;
+     }
+     *error=[NSError errorWithDomain:NSCocoaErrorDomain code:code
+       userInfo:[NSDictionary dictionaryWithObject:[url path] forKey:NSFilePathErrorKey]];
+    }
+    [self dealloc];
+    return nil;
+   }
+
+   id contents=[NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+
+   if(![contents isKindOfClass:[NSDictionary class]]){
+    if(error!=NULL)
+     *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadCorruptFileError userInfo:nil];
+    [self dealloc];
+    return nil;
+   }
+
+   return [self initWithDictionary:contents];
+}
+
 +dictionary {
    return [[[self allocWithZone:NULL] init] autorelease];
 }
@@ -209,6 +253,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 +dictionaryWithContentsOfURL:(NSURL *)url {
    return [[[self allocWithZone:NULL] initWithContentsOfURL:url] autorelease];
+}
+
++dictionaryWithContentsOfURL:(NSURL *)url error:(NSError **)error {
+   return [[[self allocWithZone:NULL] initWithContentsOfURL:url error:error] autorelease];
+}
+
++sharedKeySetForKeys:(NSArray *)keys {
+   return [NSClassFromString(@"NSSharedKeySet") keySetWithKeys:keys];
 }
 
 
@@ -519,6 +571,42 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return [self writeToFile:[url path] atomically:atomically];
 
    return NO;
+}
+
+-(BOOL)writeToURL:(NSURL *)url error:(NSError **)error {
+   if(![url isFileURL]){
+    if(error!=NULL)
+     *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnsupportedSchemeError userInfo:nil];
+    return NO;
+   }
+
+   NSString *path=[url path];
+   NSData *data=[NSPropertyListSerialization dataWithPropertyList:self format:NSPropertyListXMLFormat_v1_0 options:0 error:NULL];
+
+   if(data==nil){
+    if(error!=NULL)
+     *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:nil];
+    return NO;
+   }
+
+   if(![data writeToFile:path options:NSAtomicWrite error:NULL]){
+    if(error!=NULL){
+     NSInteger code=NSFileWriteUnknownError;
+     NSString *directory=[path stringByDeletingLastPathComponent];
+     NSFileManager *manager=[NSFileManager defaultManager];
+
+     if(![manager fileExistsAtPath:directory])
+      code=NSFileNoSuchFileError;
+     else if(![manager isWritableFileAtPath:directory])
+      code=NSFileWriteNoPermissionError;
+
+     *error=[NSError errorWithDomain:NSCocoaErrorDomain code:code
+       userInfo:[NSDictionary dictionaryWithObject:path forKey:NSFilePathErrorKey]];
+    }
+    return NO;
+   }
+
+   return YES;
 }
 
 -(NSString *)description {

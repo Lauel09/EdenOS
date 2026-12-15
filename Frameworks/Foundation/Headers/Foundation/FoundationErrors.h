@@ -19,5 +19,6 @@ enum {
     NSFileWriteUnknownError = 512,
     NSFileWriteNoPermissionError = 513,
     NSFileWriteFileExistsError = 516,
+    NSFileWriteUnsupportedSchemeError = 518,
     NSFileWriteOutOfSpaceError = 640,
 };

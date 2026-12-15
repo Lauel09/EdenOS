@@ -9,7 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSObject.h>
 #import <Foundation/NSEnumerator.h>
 
-@class NSArray, NSURL, NSSet;
+@class NSArray, NSURL, NSSet, NSError;
 
 @interface NSDictionary : NSObject <NSCoding, NSCopying, NSMutableCopying, NSFastEnumeration>
 
@@ -20,6 +20,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - initWithObjectsAndKeys:object, ...;
 - initWithContentsOfFile:(NSString *)path;
 - initWithContentsOfURL:(NSURL *)url;
+- initWithContentsOfURL:(NSURL *)url error:(NSError **)error;
 
 + dictionary;
 + dictionaryWithObjects:(id *)objects forKeys:(id *)keys count:(NSUInteger)count;
@@ -29,6 +30,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 + dictionaryWithObject:object forKey:key;
 + dictionaryWithContentsOfFile:(NSString *)path;
 + dictionaryWithContentsOfURL:(NSURL *)url;
++ dictionaryWithContentsOfURL:(NSURL *)url error:(NSError **)error;
++ sharedKeySetForKeys:(NSArray *)keys;
 
 - objectForKey:key;
 - objectForKeyedSubscript:key;
@@ -56,6 +59,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)atomically;
 - (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically;
+- (BOOL)writeToURL:(NSURL *)url error:(NSError **)error;
 
 - (NSString *)description;
 - (NSString *)descriptionInStringsFileFormat;

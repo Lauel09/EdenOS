@@ -50,6 +50,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [[[self allocWithZone:NULL] initWithCapacity:capacity] autorelease];
 }
 
++dictionaryWithSharedKeySet:(id)keyset {
+   return [[[self allocWithZone:NULL] initWithCapacity:[keyset count]] autorelease];
+}
+
 
 -(void)setObject:object forKey:aKey {
    //NSInvalidAbstractInvocation();
