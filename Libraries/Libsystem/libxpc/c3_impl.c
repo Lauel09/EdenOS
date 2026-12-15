@@ -1834,7 +1834,7 @@ xpc_session_cancel(xpc_session_t session)
 	if (ss->cancel_error != NULL) {
 		err = ss->cancel_error;
 	} else {
-		err = _xpc_rich_error_create("Session was canceled by the caller",
+		err = _xpc_rich_error_create("Session manually canceled",
 		    false);
 	}
 	sess_become_canceled((xpc_object_t)session, ss, err);
