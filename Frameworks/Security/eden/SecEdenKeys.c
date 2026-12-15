@@ -169,12 +169,16 @@ OSStatus SecCertificateCopyPublicKeyLegacy(SecCertificateRef cert, SecKeyRef *ke
 
 SecKeyRef SecTrustCopyPublicKey(SecTrustRef trust) {
     if (!trust) return NULL;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    if (t->magic == 0x5ec00003u && !t->evaluated) return NULL;
     SecCertificateRef leaf = SecTrustGetCertificateAtIndex(trust, 0);
     return leaf ? sec_key_create_from_cert(leaf) : NULL;
 }
 
 SecKeyRef SecTrustCopyKey(SecTrustRef trust) {
-    return SecTrustCopyPublicKey(trust);
+    if (!trust) return NULL;
+    SecCertificateRef leaf = SecTrustGetCertificateAtIndex(trust, 0);
+    return leaf ? sec_key_create_from_cert(leaf) : NULL;
 }
 
 SecKeyRef SecKeyCopyPublicKey(SecKeyRef key) {

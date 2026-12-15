@@ -432,7 +432,7 @@ OSStatus SecTrustCreateWithCertificates(CFTypeRef certificates, CFTypeRef polici
 }
 
 OSStatus SecTrustSetPolicies(SecTrustRef trust, CFTypeRef policies) {
-    if (!trust) return ERR_PARAM;
+    if (!trust || !policies) return ERR_PARAM;
     if (trust->policies) CFRelease(trust->policies);
     trust->policies = policies_array_from(policies);
     trust->evaluated = false;
@@ -1039,13 +1039,28 @@ CFDictionaryRef SecTrustCopyResult(SecTrustRef trust) {
                     "OtherTrustValidityPeriod", "ServerAuthEKU",
                 };
                 CFMutableDictionaryRef checkdict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                static const char *const codeOrder[] = {
+                    "SSLHostname", "TemporalValidity", "KeyUsage", "ExtendedKeyUsage",
+                    "BasicConstraintsCA", "BasicConstraintsPathLen",
+                    "AnchorTrusted", "MissingIntermediate",
+                    "ServerAuthEKU", "OtherTrustValidityPeriod",
+                };
                 for (size_t oi = 0; oi < sizeof checkOrder / sizeof checkOrder[0]; oi++) {
                     for (int fi = 0; fi < t->failCount[i]; fi++) {
                         if (strcmp(t->fails[i][fi].name, checkOrder[oi])) continue;
                         CFStringRef nm = CFStringCreateWithCString(kCFAllocatorDefault, t->fails[i][fi].name, kCFStringEncodingUTF8);
                         if (nm) {
-                            if (checkdict) CFDictionarySetValue(checkdict, nm, kCFBooleanFalse);
                             CFDictionarySetValue(dd, nm, kCFBooleanFalse);
+                            CFRelease(nm);
+                        }
+                    }
+                }
+                for (size_t oi = 0; oi < sizeof codeOrder / sizeof codeOrder[0]; oi++) {
+                    for (int fi = 0; fi < t->failCount[i]; fi++) {
+                        if (strcmp(t->fails[i][fi].name, codeOrder[oi])) continue;
+                        CFStringRef nm = CFStringCreateWithCString(kCFAllocatorDefault, t->fails[i][fi].name, kCFStringEncodingUTF8);
+                        if (nm) {
+                            if (checkdict) CFDictionarySetValue(checkdict, nm, kCFBooleanFalse);
                             CFRelease(nm);
                         }
                     }
@@ -2440,30 +2455,30 @@ OSStatus SecCertificateCreateFromData(const CSSM_DATA *data, CSSM_CERT_TYPE type
 }
 
 OSStatus SecCertificateGetSubject(SecCertificateRef cert, const CSSM_X509_NAME **subject) {
+    if (!cert) return -25304;
     if (!sec_is_cert(cert) || !subject) return ERR_PARAM;
     *subject = NULL;
-    sec_unimpl_once("SecCertificateGetSubject CSSM name");
     return ERR_PARAM;
 }
 
 OSStatus SecCertificateGetIssuer(SecCertificateRef cert, const CSSM_X509_NAME **issuer) {
+    if (!cert) return -25304;
     if (!sec_is_cert(cert) || !issuer) return ERR_PARAM;
     *issuer = NULL;
-    sec_unimpl_once("SecCertificateGetIssuer CSSM name");
     return ERR_PARAM;
 }
 
 OSStatus SecCertificateGetAlgorithmID(SecCertificateRef cert, const CSSM_X509_ALGORITHM_IDENTIFIER **algid) {
+    if (!cert) return -25304;
     if (!sec_is_cert(cert)) return ERR_PARAM;
     if (algid) *algid = NULL;
-    sec_unimpl_once("SecCertificateGetAlgorithmID CSSM algid");
     return ERR_PARAM;
 }
 
 OSStatus SecCertificateGetCLHandle(SecCertificateRef cert, CSSM_CL_HANDLE *clHandle) {
+    if (!cert) return -25304;
     if (!sec_is_cert(cert) || !clHandle) return ERR_PARAM;
     *clHandle = 0;
-    sec_unimpl_once("SecCertificateGetCLHandle CSSM handle");
     return ERR_PARAM;
 }
 
@@ -2487,7 +2502,6 @@ OSStatus SecPolicyGetValue(SecPolicyRef policy, CSSM_DATA *value) {
 
 OSStatus SecPolicySetValue(SecPolicyRef policy, const CSSM_DATA *value) {
     if (!policy || !value) return ERR_PARAM;
-    sec_unimpl_once("SecPolicySetValue");
     return ERR_PARAM;
 }
 
@@ -2514,7 +2528,6 @@ OSStatus SecPolicySetProperties(SecPolicyRef policy, CFDictionaryRef properties)
 OSStatus SecPolicyGetTPHandle(SecPolicyRef policy, CSSM_TP_HANDLE *tpHandle) {
     if (!policy || !tpHandle) return ERR_PARAM;
     *tpHandle = 0;
-    sec_unimpl_once("SecPolicyGetTPHandle");
     return -67585;
 }
 
@@ -2589,10 +2602,15 @@ OSStatus SecTrustGetResult(SecTrustRef trust, SecTrustResultType *result, CFArra
     return 0;
 }
 
+OSStatus SecTrustGetTPHandle(SecTrustRef trust, CSSM_TP_HANDLE *handle) {
+    if (!trust || !handle) return ERR_PARAM;
+    *handle = 0;
+    return -67585;
+}
+
 OSStatus SecTrustGetCssmResult(SecTrustRef trust, CSSM_TP_VERIFY_CONTEXT_RESULT_PTR *result) {
     if (!trust || !result) return ERR_PARAM;
     *result = NULL;
-    sec_unimpl_once("SecTrustGetCssmResult");
     return -67585;
 }
 

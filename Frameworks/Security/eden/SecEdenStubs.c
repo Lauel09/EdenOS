@@ -289,6 +289,8 @@ CFStringRef kSecClassCertificate, kSecClassKey, kSecClassIdentity, kSecClassGene
 CFStringRef kSecAttrAccount, kSecAttrService, kSecAttrLabel;
 CFStringRef kSecValueRef, kSecValueData;
 CFStringRef kSecAttrApplicationLabel, kSecAttrPublicKeyHash, kSecImportItemIdentity, kSecMatchPolicy;
+CFStringRef kSecImportItemLabel, kSecImportItemKeyID, kSecImportItemTrust, kSecImportItemCertChain;
+CFStringRef kSecImportExportPassphrase, kSecImportExportKeychain, kSecImportExportAccess;
 CFStringRef kSecMatchItemList, kSecMatchSearchList;
 CFStringRef kSecAttrServer, kSecAttrProtocol, kSecAttrPort, kSecAttrPath, kSecAttrSecurityDomain, kSecAttrAuthenticationType, kSecAttrAuthenticationTypeDefault, kSecAttrAuthenticationTypeHTTPBasic, kSecAttrAuthenticationTypeHTTPDigest, kSecAttrAuthenticationTypeNTLM, kSecAttrAuthenticationTypeRPA, kSecAttrAuthenticationTypeHTMLForm, kSecAttrAuthenticationTypeMSN, kSecAttrAuthenticationTypeDPA;
 CFStringRef kSecAttrAccessible, kSecAttrAccessibleWhenUnlocked, kSecAttrAccessibleAfterFirstUnlock, kSecAttrAccessibleAlways, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, kSecAttrAccessibleAlwaysThisDeviceOnly;
@@ -415,6 +417,13 @@ __attribute__((constructor)) static void sec_init_constants(void) {
     kSecAttrApplicationLabel = CS("klbl");
     kSecAttrPublicKeyHash = CS("pkhh");
     kSecImportItemIdentity = CS("identity");
+    kSecImportItemLabel = CS("label");
+    kSecImportItemKeyID = CS("keyid");
+    kSecImportItemTrust = CS("trust");
+    kSecImportItemCertChain = CS("chain");
+    kSecImportExportPassphrase = CS("passphrase");
+    kSecImportExportKeychain = CS("keychain");
+    kSecImportExportAccess = CS("access");
     kSecMatchPolicy = CS("m_Policy");
     kSecAttrKeyType = CS("type");
     kSecAttrKeyClass = CS("kcls");

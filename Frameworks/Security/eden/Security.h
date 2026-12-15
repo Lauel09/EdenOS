@@ -366,6 +366,8 @@ extern CFStringRef kSecClassCertificate, kSecClassKey, kSecClassIdentity, kSecCl
 extern CFStringRef kSecAttrAccount, kSecAttrService, kSecAttrLabel;
 extern CFStringRef kSecValueRef, kSecValueData;
 extern CFStringRef kSecAttrApplicationLabel, kSecAttrPublicKeyHash, kSecImportItemIdentity, kSecMatchPolicy;
+extern CFStringRef kSecImportItemLabel, kSecImportItemKeyID, kSecImportItemTrust, kSecImportItemCertChain;
+extern CFStringRef kSecImportExportPassphrase, kSecImportExportKeychain, kSecImportExportAccess;
 
 SecKeyRef SecCertificateCopyKey(SecCertificateRef certificate);
 SecKeyRef SecTrustCopyPublicKey(SecTrustRef trust);
@@ -430,6 +432,7 @@ OSStatus SecItemDelete_ios(CFDictionaryRef query);
 typedef uint32_t SecExternalItemType;
 typedef struct __SecKeychain *SecKeychainRef;
 OSStatus SecItemImport(CFDataRef importedData, CFStringRef fileNameOrExtension, SecExternalFormat *inputFormat, SecExternalItemType *itemType, SecItemImportExportFlags flags, const SecItemImportExportKeyParameters *keyParams, SecKeychainRef importKeychain, CFArrayRef *outItems);
+OSStatus SecPKCS12Import(CFDataRef pkcs12_data, CFDictionaryRef options, CFArrayRef *items);
 OSStatus SecItemExport(CFTypeRef secItemOrArray, SecExternalFormat outputFormat, SecItemImportExportFlags flags, const SecItemImportExportKeyParameters *keyParams, CFDataRef *exportedData);
 
 typedef struct SSLContext *SSLContextRef;
@@ -729,6 +732,7 @@ CFTypeID SecKeychainSearchGetTypeID(void);
 OSStatus SecKeychainSearchCreateFromAttributes(CFTypeRef keychainOrArray, SecItemClass itemClass, const SecKeychainAttributeList *attrList, SecKeychainSearchRef *searchRef);
 OSStatus SecKeychainSearchCopyNext(SecKeychainSearchRef searchRef, SecKeychainItemRef *itemRef);
 OSStatus SecKeyGetCSSMKey(SecKeyRef key, const void **cssmKey);
+OSStatus SecKeyGetCSPHandle(SecKeyRef key, CSSM_CSP_HANDLE *cspHandle);
 extern CFStringRef kSecMatchItemList, kSecMatchSearchList;
 extern CFStringRef kSecAttrServer, kSecAttrProtocol, kSecAttrPort, kSecAttrPath, kSecAttrSecurityDomain, kSecAttrAuthenticationType, kSecAttrAuthenticationTypeDefault, kSecAttrAuthenticationTypeHTTPBasic, kSecAttrAuthenticationTypeHTTPDigest, kSecAttrAuthenticationTypeNTLM, kSecAttrAuthenticationTypeRPA, kSecAttrAuthenticationTypeHTMLForm, kSecAttrAuthenticationTypeMSN, kSecAttrAuthenticationTypeDPA;
 extern CFStringRef kSecAttrAccessible, kSecAttrAccessibleWhenUnlocked, kSecAttrAccessibleAfterFirstUnlock, kSecAttrAccessibleAlways, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, kSecAttrAccessibleAlwaysThisDeviceOnly;
@@ -839,6 +843,7 @@ OSStatus SecPolicySearchCreate(CSSM_CERT_TYPE certType, const CSSM_OID *policyOI
 OSStatus SecPolicySearchCopyNext(SecPolicySearchRef searchRef, SecPolicyRef *policyRef);
 OSStatus SecTrustCopyInputCertificates(SecTrustRef trust, CFArrayRef *certificates);
 OSStatus SecTrustGetResult(SecTrustRef trust, SecTrustResultType *result, CFArrayRef *certChain, CSSM_TP_APPLE_EVIDENCE_INFO **statusChain);
+OSStatus SecTrustGetTPHandle(SecTrustRef trust, CSSM_TP_HANDLE *handle);
 OSStatus SecTrustGetCssmResult(SecTrustRef trust, CSSM_TP_VERIFY_CONTEXT_RESULT_PTR *result);
 OSStatus SecTrustGetCssmResultCode(SecTrustRef trust, OSStatus *resultCode);
 OSStatus SecTrustSetParameters(SecTrustRef trust, CSSM_TP_ACTION action, CFDataRef actionData);

@@ -239,6 +239,686 @@ done:
     return out;
 }
 
+
+/* ---- SecPKCS12Import: PFx parsing, PBES2 + legacy PBE decryption, MAC check ---- */
+
+extern unsigned char *CC_SHA1(const void *data, uint32_t len, unsigned char *md);
+extern unsigned char *CC_SHA224(const void *data, uint32_t len, unsigned char *md);
+extern unsigned char *CC_SHA256(const void *data, uint32_t len, unsigned char *md);
+extern unsigned char *CC_SHA384(const void *data, uint32_t len, unsigned char *md);
+extern unsigned char *CC_SHA512(const void *data, uint32_t len, unsigned char *md);
+extern int CCCryptorCreate(uint32_t op, uint32_t alg, uint32_t options, const void *key, size_t keyLength, const void *iv, void **ref);
+extern int CCCryptorUpdate(void *ref, const void *dataIn, size_t dataInLen, void *dataOut, size_t dataOutAvailable, size_t *dataOutMoved);
+extern int CCCryptorFinal(void *ref, void *dataOut, size_t dataOutAvailable, size_t *dataOutMoved);
+extern int CCCryptorRelease(void *ref);
+
+#define P12_OK 0
+#define P12_DECODE (-26275)
+#define P12_AUTH (-25293)
+
+typedef enum { HK_SHA1, HK_SHA224, HK_SHA256, HK_SHA384, HK_SHA512 } HashKind;
+
+static int hk_len(HashKind k) { return k == HK_SHA1 ? 20 : k == HK_SHA224 ? 28 : k == HK_SHA256 ? 32 : k == HK_SHA384 ? 48 : 64; }
+static int hk_block(HashKind k) { return (k == HK_SHA384 || k == HK_SHA512) ? 128 : 64; }
+
+static void hk_once(HashKind k, const uint8_t *d, size_t n, uint8_t *out) {
+    switch (k) {
+        case HK_SHA1: CC_SHA1(d, (uint32_t)n, out); break;
+        case HK_SHA224: CC_SHA224(d, (uint32_t)n, out); break;
+        case HK_SHA256: CC_SHA256(d, (uint32_t)n, out); break;
+        case HK_SHA384: CC_SHA384(d, (uint32_t)n, out); break;
+        case HK_SHA512: CC_SHA512(d, (uint32_t)n, out); break;
+    }
+}
+
+static int hk_oid_kind(const uint8_t *oid, size_t n, HashKind *out) {
+    static const uint8_t sha1[] = {0x2b,0x0e,0x03,0x02,0x1a};
+    static const uint8_t sha224[] = {0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x04};
+    static const uint8_t sha256[] = {0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x01};
+    static const uint8_t sha384[] = {0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x02};
+    static const uint8_t sha512[] = {0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x03};
+    if (n == sizeof sha1 && !memcmp(oid, sha1, n)) *out = HK_SHA1;
+    else if (n == sizeof sha224 && !memcmp(oid, sha224, n)) *out = HK_SHA224;
+    else if (n == sizeof sha256 && !memcmp(oid, sha256, n)) *out = HK_SHA256;
+    else if (n == sizeof sha384 && !memcmp(oid, sha384, n)) *out = HK_SHA384;
+    else if (n == sizeof sha512 && !memcmp(oid, sha512, n)) *out = HK_SHA512;
+    else return 0;
+    return 1;
+}
+
+static int hk_prf_oid_kind(const uint8_t *oid, size_t n, HashKind *out) {
+    static const uint8_t p1[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x02,0x07};
+    static const uint8_t p224[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x02,0x08};
+    static const uint8_t p256[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x02,0x09};
+    static const uint8_t p384[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x02,0x0a};
+    static const uint8_t p512[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x02,0x0b};
+    if (n == sizeof p1 && !memcmp(oid, p1, n)) *out = HK_SHA1;
+    else if (n == sizeof p224 && !memcmp(oid, p224, n)) *out = HK_SHA224;
+    else if (n == sizeof p256 && !memcmp(oid, p256, n)) *out = HK_SHA256;
+    else if (n == sizeof p384 && !memcmp(oid, p384, n)) *out = HK_SHA384;
+    else if (n == sizeof p512 && !memcmp(oid, p512, n)) *out = HK_SHA512;
+    else return 0;
+    return 1;
+}
+
+static void hk_hmac(HashKind k, const uint8_t *key, size_t klen, const uint8_t *msg, size_t mlen, uint8_t *out) {
+    int bs = hk_block(k), hl = hk_len(k);
+    uint8_t k0[128];
+    memset(k0, 0, sizeof k0);
+    if (klen > (size_t)bs) hk_once(k, key, klen, k0);
+    else if (klen) memcpy(k0, key, klen);
+    uint8_t *inner = malloc((size_t)bs + mlen);
+    uint8_t ihash[64];
+    if (!inner) return;
+    for (int i = 0; i < bs; i++) inner[i] = (uint8_t)(k0[i] ^ 0x36);
+    if (mlen) memcpy(inner + bs, msg, mlen);
+    hk_once(k, inner, (size_t)bs + mlen, ihash);
+    free(inner);
+    uint8_t outer[128 + 64];
+    for (int i = 0; i < bs; i++) outer[i] = (uint8_t)(k0[i] ^ 0x5c);
+    memcpy(outer + bs, ihash, (size_t)hl);
+    hk_once(k, outer, (size_t)bs + (size_t)hl, out);
+}
+
+static int pbkdf2_derive(HashKind k, const uint8_t *pw, size_t pwlen, const uint8_t *salt, size_t saltlen, long iter, uint8_t *out, size_t outlen) {
+    int hl = hk_len(k);
+    if (iter < 1) return 0;
+    uint32_t blocks = (uint32_t)((outlen + hl - 1) / hl);
+    uint8_t *msg = malloc(saltlen + 4);
+    if (!msg) return 0;
+    memcpy(msg, salt, saltlen);
+    for (uint32_t b = 1; b <= blocks; b++) {
+        msg[saltlen] = (uint8_t)(b >> 24); msg[saltlen + 1] = (uint8_t)(b >> 16); msg[saltlen + 2] = (uint8_t)(b >> 8); msg[saltlen + 3] = (uint8_t)b;
+        uint8_t u[64], t[64];
+        hk_hmac(k, pw, pwlen, msg, saltlen + 4, u);
+        memcpy(t, u, (size_t)hl);
+        for (long i = 1; i < iter; i++) {
+            hk_hmac(k, pw, pwlen, u, (size_t)hl, u);
+            for (int j = 0; j < hl; j++) t[j] ^= u[j];
+        }
+        size_t take = outlen - (size_t)(b - 1) * hl;
+        if (take > (size_t)hl) take = (size_t)hl;
+        memcpy(out + (size_t)(b - 1) * hl, t, take);
+    }
+    free(msg);
+    return 1;
+}
+
+static int pkcs12_kdf(HashKind k, int id, const uint8_t *pw, size_t pwlen, const uint8_t *salt, size_t saltlen, long iter, uint8_t *out, size_t outlen) {
+    int v = hk_block(k), u = hk_len(k);
+    if (iter < 1) return 0;
+    size_t slen = saltlen ? (size_t)v * ((saltlen + v - 1) / v) : 0;
+    size_t plen = pwlen ? (size_t)v * ((pwlen + v - 1) / v) : 0;
+    uint8_t *D = malloc((size_t)v);
+    uint8_t *I = malloc(slen + plen ? slen + plen : 1);
+    uint8_t *A = malloc((size_t)v);
+    uint8_t *B = malloc((size_t)v);
+    uint8_t *tmp = malloc((size_t)v + slen + plen);
+    if (!D || !I || !A || !B || !tmp) { free(D); free(I); free(A); free(B); free(tmp); return 0; }
+    memset(D, id, (size_t)v);
+    for (size_t i = 0; i < slen; i++) I[i] = salt[i % saltlen];
+    for (size_t i = 0; i < plen; i++) I[slen + i] = pw[i % pwlen];
+    size_t ilen = slen + plen;
+    int c = (int)((outlen + u - 1) / u);
+    for (int i = 1; i <= c; i++) {
+        memcpy(tmp, D, (size_t)v);
+        if (ilen) memcpy(tmp + v, I, ilen);
+        hk_once(k, tmp, (size_t)v + ilen, A);
+        for (long r = 1; r < iter; r++) hk_once(k, A, (size_t)u, A);
+        for (int j = 0; j < v; j++) B[j] = A[j % u];
+        for (size_t blk = 0; blk + (size_t)v <= ilen; blk += (size_t)v) {
+            int carry = 1;
+            for (int j = v - 1; j >= 0; j--) {
+                int s = I[blk + j] + B[j] + carry;
+                I[blk + j] = (uint8_t)(s & 0xff);
+                carry = s >> 8;
+            }
+        }
+        size_t take = outlen - (size_t)(i - 1) * u;
+        if (take > (size_t)u) take = (size_t)u;
+        memcpy(out + (size_t)(i - 1) * u, A, take);
+    }
+    free(D); free(I); free(A); free(B); free(tmp);
+    return 1;
+}
+
+static int p12_unpad(uint8_t *buf, size_t len, size_t block, size_t *outlen) {
+    if (!len || len % block) return 0;
+    uint8_t pad = buf[len - 1];
+    if (pad < 1 || pad > block || pad > len) return 0;
+    for (size_t i = 0; i < pad; i++) if (buf[len - 1 - i] != pad) return 0;
+    *outlen = len - pad;
+    return 1;
+}
+
+static int cc_cbc_decrypt(uint32_t ccAlg, const uint8_t *key, size_t klen, const uint8_t *iv, const uint8_t *in, size_t inlen, uint8_t **out, size_t *outlen) {
+    void *ref = NULL;
+    if (CCCryptorCreate(1, ccAlg, 0, key, klen, iv, &ref) != 0 || !ref) return 0;
+    uint8_t *buf = malloc(inlen + 16);
+    if (!buf) { CCCryptorRelease(ref); return 0; }
+    size_t done = 0, moved = 0, fin = 0;
+    int ok = CCCryptorUpdate(ref, in, inlen, buf, inlen + 16, &moved) == 0;
+    done = moved;
+    if (ok) ok = CCCryptorFinal(ref, buf + done, inlen + 16 - done, &fin) == 0;
+    CCCryptorRelease(ref);
+    if (!ok) { free(buf); return 0; }
+    *out = buf;
+    *outlen = done + fin;
+    return 1;
+}
+
+static int rc4_crypt(const uint8_t *key, size_t klen, const uint8_t *in, size_t inlen, uint8_t *out) {
+    uint8_t s[256];
+    for (int i = 0; i < 256; i++) s[i] = (uint8_t)i;
+    int j = 0;
+    for (int i = 0; i < 256; i++) { j = (j + s[i] + key[i % klen]) & 0xff; uint8_t t = s[i]; s[i] = s[j]; s[j] = t; }
+    int a = 0, b = 0;
+    for (size_t i = 0; i < inlen; i++) {
+        a = (a + 1) & 0xff; b = (b + s[a]) & 0xff;
+        uint8_t t = s[a]; s[a] = s[b]; s[b] = t;
+        out[i] = (uint8_t)(in[i] ^ s[(s[a] + s[b]) & 0xff]);
+    }
+    return 1;
+}
+
+static long der_int(const uint8_t *b, size_t n) {
+    long v = 0;
+    for (size_t i = 0; i < n; i++) v = (v << 8) | b[i];
+    return v;
+}
+
+static int oid_is(const uint8_t *oid, size_t n, const uint8_t *expect, size_t elen) {
+    return n == elen && !memcmp(oid, expect, n);
+}
+
+/* Decrypt a bag value using the AlgorithmIdentifier (SEQ content) and encrypted bytes. */
+static int p12_decrypt_bag(const uint8_t *algContent, size_t algLen, const uint8_t *enc, size_t enclen,
+                           const uint8_t *pw, size_t pwlen, const uint8_t *pwRaw, size_t pwRawLen, uint8_t **out, size_t *outlen) {
+    static const uint8_t oidPBES2[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x05,0x0d};
+    static const uint8_t oidPBKDF2[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x05,0x0c};
+    static const uint8_t oidAES128[] = {0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x01,0x02};
+    static const uint8_t oidAES192[] = {0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x01,0x16};
+    static const uint8_t oidAES256[] = {0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x01,0x2a};
+    static const uint8_t oidEDE3[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x03,0x07};
+    static const uint8_t oidDES[] = {0x2b,0x0e,0x03,0x02,0x07};
+    static const uint8_t pbeRC4_128[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x0c,0x01,0x01};
+    static const uint8_t pbeRC4_40[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x0c,0x01,0x02};
+    static const uint8_t pbe3DES[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x0c,0x01,0x03};
+    static const uint8_t pbe2DES[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x0c,0x01,0x04};
+    static const uint8_t pbeRC2_128[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x0c,0x01,0x05};
+    static const uint8_t pbeRC2_40[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x0c,0x01,0x06};
+    Der ad = { algContent, algContent + algLen };
+    DerTlv ot;
+    if (!der_next(&ad, &ot) || ot.tag != 0x06) return 0;
+    const uint8_t *oid = ot.content;
+    size_t olen = ot.clen;
+    DerTlv pt;
+    const uint8_t *pc = NULL;
+    size_t pcl = 0;
+    int haveParams = der_next(&ad, &pt);
+    if (haveParams) { pc = pt.content; pcl = pt.clen; }
+    if (oid_is(oid, olen, oidPBES2, sizeof oidPBES2)) {
+        if (!haveParams || pt.tag != 0x30) return 0;
+        Der pd = { pc, pc + pcl };
+        DerTlv kdfT, encT;
+        if (!der_next(&pd, &kdfT) || kdfT.tag != 0x30) return 0;
+        if (!der_next(&pd, &encT) || encT.tag != 0x30) return 0;
+        Der kd = { kdfT.content, kdfT.content + kdfT.clen };
+        DerTlv kt;
+        if (!der_next(&kd, &kt) || kt.tag != 0x06 || !oid_is(kt.content, kt.clen, oidPBKDF2, sizeof oidPBKDF2)) return 0;
+        DerTlv kp;
+        if (!der_next(&kd, &kp) || kp.tag != 0x30) return 0;
+        Der kpd = { kp.content, kp.content + kp.clen };
+        DerTlv sp, it2;
+        const uint8_t *salt = NULL;
+        size_t saltlen = 0;
+        long iter = 0;
+        long keylenOpt = 0;
+        HashKind prf = HK_SHA1;
+        if (der_next(&kpd, &sp) && sp.tag == 0x04) { salt = sp.content; saltlen = sp.clen; }
+        else if (sp.tag == 0x30) {
+            Der sd = { sp.content, sp.content + sp.clen };
+            DerTlv so;
+            if (der_next(&sd, &so) && so.tag == 0x04) { salt = so.content; saltlen = so.clen; }
+        }
+        if (!salt || !der_next(&kpd, &it2) || it2.tag != 0x02) return 0;
+        iter = der_int(it2.content, it2.clen);
+        DerTlv extra;
+        while (der_next(&kpd, &extra)) {
+            if (extra.tag == 0x02) keylenOpt = der_int(extra.content, extra.clen);
+            else if (extra.tag == 0x30) {
+                Der ed2 = { extra.content, extra.content + extra.clen };
+                DerTlv eo;
+                if (der_next(&ed2, &eo) && eo.tag == 0x06) hk_prf_oid_kind(eo.content, eo.clen, &prf);
+            }
+        }
+        Der ed = { encT.content, encT.content + encT.clen };
+        DerTlv et;
+        if (!der_next(&ed, &et) || et.tag != 0x06) return 0;
+        DerTlv ep;
+        const uint8_t *iv = NULL;
+        size_t ivlen = 0;
+        if (der_next(&ed, &ep) && ep.tag == 0x04) { iv = ep.content; ivlen = ep.clen; }
+        uint32_t ccAlg = 0;
+        size_t klen = 0, block = 16;
+        if (oid_is(et.content, et.clen, oidAES128, sizeof oidAES128)) { ccAlg = 0; klen = 16; }
+        else if (oid_is(et.content, et.clen, oidAES192, sizeof oidAES192)) { ccAlg = 0; klen = 24; }
+        else if (oid_is(et.content, et.clen, oidAES256, sizeof oidAES256)) { ccAlg = 0; klen = 32; }
+        else if (oid_is(et.content, et.clen, oidEDE3, sizeof oidEDE3)) { ccAlg = 2; klen = 24; block = 8; }
+        else if (oid_is(et.content, et.clen, oidDES, sizeof oidDES)) { ccAlg = 1; klen = 8; block = 8; }
+        else return 0;
+        if (keylenOpt > 0) klen = (size_t)keylenOpt;
+        if (!iv || ivlen != block) return 0;
+        uint8_t *key = malloc(klen ? klen : 1);
+        if (!key) return 0;
+        int ok = pbkdf2_derive(prf, pwRaw, pwRawLen, salt, saltlen, iter, key, klen);
+        if (ok) ok = cc_cbc_decrypt(ccAlg, key, klen, iv, enc, enclen, out, outlen);
+        free(key);
+        if (!ok) return 0;
+        if (!p12_unpad(*out, *outlen, block, outlen)) { free(*out); *out = NULL; return 0; }
+        return 1;
+    }
+    /* Legacy PBE: params SEQ { salt OCTET, iter INT }, PKCS12 KDF SHA1. */
+    if (!haveParams || pt.tag != 0x30) return 0;
+    Der pd = { pc, pc + pcl };
+    DerTlv sp, it2;
+    if (!der_next(&pd, &sp) || sp.tag != 0x04) return 0;
+    if (!der_next(&pd, &it2) || it2.tag != 0x02) return 0;
+    long iter = der_int(it2.content, it2.clen);
+    size_t dkLen = 0, ivLen = 0, block = 8;
+    uint32_t ccAlg = 0;
+    int isRC4 = 0, isRC2 = 0, twoKey = 0;
+    if (oid_is(oid, olen, pbe3DES, sizeof pbe3DES)) { dkLen = 24; ivLen = 8; ccAlg = 2; }
+    else if (oid_is(oid, olen, pbe2DES, sizeof pbe2DES)) { dkLen = 16; ivLen = 8; ccAlg = 2; twoKey = 1; }
+    else if (oid_is(oid, olen, pbeRC4_128, sizeof pbeRC4_128)) { dkLen = 16; ivLen = 0; isRC4 = 1; }
+    else if (oid_is(oid, olen, pbeRC4_40, sizeof pbeRC4_40)) { dkLen = 5; ivLen = 0; isRC4 = 1; }
+    else if (oid_is(oid, olen, pbeRC2_128, sizeof pbeRC2_128)) { dkLen = 16; ivLen = 8; isRC2 = 1; }
+    else if (oid_is(oid, olen, pbeRC2_40, sizeof pbeRC2_40)) { dkLen = 5; ivLen = 8; isRC2 = 1; }
+    else return 0;
+    if (isRC2) return 0;
+    uint8_t key[32], iv[16];
+    if (!pkcs12_kdf(HK_SHA1, 1, pw, pwlen, sp.content, sp.clen, iter, key, dkLen)) return 0;
+    if (twoKey) { memcpy(key + 16, key, 8); dkLen = 24; }
+    if (isRC4) {
+        uint8_t *buf = malloc(enclen ? enclen : 1);
+        if (!buf) return 0;
+        rc4_crypt(key, dkLen, enc, enclen, buf);
+        *out = buf;
+        *outlen = enclen;
+        return 1;
+    }
+    if (!pkcs12_kdf(HK_SHA1, 2, pw, pwlen, sp.content, sp.clen, iter, iv, ivLen)) return 0;
+    if (!cc_cbc_decrypt(ccAlg, key, dkLen, iv, enc, enclen, out, outlen)) return 0;
+    if (!p12_unpad(*out, *outlen, block, outlen)) { free(*out); *out = NULL; return 0; }
+    return 1;
+}
+
+typedef struct {
+    SecKeyRef key;
+    CFDataRef localKeyID;
+} P12KeyEnt;
+
+typedef struct {
+    SecCertificateRef cert;
+    CFDataRef localKeyID;
+    bool used;
+} P12CertEnt;
+
+static OSStatus p12_add_bag(const uint8_t *bag, size_t baglen, const uint8_t *pw, size_t pwlen, const uint8_t *pwRaw, size_t pwRawLen,
+                            CFMutableArrayRef keys, CFMutableArrayRef keyIDs,
+                            CFMutableArrayRef certs, CFMutableArrayRef certIDs) {
+    static const uint8_t oidKeyBag[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x0c,0x0a,0x01,0x01};
+    static const uint8_t oidShrouded[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x0c,0x0a,0x01,0x02};
+    static const uint8_t oidCertBag[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x0c,0x0a,0x01,0x03};
+    static const uint8_t oidLocalKeyID[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x09,0x15};
+    Der d = { bag, bag + baglen };
+    DerTlv bt;
+    if (!der_next(&d, &bt) || bt.tag != 0x30) return P12_DECODE;
+    Der bd = { bt.content, bt.content + bt.clen };
+    DerTlv idt, valt;
+    if (!der_next(&bd, &idt) || idt.tag != 0x06) return P12_DECODE;
+    if (!der_next(&bd, &valt) || valt.tag != 0xa0) return P12_DECODE;
+    CFDataRef localKeyID = NULL;
+    DerTlv at;
+    if (der_next(&bd, &at) && at.tag == 0x31) {
+        Der ad = { at.content, at.content + at.clen };
+        DerTlv attr;
+        while (!localKeyID && der_next(&ad, &attr) && attr.tag == 0x30) {
+            Der ac = { attr.content, attr.content + attr.clen };
+            DerTlv ao, av;
+            if (!der_next(&ac, &ao) || ao.tag != 0x06) continue;
+            if (!der_next(&ac, &av) || av.tag != 0x31) continue;
+            if (!oid_is(ao.content, ao.clen, oidLocalKeyID, sizeof oidLocalKeyID)) continue;
+            Der vc = { av.content, av.content + av.clen };
+            DerTlv vv;
+            if (der_next(&vc, &vv) && vv.tag == 0x04) localKeyID = CFDataCreate(kCFAllocatorDefault, vv.content, (CFIndex)vv.clen);
+        }
+    }
+    Der vd = { valt.content, valt.content + valt.clen };
+    DerTlv inner;
+    if (!der_next(&vd, &inner)) { if (localKeyID) CFRelease(localKeyID); return P12_DECODE; }
+    if (oid_is(idt.content, idt.clen, oidKeyBag, sizeof oidKeyBag)) {
+        CFDataRef kd = CFDataCreate(kCFAllocatorDefault, inner.tlv, (CFIndex)inner.tlen);
+        SecKeyRef key = kd ? SecKeyCreateWithData(kd, NULL, NULL) : NULL;
+        if (kd) CFRelease(kd);
+        if (!key) { if (localKeyID) CFRelease(localKeyID); return P12_DECODE; }
+        CFArrayAppendValue(keys, key);
+        CFRelease(key);
+        CFArrayAppendValue(keyIDs, localKeyID ? (CFTypeRef)localKeyID : (CFTypeRef)kCFNull);
+        if (localKeyID) CFRelease(localKeyID);
+        return P12_OK;
+    }
+    if (oid_is(idt.content, idt.clen, oidShrouded, sizeof oidShrouded) && inner.tag == 0x30) {
+        Der sd = { inner.content, inner.content + inner.clen };
+        DerTlv algt, oct;
+        if (!der_next(&sd, &algt) || algt.tag != 0x30 || !der_next(&sd, &oct) || oct.tag != 0x04) { if (localKeyID) CFRelease(localKeyID); return P12_DECODE; }
+        uint8_t *plain = NULL;
+        size_t plen = 0;
+        if (!p12_decrypt_bag(algt.content, algt.clen, oct.content, oct.clen, pw, pwlen, pwRaw, pwRawLen, &plain, &plen)) {
+            if (localKeyID) CFRelease(localKeyID);
+            return P12_AUTH;
+        }
+        CFDataRef kd = CFDataCreate(kCFAllocatorDefault, plain, (CFIndex)plen);
+        free(plain);
+        SecKeyRef key = kd ? SecKeyCreateWithData(kd, NULL, NULL) : NULL;
+        if (kd) CFRelease(kd);
+        if (!key) { if (localKeyID) CFRelease(localKeyID); return P12_DECODE; }
+        CFArrayAppendValue(keys, key);
+        CFRelease(key);
+        CFArrayAppendValue(keyIDs, localKeyID ? (CFTypeRef)localKeyID : (CFTypeRef)kCFNull);
+        if (localKeyID) CFRelease(localKeyID);
+        return P12_OK;
+    }
+    if (oid_is(idt.content, idt.clen, oidCertBag, sizeof oidCertBag) && inner.tag == 0x30) {
+        Der cd = { inner.content, inner.content + inner.clen };
+        DerTlv coid, cval;
+        if (!der_next(&cd, &coid) || coid.tag != 0x06 || !der_next(&cd, &cval) || cval.tag != 0xa0) { if (localKeyID) CFRelease(localKeyID); return P12_DECODE; }
+        Der vd2 = { cval.content, cval.content + cval.clen };
+        DerTlv certOct;
+        if (!der_next(&vd2, &certOct) || certOct.tag != 0x04) { if (localKeyID) CFRelease(localKeyID); return P12_DECODE; }
+        CFDataRef certd = CFDataCreate(kCFAllocatorDefault, certOct.content, (CFIndex)certOct.clen);
+        SecCertificateRef cert = certd ? SecCertificateCreateWithData(kCFAllocatorDefault, certd) : NULL;
+        if (certd) CFRelease(certd);
+        if (!cert) { if (localKeyID) CFRelease(localKeyID); return P12_DECODE; }
+        CFArrayAppendValue(certs, cert);
+        CFRelease(cert);
+        CFArrayAppendValue(certIDs, localKeyID ? (CFTypeRef)localKeyID : (CFTypeRef)kCFNull);
+        if (localKeyID) CFRelease(localKeyID);
+        return P12_OK;
+    }
+    if (localKeyID) CFRelease(localKeyID);
+    return P12_OK;
+}
+
+static OSStatus p12_parse_safecontents(const uint8_t *data, size_t len, const uint8_t *pw, size_t pwlen, const uint8_t *pwRaw, size_t pwRawLen,
+                                       CFMutableArrayRef keys, CFMutableArrayRef keyIDs,
+                                       CFMutableArrayRef certs, CFMutableArrayRef certIDs) {
+    Der d = { data, data + len };
+    DerTlv st;
+    if (!der_next(&d, &st) || st.tag != 0x30) return P12_DECODE;
+    Der bags = { st.content, st.content + st.clen };
+    DerTlv bt;
+    while (der_next(&bags, &bt)) {
+        OSStatus st2 = p12_add_bag(bt.tlv, bt.tlen, pw, pwlen, pwRaw, pwRawLen, keys, keyIDs, certs, certIDs);
+        if (st2) return st2;
+    }
+    return P12_OK;
+}
+
+static OSStatus p12_parse_contentinfo(const uint8_t *data, size_t len, const uint8_t *pw, size_t pwlen, const uint8_t *pwRaw, size_t pwRawLen,
+                                      CFMutableArrayRef keys, CFMutableArrayRef keyIDs,
+                                      CFMutableArrayRef certs, CFMutableArrayRef certIDs) {
+    static const uint8_t oidData[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x07,0x01};
+    static const uint8_t oidEncData[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x07,0x06};
+    Der d = { data, data + len };
+    DerTlv cit;
+    if (!der_next(&d, &cit) || cit.tag != 0x30) return P12_DECODE;
+    Der cd = { cit.content, cit.content + cit.clen };
+    DerTlv oidt, valt;
+    if (!der_next(&cd, &oidt) || oidt.tag != 0x06) return P12_DECODE;
+    if (!der_next(&cd, &valt) || valt.tag != 0xa0) return P12_DECODE;
+    if (oid_is(oidt.content, oidt.clen, oidData, sizeof oidData)) {
+        Der vd = { valt.content, valt.content + valt.clen };
+        DerTlv oct;
+        if (!der_next(&vd, &oct) || oct.tag != 0x04) return P12_DECODE;
+        return p12_parse_safecontents(oct.content, oct.clen, pw, pwlen, pwRaw, pwRawLen, keys, keyIDs, certs, certIDs);
+    }
+    if (oid_is(oidt.content, oidt.clen, oidEncData, sizeof oidEncData)) {
+        Der vd = { valt.content, valt.content + valt.clen };
+        DerTlv ect;
+        if (!der_next(&vd, &ect) || ect.tag != 0x30) return P12_DECODE;
+        Der ed = { ect.content, ect.content + ect.clen };
+        DerTlv ver, eci;
+        if (!der_next(&ed, &ver) || ver.tag != 0x02 || !der_next(&ed, &eci) || eci.tag != 0x30) return P12_DECODE;
+        Der eid = { eci.content, eci.content + eci.clen };
+        DerTlv coid, algt, enct;
+        if (!der_next(&eid, &coid) || coid.tag != 0x06 || !der_next(&eid, &algt) || algt.tag != 0x30) return P12_DECODE;
+        if (!der_next(&eid, &enct) || (enct.tag != 0x04 && enct.tag != 0x80)) return P12_DECODE;
+        uint8_t *plain = NULL;
+        size_t plen = 0;
+        if (!p12_decrypt_bag(algt.content, algt.clen, enct.content, enct.clen, pw, pwlen, pwRaw, pwRawLen, &plain, &plen)) return P12_AUTH;
+        OSStatus st2 = p12_parse_safecontents(plain, plen, pw, pwlen, pwRaw, pwRawLen, keys, keyIDs, certs, certIDs);
+        free(plain);
+        return st2;
+    }
+    return P12_OK;
+}
+
+static OSStatus p12_parse(const uint8_t *data, size_t len, const uint8_t *pw, size_t pwlen, const uint8_t *pwRaw, size_t pwRawLen,
+                          CFMutableArrayRef keys, CFMutableArrayRef keyIDs,
+                          CFMutableArrayRef certs, CFMutableArrayRef certIDs) {
+    Der d = { data, data + len };
+    DerTlv pfx;
+    if (!der_next(&d, &pfx) || pfx.tag != 0x30) return P12_DECODE;
+    Der pd = { pfx.content, pfx.content + pfx.clen };
+    DerTlv ver, ci;
+    if (!der_next(&pd, &ver) || ver.tag != 0x02 || !der_next(&pd, &ci) || ci.tag != 0x30) return P12_DECODE;
+    /* authSafe ContentInfo: extract OCTET STRING contents for MAC + parse. */
+    static const uint8_t oidData[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x07,0x01};
+    Der cd = { ci.content, ci.content + ci.clen };
+    DerTlv oidt, valt, oct;
+    if (!der_next(&cd, &oidt) || oidt.tag != 0x06 || !oid_is(oidt.content, oidt.clen, oidData, sizeof oidData)) return P12_DECODE;
+    if (!der_next(&cd, &valt) || valt.tag != 0xa0) return P12_DECODE;
+    Der vd = { valt.content, valt.content + valt.clen };
+    if (!der_next(&vd, &oct) || oct.tag != 0x04) return P12_DECODE;
+    DerTlv mac;
+    if (der_next(&pd, &mac) && mac.tag == 0x30) {
+        Der md = { mac.content, mac.content + mac.clen };
+        DerTlv di, salt, iterT;
+        if (!der_next(&md, &di) || di.tag != 0x30 || !der_next(&md, &salt) || salt.tag != 0x04 || !der_next(&md, &iterT) || iterT.tag != 0x02) return P12_DECODE;
+        Der did = { di.content, di.content + di.clen };
+        DerTlv algt, mact;
+        if (!der_next(&did, &algt) || algt.tag != 0x30 || !der_next(&did, &mact) || mact.tag != 0x04) return P12_DECODE;
+        Der ad2 = { algt.content, algt.content + algt.clen };
+        DerTlv ao;
+        HashKind hk;
+        if (!der_next(&ad2, &ao) || ao.tag != 0x06 || !hk_oid_kind(ao.content, ao.clen, &hk)) return P12_DECODE;
+        long iter = der_int(iterT.content, iterT.clen);
+        uint8_t mackey[64];
+        if (!pkcs12_kdf(hk, 3, pw, pwlen, salt.content, salt.clen, iter, mackey, (size_t)hk_len(hk))) return P12_DECODE;
+        uint8_t expect[64];
+        hk_hmac(hk, mackey, (size_t)hk_len(hk), oct.content, oct.clen, expect);
+        if (mact.clen != hk_len(hk) || memcmp(expect, mact.content, (size_t)hk_len(hk))) return P12_AUTH;
+    }
+    Der sd = { oct.content, oct.content + oct.clen };
+    DerTlv seq;
+    if (!der_next(&sd, &seq) || seq.tag != 0x30) return P12_DECODE;
+    Der cis = { seq.content, seq.content + seq.clen };
+    DerTlv cit2;
+    while (der_next(&cis, &cit2)) {
+        OSStatus st2 = p12_parse_contentinfo(cit2.tlv, cit2.tlen, pw, pwlen, pwRaw, pwRawLen, keys, keyIDs, certs, certIDs);
+        if (st2) return st2;
+    }
+    return P12_OK;
+}
+
+static uint8_t *p12_password_bytes(CFTypeRef passphrase, size_t *outLen) {
+    *outLen = 0;
+    if (!passphrase) return NULL;
+    if (CFGetTypeID(passphrase) == CFDataGetTypeID()) {
+        size_t n = (size_t)CFDataGetLength((CFDataRef)passphrase);
+        uint8_t *b = malloc(n ? n : 1);
+        if (!b) return NULL;
+        if (n) memcpy(b, CFDataGetBytePtr((CFDataRef)passphrase), n);
+        *outLen = n;
+        return b;
+    }
+    if (CFGetTypeID(passphrase) == CFStringGetTypeID()) {
+        CFIndex nch = CFStringGetLength((CFStringRef)passphrase);
+        if (nch == 0) { *outLen = 0; return malloc(1); }
+        uint8_t *b = malloc((size_t)nch * 2 + 2);
+        if (!b) return NULL;
+        for (CFIndex i = 0; i < nch; i++) {
+            UniChar ch = CFStringGetCharacterAtIndex((CFStringRef)passphrase, i);
+            b[2 * i] = (uint8_t)(ch >> 8);
+            b[2 * i + 1] = (uint8_t)(ch & 0xff);
+        }
+        b[2 * nch] = 0;
+        b[2 * nch + 1] = 0;
+        *outLen = (size_t)nch * 2 + 2;
+        return b;
+    }
+    return NULL;
+}
+
+static uint8_t *p12_password_raw(CFTypeRef passphrase, size_t *outLen) {
+    *outLen = 0;
+    if (!passphrase) return NULL;
+    if (CFGetTypeID(passphrase) == CFDataGetTypeID()) return p12_password_bytes(passphrase, outLen);
+    if (CFGetTypeID(passphrase) == CFStringGetTypeID()) {
+        CFIndex n = CFStringGetLength((CFStringRef)passphrase);
+        if (n == 0) return malloc(1);
+        CFStringRef s = (CFStringRef)passphrase;
+        CFIndex used = 0;
+        CFIndex cap = CFStringGetMaximumSizeForEncoding(n, kCFStringEncodingUTF8) + 1;
+        uint8_t *b = malloc((size_t)cap);
+        if (!b) return NULL;
+        CFStringGetBytes(s, CFRangeMake(0, n), kCFStringEncodingUTF8, 0, false, b, cap, &used);
+        *outLen = (size_t)used;
+        return b;
+    }
+    return NULL;
+}
+
+static bool p12_key_matches_cert(SecKeyRef key, SecCertificateRef cert) {
+    SecKeyRef pub = SecKeyCopyPublicKey(key);
+    if (!pub) return false;
+    SecKeyRef cpub = SecCertificateCopyKey(cert);
+    bool ok = false;
+    if (cpub) {
+        CFDataRef a = SecKeyCopyExternalRepresentation(pub, NULL);
+        CFDataRef b = SecKeyCopyExternalRepresentation(cpub, NULL);
+        if (a && b && CFDataGetLength(a) == CFDataGetLength(b) &&
+            !memcmp(CFDataGetBytePtr(a), CFDataGetBytePtr(b), (size_t)CFDataGetLength(a))) ok = true;
+        if (a) CFRelease(a);
+        if (b) CFRelease(b);
+        CFRelease(cpub);
+    }
+    CFRelease(pub);
+    return ok;
+}
+
+static OSStatus p12_collect(CFDataRef data, CFTypeRef passphrase,
+                            CFMutableArrayRef *outKeys, CFMutableArrayRef *outKeyIDs,
+                            CFMutableArrayRef *outCerts, CFMutableArrayRef *outCertIDs) {
+    size_t pwlen = 0;
+    uint8_t *pw = p12_password_bytes(passphrase, &pwlen);
+    if (!pw) return P12_AUTH;
+    CFMutableArrayRef keys = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    CFMutableArrayRef keyIDs = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    CFMutableArrayRef certs = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    CFMutableArrayRef certIDs = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!keys || !keyIDs || !certs || !certIDs) {
+        if (keys) CFRelease(keys);
+        if (keyIDs) CFRelease(keyIDs);
+        if (certs) CFRelease(certs);
+        if (certIDs) CFRelease(certIDs);
+        free(pw);
+        return -108;
+    }
+    size_t pwRawLen = 0;
+    uint8_t *pwRaw = p12_password_raw(passphrase, &pwRawLen);
+    if (!pwRaw && pwlen) { CFRelease(keys); CFRelease(keyIDs); CFRelease(certs); CFRelease(certIDs); free(pw); return P12_AUTH; }
+    OSStatus st = p12_parse(CFDataGetBytePtr(data), (size_t)CFDataGetLength(data), pw, pwlen, pwRaw, pwRawLen, keys, keyIDs, certs, certIDs);
+    free(pwRaw);
+    free(pw);
+    if (st) {
+        CFRelease(keys); CFRelease(keyIDs); CFRelease(certs); CFRelease(certIDs);
+        return st;
+    }
+    *outKeys = keys;
+    *outKeyIDs = keyIDs;
+    *outCerts = certs;
+    *outCertIDs = certIDs;
+    return 0;
+}
+
+OSStatus SecPKCS12Import(CFDataRef pkcs12_data, CFDictionaryRef options, CFArrayRef *items) {
+    if (!pkcs12_data || CFGetTypeID(pkcs12_data) != CFDataGetTypeID() || !items) return IE_ERR_PARAM;
+    *items = NULL;
+    CFTypeRef passphrase = options ? CFDictionaryGetValue(options, kSecImportExportPassphrase) : NULL;
+    if (!passphrase) return P12_AUTH;
+    CFMutableArrayRef keys = NULL, keyIDs = NULL, certs = NULL, certIDs = NULL;
+    OSStatus st = p12_collect(pkcs12_data, passphrase, &keys, &keyIDs, &certs, &certIDs);
+    if (st) return st;
+    CFMutableArrayRef out = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!out) { CFRelease(keys); CFRelease(keyIDs); CFRelease(certs); CFRelease(certIDs); return IE_ERR_ALLOCATE; }
+    CFIndex ncerts = CFArrayGetCount(certs);
+    bool *used = calloc((size_t)(ncerts ? ncerts : 1), sizeof(bool));
+    for (CFIndex ki = 0; ki < CFArrayGetCount(keys); ki++) {
+        SecKeyRef key = (SecKeyRef)CFArrayGetValueAtIndex(keys, ki);
+        CFTypeRef kid = CFArrayGetValueAtIndex(keyIDs, ki);
+        CFIndex match = -1;
+        if (kid != (CFTypeRef)kCFNull) {
+            for (CFIndex ci = 0; ci < ncerts; ci++) {
+                if (used[ci]) continue;
+                CFTypeRef cid = CFArrayGetValueAtIndex(certIDs, ci);
+                if (cid != (CFTypeRef)kCFNull && CFEqual(kid, cid)) { match = ci; break; }
+            }
+        }
+        if (match < 0) {
+            for (CFIndex ci = 0; ci < ncerts; ci++) {
+                if (used[ci]) continue;
+                if (p12_key_matches_cert(key, (SecCertificateRef)CFArrayGetValueAtIndex(certs, ci))) { match = ci; break; }
+            }
+        }
+        if (match < 0) continue;
+        used[match] = true;
+        SecCertificateRef cert = (SecCertificateRef)CFArrayGetValueAtIndex(certs, match);
+        SecIdentityRef ident = SecIdentityCreate(kCFAllocatorDefault, cert, key);
+        if (!ident) continue;
+        CFMutableDictionaryRef item = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        if (!item) { CFRelease(ident); continue; }
+        const void *cv[1] = { cert };
+        CFArrayRef chain = CFArrayCreate(kCFAllocatorDefault, cv, 1, &kCFTypeArrayCallBacks);
+        SecPolicyRef pol = SecPolicyCreateBasicX509();
+        SecTrustRef trust = NULL;
+        if (chain && pol) SecTrustCreateWithCertificates(chain, pol, &trust);
+        if (trust) { CFDictionarySetValue(item, kSecImportItemTrust, trust); CFRelease(trust); }
+        CFDictionarySetValue(item, kSecImportItemIdentity, ident);
+        if (chain) { CFDictionarySetValue(item, kSecImportItemCertChain, chain); CFRelease(chain); }
+        if (pol) CFRelease(pol);
+        CFArrayAppendValue(out, item);
+        CFRelease(item);
+        CFRelease(ident);
+    }
+    for (CFIndex ci = 0; ci < ncerts; ci++) {
+        if (used && used[ci]) continue;
+        SecCertificateRef cert = (SecCertificateRef)CFArrayGetValueAtIndex(certs, ci);
+        CFMutableDictionaryRef item = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        if (!item) continue;
+        const void *cv[1] = { cert };
+        CFArrayRef chain = CFArrayCreate(kCFAllocatorDefault, cv, 1, &kCFTypeArrayCallBacks);
+        if (chain) { CFDictionarySetValue(item, kSecImportItemCertChain, chain); CFRelease(chain); }
+        CFArrayAppendValue(out, item);
+        CFRelease(item);
+    }
+    free(used);
+    CFRelease(keys); CFRelease(keyIDs); CFRelease(certs); CFRelease(certIDs);
+    *items = out;
+    return 0;
+}
+
 OSStatus SecItemImport(CFDataRef importedData, CFStringRef fileNameOrExtension, SecExternalFormat *inputFormat, SecExternalItemType *itemType, SecItemImportExportFlags flags, const SecItemImportExportKeyParameters *keyParams, SecKeychainRef importKeychain, CFArrayRef *outItems) {
     (void)fileNameOrExtension; (void)flags;
     if (!importedData || CFGetTypeID(importedData) != CFDataGetTypeID()) return IE_ERR_PARAM;
@@ -287,8 +967,18 @@ OSStatus SecItemImport(CFDataRef importedData, CFStringRef fileNameOrExtension, 
     } else if (fmt == kSecFormatPKCS12) {
         if (!keyParams || !keyParams->passphrase) st = -25260;
         else {
-            sec_unimpl_once("SecItemImport(PKCS12)");
-            st = -67711;
+            CFMutableArrayRef kk = NULL, kid2 = NULL, cc2 = NULL, cid2 = NULL;
+            st = p12_collect(importedData, keyParams->passphrase, &kk, &kid2, &cc2, &cid2);
+            if (!st) {
+                for (CFIndex i2 = 0; i2 < CFArrayGetCount(kk); i2++) CFArrayAppendValue(items, CFArrayGetValueAtIndex(kk, i2));
+                for (CFIndex i2 = 0; i2 < CFArrayGetCount(cc2); i2++) CFArrayAppendValue(items, CFArrayGetValueAtIndex(cc2, i2));
+                type = kSecItemTypeAggregate;
+                outFmt = kSecFormatPKCS12;
+            }
+            if (kk) CFRelease(kk);
+            if (kid2) CFRelease(kid2);
+            if (cc2) CFRelease(cc2);
+            if (cid2) CFRelease(cid2);
         }
     } else if (fmt == kSecFormatX509Cert) {
         SecCertificateRef cert = SecCertificateCreateWithData(kCFAllocatorDefault, importedData);
