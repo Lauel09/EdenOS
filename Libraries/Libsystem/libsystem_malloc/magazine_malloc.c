@@ -662,11 +662,21 @@ szone_memalign(szone_t *szone, size_t alignment, size_t size)
 unsigned
 szone_batch_malloc(szone_t *szone, size_t size, void **results, unsigned count)
 {
-	// only bother implementing this for tiny
+	// Tiny has a real batch path; everything else is served one block at a
+	// time, which the API contract allows (the result is a best attempt and
+	// clients must fall back to malloc for the rest anyway).
 	if (size <= TINY_LIMIT_THRESHOLD) {
 		return tiny_batch_malloc(szone, size, results, count);
 	}
-	return 0;
+	unsigned found = 0;
+	while (found < count) {
+		void *ptr = szone_malloc(szone, size);
+		if (!ptr) {
+			break;
+		}
+		results[found++] = ptr;
+	}
+	return found;
 }
 
 void
