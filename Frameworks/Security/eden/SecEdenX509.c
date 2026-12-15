@@ -63,6 +63,8 @@ static const uint8_t OID_EKU_EMAIL[] = {0x2b,0x06,0x01,0x05,0x05,0x07,0x03,0x04}
 static const uint8_t OID_EKU_TIME[] = {0x2b,0x06,0x01,0x05,0x05,0x07,0x03,0x08};
 static const uint8_t OID_EKU_OCSP[] = {0x2b,0x06,0x01,0x05,0x05,0x07,0x03,0x09};
 static const uint8_t OID_EKU_ANY[] = {0x55,0x1d,0x25,0x00};
+static const uint8_t OID_EKU_SGC_MS[] = {0x2b,0x06,0x01,0x04,0x01,0x82,0x37,0x0a,0x03,0x03};
+static const uint8_t OID_EKU_SGC_NS[] = {0x60,0x86,0x48,0x01,0x86,0xf8,0x42,0x04,0x01};
 static const uint8_t OID_SAN[] = {0x55,0x1d,0x11};
 static const uint8_t OID_CN[] = {0x55,0x04,0x03};
 static const uint8_t OID_ECDSA_SHA1[] = {0x2a,0x86,0x48,0xce,0x3d,0x04,0x01};
@@ -203,6 +205,8 @@ static void parse_extensions(SecCertificateRef cert, Cur *seq) {
                     else if (oid_eq(c3, l3, OID_EKU_TIME, sizeof OID_EKU_TIME)) cert->ekuMask |= 16;
                     else if (oid_eq(c3, l3, OID_EKU_OCSP, sizeof OID_EKU_OCSP)) cert->ekuMask |= 32;
                     else if (oid_eq(c3, l3, OID_EKU_ANY, sizeof OID_EKU_ANY)) cert->ekuMask |= 64;
+                    else if (oid_eq(c3, l3, OID_EKU_SGC_MS, sizeof OID_EKU_SGC_MS)) cert->ekuMask |= 128;
+                    else if (oid_eq(c3, l3, OID_EKU_SGC_NS, sizeof OID_EKU_SGC_NS)) cert->ekuMask |= 256;
                 }
             }
         } else if (oid_eq(oid, oidlen, OID_SAN, sizeof OID_SAN)) {
@@ -472,6 +476,22 @@ static void cv_add_entry(CFMutableDictionaryRef result, CFArrayRef keys, const c
     if (kstr) CFRelease(kstr);
 }
 
+static void cv_add_entry_novalue(CFMutableDictionaryRef result, CFArrayRef keys, const char *keystr, const char *label, CFStringRef type) {
+    if (!result || !cv_key_wanted(keys, keystr)) return;
+    CFStringRef lab = CFStringCreateWithCString(kCFAllocatorDefault, label, kCFStringEncodingUTF8);
+    CFStringRef kstr = CFStringCreateWithCString(kCFAllocatorDefault, keystr, kCFStringEncodingUTF8);
+    CFMutableDictionaryRef entry = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (entry && lab && kstr) {
+        CFDictionarySetValue(entry, kSecPropertyKeyLabel, lab);
+        CFDictionarySetValue(entry, kSecPropertyKeyLocalizedLabel, lab);
+        CFDictionarySetValue(entry, kSecPropertyKeyType, type);
+        CFDictionarySetValue(result, kstr, entry);
+    }
+    if (entry) CFRelease(entry);
+    if (lab) CFRelease(lab);
+    if (kstr) CFRelease(kstr);
+}
+
 static CFMutableDictionaryRef cv_sub_entry(const char *label, CFStringRef type, CFTypeRef value) {
     if (!value) return NULL;
     CFStringRef lab = CFStringCreateWithCString(kCFAllocatorDefault, label, kCFStringEncodingUTF8);
@@ -496,10 +516,9 @@ static void cv_add_str_sub(CFMutableArrayRef arr, const char *label, const char 
     if (v) { cv_add_sub(arr, label, kSecPropertyTypeString, v); CFRelease(v); }
 }
 
-static void cv_add_dn_section(CFMutableDictionaryRef result, CFArrayRef keys, const char *keystr, const char *label, const uint8_t *name, CFIndex nameLen) {
-    if (!cv_key_wanted(keys, keystr) || !name || !nameLen) return;
+static CFMutableArrayRef cv_make_dn_array(const uint8_t *name, CFIndex nameLen) {
     CFMutableArrayRef arr = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-    if (!arr) return;
+    if (!arr || !name || !nameLen) return arr;
     Cur top = { name, name + nameLen };
     const uint8_t *nct; CFIndex ncl; const uint8_t *wh; CFIndex wl;
     if (rd_expect(&top, 0x30, &nct, &ncl, &wh, &wl)) {
@@ -523,8 +542,111 @@ static void cv_add_dn_section(CFMutableDictionaryRef result, CFArrayRef keys, co
             }
         }
     }
+    return arr;
+}
+
+static void cv_add_dn_section(CFMutableDictionaryRef result, CFArrayRef keys, const char *keystr, const char *label, const uint8_t *name, CFIndex nameLen) {
+    if (!cv_key_wanted(keys, keystr) || !name || !nameLen) return;
+    CFMutableArrayRef arr = cv_make_dn_array(name, nameLen);
+    if (!arr) return;
     if (CFArrayGetCount(arr) > 0) cv_add_entry(result, keys, keystr, label, kSecPropertyTypeSection, arr);
     CFRelease(arr);
+}
+
+static void cv_add_url_sub(CFMutableArrayRef arr, const uint8_t *bytes, CFIndex len) {
+    CFURLRef u = CFURLCreateWithBytes(kCFAllocatorDefault, bytes, len, kCFStringEncodingUTF8, NULL);
+    if (u) { cv_add_sub(arr, "URI", kSecPropertyTypeURL, u); CFRelease(u); }
+}
+
+/* One GeneralName entry; ipUnparsed renders 8-byte IP (address+mask) constraints raw. */
+static void cv_add_general_name(CFMutableArrayRef arr, int gt, const uint8_t *gb, CFIndex gbl, bool ipUnparsed) {
+    char ipbuf[64];
+    CFStringRef vstr = NULL;
+    const char *lab = NULL;
+    if (gt == 0x82) { lab = "DNS Name"; vstr = CFStringCreateWithBytes(kCFAllocatorDefault, gb, gbl, kCFStringEncodingUTF8, false); }
+    else if (gt == 0x81) { lab = "Email Address"; vstr = CFStringCreateWithBytes(kCFAllocatorDefault, gb, gbl, kCFStringEncodingUTF8, false); }
+    else if (gt == 0x86) { cv_add_url_sub(arr, gb, gbl); return; }
+    else if (gt == 0x88) {
+        char oidstr[96];
+        oid_to_string(gb, gbl, oidstr, sizeof oidstr);
+        lab = "Registered ID";
+        vstr = CFStringCreateWithCString(kCFAllocatorDefault, oidstr, kCFStringEncodingUTF8);
+    } else if (gt == 0xa4) {
+        CFMutableArrayRef dn = cv_make_dn_array(gb, gbl);
+        if (dn) { cv_add_sub(arr, "Directory Name", kSecPropertyTypeSection, dn); CFRelease(dn); }
+        return;
+    } else if (gt == 0x87) {
+        if (ipUnparsed && gbl != 4 && gbl != 16) {
+            CFDataRef d = CFDataCreate(kCFAllocatorDefault, gb, gbl);
+            if (d) { cv_add_sub(arr, "Unparsed IP Address", kSecPropertyTypeData, d); CFRelease(d); }
+            return;
+        }
+        lab = "IP Address";
+        if (gbl == 4) snprintf(ipbuf, sizeof ipbuf, "%u.%u.%u.%u", gb[0], gb[1], gb[2], gb[3]);
+        else if (gbl == 16) {
+            size_t pos = 0;
+            ipbuf[0] = 0;
+            for (int g = 0; g < 8; g++) pos += (size_t)snprintf(ipbuf + pos, sizeof ipbuf - pos, "%s%04X", g ? ":" : "", (gb[2 * g] << 8) | gb[2 * g + 1]);
+        } else return;
+        vstr = CFStringCreateWithCString(kCFAllocatorDefault, ipbuf, kCFStringEncodingUTF8);
+    } else return;
+    if (vstr) { cv_add_sub(arr, lab, kSecPropertyTypeString, vstr); CFRelease(vstr); }
+}
+
+static void cv_add_general_names(CFMutableArrayRef arr, const uint8_t *val, CFIndex vallen, bool ipUnparsed) {
+    Cur vc = { val, val + vallen };
+    const uint8_t *sct; CFIndex scl; const uint8_t *wh; CFIndex wl;
+    if (!rd_expect(&vc, 0x30, &sct, &scl, &wh, &wl)) return;
+    Cur gns = { sct, sct + scl };
+    int gt; const uint8_t *gb; CFIndex gbl;
+    while (rd_tlv(&gns, &gt, &gb, &gbl, &wh, &wl)) cv_add_general_name(arr, gt, gb, gbl, ipUnparsed);
+}
+
+static bool cv_is_dns_name(CFStringRef string) {
+    enum { kInit, kAfterDot, kAfterAlpha, kAfterDigit, kAfterDash } state = kInit;
+    CFIndex length = CFStringGetLength(string);
+    if (length > 255) return false;
+    CFIndex labelLength = 0;
+    bool labelHasAlpha = false;
+    for (CFIndex ix = 0; ix < length; ix++) {
+        UniChar ch = CFStringGetCharacterAtIndex(string, ix);
+        labelLength++;
+        if (ch == '.') {
+            if (!(labelLength <= 64 && (state == kAfterAlpha || state == kAfterDigit))) return false;
+            state = kAfterDot;
+            labelHasAlpha = false;
+            labelLength = 0;
+        } else if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '*') {
+            state = kAfterAlpha;
+            labelHasAlpha = true;
+        } else if (ch >= '0' && ch <= '9') {
+            state = kAfterDigit;
+        } else if (ch == '-') {
+            if (!(state == kAfterAlpha || state == kAfterDigit || state == kAfterDash)) return false;
+            state = kAfterDash;
+        } else return false;
+    }
+    if (!(labelLength <= 63 && (state == kAfterAlpha || state == kAfterDigit))) return false;
+    return labelHasAlpha;
+}
+
+static CFStringRef cv_der_int_string(const uint8_t *b, CFIndex len) {
+    long v = 0;
+    for (CFIndex i = 0; i < len; i++) v = (v << 8) | b[i];
+    char buf[32];
+    snprintf(buf, sizeof buf, "%ld", v);
+    return CFStringCreateWithCString(kCFAllocatorDefault, buf, kCFStringEncodingUTF8);
+}
+
+static CFStringRef cv_hex_spaced_string(const uint8_t *b, CFIndex len) {
+    if (len > 1 && b[0] == 0) { b++; len--; }
+    char *sb = malloc((size_t)len * 3 + 1);
+    if (!sb) return NULL;
+    size_t pos = 0;
+    for (CFIndex i = 0; i < len; i++) pos += (size_t)snprintf(sb + pos, 4, "%s%02X", i ? " " : "", b[i]);
+    CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, sb, kCFStringEncodingUTF8);
+    free(sb);
+    return s;
 }
 
 static void cv_add_alg_section(CFMutableDictionaryRef result, CFArrayRef keys, const char *keystr, const char *label, const uint8_t *algContent, CFIndex algLen) {
@@ -798,44 +920,133 @@ tbsdone:
             Cur vc = { e->val, e->val + e->vallen };
             const uint8_t *sct; CFIndex scl;
             if (rd_expect(&vc, 0x30, &sct, &scl, &wh, &wl)) {
+                const uint8_t *kid = NULL; CFIndex kidLen = 0;
+                const uint8_t *iss = NULL; CFIndex issLen = 0;
+                const uint8_t *ser = NULL; CFIndex serLen = 0;
                 Cur ak = { sct, sct + scl };
                 int at; const uint8_t *ab; CFIndex abl;
                 while (rd_tlv(&ak, &at, &ab, &abl, &wh, &wl)) {
-                    if (at != 0x80) continue;
-                    CFDataRef d = CFDataCreate(kCFAllocatorDefault, ab, abl);
+                    if (at == 0x80) { kid = ab; kidLen = abl; }
+                    else if (at == 0xa1) { iss = ab; issLen = abl; }
+                    else if (at == 0x82) { ser = ab; serLen = abl; }
+                }
+                if (kid) {
+                    CFDataRef d = CFDataCreate(kCFAllocatorDefault, kid, kidLen);
                     if (d) { cv_add_sub(arr, "Key Identifier", kSecPropertyTypeData, d); CFRelease(d); }
-                    break;
+                } else {
+                    if (iss) {
+                        Cur gns = { iss, iss + issLen };
+                        int gt; const uint8_t *gb; CFIndex gbl;
+                        if (rd_tlv(&gns, &gt, &gb, &gbl, &wh, &wl)) cv_add_general_name(arr, gt, gb, gbl, false);
+                    }
+                    if (ser) {
+                        CFStringRef hs = cv_hex_spaced_string(ser, serLen);
+                        if (hs) { cv_add_sub(arr, "Authority Certificate Serial Number", kSecPropertyTypeString, hs); CFRelease(hs); }
+                    }
                 }
             }
-        } else if (!strcmp(e->oidstr, "2.5.29.17") && e->val) {
+        } else if ((!strcmp(e->oidstr, "2.5.29.17") || !strcmp(e->oidstr, "2.5.29.18")) && e->val) {
+            cv_add_general_names(arr, e->val, e->vallen, false);
+        } else if (!strcmp(e->oidstr, "1.3.6.1.5.5.7.1.1") && e->val) {
             Cur vc = { e->val, e->val + e->vallen };
             const uint8_t *sct; CFIndex scl;
             if (rd_expect(&vc, 0x30, &sct, &scl, &wh, &wl)) {
-                Cur san = { sct, sct + scl };
-                int gt; const uint8_t *gb; CFIndex gbl;
-                while (rd_tlv(&san, &gt, &gb, &gbl, &wh, &wl)) {
-                    const char *lab = NULL;
-                    char ipbuf[64];
-                    CFStringRef vstr = NULL;
-                    if (gt == 0x82) { lab = "DNS Name"; vstr = CFStringCreateWithBytes(kCFAllocatorDefault, gb, gbl, kCFStringEncodingUTF8, false); }
-                    else if (gt == 0x81) { lab = "Email Address"; vstr = CFStringCreateWithBytes(kCFAllocatorDefault, gb, gbl, kCFStringEncodingUTF8, false); }
-                    else if (gt == 0x86) { lab = "URI"; vstr = CFStringCreateWithBytes(kCFAllocatorDefault, gb, gbl, kCFStringEncodingUTF8, false); }
-                    else if (gt == 0x87) {
-                        lab = "IP Address";
-                        if (gbl == 4) snprintf(ipbuf, sizeof ipbuf, "%u.%u.%u.%u", gb[0], gb[1], gb[2], gb[3]);
-                        else if (gbl == 16) {
-                            size_t pos = 0;
-                            ipbuf[0] = 0;
-                            for (int g = 0; g < 8; g++) pos += (size_t)snprintf(ipbuf + pos, sizeof ipbuf - pos, "%s%x", g ? ":" : "", (gb[2 * g] << 8) | gb[2 * g + 1]);
-                        } else continue;
-                        vstr = CFStringCreateWithCString(kCFAllocatorDefault, ipbuf, kCFStringEncodingUTF8);
-                    } else continue;
-                    if (vstr) { cv_add_sub(arr, lab, kSecPropertyTypeString, vstr); CFRelease(vstr); }
+                Cur ads = { sct, sct + scl };
+                int at; const uint8_t *ab; CFIndex abl;
+                while (rd_tlv(&ads, &at, &ab, &abl, &wh, &wl)) {
+                    if (at != 0x30) continue;
+                    Cur ad = { ab, ab + abl };
+                    const uint8_t *mct; CFIndex mcl;
+                    if (!rd_expect(&ad, 0x06, &mct, &mcl, &wh, &wl)) continue;
+                    char oidstr[96];
+                    oid_to_string(mct, mcl, oidstr, sizeof oidstr);
+                    cv_add_str_sub(arr, "Access Method", oidstr);
+                    int gt; const uint8_t *gb; CFIndex gbl;
+                    if (rd_tlv(&ad, &gt, &gb, &gbl, &wh, &wl)) cv_add_general_name(arr, gt, gb, gbl, false);
+                }
+            }
+        } else if (!strcmp(e->oidstr, "2.5.29.31") && e->val) {
+            Cur vc = { e->val, e->val + e->vallen };
+            const uint8_t *sct; CFIndex scl;
+            if (rd_expect(&vc, 0x30, &sct, &scl, &wh, &wl)) {
+                Cur dps = { sct, sct + scl };
+                int dt; const uint8_t *db; CFIndex dbl;
+                while (rd_tlv(&dps, &dt, &db, &dbl, &wh, &wl)) {
+                    if (dt != 0x30) continue;
+                    Cur dp = { db, db + dbl };
+                    int pt; const uint8_t *pb; CFIndex pbl;
+                    while (rd_tlv(&dp, &pt, &pb, &pbl, &wh, &wl)) {
+                        if (pt != 0xa0) continue;
+                        Cur fn = { pb, pb + pbl };
+                        int ft; const uint8_t *fb; CFIndex fbl;
+                        while (rd_tlv(&fn, &ft, &fb, &fbl, &wh, &wl)) {
+                            if (ft == 0xa0) {
+                                Cur gns = { fb, fb + fbl };
+                                int gt; const uint8_t *gb; CFIndex gbl;
+                                while (rd_tlv(&gns, &gt, &gb, &gbl, &wh, &wl)) cv_add_general_name(arr, gt, gb, gbl, false);
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (!strcmp(e->oidstr, "2.5.29.32") && e->val) {
+            Cur vc = { e->val, e->val + e->vallen };
+            const uint8_t *sct; CFIndex scl;
+            if (rd_expect(&vc, 0x30, &sct, &scl, &wh, &wl)) {
+                Cur pols = { sct, sct + scl };
+                int pt; const uint8_t *pb; CFIndex pbl;
+                int n = 0;
+                while (rd_tlv(&pols, &pt, &pb, &pbl, &wh, &wl)) {
+                    if (pt != 0x30) continue;
+                    Cur pi = { pb, pb + pbl };
+                    const uint8_t *oct; CFIndex ocl;
+                    if (!rd_expect(&pi, 0x06, &oct, &ocl, &wh, &wl)) continue;
+                    char oidstr[96];
+                    oid_to_string(oct, ocl, oidstr, sizeof oidstr);
+                    char lab[64];
+                    snprintf(lab, sizeof lab, "Policy Identifier #%d", ++n);
+                    cv_add_str_sub(arr, lab, oidstr);
+                }
+            }
+        } else if (!strcmp(e->oidstr, "2.5.29.36") && e->val) {
+            Cur vc = { e->val, e->val + e->vallen };
+            const uint8_t *sct; CFIndex scl;
+            if (rd_expect(&vc, 0x30, &sct, &scl, &wh, &wl)) {
+                Cur pc = { sct, sct + scl };
+                int pt; const uint8_t *pb; CFIndex pbl;
+                while (rd_tlv(&pc, &pt, &pb, &pbl, &wh, &wl)) {
+                    const char *lab = pt == 0x80 ? "Require Explicit Policy" : pt == 0x81 ? "Inhibit Policy Mapping" : NULL;
+                    if (!lab) continue;
+                    CFStringRef ns = cv_der_int_string(pb, pbl);
+                    if (ns) { cv_add_sub(arr, lab, kSecPropertyTypeString, ns); CFRelease(ns); }
+                }
+            }
+        } else if (!strcmp(e->oidstr, "2.5.29.30") && e->val) {
+            Cur vc = { e->val, e->val + e->vallen };
+            const uint8_t *sct; CFIndex scl;
+            if (rd_expect(&vc, 0x30, &sct, &scl, &wh, &wl)) {
+                Cur nc = { sct, sct + scl };
+                int nt; const uint8_t *nb; CFIndex nbl;
+                while (rd_tlv(&nc, &nt, &nb, &nbl, &wh, &wl)) {
+                    const char *lab = nt == 0xa0 ? "Permitted Subtree General Name" : nt == 0xa1 ? "Excluded Subtree General Name" : NULL;
+                    if (!lab) continue;
+                    Cur subs = { nb, nb + nbl };
+                    int st; const uint8_t *sb; CFIndex sbl;
+                    while (rd_tlv(&subs, &st, &sb, &sbl, &wh, &wl)) {
+                        if (st != 0x30) continue;
+                        CFMutableArrayRef sub = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+                        if (!sub) continue;
+                        Cur gst = { sb, sb + sbl };
+                        int gt; const uint8_t *gb; CFIndex gbl;
+                        if (rd_tlv(&gst, &gt, &gb, &gbl, &wh, &wl)) cv_add_general_name(sub, gt, gb, gbl, true);
+                        cv_add_sub(arr, lab, kSecPropertyTypeSection, sub);
+                        CFRelease(sub);
+                    }
                 }
             }
         } else if (e->val) {
             CFDataRef d = CFDataCreate(kCFAllocatorDefault, e->val, e->vallen);
-            if (d) { cv_add_sub(arr, "Value", kSecPropertyTypeData, d); CFRelease(d); }
+            if (d) { cv_add_sub(arr, "Unparsed Data", kSecPropertyTypeData, d); CFRelease(d); }
         }
         cv_add_entry(result, keys, e->oidstr, e->oidstr, kSecPropertyTypeSection, arr);
         CFRelease(arr);
@@ -868,20 +1079,42 @@ tbsdone:
         if (d) { cv_add_entry(result, keys, "2.5.29.24", "Expires", kSecPropertyTypeDate, d); CFRelease(d); }
     }
     cv_add_dn_entries(result, keys, cert->subject, cert->subjectLen);
-    if (cert->sanCount > 0 && cert->sanDns) {
-        CFMutableArrayRef dnsArr = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-        if (dnsArr) {
-            for (int i = 0; i < cert->sanCount; i++) {
-                CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, cert->sanDns[i], kCFStringEncodingUTF8);
-                if (s) { CFArrayAppendValue(dnsArr, s); CFRelease(s); }
+    {
+        CFMutableArrayRef dnsArr = NULL;
+        if (cert->sanCount > 0 && cert->sanDns) {
+            dnsArr = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+            if (dnsArr) {
+                for (int i = 0; i < cert->sanCount; i++) {
+                    CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, cert->sanDns[i], kCFStringEncodingUTF8);
+                    if (s) { CFArrayAppendValue(dnsArr, s); CFRelease(s); }
+                }
+                if (CFArrayGetCount(dnsArr) == 0) { CFRelease(dnsArr); dnsArr = NULL; }
             }
-            if (CFArrayGetCount(dnsArr) > 0) {
-                cv_add_entry(result, keys, "1.2.840.113549.1.9.1", "DNS", kSecPropertyTypeArray, dnsArr);
-                cv_add_entry(result, keys, "DNSNAMES", "DNS", kSecPropertyTypeArray, dnsArr);
-                cv_add_entry(result, keys, "IPADDRESSES", "IP", kSecPropertyTypeArray, dnsArr);
-            }
-            CFRelease(dnsArr);
         }
+        if (!dnsArr && cert->subject && cert->subjectLen > 0) {
+            CFArrayRef cnArr = sec_dn_copy_values(cert->subject, cert->subjectLen, OID_CN, sizeof OID_CN);
+            if (cnArr) {
+                dnsArr = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+                if (dnsArr) {
+                    for (CFIndex ci = 0; ci < CFArrayGetCount(cnArr); ci++) {
+                        CFTypeRef cvv = CFArrayGetValueAtIndex(cnArr, ci);
+                        if (cvv && CFGetTypeID(cvv) == CFStringGetTypeID() && cv_is_dns_name((CFStringRef)cvv)) CFArrayAppendValue(dnsArr, cvv);
+                    }
+                    if (CFArrayGetCount(dnsArr) == 0) { CFRelease(dnsArr); dnsArr = NULL; }
+                }
+                CFRelease(cnArr);
+            }
+        }
+        if (cert->sanEmailCount > 0) {
+            if (dnsArr) cv_add_entry(result, keys, "1.2.840.113549.1.9.1", "DNS", kSecPropertyTypeArray, dnsArr);
+            else cv_add_entry_novalue(result, keys, "1.2.840.113549.1.9.1", "DNS", kSecPropertyTypeArray);
+        }
+        if (dnsArr) cv_add_entry(result, keys, "DNSNAMES", "DNS", kSecPropertyTypeArray, dnsArr);
+        if (cert->sanIpCount > 0) {
+            if (dnsArr) cv_add_entry(result, keys, "IPADDRESSES", "IP", kSecPropertyTypeArray, dnsArr);
+            else cv_add_entry_novalue(result, keys, "IPADDRESSES", "IP", kSecPropertyTypeArray);
+        }
+        if (dnsArr) CFRelease(dnsArr);
     }
     if (cv_key_wanted(keys, "Fingerprints")) {
         CFMutableArrayRef arr = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
