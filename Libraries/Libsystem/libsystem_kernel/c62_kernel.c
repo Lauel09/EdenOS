@@ -347,7 +347,8 @@ proc_current_thread_schedinfo(void *info, unsigned int *size)
 int
 proc_set_csm(uint32_t flags)
 {
-	(void)flags;
+	if ((flags & ~7U) != 0)
+		return EINVAL;
 	return 0;
 }
 
@@ -360,7 +361,8 @@ proc_set_no_smt(void)
 int
 proc_setthread_csm(uint32_t flags)
 {
-	(void)flags;
+	if ((flags & ~7U) != 0)
+		return EINVAL;
 	return 0;
 }
 
