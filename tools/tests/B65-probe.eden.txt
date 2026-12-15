@@ -1,0 +1,153 @@
+kSecOIDADC_CERT_POLICY=1.2.840.113635.100.5.3
+kSecOIDAPPLE_CERT_POLICY=1.2.840.113635.100.5.1
+kSecOIDAPPLE_EKU_CODE_SIGNING=1.2.840.113635.100.4.1
+kSecOIDAPPLE_EKU_CODE_SIGNING_DEV=1.2.840.113635.100.4.1.1
+kSecOIDAPPLE_EKU_ICHAT_ENCRYPTION=1.2.840.113635.100.4.3
+kSecOIDAPPLE_EKU_ICHAT_SIGNING=1.2.840.113635.100.4.2
+kSecOIDAPPLE_EKU_RESOURCE_SIGNING=1.2.840.113635.100.4.1.4
+kSecOIDAPPLE_EKU_SYSTEM_IDENTITY=1.2.840.113635.100.4.4
+kSecOIDAPPLE_EXTENSION=1.2.840.113635.100.6
+kSecOIDAPPLE_EXTENSION_AAI_INTERMEDIATE=1.2.840.113635.100.6.2.3
+kSecOIDAPPLE_EXTENSION_ADC_APPLE_SIGNING=1.2.840.113635.100.6.1.2.0.0
+kSecOIDAPPLE_EXTENSION_ADC_DEV_SIGNING=1.2.840.113635.100.6.1.2.0
+kSecOIDAPPLE_EXTENSION_APPLEID_INTERMEDIATE=1.2.840.113635.100.6.2.7
+kSecOIDAPPLE_EXTENSION_APPLE_SIGNING=1.2.840.113635.100.6.1.1
+kSecOIDAPPLE_EXTENSION_CODE_SIGNING=1.2.840.113635.100.6.1
+kSecOIDAPPLE_EXTENSION_INTERMEDIATE_MARKER=1.2.840.113635.100.6.2
+kSecOIDAPPLE_EXTENSION_ITMS_INTERMEDIATE=1.2.840.113635.100.6.2.2
+kSecOIDAPPLE_EXTENSION_WWDR_INTERMEDIATE=1.2.840.113635.100.6.2.1
+kSecOIDAuthorityInfoAccess=1.3.6.1.5.5.7.1.1
+kSecOIDAuthorityKeyIdentifier=2.5.29.35
+kSecOIDBasicConstraints=2.5.29.19
+kSecOIDBiometricInfo=1.3.6.1.5.5.7.1.2
+kSecOIDCSSMKeyStruct=2.16.840.1.113741.2.1.1.1.20
+kSecOIDCertIssuer=2.5.29.29
+kSecOIDCertificatePolicies=2.5.29.32
+kSecOIDClientAuth=1.3.6.1.5.5.7.3.2
+kSecOIDCollectiveStateProvinceName=2.5.4.8.1
+kSecOIDCollectiveStreetAddress=2.5.4.9.1
+kSecOIDCrlDistributionPoints=2.5.29.31
+kSecOIDCrlNumber=2.5.29.20
+kSecOIDCrlReason=2.5.29.21
+kSecOIDDOTMAC_CERT_EMAIL_ENCRYPT=1.2.840.113635.100.3.2.3
+kSecOIDDOTMAC_CERT_EMAIL_SIGN=1.2.840.113635.100.3.2.2
+kSecOIDDOTMAC_CERT_EXTENSION=1.2.840.113635.100.3.2
+kSecOIDDOTMAC_CERT_IDENTITY=1.2.840.113635.100.3.2.1
+kSecOIDDOTMAC_CERT_POLICY=1.2.840.113635.100.5.2
+kSecOIDDeltaCrlIndicator=2.5.29.27
+kSecOIDDescription=2.5.4.13
+kSecOIDEKU_IPSec=1.3.6.1.5.5.8.2.2
+kSecOIDEmailProtection=1.3.6.1.5.5.7.3.4
+kSecOIDExtendedKeyUsage=2.5.29.37
+kSecOIDExtendedKeyUsageAny=2.5.29.37.0
+kSecOIDExtendedUseCodeSigning=1.3.6.1.5.5.7.3.3
+kSecOIDGivenName=2.5.4.42
+kSecOIDHoldInstructionCode=2.5.29.23
+kSecOIDInvalidityDate=2.5.29.24
+kSecOIDIssuerAltName=2.5.29.18
+kSecOIDIssuingDistributionPoint=2.5.29.28
+kSecOIDIssuingDistributionPoints=2.5.29.28
+kSecOIDKERBv5_PKINIT_KP_CLIENT_AUTH=1.3.6.1.5.2.3.4
+kSecOIDKERBv5_PKINIT_KP_KDC=1.3.6.1.5.2.3.5
+kSecOIDKeyUsage=2.5.29.15
+kSecOIDMS_NTPrincipalName=1.3.6.1.4.1.311.20.2.3
+kSecOIDMicrosoftSGC=1.3.6.1.4.1.311.10.3.3
+kSecOIDNameConstraints=2.5.29.30
+kSecOIDNetscapeCertSequence=2.16.840.1.113730.2.5
+kSecOIDNetscapeCertType=2.16.840.1.113730.1.1
+kSecOIDNetscapeSGC=2.16.840.1.113730.4.1
+kSecOIDOCSPSigning=1.3.6.1.5.5.7.3.9
+kSecOIDPolicyConstraints=2.5.29.36
+kSecOIDPolicyMappings=2.5.29.33
+kSecOIDPrivateKeyUsagePeriod=2.5.29.16
+kSecOIDQC_Statements=1.3.6.1.5.5.7.1.3
+kSecOIDSRVName=1.3.6.1.5.5.7.8.7
+kSecOIDServerAuth=1.3.6.1.5.5.7.3.1
+kSecOIDStreetAddress=2.5.4.9
+kSecOIDSubjectAltName=2.5.29.17
+kSecOIDSubjectDirectoryAttributes=2.5.29.9
+kSecOIDSubjectEmailAddress=2.16.840.1.113741.2.1.1.1.50.3
+kSecOIDSubjectInfoAccess=1.3.6.1.5.5.7.1.11
+kSecOIDSubjectKeyIdentifier=2.5.29.14
+kSecOIDSubjectPicture=2.16.840.1.113741.2.1.1.1.50.2
+kSecOIDSubjectSignatureBitmap=2.16.840.1.113741.2.1.1.1.50.1
+kSecOIDSurname=2.5.4.4
+kSecOIDTimeStamping=1.3.6.1.5.5.7.3.8
+kSecOIDTitle=2.5.4.12
+kSecOIDUseExemptions=2.16.840.1.113741.2.1.1.1.50.4
+kSecOIDX509V1CertificateIssuerUniqueId=2.16.840.1.113741.2.1.1.1.11
+kSecOIDX509V1CertificateSubjectUniqueId=2.16.840.1.113741.2.1.1.1.12
+kSecOIDX509V1IssuerName=2.16.840.1.113741.2.1.1.1.5
+kSecOIDX509V1IssuerNameCStruct=2.16.840.1.113741.2.1.1.1.5.1
+kSecOIDX509V1IssuerNameLDAP=2.16.840.1.113741.2.1.1.1.5.2
+kSecOIDX509V1IssuerNameStd=2.16.840.1.113741.2.1.1.1.23
+kSecOIDX509V1SerialNumber=2.16.840.1.113741.2.1.1.1.3
+kSecOIDX509V1Signature=2.16.840.1.113741.2.1.3.2.2
+kSecOIDX509V1SignatureAlgorithm=2.16.840.1.113741.2.1.3.2.1
+kSecOIDX509V1SignatureAlgorithmParameters=2.16.840.1.113741.2.1.3.2.3
+kSecOIDX509V1SignatureAlgorithmTBS=2.16.840.1.113741.2.1.3.2.10
+kSecOIDX509V1SignatureCStruct=2.16.840.1.113741.2.1.3.2.0.1
+kSecOIDX509V1SignatureStruct=2.16.840.1.113741.2.1.3.2.0
+kSecOIDX509V1SubjectName=2.16.840.1.113741.2.1.1.1.8
+kSecOIDX509V1SubjectNameCStruct=2.16.840.1.113741.2.1.1.1.8.1
+kSecOIDX509V1SubjectNameLDAP=2.16.840.1.113741.2.1.1.1.8.2
+kSecOIDX509V1SubjectNameStd=2.16.840.1.113741.2.1.1.1.22
+kSecOIDX509V1SubjectPublicKey=2.16.840.1.113741.2.1.1.1.10
+kSecOIDX509V1SubjectPublicKeyAlgorithm=2.16.840.1.113741.2.1.1.1.9
+kSecOIDX509V1SubjectPublicKeyAlgorithmParameters=2.16.840.1.113741.2.1.1.1.18
+kSecOIDX509V1SubjectPublicKeyCStruct=2.16.840.1.113741.2.1.1.1.20.1
+kSecOIDX509V1ValidityNotAfter=2.16.840.1.113741.2.1.1.1.7
+kSecOIDX509V1ValidityNotBefore=2.16.840.1.113741.2.1.1.1.6
+kSecOIDX509V1Version=2.16.840.1.113741.2.1.1.1.2
+kSecOIDX509V3Certificate=2.16.840.1.113741.2.1.1.1.1
+kSecOIDX509V3CertificateCStruct=2.16.840.1.113741.2.1.1.1.1.1
+kSecOIDX509V3CertificateExtensionCStruct=2.16.840.1.113741.2.1.1.1.13.1
+kSecOIDX509V3CertificateExtensionCritical=2.16.840.1.113741.2.1.1.1.16
+kSecOIDX509V3CertificateExtensionId=2.16.840.1.113741.2.1.1.1.15
+kSecOIDX509V3CertificateExtensionStruct=2.16.840.1.113741.2.1.1.1.13
+kSecOIDX509V3CertificateExtensionType=2.16.840.1.113741.2.1.1.1.19
+kSecOIDX509V3CertificateExtensionValue=2.16.840.1.113741.2.1.1.1.17
+kSecOIDX509V3CertificateExtensionsCStruct=2.16.840.1.113741.2.1.1.1.21.1
+kSecOIDX509V3CertificateExtensionsStruct=2.16.840.1.113741.2.1.1.1.21
+kSecOIDX509V3CertificateNumberOfExtensions=2.16.840.1.113741.2.1.1.1.14
+kSecOIDX509V3SignedCertificate=2.16.840.1.113741.2.1.1.1.0
+kSecOIDX509V3SignedCertificateCStruct=2.16.840.1.113741.2.1.1.1.0.1
+kSecCFErrorArchitecture=SecCSArchitecture
+kSecCFErrorGuestAttributes=SecCSGuestAttributes
+kSecCFErrorInfoPlist=SecCSInfoPlist
+kSecCFErrorPath=SecComponentPath
+kSecCFErrorPattern=SecCSPattern
+kSecCFErrorRequirementSyntax=SecRequirementSyntax
+kSecCFErrorResourceAdded=SecCSResourceAdded
+kSecCFErrorResourceAltered=SecCSResourceAltered
+kSecCFErrorResourceMissing=SecCSResourceMissing
+kSecCFErrorResourceRecursive=SecCSResourceRecursive
+kSecCFErrorResourceSeal=SecCSResourceSeal
+kSecCFErrorResourceSideband=SecCSResourceHasSidebandData
+perr 00000000:
+b65: No error.
+perr 00000001:
+b65: unknown error 1=1
+perr 80010000:
+b65: unknown error -2147418112=ffffffff80010000
+perr 80010910:
+b65: CSSMERR_CSP_INVALID_KEY
+perr 8001212a:
+b65: CSSMERR_TP_NOT_TRUSTED
+perr 8001104a:
+b65: CSSMERR_DL_INVALID_DB_HANDLE
+perr 80010001:
+b65: CSSMERR_CSSM_INTERNAL_ERROR
+perr 8007ffff:
+b65: unknown error -2146959361=ffffffff8007ffff
+cert=1
+ctx=1 dctx=1
+enccert=0
+enccert.nullctx=-50
+cookie.0=0
+cookie.1=0
+cookie.8=0
+cookie.32=0
+cookie.33=-50
+cookie.stream=-50
+cookie.nullctx=-50
