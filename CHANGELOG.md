@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - B74 gate PASS: networking CLI survey + dscacheutil host slice (macOS-shaped dscacheutil -q host -a name/-h; netstat/route/arp/host ranked absent; 4-case host golden x2, warm 1/1 B74-GATE PASS 4/4; promoted dscacheutil 1d39ff95)
 ## 2026-12-15 - C144 gate PASS: libxpc breadth 7 (xpc_copy_description format across every value type; date renders like Apple's localtime "(approx)" instead of raw ns; array capacity next power of two min 8; 9-case host golden x2, warm 1/1; promoted libxpc a8735983)
 ## 2026-12-15 - C142 gate PASS: libsystem_c breadth 13 (compiler-inserted entry points: stack guard/fortify _chk family, ctype tables, abort/_Exit, sys_errlist, inet_*, mk*temp*; host golden x2, warm 2/2 after stripping the intentional EDEN-FATAL dump; no source change needed)
 ## 2026-12-15 - F123 gate PASS: ImageIO breadth 14 (incremental JPEG decode: truncated-JPEG dealloc guard and nil decoder -> nil image; 15-check gate + 1029-check survey with 511 diffs ranked; warm 2/2; promoted Onyx2D 9feb8e5f, ImageIO 29ba83b8)

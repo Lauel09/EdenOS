@@ -1,0 +1,23 @@
+## -h
+Usage: dscacheutil -h
+       dscacheutil -q category [-a key value]
+       dscacheutil -cachedump [-buckets] [-entries [category]]
+       dscacheutil -configuration
+       dscacheutil -flushcache
+       dscacheutil -statistics
+## rc=0
+## -q host -a name localhost
+name: localhost
+ipv6_address: ::1
+
+name: localhost
+ip_address: 127.0.0.1
+
+## rc=0
+## -q host -a name broadcasthost
+name: broadcasthost
+ip_address: 255.255.255.255
+
+## rc=0
+## -q host -a name no-such-name.invalid
+## rc=0
