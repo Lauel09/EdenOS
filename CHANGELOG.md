@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - F111 gate PASS: CG/Onyx2D offscreen breadth 8 (7 CGPath region ops: normalize/union/intersect/subtract/symmetric-difference, line variants, separate components; 61-check host golden x2, 38075 randomized membership checks 0 mismatches, warm 7/7 incl F70/F74/F81/F86/F105; promoted CoreGraphics dc2dbbd7)
 ## 2026-12-15 - C130 gate PASS: libsystem_malloc breadth 3 (63 host-pinned checks: zone queries/stats/check, realloc/dealloc edges, aligned alloc, zone create/name/unregister/destroy, batch, purgeable, fork, 4-thread stress, MallocScribble/NanoZone; malloc_set_zone_name now frees via its owning zone; warm 5/5 incl C114; promoted dylib 94eb0838)
 ## 2026-12-15 - F113 gate PASS: Foundation breadth 13 (block-based NSArray/NSDictionary enumeration, passing-test, comparator sort; host golden x2, warm 7/7 incl F98/F98b/F94/F93/F73/F53; promoted Foundation 6a572860)
 ## 2026-12-15 - B66 gate PASS: Security breadth 24 (80 oid* DERItems, 39 kSec*/kSSL* CFStrings, 4 Apple module GUIDs, cssmAlgToOid/cssmOidToAlg; host golden 138/138, warm 11/11 incl B65-B31; promoted Security a9007694)
