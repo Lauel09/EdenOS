@@ -566,21 +566,23 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    CGContextSaveGState(context);
 
    CGPathRef cornerPath=NULL;
-   if (_masksToBounds) {
-      if (_cornerRadius > 0.0) {
-         CGMutablePathRef path=CGPathCreateMutable();
-         CGRect r=_bounds;
-         CGFloat radius=_cornerRadius;
+   if (_cornerRadius > 0.0) {
+      CGMutablePathRef path=CGPathCreateMutable();
+      CGRect r=_bounds;
+      CGFloat radius=_cornerRadius;
 
-         CGPathMoveToPoint(path,NULL,CGRectGetMinX(r)+radius,CGRectGetMinY(r));
-         CGPathAddArc(path,NULL,CGRectGetMaxX(r)-radius,CGRectGetMinY(r)+radius,radius,-M_PI_2,0,false);
-         CGPathAddArc(path,NULL,CGRectGetMaxX(r)-radius,CGRectGetMaxY(r)-radius,radius,0,M_PI_2,false);
-         CGPathAddArc(path,NULL,CGRectGetMinX(r)+radius,CGRectGetMaxY(r)-radius,radius,M_PI_2,M_PI,false);
-         CGPathAddArc(path,NULL,CGRectGetMinX(r)+radius,CGRectGetMinY(r)+radius,radius,M_PI,M_PI*1.5,false);
-         CGPathCloseSubpath(path);
-         CGContextAddPath(context,path);
+      CGPathMoveToPoint(path,NULL,CGRectGetMinX(r)+radius,CGRectGetMinY(r));
+      CGPathAddArc(path,NULL,CGRectGetMaxX(r)-radius,CGRectGetMinY(r)+radius,radius,-M_PI_2,0,false);
+      CGPathAddArc(path,NULL,CGRectGetMaxX(r)-radius,CGRectGetMaxY(r)-radius,radius,0,M_PI_2,false);
+      CGPathAddArc(path,NULL,CGRectGetMinX(r)+radius,CGRectGetMaxY(r)-radius,radius,M_PI_2,M_PI,false);
+      CGPathAddArc(path,NULL,CGRectGetMinX(r)+radius,CGRectGetMinY(r)+radius,radius,M_PI,M_PI*1.5,false);
+      CGPathCloseSubpath(path);
+      cornerPath=path;
+   }
+   if (_masksToBounds) {
+      if (cornerPath != NULL) {
+         CGContextAddPath(context,cornerPath);
          CGContextClip(context);
-         cornerPath=path;
       } else
          CGContextClipToRect(context, _bounds);
    }
@@ -649,13 +651,18 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    for (NSUInteger i=0;i<childCount;i++) {
       CALayer *child=[_sublayers objectAtIndex:i];
       CGContextSaveGState(context);
-      if (!CATransform3DIsIdentity(_sublayerTransform))
+      if (!CATransform3DIsIdentity(_sublayerTransform)) {
+         CGFloat ax=_anchorPoint.x*_bounds.size.width;
+         CGFloat ay=_anchorPoint.y*_bounds.size.height;
+         CGContextTranslateCTM(context, ax, ay);
          CGContextConcatCTM(context, CATransform3DGetAffineTransform(_sublayerTransform));
+         CGContextTranslateCTM(context, -ax, -ay);
+      }
       CGContextTranslateCTM(context, child->_position.x, child->_position.y);
       if (!CATransform3DIsIdentity(child->_transform))
          CGContextConcatCTM(context, CATransform3DGetAffineTransform(child->_transform));
-      CGContextTranslateCTM(context, -child->_anchorPoint.x * child->_bounds.size.width,
-                                   -child->_anchorPoint.y * child->_bounds.size.height);
+      CGContextTranslateCTM(context, -child->_anchorPoint.x * child->_bounds.size.width - child->_bounds.origin.x,
+                                   -child->_anchorPoint.y * child->_bounds.size.height - child->_bounds.origin.y);
       [child renderInContext:context];
       CGContextRestoreGState(context);
    }

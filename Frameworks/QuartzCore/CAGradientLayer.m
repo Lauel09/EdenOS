@@ -131,17 +131,16 @@ CAGradientLayerType const kCAGradientLayerConic=@"conic";
    CGContextSaveGState(context);
    CGContextClipToRect(context,b);
    if([_type isEqualToString:kCAGradientLayerRadial]){
-    CGFloat radius=hypot(end.x-start.x,end.y-start.y);
-    CGContextDrawRadialGradient(context,gradient,start,0,end,radius,
-       kCGGradientDrawsBeforeStartLocation|kCGGradientDrawsAfterEndLocation);
-   } else if([_type isEqualToString:kCAGradientLayerConic]){
-    static int warned=0;
-    if(!warned){
-     warned=1;
-     fprintf(stderr,"[EDEN-UNIMPL] CAGradientLayer conic gradient drawn as axial\n");
+    CGFloat rx=fabs(end.x-start.x), ry=fabs(end.y-start.y);
+    if(rx>0 && ry>0){
+     CGContextTranslateCTM(context,start.x,start.y);
+     CGContextScaleCTM(context,rx/ry,1);
+     CGContextDrawRadialGradient(context,gradient,CGPointZero,0,CGPointZero,ry,
+        kCGGradientDrawsBeforeStartLocation|kCGGradientDrawsAfterEndLocation);
     }
-    CGContextDrawLinearGradient(context,gradient,start,end,
-       kCGGradientDrawsBeforeStartLocation|kCGGradientDrawsAfterEndLocation);
+   } else if([_type isEqualToString:kCAGradientLayerConic]){
+    CGFloat angle=atan2(end.y-start.y,end.x-start.x);
+    CGContextDrawConicGradient(context,gradient,start,angle);
    } else {
     CGContextDrawLinearGradient(context,gradient,start,end,
        kCGGradientDrawsBeforeStartLocation|kCGGradientDrawsAfterEndLocation);

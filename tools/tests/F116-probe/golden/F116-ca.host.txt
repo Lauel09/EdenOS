@@ -1,0 +1,146 @@
+F116 bbox bg=0,0,9,9 n=100
+F116 sha bg=84e666574c2ba37167f30fa3a83c402c0b6531758410b1ae76bf0ce4c032f475
+F116 px bg.20,20=00000000
+F116 px bg.15,15=00000000
+F116 bbox anchor=0,0,9,9 n=100
+F116 sha anchor=dc42322a45f4f8f82549c49f6432b7c7c0826972c5ebc82e48af6afc6c260ac9
+F116 bbox boundsOrigin=2,3,11,12 n=100
+F116 sha boundsOrigin=ad3782ed779b27a2a3f84cfb129e4542fdecd16391201f39be270e10bd8530b8
+F116 geom frame pos=9.0,10.5 bounds=0.0,0.0,8.0,9.0
+F116 bbox frame=0,0,7,8 n=72
+F116 sha frame=9a5553082ce48add4e0dcc56664ed96172ec27e9dc7d1830ba5ecea6be13a356
+F116 bbox corner=0,0,19,19 n=388
+var F116 sha corner=10d527825886af21361c22b817be6f959b0a00e6b4a6a3535e19ac9504506695
+var F116 px corner.0,0=00000000
+var F116 px corner.1,1=1b00001b
+var F116 px corner.3,3=ff0000ff
+var F116 px corner.10,10=ff0000ff
+var F116 px corner.10,0=ff0000ff
+F116 bbox cornerContents=0,0,19,19 n=400
+var F116 sha cornerContents=1525d8ef45b3938bcb511567ab14e3c49dfc292280e788d3608661a46126febc
+var F116 px cornerContents.0,0=0000ffff
+var F116 px cornerContents.1,1=0000ffff
+var F116 px cornerContents.10,0=0000ffff
+F116 bbox cornerMask=0,0,19,19 n=388
+var F116 sha cornerMask=3e75f6538d4ce01a5497b40f30cf5c0a6a94bcca344396640750ce4ffac713d4
+F116 px cornerMask.0,0=00000000
+F116 px cornerMask.17,17=00ff00ff
+F116 px cornerMask.10,10=00ff00ff
+F116 bbox clip=0,0,9,9 n=100
+F116 sha clip=65e28c4015875e5ff079ecc36ffd3b765389c014fe8d6697ea5bd074f450114e
+F116 bbox zorder=0,0,9,9 n=100
+F116 sha zorder=dc42322a45f4f8f82549c49f6432b7c7c0826972c5ebc82e48af6afc6c260ac9
+F116 px zorder.5,5=0000ffff
+F116 px zorder.12,5=00000000
+F116 bbox opacityGroup=0,0,13,13 n=164
+F116 sha opacityGroup=1a7eb6a068ab7a3bb7b539106dc6e1d06cf10801fa283145fa308eb475b15093
+F116 px opacityGroup.5,5=00800080
+F116 px opacityGroup.7,7=00800080
+F116 px opacityGroup.9,9=00800080
+F116 bbox opacitySingle=0,0,9,9 n=100
+F116 sha opacitySingle=aa20446b97323998b6aaa63a2d7fad8720a9fd701202bdb093de97aa7992f71d
+F116 px opacitySingle.5,5=80000080
+F116 bbox hiddenChild=64,64,-1,-1 n=0
+F116 sha hiddenChild=4fe7b59af6de3b665b67788cc2f99892ab827efae3a467342b3bb4e3bc8e5bfe
+F116 bbox hiddenParent=64,64,-1,-1 n=0
+F116 sha hiddenParent=4fe7b59af6de3b665b67788cc2f99892ab827efae3a467342b3bb4e3bc8e5bfe
+F116 bbox sublayerXform=20,20,39,39 n=400
+F116 sha sublayerXform=fb21affcd5585fb2a1d155ea6b600ae52a79b4e628a25acf0d20dde54cba4717
+F116 px sublayerXform.25,25=ff0000ff
+F116 px sublayerXform.15,15=00000000
+F116 px sublayerXform.35,35=ff0000ff
+F116 bbox sublayerTranslate=10,2,19,11 n=100
+F116 sha sublayerTranslate=bab07a859e92555d2abbb5acde4ae715babcd556efd69de73ef270490d85b5c3
+F116 px sublayerTranslate.15,7=00ff00ff
+F116 px sublayerTranslate.10,10=00ff00ff
+F116 bbox childXform=0,0,9,9 n=100
+F116 sha childXform=84e666574c2ba37167f30fa3a83c402c0b6531758410b1ae76bf0ce4c032f475
+F116 bbox childAnchorXform=20,20,39,39 n=400
+F116 sha childAnchorXform=fb21affcd5585fb2a1d155ea6b600ae52a79b4e628a25acf0d20dde54cba4717
+F116 bbox childBoundsOrigin=16,16,23,23 n=64
+F116 sha childBoundsOrigin=94646a7b3c24b04bb3bcda30313d1657bf11d7d7e3c32c6f6de9672c2209e516
+F116 bbox overflowChild=0,0,19,19 n=400
+F116 sha overflowChild=695f0ec7da3170a3ef22f870794dfab8e753525e8e34d21689a2ffd72ec59367
+F116 bbox contents=0,0,15,15 n=256
+var F116 sha contents=fc648ad85c98e0e9f309595acff4a686361602e6aa1398a3e4d71ae19c83f845
+var F116 px contents.4,4=0f0fffff
+var F116 px contents.4,12=f00f00ff
+var F116 px contents.12,4=ffffffff
+var F116 px contents.12,12=00ff00ff
+F116 bbox nest=2,2,17,17 n=253
+var F116 sha nest=7efc7611c1b3a858e40c58a21dd253120486f20cc702a3ea0c8ce00b00597cf2
+F116 px nest.10,10=00bf00bf
+F116 px nest.14,14=00bf00bf
+F116 bbox shapeFill=5,5,24,14 n=200
+F116 sha shapeFill=d3aa4665f5f52316b9af0ea28bf4baa5d0ea1461334536d18e20f071ab484f44
+F116 px shapeFill.10,10=ff0000ff
+F116 bbox shapeEO=5,5,24,24 n=300
+F116 sha shapeEO=020d71ec9d641213ba878658e18fef391bafc844e10594024c329082d1fdc615
+F116 px shapeEO.12,12=00000000
+F116 px shapeEO.7,7=ff0000ff
+F116 bbox shapeNZ=5,5,24,24 n=400
+F116 sha shapeNZ=da447b4da81c6ad016bfa4670d212f96efd06c68bed47bc186da34bf0ed5111a
+F116 px shapeNZ.12,12=ff0000ff
+F116 bbox shapeTrim=15,8,34,11 n=80
+F116 sha shapeTrim=7131cfa8327bd4a83b830795fdebf3cc9b39ac87694eb0f297e478cfab37d671
+F116 px shapeTrim.10,10=00000000
+F116 px shapeTrim.25,10=00ff00ff
+F116 px shapeTrim.40,10=00000000
+F116 bbox shapeDash=5,18,37,21 n=92
+var F116 sha shapeDash=a99d52a9cb0f16a9078f1ae092d61f4174df196491361ceb7255aa5eeaaa2702
+F116 bbox shapeRoundCap=7,7,42,12 n=216
+var F116 sha shapeRoundCap=52bb9d9407c260983d8b223074f706fa51eefafaa84c4e2ff5cf0d24d90b4cd9
+F116 px shapeRoundCap.10,10=00ff00ff
+F116 px shapeRoundCap.10,12=00ff00ff
+F116 bbox shapeFillStroke=8,8,31,31 n=576
+F116 sha shapeFillStroke=d6e4ef11c27c7e32ff8587a84ee3a8e1e9228d51f4bed073608f1cf7ea6850ef
+F116 px shapeFillStroke.10,10=00ff00ff
+F116 px shapeFillStroke.20,20=ff0000ff
+F116 bbox shapeNoPath=64,64,-1,-1 n=0
+F116 sha shapeNoPath=4fe7b59af6de3b665b67788cc2f99892ab827efae3a467342b3bb4e3bc8e5bfe
+var F116 bbox shapeTrimCurve=12,18,47,25 n=118
+var F116 sha shapeTrimCurve=affd71844fbc910f89cf56e98f809b753fc0bbfa082c2e025b8fb791fd66b60e
+F116 bbox gradAxialH=0,0,31,31 n=1024
+var F116 sha gradAxialH=d5296d8ae5f41c402d547420d72c2cdf8efb823da94a35a792189fae9e8273f2
+var F116 px gradAxialH.16,16=8f2198ff
+F116 bbox gradAxialV=0,0,31,31 n=1024
+var F116 sha gradAxialV=1f7165e97430265d26a95e3ed041dbbdd8402e212a9e73ff24e890472b44a2e9
+var F116 px gradAxialV.16,16=902298ff
+F116 bbox gradRadial=0,0,31,31 n=1024
+var F116 sha gradRadial=8b83157f4d4feff80bd63230eb4996d2992605af6748465d173524f307a0549e
+var F116 px gradRadial.16,16=f52416ff
+var F116 px gradRadial.28,28=0433ffff
+F116 bbox gradRadialEllipse=0,0,31,31 n=1024
+var F116 sha gradRadialEllipse=66fcb0894e63e4e9bbf0402e76040effc90164545f637a37106c9d5903a88657
+var F116 px gradRadialEllipse.16,16=e02139ff
+var F116 px gradRadialEllipse.26,16=6426beff
+var F116 px gradRadialEllipse.16,18=4829d3ff
+F116 bbox gradRadialDegenerate=64,64,-1,-1 n=0
+F116 sha gradRadialDegenerate=4fe7b59af6de3b665b67788cc2f99892ab827efae3a467342b3bb4e3bc8e5bfe
+F116 conicmap up 30=g 120=b 210=w 300=r
+F116 conicmap right 30=r 120=g 210=b 300=w
+F116 conicmap left 30=b 120=w 210=r 300=g
+F116 conicmap down 30=w 120=r 210=g 300=b
+F116 conicmap diag 30=r 120=g 210=b 300=w
+F116 bbox gradConic=0,0,31,31 n=1024
+var F116 sha gradConic=28011a2166e3d64f94145ec6d11175569955cff74193fae19aed7d02bf835136
+var F116 px gradConic.16,24=029093fe
+var F116 px gradConic.24,16=5bcf01fe
+var F116 px gradConic.8,16=4f28ccfe
+F116 tx inherit=0.75
+F116 tx outerAfterInner=0.75
+F116 tx afterAll=0.25
+F116 tx flushKeeps=1
+F116 tx flushAfter=0
+F116 tx lockUnlock=ok
+F116 tx consts animationDuration,disableActions,animationTimingFunction,completionBlock
+F116 tx completionOrder=ba
+F116 time leafToNil=2.0000
+F116 time nilToLeaf=6.0000
+F116 time leafToMid=2.7500
+F116 time midToLeaf=6.5000
+F116 time leafToSib=18.5000
+F116 time sibToLeaf=1.5833
+F116 time negUp=-4.0000
+F116 time negDown=0.0000
+F116-DONE-42

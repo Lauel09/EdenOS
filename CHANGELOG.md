@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - F116 gate PASS: QuartzCore breadth 3 (CALayer/CAShapeLayer/CAGradientLayer/CATransaction/CAMediaTiming, 146 host facts, 36 documented variants; warm 3/3 incl F86; promoted QuartzCore 811ecd18)
 ## 2026-12-15 - C131 gate PASS: libsystem_notify breadth 4 (159-check probe: 6 token kinds x self/daemon, fork/xproc state, suspend_pid; C83 regression gate via multiset comparator; no library change; warm 2/2 x4)
 ## 2026-12-15 - F114 gate PASS: IOSurface breadth 17 (28 artifacts, 9/9 warm probes incl F109/F106/F102/F97/F95/F91/F89/F87)
 ## 2026-12-15 - F112 gate PASS: CoreText breadth 12 (41-check host gate, exports=644, warm 7/7 incl F108/F103/F101/F96/F92/F84; promoted CoreText 496f5394)

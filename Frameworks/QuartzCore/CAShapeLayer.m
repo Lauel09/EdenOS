@@ -25,6 +25,10 @@ typedef struct {
    size_t capacity;
    CGPoint current;
    CGPoint start;
+   size_t *elemStart;
+   size_t *elemSegs;
+   size_t elemCount;
+   size_t elemCapacity;
 } F21Flatten;
 
 static void F21FlattenAdd(F21Flatten *f, CGPoint a, CGPoint b) {
@@ -36,6 +40,25 @@ static void F21FlattenAdd(F21Flatten *f, CGPoint a, CGPoint b) {
    }
    f->segments[f->count++] = a;
    f->segments[f->count++] = b;
+}
+
+/* The host trims by locating the offset in the accumulated element lengths
+ * but interpolating inside an element by parameter, not by length: a cubic
+ * at strokeStart 0.2 starts at t = 0.2 (host-measured), while a two-line
+ * path at 0.5 starts at the half of the total length.  Record element
+ * boundaries so F21TrimPath can reproduce that. */
+static void F21FlattenElementEnd(F21Flatten *f, size_t startSeg) {
+   size_t segs = f->count / 2 - startSeg;
+   if (segs == 0)
+    return;
+   if (f->elemCount + 1 > f->elemCapacity) {
+      f->elemCapacity = f->elemCapacity ? f->elemCapacity * 2 : 16;
+      f->elemStart = realloc(f->elemStart, f->elemCapacity * sizeof(size_t));
+      f->elemSegs = realloc(f->elemSegs, f->elemCapacity * sizeof(size_t));
+   }
+   f->elemStart[f->elemCount] = startSeg;
+   f->elemSegs[f->elemCount] = segs;
+   f->elemCount++;
 }
 
 static void F21FlattenCubic(F21Flatten *f, CGPoint p0, CGPoint p1, CGPoint p2, CGPoint p3) {
@@ -55,6 +78,7 @@ static void F21FlattenCubic(F21Flatten *f, CGPoint p0, CGPoint p1, CGPoint p2, C
 
 static void F21FlattenApply(void *info, const CGPathElement *element) {
    F21Flatten *f = info;
+   size_t startSeg = f->count / 2;
 
    switch (element->type) {
     case kCGPathElementMoveToPoint:
@@ -82,6 +106,24 @@ static void F21FlattenApply(void *info, const CGPathElement *element) {
      f->current = f->start;
      break;
    }
+   F21FlattenElementEnd(f, startSeg);
+}
+
+static double F21PosAtOffset(const F21Flatten *f, const double *elemLen, double offset) {
+   double cum = 0;
+
+   for (size_t e = 0; e < f->elemCount; e++) {
+      double len = elemLen[e];
+      if (offset <= cum + len || e + 1 == f->elemCount) {
+         double frac = len > 0 ? (offset - cum) / len : 0;
+
+         if (frac < 0) frac = 0;
+         if (frac > 1) frac = 1;
+         return (double)f->elemStart[e] + frac * (double)f->elemSegs[e];
+      }
+      cum += len;
+   }
+   return (double)(f->count / 2);
 }
 
 static CGPathRef F21TrimPath(CGPathRef path, CGFloat start, CGFloat end) {
@@ -89,45 +131,60 @@ static CGPathRef F21TrimPath(CGPathRef path, CGFloat start, CGFloat end) {
    CGPathApply(path, &f, F21FlattenApply);
    if (f.count == 0) {
       free(f.segments);
+      free(f.elemStart);
+      free(f.elemSegs);
       return NULL;
    }
 
    size_t n = f.count / 2;
+   double *elemLen = calloc(f.elemCount, sizeof(double));
    double total = 0;
-   for (size_t i = 0; i < n; i++) {
-      CGPoint a = f.segments[i*2], b = f.segments[i*2+1];
-      total += hypot(b.x - a.x, b.y - a.y);
+   for (size_t e = 0; e < f.elemCount; e++) {
+      for (size_t s = 0; s < f.elemSegs[e]; s++) {
+         CGPoint a = f.segments[(f.elemStart[e] + s) * 2];
+         CGPoint b = f.segments[(f.elemStart[e] + s) * 2 + 1];
+         elemLen[e] += hypot(b.x - a.x, b.y - a.y);
+      }
+      total += elemLen[e];
    }
    if (total <= 0) {
+      free(elemLen);
       free(f.segments);
+      free(f.elemStart);
+      free(f.elemSegs);
       return NULL;
    }
 
    double from = start * total, to = end * total;
+   if (from < 0) from = 0;
+   if (to > total) to = total;
    CGMutablePathRef result = CGPathCreateMutable();
-   double pos = 0;
-   BOOL began = NO;
+   if (to > from) {
+      double p0 = F21PosAtOffset(&f, elemLen, from);
+      double p1 = F21PosAtOffset(&f, elemLen, to);
+      BOOL began = NO;
 
-   for (size_t i = 0; i < n; i++) {
-      CGPoint a = f.segments[i*2], b = f.segments[i*2+1];
-      double len = hypot(b.x - a.x, b.y - a.y);
-      double s0 = pos, s1 = pos + len;
-      pos = s1;
-      if (s1 <= from || s0 >= to)
-       continue;
-      double t0 = (from > s0 ? from - s0 : 0) / len;
-      double t1 = (to < s1 ? to - s0 : len) / len;
-      CGPoint p0 = { a.x + (b.x - a.x) * t0, a.y + (b.y - a.y) * t0 };
-      CGPoint p1 = { a.x + (b.x - a.x) * t1, a.y + (b.y - a.y) * t1 };
-      if (!began) {
-         CGPathMoveToPoint(result, NULL, p0.x, p0.y);
-         began = YES;
-      } else
-         CGPathAddLineToPoint(result, NULL, p0.x, p0.y);
-      CGPathAddLineToPoint(result, NULL, p1.x, p1.y);
+      for (size_t i = (size_t)p0; i < n && (double)i < p1; i++) {
+         CGPoint a = f.segments[i * 2], b = f.segments[i * 2 + 1];
+         double t0 = p0 > (double)i ? p0 - (double)i : 0.0;
+         double t1 = p1 < (double)i + 1 ? p1 - (double)i : 1.0;
+         if (t1 <= t0)
+          continue;
+         CGPoint q0 = { a.x + (b.x - a.x) * t0, a.y + (b.y - a.y) * t0 };
+         CGPoint q1 = { a.x + (b.x - a.x) * t1, a.y + (b.y - a.y) * t1 };
+         if (!began) {
+            CGPathMoveToPoint(result, NULL, q0.x, q0.y);
+            began = YES;
+         } else
+            CGPathAddLineToPoint(result, NULL, q0.x, q0.y);
+         CGPathAddLineToPoint(result, NULL, q1.x, q1.y);
+      }
    }
 
+   free(elemLen);
    free(f.segments);
+   free(f.elemStart);
+   free(f.elemSegs);
    return result;
 }
 
