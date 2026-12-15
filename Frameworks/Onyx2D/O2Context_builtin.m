@@ -323,14 +323,24 @@ static void O2RenderClipMaskSurface(O2Surface *surface,O2Image *mask,O2Rect rect
    for(y=0;y<height;y++){
     for(x=0;x<width;x++){
      O2Point userPoint=O2PointApplyAffineTransform(O2PointMake((O2Float)x+0.5f,(O2Float)y+0.5f),inverse);
-     double fx=((double)userPoint.x-(double)rect.origin.x)/(double)rect.size.width*(double)imageWidth-0.5;
-     double fy=(double)imageHeight-1.0-(((double)userPoint.y-(double)rect.origin.y)/(double)rect.size.height*(double)imageHeight-0.5);
-     int x0=(int)floor(fx),y0=(int)floor(fy);
-     double tx=fx-(double)x0,ty=fy-(double)y0;
-     double top=(double)O2SampleMaskGray(mask,x0,y0)*(1.0-tx)+(double)O2SampleMaskGray(mask,x0+1,y0)*tx;
-     double bottom=(double)O2SampleMaskGray(mask,x0,y0+1)*(1.0-tx)+(double)O2SampleMaskGray(mask,x0+1,y0+1)*tx;
-     double value=top*(1.0-ty)+bottom*ty;
-     uint8_t gray=(uint8_t)(value+0.5);
+     double fx,fy;
+     int x0,y0;
+     double tx,ty,top,bottom,value;
+     uint8_t gray;
+
+     if(userPoint.x<(double)rect.origin.x || userPoint.x>=(double)(rect.origin.x+rect.size.width) ||
+        userPoint.y<(double)rect.origin.y || userPoint.y>=(double)(rect.origin.y+rect.size.height)){
+      row[x].a=0; row[x].r=0; row[x].g=0; row[x].b=0;
+      continue;
+     }
+     fx=((double)userPoint.x-(double)rect.origin.x)/(double)rect.size.width*(double)imageWidth-0.5;
+     fy=(double)imageHeight-1.0-(((double)userPoint.y-(double)rect.origin.y)/(double)rect.size.height*(double)imageHeight-0.5);
+     x0=(int)floor(fx);y0=(int)floor(fy);
+     tx=fx-(double)x0;ty=fy-(double)y0;
+     top=(double)O2SampleMaskGray(mask,x0,y0)*(1.0-tx)+(double)O2SampleMaskGray(mask,x0+1,y0)*tx;
+     bottom=(double)O2SampleMaskGray(mask,x0,y0+1)*(1.0-tx)+(double)O2SampleMaskGray(mask,x0+1,y0+1)*tx;
+     value=top*(1.0-ty)+bottom*ty;
+     gray=(uint8_t)(value+0.5);
 
      row[x].a=gray; row[x].r=gray; row[x].g=gray; row[x].b=gray;
     }

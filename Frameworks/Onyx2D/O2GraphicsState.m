@@ -120,6 +120,19 @@ O2AffineTransform O2GStateUserSpaceTransform(O2GState *self) {
    return self->_userSpaceTransform;
 }
 
+static O2Rect O2RectApplyTransform(O2Rect rect,O2AffineTransform transform) {
+   O2Point p0=O2PointApplyAffineTransform(rect.origin,transform);
+   O2Point p1=O2PointApplyAffineTransform(O2PointMake(rect.origin.x+rect.size.width,rect.origin.y),transform);
+   O2Point p2=O2PointApplyAffineTransform(O2PointMake(rect.origin.x,rect.origin.y+rect.size.height),transform);
+   O2Point p3=O2PointApplyAffineTransform(O2PointMake(rect.origin.x+rect.size.width,rect.origin.y+rect.size.height),transform);
+   O2Float minx=MIN(MIN(p0.x,p1.x),MIN(p2.x,p3.x));
+   O2Float miny=MIN(MIN(p0.y,p1.y),MIN(p2.y,p3.y));
+   O2Float maxx=MAX(MAX(p0.x,p1.x),MAX(p2.x,p3.x));
+   O2Float maxy=MAX(MAX(p0.y,p1.y),MAX(p2.y,p3.y));
+
+   return O2RectMake(minx,miny,maxx-minx,maxy-miny);
+}
+
 -(O2Rect)clipBoundingBox {
    O2ClipState *clipState=O2GStateClipState(self);
    NSArray *phases=[clipState clipPhases];
@@ -129,10 +142,12 @@ O2AffineTransform O2GStateUserSpaceTransform(O2GState *self) {
 
    for(i=0;i<[phases count];i++){
     O2ClipPhase *phase=[phases objectAtIndex:i];
+    O2Rect pathRect;
 
     if(O2ClipPhasePhaseType(phase)==O2ClipPhaseMask)
-     continue;
-    O2Rect pathRect=O2PathGetBoundingBox(O2ClipPhaseObject(phase));
+     pathRect=O2RectApplyTransform(O2ClipPhaseRect(phase),O2ClipPhaseTransform(phase));
+    else
+     pathRect=O2PathGetBoundingBox(O2ClipPhaseObject(phase));
 
     if(!haveRect){
      result=pathRect;
