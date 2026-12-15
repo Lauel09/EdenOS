@@ -244,23 +244,10 @@ static void parse_extensions(SecCertificateRef cert, Cur *seq) {
                     } else if (t3 == 0x87 && l3 == 16) {
                         s = malloc(48);
                         if (s) {
-                            uint16_t g[8];
-                            for (int k = 0; k < 8; k++) g[k] = (uint16_t)((c3[2 * k] << 8) | c3[2 * k + 1]);
-                            int best = -1, blen = 0, cur = -1, clen2 = 0;
-                            for (int k = 0; k < 8; k++) {
-                                if (g[k] == 0) { if (cur < 0) { cur = k; clen2 = 1; } else clen2++; if (clen2 > blen) { blen = clen2; best = cur; } }
-                                else cur = -1;
-                            }
-                            if (blen < 2) best = -1;
                             char *w = s;
-                            for (int k = 0; k < 8;) {
-                                if (k == best) { *w++ = ':'; if (k == 0) *w++ = ':'; k += blen; if (k >= 8) break; continue; }
-                                if (w != s && w[-1] != ':') *w++ = ':';
-                                w += sprintf(w, "%x", g[k]);
-                                k++;
-                            }
-                            if (best >= 0 && best + blen == 8 && (w == s + 1 || w[-1] != ':')) *w++ = ':';
-                            *w = 0;
+                            for (int k = 0; k < 8; k++)
+                                w += sprintf(w, "%s%04X", k ? ":" : "",
+                                    (unsigned)((c3[2 * k] << 8) | c3[2 * k + 1]));
                         }
                     }
                     if (!s) continue;
@@ -554,10 +541,10 @@ static CFMutableArrayRef cv_make_dn_array(const uint8_t *name, CFIndex nameLen) 
 }
 
 static void cv_add_dn_section(CFMutableDictionaryRef result, CFArrayRef keys, const char *keystr, const char *label, const uint8_t *name, CFIndex nameLen) {
-    if (!cv_key_wanted(keys, keystr) || !name || !nameLen) return;
+    if (!cv_key_wanted(keys, keystr) || !name) return;
     CFMutableArrayRef arr = cv_make_dn_array(name, nameLen);
     if (!arr) return;
-    if (CFArrayGetCount(arr) > 0) cv_add_entry(result, keys, keystr, label, kSecPropertyTypeSection, arr);
+    cv_add_entry(result, keys, keystr, label, kSecPropertyTypeSection, arr);
     CFRelease(arr);
 }
 
@@ -685,14 +672,15 @@ static void cv_add_alg_section(CFMutableDictionaryRef result, CFArrayRef keys, c
     CFMutableArrayRef arr = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
     if (!arr) return;
     cv_add_str_sub(arr, "Algorithm", oidstr);
-    const char *params = "none";
-    char pbuf[96];
-    int ptag; const uint8_t *pb; CFIndex pbl;
-    if (rd_tlv(&alg, &ptag, &pb, &pbl, &wh, &wl) && ptag == 0x06) {
-        oid_to_string(pb, pbl, pbuf, sizeof pbuf);
-        params = pbuf;
+    int ptag; const uint8_t *pb; CFIndex pbl; const uint8_t *pwhole; CFIndex pwlen;
+    if (rd_tlv(&alg, &ptag, &pb, &pbl, &pwhole, &pwlen)) {
+        if (ptag == 0x05) {
+            cv_add_str_sub(arr, "Parameters", "none");
+        } else {
+            CFDataRef pd = CFDataCreate(kCFAllocatorDefault, pwhole, pwlen);
+            if (pd) { cv_add_sub(arr, "Unparsed Parameters", kSecPropertyTypeData, pd); CFRelease(pd); }
+        }
     }
-    cv_add_str_sub(arr, "Parameters", params);
     cv_add_entry(result, keys, keystr, label, kSecPropertyTypeSection, arr);
     CFRelease(arr);
 }
@@ -867,22 +855,23 @@ tbsdone:
             }
         }
         if (dnsArr) cv_add_entry(result, keys, "DNSNAMES", "DNS", kSecPropertyTypeArray, dnsArr);
-        if (cert->sanIpCount > 0) {
-            if (dnsArr) cv_add_entry(result, keys, "IPADDRESSES", "IP", kSecPropertyTypeArray, dnsArr);
-            else cv_add_entry_novalue(result, keys, "IPADDRESSES", "IP", kSecPropertyTypeArray);
-        }
-        if (cert->sanEmailCount > 0) {
-            if (dnsArr) cv_add_entry(result, keys, "1.2.840.113549.1.9.1", "DNS", kSecPropertyTypeArray, dnsArr);
-            else cv_add_entry_novalue(result, keys, "1.2.840.113549.1.9.1", "DNS", kSecPropertyTypeArray);
+        if (cert->sanIpCount > 0 && dnsArr)
+            cv_add_entry(result, keys, "IPADDRESSES", "IP", kSecPropertyTypeArray, dnsArr);
+        if (cert->subject && cert->subjectLen > 0) {
+            CFArrayRef subjEmail = sec_dn_copy_values(cert->subject, cert->subjectLen, OID_EMAIL, sizeof OID_EMAIL);
+            bool hasEmail = subjEmail && CFArrayGetCount(subjEmail) > 0;
+            if (subjEmail) CFRelease(subjEmail);
+            if (hasEmail && dnsArr)
+                cv_add_entry(result, keys, "1.2.840.113549.1.9.1", "DNS", kSecPropertyTypeArray, dnsArr);
         }
         if (dnsArr) CFRelease(dnsArr);
     }
     {
-        long long nb = (long long)cert->notBefore - (long long)kCFAbsoluteTimeIntervalSince1970;
-        CFNumberRef n = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &nb);
+        double nb = (double)cert->notBefore - kCFAbsoluteTimeIntervalSince1970;
+        CFNumberRef n = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &nb);
         if (n) { cv_add_entry(result, keys, "2.16.840.1.113741.2.1.1.1.6", "Not Valid Before", kSecPropertyTypeNumber, n); CFRelease(n); }
-        long long na = (long long)cert->notAfter - (long long)kCFAbsoluteTimeIntervalSince1970;
-        n = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &na);
+        double na = (double)cert->notAfter - kCFAbsoluteTimeIntervalSince1970;
+        n = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &na);
         if (n) { cv_add_entry(result, keys, "2.16.840.1.113741.2.1.1.1.7", "Not Valid After", kSecPropertyTypeNumber, n); CFRelease(n); }
     }
     const uint8_t *kuVal = NULL;
@@ -1215,8 +1204,14 @@ tbsdone:
         }
     }
     if (cv_key_wanted(keys, "2.5.29.24")) {
-        CFDateRef d = CFDateCreate(kCFAllocatorDefault, (CFAbsoluteTime)cert->notAfter - kCFAbsoluteTimeIntervalSince1970);
-        if (d) { cv_add_entry(result, keys, "2.5.29.24", "Expires", kSecPropertyTypeDate, d); CFRelease(d); }
+        int64_t now = (int64_t)(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970);
+        const char *keystr = "2.5.29.24";
+        const char *label = "Expires";
+        int64_t when = cert->notAfter;
+        if (cert->notAfter < now) { keystr = "Expired"; label = "Expired"; }
+        else if (cert->notBefore > now) { keystr = "Valid from"; label = "Valid from"; when = cert->notBefore; }
+        CFDateRef d = CFDateCreate(kCFAllocatorDefault, (CFAbsoluteTime)when - kCFAbsoluteTimeIntervalSince1970);
+        if (d) { cv_add_entry(result, NULL, keystr, label, kSecPropertyTypeDate, d); CFRelease(d); }
     }
     return result;
 }

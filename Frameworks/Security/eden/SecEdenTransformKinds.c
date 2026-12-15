@@ -158,7 +158,7 @@ size_t SecBase64Decode2(char const *src, size_t srcLen, void *dest, size_t destS
             if (pad < 0) pad = nq;
             v = 0;
         } else if (v < 0) {
-            if (flags & (B64_F_STOP_ON_UNKNOWN_CHAR | B64_F_STOP_ON_BAD_CHAR)) { stopped = B64_R_DATA; if (badChar) *badChar = src + i; }
+            if (flags & B64_F_STOP_ON_UNKNOWN_CHAR) { stopped = B64_R_DATA; if (badChar) *badChar = src + i; }
             continue;
         }
         q[nq++] = v;
@@ -167,7 +167,9 @@ size_t SecBase64Decode2(char const *src, size_t srcLen, void *dest, size_t destS
             out[o++] = (unsigned char)((q[0] << 2) | (q[1] >> 4));
             if (bytes >= 2) out[o++] = (unsigned char)(((q[1] & 15) << 4) | (q[2] >> 2));
             if (bytes >= 3) out[o++] = (unsigned char)(((q[2] & 3) << 6) | q[3]);
+            bool padded = pad >= 0;
             nq = 0; pad = -1;
+            if (padded) break;
         }
     }
     if (stopped) { if (rc) *rc = (uint32_t)stopped; return 0; }
