@@ -1180,6 +1180,351 @@ mcast_dump(void)
 static char intpr_ifnames[256][IFNAMSIZ];
 static int intpr_ifcount;
 
+/*
+ * -R/-x reachability report: per-interface link-layer source records from
+ * sysctl net.link.generic.system.llreach_info.<ifindex>.  Layout from
+ * Kernel/xnu/bsd/net/if_llreach.h (Apple XNU); the host's net/if_llreach.h
+ * is private and not in the SDK.
+ */
+#define IF_LLREACHINFO_ADDRLEN	64
+struct if_llreach_info {
+	uint32_t lri_refcnt;
+	uint32_t lri_ifindex;
+	uint64_t lri_expire;
+	uint32_t lri_probes;
+	uint16_t lri_reserved;
+	uint16_t lri_proto;
+	uint8_t lri_addr[IF_LLREACHINFO_ADDRLEN];
+	int32_t lri_rssi;
+	int32_t lri_lqm;
+	int32_t lri_npm;
+	uint8_t lri_reserved2[16];
+};
+
+#ifndef IFNET_LQM_THRESH_OFF
+#define IFNET_LQM_THRESH_OFF		(-2)
+#define IFNET_LQM_THRESH_UNKNOWN	(-1)
+#define IFNET_LQM_THRESH_BAD		10
+#define IFNET_LQM_THRESH_POOR		50
+#define IFNET_LQM_THRESH_GOOD		100
+#endif
+#ifndef IFNET_NPM_THRESH_UNKNOWN
+#define IFNET_NPM_THRESH_UNKNOWN	(-1)
+#define IFNET_NPM_THRESH_NEAR		30
+#define IFNET_NPM_THRESH_GENERAL	70
+#define IFNET_NPM_THRESH_FAR		100
+#endif
+#ifndef IFNET_RSSI_UNKNOWN
+#define IFNET_RSSI_UNKNOWN		(-2147483647 - 1)
+#endif
+
+static void
+reach_sec2str(char *result, size_t resultsize, time_t total)
+{
+	int days = (int)(total / 3600 / 24);
+	int hours = (int)((total / 3600) % 24);
+	int mins = (int)((total / 60) % 60);
+	int secs = (int)(total % 60);
+	int first = 1;
+	char *p = result;
+
+	if (days) {
+		first = 0;
+		p += snprintf(p, resultsize - (size_t)(p - result), "%dd", days);
+	}
+	if (!first || hours) {
+		first = 0;
+		p += snprintf(p, resultsize - (size_t)(p - result), "%dh", hours);
+	}
+	if (!first || mins) {
+		first = 0;
+		p += snprintf(p, resultsize - (size_t)(p - result), "%dm", mins);
+	}
+	snprintf(p, resultsize - (size_t)(p - result), "%ds", secs);
+}
+
+static int
+llreach_dump(unsigned int ifindex)
+{
+	int mib[6], ntry = 0, i;
+	size_t mibsize = 6, needed = 0, len, cnt;
+	struct if_llreach_info *lri;
+	struct timeval now;
+	char *buf = NULL;
+	char ifname[IF_NAMESIZE];
+	char expire[32];
+	int retval = 0;
+
+	if (sysctlnametomib("net.link.generic.system.llreach_info", mib,
+	    &mibsize) == -1) {
+		perror("sysctlnametomib");
+		return -1;
+	}
+	mib[5] = (int)ifindex;
+	for (;;) {
+		if (sysctl(mib, 6, NULL, &needed, NULL, 0) == -1) {
+			perror("sysctl net.link.generic.system.llreach_info");
+			return -1;
+		}
+		free(buf);
+		if ((buf = malloc(needed > 0 ? needed : 1)) == NULL) {
+			perror("malloc");
+			return -1;
+		}
+		if (sysctl(mib, 6, buf, &needed, NULL, 0) == 0)
+			break;
+		if (errno != ENOMEM || ++ntry >= 5) {
+			perror("sysctl");
+			free(buf);
+			return -1;
+		}
+	}
+
+	len = needed;
+	cnt = len / sizeof(*lri);
+	lri = (struct if_llreach_info *)buf;
+	gettimeofday(&now, NULL);
+	if (if_indextoname(ifindex, ifname) == NULL)
+		strlcpy(ifname, "?", sizeof(ifname));
+
+	for (i = 0; i < (int)cnt; i++, lri++) {
+		printf("0x%-4x %-17s %14.14s ", lri->lri_proto,
+		    ether_ntoa((struct ether_addr *)lri->lri_addr), ifname);
+
+		if (lri->lri_expire > (uint64_t)now.tv_sec) {
+			reach_sec2str(expire, sizeof(expire),
+			    (time_t)(lri->lri_expire - (uint64_t)now.tv_sec));
+			printf("%-9.9s", expire);
+		} else if (lri->lri_expire == 0) {
+			printf("%-9.9s", "permanent");
+		} else {
+			printf("%-9.9s", "expired");
+		}
+
+		printf(" %4d", (int)lri->lri_refcnt);
+		if (lri->lri_probes)
+			printf(" %4d", (int)lri->lri_probes);
+
+		if (xflag) {
+			if (!lri->lri_probes)
+				printf(" %-4.4s", "none");
+
+			if (lri->lri_rssi != IFNET_RSSI_UNKNOWN)
+				printf(" %7d", (int)lri->lri_rssi);
+			else
+				printf(" %-7.7s", "unknown");
+
+			switch (lri->lri_lqm) {
+			case IFNET_LQM_THRESH_OFF:
+				printf(" %-7.7s", "off");
+				break;
+			case IFNET_LQM_THRESH_UNKNOWN:
+				printf(" %-7.7s", "unknown");
+				break;
+			case IFNET_LQM_THRESH_POOR:
+				printf(" %-7.7s", "poor");
+				break;
+			case IFNET_LQM_THRESH_GOOD:
+				printf(" %-7.7s", "good");
+				break;
+			default:
+				printf(" %7d", (int)lri->lri_lqm);
+				break;
+			}
+
+			switch (lri->lri_npm) {
+			case IFNET_NPM_THRESH_UNKNOWN:
+				printf(" %-7.7s", "unknown");
+				break;
+			case IFNET_NPM_THRESH_NEAR:
+				printf(" %-7.7s", "near");
+				break;
+			case IFNET_NPM_THRESH_GENERAL:
+				printf(" %-7.7s", "general");
+				break;
+			case IFNET_NPM_THRESH_FAR:
+				printf(" %-7.7s", "far");
+				break;
+			default:
+				printf(" %7d", (int)lri->lri_npm);
+				break;
+			}
+		}
+		putchar('\n');
+		len -= sizeof(*lri);
+	}
+	if (len > 0)
+		fprintf(stderr, "warning: %u trailing bytes from %s\n",
+		    (unsigned int)len, "net.link.generic.system.llreach_info");
+
+	free(buf);
+	return retval;
+}
+
+static int
+intpr_ri(void)
+{
+	int mib[6];
+	char *buf = NULL, *lim, *next;
+	size_t len;
+	unsigned int ifindex = 0;
+	struct if_msghdr2 *if2m;
+	int retval = 0;
+
+	if (ifname != NULL) {
+		ifindex = if_nametoindex(ifname);
+		if (ifindex == 0) {
+			fprintf(stderr, "interface name is not valid: %s\n",
+			    ifname);
+			return -1;
+		}
+	}
+
+	mib[0] = CTL_NET;
+	mib[1] = PF_ROUTE;
+	mib[2] = 0;
+	mib[3] = 0;
+	mib[4] = NET_RT_IFLIST2;
+	mib[5] = 0;
+	if (sysctl(mib, 6, NULL, &len, NULL, 0) < 0)
+		return -1;
+	if ((buf = malloc(len)) == NULL) {
+		warn("malloc(%lu)", (unsigned long)len);
+		return -1;
+	}
+	if (sysctl(mib, 6, buf, &len, NULL, 0) < 0) {
+		free(buf);
+		return -1;
+	}
+
+	printf("%-6s %-17s %14.14s %-9.9s %4s %4s", "Proto",
+	    "Linklayer Address", "Netif", "Expire", "Refs", "Prbs");
+	if (xflag)
+		printf(" %7s %7s %7s", "RSSI", "LQM", "NPM");
+	putchar('\n');
+
+	lim = buf + len;
+	for (next = buf; next < lim; ) {
+		if2m = (struct if_msghdr2 *)(void *)next;
+		next += if2m->ifm_msglen;
+		if (if2m->ifm_type != RTM_IFINFO2)
+			continue;
+		if (ifname != NULL && if2m->ifm_index != (int)ifindex)
+			continue;
+		retval = llreach_dump((unsigned int)if2m->ifm_index);
+		if (retval == -1)
+			break;
+	}
+	free(buf);
+	return retval;
+}
+
+/*
+ * -S link status: interface name, time and SIOCGIFINTERFACESTATE fields in
+ * Apple's netstat format.  The ntstat wifi/cellular status block needs the
+ * NET_STAT_CONTROL_NAME kernel control client (private ntstat.h), which is
+ * not in the SDK; it is a documented gap.
+ */
+static void
+print_interface_state(struct ifreq *ifr)
+{
+	int lqm, rrc, avail;
+
+	printf("\ninterface state:\n");
+
+	if (ifr->ifr_interface_state.valid_bitmask &
+	    IF_INTERFACE_STATE_LQM_STATE_VALID) {
+		printf("\tlqm: ");
+		lqm = ifr->ifr_interface_state.lqm_state;
+		if (lqm == IFNET_LQM_THRESH_GOOD)
+			printf("\"good\"");
+		else if (lqm == IFNET_LQM_THRESH_POOR)
+			printf("\"poor\"");
+		else if (lqm == IFNET_LQM_THRESH_BAD)
+			printf("\"bad\"");
+		else if (lqm == IFNET_LQM_THRESH_UNKNOWN)
+			printf("\"unknown\"");
+		else if (lqm == IFNET_LQM_THRESH_OFF)
+			printf("\"off\"");
+		else
+			printf("invalid(%d)", lqm);
+	}
+	if (ifr->ifr_interface_state.valid_bitmask &
+	    IF_INTERFACE_STATE_RRC_STATE_VALID) {
+		printf("\trrc: ");
+		rrc = ifr->ifr_interface_state.rrc_state;
+		if (rrc == IF_INTERFACE_STATE_RRC_STATE_CONNECTED)
+			printf("\"connected\"");
+		else if (rrc == IF_INTERFACE_STATE_RRC_STATE_IDLE)
+			printf("\"idle\"");
+		else
+			printf("\"invalid(%d)\"", rrc);
+	}
+	if (ifr->ifr_interface_state.valid_bitmask &
+	    IF_INTERFACE_STATE_INTERFACE_AVAILABILITY_VALID) {
+		printf("\tavailability: ");
+		avail = ifr->ifr_interface_state.interface_availability;
+		if (avail == IF_INTERFACE_STATE_INTERFACE_AVAILABLE)
+			printf("\"true\"");
+		else if (avail == IF_INTERFACE_STATE_INTERFACE_UNAVAILABLE)
+			printf("\"false\"");
+		else
+			printf("\"invalid(%d)\"", avail);
+	}
+	printf("\n");
+}
+
+static int
+link_status_dump(void)
+{
+	struct ifaddrs *ifap, *ifa;
+	struct ifreq ifr;
+	const char *last = NULL;
+	struct tm tm;
+	time_t now;
+	int s, retval = 0;
+
+	if (ifname != NULL && if_nametoindex(ifname) == 0) {
+		fprintf(stderr, "Invalid interface name\n");
+		return 0;
+	}
+	if ((s = socket(AF_INET, SOCK_DGRAM, 0)) < 0) {
+		warn("socket(AF_INET)");
+		return -1;
+	}
+	if (getifaddrs(&ifap) != 0) {
+		warn("getifaddrs");
+		close(s);
+		return -1;
+	}
+	for (ifa = ifap; ifa; ifa = ifa->ifa_next) {
+		if (ifname != NULL && strcmp(ifa->ifa_name, ifname) != 0)
+			continue;
+		if (last != NULL && strcmp(ifa->ifa_name, last) == 0)
+			continue;
+		last = ifa->ifa_name;
+
+		now = time(NULL);
+		localtime_r(&now, &tm);
+		printf("\n%s: %02d:%02d:%02d ", ifa->ifa_name, tm.tm_hour,
+		    tm.tm_min, tm.tm_sec);
+
+		memset(&ifr, 0, sizeof(ifr));
+		strlcpy(ifr.ifr_name, ifa->ifa_name, sizeof(ifr.ifr_name));
+		if (ioctl(s, SIOCGIFINTERFACESTATE, &ifr) == -1) {
+			perror("ioctl(CTLIOCGINFO)");
+			retval = -1;
+			goto done;
+		}
+		print_interface_state(&ifr);
+		fflush(stdout);
+	}
+done:
+	freeifaddrs(ifap);
+	close(s);
+	return retval;
+}
+
 static int
 intpr(void)
 {
@@ -1196,6 +1541,9 @@ intpr(void)
 	int timer = 0, drops = 0;
 	struct sockaddr *sa = NULL;
 	int network_layer, link_layer;
+
+	if (Rflag)
+		return intpr_ri();
 
 	if (ifname != NULL)
 		ifindex = if_nametoindex(ifname);
@@ -4284,6 +4632,7 @@ main(int argc, char *argv[])
 			break;
 		case 'x':
 			xflag = 1;
+			Rflag = 1;
 			break;
 		case 'z':
 			zflag = 1;
@@ -4334,6 +4683,8 @@ main(int argc, char *argv[])
 			return stats_display();
 		return routepr() < 0 ? 1 : 0;
 	}
+	if (Sflag)
+		return link_status_dump() < 0 ? 1 : 0;
 	if (gflag)
 		return mcast_dump() < 0 ? 1 : 0;
 	if (sflag && iflag && proto_name == NULL)

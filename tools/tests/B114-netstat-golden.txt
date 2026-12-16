@@ -1,0 +1,27 @@
+## [-i -R]
+## rc=0
+Proto  Linklayer Address          Netif Expire    Refs Prbs
+54 NxN fN:ed:bN:Ne:bN:N enN NmNs N
+54 NxNdd Ne:dN:N:N:Ne:Nc enN expired N
+54 NxNdd fN:ed:bN:Ne:bN:N enN Ns N
+## [-i -Rx]
+## rc=0
+Proto  Linklayer Address          Netif Expire    Refs Prbs    RSSI     LQM     NPM
+83 NxN fN:ed:bN:Ne:bN:N enN NmNs N none unknown unknown unknown
+83 NxNdd Ne:dN:N:N:Ne:Nc enN expired N none unknown unknown unknown
+83 NxNdd fN:ed:bN:Ne:bN:N enN Ns N none unknown unknown unknown
+## [-i -R -I lo0]
+## rc=0
+59 Proto Linklayer Address Netif Expire Refs Prbs
+## [-i -R -I bogus]
+## rc=1
+interface name is not valid: bogus
+## [-S -I lo0]
+## rc=0
+
+loN: N:N:N 
+interface state:
+	lqm: "good"	availability: "true"
+## [-S -I bogus]
+## rc=0
+Invalid interface name

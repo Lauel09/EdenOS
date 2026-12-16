@@ -21,6 +21,24 @@ Tool: BSD/usr.sbin/netstat/netstat.c (MPL-2.0). macOS host is the reference.
   `if_data64` counters (IFDATA_GENERAL for -i, IFMIB_IFALLDATA for -w).
   Probe: tools/tests/B112-netstat-probe.sh, golden
   B112-netstat-golden.txt (22 lines, two identical host runs).
+- B114: reachability table `-i -R`/`-i -x` and link status `-S`.
+  `-x` implies `-R` (Apple main.c dispatch). Rows come from sysctl
+  `net.link.generic.system.llreach_info.<ifindex>` (the host's
+  net/if_llreach.h is private; the layout is
+  Kernel/xnu/bsd/net/if_llreach.h `struct if_llreach_info`, and the
+  host sysctl(8) cannot resolve the name although netstat can query it).
+  Columns: proto 0x%-4x, lladdr %-17s, netif %14.14s, expire %-9.9s
+  (`permanent` for 0, `expired` past, else compact d/h/m/s), refs %4d,
+  probes %4d only when nonzero. `-x` adds RSSI/LQM/NPM, printing `none`
+  in the probes column when probes is 0 and `unknown` for
+  IFNET_RSSI_UNKNOWN / LQM / NPM thresholds from private net/if.h.
+  `-R -I bogus` is `interface name is not valid: bogus`, rc 1.
+  `-S` prints `\n<if>: HH:MM:SS \ninterface state:` with lqm/rrc/
+  availability from SIOCGIFINTERFACESTATE (`if_interface_state` from
+  private net/if.h/if_var.h); `-S -I bogus` is `Invalid interface name`,
+  rc 0. Probe: tools/tests/B114-netstat-probe.sh, golden
+  B114-netstat-golden.txt (26 lines, two identical host runs); the
+  cross-built netstat matches the host netstat for every section.
 
 ## Probe modes (B109, B112)
 
@@ -43,19 +61,29 @@ Tool: BSD/usr.sbin/netstat/netstat.c (MPL-2.0). macOS host is the reference.
   the ravynOS SDK tcp_var.h, so netstat cannot print them.
 - Exact guest/counter parity is not a goal of the `-s` sections; the
   kernel-side counter sets differ per machine and XNU version.
-- `-B` (bpf device stats) is not in the getopt set: the host prints the
-  header (no attached bpf devices) and ravynOS answers illegal option.
-- `-R`/`-x` (link-layer reachability) and `-S` (interface link status)
-  are accepted but ignored: they print the `-i` table. The reachability
-  sysctl exists in the kernel but net/if_llreach.h is not in the SDK;
-  -S needs private LQM ioctls.
-- `-c queue` (classq index for -q) is not in the getopt set.
+- `-B` (bpf device stats): the host prints a 18-column bpf_d table
+  (Device Netif Flags Recv RDrop RMatch ... Written WDrop Command);
+  the public net/bpf.h only exposes BIOCGSTATS (bs_recv, bs_drop), and
+  as non-root the host shows the header only. Not implemented.
+- `-q` queue stats: the host uses SIOCGIFQUEUESTATS with private
+  struct if_qstatsreq/if_ifclassq_stats and prints FQ_CODEL internals
+  (our kernel implements the ioctl, the SDK does not export the
+  structs); this netstat prints the host's "not available" line for
+  every interface. `-c queue` (classq index for -q) is not in the
+  getopt set.
+- `-S` ntstat block: the wifi/cellular status lines come from the
+  NET_STAT_CONTROL_NAME kernel control client (private ntstat.h), not
+  in the SDK; only the interface state lines are printed.
 
 ## Guest status
 
 - B112: BULKTEST warm run PASS (B112-NETSTAT-GATE PASS 1/1,
   fleet/test-results/B112.md); artifacts promoted into
   ../build/sysroot-arm64.
+- B114: BULKTEST warm runs PASS twice (B114-NETSTAT-GATE PASS 1/1,
+  fleet/test-results/B114.md, testers BULKTEST2 and BULKTEST); the
+  guest's llreach sysctl, SIOCGIFINTERFACESTATE and error texts match
+  the pinned shapes; artifacts promoted into ../build/sysroot-arm64.
 
 Portability: sysctl data and printf only; no arch/QEMU constants;
 x86_64 paths untouched.
