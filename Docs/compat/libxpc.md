@@ -1,14 +1,46 @@
 # libxpc - rolling breadth notes (CANON Phase 1)
 
-- Latest: C260, libxpc breadth 31 (2026-12-17). Probe
+- Latest: C269, libxpc breadth 32 (2026-12-17). Probe
+  tools/tests/C269-probe.c = C260 probe + 6 groups (strerror, entitlements,
+  pipe-ports, endpoint-client, plist-more, ser-invalid); golden
+  tools/tests/C269-probe.host.txt from two identical host runs; host
+  differential against the Eden dylib PASS 615 lines identical; guest gate
+  req-run PASS 615 known=2 (../fleet/test-results/C269.md; both known lines
+  are the launchd-context lookup-error-code excuse, C207 conn-getters and
+  session-create-invalid); libxpc bd205c8b promoted to build/sysroot-arm64
+  under coord/buildlock after the PASS.
+- New C269 groups pinned: xpc_strerror launchd table 107..164 (107
+  "Malformed bundle", 141 "Reentrancy avoided", 164 "Unknown error") with
+  the strerror fallback elsewhere; xpc_copy_entitlement_for_token NULL for
+  a zero token and an unsigned peer token, xpc_copy_entitlements_for_pid
+  NULL for self/-1/unknown pid; xpc_pipe_create_from_port NULL for a
+  receive-only or dead port name (MACH_PORT_NULL and a send right still
+  yield a pipe), xpc_pipe_routine_reply(dict) EPIPE; an endpoint made from
+  a client peer is non-NULL, copies equal and round-trips over the wire to
+  a connection with pid 0 and no name; plist XML edges (hex integer -> 0,
+  int64 clamp on overflow, nan/inf reals, bad date -> nil, unpadded/spaced
+  base64, key without value -> nil, string whitespace kept, last root
+  wins, entity edges; printed under the inherited C260 prefix);
+  xpc_create_from_serialization rejects garbage, empty, NULL and short
+  text without touching the error out-param.
+- Fixes (host-pinned, this lane): xpc_misc.c xpc_strerror implements the
+  launchd error table for 107..164; xpc_copy_entitlement_for_token returns
+  NULL (was always bool true); xpc_pipe.c xpc_pipe_create_from_port checks
+  the port right (send right or MACH_PORT_NULL).
+- Not pinned (C269): xpc_pipe_routine with a NULL pipe/msg,
+  xpc_pipe_routine_reply(NULL) and xpc_pipe_create(NULL) trap on the host
+  (Eden returns EINVAL/EPIPE/NULL); endpoint compare between a client and
+  its listener (host 0, Eden 1: the endpoints wrap different ports);
+  xpc_call_wakeup and xpc_debugger_api_misuse_info are not exported by the
+  host SDK/dylib.
+- Earlier: C260, libxpc breadth 31 (2026-12-17). Probe
   tools/tests/C260-probe.c = C253 probe + 8 groups (plist-xml,
   plist-types, plist-binary, plist-cache, string-cache, endpoint-4sim,
-  pipe-edges, obj-edges); golden tools/tests/C260-probe.host.txt from
-  two identical host runs; host differential against the Eden dylib
-  PASS 524 lines identical; guest gate PASS 524 known=1 (BULKTEST2 and
-  BULKTEST3, warm baseline), libxpc.dylib 69dddd91 promoted to
-  build/sysroot-arm64.
-- New C260 groups pinned: plist XML parser edges (DOCTYPE stops at the
+  pipe-edges, obj-edges); golden from two identical host runs; host
+  differential PASS 524 lines identical; guest gate PASS 524 known=1
+  (BULKTEST2 and BULKTEST3, warm baseline), libxpc.dylib 69dddd91
+  promoted to build/sysroot-arm64.
+- C260 groups: plist XML parser edges (DOCTYPE stops at the
   first '>', processing instructions only in the prolog, CDATA refused
   in <key>, attributes refused on scalar tags but accepted on
   plist/array/dict, >2 base64 pad chars yield empty data); plist value

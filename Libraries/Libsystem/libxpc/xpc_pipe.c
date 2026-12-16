@@ -285,6 +285,14 @@ xpc_pipe_create_from_port(mach_port_t port, uint64_t flags)
     struct xpc_pipe_state *state;
     mach_port_t local = MACH_PORT_NULL;
 
+    /* Host probe C269: only MACH_PORT_NULL or a name with a send right
+     * yields a pipe; a dead name or a receive-only right yields NULL. */
+    if (port != MACH_PORT_NULL) {
+        mach_port_type_t ptype = 0;
+        if (mach_port_type(mach_task_self(), port, &ptype) != KERN_SUCCESS ||
+            (ptype & MACH_PORT_TYPE_SEND) == 0)
+            return NULL;
+    }
     handle = xpc_dictionary_create(NULL, NULL, 0);
     if (handle == NULL)
         return NULL;

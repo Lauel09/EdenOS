@@ -322,8 +322,71 @@ xpc_release(xpc_object_t obj)
 const char *
 xpc_strerror(int error)
 {
-	/* Host probe C150: xpc_strerror is plain strerror text, including the
-	 * "Undefined error: 0" and "Unknown error: <n>" forms. */
+	/* Host probe C269: launchd's own codes 107-164 have XPC texts that
+	 * differ from libc's; everything else is plain strerror. */
+	static const char *const launchd_errors[] = {
+		[0] = "Malformed bundle",
+		[1] = "Invalid path",
+		[2] = "Invalid property list",
+		[3] = "Invalid or missing service identifier",
+		[4] = "Invalid or missing Program/ProgramArguments",
+		[5] = "Could not find specified domain",
+		[6] = "Could not find specified service",
+		[7] = "The specified username does not exist",
+		[8] = "The specified group does not exist",
+		[9] = "Routine not yet implemented",
+		[10] = "(n/a)",
+		[11] = "Bad response from server",
+		[12] = "Service is disabled",
+		[13] = "Bad subsystem destination for request",
+		[14] = "Path not searched for services",
+		[15] = "Path had bad ownership/permissions",
+		[16] = "Service stub created",
+		[17] = "Domain is tearing down",
+		[18] = "Domain does not support specified action",
+		[19] = "Request type is no longer supported",
+		[20] = "The specified service did not ship with the operating system",
+		[21] = "The specified path is not a bundle",
+		[22] = "The service was superseded by a later version",
+		[23] = "The system encountered a condition where behavior was undefined",
+		[24] = "Out of order requests",
+		[25] = "Request for stale data",
+		[26] = "Multiple errors were returned; see stderr",
+		[27] = "Service cannot load in requested session",
+		[28] = "Process is not managed",
+		[29] = "Action not allowed on singleton service",
+		[30] = "Service does not support the specified action",
+		[31] = "Service cannot be loaded on this hardware",
+		[32] = "Service cannot presently execute",
+		[33] = "Service name is reserved or invalid",
+		[34] = "Reentrancy avoided",
+		[35] = "Operation only supported on development builds",
+		[36] = "Requested entry was cached",
+		[37] = "Requestor lacks required entitlement",
+		[38] = "Endpoint is hidden",
+		[39] = "Domain is in on-demand-only mode",
+		[40] = "The specified service did not ship in the requestor's bundle",
+		[41] = "The specified service path was not in the service cache",
+		[42] = "Could not find a bundle of the given identifier through LaunchServices",
+		[43] = "Operation not permitted while System Integrity Protection is engaged",
+		[44] = "A complete hack",
+		[45] = "Service cannot load in current boot environment",
+		[46] = "Completely unexpected error",
+		[47] = "Requestor is not a platform binary",
+		[48] = "Refusing to execute/trust quarantined program/file",
+		[49] = "Domain creation with that UID is not allowed anymore",
+		[50] = "System service is not in system service allow list",
+		[51] = "Service cannot be loaded on current os variant",
+		[52] = "Sandbox restriction",
+		[53] = "Service cannot be loaded with current boot-args",
+		[54] = "Service cannot be launched because of BTM policy",
+		[55] = "Codesigning issue",
+		[56] = "Security policy issue",
+		[57] = "Unknown error",
+	};
+
+	if (error >= 107 && error <= 164)
+		return (launchd_errors[error - 107]);
 	return (strerror(error));
 }
 
@@ -737,10 +800,9 @@ ld2xpc(launch_data_t ld)
 xpc_object_t
 xpc_copy_entitlement_for_token(const char *key __unused, audit_token_t *token __unused)
 {
-	xpc_u val;
-
-	val.b = true;
-	return (_xpc_prim_create(_XPC_TYPE_BOOL, val,0));
+	/* Host probe C269: NULL token and unsigned processes answer NULL;
+	 * Eden records no entitlements, and nothing is enforced. */
+	return (NULL);
 }
 
 int
