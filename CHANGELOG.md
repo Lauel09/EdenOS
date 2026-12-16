@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-16 - C207 gate PASS: libxpc breadth 23 (serializer depth/wide/fd edges, peer-requirement + code-signing error object, session/activity/shmem groups; warm PASS C207-DIFF pass=192 known=3; promoted libxpc 2bb8adaf)
 ## 2026-12-16 - B97 gate PASS: Security breadth 41 (cert DER trailing-byte trim, kSecAttrAccessible unvalidated, AuthorizationCopyInfo -60001, CMS finalize error codes, transform input/external reps; warm+cold PASS B97-CHECK; promoted Security ee012e042)
 ## 2026-12-16 - C213 gate PASS: libsystem_c breadth 12 (280 new cases/23 families on C209 corpus; probe-only; warm PASS x2 C213-CHECK n=1977 matched diffs=0 skipped=2 tzdata; promoted C213-survey 93a392c4)
 ## 2026-12-16 - B98 gate PASS: networking CLI 9 (netstat -i -s per-interface stats + route add/delete/change/flush/monitor; warm PASS r2 x2 B98-NETSTAT/ROUTE-GATE; promoted netstat 854c1ba5, route 34447623)

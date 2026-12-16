@@ -185,8 +185,14 @@ xpc_connection_create(const char *name, dispatch_queue_t targetq)
 	conn->xc_obj.xo_xpc_type = _XPC_TYPE_CONNECTION;
 	conn->xc_obj.xo_refcnt = 1;
 	conn->xc_last_id = 1;
-	if (name != NULL && name[0] != '\0')
+	if (name != NULL && name[0] != '\0') {
 		conn->xc_name = strdup(name);
+		/* Host probe (C207): a named client connection reports
+		 * pid 0 and euid/egid -1 until a peer is connected;
+		 * endpoint connections keep the zeroed credentials. */
+		conn->xc_creds.xc_remote_euid = (uid_t)-1;
+		conn->xc_creds.xc_remote_guid = (gid_t)-1;
+	}
 	if (name == NULL) {
 		/* Anonymous listener: it belongs to this process. */
 		xpc_connection_set_self_credentials(conn);
@@ -309,6 +315,8 @@ xpc_connection_create_from_endpoint(xpc_endpoint_t endpoint)
 		struct xpc_connection *listener = xo->xo_remote_conn;
 		pthread_mutex_lock(&xpc_conn_lock);
 		conn->xc_listener = listener;
+		if ((listener->xc_flags & XPC_CONNECTION_CANCELLED) != 0)
+			conn->xc_flags |= XPC_CONNECTION_LISTENER_DEAD;
 		TAILQ_INSERT_TAIL(&listener->xc_clients, conn, xc_client_link);
 		pthread_mutex_unlock(&xpc_conn_lock);
 	}
@@ -378,6 +386,8 @@ xpc_connection_resume(xpc_connection_t xconn)
 
 	pthread_mutex_lock(&xpc_conn_lock);
 	count = conn->xc_suspend_count > 0 ? --conn->xc_suspend_count : 0;
+	if (count == 0)
+		conn->xc_draining = true;
 	pthread_mutex_unlock(&xpc_conn_lock);
 	if (count > 0)
 		return;
@@ -412,6 +422,9 @@ xpc_connection_resume(xpc_connection_t xconn)
 	conn->xc_started = 1;
 
 	if (conn->xc_flags & XPC_CONNECTION_INVALID_STATE) {
+		pthread_mutex_lock(&xpc_conn_lock);
+		conn->xc_draining = false;
+		pthread_mutex_unlock(&xpc_conn_lock);
 		dispatch_resume(conn->xc_recv_queue);
 		xpc_connection_resume_held(conn);
 		xpc_retain((xpc_object_t)conn);
@@ -1157,6 +1170,15 @@ xpc_send(xpc_connection_t xconn, xpc_object_t message, uint64_t id)
 	debugf("connection=%p, message=%p, id=%lu", xconn, message, id);
 
 	conn = (struct xpc_connection *)xconn;
+	/* Host probe (C207 ep-dead-listener): a connection vended by
+	 * an already-cancelled listener fails its sends with
+	 * INTERRUPTED (its server side is gone), never INVALID. */
+	if ((conn->xc_flags & XPC_CONNECTION_LISTENER_DEAD) != 0 &&
+	    !(((struct xpc_object *)message)->xo_flags & _XPC_IS_REPLY)) {
+		xpc_connection_fail_call(conn, id,
+		    XPC_ERROR_CONNECTION_INTERRUPTED);
+		return;
+	}
 	if (xpc_pipe_send(message, id, conn->xc_local_port,
 	    conn->xc_remote_port) != 0) {
 		debugf("send failed: %s", strerror(errno));
@@ -1366,18 +1388,20 @@ xpc_connection_destroy_peer(void *context)
 	xpc_release((xpc_object_t)conn);
 }
 
+static void xpc_connection_deliver_callback(struct xpc_connection *conn,
+    xpc_object_t result, uint64_t id);
+
 static void
 xpc_connection_dispatch_callback(struct xpc_connection *conn,
     xpc_object_t result, uint64_t id)
 {
-	struct xpc_pending_call *call, *found = NULL;
-
 	/* A suspended connection delivers nothing until it resumes; events
 	 * queue in arrival order (host probe C174 susp). Peers share their
 	 * listener's receive source, so suspending the source alone cannot
-	 * hold their events. */
+	 * hold their events. While deferred events drain, new arrivals
+	 * queue behind them so delivery order stays arrival order. */
 	pthread_mutex_lock(&xpc_conn_lock);
-	if (conn->xc_suspend_count > 0) {
+	if (conn->xc_suspend_count > 0 || conn->xc_draining) {
 		struct xpc_deferred_event *ev = malloc(sizeof(*ev));
 
 		if (ev != NULL) {
@@ -1389,6 +1413,14 @@ xpc_connection_dispatch_callback(struct xpc_connection *conn,
 		}
 	}
 	pthread_mutex_unlock(&xpc_conn_lock);
+	xpc_connection_deliver_callback(conn, result, id);
+}
+
+static void
+xpc_connection_deliver_callback(struct xpc_connection *conn,
+    xpc_object_t result, uint64_t id)
+{
+	struct xpc_pending_call *call, *found = NULL;
 
 	if (xpc_get_type(result) == XPC_TYPE_DICTIONARY &&
 	    !(((struct xpc_object *)result)->xo_flags & _XPC_IMMORTAL))
@@ -1456,12 +1488,13 @@ xpc_connection_drain_deferred(struct xpc_connection *conn)
 		pthread_mutex_lock(&xpc_conn_lock);
 		if (conn->xc_suspend_count > 0 ||
 		    (ev = TAILQ_FIRST(&conn->xc_deferred)) == NULL) {
+			conn->xc_draining = false;
 			pthread_mutex_unlock(&xpc_conn_lock);
 			return;
 		}
 		TAILQ_REMOVE(&conn->xc_deferred, ev, de_link);
 		pthread_mutex_unlock(&xpc_conn_lock);
-		xpc_connection_dispatch_callback(conn, ev->de_obj, ev->de_id);
+		xpc_connection_deliver_callback(conn, ev->de_obj, ev->de_id);
 		xpc_release(ev->de_obj);
 		free(ev);
 	}
@@ -1553,14 +1586,20 @@ xpc_connection_recv_mach_message(void *context)
 		peer = xpc_connection_new_peer(context, conn->xc_local_port, remote, NULL);
 		peer->xc_creds = creds;
 
+		/* Queue the first message on the still-suspended peer
+		 * now, in arrival order: delivering it from the listener
+		 * block below would let later messages (deferred on
+		 * the peer, drained by the handler's resume) overtake
+		 * it (host probe C207 dq-order). */
+		xpc_connection_dispatch_callback(peer, result, id);
+		xpc_release(result);
+
 		xpc_retain((xpc_object_t)peer);
 		xpc_retain((xpc_object_t)conn);
 		dispatch_async(conn->xc_target_queue, ^{
 		    xpc_handler_t handler = conn->xc_handler;
 		    if (handler != NULL)
 			    handler(peer);
-		    xpc_connection_dispatch_callback(peer, result, id);
-		    xpc_release(result);
 		    xpc_release((xpc_object_t)peer);
 		    xpc_release((xpc_object_t)conn);
 		});

@@ -169,6 +169,7 @@ struct xpc_frame_header {
 #define XPC_CONNECTION_ERROR_SENT	(1ULL << 60)
 #define XPC_CONNECTION_SEND_ERROR_SENT	(1ULL << 59)
 #define XPC_CONNECTION_INVALID_SENT	(1ULL << 58)
+#define XPC_CONNECTION_LISTENER_DEAD	(1ULL << 57)	/* endpoint conn vended by a cancelled listener */
 struct xpc_object {
 	void *			isa;
 	uint8_t			xo_xpc_type;
@@ -234,6 +235,8 @@ struct xpc_connection {
 	dispatch_queue_t	xc_target_queue;
 	dispatch_queue_t	xc_default_target_queue;
 	int			xc_suspend_count;
+	bool			xc_draining;	/* deferred events are draining:
+						 * new arrivals queue behind them */
 	int			xc_transaction_count;
 	uid_t			xc_target_uid;	/* set_target_uid (C117) */
 	uint64_t		xc_flags;

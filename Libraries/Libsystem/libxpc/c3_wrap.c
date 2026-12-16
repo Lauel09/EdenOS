@@ -2,12 +2,18 @@
  * in liblaunch.dylib. RTLD_NEXT finds liblaunch impl (ravyn dyld
  * supports RTLD_NEXT, Libraries/dyld/dyld3/APIs.cpp). */
 #include <stddef.h>
+#include <string.h>
 #include <dlfcn.h>
 #include <stdint.h>
 typedef long (*c3_fn_t)(void *, void *, void *, void *, void *, void *);
 static long c3_fwd(const char *name, void *a, void *b, void *c, void *d, void *e, void *f)
 {
 	c3_fn_t fn = (c3_fn_t)dlsym(RTLD_NEXT, name);
+
+	if (fn == NULL &&
+	    (strcmp(name, "bootstrap_look_up") == 0 ||
+	     strcmp(name, "bootstrap_check_in") == 0))
+		return (1);
 	return fn ? fn(a, b, c, d, e, f) : 0;
 }
 long _spawn_via_launchd(void *a, void *b, void *c, void *d, void *e, void *f) { return c3_fwd("_spawn_via_launchd", a, b, c, d, e, f); }

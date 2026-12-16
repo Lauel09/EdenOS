@@ -1191,12 +1191,22 @@ xpc_peer_requirement_match_received_message(
     xpc_rich_error_t *error_out)
 {
 	struct xpc_peer_requirement_state *pr = pr_state(peer_requirement);
+	struct xpc_object *msg = (struct xpc_object *)message;
 	const char *desc;
 
-	(void)message;
 	if (pr == NULL) {
 		rich_set_error(error_out, _xpc_rich_error_create(
 		    "Invalid peer requirement", false));
+		return (false);
+	}
+	/* Host probe (C207): a purely local dictionary carries no
+	 * sender audit token, so matching reports pid 0; a message
+	 * received over the wire carries one and takes the
+	 * constraint path below. */
+	if (msg == NULL || (msg->xo_flags & _XPC_FROM_WIRE) == 0) {
+		desc = "LWCR requirement doesn't match: No process "
+		    "found pid: 0 pidversion: -1 (4)";
+		rich_set_error(error_out, _xpc_rich_error_create(desc, false));
 		return (false);
 	}
 	/* Eden records no peer entitlements or signing identities, so no
