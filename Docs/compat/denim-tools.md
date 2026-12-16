@@ -19,3 +19,6 @@
 - `kcgen` (arm64 kernelcache builder) parity suite: `tools/tests/test_kcgen_proto.py` (byte-identical coalesced/old kernelcaches against `tools/image/kcgen.py`).
 - `iso9660`/`kcgen` host probe: `tools/tests/D10-probe.sh` (Denim vs Python reference on a staged directory tree with El Torito/EFI entries and on a synthetic kernel + kext bundles; <2s warm).
 - `mkimage.sh` builds the Denim iso9660 writer for `EDEN_ISO9660=denim` and the Denim kcgen for `EDEN_KCGEN=denim` (defaults stay `python`).
+- `usbdisk` and `verify` are strict Denim packages (migrated from protolang .pk, D11, 2026-12-16): GPT/FAT ESP/USB image writing and Mach-O/ELF/PE/ISO/FAT/HFS verification in src/*.den. `denim check` proves usbdisk 439/439 and verify 535/535, `denim fmt --check` clean.
+- `usbdisk`/`verify` host probe: `tools/tests/D11-probe.sh` (Denim vs the Python references: build a GPT USB image, verify it and a corrupted copy, data image, file read; 5/5, byte-identical reruns, <2s). Parity suites `test_usbdisk_proto.py` / `test_verify_proto.py` build via denim.
+- Callers: `tools/mkimage.sh` (`EDEN_VERIFY=denim`), `tools/xnu-boot.sh` (`usbdisk` denim path). Known pre-existing divergences shared with .pk: `-hx` option cluster, `data --mb -1` struct.error text.

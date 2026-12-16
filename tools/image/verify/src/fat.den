@@ -1,5 +1,6 @@
 // FAT16 verifier: port of verify.verify_fat16 (tools/image/verify.py).
 use std.strings
+use std.math
 
 struct FatFile {
     path: string
@@ -38,17 +39,17 @@ fn default_kernel() -> KernelRes {
         segments: u64(0)}
 }
 
-fn cluster_chain(entries: []u64, spc: int, first: u64, size: u64,
-        what: string) -> Result[[..]u64, Fail] {
-    cs := len_u64(spc).sat_mul(u64(512))
+fn cluster_chain(entries: []u64, spc: int, first: u64, size: u64
+    what: string) -> Result[[..]u64, Fail] {
+    cs := math.sat_mul(len_u64(spc), u64(512))
     mut need := u64(0)
     if cs > u64(0) && size > u64(0) {
-        need = size.sat_add(cs - u64(1)) / cs
+        need = math.sat_add(size, cs - u64(1)) / cs
     }
     mut chain := [..]u64{}
     mut seen := [..]u64{}
     mut cluster := first
-    for _ in 0..entries.len.sat_add(2) {
+    for _ in 0..math.sat_add(entries.len, 2) {
         if len_u64(chain.len) >= need {
             break
         }
@@ -105,21 +106,21 @@ fn cps_before_nul(cps: []u32) -> [..]u32 {
     return out
 }
 
-fn append_chain_bytes(b: []u8, chain: []u64, data_start: int,
-        spc: int) -> [..]u8 {
+fn append_chain_bytes(b: []u8, chain: []u64, data_start: int
+    spc: int) -> [..]u8 {
     mut rawb := strings.Builder.with_cap(512)
     ds_u := len_u64(data_start)
     spc_u := len_u64(spc)
-    cs_u := spc_u.sat_mul(u64(512))
+    cs_u := math.sat_mul(spc_u, u64(512))
     plen := len_u64(b.len)
     for ci in 0..chain.len {
         cc := chain[ci]
-        coff := ds_u.sat_add(cc.sat_sub(u64(2)).sat_mul(spc_u)).sat_mul(u64(512))
+        coff := math.sat_mul(math.sat_add(ds_u, math.sat_mul(math.sat_sub(cc, u64(2)), spc_u)), u64(512))
         mut lo_u := coff
         if lo_u > plen {
             lo_u = plen
         }
-        mut hi_u := coff.sat_add(cs_u)
+        mut hi_u := math.sat_add(coff, cs_u)
         if hi_u > plen {
             hi_u = plen
         }
@@ -135,17 +136,17 @@ fn lfn_text(data: []u8, pos: int) -> string {
     mut chunk := [..]u8{}
     mut k := 1
     for k < 11 {
-        chunk.push(u8_at(data, len_u64(pos.sat_add(k))))
+        chunk.push(u8_at(data, len_u64(math.sat_add(pos, k))))
         k += 1
     }
     k = 14
     for k < 26 {
-        chunk.push(u8_at(data, len_u64(pos.sat_add(k))))
+        chunk.push(u8_at(data, len_u64(math.sat_add(pos, k))))
         k += 1
     }
     k = 28
     for k < 32 {
-        chunk.push(u8_at(data, len_u64(pos.sat_add(k))))
+        chunk.push(u8_at(data, len_u64(math.sat_add(pos, k))))
         k += 1
     }
     cps := utf16le_cps(chunk, 0, chunk.len)
@@ -153,9 +154,9 @@ fn lfn_text(data: []u8, pos: int) -> string {
 }
 
 fn entry_short_name(data: []u8, pos: int) -> string {
-    base_cps := cps_rstrip_ws(ascii_replace_cps(data, pos, pos.sat_add(8)))
-    ext_cps := cps_rstrip_ws(ascii_replace_cps(data, pos.sat_add(8),
-        pos.sat_add(11)))
+    base_cps := cps_rstrip_ws(ascii_replace_cps(data, pos, math.sat_add(pos, 8)))
+    ext_cps := cps_rstrip_ws(ascii_replace_cps(data, math.sat_add(pos, 8),
+        math.sat_add(pos, 11)))
     mut name_cps := [..]u32{}
     for i in 0..base_cps.len {
         name_cps.push(base_cps[i])
@@ -181,11 +182,11 @@ fn join_lfn(lfn_rev: []string) -> string {
     return nb.finish()
 }
 
-fn collect_dir_chain(entries: []u64, cluster: u64, clusters: int,
-        full: string) -> Result[[..]u64, Fail] {
+fn collect_dir_chain(entries: []u64, cluster: u64, clusters: int
+    full: string) -> Result[[..]u64, Fail] {
     mut chain := [..]u64{}
     mut c := cluster
-    for _ in 0..entries.len.sat_add(2) {
+    for _ in 0..math.sat_add(entries.len, 2) {
         if contains_u64(chain, c) {
             return Err(fail("{full}: directory cluster chain loops"))
         }
@@ -208,23 +209,23 @@ fn collect_dir_chain(entries: []u64, cluster: u64, clusters: int,
     return chain
 }
 
-fn handle_subdir(b: []u8, entries: []u64, spc: int, clusters: int,
-        data_start: int, cluster: u64, full: string, depth: int,
-        follow: bool, mut dirs_seen: [..]u64,
-        mut files: [..]FatFile) -> Result[void, Fail] {
+fn handle_subdir(b: []u8, entries: []u64, spc: int, clusters: int
+    data_start: int, cluster: u64, full: string, depth: int
+    follow: bool, mut dirs_seen: [..]u64
+    mut files: [..]FatFile) -> Result[void, Fail] {
     _ := cluster_chain(entries, spc, cluster,
-        len_u64(spc).sat_mul(u64(512)), full.clone())?
+        math.sat_mul(len_u64(spc), u64(512)), full.clone())?
     chain := collect_dir_chain(entries, cluster, clusters, full.clone())?
     raw := append_chain_bytes(b, chain, data_start, spc)
-    parse_entries(b, raw, full.clone(), depth.sat_add(1), follow, entries,
+    parse_entries(b, raw, full.clone(), math.sat_add(depth, 1), follow, entries,
         spc, clusters, data_start, mut dirs_seen, mut files)?
     return
 }
 
-fn parse_entries(b: []u8, data: []u8, path: string, depth: int, follow: bool,
-        entries: []u64, spc: int, clusters: int, data_start: int,
-        mut dirs_seen: [..]u64,
-        mut files: [..]FatFile) -> Result[void, Fail] {
+fn parse_entries(b: []u8, data: []u8, path: string, depth: int, follow: bool
+    entries: []u64, spc: int, clusters: int, data_start: int
+    mut dirs_seen: [..]u64
+    mut files: [..]FatFile) -> Result[void, Fail] {
     if depth > 64 {
         return Err(fail("directory tree is deeper than 64 levels (loop?)"))
     }
@@ -240,13 +241,13 @@ fn parse_entries(b: []u8, data: []u8, path: string, depth: int, follow: bool,
         }
         if e0 == u64(0xE5) {
             lfn_rev = [..]string{}
-            pos = pos.sat_add(32)
+            pos = math.sat_add(pos, 32)
             continue
         }
-        attr := u64(u8_at(data, len_u64(pos.sat_add(11))))
+        attr := u64(u8_at(data, len_u64(math.sat_add(pos, 11))))
         if attr == u64(0x0F) {
             lfn_rev.push(own lfn_text(data, pos))
-            pos = pos.sat_add(32)
+            pos = math.sat_add(pos, 32)
             continue
         }
         mut name := entry_short_name(data, pos)
@@ -255,13 +256,13 @@ fn parse_entries(b: []u8, data: []u8, path: string, depth: int, follow: bool,
         }
         lfn_rev = [..]string{}
         if (attr & u64(0x08)) != u64(0) {
-            pos = pos.sat_add(32)
+            pos = math.sat_add(pos, 32)
             continue
         }
-        cluster := rd16le(data, len_u64(pos.sat_add(26)))
-        size := rd32le(data, len_u64(pos.sat_add(28)))
+        cluster := rd16le(data, len_u64(math.sat_add(pos, 26)))
+        size := rd32le(data, len_u64(math.sat_add(pos, 28)))
         if name == "." || name == ".." {
-            pos = pos.sat_add(32)
+            pos = math.sat_add(pos, 32)
             continue
         }
         mut full := name.clone()
@@ -274,23 +275,23 @@ fn parse_entries(b: []u8, data: []u8, path: string, depth: int, follow: bool,
         }
         if (attr & u64(0x10)) != u64(0) {
             if !follow || cluster == u64(0) {
-                pos = pos.sat_add(32)
+                pos = math.sat_add(pos, 32)
                 continue
             }
             if contains_u64(dirs_seen, cluster) {
-                pos = pos.sat_add(32)
+                pos = math.sat_add(pos, 32)
                 continue
             }
             dirs_seen.push(cluster)
             handle_subdir(b, entries, spc, clusters, data_start, cluster,
                 full.clone(), depth, follow, mut dirs_seen, mut files)?
-            pos = pos.sat_add(32)
+            pos = math.sat_add(pos, 32)
             continue
         }
         if size == u64(0) {
             files.push(FatFile{path: full.clone(), size: u64(0),
                 clusters: [..]u64{}, data: ""})
-            pos = pos.sat_add(32)
+            pos = math.sat_add(pos, 32)
             continue
         }
         chain := cluster_chain(entries, spc, cluster, size, full.clone())?
@@ -303,7 +304,7 @@ fn parse_entries(b: []u8, data: []u8, path: string, depth: int, follow: bool,
         fsb.write(slice_b(raw, 0, to_int(hi_u)))
         files.push(FatFile{path: full.clone(), size: size,
             clusters: chain.clone(), data: fsb.finish()})
-        pos = pos.sat_add(32)
+        pos = math.sat_add(pos, 32)
     }
     return
 }
@@ -333,48 +334,48 @@ fn verify_fat16(part: []u8, label: string) -> Result[FatRes, Fail] {
         return Err(fail("{label}: total sector count is zero"))
     }
     plen := len_u64(part.len)
-    if total.sat_mul(u64(512)) > plen {
+    if math.sat_mul(total, u64(512)) > plen {
         return Err(fail("{label}: filesystem claims {total} sectors but the partition holds {plen / u64(512)}"))
     }
     fat_sectors := rd16le(part, u64(22))
     if reserved == u64(0) || nfats == u64(0) || fat_sectors == u64(0) {
         return Err(fail("{label}: reserved/FAT counts are zero"))
     }
-    root_sectors := root_entries.sat_mul(u64(32)).sat_add(u64(511)) / u64(512)
-    data_start_u := reserved.sat_add(nfats.sat_mul(fat_sectors)).sat_add(root_sectors)
+    root_sectors := math.sat_add(math.sat_mul(root_entries, u64(32)), u64(511)) / u64(512)
+    data_start_u := math.sat_add(math.sat_add(reserved, math.sat_mul(nfats, fat_sectors)), root_sectors)
     spc_i := to_int(spc)
     mut clusters := 0
     if total >= data_start_u {
-        clusters = to_int(total.sat_sub(data_start_u) / spc)
+        clusters = to_int(math.sat_sub(total, data_start_u) / spc)
     } else {
-        diff := data_start_u.sat_sub(total)
-        neg := to_int(diff.sat_add(spc.sat_sub(u64(1))) / spc)
+        diff := math.sat_sub(data_start_u, total)
+        neg := to_int(math.sat_add(diff, math.sat_sub(spc, u64(1))) / spc)
         clusters = -neg
     }
     if clusters < 4085 || clusters > 65524 {
         return Err(fail("{label}: {clusters} clusters is not a legal FAT16 count (4085..65524)"))
     }
-    fat_off_u := len_u64(to_int(reserved)).sat_mul(u64(512))
-    fat_bytes_u := len_u64(to_int(fat_sectors)).sat_mul(u64(512))
+    fat_off_u := math.sat_mul(len_u64(to_int(reserved)), u64(512))
+    fat_bytes_u := math.sat_mul(len_u64(to_int(fat_sectors)), u64(512))
     mut entries := [..]u64{}
     mut eoff := fat_off_u
-    for _ in 0..(to_int(fat_bytes_u) / 2).sat_add(1) {
+    for _ in 0..math.sat_add((to_int(fat_bytes_u) / 2), 1) {
         if eoff > plen {
             break
         }
-        if u64(2) > plen.sat_sub(eoff) {
+        if u64(2) > math.sat_sub(plen, eoff) {
             break
         }
-        if eoff.sat_sub(fat_off_u) >= fat_bytes_u {
+        if math.sat_sub(eoff, fat_off_u) >= fat_bytes_u {
             break
         }
         entries.push(rd16le(part, eoff))
-        eoff = eoff.sat_add(u64(2))
+        eoff = math.sat_add(eoff, u64(2))
     }
-    root_off_u := len_u64(to_int(reserved).sat_add(
-        to_int(nfats).sat_mul(to_int(fat_sectors)))).sat_mul(u64(512))
-    root_len_u := len_u64(to_int(root_sectors)).sat_mul(u64(512))
-    root_data := vol_slice(part, root_off_u, root_off_u.sat_add(root_len_u))
+    root_off_u := math.sat_mul(len_u64(math.sat_add(to_int(reserved),
+        math.sat_mul(to_int(nfats), to_int(fat_sectors)))), u64(512))
+    root_len_u := math.sat_mul(len_u64(to_int(root_sectors)), u64(512))
+    root_data := vol_slice(part, root_off_u, math.sat_add(root_off_u, root_len_u))
     mut dirs_seen := [..]u64{}
     mut files := [..]FatFile{}
     parse_entries(part, root_data, "", 0, true, entries, spc_i, clusters,
@@ -382,8 +383,8 @@ fn verify_fat16(part: []u8, label: string) -> Result[FatRes, Fail] {
     lab := cps_to_string(cps_rstrip_ws(ascii_replace_cps(part, 43, 54)))
     mut free_c := u64(0)
     mut fi := u64(2)
-    flim := clusters.sat_add(2)
-    for _ in 0..entries.len.sat_add(2) {
+    flim := math.sat_add(clusters, 2)
+    for _ in 0..math.sat_add(entries.len, 2) {
         if fi >= len_u64(flim) {
             break
         }
@@ -391,13 +392,13 @@ fn verify_fat16(part: []u8, label: string) -> Result[FatRes, Fail] {
             break
         }
         if u64_at(entries, fi) == u64(0) {
-            free_c = free_c.sat_add(u64(1))
+            free_c = math.sat_add(free_c, u64(1))
         }
-        fi = fi.sat_add(u64(1))
+        fi = math.sat_add(fi, u64(1))
     }
-    return FatRes{label: lab, cluster_count: clusters,
+    return FatRes{label: own lab, cluster_count: clusters,
         sectors_per_cluster: spc_i, sectors_per_fat: to_int(fat_sectors),
-        files: files, free_clusters: free_c}
+        files: own files, free_clusters: free_c}
 }
 
 fn sort_fat_files(files: [..]FatFile) -> [..]FatFile {
@@ -504,7 +505,7 @@ fn check_kernel_files(fat: FatRes, where: string) -> Result[KernelRes, Fail] {
         mut segs := u64(0)
         for pi in 0..info.phdrs.len {
             if info.phdrs[pi].ptype == u64(1) {
-                segs = segs.sat_add(u64(1))
+                segs = math.sat_add(segs, u64(1))
             }
         }
         found = KernelRes{found: true, path: f.path.clone(), size: f.size,

@@ -957,31 +957,31 @@ if [ "$QCOW2" = 1 ] && [ -n "$ROOT_IMG" ]; then
     log_info "B4: root drive format=qcow2 file=$QCOW_IMG"
 fi
 
-ensure_proto_usbdisk() {
-    _usbdiskbin="$OUT/usbdisk-proto"
-    _proto=$(command -v proto 2>/dev/null || true)
-    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
-    [ -x "$_proto" ] ||
-        log_fatal "EDEN_USBDISK=proto needs the proto compiler (~/.local/bin/proto)" 1
+ensure_denim_usbdisk() {
+    _usbdiskbin="$OUT/usbdisk-denim"
+    _denim=$(command -v denim 2>/dev/null || true)
+    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
+    [ -x "$_denim" ] ||
+        log_fatal "EDEN_USBDISK=denim needs the denim compiler (~/.local/bin/denim)" 1
     _stale=0
     [ -x "$_usbdiskbin" ] || _stale=1
     if [ "$_stale" = 0 ]; then
-        for _src in "$ROOT/tools/image/usbdisk/src/"*.pk \
+        for _src in "$ROOT/tools/image/usbdisk/src/"*.den \
                     "$ROOT/tools/image/usbdisk/package.toml"; do
             [ "$_src" -nt "$_usbdiskbin" ] && _stale=1
         done
     fi
     [ "$_stale" = 0 ] && return 0
-    log_info "building protolang usbdisk ($_proto)"
-    "$_proto" build "$ROOT/tools/image/usbdisk" -o "$_usbdiskbin" ||
-        log_fatal "protolang usbdisk build failed (tools/image/usbdisk)" 1
+    log_info "building denim usbdisk ($_denim)"
+    "$_denim" build "$ROOT/tools/image/usbdisk" -o "$_usbdiskbin" ||
+        log_fatal "denim usbdisk build failed (tools/image/usbdisk)" 1
     rm -rf "$ROOT/tools/image/usbdisk/out"
 }
 
 run_usbdisk() {
-    if [ "${EDEN_USBDISK:-proto}" = proto ]; then
-        ensure_proto_usbdisk
-        "$OUT/usbdisk-proto" "$@"
+    if [ "${EDEN_USBDISK:-denim}" = denim ]; then
+        ensure_denim_usbdisk
+        "$OUT/usbdisk-denim" "$@"
     else
         python3 "$ROOT/tools/image/usbdisk.py" "$@"
     fi

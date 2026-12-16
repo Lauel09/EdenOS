@@ -29,17 +29,17 @@ def _slurp(path):
         return fh.read()
 
 
-def _proto_bin():
-    exe = os.environ.get("PROTO")
+def _denim_bin():
+    exe = os.environ.get("DENIM")
     if exe:
         return exe
-    found = shutil.which("proto")
+    found = shutil.which("denim")
     if found:
         return found
-    cand = os.path.expanduser("~/.local/bin/proto")
+    cand = os.path.expanduser("~/.local/bin/denim")
     if os.path.exists(cand):
         return cand
-    raise unittest.SkipTest("proto compiler not found (set PROTO)")
+    raise unittest.SkipTest("denim compiler not found (set DENIM)")
 
 
 def pe_bytes(machine=0xAA64, subsystem=10, entry=0x1000):
@@ -157,7 +157,7 @@ class VerifyProtoParity(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
         cls.bin = os.path.join(cls.tmp.name, "verify-proto")
-        subprocess.run([_proto_bin(), "build", PROTO_PKG, "-o", cls.bin],
+        subprocess.run([_denim_bin(), "build", PROTO_PKG, "-o", cls.bin],
                        check=True, stdout=subprocess.DEVNULL)
         shutil.rmtree(os.path.join(PROTO_PKG, "out"), ignore_errors=True)
         cls.fix = os.path.join(cls.tmp.name, "fix")

@@ -1,5 +1,6 @@
 // ELF64 parser for verify (patterns from the elf port).
 use std.strings
+use std.math
 
 struct U128 {
     hi: u64
@@ -79,7 +80,7 @@ fn parse_elf_bytes(data_str: string) -> Result[ElfInfo, Fail] {
     mut phdrs := [..]ElfPhdr{}
     if phnum != u64(0) {
         len_u := u64(b.len & 2147483647)
-        total := phoff.sat_add(phnum.sat_mul(phentsize))
+        total := math.sat_add(phoff, math.sat_mul(phnum, phentsize))
         if total > len_u {
             return Err(fail("program header table runs past the end of the file"))
         }
@@ -89,21 +90,21 @@ fn parse_elf_bytes(data_str: string) -> Result[ElfInfo, Fail] {
         n := to_int(phnum)
         mut i := 0
         for i < n {
-            base := phoff.sat_add(u64(i & 2147483647).sat_mul(phentsize))
+            base := math.sat_add(phoff, math.sat_mul(u64(i & 2147483647), phentsize))
             p := ElfPhdr{ptype: rd32(b, base),
-                flags: rd32(b, base.sat_add(u64(4))),
-                offset: rd64(b, base.sat_add(u64(8))),
-                vaddr: rd64(b, base.sat_add(u64(16))),
-                paddr: rd64(b, base.sat_add(u64(24))),
-                filesz: rd64(b, base.sat_add(u64(32))),
-                memsz: rd64(b, base.sat_add(u64(40))),
-                alignv: rd64(b, base.sat_add(u64(48)))}
+                flags: rd32(b, math.sat_add(base, u64(4))),
+                offset: rd64(b, math.sat_add(base, u64(8))),
+                vaddr: rd64(b, math.sat_add(base, u64(16))),
+                paddr: rd64(b, math.sat_add(base, u64(24))),
+                filesz: rd64(b, math.sat_add(base, u64(32))),
+                memsz: rd64(b, math.sat_add(base, u64(40))),
+                alignv: rd64(b, math.sat_add(base, u64(48)))}
             phdrs.push(p)
             i += 1
         }
     }
     return ElfInfo{file: "", etype: etype, machine: machine, entry: entry,
-        datalen: b.len, phdrs: phdrs}
+        datalen: b.len, phdrs: own phdrs}
 }
 
 fn exceeds_max(vaddr: u64, memsz: u64, maxm: u64) -> bool {

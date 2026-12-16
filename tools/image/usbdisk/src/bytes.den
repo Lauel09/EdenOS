@@ -1,5 +1,6 @@
 // Shared byte/string helpers for the usbdisk port (patterns from the fat port).
 use std.strings
+use std.math
 
 pub enum Fail {
     Msg(m: string)
@@ -90,9 +91,9 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
             c2 := u32(b[i + 2])
             c3 := u32(b[i + 3])
             if c1 >= u32(0x80) && c1 <= u32(0xBF) && c2 >= u32(0x80) && c2 <= u32(0xBF) &&
-                    c3 >= u32(0x80) && c3 <= u32(0xBF) {
+            c3 >= u32(0x80) && c3 <= u32(0xBF) {
                 cp := ((lead & u32(7)) << 18) | ((c1 & u32(63)) << 12) |
-                    ((c2 & u32(63)) << 6) | (c3 & u32(63))
+                ((c2 & u32(63)) << 6) | (c3 & u32(63))
                 if cp >= u32(0x10000) && cp <= u32(0x10FFFF) {
                     return Dec{cp: cp, nb: 4, ok: true}
                 }
@@ -129,9 +130,9 @@ fn disp(s: string) -> string {
         if !d.ok {
             out.write("\\udc{b[i]:02x}")
         } else {
-            out.write(slice_b(b, i, i.sat_add(step)))
+            out.write(slice_b(b, i, math.sat_add(i, step)))
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return out.finish()
 }
@@ -177,7 +178,7 @@ fn py_repr(s: string) -> string {
             if c < u8(0x20) || c == u8(0x7f) {
                 out.write("\\x{c:02x}")
             } else {
-                out.write(slice_b(b, i, i.sat_add(1)))
+                out.write(slice_b(b, i, math.sat_add(i, 1)))
             }
         } else {
             d := decode_utf8(b, i)
@@ -186,7 +187,7 @@ fn py_repr(s: string) -> string {
                 step = 1
             }
             if d.ok && d.cp >= u32(0xA0) {
-                out.write(slice_b(b, i, i.sat_add(step)))
+                out.write(slice_b(b, i, math.sat_add(i, step)))
             } else if d.ok && d.cp <= u32(0xFF) {
                 out.write("\\x{d.cp:02x}")
             } else if d.ok && d.cp <= u32(0xFFFF) {
@@ -198,7 +199,7 @@ fn py_repr(s: string) -> string {
                 step = 1
             }
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     out.write(quote)
     return out.finish()
@@ -227,7 +228,7 @@ fn u8_of(v: u64) -> u8 {
 
 fn is_ws(c: u8) -> bool {
     return c == u8(32) || c == u8(9) || c == u8(10) || c == u8(11) || c == u8(12) ||
-        c == u8(13)
+    c == u8(13)
 }
 
 fn parse_int10(s: string) -> Option[Bound] {
@@ -274,7 +275,7 @@ fn parse_int10(s: string) -> Option[Bound] {
             return None
         }
         d := u64(int(c) - 48)
-        v = v.sat_mul(u64(10)).sat_add(d)
+        v = math.sat_add(math.sat_mul(v, u64(10)), d)
         seen = true
         prev_digit = true
         lo += 1
@@ -370,7 +371,7 @@ fn dec_int(v: int) -> string {
     if v < 0 {
         mut out := strings.Builder.with_cap(24)
         out.write("-")
-        out.write(dec_u64(len_u64(0.sat_sub(v))))
+        out.write(dec_u64(len_u64(math.sat_sub(0, v))))
         return out.finish()
     }
     return dec_u64(len_u64(v))
@@ -464,7 +465,7 @@ fn cps_of(s: string) -> [..]u32 {
         } else {
             out.push(u32(0xDC00) + u32(b[i]))
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return out
 }
@@ -531,7 +532,7 @@ fn parse_dec_u64(s: string) -> u64 {
         if c < u8(48) || c > u8(57) {
             break
         }
-        v = v.sat_mul(u64(10)).sat_add(u64(int(c) - 48))
+        v = math.sat_add(math.sat_mul(v, u64(10)), u64(int(c) - 48))
         i += 1
     }
     return v
@@ -546,7 +547,7 @@ fn parse_octal_str(s: string) -> u64 {
         if c < u8(48) || c > u8(55) {
             break
         }
-        v = v.sat_mul(u64(8)).sat_add(u64(int(c) - 48))
+        v = math.sat_add(math.sat_mul(v, u64(8)), u64(int(c) - 48))
         i += 1
     }
     return v
@@ -592,7 +593,7 @@ fn has_ws_token(s: string, tok: string) -> bool {
         if j > i && j - i == tb.len {
             mut eq := true
             for k in 0..tb.len {
-                ii := i.sat_add(k)
+                ii := math.sat_add(i, k)
                 if ii < 0 || ii >= b.len {
                     eq = false
                 } else if b[ii] != tb[k] {
@@ -603,7 +604,7 @@ fn has_ws_token(s: string, tok: string) -> bool {
                 return true
             }
         }
-        i = j.sat_add(1)
+        i = math.sat_add(j, 1)
         for i < b.len {
             if i < 0 || i >= b.len {
                 break
@@ -659,7 +660,7 @@ fn path_comps(s: string) -> [..]string {
             break
         }
         if b[i] == u8(47) {
-            i = i.sat_add(1)
+            i = math.sat_add(i, 1)
             continue
         }
         mut j := i
@@ -677,7 +678,7 @@ fn path_comps(s: string) -> [..]string {
             out.push(comp.clone())
         }
         if j <= i {
-            i = i.sat_add(1)
+            i = math.sat_add(i, 1)
         } else {
             i = j
         }
@@ -721,7 +722,7 @@ fn path_parent(s: string) -> string {
         return "."
     }
     mut head := [..]string{}
-    last_idx := comps.len.sat_sub(1)
+    last_idx := math.sat_sub(comps.len, 1)
     for i in 0..comps.len {
         if i < last_idx {
             head.push(comps[i].clone())

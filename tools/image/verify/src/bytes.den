@@ -1,5 +1,6 @@
 // Shared byte/string helpers for the verify port (patterns from the pe/disk ports).
 use std.strings
+use std.math
 
 pub enum Fail {
     Msg(m: string)
@@ -90,9 +91,9 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
             c2 := u32(b[i + 2])
             c3 := u32(b[i + 3])
             if c1 >= u32(0x80) && c1 <= u32(0xBF) && c2 >= u32(0x80) && c2 <= u32(0xBF) &&
-                    c3 >= u32(0x80) && c3 <= u32(0xBF) {
+            c3 >= u32(0x80) && c3 <= u32(0xBF) {
                 cp := ((lead & u32(7)) << 18) | ((c1 & u32(63)) << 12) |
-                    ((c2 & u32(63)) << 6) | (c3 & u32(63))
+                ((c2 & u32(63)) << 6) | (c3 & u32(63))
                 if cp >= u32(0x10000) && cp <= u32(0x10FFFF) {
                     return Dec{cp: cp, nb: 4, ok: true}
                 }
@@ -129,9 +130,9 @@ fn disp(s: string) -> string {
         if !d.ok {
             out.write("\\udc{b[i]:02x}")
         } else {
-            out.write(slice_b(b, i, i.sat_add(step)))
+            out.write(slice_b(b, i, math.sat_add(i, step)))
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return out.finish()
 }
@@ -177,7 +178,7 @@ fn py_repr(s: string) -> string {
             if c < u8(0x20) || c == u8(0x7f) {
                 out.write("\\x{c:02x}")
             } else {
-                out.write(slice_b(b, i, i.sat_add(1)))
+                out.write(slice_b(b, i, math.sat_add(i, 1)))
             }
         } else {
             d := decode_utf8(b, i)
@@ -186,7 +187,7 @@ fn py_repr(s: string) -> string {
                 step = 1
             }
             if d.ok && d.cp >= u32(0xA0) {
-                out.write(slice_b(b, i, i.sat_add(step)))
+                out.write(slice_b(b, i, math.sat_add(i, step)))
             } else if d.ok && d.cp <= u32(0xFF) {
                 out.write("\\x{d.cp:02x}")
             } else if d.ok && d.cp <= u32(0xFFFF) {
@@ -198,7 +199,7 @@ fn py_repr(s: string) -> string {
                 step = 1
             }
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     out.write(quote)
     return out.finish()
@@ -238,7 +239,7 @@ fn json_escape(mut out: strings.Builder, s: string) {
         } else if d.cp < u32(0x20) || d.cp == u32(0x7f) {
             out.write("\\u{d.cp:04x}")
         } else if d.cp < u32(0x7f) {
-            out.write(slice_b(b, i, i.sat_add(1)))
+            out.write(slice_b(b, i, math.sat_add(i, 1)))
         } else if d.cp <= u32(0xFFFF) {
             out.write("\\u{d.cp:04x}")
         } else {
@@ -247,7 +248,7 @@ fn json_escape(mut out: strings.Builder, s: string) {
             lo := u32(0xDC00) + (rest & u32(0x3FF))
             out.write("\\u{hi:04x}\\u{lo:04x}")
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
 }
 
@@ -319,7 +320,7 @@ fn rd32le(b: []u8, off: u64) -> u64 {
         return u64(0)
     }
     return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
-        (u64(b[oi + 3]) << 24)
+    (u64(b[oi + 3]) << 24)
 }
 
 fn rd16be(b: []u8, off: u64) -> u64 {
@@ -342,7 +343,7 @@ fn rd32be(b: []u8, off: u64) -> u64 {
         return u64(0)
     }
     return (u64(b[oi]) << 24) | (u64(b[oi + 1]) << 16) |
-        (u64(b[oi + 2]) << 8) | u64(b[oi + 3])
+    (u64(b[oi + 2]) << 8) | u64(b[oi + 3])
 }
 
 fn rd64be(b: []u8, off: u64) -> u64 {
@@ -354,9 +355,9 @@ fn rd64be(b: []u8, off: u64) -> u64 {
         return u64(0)
     }
     return (u64(b[oi]) << 56) | (u64(b[oi + 1]) << 48) |
-        (u64(b[oi + 2]) << 40) | (u64(b[oi + 3]) << 32) |
-        (u64(b[oi + 4]) << 24) | (u64(b[oi + 5]) << 16) |
-        (u64(b[oi + 6]) << 8) | u64(b[oi + 7])
+    (u64(b[oi + 2]) << 40) | (u64(b[oi + 3]) << 32) |
+    (u64(b[oi + 4]) << 24) | (u64(b[oi + 5]) << 16) |
+    (u64(b[oi + 6]) << 8) | u64(b[oi + 7])
 }
 
 fn byte_at(b: []u8, off: u64) -> u64 {
@@ -394,7 +395,7 @@ fn len_u64(n: int) -> u64 {
 
 fn is_ws(c: u8) -> bool {
     return c == u8(32) || c == u8(9) || c == u8(10) || c == u8(11) || c == u8(12) ||
-        c == u8(13)
+    c == u8(13)
 }
 
 fn parse_int10(s: string) -> Option[Bound] {
@@ -441,7 +442,7 @@ fn parse_int10(s: string) -> Option[Bound] {
             return None
         }
         d := u64(int(c) - 48)
-        v = v.sat_mul(u64(10)).sat_add(d)
+        v = math.sat_add(math.sat_mul(v, u64(10)), d)
         seen = true
         prev_digit = true
         lo += 1
@@ -485,7 +486,7 @@ fn u8_at(b: []u8, off: u64) -> u8 {
 }
 
 fn rd16be32(b: []u8, off: u64) -> u32 {
-    return (u32(u8_at(b, off)) << 8) | u32(u8_at(b, off.sat_add(u64(1))))
+    return (u32(u8_at(b, off)) << 8) | u32(u8_at(b, math.sat_add(off, u64(1))))
 }
 
 fn pow2_u64(k: u64) -> u64 {
@@ -588,7 +589,7 @@ fn is_py_ws(cp: u32) -> bool {
         return true
     }
     return cp == u32(0x2028) || cp == u32(0x2029) || cp == u32(0x202F) ||
-        cp == u32(0x205F) || cp == u32(0x3000)
+    cp == u32(0x205F) || cp == u32(0x3000)
 }
 
 fn cps_rstrip_ws(cps: []u32) -> [..]u32 {
@@ -649,7 +650,7 @@ fn utf16_units_cps(units: []u32) -> [..]u32 {
         } else {
             out.push(u)
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return out
 }
@@ -660,7 +661,7 @@ fn utf16le_cps(b: []u8, lo: int, hi: int) -> [..]u32 {
         return [..]u32{}
     }
     mut i := lo
-    for _ in 0..((hi - lo) / 2).sat_add(1) {
+    for _ in 0..math.sat_add(((hi - lo) / 2), 1) {
         if i < 0 || i >= hi {
             break
         }
@@ -701,9 +702,9 @@ fn rd64le(b: []u8, off: u64) -> u64 {
         return u64(0)
     }
     return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
-        (u64(b[oi + 3]) << 24) | (u64(b[oi + 4]) << 32) |
-        (u64(b[oi + 5]) << 40) | (u64(b[oi + 6]) << 48) |
-        (u64(b[oi + 7]) << 56)
+    (u64(b[oi + 3]) << 24) | (u64(b[oi + 4]) << 32) |
+    (u64(b[oi + 5]) << 40) | (u64(b[oi + 6]) << 48) |
+    (u64(b[oi + 7]) << 56)
 }
 
 fn hex06(v: u64) -> string {
@@ -857,7 +858,7 @@ fn bytes_repr(b: []u8, lo: int, hi: int) -> string {
             } else if c == u8(9) {
                 out.write("\\t")
             } else if c >= u8(0x20) && c <= u8(0x7e) {
-                out.write(slice_b(b, i, i.sat_add(1)))
+                out.write(slice_b(b, i, math.sat_add(i, 1)))
             } else {
                 out.write("\\x{c:02x}")
             }
@@ -938,7 +939,7 @@ fn upper_str(s: string) -> string {
         } else {
             out.buf.push(b[i])
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return out.finish()
 }

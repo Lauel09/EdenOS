@@ -1,5 +1,6 @@
 // GPT + ESP verifier: port of verify.py GPT parts.
 use std.strings
+use std.math
 
 struct GptHead {
     current: u64
@@ -72,7 +73,7 @@ fn gpt_header_check(header: []u8, what: string) -> Result[GptHead, Fail] {
     if fields.entry_count != u64(128) {
         return Err(fail("{what}: partition entry count {fields.entry_count} != 128"))
     }
-    thresh := u64(2).sat_add(fields.entry_count.sat_mul(fields.entry_size) / u64(512))
+    thresh := math.sat_add(u64(2), math.sat_mul(fields.entry_count, fields.entry_size) / u64(512))
     if fields.first < thresh {
         return Err(fail("{what}: first usable LBA overlaps the entry array"))
     }
@@ -125,11 +126,11 @@ fn verify_img(image: []u8, path: string) -> Result[ImgRes, Fail] {
     mut prot_start := u64(0)
     mut prot_sectors := u64(0)
     for i in 0..4 {
-        eoff := i.sat_mul(16).sat_add(446)
-        if byte_at(mbr.clone(), len_u64(eoff.sat_add(4))) == u64(0xEE) && !prot_found {
+        eoff := math.sat_add(math.sat_mul(i, 16), 446)
+        if byte_at(mbr.clone(), len_u64(math.sat_add(eoff, 4))) == u64(0xEE) && !prot_found {
             prot_found = true
-            prot_start = rd32le(mbr.clone(), len_u64(eoff.sat_add(8)))
-            prot_sectors = rd32le(mbr.clone(), len_u64(eoff.sat_add(12)))
+            prot_start = rd32le(mbr.clone(), len_u64(math.sat_add(eoff, 8)))
+            prot_sectors = rd32le(mbr.clone(), len_u64(math.sat_add(eoff, 12)))
         }
     }
     if !prot_found {
@@ -138,27 +139,27 @@ fn verify_img(image: []u8, path: string) -> Result[ImgRes, Fail] {
     if prot_start != u64(1) {
         return Err(fail("protective partition does not start at LBA 1"))
     }
-    if prot_sectors != total.sat_sub(u64(1)) && prot_sectors != u64(0xFFFFFFFF) {
-        return Err(fail("protective partition covers {prot_sectors} sectors, disk has {total.sat_sub(u64(1))}"))
+    if prot_sectors != math.sat_sub(total, u64(1)) && prot_sectors != u64(0xFFFFFFFF) {
+        return Err(fail("protective partition covers {prot_sectors} sectors, disk has {math.sat_sub(total, u64(1))}"))
     }
     primary := gpt_header_check(vol_slice(image, u64(512), u64(1024)), "primary GPT header")?
     if primary.current != u64(1) {
         return Err(fail("primary GPT header is not at LBA 1"))
     }
-    if primary.backup != total.sat_sub(u64(1)) {
+    if primary.backup != math.sat_sub(total, u64(1)) {
         return Err(fail("primary GPT header points at the wrong backup LBA"))
     }
-    entries_off := primary.entries_lba.sat_mul(u64(512))
-    entries := vol_slice(image, entries_off, entries_off.sat_add(u64(128 * 128)))
+    entries_off := math.sat_mul(primary.entries_lba, u64(512))
+    entries := vol_slice(image, entries_off, math.sat_add(entries_off, u64(128 * 128)))
     if len_u64(entries.len) != u64(128 * 128) {
         return Err(fail("partition entry array is truncated"))
     }
     if crc32_of(entries.clone()) != primary.entries_crc {
         return Err(fail("partition entry array CRC32 mismatch"))
     }
-    last_off := total.sat_sub(u64(1)).sat_mul(u64(512))
-    backup := gpt_header_check(vol_slice(image, last_off, last_off.sat_add(u64(512))), "backup GPT header")?
-    if backup.current != total.sat_sub(u64(1)) {
+    last_off := math.sat_mul(math.sat_sub(total, u64(1)), u64(512))
+    backup := gpt_header_check(vol_slice(image, last_off, math.sat_add(last_off, u64(512))), "backup GPT header")?
+    if backup.current != math.sat_sub(total, u64(1)) {
         return Err(fail("backup GPT header is not at the last LBA"))
     }
     if backup.backup != u64(1) {
@@ -167,8 +168,8 @@ fn verify_img(image: []u8, path: string) -> Result[ImgRes, Fail] {
     if backup.entries_crc != primary.entries_crc {
         return Err(fail("backup GPT entry array CRC differs from the primary"))
     }
-    boff := backup.entries_lba.sat_mul(u64(512))
-    backup_entries := vol_slice(image, boff, boff.sat_add(u64(128 * 128)))
+    boff := math.sat_mul(backup.entries_lba, u64(512))
+    backup_entries := vol_slice(image, boff, math.sat_add(boff, u64(128 * 128)))
     if crc32_of(backup_entries.clone()) != backup.entries_crc {
         return Err(fail("backup partition entry array CRC32 mismatch"))
     }
@@ -178,7 +179,7 @@ fn verify_img(image: []u8, path: string) -> Result[ImgRes, Fail] {
     mut partitions := [..]Partition{}
     espb := esp_guid_bytes()
     for i in 0..128 {
-        eoff := i.sat_mul(128)
+        eoff := math.sat_mul(i, 128)
         mut any := false
         for k in 0..16 {
             if byte_at(entries.clone(), at_u64(eoff, k)) != u64(0) {
@@ -196,7 +197,7 @@ fn verify_img(image: []u8, path: string) -> Result[ImgRes, Fail] {
         if endv < start {
             return Err(fail("partition {i} ends before it starts"))
         }
-        name := cps_to_string(cps_before_nul(utf16le_cps(entries.clone(), eoff.sat_add(56), eoff.sat_add(128))))
+        name := cps_to_string(cps_before_nul(utf16le_cps(entries.clone(), math.sat_add(eoff, 56), math.sat_add(eoff, 128))))
         mut is_esp := true
         for k in 0..16 {
             if byte_at(entries.clone(), at_u64(eoff, k)) != byte_at(espb.clone(), len_u64(k)) {
@@ -206,7 +207,7 @@ fn verify_img(image: []u8, path: string) -> Result[ImgRes, Fail] {
         partitions.push(Partition{index: i,
             type_guid: guid_hex(entries.clone(), eoff), is_esp: is_esp,
             start: start, end: endv,
-            sectors: endv.sat_sub(start).sat_add(u64(1)), name: name})
+            sectors: math.sat_add(math.sat_sub(endv, start), u64(1)), name: own name})
     }
     if partitions.len == 0 {
         return Err(fail("GPT has no partitions"))
@@ -224,14 +225,14 @@ fn verify_img(image: []u8, path: string) -> Result[ImgRes, Fail] {
     if !have_esp {
         return Err(fail("GPT has no EFI System Partition"))
     }
-    part := vol_slice(image, esp.start.sat_mul(u64(512)),
-        esp.end.sat_add(u64(1)).sat_mul(u64(512)))
+    part := vol_slice(image, math.sat_mul(esp.start, u64(512)),
+        math.sat_mul(math.sat_add(esp.end, u64(1)), u64(512)))
     mut fat := verify_fat16(part, "ESP")?
     fat.files = sort_fat_files(fat.files.clone())
     kernel := check_kernel_files(fat.clone(), "ESP")?
     images := check_efi_files(fat.clone(), "ESP")?
-    return ImgRes{sectors: total, nbytes: ilen, partitions: partitions,
-        esp: fat.clone(), kernel: kernel.clone(), efi_images: images}
+    return ImgRes{sectors: total, nbytes: ilen, partitions: own partitions,
+        esp: fat.clone(), kernel: kernel.clone(), efi_images: own images}
 }
 
 fn verify_efiboot(part: []u8, path: string) -> Result[EfiBootRes, Fail] {
@@ -270,7 +271,7 @@ fn verify_efiboot(part: []u8, path: string) -> Result[EfiBootRes, Fail] {
         return Err(fail("{boot_file.path} in the EFI boot image is not a PE32+ EFI application"))
     }
     return EfiBootRes{nbytes: len_u64(part.len), files: fat.files.clone(),
-        efi_images: images, boot: info.clone()}
+        efi_images: own images, boot: info.clone()}
 }
 
 struct EfiBootRes {

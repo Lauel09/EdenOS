@@ -4,6 +4,7 @@ use std.io
 use std.os
 use std.proc
 use std.strings
+use std.math
 
 pub enum ArgFail {
     Msg(m: string, level: int)
@@ -80,7 +81,7 @@ fn print_help_level(level: int) {
         print("usage: usbdisk.py build [-h] --esp-dir ESP_DIR --root-img ROOT_IMG")
         print("                        [--extra-mb EXTRA_MB] -o OUTPUT")
         print("")
-        print("options:")
+        print("optional arguments:")
         print("  -h, --help           show this help message and exit")
         print("  --esp-dir ESP_DIR")
         print("  --root-img ROOT_IMG")
@@ -94,7 +95,7 @@ fn print_help_level(level: int) {
         print("positional arguments:")
         print("  image")
         print("")
-        print("options:")
+        print("optional arguments:")
         print("  -h, --help  show this help message and exit")
         return
     }
@@ -105,14 +106,14 @@ fn print_help_level(level: int) {
         print("  image")
         print("  path")
         print("")
-        print("options:")
+        print("optional arguments:")
         print("  -h, --help  show this help message and exit")
         return
     }
     if level == 4 {
         print("usage: usbdisk.py data [-h] [--mb MB] [--file HOST:PATH] -o OUTPUT")
         print("")
-        print("options:")
+        print("optional arguments:")
         print("  -h, --help           show this help message and exit")
         print("  --mb MB              data partition size in MiB")
         print("  --file HOST:PATH     copy a host file into the data disk (repeatable)")
@@ -126,7 +127,7 @@ fn print_help_level(level: int) {
         print("  image")
         print("  path")
         print("")
-        print("options:")
+        print("optional arguments:")
         print("  -h, --help  show this help message and exit")
         return
     }
@@ -140,7 +141,7 @@ fn print_help_level(level: int) {
     print("    data                build an MBR+FAT32 data disk")
     print("    read-data           print a file from the data disk")
     print("")
-    print("options:")
+    print("optional arguments:")
     print("  -h, --help            show this help message and exit")
 }
 
@@ -317,10 +318,10 @@ fn dash_eq_list(level: int) -> string {
     return "-h, --help"
 }
 
-fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
-        bhi: int) -> int {
+fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int
+    bhi: int) -> int {
     if alo < 0 || blo < 0 || ahi < alo || bhi < blo || ahi > a.len ||
-            bhi > b.len {
+    bhi > b.len {
         return 0
     }
     mut bi := alo
@@ -330,15 +331,15 @@ fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
         for j in blo..bhi {
             mut k := 0
             for _ in 0..ahi {
-                ii := i.sat_add(k)
-                jj := j.sat_add(k)
+                ii := math.sat_add(i, k)
+                jj := math.sat_add(j, k)
                 if ii >= ahi || jj >= bhi {
                     break
                 }
                 if byte_at(a, len_u64(ii)) != byte_at(b, len_u64(jj)) {
                     break
                 }
-                k = k.sat_add(1)
+                k = math.sat_add(k, 1)
             }
             if k > bk {
                 bk = k
@@ -351,8 +352,8 @@ fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
         return 0
     }
     left := match_count(a, alo, bi, b, blo, bj)
-    right := match_count(a, bi.sat_add(bk), ahi, b, bj.sat_add(bk), bhi)
-    return bk.sat_add(left).sat_add(right)
+    right := match_count(a, math.sat_add(bi, bk), ahi, b, math.sat_add(bj, bk), bhi)
+    return math.sat_add(math.sat_add(bk, left), right)
 }
 
 fn choice_suggest(val: string) -> string {
@@ -377,14 +378,14 @@ fn choice_suggest(val: string) -> string {
         }
         bb := []u8(cand)
         m := match_count(a, 0, a.len, bb, 0, bb.len)
-        t := a.len.sat_add(bb.len)
-        if t > 0 && m.sat_mul(10) >= t.sat_mul(3) {
+        t := math.sat_add(a.len, bb.len)
+        if t > 0 && math.sat_mul(m, 10) >= math.sat_mul(t, 3) {
             mut take := false
             if !have {
                 take = true
-            } else if m.sat_mul(best_t) > best_m.sat_mul(t) {
+            } else if math.sat_mul(m, best_t) > math.sat_mul(best_m, t) {
                 take = true
-            } else if m.sat_mul(best_t) == best_m.sat_mul(t) && cmp_str(cand.clone(), best.clone()) > 0 {
+            } else if math.sat_mul(m, best_t) == math.sat_mul(best_m, t) && cmp_str(cand.clone(), best.clone()) > 0 {
                 take = true
             }
             if take {
@@ -437,7 +438,7 @@ fn next_value_ok(argv: []string, i: int) -> bool {
     if 1 >= argv.len - i {
         return false
     }
-    ii := i.sat_add(1)
+    ii := math.sat_add(i, 1)
     if ii < 0 || ii >= argv.len {
         return false
     }
@@ -447,8 +448,8 @@ fn next_value_ok(argv: []string, i: int) -> bool {
     return true
 }
 
-fn fill_pos(a: Args, level: int, arg: string,
-        mut extras: [..]string) -> Args {
+fn fill_pos(a: Args, level: int, arg: string
+    mut extras: [..]string) -> Args {
     mut out := a.clone()
     if level == 2 {
         if !out.image_found {
@@ -803,6 +804,8 @@ fn errno_text(path: string, e: fs.Error) -> string {
             return "[Errno 2] No such file or directory: {py_repr(path)}"
         case fs.Error.PermissionDenied(_):
             return "[Errno 13] Permission denied: {py_repr(path)}"
+        case fs.Error.Exists(_):
+            return "[Errno 17] File exists: {py_repr(path)}"
         case fs.Error.Io(_):
             if is_dir_path(path.clone()) {
                 return "[Errno 21] Is a directory: {py_repr(path)}"
@@ -819,7 +822,7 @@ fn proc_exit_code(e: proc.Exit) -> int {
         case proc.Exit.Code(c):
             return c
         case proc.Exit.Signal(s):
-            return s.sat_mul(-1)
+            return math.sat_mul(s, -1)
     }
 }
 
@@ -859,7 +862,7 @@ fn parse_stat_pair(s: string) -> StatRes {
     mut size := u64(0)
     if sp > 0 {
         mode = parse_octal_str(substr_from(s.clone(), 0, sp))
-        size = parse_dec_u64(substr_from(s.clone(), sp.sat_add(1), b.len))
+        size = parse_dec_u64(substr_from(s.clone(), math.sat_add(sp, 1), b.len))
     }
     t := mode & u64(61440)
     mut kind := u64(3)
@@ -876,7 +879,7 @@ fn parse_stat_pair(s: string) -> StatRes {
 fn lstat_path(path: string) -> StatRes {
     unk := StatRes{kind: u64(4), size: u64(0), ok: false}
     switch proc.run(proc.Cmd{bin: "/usr/bin/stat",
-            args: list("-f", "%p %z", path.clone()), dir: None, input: ""}) {
+        args: list("-f", "%p %z", path.clone()), dir: None, input: ""}) {
         case Ok(r):
             if proc_exit_code(r.exit.clone()) != 0 {
                 return unk
@@ -890,14 +893,14 @@ fn lstat_path(path: string) -> StatRes {
 fn trim_nl(s: string) -> string {
     b := []u8(s)
     if b.len > 0 && b[b.len - 1] == u8(10) {
-        return substr_from(s.clone(), 0, b.len.sat_sub(1))
+        return substr_from(s.clone(), 0, math.sat_sub(b.len, 1))
     }
     return s.clone()
 }
 
 fn readlink_str(path: string) -> string {
     switch proc.run(proc.Cmd{bin: "/usr/bin/readlink",
-            args: list(path.clone()), dir: None, input: ""}) {
+        args: list(path.clone()), dir: None, input: ""}) {
         case Ok(r):
             if proc_exit_code(r.exit.clone()) != 0 {
                 return ""
@@ -995,10 +998,10 @@ fn cmd_env(vfat: bool) -> [..]os.Var {
     return e
 }
 
-fn run_capture(bin: string, args: [..]string,
-        vfat: bool) -> Result[proc.Output, Fail] {
+fn run_capture(bin: string, args: [..]string
+    vfat: bool) -> Result[proc.Output, Fail] {
     switch proc.run(proc.Cmd{bin: bin.clone(), args: args.clone(), dir: None,
-            env: cmd_env(vfat), input: ""}) {
+        env: cmd_env(vfat), input: ""}) {
         case Ok(r):
             return r.clone()
         case Err(e):
@@ -1090,7 +1093,7 @@ fn read_upto(st: io.Stream, n: int) -> [..]u8 {
                 if k <= 0 {
                     break
                 }
-                filled = filled.sat_add(k)
+                filled = math.sat_add(filled, k)
             case Err(_):
                 break
         }
@@ -1114,7 +1117,7 @@ fn ticks_for(total: u64) -> int {
 
 fn skip_bytes(st: io.Stream, n: u64) -> bool {
     mut rem := n
-    ticks := ticks_for(n).sat_add(2)
+    ticks := math.sat_add(ticks_for(n), 2)
     for _ in 0..ticks {
         if rem == u64(0) {
             return true
@@ -1126,7 +1129,7 @@ fn skip_bytes(st: io.Stream, n: u64) -> bool {
         }
         got := read_upto(st, to_int(w))
         gl := len_u64(got.len)
-        rem = rem.sat_sub(gl)
+        rem = math.sat_sub(rem, gl)
         if gl < w {
             return false
         }
@@ -1140,8 +1143,8 @@ fn write_zeros(path: string, st: io.Stream, n: u64) -> Result[void, Fail] {
     for _ in 0..ticks {
         _ := write_all_p(path.clone(), st, chunk.clone())?
     }
-    written := len_u64(ticks).sat_mul(u64(65536))
-    rem := n.sat_sub(written)
+    written := math.sat_mul(len_u64(ticks), u64(65536))
+    rem := math.sat_sub(n, written)
     if rem > u64(0) {
         part := slice_b(chunk.clone(), 0, to_int(rem))
         _ := write_all_p(path.clone(), st, part)?
@@ -1151,7 +1154,7 @@ fn write_zeros(path: string, st: io.Stream, n: u64) -> Result[void, Fail] {
 
 fn rm_f(path: string) {
     switch proc.run(proc.Cmd{bin: "/bin/rm", args: list("-f", path.clone()),
-            dir: None, input: ""}) {
+        dir: None, input: ""}) {
         case Ok(_):
             return
         case Err(_):
@@ -1161,7 +1164,7 @@ fn rm_f(path: string) {
 
 fn mv_file(tmp: string, out: string) -> Result[void, Fail] {
     switch proc.run(proc.Cmd{bin: "/bin/mv",
-            args: list(tmp.clone(), out.clone()), dir: None, input: ""}) {
+        args: list(tmp.clone(), out.clone()), dir: None, input: ""}) {
         case Ok(r):
             if proc_exit_code(r.exit.clone()) != 0 {
                 return Err(fail(errno_text_io(out.clone())))
@@ -1198,7 +1201,7 @@ fn hfs_slice(root_norm: string, scratch: string) -> Result[SliceRes, Fail] {
     }
     mut sig_ok := false
     if head.len >= 512 && byte_at(head.clone(), u64(510)) == u64(85) &&
-            byte_at(head.clone(), u64(511)) == u64(170) {
+    byte_at(head.clone(), u64(511)) == u64(170) {
         sig_ok = true
     }
     mut type_ok := false
@@ -1219,7 +1222,7 @@ fn hfs_slice(root_norm: string, scratch: string) -> Result[SliceRes, Fail] {
     switch open_read(root_norm.clone()) {
         case Ok(srcv):
             mut src := srcv.clone()
-            mut _sk3 := skip_bytes(src, start.sat_mul(u64(512)).sat_add(u64(1024)))
+            mut _sk3 := skip_bytes(src, math.sat_add(math.sat_mul(start, u64(512)), u64(1024)))
             sig2 := read_upto(src, 2)
             sig_ok2 = is_hfs_sig(sig2.clone())
             close_quiet(own src)
@@ -1234,9 +1237,9 @@ fn hfs_slice(root_norm: string, scratch: string) -> Result[SliceRes, Fail] {
     switch open_read(root_norm.clone()) {
         case Ok(srcv2):
             mut src := srcv2.clone()
-            mut _sk4 := skip_bytes(src, start.sat_mul(u64(512)))
-            mut rem := count.sat_mul(u64(512))
-            ticks := ticks_for(rem).sat_add(1)
+            mut _sk4 := skip_bytes(src, math.sat_mul(start, u64(512)))
+            mut rem := math.sat_mul(count, u64(512))
+            ticks := math.sat_add(ticks_for(rem), 1)
             mut failed := false
             mut fmsg := ""
             for _ in 0..ticks {
@@ -1258,7 +1261,7 @@ fn hfs_slice(root_norm: string, scratch: string) -> Result[SliceRes, Fail] {
                             fmsg = m.clone()
                     }
                 }
-                rem = rem.sat_sub(gl)
+                rem = math.sat_sub(rem, gl)
                 if gl < w && !failed {
                     failed = true
                     fmsg = "{root_norm}: partition 1 runs past end of file"
@@ -1295,20 +1298,20 @@ fn tree_add(path: string, mut total: u64, depth: int) -> Result[void, Fail] {
             continue
         }
         if st.ok && st.kind == u64(0) {
-            _ := tree_add(full.clone(), mut total, depth.sat_add(1))?
+            _ := tree_add(full.clone(), mut total, math.sat_add(depth, 1))?
             continue
         }
         if st.ok {
-            total = total.sat_add(st.size)
+            total = math.sat_add(total, st.size)
             continue
         }
         if e.is_dir {
-            _ := tree_add(full.clone(), mut total, depth.sat_add(1))?
+            _ := tree_add(full.clone(), mut total, math.sat_add(depth, 1))?
         } else {
             switch fs.read(full.clone()) {
                 case Ok(v):
                     vb := []u8(v)
-                    total = total.sat_add(len_u64(vb.len))
+                    total = math.sat_add(total, len_u64(vb.len))
                 case Err(_):
                     mut _z2 := 0
             }
@@ -1326,10 +1329,10 @@ fn dec_bound(b: Bound) -> string {
     }
 }
 
-fn write_gpt_stream(path: string, st: io.Stream, total_sectors: u64,
-        part_sectors: u64) -> Result[void, Fail] {
-    part_end := u64(2048).sat_add(part_sectors).sat_sub(u64(1))
-    last_usable := total_sectors.sat_sub(u64(1)).sat_sub(u64(32)).sat_sub(u64(1))
+fn write_gpt_stream(path: string, st: io.Stream, total_sectors: u64
+    part_sectors: u64) -> Result[void, Fail] {
+    part_end := math.sat_sub(math.sat_add(u64(2048), part_sectors), u64(1))
+    last_usable := math.sat_sub(math.sat_sub(math.sat_sub(total_sectors, u64(1)), u64(32)), u64(1))
     if part_end > last_usable {
         return Err(fail("partition does not fit in the disk"))
     }
@@ -1337,25 +1340,25 @@ fn write_gpt_stream(path: string, st: io.Stream, total_sectors: u64,
     part_guid := det_guid_le("RAVYNUSB:esp")
     entries := gpt_entries_u(u64(2048), part_end, part_guid.clone())
     crc := crc32_of(entries.clone())
-    backup_entries := total_sectors.sat_sub(u64(1)).sat_sub(u64(32))
+    backup_entries := math.sat_sub(math.sat_sub(total_sectors, u64(1)), u64(32))
     mut prefix := zeros_vec(17408)
     put_bytes_at(mut prefix, 0, protective_mbr_u(total_sectors))
-    hdr1 := gpt_header_u(u64(1), total_sectors.sat_sub(u64(1)), u64(34),
+    hdr1 := gpt_header_u(u64(1), math.sat_sub(total_sectors, u64(1)), u64(34),
         last_usable, disk_guid.clone(), u64(2), crc)
     put_bytes_at(mut prefix, 512, hdr1.clone())
     put_bytes_at(mut prefix, 1024, entries.clone())
     _ := write_all_p(path.clone(), st, prefix.clone())?
-    zeros_n := backup_entries.sat_mul(u64(512)).sat_sub(u64(17408))
+    zeros_n := math.sat_sub(math.sat_mul(backup_entries, u64(512)), u64(17408))
     _ := write_zeros(path.clone(), st, zeros_n)?
     _ := write_all_p(path.clone(), st, entries.clone())?
-    hdr2 := gpt_header_u(total_sectors.sat_sub(u64(1)), u64(1), u64(34),
+    hdr2 := gpt_header_u(math.sat_sub(total_sectors, u64(1)), u64(1), u64(34),
         last_usable, disk_guid.clone(), backup_entries, crc)
     _ := write_all_p(path.clone(), st, hdr2.clone())?
     return
 }
 
-fn stage_build(esp: string, tmp: string, root_path: string,
-        total_sectors: u64, part_sectors: u64) -> Result[void, Fail] {
+fn stage_build(esp: string, tmp: string, root_path: string
+    total_sectors: u64, part_sectors: u64) -> Result[void, Fail] {
     mut st := create_write(tmp.clone())?
     _ := write_gpt_stream(tmp.clone(), st, total_sectors, part_sectors)?
     close_quiet(own st)
@@ -1388,9 +1391,9 @@ fn stage_build(esp: string, tmp: string, root_path: string,
     return
 }
 
-fn do_build_inner(esp: string, out_norm: string, tmp: string,
-        root_path: string, extracted: bool, total_sectors: u64,
-        part_sectors: u64) -> Result[void, Fail] {
+fn do_build_inner(esp: string, out_norm: string, tmp: string
+    root_path: string, extracted: bool, total_sectors: u64
+    part_sectors: u64) -> Result[void, Fail] {
     res := stage_build(esp.clone(), tmp.clone(), root_path.clone(),
         total_sectors, part_sectors)
     switch res {
@@ -1435,23 +1438,23 @@ fn do_build(a: Args) -> Result[void, Fail] {
     }
     mut total := u64(0)
     _ := tree_add(esp.clone(), mut total, 0)?
-    payload := total.sat_add(rsize)
-    mut part_mib := ((payload.sat_mul(u64(103)) / u64(100)) >> 20).sat_add(u64(128))
+    payload := math.sat_add(total, rsize)
+    mut part_mib := math.sat_add(((math.sat_mul(payload, u64(103)) / u64(100)) >> 20), u64(128))
     switch a.extra_mb.clone() {
         case Bound.Pos(m):
-            part_mib = part_mib.sat_add(m)
+            part_mib = math.sat_add(part_mib, m)
         case Bound.Neg(m):
-            part_mib = part_mib.sat_sub(m)
+            part_mib = math.sat_sub(part_mib, m)
     }
     if part_mib < u64(64) {
         part_mib = u64(64)
     }
-    part_sectors := part_mib.sat_mul(u64(2048))
-    total_sectors := part_sectors.sat_add(u64(4096))
+    part_sectors := math.sat_mul(part_mib, u64(2048))
+    total_sectors := math.sat_add(part_sectors, u64(4096))
     tmp := with_tmp_suffix(out_norm.clone())
     _ := do_build_inner(esp.clone(), out_norm.clone(), tmp.clone(),
         root_path.clone(), extracted, total_sectors, part_sectors)?
-    mib_total := total_sectors.sat_mul(u64(512)) >> 20
+    mib_total := math.sat_mul(total_sectors, u64(512)) >> 20
     print("usbdisk: wrote {out_norm} ({dec_u64(mib_total)} MiB, FAT32 ESP {dec_u64(part_mib)} MiB at 1 MiB, root.img {dec_u64(rsize >> 20)} MiB)")
     return
 }
@@ -1468,11 +1471,11 @@ fn colon_index(s: string) -> int {
     return -1
 }
 
-fn stage_data(tmp: string, part_sectors: u64, total_bytes: u64,
-        files: [..]string) -> Result[void, Fail] {
+fn stage_data(tmp: string, part_sectors: u64, total_bytes: u64
+    files: [..]string) -> Result[void, Fail] {
     mut st := create_write(tmp.clone())?
     _ := write_all_p(tmp.clone(), st, data_mbr_sector(part_sectors))?
-    _ := write_zeros(tmp.clone(), st, total_bytes.sat_sub(u64(512)))?
+    _ := write_zeros(tmp.clone(), st, math.sat_sub(total_bytes, u64(512)))?
     close_quiet(own st)
     dev := "{tmp}@@1048576"
     _ := run_tool(list("mformat", "-i", dev.clone(), "-F", "-T",
@@ -1486,15 +1489,15 @@ fn stage_data(tmp: string, part_sectors: u64, total_bytes: u64,
         }
         host := substr_from(spec.clone(), 0, ci)
         guest := lstrip_slashes(substr_from(spec.clone(),
-            ci.sat_add(1), spec.len))
+            math.sat_add(ci, 1), spec.len))
         _ := run_tool(list("mcopy", "-i", dev.clone(), "-Q",
             host.clone(), "::/{guest}"))?
     }
     return
 }
 
-fn do_data_inner(out_norm: string, tmp: string, part_sectors: u64,
-        total_bytes: u64, files: [..]string) -> Result[void, Fail] {
+fn do_data_inner(out_norm: string, tmp: string, part_sectors: u64
+    total_bytes: u64, files: [..]string) -> Result[void, Fail] {
     res := stage_data(tmp.clone(), part_sectors, total_bytes, files.clone())
     switch res {
         case Ok():
@@ -1517,18 +1520,18 @@ fn do_data(a: Args) -> Result[void, Fail] {
     mut part_sectors := u64(0)
     switch a.mb.clone() {
         case Bound.Pos(m):
-            part_sectors = m.sat_mul(u64(2048))
+            part_sectors = math.sat_mul(m, u64(2048))
             if part_sectors > u64(4294967295) {
                 return Err(fail("struct.error: 'I' format requires 0 <= number <= 4294967295"))
             }
         case Bound.Neg(m):
-            if m.sat_mul(u64(2048)) > u64(3072) {
+            if math.sat_mul(m, u64(2048)) > u64(3072) {
                 return Err(fail("[Errno 22] Invalid argument"))
             }
             return Err(fail("struct.error: 'I' format requires 0 <= number <= 4294967295"))
     }
-    total_sectors := part_sectors.sat_add(u64(3072))
-    total_bytes := total_sectors.sat_mul(u64(512))
+    total_sectors := math.sat_add(part_sectors, u64(3072))
+    total_bytes := math.sat_mul(total_sectors, u64(512))
     tmp := with_tmp_suffix(out_norm.clone())
     _ := do_data_inner(out_norm.clone(), tmp.clone(), part_sectors,
         total_bytes, a.files.clone())?
@@ -1540,8 +1543,8 @@ fn sig_is(b: []u8, expect: string) -> bool {
     return cmp_bytes(slice_b(b.clone(), 0, 8), owned_bytes(expect.clone())) == 0
 }
 
-fn check_hdr(mut errs: [..]string, name: string, h: [..]u8,
-        lba: u64) -> Result[void, Fail] {
+fn check_hdr(mut errs: [..]string, name: string, h: [..]u8
+    lba: u64) -> Result[void, Fail] {
     if !sig_is(h.clone(), "EFI PART") {
         errs.push("{name} GPT header missing")
         return
@@ -1578,21 +1581,21 @@ fn do_verify(a: Args) -> Result[int, Fail] {
     }
     total := size / u64(512)
     mut st2 := open_read(img.clone())?
-    mut _sk2 := skip_bytes(st2, total.sat_sub(u64(1)).sat_mul(u64(512)))
+    mut _sk2 := skip_bytes(st2, math.sat_mul(math.sat_sub(total, u64(1)), u64(512)))
     bhdr := read_upto(st2, 512)
     close_quiet(own st2)
     mut errs := [..]string{}
     mut mbr_ok := false
     if mbr.len >= 512 && byte_at(mbr.clone(), u64(510)) == u64(85) &&
-            byte_at(mbr.clone(), u64(511)) == u64(170) &&
-            byte_at(mbr.clone(), u64(450)) == u64(238) {
+    byte_at(mbr.clone(), u64(511)) == u64(170) &&
+    byte_at(mbr.clone(), u64(450)) == u64(238) {
         mbr_ok = true
     }
     if !mbr_ok {
         errs.push("no protective MBR (0xEE)")
     }
     _ := check_hdr(mut errs, "primary", hdr.clone(), u64(1))?
-    _ := check_hdr(mut errs, "backup", bhdr.clone(), total.sat_sub(u64(1)))?
+    _ := check_hdr(mut errs, "backup", bhdr.clone(), math.sat_sub(total, u64(1)))?
     if sig_is(hdr.clone(), "EFI PART") {
         if hdr.len < 92 {
             return Err(fail(struct_error_msg(92, 4, 88, hdr.len)))
