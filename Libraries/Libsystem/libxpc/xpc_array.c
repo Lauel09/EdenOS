@@ -110,8 +110,9 @@ xpc_array_get_value(xpc_object_t xarray, size_t index)
 	xo = xarray;
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ARRAY)
 		return (NULL);
+	/* Host probe C240: an out-of-range index traps (Apple assert). */
 	if (index >= xo->xo_size)
-		return (NULL);
+		__builtin_trap();
 	return (xo->xo_array.items[index]);
 }
 
@@ -367,8 +368,9 @@ xpc_array_apply(xpc_object_t xarray, xpc_array_applier_t applier)
 	size_t i;
 
 	xo = xarray;
+	/* Host probe C240: applying to a non-array traps (Apple assert). */
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ARRAY)
-		return (false);
+		__builtin_trap();
 
 	for (i = 0; i < xo->xo_size; i++) {
 		if (!applier(i, xo->xo_array.items[i]))

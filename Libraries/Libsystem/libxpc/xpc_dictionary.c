@@ -862,6 +862,11 @@ xpc_dictionary_apply(xpc_object_t xdict, xpc_dictionary_applier_t applier)
 	struct xpc_dict_pair *pair;
 
 	xo = xdict;
+	/* Host probe C240: applying to a non-dictionary traps (Apple assert);
+	 * error objects share the dictionary layout and are accepted. */
+	if (xo == NULL || (xo->xo_xpc_type != _XPC_TYPE_DICTIONARY &&
+	    xo->xo_xpc_type != _XPC_TYPE_ERROR))
+		__builtin_trap();
 	head = &xo->xo_dict;
 
 	TAILQ_FOREACH(pair, head, xo_link) {
