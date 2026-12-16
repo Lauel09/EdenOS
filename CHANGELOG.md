@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-16 - C194 gate PASS: libresolv breadth 4 (name codec/mkquery/EDNS0/search/retry/res_init env edges; fixed res_init per-select timeout x(retry+1)*nscount bug; warm PASS x2 C194-CHECK notes=4 out-of-lane; promoted libresolv 92efcb68)
 ## 2026-12-16 - F148 gate PASS: Foundation breadth 25 (NSJSONSerialization parse-error parity, @unionOfObjects/@unionOfArrays/@distinctUnionOfArrays KVC operators; warm PASS 1/1 F148-GATE; promoted Foundation 37cf50c0)
 ## 2026-12-16 - B95 gate PASS: networking CLI 8 (netstat -rs/-g incl -g -s, new arp extended table, ndp, traceroute incl -I datalen/cksum fix, traceroute6; warm PASS all probes 2 testers; promoted netstat 402878b6 arp 9eadc890 ndp d85f19eb traceroute d4e6a415 traceroute6 6a653d1a)
 ## 2026-12-16 - C198 gate PASS: libsystem_c breadth 9 (1217 host-pinned cases; fixed dbm_firstkey/dbm_nextkey/dbm_fetch empty-db SIGSEGV via dbtretkey.size=0 on seq EOF in ndbm.c; host C198-CHECK PASS n=1217, warm PASS x2 n=1215 matched skipped=2 no-tzdata; promoted libsystem_c 624ee646)

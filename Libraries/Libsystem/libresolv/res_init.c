@@ -1016,6 +1016,7 @@ res_vinit_from_file(res_state statp, int preinit, char *resconf_file)
 		/* Timeout was set with a "timeout" line in the file */
 		statp->retrans = total_timeout;
 	}
+#ifndef __RAVYNOS__
 	else
 	{
 		/*
@@ -1027,6 +1028,7 @@ res_vinit_from_file(res_state statp, int preinit, char *resconf_file)
 		total_timeout = statp->retrans * (statp->retry + 1) * statp->nscount;
 		statp->retrans = total_timeout;
 	}
+#endif
 #endif
 
 	statp->options |= RES_INIT;
