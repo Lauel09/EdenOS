@@ -148,8 +148,18 @@ static void *nsThreadStartThread(void* t)
 }
 
 +(double)threadPriority {
-   NSUnimplementedMethod();
-   return 0;
+   struct sched_param scheduling;
+   int policy;
+
+   if (pthread_getschedparam(pthread_self(), &policy, &scheduling) != 0)
+       return 0;
+
+   int min = sched_get_priority_min(policy);
+   int max = sched_get_priority_max(policy);
+
+   if (max <= min)
+       return 0;
+   return (double)(scheduling.sched_priority - min) / (double)(max - min);
 }
 
 +(BOOL)setThreadPriority:(double)value {
@@ -247,7 +257,10 @@ static void *nsThreadStartThread(void* t)
 }
 
 -(BOOL)isExecuting {
-	return _executing;
+	if(_executing)
+		return YES;
+	/* The main thread never goes through -start, so _executing is never set. */
+	return (self==mainThread && !_finished);
 }
 
 -(BOOL)isFinished {

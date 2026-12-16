@@ -570,7 +570,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         }
         if ([subStr compare:string options:compareOption range:range] == NSOrderedSame) {
             if (stringp != NULL)
-                *stringp = string;
+                *stringp = [_string substringWithRange:NSMakeRange(_location, [string length])];
 
             _location += [string length];
             result = YES;

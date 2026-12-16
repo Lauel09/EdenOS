@@ -36,7 +36,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _modes=NSCreateMapTableWithZone(NSObjectMapKeyCallBacks,NSObjectMapValueCallBacks,0,[self zone]);
    _commonModes=[[NSMutableArray alloc] init];
    [_commonModes addObject:NSDefaultRunLoopMode];
-   _currentMode=NSDefaultRunLoopMode;
    _continue=[[NSMutableArray alloc] init];
    _orderedPerforms=[NSMutableArray new];
 
@@ -135,7 +134,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)_wakeUp {
-   [[self stateForMode:_currentMode] wakeUp];
+   [[self stateForMode:(_currentMode!=nil?_currentMode:NSDefaultRunLoopMode)] wakeUp];
 }
 
 
@@ -184,7 +183,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSSelectInputSource, NSSocket;
 
--(BOOL)runMode:(NSString *)mode beforeDate:(NSDate *)date {
+-(BOOL)_runMode:(NSString *)mode beforeDate:(NSDate *)date {
    BOOL didProcessAnything=NO;
 
    do {
@@ -223,6 +222,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }while([date timeIntervalSinceNow]>0);
 
    return YES;
+}
+
+-(BOOL)runMode:(NSString *)mode beforeDate:(NSDate *)date {
+   BOOL result=[self _runMode:mode beforeDate:date];
+
+   [_currentMode release];
+   _currentMode=nil;
+   return result;
 }
 
 -(void)runUntilDate:(NSDate *)date {

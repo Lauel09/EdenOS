@@ -16,6 +16,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSPlatform.h>
+#import <Foundation/NSFileManager.h>
 #include <stdio.h>
 
 NSString * const NSSystemTimeZoneDidChangeNotification=@"NSSystemTimeZoneDidChangeNotification";
@@ -66,17 +67,46 @@ static NSTimeZone *_localTimeZone=nil;
 }
 
 +(NSArray *)knownTimeZoneNames {
-    
-    return nil;
+    static NSArray *names=nil;
 
-  /* static NSDictionary *_regionsDictionary = nil;
-    if (_regionsDictionary == nil) {
-        NSString *pathToPlist = [[NSBundle bundleForClass:self] pathForResource:@"NSTimeZoneRegions"
-                                                                         ofType:@"plist"];
-        _regionsDictionary = [[NSDictionary allocWithZone:NULL] initWithContentsOfFile:pathToPlist];
+    if (names==nil) {
+        NSMutableArray *result=[NSMutableArray array];
+        NSString *root=@"/usr/share/zoneinfo";
+        NSFileManager *fileManager=[NSFileManager defaultManager];
+
+        if ([fileManager fileExistsAtPath:root]) {
+            NSMutableArray *stack=[NSMutableArray arrayWithObject:@""];
+
+            while ([stack count] > 0) {
+                NSString *relative=[stack lastObject];
+                NSString *full=[root stringByAppendingPathComponent:relative];
+                NSArray *entries=[fileManager contentsOfDirectoryAtPath:full error:NULL];
+                NSString *name;
+
+                [stack removeLastObject];
+                for (name in entries) {
+                    NSString *sub=[relative length] > 0 ? [relative stringByAppendingPathComponent:name] : name;
+                    NSString *subFull=[root stringByAppendingPathComponent:sub];
+                    BOOL isDirectory=NO;
+
+                    if ([name hasPrefix:@"+"] || [name hasPrefix:@"."])
+                        continue;
+                    if ([fileManager fileExistsAtPath:subFull isDirectory:&isDirectory] && isDirectory) {
+                        if ([name isEqualToString:@"posix"] || [name isEqualToString:@"right"])
+                            continue;
+                        [stack addObject:sub];
+                    } else if (![name hasSuffix:@".tab"] && ![name hasSuffix:@".list"] &&
+                               ![name isEqualToString:@"leapseconds"] && ![name isEqualToString:@"tzdata.zi"] &&
+                               ![name isEqualToString:@"SECURITY"] && ![name isEqualToString:@"Factory"]) {
+                        [result addObject:sub];
+                    }
+                }
+            }
+        }
+        names=[[result sortedArrayUsingSelector:@selector(compare:)] retain];
     }
 
-    return [_regionsDictionary allKeys];*/
+    return names;
 }
 
 +(NSDictionary *)abbreviationDictionary {

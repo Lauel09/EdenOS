@@ -20,14 +20,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -initWithSecondsFromGMT:(NSInteger)seconds {
     [super init];
     _secondsFromGMT = seconds;
-    _name = [[NSString allocWithZone:NULL] initWithFormat:@"GMT %@%02d%02d",
-           (seconds >= 0 ? @"+" : @""),
-           seconds/3600,
-           (seconds % 3600)/60];
-    _abbreviation = [[NSString allocWithZone:NULL] initWithFormat:@"%@%02d%02d",
-           (seconds >= 0 ? @"+" : @""),
-           seconds/3600,
-           (seconds % 3600)/60];
+    if (seconds == 0) {
+        _name = [@"GMT" retain];
+        _abbreviation = [@"GMT" retain];
+    } else {
+        const char *sign = (seconds < 0 ? "-" : "+");
+        NSInteger absolute = (seconds < 0 ? -seconds : seconds);
+        NSInteger hours = absolute / 3600;
+        NSInteger minutes = (absolute % 3600) / 60;
+
+        /* Apple: name GMT+0530, abbreviation GMT+5:30 (probe) */
+        _name = [[NSString allocWithZone:NULL] initWithFormat:@"GMT%s%02d%02d",
+               sign, (int)hours, (int)minutes];
+        if (minutes == 0)
+            _abbreviation = [[NSString allocWithZone:NULL] initWithFormat:@"GMT%s%d", sign, (int)hours];
+        else
+            _abbreviation = [[NSString allocWithZone:NULL] initWithFormat:@"GMT%s%d:%02d", sign, (int)hours, (int)minutes];
+    }
 
     return self;
 }

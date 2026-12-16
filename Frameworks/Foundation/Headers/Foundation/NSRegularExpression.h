@@ -29,6 +29,15 @@ enum {
     NSMatchingWithoutAnchoringBounds = 1 << 4
 };
 
+typedef NSUInteger NSMatchingFlags;
+enum {
+    NSMatchingProgress      = 1 << 0,
+    NSMatchingCompleted     = 1 << 1,
+    NSMatchingHitEnd        = 1 << 2,
+    NSMatchingRequiredEnd   = 1 << 3,
+    NSMatchingInternalError = 1 << 4
+};
+
 @class NSArray;
 @class NSMutableString;
 @class NSTextCheckingResult;
@@ -54,6 +63,9 @@ enum {
 
 - (NSArray *)matchesInString:(NSString *)string options:(NSMatchingOptions)options
     range:(NSRange)range;
+- (void)enumerateMatchesInString:(NSString *)string options:(NSMatchingOptions)options
+    range:(NSRange)range usingBlock:(void (^)(NSTextCheckingResult *result,
+    NSMatchingFlags flags, BOOL *stop))block;
 - (NSUInteger)numberOfMatchesInString:(NSString *)string
     options:(NSMatchingOptions)options range:(NSRange)range;
 - (NSTextCheckingResult *)firstMatchInString:(NSString *)string

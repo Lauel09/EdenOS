@@ -466,6 +466,35 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
    return result;
 }
 
+-(BOOL)contentsEqualAtPath:(NSString *)path1 andPath:(NSString *)path2 {
+    NSDictionary *a1=[self attributesOfItemAtPath:path1 error:NULL];
+    NSDictionary *a2=[self attributesOfItemAtPath:path2 error:NULL];
+    NSString *t1=[a1 objectForKey:NSFileType], *t2=[a2 objectForKey:NSFileType];
+
+    if(t1==nil || ![t1 isEqual:t2])
+        return NO;
+
+    if([t1 isEqualToString:NSFileTypeDirectory]) {
+        NSArray *n1=[[self contentsOfDirectoryAtPath:path1 error:NULL] sortedArrayUsingSelector:@selector(compare:)];
+        NSArray *n2=[[self contentsOfDirectoryAtPath:path2 error:NULL] sortedArrayUsingSelector:@selector(compare:)];
+        NSString *name;
+
+        if(![n1 isEqual:n2])
+            return NO;
+        for(name in n1)
+            if(![self contentsEqualAtPath:[path1 stringByAppendingPathComponent:name]
+                                  andPath:[path2 stringByAppendingPathComponent:name]])
+                return NO;
+        return YES;
+    }
+    if([t1 isEqualToString:NSFileTypeSymbolicLink])
+        return [[self destinationOfSymbolicLinkAtPath:path1 error:NULL]
+                isEqual:[self destinationOfSymbolicLinkAtPath:path2 error:NULL]];
+    if([t1 isEqualToString:NSFileTypeRegular])
+        return [[NSData dataWithContentsOfFile:path1] isEqual:[NSData dataWithContentsOfFile:path2]];
+    return NO;
+}
+
 -(NSDictionary *)fileAttributesAtPath:(NSString *)path traverseLink:(BOOL)traverse {
     NSMutableDictionary *result=[NSMutableDictionary dictionary];
     struct stat statBuf;

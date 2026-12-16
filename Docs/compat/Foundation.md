@@ -1,6 +1,6 @@
 # Foundation (rolling subsystem compat doc)
 
-- Status: warm BULKTEST PASS 2026-12-16 15:44 (F157-gate; F155+F152+F150 regression diffs=0); Foundation promoted 0b24d008
+- Status: cold BULKTEST PASS 2026-12-16 20:39 (F161-gate 1/1, F161-GATE PASS); Foundation 8386da77 staged in build/sysroot-F161 (promotion left to integration)
 
 - Golden: tools/tests/F155-probe/F155-survey.host.txt (2 identical host runs, -AppleLocale en_US)
 - Gate: tools/tests/F155-probe/F155-gate.sh (F155 diff=0 + F152/F150 regression diffs=0)
@@ -52,3 +52,21 @@
 - Portability: all changes arch-neutral Foundation code; no QEMU/machine constants; x86_64 paths untouched
 - Local host-run diff: clean except kvc5, which crashes in NSobjc_msgSendv when Eden Foundation runs on host libobjc (same artifact as F157 kvc4); the guest run is authoritative
 - Guest r4 PASS (19:04): F159-GATE PASS, F155 + F150 regressions PASS; Foundation 3d4aeb1f promoted to build/sysroot-arm64. F152 regression is skipped in the F159 gate: the warm guest's TZ/DST data for America/New_York differs from the host (dstBefore 1 vs 6, dstAfter 3 vs 7), already recorded in fleet/test-results/F155.md - not a Foundation regression.
+
+## F161 (Foundation breadth 31, 2026-12-16)
+- Golden: tools/tests/F161-probe/F161-survey.host.txt (2 identical host runs, -AppleLocale en_US); Gate: tools/tests/F161-probe/F161-gate.sh (F161 diff=0 + F159 regression when installed)
+- fm1: createDirectory intermediates/exists error 516, fileExistsAtPath isDirectory:, item attributes type/size/perm, readability flags, contentsAtPath, copy/move item URL, contentsEqualAtPath:andPath:, symlink destination/type, enumerator skipHidden+subpaths, removeItem errno-mapped codes 4/260, filesystem attributes keys
+- proc1: processIdentifier, arguments, environment keys, operatingSystemName, version components/string/atLeast, processor counts, physicalMemory, uptime, globallyUniqueString, host/user/process names
+- thread1: main thread flags, name, threadDictionary, callStackReturnAddresses, threadPriority, currentRunLoop, currentMode nil outside runMode:, NSTimer through runMode:
+- notif1: block observer token add/remove, selector observer add/remove, nil-name wildcard
+- tz1: absolute zone name vs abbreviation (GMT, GMT+0100/GMT+1, GMT+0530/GMT+5:30, GMT-0330/GMT-3:30, GMT+0030/GMT+0:30), America/New_York DST start/end exact-transition boundaries, daylightSavingTimeOffsetForDate:, nextDaylightSavingTimeTransitionAfterDate:, Asia/Kolkata no-DST, Europe/London summer, unknown zone nil, knownTimeZoneNames (>300, America/New_York, Asia/Calcutta), GMT abbreviation
+- url1: full field set for http (userinfo/port), mailto, ftp, percent-encoded file, IPv6, host-only (empty path not nil), relative, space escaping, bad percent, empty, query-only, relativeToURL/standardizedURL, URLByAppendingPathComponent, URLComponents queryItems round trip, fileURLWithPath/isFileURL/pathComponents
+- json1: dict/array/number/bool/null round trip, sorted keys, NSNumber fragments, escaped strings, empty containers, fragment reads, invalid inputs (truncated, trailing, leading zero, big exponent, dup key, BOM, empty, bad object, NaN, surrogate, bad escape) code 3840, mutable containers, isValidJSONObject
+- defaults1: argument domain locale, set/get int/double/bool/string, array and type preservation, dict, missing nil/0/NO, volatile domain keys, persistent domain keys + integer, removeVolatileDomain
+- scan1: integer/negative/double/hex/string, upToString, scanString matched substring (not the input), integer charset, upToCharset, case-insensitive, scanAtEnd, hex long long, negative long long, long long overflow saturation
+- regex1: matchesInString ranges/groups, firstMatch, range-limited, replacement template, case-insensitive, dot, anchors, empty pattern, escapedPattern/escapedTemplate, invalid pattern error 2048, unicode property, enumerateMatches block with stop
+- Fixes: NSURL path empty for authority URLs + lastPathComponent/pathExtension edges; NSScanner scanString returns the matched substring; NSThread main isExecuting; NSRunLoop currentMode nil outside run and _wakeUp default mode; NSFileManager contentsEqualAtPath:andPath:; NSRegularExpression NSMatchingFlags type + enumerateMatchesInString:options:range:usingBlock:; NSTimeZone absolute name/abbreviation, posix signed int32 transition times/offsets, exact-transition membership, after-last type, daylightSavingTimeOffsetForDate:, nextDaylightSavingTimeTransitionAfterDate:, knownTimeZoneNames zoneinfo walk; NSThread threadPriority from pthread sched params
+- Portability: arch-neutral Foundation code, no machine constants; x86_64 paths untouched
+- Local host-run diff: clean for all 10 cases (arm64 host)
+- Guest r1/r2 FAILs (warm) fixed: threadPriority was unimplemented; tz1 needs /usr/share/zoneinfo, absent in the warm guest but present in the cold baseline image, so the request runs cold
+- Guest PASS 2026-12-16 20:39 (cold, BULKTEST2): F161-gate 1/1, F161-GATE PASS, 0 diff lines; earlier r2 artifact set also passed cold 3x

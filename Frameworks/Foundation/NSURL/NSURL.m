@@ -899,6 +899,10 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
    if([result length]>1 && [result hasSuffix:@"/"])
     result=[result substringToIndex:[result length]-1];
 
+   /* Apple: a hierarchical URL with an authority has an empty path, not nil. */
+   if(result==nil && _host!=nil)
+    result=@"";
+
    return result;
 }
 
@@ -1105,14 +1109,17 @@ static NSString * const Y3NSURLIsDirectoryKey = @"NSURLIsDirectoryKey";
 - (NSString *)lastPathComponent
 {
     NSString *path = [self path];
-    if (path == nil || [path length] <= 1) return @"";
+    if (path == nil) return nil;
+    if ([path length] == 0) return @"";
+    if ([path isEqualToString:@"/"]) return @"/";
     return [path lastPathComponent];
 }
 
 - (NSString *)pathExtension
 {
     NSString *path = [self path];
-    if (path == nil || [path length] <= 1) return @"";
+    if (path == nil) return nil;
+    if ([path length] <= 1) return @"";
     return [path pathExtension];
 }
 

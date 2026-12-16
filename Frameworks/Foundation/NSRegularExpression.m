@@ -162,6 +162,24 @@ static int32_t A8ICUOptions(NSRegularExpressionOptions options) {
     return [[self matchesInString:string options:options range:range] count];
 }
 
+- (void)enumerateMatchesInString:(NSString *)string options:(NSMatchingOptions)options
+    range:(NSRange)range usingBlock:(void (^)(NSTextCheckingResult *result,
+    NSMatchingFlags flags, BOOL *stop))block
+{
+    BOOL stop = NO;
+    if (block == nil) {
+        [NSException raise:NSInvalidArgumentException format:
+            @"*** -[NSRegularExpression enumerateMatchesInString:options:range:usingBlock:]: block is nil"];
+        return;
+    }
+    for (NSTextCheckingResult *match in [self matchesInString:string options:options range:range]) {
+        block(match, 0, &stop);
+        if (stop) break;
+    }
+    if (!stop && (options & NSMatchingReportCompletion))
+        block(nil, NSMatchingCompleted, &stop);
+}
+
 - (NSTextCheckingResult *)firstMatchInString:(NSString *)string
     options:(NSMatchingOptions)options range:(NSRange)range
 {

@@ -111,7 +111,7 @@ NSInteger sortTransitions(id trans1, id trans2, void *context) {
 
     typeIndices = tzData + (numberOfTransitionTimes * 4);
     for (i = 0; i < numberOfTransitionTimes; ++i) {
-        NSDate *d1 = [NSDate dateWithTimeIntervalSince1970:NSSwapBigIntToHost(((int *)tzData)[i])];
+        NSDate *d1 = [NSDate dateWithTimeIntervalSince1970:(int32_t)NSSwapBigIntToHost(((int32_t *)tzData)[i])];
         [transitions addObject:[NSTimeZoneTransition timeZoneTransitionWithTransitionDate:d1
                 typeIndex:typeIndices[i]]];
     }
@@ -128,7 +128,7 @@ NSInteger sortTransitions(id trans1, id trans2, void *context) {
         if (name == nil) {
             name = abb;
         }
-        [types addObject:[NSTimeZoneType timeZoneTypeWithSecondsFromGMT:NSSwapBigIntToHost(tzTypes->offset)
+        [types addObject:[NSTimeZoneType timeZoneTypeWithSecondsFromGMT:(int32_t)NSSwapBigIntToHost(tzTypes->offset)
                 isDaylightSavingTime:tzTypes->isDST
                 abbreviation:[NSString stringWithCString:abbreviations+tzTypes->abbrevIndex]]];
         tzTypesBytes += sizeof(struct tzType);
@@ -206,38 +206,31 @@ NSInteger sortTransitions(id trans1, id trans2, void *context) {
 }
 
 
+-(NSTimeZoneType *)standardTimeZoneType {
+    NSEnumerator *timeZoneTypeEnumerator = [_timeZoneTypes objectEnumerator];
+    NSTimeZoneType *type, *last = nil;
+
+    while ((type = [timeZoneTypeEnumerator nextObject])!=nil) {
+        if (![type isDaylightSavingTime])
+            last = type;
+    }
+
+    return last ? last : [_timeZoneTypes objectAtIndex:0];
+}
+
 -(NSTimeZoneType *)timeZoneTypeForDate:(NSDate *)date {
-    if ([_timeZoneTransitions count] == 0 ||
-        [date compare:[[_timeZoneTransitions objectAtIndex:0] transitionDate]] == NSOrderedAscending) {
+    NSUInteger i, count = [_timeZoneTransitions count];
 
-        NSEnumerator *timeZoneTypeEnumerator = [_timeZoneTypes objectEnumerator];
-        NSTimeZoneType *type;
+    if (count == 0 ||
+        [date compare:[[_timeZoneTransitions objectAtIndex:0] transitionDate]] == NSOrderedAscending)
+        return [self standardTimeZoneType];
 
-        while ((type = [timeZoneTypeEnumerator nextObject])!=nil) {
-            if (![type isDaylightSavingTime])
-                return type;
-        }
+    /* Apple: a date exactly on a transition belongs to the new type. */
+    for (i = 0; i < count; i++)
+        if ([date compare:[[_timeZoneTransitions objectAtIndex:i] transitionDate]] == NSOrderedAscending)
+            break;
 
-        return [_timeZoneTypes objectAtIndex:0];
-    }
-    else {
-        NSEnumerator *timeZoneTransitionEnumerator = [_timeZoneTransitions objectEnumerator];
-        NSTimeZoneTransition *transition, *previousTransition = nil;
-
-        while ((transition = [timeZoneTransitionEnumerator nextObject])!=nil) {
-            if ([date compare:[transition transitionDate]] == NSOrderedDescending) {
-                previousTransition = transition;
-            }
-            else
-                return [_timeZoneTypes objectAtIndex:[previousTransition typeIndex]];
-        }
-
-        return [_timeZoneTypes lastObject];
-    }
-    //don't use date description in exception text, because of recursion
-    [NSException raise:NSInternalInconsistencyException
-                format:@"%@ could not determine seconds from GMT for timeInterval %d since reference date", self, [date timeIntervalSinceReferenceDate]];
-    return nil;
+    return [_timeZoneTypes objectAtIndex:[[_timeZoneTransitions objectAtIndex:i - 1] typeIndex]];
 }
 
 -(NSInteger)secondsFromGMTForDate:(NSDate *)date {
@@ -250,6 +243,26 @@ NSInteger sortTransitions(id trans1, id trans2, void *context) {
 
 -(BOOL)isDaylightSavingTimeForDate:(NSDate *)date {
     return [[self timeZoneTypeForDate:date] isDaylightSavingTime];
+}
+
+-(NSTimeInterval)daylightSavingTimeOffsetForDate:(NSDate *)date {
+    NSTimeZoneType *type=[self timeZoneTypeForDate:date];
+
+    if (![type isDaylightSavingTime])
+        return 0;
+    return [type secondsFromGMT] - [[self standardTimeZoneType] secondsFromGMT];
+}
+
+-(NSDate *)nextDaylightSavingTimeTransitionAfterDate:(NSDate *)date {
+    NSEnumerator *timeZoneTransitionEnumerator = [_timeZoneTransitions objectEnumerator];
+    NSTimeZoneTransition *transition;
+
+    while ((transition = [timeZoneTransitionEnumerator nextObject])!=nil) {
+        if ([date compare:[transition transitionDate]] == NSOrderedAscending)
+            return [transition transitionDate];
+    }
+
+    return nil;
 }
 
 -(NSString *)description {
