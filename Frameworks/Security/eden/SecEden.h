@@ -213,6 +213,7 @@ struct __SecACL {
     SecAccessRef access;
     CFArrayRef auths;
     CFArrayRef authTags;
+    Boolean notSimple;
 };
 
 struct __SecAccess {
@@ -223,6 +224,7 @@ struct __SecAccess {
     uint32_t ownerUid;
     uint32_t ownerGid;
     uint32_t ownerType;
+    Boolean ownerSet;
 };
 
 struct __SecTrustedApplication {

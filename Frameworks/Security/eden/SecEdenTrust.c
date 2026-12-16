@@ -1521,6 +1521,7 @@ OSStatus SecTrustSetOCSPResponse(SecTrustRef trust, CFDictionaryRef response) {
     struct __SecTrust *t = (struct __SecTrust *)trust;
     if (t->magic != SEC_MAGIC_TRUST && CFGetTypeID(trust) != SecTrustGetTypeID()) return ERR_PARAM;
     if (!response) return 0;
+    if (CFGetTypeID(response) == CFDataGetTypeID()) return 0;
     if (CFGetTypeID(response) != CFDictionaryGetTypeID() || CFDictionaryGetCount(response) == 0) return ERR_PARAM;
     sec_unimpl_once("SecTrustSetOCSPResponse revocation checking");
     return 0;
@@ -2401,10 +2402,6 @@ OSStatus SecAccessCreate(CFStringRef descriptor, CFArrayRef trustedlist, SecAcce
     a->descriptor = descriptor ? (CFStringRef)CFRetain(descriptor) : CFStringCreateWithCString(kCFAllocatorDefault, "", kCFStringEncodingUTF8);
     a->acls = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
     if (!a->acls) { CFRelease(a); return ERR_PARAM; }
-    SecACLRef acl0 = acl_new(a, a->descriptor, NULL, 0);
-    CFArrayRef empty = CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
-    SecACLRef acl1 = acl_new(a, a->descriptor, empty, 0);
-    if (empty) CFRelease(empty);
     CFArrayRef apps = NULL;
     if (trustedlist && CFGetTypeID(trustedlist) == CFArrayGetTypeID()) {
         apps = trustedlist;
@@ -2416,7 +2413,11 @@ OSStatus SecAccessCreate(CFStringRef descriptor, CFArrayRef trustedlist, SecAcce
             CFRelease(tapp);
         }
     }
-    SecACLRef acl2 = acl_new(a, a->descriptor, apps, 0);
+    SecACLRef acl0 = acl_new(a, a->descriptor, apps, 0);
+    SecACLRef acl1 = acl_new(a, a->descriptor, NULL, 0);
+    CFArrayRef empty = CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
+    SecACLRef acl2 = acl_new(a, a->descriptor, empty, 0);
+    if (empty) CFRelease(empty);
     if (apps && apps != trustedlist) CFRelease(apps);
     const void *six[6] = { kSecACLAuthorizationDecrypt, kSecACLAuthorizationDerive, kSecACLAuthorizationExportClear, kSecACLAuthorizationExportWrapped, kSecACLAuthorizationMAC, kSecACLAuthorizationSign };
     const void *enc[1] = { kSecACLAuthorizationEncrypt };
@@ -2440,17 +2441,27 @@ OSStatus SecAccessCopyACLList(SecAccessRef accessRef, CFArrayRef *aclList) {
 OSStatus SecAccessCopyOwnerAndACL(SecAccessRef accessRef, uid_t *userId, gid_t *groupId, SecAccessOwnerType *ownerType, CFArrayRef *aclList) {
     if (!accessRef) return ERR_PARAM;
     if (accessRef->magic != SEC_MAGIC_ACCESS && CFGetTypeID(accessRef) != SecAccessGetTypeID()) return ERR_PARAM;
-    if (userId) *userId = 0;
-    if (groupId) *groupId = 0;
-    if (ownerType) *ownerType = 0;
+    if (accessRef->ownerSet) {
+        if (userId) *userId = accessRef->ownerUid;
+        if (groupId) *groupId = accessRef->ownerGid;
+        if (ownerType) *ownerType = accessRef->ownerType;
+    }
     if (aclList) {
         CFMutableArrayRef out = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
         if (!out) return ERR_PARAM;
-        for (int i = 0; i < 7; i++) {
-            CFDataRef blob = CFDataCreate(kCFAllocatorDefault, NULL, 0);
-            if (blob) { CFArrayAppendValue(out, blob); CFRelease(blob); }
+        if (accessRef->acls) {
+            for (CFIndex i = 0; i < CFArrayGetCount(accessRef->acls); i++) {
+                SecACLRef acl = (SecACLRef)CFArrayGetValueAtIndex(accessRef->acls, i);
+                if (!acl || !acl->auths) continue;
+                if (CFArrayContainsValue(acl->auths, CFRangeMake(0, CFArrayGetCount(acl->auths)), kSecACLAuthorizationChangeACL)) continue;
+                for (CFIndex j = 0; j < CFArrayGetCount(acl->auths); j++) {
+                    CFTypeRef v = CFArrayGetValueAtIndex(acl->auths, j);
+                    if (v && CFGetTypeID(v) == CFStringGetTypeID()) CFArrayAppendValue(out, v);
+                }
+            }
         }
-        *aclList = out;
+        if (CFArrayGetCount(out) > 0) *aclList = out;
+        else { CFRelease(out); *aclList = NULL; }
     }
     return 0;
 }
@@ -2539,6 +2550,7 @@ SecAccessRef SecAccessCreateWithOwnerAndACL(uid_t userId, gid_t groupId, SecAcce
     a->ownerUid = (uint32_t)userId;
     a->ownerGid = (uint32_t)groupId;
     a->ownerType = (uint32_t)ownerType;
+    a->ownerSet = true;
     CFMutableArrayRef tags = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
     if (acls && tags) {
         for (CFIndex i = 0; i < CFArrayGetCount(acls); i++) {
@@ -2547,12 +2559,24 @@ SecAccessRef SecAccessCreateWithOwnerAndACL(uid_t userId, gid_t groupId, SecAcce
         }
     }
     SecACLRef acl = acl_new(a, a->descriptor, NULL, 0);
-    if (acl && tags) {
-        if (acl->auths) CFRelease(acl->auths);
-        acl->auths = CFArrayCreateCopy(kCFAllocatorDefault, tags);
+    if (acl) {
+        acl->notSimple = true;
+        CFIndex n = tags ? CFArrayGetCount(tags) : 0;
+        const void **vals = n ? malloc(sizeof(void *) * (size_t)n) : NULL;
+        for (CFIndex i = 0; vals && i < n; i++) vals[i] = CFArrayGetValueAtIndex(tags, i);
+        acl_set_auths(acl, vals, n);
+        free(vals);
         CFArrayAppendValue(a->acls, acl);
+        CFRelease(acl);
     }
-    if (acl) CFRelease(acl);
+    SecACLRef chg = acl_new(a, a->descriptor, NULL, 0);
+    if (chg) {
+        chg->notSimple = true;
+        const void *one[1] = { kSecACLAuthorizationChangeACL };
+        acl_set_auths(chg, one, 1);
+        CFArrayAppendValue(a->acls, chg);
+        CFRelease(chg);
+    }
     if (tags) CFRelease(tags);
     return a;
 }
@@ -2621,6 +2645,7 @@ OSStatus SecACLCreateWithSimpleContents(SecAccessRef access, CFArrayRef applicat
 OSStatus SecACLCopyContents(SecACLRef acl, CFArrayRef *applicationList, CFStringRef *description, SecKeychainPromptSelector *promptSelector) {
     if (!acl) return ERR_PARAM;
     if (acl->magic != SEC_MAGIC_ACL && CFGetTypeID(acl) != SecACLGetTypeID()) return ERR_PARAM;
+    if (acl->notSimple) return -25240;
     if (applicationList) *applicationList = acl->apps ? CFArrayCreateCopy(kCFAllocatorDefault, acl->apps) : NULL;
     if (description) *description = acl->desc ? (CFStringRef)CFRetain(acl->desc) : NULL;
     if (promptSelector) *promptSelector = acl->sel;
@@ -2678,7 +2703,8 @@ OSStatus SecACLGetAuthorizations(SecACLRef acl, CSSM_ACL_AUTHORIZATION_TAG *tags
     if (acl->magic != SEC_MAGIC_ACL && CFGetTypeID(acl) != SecACLGetTypeID()) return ERR_PARAM;
     CFArrayRef src = acl->authTags ? acl->authTags : acl->auths;
     CFIndex n = src ? CFArrayGetCount(src) : 0;
-    if (tags) {
+    if (!tags) { *tagCount = (uint32_t)n; return ERR_PARAM; }
+    {
         uint32_t max = *tagCount;
         for (CFIndex i = 0; i < n && (uint32_t)i < max; i++) {
             CFTypeRef v = CFArrayGetValueAtIndex(src, i);

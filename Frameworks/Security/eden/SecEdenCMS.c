@@ -842,6 +842,20 @@ static bool dec_parse(struct __CMSDecoder *d) {
         d->parsed = true;
         return true;
     }
+    if (oid_eq(oid.content, oid.contentLen, OID_DATA, sizeof OID_DATA)) {
+        d->eContentType = CFDataCreate(kCFAllocatorDefault, oid.content, (CFIndex)oid.contentLen);
+        TLV econt;
+        if (tlv_child(top.content, top.contentLen, &pos, &econt) && econt.tag == 0xa0) {
+            TLV oct;
+            if (tlv_parse(econt.content, econt.contentLen, &oct)) {
+                Buf b = {0};
+                if (octets_concat(&oct, &b) && b.len > 0) d->content = CFDataCreate(kCFAllocatorDefault, b.buf, (CFIndex)b.len);
+                free(b.buf);
+            }
+        }
+        d->parsed = true;
+        return true;
+    }
     if (!oid_eq(oid.content, oid.contentLen, OID_SIGNED_DATA, sizeof OID_SIGNED_DATA)) return false;
     if (!tlv_child(top.content, top.contentLen, &pos, &explicit) || explicit.tag != 0xa0) return false;
     TLV sd;
