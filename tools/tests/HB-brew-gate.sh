@@ -155,6 +155,14 @@ brew_install_bottle node
 _ndo=$("$PREFIX/bin/node" -e 'console.log(21*2)' 2>"$LOG/node.err" || true)
 check run-node "$([ "$_ndo" = "42" ] && echo 1 || echo 0)" "out=$_ndo err=$(head -1 "$LOG/node.err")"
 
+_all_warns=$(grep -hE '^Warning:' "$LOG"/install-*.log 2>/dev/null || true)
+_pi_warns=$(grep -hE 'Warning:.*post-install|post-install.*did not complete|ca-certificates.*Warning|verify-cert.*fail' "$LOG"/install-*.log 2>/dev/null || true)
+_wcnt=$(printf '%s' "$_pi_warns" | grep -c . || true)
+if [ -n "$_all_warns" ]; then
+	printf '%s\n' "$_all_warns" | sed 's/^/BREW-WARN /'
+fi
+check post-install-0warn "$([ "$_wcnt" -eq 0 ] && echo 1 || echo 0)" "warns=$_wcnt"
+
 say "SUMMARY fails=$FAILS"
 if [ "$FAILS" -eq 0 ]; then
 	echo "BREW-GATE-PASS"

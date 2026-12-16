@@ -1771,6 +1771,15 @@ static IOSurfaceRef Z2Wrapper(__IOSurface *s) {
     n->_values = s->_values ? (CFMutableDictionaryRef)CFRetain(s->_values) : NULL;
     n->_planeDicts = s->_planeDicts ? (CFMutableArrayRef)CFRetain(s->_planeDicts) : NULL;
     if (s->_kernel) {
+        io_connect_t c = Z2Conn();
+        W8SurfaceInfo info;
+        size_t osz = sizeof(info);
+        uint64_t kid = s->_kid;
+        if (!c || IOConnectCallMethod(c, kW8SelLookupCapable, &kid, 1, NULL, 0, NULL, NULL, &info, &osz) != KERN_SUCCESS) {
+            n->_kernel = 0;
+            CFRelease(n);
+            return NULL;
+        }
         if (!Z2KernelMap(n)) { CFRelease(n); return NULL; }
     } else if (s->_store) {
         __atomic_add_fetch(&s->_store->refs, 1, __ATOMIC_RELAXED);
@@ -2377,28 +2386,10 @@ static IOSurfaceRef Z2LookupFromMachPort(mach_port_t port, int checkRefs) {
         mach_port_deallocate(mach_task_self(), tp);
         if (special) return NULL;
     }
-    Z2DBG("lookup port=%u kid=%llu\n", (unsigned)port, (unsigned long long)Z2PortTableGet(port));
-    {
-        uint64_t kid = Z2PortTableGet(port);
-        if (kid) {
-            Z2DBG("lookup kid live=%d\n", checkRefs ? Z2PortLive(port) : -1);
-            if (checkRefs && !Z2PortLive(port)) return NULL;
-            io_connect_t c = Z2Conn();
-            if (c) {
-                W8SurfaceInfo info;
-                memset(&info, 0, sizeof(info));
-                size_t osz = sizeof(info);
-                if (IOConnectCallMethod(c, kW8SelLookupCapable, &kid, 1, NULL, 0, NULL, NULL, &info, &osz) == KERN_SUCCESS)
-                    return Z2NewKernel(&info, kid);
-            }
-        }
-    }
-    {
-        mach_port_urefs_t srefs = 0;
-        if (mach_port_get_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND, &srefs) != KERN_SUCCESS || srefs == 0)
-            return NULL;
-    }
-    {
+    Z2DBG("lookup port=%u checkRefs=%d\n", (unsigned)port, checkRefs);
+    int portLive = Z2PortLive(port);
+    if (checkRefs && !portLive) return NULL;
+    if (portLive) {
         io_connect_t c = Z2Conn();
         if (c) {
             W8SurfaceInfo info;
@@ -2406,10 +2397,15 @@ static IOSurfaceRef Z2LookupFromMachPort(mach_port_t port, int checkRefs) {
             uint64_t outID = 0;
             uint32_t oc = 1;
             size_t osz = sizeof(info);
-            kern_return_t kr = IOConnectCallMethod(c, kW8SelLookupMachPort, &port, 1, NULL, 0,
+            uint64_t inPort = (uint64_t)port;
+            kern_return_t kr = IOConnectCallMethod(c, kW8SelLookupMachPort, &inPort, 1, NULL, 0,
                 &outID, &oc, &info, &osz);
             Z2DBG("lookupport port=%u kr=%x id=%llu\n", (unsigned)port, kr, (unsigned long long)outID);
             if (kr == KERN_SUCCESS && outID) return Z2NewKernel(&info, outID);
+            /* kIOReturnNotFound (0xE00002F0): kernel confirmed this live port is
+               not an IOSurfacePortToken. Return NULL immediately so reused port
+               names never alias stale Z2PortTable entries or block on Z2QueryPortID. */
+            if (kr == (kern_return_t)0xE00002F0) return NULL;
             /* Older kext without kW8SelLookupMachPort: watcher-thread port.
                Unknown selectors come back as BadArgument from its
                externalMethod bound, Unsupported from newer IOUserClient. */
@@ -2423,6 +2419,18 @@ static IOSurfaceRef Z2LookupFromMachPort(mach_port_t port, int checkRefs) {
                     if (k2 == KERN_SUCCESS) return Z2NewKernel(&info, id);
                     return NULL;
                 }
+            }
+        }
+    } else if (!checkRefs) {
+        uint64_t kid = Z2PortTableGet(port);
+        if (kid) {
+            io_connect_t c = Z2Conn();
+            if (c) {
+                W8SurfaceInfo info;
+                memset(&info, 0, sizeof(info));
+                size_t osz = sizeof(info);
+                if (IOConnectCallMethod(c, kW8SelLookupCapable, &kid, 1, NULL, 0, NULL, NULL, &info, &osz) == KERN_SUCCESS)
+                    return Z2NewKernel(&info, kid);
             }
         }
     }
@@ -2946,6 +2954,14 @@ static BOOL Z2Adopt(__IOSurface *dst, IOSurfaceRef ref) {
         dst->_planeDicts = a;
     }
     if (src->_kernel) {
+        io_connect_t c = Z2Conn();
+        W8SurfaceInfo info;
+        size_t osz = sizeof(info);
+        uint64_t kid = src->_kid;
+        if (!c || IOConnectCallMethod(c, kW8SelLookupCapable, &kid, 1, NULL, 0, NULL, NULL, &info, &osz) != KERN_SUCCESS) {
+            dst->_kernel = 0;
+            return NO;
+        }
         if (!Z2KernelMap(dst)) return NO;
     } else if (src->_store) {
         __atomic_add_fetch(&src->_store->refs, 1, __ATOMIC_RELAXED);

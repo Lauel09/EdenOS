@@ -669,11 +669,11 @@ IOReturn IOSurfaceUserClient::mLookupMachPort(OSObject *target, void *ref, IOExt
     if (portName == MACH_PORT_NULL) return kIOReturnBadArgument;
     OSObject *obj = 0;
     IOReturn kr = IOUserClient::copyObjectForPortNameInTask(current_task(), portName, &obj);
-    if (kr != kIOReturnSuccess || !obj) return kIOReturnBadArgument;
+    if (kr != kIOReturnSuccess || !obj) return kIOReturnNotFound;
     IOSurfacePortToken *tok = OSDynamicCast(IOSurfacePortToken, obj);
     if (!tok || tok->fRoot != uc->root || !tok->fSurf) {
         obj->release();
-        return kIOReturnBadArgument;
+        return kIOReturnNotFound;
     }
     IOSurfaceKernelSurface *s = tok->fSurf;
     s->retain();
