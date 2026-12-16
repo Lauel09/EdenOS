@@ -1,6 +1,66 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # libsystem_malloc breadth (rolling)
 
+## C288 breadth 31 (successor of C283)
+- Probe tools/tests/C288-probe.c, goldens C288-probe{,.scribble,.guard-scribble,
+  .nano-scribble,.guard-nano-scribble,.align-env-scribble-guard,
+  .align-env-scribble-nano,.align-env-scribble-guard-nano,.align-env-nano0,
+  .align-env-guard-all}.host.txt: C283 corpus + 9 groups (zone_enum10,
+  zone_api10, size_bound10, align_env10, purgeable_edges7, printf6,
+  guard_scribble10, find_zone10, goodsize_table10); 5733 pinned keys base and
+  5797 under MallocScribble=1 (1006/1064 new, none lost), 64 guard-scribble,
+  64 nano-scribble, 64 guard-nano-scribble, 212 align-env under 5 envs; two
+  identical host runs each (5d2f820b / 8d7a16d4 / ddc33229 / 8c658199 /
+  6a7c8ee8 / 7841b769 / e5dd383d / 2f052dcd / 76ab6ccd / 3021e624).
+- No library change: the C276 dylib f96a209e already matches the host on the
+  whole corpus. Host --check-e PASS 5733/5733 base, 5797/5797 scribble, 64/64
+  in each of the 3 guard/nano envs, 212/212 align-env in each of the 5 envs.
+- New pinned facts: the default zone's introspection has an enumerator but no
+  task_statistics/print_task slot; enumeration succeeds for masks
+  1,2,3,4,5,6,7,0x100, a created zone's in-use ranges cover its 3 live blocks
+  (>=1116 bytes) and its admin ranges are only recorded with entries (none
+  after free); default-zone statistics track a 1 MiB block and drop after
+  free, max never shrinks, purgeable statistics track a 100 KB block;
+  num_zones_allocated >= num_zones.
+- malloc_zone_* edges: zone_malloc(z,0), zone_calloc(z,0,100)/(100,0) zero,
+  zone_valloc owned and page-sized, zone_memalign(16,0), batch(size 0, 4
+  requested) returns 4, batch(1) owned, batch 64x1024 <=64 all non-NULL,
+  zone_check true for created and default, from_ptr(zone) NULL,
+  malloc_with_options(align 32,size 64) NULL, (align 0,size 0) non-NULL,
+  (align 1,size 17) NULL.
+- 66 boundary triples (15/16/17 .. 1023/1024/1025) and 7 large sizes
+  1M-1..16M: malloc_size >= request, 16-aligned, equal to good_size, realloc
+  grow/shrink keep the prefix; 1M+ blocks shrink to 100 and regrow keeping 32
+  bytes.
+- align_env10 (10 alignments x 4 sizes): posix_memalign rc/aligned/size,
+  aligned_alloc 7 pairs, valloc 0/1/4097 page and page-multiple size; pvalloc
+  is absent on the host and in Eden; zone_memalign(4096,100) owned.
+- Purgeable zone: 64-block batch all claimed, memalign 4096, double
+  make_purgeable/make_nonpurgeable returns 0/1 with contents kept, zone_check
+  true with a live block, statistics rise and fall, realloc 100000 -> 50
+  keeps contents, pressure relief with SIZE_MAX on an empty zone is 0.
+- printf6: 6 more format families still print nothing (len 0, empty hash);
+  malloc_status and malloc_report symbols are absent, malloc_error is
+  present.
+- guard_scribble10 (guard/nano/scribble goldens): 17..262144 blocks are
+  owned, claimed, 16-aligned, size >= request, first/last 0xaa, read/write
+  ends; calloc 4096 zero; realloc grow keeps the prefix; double free is a
+  signal in every env (obs).
+- find_zone10 over 1..1M: from_ptr(first byte) and claimed at first/last are
+  true, while from_ptr(last byte) is NULL; a 100-byte block's middle is
+  claimed but from_ptr NULL; valloc last byte claimed; batch blocks owned and
+  claimed; zone struct and stack from_ptr NULL, claimed(NULL) and
+  claimed(0x1000) false, from_ptr(0x7ffffffff000) NULL.
+- goodsize_table10: 129 pinned entries for the table up to 1 MiB: g(n) >= n,
+  16-aligned, idempotent and malloc_size(malloc(n)) == g(n); a mixed list up
+  to 16 MiB is monotone. The exact 0..256 table is obs only.
+- Guest proof (BULKTEST2 then BULKTEST, warm, req ../fleet/test-requests/C288.md):
+  r1 PASS 10/10 probes, 22s each, same goldens overlaid on baseline-good.
+- Observations, not pinned: exact good_size 0..256 values; purgeable
+  from_ptr/claimed under the default zone; admin range counts; the host
+  posix_memalign(65536,0), free, posix_memalign(65536,17) SIGBUS; double-free
+  signal value.
+
 ## C283 breadth 30 (successor of C276)
 - Probe tools/tests/C283-probe.c, goldens C283-probe{,.scribble,.guard-scribble,.nano-scribble,.align-env-scribble,.align-env-guard,.align-env-nano-guard}.host.txt:
   C276 corpus + 9 groups (zone_stats9, zone_api9, size_bound9, align_env9,
