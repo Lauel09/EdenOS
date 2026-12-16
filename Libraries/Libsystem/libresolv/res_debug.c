@@ -578,7 +578,12 @@ p_type(int type) {
 	result = sym_ntos(__p_type_syms, type, &success);
 	if (success)
 		return (result);
+#ifdef __RAVYNOS__
+	/* host probe: TYPE#### spans the full 16-bit range. */
+	if (type < 0 || type > 0xffff)
+#else
 	if (type < 0 || type > 0xfff)
+#endif
 		return ("BADTYPE");
 	sprintf(typebuf, "TYPE%d", type);
 	return (typebuf);
@@ -614,7 +619,12 @@ p_class(int class) {
 	result = sym_ntos(__p_class_syms, class, &success);
 	if (success)
 		return (result);
+#ifdef __RAVYNOS__
+	/* host probe: CLASS#### spans the full 16-bit range. */
+	if (class < 0 || class > 0xffff)
+#else
 	if (class < 0 || class > 0xfff)
+#endif
 		return ("BADCLASS");
 	sprintf(classbuf, "CLASS%d", class);
 	return (classbuf);

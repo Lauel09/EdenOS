@@ -784,6 +784,9 @@ res_nsearch_2(res_state statp, const char *name, int class, int type, u_char *an
 	int got_nodata = 0, got_servfail = 0, root_on_list = 0;
 	int tried_as_is = 0;
 	int searched = 0;
+#ifdef __RAVYNOS__
+	int loop_norecovery = 0;
+#endif
 
 	errno = 0;
 	__h_errno_set(statp, HOST_NOT_FOUND);  /* True if we never query. */
@@ -858,6 +861,13 @@ res_nsearch_2(res_state statp, const char *name, int class, int type, u_char *an
 				case HOST_NOT_FOUND:
 					/* keep trying */
 					break;
+#ifdef __RAVYNOS__
+				case NO_RECOVERY:
+					/* host probe: no final as-is try after this. */
+					loop_norecovery = 1;
+					done++;
+					break;
+#endif
 				case TRY_AGAIN:
 					if (hp->rcode == ns_r_refused)
 					{
@@ -884,8 +894,14 @@ res_nsearch_2(res_state statp, const char *name, int class, int type, u_char *an
 	 */
 	if ((dots || !searched || (statp->options & RES_NOTLDQUERY) == 0) && !(tried_as_is || root_on_list))
 	{
+#ifdef __RAVYNOS__
+		if (!loop_norecovery) {
+#endif
 		ret = res_nquerydomain_2(statp, name, NULL, class, type, answer, anslen, from, fromlen);
 		if (ret > 0) return (ret);
+#ifdef __RAVYNOS__
+		}
+#endif
 	}
 
 	/* if we got here, we didn't satisfy the search.

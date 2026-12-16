@@ -140,6 +140,11 @@ ns_parse_ttl(const char *src, u_long *dst) {
 		else
 			ttl += tmp;
 	}
+#ifdef __RAVYNOS__
+	/* host probe: empty string is EINVAL, not 0. */
+	else if (!dirty)
+		goto einval;
+#endif
 	*dst = ttl;
 	return (0);
 

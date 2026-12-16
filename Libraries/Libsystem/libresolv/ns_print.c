@@ -157,8 +157,12 @@ ns_sprintrrf(const u_char *msg, size_t msglen,
 	addlen(x, &buf, &buflen);
 	len = SPRINTF((tmp, " %s %s", p_class(class), p_type(type)));
 	T(addstr(tmp, len, &buf, &buflen));
+#ifndef __RAVYNOS__
 	if (rdlen == 0)
 		return (buf - obuf);
+#else
+	/* host probe: zero-length rdata still reaches the type switch. */
+#endif
 	T(spaced = addtab(x + len, 16, spaced, &buf, &buflen));
 
 	/*

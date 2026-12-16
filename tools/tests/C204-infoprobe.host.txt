@@ -1,0 +1,253 @@
+P01 initparse mut=0 len=117 r=0 err=- counts=1,2,1,1 flags=1/0/1/0/1/1/0/0/0/0
+P02 initparse mut=0 len=0 r=-1 err=40 counts=0,0,0,0 flags=0/0/0/0/0/0/0/0/0/0
+P03 initparse mut=0 len=11 r=-1 err=40 counts=1,2,1,0 flags=1/0/1/0/1/1/0/0/0/0
+P04 initparse mut=0 len=12 r=-1 err=40 counts=1,2,1,1 flags=1/0/1/0/1/1/0/0/0/0
+P05 initparse mut=0 len=20 r=-1 err=40 counts=1,2,1,1 flags=1/0/1/0/1/1/0/0/0/0
+P06 initparse mut=1 len=117 r=-1 err=40 counts=1,3,1,1 flags=1/0/1/0/1/1/0/0/0/0
+P07 initparse mut=2 len=117 r=-1 err=40 counts=1,2,1,1 flags=1/0/1/0/1/1/0/0/0/0
+P08 initparse mut=3 len=122 r=-1 err=40 counts=1,2,1,1 flags=1/0/1/0/1/1/0/0/0/0
+P09 initparse mut=4 len=117 r=-1 err=40 counts=0,2,1,1 flags=1/0/1/0/1/1/0/0/0/0
+P10 initparse mut=5 len=117 r=-1 err=40 counts=1,0,0,0 flags=1/0/1/0/1/1/0/0/0/0
+P11 initparse mut=6 len=117 r=-1 err=40 counts=1,2,1,1 flags=1/0/1/0/1/1/0/0/0/0
+P12 initparse mut=7 len=117 r=0 err=- counts=1,2,1,1 flags=1/0/1/0/1/1/0/0/0/0
+P13 initparse mut=9 len=117 r=-1 err=40 counts=1,2,1,2 flags=1/0/1/0/1/1/0/0/0/0
+P14 initparse mut=10 len=117 r=-1 err=40 counts=1,2,2,1 flags=1/0/1/0/1/1/0/0/0/0
+P15 initparse mut=11 len=117 r=0 err=- counts=1,2,1,1 flags=1/0/1/0/1/1/0/0/0/0
+P16 flags pat=1 r=0 err=- vals=1,5,1,1,1,1,1,0,1,15 names
+P17 flags pat=0 r=0 err=- vals=0,0,0,0,0,0,0,0,0,0 names
+P18 parserr sect=0 rr=0 r=0 err=- name=example.test type=1 class=1 ttl=0 rdlen=0 rdataoff=-1 rdata=
+P19 parserr sect=0 rr=1 r=-1 err=19
+P20 parserr sect=1 rr=0 r=0 err=- name=example.test type=1 class=1 ttl=300 rdlen=4 rdataoff=42 rdata=c0000201
+P21 parserr sect=1 rr=1 r=0 err=- name=www.example.test type=5 class=1 ttl=60 rdlen=2 rdataoff=74 rdata=c00c
+P22 parserr sect=1 rr=2 r=-1 err=19
+P23 parserr sect=2 rr=0 r=0 err=- name=example.test type=2 class=1 ttl=3600 rdlen=18 rdataoff=88 rdata=036e7331076578616d706c65047465737400
+P24 parserr sect=2 rr=1 r=-1 err=19
+P25 parserr sect=3 rr=0 r=0 err=- name= type=41 class=4096 ttl=16809984 rdlen=0 rdataoff=117 rdata=
+P26 parserr sect=3 rr=1 r=-1 err=19
+P27 parserr sect=4 rr=0 r=-1 err=19
+P28 parserr sect=-1 rr=0 r=-1 err=19
+P29 parserr sect=1 rr=-1 r=0 err=- name=example.test type=1 class=1 ttl=300 rdlen=4 rdataoff=42 rdata=c0000201
+P30 parserr sect=1 rr=0 r=-1 err=40
+P31 parserr sect=1 rr=1 r=0 err=- name=www.example.test type=5 class=1 ttl=60 rdlen=2 rdataoff=74 rdata=c0ff
+P32 parserr2 sect=1 rr=0 r=0 err=- nname=076578616d706c65047465737400 nnamel=14 type=1 class=1 ttl=300 rdlen=4 rdataoff=42 rdata=c0000201
+P33 parserr2 sect=1 rr=1 r=0 err=- nname=03777777076578616d706c65047465737400 nnamel=18 type=5 class=1 ttl=60 rdlen=2 rdataoff=74 rdata=c00c
+P34 parserr2 sect=3 rr=0 r=0 err=- nname=00 nnamel=1 type=41 class=4096 ttl=16809984 rdlen=0 rdataoff=117 rdata=
+P35 parserr2 sect=0 rr=0 r=0 err=- nname=076578616d706c65047465737400 nnamel=14 type=1 class=1 ttl=0 rdlen=0 rdataoff=-1 rdata=
+P36 skiprr mut=0 off=12 sect=0 count=1 r=18 err=-
+P37 skiprr mut=0 off=30 sect=1 count=1 r=16 err=-
+P38 skiprr mut=0 off=30 sect=1 count=2 r=46 err=-
+P39 skiprr mut=0 off=106 sect=3 count=1 r=11 err=-
+P40 skiprr mut=0 off=30 sect=4 count=1 r=16 err=-
+P41 skiprr mut=0 off=30 sect=1 count=9 r=-1 err=40
+P42 skiprr mut=0 off=30 sect=1 count=0 r=0 err=-
+P43 skiprr mut=2 off=30 sect=1 count=1 r=-1 err=40
+R01 sprint msg=2 sect=1 rr=0 var=0 buflen=0 r=33 err=- out=[example.test.		5M IN A		192.0.2.9]
+R02 sprint msg=2 sect=1 rr=1 var=0 buflen=0 r=37 err=- out=[example.test.		5M IN AAAA	2001:db8::1]
+R03 sprint msg=2 sect=1 rr=2 var=0 buflen=0 r=46 err=- out=[example.test.		10M IN MX	10 mail.example.test.]
+R04 sprint msg=2 sect=1 rr=3 var=0 buflen=0 r=171 err=- out=[example.test.		10M IN SOA	ns1.example.test. hostmaster.example.test. (
+					2026010101	; serial
+					2H		; refresh
+					1H		; retry
+					1W		; expiry
+					5M )		; minimum
+]
+R05 sprint msg=2 sect=1 rr=4 var=0 buflen=0 r=41 err=- out=[example.test.		2M IN TXT	"hello" "world!"]
+R06 sprint msg=2 sect=1 rr=5 var=0 buflen=0 r=52 err=- out=[example.test.		2M IN SRV	5 10 5060 sip.example.test.]
+R07 sprint msg=2 sect=1 rr=6 var=0 buflen=0 r=85 err=- out=[example.test.		1m39s IN TYPE65280  \# 4 (	; unknown RR type
+	de ad be ef )					; ....]
+R08 sprint msg=2 sect=1 rr=0 var=1 buflen=0 r=21 err=- out=[			5M IN A		192.0.2.9]
+R09 sprint msg=2 sect=1 rr=0 var=2 buflen=0 r=22 err=- out=[@			5M IN A		192.0.2.9]
+R10 sprint msg=2 sect=1 rr=4 var=3 buflen=0 r=30 err=- out=[@			2M IN TXT	"hello" "world!"]
+R11 sprint msg=2 sect=1 rr=0 var=4 buflen=0 r=21 err=- out=[			5M IN A		192.0.2.9]
+R12 sprint msg=1 sect=3 rr=0 var=0 buflen=0 r=44 err=- out=[.			27w5d13h26m24s CLASS4096 OPT  4096 bytes]
+R13 sprint msg=1 sect=1 rr=1 var=0 buflen=0 r=43 err=- out=[www.example.test.	1M IN CNAME	example.test.]
+R14 sprint msg=1 sect=2 rr=0 var=1 buflen=0 r=15 err=- out=[			1H IN NS	ns1]
+R15 sprint msg=2 sect=1 rr=0 var=0 buflen=8 r=-1 err=28 out=[-]
+R16 sprint msg=2 sect=1 rr=0 var=0 buflen=1 r=-1 err=28 out=[-]
+R17 sprint msg=2 sect=1 rr=4 var=0 buflen=16 r=-1 err=0 out=[-]
+T01 fmt_ttl in=0 r=2 err=- out=0S
+T02 fmt_ttl in=1 r=2 err=- out=1S
+T03 fmt_ttl in=59 r=3 err=- out=59S
+T04 fmt_ttl in=60 r=2 err=- out=1M
+T05 fmt_ttl in=61 r=4 err=- out=1m1s
+T06 fmt_ttl in=3599 r=6 err=- out=59m59s
+T07 fmt_ttl in=3600 r=2 err=- out=1H
+T08 fmt_ttl in=3661 r=6 err=- out=1h1m1s
+T09 fmt_ttl in=86400 r=2 err=- out=1D
+T10 fmt_ttl in=604800 r=2 err=- out=1W
+T11 fmt_ttl in=2147483647 r=14 err=- out=3550w5d3h14m7s
+T12 fmt_ttl in=2147483648 r=14 err=- out=3550w5d3h14m8s
+T13 fmt_ttl in=4294967295 r=15 err=- out=7101w3d6h28m15s
+T14 fmt_ttl in=4294967296 r=15 err=- out=7101w3d6h28m16s
+T15 fmt_ttl in=18446744073709551615 r=16 err=- out=2006136047w7h15s
+T16 parse_ttl in=0 r=0 err=- ttl=0
+T17 parse_ttl in=1 r=0 err=- ttl=1
+T18 parse_ttl in=60 r=0 err=- ttl=60
+T19 parse_ttl in=1h r=0 err=- ttl=3600
+T20 parse_ttl in=1d r=0 err=- ttl=86400
+T21 parse_ttl in=1w r=0 err=- ttl=604800
+T22 parse_ttl in=1y r=-1 err=22 ttl=77777
+T23 parse_ttl in=1m r=0 err=- ttl=60
+T24 parse_ttl in=2h30m r=0 err=- ttl=9000
+T25 parse_ttl in= 60 r=-1 err=22 ttl=77777
+T26 parse_ttl in=60  r=-1 err=22 ttl=77777
+T27 parse_ttl in=-1 r=-1 err=22 ttl=77777
+T28 parse_ttl in=9999999999 r=0 err=- ttl=9999999999
+T29 parse_ttl in=1x r=-1 err=22 ttl=77777
+T30 parse_ttl in=h r=-1 err=22 ttl=77777
+T31 parse_ttl in= r=-1 err=22 ttl=77777
+T32 parse_ttl in=1H r=0 err=- ttl=3600
+T33 parse_ttl in=1D1H r=0 err=- ttl=90000
+T34 parse_ttl in=2147483647 r=0 err=- ttl=2147483647
+T35 parse_ttl in=2147483648 r=0 err=- ttl=2147483648
+T36 parse_ttl in=4294967295 r=0 err=- ttl=4294967295
+T37 parse_ttl in=4294967296 r=0 err=- ttl=4294967296
+T38 parse_ttl in=1.5h r=-1 err=22 ttl=77777
+T39 parse_ttl in=007 r=0 err=- ttl=7
+T40 parse_ttl in=1s r=0 err=- ttl=1
+T41 parse_ttl in=1m30s r=0 err=- ttl=90
+T42 parse_ttl in=2w3d4h5m6s r=0 err=- ttl=1483506
+T43 parse_ttl in=1mo r=-1 err=22 ttl=77777
+T44 parse_ttl in=0x10 r=-1 err=22 ttl=77777
+T45 parse_ttl in=99999999999999999999 r=0 err=- ttl=7766279631452241919
+T46 datetosecs in=19700101000000 secs=0 err=1
+T47 datetosecs in=20261216000000 secs=1797379200 err=0
+T48 datetosecs in=20260230000000 secs=1772409600 err=0
+T49 datetosecs in=20261301000000 secs=0 err=1
+T50 datetosecs in=20261216235960 secs=0 err=1
+T51 datetosecs in=19691231235959 secs=0 err=1
+T52 datetosecs in= secs=0 err=1
+T53 datetosecs in=20261216 secs=0 err=1
+T54 datetosecs in=99991231235959 secs=4294197631 err=0
+T55 datetosecs in=00000101000000 secs=0 err=1
+T56 datetosecs in=abcdefghijklmn secs=0 err=1
+T57 datetosecs in=20260229000000 secs=1772323200 err=0
+T58 datetosecs in=20240229000000 secs=1709164800 err=0
+T59 datetosecs in=2026121600000 secs=0 err=1
+T60 datetosecs in=202612160000000 secs=0 err=1
+N01 ntol r=17 err=- hex=03777777076578616d706c6503636f6d00
+N02 ntol r=-1 err=40 hex=-
+N03 ntol r=-1 err=40 hex=-
+N04 ntol r=-1 err=40 hex=-
+N05 ntol r=-1 err=40 hex=-
+N06 ntol r=1 err=- hex=00
+N07 pton2 s=example.com r=0 err=- dstlen=13 hex=076578616d706c6503636f6d00
+N08 pton2 s=example.com. r=1 err=- dstlen=13 hex=076578616d706c6503636f6d00
+N09 pton2 s= r=0 err=- dstlen=1 hex=00
+N10 pton2 s=. r=1 err=- dstlen=1 hex=00
+N11 pton2 s=a..b r=-1 err=40 dstlen=9999 hex=-
+N12 pton2 s=abc\ r=0 err=- dstlen=5 hex=0361626300
+N13 pton2 s=example.com r=-1 err=40 dstlen=9999 hex=-
+N14 unpack2 r=17 err=- dstlen=17 hex=03777777076578616d706c6503636f6d00
+N15 unpack2 r=2 err=- dstlen=5 hex=0366
+N16 unpack2 r=-1 err=40 dstlen=9999 hex=-
+N17 unpack2 r=-1 err=40 dstlen=9999 hex=-
+N18 rollback src_off=2 n=3 ptrs=null,set,set,null,null,null offs=-1,14,30,-1,-1,-1
+N19 rollback src_off=14 n=3 ptrs=set,null,set,null,null,null offs=2,-1,30,-1,-1,-1
+N20 rollback src_off=15 n=3 ptrs=set,set,null,null,null,null offs=2,14,-1,-1,-1,-1
+N21 rollback src_off=31 n=3 ptrs=set,set,set,null,null,null offs=2,14,30,-1,-1,-1
+N22 rollback src_off=14 n=6 ptrs=set,null,set,null,null,null offs=2,-1,30,-1,-1,-1
+N23 rollback src_off=14 n=0 ptrs=set,set,set,null,null,null offs=2,14,30,-1,-1,-1
+N24 dn_skipname r=17 err=-
+N25 dn_skipname r=2 err=-
+N26 dn_skipname r=2 err=-
+N27 dn_skipname r=-1 err=40
+N28 dn_skipname r=-1 err=40
+N29 nameinquery name=example.test type=1 class=1 r=1 err=-
+N30 nameinquery name=EXAMPLE.TEST type=1 class=1 r=1 err=-
+N31 nameinquery name=example.test type=28 class=1 r=0 err=-
+N32 nameinquery name=example.test type=1 class=3 r=0 err=-
+N33 nameinquery name=other.test type=1 class=1 r=0 err=-
+N34 nameinquery name=example.test. type=1 class=1 r=1 err=-
+N35 valid s=example.test dnok=1 hnok=1 mailok=1 ownok=1
+N36 valid s=exa_mple.test dnok=1 hnok=1 mailok=1 ownok=1
+N37 valid s=-bad.test dnok=1 hnok=0 mailok=1 ownok=0
+N38 valid s=bad-.test dnok=1 hnok=0 mailok=1 ownok=0
+N39 valid s=9lives.test dnok=1 hnok=1 mailok=1 ownok=1
+N40 valid s=a b.test dnok=0 hnok=0 mailok=0 ownok=0
+N41 valid s= dnok=1 hnok=1 mailok=1 ownok=1
+N42 valid s=. dnok=1 hnok=1 mailok=1 ownok=1
+N43 valid s=a..b dnok=1 hnok=1 mailok=1 ownok=1
+N44 valid s=under_score dnok=1 hnok=1 mailok=0 ownok=1
+N45 nameto s=A type=1 terr=1 class=1 cerr=0
+N46 nameto s=a type=1 terr=1 class=1 cerr=0
+N47 nameto s=AAAA type=28 terr=1 class=1 cerr=0
+N48 nameto s=bogus type=0 terr=0 class=1 cerr=0
+N49 nameto s= type=0 terr=0 class=1 cerr=0
+N50 nameto s=IN type=0 terr=0 class=1 cerr=1
+N51 samedomain a=example.com b=example.com r=1
+N52 samedomain a=EXAMPLE.com b=example.COM r=1
+N53 samedomain a=example.com b=ample.com r=0
+N54 samedomain a=badexample.com b=example.com r=0
+N55 samedomain a= b= r=1
+N56 samedomain a=. b=. r=1
+N57 samedomain a=example.com. b=example.com r=1
+N58 subdomain a=www.example.com b=example.com r=1
+N59 subdomain a=example.com b=example.com r=0
+N60 subdomain a=example.com b=www.example.com r=0
+N61 subdomain a=badexample.com b=example.com r=0
+N62 subdomain a=WWW.EXAMPLE.COM b=example.com r=1
+N63 subdomain a= b=example.com r=0
+N64 samename a=example.com b=EXAMPLE.COM r=1
+N65 samename a=example.com b=example.com. r=1
+N66 samename a=a.example b=b.example r=0
+N67 makecanon s=WWW.Example.COM r=0 err=- out=WWW.Example.COM.
+N68 makecanon s=a b.test r=0 err=- out=a b.test.
+N69 makecanon s=example.com. r=0 err=- out=example.com.
+N70 makecanon s=WWW.Example.COM r=-1 err=40 out=-
+N71 hostalias s=[] r=- dst=[] err=0
+N72 hostalias s=[.] r=- dst=[] err=0
+N73 hostalias s=[x] r=- dst=[] err=0
+C01 q=1 0=udp/41/example.test/1/1/ar1/opt512.0.32768/000001000001000000000001076578616d706c65047465737400000100010000290200000080000000 ret=57 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000001 a=192.0.2.240 opt@s3=1/0/1/4096
+C02 q=1 0=udp/41/example.test/1/1/ar1/opt512.0.32768/000001000001000000000001076578616d706c65047465737400000100010000290200000080000000 ret=57 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000001 a=192.0.2.240 opt@s3=0/0/1/4096
+C03 q=1 0=udp/30/example.test/1/1/ar0/opt0.0.0/000001000001000000000000076578616d706c6504746573740000010001 ret=57 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000001 a=192.0.2.240 opt@s3=0/0/0/4096
+C04 q=1 0=udp/30/example.test/1/1/ar0/opt0.0.0/000001000001000000000000076578616d706c6504746573740000010001 ret=57 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000001 a=192.0.2.240 opt@s3=3/0/0/4096
+C05 q=1 0=udp/30/example.test/1/1/ar0/opt0.0.0/000001000001000000000000076578616d706c6504746573740000010001 ret=57 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000001 a=192.0.2.240 opt@s3=15/0/0/4096
+C06 q=1 0=udp/30/example.test/1/1/ar0/opt0.0.0/000001000001000000000000076578616d706c6504746573740000010001 ret=57 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000001 a=192.0.2.240 opt@s3=255/0/0/4096
+C07 q=1 0=udp/30/example.test/1/1/ar0/opt0.0.0/000001000001000000000000076578616d706c6504746573740000010001 ret=57 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000001 a=192.0.2.240 opt@s3=1/1/0/4096
+C08 q=1 0=udp/30/example.test/1/1/ar0/opt0.0.0/000001000001000000000000076578616d706c6504746573740000010001 ret=57 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000001 a=192.0.2.240 opt@s3=1/2/0/4096
+C09 q=1 0=udp/41/example.test/1/1/ar1/opt512.0.32768/000001000001000000000001076578616d706c65047465737400000100010000290200000080000000 ret=57 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000001 a=192.0.2.240 opt@s3=0/1/1/4096
+C10 q=1 0=udp/30/example.test/1/1/ar0/opt0.0.0/000001000001000000000000076578616d706c6504746573740000010001 ret=-1 errno=60 h=2 rhe=2 -
+C11 q=1 0=udp/30/example.test/1/1/ar0/opt0.0.0/000001000001000000000000076578616d706c6504746573740000010001 ret=-1 errno=0 h=1 rhe=1 -
+C12 q=1 0=udp/30/example.test/1/1/ar0/opt0.0.0/000001000001000000000000076578616d706c6504746573740000010001 ret=41 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000000 opt@s1=1/0/0/4096
+C01 q=1 0=udp/30/example.test/0/1/ar0/opt0.0.0/000001000001000000000000076578616d706c6504746573740000000001 ret=46 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000000 a=192.0.2.1
+C02 q=1 0=udp/30/example.test/255/1/ar0/opt0.0.0/000001000001000000000000076578616d706c6504746573740000ff0001 ret=46 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000000 a=192.0.2.1
+C03 q=1 0=udp/30/example.test/1/255/ar0/opt0.0.0/000001000001000000000000076578616d706c65047465737400000100ff ret=46 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000000 a=192.0.2.1
+C04 q=1 0=udp/30/example.test/1/3/ar0/opt0.0.0/000001000001000000000000076578616d706c6504746573740000010003 ret=46 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000000 a=192.0.2.1
+C05 q=1 0=udp/30/example.test/1/0/ar0/opt0.0.0/000001000001000000000000076578616d706c6504746573740000010000 ret=46 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000000 a=192.0.2.1
+C06 q=1 0=udp/17//1/1/ar0/opt0.0.0/0000010000010000000000000000010001 ret=33 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000000 a=192.0.2.1
+C07 q=1 0=udp/17//1/1/ar0/opt0.0.0/0000010000010000000000000000010001 ret=33 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000000 a=192.0.2.1
+C08 q=1 0=udp/271/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz/1/1/ar0/opt0.0.0/0000010000010000000000003f6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161613f6262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262623f6363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363633d7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a0000010001 ret=287 errno=0 h=- rhe=0 rc=0 an=1 rh=000085800001000100000000 a=192.0.2.1
+C09 q=0 ret=-1 errno=40 h=3 rhe=3 -
+C10 q=0 ret=-1 errno=40 h=3 rhe=3 -
+C11 q=1 0=udp/17//1/1/ar0/opt0.0.0/0000010000010000000000000000010001 ret=-1 errno=0 h=1 rhe=1 -
+C12 q=3 0=udp/32/x.example.test/1/1/ar0/opt0.0.0/0000010000010000000000000178076578616d706c6504746573740000010001 1=udp/36/x.sub.example.test/1/1/ar0/opt0.0.0/000001000001000000000000017803737562076578616d706c6504746573740000010001 2=udp/19/x/1/1/ar0/opt0.0.0/00000100000100000000000001780000010001 ret=-1 errno=0 h=1 rhe=1 -
+C13 q=0 ret=-1 errno=40 h=3 rhe=3 -
+C14 q=0 ret=-1 errno=40 h=3 rhe=3 -
+C15 q=0 ret=-1 errno=40 h=3 rhe=3 -
+V01 kind=1 setn=0 bufsz=8 r=0 nscount=0
+V02 kind=1 setn=1 bufsz=8 r=1 nscount=1 [0 fam=2 port=5300 addr=127.0.0.1]
+V03 kind=1 setn=3 bufsz=8 r=3 nscount=3 [0 fam=2 port=5300 addr=127.0.0.1] [1 fam=30 port=5353 addr=::1] [2 fam=2 port=5302 addr=127.0.0.3]
+V04 kind=1 setn=8 bufsz=8 r=3 nscount=3 [0 fam=2 port=5300 addr=127.0.0.1] [1 fam=30 port=5353 addr=::1] [2 fam=2 port=5302 addr=127.0.0.3]
+V05 kind=1 setn=3 bufsz=1 r=3 nscount=3 [0 fam=2 port=5300 addr=127.0.0.1] [1 fam=0 port=0 addr=-] [2 fam=0 port=0 addr=-]
+V06 kind=1 setn=3 bufsz=0 r=3 nscount=3 [0 fam=0 port=0 addr=-] [1 fam=0 port=0 addr=-] [2 fam=0 port=0 addr=-]
+V07 kind=2 setn=0 bufsz=8 r=2 nscount=2 [0 fam=2 port=5300 addr=127.0.0.1] [1 fam=30 port=5353 addr=::1]
+V08 kind=1 setn=2 bufsz=2 r=2 nscount=2 [0 fam=2 port=5300 addr=127.0.0.1] [1 fam=30 port=5353 addr=::1]
+G01 gai=0 [fam=2 addr=127.0.0.1:80 st=1 pr=6]
+G02 gai=0 [fam=2 addr=127.0.0.1:53 st=2 pr=17]
+G03 gai=0 [fam=2 addr=127.0.0.1:0 st=1 pr=6]
+G04 gai=0 [fam=2 addr=127.0.0.1:65535 st=1 pr=6]
+G05 gai=8 err=nodename nor servname provided, or not known errno=0
+G06 gai=8 err=nodename nor servname provided, or not known errno=0
+G07 gai=8 err=nodename nor servname provided, or not known errno=22
+G08 gai=0 [fam=2 addr=127.0.0.1:0 st=1 pr=6]
+G09 gai=0 [fam=30 addr=::ffff:127.0.0.1:0 st=2 pr=17] [fam=30 addr=::ffff:127.0.0.1:0 st=1 pr=6]
+G10 gai=0 [fam=30 addr=::1:0 st=2 pr=17] [fam=30 addr=::1:0 st=1 pr=6]
+G11 gai=12 err=Bad hints errno=0
+G12 gai=0 [fam=30 addr=::1:0 st=1 pr=6] [fam=2 addr=127.0.0.1:0 st=1 pr=6]
+H01 ghba=127.0.0.1 len=3 he=ok name=localhost atype=2 len=4 addr0=127.0.0.1 aliases=0
+H02 ghba=::1 len=4 he=ok name=localhost atype=30 len=16 addr0=::1 aliases=0
+H03 ghba=127.0.0.1 len=16 he=ok name=localhost atype=2 len=4 addr0=127.0.0.1 aliases=0
+H04 ghba=::1 len=16 he=ok name=localhost atype=30 len=16 addr0=::1 aliases=0
+H05 ghbn2 af=30 name=broadcasthost he=null h_errno=1
+H06 ghbn2 af=2 name=broadcasthost he=ok name=broadcasthost atype=2 len=4 addr0=255.255.255.255 aliases=0

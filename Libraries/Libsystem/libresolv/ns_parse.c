@@ -103,7 +103,12 @@ ns_initparse(const u_char *msg, int msglen, ns_msg *handle) {
 	const u_char *eom = msg + msglen;
 	int i;
 
+#ifdef __RAVYNOS__
+	/* host probe: failed initparse leaves zeroed counts/flags. */
+	memset(handle, 0, sizeof *handle);
+#else
 	memset(handle, 0x5e, sizeof *handle);
+#endif
 	handle->_msg = msg;
 	handle->_eom = eom;
 	if (msg + NS_INT16SZ > eom)
