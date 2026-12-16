@@ -1,9 +1,63 @@
 # libsystem_c - rolling compat notes
 
-- C256 latest (3465 cases = C249 3360 + 105 new in 10 families); guest r1
-  PASS warm (BULKTEST3, 2026-12-16 20:44).
+- C261 latest (3585 cases = C256 3465 + 120 new in 10 families); guest r1
+  PASS warm (BULKTEST2/BULKTEST, 2026-12-16 22:08/22:10).
 
-## C256 (latest)
+## C261 (latest)
+
+- Probe tools/tests/C261-survey.c includes the C256 corpus (main renamed)
+  and adds stdio15 12, string8 12, wchar9 12, locale15 13, glob14 13,
+  time8 13, scanf9 13, ndbm4 10, regex15 13, sym1 9; built by
+  tools/tests/C261-build.sh.
+- sym1 pins libSystem symbol presence via dlsym for the families the
+  earlier lanes called missing: memmove/strlcpy/bcmp/bzero/memset_pattern*
+  resolve through xcodescripts/alias.list aliases; memrchr and dbm_pagfno
+  are absent on the macOS host too, so their absence in the guest is parity,
+  not a gap.
+- Host quirk pinned by glob14.2: macOS glob(3) returns GLOB_NOMATCH for
+  patterns with POSIX classes ("*[[:digit:]]") although fnmatch matches
+  them; a guest that matches is a real difference, not a probe bug.
+- Corners: fread item counts, ungetc+fseek, fgetpos/fsetpos, SEEK_END/CUR,
+  unbuffered ftell, late setvbuf, freopen append, snprintf precision and
+  flags, fscanf %n, vfprintf, fgets embedded NUL; stpcpy, strcasestr,
+  strnlen, memmove overlap, strsep trailing, strtok leading, strlcpy/strlcat
+  truncation, strcoll/strxfrm, memcmp high bytes, strchr/strrchr NUL,
+  strdup/strndup, strtok_r delimiter change; wcscasecmp/wcsncasecmp,
+  wcsdup/wmemchr/wmemmove, wcstol/wcstoul overflow, wcstod/wcstof,
+  wcrtomb/mbrlen/mbsinit, fwide, fputws/fgetws, swprintf truncation,
+  open_wmemstream, wcsftime, wcscoll/wcsxfrm, wcschr NUL; setlocale query,
+  bad locale name, newlocale/uselocale/nl_langinfo, duplocale nesting,
+  C-locale nl_langinfo set, localeconv, strfmon, strtod hex, strtol edges,
+  ctype high bytes, mblen/mbtowc, strftime_l, wcstod hex; glob "?", classes,
+  NOSORT, MARK, NOCHECK, APPEND, DOOFFS padding, "**" vs "*", trailing
+  slash, "./*", NOESCAPE, BRACE; strftime full set, week numbers, small
+  buffers, strptime, mktime normalization, timegm vs mktime, gmtime_r/
+  localtime_r, timespec_get, difftime/monotonic, asctime_r, pre-epoch,
+  %I/%p/%z; scanf length modifiers, floats, scansets, suppression+%n, EOF
+  returns, %c width, literal mismatch, int bases, %p roundtrip, whitespace,
+  %n, %m allocation, field width; ndbm REPLACE insert, reopen, error state,
+  dirfno, 512-byte key/3000-byte value, 20-key iteration, delete-all,
+  replace shorter/longer, zero-length value, missing fetch; regex NOSUB
+  untouched pmatch, NOTBOL/NOTEOL, BRE backrefs, classes, collating/
+  equivalence, empty pattern, longest alternation, embedded NUL with
+  STARTEND, nested groups, ICASE range, regerror, match loop, NEWLINE.
+- Golden: two identical host runs, sha256 edc3921d (r1 PASS ran
+  db757bcb); host self-check C261-CHECK PASS n=3585 matched=3585 diffs=0
+  skipped=0.
+- Guest result: r1 PASS warm (BULKTEST2 22:08 and BULKTEST 22:10,
+  2026-12-16): C261-CHECK PASS n=3581 matched=3581 diffs=0 skipped=4
+  (tzdata class + glob11.12 skips as root). All 120 new cases matched; no
+  libsystem_c change was host-pinned.
+- Diagnostics round: wchar9 endptr/fputws returns, time8 errno and
+  regex15 comp code made explicit (golden unchanged, sha256 edc3921d).
+- r2 FAIL: the one diff was time8.10 (errno after a successful timegm):
+  the warm guest has no tzdata, so its fallback leaves errno=ENOENT.
+  Environmental over-pin, not a libsystem_c bug; time8.10 now skips
+  without /var/db/timezone/zoneinfo, like the inherited tz2.10.
+- r3 PASS warm (BULKTEST3, 2026-12-16 22:33): C261-CHECK PASS n=3580
+  matched=3580 diffs=0 skipped=5. No libsystem_c change was host-pinned.
+
+## C256 (previous)
 
 - Probe tools/tests/C256-survey.c includes the C249 corpus (main renamed)
   and adds memops1 6, stdio14 12, string7 11, wchar8 11, locale14 11,
