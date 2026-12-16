@@ -1,7 +1,28 @@
 # libsystem_info - rolling compat notes
 
-- C258 (248 host-pinned lines) is the latest; C254 (222 lines) came before it,
-  C250 (199) before that, C143 (115) before that.
+- C263 (223 host-pinned lines) is the latest; C258 (248) came before it,
+  C254 (222) before that, C250 (199), C143 (115).
+- C263 probe tools/tests/C263-infoprobe.c, harness tools/tests/C263-build.sh,
+  golden tools/tests/C263-infoprobe.host.txt (two identical host runs, sha
+  aeedf580). SYSROOT build/sysroot-C263.
+- C263 groups: R resolver wire via res_nquery/res_nsend against a local
+  UDP+TCP listener (EDNS0 OPT size/version/DO, TC truncation fallback to
+  TCP, retry after a dropped datagram, SERVFAIL retry, NXDOMAIN, RES_USEVC,
+  RD bit, FORMERR+EDNS0 retry, res_nsend); N legacy netdb iterators; P
+  getpwent/getgrent + getpw*_r/getgr*_r ERANGE (min buffer, one short); H
+  HOSTALIASES edges (host reference ignores it); A getaddrinfo NULL
+  node/service, odd hints, fd-exhaustion path, async SPI EAI_SYSTEM entry;
+  S full gai_strerror sweep [-70000,70000]; I if_indextoname bounds,
+  if_nametoindex edges, freeifaddrs(NULL); G setnetgrent/getnetgrent/
+  innetgr.
+- Known environment gap: the guest image has no /etc/networks (macOS ships
+  loopback 127), so N22netbyname/N24netent differ in the guest; the checker
+  reports them as a NOTE, never a silent pass. No libsystem_info bug.
+- C263 r1 (warm, BULKTEST): FAIL line 72/74/189 because the staged probe and
+  golden were stale relative to the source (checker note for N22/N24 not in
+  the binary; A29 golden had errno from an older emit). Rebuilt golden from
+  two identical host runs, restaged, r2 PASS twice (warm, BULKTEST2/3):
+  PASS 223 notes=2, only N22netbyname/N24netent. No lib bug, no code change.
 - C258 probe tools/tests/C258-infoprobe.c, harness tools/tests/C258-build.sh,
   golden tools/tests/C258-infoprobe.host.txt (two identical host runs, sha
   951f6177). SYSROOT build/sysroot-C258.
