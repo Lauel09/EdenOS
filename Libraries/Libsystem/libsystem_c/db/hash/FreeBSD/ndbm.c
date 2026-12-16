@@ -130,6 +130,7 @@ dbm_firstkey(db)
 	status = (db->seq)(db, &dbtretkey, &dbtretdata, R_FIRST);
 	if (status) {
 		dbtretkey.data = NULL;
+		dbtretkey.size = 0;
 		htab->nextkey_eof = 1;
 	} else
 		htab->nextkey_eof = 0;
@@ -152,12 +153,14 @@ dbm_nextkey(db)
 	DBT dbtretkey, dbtretdata;
 	HTAB *htab = (HTAB *)(db->internal);
 
-	if (htab->nextkey_eof)
+	if (htab->nextkey_eof) {
 		dbtretkey.data = NULL;
-	else {
+		dbtretkey.size = 0;
+	} else {
 		status = (db->seq)(db, &dbtretkey, &dbtretdata, R_NEXT);
 		if (status) {
 			dbtretkey.data = NULL;
+			dbtretkey.size = 0;
 			htab->nextkey_eof = 1;
 		}
 	}
