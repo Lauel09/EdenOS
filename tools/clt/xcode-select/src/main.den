@@ -184,14 +184,21 @@ fn switch_path(orig: string) {
     link := link_path()
     _ := fs.mkdir_all(path.of(link).parent().str())
     _ := fs.remove(link)
-    fs.link(dev, link) or _ {
-        os.exit(1)
+    fs.link(dev, link) or e {
+        fail1("cannot create {link}: {e}")
     }
 }
 
 fn reset_path() {
     require_root("--reset must be run as root (e.g. `sudo xcode-select --reset`).")
-    _ := fs.remove(link_path())
+    link := link_path()
+    info := fs.stat(link) or _ { return }
+    if info.kind == .Folder {
+        fail1("cannot remove {link}: is a directory")
+    }
+    fs.remove(link) or e {
+        fail1("cannot remove {link}: {e}")
+    }
 }
 
 fn version_cmp(a: string, b: string) -> int {
@@ -529,7 +536,7 @@ fn switch_version(v: string) {
         if info.kind == .Folder {
             fail1("{link} is not a versioned install; use -s {dir}")
         }
-        _ := fs.remove(link)
+        fs.remove(link) or e { fail1("cannot replace {link}: {e}") }
     }
     fs.link(dir, link) or e { fail1("cannot activate {dir}: {e}") }
     print("xcode-select: switched to Command Line Tools {want}")

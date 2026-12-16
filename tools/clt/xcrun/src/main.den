@@ -315,6 +315,20 @@ fn chosen_sdk(devdir: string, sdkname: string) -> string {
     return default_sdk(devdir)
 }
 
+fn sdk_requested(sdkname: string) -> string {
+    if !sdkname.is_empty() {
+        return sdkname.clone()
+    }
+    return env_or_empty("SDKROOT")
+}
+
+fn sdk_located(devdir: string, requested: string) -> bool {
+    if requested.is_empty() || requested.contains("/") {
+        return true
+    }
+    return named_sdk(sdk_dirs(devdir), requested) != None
+}
+
 fn report_bad_sdk(sdkname: string) {
     if sdkname.is_empty() {
         return
@@ -322,19 +336,35 @@ fn report_bad_sdk(sdkname: string) {
     eprint("xcrun: error: SDK \"{sdkname}\" cannot be located")
 }
 
+fn display_sdk_path(sdk: string) -> string {
+    if sdk.starts_with("/") {
+        return sdk.clone()
+    }
+    return path.join(os.cwd(), sdk)
+}
+
+fn has_settings(sdk: string) -> bool {
+    return fs.exists(path.join(sdk, "SDKSettings.json")) || fs.exists(path.join(sdk, "SDKSettings.plist"))
+}
+
 fn show_item(item: string, devdir: string, sdkname: string) {
-    if !sdkname.is_empty() && !sdkname.contains("/") && sdk_from_name(devdir, sdkname) == None {
-        eprint("xcrun: error: SDK \"{sdkname}\" cannot be located")
-        eprint("xcrun: error: SDK \"{sdkname}\" cannot be located")
-        cwd := os.cwd()
-        eprint("xcrun: error: Failed to open property list '{path.join(cwd, sdkname)}/SDKSettings.plist'")
-        eprint("xcrun: error: unable to lookup item '{item}' in SDK '{sdkname}'")
+    requested := sdk_requested(sdkname)
+    if !sdk_located(devdir, requested) {
+        eprint("xcrun: error: SDK \"{requested}\" cannot be located")
+        eprint("xcrun: error: SDK \"{requested}\" cannot be located")
+        if item == "Path" || item == "SDKVersion" {
+            shown := display_sdk_path(requested)
+            eprint("xcrun: error: Failed to open property list '{shown}/SDKSettings.plist'")
+        }
+        eprint("xcrun: error: SDK \"{requested}\" cannot be located")
+        eprint("xcrun: error: unable to lookup item '{item}' in SDK '{requested}'")
         os.exit(1)
     }
     sdk := chosen_sdk(devdir, sdkname)
     if item == "Path" {
-        if !sdkname.is_empty() && sdkname.contains("/") && !fs.exists(path.join(sdk, "SDKSettings.json")) && !fs.exists(path.join(sdk, "SDKSettings.plist")) {
-            eprint("xcrun: error: Failed to open property list '{sdk}/SDKSettings.plist'")
+        if !has_settings(sdk) {
+            shown := display_sdk_path(sdk)
+            eprint("xcrun: error: Failed to open property list '{shown}/SDKSettings.plist'")
         }
         print(sdk)
         os.exit(0)
@@ -353,6 +383,11 @@ fn show_item(item: string, devdir: string, sdkname: string) {
             print(v)
             os.exit(0)
         }
+        if !has_settings(sdk) {
+            shown := display_sdk_path(sdk)
+            eprint("xcrun: error: Failed to open property list '{shown}/SDKSettings.plist'")
+        }
+        eprint("xcrun: error: unable to read SDK settings for '{sdk}'")
         eprint("xcrun: error: unable to lookup item 'ProductBuildVersion' in SDK '{sdk}'")
         os.exit(1)
     }
@@ -549,6 +584,9 @@ fn find_in_path(name: string) -> Option[string] {
 }
 
 fn find_tool(ctx: Ctx, name: string) -> Option[string] {
+    if name == "xcrun" {
+        return None
+    }
     if name.contains("/") {
         if is_file_exec(name) {
             return name.clone()
@@ -751,6 +789,9 @@ fn main() {
     use_cache := !cli.no_cache && !env_flag("xcrun_nocache")
     if cli.kill_cache {
         _ := fs.remove(cache)
+        if cli.tool.is_empty() && !cli.has_action {
+            os.exit(0)
+        }
     }
 
     tcname := toolchain_name(cli.toolchain)
@@ -795,8 +836,9 @@ fn main() {
         usage()
         os.exit(64)
     }
-    if !cli.sdkname.is_empty() && sdk_from_name(devdir, cli.sdkname) == None {
-        report_bad_sdk(cli.sdkname)
+    requested := sdk_requested(cli.sdkname)
+    if !requested.is_empty() && !requested.contains("/") && sdk_from_name(devdir, requested) == None {
+        report_bad_sdk(requested)
     }
     ctx := Ctx{
         devdir: devdir.clone(),
