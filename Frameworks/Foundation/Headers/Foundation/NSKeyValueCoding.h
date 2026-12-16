@@ -35,4 +35,8 @@ FOUNDATION_EXPORT NSString *const NSUndefinedKeyException;
 
 - (id)mutableArrayValueForKey:(id)key;
 - (id)mutableArrayValueForKeyPath:(id)keyPath;
+- (id)mutableSetValueForKey:(id)key;
+- (id)mutableSetValueForKeyPath:(id)keyPath;
+- (id)mutableOrderedSetValueForKey:(id)key;
+- (id)mutableOrderedSetValueForKeyPath:(id)keyPath;
 @end

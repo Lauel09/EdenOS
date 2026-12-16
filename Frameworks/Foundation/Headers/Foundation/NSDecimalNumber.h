@@ -14,7 +14,38 @@ FOUNDATION_EXPORT NSString *const NSDecimalNumberUnderflowException;
 FOUNDATION_EXPORT NSString *const NSDecimalNumberOverflowException;
 FOUNDATION_EXPORT NSString *const NSDecimalNumberExactnessException;
 
+@class NSDecimalNumber;
+
 @protocol NSDecimalNumberBehaviors
+- (NSRoundingMode)roundingMode;
+- (short)scale;
+- (NSDecimalNumber *)exceptionDuringOperation:(SEL)operation error:(NSCalculationError)error leftOperand:(NSDecimalNumber *)leftOperand rightOperand:(NSDecimalNumber *)rightOperand;
+@end
+
+@class NSDecimalNumberHandler;
+
+@interface NSDecimalNumberHandler : NSObject <NSDecimalNumberBehaviors> {
+    short _scale;
+    NSRoundingMode _roundingMode;
+    BOOL _raiseOnExactness;
+    BOOL _raiseOnOverflow;
+    BOOL _raiseOnUnderflow;
+    BOOL _raiseOnDivideByZero;
+}
+
++ (NSDecimalNumberHandler *)defaultDecimalNumberHandler;
++ (NSDecimalNumberHandler *)decimalNumberHandlerWithRoundingMode:(NSRoundingMode)roundingMode scale:(short)scale raiseOnExactness:(BOOL)exact raiseOnOverflow:(BOOL)overflow raiseOnUnderflow:(BOOL)underflow raiseOnDivideByZero:(BOOL)divideByZero;
+
+- initWithRoundingMode:(NSRoundingMode)roundingMode scale:(short)scale raiseOnExactness:(BOOL)exact raiseOnOverflow:(BOOL)overflow raiseOnUnderflow:(BOOL)underflow raiseOnDivideByZero:(BOOL)divideByZero;
+
+- (NSRoundingMode)roundingMode;
+- (short)scale;
+- (BOOL)raiseOnExactness;
+- (BOOL)raiseOnOverflow;
+- (BOOL)raiseOnUnderflow;
+- (BOOL)raiseOnDivideByZero;
+- (NSDecimalNumber *)exceptionDuringOperation:(SEL)operation error:(NSCalculationError)error leftOperand:(NSDecimalNumber *)leftOperand rightOperand:(NSDecimalNumber *)rightOperand;
+
 @end
 
 @interface NSDecimalNumber : NSNumber {

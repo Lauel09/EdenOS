@@ -50,7 +50,7 @@
     if (endDate == nil)
         [NSException raise:NSInternalInconsistencyException format:@"Invalid parameter not satisfying: endDate != nil"];
     if ([endDate compare:startDate] == NSOrderedAscending)
-        [NSException raise:NSInternalInconsistencyException format:@"Invalid parameter not satisfying: endDate >= startDate"];
+        [NSException raise:NSGenericException format:@"Start date cannot be later in time than end date!"];
     self = [super init];
     if (self) {
         _startDate = [startDate copy];

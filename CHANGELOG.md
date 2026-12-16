@@ -1,3 +1,5 @@
+## 2026-12-16 - F155 gate PASS: Foundation breadth 28 (json3-tld/serialization, pred3 functions/expressions, kvc3 search order and proxies, decimal3 behavior/locale, cal3 ISO week, locale3 components, number3 factory promotion; fixes NSKeyValueCoding setArgument &ioValue/&outError, Foundation promoted d565639a; warm F155-gate 1/1, F152/F150 regression diff=0)
+
 ## 2026-12-16 - C237 gate PASS: libxpc breadth 27 (307 golden lines, 15 new groups / 269 cases: serializer wire types INT64_MIN/UINT64_MAX, 511-deep arrays, duplicate keys, NaN/inf/-0.0, xpc_data NUL hash, deep equal/hash/copy, dict NULL removes, shmem copy/hash/write, string numerics, error hash matrix, session missing service, count getters on wrong types; host diff 297/297; warm C237-DIFF pass=297 known=1; libxpc xpc_array_set_value traps past end like Apple)
 
 ## 2026-12-16 - C236 gate PASS: libsystem_c breadth 16 (3166 golden lines, 206 new in 20 families: stdio11 scanf5 wchar5 locale11 iconv11 regex12 glob10 fts9 sort10 search6 str5 wcs6 vis5 conf4 spawn5 time4 math4 asl11 pwdgrp8 env5; host --check PASS n=3166 diffs=0; warm PASS probes 1/1; probe-only, no library change)

@@ -1,0 +1,210 @@
+== json3-tld
+tldNormal in=[{"a":1}] -> ok {a=1;} kind=dict
+tldBarePair in=["a":1] -> ok {a=1;} kind=dict
+tldTwoPairs in=["a":1,"b":2] -> ok {a=1;b=2;} kind=dict
+barePairNoOpt in=["a":1] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+tldArray in=[[1,2]] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+tldNumber in=[123] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+tldString in=["hi"] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+tldEmptyDict in=[{}] -> ok {} kind=dict
+tldEmpty in=[] -> ok {} kind=dict
+tldOpenBrace in=[{] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+tldNested in=["a":[1,{"x":true}]] -> ok {a=[1;{x=1;};];} kind=dict
+tldMut in=["a":1] -> ok {a=1;} kind=dict
+fragNum in=[123] -> ok 123 kind=number
+fragStr in=["s"] -> ok s kind=string
+fragBool in=[true] -> ok 1 kind=number
+fragNull in=[null] -> ok <null> kind=null
+fragArrWs in=[  [1]  ] -> ok [1;] kind=array
+== json3-stream
+validDict=1 validArr=1 validStr=0 validNan=0 validDate=0 validBadKey=0 validNullLeaf=1
+streamRead={s=[1;2;];} errNil=1
+streamWrite n=13 data=[{"a":1,"b":2}] errNil=1
+nilStreamRead EXC NSInvalidArgumentException: *** +[NSJSONSerialization JSONObjectWithStream:options:error:]: stream parameter is nil
+nilStreamWrite EXC NSInvalidArgumentException: *** +[NSJSONSerialization writeJSONObject:toStream:options:error:]: stream is not open for writing
+surrogateWrite=[(nil)]
+surrogateErr domain=NSCocoaErrorDomain code=3852 desc=[The data couldn’t be written because of an error in the content of the data.]
+numWrite=[[1e+20,9.9999999999999995e-08,0.0001,-0,123456789.12345679,18446744073709551615,1.5,true,false]]
+numErr=(nil)
+streamFrag=42 kind=number
+== pred3-fns
+fn [sum:] -> 6(t=q) desc=[sum:({1, 2, 3})]
+fn [average:] -> 2(t=d) desc=[average:({1, 2, 3})]
+fn [average:] EXC NSInvalidArgumentException: Invoked mathematical function with bad collection parameter.
+fn [count:] -> 3(t=q) desc=[count:({"a", "b", "c"})]
+fn [count:] EXC NSInvalidArgumentException: Invoked count with non-collection parameter.
+fn [min:] -> 1(t=q) desc=[min:({3, 1, 2})]
+fn [max:] -> 3(t=q) desc=[max:({3, 1, 2})]
+fn [min:] EXC NSInvalidArgumentException: Invoked min with empty collection.
+fn [median:] -> 2(t=i) desc=[median:({3, 1, 2})]
+fn [median:] -> 2(t=q) desc=[median:({4, 1, 3, 2})]
+fn [median:] EXC NSRangeException: *** -[__NSArray0 objectAtIndex:]: index 18446744073709551615 beyond bounds for empty array
+fn [mode:] -> [3(t=i);] desc=[mode:({1, 2, 2, 3, 3, 3})]
+fn [stddev:] -> 1.414213562373095(t=d) desc=[stddev:({1, 2, 3, 4, 5})]
+fn [abs:] -> 3.5(t=d) desc=[abs:(-3.5)]
+fn [sqrt:] -> 4(t=d) desc=[sqrt:(16)]
+fn [log:] -> 3(t=d) desc=[log:(1000)]
+fn [ln:] -> 1(t=d) desc=[ln:(2.718281828459045)]
+fn [exp:] -> 1(t=d) desc=[exp:(0)]
+fn [floor:] -> -2(t=d) desc=[floor:(-1.5)]
+fn [ceiling:] -> -1(t=d) desc=[ceiling:(-1.5)]
+fn [trunc:] -> -1(t=d) desc=[trunc:(-1.5)]
+fn [raise:toPower:] -> 1024(t=d) desc=[2 ** 10]
+fn [add:to:] -> 5(t=q) desc=[2 + 3]
+fn [from:subtract:] -> 7(t=q) desc=[10 - 3]
+fn [multiply:by:] -> 10(t=d) desc=[4 * 2.5]
+fn [divide:by:] -> 0(t=q) desc=[1 / 3]
+fn [divide:by:] -> 0(t=q) desc=[1 / 0]
+fn [modulus:by:] -> 1(t=q) desc=[modulus:by:(10, 3)]
+fn [modulus:by:] -> -1(t=q) desc=[modulus:by:(-10, 3)]
+fn [bitwiseAnd:with:] -> 8(t=q) desc=[12 & 10]
+fn [bitwiseOr:with:] -> 14(t=q) desc=[12 | 10]
+fn [bitwiseXor:with:] -> 6(t=q) desc=[12 ^ 10]
+fn [leftshift:by:] -> 32(t=q) desc=[1 << 5]
+fn [rightshift:by:] -> 64(t=q) desc=[256 >> 2]
+fn [onesComplement:] -> -6(t=q) desc=[~5]
+fn [uppercase:] -> ABC desc=[uppercase:("aBc")]
+fn [lowercase:] -> abc desc=[lowercase:("aBc")]
+fn [canonical:] -> cafe desc=[canonical:("Café")]
+fn [canonical:] -> café desc=[canonical:("Café")]
+fn [length:] -> 5(t=q) desc=[length:("hello")]
+fn [noindex:] -> 7(t=i) desc=[noindex:(7)]
+fn [nosuchfn:] EXC NSInternalInconsistencyException: nosuchfn: is not a supported method.
+fn [sum] EXC NSInternalInconsistencyException: sum is not a supported method.
+fn [count:] -> 2(t=q) desc=[count:(tags)]
+fn [sum:] -> 4(t=d) desc=[sum:(vals)]
+== pred3-expr2
+agg type=14 val=[1;20;z;] desc=[{1, age, "z"}]
+union type=5 val=(
+    1,
+    2,
+    3,
+    4
+) desc=[setA UNION setB]
+intersect type=6 val=(
+    2
+)
+minus type=7 val=(
+    1,
+    3
+)
+anyKey EXC NSInvalidArgumentException: Cannot evaluate an ANYKEY predicate in memory.  This predicate is for Spotlight use only.
+cond type=20 adult=adult minor=minor desc=[TERNARY(age > 18, "adult", "minor")]
+block type=19 val=20 args=1
+targetFn type=4 val=ALICE operandDesc=[name] desc=[FUNCTION(name, "uppercaseString")]
+targetFn2 val=hi!
+fmtExpr1 type=4 val=21 desc=[age + 1]
+fmtExpr2 val=42
+fmtExpr3 val=42 type=0 const=42
+predBlock eval=1 desc=[BLOCKPREDICATE(0xP)]
+valTrue fmt=[TRUEPREDICATE] eval=1
+valFalse fmt=[FALSEPREDICATE] eval=0
+== kvc3
+getName key=[name] -> via-getter
+isActive key=[active] -> 1
+secretIvar key=[secret] -> 42
+plainIvar key=[plain] -> 7
+selfKey key=[self] -> <KVCProbe: 0xP>
+classKey key=[class] -> KVCProbe
+plainValBefore=7 secretBefore=42
+setSecret ok secretVal=99
+setPlain ok plainVal=8
+setName ok nameKey=via-getter
+setNilPlain EXC NSInvalidArgumentException: [<KVCProbe 0xP> setNilValueForKey]: could not set nil as the value for the key plain.
+undefined key=[nosuch] EXC NSUnknownKeyException: [<KVCProbe 0xP> valueForUndefinedKey:]: this class is not key value coding-compliant for the key nosuch.
+setUndefined EXC NSUnknownKeyException: [<KVCProbe 0xP> setValue:forUndefinedKey:]: this class is not key value coding-compliant for the key nosuch.
+validateNeg ok=0 verr domain=KVCTestDomain code=77 desc=[score negative]
+validatePos ok=1 verrNil=1
+setNegScore ok score=-9
+setKeyPathChild -> kid2
+vaultGet key=[anything] -> vault:anything
+vaultSet stored=55
+nilOverride called=1 plainVal=0
+mutArr items=(
+    b,
+    c
+) count=2
+mutSet bagCount=3 has3=1
+mutOSet EXC NSUnknownKeyException: [<KVCProbe 0xP> setValue:forUndefinedKey:]: this class is not key value coding-compliant for the key orderedSet.
+itemsCount=2
+== decimal3
+defaultHandler classIsHandler=1 sameInstance=1
+roundPlain1005 -> 1.01 isNan=0
+roundDown1239 -> 1.23 isNan=0
+roundUp1231 -> 1.24 isNan=0
+roundBankers25 -> 2 isNan=0
+roundBankers35 -> 4 isNan=0
+roundDown25s0 -> 2 isNan=0
+div10by3plain2 -> 3.33 isNan=0
+div1by3exactScale2 -> 0.33 isNan=0
+divByZeroRaise EXC NSDecimalNumberDivideByZeroException: NSDecimalNumber divide by zero exception
+divByZeroNoRaise -> NaN isNan=0
+mulOverflowRaise EXC NSDecimalNumberOverflowException: NSDecimalNumber overflow exception
+mulOverflowNoRaise -> NaN isNan=0
+defaultDiv10by3 -> 3.3333333333333333333333333333333333333 isNan=0
+nilBehDiv10by3 -> 3 isNan=0
+savedDefaultClassIsHandler=1
+plainDivWithDefault=3.33
+plainDivRestoredPrefix=3
+descLocaleUS=1234567.89
+parseComma=12
+parseCommaNoGroup=42.5
+descCommaLoc=1234,5
+parseUSGroup=1
+parsePlainComma=1
+== cal3
+isoId=iso8601 firstWeekday=2 minDays=4
+iso2019-12-29 era=1 y=2019 yfw=2019 woy=52 wd=1 wdo=5 ordWoy=52 rangeWoy=1,53 minRangeWoy=1,52
+iso2019-12-30 era=1 y=2019 yfw=2020 woy=1 wd=2 wdo=5 ordWoy=53 rangeWoy=1,53 minRangeWoy=1,52
+iso2020-01-01 era=1 y=2020 yfw=2020 woy=1 wd=4 wdo=1 ordWoy=1 rangeWoy=1,53 minRangeWoy=1,52
+iso2021-01-01 era=1 y=2021 yfw=2020 woy=53 wd=6 wdo=1 ordWoy=0 rangeWoy=0,53 minRangeWoy=1,52
+iso2016-01-01 era=1 y=2016 yfw=2015 woy=53 wd=6 wdo=1 ordWoy=0 rangeWoy=0,53 minRangeWoy=1,52
+isoFromComp 2020W53-5 = 1609372800
+greg2021-01-01 era=1 y=2021 yfw=2021 woy=1 wd=6 wdo=1 ordWoy=1 rangeWoy=1,53 minRangeWoy=1,52
+greg2020-01-01 era=1 y=2020 yfw=2020 woy=1 wd=4 wdo=1 ordWoy=1 rangeWoy=1,53 minRangeWoy=1,52
+compCalendarSet=0 compTZSet=0
+manualTZDate=1609459200
+ivStart=1000 ivEnd=1500 ivDur=500
+ivContainsMid=1 ivContainsEnd=1 ivContainsBefore=0
+ivInter start=1200 dur=300
+ivDisjointNil=1
+ivEqual=1 ivDesc=[<_NSConcreteDateInterval: 0xP> (Start Date) 1970-01-01 00:16:40 +0000 + (Duration) 500.000000 seconds = (End Date) 1970-01-01 00:25:00 +0000]
+ivBadRange EXC NSGenericException: Start date cannot be later in time than end date!
+== locale3
+us.calendarId=gregorian
+us.lang=en script=(nil) country=US variant=(nil) currencyCode=USD currencySymbol=$
+us.decSep=. grpSep=, collation=standard metric=0 measureSys=U.S.
+us.id=en_US autoId=en_US currentId=en_US
+dispLang en=English de=German xx=(nil)
+dispScript Hans=Simplified Han Latn=Latin
+dispCal gregorian=Gregorian Calendar bogus=(nil)
+dispCurr USD=US Dollar EUR=Euro
+compFrom [en_US_POSIX]={kCFLocaleCountryCodeKey=US;kCFLocaleLanguageCodeKey=en;kCFLocaleVariantCodeKey=POSIX;}
+compFrom [zh_Hans_CN@collation=pinyin]={collation=pinyin;kCFLocaleCountryCodeKey=CN;kCFLocaleLanguageCodeKey=zh;kCFLocaleScriptCodeKey=Hans;}
+compFrom [de_DE@currency=EUR]={currency=EUR;kCFLocaleCountryCodeKey=DE;kCFLocaleLanguageCodeKey=de;}
+compFrom [en]={kCFLocaleLanguageCodeKey=en;}
+compFrom [fr_FR]={kCFLocaleCountryCodeKey=FR;kCFLocaleLanguageCodeKey=fr;}
+canonPOSIX=en_US_POSIX
+canonColl=zh_CN@collation=pinyin
+de lang=de country=DE id=de_DE
+posix id=en_US_POSIX currency=USD decSep=.
+== number3
+char type=c str=97 dv=97
+uchar type=s str=200 dv=200
+short type=s str=-2 dv=-2
+ushort type=i str=65000 dv=65000
+int type=i str=-123456 dv=-123456
+uint type=q str=4000000000 dv=4000000000
+long type=q str=-123456789 dv=-123456789
+ulong type=q str=123456789 dv=123456789
+llongMin type=q str=-9223372036854775808 dv=-9.2233720368547758e+18
+ullongMax type=Q str=18446744073709551615 dv=1.8446744073709552e+19
+float type=f str=1.5 dv=1.5
+doubleNegZero type=d str=-0 dv=-0
+double1e20 type=d str=1e+20 dv=1e+20
+double1e-7 type=d str=1e-07 dv=9.9999999999999995e-08
+double123 type=d str=123456789.1234568 dv=123456789.12345679
+boolYes type=c str=1 dv=1
+cmpNanVs1=-1 cmpInfVs1=1 cmpNegZeroVsZero=0
+eqIntDouble=1 hashEqIntDouble=1 eqNegZero=1 nanEqSelf=1
+decVal01Desc=0.1

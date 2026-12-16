@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSDecimalNumber.h>
+#import <Foundation/NSLocale.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSRaise.h>
 #include <stdio.h>
@@ -30,6 +31,133 @@ static const unsigned __int128 DEC_MAX_MANTISSA = (unsigned __int128)-1;
 
 static void decOverflow(void) {
     [NSException raise:NSDecimalNumberOverflowException format:@"NSDecimalNumber overflow exception"];
+}
+
+@interface NSDecimalNumber (EdenPrivate)
+- (NSDecimalNumber *)edenFreshNaN;
+- (NSDecimalNumber *)edenBehaviorResult:(id<NSDecimalNumberBehaviors>)behavior operation:(SEL)operation error:(NSCalculationError)error other:(NSDecimalNumber *)other;
+- (NSDecimalNumber *)edenApplyBehavior:(id<NSDecimalNumberBehaviors>)behavior toResult:(NSDecimalNumber *)result;
+@end
+
+@implementation NSDecimalNumberHandler
+
++ (NSDecimalNumberHandler *)defaultDecimalNumberHandler {
+    static NSDecimalNumberHandler *handler = nil;
+    if (handler == nil)
+        handler = [[NSDecimalNumberHandler alloc] initWithRoundingMode:NSRoundPlain
+                                                                 scale:NSDecimalNoScale
+                                                       raiseOnExactness:NO
+                                                        raiseOnOverflow:YES
+                                                      raiseOnUnderflow:YES
+                                                     raiseOnDivideByZero:YES];
+    return handler;
+}
+
++ (NSDecimalNumberHandler *)decimalNumberHandlerWithRoundingMode:(NSRoundingMode)roundingMode scale:(short)scale raiseOnExactness:(BOOL)exact raiseOnOverflow:(BOOL)overflow raiseOnUnderflow:(BOOL)underflow raiseOnDivideByZero:(BOOL)divideByZero {
+    return [[[NSDecimalNumberHandler alloc] initWithRoundingMode:roundingMode scale:scale
+                                                   raiseOnExactness:exact raiseOnOverflow:overflow
+                                                  raiseOnUnderflow:underflow raiseOnDivideByZero:divideByZero] autorelease];
+}
+
+- initWithRoundingMode:(NSRoundingMode)roundingMode scale:(short)scale raiseOnExactness:(BOOL)exact raiseOnOverflow:(BOOL)overflow raiseOnUnderflow:(BOOL)underflow raiseOnDivideByZero:(BOOL)divideByZero {
+    [super init];
+    _roundingMode = roundingMode;
+    _scale = scale;
+    _raiseOnExactness = exact;
+    _raiseOnOverflow = overflow;
+    _raiseOnUnderflow = underflow;
+    _raiseOnDivideByZero = divideByZero;
+    return self;
+}
+
+- (NSRoundingMode)roundingMode { return _roundingMode; }
+- (short)scale { return _scale; }
+- (BOOL)raiseOnExactness { return _raiseOnExactness; }
+- (BOOL)raiseOnOverflow { return _raiseOnOverflow; }
+- (BOOL)raiseOnUnderflow { return _raiseOnUnderflow; }
+- (BOOL)raiseOnDivideByZero { return _raiseOnDivideByZero; }
+
+- (NSDecimalNumber *)exceptionDuringOperation:(SEL)operation error:(NSCalculationError)error leftOperand:(NSDecimalNumber *)leftOperand rightOperand:(NSDecimalNumber *)rightOperand {
+    (void)operation; (void)leftOperand; (void)rightOperand;
+    switch (error) {
+        case NSCalculationDivideByZero:
+            if (_raiseOnDivideByZero)
+                [NSException raise:NSDecimalNumberDivideByZeroException format:@"NSDecimalNumber divide by zero exception"];
+            break;
+        case NSCalculationOverflow:
+            if (_raiseOnOverflow) decOverflow();
+            break;
+        case NSCalculationUnderflow:
+            if (_raiseOnUnderflow)
+                [NSException raise:NSDecimalNumberUnderflowException format:@"NSDecimalNumber underflow exception"];
+            break;
+        case NSCalculationLossOfPrecision:
+            if (_raiseOnExactness)
+                [NSException raise:NSDecimalNumberExactnessException format:@"NSDecimalNumber exactness exception"];
+            break;
+        default:
+            break;
+    }
+    return [NSDecimalNumber notANumber];
+}
+
+@end
+
+static id<NSDecimalNumberBehaviors> edenDefaultBehavior = nil;
+static NSDecimalNumberHandler *edenNilBehavior(void) {
+    static NSDecimalNumberHandler *handler = nil;
+    if (handler == nil)
+        handler = [[NSDecimalNumberHandler alloc] initWithRoundingMode:NSRoundPlain scale:0
+                                                       raiseOnExactness:NO raiseOnOverflow:YES
+                                                      raiseOnUnderflow:YES raiseOnDivideByZero:YES];
+    return handler;
+}
+
+static NSDecimalNumber *decApplyScale(unsigned __int128 mantissa, int exponent, BOOL negative, NSRoundingMode mode, short scale) {
+    if (scale == NSDecimalNoScale)
+        return [NSDecimalNumber makeWithMantissa128:mantissa exponent:exponent isNegative:negative];
+    int targetE = -(int)scale;
+    if (exponent < targetE) {
+        int drop = targetE - exponent;
+        unsigned __int128 q, r, divisor;
+        if (drop > 38) {
+            q = 0; r = mantissa; divisor = 0;
+            if (mantissa != 0 && mode == NSRoundUp) q = 1;
+            return [NSDecimalNumber makeWithMantissa128:q exponent:targetE isNegative:negative && q != 0];
+        }
+        divisor = 1;
+        int i;
+        for (i = 0; i < drop; i++) divisor *= 10;
+        q = mantissa / divisor;
+        r = mantissa % divisor;
+        switch (mode) {
+            case NSRoundDown:
+                break;
+            case NSRoundUp:
+                if (r != 0) q++;
+                break;
+            case NSRoundBankers: {
+                unsigned __int128 twice = r * 2;
+                if (twice > divisor || (twice == divisor && (q % 2) == 1)) q++;
+                break;
+            }
+            case NSRoundPlain:
+            default:
+                if (r * 2 >= divisor) q++;
+                break;
+        }
+        return [NSDecimalNumber makeWithMantissa128:q exponent:targetE isNegative:negative && q != 0];
+    }
+    {
+        int pad = exponent - targetE;
+        unsigned __int128 m = mantissa;
+        int i;
+        for (i = 0; i < pad; i++) {
+            if (m > DEC_MAX_MANTISSA / 10) decOverflow();
+            m *= 10;
+        }
+        return [NSDecimalNumber makeWithMantissa128:m exponent:targetE isNegative:negative && m != 0];
+    }
 }
 
 @implementation NSDecimalNumber
@@ -74,20 +202,29 @@ static void decOverflow(void) {
     BOOL inExp = NO, expNegative = NO, expOverflow = NO;
     long expValue = 0;
     NSUInteger expDigits = 0;
+    /* Host locale parsing stops at the first character that is not a digit,
+       the locale decimal separator, or an exponent marker (grouping
+       separators are not skipped). */
+    char decSep = '.';
+    id decSepObj = locale ? [locale objectForKey:NSLocaleDecimalSeparator] : nil;
+    if ([decSepObj isKindOfClass:[NSString class]] && [decSepObj length] > 0) {
+        unichar d0 = [decSepObj characterAtIndex:0];
+        if (d0 < 128) decSep = (char)d0;
+    }
     for (; *s; s++) {
         if (inExp) {
-            if (*s == '-' || *s == '+') { if (expDigits == 0) expNegative = (*s == '-'); continue; }
+            if ((*s == '-' || *s == '+') && expDigits == 0) { expNegative = (*s == '-'); continue; }
             if (*s >= '0' && *s <= '9') {
                 expDigits++;
                 if (expValue > 100000) expOverflow = YES;
                 else expValue = expValue * 10 + (*s - '0');
                 continue;
             }
-            continue;
+            break;
         }
         if (*s == 'e' || *s == 'E') { inExp = YES; continue; }
-        if (*s == '.') { fractional = YES; continue; }
-        if (*s < '0' || *s > '9') continue;
+        if (*s == decSep) { if (fractional) break; fractional = YES; continue; }
+        if (*s < '0' || *s > '9') break;
         digits++;
         if (mantissa > (DEC_MAX_MANTISSA - 9) / 10) {
             /* truncate beyond the 128-bit mantissa (host keeps 2^128-1) */
@@ -151,12 +288,22 @@ static void decOverflow(void) {
     return nan;
 }
 
+- (NSDecimalNumber *)edenFreshNaN {
+    NSDecimalNumber *n = [NSDecimalNumber makeWithMantissa128:0 exponent:0 isNegative:NO];
+    n->_nan = YES;
+    return n;
+}
+
 +(id <NSDecimalNumberBehaviors>)defaultBehavior {
-    NSUnimplementedMethod();
-    return nil;
+    if (edenDefaultBehavior == nil)
+        edenDefaultBehavior = [[NSDecimalNumberHandler defaultDecimalNumberHandler] retain];
+    return edenDefaultBehavior;
 }
 +(void)setDefaultBehavior:(id <NSDecimalNumberBehaviors>)behavior {
-    NSUnimplementedMethod();
+    if (edenDefaultBehavior != behavior) {
+        [edenDefaultBehavior release];
+        edenDefaultBehavior = [behavior retain];
+    }
 }
 
 static void decDigits(unsigned __int128 m, char *buf, size_t bufsize) {
@@ -261,16 +408,20 @@ static void decDigits(unsigned __int128 m, char *buf, size_t bufsize) {
 }
 
 -(NSDecimalNumber *)decimalNumberByRoundingAccordingToBehavior:(id <NSDecimalNumberBehaviors>)behavior {
-    /* No behavior object (or the default): host rounds to integral,
-       halfway cases away from zero (2.5 -> 3, -2.5 -> -3). */
     if (_nan) decOverflow();
-    if (_exponent >= 0) return [NSDecimalNumber makeWithMantissa128:_mantissa exponent:_exponent isNegative:_negative];
-    unsigned __int128 divisor = 1;
-    int i;
-    for (i = 0; i < -_exponent; i++) divisor *= 10;
-    unsigned __int128 q = _mantissa / divisor, r = _mantissa % divisor;
-    if (r * 2 >= divisor) q++;
-    return [NSDecimalNumber makeWithMantissa128:q exponent:0 isNegative:_negative];
+    id<NSDecimalNumberBehaviors> eff = behavior ? behavior : (id<NSDecimalNumberBehaviors>)edenNilBehavior();
+    return decApplyScale(_mantissa, _exponent, _negative, [eff roundingMode], [eff scale]);
+}
+
+- (NSDecimalNumber *)edenBehaviorResult:(id<NSDecimalNumberBehaviors>)behavior operation:(SEL)operation error:(NSCalculationError)error other:(NSDecimalNumber *)other {
+    NSDecimalNumber *r = [behavior exceptionDuringOperation:operation error:error leftOperand:self rightOperand:other];
+    if (r == [NSDecimalNumber notANumber]) return [self edenFreshNaN];
+    return r;
+}
+
+- (NSDecimalNumber *)edenApplyBehavior:(id<NSDecimalNumberBehaviors>)behavior toResult:(NSDecimalNumber *)result {
+    if (result->_nan) return result;
+    return decApplyScale(result->_mantissa, result->_exponent, result->_negative, [behavior roundingMode], [behavior scale]);
 }
 
 static unsigned __int128 decAlign(unsigned __int128 m, int shift) {
@@ -301,46 +452,75 @@ static unsigned __int128 decAlign(unsigned __int128 m, int shift) {
 }
 
 -(NSDecimalNumber *)decimalNumberByAdding:(NSDecimalNumber *)other {
-    return [self decAddOther:other flipOther:NO];
+    return [self decimalNumberByAdding:other withBehavior:[NSDecimalNumber defaultBehavior]];
 }
 
 -(NSDecimalNumber *)decimalNumberByAdding:(NSDecimalNumber *)other withBehavior:(id <NSDecimalNumberBehaviors>)behavior {
-    return [self decAddOther:other flipOther:NO];
+    id<NSDecimalNumberBehaviors> eff = behavior ? behavior : (id<NSDecimalNumberBehaviors>)edenNilBehavior();
+    NSDecimalNumber *raw = nil;
+    @try { raw = [self decAddOther:other flipOther:NO]; }
+    @catch (NSException *e) {
+        if ([[e name] isEqualToString:NSDecimalNumberOverflowException])
+            return [self edenBehaviorResult:eff operation:_cmd error:NSCalculationOverflow other:other];
+        @throw;
+    }
+    return [self edenApplyBehavior:eff toResult:raw];
 }
 
 -(NSDecimalNumber *)decimalNumberBySubtracting:(NSDecimalNumber *)other {
-    return [self decAddOther:other flipOther:YES];
+    return [self decimalNumberBySubtracting:other withBehavior:[NSDecimalNumber defaultBehavior]];
 }
 -(NSDecimalNumber *)decimalNumberBySubtracting:(NSDecimalNumber *)other withBehavior:(id <NSDecimalNumberBehaviors>)behavior {
-    return [self decAddOther:other flipOther:YES];
+    id<NSDecimalNumberBehaviors> eff = behavior ? behavior : (id<NSDecimalNumberBehaviors>)edenNilBehavior();
+    NSDecimalNumber *raw = nil;
+    @try { raw = [self decAddOther:other flipOther:YES]; }
+    @catch (NSException *e) {
+        if ([[e name] isEqualToString:NSDecimalNumberOverflowException])
+            return [self edenBehaviorResult:eff operation:_cmd error:NSCalculationOverflow other:other];
+        @throw;
+    }
+    return [self edenApplyBehavior:eff toResult:raw];
 }
 -(NSDecimalNumber *)decimalNumberByMultiplyingBy:(NSDecimalNumber *)other {
-    return [self decimalNumberByMultiplyingBy:other withBehavior:nil];
+    return [self decimalNumberByMultiplyingBy:other withBehavior:[NSDecimalNumber defaultBehavior]];
 }
 -(NSDecimalNumber *)decimalNumberByMultiplyingBy:(NSDecimalNumber *)other withBehavior:(id <NSDecimalNumberBehaviors>)behavior {
-    if (_nan || other->_nan) decOverflow();
-    if (_mantissa != 0 && other->_mantissa > DEC_MAX_MANTISSA / _mantissa) decOverflow();
-    unsigned __int128 product = _mantissa * other->_mantissa;
-    int exponent = (int)_exponent + (int)other->_exponent;
-    BOOL negative = (_negative != other->_negative);
-    while (product != 0 && product % 10 == 0) { product /= 10; exponent++; }
-    if (exponent > DEC_EXP_MAX || exponent < DEC_EXP_MIN) decOverflow();
-    return [NSDecimalNumber makeWithMantissa128:product exponent:exponent isNegative:negative && product != 0];
+    id<NSDecimalNumberBehaviors> eff = behavior ? behavior : (id<NSDecimalNumberBehaviors>)edenNilBehavior();
+    NSDecimalNumber *raw = nil;
+    @try {
+        if (_nan || other->_nan) decOverflow();
+        if (_mantissa != 0 && other->_mantissa > DEC_MAX_MANTISSA / _mantissa) decOverflow();
+        unsigned __int128 product = _mantissa * other->_mantissa;
+        int exponent = (int)_exponent + (int)other->_exponent;
+        BOOL negative = (_negative != other->_negative);
+        while (product != 0 && product % 10 == 0) { product /= 10; exponent++; }
+        if (exponent > DEC_EXP_MAX || exponent < DEC_EXP_MIN) decOverflow();
+        raw = [NSDecimalNumber makeWithMantissa128:product exponent:exponent isNegative:negative && product != 0];
+    } @catch (NSException *e) {
+        if ([[e name] isEqualToString:NSDecimalNumberOverflowException])
+            return [self edenBehaviorResult:eff operation:_cmd error:NSCalculationOverflow other:other];
+        @throw;
+    }
+    return [self edenApplyBehavior:eff toResult:raw];
 }
 -(NSDecimalNumber *)decimalNumberByDividingBy:(NSDecimalNumber *)other {
-    return [self decimalNumberByDividingBy:other withBehavior:nil];
+    return [self decimalNumberByDividingBy:other withBehavior:[NSDecimalNumber defaultBehavior]];
 }
 -(NSDecimalNumber *)decimalNumberByDividingBy:(NSDecimalNumber *)other withBehavior:(id <NSDecimalNumberBehaviors>)behavior {
+    id<NSDecimalNumberBehaviors> eff = behavior ? behavior : (id<NSDecimalNumberBehaviors>)edenNilBehavior();
     if (_nan || other->_nan) decOverflow();
     if (other->_mantissa == 0)
-        [NSException raise:NSDecimalNumberDivideByZeroException format:@"NSDecimalNumber divide by zero exception"];
+        return [self edenBehaviorResult:eff operation:_cmd error:NSCalculationDivideByZero other:other];
     int e = _exponent - other->_exponent;
     BOOL neg = (_negative != other->_negative);
-    if (_mantissa == 0)
-        return [NSDecimalNumber makeWithMantissa128:0 exponent:e isNegative:NO];
+    if (_mantissa == 0) {
+        NSDecimalNumber *rawZero = [NSDecimalNumber makeWithMantissa128:0 exponent:e isNegative:NO];
+        return [self edenApplyBehavior:eff toResult:rawZero];
+    }
     /* Long division to a 128-bit mantissa, rounded by the next digit
        (host keeps the full 2^128-1 mantissa; 1/9 prints %.17g ...109). */
-    {
+    NSDecimalNumber *raw = nil;
+    @try {
         unsigned __int128 n = _mantissa, d = other->_mantissa;
         int E = e;
         unsigned __int128 q = 0;
@@ -348,6 +528,8 @@ static unsigned __int128 decAlign(unsigned __int128 m, int shift) {
         BOOL exact = NO;
         while (n < d) { n *= 10; E--; }
         for (;;) {
+            /* Host division precision: 38 significant digits. */
+            if (digits == 38) { nextDigit = (int)(n / d); break; }
             unsigned digit = (unsigned)(n / d);
             unsigned __int128 r = n % d;
             if (q > (DEC_MAX_MANTISSA - digit) / 10) { nextDigit = (int)digit; break; }
@@ -360,8 +542,13 @@ static unsigned __int128 decAlign(unsigned __int128 m, int shift) {
         if (!exact && nextDigit >= 5) q++;
         if (q > DEC_MAX_MANTISSA) decOverflow();
         if (E > DEC_EXP_MAX || E < DEC_EXP_MIN) decOverflow();
-        return [NSDecimalNumber makeWithMantissa128:q exponent:E isNegative:neg && q != 0];
+        raw = [NSDecimalNumber makeWithMantissa128:q exponent:E isNegative:neg && q != 0];
+    } @catch (NSException *e) {
+        if ([[e name] isEqualToString:NSDecimalNumberOverflowException])
+            return [self edenBehaviorResult:eff operation:_cmd error:NSCalculationOverflow other:other];
+        @throw;
     }
+    return [self edenApplyBehavior:eff toResult:raw];
 }
 -(NSDecimalNumber *)decimalNumberByMultiplyingByPowerOf10:(int16_t)power {
     if (_nan) decOverflow();
@@ -370,24 +557,42 @@ static unsigned __int128 decAlign(unsigned __int128 m, int shift) {
     return [NSDecimalNumber makeWithMantissa128:_mantissa exponent:exponent isNegative:_negative];
 }
 -(NSDecimalNumber *)decimalNumberByMultiplyingByPowerOf10:(int16_t)power withBehavior:(id <NSDecimalNumberBehaviors>)behavior {
-    return [self decimalNumberByMultiplyingByPowerOf10:power];
+    id<NSDecimalNumberBehaviors> eff = behavior ? behavior : (id<NSDecimalNumberBehaviors>)edenNilBehavior();
+    NSDecimalNumber *raw = nil;
+    @try { raw = [self decimalNumberByMultiplyingByPowerOf10:power]; }
+    @catch (NSException *e) {
+        if ([[e name] isEqualToString:NSDecimalNumberOverflowException])
+            return [self edenBehaviorResult:eff operation:_cmd error:NSCalculationOverflow other:nil];
+        @throw;
+    }
+    return [self edenApplyBehavior:eff toResult:raw];
 }
 -(NSDecimalNumber *)decimalNumberByRaisingToPower:(NSUInteger)power {
-    return [self decimalNumberByRaisingToPower:power withBehavior:nil];
+    return [self decimalNumberByRaisingToPower:power withBehavior:[NSDecimalNumber defaultBehavior]];
 }
 -(NSDecimalNumber *)decimalNumberByRaisingToPower:(NSUInteger)power withBehavior:(id <NSDecimalNumberBehaviors>)behavior {
+    id<NSDecimalNumberBehaviors> eff = behavior ? behavior : (id<NSDecimalNumberBehaviors>)edenNilBehavior();
     if (_nan) decOverflow();
     int32_t p = (int32_t)power;
-    if (p == 0) return [NSDecimalNumber one];
+    if (p == 0) {
+        NSDecimalNumber *one = [NSDecimalNumber one];
+        return [self edenApplyBehavior:eff toResult:one];
+    }
     BOOL invert = p < 0;
     uint32_t count = invert ? (uint32_t)(-(int64_t)p) : (uint32_t)p;
     NSDecimalNumber *result = [NSDecimalNumber one];
     uint32_t i;
-    for (i = 0; i < count; i++)
-        result = [result decimalNumberByMultiplyingBy:self];
-    if (invert)
-        return [[NSDecimalNumber one] decimalNumberByDividingBy:result];
-    return result;
+    @try {
+        for (i = 0; i < count; i++)
+            result = [result decimalNumberByMultiplyingBy:self];
+        if (invert)
+            result = [[NSDecimalNumber one] decimalNumberByDividingBy:result];
+    } @catch (NSException *e) {
+        if ([[e name] isEqualToString:NSDecimalNumberOverflowException])
+            return [self edenBehaviorResult:eff operation:_cmd error:NSCalculationOverflow other:nil];
+        @throw;
+    }
+    return [self edenApplyBehavior:eff toResult:result];
 }
 
 -(NSString *)descriptionWithLocale:(NSDictionary *)locale {
@@ -422,6 +627,15 @@ static unsigned __int128 decAlign(unsigned __int128 m, int shift) {
         if (k > 0 && result[k - 1] == '.') k--;
     }
     result[k] = 0;
+    id decSepObj = locale ? [locale objectForKey:NSLocaleDecimalSeparator] : nil;
+    if ([decSepObj isKindOfClass:[NSString class]] && [decSepObj length] > 0) {
+        unichar d0 = [decSepObj characterAtIndex:0];
+        if (d0 < 128 && d0 != '.') {
+            size_t i;
+            for (i = 0; i < k; i++)
+                if (result[i] == '.') result[i] = (char)d0;
+        }
+    }
     return [NSString stringWithUTF8String:result];
 }
 

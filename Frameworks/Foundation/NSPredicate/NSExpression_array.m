@@ -27,7 +27,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    
    [result appendString:@"{"];
    for(i=0;i<count;i++)
-    [result appendFormat:@"%@%@",[_array objectAtIndex:i],(i+1<count)?@",":@""];
+    [result appendFormat:@"%@%@",[_array objectAtIndex:i],(i+1<count)?@", ":@""];
    [result appendString:@"}"];
    return result;
 }

@@ -24,6 +24,38 @@ static double _edenNumberValue(id value) {
    return [value doubleValue];
 }
 
+static BOOL _edenIsIntegerNumber(id value) {
+   if (![value isKindOfClass:[NSNumber class]]) return NO;
+   const char *t = [(NSNumber *)value objCType];
+   return t && strcmp(t, @encode(double)) != 0 && strcmp(t, @encode(float)) != 0;
+}
+
+/* Host canonical:: precomposed characters reduce to their base letters
+   (diacritics dropped) and the result is lowercased; combining marks that
+   were already decomposed in the input are kept (host probe). */
+static NSString *_edenCanonicalString(id value) {
+   NSString *s = [value isKindOfClass:[NSString class]] ? (NSString *)value : [value description];
+   NSMutableString *out = [NSMutableString stringWithCapacity:[s length] + 2];
+   NSUInteger i, n = [s length];
+   for (i = 0; i < n; i++) {
+      unichar c = [s characterAtIndex:i];
+      if (c >= 0x300 && c <= 0x36F) { [out appendFormat:@"%C", c]; continue; }
+      if (c == 0xDF || c == 0x1E9E) { [out appendString:@"s"]; continue; }
+      NSString *single = [NSString stringWithCharacters:&c length:1];
+      NSString *dec = [single decomposedStringWithCanonicalMapping];
+      if (dec != nil) {
+         NSUInteger j, m = [dec length];
+         for (j = 0; j < m; j++) {
+            unichar d = [dec characterAtIndex:j];
+            if (d < 0x300 || d > 0x36F) [out appendFormat:@"%C", d];
+         }
+      } else {
+         [out appendFormat:@"%C", c];
+      }
+   }
+   return [out lowercaseString];
+}
+
 @implementation NSExpression_function
 
 -initWithName:(NSString *)name arguments:(NSArray *)arguments {
@@ -72,7 +104,7 @@ static double _edenNumberValue(id value) {
     if([_name isEqualToString:@"sum:"])
      return allIntegers ? [NSNumber numberWithLongLong:intSum] : [NSNumber numberWithDouble:sum];
     if(n==0)
-     [NSException raise:NSInvalidArgumentException format:@"%@ requires a non-empty collection", _name];
+     [NSException raise:NSInvalidArgumentException format:@"Invoked mathematical function with bad collection parameter."];
     double mean=sum/(double)n;
     if([_name isEqualToString:@"average:"])
      return [NSNumber numberWithDouble:mean];
@@ -84,7 +116,7 @@ static double _edenNumberValue(id value) {
    if([_name isEqualToString:@"count:"]){
     if(![first isKindOfClass:[NSArray class]] && ![first isKindOfClass:[NSSet class]])
      [NSException raise:NSInvalidArgumentException format:@"Invoked count with non-collection parameter."];
-    return [NSNumber numberWithUnsignedInteger:[first count]];
+    return [NSNumber numberWithLongLong:(long long)[first count]];
    }
    if([_name isEqualToString:@"min:"] || [_name isEqualToString:@"max:"]){
     BOOL wantMin=[_name isEqualToString:@"min:"];
@@ -100,17 +132,24 @@ static double _edenNumberValue(id value) {
        best=item;
      }
     }
-    if(best==nil)
-     [NSException raise:NSInvalidArgumentException format:@"%@ requires a non-empty collection", _name];
+    if(best==nil){
+     const char *nm=[_name UTF8String]; size_t nl=strlen(nm);
+     NSString *base=(nl>0 && nm[nl-1]==':') ? [_name substringToIndex:nl-1] : _name;
+     [NSException raise:NSInvalidArgumentException format:@"Invoked %@ with empty collection.", base];
+    }
+    if([best isKindOfClass:[NSDecimalNumber class]])
+     return best;
     if([best isKindOfClass:[NSNumber class]] && strcmp([(NSNumber *)best objCType], @encode(double)) == 0)
      return [NSNumber numberWithDouble:[best doubleValue]];
+    if(_edenIsIntegerNumber(best))
+     return [NSNumber numberWithLongLong:[best longLongValue]];
     return best;
    }
    if([_name isEqualToString:@"median:"]){
     NSArray *sorted=[first sortedArrayUsingSelector:@selector(compare:)];
     NSUInteger n=[sorted count];
     if(n==0)
-     return nil;
+     [NSException raise:NSRangeException format:@"*** -[__NSArray0 objectAtIndex:]: index 18446744073709551615 beyond bounds for empty array"];
     if(n % 2 == 1)
      return [sorted objectAtIndex:(n-1)/2];
     id a=[sorted objectAtIndex:n/2-1], b=[sorted objectAtIndex:n/2];
@@ -124,8 +163,11 @@ static double _edenNumberValue(id value) {
     }
     else if(strcmp([(NSNumber *)a objCType], @encode(double))==0 && strcmp([(NSNumber *)b objCType], @encode(double))==0)
      average=([a doubleValue]+[b doubleValue])/2.0;
-    else
+    else {
+     if(_edenIsIntegerNumber(a) && _edenIsIntegerNumber(b))
+      return [NSNumber numberWithLongLong:([a longLongValue]+[b longLongValue])/2];
      average=(double)(((long long)[a doubleValue]+(long long)[b doubleValue])/2);
+    }
     return [NSNumber numberWithDouble:average];
    }
    if([_name isEqualToString:@"mode:"]){
@@ -186,8 +228,18 @@ static double _edenNumberValue(id value) {
    if([_name isEqualToString:@"add:to:"] || [_name isEqualToString:@"multiply:by:"] ||
       [_name isEqualToString:@"divide:by:"] || [_name isEqualToString:@"from:subtract:"] ||
       [_name isEqualToString:@"modulus:by:"]){
+    id second=[values count]>1?[values objectAtIndex:1]:nil;
+    if(_edenIsIntegerNumber(first) && _edenIsIntegerNumber(second)){
+     long long a=[first longLongValue], b=[second longLongValue], r=0;
+     if([_name isEqualToString:@"add:to:"]) r=a+b;
+     else if([_name isEqualToString:@"multiply:by:"]) r=a*b;
+     else if([_name isEqualToString:@"divide:by:"]) r=b!=0?a/b:0;
+     else if([_name isEqualToString:@"from:subtract:"]) r=a-b;
+     else r=b!=0?a%b:0;
+     return [NSNumber numberWithLongLong:r];
+    }
     double a=_edenNumberValue(first);
-    double b=[values count]>1?_edenNumberValue([values objectAtIndex:1]):0.0;
+    double b=second?_edenNumberValue(second):0.0;
     double r=0;
     if([_name isEqualToString:@"add:to:"]) r=a+b;
     else if([_name isEqualToString:@"multiply:by:"]) r=a*b;
@@ -196,30 +248,58 @@ static double _edenNumberValue(id value) {
     else r=(double)((long long)a % (long long)(b!=0.0?b:1.0));
     return [NSNumber numberWithDouble:r];
    }
+   if([_name isEqualToString:@"bitwiseAnd:with:"] || [_name isEqualToString:@"bitwiseOr:with:"] ||
+      [_name isEqualToString:@"bitwiseXor:with:"] || [_name isEqualToString:@"leftshift:by:"] ||
+      [_name isEqualToString:@"rightshift:by:"]){
+    long long a=[first longLongValue];
+    long long b=[values count]>1?[[values objectAtIndex:1] longLongValue]:0, r=0;
+    if([_name isEqualToString:@"bitwiseAnd:with:"]) r=a&b;
+    else if([_name isEqualToString:@"bitwiseOr:with:"]) r=a|b;
+    else if([_name isEqualToString:@"bitwiseXor:with:"]) r=a^b;
+    else if([_name isEqualToString:@"leftshift:by:"]) r=(b>=0&&b<63)?(a<<b):0;
+    else r=(b>=0&&b<63)?(a>>b):0;
+    return [NSNumber numberWithLongLong:r];
+   }
+   if([_name isEqualToString:@"onesComplement:"])
+    return [NSNumber numberWithLongLong:~[first longLongValue]];
+   if([_name isEqualToString:@"canonical:"])
+    return _edenCanonicalString(first);
    if([_name isEqualToString:@"uppercase:"])
     return [first uppercaseString];
    if([_name isEqualToString:@"lowercase:"])
     return [first lowercaseString];
    if([_name isEqualToString:@"length:"])
-    return [NSNumber numberWithUnsignedInteger:[first length]];
+    return [NSNumber numberWithLongLong:(long long)[first length]];
    if([_name isEqualToString:@"now"])
     return [NSDate date];
    if([_name isEqualToString:@"noindex:"])
     return first;
 
-   NSUnimplementedMethod();
+   [NSException raise:NSInternalInconsistencyException format:@"%@ is not a supported method.", _name];
    return nil;
 }
 
 -(NSString *)description {
+   static const struct { const char *name; const char *op; } infix[] = {
+    {"add:to:", " + "}, {"from:subtract:", " - "}, {"multiply:by:", " * "},
+    {"divide:by:", " / "}, {"bitwiseAnd:with:", " & "}, {"bitwiseOr:with:", " | "},
+    {"bitwiseXor:with:", " ^ "}, {"leftshift:by:", " << "}, {"rightshift:by:", " >> "},
+    {"raise:toPower:", " ** "}, {NULL, NULL}};
+   NSInteger i,count=[_arguments count];
+   if(count==2){
+    for(i=0;infix[i].name;i++)
+     if([_name isEqualToString:[NSString stringWithUTF8String:infix[i].name]])
+      return [NSString stringWithFormat:@"%@%s%@",[_arguments objectAtIndex:0],infix[i].op,[_arguments objectAtIndex:1]];
+   }
+   if(count==1 && [_name isEqualToString:@"onesComplement:"])
+    return [NSString stringWithFormat:@"~%@",[_arguments objectAtIndex:0]];
    NSMutableString *result=[NSMutableString string];
-   NSInteger        i,count=[_arguments count];
-      
+
    [result appendFormat:@"%@(",_name];
    for(i=0;i<count;i++)
-    [result appendFormat:@"%@%s",[_arguments objectAtIndex:i],(i+1<count)?",":""];
+    [result appendFormat:@"%@%s",[_arguments objectAtIndex:i],(i+1<count)?", ":""];
    [result appendFormat:@")"];
-   
+
    return result;
 }
 

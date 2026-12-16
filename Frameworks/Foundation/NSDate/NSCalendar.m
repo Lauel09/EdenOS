@@ -20,6 +20,43 @@ static BOOL EdenCalLeap(NSInteger year) {
    return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
 }
 
+static NSInteger EdenDaysFromCivil(NSInteger y, unsigned m, unsigned d) {
+   y -= m <= 2;
+   NSInteger era = (y >= 0 ? y : y - 399) / 400;
+   unsigned yoe = (unsigned)(y - era * 400);
+   unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+   unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+   return era * 146097 + (NSInteger)doe - 719468;
+}
+
+static void EdenCivilFromDays(NSInteger z, NSInteger *yy, unsigned *mm, unsigned *dd) {
+   z += 719468;
+   NSInteger era = (z >= 0 ? z : z - 146096) / 146097;
+   unsigned doe = (unsigned)(z - era * 146097);
+   unsigned yoe = (doe - doe/1460 + doe/36524 - doe/146096) / 365;
+   NSInteger y = (NSInteger)yoe + era * 400;
+   unsigned doy = doe - (365*yoe + yoe/4 - yoe/100);
+   unsigned mp = (5*doy + 2)/153;
+   unsigned d = doy - (153*mp + 2)/5 + 1;
+   unsigned m = mp + (mp < 10 ? 3 : -9);
+   y += (m <= 2);
+   *yy = y; *mm = m; *dd = d;
+}
+
+static NSInteger EdenWeekdayFromDays(NSInteger z) {
+   NSInteger r = ((z % 7) + 7) % 7;
+   return (int)(((r + 4) % 7) + 1);
+}
+
+static NSInteger EdenWeek1Start(NSInteger year, NSInteger firstWeekday, NSInteger minDays) {
+   NSInteger jan1 = EdenDaysFromCivil(year, 1, 1);
+   NSInteger wd = EdenWeekdayFromDays(jan1);
+   NSInteger offset = (wd - firstWeekday + 7) % 7;
+   NSInteger start0 = jan1 - offset;
+   if (7 - offset >= minDays) return start0;
+   return start0 + 7;
+}
+
 static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
    static const int monthDays[2][12] = {{31,28,31,30,31,30,31,31,30,31,30,31},
                                         {31,29,31,30,31,30,31,31,30,31,30,31}};
@@ -54,6 +91,9 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
    if([identifier isEqualToString:NSGregorianCalendar]){
     _firstWeekday=1;
     _minimumDaysInFirstWeek=1;
+   } else if([identifier isEqualToString:NSCalendarIdentifierISO8601]){
+    _firstWeekday=2;
+    _minimumDaysInFirstWeek=4;
    }
    return self;
 }
@@ -166,8 +206,13 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
     return NSMakeRange(0,60);
    if(unit==NSWeekdayCalendarUnit || unit==NSCalendarUnitWeekday)
     return NSMakeRange(1,7);
-   if(unit==NSCalendarUnitWeekOfYear && inUnit==NSCalendarUnitYear)
+   if(unit==NSCalendarUnitWeekOfYear && inUnit==NSCalendarUnitYear){
+    if([_identifier isEqualToString:NSCalendarIdentifierISO8601]){
+     NSUInteger ord = [self ordinalityOfUnit:unit inUnit:inUnit forDate:date];
+     return NSMakeRange(ord == 0 ? 0 : 1, 53);
+    }
     return NSMakeRange(1,53); /* host probe 1995-2035: {1,53} */
+   }
    NSUnimplementedMethod();
    return NSMakeRange(0,0);
 }
@@ -190,8 +235,19 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
       return (NSUInteger)((( [c weekday] - firstWeekday + 7) % 7) + 1);
    if (unit == NSCalendarUnitWeekOfMonth && inUnit == NSCalendarUnitMonth)
       return (NSUInteger)[c weekOfMonth];
-   if (unit == NSCalendarUnitWeekOfYear && inUnit == NSCalendarUnitYear)
+   if (unit == NSCalendarUnitWeekOfYear && inUnit == NSCalendarUnitYear) {
+      if ([_identifier isEqualToString:NSCalendarIdentifierISO8601]) {
+         NSInteger z = EdenDaysFromCivil([c year], (unsigned)[c month], (unsigned)[c day]);
+         NSInteger fw = _firstWeekday ? _firstWeekday : 2;
+         NSInteger minDays = _minimumDaysInFirstWeek ? _minimumDaysInFirstWeek : 4;
+         NSInteger wd = EdenWeekdayFromDays(z);
+         NSInteger monday = z - ((wd - fw + 7) % 7);
+         NSInteger week1 = EdenWeek1Start([c year], fw, minDays);
+         NSInteger ord = (monday - week1) / 7 + 1;
+         return ord < 0 ? 0 : (NSUInteger)ord;
+      }
       return (NSUInteger)[c weekOfYear];
+   }
    if (unit == NSCalendarUnitWeekday && inUnit == NSCalendarUnitWeekOfYear)
       return (NSUInteger)((( [c weekday] - firstWeekday + 7) % 7) + 1);
    if (unit == NSCalendarUnitMonth && inUnit == NSCalendarUnitYear)
@@ -221,13 +277,26 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
     [result setMinute:NSMinuteFromTimeInterval(interval)];
    if(flags&NSSecondCalendarUnit)
     [result setSecond:NSSecondFromTimeInterval(interval)];
-   if((flags&NSWeekCalendarUnit) || (flags&NSCalendarUnitWeekOfYear)) {
-    /* weekOfYear (minDaysInFirstWeek==1 formula; host probe 2020-02-29 -> 9) */
-    static const int monthDays[2][12] = {{31,28,31,30,31,30,31,31,30,31,30,31},
-                                         {31,29,31,30,31,30,31,31,30,31,30,31}};
+   if((flags&NSWeekCalendarUnit) || (flags&NSCalendarUnitWeekOfYear) || (flags&NSCalendarUnitYearForWeekOfYear)) {
     NSInteger year = NSYearFromTimeInterval(interval);
     NSInteger month = NSMonthFromTimeInterval(interval);
     NSInteger day = NSDayOfMonthFromTimeInterval(interval);
+    if ([_identifier isEqualToString:NSCalendarIdentifierISO8601]) {
+     NSInteger z = EdenDaysFromCivil(year, (unsigned)month, (unsigned)day);
+     NSInteger wd = EdenWeekdayFromDays(z);
+     NSInteger monday = z - ((wd - 2 + 7) % 7);
+     NSInteger isoYear; unsigned um, ud;
+     EdenCivilFromDays(monday + 3, &isoYear, &um, &ud);
+     NSInteger week1 = EdenWeek1Start(isoYear, 2, 4);
+     NSInteger week = (monday - week1) / 7 + 1;
+     if ((flags&NSCalendarUnitWeekOfYear) || (flags&NSWeekCalendarUnit))
+      [result setWeekOfYear:week];
+     if (flags&NSCalendarUnitYearForWeekOfYear)
+      [result setYearForWeekOfYear:isoYear];
+    } else {
+    /* weekOfYear (minDaysInFirstWeek==1 formula; host probe 2020-02-29 -> 9) */
+    static const int monthDays[2][12] = {{31,28,31,30,31,30,31,31,30,31,30,31},
+                                         {31,29,31,30,31,30,31,31,30,31,30,31}};
     BOOL leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
     NSInteger ordinal = day;
     NSInteger mi;
@@ -239,7 +308,11 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
     NSInteger offset = (jan1Weekday - firstWeekday + 7) % 7;
     NSInteger week = (ordinal - 1 - offset) / 7 + 1;
     if (week < 1) week = 1;
-    [result setWeekOfYear:week];
+    if ((flags&NSCalendarUnitWeekOfYear) || (flags&NSWeekCalendarUnit))
+     [result setWeekOfYear:week];
+    if (flags&NSCalendarUnitYearForWeekOfYear)
+     [result setYearForWeekOfYear:year];
+    }
    }
    if(flags&NSWeekdayCalendarUnit)
     [result setWeekday:NSWeekdayFromTimeInterval(interval)+1];
@@ -403,25 +476,44 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
    NSInteger second=0;
    NSInteger milliseconds=0;
    NSInteger check;
+   BOOL weekBased = NO;
 
-// FIXME: doesn't handle all components
-   
-   if((check=[components year])!=NSUndefinedDateComponent)
-    year=check;
-   if((check=[components month])!=NSUndefinedDateComponent)
-    month=check;
-   if((check=[components day])!=NSUndefinedDateComponent)
-    day=check;
+   NSInteger yfw = [components yearForWeekOfYear];
+   NSInteger woy = [components weekOfYear];
+   if (yfw != NSUndefinedDateComponent && woy != NSUndefinedDateComponent) {
+      NSInteger fw = _firstWeekday ? _firstWeekday : ([_identifier isEqualToString:NSCalendarIdentifierISO8601] ? 2 : 1);
+      NSInteger minDays = _minimumDaysInFirstWeek ? _minimumDaysInFirstWeek : ([_identifier isEqualToString:NSCalendarIdentifierISO8601] ? 4 : 1);
+      NSInteger week1 = EdenWeek1Start(yfw, fw, minDays);
+      NSInteger wd = [components weekday];
+      NSInteger offset = (wd == NSUndefinedDateComponent) ? 0 : ((wd - fw + 7) % 7);
+      NSInteger days = week1 + (woy - 1) * 7 + offset;
+      unsigned um, ud;
+      EdenCivilFromDays(days, &year, &um, &ud);
+      month = (NSInteger)um;
+      day = (NSInteger)ud;
+      weekBased = YES;
+   }
+
+   if (!weekBased) {
+      if((check=[components year])!=NSUndefinedDateComponent)
+       year=check;
+      if((check=[components month])!=NSUndefinedDateComponent)
+       month=check;
+      if((check=[components day])!=NSUndefinedDateComponent)
+       day=check;
+   }
    if((check=[components hour])!=NSUndefinedDateComponent)
     hour=check;
    if((check=[components minute])!=NSUndefinedDateComponent)
     minute=check;
    if((check=[components second])!=NSUndefinedDateComponent)
     second=check;
-    
+
    NSTimeInterval interval=NSTimeIntervalWithComponents(year,month,day,hour,minute,second,milliseconds);
 
-   interval=NSMoveIntervalFromTimeZoneToGMT(interval,_timeZone ? _timeZone : [NSTimeZone localTimeZone]);
+   id compTZ = [components timeZone];
+   NSTimeZone *tz = compTZ ? (NSTimeZone *)compTZ : (_timeZone ? _timeZone : [NSTimeZone localTimeZone]);
+   interval=NSMoveIntervalFromTimeZoneToGMT(interval,tz);
 
    return [NSDate dateWithTimeIntervalSinceReferenceDate:interval];
 }

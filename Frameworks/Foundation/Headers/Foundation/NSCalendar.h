@@ -37,6 +37,7 @@ enum {
     NSCalendarUnitSecond = kCFCalendarUnitSecond,
     NSCalendarUnitWeekOfMonth = kCFCalendarUnitWeekOfMonth,
     NSCalendarUnitWeekOfYear = kCFCalendarUnitWeekOfYear,
+    NSCalendarUnitYearForWeekOfYear = kCFCalendarUnitYearForWeekOfYear,
     NSCalendarUnitWeekday = kCFCalendarUnitWeekday,
     NSCalendarUnitWeekdayOrdinal = kCFCalendarUnitWeekdayOrdinal,
     NSCalendarUnitQuarter = kCFCalendarUnitQuarter,

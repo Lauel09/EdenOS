@@ -37,6 +37,8 @@ static void appendLiteral(NSMutableData *data, const char *s) {
     appendBytes(data, s, strlen(s));
 }
 
+static BOOL jsonWriteFailed;
+
 static void appendJSONString(NSMutableData *data, NSString *str, NSJSONWritingOptions opt) {
     appendLiteral(data, "\"");
     NSUInteger i, n = [str length];
@@ -59,18 +61,22 @@ static void appendJSONString(NSMutableData *data, NSString *str, NSJSONWritingOp
                     char u[8];
                     snprintf(u, sizeof(u), "\\u%04x", (unsigned)c);
                     appendLiteral(data, u);
-                } else if (c >= 0xD800 && c <= 0xDBFF && i + 1 < n &&
-                           [str characterAtIndex:i + 1] >= 0xDC00 &&
-                           [str characterAtIndex:i + 1] <= 0xDFFF) {
-                    unsigned long cp = 0x10000 + (((unsigned long)c - 0xD800) << 10)
-                        + ([str characterAtIndex:i + 1] - 0xDC00);
-                    char utf8[4];
-                    utf8[0] = (char)(0xF0 | (cp >> 18));
-                    utf8[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
-                    utf8[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
-                    utf8[3] = (char)(0x80 | (cp & 0x3F));
-                    appendBytes(data, utf8, 4);
-                    i++;
+                } else if (c >= 0xD800 && c <= 0xDFFF) {
+                    if (c <= 0xDBFF && i + 1 < n &&
+                        [str characterAtIndex:i + 1] >= 0xDC00 &&
+                        [str characterAtIndex:i + 1] <= 0xDFFF) {
+                        unsigned long cp = 0x10000 + (((unsigned long)c - 0xD800) << 10)
+                            + ([str characterAtIndex:i + 1] - 0xDC00);
+                        char utf8[4];
+                        utf8[0] = (char)(0xF0 | (cp >> 18));
+                        utf8[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+                        utf8[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                        utf8[3] = (char)(0x80 | (cp & 0x3F));
+                        appendBytes(data, utf8, 4);
+                        i++;
+                    } else {
+                        jsonWriteFailed = YES;
+                    }
                 } else {
                     char utf8[4];
                     unsigned len = 0;
@@ -536,6 +542,29 @@ static id jvalue(JReader *r, NSUInteger depth) {
     return nil;
 }
 
+static id jtldDict(JReader *r) {
+    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithCapacity:4];
+    for (;;) {
+        jws(r);
+        if (r->pos >= r->len) break;
+        if (r->p[r->pos] != '"') { jfail(r, @"Invalid value", r->pos); return nil; }
+        NSString *key = jstring(r);
+        if (key == nil) return nil;
+        key = [NSString stringWithString:key];
+        jws(r);
+        if (r->pos >= r->len || r->p[r->pos] != ':') { jfail(r, @"Invalid value", r->pos); return nil; }
+        r->pos++;
+        id v = jvalue(r, 1);
+        if (v == nil) return nil;
+        if ([d objectForKey:key] == nil) [d setObject:v forKey:key];
+        jws(r);
+        if (r->pos >= r->len) break;
+        if (r->p[r->pos] != ',') { jfail(r, @"Invalid value", r->pos); return nil; }
+        r->pos++;
+    }
+    return jfinishDict(r, d);
+}
+
 static void appendJSONValue(NSMutableData *data, id obj, NSJSONWritingOptions opt, NSUInteger depth) {
     if (obj == nil || [obj isKindOfClass:[NSNull class]]) {
         appendLiteral(data, "null");
@@ -652,7 +681,16 @@ static BOOL isValidJSONValue(id obj, NSUInteger depth) {
         [NSException raise:NSInvalidArgumentException
                     format:@"*** +[NSJSONSerialization dataWithJSONObject:options:error:]: Invalid top-level type in JSON write"];
     NSMutableData *data = [NSMutableData dataWithCapacity:64];
+    jsonWriteFailed = NO;
     appendJSONValue(data, obj, opt, 0);
+    if (jsonWriteFailed) {
+        if (error != NULL) {
+            NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
+                @"The data couldn\u2019t be written because of an error in the content of the data.", NSLocalizedDescriptionKey, nil];
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3852 userInfo:info];
+        }
+        return nil;
+    }
     return data;
 }
 
@@ -665,20 +703,28 @@ static BOOL isValidJSONValue(id obj, NSUInteger depth) {
     r.opt = opt;
     r.failed = NO;
     r.message = nil;
+    BOOL tld = (opt & NSJSONReadingTopLevelDictionaryAssumed) != 0;
     if (r.len == 0) {
+        if (tld) return jfinishDict(&r, [NSMutableDictionary dictionaryWithCapacity:1]);
         r.message = @"Unable to parse empty data.";
         r.failed = YES;
     } else {
         if (r.len >= 3 && r.p[0] == 0xEF && r.p[1] == 0xBB && r.p[2] == 0xBF) r.pos = 3;
         jws(&r);
-        if (r.pos >= r.len)
+        if (r.pos >= r.len) {
+            if (tld) return jfinishDict(&r, [NSMutableDictionary dictionaryWithCapacity:1]);
             jfail(&r, @"JSON text did not have any content", r.pos);
+        }
+        else if (tld) {
+            if (r.p[r.pos] != '{' && r.p[r.pos] != '"')
+                jfail(&r, @"Invalid value", r.pos);
+        }
         else if (!(opt & NSJSONReadingAllowFragments) &&
                  r.p[r.pos] != '[' && r.p[r.pos] != '{')
             jfail(&r, @"JSON text did not start with array or object and option to allow fragments not set.", 0);
     }
     if (!r.failed) {
-        id result = jvalue(&r, 0);
+        id result = (tld && r.pos < r.len && r.p[r.pos] == '"') ? jtldDict(&r) : jvalue(&r, 0);
         if (result != nil && !r.failed) {
             jws(&r);
             if (r.pos < r.len)

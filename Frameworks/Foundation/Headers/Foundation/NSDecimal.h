@@ -17,3 +17,21 @@ typedef struct {
     unsigned int _reserved:18;
     unsigned short _mantissa[8];
 } NSDecimal;
+
+/* SDK: Foundation/NSDecimal.h */
+typedef enum {
+    NSRoundPlain = 0,
+    NSRoundDown = 1,
+    NSRoundUp = 2,
+    NSRoundBankers = 3
+} NSRoundingMode;
+
+typedef enum {
+    NSCalculationNoError = 0,
+    NSCalculationLossOfPrecision = 1,
+    NSCalculationUnderflow = 2,
+    NSCalculationOverflow = 3,
+    NSCalculationDivideByZero = 4
+} NSCalculationError;
+
+#define NSDecimalNoScale 32767

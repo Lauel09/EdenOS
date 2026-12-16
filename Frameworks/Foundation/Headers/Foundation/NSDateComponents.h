@@ -26,6 +26,9 @@ enum {
     NSInteger _second;
     NSInteger _weekOfYear;
     NSInteger _nanosecond;
+    NSInteger _yearForWeekOfYear;
+    id _calendar;
+    id _timeZone;
 }
 
 - (NSInteger)era;
@@ -57,5 +60,11 @@ enum {
 - (void)setWeekOfMonth:(NSInteger)value;
 - (void)setWeekOfYear:(NSInteger)value;
 - (void)setNanosecond:(NSInteger)value;
+- (NSInteger)yearForWeekOfYear;
+- (void)setYearForWeekOfYear:(NSInteger)value;
+- (id)calendar;
+- (void)setCalendar:(id)value;
+- (id)timeZone;
+- (void)setTimeZone:(id)value;
 
 @end

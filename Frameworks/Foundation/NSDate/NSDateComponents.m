@@ -24,6 +24,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _second=NSUndefinedDateComponent;
    _weekOfYear=NSUndefinedDateComponent;
    _nanosecond=NSUndefinedDateComponent;
+   _yearForWeekOfYear=NSUndefinedDateComponent;
    return self;
 }
 
@@ -137,6 +138,39 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)setNanosecond:(NSInteger)value {
    _nanosecond=value;
+}
+
+
+-(NSInteger)yearForWeekOfYear {
+   return _yearForWeekOfYear;
+}
+
+-(void)setYearForWeekOfYear:(NSInteger)value {
+   _yearForWeekOfYear=value;
+}
+
+-(id)calendar {
+   return _calendar;
+}
+
+-(void)setCalendar:(id)value {
+   [_calendar autorelease];
+   _calendar=[value retain];
+}
+
+-(id)timeZone {
+   return _timeZone;
+}
+
+-(void)setTimeZone:(id)value {
+   [_timeZone autorelease];
+   _timeZone=[value retain];
+}
+
+-(void)dealloc {
+   [_calendar release];
+   [_timeZone release];
+   [super dealloc];
 }
 
 @end

@@ -17,6 +17,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSInvocation.h>
 #import <Foundation/NSMethodSignature.h>
 #import <Foundation/NSKeyValueObserving.h>
+#import <Foundation/NSMutableSet.h>
 #include <objc/runtime.h>
 #include <string.h>
 #include <stdio.h>
@@ -29,6 +30,47 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSKeyValueObserving-Private.h"
 
 NSString *const NSUndefinedKeyException = @"NSUnknownKeyException";
+
+@interface EdenKVCMutableSetProxy : NSObject {
+   id _proxyObject;
+   id _key;
+}
+- initWithKey:(id)key forProxyObject:(id)object;
+@end
+
+@implementation EdenKVCMutableSetProxy
+- initWithKey:(id)key forProxyObject:(id)object {
+   [super init];
+   _proxyObject = [object retain];
+   _key = [key retain];
+   return self;
+}
+- (void)dealloc { [_proxyObject release]; [_key release]; [super dealloc]; }
+- (id)_representedObject { return [_proxyObject valueForKey:_key]; }
+- (void)_mutate:(void (^)(NSMutableSet *))block {
+   id represented = [self _representedObject];
+   if ([represented isKindOfClass:[NSMutableSet class]]) {
+      block((NSMutableSet *)represented);
+   } else {
+      NSMutableSet *target = [represented mutableCopy];
+      block(target);
+      [_proxyObject setValue:target forKey:_key];
+      [target release];
+   }
+}
+- (NSUInteger)count { return [[self _representedObject] count]; }
+- (BOOL)containsObject:(id)object { return [[self _representedObject] containsObject:object]; }
+- (id)objectEnumerator { return [[self _representedObject] objectEnumerator]; }
+- (NSArray *)allObjects { return [[self _representedObject] allObjects]; }
+- (void)addObject:(id)object {
+   __block id obj = object;
+   [self _mutate:^(NSMutableSet *set) { [set addObject:obj]; }];
+}
+- (void)removeObject:(id)object {
+   __block id obj = object;
+   [self _mutate:^(NSMutableSet *set) { [set removeObject:obj]; }];
+}
+@end
 
 
 @implementation NSObject (KeyValueCoding)
@@ -84,6 +126,8 @@ NSString *const NSUndefinedKeyException = @"NSUnknownKeyException";
 			return [NSNumber numberWithChar:*(char*)value];
 		case 'C':
 			return [NSNumber numberWithUnsignedChar:*(unsigned char*)value];
+		case 'B':
+			return [NSNumber numberWithBool:*(BOOL*)value];
 		case 'q':
 			return [NSNumber numberWithLongLong:*(long long*)value];
 		case 'Q':
@@ -145,6 +189,10 @@ NSString *const NSUndefinedKeyException = @"NSUnknownKeyException";
 			return YES;
 		case 'C':
 			*(unsigned char*)buffer = [value unsignedCharValue];
+			return YES;
+
+		case 'B':
+			*(BOOL*)buffer = [value boolValue];
 			return YES;
 
         case 'q':
@@ -246,10 +294,10 @@ NSString *const NSUndefinedKeyException = @"NSUnknownKeyException";
             }
     TRY_FORMAT("_%s");
     keyname[0] = toupper(keyname[0]);
+    TRY_FORMAT("get%s");
+    TRY_FORMAT("_get%s");
     TRY_FORMAT("is%s");
     TRY_FORMAT("_is%s");
-//    TRY_FORMAT("get%s");
-//    TRY_FORMAT("_get%s");
     #undef TRY_FORMAT
 
     if ([object_getClass(self) accessInstanceVariablesDirectly]) {
@@ -360,8 +408,8 @@ NSString *const NSUndefinedKeyException = @"NSUnknownKeyException";
 		id inv=[NSInvocation invocationWithMethodSignature:[self methodSignatureForSelector:sel]];
 		[inv setSelector:sel];
 		[inv setTarget:self];
-		[inv setArgument:ioValue atIndex:2];
-		[inv setArgument:outError atIndex:3];
+		[inv setArgument:&ioValue atIndex:2];
+		[inv setArgument:&outError atIndex:3];
 		[inv invoke];
 		BOOL ret;
 		[inv getReturnValue:&ret];
@@ -375,16 +423,16 @@ NSString *const NSUndefinedKeyException = @"NSUnknownKeyException";
 }
 
 -valueForUndefinedKey:(NSString *)key {
-   [NSException raise:NSUndefinedKeyException format:@"%@: trying to get undefined key '%@'", [self className], key];
+   [NSException raise:NSUndefinedKeyException format:@"[<%s %p> valueForUndefinedKey:]: this class is not key value coding-compliant for the key %@.", class_getName(object_getClass(self)), self, key];
    return nil;
 }
 
 -(void)setValue:(id)value forUndefinedKey:(NSString *)key {
-   [NSException raise:NSUndefinedKeyException format:@"%@: trying to set undefined key '%@'", [self className], key];
+   [NSException raise:NSUndefinedKeyException format:@"[<%s %p> setValue:forUndefinedKey:]: this class is not key value coding-compliant for the key %@.", class_getName(object_getClass(self)), self, key];
 }
 
 -(void)setNilValueForKey:key {
-   [NSException raise:@"NSInvalidArgumentException"  format:@"%@: trying to set nil value for key '%@'", [self className], key];
+   [NSException raise:@"NSInvalidArgumentException"  format:@"[<%s %p> setNilValueForKey]: could not set nil as the value for the key %@.", class_getName(object_getClass(self)), self, key];
 }
 
 - (id)valueForKeyPath:(NSString*)keyPath {
@@ -479,6 +527,39 @@ NSString *const NSUndefinedKeyException = @"NSUnknownKeyException";
 		return [[self valueForKeyPath:firstPart] valueForKeyPath:rest];
 	else
 		return [[[NSKVCMutableArray alloc] initWithKey:firstPart forProxyObject:self] autorelease];
+}
+
+-(id)mutableSetValueForKey:(id)key
+{
+	return [[[EdenKVCMutableSetProxy alloc] initWithKey:key forProxyObject:self] autorelease];
+}
+
+-(id)mutableSetValueForKeyPath:(id)keyPath
+{
+	NSString* firstPart, *rest;
+	[keyPath _KVC_partBeforeDot:&firstPart afterDot:&rest];
+	if(rest)
+		return [[self valueForKeyPath:firstPart] mutableSetValueForKeyPath:rest];
+	else
+		return [self mutableSetValueForKey:firstPart];
+}
+
+-(id)mutableOrderedSetValueForKey:(id)key
+{
+	/* Host-pinned (F155 kvc3): the default implementation raises via
+	   -setValue:forUndefinedKey:. */
+	[self setValue:nil forUndefinedKey:key];
+	return nil;
+}
+
+-(id)mutableOrderedSetValueForKeyPath:(id)keyPath
+{
+	NSString* firstPart, *rest;
+	[keyPath _KVC_partBeforeDot:&firstPart afterDot:&rest];
+	if(rest)
+		return [[self valueForKeyPath:firstPart] mutableOrderedSetValueForKeyPath:rest];
+	else
+		return [self mutableOrderedSetValueForKey:firstPart];
 }
 @end
 

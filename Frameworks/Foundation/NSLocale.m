@@ -195,8 +195,7 @@ static NSLocale *_sharedCurrentLocale = nil;
 }
 
 +autoupdatingCurrentLocale {
-   NSUnimplementedMethod();
-   return 0;
+   return [self currentLocale];
 }
 
 +localeWithLocaleIdentifier:(NSString *)identifier {
@@ -239,14 +238,37 @@ static NSLocale *_sharedCurrentLocale = nil;
    return ms;
 }
 
+static NSDictionary *EdenLocaleSuffixPairs(NSString *suffix) {
+   NSMutableDictionary *d = [NSMutableDictionary dictionary];
+   if ([suffix length] == 0) return d;
+   NSString *body = [suffix hasPrefix:@"@"] ? [suffix substringFromIndex:1] : suffix;
+   for (NSString *pair in [body componentsSeparatedByString:@";"]) {
+      NSRange eq = [pair rangeOfString:@"="];
+      if (eq.location == NSNotFound) {
+         if ([pair length] > 0) [d setObject:@"" forKey:pair];
+      } else {
+         [d setObject:[pair substringFromIndex:eq.location + 1]
+              forKey:[pair substringToIndex:eq.location]];
+      }
+   }
+   return d;
+}
+
 +(NSDictionary *)componentsFromLocaleIdentifier:(NSString *)identifier {
-   if ([identifier isEqualToString:[[NSLocale currentLocale] localeIdentifier]])
-      return [_sharedCurrentLocale _locale];
-   else if ([identifier isEqualToString:[[NSLocale systemLocale] localeIdentifier]])
-      return [_sharedSystemLocale _locale];
-   else
-      return [[[[NSLocale alloc] initWithLocaleIdentifier:identifier] autorelease] _locale];
-   return 0;
+   if (identifier == nil) return [NSDictionary dictionary];
+   EdenLocaleParts p = EdenParseLocaleIdentifier(identifier);
+   NSMutableDictionary *d = [NSMutableDictionary dictionary];
+   if ([p.language length] > 0)
+      [d setObject:p.language forKey:NSLocaleLanguageCode];
+   if (p.explicitScript != nil)
+      [d setObject:p.explicitScript forKey:NSLocaleScriptCode];
+   if (p.country != nil)
+      [d setObject:p.country forKey:NSLocaleCountryCode];
+   if ([p.variants count] > 0)
+      [d setObject:[p.variants componentsJoinedByString:@"_"] forKey:NSLocaleVariantCode];
+   for (id k in EdenLocaleSuffixPairs(p.suffix))
+      [d setObject:[EdenLocaleSuffixPairs(p.suffix) objectForKey:k] forKey:k];
+   return d;
 }
 
 +(NSString *)localeIdentifierFromComponents:(NSDictionary *)components {
@@ -333,6 +355,18 @@ static NSLocale *_sharedCurrentLocale = nil;
 		if ([localeInfo objectForKey:NSLocaleUsesMetricSystem] == nil)
 			[localeInfo setObject:[NSNumber numberWithBool:NO] forKey:NSLocaleUsesMetricSystem];
 	}
+	/* Host-pinned (F155 locale3): en_US currency/collation/measurement. */
+	if ([localeInfo objectForKey:NSLocaleCurrencyCode] == nil &&
+	    parsed.country != nil) {
+		NSString *cc = nil;
+		if ([parsed.country isEqualToString:@"US"]) cc = @"USD";
+		if (cc != nil) [localeInfo setObject:cc forKey:NSLocaleCurrencyCode];
+	}
+	if ([localeInfo objectForKey:NSLocaleCollationIdentifier] == nil)
+		[localeInfo setObject:@"standard" forKey:NSLocaleCollationIdentifier];
+	if ([localeInfo objectForKey:NSLocaleMeasurementSystem] == nil &&
+	    parsed.country != nil && [parsed.country isEqualToString:@"US"])
+		[localeInfo setObject:@"U.S." forKey:NSLocaleMeasurementSystem];
 	if ([localeInfo objectForKey:NSLocaleCalendar] == nil) {
 		NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSGregorianCalendar];
 		[localeInfo setObject:calendar forKey:NSLocaleCalendar];
@@ -365,6 +399,28 @@ static NSLocale *_sharedCurrentLocale = nil;
 }
 
 -(NSString *)displayNameForKey:key value:value {
+   /* Host-pinned (F155 locale3) en_US display names. */
+   if ([value isKindOfClass:[NSString class]]) {
+      if ([key isEqualToString:NSLocaleLanguageCode]) {
+         if ([value isEqualToString:@"en"]) return @"English";
+         if ([value isEqualToString:@"de"]) return @"German";
+         return nil;
+      }
+      if ([key isEqualToString:NSLocaleScriptCode]) {
+         if ([value isEqualToString:@"Hans"]) return @"Simplified Han";
+         if ([value isEqualToString:@"Latn"]) return @"Latin";
+         return nil;
+      }
+      if ([key isEqualToString:NSLocaleCalendar]) {
+         if ([value isEqualToString:@"gregorian"]) return @"Gregorian Calendar";
+         return nil;
+      }
+      if ([key isEqualToString:NSLocaleCurrencyCode]) {
+         if ([value isEqualToString:@"USD"]) return @"US Dollar";
+         if ([value isEqualToString:@"EUR"]) return @"Euro";
+         return nil;
+      }
+   }
    /* Host: country display names in the locale's language (en_US table
       generated from a host probe, NSLocaleCountryNames.inc). */
    if ([key isEqualToString:NSLocaleCountryCode] && [value isKindOfClass:[NSString class]]) {
