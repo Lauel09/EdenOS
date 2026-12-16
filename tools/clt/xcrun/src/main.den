@@ -94,6 +94,10 @@ fn is_dir(p: string) -> bool {
     return info.kind == .Folder
 }
 
+fn is_abs(p: string) -> bool {
+    return p.starts_with("/")
+}
+
 fn is_file_exec(p: string) -> bool {
     rp := fs.real_path(p) or { return false }
     info := fs.stat(rp) or { return false }
@@ -289,27 +293,31 @@ fn default_sdk(devdir: string) -> string {
 }
 
 fn sdk_root(devdir: string, v: string) -> string {
-    if v.contains("/") || is_dir(v) {
+    if is_abs(v) {
         return v.clone()
     }
     if s := named_sdk(sdk_dirs(devdir), v) {
         return s
     }
-    return v.clone()
+    return ""
 }
 
 fn chosen_sdk(devdir: string, sdkname: string) -> string {
     if !sdkname.is_empty() {
-        if sdkname.contains("/") {
+        if is_abs(sdkname) {
             return sdkname.clone()
         }
         if s := sdk_from_name(devdir, sdkname) {
             return s
         }
+        return default_sdk(devdir)
     }
     if v := os.var("SDKROOT") {
         if !v.is_empty() {
-            return sdk_root(devdir, v)
+            s := sdk_root(devdir, v)
+            if !s.is_empty() {
+                return s
+            }
         }
     }
     return default_sdk(devdir)
@@ -323,7 +331,7 @@ fn sdk_requested(sdkname: string) -> string {
 }
 
 fn sdk_located(devdir: string, requested: string) -> bool {
-    if requested.is_empty() || requested.contains("/") {
+    if requested.is_empty() || is_abs(requested) {
         return true
     }
     return named_sdk(sdk_dirs(devdir), requested) != None
@@ -340,7 +348,7 @@ fn display_sdk_path(sdk: string) -> string {
     if sdk.starts_with("/") {
         return sdk.clone()
     }
-    return path.join(os.cwd(), sdk)
+    return path.clean(path.join(os.cwd(), sdk))
 }
 
 fn has_settings(sdk: string) -> bool {
@@ -352,7 +360,7 @@ fn show_item(item: string, devdir: string, sdkname: string) {
     if !sdk_located(devdir, requested) {
         eprint("xcrun: error: SDK \"{requested}\" cannot be located")
         eprint("xcrun: error: SDK \"{requested}\" cannot be located")
-        if item == "Path" || item == "SDKVersion" {
+        if item == "Path" {
             shown := display_sdk_path(requested)
             eprint("xcrun: error: Failed to open property list '{shown}/SDKSettings.plist'")
         }
@@ -546,18 +554,30 @@ fn cache_lookup(ctx: Ctx, key: string) -> Option[string] {
 fn cache_store(ctx: Ctx, key: string, toolpath: string) {
     mut out := strings.Builder.with_cap(256)
     text := fs.read(ctx.cache) or ""
+    mut stored := false
     for line in text.lines() {
         if so := line.split_once("\t") {
-            if so.before != key {
-                out.write(line)
+            if so.before == key {
+                if stored {
+                    continue
+                }
+                out.write(key)
+                out.write("\t")
+                out.write(toolpath)
                 out.write("\n")
+                stored = true
+                continue
             }
         }
+        out.write(line)
+        out.write("\n")
     }
-    out.write(key)
-    out.write("\t")
-    out.write(toolpath)
-    out.write("\n")
+    if !stored {
+        out.write(key)
+        out.write("\t")
+        out.write(toolpath)
+        out.write("\n")
+    }
     _ := fs.write(ctx.cache, out.str())
 }
 
@@ -575,7 +595,10 @@ fn search_dirs(ctx: Ctx) -> [..]string {
 fn find_in_path(name: string) -> Option[string] {
     pathv := env_or_empty("PATH")
     for dir in pathv.split(":") {
-        cand := if dir.is_empty() then name.clone() else path.join(dir, name)
+        if !dir.starts_with("/") {
+            continue
+        }
+        cand := path.join(dir, name)
         if is_file_exec(cand) {
             return cand
         }
@@ -837,7 +860,7 @@ fn main() {
         os.exit(64)
     }
     requested := sdk_requested(cli.sdkname)
-    if !requested.is_empty() && !requested.contains("/") && sdk_from_name(devdir, requested) == None {
+    if !requested.is_empty() && !is_abs(requested) && sdk_from_name(devdir, requested) == None {
         report_bad_sdk(requested)
     }
     ctx := Ctx{

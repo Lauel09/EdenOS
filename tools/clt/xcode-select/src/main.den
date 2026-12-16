@@ -68,6 +68,15 @@ fn is_dir(p: string) -> bool {
     return info.kind == .Folder
 }
 
+fn is_plain_dir(p: string) -> bool {
+    info := fs.stat(p) or { return false }
+    if info.kind != .Folder {
+        return false
+    }
+    _ := fs.read_link(p) or { return true }
+    return false
+}
+
 fn trim_nl(s: string) -> string {
     b := []u8(s)
     mut n := b.len
@@ -182,6 +191,9 @@ fn switch_path(orig: string) {
     }
     require_root("--switch must be run as root (e.g. `sudo xcode-select --switch <xcode_folder_path>`).")
     link := link_path()
+    if is_plain_dir(link) {
+        fail1("cannot create {link}: is a directory")
+    }
     _ := fs.mkdir_all(path.of(link).parent().str())
     _ := fs.remove(link)
     fs.link(dev, link) or e {
@@ -452,31 +464,36 @@ fn activate(dir: string) -> Result[void, string] {
     return
 }
 
-fn install_root(root: string) {
+fn install_root(root: string) -> Result[void, string] {
     if !is_dir(path.join(root, "usr/bin")) {
-        fail1("CommandLineTools tree has no usr/bin")
+        return Err("CommandLineTools tree has no usr/bin")
     }
-    ver := clt_version(root) or { fail1("cannot determine the Command Line Tools version") }
+    ver := clt_version(root) or { return Err("cannot determine the Command Line Tools version") }
     prefix := clt_prefix()
     _ := fs.mkdir_all(prefix)
     dest := path.join(prefix, "CommandLineTools-{ver}")
     if is_dir(dest) {
-        activate(dest) or msg { fail1(msg) }
+        activate(dest) or msg { return Err(msg) }
         eprint("xcode-select: note: Command Line Tools {ver} is already installed at {dest}")
         return
     }
     stage := path.join(prefix, ".CommandLineTools-{ver}.new")
     _ := fs.remove_all(stage)
-    fs.copy_all(root, stage) or e { fail1("cannot stage {dest}: {e}") }
+    fs.copy_all(root, stage) or e { return Err("cannot stage {dest}: {e}") }
     fs.rename(stage, dest) or e {
         _ := fs.remove_all(stage)
-        fail1("cannot install into {dest}: {e}")
+        return Err("cannot install into {dest}: {e}")
     }
     activate(dest) or msg {
         _ := fs.remove_all(dest)
-        fail1(msg)
+        return Err(msg)
     }
     print("xcode-select: installed Command Line Tools {ver} at {dest}")
+}
+
+fn fail_cleanup(tmp: string, msg: string) -> never {
+    _ := fs.remove_all(tmp)
+    fail1(msg)
 }
 
 fn install_tools() {
@@ -490,29 +507,30 @@ fn install_tools() {
     local := if src.starts_with("file://") then src.trim_prefix("file://").clone() else src.clone()
     if is_dir(local) {
         root := find_clt_root(local) or { fail1("no CommandLineTools tree in {src}") }
-        install_root(root)
+        install_root(root) or msg { fail1(msg) }
         return
     }
     tmp := fs.make_temp_dir("xcode-select") or e { fail1("cannot create a temporary directory: {e}") }
     defer { _ := fs.remove_all(tmp) }
     archive := path.join(tmp, "archive")
-    fetch(src, archive) or msg { fail1(msg) }
-    want := env("XCODE_SELECT_CLT_SHA256")
+    fetch(src, archive) or msg { fail_cleanup(tmp, msg) }
+    raw_want := env("XCODE_SELECT_CLT_SHA256")
+    want := raw_want.trim()
     if !want.is_empty() {
-        got := file_sha256(archive) or msg { fail1(msg) }
+        got := file_sha256(archive) or msg { fail_cleanup(tmp, msg) }
         if !strings.equal_fold(got, want) {
-            fail1("checksum mismatch for {src}: expected {want}, got {got}")
+            fail_cleanup(tmp, "checksum mismatch for {src}: expected {want}, got {got}")
         }
     }
     ext := path.join(tmp, "extract")
-    fs.mkdir(ext) or e { fail1("cannot create {ext}: {e}") }
+    fs.mkdir(ext) or e { fail_cleanup(tmp, "cannot create {ext}: {e}") }
     kind := archive_ext(src)
     if kind.is_empty() {
-        fail1("unsupported archive format: {src}")
+        fail_cleanup(tmp, "unsupported archive format: {src}")
     }
-    extract(kind, archive, ext) or msg { fail1(msg) }
-    root := find_clt_root(ext) or { fail1("no CommandLineTools tree in {src}") }
-    install_root(root)
+    extract(kind, archive, ext) or msg { fail_cleanup(tmp, msg) }
+    root := find_clt_root(ext) or { fail_cleanup(tmp, "no CommandLineTools tree in {src}") }
+    install_root(root) or msg { fail_cleanup(tmp, msg) }
 }
 
 fn switch_version(v: string) {
