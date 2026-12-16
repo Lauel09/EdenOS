@@ -36,10 +36,30 @@ static const char rcsid[] = "$Id: res_data.c,v 1.1 2006/03/01 19:01:37 majka Exp
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef __RAVYNOS__
+#include <pthread.h>
+#endif
 
 #include "res_private.h"
 
 static struct __res_state *_res_static;
+
+#ifdef __RAVYNOS__
+static pthread_key_t _res_key;
+static pthread_once_t _res_key_once = PTHREAD_ONCE_INIT;
+
+static void
+_res_key_free(void *p)
+{
+	free(p);
+}
+
+static void
+_res_key_init(void)
+{
+	(void)pthread_key_create(&_res_key, _res_key_free);
+}
+#endif
 
 #ifdef USE__RES_9
 struct __res_9_state _res_9;
@@ -76,7 +96,30 @@ __h_errno_set(struct __res_state *res, int err)
 struct __res_state *
 __res_state(void)
 {
+#ifdef __RAVYNOS__
+	struct __res_state *p;
+
+	/*
+	 * Host: the main thread uses the exported _res, every other
+	 * thread gets its own zeroed state, freed when the thread exits.
+	 */
+	pthread_once(&_res_key_once, _res_key_init);
+	p = pthread_getspecific(_res_key);
+	if (p == NULL)
+	{
+		if (pthread_main_np())
+			p = &_res;
+		else
+		{
+			p = calloc(1, sizeof(struct __res_state));
+			if (p != NULL)
+				(void)pthread_setspecific(_res_key, p);
+		}
+	}
+	return (p != NULL ? p : &_res);
+#else
 	return (&_res);
+#endif
 }
 
 void
@@ -122,7 +165,7 @@ res_init(void)
 #ifdef USE__RES_9
 	_res_static = &_res_9;
 #else
-	_res_static = &_res;
+	_res_static = __res_state();
 #endif
 
 	save_retrans = RES_TIMEOUT;
@@ -162,7 +205,7 @@ res_query(const char *name, int class, int type, u_char *answer, int anslen)
 #ifdef USE__RES_9
 	_res_static = &_res_9;
 #else
-	_res_static = &_res;
+	_res_static = __res_state();
 #endif
 
 	if (((_res_static->options & RES_INIT) == 0) && (res_init() == -1))
@@ -179,7 +222,7 @@ fp_nquery(const u_char *msg, int len, FILE *file)
 #ifdef USE__RES_9
 	_res_static = &_res_9;
 #else
-	_res_static = &_res;
+	_res_static = __res_state();
 #endif
 	
 	if (((_res_static->options & RES_INIT) == 0) && (res_init() == -1)) return;
@@ -207,7 +250,7 @@ hostalias(const char *name)
 #ifdef USE__RES_9
 	_res_static = &_res_9;
 #else
-	_res_static = &_res;
+	_res_static = __res_state();
 #endif
 	
 	return (res_hostalias(_res_static, name, abuf, sizeof abuf));
@@ -219,7 +262,7 @@ res_close(void)
 #ifdef USE__RES_9
 	_res_static = &_res_9;
 #else
-	_res_static = &_res;
+	_res_static = __res_state();
 #endif
 	
 	res_nclose(_res_static);
@@ -231,7 +274,7 @@ res_isourserver(const struct sockaddr_in *inp)
 #ifdef USE__RES_9
 	_res_static = &_res_9;
 #else
-	_res_static = &_res;
+	_res_static = __res_state();
 #endif
 	
 	return (res_ourserver_p(_res_static, (const struct sockaddr *)inp));
@@ -249,7 +292,7 @@ res_mkquery(int op, const char *dname, int class, int type, const u_char *data, 
 #ifdef USE__RES_9
 	_res_static = &_res_9;
 #else
-	_res_static = &_res;
+	_res_static = __res_state();
 #endif
 	
 	if (((_res_static->options & RES_INIT) == 0) && (res_init() == -1))
@@ -267,7 +310,7 @@ res_querydomain(const char *name, const char *domain, int class, int type, u_cha
 #ifdef USE__RES_9
 	_res_static = &_res_9;
 #else
-	_res_static = &_res;
+	_res_static = __res_state();
 #endif
 	
 	if (((_res_static->options & RES_INIT) == 0) && (res_init() == -1))
@@ -285,7 +328,7 @@ res_search(const char *name, int class, int type, u_char *answer, int anslen)
 #ifdef USE__RES_9
 	_res_static = &_res_9;
 #else
-	_res_static = &_res;
+	_res_static = __res_state();
 #endif
 	
 	if (((_res_static->options & RES_INIT) == 0) && (res_init() == -1))
@@ -303,7 +346,7 @@ res_send(const u_char *buf, int buflen, u_char *ans, int anssiz)
 #ifdef USE__RES_9
 	_res_static = &_res_9;
 #else
-	_res_static = &_res;
+	_res_static = __res_state();
 #endif
 	
 	if (((_res_static->options & RES_INIT) == 0) && (res_init() == -1))
@@ -321,7 +364,7 @@ res_sendsigned(const u_char *buf, int buflen, ns_tsig_key *key, u_char *ans, int
 #ifdef USE__RES_9
 	_res_static = &_res_9;
 #else
-	_res_static = &_res;
+	_res_static = __res_state();
 #endif
 	
 	if (((_res_static->options & RES_INIT) == 0) && (res_init() == -1))

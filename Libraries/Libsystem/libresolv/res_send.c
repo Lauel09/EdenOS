@@ -545,6 +545,14 @@ dns_res_send(res_state statp, const u_char *buf, int buflen, u_char *ans, int *a
 		errno = EINVAL;
 		return DNS_RES_STATUS_INVALID_ARGUMENT;
 	}
+#ifdef __RAVYNOS__
+	/*
+	 * Host: a NULL answer buffer is a pure size query. No packet is
+	 * sent and res_nsend_2 returns the size the caller passed in.
+	 */
+	if (ans == NULL)
+		return (ns_r_noerror);
+#endif
 
 	DprintQ((statp->options & RES_DEBUG) || (statp->pfcode & RES_PRF_QUERY), (stdout, ";; res_send()\n"), buf, buflen);
 

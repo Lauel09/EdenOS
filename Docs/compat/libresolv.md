@@ -1,6 +1,38 @@
 # libresolv - rolling compat notes
 
-- C268 (410 lines, 18 new) is the latest; C259 (392 lines) PASSed before it.
+- C277 (444 lines, 34 new) extends C268; golden 64ad5aad (two identical host
+  runs), probe tools/tests/C277-infoprobe.c, harness tools/tests/C277-build.sh,
+  SYSROOT build/sysroot-C277.
+- C277 new groups, all host-pinned:
+  - RN res_nameinquery/res_queriesmatch: matching name/type/class, compressed
+    second question, header-only and truncated messages, zero qdcount, update
+    opcode, NULL name.
+  - SE rcode -> h_errno mapping (REFUSED/NOTIMP/SERVFAIL/NXDOMAIN/NOERROR with
+    no answer over res_nquery and raw res_nsend), silent-server timeout,
+    nscount 0 (ESRCH), anslen 0 (EINVAL), NULL answer buffer: anssiz 11 ->
+    EINVAL, 12 -> 12, 2048 -> 2048, nothing sent.
+  - TF EDNS0 OPT is carried into the TCP retry after a truncated UDP reply
+    (also with RES_IGNTC and RES_USEVC; arcount 1, OPT present).
+  - TL __res_state(): same pointer on repeated calls, distinct per thread, main
+    thread is the exported _res; a thread's state starts zeroed (options 0, no
+    ext, _vcsock 0) and res_init() in a thread initializes only that thread's
+    state, never the global _res. TL02 self-exec --fresh pins fresh _res.
+  - RS symbol-name presence (res_9_* vs unsuffixed, __res_9_state, _res).
+  - IO res_nisourserver address/port match matrix.
+- Host-pinned bugs fixed in Libraries/Libsystem/libresolv (new libresolv
+  b731038b):
+  - res_send.c dns_res_send: a NULL answer buffer with anssiz >= NS_HFIXEDSZ
+    returns anssiz without sending (host behavior); anssiz < 12 stays EINVAL.
+  - res_data.c: __res_state() is per-thread (pthread key, destructor frees;
+    main thread uses _res, other threads a zeroed calloc state) and the
+    global-API functions (res_init/query/send/search/...) use it instead of
+    &_res, so a thread never initializes or shares the global resolver state.
+- Host gates: --check-host PASS 444 notes=0; --check-lib PASS 444 notes=4
+  (X01-X03, X09 as below) -> both fixes verified against the new libresolv.
+- BULKTEST: r1 PASS warm 35s, probes 1/1, 3 artifacts overlaid (probe
+  02508d7c, golden 64ad5aad); an earlier r1 with the pre-hardening golden
+  failed once then passed twice.
+- C268 (410 lines, 18 new) is the previous one; C259 (392 lines) PASSed before it.
 - C268 golden 4afc572b (two identical host runs), probe
   tools/tests/C268-infoprobe.c, harness tools/tests/C268-build.sh, SYSROOT
   build/sysroot-C268. The 392 C259 lines keep their order.
