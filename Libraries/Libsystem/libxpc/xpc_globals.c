@@ -14,6 +14,7 @@
 #define _xpc_error_connection_invalid	_xpc_error_connection_invalid_decl
 #define _xpc_error_termination_imminent	_xpc_error_termination_imminent_decl
 #define _xpc_error_key_description	_xpc_error_key_description_decl
+#define _xpc_event_key_name		_xpc_event_key_name_decl
 #include <xpc/xpc.h>
 #include "xpc_internal.h"
 #undef _xpc_bool_true
@@ -22,9 +23,12 @@
 #undef _xpc_error_connection_invalid
 #undef _xpc_error_termination_imminent
 #undef _xpc_error_key_description
+#undef _xpc_event_key_name
 
 const char *const xpc_error_key_description_value
     __asm__("__xpc_error_key_description") = "XPCErrorDescription";
+const char *const xpc_event_key_name_value
+    __asm__("__xpc_event_key_name") = "XPCEventName";
 
 /*
  * Everything is initialized statically: libxpc must not have a static

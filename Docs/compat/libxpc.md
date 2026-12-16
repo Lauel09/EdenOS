@@ -1,6 +1,35 @@
 # libxpc - rolling breadth notes (CANON Phase 1)
 
-- Latest: C269, libxpc breadth 32 (2026-12-17). Probe
+- Latest: C274, libxpc breadth 33 (2026-12-17). Probe
+  tools/tests/C274-probe.c = C269 probe + 6 groups (type-globals,
+  error-globals, const-keys, dup-matrix, activity-edges, conn-activate),
+  354 cases; golden tools/tests/C274-probe.host.txt from two identical host
+  runs; host-diff PASS 657 lines identical; libxpc f97d3a52.
+- New C274 groups pinned: public xpc_type_* globals (names and identity with
+  created objects); XPC_ERROR_CONNECTION_INVALID/INTERRUPTED/
+  TERMINATION_IMMINENT (count 1, XPCErrorDescription string, xpc_copy gives
+  a not-equal but equal-hash dictionary, cross-equality 0, immortal after
+  release); XPC_ERROR_KEY_DESCRIPTION "XPCErrorDescription" and
+  XPC_EVENT_KEY_NAME "XPCEventName" are data; duplication matrix
+  (xpc_copy shares primitives/mach_send/endpoint, copies array/dict/fd/
+  shmem, NULL for connection; a copy hashes equal to the original);
+  activity edges (XPC_TYPE_ACTIVITY identity, CHECK_IN criteria NULL,
+  set_state 99 and DONE both 0, unregister twice); connection activation
+  (activate twice, activate after cancel, suspend+activate+resume, cancel
+  twice + getters).
+- Fix (host-pinned, this lane): xpc_globals.c defines __xpc_event_key_name
+  as the data "XPCEventName" (was a function stub in c3_stubs.c; the host
+  exports data, so reading XPC_EVENT_KEY_NAME as a string crashed).
+- Not pinned (C274): xpc_copy_domain, xpc_user_sessions_*,
+  xpc_get_service_name_from_pid, xpc_copy_event/set_event_state have no
+  header in the SDK (INFO_NEEDED: exact prototypes); xpc_activity_should_be_
+  data_budgeted traps on the host for a CHECK_IN activity; releasing a
+  never-activated connection traps on the host; _xpc_data_set_value with a
+  longer buffer corrupts the host heap and xpc_string_create_no_copy objects
+  abort on release there; SPI type globals are not exported at runtime by
+  the host (their names cannot be host-pinned); xpc_main and
+  xpc_debugger_api_misuse_info (not exported by the host SDK).
+- Earlier: C269, libxpc breadth 32 (2026-12-17). Probe
   tools/tests/C269-probe.c = C260 probe + 6 groups (strerror, entitlements,
   pipe-ports, endpoint-client, plist-more, ser-invalid); golden
   tools/tests/C269-probe.host.txt from two identical host runs; host

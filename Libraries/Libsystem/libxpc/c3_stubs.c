@@ -31,7 +31,6 @@ long _xpc_dictionary_get_transaction(void) { EDEN_UNIMPL_LOG("libxpc", _xpc_dict
 long _xpc_dictionary_set_remote_connection(void) { EDEN_UNIMPL_LOG("libxpc", _xpc_dictionary_set_remote_connection); return 0; }
 long _xpc_dictionary_set_reply_msg_id(void) { EDEN_UNIMPL_LOG("libxpc", _xpc_dictionary_set_reply_msg_id); return 0; }
 long _xpc_domain_routine(void) { EDEN_UNIMPL_LOG("libxpc", _xpc_domain_routine); return 0; }
-long _xpc_event_key_name(void) { EDEN_UNIMPL_LOG("libxpc", _xpc_event_key_name); return 0; }
 long _xpc_event_key_stream_name(void) { EDEN_UNIMPL_LOG("libxpc", _xpc_event_key_stream_name); return 0; }
 long _xpc_fd_get_port(void) { EDEN_UNIMPL_LOG("libxpc", _xpc_fd_get_port); return 0; }
 long _xpc_payload_create_from_mach_msg(void) { EDEN_UNIMPL_LOG("libxpc", _xpc_payload_create_from_mach_msg); return 0; }
