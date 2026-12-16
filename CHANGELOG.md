@@ -1,3 +1,4 @@
+## 2026-12-16 - C239 gate PASS: libsystem_c breadth 17 (3261 host cases, +95 in 8 families: ndbm/stdio12/string5/wchar6/locale12/glob11/time5/scanf6; warm C239-CHECK PASS n=3257 diffs=0 skipped=4; probe-only, no libsystem_c change host-pinned)
 ## 2026-12-16 - B112 gate PASS: networking CLI 16 (netstat -L/-aL listen queues, -i -b/-w byte counters via IFMIB if_data64; warm PASS x3; promoted netstat 7e459768, probe fd0dd03e, golden 42dc31b6)
 ## 2026-12-16 - C245 gate PASS: libsystem_malloc breadth 24 (2953/2953 base+scribble, warm PASS x2; c29_align_valid size%align fix)
 ## 2026-12-16 - D10 gate PASS: iso9660 + kcgen ported to strict Denim (461/461 + 1687/1687 proved, fmt clean, D10-probe 11/11 twice; 10 .pk removed, mkimage.sh denim backends)

@@ -1,5 +1,38 @@
 # libsystem_c - rolling compat notes
 
+- C239 latest (3261 cases = C236 3166 + 95 new in 8 families); guest run
+  pending r2 (BULKTEST request ../fleet/test-requests/C239.md).
+
+## C239 (latest)
+
+- Probe tools/tests/C239-survey.c includes the C236 corpus (main renamed)
+  and adds ndbm 12, stdio12 13, string5 13, wchar6 13, locale12 11,
+  glob11 12, time5 12, scanf6 8; built by tools/tests/C239-build.sh.
+- Corners: ndbm big datum / read-only store / dirfno, fgetln/getdelim,
+  open_memstream, fmemopen append and NUL reads, ungetc pushback, fwide,
+  fflush on input, ferror after fd close, fgetpos/fsetpos, snprintf %n;
+  strnstr/strsignal/strerror_r/strsep/strlcpy/strlcat/index/rindex/
+  basename/dirname/strtok/strpbrk/memcmp sign/strcoll/strxfrm/strdup;
+  wide printf/scanf/strerror/wcsftime families (wchar6); newlocale
+  dup/base, localeconv grouping; GLOB_MARK/NOMAGIC/NOESCAPE/APPEND/
+  DOOFFS/errfunc; %G/%V/%U/%W/%j/%z/%+ strftime, strptime ISO week,
+  mktime normalization, timegm roundtrip, difftime signs, monotonic
+  clock sanity; sscanf widths/%c/%n/scanset/empty input, fscanf.
+- Golden: two identical host runs, sha256 77ac354f; host self-check
+  C239-CHECK PASS n=3261 matched=3261 diffs=0 skipped=0.
+- Run the probe by absolute path: the spawn families exec argv[0], so a
+  relative invocation shows 8 false diffs after chdir. In the guest run it
+  from a private dir: /usr/local/bin holds a stale C230-survey, which
+  posix_spawnp finds there but not on the host.
+- Guest result: r2 PASS (warm, BULKTEST3 2026-12-16 17:29): C239-CHECK
+  PASS n=3257 matched=3257 diffs=0 skipped=4 (conf.3, tz2.10, conf2.2
+  lack tzdata; glob11.12 skips as root). r1's 3 diffs were environment
+  artefacts (stale C230-survey, root ignores chmod 0, undefined wcsftime
+  failure buffer), not libc bugs; the probe was hardened, libsystem_c
+  unchanged.
+
+## C236 (previous)
+
 - C236 latest (3166 cases = C230 2982 - 22 excluded + 206 new in 20
   families).
 
