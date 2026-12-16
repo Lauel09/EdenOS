@@ -44,6 +44,8 @@
 
 static const uuid_t _user_compat_prefix = {0xff, 0xff, 0xee, 0xee, 0xdd, 0xdd, 0xcc, 0xcc, 0xbb, 0xbb, 0xaa, 0xaa, 0x00, 0x00, 0x00, 0x00};
 static const uuid_t _group_compat_prefix = {0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef, 0x00, 0x00, 0x00, 0x00};
+/* Host probe C281: a gid no file names maps to this prefix, not the compat one. */
+static const uuid_t _group_unknown_prefix = {0xaa, 0xaa, 0xbb, 0xbb, 0xcc, 0xcc, 0xdd, 0xdd, 0xee, 0xee, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00};
 
 #define COMPAT_PREFIX_LEN	(sizeof(uuid_t) - sizeof(id_t))
 
@@ -231,6 +233,74 @@ compatibility_name_for_uuid(const uuid_t uu, char **result, int *rec_type)
 		return false;
 	}
 }
+
+static int
+compatibility_check_membership(int userid_type, const void *userid, size_t userid_size, int groupid_type, const void *groupid, int *isMember)
+{
+	id_t uid = -1, gid = -1;
+	int temp_type;
+	int bufsize;
+	char *buffer;
+	struct passwd pwd, *pwdp = NULL;
+	struct group grp, *grpp = NULL;
+	int rc = 0;
+
+	if (isMember == NULL || userid == NULL || groupid == NULL) return EINVAL;
+	(*isMember) = 0;
+
+	switch (userid_type) {
+		case ID_TYPE_UUID:
+			if (userid_size != sizeof(uuid_t)) return EINVAL;
+			if (!parse_compatibility_uuid(userid, &uid, &temp_type) || temp_type != MBR_REC_TYPE_USER) return 0;
+			break;
+		case ID_TYPE_UID:
+			if (userid_size != sizeof(id_t)) return EINVAL;
+			uid = *((const id_t *) userid);
+			break;
+		default:
+			return EINVAL;
+	}
+
+	switch (groupid_type) {
+		case ID_TYPE_UUID:
+			if (!parse_compatibility_uuid(groupid, &gid, &temp_type) || temp_type != MBR_REC_TYPE_GROUP) return 0;
+			break;
+		case ID_TYPE_GID:
+			gid = *((const id_t *) groupid);
+			break;
+		default:
+			return EINVAL;
+	}
+
+	if ((bufsize = sysconf(_SC_GETPW_R_SIZE_MAX)) == -1) return EIO;
+	buffer = malloc((size_t) bufsize);
+	if (buffer == NULL) return ENOMEM;
+
+	if (getpwuid_r((uid_t) uid, &pwd, buffer, (size_t) bufsize, &pwdp) != 0 || pwdp == NULL) {
+		free(buffer);
+		return 0;
+	}
+
+	if ((id_t) pwd.pw_gid == gid) {
+		(*isMember) = 1;
+		free(buffer);
+		return 0;
+	}
+
+	if (getgrgid_r((gid_t) gid, &grp, buffer, (size_t) bufsize, &grpp) == 0 && grpp != NULL) {
+		char **member;
+
+		for (member = grp.gr_mem; member != NULL && *member != NULL; member++) {
+			if (strcmp(*member, pwd.pw_name) == 0) {
+				(*isMember) = 1;
+				break;
+			}
+		}
+	}
+
+	free(buffer);
+	return rc;
+}
 #endif
 
 LIBINFO_EXPORT
@@ -284,6 +354,10 @@ mbr_identifier_translate(int id_type, const void *identifier, size_t identifier_
 					return 0;
 				}
 				free(tempRes);
+#if !DS_AVAILABLE
+				/* No directory service: an unknown UUID is simply not found. */
+				return ENOENT;
+#endif
 			}
 			break;
 			
@@ -316,6 +390,17 @@ mbr_identifier_translate(int id_type, const void *identifier, size_t identifier_
 						uint8_t *tempUU = malloc(sizeof(uuid_t));
 						if (tempUU == NULL) return ENOMEM;
 						uuid_copy(tempUU, _group_compat_prefix);
+#if !DS_AVAILABLE
+						if (tempID < 0) {
+							uuid_copy(tempUU, _group_unknown_prefix);
+						} else {
+							char *name = NULL;
+
+							if (!compatibility_name_for_id(tempID, MBR_REC_TYPE_GROUP, &name))
+								uuid_copy(tempUU, _group_unknown_prefix);
+							free(name);
+						}
+#endif
 						*((id_t *) &tempUU[COMPAT_PREFIX_LEN]) = htonl(tempID);
 						(*result) = tempUU;
 						if (rec_type != NULL) {
@@ -632,7 +717,7 @@ mbr_check_membership_ext(int userid_type, const void *userid, size_t userid_size
 	
 	return rc;
 #else
-	return EIO;
+	return compatibility_check_membership(userid_type, userid, userid_size, groupid_type, groupid, isMember);
 #endif
 }
 

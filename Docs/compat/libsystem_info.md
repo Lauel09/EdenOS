@@ -1,6 +1,30 @@
 # libsystem_info - rolling compat notes
 
-- C272 (327 host-pinned lines, PASS) is the latest; C267 (191) came before
+- C281 (189 host-pinned lines, PASS) is the latest; C272 (327) came before
+  it, C267 (191), C263 (223), C258 (248), C254 (222), C250 (199), C143 (115).
+- C281 probe tools/tests/C281-infoprobe.c, harness tools/tests/C281-build.sh,
+  golden tools/tests/C281-infoprobe.host.txt (two identical host runs, sha
+  ddd92cfe), --check-host PASS 189. SYSROOT build/sysroot-C281.
+- C281 guest: req-run warm PASS twice (BULKTEST2/BULKTEST3, 2026-12-17):
+  probe 1/1 matched, 189 checks, libsystem_info.dylib 29cb8225 overlaid.
+- C281 groups on top of C272: G getaddrinfo AI_* corners (AF_UNSPEC,
+  socktype/protocol pairings, V4MAPPED/ALL, ADDRCONFIG, service clashes);
+  B gethostbyname2 family matrix, gethostbyaddr edges; P netdb _r buffer
+  edges (0/1/64/1024) + errno, iterator ends; M pwnam/grnam edges, mbr uuid
+  conversions and membership; I ifaddrs invariants (lo0, AF_LINK lengths,
+  netmask family, freeifaddrs(NULL)); R res_nsearch search walk against a
+  local UDP listener (order, ndots, trailing dot, RES_DNSRCH, overlong);
+  D dn_comp/dn_skipname boundaries; H herror remaining codes; S servent/
+  protoent iteration; E ethers.
+- C281 r1 FAIL (8 diffs, read in 5 BULKTEST results): P15 grgid-neg was the
+  host's nogroup gid -1 (environment, dropped from the probe); M12-M14
+  mbr_uuid_to_id of a non-compat UUID returned EIO instead of ENOENT;
+  M15-M17 mbr_check_membership_ext returned EIO instead of the files-based
+  answer; M19 an unknown gid encoded the group compat prefix instead of
+  aaaabbbbccccddddeeeeffff. Fixes all in membership.subproj/membership.c
+  (arch-neutral, x86_64 paths untouched, !DS_AVAILABLE paths kept); r2 PASS.
+
+- C272 (327 host-pinned lines, PASS); C267 (191) came before
   it, C263 (223), C258 (248), C254 (222), C250 (199), C143 (115).
 - C272 probe tools/tests/C272-infoprobe.c, harness tools/tests/C272-build.sh,
   golden tools/tests/C272-infoprobe.host.txt (two identical host runs, sha
