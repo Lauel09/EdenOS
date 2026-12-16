@@ -1,5 +1,32 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
-# C234 libsystem_malloc breadth 21
+# libsystem_malloc breadth (rolling)
+
+## C238 breadth 22 (successor of C234)
+- Probe tools/tests/C238-probe.c, goldens C238-probe{,.scribble}.host.txt:
+  C234 corpus + 9 groups (type_ops2, registry_stats2, purgeable_vtab2,
+  align5, threadopts5, fork_vis2, printf3, mstats2, msl3); 2356 pinned
+  keys per env, 162 new; two identical host runs each (e72a28c5 /
+  009aaa03). Host --check-e PASS 2356/2356 against dcf0328e; no library
+  change.
+- New pinned facts: posix_memalign 2^20/2^32 OK, 2^48/2^63 ENOMEM,
+  non-pow2 12/48/4096+8 EINVAL; aligned_alloc 64/128 OK, 64/100 and
+  16/15 NULL; zone_memalign 2^20/2^32 OK, 2^48 NULL+ENOMEM; a new
+  pthread starts at thread options 0 and fork inherits 0x400/0x800/2^62;
+  created-zone blocks/size visible in the child and child alloc/free
+  leaves parent statistics intact; batch statistics delta/restore;
+  from_ptr of small/large interior, valloc end and batch blocks; typed
+  realloc grow keeps contents, realloc(p,0) non-NULL; typed
+  malloc_with_options align 0/1/2/4096 and clear at size 0; mstats
+  relations after malloc/calloc/free; 8 more malloc_printf formats.
+- Unpinned observations: purgeable-zone version (Eden 12, host 16) and
+  the vtable slots newer than 12 (malloc_with_options, typed); host
+  zone_locked traps (SIGTRAP); MSL reader family (obs only).
+- Guest: r1 FAIL 2355/2356 (only ts0.zeroed, an out-of-bounds read of a
+  size-0 block); fixed the probe and r2 PASS warm (BULKTEST3, probes
+  2/2, C226-PASS 2356/2356 base and MallocScribble=1); promoted to
+  sysroot-arm64.
+
+## C234 breadth 21
 
 CANON Phase 1 (CORPUS-CLI-100 libSystem slice), successor of C229.
 
