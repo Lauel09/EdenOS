@@ -145,7 +145,10 @@ asl_client_open(const char *ident, const char *facility, uint32_t opts)
 		/* only add stderr if it is valid */
 		if (fcntl(STDERR_FILENO, F_GETFD) >= 0)
 		{
-			asl_client_add_output_file(client, fileno(stderr), ASL_MSG_FMT_STD, ASL_TIME_FMT_LCL, ASL_FILTER_MASK_UPTO(ASL_LEVEL_DEBUG), ASL_ENCODE_SAFE);
+			/* Eden-macbuild: flat binding can resolve stderr to
+			 * libdyld's NULL __stderrp; fall back to fd 2. */
+			int errfd = (stderr != NULL) ? fileno(stderr) : STDERR_FILENO;
+			asl_client_add_output_file(client, errfd, ASL_MSG_FMT_STD, ASL_TIME_FMT_LCL, ASL_FILTER_MASK_UPTO(ASL_LEVEL_DEBUG), ASL_ENCODE_SAFE);
 		}
 		else
 		{

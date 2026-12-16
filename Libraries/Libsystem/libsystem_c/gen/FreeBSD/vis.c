@@ -99,7 +99,7 @@ static wchar_t *do_svis(wchar_t *, wint_t, int, wint_t, const wchar_t *);
 #define xtoa(c)		L"0123456789abcdef"[c]
 #define XTOA(c)		L"0123456789ABCDEF"[c]
 
-#define MAXEXTRAS	10
+#define MAXEXTRAS	32
 
 _Static_assert(MB_LEN_MAX <= sizeof(uint64_t), "MB_LEN_MAX is less than 64-bits");
 
@@ -304,6 +304,28 @@ makeextralist(int flags, const char *src)
 		*d++ = L'?';
 		*d++ = L'[';
 		*d++ = L'#';
+	}
+
+	if (flags & VIS_SHELL) {
+		/* Host: encode shell special characters (not glob). */
+		*d++ = L'!';
+		*d++ = L'"';
+		*d++ = L'$';
+		*d++ = L'&';
+		*d++ = L'\'';
+		*d++ = L'(';
+		*d++ = L')';
+		*d++ = L';';
+		*d++ = L'<';
+		*d++ = L'>';
+		*d++ = L'\\';
+		*d++ = L']';
+		*d++ = L'^';
+		*d++ = L'`';
+		*d++ = L'{';
+		*d++ = L'|';
+		*d++ = L'}';
+		*d++ = L'~';
 	}
 
 	if (flags & VIS_SP) *d++ = L' ';
