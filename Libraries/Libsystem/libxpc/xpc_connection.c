@@ -192,6 +192,8 @@ xpc_connection_create(const char *name, dispatch_queue_t targetq)
 		 * endpoint connections keep the zeroed credentials. */
 		conn->xc_creds.xc_remote_euid = (uid_t)-1;
 		conn->xc_creds.xc_remote_guid = (gid_t)-1;
+		/* Host probe C221: a named client reports asid -1 too. */
+		conn->xc_creds.xc_remote_asid = (au_asid_t)-1;
 		/* Host probe C217: its audit token is all -1 except pid 0. */
 		for (int i = 0; i < 8; i++)
 			if (i != 5)
@@ -388,6 +390,10 @@ xpc_connection_resume(xpc_connection_t xconn)
 	if (conn == NULL || (conn->xc_flags & XPC_CONNECTION_CANCELLED))
 		return;
 
+	/* Host probe C221: an unmatched resume traps, matching a
+	 * second dispatch_resume on the host. */
+	if (conn->xc_suspend_count <= 0)
+		__builtin_trap();
 	pthread_mutex_lock(&xpc_conn_lock);
 	count = conn->xc_suspend_count > 0 ? --conn->xc_suspend_count : 0;
 	if (count == 0)

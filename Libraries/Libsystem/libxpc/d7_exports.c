@@ -87,6 +87,13 @@ xpc_shmem_create(void *region, size_t length)
 	/* Host probe C113: a zero-length (or NULL) region yields NULL. */
 	if (region == NULL || length == 0)
 		return NULL;
+	/* Host probe C221: the stored length rounds up to a page
+	 * (1, 4097 and 8192 all report one 16K page). */
+	{
+		size_t pg = (size_t)getpagesize();
+		if (pg > 0)
+			length = ((length + pg - 1) / pg) * pg;
+	}
 	sh = calloc(1, sizeof(*sh));
 	if (sh == NULL)
 		return NULL;

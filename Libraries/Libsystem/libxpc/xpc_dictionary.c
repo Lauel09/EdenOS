@@ -305,6 +305,11 @@ xpc2mpack_r(mpack_writer_t *writer, xpc_object_t obj,
 {
 	struct xpc_object *xotmp = obj;
 
+	/* Host probe C221: wire-sending an error value traps in the
+	 * serializer (local error containers are fine). */
+	if (list != NULL && xotmp->xo_xpc_type == _XPC_TYPE_ERROR)
+		__builtin_trap();
+
 	switch (xotmp->xo_xpc_type) {
 	case _XPC_TYPE_DICTIONARY:
 		mpack_start_map(writer, xpc_dictionary_get_count(obj));
@@ -555,8 +560,19 @@ xpc_dictionary_get_audit_token(xpc_object_t xdict, audit_token_t *token)
 	struct xpc_object *xo;
 
 	xo = xdict;
-	if (xo->xo_audit_token != NULL)
+	/* Host probe C221: a non-dictionary traps; a local dictionary
+	 * reports an all-0xFFFFFFFF token with the pid field zero. */
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_DICTIONARY)
+		__builtin_trap();
+	if (token == NULL)
+		return;
+	if (xo->xo_audit_token != NULL) {
 		memcpy(token, xo->xo_audit_token, sizeof(*token));
+	} else {
+		for (int i = 0; i < 8; i++)
+			token->val[i] = 0xFFFFFFFFu;
+		token->val[5] = 0;
+	}
 }
 
 void

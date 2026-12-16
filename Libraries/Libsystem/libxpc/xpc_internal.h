@@ -263,6 +263,7 @@ struct xpc_connection {
 	TAILQ_HEAD(, xpc_connection) xc_clients;
 	TAILQ_ENTRY(xpc_connection) xc_client_link;
 	bool			xc_cs_requirement_set; /* cs setter traps on 2nd call after success (host probe) */
+	bool			xc_peer_req_set; /* any peer setter succeeded; a further setter traps (host probe C221) */
 };
 
 struct xpc_shmem_state {
@@ -290,6 +291,7 @@ struct xpc_session_state {
 	int		state;		/* 0 inactive, 1 active, 2 canceled */
 	bool		adopted_conn;	/* conn was adopted, not created here */
 	bool		cs_requirement_set; /* cs setter traps on 2nd call after success (host probe) */
+	bool		peer_req_set; /* any peer requirement set; object-form setter then traps (host probe C221) */
 };
 
 struct xpc_listener_state {

@@ -483,6 +483,12 @@ xpc_mach_recv_extract_right(xpc_object_t object)
 void
 xpc_array_set_mach_send(xpc_object_t xarray, size_t index, mach_port_t port)
 {
+	/* Host probe C221: an out-of-bounds index traps (in-bounds
+	 * sets work, host probe C136 mach-send-array). */
+	if (xarray != NULL &&
+	    xpc_get_type(xarray) == XPC_TYPE_ARRAY &&
+	    index >= xpc_array_get_count(xarray))
+		__builtin_trap();
 	xpc_object_t xo = xpc_mach_send_create(port);
 
 	if (xo != NULL) {
@@ -535,8 +541,11 @@ xpc_connection_activate(xpc_connection_t connection)
 {
 	/* Host activate() starts receiving (resume semantics). Ravyn
 	 * create() leaves the recv queue suspended with no source, so a
-	 * no-op activate silently drops all traffic (guest xpcecho FAIL). */
-	if (connection != NULL)
+	 * no-op activate silently drops all traffic (guest xpcecho FAIL).
+	 * Host probe C221: activate on an active connection is a no-op
+	 * (unlike a second resume, which traps). */
+	if (connection != NULL &&
+	    !((struct xpc_connection *)connection)->xc_started)
 		xpc_connection_resume(connection);
 }
 
@@ -728,6 +737,9 @@ xpc_activity_register(const char *identifier, xpc_object_t criteria,
 	size_t i;
 	if (identifier == NULL)
 		return;
+	/* Host probe C221: NULL criteria traps. */
+	if (criteria == NULL)
+		__builtin_trap();
 	for (i = 0; i < c3_nacts; i++) {
 		if (strcmp(c3_acts[i].identifier, identifier) == 0) {
 			c3_acts[i].criteria = (criteria == (xpc_object_t)&c3_checkin_obj) ? NULL : criteria;
@@ -910,6 +922,9 @@ xpc_dictionary_create_connection(xpc_object_t xdict, const char *key)
 xpc_connection_t
 xpc_array_create_connection(xpc_object_t xarray, size_t index)
 {
+	/* Host probe C221: an out-of-bounds index traps. */
+	if (xarray != NULL && index >= xpc_array_get_count(xarray))
+		__builtin_trap();
 	xpc_object_t obj = xpc_array_get_value(xarray, index);
 	struct xpc_object *xo = obj;
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ENDPOINT)
@@ -1001,6 +1016,17 @@ xpc119_misuse_trap(void)
 	abort();
 }
 
+/* Host probe C221: several NULL-argument calls fault with SIGSEGV
+ * on the host instead of trapping. */
+static void
+xpc221_segv_trap(void)
+{
+	volatile unsigned char *p = (volatile unsigned char *)0;
+
+	*p = 0;
+	abort();
+}
+
 xpc_object_t
 _xpc_rich_error_create(const char *desc, bool can_retry)
 {
@@ -1029,7 +1055,12 @@ rich_state(xpc_object_t o)
 char *
 xpc_rich_error_copy_description(xpc_rich_error_t error)
 {
-	struct xpc_rich_error_state *st = rich_state((xpc_object_t)error);
+	struct xpc_rich_error_state *st;
+
+	/* Host probe C221: a NULL rich error faults with SIGSEGV. */
+	if (error == NULL)
+		xpc221_segv_trap();
+	st = rich_state((xpc_object_t)error);
 
 	if (st == NULL || st->desc == NULL)
 		return (NULL);
@@ -1039,7 +1070,11 @@ xpc_rich_error_copy_description(xpc_rich_error_t error)
 bool
 xpc_rich_error_can_retry(xpc_rich_error_t error)
 {
-	struct xpc_rich_error_state *st = rich_state((xpc_object_t)error);
+	struct xpc_rich_error_state *st;
+
+	if (error == NULL)
+		xpc221_segv_trap();
+	st = rich_state((xpc_object_t)error);
 
 	return (st != NULL && st->can_retry);
 }
@@ -1126,11 +1161,9 @@ xpc_peer_requirement_t
 xpc_peer_requirement_create_entitlement_exists(const char *entitlement,
     xpc_rich_error_t *error_out)
 {
-	if (entitlement == NULL) {
-		rich_set_error(error_out, _xpc_rich_error_create(
-		    "Invalid entitlement", false));
-		return (NULL);
-	}
+	/* Host probe C221: a NULL entitlement faults with SIGSEGV. */
+	if (entitlement == NULL)
+		xpc221_segv_trap();
 	return (pr_create(XPC_PEER_REQUIREMENT_ENTITLEMENT_EXISTS,
 	    entitlement, NULL, NULL));
 }
@@ -1142,7 +1175,13 @@ xpc_peer_requirement_create_entitlement_matches_value(
 {
 	struct xpc_object *xo = value;
 
-	/* SDK: only bool, string and int64 values are valid. */
+	/* SDK: only bool, string and int64 values are valid.
+	 * Host probe C221: a NULL or wrong-type value traps. */
+	if (entitlement != NULL && (xo == NULL ||
+	    (xo->xo_xpc_type != _XPC_TYPE_BOOL &&
+	     xo->xo_xpc_type != _XPC_TYPE_STRING &&
+	     xo->xo_xpc_type != _XPC_TYPE_INT64)))
+		xpc119_misuse_trap();
 	if (entitlement == NULL || xo == NULL ||
 	    (xo->xo_xpc_type != _XPC_TYPE_BOOL &&
 	     xo->xo_xpc_type != _XPC_TYPE_STRING &&
@@ -1194,6 +1233,11 @@ xpc_peer_requirement_match_received_message(
 	struct xpc_object *msg = (struct xpc_object *)message;
 	const char *desc;
 
+	/* Host probe C221: NULL requirement faults, NULL message traps. */
+	if (peer_requirement == NULL)
+		xpc221_segv_trap();
+	if (message == NULL)
+		xpc119_misuse_trap();
 	if (pr == NULL) {
 		rich_set_error(error_out, _xpc_rich_error_create(
 		    "Invalid peer requirement", false));
@@ -1473,41 +1517,85 @@ xpc_connection_set_peer_code_signing_requirement(xpc_connection_t connection,
 	struct xpc_connection *xc = (struct xpc_connection *)connection;
 	int rc;
 
-	/* Host probe (C217): a second call after a successful one traps. */
+	/* Host probe (C221): a NULL requirement aborts. */
+	if (requirement == NULL)
+		abort();
+	/* Host probe (C217/C221): a second call after a successful
+	 * peer setter traps. */
 	if (xc != NULL &&
 	    xpc_get_type((xpc_object_t)xc) == XPC_TYPE_CONNECTION &&
-	    xc->xc_cs_requirement_set)
+	    xc->xc_peer_req_set)
 		__builtin_trap();
 	rc = xpc113_codesigning_valid(requirement) ? 0 : 22;
 	if (rc == 0 && xc != NULL &&
-	    xpc_get_type((xpc_object_t)xc) == XPC_TYPE_CONNECTION)
+	    xpc_get_type((xpc_object_t)xc) == XPC_TYPE_CONNECTION) {
 		xc->xc_cs_requirement_set = true;
+		xc->xc_peer_req_set = true;
+	}
 	return (rc);
+}
+
+static struct xpc_connection *
+xpc221_conn_peer_target(xpc_connection_t connection)
+{
+	struct xpc_connection *xc = (struct xpc_connection *)connection;
+
+	if (xc != NULL &&
+	    xpc_get_type((xpc_object_t)xc) == XPC_TYPE_CONNECTION &&
+	    xc->xc_peer_req_set)
+		__builtin_trap();
+	return (xc);
+}
+
+static void
+xpc221_conn_peer_mark(xpc_connection_t connection, int rc)
+{
+	struct xpc_connection *xc = (struct xpc_connection *)connection;
+
+	if (rc == 0 && xc != NULL &&
+	    xpc_get_type((xpc_object_t)xc) == XPC_TYPE_CONNECTION)
+		xc->xc_peer_req_set = true;
 }
 
 int
 xpc_connection_set_peer_entitlement_exists_requirement(
     xpc_connection_t connection, const char *entitlement)
 {
-	(void)connection;
-	return (entitlement != NULL ? 0 : 22);
+	int rc;
+
+	/* Host probe C221: a NULL entitlement faults with SIGSEGV. */
+	if (entitlement == NULL)
+		xpc221_segv_trap();
+	(void)xpc221_conn_peer_target(connection);
+	rc = 0;
+	xpc221_conn_peer_mark(connection, rc);
+	return (rc);
 }
 
 int
 xpc_connection_set_peer_entitlement_matches_value_requirement(
     xpc_connection_t connection, const char *entitlement, xpc_object_t value)
 {
-	(void)connection;
+	int rc;
+
+	/* Host probe C221: NULL entitlement faults, NULL value traps. */
 	if (entitlement == NULL)
-		return (22);
-	return (xpc113_entitlement_value_rc(value));
+		xpc221_segv_trap();
+	if (value == NULL)
+		xpc119_misuse_trap();
+	(void)xpc221_conn_peer_target(connection);
+	rc = xpc113_entitlement_value_rc(value);
+	xpc221_conn_peer_mark(connection, rc);
+	return (rc);
 }
 
 int
 xpc_connection_set_peer_team_identity_requirement(
     xpc_connection_t connection, const char *signing_identifier)
 {
-	(void)connection; (void)signing_identifier;
+	(void)signing_identifier;
+	(void)xpc221_conn_peer_target(connection);
+	xpc221_conn_peer_mark(connection, 0);
 	return (0);
 }
 
@@ -1515,7 +1603,9 @@ int
 xpc_connection_set_peer_platform_identity_requirement(
     xpc_connection_t connection, const char *signing_identifier)
 {
-	(void)connection; (void)signing_identifier;
+	(void)signing_identifier;
+	(void)xpc221_conn_peer_target(connection);
+	xpc221_conn_peer_mark(connection, 0);
 	return (0);
 }
 
@@ -1531,7 +1621,9 @@ void
 xpc_connection_set_peer_requirement(xpc_connection_t connection,
     xpc_peer_requirement_t requirement)
 {
-	(void)connection; (void)requirement;
+	(void)requirement;
+	(void)xpc221_conn_peer_target(connection);
+	xpc221_conn_peer_mark(connection, 0);
 }
 
 /* ---- sessions ---- */
@@ -1683,6 +1775,16 @@ sess_try_activate(xpc_object_t sess, struct xpc_session_state *ss,
 			xpc_release(ss->endpoint);
 			ss->endpoint = NULL;
 		}
+	} else if (ss->name == NULL) {
+		/* Host probe C221: a NULL-name xpc-service session is
+		 * anonymous and activates without a lookup. */
+		conn = xpc_connection_create(NULL, ss->queue);
+		if (conn == NULL) {
+			err = rich_lookup_error();
+			sess_become_canceled(sess, ss, err);
+			rich_set_error(error_out, err);
+			return (false);
+		}
 	} else {
 		struct xpc_connection *c;
 
@@ -1752,10 +1854,8 @@ xpc_session_t
 xpc_session_create_xpc_service(const char *name, dispatch_queue_t target_queue,
     uint64_t flags, xpc_rich_error_t *error_out)
 {
-	if (name == NULL) {
-		rich_set_error(error_out, rich_lookup_error());
-		return (NULL);
-	}
+	/* Host probe C221: a NULL service name yields an active
+	 * anonymous session instead of a lookup failure. */
 	return (sess_create_common(name, target_queue, flags, error_out, NULL));
 }
 
@@ -1939,6 +2039,9 @@ xpc_session_send_message(xpc_session_t session, xpc_object_t message)
 {
 	struct xpc_session_state *ss = sess_state((xpc_object_t)session);
 
+	/* Host probe C221: sending on a never-activated session traps. */
+	if (ss != NULL && ss->state == 0)
+		xpc119_misuse_trap();
 	if (ss == NULL || ss->state != 1 || ss->conn == NULL)
 		return ((xpc_rich_error_t)rich_canceled_error());
 	{
@@ -1959,6 +2062,9 @@ xpc_session_send_message_with_reply_sync(xpc_session_t session,
 	struct xpc_session_state *ss = sess_state((xpc_object_t)session);
 	xpc_object_t reply;
 
+	/* Host probe C221: sync send before activation traps. */
+	if (ss != NULL && ss->state == 0)
+		xpc119_misuse_trap();
 	if (ss == NULL || ss->state != 1 || ss->conn == NULL) {
 		rich_set_error(error_out, rich_canceled_error());
 		return (NULL);
@@ -1981,6 +2087,9 @@ xpc_session_send_message_with_reply_async(xpc_session_t session,
 
 	if (reply_handler == NULL)
 		return;
+	/* Host probe C221: async send before activation traps. */
+	if (ss != NULL && ss->state == 0)
+		xpc119_misuse_trap();
 	if (ss == NULL || ss->state != 1 || ss->conn == NULL) {
 		xpc_object_t err = rich_canceled_error();
 		dispatch_async(ss != NULL ? ss->queue :
@@ -2014,8 +2123,10 @@ xpc_session_set_peer_code_signing_requirement(xpc_session_t session,
 	if (ss != NULL && ss->cs_requirement_set)
 		__builtin_trap();
 	rc = xpc113_codesigning_valid(requirement) ? 0 : 22;
-	if (rc == 0 && ss != NULL)
+	if (rc == 0 && ss != NULL) {
 		ss->cs_requirement_set = true;
+		ss->peer_req_set = true;
+	}
 	return (rc);
 }
 
@@ -2023,7 +2134,14 @@ void
 xpc_session_set_peer_requirement(xpc_session_t session,
     xpc_peer_requirement_t requirement)
 {
-	(void)session; (void)requirement;
+	struct xpc_session_state *ss = sess_state((xpc_object_t)session);
+
+	(void)requirement;
+	/* Host probe C221: object form after a setter traps. */
+	if (ss != NULL && (ss->cs_requirement_set || ss->peer_req_set))
+		xpc119_misuse_trap();
+	if (ss != NULL)
+		ss->peer_req_set = true;
 }
 
 /* ---- listeners ---- */
