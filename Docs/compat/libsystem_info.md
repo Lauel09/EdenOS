@@ -1,7 +1,28 @@
 # libsystem_info - rolling compat notes
 
-- C267 (191 host-pinned lines) is the latest; C263 (223) came before it,
-  C258 (248), C254 (222), C250 (199), C143 (115).
+- C272 (327 host-pinned lines, PASS) is the latest; C267 (191) came before
+  it, C263 (223), C258 (248), C254 (222), C250 (199), C143 (115).
+- C272 probe tools/tests/C272-infoprobe.c, harness tools/tests/C272-build.sh,
+  golden tools/tests/C272-infoprobe.host.txt (two identical host runs, sha
+  af17672b), --check-host PASS 327. SYSROOT build/sysroot-C272.
+- C272 guest: req-run warm PASS (BULKTEST3, 2026-12-17): probe 1/1 matched,
+  327 checks, libsystem_info.dylib be2041d3 overlaid.
+- C272 groups on top of C267: A gethostbyname/getaddrinfo AI_* matrix;
+  S service/protocol edges; N if_nameindex ordering invariants;
+  H herror/hstrerror remaining codes; P netdb _r ERANGE, getpwuuid/getgruuid,
+  mbr uuid mapping; U ethers edges + uuid_t helpers; R resolver wire encoders
+  (res_nmkquery/res_nopt/dn_expand, no network).
+- C272 r1 FAIL (6 diffs, warm): A21mapped-all guest 2 vs host 4 addresses
+  (_gai_simple skipped AF_INET for AF_INET6+AI_V4MAPPED); N1 interface count
+  is environment, probe now drops n; P13/P14/P16/P17 getpwuuid/getgruuid of
+  the root compat uuid returned NULL (file_module had no byuuid; now maps
+  via mbr_uuid_to_id). Fixes in lookup.subproj/si_getaddrinfo.c and
+  lookup.subproj/file_module.c; r2 PASS.
+- Build note: the SDK os/log.h (libsystem_trace/log.h) lacks os/base.h and
+  the os_log_t/os_log_type_t/OS_LOG macros, so libsystem_info did not
+  compile; C272-build.sh generates a shim os/log.h (-isystem) and keeps the
+  baseline's atomic-shim exports. Export set verified equal to the baseline.
+
 - C267 probe tools/tests/C267-infoprobe.c, harness tools/tests/C267-build.sh,
   golden tools/tests/C267-infoprobe.host.txt (two identical host runs, sha
   0a3f694d). SYSROOT build/sysroot-C267.

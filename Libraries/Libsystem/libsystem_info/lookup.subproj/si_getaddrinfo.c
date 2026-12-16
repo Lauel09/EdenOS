@@ -937,7 +937,8 @@ _gai_simple(si_mod_t *si, const void *nodeptr, const void *servptr, uint32_t fam
 	}
 	else
 	{
-		if ((family == AF_INET) || (family == AF_UNSPEC))
+		if ((family == AF_INET) || (family == AF_UNSPEC) ||
+		    ((family == AF_INET6) && ((flags & AI_V4MAPPED) != 0)))
 		{
 			h4_item = si_host_byname(si, nodeptr, AF_INET, interface, NULL);
 		}

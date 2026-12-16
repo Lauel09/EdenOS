@@ -22,6 +22,7 @@
  */
 
 #include <si_module.h>
+#include <membership.h>
 #include <paths.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -2045,6 +2046,16 @@ file_user_byuid(si_mod_t *si, uid_t uid)
 	return _fsi_get_user(si, NULL, uid, SEL_NUMBER);
 }
 
+static si_item_t *
+file_user_byuuid(si_mod_t *si, uuid_t uuid)
+{
+	uid_t uid;
+	int type;
+
+	if (mbr_uuid_to_id(uuid, &uid, &type) != 0 || type != ID_TYPE_UID) return NULL;
+	return _fsi_get_user(si, NULL, uid, SEL_NUMBER);
+}
+
 static si_list_t *
 file_user_all(si_mod_t *si)
 {
@@ -2060,6 +2071,16 @@ file_group_byname(si_mod_t *si, const char *name)
 static si_item_t *
 file_group_bygid(si_mod_t *si, gid_t gid)
 {
+	return _fsi_get_group(si, NULL, gid, SEL_NUMBER);
+}
+
+static si_item_t *
+file_group_byuuid(si_mod_t *si, uuid_t uuid)
+{
+	gid_t gid;
+	int type;
+
+	if (mbr_uuid_to_id(uuid, &gid, &type) != 0 || type != ID_TYPE_GID) return NULL;
 	return _fsi_get_group(si, NULL, gid, SEL_NUMBER);
 }
 
@@ -2336,12 +2357,12 @@ si_module_static_file(void)
 
 		.sim_user_byname = &file_user_byname,
 		.sim_user_byuid = &file_user_byuid,
-		.sim_user_byuuid = NULL,
+		.sim_user_byuuid = &file_user_byuuid,
 		.sim_user_all = &file_user_all,
 
 		.sim_group_byname = &file_group_byname,
 		.sim_group_bygid = &file_group_bygid,
-		.sim_group_byuuid = NULL,
+		.sim_group_byuuid = &file_group_byuuid,
 		.sim_group_all = &file_group_all,
 
 		.sim_grouplist = &file_grouplist,
