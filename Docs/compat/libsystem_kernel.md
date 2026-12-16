@@ -1,4 +1,39 @@
-# libsystem_kernel - rolling compat notes (latest: C257 breadth 23, CANON Phase 1)
+# libsystem_kernel - rolling compat notes (latest: C273 breadth 24, CANON Phase 1)
+
+- Probe tools/tests/C273-probe.c: C257's set unchanged (first 2372 host
+  lines byte-identical to tools/tests/C257-probe.host.txt) plus 6 c273
+  groups (host golden two identical runs sha256 2c9bc601,
+  --check-host C273-CHECK PASS n=2451).
+  - c273.thrpol: THREAD_TIME_CONSTRAINT_POLICY get default/set/get/
+    restore, THREAD_AFFINITY_POLICY get/set (host KERN_NOT_SUPPORTED 46
+    on Apple silicon), THREAD_EXTENDED_POLICY get/set, bad flavor,
+    count 0, task TASK_CATEGORY_POLICY get/set/bad flavor.
+  - c273.sockopt: SO_TYPE/ACCEPTCONN/ERROR, RCVLOWAT/SNDLOWAT defaults
+    and set, SNDBUF, RCVTIMEO, NOSIGPIPE, REUSEPORT (host get 512),
+    TCP_KEEPALIVE, SO_NREAD after MSG_PEEK, SO_NWRITE, short
+    getsockopt/setsockopt, bad fd, IP_TOS, IPV6_V6ONLY.
+  - c273.spawnattr: getters on a fresh attr (flags 0, pgroup 0, empty
+    masks, binpref count 0), setflags all-bits roundtrip,
+    pgroup/mask/sigdefault/binpref set+get.
+  - c273.kq: EVFILT_USER trigger/clear/delete, EV_ONESHOT,
+    EVFILT_TIMER oneshot, EVFILT_SIGNAL, EVFILT_PROC NOTE_EXIT (host
+    data 0), EVFILT_READ pipe, EV_RECEIPT, negative nchanges (host
+    r=0), closed kqueue EBADF.
+  - c273.procinfo: PROC_PIDTASKINFO/TASKALLINFO fields, short buffer
+    (host r=0 ENOMEM), bad flavor, bad pid, PROC_PIDLISTFDS with pipe
+    and kqueue, PROC_PIDFDPIPEINFO, PROC_PIDFDKQUEUEINFO,
+    proc_pid_rusage V4.
+  - c273.shm: shm_open/ftruncate/fstat/mmap MAP_SHARED second mapping,
+    mach_make_memory_entry_64 + mach_vm_map alias,
+    mach_vm_page_info BASIC (present, refs), name edges (empty EINVAL,
+    long ENAMETOOLONG, missing ENOENT), shm_unlink twice.
+- Guest r1 01:31 PASS n=2451 diffs=72 known_outoflane=72 inlane=0
+  (fleet/test-results/C273.md): every diff is a pre-existing C257
+  kernel-policy handover, no c273 line differs from the host.
+- Probe-only: no libsystem_kernel source change in this survey.
+- c233.thr.task_threads (C257 set) is host-nondeterministic (all_nz
+  observed 1 and 0 on identical host runs); listed in known_outoflane
+  instead of changing the C257 check.
 
 - Probe tools/tests/C257-probe.c: C251's set unchanged plus 6 c257
   groups (host golden two identical runs sha256 f94ac052,
