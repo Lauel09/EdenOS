@@ -69,25 +69,25 @@ fn is_dir(p: string) -> bool {
 }
 
 fn trim_nl(s: string) -> string {
-    mut out := s
+    mut out := s.clone()
     for _ in 0..s.len {
         if !out.ends_with("\n") {
             break
         }
         out = out.trim_suffix("\n")
     }
-    return out
+    return out.clone()
 }
 
 fn trim_slash(s: string) -> string {
-    mut out := s
+    mut out := s.clone()
     for _ in 0..s.len {
         if out.len <= 1 || !out.ends_with("/") {
             break
         }
         out = out.trim_suffix("/")
     }
-    return out
+    return out.clone()
 }
 
 fn clt_prefix() -> string {
@@ -232,24 +232,6 @@ fn list_versions() {
     }
 }
 
-fn switch_version(v: string) {
-    prefix := clt_prefix()
-    dir := path.join(prefix, "CommandLineTools-{v}")
-    if !is_dir(dir) {
-        fail1("version '{v}' is not installed under {prefix}")
-    }
-    link := clt_dir()
-    if fs.exists(link) {
-        info := fs.stat(link) or _ { fail1("cannot inspect {link}") }
-        if info.kind == .Folder {
-            fail1("{link} is not a versioned install; use -s {dir}")
-        }
-        _ := fs.remove(link)
-    }
-    fs.link(dir, link) or e { fail1("cannot activate {dir}: {e}") }
-    print("xcode-select: switched to Command Line Tools {v}")
-}
-
 fn json_field(text: string, key: string) -> Option[string] {
     qneedle := "\"{key}\""
     i := text.index_of(qneedle)?
@@ -271,6 +253,27 @@ fn archive_source() -> Option[string] {
     return None
 }
 
+fn env(name: string) -> string {
+    if v := os.var(name) {
+        return v.clone()
+    }
+    return ""
+}
+
+fn read_opt(p: string) -> Option[string] {
+    return fs.read(p) or _ { return None }
+}
+
+fn plist_field(text: string, key: string) -> Option[string] {
+    k := "<key>{key}</key>"
+    i := text.index_of(k)?
+    rest := text[i..]
+    s := rest.index_of("<string>")?
+    tail := rest[s..].trim_prefix("<string>")
+    e := tail.index_of("</string>")?
+    return tail[0..e].clone()
+}
+
 fn exit_ok(e: proc.Exit) -> bool {
     switch e {
         case .Code(code):
@@ -281,7 +284,7 @@ fn exit_ok(e: proc.Exit) -> bool {
 }
 
 fn run_cmd(bin: string, own argv: [..]string) -> Result[void, string] {
-    cmd := proc.Cmd{bin: bin, args: argv, dir: None, env: None, input: ""}
+    cmd := proc.Cmd{bin: bin, args: own argv, dir: None, env: None, input: ""}
     e := proc.status(cmd) or err { return Err("cannot run {bin}: {err}") }
     if !exit_ok(e) {
         return Err("{bin} failed")
@@ -293,7 +296,7 @@ fn fetch(src: string, dest: string) -> Result[void, string] {
     if src.starts_with("http://") || src.starts_with("https://") {
         e := proc.status(proc.Cmd{
             bin: "curl",
-            args: list("-fsSL", "-o", dest.clone(), src.clone()),
+            args: list("-fsSL", "--retry", "2", "--connect-timeout", "30", "-o", dest.clone(), src.clone()),
             dir: None,
             env: None,
             input: "",
@@ -306,6 +309,23 @@ fn fetch(src: string, dest: string) -> Result[void, string] {
     local := if src.starts_with("file://") then src.trim_prefix("file://").clone() else src.clone()
     fs.copy(local, dest) or e { return Err("cannot read archive {local}: {e}") }
     return
+}
+
+fn file_sha256(p: string) -> Result[string, string] {
+    for tool in ["shasum", "sha256sum", "sha256"] {
+        args := if tool == "shasum" then list("-a", "256", p.clone()) else if tool == "sha256" then list("-q", p.clone()) else list(p.clone())
+        cmd := proc.Cmd{bin: tool, args: own args, dir: None, env: None, input: ""}
+        out := proc.run(cmd) or { continue }
+        if !exit_ok(out.exit) {
+            continue
+        }
+        for part in out.stdout.split(" ") {
+            if !part.is_empty() {
+                return part.clone()
+            }
+        }
+    }
+    return Err("no SHA-256 tool (shasum, sha256sum, sha256) for {p}")
 }
 
 fn archive_ext(src: string) -> string {
@@ -360,8 +380,22 @@ fn find_clt_root(base: string) -> Option[string] {
 }
 
 fn clt_version(root: string) -> Option[string] {
-    t := fs.read(path.join(root, "SDKs/MacOSX.sdk/SDKSettings.json")) or _ { return None }
-    return json_field(t, "Version")
+    if t := read_opt(path.join(root, "SDKs/MacOSX.sdk/SDKSettings.json")) {
+        if v := json_field(t, "Version") {
+            return v
+        }
+    }
+    if t := read_opt(path.join(root, "SDKs/MacOSX.sdk/SDKSettings.plist")) {
+        if v := plist_field(t, "Version") {
+            return v
+        }
+    }
+    if t := read_opt(path.join(root, "Info.plist")) {
+        if v := plist_field(t, "CFBundleShortVersionString") {
+            return v
+        }
+    }
+    return None
 }
 
 fn activate(dir: string) -> Result[void, string] {
@@ -377,6 +411,33 @@ fn activate(dir: string) -> Result[void, string] {
     return
 }
 
+fn install_root(root: string) {
+    if !is_dir(path.join(root, "usr/bin")) {
+        fail1("CommandLineTools tree has no usr/bin")
+    }
+    ver := clt_version(root) or { fail1("cannot determine the Command Line Tools version") }
+    prefix := clt_prefix()
+    _ := fs.mkdir_all(prefix)
+    dest := path.join(prefix, "CommandLineTools-{ver}")
+    if is_dir(dest) {
+        activate(dest) or msg { fail1(msg) }
+        eprint("xcode-select: note: Command Line Tools {ver} is already installed at {dest}")
+        return
+    }
+    stage := path.join(prefix, ".CommandLineTools-{ver}.new")
+    _ := fs.remove_all(stage)
+    fs.copy_all(root, stage) or e { fail1("cannot stage {dest}: {e}") }
+    fs.rename(stage, dest) or e {
+        _ := fs.remove_all(stage)
+        fail1("cannot install into {dest}: {e}")
+    }
+    activate(dest) or msg {
+        _ := fs.remove_all(dest)
+        fail1(msg)
+    }
+    print("xcode-select: installed Command Line Tools {ver} at {dest}")
+}
+
 fn install_tools() {
     src := archive_source() or {
         if fs.exists(clt_dir()) {
@@ -385,10 +446,23 @@ fn install_tools() {
         }
         fail1("no Command Line Tools archive configured; set XCODE_SELECT_CLT_URL to a URL or a local archive")
     }
+    local := if src.starts_with("file://") then src.trim_prefix("file://").clone() else src.clone()
+    if is_dir(local) {
+        root := find_clt_root(local) or { fail1("no CommandLineTools tree in {src}") }
+        install_root(root)
+        return
+    }
     tmp := fs.make_temp_dir("xcode-select") or e { fail1("cannot create a temporary directory: {e}") }
     defer { _ := fs.remove_all(tmp) }
     archive := path.join(tmp, "archive")
     fetch(src, archive) or msg { fail1(msg) }
+    want := env("XCODE_SELECT_CLT_SHA256")
+    if !want.is_empty() {
+        got := file_sha256(archive) or msg { fail1(msg) }
+        if !strings.equal_fold(got, want) {
+            fail1("checksum mismatch for {src}: expected {want}, got {got}")
+        }
+    }
     ext := path.join(tmp, "extract")
     fs.mkdir(ext) or e { fail1("cannot create {ext}: {e}") }
     kind := archive_ext(src)
@@ -397,18 +471,34 @@ fn install_tools() {
     }
     extract(kind, archive, ext) or msg { fail1(msg) }
     root := find_clt_root(ext) or { fail1("no CommandLineTools tree in {src}") }
-    if !is_dir(path.join(root, "usr/bin")) {
-        fail1("archive CommandLineTools tree has no usr/bin")
+    install_root(root)
+}
+
+fn switch_version(v: string) {
+    mut want := v.clone()
+    if want == "latest" {
+        vers := installed_versions()
+        if vers.len == 0 {
+            prefix := clt_prefix()
+            fail1("no Command Line Tools versions installed under {prefix}")
+        }
+        want = vers[vers.len - 1].clone()
     }
-    ver := clt_version(root) or { fail1("cannot determine the Command Line Tools version in {src}") }
-    _ := fs.mkdir_all(clt_prefix())
-    dest := path.join(clt_prefix(), "CommandLineTools-{ver}")
-    if fs.exists(dest) {
-        _ := fs.remove_all(dest)
+    prefix := clt_prefix()
+    dir := path.join(prefix, "CommandLineTools-{want}")
+    if !is_dir(dir) {
+        fail1("version '{v}' is not installed under {prefix}")
     }
-    fs.copy_all(root, dest) or e { fail1("cannot install into {dest}: {e}") }
-    activate(dest) or msg { fail1(msg) }
-    print("xcode-select: installed Command Line Tools {ver} at {dest}")
+    link := clt_dir()
+    if fs.exists(link) {
+        info := fs.stat(link) or _ { fail1("cannot inspect {link}") }
+        if info.kind == .Folder {
+            fail1("{link} is not a versioned install; use -s {dir}")
+        }
+        _ := fs.remove(link)
+    }
+    fs.link(dir, link) or e { fail1("cannot activate {dir}: {e}") }
+    print("xcode-select: switched to Command Line Tools {want}")
 }
 
 fn parse_cli(argv: []string) -> Result[Parsed, args.Error] {

@@ -71,6 +71,7 @@ struct Ctx {
     devdir: string
     sdk: string
     toolchain: string
+    tc_key: string
     platform: string
     cache: string
     use_cache: bool
@@ -154,14 +155,26 @@ fn json_field(text: string, key: string) -> Option[string] {
     return value[0..e].clone()
 }
 
+fn sdk_setting(sdk: string, key: string) -> Option[string] {
+    if t := read_opt(path.join(sdk, "SDKSettings.json")) {
+        if v := json_field(t, key) {
+            return v
+        }
+    }
+    if t := read_opt(path.join(sdk, "SDKSettings.plist")) {
+        if v := plist_field(t, key) {
+            return v
+        }
+    }
+    return None
+}
+
 fn sdk_version(sdk: string) -> Option[string] {
-    t := fs.read(path.join(sdk, "SDKSettings.json")) or _ { return None }
-    return json_field(t, "Version")
+    return sdk_setting(sdk, "Version")
 }
 
 fn sdk_build(sdk: string) -> Option[string] {
-    t := fs.read(path.join(sdk, "SDKSettings.json")) or _ { return None }
-    return json_field(t, "ProductBuildVersion")
+    return sdk_setting(sdk, "ProductBuildVersion")
 }
 
 fn plist_field(text: string, key: string) -> Option[string] {
@@ -172,23 +185,6 @@ fn plist_field(text: string, key: string) -> Option[string] {
     tail := rest[s..].trim_prefix("<string>")
     e := tail.index_of("</string>")?
     return tail[0..e].clone()
-}
-
-fn version_cmp(a: string, b: string) -> int {
-    aa := a.split(".").list()
-    bb := b.split(".").list()
-    n := if aa.len > bb.len then aa.len else bb.len
-    for i in 0..n {
-        av := if i < aa.len then strings.parse_int(aa[i]) or 0 else 0
-        bv := if i < bb.len then strings.parse_int(bb[i]) or 0 else 0
-        if av < bv {
-            return -1
-        }
-        if av > bv {
-            return 1
-        }
-    }
-    return 0
 }
 
 fn sdk_dirs(devdir: string) -> [..]string {
@@ -208,39 +204,38 @@ fn sdk_dirs(devdir: string) -> [..]string {
     return out
 }
 
-fn newest_sdk(dirs: []string) -> Option[string] {
-    mut best := ""
-    mut bestv := ""
-    for d in dirs {
-        if v := sdk_version(d) {
-            if best.is_empty() || version_cmp(v, bestv) > 0 {
-                bestv = v.clone()
-                best = d.clone()
-            }
-        }
-    }
-    if best.is_empty() {
-        return None
-    }
-    return best
-}
-
 fn is_digit(b: u8) -> bool {
     return b >= '0' && b <= '9'
 }
 
+fn sdk_canonical(sdk: string) -> string {
+    if t := read_opt(path.join(sdk, "SDKSettings.json")) {
+        if v := json_field(t, "CanonicalName") {
+            return v
+        }
+    }
+    return strings.to_lower(path.of(sdk).name().trim_suffix(".sdk")).clone()
+}
+
+fn has_digit(s: string) -> bool {
+    for b in []u8(s) {
+        if is_digit(b) {
+            return true
+        }
+    }
+    return false
+}
+
 fn named_sdk(dirs: []string, name: string) -> Option[string] {
-    if name == "macosx" {
-        return newest_sdk(dirs)
-    }
-    rest := name.trim_prefix("macosx")
-    if rest.is_empty() || !is_digit([]u8(rest)[0]) {
-        return None
-    }
     for d in dirs {
-        if v := sdk_version(d) {
-            if v == rest {
-                return d
+        if sdk_canonical(d) == name {
+            return d.clone()
+        }
+    }
+    if !name.contains(".") && !has_digit(name) {
+        for d in dirs {
+            if sdk_canonical(d).starts_with(name) {
+                return d.clone()
             }
         }
     }
@@ -256,22 +251,38 @@ fn sdk_from_name(devdir: string, name: string) -> Option[string] {
 }
 
 fn default_sdk(devdir: string) -> string {
-    dirs := sdk_dirs(devdir)
-    if v := newest_sdk(dirs) {
-        return v
+    plain := path.join(devdir, "SDKs/{DEFAULT_PLATFORM}.sdk")
+    if is_dir(plain) {
+        return plain
     }
-    return path.join(devdir, "SDKs/MacOSX.sdk")
+    if s := named_sdk(sdk_dirs(devdir), strings.to_lower(DEFAULT_PLATFORM)) {
+        return s
+    }
+    return plain
+}
+
+fn sdk_root(devdir: string, v: string) -> string {
+    if v.contains("/") || is_dir(v) {
+        return v.clone()
+    }
+    if s := named_sdk(sdk_dirs(devdir), v) {
+        return s
+    }
+    return v.clone()
 }
 
 fn chosen_sdk(devdir: string, sdkname: string) -> string {
     if !sdkname.is_empty() {
+        if sdkname.contains("/") {
+            return sdkname.clone()
+        }
         if s := sdk_from_name(devdir, sdkname) {
             return s
         }
     }
     if v := os.var("SDKROOT") {
         if !v.is_empty() {
-            return v.clone()
+            return sdk_root(devdir, v)
         }
     }
     return default_sdk(devdir)
@@ -282,18 +293,22 @@ fn report_bad_sdk(sdkname: string) {
         return
     }
     eprint("xcrun: error: SDK \"{sdkname}\" cannot be located")
-    eprint("xcrun: error: SDK \"{sdkname}\" cannot be located")
 }
 
 fn show_item(item: string, devdir: string, sdkname: string) {
-    if !sdkname.is_empty() && sdk_from_name(devdir, sdkname) == None {
+    if !sdkname.is_empty() && !sdkname.contains("/") && sdk_from_name(devdir, sdkname) == None {
         eprint("xcrun: error: SDK \"{sdkname}\" cannot be located")
         eprint("xcrun: error: SDK \"{sdkname}\" cannot be located")
+        cwd := os.cwd()
+        eprint("xcrun: error: Failed to open property list '{path.join(cwd, sdkname)}/SDKSettings.plist'")
         eprint("xcrun: error: unable to lookup item '{item}' in SDK '{sdkname}'")
         os.exit(1)
     }
     sdk := chosen_sdk(devdir, sdkname)
     if item == "Path" {
+        if !sdkname.is_empty() && sdkname.contains("/") && !fs.exists(path.join(sdk, "SDKSettings.json")) && !fs.exists(path.join(sdk, "SDKSettings.plist")) {
+            eprint("xcrun: error: Failed to open property list '{sdk}/SDKSettings.plist'")
+        }
         print(sdk)
         os.exit(0)
     }
@@ -384,8 +399,42 @@ fn toolchain_name(cli_name: string) -> string {
     return name
 }
 
+fn toolchain_roots(devdir: string) -> [..]string {
+    return list(path.join(devdir, "Toolchains"), "/Library/Developer/Toolchains")
+}
+
 fn toolchain_dir(devdir: string, name: string) -> string {
     return path.join(devdir, "Toolchains/{name}.xctoolchain")
+}
+
+fn toolchain_bundle_id(p: string) -> Option[string] {
+    t := read_opt(path.join(p, "Info.plist"))?
+    return plist_field(t, "CFBundleIdentifier")
+}
+
+fn resolve_toolchain(devdir: string, name: string) -> Option[string] {
+    base := name.trim_suffix(".xctoolchain").clone()
+    for root in toolchain_roots(devdir) {
+        cand := path.join(root, "{base}.xctoolchain")
+        if is_dir(cand) {
+            return cand
+        }
+    }
+    for root in toolchain_roots(devdir) {
+        entries := fs.list(root) or _ { continue }
+        for e in entries {
+            if !e.is_dir {
+                continue
+            }
+            p := path.join(root, e.name)
+            if id := toolchain_bundle_id(p) {
+                if id == name || id == base {
+                    return p.clone()
+                }
+            }
+        }
+    }
+    return None
 }
 
 fn platform_dir(devdir: string, sdk: string) -> string {
@@ -409,7 +458,7 @@ fn cache_path() -> string {
 }
 
 fn cache_key(ctx: Ctx, tool: string) -> string {
-    return "{tool}|{ctx.sdk}|{ctx.toolchain}|{ctx.devdir}|"
+    return "{tool}|{ctx.sdk}|{ctx.tc_key}|{ctx.devdir}|"
 }
 
 fn note(ctx: Ctx, msg: string) {
@@ -454,7 +503,9 @@ fn cache_store(ctx: Ctx, key: string, toolpath: string) {
 
 fn search_dirs(ctx: Ctx) -> [..]string {
     mut dirs := list()
-    dirs.push(path.join(ctx.toolchain, "usr/bin"))
+    if !ctx.toolchain.is_empty() {
+        dirs.push(path.join(ctx.toolchain, "usr/bin"))
+    }
     dirs.push(path.join(ctx.sdk, "usr/bin"))
     dirs.push(path.join(ctx.platform, "Developer/usr/bin"))
     dirs.push(path.join(ctx.devdir, "usr/bin"))
@@ -473,6 +524,12 @@ fn find_in_path(name: string) -> Option[string] {
 }
 
 fn find_tool(ctx: Ctx, name: string) -> Option[string] {
+    if name.contains("/") {
+        if is_file_exec(name) {
+            return name.clone()
+        }
+        return None
+    }
     key := cache_key(ctx, name)
     note(ctx, "database key is: {key}")
     if ctx.use_cache {
@@ -503,16 +560,24 @@ fn find_tool(ctx: Ctx, name: string) -> Option[string] {
     return None
 }
 
-fn build_cmd(toolpath: string, rest: []string, sdk: string) -> proc.Cmd {
+fn manpath(devdir: string, sdk: string, toolchain: string) -> string {
+    mut parts := list(path.join(sdk, "usr/share/man"), path.join(devdir, "usr/share/man"))
+    if !toolchain.is_empty() {
+        parts.push(path.join(toolchain, "usr/share/man"))
+    }
+    return "{strings.join(parts, ":")}:"
+}
+
+fn build_cmd(toolpath: string, rest: []string, sdk: string, man: string) -> proc.Cmd {
     mut cmd_args := list()
     for a in rest {
         cmd_args.push(a.clone())
     }
     return proc.Cmd{
         bin: toolpath,
-        args: cmd_args,
+        args: own cmd_args,
         dir: None,
-        env: list(os.Var{name: "SDKROOT", value: sdk}),
+        env: list(os.Var{name: "SDKROOT", value: sdk}, os.Var{name: "MANPATH", value: man}),
         input: "",
     }
 }
@@ -522,7 +587,7 @@ fn log_command(toolpath: string, rest: []string, sdk: string) {
     for a in rest {
         cmd_args.push(a.clone())
     }
-    cmd := proc.Cmd{bin: "env", args: cmd_args, dir: None, env: None, input: ""}
+    cmd := proc.Cmd{bin: "env", args: own cmd_args, dir: None, env: None, input: ""}
     eprint(proc.quote_for(.MacOs, cmd))
 }
 
@@ -538,8 +603,8 @@ fn exit_with(e: proc.Exit) -> never {
     }
 }
 
-fn run_tool(toolpath: string, rest: []string, sdk: string) -> never {
-    cmd := build_cmd(toolpath, rest, sdk)
+fn run_tool(toolpath: string, rest: []string, sdk: string, man: string) -> never {
+    cmd := build_cmd(toolpath, rest, sdk, man)
     e := proc.status(cmd) or err {
         eprint("xcrun: error: {err}")
         os.exit(1)
@@ -640,7 +705,7 @@ fn parse_cli(argv: []string) -> Result[Cli, args.Error] {
         no_cache: no_cache,
         kill_cache: kill_cache,
         tool: own tool,
-        rest: rest,
+        rest: own rest,
     }
 }
 
@@ -664,17 +729,29 @@ fn main() {
     }
 
     tcname := toolchain_name(cli.toolchain)
-    toolchain := toolchain_dir(devdir, tcname)
+    tc_resolved := resolve_toolchain(devdir, tcname)
+    mut toolchain := ""
+    mut tc_display := toolchain_dir(devdir, DEFAULT_TOOLCHAIN)
+    if tc := tc_resolved {
+        toolchain = tc.clone()
+        tc_display = tc.clone()
+    }
     sdk := chosen_sdk(devdir, cli.sdkname)
     platform := platform_dir(devdir, sdk)
+    mut tc_request := cli.toolchain.clone()
+    if tc_request.is_empty() {
+        tc_request = env_or_empty("TOOLCHAINS")
+    }
 
     if verbose {
         pathv := env_or_empty("PATH")
         toolchains := env_or_empty("TOOLCHAINS")
+        usr_path := env_or_empty("XCODE_DEVELOPER_USR_PATH")
         eprint("xcrun: note: PATH = '{pathv}'")
         eprint("xcrun: note: SDKROOT = '{sdk}'")
         eprint("xcrun: note: TOOLCHAINS = '{toolchains}'")
         eprint("xcrun: note: DEVELOPER_DIR = '{devdir}'")
+        eprint("xcrun: note: XCODE_DEVELOPER_USR_PATH = '{usr_path}'")
         eprint("xcrun: note: xcrun_db = '{cache}'")
     }
 
@@ -682,7 +759,7 @@ fn main() {
         if !cli.tool.is_empty() {
             die("unexpected trailing argument '{cli.tool}' with --show-sdk option")
         }
-        show_action(cli.action, devdir, cli.sdkname, toolchain)
+        show_action(cli.action, devdir, cli.sdkname, tc_display)
     }
     if cli.tool.is_empty() {
         if all.len <= 1 {
@@ -700,6 +777,7 @@ fn main() {
         devdir: devdir.clone(),
         sdk: sdk.clone(),
         toolchain: toolchain.clone(),
+        tc_key: tc_request.clone(),
         platform: platform.clone(),
         cache: cache.clone(),
         use_cache: use_cache,
@@ -716,5 +794,5 @@ fn main() {
     if log {
         log_command(p, cli.rest, sdk)
     }
-    run_tool(p, cli.rest, sdk)
+    run_tool(p, cli.rest, sdk, manpath(devdir, sdk, toolchain))
 }
