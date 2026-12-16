@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-16 - C201 gate PASS: libxpc breadth 22 (array/dict mutation, endpoint/listener matrix, connection state machine, shmem/fd passing edges; probe-only, no source change; warm PASS C201-DIFF pass=136 known=1 launchd check-in handover)
 ## 2026-12-16 - C200 gate PASS: libsystem_malloc breadth 14 (zone_from_ptr/batch/memalign/valloc/realloc/pressure edges; fixed malloc_set_zone_name ownership, szone_batch_malloc count, malloc_set_thread_options TSD bits; warm PASS x2 C200-PASS 487/487; promoted malloc a8743c64)
 ## 2026-12-16 - C202 gate PASS: libsystem_kernel breadth 11 (pipe/mmap/kqueue/sigaltstack/wait4/rlimit/fcntl/SCM_RIGHTS/mach/spawn/sem/clock/proc_info edges; probe-only, no source change; warm PASS x2 diffs=known; promoted C202-probe f28dc49b)
 ## 2026-12-16 - C194 gate PASS: libresolv breadth 4 (name codec/mkquery/EDNS0/search/retry/res_init env edges; fixed res_init per-select timeout x(retry+1)*nscount bug; warm PASS x2 C194-CHECK notes=4 out-of-lane; promoted libresolv 92efcb68)
