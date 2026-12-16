@@ -37,6 +37,9 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <time.h>
+#ifdef __MACH__
+#include <mach/mach.h>
+#endif
 #include "xpc/xpc.h"
 #include "xpc/launchd.h"
 #include "xpc_internal.h"
@@ -543,12 +546,57 @@ xpc_copy_description_level(xpc_object_t obj, struct sbuf *sbuf, int level)
 	}
 
 	case _XPC_TYPE_ENDPOINT:
-		sbuf_printf(sbuf, "<endpoint: %p>", obj);
+		sbuf_printf(sbuf, "<endpoint>");
 		break;
 
-	case _XPC_TYPE_CONNECTION:
-		sbuf_printf(sbuf, "<connection: %p>", obj);
+	case _XPC_TYPE_CONNECTION: {
+		/* Host probe C282: name (anonymous when NULL), listener flag,
+		 * and the peer credentials; a named client before connect
+		 * reports pid 0 and euid/egid/asid -1. */
+		const char *name = xpc_connection_get_name(obj);
+		bool listener = (((struct xpc_connection *)xo)->xc_flags &
+		    XPC_CONNECTION_MACH_SERVICE_LISTENER) != 0;
+
+		sbuf_printf(sbuf, "<connection: %p> { name = %s, "
+		    "listener = %s, pid = %d, euid = %u, egid = %u, "
+		    "asid = %u }", obj, name ? name : "(anonymous)",
+		    listener ? "true" : "false",
+		    (int)xpc_connection_get_pid(obj),
+		    (unsigned)xpc_connection_get_euid(obj),
+		    (unsigned)xpc_connection_get_egid(obj),
+		    (unsigned)xpc_connection_get_asid(obj));
 		break;
+	}
+
+	case _XPC_TYPE_SHMEM: {
+		/* Host probe C282: the page-rounded length and its page
+		 * count ("1 page", "2 pages"). */
+		struct xpc_shmem_state *sh = (void *)xo->xo_u.ptr;
+		size_t len = sh ? sh->length : 0;
+		size_t page = (size_t)getpagesize();
+		size_t pages = page ? len / page : 0;
+
+		sbuf_printf(sbuf, "<shmem: %p>: %zu bytes (%zu page%s)", obj,
+		    len, pages, pages == 1 ? "" : "s");
+		break;
+	}
+
+	case _XPC_TYPE_MACH_SEND: {
+#ifdef __MACH__
+		/* Host probe C282: the port name and its send urefs. */
+		mach_port_urefs_t refs = 0;
+
+		if (mach_port_get_refs(mach_task_self(), xo->xo_port,
+		    MACH_PORT_RIGHT_SEND, &refs) != KERN_SUCCESS)
+			refs = 0;
+		sbuf_printf(sbuf, "<mach send right: %p> { name = %u, "
+		    "right = send, urefs = %u }", obj, (unsigned)xo->xo_port,
+		    (unsigned)refs);
+#else
+		sbuf_printf(sbuf, "<mach send right: %p>", obj);
+#endif
+		break;
+	}
 
 	case _XPC_TYPE_RICH_ERROR: {
 		/* Host probe C113: generic description of a rich error. */

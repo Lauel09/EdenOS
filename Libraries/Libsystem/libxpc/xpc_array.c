@@ -365,14 +365,17 @@ bool
 xpc_array_apply(xpc_object_t xarray, xpc_array_applier_t applier)
 {
 	struct xpc_object *xo;
-	size_t i;
+	size_t i, count;
 
 	xo = xarray;
 	/* Host probe C240: applying to a non-array traps (Apple assert). */
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ARRAY)
 		__builtin_trap();
 
-	for (i = 0; i < xo->xo_size; i++) {
+	/* The count is fixed at entry: an applier that appends must not make
+	 * the walk endless (host asserts on any mutation instead). */
+	count = xo->xo_size;
+	for (i = 0; i < count && i < xo->xo_size; i++) {
 		if (!applier(i, xo->xo_array.items[i]))
 			return (false);
 	}

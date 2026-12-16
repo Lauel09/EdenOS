@@ -1,6 +1,36 @@
 # libxpc - rolling breadth notes (CANON Phase 1)
 
-- Latest: C274, libxpc breadth 33 (2026-12-17). Probe
+- Latest: C282, libxpc breadth 34 (2026-12-17). Probe
+  tools/tests/C282-probe.c = C274 probe + 9 groups, 365 cases; golden
+  tools/tests/C282-probe.host.txt from two identical host runs; host-diff
+  695 lines identical except the three trap-family lines in "Not pinned";
+  guest gate req-run r1 PASS warm 695 known=5 (../fleet/test-results/C282.md;
+  known = the 3 trap-family lines + the 2 launchd-context lookup-error-code
+  lines); libxpc f8dad70a promoted to build/sysroot-arm64 under
+  coord/buildlock.
+- New C282 groups pinned: serialization rejects zero/0xff/xpc!-header/short
+  text/NULL+len without touching the error out-param; a dictionary
+  roundtrip over a connection carries fd/shmem/mach send/endpoint, a
+  non-UTF-8 key and an empty array; plist XML edges and binary plist
+  uid/set/fill/dup-ref/bad-ref/zero-refs/ext-str/real32/int16 payloads;
+  activity CHECK_IN corners (criteria NULL, set_state CONTINUE/DONE/
+  CONTINUE); copy of bool/null keeps equality and copy of a mach recv
+  value returns the same object; description text for 16 kinds and 4
+  connection variants (name, listener, pid/euid/egid/asid); shmem length/
+  map page rounding; fd dup edges.
+- Fixes (host-pinned, this lane): xpc_misc.c xpc_copy_description prints
+  the host detail for mach send rights ({ name, right = send, urefs }),
+  connections ({ name, listener, pid, euid, egid, asid }), shmem (N bytes
+  (P pages)) and endpoints (<endpoint>); xpc_array.c xpc_array_apply
+  snapshots the count at entry (an appending applier looped forever; the
+  host asserts on any mutation).
+- Not pinned (C282): NULL args to xpc_pipe_create/xpc_pipe_routine/
+  xpc_pipe_routine_reply/xpc_connection_send_message/set_event_handler and
+  mutation during apply trap (SIGTRAP/SIGSEGV) on the host but return an
+  error or succeed in Eden; xpc_shmem_create traps on an unaligned region
+  on the host (Eden accepts); a never-activated connection traps on
+  release on the host.
+- Earlier: C274, libxpc breadth 33 (2026-12-17). Probe
   tools/tests/C274-probe.c = C269 probe + 6 groups (type-globals,
   error-globals, const-keys, dup-matrix, activity-edges, conn-activate),
   354 cases; golden tools/tests/C274-probe.host.txt from two identical host
