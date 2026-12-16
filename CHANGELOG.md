@@ -1,3 +1,4 @@
+## 2026-12-16 - F154 gate PASS: CoreText shaping 6 (485 checks: nested GPOS Context2/Chain2 + GSUB Context2, PairPos/SinglePos value formats, cursive RTL, MarkBase/MarkLig/MarkMark, ligature-with-marks, feature gating, Arabic joining, real Tahoma; warm F154-GATE PASS x3; promoted CoreText c64e7021)
 ## 2026-12-16 - C227 gate PASS: libresolv breadth 10 (91 new golden cases: res_mkquery framing, res_send/res_query vs scripted UDP server, dns_open/query/search, res_nsendsigned hmac-md5, ns_sign NULL matrix, p_* sweeps, gethostbyaddr corners; warm PASS 10:09 C227-CHECK; hmac-md5 compiled-out + ns_sign NULL-deref fixes; promoted libresolv 4ae927c2)
 # Changelog
 ## 2026-12-16 - C224 gate PASS: libresolv breadth 9 (165 new golden cases: fp_query/p_query, res_ndestroy _pad-free fix, tsig/dns_util/ns_* wire parsing, dretrans nscount re-probe; cold PASS C224-CHECK 165 notes=3; promoted libresolv 4de4726a)

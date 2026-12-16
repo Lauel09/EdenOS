@@ -32,6 +32,11 @@ void KTGetGPOSAdjustments(CGFontRef font, const CGGlyph *glyphs, unsigned count,
 void KTGetGPOSAdjustmentsWithKern(CGFontRef font, const CGGlyph *glyphs, unsigned count,
                                   KTGPOSAdjustment *adjustments, int kernEnabled);
 
+/* Same, for a right-to-left run: glyphs are in logical order, so a PairPos
+   pair is (next logical glyph, current glyph) in visual order. */
+void KTGetGPOSAdjustmentsEx(CGFontRef font, const CGGlyph *glyphs, unsigned count,
+                            KTGPOSAdjustment *adjustments, int kernEnabled, int rtl);
+
 /* Kerning-only view of KTGetGPOSAdjustments (xAdvance), kept for old probes. */
 void KTGetGPOSKerning(CGFontRef font, const CGGlyph *glyphs, unsigned count, int *adjustments);
 
@@ -56,5 +61,30 @@ unsigned KTApplyGSUB(CGFontRef font, CGGlyph *glyphs, unsigned *clusters, unsign
    The caller owns the arrays. Returns the new glyph count. */
 unsigned KTApplyGSUBGrow(CGFontRef font, CGGlyph **glyphs, unsigned **clusters, unsigned count,
                          unsigned *capacity, int ligatureLevel);
+
+/* Arabic joining forms for the 'init'/'medi'/'fina'/'isol' features: forms[i]
+   is the form of glyph i at entry (KTGSUBForm*), and only glyphs of the
+   matching form receive those features' lookups. NULL means no masking.
+   The array is indexed by entry position; a growth lookup applied before a
+   form feature can misalign it (form features precede ligatures in the
+   fonts measured). */
+enum {
+    KTGSUBFormAny = 0,
+    KTGSUBFormInitial = 1,
+    KTGSUBFormMedial = 2,
+    KTGSUBFormFinal = 3,
+    KTGSUBFormIsolated = 4
+};
+unsigned KTApplyGSUBGrowWithForms(CGFontRef font, CGGlyph **glyphs, unsigned **clusters, unsigned count,
+                                  unsigned *capacity, int ligatureLevel, const unsigned char *forms);
+
+/* KTApplyGSUBGrowWithForms plus, when ligXOut/ligAttachedOut are non-NULL,
+   caller-owned per-glyph ligature-mark placement offsets in font units
+   (capacity entries at entry, indexed by post-GSUB position): a mark skipped
+   between ligature components is placed at the ligature midpoint (host
+   probes, gsub-lig-mark). ligAttachedOut marks those entries. */
+unsigned KTApplyGSUBGrowWithFormsEx(CGFontRef font, CGGlyph **glyphs, unsigned **clusters, unsigned count,
+                                    unsigned *capacity, int ligatureLevel, const unsigned char *forms,
+                                    double **ligXOut, unsigned char **ligAttachedOut);
 
 #endif
