@@ -1,6 +1,47 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # libsystem_malloc breadth (rolling)
 
+## C283 breadth 30 (successor of C276)
+- Probe tools/tests/C283-probe.c, goldens C283-probe{,.scribble,.guard-scribble,.nano-scribble,.align-env-scribble,.align-env-guard,.align-env-nano-guard}.host.txt:
+  C276 corpus + 9 groups (zone_stats9, zone_api9, size_bound9, align_env9,
+  purgeable_edges6, printf5, guard_scribble9, find_zone9, goodsize_agg9); 4727
+  pinned keys base and MallocScribble=1 (558 new, none lost), 54 guard-scribble,
+  54 nano-scribble, 156 align-env under scribble/guard/nano+guard; two identical
+  host runs each (23e44aea / 33bdc179 / 70469239 / 910c460d / d9de4bab /
+  08744782 / d94095b0).
+- No library change: the C276 dylib already matches the host on the whole
+  corpus. Host --check-e against f96a209e PASS 4727/4727 base and scribble,
+  54/54 guard-scribble, 54/54 nano-scribble, 156/156 align-env (3 envs).
+- Guest proof (BULKTEST3 warm, req ../fleet/test-requests/C283.md): r1 base
+  4713/4727 and scribble 4715/4727 against sysroot-arm64-good's pre-C276
+  libsystem_malloc (b92fc1c0); r2 with f96a209e overlaid PASS 7/7 probes.
+- New pinned facts: default-zone task_statistics tracks a 100000-byte block
+  (blocks+1, size+100000, allocated and max >= size) and drops after free;
+  introspect good_size and statistics equal the public malloc_good_size /
+  zone_statistics; claimed_address agrees with malloc_zone_claimed_address and
+  malloc_claimed_address on the default zone and is false for a created zone;
+  zone_free NULL, batch count 0, empty-zone relief 0, valloc(0) page-aligned,
+  double unregister+destroy survives.
+- 43 size-class boundaries 16..1M: malloc_size >= request, 16-aligned, equal
+  to good_size; realloc grow keeps the prefix, shrink keeps prefix and size.
+- posix_memalign 8/16/64/256/4096 x sizes 0..8192 succeeds under every
+  scribble/guard/nano combination, aligned, 16-aligned size, read/write ends;
+  valloc size is a page multiple; zone_memalign is owned by the created zone.
+- Purgeable zone: batch allocations all claimed, memalign 64, realloc grow
+  100 -> 100000 and shrink keep contents, statistics rise and fall around one
+  block, make_purgeable/nonpurgeable returns 0/1 (contents kept on 0), relief 0.
+- malloc_printf pins length and hash for integer, width/string, float, 1 KiB
+  string, empty and %% formats.
+- MallocScribble with guard or nano: blocks 1..65536 are 0xaa before write at
+  both ends, claimed, read/write; freed blocks <= 4096 read 0x55; calloc zero;
+  realloc grow keeps the prefix.
+- from_ptr: NULL for NULL/stack/static/0x1000; default zone for malloc, valloc
+  and 1 MiB blocks (first and last byte); created-zone block maps to that zone.
+- malloc_good_size is >= n, 16-aligned, idempotent and monotone on 0..4096 and
+  on the 4097..1G list; SIZE_MAX returns nonzero.
+- Observations, not pinned: engaged_nano value; purgeable zone claimed/from_ptr
+  under the default zone; good_size SIZE_MAX value.
+
 ## C276 breadth 29 (successor of C270)
 - Probe tools/tests/C276-probe.c, goldens C276-probe{,.scribble,.guard,.nano,.checkheap,.nano1,.guard-all,.nano-guard,.checkheap-abort}.host.txt:
   C270 corpus + 9 groups (zone_vm_range, try_free, size_class2, realloc_align2,
