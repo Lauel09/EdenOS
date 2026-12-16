@@ -725,6 +725,7 @@ enum { kSecLockEvent = 1, kSecUnlockEvent = 2, kSecAddEvent = 3, kSecDeleteEvent
 enum { kSecLockEventMask = 1u << 1, kSecUnlockEventMask = 1u << 2, kSecAddEventMask = 1u << 3, kSecDeleteEventMask = 1u << 4, kSecUpdateEventMask = 1u << 5, kSecPasswordChangedEventMask = 1u << 6, kSecDefaultChangedEventMask = 1u << 9, kSecKeychainListChangedMask = 1u << 11, kSecTrustSettingsChangedEventMask = 1u << 12, kSecEveryEventMask = 0xffffffffu };
 typedef uint32_t SecItemClass;
 enum { kSecInternetPasswordItemClass = 'inet', kSecGenericPasswordItemClass = 'genp', kSecCertificateItemClass = 0x80001000 };
+enum { kSecServiceItemAttr = 'svce' };
 typedef uint32_t CSSM_CSP_HANDLE;
 typedef struct cssm_dl_db_handle { uint32_t DLHandle; uint32_t DBHandle; } CSSM_DL_DB_HANDLE;
 struct cssm_db_unique_record;

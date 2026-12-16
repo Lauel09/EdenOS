@@ -42,6 +42,7 @@ extern OSStatus SecTrustCreateWithCertificates(CFTypeRef, CFTypeRef, SecTrustRef
 #define ERR_CS_UNSUPPORTED_GUEST -67067
 #define ERR_CS_NO_SUCH_CODE -67065
 #define ERR_CS_STATIC_NOT_FOUND -67068
+#define ERR_CS_BAD_BUNDLE_FORMAT -67028
 #define ERR_CS_UNSIGNED -67062
 #define ERR_CS_REQ_INVALID -67052
 #define ERR_CS_REQ_FAILED -67050
@@ -1670,6 +1671,7 @@ OSStatus SecStaticCodeCreateWithPath(CFURLRef path, SecCSFlags flags, SecStaticC
     (void)flags;
     if (!path) return ERR_CF_UNKNOWN;
     if (!path_exists(path)) return ERR_CS_STATIC_NOT_FOUND;
+    { char pbuf[4096]; struct stat stb; if (url_to_path(path, pbuf, sizeof pbuf) && stat(pbuf, &stb) == 0 && S_ISDIR(stb.st_mode)) return ERR_CS_BAD_BUNDLE_FORMAT; }
     if (!out) return ERR_CS_OBJECT_REQUIRED;
     struct __SecStaticCode *s = static_new(path);
     if (!s) return ERR_PARAM;

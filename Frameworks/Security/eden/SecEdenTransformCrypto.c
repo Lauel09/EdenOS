@@ -220,7 +220,12 @@ static CFErrorRef crypt_run(SecTransformImplementationRef ref, Boolean encrypt) 
         if (!out) {
             Boolean badClass = e && CFErrorGetCode(e) == -50;
             if (e) CFRelease(e);
-            return badClass ? xf_err(2) : os_err(CSSMERR_CSP_INVALID_DATA);
+            if (!badClass) return os_err(CSSMERR_CSP_INVALID_DATA);
+            CFDictionaryRef ka = SecKeyCopyAttributes(key);
+            CFTypeRef kt = ka ? CFDictionaryGetValue(ka, kSecAttrKeyType) : NULL;
+            bool isEC = kt && CFGetTypeID(kt) == CFStringGetTypeID() && CFEqual(kt, kSecAttrKeyTypeEC);
+            if (ka) CFRelease(ka);
+            return isEC ? os_err(-2147415759) : xf_err(2);
         }
         store_out(ref, out);
         CFRelease(out);

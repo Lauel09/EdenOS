@@ -378,7 +378,6 @@ OSStatus CMSEncoderCopySigners(CMSEncoderRef e, CFArrayRef *out) {
     if (st) return st;
     if (!out) return CMS_ERR_PARAM;
     *out = NULL;
-    if (CFArrayGetCount(e->signers) == 0) return 0;
     *out = CFArrayCreateCopy(kCFAllocatorDefault, e->signers);
     return *out ? 0 : CMS_ERR_PARAM;
 }
@@ -436,6 +435,8 @@ OSStatus CMSEncoderSetSignerAlgorithm(CMSEncoderRef e, CFStringRef digestAlgorit
         e->digestAlg = def;
         return 0;
     }
+    if (CFGetTypeID(digestAlgorithm) != CFStringGetTypeID()) return CMS_ERR_PARAM;
+    if (!CFEqual(digestAlgorithm, kCMSEncoderDigestAlgorithmSHA1) && !CFEqual(digestAlgorithm, kCMSEncoderDigestAlgorithmSHA256)) return CMS_ERR_PARAM;
     CFStringRef copy = CFStringCreateCopy(kCFAllocatorDefault, digestAlgorithm);
     if (!copy) return CMS_ERR_PARAM;
     if (e->digestAlg) CFRelease(e->digestAlg);

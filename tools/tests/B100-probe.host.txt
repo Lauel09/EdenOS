@@ -1,0 +1,165 @@
+svc-num st=-50 kind=null len=-1 cnt=-1
+acct-data st=-25300 kind=null len=-1 cnt=-1
+svc-empty st=-25300 kind=null len=-1 cnt=-1
+limit-zero st=-25300 kind=null len=-1 cnt=-1
+limit-neg1 st=-50 kind=null len=-1 cnt=-1
+limit-num2 st=0 kind=arr len=-1 cnt=1
+limit-num99 st=0 kind=arr len=-1 cnt=1
+limit-str st=0 kind=data len=6 cnt=-1
+limit-all-noret st=0 kind=arr len=-1 cnt=1
+limit-one-attrs st=0 kind=dict len=-1 cnt=-1
+null-result st=0
+persist st=0 kind=data nonzero=1
+q-sync-true st=-50 kind=null len=-1 cnt=-1
+retdata-str st=0 kind=other len=-1 cnt=-1
+search-empty st=-25300 kind=null len=-1 cnt=-1
+search-str st=-50 kind=null len=-1 cnt=-1
+add-noclass st=-50
+add-nosvc-acct st=0
+add-internet-bare st=0
+add-sync-str st=0
+add-accessible-num st=0
+upd-emptyq st=-50
+upd-emptyattrs st=0
+upd-badlimit st=0
+del-emptyq st=-50
+del-badlimit st=-25300
+cert-nulldata nn=0
+cert-empty nn=0
+ssl-empty nn=1 propcnt=2
+ssl-empty keys=SecPolicyName,SecPolicyOid
+ssl-client nn=1 propcnt=3
+ssl-client keys=SecPolicyClient,SecPolicyName,SecPolicyOid
+ssl-numhost nn=1 propcnt=2
+ssl-numhost keys=SecPolicyName,SecPolicyOid
+ssl-nullhost nn=1 propcnt=2
+ssl-nullhost keys=SecPolicyClient,SecPolicyOid
+rev[0] nn=0
+rev[31] nn=1
+rev[32] nn=1
+rev[33] nn=1
+rev[64] nn=1
+rev[127] nn=1
+rev[128] nn=0
+rev[65535] nn=0
+wp-ssl-null nn=1 propcnt=1
+wp-ssl-null keys=SecPolicyOid
+wp-ssl-host nn=1 propcnt=1
+wp-ssl-host keys=SecPolicyOid
+wp-oid12345 nn=0
+wp-nullid nn=0
+wp-num nn=0
+withoid-std nn=1 propcnt=1
+withoid-std keys=SecPolicyOid
+withoid-null nn=0
+basic nn=1 propcnt=1
+basic keys=SecPolicyOid
+tr-arrstr st=-50 nn=0
+tr-polstr st=-50 nn=0
+tr-nullout st=0
+tr-emptycerts st=-50 nn=0
+tr-create st=0 nn=1
+ anchors-before st=0 nn=0 cnt=-1
+ setanchors-null 0
+ setanchors-str -50
+ setpol-null -50
+ setpol-emptyarr -50
+ setdate-null -50
+ setopts-ffffffff 0
+ getresult-nullout -50
+ anchors-after-nullset st=0 nn=0 cnt=-1
+enc-rsa-pub nn=1 err=0 len=256
+enc-rsa-empty nn=1 err=0 len=256
+enc-rsa-toolong nn=0 err=-50 len=-1
+enc-ec-rsaalg nn=0 err=-50 len=-1
+enc-rsa-ecalg nn=0 err=-50 len=-1
+gen-rsa1024 nn=1 err=0
+ gen-enc nn=1 err=0
+ gen-dec nn=1 eq=1 err=0
+ gen-dec-tamper nn=0 err=-50
+sign-ec-empty nn=0 err=-50 len=-1
+verify-ec-short-sig ok=0 err=-67808
+rsa-sign-empty nn=1 err=0 len=128
+ rsa-verify-empty ok=1 err=0
+aesimp[0] nn=0 err=-4
+aesimp[16] nn=0 err=-4
+aesimp[32] nn=0 err=-4
+aesimp[33] nn=0 err=-4
+aesimp[64] nn=0 err=-4
+fromdata-ecpub nn=0 err=-2147415792 block=0
+fromdata-aes nn=1 err=0 block=16
+genbad[rsa0] nn=1 err=0
+genbad[rsa-neg] nn=0 err=-50
+genbad[rsa512] nn=0 err=-50
+genbad[ec224] nn=0 err=-50
+genbad[bogus-type] nn=0 err=-4
+gen-nullparams nn=0 err=4
+digest-bogus nn=0 err=6
+digest-len999 nn=0 err=7
+digest-len-neg nn=0 err=7
+encode-bogus nn=0 err=10
+decode-create nn=1
+decode-invalid nn=1 err=0 kind=data len=0
+getattr-create nn=1
+getattr-input nn=1 kind=data
+getattr-unknown nn=0 kind=null
+getattr-digesttype nn=0 kind=null
+encT-gen nn=1 pub=1
+ encT-create nn=1 err=0
+ encT-exec nn=1 err=0 kind=data len=128
+ decT-exec nn=1 eq=1 err=0
+ encT-nullkey nn=1 err=0
+ encT-eckey nn=1 err=0
+ encT-ec-exec nn=0 err=-2147415759
+dig[md2] nn=1 err=0 execnn=1 err=0 len=16
+dig[md4] nn=1 err=0 execnn=1 err=0 len=16
+dig[hmacsha1] nn=1 err=0 execnn=1 err=0 len=20
+dig[hmacsha2] nn=1 err=0 execnn=1 err=0 len=64
+hmac256-keyset=1
+ hmac256-exec nn=1 err=0 len=32
+id-create-default st=-25300 nn=0
+id-create-nullcert st=-25304 nn=0
+id-create-customkc st=-25300 nn=0
+access-create st=0 nn=1
+ access-trusted st=0 cnt=3 apps-sorted=-1,0,1 descsum=12 selversum=771
+access-nulldesc st=4 nn=0
+access-empty st=0 nn=1
+acl-simple st=0 nn=1
+acl-nullacc st=-25304 nn=0
+p12-junk st=-26275 nn=0
+p12-empty st=-26275 nn=0
+p12-junk-nullopts st=-26275 nn=0
+p12-valid st=0 nn=1 cnt=1
+ p12-item0 kind=dict
+p12-item0 keys=chain,identity,keyid,label,trust
+ p12-class kind=null eq-generic=0 valueref=null label=null
+p12-wrongpw st=-25293 nn=0
+p12-noopts st=-25293 nn=0 cnt=-1
+cmsenc-create st=0 nn=1
+ cmsenc-add-cert st=-50
+ cmsenc-add-str st=-50
+ cmsenc-add-null st=0
+ cmsenc-addrecip-cert st=0
+ cmsenc-addrecip-str st=-50
+ cmsenc-copysigners st=0 nn=1 cnt=0
+ cmsenc-setalg-bogus st=-50
+ cmsenc-setalg-sha256 st=0
+cmsdec-create st=0 nn=1
+cmsdec-update st=0
+cmsdec-final st=0
+cmsdec-content st=0 nn=1 len=5 eqhello=1
+cmsdec-final2 st=-50
+cmsdec-update-after st=-50
+kc-create1 st=0 nn=1
+kc-create-dup st=-25296 nn=0
+kc-open-nope st=0 nn=1
+ open-nope-status st=-25294 val=0x0
+kcs-create st=0 nn=1
+kcs-add st=0 nn=1
+kcs-search-create st=0 nn=1
+ kcs-found[1] clseq=1 content-st=0 dlen=3 attrcnt=0
+kcs-search-end st=-25300 n=1
+static-nullurl st=-4960 nn=0
+static-nope st=-67068 nn=0
+static-dir st=-67028 nn=0
+static-empty st=-4960 nn=0

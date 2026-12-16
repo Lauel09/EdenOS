@@ -576,12 +576,13 @@ typedef struct {
 } P12CertEnt;
 
 static OSStatus p12_add_bag(const uint8_t *bag, size_t baglen, const uint8_t *pw, size_t pwlen, const uint8_t *pwRaw, size_t pwRawLen,
-                            CFMutableArrayRef keys, CFMutableArrayRef keyIDs,
-                            CFMutableArrayRef certs, CFMutableArrayRef certIDs) {
+                            CFMutableArrayRef keys, CFMutableArrayRef keyIDs, CFMutableArrayRef keyLabels,
+                            CFMutableArrayRef certs, CFMutableArrayRef certIDs, CFMutableArrayRef certLabels) {
     static const uint8_t oidKeyBag[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x0c,0x0a,0x01,0x01};
     static const uint8_t oidShrouded[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x0c,0x0a,0x01,0x02};
     static const uint8_t oidCertBag[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x0c,0x0a,0x01,0x03};
     static const uint8_t oidLocalKeyID[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x09,0x15};
+    static const uint8_t oidFriendlyName[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x09,0x14};
     Der d = { bag, bag + baglen };
     DerTlv bt;
     if (!der_next(&d, &bt) || bt.tag != 0x30) return P12_DECODE;
@@ -590,95 +591,114 @@ static OSStatus p12_add_bag(const uint8_t *bag, size_t baglen, const uint8_t *pw
     if (!der_next(&bd, &idt) || idt.tag != 0x06) return P12_DECODE;
     if (!der_next(&bd, &valt) || valt.tag != 0xa0) return P12_DECODE;
     CFDataRef localKeyID = NULL;
+    CFStringRef friendlyName = NULL;
     DerTlv at;
     if (der_next(&bd, &at) && at.tag == 0x31) {
         Der ad = { at.content, at.content + at.clen };
         DerTlv attr;
-        while (!localKeyID && der_next(&ad, &attr) && attr.tag == 0x30) {
+        while (der_next(&ad, &attr) && attr.tag == 0x30) {
             Der ac = { attr.content, attr.content + attr.clen };
             DerTlv ao, av;
             if (!der_next(&ac, &ao) || ao.tag != 0x06) continue;
             if (!der_next(&ac, &av) || av.tag != 0x31) continue;
-            if (!oid_is(ao.content, ao.clen, oidLocalKeyID, sizeof oidLocalKeyID)) continue;
             Der vc = { av.content, av.content + av.clen };
             DerTlv vv;
-            if (der_next(&vc, &vv) && vv.tag == 0x04) localKeyID = CFDataCreate(kCFAllocatorDefault, vv.content, (CFIndex)vv.clen);
+            if (!der_next(&vc, &vv)) continue;
+            if (!localKeyID && oid_is(ao.content, ao.clen, oidLocalKeyID, sizeof oidLocalKeyID) && vv.tag == 0x04) {
+                localKeyID = CFDataCreate(kCFAllocatorDefault, vv.content, (CFIndex)vv.clen);
+            } else if (!friendlyName && oid_is(ao.content, ao.clen, oidFriendlyName, sizeof oidFriendlyName) && vv.tag == 0x1e && (vv.clen % 2) == 0) {
+                CFIndex nch = (CFIndex)(vv.clen / 2);
+                UniChar *uc = malloc((size_t)(nch ? nch : 1) * sizeof(UniChar));
+                if (uc) {
+                    for (CFIndex i = 0; i < nch; i++) uc[i] = (UniChar)(((uint32_t)vv.content[2 * i] << 8) | vv.content[2 * i + 1]);
+                    friendlyName = CFStringCreateWithCharacters(kCFAllocatorDefault, uc, nch);
+                    free(uc);
+                }
+            }
         }
     }
     Der vd = { valt.content, valt.content + valt.clen };
     DerTlv inner;
-    if (!der_next(&vd, &inner)) { if (localKeyID) CFRelease(localKeyID); return P12_DECODE; }
+    if (!der_next(&vd, &inner)) { if (localKeyID) CFRelease(localKeyID); if (friendlyName) CFRelease(friendlyName); return P12_DECODE; }
     if (oid_is(idt.content, idt.clen, oidKeyBag, sizeof oidKeyBag)) {
         CFDataRef kd = CFDataCreate(kCFAllocatorDefault, inner.tlv, (CFIndex)inner.tlen);
         SecKeyRef key = kd ? SecKeyCreateWithData(kd, NULL, NULL) : NULL;
         if (kd) CFRelease(kd);
-        if (!key) { if (localKeyID) CFRelease(localKeyID); return P12_DECODE; }
+        if (!key) { if (localKeyID) CFRelease(localKeyID); if (friendlyName) CFRelease(friendlyName); return P12_DECODE; }
         CFArrayAppendValue(keys, key);
         CFRelease(key);
         CFArrayAppendValue(keyIDs, localKeyID ? (CFTypeRef)localKeyID : (CFTypeRef)kCFNull);
+        CFArrayAppendValue(keyLabels, friendlyName ? (CFTypeRef)friendlyName : (CFTypeRef)kCFNull);
         if (localKeyID) CFRelease(localKeyID);
+        if (friendlyName) CFRelease(friendlyName);
         return P12_OK;
     }
     if (oid_is(idt.content, idt.clen, oidShrouded, sizeof oidShrouded) && inner.tag == 0x30) {
         Der sd = { inner.content, inner.content + inner.clen };
         DerTlv algt, oct;
-        if (!der_next(&sd, &algt) || algt.tag != 0x30 || !der_next(&sd, &oct) || oct.tag != 0x04) { if (localKeyID) CFRelease(localKeyID); return P12_DECODE; }
+        if (!der_next(&sd, &algt) || algt.tag != 0x30 || !der_next(&sd, &oct) || oct.tag != 0x04) { if (localKeyID) CFRelease(localKeyID); if (friendlyName) CFRelease(friendlyName); return P12_DECODE; }
         uint8_t *plain = NULL;
         size_t plen = 0;
         if (!p12_decrypt_bag(algt.content, algt.clen, oct.content, oct.clen, pw, pwlen, pwRaw, pwRawLen, &plain, &plen)) {
             if (localKeyID) CFRelease(localKeyID);
+            if (friendlyName) CFRelease(friendlyName);
             return P12_AUTH;
         }
         CFDataRef kd = CFDataCreate(kCFAllocatorDefault, plain, (CFIndex)plen);
         free(plain);
         SecKeyRef key = kd ? SecKeyCreateWithData(kd, NULL, NULL) : NULL;
         if (kd) CFRelease(kd);
-        if (!key) { if (localKeyID) CFRelease(localKeyID); return P12_DECODE; }
+        if (!key) { if (localKeyID) CFRelease(localKeyID); if (friendlyName) CFRelease(friendlyName); return P12_DECODE; }
         CFArrayAppendValue(keys, key);
         CFRelease(key);
         CFArrayAppendValue(keyIDs, localKeyID ? (CFTypeRef)localKeyID : (CFTypeRef)kCFNull);
+        CFArrayAppendValue(keyLabels, friendlyName ? (CFTypeRef)friendlyName : (CFTypeRef)kCFNull);
         if (localKeyID) CFRelease(localKeyID);
+        if (friendlyName) CFRelease(friendlyName);
         return P12_OK;
     }
     if (oid_is(idt.content, idt.clen, oidCertBag, sizeof oidCertBag) && inner.tag == 0x30) {
         Der cd = { inner.content, inner.content + inner.clen };
         DerTlv coid, cval;
-        if (!der_next(&cd, &coid) || coid.tag != 0x06 || !der_next(&cd, &cval) || cval.tag != 0xa0) { if (localKeyID) CFRelease(localKeyID); return P12_DECODE; }
+        if (!der_next(&cd, &coid) || coid.tag != 0x06 || !der_next(&cd, &cval) || cval.tag != 0xa0) { if (localKeyID) CFRelease(localKeyID); if (friendlyName) CFRelease(friendlyName); return P12_DECODE; }
         Der vd2 = { cval.content, cval.content + cval.clen };
         DerTlv certOct;
-        if (!der_next(&vd2, &certOct) || certOct.tag != 0x04) { if (localKeyID) CFRelease(localKeyID); return P12_DECODE; }
+        if (!der_next(&vd2, &certOct) || certOct.tag != 0x04) { if (localKeyID) CFRelease(localKeyID); if (friendlyName) CFRelease(friendlyName); return P12_DECODE; }
         CFDataRef certd = CFDataCreate(kCFAllocatorDefault, certOct.content, (CFIndex)certOct.clen);
         SecCertificateRef cert = certd ? SecCertificateCreateWithData(kCFAllocatorDefault, certd) : NULL;
         if (certd) CFRelease(certd);
-        if (!cert) { if (localKeyID) CFRelease(localKeyID); return P12_DECODE; }
+        if (!cert) { if (localKeyID) CFRelease(localKeyID); if (friendlyName) CFRelease(friendlyName); return P12_DECODE; }
         CFArrayAppendValue(certs, cert);
         CFRelease(cert);
         CFArrayAppendValue(certIDs, localKeyID ? (CFTypeRef)localKeyID : (CFTypeRef)kCFNull);
+        CFArrayAppendValue(certLabels, friendlyName ? (CFTypeRef)friendlyName : (CFTypeRef)kCFNull);
         if (localKeyID) CFRelease(localKeyID);
+        if (friendlyName) CFRelease(friendlyName);
         return P12_OK;
     }
     if (localKeyID) CFRelease(localKeyID);
+    if (friendlyName) CFRelease(friendlyName);
     return P12_OK;
 }
 
 static OSStatus p12_parse_safecontents(const uint8_t *data, size_t len, const uint8_t *pw, size_t pwlen, const uint8_t *pwRaw, size_t pwRawLen,
-                                       CFMutableArrayRef keys, CFMutableArrayRef keyIDs,
-                                       CFMutableArrayRef certs, CFMutableArrayRef certIDs) {
+                                       CFMutableArrayRef keys, CFMutableArrayRef keyIDs, CFMutableArrayRef keyLabels,
+                                       CFMutableArrayRef certs, CFMutableArrayRef certIDs, CFMutableArrayRef certLabels) {
     Der d = { data, data + len };
     DerTlv st;
     if (!der_next(&d, &st) || st.tag != 0x30) return P12_DECODE;
     Der bags = { st.content, st.content + st.clen };
     DerTlv bt;
     while (der_next(&bags, &bt)) {
-        OSStatus st2 = p12_add_bag(bt.tlv, bt.tlen, pw, pwlen, pwRaw, pwRawLen, keys, keyIDs, certs, certIDs);
+        OSStatus st2 = p12_add_bag(bt.tlv, bt.tlen, pw, pwlen, pwRaw, pwRawLen, keys, keyIDs, keyLabels, certs, certIDs, certLabels);
         if (st2) return st2;
     }
     return P12_OK;
 }
 
 static OSStatus p12_parse_contentinfo(const uint8_t *data, size_t len, const uint8_t *pw, size_t pwlen, const uint8_t *pwRaw, size_t pwRawLen,
-                                      CFMutableArrayRef keys, CFMutableArrayRef keyIDs,
-                                      CFMutableArrayRef certs, CFMutableArrayRef certIDs) {
+                                      CFMutableArrayRef keys, CFMutableArrayRef keyIDs, CFMutableArrayRef keyLabels,
+                                      CFMutableArrayRef certs, CFMutableArrayRef certIDs, CFMutableArrayRef certLabels) {
     static const uint8_t oidData[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x07,0x01};
     static const uint8_t oidEncData[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x07,0x06};
     Der d = { data, data + len };
@@ -692,7 +712,7 @@ static OSStatus p12_parse_contentinfo(const uint8_t *data, size_t len, const uin
         Der vd = { valt.content, valt.content + valt.clen };
         DerTlv oct;
         if (!der_next(&vd, &oct) || oct.tag != 0x04) return P12_DECODE;
-        return p12_parse_safecontents(oct.content, oct.clen, pw, pwlen, pwRaw, pwRawLen, keys, keyIDs, certs, certIDs);
+        return p12_parse_safecontents(oct.content, oct.clen, pw, pwlen, pwRaw, pwRawLen, keys, keyIDs, keyLabels, certs, certIDs, certLabels);
     }
     if (oid_is(oidt.content, oidt.clen, oidEncData, sizeof oidEncData)) {
         Der vd = { valt.content, valt.content + valt.clen };
@@ -708,7 +728,7 @@ static OSStatus p12_parse_contentinfo(const uint8_t *data, size_t len, const uin
         uint8_t *plain = NULL;
         size_t plen = 0;
         if (!p12_decrypt_bag(algt.content, algt.clen, enct.content, enct.clen, pw, pwlen, pwRaw, pwRawLen, &plain, &plen)) return P12_AUTH;
-        OSStatus st2 = p12_parse_safecontents(plain, plen, pw, pwlen, pwRaw, pwRawLen, keys, keyIDs, certs, certIDs);
+        OSStatus st2 = p12_parse_safecontents(plain, plen, pw, pwlen, pwRaw, pwRawLen, keys, keyIDs, keyLabels, certs, certIDs, certLabels);
         free(plain);
         return st2;
     }
@@ -716,8 +736,8 @@ static OSStatus p12_parse_contentinfo(const uint8_t *data, size_t len, const uin
 }
 
 static OSStatus p12_parse(const uint8_t *data, size_t len, const uint8_t *pw, size_t pwlen, const uint8_t *pwRaw, size_t pwRawLen,
-                          CFMutableArrayRef keys, CFMutableArrayRef keyIDs,
-                          CFMutableArrayRef certs, CFMutableArrayRef certIDs) {
+                          CFMutableArrayRef keys, CFMutableArrayRef keyIDs, CFMutableArrayRef keyLabels,
+                          CFMutableArrayRef certs, CFMutableArrayRef certIDs, CFMutableArrayRef certLabels) {
     Der d = { data, data + len };
     DerTlv pfx;
     if (!der_next(&d, &pfx) || pfx.tag != 0x30) return P12_DECODE;
@@ -757,7 +777,7 @@ static OSStatus p12_parse(const uint8_t *data, size_t len, const uint8_t *pw, si
     Der cis = { seq.content, seq.content + seq.clen };
     DerTlv cit2;
     while (der_next(&cis, &cit2)) {
-        OSStatus st2 = p12_parse_contentinfo(cit2.tlv, cit2.tlen, pw, pwlen, pwRaw, pwRawLen, keys, keyIDs, certs, certIDs);
+        OSStatus st2 = p12_parse_contentinfo(cit2.tlv, cit2.tlen, pw, pwlen, pwRaw, pwRawLen, keys, keyIDs, keyLabels, certs, certIDs, certLabels);
         if (st2) return st2;
     }
     return P12_OK;
@@ -830,37 +850,43 @@ static bool p12_key_matches_cert(SecKeyRef key, SecCertificateRef cert) {
 }
 
 static OSStatus p12_collect(CFDataRef data, CFTypeRef passphrase,
-                            CFMutableArrayRef *outKeys, CFMutableArrayRef *outKeyIDs,
-                            CFMutableArrayRef *outCerts, CFMutableArrayRef *outCertIDs) {
+                            CFMutableArrayRef *outKeys, CFMutableArrayRef *outKeyIDs, CFMutableArrayRef *outKeyLabels,
+                            CFMutableArrayRef *outCerts, CFMutableArrayRef *outCertIDs, CFMutableArrayRef *outCertLabels) {
     size_t pwlen = 0;
     uint8_t *pw = passphrase ? p12_password_bytes(passphrase, &pwlen) : malloc(1);
     if (!pw) return P12_AUTH;
     CFMutableArrayRef keys = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
     CFMutableArrayRef keyIDs = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    CFMutableArrayRef keyLabels = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
     CFMutableArrayRef certs = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
     CFMutableArrayRef certIDs = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-    if (!keys || !keyIDs || !certs || !certIDs) {
+    CFMutableArrayRef certLabels = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!keys || !keyIDs || !keyLabels || !certs || !certIDs || !certLabels) {
         if (keys) CFRelease(keys);
         if (keyIDs) CFRelease(keyIDs);
+        if (keyLabels) CFRelease(keyLabels);
         if (certs) CFRelease(certs);
         if (certIDs) CFRelease(certIDs);
+        if (certLabels) CFRelease(certLabels);
         free(pw);
         return -108;
     }
     size_t pwRawLen = 0;
     uint8_t *pwRaw = passphrase ? p12_password_raw(passphrase, &pwRawLen) : malloc(1);
-    if (!pwRaw && pwlen) { CFRelease(keys); CFRelease(keyIDs); CFRelease(certs); CFRelease(certIDs); free(pw); return P12_AUTH; }
-    OSStatus st = p12_parse(CFDataGetBytePtr(data), (size_t)CFDataGetLength(data), pw, pwlen, pwRaw, pwRawLen, keys, keyIDs, certs, certIDs);
+    if (!pwRaw && pwlen) { CFRelease(keys); CFRelease(keyIDs); CFRelease(keyLabels); CFRelease(certs); CFRelease(certIDs); CFRelease(certLabels); free(pw); return P12_AUTH; }
+    OSStatus st = p12_parse(CFDataGetBytePtr(data), (size_t)CFDataGetLength(data), pw, pwlen, pwRaw, pwRawLen, keys, keyIDs, keyLabels, certs, certIDs, certLabels);
     free(pwRaw);
     free(pw);
     if (st) {
-        CFRelease(keys); CFRelease(keyIDs); CFRelease(certs); CFRelease(certIDs);
+        CFRelease(keys); CFRelease(keyIDs); CFRelease(keyLabels); CFRelease(certs); CFRelease(certIDs); CFRelease(certLabels);
         return st;
     }
     *outKeys = keys;
     *outKeyIDs = keyIDs;
+    *outKeyLabels = keyLabels;
     *outCerts = certs;
     *outCertIDs = certIDs;
+    *outCertLabels = certLabels;
     return 0;
 }
 
@@ -890,11 +916,11 @@ OSStatus SecPKCS12Import(CFDataRef pkcs12_data, CFDictionaryRef options, CFArray
     if (!pkcs12_data || CFGetTypeID(pkcs12_data) != CFDataGetTypeID() || !items) return IE_ERR_PARAM;
     *items = NULL;
     CFTypeRef passphrase = options ? CFDictionaryGetValue(options, kSecImportExportPassphrase) : NULL;
-    CFMutableArrayRef keys = NULL, keyIDs = NULL, certs = NULL, certIDs = NULL;
-    OSStatus st = p12_collect(pkcs12_data, passphrase, &keys, &keyIDs, &certs, &certIDs);
+    CFMutableArrayRef keys = NULL, keyIDs = NULL, keyLabels = NULL, certs = NULL, certIDs = NULL, certLabels = NULL;
+    OSStatus st = p12_collect(pkcs12_data, passphrase, &keys, &keyIDs, &keyLabels, &certs, &certIDs, &certLabels);
     if (st) return st;
     CFMutableArrayRef out = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-    if (!out) { CFRelease(keys); CFRelease(keyIDs); CFRelease(certs); CFRelease(certIDs); return IE_ERR_ALLOCATE; }
+    if (!out) { CFRelease(keys); CFRelease(keyIDs); CFRelease(keyLabels); CFRelease(certs); CFRelease(certIDs); CFRelease(certLabels); return IE_ERR_ALLOCATE; }
     CFIndex ncerts = CFArrayGetCount(certs);
     bool *used = calloc((size_t)(ncerts ? ncerts : 1), sizeof(bool));
     for (CFIndex ki = 0; ki < CFArrayGetCount(keys); ki++) {
@@ -956,6 +982,13 @@ OSStatus SecPKCS12Import(CFDataRef pkcs12_data, CFDictionaryRef options, CFArray
         if (trust) { CFDictionarySetValue(item, kSecImportItemTrust, trust); CFRelease(trust); }
         CFDictionarySetValue(item, kSecImportItemIdentity, ident);
         if (chain) { CFDictionarySetValue(item, kSecImportItemCertChain, chain); CFRelease(chain); }
+        { CFTypeRef cid = CFArrayGetValueAtIndex(certIDs, match);
+          CFTypeRef kidv = (cid != (CFTypeRef)kCFNull) ? cid : kid;
+          if (kidv != (CFTypeRef)kCFNull && kidv) CFDictionarySetValue(item, kSecImportItemKeyID, kidv); }
+        { CFTypeRef clab = CFArrayGetValueAtIndex(certLabels, match);
+          CFTypeRef klab = CFArrayGetValueAtIndex(keyLabels, ki);
+          CFTypeRef lab = (clab != (CFTypeRef)kCFNull) ? clab : klab;
+          if (lab != (CFTypeRef)kCFNull && lab) CFDictionarySetValue(item, kSecImportItemLabel, lab); }
         if (pol) CFRelease(pol);
         CFArrayAppendValue(out, item);
         CFRelease(item);
@@ -969,11 +1002,15 @@ OSStatus SecPKCS12Import(CFDataRef pkcs12_data, CFDictionaryRef options, CFArray
         const void *cv[1] = { cert };
         CFArrayRef chain = CFArrayCreate(kCFAllocatorDefault, cv, 1, &kCFTypeArrayCallBacks);
         if (chain) { CFDictionarySetValue(item, kSecImportItemCertChain, chain); CFRelease(chain); }
+        { CFTypeRef cid = CFArrayGetValueAtIndex(certIDs, ci);
+          if (cid != (CFTypeRef)kCFNull && cid) CFDictionarySetValue(item, kSecImportItemKeyID, cid); }
+        { CFTypeRef lab = CFArrayGetValueAtIndex(certLabels, ci);
+          if (lab != (CFTypeRef)kCFNull && lab) CFDictionarySetValue(item, kSecImportItemLabel, lab); }
         CFArrayAppendValue(out, item);
         CFRelease(item);
     }
     free(used);
-    CFRelease(keys); CFRelease(keyIDs); CFRelease(certs); CFRelease(certIDs);
+    CFRelease(keys); CFRelease(keyIDs); CFRelease(keyLabels); CFRelease(certs); CFRelease(certIDs); CFRelease(certLabels);
     *items = out;
     return 0;
 }
@@ -1026,8 +1063,8 @@ OSStatus SecItemImport(CFDataRef importedData, CFStringRef fileNameOrExtension, 
     } else if (fmt == kSecFormatPKCS12) {
         if (!keyParams || !keyParams->passphrase) st = -25260;
         else {
-            CFMutableArrayRef kk = NULL, kid2 = NULL, cc2 = NULL, cid2 = NULL;
-            st = p12_collect(importedData, keyParams->passphrase, &kk, &kid2, &cc2, &cid2);
+            CFMutableArrayRef kk = NULL, kid2 = NULL, klab2 = NULL, cc2 = NULL, cid2 = NULL, clab2 = NULL;
+            st = p12_collect(importedData, keyParams->passphrase, &kk, &kid2, &klab2, &cc2, &cid2, &clab2);
             if (!st && importKeychain) {
                 CFIndex ncerts2 = CFArrayGetCount(cc2);
                 bool *used2 = calloc((size_t)(ncerts2 ? ncerts2 : 1), sizeof(bool));
@@ -1080,8 +1117,10 @@ OSStatus SecItemImport(CFDataRef importedData, CFStringRef fileNameOrExtension, 
             }
             if (kk) CFRelease(kk);
             if (kid2) CFRelease(kid2);
+            if (klab2) CFRelease(klab2);
             if (cc2) CFRelease(cc2);
             if (cid2) CFRelease(cid2);
+            if (clab2) CFRelease(clab2);
         }
     } else if (fmt == kSecFormatX509Cert) {
         SecCertificateRef cert = SecCertificateCreateWithData(kCFAllocatorDefault, importedData);

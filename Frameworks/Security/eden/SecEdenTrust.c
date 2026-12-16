@@ -258,7 +258,7 @@ OSStatus SecCertificateCopyEmailAddresses(SecCertificateRef cert, CFArrayRef *em
 
 static char *xstrdup_cf(CFStringRef s) {
     char buf[512];
-    if (!s || !CFStringGetCString(s, buf, sizeof buf, kCFStringEncodingUTF8)) return NULL;
+    if (!s || CFGetTypeID(s) != CFStringGetTypeID() || !CFStringGetCString(s, buf, sizeof buf, kCFStringEncodingUTF8)) return NULL;
     size_t n = strlen(buf);
     char *r = malloc(n + 1);
     if (r) memcpy(r, buf, n + 1);
@@ -344,7 +344,7 @@ void SecPolicySetOptionsValue(SecPolicyRef policy, CFStringRef key, CFTypeRef va
 SecPolicyRef SecPolicyCreateBasicX509(void) { return policy_new(0, false, NULL); }
 SecPolicyRef SecPolicyCreateSSL(Boolean server, CFStringRef hostname) { return policy_new(1, server != 0, hostname); }
 SecPolicyRef SecPolicyCreateRevocation(uint64_t revocationFlags) {
-    if (revocationFlags == 0) return NULL;
+    if (revocationFlags == 0 || (revocationFlags & ~0x7full)) return NULL;
     SecPolicyRef p = policy_new(2, false, NULL);
     if (p) p->revFlags = (uint32_t)revocationFlags;
     return p;
@@ -573,6 +573,20 @@ static CFArrayRef certs_array_from(CFTypeRef certificates) {
     return NULL;
 }
 
+static bool is_policy_obj(CFTypeRef o) {
+    return o && (CFGetTypeID(o) == SecPolicyGetTypeID() || ((struct __SecPolicy *)o)->magic == SEC_MAGIC_POLICY);
+}
+static bool policies_valid(CFTypeRef policies) {
+    if (!policies) return false;
+    ensure_types();
+    if (CFGetTypeID(policies) == CFArrayGetTypeID()) {
+        if (CFArrayGetCount((CFArrayRef)policies) == 0) return false;
+        for (CFIndex i = 0; i < CFArrayGetCount((CFArrayRef)policies); i++)
+            if (!is_policy_obj(CFArrayGetValueAtIndex((CFArrayRef)policies, i))) return false;
+        return true;
+    }
+    return is_policy_obj(policies);
+}
 static CFArrayRef policies_array_from(CFTypeRef policies) {
     if (!policies) return NULL;
     if (CFGetTypeID(policies) == CFArrayGetTypeID()) return CFArrayCreateCopy(kCFAllocatorDefault, (CFArrayRef)policies);
@@ -585,6 +599,10 @@ OSStatus SecTrustCreateWithCertificates(CFTypeRef certificates, CFTypeRef polici
     CFArrayRef certInputs = certs_array_from(certificates);
     if (!certInputs || CFArrayGetCount(certInputs) == 0) {
         if (certInputs) CFRelease(certInputs);
+        return ERR_PARAM;
+    }
+    if (policies && !policies_valid(policies)) {
+        CFRelease(certInputs);
         return ERR_PARAM;
     }
     if (!trust) {
@@ -605,7 +623,7 @@ OSStatus SecTrustCreateWithCertificates(CFTypeRef certificates, CFTypeRef polici
 }
 
 OSStatus SecTrustSetPolicies(SecTrustRef trust, CFTypeRef policies) {
-    if (!trust || !policies) return ERR_PARAM;
+    if (!trust || !policies_valid(policies)) return ERR_PARAM;
     if (trust->policies) CFRelease(trust->policies);
     trust->policies = policies_array_from(policies);
     trust->evaluated = false;
@@ -620,6 +638,7 @@ OSStatus SecTrustCopyPolicies(SecTrustRef trust, CFArrayRef *policies) {
 
 OSStatus SecTrustSetAnchorCertificates(SecTrustRef trust, CFArrayRef anchors) {
     if (!trust) return ERR_PARAM;
+    if (anchors && CFGetTypeID(anchors) != CFArrayGetTypeID()) return ERR_PARAM;
     if (trust->anchors) CFRelease(trust->anchors);
     trust->anchors = anchors ? CFArrayCreateCopy(kCFAllocatorDefault, anchors) : NULL;
     trust->anchorsSet = anchors != NULL;
@@ -643,7 +662,7 @@ OSStatus SecTrustCopyCustomAnchorCertificates(SecTrustRef trust, CFArrayRef *anc
 }
 
 OSStatus SecTrustSetVerifyDate(SecTrustRef trust, CFDateRef date) {
-    if (!trust) return ERR_PARAM;
+    if (!trust || !date) return ERR_PARAM;
     if (trust->verifyDate) CFRelease(trust->verifyDate);
     trust->verifyDate = date ? (CFDateRef)CFRetain(date) : NULL;
     trust->evaluated = false;
@@ -2305,6 +2324,7 @@ static SecACLRef acl_new(SecAccessRef access, CFStringRef desc, CFArrayRef apps,
     a->desc = desc ? (CFStringRef)CFRetain(desc) : CFStringCreateWithCString(kCFAllocatorDefault, "", kCFStringEncodingUTF8);
     a->apps = apps ? CFArrayCreateCopy(kCFAllocatorDefault, apps) : NULL;
     a->sel = sel;
+    a->selVersion = 257;
     a->access = access;
     const void *any = kSecACLAuthorizationAny;
     a->auths = CFArrayCreate(kCFAllocatorDefault, &any, 1, &kCFTypeArrayCallBacks);
@@ -2333,6 +2353,7 @@ static void acl_set_auths(SecACLRef acl, const void **vals, CFIndex n) {
 OSStatus SecAccessCreate(CFStringRef descriptor, CFArrayRef trustedlist, SecAccessRef *accessRef) {
     if (!accessRef) return ERR_PARAM;
     *accessRef = NULL;
+    if (!descriptor) return 4;
     ensure_types();
     SecAccessRef a = (SecAccessRef)_CFRuntimeCreateInstance(kCFAllocatorDefault, accessTypeID, sizeof(struct __SecAccess) - sizeof(SecRuntimeBase), NULL);
     if (!a) return ERR_PARAM;
@@ -2546,7 +2567,8 @@ OSStatus SecAccessCreateWithTrustedApplications(CFStringRef trustedApplicationsP
 }
 
 OSStatus SecACLCreateWithSimpleContents(SecAccessRef access, CFArrayRef applicationList, CFStringRef description, SecKeychainPromptSelector promptSelector, SecACLRef *newAcl) {
-    if (!access || !newAcl) return ERR_PARAM;
+    if (!access) return -25304;
+    if (!newAcl) return ERR_PARAM;
     if (access->magic != SEC_MAGIC_ACCESS && CFGetTypeID(access) != SecAccessGetTypeID()) return ERR_PARAM;
     *newAcl = NULL;
     SecACLRef acl = acl_new(access, description, applicationList, promptSelector);

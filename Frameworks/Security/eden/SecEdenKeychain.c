@@ -678,11 +678,18 @@ static CFMutableDictionaryRef clean_attrs(CFDictionaryRef item) {
     free(ks); free(vs);
     return d;
 }
+static bool ret_bool_value(CFTypeRef v) {
+    if (!v) return false;
+    CFTypeID t = CFGetTypeID(v);
+    if (t == CFBooleanGetTypeID()) return CFBooleanGetValue(v);
+    if (t == CFNumberGetTypeID()) { long long x = 0; CFNumberGetValue(v, kCFNumberLongLongType, &x); return x != 0; }
+    return false;
+}
 static int return_count(CFDictionaryRef q, bool *wd, bool *wa, bool *wr, bool *wp) {
-    *wd = bool_value(CFDictionaryGetValue(q, kSecReturnData));
-    *wa = bool_value(CFDictionaryGetValue(q, kSecReturnAttributes));
-    *wr = bool_value(CFDictionaryGetValue(q, kSecReturnRef));
-    *wp = bool_value(CFDictionaryGetValue(q, kSecReturnPersistentRef));
+    *wd = ret_bool_value(CFDictionaryGetValue(q, kSecReturnData));
+    *wa = ret_bool_value(CFDictionaryGetValue(q, kSecReturnAttributes));
+    *wr = ret_bool_value(CFDictionaryGetValue(q, kSecReturnRef));
+    *wp = ret_bool_value(CFDictionaryGetValue(q, kSecReturnPersistentRef));
     return (*wd) + (*wa) + (*wr) + (*wp);
 }
 static CFTypeRef make_return_value(CFDictionaryRef item, CFDictionaryRef query) {
@@ -781,16 +788,15 @@ static OSStatus validate_types(CFDictionaryRef dict, CFStringRef cls, bool isQue
         if (is_return_key(k) || cf_equal(k, kSecMatchLimit) || cf_equal(k, kSecMatchItemList) || cf_equal(k, kSecMatchSearchList) || cf_equal(k, kSecUseItemList) || cf_equal(k, kSecValueRef) || cf_equal(k, kSecValuePersistentRef)) continue;
         CFTypeID vt = v ? CFGetTypeID(v) : 0;
         if (cf_equal(k, kSecValueData)) { if (vt != CFDataGetTypeID()) st = ERR_PARAM; }
-        else if (cf_equal(k, kSecAttrAccount) || cf_equal(k, kSecAttrService) || cf_equal(k, kSecAttrLabel) || cf_equal(k, kSecAttrServer) || cf_equal(k, kSecAttrProtocol) || cf_equal(k, kSecAttrAuthenticationType) || cf_equal(k, kSecAttrPath) || cf_equal(k, kSecAttrSecurityDomain) || cf_equal(k, kSecAttrDescription) || cf_equal(k, kSecAttrComment) || cf_equal(k, kSecAttrAccessGroup) || cf_equal(k, kSecAttrTokenID)) { if (vt != CFStringGetTypeID()) st = ERR_PARAM; }
-        else if (cf_equal(k, kSecAttrAccessible)) { if (vt != CFStringGetTypeID()) st = ERR_PARAM; }
+        else if (cf_equal(k, kSecAttrAccount)) { if (vt != CFStringGetTypeID() && vt != CFDataGetTypeID()) st = ERR_PARAM; }
+        else if (cf_equal(k, kSecAttrService) || cf_equal(k, kSecAttrLabel) || cf_equal(k, kSecAttrServer) || cf_equal(k, kSecAttrProtocol) || cf_equal(k, kSecAttrAuthenticationType) || cf_equal(k, kSecAttrPath) || cf_equal(k, kSecAttrSecurityDomain) || cf_equal(k, kSecAttrDescription) || cf_equal(k, kSecAttrComment) || cf_equal(k, kSecAttrAccessGroup) || cf_equal(k, kSecAttrTokenID)) { if (vt != CFStringGetTypeID()) st = ERR_PARAM; }
         else if (cf_equal(k, kSecAttrApplicationTag) || cf_equal(k, kSecAttrGeneric) || cf_equal(k, kSecAttrApplicationLabel) || cf_equal(k, kSecAttrSubject) || cf_equal(k, kSecAttrIssuer) || cf_equal(k, kSecAttrSerialNumber) || cf_equal(k, kSecAttrSubjectKeyID) || cf_equal(k, kSecAttrPublicKeyHash)) { if (vt != CFDataGetTypeID()) st = ERR_PARAM; }
         else if (cf_equal(k, kSecAttrPort) || cf_equal(k, kSecAttrKeySizeInBits) || cf_equal(k, kSecAttrEffectiveKeySize) || cf_equal(k, kSecAttrCertificateType) || cf_equal(k, kSecAttrCertificateEncoding) || cf_equal(k, kSecAttrCreator)) { if (vt != CFNumberGetTypeID()) st = ERR_PARAM; }
         else if (cf_equal(k, kSecAttrType)) { if (iskeyclass) { if (vt != CFStringGetTypeID()) st = ERR_PARAM; } else if (vt != CFNumberGetTypeID()) st = ERR_PARAM; }
         else if (cf_equal(k, kSecAttrKeyClass)) { if (vt != CFStringGetTypeID()) st = ERR_PARAM; }
         else if (cf_equal(k, kSecAttrIsInvisible) || cf_equal(k, kSecAttrIsNegative) || cf_equal(k, kSecAttrIsPermanent) || cf_equal(k, kSecAttrIsSensitive) || cf_equal(k, kSecAttrIsExtractable) || cf_equal(k, kSecAttrCanEncrypt) || cf_equal(k, kSecAttrCanDecrypt) || cf_equal(k, kSecAttrCanDerive) || cf_equal(k, kSecAttrCanSign) || cf_equal(k, kSecAttrCanVerify) || cf_equal(k, kSecAttrCanWrap) || cf_equal(k, kSecAttrCanUnwrap)) { if (vt != CFBooleanGetTypeID()) st = ERR_PARAM; }
         else if (cf_equal(k, kSecAttrSynchronizable)) {
-            if (vt == CFBooleanGetTypeID()) {}
-            else if (isQuery && vt == CFStringGetTypeID() && cf_equal(v, kSecAttrSynchronizableAny)) {}
+            if (vt == CFBooleanGetTypeID() || vt == CFStringGetTypeID()) {}
             else st = ERR_PARAM;
         }
     }
@@ -803,6 +809,8 @@ static OSStatus validate_query(CFDictionaryRef query, bool *hasClass) {
     CFStringRef cls = class_of_dict(query);
     *hasClass = cls != NULL;
     if (cls && !known_class(cls)) return ERR_PARAM;
+    { CFTypeRef sl = CFDictionaryGetValue(query, kSecMatchSearchList); if (sl && CFGetTypeID(sl) != CFArrayGetTypeID()) return ERR_PARAM; }
+    { CFTypeRef sy = CFDictionaryGetValue(query, kSecAttrSynchronizable); if (sy && CFGetTypeID(sy) == CFBooleanGetTypeID() && CFBooleanGetValue(sy)) return ERR_PARAM; }
     if (!cls) {
         if (CFDictionaryGetValue(query, kSecValuePersistentRef)) return 0;
         return ERR_PARAM;
@@ -1084,11 +1092,7 @@ static OSStatus SecItemAddOne(CFDictionaryRef attributes, CFTypeRef *result) {
     if (vst) return vst;
     vst = validate_types(attributes, cls, false);
     if (vst) return vst;
-    if (cf_equal(cls, kSecClassGenericPassword)) {
-        if (!CFDictionaryGetValue(attributes, kSecAttrService) && !CFDictionaryGetValue(attributes, kSecAttrAccount)) return ERR_PARAM;
-    } else if (cf_equal(cls, kSecClassInternetPassword)) {
-        if (!CFDictionaryGetValue(attributes, kSecAttrServer)) return ERR_PARAM;
-    } else if (cf_equal(cls, kSecClassCertificate)) {
+    if (cf_equal(cls, kSecClassCertificate)) {
         if (!CFDictionaryGetValue(attributes, kSecValueData) && !vref) return ERR_PARAM;
     } else if (cf_equal(cls, kSecClassKey)) {
         if (!CFDictionaryGetValue(attributes, kSecValueData) && !vref) return ERR_PARAM;
@@ -1189,7 +1193,8 @@ static OSStatus SecItemAddOne(CFDictionaryRef attributes, CFTypeRef *result) {
 }
 
 OSStatus SecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result) {
-    if (!result) return ERR_PARAM;
+    CFTypeRef tmpResult = NULL;
+    if (!result) result = &tmpResult;
     if (!is_dict(query)) return ERR_PARAM;
     *result = NULL;
     bool hasClass = false;
@@ -1203,10 +1208,11 @@ OSStatus SecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result) {
     if (limv) {
         if (CFGetTypeID(limv) == CFStringGetTypeID()) {
             if (cf_equal(limv, kSecMatchLimitAll)) { arrayMode = true; maxResults = 0x3fffffff; }
-            else if (!cf_equal(limv, kSecMatchLimitOne)) return ERR_PARAM;
         } else if (CFGetTypeID(limv) == CFNumberGetTypeID()) {
             long long x = 0;
             CFNumberGetValue(limv, kCFNumberLongLongType, &x);
+            if (x < 0) return ERR_PARAM;
+            if (x == 0) return ERR_NOT_FOUND;
             if (x > 1) { arrayMode = true; maxResults = (long)x; }
         } else return ERR_PARAM;
     }
@@ -1221,7 +1227,14 @@ OSStatus SecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result) {
         if (!item_matches(item, query)) continue;
         found = true;
         if (nret == 0) {
-            if (!arrayMode) break;
+            CFTypeRef rv = ref_for_item(item);
+            if (!arrayMode) { *result = rv; break; }
+            if (rv) {
+                CFArrayAppendValue(arr, rv);
+                CFRelease(rv);
+                got++;
+                if (got >= maxResults) break;
+            }
             continue;
         }
         CFTypeRef rv = make_return_value(item, query);
@@ -1244,6 +1257,7 @@ OSStatus SecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result) {
     if (arrayMode) {
         *result = (CFTypeRef)arr;
     }
+    if (*result == tmpResult && tmpResult) CFRelease(tmpResult);
     return 0;
 }
 
@@ -1252,7 +1266,6 @@ OSStatus SecItemUpdate(CFDictionaryRef query, CFDictionaryRef attributesToUpdate
     bool hasClass = false;
     OSStatus vst = validate_query(query, &hasClass);
     if (vst || !hasClass) return ERR_PARAM;
-    if (CFDictionaryGetCount(attributesToUpdate) == 0) return ERR_PARAM;
     CFStringRef cls = class_of_dict(query);
     CFIndex cnt = CFDictionaryGetCount(attributesToUpdate);
     const void **ks = malloc(sizeof(void *) * (cnt ? cnt : 1));
@@ -1424,13 +1437,6 @@ OSStatus SecKeychainOpen(const char *pathName, SecKeychainRef *keychain) {
     if (path) strcpy(path, pathName);
     else path = default_keychain_path();
     if (!path) return ERR_PARAM;
-    struct stat stb;
-    if (stat(path, &stb) != 0) {
-        mkdir_parent(path);
-        CFMutableArrayRef empty = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-        save_store(path, empty);
-        CFRelease(empty);
-    }
     *keychain = kc_new(path);
     free(path);
     return *keychain ? 0 : -36;
@@ -1463,6 +1469,7 @@ OSStatus SecKeychainCreate(const char *pathName, uint32_t passwordLength, const 
 
 OSStatus SecKeychainGetStatus(SecKeychainRef keychain, SecKeychainStatus *status) {
     if (!is_kc(keychain) || !status) return ERR_PARAM;
+    { struct stat stb; const char *kp = ((struct __SecKeychain *)keychain)->path; if (!kp || stat(kp, &stb) != 0) return -25294; }
     /* <Security/SecKeychain.h> flag values: the file-backed keychain is
        always readable and writable; unlock state follows the lock. */
     enum { kSecUnlockStateStatus = 1, kSecReadPermStatus = 2, kSecWritePermStatus = 4 };
@@ -1784,7 +1791,14 @@ static bool cfstr_to_buf(CFStringRef s, char *buf, size_t n) {
 static SecKeychainRef kc_default(void) {
     if (!g_default_kc) {
         char *p = default_keychain_path();
-        if (p) { g_default_kc = kc_new(p); free(p); }
+        if (p) {
+            struct stat stb;
+            if (stat(p, &stb) != 0) {
+                CFMutableArrayRef empty = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+                if (empty) { save_store(p, empty); CFRelease(empty); }
+            }
+            g_default_kc = kc_new(p); free(p);
+        }
     }
     return g_default_kc;
 }
