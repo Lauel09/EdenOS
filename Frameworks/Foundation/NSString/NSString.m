@@ -1496,8 +1496,18 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
 }
 
 -(NSString *)stringByPaddingToLength:(NSUInteger)length withString:(NSString *)padding startingAtIndex:(NSUInteger)index {
-   NSUnimplementedMethod();
-   return 0;
+   NSUInteger selfLen=[self length];
+   if (length <= selfLen) return [self substringToIndex:length];
+   if ([padding length] == 0) return self;
+   NSMutableString *result=[[self mutableCopy] autorelease];
+   NSUInteger padLen=[padding length];
+   NSUInteger at=index % padLen;
+   while ([result length] < length) {
+      unichar c=[padding characterAtIndex:at];
+      [result appendString:[NSString stringWithCharacters:&c length:1]];
+      if (++at >= padLen) at=0;
+   }
+   return result;
 }
 
 -(NSString *)stringByReplacingCharactersInRange:(NSRange)range withString:(NSString *)substitute {
@@ -1526,8 +1536,21 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
 }
 
 -(NSString *)stringByFoldingWithOptions:(NSStringCompareOptions)options locale:(NSLocale *)locale {
-   NSUnimplementedMethod();
-   return 0;
+   (void)locale;
+   NSString *result=self;
+   if (options & NSDiacriticInsensitiveSearch) {
+      NSString *decomposed=[result decomposedStringWithCanonicalMapping];
+      NSMutableString *stripped=[NSMutableString stringWithCapacity:[decomposed length]];
+      NSUInteger i, n=[decomposed length];
+      for (i = 0; i < n; i++) {
+         unichar c=[decomposed characterAtIndex:i];
+         if (c < 0x300 || c > 0x36F) [stripped appendString:[NSString stringWithCharacters:&c length:1]];
+      }
+      result=[stripped precomposedStringWithCanonicalMapping];
+   }
+   if (options & NSCaseInsensitiveSearch) result=[result lowercaseString];
+   if (options & NSWidthInsensitiveSearch) { /* fullwidth forms kept: no width table */ }
+   return result;
 }
 
 -(NSRange)rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)index {

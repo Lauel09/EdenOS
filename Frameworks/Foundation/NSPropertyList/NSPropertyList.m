@@ -286,7 +286,11 @@ static CFTypeRef W5FoundationToCF(id obj) {
 
    id result = nil;
    if (plist != NULL) {
-       result = W5CFToFoundation(plist, (mutability & (NSPropertyListMutableContainers|NSPropertyListMutableContainersAndLeaves)) != 0);
+       /* Host probe: XML/OpenStep parses yield mutable containers even with
+          the immutable option; binary respects it. */
+       BOOL mutableContainers = (mutability & (NSPropertyListMutableContainers|NSPropertyListMutableContainersAndLeaves)) != 0
+           || cfFormat != kCFPropertyListBinaryFormat_v1_0;
+       result = W5CFToFoundation(plist, mutableContainers);
        CFRelease(plist);
        if (result != nil) {
            if (format) {
@@ -313,10 +317,33 @@ static CFTypeRef W5FoundationToCF(id obj) {
    return nil;
 }
 
+static BOOL W5ValidPlistValue(id v) {
+    if ([v isKindOfClass:[NSString class]] || [v isKindOfClass:[NSNumber class]] ||
+        [v isKindOfClass:[NSData class]] || [v isKindOfClass:[NSDate class]]) return YES;
+    if ([v isKindOfClass:[NSArray class]]) {
+        for (id e in (NSArray *)v) if (!W5ValidPlistValue(e)) return NO;
+        return YES;
+    }
+    if ([v isKindOfClass:[NSDictionary class]]) {
+        for (id k in (NSDictionary *)v) {
+            if (![k isKindOfClass:[NSString class]]) return NO;
+            if (!W5ValidPlistValue([(NSDictionary *)v objectForKey:k])) return NO;
+        }
+        return YES;
+    }
+    return NO;
+}
+
 +(NSData *)dataWithPropertyList:(id)plist format:(NSPropertyListFormat)format options:(NSUInteger)options error:(NSError **)error {
    /* Host: only XML and binary are writable; OpenStep returns nil. */
    if(format==NSPropertyListOpenStepFormat)
     return nil;
+   if (!W5ValidPlistValue(plist)) {
+       if (error != NULL)
+           *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3851
+               userInfo:[NSDictionary dictionaryWithObject:@"The data couldn\u2019t be written because of an error in the destination for the data." forKey:NSLocalizedDescriptionKey]];
+       return nil;
+   }
    NSString *description=nil;
    NSData *result=[self dataFromPropertyList:plist format:format errorDescription:&description];
 
@@ -331,7 +358,8 @@ static CFTypeRef W5FoundationToCF(id obj) {
    id result=[self propertyListFromData:data mutabilityOption:options format:format errorDescription:&description];
 
    if(result==nil && error!=NULL)
-    *error=[NSError errorWithDomain:NSCocoaErrorDomain code:3840 userInfo:nil];
+    *error=[NSError errorWithDomain:NSCocoaErrorDomain code:3840
+        userInfo:[NSDictionary dictionaryWithObject:@"The data couldn\u2019t be read because it isn\u2019t in the correct format." forKey:NSLocalizedDescriptionKey]];
 
    return result;
 }

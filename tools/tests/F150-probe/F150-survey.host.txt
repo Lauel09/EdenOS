@@ -1,0 +1,528 @@
+== kvc-ops1
+sum=400
+avgD2=133.33333333333334 avgIsDec=1
+min=50
+max=250
+count=3
+minName=amy
+maxName=cid
+sumDeptBudget=21
+avgBudget=7
+sumClass=NSDecimalNumber type=d
+avgD=133.33333333333334
+== kvc-ops2
+nsumSelf=12
+navgSelf=3
+ncountSelf=4
+nminSelf=1
+nmaxSelf=6
+esum=0
+eavg=(nil)
+emin=(nil)
+emax=(nil)
+ecount=0
+mixedSum=6
+nullSum EXC NSInvalidArgumentException: -[NSNull decimalValue]: unrecognized selector sent to instance 0xP
+nullMin EXC NSInvalidArgumentException: -[NSNull objCType]: unrecognized selector sent to instance 0xP
+unknownOp EXC NSInvalidArgumentException: [<NSArray 0xP> valueForKeyPath:]: this class does not implement the bogus operation.
+countArg=4
+vkAvg EXC NSUnknownKeyException: [<NSArray 0xP> valueForUndefinedKey:]: this class is not key value coding-compliant for the key avg.self.
+selfOp=(
+    1,
+    2,
+    3,
+    6
+)
+== kvc-dict
+a=1
+path=2
+missing=(nil)
+missingPath=(nil)
+removed=1
+hasNil=0
+solid=(nil)
+setPath={
+}
+== json-write1
+w=0
+w=-0
+w=1
+w=-1
+w=3.1400000000000001
+w=1e+20
+w=9.9999999999999995e-08
+w=123456789012345678
+w=true
+w=false
+w=null
+w=""
+w="a\/b"
+w="a\\b\"c"
+sorted={"a":1,"b":2}
+pretty={
+  "a" : 1,
+  "b" : 2
+}
+prettyN={
+  "arr" : [
+    1,
+    {
+      "x" : true
+    }
+  ],
+  "n" : null
+}
+noFragNum EXC NSInvalidArgumentException: *** +[NSJSONSerialization dataWithJSONObject:options:error:]: Invalid top-level type in JSON write
+noFragStr EXC NSInvalidArgumentException: *** +[NSJSONSerialization dataWithJSONObject:options:error:]: Invalid top-level type in JSON write
+ctl=["\u0001\u001f é"]
+dbl=[0.10000000000000001]
+dbl=[2.5]
+dbl=[100]
+dbl=[0.33333333333333331]
+dbl=[1000000000000000]
+dbl=[10000000000000000]
+dbl=[1.2345599999999999e-07]
+inf EXC NSInvalidArgumentException: Invalid number value (infinite) in JSON write
+nan EXC NSInvalidArgumentException: Invalid number value (NaN) in JSON write
+== json-write2
+badObj EXC NSInvalidArgumentException: Invalid type in JSON write (F150Bad)
+badTop EXC NSInvalidArgumentException: Invalid type in JSON write (F150Bad)
+dataObj EXC NSInvalidArgumentException: Invalid type in JSON write
+intKey EXC NSInvalidArgumentException: Invalid (non-string) key in JSON dictionary
+okErr=(nil)
+== json-read1
+num 0 dec=0 isNum=1 ll=0 ull=0 d=0 type=q bool=0
+num -0 dec=0 isNum=1 ll=0 ull=0 d=0 type=q bool=0
+num 123 dec=0 isNum=1 ll=123 ull=123 d=123 type=q bool=0
+num -9223372036854775808 dec=0 isNum=1 ll=-9223372036854775808 ull=9223372036854775808 d=-9.2233720368547758e+18 type=q bool=0
+num 9223372036854775807 dec=0 isNum=1 ll=9223372036854775807 ull=9223372036854775807 d=9.2233720368547758e+18 type=q bool=0
+num 18446744073709551615 dec=0 isNum=1 ll=-1 ull=18446744073709551615 d=1.8446744073709552e+19 type=Q bool=0
+num 18446744073709551616 dec=1 isNum=1 ll=- ull=- d=1.8446744073709552e+19 type=d bool=0
+num 1e3 dec=0 isNum=1 ll=- ull=- d=1000 type=d bool=0
+num 1.5e-3 dec=0 isNum=1 ll=- ull=- d=0.0015 type=d bool=0
+num 1E+3 dec=0 isNum=1 ll=- ull=- d=1000 type=d bool=0
+num 0.1 dec=0 isNum=1 ll=- ull=- d=0.10000000000000001 type=d bool=0
+num 9007199254740993 dec=0 isNum=1 ll=9007199254740993 ull=9007199254740993 d=9007199254740992 type=q bool=0
+num 1e400 ERR numerr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+num -1e400 dec=0 isNum=1 ll=- ull=- d=-inf type=d bool=0
+num 123456789012345678901234567890 dec=1 isNum=1 ll=- ull=- d=1.2345678901234568e+29 type=d bool=0
+num true dec=0 isNum=1 ll=1 ull=1 d=1 type=c bool=0
+num false dec=0 isNum=1 ll=0 ull=0 d=0 type=c bool=0
+num null nonnum=<null>
+dup={a=1;}
+esc=(
+    "A\U00e9\Ud83d\Ude00"
+)
+escErrObj=(nil)
+escErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+badEsc=(nil)
+badEscErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+badHex=(nil)
+badHexErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+ctrlRaw=(nil)
+ctrlRawErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+trailComma=(
+    1
+)
+trailCommaErr=(nil)
+trailGarbage=(nil)
+trailGarbageErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+twoDocs=(nil)
+twoDocsErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+leadZero=(nil)
+leadZeroErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+plusNum=(nil)
+plusNumErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+dotNum=(nil)
+dotNumErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+expNoDigits=(nil)
+expErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+singleQ=(nil)
+singleQErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+unquotedKey=(nil)
+unquotedErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+slashEsc=(
+    "a/b"
+)
+emptyStr=(
+    ""
+)
+== json-read2
+bom=(
+    1
+)
+bomErr=(nil)
+badUtf8=(nil)
+badUtf8Err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+deep600=nil
+deepErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+deep100=ok len0=1
+deep510=ok
+deep511=ok
+deep512=ok
+deep513=ok
+deep514=nil
+deep515=nil
+arrFragNoOpt=(
+    1,
+    2
+)
+numNoFrag=(nil)
+numNoFragErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+strFrag=hi
+nullFrag=<null>
+boolFrag=1
+wsOnly=(nil)
+wsErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+loneClose=(nil)
+loneCloseErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+unterminated=(nil)
+untermErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+unterminatedStr=(nil)
+untermStrErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+mutableArr=(
+    1
+)
+mutableArr=1
+== plist1
+xml={arr=[x;<data:2>;<date:1577934245>;];b=1;f=3.5;n=42;name=amy;}
+xmlErr=(nil)
+xmlWrite=<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>a</key>
+	<array>
+		<string>x</string>
+		<true/>
+		<data>
+		aGk=
+		</data>
+		<date>1970-01-01T00:00:00Z</date>
+		<real>2.5</real>
+	</array>
+	<key>z</key>
+	<integer>1</integer>
+</dict>
+</plist>
+
+xmlWriteErr=(nil)
+binLen=91 magic=bplist
+binRound={a=[x;1;<data:2>;<date:0>;2.5;];z=1;}
+openstep={a=1;b=[x;y;];c=hi there;}
+openErr=(nil)
+== plist2
+garbage=(nil)
+garbageErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+empty=(nil)
+emptyErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+badXml=(nil)
+badXmlErr domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+fragInt=<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<integer>42</integer>
+</plist>
+
+fragErr=(nil)
+badWrite=nil
+badWriteErr domain=NSCocoaErrorDomain code=3851 desc=[The data couldn’t be written because of an error in the destination for the data.]
+badKeyWrite=nil
+badKeyErr domain=NSCocoaErrorDomain code=3851 desc=[The data couldn’t be written because of an error in the destination for the data.]
+plistMut=1 plistImmutMut=1
+== coll1
+osCount=3
+osArr=(
+    b,
+    a,
+    c
+)
+osContainsA=1
+osIdxA=1
+osUnion=(
+    b,
+    a,
+    c,
+    d
+)
+osInter=(
+    c
+)
+mosMove EXC NSInvalidArgumentException
+mos=(
+    b,
+    a,
+    c,
+    e
+)
+csA=3
+csZ=0
+csB2=2
+csA3=2
+csKeys=(
+    a,
+    b,
+    c
+)
+EXC NSInvalidArgumentException: -[NSMutableIndexSet addRange:]: unrecognized selector sent to instance 0xP
+== coll2
+sortCmp=(
+    Apple,
+    apple,
+    banana,
+    cherry
+)
+sortCi=(
+    Apple,
+    apple,
+    banana,
+    cherry
+)
+sortSalDesc=(
+    bob,
+    amy,
+    cid
+)
+sortDept=(
+    amy,
+    cid,
+    bob
+)
+idxRange=3
+idxSorted=1
+joined=a--b--c
+objectsAt=(
+    1,
+    2
+)
+insertAt=(
+    1,
+    9,
+    8,
+    2,
+    3
+)
+exchanged=(
+    3,
+    9,
+    8,
+    2,
+    1
+)
+sortBlockDesc=(
+    9,
+    8,
+    3,
+    2,
+    1
+)
+firstLast=@/@
+emptyFirst=(nil)
+== fmt1
+dec 0 -> [0]
+dec 1234567 -> [1,234,567]
+dec -1234.5 -> [-1,234.5]
+dec 0.0001 -> [0]
+dec 1e+20 -> [100,000,000,000,000,000,000]
+decGroup=1 minFrac=0 maxFrac=3
+cur 0 -> [$0.00]
+cur 1234.56 -> [$1,234.56]
+cur -1234.56 -> [-$1,234.56]
+pct 0 -> [0%]
+pct 0.25 -> [25%]
+pct 1 -> [100%]
+pct -0.5 -> [-50%]
+sci 0 -> [0E0]
+sci 12345 -> [1.2345E4]
+sci 0.00123 -> [1.23E-3]
+sci -99000000 -> [-9.9E7]
+spell42=[forty-two] spellNeg=[minus seven]
+noStyle=[3]
+== fmt2
+round0 2.345=[2.35] 2.335=[2.34] -2.345=[-2.35] 2.5int=[2.50]
+round1 2.345=[2.34] 2.335=[2.33] -2.345=[-2.34] 2.5int=[2.50]
+round2 2.345=[2.34] 2.335=[2.34] -2.345=[-2.34] 2.5int=[2.50]
+round3 2.345=[2.35] 2.335=[2.34] -2.345=[-2.34] 2.5int=[2.50]
+round4 2.345=[2.34] 2.335=[2.33] -2.345=[-2.35] 2.5int=[2.50]
+round5 2.345=[2.34] 2.335=[2.33] -2.345=[-2.34] 2.5int=[2.50]
+round6 2.345=[2.35] 2.335=[2.34] -2.345=[-2.35] 2.5int=[2.50]
+halfUpInt 2.5=[3] 3.5=[4] -2.5=[-3]
+parse [1,234.56] -> 1234.56
+parse [-42] -> -42
+parse [abc] -> (null)
+parse [] -> (null)
+parse [1.2.3] -> (null)
+parse [  7 ] -> 7
+parse [$1,000] -> (null)
+parse [12%] -> (null)
+parsePct 25% -> 0.25
+parseCur $1,234.56 -> 1234.56 -$5 -> -5
+noGroup=[1234567]
+customGroup=[1_234_567]
+zero=[ZERO] inf=[INF] ninf=[NINF] nan=[NAN!]
+== fmt3
+byte file 0=[Zero KB] dec=[Zero KB]
+byte file 999=[999 bytes] dec=[999 bytes]
+byte file 1000=[1 KB] dec=[1 KB]
+byte file 1024=[1 KB] dec=[1 KB]
+byte file 1536=[2 KB] dec=[2 KB]
+byte file 1048576=[1 MB] dec=[1 MB]
+byte file 123456789=[123.5 MB] dec=[123.5 MB]
+mem1024 EXC NSInvalidArgumentException
+EXC NSInvalidArgumentException: -[NSByteCountFormatter stringFromNumber:]: unrecognized selector sent to instance 0xP
+== data1
+b64 len=0 [] match=1
+b64 len=10 [AAECAwQFBgcICQ==] match=1
+b64 len=20 [AAECAwQFBgcICQoLDA0ODxAREhM=] match=1
+b64 len=30 [AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwd] match=1
+b64 len=40 [AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJw==] match=1
+b64 len=50 [AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDE=] match=1
+b64wrap=[AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AMKERgfJi00O0JJ
+UFdeZWxzeoGIj5ad]
+b64wrapEnd=[AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AMKERgfJi00O0JJUFdeZWxzeoGIj5ad]
+b64bad char -> (nil)
+b64space -> (nil)
+b64nopad -> (nil)
+b64hash -> (nil)
+b64ign -> hello
+datadesc=[{length = 7, bytes = 0xP}]
+== str1
+trim=Hello, World
+upper=ABC
+lower=abc
+cap=Hello World
+split=(
+    a,
+    b,
+    "",
+    c,
+    ""
+)
+splitSet=(
+    a,
+    b,
+    c
+)
+replace=bbbbbb
+replaceRange=heLlo
+padL=42000
+padR=42---
+pathExt=txt pathDir=/a/b lastComp=file.txt delExt=/a/b/file
+tilde=~/x
+decomp=ok precomp=é
+fold=café
+csContains=1 0
+decimalCS=1 wsCS=1
+strLen=5 containsStr=1
+hasPrefix=1 hasSuffix=1
+pctEncode=a%20b&c=d
+pctDecode=a b&c
+pctDecodeBad=(nil)
+== pred1
+pred [name == 'amy'] -> 1
+pred [name == 'Amy'] -> 0
+pred [name ==[c] 'AMY'] -> 1
+pred [age > 18] -> 1
+pred [age >= 30] -> 1
+pred [age < 18] -> 1
+pred [age != 30] -> 0
+pred [name BEGINSWITH 'a'] -> 1
+pred [name BEGINSWITH[c] 'A'] -> 1
+pred [name ENDSWITH 'y'] -> 1
+pred [name CONTAINS 'm'] -> 1
+pred [name CONTAINS[c] 'M'] -> 1
+pred [name LIKE 'a*'] -> 1
+pred [name LIKE[c] 'A?Y'] -> 1
+pred [score > 9] -> 1
+pred [age BETWEEN {18, 40}] -> 1
+pred [age BETWEEN {31, 40}] -> 0
+pred [name IN {'amy','bob'}] -> 1
+pred [age IN {1,30,99}] -> 1
+pred [tag == nil] -> 1
+pred [missing == nil] -> 1
+pred [missing != nil] -> 0
+pred [NOT (age < 18)] -> 1
+pred [age > 18 AND name == 'amy'] -> 1
+pred [age < 18 OR name == 'amy'] -> 1
+pred [name MATCHES 'a.*'] -> 1
+pred [name MATCHES[c] 'A.*'] -> 1
+== pred2
+filtered=(
+    amy,
+    cid
+)
+pctK=(
+    amy,
+    cid
+)
+nestedEval=1
+badPred EXC NSInvalidArgumentException: Unable to parse the format string "age >>>"
+emptyPred EXC NSInvalidArgumentException: Unable to parse the format string ""
+chainPred EXC NSInvalidArgumentException: Unable to parse the format string "noSuchOp == 1 == 2"
+compound=[age > 10 AND name BEGINSWITH "a"] eval=1
+not=[NOT age > 10] eval=0
+aggCount=[@count > 0] eval=1
+== regex1
+reErr=(nil)
+nMatches=2
+match n=3 full=0,6 g1=0,3 g2=3,3
+match n=3 full=7,5 g1=7,3 g2=10,2
+first=1
+ciMatches=2
+repl=123-abc 45-def
+badRe=nil
+badReErr domain=NSCocoaErrorDomain code=2048 desc=[The value “([” is invalid.]
+dotNL=1
+words=3
+== url1
+urlStr=[https://example.com:8080/a%20b/c]
+compStr=[https://example.com:8080/a%20b/c]
+qurl=[https://h.test/p?q=a%20b%26c&empty&n=10]
+qitems=(
+    q,
+    empty,
+    n
+)
+qvals=(
+    "a b",
+    "<null>",
+    10
+)
+rel=[https://a.b/other?x=1]
+hostNorm scheme=HTTP host=EXAMPLE.COM path=/Path str=HTTP://EXAMPLE.COM/Path
+pathComps=(
+    "/",
+    a,
+    b,
+    "..",
+    c
+)
+frag=sec query=a=1
+fileUrl=[file:///tmp/a%20b.txt] path=/tmp/a b.txt
+badUrl=(nil)
+badUrl2=
+emptyUrlStr=[]
+== date1
+date y=2020 m=2 d=29 wd=7 woy=9
+plus1=1583020800
+iso=[2020-02-29T00:00:00Z]
+isoFull=[2020-02-29T00:00:00Z]
+isoParse=1582977600
+isoParseDateOnly=(nil)
+fromComps=1614556800
+isLeap=1 daysInFeb=29
+== locale1
+loc en_US cur=USD code=$ grp=[,] dec=[.] metric=0 lang=en country=US
+loc de_DE lang=de country=DE
+loc ja_JP lang=ja country=JP
+loc fr_FR lang=fr country=FR
+loc en_GB lang=en country=GB
+availCountPositive=1 hasDe=1 hasEnUS=1
+== decimal1
+add=3.75
+mul=3.125
+divD=0.33333333333333337 divIsDec=1
+badStr=NaN
+nanDec=NaN
+isNanBad=1 exp=-2 mantissa=1.25
+decDigits len=1 sign=0

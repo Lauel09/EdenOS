@@ -97,7 +97,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)encodeReal:(NSNumber *)number
 {
     [_data appendBytes:"<real>" length:6];
-    [self _encodeString:[NSString stringWithFormat:@"%.16f", [number doubleValue]]];
+    [self _encodeString:[NSString stringWithFormat:@"%.16g", [number doubleValue]]];
     [_data appendBytes:"</real>\n" length:8];
 }
 
@@ -191,8 +191,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     const uint8_t *bytes = [data bytes];
 
     [self _encodeIndent:indent];
-    [_data appendBytes:"<data>\n" length:7];    
-    indent++;
+    [_data appendBytes:"<data>\n" length:7];
+    /* host: base64 rows carry the same indent as <data> itself */
     
     const NSUInteger numRows = 1 + len / 45;   // 60 chars per output row -> 45 input bytes per row
     uint8_t srcBuf[48];
@@ -229,7 +229,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         [_data appendBytes:dstBuf length:(outBuf - dstBuf + 1)];
     }
     
-    indent--;
     [self _encodeIndent:indent];
     [_data appendBytes:"</data>\n" length:8];
 }

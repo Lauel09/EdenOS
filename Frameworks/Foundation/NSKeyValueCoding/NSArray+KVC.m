@@ -25,15 +25,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 		valueForKeyPath." - from the standard
 		*/
 		if([key rangeOfString:@"."].location!=NSNotFound)
-			[NSException raise:@"NSKeyValueCodingException"
-						format:@"valueForKey called for operator with parameters %@. Use valueForKeyPath: instead", key];
+			[NSException raise:@"NSUnknownKeyException"
+						format:@"[<%s %p> valueForUndefinedKey:]: this class is not key value coding-compliant for the key %@.", class_getName([self class]), self, [key substringFromIndex:1]];
 
 		id operator=[key substringFromIndex:1];
 		// find operator selector (e.g. _kvo_operator_count for @count)
 		SEL operatorSelector=NSSelectorFromString([NSString stringWithFormat:@"_kvo_operator_%@", operator]);
+		if([operator isEqualToString:@"self"]) return self;
 		if(![self respondsToSelector:operatorSelector])
-			[NSException raise:@"NSKeyValueCodingException"
-						format:@"operator %@: NSArray selector %@ not implemented", operator, NSStringFromSelector(operatorSelector)];
+			[NSException raise:NSInvalidArgumentException
+						format:@"[<%s %p> %s]: this class does not implement the %@ operation.", class_getName([self class]), self, [key hasPrefix:@"@"] && [key rangeOfString:@"."].location==NSNotFound ? "valueForKey:" : "valueForKeyPath:", operator];
 
 		return [self performSelector:operatorSelector];
 	}
@@ -79,9 +80,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 		// find operator selector (e.g. _kvo_operator_avg: for @avg)
 		SEL operatorSelector=NSSelectorFromString([NSString stringWithFormat:@"_kvo_operator_%@:", operator]);
+		if([operator isEqualToString:@"self"]) return self;
 		if(![self respondsToSelector:operatorSelector])
-			[NSException raise:@"NSKeyValueCodingException"
-						format:@"operator %@: NSArray selector %@ not implemented (parameter was %@)", operator, NSStringFromSelector(operatorSelector), parameter];
+			[NSException raise:NSInvalidArgumentException
+						format:@"[<%s %p> valueForKeyPath:]: this class does not implement the %@ operation.", class_getName([self class]), self, operator];
 
 		return [self performSelector:operatorSelector withObject:parameter];
 	}
@@ -111,13 +113,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 {
 	NSArray* objects=[self valueForKeyPath:parameter];
 	NSInteger count=[objects count];
+	if(count==0) return nil;
+	NSDecimalNumber *sum=[NSDecimalNumber zero];
 	NSInteger i;
-	double average=0;
 	for(i=0; i<count; i++)
 	{
-		average+=[[objects objectAtIndex:i] doubleValue] / (double)count;
+		id obj=[objects objectAtIndex:i];
+		NSDecimalNumber *dv=[obj isKindOfClass:[NSString class]]
+			? [NSDecimalNumber decimalNumberWithString:obj]
+			: [NSDecimalNumber decimalNumberWithDecimal:[obj decimalValue]];
+		sum=[sum decimalNumberByAdding:dv];
 	}
-	return [NSNumber numberWithDouble:average];
+	return [sum decimalNumberByDividingBy:[NSDecimalNumber decimalNumberWithString:[NSString stringWithFormat:@"%ld",(long)count]]];
+}
+
+static NSComparisonResult KVCCompare(id a, id b)
+{
+	if(![a respondsToSelector:@selector(compare:)]) (void)[a objCType];
+	if(![b respondsToSelector:@selector(compare:)]) (void)[b objCType];
+	return [a compare:b];
 }
 
 -(id)_kvo_operator_max:(NSString*)parameter
@@ -130,7 +144,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	for(i=0; i<count; i++)
 	{
 		id obj=[objects objectAtIndex:i];
-		if([(NSString */* to avoid warnings */)currentMaximum compare:obj]<0)
+		if(KVCCompare(currentMaximum,obj)<0)
 			currentMaximum=obj;
 	}
 	return currentMaximum;
@@ -146,7 +160,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	for(i=0; i<count; i++)
 	{
 		id obj=[objects objectAtIndex:i];
-		if([(NSString */* to avoid warnings */)currentMinimum compare:obj]>0)
+		if(KVCCompare(currentMinimum,obj)>0)
 			currentMinimum=obj;
 	}
 	return currentMinimum;
@@ -159,9 +173,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(id)_kvo_operator_count:(NSString*)parameter
 {
-	if([parameter length]>0)
-		[NSException raise:NSInvalidArgumentException
-					format:@"array operator @count called with argument (%@)", parameter];
+	(void)parameter; /* host ignores any parameter (@count.self etc.) */
 	return [self _kvo_operator_count];
 }
 
@@ -171,13 +183,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	NSInteger count=[objects count];
 	NSInteger i;
 
-	double sum=0.0;
+	NSDecimalNumber *sum=[NSDecimalNumber zero];
 	for(i=0; i<count; i++)
 	{
 		id obj=[objects objectAtIndex:i];
-		sum+=[obj doubleValue];
+		NSDecimalNumber *dv=[obj isKindOfClass:[NSString class]]
+			? [NSDecimalNumber decimalNumberWithString:obj]
+			: [NSDecimalNumber decimalNumberWithDecimal:[obj decimalValue]];
+		sum=[sum decimalNumberByAdding:dv];
 	}
-	return [NSNumber numberWithDouble:sum];
+	return sum;
 }
 
 -(id)_kvo_operator_distinctUnionOfObjects:(NSString*)parameter

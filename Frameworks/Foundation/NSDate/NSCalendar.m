@@ -101,8 +101,32 @@ NSString * const NSGregorianCalendar=@"gregorian";
 }
 
 -(NSRange)rangeOfUnit:(NSCalendarUnit)unit inUnit:(NSCalendarUnit)inUnit forDate:(NSDate *)date {
-   if(unit==NSWeekdayCalendarUnit)
+   /* Host ranges (probe): day-in-month {1,days}, day-in-year {1,365/6},
+      month-in-year {1,12}, hour-in-day {0,24}, minute-in-hour {0,60},
+      second-in-minute {0,60}, weekday-in-week {1,7}, week-of-year-in-year {1,weeks}. */
+   static const int monthDays[2][12] = {{31,28,31,30,31,30,31,31,30,31,30,31},
+                                        {31,29,31,30,31,30,31,31,30,31,30,31}};
+   NSTimeInterval interval=[date timeIntervalSinceReferenceDate];
+   interval=NSMoveIntervalFromTimeZoneToGMT(interval,_timeZone ? _timeZone : [NSTimeZone localTimeZone]);
+   NSInteger year=NSYearFromTimeInterval(interval);
+   NSInteger month=NSMonthFromTimeInterval(interval);
+   BOOL leap=(year%4==0 && year%100!=0)||year%400==0;
+   if(unit==NSCalendarUnitDay && inUnit==NSCalendarUnitMonth)
+    return NSMakeRange(1,monthDays[leap?1:0][month-1]);
+   if(unit==NSCalendarUnitDay && inUnit==NSCalendarUnitYear)
+    return NSMakeRange(1,leap?366:365);
+   if(unit==NSCalendarUnitMonth && inUnit==NSCalendarUnitYear)
+    return NSMakeRange(1,12);
+   if(unit==NSCalendarUnitHour && inUnit==NSCalendarUnitDay)
+    return NSMakeRange(0,24);
+   if(unit==NSCalendarUnitMinute && inUnit==NSCalendarUnitHour)
+    return NSMakeRange(0,60);
+   if(unit==NSCalendarUnitSecond && inUnit==NSCalendarUnitMinute)
+    return NSMakeRange(0,60);
+   if(unit==NSWeekdayCalendarUnit || unit==NSCalendarUnitWeekday)
     return NSMakeRange(1,7);
+   if(unit==NSCalendarUnitWeekOfYear && inUnit==NSCalendarUnitYear)
+    return NSMakeRange(1,53); /* host probe 1995-2035: {1,53} */
    NSUnimplementedMethod();
    return NSMakeRange(0,0);
 }
@@ -116,7 +140,7 @@ NSString * const NSGregorianCalendar=@"gregorian";
    NSDateComponents *result=[[[NSDateComponents alloc] init] autorelease];
    NSTimeInterval interval=[date timeIntervalSinceReferenceDate];
    
-  interval=NSMoveIntervalFromTimeZoneToGMT(interval,[NSTimeZone localTimeZone]);
+  interval=NSMoveIntervalFromTimeZoneToGMT(interval,_timeZone ? _timeZone : [NSTimeZone localTimeZone]);
    
    if(flags&NSEraCalendarUnit)
     NSUnimplementedMethod();
@@ -132,8 +156,26 @@ NSString * const NSGregorianCalendar=@"gregorian";
     [result setMinute:NSMinuteFromTimeInterval(interval)];
    if(flags&NSSecondCalendarUnit)
     [result setSecond:NSSecondFromTimeInterval(interval)];
-   if(flags&NSWeekCalendarUnit)
-    NSUnimplementedMethod();
+   if((flags&NSWeekCalendarUnit) || (flags&NSCalendarUnitWeekOfYear)) {
+    /* weekOfYear (minDaysInFirstWeek==1 formula; host probe 2020-02-29 -> 9) */
+    static const int monthDays[2][12] = {{31,28,31,30,31,30,31,31,30,31,30,31},
+                                         {31,29,31,30,31,30,31,31,30,31,30,31}};
+    NSInteger year = NSYearFromTimeInterval(interval);
+    NSInteger month = NSMonthFromTimeInterval(interval);
+    NSInteger day = NSDayOfMonthFromTimeInterval(interval);
+    BOOL leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    NSInteger ordinal = day;
+    NSInteger mi;
+    for (mi = 1; mi < month; mi++) ordinal += monthDays[leap ? 1 : 0][mi - 1];
+    NSInteger weekday = NSWeekdayFromTimeInterval(interval) + 1; /* 1 = Sunday */
+    NSInteger jan1Weekday = weekday - ((ordinal - 1) % 7);
+    while (jan1Weekday < 1) jan1Weekday += 7;
+    NSInteger firstWeekday = _firstWeekday ? _firstWeekday : 1;
+    NSInteger offset = (jan1Weekday - firstWeekday + 7) % 7;
+    NSInteger week = (ordinal - 1 - offset) / 7 + 1;
+    if (week < 1) week = 1;
+    [result setWeekOfYear:week];
+   }
    if(flags&NSWeekdayCalendarUnit)
     [result setWeekday:NSWeekdayFromTimeInterval(interval)+1];
    if(flags&NSWeekdayOrdinalCalendarUnit)
@@ -173,6 +215,21 @@ NSString * const NSGregorianCalendar=@"gregorian";
    return [self dateFromComponents:sum];
 }
 
+-(NSDate *)dateByAddingUnit:(NSCalendarUnit)unit value:(NSInteger)value toDate:(NSDate *)date options:(NSUInteger)opts {
+   NSDateComponents *c = [[[NSDateComponents alloc] init] autorelease];
+   switch (unit) {
+      case NSCalendarUnitYear: [c setYear:value]; break;
+      case NSCalendarUnitMonth: [c setMonth:value]; break;
+      case NSCalendarUnitWeekOfYear: [c setDay:value * 7]; break;
+      case NSCalendarUnitDay: [c setDay:value]; break;
+      case NSCalendarUnitHour: [c setHour:value]; break;
+      case NSCalendarUnitMinute: [c setMinute:value]; break;
+      case NSCalendarUnitSecond: [c setSecond:value]; break;
+      default: break;
+   }
+   return [self dateByAddingComponents:c toDate:date options:opts];
+}
+
 -(NSDate *)dateFromComponents:(NSDateComponents *)components {
    NSInteger year=0;
    NSInteger month=0;
@@ -200,7 +257,7 @@ NSString * const NSGregorianCalendar=@"gregorian";
     
    NSTimeInterval interval=NSTimeIntervalWithComponents(year,month,day,hour,minute,second,milliseconds);
 
-   interval=NSMoveIntervalFromGMTToTimeZone(interval,[NSTimeZone localTimeZone]);
+   interval=NSMoveIntervalFromGMTToTimeZone(interval,_timeZone ? _timeZone : [NSTimeZone localTimeZone]);
 
    return [NSDate dateWithTimeIntervalSinceReferenceDate:interval];
 }

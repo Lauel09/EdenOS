@@ -156,6 +156,53 @@ static NSCharacterSet *sharedSetWithName(Class cls,NSString *name){
     return sharedSetWithName(self, @"whitespaceCharacterSet");
 }
 
+/* URL sets (RFC 3986): unreserved = ALPHA / DIGIT / "-" / "." / "_" / "~";
+   gen-delims = ":" / "/" / "?" / "#" / "[" / "]" / "@";
+   sub-delims = "!" / "$" / "&" / "'" / "(" / ")" / "*" / "+" / "," / ";" / "=". */
+static NSCharacterSet *URLSetWithExtra(const char *extra) {
+    NSMutableCharacterSet *set = [NSMutableCharacterSet characterSetWithRange:NSMakeRange('A', 26)];
+    [set addCharactersInRange:NSMakeRange('a', 26)];
+    [set addCharactersInRange:NSMakeRange('0', 10)];
+    [set addCharactersInString:@"-._~"];
+    [set addCharactersInString:[NSString stringWithUTF8String:extra]];
+    return set;
+}
++URLUserAllowedCharacterSet {
+    static NSCharacterSet *set = nil;
+    if (!set) set = [URLSetWithExtra("!$&'()*+,;=:]") retain];
+    return set;
+}
++URLPasswordAllowedCharacterSet {
+    static NSCharacterSet *set = nil;
+    if (!set) set = [URLSetWithExtra("!$&'()*+,;=:]") retain];
+    return set;
+}
++URLHostAllowedCharacterSet {
+    static NSCharacterSet *set = nil;
+    if (!set) set = [URLSetWithExtra("!$&'()*+,;=:[]") retain];
+    return set;
+}
++URLFragmentAllowedCharacterSet {
+    static NSCharacterSet *set = nil;
+    if (!set) set = [URLSetWithExtra("!$&'()*+,;=:@/?") retain];
+    return set;
+}
++URLQueryAllowedCharacterSet {
+    static NSCharacterSet *set = nil;
+    if (!set) set = [URLSetWithExtra("!$&'()*+,;=:@/?") retain];
+    return set;
+}
++URLPathAllowedCharacterSet {
+    static NSCharacterSet *set = nil;
+    if (!set) set = [URLSetWithExtra("!$&'()*+,;=:@/") retain];
+    return set;
+}
++URLParameterAllowedCharacterSet {
+    static NSCharacterSet *set = nil;
+    if (!set) set = [URLSetWithExtra("!$&'()*+,;=:@") retain];
+    return set;
+}
+
 -(BOOL)characterIsMember:(unichar)character {
    NSInvalidAbstractInvocation();
    return NO;

@@ -53,7 +53,10 @@ BOOL NSCurrentLocaleIsMetric(NSString *locale){
             forKey:NSLocaleGroupingSeparator];
         [desc setObject:[NSString stringWithUTF8String:conv->currency_symbol]
             forKey:NSLocaleCurrencySymbol];
-        [desc setObject:[NSString stringWithUTF8String:conv->int_curr_symbol]
+        /* POSIX int_curr_symbol is the code plus a trailing space */
+        NSString *currCode = [NSString stringWithUTF8String:conv->int_curr_symbol];
+        while ([currCode hasSuffix:@" "]) currCode = [currCode substringToIndex:[currCode length] - 1];
+        [desc setObject:currCode
             forKey:NSLocaleCurrencyCode];
         [desc setObject:[NSNumber numberWithBool:NSCurrentLocaleIsMetric(identifier)]
             forKey:NSLocaleUsesMetricSystem];

@@ -471,6 +471,34 @@ static void F134Diff(id *old, NSUInteger n, id *new, NSUInteger m,
     return NSNotFound;
 }
 
+-(NSUInteger)indexOfObject:(id)object inSortedRange:(NSRange)range options:(NSBinarySearchingOptions)opts usingComparator:(NSComparator)comparator {
+    /* Binary search (SDK: NSArray.h NSBinarySearchingOptions 1<<8/1<<9/1<<10).
+       Lower bound = first element not less than object; upper bound = first
+       element greater than object. */
+    NSInteger lo=range.location, hi=NSMaxRange(range), count=[self count], i;
+    if(NSMaxRange(range)>count)
+        NSRaiseException(NSRangeException,self,_cmd,@"range %@ beyond count %d",NSStringFromRange(range),count);
+    NSInteger lower=lo;
+    {
+        NSInteger l=lo, h=hi;
+        while(l<h){ NSInteger m=l+(h-l)/2; if(comparator([self objectAtIndex:m],object)<0) l=m+1; else h=m; }
+        lower=l;
+    }
+    NSInteger upper=lo;
+    {
+        NSInteger l=lo, h=hi;
+        while(l<h){ NSInteger m=l+(h-l)/2; if(comparator([self objectAtIndex:m],object)<=0) l=m+1; else h=m; }
+        upper=l;
+    }
+    (void)i;
+    if(lower<upper) {
+        if(opts&NSBinarySearchingLastEqual) return upper-1;
+        return lower; /* first-equal or default */
+    }
+    if(opts&NSBinarySearchingInsertionIndex) return lower;
+    return NSNotFound;
+}
+
 -(NSEnumerator *)objectEnumerator {
    return NSAutorelease(NSEnumerator_arrayNew(self));
 }

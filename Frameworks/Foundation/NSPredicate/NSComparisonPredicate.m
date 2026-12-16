@@ -267,9 +267,13 @@ static BOOL edenLikeMatch(NSString *string, NSString *pattern) {
      }
      
     case NSEqualToPredicateOperatorType:
+     if([leftResult isKindOfClass:[NSString class]] && [rightResult isKindOfClass:[NSString class]])
+      return ([leftResult compare:rightResult options:compareOptions]==NSOrderedSame)?YES:NO;
      return [leftResult isEqual:rightResult];
      
     case NSNotEqualToPredicateOperatorType:
+     if([leftResult isKindOfClass:[NSString class]] && [rightResult isKindOfClass:[NSString class]])
+      return ([leftResult compare:rightResult options:compareOptions]!=NSOrderedSame)?YES:NO;
      return ![leftResult isEqual:rightResult];
      
     case NSMatchesPredicateOperatorType: {

@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 NSString * const NSDecimalNumberDivideByZeroException=@"NSDecimalNumberDivideByZeroException";
 NSString * const NSDecimalNumberUnderflowException=@"NSDecimalNumberUnderflowException";
@@ -54,12 +55,23 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
     uint64_t mantissa = 0;
     int16_t exponent = 0;
     BOOL fractional = NO;
+    NSUInteger digits = 0;
     for (; *s; s++) {
         if (*s == '.') { fractional = YES; continue; }
         if (*s < '0' || *s > '9') continue;
-        if (mantissa > (UINT64_MAX - 9) / 10) { [self release]; return nil; }
+        digits++;
+        if (mantissa > (UINT64_MAX - 9) / 10) {
+            /* truncate beyond uint64 mantissa (host keeps 38 digits) */
+            if (!fractional) exponent++;
+            continue;
+        }
         mantissa = mantissa * 10 + (uint64_t)(*s - '0');
         if (fractional) exponent--;
+    }
+    if (digits == 0) { /* host: invalid string is the NaN singleton */
+        NSDecimalNumber *nan = [NSDecimalNumber notANumber];
+        [self release];
+        return [nan retain]; /* balance the caller's autorelease of the factory result */
     }
     _mantissa = mantissa;
     _exponent = exponent;
@@ -144,7 +156,19 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
 }
 
 -(double)doubleValue {
-    return strtod([[self description] UTF8String], NULL);
+    /* Host doubleValue accumulates digits least-significant first with
+       pow(10, exponent+i) terms (host probe: 1/3 -> %.17g 0.33333333333333337,
+       not the correctly-rounded strtod result ...331). */
+    if (_nan) return NAN;
+    double v = 0;
+    uint64_t m = _mantissa;
+    int i = 0;
+    while (m != 0) {
+        v += (double)(m % 10) * pow(10.0, (double)((int)_exponent + i));
+        m /= 10;
+        i++;
+    }
+    return _negative ? -v : v;
 }
 
 -(const char *)objCType {
@@ -223,8 +247,32 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
         if(m1 > UINT64_MAX / 10) break;
         m1 *= 10;
     }
-    return [NSDecimalNumber decimalNumberWithString:
-        [NSString stringWithFormat:@"%.17g", [self doubleValue] / [other doubleValue]]];
+    /* Non-terminating: long division to a uint64 mantissa, rounded by the
+       next digit (host keeps 38 digits; our mantissa holds 19). */
+    if (_mantissa == 0)
+        return [NSDecimalNumber decimalNumberWithMantissa:0 exponent:e isNegative:neg];
+    {
+        unsigned __int128 n = _mantissa, d = other->_mantissa;
+        int E = e;
+        uint64_t q = 0;
+        int digits = 0, nextDigit = 0;
+        BOOL exact = NO;
+        while (n < d) { n *= 10; E--; }
+        for (;;) {
+            unsigned digit = (unsigned)(n / d);
+            unsigned __int128 r = n % d;
+            if (q > (UINT64_MAX - digit) / 10) { nextDigit = (int)digit; break; }
+            q = q * 10 + digit;
+            digits++;
+            if (r == 0) { exact = YES; break; }
+            n = r * 10;
+        }
+        E = E - digits + 1;
+        if (!exact && nextDigit >= 5) q++;
+        if (E > INT16_MAX || E < INT16_MIN)
+            [NSException raise:NSDecimalNumberOverflowException format:@"NSDecimalNumber overflow exception"];
+        return [NSDecimalNumber decimalNumberWithMantissa:q exponent:(int16_t)E isNegative:neg];
+    }
 }
 -(NSDecimalNumber *)decimalNumberByMultiplyingByPowerOf10:(int16_t)power {
     NSUnimplementedMethod();

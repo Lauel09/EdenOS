@@ -10,6 +10,7 @@
 #import <Foundation/NSData.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSNumber.h>
+#import <Foundation/NSDecimalNumber.h>
 #import <Foundation/NSNull.h>
 #import <Foundation/NSError.h>
 #import <Foundation/NSException.h>
@@ -132,7 +133,7 @@ static void jws(JReader *r) {
     }
 }
 
-static id jvalue(JReader *r);
+static id jvalue(JReader *r, NSUInteger depth);
 
 static id jfinishArray(JReader *r, NSMutableArray *a) {
     if (r->opt & NSJSONReadingMutableContainers) return a;
@@ -144,13 +145,14 @@ static id jfinishDict(JReader *r, NSMutableDictionary *d) {
     return [NSDictionary dictionaryWithDictionary:d];
 }
 
-static id jarray(JReader *r) {
+static id jarray(JReader *r, NSUInteger depth) {
+    if (depth + 1 > 513) { jfail(r, @"Invalid value", r->pos); return nil; }
     r->pos++;                       /* '[' */
     NSMutableArray *a = [NSMutableArray arrayWithCapacity:4];
     jws(r);
     if (r->pos < r->len && r->p[r->pos] == ']') { r->pos++; return jfinishArray(r, a); }
     for (;;) {
-        id v = jvalue(r);
+        id v = jvalue(r, depth + 1);
         if (v == nil) return nil;
         [a addObject:v];
         jws(r);
@@ -166,7 +168,8 @@ static id jarray(JReader *r) {
 
 static id jstring(JReader *r);
 
-static id jobject(JReader *r) {
+static id jobject(JReader *r, NSUInteger depth) {
+    if (depth + 1 > 513) { jfail(r, @"Invalid value", r->pos); return nil; }
     r->pos++;                       /* '{' */
     NSMutableDictionary *d = [NSMutableDictionary dictionaryWithCapacity:4];
     jws(r);
@@ -183,9 +186,9 @@ static id jobject(JReader *r) {
         jws(r);
         if (r->pos >= r->len || r->p[r->pos] != ':') { jfail(r, @"Invalid value", r->pos); return nil; }
         r->pos++;
-        id v = jvalue(r);
+        id v = jvalue(r, depth + 1);
         if (v == nil) return nil;
-        [d setObject:v forKey:key];
+        if ([d objectForKey:key] == nil) [d setObject:v forKey:key]; /* host: first key wins */
         jws(r);
         if (r->pos >= r->len) { jfail(r, @"Unexpected end of file during JSON parse.", 0); return nil; }
         if (r->p[r->pos] == '}') { r->pos++; break; }
@@ -229,6 +232,7 @@ static NSString *jstring(JReader *r) {
             r->pos++;
             return jfinishString(r, out);
         }
+        if (c < 0x20) { jfail(r, @"Invalid value", r->pos); return nil; }
         if (c != '\\') { r->pos++; rawlen++; continue; }
         JFLUSH();
         NSUInteger bs = r->pos;
@@ -357,16 +361,20 @@ static id jnumber(JReader *r) {
         errno = 0;
         long long v = strtoll(buf, &end, 10);
         if (errno == 0 && end == buf + n) result = [NSNumber numberWithLongLong:v];
-        else {
+        else if (buf[0] == '-') {
+            /* below int64 range: host falls back to NSDecimalNumber */
+            result = [NSDecimalNumber decimalNumberWithString:[[NSString alloc] initWithBytes:buf length:n encoding:NSUTF8StringEncoding]];
+        } else {
             errno = 0;
             unsigned long long uv = strtoull(buf, &end, 10);
             if (errno == 0 && end == buf + n) result = [NSNumber numberWithUnsignedLongLong:uv];
+            else result = [NSDecimalNumber decimalNumberWithString:[[NSString alloc] initWithBytes:buf length:n encoding:NSUTF8StringEncoding]];
         }
     }
     if (result == nil) {
         char *end = NULL;
         double d = strtod(buf, &end);
-        if (!isfinite(d)) jfail(r, @"Number wound up as NaN", start);
+        if (isnan(d) || (d == HUGE_VAL && buf[0] != '-')) jfail(r, @"Number wound up as NaN", start);
         else if (end == buf + n) result = [NSNumber numberWithDouble:d];
         else jfail(r, @"Invalid value", start);
     }
@@ -374,12 +382,12 @@ static id jnumber(JReader *r) {
     return result;
 }
 
-static id jvalue(JReader *r) {
+static id jvalue(JReader *r, NSUInteger depth) {
     jws(r);
     if (r->pos >= r->len) { jfail(r, @"Unexpected end of file during JSON parse.", 0); return nil; }
     unsigned char c = r->p[r->pos];
-    if (c == '{') return jobject(r);
-    if (c == '[') return jarray(r);
+    if (c == '{') return jobject(r, depth);
+    if (c == '[') return jarray(r, depth);
     if (c == '"') return jstring(r);
     if (c == 't') return jliteral(r, "true", [NSNumber numberWithBool:YES]);
     if (c == 'f') return jliteral(r, "false", [NSNumber numberWithBool:NO]);
@@ -401,6 +409,16 @@ static void appendJSONValue(NSMutableData *data, id obj, NSJSONWritingOptions op
             boolean = (CFGetTypeID((CFTypeRef)obj) == CFBooleanGetTypeID());
         if (boolean)
             appendLiteral(data, [(NSNumber *)obj boolValue] ? "true" : "false");
+        else if (type && (strcmp(type, "d") == 0 || strcmp(type, "f") == 0)) {
+            double dv = [(NSNumber *)obj doubleValue];
+            if (isnan(dv))
+                [NSException raise:NSInvalidArgumentException format:@"Invalid number value (NaN) in JSON write"];
+            if (!isfinite(dv))
+                [NSException raise:NSInvalidArgumentException format:@"Invalid number value (infinite) in JSON write"];
+            char numbuf[64];
+            snprintf(numbuf, sizeof(numbuf), "%.17g", dv);
+            appendLiteral(data, numbuf);
+        }
         else
             appendLiteral(data, [[(NSNumber *)obj stringValue] UTF8String]);
     } else if ([obj isKindOfClass:[NSArray class]]) {
@@ -425,11 +443,12 @@ static void appendJSONValue(NSMutableData *data, id obj, NSJSONWritingOptions op
         appendLiteral(data, "{");
         for (i = 0; i < n; i++) {
             id key = [keys objectAtIndex:i];
-            if (![key isKindOfClass:[NSString class]]) continue;
+            if (![key isKindOfClass:[NSString class]])
+                [NSException raise:NSInvalidArgumentException format:@"Invalid (non-string) key in JSON dictionary"];
             if (i) appendLiteral(data, ",");
             if (pretty) appendIndent(data, depth + 1);
             appendJSONString(data, (NSString *)key, opt);
-            appendLiteral(data, pretty ? ": " : ":");
+            appendLiteral(data, pretty ? " : " : ":");
             appendJSONValue(data, [d objectForKey:key], opt, depth + 1);
         }
         if (pretty && n) appendIndent(data, depth);
@@ -488,7 +507,7 @@ static BOOL isValidJSONValue(id obj, NSUInteger depth) {
     BOOL container = [obj isKindOfClass:[NSArray class]] || [obj isKindOfClass:[NSDictionary class]];
     if (!container && !(opt & NSJSONWritingFragmentsAllowed))
         [NSException raise:NSInvalidArgumentException
-                    format:@"Invalid top-level type in JSON write"];
+                    format:@"*** +[NSJSONSerialization dataWithJSONObject:options:error:]: Invalid top-level type in JSON write"];
     NSMutableData *data = [NSMutableData dataWithCapacity:64];
     appendJSONValue(data, obj, opt, 0);
     return data;
@@ -507,6 +526,7 @@ static BOOL isValidJSONValue(id obj, NSUInteger depth) {
         r.message = @"Unable to parse empty data.";
         r.failed = YES;
     } else {
+        if (r.len >= 3 && r.p[0] == 0xEF && r.p[1] == 0xBB && r.p[2] == 0xBF) r.pos = 3;
         jws(&r);
         if (r.pos >= r.len)
             jfail(&r, @"JSON text did not have any content", r.pos);
@@ -515,7 +535,7 @@ static BOOL isValidJSONValue(id obj, NSUInteger depth) {
             jfail(&r, @"JSON text did not start with array or object and option to allow fragments not set.", 0);
     }
     if (!r.failed) {
-        id result = jvalue(&r);
+        id result = jvalue(&r, 0);
         if (result != nil && !r.failed) {
             jws(&r);
             if (r.pos < r.len)
@@ -527,8 +547,9 @@ static BOOL isValidJSONValue(id obj, NSUInteger depth) {
      * JSON reader reports that code in NSCocoaErrorDomain with the parsing
      * detail under NSDebugDescription (E8-json-fuzz host probe). */
     if (error != NULL) {
-        NSDictionary *info = [NSDictionary dictionaryWithObject:(r.message != nil ? r.message : @"Unable to parse JSON data.")
-                                                         forKey:@"NSDebugDescription"];
+        NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
+            @"The data couldn\u2019t be read because it isn\u2019t in the correct format.", NSLocalizedDescriptionKey,
+            (r.message != nil ? r.message : @"Unable to parse JSON data."), @"NSDebugDescription", nil];
         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3840 userInfo:info];
     }
     return nil;

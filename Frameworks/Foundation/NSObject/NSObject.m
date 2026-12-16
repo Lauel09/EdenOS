@@ -104,8 +104,8 @@ BOOL NSObjectIsKindOfClass(id object,Class kindOf) {
 	}
 
 	[NSException raise:NSInvalidArgumentException 
-		format:@"Class %s: no such selector: %s", 
-		class_getName(self), sel_getName(sel)];
+		format:@"+[%s %s]: unrecognized selector sent to class %p", 
+		class_getName(self), sel_getName(sel), self];
 	return nil;
 }
 
@@ -122,8 +122,8 @@ BOOL NSObjectIsKindOfClass(id object,Class kindOf) {
 	}
 
 	[NSException raise:NSInvalidArgumentException 
-		format:@"Class %s: no such selector: %s", 
-		class_getName(cls), sel_getName(sel)];
+		format:@"-[%s %s]: unrecognized selector sent to instance %p", 
+		class_getName(cls), sel_getName(sel), self];
 	return nil;
 }
 

@@ -78,6 +78,7 @@ FOUNDATION_EXPORT NSString *const NSGregorianCalendar;
 - (NSDateComponents *)components:(NSUInteger)flags fromDate:(NSDate *)fromDate toDate:(NSDate *)toDate options:(NSUInteger)options;
 
 - (NSDate *)dateByAddingComponents:(NSDateComponents *)components toDate:(NSDate *)date options:(NSUInteger)options;
+- (NSDate *)dateByAddingUnit:(NSCalendarUnit)unit value:(NSInteger)value toDate:(NSDate *)date options:(NSUInteger)options;
 - (NSDate *)dateFromComponents:(NSDateComponents *)components;
 
 @end

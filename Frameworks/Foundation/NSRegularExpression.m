@@ -70,7 +70,7 @@ static int32_t A8ICUOptions(NSRegularExpressionOptions options) {
     free(chars);
     if (U_FAILURE(status) || re == NULL) {
         if (error != NULL)
-            *error = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:2048 userInfo:nil];
+            *error = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:2048 userInfo:[NSDictionary dictionaryWithObject:[NSString stringWithFormat:@"The value \u201c%@\u201d is invalid.", pattern] forKey:NSLocalizedDescriptionKey]];
         [self release];
         return nil;
     }

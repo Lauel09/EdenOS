@@ -73,8 +73,15 @@ static NSLocale *_sharedCurrentLocale = nil;
 }
 
 +(NSArray *)availableLocaleIdentifiers {
-   NSUnimplementedMethod();
-   return 0;
+   /* Identifiers this build can construct locale data for (via the host
+      libc localeconv path in -initWithLocaleIdentifier:). */
+   return [NSArray arrayWithObjects:
+      @"en_US", @"en_GB", @"en_IN", @"en_CA", @"en_AU", @"de_DE", @"fr_FR",
+      @"ja_JP", @"es_ES", @"it_IT", @"pt_BR", @"nl_NL", @"sv_SE", @"ko_KR",
+      @"zh_CN", @"zh_TW", @"ru_RU", @"pl_PL", @"da_DK", @"fi_FI", @"nb_NO",
+      @"tr_TR", @"cs_CZ", @"hu_HU", @"el_GR", @"he_IL", @"ar_SA", @"hi_IN",
+      @"th_TH", @"id_ID", @"ms_MY", @"vi_VN", @"uk_UA", @"ro_RO", @"bg_BG",
+      @"hr_HR", @"sk_SK", @"sl_SI", @"et_EE", @"lv_LV", @"lt_LT", nil];
 }
 
 +(NSString *)canonicalLocaleIdentifierFromString:(NSString *)string {
@@ -173,7 +180,7 @@ static NSLocale *_sharedCurrentLocale = nil;
 			[localeInfo setObject:@"." forKey:NSLocaleDecimalSeparator];
 		if ([localeInfo objectForKey:NSLocaleGroupingSeparator] == nil)
 			[localeInfo setObject:@"," forKey:NSLocaleGroupingSeparator];
-		if ([localeInfo objectForKey:NSLocaleCurrencySymbol] == nil)
+		if ([[localeInfo objectForKey:NSLocaleCurrencySymbol] length] == 0)
 			[localeInfo setObject:@"$" forKey:NSLocaleCurrencySymbol];
 		if ([localeInfo objectForKey:NSLocaleUsesMetricSystem] == nil)
 			[localeInfo setObject:[NSNumber numberWithBool:NO] forKey:NSLocaleUsesMetricSystem];

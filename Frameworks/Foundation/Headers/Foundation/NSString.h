@@ -51,6 +51,10 @@ enum {
     NSBackwardsSearch = 0x04,
     NSAnchoredSearch = 0x08,
     NSNumericSearch = 0x40,
+    NSDiacriticInsensitiveSearch = 0x80,
+    NSWidthInsensitiveSearch = 0x100,
+    NSForcedOrderingSearch = 0x200,
+    NSRegularExpressionSearch = 0x400,
 };
 
 enum {

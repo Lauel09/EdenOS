@@ -106,13 +106,12 @@ static inline void appendDecimal(NSStringBuffer *buffer,long long value,unichar 
 
     [groupingSeparator getCharacters:groupingBuffer];
     
-    if(value<0)
-     value=-value;
-
-    while(value){
+    unsigned long long uvalue=(value<0)?(unsigned long long)(-(value+1))+1:(unsigned long long)value;
+ 
+    while(uvalue){
      numberOfIntegralDigits++;
-     characters[length++]=(value%10)+'0';
-     value/=10;
+     characters[length++]=(uvalue%10)+'0';
+     uvalue/=10;
      
      if(groupingSize){
       if((numberOfIntegralDigits%groupingSize)==0){

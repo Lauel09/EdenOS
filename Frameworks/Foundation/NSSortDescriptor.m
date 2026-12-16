@@ -61,8 +61,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSComparisonResult)compareObject:first toObject:second {
-   id checkFirst=[first valueForKeyPath:_key];
-   id checkSecond=[second valueForKeyPath:_key];
+   id checkFirst=_key ? [first valueForKeyPath:_key] : first;
+   id checkSecond=_key ? [second valueForKeyPath:_key] : second;
    NSComparisonResult result;
 
    if(_ascending)

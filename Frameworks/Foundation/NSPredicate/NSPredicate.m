@@ -115,7 +115,8 @@ static void raiseError(predicateScanner *scanner,NSString *format,...){
    reason=[[[NSString alloc] initWithFormat:format arguments:arguments] autorelease];
    va_end(arguments);
 
-   [NSException raise:NSInvalidArgumentException format:@"Unable to parse the format string \"%@\", reason = %@",scanner->original,reason];
+   (void)reason;
+   [NSException raise:NSInvalidArgumentException format:@"Unable to parse the format string \"%@\"",scanner->original];
 }
 
 static int classifyToken(NSString *token){
@@ -974,7 +975,7 @@ static NSExpression *nextPrimaryExpression(predicateScanner *scanner){
      if(scanToken(scanner,&token)!=predTokenIdentifier)
       raiseError(scanner,@"Expecting identifer after @ for keypath expression");
 
-     return [NSExpression expressionForKeyPath:token];
+     return [NSExpression expressionForKeyPath:[@"@" stringByAppendingString:token]];
 
     case predTokenString:
      scanToken(scanner,&token);
@@ -1236,31 +1237,37 @@ static BOOL nextOperation(predicateScanner *scanner,NSPredicateOperatorType *typ
     case predTokenEqual:
      skipToken(scanner);
      *type=NSEqualToPredicateOperatorType;
+     nextOperationOption(scanner,options);
      return YES;
 
     case predTokenNotEqual:
      skipToken(scanner);
      *type=NSNotEqualToPredicateOperatorType;
+     nextOperationOption(scanner,options);
      return YES;
 
     case predTokenLessThan:
      skipToken(scanner);
      *type=NSLessThanPredicateOperatorType;
+     nextOperationOption(scanner,options);
      return YES;
 
     case predTokenGreaterThan:
      skipToken(scanner);
      *type=NSGreaterThanPredicateOperatorType;
+     nextOperationOption(scanner,options);
      return YES;
 
     case predTokenLessThanOrEqual:
      skipToken(scanner);
      *type=NSLessThanOrEqualToPredicateOperatorType;
+     nextOperationOption(scanner,options);
      return YES;
 
     case predTokenGreaterThanOrEqual:
      skipToken(scanner);
      *type=NSGreaterThanOrEqualToPredicateOperatorType;
+     nextOperationOption(scanner,options);
      return YES;
 
     case predToken_IN:

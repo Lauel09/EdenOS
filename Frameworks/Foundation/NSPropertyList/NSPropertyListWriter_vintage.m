@@ -114,7 +114,7 @@ static NSInteger keySort(id key1, id key2, void *context)
       charBuf[bufLen++]=unicode;
      }
      else {
-      const char *hex="0123456789ABCDEF";
+      const char *hex="0123456789abcdef"; /* host escapes are lowercase \Uxxxx */
 
       charBuf[bufLen++]='\\';
       charBuf[bufLen++]='U';

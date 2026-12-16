@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-16 - F150 gate PASS: Foundation breadth 26 (KVC operators via NSDecimalNumber, JSON duplicate-key/control-char/overflow/BOM handling, KVC exception owner format, calendar TZ fix, NSDecimalNumber true long division; warm PASS F150-GATE; promoted Foundation 0385c8d1)
 ## 2026-12-16 - C212 gate PASS: libsystem_kernel breadth 14 (159 new host-differential cases probe-only; warm PASS C212-CHECK n=1525 diffs=55 known_outoflane=55 incl mnotify NULL kr and killpg(-1) handovers; promoted C212-probe b8944938)
 ## 2026-12-16 - F139 gate PASS: ImageIO breadth 19 (TIFF 8/16-bit gray/RGB/alpha native decode, PNG 16-bit/gray normalize, BMP sRGB, eXIf A001, cananim host codes, GIF GCE transparency, TIFF encoder IFD entry count; warm PASS r13 F139-GATE checks=231; promoted ImageIO bda94ccc, Onyx2D ef3698ad)
 ## 2026-12-16 - C207 gate PASS: libxpc breadth 23 (serializer depth/wide/fd edges, peer-requirement + code-signing error object, session/activity/shmem groups; warm PASS C207-DIFF pass=192 known=3; promoted libxpc 2bb8adaf)

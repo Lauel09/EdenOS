@@ -572,6 +572,22 @@ static BOOL scanURL(urlScanner *scanner,NSURL *url){
     [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] string == nil",object_getClass(self),sel_getName(_cmd)];
    }
 
+   /* Host tolerates spaces in path/query (percent-encoded) but rejects a
+      space (or control char) in the authority: "http://exa mple.com" is nil. */
+   {
+      NSRange schemeEnd = [string rangeOfString:@"://"];
+      if (schemeEnd.location != NSNotFound && string.length > schemeEnd.location + 3) {
+         NSUInteger authStart = schemeEnd.location + 3;
+         NSUInteger authEnd = [string length];
+         NSUInteger i;
+         for (i = authStart; i < [string length]; i++) {
+            unichar c = [string characterAtIndex:i];
+            if (c == '/' || c == '?' || c == '#') { authEnd = i; break; }
+            if (c <= 0x20 || c == 0x7f) { [self dealloc]; return nil; }
+         }
+         (void)authEnd;
+      }
+   }
    // Apple's NSURL tolerates spaces in a URL string and percent-encodes them
    // in -absoluteString (host probe: urlhost).
    string = [string stringByReplacingOccurrencesOfString:@" " withString:@"%20"];

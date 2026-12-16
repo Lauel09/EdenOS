@@ -6,8 +6,11 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSExpression_operator.h"
+#import "NSExpression_keypath.h"
 #import <Foundation/NSArray.h>
+#import <Foundation/NSNumber.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSKeyValueCoding.h>
 
 @implementation NSExpression_operator
 
@@ -92,6 +95,32 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
    
    return result;
+}
+
+-expressionValueWithObject:object context:(NSMutableDictionary *)context {
+   id left=[[_arguments objectAtIndex:0] expressionValueWithObject:object context:context];
+   switch(_operator){
+    case NSExpressionOperatorKeypath: {
+      NSExpression_keypath *right=[_arguments objectAtIndex:1];
+      NSString *keyPath=[right isKindOfClass:[NSExpression_keypath class]] ? [right keyPath] : [right description];
+      NSExpression_keypath *leftExpr=[_arguments objectAtIndex:0];
+      if ([leftExpr isKindOfClass:[NSExpression_keypath class]] && [[leftExpr keyPath] hasPrefix:@"@"] && left != nil)
+         return [left valueForKeyPath:[NSString stringWithFormat:@"%@.%@", [leftExpr keyPath], keyPath]];
+      return left ? [left valueForKeyPath:keyPath] : nil;
+     }
+    case NSExpressionOperatorIndex: {
+      id idx=[[_arguments objectAtIndex:1] expressionValueWithObject:object context:context];
+      return [(NSArray *)left objectAtIndex:[idx unsignedIntegerValue]];
+     }
+    case NSExpressionOperatorIndexFirst:
+      return [left count] ? [(NSArray *)left objectAtIndex:0] : nil;
+    case NSExpressionOperatorIndexLast:
+      return [left count] ? [(NSArray *)left objectAtIndex:[left count]-1] : nil;
+    case NSExpressionOperatorIndexSize:
+      return [NSNumber numberWithUnsignedInteger:[left count]];
+    default:
+      return [super expressionValueWithObject:object context:context];
+   }
 }
 
 -(NSExpression *)_expressionWithSubstitutionVariables:(NSDictionary *)variables {
