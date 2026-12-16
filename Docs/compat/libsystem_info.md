@@ -1,7 +1,41 @@
 # libsystem_info - rolling compat notes
 
-- C254 (222 host-pinned lines) is the latest; C250 (199 lines) came before it,
-  C143 (115 lines) before that.
+- C258 (248 host-pinned lines) is the latest; C254 (222 lines) came before it,
+  C250 (199) before that, C143 (115) before that.
+- C258 probe tools/tests/C258-infoprobe.c, harness tools/tests/C258-build.sh,
+  golden tools/tests/C258-infoprobe.host.txt (two identical host runs, sha
+  951f6177). SYSROOT build/sysroot-C258.
+- C258 groups, all host-pinned and all matching in the guest (PASS 248
+  notes=0, r1 warm, BULKTEST2):
+  - A getaddrinfo flags: AI_NUMERICHOST/AI_NUMERICSERV, AI_V4MAPPED/AI_ALL,
+    AI_ADDRCONFIG, AI_CANONNAME, bad flag, socktype/protocol matrix.
+  - B getnameinfo numeric matrix, NI_NUMERICHOST|NI_NUMERICSERV, MAC/link
+    formatting, EAI_OVERFLOW at exact and one-short buffer sizes.
+  - C getipnodebyname/getipnodebyaddr/freehostent: v4/v6, AI_V4MAPPED,
+    AI_ALL, AI_ADDRCONFIG, numeric and hosts names, bad family, free(NULL).
+  - D _r forms via dlsym: getservbyport_r/getprotobynumber_r/
+    gethostbyaddr_r/getproto*_r are not Darwin exports; exported ones
+    plus getpwnam_r/getgrnam_r ERANGE.
+  - E getifmaddrs invariants: AF_LINK entries, ifma_name/addr pairing,
+    IFF_UP|IFF_MULTICAST|IFF_LOOPBACK, identical second enumeration.
+  - F if_nameindex ordering: ascending unique indexes, lo0 first,
+    termination, if_indextoname round trip, if_freenameindex.
+  - G res_search ndots/search-order/domain via res_nsearch against a local
+    UDP listener (12 cases: dot vs ndots, RES_DNSRCH on/off, empty/root/
+    none search lists, query names logged).
+  - H herror/hstrerror text for -2..6 and 42, herror stderr text and
+    h_errno updates.
+  - Q mDNS module path for .local/.invalid names, whitelisted in the
+    checker for the guest's missing mDNSResponder (no note hit this run).
+  - T concurrent getaddrinfo/getnameinfo across threads, results equal
+    to the serial reference.
+- C258 guest result: REQ-RUN C258 r1 PASS (warm, BULKTEST2). No host-pinned
+  bug surfaced, so no code change: libsystem_info.dylib stays the baseline
+  0119b6af.
+- C258 hybrid aid (--hybrid: host probe over our staged dylib via
+  DYLD_LIBRARY_PATH): E/F/G/H match the golden; A/B/C/D/Q/T differ or crash
+  there because that mix is host libSystem + our lib, not a real
+  environment. Not a gate.
 - C254 probe tools/tests/C254-infoprobe.c, harness tools/tests/C254-build.sh,
   golden tools/tests/C254-infoprobe.host.txt (two identical host runs, sha
   1f98d990). Guest probe compiled against the ravynOS SDK headers, so the K

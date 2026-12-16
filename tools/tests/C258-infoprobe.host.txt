@@ -1,0 +1,248 @@
+A0 if4=1 if6=1
+A1 rc=0
+A1 n=2
+A1.0 fam=2 st=1 pr=6 len=16 addr=127.0.0.1 canon=-
+A1.1 fam=2 st=2 pr=17 len=16 addr=127.0.0.1 canon=-
+A2 rc=0
+A2 n=2
+A2.0 fam=30 st=1 pr=6 len=28 addr=::1%0 canon=-
+A2.1 fam=30 st=2 pr=17 len=28 addr=::1%0 canon=-
+A3 rc=0
+A3 n=1
+A3.0 fam=2 st=1 pr=6 len=16 addr=127.0.0.1 canon=-
+A4 rc=8
+A5 rc=0
+A5 n=2
+A5.0 fam=30 st=1 pr=6 len=28 addr=::ffff:127.0.0.1%0 canon=-
+A5.1 fam=30 st=2 pr=17 len=28 addr=::ffff:127.0.0.1%0 canon=-
+A6 rc=0
+A6 n=2
+A6.0 fam=30 st=1 pr=6 len=28 addr=::ffff:127.0.0.1%0 canon=-
+A6.1 fam=30 st=2 pr=17 len=28 addr=::ffff:127.0.0.1%0 canon=-
+A7 rc=0
+A7 n=2
+A7.0 fam=30 st=1 pr=6 len=28 addr=::1%0 canon=-
+A7.1 fam=30 st=2 pr=17 len=28 addr=::1%0 canon=-
+A8 rc=0
+A8 n=2
+A8.0 fam=2 st=1 pr=6 len=16 addr=127.0.0.1 canon=-
+A8.1 fam=2 st=2 pr=17 len=16 addr=127.0.0.1 canon=-
+A9 rc=8
+A10 rc=8
+A11 rc=0
+A11 n=2
+A11.0 fam=2 st=1 pr=6 len=16 addr=127.0.0.1 canon=-
+A11.1 fam=2 st=2 pr=17 len=16 addr=127.0.0.1 canon=-
+A12 rc=8
+A13 rc=0
+A13 n=2
+A13.0 fam=30 st=1 pr=6 len=28 addr=fe80::1%1 canon=-
+A13.1 fam=30 st=2 pr=17 len=28 addr=fe80::1%1 canon=-
+A14 rc=0
+A14 n=2
+A14.0 fam=2 st=1 pr=6 len=16 addr=127.0.0.1 canon=-
+A14.1 fam=2 st=2 pr=17 len=16 addr=127.0.0.1 canon=-
+A15 rc=0
+A15 n=2
+A15.0 fam=30 st=1 pr=6 len=28 addr=::1%0 canon=-
+A15.1 fam=30 st=2 pr=17 len=28 addr=::1%0 canon=-
+A16 rc=0
+A16 n=4
+A16.0 fam=2 st=1 pr=6 len=16 addr=127.0.0.1 canon=-
+A16.1 fam=2 st=2 pr=17 len=16 addr=127.0.0.1 canon=-
+A16.2 fam=30 st=1 pr=6 len=28 addr=::1%0 canon=-
+A16.3 fam=30 st=2 pr=17 len=28 addr=::1%0 canon=-
+A17 rc=0
+A17 n=4
+A17.0 fam=2 st=1 pr=6 len=16 addr=127.0.0.1 canon=-
+A17.1 fam=2 st=2 pr=17 len=16 addr=127.0.0.1 canon=-
+A17.2 fam=30 st=1 pr=6 len=28 addr=::1%0 canon=-
+A17.3 fam=30 st=2 pr=17 len=28 addr=::1%0 canon=-
+A18 rc=0
+A18 n=4
+A18.0 fam=2 st=1 pr=6 len=16 addr=127.0.0.1 canon=-
+A18.1 fam=2 st=2 pr=17 len=16 addr=127.0.0.1 canon=-
+A18.2 fam=30 st=1 pr=6 len=28 addr=::1%0 canon=-
+A18.3 fam=30 st=2 pr=17 len=28 addr=::1%0 canon=-
+A19 rc=0
+A19 n=2
+A19.0 fam=30 st=1 pr=6 len=28 addr=::1%0 canon=-
+A19.1 fam=30 st=2 pr=17 len=28 addr=::1%0 canon=-
+A20 rc=0
+A20 n=2
+A20.0 fam=30 st=1 pr=6 len=28 addr=::ffff:127.0.0.1%0 canon=-
+A20.1 fam=30 st=2 pr=17 len=28 addr=::ffff:127.0.0.1%0 canon=-
+A21 rc=0
+A21 n=4
+A21.0 fam=2 st=1 pr=6 len=16 addr=127.0.0.1 canon=localhost
+A21.1 fam=2 st=2 pr=17 len=16 addr=127.0.0.1 canon=localhost
+A21.2 fam=30 st=1 pr=6 len=28 addr=::1%0 canon=localhost
+A21.3 fam=30 st=2 pr=17 len=28 addr=::1%0 canon=localhost
+A22 rc=12
+A23 rc=12
+A24 rc=0
+A24 n=2
+A24.0 fam=2 st=1 pr=6 len=16 addr=127.0.0.1 canon=-
+A24.1 fam=2 st=2 pr=17 len=16 addr=127.0.0.1 canon=-
+A25 rc=0
+A25 n=2
+A25.0 fam=30 st=1 pr=6 len=28 addr=::ffff:127.0.0.1%0 canon=-
+A25.1 fam=30 st=2 pr=17 len=28 addr=::ffff:127.0.0.1%0 canon=-
+B0 rc=0 host=localhost serv=http
+B1 rc=0 host=127.0.0.1 serv=http
+B2 rc=0 host=localhost serv=80
+B3 rc=0 host=127.0.0.1 serv=80
+B4 rc=0 host=::1 serv=80
+B5 rc=0 host=localhost serv=http
+B6 rc=0 host=fe80::1%lo0 serv=80
+B7 rc=0 host=::ffff:127.0.0.1 serv=80
+B8 rc=14
+B9 rc=0 host=127.0.0.1 serv=http
+B10 rc=14
+B11 rc=0 host=localhost serv=80
+B12 rc=0 host=HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH serv=80
+B13 rc=0 host=127.0.0.1 serv=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS
+B14 rc=14
+B15 rc=0 host=::1 serv=80
+B16 rc=14
+B17 rc=0 host=127.0.0.1 serv=65535
+B18 rc=0 host=127.0.0.1 serv=0
+B19 rc=0 host=localhost serv=http
+B20 rc=5
+B21 rc=0 host=127.0.0.1 serv=80
+B22 rc=0 host=localhost serv=514
+B23 rc=0 host=localhost serv=514
+B24 rc=0 host=localhost serv=http
+B25 rc=0 host=localhost serv=http
+B26 rc=0 host=0.0.0.0 serv=0
+B27 rc=0 host=0.0.0.0 serv=0
+B28 rc=0 host=0.0.0.0 serv=0
+B29 rc=0 host=link#1 serv=
+B30 rc=0 host=link#42 serv=
+B31 rc=0 host= serv=
+B32 rc=0 maclike=1 len6=1
+B33 lo=1 mac=1
+C0 err=0 null=0
+C0 name=localhost fam=2 len=4
+C0.0 addr=127.0.0.1
+C1 err=0 null=0
+C1 name=localhost fam=30 len=16
+C1.0 addr=::1
+C2 err=0 null=0
+C2 name=localhost fam=30 len=16
+C2.0 addr=::1
+C3 err=0 null=0
+C3 name=127.0.0.1 fam=2 len=4
+C3.0 addr=127.0.0.1
+C4 err=0 null=0
+C4 name=::1 fam=30 len=16
+C4.0 addr=::1
+C5 err=0 null=0
+C5 name=127.0.0.1 fam=30 len=16
+C5.0 addr=::ffff:127.0.0.1
+C6 err=3 null=1
+C7 err=0 null=0
+C7 name=localhost fam=2 len=4
+C7.0 addr=127.0.0.1
+C8 err=0 null=0
+C8 name=localhost fam=2 len=4
+C8.0 addr=127.0.0.1
+C9 err=0 null=0
+C9 name=localhost fam=30 len=16
+C9.0 addr=::1
+C10 err=1 null=1
+C20 err=0 null=0
+C20 name=localhost fam=2 len=4
+C20.0 addr=127.0.0.1
+C21 err=0 null=0
+C21 name=localhost fam=30 len=16
+C21.0 addr=::1
+C22 err=0 null=0
+C22 name=localhost fam=2 len=4
+C22.0 addr=127.0.0.1
+C23 err=0 null=0
+C23 name=localhost fam=30 len=16
+C23.0 addr=::1
+C24 err=0 null=0
+C24 name=localhost fam=30 len=16
+C24.0 addr=::1
+C25 err=1 null=1
+C26 err=1 null=1
+C30 freed2=ok
+D0 getservbyport_r present=0
+D0 getprotobynumber_r present=0
+D0 gethostbyaddr_r present=0
+D0 gethostbyname_r present=0
+D1 getpwnam_r(root) rc=34 errno=0 resnull=1
+D2 getgrnam_r(wheel) rc=34 errno=0 resnull=1
+E0 rc=0 nonnull=1
+E1 npositive=1
+E2 badaddr=0 badname=0 badidx=0 badll=0
+E3 second rc=0 same=1
+E4 freed=ok
+F0 nonnull=1
+F1 npositive=1 ascending=1 unique=1 terminated=1 roundtrip=1 lo0=1
+F2 second=1 same-order=1
+F3 getifaddrs-order-same=1
+F4 freed=ok
+G0 rc=-1 sthe=1 he=1 errno=0 n=3
+G0.0 q=plain.s1.c258
+G0.1 q=plain.s2.c258
+G0.2 q=plain
+G1 rc=-1 sthe=1 he=1 errno=0 n=3
+G1.0 q=one.dot
+G1.1 q=one.dot.s1.c258
+G1.2 q=one.dot.s2.c258
+G2 rc=-1 sthe=1 he=1 errno=0 n=3
+G2.0 q=one.dot.s1.c258
+G2.1 q=one.dot.s2.c258
+G2.2 q=one.dot
+G3 rc=-1 sthe=1 he=1 errno=0 n=1
+G3.0 q=one.dot
+G4 rc=-1 sthe=1 he=1 errno=0 n=1
+G4.0 q=plain
+G5 rc=-1 sthe=1 he=1 errno=0 n=1
+G5.0 q=trail.dot
+G6 rc=-1 sthe=1 he=1 errno=0 n=1
+G6.0 q=plain
+G7 rc=-1 sthe=3 he=3 errno=40 n=0
+G8 rc=-1 sthe=1 he=1 errno=0 n=3
+G8.0 q=plain
+G8.1 q=plain.s1.c258
+G8.2 q=plain.s2.c258
+G9 rc=-1 sthe=1 he=1 errno=0 n=1
+G9.0 q=plain
+G10 rc=-1 sthe=1 he=1 errno=0 n=3
+G10.0 q=many.dots.here.s1.c258
+G10.1 q=many.dots.here.s2.c258
+G10.2 q=many.dots.here
+G11 rc=-1 sthe=1 he=1 errno=0 n=1
+G11.0 q=plain
+H0 e=-2 text=Resolver\x20internal\x20error
+H0 e=-1 text=Resolver\x20internal\x20error
+H0 e=0 text=Resolver\x20Error\x200\x20(no\x20error)
+H0 e=1 text=Unknown\x20host
+H0 e=2 text=Host\x20name\x20lookup\x20failure
+H0 e=3 text=Unknown\x20server\x20error
+H0 e=4 text=No\x20address\x20associated\x20with\x20name
+H0 e=5 text=Unknown\x20resolver\x20error
+H0 e=6 text=Unknown\x20resolver\x20error
+H0 e=42 text=Unknown\x20resolver\x20error
+H1 e=-2 text=pfx:\x20Resolver\x20internal\x20error\x0a
+H1 e=-1 text=pfx:\x20Resolver\x20internal\x20error\x0a
+H1 e=0 text=pfx:\x20Resolver\x20Error\x200\x20(no\x20error)\x0a
+H1 e=1 text=pfx:\x20Unknown\x20host\x0a
+H1 e=2 text=pfx:\x20Host\x20name\x20lookup\x20failure\x0a
+H1 e=3 text=pfx:\x20Unknown\x20server\x20error\x0a
+H1 e=4 text=pfx:\x20No\x20address\x20associated\x20with\x20name\x0a
+H1 e=5 text=pfx:\x20Unknown\x20resolver\x20error\x0a
+H1 e=6 text=pfx:\x20Unknown\x20resolver\x20error\x0a
+H1 e=42 text=pfx:\x20Unknown\x20resolver\x20error\x0a
+Q0 gai rc=8 he=-77 errno=0
+Q1 ghbn null=1 he=1
+Q2 rq rc=-1 he=1 errno=0
+Q3 ipn null=1 err=1
+Q4 gai rc=8 he=-77 errno=0
+Q5 ghbn null=1 he=1
+T1 refn=2
+T3 threads=8 iters=25 fail=0 diff=0
