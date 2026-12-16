@@ -1872,6 +1872,23 @@ in_ifinit(struct ifnet *ifp, struct in_ifaddr *ia, struct sockaddr_in *sin,
 		ia->ia_flags |= IFA_ROUTE;
 		IFA_UNLOCK(&ia->ia_ifa);
 	}
+	if ((ifp->if_flags & IFF_LOOPBACK) && IN_LOOPBACK(i) &&
+	    ia->ia_subnetmask != 0xffffffffU) {
+		/*
+		 * Install the 127/8 loopback network route (UCS on lo0) so
+		 * the routing table matches macOS without requiring configd.
+		 */
+		struct sockaddr_in loop_dst;
+		bzero(&loop_dst, sizeof(loop_dst));
+		loop_dst.sin_len = sizeof(loop_dst);
+		loop_dst.sin_family = AF_INET;
+		loop_dst.sin_addr.s_addr = htonl(ia->ia_subnet);
+		(void) rtrequest_scoped_locked(RTM_ADD,
+		    (struct sockaddr *)&loop_dst,
+		    (struct sockaddr *)&ia->ia_addr,
+		    (struct sockaddr *)&ia->ia_sockmask,
+		    RTF_UP | RTF_CLONING | RTF_STATIC, NULL, IFSCOPE_NONE);
+	}
 	lck_mtx_unlock(rnh_lock);
 
 	/* XXX check if the subnet route points to the same interface */

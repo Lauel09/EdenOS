@@ -97,6 +97,28 @@ struct ifmibdata_supplemental {
 #define IFDATA_MULTIADDRS       4       /* multicast addresses assigned to interface */
 #ifdef PRIVATE
 #define IFDATA_SUPPLEMENTAL     5       /* supplemental link specific stats */
+#define IFDATA_LINKHEURISTICS   6       /* link heuristics stats */
+
+struct if_linkheuristics {
+	u_int64_t       iflh_link_heuristics_cnt;
+	u_int64_t       iflh_link_heuristics_time;
+	u_int64_t       iflh_congested_link_cnt;
+	u_int64_t       iflh_congested_link_time;
+	u_int64_t       iflh_lqm_good_cnt;
+	u_int64_t       iflh_lqm_good_time;
+	u_int64_t       iflh_lqm_poor_cnt;
+	u_int64_t       iflh_lqm_poor_time;
+	u_int64_t       iflh_lqm_min_viable_cnt;
+	u_int64_t       iflh_lqm_min_viable_time;
+	u_int64_t       iflh_lqm_bad_cnt;
+	u_int64_t       iflh_lqm_bad_time;
+	u_int64_t       iflh_tcp_linkheur_stealth_cnt;
+	u_int64_t       iflh_tcp_linkheur_noackpri_cnt;
+	u_int64_t       iflh_tcp_linkheur_comprxmt_cnt;
+	u_int64_t       iflh_tcp_linkheur_synrxmt_cnt;
+	u_int64_t       iflh_tcp_linkheur_rxmtfloor_cnt;
+	u_int64_t       iflh_udp_linkheur_stealth_cnt;
+};
 #endif /* PRIVATE */
 
 /*

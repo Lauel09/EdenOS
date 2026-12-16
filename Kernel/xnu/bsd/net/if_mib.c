@@ -204,6 +204,19 @@ make_ifmibdata(struct ifnet *ifp, int *name, struct sysctl_req *req)
 		_FREE(ifmd_supp, M_TEMP);
 		break;
 	}
+
+	case IFDATA_LINKHEURISTICS: {
+		struct if_linkheuristics iflh;
+
+		bzero(&iflh, sizeof(iflh));
+		if (req->oldptr == USER_ADDR_NULL) {
+			req->oldlen = sizeof(iflh);
+		}
+
+		error = SYSCTL_OUT(req, &iflh, MIN(sizeof(iflh),
+		    req->oldlen));
+		break;
+	}
 	}
 
 	return error;

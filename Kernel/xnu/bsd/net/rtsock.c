@@ -568,6 +568,35 @@ route_output(struct mbuf *m, struct socket *so)
 		RT_LOCK(rt);
 
 		/*
+		 * For RTM_CHANGE and RTM_LOCK with no netmask, require a host
+		 * route match (or an explicit default-route change without
+		 * RTF_HOST) rather than silently modifying a less-specific
+		 * network or default route.
+		 */
+		if ((rtm->rtm_type == RTM_CHANGE || rtm->rtm_type == RTM_LOCK) &&
+		    info.rti_info[RTAX_NETMASK] == NULL &&
+		    (rt->rt_flags & RTF_HOST) == 0) {
+			boolean_t is_default_dst = FALSE;
+			if ((rtm->rtm_flags & RTF_HOST) == 0) {
+				struct sockaddr *dst_sa = info.rti_info[RTAX_DST];
+				if (dst_sa->sa_family == AF_INET &&
+				    ((struct sockaddr_in *)(void *)dst_sa)->sin_addr.s_addr == INADDR_ANY) {
+					is_default_dst = TRUE;
+				}
+#if INET6
+				else if (dst_sa->sa_family == AF_INET6 &&
+				    IN6_IS_ADDR_UNSPECIFIED(&((struct sockaddr_in6 *)(void *)dst_sa)->sin6_addr)) {
+					is_default_dst = TRUE;
+				}
+#endif
+			}
+			if (!is_default_dst) {
+				RT_UNLOCK(rt);
+				senderr(ESRCH);
+			}
+		}
+
+		/*
 		 * Holding rnh_lock here prevents the possibility of
 		 * ifa from changing (e.g. in_ifinit), so it is safe
 		 * to access its ifa_addr (down below) without locking.
