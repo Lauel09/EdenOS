@@ -29,6 +29,9 @@ facts.
   fork-child exit, cancellation corners (blocked rwlock reader, pending
   cancel with cleanup, joined thread), stack introspection, thread naming
   and signal masks, dlsym table.
+- tools/tests/C291-probe.c: what C286 left unpinned - attr/cond/mutex/rwlock/
+  once/key/cleanup edges, the QoS override matrix, semaphore edges, fork/exec,
+  cancellation corners, stack guard pages, naming/sigmask, misc SPI, dlsym.
 
 ## Pinned facts (C262 host golden)
 - pthread_getname_np(main) is empty; setname with a >63 char name fails and
@@ -129,6 +132,27 @@ facts.
   invalid how is EINVAL; pthread_threadid_np(NULL) equals the self id and
   from_mach_thread_np(mach_thread_np(self)) is self.
 
+## Pinned facts (C291 host golden)
+- attr: detachstate round-trips only 0/1, 2 is accepted and -1 is EINVAL
+  (the old value stays); inherit_set of an explicit value and 7 are EINVAL;
+  scope 0 is EINVAL; QoS relative priority >0 for UTILITY/BACKGROUND/DEFAULT
+  reads back as class 0 rel 0 (only <=0 round-trips).
+- setstackaddr then getstack returns a different address (8 pages above the
+  set one) and the same size; setstacksize(0) is EINVAL; setstack(NULL)
+  resets the stack size to 65536.
+- rwlock: pthread_rwlock_timedrdlock/timedwrlock are not exported (dlsym
+  NULL); tryrdlock while another thread holds the write lock is EBUSY, but
+  EDEADLK when the same thread holds it.
+- pthread_set_qos_class_np(self) is EPERM on the main thread; the main
+  thread's class is 33 (USER_INTERACTIVE).
+- sem_open accepts a name without a leading slash.
+- fork: in the child, tryrdlock succeeds while the parent holds a read lock.
+- sched_get_priority_min/max accept policy 99 and return 15/47.
+- dlsym: pthread_jit_write_with_callback_np resolves in the guest but not on
+  the host, although the host dylib exports it (nm) and the SDK .tbd lists it;
+  a guest-extra symbol is permitted (FREEDOM), a host-has/guest-lacks one is
+  still a probe failure.
+
 ## Results
 - C166: 1012 checks, 0 diffs, no library change.
 - C262: 246 checks, 0 diffs, no library change (r1 195 checks and r2 246
@@ -138,3 +162,6 @@ facts.
   are from the C264 host golden.
 - C275: 401 checks, 0 diffs, no library change (r1 PASS warm in
   fleet/test-results/C275.md). Facts above are from the C275 host golden.
+- C291: 427 checks, 0 diffs after classifying guest-extra dlsym symbols as
+  KNOWN (probe change only), no library change (r1 PASS warm in
+  fleet/test-results/C291.md). Facts above are from the C291 host golden.

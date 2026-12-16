@@ -1,4 +1,39 @@
-# libsystem_kernel - rolling compat notes (latest: C284 breadth 26, CANON Phase 1)
+# libsystem_kernel - rolling compat notes (latest: C295 breadth 27, CANON Phase 1)
+
+- Probe tools/tests/C295-probe.c (MPL-2.0): C284's set unchanged plus 8
+  breadth-27 groups and a c295.lsk group (host golden two identical host
+  runs sha256 c1efc4f2, --check-host C295-CHECK PASS n=2827, no diffs).
+  - c295.fd: FD_CLOEXEC, F_DUPFD_CLOEXEC, dup2, readv/writev counts,
+    EPIPE, nonblocking empty. c295.fc: F_GETPATH file/dir/bad,
+    F_FULLFSYNC, F_PREALLOCATE, F_RDADVISE, F_NOCACHE, F_GETNOSIGPIPE,
+    protection class, F_GETLK same/dup fd and O_RDONLY read lock.
+  - c295.mm: unaligned offset, len 0, MAP_SHARED|ANON, msync async/sync/
+    unaligned, MADV_FREE_REUSABLE/PAGEOUT, mincore PROT_NONE.
+  - c295.aio: return twice, cancel done/all, zeroed aiocb, lio NULL
+    list, write+fsync waits, bad fd. c295.sig: procmask old mask,
+    pending, sigwait one/two, SA_RESETHAND, handler persistence,
+    altstack, kill 0/self/pgrp, bad signo, signal() prev, EINTR sleep.
+  - c295.ck: 6 clock ids get/res, bad id, monotonic, timebase,
+    mach_wait_until now, tod/time, itimer real/virtual/bad.
+  - c295.sem: trywait empty, getvalue ENOSYS, O_EXCL EEXIST, missing
+    open/unlink, sem_init ENOSYS, shm create/truncate/two-mapping
+    alias/unlink/gone, no-slash name, empty name EINVAL.
+  - c295.sp: unknown flag bit, SETSIGMASK+SETSIGDEF child, SETPGROUP,
+    addopen dir, addchdir missing, addopen O_CLOEXEC cleared, addopen
+    fd -1, child exit status, spawnp empty PATH.
+  - c295.lsk: preadv 0/NULL/-1/two-iovec offset and file offset,
+    pwritev offset, freadlink symlink/small/regular/bad fd, mkfifoat
+    ok/dup/regular fd/bad fd, spawnattr archpref default/set/get/
+    clear/NULL/NULL attr.
+- Guest (../fleet/test-results/C295.md): r1 FAIL was only
+  c295.fc.protclass_get/set_bad - direct fcntl kernel/VFS handover, no
+  libsystem_kernel wrapper (guest get ENOTSUP(45) vs host 3, guest
+  set_bad r=0 vs host EINVAL(22)) - classified known_outoflane like the
+  C228 fcntl.getprot/setprot pair. r2 PASS, r3 PASS n=2827 diffs=77
+  known_outoflane=77 inlane=0. No
+  libsystem_kernel source change was host-pinned.
+- Probe children dying by design show in the warm console (SIGSEGV from
+  the fork/exec edge cases, SIGSYS from the RWX child: W^X is FREEDOM).
 
 - Probe tools/tests/C284-probe.c: C279's set unchanged plus 6 c284
   groups (host golden 6b5902dc, two identical host runs plus --check-host
