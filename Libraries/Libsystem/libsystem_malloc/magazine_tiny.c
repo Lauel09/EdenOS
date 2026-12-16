@@ -1249,7 +1249,7 @@ tiny_free_no_lock(rack_t *rack, magazine_t *tiny_mag_ptr, mag_index_t mag_index,
 	region_check_cookie(region, &REGION_COOKIE_FOR_TINY_REGION(region));
 
 	// Host-pinned: macOS zeroes freed blocks up to ZERO_ON_FREE_LIMIT.
-	if (!(rack->debug_flags & MALLOC_DO_SCRIBBLE) && original_size <= ZERO_ON_FREE_LIMIT) {
+	if (original_size <= ZERO_ON_FREE_LIMIT) {
 		memset(ptr, 0, original_size);
 	}
 
@@ -1325,7 +1325,7 @@ tiny_free_no_lock(rack_t *rack, magazine_t *tiny_mag_ptr, mag_index_t mag_index,
 
 	// The tiny cache already scribbles free blocks as they go through the
 	// cache whenever msize < TINY_QUANTUM , so we do not need to do it here.
-	if ((rack->debug_flags & MALLOC_DO_SCRIBBLE) && msize && (msize >= TINY_QUANTUM)) {
+	if ((rack->debug_flags & MALLOC_DO_SCRIBBLE) && msize && (msize >= TINY_QUANTUM) && TINY_BYTES_FOR_MSIZE(msize) > ZERO_ON_FREE_LIMIT) {
 		memset(ptr, SCRABBLE_BYTE, TINY_BYTES_FOR_MSIZE(msize));
 	}
 
@@ -2410,10 +2410,10 @@ free_tiny(rack_t *rack, void *ptr, region_t tiny_region, size_t known_size,
 				return;
 			}
 
-			if ((rack->debug_flags & MALLOC_DO_SCRIBBLE) && msize) {
-				memset(ptr, SCRABBLE_BYTE, TINY_BYTES_FOR_MSIZE(msize));
-			} else if (msize && TINY_BYTES_FOR_MSIZE(msize) <= ZERO_ON_FREE_LIMIT) {
+			if (msize && TINY_BYTES_FOR_MSIZE(msize) <= ZERO_ON_FREE_LIMIT) {
 				memset(ptr, 0, TINY_BYTES_FOR_MSIZE(msize));
+			} else if ((rack->debug_flags & MALLOC_DO_SCRIBBLE) && msize) {
+				memset(ptr, SCRABBLE_BYTE, TINY_BYTES_FOR_MSIZE(msize));
 			}
 
 			tiny_mag_ptr->mag_last_free = ptr;

@@ -1335,7 +1335,7 @@ small_free_no_lock(rack_t *rack, magazine_t *small_mag_ptr, mag_index_t mag_inde
 	region_check_cookie(region, &REGION_COOKIE_FOR_SMALL_REGION(region));
 
 	// Host-pinned: macOS zeroes freed blocks up to ZERO_ON_FREE_LIMIT.
-	if (!(rack->debug_flags & MALLOC_DO_SCRIBBLE) && original_size <= ZERO_ON_FREE_LIMIT) {
+	if (original_size <= ZERO_ON_FREE_LIMIT) {
 		memset(ptr, 0, original_size);
 	}
 
@@ -1370,7 +1370,7 @@ small_free_no_lock(rack_t *rack, magazine_t *small_mag_ptr, mag_index_t mag_inde
 	if (rack->debug_flags & MALLOC_DO_SCRIBBLE) {
 		if (!msize) {
 			malloc_zone_error(rack->debug_flags, true, "incorrect size information for %p - block header was damaged\n", ptr);
-		} else {
+		} else if (SMALL_BYTES_FOR_MSIZE(msize) > ZERO_ON_FREE_LIMIT) {
 			memset(ptr, SCRABBLE_BYTE, SMALL_BYTES_FOR_MSIZE(msize));
 		}
 	}
@@ -2249,10 +2249,10 @@ free_small(rack_t *rack, void *ptr, region_t small_region, size_t known_size)
 			return;
 		}
 
-		if ((rack->debug_flags & MALLOC_DO_SCRIBBLE) && msize) {
-			memset(ptr, SCRABBLE_BYTE, SMALL_BYTES_FOR_MSIZE(msize));
-		} else if (msize && SMALL_BYTES_FOR_MSIZE(msize) <= ZERO_ON_FREE_LIMIT) {
+		if (msize && SMALL_BYTES_FOR_MSIZE(msize) <= ZERO_ON_FREE_LIMIT) {
 			memset(ptr, 0, SMALL_BYTES_FOR_MSIZE(msize));
+		} else if ((rack->debug_flags & MALLOC_DO_SCRIBBLE) && msize) {
+			memset(ptr, SCRABBLE_BYTE, SMALL_BYTES_FOR_MSIZE(msize));
 		}
 
 		small_mag_ptr->mag_last_free = ptr;
