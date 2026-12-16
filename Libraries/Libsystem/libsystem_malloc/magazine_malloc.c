@@ -1022,6 +1022,20 @@ szone_ptr_in_use_enumerator(task_t task,
 	return err;
 }
 
+extern malloc_zone_t **malloc_zones;
+extern boolean_t has_default_zone0(void);
+// malloc_default_zone() returns a virtual zone forwarding to zones[0];
+// the szone readers below must use the real zone (C214 host probe:
+// macOS returns stats, Eden crashed reading the virtual struct as szone).
+static malloc_zone_t *
+szone_unwrap_virtual_default(malloc_zone_t *zone)
+{
+	if (zone && zone == malloc_default_zone() && malloc_zones && has_default_zone0()) {
+		return malloc_zones[0];
+	}
+	return zone;
+}
+
 static boolean_t
 scalable_zone_info_task(task_t task, memory_reader_t reader,
 		malloc_zone_t *zone, unsigned *info_to_fill, unsigned count)
@@ -1089,6 +1103,7 @@ scalable_zone_info_task(task_t task, memory_reader_t reader,
 // Required for backward compatibility.
 void
 scalable_zone_info(malloc_zone_t *zone, unsigned *info_to_fill, unsigned count) {
+	zone = szone_unwrap_virtual_default(zone);
 	scalable_zone_info_task(mach_task_self(), _malloc_default_reader, zone,
 			info_to_fill, count);
 }
@@ -1548,6 +1563,7 @@ szone_pressure_relief(szone_t *szone, size_t goal)
 boolean_t
 scalable_zone_statistics(malloc_zone_t *zone, malloc_statistics_t *stats, unsigned subzone)
 {
+	zone = szone_unwrap_virtual_default(zone);
 	szone_t *szone = (szone_t *)zone;
 
 	switch (subzone) {

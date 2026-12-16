@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-16 - C214 gate PASS: libsystem_malloc breadth 17 (engaged-secure-allocator host value, register_stack_logger NULL fix, scalable default-zone stats no-crash; warm PASS x2 C214-PASS 866/866 both envs; promoted libsystem_malloc c405c747)
 ## 2026-12-16 - B99 gate PASS: networking CLI 10 (ping/ping6 loopback parity: -i 0.002s threshold, ping6 -t/-w/-W NodeInfo flags, gethostbyname2-style hop resolution, -B boundif, --apple-* hooks; warm PASS r3 x2 B99-PING-GATE + B91 regression; promoted ping/ping6 aab65384)
 ## 2026-12-16 - F150 gate PASS: Foundation breadth 26 (KVC operators via NSDecimalNumber, JSON duplicate-key/control-char/overflow/BOM handling, KVC exception owner format, calendar TZ fix, NSDecimalNumber true long division; warm PASS F150-GATE; promoted Foundation 0385c8d1)
 ## 2026-12-16 - C212 gate PASS: libsystem_kernel breadth 14 (159 new host-differential cases probe-only; warm PASS C212-CHECK n=1525 diffs=55 known_outoflane=55 incl mnotify NULL kr and killpg(-1) handovers; promoted C212-probe b8944938)

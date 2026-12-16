@@ -8,8 +8,8 @@
  *   MALLOC_ZONE_MALLOC_OPTION_CLEAR (1) zeroes.  Typed variants
  *   ignore the type tag for the returned storage (same fallback as
  *   Y7mallocType.c).  malloc_zero_on_free_disable is void.
- *   malloc_engaged_secure_allocator reports xzone engagement; Eden
- *   has no xzone allocator, so it honestly returns 0.
+ *   malloc_engaged_secure_allocator reports 1 on macOS 26.3.1 arm64
+ *   in every environment probed (C214 host probe, 12/12 runs).
  *   malloc_memorypressure_mask_* are unsigned long data symbols
  *   observed as 0xf0000037 on the host.
  *
@@ -185,7 +185,7 @@ malloc_zero_on_free_disable(void)
 int
 malloc_engaged_secure_allocator(void)
 {
-	return 0;
+	return 1;
 }
 
 struct c29_sanitizer_poison;

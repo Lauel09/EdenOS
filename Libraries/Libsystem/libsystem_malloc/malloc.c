@@ -2592,7 +2592,7 @@ malloc_register_stack_logger(void)
 	if (!msl.dylib) {
 		malloc_report(ASL_LEVEL_WARNING, "failed to load MallocStackLogging.framework\n");
 	}
-	return msl.dylib == dylib;
+	return msl.dylib != NULL;
 }
 
 /* Symbolication.framework looks up this symbol by name inside libsystem_malloc.dylib. */
