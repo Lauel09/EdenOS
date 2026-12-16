@@ -1,0 +1,20 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+# host - rolling subsystem compat notes
+
+Tool: BSD/usr.bin/host/host.c (MPL-2.0 reimplementation of BIND host
+9.10.6 on top of the system resolver). macOS host is the reference.
+
+## Pinned so far (host-probed)
+
+- B117: no-argument usage text and rc 1, `-V` = `host 9.10.6`,
+  `-t BOGUS` / `-c BOGUS` = `host: invalid type:` / `invalid class:`
+  rc 2 (also with `-v`), getopt diagnostics for missing `-t -W -R -m
+  -N` arguments and illegal `-Y`, each followed by the full usage.
+  Probe: tools/tests/B117-host-probe.sh, golden
+  B117-host-golden.txt (two identical host runs).
+
+## Known gaps (documented, not gated)
+
+- dig(1) is not shipped; only host(1) is.
+- Real lookups are not pinned: this host session resolves even
+  `localhost` to NXDOMAIN, so name answers depend on the machine.

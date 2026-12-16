@@ -39,6 +39,18 @@ Tool: BSD/usr.sbin/netstat/netstat.c (MPL-2.0). macOS host is the reference.
   rc 0. Probe: tools/tests/B114-netstat-probe.sh, golden
   B114-netstat-golden.txt (26 lines, two identical host runs); the
   cross-built netstat matches the host netstat for every section.
+- B117: `-a`/`-b` listing matrix and option errors. `-T` is illegal
+  (usage, rc 1); `-w` without an argument; `-f bogus` = `bogus:
+  unknown address family`, `-p bogus` = `bogus: unknown or
+  uninstrumented protocol` (rc 1). Column headers are pinned for
+  `-an`, `-abn`, `-an -f inet6`, `-an -f unix`; the Multipath section
+  only exists when multipath sockets do (optional, never required).
+  Probe: tools/tests/B117-netstat-probe.sh, golden
+  B117-netstat-golden.txt (two identical host runs).
+  `-b` adds rxbytes/txbytes to the socket listings from per-class
+  xsockstat_n data_stats; the plain listing path does not read
+  xsockstat_n yet, so `-b` socket counters are SKIPped, like `-B`
+  rows (private bpf_d).
 
 ## Probe modes (B109, B112)
 
