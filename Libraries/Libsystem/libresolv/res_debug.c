@@ -689,7 +689,12 @@ const char *
 p_time(u_int32_t value) {
 	static char nbuf[40];		/* XXX nonreentrant */
 
+#ifdef __RAVYNOS__
+	/* host probe: dstlen 8; formatted TTLs of 8+ chars fall back to %u. */
+	if (ns_format_ttl(value, nbuf, 8) < 0)
+#else
 	if (ns_format_ttl(value, nbuf, sizeof nbuf) < 0)
+#endif
 		sprintf(nbuf, "%u", value);
 	return (nbuf);
 }
@@ -995,7 +1000,13 @@ loc_ntoa(binary, ascii)
 
 	const u_int32_t referencealt = 100000 * 100;
 
+#ifdef __RAVYNOS__
+	/* int64 so negating INT_MIN (0 wire value) yields its magnitude. */
+	int64_t latval, longval;
+	int32_t altval;
+#else
 	int32_t latval, longval, altval;
+#endif
 	u_int32_t templ;
 	u_int8_t sizeval, hpval, vpval, versionval;
     
@@ -1017,10 +1028,18 @@ loc_ntoa(binary, ascii)
 	vpval = *cp++;
 
 	NS_GET32(templ, cp);
+#ifdef __RAVYNOS__
+	latval = (int64_t)(int32_t)(templ - ((unsigned)1<<31));
+#else
 	latval = (templ - ((unsigned)1<<31));
+#endif
 
 	NS_GET32(templ, cp);
+#ifdef __RAVYNOS__
+	longval = (int64_t)(int32_t)(templ - ((unsigned)1<<31));
+#else
 	longval = (templ - ((unsigned)1<<31));
+#endif
 
 	NS_GET32(templ, cp);
 	if (templ < referencealt) { /* below WGS 84 spheroid */

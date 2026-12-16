@@ -1,0 +1,141 @@
+I01 r=0 dndots=+0 dretry=+0 dopt=0x0 ddef=[-] dsrch=[-] dsuf=[-]
+I02 r=0 dndots=+0 dretry=+0 dopt=0x0 ddef=[-] dsrch=[-] dsuf=[-]
+I03 r=0 dndots=+0 dretry=+0 dopt=0x0 ddef=[-] dsrch=[-] dsuf=[-]
+I04 r=0 dndots=+0 dretry=+0 dopt=0x0 ddef=[-] dsrch=[-] dsuf=[-]
+I05 r=0 dndots=+0 dretry=+0 dopt=0x0 ddef=[-] dsrch=[-] dsuf=[-]
+I06 r=0 dndots=+0 dretry=+0 dopt=0x0 ddef=[-] dsrch=[-] dsuf=[-]
+I07 r=0 dndots=+0 dretry=+0 dopt=0x0 ddef=[-] dsrch=[-] dsuf=[-]
+I08 r=0 dndots=+0 dretry=+0 dopt=0x0 ddef=[-] dsrch=[-] dsuf=[-]
+I09 r=0 dndots=+0 dretry=+0 dopt=0x0 ddef=[-] dsrch=[-] dsuf=[-]
+I10 r=0 dndots=+0 dretry=+0 dopt=0x0 ddef=[-] dsrch=[-] dsuf=[-]
+I11 r=0 dndots=+0 dretry=+0 dopt=0x0 ddef=[-] dsrch=[-] dsuf=[-]
+I12 r=0 dndots=+0 dretry=+0 dopt=0x0 ddef=[-] dsrch=[-] dsuf=[-]
+I13 r=0 dndots=+0 dretry=+0 dopt=0x0 ddef=[-] dsrch=[-] dsuf=[-]
+I14 r=0 dndots=+0 dretry=+0 dopt=0x0 ddef=[-] dsrch=[-] dsuf=[-]
+I15 r=0 dndots=+0 dretry=+0 dopt=0x0 ddef=[-] dsrch=[-] dsuf=[-]
+I16 r=0 dndots=+0 dretry=+0 dopt=0x0 ddef=[-] dsrch=[-] dsuf=[-]
+I17 r=0 dretry=+5 dretrans=+0
+I18 r=0 dretry=+1 dretrans=+24
+I19 r=0 dretry=-2 dretrans=+0
+I20 r=0 dretry=-4 dretrans=+0
+I21 r1=0 retry=6 ndots=1 initbit=1 r2=0 retry2=6 ndots2=1
+I22 ninit-null=-1
+I23 vinit1 r=0 ndots=1 retry=2
+V01 r=3 nsc=3 s0=02 [0 4:127.0.0.1:5300] [1 4:127.0.0.3:5302] [2 4:127.0.0.5:5304]
+V02 setn=-1 r=0 nsc=0 s0=aa
+V03 r=3 nsc=3 s0=02 [0 4:127.0.0.1:5300] [1 6:::1:5353/4660] [2 4:127.0.0.3:5302]
+V04 r=2 nsc=2 s0=aa s1=aa
+V05 r=2 nsc=2 s0=aa
+V06 CRASH sig=11
+V07 CRASH sig=11
+V08 r=0 nsc=0 s0=aa
+V09 r=2 nsc=2 s0=02 [0 4:127.0.0.1:5300] [1 0]
+V10 r=3 nsc=3 s0=02 [0 4:127.0.0.1:5300] [1 6:::1:5353/4660] [2 4:127.0.0.3:5302]
+V11 r=99 nsc=99 s0=02 [0 4:127.0.0.1:5300] [1 6:::1:5353/4660] [2 0] [3 0] [4 0] [5 0] [6 0] [7 0]
+V12 CRASH sig=11
+H01 kind=1 name=[127.0.0.1] af=0 errno=0 he=1 name=null type=-1 len=-1 addr0=-
+H02 kind=1 name=[127.0.0.1] af=-1 errno=0 he=1 name=null type=-1 len=-1 addr0=-
+H03 kind=1 name=[127.0.0.1] af=999 errno=0 he=1 name=null type=-1 len=-1 addr0=-
+H04 kind=1 name=[::1] af=-1 errno=0 he=1 name=null type=-1 len=-1 addr0=-
+H05 kind=1 name=[] af=2 errno=0 he=1 name=null type=-1 len=-1 addr0=-
+H06 kind=1 name=[.] af=2 errno=0 he=1 name=null type=-1 len=-1 addr0=-
+H07 kind=1 name=[127.0.0.1.] af=2 errno=0 he=1 name=null type=-1 len=-1 addr0=-
+H08 kind=1 name=[127.0.0.1..] af=2 errno=0 he=1 name=null type=-1 len=-1 addr0=-
+H09 kind=1 name=[ 127.0.0.1] af=2 errno=0 he=1 name=null type=-1 len=-1 addr0=-
+H10 kind=1 name=[0] af=2 errno=0 he=0 name=0 type=2 len=4 addr0=0.0.0.0
+H11 kind=1 name=[4294967295] af=2 errno=0 he=0 name=4294967295 type=2 len=4 addr0=255.255.255.255
+H12 kind=1 name=[127.0.0.256] af=2 errno=0 he=1 name=null type=-1 len=-1 addr0=-
+H13 kind=1 name=[::1] af=0 errno=0 he=1 name=null type=-1 len=-1 addr0=-
+H14 kind=0 name=[127.0.0.1.] af=0 errno=0 he=1 name=null type=-1 len=-1 addr0=-
+H15 kind=1 name=[0177.0.0.1] af=2 errno=0 he=0 name=0177.0.0.1 type=2 len=4 addr0=127.0.0.1
+H16 kind=1 name=[0x7f.0.0.1] af=2 errno=0 he=0 name=0x7f.0.0.1 type=2 len=4 addr0=127.0.0.1
+H17 ghbn_r absent
+H18 ghbn_r absent
+H19 ghbn_r absent
+H20 ghbn_r absent
+H21 ghbn_r absent
+N01 pton63 r=0 err=- dl=65 hex=3f61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616100
+N02 pton64 r=-1 err=40
+N03 ptonwire r=0 err=-
+N04 ptonwire r=-1 err=40
+N05 ptonesc000 r=0 err=- hex=0400616263047465737400
+N06 ptonesc255 r=0 err=- hex=04ff616263047465737400
+N07 ptonesc999 r=-1 err=40
+N08 ptonesc12x r=-1 err=40 hex=-
+N09 ptonesc1x r=-1 err=40
+N10 ptonescb r=0 err=- hex=026162047465737400
+N11 ptonescspace r=0 err=- hex=0420616263047465737400
+N12 ptonleaddot r=-1 err=40
+N13 pton2dots r=-1 err=40
+N14 ptondstsz8 r=1 err=- hex=0161047465737400
+N15 ptondstsz7 r=-1 err=40
+N16 ptondstsz5 r=0 err=- hex=0161016200
+N17 ptondstsz4 r=-1 err=40
+N18 ptondstsz0 r=-1 err=40
+N19 ptondstsz1 r=-1 err=40
+N20 ptonescdots r=0 err=- hex=022e2e047465737400
+N21 ptonhibyte r=0 err=- hex=03618062047465737400
+N22 ptondash r=0 err=- hex=012d00
+N23 ptonunder r=0 err=- hex=0b756e6465725f73636f7265047465737400
+N24 ptonempty r=0 err=- hex=00
+N25 ntop40 r=-1 err=40 out=-
+N26 ntop80 r=-1 err=40 out=-
+N27 ntopptr r=-1 err=40 out=-
+N28 ntopesc r=17 err=- out=\\\.\032\001\127
+N29 ntopdst0 r=-1 err=40
+N30 ntoptroot1 r=-1 err=40 out=[-]
+N31 ntoproot0 r=-1 err=40
+N32 skip r=0 err=- consumed=7
+N33 skipptr r=0 err=- consumed=4
+N34 skiptrunc r=-1 err=40 consumed=0
+N35 pton2cons r=0 err=- dstlen=19 hex=076578616d706c6503636f6d05207265737400
+U01 b64ntop-empty r=0 err=- out=[]
+U02 b64ntop-f r=4 err=- out=[Zg==]
+U03 b64ntop-fo r=4 err=- out=[Zm8=]
+U04 b64ntop-foo r=4 err=- out=[Zm9v]
+U05 b64ntop-foob r=8 err=- out=[Zm9vYg==]
+U06 b64ntop-sz5 r=4 err=- out=[Zm9v]
+U07 b64ntop-sz4 r=-1 err=0
+U08 b64ntop-bin r=8 err=- out=[AP8B/g==]
+U09 b64pton r=3 err=- hex=666f6f
+U10 b64pton-sz2 r=-1 err=0 hex=-
+U11 b64pton-pad r=1 err=- hex=66
+U12 b64pton-nopad r=-1 err=0 hex=-
+U13 b64pton-nl r=6 err=- hex=666f6f626172
+U14 b64pton-bad r=-1 err=0
+U15 b64pton-empty0 r=0 err=-
+U16 locaton1 r=16 err=- hex=001216138b3cf1a8810cbda80098a238
+U17 locaton2 r=16 err=- hex=0012161378bbbd70a0722ed000989a68
+U18 locatonbad r=0 err=-
+U19 locatonlat91 r=16 err=-
+U20 locntoa0 r=[596 31 23.648 S 596 31 23.648 W -100000.00m 0.00m 0.00m 0.00m] s=[596 31 23.648 S 596 31 23.648 W -100000.00m 0.00m 0.00m 0.00m]
+U21 locntoff r=[; error: unknown LOC RR version] s=[; error: unknown LOC RR version]
+U22 getshort=4660 _getshort=4660 getlong=305419896 _getlong=305419896
+U23 putshortlong hex=abcdbeef
+U24 symston1 r=1 err=- succ=1
+U25 symstonlower r=1 err=- succ=1
+U26 symstonbad r=0 err=- succ=0
+U27 symntos2 s=[TWO] succ=1
+U28 symntos99 s=[99] succ=0
+U29 symntop2 s=[second] succ=1
+U30 symntop99 s=[99] succ=0
+U31 symntosA s=[A] succ=1
+U32 symntos65000 s=[65000] succ=0
+U33 p_time 0=[0S] 1=[1S] 61=[1m1s] 3600=[1H] 86400=[1D] 90061=[90061] 2147483647=[2147483647] 4294967295=[4294967295]
+U34 p_section -1/0=[-1] 0/0=[QUERY] 1/0=[ANSWER] 2/0=[AUTHORITY] 3/0=[ADDITIONAL] 4/0=[4] -1/5=[-1] 0/5=[ZONE] 1/5=[PREREQUISITE] 2/5=[UPDATE] 3/5=[ADDITIONAL] 4/5=[4] 0/15=[QUERY]
+F01 len=12 [;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 4660\n;; flags: rd; QUERY: 0, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 0\n\n]
+F02 len=30 [;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 4660\n;; flags: rd; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 0\n;;	example.test, type = A, class = IN\n]
+F03 len=57 [;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 4660\n;; flags: qr rd ra; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1\n;;	example.test, type = A, class = IN\nexample.test.		5M IN A		192.0.2.1\n; EDNS: version: 0, udp=4096, flags=0000\n]
+F04 len=12 [;; ->>HEADER<<- opcode: ZONEREF, status: 15, id: 4660\n;; flags: qr aa tc rd ra ad cd; QUERY: 0, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 0\n\n]
+F05 len=12 [;; ns_initparse: Message too long\n]
+F06 len=5 [;; ns_initparse: Message too long\n]
+F07 len=0 [;; ns_initparse: Message too long\n]
+F08 len=33 [;; ns_initparse: Message too long\n]
+F09 len=30 [;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 4660\n;\n]
+F10 len=57 [;;	example.test, type = A, class = IN\nexample.test.		5M IN A		192.0.2.1\n]
+F11 len=30 [;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 4660\n;; flags: rd; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 0\n;; QUERY SECTION:\n;;	example.test, type = A, class = IN\n\n]
+F12 len=30 [;; res options:\n]
+F13 len=30 [;; res options: debug usevc recurs defnam dnsrch ?0x4000? edns0 no-nibble2\n]
+F14 len=30 [;; res options: init debug aaonly(unimpl) usevc primry(unimpl) igntc recurs defnam styopn dnsrch insecure1 insecure2 noaliases inet6 ?0x4000? ?0x8000? ?0x10000? ?0x20000? ?0x40000? ?0x80000? no-tld-query dnssec ?0x400000? nsid ?0x1000000? ?0x2000000? ?0x4000000? ?0x8000000? dname ?0x20000000? edns0 no-nibble2 ?0x100000000? ?0x200000000? ?0x400000000? ?0x800000000? ?0x1000000000? ?0x2000000000? ?0x4000000000? ?0x8000000000? ?0x10000000000? ?0x20000000000? ?0x40000000000? ?0x80000000000? ?0x100000000000? ?0x200000000000? ?0x400000000000? ?0x800000000000? ?0x1000000000000? ?0x2000000000000? ?0x4000000000000? ?0x8000000000000? ?0x10000000000000? ?0x20000000000000? ?0x40000000000000? ?0x80000000000000? ?0x100000000000000? ?0x200000000000000? ?0x400000000000000? ?0x800000000000000? ?0x1000000000000000? ?0x2000000000000000? ?0x4000000000000000? ?0x8000000000000000?\n]
+F15 len=57 [;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 4660\n;; flags: qr rd ra; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1\n;;	example.test, type = A, class = IN\nexample.test.		5M IN A		192.0.2.1\n; EDNS: version: 0, udp=4096, flags=0000\n]
+F16 len=30 []
