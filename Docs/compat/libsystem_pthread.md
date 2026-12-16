@@ -20,6 +20,15 @@ facts.
   fork with a mutex held, exec, create after fork, stack size/guard/custom
   stack edges, key delete while set, mutex/rwlock/cond attr and destroy
   edges, cond signal_thread_np, naming, kill and sigmask, symbol gaps.
+- tools/tests/C275-probe.c: atfork ordering (prepare reverse, parent/child
+  forward, fork from a thread), mutex type matrix and attr getters, rwlock
+  reader/writer edges, cond broadcast/signal/signal_thread/relative
+  timeouts, once completion, key exhaustion and multi-key destructors,
+  cleanup pop ordering, QoS class matrix and nested overrides, named
+  semaphores, fork with a mutex held by another thread, TSD destructor at
+  fork-child exit, cancellation corners (blocked rwlock reader, pending
+  cancel with cleanup, joined thread), stack introspection, thread naming
+  and signal masks, dlsym table.
 
 ## Pinned facts (C262 host golden)
 - pthread_getname_np(main) is empty; setname with a >63 char name fails and
@@ -76,6 +85,50 @@ facts.
 - rwlock: destroy while read/write locked is EBUSY; attr pshared 2 is
   accepted; pshared round-trips 1.
 
+## Pinned facts (C275 host golden)
+- atfork: prepare handlers run in reverse registration order, parent and
+  child handlers in registration order; atfork(NULL,NULL,NULL) is accepted;
+  a fork from a worker thread runs the prepare handlers on that thread.
+- mutex: NORMAL self-trylock EBUSY; RECURSIVE owner trylock succeeds;
+  ERRORCHECK self-trylock EBUSY; non-owner unlock of an ERRORCHECK mutex is
+  EINVAL; an invalid attr type is EINVAL and keeps the old type.
+- mutexattr defaults: type NORMAL, protocol PRIO_NONE, pshared 2 (Darwin's
+  PROCESS_PRIVATE), prioceiling 0, policy FIRSTFIT_NP; PRIO_INHERIT/PROTECT
+  round-trip, setprioceiling(-1) is accepted, pshared 42 and policy 99 are
+  EINVAL.
+- rwlock: two rdlock from one thread succeed, tryrdlock while read-held
+  succeeds, trywrlock while read-held is EBUSY, a third unlock of an
+  unlocked rwlock is 0, a second destroy is EINVAL.
+- cond: attr pshared default 2; broadcast wakes both waiters, signal wakes
+  exactly one, signal_thread_np wakes the named thread; a relative wait with
+  a past timeout is ETIMEDOUT.
+- once: a second pthread_once with a different function does not call it.
+- keys: deleting a key with a value set does not run its destructor; a
+  destructor that sets another key gets that destructor run in the same exit
+  sequence; key exhaustion ends in EAGAIN.
+- cleanup: pop(1) runs the handler, nested handlers run LIFO; a pending
+  cancel is not delivered by pop(1) or by re-enabling, only at the next
+  cancel point; main-thread pthread_exit runs its handlers while other
+  threads continue.
+- QoS: attr round-trips every class with its relative priority; an invalid
+  class in the attr setter returns 0 and the previous class no longer reads
+  back; set_qos_class on the main thread is EPERM, invalid class/relative
+  priority EINVAL; nested overrides are allowed and get_qos_class reports
+  the base class during one.
+- named semaphores: open/create, post, trywait (EAGAIN when empty),
+  close/unlink, reopen ENOENT; sem_getvalue returns -1 here.
+- fork: a mutex held by another thread stays locked in the child (trylock
+  EBUSY); TSD destructors do not run at _exit in a fork child.
+- cancel: pthread_cancel on a joined thread is ESRCH; a thread blocked in
+  rwlock_rdlock is not canceled (the cancel stays pending, it completes
+  normally).
+- stack: default guard is a page multiple, a PTHREAD_STACK_MIN thread runs,
+  current_stack_contains_np is true for a local and false for heap memory.
+- naming/mask: a 63-char name is accepted and 64 chars rejected; another
+  thread's name is readable; sigmask block/pending/sigwait round-trip, an
+  invalid how is EINVAL; pthread_threadid_np(NULL) equals the self id and
+  from_mach_thread_np(mach_thread_np(self)) is self.
+
 ## Results
 - C166: 1012 checks, 0 diffs, no library change.
 - C262: 246 checks, 0 diffs, no library change (r1 195 checks and r2 246
@@ -83,3 +136,5 @@ facts.
 - C264: r1 352 checks PASS warm with 1 address-alignment diff (fixed in the
   probe); r2 368 checks PASS warm, 0 diffs, no library change. Facts above
   are from the C264 host golden.
+- C275: 401 checks, 0 diffs, no library change (r1 PASS warm in
+  fleet/test-results/C275.md). Facts above are from the C275 host golden.
