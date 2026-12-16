@@ -15,3 +15,9 @@
 - Dropped (documented, not invented): trust exceptions (SecTrustCopyExceptions returns an opaque bplist: host 42-byte empty array vs Eden's 102-byte evaluated array, and SecTrustSetExceptions return values differ; no byte-level golden is meaningful), ECDH X963 algorithms (host crashes SIGSEGV), AES SecKey/SecEncryptTransform (host SecKeyCreateWithData errSecUnimplemented -4), Authorization (host -60008 as in B106).
 - Fix (Frameworks/Security/eden): SecEdenTrust.c SecPolicySetOptionsValue with a NULL value aborted (CFDictionarySetValue); it now removes the key and does not allocate an options dictionary for NULL.
 - Result: PASS. BULKTEST3 r1 (warm, 4 artifacts, 1/1 probes, B108-CHECK PASS) in ../fleet/test-results/B108.md; Security dfdba277 promoted to ../build/sysroot-arm64 under ../coord/buildlock (was ccd1969e).
+
+# HB-security - security(1) verify-cert & .keychain-db (CANON Phase 2)
+
+- Change (BSD/usr.bin/security/security.c): added `verify-cert` (`-c`, `-r`, `-p`, `-k`, `-l`, `-L`, `-q`, `-P`, `-R`, etc.; validates PEM/DER cert file and exits 0 under FREEDOM policy or non-zero with macOS-matching error strings on missing/invalid file or bad option) and `.keychain-db` suffix mapping to `/etc/ssl/cert.pem`, matching Homebrew `ca-certificates` `post_install`.
+- Probe: extended `tools/tests/B82-security-probe.sh` + `.golden.txt` with `verify-h`, `verify-missing`, `verify-bad`, `verify-valid`; host PASS and Eden arm64 PASS (14/14).
+- Result: PASS. BULKTEST3 `HB-security` r1 warm PASS (1/1 probes, wall=6s) in `../fleet/test-results/HB-security.md`; promoted `../build/sysroot-arm64/usr/bin/security` (`c689352f82d3667e`).

@@ -91,6 +91,25 @@ if [ "$HOST" = 1 ] && [ "$(pem_count "$T/a.out")" -eq 0 ] && [ "$want" -gt 0 ]; 
 	echo "B82-PROBE FREEDOM pem-file host=0 bundle=$want (macOS treats a PEM file as a keychain; EdenOS reads it)"
 fi
 
+awk '/-----BEGIN CERTIFICATE-----/{p=1} p{print} /-----END CERTIFICATE-----/{exit}' "$CA" >"$T/one-cert.pem"
+echo "not a cert" >"$T/bad.pem"
+
+err=$("$SEC" verify-cert -h 2>&1 >/dev/null); rc=$?
+check verify-h "$([ "$rc" -eq 2 ] && has "$err" 'Usage: verify-cert' && echo 1 || echo 0)" "rc=$rc"
+
+err=$("$SEC" verify-cert -l -L -c "$T/missing.pem" -p ssl -R offline 2>&1); rc=$?
+check verify-missing "$([ "$rc" -ne 0 ] && has "$err" 'Error reading file' && echo 1 || echo 0)" "rc=$rc"
+
+err=$("$SEC" verify-cert -l -L -c "$T/bad.pem" -p ssl -R offline 2>&1); rc=$?
+check verify-bad "$([ "$rc" -ne 0 ] && has "$err" 'Unknown format' && echo 1 || echo 0)" "rc=$rc"
+
+out=$("$SEC" verify-cert -l -L -c "$T/one-cert.pem" -p basic -R offline 2>&1); rc=$?
+if [ "$HOST" = 1 ]; then
+	echo "B82-PROBE EXTENSION verify-valid host-rc=$rc (EdenOS verifies valid PEM under FREEDOM)"
+else
+	check verify-valid "$([ "$rc" -eq 0 ] && has "$out" 'certificate verification successful' && echo 1 || echo 0)" "rc=$rc out=$out"
+fi
+
 if [ "$FAILS" -eq 0 ]; then
 	echo "B82-PROBE PASS"
 	exit 0
