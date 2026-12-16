@@ -1,4 +1,46 @@
-# libsystem_kernel - rolling compat notes (latest: C273 breadth 24, CANON Phase 1)
+# libsystem_kernel - rolling compat notes (latest: C279 breadth 25, CANON Phase 1)
+
+- Probe tools/tests/C279-probe.c: C273's set unchanged plus 7 c279
+  groups (host golden two identical runs sha256 a8c6b780, --check-host
+  C279-CHECK PASS n=2601).
+  - c279.spawnfa: posix_spawn_file_actions addinherit_np,
+    addchdir_np/addfchdir_np, bad fd and bad dir, ENOEXEC,
+    POSIX_SPAWN_CLOEXEC_DEFAULT.
+  - c279.lock2: F_SETLK read lock and upgrade, F_GETLK on own lock,
+    child conflict, flock, F_DUPFD_CLOEXEC, F_GETFD/F_GETFL/F_GETOWN,
+    F_RDLCK on O_WRONLY, pipe bad fd.
+  - c279.aio2: two outstanding reads with aio_suspend, aio_return
+    twice, lio_listio WAIT/NOWAIT, aio_fsync, full and empty pipe,
+    lio count 0.
+  - c279.sigmask: sigwait with pending, full mask with KILL/STOP,
+    sigaction flags, siginterrupt, resethand, handler count,
+    pthread_sigmask, bad signal edges.
+  - c279.mmapadv: madvise WILLNEED/DONTNEED/FREE/FREE_REUSABLE/REUSE,
+    mprotect, msync, mincore, MAP_FIXED, bad args.
+  - c279.clock: 6 clock ids getres/gettime range, bad id, monotonic
+    order, timebase.
+  - c279.errno: fd/path/wait/signal/sem/shm/mmap errors, sem and shm
+    open edges, syscall() SYS_ matrix, mach traps.
+- Host-pinned edges: posix_spawn file-action add* return the errno
+  value with errno untouched; a spawn chdir to a missing dir makes
+  posix_spawn itself return ENOENT; ENOEXEC is 8; F_GETLK does not
+  report the caller's own lock (F_UNLCK); F_SETOWN on a regular file is
+  ENOTTY; sem_getvalue is ENOSYS on macOS 26; mprotect to RWX on anon
+  memory fails and prot 0x8 returns 0.
+- Guest r1 FAIL inlane=2 (fleet/test-results/C279.md):
+  c279.mm.prot_rwx guest r=0 host -1 (W^X: FREEDOM, kernel handover,
+  classified known_outoflane like c222.mm.map_rwx) and c279.ck.set_bad
+  guest r=0 errno=0 host -1 errno=1 (probe ran as root;
+  libsystem_c clock_settime truncates tv_nsec to usec, so
+  settimeofday succeeded and may have set the warm guest clock; the
+  case is now clock_settime(CLOCK_MONOTONIC) -> EINVAL, no side
+  effect). r2 (warm) FAIL inlane=5: the warm guest clock was left at the
+  epoch by r1's set_bad, so c202.clock.mono_nonneg,
+  c208.file.futimens_now_omit and c208/c225 sys.boottime differed
+  (warm guest clock reset requested from BULKTEST). r3 cold
+  (warm: no) PASS n=2601 diffs=73 known_outoflane=73 inlane=0
+  (fleet/test-results/C279.md).
+- Probe-only: no libsystem_kernel source change in this survey.
 
 - Probe tools/tests/C273-probe.c: C257's set unchanged (first 2372 host
   lines byte-identical to tools/tests/C257-probe.host.txt) plus 6 c273
