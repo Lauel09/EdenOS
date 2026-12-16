@@ -1,9 +1,53 @@
 # libsystem_c - rolling compat notes
 
-- C249 latest (3360 cases = C239 3261 + 99 new in 9 families); guest r1
-  PASS warm (BULKTEST3, 2026-12-16 19:38).
+- C256 latest (3465 cases = C249 3360 + 105 new in 10 families); guest r1
+  PASS warm (BULKTEST3, 2026-12-16 20:44).
 
-## C249 (latest)
+## C256 (latest)
+
+- Probe tools/tests/C256-survey.c includes the C249 corpus (main renamed)
+  and adds memops1 6, stdio14 12, string7 11, wchar8 11, locale14 11,
+  glob13 11, time7 11, scanf8 11, ndbm3 8, regex14 13; built by
+  tools/tests/C256-build.sh.
+- memops1 pins the symbol gaps C249 named: bcmp, bzero and
+  memset_pattern4/8/16 all resolve in the guest (libsystem_c re-exports
+  them indirectly from libsystem_platform, which exports
+  __platform_*); the C249 "no bcmp/bzero/memset_pattern" note was stale
+  (nm -gU missed the indirect entries), no library change needed.
+- Corners: snprintf/vsnprintf truncation, fgets size 1, ungetc(EOF),
+  fgetc write-only / fputc read-only, fdopen+fclose fd, tmpfile,
+  open_memstream embedded NUL, fmemopen overflow, ftrylockfile nesting,
+  fileno of memory streams, clearerr; stpncpy pad, strncat, strtok_r and
+  strsep empties, empty spans, memccpy, strxfrm(NULL), strl* size 0,
+  timingsafe_bcmp, memmem/strnstr empty needle, strsignal; wcpcpy/wcpncpy,
+  wcstok, wcs* empties, wcsncpy pad, wcwidth/wcswidth, wcstombs/mbstowcs,
+  mbsrtowcs/wcsrtombs NUL stop, btowc/wctob, fgetws, swprintf truncation,
+  wcstod hex; newlocale bad name, setlocale query, nl_langinfo C set,
+  localeconv C, strftime_l, strptime, *_l ctype/coll, uselocale nesting,
+  duplocale global, snprintf_l grouping, mbtowc EILSEQ; GLOB_NOESCAPE,
+  GLOB_NOSORT same set, nested GLOB_BRACE, GLOB_TILDE, triple
+  GLOB_APPEND+DOOFFS, GLOB_NOCHECK wildcard, GLOB_MARK symlinks, trailing
+  slash, empty and dot patterns, DOOFFS padding, bracket negation;
+  strftime %e/%k/%l/%C/%D/%F/%R/%T/%r/%p/%P/%h and %c/%x/%X, small
+  buffers, %s/%z/%Z, ISO week edges, strptime %I/%p/%e/%z, POSIX TZ DST
+  mktime/localtime, timegm roundtrip, pre-epoch/2038, asctime_r/ctime_r,
+  monotonic clocks; scanf length modifiers, scanset edges, width %s/%c,
+  literal mismatch, whitespace-only, %i octal, %u sign, %n, %p, %l[ab],
+  overflow; ndbm INSERT existing, delete missing, empty db, iteration
+  after delete, embedded NUL, zero-length value, 500-byte key, dir size
+  growth, read-only store; regex BRE intervals, equivalence/collating
+  classes, invalid range, trailing backslash, literal '{', unmatched
+  group offsets, REG_STARTEND with ^, REG_NEWLINE, REG_ICASE classes,
+  regerror small buffer, REG_EXTENDED empty alt, $ mid-string, reuse
+  after regfree.
+- Golden: two identical host runs, sha256 f22306e7; host self-check
+  C256-CHECK PASS n=3465 matched=3465 diffs=0 skipped=0.
+- Guest result: r1 PASS (warm, BULKTEST3 2026-12-16 20:44): C256-CHECK
+  PASS n=3463 matched=3463 diffs=0 skipped=2 (tzdata tz2.10; glob11.12
+  skips as root). All 105 new cases matched; no libsystem_c change was
+  host-pinned.
+
+## C249 (previous)
 
 - Probe tools/tests/C249-survey.c includes the C239 corpus (main renamed)
   and adds stdio13 12, string6 11, wchar7 11, locale13 11, glob12 11,
