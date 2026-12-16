@@ -1,6 +1,8 @@
-// fat -- FAT16 + GPT disk image writer (protolang port of tools/image/fat.py).
+// SPDX-License-Identifier: MPL-2.0
+// fat: FAT16 + GPT disk image writer (Denim port of tools/image/fat.py).
 use std.fs
 use std.io
+use std.math
 use std.os
 use std.strings
 
@@ -9,7 +11,7 @@ pub enum ArgFail {
 }
 
 fn argfail(m: string, level: int) -> ArgFail {
-    return ArgFail.Msg(m.clone(), level)
+    return .Msg(m.clone(), level)
 }
 
 struct Args {
@@ -36,8 +38,8 @@ struct Args {
 fn default_args() -> Args {
     return Args{cmd: 0, help_level: 0, srcdir: "", srcdir_found: false,
         output: "", output_found: false, fat_path: "", fat_found: false,
-        size_found: false, size_mb: Bound.Pos(u64(0)),
-        offset_sectors: Bound.Pos(u64(2048)), label: "RAVYNOS",
+        size_found: false, size_mb: .Pos(0),
+        offset_sectors: .Pos(2048), label: "RAVYNOS",
         partition_name: "EFI System Partition", no_gpt: false,
         spc_found: false, spc: 0, timestamp: "", print_manifest: ""}
 }
@@ -91,7 +93,7 @@ fn print_top_help() {
     print("    build       build a disk image from a staging directory")
     print("    wrap        wrap an existing FAT image in a GPT disk")
     print("")
-    print("options:")
+    print("optional arguments:")
     print("  -h, --help    show this help message and exit")
 }
 
@@ -106,9 +108,9 @@ fn print_build_help() {
     print("positional arguments:")
     print("  srcdir")
     print("")
-    print("options:")
+    print("optional arguments:")
     print("  -h, --help            show this help message and exit")
-    print("  -o, --output OUTPUT")
+    print("  -o OUTPUT, --output OUTPUT")
     print("  --size-mb SIZE_MB")
     print("  --offset-sectors OFFSET_SECTORS")
     print("  --label LABEL")
@@ -125,10 +127,10 @@ fn print_wrap_help() {
     print("                   [--size-mb SIZE_MB] [--label LABEL]")
     print("                   [--partition-name PARTITION_NAME]")
     print("")
-    print("options:")
+    print("optional arguments:")
     print("  -h, --help            show this help message and exit")
     print("  --fat FAT")
-    print("  -o, --output OUTPUT")
+    print("  -o OUTPUT, --output OUTPUT")
     print("  --offset-sectors OFFSET_SECTORS")
     print("  --size-mb SIZE_MB")
     print("  --label LABEL")
@@ -342,10 +344,10 @@ fn dash_eq_list(level: int) -> string {
     return "-h, --help"
 }
 
-fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
-        bhi: int) -> int {
+fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int
+    bhi: int) -> int {
     if alo < 0 || blo < 0 || ahi < alo || bhi < blo || ahi > a.len ||
-            bhi > b.len {
+    bhi > b.len {
         return 0
     }
     mut bi := alo
@@ -355,15 +357,15 @@ fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
         for j in blo..bhi {
             mut k := 0
             for _ in 0..ahi {
-                ii := i.sat_add(k)
-                jj := j.sat_add(k)
+                ii := math.sat_add(i, k)
+                jj := math.sat_add(j, k)
                 if ii >= ahi || jj >= bhi {
                     break
                 }
                 if byte_at(a, len_u64(ii)) != byte_at(b, len_u64(jj)) {
                     break
                 }
-                k = k.sat_add(1)
+                k = math.sat_add(k, 1)
             }
             if k > bk {
                 bk = k
@@ -376,8 +378,8 @@ fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
         return 0
     }
     left := match_count(a, alo, bi, b, blo, bj)
-    right := match_count(a, bi.sat_add(bk), ahi, b, bj.sat_add(bk), bhi)
-    return bk.sat_add(left).sat_add(right)
+    right := match_count(a, math.sat_add(bi, bk), ahi, b, math.sat_add(bj, bk), bhi)
+    return math.sat_add(math.sat_add(bk, left), right)
 }
 
 fn invalid_choice_msg(val: string) -> string {
@@ -386,12 +388,12 @@ fn invalid_choice_msg(val: string) -> string {
     if a.len <= 200 {
         bb := []u8("build")
         mb := match_count(a, 0, a.len, bb, 0, bb.len)
-        tb := a.len.sat_add(bb.len)
+        tb := math.sat_add(a.len, bb.len)
         bw := []u8("wrap")
         mw := match_count(a, 0, a.len, bw, 0, bw.len)
-        tw := a.len.sat_add(bw.len)
-        if mb.sat_mul(10) >= tb.sat_mul(3) || mw.sat_mul(10) >= tw.sat_mul(3) {
-            if mw.sat_mul(tb) > mb.sat_mul(tw) {
+        tw := math.sat_add(a.len, bw.len)
+        if math.sat_mul(mb, 10) >= math.sat_mul(tb, 3) || math.sat_mul(mw, 10) >= math.sat_mul(tw, 3) {
+            if math.sat_mul(mw, tb) > math.sat_mul(mb, tw) {
                 sugg = "wrap"
             } else {
                 sugg = "build"
@@ -435,7 +437,7 @@ fn set_spc(a: Args, val: string) -> Result[Args, ArgFail] {
     switch parsed {
         case Some(v):
             switch v.clone() {
-                case Bound.Pos(m):
+                case .Pos(m):
                     if m == u64(1) {
                         out.spc = 1
                         out.spc_found = true
@@ -472,7 +474,7 @@ fn set_spc(a: Args, val: string) -> Result[Args, ArgFail] {
                         return out
                     }
                     return Err(argfail("argument --sectors-per-cluster: invalid choice: '{dec_u64(m)}' (choose from '1', '2', '4', '8', '16', '32', '64')", 1))
-                case Bound.Neg(m):
+                case .Neg(m):
                     return Err(argfail("argument --sectors-per-cluster: invalid choice: '-{dec_u64(m)}' (choose from '1', '2', '4', '8', '16', '32', '64')", 1))
             }
         case None:
@@ -487,7 +489,7 @@ fn next_value_ok(argv: []string, i: int) -> bool {
     if 1 >= argv.len - i {
         return false
     }
-    ii := i.sat_add(1)
+    ii := math.sat_add(i, 1)
     if ii < 0 || ii >= argv.len {
         return false
     }
@@ -499,8 +501,8 @@ fn next_value_ok(argv: []string, i: int) -> bool {
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras_top := [..]string{}
-    mut extras_sub := [..]string{}
+    mut extras_top := list()
+    mut extras_sub := list()
     mut mode := 0
     mut terminated := false
     mut just_filled := false
@@ -778,7 +780,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     if mode == 0 {
         return Err(argfail("the following arguments are required: cmd", 0))
     }
-    mut missing := [..]string{}
+    mut missing := list()
     if mode == 1 {
         if !a.srcdir_found {
             missing.push("srcdir")
@@ -797,7 +799,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     if missing.len > 0 {
         return Err(argfail("the following arguments are required: {join_comma(missing)}", mode))
     }
-    mut all_extras := [..]string{}
+    mut all_extras := list()
     for i in 0..extras_top.len {
         all_extras.push(extras_top[i].clone())
     }
@@ -813,7 +815,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
 fn epoch_for(a: Args) -> Result[Bound, Fail] {
     ts := a.timestamp.clone()
     if ts.len == 0 {
-        return Bound.Pos(u64(315532800))
+        return .Pos(315532800)
     }
     if ascii_case_eq(ts, "SOURCE_DATE_EPOCH") {
         mut raw := ""
@@ -829,10 +831,10 @@ fn epoch_for(a: Args) -> Result[Bound, Fail] {
                 case Some(bv):
                     return bv.clone()
                 case None:
-                    return Bound.Pos(u64(315532800))
+                    return .Pos(315532800)
             }
         }
-        return Bound.Pos(u64(315532800))
+        return .Pos(315532800)
     }
     parsed := parse_int10(ts)
     switch parsed {
@@ -843,8 +845,8 @@ fn epoch_for(a: Args) -> Result[Bound, Fail] {
     }
 }
 
-fn match_stream(r: Result[io.Stream, fs.Error],
-        path: string) -> Result[io.Stream, Fail] {
+fn match_stream(r: Result[io.Stream, fs.Error]
+    path: string) -> Result[io.Stream, Fail] {
     switch r {
         case Ok(v):
             return v.clone()
@@ -879,21 +881,21 @@ fn write_image(path: string, data: []u8) -> Result[void, Fail] {
 }
 
 fn do_build(a: Args, epoch: Bound) -> Result[void, Fail] {
-    mut dirs := [..]DirRec{}
-    mut files := [..]FileRec{}
+    mut dirs := list()
+    mut files := list()
     _ := scan_tree(a.srcdir.clone(), mut dirs, mut files)?
-    mut built := Built{image: [..]u8{}, total: 0, part_start: 0,
+    mut built := Built{image: list(), total: 0, part_start: 0,
         part_sectors: 0, spc: 0, clusters: 0, spf: 0, used: 0,
         label_s: "", gpt: false}
     switch build_disk_image(mut dirs, mut files, a.size_found,
-            a.size_mb.clone(), a.offset_sectors.clone(), a.label.clone(),
-            a.partition_name.clone(), epoch.clone(), !a.no_gpt,
-            a.spc_found, a.spc) {
+        a.size_mb.clone(), a.offset_sectors.clone(), a.label.clone(),
+        a.partition_name.clone(), epoch.clone(), !a.no_gpt,
+        a.spc_found, a.spc) {
         case Ok(v):
             built = v.clone()
-        case Err(BuildFail.Msg(m)):
+        case Err(.Msg(m)):
             return Err(fail(m))
-        case Err(BuildFail.Fatal(m)):
+        case Err(.Fatal(m)):
             return Err(fail(m))
     }
     _ := write_image(a.output.clone(), built.image.clone())?
@@ -903,9 +905,9 @@ fn do_build(a: Args, epoch: Bound) -> Result[void, Fail] {
     }
     kib := built.total / 2
     if built.gpt {
-        print("fat: wrote {a.output} ({kib} KiB, FAT16 {built.clusters} clusters of {built.spc.sat_mul(512)} B, GPT)")
+        print("fat: wrote {a.output} ({kib} KiB, FAT16 {built.clusters} clusters of {math.sat_mul(built.spc, 512)} B, GPT)")
     } else {
-        print("fat: wrote {a.output} ({kib} KiB, FAT16 {built.clusters} clusters of {built.spc.sat_mul(512)} B, no partition table)")
+        print("fat: wrote {a.output} ({kib} KiB, FAT16 {built.clusters} clusters of {math.sat_mul(built.spc, 512)} B, no partition table)")
     }
     return
 }
@@ -924,23 +926,23 @@ fn do_wrap(a: Args) -> Result[void, Fail] {
     }
     part_sectors := fat_bytes.len / 512
     offset_int := bound_to_int_sat(a.offset_sectors.clone())
-    mut total := roundup_mib(offset_int.sat_add(part_sectors).sat_add(33))
+    mut total := roundup_mib(math.sat_add(math.sat_add(offset_int, part_sectors), 33))
     if a.size_found {
         size_int := bound_to_int_sat(a.size_mb.clone())
-        requested := size_int.sat_mul(2048)
-        if requested < offset_int.sat_add(part_sectors).sat_add(33) {
+        requested := math.sat_mul(size_int, 2048)
+        if requested < math.sat_add(math.sat_add(offset_int, part_sectors), 33) {
             return Err(fail("--size-mb {size_int} is too small for a {part_sectors}-sector filesystem"))
         }
         total = requested
     }
-    mut image := [..]u8{}
+    mut image := list()
     switch wrap_gpt_image(fat_bytes.clone(), offset_int, total,
-            a.label.clone(), a.partition_name.clone()) {
+        a.label.clone(), a.partition_name.clone()) {
         case Ok(v):
             image = v.clone()
-        case Err(BuildFail.Msg(m)):
+        case Err(.Msg(m)):
             return Err(fail(m))
-        case Err(BuildFail.Fatal(m)):
+        case Err(.Fatal(m)):
             return Err(fail(m))
     }
     _ := write_image(a.output.clone(), image.clone())?
@@ -954,7 +956,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
     switch parse_args(argv) {
         case Ok(v):
             a = v.clone()
-        case Err(ArgFail.Msg(m, level)):
+        case Err(.Msg(m, level)):
             eprint_usage(level)
             eprint("{err_prefix(level)} {m}")
             return 2
@@ -968,7 +970,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
         switch do_wrap(a.clone()) {
             case Ok():
                 return 0
-            case Err(Fail.Msg(m)):
+            case Err(.Msg(m)):
                 eprint("fat: {m}")
                 return 1
         }
@@ -976,7 +978,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
     switch do_build(a.clone(), epoch.clone()) {
         case Ok():
             return 0
-        case Err(Fail.Msg(m)):
+        case Err(.Msg(m)):
             eprint("fat: {m}")
             return 1
     }
@@ -991,7 +993,7 @@ fn main() {
                 os.exit(1)
             }
             os.exit(code)
-        case Err(Fail.Msg(m)):
+        case Err(.Msg(m)):
             eprint("fat: {m}")
             os.exit(1)
     }

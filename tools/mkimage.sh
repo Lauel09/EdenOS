@@ -271,24 +271,24 @@ STAGE=$(mktempdir ravynos-stage)
 register_tmpdir "$STAGE"
 mkdir -p "$STAGE/root"
 
-ensure_proto_bootstub() {
-    _bsbin="${OUT:-$BASE}.bootstub-proto"
-    _proto=$(command -v proto 2>/dev/null || true)
-    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
-    [ -x "$_proto" ] ||
-        die "EDEN_BOOTSTUB=proto needs the proto compiler (~/.local/bin/proto)"
+ensure_denim_bootstub() {
+    _bsbin="${OUT:-$BASE}.bootstub-denim"
+    _denim=$(command -v denim 2>/dev/null || true)
+    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
+    [ -x "$_denim" ] ||
+        die "EDEN_BOOTSTUB=denim needs the Denim compiler (~/.local/bin/denim)"
     _stale=0
     [ -x "$_bsbin" ] || _stale=1
     if [ "$_stale" = 0 ]; then
-        for _src in "$SCRIPT_DIR/image/bootstub/src/"*.pk \
+        for _src in "$SCRIPT_DIR/image/bootstub/src/"*.den \
                     "$SCRIPT_DIR/image/bootstub/package.toml"; do
             [ "$_src" -nt "$_bsbin" ] && _stale=1
         done
     fi
     [ "$_stale" = 0 ] && return 0
-    log "  building protolang bootstub ($_proto)"
-    "$_proto" build "$SCRIPT_DIR/image/bootstub" -o "$_bsbin" ||
-        die "protolang bootstub build failed (tools/image/bootstub)"
+    log "  building Denim bootstub ($_denim)"
+    "$_denim" build "$SCRIPT_DIR/image/bootstub" -o "$_bsbin" ||
+        die "Denim bootstub build failed (tools/image/bootstub)"
     rm -rf "$SCRIPT_DIR/image/bootstub/out"
 }
 
@@ -303,13 +303,13 @@ stage_stub() {
     fi
     mkdir -p "$STAGE/root/BOOT"
     [ -n "$BOOT_IMAGE" ] || BOOT_IMAGE=BOOT/BOOTSTUB.BIN
-    if [ "${EDEN_BOOTSTUB:-auto}" = proto ] || \
+    if [ "${EDEN_BOOTSTUB:-auto}" = denim ] || \
        { [ "${EDEN_BOOTSTUB:-auto}" = auto ] && ! have nasm; }; then
-        ensure_proto_bootstub
+        ensure_denim_bootstub
         # shellcheck disable=SC2086 -- the marker list is intentionally split
-        "${OUT:-$BASE}.bootstub-proto" -o "$STAGE/root/$BOOT_IMAGE" $marker_args \
-            || die "boot stub generation failed (protolang)"
-        log "staged boot stub with the protolang generator"
+        "${OUT:-$BASE}.bootstub-denim" -o "$STAGE/root/$BOOT_IMAGE" $marker_args \
+            || die "boot stub generation failed (Denim)"
+        log "staged boot stub with the Denim generator"
     elif have nasm; then
         # Keep the readable .asm sources authoritative when an assembler
         # exists; the python generator is the fallback for bare hosts.
@@ -563,31 +563,31 @@ run_disk() {
     fi
 }
 
-ensure_proto_fat() {
-    _fatbin="${OUT:-$BASE}.fat-proto"
-    _proto=$(command -v proto 2>/dev/null || true)
-    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
-    [ -x "$_proto" ] ||
-        die "EDEN_FAT=proto needs the proto compiler (~/.local/bin/proto)"
+ensure_denim_fat() {
+    _fatbin="${OUT:-$BASE}.fat-denim"
+    _denim=$(command -v denim 2>/dev/null || true)
+    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
+    [ -x "$_denim" ] ||
+        die "EDEN_FAT=denim needs the Denim compiler (~/.local/bin/denim)"
     _stale=0
     [ -x "$_fatbin" ] || _stale=1
     if [ "$_stale" = 0 ]; then
-        for _src in "$SCRIPT_DIR/image/fat/src/"*.pk \
+        for _src in "$SCRIPT_DIR/image/fat/src/"*.den \
                     "$SCRIPT_DIR/image/fat/package.toml"; do
             [ "$_src" -nt "$_fatbin" ] && _stale=1
         done
     fi
     [ "$_stale" = 0 ] && return 0
-    log "  building protolang fat writer ($_proto)"
-    "$_proto" build "$SCRIPT_DIR/image/fat" -o "$_fatbin" ||
-        die "protolang fat writer build failed (tools/image/fat)"
+    log "  building Denim fat writer ($_denim)"
+    "$_denim" build "$SCRIPT_DIR/image/fat" -o "$_fatbin" ||
+        die "Denim fat writer build failed (tools/image/fat)"
     rm -rf "$SCRIPT_DIR/image/fat/out"
 }
 
 run_fat() {
-    if [ "${EDEN_FAT:-python}" = proto ]; then
-        ensure_proto_fat
-        "${OUT:-$BASE}.fat-proto" "$@"
+    if [ "${EDEN_FAT:-python}" = denim ]; then
+        ensure_denim_fat
+        "${OUT:-$BASE}.fat-denim" "$@"
     else
         "$PYTHON" "$SCRIPT_DIR/image/fat.py" "$@"
     fi

@@ -1,5 +1,7 @@
-// FAT16 volume and GPT wrap for the fat port.
+// SPDX-License-Identifier: MPL-2.0
+// FAT16 volume and GPT wrap for the FAT16/GPT writer (Denim port).
 use std.fs
+use std.math
 use std.strings
 
 pub enum BuildFail {
@@ -8,11 +10,11 @@ pub enum BuildFail {
 }
 
 fn bfail(m: string) -> BuildFail {
-    return BuildFail.Msg(m.clone())
+    return .Msg(m.clone())
 }
 
 fn ffail(m: string) -> BuildFail {
-    return BuildFail.Fatal(m.clone())
+    return .Fatal(m.clone())
 }
 
 struct ChildEnt {
@@ -87,24 +89,24 @@ pub struct Built {
 
 fn push_upper_cps(mut out: [..]u32, cp: u32) {
     if cp >= u32(97) && cp <= u32(122) {
-        out.push(cp - u32(32))
+        out.push(cp - 32)
     } else if cp == u32(0xDF) {
-        out.push(u32(83))
-        out.push(u32(83))
+        out.push(83)
+        out.push(83)
     } else if cp >= u32(0xE0) && cp <= u32(0xFE) && cp != u32(0xF7) {
-        out.push(cp - u32(32))
+        out.push(cp - 32)
     } else if cp == u32(0xFF) {
-        out.push(u32(0x178))
+        out.push(0x178)
     } else if cp >= u32(0x3B1) && cp <= u32(0x3CB) {
         if cp == u32(0x3C2) {
-            out.push(u32(0x3A3))
+            out.push(0x3A3)
         } else {
-            out.push(cp - u32(32))
+            out.push(cp - 32)
         }
     } else if cp >= u32(0x430) && cp <= u32(0x44F) {
-        out.push(cp - u32(32))
+        out.push(cp - 32)
     } else if cp >= u32(0x450) && cp <= u32(0x45F) {
-        out.push(cp - u32(80))
+        out.push(cp - 80)
     } else {
         out.push(cp)
     }
@@ -112,7 +114,7 @@ fn push_upper_cps(mut out: [..]u32, cp: u32) {
 
 fn cps_of(s: string) -> [..]u32 {
     b := []u8(s)
-    mut out := [..]u32{}
+    mut out := list()
     mut i := 0
     for _ in 0..b.len {
         if i < 0 || i >= b.len {
@@ -127,9 +129,9 @@ fn cps_of(s: string) -> [..]u32 {
             }
             out.push(d.cp)
         } else {
-            out.push(u32(0xDC00) + u32(b[i]))
+            out.push(0xDC00 + u32(b[i]))
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return out
 }
@@ -143,7 +145,7 @@ fn cps_to_string(cps: []u32) -> string {
 }
 
 fn upper_cps(cps: []u32) -> [..]u32 {
-    mut out := [..]u32{}
+    mut out := list()
     for i in 0..cps.len {
         push_upper_cps(mut out, cps[i])
     }
@@ -216,7 +218,7 @@ fn cmp_cps(a: []u32, b: []u32) -> int {
 }
 
 fn cps_slice(cps: []u32, lo: int, hi: int) -> [..]u32 {
-    mut out := [..]u32{}
+    mut out := list()
     mut lo2 := lo
     if lo2 < 0 {
         lo2 = 0
@@ -238,20 +240,20 @@ fn cps_slice(cps: []u32, lo: int, hi: int) -> [..]u32 {
 }
 
 fn cps_pad_right(cps: []u32, width: int) -> [..]u32 {
-    mut out := [..]u32{}
+    mut out := list()
     for i in 0..cps.len {
         out.push(cps[i])
     }
     mut k := out.len
     for k < width {
-        out.push(u32(32))
+        out.push(32)
         k += 1
     }
     return out
 }
 
 fn cps_concat(a: []u32, b: []u32) -> [..]u32 {
-    mut out := [..]u32{}
+    mut out := list()
     for i in 0..a.len {
         out.push(a[i])
     }
@@ -276,14 +278,14 @@ fn invalid83(cp: u32) -> bool {
         return true
     }
     return cp == u32(34) || cp == u32(42) || cp == u32(43) || cp == u32(44) ||
-        cp == u32(47) || cp == u32(58) || cp == u32(59) || cp == u32(60) ||
-        cp == u32(61) || cp == u32(62) || cp == u32(63) || cp == u32(91) ||
-        cp == u32(92) || cp == u32(93) || cp == u32(124) || cp == u32(46) ||
-        cp == u32(32)
+    cp == u32(47) || cp == u32(58) || cp == u32(59) || cp == u32(60) ||
+    cp == u32(61) || cp == u32(62) || cp == u32(63) || cp == u32(91) ||
+    cp == u32(92) || cp == u32(93) || cp == u32(124) || cp == u32(46) ||
+    cp == u32(32)
 }
 
 fn clean_cps(cps: []u32) -> [..]u32 {
-    mut out := [..]u32{}
+    mut out := list()
     for i in 0..cps.len {
         if !invalid83(cps[i]) {
             out.push(cps[i])
@@ -344,7 +346,7 @@ fn path_valid_utf8(s: string) -> bool {
         if step < 1 || step > 4 {
             step = 1
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return i >= b.len
 }
@@ -373,28 +375,32 @@ fn errno_text_io(path: string) -> string {
 
 fn errno_text(path: string, e: fs.Error) -> string {
     switch e.clone() {
-        case fs.Error.NotFound(_):
+        case .NotFound(_):
             return "[Errno 2] No such file or directory: {py_repr(path)}"
-        case fs.Error.PermissionDenied(_):
+        case .PermissionDenied(_):
             return "[Errno 13] Permission denied: {py_repr(path)}"
-        case fs.Error.Io(_):
+        case .Io(_):
             return errno_text_io(path.clone())
+        case .Exists(_):
+            return "[Errno 17] File exists: {py_repr(path)}"
     }
 }
 
 fn err_text_for_list_root(srcdir: string, e: fs.Error) -> string {
     switch e.clone() {
-        case fs.Error.PermissionDenied(_):
+        case .PermissionDenied(_):
             return "[Errno 13] Permission denied: {py_repr(srcdir)}"
-        case fs.Error.NotFound(_):
+        case .NotFound(_):
             return "not a directory: {disp(srcdir)}"
-        case fs.Error.Io(_):
+        case .Io(_):
+            return "not a directory: {disp(srcdir)}"
+        case .Exists(_):
             return "not a directory: {disp(srcdir)}"
     }
 }
 
 fn sort_entry_indices(entries: [..]fs.DirEntry) -> [..]int {
-    mut out := [..]int{}
+    mut out := list()
     for i in 0..entries.len {
         out.push(i)
     }
@@ -424,22 +430,22 @@ fn sort_entry_indices(entries: [..]fs.DirEntry) -> [..]int {
     return out
 }
 
-fn scan_tree(srcdir: string, mut dirs: [..]DirRec,
-        mut files: [..]FileRec) -> Result[void, Fail] {
+fn scan_tree(srcdir: string, mut dirs: [..]DirRec
+    mut files: [..]FileRec) -> Result[void, Fail] {
     switch fs.list(srcdir.clone()) {
         case Ok(_):
         case Err(e):
             return Err(fail(err_text_for_list_root(srcdir.clone(), e.clone())))
     }
     dirs.push(DirRec{name: "", parent: -1, rel: "", cluster: 0,
-        nclusters: 0, children: [..]ChildEnt{}})
+        nclusters: 0, children: list()})
     _ := walk(mut dirs, mut files, srcdir.clone(), 0, "")?
     return
 }
 
-fn walk(mut dirs: [..]DirRec, mut files: [..]FileRec, path: string,
-        dir_idx: int, rel: string) -> Result[void, Fail] {
-    mut entries := [..]fs.DirEntry{}
+fn walk(mut dirs: [..]DirRec, mut files: [..]FileRec, path: string
+    dir_idx: int, rel: string) -> Result[void, Fail] {
+    mut entries := list()
     switch fs.list(path.clone()) {
         case Ok(v):
             entries = v.clone()
@@ -467,7 +473,7 @@ fn walk(mut dirs: [..]DirRec, mut files: [..]FileRec, path: string,
             child_idx := dirs.len
             dirs.push(DirRec{name: name.clone(), parent: dir_idx,
                 rel: child_rel.clone(), cluster: 0, nclusters: 0,
-                children: [..]ChildEnt{}})
+                children: list()})
             if dir_idx >= 0 && dir_idx < dirs.len {
                 mut kids := dirs[dir_idx].children.clone()
                 kids.push(ChildEnt{kind: 0, idx: child_idx})
@@ -524,7 +530,7 @@ fn child_cluster(dirs: []DirRec, files: []FileRec, ent: ChildEnt) -> int {
 }
 
 fn encode_ascii_cps(cps: []u32) -> Result[[..]u8, BuildFail] {
-    mut out := [..]u8{}
+    mut out := list()
     for i in 0..cps.len {
         cp := cps[i]
         if cp >= u32(128) {
@@ -548,16 +554,16 @@ fn short_name(name: string, mut used: [..]string) -> Result[ShortName, BuildFail
     upper := upper_cps(orig.clone())
     dot := cps_last_dot(upper.clone())
     mut base := upper.clone()
-    mut ext := [..]u32{}
+    mut ext := list()
     if dot >= 0 {
         base = cps_slice(upper.clone(), 0, dot)
-        ext = cps_slice(upper.clone(), dot.sat_add(1), upper.len)
+        ext = cps_slice(upper.clone(), math.sat_add(dot, 1), upper.len)
     }
     valid_base := clean_cps(base.clone())
     valid_ext := clean_cps(ext.clone())
     fits := valid_base.len > 0 && valid_base.len <= 8 && valid_ext.len <= 3 &&
-        cps_eq(valid_base.clone(), base.clone()) &&
-        cps_eq(valid_ext.clone(), ext.clone()) && cps_eq(orig.clone(), upper.clone())
+    cps_eq(valid_base.clone(), base.clone()) &&
+    cps_eq(valid_ext.clone(), ext.clone()) && cps_eq(orig.clone(), upper.clone())
     if fits {
         cand_cps := cps_concat(cps_pad_right(valid_base.clone(), 8),
             cps_pad_right(valid_ext.clone(), 3))
@@ -570,7 +576,7 @@ fn short_name(name: string, mut used: [..]string) -> Result[ShortName, BuildFail
     }
     mut stem := valid_base.clone()
     if stem.len == 0 {
-        stem.push(u32(95))
+        stem.push(95)
     }
     mut n := 1
     for _ in 0..999999 {
@@ -600,15 +606,15 @@ fn short_name(name: string, mut used: [..]string) -> Result[ShortName, BuildFail
 }
 
 fn utf16_units(cps: []u32) -> [..]u32 {
-    mut out := [..]u32{}
+    mut out := list()
     for i in 0..cps.len {
         cp := cps[i]
         if cp < u32(0x10000) {
             out.push(cp)
         } else {
             v := cp - u32(0x10000)
-            out.push(u32(0xD800) + (v >> 10))
-            out.push(u32(0xDC00) + (v & u32(0x3FF)))
+            out.push(0xD800 + (v >> 10))
+            out.push(0xDC00 + (v & 0x3FF))
         }
     }
     return out
@@ -616,14 +622,14 @@ fn utf16_units(cps: []u32) -> [..]u32 {
 
 fn lfn_entry_count(cps: []u32) -> int {
     units := utf16_units(cps)
-    return (units.len.sat_add(13)) / 13
+    return (math.sat_add(units.len, 13)) / 13
 }
 
 fn lfn_checksum(short_name: []u8) -> int {
-    mut total := u64(0)
+    mut total := 0
     for i in 0..short_name.len {
         by := u64(short_name[i])
-        total = (((total & u64(1)) << 7).sat_add(total >> 1).sat_add(by)) & u64(0xFF)
+        total = (math.sat_add(math.sat_add(((total & u64(1)) << 7), total >> 1), by)) & 0xFF
     }
     return to_int(total)
 }
@@ -638,7 +644,7 @@ fn put_byte(mut b: [..]u8, off: int, v: u8) {
 fn put_bytes_at(mut dst: [..]u8, off: int, data: []u8) {
     mut i := 0
     for i < data.len {
-        idx := off.sat_add(i)
+        idx := math.sat_add(off, i)
         if idx >= 0 && idx < dst.len && i >= 0 && i < data.len {
             dst[idx] = data[i]
         }
@@ -653,12 +659,12 @@ fn append_bytes(mut out: [..]u8, data: []u8) {
 }
 
 fn zeros_vec(n: int) -> [..]u8 {
-    mut out := [..]u8{}
+    mut out := list()
     if n <= 0 {
         return out
     }
     for _ in 0..n {
-        out.push(u8(0))
+        out.push(0)
     }
     return out
 }
@@ -666,63 +672,63 @@ fn zeros_vec(n: int) -> [..]u8 {
 fn lfn_entries(name: string, short_name: []u8) -> Result[[..][..]u8, BuildFail] {
     checksum := lfn_checksum(short_name)
     mut units := utf16_units(cps_of(name))
-    units.push(u32(0))
+    units.push(0)
     for _ in 0..13 {
         if units.len % 13 == 0 {
             break
         }
-        units.push(u32(0xFFFF))
+        units.push(0xFFFF)
     }
     chunks := units.len / 13
     if chunks > 20 {
         return Err(bfail("long name too long for VFAT: {py_repr(name)}"))
     }
-    mut entries := [..][..]u8{}
+    mut entries := list()
     for ci in 0..chunks {
         mut e := zeros_vec(32)
-        mut seq := ci.sat_add(1)
-        if ci.sat_add(1) == chunks {
-            seq = seq.sat_add(64)
+        mut seq := math.sat_add(ci, 1)
+        if math.sat_add(ci, 1) == chunks {
+            seq = math.sat_add(seq, 64)
         }
         put_byte(mut e, 0, u8_of(len_u64(seq)))
         mut k := 0
         for k < 5 {
-            mut u := u32(0)
-            ui := ci.sat_mul(13).sat_add(k)
+            mut u := 0
+            ui := math.sat_add(math.sat_mul(ci, 13), k)
             if ui >= 0 && ui < units.len {
                 u = units[ui]
             }
-            put_byte(mut e, 1.sat_add(k.sat_mul(2)), u8_of(u64(u) & u64(0xFF)))
-            put_byte(mut e, 2.sat_add(k.sat_mul(2)), u8_of((u64(u) >> 8) & u64(0xFF)))
+            put_byte(mut e, math.sat_add(1, math.sat_mul(k, 2)), u8_of(u64(u) & 0xFF))
+            put_byte(mut e, math.sat_add(2, math.sat_mul(k, 2)), u8_of((u64(u) >> 8) & 0xFF))
             k += 1
         }
-        put_byte(mut e, 11, u8(15))
+        put_byte(mut e, 11, 15)
         put_byte(mut e, 13, u8_of(len_u64(checksum)))
         mut k2 := 0
         for k2 < 6 {
-            mut u := u32(0)
-            ui := ci.sat_mul(13).sat_add(5).sat_add(k2)
+            mut u := 0
+            ui := math.sat_add(math.sat_add(math.sat_mul(ci, 13), 5), k2)
             if ui >= 0 && ui < units.len {
                 u = units[ui]
             }
-            put_byte(mut e, 14.sat_add(k2.sat_mul(2)), u8_of(u64(u) & u64(0xFF)))
-            put_byte(mut e, 15.sat_add(k2.sat_mul(2)), u8_of((u64(u) >> 8) & u64(0xFF)))
+            put_byte(mut e, math.sat_add(14, math.sat_mul(k2, 2)), u8_of(u64(u) & 0xFF))
+            put_byte(mut e, math.sat_add(15, math.sat_mul(k2, 2)), u8_of((u64(u) >> 8) & 0xFF))
             k2 += 1
         }
         mut k3 := 0
         for k3 < 2 {
-            mut u := u32(0)
-            ui := ci.sat_mul(13).sat_add(11).sat_add(k3)
+            mut u := 0
+            ui := math.sat_add(math.sat_add(math.sat_mul(ci, 13), 11), k3)
             if ui >= 0 && ui < units.len {
                 u = units[ui]
             }
-            put_byte(mut e, 28.sat_add(k3.sat_mul(2)), u8_of(u64(u) & u64(0xFF)))
-            put_byte(mut e, 29.sat_add(k3.sat_mul(2)), u8_of((u64(u) >> 8) & u64(0xFF)))
+            put_byte(mut e, math.sat_add(28, math.sat_mul(k3, 2)), u8_of(u64(u) & 0xFF))
+            put_byte(mut e, math.sat_add(29, math.sat_mul(k3, 2)), u8_of((u64(u) >> 8) & 0xFF))
             k3 += 1
         }
         entries.push(e.clone())
     }
-    mut rev := [..][..]u8{}
+    mut rev := list()
     mut ri := 0
     for ri < entries.len {
         rev.push(entries[entries.len - 1 - ri].clone())
@@ -733,13 +739,13 @@ fn lfn_entries(name: string, short_name: []u8) -> Result[[..][..]u8, BuildFail] 
 
 fn label11_bytes(label_s: string) -> [..]u8 {
     cps := cps_slice(cps_pad_right(cps_of(label_s), 11), 0, 11)
-    mut out := [..]u8{}
+    mut out := list()
     for i in 0..cps.len {
         cp := cps[i]
         if cp < u32(128) {
             out.push(u8_of(u64(cp)))
         } else {
-            out.push(u8(63))
+            out.push(63)
         }
     }
     return out
@@ -762,8 +768,8 @@ fn dos_pair(epoch: Bound) -> Result[D2, BuildFail] {
             if y > 2107 {
                 y = 2107
             }
-            date := (y.sat_sub(1980).sat_mul(512)).sat_add(c.mon.sat_mul(32)).sat_add(c.day)
-            dtime := (c.hour.sat_mul(2048)).sat_add(c.min.sat_mul(32)).sat_add(c.sec / 2)
+            date := math.sat_add(math.sat_add((math.sat_mul(math.sat_sub(y, 1980), 512)), math.sat_mul(c.mon, 32)), c.day)
+            dtime := math.sat_add(math.sat_add((math.sat_mul(c.hour, 2048)), math.sat_mul(c.min, 32)), c.sec / 2)
             return D2{date: date, dtime: dtime}
     }
 }
@@ -774,7 +780,7 @@ struct D2 {
 }
 
 fn rotr32(x: u64, n: int) -> u64 {
-    mask := u64(0xFFFFFFFF)
+    mask := 0xFFFFFFFF
     v := x & mask
     if n == 2 {
         return ((v >> 2) | ((v << 30) & mask)) & mask
@@ -817,203 +823,203 @@ fn rotr32(x: u64, n: int) -> u64 {
 
 fn k_at(i: int) -> u64 {
     if i == 0 {
-        return u64(0x428A2F98)
+        return 0x428A2F98
     }
     if i == 1 {
-        return u64(0x71374491)
+        return 0x71374491
     }
     if i == 2 {
-        return u64(0xB5C0FBCF)
+        return 0xB5C0FBCF
     }
     if i == 3 {
-        return u64(0xE9B5DBA5)
+        return 0xE9B5DBA5
     }
     if i == 4 {
-        return u64(0x3956C25B)
+        return 0x3956C25B
     }
     if i == 5 {
-        return u64(0x59F111F1)
+        return 0x59F111F1
     }
     if i == 6 {
-        return u64(0x923F82A4)
+        return 0x923F82A4
     }
     if i == 7 {
-        return u64(0xAB1C5ED5)
+        return 0xAB1C5ED5
     }
     if i == 8 {
-        return u64(0xD807AA98)
+        return 0xD807AA98
     }
     if i == 9 {
-        return u64(0x12835B01)
+        return 0x12835B01
     }
     if i == 10 {
-        return u64(0x243185BE)
+        return 0x243185BE
     }
     if i == 11 {
-        return u64(0x550C7DC3)
+        return 0x550C7DC3
     }
     if i == 12 {
-        return u64(0x72BE5D74)
+        return 0x72BE5D74
     }
     if i == 13 {
-        return u64(0x80DEB1FE)
+        return 0x80DEB1FE
     }
     if i == 14 {
-        return u64(0x9BDC06A7)
+        return 0x9BDC06A7
     }
     if i == 15 {
-        return u64(0xC19BF174)
+        return 0xC19BF174
     }
     if i == 16 {
-        return u64(0xE49B69C1)
+        return 0xE49B69C1
     }
     if i == 17 {
-        return u64(0xEFBE4786)
+        return 0xEFBE4786
     }
     if i == 18 {
-        return u64(0x0FC19DC6)
+        return 0x0FC19DC6
     }
     if i == 19 {
-        return u64(0x240CA1CC)
+        return 0x240CA1CC
     }
     if i == 20 {
-        return u64(0x2DE92C6F)
+        return 0x2DE92C6F
     }
     if i == 21 {
-        return u64(0x4A7484AA)
+        return 0x4A7484AA
     }
     if i == 22 {
-        return u64(0x5CB0A9DC)
+        return 0x5CB0A9DC
     }
     if i == 23 {
-        return u64(0x76F988DA)
+        return 0x76F988DA
     }
     if i == 24 {
-        return u64(0x983E5152)
+        return 0x983E5152
     }
     if i == 25 {
-        return u64(0xA831C66D)
+        return 0xA831C66D
     }
     if i == 26 {
-        return u64(0xB00327C8)
+        return 0xB00327C8
     }
     if i == 27 {
-        return u64(0xBF597FC7)
+        return 0xBF597FC7
     }
     if i == 28 {
-        return u64(0xC6E00BF3)
+        return 0xC6E00BF3
     }
     if i == 29 {
-        return u64(0xD5A79147)
+        return 0xD5A79147
     }
     if i == 30 {
-        return u64(0x06CA6351)
+        return 0x06CA6351
     }
     if i == 31 {
-        return u64(0x14292967)
+        return 0x14292967
     }
     if i == 32 {
-        return u64(0x27B70A85)
+        return 0x27B70A85
     }
     if i == 33 {
-        return u64(0x2E1B2138)
+        return 0x2E1B2138
     }
     if i == 34 {
-        return u64(0x4D2C6DFC)
+        return 0x4D2C6DFC
     }
     if i == 35 {
-        return u64(0x53380D13)
+        return 0x53380D13
     }
     if i == 36 {
-        return u64(0x650A7354)
+        return 0x650A7354
     }
     if i == 37 {
-        return u64(0x766A0ABB)
+        return 0x766A0ABB
     }
     if i == 38 {
-        return u64(0x81C2C92E)
+        return 0x81C2C92E
     }
     if i == 39 {
-        return u64(0x92722C85)
+        return 0x92722C85
     }
     if i == 40 {
-        return u64(0xA2BFE8A1)
+        return 0xA2BFE8A1
     }
     if i == 41 {
-        return u64(0xA81A664B)
+        return 0xA81A664B
     }
     if i == 42 {
-        return u64(0xC24B8B70)
+        return 0xC24B8B70
     }
     if i == 43 {
-        return u64(0xC76C51A3)
+        return 0xC76C51A3
     }
     if i == 44 {
-        return u64(0xD192E819)
+        return 0xD192E819
     }
     if i == 45 {
-        return u64(0xD6990624)
+        return 0xD6990624
     }
     if i == 46 {
-        return u64(0xF40E3585)
+        return 0xF40E3585
     }
     if i == 47 {
-        return u64(0x106AA070)
+        return 0x106AA070
     }
     if i == 48 {
-        return u64(0x19A4C116)
+        return 0x19A4C116
     }
     if i == 49 {
-        return u64(0x1E376C08)
+        return 0x1E376C08
     }
     if i == 50 {
-        return u64(0x2748774C)
+        return 0x2748774C
     }
     if i == 51 {
-        return u64(0x34B0BCB5)
+        return 0x34B0BCB5
     }
     if i == 52 {
-        return u64(0x391C0CB3)
+        return 0x391C0CB3
     }
     if i == 53 {
-        return u64(0x4ED8AA4A)
+        return 0x4ED8AA4A
     }
     if i == 54 {
-        return u64(0x5B9CCA4F)
+        return 0x5B9CCA4F
     }
     if i == 55 {
-        return u64(0x682E6FF3)
+        return 0x682E6FF3
     }
     if i == 56 {
-        return u64(0x748F82EE)
+        return 0x748F82EE
     }
     if i == 57 {
-        return u64(0x78A5636F)
+        return 0x78A5636F
     }
     if i == 58 {
-        return u64(0x84C87814)
+        return 0x84C87814
     }
     if i == 59 {
-        return u64(0x8CC70208)
+        return 0x8CC70208
     }
     if i == 60 {
-        return u64(0x90BEFFFA)
+        return 0x90BEFFFA
     }
     if i == 61 {
-        return u64(0xA4506CEB)
+        return 0xA4506CEB
     }
     if i == 62 {
-        return u64(0xBEF9A3F7)
+        return 0xBEF9A3F7
     }
     if i == 63 {
-        return u64(0xC67178F2)
+        return 0xC67178F2
     }
-    return u64(0)
+    return 0
 }
 
 fn w_at(w: []u64, idx: int) -> u64 {
     if idx < 0 || idx >= w.len {
-        return u64(0)
+        return 0
     }
     return w[idx]
 }
@@ -1026,25 +1032,25 @@ fn w_set(mut w: [..]u64, idx: int, v: u64) {
 }
 
 fn sha_block(msg: []u8, blk: int, mut hs: [..]u64) {
-    mask := u64(0xFFFFFFFF)
-    mut w := [..]u64{}
+    mask := 0xFFFFFFFF
+    mut w := list()
     for _ in 0..64 {
-        w.push(u64(0))
+        w.push(0)
     }
     for i in 0..16 {
-        off := blk.sat_mul(64).sat_add(i.sat_mul(4))
+        off := math.sat_add(math.sat_mul(blk, 64), math.sat_mul(i, 4))
         b0 := byte_at(msg, len_u64(off))
-        b1 := byte_at(msg, len_u64(off.sat_add(1)))
-        b2 := byte_at(msg, len_u64(off.sat_add(2)))
-        b3 := byte_at(msg, len_u64(off.sat_add(3)))
+        b1 := byte_at(msg, len_u64(math.sat_add(off, 1)))
+        b2 := byte_at(msg, len_u64(math.sat_add(off, 2)))
+        b3 := byte_at(msg, len_u64(math.sat_add(off, 3)))
         w_set(mut w, i, ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3) & mask)
     }
     for t in 16..64 {
-        x15 := w_at(w, t.sat_sub(15))
-        x2 := w_at(w, t.sat_sub(2))
+        x15 := w_at(w, math.sat_sub(t, 15))
+        x2 := w_at(w, math.sat_sub(t, 2))
         s0 := rotr32(x15, 7) ^ rotr32(x15, 18) ^ (x15 >> 3)
         s1 := rotr32(x2, 17) ^ rotr32(x2, 19) ^ (x2 >> 10)
-        v := (s1.sat_add(w_at(w, t.sat_sub(7))).sat_add(s0).sat_add(w_at(w, t.sat_sub(16)))) & mask
+        v := (math.sat_add(math.sat_add(math.sat_add(s1, w_at(w, math.sat_sub(t, 7))), s0), w_at(w, math.sat_sub(t, 16)))) & mask
         w_set(mut w, t, v)
     }
     mut a := u64_at(hs.clone(), 0)
@@ -1059,82 +1065,82 @@ fn sha_block(msg: []u8, blk: int, mut hs: [..]u64) {
         s1 := rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)
         note := (mask ^ e) & mask
         ch := (e & f) ^ (note & g)
-        t1 := (h.sat_add(s1).sat_add(ch).sat_add(k_at(t)).sat_add(w_at(w, t))) & mask
+        t1 := (math.sat_add(math.sat_add(math.sat_add(math.sat_add(h, s1), ch), k_at(t)), w_at(w, t))) & mask
         s0 := rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)
         maj := (a & b) ^ (a & c) ^ (b & c)
-        t2 := (s0.sat_add(maj)) & mask
+        t2 := (math.sat_add(s0, maj)) & mask
         h = g
         g = f
         f = e
-        e = (d.sat_add(t1)) & mask
+        e = (math.sat_add(d, t1)) & mask
         d = c
         c = b
         b = a
-        a = (t1.sat_add(t2)) & mask
+        a = (math.sat_add(t1, t2)) & mask
     }
-    set_u64(mut hs, 0, (u64_at(hs.clone(), 0).sat_add(a)) & mask)
-    set_u64(mut hs, 1, (u64_at(hs.clone(), 1).sat_add(b)) & mask)
-    set_u64(mut hs, 2, (u64_at(hs.clone(), 2).sat_add(c)) & mask)
-    set_u64(mut hs, 3, (u64_at(hs.clone(), 3).sat_add(d)) & mask)
-    set_u64(mut hs, 4, (u64_at(hs.clone(), 4).sat_add(e)) & mask)
-    set_u64(mut hs, 5, (u64_at(hs.clone(), 5).sat_add(f)) & mask)
-    set_u64(mut hs, 6, (u64_at(hs.clone(), 6).sat_add(g)) & mask)
-    set_u64(mut hs, 7, (u64_at(hs.clone(), 7).sat_add(h)) & mask)
+    set_u64(mut hs, 0, (math.sat_add(u64_at(hs.clone(), 0), a)) & mask)
+    set_u64(mut hs, 1, (math.sat_add(u64_at(hs.clone(), 1), b)) & mask)
+    set_u64(mut hs, 2, (math.sat_add(u64_at(hs.clone(), 2), c)) & mask)
+    set_u64(mut hs, 3, (math.sat_add(u64_at(hs.clone(), 3), d)) & mask)
+    set_u64(mut hs, 4, (math.sat_add(u64_at(hs.clone(), 4), e)) & mask)
+    set_u64(mut hs, 5, (math.sat_add(u64_at(hs.clone(), 5), f)) & mask)
+    set_u64(mut hs, 6, (math.sat_add(u64_at(hs.clone(), 6), g)) & mask)
+    set_u64(mut hs, 7, (math.sat_add(u64_at(hs.clone(), 7), h)) & mask)
 }
 
 fn sha256(data: []u8) -> [..]u8 {
-    mut msg := [..]u8{}
+    mut msg := list()
     for i in 0..data.len {
         msg.push(data[i])
     }
-    bitlen := len_u64(data.len).sat_mul(u64(8))
-    msg.push(u8(128))
+    bitlen := math.sat_mul(len_u64(data.len), u64(8))
+    msg.push(128)
     for _ in 0..128 {
         if msg.len % 64 == 56 {
             break
         }
-        msg.push(u8(0))
+        msg.push(0)
     }
-    msg.push(u8_of((bitlen >> 56) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 48) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 40) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 32) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 24) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 16) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 8) & u64(0xFF)))
-    msg.push(u8_of(bitlen & u64(0xFF)))
-    mut hs := [..]u64{}
-    hs.push(u64(0x6A09E667))
-    hs.push(u64(0xBB67AE85))
-    hs.push(u64(0x3C6EF372))
-    hs.push(u64(0xA54FF53A))
-    hs.push(u64(0x510E527F))
-    hs.push(u64(0x9B05688C))
-    hs.push(u64(0x1F83D9AB))
-    hs.push(u64(0x5BE0CD19))
+    msg.push(u8_of((bitlen >> 56) & 0xFF))
+    msg.push(u8_of((bitlen >> 48) & 0xFF))
+    msg.push(u8_of((bitlen >> 40) & 0xFF))
+    msg.push(u8_of((bitlen >> 32) & 0xFF))
+    msg.push(u8_of((bitlen >> 24) & 0xFF))
+    msg.push(u8_of((bitlen >> 16) & 0xFF))
+    msg.push(u8_of((bitlen >> 8) & 0xFF))
+    msg.push(u8_of(bitlen & 0xFF))
+    mut hs := list()
+    hs.push(0x6A09E667)
+    hs.push(0xBB67AE85)
+    hs.push(0x3C6EF372)
+    hs.push(0xA54FF53A)
+    hs.push(0x510E527F)
+    hs.push(0x9B05688C)
+    hs.push(0x1F83D9AB)
+    hs.push(0x5BE0CD19)
     blocks := msg.len / 64
     for blk in 0..blocks {
         sha_block(msg.clone(), blk, mut hs)
     }
-    mut out := [..]u8{}
+    mut out := list()
     for hi in 0..hs.len {
         v := u64_at(hs.clone(), hi)
-        out.push(u8_of((v >> 24) & u64(0xFF)))
-        out.push(u8_of((v >> 16) & u64(0xFF)))
-        out.push(u8_of((v >> 8) & u64(0xFF)))
-        out.push(u8_of(v & u64(0xFF)))
+        out.push(u8_of((v >> 24) & 0xFF))
+        out.push(u8_of((v >> 16) & 0xFF))
+        out.push(u8_of((v >> 8) & 0xFF))
+        out.push(u8_of(v & 0xFF))
     }
     return out
 }
 
 fn crc32_of(data: []u8) -> u64 {
-    mask := u64(0xFFFFFFFF)
+    mask := 0xFFFFFFFF
     mut crc := mask
     for i in 0..data.len {
         crc = (crc ^ byte_at(data, len_u64(i))) & mask
         for _ in 0..8 {
             if (crc & u64(1)) == u64(1) {
-                crc = ((crc >> 1) ^ u64(0xEDB88320)) & mask
+                crc = ((crc >> 1) ^ 0xEDB88320) & mask
             } else {
                 crc = (crc >> 1) & mask
             }
@@ -1148,23 +1154,23 @@ fn det_guid_le(seed: string) -> [..]u8 {
     sb.write("ravynos-image:")
     sb.write(seed.clone())
     digest := sha256(owned_bytes(sb.finish()))
-    mut d := [..]u8{}
+    mut d := list()
     for i in 0..16 {
         d.push(u8_of(byte_at(digest, len_u64(i))))
     }
-    b6 := byte_at(d, u64(6))
-    b8 := byte_at(d, u64(8))
-    put_byte(mut d, 6, u8_of((b6 & u64(15)) | u64(64)))
-    put_byte(mut d, 8, u8_of((b8 & u64(63)) | u64(128)))
-    mut out := [..]u8{}
-    out.push(u8_of(byte_at(d, u64(3))))
-    out.push(u8_of(byte_at(d, u64(2))))
-    out.push(u8_of(byte_at(d, u64(1))))
-    out.push(u8_of(byte_at(d, u64(0))))
-    out.push(u8_of(byte_at(d, u64(5))))
-    out.push(u8_of(byte_at(d, u64(4))))
-    out.push(u8_of(byte_at(d, u64(7))))
-    out.push(u8_of(byte_at(d, u64(6))))
+    b6 := byte_at(d, 6)
+    b8 := byte_at(d, 8)
+    put_byte(mut d, 6, u8_of((b6 & 15) | 64))
+    put_byte(mut d, 8, u8_of((b8 & 63) | 128))
+    mut out := list()
+    out.push(u8_of(byte_at(d, 3)))
+    out.push(u8_of(byte_at(d, 2)))
+    out.push(u8_of(byte_at(d, 1)))
+    out.push(u8_of(byte_at(d, 0)))
+    out.push(u8_of(byte_at(d, 5)))
+    out.push(u8_of(byte_at(d, 4)))
+    out.push(u8_of(byte_at(d, 7)))
+    out.push(u8_of(byte_at(d, 6)))
     for i in 8..16 {
         out.push(u8_of(byte_at(d, len_u64(i))))
     }
@@ -1172,23 +1178,23 @@ fn det_guid_le(seed: string) -> [..]u8 {
 }
 
 fn esp_guid_le() -> [..]u8 {
-    mut out := [..]u8{}
-    out.push(u8(0x28))
-    out.push(u8(0x73))
-    out.push(u8(0x2A))
-    out.push(u8(0xC1))
-    out.push(u8(0x1F))
-    out.push(u8(0xF8))
-    out.push(u8(0xD2))
-    out.push(u8(0x11))
-    out.push(u8(0xBA))
-    out.push(u8(0x4B))
-    out.push(u8(0x00))
-    out.push(u8(0xA0))
-    out.push(u8(0xC9))
-    out.push(u8(0x3E))
-    out.push(u8(0xC9))
-    out.push(u8(0x3B))
+    mut out := list()
+    out.push(0x28)
+    out.push(0x73)
+    out.push(0x2A)
+    out.push(0xC1)
+    out.push(0x1F)
+    out.push(0xF8)
+    out.push(0xD2)
+    out.push(0x11)
+    out.push(0xBA)
+    out.push(0x4B)
+    out.push(0x00)
+    out.push(0xA0)
+    out.push(0xC9)
+    out.push(0x3E)
+    out.push(0xC9)
+    out.push(0x3B)
     return out
 }
 
@@ -1197,7 +1203,7 @@ fn serial_bytes(label_s: string) -> [..]u8 {
     sb.write("ravynos-fat:")
     sb.write(label_s.clone())
     digest := sha256(owned_bytes(sb.finish()))
-    mut out := [..]u8{}
+    mut out := list()
     for i in 0..4 {
         out.push(u8_of(byte_at(digest, len_u64(i))))
     }
@@ -1205,26 +1211,26 @@ fn serial_bytes(label_s: string) -> [..]u8 {
 }
 
 fn put_le16(mut dst: [..]u8, off: int, v: u64) {
-    put_byte(mut dst, off, u8_of(v & u64(0xFF)))
-    put_byte(mut dst, off.sat_add(1), u8_of((v >> 8) & u64(0xFF)))
+    put_byte(mut dst, off, u8_of(v & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 1), u8_of((v >> 8) & 0xFF))
 }
 
 fn put_le32(mut dst: [..]u8, off: int, v: u64) {
-    put_byte(mut dst, off, u8_of(v & u64(0xFF)))
-    put_byte(mut dst, off.sat_add(1), u8_of((v >> 8) & u64(0xFF)))
-    put_byte(mut dst, off.sat_add(2), u8_of((v >> 16) & u64(0xFF)))
-    put_byte(mut dst, off.sat_add(3), u8_of((v >> 24) & u64(0xFF)))
+    put_byte(mut dst, off, u8_of(v & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 1), u8_of((v >> 8) & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 2), u8_of((v >> 16) & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 3), u8_of((v >> 24) & 0xFF))
 }
 
 fn put_le64(mut dst: [..]u8, off: int, v: u64) {
-    put_byte(mut dst, off, u8_of(v & u64(0xFF)))
-    put_byte(mut dst, off.sat_add(1), u8_of((v >> 8) & u64(0xFF)))
-    put_byte(mut dst, off.sat_add(2), u8_of((v >> 16) & u64(0xFF)))
-    put_byte(mut dst, off.sat_add(3), u8_of((v >> 24) & u64(0xFF)))
-    put_byte(mut dst, off.sat_add(4), u8_of((v >> 32) & u64(0xFF)))
-    put_byte(mut dst, off.sat_add(5), u8_of((v >> 40) & u64(0xFF)))
-    put_byte(mut dst, off.sat_add(6), u8_of((v >> 48) & u64(0xFF)))
-    put_byte(mut dst, off.sat_add(7), u8_of((v >> 56) & u64(0xFF)))
+    put_byte(mut dst, off, u8_of(v & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 1), u8_of((v >> 8) & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 2), u8_of((v >> 16) & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 3), u8_of((v >> 24) & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 4), u8_of((v >> 32) & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 5), u8_of((v >> 40) & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 6), u8_of((v >> 48) & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 7), u8_of((v >> 56) & 0xFF))
 }
 
 fn check_q(v: int) -> Result[u64, BuildFail] {
@@ -1238,14 +1244,14 @@ fn sectors_for_int(nbytes: int, unit: int) -> int {
     if unit <= 0 {
         return 0
     }
-    return nbytes.sat_add(unit.sat_sub(1)) / unit
+    return math.sat_add(nbytes, math.sat_sub(unit, 1)) / unit
 }
 
 fn fat16_geometry(total: int, spc: int) -> Geom {
     root_sectors := 32
     mut spf := 1
     for _ in 0..64 {
-        data_sec := total.sat_sub(1).sat_sub(spf.sat_mul(2)).sat_sub(root_sectors)
+        data_sec := math.sat_sub(math.sat_sub(math.sat_sub(total, 1), math.sat_mul(spf, 2)), root_sectors)
         if data_sec <= 0 {
             return Geom{spf: spf, clusters: 0}
         }
@@ -1253,7 +1259,7 @@ fn fat16_geometry(total: int, spc: int) -> Geom {
         if spc > 0 {
             clusters = data_sec / spc
         }
-        needed := sectors_for_int(clusters.sat_add(2).sat_mul(2), 512)
+        needed := sectors_for_int(math.sat_mul(math.sat_add(clusters, 2), 2), 512)
         if needed == spf {
             return Geom{spf: spf, clusters: clusters}
         }
@@ -1294,32 +1300,32 @@ fn set_u64(mut xs: [..]u64, idx: int, v: u64) {
     xs[idx] = v
 }
 
-fn alloc_clusters(mut fat: [..]u64, next: int, n: int,
-        clusters: int) -> Result[AllocRes, BuildFail] {
+fn alloc_clusters(mut fat: [..]u64, next: int, n: int
+    clusters: int) -> Result[AllocRes, BuildFail] {
     if n == 0 {
         return AllocRes{first: 0, next: next}
     }
     first := next
-    if first.sat_add(n).sat_sub(1) > clusters.sat_add(1) {
+    if math.sat_sub(math.sat_add(first, n), 1) > math.sat_add(clusters, 1) {
         return Err(bfail("staged tree does not fit in the image; increase --size-mb"))
     }
     for i in 0..n {
-        cluster := first.sat_add(i)
-        mut val := u64(65535)
-        if i < n.sat_sub(1) {
-            val = len_u64(cluster.sat_add(1))
+        cluster := math.sat_add(first, i)
+        mut val := 65535
+        if i < math.sat_sub(n, 1) {
+            val = len_u64(math.sat_add(cluster, 1))
         }
         set_u64(mut fat, cluster, val)
     }
-    return AllocRes{first: first, next: next.sat_add(n)}
+    return AllocRes{first: first, next: math.sat_add(next, n)}
 }
 
-fn dir_record_bytes(dirs: []DirRec, files: []FileRec, didx: int,
-        is_root: bool) -> Result[int, BuildFail] {
+fn dir_record_bytes(dirs: []DirRec, files: []FileRec, didx: int
+    is_root: bool) -> Result[int, BuildFail] {
     if didx < 0 || didx >= dirs.len {
         return Err(bfail("internal directory index out of range"))
     }
-    mut used := [..]string{}
+    mut used := list()
     mut nbytes := 0
     if !is_root {
         nbytes = 64
@@ -1330,18 +1336,18 @@ fn dir_record_bytes(dirs: []DirRec, files: []FileRec, didx: int,
         name := child_name(dirs, files, ent.clone())
         sn := short_name(name.clone(), mut used)?
         if sn.needs {
-            nbytes = nbytes.sat_add(32.sat_mul(lfn_entry_count(cps_of(name))))
+            nbytes = math.sat_add(nbytes, math.sat_mul(32, lfn_entry_count(cps_of(name))))
         }
-        nbytes = nbytes.sat_add(32)
+        nbytes = math.sat_add(nbytes, 32)
     }
     if is_root {
-        nbytes = nbytes.sat_add(32)
+        nbytes = math.sat_add(nbytes, 32)
     }
     return nbytes
 }
 
-fn dir_entry_bytes(name11: []u8, attr: int, cluster: int, size: u64,
-        date: int, dtime: int) -> Result[[..]u8, BuildFail] {
+fn dir_entry_bytes(name11: []u8, attr: int, cluster: int, size: u64
+    date: int, dtime: int) -> Result[[..]u8, BuildFail] {
     if size > u64(0xFFFFFFFF) {
         return Err(ffail("'I' format requires 0 <= number <= 4294967295"))
     }
@@ -1353,32 +1359,32 @@ fn dir_entry_bytes(name11: []u8, attr: int, cluster: int, size: u64,
     put_le16(mut e, 18, len_u64(date))
     put_le16(mut e, 22, len_u64(dtime))
     put_le16(mut e, 24, len_u64(date))
-    mut cv := u64(0)
+    mut cv := 0
     if cluster > 0 {
         cv = len_u64(cluster)
     }
-    put_le16(mut e, 26, cv & u64(0xFFFF))
+    put_le16(mut e, 26, cv & 0xFFFF)
     put_le32(mut e, 28, size)
     return e
 }
 
-fn dir_entries(dirs: []DirRec, files: []FileRec, didx: int, is_root: bool,
-        epoch: Bound, label_s: string,
-        root_capacity: int) -> Result[[..]u8, BuildFail] {
+fn dir_entries(dirs: []DirRec, files: []FileRec, didx: int, is_root: bool
+    epoch: Bound, label_s: string
+    root_capacity: int) -> Result[[..]u8, BuildFail] {
     if didx < 0 || didx >= dirs.len {
         return Err(bfail("internal directory index out of range"))
     }
     dos := dos_pair(epoch)?
-    mut out := [..]u8{}
-    mut used := [..]string{}
+    mut out := list()
+    mut used := list()
     if is_root {
-        ent := dir_entry_bytes(label11_bytes(label_s.clone()), 8, 0, u64(0),
+        ent := dir_entry_bytes(label11_bytes(label_s.clone()), 8, 0, 0,
             dos.date, dos.dtime)?
         append_bytes(mut out, ent.clone())
     } else {
         node_cluster := dirs[didx].cluster
         dot := dir_entry_bytes(owned_bytes(".          "), 16, node_cluster,
-            u64(0), dos.date, dos.dtime)?
+            0, dos.date, dos.dtime)?
         append_bytes(mut out, dot.clone())
         parent_idx := dirs[didx].parent
         mut parent_cluster := 0
@@ -1386,7 +1392,7 @@ fn dir_entries(dirs: []DirRec, files: []FileRec, didx: int, is_root: bool,
             parent_cluster = dirs[parent_idx].cluster
         }
         dotdot := dir_entry_bytes(owned_bytes("..         "), 16,
-            parent_cluster, u64(0), dos.date, dos.dtime)?
+            parent_cluster, 0, dos.date, dos.dtime)?
         append_bytes(mut out, dotdot.clone())
     }
     kids := dirs[didx].children.clone()
@@ -1402,11 +1408,11 @@ fn dir_entries(dirs: []DirRec, files: []FileRec, didx: int, is_root: bool,
         }
         ccl := child_cluster(dirs, files, ent.clone())
         if ent.kind == 0 {
-            de := dir_entry_bytes(sn.cand.clone(), 16, ccl, u64(0),
+            de := dir_entry_bytes(sn.cand.clone(), 16, ccl, 0,
                 dos.date, dos.dtime)?
             append_bytes(mut out, de.clone())
         } else {
-            mut sz := u64(0)
+            mut sz := 0
             if ent.idx >= 0 && ent.idx < files.len {
                 sz = files[ent.idx].size
             }
@@ -1424,42 +1430,42 @@ fn dir_entries(dirs: []DirRec, files: []FileRec, didx: int, is_root: bool,
 fn boot_sector(part_sectors: int, spc: int, spf: int, label_s: string) -> [..]u8 {
     mut bs := zeros_vec(512)
     mut jmp := [..]u8{}
-    jmp.push(u8(0xEB))
-    jmp.push(u8(0x3C))
-    jmp.push(u8(0x90))
+    jmp.push(0xEB)
+    jmp.push(0x3C)
+    jmp.push(0x90)
     put_bytes_at(mut bs, 0, jmp.clone())
     put_bytes_at(mut bs, 3, owned_bytes("RAVYNOS "))
-    put_le16(mut bs, 11, u64(512))
+    put_le16(mut bs, 11, 512)
     put_byte(mut bs, 13, u8_of(len_u64(spc)))
-    put_le16(mut bs, 14, u64(1))
-    put_byte(mut bs, 16, u8(2))
-    put_le16(mut bs, 17, u64(512))
+    put_le16(mut bs, 14, 1)
+    put_byte(mut bs, 16, 2)
+    put_le16(mut bs, 17, 512)
     if part_sectors < 65536 {
         put_le16(mut bs, 19, len_u64(part_sectors))
     } else {
-        put_le16(mut bs, 19, u64(0))
+        put_le16(mut bs, 19, 0)
         put_le32(mut bs, 32, len_u64(part_sectors))
     }
-    put_byte(mut bs, 21, u8(0xF8))
+    put_byte(mut bs, 21, 0xF8)
     put_le16(mut bs, 22, len_u64(spf))
-    put_le16(mut bs, 24, u64(32))
-    put_le16(mut bs, 26, u64(64))
-    put_le32(mut bs, 28, u64(0))
-    put_byte(mut bs, 36, u8(0x80))
-    put_byte(mut bs, 38, u8(0x29))
+    put_le16(mut bs, 24, 32)
+    put_le16(mut bs, 26, 64)
+    put_le32(mut bs, 28, 0)
+    put_byte(mut bs, 36, 0x80)
+    put_byte(mut bs, 38, 0x29)
     put_bytes_at(mut bs, 39, serial_bytes(label_s.clone()))
     put_bytes_at(mut bs, 43, label11_bytes(label_s.clone()))
     put_bytes_at(mut bs, 54, owned_bytes("FAT16   "))
-    put_byte(mut bs, 62, u8(15))
-    put_byte(mut bs, 63, u8(255))
-    put_byte(mut bs, 510, u8(85))
-    put_byte(mut bs, 511, u8(170))
+    put_byte(mut bs, 62, 15)
+    put_byte(mut bs, 63, 255)
+    put_byte(mut bs, 510, 85)
+    put_byte(mut bs, 511, 170)
     return bs
 }
 
-fn try_volume(mut dirs: [..]DirRec, mut files: [..]FileRec,
-        part_sectors: int, label_orig: string, epoch: Bound,
-        spc_found: bool, spc_val: int) -> Result[AttemptFat, BuildFail] {
+fn try_volume(mut dirs: [..]DirRec, mut files: [..]FileRec
+    part_sectors: int, label_orig: string, epoch: Bound
+    spc_found: bool, spc_val: int) -> Result[AttemptFat, BuildFail] {
     mut spc := 0
     if spc_found {
         spc = spc_val
@@ -1474,7 +1480,7 @@ fn try_volume(mut dirs: [..]DirRec, mut files: [..]FileRec,
             }
         }
         if chosen == 0 {
-            kib := part_sectors.sat_mul(512) / 1024
+            kib := math.sat_mul(part_sectors, 512) / 1024
             return Err(bfail("volume of {part_sectors} sectors ({kib} KiB) cannot be a legal FAT16 volume; FAT16 needs 4085..65524 clusters. Increase the image size."))
         }
         spc = chosen
@@ -1485,23 +1491,23 @@ fn try_volume(mut dirs: [..]DirRec, mut files: [..]FileRec,
     }
     spf := g2.spf
     clusters := g2.clusters
-    cluster_bytes := spc.sat_mul(512)
+    cluster_bytes := math.sat_mul(spc, 512)
     root_sectors := 32
     fat_start := 1
-    root_start := 1.sat_add(spf.sat_mul(2))
-    data_start := root_start.sat_add(root_sectors)
-    data_sectors := clusters.sat_mul(spc)
-    used_sectors := data_start.sat_add(data_sectors)
+    root_start := math.sat_add(1, math.sat_mul(spf, 2))
+    data_start := math.sat_add(root_start, root_sectors)
+    data_sectors := math.sat_mul(clusters, spc)
+    used_sectors := math.sat_add(data_start, data_sectors)
     if used_sectors > part_sectors {
         return Err(bfail("FAT16 geometry overflows the volume"))
     }
     label_s := volume_label(label_orig.clone())
-    mut fat := [..]u64{}
-    for _ in 0..clusters.sat_add(2) {
-        fat.push(u64(0))
+    mut fat := list()
+    for _ in 0..math.sat_add(clusters, 2) {
+        fat.push(0)
     }
-    set_u64(mut fat, 0, u64(0xFFF8))
-    set_u64(mut fat, 1, u64(0xFFFF))
+    set_u64(mut fat, 0, 0xFFF8)
+    set_u64(mut fat, 1, 0xFFFF)
     mut next := 2
     for i in 0..dirs.len {
         dirs[i].cluster = 0
@@ -1525,44 +1531,44 @@ fn try_volume(mut dirs: [..]DirRec, mut files: [..]FileRec,
         mut ncl := 0
         cb_u := len_u64(cluster_bytes)
         if files[fi].size > u64(0) && cb_u != u64(0) {
-            ncl = to_int_sat_u64(files[fi].size.sat_add(cb_u.sat_sub(u64(1))) / cb_u)
+            ncl = to_int_sat_u64(math.sat_add(files[fi].size, math.sat_sub(cb_u, u64(1))) / cb_u)
         }
         ar2 := alloc_clusters(mut fat, next, ncl, clusters)?
         files[fi].cluster = ar2.first
         next = ar2.next
     }
-    mut blobs := [..]DirBlob{}
+    mut blobs := list()
     for idx in 0..dirs.len {
         is_root := idx == 0
         data := dir_entries(dirs.clone(), files.clone(), idx, is_root, epoch.clone(),
-            label_s.clone(), root_sectors.sat_mul(512))?
+            label_s.clone(), math.sat_mul(root_sectors, 512))?
         blobs.push(DirBlob{cluster: dirs[idx].cluster, data: data.clone()})
     }
-    mut image := zeros_vec(part_sectors.sat_mul(512))
+    mut image := zeros_vec(math.sat_mul(part_sectors, 512))
     put_bytes_at(mut image, 0, boot_sector(part_sectors, spc, spf, label_s.clone()))
-    capacity := spf.sat_mul(512) / 2
-    entries_len := clusters.sat_add(2)
+    capacity := math.sat_mul(spf, 512) / 2
+    entries_len := math.sat_add(clusters, 2)
     if entries_len > capacity {
         return Err(bfail("FAT too small: {entries_len} entries in {capacity} slots"))
     }
-    mut fat_bytes := zeros_vec(capacity.sat_mul(2))
+    mut fat_bytes := zeros_vec(math.sat_mul(capacity, 2))
     for i in 0..capacity {
         v := u64_at(fat.clone(), i)
-        put_byte(mut fat_bytes, i.sat_mul(2), u8_of(v & u64(0xFF)))
-        put_byte(mut fat_bytes, i.sat_mul(2).sat_add(1), u8_of((v >> 8) & u64(0xFF)))
+        put_byte(mut fat_bytes, math.sat_mul(i, 2), u8_of(v & 0xFF))
+        put_byte(mut fat_bytes, math.sat_add(math.sat_mul(i, 2), 1), u8_of((v >> 8) & 0xFF))
     }
     for i in 0..2 {
-        put_bytes_at(mut image, fat_start.sat_add(i.sat_mul(spf)).sat_mul(512),
+        put_bytes_at(mut image, math.sat_mul(math.sat_add(fat_start, math.sat_mul(i, spf)), 512),
             fat_bytes.clone())
     }
     for bi in 0..blobs.len {
         blob := blobs[bi].clone()
         if blob.cluster == 0 {
             if bi == 0 && blob.data.len > 0 {
-                put_bytes_at(mut image, root_start.sat_mul(512), blob.data.clone())
+                put_bytes_at(mut image, math.sat_mul(root_start, 512), blob.data.clone())
             }
         } else {
-            off := data_start.sat_add((blob.cluster.sat_sub(2)).sat_mul(spc)).sat_mul(512)
+            off := math.sat_mul(math.sat_add(data_start, math.sat_mul((math.sat_sub(blob.cluster, 2)), spc)), 512)
             put_bytes_at(mut image, off, blob.data.clone())
         }
     }
@@ -1571,13 +1577,13 @@ fn try_volume(mut dirs: [..]DirRec, mut files: [..]FileRec,
             frec := files[fi].clone()
             if frec.size > u64(0) {
                 cl := frec.cluster
-                off := data_start.sat_add((cl.sat_sub(2)).sat_mul(spc)).sat_mul(512)
+                off := math.sat_mul(math.sat_add(data_start, math.sat_mul((math.sat_sub(cl, 2)), spc)), 512)
                 put_bytes_at(mut image, off, owned_bytes(frec.data.clone()))
             }
         }
     }
     return AttemptFat{image: image.clone(), spc: spc, clusters: clusters,
-        spf: spf, used: next.sat_sub(2), label_s: label_s.clone()}
+        spf: spf, used: math.sat_sub(next, 2), label_s: label_s.clone()}
 }
 
 fn to_int_sat_u64(v: u64) -> int {
@@ -1594,11 +1600,11 @@ fn estimate_tree_bytes(dirs: []DirRec, files: []FileRec) -> u64 {
         if i == 0 {
             extra = u64(1)
         }
-        cnt := len_u64(dirs[i].children.len).sat_add(extra)
-        total = total.sat_add(u64(32).sat_mul(cnt).sat_mul(u64(2)))
+        cnt := math.sat_add(len_u64(dirs[i].children.len), extra)
+        total = math.sat_add(total, math.sat_mul(math.sat_mul(u64(32), cnt), u64(2)))
     }
     for i in 0..files.len {
-        total = total.sat_add(files[i].size).sat_add(u64(8192))
+        total = math.sat_add(math.sat_add(total, files[i].size), u64(8192))
     }
     return total
 }
@@ -1606,23 +1612,23 @@ fn estimate_tree_bytes(dirs: []DirRec, files: []FileRec) -> u64 {
 fn floor_div2048(v: int) -> int {
     q := v / 2048
     if v % 2048 != 0 && v < 0 {
-        return q.sat_sub(1)
+        return math.sat_sub(q, 1)
     }
     return q
 }
 
 fn roundup_mib(v: int) -> int {
-    return floor_div2048(v.sat_add(2047)).sat_mul(2048)
+    return math.sat_mul(floor_div2048(math.sat_add(v, 2047)), 2048)
 }
 
-fn choose_image_sectors(dirs: []DirRec, files: []FileRec,
-        size_found: bool, size_bound: Bound, offset_int: int) -> int {
+fn choose_image_sectors(dirs: []DirRec, files: []FileRec
+    size_found: bool, size_bound: Bound, offset_int: int) -> int {
     if size_found {
-        return bound_to_int_sat(size_bound.clone()).sat_mul(2048)
+        return math.sat_mul(bound_to_int_sat(size_bound.clone()), 2048)
     }
-    needed := estimate_tree_bytes(dirs, files).sat_add(u64(2097152))
-    cand := to_int_sat_u64(needed.sat_add(u64(511)) / u64(512))
-    total0 := cand.sat_add(offset_int).sat_add(34)
+    needed := math.sat_add(estimate_tree_bytes(dirs, files), u64(2097152))
+    cand := to_int_sat_u64(math.sat_add(needed, u64(511)) / 512)
+    total0 := math.sat_add(math.sat_add(cand, offset_int), 34)
     mut total := total0
     if total < 32768 {
         total = 32768
@@ -1633,67 +1639,67 @@ fn choose_image_sectors(dirs: []DirRec, files: []FileRec,
 fn protective_mbr(total: int) -> Result[[..]u8, BuildFail] {
     mut mbr := zeros_vec(512)
     mut entry := zeros_vec(16)
-    put_byte(mut entry, 0, u8(0))
-    put_byte(mut entry, 1, u8(0))
-    put_byte(mut entry, 2, u8(2))
-    put_byte(mut entry, 3, u8(0))
-    put_byte(mut entry, 4, u8(0xEE))
-    put_byte(mut entry, 5, u8(255))
-    put_byte(mut entry, 6, u8(255))
-    put_byte(mut entry, 7, u8(255))
+    put_byte(mut entry, 0, 0)
+    put_byte(mut entry, 1, 0)
+    put_byte(mut entry, 2, 2)
+    put_byte(mut entry, 3, 0)
+    put_byte(mut entry, 4, 0xEE)
+    put_byte(mut entry, 5, 255)
+    put_byte(mut entry, 6, 255)
+    put_byte(mut entry, 7, 255)
     sz := check_q(1)?
     put_le32(mut entry, 8, sz)
-    mut szv := total.sat_sub(1)
+    mut szv := math.sat_sub(total, 1)
     if szv < 0 {
         return Err(ffail("'I' format requires 0 <= number <= 4294967295"))
     }
     put_le32(mut entry, 12, len_u64(szv))
     put_bytes_at(mut mbr, 446, entry.clone())
-    put_byte(mut mbr, 510, u8(85))
-    put_byte(mut mbr, 511, u8(170))
+    put_byte(mut mbr, 510, 85)
+    put_byte(mut mbr, 511, 170)
     return mbr
 }
 
-fn gpt_header(current_lba: int, backup_lba: int, first_usable: int,
-        last_usable: int, disk_guid: []u8, entries_lba: int,
-        entries_crc: u64) -> Result[[..]u8, BuildFail] {
+fn gpt_header(current_lba: int, backup_lba: int, first_usable: int
+    last_usable: int, disk_guid: []u8, entries_lba: int
+    entries_crc: u64) -> Result[[..]u8, BuildFail] {
     mut hdr := zeros_vec(512)
     put_bytes_at(mut hdr, 0, owned_bytes("EFI PART"))
-    put_le32(mut hdr, 8, u64(65536))
-    put_le32(mut hdr, 12, u64(92))
+    put_le32(mut hdr, 8, 65536)
+    put_le32(mut hdr, 12, 92)
     put_le64(mut hdr, 24, check_q(current_lba)?)
     put_le64(mut hdr, 32, check_q(backup_lba)?)
     put_le64(mut hdr, 40, check_q(first_usable)?)
     put_le64(mut hdr, 48, check_q(last_usable)?)
     put_bytes_at(mut hdr, 56, disk_guid)
     put_le64(mut hdr, 72, check_q(entries_lba)?)
-    put_le32(mut hdr, 80, u64(128))
-    put_le32(mut hdr, 84, u64(128))
+    put_le32(mut hdr, 80, 128)
+    put_le32(mut hdr, 84, 128)
     put_le32(mut hdr, 88, entries_crc)
     crc := crc32_of(slice_b(hdr.clone(), 0, 92))
     put_le32(mut hdr, 16, crc)
     return hdr
 }
 
-fn gpt_entries(partition_start: int, partition_end: int,
-        part_guid: []u8, name: string) -> Result[[..]u8, BuildFail] {
+fn gpt_entries(partition_start: int, partition_end: int
+    part_guid: []u8, name: string) -> Result[[..]u8, BuildFail] {
     mut entries := zeros_vec(16384)
     mut e := zeros_vec(128)
     put_bytes_at(mut e, 0, esp_guid_le())
     put_bytes_at(mut e, 16, part_guid)
     put_le64(mut e, 32, check_q(partition_start)?)
     put_le64(mut e, 40, check_q(partition_end)?)
-    put_le64(mut e, 48, u64(0))
+    put_le64(mut e, 48, 0)
     units := utf16_units(cps_of(name))
-    mut enc := [..]u8{}
+    mut enc := list()
     for i in 0..units.len {
         if enc.len >= 72 {
             break
         }
         u := units[i]
-        enc.push(u8_of(u64(u) & u64(0xFF)))
+        enc.push(u8_of(u64(u) & 0xFF))
         if enc.len < 72 {
-            enc.push(u8_of((u64(u) >> 8) & u64(0xFF)))
+            enc.push(u8_of((u64(u) >> 8) & 0xFF))
         }
     }
     put_bytes_at(mut e, 56, enc.clone())
@@ -1701,11 +1707,11 @@ fn gpt_entries(partition_start: int, partition_end: int,
     return entries
 }
 
-fn wrap_gpt_image(fat: []u8, offset: int, total: int, label_orig: string,
-        part_name: string) -> Result[[..]u8, BuildFail] {
-    part_sectors := (fat.len.sat_add(511)) / 512
-    partition_end := offset.sat_add(part_sectors).sat_sub(1)
-    last_usable := total.sat_sub(1).sat_sub(32).sat_sub(1)
+fn wrap_gpt_image(fat: []u8, offset: int, total: int, label_orig: string
+    part_name: string) -> Result[[..]u8, BuildFail] {
+    part_sectors := (math.sat_add(fat.len, 511)) / 512
+    partition_end := math.sat_sub(math.sat_add(offset, part_sectors), 1)
+    last_usable := math.sat_sub(math.sat_sub(math.sat_sub(total, 1), 32), 1)
     if partition_end > last_usable {
         return Err(bfail("partition ends at LBA {partition_end} but the last usable LBA is {last_usable}; increase the image size"))
     }
@@ -1719,25 +1725,25 @@ fn wrap_gpt_image(fat: []u8, offset: int, total: int, label_orig: string,
     part_guid := det_guid_le(sb2.finish())
     entries := gpt_entries(offset, partition_end, part_guid.clone(), part_name.clone())?
     entries_crc := crc32_of(entries.clone())
-    mut image := zeros_vec(total.sat_mul(512))
+    mut image := zeros_vec(math.sat_mul(total, 512))
     pmbr := protective_mbr(total)?
     put_bytes_at(mut image, 0, pmbr.clone())
-    hdr1 := gpt_header(1, total.sat_sub(1), 34, last_usable, disk_guid.clone(), 2, entries_crc)?
+    hdr1 := gpt_header(1, math.sat_sub(total, 1), 34, last_usable, disk_guid.clone(), 2, entries_crc)?
     put_bytes_at(mut image, 512, hdr1.clone())
     put_bytes_at(mut image, 1024, entries.clone())
-    put_bytes_at(mut image, offset.sat_mul(512), fat)
-    backup_entries_lba := total.sat_sub(1).sat_sub(32)
-    put_bytes_at(mut image, backup_entries_lba.sat_mul(512), entries.clone())
-    hdr2 := gpt_header(total.sat_sub(1), 1, 34, last_usable, disk_guid.clone(),
+    put_bytes_at(mut image, math.sat_mul(offset, 512), fat)
+    backup_entries_lba := math.sat_sub(math.sat_sub(total, 1), 32)
+    put_bytes_at(mut image, math.sat_mul(backup_entries_lba, 512), entries.clone())
+    hdr2 := gpt_header(math.sat_sub(total, 1), 1, 34, last_usable, disk_guid.clone(),
         backup_entries_lba, entries_crc)?
-    put_bytes_at(mut image, total.sat_sub(1).sat_mul(512), hdr2.clone())
+    put_bytes_at(mut image, math.sat_mul(math.sat_sub(total, 1), 512), hdr2.clone())
     return image
 }
 
-fn build_disk_image(mut dirs: [..]DirRec, mut files: [..]FileRec,
-        size_found: bool, size_bound: Bound, offset_bound: Bound,
-        label_orig: string, part_name: string, epoch: Bound,
-        gpt: bool, spc_found: bool, spc_val: int) -> Result[Built, BuildFail] {
+fn build_disk_image(mut dirs: [..]DirRec, mut files: [..]FileRec
+    size_found: bool, size_bound: Bound, offset_bound: Bound
+    label_orig: string, part_name: string, epoch: Bound
+    gpt: bool, spc_found: bool, spc_val: int) -> Result[Built, BuildFail] {
     offset_int := bound_to_int_sat(offset_bound.clone())
     mut total := choose_image_sectors(dirs.clone(), files.clone(),
         size_found, size_bound.clone(), offset_int)
@@ -1753,17 +1759,17 @@ fn build_disk_image(mut dirs: [..]DirRec, mut files: [..]FileRec,
         }
         mut part_sectors := total
         if gpt {
-            part_sectors = total.sat_sub(offset_int).sat_sub(1).sat_sub(32)
+            part_sectors = math.sat_sub(math.sat_sub(math.sat_sub(total, offset_int), 1), 32)
         }
         if part_sectors <= 0 {
             return Err(ffail("image is too small for a GPT partition table"))
         }
         switch try_volume(mut dirs, mut files, part_sectors, label_orig.clone(),
-                epoch.clone(), spc_found, spc_val) {
+            epoch.clone(), spc_found, spc_val) {
             case Ok(at):
                 if gpt {
                     switch wrap_gpt_image(at.image.clone(), offset_int, total,
-                            label_orig.clone(), part_name.clone()) {
+                        label_orig.clone(), part_name.clone()) {
                         case Ok(img):
                             return Built{image: img.clone(), total: total,
                                 part_start: offset_int,
@@ -1771,9 +1777,9 @@ fn build_disk_image(mut dirs: [..]DirRec, mut files: [..]FileRec,
                                 clusters: at.clusters, spf: at.spf,
                                 used: at.used, label_s: at.label_s.clone(),
                                 gpt: true}
-                        case Err(BuildFail.Fatal(m)):
+                        case Err(.Fatal(m)):
                             return Err(ffail(m))
-                        case Err(BuildFail.Msg(m)):
+                        case Err(.Msg(m)):
                             last = m.clone()
                             if size_found {
                                 return Err(bfail(m))
@@ -1785,15 +1791,15 @@ fn build_disk_image(mut dirs: [..]DirRec, mut files: [..]FileRec,
                         spc: at.spc, clusters: at.clusters, spf: at.spf,
                         used: at.used, label_s: at.label_s.clone(), gpt: false}
                 }
-            case Err(BuildFail.Fatal(m)):
+            case Err(.Fatal(m)):
                 return Err(ffail(m))
-            case Err(BuildFail.Msg(m)):
+            case Err(.Msg(m)):
                 last = m.clone()
                 if size_found {
                     return Err(bfail(m))
                 }
         }
-        total = total.sat_add(8192)
+        total = math.sat_add(total, 8192)
         tick += 1
     }
     return Err(bfail(last.clone()))
@@ -1815,6 +1821,6 @@ fn manifest_text(b: Built) -> string {
     } else {
         out.write("gpt False\n")
     }
-    out.write("bytes {b.total.sat_mul(512)}\n")
+    out.write("bytes {math.sat_mul(b.total, 512)}\n")
     return out.finish()
 }
