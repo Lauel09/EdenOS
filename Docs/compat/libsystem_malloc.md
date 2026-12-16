@@ -1,6 +1,52 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # libsystem_malloc breadth (rolling)
 
+## C266 breadth 27 (successor of C252)
+- Probe tools/tests/C266-probe.c, goldens C266-probe{,.scribble,.guard,.nano}.host.txt:
+  C252 corpus + 8 groups (realloc_zero5, zone_remaining7, purgeable_edges5,
+  align7, size_matrix6, pressure_relief3, print_zone4, env_more3); 3558 pinned
+  keys base and MallocScribble=1, 28 guard, 6 nano; two identical host runs
+  each (2007010e / 5784ca08 / 9a3831a3 / 6d02263c).
+- Host-pinned fix (purgeable_malloc.c): purgeable_claimed_address only checked
+  the helper zone, so a live large block allocated by the purgeable zone was a
+  false negative; malloc.h says false negatives are not allowed. It now falls
+  back to szone_claimed_address(szone). A freed pointer stays obs: the header
+  allows false positives there, and the host claims the whole mapped range
+  while Eden claims live large entries.
+- New pinned facts: reallocarrayf grow keeps contents, overflow NULL+ENOMEM
+  and frees the block (created-zone blocks 0 after, reallocarray keeps it);
+  calloc grown by realloc has a zero tail; realloc(NULL,0) non-NULL errno 0;
+  free_definite_size on a created zone (blocks 1 -> 0);
+  malloc_variant_is_debug_4test and malloc_allows_internal_security_4test are
+  0; purgeable valloc page and page-multiple size, make_nonpurgeable returns 0
+  for a never-purgeable block and on first and second call, contents kept,
+  pressure-relief goal bound, claimed live; aligned_alloc size%align matrix
+  (16/17 and 4096/100 NULL), posix_memalign 1/2/4 EINVAL and 8..4096 OK,
+  valloc size is a page multiple, pvalloc exact page rounds, zone_valloc page
+  and owned; malloc_size for malloc(0)/calloc(0,0) 16-aligned,
+  realloc(NULL,n)==good_size(n), aligned/posix/zone_memalign/batch sizes;
+  created-zone pressure relief goal 0/1 (live blocks kept, contents intact,
+  size_allocated not grown), mstats relations around a 64K alloc, default-zone
+  relief keeps the block; created-zone statistics exact (one 4096 block:
+  blocks 1 and max>=size; after free blocks/size/max 0; max rises again),
+  purgeable zone print captured, zone_log/print_ptr_info NULL signals;
+  env/global facts (base env check_start 0 counter 0 each 1000 szone modulo 1,
+  MallocNanoZone value, memory-pressure masks nonzero,
+  zero_on_free_disable does not stop reuse zeroing).
+- Observations, not pinned: Eden created/purgeable zones are version 12 (host
+  16), so malloc_with_options (v13+) and the typed vtable slots are absent
+  there and only host values are recorded; the msl uniquing reader rc is obs.
+  Size-class geometry: realloc(17)->16 keeps 32 on the host but shrinks to 16
+  in Eden; posix_memalign(32,100)/zone_memalign(128,100) give malloc_size 112
+  in Eden (host rounds to the alignment, 128).
+- Staged in ../build/sysroot-C266: library 3e9b249d, probe 1b310084, four
+  goldens. Host --check-e PASS 3558/3558 base and scribble, 28/28 guard,
+  6/6 nano against 3e9b249d.
+- Guest: req fleet/test-requests/C266.md PASS twice in the warm baseline
+  (fleet/test-results/C266.md, probes 4/4 matched); promoted 3e9b249d into
+  ../build/sysroot-arm64 under the build lock (the live lib was the pre-fix
+  C252 build 00ec0e71, which fails only purgeable_edges5.big.claimed).
+
 ## C252 breadth 26 (successor of C248)
 - Probe tools/tests/C252-probe.c, goldens C252-probe{,.scribble,.guard,.nano}.host.txt:
   C248 corpus + 9 groups (tiny_count, purgeable_edges4, zone_apis6,

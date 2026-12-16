@@ -360,7 +360,11 @@ static const struct malloc_introspection_t purgeable_introspect = {
 static boolean_t
 purgeable_claimed_address(szone_t *szone, void *ptr)
 {
-	return szone_claimed_address(szone->helper_zone, ptr);
+	if (szone_claimed_address(szone->helper_zone, ptr)) {
+		return true;
+	}
+	/* The purgeable zone's own large pool is not part of the helper zone. */
+	return szone_claimed_address(szone, ptr);
 }
 
 malloc_zone_t *
