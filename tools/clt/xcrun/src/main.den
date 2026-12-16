@@ -114,6 +114,10 @@ fn read_link_target() -> string {
 fn dev_dir() -> string {
     if v := os.var("DEVELOPER_DIR") {
         if !v.is_empty() {
+            if !is_dir(v) {
+                eprint("xcrun: error: missing DEVELOPER_DIR path: {v}")
+                os.exit(1)
+            }
             if !is_file_exec(path.join(v, "usr/bin/xcrun")) && v != CLT {
                 eprint("xcrun: error: invalid DEVELOPER_DIR path ({v}), missing xcrun at: {v}/usr/bin/xcrun")
                 os.exit(1)
@@ -187,19 +191,42 @@ fn plist_field(text: string, key: string) -> Option[string] {
     return tail[0..e].clone()
 }
 
-fn sdk_dirs(devdir: string) -> [..]string {
-    base := path.join(devdir, "SDKs")
+fn platform_roots(devdir: string) -> [..]string {
+    base := path.join(devdir, "Platforms")
     entries := fs.list(base) or _ { return list() }
+    mut names := list()
+    for e in entries {
+        if e.name.ends_with(".platform") && is_dir(path.join(base, e.name)) {
+            names.push(e.name.clone())
+        }
+    }
+    sort(mut names)
+    mut out := list()
+    for n in names {
+        out.push(path.join(base, n))
+    }
+    return out
+}
+
+fn collect_sdks(base: string, mut out: [..]string) {
+    entries := fs.list(base) or _ { return }
     mut names := list()
     for e in entries {
         if e.name.ends_with(".sdk") && is_dir(path.join(base, e.name)) {
             names.push(e.name.clone())
         }
     }
-    names.sort()
-    mut out := list()
+    sort(mut names)
     for n in names {
         out.push(path.join(base, n))
+    }
+}
+
+fn sdk_dirs(devdir: string) -> [..]string {
+    mut out := list()
+    collect_sdks(path.join(devdir, "SDKs"), mut out)
+    for p in platform_roots(devdir) {
+        collect_sdks(path.join(p, "Developer/SDKs"), mut out)
     }
     return out
 }
@@ -438,15 +465,13 @@ fn resolve_toolchain(devdir: string, name: string) -> Option[string] {
 }
 
 fn platform_dir(devdir: string, sdk: string) -> string {
-    root := path.join(devdir, "Platforms")
-    if sdk.starts_with("{root}/") {
-        rest := sdk.trim_prefix("{root}/")
-        if i := rest.index_of("/") {
-            return path.join(root, rest[0..i])
+    s := path.clean(sdk)
+    for p in platform_roots(devdir) {
+        if s.starts_with("{path.clean(p)}/") {
+            return p.clone()
         }
-        return path.join(root, rest)
     }
-    return path.join(root, "{DEFAULT_PLATFORM}.platform")
+    return path.join(devdir, "Platforms/{DEFAULT_PLATFORM}.platform")
 }
 
 fn cache_path() -> string {

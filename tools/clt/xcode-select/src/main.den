@@ -69,25 +69,33 @@ fn is_dir(p: string) -> bool {
 }
 
 fn trim_nl(s: string) -> string {
-    mut out := s.clone()
-    for _ in 0..s.len {
-        if !out.ends_with("\n") {
+    b := []u8(s)
+    mut n := b.len
+    for _ in 0..b.len {
+        if n == 0 {
             break
         }
-        out = out.trim_suffix("\n")
+        if b[n - 1] != '\n' {
+            break
+        }
+        n = n - 1
     }
-    return out.clone()
+    return s[0..n].clone()
 }
 
 fn trim_slash(s: string) -> string {
-    mut out := s.clone()
-    for _ in 0..s.len {
-        if out.len <= 1 || !out.ends_with("/") {
+    b := []u8(s)
+    mut n := b.len
+    for _ in 0..b.len {
+        if n <= 1 {
             break
         }
-        out = out.trim_suffix("/")
+        if b[n - 1] != '/' {
+            break
+        }
+        n = n - 1
     }
-    return out.clone()
+    return s[0..n].clone()
 }
 
 fn clt_prefix() -> string {
@@ -103,18 +111,32 @@ fn clt_dir() -> string {
     return path.join(clt_prefix(), "CommandLineTools")
 }
 
-fn link_target() -> string {
-    info := fs.stat(LINK) or { return "" }
-    if info.kind == .Link {
-        return trim_nl(fs.read_link(LINK) or "").clone()
+fn link_path() -> string {
+    if v := os.var("XCODE_SELECT_LINK") {
+        if !v.is_empty() {
+            return v.clone()
+        }
     }
-    return trim_nl(fs.read(LINK) or "").clone()
+    return LINK.clone()
+}
+
+fn link_target() -> string {
+    link := link_path()
+    info := fs.stat(link) or { return "" }
+    if info.kind == .Link {
+        return trim_nl(fs.read_link(link) or "").clone()
+    }
+    return trim_nl(fs.read(link) or "").clone()
 }
 
 fn print_path() {
     if v := os.var("DEVELOPER_DIR") {
         if !v.is_empty() {
-            print(v)
+            if is_file_exec(path.join(v, "usr/bin/xcrun")) {
+                print(trim_slash(v))
+            } else {
+                print(v)
+            }
             return
         }
     }
@@ -129,9 +151,22 @@ fn print_path() {
 }
 
 fn require_root(msg: string) {
-    if os.euid() != 0 {
+    if link_path() != LINK {
+        return
+    }
+    euid := os.euid() or 0
+    if euid != 0 {
         fail1(msg)
     }
+}
+
+fn is_file_exec(p: string) -> bool {
+    rp := fs.real_path(p) or { return false }
+    info := fs.stat(rp) or { return false }
+    if info.kind == .Folder {
+        return false
+    }
+    return (info.mode & 0o111) != 0
 }
 
 fn switch_path(orig: string) {
@@ -139,25 +174,24 @@ fn switch_path(orig: string) {
     mut dev := ""
     if is_dir("{p}/Contents/Developer") {
         dev = "{p}/Contents/Developer"
-    } else if p == clt_dir() {
-        dev = p.clone()
-    } else if is_dir("{p}/usr/bin") && p.starts_with(clt_prefix()) {
+    } else if is_file_exec("{p}/usr/bin/xcrun") {
         dev = p.clone()
     }
     if dev.is_empty() {
         fail1("invalid developer directory '{orig}'")
     }
     require_root("--switch must be run as root (e.g. `sudo xcode-select --switch <xcode_folder_path>`).")
-    _ := fs.mkdir_all(path.of(LINK).parent().str())
-    _ := fs.remove(LINK)
-    fs.link(dev, LINK) or _ {
+    link := link_path()
+    _ := fs.mkdir_all(path.of(link).parent().str())
+    _ := fs.remove(link)
+    fs.link(dev, link) or _ {
         os.exit(1)
     }
 }
 
 fn reset_path() {
     require_root("--reset must be run as root (e.g. `sudo xcode-select --reset`).")
-    _ := fs.remove(LINK)
+    _ := fs.remove(link_path())
 }
 
 fn version_cmp(a: string, b: string) -> int {
@@ -192,7 +226,7 @@ fn installed_versions() -> [..]string {
             }
         }
     }
-    vers.sort_by((a, b) => version_cmp(a, b) < 0)
+    sort_by(mut vers, (a, b) => version_cmp(a, b) < 0)
     return vers
 }
 
