@@ -511,59 +511,59 @@ if [ -n "$BOOT_ARGS" ]; then
     log_info "ESP boot-args '$BOOT_ARGS'"
 fi
 
-ensure_denim_stamp() {
-    _stampbin="$OUT/.stamp-denim"
-    _denim=$(command -v denim 2>/dev/null || true)
-    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
-    [ -x "$_denim" ] ||
-        log_fatal "EDEN_STAMP=denim needs the denim compiler (~/.local/bin/denim)" 2
+ensure_proto_stamp() {
+    _stampbin="$OUT/.stamp-proto"
+    _proto=$(command -v proto 2>/dev/null || true)
+    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
+    [ -x "$_proto" ] ||
+        log_fatal "EDEN_STAMP=proto needs the proto compiler (~/.local/bin/proto)" 2
     _stale=0
     [ -x "$_stampbin" ] || _stale=1
     if [ "$_stale" = 0 ]; then
-        for _src in "$ROOT/tools/image/stamp/src/"*.den \
+        for _src in "$ROOT/tools/image/stamp/src/"*.pk \
                     "$ROOT/tools/image/stamp/package.toml"; do
             [ "$_src" -nt "$_stampbin" ] && _stale=1
         done
     fi
     [ "$_stale" = 0 ] && return 0
-    log_info "building denim stamp ($_denim)"
-    "$_denim" build "$ROOT/tools/image/stamp" -o "$_stampbin" ||
-        log_fatal "denim stamp build failed (tools/image/stamp)" 2
+    log_info "building protolang stamp ($_proto)"
+    "$_proto" build "$ROOT/tools/image/stamp" -o "$_stampbin" ||
+        log_fatal "protolang stamp build failed (tools/image/stamp)" 2
     rm -rf "$ROOT/tools/image/stamp/out"
 }
 
 run_stamp() {
-    if [ "${EDEN_STAMP:-python}" = denim ]; then
-        "$OUT/.stamp-denim" "$@"
+    if [ "${EDEN_STAMP:-python}" = proto ]; then
+        "$OUT/.stamp-proto" "$@"
     else
         python3 "$ROOT/tools/image/stamp.py" "$@"
     fi
 }
 
-ensure_proto_symaudit() {
-    _symbin="$OUT/.symaudit-proto"
-    _proto=$(command -v proto 2>/dev/null || true)
-    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
-    [ -x "$_proto" ] ||
-        log_fatal "EDEN_SYMAUDIT=proto needs the proto compiler (~/.local/bin/proto)" 2
+ensure_denim_symaudit() {
+    _symbin="$OUT/.symaudit-denim"
+    _denim=$(command -v denim 2>/dev/null || true)
+    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
+    [ -x "$_denim" ] ||
+        log_fatal "EDEN_SYMAUDIT=denim needs the denim compiler (~/.local/bin/denim)" 2
     _stale=0
     [ -x "$_symbin" ] || _stale=1
     if [ "$_stale" = 0 ]; then
-        for _src in "$ROOT/tools/symaudit/src/"*.pk \
+        for _src in "$ROOT/tools/symaudit/src/"*.den \
                     "$ROOT/tools/symaudit/package.toml"; do
             [ "$_src" -nt "$_symbin" ] && _stale=1
         done
     fi
     [ "$_stale" = 0 ] && return 0
-    log_info "building protolang symaudit ($_proto)"
-    "$_proto" build "$ROOT/tools/symaudit" -o "$_symbin" ||
-        log_fatal "protolang symaudit build failed (tools/symaudit)" 2
+    log_info "building denim symaudit ($_denim)"
+    "$_denim" build "$ROOT/tools/symaudit" -o "$_symbin" ||
+        log_fatal "denim symaudit build failed (tools/symaudit)" 2
     rm -rf "$ROOT/tools/symaudit/out"
 }
 
 run_symaudit() {
-    if [ "${EDEN_SYMAUDIT:-python}" = proto ]; then
-        "$OUT/.symaudit-proto" "$@"
+    if [ "${EDEN_SYMAUDIT:-python}" = denim ]; then
+        "$OUT/.symaudit-denim" "$@"
     else
         python3 -I "$ROOT/tools/symaudit.py" "$@"
     fi
@@ -597,7 +597,7 @@ if [ "$USE_ROOT" = 1 ]; then
     # --qcow2 uses the same stamp as its conversion-cache key.  Reuse itself is
     # still gated on REUSE_IMAGE exactly as before.
     if [ -z "$ROOT_DIR_OPT" ] && [ -f "$ROOT/tools/image/stamp.py" ]; then
-        [ "${EDEN_STAMP:-python}" = denim ] && ensure_denim_stamp
+        [ "${EDEN_STAMP:-python}" = proto ] && ensure_proto_stamp
         jobargs=""
         for job in $TEST_JOB; do jobargs="$jobargs --job $job"; done
         img_stamp=$(run_stamp "$ROOT" "$BUILD_DIR" --sysroot "$SYSROOT_NAME" $jobargs 2>/dev/null || echo "")
@@ -865,7 +865,7 @@ for rel in ('bin', 'usr/bin', 'usr/libexec', 'sbin', 'usr/sbin', 'usr/local/bin'
 PY
 )
         if [ -n "$audit_roots" ] && [ -f "$ROOT/tools/symaudit.py" ] && command -v otool >/dev/null 2>&1; then
-            [ "${EDEN_SYMAUDIT:-python}" = proto ] && ensure_proto_symaudit
+            [ "${EDEN_SYMAUDIT:-python}" = denim ] && ensure_denim_symaudit
             if audit=$(run_symaudit "$SYSROOT" $audit_roots); then
                 audit_rc=0
             else

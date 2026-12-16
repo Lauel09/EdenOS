@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Host-only parity cases for tools/symaudit against symaudit.py.
+# SPDX-License-Identifier: MPL-2.0
+"""Host-only parity cases for tools/symaudit (Denim) against symaudit.py.
 
 Fake otool/nm/dyld_info scripts (selected via PATH) emit canned output per
 image path, so both binaries parse identical tool text over mutated trees.
@@ -24,21 +25,21 @@ TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 PY = sys.executable
 PY_AUDIT = os.path.join(TOOLS, "symaudit.py")
-PROTO_PKG = os.path.join(TOOLS, "symaudit")
+DENIM_PKG = os.path.join(TOOLS, "symaudit")
 TOOL_SUFFIX = {"otool": "otool", "nm": "nm", "dyld_info": "dyld"}
 
 
-def _proto_bin():
-    exe = os.environ.get("PROTO")
+def _denim_bin():
+    exe = os.environ.get("DENIM")
     if exe:
         return exe
-    found = shutil.which("proto")
+    found = shutil.which("denim")
     if found:
         return found
-    cand = os.path.expanduser("~/.local/bin/proto")
+    cand = os.path.expanduser("~/.local/bin/denim")
     if os.path.exists(cand):
         return cand
-    raise unittest.SkipTest("proto compiler not found (set PROTO)")
+    raise unittest.SkipTest("denim compiler not found (set DENIM)")
 
 
 def otool_text(deps):
@@ -79,15 +80,15 @@ def key_of(rel):
     return rel.lstrip("/").replace("/", "_")
 
 
-class SymauditProtoParity(unittest.TestCase):
+class SymauditDenimParity(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
-        cls.bin = os.path.join(cls.tmp.name, "symaudit-proto")
-        subprocess.run([_proto_bin(), "build", PROTO_PKG, "-o", cls.bin],
+        cls.bin = os.path.join(cls.tmp.name, "symaudit-denim")
+        subprocess.run([_denim_bin(), "build", DENIM_PKG, "-o", cls.bin],
                        check=True, stdout=subprocess.DEVNULL)
-        shutil.rmtree(os.path.join(PROTO_PKG, "out"), ignore_errors=True)
+        shutil.rmtree(os.path.join(DENIM_PKG, "out"), ignore_errors=True)
         cls._main_case()
 
     @classmethod
@@ -117,6 +118,9 @@ class SymauditProtoParity(unittest.TestCase):
                 with open(os.path.join(data, fname), "wb") as fh:
                     fh.write(out if isinstance(out, bytes) else out.encode())
                 suffixes.setdefault(tool, []).append((rel, fname))
+        with open(os.path.join(fakebin, "lipo"), "w") as fh:
+            fh.write("#!/bin/sh\nexit 0\n")
+        os.chmod(os.path.join(fakebin, "lipo"), 0o755)
         for tool, suf in TOOL_SUFFIX.items():
             lines = ["#!/bin/sh", "p=$2", 'rel=${p#$FAKE_SYSROOT}']
             lines.append('case "$rel" in')
