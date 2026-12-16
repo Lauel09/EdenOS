@@ -14,7 +14,7 @@
 #include "base.h"
 #include "printf.h"
 
-static uint64_t d7_thread_options;
+static __thread uint64_t d7_thread_options;
 
 uint64_t
 malloc_get_thread_options(void)

@@ -307,6 +307,20 @@ purgeable_statistics(szone_t *szone, malloc_statistics_t *stats)
 	stats->max_size_in_use = 0;
 }
 
+static kern_return_t
+purgeable_statistics_task(task_t task, vm_address_t zone_address,
+    memory_reader_t reader, malloc_statistics_t *stats)
+{
+	szone_t *szone;
+	kern_return_t err;
+
+	reader = !reader && task == mach_task_self() ? _malloc_default_reader : reader;
+	err = reader(task, zone_address, sizeof(szone_t), (void **)&szone);
+	if (err) return err;
+	purgeable_statistics(szone, stats);
+	return KERN_SUCCESS;
+}
+
 static boolean_t
 purgeable_locked(szone_t *szone)
 {
@@ -339,6 +353,7 @@ static const struct malloc_introspection_t purgeable_introspect = {
 	NULL, NULL, NULL, NULL, /* Zone enumeration version 7 and forward. */
 	(void *)purgeable_reinit_lock, // reinit_lock version 9 and forward
 	(void *)purgeable_print_task,  // print_task version 11 and forward
+	(void *)purgeable_statistics_task // stats for task, version 12 and forward
 }; // marked as const to spare the DATA section
 
 
@@ -390,7 +405,7 @@ create_purgeable_zone(size_t initial_size, malloc_zone_t *malloc_default_zone, u
 	}
 #endif
 
-	szone->basic_zone.version = 11;
+	szone->basic_zone.version = 12;
 	szone->basic_zone.size = (void *)purgeable_size;
 	szone->basic_zone.malloc = (void *)purgeable_malloc;
 	szone->basic_zone.calloc = (void *)purgeable_calloc;
