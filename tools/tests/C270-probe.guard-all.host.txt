@@ -1,0 +1,17 @@
+c226.guard_all.env=all
+c226.guard_all.v4096.nonnull=1
+c226.guard_all.v4096.size_ge=1
+c226.guard_all.v4096.a16=1
+c226.guard_all.v4096.rw=1
+c226.guard_all.v4096.claimed=1
+c226.guard_all.v65536.nonnull=1
+c226.guard_all.v65536.size_ge=1
+c226.guard_all.v65536.a16=1
+c226.guard_all.v65536.rw=1
+c226.guard_all.v65536.claimed=1
+c226.guard_all.v1048576.nonnull=1
+c226.guard_all.v1048576.size_ge=1
+c226.guard_all.v1048576.a16=1
+c226.guard_all.v1048576.rw=1
+c226.guard_all.v1048576.claimed=1
+c226.guard_all.calloc.zero=1

@@ -1,6 +1,53 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # libsystem_malloc breadth (rolling)
 
+## C270 breadth 28 (successor of C266)
+- Probe tools/tests/C270-probe.c, goldens C270-probe{,.scribble,.guard,.nano,.checkheap,.nano1,.guard-all}.host.txt:
+  C266 corpus + 8 groups (zone_enum8, zone_api8, realloc_zero6, align_sizes8,
+  pressure_fields4, env_checkheap, nano_v1, guard_all); 3840 pinned keys base and
+  MallocScribble=1 (282 new, none lost), 28 guard, 6 nano, 11 checkheap, 54 nano1,
+  17 guard-all; two identical host runs each (4acff025 / 3e9b3b3e / 9a3831a3 /
+  6d02263c / 07697c42 / e452eb24 / ec59b157).
+- No library change: host --check-e PASS 3840/3840 base and scribble, 28/28 guard,
+  6/6 nano, 11/11 checkheap, 54/54 nano1, 17/17 guard-all against 3e9b249d.
+- New pinned facts: malloc_get_all_zones returns KERN_SUCCESS with a non-NULL
+  unique array whose count is num_zones; a created zone appears in it and is gone
+  after unregister (count back); a reader that fails on its second call returns
+  KERN_FAILURE and leaves count untouched. zone_memalign align 16/64/4096 with
+  size 0/16/100/4096 returns aligned blocks of size >= request; align 0/3/24 are
+  isolated signals; batch_malloc(0) returns 0 and batch(1) one block;
+  from_ptr(zone struct) and from_ptr(stack) are NULL, from_ptr(live) is the
+  default zone; claimed_address is true for the first and last byte of a live
+  block; set/get zone name round-trips.
+- realloc_zero6: reallocf and reallocarrayf failure free the block (created-zone
+  blocks 1 -> 0) while reallocarray failure keeps it (blocks 1); calloc blocks
+  shrunk or grown by realloc keep a zero prefix; realloc to the same size keeps
+  all 64 bytes; reallocarray(NULL, 4, 0) and (NULL, 0, 8) are non-NULL;
+  realloc(p, 0) is non-NULL.
+- align_sizes8: posix_memalign 16/64/4096 x 0/16/100/4096/8192 all rc 0,
+  non-NULL, aligned, size >= request and 16-aligned; aligned_alloc NULL/non-NULL
+  matrix; valloc malloc_size is a page multiple; zone_memalign(page, 100) is
+  page-aligned.
+- pressure_fields4: relief with goal SIZE_MAX keeps live blocks and bytes_used,
+  never grows size_in_use, and keeps the statistics relations; relief of an
+  empty created zone leaves blocks/size 0; zone_print of a created zone and of
+  the purgeable zone with a 100KB live block both write captured text; the
+  default memory-pressure mask stays nonzero.
+- env_checkheap: default check_start 0, check_each 1000, szone start/modulo 0/1;
+  with MallocCheckHeapStart=2 and Each=3, check_each is 3, check_start >= 2 and
+  start % 3 == 2 after forced initialization, szone values unchanged.
+- nano_v1: malloc 1..512 is non-NULL, >= request, 16-aligned, owned by the
+  default zone, and first/last byte writes read back; realloc 200 -> 4096 -> 32
+  keeps the prefix.
+- guard_all: with MallocGuardEdges=all, 4K/64K/1M blocks are non-NULL, size >=
+  request, 16-aligned, claimed, and first/last byte writes read back; a 64K
+  calloc is zero at every page.
+- Observations, not pinned: engaged nano is 2 on the host and 0 in Eden; the
+  host check_start grows by check_each on every heap check; malloc_default_zone()
+  is not in the malloc_get_all_zones array on either side.
+- Guest: req fleet/test-requests/C270.md PASS twice in the warm baseline
+  (fleet/test-results/C270.md, 7/7 probes matched, 2026-12-17 01:09).
+
 ## C266 breadth 27 (successor of C252)
 - Probe tools/tests/C266-probe.c, goldens C266-probe{,.scribble,.guard,.nano}.host.txt:
   C252 corpus + 8 groups (realloc_zero5, zone_remaining7, purgeable_edges5,
