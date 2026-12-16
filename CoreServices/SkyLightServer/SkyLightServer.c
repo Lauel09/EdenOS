@@ -8,6 +8,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <unistd.h>
+#include <math.h>
 #include <signal.h>
 #include <pthread.h>
 #include <mach/mach.h>
@@ -16,9 +17,27 @@
 #include <mach/task.h>
 #include <servers/bootstrap.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/hid/IOHIDEventTypes.h>
+#include <IOKit/hid/IOHIDEventFieldDefs.h>
+#include <IOKit/hidsystem/IOHIDEventSystemClient.h>
+#include <IOKit/hidsystem/IOHIDServiceClient.h>
 #include <IOSurface/IOSurfaceRef.h>
 #include "CARenderProto.h"
 #include "CARenderServerCore.h"
+
+/* IOHIDEvent & private client C functions exported by IOKit.framework */
+typedef struct IOHIDEvent *IOHIDEventRef;
+extern IOHIDEventType IOHIDEventGetType(IOHIDEventRef event);
+extern uint64_t IOHIDEventGetSenderID(IOHIDEventRef event);
+extern CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef event, IOHIDEventField key);
+extern double IOHIDEventGetDoubleValue(IOHIDEventRef event, IOHIDEventField key);
+extern void IOHIDEventSystemClientRegisterEventCallback(
+    IOHIDEventSystemClientRef client,
+    void (*callback)(void *, void *, void *, void *),
+    void *target, void *refcon);
+extern void IOHIDEventSystemClientScheduleWithRunLoop(
+    IOHIDEventSystemClientRef client,
+    CFRunLoopRef runLoop, CFStringRef runLoopMode);
 
 #define RECV_BUFSZ 8192
 
@@ -58,6 +77,9 @@ struct swin {
     uint64_t z_order;
     float alpha;
     int opaque;
+    int titled;
+    int closed_by_wm;
+    char title[CA_TITLE_MAX];
     IOSurfaceRef surface;      /* client IOSurface backing store (retained) */
 };
 
@@ -81,6 +103,32 @@ static struct swin g_wins[MAX_WIN];
 static uint32_t g_next_wid = 0x100;
 static uint64_t g_next_z = 1;
 static pthread_mutex_t g_wlock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Window manager & live pointer state (protected by g_wlock) */
+static int32_t g_cursor_x = 400;
+static int32_t g_cursor_y = 300;
+static int g_cursor_initialized = 0;
+static uint32_t g_cursor_btn = 0;
+static uint32_t g_focused_wid = 0;
+static uint32_t g_drag_wid = 0;
+static int32_t g_drag_off_x = 0;
+static int32_t g_drag_off_y = 0;
+static int g_session_ready = 0;
+static char g_active_title_override[CA_TITLE_MAX];
+
+static void wm_recompute_focus_locked(void)
+{
+    struct swin *best = NULL;
+    for (int i = 0; i < MAX_WIN; i++) {
+        if (!g_wins[i].used || !g_wins[i].onscreen || g_wins[i].surface == NULL)
+            continue;
+        if (best == NULL || g_wins[i].level > best->level ||
+            (g_wins[i].level == best->level && g_wins[i].z_order > best->z_order)) {
+            best = &g_wins[i];
+        }
+    }
+    g_focused_wid = (best != NULL) ? best->wid : 0;
+}
 
 static uint32_t rand32(void)
 {
@@ -480,6 +528,10 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count)
             out[n].z_order = g_wins[i].z_order;
             out[n].alpha = g_wins[i].alpha;
             out[n].opaque = g_wins[i].opaque;
+            out[n].titled = g_wins[i].titled;
+            out[n].focused = (g_wins[i].wid == g_focused_wid);
+            memcpy(out[n].title, g_wins[i].title, CA_TITLE_MAX);
+            out[n].title[CA_TITLE_MAX - 1] = '\0';
             out[n].surface = (IOSurfaceRef)CFRetain(g_wins[i].surface);
             n++;
         }
@@ -499,6 +551,29 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count)
         out[j] = key;
     }
     return n;
+}
+
+void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out)
+{
+    if (out == NULL)
+        return;
+    memset(out, 0, sizeof(*out));
+    pthread_mutex_lock(&g_wlock);
+    out->session_ready = g_session_ready;
+    out->cursor_visible = 1;
+    out->cursor_x = g_cursor_x;
+    out->cursor_y = g_cursor_y;
+    out->focused_wid = g_focused_wid;
+    struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
+    if (fw != NULL && fw->onscreen && fw->title[0] != '\0') {
+        strncpy(out->active_title, fw->title, CA_TITLE_MAX - 1);
+    } else if (g_active_title_override[0] != '\0') {
+        strncpy(out->active_title, g_active_title_override, CA_TITLE_MAX - 1);
+    } else {
+        strncpy(out->active_title, "Desktop", CA_TITLE_MAX - 1);
+    }
+    out->active_title[CA_TITLE_MAX - 1] = '\0';
+    pthread_mutex_unlock(&g_wlock);
 }
 
 static void handle_30006(mach_msg_header_t *h)
@@ -556,9 +631,14 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h)
             /* kCGSOrderOut (macOS 0, legacy 2) */
             dirty = (s->onscreen && s->surface != NULL);
             s->onscreen = 0;
+            if (g_drag_wid == s->wid)
+                g_drag_wid = 0;
+            if (g_focused_wid == s->wid)
+                wm_recompute_focus_locked();
         } else if (place == 1) {
             /* kCGSOrderAbove */
             s->onscreen = 1;
+            s->closed_by_wm = 0;
             struct swin *other = other_wid ? swin_find(other_wid) : NULL;
             if (other != NULL && other != s) {
                 uint64_t target_z = other->z_order + 1;
@@ -575,6 +655,7 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h)
                     g_next_z = s->z_order + 1;
             } else {
                 s->z_order = ++g_next_z;
+                g_focused_wid = s->wid;
             }
             dirty = (s->surface != NULL);
         } else if (place == -1) {
@@ -638,6 +719,10 @@ static void handle_30005(mach_msg_header_t *h)
                                MACH_PORT_RIGHT_RECEIVE, -1);
         s->port = MACH_PORT_NULL;
         s->used = 0;
+        if (g_drag_wid == wid)
+            g_drag_wid = 0;
+        if (g_focused_wid == wid)
+            wm_recompute_focus_locked();
     }
     pthread_mutex_unlock(&g_wlock);
     if (old_surf != NULL)
@@ -757,7 +842,7 @@ static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h)
     memset(&rep, 0, sizeof(rep));
 
     pthread_mutex_lock(&g_wlock);
-    int found = (swin_find(req->wid) != NULL);
+    int found = (req->wid == 0) || (swin_find(req->wid) != NULL);
     pthread_mutex_unlock(&g_wlock);
 
     if (!found) {
@@ -770,6 +855,121 @@ static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h)
                                            &rep.width, &rep.height);
     rep.status = 0;
     send_win_reply(reply_port, CA_MSG_WIN_FLUSH, &rep);
+}
+
+static void handle_win_set_title(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_win_set_title_req_t *req = (ca_msg_win_set_title_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    int dirty = 0;
+
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(req->wid);
+    if (s == NULL) {
+        rep.status = 1000;
+    } else {
+        s->titled = req->titled ? 1 : 0;
+        memcpy(s->title, req->title, CA_TITLE_MAX);
+        s->title[CA_TITLE_MAX - 1] = '\0';
+        rep.status = 0;
+        rep.width = (uint32_t)s->w;
+        rep.height = (uint32_t)s->h;
+        dirty = (s->onscreen && s->surface != NULL);
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    if (dirty)
+        ca_render_server_composite_and_present(&rep.present_seq, &rep.frame_crc, NULL, NULL);
+    send_win_reply(reply_port, CA_MSG_WIN_SET_TITLE, &rep);
+}
+
+static int g_event_seq;
+
+static void handle_win_get_state(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_win_get_state_req_t *req = (ca_msg_win_get_state_req_t *)h;
+    ca_msg_win_state_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    rep.header.msgh_size = sizeof(rep);
+    rep.header.msgh_remote_port = reply_port;
+    rep.header.msgh_id = CA_MSG_WIN_GET_STATE + 100;
+
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = req->wid ? swin_find(req->wid) : NULL;
+    if (req->wid != 0 && s == NULL) {
+        rep.status = 1000;
+    } else {
+        rep.status = 0;
+        if (s != NULL) {
+            rep.wid = s->wid;
+            rep.x = s->x;
+            rep.y = s->y;
+            rep.w = s->w;
+            rep.h = s->h;
+            rep.onscreen = (uint32_t)s->onscreen;
+            rep.titled = (uint32_t)s->titled;
+            rep.focused = (s->wid == g_focused_wid) ? 1u : 0u;
+            rep.closed_by_wm = (uint32_t)s->closed_by_wm;
+            rep.z_order = s->z_order;
+        }
+        rep.cursor_x = g_cursor_x;
+        rep.cursor_y = g_cursor_y;
+        rep.cursor_btn = g_cursor_btn;
+        rep.focused_wid = g_focused_wid;
+        rep.event_seq = (uint32_t)g_event_seq;
+        struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
+        if (fw != NULL && fw->onscreen && fw->title[0] != '\0')
+            strncpy(rep.active_title, fw->title, CA_TITLE_MAX - 1);
+        else if (g_active_title_override[0] != '\0')
+            strncpy(rep.active_title, g_active_title_override, CA_TITLE_MAX - 1);
+        else
+            strncpy(rep.active_title, "Desktop", CA_TITLE_MAX - 1);
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
+             MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+}
+
+static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_desktop_ctrl_req_t *req = (ca_msg_desktop_ctrl_req_t *)h;
+    ca_msg_desktop_ctrl_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    rep.header.msgh_size = sizeof(rep);
+    rep.header.msgh_remote_port = reply_port;
+    rep.header.msgh_id = CA_MSG_DESKTOP_CONTROL + 100;
+
+    int do_present = 0;
+    pthread_mutex_lock(&g_wlock);
+    if (req->action == CA_DESKTOP_ACT_SESSION_READY) {
+        g_session_ready = 1;
+        if (req->label[0] != '\0') {
+            memcpy(g_active_title_override, req->label, CA_TITLE_MAX);
+            g_active_title_override[CA_TITLE_MAX - 1] = '\0';
+        }
+        do_present = 1;
+    } else if (req->action == CA_DESKTOP_ACT_TICK) {
+        do_present = 1;
+    }
+    rep.session_ready = (uint32_t)g_session_ready;
+    rep.cursor_x = g_cursor_x;
+    rep.cursor_y = g_cursor_y;
+    rep.focused_wid = g_focused_wid;
+    pthread_mutex_unlock(&g_wlock);
+
+    if (do_present) {
+        ca_render_server_composite_and_present(&rep.present_seq, &rep.frame_crc,
+                                               &rep.disp_width, &rep.disp_height);
+    } else {
+        ca_render_server_get_display_size(&rep.disp_width, &rep.disp_height);
+    }
+    rep.status = 0;
+    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
+             MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
 }
 
 static void *cleanup_thread_main(void *arg)
@@ -799,11 +999,17 @@ static void *cleanup_thread_main(void *arg)
             if (g_wins[i].port != MACH_PORT_NULL)
                 mach_port_mod_refs(mach_task_self(), g_wins[i].port,
                                    MACH_PORT_RIGHT_RECEIVE, -1);
+            if (g_drag_wid == g_wins[i].wid)
+                g_drag_wid = 0;
+            if (g_focused_wid == g_wins[i].wid)
+                g_focused_wid = 0;
             g_wins[i].port = MACH_PORT_NULL;
             g_wins[i].used = 0;
             freed++;
         }
     }
+    if (g_focused_wid == 0)
+        wm_recompute_focus_locked();
     a->conn->dead = 1;
     for (struct sconn **pp = &g_conns; *pp != NULL; pp = &(*pp)->next) {
         if (*pp == a->conn) {
@@ -845,43 +1051,169 @@ static void *cleanup_thread_main(void *arg)
  * observed host delivery to the event port is a 24-byte header-only message,
  * id 0), so the server sends exactly that observed wakeup to the client's
  * first 40202 port (the one SLSGetEventPort returns). */
-typedef struct __IOHIDEventSystemClient *IOHIDEventSystemClientRef;
-extern IOHIDEventSystemClientRef IOHIDEventSystemClientCreateSimpleClient(CFAllocatorRef);
-extern void IOHIDEventSystemClientRegisterEventCallback(IOHIDEventSystemClientRef,
-    void (*)(void *, void *, void *, void *), void *, void *);
-extern void IOHIDEventSystemClientScheduleWithRunLoop(IOHIDEventSystemClientRef,
-    CFRunLoopRef, CFStringRef);
+static IOHIDEventSystemClientRef g_hid_client = NULL;
+static uint64_t g_tablet_senders[16];
+static int g_tablet_sender_count = 0;
+static uint64_t g_mouse_senders[16];
+static int g_mouse_sender_count = 0;
 
-static int g_event_seq;
+static int sender_in_list(const uint64_t *list, int count, uint64_t sid)
+{
+    for (int i = 0; i < count; i++) {
+        if (list[i] == sid)
+            return 1;
+    }
+    return 0;
+}
 
-static void deliver_event(void)
+static struct {
+    uint64_t sid;
+    uint32_t btn;
+    int used;
+} g_sender_btns[16];
+
+static uint32_t update_combined_buttons_locked(uint64_t sid, uint32_t btn)
+{
+    int slot = -1;
+    for (int i = 0; i < 16; i++) {
+        if (g_sender_btns[i].used && g_sender_btns[i].sid == sid) {
+            slot = i;
+            break;
+        }
+        if (!g_sender_btns[i].used && slot < 0)
+            slot = i;
+    }
+    if (slot >= 0) {
+        g_sender_btns[slot].used = 1;
+        g_sender_btns[slot].sid = sid;
+        g_sender_btns[slot].btn = btn;
+    }
+    uint32_t combined = 0;
+    for (int i = 0; i < 16; i++) {
+        if (g_sender_btns[i].used)
+            combined |= g_sender_btns[i].btn;
+    }
+    return combined;
+}
+
+static void refresh_hid_senders(IOHIDEventSystemClientRef client)
+{
+    if (client == NULL)
+        return;
+    g_tablet_sender_count = 0;
+    g_mouse_sender_count = 0;
+    CFArrayRef services = IOHIDEventSystemClientCopyServices(client);
+    if (services == NULL)
+        return;
+    CFIndex n = CFArrayGetCount(services);
+    for (CFIndex i = 0; i < n; i++) {
+        IOHIDServiceClientRef s = (IOHIDServiceClientRef)CFArrayGetValueAtIndex(services, i);
+        if (s == NULL)
+            continue;
+        CFTypeRef pReg = IOHIDServiceClientCopyProperty(s, CFSTR("RegistryID"));
+        CFTypeRef pProd = IOHIDServiceClientCopyProperty(s, CFSTR("Product"));
+        int64_t reg = 0;
+        char prod[64] = "";
+        if (pReg != NULL) {
+            CFNumberGetValue(pReg, kCFNumberSInt64Type, &reg);
+            CFRelease(pReg);
+        }
+        if (pProd != NULL) {
+            CFStringGetCString(pProd, prod, sizeof(prod), kCFStringEncodingUTF8);
+            CFRelease(pProd);
+        }
+        if (reg != 0) {
+            if (strstr(prod, "Tablet") != NULL && g_tablet_sender_count < 16)
+                g_tablet_senders[g_tablet_sender_count++] = (uint64_t)reg;
+            else if (strstr(prod, "Mouse") != NULL && g_mouse_sender_count < 16)
+                g_mouse_senders[g_mouse_sender_count++] = (uint64_t)reg;
+        }
+    }
+    CFRelease(services);
+}
+
+static void send_wakeup_locked(struct sconn *c, int *delivered)
+{
+    if (c == NULL || c->dead || c->client[0] == MACH_PORT_NULL)
+        return;
+    mach_msg_header_t h;
+    memset(&h, 0, sizeof(h));
+    h.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+    h.msgh_size = sizeof(h);
+    h.msgh_remote_port = c->client[0];
+    h.msgh_id = 0;
+    kern_return_t kr = mach_msg(&h, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                                sizeof(h), 0, MACH_PORT_NULL, 10,
+                                MACH_PORT_NULL);
+    if (kr == KERN_SUCCESS) {
+        (*delivered)++;
+    } else if (kr == MACH_SEND_INVALID_DEST) {
+        mach_port_mod_refs(mach_task_self(), c->client[0],
+                           MACH_PORT_RIGHT_SEND, -1);
+        c->client[0] = MACH_PORT_NULL;
+    }
+}
+
+static void deliver_event_target(struct sconn *target)
 {
     int n = 0;
     pthread_mutex_lock(&g_wlock);
     g_event_seq++;
-    for (struct sconn *c = g_conns; c != NULL; c = c->next) {
-        if (c->dead || c->client[0] == MACH_PORT_NULL)
+    if (target != NULL && !target->dead && target->client[0] != MACH_PORT_NULL) {
+        send_wakeup_locked(target, &n);
+    } else {
+        for (struct sconn *c = g_conns; c != NULL; c = c->next)
+            send_wakeup_locked(c, &n);
+    }
+    int seq = g_event_seq;
+    pthread_mutex_unlock(&g_wlock);
+    fprintf(stderr, "W7SKY event seq=%d delivered=%d\n", seq, n);
+    fflush(stderr);
+}
+
+/* Hit-test (px, py) against visible windows front-to-back. Returns topmost match. */
+static struct swin *wm_hit_test_locked(int px, int py, int *out_part)
+{
+    /* out_part: 0=content, 1=titlebar, 2=close, 3=minimize */
+    struct swin *best = NULL;
+    int best_part = 0;
+    for (int i = 0; i < MAX_WIN; i++) {
+        struct swin *w = &g_wins[i];
+        if (!w->used || !w->onscreen || w->surface == NULL)
             continue;
-        mach_msg_header_t h;
-        memset(&h, 0, sizeof(h));
-        h.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
-        h.msgh_size = sizeof(h);
-        h.msgh_remote_port = c->client[0];
-        h.msgh_id = 0;
-        kern_return_t kr = mach_msg(&h, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                                    sizeof(h), 0, MACH_PORT_NULL, 10,
-                                    MACH_PORT_NULL);
-        if (kr == KERN_SUCCESS) {
-            n++;
-        } else if (kr == MACH_SEND_INVALID_DEST) {
-            mach_port_mod_refs(mach_task_self(), c->client[0],
-                               MACH_PORT_RIGHT_SEND, -1);
-            c->client[0] = MACH_PORT_NULL;
+        int hit = 0;
+        int part = 0;
+        if (w->titled) {
+            int tb_y = w->y - CA_TITLEBAR_HEIGHT;
+            if (px >= w->x && px < w->x + w->w && py >= tb_y && py < w->y) {
+                hit = 1;
+                if (px >= w->x + 6 && px <= w->x + 22 && py >= tb_y + 4 && py <= w->y - 4)
+                    part = 2; /* close button */
+                else if (px >= w->x + 26 && px <= w->x + 42 && py >= tb_y + 4 && py <= w->y - 4)
+                    part = 3; /* minimize button */
+                else
+                    part = 1; /* titlebar */
+            } else if (px >= w->x && px < w->x + w->w && py >= w->y && py < w->y + w->h) {
+                hit = 1;
+                part = 0; /* content */
+            }
+        } else {
+            if (px >= w->x && px < w->x + w->w && py >= w->y && py < w->y + w->h) {
+                hit = 1;
+                part = 0;
+            }
+        }
+        if (hit) {
+            if (best == NULL || w->level > best->level ||
+                (w->level == best->level && w->z_order > best->z_order)) {
+                best = w;
+                best_part = part;
+            }
         }
     }
-    pthread_mutex_unlock(&g_wlock);
-    fprintf(stderr, "W7SKY event seq=%d delivered=%d\n", g_event_seq, n);
-    fflush(stderr);
+    if (out_part != NULL)
+        *out_part = best_part;
+    return best;
 }
 
 static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
@@ -889,25 +1221,188 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
     (void)target;
     (void)refcon;
     (void)sender;
-    (void)event;
-    deliver_event();
+    IOHIDEventRef ev = (IOHIDEventRef)event;
+    if (ev == NULL) {
+        deliver_event_target(NULL);
+        return;
+    }
+
+    IOHIDEventType type = IOHIDEventGetType(ev);
+    if (type == kIOHIDEventTypePointer) {
+        uint32_t disp_w = 0, disp_h = 0;
+        ca_render_server_get_display_size(&disp_w, &disp_h);
+        if (disp_w == 0) disp_w = 800;
+        if (disp_h == 0) disp_h = 600;
+
+        double rx = IOHIDEventGetDoubleValue(ev, kIOHIDEventFieldPointerX);
+        double ry = IOHIDEventGetDoubleValue(ev, kIOHIDEventFieldPointerY);
+        uint32_t btn = (uint32_t)IOHIDEventGetIntegerValue(ev, kIOHIDEventFieldPointerButtonMask);
+        uint64_t sid = IOHIDEventGetSenderID(ev);
+
+        int is_abs = sender_in_list(g_tablet_senders, g_tablet_sender_count, sid);
+        int is_rel = sender_in_list(g_mouse_senders, g_mouse_sender_count, sid);
+        if (!is_abs && !is_rel && sid != 0) {
+            refresh_hid_senders(g_hid_client);
+            is_abs = sender_in_list(g_tablet_senders, g_tablet_sender_count, sid);
+            is_rel = sender_in_list(g_mouse_senders, g_mouse_sender_count, sid);
+        }
+        if (!is_abs && !is_rel && rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0 && (rx != 0.0 || ry != 0.0))
+            is_abs = 1;
+
+        struct sconn *focus_conn = NULL;
+        pthread_mutex_lock(&g_wlock);
+        if (!g_cursor_initialized) {
+            g_cursor_x = (int32_t)(disp_w / 2);
+            g_cursor_y = (int32_t)(disp_h / 2);
+            g_cursor_initialized = 1;
+        }
+        int32_t nx = g_cursor_x;
+        int32_t ny = g_cursor_y;
+        if (is_abs) {
+            nx = (int32_t)llround(rx * (double)disp_w);
+            ny = (int32_t)llround(ry * (double)disp_h);
+        } else {
+            nx = g_cursor_x + (int32_t)llround(rx);
+            ny = g_cursor_y + (int32_t)llround(ry);
+        }
+        if (nx < 0) nx = 0;
+        if (ny < 0) ny = 0;
+        if (nx >= (int32_t)disp_w) nx = (int32_t)disp_w - 1;
+        if (ny >= (int32_t)disp_h) ny = (int32_t)disp_h - 1;
+        g_cursor_x = nx;
+        g_cursor_y = ny;
+
+        uint32_t combined_btn = update_combined_buttons_locked(sid, btn);
+        int left_now = (combined_btn & 1u) != 0;
+        int left_prev = (g_cursor_btn & 1u) != 0;
+        g_cursor_btn = combined_btn;
+        int left_down = left_now && !left_prev;
+        int left_up = !left_now && left_prev;
+
+        if (left_down) {
+            if (ny >= CA_MENUBAR_HEIGHT) {
+                int part = 0;
+                struct swin *hit = wm_hit_test_locked(nx, ny, &part);
+                if (hit != NULL) {
+                    focus_conn = hit->conn;
+                    if (part == 2) {
+                        /* Close button clicked: order window out cleanly */
+                        hit->onscreen = 0;
+                        hit->closed_by_wm = 1;
+                        g_drag_wid = 0;
+                        wm_recompute_focus_locked();
+                        fprintf(stderr, "W7SKY wm close wid=%u at (%d,%d) focus=%u\n",
+                                hit->wid, nx, ny, g_focused_wid);
+                    } else if (part == 3) {
+                        /* Minimize button clicked: order window out */
+                        hit->onscreen = 0;
+                        g_drag_wid = 0;
+                        wm_recompute_focus_locked();
+                        fprintf(stderr, "W7SKY wm minimize wid=%u at (%d,%d) focus=%u\n",
+                                hit->wid, nx, ny, g_focused_wid);
+                    } else if (part == 1) {
+                        /* Titlebar drag start + focus/raise */
+                        hit->z_order = ++g_next_z;
+                        g_focused_wid = hit->wid;
+                        g_drag_wid = hit->wid;
+                        g_drag_off_x = nx - hit->x;
+                        g_drag_off_y = ny - hit->y;
+                        fprintf(stderr, "W7SKY wm drag-start wid=%u at (%d,%d) origin=(%d,%d)\n",
+                                hit->wid, nx, ny, hit->x, hit->y);
+                    } else {
+                        /* Content click: focus & raise */
+                        hit->z_order = ++g_next_z;
+                        g_focused_wid = hit->wid;
+                        g_drag_wid = 0;
+                        fprintf(stderr, "W7SKY wm focus-raise wid=%u at (%d,%d)\n",
+                                hit->wid, nx, ny);
+                    }
+                } else {
+                    g_drag_wid = 0;
+                }
+            } else {
+                g_drag_wid = 0;
+            }
+        } else if (left_now && g_drag_wid != 0) {
+            struct swin *dw = swin_find(g_drag_wid);
+            if (dw != NULL && dw->onscreen) {
+                int wx = nx - g_drag_off_x;
+                int wy = ny - g_drag_off_y;
+                int min_y = dw->titled ? (CA_MENUBAR_HEIGHT + CA_TITLEBAR_HEIGHT) : CA_MENUBAR_HEIGHT;
+                if (wy < min_y) wy = min_y;
+                if (wy > (int)disp_h - 20) wy = (int)disp_h - 20;
+                if (wx < -(dw->w - 32)) wx = -(dw->w - 32);
+                if (wx > (int)disp_w - 32) wx = (int)disp_w - 32;
+                dw->x = wx;
+                dw->y = wy;
+                focus_conn = dw->conn;
+            }
+        } else if (left_up) {
+            if (g_drag_wid != 0) {
+                struct swin *dw = swin_find(g_drag_wid);
+                if (dw != NULL) {
+                    fprintf(stderr, "W7SKY wm drag-end wid=%u origin=(%d,%d)\n",
+                            dw->wid, dw->x, dw->y);
+                    focus_conn = dw->conn;
+                }
+                g_drag_wid = 0;
+            }
+        }
+        if (focus_conn == NULL && g_focused_wid != 0) {
+            struct swin *fw = swin_find(g_focused_wid);
+            if (fw != NULL)
+                focus_conn = fw->conn;
+        }
+        pthread_mutex_unlock(&g_wlock);
+
+        ca_render_server_composite_and_present(NULL, NULL, NULL, NULL);
+        deliver_event_target(focus_conn);
+        return;
+    }
+
+    if (type == kIOHIDEventTypeKeyboard) {
+        CFIndex usage = IOHIDEventGetIntegerValue(ev, kIOHIDEventFieldKeyboardUsage);
+        CFIndex down = IOHIDEventGetIntegerValue(ev, kIOHIDEventFieldKeyboardDown);
+        struct sconn *focus_conn = NULL;
+        uint32_t fwid = 0;
+        pthread_mutex_lock(&g_wlock);
+        fwid = g_focused_wid;
+        struct swin *fw = fwid ? swin_find(fwid) : NULL;
+        if (fw != NULL)
+            focus_conn = fw->conn;
+        pthread_mutex_unlock(&g_wlock);
+        fprintf(stderr, "W7SKY key focus_wid=%u usage=0x%lx down=%ld\n",
+                fwid, (unsigned long)usage, (long)down);
+        fflush(stderr);
+        deliver_event_target(focus_conn);
+        return;
+    }
+
+    deliver_event_target(NULL);
 }
 
 static void *hid_thread_main(void *arg)
 {
     (void)arg;
-    IOHIDEventSystemClientRef client =
-        IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault);
+    IOHIDEventSystemClientRef client = NULL;
+    for (int attempt = 0; attempt < 40 && client == NULL; attempt++) {
+        client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault);
+        if (client == NULL)
+            usleep(200000);
+    }
     if (client == NULL) {
         fprintf(stderr, "W7SKY [EDEN-UNIMPL] no IOHIDEventSystemClient; "
                 "input events are not delivered\n");
         fflush(stderr);
         return NULL;
     }
+    g_hid_client = client;
+    refresh_hid_senders(client);
     IOHIDEventSystemClientRegisterEventCallback(client, hid_event_cb, NULL, NULL);
     IOHIDEventSystemClientScheduleWithRunLoop(client, CFRunLoopGetCurrent(),
                                              kCFRunLoopDefaultMode);
-    fprintf(stderr, "W7SKY input client ready\n");
+    fprintf(stderr, "W7SKY input client ready tablets=%d mice=%d\n",
+            g_tablet_sender_count, g_mouse_sender_count);
     fflush(stderr);
     CFRunLoopRun();
     return NULL;
@@ -993,6 +1488,15 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn)
     case CA_MSG_WIN_FLUSH:
         handle_win_flush(reply_port, h);
         break;
+    case CA_MSG_WIN_SET_TITLE:
+        handle_win_set_title(reply_port, h);
+        break;
+    case CA_MSG_WIN_GET_STATE:
+        handle_win_get_state(reply_port, h);
+        break;
+    case CA_MSG_DESKTOP_CONTROL:
+        handle_desktop_control(reply_port, h);
+        break;
     default:
         if (ca_render_server_dispatch(h))
             break;
@@ -1072,6 +1576,18 @@ int main(int argc, char **argv)
         return 1;
     }
     ca_render_server_init();
+    {
+        uint32_t dw = 0, dh = 0;
+        ca_render_server_get_display_size(&dw, &dh);
+        if (dw > 0 && dh > 0) {
+            pthread_mutex_lock(&g_wlock);
+            g_cursor_x = (int32_t)(dw / 2);
+            g_cursor_y = (int32_t)(dh / 2);
+            g_cursor_initialized = 1;
+            pthread_mutex_unlock(&g_wlock);
+            ca_render_server_composite_and_present(NULL, NULL, NULL, NULL);
+        }
+    }
     fprintf(stderr, "W4SKY ready ports=%d CARenderServer=%u uuid=%s\n", ok,
             carender, g_uuid);
     fflush(stderr);

@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0
  * CARenderProto.h -- Eden-private Mach IPC wire protocol between
  * QuartzCore/SkyLight clients and SkyLightServer (com.apple.CARenderServer).
- * CANON Phase 4D.
+ * CANON Phase 4D + Desktop GUI Basics.
  *
- * Message IDs 50101..50106 (replies 50201..50206) sit outside Apple's
+ * Message IDs 50101..50116 (replies 50201..50216) sit outside Apple's
  * observed 30xxx (window) and 40xxx (session/connect) MIG ranges.
  */
 #ifndef _CA_RENDER_PROTO_H_
@@ -13,6 +13,11 @@
 #include <mach/mach.h>
 
 #define CA_RENDER_SERVICE_NAME "com.apple.CARenderServer"
+
+/* Desktop GUI layout constants */
+#define CA_MENUBAR_HEIGHT  26
+#define CA_TITLEBAR_HEIGHT 26
+#define CA_TITLE_MAX       64
 
 /* Request message IDs (reply = req + 100) */
 #define CA_MSG_CREATE_CONTEXT    50101
@@ -27,10 +32,19 @@
 #define CA_MSG_WIN_SET_ATTRS     50111
 #define CA_MSG_WIN_FLUSH         50112
 #define CA_MSG_PRESENT_SURF_PORT 50113
+#define CA_MSG_WIN_SET_TITLE     50114
+#define CA_MSG_WIN_GET_STATE     50115
+#define CA_MSG_DESKTOP_CONTROL   50116
 
 #define CA_WIN_ATTR_ALPHA        (1u << 0)
 #define CA_WIN_ATTR_LEVEL        (1u << 1)
 #define CA_WIN_ATTR_OPAQUE       (1u << 2)
+#define CA_WIN_ATTR_TITLED       (1u << 3)
+
+/* Desktop control actions */
+#define CA_DESKTOP_ACT_SESSION_READY 1u
+#define CA_DESKTOP_ACT_TICK          2u
+#define CA_DESKTOP_ACT_QUERY         3u
 
 /* Layer node flags */
 #define CA_NODE_HIDDEN          (1u << 0)
@@ -194,5 +208,58 @@ typedef struct ca_msg_present_port_req {
     mach_msg_port_descriptor_t surface_port;
     uint32_t                   display_id;
 } ca_msg_present_port_req_t;
+
+typedef struct ca_msg_win_set_title_req {
+    mach_msg_header_t header;
+    uint32_t          wid;
+    uint32_t          titled;          /* 1 = draw titlebar + buttons + border */
+    char              title[CA_TITLE_MAX];
+} ca_msg_win_set_title_req_t;
+
+typedef struct ca_msg_win_get_state_req {
+    mach_msg_header_t header;
+    uint32_t          wid;
+} ca_msg_win_get_state_req_t;
+
+typedef struct ca_msg_win_state_rep {
+    mach_msg_header_t header;
+    int32_t           status;
+    uint32_t          wid;
+    int32_t           x;
+    int32_t           y;
+    int32_t           w;
+    int32_t           h;
+    uint32_t          onscreen;
+    uint32_t          titled;
+    uint32_t          focused;
+    uint32_t          closed_by_wm;
+    uint64_t          z_order;
+    int32_t           cursor_x;
+    int32_t           cursor_y;
+    uint32_t          cursor_btn;
+    uint32_t          focused_wid;
+    uint32_t          event_seq;
+    char              active_title[CA_TITLE_MAX];
+} ca_msg_win_state_rep_t;
+
+typedef struct ca_msg_desktop_ctrl_req {
+    mach_msg_header_t header;
+    uint32_t          action;
+    uint32_t          flags;
+    char              label[CA_TITLE_MAX];
+} ca_msg_desktop_ctrl_req_t;
+
+typedef struct ca_msg_desktop_ctrl_rep {
+    mach_msg_header_t header;
+    int32_t           status;
+    uint32_t          session_ready;
+    uint32_t          disp_width;
+    uint32_t          disp_height;
+    int32_t           cursor_x;
+    int32_t           cursor_y;
+    uint32_t          focused_wid;
+    uint32_t          present_seq;
+    uint32_t          frame_crc;
+} ca_msg_desktop_ctrl_rep_t;
 
 #endif /* _CA_RENDER_PROTO_H_ */
