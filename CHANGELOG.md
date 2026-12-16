@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-16 - C219 gate PASS: libsystem_malloc breadth 18 (aligned_alloc ENOMEM-before-EINVAL priority, create_zone/zone stats/good_size/reporter edges; warm PASS x2 C219-PASS 1503/1503 both envs; promoted libsystem_malloc 594cf55a)
 ## 2026-12-16 - C222 gate PASS: libsystem_kernel breadth 16 probe-only (139 new cases/11 groups on C218 corpus; warm PASS C222-CHECK n=1808 diffs=60 known=60 incl MADV_ZERO/portset-extract/map_rwx handovers; promoted C222-probe 464b1ac2)
 ## 2026-12-16 - F152 gate PASS: Foundation breadth 27 (KVC union sets/@sum NaN, JSON5 reading+sorted keys, predicate arithmetic/SUBQUERY/$variables, locale country names; warm PASS F152-GATE + F150 regression diffs=0; promoted Foundation 706d9c6f)
 ## 2026-12-16 - F149 gate PASS: CoreText shaping 5 (GPOS Cursive/Context/ChainContext, GSUB Multiple/Alternate/Context/Chain/ReverseChain, mark ink fallback ccc ranges, 0xFFFF never to CG advances; warm PASS F149-GATE checks=223; promoted CoreText b4b51f2b)

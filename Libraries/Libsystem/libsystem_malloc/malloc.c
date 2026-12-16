@@ -1706,12 +1706,12 @@ malloc(size_t size)
 void *
 aligned_alloc(size_t alignment, size_t size)
 {
-	if (alignment < sizeof(void *) || !powerof2(alignment)) { /* those are implementation requirements */
-		errno = EINVAL;
-		return NULL;
-	}
 	if (size > MALLOC_ABSOLUTE_MAX_SIZE) {
 		errno = ENOMEM;
+		return NULL;
+	}
+	if (alignment < sizeof(void *) || !powerof2(alignment)) { /* those are implementation requirements */
+		errno = EINVAL;
 		return NULL;
 	}
 	if ((size & (alignment - 1)) != 0) { /* C11 requires size to be a multiple of alignment */
