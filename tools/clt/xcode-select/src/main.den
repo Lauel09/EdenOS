@@ -526,6 +526,9 @@ fn switch_version(v: string) {
         want = vers[vers.len - 1].clone()
     }
     prefix := clt_prefix()
+    if want.contains("/") {
+        fail1("version '{v}' is not installed under {prefix}")
+    }
     dir := path.join(prefix, "CommandLineTools-{want}")
     if !is_dir(dir) {
         fail1("version '{v}' is not installed under {prefix}")

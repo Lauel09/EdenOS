@@ -6,7 +6,7 @@
 - Known deliberate divergence: python leaks a traceback for uncaught verifier errors; denim prints the one-line `<tool>: <message>` form with the same rc. The exhaustive harnesses compare the error line.
 - Exhaustive CLI/edge parity: tools/tests/test_disk_proto.py and tools/tests/test_hfs_proto.py, run with `PROTO=denim` (they only need `PROTO build <pkg> -o <bin>`). test_disk_proto.py and test_hfs_proto.py both pass on the host python3.15 (disk 10 tests, hfs 16 tests).
 - Callers: tools/mkimage.sh builds them with `EDEN_DISK=denim` / `EDEN_HFS=denim` (`proto` is accepted as an alias); defaults stay python/native. A real-format mkimage run with both denim backends writes a disk that `disk verify` reports identically to python (`VERIFY OK: disk(2 partitions, esp=5 files, hfs=6 files)`). package.lock is the Denim-generated lock (`denim update`).
-## xcrun / xcode-select (D12, hardened in D13 and D14, 2026-12-17)
+## xcrun / xcode-select (D12, hardened in D13-D15, 2026-12-17)
 
 - tools/clt/xcrun and tools/clt/xcode-select are strict Denim packages: `denim check` proves xcrun 67 checks and xcode_select 38, 0 left to runtime; `denim fmt --check` is clean.
 - xcrun resolves an SDK by its SDKSettings `CanonicalName` (exact, e.g. `macosx15.0`), a bare platform name (`macosx`) to the unversioned `MacOSX.sdk` (or the first matching SDK), and the default SDK only from the `MacOSX` platform (a newer iPhoneOS SDK is never picked). SDKs are found in `$DEVELOPER_DIR/SDKs` and every `Platforms/*.platform/Developer/SDKs`; `SDKROOT` may be a name or a path; `--sdk` also accepts a path and wins over `SDKROOT`.
@@ -18,3 +18,8 @@
 - Fast probe: tools/tests/D14-probe.sh (host/guest modes, 191 checks, two host runs identical, golden tools/tests/D14-host.txt); host gate is CPU time <2.5s (observed 1.5-2.2s; D14 has ~55 more checks than D13).
 - Guest: D14 request filed in ../fleet/test-requests/D14.md; the probe and both binaries are staged in build/sysroot-D14.
 
+- D15 CLI diagnostics, host-pinned against /usr/bin/xcrun and /usr/bin/xcode-select: no args and `-h` (usage on stderr, rc 64/0), `--version`, `-z`, the equals form `--sdk=macosx` (Apple rejects it), a missing option value, a trailing argument with a show action, and `-f` without a tool. The last show action wins, `-f`/`-r` last one wins, `--` ends options, and options after the tool name pass through to the tool.
+- D15 search precedence pinned with duplicate tools in several roots: toolchain, SDK, platform, developer dir, then PATH. `-k` removes only the lookup db and keeps other `$TMPDIR` files.
+- D15 xcode-select: `.tgz` archives and `./`-prefixed tar layouts install; a destination that exists as a plain file fails with the stage removed and the file kept; uppercase SHA-256 digests are accepted; `--switch-version` matches exact version names, rejects path-like versions, and replaces a plain-file link; `--list` reports no active version when `CommandLineTools` is a plain directory.
+- D15 probe: tools/tests/D15-probe.sh (host/guest modes, 241 checks, two host runs identical, golden tools/tests/D15-host.txt); host gate is CPU time <3.5s (observed 1.8-3.1s under shared host load).
+- D15 guest: request in ../fleet/test-requests/D15.md; probe and both binaries staged in build/sysroot-D15.

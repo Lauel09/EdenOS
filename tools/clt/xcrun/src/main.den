@@ -119,7 +119,7 @@ fn dev_dir() -> string {
                 os.exit(1)
             }
             if !is_file_exec(path.join(v, "usr/bin/xcrun")) && v != CLT {
-                eprint("xcrun: error: invalid DEVELOPER_DIR path ({v}), missing xcrun at: {v}/usr/bin/xcrun")
+                eprint("xcrun: error: invalid DEVELOPER_DIR path ({v}), missing xcrun at: {path.join(v, "usr/bin/xcrun")}")
                 os.exit(1)
             }
             return v.clone()
