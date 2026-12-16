@@ -88,7 +88,9 @@ static id W5CFToFoundation(CFTypeRef cf, BOOL mutableContainers, BOOL mutableLea
         CFIndex length = CFStringGetLength(string);
         UniChar *buffer = (UniChar *)calloc(length > 0 ? length : 1, sizeof(UniChar));
         CFStringGetCharacters(string, CFRangeMake(0, length), buffer);
-        NSString *result = mutableLeaves
+        /* Host probe: XML reads make strings mutable as soon as containers are
+           mutable; data only with MutableContainersAndLeaves. */
+        NSString *result = (mutableLeaves || mutableContainers)
             ? (NSString *)[NSMutableString stringWithCharacters:buffer length:length]
             : [NSString stringWithCharacters:buffer length:length];
         free(buffer);
@@ -122,6 +124,8 @@ static id W5CFToFoundation(CFTypeRef cf, BOOL mutableContainers, BOOL mutableLea
         return [NSNumber numberWithBool:CFBooleanGetValue((CFBooleanRef)cf)];
     if (type == CFDataGetTypeID()) {
         CFDataRef data = (CFDataRef)cf;
+        if (mutableLeaves)
+            return [NSMutableData dataWithBytes:CFDataGetBytePtr(data) length:CFDataGetLength(data)];
         return [NSData dataWithBytes:CFDataGetBytePtr(data) length:CFDataGetLength(data)];
     }
     if (type == CFDateGetTypeID())
@@ -265,10 +269,18 @@ static CFTypeRef W5FoundationToCF(id obj) {
     return NULL;
 }
 
+static BOOL W5ValidPlistValue(id v);
+static BOOL W5ValidOpenStepValue(id v);
+
 @implementation NSPropertyListSerialization
 
 +(BOOL)propertyList:propertyList isValidForFormat:(NSPropertyListFormat)format {
-   NSUnimplementedMethod();
+   /* Host probe (F163 hostfacts): OpenStep accepts only string, data, array,
+      dictionary; XML and binary also accept number and date, never null. */
+   if (format == NSPropertyListOpenStepFormat)
+      return W5ValidOpenStepValue(propertyList);
+   if (format == NSPropertyListXMLFormat_v1_0 || format == NSPropertyListBinaryFormat_v1_0)
+      return W5ValidPlistValue(propertyList);
    return NO;
 }
 
@@ -362,6 +374,22 @@ static BOOL W5ValidPlistValue(id v) {
         for (id k in (NSDictionary *)v) {
             if (![k isKindOfClass:[NSString class]]) return NO;
             if (!W5ValidPlistValue([(NSDictionary *)v objectForKey:k])) return NO;
+        }
+        return YES;
+    }
+    return NO;
+}
+
+static BOOL W5ValidOpenStepValue(id v) {
+    if ([v isKindOfClass:[NSString class]] || [v isKindOfClass:[NSData class]]) return YES;
+    if ([v isKindOfClass:[NSArray class]]) {
+        for (id e in (NSArray *)v) if (!W5ValidOpenStepValue(e)) return NO;
+        return YES;
+    }
+    if ([v isKindOfClass:[NSDictionary class]]) {
+        for (id k in (NSDictionary *)v) {
+            if (![k isKindOfClass:[NSString class]]) return NO;
+            if (!W5ValidOpenStepValue([(NSDictionary *)v objectForKey:k])) return NO;
         }
         return YES;
     }

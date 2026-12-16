@@ -182,7 +182,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)_appendClassVersion:(Class)class
 {
     if (class == [NSObject class]) {
-        [self _appendWordFour:0];
+        [self _appendReference:nil];
         return;
     }
     
@@ -408,7 +408,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)encodeDataObject:(NSData *)data {
-   [self cannotEncodeType:"encodeDataObject"];
+   [self _appendWordFour:[data length]];
+   [self _appendBytes:[data bytes] length:[data length]];
 }
 
 -(void)encodeRootObject:(id)rootObject {

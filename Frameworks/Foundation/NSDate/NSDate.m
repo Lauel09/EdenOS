@@ -35,7 +35,7 @@ const NSTimeInterval NSTimeIntervalSince1970 = (NSTimeInterval)978307200.0;
    static NSDate *staticInstance=nil;
    if(!staticInstance)
       staticInstance=[[self allocWithZone:NULL] 
-                      initWithTimeIntervalSinceReferenceDate:-(2010.0L*365.0*24.0*60.0*60.0)];
+                      initWithTimeIntervalSinceReferenceDate:-63114076800.0];
    return staticInstance;
 }
 
@@ -43,7 +43,7 @@ const NSTimeInterval NSTimeIntervalSince1970 = (NSTimeInterval)978307200.0;
    static NSDate *staticInstance=nil;
    if(!staticInstance)
       staticInstance=[[self allocWithZone:NULL] 
-                       initWithTimeIntervalSinceReferenceDate:2010.0L*365.0*24.0*60.0*60.0];
+                       initWithTimeIntervalSinceReferenceDate:63113904000.0];
    return staticInstance;
 }
 
@@ -227,6 +227,10 @@ const NSTimeInterval NSTimeIntervalSince1970 = (NSTimeInterval)978307200.0;
 
 -(NSString *)descriptionWithLocale:(NSDictionary *)locale {
     if (locale == nil) {
+        /* The default description is the hybrid Julian/Gregorian calendar in
+           GMT (host: distantPast is 0001-01-01); the hand-rolled formatter
+           reproduces it, NSDateFormatter/ICU depends on the platform's ICU
+           data for ancient dates. */
         return NSStringWithDateFormatLocale([self timeIntervalSinceReferenceDate], DEFAULT_CALENDAR_FORMAT, locale, [NSTimeZone timeZoneForSecondsFromGMT:0]);
     }
     // Non-nil locale: Full/Full in the default time zone. An NSLocale

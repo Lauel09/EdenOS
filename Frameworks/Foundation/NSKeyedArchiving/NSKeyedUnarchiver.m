@@ -162,9 +162,38 @@ static inline int integerFromCFUID(id object){
 }
 
 +unarchiveObjectWithData:(NSData *)data {
-   NSKeyedUnarchiver *unarchiver=[[[self alloc] initForReadingWithData:data] autorelease];
+   id result=nil;
+   @try {
+      NSKeyedUnarchiver *unarchiver=[[[self alloc] initForReadingWithData:data] autorelease];
+      result=[unarchiver decodeRootObject];
+   } @catch (id exception) {
+      /* Host: malformed data returns nil, it does not raise. */
+      result=nil;
+   }
+   return result;
+}
 
-   return [unarchiver decodeRootObject];
+static BOOL NSObjectGraphInClasses(id object, NSSet *classes) {
+   if (object == nil)
+      return YES;
+   BOOL allowed = NO;
+   for (Class cls in classes)
+      if ([object isKindOfClass:cls]) { allowed = YES; break; }
+   if (!allowed)
+      return NO;
+   if ([object isKindOfClass:[NSArray class]]) {
+      for (id child in (NSArray *)object)
+         if (!NSObjectGraphInClasses(child, classes)) return NO;
+   } else if ([object isKindOfClass:[NSDictionary class]]) {
+      for (id key in (NSDictionary *)object) {
+         if (!NSObjectGraphInClasses(key, classes)) return NO;
+         if (!NSObjectGraphInClasses([(NSDictionary *)object objectForKey:key], classes)) return NO;
+      }
+   } else if ([object isKindOfClass:[NSSet class]]) {
+      for (id child in (NSSet *)object)
+         if (!NSObjectGraphInClasses(child, classes)) return NO;
+   }
+   return YES;
 }
 
 + (id)unarchivedObjectOfClasses:(NSSet *)classes fromData:(NSData *)data error:(NSError **)error {
@@ -172,13 +201,9 @@ static inline int integerFromCFUID(id object){
    @try {
       NSKeyedUnarchiver *unarchiver = [[[self alloc] initForReadingWithData:data] autorelease];
       result = [unarchiver decodeRootObject];
-      if (result != nil && classes != nil) {
-         BOOL allowed = NO;
-         for (Class cls in classes) {
-            if ([result isKindOfClass:cls]) { allowed = YES; break; }
-         }
-         if (!allowed) result = nil;
-      }
+      if (result != nil && classes != nil &&
+          !NSObjectGraphInClasses(result, classes))
+         result = nil;
    } @catch (id exception) {
       result = nil;
    }
@@ -313,7 +338,7 @@ static inline NSNumber *_numberForKey(NSKeyedUnarchiver *self,NSString *key){
    if(number==nil)
     return 0;
 
-   return [number intValue];
+   return [number longLongValue];
 }
 
 // not a lot of validation

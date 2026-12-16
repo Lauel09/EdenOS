@@ -124,7 +124,7 @@ static NSMutableArray *gEdenQueues = nil;
 }
 
 - (NSString *)name {
-	return _name;
+	return _name ? _name : [NSString stringWithFormat:@"NSOperationQueue %p", self];
 }
 
 -(void)setName:(NSString *)newName {

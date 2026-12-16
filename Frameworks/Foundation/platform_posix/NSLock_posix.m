@@ -46,5 +46,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return pthread_mutex_trylock(&_mutex) == 0;
 }
 
+-(BOOL)lockBeforeDate:(NSDate *)limit {
+    if ([self tryLock])
+        return YES;
+    while ([limit timeIntervalSinceNow] > 0) {
+        usleep(1000);
+        if ([self tryLock])
+            return YES;
+    }
+    return NO;
+}
+
 @end
 #endif

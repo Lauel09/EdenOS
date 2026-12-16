@@ -68,7 +68,7 @@
 }
 
 -(BOOL)tryLockWhenCondition:(NSInteger)condition {
-   if([self tryLock]) {
+   if(![self tryLock]) {
       return NO;
    }
 

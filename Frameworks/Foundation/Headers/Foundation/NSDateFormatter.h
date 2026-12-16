@@ -31,6 +31,7 @@ typedef enum {
     NSString *_dateFormat10_0;
     NSString *_dateFormat;
     BOOL _allowsNaturalLanguage;
+    BOOL _lenient;
     NSDictionary *_locale;
     NSTimeZone *_tz;
 }
@@ -54,6 +55,7 @@ typedef enum {
 - (NSArray *)shortStandaloneWeekdaySymbols;
 - (NSArray *)standaloneWeekdaySymbols;
 
+- (BOOL)isLenient;
 - (void)setLenient:(BOOL)value;
 - (void)setFormatterBehavior:(NSDateFormatterBehavior)value;
 - (void)setTimeZone:(NSTimeZone *)tz;

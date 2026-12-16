@@ -95,7 +95,7 @@ BOOL NSObjectIsKindOfClass(id object,Class kindOf) {
 + (NSMethodSignature *) methodSignatureForSelector:(SEL) sel
 {
 	Method m;
-	m = class_getInstanceMethod(self, sel);
+	m = class_getClassMethod(self, sel);
 	if (m) {
 		/* A real Objective-C method */
                 char *p = method_getTypeEncoding(m);

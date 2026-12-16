@@ -27,6 +27,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <unicode/unorm2.h>
 #include <unicode/ubrk.h>
 #include <unicode/ucol.h>
+#include <unicode/ustring.h>
+#include <unicode/uchar.h>
 
 #include <CoreFoundation/CFString.h>
 
@@ -565,51 +567,141 @@ static inline unsigned uctoi(unichar *c, NSUInteger *len)
 }
 
 
+typedef struct {
+   unichar    *chars;
+   NSUInteger  length;
+   NSUInteger *startMap;
+   NSUInteger *endMap;
+} NSFoldBuffer;
+
+static void NSFoldBufferFree(NSFoldBuffer *folded) {
+   NSZoneFree(NULL, folded->chars);
+   NSZoneFree(NULL, folded->startMap);
+   NSZoneFree(NULL, folded->endMap);
+   folded->chars = NULL;
+}
+
+/* Case/diacritic folding with a folded-to-source index map.  Case folding is
+   ICU's full mapping (sharp s -> ss, ligature fi -> fi); diacritic folding is
+   canonical decomposition with combining marks dropped.  Both are what the
+   host does for the corresponding compare/search options (F163 host golden). */
+static NSFoldBuffer NSFoldSubstring(NSString *string, NSRange range, NSStringCompareOptions options) {
+   NSFoldBuffer folded;
+   NSUInteger   length = range.length;
+   NSUInteger   capacity = length + 32;
+   BOOL         foldCase = (options & NSCaseInsensitiveSearch) != 0;
+   BOOL         stripMarks = (options & NSDiacriticInsensitiveSearch) != 0;
+
+   folded.chars = NSZoneMalloc(NULL, sizeof(unichar) * capacity);
+   folded.startMap = NSZoneMalloc(NULL, sizeof(NSUInteger) * capacity);
+   folded.endMap = NSZoneMalloc(NULL, sizeof(NSUInteger) * capacity);
+   folded.length = 0;
+   if (length == 0)
+      return folded;
+
+   unichar *src = NSZoneMalloc(NULL, sizeof(unichar) * length);
+   [string getCharacters:src range:range];
+
+   NSUInteger i = 0;
+   while (i < length) {
+      if (folded.length + 32 > capacity) {
+         capacity = capacity * 2 + 32;
+         folded.chars = NSZoneRealloc(NULL, folded.chars, sizeof(unichar) * capacity);
+         folded.startMap = NSZoneRealloc(NULL, folded.startMap, sizeof(NSUInteger) * capacity);
+         folded.endMap = NSZoneRealloc(NULL, folded.endMap, sizeof(NSUInteger) * capacity);
+      }
+      NSUInteger srcLength = 1;
+      if (src[i] >= 0xD800 && src[i] <= 0xDBFF && i + 1 < length &&
+          src[i + 1] >= 0xDC00 && src[i + 1] <= 0xDFFF)
+         srcLength = 2;
+      unichar unit[2];
+      unit[0] = src[i];
+      if (srcLength == 2) unit[1] = src[i + 1];
+
+      unichar decomposed[16];
+      NSUInteger decomposedLength = srcLength;
+      memcpy(decomposed, unit, sizeof(unichar) * srcLength);
+      if (stripMarks) {
+         UErrorCode status = U_ZERO_ERROR;
+         const UNormalizer2 *nfd = unorm2_getNFDInstance(&status);
+         unichar normalized[16];
+         int32_t n = 0;
+         if (U_SUCCESS(status))
+            n = unorm2_normalize(nfd, (const UChar *)unit, (int32_t)srcLength,
+                                (UChar *)normalized, 16, &status);
+         if (U_SUCCESS(status)) {
+            decomposedLength = 0;
+            for (int32_t k = 0; k < n; k++) {
+               int8_t t = u_charType(normalized[k]);
+               if (t == U_NON_SPACING_MARK || t == U_ENCLOSING_MARK)
+                  continue;
+               decomposed[decomposedLength++] = normalized[k];
+            }
+         }
+      }
+
+      unichar result[32];
+      NSUInteger resultLength = decomposedLength;
+      memcpy(result, decomposed, sizeof(unichar) * decomposedLength);
+      if (foldCase) {
+         UErrorCode status = U_ZERO_ERROR;
+         int32_t n = u_strFoldCase((UChar *)result, 32, (const UChar *)decomposed,
+                                   (int32_t)decomposedLength, U_FOLD_CASE_DEFAULT, &status);
+         if (U_SUCCESS(status) && n >= 0)
+            resultLength = n;
+      }
+
+      if (resultLength == 0 && stripMarks && folded.length > 0)
+         folded.endMap[folded.length - 1] = range.location + i + srcLength;
+
+      for (NSUInteger k = 0; k < resultLength; k++) {
+         folded.chars[folded.length] = result[k];
+         folded.startMap[folded.length] = range.location + i;
+         folded.endMap[folded.length] = range.location + i + srcLength;
+         folded.length++;
+      }
+      i += srcLength;
+   }
+   NSZoneFree(NULL, src);
+   return folded;
+}
+
 static NSComparisonResult compareWithOptions(NSString *self,NSString *other,NSStringCompareOptions options,NSRange range){
    NSUInteger i,j,il,jl;
-   NSUInteger otherLength=[other length];
    int      numResult;
-   unichar  selfBuf[range.length],otherBuf[otherLength];
-
-   [self getCharacters:selfBuf range:range];
-   [other getCharacters:otherBuf];
-
-   if(options&NSCaseInsensitiveSearch){
-    NSUnicodeToUppercase(selfBuf,range.length);
-    NSUnicodeToUppercase(otherBuf,otherLength);
-   }
+   NSFoldBuffer selfBuf = NSFoldSubstring(self, range, options);
+   NSFoldBuffer otherBuf = NSFoldSubstring(other, NSMakeRange(0, [other length]), options);
+   NSUInteger selfLength = selfBuf.length;
+   NSUInteger otherLength = otherBuf.length;
+   NSComparisonResult result;
 
    if(options&NSNumericSearch) {
-    for(i=0,j=0;i<range.length && j<otherLength;i++,j++) {
-     if(isNumChar(selfBuf[i]) && isNumChar(otherBuf[j])) {
-      il=range.length;
-      jl=otherLength;
-      numResult=uctoi(&selfBuf[i],&il)-uctoi(&otherBuf[j],&jl);
-      if(numResult<0)
-       return NSOrderedAscending;
-      else if(numResult>0)
-       return NSOrderedDescending;
+    for(i=0,j=0;i<selfLength && j<otherLength;i++,j++) {
+     if(isNumChar(selfBuf.chars[i]) && isNumChar(otherBuf.chars[j])) {
+      il=selfLength-i;
+      jl=otherLength-j;
+      numResult=uctoi(&selfBuf.chars[i],&il)-uctoi(&otherBuf.chars[j],&jl);
+      if(numResult<0) { result = NSOrderedAscending; goto done; }
+      else if(numResult>0) { result = NSOrderedDescending; goto done; }
       i+=il;
       j+=jl;
      }
-     if(selfBuf[i]<otherBuf[j])
-      return NSOrderedAscending;
-     else if(selfBuf[i]>otherBuf[j])
-      return NSOrderedDescending;
+     if(selfBuf.chars[i]<otherBuf.chars[j]) { result = NSOrderedAscending; goto done; }
+     else if(selfBuf.chars[i]>otherBuf.chars[j]) { result = NSOrderedDescending; goto done; }
     }
    }
    else {
-   for(i=0;i<range.length && i<otherLength;i++)
-    if(selfBuf[i]<otherBuf[i])
-     return NSOrderedAscending;
-    else if(selfBuf[i]>otherBuf[i])
-     return NSOrderedDescending;
+   for(i=0;i<selfLength && i<otherLength;i++)
+    if(selfBuf.chars[i]<otherBuf.chars[i]) { result = NSOrderedAscending; goto done; }
+    else if(selfBuf.chars[i]>otherBuf.chars[i]) { result = NSOrderedDescending; goto done; }
    }
 
-   if(range.length==otherLength)
-    return NSOrderedSame;
-
-   return (i<otherLength)?NSOrderedAscending:NSOrderedDescending;
+   result = (selfLength==otherLength) ? NSOrderedSame :
+      ((i<otherLength) ? NSOrderedAscending : NSOrderedDescending);
+done:
+   NSFoldBufferFree(&selfBuf);
+   NSFoldBufferFree(&otherBuf);
+   return result;
 }
 
 -(NSComparisonResult)compare:(NSString *)other options:(NSStringCompareOptions)options range:(NSRange)range locale:(NSLocale *)locale {
@@ -897,41 +989,57 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
         [NSException raise:NSRangeException format:@"-[%@ %s] range %d,%d beyond length %d",object_getClass(self),sel_getName(_cmd),range.location,range.length,[self length]];
     }
     
-    unichar  *buffer = NSZoneMalloc(NULL, sizeof(unichar) * length);
-    unichar  *patbuffer = NSZoneMalloc(NULL, sizeof(unichar) * patlength+1);
-
-    [self getCharacters:buffer];
-    [pattern getCharacters:patbuffer];
-    
     // it seems that this search is always literal anyway, so the NSLiteralSearch option can be ignored...?
     options &= ~((unsigned)NSLiteralSearch);
-    
-    if(options & NSCaseInsensitiveSearch) {
-        NSUnicodeToUppercase(buffer,length);
-        NSUnicodeToUppercase(patbuffer,patlength);
+
+    NSFoldBuffer folded = NSFoldSubstring(self, NSMakeRange(0, length), options);
+    NSFoldBuffer foldedPattern = NSFoldSubstring(pattern, NSMakeRange(0, patlength), options);
+    NSUInteger foldedLength = folded.length;
+    NSUInteger foldedPatLength = foldedPattern.length;
+    unichar *buffer = folded.chars;
+    unichar *patbuffer = foldedPattern.chars;
+
+    if(foldedPatLength==0 || foldedPatLength > foldedLength) {
+        NSFoldBufferFree(&folded);
+        NSFoldBufferFree(&foldedPattern);
+        return NSMakeRange(NSNotFound,0);
     }
-    
+
+    NSUInteger foldedRangeStart = 0, foldedRangeEnd = foldedLength;
+    while(foldedRangeStart < foldedLength && folded.startMap[foldedRangeStart] < range.location)
+        foldedRangeStart++;
+    foldedRangeEnd = foldedRangeStart;
+    while(foldedRangeEnd < foldedLength && folded.endMap[foldedRangeEnd] <= NSMaxRange(range))
+        foldedRangeEnd++;
+    NSRange foldedRange = NSMakeRange(foldedRangeStart, foldedRangeEnd - foldedRangeStart);
+
     if(options & NSBackwardsSearch) {
-        reverseString(buffer, length);
-        reverseString(patbuffer, patlength);
-        range.location = length - (range.location + range.length);
+        reverseString(buffer, foldedLength);
+        reverseString(patbuffer, foldedPatLength);
+        foldedRange.location = foldedLength - (foldedRange.location + foldedRange.length);
     }
     
-    computeNext(next,patbuffer,patlength);
+    computeNext(next,patbuffer,foldedPatLength);
     
-    NSRange foundRange = rangeOfPatternNext(buffer,patbuffer,next,patlength,range);
+    NSRange foundRange = rangeOfPatternNext(buffer,patbuffer,next,foldedPatLength,foldedRange);
     if(options & NSAnchoredSearch && foundRange.location != 0) {
-        NSZoneFree(NULL, buffer);
-        NSZoneFree(NULL, patbuffer);
+        NSFoldBufferFree(&folded);
+        NSFoldBufferFree(&foldedPattern);
         return NSMakeRange(NSNotFound,0);
     }
     
     if((options & NSBackwardsSearch) && foundRange.location != NSNotFound) {
-        foundRange.location = length - foundRange.location - foundRange.length;
+        foundRange.location = foldedLength - foundRange.location - foundRange.length;
     }
-    NSZoneFree(NULL, buffer);
-    NSZoneFree(NULL, patbuffer);
-    return foundRange;
+    NSRange result = NSMakeRange(NSNotFound,0);
+    if(foundRange.location != NSNotFound && foundRange.length > 0) {
+        NSUInteger start = folded.startMap[foundRange.location];
+        NSUInteger end = folded.endMap[foundRange.location + foundRange.length - 1];
+        result = NSMakeRange(start, end - start);
+    }
+    NSFoldBufferFree(&folded);
+    NSFoldBufferFree(&foldedPattern);
+    return result;
 }
 
 -(NSRange)rangeOfString:(NSString *)string options:(NSStringCompareOptions)options {
@@ -1170,7 +1278,7 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
    unichar *unicode;
 
    if(NSMaxRange(range)>[self length])
-    [NSException raise:NSRangeException format:@"-[%@ %s] range %d,%d beyond length %d",object_getClass(self),sel_getName(_cmd),range.location,range.length,[self length]];
+    [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] range %d,%d beyond length %d",object_getClass(self),sel_getName(_cmd),range.location,range.length,[self length]];
 
    if(range.length==0)
     return @"";
@@ -1428,13 +1536,23 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
 -(NSString *)capitalizedString {
    NSUInteger length=[self length];
    unichar  *unicode = NSZoneMalloc(NULL, (length)*sizeof(unichar));
+   unichar  *titled = NSZoneMalloc(NULL, (length*4+4)*sizeof(unichar));
+   UErrorCode status = U_ZERO_ERROR;
+   int32_t titledLength;
 
    [self getCharacters:unicode];
-
-   NSUnicodeToCapitalized(unicode,length);
-
-   NSString * ret = [NSString stringWithCharacters:unicode length:length];
+   titledLength = u_strToTitle((UChar *)titled, (int32_t)(length*4+4),
+                               (const UChar *)unicode, (int32_t)length,
+                               NULL, NULL, &status);
+   NSString *ret;
+   if (U_SUCCESS(status) && titledLength >= 0)
+      ret = [NSString stringWithCharacters:titled length:(NSUInteger)titledLength];
+   else {
+      NSUnicodeToCapitalized(unicode,length);
+      ret = [NSString stringWithCharacters:unicode length:length];
+   }
    NSZoneFree(NULL, unicode);
+   NSZoneFree(NULL, titled);
    return ret;
 }
 
@@ -1611,19 +1729,11 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
 
 -(NSString *)stringByFoldingWithOptions:(NSStringCompareOptions)options locale:(NSLocale *)locale {
    (void)locale;
-   NSString *result=self;
-   if (options & NSDiacriticInsensitiveSearch) {
-      NSString *decomposed=[result decomposedStringWithCanonicalMapping];
-      NSMutableString *stripped=[NSMutableString stringWithCapacity:[decomposed length]];
-      NSUInteger i, n=[decomposed length];
-      for (i = 0; i < n; i++) {
-         unichar c=[decomposed characterAtIndex:i];
-         if (c < 0x300 || c > 0x36F) [stripped appendString:[NSString stringWithCharacters:&c length:1]];
-      }
-      result=[stripped precomposedStringWithCanonicalMapping];
-   }
-   if (options & NSCaseInsensitiveSearch) result=[result lowercaseString];
-   if (options & NSWidthInsensitiveSearch) { /* fullwidth forms kept: no width table */ }
+   if ((options & (NSCaseInsensitiveSearch|NSDiacriticInsensitiveSearch)) == 0)
+      return self; /* fullwidth forms kept: no width table */
+   NSFoldBuffer folded = NSFoldSubstring(self, NSMakeRange(0, [self length]), options);
+   NSString *result = [NSString stringWithCharacters:folded.chars length:folded.length];
+   NSFoldBufferFree(&folded);
    return result;
 }
 
@@ -1637,7 +1747,8 @@ static NSRange NSComposedCharacterRange(NSString *self, NSUInteger index, NSRang
    UBreakIterator *iterator=ubrk_open(UBRK_CHARACTER, NULL, chars, (int32_t)length, &status);
    NSRange result=NSMakeRange(index, 0);
    if (U_SUCCESS(status)) {
-      int32_t start=ubrk_preceding(iterator, (int32_t)index+1);
+      int32_t start=ubrk_isBoundary(iterator, (int32_t)index) ?
+         (int32_t)index : ubrk_preceding(iterator, (int32_t)index+1);
       int32_t end=ubrk_following(iterator, (int32_t)index);
       if (forRange && range.length > 0) {
          start=ubrk_preceding(iterator, (int32_t)range.location+1);

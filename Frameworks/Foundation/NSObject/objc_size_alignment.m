@@ -203,15 +203,14 @@ PyObjC_EmbeddedAlignOfType (const char*  type)
 
 	size_t align = objc_ext_alignof_type(type);
 
-#if (defined(__i386__) || defined(__x86_64__)) && defined(__APPLE__)
-	return align;
-
-#else
+#if defined(__i386__) && defined(__APPLE__)
 	if (align < 4 || align == 16) {
 		return align;
 	} else {
 		return 4;
 	}
+#else
+	return align;
 #endif
 }
 

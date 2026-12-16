@@ -260,6 +260,8 @@ static void EdenApplyAppleAMPMSymbols(CFDateFormatterRef fmt, NSString *ident) {
     if ([format length] > 0)
         CFDateFormatterSetFormat(fmt, (CFStringRef)format);
     EdenApplyAppleAMPMSymbols(fmt, ident);
+    CFDateFormatterSetProperty(fmt, kCFDateFormatterIsLenient,
+        _lenient ? kCFBooleanTrue : kCFBooleanFalse);
 
     NSString *tzName = nil;
     if ([_tz respondsToSelector:@selector(name)])
@@ -294,7 +296,12 @@ NSShortWeekDayNameArray];
 NSWeekDayNameArray];
 }
 
+-(BOOL)isLenient {
+   return _lenient;
+}
+
 -(void)setLenient:(BOOL)value {
+   _lenient=value;
 }
 
 -(void)setFormatterBehavior:(NSDateFormatterBehavior)value {
@@ -432,48 +439,69 @@ NSTimeInterval NSTimeIntervalWithComponents(NSInteger year, NSInteger month, NSI
 }
 
 NSInteger NSDayOfCommonEraFromTimeInterval(NSTimeInterval interval) {
-    return (interval/86400.0) + NSDaysOfCommonEraOfReferenceDate;
+    return (NSInteger)floor(interval/86400.0) + NSDaysOfCommonEraOfReferenceDate;
+}
+
+/* JDN of a day: NSDayOfCommonEraFromTimeInterval counts day 1 as
+   0001-01-01 (proleptic Gregorian), which is JDN 1721426. */
+static NSInteger NSJulianDayNumberFromTimeInterval(NSTimeInterval interval) {
+    return NSDayOfCommonEraFromTimeInterval(interval) + 1721425;
+}
+
+/* Hybrid calendar, as Darwin's strftime and ICU produce it: Julian up to
+   1582-10-04, Gregorian from 1582-10-15 (JDN 2299161), astronomical year
+   numbering (year 0 exists). Calendar FAQ JDN conversion.
+   Host probe: out/F163 dateprobe. */
+static void NSYearMonthDayFromJulianDayNumber(NSInteger jdn, NSInteger *yearp, NSInteger *monthp, NSInteger *dayp) {
+    NSInteger a, b, c, d, e, m;
+
+    if (jdn >= 2299161) {
+        a = jdn + 32044;
+        b = (4 * a + 3) / 146097;
+        c = a - (146097 * b) / 4;
+    } else {
+        b = 0;
+        c = jdn + 32082;
+    }
+    d = (4 * c + 3) / 1461;
+    e = c - (1461 * d) / 4;
+    m = (5 * e + 2) / 153;
+    *dayp = e - (153 * m + 2) / 5 + 1;
+    *monthp = m + 3 - 12 * (m / 10);
+    *yearp = 100 * b + d - 4800 + m / 10;
 }
 
 NSInteger NSYearFromTimeInterval(NSTimeInterval interval) {
-    NSInteger days = NSDayOfCommonEraFromTimeInterval(interval);
-    NSInteger year = days/366;
+    NSInteger year, month, day;
 
-    while (days >= numberOfDaysInCommonEraOfDayMonthAndYear(1, 1, year+1))
-        year++;
-
+    NSYearMonthDayFromJulianDayNumber(NSJulianDayNumberFromTimeInterval(interval), &year, &month, &day);
     return year;
 }
 
 NSInteger NSDayOfYearFromTimeInterval(NSTimeInterval interval){ // 1-366
-    NSInteger year = NSYearFromTimeInterval(interval);
-    NSInteger result;
+    NSInteger year, month, day, result, m;
 
-    result = NSDayOfCommonEraFromTimeInterval(interval) - numberOfDaysInCommonEraOfDayMonthAndYear(1, 1, year) + 1;
-    if(result == 0) { result = 366; };
-
+    NSYearMonthDayFromJulianDayNumber(NSJulianDayNumberFromTimeInterval(interval), &year, &month, &day);
+    result = day;
+    for (m = 1; m < month; m++)
+        result += NSNumberOfDaysInMonthOfYear(m, year);
+    if (year == 1582 && month >= 10)
+        result -= 10;
     return result;
 }
 
 NSInteger NSMonthFromTimeInterval(NSTimeInterval interval){ // 1-12
-    NSInteger year = NSYearFromTimeInterval(interval);
-    NSInteger days = NSDayOfCommonEraFromTimeInterval(interval);
-    NSInteger month = 1;
+    NSInteger year, month, day;
 
-    while (days > numberOfDaysInCommonEraOfDayMonthAndYear(NSNumberOfDaysInMonthOfYear(month, year), month, year))
-        month++;
-
+    NSYearMonthDayFromJulianDayNumber(NSJulianDayNumberFromTimeInterval(interval), &year, &month, &day);
     return month;
 }
 
 NSInteger NSDayOfMonthFromTimeInterval(NSTimeInterval interval){ // 1-31
-    NSInteger dayOfCommonEra = NSDayOfCommonEraFromTimeInterval(interval);
-    NSInteger year = NSYearFromTimeInterval(interval);
-    NSInteger month = NSMonthFromTimeInterval(interval);
+    NSInteger year, month, day;
 
-    dayOfCommonEra -= numberOfDaysInCommonEraOfDayMonthAndYear(1, month, year) - 1;
-
-    return dayOfCommonEra;
+    NSYearMonthDayFromJulianDayNumber(NSJulianDayNumberFromTimeInterval(interval), &year, &month, &day);
+    return day;
 }
 
 NSInteger NSWeekdayFromTimeInterval(NSTimeInterval interval){ // 1-7
@@ -487,18 +515,9 @@ NSInteger NSWeekdayFromTimeInterval(NSTimeInterval interval){ // 1-7
 }
 
 NSInteger NS24HourFromTimeInterval(NSTimeInterval interval){ // 0-23
-    NSTimeInterval hour = NSDayOfCommonEraFromTimeInterval(interval);
+    NSTimeInterval secondsOfDay = interval - floor(interval/86400.0) * 86400.0;
 
-    hour -= NSDaysOfCommonEraOfReferenceDate;
-    hour *= 86400.0;
-    hour -= interval;
-    hour /= 3600;
-    hour = fabs(hour);
-
-    if (hour == 24)
-        hour = 0;
-
-    return hour;
+    return (NSInteger)(secondsOfDay/3600.0);
 }
 
 NSInteger NS12HourFromTimeInterval(NSTimeInterval interval){ // 1-12
@@ -515,12 +534,9 @@ NSInteger NSAMPMFromTimeInterval(NSTimeInterval interval){ // 0-1
 }
 
 NSInteger NSMinuteFromTimeInterval(NSTimeInterval interval){ // 0-59
-    NSTimeInterval startOfHour = NSTimeIntervalWithComponents(NSYearFromTimeInterval(interval),
-                                                              NSMonthFromTimeInterval(interval),
-                                                              NSDayOfMonthFromTimeInterval(interval),
-                                                              NS24HourFromTimeInterval(interval), 0, 0, 0);
+    NSTimeInterval secondsOfDay = interval - floor(interval/86400.0) * 86400.0;
 
-    return (NSInteger)(interval - startOfHour)/60;
+    return (NSInteger)(secondsOfDay/60.0) % 60;
 }
 
 NSInteger NSSecondFromTimeInterval(NSTimeInterval interval){ // 0-59
@@ -751,9 +767,15 @@ NSString *NSStringWithDateFormatLocale(NSTimeInterval interval,NSString *format,
                         break;
 
                     case 'Y':{
-                        id fmt=(suppressZero)?@"%d":((fillChar==' ')?@"%4d":@"%04d");
+                        NSInteger year = NSYearFromTimeInterval(interval);
 
-                        [result appendFormat:fmt,NSYearFromTimeInterval(interval)];
+                        if (year < 0)
+                            [result appendFormat:@"-%04d", (int)-year];
+                        else {
+                            id fmt=(suppressZero)?@"%d":((fillChar==' ')?@"%4d":@"%04d");
+
+                            [result appendFormat:fmt,year];
+                        }
                     }
                         break;
 

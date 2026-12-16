@@ -351,7 +351,8 @@ static NSMapTable *pathToObject=NULL;
                    the directory holding it; only an enclosing .app is used. */
                 NSString *walk = directory;
                 while ([walk length] > 1) {
-                    if ([[walk pathExtension] isEqualToString:@"app"]) {
+                    NSString *ext = [walk pathExtension];
+                    if ([ext isEqualToString:@"app"] || [ext isEqualToString:@"framework"]) {
                         return walk;
                     }
                     walk = [walk stringByDeletingLastPathComponent];
@@ -511,6 +512,11 @@ static NSMapTable *pathToObject=NULL;
 - initWithPath:(NSString *)path
 {
     NSBundle *realBundle = NSMapGet(pathToObject, path);
+
+    if (path == nil || ![[NSFileManager defaultManager] fileExistsAtPath:path]) {
+        [self dealloc];
+        return nil;
+    }
 
     if (realBundle != nil) {
         [self dealloc];

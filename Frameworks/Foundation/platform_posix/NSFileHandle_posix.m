@@ -190,8 +190,7 @@ CONFORMING TO
 }
 
 - (NSString *)description {
-    return [NSString stringWithFormat:@"<%@[0x%lx] fileDescriptor: %d>",
-       [[self class] description], self, _fileDescriptor];
+    return [NSString stringWithFormat:@"<NSConcreteFileHandle: %p>", self];
 }
 
 // private method for NSTask... this method is actually exposed in OSX 10.2.

@@ -431,7 +431,6 @@ extern id NSobjc_msgSendv(id, SEL, ...);
             {
                 void *(*function)() = msgSendv;
                 void *value=function([self target], [self selector], _argumentFrameSize, _argumentFrame);
-printf("back from the dead, imp = %p\n", value);
                 [self setReturnValue:&value];
             }
             break;

@@ -8,6 +8,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import "NSNumber_double.h"
 #import <Foundation/NSStringFormatter.h>
+#import <Foundation/NSLocale.h>
+#include <unicode/unum.h>
 
 #import "NSNumber_double_const.h"
 
@@ -114,7 +116,58 @@ NSNumber *NSNumber_doubleNew(NSZone *zone,double value) {
 }
 
 -(NSString *)descriptionWithLocale:(NSDictionary *)locale {
-   return NSStringWithFormatAndLocale(@"%0.16g",locale,_value);
+   NSString *plain = NSStringWithFormatAndLocale(@"%0.16g",locale,_value);
+   NSString *separator = [locale objectForKey:NSLocaleGroupingSeparator];
+   if ([separator length] == 0)
+      return plain;
+
+   NSUInteger length = [plain length];
+   unichar buffer[length];
+   [plain getCharacters:buffer];
+   NSUInteger firstDigit = (length > 0 && (buffer[0] == '-' || buffer[0] == '+')) ? 1 : 0;
+   NSUInteger digitsEnd = firstDigit;
+   while (digitsEnd < length && buffer[digitsEnd] >= '0' && buffer[digitsEnd] <= '9')
+      digitsEnd++;
+   NSUInteger digitCount = digitsEnd - firstDigit;
+   /* inf, nan and exponent forms carry no groupable integer part. */
+   if (digitCount == 0 || digitCount > 40 ||
+       (digitsEnd < length && (buffer[digitsEnd] == 'e' || buffer[digitsEnd] == 'E')))
+      return plain;
+
+   int32_t primary = 3, secondary = 0;
+   NSString *identifier = [locale objectForKey:NSLocaleIdentifier];
+   if (identifier != nil) {
+      UErrorCode status = U_ZERO_ERROR;
+      UNumberFormat *format = unum_open(UNUM_DECIMAL, NULL, 0, [identifier UTF8String], NULL, &status);
+      if (U_SUCCESS(status)) {
+         primary = unum_getAttribute(format, UNUM_GROUPING_SIZE);
+         secondary = unum_getAttribute(format, UNUM_SECONDARY_GROUPING_SIZE);
+         unum_close(format);
+      }
+   }
+   if (primary <= 0)
+      primary = 3;
+   if (secondary <= 0)
+      secondary = primary;
+
+   NSMutableString *grouped = [NSMutableString stringWithCapacity:digitCount + digitCount / 3];
+   NSUInteger pos = digitsEnd;
+   int32_t groupSize = primary;
+   while (pos > firstDigit) {
+      NSUInteger take = (NSUInteger)groupSize < pos - firstDigit ? (NSUInteger)groupSize : pos - firstDigit;
+      if ([grouped length] > 0)
+         [grouped insertString:separator atIndex:0];
+      [grouped insertString:[plain substringWithRange:NSMakeRange(pos - take, take)] atIndex:0];
+      pos -= take;
+      groupSize = secondary;
+   }
+
+   NSMutableString *result = [NSMutableString stringWithCapacity:length + digitCount / 3];
+   if (firstDigit == 1)
+      [result appendString:[plain substringWithRange:NSMakeRange(0, 1)]];
+   [result appendString:grouped];
+   [result appendString:[plain substringWithRange:NSMakeRange(digitsEnd, length - digitsEnd)]];
+   return result;
 }
 
 @end
