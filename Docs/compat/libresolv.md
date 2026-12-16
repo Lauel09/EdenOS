@@ -1,6 +1,45 @@
 # libresolv - rolling compat notes
 
-- C247 (273 lines, 36 new) is the latest; C235 (237 lines) PASSed before it.
+- C255 (316 lines, 43 new) is the latest; C247 (273 lines) PASSed before it.
+- C255 golden 04eca241 (two identical host runs), probe
+  tools/tests/C255-infoprobe.c, harness tools/tests/C255-build.sh, SYSROOT
+  build/sysroot-C255. The 273 C247 lines keep their order.
+- BULKTEST r2 PASS warm 15s, probes 1/1, 3 artifacts overlaid, two
+  testers (r1 FAILed on L13 nscount: image resolver config; L13 now pins
+  ndots+RES_INIT). Promoted into build/sysroot-arm64: probe cf54a19c,
+  golden 04eca241, libresolv 8bb8bc54.
+- C255 new groups, all host-pinned:
+  - Z2 dns_open(file) search order: two search lines append; search beats
+    domain whichever comes first; eight search lines are not truncated
+    (dns_search_list_count n=8); root entry; domain with a trailing dot
+    gives n=0; options ndots equal to the dot count puts the as-is name
+    first (ndots:1/1 dot, ndots:2/2 dots).
+  - O2 dn_expand/dn_skipname end-of-message: 14-bit pointer target
+    0x3fff; a target label crossing eom makes dn_expand return the
+    pointer length 2 with errno unchanged; name on the last byte / at eom
+    / past it; eom==name and eom before name; exact and short buffer;
+    dn_skipname full=5 cross=4 root=1 empty=0 at=0; pointer at eom-1.
+  - V2 res_nopt: room exactly 11 works, 10 and 0 fail; arcount 0xffff
+    wraps to 0; bytes before n0 untouched; RDLEN accumulation wraps past
+    65535 (66008 -> 472).
+  - J2 retry: NOERROR with no answer is not retried (one query, reply
+    returned); always-wrong-id gets one query; retrans=0 retry=2 sends
+    twice; retry counts attempts (retry=3 -> 3 queries, an answer on the
+    4th is never seen; retry=1 -> 1 query).
+  - H2 hostent: LOCALHOST case, localhost., inet_aton forms 127.1 /
+    0x7f.1 / 0177.0.0.1, gethostbyaddr len 0/3 read the address anyway,
+    NULL addr -> NO_RECOVERY(3), AF_UNSPEC / family 0 / 999 / family
+    mismatch -> HOST_NOT_FOUND(1), trailing-space name.
+  - L2 state: double res_nclose, res_nclose+res_ndestroy, a second
+    res_ninit (pins ndots and the RES_INIT flag; nscount is image
+    resolver config, not libresolv), res_ninit on 0xff garbage, and
+    both calls on a zeroed state all survive.
+- xl notes (host --check-lib PASS 316 notes=3: X04, X05, X09):
+  RES_RETRY*/RES_RETRY_TIMEOUT are honored only on the dnsinfo path
+  (res_init.c:1204); X09 the host binds dns_configuration_copy directly,
+  the image dlsyms it. RES_OPTIONS/LOCALDOMAIN also apply only on the
+  file path (res_init.c:1005/615), so they are not pinned as lines.
+- C247 (273 lines, 36 new); C235 (237 lines) PASSed before it.
 - C247 golden 31f611d3 (two identical host runs), probe
   tools/tests/C247-infoprobe.c, harness tools/tests/C247-build.sh, SYSROOT
   build/sysroot-C247. The 237 C235 lines keep their order.
