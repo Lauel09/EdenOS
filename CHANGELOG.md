@@ -1,3 +1,4 @@
+## 2026-12-16 - C228 gate PASS: libsystem_kernel breadth 18 probe-only (107 new cases/12 groups on C225 corpus: SysV IPC, mach_vm/port/semaphore edges, kqueue, mmap, thread, signal, sysctl, socketpair; warm PASS C228-CHECK n=2014 diffs=61 known=61; promoted C228-probe db882788)
 ## 2026-12-16 - F154 gate PASS: CoreText shaping 6 (485 checks: nested GPOS Context2/Chain2 + GSUB Context2, PairPos/SinglePos value formats, cursive RTL, MarkBase/MarkLig/MarkMark, ligature-with-marks, feature gating, Arabic joining, real Tahoma; warm F154-GATE PASS x3; promoted CoreText c64e7021)
 ## 2026-12-16 - C227 gate PASS: libresolv breadth 10 (91 new golden cases: res_mkquery framing, res_send/res_query vs scripted UDP server, dns_open/query/search, res_nsendsigned hmac-md5, ns_sign NULL matrix, p_* sweeps, gethostbyaddr corners; warm PASS 10:09 C227-CHECK; hmac-md5 compiled-out + ns_sign NULL-deref fixes; promoted libresolv 4ae927c2)
 # Changelog
