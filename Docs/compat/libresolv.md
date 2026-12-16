@@ -1,6 +1,29 @@
 # libresolv - rolling compat notes
 
-- C259 (392 lines, 76 new) is the latest; C255 (316 lines) PASSed before it.
+- C268 (410 lines, 18 new) is the latest; C259 (392 lines) PASSed before it.
+- C268 golden 4afc572b (two identical host runs), probe
+  tools/tests/C268-infoprobe.c, harness tools/tests/C268-build.sh, SYSROOT
+  build/sysroot-C268. The 392 C259 lines keep their order.
+- C268 new groups, all host-pinned:
+  - QE automatic EDNS0 in res_nquery: OPT appended (class = min(anslen,
+    65535), DO with RES_USE_DNSSEC), FORMERR retry without EDNS sets
+    RES_F_EDNS0ERR, a pre-set RES_F_EDNS0ERR suppresses OPT, OPT stays out
+    of the answer count, anslen 65536 clamps to 65535.
+  - MQ res_nmkquery matrix: qtype/qclass/opcode rows (status/update
+    rejected, notify built like query), data forms for query/mx/txt,
+    wire lengths 1/3/65/255/256.
+  - RO RES_ROTATE: two servers alternate per query and stop rotating once
+    the option is cleared; without it the first server is used.
+- Probe environment: main() unsets launchd's XPC_FLAGS and re-execs (its
+  value breaks host mDNS lookups and is cached at process start);
+  start_srv2 retries its ephemeral TCP/UDP bind pair.
+- Host gates: --check-host PASS 410 notes=0; --check-lib PASS 410 notes=4
+  (X01-X03, X09 as below) -> no libresolv source change.
+- BULKTEST PASS twice (BULKTEST2 16s, BULKTEST3 28s; warm, probes 1/1, 3
+  artifacts overlaid; C268-CHECK PASS 410). Promoted under coord/buildlock
+  into build/sysroot-arm64: probe 8a2f9304, golden 4afc572b, libresolv
+  8bb8bc54 verified.
+- C259 (392 lines, 76 new) PASSed before C268; C255 (316 lines) before it.
 - C259 golden f987ef0f (two identical host runs), probe
   tools/tests/C259-infoprobe.c, harness tools/tests/C259-build.sh, SYSROOT
   build/sysroot-C259. The 316 C255 lines keep their order.
