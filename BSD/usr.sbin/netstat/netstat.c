@@ -35,6 +35,8 @@
 #include <netinet/ip_var.h>
 #include <netinet/icmp_var.h>
 #include <netinet/igmp_var.h>
+#include <netinet/icmp6.h>
+#include <netinet6/ip6_var.h>
 #include <netinet6/mld6_var.h>
 #define TCPSTATES
 #include <netinet/tcp_fsm.h>
@@ -2239,7 +2241,7 @@ icmp_stats(const char *name)
 	struct icmpstat ic;
 	int mib[4];
 	size_t len = sizeof(ic);
-	int i;
+	int i, first;
 
 	mib[0] = CTL_NET;
 	mib[1] = PF_INET;
@@ -2254,18 +2256,30 @@ icmp_stats(const char *name)
 
 	P(icps_error, "\t%u call%s to icmp_error\n");
 	P(icps_oldicmp, "\t%u error%s not generated 'cuz old message was icmp\n");
+	first = 1;
 	for (i = 0; i < ICMP_MAXTYPE + 1; i++)
-		if (ic.icps_outhist[i] != 0)
+		if (ic.icps_outhist[i] != 0) {
+			if (first) {
+				printf("\tOutput histogram:\n");
+				first = 0;
+			}
 			printf("\t\t%s: %u\n", icmpnames[i], ic.icps_outhist[i]);
+		}
 	P(icps_badcode, "\t%u message%s with bad code fields\n");
 	P(icps_tooshort, "\t%u message%s < minimum length\n");
 	P(icps_checksum, "\t%u bad checksum%s\n");
 	P(icps_badlen, "\t%u message%s with bad length\n");
 	P0(icps_bmcastecho, "\t%u multicast echo requests ignored\n");
 	P0(icps_bmcasttstamp, "\t%u multicast timestamp requests ignored\n");
+	first = 1;
 	for (i = 0; i < ICMP_MAXTYPE + 1; i++)
-		if (ic.icps_inhist[i] != 0)
+		if (ic.icps_inhist[i] != 0) {
+			if (first) {
+				printf("\tInput histogram:\n");
+				first = 0;
+			}
 			printf("\t\t%s: %u\n", icmpnames[i], ic.icps_inhist[i]);
+		}
 	P(icps_reflect, "\t%u message response%s generated\n");
 
 #undef P
@@ -2325,6 +2339,381 @@ igmp_stats(const char *name)
 	return 0;
 }
 
+static const char *
+ip6_nhname(int nh)
+{
+	static char buf[8];
+
+	switch (nh) {
+	case 0: return "hop by hop";
+	case 1: return "ICMP";
+	case 2: return "IGMP";
+	case 4: return "IP";
+	case 6: return "TCP";
+	case 17: return "UDP";
+	case 22: return "IDP";
+	case 29: return "TP";
+	case 41: return "IP6";
+	case 43: return "routing";
+	case 44: return "fragment";
+	case 50: return "ESP";
+	case 51: return "AH";
+	case 58: return "ICMP6";
+	case 59: return "no next header";
+	case 60: return "destination option";
+	case 62: return "mobility";
+	case 80: return "ISOIP";
+	case 89: return "OSPF";
+	case 97: return "Ethernet";
+	case 103: return "PIM";
+	}
+	(void)snprintf(buf, sizeof(buf), "#%d", nh);
+	return (buf);
+}
+
+static void
+ip6_scopestat(u_quad_t n, int scope)
+{
+	switch (scope) {
+	case 1:
+		printf("\t\t\t%llu node-local%s\n",
+		    (unsigned long long)n, plural(n));
+		break;
+	case 2:
+		printf("\t\t\t%llu link-local%s\n",
+		    (unsigned long long)n, plural(n));
+		break;
+	case 5:
+		printf("\t\t\t%llu site-local%s\n",
+		    (unsigned long long)n, plural(n));
+		break;
+	case 14:
+		printf("\t\t\t%llu global%s\n",
+		    (unsigned long long)n, plural(n));
+		break;
+	default:
+		printf("\t\t\t%llu addresses scope=%x\n",
+		    (unsigned long long)n, scope);
+	}
+}
+
+static const char *ip6_srcrulenames[IP6S_SRCRULE_COUNT] = {
+	"default",
+	"prefer same address",
+	"prefer appropriate scope",
+	"avoid deprecated addresses",
+	"prefer home addresses",
+	"prefer outgoing interface",
+	"prefer matching label",
+	"prefer temporary addresses",
+	"prefer addresses on alive interfaces",
+	"use longest matching prefix",
+};
+
+static int
+ip6_stats(const char *name)
+{
+	struct ip6stat s;
+	int mib[4], i, first;
+	size_t len = sizeof(s);
+	char ifbuf[IFNAMSIZ];
+
+	mib[0] = CTL_NET;
+	mib[1] = PF_INET6;
+	mib[2] = IPPROTO_IPV6;
+	mib[3] = IPV6CTL_STATS;
+	memset(&s, 0, len);
+	if (sysctl(mib, 4, &s, &len, NULL, 0) < 0) {
+		warn("sysctl: net.inet6.ip6.stats");
+		return (-1);
+	}
+	printf("%s:\n", name);
+#define P(f, m) if (s.f || sflag <= 1) \
+	printf(m, (unsigned long long)s.f, plural(s.f))
+#define P0(f, m) if (s.f || sflag <= 1) \
+	printf(m, (unsigned long long)s.f)
+
+	P(ip6s_total, "\t%llu total packet%s received\n");
+	P0(ip6s_toosmall, "\t\t%llu with size smaller than minimum\n");
+	P0(ip6s_tooshort, "\t\t%llu with data size < data length\n");
+	P0(ip6s_adj, "\t\t%llu with data size > data length\n");
+	P(ip6s_adj_hwcsum_clr,
+	    "\t\t\t%llu packet%s forced to software checksum\n");
+	P0(ip6s_badoptions, "\t\t%llu with bad options\n");
+	P0(ip6s_badvers, "\t\t%llu with incorrect version number\n");
+	P(ip6s_fragments, "\t\t%llu fragment%s received\n");
+	P0(ip6s_fragdropped, "\t\t\t%llu dropped (dup or out of space)\n");
+	P0(ip6s_fragtimeout, "\t\t\t%llu dropped after timeout\n");
+	P0(ip6s_fragoverflow, "\t\t\t%llu exceeded limit\n");
+	P0(ip6s_reassembled, "\t\t\t%llu reassembled ok\n");
+	P0(ip6s_atmfrag_rcvd, "\t\t\t%llu atomic fragments received\n");
+	P(ip6s_delivered, "\t\t%llu packet%s for this host\n");
+	P(ip6s_rcv_if_weak_match,
+	    "\t\t%llu input packet%s that passed the weak ES interface address match\n");
+	P(ip6s_rcv_if_no_match,
+	    "\t\t%llu input packet%s with no interface address match\n");
+	P(ip6s_forward, "\t\t%llu packet%s forwarded\n");
+	P(ip6s_cantforward, "\t\t%llu packet%s not forwardable\n");
+	P(ip6s_redirectsent, "\t\t%llu redirect%s sent\n");
+	P(ip6s_notmember, "\t\t%llu multicast packet%s which we didn't join\n");
+	P(ip6s_exthdrtoolong,
+	    "\t\t%llu packet%s whose headers are not continuous\n");
+	P(ip6s_nogif, "\t\t%llu tunneling packet%s that can't find gif\n");
+	P(ip6s_toomanyhdr,
+	    "\t\t%llu packet%s discarded due to too may headers\n");
+	P0(ip6s_forward_cachehit, "\t\t%llu forward cache hit\n");
+	P0(ip6s_forward_cachemiss, "\t\t%llu forward cache miss\n");
+	P(ip6s_pktdropcntrl,
+	    "\t\t%llu packet%s dropped due to no bufs for control data\n");
+	P(ip6s_clat464_in_tooshort_drop,
+	    "\t\t%llu input packet%s dropped due to too short length \n");
+	P(ip6s_clat464_in_nov6addr_drop,
+	    "\t\t%llu input packet%s dropped due to missing CLAT46 IPv6 address\n");
+	P(ip6s_clat464_in_nov4addr_drop,
+	    "\t\t%llu input packet%s dropped due to missing CLAT46 IPv4 address\n");
+	P(ip6s_clat464_in_v4synthfail_drop,
+	    "\t\t%llu input packet%s dropped due to CLAT46 IPv4 address derivation failure\n");
+	P(ip6s_clat464_in_64transfail_drop,
+	    "\t\t%llu input packet%s dropped due to CLAT46 IP header translation failure\n");
+	P(ip6s_clat464_in_64proto_transfail_drop,
+	    "\t\t%llu input packet%s dropped due to CLAT46 protocol translation failure\n");
+	P(ip6s_clat464_in_64frag_transfail_drop,
+	    "\t\t%llu input packet%s dropped due to CLAT46 fragment translation failure\n");
+	P(ip6s_clat464_in_invalpbuf_drop,
+	    "\t\t%llu input packet%s dropped due to invalid pbuf\n");
+	P(ip6s_clat464_in_v4_drop,
+	    "\t\t%llu input IPv4 packet%s dropped on CLAT46 enabled interface\n");
+	P(ip6s_clat464_in_drop,
+	    "\t\t%llu input packet%s dropped due to CLAT46 failures\n");
+	P(ip6s_clat464_in_success,
+	    "\t\t%llu input packet%s successfully translated from IPv6 to IPv4\n");
+	P(ip6s_localout, "\t%llu packet%s sent from this host\n");
+	P(ip6s_rawout, "\t\t%llu packet%s sent with fabricated ip header\n");
+	P(ip6s_odropped,
+	    "\t\t%llu output packet%s dropped due to no bufs, etc.\n");
+	P(ip6s_noroute, "\t\t%llu output packet%s discarded due to no route\n");
+	P(ip6s_fragmented, "\t\t%llu output datagram%s fragmented\n");
+	P(ip6s_ofragments, "\t\t%llu fragment%s created\n");
+	P(ip6s_cantfrag, "\t\t%llu datagram%s that can't be fragmented\n");
+	P(ip6s_badscope, "\t\t%llu packet%s that violated scope rules\n");
+	P(ip6s_necp_policy_drop, "\t\t%llu packet%s dropped due to NECP policy\n");
+	P(ip6s_clat464_out_nov6addr_drop,
+	    "\t\t%llu output packet%s dropped due to missing CLAT46 IPv6 address\n");
+	P(ip6s_clat464_out_v6synthfail_drop,
+	    "\t\t%llu output packet%s dropped due to CLAT46 IPv6 address synthesis failure\n");
+	P(ip6s_clat464_out_46transfail_drop,
+	    "\t\t%llu output packet%s dropped due to CLAT46 IP header translation failure\n");
+	P(ip6s_clat464_out_46proto_transfail_drop,
+	    "\t\t%llu output packet%s dropped due to CLAT46 protocol translation failure\n");
+	P(ip6s_clat464_out_46frag_transfail_drop,
+	    "\t\t%llu output packet%s dropped due to CLAT46 fragment translation failure\n");
+	P(ip6s_clat464_out_invalpbuf_drop,
+	    "\t\t%llu output packet%s dropped due to invalid pbuf\n");
+	P(ip6s_clat464_out_drop,
+	    "\t\t%llu output packet%s dropped due to CLAT46 failures\n");
+	P(ip6s_clat464_out_success,
+	    "\t\t%llu output packet%s successfully translated from IPv4 to IPv6\n");
+
+	first = 1;
+	for (i = 0; i < 256; i++)
+		if (s.ip6s_nxthist[i] != 0) {
+			if (first) {
+				printf("\tInput histogram:\n");
+				first = 0;
+			}
+			printf("\t\t%s: %llu\n", ip6_nhname(i),
+			    (unsigned long long)s.ip6s_nxthist[i]);
+		}
+
+	printf("\tMbuf statistics:\n");
+	printf("\t\t%llu one mbuf\n", (unsigned long long)s.ip6s_m1);
+	for (first = 1, i = 0; i < 32; i++)
+		if (s.ip6s_m2m[i] != 0) {
+			if (first) {
+				printf("\t\ttwo or more mbuf:\n");
+				first = 0;
+			}
+			if (if_indextoname(i, ifbuf) != NULL)
+				printf("\t\t\t%s= %llu\n", ifbuf,
+				    (unsigned long long)s.ip6s_m2m[i]);
+		}
+	printf("\t\t%llu one ext mbuf\n", (unsigned long long)s.ip6s_mext1);
+	printf("\t\t%llu two or more ext mbuf\n",
+	    (unsigned long long)s.ip6s_mext2m);
+
+	P(ip6s_sources_none,
+	    "\t\t%llu failure%s of source address selection\n");
+	for (i = 0; i < SCOPE6_ID_MAX; i++) {
+		if (i == 0)
+			printf("\t\tsource addresses on an outgoing I/F\n");
+		ip6_scopestat(s.ip6s_sources_sameif[i], i);
+	}
+	for (i = 0; i < SCOPE6_ID_MAX; i++) {
+		if (i == 0)
+			printf("\t\tsource addresses on a non-outgoing I/F\n");
+		ip6_scopestat(s.ip6s_sources_otherif[i], i);
+	}
+	for (i = 0; i < SCOPE6_ID_MAX; i++) {
+		if (i == 0)
+			printf("\t\tsource addresses of same scope\n");
+		ip6_scopestat(s.ip6s_sources_samescope[i], i);
+	}
+	for (i = 0; i < SCOPE6_ID_MAX; i++) {
+		if (i == 0)
+			printf("\t\tsource addresses of a different scope\n");
+		ip6_scopestat(s.ip6s_sources_otherscope[i], i);
+	}
+	for (i = 0; i < SCOPE6_ID_MAX; i++) {
+		if (i == 0)
+			printf("\t\tdeprecated source addresses\n");
+		ip6_scopestat(s.ip6s_sources_deprecated[i], i);
+	}
+	printf("\t\tsource address selection\n");
+	for (i = 0; i < IP6S_SRCRULE_COUNT; i++)
+		if (ip6_srcrulenames[i] != NULL)
+			printf("\t\t\t%llu rule%s %s\n",
+			    (unsigned long long)s.ip6s_sources_rule[i],
+			    plural(s.ip6s_sources_rule[i]),
+			    ip6_srcrulenames[i]);
+	P(ip6s_dad_collide,
+	    "\t\t%llu duplicate address detection collision%s\n");
+	P(ip6s_dad_loopcount,
+	    "\t\t%llu duplicate address detection NS loop%s\n");
+	P(ip6s_sources_skip_expensive_secondary_if,
+	    "\t\t%llu time%s ignored source on secondary expensive I/F\n");
+
+#undef P
+#undef P0
+
+	return (0);
+}
+
+static const char *
+icmp6_name(int type)
+{
+	static char buf[8];
+
+	switch (type) {
+	case 1: return "unreach";
+	case 2: return "packet too big";
+	case 3: return "time exceed";
+	case 4: return "parameter problem";
+	case 128: return "echo";
+	case 129: return "echo reply";
+	case 130: return "multicast listener query";
+	case 131: return "MLDv1 listener report";
+	case 132: return "MLDv1 listener done";
+	case 133: return "router solicitation";
+	case 134: return "router advertisement";
+	case 135: return "neighbor solicitation";
+	case 136: return "neighbor advertisement";
+	case 137: return "redirect";
+	case 138: return "router renumbering";
+	case 139: return "node information request";
+	case 140: return "node information reply";
+	case 141: return "inverse neighbor solicitation";
+	case 142: return "inverse neighbor advertisement";
+	case 143: return "MLDv2 listener report";
+	}
+	(void)snprintf(buf, sizeof(buf), "#%d", type);
+	return (buf);
+}
+
+static int
+icmp6_stats(const char *name)
+{
+	struct icmp6stat ic;
+	int mib[4], i, first;
+	size_t len;
+	void *buf;
+
+	mib[0] = CTL_NET;
+	mib[1] = PF_INET6;
+	mib[2] = IPPROTO_ICMPV6;
+	mib[3] = ICMPV6CTL_STATS;
+	len = 0;
+	if (sysctl(mib, 4, NULL, &len, NULL, 0) < 0) {
+		warn("sysctl: net.inet6.icmp6.stats");
+		return (-1);
+	}
+	buf = calloc(1, len);
+	if (buf == NULL) {
+		warn("malloc");
+		return (-1);
+	}
+	if (sysctl(mib, 4, buf, &len, NULL, 0) < 0) {
+		warn("sysctl: net.inet6.icmp6.stats");
+		free(buf);
+		return (-1);
+	}
+	memset(&ic, 0, sizeof(ic));
+	memcpy(&ic, buf, len < sizeof(ic) ? len : sizeof(ic));
+	free(buf);
+	printf("%s:\n", name);
+#define P(f, m) if (ic.f || sflag <= 1) \
+	printf(m, (unsigned long long)ic.f, plural(ic.f))
+#define P0(f, m) printf(m, (unsigned long long)ic.f)
+
+	P(icp6s_error, "\t%llu call%s to icmp_error\n");
+	P(icp6s_canterror,
+	    "\t%llu error%s not generated because old message was icmp error or so\n");
+	P(icp6s_toofreq,
+	    "\t%llu error%s not generated because rate limitation\n");
+	first = 1;
+	for (i = 0; i < 256; i++)
+		if (ic.icp6s_outhist[i] != 0) {
+			if (first) {
+				printf("\tOutput histogram:\n");
+				first = 0;
+			}
+			printf("\t\t%s: %llu\n", icmp6_name(i),
+			    (unsigned long long)ic.icp6s_outhist[i]);
+		}
+	P(icp6s_badcode, "\t%llu message%s with bad code fields\n");
+	P(icp6s_tooshort, "\t%llu message%s < minimum length\n");
+	P(icp6s_checksum, "\t%llu bad checksum%s\n");
+	P(icp6s_badlen, "\t%llu message%s with bad length\n");
+	first = 1;
+	for (i = 0; i < 256; i++)
+		if (ic.icp6s_inhist[i] != 0) {
+			if (first) {
+				printf("\tInput histogram:\n");
+				first = 0;
+			}
+			printf("\t\t%s: %llu\n", icmp6_name(i),
+			    (unsigned long long)ic.icp6s_inhist[i]);
+		}
+	printf("\tHistogram of error messages to be generated:\n");
+	P0(icp6s_odst_unreach_noroute, "\t\t%llu no route\n");
+	P0(icp6s_odst_unreach_admin, "\t\t%llu administratively prohibited\n");
+	P0(icp6s_odst_unreach_beyondscope, "\t\t%llu beyond scope\n");
+	P0(icp6s_odst_unreach_addr, "\t\t%llu address unreachable\n");
+	P0(icp6s_odst_unreach_noport, "\t\t%llu port unreachable\n");
+	P0(icp6s_opacket_too_big, "\t\t%llu packet too big\n");
+	P0(icp6s_otime_exceed_transit, "\t\t%llu time exceed transit\n");
+	P0(icp6s_otime_exceed_reassembly, "\t\t%llu time exceed reassembly\n");
+	P0(icp6s_oparamprob_header, "\t\t%llu erroneous header field\n");
+	P0(icp6s_oparamprob_nextheader, "\t\t%llu unrecognized next header\n");
+	P0(icp6s_oparamprob_option, "\t\t%llu unrecognized option\n");
+	P0(icp6s_oredirect, "\t\t%llu redirect\n");
+	P0(icp6s_ounknown, "\t\t%llu unknown\n");
+	P(icp6s_reflect, "\t%llu message response%s generated\n");
+	P(icp6s_nd_toomanyopt, "\t%llu message%s with too many ND options\n");
+	P(icp6s_nd_badopt, "\t%llu message%s with bad ND options\n");
+	P(icp6s_badns, "\t%llu bad neighbor solicitation message%s\n");
+	P(icp6s_badna, "\t%llu bad neighbor advertisement message%s\n");
+	P(icp6s_badrs, "\t%llu bad router solicitation message%s\n");
+	P(icp6s_badra, "\t%llu bad router advertisement message%s\n");
+	P(icp6s_badredirect, "\t%llu bad redirect message%s\n");
+	P(icp6s_pmtuchg, "\t%llu path MTU change%s\n");
+	P(icp6s_rfc6980_drop, "\t%llu dropped fragmented NDP message%s\n");
+
+#undef P
+#undef P0
+
+	return (0);
+}
+
 struct protox {
 	const char *name;
 	int proto;
@@ -2337,6 +2726,8 @@ static const struct protox protox[] = {
 	{ "ip", IPPROTO_RAW, ip_stats },
 	{ "icmp", IPPROTO_ICMP, icmp_stats },
 	{ "igmp", IPPROTO_IGMP, igmp_stats },
+	{ "ip6", IPPROTO_IPV6, ip6_stats },
+	{ "icmp6", IPPROTO_ICMPV6, icmp6_stats },
 	{ NULL, 0, NULL }
 };
 
@@ -2443,10 +2834,6 @@ stats_display(void)
 			return 1;
 		}
 		return tp->stats(tp->name) < 0 ? 1 : 0;
-	}
-	if (af == AF_INET6) {
-		warnx("IPv6 statistics are not implemented");
-		return 1;
 	}
 	for (tp = protox; tp->name != NULL; tp++)
 		if (tp->stats(tp->name) < 0)
