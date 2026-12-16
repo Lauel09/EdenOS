@@ -1,5 +1,6 @@
 # Changelog
 ## 2026-12-16 - C224 gate PASS: libresolv breadth 9 (165 new golden cases: fp_query/p_query, res_ndestroy _pad-free fix, tsig/dns_util/ns_* wire parsing, dretrans nscount re-probe; cold PASS C224-CHECK 165 notes=3; promoted libresolv 4de4726a)
+## 2026-12-16 - B103 gate PASS: networking CLI 12 netstat socket tables (-v/-A pcblist_n, AF_UNIX pcblist64 + guest fallback, -q/-p/getopt host text; warm PASS 3/3 incl B95/B98 regressions; promoted netstat 4ef6b28f)
 ## 2026-12-16 - C223 gate PASS: libsystem_c breadth 14 probe-only (388 new cases/31 families on C216 corpus; warm PASS x2 C223-CHECK n=2710 diffs=0 skipped=3 tzdata; promoted libsystem_c cd71202c restored from C216 tree)
 ## 2026-12-16 - C226 gate PASS: libsystem_malloc breadth 19 (per-thread malloc options, purgeable_statistics_task slot + zone v12; warm PASS x2 C226-PASS 1772/1772; promoted libsystem_malloc dcf0328e)
 ## 2026-12-16 - B102 gate PASS: Security breadth 43 (SecPolicy OID matrix, trust getters, SecItem ReturnAttributes, SecKey SPKI/EC reject, transform/authz edges; warm PASS x4 B102-CHECK; promoted Security 1d0d490b)

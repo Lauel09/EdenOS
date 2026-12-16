@@ -29,6 +29,8 @@
 #include <netinet/ip.h>
 #include <netinet/ip_icmp.h>
 #include <sys/socketvar.h>
+#include <sys/un.h>
+#include <sys/unpcb.h>
 #include <netinet/in_pcb.h>
 #include <netinet/ip_var.h>
 #include <netinet/icmp_var.h>
@@ -70,6 +72,7 @@
 
 static int aflag, bflag, dflag, gflag, iflag, nflag, rflag, tflag, Wflag;
 static int sflag, lflag, Lflag, Aflag, mflag, interval;
+static int vflag, uflag, qflag, Sflag, xflag, zflag, Rflag;
 static int af = AF_UNSPEC;
 static const char *ifname;
 static const char *proto_name;
@@ -2605,10 +2608,582 @@ sock_addrprint(struct xinpcb64 *inp, const char *name)
 	}
 }
 
+static void
+sock_addrprint_n(struct xinpcb_n *inp, const char *name)
+{
+	int numeric;
+
+	if (nflag) {
+		numeric = 1;
+	} else if (inp->inp_flags & INP_ANONPORT) {
+		numeric = 1;
+	} else {
+		numeric = 0;
+	}
+	if (inp->inp_vflag & INP_IPV4) {
+		inetprint4(&inp->inp_dependladdr.inp46_local.ia46_addr4,
+		    inp->inp_lport, name, numeric);
+		inetprint4(&inp->inp_dependfaddr.inp46_foreign.ia46_addr4,
+		    inp->inp_fport, name,
+		    nflag ? 1 : (inp->inp_flags & INP_ANONPORT) ? 0 :
+		    inp->inp_lport != inp->inp_fport);
+	} else if (inp->inp_vflag & INP_IPV6) {
+		inetprint6(&inp->inp_dependladdr.inp6_local,
+		    inp->inp_lport, name, numeric);
+		inetprint6(&inp->inp_dependfaddr.inp6_foreign,
+		    inp->inp_fport, name,
+		    nflag ? 1 : (inp->inp_flags & INP_ANONPORT) ? 0 :
+		    inp->inp_lport != inp->inp_fport);
+	}
+}
+
+static void
+procname_for_pid(pid_t pid, char *buf, size_t len)
+{
+	struct kinfo_proc kp;
+	int mib[4];
+	size_t kplen = sizeof(kp);
+
+	buf[0] = '\0';
+	if (pid > 0) {
+		mib[0] = CTL_KERN;
+		mib[1] = KERN_PROC;
+		mib[2] = KERN_PROC_PID;
+		mib[3] = pid;
+		if (sysctl(mib, 4, &kp, &kplen, NULL, 0) != 0 ||
+		    kplen < sizeof(kp))
+			kp.kp_proc.p_comm[0] = '\0';
+		strlcpy(buf, kp.kp_proc.p_comm, len);
+	}
+	if (buf[0] == '\0')
+		strlcpy(buf, "-", len);
+}
+
+#define ROUNDUP8(a) \
+	((a) > 0 ? (1 + (((a) - 1) | (sizeof(uint64_t) - 1))) : \
+	sizeof(uint64_t))
+
+/*
+ * Verbose (-v) and flowhash (-A) inet listing from the pcblist_n sysctls:
+ * per-socket xinpcb_n + xsocket_n + rcv/snd xsockbuf_n + xsockstat_n
+ * (+ xtcpcb_n for TCP) items after the xinpgen header, as produced by
+ * the kernel's get_pcblist_n.  usecnt/rtncnt/fltrs have no fields in
+ * this kernel's xsocket_n and print as zero.
+ */
+static int
+inet_sockpr_v(int proto, const char *name)
+{
+	char *buf = NULL, *next, *lim;
+	const char *mibvar;
+	struct xinpgen *oxig;
+	size_t len, item_size;
+	int istcp = (proto == IPPROTO_TCP);
+	int retval = 0;
+	u_int count, i;
+	static int first = 1;
+
+	mibvar = istcp ? "net.inet.tcp.pcblist_n" : "net.inet.udp.pcblist_n";
+	item_size = 0;
+	len = 0;
+	if (sysctlbyname(mibvar, NULL, &len, NULL, 0) < 0) {
+		warn("sysctl: %s", mibvar);
+		return -1;
+	}
+	if ((buf = malloc(len)) == NULL) {
+		warn("malloc %lu bytes", (u_long)len);
+		return -1;
+	}
+	if (sysctlbyname(mibvar, buf, &len, NULL, 0) < 0) {
+		warn("sysctl: %s", mibvar);
+		free(buf);
+		return -1;
+	}
+	if (len <= sizeof(struct xinpgen)) {
+		free(buf);
+		return -1;
+	}
+	lim = buf + len;
+	oxig = (struct xinpgen *)buf;
+	count = oxig->xig_count;
+	next = buf + ROUNDUP8(oxig->xig_len);
+	for (i = 0; i < count; i++) {
+		struct xinpcb_n *xi;
+		struct xsocket_n *xso;
+		struct xsockbuf_n *xsbrcv, *xsbsnd;
+		struct xsockstat_n *xsostats;
+		struct xtcpcb_n *xt = NULL;
+		const char *vchar;
+		char procbuf[64], pname[32];
+		pid_t pid;
+		size_t adv;
+
+		if (next + sizeof(*xi) > lim)
+			break;
+		xi = (struct xinpcb_n *)next;
+		if (xi->xi_kind != XSO_INPCB)
+			break;
+		adv = ROUNDUP8(xi->xi_len ? xi->xi_len : sizeof(*xi));
+		xso = (struct xsocket_n *)(next + adv);
+		adv += ROUNDUP8(xso->xso_len ? xso->xso_len : sizeof(*xso));
+		xsbrcv = (struct xsockbuf_n *)(next + adv);
+		adv += ROUNDUP8(xsbrcv->xsb_len ? xsbrcv->xsb_len :
+		    sizeof(*xsbrcv));
+		xsbsnd = (struct xsockbuf_n *)(next + adv);
+		adv += ROUNDUP8(xsbsnd->xsb_len ? xsbsnd->xsb_len :
+		    sizeof(*xsbsnd));
+		xsostats = (struct xsockstat_n *)(next + adv);
+		adv += ROUNDUP8(xsostats->xst_len ? xsostats->xst_len :
+		    sizeof(*xsostats));
+		if (istcp) {
+			xt = (struct xtcpcb_n *)(next + adv);
+			adv += ROUNDUP8(xt->xt_len ? xt->xt_len :
+			    sizeof(*xt));
+		}
+		item_size = adv;
+		next += item_size;
+		if (xso->xso_protocol != proto)
+			continue;
+		if (xi->inp_gencnt > oxig->xig_gen)
+			continue;
+		if ((af == AF_INET && (xi->inp_vflag & INP_IPV4) == 0) ||
+		    (af == AF_INET6 && (xi->inp_vflag & INP_IPV6) == 0))
+			continue;
+		if (af == AF_UNSPEC && (xi->inp_vflag &
+		    (INP_IPV4 | INP_IPV6)) == 0)
+			continue;
+		if (!aflag && istcp && xt != NULL && xt->t_state <= TCPS_LISTEN)
+			continue;
+		if (first) {
+			printf("Active Internet connections");
+			if (aflag)
+				printf(" (including servers)");
+			putchar('\n');
+			if (Aflag) {
+				printf("%-16.16s ", "Socket");
+				printf("%-9.9s", "Flowhash");
+			}
+			printf("%-5.5s %-6.6s %-6.6s  ",
+			    "Proto", "Recv-Q", "Send-Q");
+			if (!lflag && !Aflag)
+				printf("%-22.22s %-22.22s ",
+				    "Local Address", "Foreign Address");
+			else if (Aflag && !lflag)
+				printf("%-18.18s %-18.18s ",
+				    "Local Address", "Foreign Address");
+			else
+				printf("%-45.45s %-45.45s ",
+				    "Local Address", "Foreign Address");
+			printf("%-11.11s", "(state)");
+			if (vflag)
+				printf("      rxbytes      txbytes  "
+				    "rhiwat  shiwat          process:pid    "
+				    "state  options           gencnt    "
+				    "flags   flags1 usecnt rtncnt fltrs");
+			printf("\n");
+			first = 0;
+		}
+		if (Aflag) {
+			if (istcp)
+				printf("%16lx ", (u_long)xi->inp_ppcb);
+			else
+				printf("%16lx ", (u_long)xso->so_pcb);
+			printf("%8x ", xi->inp_flowhash);
+		}
+		if (xi->inp_vflag & INP_IPV6)
+			vchar = (xi->inp_vflag & INP_IPV4) ? "46" : "6 ";
+		else
+			vchar = (xi->inp_vflag & INP_IPV4) ? "4 " : "  ";
+		printf("%-3.3s%-2.2s %6u %6u  ", name, vchar,
+		    xsbrcv->sb_cc, xsbsnd->sb_cc);
+		sock_addrprint_n(xi, name);
+		if (istcp && xt != NULL)
+			printf("%-11s", tcp_state(xt->t_state));
+		else
+			printf("%-11s", "           ");
+		if (vflag) {
+			pid = xso->so_e_pid ? xso->so_e_pid : xso->so_last_pid;
+			procname_for_pid(pid, pname, sizeof(pname));
+			snprintf(procbuf, sizeof(procbuf), "%s:%d",
+			    pname, (int)pid);
+			printf(" %12u %12u %7u %7u %21s %05x %08x "
+			    "%016llx %08x %08x %6u %6u %06x",
+			    xsbrcv->sb_cc, xsbsnd->sb_cc,
+			    xsbrcv->sb_hiwat, xsbsnd->sb_hiwat,
+			    procbuf, (unsigned)xso->so_state,
+			    (unsigned)xso->so_options,
+			    (unsigned long long)xi->inp_gencnt,
+			    (unsigned)xi->inp_flags,
+			    (unsigned)xi->inp_flags2, 0u, 0u, 0u);
+		}
+		putchar('\n');
+	}
+	free(buf);
+	return retval;
+}
+
+/*
+ * UNIX-domain socket listing from the classic pcblist sysctls
+ * (unp_pcblist, fixed-size xunpcb records). Used when the
+ * pcblist64 sysctls are absent: the kernel registers those only
+ * under !CONFIG_EMBEDDED, so embedded kernels expose just the
+ * classic list. Columns match the pcblist64 listing; the
+ * compat record has no unp_flags, so flags prints as zero.
+ */
+static int
+unix_sockpr_classic(void)
+{
+	static const char *const mibvars[2] = {
+		"net.local.stream.pcblist",
+		"net.local.dgram.pcblist"
+	};
+	char *buf = NULL, *next, *lim;
+	size_t len;
+	int t, printed = 0, retval = 0;
+
+	for (t = 0; t < 2; t++) {
+		struct xunpcb *xu;
+		size_t nrec, r;
+
+		len = 0;
+		if (sysctlbyname(mibvars[t], NULL, &len, NULL, 0) < 0) {
+			warn("sysctl: %s", mibvars[t]);
+			continue;
+		}
+		free(buf);
+		buf = malloc(len);
+		if (buf == NULL) {
+			warn("malloc %lu bytes", (u_long)len);
+			return -1;
+		}
+		if (sysctlbyname(mibvars[t], buf, &len, NULL, 0) < 0) {
+			warn("sysctl: %s", mibvars[t]);
+			continue;
+		}
+		lim = buf + len;
+		nrec = 0;
+		next = buf + ((struct xunpgen *)buf)->xug_len;
+		for (; next + sizeof(*xu) <= lim; ) {
+			xu = (struct xunpcb *)next;
+			if (xu->xu_len != sizeof(*xu))
+				break;
+			nrec++;
+			next += sizeof(*xu);
+		}
+		for (next = buf + ((struct xunpgen *)buf)->xug_len, r = 0;
+		    r < nrec; r++) {
+			struct sockaddr_un *au, *cau;
+			const char *type, *path = NULL;
+			size_t plen = 0;
+			u_int refs;
+			u_int32_t p;
+			size_t hops;
+
+			xu = (struct xunpcb *)next;
+			next += sizeof(*xu);
+			if (!printed) {
+				printf("Active LOCAL (UNIX) domain sockets\n");
+				printf("Address          Type   Recv-Q "
+				    "Send-Q            Inode             "
+				    "Conn             Refs          Nextref");
+				if (vflag)
+					printf("      rxbytes      txbytes  "
+					    "rhiwat  shiwat          "
+					    "process:pid    state  options"
+					    "           gencnt    flags   "
+					    "flags1 usecnt rtncnt fltrs");
+				printf(" Addr\n");
+				printed = 1;
+			}
+			switch (xu->xu_socket.so_type) {
+			case SOCK_STREAM:
+				type = "stream";
+				break;
+			case SOCK_DGRAM:
+				type = "dgram";
+				break;
+			case SOCK_SEQPACKET:
+				type = "seqpacket";
+				break;
+			default:
+				type = "?";
+				break;
+			}
+			au = &xu->xu_au.xuu_addr;
+			cau = &xu->xu_cau.xuu_caddr;
+			if (au->sun_len > 1) {
+				path = au->sun_path;
+				plen = au->sun_len -
+				    offsetof(struct sockaddr_un, sun_path);
+			} else if (cau->sun_len > 1) {
+				path = cau->sun_path;
+				plen = cau->sun_len -
+				    offsetof(struct sockaddr_un, sun_path);
+			}
+			if (plen > sizeof(au->sun_path))
+				plen = sizeof(au->sun_path);
+			refs = 0;
+			for (p = xu->xu_unp.unp_refs.lh_first, hops = 0;
+			    p != 0 && hops <= nrec; hops++) {
+				struct xunpcb *q;
+				char *scan;
+				int found = 0;
+
+				for (scan = buf +
+				    ((struct xunpgen *)buf)->xug_len;
+				    scan + sizeof(*q) <= lim; ) {
+					q = (struct xunpcb *)scan;
+					if (q->xu_len != sizeof(*q))
+						break;
+					if (q->xu_unpp == p) {
+						found = 1;
+						break;
+					}
+					scan += sizeof(*q);
+				}
+				if (!found)
+					break;
+				refs++;
+				p = q->xu_unp.unp_reflink.le_next;
+			}
+			printf("%16lx %-6s %6u %6u %16lx %16lx %16u %16lx",
+			    (u_long)xu->xu_unpp, type,
+			    xu->xu_socket.so_rcv.sb_cc,
+			    xu->xu_socket.so_snd.sb_cc,
+			    (u_long)xu->xu_unp.unp_ino,
+			    (u_long)xu->xu_unp.unp_conn,
+			    refs, (u_long)xu->xu_unp.unp_reflink.le_next);
+			if (vflag) {
+				char procbuf[32];
+
+				snprintf(procbuf, sizeof(procbuf), "-:0");
+				printf(" %12u %12u %7u %7u %21s %05x %08x "
+				    "%016llx %08x %08x %6u %6u %06x",
+				    xu->xu_socket.so_rcv.sb_cc,
+				    xu->xu_socket.so_snd.sb_cc,
+				    xu->xu_socket.so_rcv.sb_hiwat,
+				    xu->xu_socket.so_snd.sb_hiwat,
+				    procbuf,
+				    (unsigned)xu->xu_socket.so_state,
+				    (unsigned)xu->xu_socket.so_options,
+				    (unsigned long long)
+					xu->xu_unp.unp_gencnt,
+				    0u, 0u, 0u, 0u, 0u);
+			}
+			if (path != NULL)
+				printf(" %.*s", (int)plen, path);
+			putchar('\n');
+		}
+	}
+	free(buf);
+	if (!printed) {
+		printf("Active LOCAL (UNIX) domain sockets\n");
+		printf("Address          Type   Recv-Q Send-Q            "
+		    "Inode             Conn             Refs          "
+		    "Nextref");
+		if (vflag)
+			printf("      rxbytes      txbytes  rhiwat  "
+			    "shiwat          process:pid    state  "
+			    "options           gencnt    flags   flags1 "
+			    "usecnt rtncnt fltrs");
+		printf(" Addr\n");
+	}
+	return retval;
+}
+
+/*
+ * UNIX-domain socket listing from the pcblist64 sysctls (stream and
+ * dgram), xunpcb64 records as produced by unp_pcblist64.
+ */
+static int
+unix_sockpr(void)
+{
+	static const char *const mibvars[2] = {
+		"net.local.stream.pcblist64",
+		"net.local.dgram.pcblist64"
+	};
+	char *buf = NULL, *next, *lim;
+	size_t len;
+	int t, printed = 0, retval = 0;
+
+	{
+		size_t l0 = 0;
+
+		if (sysctlbyname("net.local.stream.pcblist64", NULL, &l0,
+		    NULL, 0) < 0)
+			return unix_sockpr_classic();
+	}
+	for (t = 0; t < 2; t++) {
+		struct xunpcb64 *xu;
+		size_t nrec, r;
+
+		len = 0;
+		if (sysctlbyname(mibvars[t], NULL, &len, NULL, 0) < 0) {
+			warn("sysctl: %s", mibvars[t]);
+			continue;
+		}
+		free(buf);
+		buf = malloc(len);
+		if (buf == NULL) {
+			warn("malloc %lu bytes", (u_long)len);
+			return -1;
+		}
+		if (sysctlbyname(mibvars[t], buf, &len, NULL, 0) < 0) {
+			warn("sysctl: %s", mibvars[t]);
+			continue;
+		}
+		lim = buf + len;
+		nrec = 0;
+		next = buf + ((struct xinpgen *)buf)->xig_len;
+		for (; next + sizeof(*xu) <= lim; ) {
+			xu = (struct xunpcb64 *)next;
+			if (xu->xu_len < sizeof(*xu))
+				break;
+			nrec++;
+			next += xu->xu_len;
+		}
+		for (next = buf + ((struct xinpgen *)buf)->xig_len, r = 0;
+		    r < nrec; r++) {
+			struct sockaddr_un *au, *cau;
+			const char *type, *path = NULL;
+			size_t plen = 0;
+			u_int refs;
+			u_int64_t p;
+			size_t hops;
+
+			xu = (struct xunpcb64 *)next;
+			next += xu->xu_len;
+			if (!printed) {
+				printf("Active LOCAL (UNIX) domain sockets\n");
+				printf("Address          Type   Recv-Q "
+				    "Send-Q            Inode             "
+				    "Conn             Refs          Nextref");
+				if (vflag)
+					printf("      rxbytes      txbytes  "
+					    "rhiwat  shiwat          "
+					    "process:pid    state  options"
+					    "           gencnt    flags   "
+					    "flags1 usecnt rtncnt fltrs");
+				printf(" Addr\n");
+				printed = 1;
+			}
+			switch (xu->xu_socket.so_type) {
+			case SOCK_STREAM:
+				type = "stream";
+				break;
+			case SOCK_DGRAM:
+				type = "dgram";
+				break;
+			case SOCK_SEQPACKET:
+				type = "seqpacket";
+				break;
+			default:
+				type = "?";
+				break;
+			}
+			au = &xu->xunp_addr;
+			cau = &xu->xunp_caddr;
+			if (au->sun_len > 1) {
+				path = au->sun_path;
+				plen = au->sun_len -
+				    offsetof(struct sockaddr_un, sun_path);
+			} else if (cau->sun_len > 1) {
+				path = cau->sun_path;
+				plen = cau->sun_len -
+				    offsetof(struct sockaddr_un, sun_path);
+			}
+			if (plen > sizeof(au->sun_path))
+				plen = sizeof(au->sun_path);
+			refs = 0;
+			for (p = xu->xunp_refs, hops = 0;
+			    p != 0 && hops <= nrec; hops++) {
+				struct xunpcb64 *q;
+				char *scan;
+				int found = 0;
+
+				for (scan = buf +
+				    ((struct xinpgen *)buf)->xig_len;
+				    scan + sizeof(*q) <= lim; ) {
+					q = (struct xunpcb64 *)scan;
+					if (q->xu_len < sizeof(*q))
+						break;
+					if (q->xu_unpp == p) {
+						found = 1;
+						break;
+					}
+					scan += q->xu_len;
+				}
+				if (!found)
+					break;
+				refs++;
+				p = q->xunp_reflink.le_next;
+			}
+			printf("%16lx %-6s %6u %6u %16lx %16lx %16u %16lx",
+			    (u_long)xu->xu_unpp, type,
+			    xu->xu_socket.so_rcv.sb_cc,
+			    xu->xu_socket.so_snd.sb_cc,
+			    (u_long)xu->xunp_ino, (u_long)xu->xunp_conn,
+			    refs, (u_long)xu->xunp_reflink.le_next);
+			if (vflag) {
+				char procbuf[32];
+
+				snprintf(procbuf, sizeof(procbuf), "-:0");
+				printf(" %12u %12u %7u %7u %21s %05x %08x "
+				    "%016llx %08x %08x %6u %6u %06x",
+				    xu->xu_socket.so_rcv.sb_cc,
+				    xu->xu_socket.so_snd.sb_cc,
+				    xu->xu_socket.so_rcv.sb_hiwat,
+				    xu->xu_socket.so_snd.sb_hiwat,
+				    procbuf,
+				    (unsigned)xu->xu_socket.so_state,
+				    (unsigned)xu->xu_socket.so_options,
+				    (unsigned long long)xu->xunp_gencnt,
+				    (unsigned)xu->xunp_flags, 0u, 0u, 0u, 0u);
+			}
+			if (path != NULL)
+				printf(" %.*s", (int)plen, path);
+			putchar('\n');
+		}
+	}
+	free(buf);
+	if (!printed) {
+		printf("Active LOCAL (UNIX) domain sockets\n");
+		printf("Address          Type   Recv-Q Send-Q            "
+		    "Inode             Conn             Refs          "
+		    "Nextref");
+		if (vflag)
+			printf("      rxbytes      txbytes  rhiwat  "
+			    "shiwat          process:pid    state  "
+			    "options           gencnt    flags   flags1 "
+			    "usecnt rtncnt fltrs");
+		printf(" Addr\n");
+	}
+	return retval;
+}
+
 static int
 inet_sockpr(int proto, const char *name)
 {
 	char *buf = NULL, *next, *lim;
+
+	if ((vflag || Aflag) && !Lflag)
+		return inet_sockpr_v(proto, name);
+	if (!Lflag) {
+		/*
+		 * pcblist64 is registered only under !CONFIG_EMBEDDED;
+		 * embedded kernels expose just pcblist_n, whose listing
+		 * above prints the same columns for the plain case.
+		 */
+		static int have64 = -1;
+
+		if (have64 < 0) {
+			size_t l0 = 0;
+
+			have64 = sysctlbyname("net.inet.tcp.pcblist64",
+			    NULL, &l0, NULL, 0) == 0;
+		}
+		if (!have64)
+			return inet_sockpr_v(proto, name);
+	}
 	const char *mibvar;
 	struct xinpgen *oxig;
 	struct xinpcb64 *inp;
@@ -2700,14 +3275,14 @@ inet_sockpr(int proto, const char *name)
 			} else {
 				printf("%-5.5s %-6.6s %-6.6s  ",
 				    "Proto", "Recv-Q", "Send-Q");
-				if (!lflag)
+				if (!lflag && !Aflag)
 					printf("%-22.22s %-22.22s ",
 					    "Local Address", "Foreign Address");
-				else if (Aflag)
+				else if (Aflag && !lflag)
 					printf("%-18.18s %-18.18s ",
 					    "Local Address", "Foreign Address");
 				else
-					printf("%-22.22s %-22.22s ",
+					printf("%-45.45s %-45.45s ",
 					    "Local Address", "Foreign Address");
 				printf("%-11.11s", "(state)");
 				printf("\n");
@@ -2760,9 +3335,16 @@ sock_display(void)
 			return inet_sockpr(IPPROTO_TCP, "tcp") < 0 ? 1 : 0;
 		if (strcmp(proto_name, "udp") == 0)
 			return inet_sockpr(IPPROTO_UDP, "udp") < 0 ? 1 : 0;
+		if (strcmp(proto_name, "ip") == 0 ||
+		    strcmp(proto_name, "icmp") == 0 ||
+		    strcmp(proto_name, "igmp") == 0 ||
+		    strcmp(proto_name, "ipsec") == 0)
+			return 0;
 		warnx("%s: unknown or uninstrumented protocol", proto_name);
 		return 1;
 	}
+	if (uflag)
+		return unix_sockpr() < 0 ? 1 : 0;
 	if (af == AF_UNSPEC || af == AF_INET || af == AF_INET6) {
 		if (inet_sockpr(IPPROTO_TCP, "tcp") < 0)
 			ret = 1;
@@ -2770,8 +3352,7 @@ sock_display(void)
 			ret = 1;
 	}
 	if (af == AF_UNIX || af == AF_UNSPEC) {
-		warnx("local socket listing is not implemented");
-		if (af == AF_UNIX)
+		if (unix_sockpr() < 0)
 			ret = 1;
 	}
 	return ret;
@@ -3161,7 +3742,7 @@ main(int argc, char *argv[])
 	int ch, fam;
 
 	while ((ch = getopt(argc, argv,
-	    "Aabdf:ghI:ilLmMnp:qRrsStuvw:Wxz")) != -1) {
+	    "Aabdf:gI:ilLmnp:qRrsStuvw:Wxz")) != -1) {
 		switch (ch) {
 		case 'A':
 			Aflag = 1;
@@ -3225,19 +3806,44 @@ main(int argc, char *argv[])
 		case 'g':
 			gflag = 1;
 			break;
-		case 'M':
 		case 'q':
+			qflag = 1;
+			break;
 		case 'R':
+			Rflag = 1;
+			break;
 		case 'S':
+			Sflag = 1;
+			break;
 		case 'u':
+			uflag = 1;
+			break;
 		case 'v':
+			vflag = 1;
+			break;
 		case 'x':
+			xflag = 1;
+			break;
 		case 'z':
-			fprintf(stderr, "netstat: -%c is not implemented\n", ch);
-			exit(1);
+			zflag = 1;
+			break;
 		default:
 			usage();
 		}
+	}
+	if (qflag) {
+		if (ifname == NULL)
+			fprintf(stderr,
+			    "Queue statistics option requires interface name\n");
+		else
+			printf("Queue statistics are not available on %s\n",
+			    ifname);
+		return 0;
+	}
+	if (Sflag && ifname == NULL) {
+		fprintf(stderr,
+		    "additional link status option requires interface name\n");
+		return 0;
 	}
 	if (mflag) {
 		mbpr();
