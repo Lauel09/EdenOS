@@ -1,6 +1,31 @@
 # libresolv - rolling compat notes
 
-- C255 (316 lines, 43 new) is the latest; C247 (273 lines) PASSed before it.
+- C259 (392 lines, 76 new) is the latest; C255 (316 lines) PASSed before it.
+- C259 golden f987ef0f (two identical host runs), probe
+  tools/tests/C259-infoprobe.c, harness tools/tests/C259-build.sh, SYSROOT
+  build/sysroot-C259. The 316 C255 lines keep their order.
+- C259 new groups, all host-pinned:
+  - HC res_hnok/res_dnok/res_ownok character classes.
+  - PO p_option bits 0..63.
+  - NU ns_name_uncompress/ns_name_skip exact buffers.
+  - DC dn_comp pointer boundaries 0x3ffe/0x3fff/0x4000, case-insensitive
+    suffix reuse, dnptrs full/shifted.
+  - RA res_nsearch ndots 0/15/2, root search entry, name==domain,
+    RES_DEFNAMES/RES_NOTLDQUERY off, res_nquery root, res_nquerydomain
+    "."/"".
+  - TB res_send TCP fallback: TC reply over TCP, zero frame, wrong id,
+    half frame, split length prefix, IGNTC with answer, no TCP listener,
+    RES_USEVC, small anslen.
+  - HE h_errno mapping and hstrerror strings.
+  - GA getaddrinfo/getnameinfo, mDNS module for .invalid names.
+- Host gates: --check-host PASS 392 notes=0; --check-lib PASS 392 notes=3
+  (X04, X05, X09 as below) -> no libresolv source change.
+- BULKTEST r1 PASS warm 20s, probes 1/1, 3 artifacts overlaid
+  (C259-CHECK PASS 392 notes=4; the 4th is X01 bitstring suffix/nscount,
+  the guest resolver config). Promoted under coord/buildlock into
+  build/sysroot-arm64: probe 42df9b0d, golden f987ef0f, libresolv
+  8bb8bc54 verified.
+- C255 (316 lines, 43 new) PASSed before it; C247 (273 lines) before that.
 - C255 golden 04eca241 (two identical host runs), probe
   tools/tests/C255-infoprobe.c, harness tools/tests/C255-build.sh, SYSROOT
   build/sysroot-C255. The 273 C247 lines keep their order.

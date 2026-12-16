@@ -1,0 +1,392 @@
+W01 len=34 hex=00000100000100000000000003777777076578616d706c6504746573740000010001
+W02 len=17 hex=0000010000010000000000000000100003
+W02 errno=0
+W03 rneg errno=0
+W04 need=34 minus1=-1 errno=40 exact=-1 errno2=40
+W05 len0 r=-1 errno=0
+W06 nullbuf r=-1 errno=0
+W CRASH sig=11
+W08 initbit=1 vcbefore=-1 vcafter=-1 initafter=1
+W08b len=34 hex=00000100000100000000000003777777076578616d706c6504746573740000010001
+W09 nord len=34 hex=00000000000100000000000003777777076578616d706c6504746573740000010001
+W10 data len=34 hex=00000100000100000000000003777777076578616d706c6504746573740000010001
+S01 r=50 errno=0 h=77 rhe=88 addr=192.0.2.9 trace=[www.example.test/1/1\n]
+S02 r=50 errno=0 h=77 addr=192.0.2.9 trace=[www.example.test/1/1\n]
+S03 r=50 errno=0 addr=192.0.2.9 trace=[www.example.test/1/1\n]
+S04 r=-1 errno=60 addr=parsefail trace=[www.example.test/1/1\n]
+S05 r=50 errno=0 addr=192.0.2.9 trace=[www.example.test/1/1\n]
+S06 r=-1 errno=60 h=77 rhe=88 trace=[www.example.test/1/1\n]
+S07 r=-1 errno=22 trace=[]
+S08 r=-1 errno=60 trace=[]
+S09 r=-1 errno=61 trace=[]
+S11 r=50 errno=0 h=77 addr=192.0.2.9 trace=[www.example.test/1/1\n]
+S12 r=-1 errno=61 tc=-1 trace=[www.example.test/1/1\n]
+Y01 null=0 count=2 d0=[example.test] d1=[test.org] d2=[null]
+Y02wire len=50 hex=00008580000100010000000003777777076578616d706c6504746573740000010001c00c000100010000012c0004c0000209
+Y02 r=50 errno=0 fromfam=2 portmatch=1 fromlen=16
+Y02 trace=[www.example.test/1/1\n]
+Y03 null=0 status=0 qn=[www.example.test] qt=1 a0=192.0.2.9 an=1
+Y03 trace=[www.example.test/1/1\n]
+Y04 r=46 errno=0 trace=[www.example.test/1/1\nwww.test.org/1/1\n]
+Y05 r=-1 errno=0 trace=[www.example.test/1/1\nwww.example.test.example.test/1/1\nwww.example.test.test.org/1/1\n]
+Y06 null=1 status=999 hdr=0 rcode=999
+Y06 trace=[nosuch.example.test/1/1\nnosuch.example.test.example.test/1/1\nnosuch.example.test.test.org/1/1\n]
+Y07 r=-1 errno=0
+Y08 r=-1 errno=22 trace=[]
+Y09 q=-1 errno=0 s=-1 errno2=0
+Y10 count=1 addr0=1 ipok=1 portmatch=1 addr1null=1 nullcnt=0 nulladdr=1
+Y11 nullhandle addrsnull=1 cnt=0 plain addrsnull=1 cnt=0
+Y12 start r=3 port0=1 send r=3 port0=1
+T01 r=0 sl=0 errno=0 ar=1 tail=aa
+T01w ml=61 tok=1 hexmasked=00000100000100000000000103777777076578616d706c6503636f6d00000100010000fa00ff00000000001100000000000000012c0000123400000000
+T02 r=0 sl=0 ar=1
+T02w ml=61 tok=1 hexmasked=00000100000100000000000103777777076578616d706c6503636f6d00000100010000fa00ff00000000001100000000000000012c0000123400100000
+T03 r=0 sl=0 ar=1
+T03w ml=67 tok=0 hexmasked=00000100000100000000000103777777076578616d706c6503636f6d00000100010000fa00ff00000000001700000000000000012c0000123400120006000000000000
+T04 need=61 r=-11 errno=40 ml=33
+T05 need=61 r=0 errno=0 ml=61
+T06 nullmsg=-1 nullmsglen=-1 nullsig=-1 nullsiglen=-1
+T07 r=-1 errno=25 caplen=-1 arcap=-1 trace0=[]
+T07 r=-1 errno=25 caplen=-1 arcap=-1 trace0=[]
+T08 noclean
+T07 r=-1 errno=25 caplen=-1 arcap=-1 trace0=[]
+T09 noclean
+T07 r=-1 errno=25 caplen=-1 arcap=-1 trace0=[]
+T10 noclean
+T11 r=-1 errno=25 trace=[www.example.com/1/1\n]
+T12 r=-1 errno=25 trace=[www.example.com/1/1\n]
+T13 signtcp -1 -1 -1 vtcp -1 -1 -1
+T14 nullstate=-1 zerostate=-10 vl=33 ctr=0
+T15 r=-1 errno=22 trace=[]
+T16 r=-1 errno=22 trace=[]
+T17 r=-1 errno=25 trace=[www.example.com/1/1\n]
+K01 p_class 0=[CLASS0] 1=[IN] 2=[CLASS2] 3=[CH] 4=[HS] 254=[NONE] 255=[ANY] 256=[CLASS256] -1=[BADCLASS] 
+K02 p_type 0=[TYPE0] 1=[A] 2=[NS] 5=[CNAME] 28=[AAAA] 41=[OPT] 99=[SPF] 255=[ANY] 256=[ZXFR] 65280=[TYPE65280] -1=[BADTYPE] 
+K03 cdname r=25 buf=[www.example]
+K03b cdname-ptr r=31 buf=[www.example]
+K04 root r=13 buf=[.]
+K04b bad r=-1 buf=[] errno=40
+K05 exact r=25 buf=[www.example]
+K05b short r=-1 buf=[] errno=40
+K06 fqname r=25 buf=[www.example.]
+K06b fqname-ptr r=31 buf=[www.example.]
+K07 fq r=25 buf=[www.example.] errno=0
+K07b small r=-1 buf=[www.] errno=40
+K08 fqptr r=31 buf=[www.example.] errno=0
+H01 he=0 name=localhost type=2 len=4 addr0=127.0.0.1
+H02 he=0 name=localhost type=2 len=4 addr0=127.0.0.1
+H03 he=0 name=localhost type=30 len=16 addr0=::1
+H04 he=1 name=null type=-1 len=-1 addr0=-
+H05 he=1 name=null type=-1 len=-1 addr0=-
+H06 he=1 name=null type=-1 len=-1 addr0=-
+H07 he=0 name=::ffff:127.0.0.1 type=30 len=16 addr0=::ffff:127.0.0.1
+H08 he=0 name=0:0:0:0:0:0:0:1 type=30 len=16 addr0=::1
+H CRASH sig=11
+H CRASH sig=11
+H11 survived name=null
+X01 nib=[ip6.arpa] suf2=[ip6.int] bit=[ip6.arpa] nsc=2
+X02 bit=[ip6.arpa] nsc=1
+X03 bit=[ip6.arpa] nsc=1
+X04 r=0 dretry=+1 dretrans=+24 bnsc=2 nsc=2
+X05 retry=3 ok=1
+X06 distinct_ge180=1 anybig=1 nonzero_ge199=1
+X07 distinct_ge180=1 anybig=1 nonzero_ge199=1
+X08 dns_async_start=1 dns_async_send=1 dns_async_receive=1 dns_async_cancel=1 dns_async_handle_reply=1 dns_server_list_count=1 dns_server_list_address=1 dns_all_server_addrs=1 gethostbyname_r=0 
+X09 self=1 used=0
+X10 nib=[ip6.arpa] suf2=[ip6.int] bit=[ip6.arpa]
+N01 r=0 errno=0 hex=03777777076578616d706c6503636f6d00
+N01b r=1 errno=0 hex=03777777076578616d706c6503636f6d00
+N02 r=0 hex=03612e6201630000
+N02b r=0 hex=0361206201630000
+N03 r=-1 errno=40
+N03b r=-1 errno=40
+N04 r=0 used=17 hex=03777777076578616d706c6503636f6d00
+N05 r=16 errno=0 buf=[www.example.com]
+N06 r=10 buf=[a\032\.Bc]
+N06b r=-1 errno=40
+N07 r=6 errno=0 buf=[ftp.www.example.com]
+N07b r=-1 errno=40
+N07c r=-1 errno=40
+N08 r=-1 errno=40 hex=037777770000000000000000
+N08b r=-1 errno=40
+N09 r=0 adv=6
+N09b r=17
+N09c r=-1
+N10 r=6 nent=3 hex=03777777c00c0000
+N10b r=-1 errno=40
+N11 r=17 hex=03777777076578616d706c6503636f6d00
+N11b r=17 hex=0366747007657861
+N12 r=17 r2=-1 dp1=0
+N13 r=13 hex=03777777076578616d706c6500
+N14 r=0 buf=[a.B.]
+N14b r=-1 errno=40
+N14c same=1 0 sub=1 1
+N15 labels=3 1 0
+N15b r=17 r2=17 buf=[www.example.com]
+P01 0=2:[0S] 1=2:[1S] 59=3:[59S] 60=2:[1M] 61=4:[1m1s] 3600=2:[1H] 3661=6:[1h1m1s] 86400=2:[1D] 604800=2:[1W] 999999999=15:[1653w3d1h46m39s] 4294967295=15:[7101w3d6h28m15s] 
+P02 [0]=0:0 [1]=0:1 [1s]=0:1 [1m30s]=0:90 [2h]=0:7200 [1w2d3h4m5s]=0:788645 [1H]=0:3600 [10]=0:10 [abc]=-1:0 [-1]=-1:0 [999999999999]=0:999999999999 []=-1:0 
+P03 secs=1704110400 err=0
+P03b secs=0 err=1
+P03c secs=0 err=1
+P04 0=[NOERROR] 1=[FORMERR] 2=[SERVFAIL] 3=[NXDOMAIN] 4=[NOTIMP] 5=[REFUSED] 9=[NOTAUTH] 16=[BADSIG] 17=[BADKEY] 18=[BADTIME] 255=[255] -1=[-1] 
+P05 0x0=[?0x0?] 0x1=[init] 0x2=[debug] 0x4=[aaonly(unimpl)] 0x8=[usevc] 0x10=[primry(unimpl)] 0x20=[igntc] 0x40=[recurs] 0x80=[defnam] 0x100=[styopn] 0x200=[dnsrch] 0x400=[insecure1] 0x800=[insecure2] 0x1000=[noaliases] 0x2000=[inet6] 0x80000000=[no-nibble2] 0x12345678=[?0x12345678?] 
+P06 0=[0S] 1=[1S] 59=[59S] 60=[1M] 3600=[1H] 3661=[1h1m1s] 86400=[1D] 604800=[1W] 999999999=[999999999] 4294967295=[4294967295] 
+P07 0=[19700101000000] 86400=[19700102000000] 1700000000=[20231114221320] 4294967295=[21060207062815] 
+P08 len=92 [;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 4660|;; flags: qr aa rd ra; QUERY: 1, ANSWER: 2, AUTHORITY: 1, ADDITIONAL: 0|;;	www.example.com, type = A, class = IN|www.example.com.	5M IN CNAME	example.com.|www.example.com.	5M IN A		192.0.2.9|example.com.		10M IN NS	ns1.example.com.|]
+P09 [;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 17185|;; flags: qr; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 0|;;	www.test, type = MX, class = IN|]
+P10 [;; ns_initparse: Message too long|]
+P11 init=0
+P11 q r=48 [www.example.com.	0S IN A		\# 0	; RR format error]
+P11 rr0 r=19 [www			5M IN CNAME	@]
+P11n rr0 r=41 [www.example.com.	5M IN CNAME	example.com.]
+P11 rr1 r=24 [www			5M IN A		192.0.2.9]
+P11n rr1 r=35 [www.example.com.	5M IN A		192.0.2.9]
+P12 r=35 [www.example.com.	5M IN A		192.0.2.9]
+P12b r=36 [www.example.com.	1M IN TXT	"a \"\\z"]
+P12c r=-1 errno=28
+P12d r=2 errno=0
+P13 q0=[QUERY] u0=[ZONE] q1=[ANSWER] u1=[PREREQUISITE] q2=[AUTHORITY] u2=[UPDATE] q3=[ADDITIONAL] u3=[ADDITIONAL] q4=[4] u4=[4] q-1=[-1] u-1=[-1] 
+P14 qd=9 an=16 short=9 errno=0
+R01 []=1/1/1/1 [.]=1/1/1/1 [a]=1/1/0/1 [a.b]=1/1/1/1 [a..b]=1/1/1/1 [a.b.]=1/1/1/1 [-a]=0/0/0/1 [a-]=0/0/0/1 [a_b]=1/1/0/1 [a b]=0/0/0/0 [a..]=1/1/1/1 [.a]=1/1/1/1 [a.b-.c]=0/0/0/1 [xn--bcher-kva.example]=1/1/1/1 [a\.b]=0/0/0/1 [a\032b]=0/0/0/1 
+R02 n=2 2/53/127.0.0.1 30/5353/::1 zero=0 one=1
+R03 match=1 port=0 addr=0 gmatch=1
+R04 a=1 name=0 type=0 class=0 qm=1 1 1 1
+R05 enc r=8 [aGVsbG8=] dec r=5 hex=68656c6c6f bad=-1 small=-1 ntos=[A] ok=1 ntop=[mail exchanger] ston=28 ok=1 unk=[9999]
+R06 r=16 [37 47 00.000 N 122 24 00.000 W 0.00m 1.00m 10000.00m 10.00m] r2=16 [0 00 00.000 N 0 00 00.000 E 1.00m 1.00m 10000.00m 10.00m]
+R07 hex=123489abcdef s=4660 l=2309737967
+R08 hit=1 [www.example.com] case=1 miss=0 noalias=0 small=[www]
+R09 c=1 3 1 t=1 28 0 e=1/1/0/1
+R10 hit=[www.example.com] miss=0
+Q01 r=46 errno=0 h=1 rhe=1 addr=192.0.2.9 trace=[www.example.test/1/1\nwww.test.org/1/1\n]
+Q02 r=-1 errno=0 h=1 rhe=1 trace=[nope.example.test/1/1\nnope.test.org/1/1\nnope/1/1\n]
+Q03 r=46 errno=0 addr=192.0.2.9 trace=[www/1/1\nwww.example.test/1/1\nwww.test.org/1/1\n]
+Q04 r=46 errno=0 addr=192.0.2.9 trace=[www.test.org/1/1\n]
+Q05 r=-1 errno=0 h=1 trace=[www/1/1\n]
+Q06 r=-1 errno=40 trace=[]
+Q07 r=-1 errno=0 h=1 trace=[www.example.test/1/1\n]
+Q08 r=-1 errno=0 h=1 trace=[nope.example.test/1/1\n]
+Q09 r=-1 errno=0 h=4 rhe=4 trace=[www.example.test/28/1\nwww.test.org/28/1\nwww/28/1\n]
+Q10 r=-1 errno=60 h=2 rhe=2 trace=[www.example.test/1/1\nwww.test.org/1/1\nwww/1/1\n]
+G01 he=0 name=localhost type=2 len=4 addr0=127.0.0.1
+G02 he=0 name=127.0.0.1 type=2 len=4 addr0=127.0.0.1
+G03 he=0 name=127.0.0.1 type=2 len=4 addr0=127.0.0.1
+G04 he=0 name=::1 type=30 len=16 addr0=::1
+G05 he=1 name=null type=-1 len=-1 addr0=-
+G06 he=1 name=null type=-1 len=-1 addr0=-
+G07 he=0 name=localhost type=2 len=4 addr0=127.0.0.1
+G08 he=1 name=null type=-1 len=-1 addr0=-
+E01 r=50 errno=0 tc=0 addr=192.0.2.9 trace=[U34 C0 T34 ]
+E02 r=34 errno=0 tc=1 addr=- trace=[U34 ]
+E03 r=50/50 errno=0 addr=192.0.2.9 trace=[C0 T34 T34 ]
+E04 r=50/50 errno=0 addr=192.0.2.9 trace=[C0 T34 C0 T34 ]
+E05 r=-1 errno=54 trace=[C0 C0 ]
+E06 qlen=34 nopt=45 delta=11 hex=0000291000000000000000
+E06b r=-1 errno=0
+E06c r=53 hex=000300046e736964
+E07 r=50 errno=0 sent=45 got=45 same=1 arcount=1
+A01 r=17 r2=6 hex=03777777076578616d706c6503636f6d0003667470c004
+A02 loop r=-1 errno=40 fwd r=2 errno=0 buf=[www] oor r=-1 errno=40 lb64 r=-1 errno=40
+A03 root=1 name=5 ptr=2 oor=2 trunc=-1 exact=0
+A04 l63=1 l64=1 t255=1 t257=1
+A05 [*]=0/1 [*.]=0/1 [*.a]=0/1 [a.*]=0/0 [-]=0/0 [a-.]=0/0 [-a]=0/0 [a--b]=1/1 [a\]=0/0 [\a]=0/0 [a\b]=0/0 [a b]=0/0 [a	b]=0/0 [~]=0/0 
+A06 [@]=0/1 [a@b]=0/1 [a@]=0/1 [@b]=0/1 [a.b@c]=0/1 [a b]=0/0 [\.]=0/1 [a\@b]=0/1 [a\ b]=0/0 [.]=1/1 [a.]=1/1 
+C01 r=0 errno=0 id=48879 size=88 counts=1/2/1/1 short=-1/40 big=-1/40
+C02 c0=0 c1=-1 cneg=0 cbig=-1 badsect=-1 short=-1
+C03 0 r=0 errno=0 name=[www.example.com] t=1 c=1 ttl=0 rdl=0 rd=
+C03 1 r=0 errno=0 name=[www.example.com] t=1 c=1 ttl=300 rdl=4 rd=c0000209
+C03 2 r=0 errno=0 name=[www.example.com] t=2 c=1 ttl=3600 rdl=2 rd=c00c
+C03 seq r=0 name=[www.example.com]
+C03 big r=-1 errno=19 badsect r=-1 errno=19
+C04 0 r=0 errno=0 nlen=17 nhex=c0000209 t=1 c=1 ttl=300 rdl=4 rd=c0000209
+C04 1 r=0 errno=0 nlen=17 nhex=c010 t=5 c=1 ttl=60 rdl=2 rd=c010
+C04 2 r=0 errno=0 nlen=1 nhex= t=41 c=4096 ttl=0 rdl=0 rd=
+C05 1 0 1 0 1 1 0 0 0 3
+C06 trunc=-1 errno=40 ar9=-1 errno=40 seq=0 t=5
+D01 [0]=0:0 [1s]=0:1 [1m]=0:60 [1h]=0:3600 [1d]=0:86400 [1w]=0:604800 [1h60m]=0:7200 [1m60s]=0:120 [1w2d3h4m5s]=0:788645 [ 1h]=-1:12345 [1h ]=-1:12345 [1H]=0:3600 [-1]=-1:12345 [+1]=-1:12345 [1x]=-1:12345 []=-1:12345 [4294967295]=0:4294967295 [4294967296]=0:4294967296 [4967296w]=0:3004220620800 [99999999999999999999]=0:7766279631452241919 [1h2]=-1:12345 [1s2h]=0:7201
+D02 0=2:[0S] 1=2:[1S] 59=3:[59S] 60=2:[1M] 61=4:[1m1s] 3599=6:[59m59s] 3600=2:[1H] 3601=4:[1h1s] 86399=9:[23h59m59s] 86400=2:[1D] 86401=4:[1d1s] 604799=11:[6d23h59m59s] 604800=2:[1W] 604801=4:[1w1s] 4294967295=15:[7101w3d6h28m15s]
+D03 [19700101000000]=0/1 [20000229000000]=951782400/0 [20040229120000]=1078056000/0 [20380119031407]=2147483647/0 [21000101000000]=4102444800/0
+D04 [19000229000000]=0/1 [21000229000000]=4107542400/0 [20261301000000]=0/1 [20261201000000]=1796083200/0 [20260100000000]=0/1 [20260132000000]=0/1 [20260124000000]=1769212800/0 [20260101600000]=0/1 [20260101006000]=0/1 [20260101000060]=0/1 [2026010100006]=0/1 [x]=0/1 [2026]=0/1
+F01 n=3 2/1/127.0.0.1 2/2/127.0.0.2 2/3/127.0.0.3
+F02 zero=2 null=2 one=2 addr0= 2/1/127.0.0.1 neg=2
+F03 n=0
+F04 n=2 2/53/127.0.0.1 30/5353/::1 scope=7
+I01 nopt=45 r=54 ar=1 opt=0000290200000000000009 rdlen=9
+I02 r3=57 rdlen=12 opt=000300046e736964fdea0000
+I03 before=-1 end=-1 small=-1 nopt=-1
+I04 r=45 r2=56 ar=2 tail=0000291000000000000000
+I05 r=45 opt=0000290200000080000000
+J01 r=50 errno=0 addr=192.0.2.2 trace=[www.example.test/1/1\nwww.example.test/1/1\n]
+J02 r=-1 errno=60 addr=parsefail trace=[www.example.test/1/1\nwww.example.test/1/1\n]
+J03 r=50 errno=0 addr=192.0.2.3 trace=[www.example.test/1/1\nwww.example.test/1/1\nwww.example.test/1/1\n]
+J04 r=-1 errno=61 addr=parsefail trace=[]
+J05 r=-1 errno=60 addr=parsefail trace=[www.example.test/1/1\nwww.example.test/1/1\n]
+J06 r=-1 errno=61 trace=[]
+J07 r=-1 errno=60 trace=[www.example.test/1/1\nwww.example.test/1/1\n]
+J08 r=50 errno=0 addr=192.0.2.1 trace=[www.example.test/1/1\n]
+L01 [first.example.com]
+L02 [www.example.com]
+L03 novalue=[null] other=[x.example.com]
+L04 lead=[null] tab=[b.example.com]
+L05 hit=1 len=299 first=a last=m
+M01 r=50 errno=0 h=0 trace=[www.example.test/1/1\n]
+M02 r=50 errno=0 h=0 trace=[www.example.test/1/1\n]
+M03 r=37 errno=0 h=0 trace=[www/1/1\n]
+M04 r=-1 errno=40 h=3 trace=[]
+M05 r=-1 errno=40 h=3
+M06 r=-1 errno=40 h=3 trace=[]
+M07 r=-1 errno=40 h=3
+Z01 n=0 d0=[null] d1=[null] d2=[null] d3=[null] d4=[null] d5=[null] d6=[null]
+Z01s n=1 0:4/127.0.0.1/5305
+Z02 n=6 d0=[a.example] d1=[b.example] d2=[c.example] d3=[d.example] d4=[e.example] d5=[f.example] d6=[null]
+Z03 n=1 d0=[one.example] d1=[null] d2=[null] d3=[null] d4=[null] d5=[null] d6=[null]
+Z04 n=1 d0=[real.example] d1=[null] d2=[null] d3=[null] d4=[null] d5=[null] d6=[null]
+Z04s n=0
+Z05a n=1 0:4/127.0.0.1/53
+Z05b n=1 0:4/127.0.0.1/5308
+Z06 n=3 0:4/127.0.0.1/5309 1:4/127.0.0.2/5309 2:6/::1/5309/0
+Z07 n=1 0:4/127.0.0.1/5309
+Z08 r=-1 errno=0 trace=[www.example.example.test/1/1\nwww.example/1/1\n]
+Z09 r=-1 errno=0 trace=[www.example/1/1\nwww.example.example.test/1/1\n]
+Z10 r=-1 errno=0 trace=[www.example.test/1/1\nwww/1/1\n]
+B01 4000=[?0x4000?] 8000=[?0x8000?] 10000=[?0x10000?] 20000=[?0x20000?] 40000=[?0x40000?] 80000=[?0x80000?] 100000=[no-tld-query] 200000=[dnssec] 400000=[?0x400000?] 800000=[nsid] 10000000=[dname] 20000000=[?0x20000000?]
+B02 noalias=[null] plain=[www.example.com]
+B03 r=-1 errno=0 h=1 trace=[www/1/1\n]
+B04 r=46 errno=0 h=1 trace=[www.example.test/1/1\nwww.test.org/1/1\n]
+O01 lo r=6 hex=03777777fff0 hi r=17 hex=03777777076578616d706c6503636f6d00
+O02 need=17 minus1=-1 errno=40 exact=-1 errno2=40 plus1=17 errno3=0
+O03 dot r=1 hex=00 empty r=1 hex=00
+O04 chain r=2 buf=[www] end2 r=2 buf=[www] end1 r=-1 errno=40
+O05 r=-1 errno=40
+U01 r=-1 errno=0 trace=[www.example.example.test/1/1\nwww.example.test.org/1/1\nwww.example/1/1\n]
+U02 r=-1 errno=0 trace=[www.example/1/1\nwww.example.example.test/1/1\nwww.example.test.org/1/1\n]
+U03 r=-1 errno=0 trace=[www.example/1/1\n]
+U04 r=-1 errno=0 trace=[www/1/1\n]
+U05 r=-1 errno=0 h=1 trace=[www.a.example/1/1\nwww.b.example/1/1\nwww.c.example/1/1\nwww.d.example/1/1\nwww.e.example/1/1\nwww.f.example/1/1\nwww/1/1\n]
+U06 r=46 errno=0 h=1 trace=[www.example.test/1/1\nwww.test.org/1/1\n]
+V01 0:r=45:0000290000000000000000 512:r=45:0000290200000000000000 65534:r=45:000029fffe000000000000 65535:r=45:000029ffff000000000000 65536:r=45:000029ffff000000000000 65537:r=45:000029ffff000000000000 70000:r=45:000029ffff000000000000 -1:r=45:000029ffff000000000000 -2:r=45:000029fffe000000000000
+V02 exact=45 short=-1 errno=0
+V03 r=56 ar=2 hex=000029100000000000000000002904d0000000000000
+V04 r=45 ar=2
+V05 r=45 hex=00002904d0000080000000
+V06 zerolen=49 badlo=-1 badhi=-1 exact=54 short=-1 rdlen=9
+J11 r=-1 errno=60 h=0 trace=[www.example.test/1/1\nwww.example.test/1/1\n]
+J12 r=34 errno=0 h=0 trace=[www.example.test/1/1\n]
+Z11 n=2 d0=[a.example] d1=[b.example] d2=[null] d3=[null] d4=[null] d5=[null] d6=[null]
+Z12 n=1 d0=[a.example] d1=[null] d2=[null] d3=[null] d4=[null] d5=[null] d6=[null]
+Z13 n=1 d0=[a.example] d1=[null] d2=[null] d3=[null] d4=[null] d5=[null] d6=[null]
+Z14 n=8 d0=[a.example] d1=[b.example] d2=[c.example] d3=[d.example] d4=[e.example] d5=[f.example] d6=[g.example]
+Z15 n=1 d0=[.] d1=[null] d2=[null] d3=[null] d4=[null] d5=[null] d6=[null]
+Z16 n=0 d0=[null] d1=[null] d2=[null] d3=[null] d4=[null] d5=[null] d6=[null]
+Z17 r=-1 errno=0 trace=[www.example/1/1\nwww.example.example.test/1/1\n]
+Z18 r=-1 errno=0 trace=[www.example.test/1/1\nwww.example.test.example.test/1/1\n]
+O06 expand=2 buf=[] skip=2
+O07 expand=2 errno=0
+O08 last=1 at=-1 past=-1
+O09 zero=-1 neg=-1
+O10 exact=5 short=-1
+O11 full=5 cross=4 root=1 empty=0 at=0
+O12 ptr=2 half=-1 chain=2 buf=[]
+V07 exact=23 short=-1 empty=-1
+V08 r=23 ar=0
+V09 r=25 mark=aabb ar=1
+V10 r=33027 r2=66031 rdlen=472
+J21 r=34 errno=0 h=0 trace=[www.example.test/1/1\n]
+J22 r=-1 errno=60 h=0 trace=[www.example.test/1/1\n]
+J23 r=-1 errno=60 h=0 trace=[www.example.test/1/1\nwww.example.test/1/1\n]
+J24 r=-1 errno=60 h=0 trace=[www.example.test/1/1\nwww.example.test/1/1\nwww.example.test/1/1\n]
+J25 r=-1 errno=60 h=0 trace=[www.example.test/1/1\n]
+H12 he=0 name=localhost type=2 len=4 addr0=127.0.0.1
+H13 he=1 name=null type=-1 len=-1 addr0=-
+H14 he=0 name=localhost type=2 len=4 addr0=127.0.0.1
+H15 he=0 name=127.1 type=2 len=4 addr0=127.0.0.1
+H16 he=0 name=0x7f.1 type=2 len=4 addr0=127.0.0.1
+H17 he=0 name=0177.0.0.1 type=2 len=4 addr0=127.0.0.1
+H18 he=0 name=localhost type=2 len=4 addr0=127.0.0.1
+H19 he=0 name=localhost type=2 len=4 addr0=127.0.0.1
+H20 he=3 name=null type=-1 len=-1 addr0=-
+H21 he=1 name=null type=-1 len=-1 addr0=-
+H22 he=1 name=null type=-1 len=-1 addr0=-
+H23 he=1 name=null type=-1 len=-1 addr0=-
+H24 he=1 name=null type=-1 len=-1 addr0=-
+L11 survived
+L12 survived
+L13 ndots=1 init=1
+L14 ndots=1 init=1
+L15 survived
+L16 survived
+HC01 h=87fffffe03ff40000000000007fffffe d=fffffffffffffffe000000007fffffff o=87fffffe03ff44000000000007fffffe
+HC02 h=87fffffe03ff40000000000007fffffe d=fffffffffffffffe000000007fffffff o=87fffffe03ff40000000000007fffffe
+HC03 h=87fffffe03ff60000000000007fffffe d=fffffffffffffffe000000007fffffff o=87fffffe03ff60000000000007fffffe
+HC04 h=87fffffe03ff40000000000007fffffe d=fffffffffffffffe000000007fffffff o=87fffffe03ff40000000000007fffffe
+HC05 []=1/1/1 [.]=1/1/1 [..]=1/1/1 [a.]=1/1/1 [.a]=1/1/1 [a..b]=1/1/1 [-]=0/1/0 [a-]=0/1/0 [-a]=0/1/0 [a--b]=1/1/1 [*]=0/1/1 [*.]=0/1/1 [*.a]=0/1/1 [*a]=0/1/0 [a*]=0/1/0 [@]=0/1/0 [a@b]=0/1/0 [_]=1/1/1 [a_b]=1/1/1 [_a]=1/1/1 [a_]=1/1/1 [\]=0/1/0 [a\]=0/1/0 [\a]=0/1/0 [a\.b]=0/1/0 [a\ b]=0/0/0 [a b]=0/0/0 [a	b]=0/0/0
+HC06 [a\200b]=0/0/0 [a\377b]=0/0/0 [\200]=0/0/0 [a\303\251b]=0/0/0
+PO01 0:init 1:debug 2:aaonly(unimpl) 3:usevc 4:primry(unimpl) 5:igntc 6:recurs 7:defnam 8:styopn 9:dnsrch 10:insecure1 11:insecure2 12:noaliases 13:inet6 14:?0x4000? 15:?0x8000? 16:?0x10000? 17:?0x20000? 18:?0x40000? 19:?0x80000? 20:no-tld-query 21:dnssec 22:?0x400000? 23:nsid 24:?0x1000000? 25:?0x2000000? 26:?0x4000000? 27:?0x8000000? 28:dname 29:?0x20000000? 30:edns0 31:no-nibble2
+PO02 32:?0x100000000? 33:?0x200000000? 34:?0x400000000? 35:?0x800000000? 36:?0x1000000000? 37:?0x2000000000? 38:?0x4000000000? 39:?0x8000000000? 40:?0x10000000000? 41:?0x20000000000? 42:?0x40000000000? 43:?0x80000000000? 44:?0x100000000000? 45:?0x200000000000? 46:?0x400000000000? 47:?0x800000000000? 48:?0x1000000000000? 49:?0x2000000000000? 50:?0x4000000000000? 51:?0x8000000000000? 52:?0x10000000000000? 53:?0x20000000000000? 54:?0x40000000000000? 55:?0x80000000000000? 56:?0x100000000000000? 57:?0x200000000000000? 58:?0x400000000000000? 59:?0x800000000000000? 60:?0x1000000000000000? 61:?0x2000000000000000? 62:?0x4000000000000000? 63:?0x8000000000000000?
+PO03 zero:?0x0?
+PO03 default:?0x800002c0?
+PO03 init-recurs:?0x41?
+PO03 all:?0xffffffffffffffff?
+PO03 deadbeef:?0xdeadbeef?
+NU01 sz=13 r=-1 errno=40 buf=[-]
+NU01 sz=14 r=-1 errno=40 buf=[-]
+NU01 sz=15 r=-1 errno=40 buf=[-]
+NU01 sz=16 r=17 errno=0 buf=[www.example.com]
+NU01 sz=17 r=17 errno=0 buf=[www.example.com]
+NU02 sz=1 r=-1 errno=40 buf=[-]
+NU02 sz=2 r=1 errno=0 buf=[.]
+NU02 sz=3 r=1 errno=0 buf=[.]
+NU03 at r=-1 errno=40
+NU03 past r=-1 errno=40
+NU03 empty r=-1 errno=40
+NU04 ptr r=2 errno=0 buf=[www.example.com]
+NU04 loop r=-1 errno=40
+NU05 eom=15 r=-1 off=-1 errno=40
+NU05 eom=16 r=0 off=16 errno=0
+NU05 eom=17 r=0 off=17 errno=0
+NU05 eom=18 r=0 off=17 errno=0
+NU06 eom-1 r=-1 errno=40
+NU06 eom-2 r=0 off=19 errno=0
+NU07 eom=3 r=-1 off=-1 errno=40
+NU07 eom=4 r=-1 off=-1 errno=40
+NU07 eom=5 r=-1 off=-1 errno=40
+NU07 eom=6 r=-1 off=-1 errno=40
+NU07 eom=7 r=-1 off=-1 errno=40
+DC01 off=3ffe r=6 errno=2 hex=03777777fffe
+DC02 off=3fff r=6 errno=2 hex=03777777ffff
+DC03 off=4000 r=17 errno=2 hex=03777777076578616d706c6503636f6d00
+DC04 off=3ffb r=17 r2=4 p1=16379 p2=4096 hex=0178ffff
+DC05 off=3ffc r=17 r2=15 p1=16380 p2=4096 hex=0178076578616d706c6503636f6d00
+DC06 r=17 r2=2 hex=c200
+DC07 r=15 r2=4 hex=0162c402
+DC08 r=15 r2=15 hex=0162076578616d706c6503636f6d00
+DC09 r=17 r2=4 hex=0178c004
+RA01 r=46 errno=0 h=1 trace=[www/1/1\nwww.example.test/1/1\nwww.test.org/1/1\n]
+RA02 r=46 errno=0 h=1 trace=[www.example.test/1/1\nwww.test.org/1/1\n]
+RA03 r=-1 errno=0 h=1 trace=[www.example.test/1/1\nwww.example.test.example.test/1/1\nwww.example.test.test.org/1/1\n]
+RA04 r=-1 errno=40 h=3 trace=[]
+RA05 r=-1 errno=0 h=1 trace=[example.test/1/1\nexample.test.example.test/1/1\nexample.test.test.org/1/1\n]
+RA06 r=-1 errno=0 h=1 trace=[www/1/1\n]
+RA07 r=46 errno=0 h=1 trace=[www.example.test/1/1\nwww.test.org/1/1\n]
+RA08 r=33 errno=0 addr=192.0.2.9 trace=[./1/1\n]
+RA09 r=-1 errno=40 trace=[]
+RA10 r=37 errno=0 trace=[www/1/1\n]
+TB01 r=34 errno=0 tc=1 addr=- trace=[U34 C0 T34 ]
+TB02 r=-1 errno=40 tc=-1 addr=parsefail trace=[U34 C0 T34 ]
+TB03 r=-1 errno=0 tc=-1 addr=parsefail trace=[U34 C0 T34 ]
+TB04 r=-1 errno=0 tc=-1 addr=parsefail trace=[U34 C0 T34 ]
+TB05 r=50 errno=0 tc=0 addr=192.0.2.9 trace=[U34 C0 T34 ]
+TB06 r=50 errno=0 tc=1 addr=192.0.2.9 trace=[U34 ]
+TB07 r=34 errno=0 tc=1 addr=- trace=[U34 C0 T34 ]
+TB08 r=-1 errno=61 tc=-1 addr=parsefail trace=[U34 ]
+TB09 r=-1 errno=40 tc=-1 addr=parsefail trace=[C0 T34 ]
+TB10 r=50 errno=0 tc=1 addr=parsefail trace=[U34 C0 T34 ]
+HE01 hp=0 he=1 str=[Unknown host]
+HE02 hp=0 he=3 str=[Unknown server error]
+HE03 0=[Resolver Error 0 (no error)] HE03 1=[Unknown host] HE03 2=[Host name lookup failure] HE03 3=[Unknown server error] HE03 4=[No address associated with name] HE03 5=[Unknown resolver error] 16=[Unknown resolver error] 99=[Unknown resolver error]
+GA01 e=8 res=0
+GA02 e=8 res=0
+GA03 e=8 res=0
+GA04 e=0 fam=2 addr=127.0.0.1 port=53
+GA05 e=0 host=[127.0.0.1] serv=[53]
+GA06 e=0 addr=127.0.0.1
+GA07 e=8 res=0
