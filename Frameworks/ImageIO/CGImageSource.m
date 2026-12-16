@@ -108,11 +108,13 @@ typedef struct {
     BOOL hasFocalRat; uint32_t focalNum, focalDen;
     uint32_t nextIfd;
     BOOL hasSPP; int spp;
+    BOOL hasExtra; int extra;
     BOOL hasPlanar; int planar;
     BOOL hasRPS; uint32_t rowsPerStrip;
     uint32_t stripOff[64];
     uint32_t stripBytes[64];
     int nStrips;
+    BOOL hasICC; const unsigned char *icc; uint32_t iccLen;
 } tiffinfo;
 
 static void parse_tiff_at(const unsigned char *p, uint32_t len, uint32_t ifd0, tiffinfo *out)
@@ -171,8 +173,8 @@ static void parse_tiff_at(const unsigned char *p, uint32_t len, uint32_t ifd0, t
             else if (tag == 0x920A && type == 5 && valoff + 8 <= len) { uint32_t d = U32(valoff + 4); out->hasFocal = YES; out->focal = d ? (double)U32(valoff) / d : 0; out->hasFocalRat = YES; out->focalNum = U32(valoff); out->focalDen = d; }
             else if (tag == 0x0103 && type == 3) { out->hasCompression = YES; out->compression = U16(e + 8); }
             else if (tag == 0x0106 && type == 3) { out->hasPhotometric = YES; out->photometric = U16(e + 8); }
-            else if (tag == 0x0100 && type == 3) { out->hasWidth = YES; out->width = U16(e + 8); }
-            else if (tag == 0x0101 && type == 3) { out->hasHeight = YES; out->height = U16(e + 8); }
+            else if (tag == 0x0100 && (type == 3 || type == 4)) { out->hasWidth = YES; out->width = (type == 3) ? U16(e + 8) : valoff; }
+            else if (tag == 0x0101 && (type == 3 || type == 4)) { out->hasHeight = YES; out->height = (type == 3) ? U16(e + 8) : valoff; }
             else if (tag == 0x0102 && type == 3 && U32(e + 4) >= 1) {
                 out->hasBits = YES;
                 out->bits = U32(e + 4) <= 2 ? U16(e + 8) : (valoff < len ? U16(valoff) : U16(e + 8));
@@ -217,7 +219,12 @@ static void parse_tiff_at(const unsigned char *p, uint32_t len, uint32_t ifd0, t
                 }
             }
             else if (pass == 0 && tag == 0x0115 && type == 3) { out->hasSPP = YES; out->spp = U16(e + 8); }
+            else if (pass == 0 && tag == 0x0152 && type == 3) { out->hasExtra = YES; out->extra = U16(e + 8); }
             else if (pass == 0 && tag == 0x011C && type == 3) { out->hasPlanar = YES; out->planar = U16(e + 8); }
+            else if (pass == 0 && tag == 0x8773 && (type == 7 || type == 1)) {
+                uint32_t cnt = U32(e + 4);
+                if (valoff + cnt <= len && cnt > 0) { out->hasICC = YES; out->icc = p + valoff; out->iccLen = cnt; }
+            }
             else if (pass == 0 && tag == 0x0116 && (type == 3 || type == 4)) { out->hasRPS = YES; out->rowsPerStrip = (type == 3) ? U16(e + 8) : valoff; }
             else if (pass == 2 && tag == 0 && type == 1 && U32(e + 4) >= 4) {
                 out->hasGpsVer = YES;
@@ -2075,6 +2082,115 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
     return out;
 }
 
+static BOOL hostIsBigEndian(void)
+{
+    union { uint16_t u; unsigned char b[2]; } v;
+    v.u = 1;
+    return v.b[0] == 0;
+}
+
+/* Host TIFF decode keeps the page's sample depth, photometric and declared
+   alpha; the Onyx2D decoder collapses every page to 8-bit RGBA. Rebuild the
+   host raster from the strips for plain uncompressed chunky pages. */
+static CGImageRef tiff_native_image(const unsigned char *p, uint32_t len, const tiffinfo *ti)
+{
+    printf("F139S var DBG tiffnative bits=%d hasBits=%d photo=%d hasPhoto=%d spp=%d extra=%d hasExtra=%d strips=%d rps=%u icc=%u bpc=%d comp=%d planar=%d orient=%d\n",
+           ti->bits, ti->hasBits?1:0, ti->photometric, ti->hasPhotometric?1:0,
+           ti->hasSPP?ti->spp:-1, ti->extra, ti->hasExtra?1:0, ti->nStrips,
+           ti->hasRPS?ti->rowsPerStrip:0, ti->hasICC?ti->iccLen:0,
+           ti->hasBits?ti->bits:0, ti->hasCompression?ti->compression:-1,
+           ti->hasPlanar?ti->planar:-1, ti->hasOrientation?ti->orientation:-1);
+    fflush(stdout);
+    if (!ti->hasWidth || !ti->hasHeight || ti->width == 0 || ti->height == 0) return NULL;
+    if (!ti->hasBits || (ti->bits != 8 && ti->bits != 16)) return NULL;
+    if (ti->hasCompression && ti->compression != 1) return NULL;
+    if (ti->hasPlanar && ti->planar == 2) return NULL;
+    if (ti->hasOrientation && ti->orientation != 1) return NULL;
+    if (!ti->hasPhotometric || (ti->photometric != 1 && ti->photometric != 2)) return NULL;
+    int spp = ti->hasSPP ? ti->spp : (ti->photometric == 1 ? 1 : 3);
+    if (spp != 1 && spp != 3 && spp != 4) return NULL;
+    if (ti->photometric == 1 && spp == 3) return NULL;
+    if (ti->photometric == 2 && spp < 3) return NULL;
+    if (!ti->nStrips) return NULL;
+    size_t W = ti->width, H = ti->height, bps = ti->bits / 8;
+    size_t rowBytes = W * (size_t)spp * bps;
+    size_t need = rowBytes * H;
+    size_t have = 0;
+    for (int s = 0; s < ti->nStrips; s++) have += ti->stripBytes[s];
+    if (have < need) { printf("F139S var DBG tiffnative bail=have have=%zu need=%zu\n", have, need); fflush(stdout); return NULL; }
+    uint32_t rps = ti->hasRPS && ti->rowsPerStrip ? ti->rowsPerStrip : (uint32_t)H;
+    unsigned char *rows = malloc(need);
+    if (!rows) return NULL;
+    for (int s = 0; s < ti->nStrips; s++) {
+        uint32_t y0 = (uint32_t)s * rps;
+        if (y0 >= H) break;
+        uint32_t rowsHere = rps < H - y0 ? rps : (uint32_t)H - y0;
+        size_t n = W * rowsHere * (size_t)spp * bps;
+        uint32_t off = ti->stripOff[s];
+        if (off > len || n > len - off) { free(rows); return NULL; }
+        memcpy(rows + (size_t)y0 * rowBytes, p + off, n);
+    }
+    BOOL gray = ti->photometric == 1;
+    size_t outSpp = (size_t)spp;
+    size_t outRowBytes = rowBytes;
+    unsigned char *out = rows;
+    if (!gray && spp == 3 && bps == 1) {
+        outSpp = 4;
+        outRowBytes = W * 4;
+        out = malloc(outRowBytes * H);
+        if (!out) { free(rows); return NULL; }
+        for (size_t i = 0; i < W * H; i++) {
+            out[i * 4] = rows[i * 3];
+            out[i * 4 + 1] = rows[i * 3 + 1];
+            out[i * 4 + 2] = rows[i * 3 + 2];
+            out[i * 4 + 3] = 255;
+        }
+        free(rows);
+    } else if (bps == 2 && ((p[0] == 'M') != hostIsBigEndian())) {
+        for (size_t i = 0; i + 1 < need; i += 2) {
+            unsigned char t = rows[i];
+            rows[i] = rows[i + 1];
+            rows[i + 1] = t;
+        }
+    }
+    CGBitmapInfo bi;
+    if (spp == 4) {
+        /* Host: ExtraSamples 1 = associated, 2 = unassociated; a 4-sample
+           page without the tag decodes as unassociated last. */
+        int extra = ti->hasExtra ? ti->extra : 2;
+        bi = extra == 1 ? (CGBitmapInfo)kCGImageAlphaPremultipliedLast
+                        : (CGBitmapInfo)kCGImageAlphaLast;
+    } else if (gray) bi = (CGBitmapInfo)kCGImageAlphaNone;
+    else bi = bps == 1 ? (CGBitmapInfo)kCGImageAlphaNoneSkipLast : (CGBitmapInfo)kCGImageAlphaNone;
+    if (bps == 2) bi |= (CGBitmapInfo)kCGBitmapByteOrder16Host;
+    CGColorSpaceRef cs = ti->hasICC ? iccColorSpace(ti->icc, ti->iccLen) : NULL;
+    if (cs) {
+        CGColorSpaceModel m = CGColorSpaceGetModel(cs);
+        if ((gray && m != kCGColorSpaceModelMonochrome) || (!gray && m == kCGColorSpaceModelMonochrome)) {
+            CGColorSpaceRelease(cs);
+            cs = NULL;
+        }
+    }
+    if (!cs) cs = CGColorSpaceCreateWithName(gray ? kCGColorSpaceGenericGrayGamma2_2 : kCGColorSpaceSRGB);
+    if (!cs) cs = gray ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB();
+    CFDataRef imm = CFDataCreate(NULL, out, (CFIndex)(outRowBytes * H));
+    CGDataProviderRef dp = imm ? CGDataProviderCreateWithCFData(imm) : NULL;
+    CGImageRef result = NULL;
+    if (dp) {
+        result = CGImageCreate(W, H, bps * 8, outSpp * bps * 8, outRowBytes, cs, bi, dp,
+                               NULL, false, kCGRenderingIntentDefault);
+        CGDataProviderRelease(dp);
+    }
+    if (imm) CFRelease(imm);
+    CGColorSpaceRelease(cs);
+    if (out != rows) free(out);
+    else free(rows);
+    printf("F139S var DBG tiffnative result=%d bpp=%zu alpha=%u\n", result!=NULL?1:0,
+           result?CGImageGetBitsPerPixel(result):0, result?(unsigned)(CGImageGetBitmapInfo(result)&kCGBitmapAlphaInfoMask):0);
+    fflush(stdout);
+    return result;
+}
+
 - (CGImageRef)normalizeImage:(CGImageRef)img index:(unsigned)index
 {
     if (!_data || CFDataGetLength(_data) == 0) return img;
@@ -2092,37 +2208,40 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
         const unsigned char *rgba = CFDataGetBytePtr(raw);
         CFIndex rawlen = CFDataGetLength(raw);
         BOOL haveRGBA = (info.depth == 8 && rawlen >= (CFIndex)(w * h * 4));
-        BOOL haveRGBA16 = (info.depth == 16 && rawlen >= (CFIndex)(w * h * 8) && CGImageGetBitsPerComponent(img) == 16);
+        size_t sin16 = (size_t)CGImageGetBitsPerPixel(img) / 8;
+        BOOL haveRGBA16 = (info.depth == 16 && sin16 > 0 && rawlen >= (CFIndex)(w * h * sin16) && CGImageGetBitsPerComponent(img) == 16);
         CGImageRef result = img;
         if (haveRGBA16 && (info.ctype == 0 || info.ctype == 2 || info.ctype == 4)) {
             CGBitmapInfo order = (CGBitmapInfo)kCGBitmapByteOrder16Host;
-            if (info.ctype == 0) {
+            if (info.ctype == 0 && sin16 >= 2) {
                 CFMutableDataRef gray = CFDataCreateMutable(NULL, w * h * 2);
-                for (size_t i = 0; i < w * h; i++) CFDataAppendBytes(gray, rgba + i * 8, 2);
+                for (size_t i = 0; i < w * h; i++) CFDataAppendBytes(gray, rgba + i * sin16, 2);
                 CGColorSpaceRef cs = png_icc_space(&info, YES);
+                if (!cs) cs = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
                 if (!cs) cs = CGColorSpaceCreateDeviceGray();
                 result = recreate_image(img, 16, 16, w * 2, cs, (CGBitmapInfo)(kCGImageAlphaNone | order), gray);
                 CGColorSpaceRelease(cs); CFRelease(gray);
-            } else if (info.ctype == 2) {
+            } else if (info.ctype == 2 && sin16 >= 6) {
                 CFMutableDataRef rgb = CFDataCreateMutable(NULL, w * h * 6);
-                for (size_t i = 0; i < w * h; i++) CFDataAppendBytes(rgb, rgba + i * 8, 6);
+                for (size_t i = 0; i < w * h; i++) CFDataAppendBytes(rgb, rgba + i * sin16, 6);
                 CGColorSpaceRef cs = png_icc_space(&info, NO);
                 if (!cs) cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
                 if (!cs) cs = CGColorSpaceCreateDeviceRGB();
                 result = recreate_image(img, 16, 48, w * 6, cs, (CGBitmapInfo)(kCGImageAlphaNone | order), rgb);
                 CGColorSpaceRelease(cs); CFRelease(rgb);
-            } else {
+            } else if (info.ctype == 4 && sin16 >= 4) {
                 CFMutableDataRef ga = CFDataCreateMutable(NULL, w * h * 4);
                 for (size_t i = 0; i < w * h; i++) {
-                    unsigned char ga2[4] = { rgba[i * 8], rgba[i * 8 + 1], rgba[i * 8 + 6], rgba[i * 8 + 7] };
+                    unsigned char ga2[4] = { rgba[i * sin16], rgba[i * sin16 + 1], rgba[i * sin16 + sin16 - 2], rgba[i * sin16 + sin16 - 1] };
                     CFDataAppendBytes(ga, ga2, 4);
                 }
                 CGColorSpaceRef cs = png_icc_space(&info, YES);
+                if (!cs) cs = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
                 if (!cs) cs = CGColorSpaceCreateDeviceGray();
                 result = recreate_image(img, 16, 32, w * 4, cs, (CGBitmapInfo)(kCGImageAlphaLast | order), ga);
                 CGColorSpaceRelease(cs); CFRelease(ga);
             }
-        } else if (haveRGBA16 && info.ctype == 6) {
+        } else if (haveRGBA16 && info.ctype == 6 && sin16 >= 8) {
             CGColorSpaceRef cs = png_icc_space(&info, NO);
             if (!cs) cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
             if (!cs) cs = CGColorSpaceCreateDeviceRGB();
@@ -2146,6 +2265,7 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
             CFMutableDataRef gray = CFDataCreateMutable(NULL, w * h);
             for (size_t i = 0; i < w * h; i++) { unsigned char g = rgba[i * 4]; CFDataAppendBytes(gray, &g, 1); }
             CGColorSpaceRef cs = png_icc_space(&info, YES);
+            if (!cs) cs = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
             if (!cs) cs = CGColorSpaceCreateDeviceGray();
             result = recreate_image(img, 8, 8, w, cs, (CGBitmapInfo)kCGImageAlphaNone, gray);
             CGColorSpaceRelease(cs); CFRelease(gray);
@@ -2154,15 +2274,16 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
             size_t bpr = CGImageGetBytesPerRow(img);
             if (bpr >= w && rawlen >= (CFIndex)(bpr * h)) {
                 CGColorSpaceRef cs = png_icc_space(&info, YES);
-                if (cs) {
-                    result = recreate_image(img, 8, 8, bpr, cs, (CGBitmapInfo)kCGImageAlphaNone, raw);
-                    CGColorSpaceRelease(cs);
-                }
+                if (!cs) cs = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
+                if (!cs) cs = CGColorSpaceCreateDeviceGray();
+                result = recreate_image(img, 8, 8, bpr, cs, (CGBitmapInfo)kCGImageAlphaNone, raw);
+                CGColorSpaceRelease(cs);
             }
         } else if (info.ctype == 4 && haveRGBA) {
             CFMutableDataRef ga = CFDataCreateMutable(NULL, w * h * 2);
             for (size_t i = 0; i < w * h; i++) { unsigned char ga2[2] = { rgba[i * 4], rgba[i * 4 + 3] }; CFDataAppendBytes(ga, ga2, 2); }
             CGColorSpaceRef cs = png_icc_space(&info, YES);
+            if (!cs) cs = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
             if (!cs) cs = CGColorSpaceCreateDeviceGray();
             result = recreate_image(img, 8, 16, w * 2, cs, (CGBitmapInfo)kCGImageAlphaLast, ga);
             CGColorSpaceRelease(cs); CFRelease(ga);
@@ -2230,6 +2351,10 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
     }
     if (type && [(NSString *)type isEqualToString:@"public.tiff"]) {
         tiffinfo ti; parse_tiff(bytes, len, &ti);
+        if (index == 0) {
+            CGImageRef native = tiff_native_image(bytes, (uint32_t)len, &ti);
+            if (native) return native;
+        }
         CGDataProviderRef prov = CGImageGetDataProvider(img);
         CFDataRef raw = prov ? CGDataProviderCopyData(prov) : NULL;
         if (!raw) return img;
@@ -2240,15 +2365,32 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
             if (srclen >= (CFIndex)(w * h * 4)) {
                 CFMutableDataRef gray = CFDataCreateMutable(NULL, w * h);
                 for (size_t i = 0; i < w * h; i++) CFDataAppendBytes(gray, src + i * 4, 1);
-                CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
+                CGColorSpaceRef cs = ti.hasICC ? iccColorSpace(ti.icc, ti.iccLen) : NULL;
+                if (!cs) cs = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
+                if (!cs) cs = CGColorSpaceCreateDeviceGray();
                 result = recreate_image(img, 8, 8, w, cs, (CGBitmapInfo)kCGImageAlphaNone, gray);
                 CGColorSpaceRelease(cs);
                 CFRelease(gray);
             }
-        } else if (CGImageGetAlphaInfo(img) != kCGImageAlphaNoneSkipLast) {
+        } else {
+            CGColorSpaceRef cs = ti.hasICC ? iccColorSpace(ti.icc, ti.iccLen) : NULL;
+            BOOL gray = CGImageGetBitsPerPixel(img) <= 8 ||
+                        (CGImageGetColorSpace(img) && CGColorSpaceGetModel(CGImageGetColorSpace(img)) == kCGColorSpaceModelMonochrome);
+            if (!cs) cs = gray ? CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2)
+                              : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            if (!cs) cs = gray ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB();
+            CGBitmapInfo bi = CGImageGetBitsPerPixel(img) >= 32 ? (CGBitmapInfo)kCGImageAlphaNoneSkipLast
+                                                               : (CGBitmapInfo)kCGImageAlphaNone;
+            /* Host: a 4-sample page keeps its declared alpha (ExtraSamples
+               1 = associated, 2 = unassociated); without the tag the 4th
+               sample is padding. */
+            if (CGImageGetBitsPerPixel(img) >= 32 && ti.hasSPP && ti.spp >= 4 && ti.hasExtra) {
+                if (ti.extra == 1) bi = (CGBitmapInfo)kCGImageAlphaPremultipliedLast;
+                else if (ti.extra == 2) bi = (CGBitmapInfo)kCGImageAlphaLast;
+            }
             result = recreate_image(img, CGImageGetBitsPerComponent(img), CGImageGetBitsPerPixel(img),
-                                    CGImageGetBytesPerRow(img), CGImageGetColorSpace(img),
-                                    (CGBitmapInfo)kCGImageAlphaNoneSkipLast, raw);
+                                    CGImageGetBytesPerRow(img), cs, bi, raw);
+            CGColorSpaceRelease(cs);
         }
         CFRelease(raw);
         return result;
@@ -2258,9 +2400,13 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
         CFDataRef raw = prov ? CGDataProviderCopyData(prov) : NULL;
         if (!raw) return img;
         CGBitmapInfo order = (CGBitmapInfo)(CGImageGetBitmapInfo(img) & kCGBitmapByteOrderMask);
+        /* Host BMP decode is sRGB (the source Exif then carries a001). */
+        CGColorSpaceRef own = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGColorSpaceRef cs = own ? own : CGImageGetColorSpace(img);
         CGImageRef result = recreate_image(img, CGImageGetBitsPerComponent(img), CGImageGetBitsPerPixel(img),
-                                           CGImageGetBytesPerRow(img), CGImageGetColorSpace(img),
+                                           CGImageGetBytesPerRow(img), cs,
                                            (CGBitmapInfo)(kCGImageAlphaNoneSkipLast | order), raw);
+        if (own) CGColorSpaceRelease(own);
         CFRelease(raw);
         return result;
     }
@@ -2273,19 +2419,24 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
         CGColorSpaceRef ics = icc ? iccColorSpace(CFDataGetBytePtr(icc), (size_t)CFDataGetLength(icc)) : NULL;
         CGDataProviderRef prov = CGImageGetDataProvider(img);
         CFDataRef raw = prov ? CGDataProviderCopyData(prov) : NULL;
-        if (raw && ics && CGColorSpaceGetModel(ics) == kCGColorSpaceModelMonochrome &&
-            ji.components == 1 && CGImageGetBitsPerComponent(img) == 8) {
-            /* The decoder expands gray JPEG to RGB; a gray profile plus a
-               one-component scan means the samples are true gray. */
+        if (raw && ji.components == 1 && CGImageGetBitsPerComponent(img) == 8) {
+            /* The decoder expands gray JPEG to RGB; a one-component scan
+               means the samples are true gray. Host: the embedded gray
+               profile when there is one, GenericGrayGamma2_2 otherwise. */
+            CGColorSpaceRef gcs = (ics && CGColorSpaceGetModel(ics) == kCGColorSpaceModelMonochrome) ? ics : NULL;
+            BOOL ownGcs = NO;
+            if (!gcs) { gcs = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2); ownGcs = YES; }
+            if (!gcs) { gcs = CGColorSpaceCreateDeviceGray(); ownGcs = YES; }
             size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
             size_t bpp = CGImageGetBitsPerPixel(img) / 8;
             if (bpp >= 1 && CFDataGetLength(raw) >= (CFIndex)(w * h * bpp)) {
                 CFMutableDataRef gray = CFDataCreateMutable(NULL, w * h);
                 const unsigned char *sp = CFDataGetBytePtr(raw);
                 for (size_t i = 0; i < w * h; i++) CFDataAppendBytes(gray, sp + i * bpp, 1);
-                result = recreate_image(img, 8, 8, w, ics, (CGBitmapInfo)kCGImageAlphaNone, gray);
+                result = recreate_image(img, 8, 8, w, gcs, (CGBitmapInfo)kCGImageAlphaNone, gray);
                 CFRelease(gray);
             }
+            if (ownGcs) CGColorSpaceRelease(gcs);
         } else if (raw && (curModel == kCGColorSpaceModelRGB || curModel == kCGColorSpaceModelMonochrome)) {
             CGColorSpaceRef cs = NULL;
             if (ics && CGColorSpaceGetModel(ics) == curModel) cs = (CGColorSpaceRef)CFRetain(ics);
@@ -2688,14 +2839,14 @@ CFDictionaryRef CGImageSourceCopyAuxiliaryDataInfoAtIndexWithOptions(CGImageSour
     return NULL;
 }
 
-bool CGImageSourceCanAnimate(CGImageSourceRef source)
+int32_t CGImageSourceCanAnimate(CGImageSourceRef source)
 {
     _F29ImageSource *w = as_wrapper(source);
-    if (!w || !w->_data || CFDataGetLength(w->_data) == 0) return false;
-    if (w->_sigType && [(NSString *)w->_sigType isEqualToString:@"com.compuserve.gif"]) return true;
-    apnginfo ai;
-    parse_apng(CFDataGetBytePtr(w->_data), CFDataGetLength(w->_data), &ai);
-    return ai.ok ? true : false;
+    if (!w || !w->_data || CFDataGetLength(w->_data) == 0) return -4;
+    /* Host: 0 for the animation-capable containers (GIF, PNG), -4 otherwise. */
+    if (w->_sigType && ([(NSString *)w->_sigType isEqualToString:@"com.compuserve.gif"] ||
+                        [(NSString *)w->_sigType isEqualToString:@"public.png"])) return 0;
+    return -4;
 }
 
 int32_t CGImageSourceSetAllowableTypes(CFArrayRef allowableTypes)

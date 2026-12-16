@@ -150,7 +150,7 @@ static void encodeRationalAtPosition(O2TIFFEncoderRef self,double value,uint32_t
 }
 
 static void encodeUnsigned16OrUnsigned32(O2TIFFEncoderRef self,uint32_t value){
-   if((value&0xFFFF)==0)
+   if(value<=0xFFFF)
     encodeUnsigned16(self,value);
    else
     encodeUnsigned32(self,value);
@@ -291,19 +291,105 @@ void pack_argb8u_as_rgba8u(O2argb8u *imageRow,size_t width,uint8_t *tiffRow){
    }
 }
 
+static void pack_argb8u_as_gray8u(O2argb8u *imageRow,size_t width,uint8_t *tiffRow){
+   size_t i;
+   for(i=0;i<width;i++)
+    tiffRow[i]=imageRow[i].r;
+}
+
+static void pack_argb8u_as_graya8u(O2argb8u *imageRow,size_t width,uint8_t *tiffRow){
+   size_t i;
+   for(i=0;i<width;i++){
+    tiffRow[i*2]=imageRow[i].r;
+    tiffRow[i*2+1]=imageRow[i].a;
+   }
+}
+
+/* Raw 16-bit sample access for the TIFF encoder. The O2 32f readers round
+   through 8 bits, so 16-bit sources are copied from the provider instead. */
+typedef struct { uint16_t r,g,b,a; } tiff_rgba16;
+
+static uint16_t rawSample16(const uint8_t *p,int little){
+   return little?(uint16_t)(p[0]|(p[1]<<8)):(uint16_t)((p[0]<<8)|p[1]);
+}
+
+static tiff_rgba16 readPixel16(const uint8_t *p,size_t srcSamples,int little){
+   tiff_rgba16 out={0,0,0,0xFFFF};
+   uint16_t c[4]={0,0,0,0};
+   size_t s;
+   for(s=0;s<srcSamples;s++) c[s]=rawSample16(p+s*2,little);
+   if(srcSamples<=2){
+    out.r=out.g=out.b=c[0];
+    out.a=(srcSamples==2)?c[1]:0xFFFF;
+   } else {
+    out.r=c[0]; out.g=c[1]; out.b=c[2];
+    out.a=(srcSamples==4)?c[3]:0xFFFF;
+   }
+   return out;
+}
+
+
+/* Straight 8-bit samples from the provider: the O2 span readers premultiply
+   unassociated alpha, while TIFF keeps the samples as they are stored. */
+static BOOL readStraightRow8(O2ImageRef image,int y,uint8_t *rgba,size_t width){
+   CFDataRef data=O2DataProviderCopyData(O2ImageGetDataProvider(image));
+   if(data==NULL)
+    return NO;
+   const uint8_t *row=CFDataGetBytePtr(data)+(size_t)y*O2ImageGetBytesPerRow(image);
+   O2BitmapInfo bi=O2ImageGetBitmapInfo(image);
+   O2ImageAlphaInfo alpha=(O2ImageAlphaInfo)(bi&kO2BitmapAlphaInfoMask);
+   BOOL little=(bi&kO2BitmapByteOrderMask)==kO2BitmapByteOrder32Little;
+   size_t i;
+
+   for(i=0;i<width;i++){
+    const uint8_t *p=row+i*4;
+
+    if(alpha==kO2ImageAlphaLast||alpha==kO2ImageAlphaNoneSkipLast){
+     if(little){ rgba[i*4+0]=p[3]; rgba[i*4+1]=p[2]; rgba[i*4+2]=p[1]; rgba[i*4+3]=p[0]; }
+     else { rgba[i*4+0]=p[0]; rgba[i*4+1]=p[1]; rgba[i*4+2]=p[2]; rgba[i*4+3]=p[3]; }
+    }
+    else {
+     if(little){ rgba[i*4+0]=p[2]; rgba[i*4+1]=p[1]; rgba[i*4+2]=p[0]; rgba[i*4+3]=p[3]; }
+     else { rgba[i*4+0]=p[1]; rgba[i*4+1]=p[2]; rgba[i*4+2]=p[3]; rgba[i*4+3]=p[0]; }
+    }
+   }
+   CFRelease(data);
+   return YES;
+}
 
 void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self,O2ImageRef image,CFDictionaryRef properties,bool lastImage) {
   size_t          imageWidth=O2ImageGetWidth(image);
   size_t          imageHeight=O2ImageGetHeight(image);
   O2ImageAlphaInfo imageAlphaInfo=O2ImageGetAlphaInfo(image);
-// FIX, needs to premultiply
   bool            imageHasAlpha=(imageAlphaInfo==kO2ImageAlphaPremultipliedLast ||
                                  imageAlphaInfo==kO2ImageAlphaPremultipliedFirst ||
                                  imageAlphaInfo==kO2ImageAlphaLast ||
                                  imageAlphaInfo==kO2ImageAlphaFirst);
-  
+  bool            associatedAlpha=(imageAlphaInfo==kO2ImageAlphaPremultipliedLast ||
+                                   imageAlphaInfo==kO2ImageAlphaPremultipliedFirst);
+  O2ColorSpaceRef imageColorSpace=O2ImageGetColorSpace(image);
+  bool            imageIsGray=(imageColorSpace!=NULL && O2ColorSpaceGetModel(imageColorSpace)==kO2ColorSpaceModelMonochrome);
+  O2BitmapInfo   imageBitmapInfo=O2ImageGetBitmapInfo(image);
+  O2BitmapInfo   imageByteOrder=(O2BitmapInfo)(imageBitmapInfo&kO2BitmapByteOrderMask);
+  int             sourceSamples=(int)(O2ImageGetBitsPerPixel(image)/(O2ImageGetBitsPerComponent(image)?O2ImageGetBitsPerComponent(image):8));
+  int             littleSamples=(imageByteOrder==kO2BitmapByteOrder16Little || imageByteOrder==kO2BitmapByteOrder32Little);
+  printf("F139S var DBG tiffenc w=%zu h=%zu bpc=%zu bpp=%zu alpha=%u order=%u model=%d gray=%d hasAlpha=%d assoc=%d srcSamples=%d little=%d\n",
+         imageWidth,imageHeight,O2ImageGetBitsPerComponent(image),O2ImageGetBitsPerPixel(image),
+         (unsigned)imageAlphaInfo,(unsigned)imageByteOrder,
+         imageColorSpace!=NULL?(int)O2ColorSpaceGetModel(imageColorSpace):-1,
+         imageIsGray?1:0,imageHasAlpha?1:0,associatedAlpha?1:0,sourceSamples,littleSamples?1:0);
+  fflush(stdout);
+
   int tiffBitsPerComponent=8;
-  int tiffSamplesPerPixel=imageHasAlpha?4:3;
+  CFDataRef rawProvider=NULL;
+  if(O2ImageGetBitsPerComponent(image)==16 && sourceSamples>=1 && sourceSamples<=4 &&
+     (sourceSamples<4 || imageAlphaInfo==kO2ImageAlphaLast || imageAlphaInfo==kO2ImageAlphaPremultipliedLast || imageAlphaInfo==kO2ImageAlphaNoneSkipLast)){
+   rawProvider=O2DataProviderCopyData(O2ImageGetDataProvider(image));
+   if(rawProvider!=NULL)
+    tiffBitsPerComponent=16;
+  }
+
+  int tiffSamplesPerPixel=(imageIsGray?1:3)+(imageHasAlpha?1:0);
   int tiffBitsPerPixel=tiffBitsPerComponent*tiffSamplesPerPixel;
   int tiffBytesPerRow=(tiffBitsPerPixel*imageWidth)/8;
   
@@ -341,10 +427,10 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self,O2ImageRef image,CFDictionary
   encodeUnsigned16(self,NSTIFFCompression_none);
   if(imageHasAlpha){
    putUnsigned16(self,NSTIFFTagExtraSamples);
-   encodeUnsigned16(self,NSTIFFExtraSamples_associatedAlpha);
+   encodeUnsigned16(self,associatedAlpha?NSTIFFExtraSamples_associatedAlpha:NSTIFFExtraSamples_unassociatedAlpha);
   }
   putUnsigned16(self,NSTIFFTagPhotometricInterpretation);
-  encodeUnsigned16(self,NSTIFFPhotometricInterpretationRGB);
+  encodeUnsigned16(self,imageIsGray?NSTIFFPhotometricInterpretationBlackIsZero:NSTIFFPhotometricInterpretationRGB);
   putUnsigned16(self,NSTIFFTagStripOffsets);
   stripOffsetsPosition=reserveArrayOfUnsigned32(self);
   putUnsigned16(self,NSTIFFTagSamplesPerPixel);
@@ -372,16 +458,64 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self,O2ImageRef image,CFDictionary
    
    for(row=0;row<rowCount;row++,y++){
    
-    imageRow=image->_read_argb8u(image,0,y,imageRowBuffer,imageWidth);
-    if(imageRow==NULL)
-     imageRow=imageRowBuffer;
-    
-    if(imageHasAlpha)
-     pack_argb8u_as_rgba8u(imageRow,imageWidth,tiffRowBuffer);
-    else
-     pack_argb8u_as_rgb8u(imageRow,imageWidth,tiffRowBuffer);
-        
-    putBytes(self,tiffRowBuffer,tiffBytesPerRow);
+    if(tiffBitsPerComponent==16){
+     const uint8_t *rowBytes=CFDataGetBytePtr(rawProvider)+(size_t)y*O2ImageGetBytesPerRow(image);
+     size_t x;
+
+     for(x=0;x<imageWidth;x++){
+      tiff_rgba16 pixel=readPixel16(rowBytes+x*sourceSamples*2,sourceSamples,littleSamples);
+
+      if(imageIsGray){
+       putUnsigned16(self,pixel.r);
+       if(imageHasAlpha) putUnsigned16(self,pixel.a);
+      }
+      else {
+       putUnsigned16(self,pixel.r);
+       putUnsigned16(self,pixel.g);
+       putUnsigned16(self,pixel.b);
+       if(imageHasAlpha) putUnsigned16(self,pixel.a);
+      }
+     }
+    }
+    else {
+     uint8_t straight[imageWidth*4];
+     BOOL haveStraight=((imageAlphaInfo==kO2ImageAlphaLast||imageAlphaInfo==kO2ImageAlphaFirst) &&
+                        O2ImageGetBitsPerPixel(image)==32 &&
+                        readStraightRow8(image,y,straight,(size_t)imageWidth));
+
+     if(haveStraight){
+      size_t x;
+
+      for(x=0;x<(size_t)imageWidth;x++){
+       if(imageIsGray){
+        tiffRowBuffer[x*2]=straight[x*4];
+        if(imageHasAlpha) tiffRowBuffer[x*2+1]=straight[x*4+3];
+       }
+       else {
+        tiffRowBuffer[x*4]=straight[x*4];
+        tiffRowBuffer[x*4+1]=straight[x*4+1];
+        tiffRowBuffer[x*4+2]=straight[x*4+2];
+        if(imageHasAlpha) tiffRowBuffer[x*4+3]=straight[x*4+3];
+       }
+      }
+     }
+     else {
+      imageRow=image->_read_argb8u(image,0,y,imageRowBuffer,imageWidth);
+      if(imageRow==NULL)
+       imageRow=imageRowBuffer;
+
+      if(imageIsGray){
+       if(imageHasAlpha) pack_argb8u_as_graya8u(imageRow,imageWidth,tiffRowBuffer);
+       else pack_argb8u_as_gray8u(imageRow,imageWidth,tiffRowBuffer);
+      }
+      else if(imageHasAlpha)
+       pack_argb8u_as_rgba8u(imageRow,imageWidth,tiffRowBuffer);
+      else
+       pack_argb8u_as_rgb8u(imageRow,imageWidth,tiffRowBuffer);
+     }
+
+     putBytes(self,tiffRowBuffer,tiffBytesPerRow);
+    }
    };
    
    stripByteCounts[strip]=compressedSize;
@@ -389,11 +523,14 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self,O2ImageRef image,CFDictionary
   
   encodeArrayOfUnsigned32AtPosition(self,stripOffsets,stripCount,stripOffsetsPosition);
   encodeArrayOfUnsigned32AtPosition(self,stripByteCounts,stripCount,stripByteCountsPosition);
-  uint16_t bps[4]={8,8,8,8};
+  uint16_t bps[4]={(uint16_t)tiffBitsPerComponent,(uint16_t)tiffBitsPerComponent,(uint16_t)tiffBitsPerComponent,(uint16_t)tiffBitsPerComponent};
   encodeArrayOfUnsigned16AtPosition(self,bps,tiffSamplesPerPixel,bpsPosition);
   encodeRationalAtPosition(self,72.0,xResolutionPosition);
   encodeRationalAtPosition(self,72.0,yResolutionPosition);
   
+  if(rawProvider!=NULL)
+   CFRelease(rawProvider);
+
   if(!lastImage)
    putUnsigned32AtPosition(self,currentPosition(self),nextEntryOffsetPosition);
    

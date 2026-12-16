@@ -455,6 +455,10 @@ static void sTIFFUnmapFileProc(thandle_t userData, tdata_t data, toff_t size)
    return _imageWidth;
 }
 
+-(unsigned)extraSamples {
+   return _sizeOfExtraSamples > 0 ? _extraSamples[0] : 0;
+}
+
 #if !LIBTIFF_PRESENT
 static void decode_R8_G8_B8_A8(const unsigned char *stripBytes,unsigned byteCount,unsigned char *pixelBytes,int bytesPerRow,int *pixelBytesRowp,int height){
    int pixelBytesRow=*pixelBytesRowp;

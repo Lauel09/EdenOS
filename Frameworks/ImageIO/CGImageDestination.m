@@ -616,7 +616,7 @@ static BOOL write_png_ex(CFMutableDataRef out, const pixdata *im, uint32_t dpiXp
 }
 
 /* ---------- GIF writing ---------- */
-typedef struct { unsigned char *rgba; uint32_t w, h; } gifframe;
+typedef struct { unsigned char *rgba; uint32_t w, h; BOOL hasAlpha; } gifframe;
 
 static uint32_t gif_index(unsigned char r, unsigned char g, unsigned char b, unsigned char a)
 {
@@ -649,9 +649,12 @@ static BOOL write_gif2(CFMutableDataRef out, gifframe *frames, int nframes, cons
         buf_append(out, ext, sizeof ext);
     }
     for (int f = 0; f < nframes; f++) {
-        /* Graphic Control Extension: per-frame delay (cs), transparent index 0 */
+        /* Graphic Control Extension: per-frame delay (cs); the transparent
+           index is flagged when the source image has an alpha channel
+           (host: an opaque frame from an alpha image still gets the flag,
+           an alpha-less image never does). */
         uint16_t delay = delaysCs ? delaysCs[f] : 0;
-        unsigned char gce[8] = {0x21, 0xF9, 4, 1, (unsigned char)delay, (unsigned char)(delay >> 8), 0, 0};
+        unsigned char gce[8] = {0x21, 0xF9, 4, (unsigned char)(frames[f].hasAlpha ? 1 : 0), (unsigned char)delay, (unsigned char)(delay >> 8), 0, 0};
         buf_append(out, gce, 8);
         unsigned char desc[10] = {0x2C, 0,0, 0,0,
             (unsigned char)(frames[f].w & 0xFF), (unsigned char)(frames[f].w >> 8),
@@ -844,6 +847,7 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
     O2ImageDestinationRef _jpegDest;
     NSMutableArray *_gifFramesData; /* CFData RGBA per frame */
     NSMutableArray *_gifFramesDims; /* NSNumber pair packed */
+    NSMutableArray *_gifFramesAlpha; /* NSNumber BOOL: frame source had alpha */
     NSMutableArray *_gifDelays;     /* NSNumber cs per GIF frame */
     NSMutableArray *_pngFrames;     /* _F84PixFrame per PNG frame */
     CFStringRef _uti;
@@ -877,6 +881,7 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
     [_jpegDest release];
     [_gifFramesData release];
     [_gifFramesDims release];
+    [_gifFramesAlpha release];
     [_gifDelays release];
     [_pngFrames release];
     if (_uti) CFRelease(_uti);
@@ -955,6 +960,7 @@ static _F29ImageDestination *new_dest(int mode, int sinkKind, CFTypeRef sink, CF
     } else {
         self->_gifFramesData = [[NSMutableArray alloc] init];
         self->_gifFramesDims = [[NSMutableArray alloc] init];
+        self->_gifFramesAlpha = [[NSMutableArray alloc] init];
         self->_gifDelays = [[NSMutableArray alloc] init];
     }
     return self;
@@ -1373,6 +1379,7 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
         if (!w->_firstW) { w->_firstW = pd.w; w->_firstH = pd.h; }
         [w->_gifFramesData addObject:(NSData *)rgba];
         [w->_gifFramesDims addObject:[NSNumber numberWithUnsignedLongLong:((unsigned long long)pd.w << 32) | pd.h]];
+        [w->_gifFramesAlpha addObject:[NSNumber numberWithBool:(pd.ctype == 4 || pd.ctype == 6)]];
         double dsec = f84_subdict_delay(props, "{GIF}");
         uint16_t cs = dsec > 0 ? (uint16_t)lround(dsec * 100.0) : 0;
         [w->_gifDelays addObject:[NSNumber numberWithUnsignedShort:cs]];
@@ -1600,6 +1607,7 @@ bool CGImageDestinationFinalize(CGImageDestinationRef dst)
                 frames[i].w = (uint32_t)(packed >> 32);
                 frames[i].h = (uint32_t)packed;
                 frames[i].rgba = (unsigned char *)[d bytes];
+                frames[i].hasAlpha = (i < (int)[w->_gifFramesAlpha count]) ? [[w->_gifFramesAlpha objectAtIndex:i] boolValue] : NO;
                 if (i == 0) { canvasW = frames[i].w; canvasH = frames[i].h; }
                 if (w->_gifDelays && i < (int)[w->_gifDelays count])
                     delays[i] = (uint16_t)[[w->_gifDelays objectAtIndex:i] unsignedShortValue];

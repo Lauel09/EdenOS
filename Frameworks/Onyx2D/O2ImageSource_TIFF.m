@@ -108,11 +108,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 
 // clamp premultiplied data, this should probably be moved into the O2Image init
-   int i;
-   for(i=0;i<bytesPerRow*height;i+=4){
-    bytes[i]=MIN(bytes[i],bytes[i+3]);
-    bytes[i+1]=MIN(bytes[i+1],bytes[i+3]);
-    bytes[i+2]=MIN(bytes[i+2],bytes[i+3]);
+   /* ExtraSamples 2 is unassociated alpha: the samples are straight, so
+      clamping RGB to A would destroy colour the host keeps. */
+   if([directory extraSamples]!=NSTIFFExtraSamples_unassociatedAlpha){
+    int i;
+    for(i=0;i<bytesPerRow*height;i+=4){
+     bytes[i]=MIN(bytes[i],bytes[i+3]);
+     bytes[i+1]=MIN(bytes[i+1],bytes[i+3]);
+     bytes[i+2]=MIN(bytes[i+2],bytes[i+3]);
+    }
    }
 
    bitmap=[[NSData alloc] initWithBytesNoCopy:bytes length:bytesPerRow*height];

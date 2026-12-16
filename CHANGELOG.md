@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-16 - F139 gate PASS: ImageIO breadth 19 (TIFF 8/16-bit gray/RGB/alpha native decode, PNG 16-bit/gray normalize, BMP sRGB, eXIf A001, cananim host codes, GIF GCE transparency, TIFF encoder IFD entry count; warm PASS r13 F139-GATE checks=231; promoted ImageIO bda94ccc, Onyx2D ef3698ad)
 ## 2026-12-16 - C207 gate PASS: libxpc breadth 23 (serializer depth/wide/fd edges, peer-requirement + code-signing error object, session/activity/shmem groups; warm PASS C207-DIFF pass=192 known=3; promoted libxpc 2bb8adaf)
 ## 2026-12-16 - B97 gate PASS: Security breadth 41 (cert DER trailing-byte trim, kSecAttrAccessible unvalidated, AuthorizationCopyInfo -60001, CMS finalize error codes, transform input/external reps; warm+cold PASS B97-CHECK; promoted Security ee012e042)
 ## 2026-12-16 - C213 gate PASS: libsystem_c breadth 12 (280 new cases/23 families on C209 corpus; probe-only; warm PASS x2 C213-CHECK n=1977 matched diffs=0 skipped=2 tzdata; promoted C213-survey 93a392c4)

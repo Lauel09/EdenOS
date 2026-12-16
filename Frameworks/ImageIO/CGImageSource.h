@@ -47,7 +47,7 @@ CGImageRef CGImageSourceCreateImageAtIndex(CGImageSourceRef source, size_t index
 void CGImageSourceRemoveCacheAtIndex(CGImageSourceRef source, size_t index);
 CFDictionaryRef CGImageSourceCopyAuxiliaryDataInfoAtIndex(CGImageSourceRef source, size_t index, CFStringRef auxiliaryImageDataType);
 CFDictionaryRef CGImageSourceCopyAuxiliaryDataInfoAtIndexWithOptions(CGImageSourceRef source, size_t index, CFStringRef auxiliaryImageDataType, CFDictionaryRef options);
-bool CGImageSourceCanAnimate(CGImageSourceRef source);
+int32_t CGImageSourceCanAnimate(CGImageSourceRef source);
 int32_t CGImageSourceSetAllowableTypes(CFArrayRef allowableTypes);
 CFStringRef CGImageSourceGetTypeWithData(CFDataRef data);
 CFStringRef CGImageSourceGetTypeWithDataProvider(CGDataProviderRef provider);

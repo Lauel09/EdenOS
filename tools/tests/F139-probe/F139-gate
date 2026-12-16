@@ -1,0 +1,29 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+probe=${PROBE:-/usr/local/bin/f139-survey}
+gold=${GOLD:-/usr/local/share/f139-survey-golden.txt}
+dir=${TMPDIR:-/tmp}
+full=$dir/f139-survey-full.$$
+act=$dir/f139-survey-act.$$
+gated=$dir/f139-survey-gated.$$
+trap 'rm -f "$full" "$act" "$gated"' EXIT INT TERM
+[ -x "$probe" ] && [ -f "$gold" ] || { echo "F139-GATE FAIL missing probe or golden"; exit 1; }
+"$probe" 2>/dev/null > "$full" || true
+grep -v '^F139S var ' "$full" > "$act"
+grep -v '^F139S var ' "$gold" > "$gated"
+n=$(wc -l < "$gated" | tr -d ' ')
+if diff -q "$gated" "$act" >/dev/null 2>&1; then
+    echo "F139-GATE PASS checks=$n"
+else
+    d=$(diff "$gated" "$act" | grep -c '^[<>]' || true)
+    echo "F139-GATE FAIL diffs=$d checks=$n"
+    diff -u "$gated" "$act" | head -400
+    echo "--- ACT-END ---"
+    echo "--- VAR-BEGIN ---"
+    grep '^F139S var ' "$full" | head -250
+    echo "--- VAR-END ---"
+    echo "--- DBG-BEGIN ---"
+    grep '^F139S var DBG' "$full" | head -100
+    echo "--- DBG-END ---"
+    exit 1
+fi

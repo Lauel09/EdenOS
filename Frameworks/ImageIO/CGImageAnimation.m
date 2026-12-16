@@ -112,7 +112,7 @@ static void f84_anim_fire(CFRunLoopTimerRef timer, _F84AnimState *st)
 static int32_t f84_animate_with_source(CGImageSourceRef source, CFDictionaryRef options, CGImageSourceAnimationBlock block)
 {
     size_t count = CGImageSourceGetCount(source);
-    if (!count || !CGImageSourceCanAnimate(source)) return -22141;
+    if (!count || count < 2 || CGImageSourceCanAnimate(source) != 0) return -22141;
     _F84AnimState *st = [[_F84AnimState alloc] init];
     st->_source = (CGImageSourceRef)CFRetain(source);
     st->_block = (CGImageSourceAnimationBlock)_Block_copy(block);
