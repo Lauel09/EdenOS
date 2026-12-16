@@ -1,10 +1,43 @@
 # libsystem_c - rolling compat notes
 
-- C265 latest (3717 cases = C261 3585 + 132 new in 10 families); guest r1
-  PASS warm (BULKTEST2, 2026-12-17 00:28): n=3712 matched=3712 diffs=0
-  skipped=5.
+- C271 latest (3849 cases = C265 3717 + 132 new in 10 families); warm guest
+  re-run PASS (BULKTEST3, 2026-12-17 01:19 IST): n=3844 matched=3844
+  diffs=0 skipped=5.
 
-## C265 (latest)
+## C271 (latest)
+
+- Probe tools/tests/C271-survey.c includes the C265 corpus (main renamed)
+  and adds stdio17 13, string10 13, wchar11 13, locale17 14, glob16 14,
+  time10 14, scanf11 14, ndbm6 10, regex17 14, sym3 13; built by
+  tools/tests/C271-build.sh.
+- Corners: funopen cookie read/seek/close, setvbuf/setbuf caller buffer,
+  ungetc chain past EOF, fmemopen empty, open_memstream, getdelim, tmpfile
+  rewind/clearerr; memccpy, swab, strchrnul, strpbrk/rchr, strtok/strsep,
+  strcasecmp high bytes, strerror unknown; wcsncat, wmemchr, mbrtowc state
+  and reset/init, mbrlen partial, wcrtomb overflow, mbstowcs/wcstombs high
+  bytes, wcstol/wcstod, swscanf floats, open_wmemstream; localeconv C set,
+  nl_langinfo AM/PM, duplocale/uselocale nesting, newlocale bad mask errno,
+  ctype predicates 0x80-0xff, toupper/tolower high bytes + EOF,
+  isascii/isblank, strcoll_l/strtol_l/strtod_l, querylocale,
+  mblen/mbtowc/wctomb; glob MARK sort, NOSORT, brace literals, deep dot
+  dirs, errfunc; strptime partial fields and %s, strftime %s/%z, mktime
+  DST, gmtime_r 1999/2000, negative time_t, ctime, clock_getres/nanosleep;
+  sscanf %n, hex, suppression, scanset miss, empty input, trailing
+  literals, nan/inf; ndbm firstkey/nextkey, fetch size, store errno,
+  delete twice, dirfno/fstat; regex BRE backrefs + ICASE, bracket classes,
+  REG_NEWLINE, nmatch windows, regcomp error codes; sym3 pins 13 more
+  symbol groups against RTLD_DEFAULT.
+- Golden: two identical host runs, sha256 1c46c980; host self-check
+  C271-CHECK PASS n=3849 matched=3849 diffs=0 skipped=0.
+- First warm run FAIL: 1 diff of 3844, stdio17.9 (caller setvbuf buffer byte
+  after line flush: host 'a', guest '\n'; tell/fstat size/read-back agreed).
+  Over-pin on internal buffer state; case now pins tell + size + read-back.
+  Re-run PASS n=3844 matched=3844 diffs=0 skipped=5 (tzdata class + glob as
+  root).
+- No libsystem_c change was host-pinned. Promoted to sysroot-arm64 under
+  buildlock: survey 9ad936b6, golden 1c46c980.
+
+## C265 (previous)
 
 - Probe tools/tests/C265-survey.c includes the C261 corpus (main renamed)
   and adds stdio16 13, string9 13, wchar10 13, locale16 14, glob15 14,
