@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-16 - C209 gate PASS: libsystem_c breadth 11 (235 new cases/18 families on C203 corpus; probe-only, no lib change; warm PASS C209-CHECK n=1697 matched=1697 diffs=0 skipped=2 tzdata; promoted C209-survey 459e31ba)
 ## 2026-12-16 - C208 gate PASS: libsystem_kernel breadth 13 (cond/rwlock/sem timeouts, kevent64, mmap/socket/filetime/fcntl/clock/sysctl/mach-sem/spawn-env edges; probe-only; warm PASS C208-CHECK n=1366 diffs=53 known_outoflane=53 incl MAP_32BIT + utimensat-nsec kernel handovers; promoted C208-probe 72f55a8f)
 ## 2026-12-16 - C205 gate PASS: libsystem_malloc breadth 15 (50 case groups/698 pinned; fixed pressure-relief mag_num_objects sign, max_size_in_use, large claimed empty-entry skip, szone claimed_address any-zone, stack_logger NULL guard; warm PASS x2 C205-PASS 698/698; promoted libsystem_malloc bf9c0aa1)
 ## 2026-12-16 - C204 gate PASS: libresolv breadth 5 (ns_parse/ns_sprintrr/EDNS/qtype/res_nsearch edges; fixed ns_initparse zero-on-failure, p_type/p_class 65535 range, ns_sprintrrf rdlen0, ns_parse_ttl empty EINVAL, res_nsearch NO_RECOVERY skip; cold PASS C204-CHECK 253 notes=0; promoted libresolv 84affe2f)
