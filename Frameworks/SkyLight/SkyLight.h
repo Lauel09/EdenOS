@@ -18,8 +18,10 @@
 
 #include <sys/types.h>
 #include <stdbool.h>
+#include <mach/mach.h>
 #include <CoreGraphics/CGGeometry.h>
 #include <CoreFoundation/CFBase.h>
+#include <IOSurface/IOSurfaceRef.h>
 
 /* ABI types -- CGError is int32_t (plain int on this target), matching
  * Apple's CGError.h.  Avoid <stdint.h> directly: the ravyn SDK's stdint.h
@@ -35,9 +37,9 @@ typedef int CGSSpaceIDInt;          /* 32-bit integer rect coordinate (spec 6.2)
 typedef struct { int x, y, width, height; } SLSIntRect; /* 16-byte packed rect */
 typedef struct CGSConfigData CGSConfigData;            /* opaque display config */
 enum {
-    kCGSOrderAbove = 0,
+    kCGSOrderAbove = 1,
     kCGSOrderBelow = -1,
-    kCGSOrderOut   = 2,
+    kCGSOrderOut   = 0,
 };
 
 enum {
@@ -288,6 +290,9 @@ int SLSGetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
 /* spec 6.2: third argument is a region pointer, fourth a by-value CGRect. */
 int SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid, CGSRegionRef region,
                    CGRect flushRect);
+/* Eden Phase 4C/D: attach a client IOSurface (via Mach port) as window backing store. */
+int SLSSetWindowSurface(CGSConnectionID cid, CGSWindowID wid, IOSurfaceRef surface);
+int SLSSetWindowSurfacePort(CGSConnectionID cid, CGSWindowID wid, mach_port_t surfacePort);
 int SLSDisableUpdate(CGSConnectionID cid);
 /* spec 2: five arguments; arguments 3-5 are not identified. */
 void *SLSCopyWindowGroup(CGSConnectionID cid, CGSWindowID wid, long arg3,

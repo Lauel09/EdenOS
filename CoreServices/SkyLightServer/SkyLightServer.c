@@ -16,10 +16,14 @@
 #include <mach/task.h>
 #include <servers/bootstrap.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <IOSurface/IOSurfaceRef.h>
+#include "CARenderProto.h"
 #include "CARenderServerCore.h"
 
 #define RECV_BUFSZ 8192
 
+/* Matches com.apple.WindowServer.plist MachServices 1:1 (com.apple.iohideventsystem
+ * is owned by hidd and must not be checked in here). */
 static const char *kNames[] = {
     "com.apple.windowserver",
     "com.apple.windowserver.active",
@@ -27,7 +31,6 @@ static const char *kNames[] = {
     "com.apple.CARenderServer",
     "com.apple.CoreDisplay.master",
     "com.apple.CoreDisplay.Notification",
-    "com.apple.iohideventsystem",
     "com.apple.backboard.hid-services.xpc",
     "com.apple.SpatialConnect.host",
     "com.apple.VirtualDisplay",
@@ -50,6 +53,12 @@ struct swin {
     mach_port_t port;          /* server receive right, send right moved out */
     struct sconn *conn;
     int x, y, w, h;
+    int onscreen;
+    int level;
+    uint64_t z_order;
+    float alpha;
+    int opaque;
+    IOSurfaceRef surface;      /* client IOSurface backing store (retained) */
 };
 
 struct sconn {
@@ -70,6 +79,7 @@ static void *cleanup_thread_main(void *arg);
 
 static struct swin g_wins[MAX_WIN];
 static uint32_t g_next_wid = 0x100;
+static uint64_t g_next_z = 1;
 static pthread_mutex_t g_wlock = PTHREAD_MUTEX_INITIALIZER;
 
 static uint32_t rand32(void)
@@ -409,6 +419,7 @@ static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h,
     for (int i = 0; i < MAX_WIN; i++) {
         if (!g_wins[i].used) {
             wid = g_next_wid++;
+            memset(&g_wins[i], 0, sizeof(g_wins[i]));
             g_wins[i].used = 1;
             g_wins[i].wid = wid;
             g_wins[i].port = wp;
@@ -417,6 +428,8 @@ static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h,
             g_wins[i].y = y;
             g_wins[i].w = w;
             g_wins[i].h = ht;
+            g_wins[i].alpha = 1.0f;
+            g_wins[i].opaque = 1;
             break;
         }
     }
@@ -452,16 +465,56 @@ static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h,
         fprintf(stderr, "W6SKY 30363 send kr=%d\n", (int)kr);
 }
 
+size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count)
+{
+    size_t n = 0;
+    pthread_mutex_lock(&g_wlock);
+    for (int i = 0; i < MAX_WIN && n < max_count; i++) {
+        if (g_wins[i].used && g_wins[i].onscreen && g_wins[i].surface != NULL) {
+            out[n].wid = g_wins[i].wid;
+            out[n].x = g_wins[i].x;
+            out[n].y = g_wins[i].y;
+            out[n].w = g_wins[i].w;
+            out[n].h = g_wins[i].h;
+            out[n].level = g_wins[i].level;
+            out[n].z_order = g_wins[i].z_order;
+            out[n].alpha = g_wins[i].alpha;
+            out[n].opaque = g_wins[i].opaque;
+            out[n].surface = (IOSurfaceRef)CFRetain(g_wins[i].surface);
+            n++;
+        }
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    /* Stable insertion sort back-to-front by (level ASC, z_order ASC). */
+    for (size_t i = 1; i < n; i++) {
+        ca_window_snapshot_t key = out[i];
+        size_t j = i;
+        while (j > 0 && (out[j - 1].level > key.level ||
+                         (out[j - 1].level == key.level &&
+                          out[j - 1].z_order > key.z_order))) {
+            out[j] = out[j - 1];
+            j--;
+        }
+        out[j] = key;
+    }
+    return n;
+}
+
 static void handle_30006(mach_msg_header_t *h)
 {
     uint32_t *w = (uint32_t *)h;
+    int dirty = 0;
     pthread_mutex_lock(&g_wlock);
     struct swin *s = swin_find(w[8]);
     if (s != NULL) {
         s->x = (int)w[9];
         s->y = (int)w[10];
+        dirty = (s->onscreen && s->surface != NULL);
     }
     pthread_mutex_unlock(&g_wlock);
+    if (dirty)
+        ca_render_server_composite_and_present(NULL, NULL, NULL, NULL);
 }
 
 static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h)
@@ -469,6 +522,7 @@ static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h)
     int x, y, w, ht;
     region_from_msg(h, &x, &y, &w, &ht);
     uint32_t wid;
+    int dirty = 0;
     /* Two OOL descriptors precede the inline 0,1,wid,offx,offy,0x24,0. */
     memcpy(&wid, (uint32_t *)h + 17, sizeof(wid));
     pthread_mutex_lock(&g_wlock);
@@ -478,18 +532,82 @@ static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h)
         s->y = y;
         s->w = w;
         s->h = ht;
+        dirty = (s->onscreen && s->surface != NULL);
     }
     pthread_mutex_unlock(&g_wlock);
+    if (dirty)
+        ca_render_server_composite_and_present(NULL, NULL, NULL, NULL);
     reply_retcode(reply_port, 30242, 0);
 }
 
 static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h)
 {
-    uint32_t wid;
+    uint32_t wid = 0, other_wid = 0;
+    int32_t place = 0;
     memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
+    memcpy(&place, (uint32_t *)h + 9, sizeof(place));
+    memcpy(&other_wid, (uint32_t *)h + 10, sizeof(other_wid));
+    int dirty = 0;
     pthread_mutex_lock(&g_wlock);
-    int ret = swin_find(wid) != NULL ? 0 : 1000;
+    struct swin *s = swin_find(wid);
+    int ret = (s != NULL) ? 0 : 1000;
+    if (s != NULL) {
+        if (place == 0 || place == 2) {
+            /* kCGSOrderOut (macOS 0, legacy 2) */
+            dirty = (s->onscreen && s->surface != NULL);
+            s->onscreen = 0;
+        } else if (place == 1) {
+            /* kCGSOrderAbove */
+            s->onscreen = 1;
+            struct swin *other = other_wid ? swin_find(other_wid) : NULL;
+            if (other != NULL && other != s) {
+                uint64_t target_z = other->z_order + 1;
+                for (int i = 0; i < MAX_WIN; i++) {
+                    if (g_wins[i].used && &g_wins[i] != s &&
+                        g_wins[i].z_order >= target_z) {
+                        g_wins[i].z_order++;
+                        if (g_wins[i].z_order >= g_next_z)
+                            g_next_z = g_wins[i].z_order + 1;
+                    }
+                }
+                s->z_order = target_z;
+                if (s->z_order >= g_next_z)
+                    g_next_z = s->z_order + 1;
+            } else {
+                s->z_order = ++g_next_z;
+            }
+            dirty = (s->surface != NULL);
+        } else if (place == -1) {
+            /* kCGSOrderBelow */
+            s->onscreen = 1;
+            struct swin *other = other_wid ? swin_find(other_wid) : NULL;
+            if (other != NULL && other != s) {
+                uint64_t target_z = other->z_order;
+                for (int i = 0; i < MAX_WIN; i++) {
+                    if (g_wins[i].used && &g_wins[i] != s &&
+                        g_wins[i].z_order >= target_z) {
+                        g_wins[i].z_order++;
+                        if (g_wins[i].z_order >= g_next_z)
+                            g_next_z = g_wins[i].z_order + 1;
+                    }
+                }
+                s->z_order = target_z;
+            } else {
+                for (int i = 0; i < MAX_WIN; i++) {
+                    if (g_wins[i].used && &g_wins[i] != s) {
+                        g_wins[i].z_order++;
+                        if (g_wins[i].z_order >= g_next_z)
+                            g_next_z = g_wins[i].z_order + 1;
+                    }
+                }
+                s->z_order = 1;
+            }
+            dirty = (s->surface != NULL);
+        }
+    }
     pthread_mutex_unlock(&g_wlock);
+    if (dirty)
+        ca_render_server_composite_and_present(NULL, NULL, NULL, NULL);
     reply_retcode(reply_port, 30010, ret);
 }
 
@@ -507,9 +625,14 @@ static void handle_30005(mach_msg_header_t *h)
 {
     uint32_t wid;
     memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
+    IOSurfaceRef old_surf = NULL;
+    int dirty = 0;
     pthread_mutex_lock(&g_wlock);
     struct swin *s = swin_find(wid);
     if (s != NULL) {
+        dirty = (s->onscreen && s->surface != NULL);
+        old_surf = s->surface;
+        s->surface = NULL;
         if (s->port != MACH_PORT_NULL)
             mach_port_mod_refs(mach_task_self(), s->port,
                                MACH_PORT_RIGHT_RECEIVE, -1);
@@ -517,6 +640,136 @@ static void handle_30005(mach_msg_header_t *h)
         s->used = 0;
     }
     pthread_mutex_unlock(&g_wlock);
+    if (old_surf != NULL)
+        CFRelease(old_surf);
+    if (dirty)
+        ca_render_server_composite_and_present(NULL, NULL, NULL, NULL);
+}
+
+static void send_win_reply(mach_port_t reply_port, int32_t req_id,
+                           const ca_msg_win_rep_t *rep_in)
+{
+    ca_msg_win_rep_t rep = *rep_in;
+    rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    rep.header.msgh_size = sizeof(rep);
+    rep.header.msgh_remote_port = reply_port;
+    rep.header.msgh_local_port = MACH_PORT_NULL;
+    rep.header.msgh_reserved = 0;
+    rep.header.msgh_id = req_id + 100;
+    kern_return_t kr = mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
+                                MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
+    if (kr != KERN_SUCCESS)
+        fprintf(stderr, "W6SKY win reply id=%d kr=%d\n", rep.header.msgh_id,
+                (int)kr);
+}
+
+static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_win_set_surface_req_t *req = (ca_msg_win_set_surface_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+
+    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
+        req->body.msgh_descriptor_count < 1) {
+        rep.status = 1001;
+        send_win_reply(reply_port, CA_MSG_WIN_SET_SURFACE, &rep);
+        return;
+    }
+
+    IOSurfaceRef surf = NULL;
+    if (req->surface_port.name != MACH_PORT_NULL) {
+        surf = IOSurfaceLookupFromMachPort(req->surface_port.name);
+        if (surf == NULL) {
+            fprintf(stderr, "W6SKY set_surface wid=%u lookup port=%u failed\n",
+                    req->wid, req->surface_port.name);
+            rep.status = 1000;
+            send_win_reply(reply_port, CA_MSG_WIN_SET_SURFACE, &rep);
+            return;
+        }
+    }
+
+    IOSurfaceRef old_surf = NULL;
+    int dirty = 0;
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(req->wid);
+    if (s == NULL) {
+        pthread_mutex_unlock(&g_wlock);
+        if (surf != NULL)
+            CFRelease(surf);
+        rep.status = 1000;
+        send_win_reply(reply_port, CA_MSG_WIN_SET_SURFACE, &rep);
+        return;
+    }
+    old_surf = s->surface;
+    s->surface = surf;
+    if (surf != NULL) {
+        rep.surface_id = (uint32_t)IOSurfaceGetID(surf);
+        rep.width = (uint32_t)IOSurfaceGetWidth(surf);
+        rep.height = (uint32_t)IOSurfaceGetHeight(surf);
+    }
+    dirty = s->onscreen;
+    pthread_mutex_unlock(&g_wlock);
+
+    if (old_surf != NULL)
+        CFRelease(old_surf);
+    if (dirty) {
+        ca_render_server_composite_and_present(&rep.present_seq,
+                                               &rep.frame_crc, NULL, NULL);
+    }
+    rep.status = 0;
+    send_win_reply(reply_port, CA_MSG_WIN_SET_SURFACE, &rep);
+}
+
+static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_win_set_attrs_req_t *req = (ca_msg_win_set_attrs_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+
+    int dirty = 0;
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(req->wid);
+    if (s != NULL) {
+        if (req->mask & CA_WIN_ATTR_ALPHA)
+            s->alpha = req->alpha;
+        if (req->mask & CA_WIN_ATTR_LEVEL)
+            s->level = req->level;
+        if (req->mask & CA_WIN_ATTR_OPAQUE)
+            s->opaque = req->opaque ? 1 : 0;
+        dirty = (s->onscreen && s->surface != NULL);
+        rep.status = 0;
+    } else {
+        rep.status = 1000;
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    if (dirty) {
+        ca_render_server_composite_and_present(&rep.present_seq,
+                                               &rep.frame_crc, NULL, NULL);
+    }
+    send_win_reply(reply_port, CA_MSG_WIN_SET_ATTRS, &rep);
+}
+
+static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_win_flush_req_t *req = (ca_msg_win_flush_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+
+    pthread_mutex_lock(&g_wlock);
+    int found = (swin_find(req->wid) != NULL);
+    pthread_mutex_unlock(&g_wlock);
+
+    if (!found) {
+        rep.status = 1000;
+        send_win_reply(reply_port, CA_MSG_WIN_FLUSH, &rep);
+        return;
+    }
+
+    ca_render_server_composite_and_present(&rep.present_seq, &rep.frame_crc,
+                                           &rep.width, &rep.height);
+    rep.status = 0;
+    send_win_reply(reply_port, CA_MSG_WIN_FLUSH, &rep);
 }
 
 static void *cleanup_thread_main(void *arg)
@@ -530,10 +783,19 @@ static void *cleanup_thread_main(void *arg)
                  MACH_PORT_NULL);
         free(buf);
     }
+    IOSurfaceRef to_release[MAX_WIN];
+    int nrel = 0;
+    int dirty = 0;
     pthread_mutex_lock(&g_wlock);
     int freed = 0;
     for (int i = 0; i < MAX_WIN; i++) {
         if (g_wins[i].used && g_wins[i].conn == a->conn) {
+            if (g_wins[i].onscreen && g_wins[i].surface != NULL)
+                dirty = 1;
+            if (g_wins[i].surface != NULL) {
+                to_release[nrel++] = g_wins[i].surface;
+                g_wins[i].surface = NULL;
+            }
             if (g_wins[i].port != MACH_PORT_NULL)
                 mach_port_mod_refs(mach_task_self(), g_wins[i].port,
                                    MACH_PORT_RIGHT_RECEIVE, -1);
@@ -564,6 +826,10 @@ static void *cleanup_thread_main(void *arg)
             a->conn->port[i] = MACH_PORT_NULL;
         }
     }
+    for (int i = 0; i < nrel; i++)
+        CFRelease(to_release[i]);
+    if (dirty)
+        ca_render_server_composite_and_present(NULL, NULL, NULL, NULL);
     fprintf(stderr, "W6SKY connection cleanup windows=%d\n", freed);
     fflush(stderr);
     mach_port_mod_refs(mach_task_self(), a->notify, MACH_PORT_RIGHT_SEND, -1);
@@ -717,6 +983,15 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn)
         break;
     case 30059:
         handle_30059(reply_port, h);
+        break;
+    case CA_MSG_WIN_SET_SURFACE:
+        handle_win_set_surface(reply_port, h);
+        break;
+    case CA_MSG_WIN_SET_ATTRS:
+        handle_win_set_attrs(reply_port, h);
+        break;
+    case CA_MSG_WIN_FLUSH:
+        handle_win_flush(reply_port, h);
         break;
     default:
         if (ca_render_server_dispatch(h))

@@ -278,23 +278,16 @@ static void fill_rect_bgra(uint8_t *dst_base, uint32_t dst_stride,
     }
 }
 
-static void blit_iosurface_bgra(uint8_t *dst_base, uint32_t dst_stride,
-                                struct ca_clip clip,
-                                int rx0, int ry0, int rw, int rh,
-                                uint32_t iosurface_id, float opacity)
+static void blit_iosurface_ref_bgra(uint8_t *dst_base, uint32_t dst_stride,
+                                    struct ca_clip clip,
+                                    int rx0, int ry0, int rw, int rh,
+                                    IOSurfaceRef src, float opacity)
 {
-    if (clip.x0 >= clip.x1 || clip.y0 >= clip.y1 || rw <= 0 || rh <= 0)
+    if (src == NULL || clip.x0 >= clip.x1 || clip.y0 >= clip.y1 ||
+        rw <= 0 || rh <= 0 || opacity <= 0.0f)
         return;
-    IOSurfaceRef src = IOSurfaceLookup((IOSurfaceID)iosurface_id);
-    if (src == NULL) {
-        fprintf(stderr, "NEON-CA IOSurfaceLookup(%u) returned NULL\n",
-                iosurface_id);
+    if (IOSurfaceLock(src, kIOSurfaceLockReadOnly, NULL) != KERN_SUCCESS)
         return;
-    }
-    if (IOSurfaceLock(src, kIOSurfaceLockReadOnly, NULL) != KERN_SUCCESS) {
-        CFRelease(src);
-        return;
-    }
     const uint8_t *src_base = (const uint8_t *)IOSurfaceGetBaseAddress(src);
     size_t sw = IOSurfaceGetWidth(src);
     size_t sh = IOSurfaceGetHeight(src);
@@ -326,6 +319,23 @@ static void blit_iosurface_bgra(uint8_t *dst_base, uint32_t dst_stride,
         }
     }
     IOSurfaceUnlock(src, kIOSurfaceLockReadOnly, NULL);
+}
+
+static void blit_iosurface_bgra(uint8_t *dst_base, uint32_t dst_stride,
+                                struct ca_clip clip,
+                                int rx0, int ry0, int rw, int rh,
+                                uint32_t iosurface_id, float opacity)
+{
+    if (clip.x0 >= clip.x1 || clip.y0 >= clip.y1 || rw <= 0 || rh <= 0)
+        return;
+    IOSurfaceRef src = IOSurfaceLookup((IOSurfaceID)iosurface_id);
+    if (src == NULL) {
+        fprintf(stderr, "NEON-CA IOSurfaceLookup(%u) returned NULL\n",
+                iosurface_id);
+        return;
+    }
+    blit_iosurface_ref_bgra(dst_base, dst_stride, clip,
+                            rx0, ry0, rw, rh, src, opacity);
     CFRelease(src);
 }
 
@@ -616,28 +626,15 @@ static void handle_commit_tree(mach_msg_header_t *h)
     }
     ctx->commit_seq++;
 
-    /* Composite all active contexts into the server's IOSurface and present */
+    /* Composite all visible SkyLight windows + active CA contexts and present */
+    pthread_mutex_unlock(&g_ca_lock);
     uint32_t presented = 0;
-    if (g_disp.available && g_disp.comp_surface != NULL) {
-        if (IOSurfaceLock(g_disp.comp_surface, 0, NULL) == KERN_SUCCESS) {
-            uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_disp.comp_surface);
-            size_t bpr = IOSurfaceGetBytesPerRow(g_disp.comp_surface);
-            if (base != NULL) {
-                memset(base, 0, bpr * g_disp.height);
-                for (int i = 0; i < CA_MAX_CONTEXTS; i++) {
-                    if (g_contexts[i].used && g_contexts[i].node_count > 0) {
-                        composite_context_into_buffer(
-                            &g_contexts[i], base, g_disp.width, g_disp.height,
-                            (uint32_t)bpr, 0, 0);
-                    }
-                }
-            }
-            IOSurfaceUnlock(g_disp.comp_surface, 0, NULL);
-            if (req->present_now)
-                presented = (uint32_t)present_iosurface_to_fb_locked(
-                    g_disp.comp_surface, NULL);
-        }
+    uint32_t seq_out = 0, crc_out = 0, dw_out = 0, dh_out = 0;
+    if (req->present_now) {
+        presented = (uint32_t)ca_render_server_composite_and_present(
+            &seq_out, &crc_out, &dw_out, &dh_out);
     }
+    pthread_mutex_lock(&g_ca_lock);
 
     rep.status = 0;
     rep.commit_seq = ctx->commit_seq;
@@ -749,6 +746,113 @@ static void handle_present_surf(mach_msg_header_t *h)
                sizeof(rep));
 }
 
+int ca_render_server_composite_and_present(uint32_t *out_present_seq,
+                                           uint32_t *out_crc,
+                                           uint32_t *out_disp_w,
+                                           uint32_t *out_disp_h)
+{
+    ca_window_snapshot_t wins[64];
+    size_t nwins = sls_collect_visible_windows(wins, 64);
+    int presented = 0;
+    uint32_t crc = 0;
+
+    pthread_mutex_lock(&g_ca_lock);
+    ca_display_probe_locked();
+    if (g_disp.available && g_disp.comp_surface != NULL) {
+        if (IOSurfaceLock(g_disp.comp_surface, 0, NULL) == KERN_SUCCESS) {
+            uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_disp.comp_surface);
+            size_t bpr = IOSurfaceGetBytesPerRow(g_disp.comp_surface);
+            if (base != NULL) {
+                if (g_disp.depth == 32) {
+                    for (uint32_t y = 0; y < g_disp.height; y++) {
+                        uint32_t *row = (uint32_t *)(base + (size_t)y * bpr);
+                        for (uint32_t x = 0; x < g_disp.width; x++)
+                            row[x] = 0xFF000000u;
+                    }
+                } else {
+                    memset(base, 0, bpr * g_disp.height);
+                }
+                struct ca_clip full = { 0, 0, (int)g_disp.width, (int)g_disp.height };
+                for (size_t i = 0; i < nwins; i++) {
+                    struct ca_clip wr = {
+                        wins[i].x, wins[i].y,
+                        wins[i].x + wins[i].w, wins[i].y + wins[i].h
+                    };
+                    struct ca_clip clip = clip_intersect(full, wr);
+                    blit_iosurface_ref_bgra(base, (uint32_t)bpr, clip,
+                                            wins[i].x, wins[i].y,
+                                            wins[i].w, wins[i].h,
+                                            wins[i].surface, wins[i].alpha);
+                }
+                for (int i = 0; i < CA_MAX_CONTEXTS; i++) {
+                    if (g_contexts[i].used && g_contexts[i].node_count > 0) {
+                        composite_context_into_buffer(
+                            &g_contexts[i], base, g_disp.width, g_disp.height,
+                            (uint32_t)bpr, 0, 0);
+                    }
+                }
+            }
+            IOSurfaceUnlock(g_disp.comp_surface, 0, NULL);
+            presented = present_iosurface_to_fb_locked(g_disp.comp_surface, &crc);
+        }
+    }
+    if (out_present_seq != NULL)
+        *out_present_seq = g_disp.present_seq;
+    if (out_crc != NULL)
+        *out_crc = g_disp.last_frame_crc;
+    if (out_disp_w != NULL)
+        *out_disp_w = g_disp.width;
+    if (out_disp_h != NULL)
+        *out_disp_h = g_disp.height;
+    pthread_mutex_unlock(&g_ca_lock);
+
+    for (size_t i = 0; i < nwins; i++) {
+        if (wins[i].surface != NULL)
+            CFRelease(wins[i].surface);
+    }
+    return presented;
+}
+
+static void handle_present_surf_port(mach_msg_header_t *h)
+{
+    ca_msg_present_port_req_t *req = (ca_msg_present_port_req_t *)h;
+    ca_msg_present_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+
+    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
+        req->body.msgh_descriptor_count < 1 ||
+        req->surface_port.name == MACH_PORT_NULL) {
+        rep.status = -1;
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF_PORT,
+                   sizeof(rep));
+        return;
+    }
+
+    IOSurfaceRef surf = IOSurfaceLookupFromMachPort(req->surface_port.name);
+    if (surf == NULL) {
+        rep.status = -1;
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF_PORT,
+                   sizeof(rep));
+        return;
+    }
+
+    pthread_mutex_lock(&g_ca_lock);
+    uint32_t crc = 0;
+    int ok = present_iosurface_to_fb_locked(surf, &crc);
+    rep.status = ok ? 0 : -2;
+    rep.present_seq = g_disp.present_seq;
+    rep.disp_width = g_disp.width;
+    rep.disp_height = g_disp.height;
+    rep.disp_bpp = g_disp.depth;
+    rep.disp_stride = g_disp.stride;
+    rep.frame_crc = crc;
+    pthread_mutex_unlock(&g_ca_lock);
+
+    CFRelease(surf);
+    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF_PORT,
+               sizeof(rep));
+}
+
 static void handle_get_display_info(mach_msg_header_t *h)
 {
     ca_msg_dispinfo_rep_t rep;
@@ -788,6 +892,9 @@ int ca_render_server_dispatch(mach_msg_header_t *h)
         return 1;
     case CA_MSG_PRESENT_SURF:
         handle_present_surf(h);
+        return 1;
+    case CA_MSG_PRESENT_SURF_PORT:
+        handle_present_surf_port(h);
         return 1;
     case CA_MSG_GET_DISPLAY_INFO:
         handle_get_display_info(h);

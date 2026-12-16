@@ -511,15 +511,38 @@ bool CARenderServerPresentIOSurface(mach_port_t port, uint32_t displayId,
     if (port == MACH_PORT_NULL)
         return false;
 
-    ca_msg_present_req_t req;
-    memset(&req, 0, sizeof(req));
-    req.display_id = displayId ? displayId : SLMainDisplayID();
-    req.surface_id = (uint32_t)IOSurfaceGetID(surface);
-
+    uint32_t did = displayId ? displayId : SLMainDisplayID();
     struct {
         ca_msg_present_rep_t rep;
         mach_msg_trailer_t trailer;
     } rbuf;
+
+    mach_port_t surf_port = IOSurfaceCreateMachPort(surface);
+    if (surf_port != MACH_PORT_NULL) {
+        ca_msg_present_port_req_t preq;
+        memset(&preq, 0, sizeof(preq));
+        preq.body.msgh_descriptor_count = 1;
+        preq.surface_port.name = surf_port;
+        preq.surface_port.disposition = MACH_MSG_TYPE_COPY_SEND;
+        preq.surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
+        preq.display_id = did;
+        kern_return_t pkr = ca_rpc(port, &preq, sizeof(preq),
+                                   CA_MSG_PRESENT_SURF_PORT, 1,
+                                   &rbuf, sizeof(rbuf));
+        mach_port_deallocate(mach_task_self(), surf_port);
+        if (pkr == KERN_SUCCESS && rbuf.rep.status == 0) {
+            if (outPresentSeq != NULL)
+                *outPresentSeq = rbuf.rep.present_seq;
+            if (outFrameCRC != NULL)
+                *outFrameCRC = rbuf.rep.frame_crc;
+            return true;
+        }
+    }
+
+    ca_msg_present_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.display_id = did;
+    req.surface_id = (uint32_t)IOSurfaceGetID(surface);
 
     kern_return_t kr = ca_rpc(port, &req, sizeof(req), CA_MSG_PRESENT_SURF, 0,
                               &rbuf, sizeof(rbuf));

@@ -27,5 +27,7 @@
 	<string>/dev/console</string>
 	<key>StandardOutPath</key>
 	<string>/dev/console</string>
+	<key>RunAtLoad</key>
+	<true/>
 </dict>
 </plist>

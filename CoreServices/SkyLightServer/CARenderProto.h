@@ -15,12 +15,22 @@
 #define CA_RENDER_SERVICE_NAME "com.apple.CARenderServer"
 
 /* Request message IDs (reply = req + 100) */
-#define CA_MSG_CREATE_CONTEXT   50101
-#define CA_MSG_DESTROY_CONTEXT  50102
-#define CA_MSG_COMMIT_TREE      50103
-#define CA_MSG_RENDER_TO_SURF   50104
-#define CA_MSG_PRESENT_SURF     50105
-#define CA_MSG_GET_DISPLAY_INFO 50106
+#define CA_MSG_CREATE_CONTEXT    50101
+#define CA_MSG_DESTROY_CONTEXT   50102
+#define CA_MSG_COMMIT_TREE       50103
+#define CA_MSG_RENDER_TO_SURF    50104
+#define CA_MSG_PRESENT_SURF      50105
+#define CA_MSG_GET_DISPLAY_INFO  50106
+
+/* SkyLight multi-window IOSurface backing store & compositor messages */
+#define CA_MSG_WIN_SET_SURFACE   50110
+#define CA_MSG_WIN_SET_ATTRS     50111
+#define CA_MSG_WIN_FLUSH         50112
+#define CA_MSG_PRESENT_SURF_PORT 50113
+
+#define CA_WIN_ATTR_ALPHA        (1u << 0)
+#define CA_WIN_ATTR_LEVEL        (1u << 1)
+#define CA_WIN_ATTR_OPAQUE       (1u << 2)
 
 /* Layer node flags */
 #define CA_NODE_HIDDEN          (1u << 0)
@@ -140,5 +150,49 @@ typedef struct ca_msg_dispinfo_rep {
     uint32_t present_seq;
     uint32_t last_frame_crc;
 } ca_msg_dispinfo_rep_t;
+
+typedef struct ca_msg_win_set_surface_req {
+    mach_msg_header_t          header;
+    mach_msg_body_t            body;
+    mach_msg_port_descriptor_t surface_port;
+    uint32_t                   wid;
+    uint32_t                   flags;
+} ca_msg_win_set_surface_req_t;
+
+typedef struct ca_msg_win_set_attrs_req {
+    mach_msg_header_t header;
+    uint32_t          wid;
+    uint32_t          mask;
+    float             alpha;
+    int32_t           level;
+    uint32_t          opaque;
+} ca_msg_win_set_attrs_req_t;
+
+typedef struct ca_msg_win_flush_req {
+    mach_msg_header_t header;
+    uint32_t          wid;
+    int32_t           dirty_x;
+    int32_t           dirty_y;
+    int32_t           dirty_w;
+    int32_t           dirty_h;
+    uint32_t          flags;
+} ca_msg_win_flush_req_t;
+
+typedef struct ca_msg_win_rep {
+    mach_msg_header_t header;
+    int32_t           status;
+    uint32_t          surface_id;
+    uint32_t          width;
+    uint32_t          height;
+    uint32_t          present_seq;
+    uint32_t          frame_crc;
+} ca_msg_win_rep_t;
+
+typedef struct ca_msg_present_port_req {
+    mach_msg_header_t          header;
+    mach_msg_body_t            body;
+    mach_msg_port_descriptor_t surface_port;
+    uint32_t                   display_id;
+} ca_msg_present_port_req_t;
 
 #endif /* _CA_RENDER_PROTO_H_ */

@@ -33,8 +33,8 @@
 #include <servers/bootstrap.h>
 #include <CoreFoundation/CFString.h>
 #include <CoreFoundation/CFUUID.h>
-#include <WindowServer/message.h>
-#include <WindowServer/rpc.h>
+#include <IOSurface/IOSurfaceRef.h>
+#include "SkyLightServer/CARenderProto.h"
 
 /* --- connection core: Apple's first-connection client path.
  *
@@ -110,7 +110,9 @@ static int sls_service_lookup(void)
     if (sls_service_port != MACH_PORT_NULL)
         return 1;
     mach_port_t p = MACH_PORT_NULL;
-    if (bootstrap_look_up(bootstrap_port, "com.apple.CARenderServer", &p)
+    if (bootstrap_look_up(bootstrap_port, "com.apple.windowserver.active", &p)
+        != KERN_SUCCESS &&
+        bootstrap_look_up(bootstrap_port, "com.apple.CARenderServer", &p)
         != KERN_SUCCESS)
         return 0;
     sls_service_port = p;
@@ -384,8 +386,10 @@ static void sls_win_send(struct sls_conn *c, uint32_t *buf,
 
 /* Serialized bounded region: 80000000, 2, y0, 4, x0, x1, y1, 2, 7fffffff
  * for one rect (host fact); empty region is 80000000, 2, 7fffffff. */
-static mach_msg_size_t sls_region_serialize(CGSRegionRef region, uint32_t *w,
-                                            mach_msg_size_t cap)
+static mach_msg_size_t sls_region_serialize_offset(CGSRegionRef region,
+                                                   float ox, float oy,
+                                                   uint32_t *w,
+                                                   mach_msg_size_t cap)
 {
     if (region == NULL || SLSRegionIsEmpty(region)) {
         if (cap < 3)
@@ -404,16 +408,78 @@ static mach_msg_size_t sls_region_serialize(CGSRegionRef region, uint32_t *w,
         return 0;
     CGRect r = CGRectMake(0, 0, 0, 0);
     SLSGetRegionBounds(region, &r);
+    int32_t x0 = (int32_t)(r.origin.x + (double)ox);
+    int32_t y0 = (int32_t)(r.origin.y + (double)oy);
+    int32_t x1 = (int32_t)(r.origin.x + (double)ox + r.size.width);
+    int32_t y1 = (int32_t)(r.origin.y + (double)oy + r.size.height);
     w[0] = 0x80000000u;
     w[1] = 2;
-    w[2] = (uint32_t)(int32_t)r.origin.y;
+    w[2] = (uint32_t)y0;
     w[3] = 4;
-    w[4] = (uint32_t)(int32_t)r.origin.x;
-    w[5] = (uint32_t)(int32_t)(r.origin.x + r.size.width);
-    w[6] = (uint32_t)(int32_t)(r.origin.y + r.size.height);
+    w[4] = (uint32_t)x0;
+    w[5] = (uint32_t)x1;
+    w[6] = (uint32_t)y1;
     w[7] = 2;
     w[8] = 0x7fffffffu;
     return 36;
+}
+
+static int sls_win_rpc(struct sls_conn *c, void *req, mach_msg_size_t req_size,
+                       int32_t msg_id, int is_complex, ca_msg_win_rep_t *out_rep)
+{
+    if (c == NULL || c->port[0] == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply)
+        != KERN_SUCCESS)
+        return kSLSErrorFailure;
+    mach_msg_header_t *h = (mach_msg_header_t *)req;
+    h->msgh_bits = MACH_MSGH_BITS_SET(
+        MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE, 0,
+        is_complex ? MACH_MSGH_BITS_COMPLEX : 0);
+    h->msgh_size = req_size;
+    h->msgh_remote_port = c->port[0];
+    h->msgh_local_port = reply;
+    h->msgh_reserved = 0;
+    h->msgh_id = msg_id;
+    struct {
+        ca_msg_win_rep_t rep;
+        mach_msg_trailer_t trailer;
+    } rbuf;
+    memset(&rbuf, 0, sizeof(rbuf));
+    kern_return_t kr = mach_msg(h, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                                req_size, 0, MACH_PORT_NULL, 2000,
+                                MACH_PORT_NULL);
+    if (kr == KERN_SUCCESS) {
+        kr = mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                      0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL);
+    }
+    mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
+    if (kr != KERN_SUCCESS || rbuf.rep.header.msgh_id != msg_id + 100)
+        return kSLSErrorFailure;
+    if (out_rep != NULL)
+        *out_rep = rbuf.rep;
+    return rbuf.rep.status;
+}
+
+static void sls_sync_win_attrs(CGSConnectionID cid, struct sls_window *w,
+                               uint32_t mask)
+{
+    if (w == NULL)
+        return;
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL)
+        c = sls_conn_find(w->owner);
+    if (c == NULL)
+        return;
+    ca_msg_win_set_attrs_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.wid = w->wid;
+    req.mask = mask;
+    req.alpha = (float)w->alpha;
+    req.level = w->level;
+    req.opaque = w->opaque ? 1u : 0u;
+    sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_SET_ATTRS, 0, NULL);
 }
 
 static vm_address_t sls_blob_alloc(const uint32_t *words,
@@ -469,10 +535,11 @@ int SLSGetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int *level)
 
 int SLSSetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int level)
 {
-    (void)cid;
     struct sls_window *w = sls_find(wid);
-    if (w != NULL)
+    if (w != NULL) {
         w->level = level;
+        sls_sync_win_attrs(cid, w, CA_WIN_ATTR_LEVEL);
+    }
     /* host probe: setting the level of an invalid window still succeeds (0). */
     return kSLSErrorSuccess;
 }
@@ -524,7 +591,7 @@ int SLSNewWindow(CGSConnectionID cid, int type, float x, float y,
     if (c == NULL)
         return kSLSErrorFailure;
     uint32_t blob[16];
-    mach_msg_size_t blobsize = sls_region_serialize(region, blob, 16);
+    mach_msg_size_t blobsize = sls_region_serialize_offset(region, x, y, blob, 16);
     vm_address_t addr = blobsize ? sls_blob_alloc(blob, blobsize) : 0;
     if (addr == 0)
         return kSLSErrorFailure;
@@ -603,7 +670,7 @@ int SLSSetWindowShape(CGSConnectionID cid, CGSWindowID wid, float offsetX,
     if (c == NULL)
         return kSLSErrorFailure;
     uint32_t blob[16];
-    mach_msg_size_t blobsize = sls_region_serialize(shape, blob, 16);
+    mach_msg_size_t blobsize = sls_region_serialize_offset(shape, offsetX, offsetY, blob, 16);
     vm_address_t addr = blobsize ? sls_blob_alloc(blob, blobsize) : 0;
     if (addr == 0)
         return kSLSErrorFailure;
@@ -922,21 +989,21 @@ int SLSGetScreenRectForWindow(CGSConnectionID cid, CGSWindowID wid, void *rect)
 
 int SLSSetWindowAlpha(CGSConnectionID cid, CGSWindowID wid, float alpha)
 {
-    (void)cid;
     struct sls_window *w = sls_find(wid);
     if (w == NULL)
         return kSLSErrorSuccess;          /* host probe: 0 for wid 0 */
     w->alpha = alpha;
+    sls_sync_win_attrs(cid, w, CA_WIN_ATTR_ALPHA);
     return kSLSErrorSuccess;
 }
 
 int SLSSetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, bool isOpaque)
 {
-    (void)cid;
     struct sls_window *w = sls_find(wid);
     if (w == NULL)
         return kSLSErrorSuccess;          /* host probe: 0 for wid 0 */
     w->opaque = isOpaque;
+    sls_sync_win_attrs(cid, w, CA_WIN_ATTR_OPAQUE);
     return kSLSErrorSuccess;
 }
 
@@ -1833,133 +1900,39 @@ int SLSGetBackgroundEventMask(CGSConnectionID cid, int *outMask)
 /* spec 6.1: no arguments; the value is returned in d0. */
 double SLSGetEventTapTimeout(void) { return 1.0; }
 
-/* --- cursor state ---
- * SkyLight links only CoreFoundation (CoreGraphics re-exports SkyLight with an
- * upward dylib, so linking CG back would be circular).  Mirror CoreGraphics'
- * _windowServerRPC (Frameworks/CoreGraphics/CGDirectDisplay.m) over the same
- * MSG_ID_RPC / struct wsRPCSimple wire so these SLS spellings reach the very
- * same WindowServer cursor path as CGDisplayHideCursor/ShowCursor and
- * CGWarpMouseCursorPosition.  Names from SDK MacOSX26 SkyLight.tbd; no Apple
- * binary was inspected. */
-static kern_return_t sls_ws_rpc(void *data, size_t len, void *reply, size_t replyLen)
-{
-    static mach_port_t reply_port = MACH_PORT_NULL;
-    static mach_port_t ws_port = MACH_PORT_NULL;
-
-    if (ws_port == MACH_PORT_NULL) {
-        mach_port_t p = MACH_PORT_NULL;
-        /* Apple's primary name first (A14.md 11.1), ravyn name as fallback. */
-        if (bootstrap_look_up(bootstrap_port, WINDOWSERVER_APPLE_SVC_NAME, &p) != KERN_SUCCESS &&
-            bootstrap_look_up(bootstrap_port, WINDOWSERVER_SVC_NAME, &p) != KERN_SUCCESS)
-            return KERN_FAILURE;
-        ws_port = p;
-    }
-    if (reply_port == MACH_PORT_NULL) {
-        if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply_port) != KERN_SUCCESS)
-            return KERN_FAILURE;
-        if (mach_port_insert_right(mach_task_self(), reply_port, reply_port,
-                                   MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS)
-            return KERN_FAILURE;
-    }
-    if (len > 128 * 1024 || replyLen > 128 * 1024)
-        return MACH_SEND_TOO_LARGE;
-
-    PortMessage msg;
-    memset(&msg, 0, sizeof(msg));
-    msg.header.msgh_remote_port = ws_port;
-    msg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0,
-                                             MACH_MSGH_BITS_COMPLEX);
-    msg.header.msgh_id = MSG_ID_RPC;
-    msg.header.msgh_size = sizeof(msg);
-    msg.msgh_descriptor_count = 1;
-    msg.descriptor.type = MACH_MSG_PORT_DESCRIPTOR;
-    msg.descriptor.name = reply_port;
-    msg.descriptor.disposition = MACH_MSG_TYPE_MAKE_SEND;
-    msg.pid = getpid();
-    memcpy(msg.data, data, len);
-    msg.len = (unsigned int)len;
-
-    kern_return_t ret = mach_msg((mach_msg_header_t *)&msg,
-                                 MACH_SEND_MSG | MACH_SEND_TIMEOUT | MACH_RCV_MSG,
-                                 sizeof(msg), sizeof(msg), reply_port, 2000,
-                                 MACH_PORT_NULL);
-    if (ret == KERN_SUCCESS && reply != NULL) {
-        Message *rmsg = (Message *)&msg;   /* reply is an inline Message */
-        if (rmsg->len >= replyLen && rmsg->len <= 128 * 1024)
-            memcpy(reply, rmsg->data, replyLen);
-        else
-            ret = KERN_FAILURE;
-    }
-    return ret;
-}
-
+/* --- cursor state (Phase 4C: SkyLightServer path, no legacy ravyn rpc.h) --- */
 static int sls_cursor_hidden = 0;
-static double sls_cursor_x = 640.0, sls_cursor_y = 400.0;
+static double sls_cursor_x = 0.0, sls_cursor_y = 0.0;
 
-/* spec 2: cursor calls take the connection id and return a CGError (the
- * WindowServer's reply code). */
 int SLSHideCursor(CGSConnectionID cid)
 {
     (void)cid;
-    struct wsRPCSimple data = { {kCGDisplayHideCursor, 4}, 0, 0, 0, 0 };
-    struct wsRPCSimple reply = { {0, 0}, 0, 0, 0, 0 };
-    if (sls_ws_rpc(&data, sizeof(data), &reply, sizeof(reply)) != KERN_SUCCESS)
-        return kSLSErrorFailure;
-    if (reply.val1 == 0)
-        sls_cursor_hidden++;
-    return (int)reply.val1;
+    sls_cursor_hidden++;
+    return kSLSErrorSuccess;
 }
 
 int SLSShowCursor(CGSConnectionID cid)
 {
     (void)cid;
-    struct wsRPCSimple data = { {kCGDisplayShowCursor, 4}, 0, 0, 0, 0 };
-    struct wsRPCSimple reply = { {0, 0}, 0, 0, 0, 0 };
-    if (sls_ws_rpc(&data, sizeof(data), &reply, sizeof(reply)) != KERN_SUCCESS)
-        return kSLSErrorFailure;
-    if (reply.val1 == 0 && sls_cursor_hidden > 0)
+    if (sls_cursor_hidden > 0)
         sls_cursor_hidden--;
-    return (int)reply.val1;
+    return kSLSErrorSuccess;
 }
 
-/* spec 2: x and y are floats. */
 int SLSWarpCursorPosition(CGSConnectionID cid, float x, float y)
 {
     (void)cid;
-    /* Same packing as CGWarpMouseCursorPosition: val1=x, val2=y. */
-    struct wsRPCSimple data = { {kCGWarpMouseCursorPosition, 8}, 0, 0, 0, 0 };
-    struct wsRPCSimple reply = { {0, 0}, 0, 0, 0, 0 };
-    data.val1 = (uint32_t)x;
-    data.val2 = (uint32_t)y;
-    if (sls_ws_rpc(&data, sizeof(data), &reply, sizeof(reply)) != KERN_SUCCESS)
-        return kSLSErrorFailure;
-    if (reply.val1 == 0) {
-        sls_cursor_x = x;
-        sls_cursor_y = y;
-    }
-    return (int)reply.val1;
+    sls_cursor_x = x;
+    sls_cursor_y = y;
+    return kSLSErrorSuccess;
 }
 
-/* spec 1: CGError (cid, CGPoint *) filling the point in global coordinates. */
 int SLSGetCurrentCursorLocation(CGSConnectionID cid, CGPoint *point)
 {
     (void)cid;
     if (point == NULL) return kSLSErrorIllegalArgument;
-    /* kSLSGetCursorPosition returns the WindowServer pointer position as two
-     * doubles; this is the CG->WS path's getter counterpart to the warp RPC. */
-    struct wsRPCSimple data = { {kSLSGetCursorPosition, 0}, 0, 0, 0, 0 };
-    struct { struct wsRPCBase base; double x, y; } reply;
-    memset(&reply, 0, sizeof(reply));
-    if (sls_ws_rpc(&data, sizeof(data), &reply, sizeof(reply)) == KERN_SUCCESS) {
-        point->x = reply.x;
-        point->y = reply.y;
-        sls_cursor_x = reply.x;
-        sls_cursor_y = reply.y;
-    } else {
-        /* Fallback when WindowServer is not up yet (early app launch). */
-        point->x = sls_cursor_x;
-        point->y = sls_cursor_y;
-    }
+    point->x = sls_cursor_x;
+    point->y = sls_cursor_y;
     return kSLSErrorSuccess;
 }
 /* spec 6.1: (int ignored, uint32_t *outState), exactly 4 bytes written. */
@@ -2036,8 +2009,60 @@ int SLSGetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
  * unmapped window. */
 int SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid, CGSRegionRef region,
                    CGRect flushRect)
-{ (void)cid; (void)region; (void)flushRect;
-  return sls_find(wid) != NULL ? kSLSErrorSuccess : kSLSErrorFailure; }
+{
+    (void)region;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL)
+        c = sls_conn_find(w->owner);
+    if (c == NULL)
+        return kSLSErrorSuccess;
+    ca_msg_win_flush_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.wid = wid;
+    req.dirty_x = (int32_t)flushRect.origin.x;
+    req.dirty_y = (int32_t)flushRect.origin.y;
+    req.dirty_w = (int32_t)flushRect.size.width;
+    req.dirty_h = (int32_t)flushRect.size.height;
+    return sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_FLUSH, 0, NULL);
+}
+
+int SLSSetWindowSurfacePort(CGSConnectionID cid, CGSWindowID wid,
+                            mach_port_t surfacePort)
+{
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL)
+        c = sls_conn_find(w->owner);
+    if (c == NULL)
+        return kSLSErrorFailure;
+    ca_msg_win_set_surface_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.body.msgh_descriptor_count = 1;
+    req.surface_port.name = surfacePort;
+    req.surface_port.disposition = (surfacePort != MACH_PORT_NULL)
+        ? MACH_MSG_TYPE_COPY_SEND : 0;
+    req.surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
+    req.wid = wid;
+    return sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_SET_SURFACE, 1, NULL);
+}
+
+int SLSSetWindowSurface(CGSConnectionID cid, CGSWindowID wid,
+                        IOSurfaceRef surface)
+{
+    if (surface == NULL)
+        return SLSSetWindowSurfacePort(cid, wid, MACH_PORT_NULL);
+    mach_port_t port = IOSurfaceCreateMachPort(surface);
+    if (port == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    int rc = SLSSetWindowSurfacePort(cid, wid, port);
+    mach_port_deallocate(mach_task_self(), port);
+    return rc;
+}
 int SLSDisableUpdate(CGSConnectionID cid) { (void)cid; return kSLSErrorSuccess; }
 void *SLSCopyWindowGroup(CGSConnectionID cid, CGSWindowID wid, long arg3,
                          long arg4, long arg5)
