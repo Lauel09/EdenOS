@@ -676,6 +676,10 @@ SecKeyRef SecKeyCreateWithData(CFDataRef keyData, CFDictionaryRef attributes, CF
     CFIndex len = CFDataGetLength(keyData);
     CFStringRef ktype = dict_get_string(attributes, kSecAttrKeyType);
     CFStringRef kclass = dict_get_string(attributes, kSecAttrKeyClass);
+    if (kclass && CFEqual(kclass, kSecAttrKeyClassSymmetric)) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_UNIMPL, NULL);
+        return NULL;
+    }
     bool wantPriv = kclass && str_has_prefix(kclass, "1");
     SecKeyRef k = NULL;
     if (len > 0 && data[0] == 0x30) {

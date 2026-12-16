@@ -185,7 +185,7 @@ OSStatus AuthorizationCopyRights(AuthorizationRef authorization, const Authoriza
     return 0;
 }
 OSStatus AuthorizationCopyInfo(AuthorizationRef authorization, AuthorizationString tag, AuthorizationItemSet **info) {
-    if (!auth_valid(authorization)) return -60002;
+    if (!auth_valid(authorization)) return -60001;
     if (!info) return -60004;
     *info = tag ? itemset_filter(authorization->set, tag) : itemset_copy(authorization->set);
     return *info ? 0 : -60004;

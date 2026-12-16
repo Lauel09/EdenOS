@@ -317,6 +317,13 @@ static bool parse_spki(SecCertificateRef cert, Cur *seq) {
     return true;
 }
 
+CFIndex sec_cert_der_length(const uint8_t *bytes, CFIndex len) {
+    Cur top = { bytes, bytes + len };
+    const uint8_t *ct; CFIndex cl; const uint8_t *wh; CFIndex wl;
+    if (!rd_expect(&top, 0x30, &ct, &cl, &wh, &wl)) return len;
+    return wl;
+}
+
 bool sec_parse_cert_into(SecCertificateRef cert, const uint8_t *bytes, CFIndex len) {
     Cur top = { bytes, bytes + len };
     const uint8_t *ct; CFIndex cl; const uint8_t *wh; CFIndex wl;

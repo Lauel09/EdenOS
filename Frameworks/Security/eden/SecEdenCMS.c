@@ -743,6 +743,7 @@ struct __CMSDecoder {
     Boolean finalized;
     Boolean parsed;
     Boolean isEncrypted;
+    Boolean updateFailed;
     CFDataRef content;
     CFDataRef eContentType;
     CFMutableArrayRef certs;
@@ -791,7 +792,10 @@ OSStatus CMSDecoderUpdateMessage(CMSDecoderRef d, const void *bytes, size_t len)
     if (d->finalized) return CMS_ERR_PARAM;
     CFDataAppendBytes(d->msg, bytes, (CFIndex)len);
     d->sawMessage = true;
-    if (CFDataGetLength(d->msg) > 0 && CFDataGetBytePtr(d->msg)[0] != 0x30) return CMS_ERR_FORMAT;
+    if (CFDataGetLength(d->msg) > 0 && CFDataGetBytePtr(d->msg)[0] != 0x30) {
+        d->updateFailed = true;
+        return CMS_ERR_FORMAT;
+    }
     return 0;
 }
 
@@ -944,7 +948,8 @@ OSStatus CMSDecoderFinalizeMessage(CMSDecoderRef d) {
     if (d->finalized) return CMS_ERR_PARAM;
     d->finalized = true;
     dec_clear_parsed(d);
-    dec_parse(d);
+    if (d->updateFailed) return 0;
+    if (!dec_parse(d)) return CMS_ERR_FORMAT;
     return 0;
 }
 
@@ -972,7 +977,7 @@ OSStatus CMSDecoderSetSearchKeychain(CMSDecoderRef d, CFTypeRef keychainOrArray)
 OSStatus CMSDecoderGetNumSigners(CMSDecoderRef d, size_t *out) {
     OSStatus st = dec_check_ref(d);
     if (st) return st;
-    if (!out || !d->finalized || !d->parsed) return CMS_ERR_PARAM;
+    if (!out || !d->finalized) return CMS_ERR_PARAM;
     *out = d->nSigners;
     return 0;
 }

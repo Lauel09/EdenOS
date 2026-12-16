@@ -316,6 +316,9 @@ static CFTypeRef xf_run_one(Xf *x, CFErrorRef *error) {
         CFTypeRef srcOut = xf_run_one(x->source, error);
         if (!srcOut && error && *error) return NULL;
         input = srcOut;
+        /* The connected value is what the INPUT attribute holds while the
+           action blocks run. */
+        if (input) CFDictionarySetValue(x->values, inName, input);
     } else {
         input = CFDictionaryGetValue(x->values, inName);
         if (input) CFRetain(input);
@@ -341,6 +344,11 @@ static CFTypeRef xf_run_one(Xf *x, CFErrorRef *error) {
         if (out && CFGetTypeID(out) == CFErrorGetTypeID()) {
             if (error) *error = (CFErrorRef)out; else CFRelease(out);
             out = NULL;
+        } else {
+            /* End of stream: the host engine calls the process action once
+               more with NULL once the input is consumed. */
+            CFTypeRef eos = x->dataAction(NULL);
+            if (eos) CFRelease(eos);
         }
     } else {
         out = input ? CFRetain(input) : NULL;
@@ -400,6 +408,7 @@ SecTransformRef SecTransformFindByName(SecGroupTransformRef transform, CFStringR
 CFDictionaryRef SecTransformCopyExternalRepresentation(SecTransformRef transformRef) {
     if (!is_xf((CFTypeRef)transformRef)) return NULL;
     Xf *x = (Xf *)transformRef;
+    if (x->executed) return (CFDictionaryRef)xf_error(kSecTransformTransformIsExecuting, NULL);
     CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFDictionarySetValue(d, CFSTR("name"), x->typeName);
     CFDictionarySetValue(d, CFSTR("attributes"), x->values);

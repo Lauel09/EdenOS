@@ -178,7 +178,7 @@ static SecCertificateRef cert_alloc(CFAllocatorRef alloc) {
 SecCertificateRef sec_cert_create_from_bytes(const uint8_t *bytes, CFIndex len) {
     SecCertificateRef c = cert_alloc(kCFAllocatorDefault);
     if (!c) return NULL;
-    c->der = CFDataCreate(kCFAllocatorDefault, bytes, len);
+    c->der = CFDataCreate(kCFAllocatorDefault, bytes, sec_cert_der_length(bytes, len));
     if (!c->der || !sec_parse_cert_into(c, CFDataGetBytePtr(c->der), CFDataGetLength(c->der))) {
         CFRelease(c);
         return NULL;

@@ -233,6 +233,7 @@ struct __SecTrustedApplication {
 
 SecCertificateRef sec_cert_create_from_bytes(const uint8_t *bytes, CFIndex len);
 bool sec_parse_cert_into(SecCertificateRef cert, const uint8_t *bytes, CFIndex len);
+CFIndex sec_cert_der_length(const uint8_t *bytes, CFIndex len);
 CFDataRef sec_name_normalized_content(const uint8_t *name, CFIndex len);
 CFDataRef sec_name_normalized_sequence(const uint8_t *name, CFIndex len);
 CFArrayRef sec_dn_copy_values(const uint8_t *name, CFIndex len, const uint8_t *oid, CFIndex oidlen);

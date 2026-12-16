@@ -1,4 +1,6 @@
 # Changelog
+## 2026-12-16 - B97 gate PASS: Security breadth 41 (cert DER trailing-byte trim, kSecAttrAccessible unvalidated, AuthorizationCopyInfo -60001, CMS finalize error codes, transform input/external reps; warm+cold PASS B97-CHECK; promoted Security ee012e042)
+## 2026-12-16 - C213 gate PASS: libsystem_c breadth 12 (280 new cases/23 families on C209 corpus; probe-only; warm PASS x2 C213-CHECK n=1977 matched diffs=0 skipped=2 tzdata; promoted C213-survey 93a392c4)
 ## 2026-12-16 - B98 gate PASS: networking CLI 9 (netstat -i -s per-interface stats + route add/delete/change/flush/monitor; warm PASS r2 x2 B98-NETSTAT/ROUTE-GATE; promoted netstat 854c1ba5, route 34447623)
 ## 2026-12-16 - C210 gate PASS: libresolv breadth 6 (p_option RES_NO_NIBBLE2, sprintrrf zero-rdata hexify, res_nsearch SERVFAIL-continues/REFUSED-stops search incl REFUSED h_errno pinned; cold PASS x3 C210-CHECK 185 notes=0; promoted libresolv 22a139ee)
 ## 2026-12-16 - C211 gate PASS: libsystem_malloc breadth 16 (zero-on-free <=8192 wins over scribble in cache/no-lock paths; warm PASS x2 C211-PASS 794/794 both envs; promoted libsystem_malloc d2312e34)

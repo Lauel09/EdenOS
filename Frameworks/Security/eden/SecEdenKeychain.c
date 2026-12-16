@@ -753,9 +753,6 @@ static bool attr_allowed(CFStringRef k, CFStringRef cls) {
     if (cf_equal(k, kSecAttrKeyClass) || cf_equal(k, kSecAttrApplicationLabel) || cf_equal(k, kSecAttrIsPermanent) || cf_equal(k, kSecAttrIsSensitive) || cf_equal(k, kSecAttrIsExtractable) || cf_equal(k, kSecAttrApplicationTag) || cf_equal(k, kSecAttrPRF) || cf_equal(k, kSecAttrSalt) || cf_equal(k, kSecAttrRounds) || cf_equal(k, kSecAttrKeySizeInBits) || cf_equal(k, kSecAttrEffectiveKeySize) || cf_equal(k, kSecAttrCanEncrypt) || cf_equal(k, kSecAttrCanDecrypt) || cf_equal(k, kSecAttrCanDerive) || cf_equal(k, kSecAttrCanSign) || cf_equal(k, kSecAttrCanVerify) || cf_equal(k, kSecAttrCanWrap) || cf_equal(k, kSecAttrCanUnwrap) || cf_equal(k, kSecAttrTokenID)) return key || idnt;
     return false;
 }
-static bool accessible_valid(CFStringRef v) {
-    return cf_equal(v, kSecAttrAccessibleWhenUnlocked) || cf_equal(v, kSecAttrAccessibleAfterFirstUnlock) || cf_equal(v, kSecAttrAccessibleAlways) || cf_equal(v, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly) || cf_equal(v, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly) || cf_equal(v, kSecAttrAccessibleWhenUnlockedThisDeviceOnly) || cf_equal(v, kSecAttrAccessibleAlwaysThisDeviceOnly);
-}
 static OSStatus validate_attrs(CFDictionaryRef dict, CFStringRef cls) {
     CFIndex cnt = CFDictionaryGetCount(dict);
     const void **ks = malloc(sizeof(void *) * (cnt ? cnt : 1));
@@ -785,7 +782,7 @@ static OSStatus validate_types(CFDictionaryRef dict, CFStringRef cls, bool isQue
         CFTypeID vt = v ? CFGetTypeID(v) : 0;
         if (cf_equal(k, kSecValueData)) { if (vt != CFDataGetTypeID()) st = ERR_PARAM; }
         else if (cf_equal(k, kSecAttrAccount) || cf_equal(k, kSecAttrService) || cf_equal(k, kSecAttrLabel) || cf_equal(k, kSecAttrServer) || cf_equal(k, kSecAttrProtocol) || cf_equal(k, kSecAttrAuthenticationType) || cf_equal(k, kSecAttrPath) || cf_equal(k, kSecAttrSecurityDomain) || cf_equal(k, kSecAttrDescription) || cf_equal(k, kSecAttrComment) || cf_equal(k, kSecAttrAccessGroup) || cf_equal(k, kSecAttrTokenID)) { if (vt != CFStringGetTypeID()) st = ERR_PARAM; }
-        else if (cf_equal(k, kSecAttrAccessible)) { if (vt != CFStringGetTypeID() || (!isQuery && !accessible_valid((CFStringRef)v))) st = ERR_PARAM; }
+        else if (cf_equal(k, kSecAttrAccessible)) { if (vt != CFStringGetTypeID()) st = ERR_PARAM; }
         else if (cf_equal(k, kSecAttrApplicationTag) || cf_equal(k, kSecAttrGeneric) || cf_equal(k, kSecAttrApplicationLabel) || cf_equal(k, kSecAttrSubject) || cf_equal(k, kSecAttrIssuer) || cf_equal(k, kSecAttrSerialNumber) || cf_equal(k, kSecAttrSubjectKeyID) || cf_equal(k, kSecAttrPublicKeyHash)) { if (vt != CFDataGetTypeID()) st = ERR_PARAM; }
         else if (cf_equal(k, kSecAttrPort) || cf_equal(k, kSecAttrKeySizeInBits) || cf_equal(k, kSecAttrEffectiveKeySize) || cf_equal(k, kSecAttrCertificateType) || cf_equal(k, kSecAttrCertificateEncoding) || cf_equal(k, kSecAttrCreator)) { if (vt != CFNumberGetTypeID()) st = ERR_PARAM; }
         else if (cf_equal(k, kSecAttrType)) { if (iskeyclass) { if (vt != CFStringGetTypeID()) st = ERR_PARAM; } else if (vt != CFNumberGetTypeID()) st = ERR_PARAM; }
