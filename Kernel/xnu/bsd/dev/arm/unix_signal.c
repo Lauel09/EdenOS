@@ -309,7 +309,7 @@ sendsig(
 	}
 
 	trampact = ps->ps_trampact[sig];
-	oonstack = ps->ps_sigstk.ss_flags & SA_ONSTACK;
+	oonstack = ut->uu_sigstk.ss_flags & SA_ONSTACK;
 
 	/*
 	 * Get sundry thread state.
@@ -331,12 +331,24 @@ sendsig(
 	/*
 	 * Figure out where our new stack lives.
 	 */
-	if ((ps->ps_flags & SAS_ALTSTACK) && !oonstack &&
+	if ((ut->uu_flag & UT_ALTSTACK) && !oonstack &&
 	    (ps->ps_sigonstack & sigmask(sig))) {
-		sp = ps->ps_sigstk.ss_sp;
-		sp += ps->ps_sigstk.ss_size;
-		stack_size = ps->ps_sigstk.ss_size;
-		ps->ps_sigstk.ss_flags |= SA_ONSTACK;
+		sp = ut->uu_sigstk.ss_sp;
+		sp += ut->uu_sigstk.ss_size;
+		stack_size = ut->uu_sigstk.ss_size;
+		ut->uu_sigstk.ss_flags |= SA_ONSTACK;
+		if (proc_is64bit_data(p)) {
+#if defined(__arm64__)
+			sp = (sp - sizeof(user_frame.uf64) - C_64_REDZONE_LEN) & ~0xf;
+#else
+			panic("Shouldn't have 64-bit thread states on a 32-bit kernel.");
+#endif
+		} else {
+			sp -= sizeof(user_frame.uf32);
+#if defined(__arm__) && (__BIGGEST_ALIGNMENT__ > 4)
+			sp &= ~0xf;
+#endif
+		}
 	} else {
 		/*
 		 * Get stack pointer, and allocate enough space
@@ -782,9 +794,9 @@ sigreturn(
 	}
 
 	if ((onstack & 01)) {
-		p->p_sigacts->ps_sigstk.ss_flags |= SA_ONSTACK;
+		ut->uu_sigstk.ss_flags |= SA_ONSTACK;
 	} else {
-		p->p_sigacts->ps_sigstk.ss_flags &= ~SA_ONSTACK;
+		ut->uu_sigstk.ss_flags &= ~SA_ONSTACK;
 	}
 
 	ut->uu_sigmask = sigmask & ~sigcantmask;

@@ -583,6 +583,10 @@ mmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)
 	if (flags & MAP_32BIT) {
 		vmk_flags.vmkf_32bit_map_va = TRUE;
 	}
+#elif defined(__arm64__)
+	if (flags & 0x8000 /* MAP_32BIT */) {
+		return ENOMEM;
+	}
 #endif
 
 	/*
@@ -1080,6 +1084,28 @@ madvise(__unused proc_t p, struct madvise_args *uap, __unused int32_t *retval)
 #else /* MACH_ASSERT */
 		return ENOTSUP;
 #endif /* MACH_ASSERT */
+	case MADV_ZERO: {
+		static const char zero_page[4096];
+		mach_vm_offset_t off;
+		mach_vm_size_t rem, chunk;
+
+		start = (mach_vm_offset_t) uap->addr;
+		size = (mach_vm_size_t) uap->len;
+		if (mach_vm_range_overflows(start, size)) {
+			return EINVAL;
+		}
+		off = 0;
+		rem = size;
+		while (rem > 0) {
+			chunk = rem > sizeof(zero_page) ? sizeof(zero_page) : rem;
+			if (copyout(zero_page, (user_addr_t)(start + off), (size_t)chunk) != 0) {
+				return ENOMEM;
+			}
+			off += chunk;
+			rem -= chunk;
+		}
+		return 0;
+	}
 	default:
 		return EINVAL;
 	}

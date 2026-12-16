@@ -238,13 +238,6 @@ retry_trace_me: ;
 #pragma clang diagnostic pop
 		int             err;
 
-#if CONFIG_EMBEDDED
-		if (tr_sigexc == 0) {
-			error = ENOTSUP;
-			goto out;
-		}
-#endif
-
 		if (kauth_authorize_process(proc_ucred(p), KAUTH_PROCESS_CANTRACE,
 		    t, (uintptr_t)&err, 0, 0) == 0) {
 			/* it's OK to attach */

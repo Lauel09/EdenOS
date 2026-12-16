@@ -1652,7 +1652,7 @@ mach_port_request_notification(
 		ipc_port_t port;
 
 		if (!MACH_PORT_VALID(name)) {
-			return KERN_INVALID_RIGHT;
+			return KERN_INVALID_ARGUMENT;
 		}
 
 		kr = ipc_port_translate_receive(space, name, &port);

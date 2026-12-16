@@ -1563,12 +1563,14 @@ lio_listio(proc_t p, struct lio_listio_args *uap, int *retval )
 	bzero(&aiosigev, sizeof(aiosigev));
 	/* Only copy in an sigev if the user supplied one */
 	if (uap->sigp != USER_ADDR_NULL) {
-		call_result = aio_copy_in_sigev(p, uap->sigp, &aiosigev);
-		if (call_result) {
+		result = aio_copy_in_sigev(p, uap->sigp, &aiosigev);
+		if (result) {
+			call_result = result;
 			goto ExitRoutine;
 		}
-		call_result = aio_sigev_validate(&aiosigev);
-		if (call_result) {
+		result = aio_sigev_validate(&aiosigev);
+		if (result) {
+			call_result = result;
 			goto ExitRoutine;
 		}
 	}
