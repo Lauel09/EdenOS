@@ -26,6 +26,7 @@
 #import <Onyx2D/O2DataProvider.h>
 #import <ImageIO/CGImageMetadata.h>
 #include "../../Libraries/Libsystem/eden_unimpl.h"
+#include "F151AdobePNGProfile.h"
 #include <zlib.h>
 #include <string.h>
 #include <stdlib.h>
@@ -403,6 +404,10 @@ static unsigned char *iccp_profile_data(const unsigned char *data, uint32_t len,
 static CGColorSpaceRef iccColorSpace(const unsigned char *prof, size_t len)
 {
     if (prof == NULL || len < 128) return NULL;
+    /* Host: the compact Adobe RGB profile that PNG writers embed resolves to
+       the named AdobeRGB1998 space, whose ICC data is the 560-byte profile. */
+    if (len == sizeof kF151AdobePNGProfile && memcmp(prof, kF151AdobePNGProfile, len) == 0)
+        return CGColorSpaceCreateWithName(kCGColorSpaceAdobeRGB1998);
     CFDataRef d = CFDataCreate(NULL, prof, (CFIndex)len);
     CGColorSpaceRef cs = d ? CGColorSpaceCreateWithICCData(d) : NULL;
     if (d) CFRelease(d);

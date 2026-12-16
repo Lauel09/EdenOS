@@ -1,0 +1,192 @@
+F153S MARK A
+F153S A.rgb.png len=299 chunks=IHDR=13,sRGB=1,eXIf=56,IDAT=161,IEND=0
+F153S A.rgb.png exif0@ 8769:t4:c1=v26
+F153S A.rgb.png exif1@ a002:t4:c1=v8 a003:t4:c1=v6
+F153S A.rgb.png.rt icclen=3144 maskedhash=38467b1f907e685f
+F153S var A.rgb.png.rtdbg src=1 im=1 cs=1 name=kCGColorSpaceSRGB
+F153S var A.rgb.png hash=684d21682e351f3f
+F153S A.rgb.jpg markers=E0=16,E1=64,C0=17(h=6,w=8,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67(tq0:2,2,2,2,2,2,3,2,2,3,5,3,3,3,5,6,5,5,5,5,6,8,6,6,6,6,6,8,10,8,8,8,8,8,8,10,10,10,10,10,10,10,10,12,12,12,12,12,12,14,14,14,14,14,15,15,15,15,15,15,15,15,15,15,),DB=67(tq1:2,2,2,4,4,4,7,4,4,7,16,11,9,11,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,),DD=4(dri=1),DA=12(nc=3 hdr=03010002110311003f00)
+F153S A.rgb.jpg scan rst=0 seqbad=0 eoi=1
+F153S var A.rgb.jpg stuffed=3
+F153S var A.rgb.jpg len=823 scanlen=142 scanhash=54771765f1d6ceed
+F153S A.rgb.gif len=271 hdr=GIF87a lsd=24887,8 packed=d5 bg=0
+F153S A.rgb.gif gct=000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,04294e,0c3156,14395e,163b60,1d4267,1f4469,264b70,2f5479,365b80,385d82,3f6489,41668b,486d92,51769b,597ea3,6186ab,6388ad,6a8fb4,6c91b6,7398bd,7a9fc4,7ca1c6,84a9ce,8cb1d6,8eb3d8,95badf,9ec3e8,a5caef,a7ccf1,aed3f8,b0d5fa,b7dc01,c0e50a,c7ec11,c9ee13,d1f61b,d9fe23,e2072c,e90e33,eb1035,f2173c,f4193e,fc2146,ffffff,
+F153S var A.rgb.gif hash=51275d76a75cb70d
+F153S A.rgb.gif gce0 packed=04 delay=0 trans=0
+F153S A.rgb.gif img0 0,0 8x6 packed=00 lct=0 mincode=6
+F153S A.rgb.tif len=338 hash=2b1f243b2b82c199
+F153S A.rgb.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c3=v326 0103:t3:c1=v65536 0106:t3:c1=v131072 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v196608 0116:t3:c1=v393216 0117:t4:c1=v144 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c3=v332
+F153S MARK B
+F153S B.grad.jpg markers=E0=16,E1=64,C0=17(h=64,w=64,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67(tq0:2,2,2,2,2,2,3,2,2,3,5,3,3,3,5,6,5,5,5,5,6,8,6,6,6,6,6,8,10,8,8,8,8,8,8,10,10,10,10,10,10,10,10,12,12,12,12,12,12,14,14,14,14,14,15,15,15,15,15,15,15,15,15,15,),DB=67(tq1:2,2,2,4,4,4,7,4,4,7,16,11,9,11,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,),DD=4(dri=4),DA=12(nc=3 hdr=03010002110311003f00)
+F153S B.grad.jpg scan rst=3 seqbad=0 eoi=1
+F153S var B.grad.jpg stuffed=1
+F153S var B.grad.jpg len=1254 scanlen=573 scanhash=831efc27e8187d62
+F153S B.grad.q0.jpg markers=E0=16,E1=64,ED=56(app13hash=f6230f00bccf3ec4),C0=17(h=64,w=64,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67(tq0:28,28,28,28,28,28,48,28,28,48,68,48,48,48,68,92,68,68,68,68,92,116,92,92,92,92,92,116,140,116,116,116,116,116,116,140,140,140,140,140,140,140,140,168,168,168,168,168,168,196,196,196,196,196,220,220,220,220,220,220,220,220,220,220,),DB=67(tq1:34,36,36,56,52,56,96,52,52,96,230,156,128,156,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,230,),DD=4(dri=4),DA=12(nc=3 hdr=03010002110311003f00)
+F153S B.grad.q0.jpg scan rst=3 seqbad=0 eoi=1
+F153S var B.grad.q0.jpg stuffed=0
+F153S var B.grad.q0.jpg len=940 scanlen=201 scanhash=a8304159484e1163
+F153S B.grad.q10.jpg markers=E0=16,E1=64,ED=56(app13hash=f6230f00bccf3ec4),C0=17(h=64,w=64,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67(tq0:27,27,27,27,27,27,47,27,27,47,66,47,47,47,66,89,66,66,66,66,89,112,89,89,89,89,89,112,136,112,112,112,112,112,112,136,136,136,136,136,136,136,136,163,163,163,163,163,163,190,190,190,190,190,213,213,213,213,213,213,213,213,213,213,),DB=67(tq1:33,35,35,54,50,54,93,50,50,93,223,151,124,151,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,223,),DD=4(dri=4),DA=12(nc=3 hdr=03010002110311003f00)
+F153S B.grad.q10.jpg scan rst=3 seqbad=0 eoi=1
+F153S var B.grad.q10.jpg stuffed=0
+F153S var B.grad.q10.jpg len=940 scanlen=201 scanhash=2d72bd0699f52952
+F153S B.grad.q50.jpg markers=E0=16,E1=64,ED=56(app13hash=f6230f00bccf3ec4),C0=17(h=64,w=64,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67(tq0:6,6,6,6,6,6,10,6,6,10,14,10,10,10,14,18,14,14,14,14,18,23,18,18,18,18,18,23,28,23,23,23,23,23,23,28,28,28,28,28,28,28,28,34,34,34,34,34,34,39,39,39,39,39,44,44,44,44,44,44,44,44,44,44,),DB=67(tq1:7,7,7,11,10,11,19,10,10,19,46,31,26,31,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,),DD=4(dri=4),DA=12(nc=3 hdr=03010002110311003f00)
+F153S B.grad.q50.jpg scan rst=3 seqbad=0 eoi=1
+F153S var B.grad.q50.jpg stuffed=0
+F153S var B.grad.q50.jpg len=1116 scanlen=377 scanhash=4736ece1e0845cf5
+F153S B.grad.q90.jpg markers=E0=16,E1=64,ED=56(app13hash=f6230f00bccf3ec4),C0=17(h=64,w=64,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67(tq0:1,1,1,1,1,1,2,1,1,2,3,2,2,2,3,4,3,3,3,3,4,5,4,4,4,4,4,5,6,5,5,5,5,5,5,6,6,6,6,6,6,6,6,7,7,7,7,7,7,8,8,8,8,8,9,9,9,9,9,9,9,9,9,9,),DB=67(tq1:1,1,1,2,2,2,4,2,2,4,9,6,5,6,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,),DD=4(dri=4),DA=12(nc=3 hdr=03010002110311003f00)
+F153S B.grad.q90.jpg scan rst=3 seqbad=0 eoi=1
+F153S var B.grad.q90.jpg stuffed=0
+F153S var B.grad.q90.jpg len=1408 scanlen=669 scanhash=9e1f429458fbbc0a
+F153S B.grad.q100.jpg markers=E0=16,E1=64,ED=56(app13hash=f6230f00bccf3ec4),C0=17(h=64,w=64,nc=3 [1 samp=11 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67(tq0:1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,),DB=67(tq1:1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,),DD=4(dri=8),DA=12(nc=3 hdr=03010002110311003f00)
+F153S B.grad.q100.jpg scan rst=7 seqbad=0 eoi=1
+F153S var B.grad.q100.jpg stuffed=65
+F153S var B.grad.q100.jpg len=3657 scanlen=2918 scanhash=e024aee9f11482c0
+F153S B.grad.q999.jpg markers=E0=16,E1=64,ED=56(app13hash=f6230f00bccf3ec4),C0=17(h=64,w=64,nc=3 [1 samp=11 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67(tq0:1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,),DB=67(tq1:1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,),DD=4(dri=8),DA=12(nc=3 hdr=03010002110311003f00)
+F153S B.grad.q999.jpg scan rst=7 seqbad=0 eoi=1
+F153S var B.grad.q999.jpg stuffed=65
+F153S var B.grad.q999.jpg len=3657 scanlen=2918 scanhash=e024aee9f11482c0
+F153S MARK C
+F153S C.red.gif len=53 hdr=GIF87a lsd=24887,8 packed=91 bg=0
+F153S C.red.gif gct=000000,000000,ff0000,ffffff,
+F153S var C.red.gif hash=9518ff48bfd50fc4
+F153S C.red.gif gce0 packed=04 delay=0 trans=0
+F153S C.red.gif img0 0,0 8x6 packed=00 lct=0 mincode=2
+F153S C.black.gif len=47 hdr=GIF87a lsd=24887,8 packed=80 bg=0
+F153S C.black.gif gct=000000,ffffff,
+F153S var C.black.gif hash=5b23a7a226a9b054
+F153S C.black.gif gce0 packed=04 delay=0 trans=0
+F153S C.black.gif img0 0,0 8x6 packed=00 lct=0 mincode=2
+F153S C.white.gif len=47 hdr=GIF87a lsd=24887,8 packed=80 bg=0
+F153S C.white.gif gct=000000,ffffff,
+F153S var C.white.gif hash=00635c12dd59cbcc
+F153S C.white.gif gce0 packed=04 delay=0 trans=0
+F153S C.white.gif img0 0,0 8x6 packed=00 lct=0 mincode=2
+F153S C.checker.gif len=51 hdr=GIF87a lsd=24887,8 packed=80 bg=0
+F153S C.checker.gif gct=000000,ffffff,
+F153S var C.checker.gif hash=cb5b3d2f248e69a8
+F153S C.checker.gif gce0 packed=04 delay=0 trans=0
+F153S C.checker.gif img0 0,0 8x6 packed=00 lct=0 mincode=2
+F153S C.checker.jpg markers=E0=16,E1=64,C0=17(h=6,w=8,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67(tq0:2,2,2,2,2,2,3,2,2,3,5,3,3,3,5,6,5,5,5,5,6,8,6,6,6,6,6,8,10,8,8,8,8,8,8,10,10,10,10,10,10,10,10,12,12,12,12,12,12,14,14,14,14,14,15,15,15,15,15,15,15,15,15,15,),DB=67(tq1:2,2,2,4,4,4,7,4,4,7,16,11,9,11,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,),DD=4(dri=1),DA=12(nc=3 hdr=03010002110311003f00)
+F153S C.checker.jpg scan rst=0 seqbad=0 eoi=1
+F153S var C.checker.jpg stuffed=5
+F153S var C.checker.jpg len=786 scanlen=105 scanhash=f9647c1f94f8c98a
+F153S MARK D
+F153S D.palette.gif len=82 hdr=GIF87a lsd=24887,16 packed=a2 bg=0
+F153S D.palette.gif gct=000000,000000,0000ff,00ff00,0a141e,c80a1e,ff0000,ffffff,
+F153S var D.palette.gif hash=b768863898face6f
+F153S D.palette.gif gce0 packed=04 delay=0 trans=0
+F153S D.palette.gif img0 0,0 16x8 packed=00 lct=0 mincode=3
+F153S MARK E
+F153S var E.gray.gif len=271 hash=82c559ab098fa13e hdr=GIF87a packed=d5 gn=64
+F153S var E.gray.gif gct=010101,050505,0a0a0a,0f0f0f,141414,191919,1e1e1e,222222,272727,2c2c2c,313131,363636,3b3b3b,3f3f3f,444444,494949,4e4e4e,535353,585858,5c5c5c,616161,666666,6b6b6b,707070,797979,7e7e7e,838383,888888,8d8d8d,969696,9b9b9b,a0a0a0,a5a5a5,aaaaaa,b3b3b3,b8b8b8,bdbdbd,c2c2c2,c7c7c7,d0d0d0,d5d5d5,dadada,dfdfdf,e4e4e4,ededed,f2f2f2,f7f7f7,fcfcfc,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,
+F153S E.gray.gif gce0 packed=04 delay=0 trans=0
+F153S E.gray.gif img0 0,0 8x6 packed=00 lct=0 mincode=6
+F153S E.gray.jpg markers=E0=16,E1=64,C0=11(h=6,w=8,nc=1 [1 samp=11 tq=0]),C4=31,C4=181,DB=67(tq0:2,2,2,2,2,2,3,2,2,3,5,3,3,3,5,6,5,5,5,5,6,8,6,6,6,6,6,8,10,8,8,8,8,8,8,10,10,10,10,10,10,10,10,12,12,12,12,12,12,14,14,14,14,14,15,15,15,15,15,15,15,15,15,15,),DD=4(dri=1),DA=8(nc=1 hdr=010100003f00)
+F153S E.gray.jpg scan rst=0 seqbad=0 eoi=1
+F153S var E.gray.jpg stuffed=0
+F153S var E.gray.jpg len=454 scanlen=64 scanhash=dc6850510cfd1f87
+F153S E.gray.tif len=230 hash=17b29af0c0e92fd4
+F153S E.gray.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c1=v524288 0103:t3:c1=v65536 0106:t3:c1=v65536 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v65536 0116:t3:c1=v393216 0117:t4:c1=v48 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c1=v65536
+F153S var E.graya.gif len=271 hash=3af0262969aae6a2 hdr=GIF87a packed=d5 gn=64
+F153S var E.graya.gif gct=0f0f0f,141414,1e1e1e,232323,2d2d2d,323232,3c3c3c,414141,4b4b4b,505050,5a5a5a,5f5f5f,696969,6e6e6e,787878,7d7d7d,878787,8c8c8c,969696,9b9b9b,a5a5a5,aaaaaa,b4b4b4,b9b9b9,c3c3c3,c8c8c8,d2d2d2,d7d7d7,e1e1e1,e6e6e6,f0f0f0,f5f5f5,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,
+F153S E.graya.gif gce0 packed=09 delay=0 trans=32
+F153S E.graya.gif img0 0,0 8x6 packed=00 lct=0 mincode=6
+F153S E.gray22.png lenx=171 chunks=IHDR=13,iCCP=*[name=kCGColorSpaceGenericGrayGamma2_2,cm=0,plen=4508,pmhash=6947089f00184184],eXIf=56,IDAT=34,IEND=0
+F153S E.gray22.png exif0@ 8769:t4:c1=v26
+F153S E.gray22.png exif1@ a002:t4:c1=v8 a003:t4:c1=v6
+F153S var iCCP.E.gray22 chash=cdf14aa1b894b786
+F153S E.gray22.png.rt icclen=4508 maskedhash=6947089f00184184
+F153S var E.gray22.png.rtdbg src=1 im=1 cs=1 name=kCGColorSpaceGenericGrayGamma2_2
+F153S var E.gray22.png hash=22d879721d3bf434
+F153S var E.gray22.png filelen=3503 zlen=3332
+F153S MARK F
+F153S F.rgba.gif len=169 hdr=GIF87a lsd=24887,8 packed=c4 bg=0
+F153S F.rgba.gif gct=000000,000000,04448f,14ff45,15a522,1a3a11,214a1a,2b9ba4,3cfc37,419126,4dffff,52f2b9,63534c,68e83b,78ff7a,7949ce,85ff4f,8f3f50,a0a0e3,b0ffff,b69665,c7f7f8,db8ab0,dded7a,e8ff85,ee4e0d,ff57ba,ff63ff,ff70ff,ff7d0f,fffff0,ffffff,
+F153S var F.rgba.gif hash=103516461d4ed5a6
+F153S F.rgba.gif gce0 packed=09 delay=0 trans=31
+F153S F.rgba.gif img0 0,0 8x6 packed=00 lct=0 mincode=5
+F153S MARK G
+F153S G.devcmyk.tif len=390 hash=c333a3e2c6fb7b00
+F153S G.devcmyk.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c4=v374 0103:t3:c1=v65536 0106:t3:c1=v327680 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v262144 0116:t3:c1=v393216 0117:t4:c1=v192 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c4=v382
+F153S G.devcmyk.jpg markers=E0=16,E1=64,EE=14(app14=41646f626500640000000000),C0=20(h=6,w=8,nc=4 [1 samp=11 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1] [4 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67(tq0:2,2,2,2,2,2,3,2,2,3,5,3,3,3,5,6,5,5,5,5,6,8,6,6,6,6,6,8,10,8,8,8,8,8,8,10,10,10,10,10,10,10,10,12,12,12,12,12,12,14,14,14,14,14,15,15,15,15,15,15,15,15,15,15,),DB=67(tq1:2,3,3,4,4,4,7,4,4,7,16,11,9,11,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,),DD=4(dri=1),DA=14(nc=4 hdr=04010002110311041100)
+F153S G.devcmyk.jpg scan rst=0 seqbad=0 eoi=1
+F153S var G.devcmyk.jpg stuffed=0
+F153S var G.devcmyk.jpg len=900 scanlen=200 scanhash=6d2b194bc10d1306
+F153S G.devcmyk.png chunks=IHDR=13,sRGB=1,eXIf=68,IDAT,IEND=0
+F153S G.devcmyk.png exif0@ 8769:t4:c1=v26
+F153S G.devcmyk.png exif1@ a001:t3:c1=v65536 a002:t4:c1=v8 a003:t4:c1=v6
+F153S var G.devcmyk.png len=311 idatlen=161
+F153S var G.devcmyk.png hash=7ef0b3b3abe17da5
+F153S var G.devcmyk.gif len=270 hash=d7b898fecb8fd80b hdr=GIF87a packed=d5 gn=64
+F153S G.gencmyk.tif len=55682 hash=d47794db9bfc73a5
+F153S G.gencmyk.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c4=v386 0103:t3:c1=v65536 0106:t3:c1=v327680 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v262144 0116:t3:c1=v393216 0117:t4:c1=v192 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c4=v394 8773:t7:c55280=v402[icc hash=28ff7b21fb6367fe]
+F153S G.gencmyk.jpg markers=E0=16,E1=64,E2=55296,EE=14(app14=41646f626500640000000000),C0=20(h=6,w=8,nc=4 [1 samp=11 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1] [4 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67(tq0:2,2,2,2,2,2,3,2,2,3,5,3,3,3,5,6,5,5,5,5,6,8,6,6,6,6,6,8,10,8,8,8,8,8,8,10,10,10,10,10,10,10,10,12,12,12,12,12,12,14,14,14,14,14,15,15,15,15,15,15,15,15,15,15,),DB=67(tq1:2,3,3,4,4,4,7,4,4,7,16,11,9,11,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,),DD=4(dri=1),DA=14(nc=4 hdr=04010002110311041100)
+F153S G.gencmyk.jpg scan rst=0 seqbad=0 eoi=1
+F153S var G.gencmyk.jpg stuffed=0
+F153S var G.gencmyk.jpg len=56198 scanlen=200 scanhash=6d2b194bc10d1306
+F153S MARK G2
+F153S G2.cmyk64.jpg markers=E0=16,E1=64,EE=14(app14=41646f626500640000000000),C0=20(h=64,w=64,nc=4 [1 samp=11 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1] [4 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67(tq0:2,2,2,2,2,2,3,2,2,3,5,3,3,3,5,6,5,5,5,5,6,8,6,6,6,6,6,8,10,8,8,8,8,8,8,10,10,10,10,10,10,10,10,12,12,12,12,12,12,14,14,14,14,14,15,15,15,15,15,15,15,15,15,15,),DB=67(tq1:2,3,3,4,4,4,7,4,4,7,16,11,9,11,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,),DD=4(dri=8),DA=14(nc=4 hdr=04010002110311041100)
+F153S G2.cmyk64.jpg scan rst=7 seqbad=0 eoi=1
+F153S var G2.cmyk64.jpg stuffed=208
+F153S var G2.cmyk64.jpg len=3068 scanlen=2368 scanhash=76bb7656189bf2a4
+F153S G2.cmyk64.tif len=16582 hash=dc1892a908700418
+F153S G2.cmyk64.tif ifd@ 0100:t3:c1=v4194304 0101:t3:c1=v4194304 0102:t3:c4=v16566 0103:t3:c1=v65536 0106:t3:c1=v327680 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v262144 0116:t3:c1=v4194304 0117:t4:c1=v16384 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c4=v16574
+F153S MARK G16
+F153S G16.cmyk.tif len=582 hash=8343e373eb757184
+F153S G16.cmyk.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c4=v566 0103:t3:c1=v65536 0106:t3:c1=v327680 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v262144 0116:t3:c1=v393216 0117:t4:c1=v384 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c4=v574
+F153S MARK H
+F153S H.adobe.png lenx=298 chunks=IHDR=13,iCCP=*[name=kCGColorSpaceAdobeRGB1998,cm=0,plen=544,pmhash=8608f445c3f684dd],eXIf=56,IDAT=161,IEND=0
+F153S H.adobe.png exif0@ 8769:t4:c1=v26
+F153S H.adobe.png exif1@ a002:t4:c1=v8 a003:t4:c1=v6
+F153S var iCCP.H.adobe chash=25ac3797e60c5082
+F153S H.adobe.png.rt icclen=560 maskedhash=b18cf38d13e9cf0c
+F153S var H.adobe.png.rtdbg src=1 im=1 cs=1 name=kCGColorSpaceAdobeRGB1998
+F153S var H.adobe.png hash=d88779056c723673
+F153S var H.adobe.png filelen=592 zlen=294
+F153S H.adobe.q50.jpg markers=E0=16,E1=64,ED=56(app13hash=f6230f00bccf3ec4),E2=576,C0=17(h=6,w=8,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67(tq0:6,6,6,6,6,6,10,6,6,10,14,10,10,10,14,18,14,14,14,14,18,23,18,18,18,18,18,23,28,23,23,23,23,23,23,28,28,28,28,28,28,28,28,34,34,34,34,34,34,39,39,39,39,39,44,44,44,44,44,44,44,44,44,44,),DB=67(tq1:7,7,7,11,10,11,19,10,10,19,46,31,26,31,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,),DD=4(dri=1),DA=12(nc=3 hdr=03010002110311003f00)
+F153S H.adobe.q50.jpg scan rst=0 seqbad=0 eoi=1
+F153S var H.adobe.q50.jpg stuffed=2
+F153S var H.adobe.q50.jpg len=1411 scanlen=94 scanhash=9a6636099a6731fc
+F153S H.adobe.tif len=910 hash=c9d7706a0d0f4138
+F153S H.adobe.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c3=v338 0103:t3:c1=v65536 0106:t3:c1=v131072 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v196608 0116:t3:c1=v393216 0117:t4:c1=v144 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c3=v344 8773:t7:c560=v350[icc hash=b18cf38d13e9cf0c]
+F153S H.srgb.q50.jpg markers=E0=16,E1=76,ED=56(app13hash=f6230f00bccf3ec4),C0=17(h=6,w=8,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67(tq0:6,6,6,6,6,6,10,6,6,10,14,10,10,10,14,18,14,14,14,14,18,23,18,18,18,18,18,23,28,23,23,23,23,23,23,28,28,28,28,28,28,28,28,34,34,34,34,34,34,39,39,39,39,39,44,44,44,44,44,44,44,44,44,44,),DB=67(tq1:7,7,7,11,10,11,19,10,10,19,46,31,26,31,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,46,),DD=4(dri=1),DA=12(nc=3 hdr=03010002110311003f00)
+F153S H.srgb.q50.jpg scan rst=0 seqbad=0 eoi=1
+F153S var H.srgb.q50.jpg stuffed=2
+F153S var H.srgb.q50.jpg len=845 scanlen=94 scanhash=9a6636099a6731fc
+F153S MARK I
+F153S I.7x5.gif len=260 hdr=GIF87a lsd=24887,7 packed=d5 bg=0
+F153S I.7x5.gif gct=000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,002952,073059,0a335c,143d66,1e4770,28517a,325b84,3c658e,466f98,5079a2,5c85ae,648db6,6790b9,6e97c0,719ac3,7aa3cc,84add6,8fb8e1,99c2eb,a3ccf5,add6ff,b7e009,c1ea13,cbf41d,d5fe27,df0831,e20b34,eb143d,f31c45,f61f48,fd264f,ffffff,
+F153S var I.7x5.gif hash=9e4971bc8c8ed11d
+F153S I.7x5.gif gce0 packed=04 delay=0 trans=0
+F153S I.7x5.gif img0 0,0 7x5 packed=00 lct=0 mincode=6
+F153S I.1x1.gif len=43 hdr=GIF87a lsd=24887,1 packed=80 bg=0
+F153S I.1x1.gif gct=000000,ffffff,
+F153S var I.1x1.gif hash=8a2fa380ec554024
+F153S I.1x1.gif gce0 packed=04 delay=0 trans=0
+F153S I.1x1.gif img0 0,0 1x1 packed=00 lct=0 mincode=2
+F153S L.33x17.jpg markers=E0=16,E1=64,C0=17(h=17,w=33,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67(tq0:2,2,2,2,2,2,3,2,2,3,5,3,3,3,5,6,5,5,5,5,6,8,6,6,6,6,6,8,10,8,8,8,8,8,8,10,10,10,10,10,10,10,10,12,12,12,12,12,12,14,14,14,14,14,15,15,15,15,15,15,15,15,15,15,),DB=67(tq1:2,2,2,4,4,4,7,4,4,7,16,11,9,11,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,),DD=4(dri=3),DA=12(nc=3 hdr=03010002110311003f00)
+F153S L.33x17.jpg scan rst=1 seqbad=0 eoi=1
+F153S var L.33x17.jpg stuffed=21
+F153S var L.33x17.jpg len=1419 scanlen=738 scanhash=94779bbd23f0f7a6
+F153S MARK GIFMULTI
+F153S gif.multi ok=1
+F153S gif.multi.gif len=540 hdr=GIF87a lsd=24887,8 packed=e6 bg=0
+F153S gif.multi.gif gct=000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,02fffc,04294e,0b0805,0c3156,14110e,14395e,163b60,1d1a17,1d4267,1f4469,211e1b,262320,264b70,2a2724,2f2c29,2f5479,33302d,365b80,383532,385d82,3c3936,3f6489,413e3b,41668b,45423f,486d92,4a4744,4e4b48,51769b,53504d,575451,597ea3,5c5956,605d5a,6186ab,6388ad,65625f,696663,6a8fb4,6c91b6,6e6b68,726f6c,7398bd,777471,7a9fc4,7b7875,7ca1c6,807d7a,84817e,84a9ce,898683,8cb1d6,8d8a87,8eb3d8,928f8c,95badf,969390,9b9895,9ec3e8,9f9c99,a4a19e,a5caef,a7ccf1,a8a5a2,adaaa7,aed3f8,b0d5fa,b1aeab,b6b3b0,b7dc01,bab7b4,bfbcb9,c0e50a,c3c0bd,c7ec11,c8c5c2,c9ee13,ccc9c6,d1f61b,d5d2cf,d9fe23,dedbd8,e2072c,e7e4e1,e90e33,eb1035,f0edea,f2173c,f4193e,f9f6f3,fc2146,ffffff,
+F153S var gif.multi.gif hash=1972b1c6992e3714
+F153S gif.multi.gif gce0 packed=05 delay=50 trans=93
+F153S gif.multi.gif img0 0,0 8x6 packed=00 lct=0 mincode=7
+F153S gif.multi.gif gce1 packed=05 delay=125 trans=93
+F153S gif.multi.gif img1 0,0 8x6 packed=00 lct=0 mincode=7
+F153S MARK GIFLOOP
+F153S var GIFNUM ok=1 v=0
+F153S gif.multiloop ok=1
+F153S gif.multiloop.gif len=559 hdr=GIF87a lsd=24887,8 packed=e6 bg=0
+F153S gif.multiloop.gif gct=000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,02fffc,04294e,0b0805,0c3156,14110e,14395e,163b60,1d1a17,1d4267,1f4469,211e1b,262320,264b70,2a2724,2f2c29,2f5479,33302d,365b80,383532,385d82,3c3936,3f6489,413e3b,41668b,45423f,486d92,4a4744,4e4b48,51769b,53504d,575451,597ea3,5c5956,605d5a,6186ab,6388ad,65625f,696663,6a8fb4,6c91b6,6e6b68,726f6c,7398bd,777471,7a9fc4,7b7875,7ca1c6,807d7a,84817e,84a9ce,898683,8cb1d6,8d8a87,8eb3d8,928f8c,95badf,969390,9b9895,9ec3e8,9f9c99,a4a19e,a5caef,a7ccf1,a8a5a2,adaaa7,aed3f8,b0d5fa,b1aeab,b6b3b0,b7dc01,bab7b4,bfbcb9,c0e50a,c3c0bd,c7ec11,c8c5c2,c9ee13,ccc9c6,d1f61b,d5d2cf,d9fe23,dedbd8,e2072c,e7e4e1,e90e33,eb1035,f0edea,f2173c,f4193e,f9f6f3,fc2146,ffffff,
+F153S var gif.multiloop.gif hash=c19b87177b9718e0
+F153S gif.multiloop.gif ext=ff
+F153S gif.multiloop.gif gce0 packed=05 delay=50 trans=93
+F153S gif.multiloop.gif img0 0,0 8x6 packed=00 lct=0 mincode=7
+F153S gif.multiloop.gif gce1 packed=05 delay=125 trans=93
+F153S gif.multiloop.gif img1 0,0 8x6 packed=00 lct=0 mincode=7
+F153S MARK GIF256
+F153S var K.bins256.gif len=1095 hash=ee71d0d47dcb5ed9 hdr=GIF87a packed=f7 gn=256

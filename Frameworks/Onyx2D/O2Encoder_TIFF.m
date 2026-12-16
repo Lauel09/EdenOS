@@ -369,20 +369,21 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self,O2ImageRef image,CFDictionary
                                    imageAlphaInfo==kO2ImageAlphaPremultipliedFirst);
   O2ColorSpaceRef imageColorSpace=O2ImageGetColorSpace(image);
   bool            imageIsGray=(imageColorSpace!=NULL && O2ColorSpaceGetModel(imageColorSpace)==kO2ColorSpaceModelMonochrome);
+  bool            imageIsCMYK=(imageColorSpace!=NULL && O2ColorSpaceGetModel(imageColorSpace)==kO2ColorSpaceModelCMYK);
   O2BitmapInfo   imageBitmapInfo=O2ImageGetBitmapInfo(image);
   O2BitmapInfo   imageByteOrder=(O2BitmapInfo)(imageBitmapInfo&kO2BitmapByteOrderMask);
   int             sourceSamples=(int)(O2ImageGetBitsPerPixel(image)/(O2ImageGetBitsPerComponent(image)?O2ImageGetBitsPerComponent(image):8));
   int             littleSamples=(imageByteOrder==kO2BitmapByteOrder16Little || imageByteOrder==kO2BitmapByteOrder32Little);
   int tiffBitsPerComponent=8;
   CFDataRef rawProvider=NULL;
-  if(O2ImageGetBitsPerComponent(image)==16 && sourceSamples>=1 && sourceSamples<=4 &&
-     (sourceSamples<4 || imageAlphaInfo==kO2ImageAlphaLast || imageAlphaInfo==kO2ImageAlphaPremultipliedLast || imageAlphaInfo==kO2ImageAlphaNoneSkipLast)){
+  if((O2ImageGetBitsPerComponent(image)==16 || imageIsCMYK) && sourceSamples>=1 && sourceSamples<=4 &&
+     (sourceSamples<4 || imageIsCMYK || imageAlphaInfo==kO2ImageAlphaLast || imageAlphaInfo==kO2ImageAlphaPremultipliedLast || imageAlphaInfo==kO2ImageAlphaNoneSkipLast)){
    rawProvider=O2DataProviderCopyData(O2ImageGetDataProvider(image));
-   if(rawProvider!=NULL)
+   if(rawProvider!=NULL && O2ImageGetBitsPerComponent(image)==16)
     tiffBitsPerComponent=16;
   }
 
-  int tiffSamplesPerPixel=(imageIsGray?1:3)+(imageHasAlpha?1:0);
+  int tiffSamplesPerPixel=(imageIsGray?1:(imageIsCMYK?4:3))+(imageHasAlpha?1:0);
   int tiffBitsPerPixel=tiffBitsPerComponent*tiffSamplesPerPixel;
   int tiffBytesPerRow=(tiffBitsPerPixel*imageWidth)/8;
   
@@ -465,6 +466,16 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self,O2ImageRef image,CFDictionary
        putUnsigned16(self,pixel.r);
        if(imageHasAlpha) putUnsigned16(self,pixel.a);
       }
+      else if(imageIsCMYK){
+       putUnsigned16(self,pixel.r);
+       putUnsigned16(self,pixel.g);
+       putUnsigned16(self,pixel.b);
+       putUnsigned16(self,pixel.a);
+       if(imageHasAlpha){
+        const uint8_t *ap=rowBytes+x*sourceSamples*2+8;
+        putUnsigned16(self,rawSample16(ap,littleSamples));
+       }
+      }
       else {
        putUnsigned16(self,pixel.r);
        putUnsigned16(self,pixel.g);
@@ -472,6 +483,16 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self,O2ImageRef image,CFDictionary
        if(imageHasAlpha) putUnsigned16(self,pixel.a);
       }
      }
+    }
+    else if(imageIsCMYK && rawProvider!=NULL && CFDataGetLength(rawProvider)>=(CFIndex)((y+1)*O2ImageGetBytesPerRow(image))){
+     const uint8_t *rowBytes=CFDataGetBytePtr(rawProvider)+(size_t)y*O2ImageGetBytesPerRow(image);
+     if(sourceSamples>=4)
+      putBytes(self,(uint8_t *)rowBytes,(uint32_t)(imageWidth*(imageHasAlpha?5:4)));
+     else
+      for(size_t x=0;x<imageWidth;x++){
+       putBytes(self,(uint8_t *)rowBytes+x*sourceSamples,sourceSamples);
+       if(imageHasAlpha) putUnsigned8(self,255);
+      }
     }
     else {
      uint8_t straight[imageWidth*4];
@@ -529,7 +550,7 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self,O2ImageRef image,CFDictionary
   putUnsigned16(self,NSTIFFTagCompression);
   encodeUnsigned16(self,NSTIFFCompression_none);
   putUnsigned16(self,NSTIFFTagPhotometricInterpretation);
-  encodeUnsigned16(self,imageIsGray?NSTIFFPhotometricInterpretationBlackIsZero:NSTIFFPhotometricInterpretationRGB);
+  encodeUnsigned16(self,imageIsGray?NSTIFFPhotometricInterpretationBlackIsZero:(imageIsCMYK?5:NSTIFFPhotometricInterpretationRGB));
   putUnsigned16(self,0x010a); /* FillOrder = 1 */
   encodeUnsigned16(self,1);
   putUnsigned16(self,NSTIFFTagStripOffsets);

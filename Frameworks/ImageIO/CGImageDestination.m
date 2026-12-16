@@ -599,7 +599,7 @@ static CFDataRef png_frame_idat(const pixdata *im)
     return idat;
 }
 
-static BOOL write_png_ex(CFMutableDataRef out, const pixdata *im, uint32_t dpiXpts, uint32_t dpiYpts, BOOL sRGB, int orientation,
+static BOOL write_png_ex(CFMutableDataRef out, const pixdata *im, uint32_t dpiXpts, uint32_t dpiYpts, BOOL sRGB, BOOL csTag, int orientation,
                          const f84exifextra *extra, BOOL share, CFDataRef icc, CFStringRef csName)
 {
     uint32_t dpiX = dpiXpts ? (uint32_t)lround(dpiXpts * 100.0 / 2.54) : 0;
@@ -633,7 +633,7 @@ static BOOL write_png_ex(CFMutableDataRef out, const pixdata *im, uint32_t dpiXp
     if (wroteICCP) append_cicp_chunk(out, csName);
     {
         CFMutableDataRef exif = CFDataCreateMutable(NULL, 0);
-        build_exif2(exif, im->w, im->h, dpiXpts, dpiYpts, sRGB, orientation, extra, NULL, 0, NO);
+        build_exif2(exif, im->w, im->h, dpiXpts, dpiYpts, sRGB || csTag, orientation, extra, NULL, 0, NO);
         append_chunk(out, "eXIf", CFDataGetBytePtr(exif), (uint32_t)CFDataGetLength(exif));
         CFRelease(exif);
     }
@@ -651,68 +651,179 @@ static BOOL write_png_ex(CFMutableDataRef out, const pixdata *im, uint32_t dpiXp
 }
 
 /* ---------- GIF writing ---------- */
-typedef struct { unsigned char *rgba; uint32_t w, h; BOOL hasAlpha; } gifframe;
+typedef struct { unsigned char *rgba; uint32_t w, h; BOOL hasAlpha; BOOL isGray; } gifframe;
 
-static uint32_t gif_index(unsigned char r, unsigned char g, unsigned char b, unsigned char a)
-{
-    if (a < 128) return 0;
-    return ((r >> 5) << 5) | ((g >> 5) << 2) | (b >> 6);
-}
-
+/* Host palette model (Docs/compat/F153.md): one global palette for all
+   frames. Gray sources: exact sorted distinct gray values. RGB sources:
+   5-bit-per-channel bins sorted by (g,r,b) with a black and a white seed
+   pixel, representative = round-half-up average of the bin including
+   seeds. Bins above 256 fall back to coarser bins (host merge unknown).
+   A transparent black entry is appended when any frame has alpha or
+   there is more than one frame; disposal is 2 for RGB alpha, else 1. */
 static BOOL write_gif2(CFMutableDataRef out, gifframe *frames, int nframes, const uint16_t *delaysCs, int loopPlays)
 {
+    BOOL grayMode = YES, anyAlpha = NO;
+    for (int f = 0; f < nframes; f++) {
+        if (!frames[f].isGray) grayMode = NO;
+        if (frames[f].hasAlpha) anyAlpha = YES;
+    }
+    BOOL transAppended = anyAlpha || nframes > 1;
+    unsigned char pal[257][3];
+    int nEntries = 0;
+    int idxMap[32768];
+    for (int i = 0; i < 32768; i++) idxMap[i] = -1;
+    int widths = 5;
+    if (grayMode) {
+        BOOL present[256] = {0};
+        for (int f = 0; f < nframes; f++)
+            for (uint32_t i = 0; i < frames[f].w * frames[f].h; i++) {
+                const unsigned char *px = frames[f].rgba + i * 4;
+                if (px[3] == 0 && transAppended) continue;
+                present[px[0]] = YES;
+            }
+        for (int v = 0; v < 256; v++) if (present[v]) {
+            pal[nEntries][0] = pal[nEntries][1] = pal[nEntries][2] = (unsigned char)v;
+            nEntries++;
+        }
+    } else {
+        static int32_t *sums = NULL; static int32_t *counts = NULL;
+        if (!sums) { sums = calloc(32768 * 3, sizeof(int32_t)); counts = calloc(32768, sizeof(int32_t)); }
+        for (widths = 5; widths >= 2; widths--) {
+            int nbins = 1 << (3 * widths);
+            memset(sums, 0, sizeof(int32_t) * 3 * nbins);
+            memset(counts, 0, sizeof(int32_t) * nbins);
+            int sh = 8 - widths, maxv = (1 << widths) - 1;
+            #define GIFBIN(r_, g_, b_) ((((g_) >> sh) << (2 * widths)) | (((r_) >> sh) << widths) | ((b_) >> sh))
+            int bk = GIFBIN(0, 0, 0); counts[bk]++; sums[bk * 3] += 0; sums[bk * 3 + 1] += 0; sums[bk * 3 + 2] += 0;
+            bk = GIFBIN(255, 255, 255); counts[bk]++; sums[bk * 3] += 255; sums[bk * 3 + 1] += 255; sums[bk * 3 + 2] += 255;
+            int cnt = (counts[0] > 0 ? 1 : 0) + (counts[maxv << (2 * widths) | maxv << widths | maxv] > 0 ? 1 : 0);
+            for (int f = 0; f < nframes; f++)
+                for (uint32_t i = 0; i < frames[f].w * frames[f].h; i++) {
+                    const unsigned char *px = frames[f].rgba + i * 4;
+                    if (px[3] == 0 && transAppended) continue;
+                    bk = GIFBIN(px[0], px[1], px[2]);
+                    if (counts[bk] == 0) cnt++;
+                    counts[bk]++; sums[bk * 3] += px[0]; sums[bk * 3 + 1] += px[1]; sums[bk * 3 + 2] += px[2];
+                }
+            if (cnt + (transAppended ? 1 : 0) <= 256 || widths == 2) {
+                for (int b = 0; b < nbins; b++) if (counts[b] > 0) {
+                    idxMap[b] = nEntries;
+                    for (int c = 0; c < 3; c++)
+                        pal[nEntries][c] = (unsigned char)((2 * sums[b * 3 + c] + counts[b]) / (2 * counts[b]));
+                    nEntries++;
+                }
+                break;
+            }
+            #undef GIFBIN
+        }
+    }
+    int transIndex = transAppended ? nEntries : 0;
+    if (transAppended) { pal[nEntries][0] = pal[nEntries][1] = pal[nEntries][2] = 0; nEntries++; }
+    int gctSize = 2, sizeBits = 0;
+    while (gctSize < nEntries) { gctSize <<= 1; sizeBits++; }
+    int mincode = sizeBits + 1; if (mincode < 2) mincode = 2;
+    unsigned char disposal = anyAlpha ? 2 : 1;
+
     static const unsigned char hdr[6] = {'G','I','F','8','7','a'};
     buf_append(out, hdr, 6);
     unsigned char lsd[7];
     lsd[0] = frames[0].w & 0xFF; lsd[1] = frames[0].w >> 8;
     lsd[2] = frames[0].h & 0xFF; lsd[3] = frames[0].h >> 8;
-    lsd[4] = 0xF7; lsd[5] = 0; lsd[6] = 0;
+    lsd[4] = (unsigned char)(0x80 | (sizeBits << 4) | sizeBits); lsd[5] = 0; lsd[6] = 0;
     buf_append(out, lsd, 7);
-    for (int i = 0; i < 256; i++) {
-        unsigned char rgb[3] = {
-            (unsigned char)lround(((i >> 5) & 7) * 255.0 / 7.0),
-            (unsigned char)lround(((i >> 2) & 7) * 255.0 / 7.0),
-            (unsigned char)lround((i & 3) * 255.0 / 3.0)
-        };
+    for (int i = 0; i < gctSize; i++) {
+        unsigned char rgb[3] = {0, 0, 0};
+        if (i < nEntries) { rgb[0] = pal[i][0]; rgb[1] = pal[i][1]; rgb[2] = pal[i][2]; }
         buf_append(out, rgb, 3);
     }
     if (loopPlays >= 0 && loopPlays != 1) {
-        /* NETSCAPE2.0 loop extension: plays=0 -> infinite (0), else plays-1 repeats */
         unsigned loopword = loopPlays == 0 ? 0 : (unsigned)loopPlays - 1;
         unsigned char ext[19] = {0x21, 0xFF, 11, 'N','E','T','S','C','A','P','E','2','.','0', 3, 1,
                                  (unsigned char)loopword, (unsigned char)(loopword >> 8), 0};
         buf_append(out, ext, sizeof ext);
     }
+    int sh = 8 - widths;
     for (int f = 0; f < nframes; f++) {
-        /* Graphic Control Extension: per-frame delay (cs); the transparent
-           index is flagged when the source image has an alpha channel
-           (host: an opaque frame from an alpha image still gets the flag,
-           an alpha-less image never does). */
         uint16_t delay = delaysCs ? delaysCs[f] : 0;
-        unsigned char gce[8] = {0x21, 0xF9, 4, (unsigned char)(frames[f].hasAlpha ? 1 : 0), (unsigned char)delay, (unsigned char)(delay >> 8), 0, 0};
+        unsigned char gce[8] = {0x21, 0xF9, 4,
+            (unsigned char)((disposal << 2) | (transAppended ? 1 : 0)),
+            (unsigned char)delay, (unsigned char)(delay >> 8),
+            (unsigned char)(transAppended ? transIndex : 0), 0};
         buf_append(out, gce, 8);
         unsigned char desc[10] = {0x2C, 0,0, 0,0,
             (unsigned char)(frames[f].w & 0xFF), (unsigned char)(frames[f].w >> 8),
             (unsigned char)(frames[f].h & 0xFF), (unsigned char)(frames[f].h >> 8), 0};
         buf_append(out, desc, 10);
-        unsigned char mincode = 8;
-        buf_append(out, &mincode, 1);
-        /* clear-code-separated literals at fixed 9-bit width */
+        unsigned char mc = (unsigned char)mincode;
+        buf_append(out, &mc, 1);
+        uint32_t npix = frames[f].w * frames[f].h;
+        unsigned char *indices = malloc(npix ? npix : 1);
+        for (uint32_t i = 0; i < npix; i++) {
+            const unsigned char *px = frames[f].rgba + i * 4;
+            int idx;
+            if (px[3] == 0 && transAppended) idx = transIndex;
+            else if (grayMode) {
+                idx = 0;
+                for (int e = 0; e < nEntries; e++) if (pal[e][0] == px[0]) { idx = e; break; }
+            } else {
+                int bk = (((px[1] >> sh) << (2 * widths)) | (((px[0] >> sh)) << widths) | (px[2] >> sh));
+                idx = (bk < 32768) ? idxMap[bk] : -1;
+                if (idx < 0) idx = transAppended ? transIndex : 0;
+            }
+            indices[i] = (unsigned char)idx;
+        }
         CFMutableDataRef packedData = CFDataCreateMutable(NULL, 0);
         uint32_t bitbuf = 0; int bitcount = 0;
-        #define EMIT(code_) do { \
-            bitbuf |= (uint32_t)(code_) << bitcount; bitcount += 9; \
+        int codesize = mincode + 1;
+        int clearCode = 1 << mincode, eoiCode = clearCode + 1;
+        int nextcode = eoiCode + 1;
+        static int32_t gifHashKeys[8192]; static int32_t gifHashVals[8192];
+        #define GIFEMIT(code_) do { \
+            bitbuf |= (uint32_t)(code_) << bitcount; bitcount += codesize; \
             while (bitcount >= 8) { unsigned char byte_ = (unsigned char)bitbuf; buf_append(packedData, &byte_, 1); bitbuf >>= 8; bitcount -= 8; } \
         } while (0)
-        EMIT(256);
-        for (uint32_t i = 0; i < frames[f].w * frames[f].h; i++) {
-            const unsigned char *px = frames[f].rgba + i * 4;
-            EMIT(gif_index(px[0], px[1], px[2], px[3]));
-            EMIT(256);
+        #define GIFLOOKUP(prefix_, k_) ({ \
+            uint32_t h_ = (((uint32_t)(prefix_) << 8) | (unsigned)(k_)) * 2654435761u >> 19; \
+            int found_ = -1; \
+            while (gifHashKeys[h_] != 0) { \
+                if (gifHashKeys[h_] == (((prefix_) << 8) | (k_)) + 1) { found_ = gifHashVals[h_]; break; } \
+                h_ = (h_ + 1) & 8191; \
+            } \
+            found_; })
+        #define GIFINSERT(prefix_, k_, code_) do { \
+            uint32_t h_ = (((uint32_t)(prefix_) << 8) | (unsigned)(k_)) * 2654435761u >> 19; \
+            while (gifHashKeys[h_] != 0) h_ = (h_ + 1) & 8191; \
+            gifHashKeys[h_] = (((prefix_) << 8) | (k_)) + 1; gifHashVals[h_] = (code_); \
+        } while (0)
+        memset(gifHashKeys, 0, sizeof gifHashKeys);
+        GIFEMIT(clearCode);
+        if (npix == 0) {
+            GIFEMIT(eoiCode);
+        } else {
+            int w = indices[0];
+            for (uint32_t i = 1; i < npix; i++) {
+                int k = indices[i];
+                int found = GIFLOOKUP(w, k);
+                if (found >= 0) { w = found; continue; }
+                GIFEMIT(w);
+                if (nextcode < 4096) {
+                    GIFINSERT(w, k, nextcode); nextcode++;
+                    if (nextcode - 1 == (1 << codesize) && codesize < 12) codesize++;
+                } else {
+                    GIFEMIT(clearCode);
+                    memset(gifHashKeys, 0, sizeof gifHashKeys);
+                    nextcode = eoiCode + 1; codesize = mincode + 1;
+                }
+                w = k;
+            }
+            GIFEMIT(w);
+            GIFEMIT(eoiCode);
         }
-        EMIT(257);
         if (bitcount > 0) { unsigned char byte_ = (unsigned char)bitbuf; buf_append(packedData, &byte_, 1); }
-        #undef EMIT
+        #undef GIFEMIT
+        #undef GIFLOOKUP
+        #undef GIFINSERT
+        free(indices);
         const unsigned char *pd = CFDataGetBytePtr(packedData);
         CFIndex plen = CFDataGetLength(packedData);
         CFIndex off = 0;
@@ -735,7 +846,7 @@ static BOOL write_gif2(CFMutableDataRef out, gifframe *frames, int nframes, cons
 /* ---------- JPEG post-processing ---------- */
 static BOOL transform_jpeg(CFMutableDataRef out, CFDataRef in, uint32_t imgW, uint32_t imgH, BOOL hasDPI, int orientation, BOOL sRGB,
                            const f84exifextra *extra, const unsigned char *thumb, uint32_t thumbLen, CFDataRef xmpPacket,
-                           CFDataRef icc)
+                           CFDataRef icc, BOOL hasProps)
 {
     const unsigned char *p = CFDataGetBytePtr(in);
     CFIndex len = CFDataGetLength(in);
@@ -779,8 +890,9 @@ static BOOL transform_jpeg(CFMutableDataRef out, CFDataRef in, uint32_t imgW, ui
     }
     /* Host (F151): APP2 ICC_PROFILE for every profiled space except
        sRGB-named; sRGB/DeviceRGB JPEGs carry no APP2. */
+    CFMutableDataRef app2 = NULL;
     if (!sRGB && icc && CFDataGetLength(icc) > 0) {
-        /* APP2 ICC_PROFILE, split so each segment stays under 64 KiB. */
+        app2 = CFDataCreateMutable(NULL, 0);
         CFIndex total = CFDataGetLength(icc);
         int chunks = (int)((total + 65518) / 65519);
         if (chunks < 1) chunks = 1;
@@ -791,56 +903,90 @@ static BOOL transform_jpeg(CFMutableDataRef out, CFDataRef in, uint32_t imgW, ui
                 CFIndex n = total - off > 65519 ? 65519 : total - off;
                 uint32_t sl = (uint32_t)(2 + 14 + n);
                 unsigned char mh[4] = {0xFF, 0xE2, (unsigned char)(sl >> 8), (unsigned char)sl};
-                buf_append(app1, mh, 4);
-                buf_append(app1, "ICC_PROFILE\0", 12);
+                buf_append(app2, mh, 4);
+                buf_append(app2, "ICC_PROFILE\0", 12);
                 unsigned char seq[2] = {(unsigned char)(k + 1), (unsigned char)chunks};
-                buf_append(app1, seq, 2);
-                buf_append(app1, ip + off, n);
+                buf_append(app2, seq, 2);
+                buf_append(app2, ip + off, n);
             }
         }
     }
-    BOOL inserted = NO;
-    buf_append(out, p, 2); /* SOI */
-    CFIndex i = 2;
-    while (i + 4 <= len) {
+    /* Host: APP13 Photoshop IRB is present iff the image properties
+       dictionary was non-empty (Docs/compat/F153.md). */
+    static const unsigned char kApp13Payload[54] = {
+        0x50,0x68,0x6f,0x74,0x6f,0x73,0x68,0x6f,0x70,0x20,0x33,0x2e,0x30,0x00,
+        0x38,0x42,0x49,0x4d,0x04,0x04,0x00,0x00,0x00,0x00,0x00,0x00,
+        0x38,0x42,0x49,0x4d,0x04,0x25,0x00,0x00,0x00,0x00,0x00,0x10,
+        0xd4,0x1d,0x8c,0xd9,0x8f,0x00,0xb2,0x04,0xe9,0x80,0x09,0x98,0xec,0xf8,0x42,0x7e
+    };
+    /* Host segment order: APP0, APP1, APP13, APP2, APP14, SOF, DHT,
+       DQT, DRI, scan. The libjpeg output is reordered into it. */
+    CFIndex segOff[64]; uint32_t segLen[64]; unsigned char segMark[64]; int nseg = 0;
+    CFIndex scanStart = len;
+    for (CFIndex i = 2; i + 4 <= len && nseg < 64; ) {
         if (p[i] != 0xFF) break;
         unsigned char m = p[i + 1];
-        if (m == 0xDA) { /* scan data: copy the rest verbatim */
-            if (!inserted) { buf_append(out, CFDataGetBytePtr(app1), CFDataGetLength(app1)); inserted = YES; }
-            buf_append(out, p + i, len - i);
-            CFRelease(app1);
-            return YES;
-        }
-        if (m == 0x01 || (m >= 0xD0 && m <= 0xD8)) { buf_append(out, p + i, 2); i += 2; continue; }
+        if (m == 0xDA) { scanStart = i; break; }
+        if (m == 0x01 || (m >= 0xD0 && m <= 0xD8)) { i += 2; continue; }
         uint32_t sl = (p[i + 2] << 8) | p[i + 3];
         if (sl < 2 || i + 2 + sl > len) break;
-        /* copy segment, patching JFIF density when no DPI was requested */
-        if (m == 0xE0 && !hasDPI && sl >= 13 && !memcmp(p + i + 4, "JFIF\0", 5)) {
-            CFMutableDataRef tmp = CFDataCreateMutable(NULL, 0);
-            buf_append(tmp, p + i, sl + 2);
-            unsigned char *tp = (unsigned char *)CFDataGetMutableBytePtr(tmp);
-            /* APP0 payload offsets: "JFIF\0" ver(2) unit(1) xdens(2) ydens(2) */
-            if (extra && extra->hasJFIF) {
-                tp[4 + 5 + 2] = (unsigned char)extra->jfifUnit;
-                tp[4 + 5 + 3] = (unsigned char)(extra->jfifX >> 8); tp[4 + 5 + 4] = (unsigned char)extra->jfifX;
-                tp[4 + 5 + 5] = (unsigned char)(extra->jfifY >> 8); tp[4 + 5 + 6] = (unsigned char)extra->jfifY;
-            } else {
-                tp[4 + 5 + 2] = 0;
-                tp[4 + 5 + 3] = 0; tp[4 + 5 + 4] = 72;
-                tp[4 + 5 + 5] = 0; tp[4 + 5 + 6] = 72;
-            }
-            buf_append(out, CFDataGetBytePtr(tmp), CFDataGetLength(tmp));
-            CFRelease(tmp);
-            if (!inserted) { buf_append(out, CFDataGetBytePtr(app1), CFDataGetLength(app1)); inserted = YES; }
-        } else {
-            buf_append(out, p + i, sl + 2);
-            if (m == 0xE0 && !inserted) { buf_append(out, CFDataGetBytePtr(app1), CFDataGetLength(app1)); inserted = YES; }
-        }
+        segOff[nseg] = i; segLen[nseg] = sl + 2; segMark[nseg] = m; nseg++;
         i += 2 + sl;
     }
-    if (!inserted && len > 2) buf_append(out, CFDataGetBytePtr(app1), CFDataGetLength(app1));
-    if (i < len) buf_append(out, p + i, len - i);
+    buf_append(out, p, 2); /* SOI */
+    for (int pass = 0; pass < 10; pass++) {
+        if (pass == 0) { /* APP0 with JFIF density patch */
+            for (int k = 0; k < nseg; k++) if (segMark[k] == 0xE0) {
+                if (!hasDPI && segLen[k] >= 15 && !memcmp(p + segOff[k] + 4, "JFIF\0", 5)) {
+                    CFMutableDataRef tmp = CFDataCreateMutable(NULL, 0);
+                    buf_append(tmp, p + segOff[k], segLen[k]);
+                    unsigned char *tp = (unsigned char *)CFDataGetMutableBytePtr(tmp);
+                    if (extra && extra->hasJFIF) {
+                        tp[4 + 5 + 2] = (unsigned char)extra->jfifUnit;
+                        tp[4 + 5 + 3] = (unsigned char)(extra->jfifX >> 8); tp[4 + 5 + 4] = (unsigned char)extra->jfifX;
+                        tp[4 + 5 + 5] = (unsigned char)(extra->jfifY >> 8); tp[4 + 5 + 6] = (unsigned char)extra->jfifY;
+                    } else {
+                        tp[4 + 5 + 2] = 0;
+                        tp[4 + 5 + 3] = 0; tp[4 + 5 + 4] = 72;
+                        tp[4 + 5 + 5] = 0; tp[4 + 5 + 6] = 72;
+                    }
+                    buf_append(out, CFDataGetBytePtr(tmp), CFDataGetLength(tmp));
+                    CFRelease(tmp);
+                } else {
+                    buf_append(out, p + segOff[k], segLen[k]);
+                }
+                break;
+            }
+        } else if (pass == 1) {
+            buf_append(out, CFDataGetBytePtr(app1), CFDataGetLength(app1));
+        } else if (pass == 2) {
+            if (hasProps) {
+                unsigned char mh[4] = {0xFF, 0xED, 0, 56};
+                buf_append(out, mh, 4);
+                buf_append(out, kApp13Payload, sizeof kApp13Payload);
+            }
+        } else if (pass == 3) {
+            if (app2) buf_append(out, CFDataGetBytePtr(app2), CFDataGetLength(app2));
+        } else {
+            unsigned char want;
+            if (pass == 4) want = 0xEE;       /* APP14 Adobe */
+            else if (pass == 5) want = 0xC0;  /* SOF */
+            else if (pass == 6) want = 0xC4;  /* DHT */
+            else if (pass == 7) want = 0xDB;  /* DQT */
+            else if (pass == 8) want = 0xDD;  /* DRI */
+            else want = 0xFF;                 /* anything else, in input order */
+            for (int k = 0; k < nseg; k++) {
+                unsigned char mk = segMark[k];
+                BOOL match = (pass < 9) ? (mk == want)
+                    : (mk != 0xE0 && mk != 0xEE && mk != 0xC0 && mk != 0xC4 && mk != 0xDB && mk != 0xDD);
+                if (match) buf_append(out, p + segOff[k], segLen[k]);
+            }
+        }
+    }
+    if (scanStart < len) buf_append(out, p + scanStart, len - scanStart);
+    else if (nseg == 0 && len > 2) buf_append(out, p + 2, len - 2);
     CFRelease(app1);
+    if (app2) CFRelease(app2);
     return YES;
 }
 
@@ -856,6 +1002,7 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
     BOOL hasExtra;
     BOOL share;
     BOOL srgb;
+    BOOL csTag;
     CFDataRef icc;
     CFStringRef csName;
     double dpiXpts, dpiYpts;
@@ -887,6 +1034,7 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
     NSMutableArray *_gifFramesData; /* CFData RGBA per frame */
     NSMutableArray *_gifFramesDims; /* NSNumber pair packed */
     NSMutableArray *_gifFramesAlpha; /* NSNumber BOOL: frame source had alpha */
+    NSMutableArray *_gifFramesGray; /* NSNumber BOOL: frame source is gray */
     NSMutableArray *_gifDelays;     /* NSNumber cs per GIF frame */
     NSMutableArray *_pngFrames;     /* _F84PixFrame per PNG frame */
     CFStringRef _uti;
@@ -895,6 +1043,7 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
     CFDictionaryRef _setProps;
     BOOL _finalized;
     BOOL _jpegHasDPI;
+    BOOL _jpegHasProps;
     BOOL _jpegSRGB;
     int _jpegOrientation;
     int _added;
@@ -921,6 +1070,7 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
     [_gifFramesData release];
     [_gifFramesDims release];
     [_gifFramesAlpha release];
+    [_gifFramesGray release];
     [_gifDelays release];
     [_pngFrames release];
     if (_uti) CFRelease(_uti);
@@ -1000,6 +1150,7 @@ static _F29ImageDestination *new_dest(int mode, int sinkKind, CFTypeRef sink, CF
         self->_gifFramesData = [[NSMutableArray alloc] init];
         self->_gifFramesDims = [[NSMutableArray alloc] init];
         self->_gifFramesAlpha = [[NSMutableArray alloc] init];
+        self->_gifFramesGray = [[NSMutableArray alloc] init];
         self->_gifDelays = [[NSMutableArray alloc] init];
     }
     return self;
@@ -1292,15 +1443,38 @@ static int f84_extra_from_metadata(CGImageMetadataRef metadata, f84exifextra *ex
     return orient;
 }
 
+/* Properties dictionaries from callers may use pointer-identity key
+   callbacks, so a freshly created equal string misses with
+   CFDictionaryGetValue; fall back to CFEqual over the keys. */
+static CFTypeRef dict_get_equal(CFDictionaryRef d, CFStringRef key)
+{
+    if (!d || !key) return NULL;
+    CFTypeRef v = CFDictionaryGetValue(d, key);
+    if (v) return v;
+    CFIndex n = CFDictionaryGetCount(d);
+    if (n <= 0 || n > 4096) return NULL;
+    const void **keys = malloc(sizeof(void *) * n);
+    if (!keys) return NULL;
+    CFDictionaryGetKeysAndValues(d, keys, NULL);
+    CFTypeRef found = NULL;
+    for (CFIndex i = 0; i < n; i++)
+        if (keys[i] && CFGetTypeID(keys[i]) == CFStringGetTypeID() && CFEqual(keys[i], key)) {
+            found = CFDictionaryGetValue(d, keys[i]);
+            break;
+        }
+    free(keys);
+    return found;
+}
+
 static double f84_subdict_delay(CFDictionaryRef props, const char *dictName)
 {
     if (!props) return -1;
     CFStringRef dk = CFStringCreateWithCString(NULL, dictName, kCFStringEncodingUTF8);
-    CFDictionaryRef sub = dk ? (CFDictionaryRef)CFDictionaryGetValue(props, dk) : NULL;
+    CFDictionaryRef sub = dk ? (CFDictionaryRef)dict_get_equal(props, dk) : NULL;
     if (dk) CFRelease(dk);
-    if (!sub) return -1;
-    CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(sub, CFSTR("UnclampedDelayTime"));
-    if (!n) n = (CFNumberRef)CFDictionaryGetValue(sub, CFSTR("DelayTime"));
+    if (!sub || CFGetTypeID(sub) != CFDictionaryGetTypeID()) return -1;
+    CFNumberRef n = (CFNumberRef)dict_get_equal(sub, CFSTR("UnclampedDelayTime"));
+    if (!n) n = (CFNumberRef)dict_get_equal(sub, CFSTR("DelayTime"));
     double v = -1;
     if (n) CFNumberGetValue(n, kCFNumberDoubleType, &v);
     return v;
@@ -1365,6 +1539,12 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
         fr->pd = pd;
         fr->props = props ? (CFDictionaryRef)CFRetain(props) : NULL;
         fr->srgb = color_space_is_srgb(CGImageGetColorSpace(img));
+        /* Host: a CMYK/Lab source is converted to sRGB for PNG, so the EXIF
+           IFD carries ColorSpace=sRGB (A001) even with no iCCP. */
+        {
+            CGColorSpaceModel m = CGImageGetColorSpace(img) ? CGColorSpaceGetModel(CGImageGetColorSpace(img)) : kCGColorSpaceModelUnknown;
+            fr->csTag = (m == kCGColorSpaceModelCMYK || m == kCGColorSpaceModelLab);
+        }
         /* Host: CMYK images are converted for PNG and carry an sRGB
            chunk, never the CMYK profile as iCCP. */
         if (CGImageGetColorSpace(img) && CGColorSpaceGetModel(CGImageGetColorSpace(img)) != kCGColorSpaceModelCMYK)
@@ -1382,6 +1562,7 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
         w->_jpegSRGB = color_space_is_srgb(CGImageGetColorSpace(img));
         if (w->_jpegICC) { CFRelease(w->_jpegICC); w->_jpegICC = NULL; }
         if (CGImageGetColorSpace(img)) w->_jpegICC = CGColorSpaceCopyICCData(CGImageGetColorSpace(img));
+        w->_jpegHasProps = (props != NULL && CFGetTypeID(props) == CFDictionaryGetTypeID() && CFDictionaryGetCount(props) > 0);
         w->_jpegOrientation = metaOrientation > 0 ? metaOrientation : orientation_from_props(props, w);
         if (metaExtra) { w->_jpegExtra = *metaExtra; w->_jpegHasExtra = YES; }
         else { f84_extra_from_props(props, &w->_jpegExtra); w->_jpegHasExtra = w->_jpegExtra.hasDTO; }
@@ -1435,7 +1616,14 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
         if (!w->_firstW) { w->_firstW = pd.w; w->_firstH = pd.h; }
         [w->_gifFramesData addObject:(NSData *)rgba];
         [w->_gifFramesDims addObject:[NSNumber numberWithUnsignedLongLong:((unsigned long long)pd.w << 32) | pd.h]];
-        [w->_gifFramesAlpha addObject:[NSNumber numberWithBool:(pd.ctype == 4 || pd.ctype == 6)]];
+        {
+            CGBitmapInfo gbi = CGImageGetBitmapInfo(gimg);
+            CGImageAlphaInfo gai = (CGImageAlphaInfo)(gbi & kCGBitmapAlphaInfoMask);
+            BOOL srcAlpha = (gai == kCGImageAlphaPremultipliedLast || gai == kCGImageAlphaPremultipliedFirst ||
+                             gai == kCGImageAlphaLast || gai == kCGImageAlphaFirst);
+            [w->_gifFramesAlpha addObject:[NSNumber numberWithBool:srcAlpha]];
+        }
+        [w->_gifFramesGray addObject:[NSNumber numberWithBool:(pd.ctype == 0 || pd.ctype == 4)]];
         double dsec = f84_subdict_delay(props, "{GIF}");
         uint16_t cs = dsec > 0 ? (uint16_t)lround(dsec * 100.0) : 0;
         [w->_gifDelays addObject:[NSNumber numberWithUnsignedShort:cs]];
@@ -1549,7 +1737,7 @@ static BOOL write_apng(CFMutableDataRef out, NSArray *frames, int plays)
     {
         CFMutableDataRef exif = CFDataCreateMutable(NULL, 0);
         build_exif2(exif, im->w, im->h, (uint32_t)lround(first->dpiXpts), (uint32_t)lround(first->dpiYpts),
-                    first->srgb, first->orientation, first->hasExtra ? &first->extra : NULL, NULL, 0, NO);
+                    first->srgb || first->csTag, first->orientation, first->hasExtra ? &first->extra : NULL, NULL, 0, NO);
         append_chunk(out, "eXIf", CFDataGetBytePtr(exif), (uint32_t)CFDataGetLength(exif));
         CFRelease(exif);
     }
@@ -1620,15 +1808,15 @@ bool CGImageDestinationFinalize(CGImageDestinationRef dst)
         if ([w->_pngFrames count] == 1) {
             _F84PixFrame *fr = [w->_pngFrames objectAtIndex:0];
             ok = write_png_ex(out, &fr->pd, (uint32_t)lround(fr->dpiXpts), (uint32_t)lround(fr->dpiYpts),
-                              fr->srgb, fr->orientation, fr->hasExtra ? &fr->extra : NULL, fr->share, fr->icc, fr->csName);
+                              fr->srgb, fr->csTag, fr->orientation, fr->hasExtra ? &fr->extra : NULL, fr->share, fr->icc, fr->csName);
         } else if ([w->_pngFrames count] > 1) {
             int plays = 0;
             if (w->_setProps) {
                 double dv = f84_subdict_delay(w->_setProps, "{PNG}");
                 (void)dv;
-                CFDictionaryRef pg = (CFDictionaryRef)CFDictionaryGetValue(w->_setProps, CFSTR("{PNG}"));
-                if (pg) {
-                    CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(pg, CFSTR("LoopCount"));
+                CFDictionaryRef pg = (CFDictionaryRef)dict_get_equal(w->_setProps, CFSTR("{PNG}"));
+                if (pg && CFGetTypeID(pg) == CFDictionaryGetTypeID()) {
+                    CFNumberRef n = (CFNumberRef)dict_get_equal(pg, CFSTR("LoopCount"));
                     if (n) { int v = 0; CFNumberGetValue(n, kCFNumberIntType, &v); plays = v; }
                 }
             }
@@ -1647,7 +1835,7 @@ bool CGImageDestinationFinalize(CGImageDestinationRef dst)
             thumbLen = (uint32_t)CFDataGetLength(w->_thumbData);
         }
         if (transform_jpeg(out, w->_temp, w->_firstW, w->_firstH, hasDPI, w->_jpegOrientation, w->_jpegSRGB,
-                           w->_jpegHasExtra ? &w->_jpegExtra : NULL, thumb, thumbLen, w->_jpegXMP, w->_jpegICC)) {
+                           w->_jpegHasExtra ? &w->_jpegExtra : NULL, thumb, thumbLen, w->_jpegXMP, w->_jpegICC, w->_jpegHasProps)) {
             ok = [w sinkPut:out];
         } else ok = NO;
         CFRelease(out);
@@ -1667,6 +1855,7 @@ bool CGImageDestinationFinalize(CGImageDestinationRef dst)
                 frames[i].h = (uint32_t)packed;
                 frames[i].rgba = (unsigned char *)[d bytes];
                 frames[i].hasAlpha = (i < (int)[w->_gifFramesAlpha count]) ? [[w->_gifFramesAlpha objectAtIndex:i] boolValue] : NO;
+                frames[i].isGray = (w->_gifFramesGray && i < (int)[w->_gifFramesGray count]) ? [[w->_gifFramesGray objectAtIndex:i] boolValue] : NO;
                 if (i == 0) { canvasW = frames[i].w; canvasH = frames[i].h; }
                 if (w->_gifDelays && i < (int)[w->_gifDelays count])
                     delays[i] = (uint16_t)[[w->_gifDelays objectAtIndex:i] unsignedShortValue];
@@ -1683,9 +1872,9 @@ bool CGImageDestinationFinalize(CGImageDestinationRef dst)
             }
             int loopPlays = -1;
             if (w->_setProps) {
-                CFDictionaryRef gg = (CFDictionaryRef)CFDictionaryGetValue(w->_setProps, CFSTR("{GIF}"));
-                if (gg) {
-                    CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(gg, CFSTR("LoopCount"));
+                CFDictionaryRef gg = (CFDictionaryRef)dict_get_equal(w->_setProps, CFSTR("{GIF}"));
+                if (gg && CFGetTypeID(gg) == CFDictionaryGetTypeID()) {
+                    CFNumberRef n = (CFNumberRef)dict_get_equal(gg, CFSTR("LoopCount"));
                     if (n) { int v = -1; CFNumberGetValue(n, kCFNumberIntType, &v); loopPlays = v; }
                 }
             }
