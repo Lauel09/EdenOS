@@ -1,6 +1,34 @@
 # libsystem_info - rolling compat notes
 
-- C281 (189 host-pinned lines, PASS) is the latest; C272 (327) came before
+- C289 (298 host-pinned lines, PASS) is the latest; C281 (189) came before.
+- C289 probe tools/tests/C289-infoprobe.c, harness tools/tests/C289-build.sh,
+  golden tools/tests/C289-infoprobe.host.txt (two identical host runs, sha
+  3d985dd4), --check-host PASS 298. SYSROOT build/sysroot-C289.
+- C289 guest: req-run warm PASS (BULKTEST3 2026-12-17 04:22/04:23):
+  C289-CHECK PASS 298, probe overlaid, no library change
+  (libsystem_info.dylib baseline 29cb8225). r1 had 4 environment diffs
+  (self uid/gid, host nogroup -1, /etc/services order), fixed in the probe.
+- C289 families on top of C281: A EAI_* matrix, B _r export presence +
+  grgid_r/pwnam_r edges, C pwent/grent iteration, D getgrouplist, E
+  user_from_uid/group_from_gid + cache stability, F if_nameindex, G inet_*
+  edges, H hstrerror/herror, I dn_expand malformed, J res_mkquery/res_nopt/
+  ns_initparse, K hosts/services/protocols, L ether_* errors, M uuid edges.
+- Host-pinned facts worth keeping: user_from_uid/group_from_gid cache known
+  ids (same pointer; survives other lookups) and use one shared numeric
+  buffer for unknown ids, NULL when nouser/nogroup is non-zero; getpwnam_r/
+  getgrgid_r return ERANGE for bufsize 0 and 1; getgrouplist with ngroups 0
+  returns 0; getservbyname(name, NULL) returns the first /etc/services match
+  so its proto depends on file order; inet_pton(AF_INET) accepts leading
+  zeros and (AF_INET6) a %scope suffix; inet_neta(0x7f000001) is "127.1";
+  inet_net_pton(AF_INET6, "2001:db8::/32") fails ENOENT while "::1" is 128;
+  dn_expand rejects forward pointers and 256-byte names (EMSGSIZE); res_nopt
+  needs 11 bytes; uuid_parse needs exact hyphenated length (no braces).
+- initgroups cannot be host-pinned unprivileged (always EPERM on the host,
+  succeeds in the root guest), so it is not in the probe; gethostent_r and
+  the other netdb _r variants are not exported by host libsystem_info (the
+  probe pins that presence bit instead).
+
+- C281 (189 host-pinned lines, PASS) came before; C272 (327) came before
   it, C267 (191), C263 (223), C258 (248), C254 (222), C250 (199), C143 (115).
 - C281 probe tools/tests/C281-infoprobe.c, harness tools/tests/C281-build.sh,
   golden tools/tests/C281-infoprobe.host.txt (two identical host runs, sha

@@ -1,0 +1,298 @@
+A0badfam rc=5 n=-1
+A1badsocktype rc=12 n=-1
+A2badproto rc=12 n=-1
+A3numhost-name rc=8 n=-1
+A4numhost-num rc=0 n=2
+A5numserv-name rc=8 n=-1
+A6numserv-num rc=0 n=1
+A7badsvc rc=8 n=-1
+A8svc-overflow rc=8 n=-1
+A9svc-neg rc=8 n=-1
+A10svc-empty rc=0 n=1
+A11raw-ssh rc=0 n=2
+A12stream-udp rc=12 n=-1
+A13bad-node rc=8 n=-1
+A14empty-node rc=0 n=1
+A15null-node rc=0 n=1
+A16v6-node-v4fam rc=8 n=-1
+A17canon-num rc=0 n=1
+A18bad-flag rc=0 n=1
+A19v6-numhost rc=0 n=2
+A20pass-numhost rc=0 n=2
+A21proto-icmp rc=0 n=1
+A22fam-unix rc=5 n=-1
+A23serv0 rc=0 n=2
+N0badfam rc=0 host=127.0.0.1 serv=80
+N1fam200 rc=5 host=- serv=-
+N2salen0 rc=0 host=127.0.0.1 serv=http
+N3host-short rc=14 host=- serv=-
+N4serv-short rc=14 host=- serv=-
+N5bad-flag rc=0 host=localhost serv=http
+N6namereqd rc=0 host=localhost serv=80
+N7unix rc=5 host=- serv=-
+B0sym gethostent_r=0
+B1sym getnetent_r=0
+B2sym getprotoent_r=0
+B3sym getservent_r=0
+B4sym getpwent_r=0
+B5sym getgrent_r=0
+B6sym ether_aton_r=0
+B7sym ether_ntoa_r=0
+B10grgid-r-ok g=0 sz=1024 rc=0 out=1 errno=0
+B11grgid-r-short g=0 sz=1 rc=34 out=0 errno=0
+B12grgid-r-zero g=0 sz=0 rc=34 out=0 errno=0
+B13grgid-r-unknown g=4000000000 sz=1024 rc=0 out=0 errno=0
+B14grgid-r-64 g=0 sz=64 rc=0 out=1 errno=0
+B20pwnam-r-root sz=1024 rc=0 out=1 errno=0
+B21pwnam-r-short sz=1 rc=34 out=0 errno=0
+B22pwnam-r-zero sz=0 rc=34 out=0 errno=0
+B23pwnam-r-unknown sz=1024 rc=0 out=0 errno=0
+B24pwnam-r-empty sz=1024 rc=0 out=0 errno=0
+C0pwent-repeat n_eq=1 h_eq=1 nonempty=1
+C1pwent-after-end eq=1
+C2pwent-setpwent-reset same=1
+C3pwent-getpwuid-interleave same=1
+C4pwuid0 ok=1 uid=0 roundtrip=1
+C5pwuid-self ok=1 uid_eq=1
+C6grgid0 ok=1 gid=0 roundtrip=1
+C7grgid-self ok=1 gid_eq=1
+C8pwnam-unknown null=1 errno=0
+C9pwnam-empty null=1 errno=0
+C10pwnam-long null=1
+C11pwuid-unknown null=1
+C12grnam-unknown null=1
+C13grgid-unknown null=1
+C20grent-repeat n_eq=1 h_eq=1 nonempty=1
+C21grent-after-end eq=1
+C22grent-setgrent-reset same=1
+C23grent-getgrgid-interleave same=1
+D0root-64 rc=0 npos=1 first=0 hasbase=1
+D1root-1 rc=-1 npos=1 first=-99999 hasbase=1
+D2root-0 rc=0 npos=0 first=-99999 hasbase=0
+D3nobody-64 rc=0 npos=1 first=-2 hasbase=1
+D4unknown-64 rc=0 npos=1 first=0 hasbase=1
+D5root-base20 rc=0 npos=1 first=20 hasbase=1
+E0root u=0 nu=0 s=root rep=1
+E1root-nouser u=0 nu=1 s=root rep=1
+E2self ok=1 eq=1
+E3unknown u=4000000000 nu=0 s=4000000000 rep=1
+E4unknown-nouser u=4000000000 nu=1 s=- rep=0
+E5max u=4294967295 nu=0 s=4294967295 rep=1
+E6max-nouser u=4294967295 nu=1 s=- rep=0
+E10root g=0 nu=0 s=wheel rep=1
+E11root-nogroup g=0 nu=1 s=wheel rep=1
+E12self ok=1 eq=1
+E13unknown g=4000000000 nu=0 s=4000000000 rep=1
+E14unknown-nogroup g=4000000000 nu=1 s=- rep=0
+E20cache-after-iter eq=1
+E30cache-pw other=1 stable=1
+E31cache-gr other=1 stable=1
+F0nameindex nonempty=1 asc=1 roundtrip=1 repeat=1
+G0p4-zero s=0.0.0.0 rc=1 a=00000000 errno=0
+G1p4-max s=255.255.255.255 rc=1 a=ffffffff errno=0
+G2p4-five s=1.2.3.4.5 rc=0 a=- errno=0
+G3p4-three s=1.2.3 rc=0 a=- errno=0
+G4p4-lead0 s=01.2.3.4 rc=1 a=01020304 errno=0
+G5p4-tail0 s=1.2.3.04 rc=1 a=01020304 errno=0
+G6p4-256 s=1.2.3.256 rc=0 a=- errno=0
+G7p4-neg s=1.2.3.-1 rc=0 a=- errno=0
+G8p4-space s=\x201.2.3.4 rc=0 a=- errno=0
+G9p4-trailspace s=1.2.3.4\x20 rc=0 a=- errno=0
+G10p4-hex s=0x7f.0.0.1 rc=0 a=- errno=0
+G11p4-short s=127.1 rc=0 a=- errno=0
+G12p4-empty s= rc=0 a=- errno=0
+G13p4-plus s=+1.2.3.4 rc=0 a=- errno=0
+G14p4-4digit s=1000.2.3.4 rc=0 a=- errno=0
+G20p6-any s=:: rc=1 a=00000000000000000000000000000000 errno=0
+G21p6-lo s=::1 rc=1 a=00000000000000000000000000000001 errno=0
+G22p6-front s=1:: rc=1 a=00010000000000000000000000000000 errno=0
+G23p6-mapped s=::ffff:1.2.3.4 rc=1 a=00000000000000000000ffff01020304 errno=0
+G24p6-full s=1:2:3:4:5:6:7:8 rc=1 a=00010002000300040005000600070008 errno=0
+G25p6-nine s=1:2:3:4:5:6:7:8:9 rc=0 a=- errno=0
+G26p6-double s=1::2::3 rc=0 a=- errno=0
+G27p6-triple s=::: rc=0 a=- errno=0
+G28p6-scope s=::1%lo0 rc=1 a=00000000000000000000000000000001 errno=0
+G29p6-trail s=::1x rc=0 a=- errno=0
+G30p6-upper s=ABCD::EF rc=1 a=abcd00000000000000000000000000ef errno=0
+G31p6-badv4 s=::ffff:1.2.3.04.5 rc=0 a=- errno=0
+G32p6-5digit s=12345:: rc=0 a=- errno=0
+G33p6-empty s= rc=0 a=- errno=0
+G40p-badfam af=12345 rc=-1 errno=47
+G41p-unix af=1 rc=-1 errno=47
+G50n4-lo sz=64 rc=1 s=127.0.0.1 errno=0
+G51n4-exact sz=10 rc=1 s=127.0.0.1 errno=0
+G52n4-short sz=9 rc=0 s=- errno=28
+G53n4-zero sz=64 rc=1 s=0.0.0.0 errno=0
+G55n6-lo sz=64 rc=1 s=::1 errno=0
+G56n6-exact sz=4 rc=1 s=::1 errno=0
+G57n6-short sz=3 rc=0 s=- errno=28
+G58n6-mapped sz=64 rc=1 s=::ffff:1.2.3.4 errno=0
+G60n-badfam af=12345 rc=0 errno=47
+G61n-unix af=1 rc=0 errno=47
+G70a-dot s=1.2.3.4 rc=1 a=01020304 errno=0
+G71a-short s=127.1 rc=1 a=7f000001 errno=0
+G72a-hex s=0x7f.1 rc=1 a=7f000001 errno=0
+G73a-five s=1.2.3.4.5 rc=0 a=- errno=0
+G74a-space s=\x201.2.3.4 rc=0 a=- errno=0
+G75a-256 s=1.2.3.256 rc=0 a=- errno=0
+G76a-empty s= rc=0 a=- errno=0
+G77a-hexmax s=0xffffffff rc=1 a=ffffffff errno=0
+G78a-dec-max s=4294967295 rc=1 a=ffffffff errno=0
+G79a-dec-over s=4294967296 rc=1 a=00000000 errno=0
+G80a-oct s=0377.0.0.1 rc=1 a=ff000001 errno=0
+G85addr-dot s=1.2.3.4 v=0x04030201 none=0 errno=0
+G86addr-short s=127.1 v=0x0100007f none=0 errno=0
+G87addr-bad s=1.2.3.256 v=0xffffffff none=1 errno=0
+G88addr-empty s= v=0xffffffff none=1 errno=0
+G89addr-space s=\x201.2.3.4 v=0xffffffff none=1 errno=0
+G90net-short s=127.1 v=0x00007f01 errno=0
+G91net-hex s=0x10 v=0x00000010 errno=0
+G92net-dot s=1.2.3.4 v=0x01020304 errno=0
+G93net-five s=1.2.3.4.5 v=0xffffffff errno=0
+G94net-three s=1.2.3 v=0x00010203 errno=0
+G95net-space s=\x201 v=0xffffffff errno=0
+G96net-256 s=256.1 v=0xffffffff errno=0
+G100mkn-lo addr=127.0.0.1 lnaof=0x1 netof=0x7f
+G101mkn-a addr=10.1.2.3 lnaof=0x10203 netof=0xa
+G102mkn-b addr=172.16.5.4 lnaof=0x504 netof=0xac10
+G103mkn-c addr=192.168.1.2 lnaof=0x2 netof=0xc0a801
+G104mkn-zero addr=0.0.0.0 lnaof=0x0 netof=0x0
+G105mkn-max addr=0.255.255.255 lnaof=0xffffff netof=0x0
+G110neta-lo sz=64 rc=1 s=127.1 errno=0
+G111neta-exact sz=10 rc=1 s=127.1 errno=0
+G112neta-short sz=9 rc=1 s=127.1 errno=0
+G113neta-zero sz=64 rc=1 s=0.0.0.0 errno=0
+G114neta-ff sz=64 rc=1 s=255 errno=0
+G115neta-max sz=64 rc=1 s=255.255.255.255 errno=0
+G120netpt-3 s=192.168.1 rc=24 b=c0a801 errno=0
+G121netpt-24 s=192.168.1.0/24 rc=24 b=c0a801 errno=0
+G122netpt-8 s=10/8 rc=8 b=0a errno=0
+G123netpt-33 s=10.1.2.3/33 rc=-1 b=- errno=2
+G124netpt-bad s=1.2.3.4.5 rc=-1 b=- errno=40
+G125netpt-short s=192.168.1.0 rc=-1 b=- errno=40
+G126netpt-v6 s=2001:db8::/32 rc=-1 b=- errno=2
+G127netpt-v6full s=::1 rc=128 b=00000000000000000000000000000001 errno=0
+G130netnt-24 bits=24 sz=64 rc=1 s=192.168.1/24 errno=0
+G131netnt-16 bits=16 sz=64 rc=1 s=192.168/16 errno=0
+G132netnt-32 bits=32 sz=64 rc=1 s=192.168.1.0/32 errno=0
+G133netnt-0 bits=0 sz=64 rc=1 s=0/0 errno=0
+G134netnt-short bits=24 sz=9 rc=0 s=- errno=40
+G135netnt-v6 bits=32 sz=64 rc=1 s=2001:db8/32 errno=0
+G136netnt-v6-128 bits=128 sz=64 rc=1 s=2001:db8::/128 errno=0
+H0code-2 Resolver\x20internal\x20error
+H0code-1 Resolver\x20internal\x20error
+H0code0 Resolver\x20Error\x200\x20(no\x20error)
+H0code1 Unknown\x20host
+H0code2 Host\x20name\x20lookup\x20failure
+H0code3 Unknown\x20server\x20error
+H0code4 No\x20address\x20associated\x20with\x20name
+H0code5 Unknown\x20resolver\x20error
+H0code6 Unknown\x20resolver\x20error
+H0code7 Unknown\x20resolver\x20error
+H0code8 Unknown\x20resolver\x20error
+H0code42 Unknown\x20resolver\x20error
+H0code1000 Unknown\x20resolver\x20error
+H11-pfx
+pfx: Unknown host
+H13-empty
+Unknown server error
+H13-null
+Unknown server error
+H177-pfx
+x: Unknown resolver error
+I0basic rc=17 s=www.example.com
+I1exact rc=17 s=www.example.com
+I2short rc=-1 errno=40
+I3one rc=-1 errno=40
+I4trunc rc=-1 errno=40
+I5trunc2 rc=-1 errno=40
+I6empty rc=-1 errno=40
+I7root rc=1 s=
+I8root-garbage rc=1 s=
+I9self-loop rc=-1 errno=40
+I10chain rc=2 s=a
+I11forward rc=-1 errno=40
+I12far-pointer rc=-1 errno=40
+I13ext40 rc=-1 errno=40
+I14ext80 rc=-1 errno=40
+I15binary rc=4 s=\x5c001\x5c002
+I16offset4 rc=13 s=example.com
+I17comp-lab rc=4 s=a.b
+I18short-a rc=3 s=a
+I19name255 rc=255 s=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+I20name256 rc=-1 errno=40
+J0q-a len=29 b=000001000001000000000000076578616d706c6503636f6d0000010001
+J1q-a-norec len=29 b=000000000001000000000000076578616d706c6503636f6d0000010001
+J2q-aaaa len=29 b=000001000001000000000000076578616d706c6503636f6d00001c0001
+J3q-ptr len=40 b=0000010000010000000000000131013001300331323707696e2d61646472046172706100000c0001
+J4q-root len=17 b=0000010000010000000000000000010001
+J5q-255 len=-1 errno=40
+J6q-256 len=-1 errno=40
+J7q-notify len=29 b=000021000001000000000000076578616d706c6503636f6d0000010001
+J10opt-11 rc=1 len=40 tail=0000290000000000000000
+J11opt-10 rc=-1 errno=0
+J12opt-0 rc=-1 errno=0
+J20good rc=0 id=4660 qr=1 aa=0 tc=0 rd=1 ra=1 ad=0 cd=0 qd=1 an=1 ns=0 ar=0 size=45
+J21len11 rc=-1 errno=40
+J22len12 rc=-1 errno=40
+J23trunc-q rc=-1 errno=40
+J24loop-q rc=0 id=4660 qr=1 aa=0 tc=0 rd=1 ra=1 ad=0 cd=0 qd=1 an=0 ns=0 ar=0 size=18
+J25bad-rdlen rc=-1 errno=40
+J26empty rc=-1 errno=40
+J27extra-byte rc=-1 errno=40
+J30parse rc=0
+J31skip-qd rc=17
+J32ans rc=0 name=example.com type=1 class=1 ttl=60 rdlen=4 rdata=01020304
+J33ans-oob rc=-1 errno=19
+K0host-lh4 fam=2 rc=1 hn=localhost ht=2 n=1 a0=127.0.0.1 he=0
+K1host-lh6 fam=30 rc=1 hn=localhost ht=30 n=1 a0=::1 he=0
+K10serv-ssh-tcp found=1 name=ssh port=22 proto=tcp
+K11serv-ssh-any found=1 name=ssh port=22 proto=-
+K12serv-domain-udp found=1 name=domain port=53 proto=udp
+K13serv-http-tcp found=1 name=http port=80 proto=tcp
+K14serv-SSH found=0 name=- port=-1 proto=-
+K16serv-unknown found=0 name=- port=-1 proto=-
+K17serv-port22-tcp found=1 name=ssh port=22 proto=tcp
+K18serv-port53-udp found=1 name=domain port=53 proto=udp
+K30proto-tcp found=1 name=tcp proto=6
+K31proto-icmp found=1 name=icmp proto=1
+K32proto-UDP found=1 name=udp proto=17
+K33proto-unknown found=0 name=- proto=-1
+K34proto-6 found=1 name=tcp proto=6
+K35proto-1 found=1 name=icmp proto=1
+K36proto-17 found=1 name=udp proto=17
+K37proto-250 found=0 name=- proto=-1
+L0aton-valid s=0:1:2:3:4:5 rc=1 a=0:1:2:3:4:5
+L1aton-pad s=00:01:02:03:04:05 rc=1 a=0:1:2:3:4:5
+L2aton-zz s=zz:zz rc=0 a=-
+L3aton-empty s= rc=0 a=-
+L4aton-3 s=1:2:3 rc=0 a=-
+L5aton-7 s=1:2:3:4:5:6:7 rc=1 a=1:2:3:4:5:6
+L6aton-trail s=1:2:3:4:5:6\x20 rc=1 a=1:2:3:4:5:6
+L7aton-lead s=\x201:2:3:4:5:6 rc=1 a=1:2:3:4:5:6
+L8aton-shortgroup s=1:2:3:4:5:6x rc=1 a=1:2:3:4:5:6
+L10line-host s=0:1:2:3:4:5\x20somehost rc=0 a=000102030405 host=somehost errno=0
+L11line-nohost s=0:1:2:3:4:5 rc=1 a=- host=- errno=0
+L12line-bad s=garbage rc=7 a=- host=- errno=0
+L13line-extra s=0:1:2:3:4:5\x20host\x20extra rc=0 a=000102030405 host=host errno=0
+L20hostton-none rc=-1
+L21hostton-lh rc=-1
+L22ntohost-none rc=-1 name=-
+M0lower rc=0 u=12345678-1234-5678-9ABC-DEF012345678
+M1upper rc=0 u=12345678-1234-5678-9ABC-DEF012345678
+M2nil rc=0 u=00000000-0000-0000-0000-000000000000
+M3allf rc=0 u=FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF
+M4braces rc=-1
+M5short rc=-1
+M6long rc=-1
+M7hyphen rc=-1
+M8nonhex rc=-1
+M9empty rc=-1
+M10nohyph rc=-1
+M11trailspace rc=-1
+M12lower 12345678-1234-5678-9abc-def012345678
+M13upper 12345678-1234-5678-9ABC-DEF012345678
+M14cmp 1
+M15cmp-self 0
+M16clear-null 1
+M17copy-eq 1 null=0
