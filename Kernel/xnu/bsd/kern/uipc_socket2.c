@@ -3041,7 +3041,7 @@ sotoxsocket(struct socket *so, struct xsocket *xso)
 }
 
 
-#if !CONFIG_EMBEDDED
+#if !CONFIG_EMBEDDED || defined(__arm64__)
 
 void
 sotoxsocket64(struct socket *so, struct xsocket64 *xso)

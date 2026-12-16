@@ -1789,7 +1789,7 @@ SYSCTL_PROC(_net_local_stream, OID_AUTO, pcblist,
     (caddr_t)(long)SOCK_STREAM, 0, unp_pcblist, "S,xunpcb",
     "List of active local stream sockets");
 
-#if !CONFIG_EMBEDDED
+#if !CONFIG_EMBEDDED || defined(__arm64__)
 
 static int
 unp_pcblist64 SYSCTL_HANDLER_ARGS

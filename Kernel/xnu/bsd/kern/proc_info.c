@@ -2673,6 +2673,9 @@ proc_pidfdinfo(int pid, int flavor, int fd, user_addr_t buffer, uint32_t buffers
 		socket_t so;
 
 		if ((error = fp_getfsock(p, fd, &fp, &so)) != 0) {
+			if (error == EOPNOTSUPP) {
+				error = ENOTSOCK;
+			}
 			goto out1;
 		}
 		/* no need to be under the fdlock */

@@ -204,7 +204,7 @@ struct  xunpcb {
 	u_quad_t                        xu_alignment_hack;
 };
 
-#if !CONFIG_EMBEDDED
+#if !CONFIG_EMBEDDED || defined(__arm64__)
 
 struct xunpcb64_list_entry {
 	u_int64_t   le_next;

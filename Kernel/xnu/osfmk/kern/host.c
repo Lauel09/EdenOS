@@ -606,10 +606,12 @@ static lck_grp_t* host_statistics_lck_grp;
 #define HOST_CPU_LOAD_INFO_REV0         7
 #define HOST_EXPIRED_TASK_INFO_REV0     8
 #define HOST_EXPIRED_TASK_INFO_REV1     9
-#define NUM_HOST_INFO_DATA_TYPES        10
+#define HOST_VM_INFO64_REV2             10
+#define NUM_HOST_INFO_DATA_TYPES        11
 
 static vm_statistics64_data_t host_vm_info64_rev0 = {};
 static vm_statistics64_data_t host_vm_info64_rev1 = {};
+static vm_statistics64_data_t host_vm_info64_rev2 = {};
 static vm_extmod_statistics_data_t host_extmod_info64 = {};
 static host_load_info_data_t host_load_info = {};
 static vm_statistics_data_t host_vm_info_rev0 = {};
@@ -638,6 +640,7 @@ static struct host_stats_cache g_host_stats_cache[NUM_HOST_INFO_DATA_TYPES] = {
 	[HOST_CPU_LOAD_INFO_REV0] = { .last_access = 0, .current_requests = 0, .max_requests = 0, .data = (uintptr_t)&host_cpu_load_info, .count = HOST_CPU_LOAD_INFO_COUNT },
 	[HOST_EXPIRED_TASK_INFO_REV0] = { .last_access = 0, .current_requests = 0, .max_requests = 0, .data = (uintptr_t)&host_expired_task_info, .count = TASK_POWER_INFO_COUNT },
 	[HOST_EXPIRED_TASK_INFO_REV1] = { .last_access = 0, .current_requests = 0, .max_requests = 0, .data = (uintptr_t)&host_expired_task_info2, .count = TASK_POWER_INFO_V2_COUNT},
+	[HOST_VM_INFO64_REV2] = { .last_access = 0, .current_requests = 0, .max_requests = 0, .data = (uintptr_t)&host_vm_info64_rev2, .count = HOST_VM_INFO64_REV2_COUNT },
 };
 
 
@@ -689,6 +692,9 @@ get_host_info_data_index(bool is_stat64, host_flavor_t flavor, mach_msg_type_num
 		if (*count < HOST_VM_INFO64_REV0_COUNT) {
 			*ret = KERN_FAILURE;
 			return -1;
+		}
+		if (*count >= HOST_VM_INFO64_REV2_COUNT) {
+			return HOST_VM_INFO64_REV2;
 		}
 		if (*count >= HOST_VM_INFO64_REV1_COUNT) {
 			return HOST_VM_INFO64_REV1;
@@ -913,6 +919,10 @@ host_statistics64(host_t host, host_flavor_t flavor, host_info64_t info, mach_ms
 			stat->internal_page_count = (vm_page_pageable_internal_count + local_q_internal_count);
 			stat->total_uncompressed_pages_in_compressor = c_segment_pages_compressed;
 			*count = HOST_VM_INFO64_REV1_COUNT;
+		}
+		if (original_count >= HOST_VM_INFO64_REV2_COUNT) {
+			stat->swapped_count = 0;
+			*count = HOST_VM_INFO64_REV2_COUNT;
 		}
 
 		return KERN_SUCCESS;

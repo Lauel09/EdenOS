@@ -462,7 +462,7 @@ struct  xsocket {
 	uid_t                   so_uid;         /* XXX */
 };
 
-#if !CONFIG_EMBEDDED
+#if !CONFIG_EMBEDDED || defined(__arm64__)
 struct  xsocket64 {
 	u_int32_t               xso_len;        /* length of this structure */
 	u_int64_t               xso_so;         /* makes a convenient handle */
@@ -936,7 +936,7 @@ extern int soshutdown(struct socket *so, int how);
 extern int soshutdownlock(struct socket *so, int how);
 extern int soshutdownlock_final(struct socket *so, int how);
 extern void sotoxsocket(struct socket *so, struct xsocket *xso);
-#if !CONFIG_EMBEDDED
+#if !CONFIG_EMBEDDED || defined(__arm64__)
 extern void sotoxsocket64(struct socket *so, struct xsocket64 *xso);
 #endif /* !CONFIG_EMBEDDED */
 extern int sosendallatonce(struct socket *so);

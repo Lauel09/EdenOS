@@ -218,7 +218,7 @@ routine vm_write(
  *	and the protection on the destination range must
  *	permit writing.]
  */
-routine vm_copy(
+routine PREFIX(vm_copy)(
 		target_task	: vm_map_t;
 		source_address	: vm_address_t;
 		size		: vm_size_t;

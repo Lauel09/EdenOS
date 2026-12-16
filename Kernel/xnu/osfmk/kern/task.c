@@ -5247,6 +5247,15 @@ task_info(
 			vm_info->decompressions = total;
 			*task_info_count = TASK_VM_INFO_REV5_COUNT;
 		}
+		if (original_task_info_count >= TASK_VM_INFO_REV6_COUNT) {
+			vm_info->ledger_swapins = 0;
+			*task_info_count = TASK_VM_INFO_REV6_COUNT;
+		}
+		if (original_task_info_count >= TASK_VM_INFO_REV7_COUNT) {
+			vm_info->ledger_tag_neural_nofootprint_total = 0;
+			vm_info->ledger_tag_neural_nofootprint_peak = 0;
+			*task_info_count = TASK_VM_INFO_REV7_COUNT;
+		}
 
 		if (task != kernel_task) {
 			vm_map_unlock_read(map);

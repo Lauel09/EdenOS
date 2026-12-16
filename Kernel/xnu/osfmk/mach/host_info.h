@@ -223,7 +223,10 @@ typedef struct vm_purgeable_info        *host_purgable_info_t;
 
 /* size of the latest version of the structure */
 #define HOST_VM_INFO64_LATEST_COUNT HOST_VM_INFO64_COUNT
-#define HOST_VM_INFO64_REV1_COUNT HOST_VM_INFO64_LATEST_COUNT
+#define HOST_VM_INFO64_REV2_COUNT HOST_VM_INFO64_LATEST_COUNT
+#define HOST_VM_INFO64_REV1_COUNT /* doesn't include swapped_count (2 ints) */ \
+	((mach_msg_type_number_t) \
+	 (HOST_VM_INFO64_REV2_COUNT - 2))
 /* previous versions: adjust the size according to what was added each time */
 #define HOST_VM_INFO64_REV0_COUNT /* added compression and swapper info (14 ints) */ \
 	((mach_msg_type_number_t) \

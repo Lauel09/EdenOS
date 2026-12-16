@@ -6,14 +6,12 @@ Maintained by COORD. Free-model lanes leave hard architectural/kernel/multi-comp
 - None currently open (H-harness hardening landed in `7c5f45608`).
 
 ## Phase 1 — XNU / Mach / dyld / libSystem
-- **Live-sysroot R1–R9 ladder refresh cadence:** keep `../build/sysroot-arm64-good` refreshed whenever kernel/core-lib promotions accumulate significantly (last refresh `2026-12-15 22:23`; new arm64 kernel `7a6fbdf73466010e` + kernelcache `e2c407c9e8f66529` + `tzdata` + `/usr/bin/security` promoted in `../build/sysroot-arm64`).
-- **XNU kernel parity batch (remaining `known_outoflane` diffs in `Docs/compat/libsystem_kernel.md`, `C233`):** `HB-kern1` cold boot (`BULKTEST3 r1 PASS`, 7/7) landed and verified `aio` `lio_wait_none`, `MAP_32BIT`, `MADV_ZERO`, `mnotify NULL`, `ptrace` `PT_ATTACH`, and `SA_ONSTACK`. Remaining:
-  - **VM / Memory:** `mprotect` unmapped range validation (`vm_map_protect`), `CONFIG_EMBEDDED` `map_rwx` (check FREEDOM policy before restricting W^X)
-  - **Signals / Process / IPC:** `killpg(-1)`, `proc_info` VM flavors, `pcblist64`, `ipc_pset_remove` extract (`kr=12`)
-  - **VFS / Net syscalls:** `utimensat` nanosecond precision on HFS, `exchangedata`, `RTM_CHANGE` `ESRCH`, `127/8` loopback route, `if_mib` tag6
-- **`launchd` `bootstrap_check_in`:** multi-component `launchd` + Mach bootstrap / `libxpc` service check-in parity (Phase 1 handover; also unblocks Phase 4 `SkyLight` and `com.apple.iohideventsystem`).
+- **Live-sysroot R1–R9 ladder refresh cadence:** keep `../build/sysroot-arm64-good` refreshed whenever kernel/core-lib promotions accumulate significantly (last refresh `2026-12-15 22:23`; new arm64 kernel `b427f0d8e9469fe5` + kernelcache `47dc40b5f5775b30` + `libsystem_kernel.dylib` `a54145f508b3595e` + `tzdata` + `/usr/bin/security` promoted in `../build/sysroot-arm64`).
+- **XNU kernel parity batch (remaining `known_outoflane` diffs in `Docs/compat/libsystem_kernel.md`, `C233`):** `HB-kern1` (`BULKTEST3 cold r1 PASS`, 7/7) and `HB-kern2` (`BULKTEST3 cold r1 PASS`, 8/8, `wall=144s`) landed and verified `aio` `lio_wait_none`, `MAP_32BIT`, `MADV_ZERO`, `mnotify NULL`, `ptrace` `PT_ATTACH`, `SA_ONSTACK`, `TASK_VM_INFO` rev6+rev7 (93), `HOST_VM_INFO64` rev2 (40), `proc_pidfdinfo` `PROC_PIDFDSOCKETINFO` -> `ENOTSOCK`, `pcblist64` sysctls (`local.{stream,dgram}`, `inet.{tcp,udp,raw}`), `vm_copy` -> `mach_vm_copy` 64-bit wrapper, `waitq_unlink_cb` multi-pset `mach_port_extract_member` (`kr=0` then `12`), and confirmed `vm_map_protect` returns `ENOMEM` on genuinely unmapped pages. Policy/env-exempt (not kernel bugs): `map_rwx` (FREEDOM policy forbids W^X enforcement), `killpg(-1)` and `proc2.pid0` (guest uid 0 vs host uid 501). Remaining:
+  - **VFS / Net syscalls:** `utimensat` nanosecond precision on HFS (HFS+ 1s on-disk resolution), `exchangedata` (HFS vs host APFS `ENOTSUP`), `RTM_CHANGE` `ESRCH`, `127/8` loopback route, `if_mib` tag6
+- **`launchd` `bootstrap_check_in`:** multi-component `launchd` + Mach bootstrap / `libxpc` service check-in parity (`BSD/old-launchd/src/core.c:8899` `job_mig_check_in2` dynamically creates unregistered services when `!BOOTSTRAP_STRICT_CHECKIN`; Phase 1 handover; also unblocks Phase 4 `SkyLight` and `com.apple.iohideventsystem`).
 - **`libsystem_c` / `libsystem_platform` hard gaps:**
-  - `printf` `%y` / `%q` format specifiers (`malloc_printf` / `_simple_vdprintf` text parity)
+  - `printf` `%y` / `%q` audited: macOS `malloc_printf` / `_simple_vdprintf` already matches `Libraries/Libsystem/libsystem_platform/simple/string_io.c` (`%y` formats 32-bit `unsigned int` as `b`/`KB`/`MB`; `%q` emits literal `q`).
   - `tzdata` (`/private/var/db/timezone/zoneinfo` + `/usr/share/zoneinfo` symlink) wired into `../build/sysroot-arm64` and verified in `HB-kern1` (`tzdata_ny PASS off=-18000`).
 
 ## Phase 2 — Networking, Security, Brew, Xcode CLT

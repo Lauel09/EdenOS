@@ -4459,6 +4459,10 @@ waitq_unlink_cb(struct waitq *waitq, void *ctx,
 		wql_put_link(left);
 		wql_put_link(right);
 
+		if (ret == WQ_ITERATE_UNLINKED) {
+			return ret;
+		}
+
 		if (!wql_is_valid(link)) {
 			return WQ_ITERATE_INVALID;
 		}

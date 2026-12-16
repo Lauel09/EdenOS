@@ -162,6 +162,8 @@ struct vm_statistics64 {
 	natural_t       external_page_count;    /* # of pages that are file-backed (non-swap) */
 	natural_t       internal_page_count;    /* # of pages that are anonymous */
 	uint64_t        total_uncompressed_pages_in_compressor; /* # of pages (uncompressed) held within the compressor. */
+	/* added for rev2 */
+	uint64_t        swapped_count;          /* # of compressor-stored pages currently stored in swap */
 } __attribute__((aligned(8)));
 
 typedef struct vm_statistics64  *vm_statistics64_t;

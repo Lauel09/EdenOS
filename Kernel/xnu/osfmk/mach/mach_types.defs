@@ -278,7 +278,7 @@ type thread_policy_t		= array[*:16] of integer_t;
 		 * definition may need to be changed. (See
 		 * mach/task_info.h and mach/policy.h) */
 type task_flavor_t		= int;
-type task_info_t		= array[*:87] of integer_t;
+type task_info_t		= array[*:93] of integer_t;
 
 type task_purgable_info_t	= struct[68] of integer_t;
 

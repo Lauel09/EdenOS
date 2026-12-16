@@ -1238,7 +1238,7 @@ struct  xtcpcb {
 	u_quad_t        xt_alignment_hack;
 };
 
-#if !CONFIG_EMBEDDED
+#if !CONFIG_EMBEDDED || defined(__arm64__)
 
 struct  xtcpcb64 {
 	u_int32_t               xt_len;
