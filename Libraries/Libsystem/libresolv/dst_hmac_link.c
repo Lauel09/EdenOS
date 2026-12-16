@@ -1,3 +1,6 @@
+#if defined(__RAVYNOS__) && !defined(HMAC_MD5)
+#define HMAC_MD5 1
+#endif
 #ifdef HMAC_MD5
 #ifndef __APPLE__
 #ifndef LINT
@@ -50,6 +53,14 @@ static const char rcsid[] = "$Header: /Users/Shared/libresolv_2/libresolv/dst_hm
 
 #ifndef __APPLE__
 #include "port_after.h"
+#endif
+
+#ifdef __RAVYNOS__
+#define COMMON_DIGEST_FOR_OPENSSL 1
+#include <CommonCrypto/CommonDigest.h>
+#define MD5Init		MD5_Init
+#define MD5Update	MD5_Update
+#define MD5Final	MD5_Final
 #endif
 
 

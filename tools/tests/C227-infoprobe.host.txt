@@ -1,0 +1,91 @@
+W01 len=34 hex=00000100000100000000000003777777076578616d706c6504746573740000010001
+W02 len=17 hex=0000010000010000000000000000100003
+W02 errno=0
+W03 rneg errno=0
+W04 need=34 minus1=-1 errno=40 exact=-1 errno2=40
+W05 len0 r=-1 errno=0
+W06 nullbuf r=-1 errno=0
+W CRASH sig=11
+W08 initbit=1 vcbefore=-1 vcafter=-1 initafter=1
+W08b len=34 hex=00000100000100000000000003777777076578616d706c6504746573740000010001
+W09 nord len=34 hex=00000000000100000000000003777777076578616d706c6504746573740000010001
+W10 data len=34 hex=00000100000100000000000003777777076578616d706c6504746573740000010001
+S01 r=50 errno=0 h=77 rhe=88 addr=192.0.2.9 trace=[www.example.test/1/1\n]
+S02 r=50 errno=0 h=77 addr=192.0.2.9 trace=[www.example.test/1/1\n]
+S03 r=50 errno=0 addr=192.0.2.9 trace=[www.example.test/1/1\n]
+S04 r=-1 errno=60 addr=parsefail trace=[www.example.test/1/1\n]
+S05 r=50 errno=0 addr=192.0.2.9 trace=[www.example.test/1/1\n]
+S06 r=-1 errno=60 h=77 rhe=88 trace=[www.example.test/1/1\n]
+S07 r=-1 errno=22 trace=[]
+S08 r=-1 errno=60 trace=[]
+S09 r=-1 errno=61 trace=[]
+S11 r=50 errno=0 h=77 addr=192.0.2.9 trace=[www.example.test/1/1\n]
+S12 r=-1 errno=61 tc=-1 trace=[www.example.test/1/1\n]
+Y01 null=0 count=2 d0=[example.test] d1=[test.org] d2=[null]
+Y02wire len=50 hex=00008580000100010000000003777777076578616d706c6504746573740000010001c00c000100010000012c0004c0000209
+Y02 r=50 errno=0 fromfam=2 portmatch=1 fromlen=16
+Y02 trace=[www.example.test/1/1\n]
+Y03 null=0 status=0 qn=[www.example.test] qt=1 a0=192.0.2.9 an=1
+Y03 trace=[www.example.test/1/1\n]
+Y04 r=46 errno=0 trace=[www.example.test/1/1\nwww.test.org/1/1\n]
+Y05 r=-1 errno=0 trace=[www.example.test/1/1\nwww.example.test.example.test/1/1\nwww.example.test.test.org/1/1\n]
+Y06 null=1 status=999 hdr=0 rcode=999
+Y06 trace=[nosuch.example.test/1/1\nnosuch.example.test.example.test/1/1\nnosuch.example.test.test.org/1/1\n]
+Y07 r=-1 errno=0
+Y08 r=-1 errno=22 trace=[]
+Y09 q=-1 errno=0 s=-1 errno2=0
+Y10 count=1 addr0=1 ipok=1 portmatch=1 addr1null=1 nullcnt=0 nulladdr=1
+Y11 nullhandle addrsnull=1 cnt=0 plain addrsnull=1 cnt=0
+Y12 start r=3 port0=1 send r=3 port0=1
+T01 r=0 sl=0 errno=0 ar=1 tail=aa
+T01w ml=61 tok=1 hexmasked=00000100000100000000000103777777076578616d706c6503636f6d00000100010000fa00ff00000000001100000000000000012c0000123400000000
+T02 r=0 sl=0 ar=1
+T02w ml=61 tok=1 hexmasked=00000100000100000000000103777777076578616d706c6503636f6d00000100010000fa00ff00000000001100000000000000012c0000123400100000
+T03 r=0 sl=0 ar=1
+T03w ml=67 tok=0 hexmasked=00000100000100000000000103777777076578616d706c6503636f6d00000100010000fa00ff00000000001700000000000000012c0000123400120006000000000000
+T04 need=61 r=-11 errno=40 ml=33
+T05 need=61 r=0 errno=0 ml=61
+T06 nullmsg=-1 nullmsglen=-1 nullsig=-1 nullsiglen=-1
+T07 r=-1 errno=25 caplen=-1 arcap=-1 trace0=[]
+T07 r=-1 errno=25 caplen=-1 arcap=-1 trace0=[]
+T08 noclean
+T07 r=-1 errno=25 caplen=-1 arcap=-1 trace0=[]
+T09 noclean
+T07 r=-1 errno=25 caplen=-1 arcap=-1 trace0=[]
+T10 noclean
+T11 r=-1 errno=25 trace=[www.example.com/1/1\n]
+T12 r=-1 errno=25 trace=[www.example.com/1/1\n]
+T13 signtcp -1 -1 -1 vtcp -1 -1 -1
+T14 nullstate=-1 zerostate=-10 vl=33 ctr=0
+K01 p_class 0=[CLASS0] 1=[IN] 2=[CLASS2] 3=[CH] 4=[HS] 254=[NONE] 255=[ANY] 256=[CLASS256] -1=[BADCLASS] 
+K02 p_type 0=[TYPE0] 1=[A] 2=[NS] 5=[CNAME] 28=[AAAA] 41=[OPT] 99=[SPF] 255=[ANY] 256=[ZXFR] 65280=[TYPE65280] -1=[BADTYPE] 
+K03 cdname r=25 buf=[www.example]
+K03b cdname-ptr r=31 buf=[www.example]
+K04 root r=13 buf=[.]
+K04b bad r=-1 buf=[] errno=40
+K05 exact r=25 buf=[www.example]
+K05b short r=-1 buf=[] errno=40
+K06 fqname r=25 buf=[www.example.]
+K06b fqname-ptr r=31 buf=[www.example.]
+K07 fq r=25 buf=[www.example.] errno=0
+K07b small r=-1 buf=[www.] errno=40
+K08 fqptr r=31 buf=[www.example.] errno=0
+H01 he=0 name=localhost type=2 len=4 addr0=127.0.0.1
+H02 he=0 name=localhost type=2 len=4 addr0=127.0.0.1
+H03 he=0 name=localhost type=30 len=16 addr0=::1
+H04 he=1 name=null type=-1 len=-1 addr0=-
+H05 he=1 name=null type=-1 len=-1 addr0=-
+H06 he=1 name=null type=-1 len=-1 addr0=-
+H07 he=0 name=::ffff:127.0.0.1 type=30 len=16 addr0=::ffff:127.0.0.1
+H08 he=0 name=0:0:0:0:0:0:0:1 type=30 len=16 addr0=::1
+H CRASH sig=11
+H CRASH sig=11
+H11 survived name=null
+X01 nib=[ip6.arpa] suf2=[ip6.int] bit=[ip6.arpa] nsc=2
+X02 bit=[ip6.arpa] nsc=1
+X03 bit=[ip6.arpa] nsc=1
+X04 r=0 dretry=+1 dretrans=+24 bnsc=2 nsc=2
+X05 retry=3 ok=1
+X06 distinct_ge180=1 anybig=1 nonzero_ge199=1
+X07 distinct_ge180=1 anybig=1 nonzero_ge199=1
+X08 dns_async_start=1 dns_async_send=1 dns_async_receive=1 dns_async_cancel=1 dns_async_handle_reply=1 dns_server_list_count=1 dns_server_list_address=1 dns_all_server_addrs=1 gethostbyname_r=0 

@@ -1,3 +1,4 @@
+## 2026-12-16 - C227 gate PASS: libresolv breadth 10 (91 new golden cases: res_mkquery framing, res_send/res_query vs scripted UDP server, dns_open/query/search, res_nsendsigned hmac-md5, ns_sign NULL matrix, p_* sweeps, gethostbyaddr corners; warm PASS 10:09 C227-CHECK; hmac-md5 compiled-out + ns_sign NULL-deref fixes; promoted libresolv 4ae927c2)
 # Changelog
 ## 2026-12-16 - C224 gate PASS: libresolv breadth 9 (165 new golden cases: fp_query/p_query, res_ndestroy _pad-free fix, tsig/dns_util/ns_* wire parsing, dretrans nscount re-probe; cold PASS C224-CHECK 165 notes=3; promoted libresolv 4de4726a)
 ## 2026-12-16 - C221 gate PASS: libxpc breadth 25 (26 new groups: peer/audit-token/session/serializer/shmem/trap matrix; warm PASS C221-DIFF pass=249 known=3; promoted libxpc 2ae10c6f)

@@ -94,9 +94,9 @@ ns_sign2(u_char *msg, int *msglen, int msgsize, int error, void *k,
 	 const u_char *querysig, int querysiglen, u_char *sig, int *siglen,
 	 time_t in_timesigned, u_char **dnptrs, u_char **lastdnptr)
 {
-	HEADER *hp = (HEADER *)msg;
+	HEADER *hp;
 	DST_KEY *key = (DST_KEY *)k;
-	u_char *cp = msg + *msglen, *eob = msg + msgsize;
+	u_char *cp, *eob;
 	u_char *lenp;
 	u_char *name, *alg;
 	int n;
@@ -105,6 +105,9 @@ ns_sign2(u_char *msg, int *msglen, int msgsize, int error, void *k,
 	dst_init();
 	if (msg == NULL || msglen == NULL || sig == NULL || siglen == NULL)
 		return (-1);
+	hp = (HEADER *)msg;
+	cp = msg + *msglen;
+	eob = msg + msgsize;
 
 	/* Name. */
 	if (key != NULL && error != ns_r_badsig && error != ns_r_badkey)
