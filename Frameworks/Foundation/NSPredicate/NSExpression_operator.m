@@ -9,8 +9,24 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSExpression_keypath.h"
 #import <Foundation/NSArray.h>
 #import <Foundation/NSNumber.h>
+#import <Foundation/NSDecimalNumber.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSKeyValueCoding.h>
+#include <math.h>
+#include <string.h>
+
+static BOOL edenIsDoubleNumber(id v) {
+   if (![v isKindOfClass:[NSNumber class]]) return NO;
+   const char *t = [(NSNumber *)v objCType];
+   return strcmp(t, @encode(double)) == 0 || strcmp(t, @encode(float)) == 0;
+}
+
+static id edenDecimalOf(id v) {
+   if ([v isKindOfClass:[NSDecimalNumber class]]) return v;
+   if ([v isKindOfClass:[NSNumber class]])
+      return [NSDecimalNumber decimalNumberWithDecimal:[v decimalValue]];
+   return [NSDecimalNumber decimalNumberWithString:[v description]];
+}
 
 @implementation NSExpression_operator
 
@@ -46,7 +62,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    switch(_operator){
 
     case NSExpressionOperatorNegate:
-     [result appendFormat:@"-%@",[args objectAtIndex:0]];
+     [result appendFormat:@"0 - %@",[args objectAtIndex:0]];
      break;
 
     case NSExpressionOperatorAdd:
@@ -99,6 +115,61 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -expressionValueWithObject:object context:(NSMutableDictionary *)context {
    id left=[[_arguments objectAtIndex:0] expressionValueWithObject:object context:context];
+   if (_operator == NSExpressionOperatorNegate || _operator == NSExpressionOperatorAdd ||
+       _operator == NSExpressionOperatorSubtract || _operator == NSExpressionOperatorMultiply ||
+       _operator == NSExpressionOperatorDivide || _operator == NSExpressionOperatorExp) {
+      id right = (_operator == NSExpressionOperatorNegate) ? nil
+                   : [[_arguments objectAtIndex:1] expressionValueWithObject:object context:context];
+      if (left == nil || (_operator != NSExpressionOperatorNegate && right == nil))
+         return nil;
+      if ([left isKindOfClass:[NSDecimalNumber class]] || [right isKindOfClass:[NSDecimalNumber class]]) {
+         NSDecimalNumber *a = edenDecimalOf(left);
+         NSDecimalNumber *b = right ? edenDecimalOf(right) : nil;
+         /* host: -x prints/stores as 0 - x */
+         NSDecimalNumber *zero = [NSDecimalNumber zero];
+         switch (_operator) {
+            case NSExpressionOperatorNegate: return [zero decimalNumberBySubtracting:a];
+            case NSExpressionOperatorAdd: return [a decimalNumberByAdding:b];
+            case NSExpressionOperatorSubtract: return [a decimalNumberBySubtracting:b];
+            case NSExpressionOperatorMultiply: return [a decimalNumberByMultiplyingBy:b];
+            case NSExpressionOperatorDivide: return [a decimalNumberByDividingBy:b];
+            case NSExpressionOperatorExp: {
+               double r = pow([a doubleValue], [b doubleValue]);
+               return [NSNumber numberWithDouble:r]; }
+            default: return nil;
+         }
+      }
+      if (edenIsDoubleNumber(left) || edenIsDoubleNumber(right) || _operator == NSExpressionOperatorExp) {
+         double a = [left doubleValue];
+         double b = right ? [right doubleValue] : 0.0;
+         double r;
+         switch (_operator) {
+            case NSExpressionOperatorNegate: r = -a; break;
+            case NSExpressionOperatorAdd: r = a + b; break;
+            case NSExpressionOperatorSubtract: r = a - b; break;
+            case NSExpressionOperatorMultiply: r = a * b; break;
+            case NSExpressionOperatorDivide: r = a / b; break;
+            case NSExpressionOperatorExp: r = pow(a, b); break;
+            default: r = 0; break;
+         }
+         return [NSNumber numberWithDouble:r];
+      }
+      {
+         long long a = [left longLongValue];
+         long long b = right ? [right longLongValue] : 0;
+         long long r;
+         switch (_operator) {
+            case NSExpressionOperatorNegate: r = -a; break;
+            case NSExpressionOperatorAdd: r = a + b; break;
+            case NSExpressionOperatorSubtract: r = a - b; break;
+            case NSExpressionOperatorMultiply: r = a * b; break;
+            case NSExpressionOperatorDivide: r = b ? a / b : 0; break;
+            case NSExpressionOperatorExp: r = (long long)pow((double)a, (double)b); break;
+            default: r = 0; break;
+         }
+         return [NSNumber numberWithLongLong:r];
+      }
+   }
    switch(_operator){
     case NSExpressionOperatorKeypath: {
       NSExpression_keypath *right=[_arguments objectAtIndex:1];

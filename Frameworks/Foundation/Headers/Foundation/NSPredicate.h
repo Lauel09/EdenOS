@@ -25,5 +25,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSPredicate *)predicateWithSubstitutionVariables:(NSDictionary *)variables;
 
 - (BOOL)evaluateWithObject:object;
+- (BOOL)evaluateWithObject:object substitutionVariables:(NSDictionary *)bindings;
 
 @end

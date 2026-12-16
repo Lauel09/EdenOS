@@ -13,6 +13,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSDecimalNumber.h>
 #import <Foundation/NSRaise.h>
+#import <Foundation/NSSet.h>
+#import <Foundation/NSDate.h>
 #include <math.h>
 #include <string.h>
 
@@ -53,6 +55,7 @@ static double _edenNumberValue(id value) {
    id first=[values count]>0?[values objectAtIndex:0]:nil;
 
    if([_name isEqualToString:@"sum:"] || [_name isEqualToString:@"average:"] || [_name isEqualToString:@"stddev:"]){
+    (void)[first count]; /* host sends count: first (NSNumber explodes) */
     NSEnumerator *e=[first objectEnumerator];
     id item;
     double sum=0;
@@ -78,10 +81,14 @@ static double _edenNumberValue(id value) {
     while((item=[e nextObject])!=nil){ double d=_edenNumberValue(item)-mean; squares+=d*d; }
     return [NSNumber numberWithDouble:sqrt(squares/(double)n)];
    }
-   if([_name isEqualToString:@"count:"])
+   if([_name isEqualToString:@"count:"]){
+    if(![first isKindOfClass:[NSArray class]] && ![first isKindOfClass:[NSSet class]])
+     [NSException raise:NSInvalidArgumentException format:@"Invoked count with non-collection parameter."];
     return [NSNumber numberWithUnsignedInteger:[first count]];
+   }
    if([_name isEqualToString:@"min:"] || [_name isEqualToString:@"max:"]){
     BOOL wantMin=[_name isEqualToString:@"min:"];
+    (void)[first count];
     NSEnumerator *e=[first objectEnumerator];
     id item,best=nil;
     while((item=[e nextObject])!=nil){
@@ -176,6 +183,27 @@ static double _edenNumberValue(id value) {
      return [first description];
     return first;
    }
+   if([_name isEqualToString:@"add:to:"] || [_name isEqualToString:@"multiply:by:"] ||
+      [_name isEqualToString:@"divide:by:"] || [_name isEqualToString:@"from:subtract:"] ||
+      [_name isEqualToString:@"modulus:by:"]){
+    double a=_edenNumberValue(first);
+    double b=[values count]>1?_edenNumberValue([values objectAtIndex:1]):0.0;
+    double r=0;
+    if([_name isEqualToString:@"add:to:"]) r=a+b;
+    else if([_name isEqualToString:@"multiply:by:"]) r=a*b;
+    else if([_name isEqualToString:@"divide:by:"]) r=b!=0.0?a/b:0.0;
+    else if([_name isEqualToString:@"from:subtract:"]) r=a-b;
+    else r=(double)((long long)a % (long long)(b!=0.0?b:1.0));
+    return [NSNumber numberWithDouble:r];
+   }
+   if([_name isEqualToString:@"uppercase:"])
+    return [first uppercaseString];
+   if([_name isEqualToString:@"lowercase:"])
+    return [first lowercaseString];
+   if([_name isEqualToString:@"length:"])
+    return [NSNumber numberWithUnsignedInteger:[first length]];
+   if([_name isEqualToString:@"now"])
+    return [NSDate date];
    if([_name isEqualToString:@"noindex:"])
     return first;
 

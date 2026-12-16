@@ -20,6 +20,8 @@ enum {
     NSJSONReadingMutableContainers = (1UL << 0),
     NSJSONReadingMutableLeaves = (1UL << 1),
     NSJSONReadingFragmentsAllowed = (1UL << 2),
+    NSJSONReadingJSON5Allowed = (1UL << 3),
+    NSJSONReadingTopLevelDictionaryAssumed = (1UL << 4),
     NSJSONReadingAllowFragments = NSJSONReadingFragmentsAllowed
 };
 

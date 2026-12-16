@@ -18,6 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSNull.h>
 #import <Foundation/NSRaise.h>
 #import "NSPredicate_BOOL.h"
+#import "NSExpression_subquery.h"
 #import "NSExpression_operator.h"
 #import "NSExpression_array.h"
 #import "NSExpression_assignment.h"
@@ -281,6 +282,7 @@ static int scanToken(predicateScanner *scanner,id *token){
        case '}':
        case '%':
        case '$':
+       case ',':
        case '@':
        case '.':
        case '+':
@@ -706,6 +708,8 @@ static NSExpression *nextFunctionExpression(predicateScanner *scanner,NSString *
    }
    skipToken(scanner);
 
+   if ([arguments count] == 1 && [name rangeOfString:@":"].location == NSNotFound)
+    name = [name stringByAppendingString:@":"]; /* host: sum(x) is the sum: function */
    return [NSExpression expressionForFunction:name arguments:arguments];
 }
 
@@ -960,6 +964,24 @@ static NSExpression *nextPrimaryExpression(predicateScanner *scanner){
 
       return result;
      }
+
+    case predToken_SUBQUERY:{
+     NSExpression *collection;
+     NSExpression *variableExpr;
+     NSPredicate  *qualifier;
+
+     skipToken(scanner);
+     expectTokenType(scanner,predTokenLeftParen);
+     collection = nextExpression(scanner);
+     expectTokenType(scanner,predTokenComma);
+     variableExpr = nextPrimaryExpression(scanner);
+     expectTokenType(scanner,predTokenComma);
+     qualifier = nextPredicate(scanner);
+     expectTokenType(scanner,predTokenRightParen);
+
+     return [[[NSExpression_subquery allocWithZone:NULL] initWithExpression:collection
+                                   variable:[variableExpr variable] predicate:qualifier] autorelease];
+    }
 
     case predTokenIdentifier:
      scanToken(scanner,&token);
@@ -1507,6 +1529,10 @@ static NSPredicate *nextTopLevelPredicate(predicateScanner *scanner){
    return _block(object, nil);
 }
 
+-(BOOL)evaluateWithObject:object substitutionVariables:(NSDictionary *)bindings {
+   return _block(object, bindings);
+}
+
 -(void)encodeWithCoder:(NSCoder *)coder {
    [NSException raise:NSInvalidArgumentException
                format:@"NSPredicate_block cannot be encoded or decoded"];
@@ -1596,6 +1622,10 @@ static NSPredicate *nextTopLevelPredicate(predicateScanner *scanner){
 }
 
 -(BOOL)evaluateWithObject:object {
+   return NO;
+}
+
+-(BOOL)evaluateWithObject:object substitutionVariables:(NSDictionary *)bindings {
    return NO;
 }
 

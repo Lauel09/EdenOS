@@ -12,8 +12,139 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSArray.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSNumber.h>
+#import <Foundation/NSCalendar.h>
+#import <Foundation/NSString.h>
 
 #include <locale.h>
+#include <string.h>
+#include "NSLocaleCountryNames.inc"
+
+/* Locale identifier canonicalization (host probe out/F152/locprobe):
+   language lowercased, country uppercased, a script subtag that is the
+   default script for the language (and country) is dropped from the
+   POSIX identifier form, a retained script joins with '-'. */
+static NSString *EdenLocaleDefaultScript(NSString *lang, NSString *country) {
+   BOOL hansRegion = country != nil &&
+       ([country isEqualToString:@"TW"] || [country isEqualToString:@"HK"] ||
+        [country isEqualToString:@"MO"]);
+   if ([lang isEqualToString:@"zh"]) return hansRegion ? @"Hant" : @"Hans";
+   if ([lang isEqualToString:@"yue"]) return @"Hant";
+   if ([lang isEqualToString:@"sr"] || [lang isEqualToString:@"kk"] ||
+       [lang isEqualToString:@"mn"] || [lang isEqualToString:@"tg"] ||
+       [lang isEqualToString:@"be"] || [lang isEqualToString:@"uk"] ||
+       [lang isEqualToString:@"ru"] || [lang isEqualToString:@"bg"] ||
+       [lang isEqualToString:@"mk"])
+      return @"Cyrl";
+   if ([lang isEqualToString:@"az"] || [lang isEqualToString:@"uz"] ||
+       [lang isEqualToString:@"en"] || [lang isEqualToString:@"fr"] ||
+       [lang isEqualToString:@"de"] || [lang isEqualToString:@"es"] ||
+       [lang isEqualToString:@"it"] || [lang isEqualToString:@"pt"] ||
+       [lang isEqualToString:@"nl"] || [lang isEqualToString:@"sv"] ||
+       [lang isEqualToString:@"da"] || [lang isEqualToString:@"fi"] ||
+       [lang isEqualToString:@"nb"] || [lang isEqualToString:@"nn"] ||
+       [lang isEqualToString:@"no"] || [lang isEqualToString:@"tr"] ||
+       [lang isEqualToString:@"cs"] || [lang isEqualToString:@"pl"] ||
+       [lang isEqualToString:@"hr"] || [lang isEqualToString:@"sk"] ||
+       [lang isEqualToString:@"sl"] || [lang isEqualToString:@"et"] ||
+       [lang isEqualToString:@"lv"] || [lang isEqualToString:@"lt"] ||
+       [lang isEqualToString:@"id"] || [lang isEqualToString:@"ms"] ||
+       [lang isEqualToString:@"vi"] || [lang isEqualToString:@"tl"] ||
+       [lang isEqualToString:@"fil"] || [lang isEqualToString:@"sw"] ||
+       [lang isEqualToString:@"yo"] || [lang isEqualToString:@"ig"] ||
+       [lang isEqualToString:@"ha"] || [lang isEqualToString:@"so"] ||
+       [lang isEqualToString:@"sq"] || [lang isEqualToString:@"ca"] ||
+       [lang isEqualToString:@"gl"] || [lang isEqualToString:@"eu"] ||
+       [lang isEqualToString:@"cy"] || [lang isEqualToString:@"ga"] ||
+       [lang isEqualToString:@"gd"] || [lang isEqualToString:@"is"] ||
+       [lang isEqualToString:@"mt"] || [lang isEqualToString:@"la"])
+      return @"Latn";
+   return nil;
+}
+
+static BOOL EdenIsAlphaStr(NSString *s, NSUInteger len) {
+   NSUInteger i;
+   if ([s length] != len) return NO;
+   for (i = 0; i < len; i++) {
+      unichar c = [s characterAtIndex:i];
+      if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) return NO;
+   }
+   return YES;
+}
+
+static BOOL EdenIsDigitsStr(NSString *s, NSUInteger len) {
+   NSUInteger i;
+   if ([s length] != len) return NO;
+   for (i = 0; i < len; i++) {
+      unichar c = [s characterAtIndex:i];
+      if (c < '0' || c > '9') return NO;
+   }
+   return YES;
+}
+
+typedef struct {
+   NSString *identifier; /* canonical POSIX-style identifier */
+   NSString *language;
+   NSString *script;     /* retained script (nil if dropped/absent) */
+   NSString *explicitScript;
+   NSString *country;
+   NSString *suffix;     /* "@..." or nil */
+   NSMutableArray *variants;
+} EdenLocaleParts;
+
+static EdenLocaleParts EdenParseLocaleIdentifier(NSString *identifier) {
+   EdenLocaleParts r;
+   memset(&r, 0, sizeof(r));
+   if (identifier == nil) identifier = @"";
+   NSRange at = [identifier rangeOfString:@"@"];
+   NSString *body = identifier;
+   if (at.location != NSNotFound) {
+      body = [identifier substringToIndex:at.location];
+      r.suffix = [identifier substringFromIndex:at.location];
+   }
+   r.variants = [NSMutableArray array];
+   if ([body length] == 0) {
+      r.identifier = identifier ? identifier : @"";
+      r.language = @"";
+      return r;
+   }
+   BOOL hyphen = [body rangeOfString:@"_"].location == NSNotFound &&
+                 [body rangeOfString:@"-"].location != NSNotFound;
+   NSArray *parts = [body componentsSeparatedByString:(hyphen ? @"-" : @"_")];
+   if ([parts count] == 0 || [[parts objectAtIndex:0] length] == 0) {
+      r.language = @"";
+      r.identifier = identifier;
+      return r;
+   }
+   r.language = [[parts objectAtIndex:0] lowercaseString];
+   NSUInteger i;
+   for (i = 1; i < [parts count]; i++) {
+      NSString *p = [parts objectAtIndex:i];
+      if ([p length] == 0) continue;
+      if (r.explicitScript == nil && r.country == nil && EdenIsAlphaStr(p, 4)) {
+         r.explicitScript = [[[p substringToIndex:1] uppercaseString]
+             stringByAppendingString:[[p substringFromIndex:1] lowercaseString]];
+         r.script = r.explicitScript;
+      } else if (r.country == nil && ([p length] == 2 && EdenIsAlphaStr(p, 2)) ||
+                 EdenIsDigitsStr(p, 3)) {
+         if (r.country == nil) r.country = [p uppercaseString];
+         else [r.variants addObject:p];
+      } else {
+         [r.variants addObject:p];
+      }
+   }
+   if (r.script != nil && !hyphen) {
+      NSString *def = EdenLocaleDefaultScript(r.language, r.country);
+      if (def != nil && [def isEqualToString:r.script]) r.script = nil;
+   }
+   NSMutableString *ms = [NSMutableString stringWithString:r.language];
+   if (r.script != nil) [ms appendFormat:@"-%@", r.script];
+   if (r.country != nil)
+      [ms appendFormat:@"%@%@", hyphen ? @"-" : @"_", r.country];
+   for (NSString *v in r.variants) [ms appendFormat:@"%@%@", hyphen ? @"-" : @"_", v];
+   if (r.suffix != nil) [ms appendString:r.suffix];
+   r.identifier = ms;
+   return r;
+}
 
 BOOL NSCurrentLocaleIsMetric();
 
@@ -85,8 +216,27 @@ static NSLocale *_sharedCurrentLocale = nil;
 }
 
 +(NSString *)canonicalLocaleIdentifierFromString:(NSString *)string {
-   NSUnimplementedMethod();
-   return 0;
+   if (string == nil) return nil;
+   return EdenParseLocaleIdentifier(string).identifier;
+}
+
++(NSString *)canonicalLanguageIdentifierFromString:(NSString *)string {
+   if (string == nil) return nil;
+   EdenLocaleParts p = EdenParseLocaleIdentifier(string);
+   if ([p.language length] == 0) return @"";
+   NSString *script = p.explicitScript;
+   if (script == nil && p.country != nil) {
+      NSString *byCountry = EdenLocaleDefaultScript(p.language, p.country);
+      NSString *byLanguage = EdenLocaleDefaultScript(p.language, nil);
+      if (byCountry != nil && ![byCountry isEqualToString:byLanguage])
+         script = byCountry; /* host: zh_TW -> zh-Hant, sr_RS -> sr-RS */
+   }
+   NSMutableString *ms = [NSMutableString stringWithString:p.language];
+   if (script != nil) [ms appendFormat:@"-%@", script];
+   if (p.country != nil) [ms appendFormat:@"-%@", p.country];
+   for (NSString *v in p.variants) [ms appendFormat:@"-%@", v];
+   if (p.suffix != nil) [ms appendString:p.suffix];
+   return ms;
 }
 
 +(NSDictionary *)componentsFromLocaleIdentifier:(NSString *)identifier {
@@ -136,21 +286,19 @@ static NSLocale *_sharedCurrentLocale = nil;
 -initWithLocaleIdentifier:(NSString *)identifier {
    [super init];
 
-	NSArray *parts = [identifier componentsSeparatedByString:@"_"];
-	NSString *language = [parts objectAtIndex:0];
-	NSString *country = nil;
-	if (parts.count > 1) {
-		country = [parts objectAtIndex:1];
-	} else {
-		country = identifier;
-	}
+	EdenLocaleParts parsed = EdenParseLocaleIdentifier(identifier);
+	NSString *language = parsed.language;
+	NSString *canonicalIdentifier = parsed.identifier;
 
 	NSMutableDictionary *localeInfo = [NSMutableDictionary dictionaryWithObjectsAndKeys:
-									   identifier, NSLocaleIdentifier,
+									   canonicalIdentifier, NSLocaleIdentifier,
 									   language, NSLocaleLanguageCode,
-									   country, NSLocaleCountryCode,
 									   nil
 									   ];
+	if (parsed.country != nil)
+		[localeInfo setObject:parsed.country forKey:NSLocaleCountryCode];
+	if (parsed.script != nil)
+		[localeInfo setObject:parsed.script forKey:NSLocaleScriptCode];
 	
 	if([[self class] respondsToSelector:@selector(_platformLocaleAdditionalDescriptionForIdentifier:)]) {
 		// Use any platform specific method to fill the locale info if one is defined
@@ -185,6 +333,11 @@ static NSLocale *_sharedCurrentLocale = nil;
 		if ([localeInfo objectForKey:NSLocaleUsesMetricSystem] == nil)
 			[localeInfo setObject:[NSNumber numberWithBool:NO] forKey:NSLocaleUsesMetricSystem];
 	}
+	if ([localeInfo objectForKey:NSLocaleCalendar] == nil) {
+		NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSGregorianCalendar];
+		[localeInfo setObject:calendar forKey:NSLocaleCalendar];
+		[calendar release];
+	}
 	_locale = [[NSDictionary allocWithZone:NULL] initWithDictionary:localeInfo];
 	return self;
 }
@@ -212,8 +365,27 @@ static NSLocale *_sharedCurrentLocale = nil;
 }
 
 -(NSString *)displayNameForKey:key value:value {
+   /* Host: country display names in the locale's language (en_US table
+      generated from a host probe, NSLocaleCountryNames.inc). */
+   if ([key isEqualToString:NSLocaleCountryCode] && [value isKindOfClass:[NSString class]]) {
+      NSString *language = [_locale objectForKey:NSLocaleLanguageCode];
+      if (language == nil || [language hasPrefix:@"en"]) {
+         const char *p = EdenCountryNamesTSV;
+         while (*p) {
+            const char *tab = strchr(p, '\t');
+            const char *nl = tab ? strchr(tab, '\n') : NULL;
+            if (tab == NULL || nl == NULL) break;
+            if ((NSUInteger)(tab - p) == [value length] &&
+                strncmp(p, [value UTF8String], tab - p) == 0)
+               return [[NSString alloc] initWithBytes:tab + 1 length:(NSUInteger)(nl - tab - 1)
+                                            encoding:NSUTF8StringEncoding];
+            p = nl + 1;
+         }
+      }
+      return nil;
+   }
    NSUnimplementedMethod();
-   return 0;
+   return nil;
 }
 
 -(NSString *)description

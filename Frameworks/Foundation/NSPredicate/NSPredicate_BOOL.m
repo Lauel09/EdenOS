@@ -19,8 +19,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [self retain];
 }
 
--(BOOL)evaluateObject:object {
+-(BOOL)evaluateWithObject:object {
    return _value;
+}
+
+-(BOOL)evaluateWithObject:object substitutionVariables:(NSDictionary *)bindings {
+   return _value;
+}
+
+-(NSString *)predicateFormat {
+   return _value ? @"TRUEPREDICATE" : @"FALSEPREDICATE";
 }
 
 @end

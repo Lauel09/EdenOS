@@ -13,6 +13,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSDateFormatter.h>
 
 NSString * const NSGregorianCalendar=@"gregorian";
+NSString * const NSCalendarIdentifierGregorian=@"gregorian";
+NSString * const NSCalendarIdentifierISO8601=@"iso8601";
+
+static BOOL EdenCalLeap(NSInteger year) {
+   return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+}
+
+static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
+   static const int monthDays[2][12] = {{31,28,31,30,31,30,31,31,30,31,30,31},
+                                        {31,29,31,30,31,30,31,31,30,31,30,31}};
+   if (month < 1) month = 1;
+   if (month > 12) month = 12;
+   return monthDays[EdenCalLeap(year) ? 1 : 0][month - 1];
+}
 
 @implementation NSCalendar 
 
@@ -90,14 +104,41 @@ NSString * const NSGregorianCalendar=@"gregorian";
    _locale=locale;
 }
 
+/* Host probe (calprobe): Gregorian ranges. */
 -(NSRange)minimumRangeOfUnit:(NSCalendarUnit)unit {
-   NSUnimplementedMethod();
-   return NSMakeRange(0,0);
+   switch (unit) {
+      case NSCalendarUnitEra: return NSMakeRange(0,2);
+      case NSCalendarUnitYear: return NSMakeRange(1,140742);
+      case NSCalendarUnitMonth: return NSMakeRange(1,12);
+      case NSCalendarUnitDay: return NSMakeRange(1,28);
+      case NSCalendarUnitHour: return NSMakeRange(0,24);
+      case NSCalendarUnitMinute: return NSMakeRange(0,60);
+      case NSCalendarUnitSecond: return NSMakeRange(0,60);
+      case NSCalendarUnitWeekOfYear: return NSMakeRange(1,52);
+      case NSCalendarUnitWeekOfMonth: return NSMakeRange(1,4);
+      case NSCalendarUnitWeekday: return NSMakeRange(1,7);
+      case NSCalendarUnitQuarter: return NSMakeRange(1,4);
+      case NSCalendarUnitWeekdayOrdinal: return NSMakeRange(1,4);
+      default: return NSMakeRange(0,0);
+   }
 }
 
 -(NSRange)maximumRangeOfUnit:(NSCalendarUnit)unit {
-   NSUnimplementedMethod();
-   return NSMakeRange(0,0);
+   switch (unit) {
+      case NSCalendarUnitEra: return NSMakeRange(0,2);
+      case NSCalendarUnitYear: return NSMakeRange(1,144683);
+      case NSCalendarUnitMonth: return NSMakeRange(1,12);
+      case NSCalendarUnitDay: return NSMakeRange(1,31);
+      case NSCalendarUnitHour: return NSMakeRange(0,24);
+      case NSCalendarUnitMinute: return NSMakeRange(0,60);
+      case NSCalendarUnitSecond: return NSMakeRange(0,60);
+      case NSCalendarUnitWeekOfYear: return NSMakeRange(1,53);
+      case NSCalendarUnitWeekOfMonth: return NSMakeRange(1,6);
+      case NSCalendarUnitWeekday: return NSMakeRange(1,7);
+      case NSCalendarUnitQuarter: return NSMakeRange(1,4);
+      case NSCalendarUnitWeekdayOrdinal: return NSMakeRange(1,5);
+      default: return NSMakeRange(0,0);
+   }
 }
 
 -(NSRange)rangeOfUnit:(NSCalendarUnit)unit inUnit:(NSCalendarUnit)inUnit forDate:(NSDate *)date {
@@ -107,7 +148,7 @@ NSString * const NSGregorianCalendar=@"gregorian";
    static const int monthDays[2][12] = {{31,28,31,30,31,30,31,31,30,31,30,31},
                                         {31,29,31,30,31,30,31,31,30,31,30,31}};
    NSTimeInterval interval=[date timeIntervalSinceReferenceDate];
-   interval=NSMoveIntervalFromTimeZoneToGMT(interval,_timeZone ? _timeZone : [NSTimeZone localTimeZone]);
+   interval=NSMoveIntervalFromGMTToTimeZone(interval,_timeZone ? _timeZone : [NSTimeZone localTimeZone]);
    NSInteger year=NSYearFromTimeInterval(interval);
    NSInteger month=NSMonthFromTimeInterval(interval);
    BOOL leap=(year%4==0 && year%100!=0)||year%400==0;
@@ -132,7 +173,31 @@ NSString * const NSGregorianCalendar=@"gregorian";
 }
 
 -(NSUInteger)ordinalityOfUnit:(NSCalendarUnit)unit inUnit:(NSCalendarUnit)inUnit forDate:(NSDate *)date {
-   NSUnimplementedMethod();
+   NSUInteger flags = NSCalendarUnitEra | NSCalendarUnitYear | NSCalendarUnitMonth |
+      NSCalendarUnitDay | NSCalendarUnitWeekOfMonth | NSCalendarUnitWeekOfYear |
+      NSCalendarUnitWeekday | NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond;
+   NSDateComponents *c = [self components:flags fromDate:date];
+   NSInteger firstWeekday = _firstWeekday ? _firstWeekday : 1;
+   if (unit == NSCalendarUnitDay && inUnit == NSCalendarUnitMonth)
+      return (NSUInteger)[c day];
+   if (unit == NSCalendarUnitDay && inUnit == NSCalendarUnitYear) {
+      NSInteger ord = [c day];
+      NSInteger mi;
+      for (mi = 1; mi < [c month]; mi++) ord += EdenCalDaysInMonth([c year], mi);
+      return (NSUInteger)ord;
+   }
+   if (unit == NSCalendarUnitDay && (inUnit == NSCalendarUnitWeekOfYear || inUnit == NSCalendarUnitWeekOfMonth))
+      return (NSUInteger)((( [c weekday] - firstWeekday + 7) % 7) + 1);
+   if (unit == NSCalendarUnitWeekOfMonth && inUnit == NSCalendarUnitMonth)
+      return (NSUInteger)[c weekOfMonth];
+   if (unit == NSCalendarUnitWeekOfYear && inUnit == NSCalendarUnitYear)
+      return (NSUInteger)[c weekOfYear];
+   if (unit == NSCalendarUnitWeekday && inUnit == NSCalendarUnitWeekOfYear)
+      return (NSUInteger)((( [c weekday] - firstWeekday + 7) % 7) + 1);
+   if (unit == NSCalendarUnitMonth && inUnit == NSCalendarUnitYear)
+      return (NSUInteger)[c month];
+   if (unit == NSCalendarUnitHour && inUnit == NSCalendarUnitDay)
+      return (NSUInteger)([c hour] + 1);
    return 0;
 }
 
@@ -140,10 +205,10 @@ NSString * const NSGregorianCalendar=@"gregorian";
    NSDateComponents *result=[[[NSDateComponents alloc] init] autorelease];
    NSTimeInterval interval=[date timeIntervalSinceReferenceDate];
    
-  interval=NSMoveIntervalFromTimeZoneToGMT(interval,_timeZone ? _timeZone : [NSTimeZone localTimeZone]);
+  interval=NSMoveIntervalFromGMTToTimeZone(interval,_timeZone ? _timeZone : [NSTimeZone localTimeZone]);
    
    if(flags&NSEraCalendarUnit)
-    NSUnimplementedMethod();
+    [result setEra:NSYearFromTimeInterval(interval) >= 1 ? 1 : 0];
    if(flags&NSYearCalendarUnit)
     [result setYear:NSYearFromTimeInterval(interval)];
    if(flags&NSMonthCalendarUnit)
@@ -178,19 +243,100 @@ NSString * const NSGregorianCalendar=@"gregorian";
    }
    if(flags&NSWeekdayCalendarUnit)
     [result setWeekday:NSWeekdayFromTimeInterval(interval)+1];
+   if(flags&NSCalendarUnitQuarter)
+    [result setQuarter:(NSMonthFromTimeInterval(interval)-1)/3+1];
    if(flags&NSWeekdayOrdinalCalendarUnit)
-    NSUnimplementedMethod();
-#if 0
-   if(flags&NSQuarterCalendarUnit)
-    NSUnimplementedMethod();
-#endif
+    [result setWeekdayOrdinal:(NSDayOfMonthFromTimeInterval(interval)-1)/7+1];
+   if(flags&NSCalendarUnitWeekOfMonth) {
+    NSInteger month = NSMonthFromTimeInterval(interval);
+    NSInteger day = NSDayOfMonthFromTimeInterval(interval);
+    NSInteger weekday = NSWeekdayFromTimeInterval(interval) + 1;
+    NSInteger firstOfMonthWeekday = weekday - ((day - 1) % 7);
+    while (firstOfMonthWeekday < 1) firstOfMonthWeekday += 7;
+    while (firstOfMonthWeekday > 7) firstOfMonthWeekday -= 7;
+    NSInteger firstWeekday = _firstWeekday ? _firstWeekday : 1;
+    NSInteger offset = (firstOfMonthWeekday - firstWeekday + 7) % 7;
+    (void)month;
+    [result setWeekOfMonth:(day - 1 + offset) / 7 + 1];
+   }
     
    return result;
 }
 
+-(NSDate *)_edenAddUnit:(NSCalendarUnit)unit value:(NSInteger)value toDate:(NSDate *)date {
+   NSDateComponents *c = [[[NSDateComponents alloc] init] autorelease];
+   switch (unit) {
+      case NSCalendarUnitYear: [c setYear:value]; break;
+      case NSCalendarUnitMonth: [c setMonth:value]; break;
+      case NSCalendarUnitDay: [c setDay:value]; break;
+      case NSCalendarUnitHour: [c setHour:value]; break;
+      case NSCalendarUnitMinute: [c setMinute:value]; break;
+      case NSCalendarUnitSecond: [c setSecond:value]; break;
+      default: break;
+   }
+   return [self dateByAddingComponents:c toDate:date options:0];
+}
+
 -(NSDateComponents *)components:(NSUInteger)flags fromDate:(NSDate *)fromDate toDate:(NSDate *)toDate options:(NSUInteger)options {
-   NSUnimplementedMethod();
-   return nil;
+   NSDateComponents *result = [[[NSDateComponents alloc] init] autorelease];
+   if (fromDate == nil || toDate == nil) return result;
+   NSInteger sign = ([toDate compare:fromDate] == NSOrderedAscending) ? -1 : 1;
+   NSDate *cur = fromDate;
+   NSCalendarUnit units[6] = {NSCalendarUnitYear, NSCalendarUnitMonth, NSCalendarUnitDay,
+                             NSCalendarUnitHour, NSCalendarUnitMinute, NSCalendarUnitSecond};
+   NSUInteger unitFlags[6] = {NSCalendarUnitYear, NSCalendarUnitMonth, NSCalendarUnitDay,
+                              NSCalendarUnitHour, NSCalendarUnitMinute, NSCalendarUnitSecond};
+   int ui;
+   for (ui = 0; ui < 6; ui++) {
+      if (!(flags & unitFlags[ui])) continue;
+      NSCalendarUnit unit = units[ui];
+      NSDateComponents *cc = [self components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
+                                            NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond fromDate:cur];
+      NSDateComponents *tc = [self components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
+                                            NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond fromDate:toDate];
+      NSInteger est = 0;
+      NSTimeInterval diff = [toDate timeIntervalSinceDate:cur];
+      switch (unit) {
+         case NSCalendarUnitYear: est = [tc year] - [cc year]; break;
+         case NSCalendarUnitMonth:
+            est = (flags & NSCalendarUnitYear) ? ([tc month] - [cc month])
+                    : ([tc year] * 12 + [tc month]) - ([cc year] * 12 + [cc month]);
+            break;
+         case NSCalendarUnitDay: est = (NSInteger)(diff / 86400.0); break;
+         case NSCalendarUnitHour: est = (NSInteger)(diff / 3600.0); break;
+         case NSCalendarUnitMinute: est = (NSInteger)(diff / 60.0); break;
+         default: est = (NSInteger)diff; break;
+      }
+      NSInteger count = est;
+      NSDate *cand;
+      int guard = 0;
+      while (guard++ < 10000) {
+         cand = [self _edenAddUnit:unit value:count toDate:cur];
+         BOOL over = (sign > 0) ? ([cand compare:toDate] == NSOrderedDescending)
+                                : ([cand compare:toDate] == NSOrderedAscending);
+         if (!over) break;
+         count -= sign;
+      }
+      guard = 0;
+      while (guard++ < 10000) {
+         cand = [self _edenAddUnit:unit value:count + sign toDate:cur];
+         BOOL over = (sign > 0) ? ([cand compare:toDate] == NSOrderedDescending)
+                                : ([cand compare:toDate] == NSOrderedAscending);
+         if (over) break;
+         count += sign;
+      }
+      switch (unit) {
+         case NSCalendarUnitYear: [result setYear:count]; break;
+         case NSCalendarUnitMonth: [result setMonth:count]; break;
+         case NSCalendarUnitDay: [result setDay:count]; break;
+         case NSCalendarUnitHour: [result setHour:count]; break;
+         case NSCalendarUnitMinute: [result setMinute:count]; break;
+         case NSCalendarUnitSecond: [result setSecond:count]; break;
+         default: break;
+      }
+      cur = [self _edenAddUnit:unit value:count toDate:cur];
+   }
+   return result;
 }
 
 -(NSDate *)dateByAddingComponents:(NSDateComponents *)components toDate:(NSDate *)date options:(NSUInteger)options {
@@ -212,6 +358,24 @@ NSString * const NSGregorianCalendar=@"gregorian";
    A8ADD(minute, setMinute:);
    A8ADD(second, setSecond:);
 #undef A8ADD
+   {
+    /* weekOfYear/quarter deltas fold into day/month before the clamp */
+    NSInteger extraDays = 0;
+    NSInteger extraMonths = 0;
+    if ([components weekOfYear] != NSUndefinedDateComponent) extraDays += [components weekOfYear] * 7;
+    if ([components quarter] != NSUndefinedDateComponent) extraMonths += [components quarter] * 3;
+    if (extraDays != 0) [sum setDay:[sum day] + extraDays];
+    if (extraMonths != 0) [sum setMonth:[sum month] + extraMonths];
+    /* Host: adding months/years clamps the day to the target month
+       (Jan 31 + 1 month -> Feb 28); plain dateFromComponents normalizes. */
+    NSInteger dy = [components year], dm = [components month];
+    BOOL monthDelta = (dy != NSUndefinedDateComponent && dy != 0) ||
+                      (dm != NSUndefinedDateComponent && dm != 0) || extraMonths != 0;
+    if (monthDelta) {
+       NSInteger dim = EdenCalDaysInMonth([sum year], [sum month]);
+       if ([sum day] > dim && [sum day] != NSUndefinedDateComponent) [sum setDay:dim];
+    }
+   }
    return [self dateFromComponents:sum];
 }
 
@@ -257,9 +421,125 @@ NSString * const NSGregorianCalendar=@"gregorian";
     
    NSTimeInterval interval=NSTimeIntervalWithComponents(year,month,day,hour,minute,second,milliseconds);
 
-   interval=NSMoveIntervalFromGMTToTimeZone(interval,_timeZone ? _timeZone : [NSTimeZone localTimeZone]);
+   interval=NSMoveIntervalFromTimeZoneToGMT(interval,_timeZone ? _timeZone : [NSTimeZone localTimeZone]);
 
    return [NSDate dateWithTimeIntervalSinceReferenceDate:interval];
+}
+
+-(NSDate *)startOfDayForDate:(NSDate *)date {
+   NSDateComponents *c = [self components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay fromDate:date];
+   NSDateComponents *sod = [[[NSDateComponents alloc] init] autorelease];
+   [sod setYear:[c year]];
+   [sod setMonth:[c month]];
+   [sod setDay:[c day]];
+   return [self dateFromComponents:sod];
+}
+
+-(NSDate *)dateBySettingUnit:(NSCalendarUnit)unit value:(NSInteger)value ofDate:(NSDate *)date options:(NSUInteger)options {
+   NSDateComponents *c = [self components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
+                                        NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond fromDate:date];
+   switch (unit) {
+      case NSCalendarUnitYear: [c setYear:value]; break;
+      case NSCalendarUnitMonth: [c setMonth:value]; break;
+      case NSCalendarUnitDay: [c setDay:value]; break;
+      case NSCalendarUnitHour: [c setHour:value]; break;
+      case NSCalendarUnitMinute: [c setMinute:value]; break;
+      case NSCalendarUnitSecond: [c setSecond:value]; break;
+      case NSCalendarUnitQuarter: [c setMonth:(value - 1) * 3 + 1]; break;
+      case NSCalendarUnitEra: [c setEra:value]; break;
+      default: break;
+   }
+   return [self dateFromComponents:c];
+}
+
+-(BOOL)isDate:(NSDate *)date1 inSameDayAsDate:(NSDate *)date2 {
+   return [self isDate:date1 equalToDate:date2 toUnitGranularity:NSCalendarUnitDay];
+}
+
+-(BOOL)isDate:(NSDate *)date1 equalToDate:(NSDate *)date2 toUnitGranularity:(NSCalendarUnit)unit {
+   NSUInteger flags = NSCalendarUnitEra | NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
+                      NSCalendarUnitQuarter | NSCalendarUnitWeekOfYear | NSCalendarUnitHour |
+                      NSCalendarUnitMinute | NSCalendarUnitSecond;
+   NSDateComponents *a = [self components:flags fromDate:date1];
+   NSDateComponents *b = [self components:flags fromDate:date2];
+   switch (unit) {
+      case NSCalendarUnitEra: return [a era] == [b era];
+      case NSCalendarUnitYear: return [a era] == [b era] && [a year] == [b year];
+      case NSCalendarUnitQuarter: return [a year] == [b year] && [a quarter] == [b quarter];
+      case NSCalendarUnitMonth: return [a year] == [b year] && [a month] == [b month];
+      case NSCalendarUnitWeekOfYear: return [a year] == [b year] && [a weekOfYear] == [b weekOfYear];
+      case NSCalendarUnitDay: return [a year] == [b year] && [a month] == [b month] && [a day] == [b day];
+      case NSCalendarUnitHour: return [a year] == [b year] && [a month] == [b month] && [a day] == [b day] && [a hour] == [b hour];
+      case NSCalendarUnitMinute: return [a year] == [b year] && [a month] == [b month] && [a day] == [b day] && [a hour] == [b hour] && [a minute] == [b minute];
+      case NSCalendarUnitSecond: return [a year] == [b year] && [a month] == [b month] && [a day] == [b day] && [a hour] == [b hour] && [a minute] == [b minute] && [a second] == [b second];
+      default: return [a year] == [b year] && [a month] == [b month] && [a day] == [b day];
+   }
+}
+
+-(BOOL)isDateInWeekend:(NSDate *)date {
+   NSDateComponents *c = [self components:NSCalendarUnitWeekday fromDate:date];
+   /* Gregorian weekend is Saturday/Sunday (weekday 7/1 with Sunday = 1). */
+   return [c weekday] == 1 || [c weekday] == 7;
+}
+
+-(NSDate *)_edenNextDateAfter:(NSDate *)date matchingComponents:(NSDateComponents *)match {
+   if (date == nil || match == nil) return nil;
+   NSTimeInterval step = 1.0;
+   if ([match second] != NSUndefinedDateComponent) step = 1.0;
+   else if ([match minute] != NSUndefinedDateComponent) step = 60.0;
+   else if ([match hour] != NSUndefinedDateComponent) step = 3600.0;
+   else if ([match day] != NSUndefinedDateComponent) step = 86400.0;
+   NSTimeZone *tz = _timeZone ? _timeZone : [NSTimeZone localTimeZone];
+   NSTimeInterval t = [date timeIntervalSinceReferenceDate];
+   NSTimeInterval offset = [tz secondsFromGMTForDate:date];
+   NSTimeInterval aligned = floor((t + offset) / step) * step - offset;
+   if (aligned <= t) aligned += step;
+   NSUInteger flags = NSCalendarUnitEra | NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
+                      NSCalendarUnitQuarter | NSCalendarUnitWeekOfYear | NSCalendarUnitWeekOfMonth |
+                      NSCalendarUnitWeekday | NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond;
+   long long i;
+   for (i = 0; i < 4000000; i++) {
+      NSDate *cand = [NSDate dateWithTimeIntervalSinceReferenceDate:aligned];
+      NSDateComponents *c = [self components:flags fromDate:cand];
+      BOOL ok = YES;
+      if ([match era] != NSUndefinedDateComponent && [c era] != [match era]) ok = NO;
+      if (ok && [match year] != NSUndefinedDateComponent && [c year] != [match year]) ok = NO;
+      if (ok && [match quarter] != NSUndefinedDateComponent && [c quarter] != [match quarter]) ok = NO;
+      if (ok && [match month] != NSUndefinedDateComponent && [c month] != [match month]) ok = NO;
+      if (ok && [match day] != NSUndefinedDateComponent && [c day] != [match day]) ok = NO;
+      if (ok && [match hour] != NSUndefinedDateComponent && [c hour] != [match hour]) ok = NO;
+      if (ok && [match minute] != NSUndefinedDateComponent && [c minute] != [match minute]) ok = NO;
+      if (ok && [match second] != NSUndefinedDateComponent && [c second] != [match second]) ok = NO;
+      if (ok && [match weekday] != NSUndefinedDateComponent && [c weekday] != [match weekday]) ok = NO;
+      if (ok && [match weekOfYear] != NSUndefinedDateComponent && [c weekOfYear] != [match weekOfYear]) ok = NO;
+      if (ok && [match weekOfMonth] != NSUndefinedDateComponent && [c weekOfMonth] != [match weekOfMonth]) ok = NO;
+      if (ok) return cand;
+      aligned += step;
+   }
+   return nil;
+}
+
+-(NSDate *)nextDateAfterDate:(NSDate *)date matchingUnit:(NSCalendarUnit)unit value:(NSInteger)value options:(NSCalendarOptions)options {
+   NSDateComponents *match = [[[NSDateComponents alloc] init] autorelease];
+   switch (unit) {
+      case NSCalendarUnitEra: [match setEra:value]; break;
+      case NSCalendarUnitYear: [match setYear:value]; break;
+      case NSCalendarUnitQuarter: [match setQuarter:value]; break;
+      case NSCalendarUnitMonth: [match setMonth:value]; break;
+      case NSCalendarUnitDay: [match setDay:value]; break;
+      case NSCalendarUnitWeekOfYear: [match setWeekOfYear:value]; break;
+      case NSCalendarUnitWeekOfMonth: [match setWeekOfMonth:value]; break;
+      case NSCalendarUnitWeekday: [match setWeekday:value]; break;
+      case NSCalendarUnitHour: [match setHour:value]; break;
+      case NSCalendarUnitMinute: [match setMinute:value]; break;
+      case NSCalendarUnitSecond: [match setSecond:value]; break;
+      default: break;
+   }
+   return [self _edenNextDateAfter:date matchingComponents:match];
+}
+
+-(NSDate *)nextDateAfterDate:(NSDate *)date matchingComponents:(NSDateComponents *)components options:(NSCalendarOptions)options {
+   return [self _edenNextDateAfter:date matchingComponents:components];
 }
 
 @end

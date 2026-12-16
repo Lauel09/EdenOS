@@ -16,6 +16,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSCalendarDate.h>
 #import <Foundation/NSTimeZone.h>
 #include <string.h>
+#include <math.h>
 
 @implementation NSPropertyListWriter_xml1
 
@@ -45,20 +46,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     if ( !string) return;
     const char *utf8 = [string UTF8String];
     size_t len = strlen(utf8);
-    
-    if (utf8 && len > 0) {
-        // FIXME: to match Cocoa, the string should be escaped HTML-style
-        // (e.g. '>' --> "&gt;") instead of using CDATA
-        BOOL addCDATA = ([string rangeOfString:@"<"].location != NSNotFound ||
-                         [string rangeOfString:@">"].location != NSNotFound ||
-                         [string rangeOfString:@"&"].location != NSNotFound ||
-                         [string rangeOfString:@"\'"].location != NSNotFound ||
-                         [string rangeOfString:@"\""].location != NSNotFound
-                        );
+    size_t i;
 
-        if (addCDATA) [_data appendBytes:"<![CDATA[" length:9];
-        [_data appendBytes:utf8 length:len];
-        if (addCDATA) [_data appendBytes:"]]>" length:3];
+    /* Host: text content escapes &, < and > (quotes stay literal). */
+    for (i = 0; utf8 && i < len; i++) {
+        switch (utf8[i]) {
+            case '&': [_data appendBytes:"&amp;" length:5]; break;
+            case '<': [_data appendBytes:"&lt;" length:4]; break;
+            case '>': [_data appendBytes:"&gt;" length:4]; break;
+            default: [_data appendBytes:utf8 + i length:1]; break;
+        }
     }
 }
 
@@ -97,7 +94,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)encodeReal:(NSNumber *)number
 {
     [_data appendBytes:"<real>" length:6];
-    [self _encodeString:[NSString stringWithFormat:@"%.16g", [number doubleValue]]];
+    double v = [number doubleValue];
+    /* Host: infinities print as +infinity/-infinity, NaN as nan. */
+    if (isnan(v)) [self _encodeString:@"nan"];
+    else if (isinf(v) && v > 0) [self _encodeString:@"+infinity"];
+    else if (isinf(v)) [self _encodeString:@"-infinity"];
+    else [self _encodeString:[NSString stringWithFormat:@"%.16g", v]];
     [_data appendBytes:"</real>\n" length:8];
 }
 
@@ -122,15 +124,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     
     // TODO: should possibly handle other integer type encodings such as long long?
     switch (*type) {
+        case 'q':
+            [_data appendBytes:"<integer>" length:9];
+            [self _encodeString:[NSString stringWithFormat:@"%lld", [number longLongValue]]];
+            [_data appendBytes:"</integer>\n" length:11];
+            break;
+
         case 'i':
         case 'l':
-        case 'q':
             [self encodeInteger:[number intValue]];  break;
-            
+
         case 'I':
         case 'L':
         case 'Q':
-            [self encodeUnsignedInteger:[number unsignedIntValue]];  break;
+            [_data appendBytes:"<integer>" length:9];
+            [self _encodeString:[NSString stringWithFormat:@"%llu", [number unsignedLongLongValue]]];
+            [_data appendBytes:"</integer>\n" length:11];
+            break;
             
         case 'c':  // this is the encoding for BOOL
             [self encodeChar:[number charValue]];  break;
@@ -145,9 +155,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)encodeArray:(NSArray *)array indent:(NSInteger)indent
 {
     NSUInteger i, count = [array count];
-    
+
     [self _encodeIndent:indent];
-    [_data appendBytes:"<array>\n" length:8];    
+    if (count == 0) {
+        [_data appendBytes:"<array/>\n" length:9];
+        return;
+    }
+    [_data appendBytes:"<array>\n" length:8];
     indent++;
     
     for(i=0;i<count;i++) {
@@ -167,7 +181,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSUInteger i, count = [allKeys count];
 
     [self _encodeIndent:indent];
-    [_data appendBytes:"<dict>\n" length:7];    
+    if (count == 0) {
+        [_data appendBytes:"<dict/>\n" length:8];
+        return;
+    }
+    [_data appendBytes:"<dict>\n" length:7];
     indent++;
     
     for(i=0;i<count;i++) {

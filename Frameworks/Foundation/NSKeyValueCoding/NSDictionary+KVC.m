@@ -17,7 +17,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)setValue:(id)value forKey:(NSString*)key
 {
-	[NSException raise:NSInvalidArgumentException format:@"%@ called on immutable dictionary %@", NSStringFromSelector(_cmd), self];
+	/* Host: an immutable dictionary is not KVC-compliant for setting keys. */
+	[NSException raise:NSUndefinedKeyException format:@"[<%s %p> setValue:forUndefinedKey:]: this class is not key value coding-compliant for the key %@.", class_getName(object_getClass(self)), self, key];
 }
 @end
 

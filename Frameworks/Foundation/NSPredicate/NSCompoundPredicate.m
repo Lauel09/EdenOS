@@ -77,6 +77,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(BOOL)evaluateWithObject:object {
+   return [self evaluateWithObject:object substitutionVariables:nil];
+}
+
+-(BOOL)evaluateWithObject:object substitutionVariables:(NSDictionary *)bindings {
    BOOL result=NO;
    NSInteger  i,count=[_predicates count];
    
@@ -85,23 +89,36 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     
     switch(_type){
      case NSNotPredicateType:
-      return ![predicate evaluateWithObject:object];
+      return ![predicate evaluateWithObject:object substitutionVariables:bindings];
 
      case NSAndPredicateType:
       if(i==0)
-       result=[predicate evaluateWithObject:object];
+       result=[predicate evaluateWithObject:object substitutionVariables:bindings];
       else
-       result=result && [predicate evaluateWithObject:object];
+       result=result && [predicate evaluateWithObject:object substitutionVariables:bindings];
       break;
       
      case NSOrPredicateType:
-      if([predicate evaluateWithObject:object])
+      if([predicate evaluateWithObject:object substitutionVariables:bindings])
        return YES;
       break;
     }
    }
    
    return result;
+}
+
+-(NSPredicate *)predicateWithSubstitutionVariables:(NSDictionary *)variables {
+   NSMutableArray *subs=[NSMutableArray array];
+   NSInteger  i,count=[_predicates count];
+   for(i=0;i<count;i++)
+    [subs addObject:[[_predicates objectAtIndex:i] predicateWithSubstitutionVariables:variables]];
+   switch(_type){
+    case NSNotPredicateType: return [NSCompoundPredicate notPredicateWithSubpredicate:[subs objectAtIndex:0]];
+    case NSAndPredicateType: return [NSCompoundPredicate andPredicateWithSubpredicates:subs];
+    case NSOrPredicateType: return [NSCompoundPredicate orPredicateWithSubpredicates:subs];
+   }
+   return self;
 }
 
 @end

@@ -122,6 +122,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 		NSDecimalNumber *dv=[obj isKindOfClass:[NSString class]]
 			? [NSDecimalNumber decimalNumberWithString:obj]
 			: [NSDecimalNumber decimalNumberWithDecimal:[obj decimalValue]];
+		if(dv==[NSDecimalNumber notANumber]) return dv; /* host: @avg of non-numeric values is NaN */
 		sum=[sum decimalNumberByAdding:dv];
 	}
 	return [sum decimalNumberByDividingBy:[NSDecimalNumber decimalNumberWithString:[NSString stringWithFormat:@"%ld",(long)count]]];
@@ -190,6 +191,7 @@ static NSComparisonResult KVCCompare(id a, id b)
 		NSDecimalNumber *dv=[obj isKindOfClass:[NSString class]]
 			? [NSDecimalNumber decimalNumberWithString:obj]
 			: [NSDecimalNumber decimalNumberWithDecimal:[obj decimalValue]];
+		if(dv==[NSDecimalNumber notANumber]) return dv; /* host: @sum of non-numeric values is NaN */
 		sum=[sum decimalNumberByAdding:dv];
 	}
 	return sum;
@@ -237,6 +239,43 @@ static NSComparisonResult KVCCompare(id a, id b)
 	for(i=0; i<[unioned count]; i++)
 		[distinct addObject:[unioned objectAtIndex:i]];
 	return [distinct allObjects];
+}
+
+-(id)_kvo_operator_unionOfSets:(NSString*)parameter
+{
+	/* Host flattens each element (array or set) keeping duplicates. */
+	NSArray* objects=[self valueForKeyPath:parameter];
+	NSMutableArray* unioned=[NSMutableArray array];
+	NSInteger count=[objects count];
+	NSInteger i;
+
+	for(i=0; i<count; i++)
+	{
+		id obj=[objects objectAtIndex:i];
+		if([obj isKindOfClass:[NSSet class]])
+			[unioned addObjectsFromArray:[obj allObjects]];
+		else
+			[unioned addObjectsFromArray:obj];
+	}
+	return unioned;
+}
+
+-(id)_kvo_operator_distinctUnionOfSets:(NSString*)parameter
+{
+	/* Host unions each element with -unionSet:, which rejects non-sets. */
+	NSArray* objects=[self valueForKeyPath:parameter];
+	NSMutableSet* unioned=[NSMutableSet set];
+	NSInteger count=[objects count];
+	NSInteger i;
+
+	for(i=0; i<count; i++)
+	{
+		id obj=[objects objectAtIndex:i];
+		if(![obj isKindOfClass:[NSSet class]])
+			[NSException raise:NSInvalidArgumentException format:@"*** -[NSMutableSet unionSet:]: set argument is not an NSSet"];
+		[unioned unionSet:obj];
+	}
+	return [unioned allObjects];
 }
 
 

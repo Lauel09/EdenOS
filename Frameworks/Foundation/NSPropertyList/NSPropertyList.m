@@ -24,6 +24,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 /* CF's binary reader returns keyed-archiver UIDs as a private CF type; the
  * GNUstep NSKeyedUnarchiver expects ravyn's CFUID ObjC class for them. */
+/* CF hides its 128-bit int type (CFNumber.c: kCFNumberSInt128Type=17);
+ * _CFNumberGetType2 exposes it, and the binary writer emits it as a
+ * 16-byte int.  Host probe (binprobe): UINT64_MAX writes marker 0x14
+ * (16 bytes) while -1 writes marker 0x13 (8 bytes), reading back as
+ * objCType Q vs q, so unsigned > INT64_MAX must round-trip via 128. */
+typedef struct { int64_t high; uint64_t low; } EdenCFInt128;
+enum { EdenCFNumberSInt128Type = 17 };
+extern CFNumberType _CFNumberGetType2(CFNumberRef number);
 extern CFTypeID _CFKeyedArchiverUIDGetTypeID(void);
 extern CFTypeRef _CFKeyedArchiverUIDCreate(CFAllocatorRef allocator, uint32_t value);
 extern uint32_t _CFKeyedArchiverUIDGetValue(const void *uid);
@@ -34,7 +42,7 @@ extern uint32_t _CFKeyedArchiverUIDGetValue(const void *uid);
  * binary, XML or old-style plist has exactly the same success/failure result
  * as CF on the host.  Convert the CF graph into Foundation objects because
  * this Foundation uses GNUstep map tables, not CF-backed toll-free objects. */
-static id W5CFToFoundation(CFTypeRef cf, BOOL mutableContainers) {
+static id W5CFToFoundation(CFTypeRef cf, BOOL mutableContainers, BOOL mutableLeaves) {
     if (cf == NULL) return nil;
 
     CFTypeID type = CFGetTypeID(cf);
@@ -53,7 +61,7 @@ static id W5CFToFoundation(CFTypeRef cf, BOOL mutableContainers) {
              * -keyEnumerator still prints it.  Apple: CFDictionary key
              * callbacks; host probe Z3-keyed top/objects_n. */
             id key = (id)keys[i];
-            id value = W5CFToFoundation(vals[i], mutableContainers);
+            id value = W5CFToFoundation(vals[i], mutableContainers, mutableLeaves);
             if (key != nil && value != nil) [result setObject:value forKey:key];
         }
         free(keys);
@@ -70,7 +78,7 @@ static id W5CFToFoundation(CFTypeRef cf, BOOL mutableContainers) {
         CFIndex count = CFArrayGetCount(array);
         NSMutableArray *result = [NSMutableArray arrayWithCapacity:count];
         for (CFIndex i = 0; i < count; i++) {
-            id item = W5CFToFoundation(CFArrayGetValueAtIndex(array, i), mutableContainers);
+            id item = W5CFToFoundation(CFArrayGetValueAtIndex(array, i), mutableContainers, mutableLeaves);
             if (item != nil) [result addObject:item];
         }
         return mutableContainers ? result : [[[NSArray alloc] initWithArray:result] autorelease];
@@ -80,13 +88,26 @@ static id W5CFToFoundation(CFTypeRef cf, BOOL mutableContainers) {
         CFIndex length = CFStringGetLength(string);
         UniChar *buffer = (UniChar *)calloc(length > 0 ? length : 1, sizeof(UniChar));
         CFStringGetCharacters(string, CFRangeMake(0, length), buffer);
-        NSString *result = [NSString stringWithCharacters:buffer length:length];
+        NSString *result = mutableLeaves
+            ? (NSString *)[NSMutableString stringWithCharacters:buffer length:length]
+            : [NSString stringWithCharacters:buffer length:length];
         free(buffer);
         return result;
     }
     if (type == CFNumberGetTypeID()) {
         CFNumberRef number = (CFNumberRef)cf;
         if (CFNumberIsFloatType(number)) {
+            double value = 0.0;
+            if (CFNumberGetValue(number, kCFNumberDoubleType, &value))
+                return [NSNumber numberWithDouble:value];
+        } else if (_CFNumberGetType2(number) == EdenCFNumberSInt128Type) {
+            EdenCFInt128 v128;
+            if (CFNumberGetValue(number, (CFNumberType)EdenCFNumberSInt128Type, &v128)) {
+                if (v128.high == 0 && v128.low > 9223372036854775807ULL)
+                    return [NSNumber numberWithUnsignedLongLong:(unsigned long long)v128.low];
+                if (v128.high == 0 || v128.high == -1)
+                    return [NSNumber numberWithLongLong:(long long)v128.low];
+            }
             double value = 0.0;
             if (CFNumberGetValue(number, kCFNumberDoubleType, &value))
                 return [NSNumber numberWithDouble:value];
@@ -212,6 +233,18 @@ static CFTypeRef W5FoundationToCF(id obj) {
          * binary plist marker matches the host (Z3-keyed arch_head). */
         if (type != NULL && strcmp(type, @encode(double)) != 0 &&
             strcmp(type, @encode(float)) != 0) {
+            if (strcmp(type, @encode(unsigned long long)) == 0 ||
+                strcmp(type, @encode(unsigned long)) == 0) {
+                unsigned long long value = [n unsignedLongLongValue];
+                if (value > 9223372036854775807ULL) {
+                    EdenCFInt128 v128;
+                    v128.high = 0; v128.low = (uint64_t)value;
+                    return CFNumberCreate(kCFAllocatorDefault,
+                        (CFNumberType)EdenCFNumberSInt128Type, &v128);
+                }
+                long long svalue = (long long)value;
+                return CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &svalue);
+            }
             long long value = [n longLongValue];
             return CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &value);
         }
@@ -290,7 +323,8 @@ static CFTypeRef W5FoundationToCF(id obj) {
           the immutable option; binary respects it. */
        BOOL mutableContainers = (mutability & (NSPropertyListMutableContainers|NSPropertyListMutableContainersAndLeaves)) != 0
            || cfFormat != kCFPropertyListBinaryFormat_v1_0;
-       result = W5CFToFoundation(plist, mutableContainers);
+       BOOL mutableLeaves = (mutability & NSPropertyListMutableContainersAndLeaves) != 0;
+        result = W5CFToFoundation(plist, mutableContainers, mutableLeaves);
        CFRelease(plist);
        if (result != nil) {
            if (format) {

@@ -1,0 +1,327 @@
+== kvc2-ops
+distinctUnionName=(
+    amy,
+    bob
+)
+unionName=(
+    amy,
+    amy,
+    bob
+)
+unionNameCount=3
+unionTags=(
+    blue,
+    blue,
+    green,
+    red,
+    red
+)
+distinctUnionTags=(
+    blue,
+    green,
+    red
+)
+distinctUnionTagsCount=3
+unionSets=(
+    red,
+    blue,
+    blue,
+    green,
+    red
+)
+distinctUnionSets EXC NSInvalidArgumentException: *** -[NSMutableSet unionSet:]: set argument is not an NSSet
+minName=amy
+maxName=bob
+minSalary=50
+maxDeptBudget=9
+namesImplicit=(
+    amy,
+    bob,
+    amy
+)
+budgetsImplicit=(
+    5,
+    9,
+    7
+)
+sumClass=NSDecimalNumber 400
+avgClass=NSDecimalNumber 133.33333333333334
+sumEmpty=0 avgEmpty=(nil) minEmpty=(nil) maxEmpty=(nil) countEmpty=0
+sumStr=NaN class=NSDecimalNumber
+sumName=NaN
+distinctSelf=(
+    1,
+    2,
+    3
+)
+countArgVal=3
+== kvc2-dict
+setKey=99
+setKeyPath EXC NSUnknownKeyException: [<NSDictionary 0xP> setValue:forUndefinedKey:]: this class is not key value coding-compliant for the key x.
+immutSet EXC NSUnknownKeyException: [<NSDictionary 0xP> setValue:forUndefinedKey:]: this class is not key value coding-compliant for the key a.
+missingPath=(nil)
+dictSelf=(null)
+arrKey=(
+    1,
+    2
+)
+arrSet EXC NSUnknownKeyException: [<NSDictionary 0xP> setValue:forUndefinedKey:]: this class is not key value coding-compliant for the key k.
+nilKeyPathOnDict=<null>
+== json2-read
+empty in=[] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+blank in=[  ] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+trailComma in=[[1,]] -> ok [1;] kind=array
+trailComma5 in=[[1,]] -> ok [1;] kind=array
+singleQ in=[['a']] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+singleQ5 in=[['a']] -> ok [a;] kind=array
+bareKey in=[{a:1}] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+bareKey5 in=[{a:1}] -> ok {a=1;} kind=dict
+leadZero in=[[01]] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+leadZero5 in=[[01]] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+plus in=[[+1]] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+plus5 in=[[+1]] -> ok [1;] kind=array
+dot5 in=[[.5]] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+dot5to5 in=[[.5]] -> ok [0.5;] kind=array
+oneDot in=[[1.]] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+oneDot5 in=[[1.]] -> ok [1;] kind=array
+hex in=[[0xP]] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+hex5 in=[[0xP]] -> ok [16;] kind=array
+nanLit in=[[NaN]] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+nanLit5 in=[[NaN]] -> ok [nan;] kind=array
+infLit5 in=[[Infinity]] -> ok [inf;] kind=array
+ninfLit5 in=[[-Infinity]] -> ok [-inf;] kind=array
+trailing in=[[1] garbage] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+extraBracket in=[[1]]] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+lineComment in=[[//c
+1]] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+lineComment5 in=[[//c
+1]] -> ok [1;] kind=array
+blockComment5 in=[[/*c*/1]] -> ok [1;] kind=array
+underflow in=[[1e-400]] -> ok [0;] kind=array
+negZero in=[[-0]] -> ok [0;] kind=array
+expUpper in=[[1E2]] -> ok [100;] kind=array
+surrogate in=[["\uD83D\uDE00"]] -> ok [😀;] kind=array
+badEscape in=[["\x"]] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+slashEscape in=[["a\/b"]] -> ok [a/b;] kind=array
+fragNum in=[123] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+fragNumOk in=[123] -> ok 123 kind=number
+fragStrOk in=["hi"] -> ok hi kind=string
+missingColon in=[{"a" 1}] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+missingValue in=[{"a":}] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+missingComma in=[[1 2]] -> nil err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+== json2-write
+plain1=[{"only":"a\/b"}]
+plainErr=(nil)
+sorted=[{"a":["x\/y",["nested"]],"b":{},"é":1,"Z":2}]
+prettySorted=[{
+  "a" : [
+    "x\/y",
+    [
+      "nested"
+    ]
+  ],
+  "b" : {
+
+  },
+  "é" : 1,
+  "Z" : 2
+}]
+slashDefault=[{"u":"a\/b"}]
+slashNoEsc=[{"u":"a/b"}]
+dateVal EXC NSInvalidArgumentException: Invalid type in JSON write (__NSTaggedDate)
+dateErr=(nil)
+decFrag=1.25
+decErr=(nil)
+boolFrag=[true]
+boolTypes=[{"f":1,"i":1,"t":true}]
+mutLeaves dict=1 arr=1 inner=1 str=1
+mutContOnly dictMut=1
+escapes=[["a\"b\\c\nd\te\u0001f"]]
+htmlChars=[["<a>&'"]]
+== pred2-expr
+P [age + 1 > 20] -> 1
+P [age + 1 > 20] -> 0
+P [age * 2 == 40] -> 1
+P [score / 2 > 4] -> 1
+P [age - 5 == 15] -> 1
+P [age % 3 == 2] EXC NSInvalidArgumentException: Unable to parse the format string "age % 3 == 2"
+P [-age < 0] -> 1
+P [dept.budget < 10] -> 1
+P [dept.budget < 10] -> 0
+P [name MATCHES 'A.*'] -> 1
+P [name LIKE 'A*'] -> 1
+P [name LIKE 'a*'] -> 0
+P [name CONTAINS[cd] 'LIC'] -> 1
+P [name BEGINSWITH[cd] 'al'] -> 1
+P [name ENDSWITH[cd] 'ICE'] -> 1
+P [name ==[cd] 'alice'] -> 1
+P [name !=[cd] 'alice'] -> 0
+P [name ==[d] 'Alicé'] -> 1
+P [ANY tags == 'red'] -> 1
+P [ALL tags != 'red'] -> 0
+P [tags CONTAINS 'blue'] -> 1
+P [age BETWEEN {18, 30}] -> 1
+P [age BETWEEN {18, 30}] -> 0
+P [name IN {'Alice', 'Bob'}] -> 1
+P [age IN {1, 20, 3}] -> 1
+P [age IN {1, 20, 3}] -> 0
+P [TRUEPREDICATE] -> 1
+P [FALSEPREDICATE] -> 0
+P [when < NOW] -> 0
+P [age > $min] EXC NSInvalidArgumentException: Can't get value for 'min' in bindings {
+}.
+subVar=1
+subAtArg fmt=[age > 18] eval=1
+subK EXC NSInvalidArgumentException: -[__NSCFNumber length]: unrecognized selector sent to instance 0xP
+subquery=1
+countExpr=1
+kpExpr type=3 operand=SELF desc=[dept.budget]
+cvExpr type=0 const=42
+selfExpr type=1 desc=[SELF]
+varExpr type=2 var=min
+fnExpr EXC NSInternalInconsistencyException: sum is not a supported method.
+progCmp fmt=[age > 18] eval=1
+arithFn EXC NSInvalidArgumentException: -[NSConstantIntegerNumber count]: unrecognized selector sent to instance 0xP
+nowFnFmt=[when < NOW]
+== plist2
+xmlDate len=237 [<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>d</key>
+	<date>2020-02-29T00:00:00Z</date>
+</dict>
+</plist>
+]
+xmlEscape len=239 [<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>s</key>
+	<string>a&lt;b&gt;&amp;"q"</string>
+</dict>
+</plist>
+]
+xmlEmpty len=228 [<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<string></string>
+	<dict/>
+	<array/>
+</array>
+</plist>
+]
+xmlUnicode len=226 [<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>u</key>
+	<string>café</string>
+</dict>
+</plist>
+]
+xmlInf len=226 [<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>n</key>
+	<real>+infinity</real>
+</dict>
+</plist>
+]
+xmlNaN len=220 [<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>n</key>
+	<real>nan</real>
+</dict>
+</plist>
+]
+stepStrings len=0 err=(nil)
+stepDict1 len=0 err=(nil)
+stepEmptyStr len=0 err=(nil)
+binRT max=18446744073709551615 negzero=-0 signbit=1 datelen=2 date=1582934400
+xmlEntities -> ok a&bAB kind=string mutDict=0 mutArr=0 mutStr=1
+xmlDateRead -> ok <date:1582934400> kind=date mutDict=0 mutArr=0 mutStr=0
+xmlBadInt -> err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+xmlInfRead -> ok inf kind=number mutDict=0 mutArr=0 mutStr=0
+xmlNinfRead -> ok -inf kind=number mutDict=0 mutArr=0 mutStr=0
+xmlNaNRead -> ok nan kind=number mutDict=0 mutArr=0 mutStr=0
+xmlUnknownTag -> err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+xmlOddDict -> err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+xmlMismatched -> err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+stepLineComment -> ok {a=1;} kind=dict mutDict=1 mutArr=0 mutStr=0
+stepBlockComment -> err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+stepEscapeRead -> ok a
+b kind=string mutDict=0 mutArr=0 mutStr=1
+stepDataRead -> err domain=NSCocoaErrorDomain code=3840 desc=[The data couldn’t be read because it isn’t in the correct format.]
+stepTopInt -> ok 12345 kind=string mutDict=0 mutArr=0 mutStr=1
+stepTopStr -> ok justastring kind=string mutDict=0 mutArr=0 mutStr=1
+binMut leafIsNum=1 dictMut=1
+== cal2
+era=1 quarter=1 wom=5 wdo=5 wd=7
+ordDayInMonth=29 ordDayInYear=60 ordWeekInMonth=5
+sameDay=1 sameMonthGran=1 sameYearGran=1 sameMonthToMar=0 sameDayToMar=0 weekend=1
+maxMonthInYear=1,12 minMonth=1,12 maxDayFebLeap=31 maxWeekday=1,7
+firstWeekday=1 minDaysFirstWeek=1
+diff m=1 d=7 h=0
+diffRev m=-1 d=-9
+diffCD d=38 h=0
+jan31plus1m y=2021 m=2 d=28
+startOfDayDelta=50000
+setHourDelta=18000
+nextHour12=43200
+nextMatch12=43200
+dstBefore h=1 m=30
+dstAfter h=3 m=30
+dstDayLen=86400
+isoCalId=iso8601
+== locale2
+locid [en_US_POSIX] -> id=en_US_POSIX lang=en script=(nil) country=US
+locid [zh_Hans_CN] -> id=zh_CN lang=zh script=(nil) country=CN
+locid [en] -> id=en lang=en script=(nil) country=(nil)
+locid [EN_us] -> id=en_US lang=en script=(nil) country=US
+locid [de_DE@currency=EUR] -> id=de_DE@currency=EUR lang=de script=(nil) country=DE
+locid [] -> id= lang= script=(nil) country=(nil)
+canon1=en_US
+canon2=zh_CN
+canonLang=en-US
+displayName=United States
+dispCtr [GB]=United Kingdom
+dispCtr [DE]=Germany
+dispCtr [FR]=France
+dispCtr [JP]=Japan
+dispCtr [CN]=China mainland
+dispCtr [XX]=(nil)
+dispCtr []=(nil)
+unknownKey=(nil)
+locCalendarIsCal=1
+autoupdatingIsCurrentDaylight=0
+== decimal2
+sub=2
+pow3=15.625
+pow0=1
+powNeg=0.4
+square EXC NSInvalidArgumentException
+maxAB EXC NSInvalidArgumentException
+minAB EXC NSInvalidArgumentException
+cmp=1 eq=1
+div0 EXC NSDecimalNumberDivideByZeroException: NSDecimalNumber divide by zero exception
+long38=123456789012345678901234567890123456789
+exp100=10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+expNeg100=0.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001
+smallDec=0.000000000000000000001
+timesHuge EXC NSDecimalNumberOverflowException: NSDecimalNumber overflow exception
+dv19=0.11111111111111109
+dvThird=0.33333333333333331
+roundHalf=3
+negDec len=1 neg=1 exp=-2
+decRoundtrip=-12.34
+zero=0
+zeroSign=0 str=0
+minDec=-3402823669209384634633746074317682114550000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+maxDec=3402823669209384634633746074317682114550000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+infStr=NaN
+overflowStr=NaN

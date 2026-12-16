@@ -126,10 +126,29 @@ static void jfail(JReader *r, NSString *reason, NSUInteger at) {
 }
 
 static void jws(JReader *r) {
-    while (r->pos < r->len) {
-        unsigned char c = r->p[r->pos];
-        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') r->pos++;
-        else break;
+    for (;;) {
+        while (r->pos < r->len) {
+            unsigned char c = r->p[r->pos];
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') r->pos++;
+            else break;
+        }
+        if ((r->opt & NSJSONReadingJSON5Allowed) && r->pos + 1 < r->len &&
+            r->p[r->pos] == '/' && r->p[r->pos + 1] == '/') {
+            r->pos += 2;
+            while (r->pos < r->len && r->p[r->pos] != '\n') r->pos++;
+            continue;
+        }
+        if ((r->opt & NSJSONReadingJSON5Allowed) && r->pos + 1 < r->len &&
+            r->p[r->pos] == '/' && r->p[r->pos + 1] == '*') {
+            r->pos += 2;
+            while (r->pos + 1 < r->len &&
+                   !(r->p[r->pos] == '*' && r->p[r->pos + 1] == '/'))
+                r->pos++;
+            if (r->pos + 1 < r->len) r->pos += 2;
+            else r->pos = r->len;
+            continue;
+        }
+        break;
     }
 }
 
@@ -177,8 +196,20 @@ static id jobject(JReader *r, NSUInteger depth) {
     for (;;) {
         jws(r);
         if (r->pos >= r->len) { jfail(r, @"Unexpected end of file during JSON parse.", 0); return nil; }
-        if (r->p[r->pos] != '"') { jfail(r, @"No string key for value in object", r->pos); return nil; }
-        NSString *key = jstring(r);
+        NSString *key = nil;
+        if (r->p[r->pos] == '"' ||
+            ((r->opt & NSJSONReadingJSON5Allowed) && r->p[r->pos] == '\'')) {
+            key = jstring(r);
+        } else if ((r->opt & NSJSONReadingJSON5Allowed) &&
+                   (isalpha(r->p[r->pos]) || r->p[r->pos] == '_' || r->p[r->pos] == '$')) {
+            NSUInteger kstart = r->pos;
+            while (r->pos < r->len && (isalnum(r->p[r->pos]) ||
+                   r->p[r->pos] == '_' || r->p[r->pos] == '$'))
+                r->pos++;
+            key = [[[NSString alloc] initWithBytes:(r->p + kstart)
+                length:(r->pos - kstart) encoding:NSUTF8StringEncoding] autorelease];
+            if (key == nil) { jfail(r, @"Invalid UTF-8 string", kstart); return nil; }
+        } else { jfail(r, @"No string key for value in object", r->pos); return nil; }
         if (key == nil) return nil;
         /* Dictionary keys must be immutable even with NSJSONReadingMutableLeaves:
          * a mutable key whose hash changes cannot be looked up reliably. */
@@ -213,7 +244,9 @@ static NSString *jfinishString(JReader *r, NSMutableString *s) {
 }
 
 static NSString *jstring(JReader *r) {
-    r->pos++;                       /* opening '"' */
+    unsigned char quote = r->p[r->pos];
+    BOOL json5 = (r->opt & NSJSONReadingJSON5Allowed) != 0;
+    r->pos++;                       /* opening quote */
     NSMutableString *out = [NSMutableString stringWithCapacity:16];
     NSUInteger rawstart = r->pos, rawlen = 0;
 #define JFLUSH() do {                                                      \
@@ -227,7 +260,7 @@ static NSString *jstring(JReader *r) {
     } while (0)
     while (r->pos < r->len) {
         unsigned char c = r->p[r->pos];
-        if (c == '"') {
+        if (c == quote) {
             JFLUSH();
             r->pos++;
             return jfinishString(r, out);
@@ -242,6 +275,7 @@ static NSString *jstring(JReader *r) {
             return nil;
         }
         unsigned char e = r->p[r->pos++];
+        if (json5 && e == '\n') { rawstart = r->pos; continue; } /* JSON5 line continuation */
         unichar u;
         switch (e) {
             case '"': u = '"'; break;
@@ -252,6 +286,22 @@ static NSString *jstring(JReader *r) {
             case 'n': u = '\n'; break;
             case 'r': u = '\r'; break;
             case 't': u = '\t'; break;
+            case '\'': if (!json5) { jfail(r, @"Invalid escape sequence", bs); return nil; } u = '\''; break;
+            case 'v': if (!json5) { jfail(r, @"Invalid escape sequence", bs); return nil; } u = '\v'; break;
+            case '0': if (!json5 || (r->pos < r->len && r->p[r->pos] >= '0' && r->p[r->pos] <= '9')) { jfail(r, @"Invalid escape sequence", bs); return nil; } u = 0; break;
+            case 'x': {
+                if (!json5) { jfail(r, @"Invalid escape sequence", bs); return nil; }
+                unsigned long cp = 0;
+                int k;
+                for (k = 0; k < 2; k++) {
+                    int v = (r->pos < r->len) ? jhex(r->p[r->pos]) : -1;
+                    if (v < 0) { jfail(r, @"Invalid hex digit in unicode escape sequence", r->pos); return nil; }
+                    cp = cp * 16 + (unsigned long)v;
+                    r->pos++;
+                }
+                u = (unichar)cp;
+                break;
+            }
             case 'u': {
                 unsigned long cp = 0;
                 int k;
@@ -382,6 +432,90 @@ static id jnumber(JReader *r) {
     return result;
 }
 
+static id jnumber5(JReader *r) {
+    NSUInteger start = r->pos;
+    BOOL neg = NO;
+    if (r->p[r->pos] == '-' || r->p[r->pos] == '+') { neg = (r->p[r->pos] == '-'); r->pos++; }
+    if (r->pos >= r->len) { jfail(r, @"Unexpected end of file during JSON parse.", 0); return nil; }
+    if (r->len - r->pos >= 8 && memcmp(r->p + r->pos, "Infinity", 8) == 0) {
+        r->pos += 8;
+        return [NSNumber numberWithDouble:neg ? -HUGE_VAL : HUGE_VAL];
+    }
+    if (r->len - r->pos >= 3 && memcmp(r->p + r->pos, "NaN", 3) == 0) {
+        r->pos += 3;
+        return [NSNumber numberWithDouble:NAN];
+    }
+    if (r->pos + 1 < r->len && r->p[r->pos] == '0' &&
+        (r->p[r->pos + 1] == 'x' || r->p[r->pos + 1] == 'X')) {
+        r->pos += 2;
+        NSUInteger hstart = r->pos;
+        while (r->pos < r->len && jhex(r->p[r->pos]) >= 0) r->pos++;
+        if (r->pos == hstart) { jfail(r, @"Invalid value", r->pos); return nil; }
+        char stackbuf[256];
+        NSUInteger n = r->pos - hstart;
+        char *buf = (n < sizeof(stackbuf)) ? stackbuf : (char *)malloc(n + 1);
+        if (buf == NULL) { jfail(r, @"Unable to parse number", start); return nil; }
+        memcpy(buf, r->p + hstart, n); buf[n] = 0;
+        errno = 0;
+        unsigned long long uv = strtoull(buf, NULL, 16);
+        id result;
+        if (errno != 0)
+            result = [NSNumber numberWithDouble:neg ? -(double)uv : (double)uv];
+        else if (neg && uv <= 9223372036854775807ULL)
+            result = [NSNumber numberWithLongLong:-(long long)uv];
+        else if (neg)
+            result = [NSNumber numberWithDouble:-(double)uv];
+        else if (uv <= 9223372036854775807ULL)
+            result = [NSNumber numberWithLongLong:(long long)uv];
+        else
+            result = [NSNumber numberWithUnsignedLongLong:uv];
+        if (buf != stackbuf) free(buf);
+        return result;
+    }
+    if (r->p[r->pos] == '0' && r->pos + 1 < r->len &&
+        r->p[r->pos + 1] >= '0' && r->p[r->pos + 1] <= '9') {
+        jfail(r, @"Invalid value", r->pos); return nil; /* host: JSON5 rejects 01 */
+    }
+    NSUInteger intDigits = 0, fracDigits = 0;
+    while (r->pos < r->len && r->p[r->pos] >= '0' && r->p[r->pos] <= '9') { r->pos++; intDigits++; }
+    BOOL isDouble = NO;
+    if (r->pos < r->len && r->p[r->pos] == '.') {
+        isDouble = YES; r->pos++;
+        while (r->pos < r->len && r->p[r->pos] >= '0' && r->p[r->pos] <= '9') { r->pos++; fracDigits++; }
+    }
+    if (intDigits == 0 && fracDigits == 0) { jfail(r, @"Invalid value", r->pos); return nil; }
+    if (r->pos < r->len && (r->p[r->pos] == 'e' || r->p[r->pos] == 'E')) {
+        isDouble = YES; r->pos++;
+        if (r->pos < r->len && (r->p[r->pos] == '+' || r->p[r->pos] == '-')) r->pos++;
+        if (r->pos >= r->len || r->p[r->pos] < '0' || r->p[r->pos] > '9') {
+            jfail(r, @"Invalid value", r->pos); return nil;
+        }
+        while (r->pos < r->len && r->p[r->pos] >= '0' && r->p[r->pos] <= '9') r->pos++;
+    }
+    NSUInteger n = r->pos - start;
+    char stackbuf[256];
+    char *buf = (n < sizeof(stackbuf)) ? stackbuf : (char *)malloc(n + 1);
+    if (buf == NULL) { jfail(r, @"Unable to parse number", start); return nil; }
+    memcpy(buf, r->p + start, n); buf[n] = 0;
+    id result = nil;
+    if (!isDouble) {
+        char *end = NULL;
+        errno = 0;
+        long long v = strtoll(buf, &end, 10);
+        if (errno == 0 && end == buf + n) result = [NSNumber numberWithLongLong:v];
+    }
+    if (result == nil) {
+        char *end = NULL;
+        double d = strtod(buf, &end);
+        if (isnan(d) || (d == HUGE_VAL && buf[0] != '-')) jfail(r, @"Number wound up as NaN", start);
+        else if (d == -HUGE_VAL && buf[0] != '-') jfail(r, @"Number wound up as NaN", start);
+        else if (end == buf + n) result = [NSNumber numberWithDouble:d];
+        else jfail(r, @"Invalid value", start);
+    }
+    if (buf != stackbuf) free(buf);
+    return result;
+}
+
 static id jvalue(JReader *r, NSUInteger depth) {
     jws(r);
     if (r->pos >= r->len) { jfail(r, @"Unexpected end of file during JSON parse.", 0); return nil; }
@@ -389,10 +523,15 @@ static id jvalue(JReader *r, NSUInteger depth) {
     if (c == '{') return jobject(r, depth);
     if (c == '[') return jarray(r, depth);
     if (c == '"') return jstring(r);
+    if (c == '\'' && (r->opt & NSJSONReadingJSON5Allowed)) return jstring(r);
+    if (c == 'N' && (r->opt & NSJSONReadingJSON5Allowed)) return jnumber5(r);
+    if (c == 'I' && (r->opt & NSJSONReadingJSON5Allowed)) return jnumber5(r);
     if (c == 't') return jliteral(r, "true", [NSNumber numberWithBool:YES]);
     if (c == 'f') return jliteral(r, "false", [NSNumber numberWithBool:NO]);
     if (c == 'n') return jliteral(r, "null", [NSNull null]);
-    if (c == '-' || (c >= '0' && c <= '9')) return jnumber(r);
+    if (c == '-' || (c >= '0' && c <= '9')) return (r->opt & NSJSONReadingJSON5Allowed) ? jnumber5(r) : jnumber(r);
+    if (c == '+' && (r->opt & NSJSONReadingJSON5Allowed)) return jnumber5(r);
+    if (c == '.' && (r->opt & NSJSONReadingJSON5Allowed)) return jnumber5(r);
     jfail(r, @"Invalid value", r->pos);
     return nil;
 }
@@ -432,11 +571,14 @@ static void appendJSONValue(NSMutableData *data, id obj, NSJSONWritingOptions op
             appendJSONValue(data, [a objectAtIndex:i], opt, depth + 1);
         }
         if (pretty && n) appendIndent(data, depth);
+        else if (pretty) { appendLiteral(data, "\n\n"); NSUInteger si; for (si = 0; si < depth; si++) appendLiteral(data, "  "); }
         appendLiteral(data, "]");
     } else if ([obj isKindOfClass:[NSDictionary class]]) {
         NSDictionary *d = (NSDictionary *)obj;
+        /* Host sorts keys with localizedStandardCompare (numeric-aware,
+           case/diacritic-insensitive collation; host probe sorttest2/3). */
         NSArray *keys = (opt & NSJSONWritingSortedKeys)
-            ? [[d allKeys] sortedArrayUsingSelector:@selector(compare:)]
+            ? [[d allKeys] sortedArrayUsingComparator:^NSComparisonResult(id x, id y) { return [x localizedStandardCompare:y]; }]
             : [d allKeys];
         NSUInteger i, n = [keys count];
         BOOL pretty = (opt & NSJSONWritingPrettyPrinted) != 0;
@@ -452,6 +594,7 @@ static void appendJSONValue(NSMutableData *data, id obj, NSJSONWritingOptions op
             appendJSONValue(data, [d objectForKey:key], opt, depth + 1);
         }
         if (pretty && n) appendIndent(data, depth);
+        else if (pretty) { appendLiteral(data, "\n\n"); NSUInteger si; for (si = 0; si < depth; si++) appendLiteral(data, "  "); }
         appendLiteral(data, "}");
     } else {
         [NSException raise:NSInvalidArgumentException

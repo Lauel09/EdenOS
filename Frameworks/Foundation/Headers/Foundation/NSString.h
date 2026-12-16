@@ -129,6 +129,7 @@ FOUNDATION_EXPORT const NSUInteger NSMaximumStringLength;
 - (NSComparisonResult)compare:(NSString *)other;
 - (NSComparisonResult)caseInsensitiveCompare:(NSString *)other;
 - (NSComparisonResult)localizedCompare:(NSString *)other;
+- (NSComparisonResult)localizedStandardCompare:(NSString *)other;
 - (NSComparisonResult)localizedCaseInsensitiveCompare:(NSString *)other;
 
 - (BOOL)isEqualToString:(NSString *)string;

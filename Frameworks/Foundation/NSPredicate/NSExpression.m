@@ -55,7 +55,21 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 +(NSExpression *)expressionForFunction:(NSString *)name arguments:(NSArray *)arguments {
-   return [[[NSExpression_function allocWithZone:NULL] initWithName:name arguments:arguments] autorelease];
+   /* SDK NSExpression.h predefined function selectors; host throws at once on a bad name. */
+   static NSString *supported[] = {
+      @"sum:", @"count:", @"min:", @"max:", @"average:", @"median:", @"mode:", @"stddev:",
+      @"add:to:", @"from:subtract:", @"multiply:by:", @"divide:by:", @"modulus:by:",
+      @"sqrt:", @"log:", @"ln:", @"raise:toPower:", @"exp:", @"floor:", @"ceiling:",
+      @"abs:", @"trunc:", @"uppercase:", @"lowercase:", @"canonical:", @"random", @"randomn:",
+      @"now", @"bitwiseAnd:with:", @"bitwiseOr:with:", @"bitwiseXor:with:",
+      @"leftshift:by:", @"rightshift:by:", @"onesComplement:", @"noindex:",
+      @"distanceToLocation:fromLocation:", @"length:", @"castObject:toType:", nil};
+   NSUInteger i;
+   for (i = 0; supported[i] != nil; i++)
+      if ([name isEqualToString:supported[i]])
+         return [[[NSExpression_function allocWithZone:NULL] initWithName:name arguments:arguments] autorelease];
+   [NSException raise:NSInternalInconsistencyException format:@"%@ is not a supported method.", name];
+   return nil;
 }
 
 +(NSExpression *)expressionForKeyPathLeft:(NSExpression *)left right:(NSExpression *)right {

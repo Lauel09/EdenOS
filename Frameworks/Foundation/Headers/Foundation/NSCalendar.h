@@ -44,6 +44,20 @@ enum {
 };
 
 FOUNDATION_EXPORT NSString *const NSGregorianCalendar;
+FOUNDATION_EXPORT NSString *const NSCalendarIdentifierGregorian;
+FOUNDATION_EXPORT NSString *const NSCalendarIdentifierISO8601;
+
+typedef NSUInteger NSCalendarOptions;
+enum {
+    NSCalendarWrapComponents = (1UL << 0),
+    NSCalendarMatchStrictly = (1ULL << 1),
+    NSCalendarSearchBackwards = (1ULL << 2),
+    NSCalendarMatchPreviousTimePreservingSmallerUnits = (1ULL << 8),
+    NSCalendarMatchNextTimePreservingSmallerUnits = (1ULL << 9),
+    NSCalendarMatchNextTime = (1ULL << 10),
+    NSCalendarMatchFirst = (1ULL << 12),
+    NSCalendarMatchLast = (1ULL << 13)
+};
 
 @interface NSCalendar : NSObject <NSCopying> {
     NSString *_identifier;
@@ -80,5 +94,12 @@ FOUNDATION_EXPORT NSString *const NSGregorianCalendar;
 - (NSDate *)dateByAddingComponents:(NSDateComponents *)components toDate:(NSDate *)date options:(NSUInteger)options;
 - (NSDate *)dateByAddingUnit:(NSCalendarUnit)unit value:(NSInteger)value toDate:(NSDate *)date options:(NSUInteger)options;
 - (NSDate *)dateFromComponents:(NSDateComponents *)components;
+- (NSDate *)dateBySettingUnit:(NSCalendarUnit)unit value:(NSInteger)value ofDate:(NSDate *)date options:(NSUInteger)options;
+- (NSDate *)startOfDayForDate:(NSDate *)date;
+- (BOOL)isDate:(NSDate *)date1 inSameDayAsDate:(NSDate *)date2;
+- (BOOL)isDate:(NSDate *)date1 equalToDate:(NSDate *)date2 toUnitGranularity:(NSCalendarUnit)unit;
+- (BOOL)isDateInWeekend:(NSDate *)date;
+- (NSDate *)nextDateAfterDate:(NSDate *)date matchingUnit:(NSCalendarUnit)unit value:(NSInteger)value options:(NSCalendarOptions)options;
+- (NSDate *)nextDateAfterDate:(NSDate *)date matchingComponents:(NSDateComponents *)components options:(NSCalendarOptions)options;
 
 @end

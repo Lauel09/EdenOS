@@ -25,6 +25,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <limits.h>
 
 #include <unicode/unorm2.h>
+#include <unicode/ucol.h>
 
 #include <CoreFoundation/CFString.h>
 
@@ -632,9 +633,65 @@ static NSComparisonResult compareWithOptions(NSString *self,NSString *other,NSSt
    return compareWithOptions(self,other,NSCaseInsensitiveSearch,NSMakeRange(0,[self length]));
 }
 
+static UCollator *NSICUCollatorForLocale(NSString *localeIdentifier, BOOL numeric) {
+   static UCollator *cached = NULL;
+   static NSString *cachedIdentifier = nil;
+   static BOOL cachedNumeric = NO;
+   if (cached != NULL && cachedNumeric == numeric &&
+       [cachedIdentifier isEqualToString:localeIdentifier])
+      return cached;
+   if (cached != NULL) { ucol_close(cached); cached = NULL; }
+   [cachedIdentifier release];
+   cachedIdentifier = [localeIdentifier copy];
+   cachedNumeric = numeric;
+   NSString *name = localeIdentifier;
+   NSRange at = [name rangeOfString:@"@"];
+   if (at.location != NSNotFound) name = [name substringToIndex:at.location];
+   name = [name stringByReplacingOccurrencesOfString:@"-" withString:@"_"];
+   UErrorCode status = U_ZERO_ERROR;
+   cached = ucol_open([name length] ? [name UTF8String] : "en_US", &status);
+   if (cached == NULL || U_FAILURE(status)) {
+      if (cached != NULL) { ucol_close(cached); cached = NULL; }
+      status = U_ZERO_ERROR;
+      cached = ucol_open("en_US", &status);
+      if (U_FAILURE(status)) { if (cached) ucol_close(cached); return NULL; }
+   }
+   if (numeric) ucol_setAttribute(cached, UCOL_NUMERIC_COLLATION, UCOL_ON, &status);
+   return cached;
+}
+
 -(NSComparisonResult)localizedCompare:(NSString *)other {
-   NSUnimplementedMethod();
-   return 0;
+   if (other == nil) return NSOrderedDescending;
+   UErrorCode status = U_ZERO_ERROR;
+   UCollator *collator = NSICUCollatorForLocale([[NSLocale currentLocale] localeIdentifier], NO);
+   if (collator == NULL)
+      return compareWithOptions(self, other, NSCaseInsensitiveSearch, NSMakeRange(0, [self length]));
+   unichar *a = NSZoneMalloc(NULL, ([self length] + 1) * sizeof(unichar));
+   unichar *b = NSZoneMalloc(NULL, ([other length] + 1) * sizeof(unichar));
+   [self getCharacters:a];
+   [other getCharacters:b];
+   int32_t r = ucol_strcoll(collator, a, (int32_t)[self length], b, (int32_t)[other length]);
+   NSZoneFree(NULL, a);
+   NSZoneFree(NULL, b);
+   (void)status;
+   return r < 0 ? NSOrderedAscending : r > 0 ? NSOrderedDescending : NSOrderedSame;
+}
+
+-(NSComparisonResult)localizedStandardCompare:(NSString *)other {
+   if (other == nil) return NSOrderedDescending;
+   UErrorCode status = U_ZERO_ERROR;
+   UCollator *collator = NSICUCollatorForLocale([[NSLocale currentLocale] localeIdentifier], YES);
+   if (collator == NULL)
+      return compareWithOptions(self, other, NSCaseInsensitiveSearch | NSNumericSearch, NSMakeRange(0, [self length]));
+   unichar *a = NSZoneMalloc(NULL, ([self length] + 1) * sizeof(unichar));
+   unichar *b = NSZoneMalloc(NULL, ([other length] + 1) * sizeof(unichar));
+   [self getCharacters:a];
+   [other getCharacters:b];
+   int32_t r = ucol_strcoll(collator, a, (int32_t)[self length], b, (int32_t)[other length]);
+   NSZoneFree(NULL, a);
+   NSZoneFree(NULL, b);
+   (void)status;
+   return r < 0 ? NSOrderedAscending : r > 0 ? NSOrderedDescending : NSOrderedSame;
 }
 -(NSComparisonResult)localizedCaseInsensitiveCompare:(NSString *)other {
    NSUnimplementedMethod();

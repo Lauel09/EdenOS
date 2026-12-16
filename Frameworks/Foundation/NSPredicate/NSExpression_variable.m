@@ -28,8 +28,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -expressionValueWithObject:object context:(NSMutableDictionary *)context {
-   NSUnimplementedMethod();
-   return nil;
+   id value = context ? [context objectForKey:_name] : nil;
+   if (value == nil)
+      [NSException raise:NSInvalidArgumentException
+                  format:@"Can't get value for '%@' in bindings %@.", _name, context ? (id)context : (id)[NSDictionary dictionary]];
+   return value;
 }
 
 -(NSString *)description {

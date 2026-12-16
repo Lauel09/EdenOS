@@ -231,8 +231,8 @@ static BOOL edenLikeMatch(NSString *string, NSString *pattern) {
    return _customSelector;
 }
 
--(BOOL)_evaluateValue:leftResult withObject:object {
-   id rightResult=[_right expressionValueWithObject:object context:nil];
+-(BOOL)_evaluateValue:leftResult withObject:object context:(NSDictionary *)context {
+   id rightResult=[_right expressionValueWithObject:object context:(NSMutableDictionary *)context];
    NSUInteger compareOptions=0;
    
    BOOL selfIsNil = (leftResult == nil || [leftResult isEqual:[NSNull null]]);
@@ -267,13 +267,21 @@ static BOOL edenLikeMatch(NSString *string, NSString *pattern) {
      }
      
     case NSEqualToPredicateOperatorType:
-     if([leftResult isKindOfClass:[NSString class]] && [rightResult isKindOfClass:[NSString class]])
+     if([leftResult isKindOfClass:[NSString class]] && [rightResult isKindOfClass:[NSString class]]) {
+      if(_options & NSDiacriticInsensitivePredicateOption)
+       return [foldDiacritics(leftResult) isEqualToString:foldDiacritics(rightResult)] ||
+              ([leftResult compare:rightResult options:compareOptions]==NSOrderedSame)?YES:NO;
       return ([leftResult compare:rightResult options:compareOptions]==NSOrderedSame)?YES:NO;
+     }
      return [leftResult isEqual:rightResult];
      
     case NSNotEqualToPredicateOperatorType:
-     if([leftResult isKindOfClass:[NSString class]] && [rightResult isKindOfClass:[NSString class]])
+     if([leftResult isKindOfClass:[NSString class]] && [rightResult isKindOfClass:[NSString class]]) {
+      if(_options & NSDiacriticInsensitivePredicateOption)
+       return !([foldDiacritics(leftResult) isEqualToString:foldDiacritics(rightResult)] ||
+              ([leftResult compare:rightResult options:compareOptions]==NSOrderedSame))?YES:NO;
       return ([leftResult compare:rightResult options:compareOptions]!=NSOrderedSame)?YES:NO;
+     }
      return ![leftResult isEqual:rightResult];
      
     case NSMatchesPredicateOperatorType: {
@@ -365,9 +373,14 @@ static BOOL edenLikeMatch(NSString *string, NSString *pattern) {
 }
 
 -(BOOL)evaluateWithObject:(id)object{
+   return [self evaluateWithObject:object substitutionVariables:nil];
+}
+
+-(BOOL)evaluateWithObject:(id)object substitutionVariables:(NSDictionary *)bindings{
+   NSDictionary *context = bindings ? bindings : [NSDictionary dictionary];
    NSMutableArray *values = [NSMutableArray array];
    NSComparisonPredicateModifier modifier = [self comparisonPredicateModifier];
-   id leftValue = [[self leftExpression] expressionValueWithObject:object context:NULL];
+   id leftValue = [[self leftExpression] expressionValueWithObject:object context:(NSMutableDictionary *)context];
 	
    if(modifier==NSDirectPredicateModifier){
 /* It is possible for an expression to return nil (constant or keypath for example), comparisons consider
@@ -388,7 +401,7 @@ static BOOL edenLikeMatch(NSString *string, NSString *pattern) {
    NSEnumerator *e = [values objectEnumerator];
    id value;
    while ((value = [e nextObject])!=nil) {
-    BOOL eval = [self _evaluateValue:value withObject:(id)object];
+    BOOL eval = [self _evaluateValue:value withObject:(id)object context:context];
     
     if (eval == (modifier != NSAllPredicateModifier))
      return eval;		

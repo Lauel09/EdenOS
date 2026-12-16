@@ -241,6 +241,7 @@ SRCS = 	NSFormatter.m \
 	NSPredicate/NSComparisonPredicate.m \
 	NSPredicate/NSExpression.m \
 	NSPredicate/NSExpression_self.m \
+	NSPredicate/NSExpression_subquery.m \
 	NSCoder.m \
 	NSUserDefaults/NSUserDefaults.m \
 	NSUserDefaults/NSPersistantDomain.m \
