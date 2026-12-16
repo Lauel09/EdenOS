@@ -242,10 +242,13 @@ bool
 xpc_array_apply_f(xpc_object_t xarray, void *context, c3_array_applier_f_t applier)
 {
 	struct xpc_object *xo = xarray;
-	size_t i;
+	size_t i, count;
 	if (xo == NULL || applier == NULL)
 		return false;
-	for (i = 0; i < xo->xo_size; i++)
+	/* The count is fixed at entry: an applier that appends must not make
+	 * the walk endless (host asserts on any mutation; C290 probe). */
+	count = xo->xo_size;
+	for (i = 0; i < count && i < xo->xo_size; i++)
 		(void)applier(i, xo->xo_array.items[i], context);
 	return false; /* host probe: applier's bool return is ignored */
 }

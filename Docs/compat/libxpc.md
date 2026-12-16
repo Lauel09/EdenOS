@@ -1,6 +1,41 @@
 # libxpc - rolling breadth notes (CANON Phase 1)
 
-- Latest: C282, libxpc breadth 34 (2026-12-17). Probe
+- Latest: C290, libxpc breadth 35 (2026-12-17). Probe
+  tools/tests/C290-probe.c = C282 probe + 8 groups, 373 cases, 795 lines;
+  golden tools/tests/C290-probe.host.txt from two identical host runs;
+  host-diff PASS 759 case lines identical known=5; guest gate req-run r1
+  PASS warm 759 known=5 (../fleet/test-results/C290.md); libxpc 9f28d6f9
+  promoted to build/sysroot-arm64 under coord/buildlock.
+- New C290 groups pinned: a dictionary wire matrix over a connection
+  (bool/int64/uint64/double/date/uuid/data/string/null/array/dict/fd/mach
+  send/shmem/endpoint survive with count, fd dup, shmem length, mach-send
+  type); large-object handling (1 MiB string/data/dict value/shmem, a
+  2000-element array, a 501-key dictionary, 64 fd dup/release cycles);
+  description text for the remaining kinds (bool, int64, uint64, double,
+  date, uuid, data, string incl. cache/length, null, array, dict, nested,
+  error, fd, shmem, endpoint) and an activity; error text (xpc_strerror
+  0..5, 9, 12, 22, 32, 61, 100..105, 166..170, 200, 255, 256, 500, 1000,
+  4097, 65535 and error descriptions 0..2); plist-more3 (XML doctype,
+  duplicate keys, entities, whitespace root, self-closing data,
+  true-content, empty key, deep nesting, declaration after comment;
+  binary plist real8/date/negative int/data/root bools/array/dict-int/uid/
+  null/str/int2/int4/offset2/bad ref/top out-of-bounds/fill-before); the
+  activity lifecycle (register, unregister, re-register: 3 check-ins,
+  identifier, queue label, defer, completion status, set_state 6 and
+  negative, set criteria, description); message ordering on one
+  connection (barrier semaphore, deterministic a,b,m,c) and
+  mutation-during-apply (same-key set, remove, apply_f append, set-next,
+  set-far).
+- Fixes (host-pinned, this lane): xpc_misc.c xpc_copy_description prints
+  `<activity: ADDR>: <identifier>` for XPC_TYPE_ACTIVITY; c3_impl.c
+  xpc_array_apply_f snapshots the count at entry (an appending applier no
+  longer loops) and still returns false (the host ignores the applier's
+  bool).
+- Known-line set unchanged at 5: 1 launchd-context lookup code (C201
+  rich-err), the 3 C282 unsafe-input trap families and the C290 mut2
+  trap family (the host asserts on mutation during apply, Eden returns an
+  error or succeeds).
+- Earlier: C282, libxpc breadth 34 (2026-12-17). Probe
   tools/tests/C282-probe.c = C274 probe + 9 groups, 365 cases; golden
   tools/tests/C282-probe.host.txt from two identical host runs; host-diff
   695 lines identical except the three trap-family lines in "Not pinned";

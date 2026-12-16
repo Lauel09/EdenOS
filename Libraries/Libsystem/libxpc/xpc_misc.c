@@ -52,6 +52,7 @@ static void xpc_copy_description_level(xpc_object_t obj, struct sbuf *sbuf,
 
 extern struct xpc_transport unix_transport __attribute__((weak));
 extern struct xpc_transport mach_transport __attribute__((weak));
+extern char *xpc_activity_copy_identifier(xpc_activity_t);
 static struct xpc_transport *selected_transport = NULL;
 
 char *strerror(int);
@@ -610,6 +611,18 @@ xpc_copy_description_level(xpc_object_t obj, struct sbuf *sbuf, int level)
 	case _XPC_TYPE_NULL:
 		sbuf_printf(sbuf, "<null: %p>: null-object", obj);
 		break;
+
+	case _XPC_TYPE_ACTIVITY: {
+		/* Host probe C290: "<activity: ADDR>: <identifier>". */
+		char *id = xpc_activity_copy_identifier(obj);
+
+		sbuf_printf(sbuf, "<activity: %p>", obj);
+		if (id != NULL) {
+			sbuf_printf(sbuf, ": %s", id);
+			free(id);
+		}
+		break;
+	}
 
 	default:
 		sbuf_printf(sbuf, "<%s: %p>", _xpc_get_type_name(obj), obj);
