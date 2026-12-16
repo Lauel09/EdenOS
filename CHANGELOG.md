@@ -1,3 +1,5 @@
+## 2026-12-16 - D8 gate PASS: genuine Denim xcrun/xcode-select (xcrun search order toolchain/sdk/platform/devdir/PATH with is_file_exec, toolchain+sdk resolution, TMPDIR cache -n/-k/-v, SDKROOT propagation; xcode-select real --install from URL/file with zip/tar, versioned CLT dirs, --list/--switch-version, never replaces a real CLT dir; strict Denim 54/54 + 24/24 proved, denim fmt --check clean; host probe 49/49 x2, warm D8-GATE-OK)
+
 ## 2026-12-16 - B108 gate PASS: Security breadth 46 (7 new groups: cert identity/summary/SAN/CA key, trust setters and pinning, policy OID/options/revocation, EC key attribute+algorithm matrix, ECDH std/cofactor, transform digests/base32/errors, SecItem parameter errors; 82-line host golden x2, eden-host 0 diffs; warm B108-CHECK PASS 1/1; fix SecPolicySetOptionsValue NULL removes the key; Security dfdba277 promoted)
 
 ## 2026-12-16 - B107 gate PASS: networking CLI 14 (ifconfig -C cloneable interface names, -L IPv6 address lifetimes, -X regex interface filter; -C wins over -l and family args, -X filters both -l names and detail listing; host golden x2 27/27, warm B107-GATE PASS 27/27 x2 testers; B105/B85 host regression PASS)

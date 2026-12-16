@@ -4,10 +4,12 @@ use std.args
 use std.fs
 use std.os
 use std.path
+use std.proc
+use std.strings
 
-const CLT = "/Library/Developer/CommandLineTools"
 const LINK = "/var/db/xcode_select_link"
 const XCODE = "/Applications/Xcode.app/Contents/Developer"
+const PREFIX_DEFAULT = "/Library/Developer"
 const VERSION = 1
 
 const USAGE = `Usage: xcode-select [options]
@@ -20,7 +22,9 @@ Options:
   -h, --help                  print this help message and exit
   -p, --print-path            print the path of the active developer directory
   -s <path>, --switch <path>  set the path for the active developer directory
-  --install                   open a dialog for installation of the command line developer tools
+  --install                   install the command line developer tools
+  --list                      list installed command line tools versions
+  --switch-version <version>  activate an installed command line tools version
   -v, --version               print the xcode-select version
   -r, --reset                 reset to the default command line tools path`
 
@@ -32,12 +36,15 @@ enum Action {
     Version
     Reset
     Install
+    List
     Switch
+    SwitchVersion
 }
 
 struct Parsed {
     action: Action
     switch_arg: string
+    version_arg: string
 }
 
 fn usage() {
@@ -83,6 +90,19 @@ fn trim_slash(s: string) -> string {
     return out
 }
 
+fn clt_prefix() -> string {
+    if v := os.var("XCODE_SELECT_CLT_PREFIX") {
+        if !v.is_empty() {
+            return v.clone()
+        }
+    }
+    return PREFIX_DEFAULT.clone()
+}
+
+fn clt_dir() -> string {
+    return path.join(clt_prefix(), "CommandLineTools")
+}
+
 fn link_target() -> string {
     info := fs.stat(LINK) or { return "" }
     if info.kind == .Link {
@@ -104,7 +124,7 @@ fn print_path() {
     } else if is_dir(XCODE) {
         print(XCODE)
     } else {
-        print(CLT)
+        print(clt_dir())
     }
 }
 
@@ -116,7 +136,14 @@ fn require_root(msg: string) {
 
 fn switch_path(orig: string) {
     p := trim_slash(orig)
-    dev := if is_dir("{p}/Contents/Developer") then "{p}/Contents/Developer" else if p == CLT then p.clone() else ""
+    mut dev := ""
+    if is_dir("{p}/Contents/Developer") {
+        dev = "{p}/Contents/Developer"
+    } else if p == clt_dir() {
+        dev = p.clone()
+    } else if is_dir("{p}/usr/bin") && p.starts_with(clt_prefix()) {
+        dev = p.clone()
+    }
     if dev.is_empty() {
         fail1("invalid developer directory '{orig}'")
     }
@@ -133,13 +160,255 @@ fn reset_path() {
     _ := fs.remove(LINK)
 }
 
-fn install_tools() {
-    if is_dir(CLT) {
-        eprint(ALREADY_INSTALLED)
-        os.exit(1)
+fn version_cmp(a: string, b: string) -> int {
+    aa := a.split(".").list()
+    bb := b.split(".").list()
+    n := if aa.len > bb.len then aa.len else bb.len
+    for i in 0..n {
+        av := if i < aa.len then parse_num(aa[i]) else 0
+        bv := if i < bb.len then parse_num(bb[i]) else 0
+        if av < bv {
+            return -1
+        }
+        if av > bv {
+            return 1
+        }
     }
-    eprint("xcode-select: error: no install dialog is available on this system; install the Command Line Tools package")
-    os.exit(1)
+    return 0
+}
+
+fn parse_num(s: string) -> int {
+    return strings.parse_int(s) or 0
+}
+
+fn installed_versions() -> [..]string {
+    entries := fs.list(clt_prefix()) or _ { return list() }
+    mut vers := list()
+    for e in entries {
+        if e.is_dir && e.name.starts_with("CommandLineTools-") {
+            v := e.name.trim_prefix("CommandLineTools-")
+            if !v.is_empty() {
+                vers.push(v.clone())
+            }
+        }
+    }
+    vers.sort_by((a, b) => version_cmp(a, b) < 0)
+    return vers
+}
+
+fn version_of_dir(p: string) -> Option[string] {
+    name := path.of(p).name()
+    if !name.starts_with("CommandLineTools-") {
+        return None
+    }
+    v := name.trim_prefix("CommandLineTools-")
+    if v.is_empty() {
+        return None
+    }
+    return v.clone()
+}
+
+fn active_version() -> Option[string] {
+    info := fs.stat(clt_dir()) or _ { return None }
+    if info.kind != .Link {
+        return None
+    }
+    rp := fs.real_path(clt_dir()) or _ { return None }
+    return version_of_dir(rp)
+}
+
+fn list_versions() {
+    vers := installed_versions()
+    if vers.len == 0 {
+        prefix := clt_prefix()
+        eprint("xcode-select: no Command Line Tools versions installed under {prefix}")
+        return
+    }
+    active := active_version()
+    for v in vers {
+        d := path.join(clt_prefix(), "CommandLineTools-{v}")
+        mark := if active == v then " (active)" else ""
+        print("{v} {d}{mark}")
+    }
+}
+
+fn switch_version(v: string) {
+    prefix := clt_prefix()
+    dir := path.join(prefix, "CommandLineTools-{v}")
+    if !is_dir(dir) {
+        fail1("version '{v}' is not installed under {prefix}")
+    }
+    link := clt_dir()
+    if fs.exists(link) {
+        info := fs.stat(link) or _ { fail1("cannot inspect {link}") }
+        if info.kind == .Folder {
+            fail1("{link} is not a versioned install; use -s {dir}")
+        }
+        _ := fs.remove(link)
+    }
+    fs.link(dir, link) or e { fail1("cannot activate {dir}: {e}") }
+    print("xcode-select: switched to Command Line Tools {v}")
+}
+
+fn json_field(text: string, key: string) -> Option[string] {
+    qneedle := "\"{key}\""
+    i := text.index_of(qneedle)?
+    rest := text[i..]
+    c := rest.index_of(":")?
+    after := rest[c..]
+    q := after.index_of("\"")?
+    value := after[q..].trim_prefix("\"")
+    e := value.index_of("\"")?
+    return value[0..e].clone()
+}
+
+fn archive_source() -> Option[string] {
+    if v := os.var("XCODE_SELECT_CLT_URL") {
+        if !v.is_empty() {
+            return v.clone()
+        }
+    }
+    return None
+}
+
+fn exit_ok(e: proc.Exit) -> bool {
+    switch e {
+        case .Code(code):
+            return code == 0
+        case .Signal(_):
+            return false
+    }
+}
+
+fn run_cmd(bin: string, own argv: [..]string) -> Result[void, string] {
+    cmd := proc.Cmd{bin: bin, args: argv, dir: None, env: None, input: ""}
+    e := proc.status(cmd) or err { return Err("cannot run {bin}: {err}") }
+    if !exit_ok(e) {
+        return Err("{bin} failed")
+    }
+    return
+}
+
+fn fetch(src: string, dest: string) -> Result[void, string] {
+    if src.starts_with("http://") || src.starts_with("https://") {
+        e := proc.status(proc.Cmd{
+            bin: "curl",
+            args: list("-fsSL", "-o", dest.clone(), src.clone()),
+            dir: None,
+            env: None,
+            input: "",
+        }) or err { return Err("cannot run curl: {err}") }
+        if !exit_ok(e) {
+            return Err("download failed: {src}")
+        }
+        return
+    }
+    local := if src.starts_with("file://") then src.trim_prefix("file://").clone() else src.clone()
+    fs.copy(local, dest) or e { return Err("cannot read archive {local}: {e}") }
+    return
+}
+
+fn archive_ext(src: string) -> string {
+    s := if i := src.index_of("?") then src[0..i] else src
+    for ext in [".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar", ".zip"] {
+        if s.ends_with(ext) {
+            return ext.clone()
+        }
+    }
+    return ""
+}
+
+fn extract(ext: string, archive: string, dest: string) -> Result[void, string] {
+    switch ext {
+        case ".zip":
+            if target.os == .MacOs {
+                return run_cmd("ditto", list("-x", "-k", archive.clone(), dest.clone()))
+            }
+            return run_cmd("unzip", list("-q", archive.clone(), "-d", dest.clone()))
+        case ".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar":
+            return run_cmd("tar", list("-xf", archive.clone(), "-C", dest.clone()))
+        default:
+            return Err("unsupported archive format: {ext}")
+    }
+}
+
+fn has_clt_shape(p: string) -> bool {
+    return is_dir(path.join(p, "usr/bin"))
+}
+
+fn find_clt_root(base: string) -> Option[string] {
+    direct := list(path.join(base, "CommandLineTools"), path.join(base, "Library/Developer/CommandLineTools"), base.clone())
+    for c in direct {
+        if has_clt_shape(c) {
+            return c.clone()
+        }
+    }
+    entries := fs.list(base) or _ { return None }
+    for e in entries {
+        if e.is_dir {
+            sub := path.join(base, e.name)
+            c := path.join(sub, "CommandLineTools")
+            if has_clt_shape(c) {
+                return c.clone()
+            }
+            if has_clt_shape(sub) {
+                return sub.clone()
+            }
+        }
+    }
+    return None
+}
+
+fn clt_version(root: string) -> Option[string] {
+    t := fs.read(path.join(root, "SDKs/MacOSX.sdk/SDKSettings.json")) or _ { return None }
+    return json_field(t, "Version")
+}
+
+fn activate(dir: string) -> Result[void, string] {
+    link := clt_dir()
+    if fs.exists(link) {
+        info := fs.stat(link) or e { return Err("cannot inspect {link}: {e}") }
+        if info.kind == .Folder {
+            return Err("{link} is not a versioned install; use -s {dir}")
+        }
+        fs.remove(link) or e { return Err("cannot replace {link}: {e}") }
+    }
+    fs.link(dir, link) or e { return Err("cannot activate {dir}: {e}") }
+    return
+}
+
+fn install_tools() {
+    src := archive_source() or {
+        if fs.exists(clt_dir()) {
+            eprint(ALREADY_INSTALLED)
+            os.exit(1)
+        }
+        fail1("no Command Line Tools archive configured; set XCODE_SELECT_CLT_URL to a URL or a local archive")
+    }
+    tmp := fs.make_temp_dir("xcode-select") or e { fail1("cannot create a temporary directory: {e}") }
+    defer { _ := fs.remove_all(tmp) }
+    archive := path.join(tmp, "archive")
+    fetch(src, archive) or msg { fail1(msg) }
+    ext := path.join(tmp, "extract")
+    fs.mkdir(ext) or e { fail1("cannot create {ext}: {e}") }
+    kind := archive_ext(src)
+    if kind.is_empty() {
+        fail1("unsupported archive format: {src}")
+    }
+    extract(kind, archive, ext) or msg { fail1(msg) }
+    root := find_clt_root(ext) or { fail1("no CommandLineTools tree in {src}") }
+    if !is_dir(path.join(root, "usr/bin")) {
+        fail1("archive CommandLineTools tree has no usr/bin")
+    }
+    ver := clt_version(root) or { fail1("cannot determine the Command Line Tools version in {src}") }
+    _ := fs.mkdir_all(clt_prefix())
+    dest := path.join(clt_prefix(), "CommandLineTools-{ver}")
+    if fs.exists(dest) {
+        _ := fs.remove_all(dest)
+    }
+    fs.copy_all(root, dest) or e { fail1("cannot install into {dest}: {e}") }
+    activate(dest) or msg { fail1(msg) }
+    print("xcode-select: installed Command Line Tools {ver} at {dest}")
 }
 
 fn parse_cli(argv: []string) -> Result[Parsed, args.Error] {
@@ -147,6 +416,7 @@ fn parse_cli(argv: []string) -> Result[Parsed, args.Error] {
     mut seen := false
     mut action := Action.Help
     mut switch_arg := ""
+    mut version_arg := ""
 
     for arg := a.next()? {
         mut next := Action.Help
@@ -163,10 +433,16 @@ fn parse_cli(argv: []string) -> Result[Parsed, args.Error] {
                         next = .Reset
                     case "--install":
                         next = .Install
+                    case "--list":
+                        next = .List
                     case "-s", "--switch":
                         val := a.value()?
                         switch_arg = val.clone()
                         next = .Switch
+                    case "--switch-version":
+                        val := a.value()?
+                        version_arg = val.clone()
+                        next = .SwitchVersion
                     default:
                         return Err(.Unexpected(flag.clone()))
                 }
@@ -183,7 +459,7 @@ fn parse_cli(argv: []string) -> Result[Parsed, args.Error] {
     if !seen {
         fail("no command option given")
     }
-    return Parsed{action: action, switch_arg: own switch_arg}
+    return Parsed{action: action, switch_arg: own switch_arg, version_arg: own version_arg}
 }
 
 fn main() {
@@ -208,5 +484,9 @@ fn main() {
             reset_path()
         case .Install:
             install_tools()
+        case .List:
+            list_versions()
+        case .SwitchVersion:
+            switch_version(parsed.version_arg)
     }
 }
