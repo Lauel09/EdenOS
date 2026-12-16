@@ -1,0 +1,54 @@
+## ifconfig -Z
+rc=1
+[stdout]
+[stderr]
+ifconfig: illegal option -- Z
+usage: ifconfig [-C] [-L] interface address_family [address [dest_address]]
+                [parameters]
+       ifconfig interface create
+       ifconfig -a [-C] [-L] [-d] [-m] [-u] [-v] [address_family]
+       ifconfig -l [-d] [-u] [address_family]
+       ifconfig [-C] [-L] [-d] [-m] [-u] [-v]
+       ifconfig -X pattern [-C] [-L] [-a] [-d] [-d] [-m] [-u] [-v] [address_family]
+## ifconfig lo0 -Z
+rc=1
+[stdout]
+[stderr]
+ifconfig: -Z: bad value
+## ifconfig bogus0
+rc=1
+[stdout]
+[stderr]
+ifconfig: interface bogus0 does not exist
+## ifconfig lo0 bogus
+rc=1
+[stdout]
+[stderr]
+ifconfig: bogus: bad value
+## ifconfig lo0 inet bogus-address
+rc=1
+[stdout]
+[stderr]
+ifconfig: bogus-address: bad value
+## ifconfig -a bogus
+rc=1
+[stdout]
+[stderr]
+usage: ifconfig [-C] [-L] interface address_family [address [dest_address]]
+                [parameters]
+       ifconfig interface create
+       ifconfig -a [-C] [-L] [-d] [-m] [-u] [-v] [address_family]
+       ifconfig -l [-d] [-u] [address_family]
+       ifconfig [-C] [-L] [-d] [-m] [-u] [-v]
+       ifconfig -X pattern [-C] [-L] [-a] [-d] [-d] [-m] [-u] [-v] [address_family]
+## ifconfig -l bogus
+rc=1
+[stdout]
+[stderr]
+usage: ifconfig [-C] [-L] interface address_family [address [dest_address]]
+                [parameters]
+       ifconfig interface create
+       ifconfig -a [-C] [-L] [-d] [-m] [-u] [-v] [address_family]
+       ifconfig -l [-d] [-u] [address_family]
+       ifconfig [-C] [-L] [-d] [-m] [-u] [-v]
+       ifconfig -X pattern [-C] [-L] [-a] [-d] [-d] [-m] [-u] [-v] [address_family]

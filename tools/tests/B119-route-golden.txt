@@ -1,0 +1,30 @@
+## route -n get 127.0.0.1
+rc=0
+[stdout]
+   route to: 127.0.0.1
+destination: 127.0.0.1
+  interface: lo0
+      flags: <UP,HOST,DONE,LOCAL>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+ METRICS
+[stderr]
+## route -n get -inet 127.0.0.1
+rc=0
+[stdout]
+   route to: 127.0.0.1
+destination: 127.0.0.1
+  interface: lo0
+      flags: <UP,HOST,DONE,LOCAL>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+ METRICS
+[stderr]
+## route -n get ::1
+rc=68
+[stdout]
+[stderr]
+route: bad address: ::1
+## route -n get -prefixlen 33 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+prefixlen not supported in this af

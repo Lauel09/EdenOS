@@ -12,6 +12,12 @@ Tool: BSD/usr.sbin/arp. macOS host is the reference.
   tools/tests/B118-nbr-probe.sh, golden B118-nbr-golden.txt (two
   identical host runs).
 
+- B119: -x, hostname without -a, -f files (/nonexistent, /dev/null),
+  -a bogus, -s/-d operand errors (missing/invalid Ethernet address,
+  unknown host), -d of a loopback/nonexistent entry, -i bogus -a, -l
+  without -a. Probe: tools/tests/B119-arp-probe.sh, golden
+  B119-arp-golden.txt (two identical host runs).
+
 ## Related
 
 - B95: -a/-l/-x live table shapes.

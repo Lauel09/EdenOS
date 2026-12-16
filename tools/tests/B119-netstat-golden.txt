@@ -1,0 +1,53 @@
+## netstat -Z
+rc=1
+[stdout]
+[stderr]
+netstat: illegal option -- Z
+Usage:	netstat [-AaLlnW] [-f address_family | -p protocol]
+	netstat [-gilns] [-f address_family]
+	netstat -i | -I interface [-w wait] [-abdgRtS]
+	netstat -s [-s] [-f address_family | -p protocol] [-w wait]
+	netstat -i | -I interface -s [-f address_family | -p protocol]
+	netstat -m [-m]
+	netstat -r [-Aaln] [-f address_family]
+	netstat -rs [-s]
+## netstat -p bogus -s
+rc=1
+[stdout]
+[stderr]
+netstat: bogus: unknown or uninstrumented protocol
+## netstat -s -p bogus
+rc=1
+[stdout]
+[stderr]
+netstat: bogus: unknown or uninstrumented protocol
+## netstat -f bogus -s
+rc=1
+[stdout]
+[stderr]
+netstat: bogus: unknown address family
+## netstat -R -I lo0
+rc=0
+[stdout]
+Proto  Linklayer Address          Netif Expire    Refs Prbs
+[stderr]
+## netstat -S -I lo0
+rc=0
+[stdout]
+lo0: TIME
+interface state:
+	lqm: "X"	availability: "X"
+[stderr]
+## netstat -w
+rc=1
+[stdout]
+[stderr]
+netstat: option requires an argument -- w
+Usage:	netstat [-AaLlnW] [-f address_family | -p protocol]
+	netstat [-gilns] [-f address_family]
+	netstat -i | -I interface [-w wait] [-abdgRtS]
+	netstat -s [-s] [-f address_family | -p protocol] [-w wait]
+	netstat -i | -I interface -s [-f address_family | -p protocol]
+	netstat -m [-m]
+	netstat -r [-Aaln] [-f address_family]
+	netstat -rs [-s]

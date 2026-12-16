@@ -16,6 +16,14 @@ Tool: BSD/sbin/ping (ping.c, ping6.c). macOS host is the reference.
   text ("invalid packet size"); BSD/sbin/ping/ping.c now prints
   "invalid increment size: `%s'" like the host.
 
+- B119: loopback output shapes with timings normalized: ping -c 1,
+  -q, -s 0/1, -c 0/-1, -o, -A, -t 5, -W 1; ping6 -c 1, -q, -c 0,
+  -s 0/65507. Probe: tools/tests/B119-ping-probe.sh, golden
+  B119-ping-golden.txt (two identical host runs).
+- Fixes (B119, host-pinned in BSD/sbin/ping/ping6.c): the send-failure
+  line uses getprogname() ("ping6: wrote ...", was hardcoded "ping:"),
+  and no-reply exit is 2 (was EX_OSERR 71), like the host.
+
 ## Related
 
 - B99: loopback edge cases (-c/-t/-i/-W minimums, exit codes,

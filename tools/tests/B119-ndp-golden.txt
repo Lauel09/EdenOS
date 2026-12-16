@@ -1,0 +1,75 @@
+## ndp -I
+rc=0
+[stdout]
+ND default interface = IF
+[stderr]
+## ndp -i lo0
+rc=0
+[stdout]
+linkmtu=N, curhlim=N, basereachable=T, reachable=T, retrans=T
+Flags: F
+[stderr]
+## ndp -i bogus
+rc=1
+[stdout]
+[stderr]
+ioctl (SIOCGIFINFO_IN6): Device not configured
+## ndp -I bogus
+rc=1
+[stdout]
+[stderr]
+ndp: failed to resolve i/f index for bogus: Device not configured
+## ndp -f /nonexistent
+rc=1
+[stdout]
+[stderr]
+ndp: cannot open /nonexistent
+## ndp -f /dev/null
+rc=0
+[stdout]
+[stderr]
+## ndp -s 2001:db8::1
+rc=1
+[stdout]
+usage: ndp hostname
+       ndp -a[lntx]
+       ndp -A wait [-nt]
+       ndp -c[nt]
+       ndp -d[nt] hostname
+       ndp -f[nt] filename
+       ndp -H
+       ndp -i interface [flags...]
+       ndp -I [interface | delete]
+       ndp -p
+       ndp -P
+       ndp -r
+       ndp -R
+       ndp -s hostname ether_addr [temp] [proxy]
+       ndp -w
+       ndp -W cfgfile
+       ndp -z[n]
+[stderr]
+## ndp -s 2001:db8::1 bogus
+rc=1
+[stdout]
+[stderr]
+ndp: invalid Ethernet address 'bogus'
+kernel: lookup outcome
+## ndp -s nosuch.invalid 1:2:3:4:5:6
+rc=1
+[stdout]
+[stderr]
+ndp: nosuch.invalid: nodename nor servname provided, or not known
+## ndp -d 2001:db8::1
+rc=0
+[stdout]
+[stderr]
+kernel: lookup outcome
+## ndp -d nosuch.invalid
+rc=0
+[stdout]
+[stderr]
+ndp: nosuch.invalid: nodename nor servname provided, or not known
+## ndp -p (lo0 entry)
+rc=0
+fe80::%lo0/64 if=lo0

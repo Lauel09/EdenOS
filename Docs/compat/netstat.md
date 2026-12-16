@@ -63,6 +63,11 @@ Tool: BSD/usr.sbin/netstat/netstat.c (MPL-2.0). macOS host is the reference.
   Probes: tools/tests/B118-netstat-probe.sh,
   B118-netstat2-probe.sh, goldens B118-netstat{,-2}-golden.txt.
 
+- B119: -Z usage, -p/-f bogus with -s, -R -I lo0, -S -I lo0 (clock
+  and kernel lqm/availability normalized), -w missing argument. Probe:
+  tools/tests/B119-netstat-probe.sh, golden B119-netstat-golden.txt
+  (two identical host runs).
+
 ## Probe modes (B109, B112)
 
 - `gen`: normalized host output (builds the golden).

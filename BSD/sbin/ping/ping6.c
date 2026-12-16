@@ -1400,10 +1400,8 @@ ping6(int argc, char *argv[])
 
 	if (nreceived > 0)
 		exit(0);
-	else if (ntransmitted > ntransmitfailures)
-		exit(2);
 	else
-		exit(EX_OSERR);
+		exit(2);
 }
 
 /*
@@ -1557,8 +1555,8 @@ pinger(void)
 			ntransmitfailures++;
 			warn("sendmsg");
 		}
-		(void)printf("ping: wrote %s %d chars, ret=%d\n",
-		    hostname, cc, i);
+		(void)printf("%s: wrote %s %d chars, ret=%d\n",
+		    getprogname(), hostname, cc, i);
 	}
 #ifdef __APPLE__
 	if (options & F_APPLE_PRREQ)
