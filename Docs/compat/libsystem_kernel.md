@@ -1,5 +1,38 @@
-# libsystem_kernel - rolling compat notes (latest: C246 breadth 21, CANON Phase 1)
+# libsystem_kernel - rolling compat notes (latest: C251 breadth 22, CANON Phase 1)
 
+- Probe tools/tests/C251-probe.c: C246's set unchanged plus 6 c251
+  groups (host golden two identical runs sha256 c1da6e43,
+  --check-host PASS n=2287).
+  - c251.msg: mach_msg_overwrite combined send+receive, receive status
+    attributes, MACH_RCV_INTERRUPT by timer, reply port MAKE_SEND_ONCE
+    (received right type + mach_msg_destroy), MOVE_RECEIVE in a complex
+    message, destroy receive right with a queued message.
+  - c251.port: send-right mod_refs +1/over-decrement, extract MOVE_SEND,
+    guard/reguard-same/unguard (wrong guard raises EXC_GUARD in the
+    kernel: fatal, so not probed), rename onto a dead name and a free
+    name, port-set member/status/extract/remove, get_set_status on a
+    non-set, destruct with send urefs.
+  - c251.vfs: pread/pwrite/ftruncate/lseek negatives, readv/writev 0 and
+    negative iov, pipe lseek/fsync/fdatasync/pwrite, fcntl and flock
+    cross-process conflicts, rename file<->dir, link EEXIST, symlink
+    loop, F_PREALLOCATE/F_NOCACHE/F_RDADVISE.
+  - c251.sig: sigaction KILL/STOP, sigsuspend with pending and timer
+    signals, child SIGSTOP/SIGCONT/SIGKILL wait statuses,
+    sigaltstack default/set/disable.
+  - c251.spawn: unknown attr flag, SETSIGMASK/SETSIGDEF/SETSID child
+    state, NULL argv, exec directory/missing, posix_spawnp with a slash
+    path, file actions dup2 same fd and close twice.
+  - c251.thr: helper thread suspend x2 counts/resume, extended policy
+    set/get, thread_switch, mach semaphore timedwait timeout/signal/
+    destroy.
+- Probe-only: no libsystem_kernel source change in this survey
+  (swtch_pri dropped from the golden: its boolean return depends on
+  runnable higher-priority threads, host-observed 1 and 0 on two runs).
+- Guest r1 19:43 FAIL inlane=4: c251.port.rename_busy/rename_free only;
+  guest mach_port_rename returns KERN_NAME_EXISTS(46), host MIG_BAD_ID
+  (-303). Stub is a MIG pass-through, kernel handover, same class as
+  c185.port.rename_busy; classified known_outoflane. r2 19:47 PASS
+  n=2287 diffs=60 all known_outoflane (fleet/test-results/C251.md).
 - Probe tools/tests/C246-probe.c: C243's set unchanged (first 2168
   host lines byte-identical to tools/tests/C243-probe.host.txt) plus 6
   c246 groups (host golden two identical runs sha256 039547b6,
