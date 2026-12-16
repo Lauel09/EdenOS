@@ -507,15 +507,19 @@ static BOOL isValidJSONValue(id obj, NSUInteger depth) {
         r.message = @"Unable to parse empty data.";
         r.failed = YES;
     } else {
+        jws(&r);
+        if (r.pos >= r.len)
+            jfail(&r, @"JSON text did not have any content", r.pos);
+        else if (!(opt & NSJSONReadingAllowFragments) &&
+                 r.p[r.pos] != '[' && r.p[r.pos] != '{')
+            jfail(&r, @"JSON text did not start with array or object and option to allow fragments not set.", 0);
+    }
+    if (!r.failed) {
         id result = jvalue(&r);
         if (result != nil && !r.failed) {
             jws(&r);
             if (r.pos < r.len)
                 jfail(&r, @"Garbage at end", r.pos);
-            else if (![result isKindOfClass:[NSArray class]] &&
-                     ![result isKindOfClass:[NSDictionary class]] &&
-                     !(opt & NSJSONReadingAllowFragments))
-                jfail(&r, @"JSON text did not start with array or object and option to allow fragments not set.", 0);
             if (!r.failed) return result;
         }
     }

@@ -192,6 +192,38 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	return [distinct allObjects];
 }
 
+-(id)_kvo_operator_unionOfObjects:(NSString*)parameter
+{
+	return [self valueForKeyPath:parameter];
+}
+
+-(id)_kvo_operator_unionOfArrays:(NSString*)parameter
+{
+	NSArray* objects=[self valueForKeyPath:parameter];
+	NSMutableArray* unioned=[NSMutableArray array];
+	NSInteger count=[objects count];
+	NSInteger i;
+
+	for(i=0; i<count; i++)
+		[unioned addObjectsFromArray:[objects objectAtIndex:i]];
+	return unioned;
+}
+
+-(id)_kvo_operator_distinctUnionOfArrays:(NSString*)parameter
+{
+	NSArray* objects=[self valueForKeyPath:parameter];
+	NSMutableArray* unioned=[NSMutableArray array];
+	NSMutableSet* distinct=[NSMutableSet set];
+	NSInteger count=[objects count];
+	NSInteger i;
+
+	for(i=0; i<count; i++)
+		[unioned addObjectsFromArray:[objects objectAtIndex:i]];
+	for(i=0; i<[unioned count]; i++)
+		[distinct addObject:[unioned objectAtIndex:i]];
+	return [distinct allObjects];
+}
+
 
 -(void)setValue:(id)value forKey:(NSString*)key
 {
