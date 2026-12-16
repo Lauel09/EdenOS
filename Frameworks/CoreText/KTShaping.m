@@ -15,6 +15,17 @@ typedef struct {
     CFIndex length;
 } KTOTTable;
 
+/* 0xFFFF (empty GSUB Multiple sentinel, host probe) has advance 0; mapping
+   it to .notdef for the CGFont call avoids Onyx2D's unknown-glyph NSLog. */
+static void KTGetAdvancesNoSentinel(CGFontRef font, const CGGlyph *glyphs, unsigned count, int *out) {
+    CGGlyph *clean = malloc(sizeof(CGGlyph) * (count ? count : 1));
+    if (!clean) return;
+    for (unsigned i = 0; i < count; i++) clean[i] = glyphs[i] == 0xFFFF ? 0 : glyphs[i];
+    CGFontGetGlyphAdvances(font, clean, count, out);
+    free(clean);
+    for (unsigned i = 0; i < count; i++) if (glyphs[i] == 0xFFFF) out[i] = 0;
+}
+
 static unsigned KTOTU16(KTOTTable t, CFIndex off) {
     if (off < 0 || off + 2 > t.length) return 0;
     return ((unsigned)t.bytes[off] << 8) | t.bytes[off + 1];
@@ -208,6 +219,8 @@ typedef struct {
     int *xAdvance, *yAdvance;
     double *xOffset, *yOffset;
     unsigned char *attached;
+    unsigned lookupList;
+    unsigned lookupCount;
 } KTGPos;
 
 static unsigned KTGPOSNext(KTGPos *p, unsigned from, unsigned flags, unsigned markSet) {
@@ -252,42 +265,412 @@ static int KTAnchor(KTOTTable t, CFIndex anchor, int *x, int *y) {
 static void KTAttachMark(KTGPos *p, unsigned pos, unsigned target, double baseX, double baseY, double markX, double markY) {
     p->xOffset[pos] = p->xOffset[target] + baseX - markX - KTGPOSPen(p, target, pos);
     p->yOffset[pos] = p->yOffset[target] + baseY - markY;
-    p->xAdvance[target] += p->xAdvance[pos];
     p->xAdvance[pos] = 0;
     p->attached[pos] = 1;
 }
 
-/* Ink box of one glyph in font units. */
-static int KTInkBox(CGFontRef font, unsigned glyph, double *x0, double *y0, double *x1, double *y1) {
-    CGGlyph g = (CGGlyph)glyph;
-    CGRect r;
-    if (font == NULL || !CGFontGetGlyphBBoxes(font, &g, 1, &r)) return 0;
-    if (r.size.width <= 0 && r.size.height <= 0) return 0;
-    *x0 = r.origin.x; *y0 = r.origin.y;
-    *x1 = r.origin.x + r.size.width; *y1 = r.origin.y + r.size.height;
-    return 1;
+/* A missing anchor (array entry offset 0) places the mark by ink boxes,
+   classified by the mark codepoint's canonical combining class (host probe:
+   synthetic fonts, every anchor-missing combination). Classes: 202
+   below-no-gap, 214/216 above-no-gap, 220/233/240 below-gap, 228/230/232/234
+   above-gap, 1 centre-to-centre; other marks stay at the pen. Gap is
+   xHeight/5, or capHeight/8 when the base ink top reaches the cap height
+   (above-gap only). An inkless base uses half the base advance (214/216: the
+   full advance) minus the mark ink centre/width, on the baseline. */
+enum {
+    KTMarkCentre = 1, KTMark202 = 202, KTMarkAbove0 = 1000,
+    KTMarkAboveGap = 2000, KTMarkBelowGap = 3000,
+};
+static const struct { unsigned lo, hi; unsigned cls; } KTMarkClasses[] = {
+    { 0x300, 0x315, 2000 },
+    { 0x316, 0x319, 3000 },
+    { 0x31a, 0x31a, 2000 },
+    { 0x31b, 0x31b, 1000 },
+    { 0x31c, 0x320, 3000 },
+    { 0x321, 0x322, 202 },
+    { 0x323, 0x326, 3000 },
+    { 0x327, 0x328, 202 },
+    { 0x329, 0x333, 3000 },
+    { 0x334, 0x338, 1 },
+    { 0x339, 0x33c, 3000 },
+    { 0x33d, 0x344, 2000 },
+    { 0x345, 0x345, 3000 },
+    { 0x346, 0x346, 2000 },
+    { 0x347, 0x349, 3000 },
+    { 0x34a, 0x34c, 2000 },
+    { 0x34d, 0x34e, 3000 },
+    { 0x350, 0x352, 2000 },
+    { 0x353, 0x356, 3000 },
+    { 0x357, 0x358, 2000 },
+    { 0x359, 0x35a, 3000 },
+    { 0x35b, 0x35b, 2000 },
+    { 0x35c, 0x35c, 3000 },
+    { 0x35d, 0x35e, 2000 },
+    { 0x35f, 0x35f, 3000 },
+    { 0x360, 0x361, 2000 },
+    { 0x362, 0x362, 3000 },
+    { 0x363, 0x36f, 2000 },
+    { 0x483, 0x487, 2000 },
+    { 0x591, 0x591, 3000 },
+    { 0x592, 0x595, 2000 },
+    { 0x596, 0x596, 3000 },
+    { 0x597, 0x599, 2000 },
+    { 0x59b, 0x59b, 3000 },
+    { 0x59c, 0x5a1, 2000 },
+    { 0x5a2, 0x5a7, 3000 },
+    { 0x5a8, 0x5a9, 2000 },
+    { 0x5aa, 0x5aa, 3000 },
+    { 0x5ab, 0x5ac, 2000 },
+    { 0x5ae, 0x5af, 2000 },
+    { 0x5c4, 0x5c4, 2000 },
+    { 0x5c5, 0x5c5, 3000 },
+    { 0x610, 0x617, 2000 },
+    { 0x653, 0x654, 2000 },
+    { 0x655, 0x656, 3000 },
+    { 0x657, 0x65b, 2000 },
+    { 0x65c, 0x65c, 3000 },
+    { 0x65d, 0x65e, 2000 },
+    { 0x65f, 0x65f, 3000 },
+    { 0x6d6, 0x6dc, 2000 },
+    { 0x6df, 0x6e2, 2000 },
+    { 0x6e3, 0x6e3, 3000 },
+    { 0x6e4, 0x6e4, 2000 },
+    { 0x6e7, 0x6e8, 2000 },
+    { 0x6ea, 0x6ea, 3000 },
+    { 0x6eb, 0x6ec, 2000 },
+    { 0x6ed, 0x6ed, 3000 },
+    { 0x730, 0x730, 2000 },
+    { 0x731, 0x731, 3000 },
+    { 0x732, 0x733, 2000 },
+    { 0x734, 0x734, 3000 },
+    { 0x735, 0x736, 2000 },
+    { 0x737, 0x739, 3000 },
+    { 0x73a, 0x73a, 2000 },
+    { 0x73b, 0x73c, 3000 },
+    { 0x73d, 0x73d, 2000 },
+    { 0x73e, 0x73e, 3000 },
+    { 0x73f, 0x741, 2000 },
+    { 0x742, 0x742, 3000 },
+    { 0x743, 0x743, 2000 },
+    { 0x744, 0x744, 3000 },
+    { 0x745, 0x745, 2000 },
+    { 0x746, 0x746, 3000 },
+    { 0x747, 0x747, 2000 },
+    { 0x748, 0x748, 3000 },
+    { 0x749, 0x74a, 2000 },
+    { 0x7eb, 0x7f1, 2000 },
+    { 0x7f2, 0x7f2, 3000 },
+    { 0x7f3, 0x7f3, 2000 },
+    { 0x7fd, 0x7fd, 3000 },
+    { 0x816, 0x819, 2000 },
+    { 0x81b, 0x823, 2000 },
+    { 0x825, 0x827, 2000 },
+    { 0x829, 0x82d, 2000 },
+    { 0x859, 0x85b, 3000 },
+    { 0x8d3, 0x8d3, 3000 },
+    { 0x8d4, 0x8e1, 2000 },
+    { 0x8e3, 0x8e3, 3000 },
+    { 0x8e4, 0x8e5, 2000 },
+    { 0x8e6, 0x8e6, 3000 },
+    { 0x8e7, 0x8e8, 2000 },
+    { 0x8e9, 0x8e9, 3000 },
+    { 0x8ea, 0x8ec, 2000 },
+    { 0x8ed, 0x8ef, 3000 },
+    { 0x8f3, 0x8f5, 2000 },
+    { 0x8f6, 0x8f6, 3000 },
+    { 0x8f7, 0x8f8, 2000 },
+    { 0x8f9, 0x8fa, 3000 },
+    { 0x8fb, 0x8ff, 2000 },
+    { 0x951, 0x951, 2000 },
+    { 0x952, 0x952, 3000 },
+    { 0x953, 0x954, 2000 },
+    { 0x9fe, 0x9fe, 2000 },
+    { 0xf18, 0xf19, 3000 },
+    { 0xf35, 0xf35, 3000 },
+    { 0xf37, 0xf37, 3000 },
+    { 0xf39, 0xf39, 1000 },
+    { 0xf82, 0xf83, 2000 },
+    { 0xf86, 0xf87, 2000 },
+    { 0xfc6, 0xfc6, 3000 },
+    { 0x108d, 0x108d, 3000 },
+    { 0x135d, 0x135f, 2000 },
+    { 0x17dd, 0x17dd, 2000 },
+    { 0x18a9, 0x18a9, 2000 },
+    { 0x193a, 0x193a, 2000 },
+    { 0x193b, 0x193b, 3000 },
+    { 0x1a17, 0x1a17, 2000 },
+    { 0x1a18, 0x1a18, 3000 },
+    { 0x1a75, 0x1a7c, 2000 },
+    { 0x1a7f, 0x1a7f, 3000 },
+    { 0x1ab0, 0x1ab4, 2000 },
+    { 0x1ab5, 0x1aba, 3000 },
+    { 0x1abb, 0x1abc, 2000 },
+    { 0x1abd, 0x1abd, 3000 },
+    { 0x1abf, 0x1ac0, 3000 },
+    { 0x1b6b, 0x1b6b, 2000 },
+    { 0x1b6c, 0x1b6c, 3000 },
+    { 0x1b6d, 0x1b73, 2000 },
+    { 0x1cd0, 0x1cd2, 2000 },
+    { 0x1cd4, 0x1cd4, 1 },
+    { 0x1cd5, 0x1cd9, 3000 },
+    { 0x1cda, 0x1cdb, 2000 },
+    { 0x1cdc, 0x1cdf, 3000 },
+    { 0x1ce0, 0x1ce0, 2000 },
+    { 0x1ce2, 0x1ce8, 1 },
+    { 0x1ced, 0x1ced, 3000 },
+    { 0x1cf4, 0x1cf4, 2000 },
+    { 0x1cf8, 0x1cf9, 2000 },
+    { 0x1dc0, 0x1dc1, 2000 },
+    { 0x1dc2, 0x1dc2, 3000 },
+    { 0x1dc3, 0x1dc9, 2000 },
+    { 0x1dca, 0x1dca, 3000 },
+    { 0x1dcb, 0x1dcd, 2000 },
+    { 0x1dce, 0x1dce, 1000 },
+    { 0x1dcf, 0x1dcf, 3000 },
+    { 0x1dd0, 0x1dd0, 202 },
+    { 0x1dd1, 0x1df8, 2000 },
+    { 0x1df9, 0x1df9, 3000 },
+    { 0x1dfb, 0x1dfb, 2000 },
+    { 0x1dfc, 0x1dfd, 3000 },
+    { 0x1dfe, 0x1dfe, 2000 },
+    { 0x1dff, 0x1dff, 3000 },
+    { 0x20d0, 0x20d1, 2000 },
+    { 0x20d2, 0x20d3, 1 },
+    { 0x20d4, 0x20d7, 2000 },
+    { 0x20d8, 0x20da, 1 },
+    { 0x20db, 0x20dc, 2000 },
+    { 0x20e1, 0x20e1, 2000 },
+    { 0x20e5, 0x20e6, 1 },
+    { 0x20e7, 0x20e7, 2000 },
+    { 0x20e8, 0x20e8, 3000 },
+    { 0x20e9, 0x20e9, 2000 },
+    { 0x20ea, 0x20eb, 1 },
+    { 0x20ec, 0x20ef, 3000 },
+    { 0x20f0, 0x20f0, 2000 },
+    { 0x2cef, 0x2cf1, 2000 },
+    { 0x2de0, 0x2dff, 2000 },
+    { 0x302b, 0x302c, 2000 },
+    { 0xa66f, 0xa66f, 2000 },
+    { 0xa674, 0xa67d, 2000 },
+    { 0xa69e, 0xa69f, 2000 },
+    { 0xa6f0, 0xa6f1, 2000 },
+    { 0xa8e0, 0xa8f1, 2000 },
+    { 0xa92b, 0xa92d, 3000 },
+    { 0xaab0, 0xaab0, 2000 },
+    { 0xaab2, 0xaab3, 2000 },
+    { 0xaab4, 0xaab4, 3000 },
+    { 0xaab7, 0xaab8, 2000 },
+    { 0xaabe, 0xaabf, 2000 },
+    { 0xaac1, 0xaac1, 2000 },
+    { 0xfe20, 0xfe26, 2000 },
+    { 0xfe27, 0xfe2d, 3000 },
+    { 0xfe2e, 0xfe2f, 2000 },
+    { 0x101fd, 0x101fd, 3000 },
+    { 0x102e0, 0x102e0, 3000 },
+    { 0x10376, 0x1037a, 2000 },
+    { 0x10a0d, 0x10a0d, 3000 },
+    { 0x10a0f, 0x10a0f, 2000 },
+    { 0x10a38, 0x10a38, 2000 },
+    { 0x10a39, 0x10a39, 1 },
+    { 0x10a3a, 0x10a3a, 3000 },
+    { 0x10ae5, 0x10ae5, 2000 },
+    { 0x10ae6, 0x10ae6, 3000 },
+    { 0x10d24, 0x10d27, 2000 },
+    { 0x10eab, 0x10eac, 2000 },
+    { 0x10f46, 0x10f47, 3000 },
+    { 0x10f48, 0x10f4a, 2000 },
+    { 0x10f4b, 0x10f4b, 3000 },
+    { 0x10f4c, 0x10f4c, 2000 },
+    { 0x10f4d, 0x10f50, 3000 },
+    { 0x11100, 0x11102, 2000 },
+    { 0x11366, 0x1136c, 2000 },
+    { 0x11370, 0x11374, 2000 },
+    { 0x1145e, 0x1145e, 2000 },
+    { 0x16af0, 0x16af4, 1 },
+    { 0x16b30, 0x16b36, 2000 },
+    { 0x1bc9e, 0x1bc9e, 1 },
+    { 0x1d165, 0x1d166, 1000 },
+    { 0x1d167, 0x1d169, 1 },
+    { 0x1d16e, 0x1d172, 1000 },
+    { 0x1d17b, 0x1d182, 3000 },
+    { 0x1d185, 0x1d189, 2000 },
+    { 0x1d18a, 0x1d18b, 3000 },
+    { 0x1d1aa, 0x1d1ad, 2000 },
+    { 0x1d242, 0x1d244, 2000 },
+    { 0x1e000, 0x1e006, 2000 },
+    { 0x1e008, 0x1e018, 2000 },
+    { 0x1e01b, 0x1e021, 2000 },
+    { 0x1e023, 0x1e024, 2000 },
+    { 0x1e026, 0x1e02a, 2000 },
+    { 0x1e130, 0x1e136, 2000 },
+    { 0x1e2ec, 0x1e2ef, 2000 },
+    { 0x1e8d0, 0x1e8d6, 3000 },
+    { 0x1e944, 0x1e949, 2000 },
+};
+
+static unsigned KTMarkClass(unsigned cp) {
+    unsigned lo = 0, hi = sizeof(KTMarkClasses) / sizeof(KTMarkClasses[0]);
+    while (lo < hi) {
+        unsigned mid = (lo + hi) / 2;
+        if (cp < KTMarkClasses[mid].lo) hi = mid;
+        else if (cp > KTMarkClasses[mid].hi) lo = mid + 1;
+        else return KTMarkClasses[mid].cls;
+    }
+    return 0;
 }
 
-/* The font has no anchor for this mark/base pair: the host still positions the
-   mark, centering its ink on the base's ink and putting the top of a below-base
-   mark at the base's ink bottom (host-measured: A+U+0327, Q+U+0327, A+U+0328).
-   The above-base fallback is not host-measured yet, so it logs and is left at
-   the pen. */
-static int KTAttachMarkFallback(KTGPos *p, unsigned pos, unsigned target) {
-    double bx0, by0, bx1, by1, mx0, my0, mx1, my1;
-    if (!KTInkBox(p->font, p->glyphs[target], &bx0, &by0, &bx1, &by1) ||
-        !KTInkBox(p->font, p->glyphs[pos], &mx0, &my0, &mx1, &my1))
-        return 0;
-    double dx = (bx0 + bx1) / 2 - (mx0 + mx1) / 2;
-    if (my0 + my1 < by0 + by1) {
-        double dy = by0 - my1;
-        KTAttachMark(p, pos, target, (int)lround(dx), (int)lround(dy), 0, 0);
-        /* Keep the half-unit part of the center difference. */
-        p->xOffset[pos] += dx - lround(dx);
-        return 1;
+/* Cap height and x-height in font units: OS/2 sxHeight/sCapHeight for
+   version 2+, else the host synthesis from the hhea ascent (2/3, 8/9). */
+static void KTFontCapXHeight(CGFontRef font, double *cap, double *xh) {
+    int asc = CGFontGetAscent(font);
+    *xh = (2 * asc) / 3;
+    *cap = (8 * asc) / 9;
+    CFDataRef data = CGFontCopyTableForTag(font, 'OS/2');
+    if (data != NULL) {
+        KTOTTable t;
+        t.bytes = CFDataGetBytePtr(data);
+        t.length = CFDataGetLength(data);
+        if (t.length >= 90 && KTOTU16(t, 0) >= 2) {
+            *xh = (short)KTOTU16(t, 86);
+            *cap = (short)KTOTU16(t, 88);
+        }
+        CFRelease(data);
     }
-    fprintf(stderr, "[EDEN-UNIMPL] above-base mark ink fallback glyph %u\n", p->glyphs[pos]);
-    return 0;
+}
+
+/* Reverse cmap: the first Unicode codepoint mapped to a glyph (format 12
+   preferred, then format 4). */
+static unsigned KTCharForGlyph(CGFontRef font, unsigned glyph) {
+    CFDataRef data = CGFontCopyTableForTag(font, 'cmap');
+    if (data == NULL) return 0;
+    KTOTTable t;
+    t.bytes = CFDataGetBytePtr(data);
+    t.length = CFDataGetLength(data);
+    unsigned result = 0;
+    CFIndex sub4 = -1, sub12 = -1;
+    unsigned n = KTOTU16(t, 2);
+    for (unsigned i = 0; i < n; i++) {
+        CFIndex off = KTOTU32(t, 4 + (CFIndex)i * 8 + 4);
+        unsigned fmt = KTOTU16(t, off);
+        if (fmt == 12 && sub12 < 0) sub12 = off;
+        else if (fmt == 4 && sub4 < 0) sub4 = off;
+    }
+    CFIndex off = sub12 >= 0 ? sub12 : sub4;
+    if (off >= 0) {
+        unsigned fmt = KTOTU16(t, off);
+        if (fmt == 12) {
+            unsigned groups = KTOTU32(t, off + 12);
+            for (unsigned i = 0; i < groups && result == 0; i++) {
+                CFIndex g = off + 16 + (CFIndex)i * 12;
+                unsigned start = KTOTU32(t, g), end = KTOTU32(t, g + 4), sg = KTOTU32(t, g + 8);
+                if (glyph >= sg && glyph <= sg + (end - start)) result = start + (glyph - sg);
+            }
+        } else if (fmt == 4) {
+            unsigned segCount = KTOTU16(t, off + 6) / 2;
+            CFIndex endCodes = off + 14, startCodes = endCodes + segCount * 2 + 2;
+            CFIndex deltas = startCodes + segCount * 2, rangeOffs = deltas + segCount * 2;
+            for (unsigned i = 0; i < segCount && result == 0; i++) {
+                unsigned start = KTOTU16(t, startCodes + (CFIndex)i * 2);
+                unsigned end = KTOTU16(t, endCodes + (CFIndex)i * 2);
+                int delta = (short)KTOTU16(t, deltas + (CFIndex)i * 2);
+                unsigned ro = KTOTU16(t, rangeOffs + (CFIndex)i * 2);
+                if (ro == 0) {
+                    unsigned cp = (glyph - (unsigned)delta) & 0xFFFF;
+                    if (cp >= start && cp <= end) result = cp;
+                } else {
+                    CFIndex roPos = rangeOffs + (CFIndex)i * 2;
+                    for (unsigned cp = start; cp <= end && result == 0; cp++) {
+                        unsigned gid = KTOTU16(t, roPos + ro + (CFIndex)(cp - start) * 2);
+                        if (gid && ((gid + (unsigned)delta) & 0xFFFF) == glyph) result = cp;
+                    }
+                }
+            }
+        }
+    }
+    CFRelease(data);
+    return result;
+}
+
+/* Ink box from the glyf header (loca via head.indexToLocFormat): the guest
+   CGFontGetGlyphBBoxes misreports short-loca glyphs (r6 guest: mark glyph
+   (0,550,200,750) read as (0,0,750,200)), while table copies are exact.
+   Non-glyf fonts (CFF) keep the CG path. */
+static void KTInkBox(CGFontRef font, unsigned glyph, double *x0, double *y0, double *x1, double *y1, int *hasInk) {
+    *x0 = *y0 = *x1 = *y1 = 0;
+    *hasInk = 0;
+    CFDataRef glyfData = CGFontCopyTableForTag(font, 'glyf');
+    CFDataRef locaData = CGFontCopyTableForTag(font, 'loca');
+    CFDataRef headData = CGFontCopyTableForTag(font, 'head');
+    if (glyfData != NULL && locaData != NULL && headData != NULL &&
+        CFDataGetLength(glyfData) > 0 && CFDataGetLength(locaData) > 0 && CFDataGetLength(headData) > 0) {
+        KTOTTable glyf = { CFDataGetBytePtr(glyfData), CFDataGetLength(glyfData) };
+        KTOTTable loca = { CFDataGetBytePtr(locaData), CFDataGetLength(locaData) };
+        KTOTTable head = { CFDataGetBytePtr(headData), CFDataGetLength(headData) };
+        uint32_t off, next;
+        if (KTOTI16(head, 50) == 0) {
+            off = KTOTU16(loca, (CFIndex)glyph * 2) * 2;
+            next = KTOTU16(loca, (CFIndex)glyph * 2 + 2) * 2;
+        } else {
+            off = KTOTU32(loca, (CFIndex)glyph * 4);
+            next = KTOTU32(loca, (CFIndex)glyph * 4 + 4);
+        }
+        if (next > off && (CFIndex)off + 10 <= glyf.length) {
+            *x0 = KTOTI16(glyf, off + 2);
+            *y0 = KTOTI16(glyf, off + 4);
+            *x1 = KTOTI16(glyf, off + 6);
+            *y1 = KTOTI16(glyf, off + 8);
+            *hasInk = (*x1 > *x0) || (*y1 > *y0);
+        }
+    } else {
+        CGRect r = CGRectZero;
+        CGGlyph g = (CGGlyph)glyph;
+        CGFontGetGlyphBBoxes(font, &g, 1, &r);
+        *hasInk = r.size.width > 0 || r.size.height > 0;
+        *x0 = r.origin.x; *y0 = r.origin.y;
+        *x1 = r.origin.x + r.size.width; *y1 = r.origin.y + r.size.height;
+    }
+    if (glyfData != NULL) CFRelease(glyfData);
+    if (locaData != NULL) CFRelease(locaData);
+    if (headData != NULL) CFRelease(headData);
+}
+
+static int KTAttachMarkFallback(KTGPos *p, unsigned pos, unsigned target) {
+    unsigned cp = KTCharForGlyph(p->font, p->glyphs[pos]);
+    unsigned cls = cp != 0 ? KTMarkClass(cp) : 0;
+    if (cls == 0) return 0;
+    double bx0, by0, bx1, by1, mx0, my0, mx1, my1;
+    int baseInk = 0, markInk = 0;
+    KTInkBox(p->font, p->glyphs[target], &bx0, &by0, &bx1, &by1, &baseInk);
+    KTInkBox(p->font, p->glyphs[pos], &mx0, &my0, &mx1, &my1, &markInk);
+    (void)markInk;
+    int adv = 0;
+    CGGlyph tg = (CGGlyph)p->glyphs[target];
+    if (tg != 0xFFFF) CGFontGetGlyphAdvances(p->font, &tg, 1, &adv);
+    double dx = adv / 2.0 - (mx0 + mx1) / 2;
+    double dy;
+    if (!baseInk) {
+        if (cls == KTMarkAbove0) dx = adv - (mx1 - mx0);
+        dy = 0;
+    } else if (cls == KTMarkCentre) {
+        KTAttachMark(p, pos, target, (bx1 - bx0) / 2, (by0 + by1) / 2,
+                     (mx1 - mx0) / 2, (my0 + my1) / 2);
+        return 1;
+    } else if (cls == KTMark202) {
+        dy = by0 - my1;
+    } else if (cls == KTMarkAbove0) {
+        dx = (bx1 - bx0) - (mx1 - mx0);
+        dy = by1 - my0;
+    } else if (cls == KTMarkAboveGap) {
+        double cap, xh;
+        KTFontCapXHeight(p->font, &cap, &xh);
+        dy = by1 - my0 + (by1 >= cap ? cap / 8 : xh / 5);
+    } else {
+        double cap, xh;
+        KTFontCapXHeight(p->font, &cap, &xh);
+        dy = by0 - my1 - xh / 5;
+    }
+    KTAttachMark(p, pos, target, dx, dy, 0, 0);
+    return 1;
 }
 
 /* MarkBasePos format 1. */
@@ -307,8 +690,11 @@ static int KTApplyMarkBase(KTGPos *p, CFIndex sub, unsigned pos, unsigned flags,
     unsigned markClass = KTOTU16(t, markArray + 2 + markIndex * 4);
     if (markClass >= classCount) return 0;
     int markX, markY, baseX, baseY;
-    if (!KTAnchor(t, markArray + KTOTU16(t, markArray + 2 + markIndex * 4 + 2), &markX, &markY)) return 0;
-    if (!KTAnchor(t, baseArray + KTOTU16(t, baseArray + 2 + (baseIndex * classCount + markClass) * 2), &baseX, &baseY))
+    unsigned markOffset = KTOTU16(t, markArray + 2 + markIndex * 4 + 2);
+    if (markOffset == 0 || !KTAnchor(t, markArray + markOffset, &markX, &markY))
+        return KTAttachMarkFallback(p, pos, basePos);
+    unsigned baseOffset = KTOTU16(t, baseArray + 2 + (baseIndex * classCount + markClass) * 2);
+    if (baseOffset == 0 || !KTAnchor(t, baseArray + baseOffset, &baseX, &baseY))
         return KTAttachMarkFallback(p, pos, basePos);
     KTAttachMark(p, pos, basePos, baseX, baseY, markX, markY);
     return 1;
@@ -340,7 +726,8 @@ static int KTApplyMarkLig(KTGPos *p, CFIndex sub, unsigned pos, unsigned flags, 
     if (markClass >= classCount) return 0;
     int markX, markY, baseX, baseY;
     unsigned markOffset = KTOTU16(t, markArray + 2 + markIndex * 4 + 2);
-    if (markOffset == 0 || !KTAnchor(t, markArray + markOffset, &markX, &markY)) return 0;
+    if (markOffset == 0 || !KTAnchor(t, markArray + markOffset, &markX, &markY))
+        return KTAttachMarkFallback(p, pos, ligPos);
     unsigned baseOffset = KTOTU16(t, attach + 2 + (comp * classCount + markClass) * 2);
     if (baseOffset == 0 || !KTAnchor(t, attach + baseOffset, &baseX, &baseY))
         return KTAttachMarkFallback(p, pos, ligPos);
@@ -366,8 +753,11 @@ static int KTApplyMarkMark(KTGPos *p, CFIndex sub, unsigned pos, unsigned flags,
     unsigned markClass = KTOTU16(t, mark1Array + 2 + mark1Index * 4);
     if (markClass >= classCount) return 0;
     int markX, markY, baseX, baseY;
-    if (!KTAnchor(t, mark1Array + KTOTU16(t, mark1Array + 2 + mark1Index * 4 + 2), &markX, &markY)) return 0;
-    if (!KTAnchor(t, mark2Array + KTOTU16(t, mark2Array + 2 + (mark2Index * classCount + markClass) * 2), &baseX, &baseY))
+    unsigned markOffset = KTOTU16(t, mark1Array + 2 + mark1Index * 4 + 2);
+    if (markOffset == 0 || !KTAnchor(t, mark1Array + markOffset, &markX, &markY))
+        return KTAttachMarkFallback(p, pos, mark2Pos);
+    unsigned baseOffset = KTOTU16(t, mark2Array + 2 + (mark2Index * classCount + markClass) * 2);
+    if (baseOffset == 0 || !KTAnchor(t, mark2Array + baseOffset, &baseX, &baseY))
         return KTAttachMarkFallback(p, pos, mark2Pos);
     KTAttachMark(p, pos, mark2Pos, baseX, baseY, markX, markY);
     return 1;
@@ -456,15 +846,343 @@ static int KTApplySinglePos(KTGPos *p, CFIndex sub, unsigned pos) {
     return 1;
 }
 
-static void KTGPOSUnimplemented(unsigned type, unsigned format) {
-    static unsigned warned = 0;
-    if (warned) return;
-    warned = 1;
-    fprintf(stderr, "[EDEN-UNIMPL] GPOS lookup type %u format %u\n", type, format);
+/* ---- GPOS 3 cursive attachment ---- */
+
+/* CursivePos format 1: the exit anchor of the left glyph connects to the
+   entry anchor of the right one. The left glyph's advance becomes the anchor
+   distance. In a left-to-right lookup the right glyph moves onto the left
+   one; in a right-to-left lookup the left glyph moves onto the right one
+   (host probe: F149 synthetic font, kern feature). */
+static int KTApplyCursive(KTGPos *p, CFIndex sub, unsigned pos, unsigned flags, unsigned markSet) {
+    KTOTTable t = p->t;
+    CFIndex coverage = sub + KTOTU16(t, sub + 2);
+    unsigned count = KTOTU16(t, sub + 4);
+    CFIndex index = KTOTCoverageIndex(t, coverage, p->glyphs[pos]);
+    if (index < 0 || (unsigned)index >= count) return 0;
+    int rtl = (flags & KTLookupRightToLeft) != 0;
+    unsigned other;
+    if (rtl) {
+        if (!KTGPOSPrev(p, pos, flags, markSet, &other)) return 0;
+    } else {
+        other = KTGPOSNext(p, pos + 1, flags, markSet);
+        if (other >= p->count) return 0;
+    }
+    CFIndex otherIndex = KTOTCoverageIndex(t, coverage, p->glyphs[other]);
+    if (otherIndex < 0 || (unsigned)otherIndex >= count) return 0;
+    unsigned left = pos < other ? pos : other;
+    unsigned right = pos < other ? other : pos;
+    CFIndex leftIndex = (pos == left) ? index : otherIndex;
+    CFIndex rightIndex = (pos == left) ? otherIndex : index;
+    unsigned exitOffset = KTOTU16(t, sub + 6 + leftIndex * 4 + 2);
+    unsigned entryOffset = KTOTU16(t, sub + 6 + rightIndex * 4);
+    if (exitOffset == 0 || entryOffset == 0) return 0;
+    int exitX, exitY, entryX, entryY;
+    if (!KTAnchor(t, sub + exitOffset, &exitX, &exitY)) return 0;
+    if (!KTAnchor(t, sub + entryOffset, &entryX, &entryY)) return 0;
+    p->xAdvance[left] = exitX - entryX;
+    if (!rtl) {
+        p->xOffset[right] = p->xOffset[left];
+        p->yOffset[right] = p->yOffset[left] + exitY - entryY;
+    } else {
+        p->yOffset[left] = p->yOffset[right] + entryY - exitY;
+    }
+    return 1;
+}
+
+/* ---- GPOS 7/8 contextual positioning ---- */
+
+static int KTGPOSApplyLookupAt(KTGPos *p, unsigned lookupIndex, unsigned pos, unsigned depth);
+
+/* Applies the nested lookup records of a matched rule at the input positions. */
+static int KTGPOSApplyRecords(KTGPos *p, KTOTTable t, CFIndex records, unsigned recordCount,
+                              const unsigned *positions, unsigned inputCount, unsigned depth) {
+    int applied = 0;
+    for (unsigned r = 0; r < recordCount; r++) {
+        unsigned seq = KTOTU16(t, records + (CFIndex)r * 4);
+        unsigned lookup = KTOTU16(t, records + (CFIndex)r * 4 + 2);
+        if (seq >= inputCount) continue;
+        if (KTGPOSApplyLookupAt(p, lookup, positions[seq], depth + 1)) applied = 1;
+    }
+    return applied;
+}
+
+/* ContextPos format 1: glyph-id based rules. */
+static int KTApplyContext1(KTGPos *p, CFIndex sub, unsigned pos, unsigned flags, unsigned markSet, unsigned depth) {
+    KTOTTable t = p->t;
+    CFIndex coverage = sub + KTOTU16(t, sub + 2);
+    CFIndex index = KTOTCoverageIndex(t, coverage, p->glyphs[pos]);
+    if (index < 0) return 0;
+    unsigned setCount = KTOTU16(t, sub + 4);
+    if ((unsigned)index >= setCount) return 0;
+    CFIndex set = sub + KTOTU16(t, sub + 6 + index * 2);
+    unsigned ruleCount = KTOTU16(t, set);
+    for (unsigned r = 0; r < ruleCount; r++) {
+        CFIndex rule = set + KTOTU16(t, set + 2 + (CFIndex)r * 2);
+        unsigned glyphCount = KTOTU16(t, rule);
+        unsigned recordCount = KTOTU16(t, rule + 2);
+        if (glyphCount == 0) continue;
+        unsigned *positions = malloc(glyphCount * sizeof(unsigned));
+        if (positions == NULL) return 0;
+        positions[0] = pos;
+        int ok = 1;
+        unsigned cur = pos;
+        for (unsigned k = 1; k < glyphCount; k++) {
+            cur = KTGPOSNext(p, cur + 1, flags, markSet);
+            if (cur >= p->count || p->glyphs[cur] != KTOTU16(t, rule + 4 + (CFIndex)(k - 1) * 2)) {
+                ok = 0;
+                break;
+            }
+            positions[k] = cur;
+        }
+        int applied = ok ? KTGPOSApplyRecords(p, t, rule + 4 + (CFIndex)(glyphCount - 1) * 2, recordCount,
+                                              positions, glyphCount, depth) : 0;
+        free(positions);
+        if (applied) return 1;
+    }
+    return 0;
+}
+
+/* ContextPos format 2: class based rules. */
+static int KTApplyContext2(KTGPos *p, CFIndex sub, unsigned pos, unsigned flags, unsigned markSet, unsigned depth) {
+    KTOTTable t = p->t;
+    CFIndex coverage = sub + KTOTU16(t, sub + 2);
+    CFIndex classDef = sub + KTOTU16(t, sub + 4);
+    if (KTOTCoverageIndex(t, coverage, p->glyphs[pos]) < 0) return 0;
+    unsigned classSetCount = KTOTU16(t, sub + 6);
+    unsigned firstClass = KTOTClass(t, classDef, p->glyphs[pos]);
+    if (firstClass >= classSetCount) return 0;
+    CFIndex set = sub + KTOTU16(t, sub + 8 + firstClass * 2);
+    if (set == sub) return 0;
+    unsigned ruleCount = KTOTU16(t, set);
+    for (unsigned r = 0; r < ruleCount; r++) {
+        CFIndex rule = set + KTOTU16(t, set + 2 + (CFIndex)r * 2);
+        unsigned glyphCount = KTOTU16(t, rule);
+        unsigned recordCount = KTOTU16(t, rule + 2);
+        if (glyphCount == 0) continue;
+        unsigned *positions = malloc(glyphCount * sizeof(unsigned));
+        if (positions == NULL) return 0;
+        positions[0] = pos;
+        int ok = 1;
+        unsigned cur = pos;
+        for (unsigned k = 1; k < glyphCount; k++) {
+            cur = KTGPOSNext(p, cur + 1, flags, markSet);
+            if (cur >= p->count || KTOTClass(t, classDef, p->glyphs[cur]) != KTOTU16(t, rule + 4 + (CFIndex)(k - 1) * 2)) {
+                ok = 0;
+                break;
+            }
+            positions[k] = cur;
+        }
+        /* Host probe: format 1/2 nested records are not applied (exp-gsub10). */
+        free(positions);
+        if (ok) return 1;
+    }
+    return 0;
+}
+
+/* ContextPos format 3: input is a list of coverage tables. */
+static int KTApplyContext3(KTGPos *p, CFIndex sub, unsigned pos, unsigned flags, unsigned markSet, unsigned depth) {
+    KTOTTable t = p->t;
+    unsigned nin = KTOTU16(t, sub + 2);
+    unsigned nrec = KTOTU16(t, sub + 4);
+    CFIndex input = sub + 6;
+    CFIndex records = sub + 6 + 2 * nin;
+    if (nin == 0) return 0;
+    unsigned *positions = malloc(nin * sizeof(unsigned));
+    if (positions == NULL) return 0;
+    unsigned cur = pos;
+    for (unsigned k = 0; k < nin; k++) {
+        cur = (k == 0) ? KTGPOSNext(p, pos, flags, markSet) : KTGPOSNext(p, cur + 1, flags, markSet);
+        if (cur >= p->count || KTOTCoverageIndex(t, sub + KTOTU16(t, input + (CFIndex)k * 2), p->glyphs[cur]) < 0) {
+            free(positions);
+            return 0;
+        }
+        positions[k] = cur;
+    }
+    int applied = KTGPOSApplyRecords(p, t, records, nrec, positions, nin, depth);
+    free(positions);
+    return applied;
+}
+
+/* ChainContextPos format 1: glyph-id based backtrack/input/lookahead rules. */
+static int KTApplyChain1(KTGPos *p, CFIndex sub, unsigned pos, unsigned flags, unsigned markSet, unsigned depth) {
+    KTOTTable t = p->t;
+    CFIndex coverage = sub + KTOTU16(t, sub + 2);
+    CFIndex index = KTOTCoverageIndex(t, coverage, p->glyphs[pos]);
+    if (index < 0) return 0;
+    unsigned setCount = KTOTU16(t, sub + 4);
+    if ((unsigned)index >= setCount) return 0;
+    CFIndex set = sub + KTOTU16(t, sub + 6 + index * 2);
+    unsigned ruleCount = KTOTU16(t, set);
+    for (unsigned r = 0; r < ruleCount; r++) {
+        CFIndex rule = set + KTOTU16(t, set + 2 + (CFIndex)r * 2);
+        unsigned nbt = KTOTU16(t, rule);
+        CFIndex bt = rule + 2;
+        unsigned nin = KTOTU16(t, bt + (CFIndex)nbt * 2);
+        CFIndex in = bt + (CFIndex)nbt * 2 + 2;
+        if (nin == 0) continue;
+        unsigned nla = KTOTU16(t, in + (CFIndex)(nin - 1) * 2);
+        CFIndex la = in + (CFIndex)(nin - 1) * 2 + 2;
+        unsigned nrec = KTOTU16(t, la + (CFIndex)nla * 2);
+        CFIndex records = la + (CFIndex)nla * 2 + 2;
+        int ok = 1;
+        unsigned g = pos;
+        for (unsigned k = 0; k < nbt && ok; k++) {
+            unsigned prev;
+            if (!KTGPOSPrev(p, g, flags, markSet, &prev)) { ok = 0; break; }
+            if (p->glyphs[prev] != KTOTU16(t, bt + (CFIndex)k * 2)) ok = 0;
+            g = prev;
+        }
+        unsigned *positions = ok ? malloc(nin * sizeof(unsigned)) : NULL;
+        if (ok && positions == NULL) return 0;
+        if (ok) {
+            unsigned cur = pos;
+            positions[0] = pos;
+            for (unsigned k = 1; k < nin; k++) {
+                cur = KTGPOSNext(p, cur + 1, flags, markSet);
+                if (cur >= p->count || p->glyphs[cur] != KTOTU16(t, in + (CFIndex)(k - 1) * 2)) {
+                    ok = 0;
+                    break;
+                }
+                positions[k] = cur;
+            }
+            if (ok) {
+                unsigned next = cur + 1;
+                for (unsigned k = 0; k < nla; k++) {
+                    next = KTGPOSNext(p, next, flags, markSet);
+                    if (next >= p->count || p->glyphs[next] != KTOTU16(t, la + (CFIndex)k * 2)) {
+                        ok = 0;
+                        break;
+                    }
+                    next++;
+                }
+            }
+            if (ok) {
+                int applied = KTGPOSApplyRecords(p, t, records, nrec, positions, nin, depth);
+                free(positions);
+                if (applied) return 1;
+                continue;
+            }
+        }
+        free(positions);
+    }
+    return 0;
+}
+
+/* ChainContextPos format 2: class based backtrack/input/lookahead rules. */
+static int KTApplyChain2(KTGPos *p, CFIndex sub, unsigned pos, unsigned flags, unsigned markSet, unsigned depth) {
+    KTOTTable t = p->t;
+    CFIndex coverage = sub + KTOTU16(t, sub + 2);
+    CFIndex backtrackClassDef = sub + KTOTU16(t, sub + 4);
+    CFIndex inputClassDef = sub + KTOTU16(t, sub + 6);
+    CFIndex lookaheadClassDef = sub + KTOTU16(t, sub + 8);
+    if (KTOTCoverageIndex(t, coverage, p->glyphs[pos]) < 0) return 0;
+    unsigned setCount = KTOTU16(t, sub + 10);
+    unsigned firstClass = KTOTClass(t, inputClassDef, p->glyphs[pos]);
+    if (firstClass >= setCount) return 0;
+    CFIndex set = sub + KTOTU16(t, sub + 12 + firstClass * 2);
+    if (set == sub) return 0;
+    unsigned ruleCount = KTOTU16(t, set);
+    for (unsigned r = 0; r < ruleCount; r++) {
+        CFIndex rule = set + KTOTU16(t, set + 2 + (CFIndex)r * 2);
+        unsigned nbt = KTOTU16(t, rule);
+        CFIndex bt = rule + 2;
+        unsigned nin = KTOTU16(t, bt + (CFIndex)nbt * 2);
+        CFIndex in = bt + (CFIndex)nbt * 2 + 2;
+        if (nin == 0) continue;
+        unsigned nla = KTOTU16(t, in + (CFIndex)(nin - 1) * 2);
+        CFIndex la = in + (CFIndex)(nin - 1) * 2 + 2;
+        unsigned nrec = KTOTU16(t, la + (CFIndex)nla * 2);
+        CFIndex records = la + (CFIndex)nla * 2 + 2;
+        int ok = 1;
+        unsigned g = pos;
+        for (unsigned k = 0; k < nbt && ok; k++) {
+            unsigned prev;
+            if (!KTGPOSPrev(p, g, flags, markSet, &prev)) { ok = 0; break; }
+            if (KTOTClass(t, backtrackClassDef, p->glyphs[prev]) != KTOTU16(t, bt + (CFIndex)k * 2)) ok = 0;
+            g = prev;
+        }
+        unsigned *positions = ok ? malloc(nin * sizeof(unsigned)) : NULL;
+        if (ok && positions == NULL) return 0;
+        if (ok) {
+            unsigned cur = pos;
+            positions[0] = pos;
+            for (unsigned k = 1; k < nin; k++) {
+                cur = KTGPOSNext(p, cur + 1, flags, markSet);
+                if (cur >= p->count || KTOTClass(t, inputClassDef, p->glyphs[cur]) != KTOTU16(t, in + (CFIndex)(k - 1) * 2)) {
+                    ok = 0;
+                    break;
+                }
+                positions[k] = cur;
+            }
+            if (ok) {
+                unsigned next = cur + 1;
+                for (unsigned k = 0; k < nla; k++) {
+                    next = KTGPOSNext(p, next, flags, markSet);
+                    if (next >= p->count || KTOTClass(t, lookaheadClassDef, p->glyphs[next]) != KTOTU16(t, la + (CFIndex)k * 2)) {
+                        ok = 0;
+                        break;
+                    }
+                    next++;
+                }
+            }
+            if (ok) {
+                /* Host probe: format 1/2 nested records are not applied (exp-gsub10). */
+                free(positions);
+                return 1;
+            }
+        }
+        free(positions);
+    }
+    return 0;
+}
+
+/* ChainContextPos format 3: lists of coverage tables. */
+static int KTApplyChain3(KTGPos *p, CFIndex sub, unsigned pos, unsigned flags, unsigned markSet, unsigned depth) {
+    KTOTTable t = p->t;
+    unsigned nbt = KTOTU16(t, sub + 2);
+    unsigned nin = KTOTU16(t, sub + 4 + 2 * nbt);
+    unsigned nla = KTOTU16(t, sub + 6 + 2 * nbt + 2 * nin);
+    unsigned nrec = KTOTU16(t, sub + 8 + 2 * nbt + 2 * nin + 2 * nla);
+    CFIndex backtrack = sub + 4;
+    CFIndex input = sub + 6 + 2 * nbt;
+    CFIndex lookahead = sub + 8 + 2 * nbt + 2 * nin;
+    CFIndex records = sub + 10 + 2 * nbt + 2 * nin + 2 * nla;
+    if (nin == 0) return 0;
+
+    unsigned g = pos;
+    for (unsigned k = 0; k < nbt; k++) {
+        unsigned prev;
+        if (!KTGPOSPrev(p, g, flags, markSet, &prev)) return 0;
+        if (KTOTCoverageIndex(t, sub + KTOTU16(t, backtrack + (CFIndex)k * 2), p->glyphs[prev]) < 0) return 0;
+        g = prev;
+    }
+    unsigned *positions = malloc(nin * sizeof(unsigned));
+    if (positions == NULL) return 0;
+    unsigned cur = pos;
+    for (unsigned k = 0; k < nin; k++) {
+        cur = (k == 0) ? KTGPOSNext(p, pos, flags, markSet) : KTGPOSNext(p, cur + 1, flags, markSet);
+        if (cur >= p->count || KTOTCoverageIndex(t, sub + KTOTU16(t, input + (CFIndex)k * 2), p->glyphs[cur]) < 0) {
+            free(positions);
+            return 0;
+        }
+        positions[k] = cur;
+    }
+    unsigned next = cur + 1;
+    for (unsigned k = 0; k < nla; k++) {
+        next = KTGPOSNext(p, next, flags, markSet);
+        if (next >= p->count || KTOTCoverageIndex(t, sub + KTOTU16(t, lookahead + (CFIndex)k * 2), p->glyphs[next]) < 0) {
+            free(positions);
+            return 0;
+        }
+        next++;
+    }
+    int applied = KTGPOSApplyRecords(p, t, records, nrec, positions, nin, depth);
+    free(positions);
+    return applied;
 }
 
 static int KTGPOSApplySubtable(KTGPos *p, CFIndex sub, unsigned type, unsigned pos,
-                               unsigned flags, unsigned markSet) {
+                               unsigned flags, unsigned markSet, unsigned depth) {
     switch (type) {
     case 1: return KTApplySinglePos(p, sub, pos);
     case 2: {
@@ -475,44 +1193,57 @@ static int KTGPOSApplySubtable(KTGPos *p, CFIndex sub, unsigned type, unsigned p
         if (format == 2) return KTApplyPairPos2(p, sub, pos, j);
         return 0;
     }
-    case 3:
-        KTGPOSUnimplemented(type, KTOTU16(p->t, sub));
-        return 0;
+    case 3: return KTApplyCursive(p, sub, pos, flags, markSet);
     case 4: return KTApplyMarkBase(p, sub, pos, flags, markSet);
     case 5: return KTApplyMarkLig(p, sub, pos, flags, markSet);
     case 6: return KTApplyMarkMark(p, sub, pos, flags, markSet);
-    case 7:
-    case 8:
-        KTGPOSUnimplemented(type, KTOTU16(p->t, sub));
+    case 7: {
+        unsigned format = KTOTU16(p->t, sub);
+        if (format == 1) return KTApplyContext1(p, sub, pos, flags, markSet, depth);
+        if (format == 2) return KTApplyContext2(p, sub, pos, flags, markSet, depth);
+        if (format == 3) return KTApplyContext3(p, sub, pos, flags, markSet, depth);
         return 0;
+    }
+    case 8: {
+        unsigned format = KTOTU16(p->t, sub);
+        if (format == 1) return KTApplyChain1(p, sub, pos, flags, markSet, depth);
+        if (format == 2) return KTApplyChain2(p, sub, pos, flags, markSet, depth);
+        if (format == 3) return KTApplyChain3(p, sub, pos, flags, markSet, depth);
+        return 0;
+    }
     default:
         return 0;
     }
 }
 
-/* One lookup over the run, left to right: at each position the subtables are
-   tried in order and the first that applies wins. */
-static void KTGPOSApplyLookup(KTGPos *p, unsigned lookupIndex, unsigned lookupList, unsigned lookupCount) {
-    if (lookupIndex >= lookupCount) return;
+/* One lookup applied at one position; extension subtables (type 9) unwrap. */
+static int KTGPOSApplyLookupAt(KTGPos *p, unsigned lookupIndex, unsigned pos, unsigned depth) {
+    if (depth > 8 || pos >= p->count || lookupIndex >= p->lookupCount) return 0;
     KTOTTable t = p->t;
-    CFIndex lookup = lookupList + KTOTU16(t, lookupList + 2 + (CFIndex)lookupIndex * 2);
+    CFIndex lookup = p->lookupList + KTOTU16(t, p->lookupList + 2 + (CFIndex)lookupIndex * 2);
     unsigned lookupType = KTOTU16(t, lookup);
     unsigned flags = KTOTU16(t, lookup + 2);
     unsigned subtableCount = KTOTU16(t, lookup + 4);
     unsigned markSet = (flags & KTLookupUseMarkFilteringSet)
         ? KTOTU16(t, lookup + 6 + subtableCount * 2) : 0;
-    for (unsigned i = 0; i < p->count; i++) {
-        if (KTGlyphIgnored(p->gdef, flags, markSet, p->glyphs[i])) continue;
-        for (unsigned s = 0; s < subtableCount; s++) {
-            CFIndex sub = lookup + KTOTU16(t, lookup + 6 + (CFIndex)s * 2);
-            unsigned type = lookupType;
-            if (type == 9) {
-                type = KTOTU16(t, sub + 2);
-                sub = sub + (CFIndex)KTOTU32(t, sub + 4);
-            }
-            if (KTGPOSApplySubtable(p, sub, type, i, flags, markSet)) break;
+    if (KTGlyphIgnored(p->gdef, flags, markSet, p->glyphs[pos])) return 0;
+    for (unsigned s = 0; s < subtableCount; s++) {
+        CFIndex sub = lookup + KTOTU16(t, lookup + 6 + (CFIndex)s * 2);
+        unsigned type = lookupType;
+        if (type == 9) {
+            type = KTOTU16(t, sub + 2);
+            sub = sub + (CFIndex)KTOTU32(t, sub + 4);
         }
+        if (KTGPOSApplySubtable(p, sub, type, pos, flags, markSet, depth)) return 1;
     }
+    return 0;
+}
+
+/* One lookup over the run, left to right: at each position the subtables are
+   tried in order and the first that applies wins. */
+static void KTGPOSApplyLookup(KTGPos *p, unsigned lookupIndex) {
+    for (unsigned i = 0; i < p->count; i++)
+        KTGPOSApplyLookupAt(p, lookupIndex, i, 0);
 }
 
 /* The positioning features the host applies by default: 'kern', 'mark' and
@@ -534,13 +1265,27 @@ static void KTGPOSAdjust(CGFontRef font, const CGGlyph *glyphs, unsigned count,
         adjustments[i].yPlacement = 0;
         adjustments[i].attached = 0;
     }
+    /* GDEF mark glyphs carry no advance in the host's shaping, with or
+       without a GPOS table (host probe: synthetic mark glyph, hmtx 600,
+       reported advance 0). */
+    KTGDef gdef0 = KTGDefCreate(font);
     CFDataRef data = CGFontCopyTableForTag(font, 'GPOS');
-    if (data == NULL) return;
+    if (data == NULL) {
+        int *hmtx0 = calloc(count, sizeof(int));
+        if (hmtx0) {
+            KTGetAdvancesNoSentinel(font, glyphs, count, hmtx0);
+            for (unsigned i = 0; i < count; i++)
+                if (KTGlyphClass(gdef0, glyphs[i]) == KTGlyphClassMark) adjustments[i].xAdvance = -hmtx0[i];
+            free(hmtx0);
+        }
+        KTGDefRelease(&gdef0);
+        return;
+    }
     KTGPos p;
     memset(&p, 0, sizeof(p));
     p.t.bytes = CFDataGetBytePtr(data);
     p.t.length = CFDataGetLength(data);
-    p.gdef = KTGDefCreate(font);
+    p.gdef = gdef0;
     p.font = font;
     p.kernEnabled = kernEnabled;
     p.glyphs = (CGGlyph *)glyphs;
@@ -553,11 +1298,15 @@ static void KTGPOSAdjust(CGFontRef font, const CGGlyph *glyphs, unsigned count,
     p.attached = calloc(count, 1);
     unsigned char *wanted = NULL;
     if (hmtx && p.xAdvance && p.yAdvance && p.xOffset && p.yOffset && p.attached) {
-        CGFontGetGlyphAdvances(font, glyphs, count, hmtx);
+        KTGetAdvancesNoSentinel(font, glyphs, count, hmtx);
         memcpy(p.xAdvance, hmtx, count * sizeof(int));
+        for (unsigned i = 0; i < count; i++)
+            if (KTGlyphClass(p.gdef, glyphs[i]) == KTGlyphClassMark) p.xAdvance[i] = 0;
         CFIndex featureList = KTOTU16(p.t, 6), lookupList = KTOTU16(p.t, 8);
         unsigned featureCount = KTOTU16(p.t, featureList);
         unsigned lookupCount = KTOTU16(p.t, lookupList);
+        p.lookupList = (unsigned)lookupList;
+        p.lookupCount = lookupCount;
         wanted = calloc(lookupCount + 1, 1);
         if (wanted) {
             for (unsigned f = 0; f < featureCount; f++) {
@@ -572,7 +1321,7 @@ static void KTGPOSAdjust(CGFontRef font, const CGGlyph *glyphs, unsigned count,
                 }
             }
             for (unsigned l = 0; l < lookupCount; l++)
-                if (wanted[l]) KTGPOSApplyLookup(&p, l, lookupList, lookupCount);
+                if (wanted[l]) KTGPOSApplyLookup(&p, l);
             for (unsigned i = 0; i < count; i++) {
                 adjustments[i].xAdvance = p.xAdvance[i] - hmtx[i];
                 adjustments[i].xPlacement = p.xOffset[i];
@@ -614,9 +1363,32 @@ typedef struct {
     CGGlyph *glyphs;
     unsigned *clusters;
     unsigned count;
+    unsigned capacity;
+    int allowGrow;
+    int oom;
     unsigned lookupList;
     unsigned lookupCount;
 } KTGSUB;
+
+/* Grows the glyph/cluster arrays to hold needed entries (both arrays share
+   the capacity). Without allowGrow a growth need fails without mutating. */
+static int KTGSUBEnsure(KTGSUB *s, unsigned needed) {
+    if (needed <= s->capacity) return 1;
+    if (!s->allowGrow) return 0;
+    unsigned newCapacity = s->capacity ? s->capacity : 1;
+    while (newCapacity < needed) {
+        if (newCapacity > (1u << 28)) { s->oom = 1; return 0; }
+        newCapacity *= 2;
+    }
+    CGGlyph *glyphs = realloc(s->glyphs, newCapacity * sizeof(CGGlyph));
+    if (glyphs == NULL) { s->oom = 1; return 0; }
+    unsigned *clusters = realloc(s->clusters, newCapacity * sizeof(unsigned));
+    if (clusters == NULL) { s->glyphs = glyphs; s->oom = 1; return 0; }
+    s->glyphs = glyphs;
+    s->clusters = clusters;
+    s->capacity = newCapacity;
+    return 1;
+}
 
 static unsigned KTGSUBNext(KTGSUB *s, unsigned from, unsigned flags, unsigned markSet) {
     unsigned j = from;
@@ -653,6 +1425,52 @@ static int KTGSUBApplySingle(KTOTTable t, CFIndex sub, CGGlyph *glyph) {
         return 1;
     }
     return 0;
+}
+
+/* MultipleSubst format 1: one glyph expands to a sequence; every inserted
+   glyph keeps the source cluster (host probe). An empty sequence replaces
+   the glyph with 0xFFFF (host probe: advance 0, count unchanged). */
+static int KTGSUBApplyMultiple(KTGSUB *s, CFIndex sub, unsigned pos) {
+    KTOTTable t = s->gsub;
+    if (KTOTU16(t, sub) != 1) return 0;
+    CFIndex coverage = sub + KTOTU16(t, sub + 2);
+    CFIndex index = KTOTCoverageIndex(t, coverage, s->glyphs[pos]);
+    if (index < 0) return 0;
+    unsigned count = KTOTU16(t, sub + 4);
+    if ((unsigned)index >= count) return 0;
+    CFIndex seq = sub + KTOTU16(t, sub + 6 + index * 2);
+    unsigned seqCount = KTOTU16(t, seq);
+    if (seqCount == 0) {
+        s->glyphs[pos] = 0xFFFF;
+        return 1;
+    }
+    if (!KTGSUBEnsure(s, s->count + seqCount - 1)) return 0;
+    unsigned cluster = s->clusters[pos];
+    memmove(s->glyphs + pos + seqCount, s->glyphs + pos + 1,
+            (s->count - pos - 1) * sizeof(CGGlyph));
+    memmove(s->clusters + pos + seqCount, s->clusters + pos + 1,
+            (s->count - pos - 1) * sizeof(unsigned));
+    for (unsigned k = 0; k < seqCount; k++) {
+        s->glyphs[pos + k] = (CGGlyph)KTOTU16(t, seq + 2 + (CFIndex)k * 2);
+        s->clusters[pos + k] = cluster;
+    }
+    s->count += seqCount - 1;
+    return 1;
+}
+
+/* AlternateSubst format 1: the first alternate in the set is substituted
+   (host probe); an empty set leaves the glyph alone. */
+static int KTGSUBApplyAlternate(KTOTTable t, CFIndex sub, CGGlyph *glyph) {
+    if (KTOTU16(t, sub) != 1) return 0;
+    CFIndex coverage = sub + KTOTU16(t, sub + 2);
+    CFIndex index = KTOTCoverageIndex(t, coverage, *glyph);
+    if (index < 0) return 0;
+    unsigned count = KTOTU16(t, sub + 4);
+    if ((unsigned)index >= count) return 0;
+    CFIndex set = sub + KTOTU16(t, sub + 6 + index * 2);
+    if (KTOTU16(t, set) == 0) return 0;
+    *glyph = (CGGlyph)KTOTU16(t, set + 2);
+    return 1;
 }
 
 /* LigatureSubst format 1: the covered first glyph selects a set of ligature
@@ -703,6 +1521,8 @@ static int KTGSUBApplyLigature(KTGSUB *s, CFIndex sub, unsigned pos, unsigned fl
 }
 
 static int KTGSUBApplyLookupAt(KTGSUB *s, unsigned lookupIndex, unsigned pos, unsigned depth);
+static int KTGSUBApplyRecords(KTGSUB *s, CFIndex records, unsigned recordCount,
+                              const unsigned *positions, unsigned inputCount, unsigned depth);
 
 /* ChainContextSubst format 3: backtrack, input and lookahead are lists of
    coverage tables; the substitution records apply nested lookups at an input
@@ -764,8 +1584,8 @@ static int KTGSUBApplyChain3(KTGSUB *s, CFIndex sub, unsigned pos, unsigned flag
 static int KTGSUBApplyContext3(KTGSUB *s, CFIndex sub, unsigned pos, unsigned flags, unsigned markSet, unsigned depth) {
     KTOTTable t = s->gsub;
     unsigned nin = KTOTU16(t, sub + 2);
-    unsigned nrec = KTOTU16(t, sub + 4 + 2 * nin);
-    CFIndex input = sub + 4;
+    unsigned nrec = KTOTU16(t, sub + 4);
+    CFIndex input = sub + 6;
     CFIndex records = sub + 6 + 2 * nin;
     if (nin == 0) return 0;
     unsigned *positions = malloc(nin * sizeof(unsigned));
@@ -850,6 +1670,163 @@ static int KTGSUBApplyChain2(KTGSUB *s, CFIndex sub, unsigned pos, unsigned flag
                 }
             }
             if (ok) {
+                int applied = KTGSUBApplyRecords(s, records, nrec, positions, nin, depth);
+                free(positions);
+                if (applied) return 1;
+                continue;
+            }
+        }
+        free(positions);
+    }
+    return 0;
+}
+
+/* Applies the nested lookup records of a matched rule; a record that grows
+   or shrinks the run invalidates the remaining input positions, so the
+   loop stops there (host probe, nested MultipleSubst: the inserted glyphs
+   are not re-matched by the same rule). */
+static int KTGSUBApplyRecords(KTGSUB *s, CFIndex records, unsigned recordCount,
+                              const unsigned *positions, unsigned inputCount, unsigned depth) {
+    KTOTTable t = s->gsub;
+    int applied = 0;
+    for (unsigned r = 0; r < recordCount; r++) {
+        unsigned seq = KTOTU16(t, records + (CFIndex)r * 4);
+        unsigned lookup = KTOTU16(t, records + (CFIndex)r * 4 + 2);
+        if (seq >= inputCount) continue;
+        unsigned before = s->count;
+        if (KTGSUBApplyLookupAt(s, lookup, positions[seq], depth + 1)) applied = 1;
+        if (s->count != before || s->oom) break;
+    }
+    return applied;
+}
+
+/* ContextSubst format 1: glyph-id based rules. */
+static int KTGSUBApplyContext1(KTGSUB *s, CFIndex sub, unsigned pos, unsigned flags, unsigned markSet, unsigned depth) {
+    KTOTTable t = s->gsub;
+    CFIndex coverage = sub + KTOTU16(t, sub + 2);
+    CFIndex index = KTOTCoverageIndex(t, coverage, s->glyphs[pos]);
+    if (index < 0) return 0;
+    unsigned setCount = KTOTU16(t, sub + 4);
+    if ((unsigned)index >= setCount) return 0;
+    CFIndex set = sub + KTOTU16(t, sub + 6 + index * 2);
+    unsigned ruleCount = KTOTU16(t, set);
+    for (unsigned r = 0; r < ruleCount; r++) {
+        CFIndex rule = set + KTOTU16(t, set + 2 + (CFIndex)r * 2);
+        unsigned glyphCount = KTOTU16(t, rule);
+        unsigned recordCount = KTOTU16(t, rule + 2);
+        if (glyphCount == 0) continue;
+        unsigned *positions = malloc(glyphCount * sizeof(unsigned));
+        if (positions == NULL) return 0;
+        positions[0] = pos;
+        int ok = 1;
+        unsigned cur = pos;
+        for (unsigned k = 1; k < glyphCount; k++) {
+            cur = KTGSUBNext(s, cur + 1, flags, markSet);
+            if (cur >= s->count || s->glyphs[cur] != KTOTU16(t, rule + 4 + (CFIndex)(k - 1) * 2)) {
+                ok = 0;
+                break;
+            }
+            positions[k] = cur;
+        }
+        int applied = ok ? KTGSUBApplyRecords(s, rule + 4 + (CFIndex)(glyphCount - 1) * 2, recordCount,
+                                              positions, glyphCount, depth) : 0;
+        free(positions);
+        if (applied) return 1;
+    }
+    return 0;
+}
+
+/* ContextSubst format 2: class based rules. */
+static int KTGSUBApplyContext2(KTGSUB *s, CFIndex sub, unsigned pos, unsigned flags, unsigned markSet, unsigned depth) {
+    KTOTTable t = s->gsub;
+    CFIndex coverage = sub + KTOTU16(t, sub + 2);
+    CFIndex classDef = sub + KTOTU16(t, sub + 4);
+    if (KTOTCoverageIndex(t, coverage, s->glyphs[pos]) < 0) return 0;
+    unsigned classSetCount = KTOTU16(t, sub + 6);
+    unsigned firstClass = KTOTClass(t, classDef, s->glyphs[pos]);
+    if (firstClass >= classSetCount) return 0;
+    CFIndex set = sub + KTOTU16(t, sub + 8 + firstClass * 2);
+    if (set == sub) return 0;
+    unsigned ruleCount = KTOTU16(t, set);
+    for (unsigned r = 0; r < ruleCount; r++) {
+        CFIndex rule = set + KTOTU16(t, set + 2 + (CFIndex)r * 2);
+        unsigned glyphCount = KTOTU16(t, rule);
+        unsigned recordCount = KTOTU16(t, rule + 2);
+        if (glyphCount == 0) continue;
+        unsigned *positions = malloc(glyphCount * sizeof(unsigned));
+        if (positions == NULL) return 0;
+        positions[0] = pos;
+        int ok = 1;
+        unsigned cur = pos;
+        for (unsigned k = 1; k < glyphCount; k++) {
+            cur = KTGSUBNext(s, cur + 1, flags, markSet);
+            if (cur >= s->count || KTOTClass(t, classDef, s->glyphs[cur]) != KTOTU16(t, rule + 4 + (CFIndex)(k - 1) * 2)) {
+                ok = 0;
+                break;
+            }
+            positions[k] = cur;
+        }
+        /* Host probe: format 1/2 nested records are not applied (exp-gsub9). */
+        free(positions);
+        if (ok) return 1;
+    }
+    return 0;
+}
+
+/* ChainContextSubst format 1: glyph-id based backtrack/input/lookahead. */
+static int KTGSUBApplyChain1(KTGSUB *s, CFIndex sub, unsigned pos, unsigned flags, unsigned markSet, unsigned depth) {
+    KTOTTable t = s->gsub;
+    CFIndex coverage = sub + KTOTU16(t, sub + 2);
+    CFIndex index = KTOTCoverageIndex(t, coverage, s->glyphs[pos]);
+    if (index < 0) return 0;
+    unsigned setCount = KTOTU16(t, sub + 4);
+    if ((unsigned)index >= setCount) return 0;
+    CFIndex set = sub + KTOTU16(t, sub + 6 + index * 2);
+    unsigned ruleCount = KTOTU16(t, set);
+    for (unsigned r = 0; r < ruleCount; r++) {
+        CFIndex rule = set + KTOTU16(t, set + 2 + (CFIndex)r * 2);
+        unsigned nbt = KTOTU16(t, rule);
+        CFIndex bt = rule + 2;
+        unsigned nin = KTOTU16(t, bt + (CFIndex)nbt * 2);
+        CFIndex in = bt + (CFIndex)nbt * 2 + 2;
+        if (nin == 0) continue;
+        unsigned nla = KTOTU16(t, in + (CFIndex)(nin - 1) * 2);
+        CFIndex la = in + (CFIndex)(nin - 1) * 2 + 2;
+        unsigned nrec = KTOTU16(t, la + (CFIndex)nla * 2);
+        CFIndex records = la + (CFIndex)nla * 2 + 2;
+        int ok = 1;
+        unsigned g = pos;
+        for (unsigned k = 0; k < nbt && ok; k++) {
+            unsigned prev;
+            if (!KTGSUBPrev(s, g, flags, markSet, &prev)) { ok = 0; break; }
+            if (s->glyphs[prev] != KTOTU16(t, bt + (CFIndex)k * 2)) ok = 0;
+            g = prev;
+        }
+        unsigned *positions = ok ? malloc(nin * sizeof(unsigned)) : NULL;
+        if (ok && positions == NULL) return 0;
+        if (ok) {
+            unsigned cur = pos;
+            positions[0] = pos;
+            for (unsigned k = 1; k < nin; k++) {
+                cur = KTGSUBNext(s, cur + 1, flags, markSet);
+                if (cur >= s->count || s->glyphs[cur] != KTOTU16(t, in + (CFIndex)(k - 1) * 2)) {
+                    ok = 0;
+                    break;
+                }
+                positions[k] = cur;
+            }
+            if (ok) {
+                unsigned next = cur + 1;
+                for (unsigned k = 0; k < nla; k++) {
+                    next = KTGSUBNext(s, next, flags, markSet);
+                    if (next >= s->count || s->glyphs[next] != KTOTU16(t, la + (CFIndex)k * 2)) {
+                        ok = 0;
+                        break;
+                    }
+                    next++;
+                }
+            }
+            if (ok) {
                 int applied = 0;
                 for (unsigned q = 0; q < nrec; q++) {
                     unsigned seq = KTOTU16(t, records + (CFIndex)q * 4);
@@ -867,6 +1844,39 @@ static int KTGSUBApplyChain2(KTGSUB *s, CFIndex sub, unsigned pos, unsigned flag
         free(positions);
     }
     return 0;
+}
+
+/* ReverseChainContextSubst format 1: the glyph at pos is replaced by the
+   substitute for its coverage index when the backtrack (coverage 0 is the
+   glyph nearest the input) and lookahead coverages match. */
+static int KTGSUBApplyReverseChain1(KTGSUB *s, CFIndex sub, unsigned pos, unsigned flags, unsigned markSet) {
+    KTOTTable t = s->gsub;
+    if (KTOTU16(t, sub) != 1) return 0;
+    CFIndex coverage = sub + KTOTU16(t, sub + 2);
+    CFIndex index = KTOTCoverageIndex(t, coverage, s->glyphs[pos]);
+    if (index < 0) return 0;
+    unsigned nbt = KTOTU16(t, sub + 4);
+    CFIndex backtrack = sub + 6;
+    CFIndex lookaheadCountAt = backtrack + (CFIndex)nbt * 2;
+    unsigned nla = KTOTU16(t, lookaheadCountAt);
+    CFIndex lookahead = lookaheadCountAt + 2;
+    CFIndex substCountAt = lookahead + (CFIndex)nla * 2;
+    unsigned substCount = KTOTU16(t, substCountAt);
+    if ((unsigned)index >= substCount) return 0;
+    unsigned g = pos;
+    for (unsigned k = 0; k < nbt; k++) {
+        unsigned prev;
+        if (!KTGSUBPrev(s, g, flags, markSet, &prev)) return 0;
+        if (KTOTCoverageIndex(t, sub + KTOTU16(t, backtrack + (CFIndex)k * 2), s->glyphs[prev]) < 0) return 0;
+        g = prev;
+    }
+    unsigned next = KTGSUBNext(s, pos + 1, flags, markSet);
+    for (unsigned k = 0; k < nla; k++) {
+        if (next >= s->count || KTOTCoverageIndex(t, sub + KTOTU16(t, lookahead + (CFIndex)k * 2), s->glyphs[next]) < 0) return 0;
+        next = KTGSUBNext(s, next + 1, flags, markSet);
+    }
+    s->glyphs[pos] = (CGGlyph)KTOTU16(t, substCountAt + 2 + index * 2);
+    return 1;
 }
 
 static int KTGSUBApplyLookupAt(KTGSUB *s, unsigned lookupIndex, unsigned pos, unsigned depth) {
@@ -888,19 +1898,50 @@ static int KTGSUBApplyLookupAt(KTGSUB *s, unsigned lookupIndex, unsigned pos, un
         }
         int applied = 0;
         if (type == 1) applied = KTGSUBApplySingle(t, sub, &s->glyphs[pos]);
+        else if (type == 2) applied = KTGSUBApplyMultiple(s, sub, pos);
+        else if (type == 3) applied = KTGSUBApplyAlternate(t, sub, &s->glyphs[pos]);
         else if (type == 4) applied = KTGSUBApplyLigature(s, sub, pos, flags, markSet);
+        else if (type == 5 && KTOTU16(t, sub) == 1) applied = KTGSUBApplyContext1(s, sub, pos, flags, markSet, depth);
+        else if (type == 5 && KTOTU16(t, sub) == 2) applied = KTGSUBApplyContext2(s, sub, pos, flags, markSet, depth);
         else if (type == 5 && KTOTU16(t, sub) == 3) applied = KTGSUBApplyContext3(s, sub, pos, flags, markSet, depth);
+        else if (type == 6 && KTOTU16(t, sub) == 1) applied = KTGSUBApplyChain1(s, sub, pos, flags, markSet, depth);
         else if (type == 6 && KTOTU16(t, sub) == 3) applied = KTGSUBApplyChain3(s, sub, pos, flags, markSet, depth);
         else if (type == 6 && KTOTU16(t, sub) == 2) applied = KTGSUBApplyChain2(s, sub, pos, flags, markSet, depth);
+        else if (type == 8) applied = KTGSUBApplyReverseChain1(s, sub, pos, flags, markSet);
         if (applied) return 1;
     }
     return 0;
 }
 
+/* The (extension-unwrapped) type of a lookup, from its first subtable. */
+static unsigned KTGSUBLookupType(KTGSUB *s, unsigned lookupIndex) {
+    KTOTTable t = s->gsub;
+    if (lookupIndex >= s->lookupCount) return 0;
+    CFIndex lookup = s->lookupList + KTOTU16(t, s->lookupList + 2 + (CFIndex)lookupIndex * 2);
+    unsigned type = KTOTU16(t, lookup);
+    if (type == 7 && KTOTU16(t, lookup + 4) > 0) {
+        CFIndex sub = lookup + KTOTU16(t, lookup + 6);
+        type = KTOTU16(t, sub + 2);
+    }
+    return type;
+}
+
+/* One lookup over the run. ReverseChainContextSubst walks right to left
+   (host probe: a substitution is visible to the lookahead of glyphs to its
+   left). Other lookups walk left to right and skip glyphs a MultipleSubst
+   inserted at the current position (host probe: A->[D,A] terminates with
+   exactly the inserted pair). */
 static void KTGSUBApplyLookup(KTGSUB *s, unsigned lookupIndex) {
+    if (KTGSUBLookupType(s, lookupIndex) == 8) {
+        for (unsigned i = s->count; i > 0 && !s->oom; i--)
+            KTGSUBApplyLookupAt(s, lookupIndex, i - 1, 0);
+        return;
+    }
     unsigned i = 0;
-    while (i < s->count) {
+    while (i < s->count && !s->oom) {
+        unsigned before = s->count;
         KTGSUBApplyLookupAt(s, lookupIndex, i, 0);
+        if (s->count > before) i += s->count - before;
         i++;
     }
 }
@@ -917,17 +1958,21 @@ static int KTFeatureEnabled(uint32_t tag, int ligatureLevel) {
     return 0;
 }
 
-unsigned KTApplyGSUB(CGFontRef font, CGGlyph *glyphs, unsigned *clusters, unsigned count, int ligatureLevel) {
-    if (font == NULL || glyphs == NULL || clusters == NULL || count == 0) return count;
+static unsigned KTApplyGSUBInternal(CGFontRef font, CGGlyph **glyphs, unsigned **clusters, unsigned count,
+                                   unsigned *capacity, int allowGrow, int ligatureLevel) {
+    if (font == NULL || glyphs == NULL || clusters == NULL || *glyphs == NULL || *clusters == NULL || count == 0) return count;
     CFDataRef data = CGFontCopyTableForTag(font, 'GSUB');
     if (data == NULL) return count;
     KTGSUB s;
+    memset(&s, 0, sizeof(s));
     s.gsub.bytes = CFDataGetBytePtr(data);
     s.gsub.length = CFDataGetLength(data);
     s.gdef = KTGDefCreate(font);
-    s.glyphs = glyphs;
-    s.clusters = clusters;
+    s.glyphs = *glyphs;
+    s.clusters = *clusters;
     s.count = count;
+    s.capacity = capacity ? *capacity : count;
+    s.allowGrow = allowGrow;
     CFIndex featureList = KTOTU16(s.gsub, 6);
     s.lookupList = KTOTU16(s.gsub, 8);
     s.lookupCount = KTOTU16(s.gsub, s.lookupList);
@@ -950,7 +1995,21 @@ unsigned KTApplyGSUB(CGFontRef font, CGGlyph *glyphs, unsigned *clusters, unsign
         free(wanted);
     }
     unsigned result = s.count;
+    *glyphs = s.glyphs;
+    *clusters = s.clusters;
+    if (capacity) *capacity = s.capacity;
+    if (s.oom) fprintf(stderr, "[EDEN-UNIMPL] GSUB glyph buffer growth allocation failed\n");
     KTGDefRelease(&s.gdef);
     CFRelease(data);
     return result;
+}
+
+unsigned KTApplyGSUB(CGFontRef font, CGGlyph *glyphs, unsigned *clusters, unsigned count, int ligatureLevel) {
+    unsigned capacity = count;
+    return KTApplyGSUBInternal(font, &glyphs, &clusters, count, &capacity, 0, ligatureLevel);
+}
+
+unsigned KTApplyGSUBGrow(CGFontRef font, CGGlyph **glyphs, unsigned **clusters, unsigned count,
+                        unsigned *capacity, int ligatureLevel) {
+    return KTApplyGSUBInternal(font, glyphs, clusters, count, capacity, 1, ligatureLevel);
 }

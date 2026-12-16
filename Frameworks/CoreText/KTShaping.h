@@ -18,11 +18,12 @@ typedef struct {
 } KTGPOSAdjustment;
 
 /* Applies the font's default positioning features ('kern', 'mark', 'mkmk') in
-   lookup-list order. Lookup types 1 (SinglePos), 2 (PairPos), 4 (MarkBasePos),
-   6 (MarkMarkPos) and 9 (Extension) are handled; 3, 5, 7 and 8 log once to
-   stderr and are skipped. GDEF glyph classes and the lookup flags are
-   honoured (IgnoreMarks, IgnoreBaseGlyphs, IgnoreLigatures, MarkAttachmentType,
-   UseMarkFilteringSet). adjustments has count entries. */
+   lookup-list order. Lookup types 1 (SinglePos), 2 (PairPos), 3 (CursivePos),
+   4 (MarkBasePos), 5 (MarkLigPos), 6 (MarkMarkPos), 7 (ContextPos),
+   8 (ChainContextPos) and 9 (Extension) are handled. GDEF glyph classes and
+   the lookup flags are honoured (IgnoreMarks, IgnoreBaseGlyphs,
+   IgnoreLigatures, MarkAttachmentType, UseMarkFilteringSet). adjustments has
+   count entries. */
 void KTGetGPOSAdjustments(CGFontRef font, const CGGlyph *glyphs, unsigned count, KTGPOSAdjustment *adjustments);
 
 /* Same, with the 'kern' feature switched off when kernEnabled is 0 (the host
@@ -38,12 +39,22 @@ void KTGetGPOSKerning(CGFontRef font, const CGGlyph *glyphs, unsigned count, int
 int KTGlyphIsMark(CGFontRef font, CGGlyph glyph);
 
 /* Applies the font's default GSUB features to a glyph run in place and
-   returns the new glyph count (never more than count). ligatureLevel follows
-   kCTLigatureAttributeName: 0 disables the optional features, 1 (the default)
-   enables 'liga'/'clig'/'calt', 2 also enables 'dlig'; 'rlig' and 'ccmp'
-   always apply. clusters[i] is the source character index of glyph i and is
-   kept for the surviving glyph of a ligature. Lookup types 1, 4, 5 (format 3),
-   6 (formats 2 and 3) and 7 (Extension) are implemented. */
+   returns the new glyph count (never more than count: a MultipleSubst
+   growth that would exceed the caller's count-sized buffers is skipped). ligatureLevel follows kCTLigatureAttributeName: 0 disables the
+   optional features, 1 (the default) enables 'liga'/'clig'/'calt', 2 also
+   enables 'dlig'; 'rlig' and 'ccmp' always apply. clusters[i] is the source
+   character index of glyph i and is kept for the surviving glyph of a
+   ligature. Lookup types 1 (SingleSubst), 2 (MultipleSubst), 3
+   (AlternateSubst), 4 (LigatureSubst), 5 (ContextSubst formats 1-3), 6
+   (ChainContextSubst formats 1-3), 8 (ReverseChainContextSubst format 1)
+   and 7 (Extension) are implemented. */
 unsigned KTApplyGSUB(CGFontRef font, CGGlyph *glyphs, unsigned *clusters, unsigned count, int ligatureLevel);
+
+/* Growable form of KTApplyGSUB: *glyphs and *clusters are malloc arrays of
+   *capacity entries (both arrays share the capacity); GSUB growth may
+   realloc them, and the updated pointers and capacity are stored back.
+   The caller owns the arrays. Returns the new glyph count. */
+unsigned KTApplyGSUBGrow(CGFontRef font, CGGlyph **glyphs, unsigned **clusters, unsigned count,
+                         unsigned *capacity, int ligatureLevel);
 
 #endif

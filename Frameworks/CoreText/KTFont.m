@@ -10,6 +10,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Onyx2D/O2Encoding.h>
 #import <Foundation/NSArray.h>
 
+/* Apple holds each font metric as a 16.16 fixed-point fraction of the em
+   (round to nearest) and scales that by the point size: hhea 800 of upem
+   1000 at 17pt is 13.600051879882814, not 13.6 (host probe). */
+static CGFloat KTScaleMetric(CGFloat units, NSUInteger upem, CGFloat size) {
+    if (upem == 0) return 0;
+    double fixed = floor((double)units * 65536.0 / (double)upem + 0.5);
+    return (CGFloat)(fixed / 65536.0 * (double)size);
+}
+
 @implementation KTFont
 
 -initWithFont:(CGFontRef)font size:(CGFloat)size {
@@ -69,15 +78,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(CGFloat)ascender {
-   CGFloat ascent=CGFontGetAscent(_font);
-   
-   return (ascent/_unitsPerEm)*_size;
+   return KTScaleMetric(CGFontGetAscent(_font), _unitsPerEm, _size);
 }
 
 // CT descenter is the opposite of the CG one on Cocoa
 -(CGFloat)descender {
-   CGFloat descent=CGFontGetDescent(_font);
-   return -(descent/_unitsPerEm)*_size;
+   return -KTScaleMetric(CGFontGetDescent(_font), _unitsPerEm, _size);
 }
 
 -(CGFloat)leading {
@@ -95,7 +101,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      CFRelease(hhea);
     }
    }
-   return (leading/_unitsPerEm)*_size;
+   return KTScaleMetric(leading, _unitsPerEm, _size);
 }
 
 -(CGFloat)underlineThickness {
@@ -208,10 +214,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)getAdvancements:(CGSize *)advancements forGlyphs:(const CGGlyph *)glyphs count:(unsigned)count {
    int advances[count];
-   
-   CGFontGetGlyphAdvances(_font,glyphs,count,advances);
+   CGGlyph clean[count];
+
+   /* 0xFFFF is the empty GSUB Multiple sentinel (host probe): advance 0,
+      and never ask CGFont (Onyx2D logs unknown glyph, corrupting stdout). */
+   for(int i=0;i<count;i++) clean[i]= glyphs[i]==0xFFFF ? 0 : glyphs[i];
+   CGFontGetGlyphAdvances(_font,clean,count,advances);
    for(int i=0;i<count;i++){
-    advancements[i].width=((CGFloat)advances[i]/(CGFloat)_unitsPerEm)*_size;
+    if(glyphs[i]==0xFFFF) advances[i]=0;
+    advancements[i].width=((CGFloat)advances[i]*_size)/(CGFloat)_unitsPerEm;
     advancements[i].height=0;
    }
 }

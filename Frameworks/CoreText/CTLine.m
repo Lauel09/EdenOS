@@ -147,40 +147,57 @@ static CGFloat _EdenBaselineOffset(_EdenCTLine *line, NSUInteger index) {
     return _EdenBaselineOffsetOf(line->_attributed, index);
 }
 
-/* Shapes one same-font run: GSUB substitutions (a ligature shrinks the count),
-   then GPOS positioning ('kern', 'mark', 'mkmk') and the kCTKernAttributeName
-   tracking, skipped for a kern attribute of 0 (GPOS 'kern' is off as well, so
-   the mark offsets are placed against the unkerned pen). glyphs/clusters/adv/
-   offs/attached hold count entries; returns the new count. */
+/* Shapes one same-font run: GSUB substitutions (a ligature shrinks the count,
+   a MultipleSubst grows it), then GPOS positioning ('kern', 'mark', 'mkmk')
+   and the kCTKernAttributeName tracking, skipped for a kern attribute of 0
+   (GPOS 'kern' is off as well, so the mark offsets are placed against the
+   unkerned pen). The caller owns count-entry temp buffers *glyphs/*clusters
+   (capacity *capacity, shared) and count-entry *adv/*offs/*attached; GSUB
+   growth may realloc any of them and the new pointers are stored back.
+   Returns the new count. */
 static unsigned _EdenShapeRun(_EdenCTLine *line, NSUInteger start, NSUInteger count,
-                              CGGlyph *glyphs, unsigned *clusters, CGSize *adv, CGPoint *offs,
-                              unsigned char *attached) {
+                              CGGlyph **glyphs, unsigned **clusters, unsigned *capacity,
+                              CGSize **adv, CGPoint **offs, unsigned char **attached) {
     CTFontRef font = _EdenFontAt(line, (CFIndex)start);
     if (font == NULL) font = line->_font;
     if (font == NULL) return (unsigned)count;
     unsigned upem = CTFontGetUnitsPerEm(font);
-    double scale = upem > 0 ? (double)CTFontGetSize(font) / (double)upem : 0;
-    unsigned n = KTApplyGSUB([(KTFont *)font cgFont], glyphs, clusters, (unsigned)count,
-                             _EdenLigatureLevel(line, start));
-    [(KTFont *)font getAdvancements:adv forGlyphs:glyphs count:n];
+    double size = (double)CTFontGetSize(font);
+    unsigned n = KTApplyGSUBGrow([(KTFont *)font cgFont], glyphs, clusters, (unsigned)count,
+                                 capacity, _EdenLigatureLevel(line, start));
+    unsigned advN = n, offsN = n, attachedN = n;
+    if (n > count) {
+        CGSize *newAdv = *adv ? realloc(*adv, n * sizeof(CGSize)) : NULL;
+        CGPoint *newOffs = offs && *offs ? realloc(*offs, n * sizeof(CGPoint)) : NULL;
+        unsigned char *newAttached = attached && *attached ? realloc(*attached, n) : NULL;
+        if (newAdv) { *adv = newAdv; memset(*adv + count, 0, (n - count) * sizeof(CGSize)); }
+        else { advN = (unsigned)count; fprintf(stderr, "[EDEN-UNIMPL] CTLine GSUB growth allocation failed\n"); }
+        if (newOffs) { *offs = newOffs; memset(*offs + count, 0, (n - count) * sizeof(CGPoint)); }
+        else offsN = (unsigned)count;
+        if (newAttached) { *attached = newAttached; memset(*attached + count, 0, n - count); }
+        else attachedN = (unsigned)count;
+    }
+    if (*adv) [(KTFont *)font getAdvancements:*adv forGlyphs:*glyphs count:advN];
     KTGPOSAdjustment *adjustments = n > 0 ? calloc(n, sizeof(KTGPOSAdjustment)) : NULL;
     if (adjustments) {
         double runKern = 0;
         int kernEnabled = !(_EdenKernValue(line, start, &runKern) && runKern == 0);
-        KTGetGPOSAdjustmentsWithKern([(KTFont *)font cgFont], glyphs, n, adjustments, kernEnabled);
+        KTGetGPOSAdjustmentsWithKern([(KTFont *)font cgFont], *glyphs, n, adjustments, kernEnabled);
         for (unsigned i = 0; i < n; i++) {
             double value;
-            BOOL explicitKern = _EdenKernValue(line, clusters[i], &value);
-            double delta = (double)adjustments[i].xAdvance * scale;
+            BOOL explicitKern = _EdenKernValue(line, (*clusters)[i], &value);
+            /* Same association as KTFont -getAdvancements ((units * size) /
+               upem), so a mark advance of -hmtx cancels to +0 rather than
+               -epsilon (host: base=0.0000 for an attached mark). */
+            double delta = upem > 0 ? (double)adjustments[i].xAdvance * size / (double)upem : 0;
             if (explicitKern && value == 0) delta = 0;
             if (explicitKern && value != 0) delta += value;
-            adv[i].width += (CGFloat)delta;
-            adv[i].height = 0;
-            if (offs) {
-                offs[i].x += (CGFloat)(adjustments[i].xPlacement * scale);
-                offs[i].y += (CGFloat)(adjustments[i].yPlacement * scale);
+            if (*adv && i < advN) { (*adv)[i].width += (CGFloat)delta; (*adv)[i].height = 0; }
+            if (offs && *offs && i < offsN) {
+                (*offs)[i].x += (CGFloat)(upem > 0 ? (double)adjustments[i].xPlacement * size / (double)upem : 0);
+                (*offs)[i].y += (CGFloat)(upem > 0 ? (double)adjustments[i].yPlacement * size / (double)upem : 0);
             }
-            if (attached) attached[i] = (unsigned char)(adjustments[i].attached != 0);
+            if (attached && *attached && i < attachedN) (*attached)[i] = (unsigned char)(adjustments[i].xPlacement != 0 || adjustments[i].yPlacement != 0);
         }
         free(adjustments);
     }
@@ -213,7 +230,7 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
             [(KTFont *)font getGlyphs:&charGlyphs[i] forCharacters:&c length:1];
             [(KTFont *)font getAdvancements:&charWidths[i] forGlyphs:&charGlyphs[i] count:1];
         }
-        NSUInteger m = 0, start = 0;
+        NSUInteger m = 0, start = 0, glyphCapacity = n;
         while (start < n) {
             CTFontRef font = _EdenFontAt(line, (CFIndex)start);
             if (font == NULL) font = line->_font;
@@ -231,12 +248,55 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
                 end++;
             }
             NSUInteger count = end - start;
-            for (NSUInteger k = 0; k < count; k++) {
-                glyphs[m + k] = charGlyphs[start + k];
-                clusters[m + k] = (unsigned)(start + k);
-                glyphAdv[m + k] = charWidths[start + k];
+            /* Shape on temp buffers: GSUB growth (MultipleSubst) may expand
+               this run past count, which the shared line arrays cannot hold
+               in place. */
+            CGGlyph *runGlyphs = malloc(count * sizeof(CGGlyph));
+            unsigned *runClusters = malloc(count * sizeof(unsigned));
+            CGSize *runAdv = calloc(count, sizeof(CGSize));
+            CGPoint *runOffs = calloc(count, sizeof(CGPoint));
+            unsigned char *runAttached = calloc(count, 1);
+            unsigned runCapacity = (unsigned)count;
+            unsigned runCount = 0;
+            if (runGlyphs && runClusters && runAdv && runOffs && runAttached) {
+                for (NSUInteger k = 0; k < count; k++) {
+                    runGlyphs[k] = charGlyphs[start + k];
+                    runClusters[k] = (unsigned)(start + k);
+                }
+                runCount = _EdenShapeRun(line, start, count, &runGlyphs, &runClusters, &runCapacity,
+                                         &runAdv, &runOffs, &runAttached);
+                if (m + runCount > glyphCapacity) {
+                    NSUInteger newCapacity = glyphCapacity ? glyphCapacity * 2 : 16;
+                    while (newCapacity < m + runCount) newCapacity *= 2;
+                    CGGlyph *newGlyphs = realloc(glyphs, newCapacity * sizeof(CGGlyph));
+                    CGSize *newAdv = realloc(glyphAdv, newCapacity * sizeof(CGSize));
+                    CGPoint *newOffs = realloc(glyphOffs, newCapacity * sizeof(CGPoint));
+                    unsigned *newClusters = realloc(clusters, newCapacity * sizeof(unsigned));
+                    unsigned char *newAttached = realloc(attached, newCapacity);
+                    if (newGlyphs && newAdv && newOffs && newClusters && newAttached) {
+                        glyphs = newGlyphs; glyphAdv = newAdv; glyphOffs = newOffs;
+                        clusters = newClusters; attached = newAttached;
+                        glyphCapacity = newCapacity;
+                    } else {
+                        if (newGlyphs) glyphs = newGlyphs;
+                        if (newAdv) glyphAdv = newAdv;
+                        if (newOffs) glyphOffs = newOffs;
+                        if (newClusters) clusters = newClusters;
+                        if (newAttached) attached = newAttached;
+                        runCount = glyphCapacity > m ? (unsigned)(glyphCapacity - m) : 0;
+                        fprintf(stderr, "[EDEN-UNIMPL] CTLine GSUB growth allocation failed\n");
+                    }
+                }
+                if (m + runCount <= glyphCapacity) {
+                    memcpy(glyphs + m, runGlyphs, runCount * sizeof(CGGlyph));
+                    memcpy(clusters + m, runClusters, runCount * sizeof(unsigned));
+                    memcpy(glyphAdv + m, runAdv, runCount * sizeof(CGSize));
+                    memcpy(glyphOffs + m, runOffs, runCount * sizeof(CGPoint));
+                    memcpy(attached + m, runAttached, runCount);
+                    m += runCount;
+                }
             }
-            m += _EdenShapeRun(line, start, count, glyphs + m, clusters + m, glyphAdv + m, glyphOffs + m, attached + m);
+            free(runGlyphs); free(runClusters); free(runAdv); free(runOffs); free(runAttached);
             start = end;
         }
         for (NSUInteger g = 0; g < m; g++) charAdv[clusters[g]].width += glyphAdv[g].width;
@@ -578,8 +638,9 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, CGPo
         NSUInteger charEnd = end < n ? clusters[end] : charCount;
         run->_range = CFRangeMake((CFIndex)charStart, (CFIndex)(charEnd - charStart));
         run->_level = lvl;
-        /* Bit 16 is private in the host's CTRunStatus: it is set exactly on runs
-           holding a GPOS-attached mark (11 host cases, public bits 0-2 only). */
+        /* Bit 16 is private in the host's CTRunStatus: host probes set it when
+           a glyph carries a non-zero GPOS placement offset, and clear it for
+           advance-only changes (kerning) and zero-valued adjustments. */
         run->_status = (lvl & 1) ? kCTRunStatusRightToLeft : kCTRunStatusNoStatus;
         if (attached)
             for (NSUInteger i = start; i < end; i++)

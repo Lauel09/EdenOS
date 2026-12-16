@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-16 - F149 gate PASS: CoreText shaping 5 (GPOS Cursive/Context/ChainContext, GSUB Multiple/Alternate/Context/Chain/ReverseChain, mark ink fallback ccc ranges, 0xFFFF never to CG advances; warm PASS F149-GATE checks=223; promoted CoreText b4b51f2b)
 ## 2026-12-16 - C220 gate PASS: libresolv breadth 8 (res_init env determinism, res_getservers/setservers edges, ns_name malformed, res_debug fp_* extremes; cold PASS C220-CHECK 141 notes=1 retrans host-formula pin; promoted libresolv 86657bb4)
 ## 2026-12-16 - C216 gate PASS: libsystem_c breadth 13 (346 new cases/28 families, vis VIS_SHELL fix, asl_client_open NULL stderrp guard in libsystem_asl; warm PASS C216-CHECK n=2323 matched diffs=0 skipped=2 tzdata)
 ## 2026-12-16 - B101 gate PASS: networking CLI 11 (traceroute/traceroute6 loopback parity: getopt suppression, number() overflow, -t/-z/-f/-M bounds, packetlen<=32768, -s/-g/-P names, -D/-E/-S/-a host text; warm PASS 4/4 x2 B101+B95 gates; promoted traceroute ddba44c7 traceroute6 56778f44)
