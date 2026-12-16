@@ -107,6 +107,14 @@ static EdenLocaleParts EdenParseLocaleIdentifier(NSString *identifier) {
       r.language = @"";
       return r;
    }
+   /* POSIX charset suffix (de_DE.UTF-8): not a locale component, but kept
+      in the identifier. Host: de_DE.UTF-8 still yields country DE. */
+   NSString *dotSuffix = @"";
+   NSRange dot = [body rangeOfString:@"."];
+   if (dot.location != NSNotFound) {
+      dotSuffix = [body substringFromIndex:dot.location];
+      body = [body substringToIndex:dot.location];
+   }
    BOOL hyphen = [body rangeOfString:@"_"].location == NSNotFound &&
                  [body rangeOfString:@"-"].location != NSNotFound;
    NSArray *parts = [body componentsSeparatedByString:(hyphen ? @"-" : @"_")];
@@ -141,6 +149,7 @@ static EdenLocaleParts EdenParseLocaleIdentifier(NSString *identifier) {
    if (r.country != nil)
       [ms appendFormat:@"%@%@", hyphen ? @"-" : @"_", r.country];
    for (NSString *v in r.variants) [ms appendFormat:@"%@%@", hyphen ? @"-" : @"_", v];
+   [ms appendString:dotSuffix];
    if (r.suffix != nil) [ms appendString:r.suffix];
    r.identifier = ms;
    return r;
@@ -272,8 +281,35 @@ static NSDictionary *EdenLocaleSuffixPairs(NSString *suffix) {
 }
 
 +(NSString *)localeIdentifierFromComponents:(NSDictionary *)components {
-   NSUnimplementedMethod();
-   return 0;
+   /* Host probe: positional slots are kept even when empty ("_DE",
+      "de__1901"); extra keys become "@key=value" suffixes. */
+   NSMutableString *result=[NSMutableString string];
+   NSString *language=[components objectForKey:NSLocaleLanguageCode];
+   NSString *script=[components objectForKey:NSLocaleScriptCode];
+   NSString *country=[components objectForKey:NSLocaleCountryCode];
+   NSString *variant=[components objectForKey:NSLocaleVariantCode];
+   [result appendString:language ? language : @""];
+   if (script != nil || variant != nil)
+      [result appendFormat:@"_%@", script ? script : @""];
+   if (country != nil || variant != nil)
+      [result appendFormat:@"_%@", country ? country : @""];
+   if (variant != nil)
+      [result appendFormat:@"_%@", variant];
+   NSArray *keys=[[components allKeys] sortedArrayUsingSelector:@selector(compare:)];
+   for (NSString *key in keys) {
+      if ([key isEqual:NSLocaleLanguageCode] || [key isEqual:NSLocaleScriptCode] ||
+          [key isEqual:NSLocaleCountryCode] || [key isEqual:NSLocaleVariantCode])
+         continue;
+      id value=[components objectForKey:key];
+      if ([key isEqual:NSLocaleCalendar]) {
+         if ([value isKindOfClass:[NSCalendar class]])
+            value=[value calendarIdentifier];
+         [result appendFormat:@"@calendar=%@", value];
+      } else {
+         [result appendFormat:@"@%@=%@", [key lowercaseString], value];
+      }
+   }
+   return result;
 }
 
 +(NSArray *)ISOCountryCodes {
@@ -329,8 +365,10 @@ static NSDictionary *EdenLocaleSuffixPairs(NSString *suffix) {
 	} else {
 		// Else use setlocale & localeconv to try to get some locale info
 		char *currentLocale = setlocale(LC_ALL, NULL);
-		if (setlocale(LC_ALL, [[identifier UTF8String]
-                    stringByAppendingString:@".UTF-8"]) == NULL) {
+		const char *wanted = [parsed.identifier UTF8String];
+		NSString *wantedUTF8 = [NSString stringWithFormat:@"%s.UTF-8", wanted];
+		if (setlocale(LC_ALL, [wantedUTF8 UTF8String]) == NULL &&
+		    setlocale(LC_ALL, wanted) == NULL) {
 			identifier = @"en_US";
 		}
 		struct lconv *conv = localeconv();
@@ -365,8 +403,15 @@ static NSDictionary *EdenLocaleSuffixPairs(NSString *suffix) {
 	if ([localeInfo objectForKey:NSLocaleCollationIdentifier] == nil)
 		[localeInfo setObject:@"standard" forKey:NSLocaleCollationIdentifier];
 	if ([localeInfo objectForKey:NSLocaleMeasurementSystem] == nil &&
-	    parsed.country != nil && [parsed.country isEqualToString:@"US"])
-		[localeInfo setObject:@"U.S." forKey:NSLocaleMeasurementSystem];
+	    parsed.country != nil) {
+		/* host probe: US -> U.S., GB -> U.K., metric countries -> Metric */
+		if ([parsed.country isEqualToString:@"US"])
+			[localeInfo setObject:@"U.S." forKey:NSLocaleMeasurementSystem];
+		else if ([parsed.country isEqualToString:@"GB"])
+			[localeInfo setObject:@"U.K." forKey:NSLocaleMeasurementSystem];
+		else if ([[localeInfo objectForKey:NSLocaleUsesMetricSystem] boolValue])
+			[localeInfo setObject:@"Metric" forKey:NSLocaleMeasurementSystem];
+	}
 	if ([localeInfo objectForKey:NSLocaleCalendar] == nil) {
 		NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSGregorianCalendar];
 		[localeInfo setObject:calendar forKey:NSLocaleCalendar];

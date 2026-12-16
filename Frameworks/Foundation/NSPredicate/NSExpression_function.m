@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSString.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSMutableArray.h>
+#import <Foundation/NSDictionary.h>
 #import <Foundation/NSEnumerator.h>
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSDecimalNumber.h>
@@ -225,6 +226,14 @@ static NSString *_edenCanonicalString(id value) {
      return [first description];
     return first;
    }
+   if([_name isEqualToString:@"objectFrom:withIndex:"]){
+    id index=[values count]>1?[values objectAtIndex:1]:nil;
+    if([first isKindOfClass:[NSDictionary class]])
+     return [first objectForKey:index];
+    if([index isKindOfClass:[NSNumber class]])
+     return [first objectAtIndex:[index unsignedIntegerValue]];
+    [NSException raise:NSInternalInconsistencyException format:@"The symbolic index %@ is unknown.", index];
+   }
    if([_name isEqualToString:@"add:to:"] || [_name isEqualToString:@"multiply:by:"] ||
       [_name isEqualToString:@"divide:by:"] || [_name isEqualToString:@"from:subtract:"] ||
       [_name isEqualToString:@"modulus:by:"]){
@@ -293,6 +302,10 @@ static NSString *_edenCanonicalString(id value) {
    }
    if(count==1 && [_name isEqualToString:@"onesComplement:"])
     return [NSString stringWithFormat:@"~%@",[_arguments objectAtIndex:0]];
+   if(count==2 && [_name isEqualToString:@"castObject:toType:"])
+    return [NSString stringWithFormat:@"CAST(%@, %@)",[_arguments objectAtIndex:0],[_arguments objectAtIndex:1]];
+   if(count==2 && [_name isEqualToString:@"objectFrom:withIndex:"])
+    return [NSString stringWithFormat:@"%@[%@]",[_arguments objectAtIndex:0],[_arguments objectAtIndex:1]];
    NSMutableString *result=[NSMutableString string];
 
    [result appendFormat:@"%@(",_name];

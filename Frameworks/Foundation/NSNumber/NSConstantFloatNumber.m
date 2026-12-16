@@ -3,6 +3,7 @@
 #import <string.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSStringFormatter.h>
 #import <Foundation/NSDecimalNumber.h>
 
 @implementation NSConstantFloatNumber
@@ -33,7 +34,7 @@
 - (NSInteger)integerValue { return (NSInteger)_value; }
 - (NSUInteger)unsignedIntegerValue { return (NSUInteger)_value; }
 - (NSString *)stringValue { return [NSString stringWithFormat:@"%.7g", (double)_value]; }
-- (NSString *)descriptionWithLocale:(NSDictionary *)locale { (void)locale; return [self stringValue]; }
+- (NSString *)descriptionWithLocale:(NSDictionary *)locale { return NSStringWithFormatAndLocale(@"%0.7g", locale, (double)_value); }
 - (NSDecimal)decimalValue { return [[NSDecimalNumber decimalNumberWithString:[self stringValue]] decimalValue]; }
 - (id)copyWithZone:(NSZone *)zone { (void)zone; return self; }
 - (id)retain { return self; }

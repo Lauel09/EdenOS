@@ -41,6 +41,7 @@ enum {
     NSCalendarUnitWeekday = kCFCalendarUnitWeekday,
     NSCalendarUnitWeekdayOrdinal = kCFCalendarUnitWeekdayOrdinal,
     NSCalendarUnitQuarter = kCFCalendarUnitQuarter,
+    NSCalendarUnitDayOfYear = kCFCalendarUnitDayOfYear,
     NSCalendarUnitNanosecond = (1UL << 15)
 };
 
@@ -99,6 +100,7 @@ enum {
 - (NSDate *)startOfDayForDate:(NSDate *)date;
 - (BOOL)isDate:(NSDate *)date1 inSameDayAsDate:(NSDate *)date2;
 - (BOOL)isDate:(NSDate *)date1 equalToDate:(NSDate *)date2 toUnitGranularity:(NSCalendarUnit)unit;
+- (NSComparisonResult)compareDate:(NSDate *)date1 toDate:(NSDate *)date2 toUnitGranularity:(NSCalendarUnit)unit;
 - (BOOL)isDateInWeekend:(NSDate *)date;
 - (NSDate *)nextDateAfterDate:(NSDate *)date matchingUnit:(NSCalendarUnit)unit value:(NSInteger)value options:(NSCalendarOptions)options;
 - (NSDate *)nextDateAfterDate:(NSDate *)date matchingComponents:(NSDateComponents *)components options:(NSCalendarOptions)options;

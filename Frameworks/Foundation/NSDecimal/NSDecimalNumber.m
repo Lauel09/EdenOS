@@ -122,7 +122,8 @@ static NSDecimalNumber *decApplyScale(unsigned __int128 mantissa, int exponent, 
         unsigned __int128 q, r, divisor;
         if (drop > 38) {
             q = 0; r = mantissa; divisor = 0;
-            if (mantissa != 0 && mode == NSRoundUp) q = 1;
+            BOOL roundAway = (mode == NSRoundUp && !negative) || (mode == NSRoundDown && negative);
+            if (mantissa != 0 && roundAway) q = 1;
             return [NSDecimalNumber makeWithMantissa128:q exponent:targetE isNegative:negative && q != 0];
         }
         divisor = 1;
@@ -132,9 +133,10 @@ static NSDecimalNumber *decApplyScale(unsigned __int128 mantissa, int exponent, 
         r = mantissa % divisor;
         switch (mode) {
             case NSRoundDown:
+                if (negative && r != 0) q++;
                 break;
             case NSRoundUp:
-                if (r != 0) q++;
+                if (!negative && r != 0) q++;
                 break;
             case NSRoundBankers: {
                 unsigned __int128 twice = r * 2;
@@ -269,7 +271,11 @@ static NSDecimalNumber *decApplyScale(unsigned __int128 mantissa, int exponent, 
 }
 
 +(NSDecimalNumber *)zero  { return [[NSAllocateObject(self, 0, NULL) initWithMantissa:0 exponent:0 isNegative:NO] autorelease]; }
-+(NSDecimalNumber *)one   { return [[NSAllocateObject(self, 0, NULL) initWithMantissa:1 exponent:0 isNegative:NO] autorelease]; }
++(NSDecimalNumber *)one   {
+    NSDecimalNumber *r = [[NSAllocateObject(self, 0, NULL) initWithMantissa:1 exponent:0 isNegative:NO] autorelease];
+    r->_uncompacted = YES;
+    return r;
+}
 
 +(NSDecimalNumber *)minimumDecimalNumber {
     NSDecimalNumber *r = [[NSAllocateObject(self, 0, NULL) initWithMantissa128:DEC_MAX_MANTISSA exponent:DEC_EXP_MAX isNegative:YES] autorelease];
@@ -358,6 +364,20 @@ static void decDigits(unsigned __int128 m, char *buf, size_t bufsize) {
     return (NSUInteger)((uint64_t)m * 31 + (uint64_t)(e + 1000)) ^ (_negative && _mantissa != 0 ? 0x5bd1e995 : 0);
 }
 
+-(unsigned long long)unsignedLongLongValue {
+    if (_nan) return 0;
+    unsigned __int128 m = _mantissa;
+    int e = _exponent;
+    while (e > 0) { if (m > DEC_MAX_MANTISSA / 10) { m = DEC_MAX_MANTISSA; break; } m *= 10; e--; }
+    while (e < 0) { m /= 10; e++; }
+    return (unsigned long long)m;
+}
+
+-(long long)longLongValue {
+    unsigned long long u = [self unsignedLongLongValue];
+    return _negative ? -(long long)u : (long long)u;
+}
+
 -(double)doubleValue {
     /* Host doubleValue (host probe decprobe, F152): accumulate the
        base-10000 mantissa limbs most-significant first, then scale by
@@ -387,10 +407,9 @@ static void decDigits(unsigned __int128 m, char *buf, size_t bufsize) {
 -(NSDecimal)decimalValue {
     NSDecimal result;
     memset(&result, 0, sizeof(result));
-    if (_nan) { result._length = 0; return result; }
+    if (_nan) { result._length = 0; result._isNegative = 1; result._isCompact = 0; return result; }
     result._exponent = _exponent;
     result._isNegative = (_negative && _mantissa != 0) ? 1 : 0;
-    result._isCompact = 1;
     unsigned __int128 m = _mantissa;
     unsigned length = 0;
     int i;
@@ -399,7 +418,8 @@ static void decDigits(unsigned __int128 m, char *buf, size_t bufsize) {
         if (result._mantissa[i] != 0) length = (unsigned)(i + 1);
         m >>= 16;
     }
-    result._length = length ? length : 1;
+    result._length = length;
+    result._isCompact = (length == 0 || _uncompacted) ? 0 : 1;
     return result;
 }
 
@@ -628,6 +648,8 @@ static unsigned __int128 decAlign(unsigned __int128 m, int shift) {
     }
     result[k] = 0;
     id decSepObj = locale ? [locale objectForKey:NSLocaleDecimalSeparator] : nil;
+    if (decSepObj == nil && locale != nil)
+        decSepObj = [locale objectForKey:@"NSDecimalSeparator"];
     if ([decSepObj isKindOfClass:[NSString class]] && [decSepObj length] > 0) {
         unichar d0 = [decSepObj characterAtIndex:0];
         if (d0 < 128 && d0 != '.') {

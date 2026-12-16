@@ -5,6 +5,7 @@
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSMutableDictionary.h>
 #import <Foundation/NSEnumerator.h>
+#import <Foundation/NSString.h>
 
 @implementation NSExpression_subquery
 

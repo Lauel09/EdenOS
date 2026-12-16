@@ -453,7 +453,8 @@ static NSExpression *edenExprParse(EdenExprScanner *sc) {
       @"abs:", @"trunc:", @"uppercase:", @"lowercase:", @"canonical:", @"random", @"randomn:",
       @"now", @"bitwiseAnd:with:", @"bitwiseOr:with:", @"bitwiseXor:with:",
       @"leftshift:by:", @"rightshift:by:", @"onesComplement:", @"noindex:",
-      @"distanceToLocation:fromLocation:", @"length:", @"castObject:toType:", nil};
+      @"distanceToLocation:fromLocation:", @"length:", @"castObject:toType:",
+      @"objectFrom:withIndex:", nil};
    NSUInteger i;
    for (i = 0; supported[i] != nil; i++)
       if ([name isEqualToString:supported[i]])

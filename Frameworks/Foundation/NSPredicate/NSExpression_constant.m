@@ -8,12 +8,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSExpression_constant.h"
 #import <Foundation/NSString.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSNull.h>
 
 /* Predicate-format rendering of a constant: strings are double-quoted with
    backslash escaping, arrays are brace-delimited with each element rendered
    the same way (host-pinned by F145-iso). */
 static NSString *constantDescription(id value) {
-   if (value == nil)
+   if (value == nil || [value isKindOfClass:[NSNull class]])
     return @"nil";
 
    if ([value isKindOfClass:[NSString class]]) {

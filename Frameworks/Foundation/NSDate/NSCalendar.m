@@ -213,6 +213,21 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
     }
     return NSMakeRange(1,53); /* host probe 1995-2035: {1,53} */
    }
+   if(unit==NSCalendarUnitDay && inUnit==NSCalendarUnitWeekOfMonth){
+    /* host probe: the days of the date's week that fall in its month */
+    NSInteger day=NSDayOfMonthFromTimeInterval(interval);
+    NSInteger weekday=NSWeekdayFromTimeInterval(interval)+1;
+    NSInteger firstWeekday=_firstWeekday ? _firstWeekday : 1;
+    NSInteger start=day-((weekday-firstWeekday+7)%7);
+    NSInteger end=start+6, last=monthDays[leap?1:0][month-1];
+    if(start<1) start=1;
+    if(end>last) end=last;
+    return NSMakeRange(start,end-start+1);
+   }
+   if(unit==NSCalendarUnitDay && inUnit==NSCalendarUnitWeekOfYear){
+    /* host probe: macOS returns {NSNotFound, NSNotFound} for this pair */
+    return NSMakeRange(NSIntegerMax,NSIntegerMax);
+   }
    NSUnimplementedMethod();
    return NSMakeRange(0,0);
 }
@@ -277,6 +292,13 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
     [result setMinute:NSMinuteFromTimeInterval(interval)];
    if(flags&NSSecondCalendarUnit)
     [result setSecond:NSSecondFromTimeInterval(interval)];
+   if(flags&NSCalendarUnitNanosecond){
+    NSTimeInterval frac=interval-floor(interval);
+    NSInteger ns=(NSInteger)(frac*1000000000.0+0.5);
+    if(ns>=1000000000)
+     ns=0;
+    [result setNanosecond:ns];
+   }
    if((flags&NSWeekCalendarUnit) || (flags&NSCalendarUnitWeekOfYear) || (flags&NSCalendarUnitYearForWeekOfYear)) {
     NSInteger year = NSYearFromTimeInterval(interval);
     NSInteger month = NSMonthFromTimeInterval(interval);
@@ -332,7 +354,20 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
     (void)month;
     [result setWeekOfMonth:(day - 1 + offset) / 7 + 1];
    }
-    
+
+   if(flags&NSCalendarUnitDayOfYear) {
+    static const int monthDays[2][12] = {{31,28,31,30,31,30,31,31,30,31,30,31},
+                                         {31,29,31,30,31,30,31,31,30,31,30,31}};
+    NSInteger year = NSYearFromTimeInterval(interval);
+    NSInteger month = NSMonthFromTimeInterval(interval);
+    NSInteger day = NSDayOfMonthFromTimeInterval(interval);
+    BOOL leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    NSInteger ordinal = day;
+    NSInteger mi;
+    for (mi = 1; mi < month; mi++) ordinal += monthDays[leap ? 1 : 0][mi - 1];
+    [result setDayOfYear:ordinal];
+   }
+
    return result;
 }
 
@@ -501,6 +536,29 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
        month=check;
       if((check=[components day])!=NSUndefinedDateComponent)
        day=check;
+      if((check=[components dayOfYear])!=NSUndefinedDateComponent) {
+       static const int monthDays[2][12] = {{31,28,31,30,31,30,31,31,30,31,30,31},
+                                            {31,29,31,30,31,30,31,31,30,31,30,31}};
+       BOOL leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+       NSInteger doy = check, mi = 0;
+       while (mi < 12 && doy > monthDays[leap ? 1 : 0][mi]) {
+          doy -= monthDays[leap ? 1 : 0][mi];
+          mi++;
+       }
+       month = mi + 1;
+       day = doy;
+      }
+      /* host probe: weekOfMonth+weekday apply only when day is unset;
+         weekOfMonth alone is ignored */
+      if((check=[components weekOfMonth])!=NSUndefinedDateComponent &&
+         [components weekday]!=NSUndefinedDateComponent &&
+         [components day]==NSUndefinedDateComponent) {
+       NSInteger fw=_firstWeekday ? _firstWeekday : 1;
+       NSInteger baseMonth=(month>=1 && month<=12)?month:1;
+       NSInteger wdFirst=EdenWeekdayFromDays(EdenDaysFromCivil(year,(unsigned)baseMonth,1));
+       NSInteger weekStart=1-((wdFirst-fw+7)%7);
+       day=weekStart+(check-1)*7+(([components weekday]-fw+7)%7);
+      }
    }
    if((check=[components hour])!=NSUndefinedDateComponent)
     hour=check;
@@ -566,6 +624,40 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
       case NSCalendarUnitSecond: return [a year] == [b year] && [a month] == [b month] && [a day] == [b day] && [a hour] == [b hour] && [a minute] == [b minute] && [a second] == [b second];
       default: return [a year] == [b year] && [a month] == [b month] && [a day] == [b day];
    }
+}
+
+-(NSComparisonResult)compareDate:(NSDate *)date1 toDate:(NSDate *)date2 toUnitGranularity:(NSCalendarUnit)unit {
+   NSUInteger flags = NSCalendarUnitEra | NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
+                      NSCalendarUnitQuarter | NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond;
+   NSDateComponents *a = [self components:flags fromDate:date1];
+   NSDateComponents *b = [self components:flags fromDate:date2];
+   NSInteger fa[6] = {[a year], [a month], [a day], [a hour], [a minute], [a second]};
+   NSInteger fb[6] = {[b year], [b month], [b day], [b hour], [b minute], [b second]};
+   int keep;
+   switch (unit) {
+      case NSCalendarUnitYear: keep = 1; break;
+      case NSCalendarUnitQuarter:
+      case NSCalendarUnitMonth: keep = 2; break;
+      case NSCalendarUnitDay: keep = 3; break;
+      case NSCalendarUnitHour: keep = 4; break;
+      case NSCalendarUnitMinute: keep = 5; break;
+      default: keep = 6; break;
+   }
+   if (unit == NSCalendarUnitQuarter) {
+      fa[1] = (fa[1] - 1) / 3 * 3 + 1;
+      fb[1] = (fb[1] - 1) / 3 * 3 + 1;
+   }
+   for (int i = keep; i < 6; i++) {
+      fa[i] = (i == 1 || i == 2) ? 1 : 0;
+      fb[i] = (i == 1 || i == 2) ? 1 : 0;
+   }
+   NSDateComponents *ta = [[[NSDateComponents alloc] init] autorelease];
+   NSDateComponents *tb = [[[NSDateComponents alloc] init] autorelease];
+   [ta setYear:fa[0]]; [ta setMonth:fa[1]]; [ta setDay:fa[2]];
+   [ta setHour:fa[3]]; [ta setMinute:fa[4]]; [ta setSecond:fa[5]];
+   [tb setYear:fb[0]]; [tb setMonth:fb[1]]; [tb setDay:fb[2]];
+   [tb setHour:fb[3]]; [tb setMinute:fb[4]]; [tb setSecond:fb[5]];
+   return [[self dateFromComponents:ta] compare:[self dateFromComponents:tb]];
 }
 
 -(BOOL)isDateInWeekend:(NSDate *)date {

@@ -1,0 +1,279 @@
+== pred4
+begins fmt=[name BEGINSWITH "Al"] eval=1
+beginsCI fmt=[name BEGINSWITH[c] "al"] eval=1
+ends fmt=[name ENDSWITH "ce"] eval=1
+like fmt=[name LIKE "A*e"] eval=1
+likeQ fmt=[name LIKE "A?ice"] eval=1
+matches fmt=[name MATCHES "A.*e"] eval=1
+matchesCI fmt=[name MATCHES[c] "a.*E"] eval=1
+matchesBad no-throw
+in fmt=[name IN {"Bob", "Alice"}] eval=1
+inEmpty fmt=[name IN {}] eval=0
+between fmt=[age BETWEEN {18, 21}] eval=1
+betweenOut fmt=[age BETWEEN {21, 30}] eval=0
+true fmt=[TRUEPREDICATE] eval=1
+false fmt=[FALSEPREDICATE] eval=0
+not fmt=[NOT age < 18] eval=1
+and fmt=[age > 18 AND name == "Alice"] eval=1
+or fmt=[age > 30 OR name == "Alice"] eval=1
+paren fmt=[(age > 18 AND age < 21) OR name == "Bob"] eval=1
+any fmt=[ANY tags == "red"] eval=1
+all fmt=[ALL tags IN {"red", "blue"}] eval=1
+none fmt=[NOT ANY tags == "green"] eval=1
+some fmt=[ANY tags == "blue"] eval=1
+subq fmt=[SUBQUERY(tags, $t, $t BEGINSWITH "r").@count == 1] eval=1
+count fmt=[tags.@count == 2] eval=1
+dec fmt=[dec == 12.5] eval=1
+nul fmt=[nul == nil] eval=1
+nilCmp fmt=[name == nil] eval=0
+castBool EXC NSInvalidArgumentException: Unable to parse the format string "age > 18 == YES"
+varSub eval=1 fmt=[age > $min]
+malformed EXC NSInvalidArgumentException: Unable to parse the format string "age >"
+malformed2 EXC NSInvalidArgumentException: Unable to parse the format string "name == 'x"
+compound or eval=1 fmt=[age < 10 OR name == "Alice"]
+compound not eval=1 fmt=[NOT age < 10]
+cast [castObject:toType:] -> 3.9 desc=[CAST(3.9, "NSNumber")]
+objFromIdx [objectFrom:withIndex:] -> b desc=[{"a", "b", "c"}[1]]
+uppercase [uppercase:] -> MIXED desc=[uppercase:("MiXeD")]
+== json4
+plain ok=1 data=[{"a":1}] err=(nil)
+pretty ok=1 data=[{
+  "a" : [
+    "x",
+    null
+  ]
+}] err=(nil)
+sorted ok=1 data=[{"a":1,"b":2,"z":{"y":["x",null]}}] err=(nil)
+prettySorted ok=1 data=[{
+  "a" : 1,
+  "b" : 2,
+  "z" : {
+    "y" : [
+      "x",
+      null
+    ]
+  }
+}] err=(nil)
+emptyDict ok=1 data=[{}] err=(nil)
+emptyArr ok=1 data=[[]] err=(nil)
+nestedArr ok=1 data=[[[1,2],[],{}]] err=(nil)
+strTop ok=1 data=["x"] err=(nil)
+numTop ok=1 data=[42] err=(nil)
+boolTop ok=1 data=[true] err=(nil)
+nullTop ok=1 data=[null] err=(nil)
+strTopNoOpt EXC NSInvalidArgumentException
+numTopNoOpt EXC NSInvalidArgumentException
+unicode ok=1 data=[{"s":"héllo 中文"}] err=(nil)
+surrogatePair ok=1 data=[{"e":"😀"}] err=(nil)
+slash ok=1 data=[{"u":"http:\/\/a\/b"}] err=(nil)
+slashNoEsc ok=1 data=[{"u":"http://a/b"}] err=(nil)
+ctrl ok=1 data=[{"c":"a\u0001b\tc\nd\"e\\f"}] err=(nil)
+ctrlPretty ok=1 data=[{
+  "c" : "a\u0001b\tc\nd"
+}] err=(nil)
+nanVal EXC NSInvalidArgumentException
+infVal EXC NSInvalidArgumentException
+dateVal EXC NSInvalidArgumentException
+customVal EXC NSInvalidArgumentException
+numKey EXC NSInvalidArgumentException
+arrNaN EXC NSInvalidArgumentException
+numEdge ok=1 data=[[1e+20,9.9999999999999995e-08,-0,0.10000000000000001,123456789.12345679]] err=(nil)
+valid dict=1 arr=1 str=0 nan=0 date=0 numKey=0 null=1
+== kvc4
+dictVals={
+    name = n0;
+    plain = 7;
+    score = 5;
+}
+dictValsMissing EXC NSUnknownKeyException: [<KVC4Probe 0xP> valueForUndefinedKey:]: this class is not key value coding-compliant for the key zzz.
+setValsDict name=viaDict score=9
+setValsNull name=(nil)
+setValsScalarNull EXC NSInvalidArgumentException: [<KVC4Probe 0xP> setNilValueForKey]: could not set nil as the value for the key plain.
+validate ok=1 v=OK err=(nil)
+validateBad ok=0 v=bad errCode=7
+validateNoImpl ok=1 err=(nil)
+get zzz EXC NSUnknownKeyException: [<KVC4Probe 0xP> valueForUndefinedKey:]: this class is not key value coding-compliant for the key zzz.
+get items.@count EXC NSUnknownKeyException: [<KVC4Probe 0xP> valueForUndefinedKey:]: this class is not key value coding-compliant for the key items.@count.
+setNilScalar EXC NSInvalidArgumentException: [<KVC4Probe 0xP> setNilValueForKey]: could not set nil as the value for the key plain.
+setNilObject name=(nil)
+setThroughNonObj no-throw
+setNilIntermediate EXC NSUnknownKeyException
+getNilIntermediate EXC NSUnknownKeyException
+arrayCount=2 setCount=3
+bagValues={1;2;}
+get whatever EXC NSUnknownKeyException: [<KVC4NoIvar 0xP> valueForUndefinedKey:]: this class is not key value coding-compliant for the key whatever.
+nullIntermediate=<null>
+== cal4
+d1 era=1 year=2021 q=1 mo=1 wom=1 woy=1 doy=1 day=1 wd=6 wod=1 h=0 m=0 s=0 ns=0 yw=2021
+d2 era=9223372036854775807 year=9223372036854775807 q=2 mo=9223372036854775807 wom=1 woy=9223372036854775807 doy=153 day=9223372036854775807 wd=9223372036854775807 wod=1 h=9223372036854775807 m=9223372036854775807 s=9223372036854775807 ns=9223372036854775807 yw=9223372036854775807
+range day=0,24 month=1,31 year=1,12 week=9223372036854775807,9223372036854775807
+ordinality dayInYear=1 dayInMonth=1 monthInYear=1
+diffDays=31 wrap=-31
+addMonth jan31+1m=1614470400
+addWrap=1614470400
+sameDay=0 sameMonth=0 cmpDay=-1 cmpMonth=-1 cmpHour=-1
+sameDayAs=1
+fromQuarter=1609459200
+fromWeekOfMonth=1610323200
+valid=0 isValid=1
+leapMonth get=0 set=1
+compCal=0 compTZ=0
+currentCal=gregorian
+fw1 era=9223372036854775807 year=9223372036854775807 q=9223372036854775807 mo=9223372036854775807 wom=9223372036854775807 woy=1 doy=9223372036854775807 day=9223372036854775807 wd=6 wod=9223372036854775807 h=9223372036854775807 m=9223372036854775807 s=9223372036854775807 ns=9223372036854775807 yw=9223372036854775807
+fw7 era=9223372036854775807 year=9223372036854775807 q=9223372036854775807 mo=9223372036854775807 wom=9223372036854775807 woy=1 doy=9223372036854775807 day=9223372036854775807 wd=6 wod=9223372036854775807 h=9223372036854775807 m=9223372036854775807 s=9223372036854775807 ns=9223372036854775807 yw=9223372036854775807
+== locale4
+id [en_US@calendar=iso8601] -> ident=en_US@calendar=iso8601 lang=en country=US script=(nil) variant=(nil)
+id [zh-Hans] -> ident=zh-Hans lang=zh country=(nil) script=Hans variant=(nil)
+id [de_DE.UTF-8] -> ident=de_DE.UTF-8 lang=de country=DE script=(nil) variant=(nil)
+id [sr_Latn_RS] -> ident=sr-Latn_RS lang=sr country=RS script=Latn variant=(nil)
+id [@collation=pinyin] -> ident=@collation=pinyin lang= country=(nil) script=(nil) variant=(nil)
+id [en_US@currency=EUR] -> ident=en_US@currency=EUR lang=en country=US script=(nil) variant=(nil)
+id [ja_JP@calendar=japanese] -> ident=ja_JP@calendar=japanese lang=ja country=JP script=(nil) variant=(nil)
+fromComp=fr_CA
+canon1=en_US canon2=zh_CN canon3=en_US@calendar=gregorian
+canonLang=zh-Hans
+obj [kCFLocaleCountryCodeKey] -> US
+obj [kCFLocaleLanguageCodeKey] -> en
+obj [kCFLocaleMeasurementSystemKey] -> U.S.
+obj [kCFLocaleCurrencySymbolKey] -> $
+obj calendar -> gregorian
+display US=United States DE=Germany JP=Japan
+de measure=Metric
+unknownKey=nil
+badId=!!
+== decimal4
+zero str=0 type=d nan=0  exp=0 len=0 neg=0 compact=0 mant=0,0,0,0,0,0,0,0,
+one str=1 type=d nan=0  exp=0 len=1 neg=0 compact=0 mant=1,0,0,0,0,0,0,0,
+negOne str=-1 type=d nan=0  exp=0 len=1 neg=1 compact=1 mant=1,0,0,0,0,0,0,0,
+p01 str=0.1 type=d nan=0  exp=-1 len=1 neg=0 compact=1 mant=1,0,0,0,0,0,0,0,
+p123456 str=123.456 type=d nan=0  exp=-3 len=2 neg=0 compact=1 mant=57920,1,0,0,0,0,0,0,
+e10 str=10000000000 type=d nan=0  exp=10 len=1 neg=0 compact=1 mant=1,0,0,0,0,0,0,0,
+em7 str=0.0000001 type=d nan=0  exp=-7 len=1 neg=0 compact=1 mant=1,0,0,0,0,0,0,0,
+big str=18446744073709551616 type=d nan=0  exp=0 len=5 neg=0 compact=1 mant=0,0,0,0,1,0,0,0,
+max str=3402823669209384634633746074317682114550000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 type=d nan=0  exp=127 len=8 neg=0 compact=1 mant=65535,65535,65535,65535,65535,65535,65535,65535,
+min str=-3402823669209384634633746074317682114550000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 type=d nan=0  exp=127 len=8 neg=1 compact=1 mant=65535,65535,65535,65535,65535,65535,65535,65535,
+nan str=NaN type=d nan=1  exp=0 len=0 neg=1 compact=0 mant=0,0,0,0,0,0,0,0,
+nanDiv EXC NSDecimalNumberDivideByZeroException
+mant str=-12.345 type=d nan=0  exp=-3 len=1 neg=1 compact=1 mant=12345,0,0,0,0,0,0,0,
+cmp 1vs2=-1 2vs10=-1 nanSelf=0 nanVs1=-1
+round 2.567 plain=2.57 down=2.56 up=2.57 bank=2.57
+round -2.567 plain=-2.57 down=-2.57 up=-2.56 bank=-2.57
+round 1.005 plain=1.01 down=1 up=1.01 bank=1
+round -1.005 plain=-1.01 down=-1.01 up=-1 bank=-1
+round 0.125 plain=0.13 down=0.12 up=0.13 bank=0.12
+round -0.125 plain=-0.13 down=-0.13 up=-0.12 bank=-0.12
+add=3.59 sub=1.09 mul=2.925 div=0.53418803418803418803418803418803418803
+addScale=3.6 mulPow=1250 mulPowNeg=0.00125 pow=1.953125
+parse [-0] -> 0 dv=0
+parse [0.000] -> 0 dv=0
+parse [.5] -> 0.5 dv=0.5
+parse [5.] -> 5 dv=5
+parse [1e999] -> NaN dv=nan
+parse [-1e999] -> NaN dv=nan
+parse [abc] -> NaN dv=nan
+parse [] -> NaN dv=nan
+parse [1,5] -> 1 dv=1
+values ll=-1 ull=18446744073709551615 dv=1.8446744073709552e+19
+descLocale=1234,5
+== number4
+charM type=c str=-128 dv=-128 desc=-128
+ucharM type=s str=255 dv=255 desc=255
+shortM type=s str=-32768 dv=-32768 desc=-32768
+ushortM type=i str=65535 dv=65535 desc=65535
+intM type=i str=-2147483648 dv=-2147483648 desc=-2147483648
+uintM type=q str=4294967295 dv=4294967295 desc=4294967295
+llMin type=q str=-9223372036854775808 dv=-9.2233720368547758e+18 desc=-9223372036854775808
+ullMax type=Q str=18446744073709551615 dv=1.8446744073709552e+19 desc=18446744073709551615
+float01 type=f str=0.1 dv=0.10000000149011612 desc=0.1
+dbl01 type=d str=0.1 dv=0.10000000000000001 desc=0.1
+floatBig type=f str=1e+20 dv=1.0000000200408773e+20 desc=1e+20
+negZeroF type=f str=-0 dv=-0 desc=-0
+boolY type=c str=1 dv=1 desc=1
+boolN type=c str=0 dv=0 desc=0
+char1 bool=1 int=49 str=49
+bool [YES] = 1
+bool [true] = 1
+bool [no] = 0
+bool [2] = 1
+bool [abc] = 0
+bool [] = 0
+bool [0.5] = 0
+cmp nan=-1 nanSelf=0 infVsMax=1 negZero=0
+eq intDouble=1 eqFloatDouble=0 eqBig=0
+hash intDouble=1 negZero=1
+decimal 0.1 = 0.1
+descLocale=1234,5 localeNil=1234.5
+uint int=1 llMax=1
+== url4
+http str=[http://user:pw@example.com:8080/a/b?q=1#frag] abs=[http://user:pw@example.com:8080/a/b?q=1#frag] scheme=http host=example.com port=8080 path=[/a/b] query=q=1 frag=frag user=user pw=pw file=0 rel=http://user:pw@example.com:8080/a/b?q=1#frag
+file str=[file:///tmp/x%20y.txt] abs=[file:///tmp/x%20y.txt] scheme=file host=- port=- path=[/tmp/x y.txt] query=- frag=- user=- pw=- file=1 rel=file:///tmp/x%20y.txt
+mailto str=[mailto:a@b] abs=[mailto:a@b] scheme=mailto host=- port=- path=[-] query=- frag=- user=- pw=- file=0 rel=mailto:a@b
+ftp str=[ftp://h/p] abs=[ftp://h/p] scheme=ftp host=h port=- path=[/p] query=- frag=- user=- pw=- file=0 rel=ftp://h/p
+rel str=[relative/path] abs=[relative/path] scheme=- host=- port=- path=[relative/path] query=- frag=- user=- pw=- file=0 rel=relative/path
+v6 str=[http://[::1]:80/] abs=[http://[::1]:80/] scheme=http host=::1 port=80 path=[/] query=- frag=- user=- pw=- file=0 rel=http://[::1]:80/
+badSpace=(nil)
+badPct=(nil)
+empty str=[] abs=[] scheme=- host=- port=- path=[-] query=- frag=- user=- pw=- file=0 rel=
+base str=[../c/d -- http://h/a/b/] abs=[http://h/a/c/d] scheme=http host=h port=- path=[/a/c/d] query=- frag=- user=- pw=- file=0 rel=../c/d
+fileSpace str=[file:///tmp/a%20b/c.txt] abs=[file:///tmp/a%20b/c.txt] scheme=file host=- port=- path=[/tmp/a b/c.txt] query=- frag=- user=- pw=- file=1 rel=file:///tmp/a%20b/c.txt
+fileDir str=[file:///tmp/a%20b/] abs=[file:///tmp/a%20b/] scheme=file host=- port=- path=[/tmp/a b] query=- frag=- user=- pw=- file=1 rel=file:///tmp/a%20b/
+fileNoDir str=[file:///tmp/a%20b] abs=[file:///tmp/a%20b] scheme=file host=- port=- path=[/tmp/a b] query=- frag=- user=- pw=- file=1 rel=file:///tmp/a%20b
+standard str=[http://h/b/c] abs=[http://h/b/c] scheme=http host=h port=- path=[/b/c] query=- frag=- user=- pw=- file=0 rel=http://h/b/c
+append str=[http://h/a/x/y] abs=[http://h/a/x/y] scheme=http host=h port=- path=[/a/x/y] query=- frag=- user=- pw=- file=0 rel=http://h/a/x/y
+appendDir str=[http://h/a/x/y/] abs=[http://h/a/x/y/] scheme=http host=h port=- path=[/a/x/y] query=- frag=- user=- pw=- file=0 rel=http://h/a/x/y/
+deleteLast str=[http://h/a/b/] abs=[http://h/a/b/] scheme=http host=h port=- path=[/a/b] query=- frag=- user=- pw=- file=0 rel=http://h/a/b/
+delExt str=[http://h/a/b] abs=[http://h/a/b] scheme=http host=h port=- path=[/a/b] query=- frag=- user=- pw=- file=0 rel=http://h/a/b
+appendExt str=[http://h/a/b.dat] abs=[http://h/a/b.dat] scheme=http host=h port=- path=[/a/b.dat] query=- frag=- user=- pw=- file=0 rel=http://h/a/b.dat
+pathComps str=[file:///a/b/c] abs=[file:///a/b/c] scheme=file host=- port=- path=[/a/b/c] query=- frag=- user=- pw=- file=1 rel=file:///a/b/c
+pathComponents=[/;a;b;c.txt;] last=c.txt ext=txt
+fsr=1 [/tmp/x y]
+reachable tmp=1 no=0 errCode=260
+write=1 read=[f157-url-data] len=13 err=(nil)
+noFileRead=nil
+== sortdesc4
+desc key=a asc=1 sel=compare: desc=[(a, ascending, NO, compare:)]
+rev asc=0 key=a
+sorted=[{a=25;n=Alice;};{a=25;n=alice;};{a=30;n=bob;};{a=35;n=carol;};]
+sortedN=[{a=35;n=carol;};{a=30;n=bob;};{a=25;n=Alice;};{a=25;n=alice;};]
+sortedBoth=[{a=25;n=Alice;};{a=25;n=alice;};{a=30;n=bob;};{a=35;n=carol;};]
+cmpDirect=1
+stdSorted=[apple;Apple;banana;cherry;]
+missingKey=[{k=b;};{};{k=a;};]
+== indexset4
+count=5 first=2 last=6 contains2=1 contains7=0 greater=5 less=3
+greaterEq=4 lessEq=4 greaterMiss=9223372036854775807
+getIndexes n=3 vals=2,3,4,0 range=5,0
+countInRange=2 containsRange=1 intersects=1 containsSet=1 eq=1
+ranges=2-5;
+indexes=2,3,4,5,6,
+reverse=6,5,4,3,2,
+passing=2 withOpts=5 inRange=4
+passingSet=<NSIndexSet: 0xP>[number of indexes: 3 (in 3 ranges), indexes: (2 4 6)]
+ms add=<NSMutableIndexSet: 0xP>[number of indexes: 5 (in 3 ranges), indexes: (1 5 10-12)]
+ms remove=<NSMutableIndexSet: 0xP>[number of indexes: 2 (in 2 ranges), indexes: (1 12)]
+ms shift=<NSMutableIndexSet: 0xP>[number of indexes: 2 (in 2 ranges), indexes: (1 22)]
+empty count=0 first=9223372036854775807 last=9223372036854775807 greater=9223372036854775807 desc=[<NSIndexSet: 0xP>(no indexes)]
+single=<NSIndexSet: 0xP>[number of indexes: 1 (in 1 ranges), indexes: (7)] range=<NSIndexSet: 0xP>[number of indexes: 100 (in 1 ranges), indexes: (0-99)]
+== charset4
+alnum: 0020=0 0041=1 0039=1 00E9=1 4E2D=1 0663=1 00BD=1 00A0=0 3000=0 0021=0 0001=0 000D=0 0301=1 D83D=0 DE00=0
+decimalDigit: 0020=0 0041=0 0039=1 00E9=0 4E2D=0 0663=1 00BD=0 00A0=0 3000=0 0021=0 0001=0 000D=0 0301=0 D83D=0 DE00=0
+letter: 0020=0 0041=1 0039=0 00E9=1 4E2D=1 0663=0 00BD=0 00A0=0 3000=0 0021=0 0001=0 000D=0 0301=1 D83D=0 DE00=0
+whitespace: 0020=1 0041=0 0039=0 00E9=0 4E2D=0 0663=0 00BD=0 00A0=1 3000=1 0021=0 0001=0 000D=0 0301=0 D83D=0 DE00=0
+wsNewline: 0020=1 0041=0 0039=0 00E9=0 4E2D=0 0663=0 00BD=0 00A0=1 3000=1 0021=0 0001=0 000D=1 0301=0 D83D=0 DE00=0
+punctuation: 0020=0 0041=0 0039=0 00E9=0 4E2D=0 0663=0 00BD=0 00A0=0 3000=0 0021=1 0001=0 000D=0 0301=0 D83D=0 DE00=0
+control: 0020=0 0041=0 0039=0 00E9=0 4E2D=0 0663=0 00BD=0 00A0=0 3000=0 0021=0 0001=1 000D=1 0301=0 D83D=0 DE00=0
+newline: 0020=0 0041=0 0039=0 00E9=0 4E2D=0 0663=0 00BD=0 00A0=0 3000=0 0021=0 0001=0 000D=1 0301=0 D83D=0 DE00=0
+nonBase: 0020=0 0041=0 0039=0 00E9=0 4E2D=0 0663=0 00BD=0 00A0=0 3000=0 0021=0 0001=0 000D=0 0301=1 D83D=0 DE00=0
+lower: 0020=0 0041=0 0039=0 00E9=1 4E2D=0 0663=0 00BD=0 00A0=0 3000=0 0021=0 0001=0 000D=0 0301=0 D83D=0 DE00=0
+upper: 0020=0 0041=1 0039=0 00E9=0 4E2D=0 0663=0 00BD=0 00A0=0 3000=0 0021=0 0001=0 000D=0 0301=0 D83D=0 DE00=0
+decomposable: 0020=0 0041=0 0039=0 00E9=1 4E2D=0 0663=0 00BD=0 00A0=0 3000=0 0021=0 0001=0 000D=0 0301=0 D83D=0 DE00=0
+custom: 0020=0 0041=0 0039=0 00E9=1 4E2D=1 0663=0 00BD=0 00A0=0 3000=0 0021=0 0001=0 000D=0 0301=0 D83D=0 DE00=0
+customInv: 0020=1 0041=1 0039=1 00E9=0 4E2D=0 0663=1 00BD=1 00A0=1 3000=1 0021=1 0001=1 000D=1 0301=1 D83D=1 DE00=1
+range: 0061=1 0062=1 0063=1 0041=0 0042=0 0043=0 0078=0 0079=0 007A=0
+superset alnum>letter=1 letter>alnum=0
+longEmoji=0 emojiBMP=1
+bitmapLen=8192
+trim=[hi] split=[a;b;c;]
+urlQuery space=0 slash=1 percent=0
+illegal FFFD=0 FFFE=1 FFFF=1
+mutable a=1 b=0 c=1 x=1 y=1 z=0

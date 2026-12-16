@@ -184,6 +184,10 @@ static BOOL edenLikeMatch(NSString *string, NSString *pattern) {
     case NSContainsPredicateOperatorType:
      operator=@"CONTAINS";
      break;
+
+    case NSBetweenPredicateOperatorType:
+     operator=@"BETWEEN";
+     break;
     
     // FIX, not right
     case NSCustomSelectorPredicateOperatorType:
@@ -366,6 +370,13 @@ static BOOL edenLikeMatch(NSString *string, NSString *pattern) {
       BOOL (*function)(id,SEL,id)=(BOOL (*)(id,SEL,id))[leftResult methodForSelector:_customSelector];
       
       return function(leftResult,_customSelector,rightResult);
+     }
+    case NSBetweenPredicateOperatorType:{
+      if(![rightResult isKindOfClass:[NSArray class]] || [rightResult count]<2)
+       return NO;
+      id first=[rightResult objectAtIndex:0], last=[rightResult objectAtIndex:[rightResult count]-1];
+      return ([leftResult compare:first]!=NSOrderedAscending &&
+              [leftResult compare:last]!=NSOrderedDescending)?YES:NO;
      }
     default:
      return NO;

@@ -139,8 +139,11 @@ static NSUInteger positionOfRangeLessThanOrEqualToLocation(NSRange *ranges,NSUIn
    
    first=positionOfRangeGreaterThanOrEqualToLocation(_ranges,_length,range.location);
 
+   NSUInteger rangeMax=NSMaxRange(range);
    for(;first<_length && result<capacity;first++){
     NSUInteger max=NSMaxRange(_ranges[first]);
+    if(max>rangeMax)
+     max=rangeMax;
     
     for(location=_ranges[first].location;location<max && result<capacity;location++)
      buffer[result++]=location;
@@ -396,7 +399,7 @@ static NSUInteger saturatedMaxRange(NSRange range) {
     if (predicate(idx, stop))
      [result addIndex:idx];
    }];
-   return result;
+   return [[result copy] autorelease];
 }
 
 -(NSIndexSet *)indexesPassingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))predicate {
@@ -412,9 +415,19 @@ static NSUInteger saturatedMaxRange(NSRange range) {
    NSInteger i;
    
    [result appendString:[super description]];
+   if(_length==0){
+    [result appendString:@"(no indexes)"];
+    return result;
+   }
    [result appendFormat:@"[number of indexes: %d (in %d ranges), indexes: (",[self count],_length];
-   for(i=0;i<_length;i++)
-    [result appendFormat:@"%d-%d%@",_ranges[i].location,NSMaxRange(_ranges[i])-1,(i+1<_length)?@" ":@""];
+   for(i=0;i<_length;i++){
+    NSUInteger max=NSMaxRange(_ranges[i]);
+    if(max==_ranges[i].location+1)
+     [result appendFormat:@"%d",_ranges[i].location];
+    else
+     [result appendFormat:@"%d-%d",_ranges[i].location,max-1];
+    [result appendString:(i+1<_length)?@" ":@""];
+   }
    [result appendString:@")]"];
    return result;
 }

@@ -8,9 +8,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSObject.h>
 
+/* SDK: NSCalendar.h NSDateComponentUndefined = NSIntegerMax; the old
+   NSUndefinedDateComponent name is a deprecated alias of the same value. */
 enum {
-    NSUndefinedDateComponent = 0x7fffffff
+    NSDateComponentUndefined = NSIntegerMax,
+    NSUndefinedDateComponent = NSDateComponentUndefined
 };
+
+@class NSCalendar;
 
 @interface NSDateComponents : NSObject {
     NSInteger _era;
@@ -27,6 +32,8 @@ enum {
     NSInteger _weekOfYear;
     NSInteger _nanosecond;
     NSInteger _yearForWeekOfYear;
+    NSInteger _dayOfYear;
+    BOOL _leapMonth;
     id _calendar;
     id _timeZone;
 }
@@ -45,6 +52,8 @@ enum {
 - (NSInteger)weekOfMonth;
 - (NSInteger)weekOfYear;
 - (NSInteger)nanosecond;
+- (NSInteger)dayOfYear;
+- (BOOL)isLeapMonth;
 
 - (void)setEra:(NSInteger)value;
 - (void)setYear:(NSInteger)value;
@@ -60,6 +69,9 @@ enum {
 - (void)setWeekOfMonth:(NSInteger)value;
 - (void)setWeekOfYear:(NSInteger)value;
 - (void)setNanosecond:(NSInteger)value;
+- (void)setDayOfYear:(NSInteger)value;
+- (void)setLeapMonth:(BOOL)value;
+- (BOOL)isValidDateInCalendar:(NSCalendar *)calendar;
 - (NSInteger)yearForWeekOfYear;
 - (void)setYearForWeekOfYear:(NSInteger)value;
 - (id)calendar;

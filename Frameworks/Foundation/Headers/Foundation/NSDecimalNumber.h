@@ -53,6 +53,7 @@ FOUNDATION_EXPORT NSString *const NSDecimalNumberExactnessException;
     int16_t  _exponent;
     BOOL     _negative;
     BOOL     _nan;
+    BOOL     _uncompacted;
 }
 
 - initWithDecimal:(NSDecimal)decimal;

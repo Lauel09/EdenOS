@@ -1,6 +1,6 @@
 # Foundation (rolling subsystem compat doc)
 
-- Status: warm BULKTEST PASS 2026-12-16 11:55 (F155-gate; F152+F150 regression diffs=0); Foundation promoted d565639a
+- Status: warm BULKTEST PASS 2026-12-16 15:44 (F157-gate; F155+F152+F150 regression diffs=0); Foundation promoted 0b24d008
 
 - Golden: tools/tests/F155-probe/F155-survey.host.txt (2 identical host runs, -AppleLocale en_US)
 - Gate: tools/tests/F155-probe/F155-gate.sh (F155 diff=0 + F152/F150 regression diffs=0)
@@ -19,3 +19,22 @@
 - Local regression vs new Foundation: F152-survey and F150-survey outputs diff=0 vs their host goldens
 - KVC fix (r1 FAIL): validateValue:forKey:error: passed ioValue/outError to setArgument: instead of &ioValue/&outError, so validate<Key>:error: received *ioValue (isa bits) as its id* argument and crashed in objc_msgSend; now matches host behavior
 - Not Foundation (r1 FAIL): NSExpression exp: on guest libm differs from host by 1 ulp for exp(1); survey uses exp(0) and the gap is reported for the libsystem_m owner
+
+## F157 (Foundation breadth 29, 2026-12-16)
+- Golden: tools/tests/F157-probe/F157-survey.host.txt (2 identical host runs, -AppleLocale en_US); Gate: tools/tests/F157-probe/F157-gate.sh (F157 diff=0 + F155/F152/F150 regression diffs=0); BULKTEST r2 PASS (warm, 12s)
+- pred4: BEGINSWITH/ENDSWITH/LIKE/MATCHES (+[c]), IN/BETWEEN sets, TRUEPREDICATE/FALSEPREDICATE, NOT/AND/OR/parens, ANY/ALL/NONE, SUBQUERY + tags.@count, nil comparison, malformed format throws, CAST desc, objectFrom:withIndex: (array index, dict key, symbolic index raises)
+- json4: reading options (fragments, mutable containers) and writing options (pretty, sorted keys, fragments); invalid JSON returns error for dict/array, accepts top-level string/number/null
+- kvc4: dictionaryWithValuesForKeys: (incl missing key raise), setValuesForKeysWithDictionary: (NSNull -> setNilValueForKey:), validateValue:forKey:error:, nil scalar set raise, key-path nil intermediates, NSSet valueForKey: (@count, @self, plain-key set map, other @ops valueForUndefinedKey:), non-ivar class raise
+- cal4: dayOfYear, nanosecond, weekOfMonth/weekOfYear rangeOfUnit, compareDate:toDate:toUnitGranularity:, dateFromComponents dayOfYear/weekOfMonth+weekday, undefined components era/year/quarter etc.
+- locale4: identifier parsing (calendar/currency/collation suffixes), script/variant, localeIdentifierFromComponents:, canonical identifiers, displayNameForKey, de_DE measurement Metric (identifier-derived, no libc locale data needed), unknown key nil
+- decimal4: rounding modes (plain/down/up/bankers) incl negatives, NaN compare/description, compact fast-path values, string parsing edge inputs, longLongValue/unsignedLongLongValue, descriptionWithLocale separator
+- number4: factory type promotion for char/short/int/long long/float/double edges, stringValue for '1' char, boolValue strings, NaN/inf compare, -0 hash/compare, double<->decimal, descriptionWithLocale %g separator
+- url4: full field set for http/file/mailto/ftp, relative and base-relative, IPv6 host, invalid space/percent URLs nil, empty string
+- sortdesc4: selector/key/ascending/descending/compare: sort of mixed and nil keys
+- indexset4: add/remove ranges, count, enumerate, edges (NSNotFound)
+- charset4: decomposableCharacterSet (bitmap resource), custom/range/inverted sets, superset relations, longCharacter members, bitmapRepresentation length, trimming/splitting, URLQueryAllowed, illegal set, mutable set ops
+- Regression: F155 + F152 + F150 surveys diff=0 required (gate runs all three)
+- Portability: all changes arch-neutral Foundation code; no QEMU/machine constants; x86_64 paths untouched
+- Local host-run diff: clean except kvc4 (and F155's kvc3), which crash in NSobjc_msgSendv when Eden Foundation runs on host libobjc; guest is authoritative and passes
+- r1 FAIL fixed: decomposableCharacterSet.bitmap must be overlaid as an artifact (NSCharacterSetFailedException), NSSet lacked KVC (@count raised), NSLocale_posix only set the metric flag when setlocale succeeded (de_DE measure nil on a guest without libc locale data)
+- Not Foundation: none observed in F157; the de_DE gap was fixed inside Foundation (CF/ICU data not needed)

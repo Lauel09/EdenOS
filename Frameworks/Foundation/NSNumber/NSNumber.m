@@ -412,6 +412,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     double d1 = [self doubleValue];
     double d2 = [other doubleValue];
 
+    if (isnan(d1) && isnan(d2))
+        return NSOrderedSame;
     if (d1 == d2)
         return NSOrderedSame;
     else if (d1 > d2)

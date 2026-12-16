@@ -584,6 +584,14 @@ static BOOL scanURL(urlScanner *scanner,NSURL *url){
             unichar c = [string characterAtIndex:i];
             if (c == '/' || c == '?' || c == '#') { authEnd = i; break; }
             if (c <= 0x20 || c == 0x7f) { [self dealloc]; return nil; }
+            /* RFC 3986: a percent sign must begin a valid escape */
+            if (c == '%') {
+               if (i + 2 >= [string length] ||
+                   !isHex([string characterAtIndex:i + 1]) ||
+                   !isHex([string characterAtIndex:i + 2])) {
+                  [self dealloc]; return nil;
+               }
+            }
          }
          (void)authEnd;
       }
@@ -881,6 +889,11 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
 }
 
 -(NSString *)path {
+   /* Apple: an opaque URL (scheme with no authority, e.g. mailto:) has no path. */
+   if(_scheme!=nil && _host==nil && _path!=nil &&
+      ![_scheme isEqualToString:NSURLFileScheme] && ![_path hasPrefix:@"/"])
+    return nil;
+
    NSString *result=[[self _basePath] stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
    
    if([result length]>1 && [result hasSuffix:@"/"])
@@ -912,7 +925,7 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
 }
 
 -(NSString *)relativeString {
-   return _string;
+   return _string ? _string : [self absoluteString];
 }
 
 -(NSString *)resourceSpecifier 
@@ -996,6 +1009,8 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
 
 - (NSString *)description;
 {
+	if (_baseURL != nil && _string != nil)
+		return [NSString stringWithFormat:@"%@ -- %@", _string, [[self baseURL] absoluteString]];
 	return [self absoluteString];
 }
 
@@ -1076,6 +1091,8 @@ static NSString * const Y3NSURLIsDirectoryKey = @"NSURLIsDirectoryKey";
 - (NSURL *)URLByDeletingLastPathComponent
 {
     NSString *url = [[self absoluteString] stringByDeletingLastPathComponent];
+    if (![url hasSuffix:@"/"])
+        url = [url stringByAppendingString:@"/"];
     return [NSURL URLWithString:url];
 }
 
@@ -1112,8 +1129,10 @@ static NSString * const Y3NSURLIsDirectoryKey = @"NSURLIsDirectoryKey";
 }
 
 - (NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent isDirectory:(BOOL)isDirectory {
-    NSUnimplementedMethod();
-    return nil;
+    NSURL *result = [self URLByAppendingPathComponent:pathComponent];
+    if (isDirectory && ![[result absoluteString] hasSuffix:@"/"])
+        return [NSURL URLWithString:[[result absoluteString] stringByAppendingString:@"/"]];
+    return result;
 }
 
 - (NSURL *)URLByStandardizingPath {

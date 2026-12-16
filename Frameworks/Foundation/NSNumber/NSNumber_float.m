@@ -12,7 +12,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @implementation NSNumber_float
 
 NSNumber *NSNumber_floatNew(NSZone *zone,float value) {
-   NSNumber *result=NSNumber_doubleSpecial(value);
+   NSNumber *result=nil;
+   /* host: float NaN/Inf become double numbers; finite floats keep type 'f' */
+   if (fpclassify(value)==FP_NAN || fpclassify(value)==FP_INFINITE)
+    result=NSNumber_doubleSpecial(value);
    if (result==nil)
    {
       NSNumber_float *self=NSAllocateObject([NSNumber_float class],0,zone);

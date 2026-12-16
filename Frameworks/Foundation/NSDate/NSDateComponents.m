@@ -25,6 +25,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _weekOfYear=NSUndefinedDateComponent;
    _nanosecond=NSUndefinedDateComponent;
    _yearForWeekOfYear=NSUndefinedDateComponent;
+   _dayOfYear=NSUndefinedDateComponent;
+   _leapMonth=NO;
    return self;
 }
 
@@ -84,6 +86,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _nanosecond;
 }
 
+-(NSInteger)dayOfYear {
+   return _dayOfYear;
+}
+
+-(BOOL)isLeapMonth {
+   return _leapMonth;
+}
+
 -(void)setEra:(NSInteger)value {
    _era=value;
 }
@@ -138,6 +148,27 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)setNanosecond:(NSInteger)value {
    _nanosecond=value;
+}
+
+-(void)setDayOfYear:(NSInteger)value {
+   _dayOfYear=value;
+}
+
+-(void)setLeapMonth:(BOOL)value {
+   _leapMonth=value;
+}
+
+-(BOOL)isValidDateInCalendar:(NSCalendar *)calendar {
+   static const int monthDays[2][12]={{31,28,31,30,31,30,31,31,30,31,30,31},
+                                     {31,29,31,30,31,30,31,31,30,31,30,31}};
+   NSInteger year=_year, month=_month, day=_day;
+   if(year==NSUndefinedDateComponent || month==NSUndefinedDateComponent ||
+      day==NSUndefinedDateComponent)
+    return YES;
+   if(month<1 || month>12 || day<1)
+    return NO;
+   BOOL leap=(year%4==0 && year%100!=0) || year%400==0;
+   return day<=monthDays[leap?1:0][month-1];
 }
 
 

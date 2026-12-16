@@ -3,6 +3,7 @@
 #import <string.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSStringFormatter.h>
 #import <Foundation/NSDecimalNumber.h>
 
 @implementation NSConstantDoubleNumber
@@ -33,7 +34,7 @@
 - (NSInteger)integerValue { return (NSInteger)_value; }
 - (NSUInteger)unsignedIntegerValue { return (NSUInteger)_value; }
 - (NSString *)stringValue { return [NSString stringWithFormat:@"%.16g", _value]; }
-- (NSString *)descriptionWithLocale:(NSDictionary *)locale { (void)locale; return [self stringValue]; }
+- (NSString *)descriptionWithLocale:(NSDictionary *)locale { return NSStringWithFormatAndLocale(@"%0.16g", locale, _value); }
 - (NSDecimal)decimalValue { return [[NSDecimalNumber decimalNumberWithString:[self stringValue]] decimalValue]; }
 - (id)copyWithZone:(NSZone *)zone { (void)zone; return self; }
 - (id)retain { return self; }

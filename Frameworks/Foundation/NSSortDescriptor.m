@@ -92,8 +92,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    } 
 } 
 
-- (id)initWithCoder:(NSCoder *)coder { 
-   if ([coder allowsKeyedCoding]) 
+- (NSString *)description {
+   return [NSString stringWithFormat:@"(%@, %@, NO, %@)", _key ? _key : @"",
+           _ascending ? @"ascending" : @"descending",
+           _selector ? NSStringFromSelector(_selector) : @"compare:"];
+}
+
+- (id)initWithCoder:(NSCoder *)coder {    if ([coder allowsKeyedCoding]) 
    { 
       NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *)coder; 
       _key = [[keyed decodeObjectForKey:@"Key"] copy]; 

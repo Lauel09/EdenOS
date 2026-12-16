@@ -43,6 +43,10 @@ BOOL NSCurrentLocaleIsMetric(NSString *locale){
     NSMutableDictionary *desc = [NSMutableDictionary dictionary];
 
     char *currentLocale = strdup(setlocale(LC_ALL, NULL));
+    /* Metric-ness follows the identifier, not whether libc has locale data
+       installed for it (host: de_DE is Metric on a minimal guest too). */
+    [desc setObject:[NSNumber numberWithBool:NSCurrentLocaleIsMetric(identifier)]
+        forKey:NSLocaleUsesMetricSystem];
     if(setlocale(LC_ALL, [[identifier stringByAppendingString:@".UTF-8"]
         UTF8String]) != NULL) {
 
@@ -58,8 +62,6 @@ BOOL NSCurrentLocaleIsMetric(NSString *locale){
         while ([currCode hasSuffix:@" "]) currCode = [currCode substringToIndex:[currCode length] - 1];
         [desc setObject:currCode
             forKey:NSLocaleCurrencyCode];
-        [desc setObject:[NSNumber numberWithBool:NSCurrentLocaleIsMetric(identifier)]
-            forKey:NSLocaleUsesMetricSystem];
 
         // long day names
         NSMutableArray *arr = [NSMutableArray arrayWithCapacity:7];
