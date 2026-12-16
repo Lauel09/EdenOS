@@ -1,0 +1,15022 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* C233 differential probe: libsystem_kernel CANON Phase 1 breadth 19;
+ * C233 groups (clock approx, port seqno/srights/dnrequest, VM region
+ * extended/top flavors + minherit + behavior + vm_copy, sparse-file
+ * SEEK_HOLE + rlimit mlock + unmapped mincore/msync, semaphore_signal_thread,
+ * thread policy/suspend2/task_threads, host processor info + assignment,
+ * pid_for_task/regionfilename/listchild/listpgrp/rusage V4/dtablesize,
+ * sysctl loadavg/osrelease/arm64/kinfo, mkfifoat/pathconf/getfh/fsgetpath/
+ * futimes/fchflags/fchownat/renameat/fchmodat, kqueue vnode/receipt/kevent64,
+ * unix dgram source path) appended to the C228 set unchanged.
+ * C228 differential probe: libsystem_kernel CANON Phase 1 breadth 18;
+ * C228 groups (svipc/sem/msg, machvm6, machport6, machsem4, kqev3,
+ * mmap6, thr6, signal3, sysctl6, sockx5) appended to the C225 set
+ * unchanged.
+ * C225 groups (absent5/machvm5/machport5/machsem3/kqev2/mmap5/thrpol3/
+ * sysctl5/sigtim2/sync5/sockx4) appended to the C222 set unchanged.
+ * C208 set unchanged plus c212 groups (absent APIs, xattr, ptrace,
+ * getdirentries, aio/lio edges, barrier/spin/timedlock, mach_vm
+ * read_overwrite/purgable, mach dead-name notify/thread_switch,
+ * TCP/UDP loopback, kevent ABSTIME/vnode, pgid/pthread_kill,
+ * utimes/faccess edges, spawnp PATH/execve errors.)
+ * C206 set unchanged (incl. c206 groups) plus c208 groups (posix timer/
+ * sem-cond timeouts, sigwaitinfo-missing, kevent64/proc/vm filters,
+ * mmap corners, unix-dgram/shutdown sockets, utimensat/chflags/at-links,
+ * fcntl rdahead/fioclex, clock/sysctl/proc flavors, mach semaphore,
+ * spawn env).
+ * C185's 606-line set unchanged plus posix_spawn file-action and
+ * attribute edges, socketpair/SCM_RIGHTS and poll/select corners, kqueue
+ * filter edges, mach clock conversions, thread policy and task/thread
+ * info flavors, shared memory and mmap edges.
+ * Each case runs in a fork so a crash is one line.  Prints deterministic
+ * codes, errnos and booleans only - no pids, paths or pointers.
+ * Usage: C189-probe [--check <golden>]
+ *        C189-probe --child-pgid | --child-report | --child-fd O C |
+ *        --child-maskcheck | --child-session | --child-mode FD |
+ *        --child-cwd */
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <sys/attr.h>
+#include <sys/wait.h>
+#include <sys/param.h>
+#include <sys/mman.h>
+#include <sys/mount.h>
+#include <sys/fsgetpath.h>
+#include <sys/ipc.h>
+#include <sys/shm.h>
+#include <sys/sem.h>
+#include <sys/msg.h>
+#include <sys/sysctl.h>
+#include <sys/random.h>
+#include <sys/ucred.h>
+#include <netinet/tcp.h>
+#include <sys/proc.h>
+#include <sys/stdio.h>
+#include <sys/file.h>
+#include <dirent.h>
+#include <sys/proc_info.h>
+#include <sys/ioctl.h>
+#include <sys/event.h>
+#include <sys/select.h>
+#include <sys/resource.h>
+#include <poll.h>
+#include <termios.h>
+#include <time.h>
+#include <mach/mach.h>
+#include <mach/clock.h>
+#include <mach/host_info.h>
+#include <mach/mach_host.h>
+#include <mach/vm_statistics.h>
+#include <mach_debug/ipc_info.h>
+#include <mach/mach_time.h>
+#include <mach/mach_port.h>
+#include <mach/mach_vm.h>
+#include <mach/message.h>
+#include <mach/task_info.h>
+#include <mach/thread_info.h>
+#include <mach/thread_state.h>
+#include <mach/vm_region.h>
+#include <mach/arm/thread_status.h>
+#include <mach/policy.h>
+#include <mach/thread_policy.h>
+#include <mach/semaphore.h>
+#include <libproc.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#define _XOPEN_SOURCE 600
+#include <ucontext.h>
+#undef _XOPEN_SOURCE
+#include <sys/uio.h>
+#include <sys/ptrace.h>
+#include <sys/xattr.h>
+#include <sys/time.h>
+#include <sys/time.h>
+#include <aio.h>
+#include <pthread.h>
+#include <os/lock.h>
+#include <mach-o/dyld.h>
+#include <copyfile.h>
+#include <semaphore.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <dlfcn.h>
+#include <unistd.h>
+
+extern char **environ;
+
+static FILE *g_out;
+static char g_td[PATH_MAX];
+
+static void
+emit(const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	vfprintf(g_out, fmt, ap);
+	va_end(ap);
+	fputc('\n', g_out);
+	fflush(g_out);
+}
+
+static void
+case_run(const char *name, void (*fn)(void))
+{
+	pid_t pid;
+	int st;
+
+	fflush(g_out);
+	pid = fork();
+	if (pid == 0) {
+		alarm(5);
+		fn();
+		fflush(g_out);
+		_exit(0);
+	}
+	if (pid < 0) {
+		emit("%s fork_errno=%d", name, errno);
+		return;
+	}
+	if (waitpid(pid, &st, 0) != pid) {
+		emit("%s wait_errno=%d", name, errno);
+		return;
+	}
+	if (WIFSIGNALED(st)) {
+		emit("%s signal=%d", name, WTERMSIG(st));
+	} else if (WEXITSTATUS(st) != 0) {
+		emit("%s exit=%d", name, WEXITSTATUS(st));
+	}
+}
+
+static void
+case_dir(const char *name)
+{
+	char buf[PATH_MAX];
+
+	snprintf(buf, sizeof(buf), "%s/%s", g_td, name);
+	mkdir(buf, 0700);
+	if (chdir(buf) != 0) {
+		emit("%s chdir_errno=%d", name, errno);
+	}
+}
+
+static int
+write_file(const char *path, const char *data, mode_t mode)
+{
+	int fd;
+	size_t len = strlen(data);
+	ssize_t n;
+
+	fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, mode);
+	if (fd < 0) {
+		return -1;
+	}
+	n = write(fd, data, len);
+	close(fd);
+	return n == (ssize_t)len ? 0 : -1;
+}
+
+static int
+file_eq(const char *path, const char *data)
+{
+	char buf[256];
+	int fd;
+	ssize_t n;
+
+	fd = open(path, O_RDONLY);
+	if (fd < 0) {
+		return 0;
+	}
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n < 0) {
+		return 0;
+	}
+	buf[n] = '\0';
+	return strcmp(buf, data) == 0;
+}
+
+static void *
+sym(const char *name)
+{
+	return dlsym(RTLD_DEFAULT, name);
+}
+
+static void
+case_fgetpath(void)
+{
+	char buf[PATH_MAX], cwd[PATH_MAX];
+	int fd, r, suffix;
+
+	case_dir("fgetpath");
+	if (getcwd(cwd, sizeof(cwd)) == NULL) {
+		cwd[0] = '\0';
+	}
+	fd = open(".", O_RDONLY);
+	memset(buf, 0, sizeof(buf));
+	r = fcntl(fd, F_GETPATH, buf);
+	emit("fgetpath.dot r=%d eq_cwd=%d", r, r == 0 && strcmp(buf, cwd) == 0);
+	close(fd);
+
+	write_file("f1", "x", 0644);
+	fd = open("f1", O_RDONLY);
+	memset(buf, 0, sizeof(buf));
+	r = fcntl(fd, F_GETPATH, buf);
+	suffix = r == 0 && strlen(buf) >= 3 && strcmp(buf + strlen(buf) - 3, "/f1") == 0;
+	emit("fgetpath.file r=%d suffix=%d", r, suffix);
+	unlink("f1");
+	memset(buf, 0, sizeof(buf));
+	r = fcntl(fd, F_GETPATH, buf);
+	suffix = r == 0 && strlen(buf) >= 3 && strcmp(buf + strlen(buf) - 3, "/f1") == 0;
+	emit("fgetpath.unlinked r=%d suffix=%d", r, suffix);
+	errno = 0;
+	r = fcntl(-1, F_GETPATH, buf);
+	emit("fgetpath.badfd r=%d errno=%d", r, errno);
+	errno = 0;
+	r = fcntl(fd, F_GETPATH, (char *)NULL);
+	emit("fgetpath.nullbuf r=%d errno=%d", r, errno);
+	close(fd);
+}
+
+static void
+case_procpidpath(void)
+{
+	int (*pp)(int, void *, uint32_t);
+	char buf[PATH_MAX], exe[PATH_MAX], real[PATH_MAX], *rp;
+	uint32_t sz = sizeof(exe);
+	int r, eq, r_eq_len;
+
+	case_dir("procpidpath");
+	pp = (int (*)(int, void *, uint32_t))sym("proc_pidpath");
+	if (pp == NULL) {
+		emit("procpidpath missing");
+		return;
+	}
+	if (_NSGetExecutablePath(exe, &sz) != 0) {
+		exe[0] = '\0';
+	}
+	rp = realpath(exe, real);
+	if (rp == NULL) {
+		strlcpy(real, exe, sizeof(real));
+	}
+
+	memset(buf, 0, sizeof(buf));
+	errno = 0;
+	r = pp(getpid(), buf, sizeof(buf));
+	eq = strcmp(buf, real) == 0;
+	r_eq_len = r == (int)strlen(buf);
+	emit("procpidpath.self errno=%d eq=%d r_eq_len=%d",
+	    errno, eq, r_eq_len);
+
+	errno = 0;
+	r = pp(getpid(), buf, 1);
+	emit("procpidpath.tiny r=%d errno=%d", r, errno);
+
+	errno = 0;
+	r = pp(-1, buf, sizeof(buf));
+	emit("procpidpath.badpid r=%d errno=%d", r, errno);
+
+	errno = 0;
+	r = pp(0x7ffffff0, buf, sizeof(buf));
+	emit("procpidpath.nopid r=%d errno=%d", r, errno);
+
+	errno = 0;
+	r = pp(getpid(), NULL, 0);
+	emit("procpidpath.null r=%d errno=%d", r, errno);
+}
+
+static void
+case_misc(void)
+{
+	uint64_t vals[4] = { 0, 1, 12345, ~(uint64_t)0 };
+	unsigned int pvals[8] = { 0, 1, 0x35, 0x100, 0xffffffffu,
+	    0x00060100, 0x0006ff00, 0x00010001 };
+	size_t i;
+	extern uint64_t kdebug_timestamp_from_absolute(uint64_t);
+	extern uint64_t kdebug_timestamp_from_continuous(uint64_t);
+	extern unsigned int mach_msg_priority_encode(uint8_t, uint8_t, int);
+	extern unsigned int mach_msg_priority_qos(unsigned int);
+	extern int mach_msg_priority_relpri(unsigned int);
+	extern unsigned int mach_msg_priority_overide_qos(unsigned int);
+	extern int mach_msg_priority_is_pthread_priority(unsigned int);
+
+	for (i = 0; i < 4; i++) {
+		uint64_t t = vals[i];
+
+		emit("misc.kdebug_abs t_eq=%d",
+		    kdebug_timestamp_from_absolute(t) == t);
+		emit("misc.kdebug_cont t_eq=%d",
+		    kdebug_timestamp_from_continuous(t) == t);
+	}
+	emit("misc.prio_encode e=0x%x", mach_msg_priority_encode(5, 2, 3));
+	emit("misc.prio_encode2 e=0x%x", mach_msg_priority_encode(0, 0, 0));
+	emit("misc.prio_encode3 e=0x%x", mach_msg_priority_encode(1, 7, 1));
+	emit("misc.prio_encode4 e=0x%x", mach_msg_priority_encode(7, 6, 0x100));
+	for (i = 0; i < 8; i++) {
+		unsigned int p = pvals[i];
+
+		emit("misc.prio p=0x%x qos=0x%x relpri=%d overide=0x%x is_pth=%d",
+		    p, mach_msg_priority_qos(p), mach_msg_priority_relpri(p),
+		    mach_msg_priority_overide_qos(p),
+		    mach_msg_priority_is_pthread_priority(p));
+	}
+}
+
+#define CALL_EMIT(label, call) do { \
+	pid_t _p; int _st; \
+	fflush(g_out); \
+	_p = fork(); \
+	if (_p == 0) { int _r; errno = 0; _r = (call); \
+		fprintf(g_out, "%s r=%d errno=%d\n", label, _r, errno); \
+		fflush(g_out); _exit(0); } \
+	if (_p < 0) { emit("%s fork_errno=%d", label, errno); } \
+	else { waitpid(_p, &_st, 0); \
+		if (WIFSIGNALED(_st)) emit("%s signal=%d", label, WTERMSIG(_st)); \
+		else if (!WIFEXITED(_st) || WEXITSTATUS(_st) != 0) emit("%s exit=%d", label, WIFEXITED(_st) ? WEXITSTATUS(_st) : -1); } \
+} while (0)
+
+static void
+case_spawnfile(void)
+{
+	posix_spawn_file_actions_t fa;
+	char exe[PATH_MAX], buf[256];
+	uint32_t sz = sizeof(exe);
+	char *argv[3];
+	pid_t pid;
+	int r, st, fd;
+	int open_ok, cwd_ok, stdin_closed, exit_ok;
+
+	case_dir("spawnfile");
+	mkdir("sub", 0700);
+	r = posix_spawn_file_actions_init(&fa);
+	emit("spawnfile.init r=%d", r);
+	CALL_EMIT("spawnfile.close_badfd", posix_spawn_file_actions_addclose(&fa, 12345));
+	CALL_EMIT("spawnfile.dup2_badfd", posix_spawn_file_actions_adddup2(&fa, -1, 1));
+	CALL_EMIT("spawnfile.fchdir_badfd", posix_spawn_file_actions_addfchdir_np(&fa, -1));
+	CALL_EMIT("spawnfile.inherit_badfd", posix_spawn_file_actions_addinherit_np(&fa, -1));
+	{
+		int pfd[2];
+
+		pipe(pfd);
+		CALL_EMIT("spawnfile.open_ok", posix_spawn_file_actions_addopen(&fa, pfd[0], "x", O_RDONLY, 0));
+		close(pfd[0]);
+		close(pfd[1]);
+	}
+	posix_spawn_file_actions_destroy(&fa);
+	CALL_EMIT("spawnfile.destroyed", posix_spawn_file_actions_addclose(&fa, 1));
+
+	if (_NSGetExecutablePath(exe, &sz) != 0) {
+		emit("spawnfile noexe");
+		return;
+	}
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 1, "out", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	posix_spawn_file_actions_addchdir_np(&fa, "sub");
+	posix_spawn_file_actions_addclose(&fa, 0);
+	argv[0] = exe;
+	argv[1] = "--child-report";
+	argv[2] = NULL;
+	errno = 0;
+	r = posix_spawn(&pid, exe, &fa, NULL, argv, environ);
+	emit("spawnfile.spawn r=%d errno=%d", r, errno);
+	exit_ok = 0;
+	if (r == 0) {
+		waitpid(pid, &st, 0);
+		exit_ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
+	}
+	posix_spawn_file_actions_destroy(&fa);
+	open_ok = cwd_ok = stdin_closed = 0;
+	fd = open("out", O_RDONLY);
+	if (fd >= 0) {
+		ssize_t n = read(fd, buf, sizeof(buf) - 1);
+
+		close(fd);
+		if (n > 0) {
+			buf[n] = '\0';
+			open_ok = strstr(buf, "stdout_file=1") != NULL;
+			cwd_ok = strstr(buf, "cwd_sub=1") != NULL;
+			stdin_closed = strstr(buf, "stdin_closed=1") != NULL;
+		}
+	}
+	emit("spawnfile.apply open=%d cwd=%d stdin_closed=%d exit=%d",
+	    open_ok, cwd_ok, stdin_closed, exit_ok);
+}
+
+static void
+case_spawnattr2(void)
+{
+	typedef int (*setter)(void *, uint64_t);
+	static const struct {
+		const char *name;
+		const char *sym;
+	} names[] = {
+		{ "disable_ptrauth", "posix_spawnattr_disable_ptr_auth_a_keys_np" },
+		{ "alt_rosetta", "posix_spawnattr_set_alt_rosetta_np" },
+		{ "conclave_id", "posix_spawnattr_set_conclave_id_np" },
+		{ "conclave_mem", "posix_spawnattr_set_conclavememlimit_ext" },
+		{ "crash_deadline", "posix_spawnattr_set_crash_behavior_deadline_np" },
+		{ "crash_count", "posix_spawnattr_set_crash_count_np" },
+		{ "filedesc_limit", "posix_spawnattr_set_filedesclimit_ext" },
+		{ "kqworkloop", "posix_spawnattr_set_kqworklooplimit_ext" },
+		{ "platform", "posix_spawnattr_set_platform_np" },
+		{ "portlimits", "posix_spawnattr_set_portlimits_ext" },
+		{ "ptrauth_port", "posix_spawnattr_set_ptrauth_task_port_np" },
+		{ "subsystem_root", "posix_spawnattr_set_subsystem_root_path_np" },
+		{ "sec_shims", "posix_spawnattr_set_use_sec_transition_shims_np" },
+		{ "dataless", "posix_spawnattr_setdataless_iopolicy_np" },
+	};
+	uint64_t vals[4] = { 0, 1, 2, ~(uint64_t)0 };
+	size_t i, j;
+
+	case_dir("spawnattr2");
+	for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		setter fn = (setter)sym(names[i].sym);
+
+		if (fn == NULL) {
+			emit("spawnattr2.%s missing", names[i].name);
+			continue;
+		}
+		{
+			char label[128];
+
+			snprintf(label, sizeof(label), "spawnattr2.%s.null", names[i].name);
+			CALL_EMIT(label, fn(NULL, 0));
+		}
+		for (j = 0; j < 4; j++) {
+			posix_spawnattr_t a2;
+			char label[128];
+
+			/* Private APIs with no SDK declaration: the host
+			 * SIGSEGVs on the value cases, so the parameter
+			 * is not a plain integer and its type is unknown. */
+			if (strcmp(names[i].name, "conclave_id") == 0 ||
+			    strcmp(names[i].name, "subsystem_root") == 0) {
+				emit("spawnattr2.%s.v=%llu skipped host_sigsegv",
+				    names[i].name, (unsigned long long)vals[j]);
+				continue;
+			}
+			posix_spawnattr_init(&a2);
+			snprintf(label, sizeof(label), "spawnattr2.%s.v=%llu",
+			    names[i].name, (unsigned long long)vals[j]);
+			CALL_EMIT(label, fn(&a2, vals[j]));
+			posix_spawnattr_destroy(&a2);
+		}
+	}
+}
+
+static void
+case_fcntl(void)
+{
+	struct flock fl;
+	struct radvisory ra;
+	fstore_t fs;
+	char buf[PATH_MAX];
+	int fd, fd2, r, cloexec;
+
+	case_dir("fcntl");
+	write_file("f", "hello", 0644);
+	fd = open("f", O_RDWR);
+	memset(&ra, 0, sizeof(ra));
+	ra.ra_offset = 0;
+	ra.ra_count = 5;
+	errno = 0;
+	r = fcntl(fd, F_RDADVISE, &ra);
+	emit("fcntl.rdadvise r=%d errno=%d", r, errno);
+	errno = 0;
+	r = fcntl(fd, F_NOCACHE, 1);
+	emit("fcntl.nocache r=%d errno=%d", r, errno);
+	memset(&fs, 0, sizeof(fs));
+	fs.fst_flags = F_ALLOCATECONTIG;
+	fs.fst_posmode = F_PEOFPOSMODE;
+	fs.fst_offset = 0;
+	fs.fst_length = 4096;
+	errno = 0;
+	r = fcntl(fd, F_PREALLOCATE, &fs);
+	emit("fcntl.prealloc r=%d errno=%d flags=0x%x bytes=%llu", r, errno,
+	    fs.fst_flags, (unsigned long long)fs.fst_bytesalloc);
+	errno = 0;
+	r = fcntl(fd, F_FULLFSYNC);
+	emit("fcntl.fullfsync r=%d errno=%d", r, errno);
+	errno = 0;
+	r = fcntl(fd, F_GETNOSIGPIPE);
+	emit("fcntl.getnosigpipe r=%d errno=%d", r, errno);
+	errno = 0;
+	r = fcntl(fd, F_SETNOSIGPIPE, 1);
+	emit("fcntl.setnosigpipe r=%d errno=%d", r, errno);
+	errno = 0;
+	r = fcntl(fd, F_GETPROTECTIONCLASS);
+	emit("fcntl.getprot r=%d errno=%d", r, errno);
+	errno = 0;
+	r = fcntl(fd, F_SETPROTECTIONCLASS, 0);
+	emit("fcntl.setprot r=%d errno=%d", r, errno);
+	fd2 = fcntl(fd, F_DUPFD_CLOEXEC, 10);
+	cloexec = fd2 >= 10 ? (fcntl(fd2, F_GETFD) & FD_CLOEXEC) != 0 : 0;
+	emit("fcntl.dupfd_cloexec ok=%d cloexec=%d", fd2 >= 10, cloexec);
+	if (fd2 >= 0) {
+		close(fd2);
+	}
+	memset(&fl, 0, sizeof(fl));
+	fl.l_type = F_WRLCK;
+	fl.l_whence = SEEK_SET;
+	fl.l_start = 0;
+	fl.l_len = 2;
+	errno = 0;
+	r = fcntl(fd, F_SETLK, &fl);
+	emit("fcntl.setlk r=%d errno=%d", r, errno);
+	memset(&fl, 0, sizeof(fl));
+	fl.l_type = F_WRLCK;
+	fl.l_whence = SEEK_SET;
+	fl.l_start = 0;
+	fl.l_len = 2;
+	errno = 0;
+	r = fcntl(fd, F_GETLK, &fl);
+	emit("fcntl.getlk_self r=%d type=%d errno=%d", r, fl.l_type, errno);
+	memset(buf, 0, sizeof(buf));
+	errno = 0;
+	r = fcntl(fd, F_GETPATH, buf);
+	emit("fcntl.getpath r=%d suffix=%d", r,
+	    r == 0 && strlen(buf) >= 2 && strcmp(buf + strlen(buf) - 2, "/f") == 0);
+	close(fd);
+}
+
+static void
+case_attrlist(void)
+{
+	struct attrlist al;
+	char buf[4096];
+	int fd, r;
+	uint32_t len = 0, objtype = 0;
+	attrreference_t *ref = NULL;
+	int name_ok = 0;
+
+	case_dir("attrlist");
+	write_file("f", "hello", 0644);
+	memset(&al, 0, sizeof(al));
+	al.bitmapcount = ATTR_BIT_MAP_COUNT;
+	al.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_OBJTYPE;
+	memset(buf, 0, sizeof(buf));
+	errno = 0;
+	r = getattrlist("f", &al, buf, sizeof(buf), 0);
+	emit("attrlist.get r=%d errno=%d", r, errno);
+	if (r == 0) {
+		len = *(uint32_t *)buf;
+		ref = (attrreference_t *)(buf + 4 + 5 * sizeof(uint32_t));
+		objtype = *(uint32_t *)(buf + 4 + 5 * sizeof(uint32_t) + sizeof(attrreference_t));
+		if (ref->attr_dataoffset != 0) {
+			char *nm = ((char *)ref) + ref->attr_dataoffset;
+
+			name_ok = strcmp(nm, "f") == 0 &&
+			    ref->attr_length == strlen(nm) + 1;
+		}
+		emit("attrlist.getbuf len_gt0=%d ret_eq=%d objtype=%d name_ok=%d",
+		    len > 0,
+		    *(uint32_t *)(buf + 4) == al.commonattr &&
+		    *(uint32_t *)(buf + 8) == 0,
+		    objtype, name_ok);
+	}
+	errno = 0;
+	r = getattrlist("f", &al, buf, 1, 0);
+	emit("attrlist.small r=%d errno=%d", r, errno);
+	errno = 0;
+	r = getattrlist("missing", &al, buf, sizeof(buf), 0);
+	emit("attrlist.missing r=%d errno=%d", r, errno);
+	errno = 0;
+	r = getattrlist(NULL, &al, buf, sizeof(buf), 0);
+	emit("attrlist.nullpath r=%d errno=%d", r, errno);
+	fd = open("f", O_RDONLY);
+	errno = 0;
+	r = fgetattrlist(fd, &al, buf, sizeof(buf), 0);
+	emit("attrlist.fget r=%d errno=%d", r, errno);
+	errno = 0;
+	r = fgetattrlist(-1, &al, buf, sizeof(buf), 0);
+	emit("attrlist.fget_badfd r=%d errno=%d", r, errno);
+	close(fd);
+}
+
+static void
+case_procinfo(void)
+{
+	struct proc_bsdinfo bi;
+	struct proc_taskinfo ti;
+	char name[64], exe[PATH_MAX], *base;
+	uint32_t sz = sizeof(exe);
+	int r, eq;
+
+	case_dir("procinfo");
+	memset(&bi, 0, sizeof(bi));
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDTBSDINFO, 0, &bi, sizeof(bi));
+	emit("proc.bsd r_eq_size=%d pid_eq=%d errno=%d",
+	    r == (int)sizeof(bi), bi.pbi_pid == (uint32_t)getpid(), errno);
+	memset(&ti, 0, sizeof(ti));
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &ti, sizeof(ti));
+	emit("proc.task r_eq_size=%d errno=%d",
+	    r == (int)sizeof(ti), errno);
+	errno = 0;
+	r = proc_pidinfo(getpid(), 0x1234, 0, &bi, sizeof(bi));
+	emit("proc.badflavor r=%d errno=%d", r, errno);
+	errno = 0;
+	r = proc_pidinfo(-1, PROC_PIDTBSDINFO, 0, &bi, sizeof(bi));
+	emit("proc.badpid r=%d errno=%d", r, errno);
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDTBSDINFO, 0, NULL, 0);
+	emit("proc.null r=%d errno=%d", r, errno);
+	memset(name, 0, sizeof(name));
+	base = NULL;
+	if (_NSGetExecutablePath(exe, &sz) == 0) {
+		base = strrchr(exe, '/');
+		base = base ? base + 1 : exe;
+	}
+	errno = 0;
+	r = proc_name(getpid(), name, sizeof(name));
+	eq = base != NULL && strncmp(name, base, strlen(name)) == 0;
+	emit("proc.name r_gt0=%d eq=%d errno=%d", r > 0, eq, errno);
+	errno = 0;
+	r = proc_name(-1, name, sizeof(name));
+	emit("proc.name_badpid r=%d errno=%d", r, errno);
+}
+
+static void
+case_aio(void)
+{
+	struct aiocb cb;
+	const struct aiocb *list[1];
+	struct timespec ts;
+	char wbuf[4] = "abc", rbuf[8];
+	int fd, r;
+
+	case_dir("aio");
+	write_file("f", "", 0644);
+	fd = open("f", O_RDWR);
+
+	memset(&cb, 0, sizeof(cb));
+	cb.aio_fildes = fd;
+	cb.aio_buf = wbuf;
+	cb.aio_nbytes = 3;
+	cb.aio_offset = 0;
+	errno = 0;
+	r = aio_write(&cb);
+	emit("aio.write r=%d errno=%d", r, errno);
+	list[0] = &cb;
+	errno = 0;
+	r = aio_suspend(list, 1, NULL);
+	emit("aio.suspend r=%d errno=%d", r, errno);
+	emit("aio.write_error e=%d", aio_error(&cb));
+	emit("aio.write_return r=%d", aio_return(&cb));
+
+	memset(&cb, 0, sizeof(cb));
+	cb.aio_fildes = fd;
+	cb.aio_buf = rbuf;
+	cb.aio_nbytes = 3;
+	cb.aio_offset = 0;
+	errno = 0;
+	r = aio_read(&cb);
+	emit("aio.read r=%d errno=%d", r, errno);
+	list[0] = &cb;
+	errno = 0;
+	r = aio_suspend(list, 1, NULL);
+	emit("aio.read_suspend r=%d errno=%d", r, errno);
+	emit("aio.read_error e=%d", aio_error(&cb));
+	r = aio_return(&cb);
+	memcpy(rbuf + 3, "", 1);
+	emit("aio.read_return r=%d content=%d", r, strcmp(rbuf, "abc") == 0);
+
+	memset(&ts, 0, sizeof(ts));
+	errno = 0;
+	r = aio_suspend(NULL, 0, &ts);
+	emit("aio.suspend_empty r=%d errno=%d", r, errno);
+	errno = 0;
+	r = aio_write(NULL);
+	emit("aio.write_null r=%d errno=%d", r, errno);
+	errno = 0;
+	r = aio_return(NULL);
+	emit("aio.return_null r=%d errno=%d", r, errno);
+	close(fd);
+}
+
+static void
+case_names(void)
+{
+	sem_t *sp;
+	int fd, r;
+
+	errno = 0;
+	fd = shm_open("C175nolead", O_RDWR, 0600);
+	emit("names.shm_nolead ok=%d errno=%d", fd >= 0, errno);
+	if (fd >= 0) {
+		close(fd);
+		shm_unlink("C175nolead");
+	}
+	shm_unlink("/C175shm");
+	errno = 0;
+	fd = shm_open("/C175shm", O_CREAT | O_RDWR | O_EXCL, 0600);
+	emit("names.shm_create ok=%d errno=%d", fd >= 0, errno);
+	if (fd >= 0) {
+		close(fd);
+	}
+	errno = 0;
+	r = shm_unlink("/C175shm");
+	emit("names.shm_unlink r=%d errno=%d", r, errno);
+	errno = 0;
+	r = shm_unlink("/C175shm");
+	emit("names.shm_unlink2 r=%d errno=%d", r, errno);
+	errno = 0;
+	sp = sem_open("C175nolead", O_CREAT, 0600, 1);
+	emit("names.sem_nolead ok=%d errno=%d", sp != SEM_FAILED, errno);
+	if (sp != SEM_FAILED) {
+		sem_close(sp);
+		sem_unlink("C175nolead");
+	}
+	errno = 0;
+	r = sem_unlink("/C175nosuch");
+	emit("names.sem_unlink_missing r=%d errno=%d", r, errno);
+	errno = 0;
+	sp = sem_open("/C175nosuch", 0);
+	emit("names.sem_open_missing ok=%d errno=%d", sp != SEM_FAILED, errno);
+	if (sp != SEM_FAILED) {
+		sem_close(sp);
+	}
+}
+
+static void
+case_mmap(void)
+{
+	char *p;
+	size_t pg = (size_t)getpagesize();
+	char vec = 0;
+	int r;
+
+	p = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+	emit("mmap.anon ok=%d", p != MAP_FAILED);
+	if (p == MAP_FAILED) {
+		return;
+	}
+	p[0] = 1;
+	errno = 0;
+	r = mprotect(p, pg, PROT_READ);
+	emit("mmap.mprotect r=%d errno=%d", r, errno);
+	errno = 0;
+	r = madvise(p, pg, MADV_DONTNEED);
+	emit("mmap.madvise r=%d errno=%d", r, errno);
+	errno = 0;
+	r = msync(p, pg, MS_SYNC);
+	emit("mmap.msync r=%d errno=%d", r, errno);
+	errno = 0;
+	r = mincore(p, pg, &vec);
+	emit("mmap.mincore r=%d resident=%d errno=%d", r, vec & 1, errno);
+	errno = 0;
+	r = madvise(p, pg, 0x7fff);
+	emit("mmap.madvise_bad r=%d errno=%d", r, errno);
+	errno = 0;
+	r = munmap(p, 0);
+	emit("mmap.munmap_zero r=%d errno=%d", r, errno);
+	errno = 0;
+	r = munmap(p, pg);
+	emit("mmap.munmap r=%d errno=%d", r, errno);
+	errno = 0;
+	r = mincore(p, pg, &vec);
+	emit("mmap.mincore_gone r=%d errno=%d", r, errno);
+}
+
+static void
+case_ulock(void)
+{
+	extern int __ulock_wait(uint32_t, void *, uint64_t, uint32_t);
+	extern int __ulock_wake(uint32_t, void *, uint64_t);
+	uint32_t v = 0;
+	int r;
+
+	errno = 0;
+	r = __ulock_wake(1, &v, 0);
+	emit("ulock.wake_none r=%d errno=%d", r, errno);
+	errno = 0;
+	r = __ulock_wait(1, &v, 0, 1000);
+	emit("ulock.wait_timeout0 r=%d errno=%d", r, errno);
+	errno = 0;
+	r = __ulock_wait(1, &v, 1, 0);
+	emit("ulock.wait_mismatch r=%d errno=%d", r, errno);
+	errno = 0;
+	r = __ulock_wake(1, &v, 0x100);
+	emit("ulock.wake_all_none r=%d errno=%d", r, errno);
+}
+
+
+static volatile sig_atomic_t g_flag;
+
+static void
+handler_usr1(int sig)
+{
+	(void)sig;
+	g_flag = 1;
+}
+
+static void
+case_pipeflags(void)
+{
+	struct winsize ws;
+	int p[2], r, n, fl;
+	char buf[8];
+
+	case_dir("pipeflags");
+	errno = 0;
+	r = pipe(p);
+	emit("pipe.create r=%d errno=%d", r, errno);
+	if (r != 0) {
+		return;
+	}
+	emit("pipe.getfd rd=%d wr=%d", fcntl(p[0], F_GETFD), fcntl(p[1], F_GETFD));
+	fl = fcntl(p[0], F_GETFL);
+	errno = 0;
+	r = fcntl(p[0], F_SETFL, fl | O_NONBLOCK);
+	emit("pipe.setfl_nonblock r=%d errno=%d", r, errno);
+	errno = 0;
+	r = (int)read(p[0], buf, 1);
+	emit("pipe.read_empty r=%d errno=%d", r, errno);
+	write(p[1], "hello", 5);
+	n = -1;
+	errno = 0;
+	r = ioctl(p[0], FIONREAD, &n);
+	emit("pipe.fionread r=%d n=%d errno=%d", r, n, errno);
+	read(p[0], buf, 2);
+	n = -1;
+	r = ioctl(p[0], FIONREAD, &n);
+	emit("pipe.fionread2 r=%d n=%d errno=%d", r, n, errno);
+	errno = 0;
+	r = ioctl(p[0], TIOCGWINSZ, &ws);
+	emit("pipe.winsize r=%d errno=%d", r, errno);
+	close(p[0]);
+	close(p[1]);
+}
+
+static void
+case_selpoll(void)
+{
+	struct pollfd pfd;
+	struct timeval tv;
+	fd_set rfds;
+	struct kevent kev, out;
+	struct timespec ts0 = { 0, 0 };
+	int p[2], r, kq;
+
+	case_dir("selpoll");
+	pipe(p);
+	write(p[1], "hello", 5);
+
+	errno = 0;
+	r = poll(NULL, 0, 0);
+	emit("selpoll.poll_empty r=%d errno=%d", r, errno);
+	pfd.fd = p[0];
+	pfd.events = POLLIN;
+	pfd.revents = 0;
+	errno = 0;
+	r = poll(&pfd, 1, 0);
+	emit("selpoll.poll_read r=%d revents_in=%d errno=%d", r,
+	    (pfd.revents & POLLIN) != 0, errno);
+	pfd.fd = 9999;
+	pfd.events = POLLIN;
+	pfd.revents = 0;
+	errno = 0;
+	r = poll(&pfd, 1, 0);
+	emit("selpoll.poll_badfd r=%d nval=%d errno=%d", r,
+	    (pfd.revents & POLLNVAL) != 0, errno);
+
+	tv.tv_sec = 0;
+	tv.tv_usec = 0;
+	errno = 0;
+	r = select(0, NULL, NULL, NULL, &tv);
+	emit("selpoll.select_empty r=%d errno=%d", r, errno);
+	FD_ZERO(&rfds);
+	FD_SET(p[0], &rfds);
+	tv.tv_sec = 0;
+	tv.tv_usec = 0;
+	errno = 0;
+	r = select(p[0] + 1, &rfds, NULL, NULL, &tv);
+	emit("selpoll.select_read r=%d isset=%d errno=%d", r,
+	    FD_ISSET(p[0], &rfds) != 0, errno);
+	errno = 0;
+	r = select(-1, NULL, NULL, NULL, &tv);
+	emit("selpoll.select_neg r=%d errno=%d", r, errno);
+
+	kq = kqueue();
+	emit("selpoll.kqueue ok=%d", kq >= 0);
+	EV_SET(&kev, p[0], EVFILT_READ, EV_ADD, 0, 0, NULL);
+	errno = 0;
+	r = kevent(kq, &kev, 1, &out, 1, &ts0);
+	emit("selpoll.kevent r=%d filter_read=%d data5=%d errno=%d", r,
+	    out.filter == EVFILT_READ, out.data == 5, errno);
+	EV_SET(&kev, 9999, EVFILT_READ, EV_ADD, 0, 0, NULL);
+	errno = 0;
+	r = kevent(kq, &kev, 1, &out, 1, &ts0);
+	emit("selpoll.kevent_badfd r=%d error=%d data=%d errno=%d", r,
+	    (out.flags & EV_ERROR) != 0, (int)out.data, errno);
+	close(kq);
+	close(p[0]);
+	close(p[1]);
+}
+
+static void
+case_sigops(void)
+{
+	struct sigaction sa, old;
+	sigset_t ss, pend;
+	int r;
+
+	case_dir("sigops");
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = handler_usr1;
+	sigemptyset(&sa.sa_mask);
+	errno = 0;
+	r = sigaction(SIGUSR1, &sa, &old);
+	emit("sig.action r=%d old_dfl=%d errno=%d", r, old.sa_handler == SIG_DFL, errno);
+	errno = 0;
+	r = sigaction(-1, &sa, &old);
+	emit("sig.action_bad r=%d errno=%d", r, errno);
+	sigemptyset(&ss);
+	sigaddset(&ss, SIGUSR1);
+	r = sigprocmask(SIG_BLOCK, &ss, NULL);
+	sigpending(&pend);
+	emit("sig.block r=%d pending=%d", r, sigismember(&pend, SIGUSR1) == 1);
+	raise(SIGUSR1);
+	emit("sig.raise_blocked flag=%d", g_flag != 0);
+	sigprocmask(SIG_UNBLOCK, &ss, NULL);
+	emit("sig.unblock flag=%d", g_flag != 0);
+	errno = 0;
+	r = kill(getpid(), 0);
+	emit("sig.kill0 r=%d errno=%d", r, errno);
+	errno = 0;
+	r = kill(getpid(), -1);
+	emit("sig.kill_badsig r=%d errno=%d", r, errno);
+	errno = 0;
+	r = kill(0x7ffffff0, 0);
+	emit("sig.kill_nopid r=%d errno=%d", r, errno);
+}
+
+static void
+case_procfd(void)
+{
+	struct vnode_fdinfowithpath vp;
+	struct proc_fdinfo fds[64];
+	uint64_t rbuf[64];
+	int fd, r;
+	size_t plen;
+
+	case_dir("procfd");
+	write_file("f", "hello", 0644);
+	fd = open("f", O_RDONLY);
+	memset(&vp, 0, sizeof(vp));
+	errno = 0;
+	r = proc_pidfdinfo(getpid(), fd, PROC_PIDFDVNODEPATHINFO, &vp, sizeof(vp));
+	plen = strlen(vp.pvip.vip_path);
+	emit("procfd.vnode r_eq_size=%d suffix=%d errno=%d",
+	    r == (int)sizeof(vp),
+	    plen >= 2 && strcmp(vp.pvip.vip_path + plen - 2, "/f") == 0, errno);
+	errno = 0;
+	r = proc_pidfdinfo(getpid(), 9999, PROC_PIDFDVNODEPATHINFO, &vp, sizeof(vp));
+	emit("procfd.badfd r=%d errno=%d", r, errno);
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, fds, sizeof(fds));
+	emit("proc.fds r_gt0=%d mult=%d errno=%d", r > 0,
+	    r > 0 && r % (int)sizeof(struct proc_fdinfo) == 0, errno);
+	memset(rbuf, 0, sizeof(rbuf));
+	errno = 0;
+	r = proc_pid_rusage(getpid(), RUSAGE_INFO_V2, (rusage_info_t *)rbuf);
+	emit("proc.rusage r=%d errno=%d", r, errno);
+	close(fd);
+}
+
+static void
+case_renamex(void)
+{
+	int r;
+
+	case_dir("renamex");
+	write_file("a", "A", 0644);
+	write_file("b", "B", 0644);
+	errno = 0;
+	r = renamex_np("a", "c", 0);
+	emit("renamex.basic r=%d errno=%d", r, errno);
+	errno = 0;
+	r = renamex_np("b", "c", RENAME_EXCL);
+	emit("renamex.excl_exist r=%d errno=%d", r, errno);
+	errno = 0;
+	r = renamex_np("a", "b", 0);
+	emit("renamex.missing r=%d errno=%d", r, errno);
+	errno = 0;
+	r = renamex_np("c", "b", RENAME_SWAP);
+	emit("renamex.swap r=%d errno=%d b_is_a=%d c_is_b=%d", r, errno,
+	    file_eq("b", "A"), file_eq("c", "B"));
+	errno = 0;
+	r = renamex_np("c", "b", 0x4000);
+	emit("renamex.badflag r=%d errno=%d", r, errno);
+}
+
+static void
+case_iopolicy(void)
+{
+	int r, v;
+
+	errno = 0;
+	v = getiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD);
+	emit("iop.get_disk_thread v=%d errno=%d", v, errno);
+	errno = 0;
+	r = setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_THROTTLE);
+	emit("iop.set_throttle r=%d errno=%d", r, errno);
+	v = getiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD);
+	emit("iop.get2 v=%d", v);
+	setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_DEFAULT);
+	errno = 0;
+	r = setiopolicy_np(999, 0, 0);
+	emit("iop.set_badtype r=%d errno=%d", r, errno);
+	errno = 0;
+	v = getiopolicy_np(IOPOL_TYPE_DISK, 999);
+	emit("iop.get_badscope v=%d errno=%d", v, errno);
+	errno = 0;
+	r = setiopolicy_np(IOPOL_TYPE_VFS_ATIME_UPDATES, IOPOL_SCOPE_PROCESS, 12345);
+	emit("iop.set_badpolicy r=%d errno=%d", r, errno);
+}
+
+static void
+case_times(void)
+{
+	struct timespec ts1, ts2, res, z;
+	struct timeval tv;
+	mach_timebase_info_data_t tb;
+	int r;
+
+	memset(&ts1, 0, sizeof(ts1));
+	memset(&ts2, 0, sizeof(ts2));
+	errno = 0;
+	r = clock_gettime(CLOCK_MONOTONIC, &ts1);
+	r |= clock_gettime(CLOCK_MONOTONIC, &ts2);
+	emit("times.monotonic r=%d ns_ok=%d inc=%d", r,
+	    ts1.tv_nsec < 1000000000 && ts2.tv_nsec < 1000000000,
+	    ts2.tv_sec > ts1.tv_sec ||
+	    (ts2.tv_sec == ts1.tv_sec && ts2.tv_nsec >= ts1.tv_nsec));
+	errno = 0;
+	r = clock_gettime(CLOCK_REALTIME, &ts1);
+	emit("times.realtime r=%d ns_ok=%d", r, ts1.tv_nsec < 1000000000);
+	errno = 0;
+	r = clock_gettime(CLOCK_UPTIME_RAW, &ts1);
+	emit("times.uptime r=%d ns_ok=%d", r, ts1.tv_nsec < 1000000000);
+	errno = 0;
+	r = clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts1);
+	emit("times.cpu r=%d ns_ok=%d", r, ts1.tv_nsec < 1000000000);
+	errno = 0;
+	r = clock_gettime(-1, &ts1);
+	emit("times.bad r=%d errno=%d", r, errno);
+	errno = 0;
+	r = clock_getres(CLOCK_MONOTONIC, &res);
+	emit("times.res r=%d ok=%d errno=%d", r,
+	    res.tv_sec == 0 && res.tv_nsec > 0 && res.tv_nsec <= 1000000000, errno);
+	errno = 0;
+	r = gettimeofday(&tv, NULL);
+	emit("times.gettimeofday r=%d us_ok=%d errno=%d", r,
+	    tv.tv_usec >= 0 && tv.tv_usec < 1000000, errno);
+	z.tv_sec = 0;
+	z.tv_nsec = 0;
+	errno = 0;
+	r = nanosleep(&z, NULL);
+	emit("times.nanosleep0 r=%d errno=%d", r, errno);
+	emit("times.mach_abs_gt0=%d", mach_absolute_time() > 0);
+	r = mach_timebase_info(&tb);
+	emit("times.timebase kr=%d ok=%d", r, tb.numer > 0 && tb.denom > 0);
+	emit("times.wait_until=%d", mach_wait_until(mach_absolute_time()));
+}
+
+static void
+case_spawnp(void)
+{
+	posix_spawnattr_t at;
+	pid_t pid;
+	char exe[PATH_MAX], dir[PATH_MAX], pathenv[PATH_MAX + 8], *slash, *cmd;
+	char *argv[3], *envp[2];
+	uint32_t sz = sizeof(exe);
+	sigset_t ss;
+	int r, st;
+
+	case_dir("spawnp");
+	if (_NSGetExecutablePath(exe, &sz) != 0) {
+		emit("spawnp noexe");
+		return;
+	}
+	strlcpy(dir, exe, sizeof(dir));
+	slash = strrchr(dir, '/');
+	if (slash != NULL) {
+		*slash = '\0';
+	}
+	cmd = slash != NULL ? slash + 1 : exe;
+	posix_spawnattr_init(&at);
+	posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGMASK);
+	sigemptyset(&ss);
+	sigaddset(&ss, SIGUSR1);
+	posix_spawnattr_setsigmask(&at, &ss);
+	snprintf(pathenv, sizeof(pathenv), "PATH=%s", dir);
+	setenv("PATH", dir, 1);
+	envp[0] = pathenv;
+	envp[1] = NULL;
+	argv[0] = (char *)"C175-probe";
+	argv[1] = "--child-sigmask";
+	argv[2] = NULL;
+	errno = 0;
+	r = posix_spawnp(&pid, cmd, NULL, &at, argv, envp);
+	emit("spawnp.call r=%d errno=%d", r, errno);
+	if (r == 0) {
+		waitpid(pid, &st, 0);
+		emit("spawnp.child exit=%d", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+	}
+	posix_spawnattr_destroy(&at);
+	errno = 0;
+	r = posix_spawnp(&pid, "C175nosuchcmd", NULL, NULL, argv, envp);
+	emit("spawnp.missing r=%d errno=%d", r, errno);
+}
+
+static void
+case_csm(void)
+{
+	extern int proc_set_csm(unsigned int);
+	extern int proc_setthread_csm(unsigned int);
+	extern int proc_set_no_smt(void);
+	extern int proc_setthread_no_smt(void);
+	unsigned int v[7] = { 0, 1, 2, 3, 7, 8, 0xffffffffu };
+	size_t i;
+	int r;
+
+	case_dir("csm");
+	for (i = 0; i < 7; i++) {
+		errno = 0;
+		r = proc_set_csm(v[i]);
+		emit("csm.proc v=%u r=%d errno=%d", v[i], r, errno);
+		errno = 0;
+		r = proc_setthread_csm(v[i]);
+		emit("csm.thread v=%u r=%d errno=%d", v[i], r, errno);
+	}
+	errno = 0;
+	r = proc_set_no_smt();
+	emit("csm.proc_no_smt r=%d errno=%d", r, errno);
+	errno = 0;
+	r = proc_setthread_no_smt();
+	emit("csm.thread_no_smt r=%d errno=%d", r, errno);
+}
+
+static void
+case_getattrlistbulk(void)
+{
+	struct attrlist al;
+	char buf[4096];
+	int fd, n, total = 0, calls = 0, last = -1, err = 0;
+
+	case_dir("galb");
+	mkdir("d", 0700);
+	write_file("d/a", "a", 0644);
+	write_file("d/b", "bb", 0644);
+	write_file("d/c", "ccc", 0644);
+	memset(&al, 0, sizeof(al));
+	al.bitmapcount = ATTR_BIT_MAP_COUNT;
+	al.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_OBJTYPE;
+
+	fd = open("d", O_RDONLY);
+	errno = 0;
+	while ((n = getattrlistbulk(fd, &al, buf, sizeof(buf), 0)) > 0) {
+		total += n;
+		calls++;
+		last = n;
+		if (calls > 8) {
+			break;
+		}
+	}
+	if (n < 0) {
+		err = errno;
+	}
+	emit("galb.read calls=%d total=%d last=%d final=%d errno=%d",
+	    calls, total, last, n, err);
+	close(fd);
+
+	fd = open("d", O_RDONLY);
+	errno = 0;
+	n = getattrlistbulk(fd, &al, buf, 4, 0);
+	emit("galb.small n=%d errno=%d", n, errno);
+	close(fd);
+
+	fd = open("d/a", O_RDONLY);
+	errno = 0;
+	n = getattrlistbulk(fd, &al, buf, sizeof(buf), 0);
+	emit("galb.file n=%d errno=%d", n, errno);
+	close(fd);
+
+	errno = 0;
+	n = getattrlistbulk(-1, &al, buf, sizeof(buf), 0);
+	emit("galb.badfd n=%d errno=%d", n, errno);
+}
+
+static void
+case_copyfile(void)
+{
+	int (*cp)(const char *, const char *, void *, uint32_t);
+	int (*fc)(int, int, void *, uint32_t);
+	void *(*sa)(void);
+	int (*sf)(void *);
+	struct stat ss, ds;
+	int r, sfd, dfd, mode_eq = 0;
+	void *st;
+
+	case_dir("copyfile");
+	cp = (int (*)(const char *, const char *, void *, uint32_t))sym("copyfile");
+	fc = (int (*)(int, int, void *, uint32_t))sym("fcopyfile");
+	sa = (void *(*)(void))sym("copyfile_state_alloc");
+	sf = (int (*)(void *))sym("copyfile_state_free");
+	if (cp == NULL) {
+		emit("copyfile missing");
+		return;
+	}
+	write_file("src", "hello", 0640);
+
+	errno = 0;
+	r = cp("src", "dst", NULL, COPYFILE_ALL);
+	stat("src", &ss);
+	stat("dst", &ds);
+	mode_eq = (ss.st_mode & 07777) == (ds.st_mode & 07777);
+	emit("copyfile.all r=%d errno=%d content=%d mode_eq=%d",
+	    r, errno, file_eq("dst", "hello"), mode_eq);
+
+	errno = 0;
+	r = cp("src", "dst", NULL, COPYFILE_EXCL);
+	emit("copyfile.excl r=%d errno=%d", r, errno);
+
+	errno = 0;
+	r = cp("missing", "dst2", NULL, COPYFILE_ALL);
+	emit("copyfile.missing r=%d errno=%d", r, errno);
+
+	errno = 0;
+	r = cp("src", "dst2", NULL, COPYFILE_DATA);
+	emit("copyfile.data r=%d errno=%d content=%d",
+	    r, errno, file_eq("dst2", "hello"));
+
+	if (fc != NULL && sa != NULL && sf != NULL) {
+		sfd = open("src", O_RDONLY);
+		dfd = open("dst3", O_CREAT | O_TRUNC | O_WRONLY, 0644);
+		st = sa();
+		errno = 0;
+		r = fc(sfd, dfd, st, COPYFILE_DATA);
+		emit("copyfile.fcopy r=%d errno=%d content=%d",
+		    r, errno, file_eq("dst3", "hello"));
+		sf(st);
+		close(sfd);
+		close(dfd);
+	} else {
+		emit("copyfile.fcopy missing");
+	}
+}
+
+static void
+case_clonefile(void)
+{
+	int (*cf)(const char *, const char *, uint32_t);
+	int (*cfa)(int, const char *, int, const char *, uint32_t);
+	int (*fcfa)(int, int, const char *, uint32_t);
+	struct stat ss, ds;
+	int r, fd, mode_eq = 0;
+
+	case_dir("clonefile");
+	cf = (int (*)(const char *, const char *, uint32_t))sym("clonefile");
+	cfa = (int (*)(int, const char *, int, const char *, uint32_t))sym("clonefileat");
+	fcfa = (int (*)(int, int, const char *, uint32_t))sym("fclonefileat");
+	if (cf == NULL) {
+		emit("clonefile missing");
+		return;
+	}
+	write_file("src", "hello", 0640);
+
+	errno = 0;
+	r = cf("src", "dst", 0);
+	stat("src", &ss);
+	stat("dst", &ds);
+	mode_eq = (ss.st_mode & 07777) == (ds.st_mode & 07777);
+	emit("clonefile.basic r=%d errno=%d content=%d mode_eq=%d",
+	    r, errno, file_eq("dst", "hello"), mode_eq);
+
+	errno = 0;
+	r = cf("src", "dst", 0);
+	emit("clonefile.exist r=%d errno=%d", r, errno);
+
+	errno = 0;
+	r = cf("missing", "dst2", 0);
+	emit("clonefile.missing r=%d errno=%d", r, errno);
+
+	errno = 0;
+	r = cf("src", "dst3", 0x40000000);
+	emit("clonefile.badflag r=%d errno=%d", r, errno);
+
+	if (cfa != NULL) {
+		errno = 0;
+		r = cfa(AT_FDCWD, "src", AT_FDCWD, "dst4", 0);
+		emit("clonefileat.basic r=%d errno=%d content=%d",
+		    r, errno, file_eq("dst4", "hello"));
+	} else {
+		emit("clonefileat missing");
+	}
+
+	if (fcfa != NULL) {
+		fd = open("src", O_RDONLY);
+		errno = 0;
+		r = fcfa(fd, AT_FDCWD, "dst5", 0);
+		emit("fclonefileat.basic r=%d errno=%d content=%d",
+		    r, errno, file_eq("dst5", "hello"));
+		close(fd);
+	} else {
+		emit("fclonefileat missing");
+	}
+}
+
+static void
+case_spawnattrs(void)
+{
+	posix_spawnattr_t at;
+	short fl = -1;
+	pid_t pg = -1;
+	sigset_t ss, gs;
+	int r;
+	int (*lt)(void *, uint64_t);
+	int (*cb)(void *, uint64_t);
+	int (*sap)(void *, size_t, void *, void *, size_t *);
+	int (*gap)(void *, size_t, void *, void *, size_t *);
+	cpu_type_t pref[2] = { CPU_TYPE_ARM64, CPU_TYPE_X86_64 };
+	cpu_type_t got[2] = { 0, 0 };
+	cpu_subtype_t prefsub[2] = { 0, 3 };
+	cpu_subtype_t gotsub[2] = { 0, 0 };
+	size_t count, gotcount = 0;
+
+	case_dir("spawnattrs");
+	r = posix_spawnattr_init(&at);
+	emit("spawnattr.init r=%d", r);
+	r = posix_spawnattr_getflags(&at, &fl);
+	emit("spawnattr.getflags0 r=%d fl=%d", r, fl);
+	r = posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK);
+	emit("spawnattr.setflags r=%d", r);
+	r = posix_spawnattr_getflags(&at, &fl);
+	emit("spawnattr.getflags1 r=%d eq=%d", r,
+	    fl == (POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK));
+	r = posix_spawnattr_setpgroup(&at, 4321);
+	r |= posix_spawnattr_getpgroup(&at, &pg);
+	emit("spawnattr.pgroup r=%d eq=%d", r, pg == 4321);
+	sigemptyset(&ss);
+	sigaddset(&ss, SIGUSR1);
+	r = posix_spawnattr_setsigmask(&at, &ss);
+	r |= posix_spawnattr_getsigmask(&at, &gs);
+	emit("spawnattr.sigmask r=%d eq=%d", r, sigismember(&gs, SIGUSR1));
+	sigemptyset(&ss);
+	sigaddset(&ss, SIGUSR2);
+	r = posix_spawnattr_setsigdefault(&at, &ss);
+	r |= posix_spawnattr_getsigdefault(&at, &gs);
+	emit("spawnattr.sigdefault r=%d eq=%d", r, sigismember(&gs, SIGUSR2));
+
+	lt = (int (*)(void *, uint64_t))sym("posix_spawnattr_set_launch_type_np");
+	cb = (int (*)(void *, uint64_t))sym("posix_spawnattr_set_crash_behavior_np");
+	sap = (int (*)(void *, size_t, void *, void *, size_t *))sym("posix_spawnattr_setarchpref_np");
+	gap = (int (*)(void *, size_t, void *, void *, size_t *))sym("posix_spawnattr_getarchpref_np");
+	if (lt != NULL) {
+		uint64_t vals[4] = { 0, 1, 2, 0xffffffffULL };
+		size_t i;
+
+		errno = 0;
+		r = lt(NULL, 0);
+		emit("spawnattr.launch_null r=%d errno=%d", r, errno);
+		for (i = 0; i < 4; i++) {
+			posix_spawnattr_t a2;
+
+			posix_spawnattr_init(&a2);
+			r = lt(&a2, vals[i]);
+			emit("spawnattr.launch_v=%llu r=%d",
+			    (unsigned long long)vals[i], r);
+			posix_spawnattr_destroy(&a2);
+		}
+	} else {
+		emit("spawnattr.launch missing");
+	}
+	if (cb != NULL) {
+		uint64_t vals[4] = { 0, 1, 2, 0xffffffffULL };
+		size_t i;
+
+		errno = 0;
+		r = cb(NULL, 0);
+		emit("spawnattr.crash_null r=%d errno=%d", r, errno);
+		for (i = 0; i < 4; i++) {
+			posix_spawnattr_t a2;
+
+			posix_spawnattr_init(&a2);
+			r = cb(&a2, vals[i]);
+			emit("spawnattr.crash_v=%llu r=%d",
+			    (unsigned long long)vals[i], r);
+			posix_spawnattr_destroy(&a2);
+		}
+	} else {
+		emit("spawnattr.crash missing");
+	}
+	if (sap != NULL && gap != NULL) {
+		count = 2;
+		r = sap(&at, 2, pref, prefsub, &count);
+		emit("spawnattr.setarchpref r=%d count=%zu", r, count);
+		count = 2;
+		r = gap(&at, 2, got, gotsub, &gotcount);
+		emit("spawnattr.getarchpref r=%d count=%zu eq=%d", r, gotcount,
+		    gotcount == 2 && got[0] == pref[0] && got[1] == pref[1] &&
+		    gotsub[0] == prefsub[0] && gotsub[1] == prefsub[1]);
+		count = 0;
+		r = sap(&at, 0, pref, prefsub, &count);
+		emit("spawnattr.setarchpref0 r=%d count=%zu", r, count);
+		count = 0;
+		r = gap(&at, 0, got, gotsub, &gotcount);
+		emit("spawnattr.getarchpref0 r=%d count=%zu", r, gotcount);
+		pref[0] = (cpu_type_t)0x1234;
+		count = 1;
+		r = sap(&at, 1, pref, prefsub, &count);
+		emit("spawnattr.setarchpref_bad r=%d count=%zu", r, count);
+	} else {
+		emit("spawnattr.archpref missing");
+	}
+
+	posix_spawnattr_destroy(&at);
+	errno = 0;
+	r = posix_spawnattr_getflags(&at, &fl);
+	emit("spawnattr.destroyed r=%d errno=%d", r, errno);
+	errno = 0;
+	r = posix_spawnattr_setflags(NULL, 0);
+	emit("spawnattr.null_setflags r=%d errno=%d", r, errno);
+}
+
+static void
+case_spawnapply(void)
+{
+	posix_spawnattr_t at;
+	char exe[PATH_MAX];
+	uint32_t sz = sizeof(exe);
+	char *argv[3];
+	pid_t pid;
+	int st, r;
+
+	case_dir("spawnapply");
+	if (_NSGetExecutablePath(exe, &sz) != 0) {
+		emit("spawnapply noexe");
+		return;
+	}
+	posix_spawnattr_init(&at);
+	posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP);
+	posix_spawnattr_setpgroup(&at, 0);
+	argv[0] = exe;
+	argv[1] = "--child-pgid";
+	argv[2] = NULL;
+	errno = 0;
+	r = posix_spawn(&pid, exe, NULL, &at, argv, environ);
+	emit("spawnapply.pgid r=%d errno=%d", r, errno);
+	if (r == 0) {
+		waitpid(pid, &st, 0);
+		emit("spawnapply.pgid child_exit=%d", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+	}
+	posix_spawnattr_destroy(&at);
+}
+
+/* ---------------- C175: next ranked host-pinnable slice ---------------- */
+
+static int
+spawn_wait(const char *exe, posix_spawn_file_actions_t *fa,
+    posix_spawnattr_t *at, char *const argv[], int *exitcode)
+{
+	pid_t pid;
+	int st, r;
+
+	*exitcode = -99;
+	fflush(g_out);
+	errno = 0;
+	r = posix_spawn(&pid, exe, fa, at, argv, environ);
+	if (r != 0) {
+		return r;
+	}
+	if (waitpid(pid, &st, 0) != pid) {
+		return -1;
+	}
+	*exitcode = WIFEXITED(st) ? WEXITSTATUS(st) : -WTERMSIG(st);
+	return 0;
+}
+
+static int
+read_first_line(const char *path, char *buf, size_t bufsz)
+{
+	int fd;
+	ssize_t n;
+
+	fd = open(path, O_RDONLY);
+	if (fd < 0) {
+		return -1;
+	}
+	n = read(fd, buf, bufsz - 1);
+	close(fd);
+	if (n <= 0) {
+		return -1;
+	}
+	buf[n] = '\0';
+	return 0;
+}
+
+static void
+case_spawnfa2(void)
+{
+	posix_spawn_file_actions_t fa;
+	char exe[PATH_MAX], num[16], num2[16], buf[256];
+	uint32_t sz = sizeof(exe);
+	char *argv[5];
+	int r, fd, exitcode, ok;
+
+	case_dir("spawnfa2");
+	mkdir("sub", 0700);
+	if (_NSGetExecutablePath(exe, &sz) != 0) {
+		emit("spawnfa2 noexe");
+		return;
+	}
+	argv[0] = exe;
+	argv[1] = (char *)"--child-report";
+	argv[2] = NULL;
+
+	posix_spawn_file_actions_init(&fa);
+	CALL_EMIT("spawnfa2.close_neg", posix_spawn_file_actions_addclose(&fa, -1));
+	CALL_EMIT("spawnfa2.dup2_neg", posix_spawn_file_actions_adddup2(&fa, 0, -1));
+	CALL_EMIT("spawnfa2.open_neg", posix_spawn_file_actions_addopen(&fa, -1, "x", O_RDONLY, 0));
+	CALL_EMIT("spawnfa2.chdir_null", posix_spawn_file_actions_addchdir_np(&fa, NULL));
+	posix_spawn_file_actions_destroy(&fa);
+	CALL_EMIT("spawnfa2.after_destroy", posix_spawn_file_actions_addclose(&fa, 1));
+
+	write_file("data", "xyz", 0644);
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 3, "data", O_RDONLY, 0);
+	posix_spawn_file_actions_adddup2(&fa, 3, 4);
+	posix_spawn_file_actions_addclose(&fa, 3);
+	posix_spawn_file_actions_addopen(&fa, 1, "out", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	snprintf(num, sizeof(num), "4");
+	snprintf(num2, sizeof(num2), "3");
+	argv[1] = (char *)"--child-fd";
+	argv[2] = num;
+	argv[3] = num2;
+	argv[4] = NULL;
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("spawnfa2.order r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+	ok = 0;
+	if (read_first_line("out", buf, sizeof(buf)) == 0) {
+		ok = strstr(buf, "fd4_open=1 fd3_open=0") != NULL;
+	}
+	emit("spawnfa2.order_report ok=%d", ok);
+	argv[1] = (char *)"--child-report";
+	argv[2] = NULL;
+	argv[3] = NULL;
+	argv[4] = NULL;
+
+	fd = open("sub", O_RDONLY);
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 1, "out2", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	errno = 0;
+	r = posix_spawn_file_actions_addfchdir_np(&fa, fd);
+	emit("spawnfa2.fchdir_ok r=%d errno=%d", r, errno);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("spawnfa2.fchdir r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+	if (read_first_line("out2", buf, sizeof(buf)) == 0) {
+		emit("spawnfa2.fchdir_report %s", buf);
+	} else {
+		emit("spawnfa2.fchdir_report missing");
+	}
+	close(fd);
+
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addchdir_np(&fa, "nodir");
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("spawnfa2.chdir_missing r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 1, "nodir/out", O_CREAT | O_WRONLY, 0644);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("spawnfa2.open_missing r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+
+	write_file("idata", "i", 0644);
+	fd = open("idata", O_RDONLY);
+	fcntl(fd, F_SETFD, FD_CLOEXEC);
+	snprintf(num, sizeof(num), "%d", fd);
+	argv[1] = (char *)"--child-fd";
+	argv[2] = num;
+	argv[3] = (char *)"0";
+	argv[4] = NULL;
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 1, "out3", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("spawnfa2.cloexec r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+	ok = 0;
+	if (read_first_line("out3", buf, sizeof(buf)) == 0) {
+		ok = strstr(buf, "_open=0") != NULL;
+	}
+	emit("spawnfa2.cloexec_report closed=%d", ok);
+
+	posix_spawn_file_actions_init(&fa);
+	errno = 0;
+	r = posix_spawn_file_actions_addinherit_np(&fa, fd);
+	emit("spawnfa2.inherit_ok r=%d errno=%d", r, errno);
+	posix_spawn_file_actions_addopen(&fa, 1, "out4", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("spawnfa2.inherit r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+	ok = 0;
+	if (read_first_line("out4", buf, sizeof(buf)) == 0) {
+		ok = strstr(buf, "_open=1") != NULL;
+	}
+	emit("spawnfa2.inherit_report open=%d", ok);
+	close(fd);
+
+	argv[1] = (char *)"--child-report";
+	argv[2] = NULL;
+	argv[3] = NULL;
+	argv[4] = NULL;
+	posix_spawn_file_actions_init(&fa);
+	CALL_EMIT("spawnfa2.dup2_same", posix_spawn_file_actions_adddup2(&fa, 1, 1));
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("spawnfa2.dup2_same_spawn r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addclose(&fa, 0);
+	posix_spawn_file_actions_addclose(&fa, 0);
+	posix_spawn_file_actions_addopen(&fa, 1, "out5", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("spawnfa2.double_close r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+	ok = 0;
+	if (read_first_line("out5", buf, sizeof(buf)) == 0) {
+		ok = strstr(buf, "stdin_closed=1") != NULL;
+	}
+	emit("spawnfa2.double_close_report closed=%d", ok);
+}
+
+static void
+case_spawnattr3(void)
+{
+	posix_spawnattr_t at;
+	char exe[PATH_MAX], *argv[3];
+	uint32_t sz = sizeof(exe);
+	short fl = -1;
+	pid_t pg = -1;
+	sigset_t ss, gs, oldmask;
+	struct sigaction sa, old1, old2;
+	int r, exitcode;
+
+	case_dir("spawnattr3");
+	if (_NSGetExecutablePath(exe, &sz) != 0) {
+		emit("spawnattr3 noexe");
+		return;
+	}
+	argv[0] = exe;
+	argv[1] = (char *)"--child-maskcheck";
+	argv[2] = NULL;
+
+	posix_spawnattr_init(&at);
+	errno = 0;
+	r = posix_spawnattr_getpgroup(&at, &pg);
+	emit("spawnattr3.pgroup0 r=%d v=%d errno=%d", r, pg, errno);
+	sigfillset(&gs);
+	r = posix_spawnattr_getsigmask(&at, &gs);
+	emit("spawnattr3.sigmask0 r=%d empty=%d", r, !sigismember(&gs, SIGUSR1));
+	sigfillset(&gs);
+	r = posix_spawnattr_getsigdefault(&at, &gs);
+	emit("spawnattr3.sigdefault0 r=%d empty=%d", r, !sigismember(&gs, SIGUSR1));
+	CALL_EMIT("spawnattr3.setflags_all", posix_spawnattr_setflags(&at, (short)0xffff));
+	r = posix_spawnattr_getflags(&at, &fl);
+	emit("spawnattr3.getflags_all r=%d eq=%d", r, fl == (short)0xffff);
+	posix_spawnattr_destroy(&at);
+
+	posix_spawnattr_init(&at);
+	posix_spawnattr_setflags(&at, (short)0x4000);
+	r = spawn_wait(exe, NULL, &at, argv, &exitcode);
+	emit("spawnattr3.badflags_spawn r=%d exit=%d", r, exitcode);
+	posix_spawnattr_destroy(&at);
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = SIG_IGN;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGUSR1, &sa, &old1);
+	sigaction(SIGUSR2, &sa, &old2);
+	sigemptyset(&ss);
+	sigaddset(&ss, SIGUSR2);
+	sigprocmask(SIG_BLOCK, &ss, &oldmask);
+
+	posix_spawnattr_init(&at);
+	posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGMASK |
+	    POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETPGROUP);
+	sigemptyset(&ss);
+	sigaddset(&ss, SIGUSR1);
+	posix_spawnattr_setsigmask(&at, &ss);
+	sigemptyset(&ss);
+	sigaddset(&ss, SIGUSR1);
+	posix_spawnattr_setsigdefault(&at, &ss);
+	posix_spawnattr_setpgroup(&at, 0);
+	r = spawn_wait(exe, NULL, &at, argv, &exitcode);
+	emit("spawnattr3.combo r=%d exit=%d", r, exitcode);
+	posix_spawnattr_destroy(&at);
+
+	posix_spawnattr_init(&at);
+	posix_spawnattr_setflags(&at, 0);
+	r = spawn_wait(exe, NULL, &at, argv, &exitcode);
+	emit("spawnattr3.nomask r=%d exit=%d", r, exitcode);
+	posix_spawnattr_destroy(&at);
+
+	posix_spawnattr_init(&at);
+	posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP);
+	posix_spawnattr_setpgroup(&at, -1);
+	r = spawn_wait(exe, NULL, &at, argv, &exitcode);
+	emit("spawnattr3.pgroup_neg r=%d exit=%d", r, exitcode);
+	posix_spawnattr_destroy(&at);
+
+	sigprocmask(SIG_SETMASK, &oldmask, NULL);
+	sigaction(SIGUSR1, &old1, NULL);
+	sigaction(SIGUSR2, &old2, NULL);
+
+	{
+		pid_t pid = 0;
+		int rr;
+
+		errno = 0;
+		rr = posix_spawn(&pid, "C175nosuch", NULL, NULL, argv, environ);
+		emit("spawnattr3.missing r=%d pid0=%d errno=%d", rr, pid == 0, errno);
+	}
+	sigemptyset(&ss);
+	CALL_EMIT("spawnattr3.getflags_null", posix_spawnattr_getflags(NULL, &fl));
+	CALL_EMIT("spawnattr3.getpgroup_null", posix_spawnattr_getpgroup(NULL, &pg));
+	CALL_EMIT("spawnattr3.setpgroup_null", posix_spawnattr_setpgroup(NULL, 0));
+	CALL_EMIT("spawnattr3.setsigmask_null", posix_spawnattr_setsigmask(NULL, &ss));
+	CALL_EMIT("spawnattr3.getsigmask_null", posix_spawnattr_getsigmask(NULL, &ss));
+	CALL_EMIT("spawnattr3.addclose_null", posix_spawn_file_actions_addclose(NULL, 0));
+}
+
+static void
+case_procinfo2(void)
+{
+	struct proc_taskallinfo tai;
+	struct proc_bsdshortinfo bsi;
+	struct proc_vnodepathinfo vpi;
+	struct proc_archinfo pai;
+	struct proc_workqueueinfo wqi;
+	struct proc_regioninfo pri;
+	struct proc_threadinfo pti;
+	struct proc_bsdinfo bi;
+	uint32_t threads[64];
+	char pathbuf[4 * MAXPATHLEN];
+	int r, n, suffix;
+
+	case_dir("procinfo2");
+	memset(&tai, 0, sizeof(tai));
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDTASKALLINFO, 0, &tai, sizeof(tai));
+	emit("proc2.taskall r_eq_size=%d pid_eq=%d rss_gt0=%d errno=%d",
+	    r == (int)sizeof(tai), tai.pbsd.pbi_pid == (uint32_t)getpid(),
+	    tai.ptinfo.pti_resident_size > 0, errno);
+	memset(&bsi, 0, sizeof(bsi));
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDT_SHORTBSDINFO, 0, &bsi, sizeof(bsi));
+	emit("proc2.shortbsd r_eq_size=%d ppid_gt0=%d errno=%d",
+	    r == (int)sizeof(bsi), bsi.pbsi_ppid > 0, errno);
+	memset(&vpi, 0, sizeof(vpi));
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDVNODEPATHINFO, 0, &vpi, sizeof(vpi));
+	n = (int)strlen(vpi.pvi_cdir.vip_path);
+	suffix = n >= 9 && strcmp(vpi.pvi_cdir.vip_path + n - 9, "procinfo2") == 0;
+	emit("proc2.vnode r_eq_size=%d cwd_suffix=%d errno=%d",
+	    r == (int)sizeof(vpi), suffix, errno);
+	memset(&pai, 0, sizeof(pai));
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDARCHINFO, 0, &pai, sizeof(pai));
+	emit("proc2.arch r_eq_size=%d arm64=%d errno=%d",
+	    r == (int)sizeof(pai), pai.p_cputype == CPU_TYPE_ARM64, errno);
+	memset(&wqi, 0, sizeof(wqi));
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDWORKQUEUEINFO, 0, &wqi, sizeof(wqi));
+	emit("proc2.wq r_eq_size=%d errno=%d", r == (int)sizeof(wqi), errno);
+	memset(&pri, 0, sizeof(pri));
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDREGIONINFO,
+	    (uint64_t)(uintptr_t)&tai, &pri, sizeof(pri));
+	emit("proc2.region r_eq_size=%d prot_ne0=%d share_le4=%d errno=%d",
+	    r == (int)sizeof(pri), pri.pri_protection != 0,
+	    pri.pri_share_mode <= 4, errno);
+	memset(threads, 0, sizeof(threads));
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDLISTTHREADS, 0, threads, sizeof(threads));
+	emit("proc2.threads r_gt0=%d mult4=%d errno=%d",
+	    r > 0, r > 0 && r % 4 == 0, errno);
+	if (r >= 4) {
+		memset(&pti, 0, sizeof(pti));
+		errno = 0;
+		r = proc_pidinfo(getpid(), PROC_PIDTHREADINFO, threads[0],
+		    &pti, sizeof(pti));
+		emit("proc2.thread r_eq_size=%d state_le4=%d maxpri_gt0=%d errno=%d",
+		    r == (int)sizeof(pti),
+		    pti.pth_run_state >= 0 && pti.pth_run_state <= 4,
+		    pti.pth_maxpriority > 0, errno);
+	}
+	memset(pathbuf, 0, sizeof(pathbuf));
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDPATHINFO, 0, pathbuf, sizeof(pathbuf));
+	n = (int)strlen(pathbuf);
+	emit("proc2.path r0=%d slash=%d errno=%d",
+	    r == 0, n > 0 && strchr(pathbuf, '/') != NULL, errno);
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, NULL, 0);
+	emit("proc2.listfds_query r_gt0=%d mult=%d errno=%d",
+	    r > 0, r > 0 && r % (int)sizeof(struct proc_fdinfo) == 0, errno);
+	memset(&bi, 0, sizeof(bi));
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDTBSDINFO, 0, &bi, sizeof(bi) - 1);
+	emit("proc2.short r=%d errno=%d", r, errno);
+	memset(&bi, 0, sizeof(bi));
+	errno = 0;
+	r = proc_pidinfo(0, PROC_PIDTBSDINFO, 0, &bi, sizeof(bi));
+	emit("proc2.pid0 r_eq_size=%d pid=%d errno=%d",
+	    r == (int)sizeof(bi), (int)bi.pbi_pid, errno);
+	memset(&bi, 0, sizeof(bi));
+	errno = 0;
+	r = proc_pidinfo(getpid(), 0x1234, 0, &bi, sizeof(bi));
+	emit("proc2.badflavor r=%d errno=%d", r, errno);
+	memset(&bi, 0, sizeof(bi));
+	errno = 0;
+	r = proc_pidinfo(0x7ffffff0, PROC_PIDTBSDINFO, 0, &bi, sizeof(bi));
+	emit("proc2.nopid r=%d errno=%d", r, errno);
+}
+
+static void
+case_fdinfo2(void)
+{
+	struct vnode_fdinfo vi;
+	struct vnode_fdinfowithpath vp;
+	struct pipe_fdinfo pi;
+	struct socket_fdinfo si;
+	struct kqueue_fdinfo ki;
+	struct proc_fileportinfo fpi[16];
+	int fd, pfd[2], sfd[2], kq, r;
+
+	case_dir("fdinfo2");
+	write_file("f", "hello", 0644);
+	fd = open("f", O_RDONLY);
+	memset(&vi, 0, sizeof(vi));
+	errno = 0;
+	r = proc_pidfdinfo(getpid(), fd, PROC_PIDFDVNODEINFO, &vi, sizeof(vi));
+	emit("fdinfo2.vnode r_eq_size=%d rdonly=%d errno=%d",
+	    r == (int)sizeof(vi), (vi.pfi.fi_openflags & O_ACCMODE) == O_RDONLY, errno);
+	memset(&vp, 0, sizeof(vp));
+	errno = 0;
+	r = proc_pidfdinfo(getpid(), fd, PROC_PIDFDVNODEPATHINFO, &vp, sizeof(vp) - 1);
+	emit("fdinfo2.short r=%d errno=%d", r, errno);
+	errno = 0;
+	r = proc_pidfdinfo(getpid(), fd, 999, &vi, sizeof(vi));
+	emit("fdinfo2.badflavor r=%d errno=%d", r, errno);
+	memset(&si, 0, sizeof(si));
+	errno = 0;
+	r = proc_pidfdinfo(getpid(), fd, PROC_PIDFDSOCKETINFO, &si, sizeof(si));
+	emit("fdinfo2.wrongflavor r=%d errno=%d", r, errno);
+	close(fd);
+	errno = 0;
+	r = proc_pidfdinfo(getpid(), fd, PROC_PIDFDVNODEINFO, &vi, sizeof(vi));
+	emit("fdinfo2.closed r=%d errno=%d", r, errno);
+	pipe(pfd);
+	memset(&pi, 0, sizeof(pi));
+	errno = 0;
+	r = proc_pidfdinfo(getpid(), pfd[0], PROC_PIDFDPIPEINFO, &pi, sizeof(pi));
+	emit("fdinfo2.pipe r_eq_size=%d handle_ne0=%d peer_ne0=%d errno=%d",
+	    r == (int)sizeof(pi), pi.pipeinfo.pipe_handle != 0,
+	    pi.pipeinfo.pipe_peerhandle != 0, errno);
+	socketpair(AF_UNIX, SOCK_STREAM, 0, sfd);
+	memset(&si, 0, sizeof(si));
+	errno = 0;
+	r = proc_pidfdinfo(getpid(), sfd[0], PROC_PIDFDSOCKETINFO, &si, sizeof(si));
+	emit("fdinfo2.socket r_eq_size=%d unix=%d stream=%d errno=%d",
+	    r == (int)sizeof(si), si.psi.soi_family == AF_UNIX,
+	    si.psi.soi_type == SOCK_STREAM, errno);
+	kq = kqueue();
+	memset(&ki, 0, sizeof(ki));
+	errno = 0;
+	r = proc_pidfdinfo(getpid(), kq, PROC_PIDFDKQUEUEINFO, &ki, sizeof(ki));
+	emit("fdinfo2.kqueue r_eq_size=%d errno=%d", r == (int)sizeof(ki), errno);
+	memset(fpi, 0, sizeof(fpi));
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDLISTFILEPORTS, 0, fpi, sizeof(fpi));
+	emit("fdinfo2.fileports r_ge0=%d mult=%d errno=%d", r >= 0,
+	    r > 0 ? r % (int)sizeof(struct proc_fileportinfo) == 0 : 1, errno);
+	close(pfd[0]);
+	close(pfd[1]);
+	close(sfd[0]);
+	close(sfd[1]);
+	close(kq);
+}
+
+static void
+case_sigmask2(void)
+{
+	sigset_t ss, old, cur, pend;
+	struct sigaction sa, saved;
+	stack_t st;
+	void *alt;
+	int r;
+
+	sigemptyset(&ss);
+	sigfillset(&ss);
+	errno = 0;
+	r = sigprocmask(SIG_BLOCK, &ss, &old);
+	emit("sig2.block_all r=%d errno=%d", r, errno);
+	sigprocmask(SIG_SETMASK, NULL, &cur);
+	emit("sig2.blocked kill=%d stop=%d usr1=%d usr2=%d",
+	    sigismember(&cur, SIGKILL), sigismember(&cur, SIGSTOP),
+	    sigismember(&cur, SIGUSR1), sigismember(&cur, SIGUSR2));
+	errno = 0;
+	r = sigprocmask(999, &ss, NULL);
+	emit("sig2.badhow r=%d errno=%d", r, errno);
+	errno = 0;
+	r = sigaddset(&ss, -1);
+	emit("sig2.add_neg r=%d errno=%d", r, errno);
+	errno = 0;
+	r = sigaddset(&ss, 0);
+	emit("sig2.add_0 r=%d errno=%d", r, errno);
+	errno = 0;
+	r = sigdelset(&ss, 999);
+	emit("sig2.del_bad r=%d errno=%d", r, errno);
+	sigemptyset(&ss);
+	sigaddset(&ss, SIGUSR2);
+	errno = 0;
+	r = sigismember(&ss, 999);
+	emit("sig2.member_bad r=%d errno=%d", r, errno);
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = handler_usr1;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGUSR2, &sa, &saved);
+	raise(SIGUSR2);
+	sigpending(&pend);
+	emit("sig2.pending usr2=%d", sigismember(&pend, SIGUSR2) == 1);
+	memset(&sa, 0, sizeof(sa));
+	errno = 0;
+	r = sigaction(SIGKILL, &sa, NULL);
+	emit("sig2.kill_action r=%d errno=%d", r, errno);
+	errno = 0;
+	r = sigaction(999, &sa, NULL);
+	emit("sig2.bad_action r=%d errno=%d", r, errno);
+	memset(&st, 0, sizeof(st));
+	r = sigaltstack(NULL, &st);
+	emit("sig2.altstack_get r=%d disabled=%d", r, (st.ss_flags & SS_DISABLE) != 0);
+	alt = malloc(128);
+	st.ss_size = 128;
+	st.ss_sp = alt;
+	st.ss_flags = 0;
+	errno = 0;
+	r = sigaltstack(&st, NULL);
+	emit("sig2.altstack_small r=%d errno=%d", r, errno);
+	free(alt);
+	st.ss_flags = SS_DISABLE;
+	st.ss_sp = NULL;
+	st.ss_size = 0;
+	r = sigaltstack(&st, NULL);
+	emit("sig2.altstack_disable r=%d", r);
+	CALL_EMIT("sig2.pending_null", sigpending(NULL));
+	sigemptyset(&ss);
+	errno = 0;
+	r = sigsuspend(&ss);
+	emit("sig2.suspend r=%d errno=%d flag=%d", r, errno, g_flag != 0);
+	sigpending(&pend);
+	emit("sig2.consumed usr2=%d", sigismember(&pend, SIGUSR2) == 0);
+	sigaction(SIGUSR2, &saved, NULL);
+	sigprocmask(SIG_SETMASK, &old, NULL);
+}
+
+static void
+case_machport(void)
+{
+	mach_port_t rp = MACH_PORT_NULL, set = MACH_PORT_NULL, dead = MACH_PORT_NULL;
+	kern_return_t kr, kr2;
+	mach_port_urefs_t refs;
+	mach_port_type_t type;
+	mach_port_limits_t lim;
+	mach_msg_type_number_t cnt;
+	mach_port_context_t ctx;
+	mach_port_name_array_t names = NULL;
+	mach_port_type_array_t types = NULL;
+	mach_msg_type_number_t ncnt = 0, tcnt = 0;
+	mach_port_t poly = MACH_PORT_NULL;
+	mach_msg_type_name_t gottype = 0;
+	uint32_t i;
+	int found;
+
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &rp);
+	emit("mach.alloc kr=%d name_ne0=%d", kr, rp != MACH_PORT_NULL);
+	kr = mach_port_insert_right(mach_task_self(), rp, rp, MACH_MSG_TYPE_MAKE_SEND);
+	emit("mach.insert kr=%d", kr);
+	kr = mach_port_insert_right(mach_task_self(), rp, rp, 0);
+	emit("mach.insert_badtype kr=%d", kr);
+	kr = mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, &refs);
+	emit("mach.refs1 kr=%d n=%u", kr, refs);
+	kr = mach_port_mod_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, 1);
+	kr2 = mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, &refs);
+	emit("mach.modup kr=%d kr2=%d n=%u", kr, kr2, refs);
+	kr = mach_port_mod_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, -2);
+	kr2 = mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, &refs);
+	emit("mach.moddown kr=%d kr2=%d n=%u", kr, kr2, refs);
+	kr = mach_port_mod_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, -5);
+	emit("mach.modtoo_far kr=%d", kr);
+	kr = mach_port_extract_right(mach_task_self(), rp,
+	    MACH_MSG_TYPE_MAKE_SEND, &poly, &gottype);
+	emit("mach.extract kr=%d poly_ne0=%d type_send=%d", kr,
+	    poly != MACH_PORT_NULL, gottype == MACH_MSG_TYPE_PORT_SEND);
+	if (poly != MACH_PORT_NULL) {
+		mach_port_deallocate(mach_task_self(), poly);
+	}
+	kr = mach_port_deallocate(mach_task_self(), rp);
+	kr2 = mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, &refs);
+	emit("mach.dealloc kr=%d kr2=%d n=%u", kr, kr2, refs);
+	kr = mach_port_deallocate(mach_task_self(), MACH_PORT_NULL);
+	emit("mach.dealloc_null kr=%d", kr);
+	kr = mach_port_deallocate(mach_task_self(), 0x12345);
+	emit("mach.dealloc_bad kr=%d", kr);
+	kr = mach_port_type(mach_task_self(), rp, &type);
+	emit("mach.type kr=%d recv=%d send=%d", kr,
+	    (type & MACH_PORT_TYPE_RECEIVE) != 0, (type & MACH_PORT_TYPE_SEND) != 0);
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_PORT_SET, &set);
+	emit("mach.set_alloc kr=%d", kr);
+	kr = mach_port_move_member(mach_task_self(), rp, set);
+	kr2 = mach_port_type(mach_task_self(), set, &type);
+	emit("mach.move_in kr=%d kr2=%d set_type=%d", kr, kr2,
+	    (type & MACH_PORT_TYPE_PORT_SET) != 0);
+	kr = mach_port_move_member(mach_task_self(), rp, MACH_PORT_NULL);
+	emit("mach.move_out kr=%d", kr);
+	kr = mach_port_move_member(mach_task_self(), rp, 0x12345);
+	emit("mach.move_bad kr=%d", kr);
+	memset(&lim, 0, sizeof(lim));
+	cnt = MACH_PORT_LIMITS_INFO_COUNT;
+	kr = mach_port_get_attributes(mach_task_self(), rp, MACH_PORT_LIMITS_INFO,
+	    (mach_port_info_t)&lim, &cnt);
+	emit("mach.getattr kr=%d cnt=%u qlimit_gt0=%d", kr, (unsigned)cnt,
+	    lim.mpl_qlimit > 0);
+	lim.mpl_qlimit = 5;
+	kr = mach_port_set_attributes(mach_task_self(), rp, MACH_PORT_LIMITS_INFO,
+	    (mach_port_info_t)&lim, MACH_PORT_LIMITS_INFO_COUNT);
+	memset(&lim, 0, sizeof(lim));
+	cnt = MACH_PORT_LIMITS_INFO_COUNT;
+	kr2 = mach_port_get_attributes(mach_task_self(), rp, MACH_PORT_LIMITS_INFO,
+	    (mach_port_info_t)&lim, &cnt);
+	emit("mach.setattr kr=%d kr2=%d qlimit5=%d", kr, kr2, lim.mpl_qlimit == 5);
+	ctx = 0;
+	kr = mach_port_get_context(mach_task_self(), rp, &ctx);
+	emit("mach.ctx0 kr=%d v0=%d", kr, ctx == 0);
+	kr = mach_port_set_context(mach_task_self(), rp, (mach_port_context_t)42);
+	kr2 = mach_port_get_context(mach_task_self(), rp, &ctx);
+	emit("mach.ctx kr=%d kr2=%d v42=%d", kr, kr2, ctx == 42);
+	kr = mach_port_names(mach_task_self(), &names, &ncnt, &types, &tcnt);
+	found = 0;
+	for (i = 0; i < ncnt && i < 16384; i++) {
+		if (names[i] == rp) {
+			found = 1;
+		}
+	}
+	emit("mach.names kr=%d count_gt0=%d eq=%d found=%d", kr, ncnt > 0,
+	    ncnt == tcnt, found);
+	if (names != NULL) {
+		vm_deallocate(mach_task_self(), (vm_address_t)names,
+		    ncnt * sizeof(*names));
+	}
+	if (types != NULL) {
+		vm_deallocate(mach_task_self(), (vm_address_t)types,
+		    tcnt * sizeof(*types));
+	}
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_DEAD_NAME, &dead);
+	emit("mach.alloc_dead kr=%d name_ne0=%d", kr, dead != MACH_PORT_NULL);
+	if (kr == KERN_SUCCESS) {
+		mach_port_deallocate(mach_task_self(), dead);
+	}
+	kr = mach_port_destroy(mach_task_self(), rp);
+	emit("mach.destroy kr=%d", kr);
+	kr = mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_RECEIVE, &refs);
+	emit("mach.after_destroy kr=%d", kr);
+	kr = mach_port_destroy(mach_task_self(), set);
+	emit("mach.destroy_set kr=%d", kr);
+}
+
+static void
+case_clock2(void)
+{
+	static const struct {
+		const char *name;
+		clockid_t id;
+	} clocks[] = {
+		{ "monotonic", CLOCK_MONOTONIC },
+		{ "monotonic_raw", CLOCK_MONOTONIC_RAW },
+		{ "monotonic_raw_approx", CLOCK_MONOTONIC_RAW_APPROX },
+		{ "uptime_raw", CLOCK_UPTIME_RAW },
+		{ "uptime_raw_approx", CLOCK_UPTIME_RAW_APPROX },
+		{ "process_cpu", CLOCK_PROCESS_CPUTIME_ID },
+		{ "thread_cpu", CLOCK_THREAD_CPUTIME_ID },
+	};
+	struct timespec ts, ts2, res;
+	struct itimerval itv, old;
+	struct sigaction sa;
+	size_t i;
+	int r;
+
+	for (i = 0; i < sizeof(clocks) / sizeof(clocks[0]); i++) {
+		memset(&ts, 0, sizeof(ts));
+		errno = 0;
+		r = clock_gettime(clocks[i].id, &ts);
+		emit("clock2.%s r=%d ns_ok=%d errno=%d", clocks[i].name, r,
+		    ts.tv_nsec >= 0 && ts.tv_nsec < 1000000000, errno);
+		memset(&res, 0, sizeof(res));
+		errno = 0;
+		r = clock_getres(clocks[i].id, &res);
+		emit("clock2.%s.res r=%d ns_ok=%d errno=%d", clocks[i].name, r,
+		    res.tv_nsec > 0 && res.tv_nsec <= 1000000000, errno);
+	}
+	errno = 0;
+	r = clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
+	r |= clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts2);
+	emit("clock2.cpu_inc r=%d inc=%d", r,
+	    ts2.tv_sec > ts.tv_sec ||
+	    (ts2.tv_sec == ts.tv_sec && ts2.tv_nsec >= ts.tv_nsec));
+	CALL_EMIT("clock2.res_null", clock_getres(CLOCK_MONOTONIC, NULL));
+	memset(&ts, 0, sizeof(ts));
+	errno = 0;
+	r = clock_settime(CLOCK_MONOTONIC, &ts);
+	emit("clock2.set_mono r=%d errno=%d", r, errno);
+	ts.tv_sec = 0;
+	ts.tv_nsec = 2000000000L;
+	errno = 0;
+	r = nanosleep(&ts, NULL);
+	emit("clock2.nanosleep_big r=%d errno=%d", r, errno);
+	ts.tv_sec = 0;
+	ts.tv_nsec = -1;
+	errno = 0;
+	r = nanosleep(&ts, NULL);
+	emit("clock2.nanosleep_neg r=%d errno=%d", r, errno);
+	CALL_EMIT("clock2.gettime_null", clock_gettime(CLOCK_MONOTONIC, NULL));
+	CALL_EMIT("clock2.sleep_null", nanosleep(NULL, NULL));
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = handler_usr1;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGALRM, &sa, NULL);
+	memset(&itv, 0, sizeof(itv));
+	itv.it_value.tv_usec = 50000;
+	errno = 0;
+	r = setitimer(ITIMER_REAL, &itv, NULL);
+	emit("clock2.setitimer r=%d errno=%d", r, errno);
+	ts.tv_sec = 2;
+	ts.tv_nsec = 0;
+	memset(&ts2, 0, sizeof(ts2));
+	errno = 0;
+	r = nanosleep(&ts, &ts2);
+	emit("clock2.sleep_intr r=%d errno=%d rem_gt0=%d", r, errno,
+	    ts2.tv_sec > 0 || ts2.tv_nsec > 0);
+	memset(&itv, 0, sizeof(itv));
+	setitimer(ITIMER_REAL, &itv, &old);
+	emit("clock2.itimer_disarm old_gt0=%d", old.it_value.tv_sec > 0 ||
+	    old.it_value.tv_usec > 0);
+	memset(&itv, 0, sizeof(itv));
+	errno = 0;
+	r = getitimer(ITIMER_REAL, &itv);
+	emit("clock2.getitimer r=%d zero=%d errno=%d", r,
+	    itv.it_value.tv_sec == 0 && itv.it_value.tv_usec == 0, errno);
+	emit("clock2.cont_gt0=%d", mach_continuous_time() > 0);
+}
+
+static void
+case_mktimer(void)
+{
+	typedef mach_port_name_t (*create_fn)(void);
+	typedef kern_return_t (*arm_fn)(mach_port_name_t, uint64_t);
+	typedef kern_return_t (*cancel_fn)(mach_port_name_t, uint64_t *);
+	typedef kern_return_t (*destroy_fn)(mach_port_name_t);
+	create_fn create = (create_fn)sym("mk_timer_create");
+	arm_fn arm = (arm_fn)sym("mk_timer_arm");
+	cancel_fn cancel = (cancel_fn)sym("mk_timer_cancel");
+	destroy_fn destroy = (destroy_fn)sym("mk_timer_destroy");
+	mach_port_name_t t;
+	uint64_t res = 0;
+	kern_return_t kr;
+
+	if (create == NULL || arm == NULL || cancel == NULL || destroy == NULL) {
+		emit("mktimer missing");
+		return;
+	}
+	t = create();
+	emit("mktimer.create name_ne0=%d", t != MACH_PORT_NULL);
+	kr = arm(t, mach_absolute_time() + 100000000000ULL);
+	emit("mktimer.arm kr=%d", kr);
+	kr = cancel(t, &res);
+	emit("mktimer.cancel kr=%d res_gt0=%d", kr, res > 0);
+	kr = cancel(t, &res);
+	emit("mktimer.cancel2 kr=%d", kr);
+	kr = destroy(t);
+	emit("mktimer.destroy kr=%d", kr);
+	kr = arm(t, 0);
+	emit("mktimer.arm_dead kr=%d", kr);
+}
+
+/* ---------------- C178: breadth 6 ---------------- */
+
+static void
+case_machmsg(void)
+{
+	typedef struct {
+		mach_msg_header_t hdr;
+		mach_msg_body_t body;
+		mach_msg_port_descriptor_t port;
+		mach_msg_trailer_t trailer;
+	} port_msg_t;
+	typedef struct {
+		mach_msg_header_t hdr;
+		mach_msg_body_t body;
+		mach_msg_ool_descriptor_t ool;
+		mach_msg_trailer_t trailer;
+	} ool_msg_t;
+	typedef struct {
+		mach_msg_header_t hdr;
+		mach_msg_body_t body;
+		mach_msg_ool_ports_descriptor_t oolp;
+		mach_msg_trailer_t trailer;
+	} oolp_msg_t;
+	port_msg_t pm;
+	ool_msg_t om;
+	oolp_msg_t opm;
+	mach_msg_header_t shdr, rhdr;
+	char rbuf[sizeof(mach_msg_header_t) + sizeof(mach_msg_trailer_t)];
+	mach_port_t rp = MACH_PORT_NULL;
+	mach_port_urefs_t refs;
+	char *page;
+	vm_size_t pg = (vm_size_t)getpagesize();
+	mach_msg_size_t psize = (mach_msg_size_t)offsetof(port_msg_t, trailer);
+	mach_msg_size_t osize = (mach_msg_size_t)offsetof(ool_msg_t, trailer);
+	mach_msg_size_t opsize = (mach_msg_size_t)offsetof(oolp_msg_t, trailer);
+	kern_return_t kr;
+
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &rp);
+	mach_port_insert_right(mach_task_self(), rp, rp, MACH_MSG_TYPE_MAKE_SEND);
+
+	memset(&pm, 0, sizeof(pm));
+	pm.hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
+	    MACH_MSG_TYPE_MAKE_SEND) | MACH_MSGH_BITS_COMPLEX;
+	pm.hdr.msgh_size = psize;
+	pm.hdr.msgh_remote_port = rp;
+	pm.hdr.msgh_local_port = rp;
+	pm.hdr.msgh_id = 0x1780;
+	pm.body.msgh_descriptor_count = 1;
+	pm.port.name = rp;
+	pm.port.disposition = MACH_MSG_TYPE_COPY_SEND;
+	pm.port.type = MACH_MSG_PORT_DESCRIPTOR;
+	kr = mach_msg(&pm.hdr, MACH_SEND_MSG | MACH_RCV_MSG, psize,
+	    sizeof(pm), rp, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c178.machmsg.port kr=%d id_eq=%d disp_send=%d name_ne0=%d size_eq=%d cnt_eq=%d",
+	    kr, pm.hdr.msgh_id == 0x1780,
+	    pm.port.disposition == MACH_MSG_TYPE_PORT_SEND,
+	    pm.port.name != MACH_PORT_NULL, pm.hdr.msgh_size == psize,
+	    pm.body.msgh_descriptor_count == 1);
+	if (kr == KERN_SUCCESS && pm.port.name != MACH_PORT_NULL) {
+		mach_port_deallocate(mach_task_self(), pm.port.name);
+	}
+
+	mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, &refs);
+	emit("c178.machmsg.refs_before n=%u", refs);
+	memset(&pm, 0, sizeof(pm));
+	pm.hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
+	    MACH_MSG_TYPE_MAKE_SEND) | MACH_MSGH_BITS_COMPLEX;
+	pm.hdr.msgh_size = psize;
+	pm.hdr.msgh_remote_port = rp;
+	pm.hdr.msgh_id = 0x1781;
+	pm.body.msgh_descriptor_count = 1;
+	pm.port.name = rp;
+	pm.port.disposition = MACH_MSG_TYPE_MOVE_SEND;
+	pm.port.type = MACH_MSG_PORT_DESCRIPTOR;
+	kr = mach_msg(&pm.hdr, MACH_SEND_MSG | MACH_RCV_MSG, psize,
+	    sizeof(pm), rp, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, &refs);
+	emit("c178.machmsg.move kr=%d disp_send=%d refs_after=%u",
+	    kr, pm.port.disposition == MACH_MSG_TYPE_PORT_SEND, refs);
+	if (kr == KERN_SUCCESS) {
+		mach_port_deallocate(mach_task_self(), pm.port.name);
+	}
+	mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, &refs);
+	emit("c178.machmsg.refs_final n=%u", refs);
+
+	page = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE,
+	    -1, 0);
+	memset(page, 'Q', 64);
+	memset(&om, 0, sizeof(om));
+	om.hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, 0) |
+	    MACH_MSGH_BITS_COMPLEX;
+	om.hdr.msgh_size = osize;
+	om.hdr.msgh_remote_port = rp;
+	om.hdr.msgh_id = 0x1782;
+	om.body.msgh_descriptor_count = 1;
+	om.ool.address = page;
+	om.ool.size = 64;
+	om.ool.copy = MACH_MSG_VIRTUAL_COPY;
+	om.ool.deallocate = FALSE;
+	om.ool.type = MACH_MSG_OOL_DESCRIPTOR;
+	kr = mach_msg(&om.hdr, MACH_SEND_MSG | MACH_RCV_MSG, osize,
+	    sizeof(om), rp, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c178.machmsg.ool kr=%d addr_ne0=%d size_eq=%d content=%d type=%d",
+	    kr, om.ool.address != NULL, om.ool.size == 64,
+	    om.ool.address != NULL && memcmp(om.ool.address, "QQQQ", 4) == 0,
+	    om.ool.type == MACH_MSG_OOL_DESCRIPTOR);
+	if (kr == KERN_SUCCESS && om.ool.address != NULL) {
+		vm_deallocate(mach_task_self(), (vm_address_t)om.ool.address,
+		    om.ool.size);
+	}
+	munmap(page, pg);
+
+	memset(&opm, 0, sizeof(opm));
+	{
+		mach_port_t ports[2];
+
+		ports[0] = rp;
+		ports[1] = rp;
+		opm.hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, 0) |
+		    MACH_MSGH_BITS_COMPLEX;
+		opm.hdr.msgh_size = opsize;
+		opm.hdr.msgh_remote_port = rp;
+		opm.hdr.msgh_id = 0x1783;
+		opm.body.msgh_descriptor_count = 1;
+		opm.oolp.address = ports;
+		opm.oolp.count = 2;
+		opm.oolp.copy = MACH_MSG_PHYSICAL_COPY;
+		opm.oolp.deallocate = FALSE;
+		opm.oolp.disposition = MACH_MSG_TYPE_MAKE_SEND;
+		opm.oolp.type = MACH_MSG_OOL_PORTS_DESCRIPTOR;
+	}
+	kr = mach_msg(&opm.hdr, MACH_SEND_MSG | MACH_RCV_MSG, opsize,
+	    sizeof(opm), rp, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c178.machmsg.oolp kr=%d addr_ne0=%d count2=%d disp_send=%d type=%d",
+	    kr, kr == KERN_SUCCESS && opm.oolp.address != NULL,
+	    kr == KERN_SUCCESS && opm.oolp.count == 2,
+	    kr == KERN_SUCCESS &&
+	    opm.oolp.disposition == MACH_MSG_TYPE_PORT_SEND,
+	    kr == KERN_SUCCESS &&
+	    opm.oolp.type == MACH_MSG_OOL_PORTS_DESCRIPTOR);
+	if (kr == KERN_SUCCESS && opm.oolp.address != NULL) {
+		mach_port_t *got = opm.oolp.address;
+		uint32_t i;
+
+		for (i = 0; i < opm.oolp.count && i < 2; i++) {
+			mach_port_deallocate(mach_task_self(), got[i]);
+		}
+		vm_deallocate(mach_task_self(), (vm_address_t)opm.oolp.address,
+		    opm.oolp.count * sizeof(mach_port_t));
+	}
+
+	memset(&pm, 0, sizeof(pm));
+	pm.hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+	pm.hdr.msgh_size = sizeof(mach_msg_header_t);
+	pm.hdr.msgh_remote_port = MACH_PORT_NULL;
+	kr = mach_msg(&pm.hdr, MACH_SEND_MSG, pm.hdr.msgh_size, 0,
+	    MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c178.machmsg.nodest kr=%d", kr);
+
+	memset(&pm, 0, sizeof(pm));
+	kr = mach_msg(&pm.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
+	    sizeof(mach_msg_header_t) + sizeof(mach_msg_trailer_t), rp, 0,
+	    MACH_PORT_NULL);
+	emit("c178.machmsg.rcv_timeout kr=%d", kr);
+
+	memset(&pm, 0, sizeof(pm));
+	pm.hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+	pm.hdr.msgh_remote_port = rp;
+	kr = mach_msg(&pm.hdr, MACH_SEND_MSG, 0, 0, MACH_PORT_NULL,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c178.machmsg.send_small kr=%d", kr);
+
+	memset(&pm, 0, sizeof(pm));
+	pm.hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0) |
+	    MACH_MSGH_BITS_COMPLEX;
+	pm.hdr.msgh_size = psize;
+	pm.hdr.msgh_remote_port = rp;
+	pm.hdr.msgh_id = 0x1784;
+	pm.body.msgh_descriptor_count = 1;
+	pm.port.name = rp;
+	pm.port.disposition = MACH_MSG_TYPE_MAKE_SEND;
+	pm.port.type = MACH_MSG_PORT_DESCRIPTOR;
+	kr = mach_msg(&pm.hdr, MACH_SEND_MSG, psize, 0, MACH_PORT_NULL,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c178.machmsg.queue kr=%d", kr);
+	memset(&pm, 0, sizeof(pm));
+	kr = mach_msg(&pm.hdr, MACH_RCV_MSG | MACH_RCV_LARGE, 0,
+	    sizeof(mach_msg_header_t), rp, MACH_MSG_TIMEOUT_NONE,
+	    MACH_PORT_NULL);
+	emit("c178.machmsg.rcv_large kr=%d", kr);
+	memset(&pm, 0, sizeof(pm));
+	kr = mach_msg(&pm.hdr, MACH_RCV_MSG, 0, sizeof(pm), rp,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c178.machmsg.rcv_after kr=%d id_eq=%d", kr,
+	    pm.hdr.msgh_id == 0x1784);
+	if (kr == KERN_SUCCESS) {
+		mach_port_deallocate(mach_task_self(), pm.port.name);
+	}
+
+	memset(&pm, 0, sizeof(pm));
+	pm.hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0) |
+	    MACH_MSGH_BITS_COMPLEX;
+	pm.hdr.msgh_size = psize;
+	pm.hdr.msgh_remote_port = rp;
+	pm.body.msgh_descriptor_count = 1;
+	pm.port.name = rp;
+	pm.port.disposition = MACH_MSG_TYPE_COPY_SEND;
+	pm.port.type = MACH_MSG_PORT_DESCRIPTOR;
+	kr = mach_msg(&pm.hdr, MACH_SEND_MSG | MACH_RCV_MSG, psize,
+	    sizeof(pm), rp, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, &refs);
+	emit("c178.machmsg.destroy_before kr=%d n=%u", kr, refs);
+	if (kr == KERN_SUCCESS) {
+		mach_msg_destroy(&pm.hdr);
+	}
+	mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, &refs);
+	emit("c178.machmsg.destroy_after n=%u", refs);
+
+	memset(&shdr, 0, sizeof(shdr));
+	shdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+	shdr.msgh_size = sizeof(shdr);
+	shdr.msgh_remote_port = rp;
+	shdr.msgh_id = 0x1785;
+	kr = mach_msg(&shdr, MACH_SEND_MSG, sizeof(shdr), 0, MACH_PORT_NULL,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	memset(&rhdr, 0, sizeof(rhdr));
+	memset(rbuf, 0, sizeof(rbuf));
+	kr = mach_msg_overwrite(&rhdr, MACH_RCV_MSG, 0, sizeof(rbuf), rp,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL, (mach_msg_header_t *)rbuf, 0);
+	emit("c178.machmsg.overwrite kr=%d id_eq=%d", kr,
+	    ((mach_msg_header_t *)rbuf)->msgh_id == 0x1785);
+
+	mach_port_destroy(mach_task_self(), rp);
+}
+
+static void
+case_taskinfo(void)
+{
+	mach_task_basic_info_data_t mbi;
+	task_vm_info_data_t tvi;
+	task_absolutetime_info_data_t ati;
+	task_thread_times_info_data_t tti;
+	audit_token_t tok;
+	thread_basic_info_data_t tbi;
+	thread_identifier_info_data_t tidi;
+	thread_extended_info_data_t tei;
+	arm_thread_state64_t ats;
+	arm_exception_state64_t aes;
+	mach_msg_type_number_t cnt;
+	mach_port_t th;
+	thread_array_t threads;
+	mach_msg_type_number_t nth;
+	kern_return_t kr;
+	uint32_t i;
+
+	memset(&mbi, 0, sizeof(mbi));
+	cnt = MACH_TASK_BASIC_INFO_COUNT;
+	kr = task_info(mach_task_self(), MACH_TASK_BASIC_INFO,
+	    (task_info_t)&mbi, &cnt);
+	emit("c178.task.basic kr=%d cnt_eq=%d vsize_gt0=%d rss_gt0=%d rss_le_vsize=%d",
+	    kr, cnt == MACH_TASK_BASIC_INFO_COUNT, mbi.virtual_size > 0,
+	    mbi.resident_size > 0, mbi.resident_size <= mbi.virtual_size);
+
+	memset(&tvi, 0, sizeof(tvi));
+	cnt = TASK_VM_INFO_COUNT;
+	kr = task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&tvi, &cnt);
+	emit("c178.task.vm kr=%d cnt_eq=%d pagesize_eq=%d phys_gt0=%d rss_le_vsize=%d comp_le_phys=%d",
+	    kr, cnt == TASK_VM_INFO_COUNT,
+	    (vm_size_t)tvi.page_size == (vm_size_t)getpagesize(),
+	    tvi.phys_footprint > 0,
+	    tvi.resident_size <= tvi.virtual_size,
+	    tvi.compressed <= tvi.phys_footprint);
+
+	memset(&ati, 0, sizeof(ati));
+	cnt = TASK_ABSOLUTETIME_INFO_COUNT;
+	kr = task_info(mach_task_self(), TASK_ABSOLUTETIME_INFO,
+	    (task_info_t)&ati, &cnt);
+	emit("c178.task.abs kr=%d cnt_eq=%d thr_user_le_total=%d thr_sys_le_total=%d",
+	    kr, cnt == TASK_ABSOLUTETIME_INFO_COUNT,
+	    ati.threads_user <= ati.total_user,
+	    ati.threads_system <= ati.total_system);
+
+	memset(&tti, 0, sizeof(tti));
+	cnt = TASK_THREAD_TIMES_INFO_COUNT;
+	kr = task_info(mach_task_self(), TASK_THREAD_TIMES_INFO,
+	    (task_info_t)&tti, &cnt);
+	emit("c178.task.thtimes kr=%d cnt_eq=%d us_ge0=%d", kr,
+	    cnt == TASK_THREAD_TIMES_INFO_COUNT, tti.user_time.seconds >= 0);
+
+	memset(&tok, 0, sizeof(tok));
+	cnt = TASK_AUDIT_TOKEN_COUNT;
+	kr = task_info(mach_task_self(), TASK_AUDIT_TOKEN, (task_info_t)&tok,
+	    &cnt);
+	emit("c178.task.audit kr=%d cnt_eq=%d pid_eq=%d euid_eq=%d asid_gt0=%d",
+	    kr, cnt == TASK_AUDIT_TOKEN_COUNT,
+	    (pid_t)tok.val[5] == getpid(), (uid_t)tok.val[1] == geteuid(),
+	    tok.val[6] > 0);
+
+	memset(&mbi, 0, sizeof(mbi));
+	cnt = MACH_TASK_BASIC_INFO_COUNT;
+	kr = task_info(mach_task_self(), 0x1234, (task_info_t)&mbi, &cnt);
+	emit("c178.task.badflavor kr=%d", kr);
+	cnt = 1;
+	kr = task_info(mach_task_self(), MACH_TASK_BASIC_INFO,
+	    (task_info_t)&mbi, &cnt);
+	emit("c178.task.smallcnt kr=%d cnt=%u", kr, (unsigned)cnt);
+	kr = task_info(TASK_NULL, MACH_TASK_BASIC_INFO, (task_info_t)&mbi,
+	    &cnt);
+	emit("c178.task.null kr=%d", kr);
+
+	threads = NULL;
+	nth = 0;
+	kr = task_threads(mach_task_self(), &threads, &nth);
+	emit("c178.task.threads kr=%d n_ge1=%d n_le8=%d", kr, nth >= 1,
+	    nth <= 8);
+	if (kr == KERN_SUCCESS) {
+		for (i = 0; i < nth; i++) {
+			mach_port_deallocate(mach_task_self(), threads[i]);
+		}
+		vm_deallocate(mach_task_self(), (vm_address_t)threads,
+		    nth * sizeof(*threads));
+	}
+
+	th = mach_thread_self();
+	memset(&tbi, 0, sizeof(tbi));
+	cnt = THREAD_BASIC_INFO_COUNT;
+	kr = thread_info(th, THREAD_BASIC_INFO, (thread_info_t)&tbi, &cnt);
+	emit("c178.thread.basic kr=%d cnt_eq=%d state_le4=%d suspend0=%d sleep_ge0=%d policy_le5=%d",
+	    kr, cnt == THREAD_BASIC_INFO_COUNT, tbi.run_state <= 4,
+	    tbi.suspend_count == 0, tbi.sleep_time >= 0, tbi.policy <= 5);
+
+	memset(&tidi, 0, sizeof(tidi));
+	cnt = THREAD_IDENTIFIER_INFO_COUNT;
+	kr = thread_info(th, THREAD_IDENTIFIER_INFO, (thread_info_t)&tidi,
+	    &cnt);
+	emit("c178.thread.id kr=%d cnt_eq=%d tid_ne0=%d", kr,
+	    cnt == THREAD_IDENTIFIER_INFO_COUNT, tidi.thread_id != 0);
+
+	memset(&tei, 0, sizeof(tei));
+	cnt = THREAD_EXTENDED_INFO_COUNT;
+	kr = thread_info(th, THREAD_EXTENDED_INFO, (thread_info_t)&tei, &cnt);
+	emit("c178.thread.ext kr=%d cnt_eq=%d state_le4=%d pri_gt0=%d", kr,
+	    cnt == THREAD_EXTENDED_INFO_COUNT, tei.pth_run_state <= 4,
+	    tei.pth_priority > 0);
+
+	memset(&tbi, 0, sizeof(tbi));
+	cnt = THREAD_BASIC_INFO_COUNT;
+	kr = thread_info(th, 0x1234, (thread_info_t)&tbi, &cnt);
+	emit("c178.thread.badflavor kr=%d", kr);
+	kr = thread_info(THREAD_NULL, THREAD_BASIC_INFO, (thread_info_t)&tbi,
+	    &cnt);
+	emit("c178.thread.null kr=%d", kr);
+
+	memset(&ats, 0, sizeof(ats));
+	cnt = ARM_THREAD_STATE64_COUNT;
+	kr = thread_get_state(th, ARM_THREAD_STATE64, (thread_state_t)&ats,
+	    &cnt);
+	emit("c178.thread.state kr=%d cnt_eq=%d pc_ne0=%d sp_ne0=%d el0=%d",
+	    kr, cnt == ARM_THREAD_STATE64_COUNT, ats.__pc != 0, ats.__sp != 0,
+	    (ats.__cpsr & 0x1f) == 0);
+
+	memset(&aes, 0, sizeof(aes));
+	cnt = ARM_EXCEPTION_STATE64_COUNT;
+	kr = thread_get_state(th, ARM_EXCEPTION_STATE64, (thread_state_t)&aes,
+	    &cnt);
+	emit("c178.thread.exc kr=%d cnt_eq=%d", kr,
+	    cnt == ARM_EXCEPTION_STATE64_COUNT);
+
+	mach_port_deallocate(mach_task_self(), th);
+}
+
+static void
+case_vmregion(void)
+{
+	vm_address_t addr = 0, addr2 = 0, region;
+	vm_size_t size, rsize;
+	memory_object_size_t esize;
+	vm_region_basic_info_data_64_t bi;
+	vm_region_submap_info_data_64_t si;
+	mach_msg_type_number_t cnt;
+	mach_port_t obj = MACH_PORT_NULL, entry = MACH_PORT_NULL;
+	natural_t depth;
+	kern_return_t kr, kr2;
+	int page = getpagesize();
+
+	case_dir("vmregion");
+
+	size = (vm_size_t)page * 4;
+	kr = vm_allocate(mach_task_self(), &addr, size, VM_FLAGS_ANYWHERE);
+	emit("c178.vm.alloc kr=%d addr_ne0=%d", kr, addr != 0);
+	if (kr != KERN_SUCCESS) {
+		return;
+	}
+	memset((void *)addr, 0x5a, size);
+
+	region = addr;
+	rsize = 0;
+	obj = MACH_PORT_NULL;
+	cnt = VM_REGION_BASIC_INFO_COUNT_64;
+	memset(&bi, 0, sizeof(bi));
+	kr = vm_region_64(mach_task_self(), &region, &rsize,
+	    VM_REGION_BASIC_INFO_64, (vm_region_info_t)&bi, &cnt, &obj);
+	emit("c178.vm.region kr=%d cnt_eq=%d region_le=%d size_ge=%d rw=%d obj_ne0=%d",
+	    kr, cnt == VM_REGION_BASIC_INFO_COUNT_64, region <= addr,
+	    rsize >= size,
+	    (bi.protection & (VM_PROT_READ | VM_PROT_WRITE)) ==
+	    (VM_PROT_READ | VM_PROT_WRITE), obj != MACH_PORT_NULL);
+	if (obj != MACH_PORT_NULL) {
+		mach_port_deallocate(mach_task_self(), obj);
+	}
+
+	region = addr;
+	rsize = 0;
+	depth = 0;
+	obj = MACH_PORT_NULL;
+	cnt = VM_REGION_SUBMAP_INFO_COUNT_64;
+	memset(&si, 0, sizeof(si));
+	kr = vm_region_recurse_64(mach_task_self(), &region, &rsize, &depth,
+	    (vm_region_info_t)&si, &cnt);
+	emit("c178.vm.recurse kr=%d cnt_eq=%d size_ge=%d refcount_gt0=%d",
+	    kr, cnt == VM_REGION_SUBMAP_INFO_COUNT_64, rsize >= size,
+	    si.ref_count > 0);
+
+	{
+		char local[64];
+
+		memset(local, 1, sizeof(local));
+		region = (vm_address_t)(uintptr_t)local;
+		rsize = 0;
+		obj = MACH_PORT_NULL;
+		cnt = VM_REGION_BASIC_INFO_COUNT_64;
+		kr = vm_region_64(mach_task_self(), &region, &rsize,
+		    VM_REGION_BASIC_INFO_64, (vm_region_info_t)&bi, &cnt, &obj);
+		emit("c178.vm.stack kr=%d region_le=%d size_ge_page=%d read=%d obj_ne0=%d cnt_eq=%d",
+		    kr, region <= (vm_address_t)(uintptr_t)local,
+		    rsize >= (vm_size_t)page, (bi.protection & VM_PROT_READ) != 0,
+		    obj != MACH_PORT_NULL, cnt == VM_REGION_BASIC_INFO_COUNT_64);
+		if (obj != MACH_PORT_NULL) {
+			mach_port_deallocate(mach_task_self(), obj);
+		}
+	}
+
+	{
+		int fd;
+		char *fp;
+
+		fd = open("vmfile", O_CREAT | O_RDWR | O_TRUNC, 0644);
+		if (fd >= 0 && write(fd, "x", 1) == 1) {
+			fp = mmap(NULL, (size_t)page, PROT_READ, MAP_SHARED, fd,
+			    0);
+			region = (vm_address_t)(uintptr_t)fp;
+			rsize = 0;
+			obj = MACH_PORT_NULL;
+			cnt = VM_REGION_BASIC_INFO_COUNT_64;
+			kr = fp != MAP_FAILED ? vm_region_64(mach_task_self(),
+			    &region, &rsize, VM_REGION_BASIC_INFO_64,
+			    (vm_region_info_t)&bi, &cnt, &obj) : (kern_return_t)-1;
+			emit("c178.vm.file kr=%d read=%d obj_ne0=%d", kr,
+			    (bi.protection & VM_PROT_READ) != 0,
+			    obj != MACH_PORT_NULL);
+			if (obj != MACH_PORT_NULL) {
+				mach_port_deallocate(mach_task_self(), obj);
+			}
+			if (fp != MAP_FAILED) {
+				munmap(fp, (size_t)page);
+			}
+		}
+		if (fd >= 0) {
+			close(fd);
+		}
+	}
+
+	region = addr;
+	rsize = 0;
+	cnt = VM_REGION_BASIC_INFO_COUNT_64;
+	kr = vm_region_64(mach_task_self(), &region, &rsize, 0x1234,
+	    (vm_region_info_t)&bi, &cnt, &obj);
+	emit("c178.vm.badflavor kr=%d", kr);
+
+	esize = size;
+	entry = MACH_PORT_NULL;
+	kr = mach_make_memory_entry_64(mach_task_self(), &esize,
+	    (memory_object_offset_t)addr, VM_PROT_READ | VM_PROT_WRITE,
+	    &entry, MACH_PORT_NULL);
+	emit("c178.vm.entry kr=%d entry_ne0=%d size_ge=%d", kr,
+	    entry != MACH_PORT_NULL, esize >= size);
+	addr2 = 0;
+	kr2 = (kern_return_t)-1;
+	if (kr == KERN_SUCCESS) {
+		kr2 = vm_map(mach_task_self(), &addr2, size, 0,
+		    VM_FLAGS_ANYWHERE, entry, 0, FALSE,
+		    VM_PROT_READ | VM_PROT_WRITE, VM_PROT_READ | VM_PROT_WRITE,
+		    VM_INHERIT_NONE);
+	}
+	emit("c178.vm.map kr=%d alias_read=%d", kr2,
+	    kr2 == KERN_SUCCESS && *(unsigned char *)addr2 == 0x5a);
+	{
+		int alias_sees = 0;
+
+		if (kr2 == KERN_SUCCESS) {
+			*(unsigned char *)addr2 = 0x7b;
+			alias_sees = *(unsigned char *)addr == 0x7b;
+		}
+		emit("c178.vm.alias original_sees=%d", alias_sees);
+	}
+	region = addr2;
+	rsize = 0;
+	obj = MACH_PORT_NULL;
+	cnt = VM_REGION_BASIC_INFO_COUNT_64;
+	kr = (kern_return_t)-1;
+	if (kr2 == KERN_SUCCESS) {
+		kr = vm_region_64(mach_task_self(), &region, &rsize,
+		    VM_REGION_BASIC_INFO_64, (vm_region_info_t)&bi, &cnt, &obj);
+	}
+	emit("c178.vm.map_region kr=%d obj_ne0=%d", kr,
+	    obj != MACH_PORT_NULL);
+	if (obj != MACH_PORT_NULL) {
+		mach_port_deallocate(mach_task_self(), obj);
+	}
+	if (kr2 == KERN_SUCCESS) {
+		vm_deallocate(mach_task_self(), addr2, size);
+	}
+	if (entry != MACH_PORT_NULL) {
+		mach_port_deallocate(mach_task_self(), entry);
+	}
+
+	kr = vm_protect(mach_task_self(), addr, (vm_size_t)page, FALSE,
+	    VM_PROT_READ);
+	region = addr;
+	rsize = 0;
+	obj = MACH_PORT_NULL;
+	cnt = VM_REGION_BASIC_INFO_COUNT_64;
+	kr2 = vm_region_64(mach_task_self(), &region, &rsize,
+	    VM_REGION_BASIC_INFO_64, (vm_region_info_t)&bi, &cnt, &obj);
+	emit("c178.vm.protect kr=%d rdonly=%d", kr,
+	    kr2 == KERN_SUCCESS && bi.protection == VM_PROT_READ);
+	if (obj != MACH_PORT_NULL) {
+		mach_port_deallocate(mach_task_self(), obj);
+	}
+	kr = vm_protect(mach_task_self(), addr, (vm_size_t)page, FALSE,
+	    VM_PROT_READ | VM_PROT_WRITE);
+	emit("c178.vm.protect_restore kr=%d", kr);
+
+	kr = vm_allocate(mach_task_self(), &addr, size, VM_FLAGS_FIXED);
+	emit("c178.vm.fixed_busy kr=%d", kr);
+	kr = vm_deallocate(mach_task_self(), addr, 0);
+	emit("c178.vm.dealloc0 kr=%d", kr);
+	kr = vm_deallocate(mach_task_self(), addr, size);
+	emit("c178.vm.dealloc kr=%d", kr);
+	region = addr;
+	rsize = 0;
+	obj = MACH_PORT_NULL;
+	cnt = VM_REGION_BASIC_INFO_COUNT_64;
+	kr = vm_region_64(mach_task_self(), &region, &rsize,
+	    VM_REGION_BASIC_INFO_64, (vm_region_info_t)&bi, &cnt, &obj);
+	emit("c178.vm.gone kr=%d", kr);
+	kr = vm_deallocate(mach_task_self(), addr, (vm_size_t)page);
+	emit("c178.vm.dealloc_bad kr=%d", kr);
+}
+
+static void
+case_semkq(void)
+{
+	sem_t s;
+	sem_t *sp;
+	struct timespec ts, zero;
+	struct kevent kev, ev;
+	struct itimerval itv;
+	struct sigaction sa;
+	int r, v, kq, pfd[2], fd, n, st;
+	pid_t cp;
+	int (*stw)(sem_t *, const struct timespec *);
+
+	case_dir("semkq");
+	memset(&s, 0, sizeof(s));
+	errno = 0;
+	r = sem_init(&s, 0, 1);
+	emit("c178.sem.init r=%d errno=%d", r, errno);
+	if (r == 0) {
+		sem_getvalue(&s, &v);
+		emit("c178.sem.init_value v1=%d", v == 1);
+		sem_destroy(&s);
+	}
+	errno = 0;
+	r = sem_init(&s, 1, 0);
+	emit("c178.sem.init_pshared r=%d errno=%d", r, errno);
+	if (r == 0) {
+		sem_destroy(&s);
+	}
+
+	sem_unlink("/C178sem");
+	errno = 0;
+	sp = sem_open("/C178sem", O_CREAT | O_EXCL, 0600, 1);
+	emit("c178.sem.open ok=%d errno=%d", sp != SEM_FAILED, errno);
+	if (sp == SEM_FAILED) {
+		return;
+	}
+	{
+		sem_t *sp2;
+
+		errno = 0;
+		sp2 = sem_open("/C178sem", O_CREAT | O_EXCL, 0600, 1);
+		emit("c178.sem.open_excl ok=%d errno=%d", sp2 != SEM_FAILED,
+		    errno);
+		if (sp2 != SEM_FAILED) {
+			sem_close(sp2);
+		}
+	}
+	v = -1;
+	r = sem_getvalue(sp, &v);
+	emit("c178.sem.value1 r=%d v1=%d", r, v == 1);
+	errno = 0;
+	r = sem_trywait(sp);
+	emit("c178.sem.trywait r=%d errno=%d", r, errno);
+	errno = 0;
+	r = sem_trywait(sp);
+	emit("c178.sem.trywait2 r=%d errno=%d", r, errno);
+	r = sem_post(sp);
+	r |= sem_post(sp);
+	v = -1;
+	{
+		int gr = sem_getvalue(sp, &v);
+
+		emit("c178.sem.post2 r=%d getvalue=%d v_ge1=%d", r, gr, v >= 1);
+	}
+	r = sem_wait(sp);
+	emit("c178.sem.wait r=%d", r);
+	stw = (int (*)(sem_t *, const struct timespec *))sym("sem_timedwait");
+	if (stw == NULL) {
+		emit("c178.sem.timedwait missing");
+	} else {
+		clock_gettime(CLOCK_REALTIME, &ts);
+		errno = 0;
+		r = stw(sp, &ts);
+		emit("c178.sem.timedwait r=%d errno=%d", r, errno);
+		ts.tv_sec -= 1;
+		errno = 0;
+		r = stw(sp, &ts);
+		emit("c178.sem.timedwait_past r=%d errno=%d", r, errno);
+		r = sem_post(sp);
+		clock_gettime(CLOCK_REALTIME, &ts);
+		ts.tv_sec += 5;
+		r |= stw(sp, &ts);
+		emit("c178.sem.timedwait_ok r=%d", r);
+	}
+	while (sem_trywait(sp) == 0) {
+	}
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = handler_usr1;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGALRM, &sa, NULL);
+	memset(&itv, 0, sizeof(itv));
+	itv.it_value.tv_usec = 10000;
+	setitimer(ITIMER_REAL, &itv, NULL);
+	errno = 0;
+	r = sem_wait(sp);
+	emit("c178.sem.wait_intr r=%d errno=%d", r, errno);
+	memset(&itv, 0, sizeof(itv));
+	setitimer(ITIMER_REAL, &itv, NULL);
+	emit("c178.sem.flag g_flag=%d", g_flag != 0);
+	sem_close(sp);
+	sem_unlink("/C178sem");
+
+	errno = 0;
+	sp = sem_open("/C178sem", O_CREAT | O_EXCL, 0600, SEM_VALUE_MAX);
+	emit("c178.sem.open_max ok=%d errno=%d", sp != SEM_FAILED, errno);
+	if (sp != SEM_FAILED) {
+		errno = 0;
+		r = sem_post(sp);
+		emit("c178.sem.post_max r=%d errno=%d", r, errno);
+		sem_close(sp);
+		sem_unlink("/C178sem");
+	}
+	errno = 0;
+	sp = sem_open("/C178nosuch", 0);
+	emit("c178.sem.open_missing ok=%d errno=%d", sp != SEM_FAILED, errno);
+	if (sp != SEM_FAILED) {
+		sem_close(sp);
+	}
+	errno = 0;
+	r = sem_unlink("/C178nosuch");
+	emit("c178.sem.unlink_missing r=%d errno=%d", r, errno);
+	{
+		char nm[80];
+
+		snprintf(nm, sizeof(nm), "/C178sem_%s",
+		    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+		errno = 0;
+		sp = sem_open(nm, O_CREAT, 0600, 1);
+		emit("c178.sem.name_long ok=%d errno=%d", sp != SEM_FAILED,
+		    errno);
+		if (sp != SEM_FAILED) {
+			sem_close(sp);
+			sem_unlink(nm);
+		}
+	}
+
+	kq = kqueue();
+	emit("c178.kq.create ge0=%d", kq >= 0);
+	EV_SET(&kev, 0x1234, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
+	errno = 0;
+	r = kevent(kq, &kev, 1, NULL, 0, NULL);
+	emit("c178.kq.user_add r=%d errno=%d", r, errno);
+	EV_SET(&kev, 0x1234, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+	r = kevent(kq, &kev, 1, NULL, 0, NULL);
+	emit("c178.kq.user_trigger r=%d", r);
+	memset(&ev, 0, sizeof(ev));
+	memset(&zero, 0, sizeof(zero));
+	n = kevent(kq, NULL, 0, &ev, 1, &zero);
+	emit("c178.kq.user_wait n=%d filter=%d fflags=0x%x", n,
+	    ev.filter == EVFILT_USER, (unsigned)ev.fflags);
+	close(kq);
+
+	kq = kqueue();
+	pipe(pfd);
+	if (write(pfd[1], "z", 1) != 1) {
+		emit("c178.kq.pipe_write failed");
+	}
+	EV_SET(&kev, pfd[0], EVFILT_READ, EV_ADD, 0, 0, NULL);
+	r = kevent(kq, &kev, 1, NULL, 0, NULL);
+	memset(&ev, 0, sizeof(ev));
+	n = kevent(kq, NULL, 0, &ev, 1, &zero);
+	emit("c178.kq.read n=%d filter=%d data1=%d", n,
+	    ev.filter == EVFILT_READ, ev.data == 1);
+	{
+		char c;
+
+		if (read(pfd[0], &c, 1) != 1) {
+			emit("c178.kq.pipe_read failed");
+		}
+	}
+	EV_SET(&kev, pfd[1], EVFILT_WRITE, EV_ADD, 0, 0, NULL);
+	r = kevent(kq, &kev, 1, NULL, 0, NULL);
+	memset(&ev, 0, sizeof(ev));
+	n = kevent(kq, NULL, 0, &ev, 1, &zero);
+	emit("c178.kq.write n=%d filter=%d data_gt0=%d", n,
+	    ev.filter == EVFILT_WRITE, ev.data > 0);
+	close(pfd[0]);
+	close(pfd[1]);
+	close(kq);
+
+	kq = kqueue();
+	EV_SET(&kev, 9999, EVFILT_READ, EV_ADD, 0, 0, NULL);
+	memset(&ev, 0, sizeof(ev));
+	n = kevent(kq, &kev, 1, &ev, 1, NULL);
+	emit("c178.kq.badfd n=%d err=%d data_ebadf=%d", n,
+	    (ev.flags & EV_ERROR) != 0, ev.data == EBADF);
+	EV_SET(&kev, 9998, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+	memset(&ev, 0, sizeof(ev));
+	n = kevent(kq, &kev, 1, &ev, 1, NULL);
+	emit("c178.kq.del_missing n=%d err=%d data_enoent=%d", n,
+	    (ev.flags & EV_ERROR) != 0, ev.data == ENOENT);
+	close(kq);
+
+	kq = kqueue();
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = handler_usr1;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGUSR2, &sa, NULL);
+	EV_SET(&kev, SIGUSR2, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
+	r = kevent(kq, &kev, 1, NULL, 0, NULL);
+	kill(getpid(), SIGUSR2);
+	memset(&ev, 0, sizeof(ev));
+	ts.tv_sec = 0;
+	ts.tv_nsec = 100000000L;
+	n = kevent(kq, NULL, 0, &ev, 1, &ts);
+	emit("c178.kq.signal n=%d filter=%d data1=%d", n,
+	    ev.filter == EVFILT_SIGNAL, ev.data == 1);
+	close(kq);
+
+	kq = kqueue();
+	EV_SET(&kev, 0x99, EVFILT_TIMER, EV_ADD, 0, 1, NULL);
+	r = kevent(kq, &kev, 1, NULL, 0, NULL);
+	ts.tv_sec = 0;
+	ts.tv_nsec = 100000000L;
+	memset(&ev, 0, sizeof(ev));
+	n = kevent(kq, NULL, 0, &ev, 1, &ts);
+	emit("c178.kq.timer n=%d filter=%d data_gt0=%d", n,
+	    ev.filter == EVFILT_TIMER, ev.data > 0);
+	close(kq);
+
+	kq = kqueue();
+	cp = fork();
+	if (cp == 0) {
+		_exit(0);
+	}
+	EV_SET(&kev, cp, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
+	r = kevent(kq, &kev, 1, NULL, 0, NULL);
+	ts.tv_sec = 5;
+	ts.tv_nsec = 0;
+	memset(&ev, 0, sizeof(ev));
+	n = kevent(kq, NULL, 0, &ev, 1, &ts);
+	emit("c178.kq.proc n=%d filter=%d exit=%d", n,
+	    ev.filter == EVFILT_PROC, (ev.fflags & NOTE_EXIT) != 0);
+	waitpid(cp, &st, 0);
+	close(kq);
+
+	kq = kqueue();
+	fd = open("vf", O_CREAT | O_RDWR, 0644);
+	EV_SET(&kev, fd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
+	    NOTE_DELETE | NOTE_WRITE, 0, NULL);
+	r = kevent(kq, &kev, 1, NULL, 0, NULL);
+	unlink("vf");
+	ts.tv_sec = 5;
+	ts.tv_nsec = 0;
+	memset(&ev, 0, sizeof(ev));
+	n = kevent(kq, NULL, 0, &ev, 1, &ts);
+	emit("c178.kq.vnode n=%d filter=%d del=%d", n,
+	    ev.filter == EVFILT_VNODE, (ev.fflags & NOTE_DELETE) != 0);
+	close(fd);
+	close(kq);
+
+	kq = kqueue();
+	memset(&zero, 0, sizeof(zero));
+	n = kevent(kq, NULL, 0, NULL, 0, NULL);
+	emit("c178.kq.noevents n=%d", n);
+	memset(&ev, 0, sizeof(ev));
+	n = kevent(kq, NULL, 0, &ev, 1, &zero);
+	emit("c178.kq.timeout n=%d", n);
+	close(kq);
+}
+
+static void
+case_shm(void)
+{
+	int fd, fd2, r;
+	char *p1, *p2;
+	struct stat sb;
+	size_t pg = (size_t)getpagesize();
+	char name[80];
+
+	case_dir("shm");
+	shm_unlink("/C178shm");
+	errno = 0;
+	fd = shm_open("/C178shm", O_CREAT | O_RDWR | O_EXCL, 0600);
+	emit("c178.shm.create ok=%d errno=%d", fd >= 0, errno);
+	if (fd < 0) {
+		return;
+	}
+	errno = 0;
+	fd2 = shm_open("/C178shm", O_CREAT | O_RDWR | O_EXCL, 0600);
+	emit("c178.shm.excl ok=%d errno=%d", fd2 >= 0, errno);
+	if (fd2 >= 0) {
+		close(fd2);
+	}
+	errno = 0;
+	r = ftruncate(fd, (off_t)pg);
+	emit("c178.shm.trunc r=%d errno=%d", r, errno);
+	memset(&sb, 0, sizeof(sb));
+	r = fstat(fd, &sb);
+	emit("c178.shm.stat r=%d size_eq=%d", r, sb.st_size == (off_t)pg);
+	errno = 0;
+	r = ftruncate(fd, -1);
+	emit("c178.shm.trunc_neg r=%d errno=%d", r, errno);
+	p1 = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	emit("c178.shm.map ok=%d", p1 != MAP_FAILED);
+	if (p1 == MAP_FAILED) {
+		close(fd);
+		shm_unlink("/C178shm");
+		return;
+	}
+	memset(p1, 'S', 16);
+	p2 = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	emit("c178.shm.map2 ok=%d sees=%d", p2 != MAP_FAILED,
+	    p2 != MAP_FAILED && memcmp(p2, p1, 16) == 0);
+	errno = 0;
+	r = msync(p1, pg, MS_SYNC);
+	emit("c178.shm.msync r=%d errno=%d", r, errno);
+	errno = 0;
+	p2 = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 1);
+	emit("c178.shm.map_off ok=%d errno=%d", p2 != MAP_FAILED, errno);
+	if (p2 != MAP_FAILED) {
+		munmap(p2, pg);
+	}
+	errno = 0;
+	p2 = mmap(NULL, 0, PROT_READ, MAP_SHARED, fd, 0);
+	emit("c178.shm.map_zero ok=%d errno=%d", p2 != MAP_FAILED, errno);
+	if (p2 != MAP_FAILED) {
+		munmap(p2, 0);
+	}
+	munmap(p1, pg);
+	close(fd);
+	errno = 0;
+	r = shm_unlink("/C178shm");
+	emit("c178.shm.unlink r=%d errno=%d", r, errno);
+	errno = 0;
+	fd = shm_open("/C178shm", O_RDWR, 0);
+	emit("c178.shm.gone ok=%d errno=%d", fd >= 0, errno);
+	if (fd >= 0) {
+		close(fd);
+	}
+	snprintf(name, sizeof(name), "/C178shm_%s",
+	    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+	errno = 0;
+	fd = shm_open(name, O_RDWR, 0);
+	emit("c178.shm.name_long ok=%d errno=%d", fd >= 0, errno);
+	if (fd >= 0) {
+		close(fd);
+	}
+	p1 = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1,
+	    0);
+	emit("c178.shm.anon_shared ok=%d", p1 != MAP_FAILED);
+	if (p1 != MAP_FAILED) {
+		munmap(p1, pg);
+	}
+}
+
+static void
+case_spawnfa3(void)
+{
+	posix_spawn_file_actions_t fa;
+	posix_spawnattr_t at;
+	char exe[PATH_MAX], buf[256], num[16];
+	uint32_t sz = sizeof(exe);
+	char *argv[6];
+	struct proc_bsdinfo bi;
+	int r, fd, exitcode, pfd[2], wst, pr;
+	pid_t pid;
+
+	case_dir("spawnfa3");
+	mkdir("d1", 0700);
+	mkdir("d1/d2", 0700);
+	if (_NSGetExecutablePath(exe, &sz) != 0) {
+		emit("c178.spawn noexe");
+		return;
+	}
+	argv[0] = exe;
+	argv[1] = (char *)"--child-report";
+	argv[2] = NULL;
+	argv[3] = NULL;
+	argv[4] = NULL;
+
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addchdir_np(&fa, "d1");
+	posix_spawn_file_actions_addchdir_np(&fa, "d2");
+	posix_spawn_file_actions_addopen(&fa, 1, "out", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("c178.spawn.chdir2 r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+	emit("c178.spawn.chdir2_file exists=%d", access("d1/d2/out", F_OK) == 0);
+
+	fd = open("d1", O_RDONLY);
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addfchdir_np(&fa, fd);
+	posix_spawn_file_actions_addopen(&fa, 1, "out2", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("c178.spawn.fchdir_open r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+	emit("c178.spawn.fchdir_file exists=%d", access("d1/out2", F_OK) == 0);
+	close(fd);
+
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 1, "outA", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	posix_spawn_file_actions_addopen(&fa, 1, "outB", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("c178.spawn.open_twice r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+	{
+		struct stat sa, sb;
+
+		emit("c178.spawn.open_twice_files a_empty=%d b_nonempty=%d",
+		    stat("outA", &sa) == 0 && sa.st_size == 0,
+		    stat("outB", &sb) == 0 && sb.st_size > 0);
+	}
+
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addclose(&fa, 12345);
+	posix_spawn_file_actions_addopen(&fa, 1, "outC", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("c178.spawn.close_bad r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+	emit("c178.spawn.close_bad_file exists=%d", access("outC", F_OK) == 0);
+
+	write_file("data0", "q", 0644);
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 0, "data0", O_RDONLY, 0);
+	posix_spawn_file_actions_addopen(&fa, 1, "outD", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("c178.spawn.stdin_open r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+	if (read_first_line("outD", buf, sizeof(buf)) == 0) {
+		emit("c178.spawn.stdin_report %s", buf);
+	}
+
+	write_file("app", "abc", 0644);
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 1, "app", O_WRONLY | O_APPEND, 0644);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("c178.spawn.append r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+	{
+		char abuf[256];
+		int afd = open("app", O_RDONLY);
+		ssize_t an = afd >= 0 ? read(afd, abuf, sizeof(abuf) - 1) : -1;
+
+		if (afd >= 0) {
+			close(afd);
+		}
+		if (an > 0) {
+			abuf[an] = '\0';
+		} else {
+			abuf[0] = '\0';
+		}
+		emit("c178.spawn.append_report prefix=%d has_stdout=%d",
+		    strncmp(abuf, "abc", 3) == 0,
+		    strstr(abuf, "stdout_file=1") != NULL);
+	}
+
+	pipe(pfd);
+	posix_spawnattr_init(&at);
+	posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT);
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 1, "outE", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	snprintf(num, sizeof(num), "%d", pfd[0]);
+	argv[1] = (char *)"--child-fd";
+	argv[2] = num;
+	argv[3] = (char *)"0";
+	argv[4] = NULL;
+	r = spawn_wait(exe, &fa, &at, argv, &exitcode);
+	emit("c178.spawn.cloexec_default r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+	posix_spawnattr_destroy(&at);
+	if (read_first_line("outE", buf, sizeof(buf)) == 0) {
+		emit("c178.spawn.cloexec_report closed=%d",
+		    strstr(buf, "_open=0") != NULL);
+	}
+	close(pfd[0]);
+	close(pfd[1]);
+
+	argv[1] = (char *)"--child-session";
+	argv[2] = NULL;
+	posix_spawnattr_init(&at);
+	posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSID);
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 1, "outF", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	r = spawn_wait(exe, &fa, &at, argv, &exitcode);
+	emit("c178.spawn.setsid r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+	posix_spawnattr_destroy(&at);
+	if (read_first_line("outF", buf, sizeof(buf)) == 0) {
+		emit("c178.spawn.setsid_report %s", buf);
+	}
+
+	argv[1] = (char *)"--child-ok";
+	argv[2] = NULL;
+	posix_spawnattr_init(&at);
+	posix_spawnattr_setflags(&at, POSIX_SPAWN_START_SUSPENDED);
+	pid = 0;
+	r = posix_spawn(&pid, exe, NULL, &at, argv, environ);
+	emit("c178.spawn.suspended r=%d pid_ne0=%d", r, pid != 0);
+	if (r == 0) {
+		memset(&bi, 0, sizeof(bi));
+		pr = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bi, sizeof(bi));
+		emit("c178.spawn.suspended_status r_eq=%d stopped=%d",
+		    pr == (int)sizeof(bi), bi.pbi_status == SSTOP);
+		kill(pid, SIGCONT);
+		wst = 0;
+		waitpid(pid, &wst, 0);
+		emit("c178.spawn.suspended_exit exited=%d code=%d",
+		    WIFEXITED(wst), WIFEXITED(wst) ? WEXITSTATUS(wst) : -1);
+	}
+	posix_spawnattr_destroy(&at);
+
+	posix_spawnattr_init(&at);
+	posix_spawnattr_setflags(&at, POSIX_SPAWN_RESETIDS);
+	argv[1] = (char *)"--child-ok";
+	argv[2] = NULL;
+	r = spawn_wait(exe, NULL, &at, argv, &exitcode);
+	emit("c178.spawn.resetids r=%d exit=%d", r, exitcode);
+	posix_spawnattr_destroy(&at);
+
+	pid = fork();
+	if (pid == 0) {
+		posix_spawnattr_init(&at);
+		posix_spawnattr_setflags(&at, POSIX_SPAWN_SETEXEC);
+		posix_spawn_file_actions_init(&fa);
+		posix_spawn_file_actions_addopen(&fa, 1, "outG", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+		argv[1] = (char *)"--child-report";
+		posix_spawn(&pid, exe, &fa, &at, argv, environ);
+		_exit(99);
+	}
+	wst = 0;
+	waitpid(pid, &wst, 0);
+	emit("c178.spawn.setexec exited=%d code=%d", WIFEXITED(wst),
+	    WIFEXITED(wst) ? WEXITSTATUS(wst) : -1);
+	{
+		struct stat sg;
+
+		emit("c178.spawn.setexec_file nonempty=%d",
+		    stat("outG", &sg) == 0 && sg.st_size > 0);
+	}
+}
+
+/* ---------------- C185: breadth 7 ---------------- */
+
+static void
+case_machmsg2(void)
+{
+	typedef struct {
+		mach_msg_header_t hdr;
+		mach_msg_body_t body;
+		mach_msg_ool_descriptor_t ool[2];
+		mach_msg_trailer_t trailer;
+	} ool2_msg_t;
+	union {
+		mach_msg_header_t hdr;
+		mach_msg_max_trailer_t trailer;
+		char buf[1024];
+	} rcv;
+	mach_msg_header_t shdr;
+	mach_msg_trailer_t *tr;
+	mach_port_t rp = MACH_PORT_NULL, dead = MACH_PORT_NULL;
+	mach_port_limits_t lim;
+	mach_msg_type_number_t cnt;
+	mach_msg_size_t o2size = (mach_msg_size_t)offsetof(ool2_msg_t, trailer);
+	ool2_msg_t o2;
+	char *page;
+	vm_size_t pg = (vm_size_t)getpagesize();
+	kern_return_t kr, kr2;
+
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &rp);
+	mach_port_insert_right(mach_task_self(), rp, rp, MACH_MSG_TYPE_MAKE_SEND);
+
+	memset(&shdr, 0, sizeof(shdr));
+	shdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+	shdr.msgh_size = sizeof(shdr);
+	shdr.msgh_remote_port = rp;
+	shdr.msgh_id = 0x1850;
+	kr = mach_msg(&shdr, MACH_SEND_MSG, sizeof(shdr), 0, MACH_PORT_NULL,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	memset(&rcv, 0, sizeof(rcv));
+	kr = mach_msg(&rcv.hdr, MACH_RCV_MSG |
+	    MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
+	    MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_SEQNO), 0,
+	    sizeof(rcv), rp, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	tr = (mach_msg_trailer_t *)((char *)&rcv.hdr + rcv.hdr.msgh_size);
+	emit("c185.machmsg.trailer_seqno kr=%d id_eq=%d size_gt_base=%d",
+	    kr, rcv.hdr.msgh_id == 0x1850,
+	    tr->msgh_trailer_size > sizeof(mach_msg_trailer_t));
+
+	memset(&shdr, 0, sizeof(shdr));
+	shdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+	shdr.msgh_size = sizeof(shdr);
+	shdr.msgh_remote_port = rp;
+	shdr.msgh_id = 0x1851;
+	mach_msg(&shdr, MACH_SEND_MSG, sizeof(shdr), 0, MACH_PORT_NULL,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	memset(&rcv, 0, sizeof(rcv));
+	kr = mach_msg(&rcv.hdr, MACH_RCV_MSG |
+	    MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
+	    MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT), 0,
+	    sizeof(rcv), rp, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	tr = (mach_msg_trailer_t *)((char *)&rcv.hdr + rcv.hdr.msgh_size);
+	emit("c185.machmsg.trailer_audit kr=%d size_ge_seqno=%d",
+	    kr, tr->msgh_trailer_size >= sizeof(mach_msg_seqno_trailer_t));
+
+	memset(&lim, 0, sizeof(lim));
+	cnt = MACH_PORT_LIMITS_INFO_COUNT;
+	kr = mach_port_get_attributes(mach_task_self(), rp,
+	    MACH_PORT_LIMITS_INFO, (mach_port_info_t)&lim, &cnt);
+	lim.mpl_qlimit = 1;
+	kr = mach_port_set_attributes(mach_task_self(), rp,
+	    MACH_PORT_LIMITS_INFO, (mach_port_info_t)&lim, cnt);
+	memset(&shdr, 0, sizeof(shdr));
+	shdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+	shdr.msgh_size = sizeof(shdr);
+	shdr.msgh_remote_port = rp;
+	shdr.msgh_id = 0x1852;
+	kr = mach_msg(&shdr, MACH_SEND_MSG, sizeof(shdr), 0, MACH_PORT_NULL,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	memset(&shdr, 0, sizeof(shdr));
+	shdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+	shdr.msgh_size = sizeof(shdr);
+	shdr.msgh_remote_port = rp;
+	shdr.msgh_id = 0x1853;
+	kr2 = mach_msg(&shdr, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+	    sizeof(shdr), 0, MACH_PORT_NULL, 20, MACH_PORT_NULL);
+	emit("c185.machmsg.send_timeout kr=%d kr2=%d", kr, kr2);
+	memset(&rcv, 0, sizeof(rcv));
+	kr = mach_msg(&rcv.hdr, MACH_RCV_MSG, 0, sizeof(rcv), rp,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	memset(&rcv, 0, sizeof(rcv));
+	kr2 = mach_msg(&rcv.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
+	    sizeof(rcv), rp, 20, MACH_PORT_NULL);
+	emit("c185.machmsg.rcv_timeout2 kr=%d kr2=%d", kr, kr2);
+
+	memset(&shdr, 0, sizeof(shdr));
+	shdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+	shdr.msgh_size = sizeof(shdr);
+	shdr.msgh_remote_port = rp;
+	shdr.msgh_id = 0x1854;
+	mach_msg(&shdr, MACH_SEND_MSG, sizeof(shdr), 0, MACH_PORT_NULL,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	memset(&rcv, 0, sizeof(rcv));
+	kr = mach_msg(&rcv.hdr, MACH_RCV_MSG, 0, sizeof(mach_msg_header_t),
+	    rp, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	memset(&rcv, 0, sizeof(rcv));
+	kr2 = mach_msg(&rcv.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
+	    sizeof(rcv), rp, 20, MACH_PORT_NULL);
+	memset(&shdr, 0, sizeof(shdr));
+	shdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+	shdr.msgh_size = sizeof(shdr);
+	shdr.msgh_remote_port = rp;
+	shdr.msgh_id = 0x1857;
+	mach_msg(&shdr, MACH_SEND_MSG, sizeof(shdr), 0, MACH_PORT_NULL,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	memset(&rcv, 0, sizeof(rcv));
+	kern_return_t kr3 = mach_msg(&rcv.hdr, MACH_RCV_MSG | MACH_RCV_LARGE,
+	    0, sizeof(mach_msg_header_t), rp, MACH_MSG_TIMEOUT_NONE,
+	    MACH_PORT_NULL);
+	memset(&rcv, 0, sizeof(rcv));
+	kern_return_t kr4 = mach_msg(&rcv.hdr, MACH_RCV_MSG, 0, sizeof(rcv), rp,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c185.machmsg.too_large kr=%d kr2=%d kr3=%d kr4=%d id_eq=%d", kr,
+	    kr2, kr3, kr4, kr4 == KERN_SUCCESS && rcv.hdr.msgh_id == 0x1857);
+
+	page = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE,
+	    -1, 0);
+	memset(page, 'A', 64);
+	memset(page + 64, 'B', 64);
+	memset(&o2, 0, sizeof(o2));
+	o2.hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, 0) |
+	    MACH_MSGH_BITS_COMPLEX;
+	o2.hdr.msgh_size = o2size;
+	o2.hdr.msgh_remote_port = rp;
+	o2.hdr.msgh_id = 0x1855;
+	o2.body.msgh_descriptor_count = 2;
+	o2.ool[0].address = page;
+	o2.ool[0].size = 64;
+	o2.ool[0].copy = MACH_MSG_VIRTUAL_COPY;
+	o2.ool[0].deallocate = FALSE;
+	o2.ool[0].type = MACH_MSG_OOL_DESCRIPTOR;
+	o2.ool[1].address = page + 64;
+	o2.ool[1].size = 64;
+	o2.ool[1].copy = MACH_MSG_VIRTUAL_COPY;
+	o2.ool[1].deallocate = FALSE;
+	o2.ool[1].type = MACH_MSG_OOL_DESCRIPTOR;
+	kr = mach_msg(&o2.hdr, MACH_SEND_MSG | MACH_RCV_MSG, o2size,
+	    sizeof(o2), rp, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c185.machmsg.ool2 kr=%d a=%d b=%d sz=%d",
+	    kr, kr == KERN_SUCCESS && o2.ool[0].address != NULL &&
+	    memcmp(o2.ool[0].address, "AAAA", 4) == 0,
+	    kr == KERN_SUCCESS && o2.ool[1].address != NULL &&
+	    memcmp(o2.ool[1].address, "BBBB", 4) == 0,
+	    kr == KERN_SUCCESS && o2.ool[0].size == 64 && o2.ool[1].size == 64);
+	if (kr == KERN_SUCCESS) {
+		if (o2.ool[0].address != NULL) {
+			vm_deallocate(mach_task_self(),
+			    (vm_address_t)o2.ool[0].address, o2.ool[0].size);
+		}
+		if (o2.ool[1].address != NULL) {
+			vm_deallocate(mach_task_self(),
+			    (vm_address_t)o2.ool[1].address, o2.ool[1].size);
+		}
+	}
+	munmap(page, pg);
+
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_DEAD_NAME, &dead);
+	memset(&shdr, 0, sizeof(shdr));
+	shdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+	shdr.msgh_size = sizeof(shdr);
+	shdr.msgh_remote_port = dead;
+	shdr.msgh_id = 0x1856;
+	kr = mach_msg(&shdr, MACH_SEND_MSG, sizeof(shdr), 0, MACH_PORT_NULL,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c185.machmsg.dead_send kr=%d", kr);
+	mach_port_deallocate(mach_task_self(), dead);
+
+	mach_port_destroy(mach_task_self(), rp);
+}
+
+static void
+case_port2(void)
+{
+	mach_port_t rp = MACH_PORT_NULL, rp3 = MACH_PORT_NULL;
+	mach_port_t np = MACH_PORT_NULL, np2 = MACH_PORT_NULL;
+	mach_port_t prev = MACH_PORT_NULL, set = MACH_PORT_NULL;
+	mach_port_t poly = MACH_PORT_NULL;
+	mach_port_name_t cname = MACH_PORT_NULL, qn = MACH_PORT_NULL;
+	mach_port_options_t opts;
+	mach_port_qos_t qos;
+	mach_port_context_t ctx = 0;
+	mach_port_type_t type = 0;
+	mach_msg_type_name_t gtype = 0;
+	mach_port_name_array_t members = NULL;
+	mach_msg_type_number_t mcnt = 0;
+	ipc_info_space_t sinfo;
+	ipc_info_name_array_t table = NULL;
+	mach_msg_type_number_t tcnt = 0;
+	ipc_info_tree_name_array_t tree = NULL;
+	mach_msg_type_number_t trcnt = 0;
+	ipc_info_object_type_t objtype = 0;
+	mach_vm_address_t objaddr = 0;
+	mach_port_seqno_t seqno = 0;
+	mach_msg_size_t msize = 0;
+	mach_msg_id_t mid = 0;
+	char trbuf[sizeof(mach_msg_max_trailer_t)];
+	mach_msg_trailer_info_t trinfo = trbuf;
+	mach_msg_type_number_t trcnt2 = 0;
+	mach_msg_header_t hdr;
+	kern_return_t kr, kr2;
+
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &rp);
+	mach_port_insert_right(mach_task_self(), rp, rp, MACH_MSG_TYPE_MAKE_SEND);
+	kr = mach_port_kobject(mach_task_self(), rp, &objtype, &objaddr);
+	emit("c185.port.kobject kr=%d type_ne0=%d addr_ne0=%d",
+	    kr, objtype != 0, objaddr != 0);
+
+	memset(&opts, 0, sizeof(opts));
+	opts.flags = MPO_QLIMIT;
+	opts.mpl.mpl_qlimit = 3;
+	kr = mach_port_construct(mach_task_self(), &opts,
+	    (mach_port_context_t)0x1234, &cname);
+	ctx = 0;
+	kr2 = mach_port_get_context(mach_task_self(), cname, &ctx);
+	emit("c185.port.construct kr=%d name_ne0=%d kr2=%d ctx_eq=%d",
+	    kr, cname != MACH_PORT_NULL, kr2, ctx == 0x1234);
+	kr = mach_port_destruct(mach_task_self(), cname, 0,
+	    (mach_port_context_t)0x1234);
+	emit("c185.port.destruct kr=%d", kr);
+
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &np);
+	kr = mach_port_request_notification(mach_task_self(), rp,
+	    MACH_NOTIFY_NO_SENDERS, 0, np, MACH_MSG_TYPE_MAKE_SEND, &prev);
+	emit("c185.port.req_nosenders kr=%d prev_null=%d",
+	    kr, prev == MACH_PORT_NULL);
+	mach_port_deallocate(mach_task_self(), rp);
+	memset(&hdr, 0, sizeof(hdr));
+	kr = mach_msg(&hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
+	    sizeof(hdr) + sizeof(mach_msg_trailer_t), np, 200, MACH_PORT_NULL);
+	emit("c185.port.nosenders_msg kr=%d id_eq=%d size_eq=%d", kr,
+	    hdr.msgh_id == MACH_NOTIFY_NO_SENDERS,
+	    hdr.msgh_size == sizeof(mach_msg_header_t));
+	if (kr == KERN_SUCCESS) {
+		mach_msg_destroy(&hdr);
+	}
+	mach_port_insert_right(mach_task_self(), rp, rp, MACH_MSG_TYPE_MAKE_SEND);
+
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &rp3);
+	mach_port_insert_right(mach_task_self(), rp3, rp3, MACH_MSG_TYPE_MAKE_SEND);
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &np2);
+	kr = mach_port_request_notification(mach_task_self(), rp3,
+	    MACH_NOTIFY_DEAD_NAME, 0, np2, MACH_MSG_TYPE_MAKE_SEND, &prev);
+	kern_return_t kreq = kr;
+	kr2 = mach_port_destroy(mach_task_self(), rp3);
+	memset(&hdr, 0, sizeof(hdr));
+	kr = mach_msg(&hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
+	    sizeof(hdr) + sizeof(mach_msg_trailer_t), np2, 200, MACH_PORT_NULL);
+	emit("c185.port.deadname_msg kr=%d req=%d kr2=%d id_eq=%d size_ge=%d",
+	    kr, kreq, kr2, hdr.msgh_id == MACH_NOTIFY_DEAD_NAME,
+	    hdr.msgh_size >= sizeof(mach_msg_header_t));
+	if (kr == KERN_SUCCESS) {
+		mach_msg_destroy(&hdr);
+	}
+
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_PORT_SET, &set);
+	mach_port_move_member(mach_task_self(), rp, set);
+	kr = mach_port_get_set_status(mach_task_self(), set, &members, &mcnt);
+	emit("c185.port.set_status kr=%d cnt1=%d member_eq=%d", kr,
+	    mcnt == 1, mcnt == 1 && members[0] == rp);
+	if (members != NULL) {
+		vm_deallocate(mach_task_self(), (vm_address_t)members,
+		    mcnt * sizeof(*members));
+	}
+	mach_port_move_member(mach_task_self(), rp, MACH_PORT_NULL);
+
+	memset(&sinfo, 0, sizeof(sinfo));
+	kr = mach_port_space_info(mach_task_self(), &sinfo, &table, &tcnt,
+	    &tree, &trcnt);
+	emit("c185.port.space_info kr=%d table_gt0=%d tcnt_eq=%d tree_eq=%d",
+	    kr, tcnt > 0, tcnt == sinfo.iis_table_size, trcnt == sinfo.iis_tree_size);
+	if (table != NULL) {
+		vm_deallocate(mach_task_self(), (vm_address_t)table,
+		    tcnt * sizeof(*table));
+	}
+	if (tree != NULL) {
+		vm_deallocate(mach_task_self(), (vm_address_t)tree,
+		    trcnt * sizeof(*tree));
+	}
+
+	memset(&hdr, 0, sizeof(hdr));
+	hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+	hdr.msgh_size = sizeof(hdr);
+	hdr.msgh_remote_port = rp;
+	hdr.msgh_id = 0x1860;
+	kr = mach_msg(&hdr, MACH_SEND_MSG, sizeof(hdr), 0, MACH_PORT_NULL,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	seqno = 0;
+	msize = 0;
+	mid = 0;
+	memset(trbuf, 0, sizeof(trbuf));
+	trcnt2 = sizeof(trbuf);
+	kr = mach_port_peek(mach_task_self(), rp, MACH_RCV_TRAILER_NULL,
+	    &seqno, &msize, &mid, trinfo, &trcnt2);
+	emit("c185.port.peek kr=%d seq_gt0=%d size_eq=%d id_eq=%d tr_eq=%d",
+	    kr, seqno > 0, msize == sizeof(mach_msg_header_t), mid == 0x1860,
+	    trcnt2 == sizeof(mach_msg_trailer_t));
+	memset(&hdr, 0, sizeof(hdr));
+	kr = mach_msg(&hdr, MACH_RCV_MSG, 0,
+	    sizeof(hdr) + sizeof(mach_msg_trailer_t), rp,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c185.port.peek_recv kr=%d id_eq=%d", kr, hdr.msgh_id == 0x1860);
+
+	mach_port_t gp = MACH_PORT_NULL;
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &gp);
+	kr = mach_port_guard(mach_task_self(), gp,
+	    (mach_port_context_t)0x5678, FALSE);
+	ctx = 0;
+	kr2 = mach_port_get_context(mach_task_self(), gp, &ctx);
+	emit("c185.port.guard kr=%d kr2=%d ctx_eq=%d", kr, kr2, ctx == 0x5678);
+	kr = mach_port_unguard(mach_task_self(), gp,
+	    (mach_port_context_t)0x5678);
+	emit("c185.port.unguard kr=%d", kr);
+	mach_port_mod_refs(mach_task_self(), gp, MACH_PORT_RIGHT_RECEIVE, -1);
+
+	kr = mach_port_set_mscount(mach_task_self(), rp, 7);
+	emit("c185.port.mscount kr=%d", kr);
+	kr = mach_port_insert_right(mach_task_self(), rp, rp,
+	    MACH_MSG_TYPE_MAKE_SEND_ONCE);
+	kr2 = mach_port_type(mach_task_self(), rp, &type);
+	emit("c185.port.send_once kr=%d kr2=%d type_so=%d", kr, kr2,
+	    (type & MACH_PORT_TYPE_SEND_ONCE) != 0);
+	kr = mach_port_mod_refs(mach_task_self(), rp,
+	    MACH_PORT_RIGHT_SEND_ONCE, -1);
+	emit("c185.port.send_once_drop kr=%d", kr);
+
+	memset(&qos, 0, sizeof(qos));
+	kr = mach_port_allocate_qos(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
+	    &qos, &qn);
+	emit("c185.port.alloc_qos kr=%d name_ne0=%d", kr, qn != MACH_PORT_NULL);
+	if (qn != MACH_PORT_NULL) {
+		mach_port_mod_refs(mach_task_self(), qn,
+		    MACH_PORT_RIGHT_RECEIVE, -1);
+	}
+
+	mach_port_t rn1 = MACH_PORT_NULL, rn2 = MACH_PORT_NULL;
+
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &rn1);
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &rn2);
+	kr = mach_port_rename(mach_task_self(), rn1, rn2);
+	emit("c185.port.rename_busy kr=%d name_exists=%d", kr,
+	    kr == KERN_NAME_EXISTS);
+	mach_port_mod_refs(mach_task_self(), rn1, MACH_PORT_RIGHT_RECEIVE, -1);
+	mach_port_mod_refs(mach_task_self(), rn2, MACH_PORT_RIGHT_RECEIVE, -1);
+
+	kr = mach_port_extract_right(mach_task_self(), rp,
+	    MACH_MSG_TYPE_PORT_RECEIVE, &poly, &gtype);
+	emit("c185.port.extract_recv kr=%d poly_ne0=%d type_recv=%d", kr,
+	    poly != MACH_PORT_NULL, gtype == MACH_MSG_TYPE_PORT_RECEIVE);
+	kr = mach_port_type(mach_task_self(), rp, &type);
+	emit("c185.port.after_extract kr=%d type=0x%x", kr, (unsigned)type);
+	if (poly != MACH_PORT_NULL) {
+		mach_port_mod_refs(mach_task_self(), poly,
+		    MACH_PORT_RIGHT_RECEIVE, -1);
+	}
+	mach_port_destroy(mach_task_self(), set);
+	mach_port_destroy(mach_task_self(), np);
+	mach_port_destroy(mach_task_self(), np2);
+}
+
+static void
+case_taskinfo2(void)
+{
+	static const struct {
+		const char *name;
+		task_flavor_t flavor;
+		mach_msg_type_number_t want;
+	} tf[] = {
+		{ "events", TASK_EVENTS_INFO, TASK_EVENTS_INFO_COUNT },
+		{ "dyld", TASK_DYLD_INFO, TASK_DYLD_INFO_COUNT },
+		{ "kernelmem", TASK_KERNELMEMORY_INFO, TASK_KERNELMEMORY_INFO_COUNT },
+		{ "power", TASK_POWER_INFO, TASK_POWER_INFO_COUNT },
+	};
+	task_info_data_t info;
+	mach_msg_type_number_t cnt;
+	thread_info_data_t tinfo;
+	thread_act_t th = mach_thread_self();
+	arm_neon_state64_t neon;
+	arm_debug_state64_t dbg;
+	thread_extended_policy_data_t ep;
+	mach_msg_type_number_t scnt;
+	boolean_t getdefault = FALSE;
+	kern_return_t kr;
+	size_t i;
+
+	for (i = 0; i < sizeof(tf) / sizeof(tf[0]); i++) {
+		memset(&info, 0, sizeof(info));
+		cnt = TASK_INFO_MAX;
+		kr = task_info(mach_task_self(), tf[i].flavor,
+		    (task_info_t)&info, &cnt);
+		emit("c185.task.%s kr=%d cnt_eq=%d", tf[i].name, kr,
+		    cnt == tf[i].want);
+	}
+
+	memset(&tinfo, 0, sizeof(tinfo));
+	cnt = THREAD_INFO_MAX;
+	kr = thread_info(th, THREAD_SCHED_TIMESHARE_INFO, (thread_info_t)&tinfo,
+	    &cnt);
+	emit("c185.thread.sched_ts kr=%d cnt_gt0=%d", kr, cnt > 0);
+	memset(&tinfo, 0, sizeof(tinfo));
+	cnt = THREAD_INFO_MAX;
+	kr = thread_info(th, THREAD_SCHED_RR_INFO, (thread_info_t)&tinfo, &cnt);
+	emit("c185.thread.sched_rr kr=%d cnt_gt0=%d", kr, cnt > 0);
+	memset(&tinfo, 0, sizeof(tinfo));
+	cnt = THREAD_INFO_MAX;
+	kr = thread_info(th, THREAD_SCHED_FIFO_INFO, (thread_info_t)&tinfo,
+	    &cnt);
+	emit("c185.thread.sched_fifo kr=%d cnt_gt0=%d", kr, cnt > 0);
+
+	memset(&neon, 0, sizeof(neon));
+	cnt = ARM_NEON_STATE64_COUNT;
+	kr = thread_get_state(th, ARM_NEON_STATE64, (thread_state_t)&neon,
+	    &cnt);
+	emit("c185.thread.neon kr=%d cnt_eq=%d", kr,
+	    cnt == ARM_NEON_STATE64_COUNT);
+	memset(&dbg, 0, sizeof(dbg));
+	cnt = ARM_DEBUG_STATE64_COUNT;
+	kr = thread_get_state(th, ARM_DEBUG_STATE64, (thread_state_t)&dbg,
+	    &cnt);
+	emit("c185.thread.debug kr=%d cnt_eq=%d", kr,
+	    cnt == ARM_DEBUG_STATE64_COUNT);
+
+	memset(&ep, 0, sizeof(ep));
+	scnt = THREAD_EXTENDED_POLICY_COUNT;
+	getdefault = FALSE;
+	kr = thread_policy_get(th, THREAD_EXTENDED_POLICY,
+	    (thread_policy_t)&ep, &scnt, &getdefault);
+	emit("c185.thread.policy kr=%d cnt_eq=%d getdefault=%d", kr,
+	    scnt == THREAD_EXTENDED_POLICY_COUNT, getdefault);
+	mach_port_deallocate(mach_task_self(), th);
+}
+
+static void
+case_mem2(void)
+{
+	char *page;
+	vm_size_t pg = (vm_size_t)getpagesize();
+	mach_vm_address_t target = 0;
+	mach_vm_size_t outsize = 0;
+	vm_address_t vtarget = 0;
+	vm_prot_t cur = 0, maxp = 0;
+	mach_port_t entry = MACH_PORT_NULL, mobj = MACH_PORT_NULL;
+	integer_t disp = 0, refs = 0;
+	char rbuf[16];
+	kern_return_t kr;
+
+	page = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE,
+	    -1, 0);
+	memset(page, 'M', 16);
+	outsize = pg;
+	kr = mach_make_memory_entry_64(mach_task_self(), &outsize,
+	    (mach_vm_address_t)page, VM_PROT_READ | VM_PROT_WRITE, &entry,
+	    MACH_PORT_NULL);
+	emit("c185.mem.entry kr=%d entry_ne0=%d size_ge=%d", kr,
+	    entry != MACH_PORT_NULL, outsize >= pg);
+	kr = mach_memory_object_memory_entry_64(mach_host_self(), TRUE, pg,
+	    VM_PROT_READ | VM_PROT_WRITE, MACH_PORT_NULL, &mobj);
+	emit("c185.mem.object kr=%d obj_ne0=%d", kr, mobj != MACH_PORT_NULL);
+	if (mobj != MACH_PORT_NULL) {
+		mach_port_deallocate(mach_task_self(), mobj);
+	}
+
+	kr = mach_vm_remap(mach_task_self(), &target, pg, 0, VM_FLAGS_ANYWHERE,
+	    mach_task_self(), (mach_vm_address_t)page, FALSE, &cur, &maxp,
+	    VM_INHERIT_NONE);
+	emit("c185.mem.remap kr=%d addr_ne0=%d content=%d", kr, target != 0,
+	    kr == KERN_SUCCESS && ((char *)target)[0] == 'M');
+	if (kr == KERN_SUCCESS) {
+		((char *)target)[0] = 'X';
+		emit("c185.mem.remap_alias shared=%d", page[0] == 'X');
+		page[0] = 'M';
+		mach_vm_deallocate(mach_task_self(), target, pg);
+	}
+	kr = vm_remap(mach_task_self(), &vtarget, pg, 0, VM_FLAGS_ANYWHERE,
+	    mach_task_self(), (vm_address_t)page, TRUE, &cur, &maxp,
+	    VM_INHERIT_NONE);
+	emit("c185.mem.vm_remap kr=%d addr_ne0=%d", kr, vtarget != 0);
+	if (kr == KERN_SUCCESS) {
+		((char *)vtarget)[0] = 'Y';
+		emit("c185.mem.vm_remap_copy independent=%d", page[0] == 'M');
+		vm_deallocate(mach_task_self(), vtarget, pg);
+	}
+
+	outsize = 0;
+	memset(rbuf, 0, sizeof(rbuf));
+	kr = mach_vm_read_overwrite(mach_task_self(), (mach_vm_address_t)page,
+	    4, (mach_vm_address_t)rbuf, &outsize);
+	emit("c185.mem.read kr=%d size_eq=%d content=%d", kr, outsize == 4,
+	    rbuf[0] == 'M');
+	kr = mach_vm_write(mach_task_self(), (mach_vm_address_t)(page + 8),
+	    (vm_offset_t)(uintptr_t)"WRT", 3);
+	emit("c185.mem.write kr=%d back=%d", kr,
+	    memcmp(page + 8, "WRT", 3) == 0);
+	kr = mach_vm_msync(mach_task_self(), (mach_vm_address_t)page, pg,
+	    VM_SYNC_SYNCHRONOUS);
+	emit("c185.mem.msync kr=%d", kr);
+	kr = mach_vm_page_query(mach_task_self(), (mach_vm_address_t)page,
+	    &disp, &refs);
+	emit("c185.mem.page_query kr=%d disp_ge0=%d refs_gt0=%d", kr,
+	    disp >= 0, refs > 0);
+	kr = mach_vm_behavior_set(mach_task_self(), (mach_vm_address_t)page,
+	    pg, VM_BEHAVIOR_RANDOM);
+	emit("c185.mem.behavior kr=%d", kr);
+	kr = mach_vm_inherit(mach_task_self(), (mach_vm_address_t)page, pg,
+	    VM_INHERIT_COPY);
+	emit("c185.mem.inherit kr=%d", kr);
+	kr = mach_vm_protect(mach_task_self(), (mach_vm_address_t)page, pg,
+	    FALSE, VM_PROT_READ);
+	kern_return_t kr2 = mach_vm_protect(mach_task_self(),
+	    (mach_vm_address_t)page, pg, FALSE, VM_PROT_READ | VM_PROT_WRITE);
+
+	emit("c185.mem.protect kr=%d kr2=%d", kr, kr2);
+	munmap(page, pg);
+	if (entry != MACH_PORT_NULL) {
+		mach_port_deallocate(mach_task_self(), entry);
+	}
+}
+
+static void
+case_hostclock(void)
+{
+	host_t host = mach_host_self();
+	vm_size_t pg = 0;
+	host_basic_info_data_t hbi;
+	vm_statistics64_data_t vs;
+	mach_msg_type_number_t cnt;
+	clock_serv_t rt = 0, cal = 0;
+	mach_timespec_t ts, sleep_t, wake_t;
+	int attrbuf[8];
+	clock_attr_t attr = attrbuf;
+	mach_msg_type_number_t acnt = 0;
+	mach_timebase_info_data_t tb;
+	uint64_t t1, t2, deadline;
+	struct timeval tv1, tv2;
+	struct timespec res;
+	kern_return_t kr, kr2;
+	int r;
+
+	kr = host_page_size(host, &pg);
+	emit("c185.host.pagesize kr=%d eq_getpagesize=%d", kr,
+	    pg == (vm_size_t)getpagesize());
+	memset(&hbi, 0, sizeof(hbi));
+	cnt = HOST_BASIC_INFO_COUNT;
+	kr = host_info(host, HOST_BASIC_INFO, (host_info_t)&hbi, &cnt);
+	emit("c185.host.basic kr=%d cnt_eq=%d mem_gt0=%d cpu_gt0=%d", kr,
+	    cnt == HOST_BASIC_INFO_COUNT, hbi.memory_size > 0,
+	    hbi.logical_cpu_max > 0);
+	memset(&vs, 0, sizeof(vs));
+	cnt = HOST_VM_INFO64_COUNT;
+	kr = host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vs, &cnt);
+	emit("c185.host.vm64 kr=%d cnt_eq=%d wire_gt0=%d", kr,
+	    cnt == HOST_VM_INFO64_COUNT, vs.wire_count > 0);
+
+	kr = host_get_clock_service(host, REALTIME_CLOCK, &rt);
+	kr2 = host_get_clock_service(host, CALENDAR_CLOCK, &cal);
+	emit("c185.host.clock_ports kr=%d kr2=%d rt_ne0=%d cal_ne0=%d", kr,
+	    kr2, rt != 0, cal != 0);
+	memset(&ts, 0, sizeof(ts));
+	kr = clock_get_time(rt, &ts);
+	emit("c185.host.time_rt kr=%d sec_gt0=%d nsec_lt1e9=%d", kr,
+	    ts.tv_sec > 0, ts.tv_nsec < 1000000000);
+	memset(&ts, 0, sizeof(ts));
+	kr = clock_get_time(cal, &ts);
+	emit("c185.host.time_cal kr=%d sec_gt0=%d nsec_lt1e9=%d", kr,
+	    ts.tv_sec > 0, ts.tv_nsec < 1000000000);
+	memset(attrbuf, 0, sizeof(attrbuf));
+	acnt = 8;
+	kr = clock_get_attributes(rt, CLOCK_GET_TIME_RES, attr, &acnt);
+	emit("c185.host.clock_attr kr=%d cnt_gt0=%d res_gt0=%d", kr, acnt > 0,
+	    acnt > 0 && attrbuf[0] > 0);
+
+	kr = mach_timebase_info(&tb);
+	emit("c185.host.timebase kr=%d numer_gt0=%d denom_gt0=%d", kr,
+	    tb.numer > 0, tb.denom > 0);
+	t1 = mach_absolute_time();
+	deadline = t1 + (1000000ull * tb.denom) / tb.numer;
+	kr = mach_wait_until(deadline);
+	t2 = mach_absolute_time();
+	emit("c185.host.wait_until kr=%d reached=%d", kr, t2 >= deadline);
+	emit("c185.host.cont_time gt0=%d", mach_continuous_time() > 0);
+
+	sleep_t.tv_sec = 0;
+	sleep_t.tv_nsec = 20 * 1000 * 1000;
+	wake_t.tv_sec = 0;
+	wake_t.tv_nsec = 0;
+	kr = clock_sleep(cal, TIME_RELATIVE, sleep_t, &wake_t);
+	emit("c185.host.clock_sleep kr=%d", kr);
+
+	r = gettimeofday(&tv1, NULL);
+	r = gettimeofday(&tv2, NULL);
+	emit("c185.host.gettimeofday r=%d nondecr=%d", r,
+	    tv2.tv_sec > tv1.tv_sec ||
+	    (tv2.tv_sec == tv1.tv_sec && tv2.tv_usec >= tv1.tv_usec));
+	r = clock_getres(CLOCK_REALTIME, &res);
+	emit("c185.host.getres r=%d res_gt0=%d", r,
+	    res.tv_sec > 0 || res.tv_nsec > 0);
+	emit("c185.host.errstr invalid=%d nonempty=%d",
+	    strstr(mach_error_string(KERN_INVALID_ARGUMENT), "invalid") != NULL,
+	    mach_error_string(KERN_INVALID_ARGUMENT)[0] != '\0');
+	emit("c185.host.errtype mach=%d",
+	    strcmp(mach_error_type(KERN_INVALID_ARGUMENT), "mach") == 0);
+	if (rt != 0) {
+		mach_port_deallocate(mach_task_self(), rt);
+	}
+	if (cal != 0) {
+		mach_port_deallocate(mach_task_self(), cal);
+	}
+	mach_port_deallocate(mach_task_self(), host);
+}
+
+static void
+case_semkq2(void)
+{
+	sem_t *sp = SEM_FAILED;
+	int fds[2], sv[2], kq, fd, r, r2, v = 0, st;
+	pid_t pid;
+	char c;
+	struct kevent ke, out[4];
+	struct timespec ts, t0, t1;
+
+	sem_unlink("/C185sem2");
+	sp = sem_open("/C185sem2", O_CREAT | O_EXCL, 0600, 0);
+	emit("c185.sem2.open ok=%d", sp != SEM_FAILED);
+	if (sp != SEM_FAILED) {
+		if (pipe(fds) != 0) {
+			emit("c185.sem2.pipe failed");
+		} else {
+			pid = fork();
+			if (pid == 0) {
+				close(fds[0]);
+				if (write(fds[1], "x", 1) != 1) {
+					_exit(9);
+				}
+				close(fds[1]);
+				_exit(sem_wait(sp) == 0 ? 0 : 1);
+			}
+			close(fds[1]);
+			if (read(fds[0], &c, 1) == 1) {
+				sem_post(sp);
+			}
+			close(fds[0]);
+			waitpid(pid, &st, 0);
+			emit("c185.sem2.child wait_exit=%d",
+			    WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+		}
+		r = sem_post(sp);
+		r2 = sem_getvalue(sp, &v);
+		emit("c185.sem2.post r=%d r2=%d v_ge1=%d", r, r2, v >= 1);
+		sem_unlink("/C185sem2");
+		sem_close(sp);
+	}
+
+	kq = kqueue();
+	emit("c185.kq2.create ge0=%d", kq >= 0);
+	if (kq < 0) {
+		return;
+	}
+	EV_SET(&ke, 1, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
+	r = kevent(kq, &ke, 1, NULL, 0, NULL);
+	emit("c185.kq2.user_add r=%d", r);
+	EV_SET(&ke, 1, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+	r = kevent(kq, &ke, 1, out, 4, NULL);
+	emit("c185.kq2.user_trigger r=%d filter=%d data=%d", r,
+	    r == 1 ? out[0].filter : -1, r == 1 ? (int)out[0].data : -1);
+	ts.tv_sec = 0;
+	ts.tv_nsec = 20 * 1000 * 1000;
+	r = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c185.kq2.user_clear n=%d", r);
+
+	EV_SET(&ke, 2, EVFILT_TIMER, EV_ADD | EV_ONESHOT, 0, 10, NULL);
+	r = kevent(kq, &ke, 1, NULL, 0, NULL);
+	ts.tv_sec = 1;
+	ts.tv_nsec = 0;
+	r = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c185.kq2.timer_oneshot n=%d filter=%d", r,
+	    r == 1 ? out[0].filter : -1);
+
+	ts.tv_sec = 0;
+	ts.tv_nsec = 20 * 1000 * 1000;
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	r = kevent(kq, NULL, 0, out, 4, &ts);
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	emit("c185.kq2.timeout n=%d elapsed_ge=%d", r,
+	    (t1.tv_sec - t0.tv_sec) * 1000000000LL +
+	    (t1.tv_nsec - t0.tv_nsec) >= 10000000);
+
+	EV_SET(&ke, 0x12345, EVFILT_READ, EV_ADD | EV_RECEIPT, 0, 0, NULL);
+	r = kevent(kq, &ke, 1, out, 4, NULL);
+	emit("c185.kq2.receipt_badfd n=%d err=%d data_ebadf=%d", r,
+	    r >= 1 ? (out[0].flags & EV_ERROR) != 0 : 0,
+	    r >= 1 ? out[0].data == EBADF : 0);
+
+	socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+	EV_SET(&ke, sv[0], EVFILT_READ, EV_ADD, 0, 0, NULL);
+	r = kevent(kq, &ke, 1, NULL, 0, NULL);
+	if (write(sv[1], "z", 1) != 1) {
+		emit("c185.kq2.sock_write failed");
+	}
+	ts.tv_sec = 0;
+	ts.tv_nsec = 100 * 1000 * 1000;
+	r = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c185.kq2.sock_read n=%d filter=%d data_gt0=%d", r,
+	    r == 1 ? out[0].filter : -1, r == 1 ? out[0].data > 0 : 0);
+	if (read(sv[0], &c, 1) != 1) {
+		/* nothing to do */
+	}
+
+	fd = open("kqv", O_CREAT | O_RDWR, 0600);
+	close(fd);
+	fd = open("kqv", O_RDONLY);
+	EV_SET(&ke, fd, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_DELETE, 0, NULL);
+	r = kevent(kq, &ke, 1, NULL, 0, NULL);
+	unlink("kqv");
+	ts.tv_sec = 0;
+	ts.tv_nsec = 100 * 1000 * 1000;
+	r = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c185.kq2.vnode_delete n=%d fflags=%d", r,
+	    r == 1 ? (out[0].fflags & NOTE_DELETE) != 0 : 0);
+	close(fd);
+
+	EV_SET(&ke, sv[0], EVFILT_READ, EV_DISABLE, 0, 0, NULL);
+	r = kevent(kq, &ke, 1, NULL, 0, NULL);
+	if (write(sv[1], "w", 1) != 1) {
+		emit("c185.kq2.sock_write2 failed");
+	}
+	ts.tv_sec = 0;
+	ts.tv_nsec = 50 * 1000 * 1000;
+	r = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c185.kq2.disabled n=%d", r);
+	EV_SET(&ke, sv[0], EVFILT_READ, EV_ENABLE, 0, 0, NULL);
+	r = kevent(kq, &ke, 1, NULL, 0, NULL);
+	ts.tv_sec = 0;
+	ts.tv_nsec = 100 * 1000 * 1000;
+	r = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c185.kq2.enabled n=%d", r);
+	if (read(sv[0], &c, 1) != 1) {
+		/* nothing to do */
+	}
+	close(sv[0]);
+	close(sv[1]);
+
+	close(kq);
+	r = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c185.kq2.closed r=%d errno_ebadf=%d", r, errno == EBADF);
+}
+static void
+case_spawnfa4(void)
+{
+	posix_spawn_file_actions_t fa;
+	posix_spawnattr_t at;
+	char exe[PATH_MAX], num[16];
+	uint32_t sz = sizeof(exe);
+	char *argv[4];
+	int r, exitcode, ok;
+	struct stat sb;
+	struct rlimit rl;
+	int bigfd = 9999;
+	int (*addchdir)(posix_spawn_file_actions_t *, const char *);
+
+	/* fd numbers above RLIMIT_NOFILE fail with EBADF, so keep the
+	 * "big fd" inside this machine's limit; the host's limit is large. */
+	if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY &&
+	    (rlim_t)bigfd >= rl.rlim_cur) {
+		bigfd = (int)rl.rlim_cur - 1;
+	}
+
+	case_dir("spawnfa4");
+	if (_NSGetExecutablePath(exe, &sz) != 0) {
+		emit("c189.spawnfa4 noexe");
+		return;
+	}
+	snprintf(num, sizeof(num), "5");
+	argv[0] = exe;
+	argv[1] = (char *)"--child-mode";
+	argv[2] = num;
+	argv[3] = NULL;
+
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 5, "mfile",
+	    O_CREAT | O_WRONLY | O_TRUNC, 0666);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("c189.spawnfa4.openmode r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+	ok = 0;
+	if (stat("mfile", &sb) == 0) {
+		ok = (sb.st_mode & 0777) == 0644;
+	}
+	emit("c189.spawnfa4.openmode_mode eq644=%d", ok);
+
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_adddup2(&fa, 0, bigfd);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("c189.spawnfa4.dup2_big r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, bigfd, "mfile2",
+	    O_CREAT | O_WRONLY, 0644);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("c189.spawnfa4.open_big r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addclose(&fa, bigfd);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("c189.spawnfa4.close_big r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+
+	posix_spawn_file_actions_init(&fa);
+	CALL_EMIT("c189.spawnfa4.inherit_neg",
+	    posix_spawn_file_actions_addinherit_np(&fa, -1));
+	posix_spawn_file_actions_destroy(&fa);
+
+	mkdir("sub2", 0700);
+	posix_spawn_file_actions_init(&fa);
+	addchdir = (int (*)(posix_spawn_file_actions_t *, const char *))
+	    sym("posix_spawn_file_actions_addchdir");
+	if (addchdir == NULL) {
+		emit("c189.spawnfa4.addchdir missing");
+	} else {
+		errno = 0;
+		r = addchdir(&fa, "sub2");
+		emit("c189.spawnfa4.addchdir r=%d errno=%d", r, errno);
+	}
+	argv[1] = (char *)"--child-cwd";
+	argv[2] = NULL;
+	argv[3] = NULL;
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("c189.spawnfa4.addchdir_spawn r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+
+	posix_spawnattr_init(&at);
+	{
+		size_t n = 7;
+		cpu_type_t pref[4];
+		int i;
+
+		for (i = 0; i < 4; i++) {
+			pref[i] = 0;
+		}
+		errno = 0;
+		r = posix_spawnattr_setbinpref_np(&at, 0, pref, &n);
+		emit("c189.spawnattr4.setbinpref0 r=%d n=%zu errno=%d",
+		    r, n, errno);
+		n = 0;
+		errno = 0;
+		r = posix_spawnattr_getbinpref_np(&at, 0, NULL, &n);
+		emit("c189.spawnattr4.getbinpref0 r=%d n=%zu errno=%d",
+		    r, n, errno);
+	}
+	errno = 0;
+	r = posix_spawnattr_setnosmt_np(&at);
+	emit("c189.spawnattr4.nosmt r=%d errno=%d", r, errno);
+	errno = 0;
+	r = posix_spawnattr_setexceptionports_np(&at, EXC_MASK_BAD_ACCESS,
+	    MACH_PORT_NULL, EXCEPTION_DEFAULT, ARM_THREAD_STATE64);
+	emit("c189.spawnattr4.excports r=%d errno=%d", r, errno);
+	errno = 0;
+	r = posix_spawnattr_setspecialport_np(&at, MACH_PORT_NULL, 11);
+	emit("c189.spawnattr4.specialport r=%d errno=%d", r, errno);
+	errno = 0;
+	r = posix_spawnattr_setauditsessionport_np(&at, MACH_PORT_NULL);
+	emit("c189.spawnattr4.auditsession r=%d errno=%d", r, errno);
+	posix_spawnattr_destroy(&at);
+}
+
+static void
+case_sock2(void)
+{
+	int sv[2], r, on, fd, fd2, af;
+	socklen_t ol;
+	char buf[16];
+	struct msghdr mh;
+	struct iovec iov;
+	char cbuf[CMSG_SPACE(sizeof(int))];
+	struct cmsghdr *cm;
+	struct sockaddr_un sun;
+	struct stat sb;
+
+	case_dir("sock2");
+	r = socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+	emit("c189.sock.stream r=%d", r);
+	if (r == 0) {
+		on = 0;
+		ol = sizeof(on);
+		r = getsockopt(sv[0], SOL_SOCKET, SO_TYPE, &on, &ol);
+		emit("c189.sock.type r=%d v=%d", r, on);
+		r = (int)send(sv[0], "abc", 3, 0);
+		emit("c189.sock.send r=%d", r);
+		memset(buf, 0, sizeof(buf));
+		r = (int)recv(sv[1], buf, 2, MSG_PEEK);
+		emit("c189.sock.peek r=%d first=%c", r, buf[0]);
+		r = (int)recv(sv[1], buf, 3, 0);
+		emit("c189.sock.recv r=%d same=%d", r, buf[0] == 'a');
+		fd = open("data", O_CREAT | O_RDWR, 0644);
+		if (fd >= 0) {
+			write(fd, "x", 1);
+			lseek(fd, 0, SEEK_SET);
+			memset(&mh, 0, sizeof(mh));
+			iov.iov_base = "z";
+			iov.iov_len = 1;
+			mh.msg_iov = &iov;
+			mh.msg_iovlen = 1;
+			mh.msg_control = cbuf;
+			mh.msg_controllen = sizeof(cbuf);
+			cm = CMSG_FIRSTHDR(&mh);
+			cm->cmsg_level = SOL_SOCKET;
+			cm->cmsg_type = SCM_RIGHTS;
+			cm->cmsg_len = CMSG_LEN(sizeof(int));
+			memcpy(CMSG_DATA(cm), &fd, sizeof(int));
+			r = (int)sendmsg(sv[0], &mh, 0);
+			emit("c189.sock.sendfd r=%d", r);
+			memset(&mh, 0, sizeof(mh));
+			iov.iov_base = buf;
+			iov.iov_len = 1;
+			mh.msg_iov = &iov;
+			mh.msg_iovlen = 1;
+			mh.msg_control = cbuf;
+			mh.msg_controllen = sizeof(cbuf);
+			fd2 = -1;
+			r = (int)recvmsg(sv[1], &mh, 0);
+			cm = CMSG_FIRSTHDR(&mh);
+			if (cm != NULL && cm->cmsg_type == SCM_RIGHTS) {
+				memcpy(&fd2, CMSG_DATA(cm), sizeof(int));
+			}
+			emit("c189.sock.recvfd r=%d got=%d", r, fd2 >= 0);
+			if (fd2 >= 0) {
+				memset(&sb, 0, sizeof(sb));
+				r = fstat(fd2, &sb);
+				emit("c189.sock.recvfd_stat r=%d reg=%d size=%lld",
+				    r, S_ISREG(sb.st_mode),
+				    (long long)sb.st_size);
+				close(fd2);
+			}
+			close(fd);
+		}
+		r = shutdown(sv[0], SHUT_WR);
+		emit("c189.sock.shutdown r=%d", r);
+		r = (int)recv(sv[1], buf, sizeof(buf), 0);
+		emit("c189.sock.eof r=%d", r);
+		close(sv[0]);
+		close(sv[1]);
+	}
+
+	r = socketpair(AF_UNIX, SOCK_DGRAM, 0, sv);
+	emit("c189.sock.dgram r=%d", r);
+	if (r == 0) {
+		send(sv[0], "hello", 5, 0);
+		r = (int)recv(sv[1], buf, sizeof(buf), 0);
+		emit("c189.sock.dgram_rw r=%d", r);
+		close(sv[0]);
+		close(sv[1]);
+	}
+
+	errno = 0;
+	r = socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv);
+	emit("c189.sock.seqpacket r=%d errno=%d", r, errno);
+	if (r == 0) {
+		close(sv[0]);
+		close(sv[1]);
+	}
+
+	errno = 0;
+	r = socketpair(AF_INET, SOCK_STREAM, 0, sv);
+	emit("c189.sock.baddomain r=%d errno=%d", r, errno);
+
+	fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	memset(&sun, 0, sizeof(sun));
+	sun.sun_family = AF_UNIX;
+	snprintf(sun.sun_path, sizeof(sun.sun_path), "%s/nope", g_td);
+	errno = 0;
+	r = connect(fd, (struct sockaddr *)&sun, sizeof(sun));
+	emit("c189.sock.connect_missing r=%d errno=%d", r, errno);
+	close(fd);
+
+	fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	memset(&sun, 0, sizeof(sun));
+	sun.sun_family = AF_UNIX;
+	snprintf(sun.sun_path, sizeof(sun.sun_path), "%s/sock", g_td);
+	errno = 0;
+	r = bind(fd, (struct sockaddr *)&sun, sizeof(sun));
+	emit("c189.sock.bind r=%d errno=%d", r, errno);
+	r = listen(fd, 1);
+	emit("c189.sock.listen r=%d", r);
+	fd2 = socket(AF_UNIX, SOCK_STREAM, 0);
+	r = connect(fd2, (struct sockaddr *)&sun, sizeof(sun));
+	emit("c189.sock.connect r=%d", r);
+	af = accept(fd, NULL, NULL);
+	emit("c189.sock.accept ge0=%d", af >= 0);
+	if (af >= 0) {
+		close(af);
+	}
+	close(fd2);
+	close(fd);
+	unlink(sun.sun_path);
+}
+
+static void
+case_poll2(void)
+{
+	int p[2], r;
+	char c = 'x';
+	struct pollfd pf;
+	fd_set rf, wf;
+	struct timeval tv;
+	struct timespec ts;
+
+	pipe(p);
+	pf.fd = p[0];
+	pf.events = POLLIN;
+	pf.revents = 0;
+	r = poll(&pf, 1, 0);
+	emit("c189.poll.empty r=%d rev=0x%x", r, pf.revents);
+	write(p[1], &c, 1);
+	pf.revents = 0;
+	r = poll(&pf, 1, 0);
+	emit("c189.poll.read r=%d in=%d", r, (pf.revents & POLLIN) != 0);
+	pf.events = 0;
+	pf.revents = 0;
+	r = poll(&pf, 1, 0);
+	emit("c189.poll.noevents r=%d rev=0x%x", r, pf.revents);
+
+	FD_ZERO(&rf);
+	FD_SET(p[0], &rf);
+	tv.tv_sec = 0;
+	tv.tv_usec = 0;
+	r = select(p[0] + 1, &rf, NULL, NULL, &tv);
+	emit("c189.poll.select_read r=%d isset=%d", r,
+	    FD_ISSET(p[0], &rf) != 0);
+	FD_ZERO(&wf);
+	FD_SET(p[1], &wf);
+	tv.tv_sec = 0;
+	tv.tv_usec = 0;
+	r = select(p[1] + 1, NULL, &wf, NULL, &tv);
+	emit("c189.poll.select_write r=%d isset=%d", r,
+	    FD_ISSET(p[1], &wf) != 0);
+	tv.tv_sec = 0;
+	tv.tv_usec = 0;
+	r = select(0, NULL, NULL, NULL, &tv);
+	emit("c189.poll.select_nfds0 r=%d", r);
+	errno = 0;
+	tv.tv_sec = 0;
+	tv.tv_usec = 0;
+	r = select(FD_SETSIZE + 1, NULL, NULL, NULL, &tv);
+	emit("c189.poll.select_big r=%d errno=%d", r, errno);
+	ts.tv_sec = 0;
+	ts.tv_nsec = 0;
+	errno = 0;
+	r = pselect(0, NULL, NULL, NULL, &ts, NULL);
+	emit("c189.poll.pselect0 r=%d errno=%d", r, errno);
+	FD_ZERO(&rf);
+	FD_SET(p[0], &rf);
+	ts.tv_sec = 0;
+	ts.tv_nsec = 0;
+	r = pselect(p[0] + 1, &rf, NULL, NULL, &ts, NULL);
+	emit("c189.poll.pselect_read r=%d isset=%d", r,
+	    FD_ISSET(p[0], &rf) != 0);
+
+	close(p[1]);
+	pf.fd = p[0];
+	pf.events = POLLIN;
+	pf.revents = 0;
+	r = poll(&pf, 1, 0);
+	emit("c189.poll.hup r=%d hup=%d in=%d", r,
+	    (pf.revents & POLLHUP) != 0, (pf.revents & POLLIN) != 0);
+	pf.fd = 9999;
+	pf.events = POLLIN;
+	pf.revents = 0;
+	r = poll(&pf, 1, 0);
+	emit("c189.poll.nval r=%d nval=%d", r, (pf.revents & POLLNVAL) != 0);
+	close(p[0]);
+}
+
+static void
+case_kq3(void)
+{
+	struct kevent ke, out;
+	struct timespec zero;
+	struct sigaction sa;
+	int kq, p[2], r, fd;
+	char buf[8];
+
+	case_dir("kq3");
+	kq = kqueue();
+	emit("c189.kq.create ge0=%d", kq >= 0);
+	if (kq < 0) {
+		return;
+	}
+	memset(&zero, 0, sizeof(zero));
+	pipe(p);
+	EV_SET(&ke, p[0], EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, NULL);
+	r = kevent(kq, &ke, 1, NULL, 0, NULL);
+	emit("c189.kq.add r=%d", r);
+	write(p[1], "abcd", 4);
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &zero);
+	emit("c189.kq.read r=%d data=%d", r, (int)out.data);
+	if (read(p[0], buf, 1) == 1) {
+		memset(&out, 0, sizeof(out));
+		r = kevent(kq, NULL, 0, &out, 1, &zero);
+		emit("c189.kq.clear r=%d data=%d", r, (int)out.data);
+	}
+	EV_SET(&ke, p[1], EVFILT_WRITE, EV_ADD, 0, 0, NULL);
+	r = kevent(kq, &ke, 1, NULL, 0, NULL);
+	emit("c189.kq.add_write r=%d", r);
+	close(p[0]);
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &zero);
+	emit("c189.kq.write_eof r=%d eof=%d", r,
+	    (out.flags & EV_EOF) != 0);
+	close(p[1]);
+
+	EV_SET(&ke, 7, EVFILT_USER, EV_ADD | EV_CLEAR, NOTE_TRIGGER, 0, NULL);
+	r = kevent(kq, &ke, 1, NULL, 0, NULL);
+	emit("c189.kq.user_add r=%d", r);
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &zero);
+	emit("c189.kq.user_trigger r=%d", r);
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &zero);
+	emit("c189.kq.user_clear r=%d", r);
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = handler_usr1;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGUSR2, &sa, NULL);
+	EV_SET(&ke, SIGUSR2, EVFILT_SIGNAL, EV_ADD | EV_ONESHOT, 0, 0, NULL);
+	r = kevent(kq, &ke, 1, NULL, 0, NULL);
+	emit("c189.kq.sig_add r=%d", r);
+	kill(getpid(), SIGUSR2);
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &zero);
+	emit("c189.kq.sig_one r=%d data=%d", r, (int)out.data);
+	kill(getpid(), SIGUSR2);
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &zero);
+	emit("c189.kq.sig_gone r=%d", r);
+
+	fd = open("vfile", O_CREAT | O_RDWR, 0644);
+	EV_SET(&ke, fd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
+	    NOTE_WRITE | NOTE_RENAME, 0, NULL);
+	r = kevent(kq, &ke, 1, NULL, 0, NULL);
+	emit("c189.kq.vnode_add r=%d", r);
+	write(fd, "x", 1);
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &zero);
+	emit("c189.kq.vnode_write r=%d fflags=0x%x", r, out.fflags);
+	rename("vfile", "vfile2");
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &zero);
+	emit("c189.kq.vnode_rename r=%d fflags=0x%x", r, out.fflags);
+	close(fd);
+
+	memset(&out, 0, sizeof(out));
+	EV_SET(&ke, 9999, EVFILT_READ, EV_ADD | EV_RECEIPT, 0, 0, NULL);
+	r = kevent(kq, &ke, 1, &out, 1, &zero);
+	emit("c189.kq.receipt r=%d err=%d data=%d", r,
+	    (out.flags & EV_ERROR) != 0, (int)out.data);
+
+	memset(&out, 0, sizeof(out));
+	EV_SET(&ke, 0, 12345, EV_ADD | EV_RECEIPT, 0, 0, NULL);
+	r = kevent(kq, &ke, 1, &out, 1, &zero);
+	emit("c189.kq.badfilter r=%d err=%d data=%d", r,
+	    (out.flags & EV_ERROR) != 0, (int)out.data);
+
+	EV_SET(&ke, 9, EVFILT_USER, EV_ADD | EV_DISPATCH, 0, 0, NULL);
+	r = kevent(kq, &ke, 1, NULL, 0, NULL);
+	EV_SET(&ke, 9, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+	r = kevent(kq, &ke, 1, NULL, 0, NULL);
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &zero);
+	emit("c189.kq.dispatch1 r=%d", r);
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &zero);
+	emit("c189.kq.dispatch2 r=%d", r);
+	EV_SET(&ke, 9, EVFILT_USER, EV_ENABLE, 0, 0, NULL);
+	r = kevent(kq, &ke, 1, NULL, 0, NULL);
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &zero);
+	emit("c189.kq.dispatch_enable r=%d", r);
+	close(kq);
+}
+
+static void
+case_clock3(void)
+{
+	mach_timebase_info_data_t tb;
+	struct timespec ts, rq, rm;
+	clock_serv_t clk;
+	mach_timespec_t mts;
+	int abuf[8];
+	mach_msg_type_number_t ac;
+	uint64_t t0, t1, ticks, el_ns;
+	int r;
+	kern_return_t kr;
+
+	kr = mach_timebase_info(&tb);
+	emit("c189.clock.timebase kr=%d pos=%d", kr,
+	    tb.numer > 0 && tb.denom > 0);
+	t0 = mach_absolute_time();
+	emit("c189.clock.abs_gt0 gt0=%d", t0 > 0);
+	emit("c189.clock.cont_gt0 gt0=%d", mach_continuous_time() > 0);
+	r = clock_gettime(CLOCK_MONOTONIC, &ts);
+	emit("c189.clock.mono r=%d ns_ok=%d", r,
+	    ts.tv_nsec >= 0 && ts.tv_nsec < 1000000000);
+	kr = host_get_clock_service(mach_host_self(), SYSTEM_CLOCK, &clk);
+	emit("c189.clock.sys_service kr=%d", kr);
+	if (kr == KERN_SUCCESS) {
+		kr = clock_get_time(clk, &mts);
+		emit("c189.clock.sys_time kr=%d sec_gt0=%d",
+		    kr, mts.tv_sec > 0);
+		memset(abuf, 0, sizeof(abuf));
+		ac = 8;
+		kr = clock_get_attributes(clk, CLOCK_GET_TIME_RES,
+		    (clock_attr_t)abuf, &ac);
+		emit("c189.clock.sys_attr kr=%d cnt_gt0=%d res_gt0=%d", kr,
+		    ac > 0, ac > 0 && abuf[0] > 0);
+		mts.tv_sec = 0;
+		mts.tv_nsec = 10 * 1000 * 1000;
+		clock_sleep(clk, TIME_RELATIVE, mts, &mts);
+		emit("c189.clock.sys_sleep reached=1");
+		mach_port_deallocate(mach_task_self(), clk);
+	}
+	ticks = (uint64_t)((1000000ULL * tb.denom) / tb.numer);
+	t0 = mach_absolute_time();
+	mach_wait_until(t0 + ticks);
+	t1 = mach_absolute_time();
+	el_ns = (t1 - t0) * tb.numer / tb.denom;
+	emit("c189.clock.wait ge1ms=%d lt10s=%d", el_ns >= 1000000ULL,
+	    el_ns < 10000000000ULL);
+	mach_wait_until(mach_absolute_time());
+	emit("c189.clock.wait_now reached=1");
+	rq.tv_sec = 0;
+	rq.tv_nsec = 1000000;
+	r = nanosleep(&rq, &rm);
+	emit("c189.clock.nanosleep r=%d", r);
+	r = clock_getres(CLOCK_MONOTONIC, &ts);
+	emit("c189.clock.res r=%d gt0=%d", r,
+	    ts.tv_sec > 0 || ts.tv_nsec > 0);
+}
+
+static void
+case_sem3(void)
+{
+	sem_t *sp;
+	struct timespec ts;
+	struct sigaction sa;
+	struct itimerval itv;
+	int r, v, st;
+	pid_t cp;
+
+	case_dir("sem3");
+	sem_unlink("/C189sem");
+	errno = 0;
+	sp = sem_open("/C189sem", O_CREAT | O_EXCL, 0600, 0);
+	emit("c189.sem.open ok=%d errno=%d", sp != SEM_FAILED, errno);
+	if (sp == SEM_FAILED) {
+		return;
+	}
+	v = -1;
+	r = sem_getvalue(sp, &v);
+	emit("c189.sem.getvalue r=%d v0=%d", r, v == 0);
+	r = sem_post(sp);
+	emit("c189.sem.post r=%d", r);
+	r = sem_trywait(sp);
+	emit("c189.sem.trywait r=%d", r);
+	errno = 0;
+	r = sem_trywait(sp);
+	emit("c189.sem.trywait2 r=%d errno=%d", r, errno);
+	{
+		int (*stw)(sem_t *, const struct timespec *);
+
+		stw = (int (*)(sem_t *, const struct timespec *))
+		    sym("sem_timedwait");
+		if (stw == NULL) {
+			emit("c189.sem.timedwait missing");
+		} else {
+			clock_gettime(CLOCK_REALTIME, &ts);
+			ts.tv_sec -= 1;
+			errno = 0;
+			r = stw(sp, &ts);
+			emit("c189.sem.timedwait_past r=%d errno=%d", r, errno);
+			sem_post(sp);
+			clock_gettime(CLOCK_REALTIME, &ts);
+			ts.tv_sec += 5;
+			errno = 0;
+			r = stw(sp, &ts);
+			emit("c189.sem.timedwait_ok r=%d errno=%d", r, errno);
+		}
+	}
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = handler_usr1;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGALRM, &sa, NULL);
+	memset(&itv, 0, sizeof(itv));
+	itv.it_value.tv_usec = 10000;
+	setitimer(ITIMER_REAL, &itv, NULL);
+	errno = 0;
+	r = sem_wait(sp);
+	emit("c189.sem.wait_intr r=%d errno=%d", r, errno);
+	memset(&itv, 0, sizeof(itv));
+	setitimer(ITIMER_REAL, &itv, NULL);
+	fflush(g_out);
+	cp = fork();
+	if (cp == 0) {
+		_exit(sem_wait(sp) == 0 ? 0 : 1);
+	}
+	sem_post(sp);
+	waitpid(cp, &st, 0);
+	emit("c189.sem.child wait_exit=%d",
+	    WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+	sem_close(sp);
+	sem_unlink("/C189sem");
+}
+
+static void
+case_task3(void)
+{
+	mach_task_basic_info_data_t mbi;
+	mach_msg_type_number_t cnt;
+	task_thread_times_info_data_t tti;
+	task_absolutetime_info_data_t ati;
+	task_affinity_tag_info_data_t aff;
+	task_extmod_info_data_t ext;
+	task_vm_info_data_t vmi;
+	thread_identifier_info_data_t tid;
+	thread_act_t thr;
+	policy_timeshare_info_data_t pts;
+	boolean_t def;
+	mach_msg_type_number_t pcnt;
+	mach_port_t sp;
+	kern_return_t kr;
+
+	cnt = MACH_TASK_BASIC_INFO_COUNT;
+	kr = task_info(mach_task_self(), MACH_TASK_BASIC_INFO,
+	    (task_info_t)&mbi, &cnt);
+	emit("c189.task.basic64 kr=%d cnt_eq=%d vsize_gt0=%d rss_le=%d", kr,
+	    cnt == MACH_TASK_BASIC_INFO_COUNT, mbi.virtual_size > 0,
+	    mbi.resident_size <= mbi.virtual_size);
+	cnt = TASK_THREAD_TIMES_INFO_COUNT;
+	kr = task_info(mach_task_self(), TASK_THREAD_TIMES_INFO,
+	    (task_info_t)&tti, &cnt);
+	emit("c189.task.thtimes kr=%d cnt_eq=%d", kr,
+	    cnt == TASK_THREAD_TIMES_INFO_COUNT);
+	cnt = TASK_ABSOLUTETIME_INFO_COUNT;
+	kr = task_info(mach_task_self(), TASK_ABSOLUTETIME_INFO,
+	    (task_info_t)&ati, &cnt);
+	emit("c189.task.abs kr=%d cnt_eq=%d", kr,
+	    cnt == TASK_ABSOLUTETIME_INFO_COUNT);
+	cnt = TASK_AFFINITY_TAG_INFO_COUNT;
+	kr = task_info(mach_task_self(), TASK_AFFINITY_TAG_INFO,
+	    (task_info_t)&aff, &cnt);
+	emit("c189.task.affinity kr=%d cnt_eq=%d", kr,
+	    cnt == TASK_AFFINITY_TAG_INFO_COUNT);
+	cnt = TASK_EXTMOD_INFO_COUNT;
+	kr = task_info(mach_task_self(), TASK_EXTMOD_INFO,
+	    (task_info_t)&ext, &cnt);
+	emit("c189.task.extmod kr=%d cnt_eq=%d", kr,
+	    cnt == TASK_EXTMOD_INFO_COUNT);
+	cnt = TASK_VM_INFO_COUNT;
+	kr = task_info(mach_task_self(), TASK_VM_INFO_PURGEABLE,
+	    (task_info_t)&vmi, &cnt);
+	emit("c189.task.vm_purgeable kr=%d cnt_eq=%d", kr,
+	    cnt == TASK_VM_INFO_COUNT);
+
+	thr = mach_thread_self();
+	cnt = THREAD_IDENTIFIER_INFO_COUNT;
+	kr = thread_info(thr, THREAD_IDENTIFIER_INFO,
+	    (thread_info_t)&tid, &cnt);
+	emit("c189.thr.ident kr=%d cnt_eq=%d id_ne0=%d", kr,
+	    cnt == THREAD_IDENTIFIER_INFO_COUNT, tid.thread_id != 0);
+	pcnt = POLICY_TIMESHARE_INFO_COUNT;
+	def = 0;
+	memset(&pts, 0, sizeof(pts));
+	kr = thread_policy_get(thr, POLICY_TIMESHARE,
+	    (thread_policy_t)&pts, &pcnt, &def);
+	emit("c189.thr.policy_get kr=%d cnt_eq=%d def=%d pri_gt0=%d", kr,
+	    pcnt == POLICY_TIMESHARE_INFO_COUNT, def, pts.base_priority > 0);
+	kr = thread_policy_set(thr, POLICY_TIMESHARE,
+	    (thread_policy_t)&pts, POLICY_TIMESHARE_INFO_COUNT);
+	emit("c189.thr.policy_set kr=%d", kr);
+	sp = MACH_PORT_NULL;
+	kr = thread_get_special_port(thr, THREAD_KERNEL_PORT, &sp);
+	emit("c189.thr.kernel_port kr=%d ne0=%d", kr, sp != MACH_PORT_NULL);
+	if (sp != MACH_PORT_NULL) {
+		mach_port_deallocate(mach_task_self(), sp);
+	}
+	mach_port_deallocate(mach_task_self(), thr);
+}
+
+static void
+case_mmap2(void)
+{
+	int fd, r;
+	void *p, *p2;
+	size_t ps = (size_t)getpagesize();
+	char vec[8];
+	pid_t cp;
+
+	case_dir("mmap2");
+	errno = 0;
+	fd = shm_open("/C189shm", O_CREAT | O_EXCL | O_RDWR, 0600);
+	emit("c189.mmap2.shm_create fd_ge0=%d errno=%d", fd >= 0, errno);
+	if (fd >= 0) {
+		errno = 0;
+		r = ftruncate(fd, (off_t)ps);
+		emit("c189.mmap2.trunc r=%d errno=%d", r, errno);
+		p = mmap(NULL, ps, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+		p2 = mmap(NULL, ps, PROT_READ, MAP_SHARED, fd, 0);
+		emit("c189.mmap2.map shared=%d ro=%d", p != MAP_FAILED,
+		    p2 != MAP_FAILED);
+		if (p != MAP_FAILED && p2 != MAP_FAILED) {
+			memcpy(p, "abc", 4);
+			emit("c189.mmap2.visible sees=%d",
+			    memcmp(p2, "abc", 4) == 0);
+			r = msync(p, ps, MS_SYNC | MS_INVALIDATE);
+			emit("c189.mmap2.msync r=%d", r);
+			r = mincore(p, ps, vec);
+			emit("c189.mmap2.mincore r=%d resident=%d", r,
+			    r == 0 && (vec[0] & 1) != 0);
+			r = madvise(p, ps, MADV_DONTNEED);
+			emit("c189.mmap2.madvise r=%d", r);
+			r = posix_madvise(p, ps, POSIX_MADV_DONTNEED);
+			emit("c189.mmap2.posix_madvise r=%d", r);
+			r = mprotect(p, ps, PROT_READ);
+			emit("c189.mmap2.protect_ro r=%d", r);
+			r = mprotect(p, ps, PROT_READ | PROT_WRITE);
+			emit("c189.mmap2.protect_rw r=%d", r);
+		}
+		if (p2 != MAP_FAILED) {
+			munmap(p2, ps);
+		}
+		if (p != MAP_FAILED) {
+			munmap(p, ps);
+		}
+		errno = 0;
+		p = mmap(NULL, ps, PROT_READ, MAP_SHARED, fd, 1);
+		emit("c189.mmap2.bad_offset failed=%d errno=%d",
+		    p == MAP_FAILED, errno);
+		if (p != MAP_FAILED) {
+			munmap(p, ps);
+		}
+		close(fd);
+		shm_unlink("/C189shm");
+	}
+	errno = 0;
+	p = mmap(NULL, ps, PROT_READ, MAP_SHARED, -1, 0);
+	emit("c189.mmap2.shared_nofd ok=%d errno=%d", p != MAP_FAILED, errno);
+	if (p != MAP_FAILED) {
+		munmap(p, ps);
+	}
+	p = mmap(NULL, ps, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED,
+	    -1, 0);
+	if (p != MAP_FAILED) {
+		*(int *)p = 7;
+		fflush(g_out);
+		cp = fork();
+		if (cp == 0) {
+			int v = *(int *)p;
+
+			*(int *)p = v + 1;
+			_exit(0);
+		}
+		waitpid(cp, NULL, 0);
+		emit("c189.mmap2.anon_shared v8=%d", *(int *)p == 8);
+		munmap(p, ps);
+	}
+	p = mmap(NULL, ps, PROT_READ | PROT_WRITE,
+	    MAP_ANON | MAP_PRIVATE | MAP_NORESERVE, -1, 0);
+	if (p != MAP_FAILED) {
+		errno = 0;
+		r = mlock(p, ps);
+		emit("c189.mmap2.mlock r=%d errno=%d", r, errno);
+		errno = 0;
+		r = munlock(p, ps);
+		emit("c189.mmap2.munlock r=%d errno=%d", r, errno);
+		munmap(p, ps);
+	}
+	p = mmap(NULL, ps, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE,
+	    -1, 0);
+	if (p != MAP_FAILED) {
+		p2 = mmap(p, ps, PROT_READ | PROT_WRITE,
+		    MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0);
+		emit("c189.mmap2.fixed same=%d", p2 == p);
+		if (p2 != MAP_FAILED) {
+			munmap(p2, ps);
+		} else {
+			munmap(p, ps);
+		}
+	}
+}
+
+static void
+rm_rf(const char *path)
+{
+	struct stat sb;
+	char cmd[PATH_MAX + 16];
+
+	if (lstat(path, &sb) != 0) {
+		return;
+	}
+	if (S_ISDIR(sb.st_mode)) {
+		/* Small fixed tree: let the shell do it, path is ours. */
+		snprintf(cmd, sizeof(cmd), "rm -rf '%s'", path);
+		if (system(cmd) != 0) {
+			/* nothing to do */
+		}
+	} else {
+		unlink(path);
+	}
+}
+
+/* ---- C195: libsystem_kernel breadth 9 ---- */
+
+static int g_c195_pipe[2];
+static void *g_c195_alt;
+static size_t g_c195_altsz;
+static volatile sig_atomic_t g_c195_onstack;
+static volatile sig_atomic_t g_c195_blocked;
+
+static void
+c195_restart_handler(int sig)
+{
+	(void)sig;
+	write(g_c195_pipe[1], "x", 1);
+}
+
+static void
+c195_stack_handler(int sig)
+{
+	char local;
+
+	(void)sig;
+	g_c195_onstack = (void *)&local >= g_c195_alt &&
+	    (void *)&local < (void *)((char *)g_c195_alt + g_c195_altsz);
+}
+
+static void
+c195_mask_handler(int sig)
+{
+	sigset_t cur;
+
+	sigprocmask(SIG_BLOCK, NULL, &cur);
+	g_c195_blocked = sigismember(&cur, sig) == 1;
+}
+
+static void
+case_wait4(void)
+{
+	int p[2], st, r;
+	pid_t pid, w;
+	siginfo_t si;
+	struct rusage ru;
+
+	case_dir("wait4");
+	pipe(p);
+	pid = fork();
+	if (pid == 0) {
+		char c;
+
+		read(p[0], &c, 1);
+		_exit(42);
+	}
+	close(p[0]);
+	errno = 0;
+	w = waitpid(pid, &st, WNOHANG);
+	emit("c195.wait4.nohang w_zero=%d errno=%d", w == 0, errno);
+	write(p[1], "x", 1);
+	close(p[1]);
+	errno = 0;
+	memset(&ru, 0, sizeof(ru));
+	w = waitpid(pid, &st, 0);
+	emit("c195.wait4.exit w_eq_pid=%d exited=%d code=%d errno=%d",
+	    w == pid, WIFEXITED(st) != 0, WEXITSTATUS(st), errno);
+	pid = fork();
+	if (pid == 0) {
+		for (;;) {
+			pause();
+		}
+	}
+	kill(pid, SIGSTOP);
+	errno = 0;
+	w = waitpid(pid, &st, WUNTRACED);
+	emit("c195.wait4.stopped w_eq_pid=%d stopped=%d sig_stop=%d errno=%d",
+	    w == pid, WIFSTOPPED(st) != 0, WSTOPSIG(st) == SIGSTOP, errno);
+	kill(pid, SIGCONT);
+	w = waitpid(pid, &st, WCONTINUED);
+	emit("c195.wait4.cont w_eq_pid=%d continued=%d", w == pid,
+	    WIFCONTINUED(st) != 0);
+	kill(pid, SIGKILL);
+	waitpid(pid, &st, 0);
+	pid = fork();
+	if (pid == 0) {
+		_exit(7);
+	}
+	memset(&si, 0, sizeof(si));
+	errno = 0;
+	r = waitid(P_PID, (id_t)pid, &si, WEXITED | WNOWAIT);
+	emit("c195.wait4.nowait r=%d pid_eq=%d code=%d errno=%d", r,
+	    si.si_pid == pid, si.si_code, errno);
+	errno = 0;
+	w = waitpid(pid, &st, 0);
+	emit("c195.wait4.reap w_eq_pid=%d code=%d errno=%d", w == pid,
+	    WEXITSTATUS(st), errno);
+	pid = fork();
+	if (pid == 0) {
+		_exit(9);
+	}
+	memset(&si, 0, sizeof(si));
+	errno = 0;
+	r = waitid(P_ALL, 0, &si, WEXITED);
+	emit("c195.wait4.waitid_all r=%d pid_eq=%d code=%d status9=%d errno=%d",
+	    r, si.si_pid == pid, si.si_code, si.si_status == 9, errno);
+	errno = 0;
+	w = waitpid(-1, &st, WNOHANG);
+	emit("c195.wait4.echild w=%d errno=%d", w == -1, errno);
+	errno = 0;
+	w = wait4(-1, &st, 0, &ru);
+	emit("c195.wait4.wait4_echild w=%d errno=%d", w == -1, errno);
+}
+
+static void
+case_sig5(void)
+{
+	struct sigaction sa, old;
+	stack_t st, gst;
+	sigset_t set, pend;
+	struct itimerval it;
+	int r, sig;
+	char c;
+
+	case_dir("sig5");
+	g_c195_altsz = 64 * 1024;
+	g_c195_alt = malloc(g_c195_altsz);
+	memset(&st, 0, sizeof(st));
+	st.ss_sp = g_c195_alt;
+	st.ss_size = g_c195_altsz;
+	st.ss_flags = 0;
+	errno = 0;
+	r = sigaltstack(&st, NULL);
+	emit("c195.sig5.altstack_set r=%d errno=%d", r, errno);
+	memset(&gst, 0, sizeof(gst));
+	r = sigaltstack(NULL, &gst);
+	emit("c195.sig5.altstack_get r=%d enabled=%d size_eq=%d", r,
+	    (gst.ss_flags & SS_DISABLE) == 0, gst.ss_size == g_c195_altsz);
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = c195_stack_handler;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = SA_ONSTACK;
+	sigaction(SIGUSR1, &sa, NULL);
+	raise(SIGUSR1);
+	emit("c195.sig5.onstack in_alt=%d", g_c195_onstack != 0);
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = c195_mask_handler;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = SA_NODEFER;
+	sigaction(SIGUSR1, &sa, NULL);
+	raise(SIGUSR1);
+	emit("c195.sig5.nodefer blocked_in_handler=%d", g_c195_blocked != 0);
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = c195_mask_handler;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = 0;
+	sigaction(SIGUSR1, &sa, NULL);
+	raise(SIGUSR1);
+	emit("c195.sig5.no_nodefer blocked_in_handler=%d", g_c195_blocked != 0);
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = c195_stack_handler;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = SA_RESETHAND;
+	sigaction(SIGUSR1, &sa, NULL);
+	raise(SIGUSR1);
+	memset(&old, 0, sizeof(old));
+	sigaction(SIGUSR1, NULL, &old);
+	emit("c195.sig5.resethand dfl_after=%d", old.sa_handler == SIG_DFL);
+
+	pipe(g_c195_pipe);
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = c195_restart_handler;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = SA_RESTART;
+	sigaction(SIGALRM, &sa, NULL);
+	memset(&it, 0, sizeof(it));
+	it.it_value.tv_usec = 10000;
+	setitimer(ITIMER_REAL, &it, NULL);
+	errno = 0;
+	r = read(g_c195_pipe[0], &c, 1);
+	emit("c195.sig5.restart r=%d errno=%d", r, errno);
+	close(g_c195_pipe[0]);
+	close(g_c195_pipe[1]);
+	pipe(g_c195_pipe);
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = c195_restart_handler;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = 0;
+	sigaction(SIGALRM, &sa, NULL);
+	setitimer(ITIMER_REAL, &it, NULL);
+	errno = 0;
+	r = read(g_c195_pipe[0], &c, 1);
+	emit("c195.sig5.no_restart r=%d errno=%d", r, errno);
+	close(g_c195_pipe[0]);
+	close(g_c195_pipe[1]);
+	alarm(5);
+
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR2);
+	sigprocmask(SIG_BLOCK, &set, NULL);
+	raise(SIGUSR2);
+	sig = 0;
+	r = sigwait(&set, &sig);
+	emit("c195.sig5.wait r=%d sig_usr2=%d", r, sig == SIGUSR2);
+	sigpending(&pend);
+	emit("c195.sig5.wait_cleared pending=%d",
+	    sigismember(&pend, SIGUSR2) == 1);
+	sigprocmask(SIG_UNBLOCK, &set, NULL);
+	st.ss_flags = SS_DISABLE;
+	st.ss_sp = NULL;
+	st.ss_size = 0;
+	sigaltstack(&st, NULL);
+	free(g_c195_alt);
+}
+
+static void *
+c195_park(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		pause();
+	}
+	return NULL;
+}
+
+static void
+case_thread4(void)
+{
+	thread_t self = mach_thread_self();
+	pthread_t pt;
+	kern_return_t kr;
+	thread_info_data_t ti;
+	mach_msg_type_number_t cnt, nmasks;
+	integer_t suspend_count = -1;
+	mach_port_t excport = MACH_PORT_NULL;
+	exception_mask_t masks[EXC_TYPES_COUNT];
+	mach_port_t handlers[EXC_TYPES_COUNT];
+	exception_behavior_t behaviors[EXC_TYPES_COUNT];
+	thread_state_flavor_t flavors[EXC_TYPES_COUNT];
+
+	pthread_create(&pt, NULL, c195_park, NULL);
+	thread_t th = pthread_mach_thread_np(pt);
+
+	kr = thread_suspend(th);
+	emit("c195.thread4.suspend kr=%d", kr);
+	cnt = THREAD_BASIC_INFO_COUNT;
+	memset(&ti, 0, sizeof(ti));
+	kr = thread_info(th, THREAD_BASIC_INFO, (thread_info_t)ti, &cnt);
+	if (kr == KERN_SUCCESS) {
+		suspend_count = ((thread_basic_info_t)ti)->suspend_count;
+	}
+	emit("c195.thread4.suspend_count kr=%d count=%d", kr, suspend_count);
+	kr = thread_resume(th);
+	emit("c195.thread4.resume kr=%d", kr);
+	kr = thread_resume(th);
+	emit("c195.thread4.resume_extra kr=%d", kr);
+	kr = thread_suspend(MACH_PORT_NULL);
+	emit("c195.thread4.suspend_null kr=%d", kr);
+
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
+	    &excport);
+	emit("c195.thread4.excport kr=%d name_ne0=%d", kr,
+	    excport != MACH_PORT_NULL);
+	kr = mach_port_insert_right(mach_task_self(), excport, excport,
+	    MACH_MSG_TYPE_MAKE_SEND);
+	emit("c195.thread4.excsend kr=%d", kr);
+	kr = thread_set_exception_ports(self, EXC_MASK_ARITHMETIC, excport,
+	    EXCEPTION_DEFAULT, ARM_THREAD_STATE64);
+	emit("c195.thread4.setexc kr=%d", kr);
+	nmasks = 0;
+	memset(masks, 0, sizeof(masks));
+	memset(behaviors, 0, sizeof(behaviors));
+	memset(flavors, 0, sizeof(flavors));
+	kr = thread_get_exception_ports(self, EXC_MASK_ARITHMETIC, masks, &nmasks,
+	    handlers, behaviors, flavors);
+	emit("c195.thread4.getexc kr=%d n=%d mask_eq=%d beh_default=%d flavor_arm=%d",
+	    kr, nmasks, nmasks > 0 && masks[0] == EXC_MASK_ARITHMETIC,
+	    nmasks > 0 &&
+	    (behaviors[0] & ~MACH_EXCEPTION_CODES) == EXCEPTION_DEFAULT,
+	    nmasks > 0 && flavors[0] == ARM_THREAD_STATE64);
+	nmasks = 0;
+	kr = thread_swap_exception_ports(self, EXC_MASK_ARITHMETIC,
+	    MACH_PORT_NULL, EXCEPTION_DEFAULT, ARM_THREAD_STATE64, masks, &nmasks,
+	    handlers, behaviors, flavors);
+	emit("c195.thread4.swapexc kr=%d n=%d", kr, nmasks);
+	mach_port_mod_refs(mach_task_self(), excport, MACH_PORT_RIGHT_RECEIVE, -1);
+	mach_port_deallocate(mach_task_self(), self);
+}
+
+static void
+case_vm3(void)
+{
+	mach_vm_address_t addr = 0, addr2 = 0, src = 0, dst = 0;
+	mach_vm_size_t size = 0, gotsz = 0;
+	mach_port_t obj = MACH_PORT_NULL;
+	vm_region_basic_info_data_64_t info;
+	mach_msg_type_number_t info_cnt;
+	kern_return_t kr;
+	int p[2], st, modes[3], mi;
+	pid_t pid;
+	char rbuf[64];
+
+	modes[0] = VM_INHERIT_NONE;
+	modes[1] = VM_INHERIT_COPY;
+	modes[2] = VM_INHERIT_SHARE;
+	kr = mach_vm_allocate(mach_task_self(), &addr, 3 * 4096,
+	    VM_FLAGS_ANYWHERE);
+	emit("c195.vm3.alloc kr=%d addr_ne0=%d", kr, addr != 0);
+	addr2 = addr;
+	kr = mach_vm_allocate(mach_task_self(), &addr2, 4096, VM_FLAGS_FIXED);
+	emit("c195.vm3.fixed_busy kr=%d", kr);
+	addr2 = addr;
+	memset((void *)addr, 0x55, 4096);
+	kr = mach_vm_allocate(mach_task_self(), &addr2, 4096,
+	    VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE);
+	emit("c195.vm3.overwrite kr=%d same=%d zeroed=%d", kr, addr2 == addr,
+	    ((char *)addr)[0] == 0);
+	addr2 = addr;
+	size = 0;
+	info_cnt = VM_REGION_BASIC_INFO_COUNT_64;
+	kr = mach_vm_region(mach_task_self(), &addr2, &size,
+	    VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &info_cnt, &obj);
+	emit("c195.vm3.region kr=%d size_ge_page=%d prot_rw=%d", kr,
+	    size >= 4096, (info.protection & VM_PROT_READ) != 0 &&
+	    (info.protection & VM_PROT_WRITE) != 0);
+	if (obj != MACH_PORT_NULL) {
+		mach_port_deallocate(mach_task_self(), obj);
+	}
+	kr = mach_vm_protect(mach_task_self(), addr, 4096, FALSE, VM_PROT_READ);
+	emit("c195.vm3.protect_ro kr=%d", kr);
+	kr = mach_vm_protect(mach_task_self(), addr, 4096, TRUE, VM_PROT_READ);
+	emit("c195.vm3.set_max_ro kr=%d", kr);
+	kr = mach_vm_protect(mach_task_self(), addr, 4096, FALSE,
+	    VM_PROT_READ | VM_PROT_WRITE);
+	emit("c195.vm3.protect_rw_over_max kr=%d", kr);
+	kr = mach_vm_protect(mach_task_self(), addr, 4096, TRUE,
+	    VM_PROT_READ | VM_PROT_WRITE);
+	kr = mach_vm_protect(mach_task_self(), addr, 4096, FALSE,
+	    VM_PROT_READ | VM_PROT_WRITE);
+	emit("c195.vm3.restore_max kr=%d", kr);
+
+	kr = mach_vm_allocate(mach_task_self(), &src, 8192, VM_FLAGS_ANYWHERE);
+	kr = mach_vm_allocate(mach_task_self(), &dst, 8192, VM_FLAGS_ANYWHERE);
+	strcpy((char *)src, "copy-src");
+	kr = mach_vm_copy(mach_task_self(), src, 8192, dst);
+	emit("c195.vm3.copy kr=%d equal=%d", kr,
+	    strcmp((char *)dst, "copy-src") == 0);
+	((char *)dst)[0] = 'X';
+	emit("c195.vm3.copy_indep src_unchanged=%d",
+	    strcmp((char *)src, "copy-src") == 0);
+	kr = mach_vm_deallocate(mach_task_self(), dst, 8192);
+	kr = mach_vm_read_overwrite(mach_task_self(), dst, 8,
+	    (mach_vm_address_t)(uintptr_t)rbuf, &gotsz);
+	emit("c195.vm3.read_gone kr=%d", kr);
+
+	for (mi = 0; mi < 3; mi++) {
+		mach_vm_address_t ma = 0;
+		char *mp;
+		int seen = 0, ckr = -1;
+
+		kr = mach_vm_allocate(mach_task_self(), &ma, 4096,
+		    VM_FLAGS_ANYWHERE);
+		mp = (char *)ma;
+		strcpy(mp, "orig");
+		kr = mach_vm_inherit(mach_task_self(), ma, 4096,
+		    (vm_inherit_t)modes[mi]);
+		pipe(p);
+		pid = fork();
+		if (pid == 0) {
+			mach_vm_address_t ca = ma;
+			mach_vm_size_t cs = 0;
+			mach_port_t co = MACH_PORT_NULL;
+			vm_region_basic_info_data_64_t ci;
+			mach_msg_type_number_t ci_cnt =
+			    VM_REGION_BASIC_INFO_COUNT_64;
+
+			close(p[0]);
+			ckr = mach_vm_region(mach_task_self(), &ca, &cs,
+			    VM_REGION_BASIC_INFO_64, (vm_region_info_t)&ci,
+			    &ci_cnt, &co);
+			seen = ckr == KERN_SUCCESS &&
+			    strcmp((char *)ma, "orig") == 0;
+			if (ckr == KERN_SUCCESS) {
+				strcpy((char *)ma, "kid");
+			}
+			write(p[1], &seen, sizeof(seen));
+			write(p[1], &ckr, sizeof(ckr));
+			_exit(0);
+		}
+		close(p[1]);
+		read(p[0], &seen, sizeof(seen));
+		read(p[0], &ckr, sizeof(ckr));
+		close(p[0]);
+		waitpid(pid, &st, 0);
+		emit("c195.vm3.inherit m=%d seen=%d kr=%d parent_kid=%d",
+		    modes[mi], seen, ckr, strcmp(mp, "kid") == 0);
+	}
+}
+
+static kern_return_t
+c195_send_port(mach_port_t dest, mach_port_t name, mach_msg_type_name_t disp)
+{
+	char buf[256];
+	mach_msg_header_t *mh = (mach_msg_header_t *)buf;
+	mach_msg_body_t *body;
+	mach_msg_port_descriptor_t *pd;
+
+	memset(buf, 0, sizeof(buf));
+	mh->msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, 0) |
+	    MACH_MSGH_BITS_COMPLEX;
+	mh->msgh_size = sizeof(*mh) + sizeof(*body) + sizeof(*pd);
+	mh->msgh_remote_port = dest;
+	mh->msgh_local_port = MACH_PORT_NULL;
+	mh->msgh_id = 300;
+	body = (mach_msg_body_t *)(mh + 1);
+	body->msgh_descriptor_count = 1;
+	pd = (mach_msg_port_descriptor_t *)(body + 1);
+	pd->name = name;
+	pd->disposition = disp;
+	pd->type = MACH_MSG_PORT_DESCRIPTOR;
+	return mach_msg(mh, MACH_SEND_MSG, mh->msgh_size, 0, MACH_PORT_NULL,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+}
+
+static kern_return_t
+c195_recv_port(mach_port_t from, mach_port_t *name,
+    mach_msg_type_name_t *disp)
+{
+	char buf[256];
+	mach_msg_header_t *mh = (mach_msg_header_t *)buf;
+	mach_msg_body_t *body;
+	mach_msg_port_descriptor_t *pd;
+	kern_return_t kr;
+
+	memset(buf, 0, sizeof(buf));
+	kr = mach_msg(mh, MACH_RCV_MSG, 0, sizeof(buf), from,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	if (kr == MACH_MSG_SUCCESS) {
+		body = (mach_msg_body_t *)(mh + 1);
+		pd = (mach_msg_port_descriptor_t *)(body + 1);
+		*name = pd->name;
+		*disp = pd->disposition;
+	}
+	return kr;
+}
+
+static void
+case_port3(void)
+{
+	mach_port_t rp = MACH_PORT_NULL, qp = MACH_PORT_NULL;
+	mach_port_t set = MACH_PORT_NULL, dp = MACH_PORT_NULL;
+	mach_port_t so = MACH_PORT_NULL, got = MACH_PORT_NULL;
+	mach_port_urefs_t refs = 0;
+	mach_port_type_t type = 0;
+	mach_port_name_array_t members = NULL;
+	mach_msg_type_number_t nmembers = 0;
+	mach_msg_type_name_t gottype = 0, rdisp = 0;
+	mach_msg_header_t mh;
+	char rbuf[256];
+	kern_return_t kr;
+
+	memset(&mh, 0, sizeof(mh));
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &rp);
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &qp);
+	kr = mach_port_insert_right(mach_task_self(), qp, qp,
+	    MACH_MSG_TYPE_MAKE_SEND);
+	kr = mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND,
+	    &refs);
+	emit("c195.port3.send_refs0 kr=%d n=%d", kr, refs);
+	kr = c195_send_port(qp, rp, MACH_MSG_TYPE_MAKE_SEND);
+	mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, &refs);
+	emit("c195.port3.make_send kr=%d refs=%d", kr, refs);
+	kr = c195_recv_port(qp, &got, &rdisp);
+	mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, &refs);
+	emit("c195.port3.recv_make_send kr=%d refs=%d name_eq=%d disp_send=%d",
+	    kr, refs, got == rp, rdisp == MACH_MSG_TYPE_PORT_SEND);
+	kr = c195_send_port(qp, rp, MACH_MSG_TYPE_MOVE_SEND);
+	mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, &refs);
+	emit("c195.port3.move_send kr=%d refs=%d", kr, refs);
+	kr = c195_recv_port(qp, &got, &rdisp);
+	mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, &refs);
+	emit("c195.port3.recv_move_send kr=%d refs=%d", kr, refs);
+	kr = c195_send_port(qp, rp, MACH_MSG_TYPE_COPY_SEND);
+	mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, &refs);
+	emit("c195.port3.copy_send kr=%d refs=%d", kr, refs);
+	kr = c195_recv_port(qp, &got, &rdisp);
+	mach_port_get_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, &refs);
+	emit("c195.port3.recv_copy_send kr=%d refs=%d", kr, refs);
+
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_PORT_SET,
+	    &set);
+	emit("c195.port3.set_alloc kr=%d", kr);
+	kr = mach_port_move_member(mach_task_self(), rp, set);
+	emit("c195.port3.set_move kr=%d", kr);
+	kr = mach_port_get_set_status(mach_task_self(), set, &members,
+	    &nmembers);
+	emit("c195.port3.set_status kr=%d n=%d member_eq=%d", kr, nmembers,
+	    nmembers == 1 && members[0] == rp);
+	mh.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+	mh.msgh_size = sizeof(mh);
+	mh.msgh_remote_port = rp;
+	mh.msgh_local_port = MACH_PORT_NULL;
+	mh.msgh_id = 400;
+	kr = mach_msg(&mh, MACH_SEND_MSG, mh.msgh_size, 0, MACH_PORT_NULL,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c195.port3.set_send kr=%d", kr);
+	memset(rbuf, 0, sizeof(rbuf));
+	kr = mach_msg((mach_msg_header_t *)rbuf, MACH_RCV_MSG, 0, sizeof(rbuf),
+	    set, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c195.port3.set_recv kr=%d id=%d", kr,
+	    ((mach_msg_header_t *)rbuf)->msgh_id);
+
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
+	    &dp);
+	kr = mach_port_insert_right(mach_task_self(), dp, dp,
+	    MACH_MSG_TYPE_MAKE_SEND);
+	kr = mach_port_mod_refs(mach_task_self(), dp, MACH_PORT_RIGHT_RECEIVE,
+	    -1);
+	mach_port_type(mach_task_self(), dp, &type);
+	emit("c195.port3.dead type_dead=%d", (type & MACH_PORT_TYPE_DEAD_NAME)
+	    != 0);
+	memset(&mh, 0, sizeof(mh));
+	mh.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+	mh.msgh_size = sizeof(mh);
+	mh.msgh_remote_port = dp;
+	mh.msgh_local_port = MACH_PORT_NULL;
+	mh.msgh_id = 401;
+	kr = mach_msg(&mh, MACH_SEND_MSG, mh.msgh_size, 0, MACH_PORT_NULL,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c195.port3.dead_send kr=%d", kr);
+	kr = mach_port_mod_refs(mach_task_self(), dp, MACH_PORT_RIGHT_DEAD_NAME,
+	    -1);
+	emit("c195.port3.dead_dealloc kr=%d", kr);
+
+	kr = mach_port_extract_right(mach_task_self(), rp,
+	    MACH_MSG_TYPE_MAKE_SEND_ONCE, &so, &gottype);
+	emit("c195.port3.extract_so kr=%d type_so=%d", kr,
+	    gottype == MACH_MSG_TYPE_PORT_SEND_ONCE);
+	mach_port_deallocate(mach_task_self(), so);
+}
+
+static void
+case_fd4(void)
+{
+	struct flock fl;
+	struct stat s1, s2;
+	struct statfs sf;
+	int fd, fd2, r, p[2], wst;
+	pid_t pid;
+	char longname[300];
+	char rp[PATH_MAX];
+
+	case_dir("fd4");
+	write_file("a", "hello", 0644);
+	fd = open("a", O_RDWR);
+	fd2 = open("a", O_RDWR);
+	memset(&fl, 0, sizeof(fl));
+	fl.l_type = F_WRLCK;
+	fl.l_whence = SEEK_SET;
+	errno = 0;
+	r = fcntl(fd, F_SETLK, &fl);
+	emit("c195.fd4.setlk r=%d errno=%d", r, errno);
+	pipe(p);
+	pid = fork();
+	if (pid == 0) {
+		struct flock cf;
+		int cr, ct, cp;
+
+		close(p[0]);
+		memset(&cf, 0, sizeof(cf));
+		cf.l_type = F_WRLCK;
+		cf.l_whence = SEEK_SET;
+		errno = 0;
+		cr = fcntl(fd2, F_GETLK, &cf);
+		ct = cf.l_type;
+		cp = cr == 0 && cf.l_type == F_WRLCK && cf.l_pid == getppid();
+		write(p[1], &cr, sizeof(cr));
+		write(p[1], &ct, sizeof(ct));
+		write(p[1], &cp, sizeof(cp));
+		_exit(0);
+	}
+	close(p[1]);
+	r = 0;
+	{
+		int ct = 0, cp = 0;
+
+		read(p[0], &r, sizeof(r));
+		read(p[0], &ct, sizeof(ct));
+		read(p[0], &cp, sizeof(cp));
+		emit("c195.fd4.getlk r=%d type_wr=%d pid_parent=%d", r,
+		    ct == F_WRLCK, cp);
+	}
+	close(p[0]);
+	waitpid(pid, &wst, 0);
+	fl.l_type = F_UNLCK;
+	fcntl(fd, F_SETLK, &fl);
+	close(fd2);
+
+	write_file("b", "x", 0644);
+	fd = open("b", O_RDWR);
+	fd2 = open("b", O_RDWR);
+	r = flock(fd, LOCK_EX);
+	pipe(p);
+	pid = fork();
+	if (pid == 0) {
+		int cr, ce;
+
+		close(p[0]);
+		errno = 0;
+		cr = flock(fd2, LOCK_EX | LOCK_NB);
+		ce = errno;
+		write(p[1], &cr, sizeof(cr));
+		write(p[1], &ce, sizeof(ce));
+		_exit(0);
+	}
+	close(p[1]);
+	r = 0;
+	{
+		int ce = 0;
+
+		read(p[0], &r, sizeof(r));
+		read(p[0], &ce, sizeof(ce));
+		emit("c195.fd4.flock_child r=%d errno=%d", r, ce);
+	}
+	close(p[0]);
+	waitpid(pid, &wst, 0);
+	flock(fd, LOCK_UN);
+
+	fd = open("a", O_RDONLY);
+	r = dup2(fd, fd);
+	emit("c195.fd4.dup2_same r_eq=%d", r == fd);
+	errno = 0;
+	r = dup2(fd, 40);
+	emit("c195.fd4.dup2_40 r=%d errno=%d", r, errno);
+	errno = 0;
+	r = dup2(fd, -1);
+	emit("c195.fd4.dup2_neg r=%d errno=%d", r, errno);
+	errno = 0;
+	r = dup2(999, 41);
+	emit("c195.fd4.dup2_badfd r=%d errno=%d", r, errno);
+	r = fcntl(fd, F_DUPFD_CLOEXEC, 41);
+	emit("c195.fd4.dupfd_cloexec r=%d cloexec=%d", r,
+	    r >= 0 && (fcntl(r, F_GETFD) & FD_CLOEXEC) != 0);
+	close(40);
+	close(41);
+	close(fd);
+
+	symlink("a", "ln");
+	memset(&s1, 0, sizeof(s1));
+	errno = 0;
+	r = lstat("ln", &s1);
+	emit("c195.fd4.lstat r=%d islnk=%d errno=%d", r, S_ISLNK(s1.st_mode),
+	    errno);
+	memset(&s1, 0, sizeof(s1));
+	r = stat("ln", &s1);
+	emit("c195.fd4.stat_follows r=%d isreg=%d", r, S_ISREG(s1.st_mode));
+	memset(&s2, 0, sizeof(s2));
+	r = fstatat(AT_FDCWD, "ln", &s2, AT_SYMLINK_NOFOLLOW);
+	emit("c195.fd4.fstatat_nofollow r=%d islnk=%d", r,
+	    S_ISLNK(s2.st_mode));
+	memset(&sf, 0, sizeof(sf));
+	r = statfs(".", &sf);
+	emit("c195.fd4.statfs r=%d bsize_gt0=%d", r, sf.f_bsize > 0);
+	fd = open("a", O_RDONLY);
+	memset(&s1, 0, sizeof(s1));
+	r = fstat(fd, &s1);
+	emit("c195.fd4.fstat r=%d isreg=%d nlink1=%d", r, S_ISREG(s1.st_mode),
+	    s1.st_nlink == 1);
+	close(fd);
+
+	errno = 0;
+	fd = open("", O_RDONLY);
+	emit("c195.fd4.empty r=%d errno=%d", fd, errno);
+	errno = 0;
+	fd = open("a/", O_RDONLY);
+	emit("c195.fd4.trailing_slash r=%d errno=%d", fd, errno);
+	memset(longname, 'x', 256);
+	longname[256] = '\0';
+	errno = 0;
+	fd = open(longname, O_RDONLY);
+	emit("c195.fd4.longname r=%d errno=%d", fd, errno);
+	symlink("loop2", "loop1");
+	symlink("loop1", "loop2");
+	errno = 0;
+	fd = open("loop1", O_RDONLY);
+	emit("c195.fd4.loop r=%d errno=%d", fd, errno);
+	errno = 0;
+	fd = open("a", O_RDONLY | O_DIRECTORY);
+	emit("c195.fd4.odirectory_file r=%d errno=%d", fd, errno);
+	errno = 0;
+	fd = open("ln", O_RDONLY | O_NOFOLLOW);
+	emit("c195.fd4.nofollow_link r=%d errno=%d", fd, errno);
+	fd = open("a", O_RDONLY | O_NOFOLLOW);
+	emit("c195.fd4.nofollow_file fd_ge0=%d", fd >= 0);
+	close(fd);
+	errno = 0;
+	r = access("nope", F_OK);
+	emit("c195.fd4.access r=%d errno=%d", r, errno);
+	errno = 0;
+	rp[0] = '\0';
+	r = realpath("nope", rp) == NULL;
+	emit("c195.fd4.realpath failed=%d errno=%d", r, errno);
+	fd = open("t", O_RDWR | O_CREAT, 0644);
+	ftruncate(fd, 100);
+	fstat(fd, &s1);
+	emit("c195.fd4.truncate size=%lld", (long long)s1.st_size);
+	close(fd);
+}
+
+static void
+case_sock3(void)
+{
+	struct sockaddr_un su, got;
+	socklen_t gl, optlen;
+	int s[2], r, r2, type = 0, err = 0;
+	struct timeval tv, gtv;
+	struct linger li, gli;
+	int l, a, c, nb, d, i;
+	char cbuf[CMSG_SPACE(sizeof(int) * 4)];
+	struct msghdr mh;
+	struct iovec iov;
+	int fds[4];
+	char b;
+
+	case_dir("sock3");
+	r = socketpair(AF_UNIX, SOCK_STREAM, 0, s);
+	emit("c195.sock3.pair r=%d", r);
+	gl = sizeof(got);
+	memset(&got, 0, sizeof(got));
+	r = getsockname(s[0], (struct sockaddr *)&got, &gl);
+	emit("c195.sock3.getsockname r=%d family_un=%d", r,
+	    got.sun_family == AF_UNIX);
+	gl = sizeof(got);
+	memset(&got, 0, sizeof(got));
+	r = getpeername(s[0], (struct sockaddr *)&got, &gl);
+	emit("c195.sock3.getpeername r=%d family_un=%d", r,
+	    got.sun_family == AF_UNIX);
+	optlen = sizeof(type);
+	r = getsockopt(s[0], SOL_SOCKET, SO_TYPE, &type, &optlen);
+	emit("c195.sock3.so_type r=%d stream=%d", r, type == SOCK_STREAM);
+	tv.tv_sec = 1;
+	tv.tv_usec = 250000;
+	r = setsockopt(s[0], SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	memset(&gtv, 0, sizeof(gtv));
+	optlen = sizeof(gtv);
+	r2 = getsockopt(s[0], SOL_SOCKET, SO_RCVTIMEO, &gtv, &optlen);
+	emit("c195.sock3.rcvtimeo r=%d r2=%d sec1=%d usec=%d", r, r2,
+	    gtv.tv_sec == 1, (int)gtv.tv_usec);
+	li.l_onoff = 1;
+	li.l_linger = 3;
+	r = setsockopt(s[0], SOL_SOCKET, SO_LINGER, &li, sizeof(li));
+	memset(&gli, 0, sizeof(gli));
+	optlen = sizeof(gli);
+	r2 = getsockopt(s[0], SOL_SOCKET, SO_LINGER, &gli, &optlen);
+	emit("c195.sock3.linger r=%d r2=%d on=%d linger=%d", r, r2,
+	    gli.l_onoff, (int)gli.l_linger);
+	optlen = sizeof(type);
+	errno = 0;
+	r = getsockopt(s[0], 12345, SO_TYPE, &type, &optlen);
+	emit("c195.sock3.badlevel r=%d errno=%d", r, errno);
+
+	d = socket(AF_UNIX, SOCK_DGRAM, 0);
+	gl = sizeof(got);
+	memset(&got, 0, sizeof(got));
+	errno = 0;
+	r = getpeername(d, (struct sockaddr *)&got, &gl);
+	emit("c195.sock3.peer_unconn r=%d errno=%d", r, errno);
+	errno = 0;
+	shutdown(d, SHUT_WR);
+	emit("c195.sock3.shutdown_unconn errno=%d", errno);
+	close(d);
+
+	memset(&su, 0, sizeof(su));
+	su.sun_family = AF_UNIX;
+	strcpy(su.sun_path, "listener");
+	unlink("listener");
+	l = socket(AF_UNIX, SOCK_STREAM, 0);
+	r = bind(l, (struct sockaddr *)&su, sizeof(su));
+	r2 = listen(l, 1);
+	emit("c195.sock3.listen r=%d r2=%d", r, r2);
+	memset(&su, 0, sizeof(su));
+	su.sun_family = AF_UNIX;
+	strcpy(su.sun_path, "refused");
+	unlink("refused");
+	nb = socket(AF_UNIX, SOCK_STREAM, 0);
+	r = bind(nb, (struct sockaddr *)&su, sizeof(su));
+	c = socket(AF_UNIX, SOCK_STREAM, 0);
+	errno = 0;
+	r = connect(c, (struct sockaddr *)&su, sizeof(su));
+	emit("c195.sock3.connect_refused r=%d errno=%d", r, errno);
+	err = 0;
+	optlen = sizeof(err);
+	r2 = getsockopt(c, SOL_SOCKET, SO_ERROR, &err, &optlen);
+	emit("c195.sock3.so_error r=%d err=%d", r2, err);
+	err = 99;
+	optlen = sizeof(err);
+	getsockopt(c, SOL_SOCKET, SO_ERROR, &err, &optlen);
+	emit("c195.sock3.so_error_cleared err=%d", err);
+	close(c);
+	close(nb);
+
+	fcntl(l, F_SETFL, O_NONBLOCK);
+	errno = 0;
+	a = accept(l, NULL, NULL);
+	emit("c195.sock3.accept_nb a=%d errno=%d", a, errno);
+	memset(&su, 0, sizeof(su));
+	su.sun_family = AF_UNIX;
+	strcpy(su.sun_path, "listener");
+	c = socket(AF_UNIX, SOCK_STREAM, 0);
+	r = connect(c, (struct sockaddr *)&su, sizeof(su));
+	a = accept(l, NULL, NULL);
+	emit("c195.sock3.accept r_connect=%d a_ge0=%d", r, a >= 0);
+	close(a);
+	close(c);
+	close(l);
+
+	write_file("a", "x", 0644);
+	for (i = 0; i < 4; i++) {
+		fds[i] = open("a", O_RDONLY);
+	}
+	memset(&mh, 0, sizeof(mh));
+	iov.iov_base = &b;
+	iov.iov_len = 1;
+	mh.msg_iov = &iov;
+	mh.msg_iovlen = 1;
+	mh.msg_control = cbuf;
+	mh.msg_controllen = CMSG_SPACE(sizeof(int) * 4);
+	{
+		struct cmsghdr *cm = CMSG_FIRSTHDR(&mh);
+
+		cm->cmsg_level = SOL_SOCKET;
+		cm->cmsg_type = SCM_RIGHTS;
+		cm->cmsg_len = CMSG_LEN(sizeof(int) * 4);
+		memcpy(CMSG_DATA(cm), fds, sizeof(int) * 4);
+	}
+	r = sendmsg(s[0], &mh, 0);
+	emit("c195.sock3.send_fds r=%d", r);
+	memset(cbuf, 0, sizeof(cbuf));
+	memset(&mh, 0, sizeof(mh));
+	iov.iov_base = &b;
+	iov.iov_len = 1;
+	mh.msg_iov = &iov;
+	mh.msg_iovlen = 1;
+	mh.msg_control = cbuf;
+	mh.msg_controllen = CMSG_SPACE(sizeof(int) * 2);
+	if (r == 1) {
+		r = recvmsg(s[1], &mh, 0);
+	} else {
+		r = -2;
+	}
+	{
+		struct cmsghdr *cm = CMSG_FIRSTHDR(&mh);
+
+		emit("c195.sock3.recv_fds r=%d ctrunc=%d cmsg_len=%d", r,
+		    (mh.msg_flags & MSG_CTRUNC) != 0,
+		    cm != NULL ? (int)cm->cmsg_len : -1);
+	}
+	signal(SIGPIPE, SIG_IGN);
+	close(s[0]);
+	errno = 0;
+	r = send(s[1], "x", 1, 0);
+	emit("c195.sock3.epipe r=%d errno=%d", r, errno);
+	close(s[1]);
+}
+
+static void
+case_kq4(void)
+{
+	int kq, fd, r, r2, p[2], wst;
+	struct kevent kev, out;
+	struct timespec ts, z;
+	pid_t pid;
+
+	case_dir("kq4");
+	kq = kqueue();
+	emit("c195.kq4.kqueue kq_ge0=%d", kq >= 0);
+	EV_SET(&kev, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_USECONDS,
+	    20000, NULL);
+	ts.tv_sec = 2;
+	ts.tv_nsec = 0;
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, &kev, 1, &out, 1, &ts);
+	emit("c195.kq4.timer r=%d filter_timer=%d data_gt0=%d", r,
+	    out.filter == EVFILT_TIMER, out.data > 0);
+	EV_SET(&kev, 2, EVFILT_TIMER, EV_ADD, 0, 500, NULL);
+	z.tv_sec = 0;
+	z.tv_nsec = 0;
+	r = kevent(kq, &kev, 1, &out, 1, &z);
+	emit("c195.kq4.timer_now r=%d", r);
+	EV_SET(&kev, 2, EVFILT_TIMER, EV_DELETE, 0, 0, NULL);
+	r = kevent(kq, &kev, 1, NULL, 0, NULL);
+	emit("c195.kq4.timer_del r=%d", r);
+
+	write_file("v", "abc", 0644);
+	fd = open("v", O_RDWR);
+	EV_SET(&kev, fd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
+	    NOTE_EXTEND | NOTE_WRITE | NOTE_DELETE, 0, NULL);
+	r = kevent(kq, &kev, 1, NULL, 0, NULL);
+	emit("c195.kq4.vnode_add r=%d", r);
+	write(fd, "def", 3);
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &z);
+	emit("c195.kq4.vnode_write r=%d extend=%d write=%d", r,
+	    (out.fflags & NOTE_EXTEND) != 0, (out.fflags & NOTE_WRITE) != 0);
+	unlink("v");
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &z);
+	emit("c195.kq4.vnode_delete r=%d delete=%d", r,
+	    (out.fflags & NOTE_DELETE) != 0);
+	close(fd);
+
+	pipe(p);
+	pid = fork();
+	if (pid == 0) {
+		char c;
+
+		close(p[1]);
+		read(p[0], &c, 1);
+		_exit(3);
+	}
+	close(p[0]);
+	EV_SET(&kev, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, NULL);
+	r = kevent(kq, &kev, 1, NULL, 0, NULL);
+	write(p[1], "x", 1);
+	close(p[1]);
+	ts.tv_sec = 2;
+	ts.tv_nsec = 0;
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &ts);
+	emit("c195.kq4.proc r=%d exit=%d data=%ld", r,
+	    (out.fflags & NOTE_EXIT) != 0, (long)out.data);
+	waitpid(pid, &wst, 0);
+
+	pipe(p);
+	EV_SET(&kev, p[0], EVFILT_READ, EV_ADD | EV_ONESHOT, 0, 0, NULL);
+	r = kevent(kq, &kev, 1, NULL, 0, NULL);
+	write(p[1], "x", 1);
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &z);
+	r2 = kevent(kq, NULL, 0, &out, 1, &z);
+	emit("c195.kq4.oneshot r=%d r2=%d", r, r2);
+	close(p[0]);
+	close(p[1]);
+	close(kq);
+}
+
+static void
+case_clock4(void)
+{
+	mach_timebase_info_data_t tb;
+	uint64_t t1, t2, deadline;
+	struct timespec a, b, res, bad;
+	struct timeval tv;
+	int r;
+
+	memset(&tb, 0, sizeof(tb));
+	(void)mach_timebase_info(&tb);
+	emit("c195.clock4.timebase numer_gt0=%d denom_gt0=%d", tb.numer > 0,
+	    tb.denom > 0);
+	t1 = mach_absolute_time();
+	t2 = mach_absolute_time();
+	emit("c195.clock4.mono t2_ge_t1=%d", t2 >= t1);
+	r = clock_getres(CLOCK_REALTIME, &res);
+	emit("c195.clock4.getres r=%d res_gt0=%d", r,
+	    res.tv_sec > 0 || res.tv_nsec > 0);
+	r = clock_gettime(CLOCK_MONOTONIC, &a);
+	r = clock_gettime(CLOCK_MONOTONIC, &b);
+	emit("c195.clock4.mono_ts r=%d nondecreasing=%d", r,
+	    b.tv_sec > a.tv_sec ||
+	    (b.tv_sec == a.tv_sec && b.tv_nsec >= a.tv_nsec));
+	r = clock_gettime(CLOCK_UPTIME_RAW, &a);
+	emit("c195.clock4.uptime_raw r=%d sec_ge0=%d", r, a.tv_sec >= 0);
+	deadline = mach_absolute_time() +
+	    (10000000ULL * tb.denom) / tb.numer;
+	(void)mach_wait_until(deadline);
+	emit("c195.clock4.wait_until reached=%d",
+	    mach_absolute_time() >= deadline);
+	bad.tv_sec = 0;
+	bad.tv_nsec = -1;
+	errno = 0;
+	r = nanosleep(&bad, NULL);
+	emit("c195.clock4.nanosleep_bad r=%d errno=%d", r, errno);
+	gettimeofday(&tv, NULL);
+	emit("c195.clock4.gtod sec_gt0=%d", tv.tv_sec > 0);
+}
+
+static void
+case_shm2(void)
+{
+	char name[64];
+	int fd, fd2, ro, p[2], wst, seen;
+	char *m, *pm;
+	pid_t pid;
+	struct stat s1, s2;
+	void *bad;
+
+	case_dir("shm2");
+	snprintf(name, sizeof(name), "/C195shm.%d", getpid());
+	shm_unlink(name);
+	fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
+	emit("c195.shm2.create fd_ge0=%d", fd >= 0);
+	fd2 = shm_open(name, O_RDWR, 0);
+	fstat(fd, &s1);
+	fstat(fd2, &s2);
+	emit("c195.shm2.same ino_eq=%d dev_eq=%d", s1.st_ino == s2.st_ino,
+	    s1.st_dev == s2.st_dev);
+	close(fd2);
+	ftruncate(fd, 8192);
+	m = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	emit("c195.shm2.mmap ok=%d", m != MAP_FAILED);
+	strcpy(m, "abc");
+	pipe(p);
+	pid = fork();
+	if (pid == 0) {
+		int s = strcmp(m, "abc") == 0;
+
+		m[0] = 'X';
+		write(p[1], &s, sizeof(s));
+		_exit(0);
+	}
+	close(p[1]);
+	seen = 0;
+	read(p[0], &seen, sizeof(seen));
+	close(p[0]);
+	waitpid(pid, &wst, 0);
+	emit("c195.shm2.shared child_saw=%d parent_saw=%d", seen,
+	    m[0] == 'X');
+
+	ro = open("pf", O_RDWR | O_CREAT, 0644);
+	ftruncate(ro, 8192);
+	pm = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE, ro, 0);
+	strcpy(pm, "priv");
+	pipe(p);
+	pid = fork();
+	if (pid == 0) {
+		int s = strcmp(pm, "priv") == 0;
+
+		pm[0] = 'Z';
+		write(p[1], &s, sizeof(s));
+		_exit(0);
+	}
+	close(p[1]);
+	seen = 0;
+	read(p[0], &seen, sizeof(seen));
+	close(p[0]);
+	waitpid(pid, &wst, 0);
+	emit("c195.shm2.private child_saw=%d parent_unchanged=%d", seen,
+	    pm[0] == 'p');
+
+	shm_unlink(name);
+	errno = 0;
+	fd2 = shm_open(name, O_RDWR, 0);
+	emit("c195.shm2.unlinked fd=%d errno=%d", fd2, errno);
+
+	snprintf(name, sizeof(name), "/C195shm2.%d", getpid());
+	shm_unlink(name);
+	fd = shm_open(name, O_CREAT | O_RDWR, 0600);
+	ftruncate(fd, 4096);
+	ro = shm_open(name, O_RDONLY, 0);
+	errno = 0;
+	bad = mmap(NULL, 4096, PROT_WRITE, MAP_SHARED, ro, 0);
+	emit("c195.shm2.ro_write failed=%d errno=%d", bad == MAP_FAILED,
+	    errno);
+	errno = 0;
+	bad = mmap(NULL, 0, PROT_READ, MAP_SHARED, fd, 0);
+	emit("c195.shm2.len0 failed=%d errno=%d", bad == MAP_FAILED, errno);
+	m = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	emit("c195.shm2.map2 ok=%d", m != MAP_FAILED);
+	ftruncate(fd, 4096);
+	pipe(p);
+	pid = fork();
+	if (pid == 0) {
+		volatile char c = m[4096];
+
+		(void)c;
+		_exit(0);
+	}
+	close(p[0]);
+	close(p[1]);
+	waitpid(pid, &wst, 0);
+	emit("c195.shm2.trunc_sigbus signaled=%d sigbus=%d", WIFSIGNALED(wst),
+	    WIFSIGNALED(wst) && WTERMSIG(wst) == SIGBUS);
+	shm_unlink(name);
+}
+
+static void
+case_procctl(void)
+{
+	pid_t pid;
+	int st, r;
+	char *envp[] = { NULL };
+
+	case_dir("procctl");
+	fflush(g_out);
+	pid = fork();
+	if (pid == 0) {
+		_exit(7);
+	}
+	if (pid > 0) {
+		r = waitpid(pid, &st, 0) == pid;
+		emit("c197.procctl.fork ok=%d exit=%d", r,
+		    WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+	}
+	fflush(g_out);
+	pid = vfork();
+	if (pid == 0) {
+		execl("/usr/bin/true", "true", (char *)NULL);
+		_exit(9);
+	}
+	if (pid > 0) {
+		r = waitpid(pid, &st, 0) == pid;
+		emit("c197.procctl.vfork ok=%d exit=%d", r,
+		    WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+	}
+	write_file("plain", "x", 0644);
+	write_file("noexec", "x", 0644);
+	write_file("textexec", "not a binary\n", 0755);
+	errno = 0;
+	r = execve("missing", (char *[]){ "missing", NULL }, envp);
+	emit("c197.procctl.exec.enoent r=%d errno=%d", r, errno);
+	errno = 0;
+	r = execve("noexec", (char *[]){ "noexec", NULL }, envp);
+	emit("c197.procctl.exec.eacces r=%d errno=%d", r, errno);
+	errno = 0;
+	r = execve("textexec", (char *[]){ "textexec", NULL }, envp);
+	emit("c197.procctl.exec.enoexec r=%d errno=%d", r, errno);
+	errno = 0;
+	r = execve("plain/x", (char *[]){ "x", NULL }, envp);
+	emit("c197.procctl.exec.enotdir r=%d errno=%d", r, errno);
+	errno = 0;
+	r = execve("/usr/bin/true", (char *[]){ (char *)1, NULL }, envp);
+	emit("c197.procctl.exec.badargv r=%d errno=%d", r, errno);
+	errno = 0;
+	r = execve("/usr/bin/true", (char *[]){ "true", NULL },
+	    (char *[]){ (char *)1, NULL });
+	emit("c197.procctl.exec.badenvp r=%d errno=%d", r, errno);
+}
+
+static void
+case_spawnx(void)
+{
+	posix_spawn_file_actions_t fa;
+	posix_spawnattr_t at;
+	char exe[PATH_MAX], *argv[5], num[16];
+	uint32_t sz = sizeof(exe);
+	int r, exitcode, fd;
+
+	case_dir("spawnx");
+	if (_NSGetExecutablePath(exe, &sz) != 0) {
+		emit("c197.spawnx.noexe");
+		return;
+	}
+	argv[0] = exe;
+	argv[1] = (char *)"--child-ok";
+	argv[2] = NULL;
+	mkdir("sub2", 0700);
+	write_file("sub2/marker", "x", 0644);
+
+	posix_spawn_file_actions_init(&fa);
+	errno = 0;
+	r = posix_spawn_file_actions_addchdir_np(&fa, "sub2");
+	emit("c197.spawnx.chdir r=%d errno=%d", r, errno);
+	argv[1] = (char *)"--child-cwd";
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("c197.spawnx.chdir_spawn r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+
+	posix_spawn_file_actions_init(&fa);
+	errno = 0;
+	r = posix_spawn_file_actions_addchdir_np(&fa, "nodir");
+	emit("c197.spawnx.chdir_missing r=%d errno=%d", r, errno);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("c197.spawnx.chdir_missing_spawn r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+
+	write_file("f1", "x", 0644);
+	fd = open("f1", O_RDONLY | O_CLOEXEC);
+	snprintf(num, sizeof(num), "%d", fd);
+	posix_spawn_file_actions_init(&fa);
+	errno = 0;
+	r = posix_spawn_file_actions_addinherit_np(&fa, fd);
+	emit("c197.spawnx.inherit r=%d errno=%d", r, errno);
+	argv[1] = (char *)"--child-fd";
+	argv[2] = num;
+	argv[3] = (char *)"-1";
+	argv[4] = NULL;
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("c197.spawnx.inherit_spawn r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+
+	posix_spawn_file_actions_init(&fa);
+	posix_spawnattr_init(&at);
+	posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT);
+	r = spawn_wait(exe, &fa, &at, argv, &exitcode);
+	emit("c197.spawnx.cloexec_default r=%d exit=%d", r, exitcode);
+	posix_spawnattr_destroy(&at);
+	posix_spawn_file_actions_destroy(&fa);
+	close(fd);
+}
+
+static void
+case_openflags(void)
+{
+	int fd, fd2, p[2], r, fl, st;
+	pid_t pid;
+	struct flock flk;
+	char buf[8];
+	struct stat sb;
+
+	case_dir("openflags");
+	fd = open("f", O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	fl = fcntl(fd, F_GETFD);
+	emit("c197.openflags.cloexec fd_ge0=%d cloexec=%d", fd >= 0,
+	    (fl & FD_CLOEXEC) != 0);
+	write(fd, "abc", 3);
+	close(fd);
+
+	errno = 0;
+	fd = open("f", O_RDWR | O_EXCL);
+	emit("c197.openflags.excl_nocreate r=%d errno=%d", fd, errno);
+	if (fd >= 0) {
+		close(fd);
+	}
+	errno = 0;
+	fd = open("f", O_RDWR | O_CREAT | O_EXCL, 0644);
+	emit("c197.openflags.excl_create r=%d errno=%d", fd, errno);
+	if (fd >= 0) {
+		close(fd);
+	}
+	errno = 0;
+	fd = open("f", O_RDONLY | O_DIRECTORY);
+	emit("c197.openflags.directory_file r=%d errno=%d", fd, errno);
+	if (fd >= 0) {
+		close(fd);
+	}
+
+	write_file("tr", "hello", 0644);
+	fd = open("tr", O_RDONLY | O_TRUNC);
+	memset(&sb, 0, sizeof(sb));
+	if (fd >= 0) {
+		fstat(fd, &sb);
+		close(fd);
+	}
+	emit("c197.openflags.trunc_rdonly fd_ge0=%d size=%lld", fd >= 0,
+	    (long long)sb.st_size);
+
+	fd = open("app", O_RDWR | O_CREAT | O_TRUNC, 0644);
+	write(fd, "ab", 2);
+	lseek(fd, 0, SEEK_SET);
+	fd2 = open("app", O_WRONLY | O_APPEND);
+	write(fd2, "cd", 2);
+	lseek(fd2, 0, SEEK_SET);
+	write(fd2, "e", 1);
+	close(fd2);
+	close(fd);
+	emit("c197.openflags.append eq=%d", file_eq("app", "abcde"));
+
+	fd = open("sync", O_RDWR | O_CREAT | O_SYNC, 0644);
+	fl = fcntl(fd, F_GETFL);
+	emit("c197.openflags.sync_getfl sync=%d", (fl & O_SYNC) != 0);
+	close(fd);
+
+	pipe(p);
+	fcntl(p[0], F_SETFL, O_NONBLOCK);
+	errno = 0;
+	r = read(p[0], buf, 1);
+	emit("c197.openflags.nb_read r=%d errno=%d", r, errno);
+	close(p[0]);
+	close(p[1]);
+
+	fd = open("lk", O_RDWR | O_CREAT | O_EXLOCK, 0644);
+	errno = 0;
+	fd2 = open("lk", O_RDWR | O_EXLOCK | O_NONBLOCK);
+	emit("c197.openflags.exlock_conflict r=%d errno=%d", fd2, errno);
+	if (fd2 >= 0) {
+		close(fd2);
+	}
+	close(fd);
+	errno = 0;
+	fd2 = open("lk", O_RDWR | O_EXLOCK | O_NONBLOCK);
+	emit("c197.openflags.exlock_after r=%d errno=%d", fd2, errno);
+	if (fd2 >= 0) {
+		close(fd2);
+	}
+
+	fd = open("lock", O_RDWR | O_CREAT, 0644);
+	pipe(p);
+	fflush(g_out);
+	pid = fork();
+	if (pid == 0) {
+		struct flock cfl;
+
+		close(p[0]);
+		memset(&cfl, 0, sizeof(cfl));
+		cfl.l_type = F_WRLCK;
+		cfl.l_whence = SEEK_SET;
+		cfl.l_len = 1;
+		fcntl(fd, F_SETLK, &cfl);
+		write(p[1], "x", 1);
+		pause();
+		_exit(0);
+	}
+	close(p[1]);
+	read(p[0], buf, 1);
+	memset(&flk, 0, sizeof(flk));
+	flk.l_type = F_WRLCK;
+	flk.l_whence = SEEK_SET;
+	flk.l_len = 1;
+	errno = 0;
+	r = fcntl(fd, F_SETLK, &flk);
+	emit("c197.openflags.fcntl_conflict r=%d errno=%d", r, errno);
+	memset(&flk, 0, sizeof(flk));
+	flk.l_type = F_WRLCK;
+	flk.l_whence = SEEK_SET;
+	flk.l_len = 1;
+	errno = 0;
+	r = fcntl(fd, F_GETLK, &flk);
+	emit("c197.openflags.fcntl_getlk r=%d type_wr=%d pid_eq=%d errno=%d",
+	    r, flk.l_type == F_WRLCK, flk.l_pid == pid, errno);
+	kill(pid, SIGKILL);
+	waitpid(pid, &st, 0);
+	close(p[0]);
+	errno = 0;
+	r = lockf(fd, F_TLOCK, 0);
+	emit("c197.openflags.lockf_released r=%d errno=%d", r, errno);
+	close(fd);
+}
+
+static void
+case_sendfile2(void)
+{
+	int fd, sp[2], r, n;
+	off_t off, len;
+	char buf[16];
+
+	case_dir("sendfile2");
+	fd = open("src", O_RDWR | O_CREAT | O_TRUNC, 0644);
+	write(fd, "0123456789", 10);
+	socketpair(AF_UNIX, SOCK_STREAM, 0, sp);
+	off = 0;
+	len = 4;
+	errno = 0;
+	r = sendfile(fd, sp[0], off, &len, NULL, 0);
+	n = read(sp[1], buf, sizeof(buf));
+	emit("c197.sendfile.basic r=%d sent=%lld read=%d eq=%d errno=%d", r,
+	    (long long)len, n, n == 4 && memcmp(buf, "0123", 4) == 0, errno);
+	off = 2;
+	len = 3;
+	errno = 0;
+	r = sendfile(fd, sp[0], off, &len, NULL, 0);
+	n = read(sp[1], buf, sizeof(buf));
+	emit("c197.sendfile.offset r=%d sent=%lld read=%d eq=%d errno=%d", r,
+	    (long long)len, n, n == 3 && memcmp(buf, "234", 3) == 0, errno);
+	off = 0;
+	len = 0;
+	errno = 0;
+	r = sendfile(fd, sp[0], off, &len, NULL, 0);
+	emit("c197.sendfile.zero r=%d sent=%lld errno=%d", r, (long long)len,
+	    errno);
+	off = -1;
+	len = 1;
+	errno = 0;
+	r = sendfile(fd, sp[0], off, &len, NULL, 0);
+	emit("c197.sendfile.negoff r=%d errno=%d", r, errno);
+	off = 0;
+	len = 1;
+	errno = 0;
+	r = sendfile(fd, fd, off, &len, NULL, 0);
+	emit("c197.sendfile.notsock r=%d errno=%d", r, errno);
+	close(sp[0]);
+	close(sp[1]);
+	close(fd);
+}
+
+static void
+case_copyfile2(void)
+{
+	copyfile_state_t st;
+	uint64_t copied = 0;
+	struct stat sb;
+	int fd, out, r, sr, mode_eq = 0;
+
+	case_dir("copyfile2");
+	write_file("a", "hello", 0640);
+	errno = 0;
+	r = copyfile("a", "b", NULL, COPYFILE_DATA);
+	emit("c197.copyfile.data r=%d eq=%d errno=%d", r, file_eq("b", "hello"),
+	    errno);
+	errno = 0;
+	r = copyfile("a", "b", NULL, COPYFILE_DATA | COPYFILE_EXCL);
+	emit("c197.copyfile.excl r=%d errno=%d", r, errno);
+	errno = 0;
+	r = copyfile("missing", "c", NULL, COPYFILE_DATA);
+	emit("c197.copyfile.missing r=%d errno=%d", r, errno);
+	errno = 0;
+	r = copyfile("a", "nodir/x", NULL, COPYFILE_DATA);
+	emit("c197.copyfile.nodir r=%d errno=%d", r, errno);
+	errno = 0;
+	r = copyfile("a", "c", NULL, COPYFILE_ALL);
+	if (stat("c", &sb) == 0) {
+		mode_eq = (sb.st_mode & 0777) == 0640;
+	}
+	emit("c197.copyfile.all r=%d eq=%d mode_eq=%d errno=%d", r,
+	    file_eq("c", "hello"), mode_eq, errno);
+	fd = open("a", O_RDONLY);
+	out = open("d", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	errno = 0;
+	r = fcopyfile(fd, out, NULL, COPYFILE_DATA);
+	emit("c197.copyfile.fd r=%d eq=%d errno=%d", r, file_eq("d", "hello"),
+	    errno);
+	close(fd);
+	close(out);
+	st = copyfile_state_alloc();
+	errno = 0;
+	r = copyfile("a", "e", st, COPYFILE_DATA);
+	sr = copyfile_state_get(st, COPYFILE_STATE_COPIED, &copied);
+	emit("c197.copyfile.state r=%d get=%d copied=%lld errno=%d", r, sr,
+	    (long long)copied, errno);
+	copyfile_state_free(st);
+}
+
+static void
+case_statfs2(void)
+{
+	struct statfs s, small[1];
+	struct statfs *mnt = NULL;
+	int n, r, fd, p[2];
+
+	case_dir("statfs2");
+	memset(&s, 0, sizeof(s));
+	errno = 0;
+	r = statfs(g_td, &s);
+	emit("c197.statfs.dir r=%d bsize_pow2=%d iosize_gt0=%d type_ne0=%d errno=%d",
+	    r, s.f_bsize > 0 && (s.f_bsize & (s.f_bsize - 1)) == 0,
+	    s.f_iosize > 0, s.f_type != 0, errno);
+	errno = 0;
+	r = statfs("missing", &s);
+	emit("c197.statfs.missing r=%d errno=%d", r, errno);
+	write_file("f", "x", 0644);
+	fd = open("f", O_RDONLY);
+	memset(&s, 0, sizeof(s));
+	errno = 0;
+	r = fstatfs(fd, &s);
+	emit("c197.statfs.fstat r=%d bsize_gt0=%d errno=%d", r, s.f_bsize > 0,
+	    errno);
+	pipe(p);
+	memset(&s, 0, sizeof(s));
+	errno = 0;
+	r = fstatfs(p[0], &s);
+	emit("c197.statfs.pipe r=%d errno=%d", r, errno);
+	close(p[0]);
+	close(p[1]);
+	close(fd);
+	errno = 0;
+	n = getfsstat(NULL, 0, MNT_NOWAIT);
+	emit("c197.statfs.count n_gt0=%d errno=%d", n > 0, errno);
+	errno = 0;
+	n = getmntinfo(&mnt, MNT_NOWAIT);
+	emit("c197.statfs.mntinfo n_gt0=%d nonnull=%d errno=%d", n > 0,
+	    mnt != NULL, errno);
+	if (n > 0 && mnt != NULL) {
+		emit("c197.statfs.mnt fsname_ne0=%d type_ne0=%d",
+		    mnt[0].f_mntfromname[0] != 0, mnt[0].f_fstypename[0] != 0);
+	}
+	errno = 0;
+	n = getfsstat(small, sizeof(small), MNT_NOWAIT);
+	emit("c197.statfs.small n_ge1=%d errno=%d", n >= 1, errno);
+}
+
+static void
+case_rand(void)
+{
+	unsigned char b[300];
+	int r, i, ok = 1;
+
+	case_dir("rand");
+	memset(b, 0, sizeof(b));
+	errno = 0;
+	r = getentropy(b, 256);
+	emit("c197.rand.entropy256 r=%d errno=%d", r, errno);
+	errno = 0;
+	r = getentropy(b, 257);
+	emit("c197.rand.entropy257 r=%d errno=%d", r, errno);
+	errno = 0;
+	r = getentropy(NULL, 1);
+	emit("c197.rand.entropy_null r=%d errno=%d", r, errno);
+	errno = 0;
+	r = getentropy(b, 0);
+	emit("c197.rand.entropy0 r=%d errno=%d", r, errno);
+	emit("c197.rand.uniform0 u=%u", arc4random_uniform(0));
+	emit("c197.rand.uniform1 u=%u", arc4random_uniform(1));
+	for (i = 0; i < 32; i++) {
+		if (arc4random_uniform(7) >= 7) {
+			ok = 0;
+		}
+	}
+	emit("c197.rand.uniform7 in_range=%d", ok);
+	arc4random_buf(b, sizeof(b));
+	emit("c197.rand.buf done=1");
+}
+
+static void
+case_sysctl2(void)
+{
+	int v = 0, r, mib[2];
+	size_t len;
+	char str[64];
+	uint64_t m = 0;
+
+	case_dir("sysctl2");
+	len = sizeof(v);
+	errno = 0;
+	r = sysctlbyname("hw.pagesize", &v, &len, NULL, 0);
+	emit("c197.sysctl.pagesize r=%d eq=%d len_eq=%d errno=%d", r,
+	    v == getpagesize(), len == sizeof(v), errno);
+	len = sizeof(v);
+	errno = 0;
+	r = sysctlbyname("hw.ncpu", &v, &len, NULL, 0);
+	emit("c197.sysctl.ncpu r=%d ge1=%d errno=%d", r, v >= 1, errno);
+	len = sizeof(v);
+	r = sysctlbyname("hw.logicalcpu", &v, &len, NULL, 0);
+	emit("c197.sysctl.logicalcpu r=%d ge1=%d", r, v >= 1);
+	len = sizeof(m);
+	r = sysctlbyname("hw.memsize", &m, &len, NULL, 0);
+	emit("c197.sysctl.memsize r=%d gt0=%d", r, m > 0);
+	len = sizeof(v);
+	r = sysctlbyname("kern.maxproc", &v, &len, NULL, 0);
+	emit("c197.sysctl.maxproc r=%d ge1=%d", r, v >= 1);
+	len = sizeof(v);
+	r = sysctlbyname("kern.maxfiles", &v, &len, NULL, 0);
+	emit("c197.sysctl.maxfiles r=%d ge1=%d", r, v >= 1);
+	len = sizeof(v);
+	r = sysctlbyname("kern.argmax", &v, &len, NULL, 0);
+	emit("c197.sysctl.argmax r=%d ge4096=%d", r, v >= 4096);
+	len = sizeof(str);
+	memset(str, 0, sizeof(str));
+	errno = 0;
+	r = sysctlbyname("kern.ostype", str, &len, NULL, 0);
+	emit("c197.sysctl.ostype r=%d nonempty=%d errno=%d", r,
+	    len > 0 && str[0] != 0, errno);
+	len = sizeof(v);
+	errno = 0;
+	r = sysctlbyname("kern.nosuchname", &v, &len, NULL, 0);
+	emit("c197.sysctl.badname r=%d errno=%d", r, errno);
+	len = 1;
+	errno = 0;
+	r = sysctlbyname("hw.memsize", &m, &len, NULL, 0);
+	emit("c197.sysctl.smallbuf r=%d errno=%d", r, errno);
+	len = 0;
+	errno = 0;
+	r = sysctlbyname("hw.pagesize", NULL, &len, NULL, 0);
+	emit("c197.sysctl.sizeonly r=%d len_ge4=%d errno=%d", r, len >= 4,
+	    errno);
+	mib[0] = CTL_HW;
+	mib[1] = HW_PAGESIZE;
+	len = sizeof(v);
+	errno = 0;
+	r = sysctl(mib, 2, &v, &len, NULL, 0);
+	emit("c197.sysctl.mib_pagesize r=%d eq=%d errno=%d", r,
+	    v == getpagesize(), errno);
+	mib[1] = 9999;
+	len = sizeof(v);
+	errno = 0;
+	r = sysctl(mib, 2, &v, &len, NULL, 0);
+	emit("c197.sysctl.mib_bad r=%d errno=%d", r, errno);
+}
+
+static void
+case_proc2(void)
+{
+	struct rusage_info_v0 r0;
+	struct rusage_info_v4 r4;
+	struct proc_threadinfo ti;
+	struct proc_regionwithpathinfo rp;
+	struct proc_fileportinfo fp;
+	struct socket_fdinfo si;
+	char name[64];
+	uint32_t thr[32];
+	int fd, r, rthr;
+
+	case_dir("proc2");
+	errno = 0;
+	r = proc_name(getpid(), NULL, 0);
+	emit("c197.proc.name_null r=%d errno=%d", r, errno);
+	memset(name, 0, sizeof(name));
+	errno = 0;
+	r = proc_name(getpid(), name, 1);
+	emit("c197.proc.name_tiny r=%d errno=%d", r, errno);
+	memset(&r0, 0, sizeof(r0));
+	errno = 0;
+	r = proc_pid_rusage(getpid(), RUSAGE_INFO_V0, (rusage_info_t *)&r0);
+	emit("c197.proc.rusage0 r=%d errno=%d", r, errno);
+	memset(&r4, 0, sizeof(r4));
+	errno = 0;
+	r = proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&r4);
+	emit("c197.proc.rusage4 r=%d errno=%d", r, errno);
+	errno = 0;
+	r = proc_listpids(PROC_ALL_PIDS, 0, NULL, 0);
+	emit("c197.proc.listpids r_gt0=%d errno=%d", r > 0, errno);
+	rthr = proc_pidinfo(getpid(), PROC_PIDLISTTHREADS, 0, thr, sizeof(thr));
+	memset(&ti, 0, sizeof(ti));
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDTHREADID64INFO, rthr > 0 ? thr[0] : 0,
+	    &ti, sizeof(ti));
+	emit("c197.proc.thread64 r=%d errno=%d", r, errno);
+	memset(&rp, 0, sizeof(rp));
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDREGIONPATHINFO, 0, &rp, sizeof(rp));
+	emit("c197.proc.regionpath r=%d errno=%d", r, errno);
+	fd = open(".", O_RDONLY);
+	memset(&fp, 0, sizeof(fp));
+	errno = 0;
+	r = proc_pidinfo(getpid(), PROC_PIDLISTFILEPORTS, 0, &fp, sizeof(fp));
+	emit("c197.proc.fileports r_ge0=%d errno=%d", r >= 0, errno);
+	close(fd);
+	{
+		int sp[2];
+
+		socketpair(AF_UNIX, SOCK_STREAM, 0, sp);
+		memset(&si, 0, sizeof(si));
+		errno = 0;
+		r = proc_pidfdinfo(getpid(), sp[0], PROC_PIDFDSOCKETINFO, &si,
+		    sizeof(si));
+		emit("c197.proc.fdsock r=%d family=%d kind=%d errno=%d", r,
+		    si.psi.soi_family, si.psi.soi_kind, errno);
+		close(sp[0]);
+		close(sp[1]);
+	}
+}
+
+static void
+case_machtrap(void)
+{
+	mach_port_t port, dead, exc;
+	mach_msg_return_t kr;
+	struct {
+		mach_msg_header_t hdr;
+		char body[1024];
+	} big;
+	struct {
+		mach_msg_header_t hdr;
+		char body[32];
+	} small;
+	exception_mask_t masks[EXC_TYPES_COUNT];
+	mach_port_t ports[EXC_TYPES_COUNT];
+	exception_behavior_t behaviors[EXC_TYPES_COUNT];
+	thread_state_flavor_t flavors[EXC_TYPES_COUNT];
+	mach_msg_type_number_t count;
+
+	case_dir("machtrap");
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port);
+	mach_port_insert_right(mach_task_self(), port, port,
+	    MACH_MSG_TYPE_MAKE_SEND);
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &dead);
+	mach_port_mod_refs(mach_task_self(), dead, MACH_PORT_RIGHT_RECEIVE, -1);
+
+	memset(&big, 0, sizeof(big));
+	big.hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, 0);
+	big.hdr.msgh_size = sizeof(big.hdr) + 64;
+	big.hdr.msgh_remote_port = port;
+	big.hdr.msgh_id = 0x197;
+	kr = mach_msg(&big.hdr, MACH_SEND_MSG, big.hdr.msgh_size, 0,
+	    MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c197.mach.send kr=%d", kr);
+	memset(&small, 0, sizeof(small));
+	kr = mach_msg(&small.hdr, MACH_RCV_MSG | MACH_RCV_LARGE, 0,
+	    sizeof(small), port, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c197.mach.rcv_large kr=%d too_large=%d size_ge64=%d", kr,
+	    kr == MACH_RCV_TOO_LARGE, small.hdr.msgh_size >= 64);
+	memset(&big, 0, sizeof(big));
+	kr = mach_msg(&big.hdr, MACH_RCV_MSG, 0, sizeof(big), port,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c197.mach.rcv_drain kr=%d id_eq=%d", kr,
+	    kr == MACH_MSG_SUCCESS && big.hdr.msgh_id == 0x197);
+	/* A non-LARGE too-large receive wedges the queue on the host, so
+	 * that case gets its own port which is destroyed afterwards. */
+	mach_port_t port2;
+
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port2);
+	mach_port_insert_right(mach_task_self(), port2, port2,
+	    MACH_MSG_TYPE_MAKE_SEND);
+	memset(&big, 0, sizeof(big));
+	big.hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, 0);
+	big.hdr.msgh_size = sizeof(big.hdr) + 64;
+	big.hdr.msgh_remote_port = port2;
+	big.hdr.msgh_id = 0x198;
+	mach_msg(&big.hdr, MACH_SEND_MSG, big.hdr.msgh_size, 0,
+	    MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	memset(&small, 0, sizeof(small));
+	kr = mach_msg(&small.hdr, MACH_RCV_MSG, 0, sizeof(small), port2,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c197.mach.rcv_small kr=%d too_large=%d", kr,
+	    kr == MACH_RCV_TOO_LARGE);
+	mach_port_destroy(mach_task_self(), port2);
+	big.hdr.msgh_size = 2;
+	kr = mach_msg(&big.hdr, MACH_SEND_MSG, 2, 0, MACH_PORT_NULL,
+	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c197.mach.send_small kr=%d too_small=%d", kr,
+	    kr == MACH_SEND_MSG_TOO_SMALL);
+	big.hdr.msgh_size = sizeof(big.hdr);
+	big.hdr.msgh_remote_port = MACH_PORT_NULL;
+	kr = mach_msg(&big.hdr, MACH_SEND_MSG, sizeof(big.hdr), 0,
+	    MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c197.mach.send_null kr=%d invalid_dest=%d", kr,
+	    kr == MACH_SEND_INVALID_DEST);
+	big.hdr.msgh_remote_port = dead;
+	kr = mach_msg(&big.hdr, MACH_SEND_MSG, sizeof(big.hdr), 0,
+	    MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	emit("c197.mach.send_dead kr=%d invalid_dest=%d", kr,
+	    kr == MACH_SEND_INVALID_DEST);
+	memset(&small, 0, sizeof(small));
+	kr = mach_msg(&small.hdr, MACH_RCV_MSG, 0, sizeof(small),
+	    MACH_PORT_NULL, 100, MACH_PORT_NULL);
+	emit("c197.mach.rcv_null kr=%d", kr);
+
+	count = EXC_TYPES_COUNT;
+	kr = task_get_exception_ports(mach_task_self(), EXC_MASK_BAD_ACCESS,
+	    masks, &count, ports, behaviors, flavors);
+	emit("c197.mach.exc_get kr=%d count_ge1=%d", kr, count >= 1);
+	count = EXC_TYPES_COUNT;
+	kr = task_get_exception_ports(mach_task_self(), EXC_MASK_CRASH,
+	    masks, &count, ports, behaviors, flavors);
+	emit("c197.mach.exc_crash kr=%d count_ge1=%d mask_crash=%d", kr,
+	    count >= 1, count >= 1 && (masks[0] & EXC_MASK_CRASH) != 0);
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &exc);
+	mach_port_insert_right(mach_task_self(), exc, exc,
+	    MACH_MSG_TYPE_MAKE_SEND);
+	count = EXC_TYPES_COUNT;
+	kr = task_swap_exception_ports(mach_task_self(), EXC_MASK_BAD_ACCESS,
+	    exc, EXCEPTION_DEFAULT, THREAD_STATE_NONE, masks, &count, ports,
+	    behaviors, flavors);
+	emit("c197.mach.exc_swap kr=%d count_ge1=%d", kr, count >= 1);
+	count = EXC_TYPES_COUNT;
+	kr = task_get_exception_ports(mach_task_self(), EXC_MASK_BAD_ACCESS,
+	    masks, &count, ports, behaviors, flavors);
+	emit("c197.mach.exc_get2 kr=%d port_eq=%d beh_default=%d", kr,
+	    count >= 1 && ports[0] == exc,
+	    count >= 1 && behaviors[0] == EXCEPTION_DEFAULT);
+	kr = task_set_exception_ports(mach_task_self(), EXC_MASK_BAD_ACCESS,
+	    ports[0], behaviors[0], flavors[0]);
+	emit("c197.mach.exc_restore kr=%d", kr);
+	count = EXC_TYPES_COUNT;
+	kr = thread_get_exception_ports(mach_thread_self(),
+	    EXC_MASK_BAD_ACCESS, masks, &count, ports, behaviors, flavors);
+	emit("c197.mach.thr_exc_get kr=%d count_ge1=%d", kr, count >= 1);
+}
+
+static void
+case_sem2(void)
+{
+	sem_t s;
+	int v = -1, r;
+	char longname[300];
+
+	case_dir("sem2");
+	errno = 0;
+	r = sem_init(&s, 0, 2);
+	emit("c197.sem.init r=%d errno=%d", r, errno);
+	sem_trywait(&s);
+	sem_trywait(&s);
+	errno = 0;
+	r = sem_trywait(&s);
+	emit("c197.sem.try_empty r=%d errno=%d", r, errno);
+	sem_getvalue(&s, &v);
+	emit("c197.sem.value0 v=%d", v);
+	sem_post(&s);
+	sem_getvalue(&s, &v);
+	emit("c197.sem.posted v=%d", v);
+	sem_wait(&s);
+	errno = 0;
+	r = sem_destroy(&s);
+	emit("c197.sem.destroy r=%d errno=%d", r, errno);
+	errno = 0;
+	r = sem_wait(&s);
+	emit("c197.sem.wait_destroyed r=%d errno=%d", r, errno);
+
+	sem_t *n1, *n2;
+
+	errno = 0;
+	n1 = sem_open("/c197-sem", O_CREAT | O_EXCL, 0600, 1);
+	emit("c197.sem.open valid=%d errno=%d", n1 != SEM_FAILED, errno);
+	errno = 0;
+	n2 = sem_open("/c197-sem", O_CREAT | O_EXCL, 0600, 1);
+	emit("c197.sem.open_excl fail=%d errno=%d", n2 == SEM_FAILED, errno);
+	if (n2 != SEM_FAILED) {
+		sem_close(n2);
+	}
+	sem_close(n1);
+	errno = 0;
+	r = sem_unlink("/c197-sem");
+	emit("c197.sem.unlink r=%d errno=%d", r, errno);
+	errno = 0;
+	r = sem_unlink("/c197-sem");
+	emit("c197.sem.unlink2 r=%d errno=%d", r, errno);
+	errno = 0;
+	n1 = sem_open("noslash", O_CREAT, 0600, 1);
+	emit("c197.sem.badname fail=%d errno=%d", n1 == SEM_FAILED, errno);
+	if (n1 != SEM_FAILED) {
+		sem_close(n1);
+		sem_unlink("noslash");
+	}
+	longname[0] = '/';
+	memset(longname + 1, 'x', 298);
+	longname[299] = '\0';
+	errno = 0;
+	n1 = sem_open(longname, O_CREAT, 0600, 1);
+	emit("c197.sem.longname fail=%d errno=%d", n1 == SEM_FAILED, errno);
+	if (n1 != SEM_FAILED) {
+		sem_close(n1);
+		sem_unlink(longname);
+	}
+}
+
+static void
+case_shm3(void)
+{
+	int fd, r;
+	struct stat sb;
+	void *m;
+	char longname[300];
+
+	case_dir("shm3");
+	errno = 0;
+	fd = shm_open("/c197-shm", O_CREAT | O_EXCL | O_RDWR, 0600);
+	emit("c197.shm.create fd_ge0=%d errno=%d", fd >= 0, errno);
+	errno = 0;
+	r = shm_open("/c197-shm", O_CREAT | O_EXCL | O_RDWR, 0600);
+	emit("c197.shm.excl r=%d errno=%d", r, errno);
+	if (r >= 0) {
+		close(r);
+	}
+	errno = 0;
+	r = shm_open("noslash", O_RDWR, 0);
+	emit("c197.shm.badname r=%d errno=%d", r, errno);
+	if (r >= 0) {
+		close(r);
+	}
+	errno = 0;
+	r = ftruncate(fd, 8192);
+	emit("c197.shm.trunc r=%d errno=%d", r, errno);
+	memset(&sb, 0, sizeof(sb));
+	fstat(fd, &sb);
+	emit("c197.shm.fstat size=%lld", (long long)sb.st_size);
+	m = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	emit("c197.shm.map ok=%d", m != MAP_FAILED);
+	if (m != MAP_FAILED) {
+		memset(m, 0x5a, 8192);
+		errno = 0;
+		r = msync(m, 8192, MS_SYNC);
+		emit("c197.shm.msync r=%d errno=%d", r, errno);
+		munmap(m, 8192);
+	}
+	errno = 0;
+	r = ftruncate(fd, 4096);
+	emit("c197.shm.shrink r=%d errno=%d", r, errno);
+	close(fd);
+	errno = 0;
+	r = shm_unlink("/c197-shm");
+	emit("c197.shm.unlink r=%d errno=%d", r, errno);
+	errno = 0;
+	fd = shm_open("/c197-shm", O_RDWR, 0);
+	emit("c197.shm.gone fd=%d errno=%d", fd, errno);
+	longname[0] = '/';
+	memset(longname + 1, 'x', 298);
+	longname[299] = '\0';
+	errno = 0;
+	fd = shm_open(longname, O_CREAT | O_RDWR, 0600);
+	emit("c197.shm.longname fd=%d errno=%d", fd, errno);
+	if (fd >= 0) {
+		shm_unlink(longname);
+		close(fd);
+	}
+}
+
+static void
+case_kq5(void)
+{
+	int kq, r, st;
+	struct kevent ev, got;
+	struct timespec zero = { 0, 0 };
+	pid_t pid;
+
+	case_dir("kq5");
+	kq = kqueue();
+	emit("c197.kq.kqueue ge0=%d", kq >= 0);
+	EV_SET(&ev, 42, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	emit("c197.kq.user_add r=%d", r);
+	EV_SET(&ev, 42, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	emit("c197.kq.user_trigger r=%d", r);
+	memset(&got, 0, sizeof(got));
+	r = kevent(kq, NULL, 0, &got, 1, &zero);
+	emit("c197.kq.user_rcv n=%d ident_eq=%d filter_user=%d", r,
+	    got.ident == 42, got.filter == EVFILT_USER);
+	EV_SET(&ev, 42, EVFILT_USER, EV_DISABLE, 0, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	EV_SET(&ev, 42, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	memset(&got, 0, sizeof(got));
+	r = kevent(kq, NULL, 0, &got, 1, &zero);
+	emit("c197.kq.user_disabled n=%d", r);
+	EV_SET(&ev, 42, EVFILT_USER, EV_ENABLE, 0, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	memset(&got, 0, sizeof(got));
+	r = kevent(kq, NULL, 0, &got, 1, &zero);
+	emit("c197.kq.user_enabled n=%d", r);
+	EV_SET(&ev, 42, EVFILT_USER, EV_DELETE, 0, 0, NULL);
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	emit("c197.kq.user_del r=%d", r);
+	errno = 0;
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	emit("c197.kq.user_del2 r=%d errno=%d", r, errno);
+	EV_SET(&ev, 7, EVFILT_READ, EV_ADD | EV_RECEIPT, 0, 0, NULL);
+	memset(&got, 0, sizeof(got));
+	r = kevent(kq, &ev, 1, &got, 1, &zero);
+	emit("c197.kq.receipt n=%d err_set=%d", r,
+	    (got.flags & EV_ERROR) != 0);
+	EV_SET(&ev, 9999, EVFILT_READ, EV_ADD, 0, 0, NULL);
+	memset(&got, 0, sizeof(got));
+	errno = 0;
+	r = kevent(kq, &ev, 1, &got, 1, &zero);
+	emit("c197.kq.badfd n=%d err_set=%d errno=%d", r,
+	    (got.flags & EV_ERROR) != 0, errno);
+	fflush(g_out);
+	pid = fork();
+	if (pid == 0) {
+		_exit(3);
+	}
+	if (pid > 0) {
+		EV_SET(&ev, pid, EVFILT_PROC, EV_ADD, NOTE_EXIT | NOTE_EXITSTATUS,
+		    0, NULL);
+		r = kevent(kq, &ev, 1, NULL, 0, NULL);
+		memset(&got, 0, sizeof(got));
+		r = kevent(kq, NULL, 0, &got, 1, NULL);
+		waitpid(pid, &st, 0);
+		emit("c197.kq.proc_exit n=%d filter_proc=%d exit_flag=%d data=%u",
+		    r, got.filter == EVFILT_PROC, (got.fflags & NOTE_EXIT) != 0,
+		    (unsigned)got.data);
+	}
+	close(kq);
+}
+
+static volatile sig_atomic_t g_got_usr1;
+
+static void
+handler_usr1_c197(int sig)
+{
+	(void)sig;
+	g_got_usr1 = 1;
+}
+
+static void
+case_sig6(void)
+{
+	sigset_t set, old, pend;
+	struct sigaction sa;
+	stack_t ss, oss;
+	int r, sig;
+
+	case_dir("sig6");
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = handler_usr1_c197;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGUSR1, &sa, NULL);
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR1);
+	sigprocmask(SIG_BLOCK, &set, &old);
+	raise(SIGUSR1);
+	sigpending(&pend);
+	emit("c197.sig.pending member=%d", sigismember(&pend, SIGUSR1));
+	errno = 0;
+	r = sigsuspend(&old);
+	emit("c197.sig.suspend r=%d errno=%d handler=%d", r, errno,
+	    g_got_usr1);
+	sigpending(&pend);
+	emit("c197.sig.pending_after member=%d", sigismember(&pend, SIGUSR1));
+	sigprocmask(SIG_SETMASK, &old, NULL);
+	sigprocmask(SIG_BLOCK, &set, NULL);
+	raise(SIGUSR1);
+	sig = -1;
+	errno = 0;
+	r = sigwait(&set, &sig);
+	emit("c197.sig.wait r=%d sig_eq=%d errno=%d", r, sig == SIGUSR1,
+	    errno);
+	sigprocmask(SIG_SETMASK, &old, NULL);
+	sigprocmask(SIG_SETMASK, &old, NULL);
+	errno = 0;
+	r = kill(getpid(), 9999);
+	emit("c197.sig.kill_badsig r=%d errno=%d", r, errno);
+	ss.ss_sp = NULL;
+	ss.ss_size = 0;
+	ss.ss_flags = SS_DISABLE;
+	memset(&oss, 0, sizeof(oss));
+	errno = 0;
+	r = sigaltstack(&ss, &oss);
+	emit("c197.sig.altstack_disable r=%d was_disabled=%d errno=%d", r,
+	    (oss.ss_flags & SS_DISABLE) != 0, errno);
+}
+
+static void
+case_taskinfo3(void)
+{
+	mach_msg_type_number_t count;
+	kern_return_t kr;
+	struct task_basic_info tbi;
+	struct task_vm_info tvi;
+	struct task_dyld_info tdi;
+	struct task_thread_times_info ttti;
+	struct task_absolutetime_info tai;
+	mach_task_basic_info_data_t mbi;
+	struct host_basic_info hbi;
+	vm_statistics64_data_t vmstat;
+	vm_statistics_data_t vmstat32;
+	host_t host = mach_host_self();
+
+	case_dir("taskinfo3");
+	memset(&tbi, 0, sizeof(tbi));
+	count = TASK_BASIC_INFO_COUNT;
+	kr = task_info(mach_task_self(), TASK_BASIC_INFO, (task_info_t)&tbi,
+	    &count);
+	emit("c197.task.basic kr=%d count_eq=%d virt_gt0=%d", kr,
+	    count == TASK_BASIC_INFO_COUNT, tbi.virtual_size > 0);
+	memset(&tvi, 0, sizeof(tvi));
+	count = TASK_VM_INFO_COUNT;
+	kr = task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&tvi,
+	    &count);
+	emit("c197.task.vm kr=%d count_eq=%d ps_eq=%d res_gt0=%d", kr,
+	    count == TASK_VM_INFO_COUNT, tvi.page_size == (int)vm_page_size,
+	    tvi.resident_size > 0);
+	memset(&tdi, 0, sizeof(tdi));
+	count = TASK_DYLD_INFO_COUNT;
+	kr = task_info(mach_task_self(), TASK_DYLD_INFO, (task_info_t)&tdi,
+	    &count);
+	emit("c197.task.dyld kr=%d count_eq=%d", kr,
+	    count == TASK_DYLD_INFO_COUNT);
+	memset(&ttti, 0, sizeof(ttti));
+	count = TASK_THREAD_TIMES_INFO_COUNT;
+	kr = task_info(mach_task_self(), TASK_THREAD_TIMES_INFO,
+	    (task_info_t)&ttti, &count);
+	emit("c197.task.thr_times kr=%d count_eq=%d", kr,
+	    count == TASK_THREAD_TIMES_INFO_COUNT);
+	memset(&tai, 0, sizeof(tai));
+	count = TASK_ABSOLUTETIME_INFO_COUNT;
+	kr = task_info(mach_task_self(), TASK_ABSOLUTETIME_INFO,
+	    (task_info_t)&tai, &count);
+	emit("c197.task.abs kr=%d count_eq=%d", kr,
+	    count == TASK_ABSOLUTETIME_INFO_COUNT);
+	memset(&mbi, 0, sizeof(mbi));
+	count = MACH_TASK_BASIC_INFO_COUNT;
+	kr = task_info(mach_task_self(), MACH_TASK_BASIC_INFO,
+	    (task_info_t)&mbi, &count);
+	emit("c197.task.mach_basic kr=%d count_eq=%d", kr,
+	    count == MACH_TASK_BASIC_INFO_COUNT);
+	memset(&hbi, 0, sizeof(hbi));
+	count = HOST_BASIC_INFO_COUNT;
+	kr = host_info(host, HOST_BASIC_INFO, (host_info_t)&hbi, &count);
+	emit("c197.task.host_basic kr=%d count_eq=%d cpu_ge1=%d mem_gt0=%d",
+	    kr, count == HOST_BASIC_INFO_COUNT, hbi.logical_cpu >= 1,
+	    hbi.memory_size > 0);
+	memset(&vmstat, 0, sizeof(vmstat));
+	count = HOST_VM_INFO64_COUNT;
+	kr = host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vmstat,
+	    &count);
+	emit("c197.task.host_vm64 kr=%d count_eq=%d ps_gt0=%d", kr,
+	    count == HOST_VM_INFO64_COUNT, vmstat.free_count >= 0);
+	memset(&vmstat32, 0, sizeof(vmstat32));
+	count = HOST_VM_INFO_COUNT;
+	kr = host_statistics(host, HOST_VM_INFO, (host_info_t)&vmstat32,
+	    &count);
+	emit("c197.task.host_vm kr=%d count_eq=%d", kr,
+	    count == HOST_VM_INFO_COUNT);
+	mach_port_deallocate(mach_task_self(), host);
+}
+
+static void
+case_poll3(void)
+{
+	struct pollfd pfd;
+	struct timespec ts;
+	fd_set rfds;
+	int p[2], r;
+	char c = 'x';
+
+	case_dir("poll3");
+	pipe(p);
+	pfd.fd = p[0];
+	pfd.events = POLLIN;
+	pfd.revents = 0;
+	r = poll(&pfd, 1, 0);
+	emit("c197.poll.empty n=%d", r);
+	write(p[1], &c, 1);
+	r = poll(&pfd, 1, 0);
+	emit("c197.poll.readable n=%d revents_in=%d", r,
+	    (pfd.revents & POLLIN) != 0);
+	read(p[0], &c, 1);
+	close(p[0]);
+	pfd.fd = p[0];
+	pfd.revents = 0;
+	r = poll(&pfd, 1, 0);
+	emit("c197.poll.nval n=%d nval=%d", r, (pfd.revents & POLLNVAL) != 0);
+	pfd.fd = -1;
+	pfd.events = POLLIN;
+	pfd.revents = 0;
+	r = poll(&pfd, 1, 0);
+	emit("c197.poll.negfd n=%d revents=%d", r, pfd.revents);
+	pfd.fd = p[1];
+	pfd.events = 0;
+	pfd.revents = 0;
+	r = poll(&pfd, 1, 0);
+	emit("c197.poll.zero_events n=%d revents=%d", r, pfd.revents);
+	r = poll(NULL, 0, 0);
+	emit("c197.poll.nofds n=%d", r);
+	ts.tv_sec = 0;
+	ts.tv_nsec = 1000000000L;
+	FD_ZERO(&rfds);
+	errno = 0;
+	r = pselect(0, &rfds, NULL, NULL, &ts, NULL);
+	emit("c197.poll.pselect_badts r=%d errno=%d", r, errno);
+	close(p[1]);
+}
+
+static void
+case_sockopt2(void)
+{
+	int sp[2], s, r, r2, v;
+	struct linger lg, lg2;
+	struct timeval tv, tv2;
+	struct xucred xc;
+	socklen_t sl;
+
+	case_dir("sockopt2");
+	socketpair(AF_UNIX, SOCK_STREAM, 0, sp);
+	memset(&lg, 0, sizeof(lg));
+	lg.l_onoff = 1;
+	lg.l_linger = 5;
+	errno = 0;
+	r = setsockopt(sp[0], SOL_SOCKET, SO_LINGER, &lg, sizeof(lg));
+	sl = sizeof(lg2);
+	memset(&lg2, 0, sizeof(lg2));
+	r2 = getsockopt(sp[0], SOL_SOCKET, SO_LINGER, &lg2, &sl);
+	emit("c197.sockopt.linger r=%d r2=%d on=%d ling=%d len_eq=%d errno=%d",
+	    r, r2, lg2.l_onoff, lg2.l_linger, sl == sizeof(lg2), errno);
+	tv.tv_sec = 2;
+	tv.tv_usec = 250000;
+	r = setsockopt(sp[0], SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+	sl = sizeof(tv2);
+	memset(&tv2, 0, sizeof(tv2));
+	r2 = getsockopt(sp[0], SOL_SOCKET, SO_SNDTIMEO, &tv2, &sl);
+	emit("c197.sockopt.sndtimeo r=%d r2=%d sec2=%d usec_eq=%d", r, r2,
+	    tv2.tv_sec == 2, tv2.tv_usec == 250000);
+	v = 1;
+	r = setsockopt(sp[0], SOL_SOCKET, SO_NOSIGPIPE, &v, sizeof(v));
+	sl = sizeof(v);
+	v = 0;
+	r2 = getsockopt(sp[0], SOL_SOCKET, SO_NOSIGPIPE, &v, &sl);
+	emit("c197.sockopt.nosigpipe r=%d r2=%d v1=%d", r, r2, v == 1);
+	sl = sizeof(v);
+	v = -1;
+	r = getsockopt(sp[0], SOL_SOCKET, SO_ACCEPTCONN, &v, &sl);
+	emit("c197.sockopt.acceptconn r=%d v0=%d", r, v == 0);
+	sl = 2;
+	errno = 0;
+	r = getsockopt(sp[0], SOL_SOCKET, SO_LINGER, &lg2, &sl);
+	emit("c197.sockopt.small_len r=%d errno=%d", r, errno);
+	sl = sizeof(v);
+	errno = 0;
+	r = getsockopt(sp[0], SOL_SOCKET, 0xffff, &v, &sl);
+	emit("c197.sockopt.badopt r=%d errno=%d", r, errno);
+	sl = sizeof(xc);
+	memset(&xc, 0, sizeof(xc));
+	errno = 0;
+	r = getsockopt(sp[0], SOL_LOCAL, LOCAL_PEERCRED, &xc, &sl);
+	emit("c197.sockopt.peercred r=%d uid_eq=%d errno=%d", r,
+	    xc.cr_uid == getuid(), errno);
+	close(sp[0]);
+	close(sp[1]);
+	s = socket(AF_INET, SOCK_STREAM, 0);
+	v = 1;
+	r = setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &v, sizeof(v));
+	sl = sizeof(v);
+	v = 0;
+	r2 = getsockopt(s, IPPROTO_TCP, TCP_NODELAY, &v, &sl);
+	emit("c197.sockopt.nodelay r=%d r2=%d v1=%d", r, r2, v == 1);
+	v = 4096;
+	r = setsockopt(s, SOL_SOCKET, SO_RCVBUF, &v, sizeof(v));
+	sl = sizeof(v);
+	v = 0;
+	r2 = getsockopt(s, SOL_SOCKET, SO_RCVBUF, &v, &sl);
+	emit("c197.sockopt.rcvbuf r=%d r2=%d ge_set=%d", r, r2, v >= 4096);
+	close(s);
+	s = socket(AF_INET, SOCK_DGRAM, 0);
+	v = 8192;
+	r = setsockopt(s, SOL_SOCKET, SO_SNDBUF, &v, sizeof(v));
+	sl = sizeof(v);
+	v = 0;
+	r2 = getsockopt(s, SOL_SOCKET, SO_SNDBUF, &v, &sl);
+	emit("c197.sockopt.udp_sndbuf r=%d r2=%d ge_set=%d", r, r2, v >= 8192);
+	close(s);
+}
+
+/* C206 new groups: pipe/dup, rw/preadv, mmap/madvise/msync, kqueue
+ * EXCEPT/timer, sigaltstack/ucontext, wait4 rusage, rlimits, rusage,
+ * OFD locks, sendmsg/recvmsg, mach messages, spawn attrs, semaphore
+ * edges, clock corners, proc_info flavors. */
+
+static volatile sig_atomic_t g_c202_alt_onstack = -1;
+
+static void
+c202_alt_handler(int sig)
+{
+	stack_t ss;
+
+	(void)sig;
+	if (sigaltstack(NULL, &ss) == 0) {
+		g_c202_alt_onstack = ss.ss_flags == SS_ONSTACK;
+	}
+}
+
+static void
+c202_noop_handler(int sig)
+{
+	(void)sig;
+}
+
+static void
+case_c202_pipe_dup(void)
+{
+	int p[2], q[2], fd, fd2, r;
+	char buf[16];
+
+	if (pipe(p) != 0) {
+		emit("c202.pipe.create errno=%d", errno);
+		return;
+	}
+	emit("c202.pipe.cloexec_default c=%d",
+	    (fcntl(p[0], F_GETFD) & FD_CLOEXEC) != 0);
+	emit("c202.pipe.nonblock_default n=%d",
+	    (fcntl(p[0], F_GETFL) & O_NONBLOCK) != 0);
+	if (write(p[1], "abc", 3) != 3) {
+		emit("c202.pipe.write errno=%d", errno);
+	}
+	memset(buf, 0, sizeof(buf));
+	r = (int)read(p[0], buf, 2);
+	emit("c202.pipe.read r=%d data=%s", r, buf);
+	fd = fcntl(p[1], F_DUPFD_CLOEXEC, 10);
+	emit("c202.pipe.dupfd_cloexec ge10=%d c=%d", fd >= 10,
+	    fd >= 0 ? (fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0 : -1);
+	fd2 = fcntl(fd, F_DUPFD, 3);
+	emit("c202.pipe.dupfd ge3=%d", fd2 >= 3);
+	close(fd);
+	close(fd2);
+	fd = dup2(p[1], p[1]);
+	emit("c202.pipe.dup2_same r=%d", fd == p[1]);
+	errno = 0;
+	r = (int)dup2(-1, p[1]);
+	emit("c202.pipe.dup2_bad r=%d errno=%d", r, errno);
+	fd = fcntl(p[0], F_DUPFD, 200);
+	emit("c202.pipe.dupfd_high eq200=%d", fd == 200);
+	close(fd);
+	close(p[1]);
+	memset(buf, 0, sizeof(buf));
+	r = (int)read(p[0], buf, sizeof(buf));
+	emit("c202.pipe.eof r=%d", r);
+	close(p[0]);
+	errno = 0;
+	r = close(p[0]);
+	emit("c202.pipe.close_twice r=%d errno=%d", r, errno);
+	errno = 0;
+	r = close(-1);
+	emit("c202.pipe.close_neg r=%d errno=%d", r, errno);
+	signal(SIGPIPE, SIG_IGN);
+	if (pipe(q) == 0) {
+		close(q[0]);
+		errno = 0;
+		r = (int)write(q[1], "x", 1);
+		emit("c202.pipe.epipe r=%d errno=%d", r, errno);
+		close(q[1]);
+	}
+}
+
+static void
+case_c202_rw(void)
+{
+	int fd, wfd, r;
+	char b[16];
+	struct iovec iov[2];
+	ssize_t n;
+	off_t off;
+
+	case_dir("c202rw");
+	if (write_file("f", "0123456789", 0644) != 0) {
+		emit("c202.rw.create errno=%d", errno);
+		return;
+	}
+	fd = open("f", O_RDWR);
+	memset(b, 0, sizeof(b));
+	n = pread(fd, b, 4, 2);
+	off = lseek(fd, 0, SEEK_CUR);
+	emit("c202.rw.pread n=%lld off=%lld data=%s",
+	    (long long)n, (long long)off, b);
+	n = pread(fd, b, 4, 100);
+	emit("c202.rw.pread_eof n=%lld", (long long)n);
+	errno = 0;
+	n = pread(fd, b, 4, -1);
+	emit("c202.rw.pread_neg n=%lld errno=%d", (long long)n, errno);
+	iov[0].iov_base = b;
+	iov[0].iov_len = 2;
+	iov[1].iov_base = b + 2;
+	iov[1].iov_len = 3;
+	n = preadv(fd, iov, 2, 1);
+	emit("c202.rw.preadv n=%lld head=%.2s", (long long)n, b);
+	iov[0].iov_base = (void *)"AB";
+	iov[0].iov_len = 2;
+	iov[1].iov_base = (void *)"CDE";
+	iov[1].iov_len = 3;
+	n = pwritev(fd, iov, 2, 10);
+	emit("c202.rw.pwritev n=%lld", (long long)n);
+	n = pwrite(fd, "XY", 2, 2);
+	emit("c202.rw.pwrite n=%lld eq=%d", (long long)n,
+	    file_eq("f", "01XY456789ABCDE"));
+	iov[0].iov_base = b;
+	iov[0].iov_len = sizeof(b);
+	errno = 0;
+	n = readv(fd, iov, 0);
+	emit("c202.rw.readv0 n=%lld errno=%d", (long long)n, errno);
+	errno = 0;
+	n = write(-1, "x", 1);
+	emit("c202.rw.write_badfd n=%lld errno=%d", (long long)n, errno);
+	close(fd);
+	fd = open("/", O_RDONLY);
+	errno = 0;
+	n = read(fd, b, 1);
+	emit("c202.rw.read_dir n=%lld errno=%d", (long long)n, errno);
+	close(fd);
+	wfd = open("w", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	errno = 0;
+	n = read(wfd, b, 1);
+	emit("c202.rw.read_wronly n=%lld errno=%d", (long long)n, errno);
+	n = write(wfd, "abc", 3);
+	emit("c202.rw.write n=%lld", (long long)n);
+	r = (int)lseek(wfd, 1, SEEK_SET);
+	n = write(wfd, "Z", 1);
+	emit("c202.rw.write_after_seek r=%d n=%lld eq=%d", r,
+	    (long long)n, file_eq("w", "aZc"));
+	close(wfd);
+}
+
+static void
+case_c202_mmap(void)
+{
+	char *p, *q;
+	int fd, r;
+	size_t pg = (size_t)getpagesize();
+
+	errno = 0;
+	p = mmap(NULL, 0, PROT_READ, MAP_ANON | MAP_PRIVATE, -1, 0);
+	emit("c202.mmap.len0 failed=%d errno=%d", p == MAP_FAILED, errno);
+	p = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE,
+	    -1, 0);
+	emit("c202.mmap.anon ok=%d", p != MAP_FAILED);
+	if (p != MAP_FAILED) {
+		p[0] = 'A';
+		errno = 0;
+		r = mprotect(p, pg, PROT_NONE);
+		emit("c202.mmap.prot_none r=%d errno=%d", r, errno);
+		errno = 0;
+		r = mprotect(p, pg, PROT_READ | PROT_WRITE);
+		emit("c202.mmap.prot_rw r=%d errno=%d", r, errno);
+		p[0] = 'B';
+		errno = 0;
+		r = msync(p, pg, MS_ASYNC);
+		emit("c202.mmap.msync_async r=%d errno=%d", r, errno);
+		errno = 0;
+		r = msync(p, pg, MS_INVALIDATE);
+		emit("c202.mmap.msync_inval r=%d errno=%d", r, errno);
+		errno = 0;
+		r = madvise(p, pg, MADV_DONTNEED);
+		emit("c202.mmap.madv_dontneed r=%d errno=%d", r, errno);
+		errno = 0;
+		r = madvise(p, pg, MADV_FREE_REUSABLE);
+		emit("c202.mmap.madv_free_reuse r=%d errno=%d", r, errno);
+		errno = 0;
+		r = madvise(p, pg, 12345);
+		emit("c202.mmap.madv_bad r=%d errno=%d", r, errno);
+		errno = 0;
+		r = mprotect((char *)p + pg, pg, PROT_READ);
+		emit("c202.mmap.prot_unmapped r=%d errno=%d", r, errno);
+		errno = 0;
+		q = mmap(p, pg, PROT_READ | PROT_WRITE,
+		    MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0);
+		emit("c202.mmap.fixed same=%d errno=%d", q == p, errno);
+		if (q != MAP_FAILED) {
+			munmap(q, pg);
+		}
+	}
+	write_file("mf", "hello", 0644);
+	fd = open("mf", O_RDONLY);
+	errno = 0;
+	p = mmap(NULL, pg, PROT_READ, MAP_PRIVATE, fd, 1);
+	emit("c202.mmap.unaligned failed=%d errno=%d", p == MAP_FAILED, errno);
+	p = mmap(NULL, pg, PROT_READ, MAP_PRIVATE, fd, 0);
+	emit("c202.mmap.file failed=%d data0=%d", p == MAP_FAILED,
+	    p != MAP_FAILED && p[0] == 'h');
+	if (p != MAP_FAILED) {
+		errno = 0;
+		r = msync(p, pg, MS_SYNC);
+		emit("c202.mmap.msync_rdonly r=%d errno=%d", r, errno);
+		munmap(p, pg);
+	}
+	close(fd);
+	errno = 0;
+	r = munmap((void *)0x1000, pg);
+	emit("c202.mmap.munmap_unmapped r=%d errno=%d", r, errno);
+}
+
+static void
+case_c202_kq(void)
+{
+	int kq, p[2], r, lfd, afd, cfd;
+	struct kevent ev, out[4];
+	struct timespec ts;
+	struct sockaddr_in sin;
+	socklen_t sl;
+
+	kq = kqueue();
+	emit("c202.kq.create ge0=%d", kq >= 0);
+	EV_SET(&ev, 77, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_USECONDS,
+	    1000, NULL);
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	emit("c202.kq.timer_add r=%d", r);
+	ts.tv_sec = 2;
+	ts.tv_nsec = 0;
+	memset(out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c202.kq.timer_wait r=%d ident=%d", r,
+	    r > 0 ? (int)out[0].ident : -1);
+	memset(out, 0, sizeof(out));
+	ts.tv_sec = 0;
+	ts.tv_nsec = 0;
+	r = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c202.kq.timer_oneshot_gone r=%d", r);
+	EV_SET(&ev, 5, EVFILT_USER, EV_ADD, 0, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	EV_SET(&ev, 5, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	memset(out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c202.kq.user r=%d ident=%d", r,
+	    r > 0 ? (int)out[0].ident : -1);
+	EV_SET(&ev, 5, EVFILT_USER, EV_DELETE, 0, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	pipe(p);
+	EV_SET(&ev, p[1], EVFILT_WRITE, EV_ADD, 0, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	memset(out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c202.kq.write r=%d filt=%d", r, r > 0 ? (int)out[0].filter : 0);
+	EV_SET(&ev, p[1], EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	signal(SIGUSR1, SIG_IGN);
+	EV_SET(&ev, SIGUSR1, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	emit("c202.kq.signal_add r=%d", r);
+	kill(getpid(), SIGUSR1);
+	memset(out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c202.kq.signal r=%d filt=%d data_pos=%d", r,
+	    r > 0 ? (int)out[0].filter : 0,
+	    r > 0 ? (int)out[0].data > 0 : -1);
+	EV_SET(&ev, SIGUSR1, EVFILT_SIGNAL, EV_DELETE, 0, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	signal(SIGUSR1, SIG_DFL);
+	errno = 0;
+	EV_SET(&ev, 0, -12345, EV_ADD, 0, 0, NULL);
+	memset(out, 0, sizeof(out));
+	r = kevent(kq, &ev, 1, out, 1, &ts);
+	emit("c202.kq.badfilter r=%d errno=%d everr=%d", r, errno,
+	    r > 0 ? (out[0].flags & EV_ERROR) != 0 : -1);
+	memset(&sin, 0, sizeof(sin));
+	sin.sin_family = AF_INET;
+	sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	lfd = socket(AF_INET, SOCK_STREAM, 0);
+	bind(lfd, (struct sockaddr *)&sin, sizeof(sin));
+	listen(lfd, 1);
+	sl = sizeof(sin);
+	getsockname(lfd, (struct sockaddr *)&sin, &sl);
+	afd = socket(AF_INET, SOCK_STREAM, 0);
+	r = connect(afd, (struct sockaddr *)&sin, sl);
+	cfd = accept(lfd, NULL, NULL);
+	emit("c202.kq.tcp connect=%d accept=%d", r == 0, cfd >= 0);
+	if (cfd >= 0) {
+		EV_SET(&ev, cfd, EVFILT_EXCEPT, EV_ADD, NOTE_OOB, 0, NULL);
+		r = kevent(kq, &ev, 1, NULL, 0, NULL);
+		emit("c202.kq.except_add r=%d", r);
+		EV_SET(&ev, cfd, EVFILT_EXCEPT, EV_DELETE, 0, 0, NULL);
+		r = kevent(kq, &ev, 1, NULL, 0, NULL);
+		emit("c202.kq.except_del r=%d", r);
+		memset(out, 0, sizeof(out));
+		EV_SET(&ev, p[0], EVFILT_EXCEPT, EV_ADD, NOTE_OOB, 0, NULL);
+		r = kevent(kq, &ev, 1, out, 1, NULL);
+		emit("c202.kq.except_pipe r=%d everr=%d err=%d", r,
+		    r > 0 ? (out[0].flags & EV_ERROR) != 0 : -1,
+		    r > 0 ? (int)out[0].data : -1);
+		close(cfd);
+	}
+	close(afd);
+	close(lfd);
+	close(p[0]);
+	close(p[1]);
+	close(kq);
+}
+
+static void
+case_c202_sigalt(void)
+{
+	stack_t ss, cur;
+	struct sigaction sa;
+	sigset_t set;
+	char *st;
+	int r;
+
+	memset(&ss, 0, sizeof(ss));
+	ss.ss_size = SIGSTKSZ;
+	st = malloc(ss.ss_size);
+	ss.ss_sp = st;
+	ss.ss_flags = 0;
+	errno = 0;
+	r = sigaltstack(&ss, NULL);
+	emit("c202.sigalt.set r=%d errno=%d", r, errno);
+	memset(&cur, 0, sizeof(cur));
+	r = sigaltstack(NULL, &cur);
+	emit("c202.sigalt.get r=%d flags=%d size_eq=%d", r,
+	    (int)cur.ss_flags, cur.ss_size == ss.ss_size);
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = c202_alt_handler;
+	sa.sa_flags = SA_ONSTACK;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGUSR1, &sa, NULL);
+	g_c202_alt_onstack = -1;
+	kill(getpid(), SIGUSR1);
+	emit("c202.sigalt.onstack v=%d", (int)g_c202_alt_onstack);
+	errno = 0;
+	ss.ss_flags = SS_DISABLE;
+	r = sigaltstack(&ss, NULL);
+	emit("c202.sigalt.disable r=%d errno=%d", r, errno);
+	ss.ss_size = 0;
+	errno = 0;
+	r = sigaltstack(&ss, NULL);
+	emit("c202.sigalt.disable_bad r=%d errno=%d", r, errno);
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = c202_noop_handler;
+	sa.sa_flags = 0;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGALRM, &sa, NULL);
+	alarm(1);
+	sigemptyset(&set);
+	errno = 0;
+	r = sigsuspend(&set);
+	emit("c202.sigalt.sigsuspend r=%d errno=%d", r, errno);
+	alarm(0);
+	{
+		ucontext_t uc;
+
+		memset(&uc, 0, sizeof(uc));
+		errno = 0;
+		r = getcontext(&uc);
+		emit("c202.sigalt.getcontext r=%d errno=%d sp_pos=%d", r,
+		    errno, uc.uc_mcontext->__ss.__sp != 0);
+	}
+	free(st);
+}
+
+static void
+case_c202_wait(void)
+{
+	pid_t pid;
+	int st, r;
+	struct rusage ru;
+
+	memset(&ru, 0, sizeof(ru));
+	errno = 0;
+	r = (int)wait4(-1, &st, WNOHANG, &ru);
+	emit("c202.wait.nohang r=%d errno=%d", r, errno);
+	pid = fork();
+	if (pid == 0) {
+		_exit(7);
+	}
+	st = 0;
+	memset(&ru, 0, sizeof(ru));
+	r = (int)wait4(pid, &st, 0, &ru);
+	emit("c202.wait.child same=%d exited=%d status=%d", r == pid,
+	    WIFEXITED(st), WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+	emit("c202.wait.rusage maxrss_pos=%d utime_ok=%d", ru.ru_maxrss > 0,
+	    ru.ru_utime.tv_sec >= 0 && ru.ru_utime.tv_usec >= 0);
+	errno = 0;
+	r = (int)wait4(pid, &st, 0, NULL);
+	emit("c202.wait.echild r=%d errno=%d", r, errno);
+	pid = fork();
+	if (pid == 0) {
+		pause();
+		_exit(0);
+	}
+	kill(pid, SIGSTOP);
+	st = 0;
+	r = (int)wait4(pid, &st, WUNTRACED, NULL);
+	emit("c202.wait.stopped same=%d stopped=%d sig=%d", r == pid,
+	    WIFSTOPPED(st), WIFSTOPPED(st) ? WSTOPSIG(st) : -1);
+	kill(pid, SIGKILL);
+	st = 0;
+	r = (int)wait4(pid, &st, 0, NULL);
+	emit("c202.wait.killed same=%d signaled=%d sig=%d", r == pid,
+	    WIFSIGNALED(st), WIFSIGNALED(st) ? WTERMSIG(st) : -1);
+	pid = fork();
+	if (pid == 0) {
+		_exit(3);
+	}
+	{
+		siginfo_t si;
+
+		memset(&si, 0, sizeof(si));
+		errno = 0;
+		r = waitid(P_PID, (id_t)pid, &si, WEXITED | WNOWAIT);
+		emit("c202.wait.waitid_nowait r=%d errno=%d code=%d status=%d",
+		    r, errno, si.si_code, si.si_status);
+		memset(&si, 0, sizeof(si));
+		r = waitid(P_PID, (id_t)pid, &si, WEXITED);
+		emit("c202.wait.waitid r=%d code=%d status=%d", r,
+		    si.si_code, si.si_status);
+	}
+}
+
+static void
+case_c202_rlimits(void)
+{
+	struct rlimit rl, old;
+	rlim_t want;
+	int r;
+
+	errno = 0;
+	r = getrlimit(RLIMIT_NOFILE, &rl);
+	emit("c202.rlim.nofile r=%d cur_le_max=%d cur_pos=%d", r,
+	    rl.rlim_cur <= rl.rlim_max, rl.rlim_cur > 2);
+	errno = 0;
+	r = getrlimit((int)12345, &rl);
+	emit("c202.rlim.bad r=%d errno=%d", r, errno);
+	getrlimit(RLIMIT_CORE, &old);
+	rl = old;
+	rl.rlim_cur = 0;
+	errno = 0;
+	r = setrlimit(RLIMIT_CORE, &rl);
+	emit("c202.rlim.core0 r=%d errno=%d", r, errno);
+	rl.rlim_cur = old.rlim_cur;
+	setrlimit(RLIMIT_CORE, &rl);
+	getrlimit(RLIMIT_NOFILE, &old);
+	rl = old;
+	want = old.rlim_cur < 256 ? old.rlim_cur : 256;
+	rl.rlim_cur = want;
+	errno = 0;
+	r = setrlimit(RLIMIT_NOFILE, &rl);
+	emit("c202.rlim.nofile_lower r=%d errno=%d", r, errno);
+	rl.rlim_cur = old.rlim_cur;
+	setrlimit(RLIMIT_NOFILE, &rl);
+	getrlimit(RLIMIT_NOFILE, &rl);
+	rl.rlim_cur = rl.rlim_max == RLIM_INFINITY ? RLIM_INFINITY :
+	    rl.rlim_max + 1;
+	if (rl.rlim_cur != RLIM_INFINITY) {
+		errno = 0;
+		r = setrlimit(RLIMIT_NOFILE, &rl);
+		emit("c202.rlim.soft_gt_hard r=%d errno=%d", r, errno);
+	}
+	getrlimit(RLIMIT_STACK, &rl);
+	emit("c202.rlim.stack cur_pos=%d max_inf=%d", rl.rlim_cur > 0,
+	    rl.rlim_max == RLIM_INFINITY);
+	getrlimit(RLIMIT_AS, &rl);
+	emit("c202.rlim.as inf=%d", rl.rlim_cur == RLIM_INFINITY);
+}
+
+static void
+case_c202_rusage(void)
+{
+	struct rusage ru;
+	pid_t pid;
+	int r;
+	volatile int i;
+
+	memset(&ru, 0, sizeof(ru));
+	errno = 0;
+	r = getrusage(RUSAGE_SELF, &ru);
+	emit("c202.rusage.self r=%d maxrss_pos=%d utime_ok=%d", r,
+	    ru.ru_maxrss > 0,
+	    ru.ru_utime.tv_sec >= 0 && ru.ru_utime.tv_usec >= 0 &&
+	    ru.ru_utime.tv_usec < 1000000);
+	memset(&ru, 0, sizeof(ru));
+#ifdef RUSAGE_THREAD
+	errno = 0;
+	r = getrusage(RUSAGE_THREAD, &ru);
+	emit("c202.rusage.thread r=%d errno=%d usec_ok=%d", r, errno,
+	    ru.ru_utime.tv_usec >= 0 && ru.ru_utime.tv_usec < 1000000);
+#else
+	emit("c202.rusage.thread missing");
+#endif
+	for (i = 0; i < 100000; i++) {
+	}
+	pid = fork();
+	if (pid == 0) {
+		for (i = 0; i < 1000000; i++) {
+		}
+		_exit(0);
+	}
+	waitpid(pid, NULL, 0);
+	memset(&ru, 0, sizeof(ru));
+	r = getrusage(RUSAGE_CHILDREN, &ru);
+	emit("c202.rusage.children r=%d utime_ok=%d", r,
+	    ru.ru_utime.tv_usec >= 0 && ru.ru_utime.tv_usec < 1000000);
+	errno = 0;
+	r = getrusage((int)99, &ru);
+	emit("c202.rusage.bad r=%d errno=%d", r, errno);
+}
+
+static void
+case_c202_ofd(void)
+{
+	struct flock fl;
+	int fd1, fd2, fd3, r;
+
+	case_dir("c202ofd");
+	write_file("lock", "x", 0644);
+	fd1 = open("lock", O_RDWR);
+	fd2 = open("lock", O_RDWR);
+	fd3 = dup(fd1);
+	memset(&fl, 0, sizeof(fl));
+	fl.l_type = F_WRLCK;
+	fl.l_whence = SEEK_SET;
+	errno = 0;
+	r = fcntl(fd1, F_OFD_SETLK, &fl);
+	emit("c202.ofd.setlk r=%d errno=%d", r, errno);
+	memset(&fl, 0, sizeof(fl));
+	fl.l_type = F_WRLCK;
+	fl.l_whence = SEEK_SET;
+	errno = 0;
+	r = fcntl(fd2, F_OFD_GETLK, &fl);
+	emit("c202.ofd.getlk_conflict r=%d type=%d errno=%d", r,
+	    (int)fl.l_type, errno);
+	memset(&fl, 0, sizeof(fl));
+	fl.l_type = F_WRLCK;
+	fl.l_whence = SEEK_SET;
+	errno = 0;
+	r = fcntl(fd2, F_OFD_SETLK, &fl);
+	emit("c202.ofd.setlk_conflict r=%d errno=%d", r, errno);
+	memset(&fl, 0, sizeof(fl));
+	fl.l_type = F_RDLCK;
+	fl.l_whence = SEEK_SET;
+	errno = 0;
+	r = fcntl(fd3, F_OFD_SETLK, &fl);
+	emit("c202.ofd.setlk_dup r=%d errno=%d", r, errno);
+	memset(&fl, 0, sizeof(fl));
+	fl.l_type = F_UNLCK;
+	fl.l_whence = SEEK_SET;
+	errno = 0;
+	r = fcntl(fd2, F_OFD_SETLK, &fl);
+	emit("c202.ofd.unlock_other r=%d errno=%d", r, errno);
+	memset(&fl, 0, sizeof(fl));
+	fl.l_type = F_UNLCK;
+	fl.l_whence = SEEK_SET;
+	r = fcntl(fd1, F_OFD_SETLK, &fl);
+	emit("c202.ofd.unlock r=%d", r);
+	r = fcntl(fd1, F_SETNOSIGPIPE, 1);
+	emit("c202.ofd.setnosigpipe r=%d get=%d", r,
+	    fcntl(fd1, F_GETNOSIGPIPE));
+	emit("c202.ofd.getown=%d", fcntl(fd1, F_GETOWN));
+	close(fd1);
+	close(fd2);
+	close(fd3);
+}
+
+static void
+case_c202_sockmsg(void)
+{
+	int sv[2], fd, got = -1, r;
+	char b[16], cbuf[CMSG_SPACE(sizeof(int))];
+	struct iovec iov;
+	struct msghdr mh;
+	struct cmsghdr *cm;
+	struct stat sb;
+	char path[PATH_MAX];
+
+	case_dir("c202sock");
+	write_file("s", "z", 0644);
+	fd = open("s", O_RDONLY);
+	socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+	memset(cbuf, 0, sizeof(cbuf));
+	memset(&mh, 0, sizeof(mh));
+	iov.iov_base = (void *)"A";
+	iov.iov_len = 1;
+	mh.msg_iov = &iov;
+	mh.msg_iovlen = 1;
+	mh.msg_control = cbuf;
+	mh.msg_controllen = sizeof(cbuf);
+	cm = CMSG_FIRSTHDR(&mh);
+	cm->cmsg_level = SOL_SOCKET;
+	cm->cmsg_type = SCM_RIGHTS;
+	cm->cmsg_len = CMSG_LEN(sizeof(int));
+	memcpy(CMSG_DATA(cm), &fd, sizeof(fd));
+	r = (int)sendmsg(sv[0], &mh, 0);
+	emit("c202.sockmsg.send_fd r=%d", r);
+	memset(b, 0, sizeof(b));
+	memset(cbuf, 0, sizeof(cbuf));
+	memset(&mh, 0, sizeof(mh));
+	iov.iov_base = b;
+	iov.iov_len = sizeof(b);
+	mh.msg_iov = &iov;
+	mh.msg_iovlen = 1;
+	mh.msg_control = cbuf;
+	mh.msg_controllen = 4;
+	r = (int)recvmsg(sv[1], &mh, 0);
+	emit("c202.sockmsg.recv_ctrunc r=%d ctrunc=%d data=%c", r,
+	    (mh.msg_flags & MSG_CTRUNC) != 0, b[0]);
+	memset(cbuf, 0, sizeof(cbuf));
+	memset(&mh, 0, sizeof(mh));
+	iov.iov_base = b;
+	iov.iov_len = sizeof(b);
+	mh.msg_iov = &iov;
+	mh.msg_iovlen = 1;
+	mh.msg_control = cbuf;
+	mh.msg_controllen = sizeof(cbuf);
+	r = (int)recvmsg(sv[1], &mh, 0);
+	cm = CMSG_FIRSTHDR(&mh);
+	if (cm != NULL && cm->cmsg_len >= CMSG_LEN(sizeof(int))) {
+		memcpy(&got, CMSG_DATA(cm), sizeof(got));
+	}
+	memset(&sb, 0, sizeof(sb));
+	emit("c202.sockmsg.recv_fd r=%d got=%d isreg=%d", r, got >= 0,
+	    got >= 0 && fstat(got, &sb) == 0 && S_ISREG(sb.st_mode));
+	if (got >= 0) {
+		close(got);
+	}
+	write(sv[0], "hello", 5);
+	memset(b, 0, sizeof(b));
+	r = (int)recv(sv[1], b, 2, MSG_PEEK);
+	emit("c202.sockmsg.peek r=%d data=%.2s", r, b);
+	r = (int)recv(sv[1], b, 2, 0);
+	emit("c202.sockmsg.after_peek r=%d data=%.2s", r, b);
+	errno = 0;
+	r = (int)recv(sv[1], b, 1, MSG_DONTWAIT);
+	emit("c202.sockmsg.dontwait r=%d errno=%d", r, errno);
+	close(sv[1]);
+	errno = 0;
+	r = (int)send(sv[0], "x", 1, MSG_NOSIGNAL);
+	emit("c202.sockmsg.epipe r=%d errno=%d", r, errno);
+	close(sv[0]);
+	close(fd);
+	(void)path;
+}
+
+static void
+case_c202_machmsg(void)
+{
+	mach_port_t p, set;
+	mach_msg_return_t mr;
+	mach_msg_header_t *hdr;
+	char buf[sizeof(mach_msg_header_t) + 16];
+	kern_return_t kr;
+	mach_msg_timeout_t to = 200;
+
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
+	    &p);
+	emit("c202.mach.alloc kr=%d", kr);
+	if (kr != KERN_SUCCESS) {
+		return;
+	}
+	hdr = (mach_msg_header_t *)buf;
+	memset(buf, 0, sizeof(buf));
+	hdr->msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, 0);
+	hdr->msgh_remote_port = p;
+	hdr->msgh_local_port = MACH_PORT_NULL;
+	hdr->msgh_size = sizeof(mach_msg_header_t);
+	mr = mach_msg(hdr, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+	    sizeof(mach_msg_header_t), 0, MACH_PORT_NULL, to,
+	    MACH_PORT_NULL);
+	emit("c202.mach.send mr=%d", mr);
+	memset(buf, 0, sizeof(buf));
+	mr = mach_msg((mach_msg_header_t *)buf,
+	    MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(mach_msg_header_t), p,
+	    to, MACH_PORT_NULL);
+	emit("c202.mach.recv mr=%d", mr);
+	hdr = (mach_msg_header_t *)buf;
+	memset(buf, 0, sizeof(buf));
+	hdr->msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, 0);
+	hdr->msgh_remote_port = p;
+	hdr->msgh_size = sizeof(mach_msg_header_t);
+	mr = mach_msg(hdr, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+	    sizeof(mach_msg_header_t), 0, MACH_PORT_NULL, to,
+	    MACH_PORT_NULL);
+	memset(buf, 0, sizeof(buf));
+	mr = mach_msg((mach_msg_header_t *)buf,
+	    MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_TIMEOUT, 0,
+	    sizeof(mach_msg_header_t) - 1, p, to, MACH_PORT_NULL);
+	emit("c202.mach.too_large mr=%d", mr);
+	mach_msg((mach_msg_header_t *)buf, MACH_RCV_MSG, 0, sizeof(buf), p,
+	    to, MACH_PORT_NULL);
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_PORT_SET,
+	    &set);
+	emit("c202.mach.portset_alloc kr=%d", kr);
+	kr = mach_port_insert_member(mach_task_self(), p, set);
+	emit("c202.mach.portset_insert kr=%d", kr);
+	kr = mach_port_extract_member(mach_task_self(), p, set);
+	emit("c202.mach.portset_extract kr=%d", kr);
+	kr = mach_port_mod_refs(mach_task_self(), p, MACH_PORT_RIGHT_RECEIVE,
+	    -1);
+	emit("c202.mach.dealloc kr=%d", kr);
+}
+
+static void
+case_c202_spawnattr(void)
+{
+	posix_spawnattr_t attr;
+	posix_spawn_file_actions_t fa;
+	pid_t pid;
+	int st, r, fd;
+	sigset_t mask;
+	char exe[PATH_MAX];
+	uint32_t sz = sizeof(exe);
+	char *cargv[] = { exe, "--child-maskcheck", NULL };
+
+	_NSGetExecutablePath(exe, &sz);
+	r = posix_spawnattr_init(&attr);
+	sigemptyset(&mask);
+	sigaddset(&mask, SIGUSR1);
+	posix_spawnattr_setsigmask(&attr, &mask);
+	posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK);
+	fd = open("spawnmask.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_adddup2(&fa, fd, 1);
+	posix_spawn_file_actions_addclose(&fa, fd);
+	st = 0;
+	r = posix_spawn(&pid, exe, &fa, &attr, cargv, environ);
+	close(fd);
+	waitpid(pid, &st, 0);
+	emit("c202.spawn.mask spawn=%d exited=%d", r,
+	    WIFEXITED(st) && WEXITSTATUS(st) == 0);
+	emit("c202.spawn.mask_out blk1=%d", file_eq("spawnmask.txt",
+	    "blk1=1 blk2=0 ign1=0 dfl1=1 dfl2=1 pgrp_self=1\n"));
+	posix_spawn_file_actions_destroy(&fa);
+	posix_spawnattr_destroy(&attr);
+
+	r = posix_spawnattr_init(&attr);
+	posix_spawnattr_setsigdefault(&attr, &mask);
+	posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF);
+	fd = open("spawndef.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_adddup2(&fa, fd, 1);
+	posix_spawn_file_actions_addclose(&fa, fd);
+	st = 0;
+	r = posix_spawn(&pid, exe, &fa, &attr, cargv, environ);
+	close(fd);
+	waitpid(pid, &st, 0);
+	emit("c202.spawn.def spawn=%d exited=%d", r,
+	    WIFEXITED(st) && WEXITSTATUS(st) == 0);
+	emit("c202.spawn.def_out blk1=%d", file_eq("spawndef.txt",
+	    "blk1=0 blk2=0 ign1=0 dfl1=1 dfl2=1 pgrp_self=1\n"));
+	posix_spawn_file_actions_destroy(&fa);
+	posix_spawnattr_destroy(&attr);
+
+	{
+		char *sargv[] = { "/bin/sh", "-c", "echo hi", NULL };
+
+		posix_spawn_file_actions_init(&fa);
+		posix_spawn_file_actions_addopen(&fa, 9, "spawnopen.txt",
+		    O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		posix_spawn_file_actions_adddup2(&fa, 9, 1);
+		posix_spawn_file_actions_addclose(&fa, 9);
+		st = 0;
+		r = posix_spawn(&pid, "/bin/sh", &fa, NULL, sargv, environ);
+		waitpid(pid, &st, 0);
+		emit("c202.spawn.open spawn=%d exited=%d out=%d", r,
+		    WIFEXITED(st) && WEXITSTATUS(st) == 0,
+		    file_eq("spawnopen.txt", "hi\n"));
+		posix_spawn_file_actions_destroy(&fa);
+	}
+}
+
+static void
+case_c202_sem(void)
+{
+	sem_t s;
+	sem_t *ns;
+	pid_t pid;
+	int v, r, st;
+
+	v = -999;
+	r = sem_init(&s, 0, 2);
+	emit("c202.sem.init r=%d errno=%d", r, errno);
+	sem_getvalue(&s, &v);
+	emit("c202.sem.init_value v=%d", v);
+	r = sem_trywait(&s);
+	sem_getvalue(&s, &v);
+	emit("c202.sem.trywait r=%d v=%d", r, v);
+	r = sem_wait(&s);
+	sem_getvalue(&s, &v);
+	emit("c202.sem.wait r=%d v=%d", r, v);
+	errno = 0;
+	r = sem_trywait(&s);
+	emit("c202.sem.trywait_empty r=%d errno=%d", r, errno);
+	r = sem_post(&s);
+	emit("c202.sem.post r=%d", r);
+	r = sem_destroy(&s);
+	emit("c202.sem.destroy r=%d", r);
+	errno = 0;
+	r = sem_post(&s);
+	emit("c202.sem.post_destroy r=%d errno=%d", r, errno);
+
+	sem_init(&s, 0, 0);
+	pid = fork();
+	if (pid == 0) {
+		sem_wait(&s);
+		_exit(0);
+	}
+	sem_post(&s);
+	st = 0;
+	r = (int)waitpid(pid, &st, 0);
+	emit("c202.sem.crossproc same=%d exited=%d", r == pid,
+	    WIFEXITED(st) && WEXITSTATUS(st) == 0);
+	sem_destroy(&s);
+
+	sem_unlink("/c202sem");
+	errno = 0;
+	ns = sem_open("/c202sem", O_CREAT | O_EXCL, 0644, 1);
+	emit("c202.sem.named open=%d errno=%d", ns != SEM_FAILED, errno);
+	if (ns != SEM_FAILED) {
+		sem_getvalue(ns, &v);
+		emit("c202.sem.named_value v=%d", v);
+		sem_close(ns);
+	}
+	sem_unlink("/c202sem");
+}
+
+static void
+case_c202_clock(void)
+{
+	struct timespec ts, ts2, res, rem;
+	struct timeval tv;
+	struct sigaction sa;
+	int r;
+
+	errno = 0;
+	r = clock_getres(CLOCK_MONOTONIC, &res);
+	emit("c202.clock.getres r=%d pos=%d errno=%d", r,
+	    res.tv_sec >= 0 && res.tv_nsec > 0, errno);
+	errno = 0;
+	r = clock_gettime((clockid_t)12345, &ts);
+	emit("c202.clock.bad r=%d errno=%d", r, errno);
+	r = clock_gettime(CLOCK_REALTIME, &ts);
+	gettimeofday(&tv, NULL);
+	emit("c202.clock.realtime r=%d close=%d", r,
+	    ts.tv_sec - tv.tv_sec <= 2 && tv.tv_sec - ts.tv_sec <= 2);
+	r = clock_gettime(CLOCK_MONOTONIC, &ts);
+	clock_gettime(CLOCK_MONOTONIC, &ts2);
+	emit("c202.clock.mono_monotonic=%d",
+	    (ts2.tv_sec > ts.tv_sec) ||
+	    (ts2.tv_sec == ts.tv_sec && ts2.tv_nsec >= ts.tv_nsec));
+	emit("c202.clock.mono_nonneg=%d", ts.tv_sec >= 0);
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = c202_noop_handler;
+	sa.sa_flags = 0;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGALRM, &sa, NULL);
+	alarm(1);
+	ts.tv_sec = 5;
+	ts.tv_nsec = 0;
+	memset(&rem, 0, sizeof(rem));
+	errno = 0;
+	r = nanosleep(&ts, &rem);
+	emit("c202.clock.nanosleep_eintr r=%d errno=%d rem_pos=%d", r, errno,
+	    rem.tv_sec > 0 || rem.tv_nsec > 0);
+	alarm(0);
+	ts.tv_sec = 0;
+	ts.tv_nsec = 1000000000;
+	errno = 0;
+	r = nanosleep(&ts, NULL);
+	emit("c202.clock.nanosleep_bad r=%d errno=%d", r, errno);
+}
+
+static void
+case_c202_procinfo3(void)
+{
+	int (*pi)(int, int, uint64_t, void *, int);
+	struct proc_taskinfo ti;
+	struct proc_vnodepathinfo vi;
+	struct proc_workqueueinfo wq;
+	char buf[4096];
+	int n;
+
+	pi = (int (*)(int, int, uint64_t, void *, int))sym("proc_pidinfo");
+	if (pi == NULL) {
+		emit("c202.procinfo.missing");
+		return;
+	}
+	memset(&ti, 0, sizeof(ti));
+	n = pi(getpid(), PROC_PIDTASKINFO, 0, &ti, sizeof(ti));
+	emit("c202.procinfo.taskinfo n_eq=%d rss_pos=%d",
+	    n == (int)sizeof(ti), ti.pti_resident_size > 0);
+	memset(&vi, 0, sizeof(vi));
+	n = pi(getpid(), PROC_PIDVNODEPATHINFO, 0, &vi, sizeof(vi));
+	emit("c202.procinfo.vnode n_eq=%d cwd_abs=%d",
+	    n == (int)sizeof(vi), vi.pvi_cdir.vip_path[0] == '/');
+	n = pi(getpid(), PROC_PIDLISTFDS, 0, buf, sizeof(buf));
+	emit("c202.procinfo.listfds n_pos=%d mod=%d", n > 0,
+	    n > 0 ? n % (int)sizeof(struct proc_fdinfo) : -1);
+	n = pi(getpid(), PROC_PIDLISTTHREADS, 0, buf, sizeof(buf));
+	emit("c202.procinfo.listthreads n_pos=%d mod=%d", n > 0,
+	    n > 0 ? n % (int)sizeof(uint64_t) : -1);
+	memset(&wq, 0, sizeof(wq));
+	n = pi(getpid(), PROC_PIDWORKQUEUEINFO, 0, &wq, sizeof(wq));
+	emit("c202.procinfo.wq n_eq=%d", n == (int)sizeof(wq));
+	errno = 0;
+	n = pi(getpid(), 0x7fffff00, 0, buf, sizeof(buf));
+	emit("c202.procinfo.bad n=%d errno=%d", n, errno);
+}
+
+/* C206 new groups: fd sync/truncate/seek/flock, open-flag corners,
+ * mach_vm_*, SA_SIGINFO/ucontext, proc_info trunc/flavors, renamex_np/
+ * exchangedata edges, EVFILT_VNODE notes, dirent, mlock/mincore,
+ * pthread edges, posix_spawn inherit. */
+
+static volatile sig_atomic_t g_c206_siginfo_code = -999;
+static volatile sig_atomic_t g_c206_siginfo_signo = -999;
+static volatile sig_atomic_t g_c206_sig_is_self = -1;
+static volatile sig_atomic_t g_c206_ctx_flag = 0;
+static ucontext_t g_c206_ctx_main, g_c206_ctx_work;
+static char g_c206_ctx_stack[16384];
+
+static void
+c206_siginfo_handler(int sig, siginfo_t *si, void *uc)
+{
+	(void)uc;
+	g_c206_siginfo_signo = sig;
+	g_c206_siginfo_code = si != NULL ? si->si_code : -998;
+	g_c206_sig_is_self = (si != NULL && si->si_pid == getpid());
+}
+
+static void
+c206_ctx_func(void)
+{
+	g_c206_ctx_flag = 1;
+}
+
+static void *
+c206_pthread_ret42(void *arg)
+{
+	(void)arg;
+	return (void *)42;
+}
+
+static void
+case_c206_fd_sync(void)
+{
+	int fd, fd2, r;
+	struct stat st;
+	char c;
+
+	case_dir("c206fd");
+	if (write_file("f", "0123456789", 0644) != 0) {
+		emit("c206.fd.create errno=%d", errno);
+		return;
+	}
+	fd = open("f", O_RDWR);
+	emit("c206.fd.fsync r=%d", fsync(fd));
+	errno = 0;
+	r = lseek(fd, 0, SEEK_END);
+	emit("c206.fd.seek_end r=%lld", (long long)r);
+	errno = 0;
+	r = (int)lseek(fd, -100, SEEK_CUR);
+	emit("c206.fd.seek_before0 r=%d errno=%d", r, errno);
+	errno = 0;
+	r = (int)lseek(fd, -1, SEEK_SET);
+	emit("c206.fd.seek_neg r=%d errno=%d", r, errno);
+	r = ftruncate(fd, 6);
+	stat("f", &st);
+	emit("c206.fd.trunc_shrink r=%d size=%lld", r, (long long)st.st_size);
+	r = ftruncate(fd, 9);
+	stat("f", &st);
+	c = '?';
+	if (pread(fd, &c, 1, 7) == 1) {
+		/* grown byte must read zero */
+	}
+	emit("c206.fd.trunc_grow r=%d size=%lld zero=%d", r,
+	    (long long)st.st_size, c == '\0');
+	errno = 0;
+	r = ftruncate(fd, -1);
+	emit("c206.fd.trunc_neg r=%d errno=%d", r, errno);
+	fd2 = open("f", O_RDONLY);
+	errno = 0;
+	r = ftruncate(fd2, 3);
+	emit("c206.fd.trunc_rdonly r=%d errno=%d", r, errno);
+	close(fd2);
+	emit("c206.fd.fsync_bad r=%d", fsync(-1));
+	r = flock(fd, LOCK_EX | LOCK_NB);
+	emit("c206.fd.flock_ex r=%d", r);
+	fd2 = open("f", O_RDWR);
+	errno = 0;
+	r = flock(fd2, LOCK_EX | LOCK_NB);
+	emit("c206.fd.flock_conflict r=%d errno=%d", r, errno);
+	r = flock(fd2, LOCK_SH | LOCK_NB);
+	emit("c206.fd.flock_sh_conflict r=%d errno=%d", r, errno);
+	flock(fd, LOCK_UN);
+	r = flock(fd2, LOCK_EX | LOCK_NB);
+	emit("c206.fd.flock_after_unlock r=%d", r);
+	flock(fd2, LOCK_UN);
+	close(fd2);
+	errno = 0;
+	r = flock(-1, LOCK_EX);
+	emit("c206.fd.flock_badfd r=%d errno=%d", r, errno);
+	close(fd);
+	fd = open(".", O_RDONLY);
+	emit("c206.fd.fsync_dir r=%d errno=%d", fsync(fd), errno);
+	close(fd);
+}
+
+static void
+case_c206_open2(void)
+{
+	int fd, r;
+	char buf[64];
+	struct stat st;
+	ssize_t n;
+
+	case_dir("c206open");
+	write_file("tgt", "DATA", 0644);
+	symlink("tgt", "lnk");
+	fd = open("lnk", O_SYMLINK | O_RDONLY);
+	if (fd >= 0) {
+		memset(buf, 0, sizeof(buf));
+		n = read(fd, buf, sizeof(buf) - 1);
+		emit("c206.open.symlink_read n=%lld eq=%d", (long long)n,
+		    strcmp(buf, "tgt") == 0);
+		close(fd);
+	} else {
+		emit("c206.open.symlink_read errno=%d", errno);
+	}
+	errno = 0;
+	fd = open("lnk", O_NOFOLLOW | O_RDONLY);
+	emit("c206.open.nofollow_link fd_ge0=%d errno=%d", fd >= 0, errno);
+	if (fd >= 0) {
+		close(fd);
+	}
+	errno = 0;
+	fd = open("lnk", O_EVTONLY);
+	emit("c206.open.evtonly_link fd_ge0=%d errno=%d", fd >= 0, errno);
+	if (fd >= 0) {
+		memset(buf, 0, sizeof(buf));
+		errno = 0;
+		n = read(fd, buf, 4);
+		emit("c206.open.evtonly_read n=%lld errno=%d", (long long)n, errno);
+		close(fd);
+	}
+	fd = open("tgt", O_EVTONLY);
+	if (fd >= 0) {
+		errno = 0;
+		r = (int)write(fd, "x", 1);
+		emit("c206.open.evtonly_write r=%d errno=%d", r, errno);
+		close(fd);
+	} else {
+		emit("c206.open.evtonly_file errno=%d", errno);
+	}
+	errno = 0;
+	fd = open(".", O_RDWR);
+	emit("c206.open.dir_rdwr fd_ge0=%d errno=%d", fd >= 0, errno);
+	if (fd >= 0) {
+		close(fd);
+	}
+	fd = open("app", O_CREAT | O_RDWR | O_APPEND, 0600);
+	if (fd >= 0) {
+		fstat(fd, &st);
+		emit("c206.open.create_mode m=%o", (unsigned)(st.st_mode & 0777));
+		write(fd, "AB", 2);
+		lseek(fd, 0, SEEK_SET);
+		write(fd, "C", 1);
+		close(fd);
+		emit("c206.open.append_data eq=%d", file_eq("app", "ABC"));
+	} else {
+		emit("c206.open.create errno=%d", errno);
+	}
+	fd = openat(AT_FDCWD, "missing_xyz", O_RDONLY);
+	emit("c206.open.openat_missing fd=%d errno=%d", fd, errno);
+}
+
+static void
+case_c206_machvm(void)
+{
+	mach_vm_address_t addr = 0;
+	mach_vm_size_t sz = 0;
+	vm_offset_t data = 0;
+	vm_size_t dsz = 0;
+	kern_return_t kr;
+
+	kr = mach_vm_allocate(mach_task_self(), &addr, 8192, VM_FLAGS_ANYWHERE);
+	emit("c206.mvm.alloc kr0=%d aligned=%d nz=%d", kr == KERN_SUCCESS,
+	    addr % 4096 == 0, addr != 0);
+	if (kr != KERN_SUCCESS) {
+		return;
+	}
+	kr = mach_vm_write(mach_task_self(), addr, (vm_offset_t)"ABCD", 4);
+	emit("c206.mvm.write kr0=%d", kr == KERN_SUCCESS);
+	{
+		char rbuf[16];
+		mach_vm_address_t dst = (mach_vm_address_t)rbuf;
+		mach_vm_size_t osz = 0;
+
+		memset(rbuf, 0, sizeof(rbuf));
+		kr = mach_vm_read_overwrite(mach_task_self(), addr, 4, dst, &osz);
+		emit("c206.mvm.read_over kr0=%d sz=%llu eq=%d",
+		    kr == KERN_SUCCESS, (unsigned long long)osz,
+		    kr == KERN_SUCCESS && osz == 4 &&
+		    memcmp(rbuf, "ABCD", 4) == 0);
+	}
+	kr = mach_vm_protect(mach_task_self(), addr, 8192, FALSE,
+	    VM_PROT_READ);
+	emit("c206.mvm.protect_ro kr0=%d", kr == KERN_SUCCESS);
+	kr = mach_vm_write(mach_task_self(), addr, (vm_offset_t)"Z", 1);
+	emit("c206.mvm.write_ro kr0=%d kr=%d", kr == KERN_SUCCESS, (int)kr);
+	kr = mach_vm_protect(mach_task_self(), addr, 8192, FALSE,
+	    VM_PROT_READ | VM_PROT_WRITE);
+	emit("c206.mvm.protect_rw kr0=%d", kr == KERN_SUCCESS);
+	{
+		mach_msg_type_number_t dcnt = 0;
+
+		kr = mach_vm_read(mach_task_self(), 0, 4096, &data, &dcnt);
+		dsz = dcnt;
+	}
+	emit("c206.mvm.read_unmapped kr0=%d", kr == KERN_SUCCESS);
+	if (data != 0) {
+		vm_deallocate(mach_task_self(), data, dsz);
+	}
+	(void)sz;
+	kr = mach_vm_deallocate(mach_task_self(), addr, 8192);
+	emit("c206.mvm.dealloc kr0=%d", kr == KERN_SUCCESS);
+	kr = mach_vm_deallocate(mach_task_self(), addr, 8192);
+	emit("c206.mvm.dealloc_twice kr0=%d", kr == KERN_SUCCESS);
+}
+
+static void
+case_c206_signal2(void)
+{
+	struct sigaction sa, old;
+	sigset_t set, pend;
+	stack_t ss;
+	int r;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_sigaction = c206_siginfo_handler;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = SA_SIGINFO;
+	r = sigaction(SIGUSR1, &sa, &old);
+	emit("c206.sig.siginfo_install r=%d", r);
+	g_c206_siginfo_code = -999;
+	g_c206_siginfo_signo = -999;
+	g_c206_sig_is_self = -1;
+	kill(getpid(), SIGUSR1);
+	emit("c206.sig.siginfo signo_eq=%d code=%d self=%d",
+	    g_c206_siginfo_signo == SIGUSR1,
+	    (int)g_c206_siginfo_code, (int)g_c206_sig_is_self);
+	sigaction(SIGUSR1, &old, NULL);
+	memset(&ss, 0, sizeof(ss));
+	ss.ss_sp = g_c206_ctx_stack;
+	ss.ss_size = 1;
+	errno = 0;
+	r = sigaltstack(&ss, NULL);
+	emit("c206.sig.altstack_tiny r=%d errno=%d", r, errno);
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR2);
+	sigprocmask(SIG_BLOCK, &set, NULL);
+	kill(getpid(), SIGUSR2);
+	sigpending(&pend);
+	emit("c206.sig.pending_blocked p=%d", sigismember(&pend, SIGUSR2) == 1);
+	sigprocmask(SIG_UNBLOCK, &set, NULL);
+	r = getcontext(&g_c206_ctx_main);
+	emit("c206.sig.getcontext r=%d", r);
+	g_c206_ctx_flag = 0;
+	g_c206_ctx_work.uc_link = &g_c206_ctx_main;
+	g_c206_ctx_work.uc_stack.ss_sp = g_c206_ctx_stack;
+	g_c206_ctx_work.uc_stack.ss_size = sizeof(g_c206_ctx_stack);
+	g_c206_ctx_work.uc_stack.ss_flags = 0;
+	makecontext(&g_c206_ctx_work, c206_ctx_func, 0);
+	r = swapcontext(&g_c206_ctx_main, &g_c206_ctx_work);
+	emit("c206.sig.swapcontext r=%d ran=%d", r, (int)g_c206_ctx_flag);
+}
+
+static void
+case_c206_procinfo4(void)
+{
+	char buf[1024];
+	struct proc_archinfo ai;
+	struct rusage_info_v0 ru;
+	int r;
+	pid_t self = getpid();
+
+	memset(buf, 0, sizeof(buf));
+	r = proc_pidinfo(self, PROC_PIDPATHINFO, 0, buf, 4);
+	emit("c206.proc.pathinfo_trunc r=%d", r);
+	memset(buf, 0, sizeof(buf));
+	r = proc_pidinfo(self, PROC_PIDPATHINFO, 0, buf, sizeof(buf));
+	emit("c206.proc.pathinfo r=%d slash=%d", r,
+	    r > 0 && buf[0] == '/');
+	r = proc_pidinfo(self, PROC_PIDTBSDINFO, 0, buf, 4);
+	emit("c206.proc.tbsd_trunc r=%d", r);
+	memset(&ai, 0, sizeof(ai));
+	r = proc_pidinfo(self, PROC_PIDARCHINFO, 0, &ai, sizeof(ai));
+	emit("c206.proc.archinfo r=%d cpu_type=%d", r, (int)ai.p_cputype);
+	memset(&ru, 0, sizeof(ru));
+	r = proc_pid_rusage(self, RUSAGE_INFO_V0, (rusage_info_t)&ru);
+	emit("c206.proc.rusage_v0 r=%d", r);
+	r = proc_pidinfo(self, PROC_PIDTHREADID64INFO, 0, buf, sizeof(buf));
+	emit("c206.proc.threadid64 r_ge0=%d", r >= 0);
+	r = proc_pidinfo(self, PROC_PIDTHREADPATHINFO, 0, buf, sizeof(buf));
+	emit("c206.proc.threadpathinfo0 r_ge0=%d", r >= 0);
+	r = (int)proc_listallpids(buf, 1);
+	emit("c206.proc.listall_trunc r=%d", r);
+	r = (int)getpgrp();
+	emit("c206.proc.getpgrp_self gt0=%d", r > 0);
+}
+
+static void
+case_c206_renamex2(void)
+{
+	int dfd, r;
+
+	case_dir("c206ren");
+	write_file("a", "AAA", 0644);
+	write_file("b", "BBB", 0644);
+	mkdir("d", 0700);
+	errno = 0;
+	r = renamex_np("a", "b", RENAME_EXCL);
+	emit("c206.ren.excl_existing r=%d errno=%d eq=%d", r, errno,
+	    file_eq("a", "AAA") && file_eq("b", "BBB"));
+	errno = 0;
+	r = exchangedata("a", "b", 0);
+	emit("c206.ren.exchangedata r=%d errno=%d swapped=%d", r, errno,
+	    file_eq("a", "BBB") && file_eq("b", "AAA"));
+	errno = 0;
+	r = exchangedata("a", "missing_xyz", 0);
+	emit("c206.ren.exchange_missing r=%d errno=%d", r, errno);
+	errno = 0;
+	r = exchangedata("a", "d", 0);
+	emit("c206.ren.exchange_dir r=%d errno=%d", r, errno);
+	{
+		char before[8];
+
+		memset(before, 0, sizeof(before));
+		{
+			int tfd = open("a", O_RDONLY);
+			if (tfd >= 0) {
+				(void)read(tfd, before, sizeof(before) - 1);
+				close(tfd);
+			}
+		}
+		errno = 0;
+		r = exchangedata("a", "a", 0);
+		emit("c206.ren.exchange_same r=%d errno=%d unchanged=%d", r, errno,
+		    file_eq("a", before));
+	}
+	dfd = open(".", O_RDONLY);
+	errno = 0;
+	r = renameatx_np(dfd, "a", dfd, "c", RENAME_SWAP);
+	emit("c206.ren.renameatx_swap r=%d errno=%d", r, errno);
+	close(dfd);
+	errno = 0;
+	r = renamex_np("a", "d", 0);
+	emit("c206.ren.onto_dir r=%d errno=%d", r, errno);
+	errno = 0;
+	r = renamex_np("d", "b", 0);
+	emit("c206.ren.dir_onto_file r=%d errno=%d", r, errno);
+}
+
+static int
+c206_kq_note(unsigned note, const char *what)
+{
+	struct kevent kev;
+	struct timespec ts;
+	int kq, fd, nev;
+
+	(void)what;
+	kq = kqueue();
+	fd = open("kv", O_RDWR | O_CREAT, 0644);
+	if (kq < 0 || fd < 0) {
+		return -1;
+	}
+	EV_SET(&kev, fd, EVFILT_VNODE, EV_ADD | EV_CLEAR, note, 0, NULL);
+	if (kevent(kq, &kev, 1, NULL, 0, NULL) != 0) {
+		close(fd);
+		close(kq);
+		return -2;
+	}
+	if (note == NOTE_ATTRIB) {
+		chmod("kv", 0600);
+	} else if (note == NOTE_EXTEND || note == NOTE_WRITE) {
+		write(fd, "xy", 2);
+	} else if (note == NOTE_LINK) {
+		link("kv", "kv2");
+	}
+	ts.tv_sec = 0;
+	ts.tv_nsec = 300000000;
+	nev = kevent(kq, NULL, 0, &kev, 1, &ts);
+	close(fd);
+	close(kq);
+	if (nev < 1) {
+		return 0;
+	}
+	return (kev.fflags & note) != 0 ? 1 : 2;
+}
+
+static void
+case_c206_kqvnode(void)
+{
+	case_dir("c206kq");
+	write_file("kv", "q", 0644);
+	emit("c206.kq.attrib seen=%d", c206_kq_note(NOTE_ATTRIB, "attrib"));
+	emit("c206.kq.extend seen=%d", c206_kq_note(NOTE_EXTEND, "extend"));
+	emit("c206.kq.link seen=%d", c206_kq_note(NOTE_LINK, "link"));
+	emit("c206.kq.write seen=%d", c206_kq_note(NOTE_WRITE, "write"));
+}
+
+static int
+c206_cmpstr(const void *a, const void *b)
+{
+	return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static void
+case_c206_dirent(void)
+{
+	DIR *d;
+	struct dirent *de;
+	char *names[16];
+	int n, r;
+	long pos;
+	char first[64];
+
+	case_dir("c206dir");
+	write_file("bfile", "1", 0644);
+	write_file("afile", "1", 0644);
+	mkdir("mdir", 0700);
+	d = opendir(".");
+	if (d == NULL) {
+		emit("c206.dir.open errno=%d", errno);
+		return;
+	}
+	n = 0;
+	memset(first, 0, sizeof(first));
+	while ((de = readdir(d)) != NULL && n < 16) {
+		if (strcmp(de->d_name, ".") == 0 ||
+		    strcmp(de->d_name, "..") == 0) {
+			continue;
+		}
+		if (n == 0) {
+			snprintf(first, sizeof(first), "%s", de->d_name);
+		}
+		names[n++] = strdup(de->d_name);
+	}
+	emit("c206.dir.count n=%d", n);
+	qsort(names, n, sizeof(char *), c206_cmpstr);
+	emit("c206.dir.sorted first=%s last=%s", n > 0 ? names[0] : "-",
+	    n > 0 ? names[n - 1] : "-");
+	rewinddir(d);
+	de = readdir(d);
+	pos = telldir(d);
+	emit("c206.dir.telldir_pos gt0=%d first_is_dot=%d", pos > 0,
+	    de != NULL && strcmp(de->d_name, ".") == 0);
+	seekdir(d, pos);
+	de = readdir(d);
+	emit("c206.dir.seekdir_next_is_dotdot=%d",
+	    de != NULL && strcmp(de->d_name, "..") == 0);
+	closedir(d);
+	r = scandir(".", NULL, NULL, NULL);
+	emit("c206.dir.scandir_nullfilter r=%d", r);
+}
+
+static void
+case_c206_mlock(void)
+{
+	char *p;
+	int r;
+
+	p = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+	    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (p == MAP_FAILED) {
+		emit("c206.lock.map errno=%d", errno);
+		return;
+	}
+	p[0] = 'x';
+	errno = 0;
+	r = mlockall(0);
+	emit("c206.lock.mlockall0 r=%d errno=%d", r, errno);
+	emit("c206.lock.mlockall_cur r=%d", mlockall(MCL_CURRENT));
+	emit("c206.lock.mlockall_fut r=%d", mlockall(MCL_FUTURE));
+	emit("c206.lock.munlockall r=%d", munlockall());
+	emit("c206.lock.mlock_page r=%d", mlock(p, 4096));
+	{
+		char vec = 0;
+
+		r = mincore(p, 4096, &vec);
+		emit("c206.lock.mincore_mapped r=%d resident=%d", r, vec & 1);
+	}
+	emit("c206.lock.munlock_page r=%d", munlock(p, 4096));
+	{
+		char vec2 = 0;
+		char *gone = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+		    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+		if (gone != MAP_FAILED) {
+			munmap(gone, 4096);
+			errno = 0;
+			r = mincore(gone, 4096, &vec2);
+			emit("c206.lock.mincore_unmapped r=%d errno=%d", r, errno);
+			errno = 0;
+			r = mlock(gone, 4096);
+			emit("c206.lock.mlock_unmapped r=%d errno=%d", r, errno);
+		} else {
+			emit("c206.lock.mincore_unmapped r=-1 errno=%d", errno);
+			emit("c206.lock.mlock_unmapped r=-1 errno=%d", errno);
+		}
+	}
+	munmap(p, 4096);
+}
+
+static pthread_key_t g_c206_key;
+static pthread_once_t g_c206_once = PTHREAD_ONCE_INIT;
+static volatile int g_c206_once_count = 0;
+
+static void
+c206_once_fn(void)
+{
+	g_c206_once_count++;
+}
+
+static void
+case_c206_pthread2(void)
+{
+	pthread_t th;
+	void *ret = NULL;
+	int r;
+
+	r = pthread_create(&th, NULL, c206_pthread_ret42, NULL);
+	emit("c206.thr.create r=%d", r);
+	if (r == 0) {
+		r = pthread_join(th, &ret);
+		emit("c206.thr.join r=%d val=%d", r, ret == (void *)42);
+	}
+	r = pthread_create(&th, NULL, c206_pthread_ret42, NULL);
+	if (r == 0) {
+		pthread_detach(th);
+		r = pthread_join(th, &ret);
+		emit("c206.thr.join_detached r_non0=%d", r != 0);
+	} else {
+		emit("c206.thr.create2 r=%d", r);
+	}
+	pthread_once(&g_c206_once, c206_once_fn);
+	pthread_once(&g_c206_once, c206_once_fn);
+	emit("c206.thr.once count=%d", g_c206_once_count);
+	r = pthread_key_create(&g_c206_key, NULL);
+	pthread_setspecific(g_c206_key, (void *)7);
+	emit("c206.thr.keycreate r=%d get7=%d", r,
+	    pthread_getspecific(g_c206_key) == (void *)7);
+	emit("c206.thr.equal_self=%d", pthread_equal(pthread_self(),
+	    pthread_self()) != 0);
+}
+
+static void
+case_c206_spawn2(void)
+{
+	posix_spawn_file_actions_t fa;
+	char exe[PATH_MAX], buf[256], num[32];
+	uint32_t sz = sizeof(exe);
+	char *argv[5];
+	int r, exitcode, fd, ok;
+
+	case_dir("c206spawn");
+	if (_NSGetExecutablePath(exe, &sz) != 0) {
+		emit("c206.spawn.noexe");
+		return;
+	}
+	argv[0] = exe;
+	write_file("idata", "i", 0644);
+	fd = open("idata", O_RDONLY);
+	fcntl(fd, F_SETFD, FD_CLOEXEC);
+	snprintf(num, sizeof(num), "%d", fd);
+	argv[1] = (char *)"--child-fd";
+	argv[2] = num;
+	argv[3] = (char *)"0";
+	argv[4] = NULL;
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 1, "out_inh",
+	    O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	r = posix_spawn_file_actions_addinherit_np(&fa, fd);
+	emit("c206.spawn.addinherit r=%d", r);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("c206.spawn.inherit r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+	ok = 0;
+	if (read_first_line("out_inh", buf, sizeof(buf)) == 0) {
+		ok = strstr(buf, "_open=1") != NULL;
+	}
+	emit("c206.spawn.inherit_report ok=%d", ok);
+	close(fd);
+	/* Same fd without inherit stays closed in the child (cloexec). */
+	fd = open("idata", O_RDONLY);
+	fcntl(fd, F_SETFD, FD_CLOEXEC);
+	snprintf(num, sizeof(num), "%d", fd);
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 1, "out_noinh",
+	    O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	r = spawn_wait(exe, &fa, NULL, argv, &exitcode);
+	emit("c206.spawn.noinherit r=%d exit=%d", r, exitcode);
+	posix_spawn_file_actions_destroy(&fa);
+	ok = 0;
+	if (read_first_line("out_noinh", buf, sizeof(buf)) == 0) {
+		ok = strstr(buf, "_open=0") != NULL;
+	}
+	emit("c206.spawn.noinherit_report ok=%d", ok);
+	close(fd);
+}
+
+
+/* C208 new groups: absent-API parity, cond/rwlock timed waits, named
+ * semaphore edges, kevent64/PROC/VM filters, mmap corners, unix-dgram
+ * and shutdown socket edges, utimensat/chflags/at-link corners, fcntl
+ * rdahead/fioclex/append corners, clock/sysctl/proc flavors, mach
+ * semaphore + thread suspend, spawn custom envp. */
+
+static void
+case_c208_absent(void)
+{
+	static const char *names[] = {
+		"timer_create", "timer_gettime", "clock_nanosleep",
+		"sigtimedwait", "sigwaitinfo", "sigqueue", "sem_clockwait",
+		"kqueue1", "posix_fadvise", "accept4", "faccessat",
+		"timespec_get", "pthread_cond_timedwait_relative_np",
+		NULL
+	};
+	size_t i;
+
+	for (i = 0; names[i] != NULL; i++) {
+		emit("c208.absent.%s present=%d", names[i],
+		    sym(names[i]) != NULL);
+	}
+}
+
+static void
+c208_add_ms(struct timespec *ts, long ms)
+{
+	ts->tv_nsec += ms * 1000000L;
+	while (ts->tv_nsec >= 1000000000L) {
+		ts->tv_nsec -= 1000000000L;
+		ts->tv_sec++;
+	}
+}
+
+static void
+case_c208_condrw(void)
+{
+	pthread_cond_t cond;
+	pthread_mutex_t mu;
+	pthread_rwlock_t rw;
+	pthread_mutexattr_t ma;
+	pthread_mutex_t em, rm;
+	struct timespec ts, rel;
+	int r;
+
+	pthread_cond_init(&cond, NULL);
+	pthread_mutex_init(&mu, NULL);
+	pthread_mutex_lock(&mu);
+	clock_gettime(CLOCK_REALTIME, &ts);
+	c208_add_ms(&ts, 200);
+	r = pthread_cond_timedwait(&cond, &mu, &ts);
+	emit("c208.cond.timedwait_timeout r=%d", r);
+	rel.tv_sec = 0;
+	rel.tv_nsec = 200000000L;
+	r = pthread_cond_timedwait_relative_np(&cond, &mu, &rel);
+	emit("c208.cond.timedwait_rel_timeout r=%d", r);
+	pthread_cond_signal(&cond);
+	clock_gettime(CLOCK_REALTIME, &ts);
+	c208_add_ms(&ts, 200);
+	r = pthread_cond_timedwait(&cond, &mu, &ts);
+	emit("c208.cond.signal_lost_timeout r=%d", r);
+	pthread_mutex_unlock(&mu);
+	pthread_cond_destroy(&cond);
+	pthread_mutex_destroy(&mu);
+
+	pthread_rwlock_init(&rw, NULL);
+	emit("c208.cond.rw_wrlock r=%d", pthread_rwlock_wrlock(&rw));
+	emit("c208.cond.rw_tryrd_after_wr r=%d",
+	    pthread_rwlock_tryrdlock(&rw));
+	emit("c208.cond.rw_trywr_after_wr r=%d",
+	    pthread_rwlock_trywrlock(&rw));
+	pthread_rwlock_unlock(&rw);
+	emit("c208.cond.rw_rdlock r=%d", pthread_rwlock_rdlock(&rw));
+	emit("c208.cond.rw_trywr_after_rd r=%d",
+	    pthread_rwlock_trywrlock(&rw));
+	emit("c208.cond.rw_tryrd_after_rd r=%d",
+	    pthread_rwlock_tryrdlock(&rw));
+	pthread_rwlock_unlock(&rw);
+	pthread_rwlock_unlock(&rw);
+	pthread_rwlock_destroy(&rw);
+
+	pthread_mutexattr_init(&ma);
+	pthread_mutexattr_settype(&ma, PTHREAD_MUTEX_ERRORCHECK);
+	pthread_mutex_init(&em, &ma);
+	emit("c208.cond.ec_lock r=%d", pthread_mutex_lock(&em));
+	emit("c208.cond.ec_trylock_self r=%d", pthread_mutex_trylock(&em));
+	emit("c208.cond.ec_unlock r=%d", pthread_mutex_unlock(&em));
+	emit("c208.cond.ec_trylock_again r=%d", pthread_mutex_trylock(&em));
+	pthread_mutex_unlock(&em);
+	pthread_mutex_destroy(&em);
+	pthread_mutexattr_settype(&ma, PTHREAD_MUTEX_RECURSIVE);
+	pthread_mutex_init(&rm, &ma);
+	r = pthread_mutex_lock(&rm);
+	r |= pthread_mutex_lock(&rm);
+	emit("c208.cond.rec_double_lock r0=%d", r == 0);
+	pthread_mutex_unlock(&rm);
+	emit("c208.cond.rec_unlock_inner r=%d", pthread_mutex_unlock(&rm));
+	pthread_mutex_destroy(&rm);
+	pthread_mutexattr_destroy(&ma);
+}
+
+static void
+case_c208_semtime(void)
+{
+	sem_t s, *ns, *ns2;
+	char longname[280];
+	int r, v;
+
+	errno = 0;
+	r = sem_init(&s, 1, 0);
+	emit("c208.sem.pshared_init r=%d errno=%d", r, errno);
+	errno = 0;
+	r = sem_init(&s, 0, 0);
+	emit("c208.sem.init0 r=%d errno=%d", r, errno);
+	(void)v;
+
+	sem_unlink("/c208semx");
+	ns = sem_open("/c208semx", O_CREAT | O_EXCL, 0600, 1);
+	emit("c208.sem.named_create ok=%d", ns != SEM_FAILED);
+	if (ns == SEM_FAILED) {
+		return;
+	}
+	errno = 0;
+	ns2 = sem_open("/c208semx", O_CREAT | O_EXCL, 0600, 1);
+	emit("c208.sem.named_excl failed=%d errno=%d", ns2 == SEM_FAILED,
+	    errno);
+	sem_post(ns);
+	sem_close(ns);
+	ns = sem_open("/c208semx", 0);
+	emit("c208.sem.named_reopen ok=%d", ns != SEM_FAILED);
+	v = -9;
+	errno = 0;
+	r = ns != SEM_FAILED ? sem_getvalue(ns, &v) : -99;
+	emit("c208.sem.named_getvalue r=%d errno=%d v=%d", r, errno, v);
+	r = ns != SEM_FAILED ? sem_trywait(ns) : -99;
+	emit("c208.sem.named_trywait_reopen r=%d", r);
+	errno = 0;
+	r = ns != SEM_FAILED ? sem_trywait(ns) : -99;
+	emit("c208.sem.named_trywait_second r=%d errno=%d", r, errno);
+	r = sem_unlink("/c208semx");
+	emit("c208.sem.named_unlink_open r=%d", r);
+	r = ns != SEM_FAILED ? sem_post(ns) : -99;
+	emit("c208.sem.post_after_unlink r=%d", r);
+	r = ns != SEM_FAILED ? sem_trywait(ns) : -99;
+	emit("c208.sem.trywait_after_unlink r=%d", r);
+	if (ns != SEM_FAILED) {
+		sem_close(ns);
+	}
+	errno = 0;
+	ns2 = sem_open("/c208semx", 0);
+	emit("c208.sem.open_after_unlink failed=%d errno=%d",
+	    ns2 == SEM_FAILED, errno);
+	memset(longname, 'x', sizeof(longname) - 1);
+	longname[0] = '/';
+	longname[sizeof(longname) - 1] = '\0';
+	errno = 0;
+	ns2 = sem_open(longname, O_CREAT | O_EXCL, 0600, 0);
+	emit("c208.sem.longname failed=%d errno=%d", ns2 == SEM_FAILED,
+	    errno);
+	if (ns2 != SEM_FAILED) {
+		sem_close(ns2);
+		sem_unlink(longname);
+	}
+	errno = 0;
+	ns2 = sem_open("c208noslash", O_CREAT | O_EXCL, 0600, 0);
+	emit("c208.sem.noslash failed=%d errno=%d", ns2 == SEM_FAILED,
+	    errno);
+	if (ns2 != SEM_FAILED) {
+		sem_close(ns2);
+		sem_unlink("c208noslash");
+	}
+}
+
+static void
+case_c208_kq64(void)
+{
+	int kq, p[2], r, wst;
+	pid_t pid;
+	struct kevent64_s ev64, out64;
+	struct kevent ev, out;
+	struct timespec ts;
+	char c;
+
+	kq = kqueue();
+	memset(&ev64, 0, sizeof(ev64));
+	EV_SET64(&ev64, 4242, EVFILT_TIMER, EV_ADD | EV_ONESHOT,
+	    NOTE_NSECONDS, 1000000, 0, 0, 0);
+	r = kevent64(kq, &ev64, 1, NULL, 0, 0, NULL);
+	emit("c208.kq.k64_timer_add r=%d", r);
+	ts.tv_sec = 2;
+	ts.tv_nsec = 0;
+	memset(&out64, 0, sizeof(out64));
+	r = kevent64(kq, NULL, 0, &out64, 1, 0, &ts);
+	emit("c208.kq.k64_timer r=%d ident_eq=%d filt_eq=%d", r,
+	    r > 0 && out64.ident == 4242,
+	    r > 0 && out64.filter == EVFILT_TIMER);
+
+	/* Host: plain kevent() on a kevent64-used kqueue fails EINVAL. */
+	memset(&ev, 0, sizeof(ev));
+	EV_SET(&ev, 991, EVFILT_TIMER, EV_ADD | EV_ONESHOT,
+	    NOTE_USECONDS, 5000, NULL);
+	errno = 0;
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	emit("c208.kq.kevent_after_k64 r=%d errno=%d", r, errno);
+	close(kq);
+
+	kq = kqueue();
+	memset(&ev, 0, sizeof(ev));
+	EV_SET(&ev, 991, EVFILT_TIMER, EV_ADD | EV_ONESHOT,
+	    NOTE_USECONDS, 5000, NULL);
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	emit("c208.kq.timer_ms_add r=%d", r);
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &ts);
+	emit("c208.kq.timer_ms r=%d ident_eq=%d", r,
+	    r > 0 && out.ident == 991);
+
+	pipe(p);
+	memset(&ev, 0, sizeof(ev));
+	EV_SET(&ev, p[0], EVFILT_READ, EV_DELETE, 0, 0, NULL);
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, &ev, 1, &out, 1, NULL);
+	emit("c208.kq.delete_missing r=%d everr=%d data=%lld", r,
+	    r > 0 ? (out.flags & EV_ERROR) != 0 : -1,
+	    r > 0 ? (long long)out.data : -1LL);
+	close(p[0]);
+	close(p[1]);
+
+	memset(&ev, 0, sizeof(ev));
+	EV_SET(&ev, 0, EVFILT_VM, EV_ADD, NOTE_VM_PRESSURE, 0, NULL);
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, &ev, 1, &out, 1, NULL);
+	emit("c208.kq.vm_add r=%d everr=%d data=%lld", r,
+	    r > 0 ? (out.flags & EV_ERROR) != 0 : -1,
+	    r > 0 ? (long long)out.data : -1LL);
+
+	pipe(p);
+	pid = fork();
+	if (pid == 0) {
+		close(p[1]);
+		if (read(p[0], &c, 1) == 1) {
+			/* released below */
+		}
+		_exit(5);
+	}
+	close(p[0]);
+	memset(&ev, 0, sizeof(ev));
+	EV_SET(&ev, (uintptr_t)pid, EVFILT_PROC, EV_ADD | EV_CLEAR,
+	    NOTE_EXIT, 0, NULL);
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	emit("c208.kq.proc_add r=%d", r);
+	if (write(p[1], "x", 1) != 1) {
+		/* child still exits on pipe close */
+	}
+	close(p[1]);
+	ts.tv_sec = 3;
+	ts.tv_nsec = 0;
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &ts);
+	emit("c208.kq.proc_exit r=%d ident_eq=%d exitflag=%d", r,
+	    r > 0 && out.ident == (uintptr_t)pid,
+	    r > 0 && (out.fflags & NOTE_EXIT) != 0);
+	waitpid(pid, &wst, 0);
+	close(kq);
+}
+
+static void
+case_c208_mmap2(void)
+{
+	char *p, *q;
+	int fd, dfd, r;
+	size_t pg = (size_t)getpagesize();
+	char vec = 0;
+
+	errno = 0;
+	p = mmap(NULL, pg, PROT_READ | PROT_WRITE,
+	    MAP_ANON | MAP_PRIVATE | MAP_32BIT, -1, 0);
+	emit("c208.mmap.map32 failed=%d errno=%d", p == MAP_FAILED, errno);
+	if (p != MAP_FAILED) {
+		munmap(p, pg);
+	}
+	dfd = open(".", O_RDONLY);
+	errno = 0;
+	p = mmap(NULL, pg, PROT_READ, MAP_PRIVATE, dfd, 0);
+	emit("c208.mmap.dir_fd failed=%d errno=%d", p == MAP_FAILED, errno);
+	close(dfd);
+	errno = 0;
+	p = mmap(NULL, pg, PROT_READ | PROT_WRITE,
+	    MAP_ANON | MAP_PRIVATE, 42, 0);
+	emit("c208.mmap.anon_badfd failed=%d errno=%d", p == MAP_FAILED,
+	    errno);
+	if (p != MAP_FAILED) {
+		munmap(p, pg);
+	}
+	p = mmap(NULL, 1, PROT_READ | PROT_WRITE,
+	    MAP_ANON | MAP_PRIVATE, -1, 0);
+	emit("c208.mmap.len1 ok=%d", p != MAP_FAILED);
+	if (p != MAP_FAILED) {
+		p[0] = 'Q';
+		r = mincore(p, 1, &vec);
+		emit("c208.mmap.len1_mincore r=%d resident=%d val=%d", r,
+		    vec & 1, p[0] == 'Q');
+		errno = 0;
+		r = mprotect(p + 1, pg, PROT_READ);
+		emit("c208.mmap.protect_unaligned r=%d errno=%d", r, errno);
+		errno = 0;
+		r = madvise(p, pg, MADV_RANDOM);
+		emit("c208.mmap.madv_random r=%d errno=%d", r, errno);
+		errno = 0;
+		r = madvise(p, pg, MADV_WILLNEED);
+		emit("c208.mmap.madv_willneed r=%d errno=%d", r, errno);
+		errno = 0;
+		r = munmap(p, 0);
+		emit("c208.mmap.munmap0 r=%d errno=%d", r, errno);
+		munmap(p, pg);
+	}
+	case_dir("c208mmap");
+	fd = open("big", O_CREAT | O_RDWR, 0644);
+	if (fd >= 0) {
+		ftruncate(fd, (off_t)(pg * 3));
+		lseek(fd, (off_t)(pg + 7), SEEK_SET);
+		if (write(fd, "Z", 1) != 1) {
+			/* best effort */
+		}
+		q = mmap(NULL, pg * 3, PROT_READ, MAP_SHARED, fd, 0);
+		emit("c208.mmap.shared_page2 failed=%d val=%d",
+		    q == MAP_FAILED,
+		    q != MAP_FAILED && q[pg + 7] == 'Z');
+		if (q != MAP_FAILED) {
+			munmap(q, pg * 3);
+		}
+		close(fd);
+	}
+}
+
+static void
+case_c208_sockedge(void)
+{
+	int sv[2], st[2], d, c, r, r2, avail, flags, one, gv;
+	socklen_t olen;
+	struct sockaddr_un su, from, got;
+	socklen_t fl, gl;
+	char buf[64];
+	ssize_t n;
+
+	r = socketpair(AF_UNIX, SOCK_DGRAM, 0, sv);
+	emit("c208.sock.dgram_pair r=%d", r);
+	r = (int)send(sv[0], "hello", 5, 0);
+	memset(buf, 0, sizeof(buf));
+	fl = sizeof(from);
+	memset(&from, 0, sizeof(from));
+	n = recvfrom(sv[1], buf, sizeof(buf), MSG_TRUNC,
+	    (struct sockaddr *)&from, &fl);
+	emit("c208.sock.dgram_recv send=%d n=%lld data=%s fam_un=%d", r,
+	    (long long)n, buf, from.sun_family == AF_UNIX);
+	send(sv[0], "hello", 5, 0);
+	memset(buf, 0, sizeof(buf));
+	n = recv(sv[1], buf, 2, MSG_TRUNC);
+	emit("c208.sock.dgram_trunc n=%lld data=%.2s", (long long)n, buf);
+
+	socketpair(AF_UNIX, SOCK_STREAM, 0, st);
+	write(st[0], "a", 1);
+	avail = -1;
+	r = ioctl(st[1], FIONREAD, &avail);
+	emit("c208.sock.fionread r=%d avail=%d", r, avail);
+	one = 1;
+	r = ioctl(st[1], FIONBIO, &one);
+	flags = fcntl(st[1], F_GETFL);
+	emit("c208.sock.fionbio_set r=%d nonblock=%d", r,
+	    (flags & O_NONBLOCK) != 0);
+	one = 0;
+	r = ioctl(st[1], FIONBIO, &one);
+	flags = fcntl(st[1], F_GETFL);
+	emit("c208.sock.fionbio_clear r=%d nonblock=%d", r,
+	    (flags & O_NONBLOCK) != 0);
+	memset(buf, 0, sizeof(buf));
+	n = recv(st[1], buf, 1, MSG_WAITALL);
+	emit("c208.sock.waitall_partial n=%lld data_eq=%d",
+	    (long long)n, buf[0] == 'a');
+	errno = 0;
+	r = shutdown(st[1], SHUT_RD);
+	emit("c208.sock.shutdown_rd r=%d errno=%d", r, errno);
+	r = shutdown(st[0], SHUT_WR);
+	emit("c208.sock.shutdown_wr r=%d", r);
+	memset(buf, 0, sizeof(buf));
+	n = recv(st[1], buf, sizeof(buf), 0);
+	emit("c208.sock.peer_eof n=%lld", (long long)n);
+	close(st[0]);
+	close(st[1]);
+
+	case_dir("c208sock");
+	memset(&su, 0, sizeof(su));
+	su.sun_family = AF_UNIX;
+	strcpy(su.sun_path, "dg");
+	d = socket(AF_UNIX, SOCK_DGRAM, 0);
+	r = bind(d, (struct sockaddr *)&su, sizeof(su));
+	emit("c208.sock.unixdg_bind r=%d", r);
+	memset(&got, 0, sizeof(got));
+	gl = sizeof(got);
+	r = getsockname(d, (struct sockaddr *)&got, &gl);
+	emit("c208.sock.unixdg_name r=%d path_eq=%d len_pos=%d", r,
+	    strcmp(got.sun_path, "dg") == 0, gl > 4);
+	c = socket(AF_UNIX, SOCK_DGRAM, 0);
+	r = (int)sendto(c, "hi", 2, 0, (struct sockaddr *)&su, sizeof(su));
+	emit("c208.sock.unixdg_sendto_unbound r=%d", r);
+	memset(buf, 0, sizeof(buf));
+	memset(&from, 0, sizeof(from));
+	fl = sizeof(from);
+	n = recvfrom(d, buf, sizeof(buf), 0, (struct sockaddr *)&from,
+	    &fl);
+	emit("c208.sock.unixdg_recv n=%lld data=%.2s fromlen_pos=%d",
+	    (long long)n, buf, fl > 0);
+	close(c);
+	close(d);
+	one = 4096;
+	r = setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &one, sizeof(one));
+	gv = 0;
+	olen = sizeof(gv);
+	r2 = getsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &gv, &olen);
+	emit("c208.sock.sndbuf set=%d get=%d val=%d", r, r2, gv);
+	close(sv[0]);
+	close(sv[1]);
+}
+
+static void
+case_c208_filetime(void)
+{
+	int fd, dfd, lfd, rfd, wfd;
+	struct timespec ts[2], ts2[2];
+	struct stat st, st2, lst;
+	char tbuf[32];
+	ssize_t n;
+	int r;
+
+	case_dir("c208file");
+	fd = open("f", O_CREAT | O_RDWR, 0644);
+	if (fd < 0) {
+		emit("c208.file.create errno=%d", errno);
+		return;
+	}
+	write(fd, "abc", 3);
+	ts[0].tv_sec = 1000000000;
+	ts[0].tv_nsec = 123000000;
+	ts[1] = ts[0];
+	r = utimensat(AT_FDCWD, "f", ts, 0);
+	stat("f", &st);
+	emit("c208.file.utimens_specific r=%d sec_eq=%d nsec_eq=%d", r,
+	    (long long)st.st_mtimespec.tv_sec == 1000000000LL,
+	    (long)st.st_mtimespec.tv_nsec == 123000000L);
+	ts2[0].tv_sec = 0;
+	ts2[0].tv_nsec = UTIME_OMIT;
+	ts2[1].tv_sec = 0;
+	ts2[1].tv_nsec = UTIME_NOW;
+	r = futimens(fd, ts2);
+	fstat(fd, &st2);
+	emit("c208.file.futimens_now_omit r=%d mtime_after=%d atime_eq=%d",
+	    r, st2.st_mtimespec.tv_sec > 1000000000,
+	    st2.st_atimespec.tv_sec == st.st_atimespec.tv_sec);
+	ts[0].tv_sec = -5;
+	ts[0].tv_nsec = 0;
+	ts[1].tv_sec = 0;
+	ts[1].tv_nsec = 0;
+	errno = 0;
+	r = utimensat(AT_FDCWD, "f", ts, 0);
+	emit("c208.file.utimens_negsec r=%d errno=%d", r, errno);
+	ts[0].tv_sec = 1000000000;
+	ts[0].tv_nsec = 2000000000L;
+	errno = 0;
+	r = utimensat(AT_FDCWD, "f", ts, 0);
+	emit("c208.file.utimens_bignsec r=%d errno=%d", r, errno);
+	errno = 0;
+	ts[0].tv_sec = 0;
+	ts[0].tv_nsec = UTIME_NOW;
+	r = utimensat(AT_FDCWD, "missing_xyz", ts, 0);
+	emit("c208.file.utimens_missing r=%d errno=%d", r, errno);
+	errno = 0;
+	r = truncate("f", 2);
+	stat("f", &st);
+	emit("c208.file.truncate_path r=%d size=%lld", r,
+	    (long long)st.st_size);
+	errno = 0;
+	r = truncate(".", 2);
+	emit("c208.file.truncate_dir r=%d errno=%d", r, errno);
+	r = chflags("f", UF_NODUMP);
+	stat("f", &st);
+	emit("c208.file.chflags_nodump r=%d flag=%d", r,
+	    (st.st_flags & UF_NODUMP) != 0);
+	r = chflags("f", 0);
+	emit("c208.file.chflags_clear r=%d", r);
+	close(fd);
+	symlink("f", "ln");
+	r = lchflags("ln", UF_NODUMP);
+	lstat("ln", &lst);
+	emit("c208.file.lchflags_link r=%d flag=%d islnk=%d", r,
+	    (lst.st_flags & UF_NODUMP) != 0, S_ISLNK(lst.st_mode));
+	lchflags("ln", 0);
+	lfd = open("ln", O_RDONLY | O_SYMLINK);
+	memset(tbuf, 0, sizeof(tbuf));
+	errno = 0;
+	n = lfd >= 0 ? readlinkat(lfd, "", tbuf, sizeof(tbuf) - 1) : -99;
+	emit("c208.file.readlinkat_empty n=%lld errno=%d", (long long)n,
+	    errno);
+	{
+		char t2[32];
+
+		memset(t2, 0, sizeof(t2));
+		n = readlinkat(AT_FDCWD, "ln", t2, sizeof(t2) - 1);
+		emit("c208.file.readlinkat_path n=%lld eq=%d",
+		    (long long)n, strcmp(t2, "f") == 0);
+	}
+	if (lfd >= 0) {
+		close(lfd);
+	}
+	dfd = open(".", O_RDONLY);
+	r = linkat(dfd, "f", AT_FDCWD, "f2", 0);
+	emit("c208.file.linkat r=%d", r);
+	r = symlinkat("f", dfd, "ln2");
+	memset(tbuf, 0, sizeof(tbuf));
+	n = readlink("ln2", tbuf, sizeof(tbuf) - 1);
+	emit("c208.file.symlinkat r=%d target_eq=%d", r,
+	    strcmp(tbuf, "f") == 0);
+	mkdir("d1", 0700);
+	errno = 0;
+	r = unlinkat(dfd, "d1", AT_REMOVEDIR);
+	emit("c208.file.unlinkat_removedir r=%d", r);
+	errno = 0;
+	r = unlinkat(dfd, "f", AT_REMOVEDIR);
+	emit("c208.file.unlinkat_file_removedir r=%d errno=%d", r, errno);
+	close(dfd);
+	errno = 0;
+	r = faccessat(AT_FDCWD, "f", F_OK, 0);
+	emit("c208.file.faccessat_ok r=%d errno=%d", r, errno);
+	errno = 0;
+	r = faccessat(AT_FDCWD, "missing_xyz", F_OK, 0);
+	emit("c208.file.faccessat_missing r=%d errno=%d", r, errno);
+	errno = 0;
+	r = mknodat(AT_FDCWD, "fifo1", S_IFIFO | 0644, 0);
+	stat("fifo1", &st);
+	emit("c208.file.mknodat_fifo r=%d isfifo=%d errno=%d", r,
+	    S_ISFIFO(st.st_mode), errno);
+	rfd = open("fifo1", O_RDONLY | O_NONBLOCK);
+	wfd = (rfd >= 0) ? open("fifo1", O_WRONLY | O_NONBLOCK) : -1;
+	emit("c208.file.fifo_open rd=%d wr=%d", rfd >= 0, wfd >= 0);
+	if (rfd >= 0) {
+		errno = 0;
+		n = read(rfd, tbuf, sizeof(tbuf));
+		emit("c208.file.fifo_read_empty n=%lld errno=%d",
+		    (long long)n, errno);
+	}
+	if (wfd >= 0) {
+		close(wfd);
+	}
+	if (rfd >= 0) {
+		close(rfd);
+	}
+	(void)ts;
+}
+
+static void
+case_c208_fcntl2(void)
+{
+	int fd, dfd, r, avail;
+	char buf[8];
+
+	case_dir("c208fcntl");
+	fd = open("f", O_RDWR | O_CREAT, 0644);
+	if (fd < 0) {
+		emit("c208.fctl.create errno=%d", errno);
+		return;
+	}
+	emit("c208.fctl.rdahead_get v=%d", fcntl(fd, F_GETFL) >= 0
+	    ? fcntl(fd, F_RDAHEAD) : -99);
+	r = fcntl(fd, F_RDAHEAD, 1);
+	emit("c208.fctl.rdahead_set1 r=%d get=%d", r, fcntl(fd, F_RDAHEAD));
+	r = ioctl(fd, FIOCLEX);
+	emit("c208.fctl.fioclex r=%d cloexec=%d", r,
+	    (fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0);
+	r = ioctl(fd, FIONCLEX);
+	emit("c208.fctl.fionclex r=%d cloexec=%d", r,
+	    (fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0);
+	write(fd, "a", 1);
+	lseek(fd, 0, SEEK_SET);
+	r = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_APPEND);
+	write(fd, "b", 1);
+	r |= fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_APPEND);
+	lseek(fd, 0, SEEK_SET);
+	write(fd, "C", 1);
+	emit("c208.fctl.append_toggle r=%d eq=%d", r, file_eq("f", "Cb"));
+	emit("c208.fctl.fdatasync r=%d", fdatasync(fd));
+	avail = -1;
+	errno = 0;
+	r = ioctl(fd, FIONREAD, &avail);
+	emit("c208.fctl.fionread_file r=%d errno=%d avail=%d", r, errno,
+	    avail);
+	close(fd);
+	fd = open("f", O_RDONLY | O_SYNC);
+	emit("c208.fctl.osync fd=%d syncbit=%d", fd >= 0,
+	    fd >= 0 && (fcntl(fd, F_GETFL) & O_SYNC) != 0);
+	if (fd >= 0) {
+		close(fd);
+	}
+#ifdef O_DSYNC
+	fd = open("f", O_RDONLY | O_DSYNC);
+	emit("c208.fctl.odsync fd=%d syncbit=%d", fd >= 0,
+	    fd >= 0 && (fcntl(fd, F_GETFL) & O_DSYNC) != 0);
+	if (fd >= 0) {
+		close(fd);
+	}
+#else
+	emit("c208.fctl.odsync missing");
+#endif
+	dfd = open(".", O_RDONLY);
+	errno = 0;
+	r = fdatasync(dfd);
+	emit("c208.fctl.fdatasync_dir r=%d errno=%d", r, errno);
+	close(dfd);
+	memset(buf, 0, sizeof(buf));
+	(void)buf;
+}
+
+static void
+case_c208_clockx(void)
+{
+	int (*tsg)(struct timespec *, int);
+	struct timespec ts;
+	struct timeval tv;
+	struct timezone tz;
+	struct tm tmv, out;
+	time_t t;
+	char sbuf[64];
+	size_t n;
+	int r, base;
+
+	tsg = (int (*)(struct timespec *, int))sym("timespec_get");
+	if (tsg == NULL) {
+		emit("c208.clock.timespec_get missing");
+	} else {
+		errno = 0;
+		ts.tv_sec = 0;
+		ts.tv_nsec = 0;
+		base = tsg(&ts, TIME_UTC);
+		emit("c208.clock.timespec_get_utc base=%d sec_pos=%d ns_ok=%d errno=%d",
+		    base, ts.tv_sec > 0,
+		    ts.tv_nsec >= 0 && ts.tv_nsec < 1000000000, errno);
+		errno = 0;
+		base = tsg(&ts, 99);
+		emit("c208.clock.timespec_get_bad base=%d errno=%d", base,
+		    errno);
+	}
+#ifdef CLOCK_REALTIME_COARSE
+		memset(&ts, 0, sizeof(ts));
+		r = clock_gettime(CLOCK_REALTIME_COARSE, &ts);
+		emit("c208.clock.realtime_coarse r=%d sec_pos=%d", r,
+		    ts.tv_sec > 0);
+#endif
+	errno = 0;
+	r = gettimeofday(NULL, NULL);
+	emit("c208.clock.gettimeofday_null r=%d errno=%d", r, errno);
+	memset(&tv, 0, sizeof(tv));
+	memset(&tz, 0, sizeof(tz));
+	r = gettimeofday(&tv, &tz);
+	emit("c208.clock.gettimeofday_tz r=%d sec_pos=%d", r, tv.tv_sec > 0);
+	memset(&tmv, 0, sizeof(tmv));
+	tmv.tm_year = 101;
+	tmv.tm_mon = 8;
+	tmv.tm_mday = 9;
+	tmv.tm_hour = 1;
+	tmv.tm_min = 46;
+	tmv.tm_sec = 40;
+	t = timegm(&tmv);
+	emit("c208.clock.timegm eq=%d", t == (time_t)1000000000);
+	memset(&out, 0, sizeof(out));
+	{
+		struct tm *g = gmtime_r(&t, &out);
+
+		emit("c208.clock.gmtime_r fields=%d", g != NULL &&
+		    out.tm_year == 101 && out.tm_mon == 8 &&
+		    out.tm_mday == 9 && out.tm_hour == 1 &&
+		    out.tm_min == 46 && out.tm_sec == 40);
+	}
+	memset(sbuf, 0, sizeof(sbuf));
+	n = strftime(sbuf, sizeof(sbuf), "%Y-%m-%d %H:%M:%S", &out);
+	emit("c208.clock.strftime n_pos=%d eq=%d", n > 0,
+	    strcmp(sbuf, "2001-09-09 01:46:40") == 0);
+	setenv("TZ", "UTC0", 1);
+	tzset();
+	memset(&tmv, 0, sizeof(tmv));
+	tmv.tm_year = 101;
+	tmv.tm_mon = 8;
+	tmv.tm_mday = 9;
+	tmv.tm_hour = 1;
+	tmv.tm_min = 46;
+	tmv.tm_sec = 40;
+	tmv.tm_isdst = -1;
+	t = mktime(&tmv);
+	emit("c208.clock.mktime_utc eq=%d", t == (time_t)1000000000);
+	memset(&out, 0, sizeof(out));
+	{
+		struct tm *g = localtime_r(&t, &out);
+
+		emit("c208.clock.localtime_utc hour1=%d", g != NULL &&
+		    out.tm_hour == 1 && out.tm_year == 101);
+	}
+	unsetenv("TZ");
+	tzset();
+	emit("c208.clock.difftime eq=%d", difftime(3, 1) == 2.0);
+	ts.tv_sec = 0;
+	ts.tv_nsec = 1000000;
+	r = nanosleep(&ts, NULL);
+	emit("c208.clock.nanosleep_1ms r=%d", r);
+	errno = 0;
+	r = clock_getres((clockid_t)12345, &ts);
+	emit("c208.clock.getres_bad r=%d errno=%d", r, errno);
+}
+
+static void
+case_c208_sysctlproc(void)
+{
+	char ob[64];
+	size_t sz;
+	int r, kid, mib[4];
+	struct timeval bt;
+	struct kinfo_proc kp;
+	struct rusage_info_v1 ru1;
+	struct rusage_info_v2 ru2;
+	struct rlimit rl, orig;
+	int ncpu;
+
+	memset(ob, 0, sizeof(ob));
+	sz = 0;
+	r = sysctlbyname("kern.ostype", NULL, &sz, NULL, 0);
+	emit("c208.sys.ostype_sizequery r=%d sz7=%d", r, sz == 7);
+	sz = sizeof(ob);
+	r = sysctlbyname("kern.ostype", ob, &sz, NULL, 0);
+	emit("c208.sys.ostype r=%d eq=%d", r, strcmp(ob, "Darwin") == 0);
+	errno = 0;
+	sz = sizeof(ob);
+	r = sysctlbyname("kern.no_such_thing_xyz", ob, &sz, NULL, 0);
+	emit("c208.sys.missing r=%d errno=%d", r, errno);
+	memset(&bt, 0, sizeof(bt));
+	sz = sizeof(bt);
+	r = sysctlbyname("kern.boottime", &bt, &sz, NULL, 0);
+	emit("c208.sys.boottime r=%d sec_pos=%d", r, bt.tv_sec > 0);
+	ncpu = 0;
+	sz = sizeof(ncpu);
+	r = sysctlbyname("hw.ncpu", &ncpu, &sz, NULL, 0);
+	emit("c208.sys.hwncpu r=%d sz4=%d pos=%d", r, sz == sizeof(int),
+	    ncpu > 0);
+
+	memset(&kp, 0, sizeof(kp));
+	sz = sizeof(kp);
+	mib[0] = CTL_KERN;
+	mib[1] = KERN_PROC;
+	mib[2] = KERN_PROC_PID;
+	mib[3] = getpid();
+	r = sysctl(mib, 4, &kp, &sz, NULL, 0);
+	emit("c208.proc.kernproc_pid r=%d sz_eq=%d pid_eq=%d ppid_pos=%d uid_eq=%d",
+	    r, sz == sizeof(kp), kp.kp_proc.p_pid == getpid(),
+	    kp.kp_eproc.e_ppid > 0,
+	    kp.kp_eproc.e_ucred.cr_uid == getuid());
+	memset(&kp, 0, sizeof(kp));
+	sz = sizeof(kp);
+	mib[3] = 0x7ffffff0;
+	errno = 0;
+	r = sysctl(mib, 4, &kp, &sz, NULL, 0);
+	emit("c208.proc.kernproc_nopid r=%d errno=%d", r, errno);
+
+	memset(&ru1, 0, sizeof(ru1));
+	r = proc_pid_rusage(getpid(), RUSAGE_INFO_V1, (rusage_info_t)&ru1);
+	emit("c208.proc.rusage_v1 r=%d resident_pos=%d", r,
+	    ru1.ri_resident_size > 0);
+	memset(&ru2, 0, sizeof(ru2));
+	r = proc_pid_rusage(getpid(), RUSAGE_INFO_V2, (rusage_info_t)&ru2);
+	emit("c208.proc.rusage_v2 r=%d", r);
+	errno = 0;
+	r = proc_pid_rusage(getpid(), 99, (rusage_info_t)&ru2);
+	emit("c208.proc.rusage_badver r=%d errno=%d", r, errno);
+	kid = (int)proc_listallpids(NULL, 0);
+	emit("c208.proc.listall_sizequery pos=%d", kid > 0);
+
+	memset(&rl, 0, sizeof(rl));
+	errno = 0;
+	r = getrlimit(RLIMIT_NPROC, &rl);
+	emit("c208.rlim.nproc r=%d curinf=%d maxinf=%d", r,
+	    rl.rlim_cur == RLIM_INFINITY, rl.rlim_max == RLIM_INFINITY);
+	r = getrlimit(RLIMIT_MEMLOCK, &rl);
+	emit("c208.rlim.memlock r=%d cur_pos=%d", r, rl.rlim_cur > 0);
+#ifdef RLIMIT_KQUEUE
+	r = getrlimit(RLIMIT_KQUEUE, &rl);
+	emit("c208.rlim.kqueue r=%d cur_pos=%d", r, rl.rlim_cur > 0);
+#endif
+	getrlimit(RLIMIT_MEMLOCK, &orig);
+	rl = orig;
+	rl.rlim_cur = 0;
+	r = setrlimit(RLIMIT_MEMLOCK, &rl);
+	emit("c208.rlim.memlock_zero r=%d", r);
+	r = setrlimit(RLIMIT_MEMLOCK, &orig);
+	emit("c208.rlim.memlock_restore r=%d", r);
+}
+
+static semaphore_t g_c208_sem;
+
+static void *
+c208_sem_thread(void *arg)
+{
+	(void)arg;
+	semaphore_wait(g_c208_sem);
+	return NULL;
+}
+
+static void
+case_c208_machsem(void)
+{
+	semaphore_t sem;
+	pthread_t th;
+	thread_t mth;
+	host_basic_info_data_t hi;
+	mach_msg_type_number_t cnt;
+	char sbuf[1024];
+	kern_return_t kr, kr2;
+	mach_vm_address_t addr, fixed;
+	int r;
+
+	kr = semaphore_create(mach_task_self(), &sem, SYNC_POLICY_FIFO, 0);
+	emit("c208.msem.create kr=%d", (int)kr);
+	if (kr != KERN_SUCCESS) {
+		return;
+	}
+	kr = semaphore_timedwait(sem, (mach_timespec_t) { 0, 0 });
+	emit("c208.msem.timedwait_zero kr=%d", (int)kr);
+	emit("c208.msem.signal kr=%d", (int)semaphore_signal(sem));
+	emit("c208.msem.wait kr=%d", (int)semaphore_wait(sem));
+	kr = semaphore_timedwait(sem, (mach_timespec_t) { 0, 0 });
+	emit("c208.msem.timedwait_empty kr=%d", (int)kr);
+	emit("c208.msem.destroy kr=%d",
+	    (int)semaphore_destroy(mach_task_self(), sem));
+
+	g_c208_sem = MACH_PORT_NULL;
+	kr = semaphore_create(mach_task_self(), &g_c208_sem,
+	    SYNC_POLICY_FIFO, 0);
+	r = pthread_create(&th, NULL, c208_sem_thread, NULL);
+	emit("c208.msem.thread_create kr=%d pt=%d", (int)kr, r);
+	if (r == 0 && kr == KERN_SUCCESS) {
+		mth = pthread_mach_thread_np(th);
+		kr = thread_suspend(mth);
+		emit("c208.msem.thread_suspend kr=%d", (int)kr);
+		kr = thread_resume(mth);
+		emit("c208.msem.thread_resume kr=%d", (int)kr);
+		semaphore_signal(g_c208_sem);
+		r = pthread_join(th, NULL);
+		emit("c208.msem.thread_join r=%d", r);
+	}
+	if (g_c208_sem != MACH_PORT_NULL) {
+		semaphore_destroy(mach_task_self(), g_c208_sem);
+	}
+
+	memset(&hi, 0, sizeof(hi));
+	cnt = HOST_BASIC_INFO_COUNT;
+	kr = host_info(mach_host_self(), HOST_BASIC_INFO,
+	    (host_info_t)&hi, &cnt);
+	emit("c208.msem.host_basic kr=%d cnt_eq=%d cpu_pos=%d mem_pos=%d",
+	    (int)kr, cnt == HOST_BASIC_INFO_COUNT, hi.max_cpus > 0,
+	    hi.memory_size > 0);
+	memset(sbuf, 0, sizeof(sbuf));
+	cnt = HOST_SCHED_INFO_COUNT;
+	kr = host_info(mach_host_self(), HOST_SCHED_INFO,
+	    (host_info_t)sbuf, &cnt);
+	emit("c208.msem.host_sched kr=%d cnt_eq=%d", (int)kr,
+	    cnt == HOST_SCHED_INFO_COUNT);
+
+	addr = 0;
+	kr = mach_vm_allocate(mach_task_self(), &addr, 4096,
+	    VM_FLAGS_ANYWHERE);
+	fixed = addr;
+	kr2 = kr == KERN_SUCCESS
+	    ? mach_vm_allocate(mach_task_self(), &fixed, 4096,
+		VM_FLAGS_FIXED)
+	    : KERN_FAILURE;
+	emit("c208.msem.vm_fixed_existing nonzero=%d", kr2 != KERN_SUCCESS);
+	if (kr == KERN_SUCCESS) {
+		mach_vm_deallocate(mach_task_self(), addr, 4096);
+	}
+}
+
+static void
+case_c208_spawnenv(void)
+{
+	posix_spawn_file_actions_t fa;
+	char exe[PATH_MAX];
+	uint32_t sz = sizeof(exe);
+	pid_t pid;
+	int st, r;
+	char *argv[4];
+	char *envp1[3];
+	char *envp0[1];
+
+	case_dir("c208spawn");
+	if (_NSGetExecutablePath(exe, &sz) != 0) {
+		emit("c208.spawnenv.noexe");
+		return;
+	}
+	argv[0] = exe;
+	argv[1] = (char *)"--child-env";
+	argv[2] = (char *)"EDEN_C208_X";
+	argv[3] = NULL;
+	envp1[0] = (char *)"EDEN_C208_X=hello42";
+	envp1[1] = (char *)"OTHER=1";
+	envp1[2] = NULL;
+	envp0[0] = NULL;
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 1, "envout.txt",
+	    O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	st = 0;
+	r = posix_spawn(&pid, exe, &fa, NULL, argv, envp1);
+	if (r == 0) {
+		waitpid(pid, &st, 0);
+	}
+	emit("c208.spawnenv.custom r=%d exit=%d eq=%d", r,
+	    r == 0 && WIFEXITED(st) ? WEXITSTATUS(st) : -1,
+	    file_eq("envout.txt", "v=hello42\n"));
+	posix_spawn_file_actions_destroy(&fa);
+
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 1, "envout0.txt",
+	    O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	st = 0;
+	r = posix_spawn(&pid, exe, &fa, NULL, argv, envp0);
+	if (r == 0) {
+		waitpid(pid, &st, 0);
+	}
+	emit("c208.spawnenv.empty r=%d exit=%d eq=%d", r,
+	    r == 0 && WIFEXITED(st) ? WEXITSTATUS(st) : -1,
+	    file_eq("envout0.txt", "v=(null)\n"));
+	posix_spawn_file_actions_destroy(&fa);
+
+	argv[1] = (char *)"--child-env";
+	argv[2] = (char *)"PATH";
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 1, "envoutp.txt",
+	    O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	st = 0;
+	r = posix_spawn(&pid, exe, &fa, NULL, argv, envp0);
+	if (r == 0) {
+		waitpid(pid, &st, 0);
+	}
+	emit("c208.spawnenv.no_path r=%d exit=%d eq=%d", r,
+	    r == 0 && WIFEXITED(st) ? WEXITSTATUS(st) : -1,
+	    file_eq("envoutp.txt", "v=(null)\n"));
+	posix_spawn_file_actions_destroy(&fa);
+}
+
+
+/* C212 new groups: absent Linux/timedlock APIs, xattr options, ptrace,
+ * getdirentries, aio/lio edges, os_unfair_lock + key dtor + atfork,
+ * mach_vm_read_overwrite/page_query/protect, mach no-senders notify,
+ * TCP/UDP loopback edges, kevent ABSTIME/vnode sequence, process-group
+ * and signal edges, execve/execlp/spawnp PATH edges. */
+
+static volatile sig_atomic_t g_c212_sig1;
+static volatile sig_atomic_t g_c212_siginfo_ok;
+static volatile int g_c212_siginfo_code;
+static volatile int g_c212_siginfo_pid_eq;
+static pthread_key_t g_c212_key;
+static volatile int g_c212_key_dtor_ok;
+static volatile int g_c212_atfork_prep;
+static volatile int g_c212_atfork_parent;
+static volatile int g_c212_atfork_child;
+
+static void
+c212_sig1_handler(int sig)
+{
+	(void)sig;
+	g_c212_sig1 = 1;
+}
+
+static void
+c212_siginfo_handler(int sig, siginfo_t *info, void *ctx)
+{
+	(void)ctx;
+	g_c212_siginfo_code = info != NULL ? info->si_code : 999;
+	g_c212_siginfo_pid_eq = info != NULL && info->si_pid == getpid();
+	g_c212_siginfo_ok = sig == SIGUSR2 && info != NULL &&
+	    info->si_signo == SIGUSR2 && info->si_code == 0 &&
+	    info->si_pid == getpid();
+}
+
+static void
+c212_key_dtor(void *v)
+{
+	g_c212_key_dtor_ok = v == (void *)7;
+}
+
+static void *
+c212_key_thread(void *arg)
+{
+	(void)arg;
+	pthread_setspecific(g_c212_key, (void *)7);
+	return NULL;
+}
+
+static void
+c212_atfork_prepare(void)
+{
+	g_c212_atfork_prep++;
+}
+
+static void
+c212_atfork_parent(void)
+{
+	g_c212_atfork_parent++;
+}
+
+static void
+c212_atfork_child(void)
+{
+	g_c212_atfork_child = 1;
+}
+
+static void
+case_c212_absent2(void)
+{
+	static const char *absent[] = {
+		"pipe2", "dup3", "eventfd", "timerfd_create", "signalfd",
+		"epoll_create", "memfd_create", "getrandom", "statx",
+		"openat2", "renameat2", "copy_file_range", "futex", "clone",
+		"unshare", "ppoll", "pthread_mutex_timedlock",
+		"pthread_rwlock_timedrdlock", "pthread_rwlock_timedwrlock",
+		"pthread_barrier_init", "pthread_barrier_wait",
+		"pthread_spin_lock", "pthread_spin_init",
+		"pthread_condattr_setclock", "futimesat", "lgetxattr",
+		"sem_clockwait", "timer_create", "clock_nanosleep", NULL
+	};
+	static const char *present[] = {
+		"getdirentries", "mach_vm_read_overwrite",
+		"mach_vm_page_query", "aio_cancel", "lio_listio", "ptrace",
+		"gethostuuid", "fchmodat", "lchmod", "utimes", "lutimes",
+		"getentropy", "os_unfair_lock_lock", "pthread_atfork",
+		"mach_port_request_notification", NULL
+	};
+	size_t i;
+
+	for (i = 0; absent[i] != NULL; i++) {
+		emit("c212.absent.%s present=%d", absent[i],
+		    sym(absent[i]) != NULL);
+	}
+	for (i = 0; present[i] != NULL; i++) {
+		emit("c212.present.%s present=%d", present[i],
+		    sym(present[i]) != NULL);
+	}
+}
+
+static void
+case_c212_xattr(void)
+{
+	int fd, r;
+	ssize_t n;
+	char buf[64], list[256];
+
+	case_dir("c212xattr");
+	fd = open("f", O_CREAT | O_RDWR, 0644);
+	if (fd < 0) {
+		emit("c212.xattr.create errno=%d", errno);
+		return;
+	}
+	write(fd, "abc", 3);
+	errno = 0;
+	r = setxattr("f", "user.test", "val", 3, 0, 0);
+	emit("c212.xattr.set r=%d errno=%d", r, errno);
+	memset(buf, 0, sizeof(buf));
+	errno = 0;
+	n = getxattr("f", "user.test", buf, sizeof(buf), 0, 0);
+	emit("c212.xattr.get n=%lld eq=%d errno=%d", (long long)n,
+	    n == 3 && memcmp(buf, "val", 3) == 0, errno);
+	memset(list, 0, sizeof(list));
+	errno = 0;
+	n = listxattr("f", list, sizeof(list), 0);
+	emit("c212.xattr.list n=%lld has=%d errno=%d", (long long)n,
+	    n > 0 && strstr(list, "user.test") != NULL, errno);
+	errno = 0;
+	n = listxattr("f", NULL, 0, 0);
+	emit("c212.xattr.list_sizequery pos=%d errno=%d", n > 0, errno);
+	errno = 0;
+	n = getxattr("f", "user.missing", buf, sizeof(buf), 0, 0);
+	emit("c212.xattr.get_missing n=%lld errno=%d", (long long)n, errno);
+	errno = 0;
+	r = fsetxattr(fd, "user.fd", "fv", 2, 0, 0);
+	memset(buf, 0, sizeof(buf));
+	n = r == 0 ? fgetxattr(fd, "user.fd", buf, sizeof(buf), 0, 0) : -99;
+	emit("c212.xattr.fsetget r=%d n=%lld eq=%d errno=%d", r,
+	    (long long)n, n == 2 && memcmp(buf, "fv", 2) == 0, errno);
+	errno = 0;
+	r = setxattr("missing_xyz", "user.test", "v", 1, 0, 0);
+	emit("c212.xattr.set_missingfile r=%d errno=%d", r, errno);
+	errno = 0;
+	r = removexattr("f", "user.test", 0);
+	emit("c212.xattr.remove r=%d errno=%d", r, errno);
+	errno = 0;
+	r = removexattr("f", "user.test", 0);
+	emit("c212.xattr.remove_again r=%d errno=%d", r, errno);
+	symlink("f", "ln");
+	errno = 0;
+	r = setxattr("ln", "user.link", "lv", 2, 0, 0);
+	emit("c212.xattr.set_via_link r=%d errno=%d", r, errno);
+	memset(buf, 0, sizeof(buf));
+	errno = 0;
+	n = getxattr("f", "user.link", buf, sizeof(buf), 0, 0);
+	emit("c212.xattr.get_on_target n=%lld eq=%d errno=%d",
+	    (long long)n, n == 2 && memcmp(buf, "lv", 2) == 0, errno);
+	errno = 0;
+	n = getxattr("ln", "user.link", buf, sizeof(buf), 0,
+	    XATTR_NOFOLLOW);
+	emit("c212.xattr.get_link_nofollow n=%lld errno=%d",
+	    (long long)n, errno);
+	errno = 0;
+	n = getxattr("ln", "user.link", buf, sizeof(buf), 0, 0);
+	emit("c212.xattr.get_link_follow n=%lld errno=%d",
+	    (long long)n, errno);
+	errno = 0;
+	n = listxattr("missing_xyz", list, sizeof(list), 0);
+	emit("c212.xattr.list_missing n=%lld errno=%d", (long long)n,
+	    errno);
+	close(fd);
+}
+
+static void
+case_c212_ptrace(void)
+{
+	int pp[2], r, e, wst, cread;
+	pid_t pid;
+
+	pipe(pp);
+	pid = fork();
+	if (pid == 0) {
+		int rr, ee;
+		close(pp[0]);
+		errno = 0;
+		rr = ptrace(PT_TRACE_ME, 0, NULL, 0);
+		ee = errno;
+		if (write(pp[1], &ee, sizeof(ee)) < 0) {
+		}
+		if (write(pp[1], &rr, sizeof(rr)) < 0) {
+		}
+		raise(SIGSTOP);
+		_exit(7);
+	}
+	close(pp[1]);
+	e = -9;
+	r = -9;
+	cread = read(pp[0], &e, sizeof(e)) == (ssize_t)sizeof(e) &&
+	    read(pp[0], &r, sizeof(r)) == (ssize_t)sizeof(r);
+	close(pp[0]);
+	emit("c212.ptrace.traceme read=%d r=%d errno=%d", cread, r, e);
+	wst = 0;
+	waitpid(pid, &wst, 0);
+	emit("c212.ptrace.stopped stopped=%d sig_stop=%d",
+	    WIFSTOPPED(wst), WIFSTOPPED(wst) && WSTOPSIG(wst) == SIGSTOP);
+	errno = 0;
+	r = ptrace(PT_CONTINUE, pid, NULL, 1);
+	emit("c212.ptrace.continue r=%d errno=%d", r, errno);
+	errno = 0;
+	r = ptrace(PT_KILL, pid, NULL, 0);
+	emit("c212.ptrace.kill r=%d errno=%d", r, errno);
+	wst = 0;
+	waitpid(pid, &wst, 0);
+	emit("c212.ptrace.killed signaled=%d sig_kill=%d",
+	    WIFSIGNALED(wst), WIFSIGNALED(wst) && WTERMSIG(wst) == SIGKILL);
+	errno = 0;
+	r = ptrace(-33, getpid(), NULL, 0);
+	emit("c212.ptrace.badreq r=%d errno=%d", r, errno);
+	errno = 0;
+	r = ptrace(PT_ATTACHEXC, 999999, NULL, 0);
+	emit("c212.ptrace.attach_nonexist r=%d errno=%d", r, errno);
+	errno = 0;
+	r = ptrace(PT_DENY_ATTACH, 0, NULL, 0);
+	emit("c212.ptrace.deny_attach r=%d errno=%d", r, errno);
+}
+
+static void
+case_c212_dirent2(void)
+{
+	typedef int (*gde_fn)(int, char *, int, long *);
+	gde_fn gde;
+	int fd, dfd, count, found_dot, found_dd, found_a, found_b, found_sd;
+	int isreg_a, r;
+	long base;
+	ssize_t n;
+	char buf[8192];
+	DIR *dir;
+	struct dirent ent, *res;
+	int have_a, pre;
+
+	case_dir("c212dir");
+	write_file("a1", "x", 0644);
+	write_file("b2", "y", 0644);
+	mkdir("sd", 0700);
+	gde = (gde_fn)sym("getdirentries");
+	fd = open(".", O_RDONLY);
+	memset(buf, 0, sizeof(buf));
+	base = 0;
+	errno = 0;
+	n = (fd >= 0 && gde != NULL) ? gde(fd, buf, sizeof(buf), &base) : -99;
+	count = 0;
+	found_dot = found_dd = found_a = found_b = found_sd = isreg_a = 0;
+	if (n > 0) {
+		/* Legacy getdirentries dirent: ino32, reclen16 at +4,
+		 * type at +6, name at +8 (host dump). */
+		ssize_t off = 0;
+		while (off + 8 <= n) {
+			uint16_t reclen;
+			unsigned char dtype;
+			const char *nm = buf + off + 8;
+			memcpy(&reclen, buf + off + 4, sizeof(reclen));
+			dtype = (unsigned char)buf[off + 6];
+			if (reclen < 12 || off + reclen > n) {
+				break;
+			}
+			count++;
+			if (strcmp(nm, ".") == 0) {
+				found_dot = 1;
+			} else if (strcmp(nm, "..") == 0) {
+				found_dd = 1;
+			} else if (strcmp(nm, "a1") == 0) {
+				found_a = 1;
+				isreg_a = dtype == DT_REG;
+			} else if (strcmp(nm, "b2") == 0) {
+				found_b = 1;
+			} else if (strcmp(nm, "sd") == 0) {
+				found_sd = 1;
+			}
+			off += reclen;
+		}
+	}
+	emit("c212.dir.getdirentries n_pos=%d count=%d dot=%d dotdot=%d "
+	    "a1=%d reg=%d b2=%d sd=%d errno=%d", n > 0, count, found_dot,
+	    found_dd, found_a, isreg_a, found_b, found_sd, errno);
+	errno = 0;
+	n = (fd >= 0 && gde != NULL) ? gde(fd, buf, sizeof(buf), &base) : -99;
+	emit("c212.dir.getdirentries2 n_pos=%d errno=%d", n > 0, errno);
+	dfd = open("a1", O_RDONLY);
+	errno = 0;
+	n = (dfd >= 0 && gde != NULL) ? gde(dfd, buf, sizeof(buf), &base) : -99;
+	emit("c212.dir.getdirentries_file n=%lld errno=%d",
+	    (long long)n, errno);
+	errno = 0;
+	n = gde != NULL ? gde(-1, buf, sizeof(buf), &base) : -99;
+	emit("c212.dir.getdirentries_badfd n=%lld errno=%d",
+	    (long long)n, errno);
+	errno = 0;
+	dir = dfd >= 0 ? fdopendir(dfd) : NULL;
+	emit("c212.dir.fdopendir_file null=%d errno=%d", dir == NULL, errno);
+	if (dir != NULL) {
+		closedir(dir);
+	}
+	if (dfd >= 0) {
+		close(dfd);
+	}
+	dir = opendir(".");
+	have_a = 0;
+	pre = 0;
+	if (dir != NULL) {
+		pre = telldir(dir) >= 0;
+		memset(&ent, 0, sizeof(ent));
+		(void)readdir_r(dir, &ent, &res);
+		seekdir(dir, 0);
+		while (readdir_r(dir, &ent, &res) == 0 && res != NULL) {
+			if (strcmp(ent.d_name, "a1") == 0) {
+				have_a = 1;
+			}
+		}
+		emit("c212.dir.readdir_r telldir_pos=%d found_a1=%d "
+		    "dirfd_pos=%d", pre, have_a, dirfd(dir) >= 0);
+		r = closedir(dir);
+		emit("c212.dir.closedir r=%d", r);
+	} else {
+		emit("c212.dir.readdir_r open_failed errno=%d", errno);
+	}
+	if (fd >= 0) {
+		close(fd);
+	}
+}
+
+static void
+case_c212_aio2(void)
+{
+	struct aiocb rd, wr, fs, dc;
+	struct aiocb *list[2];
+	struct timespec zero;
+	char rbuf[8], buf[8];
+	int fd, dfd, r, r2;
+
+	case_dir("c212aio");
+	fd = open("f", O_CREAT | O_RDWR, 0644);
+	if (fd < 0) {
+		emit("c212.aio.create errno=%d", errno);
+		return;
+	}
+	write(fd, "abcdef", 6);
+	memset(rbuf, 0, sizeof(rbuf));
+	memset(&rd, 0, sizeof(rd));
+	rd.aio_fildes = fd;
+	rd.aio_buf = rbuf;
+	rd.aio_nbytes = 3;
+	rd.aio_offset = 0;
+	rd.aio_lio_opcode = LIO_READ;
+	memset(&wr, 0, sizeof(wr));
+	wr.aio_fildes = fd;
+	wr.aio_buf = "XYZ";
+	wr.aio_nbytes = 3;
+	wr.aio_offset = 3;
+	wr.aio_lio_opcode = LIO_WRITE;
+	list[0] = &rd;
+	list[1] = &wr;
+	errno = 0;
+	r = lio_listio(LIO_WAIT, list, 2, NULL);
+	memset(buf, 0, sizeof(buf));
+	r2 = (int)pread(fd, buf, 3, 3);
+	emit("c212.aio.lio_wait r=%d errno=%d rd_err=%d wr_err=%d "
+	    "rd_data=%d wr_data=%d", r, errno, aio_error(&rd),
+	    aio_error(&wr), memcmp(rbuf, "abc", 3) == 0,
+	    r2 == 3 && memcmp(buf, "XYZ", 3) == 0);
+	errno = 0;
+	r = lio_listio(99, NULL, 0, NULL);
+	emit("c212.aio.lio_badmode r=%d errno=%d", r, errno);
+	errno = 0;
+	r = lio_listio(LIO_WAIT, NULL, 1, NULL);
+	emit("c212.aio.lio_null_list r=%d errno=%d", r, errno);
+
+	memset(rbuf, 0, sizeof(rbuf));
+	memset(&rd, 0, sizeof(rd));
+	rd.aio_fildes = fd;
+	rd.aio_buf = rbuf;
+	rd.aio_nbytes = 2;
+	rd.aio_offset = 4;
+	rd.aio_lio_opcode = LIO_READ;
+	list[0] = &rd;
+	errno = 0;
+	r = lio_listio(LIO_NOWAIT, list, 1, NULL);
+	memset(&zero, 0, sizeof(zero));
+	r2 = aio_suspend(list, 1, &zero);
+	emit("c212.aio.lio_nowait r=%d suspend0=%d err=%d", r, r2,
+	    aio_error(&rd));
+	{
+		struct aiocb *one[1];
+		one[0] = &rd;
+		r2 = aio_suspend(one, 1, NULL);
+		emit("c212.aio.lio_nowait_done suspend=%d err=%d data=%d",
+		    r2, aio_error(&rd), memcmp(rbuf, "ef", 2) == 0);
+	}
+	memset(&dc, 0, sizeof(dc));
+	dc.aio_fildes = -1;
+	dc.aio_buf = buf;
+	dc.aio_nbytes = 1;
+	errno = 0;
+	r = aio_cancel(-1, &dc);
+	emit("c212.aio.cancel_badfd r=%d errno=%d", r, errno);
+	memset(&fs, 0, sizeof(fs));
+	fs.aio_fildes = fd;
+	errno = 0;
+	r = aio_fsync(O_SYNC, &fs);
+	{
+		struct aiocb *one[1];
+		one[0] = &fs;
+		r2 = r == 0 ? aio_suspend(one, 1, NULL) : -99;
+		emit("c212.aio.fsync r=%d suspend=%d err=%d errno=%d", r,
+		    r2, r == 0 ? aio_error(&fs) : -99, errno);
+	}
+	dfd = open(".", O_RDONLY);
+	memset(&dc, 0, sizeof(dc));
+	dc.aio_fildes = dfd;
+	dc.aio_buf = buf;
+	dc.aio_nbytes = 4;
+	dc.aio_offset = 0;
+	errno = 0;
+	r = aio_read(&dc);
+	{
+		struct aiocb *one[1];
+		one[0] = &dc;
+		r2 = r == 0 ? aio_suspend(one, 1, NULL) : -99;
+		emit("c212.aio.read_dir r=%d suspend=%d err=%d ret_neg=%d "
+		    "errno=%d", r, r2, r == 0 ? aio_error(&dc) : -99,
+		    r == 0 ? aio_return(&dc) < 0 : -1, errno);
+	}
+	if (dfd >= 0) {
+		close(dfd);
+	}
+	close(fd);
+}
+
+static void
+case_c212_sync2(void)
+{
+	os_unfair_lock lk = OS_UNFAIR_LOCK_INIT;
+	pthread_t th;
+	struct sigaction sa0;
+	int r, prep0, parent0;
+
+	os_unfair_lock_lock(&lk);
+	emit("c212.sync.unfair_try_held=%d",
+	    os_unfair_lock_trylock(&lk));
+	os_unfair_lock_unlock(&lk);
+	r = os_unfair_lock_trylock(&lk);
+	emit("c212.sync.unfair_try_free=%d", r);
+	os_unfair_lock_unlock(&lk);
+
+	g_c212_key_dtor_ok = 0;
+	r = pthread_key_create(&g_c212_key, c212_key_dtor);
+	emit("c212.sync.key_create r=%d", r);
+	if (r == 0) {
+		r = pthread_create(&th, NULL, c212_key_thread, NULL);
+		if (r == 0) {
+			pthread_join(th, NULL);
+		}
+		emit("c212.sync.key_dtor_seen=%d", g_c212_key_dtor_ok);
+		pthread_key_delete(g_c212_key);
+	}
+	prep0 = g_c212_atfork_prep;
+	parent0 = g_c212_atfork_parent;
+	r = pthread_atfork(c212_atfork_prepare, c212_atfork_parent,
+	    c212_atfork_child);
+	emit("c212.sync.atfork_register r=%d", r);
+	if (r == 0) {
+		int pp[2], wst, got = -1, ok = 0;
+		pid_t pid;
+		pipe(pp);
+		pid = fork();
+		if (pid == 0) {
+			close(pp[0]);
+			got = g_c212_atfork_child;
+			if (write(pp[1], &got, sizeof(got)) < 0) {
+			}
+			_exit(0);
+		}
+		close(pp[1]);
+		got = read(pp[0], &got, sizeof(got)) == (ssize_t)sizeof(got)
+		    ? got : -9;
+		close(pp[0]);
+		wst = 0;
+		waitpid(pid, &wst, 0);
+		ok = WIFEXITED(wst) && WEXITSTATUS(wst) == 0;
+		emit("c212.sync.atfork child_flag=%d prep=%d parent=%d "
+		    "child_exit=%d", got, g_c212_atfork_prep > prep0,
+		    g_c212_atfork_parent > parent0, ok);
+	}
+	memset(&sa0, 0, sizeof(sa0));
+	sa0.sa_handler = SIG_DFL;
+	r = sigaction(SIGUSR1, &sa0, NULL);
+	emit("c212.sync.sigaction_dfl r=%d", r);
+}
+
+static void
+case_c212_machvm2(void)
+{
+	mach_vm_address_t addr = 0, addr2 = 0;
+	mach_vm_size_t sz;
+	kern_return_t kr;
+	size_t pg = (size_t)getpagesize();
+	char out[4];
+	integer_t disp, refs;
+
+	kr = mach_vm_allocate(mach_task_self(), &addr, pg * 2,
+	    VM_FLAGS_ANYWHERE);
+	emit("c212.mvm.alloc2 kr=%d nz=%d", kr, addr != 0);
+	if (kr != KERN_SUCCESS) {
+		return;
+	}
+	*(char *)addr = 'A';
+	*(char *)(addr + pg) = 'B';
+	memset(out, 0, sizeof(out));
+	sz = 1;
+	kr = mach_vm_read_overwrite(mach_task_self(), addr, 1,
+	    (mach_vm_address_t)(uintptr_t)out, &sz);
+	emit("c212.mvm.read_overwrite1 kr=%d val=%d sz_eq=%d", kr,
+	    out[0] == 'A', sz == 1);
+	*(char *)(addr + pg - 1) = 'C';
+	memset(out, 0, sizeof(out));
+	sz = 2;
+	kr = mach_vm_read_overwrite(mach_task_self(), addr + pg - 1, 2,
+	    (mach_vm_address_t)(uintptr_t)out, &sz);
+	emit("c212.mvm.read_overwrite2 kr=%d vals=%d", kr,
+	    out[0] == 'C' && out[1] == 'B');
+	sz = 1;
+	kr = mach_vm_read_overwrite(mach_task_self(),
+	    (mach_vm_address_t)0x100000000000ULL, 1,
+	    (mach_vm_address_t)(uintptr_t)out, &sz);
+	emit("c212.mvm.read_overwrite_unmapped nonzero=%d", kr != 0);
+	kr = mach_vm_protect(mach_task_self(), addr, pg, FALSE, VM_PROT_READ);
+	emit("c212.mvm.protect_ro kr=%d", kr);
+	kr = mach_vm_write(mach_task_self(), addr,
+	    (vm_offset_t)(uintptr_t)"y", 1);
+	emit("c212.mvm.write_ro nonzero=%d unchanged=%d", kr != 0,
+	    *(char *)addr == 'A');
+	kr = mach_vm_protect(mach_task_self(), addr, pg, FALSE,
+	    VM_PROT_READ | VM_PROT_WRITE);
+	emit("c212.mvm.protect_rw_back kr=%d", kr);
+	kr = mach_vm_write(mach_task_self(), addr,
+	    (vm_offset_t)(uintptr_t)"y", 1);
+	emit("c212.mvm.write_rw kr=%d val=%d", kr, *(char *)addr == 'y');
+	kr = mach_vm_page_query(mach_task_self(), addr, &disp, &refs);
+	emit("c212.mvm.page_query kr=%d", kr);
+	kr = mach_vm_page_query(mach_task_self(), addr + pg * 64, &disp,
+	    &refs);
+	emit("c212.mvm.page_query_unmapped kr=%d", kr);
+	{
+		mach_vm_address_t a0 = 0;
+		kr = mach_vm_allocate(mach_task_self(), &a0, 0,
+		    VM_FLAGS_ANYWHERE);
+		emit("c212.mvm.alloc0 kr=%d", kr);
+		if (kr == KERN_SUCCESS && a0 != 0) {
+			mach_vm_deallocate(mach_task_self(), a0, 0);
+		}
+	}
+	kr = mach_vm_deallocate(mach_task_self(), addr + pg * 512, pg);
+	emit("c212.mvm.dealloc_unmapped nonzero=%d", kr != 0);
+	kr = mach_vm_allocate(mach_task_self(), &addr2, pg * 3,
+	    VM_FLAGS_ANYWHERE);
+	if (kr == KERN_SUCCESS) {
+		char *p = (char *)addr2;
+		p[0] = 'p';
+		p[pg] = 'q';
+		p[pg * 2] = 'r';
+		kr = mach_vm_deallocate(mach_task_self(), addr2 + pg, pg);
+		sz = 1;
+		emit("c212.mvm.dealloc_mid kr=%d p0=%d p2=%d hole_nonzero=%d",
+		    kr, p[0] == 'p', p[pg * 2] == 'r',
+		    mach_vm_read_overwrite(mach_task_self(), addr2 + pg, 1,
+			(mach_vm_address_t)(uintptr_t)out, &sz) != 0);
+		mach_vm_deallocate(mach_task_self(), addr2, pg);
+		mach_vm_deallocate(mach_task_self(), addr2 + pg * 2, pg);
+	}
+	mach_vm_deallocate(mach_task_self(), addr, pg * 2);
+}
+
+static void
+case_c212_machnotify(void)
+{
+	mach_port_t recv = MACH_PORT_NULL, prev = MACH_PORT_NULL;
+	mach_port_type_t type = 0;
+	mach_msg_header_t hdr;
+	kern_return_t kr;
+	int r;
+
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
+	    &recv);
+	emit("c212.mnotify.alloc kr=%d nz=%d", kr, recv != MACH_PORT_NULL);
+	if (kr != KERN_SUCCESS) {
+		return;
+	}
+	kr = mach_port_insert_right(mach_task_self(), recv, recv,
+	    MACH_MSG_TYPE_MAKE_SEND);
+	emit("c212.mnotify.insert_send kr=%d", kr);
+	kr = mach_port_type(mach_task_self(), recv, &type);
+	emit("c212.mnotify.type kr=%d has_recv=%d has_send=%d", kr,
+	    (type & MACH_PORT_TYPE_RECEIVE) != 0,
+	    (type & MACH_PORT_TYPE_SEND) != 0);
+	kr = mach_port_request_notification(mach_task_self(), recv,
+	    MACH_NOTIFY_NO_SENDERS, 0, recv, MACH_MSG_TYPE_MAKE_SEND_ONCE,
+	    &prev);
+	emit("c212.mnotify.req_nosenders kr=%d prev_null=%d", kr,
+	    prev == MACH_PORT_NULL);
+(void)type;
+	kr = mach_port_mod_refs(mach_task_self(), recv, MACH_PORT_RIGHT_SEND,
+	    -1);
+	emit("c212.mnotify.modrefs_send_down kr=%d", kr);
+	memset(&hdr, 0, sizeof(hdr));
+	r = (int)mach_msg(&hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
+	    sizeof(hdr), recv, 1000, MACH_PORT_NULL);
+	emit("c212.mnotify.recv id_nosenders=%d size_eq=%d remote_pos=%d",
+	    (int)hdr.msgh_id == MACH_NOTIFY_NO_SENDERS,
+	    hdr.msgh_size == sizeof(hdr),
+	    hdr.msgh_remote_port != MACH_PORT_NULL);
+	kr = mach_port_request_notification(mach_task_self(), recv, 9999, 0,
+	    recv, MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
+	emit("c212.mnotify.req_badid nonzero=%d kr=%d", kr != 0, kr);
+	kr = mach_port_request_notification(mach_task_self(),
+	    MACH_PORT_NULL, MACH_NOTIFY_NO_SENDERS, 0, recv,
+	    MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
+	emit("c212.mnotify.req_null kr=%d", kr);
+	kr = mach_port_request_notification(mach_task_self(), 999999,
+	    MACH_NOTIFY_NO_SENDERS, 0, recv, MACH_MSG_TYPE_MAKE_SEND_ONCE,
+	    &prev);
+	emit("c212.mnotify.req_invalid kr=%d", kr);
+	(void)type;
+	(void)r;
+	kr = thread_switch(mach_thread_self(), 1, 0);
+	emit("c212.mnotify.thread_switch kr=%d", kr);
+	kr = mach_port_deallocate(mach_task_self(), recv);
+	emit("c212.mnotify.dealloc_recv kr=%d", kr);
+}
+
+static void
+case_c212_tcpudp(void)
+{
+	int lfd, cfd = -1, afd, u1, u2, s2, r, r2, one, fl;
+	struct sockaddr_in sin, got;
+	socklen_t sl;
+	char buf[32];
+	ssize_t n;
+
+	memset(&sin, 0, sizeof(sin));
+	sin.sin_family = AF_INET;
+	sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	sin.sin_port = 0;
+	lfd = socket(AF_INET, SOCK_STREAM, 0);
+	r = bind(lfd, (struct sockaddr *)&sin, sizeof(sin));
+	sl = sizeof(got);
+	memset(&got, 0, sizeof(got));
+	r2 = getsockname(lfd, (struct sockaddr *)&got, &sl);
+	emit("c212.tcp.bind_ephemeral r=%d r2=%d port_pos=%d", r, r2,
+	    ntohs(got.sin_port) > 0);
+	{
+		int fd2 = socket(AF_INET, SOCK_STREAM, 0);
+		errno = 0;
+		r = bind(fd2, (struct sockaddr *)&got, sl);
+		emit("c212.tcp.bind_twice r=%d errno=%d", r, errno);
+		close(fd2);
+	}
+	r = listen(lfd, 1);
+	emit("c212.tcp.listen r=%d", r);
+	one = 1;
+	r = setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+	memset(&got, 0, sizeof(got));
+	sl = sizeof(got);
+	(void)getsockname(lfd, (struct sockaddr *)&got, &sl);
+	emit("c212.tcp.reuseaddr_after_bind r=%d port_pos=%d", r,
+	    ntohs(got.sin_port) > 0);
+	cfd = socket(AF_INET, SOCK_STREAM, 0);
+	r = connect(cfd, (struct sockaddr *)&got, sl);
+	afd = accept(lfd, NULL, NULL);
+	emit("c212.tcp.connect_accept r=%d accept_pos=%d", r, afd >= 0);
+	if (afd >= 0) {
+		struct sockaddr_in peer;
+		socklen_t pl = sizeof(peer);
+		memset(&peer, 0, sizeof(peer));
+		r = getpeername(cfd, (struct sockaddr *)&peer, &pl);
+		emit("c212.tcp.peername r=%d fam_inet=%d port_eq=%d", r,
+		    peer.sin_family == AF_INET,
+		    peer.sin_port == got.sin_port);
+		r = (int)send(cfd, "ping", 4, 0);
+		memset(buf, 0, sizeof(buf));
+		n = recv(afd, buf, sizeof(buf), 0);
+		emit("c212.tcp.data send=%d recv_eq=%d", r,
+		    n == 4 && memcmp(buf, "ping", 4) == 0);
+		r = shutdown(cfd, SHUT_WR);
+		n = recv(afd, buf, sizeof(buf), 0);
+		emit("c212.tcp.shutdown_wr_eof r=%d n=%lld", r,
+		    (long long)n);
+		close(afd);
+	}
+	fl = fcntl(lfd, F_GETFL);
+	fcntl(lfd, F_SETFL, fl | O_NONBLOCK);
+	errno = 0;
+	r = accept(lfd, NULL, NULL);
+	emit("c212.tcp.accept_empty_nb r=%d errno=%d", r, errno);
+	if (cfd >= 0) {
+		close(cfd);
+	}
+	close(lfd);
+
+	memset(&sin, 0, sizeof(sin));
+	sin.sin_family = AF_INET;
+	sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	u1 = socket(AF_INET, SOCK_DGRAM, 0);
+	r = bind(u1, (struct sockaddr *)&sin, sizeof(sin));
+	sl = sizeof(got);
+	memset(&got, 0, sizeof(got));
+	r2 = u1 >= 0 ? getsockname(u1, (struct sockaddr *)&got, &sl) : -99;
+	emit("c212.udp.bind_ephemeral r=%d r2=%d port_pos=%d", r, r2,
+	    ntohs(got.sin_port) > 0);
+	s2 = socket(AF_INET, SOCK_DGRAM, 0);
+	errno = 0;
+	r = (int)sendto(s2, "u1", 2, 0, (struct sockaddr *)&got,
+	    sizeof(got) - 4);
+	emit("c212.udp.sendto_shortaddr r=%d errno=%d", r, errno);
+	r = (int)sendto(s2, "u1", 2, 0, (struct sockaddr *)&got, sl);
+	{
+		struct sockaddr_in from;
+		socklen_t fl2 = sizeof(from);
+		memset(buf, 0, sizeof(buf));
+		memset(&from, 0, sizeof(from));
+		n = recvfrom(u1, buf, sizeof(buf), 0,
+		    (struct sockaddr *)&from, &fl2);
+		emit("c212.udp.sendto_recv send=%d n=%lld eq=%d "
+		    "from_port_pos=%d", r, (long long)n,
+		    n == 2 && memcmp(buf, "u1", 2) == 0,
+		    ntohs(from.sin_port) > 0);
+	}
+	fl = fcntl(u1, F_GETFL);
+	fcntl(u1, F_SETFL, fl | O_NONBLOCK);
+	errno = 0;
+	n = recvfrom(u1, buf, sizeof(buf), 0, NULL, NULL);
+	emit("c212.udp.recv_empty_nb n=%lld errno=%d", (long long)n,
+	    errno);
+	r = connect(s2, (struct sockaddr *)&got, sl);
+	r2 = (int)send(s2, "u2", 2, 0);
+	memset(buf, 0, sizeof(buf));
+	fcntl(u1, F_SETFL, fl);
+	n = recv(u1, buf, sizeof(buf), 0);
+	emit("c212.udp.connect_send recv_eq=%d", r == 0 && r2 == 2 &&
+	    n == 2 && memcmp(buf, "u2", 2) == 0);
+	close(s2);
+	close(u1);
+	u2 = u1;
+	(void)u2;
+}
+
+static void
+case_c212_kqabs(void)
+{
+	int kq, p[2], fd, r, wst;
+	pid_t pid;
+	struct kevent ev, out;
+	struct timespec ts;
+	char c;
+
+	kq = kqueue();
+	emit("c212.kqabs.create ge0=%d", kq >= 0);
+	if (kq < 0) {
+		return;
+	}
+	memset(&ev, 0, sizeof(ev));
+	EV_SET(&ev, 555, EVFILT_TIMER, EV_ADD | EV_ONESHOT,
+	    NOTE_ABSOLUTE | NOTE_SECONDS, 0, NULL);
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	emit("c212.kqabs.abstime_add r=%d", r);
+	ts.tv_sec = 2;
+	ts.tv_nsec = 0;
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &ts);
+	emit("c212.kqabs.abstime_past r=%d ident_eq=%d filt_timer=%d", r,
+	    r > 0 && out.ident == 555, r > 0 && out.filter == EVFILT_TIMER);
+
+	case_dir("c212kq");
+	fd = open("vf", O_CREAT | O_RDWR, 0644);
+	if (fd >= 0) {
+		memset(&ev, 0, sizeof(ev));
+		EV_SET(&ev, (uintptr_t)fd, EVFILT_VNODE,
+		    EV_ADD | EV_CLEAR, NOTE_ATTRIB | NOTE_RENAME | NOTE_DELETE,
+		    0, NULL);
+		r = kevent(kq, &ev, 1, NULL, 0, NULL);
+		emit("c212.kqabs.vnode_add r=%d", r);
+		chmod("vf", 0600);
+		ts.tv_sec = 2;
+		ts.tv_nsec = 0;
+		memset(&out, 0, sizeof(out));
+		r = kevent(kq, NULL, 0, &out, 1, &ts);
+		emit("c212.kqabs.vnode_attrib r=%d attrib=%d", r,
+		    r > 0 && (out.fflags & NOTE_ATTRIB) != 0);
+		rename("vf", "vf2");
+		memset(&out, 0, sizeof(out));
+		r = kevent(kq, NULL, 0, &out, 1, &ts);
+		emit("c212.kqabs.vnode_rename r=%d rename=%d", r,
+		    r > 0 && (out.fflags & NOTE_RENAME) != 0);
+		unlink("vf2");
+		memset(&out, 0, sizeof(out));
+		r = kevent(kq, NULL, 0, &out, 1, &ts);
+		emit("c212.kqabs.vnode_delete r=%d delete=%d", r,
+		    r > 0 && (out.fflags & NOTE_DELETE) != 0);
+		close(fd);
+	}
+	pipe(p);
+	memset(&ev, 0, sizeof(ev));
+	EV_SET(&ev, (uintptr_t)p[0], EVFILT_READ, EV_ADD | EV_ONESHOT, 0, 0,
+	    NULL);
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	emit("c212.kqabs.oneshot_add r=%d", r);
+	write(p[1], "x", 1);
+	ts.tv_sec = 2;
+	ts.tv_nsec = 0;
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &ts);
+	emit("c212.kqabs.oneshot_first r=%d filt_read=%d", r,
+	    r > 0 && out.filter == EVFILT_READ);
+	ts.tv_sec = 0;
+	ts.tv_nsec = 0;
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &ts);
+	emit("c212.kqabs.oneshot_second r=%d", r);
+	close(p[0]);
+	close(p[1]);
+	pipe(p);
+	memset(&ev, 0, sizeof(ev));
+	EV_SET(&ev, (uintptr_t)p[1], EVFILT_WRITE,
+	    EV_ADD | EV_DISPATCH, 0, 0, NULL);
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	emit("c212.kqabs.dispatch_add r=%d", r);
+	ts.tv_sec = 2;
+	ts.tv_nsec = 0;
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &ts);
+	emit("c212.kqabs.dispatch_first r=%d filt_write=%d", r,
+	    r > 0 && out.filter == EVFILT_WRITE);
+	ts.tv_sec = 0;
+	ts.tv_nsec = 0;
+	memset(&out, 0, sizeof(out));
+	r = kevent(kq, NULL, 0, &out, 1, &ts);
+	emit("c212.kqabs.dispatch_second r=%d", r);
+	close(p[0]);
+	close(p[1]);
+	(void)pid;
+	(void)wst;
+	(void)c;
+	close(kq);
+}
+
+static void
+case_c212_sigpg(void)
+{
+	struct sigaction sa;
+	unsigned int prev;
+	int r;
+
+	emit("c212.sigpg.getpgid_self_eq=%d", getpgid(0) == getpgrp());
+	errno = 0;
+	r = (int)getpgid(-1);
+	emit("c212.sigpg.getpgid_neg r=%d errno=%d", r, errno);
+	errno = 0;
+	r = setpgid(-1, 0);
+	emit("c212.sigpg.setpgid_negpid r=%d errno=%d", r, errno);
+	errno = 0;
+	r = setpgid(0, -1);
+	emit("c212.sigpg.setpgid_negpgid r=%d errno=%d", r, errno);
+	errno = 0;
+	r = killpg(-1, 0);
+	emit("c212.sigpg.killpg_neg r=%d errno=%d", r, errno);
+	errno = 0;
+	r = killpg(0, 0);
+	emit("c212.sigpg.killpg_self_sig0 r=%d errno=%d", r, errno);
+	errno = 0;
+	r = setsid();
+	emit("c212.sigpg.setsid r_pos=%d sid_self=%d errno=%d", r > 0,
+	    getsid(0) == getpid(), errno);
+	errno = 0;
+	prev = alarm(60);
+	emit("c212.sigpg.alarm_prev_pos=%d", prev > 0);
+	alarm(5);
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = c212_sig1_handler;
+	sigemptyset(&sa.sa_mask);
+	g_c212_sig1 = 0;
+	r = sigaction(SIGUSR1, &sa, NULL);
+	emit("c212.sigpg.install_usr1 r=%d", r);
+	r = pthread_kill(pthread_self(), SIGUSR1);
+	emit("c212.sigpg.pthread_kill r=%d flag=%d", r, g_c212_sig1 != 0);
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_sigaction = c212_siginfo_handler;
+	sa.sa_flags = SA_SIGINFO;
+	sigemptyset(&sa.sa_mask);
+	g_c212_siginfo_ok = 0;
+	r = sigaction(SIGUSR2, &sa, NULL);
+	emit("c212.sigpg.install_siginfo r=%d", r);
+	r = kill(getpid(), SIGUSR2);
+	emit("c212.sigpg.kill_siginfo r=%d ok=%d code=%d pid_eq=%d", r,
+	    g_c212_siginfo_ok, g_c212_siginfo_code,
+	    g_c212_siginfo_pid_eq);
+	signal(SIGUSR1, SIG_DFL);
+	signal(SIGUSR2, SIG_DFL);
+}
+
+static int
+c212_execve_errno(const char *path, char *const argv[])
+{
+	int pp[2], wst, got = -1;
+	pid_t pid;
+
+	pipe(pp);
+	pid = fork();
+	if (pid == 0) {
+		int ee;
+		char *envp[1];
+		close(pp[0]);
+		envp[0] = NULL;
+		execve(path, argv, envp);
+		ee = errno;
+		if (write(pp[1], &ee, sizeof(ee)) < 0) {
+		}
+		_exit(42);
+	}
+	close(pp[1]);
+	if (read(pp[0], &got, sizeof(got)) != (ssize_t)sizeof(got)) {
+		got = -9;
+	}
+	close(pp[0]);
+	wst = 0;
+	waitpid(pid, &wst, 0);
+	if (!WIFEXITED(wst) || WEXITSTATUS(wst) != 42) {
+		return -99;
+	}
+	return got;
+}
+
+static void
+case_c212_forkexec(void)
+{
+	char exe[PATH_MAX], dir[PATH_MAX], base[PATH_MAX];
+	uint32_t sz = sizeof(exe);
+	char *argv_missing[2], *argv_null[1], *argv_ok[3];
+	int r, wst, e;
+	pid_t pid;
+
+	case_dir("c212exec");
+	if (_NSGetExecutablePath(exe, &sz) != 0) {
+		emit("c212.exec.noexe");
+		return;
+	}
+	snprintf(dir, sizeof(dir), "%s", exe);
+	{
+		char *slash = strrchr(dir, '/');
+		if (slash != NULL) {
+			snprintf(base, sizeof(base), "%s", slash + 1);
+			*slash = '\0';
+		} else {
+			snprintf(base, sizeof(base), "%s", exe);
+			dir[0] = '\0';
+		}
+	}
+	argv_missing[0] = (char *)"no-such-prog-xyz";
+	argv_missing[1] = NULL;
+	argv_null[0] = NULL;
+	write_file("textfile", "hello\n", 0755);
+	e = c212_execve_errno("/nonexistent-dir-xyz/prog", argv_missing);
+	emit("c212.exec.execve_missing errno=%d", e);
+	e = c212_execve_errno(".", argv_missing);
+	emit("c212.exec.execve_dir errno=%d", e);
+	e = c212_execve_errno("textfile", argv_missing);
+	emit("c212.exec.execve_text errno=%d", e);
+	e = c212_execve_errno(exe, argv_null);
+	emit("c212.exec.execve_nullargv errno=%d code42=%d", e, e != -99);
+
+	argv_ok[0] = base;
+	argv_ok[1] = (char *)"--child-ok";
+	argv_ok[2] = NULL;
+	if (setenv("PATH", dir, 1) == 0) {
+		pid = fork();
+		if (pid == 0) {
+			execlp(base, base, "--child-ok", (char *)NULL);
+			_exit(99);
+		}
+		wst = 0;
+		waitpid(pid, &wst, 0);
+		emit("c212.exec.execlp_path exit0=%d",
+		    WIFEXITED(wst) && WEXITSTATUS(wst) == 0);
+	}
+	pid = fork();
+	if (pid == 0) {
+		execlp("no-such-prog-xyz-212", "no-such-prog-xyz-212",
+		    (char *)NULL);
+		_exit(88);
+	}
+	wst = 0;
+	waitpid(pid, &wst, 0);
+	emit("c212.exec.execlp_missing exit88=%d",
+	    WIFEXITED(wst) && WEXITSTATUS(wst) == 88);
+	{
+		char pathenv[PATH_MAX];
+		char *envp[2];
+		pid_t spid = 0;
+		snprintf(pathenv, sizeof(pathenv), "PATH=%s", dir);
+		envp[0] = pathenv;
+		envp[1] = NULL;
+		r = posix_spawnp(&spid, base, NULL, NULL, argv_ok, envp);
+		wst = 0;
+		if (r == 0) {
+			waitpid(spid, &wst, 0);
+		}
+		emit("c212.exec.spawnp_path r=%d exit0=%d", r,
+		    r == 0 && WIFEXITED(wst) && WEXITSTATUS(wst) == 0);
+		(void)unsetenv("PATH");
+		envp[0] = (char *)"PATH=/nonexistent-dir-xyz-212";
+		envp[1] = NULL;
+		spid = 0;
+		r = posix_spawnp(&spid, base, NULL, NULL, argv_ok, envp);
+		emit("c212.exec.spawnp_badpath r_non0=%d r_enoent=%d", r != 0,
+		    r == ENOENT);
+		(void)spid;
+	}
+}
+
+
+/* C225 new groups: absent3 dlsym, sync edges (mutex types/cond/key-dtor2/
+ * atfork order/unfair-lock contention), mach_vm read-copy/protect/FIXED,
+ * notify destroyed/dead-name/portset-receive, kqueue dir-vnode/pipe-EOF/
+ * udata-replace/timer-periodic, aio past-EOF/NULL-buf/fsync-rdonly/double-
+ * return/LIO-NULL-cb, xattr CREATE/REPLACE/small-buf/fd-variants/empty,
+ * ptrace attach/detach, unix-stream + closed-port socket edges, file
+ * openat-abs/NOFOLLOW/EXCL/*at-family/posix_fallocate/close_range,
+ * sigwait/SA_NOCLDWAIT/sigsuspend/setitimer, wait WCONTINUED/rusage/vfork. */
+
+static volatile int g_c218_ulock_tri1;
+static volatile int g_c218_ulock_tri2;
+static os_unfair_lock g_c218_ulock = OS_UNFAIR_LOCK_INIT;
+static pthread_mutex_t g_c218_cond_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_c218_cond = PTHREAD_COND_INITIALIZER;
+static volatile int g_c218_cond_in;
+static volatile int g_c218_cond_woke;
+static pthread_key_t g_c218_key2;
+static volatile int g_c218_key2_calls;
+static volatile int g_c218_key2_second9;
+static volatile int g_c218_atfork_seq;
+
+static void
+c218_key2_dtor(void *v)
+{
+	if (g_c218_key2_calls == 0) {
+		g_c218_key2_calls = 1;
+		if (v == (void *)7) {
+			pthread_setspecific(g_c218_key2, (void *)9);
+		}
+	} else {
+		g_c218_key2_calls = 2;
+		g_c218_key2_second9 = v == (void *)9;
+	}
+}
+
+static void *
+c218_key2_thread(void *arg)
+{
+	(void)arg;
+	pthread_setspecific(g_c218_key2, (void *)7);
+	return NULL;
+}
+
+static void
+c218_atfork_a_prep(void)
+{
+	g_c218_atfork_seq = g_c218_atfork_seq * 10 + 1;
+}
+
+static void
+c218_atfork_a_parent(void)
+{
+	g_c218_atfork_seq = g_c218_atfork_seq * 10 + 2;
+}
+
+static void
+c218_atfork_a_child(void)
+{
+	g_c218_atfork_seq = g_c218_atfork_seq * 10 + 3;
+}
+
+static void
+c218_atfork_b_prep(void)
+{
+	g_c218_atfork_seq = g_c218_atfork_seq * 10 + 4;
+}
+
+static void
+c218_atfork_b_parent(void)
+{
+	g_c218_atfork_seq = g_c218_atfork_seq * 10 + 5;
+}
+
+static void
+c218_atfork_b_child(void)
+{
+	g_c218_atfork_seq = g_c218_atfork_seq * 10 + 6;
+}
+
+static void *
+c218_ulock_thread(void *arg)
+{
+	(void)arg;
+	if (!os_unfair_lock_trylock(&g_c218_ulock)) {
+		g_c218_ulock_tri1 = 1;
+	}
+	os_unfair_lock_lock(&g_c218_ulock);
+	g_c218_ulock_tri2 = 1;
+	os_unfair_lock_unlock(&g_c218_ulock);
+	return NULL;
+}
+
+static void *
+c218_cond_waiter(void *arg)
+{
+	(void)arg;
+	pthread_mutex_lock(&g_c218_cond_mu);
+	g_c218_cond_in++;
+	pthread_cond_wait(&g_c218_cond, &g_c218_cond_mu);
+	g_c218_cond_woke++;
+	pthread_mutex_unlock(&g_c218_cond_mu);
+	return NULL;
+}
+
+static void
+case_c218_absent3(void)
+{
+	static const char *absent[] = {
+		"fanotify_init", "inotify_init", "inotify_add_watch",
+		"pidfd_open", "pidfd_send_signal", "clone3",
+		"open_by_handle_at", "name_to_handle_at", "io_uring_setup",
+		"io_uring_enter", "landlock_create_ruleset", "mount_setattr",
+		"move_mount", "fsopen", "userfaultfd", "perf_event_open",
+		"seccomp", "membarrier", "rseq", "process_madvise",
+		"cachestat", "statmount", "listmount", "mq_open",
+		"mq_timedsend", "mq_receive", "futex_wait", "close_range",
+		"posix_fallocate", NULL
+	};
+	static const char *present[] = {
+		"mach_vm_read_list", "flistxattr", "fremovexattr", "sigwait",
+		"clock_getres", "waitid", "mach_port_insert_member",
+		"mach_port_extract_member", "pthread_cond_broadcast",
+		"pthread_mutexattr_settype", "sem_getvalue", "vfork",
+		"sigaction", "kevent", "aio_fsync", "faccessat", "utimensat",
+		"futimens", NULL
+	};
+	size_t i;
+
+	for (i = 0; absent[i] != NULL; i++) {
+		emit("c218.absent.%s present=%d", absent[i],
+		    sym(absent[i]) != NULL);
+	}
+	for (i = 0; present[i] != NULL; i++) {
+		emit("c218.present.%s present=%d", present[i],
+		    sym(present[i]) != NULL);
+	}
+}
+
+static void
+case_c218_sync3(void)
+{
+	pthread_mutexattr_t at;
+	pthread_mutex_t mu;
+	pthread_t th, th2;
+	struct timespec now;
+	int r, i;
+
+	os_unfair_lock_lock(&g_c218_ulock);
+	r = os_unfair_lock_trylock(&g_c218_ulock) ? 1 : 0;
+	emit("c218.sync.ulock_selftry got=%d", r);
+	g_c218_ulock_tri1 = 0;
+	g_c218_ulock_tri2 = 0;
+	r = pthread_create(&th, NULL, c218_ulock_thread, NULL);
+	for (i = 0; i < 1000 && !g_c218_ulock_tri1; i++) {
+		struct timespec ts = { 0, 1000000 };
+		nanosleep(&ts, NULL);
+	}
+	emit("c218.sync.ulock_contend create=%d tri1=%d", r == 0,
+	    g_c218_ulock_tri1 != 0);
+	os_unfair_lock_unlock(&g_c218_ulock);
+	pthread_join(th, NULL);
+	emit("c218.sync.ulock_contend acquired=%d", g_c218_ulock_tri2 != 0);
+
+	pthread_mutexattr_init(&at);
+	pthread_mutexattr_settype(&at, PTHREAD_MUTEX_ERRORCHECK);
+	pthread_mutex_init(&mu, &at);
+	r = pthread_mutex_lock(&mu);
+	r = r * 1000 + pthread_mutex_lock(&mu);
+	emit("c218.sync.mutex_errcheck_relock r_combined=%d", r);
+	r = pthread_mutex_unlock(&mu);
+	emit("c218.sync.mutex_errcheck_unlock r=%d", r);
+	r = pthread_mutex_unlock(&mu);
+	emit("c218.sync.mutex_errcheck_unlock2 r=%d", r);
+	pthread_mutex_destroy(&mu);
+
+	pthread_mutexattr_settype(&at, PTHREAD_MUTEX_RECURSIVE);
+	pthread_mutex_init(&mu, &at);
+	r = pthread_mutex_lock(&mu);
+	r = r * 10 + (pthread_mutex_lock(&mu) == 0 ? 1 : 0);
+	r = r * 10 + (pthread_mutex_lock(&mu) == 0 ? 1 : 0);
+	r = r * 10 + (pthread_mutex_trylock(&mu) == 0 ? 1 : 0);
+	pthread_mutex_unlock(&mu);
+	pthread_mutex_unlock(&mu);
+	pthread_mutex_unlock(&mu);
+	emit("c218.sync.mutex_recursive r=%d try_after=%d", r,
+	    pthread_mutex_trylock(&mu) == 0);
+	pthread_mutex_unlock(&mu);
+	pthread_mutex_destroy(&mu);
+	pthread_mutexattr_destroy(&at);
+
+	pthread_mutex_lock(&g_c218_cond_mu);
+	clock_gettime(CLOCK_REALTIME, &now);
+	now.tv_sec -= 10;
+	r = pthread_cond_timedwait(&g_c218_cond, &g_c218_cond_mu, &now);
+	pthread_mutex_unlock(&g_c218_cond_mu);
+	emit("c218.sync.cond_timedwait_past r=%d is_etimedout=%d", r,
+	    r == ETIMEDOUT);
+
+	g_c218_cond_in = 0;
+	g_c218_cond_woke = 0;
+	pthread_create(&th, NULL, c218_cond_waiter, NULL);
+	pthread_create(&th2, NULL, c218_cond_waiter, NULL);
+	for (i = 0; i < 1000; i++) {
+		int seen;
+		pthread_mutex_lock(&g_c218_cond_mu);
+		seen = g_c218_cond_in;
+		pthread_mutex_unlock(&g_c218_cond_mu);
+		if (seen >= 2) {
+			break;
+		}
+		struct timespec ts = { 0, 1000000 };
+		nanosleep(&ts, NULL);
+	}
+	pthread_cond_broadcast(&g_c218_cond);
+	pthread_join(th, NULL);
+	pthread_join(th2, NULL);
+	emit("c218.sync.cond_broadcast in=%d woke=%d", g_c218_cond_in,
+	    g_c218_cond_woke);
+
+	g_c218_key2_calls = 0;
+	g_c218_key2_second9 = 0;
+	r = pthread_key_create(&g_c218_key2, c218_key2_dtor);
+	pthread_create(&th, NULL, c218_key2_thread, NULL);
+	pthread_join(th, NULL);
+	emit("c218.sync.key_dtor2 create=%d calls=%d second9=%d", r == 0,
+	    g_c218_key2_calls, g_c218_key2_second9);
+	pthread_key_delete(g_c218_key2);
+
+	{
+		int pp[2], seq_child = -1, ok = 0;
+		pid_t pid;
+		int wst;
+		pipe(pp);
+		g_c218_atfork_seq = 0;
+		pthread_atfork(c218_atfork_a_prep, c218_atfork_a_parent,
+		    c218_atfork_a_child);
+		pthread_atfork(c218_atfork_b_prep, c218_atfork_b_parent,
+		    c218_atfork_b_child);
+		pid = fork();
+		if (pid == 0) {
+			close(pp[0]);
+			if (write(pp[1], &g_c218_atfork_seq,
+			    sizeof(g_c218_atfork_seq)) < 0) {
+			}
+			_exit(0);
+		}
+		close(pp[1]);
+		ok = read(pp[0], &seq_child, sizeof(seq_child)) ==
+		    (ssize_t)sizeof(seq_child);
+		close(pp[0]);
+		waitpid(pid, &wst, 0);
+		emit("c218.sync.atfork_order read=%d parent_seq=%d child_seq=%d",
+		    ok, g_c218_atfork_seq, seq_child);
+	}
+}
+
+static void
+case_c218_machvm3(void)
+{
+	mach_vm_address_t addr = 0;
+	vm_offset_t data = 0;
+	mach_msg_type_number_t dcnt = 0;
+	kern_return_t kr, kr2;
+	char byte = 0;
+
+	kr = mach_vm_allocate(mach_task_self(), &addr, 8192,
+	    VM_FLAGS_ANYWHERE);
+	emit("c218.mvm.alloc2 kr=%d nz=%d", kr, addr != 0);
+	if (kr != KERN_SUCCESS) {
+		return;
+	}
+	*(volatile unsigned char *)addr = 0x5a;
+	*(volatile unsigned char *)(addr + 8191) = 0xa5;
+	kr = mach_vm_read(mach_task_self(), addr, 8192, &data, &dcnt);
+	emit("c218.mvm.readcopy kr=%d cnt8192=%d first=%d last=%d", kr,
+	    dcnt == 8192,
+	    kr == KERN_SUCCESS && data != 0 && ((unsigned char *)data)[0] == 0x5a,
+	    kr == KERN_SUCCESS && data != 0 &&
+	    ((unsigned char *)data)[8191] == 0xa5);
+	if (kr == KERN_SUCCESS) {
+		mach_vm_deallocate(mach_task_self(), data, dcnt);
+	}
+	kr = mach_vm_protect(mach_task_self(), addr + 4096, 4096, 0,
+	    PROT_NONE);
+	byte = 0;
+	kr2 = mach_vm_write(mach_task_self(), addr + 4096, (vm_offset_t)"Z", 1);
+	emit("c218.mvm.protect_none kr=%d write_non0=%d", kr, kr2 != 0);
+	kr = mach_vm_read(mach_task_self(), addr + 4096, 16, &data, &dcnt);
+	emit("c218.mvm.read_none_non0=%d", kr != 0);
+	if (kr == KERN_SUCCESS) {
+		mach_vm_deallocate(mach_task_self(), data, dcnt);
+	}
+	kr = mach_vm_protect(mach_task_self(), addr + 4096, 4096, 0,
+	    PROT_READ | PROT_WRITE);
+	emit("c218.mvm.protect_restore kr=%d", kr);
+	{
+		mach_vm_size_t one = 1;
+		kr2 = mach_vm_read_overwrite(mach_task_self(), addr + 4096, 1,
+		    (mach_vm_address_t)&byte, &one);
+	}
+	emit("c218.mvm.read_after_restore kr=%d", kr2);
+	kr = mach_vm_allocate(mach_task_self(), &addr, 4096, VM_FLAGS_FIXED);
+	emit("c218.mvm.fixed_no_overwrite_non0=%d kr=%d", kr != 0, kr);
+	kr = mach_vm_allocate(mach_task_self(), &addr, 4096,
+	    VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE);
+	emit("c218.mvm.fixed_overwrite kr=%d zero=%d", kr,
+	    kr == KERN_SUCCESS && *(volatile unsigned char *)addr == 0);
+	kr = mach_vm_deallocate(mach_task_self(), addr + 1, 4096);
+	{
+		char b = 0;
+		mach_vm_size_t one = 1;
+		kern_return_t kr3 = mach_vm_read_overwrite(mach_task_self(),
+		    addr, 1, (mach_vm_address_t)&b, &one);
+		emit("c218.mvm.dealloc_unaligned kr=%d intact=%d", kr,
+		    kr3 == KERN_SUCCESS && b == 0);
+		/* if unaligned dealloc removed the pages, realloc for cleanup below is unnecessary */
+		(void)kr3;
+	}
+	mach_vm_deallocate(mach_task_self(), addr, 8192);
+	{
+		mach_vm_address_t a1 = 0;
+		kr = mach_vm_allocate(mach_task_self(), &a1, 1,
+		    VM_FLAGS_ANYWHERE);
+		kr2 = kr == KERN_SUCCESS ? mach_vm_deallocate(mach_task_self(),
+		    a1, 1) : 99;
+		emit("c218.mvm.alloc1_dealloc kr=%d kr2=%d", kr, kr2);
+	}
+}
+
+static void
+c218_recv_flags(mach_port_t np, int *destroyed, int *dead, int *deleted,
+    int *other_id)
+{
+	int i;
+	for (i = 0; i < 2; i++) {
+		char buf[128];
+		mach_msg_header_t *hdr = (mach_msg_header_t *)buf;
+		mach_msg_return_t mr;
+		memset(buf, 0, sizeof(buf));
+		mr = mach_msg(hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
+		    sizeof(buf), np, 1000, MACH_PORT_NULL);
+		if (mr != MACH_MSG_SUCCESS) {
+			break;
+		}
+		if ((int)hdr->msgh_id == MACH_NOTIFY_PORT_DESTROYED) {
+			*destroyed = 1;
+		} else if ((int)hdr->msgh_id == MACH_NOTIFY_DEAD_NAME) {
+			*dead = 1;
+		} else if ((int)hdr->msgh_id == MACH_NOTIFY_PORT_DELETED) {
+			*deleted = 1;
+		} else if (*other_id == 0) {
+			*other_id = (int)hdr->msgh_id;
+		}
+	}
+}
+
+static void
+case_c218_mnotify2(void)
+{
+	mach_port_t np, np2, rp, set = MACH_PORT_NULL, prev = MACH_PORT_NULL;
+	kern_return_t kr, kr2;
+	int destroyed = 0, dead = 0, other = 0;
+
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &np2);
+	mach_port_insert_right(mach_task_self(), np2, np2, MACH_MSG_TYPE_MAKE_SEND);
+	kr2 = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &rp);
+	emit("c218.notify.dead_alloc ok=%d", kr == KERN_SUCCESS &&
+	    kr2 == KERN_SUCCESS);
+	mach_port_insert_right(mach_task_self(), rp, rp, MACH_MSG_TYPE_MAKE_SEND);
+	kr = mach_port_request_notification(mach_task_self(), rp,
+	    MACH_NOTIFY_DEAD_NAME, 0, np2, MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
+	emit("c218.notify.dead_req kr=%d prev_null=%d", kr, prev == MACH_PORT_NULL);
+	kr = mach_port_mod_refs(mach_task_self(), rp, MACH_PORT_RIGHT_RECEIVE, -1);
+	emit("c218.notify.dead_droprecv kr=%d", kr);
+	{
+		int del = 0;
+		c218_recv_flags(np2, &destroyed, &dead, &del, &other);
+		emit("c218.notify.dead_flags dead=%d destroyed=%d deleted=%d other=%d",
+		    dead, destroyed, del, other);
+	}
+	mach_port_deallocate(mach_task_self(), rp);
+	mach_port_deallocate(mach_task_self(), np2);
+
+	destroyed = 0;
+	dead = 0;
+	other = 0;
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &np);
+	mach_port_insert_right(mach_task_self(), np, np, MACH_MSG_TYPE_MAKE_SEND);
+	kr2 = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &rp);
+	kr = mach_port_request_notification(mach_task_self(), rp,
+	    MACH_NOTIFY_PORT_DESTROYED, 0, np, MACH_MSG_TYPE_MAKE_SEND_ONCE,
+	    &prev);
+	emit("c218.notify.destroyed_req kr=%d alloc_ok=%d", kr,
+	    kr2 == KERN_SUCCESS);
+	kr = mach_port_destroy(mach_task_self(), rp);
+	emit("c218.notify.destroyed_destroy kr=%d", kr);
+	{
+		int del = 0;
+		c218_recv_flags(np, &destroyed, &dead, &del, &other);
+		emit("c218.notify.destroyed_flags destroyed=%d dead=%d deleted=%d other=%d",
+		    destroyed, dead, del, other);
+	}
+	(void)kr2;
+	mach_port_deallocate(mach_task_self(), np);
+
+	kr = mach_port_allocate(mach_task_self(),
+	    MACH_PORT_RIGHT_PORT_SET, &set);
+	kr2 = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &rp);
+	mach_port_insert_right(mach_task_self(), rp, rp, MACH_MSG_TYPE_MAKE_SEND);
+	emit("c218.notify.set_alloc kr=%d member_alloc=%d", kr, kr2 == KERN_SUCCESS);
+	kr = mach_port_insert_member(mach_task_self(), rp, set);
+	emit("c218.notify.set_insert kr=%d", kr);
+	{
+		mach_msg_header_t hdr;
+		char rbuf[128];
+		mach_msg_header_t *rhdr = (mach_msg_header_t *)rbuf;
+		mach_msg_return_t mr;
+		memset(&hdr, 0, sizeof(hdr));
+		hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, 0);
+		hdr.msgh_remote_port = rp;
+		hdr.msgh_local_port = MACH_PORT_NULL;
+		hdr.msgh_id = 4242;
+		hdr.msgh_size = sizeof(hdr);
+		mr = mach_msg(&hdr, MACH_SEND_MSG, sizeof(hdr), 0,
+		    MACH_PORT_NULL, 0, MACH_PORT_NULL);
+		memset(rbuf, 0, sizeof(rbuf));
+		{
+			mach_msg_return_t rr = mach_msg(rhdr,
+			    MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf),
+			    set, 1000, MACH_PORT_NULL);
+			emit("c218.notify.set_recv send=%d recv_ok=%d id4242=%d",
+			    mr == MACH_MSG_SUCCESS, rr == MACH_MSG_SUCCESS,
+			    (int)rhdr->msgh_id == 4242);
+		}
+	}
+	kr = mach_port_extract_member(mach_task_self(), rp, set);
+	emit("c218.notify.set_extract kr=%d", kr);
+	mach_port_deallocate(mach_task_self(), rp);
+	mach_port_deallocate(mach_task_self(), set);
+}
+
+static void
+case_c218_kq(void)
+{
+	int kq, fd, p[2], r, n = 0, first = 0, secondpipe = 0;
+	struct kevent ev, out[4];
+	struct timespec ts = { 3, 0 };
+
+	kq = kqueue();
+	emit("c218.kq.create ok=%d", kq >= 0);
+	if (kq < 0) {
+		return;
+	}
+	mkdir("kd", 0755);
+	EV_SET(&ev, 0, 0, 0, 0, 0, NULL);
+	{
+		int dfd = open("kd", O_RDONLY);
+		EV_SET(&ev, (uintptr_t)dfd, EVFILT_VNODE, EV_ADD, NOTE_WRITE, 0, NULL);
+		r = kevent(kq, &ev, 1, NULL, 0, NULL);
+		fd = open("kd/newfile", O_CREAT | O_WRONLY, 0644);
+		if (fd >= 0) {
+			write(fd, "x", 1);
+			close(fd);
+		}
+		memset(out, 0, sizeof(out));
+		n = kevent(kq, NULL, 0, out, 4, &ts);
+		emit("c218.kq.dir_write add=%d n=%d note_write=%d", r == 0, n,
+		    n > 0 && out[0].filter == EVFILT_VNODE &&
+		    (out[0].fflags & NOTE_WRITE) != 0);
+		close(dfd);
+	}
+	pipe(p);
+	EV_SET(&ev, (uintptr_t)p[0], EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	close(p[1]);
+	memset(out, 0, sizeof(out));
+	n = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c218.kq.pipe_eof n=%d eof=%d data0=%d", n,
+	    n > 0 && (out[0].fflags & EV_EOF) != 0,
+	    n > 0 && out[0].data == 0);
+	close(p[0]);
+
+	EV_SET(&ev, 77, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, (void *)111);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	EV_SET(&ev, 77, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, (void *)222);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	EV_SET(&ev, 77, EVFILT_USER, 0, NOTE_TRIGGER, 0, (void *)333);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	memset(out, 0, sizeof(out));
+	n = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c218.kq.udata_trigger n=%d udata333=%d", n,
+	    n > 0 && out[0].udata == (void *)333);
+	EV_SET(&ev, 77, EVFILT_USER, EV_DELETE, 0, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	EV_SET(&ev, 77, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, (void *)444);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	EV_SET(&ev, 77, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	memset(out, 0, sizeof(out));
+	n = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c218.kq.udata_nulltrig n=%d udata0=%d", n,
+	    n > 0 && out[0].udata == NULL);
+	EV_SET(&ev, 77, EVFILT_USER, EV_DELETE, 0, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+
+	EV_SET(&ev, 78, EVFILT_TIMER, EV_ADD, 0, 50, NULL);
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	first = 0;
+	secondpipe = 0;
+	{
+		struct timespec t2 = { 3, 0 };
+		int got = 0, i;
+		for (i = 0; i < 2; i++) {
+			memset(out, 0, sizeof(out));
+			n = kevent(kq, NULL, 0, out, 4, &t2);
+			if (n > 0) {
+				got++;
+			}
+		}
+		first = r;
+		secondpipe = got;
+	}
+	emit("c218.kq.timer_periodic add=%d got2=%d", first == 0,
+	    secondpipe == 2);
+	EV_SET(&ev, 78, EVFILT_TIMER, EV_DELETE, 0, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	close(kq);
+}
+
+static int
+c218_aio_wait1(struct aiocb *cb)
+{
+	struct aiocb *list[1];
+	list[0] = cb;
+	if (aio_suspend(list, 1, NULL) != 0) {
+		return -1;
+	}
+	return 0;
+}
+
+static void
+case_c218_aio3(void)
+{
+	struct aiocb cb;
+	int fd, r, wst, lioe;
+	char buf[16];
+
+	case_dir("c218aio");
+	fd = open("f", O_CREAT | O_RDWR, 0644);
+	if (fd < 0) {
+		emit("c218.aio.create errno=%d", errno);
+		return;
+	}
+	write(fd, "abc", 3);
+
+	memset(&cb, 0, sizeof(cb));
+	cb.aio_fildes = fd;
+	cb.aio_buf = buf;
+	cb.aio_nbytes = 4;
+	cb.aio_offset = 100;
+	memset(buf, 0, sizeof(buf));
+	r = aio_read(&cb);
+	c218_aio_wait1(&cb);
+	emit("c218.aio.read_past_eof r=%d err=%d ret=%lld", r,
+	    aio_error(&cb), (long long)aio_return(&cb));
+
+	memset(&cb, 0, sizeof(cb));
+	cb.aio_fildes = fd;
+	cb.aio_buf = "xy";
+	cb.aio_nbytes = 2;
+	cb.aio_offset = 10;
+	r = aio_write(&cb);
+	c218_aio_wait1(&cb);
+	{
+		struct stat st;
+		char c = 0;
+		r = r * 100 + (aio_error(&cb) == 0 ? 1 : 0);
+		(void)aio_return(&cb);
+		fstat(fd, &st);
+		if (pread(fd, &c, 1, 10) == 1) {
+			/* c stays */
+		}
+		emit("c218.aio.write_extend r100=%d size=%lld byte_y=%d", r,
+		    (long long)st.st_size, c == 'x');
+	}
+
+	memset(&cb, 0, sizeof(cb));
+	cb.aio_fildes = fd;
+	cb.aio_buf = NULL;
+	cb.aio_nbytes = 4;
+	cb.aio_offset = 0;
+	errno = 0;
+	r = aio_read(&cb);
+	emit("c218.aio.read_nullbuf r=%d errno=%d", r, errno);
+	if (r == 0) {
+		c218_aio_wait1(&cb);
+		emit("c218.aio.read_nullbuf_err err=%d", aio_error(&cb));
+	}
+
+	memset(&cb, 0, sizeof(cb));
+	cb.aio_fildes = fd;
+	cb.aio_buf = buf;
+	cb.aio_nbytes = 3;
+	cb.aio_offset = 0;
+	r = aio_read(&cb);
+	c218_aio_wait1(&cb);
+	{
+		ssize_t v1 = aio_return(&cb);
+		ssize_t v2 = aio_return(&cb);
+		emit("c218.aio.double_return first=%lld second=%lld err=%d",
+		    (long long)v1, (long long)v2, aio_error(&cb));
+	}
+
+	memset(&cb, 0, sizeof(cb));
+	cb.aio_fildes = fd;
+	r = aio_fsync(O_SYNC, &cb);
+	c218_aio_wait1(&cb);
+	emit("c218.aio.fsync_rdwr r=%d err=%d", r, aio_error(&cb));
+	if (r == 0) {
+		(void)aio_return(&cb);
+	}
+	close(fd);
+	fd = open("f", O_RDONLY);
+	memset(&cb, 0, sizeof(cb));
+	cb.aio_fildes = fd;
+	errno = 0;
+	r = aio_fsync(O_SYNC, &cb);
+	{
+		int e = errno;
+		if (r == 0) {
+			c218_aio_wait1(&cb);
+			e = aio_error(&cb);
+		}
+		emit("c218.aio.fsync_rdonly r=%d err=%d", r, e);
+	}
+	close(fd);
+
+	fd = open("f", O_RDWR);
+	memset(&cb, 0, sizeof(cb));
+	cb.aio_fildes = fd;
+	cb.aio_buf = buf;
+	cb.aio_nbytes = 3;
+	cb.aio_offset = 0;
+	cb.aio_lio_opcode = LIO_READ;
+	memset(buf, 0, sizeof(buf));
+	memset(&cb.aio_sigevent, 0, sizeof(cb.aio_sigevent));
+	cb.aio_sigevent.sigev_notify = SIGEV_NONE;
+	{
+		struct aiocb *list[1];
+		list[0] = &cb;
+		errno = 0;
+		r = lio_listio(LIO_WAIT, list, 1, NULL);
+		emit("c218.aio.lio_null_sigev r=%d errno=%d", r, errno);
+		if (r == 0) {
+			emit("c218.aio.lio_null_sigev_err err=%d", aio_error(&cb));
+			(void)aio_return(&cb);
+		}
+		{
+			struct sigevent sev;
+			memset(&sev, 0, sizeof(sev));
+			sev.sigev_notify = SIGEV_NONE;
+			memset(buf, 0, sizeof(buf));
+			errno = 0;
+			r = lio_listio(LIO_WAIT, list, 1, &sev);
+			lioe = errno;
+		}
+	}
+	emit("c218.aio.lio_wait_none r=%d errno=%d err=%d eq=%d", r,
+	    lioe, aio_error(&cb), memcmp(buf, "abc", 3) == 0);
+	close(fd);
+	(void)wst;
+}
+
+static void
+case_c218_xattr2(void)
+{
+	int fd, r;
+	ssize_t n;
+	char buf[64], list[256], cwd[PATH_MAX];
+
+	case_dir("c218xattr");
+	fd = open("f", O_CREAT | O_RDWR, 0644);
+	if (fd < 0) {
+		emit("c218.xattr2.create errno=%d", errno);
+		return;
+	}
+	errno = 0;
+	r = setxattr("f", "user.a", "val", 3, 0, XATTR_CREATE);
+	emit("c218.xattr2.create_new r=%d errno=%d", r, errno);
+	errno = 0;
+	r = setxattr("f", "user.a", "new", 3, 0, XATTR_CREATE);
+	emit("c218.xattr2.create_existing r=%d errno=%d", r, errno);
+	errno = 0;
+	r = setxattr("f", "user.miss", "v", 1, 0, XATTR_REPLACE);
+	emit("c218.xattr2.replace_missing r=%d errno=%d", r, errno);
+	memset(buf, 0, sizeof(buf));
+	n = getxattr("f", "user.a", buf, sizeof(buf), 0, 0);
+	emit("c218.xattr2.value_unchanged n=%lld eq_val=%d", (long long)n,
+	    n == 3 && memcmp(buf, "val", 3) == 0);
+	r = setxattr("f", "user.a", "rep", 3, 0, XATTR_REPLACE);
+	memset(buf, 0, sizeof(buf));
+	n = getxattr("f", "user.a", buf, sizeof(buf), 0, 0);
+	emit("c218.xattr2.replace_existing r=%d eq_rep=%d", r,
+	    n == 3 && memcmp(buf, "rep", 3) == 0);
+	errno = 0;
+	n = getxattr("f", "user.a", buf, 1, 0, 0);
+	emit("c218.xattr2.get_small n=%lld errno=%d", (long long)n, errno);
+	errno = 0;
+	n = listxattr("f", list, 1, 0);
+	emit("c218.xattr2.list_small n=%lld errno=%d", (long long)n, errno);
+	errno = 0;
+	n = getxattr("f", "user.a", NULL, 0, 0, 0);
+	emit("c218.xattr2.get_sizequery n=%lld errno=%d", (long long)n, errno);
+	memset(list, 0, sizeof(list));
+	n = flistxattr(fd, list, sizeof(list), 0);
+	emit("c218.xattr2.flist n_gt0=%d has_a=%d", n > 0,
+	    n > 0 && strstr(list, "user.a") != NULL);
+	r = fremovexattr(fd, "user.a", 0);
+	errno = 0;
+	n = fgetxattr(fd, "user.a", buf, sizeof(buf), 0, 0);
+	emit("c218.xattr2.fremove r=%d get_after n=%lld errno=%d", r,
+	    (long long)n, errno);
+	r = setxattr("f", "user.empty", "", 0, 0, 0);
+	memset(buf, 'x', sizeof(buf));
+	n = getxattr("f", "user.empty", buf, sizeof(buf), 0, 0);
+	emit("c218.xattr2.empty r=%d n0=%d", r, n == 0);
+	mkdir("dd", 0755);
+	r = setxattr("dd", "user.dir", "dv", 2, 0, 0);
+	memset(buf, 0, sizeof(buf));
+	n = getxattr("dd", "user.dir", buf, sizeof(buf), 0, 0);
+	emit("c218.xattr2.dir r=%d eq=%d", r,
+	    n == 2 && memcmp(buf, "dv", 2) == 0);
+	(void)cwd;
+	close(fd);
+}
+
+static void
+case_c218_ptrace2(void)
+{
+	int pp[2], r, wst, i;
+	pid_t pid;
+	char ch = 0;
+
+	pipe(pp);
+	pid = fork();
+	if (pid == 0) {
+		close(pp[0]);
+		if (write(pp[1], "R", 1) < 0) {
+		}
+		close(pp[1]);
+		pause();
+		_exit(9);
+	}
+	close(pp[1]);
+	if (read(pp[0], &ch, 1) != 1) {
+		ch = 0;
+	}
+	close(pp[0]);
+	errno = 0;
+	r = ptrace(PT_ATTACH, pid, NULL, 0);
+	emit("c218.ptrace.attach r=%d errno=%d ready=%d", r, errno, ch == 'R');
+	{
+		int stopped = 0;
+		for (i = 0; i < 20; i++) {
+			pid_t w;
+			wst = 0;
+			w = waitpid(pid, &wst, WNOHANG | WUNTRACED);
+			if (w == pid && WIFSTOPPED(wst)) {
+				stopped = 1;
+				break;
+			}
+			if (w == pid) {
+				break;
+			}
+			{
+				struct timespec ts = { 0, 5000000 };
+				nanosleep(&ts, NULL);
+			}
+		}
+		emit("c218.ptrace.attach_stopped_poll stopped=%d", stopped);
+	}
+	errno = 0;
+	r = ptrace(PT_DETACH, pid, NULL, 0);
+	emit("c218.ptrace.detach r=%d errno=%d", r, errno);
+	errno = 0;
+	r = ptrace(PT_ATTACH, getpid(), NULL, 0);
+	emit("c218.ptrace.attach_self r=%d errno=%d", r, errno);
+	errno = 0;
+	r = ptrace(PT_ATTACH, 999999, NULL, 0);
+	emit("c218.ptrace.attach_nonexist r=%d errno=%d", r, errno);
+	kill(pid, SIGKILL);
+	wst = 0;
+	waitpid(pid, &wst, 0);
+	emit("c218.ptrace.reaped signaled=%d sigkill=%d", WIFSIGNALED(wst),
+	    WIFSIGNALED(wst) && WTERMSIG(wst) == SIGKILL);
+}
+
+static void
+case_c218_sockx2(void)
+{
+	struct sockaddr_un sun;
+	struct sockaddr_in sin;
+	int fd, lfd = -1, cfd, afd, ufd, r, closedport, one;
+	socklen_t sl;
+	char buf[16];
+	struct stat st;
+
+	case_dir("c218sock");
+	memset(&sun, 0, sizeof(sun));
+	sun.sun_family = AF_UNIX;
+	snprintf(sun.sun_path, sizeof(sun.sun_path), "usock");
+	fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	errno = 0;
+	r = bind(fd, (struct sockaddr *)&sun, sizeof(sun));
+	emit("c218.sock.unix_bind r=%d errno=%d", r, errno);
+	{
+		int fd2 = socket(AF_UNIX, SOCK_STREAM, 0);
+		errno = 0;
+		r = bind(fd2, (struct sockaddr *)&sun, sizeof(sun));
+		emit("c218.sock.unix_bind_again r=%d errno=%d", r, errno);
+		close(fd2);
+	}
+	r = listen(fd, 4);
+	cfd = socket(AF_UNIX, SOCK_STREAM, 0);
+	r = r * 10 + connect(cfd, (struct sockaddr *)&sun, sizeof(sun));
+	afd = accept(fd, NULL, NULL);
+	emit("c218.sock.unix_connect r10=%d accepted=%d", r, afd >= 0);
+	write(cfd, "hi", 2);
+	memset(buf, 0, sizeof(buf));
+	r = recv(afd, buf, sizeof(buf), 0);
+	emit("c218.sock.unix_data r=%d eq=%d", r, memcmp(buf, "hi", 2) == 0);
+	close(cfd);
+	close(afd);
+	close(fd);
+	unlink("usock");
+	write(open("ureg", O_CREAT | O_WRONLY, 0644), "x", 1);
+	memset(&sun, 0, sizeof(sun));
+	sun.sun_family = AF_UNIX;
+	snprintf(sun.sun_path, sizeof(sun.sun_path), "ureg");
+	fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	errno = 0;
+	r = connect(fd, (struct sockaddr *)&sun, sizeof(sun));
+	emit("c218.sock.connect_regular r=%d errno=%d", r, errno);
+	memset(&sun, 0, sizeof(sun));
+	sun.sun_family = AF_UNIX;
+	snprintf(sun.sun_path, sizeof(sun.sun_path), "unope-path-xyz");
+	errno = 0;
+	r = connect(fd, (struct sockaddr *)&sun, sizeof(sun));
+	emit("c218.sock.connect_missing r=%d errno=%d", r, errno);
+	close(fd);
+	(void)st;
+	(void)lfd;
+
+	fd = socket(AF_INET, SOCK_STREAM, 0);
+	memset(&sin, 0, sizeof(sin));
+	sin.sin_family = AF_INET;
+	sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	sin.sin_port = 0;
+	r = bind(fd, (struct sockaddr *)&sin, sizeof(sin));
+	sl = sizeof(sin);
+	getsockname(fd, (struct sockaddr *)&sin, &sl);
+	closedport = ntohs(sin.sin_port);
+	close(fd);
+	fd = socket(AF_INET, SOCK_STREAM, 0);
+	memset(&sin, 0, sizeof(sin));
+	sin.sin_family = AF_INET;
+	sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	sin.sin_port = htons((unsigned short)closedport);
+	errno = 0;
+	r = connect(fd, (struct sockaddr *)&sin, sizeof(sin));
+	emit("c218.sock.tcp_closed r=%d errno=%d", r, errno);
+	errno = 0;
+	one = -7;
+	sl = sizeof(one);
+	r = getsockopt(fd, 9999, SO_ERROR, &one, &sl);
+	emit("c218.sock.getopt_badlevel r=%d errno=%d", r, errno);
+	one = -7;
+	sl = sizeof(one);
+	r = getsockopt(fd, SOL_SOCKET, SO_ERROR, &one, &sl);
+	emit("c218.sock.getopt_soerror r=%d val0=%d", r, one == 0);
+	close(fd);
+
+	fd = socket(AF_INET, SOCK_DGRAM, 0);
+	memset(&sin, 0, sizeof(sin));
+	sin.sin_family = AF_INET;
+	sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	sin.sin_port = htons((unsigned short)closedport);
+	r = connect(fd, (struct sockaddr *)&sin, sizeof(sin));
+	r = r * 10 + send(fd, "x", 1, 0);
+	{
+		struct timespec ts = { 0, 100000000 };
+		nanosleep(&ts, NULL);
+	}
+	fcntl(fd, F_SETFL, O_NONBLOCK);
+	errno = 0;
+	r = r * 1000 + recv(fd, buf, sizeof(buf), 0);
+	emit("c218.sock.udp_closed r1000=%d errno=%d", r, errno);
+	close(fd);
+}
+
+static void
+case_c218_filex2(void)
+{
+	int dfd, fd, r;
+	char cwd[PATH_MAX], abspath[PATH_MAX], buf[64];
+	struct stat st1, st2;
+	(void)buf;
+
+	case_dir("c218file");
+	fd = open("f", O_CREAT | O_RDWR, 0644);
+	write(fd, "data", 4);
+	close(fd);
+	mkdir("d", 0755);
+	dfd = open("d", O_RDONLY);
+	r = openat(dfd, "inner", O_CREAT | O_WRONLY, 0644);
+	emit("c218.file.openat_inner ok=%d stat=%d", r >= 0,
+	    stat("d/inner", &st1) == 0);
+	if (r >= 0) {
+		close(r);
+	}
+	getcwd(cwd, sizeof(cwd));
+	snprintf(abspath, sizeof(abspath), "%s/absf", cwd);
+	r = openat(dfd, abspath, O_CREAT | O_WRONLY, 0644);
+	emit("c218.file.openat_abs ok=%d stat=%d", r >= 0,
+	    stat(abspath, &st1) == 0);
+	if (r >= 0) {
+		close(r);
+	}
+	close(dfd);
+
+	symlink("f", "ln");
+	errno = 0;
+	r = open("ln", O_RDONLY | O_NOFOLLOW);
+	emit("c218.file.open_nofollow_link r=%d errno=%d", r, errno);
+	if (r >= 0) {
+		close(r);
+	}
+	errno = 0;
+	r = open("f", O_CREAT | O_EXCL | O_WRONLY, 0644);
+	emit("c218.file.open_excl_exist r=%d errno=%d", r, errno);
+	if (r >= 0) {
+		close(r);
+	}
+	r = fstatat(AT_FDCWD, "ln", &st1, AT_SYMLINK_NOFOLLOW);
+	emit("c218.file.fstatat_nofollow r=%d islink=%d", r,
+	    r == 0 && S_ISLNK(st1.st_mode));
+	dfd = open("d", O_RDONLY);
+	r = symlinkat("nope-target", dfd, "lnk2");
+	{
+		ssize_t n = readlinkat(dfd, "lnk2", buf, sizeof(buf) - 1);
+		if (n >= 0) {
+			buf[n] = 0;
+		}
+		emit("c218.file.symlinkat_readlinkat r=%d n=%lld eq=%d", r,
+		    (long long)n, n == 11 && memcmp(buf, "nope-target", 11) == 0);
+	}
+	r = mkdirat(dfd, "md", 0755);
+	emit("c218.file.mkdirat r=%d stat=%d", r, stat("d/md", &st1) == 0 && S_ISDIR(st1.st_mode));
+	close(dfd);
+	r = linkat(AT_FDCWD, "ln", AT_FDCWD, "hard_follow", AT_SYMLINK_FOLLOW);
+	stat("f", &st1);
+	stat("hard_follow", &st2);
+	emit("c218.file.linkat_follow r=%d ino_eq_target=%d", r,
+	    r == 0 && st1.st_ino == st2.st_ino);
+	errno = 0;
+	fd = open("f", O_RDONLY);
+	r = ftruncate(fd, 100);
+	emit("c218.file.ftruncate_rdonly r=%d errno=%d", r, errno);
+	close(fd);
+
+	{
+		typedef int (*falloc_fn)(int, off_t, off_t);
+		typedef int (*closerange_fn)(unsigned int, unsigned int, int);
+		falloc_fn fa = (falloc_fn)sym("posix_fallocate");
+		closerange_fn cr = (closerange_fn)sym("close_range");
+		emit("c218.file.falloc_present=%d closerange_present=%d",
+		    fa != NULL, cr != NULL);
+		if (fa != NULL) {
+			int a = open("fa", O_CREAT | O_RDWR, 0644);
+			r = fa(a, 0, 4096);
+			stat("fa", &st1);
+			emit("c218.file.fallocate r=%d size=%lld", r,
+			    (long long)st1.st_size);
+			close(a);
+		}
+		if (cr != NULL) {
+			int a = open("f", O_RDONLY);
+			int b = open("f", O_RDONLY);
+			r = cr((unsigned int)a, (unsigned int)b, 0);
+			emit("c218.file.close_range r=%d a_closed=%d b_closed=%d",
+			    r, fcntl(a, F_GETFD) == -1 && errno == EBADF,
+			    fcntl(b, F_GETFD) == -1 && errno == EBADF);
+		}
+	}
+}
+
+static volatile sig_atomic_t g_c218_flag;
+
+static void
+c218_flag_handler(int sig)
+{
+	(void)sig;
+	g_c218_flag = 1;
+}
+
+static void
+case_c218_sigwait2(void)
+{
+	sigset_t set, oldset;
+	struct sigaction sa;
+	struct itimerval it, oit;
+	int sig = 0, r, wst;
+	pid_t pid;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = c218_flag_handler;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = 0;
+	sigaction(SIGUSR1, &sa, NULL);
+	sigaction(SIGUSR2, &sa, NULL);
+
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR1);
+	pthread_sigmask(SIG_BLOCK, &set, &oldset);
+	raise(SIGUSR1);
+	r = sigwait(&set, &sig);
+	emit("c218.sig.sigwait r=%d signo_eq=%d", r, sig == SIGUSR1);
+	pthread_sigmask(SIG_SETMASK, &oldset, NULL);
+
+	g_c218_flag = 0;
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR2);
+	pthread_sigmask(SIG_BLOCK, &set, NULL);
+	raise(SIGUSR2);
+	{
+		sigset_t empt;
+		sigemptyset(&empt);
+		errno = 0;
+		r = sigsuspend(&empt);
+		emit("c218.sig.sigsuspend r=%d errno_eintr=%d flag=%d", r,
+		    errno == EINTR, g_c218_flag != 0);
+	}
+	pthread_sigmask(SIG_SETMASK, &oldset, NULL);
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = SIG_DFL;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = SA_NOCLDWAIT | SA_NOCLDSTOP;
+	sigaction(SIGCHLD, &sa, NULL);
+	pid = fork();
+	if (pid == 0) {
+		_exit(5);
+	}
+	{
+		struct timespec ts = { 0, 100000000 };
+		nanosleep(&ts, NULL);
+	}
+	errno = 0;
+	r = (int)waitpid(-1, &wst, WNOHANG);
+	emit("c218.sig.nocldwait_reap r=%d errno=%d", r, errno);
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = SIG_DFL;
+	sigaction(SIGCHLD, &sa, NULL);
+
+	memset(&it, 0, sizeof(it));
+	it.it_value.tv_sec = 100;
+	r = setitimer(ITIMER_REAL, &it, &oit);
+	emit("c218.sig.setitimer r=%d prev_non0=%d", r,
+	    oit.it_value.tv_sec > 0 || oit.it_value.tv_usec > 0);
+	memset(&it, 0, sizeof(it));
+	setitimer(ITIMER_REAL, &it, &oit);
+	emit("c218.sig.setitimer_disarm prev99_100=%d",
+	    oit.it_value.tv_sec >= 99 && oit.it_value.tv_sec <= 100);
+}
+
+static void
+case_c218_wait3(void)
+{
+	pid_t pid, w;
+	int wst, r;
+	struct rusage ru;
+
+	pid = fork();
+	if (pid == 0) {
+		raise(SIGSTOP);
+		_exit(6);
+	}
+	wst = 0;
+	w = waitpid(pid, &wst, WUNTRACED);
+	emit("c218.wait.stopped w_eq=%d stopped=%d", w == pid,
+	    WIFSTOPPED(wst) != 0);
+	kill(pid, SIGCONT);
+	wst = 0;
+	w = waitpid(pid, &wst, WCONTINUED);
+	emit("c218.wait.continued w_eq=%d continued=%d", w == pid,
+	    WIFCONTINUED(wst) != 0);
+	wst = 0;
+	waitpid(pid, &wst, 0);
+	emit("c218.wait.after_cont exit6=%d",
+	    WIFEXITED(wst) && WEXITSTATUS(wst) == 6);
+
+	pid = fork();
+	if (pid == 0) {
+		_exit(0);
+	}
+	memset(&ru, 0, sizeof(ru));
+	w = wait4(pid, &wst, 0, &ru);
+	emit("c218.wait.wait4_rusage w_eq=%d maxrss_pos=%d",
+	    w == pid, ru.ru_maxrss > 0);
+
+	pid = fork();
+	if (pid == 0) {
+		pause();
+		_exit(3);
+	}
+	errno = 0;
+	r = (int)waitpid(pid, &wst, WNOHANG);
+	emit("c218.wait.wnohang_running r0=%d", r == 0);
+	kill(pid, SIGKILL);
+	waitpid(pid, &wst, 0);
+	emit("c218.wait.killed sigkill=%d",
+	    WIFSIGNALED(wst) && WTERMSIG(wst) == SIGKILL);
+
+	pid = vfork();
+	if (pid == 0) {
+		_exit(11);
+	}
+	wst = 0;
+	waitpid(pid, &wst, 0);
+	emit("c218.wait.vfork exit11=%d",
+	    WIFEXITED(wst) && WEXITSTATUS(wst) == 11);
+}
+
+
+/* C225 new groups: absent4 dlsym round 4, mach_vm copy/msync/rounding,
+ * mach semaphore remaining policies/signal_all/wait_signal, portset
+ * remaining (get_set_status/insert-move/double-insert/bad sets/mscount),
+ * kevent remaining (EVFILT_MACHPORT/SIGNAL-clear counts/poll0-timeout/
+ * VNODE delete-twice/TIMER seconds/READ regular-file), mmap remaining
+ * (MADV_FREE/ZERO/REUSE-contiguous lengths/MAP_JIT/EXEC/unaligned-offset/
+ * PROT_NONE msync), thread policy remaining (truncated/default/bad
+ * flavors), sysctl remaining (empty/mib-short/small-buffer/version/
+ * swapusage), sync4 (pshared attr/key delete),
+ * xattr3 (empty/slash names/NOFOLLOW-on-regular/exact-fit/fget-pos),
+ * sockx3 (MSG_PEEK double/iov0-recvmsg/unnamed-unix/abstract-unix/
+ * listen-neg/IPv6 loopback/NODELAY). */
+
+#ifndef MADV_ZERO
+#define MADV_ZERO 11 /* SDK sys/mman.h; ravyn SDK lacks it */
+#endif
+
+static void
+case_c222_absent4(void)
+{
+	static const char *absent[] = {
+		"epoll_pwait2", "pidfd_getfd", "open_tree", "bpf", "kcmp",
+		"keyctl", "add_key", "personality", "prctl", "sched_setattr",
+		"sched_getattr", "setns", "io_pgetevents", "process_vm_readv",
+		"process_vm_writev", "fanotify_mark", "inotify_init1",
+		"eventfd2", "timerfd_gettime", "signalfd4", NULL
+	};
+	static const char *present[] = {
+		"mach_vm_copy", "mach_vm_msync", "semaphore_signal_all",
+		"semaphore_timedwait_signal", "semaphore_wait_signal",
+		"thread_policy_set", "thread_policy_get",
+		"mach_port_get_set_status", "mach_port_set_mscount", "kevent64",
+		"mincore", "msync", "madvise", "posix_madvise", "mlockall",
+		"mach_absolute_time", NULL
+	};
+	size_t i;
+
+	for (i = 0; absent[i] != NULL; i++) {
+		emit("c222.absent.%s present=%d", absent[i],
+		    sym(absent[i]) != NULL);
+	}
+	for (i = 0; present[i] != NULL; i++) {
+		emit("c222.present.%s present=%d", present[i],
+		    sym(present[i]) != NULL);
+	}
+}
+
+static void
+case_c222_machvm4(void)
+{
+	mach_vm_address_t addr = 0, dst = 0;
+	kern_return_t kr, kr2;
+	size_t pg = (size_t)getpagesize();
+	char byte = 0;
+	mach_vm_size_t one;
+
+	kr = mach_vm_allocate(mach_task_self(), &addr, pg * 2,
+	    VM_FLAGS_ANYWHERE);
+	emit("c222.mvm.alloc2 kr=%d nz=%d", kr, addr != 0);
+	if (kr != KERN_SUCCESS) {
+		return;
+	}
+	*(volatile unsigned char *)addr = 0x11;
+	*(volatile unsigned char *)(addr + pg) = 0x22;
+	kr = mach_vm_allocate(mach_task_self(), &dst, pg * 2,
+	    VM_FLAGS_ANYWHERE);
+	kr2 = mach_vm_copy(mach_task_self(), addr, pg * 2, dst);
+	emit("c222.mvm.copy_alloc kr=%d copy_kr=%d bytes=%d", kr, kr2,
+	    kr == KERN_SUCCESS && kr2 == KERN_SUCCESS &&
+	    *(volatile unsigned char *)dst == 0x11 &&
+	    *(volatile unsigned char *)(dst + pg) == 0x22);
+	emit("c222.mvm.copy_zero kr=%d",
+	    (int)mach_vm_copy(mach_task_self(), addr, 0, dst));
+	emit("c222.mvm.copy_self kr=%d intact=%d",
+	    (int)mach_vm_copy(mach_task_self(), addr, pg, addr),
+	    *(volatile unsigned char *)addr == 0x11);
+	emit("c222.mvm.copy_far_src_non0=%d",
+	    mach_vm_copy(mach_task_self(), 0x100000000000ULL, pg, dst) != 0);
+	emit("c222.mvm.copy_far_dst_non0=%d intact=%d",
+	    mach_vm_copy(mach_task_self(), addr, pg,
+	    0x100000000000ULL) != 0,
+	    *(volatile unsigned char *)addr == 0x11);
+	emit("c222.mvm.msync_sync kr=%d async=%d zero=%d far_non0=%d",
+	    (int)mach_vm_msync(mach_task_self(), addr, pg * 2,
+	    VM_SYNC_SYNCHRONOUS),
+	    (int)mach_vm_msync(mach_task_self(), addr, pg * 2,
+	    VM_SYNC_ASYNCHRONOUS),
+	    (int)mach_vm_msync(mach_task_self(), addr, 0,
+	    VM_SYNC_SYNCHRONOUS),
+	    mach_vm_msync(mach_task_self(), 0x100000000000ULL, pg,
+	    VM_SYNC_SYNCHRONOUS) != 0);
+	emit("c222.mvm.inherit_far_non0=%d",
+	    mach_vm_inherit(mach_task_self(), 0x100000000000ULL, pg,
+	    VM_INHERIT_SHARE) != 0);
+	emit("c222.mvm.dealloc0 kr=%d",
+	    (int)mach_vm_deallocate(mach_task_self(), addr, 0));
+	emit("c222.mvm.protect_len1 kr=%d byte_intact=%d",
+	    (int)mach_vm_protect(mach_task_self(), addr, 1, FALSE,
+	    VM_PROT_READ | VM_PROT_WRITE),
+	    *(volatile unsigned char *)addr == 0x11);
+	kr = mach_vm_deallocate(mach_task_self(), addr, pg);
+	one = 1;
+	byte = 0;
+	kr2 = mach_vm_read_overwrite(mach_task_self(), addr + pg, 1,
+	    (mach_vm_address_t)&byte, &one);
+	emit("c222.mvm.dealloc_first kr=%d second_intact=%d byte=%d", kr,
+	    kr2 == KERN_SUCCESS && byte == 0x22, byte);
+	mach_vm_deallocate(mach_task_self(), addr + pg, pg);
+	mach_vm_deallocate(mach_task_self(), dst, pg * 2);
+}
+
+static semaphore_t g_c222_wait_sem;
+static semaphore_t g_c222_sig_sem;
+static kern_return_t g_c222_waitsig_kr;
+
+static void *
+c222_sem_thread(void *arg)
+{
+	(void)arg;
+	g_c222_waitsig_kr = semaphore_wait_signal(g_c222_wait_sem,
+	    g_c222_sig_sem);
+	return NULL;
+}
+
+static semaphore_t g_c222_wake_sem;
+static volatile int g_c222_wake_count;
+
+static void *
+c222_sem_waiter(void *arg)
+{
+	(void)arg;
+	if (semaphore_wait(g_c222_wake_sem) == KERN_SUCCESS) {
+		g_c222_wake_count++;
+	}
+	return NULL;
+}
+
+static void
+case_c222_machsem2(void)
+{
+	semaphore_t sem;
+	pthread_t th;
+	kern_return_t kr;
+	int r, r2;
+
+	kr = semaphore_create(mach_task_self(), &sem, 0x99, 0);
+	emit("c222.msem.create_badpolicy kr=%d non0=%d", (int)kr, kr != 0);
+	if (kr == KERN_SUCCESS) {
+		semaphore_destroy(mach_task_self(), sem);
+	}
+	kr = semaphore_create(mach_task_self(), &sem, SYNC_POLICY_FIFO, -1);
+	emit("c222.msem.create_negval kr=%d non0=%d", (int)kr, kr != 0);
+	if (kr == KERN_SUCCESS) {
+		emit("c222.msem.negval_timedwait0 kr=%d",
+		    (int)semaphore_timedwait(sem, (mach_timespec_t) { 0, 0 }));
+		semaphore_destroy(mach_task_self(), sem);
+	}
+	kr = semaphore_create(mach_task_self(), &sem, SYNC_POLICY_FIFO, 0);
+	emit("c222.msem.create kr=%d", (int)kr);
+	if (kr != KERN_SUCCESS) {
+		return;
+	}
+	emit("c222.msem.signal_null non0=%d",
+	    semaphore_signal(MACH_PORT_NULL) != 0);
+	emit("c222.msem.timedwait_future30 kr=%d",
+	    (int)semaphore_timedwait(sem, (mach_timespec_t) { 0, 30000000 }));
+	{
+		int woke1 = 0, woke2 = 0;
+		pthread_t w1, w2;
+		g_c222_wake_sem = sem;
+		g_c222_wake_count = 0;
+		r = pthread_create(&w1, NULL, c222_sem_waiter, NULL);
+		r2 = pthread_create(&w2, NULL, c222_sem_waiter, NULL);
+		emit("c222.msem.signal_all_threads create=%d/%d", r == 0,
+		    r2 == 0);
+		if (r == 0 && r2 == 0) {
+			struct timespec ts = { 0, 50000000 };
+			nanosleep(&ts, NULL);
+			emit("c222.msem.signal_all kr=%d",
+			    (int)semaphore_signal_all(sem));
+			pthread_join(w1, NULL);
+			pthread_join(w2, NULL);
+			woke1 = g_c222_wake_count >= 1;
+			woke2 = g_c222_wake_count >= 2;
+		}
+		emit("c222.msem.signal_all_woke woke1=%d woke2=%d count=%d",
+		    woke1, woke2, g_c222_wake_count);
+	}
+	emit("c222.msem.destroy kr=%d destroy2_non0=%d",
+	    (int)semaphore_destroy(mach_task_self(), sem),
+	    semaphore_destroy(mach_task_self(), sem) != 0);
+
+	kr = semaphore_create(mach_task_self(), &sem, SYNC_POLICY_LIFO, 1);
+	emit("c222.msem.lifo_create kr=%d wait=%d", (int)kr,
+	    kr == KERN_SUCCESS ? (int)semaphore_wait(sem) : 99);
+	if (kr == KERN_SUCCESS) {
+		semaphore_destroy(mach_task_self(), sem);
+	}
+	kr = semaphore_create(mach_task_self(), &sem,
+	    SYNC_POLICY_FIXED_PRIORITY, 0);
+	emit("c222.msem.fixedpri_create kr=%d", (int)kr);
+	if (kr == KERN_SUCCESS) {
+		semaphore_signal(sem);
+		emit("c222.msem.fixedpri_wait kr=%d",
+		    (int)semaphore_wait(sem));
+		semaphore_destroy(mach_task_self(), sem);
+	}
+
+	g_c222_wait_sem = MACH_PORT_NULL;
+	g_c222_sig_sem = MACH_PORT_NULL;
+	g_c222_waitsig_kr = 99;
+	r = 0;
+	if (semaphore_create(mach_task_self(), &g_c222_wait_sem,
+	    SYNC_POLICY_FIFO, 0) == KERN_SUCCESS &&
+	    semaphore_create(mach_task_self(), &g_c222_sig_sem,
+	    SYNC_POLICY_FIFO, 0) == KERN_SUCCESS) {
+		r = pthread_create(&th, NULL, c222_sem_thread, NULL);
+	}
+	emit("c222.msem.waitsig_create r=%d ok=%d", r,
+	    g_c222_wait_sem != MACH_PORT_NULL &&
+	    g_c222_sig_sem != MACH_PORT_NULL);
+	if (r == 0) {
+		struct timespec ts = { 0, 50000000 };
+		kern_return_t sk;
+		nanosleep(&ts, NULL);
+		sk = semaphore_signal(g_c222_wait_sem);
+		pthread_join(th, NULL);
+		emit("c222.msem.waitsig signal_kr=%d thread_kr=%d", (int)sk,
+		    (int)g_c222_waitsig_kr);
+		emit("c222.msem.waitsig_after sig_tw0=%d wait_tw0=%d",
+		    (int)semaphore_timedwait(g_c222_sig_sem,
+		    (mach_timespec_t) { 0, 0 }),
+		    (int)semaphore_timedwait(g_c222_wait_sem,
+		    (mach_timespec_t) { 0, 0 }));
+	}
+	if (g_c222_wait_sem != MACH_PORT_NULL) {
+		semaphore_destroy(mach_task_self(), g_c222_wait_sem);
+	}
+	if (g_c222_sig_sem != MACH_PORT_NULL) {
+		semaphore_destroy(mach_task_self(), g_c222_sig_sem);
+	}
+}
+
+static void
+case_c222_portset2(void)
+{
+	mach_port_t p = MACH_PORT_NULL, set = MACH_PORT_NULL;
+	mach_port_t set2 = MACH_PORT_NULL;
+	mach_port_name_array_t members = NULL;
+	mach_msg_type_number_t cnt = 0;
+	kern_return_t kr, kr2;
+	mach_msg_return_t mr;
+	mach_msg_header_t hdr;
+	char rbuf[128];
+	mach_msg_header_t *rhdr = (mach_msg_header_t *)rbuf;
+
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &p);
+	mach_port_insert_right(mach_task_self(), p, p, MACH_MSG_TYPE_MAKE_SEND);
+	kr2 = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_PORT_SET,
+	    &set);
+	emit("c222.ps.alloc kr=%d set_kr=%d", kr, kr2);
+	if (kr != KERN_SUCCESS || kr2 != KERN_SUCCESS) {
+		return;
+	}
+	emit("c222.ps.insert kr=%d insert2=%d",
+	    (int)mach_port_insert_member(mach_task_self(), p, set),
+	    (int)mach_port_insert_member(mach_task_self(), p, set));
+	cnt = 0;
+	members = NULL;
+	kr = mach_port_get_set_status(mach_task_self(), set, &members, &cnt);
+	emit("c222.ps.status kr=%d cnt1=%d member_eq=%d", kr, cnt == 1,
+	    members != NULL && cnt >= 1 && members[0] == p);
+	if (members != NULL) {
+		vm_deallocate(mach_task_self(), (vm_address_t)members,
+		    cnt * sizeof(mach_port_name_t));
+		members = NULL;
+	}
+	kr2 = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_PORT_SET,
+	    &set2);
+	emit("c222.ps.insert_move kr=%d",
+	    (int)mach_port_insert_member(mach_task_self(), p, set2));
+	cnt = 99;
+	members = NULL;
+	kr = mach_port_get_set_status(mach_task_self(), set, &members, &cnt);
+	emit("c222.ps.oldset kr=%d cnt0=%d set2_kr=%d", kr, cnt == 0, kr2);
+	if (members != NULL) {
+		vm_deallocate(mach_task_self(), (vm_address_t)members,
+		    cnt * sizeof(mach_port_name_t));
+		members = NULL;
+	}
+	cnt = 0;
+	kr = mach_port_get_set_status(mach_task_self(), set2, &members, &cnt);
+	emit("c222.ps.newset kr=%d cnt1=%d member_eq=%d", kr, cnt == 1,
+	    members != NULL && cnt >= 1 && members[0] == p);
+	if (members != NULL) {
+		vm_deallocate(mach_task_self(), (vm_address_t)members,
+		    cnt * sizeof(mach_port_name_t));
+		members = NULL;
+	}
+	emit("c222.ps.move_member_self kr=%d",
+	    (int)mach_port_move_member(mach_task_self(), p, p));
+	memset(&hdr, 0, sizeof(hdr));
+	hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, 0);
+	hdr.msgh_remote_port = p;
+	hdr.msgh_id = 4243;
+	hdr.msgh_size = sizeof(hdr);
+	mr = mach_msg(&hdr, MACH_SEND_MSG, sizeof(hdr), 0, MACH_PORT_NULL, 0,
+	    MACH_PORT_NULL);
+	memset(rbuf, 0, sizeof(rbuf));
+	{
+		mach_msg_return_t rr = mach_msg(rhdr,
+		    MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), set2,
+		    1000, MACH_PORT_NULL);
+		emit("c222.ps.set_recv send_ok=%d recv_ok=%d id4243=%d",
+		    mr == MACH_MSG_SUCCESS, rr == MACH_MSG_SUCCESS,
+		    (int)rhdr->msgh_id == 4243);
+	}
+	emit("c222.ps.extract kr=%d extract2_non0=%d",
+	    (int)mach_port_extract_member(mach_task_self(), p, set2),
+	    mach_port_extract_member(mach_task_self(), p, set2) != 0);
+	emit("c222.ps.insert_nullset_non0=%d insert_nullmember_non0=%d",
+	    mach_port_insert_member(mach_task_self(), p,
+	    MACH_PORT_NULL) != 0,
+	    mach_port_insert_member(mach_task_self(), MACH_PORT_NULL,
+	    set) != 0);
+	emit("c222.ps.set_mscount kr=%d",
+	    (int)mach_port_set_mscount(mach_task_self(), p, 0));
+	mach_port_deallocate(mach_task_self(), p);
+	mach_port_deallocate(mach_task_self(), set);
+	mach_port_deallocate(mach_task_self(), set2);
+}
+
+static void
+case_c222_kqev(void)
+{
+	int kq, fd, p[2], r, n;
+	struct kevent ev, out[4];
+	struct timespec ts = { 2, 0 }, tz = { 0, 0 };
+	mach_port_t mp = MACH_PORT_NULL, set = MACH_PORT_NULL;
+	kern_return_t kr;
+
+	(void)kr;
+	kq = kqueue();
+	emit("c222.kq.create ok=%d", kq >= 0);
+	if (kq < 0) {
+		return;
+	}
+	write_file("kf", "hello", 0644);
+	fd = open("kf", O_RDONLY);
+	EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	memset(out, 0, sizeof(out));
+	n = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c222.kq.regfile_read add=%d n=%d data5=%d filt=%d", r == 0, n,
+	    n > 0 && out[0].data == 5, n > 0 && out[0].filter == EVFILT_READ);
+	EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	close(fd);
+
+	{
+		sigset_t ss;
+		sigemptyset(&ss);
+		sigaddset(&ss, SIGUSR1);
+		pthread_sigmask(SIG_BLOCK, &ss, NULL);
+		EV_SET(&ev, SIGUSR1, EVFILT_SIGNAL, EV_ADD | EV_CLEAR, 0, 0, NULL);
+		r = kevent(kq, &ev, 1, NULL, 0, NULL);
+		kill(getpid(), SIGUSR1);
+		kill(getpid(), SIGUSR1);
+		memset(out, 0, sizeof(out));
+		n = kevent(kq, NULL, 0, out, 4, &ts);
+		emit("c222.kq.signal_clear add=%d n=%d data_ge1=%d data=%llu",
+		    r == 0, n, n > 0 && out[0].data >= 1,
+		    n > 0 ? (unsigned long long)out[0].data : 0ULL);
+		memset(out, 0, sizeof(out));
+		n = kevent(kq, NULL, 0, out, 4, &tz);
+		emit("c222.kq.signal_clear_second n=%d", n);
+		EV_SET(&ev, SIGUSR1, EVFILT_SIGNAL, EV_DELETE, 0, 0, NULL);
+		kevent(kq, &ev, 1, NULL, 0, NULL);
+		/* SIGUSR1 stays blocked: unblocking delivers the pending
+		 * kills and the default action terminates the case. */
+	}
+
+	pipe(p);
+	EV_SET(&ev, (uintptr_t)p[0], EVFILT_READ, EV_ADD, 0, 0, NULL);
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	memset(out, 0, sizeof(out));
+	n = kevent(kq, NULL, 0, out, 4, &tz);
+	emit("c222.kq.poll0_empty add=%d n=%d", r == 0, n);
+	write(p[1], "x", 1);
+	memset(out, 0, sizeof(out));
+	n = kevent(kq, NULL, 0, out, 4, &tz);
+	emit("c222.kq.poll0_ready n=%d data1=%d", n,
+	    n > 0 && out[0].data == 1);
+	EV_SET(&ev, (uintptr_t)p[0], EVFILT_READ, EV_DELETE, 0, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	close(p[0]);
+	close(p[1]);
+
+	fd = open("kf", O_RDONLY);
+	EV_SET(&ev, (uintptr_t)fd, EVFILT_VNODE, EV_ADD, NOTE_DELETE, 0, NULL);
+	kevent(kq, &ev, 1, NULL, 0, NULL);
+	EV_SET(&ev, (uintptr_t)fd, EVFILT_VNODE, EV_DELETE, 0, 0, NULL);
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	emit("c222.kq.vnode_del1 r=%d", r);
+	EV_SET(&ev, (uintptr_t)fd, EVFILT_VNODE, EV_DELETE, 0, 0, NULL);
+	errno = 0;
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	emit("c222.kq.vnode_del2 r=%d errno=%d", r, errno);
+	close(fd);
+
+	EV_SET(&ev, 4242, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_SECONDS, 1,
+	    NULL);
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	memset(out, 0, sizeof(out));
+	n = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c222.kq.timer_seconds add=%d n=%d filt=%d", r == 0, n,
+	    n > 0 && out[0].filter == EVFILT_TIMER);
+
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &mp);
+	mach_port_insert_right(mach_task_self(), mp, mp,
+	    MACH_MSG_TYPE_MAKE_SEND);
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_PORT_SET, &set);
+	kr = mach_port_insert_member(mach_task_self(), mp, set);
+	EV_SET(&ev, (uintptr_t)set, EVFILT_MACHPORT, EV_ADD, 0, 0, NULL);
+	errno = 0;
+	r = kevent(kq, &ev, 1, NULL, 0, NULL);
+	emit("c222.kq.machport_add kr=%d r=%d errno=%d", (int)kr, r, errno);
+	{
+		mach_msg_header_t hdr;
+		memset(&hdr, 0, sizeof(hdr));
+		hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, 0);
+		hdr.msgh_remote_port = mp;
+		hdr.msgh_id = 777;
+		hdr.msgh_size = sizeof(hdr);
+		mach_msg(&hdr, MACH_SEND_MSG, sizeof(hdr), 0, MACH_PORT_NULL, 0,
+		    MACH_PORT_NULL);
+	}
+	memset(out, 0, sizeof(out));
+	n = kevent(kq, NULL, 0, out, 4, &ts);
+	emit("c222.kq.machport n=%d filt=%d ident_set=%d data_member=%d",
+	    n, n > 0 && out[0].filter == EVFILT_MACHPORT,
+	    n > 0 && out[0].ident == (uintptr_t)set,
+	    n > 0 && out[0].data == (uintptr_t)mp);
+	{
+		char rbuf[128];
+		mach_msg_header_t *rh = (mach_msg_header_t *)rbuf;
+		mach_msg_return_t mr;
+		memset(rbuf, 0, sizeof(rbuf));
+		mr = mach_msg(rh, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
+		    sizeof(rbuf), mp, 1000, MACH_PORT_NULL);
+		emit("c222.kq.machport_drain mr_ok=%d id777=%d",
+		    mr == MACH_MSG_SUCCESS, (int)rh->msgh_id == 777);
+	}
+	mach_port_deallocate(mach_task_self(), mp);
+	mach_port_deallocate(mach_task_self(), set);
+	close(kq);
+}
+
+static void
+case_c222_mmap4(void)
+{
+	size_t pg = (size_t)getpagesize();
+	char *p, *q;
+	int fd, r, r2;
+	char vec[4];
+
+	case_dir("mmap4");
+	p = mmap(NULL, pg * 2, PROT_READ | PROT_WRITE,
+	    MAP_ANON | MAP_PRIVATE, -1, 0);
+	emit("c222.mm.alloc2 ok=%d", p != MAP_FAILED);
+	if (p != MAP_FAILED) {
+		p[0] = 7;
+		p[pg] = 8;
+		memset(vec, 0, sizeof(vec));
+		r = mincore(p, pg * 2, vec);
+		emit("c222.mm.mincore2 r=%d resident=%d", r,
+		    (vec[0] & 1) + (vec[1] & 1));
+		r = madvise(p, pg, MADV_FREE);
+		emit("c222.mm.madv_free r=%d byte0=%d", r, p[0] == 0);
+		p[0] = 9;
+		errno = 0;
+		r = madvise(p, pg, MADV_ZERO);
+		emit("c222.mm.madv_zero r=%d errno=%d byte0=%d", r, errno,
+		    p[0] == 0);
+		r = madvise(p, pg, MADV_FREE_REUSABLE);
+		r2 = madvise(p, pg, MADV_FREE_REUSE);
+		emit("c222.mm.madv_reuse r=%d reuse=%d", r, r2);
+		r = madvise((char *)0x100000000000ULL, pg, MADV_DONTNEED);
+		emit("c222.mm.madv_far r=%d errno=%d", r, errno);
+		mprotect(p, pg * 2, PROT_NONE);
+		errno = 0;
+		r = msync(p, pg, MS_SYNC);
+		emit("c222.mm.msync_none r=%d errno=%d", r, errno);
+		munmap(p, pg * 2);
+	}
+	p = mmap(NULL, pg, PROT_READ | PROT_WRITE,
+	    MAP_ANON | MAP_PRIVATE | MAP_JIT, -1, 0);
+	emit("c222.mm.map_jit ok=%d byte=%d", p != MAP_FAILED,
+	    p != MAP_FAILED ? (p[0] = 3, p[0]) : -1);
+	if (p != MAP_FAILED) {
+		munmap(p, pg);
+	}
+	p = mmap(NULL, pg, PROT_READ | PROT_WRITE | PROT_EXEC,
+	    MAP_ANON | MAP_PRIVATE, -1, 0);
+	emit("c222.mm.map_rwx ok=%d", p != MAP_FAILED);
+	if (p != MAP_FAILED) {
+		munmap(p, pg);
+	}
+	p = mmap(NULL, pg, PROT_READ | PROT_EXEC,
+	    MAP_ANON | MAP_PRIVATE, -1, 0);
+	emit("c222.mm.map_rx ok=%d byte0=%d", p != MAP_FAILED,
+	    p != MAP_FAILED ? p[0] : -1);
+	if (p != MAP_FAILED) {
+		munmap(p, pg);
+	}
+	fd = open("mf", O_CREAT | O_RDWR, 0644);
+	write(fd, "AB", 2);
+	if (ftruncate(fd, (off_t)pg * 2) == 0) {
+	}
+	p = mmap(NULL, pg * 2, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	emit("c222.mm.map_file2 ok=%d byte_pg=%d", p != MAP_FAILED,
+	    p != MAP_FAILED ? p[pg] : -1);
+	errno = 0;
+	q = mmap(NULL, pg, PROT_READ, MAP_SHARED, fd, 1);
+	emit("c222.mm.map_unaligned_off failed=%d errno=%d",
+	    q == MAP_FAILED, errno);
+	if (p != MAP_FAILED) {
+		p[0] = 'C';
+		q = mmap(p + pg, pg, PROT_READ | PROT_WRITE,
+		    MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0);
+		emit("c222.mm.fixed_mid q_eq=%d zero=%d first_intact=%d",
+		    q == p + pg, q != MAP_FAILED && q[0] == 0, p[0] == 'C');
+		munmap(p, pg * 2);
+	}
+	close(fd);
+	r = posix_madvise((char *)0x100000000000ULL, pg, POSIX_MADV_WILLNEED);
+	emit("c222.mm.posix_madv_willneed_far r=%d errno=%d", r, errno);
+}
+
+static void
+case_c222_thrpol2(void)
+{
+	thread_t thr;
+	policy_timeshare_info_data_t pts, before;
+	mach_msg_type_number_t cnt;
+	boolean_t def;
+	kern_return_t kr;
+	thread_basic_info_data_t tbi;
+	mach_msg_type_number_t tcnt;
+
+	thr = mach_thread_self();
+	memset(&pts, 0, sizeof(pts));
+	cnt = 0;
+	def = 0;
+	kr = thread_policy_get(thr, POLICY_TIMESHARE,
+	    (thread_policy_t)&pts, &cnt, &def);
+	emit("c222.tp.get_cnt0 kr=%d cnt=%u def=%d", (int)kr, cnt, def);
+	cnt = 1;
+	kr = thread_policy_get(thr, POLICY_TIMESHARE,
+	    (thread_policy_t)&pts, &cnt, &def);
+	emit("c222.tp.get_cnt1 kr=%d cnt=%u", (int)kr, cnt);
+	cnt = POLICY_TIMESHARE_INFO_COUNT;
+	memset(&pts, 0, sizeof(pts));
+	kr = thread_policy_get(thr, POLICY_TIMESHARE,
+	    (thread_policy_t)&pts, &cnt, &def);
+	before = pts;
+	emit("c222.tp.get_full kr=%d cnt_eq=%d def=%d", (int)kr,
+	    cnt == POLICY_TIMESHARE_INFO_COUNT, def);
+	kr = thread_policy_set(thr, POLICY_TIMESHARE,
+	    (thread_policy_t)&before, POLICY_TIMESHARE_INFO_COUNT - 1);
+	emit("c222.tp.set_trunc kr=%d non0=%d", (int)kr, kr != 0);
+	kr = thread_policy_set(thr, POLICY_TIMESHARE,
+	    (thread_policy_t)&before, POLICY_TIMESHARE_INFO_COUNT);
+	emit("c222.tp.set_same kr=%d", (int)kr);
+	cnt = POLICY_TIMESHARE_INFO_COUNT;
+	memset(&pts, 0, sizeof(pts));
+	def = 1;
+	kr = thread_policy_get(thr, POLICY_TIMESHARE,
+	    (thread_policy_t)&pts, &cnt, &def);
+	emit("c222.tp.get_default kr=%d def=%d base_pos=%d", (int)kr, def,
+	    pts.base_priority > 0);
+	cnt = POLICY_TIMESHARE_INFO_COUNT;
+	kr = thread_policy_get(thr, 0x7777, (thread_policy_t)&pts, &cnt, &def);
+	emit("c222.tp.get_badflavor kr=%d non0=%d", (int)kr, kr != 0);
+	kr = thread_policy_set(THREAD_NULL, POLICY_TIMESHARE,
+	    (thread_policy_t)&before, POLICY_TIMESHARE_INFO_COUNT);
+	emit("c222.tp.set_null non0=%d", kr != 0);
+	memset(&tbi, 0, sizeof(tbi));
+	tcnt = 1;
+	kr = thread_info(thr, THREAD_BASIC_INFO, (thread_info_t)&tbi, &tcnt);
+	emit("c222.tp.thread_info_cnt1 kr=%d tcnt=%u full=%d", (int)kr, tcnt,
+	    tcnt == THREAD_BASIC_INFO_COUNT);
+	mach_port_deallocate(mach_task_self(), thr);
+}
+
+static void
+case_c222_sysctl4(void)
+{
+	char buf[128];
+	size_t sz;
+	int r, v, mib[3];
+
+	memset(buf, 0, sizeof(buf));
+	sz = sizeof(buf);
+	errno = 0;
+	r = sysctlbyname("", buf, &sz, NULL, 0);
+	emit("c222.sys.empty_name r=%d errno=%d", r, errno);
+	mib[0] = CTL_KERN;
+	errno = 0;
+	sz = sizeof(v);
+	r = sysctl(mib, 1, &v, &sz, NULL, 0);
+	emit("c222.sys.mib_len1 r=%d errno=%d", r, errno);
+	errno = 0;
+	r = sysctl(mib, 0, &v, &sz, NULL, 0);
+	emit("c222.sys.mib_len0 r=%d errno=%d", r, errno);
+	sz = 1;
+	errno = 0;
+	r = sysctlbyname("hw.pagesize", buf, &sz, NULL, 0);
+	emit("c222.sys.pagesize_small r=%d errno=%d len_out=%d", r, errno,
+	    (int)sz);
+	sz = 0;
+	errno = 0;
+	r = sysctlbyname("kern.argmax", buf, &sz, NULL, 0);
+	emit("c222.sys.argmax_len0 r=%d errno=%d len_out=%d", r, errno,
+	    (int)sz);
+	sz = sizeof(buf);
+	memset(buf, 0, sizeof(buf));
+	r = sysctlbyname("kern.version", buf, &sz, NULL, 0);
+	emit("c222.sys.version r=%d len_pos=%d nonempty=%d", r, sz > 16,
+	    buf[0] != '\0');
+	sz = sizeof(v);
+	v = -7;
+	r = sysctlbyname("kern.securelevel", &v, &sz, NULL, 0);
+	emit("c222.sys.securelevel r=%d sz4=%d val_ge0=%d", r,
+	    sz == sizeof(int), v >= 0);
+	mib[0] = CTL_KERN;
+	mib[1] = KERN_PROC;
+	mib[2] = KERN_PROC_PID;
+	sz = sizeof(v);
+	errno = 0;
+	r = sysctl(mib, 3, &v, &sz, NULL, 0);
+	emit("c222.sys.kernproc_len3 r=%d errno=%d", r, errno);
+	memset(buf, 0, sizeof(buf));
+	sz = sizeof(buf);
+	r = sysctlbyname("vm.swapusage", buf, &sz, NULL, 0);
+	emit("c222.sys.swapusage r=%d sz_pos=%d", r, sz > 0);
+	sz = 7;
+	memset(buf, 0, sizeof(buf));
+	r = sysctlbyname("kern.argmax", buf, &sz, NULL, 0);
+	emit("c222.sys.argmax_len7 r=%d sz=%d", r, (int)sz);
+}
+
+static pthread_key_t g_c222_key;
+static pthread_cond_t g_c222_cond = PTHREAD_COND_INITIALIZER;
+
+static void
+case_c222_sync4(void)
+{
+	pthread_mutexattr_t ma;
+	int r, r2, pshared = -1;
+
+	r = pthread_mutexattr_init(&ma);
+	r2 = pthread_mutexattr_setpshared(&ma, 999);
+	emit("c222.sync.pshared_bad init=%d set=%d einval=%d", r, r2,
+	    r2 == EINVAL);
+	r = pthread_mutexattr_setpshared(&ma, PTHREAD_PROCESS_PRIVATE);
+	r2 = pthread_mutexattr_getpshared(&ma, &pshared);
+	emit("c222.sync.pshared_priv set=%d get=%d eq=%d", r, r2,
+	    pshared == PTHREAD_PROCESS_PRIVATE);
+	r = pthread_mutexattr_setpshared(&ma, PTHREAD_PROCESS_SHARED);
+	r2 = pthread_mutexattr_getpshared(&ma, &pshared);
+	emit("c222.sync.pshared_shared set=%d get=%d eq=%d", r, r2,
+	    pshared == PTHREAD_PROCESS_SHARED);
+	pthread_mutexattr_destroy(&ma);
+
+	r = pthread_key_create(&g_c222_key, NULL);
+	pthread_setspecific(g_c222_key, (void *)5);
+	r2 = pthread_getspecific(g_c222_key) != NULL;
+	pthread_key_delete(g_c222_key);
+	emit("c222.sync.key_delete create=%d val=%d after_null=%d",
+	    r == 0, r2, pthread_getspecific(g_c222_key) == NULL);
+	errno = 0;
+	r = pthread_setspecific(g_c222_key, (void *)6);
+	emit("c222.sync.key_set_deleted r=%d errno=%d", r, errno);
+}
+
+static void
+case_c222_xattr3(void)
+{
+	int fd, r;
+	char buf[32];
+
+	case_dir("xattr3");
+	write_file("xf", "data", 0644);
+	errno = 0;
+	r = setxattr("xf", "", "v", 1, 0, 0);
+	emit("c222.xattr.empty_name r=%d errno=%d", r, errno);
+	errno = 0;
+	r = setxattr("xf", "a/b", "v", 1, 0, 0);
+	emit("c222.xattr.slash_name r=%d errno=%d", r, errno);
+	errno = 0;
+	r = setxattr("xf", "user.x", "new", 3, 0, XATTR_NOFOLLOW);
+	emit("c222.xattr.set_nofollow_reg r=%d errno=%d", r, errno);
+	memset(buf, 0, sizeof(buf));
+	r = (int)getxattr("xf", "user.x", buf, 3, 0, 0);
+	emit("c222.xattr.get_exactfit r=%d eq=%d", r,
+	    r == 3 && memcmp(buf, "new", 3) == 0);
+	fd = open("xf", O_RDWR);
+	memset(buf, 0, sizeof(buf));
+	errno = 0;
+	r = (int)fgetxattr(fd, "user.x", buf, sizeof(buf), 5, 0);
+	emit("c222.xattr.fget_pos5 r=%d eq=%d errno=%d", r,
+	    r == 3 && memcmp(buf, "new", 3) == 0, errno);
+	errno = 0;
+	r = (int)getxattr("xf", "user.missing", buf, sizeof(buf), 0,
+	    XATTR_NOFOLLOW);
+	emit("c222.xattr.get_missing_nf r=%d errno=%d", r, errno);
+	errno = 0;
+	r = (int)fremovexattr(fd, "user.x", 0);
+	emit("c222.xattr.fremove_nf_pos r=%d errno=%d", r, errno);
+	close(fd);
+}
+
+static void
+case_c222_sockx3(void)
+{
+	int sv[2], ls, r, r2, bindr, nd = 0, ka = 0;
+	socklen_t nlen;
+	char b1[16], b2[16];
+	ssize_t n1, n2;
+	struct sockaddr_un un;
+	socklen_t ulen;
+	int ab;
+	struct sockaddr_in in4;
+	struct sockaddr_in6 in6, got6;
+	socklen_t l6;
+
+	r = socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+	emit("c222.sock.pair r=%d", r);
+	if (r != 0) {
+		return;
+	}
+	write(sv[1], "hello", 5);
+	memset(b1, 0, sizeof(b1));
+	memset(b2, 0, sizeof(b2));
+	n1 = recv(sv[0], b1, 5, MSG_PEEK | MSG_DONTWAIT);
+	n2 = recv(sv[0], b2, 5, MSG_PEEK);
+	emit("c222.sock.peek n1=%d n2=%d eq=%d", (int)n1, (int)n2,
+	    memcmp(b1, b2, 5) == 0 && memcmp(b1, "hello", 5) == 0);
+	n1 = recv(sv[0], b1, 5, 0);
+	emit("c222.sock.peek_drain n=%d eq=%d", (int)n1,
+	    memcmp(b1, "hello", 5) == 0);
+	{
+		struct iovec ziov;
+		struct msghdr zm;
+		ziov.iov_base = NULL;
+		ziov.iov_len = 0;
+		memset(&zm, 0, sizeof(zm));
+		zm.msg_iov = &ziov;
+		zm.msg_iovlen = 0;
+		errno = 0;
+		n1 = recvmsg(sv[0], &zm, MSG_DONTWAIT);
+		emit("c222.sock.recvmsg_iov0 n=%d errno=%d", (int)n1, errno);
+	}
+	memset(&un, 0, sizeof(un));
+	ulen = sizeof(un);
+	r = getsockname(sv[0], (struct sockaddr *)&un, &ulen);
+	emit("c222.sock.unnamed r=%d len0=%d fam_unix=%d", r, ulen == 0,
+	    un.sun_family == AF_UNIX);
+	close(sv[0]);
+	close(sv[1]);
+
+	ab = socket(AF_UNIX, SOCK_STREAM, 0);
+	memset(&un, 0, sizeof(un));
+	un.sun_family = AF_UNIX;
+	un.sun_len = 3;
+	memcpy(un.sun_path + 1, "absname", 7);
+	errno = 0;
+	r = bind(ab, (struct sockaddr *)&un, 10);
+	emit("c222.sock.abstract_bind r=%d errno=%d", r, errno);
+	close(ab);
+
+	ls = socket(AF_INET, SOCK_STREAM, 0);
+	memset(&in4, 0, sizeof(in4));
+	in4.sin_family = AF_INET;
+	in4.sin_addr.s_addr = htonl(0x7f000001);
+	bindr = bind(ls, (struct sockaddr *)&in4, sizeof(in4));
+	errno = 0;
+	r = listen(ls, -1);
+	emit("c222.sock.listen_neg bind0=%d r=%d errno=%d", bindr == 0, r,
+	    errno);
+	nlen = sizeof(nd);
+	r = setsockopt(ls, IPPROTO_TCP, TCP_NODELAY, &(int) { 1 }, sizeof(int));
+	(void)r;
+	nd = 0;
+	getsockopt(ls, IPPROTO_TCP, TCP_NODELAY, &nd, &nlen);
+	emit("c222.sock.nodelay val=%d", nd);
+	nlen = sizeof(ka);
+	ka = 0;
+	r = setsockopt(ls, SOL_SOCKET, SO_KEEPALIVE, &(int) { 1 }, sizeof(int));
+	getsockopt(ls, SOL_SOCKET, SO_KEEPALIVE, &ka, &nlen);
+	emit("c222.sock.keepalive set=%d val=%d", r, ka);
+	close(ls);
+
+	memset(&in6, 0, sizeof(in6));
+	in6.sin6_family = AF_INET6;
+	in6.sin6_addr = in6addr_loopback;
+	ls = socket(AF_INET6, SOCK_STREAM, 0);
+	errno = 0;
+	r = ls >= 0 ? bind(ls, (struct sockaddr *)&in6, sizeof(in6)) : -1;
+	memset(&got6, 0, sizeof(got6));
+	l6 = sizeof(got6);
+	r2 = ls >= 0 ? getsockname(ls, (struct sockaddr *)&got6, &l6) : -9;
+	emit("c222.sock.v6_loopback bind=%d getsock=%d fam6=%d port_pos=%d err=%d",
+	    r, r2, got6.sin6_family == AF_INET6, ntohs(got6.sin6_port) > 0,
+	    errno);
+	if (ls >= 0) {
+		close(ls);
+	}
+}
+
+#ifndef VM_PURGABLE_SET_STATE
+#define VM_PURGABLE_SET_STATE 0 /* SDK mach/vm_purgable.h */
+#endif
+#ifndef VM_PURGABLE_GET_STATE
+#define VM_PURGABLE_GET_STATE 1 /* SDK mach/vm_purgable.h */
+#endif
+#ifndef VM_PURGABLE_NONVOLATILE
+#define VM_PURGABLE_NONVOLATILE 0 /* SDK mach/vm_purgable.h */
+#endif
+#ifndef VM_PURGABLE_VOLATILE
+#define VM_PURGABLE_VOLATILE 1 /* SDK mach/vm_purgable.h */
+#endif
+#ifndef VM_PURGABLE_EMPTY
+#define VM_PURGABLE_EMPTY 2 /* SDK mach/vm_purgable.h */
+#endif
+
+static void
+case_c225_absent5(void)
+{
+	static const char *absent[] = {
+		"copy_file_range", "pidfd_open", "eventfd2", "timerfd_create",
+		"timerfd_gettime", "signalfd4", "io_uring_setup", "clone3",
+		"gettid", "membarrier", "landlock_create_ruleset", "futex_wait",
+		"close_range", "open_tree", "timer_create",
+		"mach_port_get_seqno", "mach_vm_write_list", NULL
+	};
+	static const char *present[] = {
+		"mach_vm_purgable_control", "mach_vm_read_list",
+		"mach_vm_behavior_set", "mach_vm_page_query",
+		"mach_port_move_member", "semaphore_signal_thread",
+		"thread_switch", "mach_port_type", "mach_port_mod_refs",
+		"mach_port_request_notification", "sigpending", "sigwait",
+		"ualarm", "pthread_rwlock_trywrlock", "alarm", NULL
+	};
+	size_t i;
+
+	for (i = 0; absent[i] != NULL; i++) {
+		emit("c225.absent.%s present=%d", absent[i],
+		    sym(absent[i]) != NULL);
+	}
+	for (i = 0; present[i] != NULL; i++) {
+		emit("c225.present.%s present=%d", present[i],
+		    sym(present[i]) != NULL);
+	}
+}
+
+static void
+case_c225_machvm5(void)
+{
+	mach_vm_address_t addr = 0;
+	kern_return_t kr;
+	size_t pg = (size_t)getpagesize();
+	int state, gst;
+
+	kr = mach_vm_allocate(mach_task_self(), &addr, pg * 2,
+	    VM_FLAGS_ANYWHERE);
+	emit("c225.mvm.alloc kr=%d nz=%d", (int)kr, addr != 0);
+	if (kr != KERN_SUCCESS) {
+		return;
+	}
+	*(volatile unsigned char *)addr = 0x41;
+	emit("c225.mvm.behavior_willneed kr=%d random=%d bad=%d",
+	    (int)mach_vm_behavior_set(mach_task_self(), addr, pg * 2,
+	    VM_BEHAVIOR_WILLNEED),
+	    (int)mach_vm_behavior_set(mach_task_self(), addr, pg * 2,
+	    VM_BEHAVIOR_RANDOM),
+	    (int)mach_vm_behavior_set(mach_task_self(), addr, pg * 2,
+	    (vm_behavior_t)9999));
+	emit("c225.mvm.behavior_far_non0=%d",
+	    mach_vm_behavior_set(mach_task_self(), 0x100000000000ULL, pg,
+	    VM_BEHAVIOR_DEFAULT) != 0);
+	state = VM_PURGABLE_VOLATILE;
+	kr = mach_vm_purgable_control(mach_task_self(), addr,
+	    VM_PURGABLE_SET_STATE, &state);
+	emit("c225.mvm.purg_setvol kr=%d byte=%d", (int)kr,
+	    *(volatile unsigned char *)addr == 0x41);
+	state = VM_PURGABLE_NONVOLATILE;
+	kr = mach_vm_purgable_control(mach_task_self(), addr,
+	    VM_PURGABLE_SET_STATE, &state);
+	emit("c225.mvm.purg_setnonvol kr=%d", (int)kr);
+	gst = -1;
+	kr = mach_vm_purgable_control(mach_task_self(), addr,
+	    VM_PURGABLE_GET_STATE, &gst);
+	emit("c225.mvm.purg_get kr=%d state_neg=%d byte=%d", (int)kr,
+	    gst < 0, *(volatile unsigned char *)addr == 0x41);
+	state = VM_PURGABLE_EMPTY;
+	kr = mach_vm_purgable_control(mach_task_self(), addr,
+	    VM_PURGABLE_SET_STATE, &state);
+	emit("c225.mvm.purg_setempty kr=%d byte=%d", (int)kr,
+	    *(volatile unsigned char *)addr == 0x41);
+	emit("c225.mvm.purg_far_non0=%d",
+	    mach_vm_purgable_control(mach_task_self(),
+	    0x100000000000ULL, VM_PURGABLE_SET_STATE, &state) != 0);
+	mach_vm_deallocate(mach_task_self(), addr, pg * 2);
+}
+
+static void
+case_c225_machport5(void)
+{
+	mach_port_t rp = MACH_PORT_NULL;
+	mach_port_type_t t = 0;
+	kern_return_t kr;
+
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
+	    &rp);
+	emit("c225.mp.alloc kr=%d nz=%d", (int)kr, rp != MACH_PORT_NULL);
+	if (kr != KERN_SUCCESS) {
+		return;
+	}
+	kr = mach_port_type(mach_task_self(), rp, &t);
+	emit("c225.mp.type_recv kr=%d recv=%d send0=%d", (int)kr,
+	    (t & MACH_PORT_TYPE_RECEIVE) != 0,
+	    (t & MACH_PORT_TYPE_SEND) == 0);
+	kr = mach_port_insert_right(mach_task_self(), rp, rp,
+	    MACH_MSG_TYPE_MAKE_SEND);
+	t = 0;
+	mach_port_type(mach_task_self(), rp, &t);
+	emit("c225.mp.make_send kr=%d send=%d recv=%d", (int)kr,
+	    (t & MACH_PORT_TYPE_SEND) != 0,
+	    (t & MACH_PORT_TYPE_RECEIVE) != 0);
+	emit("c225.mp.modrefs_p1 kr=%d m2=%d zero=%d badr=%d",
+	    (int)mach_port_mod_refs(mach_task_self(), rp,
+	    MACH_PORT_RIGHT_SEND, 1),
+	    (int)mach_port_mod_refs(mach_task_self(), rp,
+	    MACH_PORT_RIGHT_SEND, -2),
+	    (int)mach_port_mod_refs(mach_task_self(), rp,
+	    MACH_PORT_RIGHT_SEND, 0),
+	    (int)mach_port_mod_refs(mach_task_self(), rp, 9999, 1));
+	emit("c225.mp.insert_badtype kr=%d copysend=%d",
+	    (int)mach_port_insert_right(mach_task_self(), rp, rp, 9999),
+	    (int)mach_port_insert_right(mach_task_self(), rp, rp,
+	    MACH_MSG_TYPE_COPY_SEND));
+	emit("c225.mp.destroy kr=%d",
+	    (int)mach_port_destroy(mach_task_self(), rp));
+	t = 0;
+	emit("c225.mp.type_dead kr=%d",
+	    (int)mach_port_type(mach_task_self(), rp, &t));
+}
+
+static void
+case_c225_machsem3(void)
+{
+	semaphore_t sem = SEMAPHORE_NULL;
+	mach_timespec_t past = { 0, 0 }, soon = { 0, 20000000 };
+	kern_return_t kr;
+
+	kr = semaphore_create(mach_task_self(), &sem, SYNC_POLICY_FIFO, 0);
+	emit("c225.msem.create kr=%d", (int)kr);
+	if (kr != KERN_SUCCESS) {
+		return;
+	}
+	emit("c225.msem.timedwait_past kr=%d", (int)semaphore_timedwait(sem,
+	    past));
+	emit("c225.msem.signal2 s1=%d s2=%d",
+	    (int)semaphore_signal(sem), (int)semaphore_signal(sem));
+	emit("c225.msem.wait2 w1=%d w2=%d empty20=%d",
+	    (int)semaphore_wait(sem), (int)semaphore_wait(sem),
+	    (int)semaphore_timedwait(sem, soon));
+	emit("c225.msem.destroy kr=%d", (int)semaphore_destroy(
+	    mach_task_self(), sem));
+	emit("c225.msem.wait_dead kr=%d signal_dead=%d", (int)semaphore_wait(sem),
+	    (int)semaphore_signal(sem));
+}
+
+static void
+case_c225_kqev2(void)
+{
+	int kq, fd, pp[2], r, n;
+	struct kevent kev, out;
+	struct timespec ts = { 2, 0 };
+	char path[PATH_MAX], lpath[PATH_MAX];
+
+	snprintf(path, sizeof(path), "%s/kq2file", g_td);
+	snprintf(lpath, sizeof(lpath), "%s/kq2link", g_td);
+	kq = kqueue();
+	fd = open(path, O_CREAT | O_RDWR | O_TRUNC, 0644);
+	emit("c225.kq.create ok=%d fdok=%d", kq >= 0, fd >= 0);
+	if (kq < 0 || fd < 0) {
+		return;
+	}
+	EV_SET(&kev, fd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
+	    NOTE_ATTRIB | NOTE_EXTEND | NOTE_LINK, 0, NULL);
+	r = kevent(kq, &kev, 1, NULL, 0, NULL);
+	fchmod(fd, 0600);
+	n = kevent(kq, NULL, 0, &out, 1, &ts);
+	emit("c225.kq.attrib add=%d n=%d filt=%d attrib=%d", r, n,
+	    n > 0 ? (int)out.filter : 0,
+	    n > 0 ? (out.fflags & NOTE_ATTRIB) != 0 : 0);
+	write(fd, "hello", 5);
+	n = kevent(kq, NULL, 0, &out, 1, &ts);
+	emit("c225.kq.extend n=%d extend=%d filt=%d", n,
+	    n > 0 ? (out.fflags & NOTE_EXTEND) != 0 : 0,
+	    n > 0 ? (int)out.filter : 0);
+	r = link(path, lpath);
+	n = kevent(kq, NULL, 0, &out, 1, &ts);
+	emit("c225.kq.link r=%d n=%d linkbit=%d", r, n,
+	    n > 0 ? (out.fflags & NOTE_LINK) != 0 : 0);
+	unlink(lpath);
+	EV_SET(&kev, 99999, EVFILT_READ, EV_ADD | EV_RECEIPT, 0, 0, NULL);
+	n = kevent(kq, &kev, 1, &out, 1, &ts);
+	emit("c225.kq.receipt_badfd n=%d filt=%d eerror=%d data=%lld", n,
+	    n > 0 ? (int)out.filter : 0,
+	    n > 0 ? (out.flags & EV_ERROR) != 0 : 0,
+	    n > 0 ? (long long)out.data : 0LL);
+	EV_SET(&kev, 77, EVFILT_TIMER, EV_ADD | EV_ONESHOT, 0, 100000, NULL);
+	r = kevent(kq, &kev, 1, NULL, 0, NULL);
+	EV_SET(&kev, 77, EVFILT_TIMER, EV_DELETE, 0, 0, NULL);
+	errno = 0;
+	emit("c225.kq.timer_add_del add=%d del=%d", r,
+	    kevent(kq, &kev, 1, NULL, 0, NULL));
+	EV_SET(&kev, 77, EVFILT_TIMER, EV_DELETE, 0, 0, NULL);
+	errno = 0;
+	r = kevent(kq, &kev, 1, NULL, 0, NULL);
+	emit("c225.kq.timer_del2 r=%d errno=%d", r, errno);
+	r = pipe(pp);
+	EV_SET(&kev, pp[0], EVFILT_VNODE, EV_ADD, NOTE_DELETE, 0, NULL);
+	n = kevent(kq, &kev, 1, &out, 1, &ts);
+	emit("c225.kq.vnode_pipe pipe=%d n=%d eerror=%d data=%lld", r, n,
+	    n > 0 ? (out.flags & EV_ERROR) != 0 : 0,
+	    n > 0 ? (long long)out.data : 0LL);
+	close(pp[0]);
+	close(pp[1]);
+	close(fd);
+	close(kq);
+}
+
+static void
+case_c225_mmap5(void)
+{
+	char *p;
+	void *q;
+	int r, r2, r3;
+
+	p = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+	    MAP_ANON | MAP_PRIVATE, -1, 0);
+	emit("c225.mm.alloc ok=%d", p != MAP_FAILED);
+	if (p == MAP_FAILED) {
+		return;
+	}
+	p[0] = 7;
+	errno = 0;
+	r = madvise(p, 4096, MADV_DONTNEED);
+	r2 = p[0] == 7;
+	p[0] = 9;
+	r3 = posix_madvise(p, 4096, POSIX_MADV_DONTNEED);
+	emit("c225.mm.dontneed r=%d byte_stays7=%d posix=%d byte_stays9=%d",
+	    r, r2, r3, p[0] == 9);
+	emit("c225.mm.advise_seq r=%d willneed=%d random=%d",
+	    madvise(p, 4096, MADV_SEQUENTIAL),
+	    madvise(p, 4096, MADV_WILLNEED), madvise(p, 4096, MADV_RANDOM));
+	errno = 0;
+	q = mmap(NULL, 0, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+	emit("c225.mm.len0 fail=%d errno=%d", q == MAP_FAILED, errno);
+	errno = 0;
+	q = mmap(NULL, 4096, PROT_READ, MAP_ANON | MAP_PRIVATE, -1, -4096);
+	emit("c225.mm.negoff fail=%d errno=%d", q == MAP_FAILED, errno);
+	q = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+	    MAP_ANON | MAP_PRIVATE | MAP_JIT, -1, 0);
+	emit("c225.mm.jit_rw ok=%d", q != MAP_FAILED);
+	if (q != MAP_FAILED) {
+		*(volatile unsigned char *)q = 3;
+		emit("c225.mm.jit_rw.byte=%d",
+		    *(volatile unsigned char *)q == 3);
+		munmap(q, 4096);
+	}
+	munmap(p, 4096);
+}
+
+static void
+case_c225_thrpol3(void)
+{
+	thread_port_t th;
+	thread_extended_info_data_t ext;
+	thread_precedence_policy_data_t prec;
+	mach_msg_type_number_t cnt;
+	boolean_t def = FALSE;
+	kern_return_t kr;
+
+	th = mach_thread_self();
+	memset(&ext, 0, sizeof(ext));
+	cnt = THREAD_EXTENDED_INFO_COUNT;
+	kr = thread_info(th, THREAD_EXTENDED_INFO, (thread_info_t)&ext, &cnt);
+	emit("c225.tp.extinfo kr=%d cntfull=%d pri_pos=%d", (int)kr,
+	    cnt == THREAD_EXTENDED_INFO_COUNT, ext.pth_priority > 0);
+	prec.importance = 5;
+	kr = thread_policy_set(th, THREAD_PRECEDENCE_POLICY,
+	    (thread_policy_t)&prec, THREAD_PRECEDENCE_POLICY_COUNT);
+	emit("c225.tp.prec_set kr=%d", (int)kr);
+	prec.importance = 0;
+	cnt = THREAD_PRECEDENCE_POLICY_COUNT;
+	kr = thread_policy_get(th, THREAD_PRECEDENCE_POLICY,
+	    (thread_policy_t)&prec, &cnt, &def);
+	emit("c225.tp.prec_get kr=%d imp5=%d cnt1=%d def0=%d", (int)kr,
+	    prec.importance == 5, cnt == 1, def == FALSE);
+	prec.importance = 0;
+	emit("c225.tp.prec_restore kr=%d",
+	    (int)thread_policy_set(th, THREAD_PRECEDENCE_POLICY,
+	    (thread_policy_t)&prec, THREAD_PRECEDENCE_POLICY_COUNT));
+	prec.importance = 5;
+	cnt = THREAD_PRECEDENCE_POLICY_COUNT;
+	emit("c225.tp.info_null_non0=%d",
+	    thread_info(THREAD_NULL, THREAD_BASIC_INFO,
+	    (thread_info_t)&ext, &cnt) != 0);
+	mach_port_deallocate(mach_task_self(), th);
+}
+
+static void
+case_c225_sysctl5(void)
+{
+	char buf[256];
+	size_t sz;
+	int r, ncpu = 0, logi = 0, phys = 0, ct = 0, maxp = 0;
+	uint64_t mem = 0;
+	struct timeval tv;
+
+	sz = sizeof(buf);
+	memset(buf, 0, sizeof(buf));
+	r = sysctlbyname("kern.ostype", buf, &sz, NULL, 0);
+	emit("c225.sys.ostype r=%d darwin=%d", r, strcmp(buf, "Darwin") == 0);
+	sz = sizeof(buf);
+	memset(buf, 0, sizeof(buf));
+	r = sysctlbyname("hw.machine", buf, &sz, NULL, 0);
+	emit("c225.sys.machine r=%d arm64=%d", r, strcmp(buf, "arm64") == 0);
+	sz = 0;
+	r = sysctlbyname("kern.osversion", NULL, &sz, NULL, 0);
+	emit("c225.sys.osver_query r=%d sz_pos=%d", r, sz > 0);
+	memset(&tv, 0, sizeof(tv));
+	sz = sizeof(tv);
+	r = sysctlbyname("kern.boottime", &tv, &sz, NULL, 0);
+	emit("c225.sys.boottime r=%d sz16=%d sec_pos=%d", r, sz == 16,
+	    tv.tv_sec > 0);
+	sz = sizeof(ncpu);
+	sysctlbyname("hw.ncpu", &ncpu, &sz, NULL, 0);
+	sz = sizeof(logi);
+	sysctlbyname("hw.logicalcpu", &logi, &sz, NULL, 0);
+	sz = sizeof(phys);
+	sysctlbyname("hw.physicalcpu", &phys, &sz, NULL, 0);
+	emit("c225.sys.cpus eq=%d phys_le=%d logi_pos=%d", ncpu == logi,
+	    phys > 0 && phys <= logi, logi > 0);
+	sz = sizeof(mem);
+	r = sysctlbyname("hw.memsize", &mem, &sz, NULL, 0);
+	emit("c225.sys.memsize r=%d pos=%d", r, mem > 0);
+	sz = sizeof(ct);
+	r = sysctlbyname("hw.cputype", &ct, &sz, NULL, 0);
+	emit("c225.sys.cputype r=%d arm64low=%d", r, (ct & 0xff) == 12);
+	sz = sizeof(maxp);
+	r = sysctlbyname("kern.maxproc", &maxp, &sz, NULL, 0);
+	emit("c225.sys.maxproc r=%d pos=%d", r, maxp > 0);
+	sz = sizeof(buf);
+	errno = 0;
+	r = sysctlbyname("kern.nonexist225", buf, &sz, NULL, 0);
+	emit("c225.sys.nonexist r=%d errno=%d", r, errno);
+}
+
+static char g_c225_altstack[65536];
+
+static void
+case_c225_sigtim2(void)
+{
+	stack_t st, cur;
+	sigset_t set, pend;
+	unsigned a1, a2, a3;
+	useconds_t u1, u2;
+	int r, sgn = 0, sr;
+
+	memset(&st, 0, sizeof(st));
+	st.ss_sp = g_c225_altstack;
+	st.ss_size = 100;
+	st.ss_flags = 0;
+	errno = 0;
+	r = sigaltstack(&st, NULL);
+	emit("c225.sig.altstack_small r=%d errno=%d", r, errno);
+	st.ss_sp = g_c225_altstack;
+	st.ss_size = 0;
+	st.ss_flags = SS_DISABLE;
+	r = sigaltstack(&st, NULL);
+	memset(&cur, 0, sizeof(cur));
+	sigaltstack(NULL, &cur);
+	emit("c225.sig.altstack_disable r=%d dis=%d sz0=%d", r,
+	    (cur.ss_flags & SS_DISABLE) != 0, cur.ss_size == 0);
+	st.ss_size = sizeof(g_c225_altstack);
+	st.ss_flags = 0;
+	r = sigaltstack(&st, NULL);
+	memset(&cur, 0, sizeof(cur));
+	sigaltstack(NULL, &cur);
+	emit("c225.sig.altstack_install r=%d flags0=%d sz_eq=%d", r,
+	    cur.ss_flags == 0, cur.ss_size == sizeof(g_c225_altstack));
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR1);
+	sigprocmask(SIG_BLOCK, &set, NULL);
+	raise(SIGUSR1);
+	sigpending(&pend);
+	emit("c225.sig.pending usr1=%d", sigismember(&pend, SIGUSR1) == 1);
+	sr = sigwait(&set, &sgn);
+	sigpending(&pend);
+	emit("c225.sig.sigwait r=%d signo_eq=%d pending_after0=%d", sr,
+	    sgn == SIGUSR1, sigismember(&pend, SIGUSR1) == 0);
+	sigprocmask(SIG_UNBLOCK, &set, NULL);
+	a1 = alarm(100);
+	a2 = alarm(0);
+	a3 = alarm(0);
+	emit("c225.sig.alarm first0=%d prev99_100=%d prev0=%d", a1 == 0,
+	    a2 >= 99 && a2 <= 100, a3 == 0);
+	u1 = ualarm(100000, 0);
+	u2 = ualarm(0, 0);
+	emit("c225.sig.ualarm first0=%d disarm_prev_pos=%d", u1 == 0, u2 > 0);
+}
+
+static void
+case_c225_sync5(void)
+{
+	pthread_rwlock_t rw;
+	sem_t ms;
+	int r, r1, r2, r3;
+
+	r = pthread_rwlock_init(&rw, NULL);
+	r1 = pthread_rwlock_rdlock(&rw);
+	r2 = pthread_rwlock_trywrlock(&rw);
+	r3 = pthread_rwlock_tryrdlock(&rw);
+	emit("c225.sync.rw init=%d rd=%d trywr_busy=%d tryrd=%d", r, r1,
+	    r2 == EBUSY, r3);
+	pthread_rwlock_unlock(&rw);
+	pthread_rwlock_unlock(&rw);
+	r = pthread_rwlock_trywrlock(&rw);
+	emit("c225.sync.rw.trywr_after=%d", r);
+	if (r == 0) {
+		pthread_rwlock_unlock(&rw);
+	}
+	pthread_rwlock_destroy(&rw);
+	errno = 0;
+	r = sem_init(&ms, 0, 0);
+	emit("c225.sync.sem_init0 r=%d errno=%d", r, errno);
+	errno = 0;
+	r = sem_init(&ms, 1, 0);
+	emit("c225.sync.sem_init_shared r=%d errno=%d", r, errno);
+	errno = 0;
+	r = sem_init(&ms, 0, 9999);
+	emit("c225.sync.sem_init_huge r=%d errno=%d", r, errno);
+}
+
+static void
+case_c225_sockx4(void)
+{
+	int sv[2], s1, r;
+	ssize_t n;
+	char ch = 0;
+	struct sockaddr_un un;
+	socklen_t ul;
+	struct sockaddr_in sin4;
+	int one = 1, rb = 0;
+	socklen_t rl;
+
+	r = socketpair(AF_UNIX, SOCK_DGRAM, 0, sv);
+	ul = sizeof(un);
+	memset(&un, 0, sizeof(un));
+	emit("c225.sock.dgram_unnamed pair=%d getsock=%d len16=%d", r,
+	    getsockname(sv[0], (struct sockaddr *)&un, &ul), ul == 16);
+	emit("c225.sock.dgram_sdwr send=%d shutdown=%d", (int)send(sv[0],
+	    "x", 1, 0), shutdown(sv[0], SHUT_WR));
+	n = recv(sv[1], &ch, 1, 0);
+	emit("c225.sock.dgram_after=%d chx=%d", (int)n, ch == 'x');
+	close(sv[0]);
+	close(sv[1]);
+	s1 = socket(AF_INET, SOCK_STREAM, 0);
+	memset(&sin4, 0, sizeof(sin4));
+	sin4.sin_family = AF_INET;
+	sin4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	sin4.sin_port = 0;
+	bind(s1, (struct sockaddr *)&sin4, sizeof(sin4));
+	errno = 0;
+	r = accept(s1, NULL, NULL);
+	emit("c225.sock.accept_nonlisten r=%d errno=%d", r, errno);
+	r = setsockopt(s1, SOL_SOCKET, SO_RCVBUF, &one, sizeof(one));
+	rl = sizeof(rb);
+	getsockopt(s1, SOL_SOCKET, SO_RCVBUF, &rb, &rl);
+	emit("c225.sock.rcvbuf set=%d get_pos=%d", r, rb > 0);
+	close(s1);
+}
+
+/* C228 groups */
+static volatile sig_atomic_t g_c228_sig;
+
+static void
+h_c228_sig(int s)
+{
+	g_c228_sig = s;
+}
+
+static void
+case_c228_svipc(void)
+{
+	struct shmid_ds shds;
+	int id, r;
+	char *p;
+
+	id = shmget(IPC_PRIVATE, 4096, IPC_CREAT | 0600);
+	emit("c228.sv.shmget id_ge0=%d errno=%d", id >= 0, id >= 0 ? 0 : errno);
+	if (id < 0) {
+		return;
+	}
+	p = shmat(id, NULL, 0);
+	emit("c228.sv.shmat ok=%d", p != (char *)-1);
+	if (p != (char *)-1) {
+		p[0] = 'x';
+		emit("c228.sv.shm.byt=%d", p[0] == 'x');
+		memset(&shds, 0, sizeof(shds));
+		r = shmctl(id, IPC_STAT, &shds);
+		emit("c228.sv.shmstat r=%d size=%llu natt=%d mode=%o", r,
+		    (unsigned long long)shds.shm_segsz, (int)shds.shm_nattch,
+		    (unsigned)(shds.shm_perm.mode & 0777));
+		emit("c228.sv.shmdt r=%d", shmdt(p));
+	}
+	emit("c228.sv.shmrm r=%d", shmctl(id, IPC_RMID, NULL));
+	errno = 0;
+	p = shmat(id, NULL, 0);
+	emit("c228.sv.shmat_gone fail=%d errno=%d", p == (char *)-1, errno);
+}
+
+static void
+case_c228_svipc_sem(void)
+{
+	union semun u;
+	struct semid_ds sds;
+	struct sembuf op;
+	int id;
+
+	id = semget(IPC_PRIVATE, 2, IPC_CREAT | 0600);
+	emit("c228.sv.semget id_ge0=%d", id >= 0);
+	if (id < 0) {
+		return;
+	}
+	u.val = 5;
+	emit("c228.sv.semsetval r=%d", semctl(id, 0, SETVAL, u));
+	op.sem_num = 0;
+	op.sem_op = -1;
+	op.sem_flg = 0;
+	emit("c228.sv.semop r=%d", semop(id, &op, 1));
+	emit("c228.sv.semgetval v5=%d", semctl(id, 0, GETVAL) == 4);
+	memset(&sds, 0, sizeof(sds));
+	u.buf = &sds;
+	emit("c228.sv.semstat r=%d nsems=%d", semctl(id, 0, IPC_STAT, u),
+	    (int)sds.sem_nsems);
+	op.sem_op = 0;
+	op.sem_flg = IPC_NOWAIT;
+	errno = 0;
+	emit("c228.sv.semop_nowait r=%d errno=%d", semop(id, &op, 1), errno);
+	emit("c228.sv.semrm r=%d", semctl(id, 0, IPC_RMID));
+}
+
+struct msgbuf1 {
+	long mtype;
+	char mtext[16];
+};
+
+static void
+case_c228_svipc_msg(void)
+{
+	struct msgbuf1 m, g;
+	struct msqid_ds mds;
+	int id;
+
+	id = msgget(IPC_PRIVATE, IPC_CREAT | 0600);
+	emit("c228.sv.msgget id_ge0=%d", id >= 0);
+	if (id < 0) {
+		return;
+	}
+	m.mtype = 7;
+	memcpy(m.mtext, "hi", 3);
+	emit("c228.sv.msgsnd r=%d", msgsnd(id, &m, 3, 0));
+	memset(&g, 0, sizeof(g));
+	errno = 0;
+	emit("c228.sv.msgrcv n=%zd type7=%d eq=%d errno=%d",
+	    msgrcv(id, &g, sizeof(g.mtext), 0, 0), g.mtype == 7,
+	    memcmp(g.mtext, "hi", 3) == 0, errno);
+	memset(&mds, 0, sizeof(mds));
+	emit("c228.sv.msgstat r=%d qnum=%d", msgctl(id, IPC_STAT, &mds),
+	    (int)mds.msg_qnum);
+	emit("c228.sv.msgrm r=%d", msgctl(id, IPC_RMID, NULL));
+}
+
+static void
+case_c228_machvm6(void)
+{
+	mach_vm_address_t addr = 0, eaddr = 0;
+	mach_vm_size_t esize = 0;
+	vm_region_submap_info_data_64_t ri;
+	mach_msg_type_number_t cnt;
+	natural_t depth = 0;
+	integer_t disp = 0;
+	integer_t refs = 0;
+	mach_port_t entry = MACH_PORT_NULL;
+	struct vm_region_submap_short_info_64 shorti;
+	uint64_t data = 0x1122334455667788ULL;
+	uint64_t got = 0;
+	mach_vm_size_t gotsz = 0;
+	kern_return_t kr;
+	size_t pg = (size_t)getpagesize();
+
+	kr = mach_vm_allocate(mach_task_self(), &addr, pg * 2,
+	    VM_FLAGS_ANYWHERE);
+	emit("c228.mvm.alloc kr=%d", (int)kr);
+	if (kr != KERN_SUCCESS) {
+		return;
+	}
+	*(volatile uint64_t *)addr = data;
+	memset(&ri, 0, sizeof(ri));
+	cnt = VM_REGION_SUBMAP_INFO_COUNT_64;
+	depth = 0;
+	kr = mach_vm_region_recurse(mach_task_self(), &addr, &esize, &depth,
+	    (vm_region_recurse_info_t)&ri, &cnt);
+	emit("c228.mvm.recurse kr=%d depth0=%d protrw=%d inh=%d "
+	    "resident_pos=%d offz=%llu", (int)kr, depth == 0,
+	    (ri.protection & (VM_PROT_READ | VM_PROT_WRITE)) ==
+	    (VM_PROT_READ | VM_PROT_WRITE), (int)ri.inheritance ==
+	    VM_INHERIT_DEFAULT, ri.pages_resident > 0,
+	    (unsigned long long)ri.offset);
+	memset(&shorti, 0, sizeof(shorti));
+	cnt = VM_REGION_SUBMAP_SHORT_INFO_COUNT_64;
+	depth = 0;
+	kr = mach_vm_region_recurse(mach_task_self(), &addr, &esize, &depth,
+	    (vm_region_recurse_info_t)&shorti, &cnt);
+	emit("c228.mvm.recurse_short kr=%d user_tag=%d", (int)kr,
+	    (int)shorti.user_tag);
+	kr = mach_vm_page_query(mach_task_self(), addr, &disp, &refs);
+	emit("c228.mvm.pageq kr=%d present=%d refs_pos=%d", (int)kr,
+	    (disp & VM_PAGE_QUERY_PAGE_PRESENT) != 0, refs > 0);
+	kr = mach_make_memory_entry_64(mach_task_self(), &esize, addr,
+	    VM_PROT_READ, &entry, MACH_PORT_NULL);
+	emit("c228.mvm.mkentry kr=%d size_ge=%d port_nz=%d", (int)kr,
+	    esize >= pg, entry != MACH_PORT_NULL);
+	if (kr == KERN_SUCCESS && entry != MACH_PORT_NULL) {
+		kr = mach_vm_map(mach_task_self(), &eaddr, pg, 0,
+		    VM_FLAGS_ANYWHERE, entry, 0, TRUE, VM_PROT_READ,
+		    VM_PROT_READ, VM_INHERIT_NONE);
+		emit("c228.mvm.map_copy kr=%d", (int)kr);
+		got = kr == KERN_SUCCESS ? *(volatile uint64_t *)eaddr : 0;
+		emit("c228.mvm.map_copy.data_eq=%d", got == data);
+		if (kr == KERN_SUCCESS) {
+			mach_vm_deallocate(mach_task_self(), eaddr, pg);
+		}
+		mach_port_deallocate(mach_task_self(), entry);
+	}
+	kr = mach_vm_read_overwrite(mach_task_self(), addr, 8,
+	    (mach_vm_address_t)&got, &gotsz);
+	emit("c228.mvm.read_ov kr=%d sz8=%d eq=%d", (int)kr, gotsz == 8,
+	    got == data);
+	kr = mach_vm_wire(mach_host_self(), mach_task_self(), addr, pg,
+	    VM_PROT_READ | VM_PROT_WRITE);
+	emit("c228.mvm.wire kr=%d", (int)kr);
+	kr = mach_vm_inherit(mach_task_self(), addr, pg, VM_INHERIT_COPY);
+	emit("c228.mvm.inherit kr=%d", (int)kr);
+	kr = mach_vm_msync(mach_task_self(), addr, pg, VM_SYNC_ASYNCHRONOUS);
+	emit("c228.mvm.msync_async kr=%d", (int)kr);
+	kr = mach_vm_protect(mach_task_self(), addr + pg, pg, FALSE,
+	    VM_PROT_NONE);
+	emit("c228.mvm.protect_none kr=%d", (int)kr);
+	kr = mach_vm_protect(mach_task_self(), addr + pg, pg, TRUE,
+	    VM_PROT_READ | VM_PROT_WRITE);
+	emit("c228.mvm.protect_rw_set kr=%d", (int)kr);
+	mach_vm_deallocate(mach_task_self(), addr, pg * 2);
+}
+
+static void
+case_c228_machport6(void)
+{
+	mach_port_t rp = MACH_PORT_NULL;
+	mach_port_limits_t lim;
+	mach_port_status_t st;
+	mach_msg_type_number_t cnt;
+	mach_port_context_t ctx = 0;
+	mach_port_name_t en = 0;
+	mach_msg_type_name_t et = 0;
+	ipc_info_space_t si;
+	ipc_info_name_array_t table = NULL;
+	ipc_info_tree_name_array_t tree = NULL;
+	mach_msg_type_number_t tcnt = 0, trcnt = 0;
+	kern_return_t kr;
+
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
+	    &rp);
+	emit("c228.mp.alloc kr=%d", (int)kr);
+	if (kr != KERN_SUCCESS) {
+		return;
+	}
+	cnt = MACH_PORT_LIMITS_INFO_COUNT;
+	kr = mach_port_get_attributes(mach_task_self(), rp,
+	    MACH_PORT_LIMITS_INFO, (mach_port_info_t)&lim, &cnt);
+	emit("c228.mp.limits_get kr=%d cnt=%d qlimit_pos=%d", (int)kr,
+	    (int)cnt, lim.mpl_qlimit > 0);
+	{
+		mach_port_limits_t nlim = { 1 };
+
+		kr = mach_port_set_attributes(mach_task_self(), rp,
+		    MACH_PORT_LIMITS_INFO, (mach_port_info_t)&nlim,
+		    MACH_PORT_LIMITS_INFO_COUNT);
+		cnt = MACH_PORT_LIMITS_INFO_COUNT;
+		mach_port_get_attributes(mach_task_self(), rp,
+		    MACH_PORT_LIMITS_INFO, (mach_port_info_t)&lim, &cnt);
+		emit("c228.mp.limits_set kr=%d qlim1=%d", (int)kr,
+		    lim.mpl_qlimit == 1);
+	}
+	memset(&st, 0, sizeof(st));
+	cnt = MACH_PORT_RECEIVE_STATUS_COUNT;
+	kr = mach_port_get_attributes(mach_task_self(), rp,
+	    MACH_PORT_RECEIVE_STATUS, (mach_port_info_t)&st, &cnt);
+	emit("c228.mp.recv_status kr=%d msgcount0=%d seqno_pos=%d", (int)kr,
+	    st.mps_msgcount == 0, st.mps_seqno > 0);
+	kr = mach_port_set_context(mach_task_self(), rp,
+	    (mach_port_context_t)0x1234);
+	emit("c228.mp.setctx kr=%d", (int)kr);
+	kr = mach_port_get_context(mach_task_self(), rp, &ctx);
+	emit("c228.mp.getctx kr=%d eq=%d", (int)kr, ctx == 0x1234);
+	kr = mach_port_extract_right(mach_task_self(), rp,
+	    MACH_MSG_TYPE_MAKE_SEND, &en, &et);
+	emit("c228.mp.extract kr=%d nz=%d type_send=%d", (int)kr, en != 0,
+	    et == MACH_MSG_TYPE_PORT_SEND);
+	if (kr == KERN_SUCCESS) {
+		mach_port_deallocate(mach_task_self(), en);
+	}
+	{
+		struct {
+			mach_msg_header_t hdr;
+			mach_msg_trailer_t tr;
+		} mb;
+		mach_msg_type_number_t cc = MACH_PORT_RECEIVE_STATUS_COUNT;
+		mach_port_status_t ps;
+
+		memset(&mb, 0, sizeof(mb));
+		mb.hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, 0);
+		mb.hdr.msgh_size = sizeof(mach_msg_header_t);
+		mb.hdr.msgh_remote_port = rp;
+		mb.hdr.msgh_local_port = MACH_PORT_NULL;
+		mb.hdr.msgh_id = 4242;
+		kr = mach_msg(&mb.hdr, MACH_SEND_MSG,
+		    sizeof(mach_msg_header_t), 0, MACH_PORT_NULL,
+		    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+		memset(&ps, 0, sizeof(ps));
+		mach_port_get_attributes(mach_task_self(), rp,
+		    MACH_PORT_RECEIVE_STATUS, (mach_port_info_t)&ps, &cc);
+		emit("c228.mp.send kr=%d msgcount1=%d", (int)kr,
+		    ps.mps_msgcount == 1);
+		memset(&mb, 0, sizeof(mb));
+		kr = mach_msg(&mb.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+		    0, sizeof(mb), rp, 10000, MACH_PORT_NULL);
+		emit("c228.mp.recv kr=%d id=%d", (int)kr, mb.hdr.msgh_id == 4242);
+	}
+	memset(&si, 0, sizeof(si));
+	kr = mach_port_space_info(mach_task_self(), &si, &table, &tcnt,
+	    &tree, &trcnt);
+	emit("c228.mp.space_info kr=%d table_pos=%d tcnt_pos=%d tree_cnt=%d",
+	    (int)kr, table != NULL, tcnt > 0, (int)trcnt);
+	if (table != NULL) {
+		vm_deallocate(mach_task_self(), (vm_address_t)table,
+		    tcnt * sizeof(*table));
+	}
+	if (tree != NULL) {
+		vm_deallocate(mach_task_self(), (vm_address_t)tree,
+		    trcnt * sizeof(*tree));
+	}
+	kr = mach_port_insert_right(mach_task_self(), rp, rp,
+	    MACH_MSG_TYPE_MAKE_SEND);
+	kr = mach_port_destruct(mach_task_self(), rp, -1, 0);
+	emit("c228.mp.destruct kr=%d", (int)kr);
+	mach_port_type_t pt = 0;
+	kr = mach_port_type(mach_task_self(), rp, &pt);
+	emit("c228.mp.destruct_type kr=%d dead=%d", (int)kr, pt == 0);
+}
+
+static void
+case_c228_machsem4(void)
+{
+	semaphore_t a = SEMAPHORE_NULL, b = SEMAPHORE_NULL;
+	mach_timespec_t zero = { 0, 0 }, soon = { 0, 10000000 };
+	kern_return_t kr;
+
+	kr = semaphore_create(mach_task_self(), &a, SYNC_POLICY_FIFO, 0);
+	kr = semaphore_create(mach_task_self(), &b, SYNC_POLICY_LIFO, 0);
+	emit("c228.msem.create a=%d b=%d", (int)kr, (int)kr);
+	if (a == SEMAPHORE_NULL || b == SEMAPHORE_NULL) {
+		return;
+	}
+	emit("c228.msem.timedwait_zero kr=%d", (int)semaphore_timedwait(a, zero));
+	emit("c228.msem.sig a=%d b=%d", (int)semaphore_signal(a),
+	    (int)semaphore_signal(b));
+	kr = semaphore_timedwait_signal(a, b, soon);
+	emit("c228.msem.timedwait_signal kr=%d b_wait_kr=%d", (int)kr,
+	    (int)semaphore_wait(b));
+	emit("c228.msem.timedwait_empty kr=%d",
+	    (int)semaphore_timedwait(a, soon));
+	emit("c228.msem.sig_self a=%d", (int)semaphore_signal(a));
+	emit("c228.msem.wait_signal_self kr=%d a_after=%d",
+	    (int)semaphore_wait_signal(a, a),
+	    (int)semaphore_timedwait(a, soon));
+	emit("c228.msem.timedwait_signal_past kr=%d",
+	    (int)semaphore_timedwait_signal(a, b, zero));
+	semaphore_destroy(mach_task_self(), a);
+	semaphore_destroy(mach_task_self(), b);
+}
+
+static void
+case_c228_kqev3(void)
+{
+	int kq, sp[2], n, r;
+	pid_t child;
+	struct kevent kev, out;
+	struct timespec ts = { 1, 0 };
+	char c;
+
+	kq = kqueue();
+	emit("c228.kq.create ok=%d", kq >= 0);
+	if (kq < 0) {
+		return;
+	}
+	child = fork();
+	if (child == 0) {
+		_exit(7);
+	}
+	if (child > 0) {
+		int st;
+
+		EV_SET(&kev, child, EVFILT_PROC, EV_ADD,
+		    NOTE_EXIT | NOTE_FORK | NOTE_EXEC, 0, NULL);
+		r = kevent(kq, &kev, 1, NULL, 0, NULL);
+		n = kevent(kq, NULL, 0, &out, 1, &ts);
+		waitpid(child, &st, 0);
+		emit("c228.kq.proc add=%d n=%d filt_proc=%d exitbit=%d data=%lld "
+		    "waitstat=%d", r, n, n > 0 && out.filter == EVFILT_PROC,
+		    n > 0 && (out.fflags & NOTE_EXIT) != 0,
+		    n > 0 ? (long long)out.data : -1LL, st);
+	}
+	EV_SET(&kev, 1, EVFILT_USER, EV_ADD | EV_CLEAR, NOTE_FFNOP, 0, NULL);
+	r = kevent(kq, &kev, 1, NULL, 0, NULL);
+	EV_SET(&kev, 1, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+	r += kevent(kq, &kev, 1, NULL, 0, NULL);
+	n = kevent(kq, NULL, 0, &out, 1, &ts);
+	emit("c228.kq.user add=%d n=%d filt_user=%d trig=%d", r, n,
+	    n > 0 && out.filter == EVFILT_USER,
+	    n > 0 && (out.fflags & NOTE_TRIGGER) != 0);
+	EV_SET(&kev, 2, EVFILT_USER, EV_ADD | EV_DISPATCH, 0, 0, NULL);
+	kevent(kq, &kev, 1, NULL, 0, NULL);
+	EV_SET(&kev, 2, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+	kevent(kq, &kev, 1, NULL, 0, NULL);
+	n = kevent(kq, NULL, 0, &out, 1, &ts);
+	{
+		struct timespec z = { 0, 0 };
+		int n2 = kevent(kq, NULL, 0, &out, 1, &z);
+
+		EV_SET(&kev, 2, EVFILT_USER, EV_ENABLE, 0, 0, NULL);
+		kevent(kq, &kev, 1, NULL, 0, NULL);
+		EV_SET(&kev, 2, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+		kevent(kq, &kev, 1, NULL, 0, NULL);
+		emit("c228.kq.dispatch n1=%d n2=%d n3=%d", n, n2,
+		    kevent(kq, NULL, 0, &out, 1, &z));
+	}
+	socketpair(AF_UNIX, SOCK_STREAM, 0, sp);
+	write(sp[0], "abc", 3);
+	EV_SET(&kev, sp[1], EVFILT_READ, EV_ADD, 0, 0, NULL);
+	kevent(kq, &kev, 1, NULL, 0, NULL);
+	n = kevent(kq, NULL, 0, &out, 1, &ts);
+	emit("c228.kq.read n=%d data3=%d", n, n > 0 && out.data == 3);
+	read(sp[1], &c, 1);
+	n = kevent(kq, NULL, 0, &out, 1, &ts);
+	emit("c228.kq.read2 n=%d data2=%d", n, n > 0 && out.data == 2);
+	read(sp[1], &c, 1);
+	read(sp[1], &c, 1);
+	EV_SET(&kev, sp[1], EVFILT_WRITE, EV_ADD, 0, 0, NULL);
+	kevent(kq, &kev, 1, NULL, 0, NULL);
+	n = kevent(kq, NULL, 0, &out, 1, &ts);
+	emit("c228.kq.write n=%d filt_write=%d", n,
+	    n > 0 && out.filter == EVFILT_WRITE);
+	close(sp[0]);
+	close(sp[1]);
+	close(kq);
+}
+
+static void
+case_c228_mmap6(void)
+{
+	char path[256];
+	int fd, r;
+	char *p, *q;
+	struct stat st;
+	char vec[4096];
+	void *z;
+	size_t pg = (size_t)getpagesize();
+
+	snprintf(path, sizeof(path), "/tmp/c228mm.%d", (int)getpid());
+	fd = open(path, O_CREAT | O_RDWR | O_TRUNC, 0600);
+	ftruncate(fd, pg * 2);
+	p = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	emit("c228.mm.map_shared ok=%d", p != MAP_FAILED);
+	p[0] = 'A';
+	r = msync(p, pg, MS_SYNC);
+	lseek(fd, 0, SEEK_SET);
+	{
+		char b = 0;
+
+		read(fd, &b, 1);
+		emit("c228.mm.msync r=%d fileA=%d", r, b == 'A');
+	}
+	q = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+	emit("c228.mm.map_priv ok=%d seesA=%d", q != MAP_FAILED,
+	    q != MAP_FAILED && q[0] == 'A');
+	q[0] = 'B';
+	{
+		char b = 0;
+
+		lseek(fd, 0, SEEK_SET);
+		read(fd, &b, 1);
+		emit("c228.mm.priv_write fileA=%d mapB=%d", b == 'A', q[0] == 'B');
+	}
+	munmap(q, pg);
+	errno = 0;
+	emit("c228.mm.msync_async r=%d errno=%d", (int)msync(p, pg, MS_ASYNC),
+	    errno);
+	emit("c228.mm.mlock r=%d", mlock(p, pg));
+	emit("c228.mm.munlock r=%d", munlock(p, pg));
+	memset(vec, 0, sizeof(vec));
+	memset(p, 0x55, pg);
+	errno = 0;
+	r = mincore(p, pg, vec);
+	emit("c228.mm.mincore r=%d inc0=%d errno=%d", r, vec[0] & 1, errno);
+	errno = 0;
+	r = mincore((char *)p + 1, 1, vec);
+	emit("c228.mm.mincore_len1 r=%d errno=%d", r, errno);
+	z = mmap(NULL, pg, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
+	emit("c228.mm.prot_none ok=%d", z != MAP_FAILED);
+	emit("c228.mm.mprotect rw=%d", mprotect(z, pg, PROT_READ |
+	    PROT_WRITE));
+	*(volatile char *)z = 1;
+	emit("c228.mm.prot_write=%d", *(volatile char *)z == 1);
+	munmap(z, pg);
+	{
+		void *nr = mmap(NULL, pg, PROT_READ | PROT_WRITE,
+		    MAP_ANON | MAP_PRIVATE | MAP_NORESERVE, -1, 0);
+
+		emit("c228.mm.noreserve ok=%d", nr != MAP_FAILED);
+		if (nr != MAP_FAILED) {
+			munmap(nr, pg);
+		}
+	}
+	{
+		char *two = mmap(NULL, pg * 2, PROT_READ | PROT_WRITE,
+		    MAP_ANON | MAP_PRIVATE, -1, 0);
+
+		two[0] = 1;
+		two[pg] = 2;
+		r = munmap(two, pg);
+		emit("c228.mm.partial r=%d second=%d", r, two[pg] == 2);
+		munmap(two + pg, pg);
+	}
+	memset(&st, 0, sizeof(st));
+	fstat(fd, &st);
+	emit("c228.mm.file_size sz=%lld", (long long)st.st_size);
+	munmap(p, pg);
+	close(fd);
+	unlink(path);
+}
+
+static void *
+thr_fn(void *arg)
+{
+	(void)arg;
+	usleep(200000);
+	return NULL;
+}
+
+static void
+case_c228_thr6(void)
+{
+	pthread_t th;
+	thread_port_t tp;
+	thread_basic_info_data_t bi;
+	mach_msg_type_number_t cnt;
+	arm_thread_state64_t st;
+	kern_return_t kr;
+
+	memset(&bi, 0, sizeof(bi));
+	cnt = THREAD_BASIC_INFO_COUNT;
+	kr = thread_info(mach_thread_self(), THREAD_BASIC_INFO,
+	    (thread_info_t)&bi, &cnt);
+	emit("c228.thr.basic kr=%d cntfull=%d susp0=%d policy_ts=%d "
+	    "utime_ge0=%d stime_ge0=%d sleep_ge0=%d cpu_le1000=%d", (int)kr,
+	    cnt == THREAD_BASIC_INFO_COUNT, bi.suspend_count == 0,
+	    bi.policy == POLICY_TIMESHARE,
+	    bi.user_time.seconds >= 0 && bi.user_time.microseconds >= 0,
+	    bi.system_time.seconds >= 0, bi.sleep_time >= 0,
+	    bi.cpu_usage <= 1000);
+	pthread_create(&th, NULL, thr_fn, NULL);
+	tp = pthread_mach_thread_np(th);
+	kr = thread_suspend(tp);
+	emit("c228.thr.suspend kr=%d", (int)kr);
+	memset(&bi, 0, sizeof(bi));
+	cnt = THREAD_BASIC_INFO_COUNT;
+	kr = thread_info(tp, THREAD_BASIC_INFO, (thread_info_t)&bi, &cnt);
+	emit("c228.thr.suspended_info kr=%d susp1=%d", (int)kr,
+	    bi.suspend_count == 1);
+	{
+		thread_identifier_info_data_t ti;
+
+		memset(&ti, 0, sizeof(ti));
+		cnt = THREAD_IDENTIFIER_INFO_COUNT;
+		kr = thread_info(tp, THREAD_IDENTIFIER_INFO,
+		    (thread_info_t)&ti, &cnt);
+		emit("c228.thr.ident kr=%d cntfull=%d tid_nz=%d taddr_nz=%d",
+		    (int)kr, cnt == THREAD_IDENTIFIER_INFO_COUNT,
+		    ti.thread_id != 0, ti.thread_handle != 0);
+	}
+	memset(&st, 0, sizeof(st));
+	cnt = ARM_THREAD_STATE64_COUNT;
+	kr = thread_get_state(tp, ARM_THREAD_STATE64, (thread_state_t)&st,
+	    &cnt);
+	emit("c228.thr.getstate kr=%d cnt=%d pc_nz=%d sp_nz=%d",
+	    (int)kr, (int)cnt, st.__pc != 0, st.__sp != 0);
+	kr = thread_resume(tp);
+	emit("c228.thr.resume kr=%d", (int)kr);
+	pthread_join(th, NULL);
+}
+
+static void
+case_c228_signal3(void)
+{
+	struct sigaction sa, q;
+	sigset_t set, pend, old;
+	int r;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = h_c228_sig;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = SA_RESTART | SA_RESETHAND | SA_NODEFER;
+	r = sigaction(SIGUSR1, &sa, NULL);
+	memset(&q, 0, sizeof(q));
+	sigaction(SIGUSR1, NULL, &q);
+	emit("c228.sig.install r=%d restart=%d reseth=%d nodefer=%d", r,
+	    (q.sa_flags & SA_RESTART) != 0, (q.sa_flags & SA_RESETHAND) != 0,
+	    (q.sa_flags & SA_NODEFER) != 0);
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR1);
+	sigprocmask(SIG_BLOCK, &set, &old);
+	g_c228_sig = 0;
+	r = raise(SIGUSR1);
+	sigpending(&pend);
+	emit("c228.sig.pending raise=%d is=%d", r,
+	    sigismember(&pend, SIGUSR1) == 1);
+	sigsuspend(&old);
+	emit("c228.sig.suspend handler=%d", (int)g_c228_sig == SIGUSR1);
+	sigpending(&pend);
+	emit("c228.sig.pending_after is=%d", sigismember(&pend, SIGUSR1) == 1);
+	sigprocmask(SIG_SETMASK, &old, NULL);
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = SIG_IGN;
+	sigaction(SIGUSR2, &sa, NULL);
+	emit("c228.sig.raise_ign r=%d", raise(SIGUSR2));
+	sa.sa_handler = SIG_DFL;
+	sigaction(SIGUSR2, &sa, NULL);
+	emit("c228.sig.kill0 r=%d", kill(getpid(), 0));
+	errno = 0;
+	emit("c228.sig.kill_bad r=%d errno=%d", kill(getpid(), 9999), errno);
+	emit("c228.sig.sigqueue_present=%d",
+	    dlsym(RTLD_DEFAULT, "sigqueue") != NULL);
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = h_c228_sig;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGUSR1, &sa, NULL);
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR1);
+	sigprocmask(SIG_BLOCK, &set, &old);
+	raise(SIGUSR1);
+	emit("c228.sig.raise_pending=%d", sigpending(&pend) == 0 &&
+	    sigismember(&pend, SIGUSR1) == 1);
+	sigprocmask(SIG_SETMASK, &old, NULL);
+	emit("c228.sig.raise_delivered=%d", (int)g_c228_sig == SIGUSR1);
+}
+
+static void
+case_c228_sysctl6(void)
+{
+	int mib[2], r, ps = 0, vps = 0;
+	size_t sz;
+	int maxfiles = 0, maxfpp = 0, argmax = 0;
+	int64_t memsz = 0;
+	struct xsw_usage xs;
+	char ver[256];
+
+	ps = getpagesize();
+	mib[0] = CTL_HW;
+	mib[1] = HW_PAGESIZE;
+	sz = sizeof(vps);
+	r = sysctl(mib, 2, &vps, &sz, NULL, 0);
+	emit("c228.sys.pagesize r=%d eq=%d", r, vps == ps);
+	mib[1] = HW_PAGESIZE;
+	sz = sizeof(vps);
+	r = sysctl(mib, 2, &vps, &sz, NULL, 0);
+	emit("c228.sys.vm_pagesize r=%d eq_getpagesize=%d", r, vps == ps);
+	mib[1] = HW_MEMSIZE;
+	sz = sizeof(memsz);
+	r = sysctl(mib, 2, &memsz, &sz, NULL, 0);
+	emit("c228.sys.memsize r=%d pos=%d sz8=%d", r, memsz > 0,
+	    sz == sizeof(memsz));
+	mib[0] = CTL_KERN;
+	mib[1] = KERN_MAXFILES;
+	sz = sizeof(maxfiles);
+	sysctl(mib, 2, &maxfiles, &sz, NULL, 0);
+	mib[1] = KERN_MAXFILESPERPROC;
+	sz = sizeof(maxfpp);
+	sysctl(mib, 2, &maxfpp, &sz, NULL, 0);
+	mib[1] = KERN_ARGMAX;
+	sz = sizeof(argmax);
+	sysctl(mib, 2, &argmax, &sz, NULL, 0);
+	emit("c228.sys.limits maxfiles_pos=%d maxfpp_pos=%d argmax_pos=%d",
+	    maxfiles > 0, maxfpp > 0, argmax > 0);
+	memset(&xs, 0, sizeof(xs));
+	sz = sizeof(xs);
+	errno = 0;
+	r = sysctlbyname("vm.swapusage", &xs, &sz, NULL, 0);
+	emit("c228.sys.swap r=%d sz=%zu used_le=%d errno=%d", r, sz,
+	    xs.xsu_used <= xs.xsu_total, errno);
+	memset(ver, 0, sizeof(ver));
+	sz = sizeof(ver);
+	r = sysctlbyname("kern.osproductversion", ver, &sz, NULL, 0);
+	emit("c228.sys.osver r=%d len_pos=%d has_dot=%d", r, sz > 0,
+	    strchr(ver, '.') != NULL);
+	sz = 0;
+	r = sysctlbyname("hw.machine", NULL, &sz, NULL, 0);
+	emit("c228.sys.size_query r=%d sz_pos=%d", r, sz > 0);
+	mib[0] = CTL_KERN;
+	mib[1] = 10000;
+	errno = 0;
+	r = sysctl(mib, 2, NULL, &sz, NULL, 0);
+	emit("c228.sys.badmib r=%d errno=%d", r, errno);
+}
+
+static void
+case_c228_sockx5(void)
+{
+	int sp[2], r, fd;
+	char buf[8];
+	struct msghdr mh;
+	struct iovec iov;
+	char cbuf[CMSG_SPACE(sizeof(int))];
+	struct cmsghdr *cm;
+	int fl = 0;
+	char path[256];
+
+	socketpair(AF_UNIX, SOCK_STREAM, 0, sp);
+	getsockopt(sp[0], SOL_SOCKET, SO_TYPE, &fl, &(socklen_t){ sizeof(fl) });
+	emit("c228.sock.type stream=%d", fl == SOCK_STREAM);
+	fl = 1;
+	getsockopt(sp[0], SOL_SOCKET, SO_ACCEPTCONN, &fl, &(socklen_t){ sizeof(fl) });
+	emit("c228.sock.acceptconn 0=%d", fl == 0);
+	write(sp[0], "hello", 5);
+	memset(buf, 0, sizeof(buf));
+	r = (int)recv(sp[1], buf, sizeof(buf), MSG_PEEK);
+	emit("c228.sock.peek n=%d hello=%d", r, memcmp(buf, "hello", 5) == 0);
+	memset(buf, 0, sizeof(buf));
+	r = (int)recv(sp[1], buf, sizeof(buf), 0);
+	emit("c228.sock.after_peek n=%d", r);
+	errno = 0;
+	r = (int)recv(sp[1], buf, sizeof(buf), MSG_DONTWAIT);
+	emit("c228.sock.nonblock r=%d eagain=%d", r, errno == EAGAIN);
+	shutdown(sp[1], SHUT_RD);
+	emit("c228.sock.shut_rd read0=%d", read(sp[1], buf, 1) == 0);
+	close(sp[0]);
+	close(sp[1]);
+	socketpair(AF_UNIX, SOCK_STREAM, 0, sp);
+	snprintf(path, sizeof(path), "/tmp/c228fd.%d", (int)getpid());
+	fd = open(path, O_CREAT | O_RDWR, 0640);
+	memset(&mh, 0, sizeof(mh));
+	memset(cbuf, 0, sizeof(cbuf));
+	iov.iov_base = (void *)"x";
+	iov.iov_len = 1;
+	mh.msg_iov = &iov;
+	mh.msg_iovlen = 1;
+	mh.msg_control = cbuf;
+	mh.msg_controllen = sizeof(cbuf);
+	cm = CMSG_FIRSTHDR(&mh);
+	cm->cmsg_level = SOL_SOCKET;
+	cm->cmsg_type = SCM_RIGHTS;
+	cm->cmsg_len = CMSG_LEN(sizeof(int));
+	memcpy(CMSG_DATA(cm), &fd, sizeof(int));
+	r = (int)sendmsg(sp[0], &mh, 0);
+	memset(buf, 0, sizeof(buf));
+	memset(cbuf, 0, sizeof(cbuf));
+	iov.iov_base = buf;
+	iov.iov_len = 1;
+	mh.msg_iov = &iov;
+	mh.msg_control = cbuf;
+	mh.msg_controllen = sizeof(cbuf);
+	r = (int)recvmsg(sp[1], &mh, 0);
+	cm = CMSG_FIRSTHDR(&mh);
+	{
+		int got = -1;
+		struct stat st;
+
+		if (cm != NULL && cm->cmsg_type == SCM_RIGHTS) {
+			memcpy(&got, CMSG_DATA(cm), sizeof(int));
+		}
+		emit("c228.sock.rights n=%d got_ok=%d mode640=%d", r, got >= 0,
+		    got >= 0 && fstat(got, &st) == 0 &&
+		    (st.st_mode & 0777) == 0640);
+		if (got >= 0) {
+			close(got);
+		}
+	}
+	close(fd);
+	unlink(path);
+	close(sp[0]);
+	close(sp[1]);
+	{
+		int d = socket(AF_INET, SOCK_DGRAM, 0);
+		struct sockaddr_in sin;
+		struct sockaddr_in got;
+		socklen_t gl = sizeof(got);
+		struct linger lg = { 1, 3 }, lg2 = { 0, 0 };
+		socklen_t ll = sizeof(lg2);
+
+		memset(&sin, 0, sizeof(sin));
+		sin.sin_family = AF_INET;
+		sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		sin.sin_port = 0;
+		r = d >= 0 ? bind(d, (struct sockaddr *)&sin, sizeof(sin)) : -1;
+		memset(&got, 0, sizeof(got));
+		emit("c228.sock.udp_bind r=%d port_pos=%d", r,
+		    getsockname(d, (struct sockaddr *)&got, &gl) == 0 &&
+		    ntohs(got.sin_port) > 0);
+		setsockopt(d, SOL_SOCKET, SO_LINGER, &lg, sizeof(lg));
+		getsockopt(d, SOL_SOCKET, SO_LINGER, &lg2, &ll);
+		emit("c228.sock.linger on=%d sec3=%d len=%d", lg2.l_onoff == 1,
+		    lg2.l_linger == 3, (int)ll == (int)sizeof(lg2));
+		close(d);
+	}
+}
+
+static void
+case_c233_clock2(void)
+{
+	uint64_t a, ap, c, cp;
+
+	ap = mach_approximate_time();
+	a = mach_absolute_time();
+	cp = mach_continuous_approximate_time();
+	c = mach_continuous_time();
+	emit("c233.clock.approx pos=%d le_abs=%d", ap > 0, ap <= a);
+	emit("c233.clock.cont_approx pos=%d le_cont=%d", cp > 0, cp <= c);
+}
+
+static void
+case_c233_ports2(void)
+{
+	mach_port_t p = MACH_PORT_NULL, q = MACH_PORT_NULL, prev = MACH_PORT_NULL;
+	mach_port_status_t st;
+	mach_msg_type_number_t cnt;
+	mach_port_urefs_t sr = 0;
+	unsigned int total = 0, used = 0;
+	kern_return_t kr, kr2, kr3;
+
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &p);
+	kr2 = mach_port_set_seqno(mach_task_self(), p, 42);
+	memset(&st, 0, sizeof(st));
+	cnt = MACH_PORT_RECEIVE_STATUS_COUNT;
+	kr3 = mach_port_get_attributes(mach_task_self(), p,
+	    MACH_PORT_RECEIVE_STATUS, (mach_port_info_t)&st, &cnt);
+	emit("c233.ports.seqno alloc=%d set=%d get=%d seqno42=%d cntfull=%d",
+	    (int)kr, (int)kr2, (int)kr3, st.mps_seqno == 42,
+	    cnt == MACH_PORT_RECEIVE_STATUS_COUNT);
+	mach_port_insert_right(mach_task_self(), p, p, MACH_MSG_TYPE_MAKE_SEND);
+	mach_port_get_srights(mach_task_self(), p, &sr);
+	emit("c233.ports.srights1 one=%d", sr == 1);
+	mach_port_mod_refs(mach_task_self(), p, MACH_PORT_RIGHT_SEND, 1);
+	mach_port_get_srights(mach_task_self(), p, &sr);
+	emit("c233.ports.srights2 two=%d", sr == 2);
+	mach_port_mod_refs(mach_task_self(), p, MACH_PORT_RIGHT_SEND, -2);
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &q);
+	kr = mach_port_request_notification(mach_task_self(), p,
+	    MACH_NOTIFY_DEAD_NAME, 0, q, MACH_MSG_TYPE_MAKE_SEND, &prev);
+	kr2 = mach_port_dnrequest_info(mach_task_self(), p, &total, &used);
+	emit("c233.ports.dnrequest req=%d info=%d used_pos=%d total_ge=%d",
+	    (int)kr, (int)kr2, used > 0, total >= used);
+	mach_port_destroy(mach_task_self(), p);
+	mach_port_destroy(mach_task_self(), q);
+}
+
+static void
+case_c233_vm4(void)
+{
+	mach_vm_address_t a1 = 0, a2 = 0, ra;
+	mach_vm_size_t rs, size = (mach_vm_size_t)getpagesize();
+	mach_port_t obj = MACH_PORT_NULL;
+	vm_region_extended_info_data_t ext;
+	vm_region_top_info_data_t top;
+	vm_region_submap_info_data_t sub;
+	mach_msg_type_number_t cnt;
+	unsigned int depth;
+	mach_vm_size_t outsz;
+	uint64_t out;
+	kern_return_t kr;
+	int r;
+
+	kr = mach_vm_allocate(mach_task_self(), &a1, size, VM_FLAGS_ANYWHERE);
+	memset((void *)a1, 0x5a, size);
+	memset(&ext, 0, sizeof(ext));
+	cnt = VM_REGION_EXTENDED_INFO_COUNT;
+	ra = a1;
+	rs = 0;
+	kr = mach_vm_region(mach_task_self(), &ra, &rs,
+	    VM_REGION_EXTENDED_INFO, (vm_region_info_t)&ext, &cnt, &obj);
+	emit("c233.vm.ext kr=%d cntfull=%d rw=%d resident_pos=%d share=%u",
+	    (int)kr, cnt == VM_REGION_EXTENDED_INFO_COUNT,
+	    ext.protection == (VM_PROT_READ | VM_PROT_WRITE),
+	    ext.pages_resident > 0, (unsigned)ext.share_mode);
+	memset(&top, 0, sizeof(top));
+	cnt = VM_REGION_TOP_INFO_COUNT;
+	ra = a1;
+	rs = 0;
+	kr = mach_vm_region(mach_task_self(), &ra, &rs,
+	    VM_REGION_TOP_INFO, (vm_region_info_t)&top, &cnt, &obj);
+	emit("c233.vm.top kr=%d cntfull=%d share=%u private_pos=%d obj_nz=%d",
+	    (int)kr, cnt == VM_REGION_TOP_INFO_COUNT, (unsigned)top.share_mode,
+	    top.private_pages_resident > 0, top.obj_id != 0);
+	errno = 0;
+	r = minherit((void *)a1, (size_t)size, VM_INHERIT_NONE);
+	memset(&sub, 0, sizeof(sub));
+	cnt = VM_REGION_SUBMAP_INFO_COUNT;
+	ra = a1;
+	rs = 0;
+	depth = 0;
+	kr = mach_vm_region_recurse(mach_task_self(), &ra, &rs, &depth,
+	    (vm_region_recurse_info_t)&sub, &cnt);
+	emit("c233.vm.inherit r=%d errno=%d kr=%d none=%d",
+	    r, errno, (int)kr, sub.inheritance == VM_INHERIT_NONE);
+	minherit((void *)a1, (size_t)size, VM_INHERIT_COPY);
+	kr = mach_vm_behavior_set(mach_task_self(), a1, size,
+	    VM_BEHAVIOR_RANDOM);
+	memset(&sub, 0, sizeof(sub));
+	cnt = VM_REGION_SUBMAP_INFO_COUNT;
+	ra = a1;
+	rs = 0;
+	depth = 0;
+	mach_vm_region_recurse(mach_task_self(), &ra, &rs, &depth,
+	    (vm_region_recurse_info_t)&sub, &cnt);
+	emit("c233.vm.behavior set=%d random=%d", (int)kr,
+	    sub.behavior == VM_BEHAVIOR_RANDOM);
+	mach_vm_allocate(mach_task_self(), &a2, size, VM_FLAGS_ANYWHERE);
+	memset((void *)a2, 0, size);
+	kr = vm_copy(mach_task_self(), (vm_address_t)a1, (vm_size_t)size,
+	    (vm_address_t)a2);
+	emit("c233.vm.copy kr=%d eq=%d", (int)kr,
+	    memcmp((void *)a1, (void *)a2, size) == 0);
+	out = 0xdead;
+	outsz = sizeof(out);
+	kr = mach_vm_read_overwrite(mach_task_self(), a1, 0,
+	    (mach_vm_address_t)(uintptr_t)&out, &outsz);
+	emit("c233.vm.read0 kr=%d sz0=%d unchanged=%d", (int)kr, outsz == 0,
+	    out == 0xdead);
+	{
+		mach_vm_address_t a3 = 0;
+
+		mach_vm_allocate(mach_task_self(), &a3, 2 * size,
+		    VM_FLAGS_ANYWHERE);
+		memset((void *)a3, 0x11, (size_t)size);
+		mach_vm_deallocate(mach_task_self(), a3 + size, size);
+		outsz = sizeof(out);
+		kr = mach_vm_read_overwrite(mach_task_self(), a3 + size - 4, 8,
+		    (mach_vm_address_t)(uintptr_t)&out, &outsz);
+		emit("c233.vm.read_partial kr=%d sz=%llu", (int)kr,
+		    (unsigned long long)outsz);
+		mach_vm_deallocate(mach_task_self(), a3, size);
+	}
+	mach_vm_deallocate(mach_task_self(), a1, size);
+	mach_vm_deallocate(mach_task_self(), a2, size);
+}
+
+static void
+case_c233_mm4(void)
+{
+	int fd, r, ps = getpagesize();
+	void *p;
+	char vec[1];
+	off_t d0, h0, d1;
+	struct rlimit rl, old;
+
+	fd = open("sparse", O_CREAT | O_RDWR | O_TRUNC, 0644);
+	pwrite(fd, "a", 1, 0);
+	pwrite(fd, "b", 1, 4 * ps);
+	d0 = lseek(fd, 0, SEEK_DATA);
+	h0 = lseek(fd, 0, SEEK_HOLE);
+	d1 = h0 > 0 ? lseek(fd, h0, SEEK_DATA) : -1;
+	emit("c233.mm.seek data0=%d hole_pos=%d data_after=%d", d0 == 0,
+	    h0 > 0, h0 > 0 && d1 > h0);
+	close(fd);
+
+	p = mmap(NULL, ps, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+	munmap(p, ps);
+	errno = 0;
+	r = mincore(p, ps, vec);
+	emit("c233.mm.mincore_unmapped r=%d errno=%d", r, errno);
+	errno = 0;
+	r = msync(p, ps, MS_SYNC);
+	emit("c233.mm.msync_unmapped r=%d errno=%d", r, errno);
+
+	fd = open("sparse", O_RDONLY);
+	errno = 0;
+	p = mmap(NULL, ps, PROT_READ, MAP_PRIVATE, fd, 1);
+	emit("c233.mm.offset1 fail=%d errno=%d", p == MAP_FAILED, errno);
+	close(fd);
+
+	p = mmap(NULL, ps, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+	emit("c233.mm.posix_madvise willneed=%d dontneed=%d",
+	    posix_madvise(p, ps, POSIX_MADV_WILLNEED),
+	    posix_madvise(p, ps, POSIX_MADV_DONTNEED));
+	munmap(p, ps);
+
+	getrlimit(RLIMIT_MEMLOCK, &old);
+	rl.rlim_cur = ps;
+	rl.rlim_max = old.rlim_max;
+	r = setrlimit(RLIMIT_MEMLOCK, &rl);
+	p = mmap(NULL, 2 * ps, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE,
+	    -1, 0);
+	memset(p, 1, 2 * ps);
+	errno = 0;
+	{
+		int mr = mlock(p, 2 * ps);
+
+		emit("c233.mm.mlock_rlim set=%d r=%d errno=%d", r, mr, errno);
+	}
+	munmap(p, 2 * ps);
+	setrlimit(RLIMIT_MEMLOCK, &old);
+}
+
+static semaphore_t g_c233_sem;
+static volatile int g_c233_sem_ready;
+static volatile kern_return_t g_c233_sem_kr = -1;
+
+static void *
+c233_sem_waiter(void *arg)
+{
+	(void)arg;
+	g_c233_sem_ready = 1;
+	g_c233_sem_kr = semaphore_wait(g_c233_sem);
+	return NULL;
+}
+
+static void
+case_c233_msem2(void)
+{
+	semaphore_t s;
+	pthread_t th;
+	kern_return_t kr, kr2;
+	int spins = 0;
+
+	kr = semaphore_create(mach_task_self(), &s, SYNC_POLICY_FIFO, 0);
+	g_c233_sem = s;
+	pthread_create(&th, NULL, c233_sem_waiter, NULL);
+	while (!g_c233_sem_ready && spins++ < 2000) {
+		usleep(1000);
+	}
+	{
+		thread_basic_info_data_t bi;
+		mach_msg_type_number_t bc;
+		thread_t mt = pthread_mach_thread_np(th);
+		int blocked = 0;
+
+		for (spins = 0; spins < 2000 && !blocked; spins++) {
+			memset(&bi, 0, sizeof(bi));
+			bc = THREAD_BASIC_INFO_COUNT;
+			if (thread_info(mt, THREAD_BASIC_INFO,
+			    (thread_info_t)&bi, &bc) == KERN_SUCCESS &&
+			    bi.run_state == TH_STATE_WAITING) {
+				blocked = 1;
+			} else {
+				usleep(1000);
+			}
+		}
+		kr2 = blocked ? semaphore_signal_thread(s, mt) : -1;
+	}
+	pthread_join(th, NULL);
+	emit("c233.msem.sigthread create=%d sig=%d wait=%d", (int)kr,
+	    (int)kr2, (int)g_c233_sem_kr);
+	emit("c233.msem.destroy kr=%d", (int)semaphore_destroy(mach_task_self(), s));
+}
+
+static void
+case_c233_thr3(void)
+{
+	thread_extended_policy_data_t ep = { 0 }, gp = { 1 };
+	mach_msg_type_number_t cnt = THREAD_EXTENDED_POLICY_COUNT;
+	boolean_t def = TRUE;
+	thread_act_array_t ths;
+	mach_msg_type_number_t nth, i;
+	thread_basic_info_data_t bi;
+	thread_port_t tp;
+	pthread_t th;
+	kern_return_t kr, kr2, kr3;
+
+	kr = thread_policy_set(mach_thread_self(), THREAD_EXTENDED_POLICY,
+	    (thread_policy_t)&ep, THREAD_EXTENDED_POLICY_COUNT);
+	kr2 = thread_policy_get(mach_thread_self(), THREAD_EXTENDED_POLICY,
+	    (thread_policy_t)&gp, &cnt, &def);
+	emit("c233.thr.ext set=%d get=%d timeshare=%d cnt1=%d def=%d",
+	    (int)kr, (int)kr2, gp.timeshare == 0,
+	    cnt == THREAD_EXTENDED_POLICY_COUNT, def != 0);
+	pthread_create(&th, NULL, thr_fn, NULL);
+	tp = pthread_mach_thread_np(th);
+	kr = thread_suspend(tp);
+	kr2 = thread_suspend(tp);
+	memset(&bi, 0, sizeof(bi));
+	cnt = THREAD_BASIC_INFO_COUNT;
+	kr3 = thread_info(tp, THREAD_BASIC_INFO, (thread_info_t)&bi, &cnt);
+	emit("c233.thr.susp2 kr=%d kr2=%d info=%d susp2=%d", (int)kr,
+	    (int)kr2, (int)kr3, bi.suspend_count == 2);
+	thread_resume(tp);
+	thread_resume(tp);
+	pthread_join(th, NULL);
+	kr = task_threads(mach_task_self(), &ths, &nth);
+	{
+		int all = nth > 0;
+
+		for (i = 0; i < nth; i++) {
+			if (ths[i] == MACH_PORT_NULL) {
+				all = 0;
+			}
+		}
+		emit("c233.thr.task_threads kr=%d ge1=%d all_nz=%d",
+		    (int)kr, nth >= 1, all);
+	}
+	for (i = 0; i < nth; i++) {
+		mach_port_deallocate(mach_task_self(), ths[i]);
+	}
+	vm_deallocate(mach_task_self(), (vm_address_t)ths,
+	    nth * sizeof(thread_t));
+}
+
+static void
+case_c233_host3(void)
+{
+	natural_t nproc = 0, i, j;
+	processor_info_array_t info = NULL;
+	mach_msg_type_number_t cnt = 0;
+	host_load_info_data_t hli;
+	processor_set_name_t pset = MACH_PORT_NULL;
+	thread_t th = mach_thread_self();
+	host_t host = mach_host_self();
+	unsigned long ticks;
+	kern_return_t kr;
+	int ncpu = (int)sysconf(_SC_NPROCESSORS_ONLN);
+	int arm = 1;
+
+	kr = host_processor_info(host, PROCESSOR_BASIC_INFO, &nproc, &info,
+	    &cnt);
+	for (i = 0; i < nproc; i++) {
+		processor_basic_info_t b = (processor_basic_info_t)
+		    ((char *)info + i * PROCESSOR_BASIC_INFO_COUNT *
+		    sizeof(integer_t));
+
+		if (b->cpu_type != CPU_TYPE_ARM64) {
+			arm = 0;
+		}
+	}
+	emit("c233.host.proc_basic kr=%d ncpu_eq=%d cnt_eq=%d arm64=%d",
+	    (int)kr, (int)nproc == ncpu,
+	    cnt == nproc * PROCESSOR_BASIC_INFO_COUNT, arm);
+	vm_deallocate(mach_task_self(), (vm_address_t)info,
+	    cnt * sizeof(integer_t));
+	info = NULL;
+	kr = host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &nproc, &info,
+	    &cnt);
+	ticks = 0;
+	for (i = 0; i < nproc; i++) {
+		processor_cpu_load_info_t l = (processor_cpu_load_info_t)
+		    ((char *)info + i * PROCESSOR_CPU_LOAD_INFO_COUNT *
+		    sizeof(integer_t));
+
+		for (j = 0; j < CPU_STATE_MAX; j++) {
+			ticks += l->cpu_ticks[j];
+		}
+	}
+	emit("c233.host.proc_load kr=%d ncpu_eq=%d cnt_eq=%d ticks_pos=%d",
+	    (int)kr, (int)nproc == ncpu,
+	    cnt == nproc * PROCESSOR_CPU_LOAD_INFO_COUNT, ticks > 0);
+	vm_deallocate(mach_task_self(), (vm_address_t)info,
+	    cnt * sizeof(integer_t));
+	kr = thread_get_assignment(th, &pset);
+	emit("c233.host.thr_assign kr=%d nz=%d", (int)kr,
+	    pset != MACH_PORT_NULL);
+	if (pset != MACH_PORT_NULL) {
+		mach_port_deallocate(mach_task_self(), pset);
+	}
+	mach_port_deallocate(mach_task_self(), th);
+	memset(&hli, 0, sizeof(hli));
+	cnt = HOST_LOAD_INFO_COUNT;
+	kr = host_statistics(host, HOST_LOAD_INFO, (host_info_t)&hli, &cnt);
+	emit("c233.host.load kr=%d cntfull=%d avenrun0_nonneg=%d", (int)kr,
+	    cnt == HOST_LOAD_INFO_COUNT, hli.avenrun[0] >= 0);
+	mach_port_deallocate(mach_task_self(), host);
+}
+
+static void
+case_c233_proc4(void)
+{
+	int pid = getpid(), n, i, found, tp = -1;
+	int pids[1024];
+	char got[PATH_MAX];
+	void *m;
+	int fd;
+	struct proc_taskallinfo tai;
+	struct proc_bsdshortinfo bsi;
+	struct rusage_info_v4 ru;
+	struct rlimit rl;
+	uint64_t tids[64];
+	char fdbuf[4096];
+
+	n = pid_for_task(mach_task_self(), &tp);
+	emit("c233.proc.pid_for_task kr=%d eq=%d", n, tp == pid);
+	write_file("regf", "hello", 0644);
+	fd = open("regf", O_RDONLY);
+	m = mmap(NULL, getpagesize(), PROT_READ, MAP_PRIVATE, fd, 0);
+	memset(got, 0, sizeof(got));
+	n = proc_regionfilename(pid, (uint64_t)(uintptr_t)m, got, sizeof(got));
+	emit("c233.proc.regionfile n_pos=%d suffix=%d", n > 0,
+	    n > 0 && strstr(got, "regf") != NULL);
+	munmap(m, getpagesize());
+	close(fd);
+	{
+		pid_t ch = fork();
+
+		if (ch == 0) {
+			usleep(300000);
+			_exit(0);
+		}
+		usleep(50000);
+		n = proc_listchildpids(pid, pids, sizeof(pids));
+		found = 0;
+		for (i = 0; i < n && i < (int)(sizeof(pids) / sizeof(pids[0]));
+		    i++) {
+			if (pids[i] == ch) {
+				found = 1;
+			}
+		}
+		emit("c233.proc.listchild n_pos=%d found=%d", n > 0, found);
+		waitpid(ch, NULL, 0);
+	}
+	n = proc_listpgrppids(getpgrp(), pids, sizeof(pids));
+	found = 0;
+	for (i = 0; i < n && i < (int)(sizeof(pids) / sizeof(pids[0])); i++) {
+		if (pids[i] == pid) {
+			found = 1;
+		}
+	}
+	emit("c233.proc.listpgrp n_pos=%d found=%d", n > 0, found);
+	memset(&tai, 0, sizeof(tai));
+	n = proc_pidinfo(pid, PROC_PIDTASKALLINFO, 0, &tai, sizeof(tai));
+	emit("c233.proc.taskallinfo nfull=%d pid_eq=%d ppid_eq=%d thr1=%d",
+	    n == (int)sizeof(tai), tai.pbsd.pbi_pid == (uint32_t)pid,
+	    tai.pbsd.pbi_ppid == (uint32_t)getppid(),
+	    tai.ptinfo.pti_threadnum == 1);
+	memset(&bsi, 0, sizeof(bsi));
+	n = proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &bsi, sizeof(bsi));
+	emit("c233.proc.shortbsd nfull=%d pid_eq=%d uid_eq=%d",
+	    n == (int)sizeof(bsi), bsi.pbsi_pid == (uint32_t)pid,
+	    bsi.pbsi_uid == getuid());
+	memset(fdbuf, 0, sizeof(fdbuf));
+	n = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fdbuf, sizeof(fdbuf));
+	found = 0;
+	for (i = 0; i + (int)sizeof(struct proc_fdinfo) <= n;
+	    i += sizeof(struct proc_fdinfo)) {
+		struct proc_fdinfo *fi = (struct proc_fdinfo *)(fdbuf + i);
+
+		if (fi->proc_fd == 0) {
+			found = 1;
+		}
+	}
+	emit("c233.proc.listfds mult=%d has0=%d", n > 0 &&
+	    n % sizeof(struct proc_fdinfo) == 0, found);
+	memset(tids, 0, sizeof(tids));
+	n = proc_pidinfo(pid, PROC_PIDLISTTHREADS, 0, tids, sizeof(tids));
+	emit("c233.proc.listthreads one=%d tid_pos=%d",
+	    n == (int)sizeof(uint64_t), n > 0 && tids[0] != 0);
+	write_file("pv", "abcde", 0644);
+	fd = open("pv", O_RDONLY);
+	{
+		struct vnode_fdinfowithpath vp;
+		char want[PATH_MAX];
+
+		memset(&vp, 0, sizeof(vp));
+		n = proc_pidfdinfo(pid, fd, PROC_PIDFDVNODEPATHINFO, &vp,
+		    sizeof(vp));
+		getcwd(want, sizeof(want));
+		strlcat(want, "/pv", sizeof(want));
+		emit("c233.proc.fdvnodepath nfull=%d size5=%d path_eq=%d",
+		    n == (int)sizeof(vp),
+		    vp.pvip.vip_vi.vi_stat.vst_size == 5,
+		    strcmp(vp.pvip.vip_path, want) == 0);
+	}
+	close(fd);
+	memset(&ru, 0, sizeof(ru));
+	n = proc_pid_rusage(pid, RUSAGE_INFO_V4, (rusage_info_t *)&ru);
+	emit("c233.proc.rusage_v4 r=%d start_pos=%d phys_pos=%d", n,
+	    ru.ri_proc_start_abstime > 0, ru.ri_phys_footprint > 0);
+	getrlimit(RLIMIT_NOFILE, &rl);
+	{
+		struct rlimit low = rl;
+		int sr, dt;
+
+		low.rlim_cur = 256;
+		sr = setrlimit(RLIMIT_NOFILE, &low);
+		dt = getdtablesize();
+		setrlimit(RLIMIT_NOFILE, &rl);
+		emit("c233.proc.dtablesize set=%d eq256=%d pos=%d", sr,
+		    dt == 256, dt > 0);
+	}
+	emit("c233.proc.issetugid v=%d", issetugid());
+	{
+		int before = getpriority(PRIO_PROCESS, pid);
+		int nr = nice(5);
+		int after = getpriority(PRIO_PROCESS, pid);
+		int want = before + 5 > 20 ? 20 : before + 5;
+
+		emit("c233.proc.prio range=%d nr_eq_after=%d after_want=%d",
+		    before >= -20 && before <= 20, nr == after, after == want);
+	}
+}
+
+static void
+case_c233_sys3(void)
+{
+	struct loadavg la;
+	size_t sz;
+	int r, ncpu = 0, argmax = 0, arm = 0, bo = 0;
+	char rel[128];
+	int mib[4];
+	struct kinfo_proc kp;
+
+	memset(&la, 0, sizeof(la));
+	sz = sizeof(la);
+	errno = 0;
+	r = sysctlbyname("vm.loadavg", &la, &sz, NULL, 0);
+	emit("c233.sys.loadavg r=%d sz=%zu scale_pos=%d errno=%d", r, sz,
+	    la.fscale > 0, errno);
+	rel[0] = '\0';
+	sz = sizeof(rel);
+	r = sysctlbyname("kern.osrelease", rel, &sz, NULL, 0);
+	emit("c233.sys.osrelease r=%d len_pos=%d digit=%d", r, sz > 0,
+	    rel[0] >= '0' && rel[0] <= '9');
+	sz = sizeof(ncpu);
+	r = sysctlbyname("hw.ncpu", &ncpu, &sz, NULL, 0);
+	emit("c233.sys.ncpu r=%d eq_sysconf=%d", r,
+	    ncpu == (int)sysconf(_SC_NPROCESSORS_ONLN));
+	sz = sizeof(argmax);
+	r = sysctlbyname("kern.argmax", &argmax, &sz, NULL, 0);
+	emit("c233.sys.argmax r=%d eq_sysconf=%d", r,
+	    argmax == (int)sysconf(_SC_ARG_MAX));
+	sz = sizeof(arm);
+	r = sysctlbyname("hw.optional.arm64", &arm, &sz, NULL, 0);
+	emit("c233.sys.arm64 r=%d v1=%d", r, arm == 1);
+	sz = sizeof(bo);
+	r = sysctlbyname("hw.byteorder", &bo, &sz, NULL, 0);
+	emit("c233.sys.byteorder r=%d le=%d", r, bo == 1234);
+	{
+		unsigned long long cll = 0;
+
+		sz = sizeof(cll);
+		errno = 0;
+		r = sysctlbyname("hw.cachelinesize", &cll, &sz, NULL, 0);
+		emit("c233.sys.cacheline r=%d pow2=%d szfull=%d errno=%d", r,
+		    cll > 0 && (cll & (cll - 1)) == 0, sz == sizeof(cll),
+		    errno);
+	}
+	mib[0] = CTL_KERN;
+	mib[1] = KERN_PROC;
+	mib[2] = KERN_PROC_PID;
+	mib[3] = getpid();
+	memset(&kp, 0, sizeof(kp));
+	sz = sizeof(kp);
+	errno = 0;
+	r = sysctl(mib, 4, &kp, &sz, NULL, 0);
+	emit("c233.sys.kinfo r=%d szfull=%d pid_eq=%d ppid_eq=%d errno=%d", r,
+	    sz == sizeof(kp), kp.kp_proc.p_pid == getpid(),
+	    kp.kp_eproc.e_ppid == getppid(), errno);
+}
+
+static void
+case_c233_file4(void)
+{
+	int dfd, fd, fd2, r;
+	struct stat st;
+	struct statfs fsb;
+	struct timeval tv[2];
+	char got[PATH_MAX], want[PATH_MAX];
+
+	case_dir("c233file");
+	dfd = open(".", O_RDONLY | O_DIRECTORY);
+	errno = 0;
+	r = mkfifoat(dfd, "fifo", 0600);
+	memset(&st, 0, sizeof(st));
+	fstatat(dfd, "fifo", &st, AT_SYMLINK_NOFOLLOW);
+	emit("c233.file.mkfifoat r=%d fifo=%d mode=%o errno=%d", r,
+	    S_ISFIFO(st.st_mode), (unsigned)(st.st_mode & 0777), errno);
+	unlinkat(dfd, "fifo", 0);
+	write_file("f", "12345", 0644);
+	errno = 0;
+	emit("c233.file.pathconf name_pos=%d errno=%d",
+	    pathconf(".", _PC_NAME_MAX) > 0, errno);
+	{
+		int pf[2];
+
+		pipe(pf);
+		emit("c233.file.pipebuf val=%ld pos=%d",
+		    fpathconf(pf[0], _PC_PIPE_BUF),
+		    fpathconf(pf[0], _PC_PIPE_BUF) > 0);
+		close(pf[0]);
+		close(pf[1]);
+	}
+	fd = open("f", O_RDONLY);
+	memset(&st, 0, sizeof(st));
+	memset(&fsb, 0, sizeof(fsb));
+	fstat(fd, &st);
+	fstatfs(fd, &fsb);
+	if (getcwd(want, sizeof(want)) == NULL) {
+		want[0] = '\0';
+	}
+	strlcat(want, "/f", sizeof(want));
+	memset(got, 0, sizeof(got));
+	errno = 0;
+	r = (int)fsgetpath(got, sizeof(got), &fsb.f_fsid, st.st_ino);
+	emit("c233.file.fsgetpath r_pos=%d path_eq=%d errno=%d", r > 0,
+	    strcmp(got, want) == 0, errno);
+	memset(tv, 0, sizeof(tv));
+	tv[0].tv_sec = 1111111111;
+	tv[1].tv_sec = 1234567890;
+	futimes(fd, tv);
+	fstat(fd, &st);
+	emit("c233.file.futimes mtime_eq=%d",
+	    (long long)st.st_mtimespec.tv_sec == 1234567890);
+	fchflags(fd, UF_NODUMP);
+	fstat(fd, &st);
+	r = (st.st_flags & UF_NODUMP) != 0;
+	fchflags(fd, 0);
+	fstat(fd, &st);
+	emit("c233.file.fchflags set=%d clear=%d", r,
+	    (st.st_flags & UF_NODUMP) == 0);
+	errno = 0;
+	r = fchownat(dfd, "f", -1, -1, 0);
+	emit("c233.file.fchownat r=%d errno=%d", r, errno);
+	errno = 0;
+	r = fchmodat(dfd, "f", 0640, 0);
+	fstatat(dfd, "f", &st, 0);
+	emit("c233.file.fchmodat r=%d mode640=%d errno=%d", r,
+	    (st.st_mode & 0777) == 0640, errno);
+	renameat(dfd, "f", dfd, "g");
+	fd2 = openat(dfd, "g", O_RDONLY);
+	emit("c233.file.renameat g=%d f_gone=%d", fd2 >= 0,
+	    openat(dfd, "f", O_RDONLY) < 0);
+	close(fd2);
+	close(fd);
+	close(dfd);
+}
+
+static void
+case_c233_filefh(void)
+{
+	fhandle_t fh;
+	char got[PATH_MAX], want[PATH_MAX];
+	int fd2, r;
+
+	case_dir("c233fh");
+	write_file("h", "abc", 0644);
+	memset(&fh, 0, sizeof(fh));
+	errno = 0;
+	r = getfh("h", &fh);
+	fd2 = r == 0 ? fhopen(&fh, O_RDONLY) : -1;
+	memset(got, 0, sizeof(got));
+	if (fd2 >= 0) {
+		fcntl(fd2, F_GETPATH, got);
+	}
+	if (getcwd(want, sizeof(want)) == NULL) {
+		want[0] = '\0';
+	}
+	strlcat(want, "/h", sizeof(want));
+	emit("c233.file.getfh r=%d len_pos=%d open_ok=%d path_eq=%d", r,
+	    fh.fh_len > 0, fd2 >= 0, strcmp(got, want) == 0);
+	if (fd2 >= 0) {
+		close(fd2);
+	}
+}
+
+static void
+case_c233_kq5(void)
+{
+	int kq, fd, n;
+	struct kevent ch, ev;
+	struct kevent64_s c64, e64;
+	struct timespec ts = { 1, 0 };
+
+	kq = kqueue();
+	fd = open("vnode", O_CREAT | O_RDWR, 0644);
+	EV_SET(&ch, fd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
+	    NOTE_WRITE | NOTE_DELETE, 0, NULL);
+	kevent(kq, &ch, 1, NULL, 0, NULL);
+	write(fd, "x", 1);
+	n = kevent(kq, NULL, 0, &ev, 1, &ts);
+	emit("c233.kq.vnode_write n=%d write=%d", n,
+	    n == 1 && (ev.fflags & NOTE_WRITE) != 0);
+	unlink("vnode");
+	n = kevent(kq, NULL, 0, &ev, 1, &ts);
+	emit("c233.kq.vnode_delete n=%d del=%d", n,
+	    n == 1 && (ev.fflags & NOTE_DELETE) != 0);
+	close(fd);
+	close(kq);
+	kq = kqueue();
+	EV_SET(&ch, 1, EVFILT_USER, EV_ADD | EV_RECEIPT, 0, 0, NULL);
+	n = kevent(kq, &ch, 1, &ev, 1, &ts);
+	emit("c233.kq.receipt_ok n=%d error_flag=%d data0=%d", n,
+	    n == 1 && (ev.flags & EV_ERROR) != 0, n == 1 && ev.data == 0);
+	close(kq);
+	kq = kqueue();
+	EV_SET64(&c64, 7, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, 0, 0, 0);
+	kevent64(kq, &c64, 1, NULL, 0, 0, NULL);
+	EV_SET64(&c64, 7, EVFILT_USER, 0, NOTE_TRIGGER, 0, 0, 0, 0);
+	kevent64(kq, &c64, 1, NULL, 0, 0, NULL);
+	n = kevent64(kq, NULL, 0, &e64, 1, 0, &ts);
+	emit("c233.kq.k64_user n=%d user=%d ident7=%d", n,
+	    n == 1 && e64.filter == EVFILT_USER, n == 1 && e64.ident == 7);
+	close(kq);
+}
+
+static void
+case_c233_sock4(void)
+{
+	int a, b, r;
+	char pa[128], pb[128], buf[8];
+	struct sockaddr_un sa, sb, from;
+	socklen_t fl;
+
+	snprintf(pa, sizeof(pa), "/tmp/c233a.%d", (int)getpid());
+	snprintf(pb, sizeof(pb), "/tmp/c233b.%d", (int)getpid());
+	a = socket(AF_UNIX, SOCK_DGRAM, 0);
+	b = socket(AF_UNIX, SOCK_DGRAM, 0);
+	memset(&sa, 0, sizeof(sa));
+	sa.sun_family = AF_UNIX;
+	strlcpy(sa.sun_path, pa, sizeof(sa.sun_path));
+	memset(&sb, 0, sizeof(sb));
+	sb.sun_family = AF_UNIX;
+	strlcpy(sb.sun_path, pb, sizeof(sb.sun_path));
+	bind(a, (struct sockaddr *)&sa, SUN_LEN(&sa));
+	bind(b, (struct sockaddr *)&sb, SUN_LEN(&sb));
+	sendto(a, "x", 1, 0, (struct sockaddr *)&sb, SUN_LEN(&sb));
+	memset(&from, 0, sizeof(from));
+	fl = sizeof(from);
+	r = (int)recvfrom(b, buf, sizeof(buf), 0, (struct sockaddr *)&from, &fl);
+	emit("c233.sock.dgram_src n=%d path_eq=%d fam_un=%d", r,
+	    strcmp(from.sun_path, pa) == 0, from.sun_family == AF_UNIX);
+	unlink(pa);
+	unlink(pb);
+	close(a);
+	close(b);
+	a = socket(AF_UNIX, SOCK_DGRAM, 0);
+	errno = 0;
+	r = (int)send(a, "x", 1, 0);
+	emit("c233.sock.dgram_nodest r=%d errno=%d", r, errno);
+	close(a);
+}
+
+static void
+emit_cases(void)
+{
+	snprintf(g_td, sizeof(g_td), "/tmp/C228.XXXXXX");
+	if (mkdtemp(g_td) == NULL) {
+		printf("C225 FAIL reason=mkdtemp errno=%d\n", errno);
+		return;
+	}
+	if (chdir(g_td) != 0) {
+		printf("C225 FAIL reason=chdir errno=%d\n", errno);
+		return;
+	}
+	case_run("fgetpath", case_fgetpath);
+	case_run("procpidpath", case_procpidpath);
+	case_run("galb", case_getattrlistbulk);
+	case_run("copyfile", case_copyfile);
+	case_run("clonefile", case_clonefile);
+	case_run("spawnattrs", case_spawnattrs);
+	case_run("spawnattr2", case_spawnattr2);
+	case_run("spawnfile", case_spawnfile);
+	case_run("spawnapply", case_spawnapply);
+	case_run("fcntl", case_fcntl);
+	case_run("attrlist", case_attrlist);
+	case_run("procinfo", case_procinfo);
+	case_run("aio", case_aio);
+	case_run("names", case_names);
+	case_run("mmap", case_mmap);
+	case_run("ulock", case_ulock);
+	case_run("pipeflags", case_pipeflags);
+	case_run("selpoll", case_selpoll);
+	case_run("sigops", case_sigops);
+	case_run("procfd", case_procfd);
+	case_run("renamex", case_renamex);
+	case_run("iopolicy", case_iopolicy);
+	case_run("times", case_times);
+	case_run("spawnp", case_spawnp);
+	case_run("csm", case_csm);
+	case_run("misc", case_misc);
+	case_run("spawnfa2", case_spawnfa2);
+	case_run("spawnattr3", case_spawnattr3);
+	case_run("procinfo2", case_procinfo2);
+	case_run("fdinfo2", case_fdinfo2);
+	case_run("sigmask2", case_sigmask2);
+	case_run("machport", case_machport);
+	case_run("clock2", case_clock2);
+	case_run("mktimer", case_mktimer);
+	case_run("machmsg", case_machmsg);
+	case_run("taskinfo", case_taskinfo);
+	case_run("vmregion", case_vmregion);
+	case_run("semkq", case_semkq);
+	case_run("shm", case_shm);
+	case_run("spawnfa3", case_spawnfa3);
+	case_run("machmsg2", case_machmsg2);
+	case_run("port2", case_port2);
+	case_run("taskinfo2", case_taskinfo2);
+	case_run("mem2", case_mem2);
+	case_run("hostclock", case_hostclock);
+	case_run("semkq2", case_semkq2);
+	case_run("spawnfa4", case_spawnfa4);
+	case_run("sock2", case_sock2);
+	case_run("poll2", case_poll2);
+	case_run("kq3", case_kq3);
+	case_run("clock3", case_clock3);
+	case_run("sem3", case_sem3);
+	case_run("task3", case_task3);
+	case_run("mmap2", case_mmap2);
+	case_run("wait4", case_wait4);
+	case_run("sig5", case_sig5);
+	case_run("thread4", case_thread4);
+	case_run("vm3", case_vm3);
+	case_run("port3", case_port3);
+	case_run("fd4", case_fd4);
+	case_run("sock3", case_sock3);
+	case_run("kq4", case_kq4);
+	case_run("clock4", case_clock4);
+	case_run("shm2", case_shm2);
+	case_run("procctl", case_procctl);
+	case_run("spawnx", case_spawnx);
+	case_run("openflags", case_openflags);
+	case_run("sendfile2", case_sendfile2);
+	case_run("copyfile2", case_copyfile2);
+	case_run("statfs2", case_statfs2);
+	case_run("rand", case_rand);
+	case_run("sysctl2", case_sysctl2);
+	case_run("machtrap", case_machtrap);
+	case_run("sem2", case_sem2);
+	case_run("shm3", case_shm3);
+	case_run("kq5", case_kq5);
+	case_run("sig6", case_sig6);
+	case_run("taskinfo3", case_taskinfo3);
+	case_run("poll3", case_poll3);
+	case_run("sockopt2", case_sockopt2);
+	case_run("proc2", case_proc2);
+	case_run("c202_pipe_dup", case_c202_pipe_dup);
+	case_run("c202_rw", case_c202_rw);
+	case_run("c202_mmap", case_c202_mmap);
+	case_run("c202_kq", case_c202_kq);
+	case_run("c202_sigalt", case_c202_sigalt);
+	case_run("c202_wait", case_c202_wait);
+	case_run("c202_rlimits", case_c202_rlimits);
+	case_run("c202_rusage", case_c202_rusage);
+	case_run("c202_ofd", case_c202_ofd);
+	case_run("c202_sockmsg", case_c202_sockmsg);
+	case_run("c202_machmsg", case_c202_machmsg);
+	case_run("c202_spawnattr", case_c202_spawnattr);
+	case_run("c202_sem", case_c202_sem);
+	case_run("c202_clock", case_c202_clock);
+	case_run("c202_procinfo3", case_c202_procinfo3);
+	case_run("c206_fd_sync", case_c206_fd_sync);
+	case_run("c206_open2", case_c206_open2);
+	case_run("c206_machvm", case_c206_machvm);
+	case_run("c206_signal2", case_c206_signal2);
+	case_run("c206_procinfo4", case_c206_procinfo4);
+	case_run("c206_renamex2", case_c206_renamex2);
+	case_run("c206_kqvnode", case_c206_kqvnode);
+	case_run("c206_dirent", case_c206_dirent);
+	case_run("c206_mlock", case_c206_mlock);
+	case_run("c206_pthread2", case_c206_pthread2);
+	case_run("c206_spawn2", case_c206_spawn2);
+	case_run("c208_absent", case_c208_absent);
+	case_run("c208_condrw", case_c208_condrw);
+	case_run("c208_semtime", case_c208_semtime);
+	case_run("c208_kq64", case_c208_kq64);
+	case_run("c208_mmap2", case_c208_mmap2);
+	case_run("c208_sockedge", case_c208_sockedge);
+	case_run("c208_filetime", case_c208_filetime);
+	case_run("c208_fcntl2", case_c208_fcntl2);
+	case_run("c208_clockx", case_c208_clockx);
+	case_run("c208_sysctlproc", case_c208_sysctlproc);
+	case_run("c208_machsem", case_c208_machsem);
+	case_run("c208_spawnenv", case_c208_spawnenv);
+	case_run("c212_absent2", case_c212_absent2);
+	case_run("c212_xattr", case_c212_xattr);
+	case_run("c212_ptrace", case_c212_ptrace);
+	case_run("c212_dirent2", case_c212_dirent2);
+	case_run("c212_aio2", case_c212_aio2);
+	case_run("c212_sync2", case_c212_sync2);
+	case_run("c212_machvm2", case_c212_machvm2);
+	case_run("c212_machnotify", case_c212_machnotify);
+	case_run("c212_tcpudp", case_c212_tcpudp);
+	case_run("c212_kqabs", case_c212_kqabs);
+	case_run("c212_sigpg", case_c212_sigpg);
+	case_run("c212_forkexec", case_c212_forkexec);
+	case_run("c218_absent3", case_c218_absent3);
+	case_run("c218_sync3", case_c218_sync3);
+	case_run("c218_machvm3", case_c218_machvm3);
+	case_run("c218_mnotify2", case_c218_mnotify2);
+	case_run("c218_kq", case_c218_kq);
+	case_run("c218_aio3", case_c218_aio3);
+	case_run("c218_xattr2", case_c218_xattr2);
+	case_run("c218_ptrace2", case_c218_ptrace2);
+	case_run("c218_sockx2", case_c218_sockx2);
+	case_run("c218_filex2", case_c218_filex2);
+	case_run("c218_sigwait2", case_c218_sigwait2);
+	case_run("c218_wait3", case_c218_wait3);
+	case_run("c222_absent4", case_c222_absent4);
+	case_run("c222_machvm4", case_c222_machvm4);
+	case_run("c222_machsem2", case_c222_machsem2);
+	case_run("c222_portset2", case_c222_portset2);
+	case_run("c222_kqev", case_c222_kqev);
+	case_run("c222_mmap4", case_c222_mmap4);
+	case_run("c222_thrpol2", case_c222_thrpol2);
+	case_run("c222_sysctl4", case_c222_sysctl4);
+	case_run("c222_sync4", case_c222_sync4);
+	case_run("c222_xattr3", case_c222_xattr3);
+	case_run("c222_sockx3", case_c222_sockx3);
+	case_run("c225_absent5", case_c225_absent5);
+	case_run("c225_machvm5", case_c225_machvm5);
+	case_run("c225_machport5", case_c225_machport5);
+	case_run("c225_machsem3", case_c225_machsem3);
+	case_run("c225_kqev2", case_c225_kqev2);
+	case_run("c225_mmap5", case_c225_mmap5);
+	case_run("c225_thrpol3", case_c225_thrpol3);
+	case_run("c225_sysctl5", case_c225_sysctl5);
+	case_run("c225_sigtim2", case_c225_sigtim2);
+	case_run("c225_sync5", case_c225_sync5);
+	case_run("c225_sockx4", case_c225_sockx4);
+	case_run("c228_svipc", case_c228_svipc);
+	case_run("c228_svipc_sem", case_c228_svipc_sem);
+	case_run("c228_svipc_msg", case_c228_svipc_msg);
+	case_run("c228_machvm6", case_c228_machvm6);
+	case_run("c228_machport6", case_c228_machport6);
+	case_run("c228_machsem4", case_c228_machsem4);
+	case_run("c228_kqev3", case_c228_kqev3);
+	case_run("c228_mmap6", case_c228_mmap6);
+	case_run("c228_thr6", case_c228_thr6);
+	case_run("c228_signal3", case_c228_signal3);
+	case_run("c228_sysctl6", case_c228_sysctl6);
+	case_run("c228_sockx5", case_c228_sockx5);
+	case_run("c233_clock2", case_c233_clock2);
+	case_run("c233_ports2", case_c233_ports2);
+	case_run("c233_vm4", case_c233_vm4);
+	case_run("c233_mm4", case_c233_mm4);
+	case_run("c233_msem2", case_c233_msem2);
+	case_run("c233_thr3", case_c233_thr3);
+	case_run("c233_host3", case_c233_host3);
+	case_run("c233_proc4", case_c233_proc4);
+	case_run("c233_sys3", case_c233_sys3);
+	case_run("c233_file4", case_c233_file4);
+	case_run("c233_filefh", case_c233_filefh);
+	case_run("c233_kq5", case_c233_kq5);
+	case_run("c233_sock4", case_c233_sock4);
+	if (chdir("/") != 0) {
+		/* best effort */
+	}
+	rm_rf(g_td);
+}
+
+static int
+capture(char *out, size_t outsz)
+{
+	char exe[PATH_MAX];
+	uint32_t sz = sizeof(exe);
+	int fds[2], st;
+	pid_t pid;
+	ssize_t n;
+	size_t off = 0;
+
+	if (_NSGetExecutablePath(exe, &sz) != 0) {
+		return -1;
+	}
+	if (pipe(fds) != 0) {
+		return -1;
+	}
+	pid = fork();
+	if (pid == 0) {
+		close(fds[0]);
+		dup2(fds[1], 1);
+		close(fds[1]);
+		execl(exe, exe, "--emit", (char *)NULL);
+		_exit(127);
+	}
+	close(fds[1]);
+	while (off < outsz - 1 && (n = read(fds[0], out + off, outsz - 1 - off)) > 0) {
+		off += n;
+	}
+	out[off] = '\0';
+	close(fds[0]);
+	if (waitpid(pid, &st, 0) != pid || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+		return -1;
+	}
+	return (int)off;
+}
+
+/* Case lines whose diff is documented as out of lane in the C175 report.
+ * They are still printed as C189-DIFF; only a diff outside this list fails. */
+static const struct {
+	const char *prefix;
+	const char *reason;
+} known_outoflane[] = {
+	{ "galb.small ", "HFS: EINVAL instead of ERANGE for a small buffer" },
+	{ "fcntl.getprot ", "VFS: protection class" },
+	{ "fcntl.setprot ", "VFS: protection class" },
+	{ "renamex.swap ", "HFS lacks RENAME_SWAP" },
+	{ "spawnattr3.missing ", "kernel: pid not set when spawn exec fails" },
+	{ "proc2.pid0 ", "kernel proc_info: pid 0 not EPERM" },
+	{ "fdinfo2.wrongflavor ", "kernel proc_info: EOPNOTSUPP vs ENOSYS" },
+	{ "c178.task.vm ", "kernel task_info: TASK_VM_INFO count short" },
+	{ "c178.vm.region ", "kernel VM: vm_region_64 MIG_BAD_ARGUMENTS (C55)" },
+	{ "c178.vm.recurse ", "kernel VM: vm_region_recurse_64 MIG_BAD_ARGUMENTS" },
+	{ "c178.vm.stack ", "kernel VM: vm_region_64 MIG_BAD_ARGUMENTS (C55)" },
+	{ "c178.vm.file ", "kernel VM: vm_region_64 MIG_BAD_ARGUMENTS (C55)" },
+	{ "c178.vm.badflavor ", "kernel VM: vm_region_64 MIG_BAD_ARGUMENTS (C55)" },
+	{ "c178.vm.map ", "kernel VM: vm_map MIG_BAD_ARGUMENTS" },
+	{ "c178.vm.alias ", "consequence of vm_map failing" },
+	{ "c178.vm.map_region ", "consequence of vm_map failing" },
+	{ "c178.vm.gone ", "consequence of vm_region_64 failing" },
+	{ "c178.vm.protect ", "consequence of vm_region_64 failing" },
+	{ "c185.port.kobject ", "kernel mach_port_kobject: object_type not set" },
+	{ "c185.port.rename_busy ", "kernel mach_port_rename: KERN_NOT_SUPPORTED vs host MIG_BAD_ID" },
+	{ "c185.mem.vm_remap ", "kernel VM: vm_remap MIG_BAD_ARGUMENTS (C55)" },
+	{ "c185.mem.vm_remap_copy ", "consequence of vm_remap failing" },
+	{ "c185.host.vm64 ", "kernel host_statistics64: count short" },
+	{ "c189.spawnattr4.getbinpref0 ", "xnu libsyscall: host returns EINVAL for count 0" },
+	{ "c189.poll.select_big ", "kernel select: fd_nfiles clamp instead of host EINVAL" },
+	{ "c189.task.vm_purgeable ", "kernel task_info: TASK_VM_INFO count short" },
+	{ "c189.thr.kernel_port ", "kernel thread_get_special_port: THREAD_KERNEL_PORT succeeds" },
+	{ "c195.sig5.onstack ", "kernel signal delivery: SA_ONSTACK not honoured" },
+	{ "sendfile2 ", "kernel: sendfile syscall not implemented (SIGSYS)" },
+	{ "c197.sendfile.", "kernel: sendfile syscall not implemented (SIGSYS)" },
+	{ "c197.task.vm ", "kernel task_info: TASK_VM_INFO count short" },
+	{ "c197.task.host_vm64 ", "kernel host_statistics64: count short" },
+	{ "c202.mmap.prot_unmapped ", "kernel VM: mprotect on an unmapped range succeeds" },
+	{ "c202.sigalt.onstack ", "kernel signal delivery: SA_ONSTACK not honoured (same as c195.sig5.onstack)" },
+	{ "c206.ren.exchangedata ", "kernel VFS: exchangedata swap succeeds in guest; host kernel returns ENOTSUP (deprecated syscall unsupported, verified on host APFS home and /tmp)" },
+	{ "c208.mmap.map32 ", "kernel VM: guest mmap accepts MAP_32BIT (0x8000, undefined on Darwin) and allocates; host returns ENOMEM (verified on host)" },
+	{ "c208.file.utimens_specific ", "kernel VFS: guest HFS stores whole-second timestamps (nsec truncated to 0); host APFS preserves tv_nsec=123000000" },
+	{ "c218.aio.lio_wait_none ", "guest lio_listio with SIGEV_NONE sigevent returns -1 (data correct, aio_error 0) where host returns 0; aio/lio implementation is libsystem_c (no lio wrapper in libsystem_kernel glue), handover from libsystem_kernel lane" },
+	{ "c218.ptrace.attach ", "guest kernel sys_ptrace PT_ATTACH returns ENOTSUP(45) where host returns EPERM(1) for own child (host micro-probe pinned); ptrace is a direct syscall, no wrapper in libsystem_kernel, kernel handover" },
+	{ "c218.ptrace.attach_self ", "guest kernel sys_ptrace PT_ATTACH self returns ENOTSUP(45) where host returns EINVAL(22); same direct-syscall kernel handover as attach" },
+	{ "c212.mnotify.req_null ", "kernel mach_port_request_notification: guest XNU returns KERN_INVALID_RIGHT(17) for MACH_PORT_NULL/NO_SENDERS (osfmk/ipc/mach_port.c); host returns KERN_INVALID_ARGUMENT(4)" },
+	{ "c222.ps.extract ", "kernel IPC: guest mach_port_extract_member from the second portset returns kr12 where host returns 0 (port is a member of both sets on host; get_set_status lines matched); libsystem_kernel stub is a MIG pass-through, kernel handover" },
+	{ "c222.mm.madv_zero ", "kernel BSD: guest Kernel/xnu/bsd/kern/kern_mman.c madvise switch has no MADV_ZERO(11) case (default EINVAL, contents preserved) where host returns 0 and zeroes; _madvise in libsystem_kernel is a trap stub with no advice translation, kernel handover" },
+	{ "c222.mm.map_rwx ", "kernel VM: guest vm_map allows PROT_WRITE|PROT_EXEC anon mapping (no W^X enforcement) where host fails; same class as c208.mmap.map32 known diff, kernel handover" },
+	{ "c212.sigpg.killpg_neg ", "kernel kill permission: killpg(-1,0) is libc __kill(1,0) (host-verified EPERM for a non-owner of pid 1); guest r=0, so the kernel permission check differs; stub/wrapper code is identical" },
+	{ "c228.mvm.wire ", "kernel VM: guest mach_vm_wire with mach_host_self() returns kr0 where host returns kr22 (argument/privilege validation differs in the kernel); _mach_vm_wire in libsystem_kernel is a MIG pass-through, kernel handover" },
+	{ "c233.vm.copy ", "kernel VM: guest vm_copy returns MIG_BAD_ARGUMENTS(-304) where host returns kr0 and copies; vm_copy is a kernel mach trap and the libsystem_kernel stub is a MIG pass-through, kernel handover" },
+	{ "c233.mm.seek ", "kernel VFS: guest lseek SEEK_DATA/SEEK_HOLE returns -1 where host APFS reports data at 0, hole and data again; lseek is a kernel syscall with no libsystem_kernel wrapper logic, kernel handover" },
+	{ "c233.host.thr_assign ", "kernel mach: guest thread_get_assignment returns kr0 with a pset port where host returns MIG_BAD_ID(-303); host_* MIG calls are answered by the kernel and the stub is a pass-through, kernel handover (guest more capable)" },
+	{ "c233_filefh signal=", "guest kernel has no getfh/fhopen syscall: the case dies with SIGSYS(12) (host returns EPERM for getfh), kernel handover; split from c233_file4 so the other file checks still run" },
+	{ "c233.file.getfh ", "not reached in the guest: preceding getfh call kills the case with SIGSYS; host pins r=-1 EPERM, kernel handover (same as c233_filefh signal)" },
+};
+
+static int
+is_known_outoflane(const char *line)
+{
+	size_t i;
+
+	if (line == NULL) {
+		return 0;
+	}
+	for (i = 0; i < sizeof(known_outoflane) / sizeof(known_outoflane[0]); i++) {
+		if (strncmp(line, known_outoflane[i].prefix,
+		    strlen(known_outoflane[i].prefix)) == 0) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+#define C178_MAX_LINES 8192
+#define C178_MAX_SHOW 300
+
+static int
+split_lines(char *buf, char *lines[], int max)
+{
+	int n = 0;
+	char *p = buf, *nl;
+
+	while (p != NULL && *p != '\0' && n < max) {
+		nl = strchr(p, '\n');
+		if (nl != NULL) {
+			*nl = '\0';
+		}
+		if (*p != '\0') {
+			lines[n++] = p;
+		}
+		p = nl != NULL ? nl + 1 : NULL;
+	}
+	return n;
+}
+
+static void
+report_diff(int *seq, int *diffs, int *known, int *inlane,
+    const char *m, const char *g)
+{
+	const char *mtext = m != NULL ? m : "<none>";
+	const char *gtext = g != NULL ? g : "<none>";
+
+	(*diffs)++;
+	if (is_known_outoflane(m) || is_known_outoflane(g)) {
+		(*known)++;
+	} else {
+		(*inlane)++;
+	}
+	if (*diffs <= C178_MAX_SHOW) {
+		printf("C228-DIFF %d mine=[%s] golden=[%s]\n", ++(*seq),
+		    mtext, gtext);
+	}
+}
+
+static int
+run_check(const char *golden)
+{
+	char *mine = NULL, *g = NULL;
+	char *ml[C178_MAX_LINES], *gl[C178_MAX_LINES];
+	size_t glen = 0;
+	FILE *gf;
+	int nm = 0, ng = 0, i = 0, j = 0;
+	int seq = 0, diffs = 0, known = 0, inlane = 0;
+
+	mine = malloc(1 << 20);
+	if (mine == NULL || capture(mine, 1 << 20) < 0) {
+		printf("C233-CHECK FAIL reason=capture\n");
+		free(mine);
+		return 1;
+	}
+
+	gf = fopen(golden, "r");
+	if (gf == NULL) {
+		printf("C233-CHECK FAIL reason=golden_open errno=%d\n", errno);
+		free(mine);
+		return 1;
+	}
+	if (fseek(gf, 0, SEEK_END) != 0) {
+		fclose(gf);
+		free(mine);
+		return 1;
+	}
+	glen = (size_t)ftell(gf);
+	rewind(gf);
+	g = malloc(glen + 1);
+	if (g == NULL || fread(g, 1, glen, gf) != glen) {
+		fclose(gf);
+		free(g);
+		free(mine);
+		return 1;
+	}
+	g[glen] = '\0';
+	fclose(gf);
+
+	nm = split_lines(mine, ml, C178_MAX_LINES);
+	ng = split_lines(g, gl, C178_MAX_LINES);
+
+	while (i < nm || j < ng) {
+		int k = 0, l = 0, d, kk, ll, found = 0;
+
+		if (i < nm && j < ng && strcmp(ml[i], gl[j]) == 0) {
+			i++;
+			j++;
+			continue;
+		}
+		/* Resync on the nearest later identical non-empty line so a
+		 * line the guest lost does not shift every later diff. */
+		for (d = 1; d <= 40 && !found; d++) {
+			for (kk = 0; kk <= d && kk <= 24 && !found; kk++) {
+				ll = d - kk;
+				if (ll > 24 || kk + ll == 0) {
+					continue;
+				}
+				if (i + kk < nm && j + ll < ng &&
+				    ml[i + kk][0] != '\0' &&
+				    strcmp(ml[i + kk], gl[j + ll]) == 0) {
+					k = kk;
+					l = ll;
+					found = 1;
+				}
+			}
+		}
+		if (!found) {
+			k = i < nm ? 1 : 0;
+			l = j < ng ? 1 : 0;
+		}
+		if (k == 1 && l == 1) {
+			report_diff(&seq, &diffs, &known, &inlane, ml[i], gl[j]);
+			i++;
+			j++;
+			continue;
+		}
+		for (kk = 0; kk < k; kk++) {
+			report_diff(&seq, &diffs, &known, &inlane, ml[i + kk], NULL);
+		}
+		for (ll = 0; ll < l; ll++) {
+			report_diff(&seq, &diffs, &known, &inlane, NULL, gl[j + ll]);
+		}
+		i += k;
+		j += l;
+	}
+	if (diffs == 0) {
+		printf("C233-CHECK PASS n=%d\n", ng);
+	} else if (inlane == 0) {
+		printf("C233-CHECK PASS n=%d diffs=%d known_outoflane=%d\n",
+		    ng, diffs, known);
+	} else {
+		printf("C233-CHECK FAIL n=%d diffs=%d inlane=%d known_outoflane=%d\n",
+		    ng, diffs, inlane, known);
+	}
+	free(g);
+	free(mine);
+	return inlane == 0 ? 0 : 1;
+}
+
+int
+main(int argc, char **argv)
+{
+	if (argc == 0 || argv[0] == NULL) {
+		return 0;
+	}
+	if (argc > 1 && strcmp(argv[1], "--child-pgid") == 0) {
+		return getpid() == getpgrp() ? 0 : 3;
+	}
+	if (argc > 1 && strcmp(argv[1], "--child-sigmask") == 0) {
+		sigset_t ss;
+
+		sigprocmask(SIG_BLOCK, NULL, &ss);
+		return sigismember(&ss, SIGUSR1) == 1 ? 0 : 4;
+	}
+	if (argc > 1 && strcmp(argv[1], "--child-fd") == 0) {
+		int ofd = argc > 2 ? atoi(argv[2]) : -1;
+		int cfd = argc > 3 ? atoi(argv[3]) : -1;
+
+		printf("fd%d_open=%d fd%d_open=%d\n", ofd,
+		    fcntl(ofd, F_GETFD) >= 0, cfd, fcntl(cfd, F_GETFD) >= 0);
+		return 0;
+	}
+	if (argc > 1 && strcmp(argv[1], "--child-maskcheck") == 0) {
+		sigset_t ss;
+		struct sigaction sa1, sa2;
+
+		sigprocmask(SIG_BLOCK, NULL, &ss);
+		sigaction(SIGUSR1, NULL, &sa1);
+		sigaction(SIGUSR2, NULL, &sa2);
+		printf("blk1=%d blk2=%d ign1=%d dfl1=%d dfl2=%d pgrp_self=%d\n",
+		    sigismember(&ss, SIGUSR1) == 1,
+		    sigismember(&ss, SIGUSR2) == 1,
+		    sa1.sa_handler == SIG_IGN, sa1.sa_handler == SIG_DFL,
+		    sa2.sa_handler == SIG_DFL, getpid() == getpgrp());
+		return 0;
+	}
+	if (argc > 1 && strcmp(argv[1], "--child-session") == 0) {
+		printf("sid_self=%d pgrp_self=%d\n", getsid(0) == getpid(),
+		    getpgrp() == getpid());
+		return 0;
+	}
+	if (argc > 1 && strcmp(argv[1], "--child-ok") == 0) {
+		return 0;
+	}
+	if (argc > 1 && strcmp(argv[1], "--child-mode") == 0) {
+		int fd = argc > 2 ? atoi(argv[2]) : -1;
+		struct stat sb;
+		int r;
+
+		memset(&sb, 0, sizeof(sb));
+		r = fstat(fd, &sb);
+		printf("mode=%o size=%lld\n",
+		    r == 0 ? (unsigned)(sb.st_mode & 0777) : 0,
+		    r == 0 ? (long long)sb.st_size : -1);
+		return 0;
+	}
+	if (argc > 1 && strcmp(argv[1], "--child-cwd") == 0) {
+		char cwd[PATH_MAX], *p;
+		int sub = 0;
+
+		if (getcwd(cwd, sizeof(cwd)) != NULL) {
+			p = strrchr(cwd, '/');
+			sub = p != NULL && strcmp(p + 1, "sub2") == 0;
+		}
+		printf("cwd_sub2=%d\n", sub);
+		return 0;
+	}
+	if (argc > 1 && strcmp(argv[1], "--child-report") == 0) {
+		char cwd[PATH_MAX], *base = "";
+		int fd0;
+
+		if (getcwd(cwd, sizeof(cwd)) != NULL) {
+			char *p = strrchr(cwd, '/');
+
+			base = p != NULL ? p + 1 : cwd;
+		}
+		fd0 = fcntl(0, F_GETFD);
+		printf("cwd_sub=%d stdout_file=1 stdin_closed=%d\n",
+		    strcmp(base, "sub") == 0, fd0 < 0);
+		return 0;
+	}
+	if (argc > 1 && strcmp(argv[1], "--child-env") == 0) {
+		const char *v = argc > 2 ? getenv(argv[2]) : NULL;
+
+		printf("v=%s\n", v != NULL ? v : "(null)");
+		return 0;
+	}
+	if (argc > 1 && strcmp(argv[1], "--check") == 0 && argc > 2) {
+		return run_check(argv[2]);
+	}
+
+	g_out = stdout;
+	/* Inherited fds above stderr shift the fd numbers cases observe. */
+	{
+		int fd;
+
+		for (fd = 3; fd < 256; fd++) {
+			close(fd);
+		}
+	}
+	emit_cases();
+	return 0;
+}
