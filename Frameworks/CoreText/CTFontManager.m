@@ -28,17 +28,16 @@ static NSMutableDictionary *sAutoActivation; // bundle id or @"" -> NSNumber
    NSString so Foundation never sees a bridged cast. */
 static NSString *_EdenCopyFontURLPath(CFURLRef url) {
     if (url == NULL) return nil;
-    CFStringRef string = CFURLGetString(url);
-    if (string == NULL || !CFStringHasPrefix(string, CFSTR("file://"))) {
-        /* Eden CFURLGetString(NSURL) yields no file:// string (guest probe:
-           no SFHebrew.ttf suffix); NSURL -path works there. CFURLCopyFileSystemPath
-           aborts on Eden NSURL, so do not use it. */
-        if ([(id)url respondsToSelector:@selector(path)]) {
-            id p = [(id)url path];
-            if ([p isKindOfClass:[NSString class]] && [(NSString *)p length] > 0) return p;
-        }
-        return nil;
+    /* NSURL first: -path is safe, while CFStringHasPrefix on the mutable
+       string NSURL -absoluteString returns would reach the guest's
+       CFStringGetCStringPtr ObjC dispatch (_fastCStringContents: is not
+       implemented on NSMutableString_unicodePtr and it throws). */
+    if ([(id)url respondsToSelector:@selector(path)]) {
+        id p = [(id)url path];
+        if ([p isKindOfClass:[NSString class]] && [(NSString *)p length] > 0) return p;
     }
+    CFStringRef string = CFURLGetString(url);
+    if (string == NULL || !CFStringHasPrefix(string, CFSTR("file://"))) return nil;
     CFIndex length = CFStringGetLength(string) - 7;
     if (length <= 0) return nil;
     CFStringRef escaped = CFStringCreateWithSubstring(NULL, string, CFRangeMake(7, length));

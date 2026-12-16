@@ -919,11 +919,57 @@ CTFontRef CTFontCreateForStringWithLanguage(CTFontRef currentFont, CFStringRef s
     return _EdenCreateForString(currentFont, string, range);
 }
 
+/* OS/2 sTypoAscender/sTypoDescender in font units, or NO when the table is
+   missing. Vertical layout uses them, not the hhea metrics (host probe:
+   Tahoma vadv is 1989 units, vtrans.y -1566, while its ascent is 2049). */
+static BOOL _EdenTypoMetrics(CGFontRef cg, int16_t *ascender, int16_t *descender) {
+    CFDataRef os2 = cg ? CGFontCopyTableForTag(cg, 'OS/2') : NULL;
+    if (os2 == NULL) return NO;
+    BOOL ok = NO;
+    if (CFDataGetLength(os2) >= 72) {
+        const uint8_t *p = CFDataGetBytePtr(os2);
+        if (ascender) *ascender = (int16_t)((p[68] << 8) | p[69]);
+        if (descender) *descender = (int16_t)((p[70] << 8) | p[71]);
+        ok = YES;
+    }
+    CFRelease(os2);
+    return ok;
+}
+
+static CGFloat _EdenScaleUnits(CGFloat units, CGFloat size, CGFloat upem) {
+    return upem > 0 ? units * size / upem : 0;
+}
+
+static int _EdenGlyphAdvanceUnits(KTFont *kt, CGGlyph glyph) {
+    int advance = 0;
+    CGFontGetGlyphAdvances([kt cgFont], &glyph, 1, &advance);
+    return advance;
+}
+
+/* Vertical origin of a glyph (host probe): an inked glyph is centred on half
+   its hmtx advance (integer font units, so 1413/2 is 706) and lifted by the
+   OS/2 typo ascender; an empty glyph has no vertical origin at all. */
+static CGSize _EdenVerticalTranslation(CTFontRef font, KTFont *kt, CGGlyph glyph) {
+    if (CGRectIsEmpty([kt inkBoundsForGlyph:glyph])) return CGSizeZero;
+    CGFloat size = CTFontGetSize(font), upem = CTFontGetUnitsPerEm(font);
+    int16_t typoAsc = 0, typoDesc = 0;
+    CGFloat y = -CTFontGetAscent(font);
+    if (_EdenTypoMetrics([kt cgFont], &typoAsc, &typoDesc)) y = -_EdenScaleUnits((CGFloat)typoAsc, size, upem);
+    int advance = _EdenGlyphAdvanceUnits(kt, glyph);
+    return CGSizeMake(-_EdenScaleUnits((CGFloat)(advance / 2), size, upem), y);
+}
+
 CGRect CTFontGetBoundingRectsForGlyphs(CTFontRef font, CTFontOrientation orientation, const CGGlyph *glyphs, CGRect *boundingRects, CFIndex count) {
     KTFont *kt = (KTFont *)font;
     if (kt == NULL || glyphs == NULL || count <= 0) return CGRectNull;
     CGFloat size = CTFontGetSize(font);
     CGFloat upem = CTFontGetUnitsPerEm(font);
+    BOOL vertical = orientation == kCTFontOrientationVertical;
+    CGFloat typoAsc = CTFontGetAscent(font);
+    if (vertical) {
+        int16_t ta = 0, td = 0;
+        if (_EdenTypoMetrics([kt cgFont], &ta, &td)) typoAsc = _EdenScaleUnits((CGFloat)ta, size, upem);
+    }
     CGRect unionRect = CGRectNull;
     for (CFIndex i = 0; i < count; i++) {
         CGRect r = [kt inkBoundsForGlyph:glyphs[i]];
@@ -933,28 +979,60 @@ CGRect CTFontGetBoundingRectsForGlyphs(CTFontRef font, CTFontOrientation orienta
             r.size.width = r.size.width * size / upem;
             r.size.height = r.size.height * size / upem;
         }
+        if (vertical) {
+            /* Host: the horizontal ink box rotated into vertical layout
+               (width/height swapped, x from the typo ascender, y from the
+               vertical origin); an empty glyph keeps an empty box. */
+            if (CGRectIsEmpty(r)) r = CGRectZero;
+            else {
+                CGSize t = _EdenVerticalTranslation(font, kt, glyphs[i]);
+                r = CGRectMake(typoAsc - (r.origin.y + r.size.height), t.width + r.origin.x,
+                               r.size.height, r.size.width);
+            }
+        }
         if (boundingRects) boundingRects[i] = r;
-        unionRect = CGRectIsNull(unionRect) ? r : CGRectUnion(unionRect, r);
+        if (!CGRectIsEmpty(r)) unionRect = CGRectIsNull(unionRect) ? r : CGRectUnion(unionRect, r);
     }
-    (void)orientation;
     return unionRect;
 }
 
+/* Host: optical bounds are the layout box of each glyph (full advance, the
+   ascent-to-descent band), not the ink box, for these TTF fonts. */
 CGRect CTFontGetOpticalBoundsForGlyphs(CTFontRef font, const CGGlyph *glyphs, CGRect *boundingRects, CFIndex count, CFOptionFlags options) {
     (void)options;
-    return CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationHorizontal, glyphs, boundingRects, count);
+    KTFont *kt = (KTFont *)font;
+    if (kt == NULL || glyphs == NULL || count <= 0) return CGRectNull;
+    CGFloat size = CTFontGetSize(font);
+    CGFloat upem = CTFontGetUnitsPerEm(font);
+    CGFloat ascent = CTFontGetAscent(font), descent = CTFontGetDescent(font);
+    CGRect unionRect = CGRectNull;
+    for (CFIndex i = 0; i < count; i++) {
+        CGRect r = CGRectMake(0, -descent, _EdenScaleUnits((CGFloat)_EdenGlyphAdvanceUnits(kt, glyphs[i]), size, upem),
+                              ascent + descent);
+        if (boundingRects) boundingRects[i] = r;
+        if (!CGRectIsEmpty(r)) unionRect = CGRectIsNull(unionRect) ? r : CGRectUnion(unionRect, r);
+    }
+    return unionRect;
 }
 
+/* Vertical advances are (advance, 0) on the host, not (0, advance): inked
+   glyphs use the OS/2 typo height, empty ones their horizontal advance. */
 double CTFontGetAdvancesForGlyphs(CTFontRef self, CTFontOrientation orientation, const CGGlyph *glyphs, CGSize *advances, size_t count) {
     KTFont *kt = (KTFont *)self;
     if (kt == NULL) return 0;
     if (orientation == kCTFontOrientationVertical) {
+        CGFloat size = CTFontGetSize(self), upem = CTFontGetUnitsPerEm(self);
+        int16_t typoAsc = 0, typoDesc = 0;
+        BOOL typo = _EdenTypoMetrics([kt cgFont], &typoAsc, &typoDesc);
+        CGFloat vheight = typo ? _EdenScaleUnits((CGFloat)(typoAsc - typoDesc), size, upem) : 0;
         CGFloat sum = 0;
         for (size_t i = 0; i < count; i++) {
-            CGSize a = CGSizeZero;
-            [kt getAdvancements:&a forGlyphs:&glyphs[i] count:1];
-            if (advances) advances[i] = CGSizeMake(0, a.width);
-            sum += a.width;
+            CGFloat width;
+            if (CGRectIsEmpty([kt inkBoundsForGlyph:glyphs[i]]))
+                width = _EdenScaleUnits((CGFloat)_EdenGlyphAdvanceUnits(kt, glyphs[i]), size, upem);
+            else width = vheight;
+            if (advances) advances[i] = CGSizeMake(width, 0);
+            sum += width;
         }
         return sum;
     }
@@ -971,14 +1049,9 @@ double CTFontGetAdvancesForGlyphs(CTFontRef self, CTFontOrientation orientation,
 }
 
 void CTFontGetVerticalTranslationsForGlyphs(CTFontRef font, const CGGlyph *glyphs, CGSize *translations, CFIndex count) {
-    if (translations == NULL || glyphs == NULL) return;
-    CGFloat ascent = CTFontGetAscent(font);
-    CGFloat descent = CTFontGetDescent(font);
-    for (CFIndex i = 0; i < count; i++) {
-        CGSize advance = CGSizeZero;
-        [font getAdvancements:&advance forGlyphs:&glyphs[i] count:1];
-        translations[i] = CGSizeMake(-advance.width / 2, -(ascent + descent) / 2);
-    }
+    KTFont *kt = (KTFont *)font;
+    if (translations == NULL || glyphs == NULL || kt == NULL) return;
+    for (CFIndex i = 0; i < count; i++) translations[i] = _EdenVerticalTranslation(font, kt, glyphs[i]);
 }
 
 CGFontRef CTFontCopyGraphicsFont(CTFontRef font, CTFontDescriptorRef *attributes) {

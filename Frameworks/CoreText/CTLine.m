@@ -72,6 +72,10 @@ static CGFloat _EdenMeasureString(NSString *str, CTFontRef font, CGColorRef colo
     CGFloat _trailingWhitespace;
     CFIndex _offset;
     CFIndex _rangeLength;
+    /* Original string of a line made from a range (typesetter/framesetter):
+       Arabic joining forms must see the neighbours outside the range. */
+    CFStringRef _context;
+    CFIndex _contextOffset;
     CFIndex _breakAt;
     CFIndex _breakAt2;
     BOOL _justified;
@@ -87,6 +91,7 @@ static CGFloat _EdenMeasureString(NSString *str, CTFontRef font, CGColorRef colo
 -(void)dealloc {
     [_string release];
     if (_attributed) CFRelease(_attributed);
+    if (_context) CFRelease(_context);
     if (_font) [(id)_font release];
     if (_color) CGColorRelease(_color);
     [_run release];
@@ -150,9 +155,17 @@ static unsigned _EdenJoiningType(unichar c) {
     return 0;
 }
 
+/* Joining type at an index of the whole string, 0 outside it. */
+static unsigned _EdenJoiningTypeAt(NSString *string, NSInteger index) {
+    if (index < 0 || (NSUInteger)index >= [string length]) return 0;
+    return _EdenJoiningType([string characterAtIndex:(NSUInteger)index]);
+}
+
 /* Per-position Arabic forms (KTGSUBForm*) for a same-font segment, in
    logical order; transparent marks inherit their neighbours' connections
-   and get form Any. Caller frees. */
+   and get form Any. Joining looks past the segment into the rest of the
+   string, so a line made from a range keeps its neighbours' forms. Caller
+   frees. */
 static unsigned char *_EdenArabicForms(NSString *string, NSUInteger start, NSUInteger count) {
     if (string == NULL || start + count > [string length]) return NULL;
     unichar *chars = malloc(count * sizeof(unichar));
@@ -168,17 +181,23 @@ static unsigned char *_EdenArabicForms(NSString *string, NSUInteger start, NSUIn
         while (p >= 0 && types[p] == 5) p--;
         NSInteger q = (NSInteger)i + 1;
         while (q < (NSInteger)count && types[q] == 5) q++;
-        BOOL joinsPrev = NO, joinsNext = NO;
-        if (p >= 0) {
-            unsigned pt = types[p];
-            joinsPrev = ((ct == 2 || ct == 4) && (pt == 2 || pt == 3 || pt == 1)) ||
-                        (ct == 1 && (pt == 2 || pt == 3));
+        unsigned pt = 0, nt = 0;
+        if (p >= 0) pt = types[p];
+        else {
+            NSInteger r = (NSInteger)start - 1;
+            while (_EdenJoiningTypeAt(string, r) == 5) r--;
+            pt = _EdenJoiningTypeAt(string, r);
         }
-        if (q < (NSInteger)count) {
-            unsigned nt = types[q];
-            joinsNext = ((ct == 2 || ct == 3) && (nt == 2 || nt == 4 || nt == 1)) ||
-                        (ct == 1 && (nt == 2 || nt == 4));
+        if (q < (NSInteger)count) nt = types[q];
+        else {
+            NSInteger r = (NSInteger)(start + count);
+            while (_EdenJoiningTypeAt(string, r) == 5) r++;
+            nt = _EdenJoiningTypeAt(string, r);
         }
+        BOOL joinsPrev = ((ct == 2 || ct == 4) && (pt == 2 || pt == 3 || pt == 1)) ||
+                         (ct == 1 && (pt == 2 || pt == 3));
+        BOOL joinsNext = ((ct == 2 || ct == 3) && (nt == 2 || nt == 4 || nt == 1)) ||
+                         (ct == 1 && (nt == 2 || nt == 4));
         forms[i] = joinsPrev && joinsNext ? KTGSUBFormMedial
                  : joinsPrev ? KTGSUBFormFinal
                  : joinsNext ? KTGSUBFormInitial : KTGSUBFormIsolated;
@@ -246,7 +265,8 @@ static unsigned _EdenShapeRun(_EdenCTLine *line, NSUInteger start, NSUInteger co
     if (font == NULL) return (unsigned)count;
     unsigned upem = CTFontGetUnitsPerEm(font);
     double size = (double)CTFontGetSize(font);
-    unsigned char *forms = _EdenArabicForms(line->_string, start, count);
+    unsigned char *forms = _EdenArabicForms((NSString *)(line->_context ? line->_context : (CFStringRef)line->_string),
+                                           line->_context ? line->_contextOffset + start : start, count);
     double *ligX = NULL;
     unsigned char *ligAttached = NULL;
     unsigned n = KTApplyGSUBGrowWithFormsEx([(KTFont *)font cgFont], glyphs, clusters, (unsigned)count,
@@ -267,8 +287,7 @@ static unsigned _EdenShapeRun(_EdenCTLine *line, NSUInteger start, NSUInteger co
     if (*adv) [(KTFont *)font getAdvancements:*adv forGlyphs:*glyphs count:advN];
     KTGPOSAdjustment *adjustments = n > 0 ? calloc(n, sizeof(KTGPOSAdjustment)) : NULL;
     if (adjustments) {
-        double runKern = 0;
-        int kernEnabled = !(_EdenKernValue(line, start, &runKern) && runKern == 0);
+        int kernEnabled = 1;
         int rtl = 0;
         NSUInteger slen = line->_string ? [line->_string length] : 0;
         if (slen > 0 && start < slen) {
@@ -279,11 +298,18 @@ static unsigned _EdenShapeRun(_EdenCTLine *line, NSUInteger start, NSUInteger co
         for (unsigned i = 0; i < n; i++) {
             double value;
             BOOL explicitKern = _EdenKernValue(line, (*clusters)[i], &value);
+            /* Host matrix: a kern attribute of 0 on the FOLLOWING character
+               turns the pair kerning off; 0 on the character itself keeps the
+               pair before it (k0=0,k1=absent still kerns). */
+            if (i + 1 < n) {
+                double nextKern;
+                if (_EdenKernValue(line, (*clusters)[i + 1], &nextKern) && nextKern == 0)
+                    adjustments[i].xAdvance = 0;
+            }
             /* Same association as KTFont -getAdvancements ((units * size) /
                upem), so a mark advance of -hmtx cancels to +0 rather than
                -epsilon (host: base=0.0000 for an attached mark). */
             double delta = upem > 0 ? (double)adjustments[i].xAdvance * size / (double)upem : 0;
-            if (explicitKern && value == 0) delta = 0;
             if (explicitKern && value != 0) delta += value;
             if (*adv && i < advN) { (*adv)[i].width += (CGFloat)delta; (*adv)[i].height = 0; }
             if (offs && *offs && i < offsN) {
@@ -331,6 +357,13 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
             unichar c = chars[i];
             [(KTFont *)font getGlyphs:&charGlyphs[i] forCharacters:&c length:1];
             [(KTFont *)font getAdvancements:&charWidths[i] forGlyphs:&charGlyphs[i] count:1];
+            /* Host layout gives a mandatory break the space glyph with a
+               zero advance (probe: newline/cr/ls/ps run glyph is the space
+               glyph, advance 0); the advance is zeroed below. */
+            if (_EdenIsLineBreakChar(c)) {
+                unichar sp = ' ';
+                [(KTFont *)font getGlyphs:&charGlyphs[i] forCharacters:&sp length:1];
+            }
         }
         NSUInteger m = 0, start = 0, glyphCapacity = n;
         while (start < n) {
@@ -409,7 +442,10 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
         /* Tabs resolve against the paragraph style's tab stops (a left stop
            puts the next segment at the stop, a right stop ends it there, a
            center stop centers it; host probe), falling back to the default
-           interval. */
+           interval. Implicit stops continue after the last explicit stop at
+           the style's interval, left-aligned (host probe: stops {right 100,
+           left 160} put the third tab at 188 = 160 + 28, and a style with
+           tab stops but no interval leaves that tab at width 0). */
         CGFloat pos = 0;
         for (NSUInteger i = 0; i < n; i++) {
             if (chars[i] == '\t') {
@@ -418,21 +454,25 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
                 if (line->_attributed) {
                     CFTypeRef ps = CFAttributedStringGetAttribute(line->_attributed, (CFIndex)i, kCTParagraphStyleAttributeName, NULL);
                     if (ps != NULL) {
-                        CTParagraphStyleGetValueForSpecifier((CTParagraphStyleRef)ps, kCTParagraphStyleSpecifierTabStops, sizeof(tabStops), &tabStops);
+                        interval = 0;
+                        if (!CTParagraphStyleGetValueForSpecifier((CTParagraphStyleRef)ps, kCTParagraphStyleSpecifierTabStops, sizeof(tabStops), &tabStops)) tabStops = NULL;
                         CTParagraphStyleGetValueForSpecifier((CTParagraphStyleRef)ps, kCTParagraphStyleSpecifierDefaultTabInterval, sizeof(interval), &interval);
                     }
                 }
-                CGFloat stop = -1;
+                CGFloat stop = -1, lastStop = 0;
                 CTTextAlignment align = kCTTextAlignmentLeft;
                 CFIndex tabCount = tabStops ? CFArrayGetCount(tabStops) : 0;
                 for (CFIndex t = 0; t < tabCount; t++) {
                     CTTextTabRef tab = (CTTextTabRef)CFArrayGetValueAtIndex(tabStops, t);
                     CGFloat loc = CTTextTabGetLocation(tab);
-                    if (loc > pos) { stop = loc; align = CTTextTabGetAlignment(tab); break; }
+                    if (loc > lastStop) lastStop = loc;
+                    if (stop < 0 && loc > pos) { stop = loc; align = CTTextTabGetAlignment(tab); }
                 }
                 if (stop < 0) {
-                    CGFloat step = interval > 0 ? interval : EDEN_DEFAULT_TAB_INTERVAL;
-                    stop = (floor(pos / step) + 1) * step;
+                    if (interval > 0)
+                        stop = lastStop + (floor((pos - lastStop) / interval) + 1) * interval;
+                    else
+                        stop = lastStop;
                 }
                 CGFloat segW = 0;
                 for (NSUInteger j = i + 1; j < n && chars[j] != '\t' && chars[j] != '\n'; j++) segW += adv[j].width;
@@ -441,6 +481,9 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
                 else if (align == kCTTextAlignmentCenter) width -= segW / 2;
                 if (width < 0) width = 0;
                 adv[i].width = width;
+            } else if (_EdenIsLineBreakChar(chars[i])) {
+                /* Host: mandatory breaks take no space in the line. */
+                adv[i].width = 0;
             }
             pos += adv[i].width;
         }
@@ -723,6 +766,7 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, CGPo
         CTFontRef font = _EdenFontAt(line, (CFIndex)charStart);
         CFTypeRef del = line->_attributed ? CFAttributedStringGetAttribute(line->_attributed, (CFIndex)charStart, kCTRunDelegateAttributeName, NULL) : NULL;
         CFTypeRef ruby = line->_attributed ? CFAttributedStringGetAttribute(line->_attributed, (CFIndex)charStart, kCTRubyAnnotationAttributeName, NULL) : NULL;
+        CFDictionaryRef attrs = line->_attributed ? CFAttributedStringGetAttributes(line->_attributed, (CFIndex)charStart, NULL) : NULL;
         if (!_EdenCTRunDelegateIsDelegate(del)) del = NULL;
         if (!_EdenCTRubyAnnotationIsRuby(ruby)) ruby = NULL;
         NSUInteger end = start + 1;
@@ -737,6 +781,10 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, CGPo
             if (!_EdenCTRunDelegateIsDelegate(d)) d = NULL;
             if (!_EdenCTRubyAnnotationIsRuby(r)) r = NULL;
             if (d != del || r != ruby) break;
+            /* Host runs end at every attribute change (probe: kern, baseline
+               offset and run delegate each start a new run). */
+            CFDictionaryRef eattrs = line->_attributed ? CFAttributedStringGetAttributes(line->_attributed, (CFIndex)charEnd, NULL) : NULL;
+            if (!(attrs == eattrs || (attrs && eattrs && CFEqual(attrs, eattrs)))) break;
             end++;
         }
         _EdenCTRun *run = [[_EdenCTRun alloc] init];
@@ -1024,6 +1072,8 @@ CFAttributedStringRef _EdenCFAttributedStringSubstring(CFAttributedStringRef str
     return (CFAttributedStringRef)result;
 }
 
+static _EdenCTLine *_EdenCTLineAlloc(CFAttributedStringRef attributed);
+
 CFTypeRef _EdenCTLineCreateWithAttributedStringRange(CFAttributedStringRef string, CFRange range) {
     if (string == NULL) return NULL;
     CFIndex length = CFAttributedStringGetLength(string);
@@ -1032,11 +1082,17 @@ CFTypeRef _EdenCTLineCreateWithAttributedStringRange(CFAttributedStringRef strin
         range.length = length - range.location;
     CFAttributedStringRef sub = _EdenCFAttributedStringSubstring(string, range);
     if (sub == NULL) return NULL;
-    _EdenCTLine *line = (_EdenCTLine *)CTLineCreateWithAttributedString(sub);
+    _EdenCTLine *line = _EdenCTLineAlloc(sub);
     CFRelease(sub);
     if (line) {
         line->_offset = range.location;
         line->_rangeLength = range.length;
+        CFStringRef raw = CFAttributedStringGetString(string);
+        if (raw) {
+            line->_context = (CFStringRef)CFRetain(raw);
+            line->_contextOffset = range.location;
+        }
+        [line measure];
     }
     return line;
 }
@@ -1312,16 +1368,13 @@ CFDictionaryRef CTRunGetAttributes(CTRunRef runRef) {
     _EdenCTRun *run = (_EdenCTRun *)runRef;
     if (!run) return NULL;
     if (run->_attributes) return run->_attributes;
-    CFMutableDictionaryRef attrs = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    /* Host: a run carries every attribute in effect at its start, with the
+       font resolved for the run (fallback included). */
+    CFDictionaryRef src = run->_attributed ? CFAttributedStringGetAttributes(run->_attributed, run->_range.location, NULL) : NULL;
+    CFMutableDictionaryRef attrs = src ? CFDictionaryCreateMutableCopy(NULL, 0, src)
+                                       : CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (attrs == NULL) return NULL;
     if (run->_font) CFDictionarySetValue(attrs, kCTFontAttributeName, run->_font);
-    if (run->_attributed) {
-        CFStringRef keys[2] = { kCTKernAttributeName, kCTLigatureAttributeName };
-        for (int i = 0; i < 2; i++) {
-            CFTypeRef v = CFAttributedStringGetAttribute(run->_attributed, run->_range.location, keys[i], NULL);
-            if (v) CFDictionarySetValue(attrs, keys[i], v);
-        }
-    }
     run->_attributes = attrs;
     return attrs;
 }
@@ -1586,6 +1639,10 @@ static CGFloat _EdenClusterNominal(_EdenCTLine *line, unichar *chars, CGSize *ch
 static CGFloat _EdenCaretMidpoint(_EdenCTLine *line, unichar *chars, CGSize *charNom, unsigned *clusters,
                                   NSUInteger n, NSUInteger charCount, NSUInteger g, CGSize *adv) {
     if (g >= n) return 0;
+    /* A tab's advance is layout, not a kerning delta: the host puts the caret
+       exactly at its glyph edge (host probe: off after a tab = tab position +
+       advance). */
+    if (chars && clusters && clusters[g] < charCount && chars[clusters[g]] == '\t') return 0;
     CGFloat nominal = _EdenClusterNominal(line, chars, charNom, clusters, n, charCount, g);
     if (line->_attributed) {
         CFTypeRef d = CFAttributedStringGetAttribute(line->_attributed, (CFIndex)clusters[g], kCTRunDelegateAttributeName, NULL);
@@ -1722,9 +1779,10 @@ static NSString *_EdenTrimStart(NSString *s) {
    Foundation's rangeOfComposedCharacterSequenceAtIndex: is an unimplemented
    stub in ravynOS, so the extension test is local: Grapheme_Extend marks of
    the bundled fonts' scripts, variation selectors, ZWJ and surrogate pairs. */
-static BOOL _EdenExtendsCluster(NSString *s, NSUInteger i) {
-    if (i == 0 || i >= [s length]) return NO;
-    unichar c = [s characterAtIndex:i], p = [s characterAtIndex:i - 1];
+BOOL _EdenStringClusterExtends(CFStringRef str, CFIndex i) {
+    CFIndex len = str ? CFStringGetLength(str) : 0;
+    if (i <= 0 || i >= len) return NO;
+    unichar c = CFStringGetCharacterAtIndex(str, i), p = CFStringGetCharacterAtIndex(str, i - 1);
     if (c >= 0xDC00 && c <= 0xDFFF && p >= 0xD800 && p <= 0xDBFF) return YES;
     if (p == 0x200D || c == 0x200D) return YES;
     if (c >= 0x0300 && c <= 0x036F) return YES;
@@ -1763,13 +1821,13 @@ static BOOL _EdenExtendsCluster(NSString *s, NSUInteger i) {
 }
 
 static NSUInteger _EdenClusterFloor(NSString *s, NSUInteger cut) {
-    while (cut > 0 && _EdenExtendsCluster(s, cut)) cut--;
+    while (cut > 0 && _EdenStringClusterExtends((CFStringRef)s, (CFIndex)cut)) cut--;
     return cut;
 }
 
 static NSUInteger _EdenClusterCeil(NSString *s, NSUInteger cut) {
     NSUInteger n = [s length];
-    while (cut < n && _EdenExtendsCluster(s, cut)) cut++;
+    while (cut < n && _EdenStringClusterExtends((CFStringRef)s, (CFIndex)cut)) cut++;
     return cut;
 }
 
@@ -1862,6 +1920,20 @@ static void _EdenTruncatedAdvances(_EdenCTLine *result, _EdenCTLine *line,
         }
         free(runOff);
     }
+    /* Host: a run's string range spans from its first glyph's original index
+       to the next run's first index; the last run ends at the string end
+       (trunc-end-4651-none sr=0,11 with line range 0,10). */
+    CFIndex nextFirst = n;
+    for (CFIndex r = rc - 1; r >= 0; r--) {
+        _EdenCTRun *run = (_EdenCTRun *)CFArrayGetValueAtIndex(runs, r);
+        if (run == NULL || run->_indices == NULL || run->_glyphCount == 0) continue;
+        CFIndex first = run->_indices[0];
+        if (first < 0 || first > nextFirst) continue;
+        run->_range = CFRangeMake(first, nextFirst - first);
+        run->_attributed = line->_attributed;
+        if (run->_attributed) CFRetain(run->_attributed);
+        nextFirst = first;
+    }
     result->_width = x;
     free(origAdv); free(origOff); free(origSet); free(tokAdv); free(tokOff);
 }
@@ -1895,7 +1967,9 @@ CTLineRef CTLineCreateTruncatedLine(CTLineRef lineRef, double width, CTLineTrunc
             if (token) { r->_breakAt = tokenAt; [r measure]; }
             _EdenTruncatedAdvances(r, line, token, tokenAt, -1, 0);
             r->_offset = line->_offset;
-            r->_rangeLength = (CFIndex)[line->_string length];
+            /* Host: the line range drops the prefix's trimmed trailing spaces
+               (no token); a token line always covers the whole string. */
+            r->_rangeLength = (CFIndex)[line->_string length] - (token ? 0 : fit - (CFIndex)[prestr length]);
         }
         return result;
     }
@@ -1913,6 +1987,7 @@ CTLineRef CTLineCreateTruncatedLine(CTLineRef lineRef, double width, CTLineTrunc
     CFIndex pre = 0, suf = 0;
     CFIndex break1 = 0, break2 = 0;
     CFIndex tokenAt = -1, suffixAt = -1, suffixOrig = 0;
+    CFIndex prefixTrim = 0;
     if (truncationType == kCTLineTruncationStart) {
         NSString *sufstr = _EdenTrimStart([line->_string substringFromIndex:n - (NSUInteger)fit]);
         combined = token ? [token->_string stringByAppendingString:sufstr] : sufstr;
@@ -1937,6 +2012,7 @@ CTLineRef CTLineCreateTruncatedLine(CTLineRef lineRef, double width, CTLineTrunc
         }
         NSString *prestr = _EdenTrimEnd([line->_string substringToIndex:(NSUInteger)pre]);
         NSString *sufstr = _EdenTrimStart([line->_string substringFromIndex:n - (NSUInteger)suf]);
+        prefixTrim = pre - (CFIndex)[prestr length];
         break1 = (CFIndex)[prestr length];
         tokenAt = token ? break1 : -1;
         suffixAt = break1;
@@ -1960,7 +2036,8 @@ CTLineRef CTLineCreateTruncatedLine(CTLineRef lineRef, double width, CTLineTrunc
         }
         _EdenTruncatedAdvances(r, line, token, tokenAt, suffixAt, suffixOrig);
         r->_offset = line->_offset;
-        r->_rangeLength = (CFIndex)[line->_string length];
+        /* Host: only the prefix's trimmed trailing spaces leave the range. */
+        r->_rangeLength = (CFIndex)[line->_string length] - (token ? 0 : prefixTrim);
     }
     return result;
 }

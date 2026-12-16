@@ -47,13 +47,13 @@ CTTypesetterRef CTTypesetterCreateWithAttributedStringAndOptions(CFAttributedStr
     return (CTTypesetterRef)[[_EdenCTTypesetter alloc] initWithAttributedString:string options:options];
 }
 
-/* Width of a substring, measured with the line's real glyph advances. */
+/* Width of a substring as the typesetter would lay it out: a range line
+   keeps the full string as context, so Arabic joining at the edge uses the
+   neighbours' forms (host: "بس" of "بسم الله" is 22.7939, not the isolated
+   26.7700). */
 static CGFloat _EdenTypesetterWidth(CFAttributedStringRef string, CFIndex location, CFIndex length) {
     if (length <= 0) return 0;
-    CFAttributedStringRef sub = _EdenCFAttributedStringSubstring(string, CFRangeMake(location, length));
-    if (sub == NULL) return 0;
-    CTLineRef line = CTLineCreateWithAttributedString(sub);
-    CFRelease(sub);
+    CTLineRef line = (CTLineRef)_EdenCTLineCreateWithAttributedStringRange(string, CFRangeMake(location, length));
     if (line == NULL) return 0;
     CGFloat width = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
     CFRelease(line);
@@ -71,14 +71,65 @@ static CFIndex _EdenFitPrefix(CFAttributedStringRef string, CFIndex start, CFInd
     return fit;
 }
 
+BOOL _EdenIsLineBreakChar(UniChar c) {
+    return c == 0x0A || c == 0x0B || c == 0x0C || c == 0x0D || c == 0x85 || c == 0x2028 || c == 0x2029;
+}
+
+/* End index of the first mandatory break at or after start, or -1. A line
+   suggestion keeps a CRLF pair together; a cluster suggestion stops after
+   the CR (host probe: crlf line=4 cluster=3). */
+static CFIndex _EdenFirstMandatoryBreak(CFStringRef s, CFIndex start, CFIndex length, BOOL pairCRLF) {
+    for (CFIndex i = start; i < length; i++) {
+        UniChar c = CFStringGetCharacterAtIndex(s, i);
+        if (!_EdenIsLineBreakChar(c)) continue;
+        if (pairCRLF && c == 0x0D && i + 1 < length && CFStringGetCharacterAtIndex(s, i + 1) == 0x0A) return i + 2;
+        return i + 1;
+    }
+    return -1;
+}
+
+/* A suggested break never falls inside a grapheme cluster: host probe on
+   "A◌́B◌̧" returns 2 (not 1) for a width below the base's advance. */
+static CFIndex _EdenExtendToCluster(CFStringRef s, CFIndex index, CFIndex length) {
+    while (index < length && _EdenStringClusterExtends(s, index)) index++;
+    return index;
+}
+
 static CFIndex _EdenSuggestLineBreak(CFAttributedStringRef string, CFIndex startIndex, double width, BOOL cluster) {
     CFIndex length = CFAttributedStringGetLength(string);
     if (startIndex < 0) startIndex = 0;
     if (startIndex >= length) return 0;
     CFIndex fit = _EdenFitPrefix(string, startIndex, length, width);
-    if (cluster) return fit;
+    /* Host probe: a width too small for the first cluster still takes it,
+       then keeps the trailing spaces and break characters with the line
+       ("a\n\nb" suggests 3, "b\r\ncd" from 1 suggests 3, "ab  cd" from 1
+       suggests 3 at width 0), so empty lines never stall layout. */
+    BOOL forced = !cluster && fit == startIndex + 1 && _EdenTypesetterWidth(string, startIndex, 1) > width;
     CFStringRef s = CFAttributedStringGetString(string);
+    if (forced) {
+        CFIndex end = _EdenExtendToCluster(s, startIndex + 1, length);
+        while (end < length) {
+            UniChar c = CFStringGetCharacterAtIndex(s, end);
+            if (c != ' ' && c != '\t' && !_EdenIsLineBreakChar(c)) break;
+            end++;
+        }
+        return end - startIndex;
+    }
+    /* A mandatory break inside the fitted prefix always ends the line: the
+       host never lays out past it (probe: crlf st=1 w=W/2 line=3 cluster=2). */
+    for (CFIndex i = startIndex; i < fit; i++) {
+        UniChar c = CFStringGetCharacterAtIndex(s, i);
+        if (!_EdenIsLineBreakChar(c)) continue;
+        CFIndex end = i + 1;
+        if (!cluster && c == 0x0D && i + 1 < length && CFStringGetCharacterAtIndex(s, i + 1) == 0x0A) end = i + 2;
+        return _EdenExtendToCluster(s, end, length) - startIndex;
+    }
+    if (cluster) return _EdenExtendToCluster(s, fit, length) - startIndex;
     CFIndex brk = fit;
+    if (fit < length && _EdenIsLineBreakChar(CFStringGetCharacterAtIndex(s, fit))) {
+        CFIndex end = _EdenFirstMandatoryBreak(s, fit, length, YES);
+        return _EdenExtendToCluster(s, end, length) - startIndex;
+    }
     if (fit < length) {
         UniChar after = CFStringGetCharacterAtIndex(s, fit);
         if (after != ' ' && after != '\t' && after != '\n') {
@@ -92,6 +143,7 @@ static CFIndex _EdenSuggestLineBreak(CFAttributedStringRef string, CFIndex start
             if (brk <= startIndex) brk = fit;
         }
     }
+    brk = _EdenExtendToCluster(s, brk, length);
     /* A line keeps the whitespace that follows its last word. */
     while (brk < length) {
         UniChar c = CFStringGetCharacterAtIndex(s, brk);

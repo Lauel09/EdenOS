@@ -96,6 +96,15 @@ BOOL _EdenCTFontIsFont(CFTypeRef obj);
 struct __CTTypesetter;
 CFAttributedStringRef _EdenCTTypesetterGetString(struct __CTTypesetter *typesetter);
 
+/* Mandatory line-break controls (LF, VT, FF, CR, NEL, LS, PS): host layout
+   maps them to the space glyph with a zero advance. */
+BOOL _EdenIsLineBreakChar(UniChar c);
+
+/* YES when the character at index i continues the grapheme cluster of the
+   one before it (Grapheme_Extend marks, variation selectors, ZWJ, low
+   surrogate after a high one). */
+BOOL _EdenStringClusterExtends(CFStringRef string, CFIndex i);
+
 /* Attributes a ruby annotation was created with, or NULL. */
 CFDictionaryRef _EdenCTRubyAnnotationGetAttributes(CTRubyAnnotationRef rubyAnnotation);
 BOOL _EdenCTRubyAnnotationIsRuby(CFTypeRef obj);
