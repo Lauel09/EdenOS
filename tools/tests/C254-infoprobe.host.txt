@@ -1,0 +1,222 @@
+I0 rc=0 nonempty=1
+I2 nullname=0 nulladdr=0 badlen=0 badnet=0 badlink=0 flagsplit=0 union-same=1
+I1 lo0 v4=127.0.0.1 mask4=255.0.0.0
+I1 lo0 v6loopback=1
+I1 lo0 up=1 loopback=1 flags-consistent=1
+I1 lo0 alen4=16 mlen4=5 alen6=28 mlen6=28
+I3 second=0 same=1
+I4 freed=ok
+J0 lo0 index-nonzero=1 roundtrip=1
+J1 missing=0 errno=6
+J2 empty=0 errno=6
+J3 long16=0 errno=6
+J4 long17=0 errno=6
+J5 idx0=- errno=6
+J6 big=- errno=6
+J7 nonnull=1
+J8 count-nonzero=1 roundtrip=1 lo0=1 terminated=1
+J9 freed=ok
+K sz.struct hostent=32
+K sz.struct servent=32
+K sz.struct protoent=24
+K sz.struct netent=24
+K sz.struct addrinfo=48
+K sz.struct ifaddrs=56
+K sz.struct sockaddr=16
+K sz.struct sockaddr_in=16
+K sz.struct sockaddr_in6=28
+K sz.struct sockaddr_dl=20
+K sz.struct if_nameindex=16
+K off.struct hostent.h_name=0
+K off.struct hostent.h_aliases=8
+K off.struct hostent.h_addrtype=16
+K off.struct hostent.h_length=20
+K off.struct hostent.h_addr_list=24
+K off.struct servent.s_name=0
+K off.struct servent.s_aliases=8
+K off.struct servent.s_port=16
+K off.struct servent.s_proto=24
+K off.struct protoent.p_name=0
+K off.struct protoent.p_aliases=8
+K off.struct protoent.p_proto=16
+K off.struct netent.n_name=0
+K off.struct netent.n_aliases=8
+K off.struct netent.n_addrtype=16
+K off.struct netent.n_net=20
+K off.struct addrinfo.ai_flags=0
+K off.struct addrinfo.ai_family=4
+K off.struct addrinfo.ai_socktype=8
+K off.struct addrinfo.ai_protocol=12
+K off.struct addrinfo.ai_addrlen=16
+K off.struct addrinfo.ai_canonname=24
+K off.struct addrinfo.ai_addr=32
+K off.struct addrinfo.ai_next=40
+K off.struct ifaddrs.ifa_next=0
+K off.struct ifaddrs.ifa_name=8
+K off.struct ifaddrs.ifa_flags=16
+K off.struct ifaddrs.ifa_addr=24
+K off.struct ifaddrs.ifa_netmask=32
+K off.struct ifaddrs.ifa_dstaddr=40
+K off.struct ifaddrs.ifa_broadaddr=40
+K off.struct ifaddrs.ifa_data=48
+K off.struct sockaddr.sa_len=0
+K off.struct sockaddr.sa_family=1
+K off.struct sockaddr_in.sin_len=0
+K off.struct sockaddr_in.sin_family=1
+K off.struct sockaddr_in.sin_port=2
+K off.struct sockaddr_in.sin_addr=4
+K off.struct sockaddr_in.sin_zero=8
+K off.struct sockaddr_in6.sin6_len=0
+K off.struct sockaddr_in6.sin6_family=1
+K off.struct sockaddr_in6.sin6_port=2
+K off.struct sockaddr_in6.sin6_flowinfo=4
+K off.struct sockaddr_in6.sin6_addr=8
+K off.struct sockaddr_in6.sin6_scope_id=24
+K off.struct sockaddr_dl.sdl_len=0
+K off.struct sockaddr_dl.sdl_family=1
+K off.struct sockaddr_dl.sdl_index=2
+K off.struct sockaddr_dl.sdl_type=4
+K off.struct sockaddr_dl.sdl_nlen=5
+K off.struct sockaddr_dl.sdl_alen=6
+K off.struct sockaddr_dl.sdl_slen=7
+K off.struct sockaddr_dl.sdl_data=8
+K off.struct if_nameindex.if_index=0
+K off.struct if_nameindex.if_name=8
+K val.IFNAMSIZ=16
+K val.EAI_AGAIN=2
+K val.EAI_BADFLAGS=3
+K val.EAI_FAIL=4
+K val.EAI_FAMILY=5
+K val.EAI_MEMORY=6
+K val.EAI_NONAME=8
+K val.EAI_SERVICE=9
+K val.EAI_SOCKTYPE=10
+K val.EAI_SYSTEM=11
+K val.EAI_OVERFLOW=14
+K val.EAI_ADDRFAMILY=1
+K val.EAI_NODATA=7
+K val.EAI_BADHINTS=12
+K val.EAI_PROTOCOL=13
+K val.HOST_NOT_FOUND=1
+K val.TRY_AGAIN=2
+K val.NO_RECOVERY=3
+K val.NO_DATA=4
+K val.NO_ADDRESS=4
+K val.NETDB_INTERNAL=-1
+K val.NETDB_SUCCESS=0
+K val.AI_PASSIVE=1
+K val.AI_CANONNAME=2
+K val.AI_NUMERICHOST=4
+K val.AI_V4MAPPED=2048
+K val.AI_ALL=256
+K val.AI_ADDRCONFIG=1024
+K val.AI_NUMERICSERV=4096
+K val.AI_MASK=5127
+K val.NI_NOFQDN=1
+K val.NI_NUMERICHOST=2
+K val.NI_NAMEREQD=4
+K val.NI_NUMERICSERV=8
+K val.NI_DGRAM=16
+K val.NI_MAXHOST=1025
+K val.NI_MAXSERV=32
+K val.NI_WITHSCOPEID=32
+K val.IFF_UP=1
+K val.IFF_BROADCAST=2
+K val.IFF_DEBUG=4
+K val.IFF_LOOPBACK=8
+K val.IFF_POINTOPOINT=16
+K val.IFF_NOTRAILERS=32
+K val.IFF_RUNNING=64
+K val.IFF_NOARP=128
+K val.IFF_PROMISC=256
+K val.IFF_ALLMULTI=512
+K val.IFF_OACTIVE=1024
+K val.IFF_SIMPLEX=2048
+K val.IFF_LINK0=4096
+K val.IFF_LINK1=8192
+K val.IFF_LINK2=16384
+K val.IFF_MULTICAST=32768
+K val.RES_INIT=1
+K val.RES_DEBUG=2
+K val.RES_USEVC=8
+K val.RES_PRIMARY=16
+K val.RES_RECURSE=64
+K val.RES_DEFNAMES=128
+K val.RES_DNSRCH=512
+K val.RES_NO_NIBBLE2=2147483648
+K val.RES_INSECURE1=1024
+K val.RES_INSECURE2=2048
+K val.RES_TIMEOUT=5
+K val.RES_DFLRETRY=2
+K val.RES_MAXNDOTS=15
+K val.RES_MAXRETRANS=30
+K val.RES_MAXRETRY=5
+R0 init-bit=1
+R2 rc=29 hdr=000001000001000000000000
+R2q q=076578616d706c6503636f6d0000010001
+R3 rc=29 hdr=000000000001000000000000
+R4 enc254 rc=270 errno=2 h_errno=0
+R5 enc255 rc=271 errno=2 h_errno=0
+R6 enc256 rc=-1 errno=40 h_errno=0
+R7 label64 rc=-1 errno=40 h_errno=0
+F0 rc=0 count=2 first=127.0.0.1
+F0.freed=ok
+F0.again rc=0 same=1
+F1 null=ok
+F2 rc=0 canon=localhost
+F2.freed=ok
+F3 rc=8
+F3 untouched=0
+G2 text=Temporary\x20failure\x20in\x20name\x20resolution
+G3 text=Invalid\x20value\x20for\x20ai_flags
+G4 text=Non-recoverable\x20failure\x20in\x20name\x20resolution
+G5 text=ai_family\x20not\x20supported
+G6 text=Memory\x20allocation\x20failure
+G8 text=nodename\x20nor\x20servname\x20provided,\x20or\x20not\x20known
+G9 text=servname\x20not\x20supported\x20for\x20ai_socktype
+G10 text=ai_socktype\x20not\x20supported
+G11 text=System\x20error
+G14 text=argument\x20buffer\x20overflow
+G1 text=Address\x20family\x20for\x20nodename\x20not\x20supported
+G7 text=No\x20address\x20associated\x20with\x20nodename
+G0 text=Unknown\x20error
+G-1 text=Unknown\x20error
+G9999 text=Unknown\x20error
+S0 ssh-tcp name=ssh port=22 proto=tcp
+S1 http-tcp name=http port=80
+S2 port22-tcp name=ssh
+S3 port22-udp name=ssh
+S4 ssh-udp name=ssh
+S5 nosuch null=1
+S6 iter valid=1 capped=0
+S7 stayopen first-nonnull=1
+S10 tcp name=tcp proto=6
+S11 udp name=udp proto=17
+S12 icmp name=icmp proto=1
+S13 num6 name=tcp
+S14 num999 null=1
+S15 iter valid=1 capped=0
+S20 iter valid=1 capped=0
+S21 localhost name=localhost family=2 len=4
+S21.0 addr=127.0.0.1
+P0 name=localhost fam=2 he=0 errno=0 null=0
+P0.0 canon=localhost type=2 len=4
+P0.1 addr=127.0.0.1
+P1 name=localhost fam=30 he=0 errno=0 null=0
+P1.0 canon=localhost type=30 len=16
+P1.1 addr=::1
+P2 name=127.0.0.1 fam=2 he=0 errno=0 null=0
+P2.0 canon=127.0.0.1 type=2 len=4
+P2.1 addr=127.0.0.1
+P3 name=::1 fam=30 he=0 errno=0 null=0
+P3.0 canon=::1 type=30 len=16
+P3.1 addr=::1
+P4 name= fam=2 he=1 errno=0 null=1
+P5 name=nonexistent.invalid fam=2 he=1 errno=0 null=1
+P6 name=localhost fam=1 he=1 errno=0 null=1
+P7 name=localhost fam=18 he=1 errno=0 null=1
+P8 name=localhost fam=0 he=1 errno=0 null=1
+P9 name=broadcasthost fam=2 he=0 errno=0 null=0
+P9.0 canon=broadcasthost type=2 len=4
+P9.1 addr=255.255.255.255
+P10 name=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa fam=2 he=1 errno=0 null=1

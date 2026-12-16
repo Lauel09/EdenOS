@@ -1,6 +1,36 @@
 # libsystem_info - rolling compat notes
 
-- C250 (199 host-pinned lines) is the latest; C143 (115 lines) came before it.
+- C254 (222 host-pinned lines) is the latest; C250 (199 lines) came before it,
+  C143 (115 lines) before that.
+- C254 probe tools/tests/C254-infoprobe.c, harness tools/tests/C254-build.sh,
+  golden tools/tests/C254-infoprobe.host.txt (two identical host runs, sha
+  1f98d990). Guest probe compiled against the ravynOS SDK headers, so the K
+  layout lines really compare our headers. SYSROOT build/sysroot-C254.
+- C254 groups, all host-pinned and all matching in the guest (PASS 222
+  notes=0, r1 warm, BULKTEST2 and BULKTEST3):
+  - I getifaddrs/freeifaddrs invariants: name/addr/sa_len/AF_LINK checks,
+    consistent flags, lo0 127.0.0.1/255.0.0.0, ::1, IFF_UP|IFF_LOOPBACK,
+    second enumeration identical, free(NULL) safe.
+  - J if_nametoindex/if_indextoname/if_nameindex: lo0 round trip, ENXIO for
+    missing/empty/16- and 17-char names, index 0 and 1000000, nameindex
+    round trip and termination, if_freenameindex.
+  - K netdb struct sizes/offsets (hostent, servent, protoent, netent,
+    addrinfo, ifaddrs, sockaddr*, sockaddr_dl, if_nameindex) and EAI_/AI_/
+    NI_/IFF_/RES_/h_errno constants.
+  - R resolver state via the public BIND9 API (libresolv): res_init sets
+    RES_INIT, res_mkquery header and question bytes (rd on/off, A/PTR),
+    encoded-name limit exact 255 succeeds, 256 and a 64-byte label fail.
+  - F freeaddrinfo edges: after a normal result the next lookup is
+    identical, NULL is a no-op, AI_CANONNAME result, and an error path
+    leaves *res untouched (rc is the only mDNS-dependent part).
+  - G gai_strerror text for every EAI class plus 0, -1, 9999.
+  - S files: well-known service/protocol lookups, by-port/number forms,
+    iterator invariants, stayopen, hostent iteration, localhost.
+  - P gethostbyname2: localhost v4/v6, numeric v4/v6, empty, .invalid,
+    AF_UNIX, AF_LINK, family 0, broadcasthost, 250-char name.
+- No host-pinned parity bug surfaced (hybrid host+our-lib run matched for
+  I/J/G/K/R; the name paths cannot run in that mix), so no code change was
+  needed: libsystem_info.dylib is the good baseline 0119b6af.
 - C250 probe tools/tests/C250-infoprobe.c, harness tools/tests/C250-build.sh,
   golden tools/tests/C250-infoprobe.host.txt (two identical host runs, sha
   5cab41f5). SYSROOT build/sysroot-C250.
