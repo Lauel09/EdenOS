@@ -298,8 +298,10 @@ xpc_connection_create_from_endpoint(xpc_endpoint_t endpoint)
 	struct xpc_connection *conn;
 	struct xpc_object *xo = (struct xpc_object *)endpoint;
 
-	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ENDPOINT ||
-	    xo->xo_u.ui == 0)
+	/* Host probe C231: a NULL endpoint traps. */
+	if (xo == NULL)
+		__builtin_trap();
+	if (xo->xo_xpc_type != _XPC_TYPE_ENDPOINT || xo->xo_u.ui == 0)
 		return (NULL);
 	conn = (struct xpc_connection *)xpc_connection_create("", NULL);
 	if (conn == NULL)
@@ -517,6 +519,9 @@ xpc_connection_send_message(xpc_connection_t xconn,
 	struct xpc_connection *conn;
 	uint64_t id;
 
+	/* Host probe C231: sending a NULL message traps. */
+	if (message == NULL)
+		__builtin_trap();
 	conn = (struct xpc_connection *)xconn;
 	conn->xc_connected = true;
 	if (conn->xc_flags & XPC_CONNECTION_INVALID_STATE) {
@@ -563,6 +568,9 @@ xpc_connection_send_message_with_reply(xpc_connection_t xconn,
 	struct xpc_pending_call *call;
 	uint64_t id;
 
+	/* Host probe C231: sending a NULL message traps. */
+	if (message == NULL)
+		__builtin_trap();
 	conn = (struct xpc_connection *)xconn;
 	conn->xc_connected = true;
 	if (conn->xc_flags & XPC_CONNECTION_INVALID_STATE) {
@@ -1049,7 +1057,11 @@ xpc_endpoint_create(xpc_connection_t connection)
 	struct xpc_connection *conn = (struct xpc_connection *)connection;
 	xpc_u val;
 
-	if (conn == NULL || conn->xc_local_port == 0)
+	/* Host probe C231: NULL or a non-connection object traps. */
+	if (conn == NULL ||
+	    ((struct xpc_object *)conn)->xo_xpc_type != _XPC_TYPE_CONNECTION)
+		__builtin_trap();
+	if (conn->xc_local_port == 0)
 		return (NULL);
 	/* Endpoint prim object holds the listener Mach port and, for
 	 * in-process peers, the listener connection itself. In-process

@@ -605,8 +605,12 @@ xpc_equal(xpc_object_t x1, xpc_object_t x2)
 
 	xo1 = x1;
 	xo2 = x2;
-	/* No pointer-identity shortcut: the host compares by value, so a NaN
-	 * is not equal to itself, even inside a container (host probe C140). */
+	/* Host probe C231: equal(NULL, NULL) traps; one NULL only returns
+	 * false. No pointer-identity shortcut: the host compares by value,
+	 * so a NaN is not equal to itself, even inside a container (host
+	 * probe C140). */
+	if (xo1 == NULL && xo2 == NULL)
+		__builtin_trap();
 	if (xo1 == NULL || xo2 == NULL)
 		return (false);
 	if (xo1->xo_xpc_type != xo2->xo_xpc_type)
@@ -678,6 +682,9 @@ xpc_copy(xpc_object_t obj)
 	struct xpc_object *xo, *xotmp;
 
 	xo = obj;
+	/* Host probe C231: copying NULL traps. */
+	if (xo == NULL)
+		__builtin_trap();
 	switch (xo->xo_xpc_type) {
 		/* Host probe C111 copy_semantics/copy_exotic: immutable
 		 * value types (and endpoints) copy by retaining the same
@@ -792,6 +799,9 @@ xpc_hash(xpc_object_t obj)
 	__block size_t hash = 0;
 
 	xo = obj;
+	/* Host probe C231: hashing NULL traps. */
+	if (xo == NULL)
+		__builtin_trap();
 	switch (xo->xo_xpc_type) {
 	case _XPC_TYPE_BOOL:
 		/* Host probe C182: BOOL hashes are the host's singleton
@@ -818,6 +828,26 @@ xpc_hash(xpc_object_t obj)
 
 	case _XPC_TYPE_ENDPOINT:
 		return ((size_t)xo->xo_u.ui);
+
+	case _XPC_TYPE_SHMEM: {
+		/* Host probe C231: two shmem objects over one region hash
+		 * equal (a copy shares the region), objects over different
+		 * regions do not. Hash the region identity, not contents;
+		 * xpc_data_hash stops at a zero byte and regions are
+		 * page-aligned, so mix the pointer bytes here instead. */
+		struct xpc_shmem_state *sh =
+		    (struct xpc_shmem_state *)(uintptr_t)xo->xo_u.ptr;
+		uintptr_t r;
+		size_t i;
+
+		if (sh == NULL)
+			return (0);
+		r = (uintptr_t)sh->region;
+		hash = 5381;
+		for (i = 0; i < sizeof(r); i++)
+			hash = hash * 33 + (uint8_t)(r >> (i * 8));
+		return (hash ^ sh->length);
+	}
 
 	case _XPC_TYPE_STRING:
 		return (xpc_data_hash(
