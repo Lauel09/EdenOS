@@ -1,7 +1,29 @@
 # libsystem_info - rolling compat notes
 
-- C263 (223 host-pinned lines) is the latest; C258 (248) came before it,
-  C254 (222) before that, C250 (199), C143 (115).
+- C267 (191 host-pinned lines) is the latest; C263 (223) came before it,
+  C258 (248), C254 (222), C250 (199), C143 (115).
+- C267 probe tools/tests/C267-infoprobe.c, harness tools/tests/C267-build.sh,
+  golden tools/tests/C267-infoprobe.host.txt (two identical host runs, sha
+  0a3f694d). SYSROOT build/sysroot-C267.
+- C267 guest: req-run warm PASS (BULKTEST3, 2026-12-17): probe 1/1 matched,
+  191 checks, no library change (libsystem_info.dylib baseline 0119b6af).
+- C267 groups: E ethers; T IPv6 extension headers (inet6_opt_* builder and
+  error returns, inet6_rth_* space/init/add/segments/getaddr/reverse, the
+  inet6_rthdr_* cmsg aliases, legacy inet6_option_*); X herror edges; B BIND
+  name API (ns_name_* pton/ntop/unpack/pack/compress/skip/rollback, dn_comp,
+  res_hnok/ownok/mailok/dnok, ns_makecanon/samename, ns_format_ttl/parse_ttl);
+  O hostent iterator invariants and servent/protoent stayopen vs default;
+  F fsent invariants; V rpcent invariants; M getnameinfo NI_NAMEREQD on
+  loopback v4/v6, AF_UNIX EAI_FAMILY, AI_CANONNAME numeric node, service
+  socktype matrix; I getifaddrs cross-entry invariants.
+- Host SDK 26 no longer exports getfsbyname, h_errlist or h_nerr, so those
+  cannot be host-pinned and are not in the probe.
+- C267 notes: setservent stayopen does not change the iterator position
+  after a getservbyname scan; inet6_rthdr_getaddr is 1-based (index 0 is
+  NULL); inet6_opt_append with a NULL databufp crashes on macOS, so that
+  edge is not pinned.
+- C263 (223 host-pinned lines) was the latest before C267; C258 (248) came
+  before it, C254 (222) before that, C250 (199), C143 (115).
 - C263 probe tools/tests/C263-infoprobe.c, harness tools/tests/C263-build.sh,
   golden tools/tests/C263-infoprobe.host.txt (two identical host runs, sha
   aeedf580). SYSROOT build/sysroot-C263.
