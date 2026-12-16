@@ -13,6 +13,7 @@
  */
 #include <sys/param.h>
 #include <sys/socket.h>
+#include <sys/ioctl.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
 #include <sys/mbuf.h>
@@ -38,6 +39,7 @@
 #include <netinet/tcp_var.h>
 #include <netinet/udp.h>
 #include <netinet/udp_var.h>
+#include <netinet6/in6_var.h>
 
 #include <arpa/inet.h>
 #include <err.h>
@@ -1168,6 +1170,10 @@ mcast_dump(void)
 	return 0;
 }
 
+/* Interface names in intpr() order, for the -i -s per-interface sections. */
+static char intpr_ifnames[256][IFNAMSIZ];
+static int intpr_ifcount;
+
 static int
 intpr(void)
 {
@@ -1187,6 +1193,7 @@ intpr(void)
 
 	if (ifname != NULL)
 		ifindex = if_nametoindex(ifname);
+	intpr_ifcount = 0;
 
 	mib[0] = CTL_NET;
 	mib[1] = PF_ROUTE;
@@ -1228,6 +1235,18 @@ intpr(void)
 			memcpy(name, sdl->sdl_data,
 			    MIN(sizeof(name) - 1, sdl->sdl_nlen));
 			name[MIN(sizeof(name) - 1, sdl->sdl_nlen)] = '\0';
+			if (intpr_ifcount < 256) {
+				int dup = 0, i2;
+
+				for (i2 = 0; i2 < intpr_ifcount; i2++)
+					if (strcmp(intpr_ifnames[i2], name) == 0)
+						dup = 1;
+				if (!dup) {
+					strlcpy(intpr_ifnames[intpr_ifcount],
+					    name, IFNAMSIZ);
+					intpr_ifcount++;
+				}
+			}
 			cp = name + strlen(name);
 			if ((if2m->ifm_flags & IFF_UP) == 0)
 				*cp++ = '*';
@@ -1505,6 +1524,342 @@ static char *
 pluralies(uintmax_t n)
 {
 	return n > 1 ? "ies" : "y";
+}
+
+/*
+ * Per-interface protocol statistics for -i -s / -I <if> -s, following
+ * Apple's tcp_ifstats/udp_ifstats (inet.c), ip6_ifstats/icmp6_ifstats
+ * (inet6.c) and print_if_link_heuristics_stats (misc.c) in
+ * network_cmds.  The IFDATA_SUPPLEMENTAL struct is private (XNU
+ * if_mib.h/if_var.h); its layout here is pinned by a host probe of the
+ * 712-byte sysctl result (packet_stats TCP counters at offset 288,
+ * badformatipsec and faithprefix fields between the printed ones).
+ * The link-heuristics tag (6) and field order are from misc.c; the
+ * guest kernel does not implement tag 6, so no section appears there.
+ */
+#ifndef PF_LINK
+#define PF_LINK		18
+#endif
+#define B98_IFMIB_IFDATA	2
+#define B98_IFDATA_SUPPLEMENTAL	5
+#define B98_IFDATA_LINKHEURISTICS	6
+
+struct b98_packet_stats {
+	uint64_t tcp_badformat;
+	uint64_t tcp_unspecv6;
+	uint64_t tcp_synfin;
+	uint64_t tcp_badformatipsec;
+	uint64_t tcp_noconnnolist;
+	uint64_t tcp_noconnlist;
+	uint64_t tcp_listbadsyn;
+	uint64_t tcp_icmp6unreach;
+	uint64_t tcp_deprecate6;
+	uint64_t tcp_rstinsynrcv;
+	uint64_t tcp_ooopacket;
+	uint64_t tcp_dospacket;
+	uint64_t tcp_cleanup;
+	uint64_t tcp_synwindow;
+	uint64_t tcp_reserved[6];
+	uint64_t udp_port_unreach;
+	uint64_t udp_faithprefix;
+	uint64_t udp_port0;
+	uint64_t udp_badlength;
+	uint64_t udp_badchksum;
+	uint64_t udp_badmcast;
+	uint64_t udp_cleanup;
+	uint64_t udp_badipsec;
+	uint64_t udp_reserved[4];
+};
+
+struct b98_supp {
+	uint64_t traffic_class[20];
+	uint64_t data_extended[16];
+	struct b98_packet_stats packet_stats;
+	uint64_t rest[21];
+};
+_Static_assert(sizeof(struct b98_supp) == 712, "supplemental size");
+_Static_assert(offsetof(struct b98_supp, packet_stats) == 288,
+    "packet_stats offset");
+
+static int
+get_supplemental(const char *ifname, struct b98_supp *supp)
+{
+	int mib[6];
+	size_t len = sizeof(*supp);
+	unsigned int idx = if_nametoindex(ifname);
+
+	memset(supp, 0, sizeof(*supp));
+	if (idx == 0)
+		return -1;
+	mib[0] = CTL_NET;
+	mib[1] = PF_LINK;
+	mib[2] = 0;	/* NETLINK_GENERIC */
+	mib[3] = B98_IFMIB_IFDATA;
+	mib[4] = (int)idx;
+	mib[5] = B98_IFDATA_SUPPLEMENTAL;
+	if (sysctl(mib, 6, supp, &len, NULL, 0) < 0)
+		return -1;
+	return 0;
+}
+
+static int
+tcp_ifstats(const char *ifname)
+{
+	struct b98_supp supp;
+
+	printf("tcp on %s\n", ifname);
+	if (get_supplemental(ifname, &supp) < 0) {
+		warn("sysctl IFDATA_SUPPLEMENTAL");
+		return -1;
+	}
+#define PIF(f, m) if (supp.packet_stats.f || sflag <= 1) \
+	printf(m, (unsigned long long)supp.packet_stats.f, \
+	    plural(supp.packet_stats.f))
+	PIF(tcp_badformat, "\t%llu incoming packet%s with bad TCP header format\n");
+	PIF(tcp_unspecv6, "\t%llu incoming packet%s with unspecified IPv6 address\n");
+	PIF(tcp_synfin, "\t%llu incoming packet%s with SYN and FIN flags\n");
+	PIF(tcp_noconnnolist, "\t%llu incoming packet%s to closed port\n");
+	PIF(tcp_noconnlist, "\t%llu incoming packet%s for a closed socket\n");
+	PIF(tcp_listbadsyn, "\t%llu incoming packet%s with SYN with ACK or RST flags\n");
+	PIF(tcp_icmp6unreach, "\t%llu incoming packet%s to an IPv6 anycast address\n");
+	PIF(tcp_deprecate6, "\t%llu incoming packet%s to an IPv6 deprecated address\n");
+	PIF(tcp_rstinsynrcv, "\t%llu incoming RST packet%s in SYN_RECEIVED state\n");
+	PIF(tcp_ooopacket, "\t%llu incoming packet%s with bad ACK in connecting states\n");
+	PIF(tcp_dospacket, "\t%llu incoming packet%s with bad sequence number in SYN_RECEIVED state\n");
+	PIF(tcp_cleanup, "\t%llu incoming packet%s received after close\n");
+#undef PIF
+	return 0;
+}
+
+static int
+udp_ifstats(const char *ifname)
+{
+	struct b98_supp supp;
+
+	printf("udp on %s\n", ifname);
+	if (get_supplemental(ifname, &supp) < 0) {
+		warn("sysctl IFDATA_SUPPLEMENTAL");
+		return -1;
+	}
+#define PIF(f, m) if (supp.packet_stats.f || sflag <= 1) \
+	printf(m, (unsigned long long)supp.packet_stats.f, \
+	    plural(supp.packet_stats.f))
+	PIF(udp_port_unreach, "\t%llu incoming packet%s for a closed port\n");
+	PIF(udp_port0, "\t%llu incoming packet%s destination port 0\n");
+	PIF(udp_badlength, "\t%llu incoming packet%s with a bad length\n");
+	PIF(udp_badchksum, "\t%llu incoming packet%s with a bad checksum\n");
+	PIF(udp_badmcast, "\t%llu incoming multicast packet%s for a closed port\n");
+	PIF(udp_cleanup, "\t%llu incoming packet%s for closed socket\n");
+	PIF(udp_badipsec, "\t%llu incoming packet%s not allowed by NECP\n");
+#undef PIF
+	return 0;
+}
+
+static int
+ip6_ifstats(const char *ifname)
+{
+	struct in6_ifreq ifr;
+	int s;
+
+	s = socket(AF_INET6, SOCK_DGRAM, 0);
+	if (s < 0) {
+		perror("Warning: socket(AF_INET6)");
+		return -1;
+	}
+	memset(&ifr, 0, sizeof(ifr));
+	strlcpy(ifr.ifr_name, ifname, sizeof(ifr.ifr_name));
+	printf("ip6 on %s:\n", ifr.ifr_name);
+	if (ioctl(s, SIOCGIFSTAT_IN6, &ifr) < 0) {
+		close(s);
+		return -1;
+	}
+	close(s);
+#define P6(f, m) if (ifr.ifr_ifru.ifru_stat.f || sflag <= 1) \
+	printf(m, (unsigned long long)ifr.ifr_ifru.ifru_stat.f, \
+	    plural(ifr.ifr_ifru.ifru_stat.f))
+	P6(ifs6_in_receive, "\t%llu total input datagram%s\n");
+	P6(ifs6_in_hdrerr, "\t%llu datagram%s with invalid header received\n");
+	P6(ifs6_in_toobig, "\t%llu datagram%s exceeded MTU received\n");
+	P6(ifs6_in_noroute, "\t%llu datagram%s with no route received\n");
+	P6(ifs6_in_addrerr, "\t%llu datagram%s with invalid dst received\n");
+	P6(ifs6_in_protounknown, "\t%llu datagram%s with unknown proto received\n");
+	P6(ifs6_in_truncated, "\t%llu truncated datagram%s received\n");
+	P6(ifs6_in_discard, "\t%llu input datagram%s discarded\n");
+	P6(ifs6_in_deliver, "\t%llu datagram%s delivered to an upper layer protocol\n");
+	P6(ifs6_out_forward, "\t%llu datagram%s forwarded to this interface\n");
+	P6(ifs6_out_request, "\t%llu datagram%s sent from an upper layer protocol\n");
+	P6(ifs6_out_discard, "\t%llu total discarded output datagram%s\n");
+	P6(ifs6_out_fragok, "\t%llu output datagram%s fragmented\n");
+	P6(ifs6_out_fragfail, "\t%llu output datagram%s failed on fragment\n");
+	P6(ifs6_out_fragcreat, "\t%llu output datagram%s succeeded on fragment\n");
+	P6(ifs6_reass_reqd, "\t%llu incoming datagram%s fragmented\n");
+	P6(ifs6_reass_ok, "\t%llu datagram%s reassembled\n");
+	P6(ifs6_atmfrag_rcvd, "\t%llu atomic fragments%s received\n");
+	P6(ifs6_reass_fail, "\t%llu datagram%s failed on reassembling\n");
+	P6(ifs6_in_mcast, "\t%llu multicast datagram%s received\n");
+	P6(ifs6_out_mcast, "\t%llu multicast datagram%s sent\n");
+	P6(ifs6_cantfoward_icmp6, "\t%llu ICMPv6 packet%s received for unreachable destination\n");
+	P6(ifs6_addr_expiry_cnt, "\t%llu address expiry event%s reported\n");
+	P6(ifs6_pfx_expiry_cnt, "\t%llu prefix expiry event%s reported\n");
+	P6(ifs6_defrtr_expiry_cnt, "\t%llu default router expiry event%s reported\n");
+#undef P6
+	return 0;
+}
+
+static int
+icmp6_ifstats(const char *ifname)
+{
+	struct in6_ifreq ifr;
+	int s;
+
+	s = socket(AF_INET6, SOCK_DGRAM, 0);
+	if (s < 0) {
+		perror("Warning: socket(AF_INET6)");
+		return -1;
+	}
+	memset(&ifr, 0, sizeof(ifr));
+	strlcpy(ifr.ifr_name, ifname, sizeof(ifr.ifr_name));
+	printf("icmp6 on %s:\n", ifr.ifr_name);
+	if (ioctl(s, SIOCGIFSTAT_ICMP6, &ifr) < 0) {
+		close(s);
+		return -1;
+	}
+	close(s);
+#define PIC(f, m) if (ifr.ifr_ifru.ifru_icmp6stat.f || sflag <= 1) \
+	printf(m, (unsigned long long)ifr.ifr_ifru.ifru_icmp6stat.f, \
+	    plural(ifr.ifr_ifru.ifru_icmp6stat.f))
+	PIC(ifs6_in_msg, "\t%llu total input message%s\n");
+	PIC(ifs6_in_error, "\t%llu total input error message%s\n");
+	PIC(ifs6_in_dstunreach, "\t%llu input destination unreachable error%s\n");
+	PIC(ifs6_in_adminprohib, "\t%llu input administratively prohibited error%s\n");
+	PIC(ifs6_in_timeexceed, "\t%llu input time exceeded error%s\n");
+	PIC(ifs6_in_paramprob, "\t%llu input parameter problem error%s\n");
+	PIC(ifs6_in_pkttoobig, "\t%llu input packet too big error%s\n");
+	PIC(ifs6_in_echo, "\t%llu input echo request%s\n");
+	PIC(ifs6_in_echoreply, "\t%llu input echo reply%s\n");
+	PIC(ifs6_in_routersolicit, "\t%llu input router solicitation%s\n");
+	PIC(ifs6_in_routeradvert, "\t%llu input router advertisement%s\n");
+	PIC(ifs6_in_neighborsolicit, "\t%llu input neighbor solicitation%s\n");
+	PIC(ifs6_in_neighboradvert, "\t%llu input neighbor advertisement%s\n");
+	PIC(ifs6_in_redirect, "\t%llu input redirect%s\n");
+	PIC(ifs6_in_mldquery, "\t%llu input MLD query%s\n");
+	PIC(ifs6_in_mldreport, "\t%llu input MLD report%s\n");
+	PIC(ifs6_in_mlddone, "\t%llu input MLD done%s\n");
+	PIC(ifs6_out_msg, "\t%llu total output message%s\n");
+	PIC(ifs6_out_error, "\t%llu total output error message%s\n");
+	PIC(ifs6_out_dstunreach, "\t%llu output destination unreachable error%s\n");
+	PIC(ifs6_out_adminprohib, "\t%llu output administratively prohibited error%s\n");
+	PIC(ifs6_out_timeexceed, "\t%llu output time exceeded error%s\n");
+	PIC(ifs6_out_paramprob, "\t%llu output parameter problem error%s\n");
+	PIC(ifs6_out_pkttoobig, "\t%llu output packet too big error%s\n");
+	PIC(ifs6_out_echo, "\t%llu output echo request%s\n");
+	PIC(ifs6_out_echoreply, "\t%llu output echo reply%s\n");
+	PIC(ifs6_out_routersolicit, "\t%llu output router solicitation%s\n");
+	PIC(ifs6_out_routeradvert, "\t%llu output router advertisement%s\n");
+	PIC(ifs6_out_neighborsolicit, "\t%llu output neighbor solicitation%s\n");
+	PIC(ifs6_out_neighboradvert, "\t%llu output neighbor advertisement%s\n");
+	PIC(ifs6_out_redirect, "\t%llu output redirect%s\n");
+	PIC(ifs6_out_mldquery, "\t%llu output MLD query%s\n");
+	PIC(ifs6_out_mldreport, "\t%llu output MLD report%s\n");
+	PIC(ifs6_out_mlddone, "\t%llu output MLD done%s\n");
+#undef PIC
+	return 0;
+}
+
+struct b98_linkheur {
+	uint64_t heur_cnt, heur_time;
+	uint64_t cong_cnt, cong_time;
+	uint64_t good_cnt, good_time;
+	uint64_t poor_cnt, poor_time;
+	uint64_t minv_cnt, minv_time;
+	uint64_t bad_cnt, bad_time;
+	uint64_t tcp_stealth, tcp_noackpri, tcp_comprxmt, tcp_synrxmt;
+	uint64_t tcp_rxmtfloor, udp_stealth;
+};
+
+static int
+linkheur_ifstats(const char *ifname)
+{
+	struct b98_linkheur lh;
+	int mib[6];
+	size_t len = sizeof(lh);
+	unsigned int idx = if_nametoindex(ifname);
+
+	if (idx == 0)
+		return 0;
+	mib[0] = CTL_NET;
+	mib[1] = PF_LINK;
+	mib[2] = 0;
+	mib[3] = B98_IFMIB_IFDATA;
+	mib[4] = (int)idx;
+	mib[5] = B98_IFDATA_LINKHEURISTICS;
+	memset(&lh, 0, sizeof(lh));
+	if (sysctl(mib, 6, &lh, &len, NULL, 0) < 0)
+		return 0;
+	if (lh.heur_cnt == 0 && lh.cong_cnt == 0 && lh.good_cnt == 0 &&
+	    lh.poor_cnt == 0 && lh.bad_cnt == 0)
+		return 0;
+	printf("link heuristics on %s\n", ifname);
+	printf("\tenabled: false\n");
+#define PLH(f, m) if (lh.f || sflag <= 1) \
+	printf(m, (unsigned long long)lh.f, plural(lh.f))
+#define PLHT(f, m) if (lh.f || sflag <= 1) \
+	printf(m, (unsigned long long)(lh.f / 1000), \
+	    (unsigned long long)(lh.f % 1000), plural(lh.f))
+	PLH(heur_cnt, "\t%llu time%s link heuristics enabled\n");
+	PLHT(heur_time, "\t%llu.%03llu seconds link heuristics enabled\n");
+	PLH(cong_cnt, "\t%llu time%s link congested enabled\n");
+	PLHT(cong_time, "\t%llu.%03llu seconds link congested\n");
+	PLH(good_cnt, "\t%llu time%s good link quality enabled\n");
+	PLHT(good_time, "\t%llu.%03llu seconds of good link quality\n");
+	PLH(poor_cnt, "\t%llu time%s poor link quality enabled\n");
+	PLHT(poor_time, "\t%llu.%03llu seconds of poor link quality\n");
+	PLH(minv_cnt, "\t%llu time%s minimally viable link quality enabled\n");
+	PLHT(minv_time, "\t%llu.%03llu seconds of minimally viable link quality\n");
+	PLH(bad_cnt, "\t%llu time%s bad link quality enabled\n");
+	PLHT(bad_time, "\t%llu.%03llu seconds of bad link quality\n");
+	PLH(tcp_stealth, "\t%llu stealth TCP packet%s to closed port\n");
+	PLH(tcp_noackpri, "\t%llu TCP packet%s ACK/SYN no prioritized\n");
+	PLH(tcp_comprxmt, "\t%llu TCP data retransmission%s compressed\n");
+	PLH(tcp_synrxmt, "\t%llu TCP SYN retransmission%s standard backoff\n");
+	PLH(tcp_rxmtfloor, "\t%llu TCP retransmission%s delayed to floor\n");
+	PLH(udp_stealth, "\t%llu stealth UDP packet%s to closed port\n");
+#undef PLH
+#undef PLHT
+	return 0;
+}
+
+/*
+ * -i -s / -I <if> -s: interface table followed by the per-interface
+ * protocol sections grouped by protocol, as the host binary prints
+ * them.  -f inet keeps tcp/udp, -f inet6 keeps ip6/icmp6, and the
+ * link-heuristics sections appear only with no -f.
+ */
+static int
+intpr_s(void)
+{
+	int r = intpr();
+	int i;
+
+	if (r < 0)
+		return r;
+	if (af == AF_UNSPEC || af == AF_INET) {
+		for (i = 0; i < intpr_ifcount; i++)
+			tcp_ifstats(intpr_ifnames[i]);
+		for (i = 0; i < intpr_ifcount; i++)
+			udp_ifstats(intpr_ifnames[i]);
+	}
+	if (af == AF_UNSPEC || af == AF_INET6) {
+		for (i = 0; i < intpr_ifcount; i++)
+			ip6_ifstats(intpr_ifnames[i]);
+		for (i = 0; i < intpr_ifcount; i++)
+			icmp6_ifstats(intpr_ifnames[i]);
+	}
+	if (af == AF_UNSPEC) {
+		for (i = 0; i < intpr_ifcount; i++)
+			linkheur_ifstats(intpr_ifnames[i]);
+	}
+	return 0;
 }
 
 static int
@@ -2914,6 +3269,8 @@ main(int argc, char *argv[])
 	}
 	if (gflag)
 		return mcast_dump() < 0 ? 1 : 0;
+	if (sflag && iflag && proto_name == NULL)
+		return intpr_s() < 0 ? 1 : 0;
 	if (sflag)
 		return stats_display();
 	if (iflag)

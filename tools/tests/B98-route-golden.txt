@@ -1,0 +1,101 @@
+## route -n get 127.0.0.1
+   route to: 127.0.0.1
+destination: 127.0.0.1
+  interface: lo0
+      flags: <FLAGS>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+   99999     99999         9         9         9         9     99999         9 
+## rc=0
+## route -n get -host 127.0.0.1
+   route to: 127.0.0.1
+destination: 127.0.0.1
+  interface: lo0
+      flags: <FLAGS>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+   99999     99999         9         9         9         9     99999         9 
+## rc=0
+## route -n get -inet6 ::1
+   route to: ::1
+destination: ::1
+  interface: lo0
+      flags: <FLAGS>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+       9         9         9         9         9         9     99999         9 
+## rc=0
+## route -n get -mtu 1500 127.0.0.1
+   route to: 127.0.0.1
+destination: 127.0.0.1
+  interface: lo0
+      flags: <FLAGS>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+   99999     99999         9         9         9         9     99999         9 
+## rc=0
+## route -n get -prefixlen 8 127.0.0.1
+prefixlen not supported in this af
+## rc=1
+## route -n get
+route: writing to routing socket: Invalid argument
+## rc=0
+## route -d get 127.0.0.1
+
+## rc=0
+## route -n -q get 127.0.0.1
+   route to: 127.0.0.1
+destination: 127.0.0.1
+  interface: lo0
+      flags: <FLAGS>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+   99999     99999         9         9         9         9     99999         9 
+## rc=0
+## route -t get 127.0.0.1
+route: read from routing socket: Bad file descriptor
+## rc=0
+## route -n -v get 127.0.0.1
+u: inet 127.0.0.1; u: link ; RTM_GET: Report Metrics: len 128, pid: 0, seq 1, errno 0, flags:<FLAGS>
+locks:  inits: 
+sockaddrs: <DST,IFP>
+ 127.0.0.1 index: 0 
+   route to: 127.0.0.1
+destination: 127.0.0.1
+  interface: lo0
+      flags: <FLAGS>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+   99999     99999         9         9         9         9     99999         9 
+
+locks:  inits: 
+sockaddrs: <DST,GATEWAY,IFP,IFA>
+ 127.0.0.1 127.0.0.1 index: 1 lo0 127.0.0.1
+## rc=0
+## route -n get bogusaddrxyz
+route: bad address: bogusaddrxyz
+## rc=68
+## route -n get -inet6 bogus::1
+bogus::1: nodename nor servname provided, or not known
+## rc=1
+## route -n monitor foo
+route: unsuported parameter "oo"
+## rc=64
+## route -n monitor -bogus
+route: unsuported parameter "-bogus"
+## rc=64
+## route mutations (canonical)
+## MUT delmissing NOTINTABLE rc=0
+## MUT add1 OK rc=0
+## GETADD present
+## MUT adddup EXISTS rc=0
+## MUT change1 OK rc=0
+## GETCHG mtu1400
+## MUT del1 OK rc=0
+## MUT delmissing2 NOTINTABLE rc=0
+## MUT addnet OK rc=0
+## MUT delnet OK rc=0
+## MUT addiface OK rc=0
+## GETIFACE present-nogw
+## MUT deliface OK rc=0
+## MUT adddebug OK rc=0
+## GETDBG absent
+## MUT flushd OK rc=0
+## MUT flushdinet OK rc=0
+## MUT flushdinet6 OK rc=0
+## MUT flushbogus BADKW rc=64
+## MUT chgmissing KNOWN rc=0
