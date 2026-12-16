@@ -1,4 +1,48 @@
-# libsystem_kernel - rolling compat notes (latest: C251 breadth 22, CANON Phase 1)
+# libsystem_kernel - rolling compat notes (latest: C257 breadth 23, CANON Phase 1)
+
+- Probe tools/tests/C257-probe.c: C251's set unchanged plus 6 c257
+  groups (host golden two identical runs sha256 f94ac052,
+  --check-host C257-CHECK PASS n=2369).
+  - c257.exc: task/thread exception port default/set/get/swap/clear,
+    invalid behavior, EXC_BAD_ACCESS delivery (msg id 2401, exception,
+    code count, thread+task port descriptors) and reply through the
+    MOVE_SEND reply right.
+  - c257.special: task kernel/host/bootstrap/access/debug port gets,
+    bad flavor, host-port set, bootstrap clear/restore, access/debug
+    set, thread kernel port get/set, thread bad flavor.
+  - c257.tstate: suspended helper thread ARM_THREAD_STATE64 get, x0
+    set/get roundtrip, restore, count 0/short, bad flavor,
+    NEON/EXCEPTION/DEBUG state gets.
+  - c257.portattr: receive status get, qlimit set, limits get/set,
+    dnrequests size, context get/set, mscount, send rights,
+    mach_port_peek (needs a trailer buffer: NULL/count 0 is
+    KERN_INVALID_VALUE), allocate_qos plain/prealloc, allocate_full,
+    bad flavor.
+  - c257.timer: ITIMER_REAL arm/get/expiry, VIRTUAL/PROF arm, bad
+    which, getitimer NULL, nanosleep bad nsec/negative.
+  - c257.vfs: O_DIRECTORY on a file, O_NOFOLLOW/O_SYMLINK, chdir and
+    fchdir on file/dir, stat NULL, lstat trailing slash, mkdir EEXIST,
+    rmdir file, unlink dir, readlinkat file, readlink loop, futimens
+    NOW/OMIT and bad nsec, fsync pipe, FIONREAD pipe/bad fd, revoke
+    file/missing, truncate dir, access bad mode, fstatfs, open missing
+    dir.
+- Host-pinned edges: task_get_special_port(TASK_KERNEL_PORT) and
+  thread_get_special_port(THREAD_KERNEL_PORT) return KERN_DENIED(53)
+  on the host; setting the host/access/kernel ports is
+  KERN_NO_ACCESS(8), the debug control port set is allowed;
+  mach_port_set_attributes RECEIVE_STATUS qlimit is
+  KERN_INVALID_ARGUMENT(4) for a receive right.
+- Guest r1 (00:37, 00:41) FAIL 0/1: probe SIGSEGV at
+  task_get_special_port(TASK_KERNEL_PORT, NULL) (guest port get
+  succeeds where host is denied, MIG wrote through NULL). The kernel
+  policy handovers (kernel port readable, access/debug ports null in
+  the guest) are classified known_outoflane. Probe fixed (dropped the
+  NULL call, real struct statfs) and refiled.
+- Guest r2 00:51/00:52 PASS n=2369 diffs=71/72 all known_outoflane
+  (fleet/test-results/C257.md): only the c257.special kernel-policy
+  handovers above differ; c257.exc/tstate/portattr/timer/vfs match the
+  host.
+- Probe-only: no libsystem_kernel source change in this survey.
 
 - Probe tools/tests/C251-probe.c: C246's set unchanged plus 6 c251
   groups (host golden two identical runs sha256 c1da6e43,
