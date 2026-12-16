@@ -240,6 +240,14 @@ SecGroupTransformRef SecTransformConnectTransforms(SecTransformRef sourceTransfo
     Xf *src = (Xf *)sourceTransformRef;
     Xf *dst = (Xf *)destinationTransformRef;
     grp_add(g, src);
+    /* Host: a source attribute the source transform does not have makes
+     * the connect a no-op that still returns the group (B102 golden:
+     * find-last is the source, the destination is never added). */
+    bool srcAttrOk = !sourceAttribute || CFEqual(sourceAttribute, kSecTransformOutputAttributeName) ||
+        (src->values && CFDictionaryContainsKey(src->values, sourceAttribute)) ||
+        (src->validators && CFDictionaryContainsKey(src->validators, sourceAttribute)) ||
+        (src->attrActions && CFDictionaryContainsKey(src->attrActions, sourceAttribute));
+    if (!srcAttrOk) return (SecGroupTransformRef)g;
     grp_add(g, dst);
     if (dst->source) CFRelease(dst->source);
     dst->source = (Xf *)CFRetain(src);
@@ -581,7 +589,7 @@ CFErrorRef SecTransformDisconnectTransforms(SecTransformRef sourceTransformRef, 
     }
     Xf *src = (Xf *)sourceTransformRef;
     Xf *dst = (Xf *)destinationTransformRef;
-    if (dst->source != src) return xf_error(kSecTransformErrorInvalidConnection, NULL);
+    if (dst->source != src) return xf_error(kSecTransformErrorInvalidOperation, NULL);
     for (CFIndex i = 0; i < CFArrayGetCount(src->destinations); i++) {
         if (CFArrayGetValueAtIndex(src->destinations, i) == (CFTypeRef)dst) {
             CFArrayRemoveValueAtIndex(src->destinations, i);

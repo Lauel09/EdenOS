@@ -743,6 +743,12 @@ CFDictionaryRef SecCertificateCopyValues(SecCertificateRef cert, CFArrayRef keys
         if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -67690, NULL);
         return NULL;
     }
+    if (keys && CFGetTypeID(keys) == CFArrayGetTypeID()) {
+        for (CFIndex ki = 0; ki < CFArrayGetCount(keys); ki++) {
+            CFTypeRef kv = CFArrayGetValueAtIndex(keys, ki);
+            if (!kv || CFGetTypeID(kv) != CFStringGetTypeID()) return NULL;
+        }
+    }
     CFMutableDictionaryRef result = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (!result) return NULL;
     const uint8_t *der = CFDataGetBytePtr(cert->der);

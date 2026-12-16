@@ -2109,7 +2109,15 @@ SecKeyRef SecKeyGenerateSymmetric(CFDictionaryRef parameters, CFErrorRef *error)
         if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
         return NULL;
     }
-    bool isAES = !CFDictionaryGetValue(parameters, kSecAttrKeyType) || param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyTypeAES);
+    /* Host defaults an unknown key-type string to AES (B102 golden:
+     * bogus type with 128 bits yields an AES-128 key); known asymmetric
+     * key types are still rejected. */
+    bool isKnownAsym = param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyTypeRSA) ||
+        param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyTypeECSECPrimeRandom) ||
+        param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyTypeEC) ||
+        param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyTypeECDSA) ||
+        param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyTypeDSA);
+    bool isAES = !isKnownAsym && !param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyTypeDES) && !param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyType3DES);
     bool isDES = param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyTypeDES) || param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyType3DES);
     if (!isAES && !isDES) {
         if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -67737, NULL);
@@ -2137,6 +2145,16 @@ SecKeyRef SecKeyCreateFromData(CFDictionaryRef parameters, CFDataRef keyData, CF
         param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyTypeDES) ||
         param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyType3DES);
     if (!isSym) {
+        /* Host accepts an RSA public key in SPKI form here (B102 golden:
+         * round-trips, block size = modulus size); EC public data in the
+         * same external form is rejected, as are other inputs. */
+        bool wantPub = !CFDictionaryGetValue(parameters, kSecAttrKeyClass) ||
+            param_cfstring_eq(parameters, kSecAttrKeyClass, kSecAttrKeyClassPublic);
+        if (wantPub && param_cfstring_eq(parameters, kSecAttrKeyType, kSecAttrKeyTypeRSA)) {
+            SecKeyRef kk = parse_spki_rsa_public(CFDataGetBytePtr(keyData), CFDataGetLength(keyData));
+            if (!kk) kk = parse_rsa_public_der(CFDataGetBytePtr(keyData), CFDataGetLength(keyData));
+            if (kk) return kk;
+        }
         if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -2147415792, NULL);
         return NULL;
     }

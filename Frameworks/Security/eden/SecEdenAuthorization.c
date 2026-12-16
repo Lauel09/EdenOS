@@ -191,6 +191,7 @@ OSStatus AuthorizationCopyInfo(AuthorizationRef authorization, AuthorizationStri
     return *info ? 0 : -60004;
 }
 OSStatus AuthorizationMakeExternalForm(AuthorizationRef authorization, AuthorizationExternalForm *extForm) {
+    if (!authorization && !extForm) return -60004;
     if (!auth_valid(authorization)) return -60002;
     if (!extForm) return -60004;
     pthread_mutex_lock(&g_lock);
@@ -212,7 +213,7 @@ OSStatus AuthorizationCreateFromExternalForm(const AuthorizationExternalForm *ex
     if (!extForm) return -60004;
     if (!authorization) return -60004;
     *authorization = NULL;
-    if (memcmp(extForm->bytes, "EDENAU01", 8) != 0) return -60010;
+    if (memcmp(extForm->bytes, "EDENAU01", 8) != 0) return -60005;
     uint64_t id = 0;
     for (int i = 0; i < 8; i++) id |= (uint64_t)(uint8_t)extForm->bytes[8 + i] << (8 * i);
     AuthorizationItemSet *snap = NULL;
@@ -282,13 +283,14 @@ static bool rights_save(CFDictionaryRef db) {
 }
 
 OSStatus AuthorizationRightGet(const char *rightName, CFDictionaryRef *rightDefinition) {
-    if (!rightName || !rightDefinition) return -60004;
+    if (!rightName) return -60004;
     CFMutableDictionaryRef db = rights_load();
     if (!db) return -60005;
     CFStringRef key = CFStringCreateWithCString(kCFAllocatorDefault, rightName, kCFStringEncodingUTF8);
     CFTypeRef v = key ? CFDictionaryGetValue(db, key) : NULL;
     OSStatus st = -60005;
-    if (v) {
+    if (v && !rightDefinition) st = 0;
+    else if (v) {
         if (CFGetTypeID(v) == CFDictionaryGetTypeID()) {
             *rightDefinition = (CFDictionaryRef)CFRetain(v);
             st = 0;

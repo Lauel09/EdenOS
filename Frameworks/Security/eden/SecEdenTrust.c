@@ -298,6 +298,10 @@ static SecPolicyRef policy_new(int kind, bool server, CFStringRef hostname) {
     CFStringRef oidS = kind == 0 ? CFSTR("1.2.840.113635.100.1.2") :
                        kind == 2 ? CFSTR("1.2.840.113635.100.1.21") :
                        kind == 3 ? CFSTR("1.2.840.113635.100.1.19") :
+                       kind == 4 ? CFSTR("1.2.840.113635.100.1.8") :
+                       kind == 5 ? CFSTR("1.2.840.113635.100.1.9") :
+                       kind == 6 ? CFSTR("1.2.840.113635.100.1.16") :
+                       kind == 7 ? CFSTR("1.2.840.113635.100.1.20") :
                        server ? CFSTR("1.2.840.113635.100.1.3.1") : CFSTR("1.2.840.113635.100.1.3.2");
     p->oidStr = xstrdup_cf(oidS);
     if (p->oidStr) {
@@ -376,24 +380,55 @@ SecPolicyRef SecPolicyCreateWithOID(CFTypeRef policyOID) {
     if (p) p->client = !server && kind == 1;
     return p;
 }
+/* OIDs accepted by SecPolicyCreateWithProperties on the host
+ * (tools/tests/B102-probe.host.txt): basic, SSL (+server/client suffixes),
+ * revocation, MacAppStoreReceipt, SMIME, EAP, code signing, timestamping.
+ * Passbook signing (.22) is rejected by the host. */
+static int policy_kind_for_properties(CFTypeRef oid, bool *serverOut) {
+    static const struct { const char *oid; int kind; bool server; } oids[] = {
+        {"1.2.840.113635.100.1.2", 0, true},
+        {"1.2.840.113635.100.1.3", 1, true},
+        {"1.2.840.113635.100.1.3.1", 1, true},
+        {"1.2.840.113635.100.1.3.2", 1, false},
+        {"1.2.840.113635.100.1.21", 2, true},
+        {"1.2.840.113635.100.1.19", 3, true},
+        {"1.2.840.113635.100.1.8", 4, true},
+        {"1.2.840.113635.100.1.9", 5, true},
+        {"1.2.840.113635.100.1.16", 6, true},
+        {"1.2.840.113635.100.1.20", 7, true},
+    };
+    if (serverOut) *serverOut = true;
+    if (!oid || CFGetTypeID(oid) != CFStringGetTypeID()) return -1;
+    char buf[128];
+    if (!CFStringGetCString((CFStringRef)oid, buf, sizeof buf, kCFStringEncodingUTF8)) return -1;
+    for (size_t i = 0; i < sizeof oids / sizeof oids[0]; i++) {
+        if (strcmp(buf, oids[i].oid) == 0) {
+            if (serverOut) *serverOut = oids[i].server;
+            return oids[i].kind;
+        }
+    }
+    return -1;
+}
 SecPolicyRef SecPolicyCreateWithProperties(CFTypeRef policyIdentifier, CFDictionaryRef properties) {
     bool server = true;
-    int kind = policy_kind_for_oid(policyIdentifier, &server);
+    int kind = policy_kind_for_properties(policyIdentifier, &server);
     if (kind < 0) return NULL;
     CFStringRef name = NULL;
     bool client = false;
     uint32_t flags = 0;
     if (properties && CFGetTypeID(properties) == CFDictionaryGetTypeID()) {
         CFTypeRef nv = CFDictionaryGetValue(properties, CFSTR("SecPolicyName"));
+        if (kind == 1 && nv && CFGetTypeID(nv) != CFStringGetTypeID()) return NULL;
         if (nv && CFGetTypeID(nv) == CFStringGetTypeID()) name = (CFStringRef)nv;
         CFTypeRef cv = CFDictionaryGetValue(properties, CFSTR("SecPolicyClient"));
         if (cv && CFGetTypeID(cv) == CFBooleanGetTypeID() && CFBooleanGetValue(cv)) client = true;
         CFTypeRef fv = CFDictionaryGetValue(properties, CFSTR("SecPolicyRevocationFlags"));
         if (fv && CFGetTypeID(fv) == CFNumberGetTypeID()) { long long x = 0; CFNumberGetValue((CFNumberRef)fv, kCFNumberLongLongType, &x); flags = (uint32_t)x; }
     }
-    SecPolicyRef p = policy_new(kind, kind == 1 ? !client : server, name);
+    bool effClient = kind == 1 && (client || !server);
+    SecPolicyRef p = policy_new(kind, kind == 1 ? !effClient : server, name);
     if (!p) return NULL;
-    p->client = (kind == 1 && client);
+    p->client = effClient;
     p->server = kind == 1 ? !p->client : server;
     p->revFlags = flags;
     return p;

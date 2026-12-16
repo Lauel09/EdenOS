@@ -1,0 +1,118 @@
+x509basic nn=1 cnt=1x509basic keys=SecPolicyOid
+ssl nn=1 cnt=1ssl keys=SecPolicyOid
+smime nn=1 cnt=1smime keys=SecPolicyOid
+eap nn=1 cnt=1eap keys=SecPolicyOid
+codesign nn=1 cnt=1codesign keys=SecPolicyOid
+timestamp nn=1 cnt=1timestamp keys=SecPolicyOid
+revocation nn=1 cnt=1revocation keys=SecPolicyOid
+ssl-named nn=1 cnt=1ssl-named keys=SecPolicyOid
+sslclient-named nn=1 cnt=2sslclient-named keys=SecPolicyClient,SecPolicyOid
+passbook-null nn=0
+rev-flags31 nn=1 cnt=1rev-flags31 keys=SecPolicyOid
+rev-flagsstr nn=1 cnt=1rev-flagsstr keys=SecPolicyOid
+rev-flags128 nn=1 cnt=1rev-flags128 keys=SecPolicyOid
+ssl-name-str nn=1 cnt=2ssl-name-str keys=SecPolicyName,SecPolicyOid
+ssl-name-arr nn=0
+ssl-name-num nn=0
+ssl-client-true nn=1 cnt=2ssl-client-true keys=SecPolicyClient,SecPolicyOid
+ssl-client-str nn=1 cnt=1ssl-client-str keys=SecPolicyOid
+ssl-boguskey nn=1 cnt=1ssl-boguskey keys=SecPolicyOid
+passbook-team nn=0
+passbook-teamnum nn=0
+oid-empty nn=0
+oid-bogus nn=0
+oid-short nn=0
+oid-big2nd nn=0
+tc nn=1
+setonly-t 0
+setonly-f 0
+fetch-before st=0 val=0
+fetch-settrue 0 st=0 val=1
+fetch-nullout -50
+trustpubkey nn=1
+ pubkey-extlen=270 eq=1 err=0 block=256
+setanchors 0
+copyanchors st=0 cnt=1 eq0=1
+exc-before nn=1 len=102
+setexc-empty 1
+setexc-null 1
+setexc-junk 1
+exc-after nn=1 len=102
+tset dom0 st=-25300 nn=0 cnt=-1
+tset dom1 st=-25300 nn=0 cnt=-1
+tset dom2 st=-25300 nn=0 cnt=-1
+tset dom3 st=-50 nn=0 cnt=-1
+tsetcerts-user st=-25263 cnt=-1
+cv-unk nn=1 err=0 cnt=1
+ cv[0] kind=null
+ cv[1] kind=null
+ cv[2] kind=dict
+cv-numkey nn=0 err=0 cnt=-1
+longdesc nn=1 len=16 eqcn=1
+shortdesc nn=1 len=16 eqcn=1
+longdesc-ec nn=1 len=12 eqname=1
+addcert st=0 nn=1
+qcert-attrs st=0 kind=dict len=-1
+qcert-attrs keys=cenc,class,ctyp,issr,labl,pkhh,skid,slnr,subj
+qcert-data st=0 kind=data len=1142
+qcert-ref st=0 kind=other eqcert=1
+addinet st=0
+qinet-attrs st=0 kind=dict len=-1
+qinet-attrs keys=acct,cdat,class,labl,mdat,port,srvr
+qinet-port443 st=-25300 kind=null len=-1
+qinet-protohttp st=-25300 kind=null len=-1
+qinet-both st=0 kind=dict len=-1
+qinet-both keys=acct,cdat,class,labl,mdat,port,srvr,v_Data
+addinet-old st=0 nn=1
+findinet-full st=0 plen=6 eq=1 itemnn=1
+findinet-srvonly st=0 plen=6 eq=1
+findinet-wrongport st=-25300 nn=0
+genkey nn=1 err=0
+addkey st=0 nn=1
+qkey-attrs st=0 kind=dict len=-1
+qkey-attrs keys=bsiz,class,decr,drve,encr,esiz,kcls,klbl,labl,perm,sign,type,unwp,vrfy,wrap
+qkey-label-ref st=0 kind=other len=-1
+qident-empty st=-25300 kind=null len=-1
+qident-ref st=-25300 kind=null len=-1
+gensym[aes128] nn=1 err=0 block=16 pubnn=0
+ gensym[aes128] extlen=-1 err=-67747
+gensym[aes256] nn=1 err=0 block=16 pubnn=0
+ gensym[aes256] extlen=-1 err=-67747
+gensym[aes100] nn=0 err=-67735 block=0 pubnn=0
+gensym[des] nn=0 err=-67735 block=0 pubnn=0
+gensym[bogus] nn=1 err=0 block=16 pubnn=0
+ gensym[bogus] extlen=-1 err=-67747
+ecdh-gen nn=1 pub=1
+ecdh-self nn=1 err=0 len=32
+ecdh-wrongalg nn=0 err=-50 len=-1
+ecdh-pubpriv nn=0 err=-50 len=-1
+fromec1 nn=0 err=-2147415792 block=0
+fromec32 nn=0 err=-2147415792 block=0
+fromec64 nn=0 err=-2147415792 block=0
+fromecfull nn=0 err=-2147415792 block=0
+fromrsa-pub nn=1 err=0 block=256
+ fromrsa-extlen=270 eq=1
+genblock[ec384] nn=1 err=0 block=104
+genblock[ec521] nn=1 err=0 block=141
+genblock[rsa2048] nn=1 err=0 block=256
+dig-nulltype nn=1 err=0
+ dig-typeattr-pre kind=null
+ dig-lenattr-pre kind=num val=64
+ dig-null-exec nn=1 err=0 len=64
+ sha512-lenattr kind=num val=64
+conn-bogus-src nn=1 err=0
+findlast-after-bogus nn=1 eqb64=0 eqsha=1
+findlast-empty nn=0
+findlast-conn nn=1 eqb64=1
+disconn-conn nn=0 code=0
+disconn-unconn nn=1 code=2
+signT-create nn=1 err=0
+signT-exec nn=0 err=-2147415790 len=-1 kind=null
+az-makeext-nullref st=-60002
+az-makeext-bothnull st=-60004
+az-fromext-zero st=-60005 nn=0
+az-fromext-null st=-60004 nn=0
+az-copyrights-nullref st=-60002 nn=0
+az-rightget-bogus-nullout st=-60005
+az-rightget-bogus st=-60005 nn=0
+az-rightget-nullname st=-60004 nn=0
