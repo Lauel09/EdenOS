@@ -801,13 +801,19 @@ xpc_shmem_get_length(xpc_object_t object)
 }
 
 /* ---- string cache ---- */
-struct c3_string_cache { int count; };
+struct c3_string_cache { int count; char *name; };
 
 xpc_object_t
-xpc_string_cache_create(void)
+xpc_string_cache_create(const char *name)
 {
 	xpc_u val;
-	val.ptr = (uintptr_t)calloc(1, sizeof(struct c3_string_cache));
+	struct c3_string_cache *sc = calloc(1, sizeof(struct c3_string_cache));
+
+	if (sc == NULL)
+		return (NULL);
+	if (name != NULL)
+		sc->name = strdup(name);
+	val.ptr = (uintptr_t)sc;
 	return _xpc_prim_create(_XPC_TYPE_STRING_CACHE, val,
 	    sizeof(struct c3_string_cache));
 }
@@ -826,8 +832,14 @@ xpc_string_cache_get_count(xpc_object_t cache)
 const char *
 xpc_string_cache_get_name(xpc_object_t cache, size_t index)
 {
-	(void)cache; (void)index;
-	return NULL;
+	struct xpc_object *xo = cache;
+	struct c3_string_cache *sc;
+
+	(void)index;
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_STRING_CACHE)
+		return (NULL);
+	sc = (struct c3_string_cache *)xo->xo_u.ptr;
+	return (sc != NULL ? sc->name : NULL);
 }
 
 bool
@@ -1146,6 +1158,19 @@ xpc_endpoint_create_bs_named(const char *name)
 	if (bootstrap_look_up(bootstrap_port, name, &port) != KERN_SUCCESS)
 		return (NULL);
 	return (xpc_endpoint_create_bs_from_port(port));
+}
+
+xpc_object_t
+xpc_endpoint_create_mach_port_4sim(mach_port_t port)
+{
+	xpc_u val;
+
+	/* Host probe C260: MACH_PORT_NULL traps; any other name is wrapped. */
+	if (port == MACH_PORT_NULL)
+		__builtin_trap();
+	val.ui = (uint64_t)(uintptr_t)port;
+	return ((xpc_object_t)_xpc_prim_create_flags(_XPC_TYPE_ENDPOINT, val, 1,
+	    0));
 }
 
 mach_port_t

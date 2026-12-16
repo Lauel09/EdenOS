@@ -207,7 +207,6 @@ long xpc_dictionary_send_reply(void) { EDEN_UNIMPL_LOG("libxpc", xpc_dictionary_
 long xpc_dictionary_send_reply_4SWIFT(void) { EDEN_UNIMPL_LOG("libxpc", xpc_dictionary_send_reply_4SWIFT); return 0; }
 long xpc_endpoint_create_bs_named_user(void) { EDEN_UNIMPL_LOG("libxpc", xpc_endpoint_create_bs_named_user); return 0; }
 long xpc_endpoint_create_bs_service(void) { EDEN_UNIMPL_LOG("libxpc", xpc_endpoint_create_bs_service); return 0; }
-long xpc_endpoint_create_mach_port_4sim(void) { EDEN_UNIMPL_LOG("libxpc", xpc_endpoint_create_mach_port_4sim); return 0; }
 long xpc_endpoint_get_bs_job_handle(void) { EDEN_UNIMPL_LOG("libxpc", xpc_endpoint_get_bs_job_handle); return 0; }
 long xpc_event_publisher_activate(void) { EDEN_UNIMPL_LOG("libxpc", xpc_event_publisher_activate); return 0; }
 long xpc_event_publisher_copy_event(void) { EDEN_UNIMPL_LOG("libxpc", xpc_event_publisher_copy_event); return 0; }

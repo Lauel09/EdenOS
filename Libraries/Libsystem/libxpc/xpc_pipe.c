@@ -412,9 +412,6 @@ xpc_pipe_try_receive(mach_port_t ipc_port_set, xpc_object_t *request,
 	if (request == NULL || recvp == NULL || demux == NULL)
 		return EINVAL;
 
-	*request = NULL;
-	*recvp = MACH_PORT_NULL;
-
 	if (msg_size == 0)
 		msg_size = 4096;
 	rcv_size = msg_size + sizeof(mach_msg_audit_trailer_t);
@@ -437,9 +434,13 @@ xpc_pipe_try_receive(mach_port_t ipc_port_set, xpc_object_t *request,
 		goto out;
 	}
 	if (mr != MACH_MSG_SUCCESS) {
-		ret = EINVAL;
+		/* Host probe C260: an invalid port set returns EIO and leaves
+		 * the out parameters untouched. */
+		ret = EIO;
 		goto out;
 	}
+	*request = NULL;
+	*recvp = MACH_PORT_NULL;
 
 	if (b14_trace()) {
 		uint32_t w[4] = {0, 0, 0, 0};

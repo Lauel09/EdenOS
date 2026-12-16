@@ -38,7 +38,7 @@ xp_starts(const struct xp_cur *c, const char *s)
 }
 
 static bool
-xp_skip_trivia(struct xp_cur *c)
+xp_skip_trivia(struct xp_cur *c, bool allow_pi)
 {
 	for (;;) {
 		xp_skip_ws(c);
@@ -49,7 +49,7 @@ xp_skip_trivia(struct xp_cur *c)
 			if (!xp_starts(c, "-->"))
 				return false;
 			c->p += 3;
-		} else if (xp_starts(c, "<?")) {
+		} else if (allow_pi && xp_starts(c, "<?")) {
 			c->p += 2;
 			while (c->p < c->end && !xp_starts(c, "?>"))
 				c->p++;
@@ -57,18 +57,10 @@ xp_skip_trivia(struct xp_cur *c)
 				return false;
 			c->p += 2;
 		} else if (xp_starts(c, "<!DOCTYPE")) {
-			int brk = 0;
 			c->p += 9;
 			while (c->p < c->end) {
-				if (*c->p == '[')
-					brk++;
-				else if (*c->p == ']' && brk > 0)
-					brk--;
-				else if (*c->p == '>' && brk == 0) {
-					c->p++;
+				if (*c->p++ == '>')
 					break;
-				}
-				c->p++;
 			}
 		} else {
 			return true;
@@ -192,14 +184,15 @@ xp_decode_text(const char *start, const char *end, size_t *out_len)
 }
 
 static bool
-xp_read_tag_body(struct xp_cur *c, const char *tag, char **out_str, size_t *out_len)
+xp_read_tag_body(struct xp_cur *c, const char *tag, bool cdata, char **out_str,
+    size_t *out_len)
 {
 	char close_tag[32];
 	size_t clen = (size_t)snprintf(close_tag, sizeof(close_tag), "</%s>", tag);
 	const char *start = c->p;
 
 	while (c->p < c->end) {
-		if (xp_starts(c, "<![CDATA[")) {
+		if (cdata && xp_starts(c, "<![CDATA[")) {
 			c->p += 9;
 			while (c->p < c->end && !xp_starts(c, "]]>"))
 				c->p++;
@@ -242,7 +235,7 @@ xp_decode_b64(const char *s, size_t slen)
 	uint8_t *buf = malloc((slen / 4) * 3 + 4);
 	size_t out = 0;
 	unsigned quad[4];
-	int nq = 0, pad = 0;
+	int nq = 0, pad = 0, total_pad = 0;
 
 	if (buf == NULL)
 		return NULL;
@@ -253,6 +246,7 @@ xp_decode_b64(const char *s, size_t slen)
 		if (ch == '=') {
 			quad[nq++] = 0;
 			pad++;
+			total_pad++;
 		} else {
 			int v = xp_b64_val(ch);
 			if (v < 0) {
@@ -273,6 +267,10 @@ xp_decode_b64(const char *s, size_t slen)
 			pad = 0;
 		}
 	}
+	/* Host probe C260: more than two padding characters yields empty
+	 * data. */
+	if (total_pad > 2)
+		out = 0;
 	xpc_object_t obj = xpc_data_create(buf, out);
 	free(buf);
 	return obj;
@@ -369,9 +367,10 @@ xp_parse_date(const char *s)
 static xpc_object_t xp_parse_value(struct xp_cur *c);
 
 static bool
-xp_read_open_tag(struct xp_cur *c, char *name, size_t ncap, bool *self_close)
+xp_read_open_tag(struct xp_cur *c, char *name, size_t ncap, bool *self_close,
+    bool *had_attr)
 {
-	if (!xp_skip_trivia(c) || c->p >= c->end || *c->p != '<')
+	if (!xp_skip_trivia(c, false) || c->p >= c->end || *c->p != '<')
 		return false;
 	c->p++;
 	if (c->p >= c->end || *c->p == '/')
@@ -388,21 +387,28 @@ xp_read_open_tag(struct xp_cur *c, char *name, size_t ncap, bool *self_close)
 	bool in_q = false;
 	char qc = 0;
 	*self_close = false;
+	*had_attr = false;
 	while (c->p < c->end) {
 		char ch = *c->p++;
 		if (in_q) {
 			if (ch == qc)
 				in_q = false;
-		} else if (ch == '"' || ch == '\'') {
+			continue;
+		}
+		if (ch == '"' || ch == '\'') {
 			in_q = true;
 			qc = ch;
-		} else if (ch == '/' && c->p < c->end && *c->p == '>') {
+			continue;
+		}
+		if (ch == '/' && c->p < c->end && *c->p == '>') {
 			c->p++;
 			*self_close = true;
 			return true;
-		} else if (ch == '>') {
-			return true;
 		}
+		if (ch == '>')
+			return true;
+		if (ch > ' ')
+			*had_attr = true;
 	}
 	return false;
 }
@@ -412,11 +418,19 @@ xp_parse_value(struct xp_cur *c)
 {
 	char tag[32];
 	bool self_close = false;
+	bool had_attr = false;
 
 	/* Host probe C162: 4096 nested containers parse, 4500 do not. */
 	if (c->depth > 4096)
 		return NULL;
-	if (!xp_read_open_tag(c, tag, sizeof(tag), &self_close))
+	if (!xp_read_open_tag(c, tag, sizeof(tag), &self_close, &had_attr))
+		return NULL;
+	/* Host probe C260: attributes are rejected on scalar tags, accepted on
+	 * <plist>, <array> and <dict>. */
+	if (had_attr && (strcmp(tag, "true") == 0 || strcmp(tag, "false") == 0 ||
+	    strcmp(tag, "string") == 0 || strcmp(tag, "integer") == 0 ||
+	    strcmp(tag, "real") == 0 || strcmp(tag, "data") == 0 ||
+	    strcmp(tag, "date") == 0))
 		return NULL;
 
 	if (strcmp(tag, "true") == 0) {
@@ -434,7 +448,7 @@ xp_parse_value(struct xp_cur *c)
 		if (self_close)
 			return xpc_string_create("");
 		char *s = NULL;
-		if (!xp_read_tag_body(c, "string", &s, NULL))
+		if (!xp_read_tag_body(c, "string", true, &s, NULL))
 			return NULL;
 		xpc_object_t obj = xpc_string_create(s);
 		free(s);
@@ -444,7 +458,7 @@ xp_parse_value(struct xp_cur *c)
 		if (self_close)
 			return NULL;
 		char *s = NULL;
-		if (!xp_read_tag_body(c, "integer", &s, NULL))
+		if (!xp_read_tag_body(c, "integer", true, &s, NULL))
 			return NULL;
 		/* The host uses a plain base-10 scan: "0x1f" -> 0, "4x" -> 4,
 		 * overflow saturates, and no characters at all -> 0. */
@@ -456,7 +470,7 @@ xp_parse_value(struct xp_cur *c)
 		if (self_close)
 			return NULL;
 		char *s = NULL;
-		if (!xp_read_tag_body(c, "real", &s, NULL))
+		if (!xp_read_tag_body(c, "real", true, &s, NULL))
 			return NULL;
 		xpc_object_t obj = xpc_double_create(strtod(s, NULL));
 		free(s);
@@ -469,7 +483,7 @@ xp_parse_value(struct xp_cur *c)
 			return NULL;
 		char *s = NULL;
 		size_t slen = 0;
-		if (!xp_read_tag_body(c, "data", &s, &slen))
+		if (!xp_read_tag_body(c, "data", true, &s, &slen))
 			return NULL;
 		xpc_object_t obj = xp_decode_b64(s, slen);
 		free(s);
@@ -479,7 +493,7 @@ xp_parse_value(struct xp_cur *c)
 		if (self_close)
 			return NULL;
 		char *s = NULL;
-		if (!xp_read_tag_body(c, "date", &s, NULL))
+		if (!xp_read_tag_body(c, "date", true, &s, NULL))
 			return NULL;
 		xpc_object_t obj = xp_parse_date(s);
 		free(s);
@@ -491,7 +505,7 @@ xp_parse_value(struct xp_cur *c)
 			return arr;
 		c->depth++;
 		for (;;) {
-			if (!xp_skip_trivia(c)) {
+			if (!xp_skip_trivia(c, false)) {
 				c->depth--;
 				xpc_release(arr);
 				return NULL;
@@ -519,7 +533,8 @@ xp_parse_value(struct xp_cur *c)
 		for (;;) {
 			char ktag[32];
 			bool kself = false;
-			if (!xp_skip_trivia(c)) {
+			bool kattr = false;
+			if (!xp_skip_trivia(c, false)) {
 				c->depth--;
 				xpc_release(dict);
 				return NULL;
@@ -529,14 +544,14 @@ xp_parse_value(struct xp_cur *c)
 				c->depth--;
 				return dict;
 			}
-			if (!xp_read_open_tag(c, ktag, sizeof(ktag), &kself) ||
-			    strcmp(ktag, "key") != 0 || kself) {
+			if (!xp_read_open_tag(c, ktag, sizeof(ktag), &kself,
+			    &kattr) || strcmp(ktag, "key") != 0 || kself) {
 				c->depth--;
 				xpc_release(dict);
 				return NULL;
 			}
 			char *key = NULL;
-			if (!xp_read_tag_body(c, "key", &key, NULL)) {
+			if (!xp_read_tag_body(c, "key", false, &key, NULL)) {
 				c->depth--;
 				xpc_release(dict);
 				return NULL;
@@ -625,10 +640,16 @@ xpc_create_from_plist(uint8_t *buf, size_t length)
 	c.p = (const char *)buf;
 	c.end = (const char *)buf + length;
 	c.depth = 0;
+	if (!xp_skip_trivia(&c, true)) {
+		free(utf8);
+		return NULL;
+	}
 	if ((size_t)(c.end - c.p) >= 3 && (unsigned char)c.p[0] == 0xef &&
 	    (unsigned char)c.p[1] == 0xbb && (unsigned char)c.p[2] == 0xbf)
 		c.p += 3;
-	if (!xp_read_open_tag(&c, tag, sizeof(tag), &self_close) || strcmp(tag, "plist") != 0) {
+	bool attr = false;
+	if (!xp_read_open_tag(&c, tag, sizeof(tag), &self_close, &attr) ||
+	    strcmp(tag, "plist") != 0) {
 		free(utf8);
 		return NULL;
 	}
@@ -641,7 +662,7 @@ xpc_create_from_plist(uint8_t *buf, size_t length)
 	 * (trailing junk, NUL, whitespace, comment or PI are accepted). */
 	xpc_object_t root = NULL;
 	for (;;) {
-		if (!xp_skip_trivia(&c)) {
+		if (!xp_skip_trivia(&c, false)) {
 			free(utf8);
 			if (root != NULL)
 				xpc_release(root);

@@ -1,6 +1,29 @@
 # libxpc - rolling breadth notes (CANON Phase 1)
 
-- Latest: C253, libxpc breadth 30 (2026-12-16). Probe
+- Latest: C260, libxpc breadth 31 (2026-12-17). Probe
+  tools/tests/C260-probe.c = C253 probe + 8 groups (plist-xml,
+  plist-types, plist-binary, plist-cache, string-cache, endpoint-4sim,
+  pipe-edges, obj-edges); golden tools/tests/C260-probe.host.txt from
+  two identical host runs; host differential against the Eden dylib
+  PASS 524 lines identical; guest gate PASS 524 known=1 (BULKTEST2 and
+  BULKTEST3, warm baseline), libxpc.dylib 69dddd91 promoted to
+  build/sysroot-arm64.
+- New C260 groups pinned: plist XML parser edges (DOCTYPE stops at the
+  first '>', processing instructions only in the prolog, CDATA refused
+  in <key>, attributes refused on scalar tags but accepted on
+  plist/array/dict, >2 base64 pad chars yield empty data); plist value
+  types (integer real bool date data string uid array dict null);
+  binary plist round-trips and refs; plist cache reuse; string-cache
+  semantics (get_name returns the cached name for any index);
+  xpc_endpoint_create_mach_port_4sim (traps on MACH_PORT_NULL, wraps
+  the port without taking ownership); pipe edges (mach_msg failure
+  returns EIO and leaves out params untouched); object edges
+  (copy/set/get on XPC_TYPE_ERROR and global objects).
+- Fixes (host-pinned, this lane): xpc_plist.c XML parser edges above;
+  c3_impl.c string cache keeps its name; xpc_endpoint_create_mach_port_4sim
+  implemented (stub removed from c3_stubs.c); xpc_pipe.c mach_msg failure
+  returns EIO without touching out params.
+- Earlier: C253, libxpc breadth 30 (2026-12-16). Probe
   tools/tests/C253-probe.c = C244 probe + 13 groups (334 cases); golden
   tools/tests/C253-probe.host.txt from two identical host runs; host
   differential against the Eden dylib PASS 390 lines identical.
