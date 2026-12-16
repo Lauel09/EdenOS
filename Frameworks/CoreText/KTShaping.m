@@ -646,8 +646,14 @@ static int KTAttachMarkFallback(KTGPos *p, unsigned pos, unsigned target) {
     KTInkBox(p->font, p->glyphs[pos], &mx0, &my0, &mx1, &my1, &markInk);
     (void)markInk;
     int adv = 0;
-    CGGlyph tg = (CGGlyph)p->glyphs[target];
-    if (tg != 0xFFFF) CGFontGetGlyphAdvances(p->font, &tg, 1, &adv);
+    /* The host's ink-box fallback centres on the base's current advance, not
+       the raw hmtx one (Inter cedilla: dx halves the kerned advance). A mark
+       target keeps its zero in-run advance, so fall back to hmtx there. */
+    if (p->xAdvance && p->xAdvance[target] != 0) adv = p->xAdvance[target];
+    else {
+        CGGlyph tg = (CGGlyph)p->glyphs[target];
+        if (tg != 0xFFFF) CGFontGetGlyphAdvances(p->font, &tg, 1, &adv);
+    }
     double dx = adv / 2.0 - (mx0 + mx1) / 2;
     double dy;
     if (!baseInk) {
