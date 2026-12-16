@@ -1,9 +1,59 @@
 # libsystem_c - rolling compat notes
 
-- C261 latest (3585 cases = C256 3465 + 120 new in 10 families); guest r1
-  PASS warm (BULKTEST2/BULKTEST, 2026-12-16 22:08/22:10).
+- C265 latest (3717 cases = C261 3585 + 132 new in 10 families); guest r1
+  PASS warm (BULKTEST2, 2026-12-17 00:28): n=3712 matched=3712 diffs=0
+  skipped=5.
 
-## C261 (latest)
+## C265 (latest)
+
+- Probe tools/tests/C265-survey.c includes the C261 corpus (main renamed)
+  and adds stdio16 13, string9 13, wchar10 13, locale16 14, glob15 14,
+  time9 14, scanf10 14, ndbm5 10, regex16 14, sym2 13; built by
+  tools/tests/C265-build.sh.
+- Corners: fread partial item, fmemopen write overflow, setvbuf caller
+  buffer, fseek past EOF then write, ungetc chain, unlocked I/O, %a hex
+  floats, %'d in C locale, %i bases, vdprintf, fgetln, fwide on a byte
+  stream, integer length modifiers; memmem empty needle (NULL on macOS),
+  strnlen, strerror_r unknown errno and tiny buffer, strmode all file
+  types + suid/sgid/sticky, strsignal unknown, strnstr, memchr NUL,
+  strspn/strcspn, stpncpy padding, strl* size 0/1, strsep leading
+  delimiters, timingsafe_bcmp, strcasestr high bytes; mbrtowc/wcrtomb
+  state, wcstol/ul/ll, swprintf n=0/truncation, fwide after wide write,
+  wmemcmp/wmemset, wcsstr/wcspbrk, wcwidth/wcswidth, wctob/btowc,
+  mbsrtowcs partial, wcsftime %c/%x/%X, fgetws embedded NUL, fwprintf;
+  querylocale, uselocale nesting, duplocale + nl_langinfo_l, C-locale
+  nl_langinfo set, localeconv (CHAR_MAX fields), setlocale queries,
+  strfmon, strxfrm_l/strcoll_l, mbstowcs high bytes, ctype_l,
+  localeconv_l, bad newlocale errno, is* over 0x80-0xff; GLOB_MARK sort
+  order, NOSORT set, nested BRACE, TILDE (checks existence), NOCHECK,
+  DOOFFS offsets, APPEND, errfunc via ELOOP + GLOB_ERR abort, trailing
+  slash on file/dir, NOESCAPE, "[]a]" and negation, empty pattern,
+  NOMATCH state, MARK on a plain dir; strftime %s and strptime %s,
+  POSIX-TZ DST gap/fold mktime, gmtime extremes 2038/2106/9999, timegm
+  leap and pre-epoch, %U/%W/%V/%G edges, timespec_get, clock monotonic,
+  ctime_r pre-epoch, mktime normalization, %z/%Z fixed zones, strptime
+  %z, strftime small/exact buffers; scanf length modifiers, %Lf, %a,
+  %lc/%ls, %n after suppression, scanset with ']', %[^]], literal
+  mismatch, empty input EOF, %p, %x/%o sign, width %s/%c, %m (macOS
+  sscanf does not allocate: rc=0), vsscanf; ndbm REPLACE on a new key,
+  delete + firstkey, zero-length key, missing fetch errno, iteration sum
+  after delete/replace, 8000-byte value, 500-byte key, read-only store,
+  delete missing, INSERT duplicate; regex error codes {m>n/-(/escape/
+  backref/*), STARTEND window, NEWLINE dot/line, NOTBOL+STARTEND, empty
+  pattern is REG_EMPTY on macOS, unmatched optional group offsets, ICASE
+  range, POSIX longest alternation, BRE nested backrefs, regerror sizes
+  0/1/NULL, escaped dot and literal '{', bracket ']'/'-' edges, nmatch
+  smaller than groups, NOSUB+STARTEND; sym2 pins 13 symbol groups against
+  RTLD_DEFAULT (host lacks mempcpy, malloc_usable_size, setproctitle and
+  dbm_pagfno; guest matches the host).
+- Golden: two identical host runs, sha256 0e35f418; host self-check
+  C265-CHECK PASS n=3717 matched=3717 diffs=0 skipped=0.
+- Guest result: r1 PASS warm (BULKTEST2, 2026-12-17 00:28): C265-CHECK
+  PASS n=3712 matched=3712 diffs=0 skipped=5 (tzdata class + glob11.12
+  skips as root). All 132 new cases matched; no libsystem_c change was
+  host-pinned.
+
+## C261 (previous)
 
 - Probe tools/tests/C261-survey.c includes the C256 corpus (main renamed)
   and adds stdio15 12, string8 12, wchar9 12, locale15 13, glob14 13,
