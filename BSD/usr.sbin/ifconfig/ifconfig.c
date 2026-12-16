@@ -10,15 +10,22 @@
 #include <errno.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <net/if_dl.h>
+#include <net/if_media.h>
+#include <net/if_types.h>
+#include <net/route.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet6/in6_var.h>
 #include <netinet6/nd6.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/sockio.h>
+#include <sys/sysctl.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -98,6 +105,89 @@ static const struct bit in6_bits[] = {
 	{ 0, NULL }
 };
 
+/* Bit names follow the running kernel's own headers (net/if.h IFEF_/IFXF_);
+ * a newer macOS ifconfig may name the same bit differently. */
+static const struct bit ifef_bits[] = {
+	{ IFEF_AUTOCONFIGURING, "AUTOCONFIGURING" },
+	{ IFEF_ENQUEUE_MULTI, "ENQUEUE_MULTI" },
+	{ IFEF_DELAY_START, "DELAY_START" },
+	{ IFEF_PROBE_CONNECTIVITY, "PROBE_CONNECTIVITY" },
+	{ IFEF_ADV_REPORT, "ADV_REPORT" },
+	{ IFEF_IPV6_DISABLED, "IPV6_DISABLED" },
+	{ IFEF_ACCEPT_RTADV, "ACCEPT_RTADV" },
+	{ IFEF_TXSTART, "TXSTART" },
+	{ IFEF_RXPOLL, "RXPOLL" },
+	{ IFEF_VLAN, "VLAN" },
+	{ IFEF_BOND, "BOND" },
+	{ IFEF_ARPLL, "ARPLL" },
+	{ IFEF_CLAT46, "CLAT46" },
+	{ IFEF_NOAUTOIPV6LL, "NOAUTOIPV6LL" },
+	{ IFEF_EXPENSIVE, "EXPENSIVE" },
+	{ IFEF_IPV4_ROUTER, "IPV4_ROUTER" },
+	{ IFEF_IPV6_ROUTER, "IPV6_ROUTER" },
+	{ IFEF_LOCALNET_PRIVATE, "LOCALNET_PRIVATE" },
+	{ IFEF_IPV6_ND6ALT, "ND6ALT" },
+	{ IFEF_RESTRICTED_RECV, "RESTRICTED_RECV" },
+	{ IFEF_AWDL, "AWDL" },
+	{ IFEF_NOACKPRI, "NOACKPRI" },
+	{ IFEF_AWDL_RESTRICTED, "AWDL_RESTRICTED" },
+	{ IFEF_2KCL, "CL2K" },
+	{ IFEF_ECN_ENABLE, "ECN_ENABLE" },
+	{ IFEF_ECN_DISABLE, "ECN_DISABLE" },
+	{ IFEF_SKYWALK_NATIVE, "SKYWALK_NATIVE" },
+	{ IFEF_3CA, "3CA" },
+	{ IFEF_SENDLIST, "SENDLIST" },
+	{ IFEF_DIRECTLINK, "DIRECTLINK" },
+	{ IFEF_QOSMARKING_ENABLED, "FASTLN_ON" },
+	{ IFEF_UPDOWNCHANGE, "UPDOWNCHANGE" },
+	{ 0, NULL }
+};
+
+/* IFXF_* masks are XNU_KERNEL_PRIVATE in net/if.h, so the values are
+ * repeated here (Kernel/xnu/bsd/net/if.h). */
+static const struct bit ifxf_bits[] = {
+	{ 0x00000001, "WAKE_ON_MAGIC_PACKET" },
+	{ 0x00000002, "TIMESTAMP_ENABLED" },
+	{ 0x00000004, "NOAUTONX" },
+	{ 0x00000008, "LEGACY" },
+	{ 0x00000010, "LOW_INTERNET_UL" },
+	{ 0x00000020, "LOW_INTERNET_DL" },
+	{ 0x00000040, "ALLOC_KPI" },
+	{ 0x00000080, "LOW_POWER" },
+	{ 0x00000100, "MPK_LOG" },
+	{ 0x00000200, "CONSTRAINED" },
+	{ 0x00000400, "LOW_LATENCY" },
+	{ 0x00002000, "NOSHAPING" },
+	{ 0x04000000, "INBAND_WAKE_PKT" },
+	{ 0, NULL }
+};
+
+/* Apple: network_cmds ifconfig.tproj IFHWASSISTBITS (format reference);
+ * masks are the IFNET_* hwassist bits, pinned by the host probe. */
+static const struct bit ifhwassist_bits[] = {
+	{ 0x00000001, "CSUM_IP" },
+	{ 0x00000002, "CSUM_TCP" },
+	{ 0x00000004, "CSUM_UDP" },
+	{ 0x00000008, "CSUM_IP_FRAGS" },
+	{ 0x00000010, "CSUM_FRAGMENT" },
+	{ 0x00000020, "CSUM_TCPIPV6" },
+	{ 0x00000040, "CSUM_UDPIPV6" },
+	{ 0x00000080, "CSUM_FRAGMENT_IPV6" },
+	{ 0x00001000, "CSUM_PARTIAL" },
+	{ 0x00002000, "CSUM_ZERO_INVERT" },
+	{ 0x00010000, "VLAN_TAGGING" },
+	{ 0x00020000, "VLAN_MTU" },
+	{ 0x00100000, "MULTIPAGES" },
+	{ 0x00200000, "TSO_V4" },
+	{ 0x00400000, "TSO_V6" },
+	{ 0x00800000, "TXSTATUS" },
+	{ 0x01000000, "HW_TIMESTAMP" },
+	{ 0x02000000, "SW_TIMESTAMP" },
+	{ 0x10000000, "LRO" },
+	{ 0x20000000, "RX_CSUM" },
+	{ 0, NULL }
+};
+
 static void
 usage(void)
 {
@@ -149,6 +239,177 @@ print_names(const struct bit *t, unsigned int v)
 	for (i = 0; t[i].name; i++)
 		if (v & t[i].mask)
 			printf("%s ", t[i].name);
+}
+
+/* Media words: the SDK's if_media.h publishes the description tables.
+ * IFM_TYPE() is the top type; subtype and option words are looked up in
+ * the shared table and, for Ethernet, in the Ethernet table. */
+static const struct ifmedia_description media_types[] =
+    IFM_TYPE_DESCRIPTIONS;
+static const struct ifmedia_description media_sub_shared[] =
+    IFM_SUBTYPE_SHARED_DESCRIPTIONS;
+static const struct ifmedia_description media_sub_ether[] =
+    IFM_SUBTYPE_ETHERNET_DESCRIPTIONS;
+static const struct ifmedia_description media_opt_shared[] =
+    IFM_SHARED_OPTION_DESCRIPTIONS;
+static const struct ifmedia_description media_opt_ether[] =
+    IFM_SUBTYPE_ETHERNET_OPTION_DESCRIPTIONS;
+
+static const char *
+media_lookup(const struct ifmedia_description *t, int word)
+{
+	for (; t->ifmt_string != NULL; t++)
+		if (t->ifmt_word == word)
+			return t->ifmt_string;
+	return NULL;
+}
+
+static const char *
+media_subtype(int w)
+{
+	const char *s = media_lookup(media_sub_shared, IFM_SUBTYPE(w));
+
+	if (s == NULL && IFM_TYPE(w) == IFM_ETHER)
+		s = media_lookup(media_sub_ether, IFM_SUBTYPE(w));
+	return s;
+}
+
+static void
+media_options(int w, int listmode)
+{
+	const struct ifmedia_description *t;
+	size_t i;
+	int seen = 0;
+
+	for (i = 0; i < 2; i++) {
+		if (i == 1 && IFM_TYPE(w) != IFM_ETHER)
+			continue;
+		for (t = i == 0 ? media_opt_shared : media_opt_ether;
+		    t->ifmt_string != NULL; t++) {
+			if (!(w & t->ifmt_word))
+				continue;
+			if (listmode) {
+				printf(" mediaopt %s", t->ifmt_string);
+			} else {
+				printf("%s%s", seen ? "," : " <",
+				    t->ifmt_string);
+			}
+			seen = 1;
+		}
+	}
+	if (seen && !listmode)
+		printf(">");
+}
+
+static void
+media_word(int w)
+{
+	const char *s;
+
+	if (media_lookup(media_types, IFM_TYPE(w)) == NULL) {
+		printf("<unknown type>");
+		return;
+	}
+	if ((s = media_subtype(w)) == NULL) {
+		printf("<unknown subtype>");
+		return;
+	}
+	printf("%s", s);
+	media_options(w, 0);
+}
+
+static void
+media_list_word(int w)
+{
+	const char *s;
+
+	if (media_lookup(media_types, IFM_TYPE(w)) == NULL) {
+		printf("<unknown type>");
+		return;
+	}
+	if ((s = media_subtype(w)) == NULL) {
+		printf("<unknown subtype>");
+		return;
+	}
+	printf("media %s", s);
+	media_options(w, 1);
+}
+
+static void
+print_media(int s, const char *name, int supmedia)
+{
+	struct ifmediareq ifmr;
+	int *list, i;
+
+	memset(&ifmr, 0, sizeof(ifmr));
+	strncpy(ifmr.ifm_name, name, IFNAMSIZ - 1);
+	if (ioctl(s, SIOCGIFXMEDIA, &ifmr) < 0)
+		return;
+	if (ifmr.ifm_count == 0)
+		return;
+	list = calloc((size_t)ifmr.ifm_count, sizeof(int));
+	if (list == NULL)
+		return;
+	ifmr.ifm_ulist = list;
+	if (ioctl(s, SIOCGIFXMEDIA, &ifmr) < 0) {
+		free(list);
+		return;
+	}
+	printf("\tmedia: ");
+	media_word(ifmr.ifm_current);
+	if (ifmr.ifm_active != ifmr.ifm_current) {
+		printf(" (");
+		media_word(ifmr.ifm_active);
+		printf(")");
+	}
+	printf("\n");
+	if (ifmr.ifm_status & IFM_AVALID)
+		printf("\tstatus: %s\n",
+		    (ifmr.ifm_status & IFM_ACTIVE) ? "active" : "inactive");
+	if (supmedia) {
+		printf("\tsupported media:\n");
+		for (i = 0; i < ifmr.ifm_count; i++) {
+			printf("\t\t");
+			media_list_word(list[i]);
+			printf("\n");
+		}
+	}
+	free(list);
+}
+
+/* hwassist comes from the AF_LINK if_msghdr of NET_RT_IFLIST. */
+static void
+print_hwassist(const char *name)
+{
+	struct if_msghdr *ifm;
+	unsigned int idx;
+	char *buf;
+	size_t len = 0;
+	int mib[6];
+
+	idx = if_nametoindex(name);
+	if (idx == 0)
+		return;
+	mib[0] = CTL_NET;
+	mib[1] = PF_ROUTE;
+	mib[2] = 0;
+	mib[3] = AF_LINK;
+	mib[4] = NET_RT_IFLIST;
+	mib[5] = (int)idx;
+	if (sysctl(mib, 6, NULL, &len, NULL, 0) < 0 || len < sizeof(*ifm))
+		return;
+	buf = calloc(1, len);
+	if (buf == NULL)
+		return;
+	if (sysctl(mib, 6, buf, &len, NULL, 0) == 0) {
+		ifm = (struct if_msghdr *)(void *)buf;
+		if (ifm->ifm_data.ifi_hwassist != 0) {
+			print_bits("\thwassist", ifm->ifm_data.ifi_hwassist,
+			    ifhwassist_bits);
+			printf("\n");
+		}
+	}
+	free(buf);
 }
 
 static int
@@ -261,11 +522,133 @@ print_nd6(const char *name)
 }
 
 static void
+print_linkquality(int lqm)
+{
+	printf("\tlink quality: %d ", lqm);
+	if (lqm == IFNET_LQM_THRESH_OFF)
+		printf("(off)");
+	else if (lqm == IFNET_LQM_THRESH_UNKNOWN)
+		printf("(unknown)");
+	else if (lqm > IFNET_LQM_THRESH_UNKNOWN && lqm <= IFNET_LQM_THRESH_BAD)
+		printf("(bad)");
+	else if (lqm > IFNET_LQM_THRESH_UNKNOWN && lqm <= IFNET_LQM_THRESH_POOR)
+		printf("(poor)");
+	else if (lqm > IFNET_LQM_THRESH_POOR && lqm <= IFNET_LQM_THRESH_GOOD)
+		printf("(good)");
+	else
+		printf("(?)");
+	printf("\n");
+}
+
+static void
+print_verbose_tail(int s, const char *name, int curcap, uint64_t eflags,
+    int eflags_valid)
+{
+	struct ifreq ifr;
+
+#ifdef SIOCGIFGENERATIONID
+	memset(&ifr, 0, sizeof(ifr));
+	strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+	if (ioctl(s, SIOCGIFGENERATIONID, &ifr) != -1)
+		printf("\tgeneration id: %llu\n",
+		    (unsigned long long)ifr.ifr_creation_generation_id);
+#endif
+	memset(&ifr, 0, sizeof(ifr));
+	strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+	if (ioctl(s, SIOCGIFLINKQUALITYMETRIC, &ifr) != -1)
+		print_linkquality(ifr.ifr_link_quality_metric);
+	memset(&ifr, 0, sizeof(ifr));
+	strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+	if (ioctl(s, SIOCGIFINTERFACESTATE, &ifr) != -1) {
+		printf("\tstate");
+		if (ifr.ifr_interface_state.valid_bitmask &
+		    IF_INTERFACE_STATE_RRC_STATE_VALID) {
+			uint8_t rrc = ifr.ifr_interface_state.rrc_state;
+
+			printf(" rrc: %u ", rrc);
+			if (rrc == IF_INTERFACE_STATE_RRC_STATE_CONNECTED)
+				printf("(connected)");
+			else if (rrc == IF_INTERFACE_STATE_RRC_STATE_IDLE)
+				printf("(idle)");
+			else
+				printf("(?)");
+		}
+		if (ifr.ifr_interface_state.valid_bitmask &
+		    IF_INTERFACE_STATE_INTERFACE_AVAILABILITY_VALID) {
+			uint8_t av =
+			    ifr.ifr_interface_state.interface_availability;
+
+			printf(" availability: %u ", av);
+			if (av == IF_INTERFACE_STATE_INTERFACE_AVAILABLE)
+				printf("(true)");
+			else if (av ==
+			    IF_INTERFACE_STATE_INTERFACE_UNAVAILABLE)
+				printf("(false)");
+			else
+				printf("(?)");
+		} else {
+			printf(" availability: (not valid)");
+		}
+	}
+	printf("\n");
+	if ((curcap & (IFCAP_HW_TIMESTAMP | IFCAP_SW_TIMESTAMP)) != 0) {
+		memset(&ifr, 0, sizeof(ifr));
+		strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+		if (ioctl(s, SIOCGIFTIMESTAMPENABLED, &ifr) != -1)
+			printf("\ttimestamp: %s\n",
+			    ifr.ifr_intval != 0 ? "enabled" : "disabled");
+	}
+	memset(&ifr, 0, sizeof(ifr));
+	strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+	if (ioctl(s, SIOCGQOSMARKINGENABLED, &ifr) != -1) {
+		printf("\tqosmarking enabled: %s mode: ",
+		    ifr.ifr_qosmarking_enabled ? "yes" : "no");
+		if (ioctl(s, SIOCGQOSMARKINGMODE, &ifr) != -1) {
+			switch (ifr.ifr_qosmarking_mode) {
+			case IFRTYPE_QOSMARKING_MODE_NONE:
+				printf("none\n");
+				break;
+			case IFRTYPE_QOSMARKING_FASTLANE:
+				printf("fastlane\n");
+				break;
+			case IFRTYPE_QOSMARKING_RFC4594:
+				printf("RFC4594\n");
+				break;
+			default:
+				printf("unknown (%u)\n",
+				    ifr.ifr_qosmarking_mode);
+				break;
+			}
+		} else
+			printf("\n");
+	}
+	memset(&ifr, 0, sizeof(ifr));
+	strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+	if (ioctl(s, SIOCGIFLOWPOWER, &ifr) != -1)
+		printf("\tlow power mode: %s\n",
+		    ifr.ifr_low_power_mode != 0 ? "enabled" : "disabled");
+	memset(&ifr, 0, sizeof(ifr));
+	strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+	if (ioctl(s, SIOCGIFMPKLOG, &ifr) != -1)
+		printf("\tmulti layer packet logging (mpklog): %s\n",
+		    ifr.ifr_mpk_log != 0 ? "enabled" : "disabled");
+	if (eflags_valid) {
+		printf("\troutermode4: %s\n",
+		    (eflags & IFEF_IPV4_ROUTER) ? "enabled" : "disabled");
+		printf("\troutermode6: %s\n",
+		    (eflags & IFEF_IPV6_ROUTER) ? "enabled" : "disabled");
+	}
+}
+
+static void
 print_interface(int s, const char *name, int family, unsigned short fallback,
-    struct ifaddrs *ifap)
+    struct ifaddrs *ifap, int mflag, int vflag)
 {
 	struct ifaddrs *ifa, *first = NULL;
 	struct ifreq ifr;
+	uint64_t eflags = 0;
+	int curcap = 0;
+	int eflags_valid = 0;
 
 	for (ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
 		if (strcmp(ifa->ifa_name, name) == 0) {
@@ -285,20 +668,72 @@ print_interface(int s, const char *name, int family, unsigned short fallback,
 	strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
 	if (ioctl(s, SIOCGIFMTU, &ifr) == 0)
 		printf(" mtu %d", ifr.ifr_mtu);
+	if (vflag) {
+		unsigned int idx = if_nametoindex(name);
+
+		if (idx != 0)
+			printf(" index %u", idx);
+	}
 	printf("\n");
 
 	memset(&ifr, 0, sizeof(ifr));
 	strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
-	if (ioctl(s, SIOCGIFCAP, &ifr) == 0 && ifr.ifr_curcap != 0) {
-		print_bits("\toptions", (unsigned short)ifr.ifr_curcap,
-		    ifcap_bits);
+	if (vflag && ioctl(s, SIOCGIFEFLAGS, &ifr) != -1) {
+		eflags_valid = 1;
+		eflags = ifr.ifr_eflags;
+		if (eflags != 0) {
+			print_bits("\teflags", (unsigned int)eflags,
+			    ifef_bits);
+			printf("\n");
+		}
+	}
+	memset(&ifr, 0, sizeof(ifr));
+	strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+	if (vflag && ioctl(s, SIOCGIFXFLAGS, &ifr) != -1 &&
+	    ifr.ifr_xflags != 0) {
+		print_bits("\txflags", (unsigned int)ifr.ifr_xflags,
+		    ifxf_bits);
 		printf("\n");
 	}
+
+	memset(&ifr, 0, sizeof(ifr));
+	strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+	if (ioctl(s, SIOCGIFCAP, &ifr) == 0) {
+		if (ifr.ifr_curcap != 0) {
+			curcap = ifr.ifr_curcap;
+			print_bits("\toptions", (unsigned short)ifr.ifr_curcap,
+			    ifcap_bits);
+			printf("\n");
+		}
+		if (mflag && ifr.ifr_reqcap != 0) {
+			print_bits("\tcapabilities",
+			    (unsigned short)ifr.ifr_reqcap, ifcap_bits);
+			printf("\n");
+		}
+	}
+	if (vflag)
+		print_hwassist(name);
 
 	for (ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
 		if (strcmp(ifa->ifa_name, name) != 0 || ifa->ifa_addr == NULL)
 			continue;
-		if (ifa->ifa_addr->sa_family == AF_INET) {
+		if (ifa->ifa_addr->sa_family == AF_LINK) {
+			struct sockaddr_dl *sdl =
+			    (struct sockaddr_dl *)ifa->ifa_addr;
+
+			if ((family == 0 || family == F_LINK) &&
+			    sdl->sdl_alen > 0) {
+				unsigned char *cp = (unsigned char *)LLADDR(sdl);
+				int n = sdl->sdl_alen;
+
+				printf(sdl->sdl_type == IFT_ETHER ?
+				    "\tether " : "\tlladdr ");
+				while (--n >= 0)
+					printf("%02x%s", *cp++,
+					    n > 0 ? ":" : "");
+				printf("\n");
+			}
+		} else if (ifa->ifa_addr->sa_family == AF_INET) {
 			if (family == 0 || family == AF_INET)
 				print_inet(ifa);
 		} else if (ifa->ifa_addr->sa_family == AF_INET6) {
@@ -309,6 +744,18 @@ print_interface(int s, const char *name, int family, unsigned short fallback,
 
 	if (family == 0 || family == AF_INET6)
 		print_nd6(name);
+	if (family == 0)
+		print_media(s, name, mflag);
+	{
+		struct ifstat ifs;
+
+		memset(&ifs, 0, sizeof(ifs));
+		strncpy(ifs.ifs_name, name, IFNAMSIZ - 1);
+		if (ioctl(s, SIOCGIFSTATUS, &ifs) == 0)
+			printf("%s", ifs.ascii);
+	}
+	if (vflag)
+		print_verbose_tail(s, name, curcap, eflags, eflags_valid);
 }
 
 static int
@@ -352,7 +799,7 @@ list_names(int uflag, int dflag)
 }
 
 static int
-list_detail(int family, int uflag, int dflag)
+list_detail(int family, int uflag, int dflag, int mflag, int vflag)
 {
 	struct ifaddrs *ifap, *ifa;
 	int s;
@@ -365,7 +812,8 @@ list_detail(int family, int uflag, int dflag)
 	for (ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
 		if (seen_before(ifap, ifa) || !selected(ifa, uflag, dflag))
 			continue;
-		print_interface(s, ifa->ifa_name, family, ifa->ifa_flags, ifap);
+		print_interface(s, ifa->ifa_name, family, ifa->ifa_flags, ifap,
+		    mflag, vflag);
 	}
 	freeifaddrs(ifap);
 	close(s);
@@ -433,10 +881,6 @@ main(int argc, char **argv)
 		warnx("-X not implemented");
 		return 1;
 	}
-	/* -m and -v only add media/verbose detail lines, which are not
-	 * printed at all; accept them without changing the report. */
-	(void)mflag;
-	(void)vflag;
 
 	if (lflag) {
 		if (argc > 0) {
@@ -454,7 +898,7 @@ main(int argc, char **argv)
 			if (family == 0 || argc > 1)
 				usage();
 		}
-		return list_detail(family, uflag, dflag);
+		return list_detail(family, uflag, dflag, mflag, vflag);
 	}
 
 	name = argv[0];
@@ -510,7 +954,7 @@ main(int argc, char **argv)
 
 	if (getifaddrs(&ifap) != 0)
 		err(1, "getifaddrs");
-	print_interface(s, name, family, ifr.ifr_flags, ifap);
+	print_interface(s, name, family, ifr.ifr_flags, ifap, mflag, vflag);
 	freeifaddrs(ifap);
 	close(s);
 	return 0;

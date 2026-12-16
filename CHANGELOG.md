@@ -1,3 +1,5 @@
+## 2026-12-16 - B105 gate PASS: networking CLI 13 (ifconfig link-level report detail: ether/lladdr, media/status/supported -m, index/eflags/xflags/hwassist/capabilities -v, link quality, state, timestamp, qosmarking, low power, mpklog, routermode4/6; host golden 41/41 x2 runs, B85 regression 34/34; warm PASS 3x x2 testers 41/41)
+
 ## 2026-12-16 - C230 gate PASS: libsystem_c breadth 15 (2982 cases, 269 new in 25 families: stdio/pf/scanf/mb/locale/iconv/regex/glob/fnmatch/strftime/pwdgrp/env/getopt/sort/search/fts/str/wcs/vis/conf/spawn/time/math/asl; warm C230-CHECK PASS n=2979 matched=2979 skipped=3 tzdata only; probe-only, no library change)
 
 ## 2026-12-16 - C232 gate PASS: libresolv breadth 11 (186 golden lines, 95 new: ns_name*, p_*/ns_sprintrr, res_* helpers, res_search/querydomain, gethostbyname*, res_send TCP TC/EDNS; warm C232-CHECK PASS 186 notes=4 documented xl; no library change)
