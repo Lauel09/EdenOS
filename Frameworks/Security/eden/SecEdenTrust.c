@@ -341,8 +341,13 @@ CFDictionaryRef SecPolicyGetOptions(SecPolicyRef policy) {
 void SecPolicySetOptionsValue(SecPolicyRef policy, CFStringRef key, CFTypeRef value) {
     if (!policy || !key) return;
     struct __SecPolicy *p = (struct __SecPolicy *)policy;
-    if (!p->options) p->options = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    if (p->options) CFDictionarySetValue((CFMutableDictionaryRef)p->options, key, value);
+    if (!p->options) {
+        if (!value) return;
+        p->options = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    }
+    if (!p->options) return;
+    if (value) CFDictionarySetValue((CFMutableDictionaryRef)p->options, key, value);
+    else CFDictionaryRemoveValue((CFMutableDictionaryRef)p->options, key);
 }
 
 SecPolicyRef SecPolicyCreateBasicX509(void) { return policy_new(0, false, NULL); }

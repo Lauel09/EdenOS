@@ -1,0 +1,82 @@
+ci-tid 1
+ci-cn st=0 nn=1(leaf.example.com)
+ci-eq same=1 diff=0 hash-same=1
+ci-create empty=0 garbage=0 null=0
+ci-sum3 nn=1(mail.example.com)
+ci-date3 nn=1 t=631152000
+ci-date3 nn=1 t=1262304000
+ci-sum4 nn=1(expired.example.com)
+ci-date4 nn=1 t=536457600
+ci-date4 nn=1 t=567993600
+ci-sum5 nn=1(future.example.com)
+ci-date5 nn=1 t=1072915200
+ci-date5 nn=1 t=1104451200
+ci-sum6 nn=1(second.example, first.example)
+ci-date6 nn=1 t=631152000
+ci-date6 nn=1 t=1262304000
+ci-sum7 nn=1(desc.example.com (Some Description))
+ci-date7 nn=1 t=631152000
+ci-date7 nn=1 t=1262304000
+ci-key-ca nn=1
+ci-key-ca attrs=23
+ci-data-san nn=1 len=754 hex=308202ee308201d6a00302010202144b
+ts-create st=0 nn=1
+ts-get-nf st=0 b=0
+ts-set-nf0 0
+ts-get-nf0 st=0 b=0
+ts-set-nf1 0
+ts-get-nf1 st=0 b=1
+ts-only1 0
+ts-only0 0
+ts-pinname 0
+ts-pinexc 0
+ts-keychains-null 0
+ts-copy-key nn=1 block=256
+ts-chain nn=1 cnt=1
+ts-create st=0 nn=1
+ts-chain2 nn=1 cnt=1 count=1
+po-tid 1
+po-getoid st=0 len=9
+po-oidstr nn=1(1.2.840.113635.100.1.2)
+po-props-ssl nn=1
+po-props cnt=2
+po-prop keys=SecPolicyName,SecPolicyOid
+po-opt-set cnt=2
+po-opt keys=SecPolicyName,SecPolicyOid
+po-opt-null cnt=2
+po-ssl-noname nn=1
+po-ssl-noname cnt=2
+po-rev0 nn=0
+po-rev7 nn=1
+po-rev7 cnt=1
+ka-gen nn=1 tid=1
+ka-attrs nn=1 cnt=23
+ka keys=asen,bsiz,class,decr,drve,encr,esiz,extr,kcls,klbl,modi,next,perm,priv,sens,sign,snrc,type,unwp,v_Data,vrfy,vyrc,wrap
+ka-derive 1
+ka-wrap 0
+ka-unwrap 1
+ka-sign 1
+ka-verify 0
+ka-encrypt 0
+ka-decrypt 1
+ka-class 1
+ka-alg ecdh=1 cof=1 x963=1 x963cof=1 ecdsa=1 rsa=0
+kd-gen 1 1
+kd-std-1 nn=1 err=0 len=32
+kd-std-2 nn=1 err=0 len=32
+kd-cof-1 nn=1 err=0 len=32
+kd-cof-2 nn=1 err=0 len=32
+kd-std-eq 1
+tr-sha384-create nn=1 err=0
+tr-sha384-getattr nn=1 eq=1
+tr-sha384-exec nn=1 err=0 kind=data hex=cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7
+tr-sha512-create nn=1 err=0
+tr-sha512-getattr nn=1 eq=1
+tr-sha512-exec nn=1 err=0 kind=data hex=ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f
+tr-create123 nn=0 err=7
+tr-exec-noinput nn=0 err=14
+tr-find-none=0 last-empty=0
+tr-b32dec-create nn=1 err=0
+tr-b32dec-exec nn=1 err=0 hex=666f6f626172
+ip-copy-empty -50
+ip-add-noclass -50

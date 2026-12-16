@@ -1,3 +1,5 @@
+## 2026-12-16 - B108 gate PASS: Security breadth 46 (7 new groups: cert identity/summary/SAN/CA key, trust setters and pinning, policy OID/options/revocation, EC key attribute+algorithm matrix, ECDH std/cofactor, transform digests/base32/errors, SecItem parameter errors; 82-line host golden x2, eden-host 0 diffs; warm B108-CHECK PASS 1/1; fix SecPolicySetOptionsValue NULL removes the key; Security dfdba277 promoted)
+
 ## 2026-12-16 - B107 gate PASS: networking CLI 14 (ifconfig -C cloneable interface names, -L IPv6 address lifetimes, -X regex interface filter; -C wins over -l and family args, -X filters both -l names and detail listing; host golden x2 27/27, warm B107-GATE PASS 27/27 x2 testers; B105/B85 host regression PASS)
 
 ## 2026-12-16 - F155 gate PASS: Foundation breadth 28 (json3-tld/serialization, pred3 functions/expressions, kvc3 search order and proxies, decimal3 behavior/locale, cal3 ISO week, locale3 components, number3 factory promotion; fixes NSKeyValueCoding setArgument &ioValue/&outError, Foundation promoted d565639a; warm F155-gate 1/1, F152/F150 regression diff=0)
