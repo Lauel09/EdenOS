@@ -1,3 +1,5 @@
+## 2026-12-16 - C230 gate PASS: libsystem_c breadth 15 (2982 cases, 269 new in 25 families: stdio/pf/scanf/mb/locale/iconv/regex/glob/fnmatch/strftime/pwdgrp/env/getopt/sort/search/fts/str/wcs/vis/conf/spawn/time/math/asl; warm C230-CHECK PASS n=2979 matched=2979 skipped=3 tzdata only; probe-only, no library change)
+
 ## 2026-12-16 - C232 gate PASS: libresolv breadth 11 (186 golden lines, 95 new: ns_name*, p_*/ns_sprintrr, res_* helpers, res_search/querydomain, gethostbyname*, res_send TCP TC/EDNS; warm C232-CHECK PASS 186 notes=4 documented xl; no library change)
 
 ## 2026-12-16 - C229 gate PASS: libsystem_malloc breadth 20 probe-only (12 new groups/1962 pinned keys x2 envs: type_ops, globals, legacy/wrapped/freezedry, purgeable vtable, align/pvalloc, printf %y/%q, registry/nesting, thread options; warm C226-PASS 1962/1962 base + MallocScribble; library unchanged dcf0328e)
