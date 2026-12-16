@@ -869,12 +869,29 @@ res_nsearch_2(res_state statp, const char *name, int class, int type, u_char *an
 					break;
 #endif
 				case TRY_AGAIN:
+#ifdef __RAVYNOS__
+					/* host probe: SERVFAIL keeps searching;
+					 * REFUSED/NOTIMP stop with no as-is try. */
+					if (hp->rcode == ns_r_servfail)
+					{
+						got_servfail++;
+						break;
+					}
+					if (hp->rcode == ns_r_refused ||
+					    hp->rcode == ns_r_notimpl)
+					{
+						loop_norecovery = 1;
+						done++;
+						break;
+					}
+#else
 					if (hp->rcode == ns_r_refused)
 					{
 						/* try next search element, if any */
 						got_servfail++;
 						break;
 					}
+#endif
 					/* FALLTHROUGH */
 				default:
 					/* anything else implies that we're done */

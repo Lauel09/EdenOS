@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-16 - C210 gate PASS: libresolv breadth 6 (p_option RES_NO_NIBBLE2, sprintrrf zero-rdata hexify, res_nsearch SERVFAIL-continues/REFUSED-stops search incl REFUSED h_errno pinned; cold PASS x3 C210-CHECK 185 notes=0; promoted libresolv 22a139ee)
 ## 2026-12-16 - C211 gate PASS: libsystem_malloc breadth 16 (zero-on-free <=8192 wins over scribble in cache/no-lock paths; warm PASS x2 C211-PASS 794/794 both envs; promoted libsystem_malloc d2312e34)
 ## 2026-12-16 - C209 gate PASS: libsystem_c breadth 11 (235 new cases/18 families on C203 corpus; probe-only, no lib change; warm PASS C209-CHECK n=1697 matched=1697 diffs=0 skipped=2 tzdata; promoted C209-survey 459e31ba)
 ## 2026-12-16 - C208 gate PASS: libsystem_kernel breadth 13 (cond/rwlock/sem timeouts, kevent64, mmap/socket/filetime/fcntl/clock/sysctl/mach-sem/spawn-env edges; probe-only; warm PASS C208-CHECK n=1366 diffs=53 known_outoflane=53 incl MAP_32BIT + utimensat-nsec kernel handovers; promoted C208-probe 72f55a8f)

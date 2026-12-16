@@ -722,6 +722,14 @@ ns_sprintrrf(const u_char *msg, size_t msglen,
 	int n, m;
 	char *p;
 
+#ifdef __RAVYNOS__
+	/* host probe: zero remaining rdata prints no parenthesised dump. */
+	if (edata - rdata == 0) {
+		len = SPRINTF((tmp, "\\# 0\t; %s", comment));
+		T(addstr(tmp, len, &buf, &buflen));
+		return (buf - obuf);
+	}
+#endif
 	len = SPRINTF((tmp, "\\# %u (\t; %s", (unsigned int)(edata - rdata), comment));
 	T(addstr(tmp, len, &buf, &buflen));
 	while (rdata < edata) {
