@@ -1,6 +1,28 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # libsystem_malloc breadth (rolling)
 
+## C242 breadth 23 (successor of C238)
+- Probe tools/tests/C242-probe.c, goldens C242-probe{,.scribble}.host.txt:
+  C238 corpus + 6 groups (zone_apis3, printf4, nano_stats2, type_realloc2,
+  fork_topt2, purgeable_vtab3); 2552 pinned keys per env, 196 new; two
+  identical host runs each (f7f131fc / fe85722a). Host --check-e PASS
+  2552/2552 against dcf0328e; no library change.
+- New pinned facts: malloc_zone_malloc_with_options_np(zone,align,size,opts)
+  needs size a multiple of align (16/96, 64/128 zeroed OK; align 3 NULL,
+  errno 0); zone_realloc(z,NULL,0) and zone_calloc(z,0,0) non-NULL; 14 sizes
+  each add one zone block and one mstats chunk, malloc_size==good_size,
+  batch blocks/size_in within [n*req,n*good]; typed realloc grow keeps
+  contents, max size NULL+ENOMEM, type_posix_memalign align 1 EINVAL;
+  fork inherits thread options 0x400/0x800/2^62 (parent kept, nested fork,
+  child change isolated, new thread starts at 0).
+- Purgeable zone: version >= 12 and every vtable slot up to introspect
+  non-NULL; calloc zeroed, valloc page-aligned, claimed_address crosses
+  zones, statistics include it; pinned size(64B block)=0 and
+  blocks_in_use not positive.
+- printf4: 12 more malloc_printf formats (widths/flags/length modifiers,
+  %y bounds and huge, NULL %s, 1KB %s, %llu max, %%) print empty text on
+  the host; Eden matches.
+
 ## C238 breadth 22 (successor of C234)
 - Probe tools/tests/C238-probe.c, goldens C238-probe{,.scribble}.host.txt:
   C234 corpus + 9 groups (type_ops2, registry_stats2, purgeable_vtab2,
