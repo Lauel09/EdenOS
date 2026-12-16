@@ -1084,8 +1084,8 @@ OSStatus SecTrustEvaluate(SecTrustRef trust, SecTrustResultType *result) {
 
 OSStatus SecTrustGetTrustResult(SecTrustRef trust, SecTrustResultType *result) {
     if (!trust || !result) return ERR_PARAM;
-    evaluate_trust(trust);
-    *result = (SecTrustResultType)trust->evalResult;
+    /* Apple returns the current result without evaluating; invalid before. */
+    *result = trust->evaluated ? (SecTrustResultType)trust->evalResult : (SecTrustResultType)0;
     return 0;
 }
 

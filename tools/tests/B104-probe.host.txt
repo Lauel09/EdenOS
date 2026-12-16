@@ -1,0 +1,118 @@
+pg-basic nn=1 tid=1 oidst=0 oidlen=9 oid=2a864886f763640102 name=str(basicX509) valst=0 vallen=0 val= tpst=-67585 tpnn=0 propcnt=1
+pg-basic keys=SecPolicyOid
+pg-ssl-srv nn=1 tid=1 oidst=0 oidlen=9 oid=2a864886f763640103 name=str(sslServer) valst=0 vallen=9 val=682e6578616d706c65 tpst=-67585 tpnn=0 propcnt=2
+pg-ssl-srv keys=SecPolicyName,SecPolicyOid
+pg-ssl-cli-null nn=1 tid=1 oidst=0 oidlen=9 oid=2a864886f763640103 name=str(sslClient) valst=0 vallen=0 val= tpst=-67585 tpnn=0 propcnt=2
+pg-ssl-cli-null keys=SecPolicyClient,SecPolicyOid
+pg-rev-1 nn=1 tid=1 oidst=0 oidlen=9 oid=2a864886f763640115 name=str(revocation) valst=0 vallen=0 val= tpst=-67585 tpnn=0 propcnt=1
+pg-rev-1 keys=SecPolicyOid
+pg-rev-2 nn=1 tid=1 oidst=0 oidlen=9 oid=2a864886f763640115 name=str(revocation) valst=0 vallen=0 val= tpst=-67585 tpnn=0 propcnt=1
+pg-rev-2 keys=SecPolicyOid
+pg-oid nn=1 tid=1 oidst=0 oidlen=9 oid=2a864886f763640113 name=str(MacAppStoreReceipt) valst=0 vallen=0 val= tpst=-67585 tpnn=0 propcnt=1
+pg-oid keys=SecPolicyOid
+pg-props nn=1 tid=1 oidst=0 oidlen=9 oid=2a864886f763640103 name=str(sslServer) valst=0 vallen=0 val= tpst=-67585 tpnn=0 propcnt=1
+pg-props keys=SecPolicyOid
+pg-nulloid st=-50
+pg-nullout st=-50
+pg-getvalue-null st=-50
+psp-create nn=1
+psp-set 0
+psp-props cnt=1
+psp keys=SecPolicyOid
+psp-set-null -50
+psp-props2 cnt=1
+psp2 keys=SecPolicyOid
+ti-create st=0 nn=1
+ti-tid=1 cert-tid=1 key-tid=0 pol-tid=0
+ti-count=1
+ti-at0 nn=1 eq=1
+ti-chain nn=1 cnt=1 eq0=1
+ti-pols st=0 cnt=1
+ti-setpol2 0
+ti-pols2 st=0 cnt=2
+ti-props nn=1 cnt=1
+ ti-prop[0] kind=dict
+ti-prop keys=error,title
+ti-vtime-unset-nonzero=1
+ti-setdate 0
+ti-vtime2=500000000
+ti-setkc-null 0
+ti-result st=0 res=0
+ct-junk nn=0
+ct-tid=1
+ct-leaf-tid=1
+cv-version nn=1 err=0 ent=dict val=str(3)
+version keys=2.16.840.1.113741.2.1.1.1.2
+cv-serial nn=1 err=0 ent=dict val=str(4B C3 58 F5 A4 07 CC 18 9F 1B 35 3F 67 B4 DE C6 3C BD 96 4C)
+serial keys=2.16.840.1.113741.2.1.1.1.3
+cv-subject nn=1 err=0 ent=dict val=arr
+subject keys=2.16.840.1.113741.2.1.1.1.8
+cv-issuer nn=1 err=0 ent=dict val=arr
+issuer keys=2.16.840.1.113741.2.1.1.1.5
+cv-notbefore nn=1 err=0 ent=dict val=num(599529600)
+notbefore keys=2.16.840.1.113741.2.1.1.1.6
+cv-notafter nn=1 err=0 ent=dict val=num(1230681600)
+notafter keys=2.16.840.1.113741.2.1.1.1.7
+cv-cn nn=1 err=0 ent=dict val=arr
+cn keys=2.5.4.3
+cv-ca-basic nn=1 err=0 ent=dict val=arr
+ca-basic keys=2.5.29.19
+rnd-ok st=0 nonzero=1
+rnd-zero st=0
+rnd-nullrng st=0
+kc-rsa nn=1 tid=1
+kc-rsa-attrs nn=1 cnt=23
+kc-rsa keys=asen,bsiz,class,decr,drve,encr,esiz,extr,kcls,klbl,modi,next,perm,priv,sens,sign,snrc,type,unwp,v_Data,vrfy,vyrc,wrap
+ type kind=str(42)
+ class kind=str(0)
+ bits kind=num(2048)
+ cansign kind=bool(0)
+ canenc kind=bool(1)
+ canverify kind=bool(1)
+ isext kind=bool(1)
+kc-rsa-pub nn=1 eqself=1
+kc-ec nn=1 tid=1
+kc-ec-attrs nn=1 cnt=23
+kc-ec keys=asen,bsiz,class,decr,drve,encr,esiz,extr,kcls,klbl,modi,next,perm,priv,sens,sign,snrc,type,unwp,v_Data,vrfy,vyrc,wrap
+ type kind=str(73)
+ class kind=str(0)
+ bits kind=num(256)
+ cansign kind=bool(0)
+ canenc kind=bool(1)
+ canverify kind=bool(1)
+ isext kind=bool(1)
+kc-ec-pub nn=1 eqself=1
+kc-sign-pub nn=0 err=-50
+kc-verify-junk ok=0 err=-67808
+kc-ec-sign-pub nn=0 err=-50
+kg-gen nn=1
+kg-attrs cnt=23
+kg keys=asen,bsiz,class,decr,drve,encr,esiz,extr,kcls,klbl,modi,next,perm,priv,sens,sign,snrc,type,unwp,v_Data,vrfy,vyrc,wrap
+ bits kind=num(1024)
+ cansign kind=bool(1)
+kg-isa[rsa-pkcs1-sha256-sign]=1
+kg-isa[rsa-pkcs1-sha1-sign]=1
+kg-isa[rsa-pss-sha256-sign]=1
+kg-isa[rsa-oaep-enc]=0
+kg-isa[rsa-raw-enc]=0
+kg-isa[ecdsa-sign-on-rsa]=0
+kg-isa[rsa-verify]=1
+kg-sign nn=1 err=0 len=128
+kg-verify ok=1 err=0
+kg-verify-bad ok=0 err=-67808
+kg-ec-gen nn=1
+kg-ec-sign nn=1 err=0
+kg-ec-verify ok=1 err=0
+td-sha1 len=20 hex=a9993e364706816aba3e25717850c26c9cd0d89d
+td-sha256 len=32 hex=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+td-sha384 len=48 hex=cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7
+td-sha512 len=64 hex=ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f
+td-sha256-empty len=32 hex=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+tb-enc-create nn=1
+tb-enc nn=1 err=0 kind=data len=16 txt=aGVsbG8gd29ybGQ=
+tb-dec-create nn=1
+tb-dec nn=1 err=0 eq=1
+tt-create nn=1
+tt-1 nn=1 err=0
+tt-2 nn=0 err=16 eq=0
+tt-setattr-after=0

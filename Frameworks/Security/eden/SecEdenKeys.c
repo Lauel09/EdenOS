@@ -185,7 +185,10 @@ SecKeyRef SecTrustCopyKey(SecTrustRef trust) {
 
 SecKeyRef SecKeyCopyPublicKey(SecKeyRef key) {
     if (!is_key_obj(key)) return NULL;
-    return key_copy_public_inner((struct __SecKey *)key);
+    struct __SecKey *k = (struct __SecKey *)key;
+    /* Apple returns the same object when the key already is public. */
+    if ((k->kind == 1 && !k->d) || (k->kind == 2 && !k->ecPriv)) return (SecKeyRef)CFRetain(key);
+    return key_copy_public_inner(k);
 }
 
 CFIndex SecKeyGetAlgorithmId(SecKeyRef key) {
