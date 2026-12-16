@@ -3484,28 +3484,34 @@ inet_sockpr_v(int proto, const char *name)
 	size_t len, item_size;
 	int istcp = (proto == IPPROTO_TCP);
 	int retval = 0;
+	int try = 0;
 	u_int count, i;
 	static int first = 1;
 
 	mibvar = istcp ? "net.inet.tcp.pcblist_n" : "net.inet.udp.pcblist_n";
 	item_size = 0;
-	len = 0;
-	if (sysctlbyname(mibvar, NULL, &len, NULL, 0) < 0) {
-		warn("sysctl: %s", mibvar);
-		return -1;
-	}
-	if ((buf = malloc(len)) == NULL) {
-		warn("malloc %lu bytes", (u_long)len);
-		return -1;
-	}
-	if (sysctlbyname(mibvar, buf, &len, NULL, 0) < 0) {
-		warn("sysctl: %s", mibvar);
+	for (;;) {
+		len = 0;
+		if (sysctlbyname(mibvar, NULL, &len, NULL, 0) < 0) {
+			warn("sysctl: %s", mibvar);
+			return -1;
+		}
 		free(buf);
-		return -1;
+		if ((buf = malloc(len > 0 ? len : 1)) == NULL) {
+			warn("malloc %lu bytes", (u_long)len);
+			return -1;
+		}
+		if (sysctlbyname(mibvar, buf, &len, NULL, 0) == 0)
+			break;
+		if (errno != ENOMEM || ++try >= 5) {
+			warn("sysctl: %s", mibvar);
+			free(buf);
+			return -1;
+		}
 	}
 	if (len <= sizeof(struct xinpgen)) {
 		free(buf);
-		return -1;
+		return 0;
 	}
 	lim = buf + len;
 	oxig = (struct xinpgen *)buf;
@@ -3584,6 +3590,8 @@ inet_sockpr_v(int proto, const char *name)
 				    "rhiwat  shiwat          process:pid    "
 				    "state  options           gencnt    "
 				    "flags   flags1 usecnt rtncnt fltrs");
+			else if (bflag)
+				printf("      rxbytes      txbytes");
 			printf("\n");
 			first = 0;
 		}
@@ -3619,6 +3627,17 @@ inet_sockpr_v(int proto, const char *name)
 			    (unsigned long long)xi->inp_gencnt,
 			    (unsigned)xi->inp_flags,
 			    (unsigned)xi->inp_flags2, 0u, 0u, 0u);
+		} else if (bflag) {
+			u_int64_t rx = 0, tx = 0;
+			size_t tc, ntc = sizeof(xsostats->xst_tc_stats) /
+			    sizeof(xsostats->xst_tc_stats[0]);
+
+			for (tc = 0; tc < ntc; tc++) {
+				rx += xsostats->xst_tc_stats[tc].rxbytes;
+				tx += xsostats->xst_tc_stats[tc].txbytes;
+			}
+			printf(" %12llu %12llu",
+			    (unsigned long long)rx, (unsigned long long)tx);
 		}
 		putchar('\n');
 	}
@@ -3970,7 +3989,7 @@ inet_sockpr(int proto, const char *name)
 {
 	char *buf = NULL, *next, *lim;
 
-	if ((vflag || Aflag) && !Lflag)
+	if ((vflag || bflag || Aflag) && !Lflag)
 		return inet_sockpr_v(proto, name);
 	if (!Lflag) {
 		/*

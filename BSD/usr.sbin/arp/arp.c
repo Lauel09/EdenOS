@@ -185,6 +185,8 @@ main(int argc, char *argv[])
 		} else {
 			int do_proxy = 0, i;
 
+			if (argc < 1)
+				usage();
 			for (i = 1; i < argc; i++) {
 				if (strncmp(argv[i], "pub",
 				    sizeof("pub")) == 0) {

@@ -1,0 +1,36 @@
+## route -n get
+rc=0
+[stdout]
+[stderr]
+route: writing to routing socket: Invalid argument
+## route -n get -bogus 127.0.0.1
+rc=64
+[stdout]
+[stderr]
+route: bad keyword: bogus
+usage: route [-dnqtv] command [[modifiers] args]
+## route -n get -prefixlen 33 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+prefixlen not supported in this af
+## route -n get -prefixlen 8 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+prefixlen not supported in this af
+## route -n get -ifscope bogus 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+route: bad interface name
+## route -n get -interface bogus 127.0.0.1
+rc=68
+[stdout]
+[stderr]
+route: bad address: bogus
+## route -n get 300.1.1.1
+rc=68
+[stdout]
+[stderr]
+route: bad address: 300.1.1.1

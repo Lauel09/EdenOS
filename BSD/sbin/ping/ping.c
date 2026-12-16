@@ -456,7 +456,7 @@ ping(int argc, char *const *argv)
 		case 'h': /* Packet size increment for ping sweep */
 			ltmp = strtonum(optarg, 1, INT_MAX, &errstr);
 			if (errstr != NULL) {
-				errx(EX_USAGE, "invalid packet size: `%s'",
+				errx(EX_USAGE, "invalid increment size: `%s'",
 				    optarg);
 			}
 			sweepincr = (int)ltmp;

@@ -1,0 +1,4 @@
+## hdr inet -abn
+Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes
+## hdr local -abn
+Address          Type   Recv-Q Send-Q            Inode             Conn             Refs          Nextref      rxbytes      txbytes Addr

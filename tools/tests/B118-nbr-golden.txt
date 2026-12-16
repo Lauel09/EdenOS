@@ -1,0 +1,247 @@
+## arp 
+rc=1
+[stdout]
+[stderr]
+usage: arp [-n] [-i interface] hostname
+       arp [-n] [-i interface] [-l] -a
+       arp -d hostname [pub] [ifscope interface]
+       arp -d [-i interface] -a
+       arp -s hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -S hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -f filename
+## arp -Z
+rc=1
+[stdout]
+[stderr]
+arp: illegal option -- Z
+usage: arp [-n] [-i interface] hostname
+       arp [-n] [-i interface] [-l] -a
+       arp -d hostname [pub] [ifscope interface]
+       arp -d [-i interface] -a
+       arp -s hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -S hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -f filename
+## arp -s
+rc=1
+[stdout]
+[stderr]
+usage: arp [-n] [-i interface] hostname
+       arp [-n] [-i interface] [-l] -a
+       arp -d hostname [pub] [ifscope interface]
+       arp -d [-i interface] -a
+       arp -s hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -S hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -f filename
+## arp -s 1.2.3.4
+rc=1
+[stdout]
+[stderr]
+usage: arp [-n] [-i interface] hostname
+       arp [-n] [-i interface] [-l] -a
+       arp -d hostname [pub] [ifscope interface]
+       arp -d [-i interface] -a
+       arp -s hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -S hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -f filename
+## arp -d
+rc=1
+[stdout]
+[stderr]
+usage: arp [-n] [-i interface] hostname
+       arp [-n] [-i interface] [-l] -a
+       arp -d hostname [pub] [ifscope interface]
+       arp -d [-i interface] -a
+       arp -s hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -S hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -f filename
+## arp -i
+rc=1
+[stdout]
+[stderr]
+arp: option requires an argument -- i
+usage: arp [-n] [-i interface] hostname
+       arp [-n] [-i interface] [-l] -a
+       arp -d hostname [pub] [ifscope interface]
+       arp -d [-i interface] -a
+       arp -s hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -S hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -f filename
+## arp -f
+rc=1
+[stdout]
+[stderr]
+usage: arp [-n] [-i interface] hostname
+       arp [-n] [-i interface] [-l] -a
+       arp -d hostname [pub] [ifscope interface]
+       arp -d [-i interface] -a
+       arp -s hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -S hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -f filename
+## arp -n -a -i lo0
+rc=0
+[stdout]
+[stderr]
+## arp -n -i lo0 127.0.0.1
+rc=1
+[stdout]
+127.0.0.1 (127.0.0.1) -- no entry on lo0
+[stderr]
+## arp -n 192.0.2.1
+rc=1
+[stdout]
+192.0.2.1 (192.0.2.1) -- no entry
+[stderr]
+## arp -n nosuch.invalid
+rc=1
+[stdout]
+[stderr]
+arp: nosuch.invalid: Unknown host
+## arp -l -i lo0
+rc=1
+[stdout]
+[stderr]
+usage: arp [-n] [-i interface] hostname
+       arp [-n] [-i interface] [-l] -a
+       arp -d hostname [pub] [ifscope interface]
+       arp -d [-i interface] -a
+       arp -s hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -S hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -f filename
+## ndp 
+rc=1
+[stdout]
+usage: ndp hostname
+       ndp -a[lntx]
+       ndp -A wait [-nt]
+       ndp -c[nt]
+       ndp -d[nt] hostname
+       ndp -f[nt] filename
+       ndp -H
+       ndp -i interface [flags...]
+       ndp -I [interface | delete]
+       ndp -p
+       ndp -P
+       ndp -r
+       ndp -R
+       ndp -s hostname ether_addr [temp] [proxy]
+       ndp -w
+       ndp -W cfgfile
+       ndp -z[n]
+[stderr]
+## ndp -Z
+rc=1
+[stdout]
+usage: ndp hostname
+       ndp -a[lntx]
+       ndp -A wait [-nt]
+       ndp -c[nt]
+       ndp -d[nt] hostname
+       ndp -f[nt] filename
+       ndp -H
+       ndp -i interface [flags...]
+       ndp -I [interface | delete]
+       ndp -p
+       ndp -P
+       ndp -r
+       ndp -R
+       ndp -s hostname ether_addr [temp] [proxy]
+       ndp -w
+       ndp -W cfgfile
+       ndp -z[n]
+[stderr]
+ndp: illegal option -- Z
+## ndp -d
+rc=1
+[stdout]
+usage: ndp hostname
+       ndp -a[lntx]
+       ndp -A wait [-nt]
+       ndp -c[nt]
+       ndp -d[nt] hostname
+       ndp -f[nt] filename
+       ndp -H
+       ndp -i interface [flags...]
+       ndp -I [interface | delete]
+       ndp -p
+       ndp -P
+       ndp -r
+       ndp -R
+       ndp -s hostname ether_addr [temp] [proxy]
+       ndp -w
+       ndp -W cfgfile
+       ndp -z[n]
+[stderr]
+## ndp -s
+rc=1
+[stdout]
+usage: ndp hostname
+       ndp -a[lntx]
+       ndp -A wait [-nt]
+       ndp -c[nt]
+       ndp -d[nt] hostname
+       ndp -f[nt] filename
+       ndp -H
+       ndp -i interface [flags...]
+       ndp -I [interface | delete]
+       ndp -p
+       ndp -P
+       ndp -r
+       ndp -R
+       ndp -s hostname ether_addr [temp] [proxy]
+       ndp -w
+       ndp -W cfgfile
+       ndp -z[n]
+[stderr]
+## ndp -i
+rc=1
+[stdout]
+usage: ndp hostname
+       ndp -a[lntx]
+       ndp -A wait [-nt]
+       ndp -c[nt]
+       ndp -d[nt] hostname
+       ndp -f[nt] filename
+       ndp -H
+       ndp -i interface [flags...]
+       ndp -I [interface | delete]
+       ndp -p
+       ndp -P
+       ndp -r
+       ndp -R
+       ndp -s hostname ether_addr [temp] [proxy]
+       ndp -w
+       ndp -W cfgfile
+       ndp -z[n]
+[stderr]
+## ndp -f
+rc=1
+[stdout]
+usage: ndp hostname
+       ndp -a[lntx]
+       ndp -A wait [-nt]
+       ndp -c[nt]
+       ndp -d[nt] hostname
+       ndp -f[nt] filename
+       ndp -H
+       ndp -i interface [flags...]
+       ndp -I [interface | delete]
+       ndp -p
+       ndp -P
+       ndp -r
+       ndp -R
+       ndp -s hostname ether_addr [temp] [proxy]
+       ndp -w
+       ndp -W cfgfile
+       ndp -z[n]
+[stderr]
+## ndp -n 2001:db8::1
+rc=1
+[stdout]
+Neighbor                                Linklayer Address  Netif Expire    St Flgs Prbs
+2001:db8::1 (2001:db8::1) -- no entry
+[stderr]
+## ndp -n nosuch.invalid
+rc=0
+[stdout]
+[stderr]
+ndp: nosuch.invalid: nodename nor servname provided, or not known

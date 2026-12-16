@@ -1,0 +1,15 @@
+## -I bogus
+rc=0
+Name       Mtu   Network       Address            Ipkts Ierrs    Opkts Oerrs  Coll
+## -m
+N/N mbufs in use:
+N/N mbuf NKB clusters in use
+N/N mbuf NKB clusters in use
+N/N mbuf NKB clusters in use
+N KB allocated to network N.N% in use
+## -I lo0 -n
+Name       Mtu   Network       Address            Ipkts Ierrs    Opkts Oerrs  Coll
+row lo0 16384 <Link#1>
+row lo0 16384 127 127.0.0.1
+row lo0 16384 ::1/128 ::1
+row lo0 16384 fe80::1%lo0 fe80:1::1

@@ -51,6 +51,17 @@ Tool: BSD/usr.sbin/netstat/netstat.c (MPL-2.0). macOS host is the reference.
   xsockstat_n data_stats; the plain listing path does not read
   xsockstat_n yet, so `-b` socket counters are SKIPped, like `-B`
   rows (private bpf_d).
+- B118: `-b` Internet socket counters are now read from the pcblist_n
+  records: `inet_sockpr` takes the `inet_sockpr_v` listing whenever
+  `-b` is set, and each row appends the summed
+  `xsockstat_n.xst_tc_stats[].rxbytes/txbytes` after `(state)`. The
+  pcblist_n read retries on ENOMEM (same pattern as the other
+  sysctl readers here). The UNIX listing keeps the -b gap
+  (unp_pcblist64 has no xsockstat) and `-B` rows keep the bpf_d gap.
+  `-I bogus` prints the interface header only (rc 0); `-m` and
+  `-I lo0 -n` are pinned line-for-line with counter digits collapsed.
+  Probes: tools/tests/B118-netstat-probe.sh,
+  B118-netstat2-probe.sh, goldens B118-netstat{,-2}-golden.txt.
 
 ## Probe modes (B109, B112)
 

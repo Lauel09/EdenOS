@@ -1,0 +1,226 @@
+## scutil -h
+rc=64
+[stdout]
+[stderr]
+scutil: invalid option -- h
+usage: /usr/sbin/scutil
+	interactive access to the dynamic store.
+   or: /usr/sbin/scutil --prefs [preference-file]
+	interactive access to the [raw] stored preferences.
+   or: /usr/sbin/scutil [-W] -r nodename
+   or: /usr/sbin/scutil [-W] -r address
+   or: /usr/sbin/scutil [-W] -r local-address remote-address
+	check reachability of node, address, or address pair (-W to "watch").
+   or: /usr/sbin/scutil -w dynamic-store-key [ -t timeout ]
+	-w	wait for presense of dynamic store key
+	-t	time to wait for key
+   or: /usr/sbin/scutil --get pref
+   or: /usr/sbin/scutil --set pref [newval]
+   or: /usr/sbin/scutil --get filename path key
+	pref	display (or set) the specified preference.  Valid preferences
+		include:
+			ComputerName, LocalHostName, HostName
+	newval	New preference value to be set.  If not specified,
+		the new value will be read from standard input.
+   or: /usr/sbin/scutil --dns
+	show DNS configuration.
+   or: /usr/sbin/scutil --proxy
+	show "proxy" configuration.
+   or: /usr/sbin/scutil --nwi
+	show network information
+   or: /usr/sbin/scutil --nc
+	show VPN network configuration information. Use --nc help for full command list
+   or: /usr/sbin/scutil --renew [interface-name]
+	re-evaluate network configuration on the interface.
+   or: /usr/sbin/scutil --allow-new-interfaces [off|on]
+	manage new interface creation with screen locked.
+   or: /usr/sbin/scutil --error err#
+	display a descriptive message for the given error code
+## scutil --help
+rc=64
+[stdout]
+[stderr]
+usage: /usr/sbin/scutil
+	interactive access to the dynamic store.
+   or: /usr/sbin/scutil --prefs [preference-file]
+	interactive access to the [raw] stored preferences.
+   or: /usr/sbin/scutil [-W] -r nodename
+   or: /usr/sbin/scutil [-W] -r address
+   or: /usr/sbin/scutil [-W] -r local-address remote-address
+	check reachability of node, address, or address pair (-W to "watch").
+   or: /usr/sbin/scutil -w dynamic-store-key [ -t timeout ]
+	-w	wait for presense of dynamic store key
+	-t	time to wait for key
+   or: /usr/sbin/scutil --get pref
+   or: /usr/sbin/scutil --set pref [newval]
+   or: /usr/sbin/scutil --get filename path key
+	pref	display (or set) the specified preference.  Valid preferences
+		include:
+			ComputerName, LocalHostName, HostName
+	newval	New preference value to be set.  If not specified,
+		the new value will be read from standard input.
+   or: /usr/sbin/scutil --dns
+	show DNS configuration.
+   or: /usr/sbin/scutil --proxy
+	show "proxy" configuration.
+   or: /usr/sbin/scutil --nwi
+	show network information
+   or: /usr/sbin/scutil --nc
+	show VPN network configuration information. Use --nc help for full command list
+   or: /usr/sbin/scutil --renew [interface-name]
+	re-evaluate network configuration on the interface.
+   or: /usr/sbin/scutil --allow-new-interfaces [off|on]
+	manage new interface creation with screen locked.
+   or: /usr/sbin/scutil --error err#
+	display a descriptive message for the given error code
+## scutil -Z
+rc=64
+[stdout]
+[stderr]
+scutil: invalid option -- Z
+usage: /usr/sbin/scutil
+	interactive access to the dynamic store.
+   or: /usr/sbin/scutil --prefs [preference-file]
+	interactive access to the [raw] stored preferences.
+   or: /usr/sbin/scutil [-W] -r nodename
+   or: /usr/sbin/scutil [-W] -r address
+   or: /usr/sbin/scutil [-W] -r local-address remote-address
+	check reachability of node, address, or address pair (-W to "watch").
+   or: /usr/sbin/scutil -w dynamic-store-key [ -t timeout ]
+	-w	wait for presense of dynamic store key
+	-t	time to wait for key
+   or: /usr/sbin/scutil --get pref
+   or: /usr/sbin/scutil --set pref [newval]
+   or: /usr/sbin/scutil --get filename path key
+	pref	display (or set) the specified preference.  Valid preferences
+		include:
+			ComputerName, LocalHostName, HostName
+	newval	New preference value to be set.  If not specified,
+		the new value will be read from standard input.
+   or: /usr/sbin/scutil --dns
+	show DNS configuration.
+   or: /usr/sbin/scutil --proxy
+	show "proxy" configuration.
+   or: /usr/sbin/scutil --nwi
+	show network information
+   or: /usr/sbin/scutil --nc
+	show VPN network configuration information. Use --nc help for full command list
+   or: /usr/sbin/scutil --renew [interface-name]
+	re-evaluate network configuration on the interface.
+   or: /usr/sbin/scutil --allow-new-interfaces [off|on]
+	manage new interface creation with screen locked.
+   or: /usr/sbin/scutil --error err#
+	display a descriptive message for the given error code
+## scutil --get
+rc=64
+[stdout]
+[stderr]
+scutil: option `--get' requires an argument
+usage: /usr/sbin/scutil
+	interactive access to the dynamic store.
+   or: /usr/sbin/scutil --prefs [preference-file]
+	interactive access to the [raw] stored preferences.
+   or: /usr/sbin/scutil [-W] -r nodename
+   or: /usr/sbin/scutil [-W] -r address
+   or: /usr/sbin/scutil [-W] -r local-address remote-address
+	check reachability of node, address, or address pair (-W to "watch").
+   or: /usr/sbin/scutil -w dynamic-store-key [ -t timeout ]
+	-w	wait for presense of dynamic store key
+	-t	time to wait for key
+   or: /usr/sbin/scutil --get pref
+   or: /usr/sbin/scutil --set pref [newval]
+   or: /usr/sbin/scutil --get filename path key
+	pref	display (or set) the specified preference.  Valid preferences
+		include:
+			ComputerName, LocalHostName, HostName
+	newval	New preference value to be set.  If not specified,
+		the new value will be read from standard input.
+   or: /usr/sbin/scutil --dns
+	show DNS configuration.
+   or: /usr/sbin/scutil --proxy
+	show "proxy" configuration.
+   or: /usr/sbin/scutil --nwi
+	show network information
+   or: /usr/sbin/scutil --nc
+	show VPN network configuration information. Use --nc help for full command list
+   or: /usr/sbin/scutil --renew [interface-name]
+	re-evaluate network configuration on the interface.
+   or: /usr/sbin/scutil --allow-new-interfaces [off|on]
+	manage new interface creation with screen locked.
+   or: /usr/sbin/scutil --error err#
+	display a descriptive message for the given error code
+## scutil --set
+rc=64
+[stdout]
+[stderr]
+scutil: option `--set' requires an argument
+usage: /usr/sbin/scutil
+	interactive access to the dynamic store.
+   or: /usr/sbin/scutil --prefs [preference-file]
+	interactive access to the [raw] stored preferences.
+   or: /usr/sbin/scutil [-W] -r nodename
+   or: /usr/sbin/scutil [-W] -r address
+   or: /usr/sbin/scutil [-W] -r local-address remote-address
+	check reachability of node, address, or address pair (-W to "watch").
+   or: /usr/sbin/scutil -w dynamic-store-key [ -t timeout ]
+	-w	wait for presense of dynamic store key
+	-t	time to wait for key
+   or: /usr/sbin/scutil --get pref
+   or: /usr/sbin/scutil --set pref [newval]
+   or: /usr/sbin/scutil --get filename path key
+	pref	display (or set) the specified preference.  Valid preferences
+		include:
+			ComputerName, LocalHostName, HostName
+	newval	New preference value to be set.  If not specified,
+		the new value will be read from standard input.
+   or: /usr/sbin/scutil --dns
+	show DNS configuration.
+   or: /usr/sbin/scutil --proxy
+	show "proxy" configuration.
+   or: /usr/sbin/scutil --nwi
+	show network information
+   or: /usr/sbin/scutil --nc
+	show VPN network configuration information. Use --nc help for full command list
+   or: /usr/sbin/scutil --renew [interface-name]
+	re-evaluate network configuration on the interface.
+   or: /usr/sbin/scutil --allow-new-interfaces [off|on]
+	manage new interface creation with screen locked.
+   or: /usr/sbin/scutil --error err#
+	display a descriptive message for the given error code
+## scutil --get NoSuchKey
+rc=64
+[stdout]
+[stderr]
+usage: /usr/sbin/scutil
+	interactive access to the dynamic store.
+   or: /usr/sbin/scutil --prefs [preference-file]
+	interactive access to the [raw] stored preferences.
+   or: /usr/sbin/scutil [-W] -r nodename
+   or: /usr/sbin/scutil [-W] -r address
+   or: /usr/sbin/scutil [-W] -r local-address remote-address
+	check reachability of node, address, or address pair (-W to "watch").
+   or: /usr/sbin/scutil -w dynamic-store-key [ -t timeout ]
+	-w	wait for presense of dynamic store key
+	-t	time to wait for key
+   or: /usr/sbin/scutil --get pref
+   or: /usr/sbin/scutil --set pref [newval]
+   or: /usr/sbin/scutil --get filename path key
+	pref	display (or set) the specified preference.  Valid preferences
+		include:
+			ComputerName, LocalHostName, HostName
+	newval	New preference value to be set.  If not specified,
+		the new value will be read from standard input.
+   or: /usr/sbin/scutil --dns
+	show DNS configuration.
+   or: /usr/sbin/scutil --proxy
+	show "proxy" configuration.
+   or: /usr/sbin/scutil --nwi
+	show network information
+   or: /usr/sbin/scutil --nc
+	show VPN network configuration information. Use --nc help for full command list
+   or: /usr/sbin/scutil --renew [interface-name]
+	re-evaluate network configuration on the interface.
+   or: /usr/sbin/scutil --allow-new-interfaces [off|on]
+	manage new interface creation with screen locked.
+   or: /usr/sbin/scutil --error err#
+	display a descriptive message for the given error code
