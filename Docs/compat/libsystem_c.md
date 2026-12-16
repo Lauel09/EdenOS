@@ -1,10 +1,35 @@
 # libsystem_c - rolling compat notes
 
-- C271 latest (3849 cases = C265 3717 + 132 new in 10 families); warm guest
-  re-run PASS (BULKTEST3, 2026-12-17 01:19 IST): n=3844 matched=3844
+- C278 latest (4006 cases = C271 3849 + 157 new in 12 families); warm guest
+  re-run PASS (BULKTEST, 2026-12-17 02:40 IST): n=4001 matched=4001
   diffs=0 skipped=5.
 
-## C271 (latest)
+## C278 (latest)
+
+- Probe tools/tests/C278-survey.c includes the C271 corpus (main renamed)
+  and adds printf15 14, scanf12 14, stdlib20 14, env9 14, wchar12 14,
+  locale18 14, glob18 14, time12 13, ndbm7 10, regex18 14, sym4 12,
+  spawn6 10; built by tools/tests/C278-build.sh.
+- Corners: positional/width/length printf, long double and %a, scanf
+  conversions, strto* bases and overflow, bsearch/qsort edges, mkstemp/
+  mkdtemp/mktemp, getopt/getopt_long/getsubopt, setenv/putenv, realpath,
+  getcwd, mbrtowc state edges, collation/localeconv/nl_langinfo/strfmon,
+  glob flags, strftime/strptime/mktime/timegm, ndbm edge calls, regex
+  STARTEND/NOTBOL/NOTEOL/backrefs, RTLD_DEFAULT groups, posix_spawn/system/
+  popen.
+- Golden: two identical host runs, sha256 90b0fea5; host self-check
+  C278-CHECK PASS n=4006 matched=4006 diffs=0 skipped=0.
+- r1 warm FAIL: 8 diffs. Six clock cases on a warm guest with an off
+  realtime/monotonic clock (the same legacy cases passed in C271's warm
+  run); spawn4.8 only because the probe ran from /usr/local/bin with a
+  stale C230-survey in PATH; regex18.13 pinned pmatch after REG_NOMATCH,
+  which POSIX leaves unspecified. The probe now skips the six clock cases
+  when the guest clock is off, runs from a private dir, and pins only rc
+  on NOMATCH. Re-run PASS n=4001 matched=4001 diffs=0 skipped=5 (tzdata
+  class + glob as root).
+- No libsystem_c change was host-pinned.
+
+## C271 (previous)
 
 - Probe tools/tests/C271-survey.c includes the C265 corpus (main renamed)
   and adds stdio17 13, string10 13, wchar11 13, locale17 14, glob16 14,

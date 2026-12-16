@@ -211,7 +211,8 @@ _pthread_setcancelstate_exit(pthread_t thread, void *value_ptr)
 {
 	_pthread_update_cancel_state(thread,
 			_PTHREAD_CANCEL_STATE_MASK | _PTHREAD_CANCEL_TYPE_MASK,
-			PTHREAD_CANCEL_DISABLE | PTHREAD_CANCEL_DEFERRED);
+			PTHREAD_CANCEL_DISABLE | PTHREAD_CANCEL_DEFERRED |
+			_PTHREAD_CANCEL_EXITING);
 }
 
 #endif /* !BUILDING_VARIANT ] */

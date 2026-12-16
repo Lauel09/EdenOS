@@ -9,6 +9,8 @@
 #include <errno.h>
 #include <stddef.h>
 
+#include "internal.h"
+
 int
 pthread_jit_write_protect_supported_np(void)
 {
@@ -35,5 +37,7 @@ pthread_cpu_number_np(size_t *cpu_number_out)
 int
 pthread_self_is_exiting_np(void)
 {
-	return 0;
+	/* Apple: pthread_self()->cancel_state & _PTHREAD_CANCEL_EXITING. */
+	return (os_atomic_load2o(pthread_self(), cancel_state, relaxed) &
+			_PTHREAD_CANCEL_EXITING) != 0;
 }
