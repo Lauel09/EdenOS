@@ -25,6 +25,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <limits.h>
 
 #include <unicode/unorm2.h>
+#include <unicode/ubrk.h>
 #include <unicode/ucol.h>
 
 #include <CoreFoundation/CFString.h>
@@ -1548,8 +1549,24 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
 }
 
 -(NSString *)commonPrefixWithString:(NSString *)other options:(NSStringCompareOptions)options {
-   NSUnimplementedMethod();
-   return 0;
+   NSUInteger length=[self length], otherLength=[other length];
+   NSUInteger limit=length < otherLength ? length : otherLength, i=0;
+   BOOL caseInsensitive=(options & NSCaseInsensitiveSearch)!=0;
+
+   for (; i < limit; i++) {
+      unichar a=[self characterAtIndex:i];
+      unichar b=[other characterAtIndex:i];
+      if (a == b)
+         continue;
+      if (caseInsensitive) {
+         NSString *sa=[[NSString stringWithCharacters:&a length:1] lowercaseString];
+         NSString *sb=[[NSString stringWithCharacters:&b length:1] lowercaseString];
+         if ([sa isEqualToString:sb])
+            continue;
+      }
+      break;
+   }
+   return [self substringToIndex:i];
 }
 
 -(NSString *)stringByPaddingToLength:(NSUInteger)length withString:(NSString *)padding startingAtIndex:(NSUInteger)index {
@@ -1610,14 +1627,36 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
    return result;
 }
 
+static NSRange NSComposedCharacterRange(NSString *self, NSUInteger index, NSRange range, BOOL forRange) {
+   NSUInteger length=[self length];
+   if (index >= length)
+      return NSMakeRange(length, 0);
+   unichar *chars=NSZoneMalloc(NULL, length*sizeof(unichar));
+   [self getCharacters:chars];
+   UErrorCode status=U_ZERO_ERROR;
+   UBreakIterator *iterator=ubrk_open(UBRK_CHARACTER, NULL, chars, (int32_t)length, &status);
+   NSRange result=NSMakeRange(index, 0);
+   if (U_SUCCESS(status)) {
+      int32_t start=ubrk_preceding(iterator, (int32_t)index+1);
+      int32_t end=ubrk_following(iterator, (int32_t)index);
+      if (forRange && range.length > 0) {
+         start=ubrk_preceding(iterator, (int32_t)range.location+1);
+         end=ubrk_following(iterator, (int32_t)NSMaxRange(range)-1);
+      }
+      if (start >= 0 && end > start)
+         result=NSMakeRange((NSUInteger)start, (NSUInteger)(end-start));
+      ubrk_close(iterator);
+   }
+   NSZoneFree(NULL, chars);
+   return result;
+}
+
 -(NSRange)rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)index {
-   NSUnimplementedMethod();
-   return NSMakeRange(0,0);
+   return NSComposedCharacterRange(self, index, NSMakeRange(index, 0), NO);
 }
 
 -(NSRange)rangeOfComposedCharacterSequencesForRange:(NSRange)range {
-   NSUnimplementedMethod();
-   return NSMakeRange(0,0);
+   return NSComposedCharacterRange(self, range.location, range, YES);
 }
 
 typedef enum {
@@ -1724,12 +1763,39 @@ static NSString *NSNormalizedString(NSString *self, NSNormalizationForm2 form) {
 }
 
 -(NSUInteger)lengthOfBytesUsingEncoding:(NSStringEncoding)encoding {
-    return [[self dataUsingEncoding:encoding] length];
+    switch (encoding) {
+        case NSUnicodeStringEncoding:
+        case NSUTF16BigEndianStringEncoding:
+        case NSUTF16LittleEndianStringEncoding:
+            return [self length]*sizeof(unichar);
+        default:
+            return [[self dataUsingEncoding:encoding] length];
+    }
 }
 
 -(NSUInteger)maximumLengthOfBytesUsingEncoding:(NSStringEncoding)encoding {
-   NSUnimplementedMethod();
-   return 0;
+   NSUInteger length=[self length];
+   switch (encoding) {
+      case NSUTF8StringEncoding:
+         return length*3;
+      case NSUnicodeStringEncoding:
+      case NSUTF16BigEndianStringEncoding:
+      case NSUTF16LittleEndianStringEncoding:
+         return length*sizeof(unichar);
+      case NSASCIIStringEncoding:
+      case NSISOLatin1StringEncoding:
+      case NSISOLatin2StringEncoding:
+      case NSMacOSRomanStringEncoding:
+      case NSNEXTSTEPStringEncoding:
+      case NSWindowsCP1250StringEncoding:
+      case NSWindowsCP1251StringEncoding:
+      case NSWindowsCP1252StringEncoding:
+      case NSWindowsCP1253StringEncoding:
+      case NSWindowsCP1254StringEncoding:
+         return length;
+      default:
+         return [self lengthOfBytesUsingEncoding:encoding];
+   }
 }
 
 // FIX, not complete

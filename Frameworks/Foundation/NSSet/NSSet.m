@@ -404,6 +404,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return result;
 }
 
+-(NSArray *)sortedArrayUsingDescriptors:(NSArray *)descriptors {
+    return [[self allObjects] sortedArrayUsingDescriptors:descriptors];
+}
+
 -(NSSet *)filteredSetUsingPredicate:(NSPredicate *)predicate {
     NSMutableSet *result=[NSMutableSet setWithCapacity:[self count]];
     

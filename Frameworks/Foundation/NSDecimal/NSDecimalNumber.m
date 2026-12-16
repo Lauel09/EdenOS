@@ -357,11 +357,9 @@ static void decDigits(unsigned __int128 m, char *buf, size_t bufsize) {
 }
 
 -(NSUInteger)hash {
-    unsigned __int128 m = _mantissa;
-    int e = _exponent;
-    if (_nan) return 0;
-    while(m != 0 && m % 10 == 0) { m /= 10; e++; }
-    return (NSUInteger)((uint64_t)m * 31 + (uint64_t)(e + 1000)) ^ (_negative && _mantissa != 0 ? 0x5bd1e995 : 0);
+    /* Equal NSDecimalNumber and NSNumber values must hash alike; NSNumber
+       hashes the double value, so share that. */
+    return [[NSNumber numberWithDouble:[self doubleValue]] hash];
 }
 
 -(unsigned long long)unsignedLongLongValue {

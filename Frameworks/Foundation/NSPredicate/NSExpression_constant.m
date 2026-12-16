@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSString.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSNull.h>
+#import <Foundation/NSDate.h>
 
 /* Predicate-format rendering of a constant: strings are double-quoted with
    backslash escaping, arrays are brace-delimited with each element rendered
@@ -30,6 +31,10 @@ static NSString *constantDescription(id value) {
     [result appendString:@"\""];
     return result;
    }
+
+   if ([value isKindOfClass:[NSDate class]])
+    return [NSString stringWithFormat:@"CAST(%f, \"NSDate\")",
+            [(NSDate *)value timeIntervalSinceReferenceDate]];
 
    if ([value isKindOfClass:[NSArray class]]) {
     NSMutableString *result = [NSMutableString stringWithString:@"{"];

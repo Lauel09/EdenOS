@@ -38,6 +38,7 @@ typedef enum {
     NSISO2022JPStringEncoding = 21,
     NSMacOSRomanStringEncoding = 30,
     NSProprietaryStringEncoding = 0x00010000,
+    NSUTF16StringEncoding = NSUnicodeStringEncoding,
     NSUTF16BigEndianStringEncoding = 0x90000100,
     NSUTF16LittleEndianStringEncoding = 0x94000100,
     NSUTF32StringEncoding = 0x8c000100,

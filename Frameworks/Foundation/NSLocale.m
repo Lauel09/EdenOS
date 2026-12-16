@@ -16,6 +16,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSString.h>
 
 #include <locale.h>
+#include <unicode/uloc.h>
+#include <unicode/ucurr.h>
+#include <unicode/unum.h>
+#include <unicode/ustring.h>
 #include <string.h>
 #include "NSLocaleCountryNames.inc"
 
@@ -313,13 +317,21 @@ static NSDictionary *EdenLocaleSuffixPairs(NSString *suffix) {
 }
 
 +(NSArray *)ISOCountryCodes {
-   NSUnimplementedMethod();
-   return 0;
+   const char * const *codes=uloc_getISOCountries();
+   NSMutableArray *result=[NSMutableArray array];
+   int i;
+   for (i=0; codes[i] != NULL; i++)
+      [result addObject:[NSString stringWithUTF8String:codes[i]]];
+   return result;
 }
 
 +(NSArray *)ISOLanguageCodes {
-   NSUnimplementedMethod();
-   return 0;
+   const char * const *codes=uloc_getISOLanguages();
+   NSMutableArray *result=[NSMutableArray array];
+   int i;
+   for (i=0; codes[i] != NULL; i++)
+      [result addObject:[NSString stringWithUTF8String:codes[i]]];
+   return result;
 }
 
 +(NSArray *)ISOCurrencyCodes {
@@ -382,6 +394,57 @@ static NSDictionary *EdenLocaleSuffixPairs(NSString *suffix) {
 		
 		// Restore the initial locale
 		setlocale(LC_ALL, currentLocale);
+	}
+	/* libc may have no locale data for the identifier (guest de_DE):
+	   ICU supplies the host-pinned values (de_DE -> EUR, €, ",", "."). */
+	{
+		UErrorCode status = U_ZERO_ERROR;
+		UChar codeBuf[8], textBuf[64];
+		int32_t codeLen = 0, n = 0;
+		const char *loc = [canonicalIdentifier UTF8String];
+		NSString *code = [localeInfo objectForKey:NSLocaleCurrencyCode];
+		if (code == nil) {
+			codeLen = ucurr_forLocale(loc, codeBuf, 8, &status);
+			if (U_SUCCESS(status) && codeLen > 0) {
+				code = [NSString stringWithCharacters:codeBuf length:codeLen];
+				[localeInfo setObject:code forKey:NSLocaleCurrencyCode];
+			}
+		} else if ((codeLen = (int32_t)strlen([code UTF8String])) < 8) {
+			u_charsToUChars([code UTF8String], codeBuf, codeLen);
+		}
+		if (codeLen > 0 && [localeInfo objectForKey:NSLocaleCurrencySymbol] == nil) {
+			UBool isChoice = NO;
+			int32_t len = 0;
+			const UChar *name;
+			status = U_ZERO_ERROR;
+			name = ucurr_getName(codeBuf, loc, UCURR_SYMBOL_NAME, &isChoice, &len, &status);
+			if (U_SUCCESS(status) && name && len > 0)
+				[localeInfo setObject:[NSString stringWithCharacters:name length:len]
+					forKey:NSLocaleCurrencySymbol];
+		}
+		if ([localeInfo objectForKey:NSLocaleDecimalSeparator] == nil ||
+		    [localeInfo objectForKey:NSLocaleGroupingSeparator] == nil) {
+			UNumberFormat *fmt;
+			status = U_ZERO_ERROR;
+			fmt = unum_open(UNUM_DECIMAL, NULL, 0, loc, NULL, &status);
+			if (U_SUCCESS(status) && fmt) {
+				if ([localeInfo objectForKey:NSLocaleDecimalSeparator] == nil) {
+					status = U_ZERO_ERROR;
+					n = unum_getSymbol(fmt, UNUM_DECIMAL_SEPARATOR_SYMBOL, textBuf, 64, &status);
+					if (U_SUCCESS(status) && n > 0)
+						[localeInfo setObject:[NSString stringWithCharacters:textBuf length:n]
+							forKey:NSLocaleDecimalSeparator];
+				}
+				if ([localeInfo objectForKey:NSLocaleGroupingSeparator] == nil) {
+					status = U_ZERO_ERROR;
+					n = unum_getSymbol(fmt, UNUM_GROUPING_SEPARATOR_SYMBOL, textBuf, 64, &status);
+					if (U_SUCCESS(status) && n > 0)
+						[localeInfo setObject:[NSString stringWithCharacters:textBuf length:n]
+							forKey:NSLocaleGroupingSeparator];
+				}
+				unum_close(fmt);
+			}
+		}
 	}
 	if ([identifier hasPrefix:@"en_US"]) {
 		if ([localeInfo objectForKey:NSLocaleDecimalSeparator] == nil)

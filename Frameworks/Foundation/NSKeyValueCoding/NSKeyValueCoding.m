@@ -272,19 +272,15 @@ NSString *const NSUndefinedKeyException = @"NSUnknownKeyException";
     const char *keyCString = [key UTF8String];
     SEL sel = sel_getUid(keyCString);
 
-    // FIXME: getKey, _getKey, isKey, _isKey are missing
-
-    if ([self respondsToSelector:sel]) {
-        id value = [self _wrapReturnValueForSelector:sel];
-        return value;
-    }
-
     size_t keyCStringLength = strlen(keyCString);
     char *selBuffer = __builtin_alloca(keyCStringLength + 5);
 
     char *keyname = __builtin_alloca(keyCStringLength + 1);
     strcpy(keyname, keyCString);
 
+    /* Host: accessors are searched get<Key>, <key>, is<Key>, _get<Key>,
+       _<key>, _is<Key> (an object with both -nick and -getNick returns
+       getNick). */
     #define TRY_FORMAT(format)\
             sprintf(selBuffer, format, keyname);\
             sel = sel_getUid(selBuffer);\
@@ -292,11 +288,21 @@ NSString *const NSUndefinedKeyException = @"NSUnknownKeyException";
                 id value = [self _wrapReturnValueForSelector:sel];\
                 return value;\
             }
-    TRY_FORMAT("_%s");
     keyname[0] = toupper(keyname[0]);
     TRY_FORMAT("get%s");
-    TRY_FORMAT("_get%s");
+    sel = sel_getUid(keyCString);
+    if ([self respondsToSelector:sel]) {
+        id value = [self _wrapReturnValueForSelector:sel];
+        return value;
+    }
     TRY_FORMAT("is%s");
+    TRY_FORMAT("_get%s");
+    sprintf(selBuffer, "_%s", keyCString);
+    sel = sel_getUid(selBuffer);
+    if ([self respondsToSelector:sel]) {
+        id value = [self _wrapReturnValueForSelector:sel];
+        return value;
+    }
     TRY_FORMAT("_is%s");
     #undef TRY_FORMAT
 

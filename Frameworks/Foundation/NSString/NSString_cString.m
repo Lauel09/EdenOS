@@ -231,8 +231,24 @@ NSUInteger NSGetAnyCStringWithMaxLength(NSStringEncoding encoding, const unichar
             return NSGetCFStringWithMaxLength(characters,length, location, cString, maxLength, lossy);
         case NSWindowsCP1252StringEncoding:
             return NSGetCFStringWithMaxLength(characters,length, location, cString, maxLength, lossy);
-        case NSUTF8StringEncoding:
-            return NSGetCFStringWithMaxLength(characters,length, location, cString, maxLength, lossy);
+        case NSUTF8StringEncoding: {
+            NSUInteger resultLength = 0;
+            char *bytes = NSUnicodeToUTF8(characters, length, lossy, &resultLength, NULL, YES);
+            if (bytes == NULL) {
+                cString[0] = '\0';
+                return NSNotFound;
+            }
+            if (resultLength + 1 > maxLength) {
+                NSZoneFree(NULL, bytes);
+                cString[0] = '\0';
+                return NSNotFound;
+            }
+            memcpy(cString, bytes, resultLength + 1);
+            NSZoneFree(NULL, bytes);
+            if (location)
+                *location = length;
+            return resultLength;
+        }
         default: {
             NSUInteger decodedLength = 0;
             unsigned char *bytes = NSBytesFromUnicode(characters, length, encoding, lossy, &decodedLength, nil);

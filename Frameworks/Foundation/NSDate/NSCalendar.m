@@ -224,6 +224,18 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
     if(end>last) end=last;
     return NSMakeRange(start,end-start+1);
    }
+   if(unit==NSCalendarUnitWeekOfYear && inUnit==NSCalendarUnitMonth){
+    /* Host: the week numbers the month spans; a month ending in week 1 of
+       the next year counts to the last week (Dec 2024 -> {49,5}). */
+    NSInteger last=monthDays[leap?1:0][month-1];
+    NSDateComponents *dc=[[[NSDateComponents alloc] init] autorelease];
+    [dc setYear:year]; [dc setMonth:month]; [dc setDay:1];
+    NSInteger firstWeek=[[self components:NSCalendarUnitWeekOfYear fromDate:[self dateFromComponents:dc]] weekOfYear];
+    [dc setDay:last];
+    NSInteger lastWeek=[[self components:NSCalendarUnitWeekOfYear fromDate:[self dateFromComponents:dc]] weekOfYear];
+    if(lastWeek < firstWeek) lastWeek=53;
+    return NSMakeRange(firstWeek, lastWeek-firstWeek+1);
+   }
    if(unit==NSCalendarUnitDay && inUnit==NSCalendarUnitWeekOfYear){
     /* host probe: macOS returns {NSNotFound, NSNotFound} for this pair */
     return NSMakeRange(NSIntegerMax,NSIntegerMax);
@@ -328,7 +340,7 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
     while (jan1Weekday < 1) jan1Weekday += 7;
     NSInteger firstWeekday = _firstWeekday ? _firstWeekday : 1;
     NSInteger offset = (jan1Weekday - firstWeekday + 7) % 7;
-    NSInteger week = (ordinal - 1 - offset) / 7 + 1;
+    NSInteger week = (ordinal - 1 + offset) / 7 + 1;
     if (week < 1) week = 1;
     if ((flags&NSCalendarUnitWeekOfYear) || (flags&NSWeekCalendarUnit))
      [result setWeekOfYear:week];
@@ -474,14 +486,32 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
     if ([components quarter] != NSUndefinedDateComponent) extraMonths += [components quarter] * 3;
     if (extraDays != 0) [sum setDay:[sum day] + extraDays];
     if (extraMonths != 0) [sum setMonth:[sum month] + extraMonths];
+    if (options & NSCalendarWrapComponents) {
+       NSInteger v, d;
+       /* Host: wrapping traps the delta in its field (13 months -> +1 month,
+          25 hours -> +1 hour) instead of carrying to the next unit. */
+       d=[components month]; if (d==NSUndefinedDateComponent) d=0; d+=extraMonths;
+       if (d) { v=([base month]-1+d)%12; if(v<0)v+=12; [sum setMonth:v+1]; [sum setYear:[base year]]; }
+       d=[components hour];
+       if (d!=NSUndefinedDateComponent) { v=([base hour]+d)%24; if(v<0)v+=24; [sum setHour:v]; }
+       d=[components minute];
+       if (d!=NSUndefinedDateComponent) { v=([base minute]+d)%60; if(v<0)v+=60; [sum setMinute:v]; }
+       d=[components second];
+       if (d!=NSUndefinedDateComponent) { v=([base second]+d)%60; if(v<0)v+=60; [sum setSecond:v]; }
+    }
     /* Host: adding months/years clamps the day to the target month
        (Jan 31 + 1 month -> Feb 28); plain dateFromComponents normalizes. */
     NSInteger dy = [components year], dm = [components month];
     BOOL monthDelta = (dy != NSUndefinedDateComponent && dy != 0) ||
                       (dm != NSUndefinedDateComponent && dm != 0) || extraMonths != 0;
     if (monthDelta) {
-       NSInteger dim = EdenCalDaysInMonth([sum year], [sum month]);
+       NSInteger ny = [sum year], nm = [sum month];
+       while (nm > 12) { nm -= 12; ny++; }
+       while (nm < 1) { nm += 12; ny--; }
+       NSInteger dim = EdenCalDaysInMonth(ny, nm);
        if ([sum day] > dim && [sum day] != NSUndefinedDateComponent) [sum setDay:dim];
+       [sum setYear:ny];
+       [sum setMonth:nm];
     }
    }
    return [self dateFromComponents:sum];
