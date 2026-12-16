@@ -1,4 +1,6 @@
 # Changelog
+## 2026-12-16 - C200 gate PASS: libsystem_malloc breadth 14 (zone_from_ptr/batch/memalign/valloc/realloc/pressure edges; fixed malloc_set_zone_name ownership, szone_batch_malloc count, malloc_set_thread_options TSD bits; warm PASS x2 C200-PASS 487/487; promoted malloc a8743c64)
+## 2026-12-16 - C202 gate PASS: libsystem_kernel breadth 11 (pipe/mmap/kqueue/sigaltstack/wait4/rlimit/fcntl/SCM_RIGHTS/mach/spawn/sem/clock/proc_info edges; probe-only, no source change; warm PASS x2 diffs=known; promoted C202-probe f28dc49b)
 ## 2026-12-16 - C194 gate PASS: libresolv breadth 4 (name codec/mkquery/EDNS0/search/retry/res_init env edges; fixed res_init per-select timeout x(retry+1)*nscount bug; warm PASS x2 C194-CHECK notes=4 out-of-lane; promoted libresolv 92efcb68)
 ## 2026-12-16 - F148 gate PASS: Foundation breadth 25 (NSJSONSerialization parse-error parity, @unionOfObjects/@unionOfArrays/@distinctUnionOfArrays KVC operators; warm PASS 1/1 F148-GATE; promoted Foundation 37cf50c0)
 ## 2026-12-16 - B95 gate PASS: networking CLI 8 (netstat -rs/-g incl -g -s, new arp extended table, ndp, traceroute incl -I datalen/cksum fix, traceroute6; warm PASS all probes 2 testers; promoted netstat 402878b6 arp 9eadc890 ndp d85f19eb traceroute d4e6a415 traceroute6 6a653d1a)
