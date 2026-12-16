@@ -65,8 +65,9 @@ xpc_array_set_value(xpc_object_t xarray, size_t index, xpc_object_t value)
 	if (index == XPC_ARRAY_APPEND)
 		return xpc_array_append_value(xarray, value);
 
+	/* Host probe C237: setting an index past the end traps. */
 	if (index >= xo->xo_size)
-		return;
+		__builtin_trap();
 
 	xpc_retain(value);
 	old = xo->xo_array.items[index];
