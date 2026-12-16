@@ -1173,8 +1173,9 @@ res_nametoclass(const char *buf, int *successp) {
 		success = 1;
  done:
 #ifdef __RAVYNOS__
-	/* host probe: an unknown class string returns IN with success 0 */
-	if (!success)
+	/* host probe: an unknown class string returns IN with success 0,
+	 * while an out-of-range CLASS<n> keeps its truncated number */
+	if (!success && result <= 0xffff)
 		result = ns_c_in;
 #endif
 	if (successp)

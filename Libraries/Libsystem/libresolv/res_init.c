@@ -310,6 +310,11 @@ res_build(res_state res, uint16_t port, uint32_t *nsrch, char *key, char *val)
 	
 	else if (!strcmp(key, "nameserver"))
 	{		
+#ifdef __RAVYNOS__
+		/* host probe: nameservers beyond MAXNS are ignored;
+		 * nsaddrs/nsaddr_list only hold MAXNS entries */
+		if (res->nscount >= MAXNS) return 0;
+#endif
 		dotcount = 0;
 		semicount = 0;
 		lastdot = NULL;
