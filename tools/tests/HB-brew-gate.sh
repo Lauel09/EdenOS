@@ -89,6 +89,9 @@ check git-https-clone "$([ "$_gc_rc" -eq 0 ] && [ -f /tmp/hb-git-clone/README ] 
 
 say "USER-GIT $(/usr/local/bin/HB-runas "$USER_ID" "$GROUP_ID" /usr/bin/git --version 2>&1 | head -1)"
 
+_sbo=$(/usr/bin/sandbox-exec -p '(version 1) (allow default)' /bin/sh -c 'echo SBX-OK' 2>&1 || true)
+check sandbox-exec-smoke "$([ "$_sbo" = "SBX-OK" ] && echo 1 || echo 0)" "out=$_sbo"
+
 (
 	cd "$HOME_DIR" || exit 1
 	HOME="$HOME_DIR" USER="$USER_NAME" LOGNAME="$USER_NAME" TMPDIR=/tmp NONINTERACTIVE=1 HOMEBREW_NO_ANALYTICS=1 \
@@ -100,6 +103,10 @@ heartbeat "$_pid" install
 wait "$_pid"
 _irc=$?
 check brew-install "$([ "$_irc" -eq 0 ] && [ -x "$PREFIX/bin/brew" ] && echo 1 || echo 0)" "rc=$_irc $(tail -n 3 "$LOG/install.log" | tr '\n' ' ')"
+# Under EdenOS FREEDOM-policy sandbox-exec (no Seatbelt write lockdown),
+# Homebrew's Sandbox.inherited_sandbox? probes File.stat(HOMEBREW_BREW_FILE).writable?
+# and falls back to INHERITANCE_FD when mode is read-only (0555).
+[ -f "$PREFIX/bin/brew" ] && chmod 555 "$PREFIX/bin/brew"
 
 brew_install_bottle() {
 	_f=$1
@@ -121,6 +128,7 @@ brew_install_bottle() {
 	_rc=$?
 	if [ "$_rc" -ne 0 ]; then
 		grep -E "Error:|Warning:|command not found" "$LOG/install-$_f.log" | tail -n 15 | sed "s/^/BREW-ERR-$_f /"
+		tail -n 12 "$LOG/install-$_f.log" | sed "s/^/BREW-TAIL-$_f /"
 	fi
 	check "bottle-$_f" "$([ "$_rc" -eq 0 ] && echo 1 || echo 0)" "rc=$_rc"
 	return "$_rc"

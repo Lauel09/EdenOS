@@ -2,8 +2,9 @@
 /*
  * sandbox-exec — macOS CLI compatibility shim under EdenOS FREEDOM policy.
  *
- * Parses the standard macOS sandbox-exec(1) flags (-f, -n, -p, -D) and
- * executes the target command directly without imposing Seatbelt lockdown.
+ * Parses the standard macOS sandbox-exec(1) flags (-f, -n, -p, -D) up to the
+ * first non-option argument (or "--") and executes the target command directly
+ * without imposing Seatbelt lockdown.
  */
 
 #include <errno.h>
@@ -30,37 +31,53 @@ int main(int argc, char *argv[]) {
     const char *profile_name = NULL;
     const char *profile_str = NULL;
     int spec_count = 0;
-    int ch;
+    int i = 1;
 
-    while ((ch = getopt(argc, argv, "f:n:p:D:")) != -1) {
-        switch (ch) {
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        const char *arg = argv[i];
+        if (strcmp(arg, "--") == 0) {
+            i++;
+            break;
+        }
+        char opt = arg[1];
+        const char *val = NULL;
+        if (arg[2] != '\0') {
+            val = arg + 2;
+        } else {
+            if (i + 1 >= argc) {
+                usage();
+            }
+            val = argv[++i];
+        }
+        switch (opt) {
         case 'f':
-            profile_file = optarg;
+            profile_file = val;
             spec_count++;
             break;
         case 'n':
-            profile_name = optarg;
+            profile_name = val;
             spec_count++;
             break;
         case 'p':
-            profile_str = optarg;
+            profile_str = val;
             spec_count++;
             break;
         case 'D':
-            if (strchr(optarg, '=') == NULL) {
-                fprintf(stderr, "sandbox-exec: invalid parameter: %s\n", optarg);
+            if (strchr(val, '=') == NULL) {
+                fprintf(stderr, "sandbox-exec: invalid parameter: %s\n", val);
                 usage();
             }
             break;
         default:
             usage();
         }
+        i++;
     }
 
     (void)profile_name;
     (void)profile_str;
 
-    if (spec_count != 1 || optind >= argc) {
+    if (spec_count != 1 || i >= argc) {
         usage();
     }
 
@@ -69,7 +86,7 @@ int main(int argc, char *argv[]) {
         return EX_NOINPUT;
     }
 
-    execvp(argv[optind], &argv[optind]);
-    fprintf(stderr, "sandbox-exec: %s: %s\n", argv[optind], strerror(errno));
+    execvp(argv[i], &argv[i]);
+    fprintf(stderr, "sandbox-exec: %s: %s\n", argv[i], strerror(errno));
     return (errno == ENOENT) ? 127 : EX_OSERR;
 }

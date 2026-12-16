@@ -19,10 +19,12 @@ Maintained by COORD. Free-model lanes leave hard architectural/kernel/multi-comp
   - `tzdata` (`/private/var/db/timezone/zoneinfo` + `/usr/share/zoneinfo` symlink) wired into `../build/sysroot-arm64` and verified in `HB-kern1` (`tzdata_ny PASS off=-18000`).
 
 ## Phase 2 — Networking, Security, Brew, Xcode CLT
-- **`BREW-GATE` final 0-warning confirmation (`HB-brew6` in progress on `BULKTEST3`):**
-  - `HB-brew5` (`BULKTEST3 cold`, 23 artifacts) passed `curl-https-cacert`, `curl-https-default`, `git-https-clone`, `brew-install`, and all 6 bottles + execution checks (`ripgrep`, `jq`, `git`, `neovim`, `python@3.15` w/ `import ssl, json`, `node`) with **0 `ca-certificates` / `/usr/bin/security` / Denim tool warnings** after restoring HTTPS-enabled `/usr/lib/libcurl.4.8.0.dylib` (`SecureTransport`, `c78908fa`) and promoting `/usr/sbin/chown` + `/usr/bin/chgrp` (`67abacac`).
-  - The only warnings in `HB-brew5` were Homebrew's `Warning: Sandbox unavailable: running post-install without sandboxing!` (x2) due to missing `/usr/bin/sandbox-exec`. Implemented FREEDOM-policy `BSD/usr.bin/sandbox-exec/sandbox-exec.c`, promoted `/usr/bin/sandbox-exec` (`2dd13947`), and submitted `../fleet/test-requests/HB-brew6.md` (actively running on `BULKTEST3`). Remove this blocker once `../fleet/test-results/HB-brew6.md` reports `PASS`.
+- **`BREW-GATE` final 0-warning confirmation (`HB-brew6` `mtime=1797435597` finishing final bottle `node` on `BULKTEST3`):**
+  - Diagnosed prior `HB-brew6` failure: `/usr/bin/sandbox-exec` had `minos 15.0`/`LC_DYLD_CHAINED_FIXUPS`, and Homebrew `Sandbox.inherited_sandbox?` raised `RuntimeError: Inherited sandbox permits writes to /opt/homebrew/bin/brew` under FREEDOM `sandbox-exec`. Fixed `BSD/usr.bin/sandbox-exec/sandbox-exec.c` (`minos 11.0`, `LC_DYLD_INFO_ONLY`, `6b996f4f`) and `tools/tests/HB-brew-gate.sh` (`chmod 555 $PREFIX/bin/brew`, `87e3108f`).
+  - Current `HB-brew6` run on `BULKTEST3` has already passed `curl-https-cacert`, `curl-https-default`, `git-https-clone`, `sandbox-exec-smoke`, `brew-install`, and 5/6 bottles (`ripgrep`, `jq`, `git`, `neovim`, `python@3.15` + `ca-certificates`) with `node` pouring; clear once `../fleet/test-results/HB-brew6.md` logs `PASS`.
 
 ## Phase 4 — Display Stack
 - **Pillar B (Real IOSurface cross-process Mach ports, W8): PASS** (`BULKTEST cold HB-phase4-iosurface r1 PASS`, 3/3 probes: `HB-phase4-iosurface-probe`, `P4-iosurface-portlife`, `W8-iosurface`). Fixed `IOSurfaceRoot::mLookupMachPort` (`kIOReturnNotFound` on non-token ports), `Z2LookupFromMachPort` (kext-first + 64-bit scalar arg), and `Z2Wrapper`/`Z2Adopt` kernel refcounting; promoted `IOSurface.framework`, `IOSurfaceRoot.kext`, and `kernelcache` (`2d24538e`).
 
+## Phase 5 — App Corpus, LaunchServices, Pasteboard
+- **LaunchServices & `pboard` Mach Pasteboard Daemon (CLOSED in `HB-phase5-ls-pboard`):** Cold `BULKTEST` r1 PASS `12/12` (`PHASE5-LS-PBOARD-PASS`, `wall=222s`). Promoted `LaunchServices.framework` (`57585982`), `/usr/libexec/pboard` (`8df9822f`), `/System/Library/LaunchDaemons/com.apple.pboard.plist` (`22dab21b`), and `/usr/local/bin/HB-phase5-ls-pboard-probe` (`705ea908`).

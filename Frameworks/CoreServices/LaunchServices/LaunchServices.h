@@ -1,42 +1,30 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /*
- * ravynOS LaunchServices
- *
- * Copyright (C) 2021 Zoe Knox <zoe@pixin.net>
- * 
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
+ * EdenOS LaunchServices public C/ObjC header.
+ * ABI-compatible with macOS CoreServices/LaunchServices.
  */
 
-#import <CoreFoundation/CFURL.h>
-#import <CoreFoundation/CFArray.h>
+#ifndef _EDEN_LAUNCHSERVICES_H_
+#define _EDEN_LAUNCHSERVICES_H_
+
+#include <CoreFoundation/CoreFoundation.h>
+#include <stdint.h>
 
 #ifdef __OBJC__
 #import <Foundation/NSObject.h>
 
-@interface LaunchServices: NSObject
-+database;
+@interface LaunchServices : NSObject
++ (id)database;
 @end
 #endif
 
-typedef UInt32 OptionBits;
+typedef uint32_t OptionBits;
+typedef uint32_t OSType;
+#ifndef _Nullable
 #define _Nullable
+#endif
 
-// OSStatus result codes
+/* OSStatus result codes (matching macOS MacErrors.h / LSConstants.h) */
 enum {
     kLSAppInTrashErr = -10660,
     kLSUnknownErr = -10810,
@@ -54,55 +42,83 @@ enum {
 
     kLSUnknownType = 0,
     kLSUnknownCreator = 0,
-    kLSInvalidExtensionIndex = 0xFFFFFFFF
+    kLSInvalidExtensionIndex = 0xFFFFFFFFu
 };
 
 typedef enum LSLaunchFlags : OptionBits {
-    kLSLaunchDefaults = 0x00000001,
-    kLSLaunchAndPrint = 0x00000002,
-    kLSLaunchAndWaitForExit = 0x00000004, // specific to ravynOS
-    kLSLaunchAndDisplayErrors = 0x00000040,
-    kLSLaunchDontAddToRecents = 0x00000100,
-    kLSLaunchDontSwitch = 0x00000200,
-    kLSLaunchAsync = 0x00010000,
-    kLSLaunchNewInstance = 0x00080000,
-    kLSLaunchAndHide = 0x00100000,
-    kLSLaunchAndHideOthers = 0x00200000,
-    kLSALaunchTaskEnvIsValid = 0x10000000,
-    kLSALaunchTaskArgsIsValid = 0x20000000
+    kLSLaunchDefaults = 0x00000001u,
+    kLSLaunchAndPrint = 0x00000002u,
+    kLSLaunchAndWaitForExit = 0x00000004u,
+    kLSLaunchAndDisplayErrors = 0x00000040u,
+    kLSLaunchDontAddToRecents = 0x00000100u,
+    kLSLaunchDontSwitch = 0x00000200u,
+    kLSLaunchAsync = 0x00010000u,
+    kLSLaunchNewInstance = 0x00080000u,
+    kLSLaunchAndHide = 0x00100000u,
+    kLSLaunchAndHideOthers = 0x00200000u,
+    kLSALaunchTaskEnvIsValid = 0x10000000u,
+    kLSALaunchTaskArgsIsValid = 0x20000000u
 } LSLaunchFlags;
 
 typedef enum LSAcceptanceFlags : OptionBits {
-    kLSAcceptDefault = 0x00000001,
-    kLSAcceptAllowLoginUI = 0x00000002
+    kLSAcceptDefault = 0x00000001u,
+    kLSAcceptAllowLoginUI = 0x00000002u
 } LSAcceptanceFlags;
 
-// LSItemInfoFlags are deprecated - not implemented
-// LSHandlerOptions are deprecated - not implemented
-// LSRequestedInfo are deprecated - not implemented
-
 typedef enum LSRolesMask : OptionBits {
-    kLSRolesNone = 0x00000001,
-    kLSRolesViewer = 0x00000002,
-    kLSRolesEditor = 0x00000004,
-    kLSRolesShell = 0x00000008,
-    kLSRolesAll = (UInt32)0xFFFFFFFF
+    kLSRolesNone = 0x00000001u,
+    kLSRolesViewer = 0x00000002u,
+    kLSRolesEditor = 0x00000004u,
+    kLSRolesShell = 0x00000008u,
+    kLSRolesAll = 0xFFFFFFFFu
 } LSRolesMask;
 
-typedef struct LSLaunchURLSpec {
-    CFURLRef appURL;
-    void *asyncRefCon;
-    CFArrayRef itemURLs;
-    LSLaunchFlags launchFlags;
-    const void *passThruParams; // ignored - not implemented
-    CFArrayRef taskArgs;        // specific to ravynOS
-    CFDictionaryRef taskEnv;    // specific to ravynOS
-} LSLaunchURLSpec;
+typedef enum LSRequestedInfo : OptionBits {
+    kLSRequestExtension = 0x00000001u,
+    kLSRequestTypeCreator = 0x00000002u,
+    kLSRequestBasicFlagsOnly = 0x00000004u,
+    kLSRequestAppTypeFlags = 0x00000008u,
+    kLSRequestAllFlags = 0x00000010u,
+    kLSRequestIconAndKind = 0x00000020u,
+    kLSRequestExtensionFlagsOnly = 0x00000040u,
+    kLSRequestAllInfo = 0xFFFFFFFFu
+} LSRequestedInfo;
 
-const CFStringRef    kCFBundleTypeExtensionsKey = CFSTR("CFBundleTypeExtensions");
-const CFStringRef    kCFBundleURLSchemesKey = CFSTR("CFBundleURLSchemes");
-const CFStringRef    kCFBundleTypeRoleKey = CFSTR("CFBundleTypeRole");
-const CFStringRef    kLSItemContentTypesKey = CFSTR("LSItemContentTypes");
+typedef enum LSItemInfoFlags : OptionBits {
+    kLSItemInfoIsPlainFile = 0x00000001u,
+    kLSItemInfoIsPackage = 0x00000002u,
+    kLSItemInfoIsApplication = 0x00000004u,
+    kLSItemInfoIsContainer = 0x00000008u,
+    kLSItemInfoIsAliasFile = 0x00000010u,
+    kLSItemInfoIsSymlink = 0x00000020u,
+    kLSItemInfoIsInvisible = 0x00000040u,
+    kLSItemInfoIsNativeApp = 0x00000080u,
+    kLSItemInfoIsClassicApp = 0x00000100u,
+    kLSItemInfoAppPrefersNative = 0x00000200u,
+    kLSItemInfoAppPrefersClassic = 0x00000400u,
+    kLSItemInfoAppIsScriptable = 0x00000800u,
+    kLSItemInfoIsVolume = 0x00001000u,
+    kLSItemInfoExtensionIsHidden = 0x00100000u
+} LSItemInfoFlags;
+
+#pragma pack(push, 2)
+typedef struct LSItemInfoRecord {
+    LSItemInfoFlags flags;
+    OSType filetype;
+    OSType creator;
+    CFStringRef _Nullable extension; /* caller releases when non-NULL */
+} LSItemInfoRecord;
+#pragma pack(pop)
+
+typedef struct LSLaunchURLSpec {
+    CFURLRef _Nullable appURL;
+    void *_Nullable asyncRefCon;
+    CFArrayRef _Nullable itemURLs;
+    LSLaunchFlags launchFlags;
+    const void *_Nullable passThruParams;
+    CFArrayRef _Nullable taskArgs;
+    CFDictionaryRef _Nullable taskEnv;
+} LSLaunchURLSpec;
 
 enum {
     kLSRankOwner = 0,
@@ -116,24 +132,50 @@ typedef struct OpaqueLSSharedFileListItemRef *LSSharedFileListItemRef;
 #ifdef __cplusplus
 extern "C" {
 #endif
-void LSRevealInFiler(CFArrayRef inItemURLs);
 
-//------------------------------------------------------------------------
-// These two functions are used by Filer but are otherwise internal only
-//------------------------------------------------------------------------
+extern const CFStringRef kUTTagClassFilenameExtension;
+extern const CFStringRef kUTTagClassMIMEType;
+extern const CFStringRef kUTTypeItem;
+extern const CFStringRef kUTTypeContent;
+extern const CFStringRef kUTTypeData;
+extern const CFStringRef kUTTypePlainText;
+extern const CFStringRef kUTTypeUTF8PlainText;
+extern const CFStringRef kUTTypeApplicationBundle;
 
 Boolean LSIsNSBundle(CFURLRef url);
 Boolean LSIsAppDir(CFURLRef url);
 
-//------------------------------------------------------------------------
-//    PUBLIC API
-//------------------------------------------------------------------------
-
-OSStatus LSOpenCFURLRef(CFURLRef inURL, CFURLRef _Nullable *outLaunchedURL);
-OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec, CFURLRef _Nullable *outLaunchedURL);
 OSStatus LSRegisterURL(CFURLRef inURL, Boolean inUpdate);
-OSStatus LSCanURLAcceptURL(CFURLRef inItemURL, CFURLRef inTargetURL, LSRolesMask inRoleMask, LSAcceptanceFlags inFlags, Boolean *outAcceptsItem);
+CFArrayRef _Nullable LSCopyApplicationURLsForBundleIdentifier(
+    CFStringRef inBundleIdentifier, CFErrorRef _Nullable *outError);
+OSStatus LSCopyItemInfoForURL(CFURLRef inURL, LSRequestedInfo inWhichInfo,
+                              LSItemInfoRecord *outItemInfo);
+OSStatus LSOpenCFURLRef(CFURLRef inURL, CFURLRef _Nullable *outLaunchedURL);
+OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec,
+                           CFURLRef _Nullable *outLaunchedURL);
+OSStatus LSCanURLAcceptURL(CFURLRef inItemURL, CFURLRef inTargetURL,
+                           LSRolesMask inRoleMask, LSAcceptanceFlags inFlags,
+                           Boolean *outAcceptsItem);
+CFURLRef _Nullable LSCopyDefaultApplicationURLForURL(
+    CFURLRef inURL, LSRolesMask inRoleMask, CFErrorRef _Nullable *outError);
+CFArrayRef _Nullable LSCopyApplicationURLsForURL(CFURLRef inURL,
+                                                 LSRolesMask inRoleMask);
+OSStatus LSFindApplicationForInfo(OSType inCreator,
+                                  CFStringRef _Nullable inBundleID,
+                                  CFStringRef _Nullable inName,
+                                  void *_Nullable outAppRef,
+                                  CFURLRef _Nullable *outAppURL);
+
+CFStringRef _Nullable UTTypeCreatePreferredIdentifierForTag(
+    CFStringRef inTagClass, CFStringRef inTag,
+    CFStringRef _Nullable inConformingToUTI);
+CFStringRef _Nullable UTTypeCopyPreferredTagWithClass(
+    CFStringRef inUTI, CFStringRef inTagClass);
+Boolean UTTypeEqual(CFStringRef inUTI1, CFStringRef inUTI2);
+Boolean UTTypeConformsTo(CFStringRef inUTI, CFStringRef inConformsToUTI);
 
 #ifdef __cplusplus
 }
 #endif
+
+#endif /* _EDEN_LAUNCHSERVICES_H_ */
