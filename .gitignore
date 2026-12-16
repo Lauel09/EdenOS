@@ -143,3 +143,6 @@ tools/tests/*.host.txt
 /tools/tests/x1*-audit.log
 /tools/tests/x10-fwcfg-probe.log
 *.tmp
+
+# Local-only fleet coordinator handoff snapshot
+Docs/fleet/STATE.md

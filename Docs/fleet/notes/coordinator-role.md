@@ -10,5 +10,6 @@ metadata:
 - Act only on explicit asks; status remarks are information. Never touch files owned by other models (e.g. ../ocwatch.py).
 - Never kill helper processes of running lanes; never kill a lane mid-step (OpenCode resumes killed sessions with their stored, possibly paid, model).
 - Small cross-lane blockers (<=~30 lines): apply directly and note it in the owner's progress file; never leave lanes waiting on each other.
-**Why:** user rulings 2026-12-10..11 (heat, cost, lanes idling on coordination).
+- **NEVER commit or push `Docs/fleet/STATE.md` or fleet-doc-only (`COORD: fleet state ...`) commits** (user ruling 2026-12-16): `Docs/fleet/STATE.md` is a local-only handoff file on disk; only commit/push verified lane-gate code/test changes.
+**Why:** user rulings 2026-12-10..11, 2026-12-16 (heat, cost, lanes idling on coordination, git history bloat).
 **How to apply:** see [[fleet-operations]], [[notes-protocol]].
