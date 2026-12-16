@@ -1,9 +1,40 @@
 # libsystem_c - rolling compat notes
 
-- C239 latest (3261 cases = C236 3166 + 95 new in 8 families); guest run
-  pending r2 (BULKTEST request ../fleet/test-requests/C239.md).
+- C249 latest (3360 cases = C239 3261 + 99 new in 9 families); guest r1
+  PASS warm (BULKTEST3, 2026-12-16 19:38).
 
-## C239 (latest)
+## C249 (latest)
+
+- Probe tools/tests/C249-survey.c includes the C239 corpus (main renamed)
+  and adds stdio13 12, string6 11, wchar7 11, locale13 11, glob12 11,
+  time6 11, scanf7 11, ndbm2 8, regex13 13; built by tools/tests/C249-build.sh.
+- Corners: asprintf/vasprintf/vsprintf/vdprintf, setbuf/setvbuf,
+  getc/putc_unlocked, getw/putw, popen/pclose; strerror incl unknown errno,
+  strmode suid/sgid/sticky, swab, bcopy overlap, ffs/fls family, index NUL;
+  wcslcpy/wcslcat, wcstoll/ul/imax/old, wctype/wctrans, putwchar,
+  vswprintf, fwscanf, wmem*, mbrtowc EILSEQ state, wcrtomb/mbtowc/wctomb;
+  strftime_l/wcsftime_l/strcoll_l/strxfrm_l/nl_langinfo_l/querylocale/
+  localeconv_l/snprintf_l/sscanf_l/strtod_l/strtol_l, uselocale;
+  GLOB_BRACE/NOMAGIC/NOCHECK/MARK/APPEND/DOOFFS/ALTDIRFUNC/ERR; gmtime
+  pre-epoch, mktime normalization, timegm 1969, timelocal vs mktime,
+  asctime/ctime_r, %s/%G-%V, strptime, difftime, clock_getres/nanosleep,
+  tzname; scanf %m/%a/%Lf/%i%o%x/%lc%ls, matching failure, width and
+  suppression, scansets, vsscanf/vfscanf, %n; ndbm dirfno, error/clearerr,
+  reopen persistence, bigger replace, fetch after delete, prefix keys,
+  iteration after delete/replace, 100-key store/delete; regex {m,n}, BRE
+  backrefs, REG_NEWLINE/ICASE/NOTBOL/NOTEOL/STARTEND/NOSUB, classes, word
+  bounds, regerror text, alternation.
+- Golden: two identical host runs, sha256 451ba16d; host self-check
+  C249-CHECK PASS n=3360 matched=3360 diffs=0 skipped=0.
+- Arm64 sysroot symbol gaps, not exercised so one missing symbol cannot mask
+  the rest: libsystem_c has no bcmp; libsystem_platform has no bzero and no
+  memset_pattern4/8/16 (the host libSystem exports all of them).
+- Guest result: r1 PASS (warm, BULKTEST3 2026-12-16 19:38): C249-CHECK
+  PASS n=3356 matched=3356 diffs=0 skipped=4 (tzdata class conf.3, tz2.10,
+  conf2.2; glob11.12 skips as root). All 99 new cases matched; no
+  libsystem_c change was host-pinned.
+
+## C239 (previous)
 
 - Probe tools/tests/C239-survey.c includes the C236 corpus (main renamed)
   and adds ndbm 12, stdio12 13, string5 13, wchar6 13, locale12 11,
