@@ -1,0 +1,75 @@
+## open port 27996
+## nc -z 127.0.0.1 27996
+rc=0
+[stdout]
+[stderr]
+Connection to 127.0.0.1 port 27996 [tcp/*] succeeded!
+## nc -z -v 127.0.0.1 27996
+rc=0
+[stdout]
+[stderr]
+Connection to 127.0.0.1 port 27996 [tcp/*] succeeded!
+## nc -v 127.0.0.1 27996
+rc=0
+[stdout]
+[stderr]
+Connection to 127.0.0.1 port 27996 [tcp/*] succeeded!
+## nc 127.0.0.1 27996
+rc=0
+[stdout]
+[stderr]
+## echo
+rc=0
+[recv]
+hello
+[stderr]
+## closed port 27996
+## nc -z 127.0.0.1 27996
+rc=1
+[stdout]
+[stderr]
+## nc -z -v 127.0.0.1 27996
+rc=1
+[stdout]
+[stderr]
+nc: connectx to 127.0.0.1 port 27996 (tcp) failed: Connection refused
+## nc 127.0.0.1 27996
+rc=1
+[stdout]
+[stderr]
+## nc -v 127.0.0.1 27996
+rc=1
+[stdout]
+[stderr]
+nc: connectx to 127.0.0.1 port 27996 (tcp) failed: Connection refused
+## bad arguments
+## nc 127.0.0.1 70000
+rc=1
+[stdout]
+[stderr]
+nc: port range not valid
+## nc 127.0.0.1 0
+rc=1
+[stdout]
+[stderr]
+nc: port range not valid
+## nc 127.0.0.1 notaport
+rc=1
+[stdout]
+[stderr]
+nc: port range not valid
+## nc 999.1.1.1 80
+rc=1
+[stdout]
+[stderr]
+nc: getaddrinfo: nodename nor servname provided, or not known
+## nc -l notaport
+rc=1
+[stdout]
+[stderr]
+nc: getaddrinfo: nodename nor servname provided, or not known
+## -k keeps listening
+rc=0
+[stdout]
+[stderr]
+Connection to 127.0.0.1 port 27996 [tcp/*] succeeded!
