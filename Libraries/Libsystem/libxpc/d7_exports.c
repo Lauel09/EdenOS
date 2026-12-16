@@ -138,10 +138,12 @@ xpc_shmem_map(void *object, void **region)
 #ifdef __MACH__
 	if (sh->port != MACH_PORT_NULL && sh->length > 0) {
 		mach_vm_address_t addr = 0;
+		vm_prot_t prot = sh->readonly ? VM_PROT_READ :
+		    (VM_PROT_READ | VM_PROT_WRITE);
+
 		if (mach_vm_map(mach_task_self(), &addr,
 		    (mach_vm_size_t)sh->length, 0, VM_FLAGS_ANYWHERE,
-		    sh->port, 0, FALSE, VM_PROT_READ | VM_PROT_WRITE,
-		    VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_NONE) == KERN_SUCCESS) {
+		    sh->port, 0, FALSE, prot, prot, VM_INHERIT_NONE) == KERN_SUCCESS) {
 			*region = (void *)(uintptr_t)addr;
 			return mapped_len;
 		}

@@ -393,8 +393,20 @@ xpc_mach_send_create(mach_port_t port)
 xpc_object_t
 xpc_mach_send_create_with_disposition(mach_port_t port, uint32_t disposition)
 {
-	(void)disposition;
-	return c3_prim_port(_XPC_TYPE_MACH_SEND, port);
+	xpc_object_t xo;
+
+	/* Host probe C253: COPY_SEND mints a send right the object owns;
+	 * MOVE_SEND takes ownership of the caller's right without
+	 * minting. Both are dropped on release. */
+	if (port != MACH_PORT_NULL &&
+	    disposition == MACH_MSG_TYPE_COPY_SEND &&
+	    mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND,
+	    1) != KERN_SUCCESS)
+		port = MACH_PORT_NULL;
+	xo = c3_prim_port(_XPC_TYPE_MACH_SEND, port);
+	if (xo != NULL && port != MACH_PORT_NULL)
+		((struct xpc_object *)xo)->xo_flags |= _XPC_PORT_OWNS;
+	return xo;
 }
 
 mach_port_t
@@ -440,6 +452,10 @@ xpc_mach_send_once_extract_right(xpc_object_t object)
 
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_MACH_SEND_ONCE)
 		return MACH_PORT_NULL;
+	/* Host probe C253: a send-once right can be extracted once;
+	 * a second extract traps (Apple assert). */
+	if (xo->xo_port == MACH_PORT_NULL)
+		__builtin_trap();
 	port = xo->xo_port;
 	xo->xo_port = MACH_PORT_NULL;
 	xo->xo_flags &= ~_XPC_PORT_OWNS;
@@ -490,9 +506,11 @@ void
 xpc_array_set_mach_send(xpc_object_t xarray, size_t index, mach_port_t port)
 {
 	/* Host probe C221: an out-of-bounds index traps (in-bounds
-	 * sets work, host probe C136 mach-send-array). */
+	 * sets work, host probe C136 mach-send-array); C253: append is
+	 * in-bounds by definition. */
 	if (xarray != NULL &&
 	    xpc_get_type(xarray) == XPC_TYPE_ARRAY &&
+	    index != XPC_ARRAY_APPEND &&
 	    index >= xpc_array_get_count(xarray))
 		__builtin_trap();
 	xpc_object_t xo = xpc_mach_send_create(port);
@@ -506,8 +524,13 @@ xpc_array_set_mach_send(xpc_object_t xarray, size_t index, mach_port_t port)
 mach_port_t
 xpc_array_copy_mach_send(xpc_object_t xarray, size_t index)
 {
-	xpc_object_t obj = xpc_array_get_value(xarray, index);
+	xpc_object_t obj;
 
+	/* Host probe C253: an out-of-bounds index traps (Apple assert). */
+	if (xarray != NULL && xpc_get_type(xarray) == XPC_TYPE_ARRAY &&
+	    index >= xpc_array_get_count(xarray))
+		__builtin_trap();
+	obj = xpc_array_get_value(xarray, index);
 	return xpc_mach_send_copy_right(obj);
 }
 
@@ -573,18 +596,169 @@ xpc_object_t xpc_inspect_copy_short_description_local(xpc_object_t o) { (void)o;
 /* Replaced by the C113 rich-error implementation at the end of this
  * file (xpc_rich_error_copy_description). */
 
-/* ---- formatted string creation ---- */
+/* ---- formatted dictionary creation ----
+ * Host facts (C253 probe): the format is a dictionary literal such as
+ * "{op: GrantKeychainPaths, k: %value}" - bare values become strings,
+ * "%value"/"%string"/"%int64" consume arguments, "{...}" nests, a
+ * duplicate key keeps the last value, and text after the closing brace
+ * is ignored. Malformed input traps (Apple assert); a NULL format
+ * crashes, as on the host. */
+static void
+c3_format_trap(void)
+{
+	__builtin_trap();
+}
+
+static void c3_format_body(const char **pp, xpc_object_t dict, va_list *ap,
+    bool reply_mode);
+
+static xpc_object_t
+c3_format_value(const char **pp, va_list *ap, bool reply_mode, bool *owned)
+{
+	const char *p = *pp;
+	xpc_object_t value = NULL;
+
+	*owned = true;
+	if (strncmp(p, "%value", 6) == 0) {
+		value = va_arg(*ap, xpc_object_t);
+		*owned = false; /* caller keeps its reference */
+		p += 6;
+	} else if (strncmp(p, "%string", 7) == 0) {
+		const char *s = va_arg(*ap, const char *);
+		value = xpc_string_create(s != NULL ? s : "");
+		p += 7;
+	} else if (strncmp(p, "%int64", 6) == 0) {
+		value = xpc_int64_create(va_arg(*ap, long long));
+		p += 6;
+	} else if (reply_mode && strncmp(p, "%lld", 4) == 0) {
+		value = xpc_int64_create(va_arg(*ap, long long));
+		p += 4;
+	} else if (*p == '{') {
+		p++;
+		value = xpc_dictionary_create_empty();
+		c3_format_body(&p, value, ap, reply_mode);
+	} else if (*p == '%') {
+		/* Host probe C253: an unknown conversion traps. */
+		c3_format_trap();
+	} else {
+		const char *vs = p;
+		char tmp[256];
+		size_t n;
+
+		while (*p != '\0' && *p != ',' && *p != '}' && *p != ' ' &&
+		    *p != '\t' && *p != '\n')
+			p++;
+		if (p == vs)
+			c3_format_trap();
+		n = (size_t)(p - vs);
+		if (n >= sizeof(tmp))
+			n = sizeof(tmp) - 1;
+		memcpy(tmp, vs, n);
+		tmp[n] = '\0';
+		value = xpc_string_create(tmp);
+	}
+	*pp = p;
+	return value;
+}
+
+static void
+c3_format_key(const char **pp, char *key, size_t keysize, va_list *ap,
+    bool reply_mode)
+{
+	const char *p = *pp;
+	size_t n;
+
+	if (strncmp(p, "%string", 7) == 0) {
+		const char *k;
+
+		if (!reply_mode)
+			c3_format_trap();
+		k = va_arg(*ap, const char *);
+		snprintf(key, keysize, "%s", k != NULL ? k : "");
+		p += 7;
+	} else {
+		const char *ks = p;
+
+		while (*p != '\0' && *p != ':' && *p != ' ' && *p != '\t' &&
+		    *p != '\n' && *p != ',' && *p != '}')
+			p++;
+		n = (size_t)(p - ks);
+		if (n == 0 || n >= keysize)
+			c3_format_trap();
+		memcpy(key, ks, n);
+		key[n] = '\0';
+	}
+	*pp = p;
+}
+
+static void
+c3_format_body(const char **pp, xpc_object_t dict, va_list *ap, bool reply_mode)
+{
+	const char *p = *pp;
+
+	for (;;) {
+		char key[128];
+		xpc_object_t value;
+		bool owned;
+
+		while (*p == ' ' || *p == '\t' || *p == '\n' || *p == ',')
+			p++;
+		if (*p == '}') {
+			p++;
+			break;
+		}
+		if (*p == '\0')
+			c3_format_trap();
+		c3_format_key(&p, key, sizeof(key), ap, reply_mode);
+		while (*p == ' ' || *p == '\t')
+			p++;
+		if (*p != ':')
+			c3_format_trap();
+		p++;
+		while (*p == ' ' || *p == '\t')
+			p++;
+		value = c3_format_value(&p, ap, reply_mode, &owned);
+		if (dict == NULL)
+			c3_format_trap();
+		if (value != NULL) {
+			xpc_dictionary_set_value(dict, key, value);
+			if (owned)
+				xpc_release(value);
+		}
+	}
+	*pp = p;
+}
+
+static xpc_object_t
+c3_format_parse(const char *format, va_list arguments, bool reply_mode,
+    xpc_object_t original)
+{
+	xpc_object_t dict;
+	const char *p = format;
+	va_list ap;
+
+	va_copy(ap, arguments);
+	if (reply_mode) {
+		dict = original != NULL ?
+		    xpc_dictionary_create_reply(original) :
+		    xpc_dictionary_create_empty();
+	} else {
+		dict = xpc_dictionary_create_empty();
+	}
+	while (*p == ' ' || *p == '\t' || *p == '\n')
+		p++;
+	if (*p != '{')
+		c3_format_trap();
+	p++;
+	c3_format_body(&p, dict, &ap, reply_mode);
+	va_end(ap);
+	return dict;
+}
+
 xpc_object_t
 xpc_create_with_format_and_arguments(const char *format, va_list arguments)
 {
-	char *buf = NULL;
-	if (format == NULL)
-		return NULL;
-	if (vasprintf(&buf, format, arguments) < 0)
-		return NULL;
-	xpc_object_t obj = xpc_string_create(buf);
-	free(buf);
-	return obj;
+	return c3_format_parse(format, arguments, false, NULL);
 }
 
 xpc_object_t
@@ -592,6 +766,7 @@ xpc_create_with_format(const char *format, ...)
 {
 	va_list ap;
 	xpc_object_t obj;
+
 	va_start(ap, format);
 	obj = xpc_create_with_format_and_arguments(format, ap);
 	va_end(ap);
@@ -604,7 +779,14 @@ extern xpc_object_t xpc_shmem_create(void *, size_t);
 xpc_object_t
 xpc_shmem_create_readonly(void *region, size_t length)
 {
-	return xpc_shmem_create(region, length);
+	xpc_object_t xo = xpc_shmem_create(region, length);
+	struct xpc_object *x = xo;
+
+	/* Host probe C253: the mapping of a readonly region faults on
+	 * write; the length and content match a normal shmem. */
+	if (x != NULL && x->xo_xpc_type == _XPC_TYPE_SHMEM && x->xo_u.ptr != 0)
+		((struct xpc_shmem_state *)x->xo_u.ptr)->readonly = true;
+	return xo;
 }
 
 size_t
@@ -2511,94 +2693,15 @@ xpc_connection_set_target_uid(xpc_connection_t connection, uid_t uid)
 
 /* Reply construction from a format string, as used by the in-tree
  * Security IPC servers ("{%string: %value}" with a string key and
- * an object value per entry). Host traps on every % form in
- * macOS 26 probes (C117); only the empty-format results are
- * host-pinned: NULL original -> empty dictionary, otherwise NULL. */
+ * an object value per entry). Host facts (C253 probe): a reply
+ * context builds the dictionary, a NULL original with "{}" returns
+ * an empty dictionary, a local original with "{}" returns NULL and
+ * with any entry traps; the same grammar as xpc_create_with_format. */
 xpc_object_t
 xpc_create_reply_with_format_and_arguments(xpc_object_t original,
     const char *format, va_list arguments)
 {
-	const char *p = format;
-	xpc_object_t reply;
-	int entries = 0;
-
-	if (format == NULL)
-		return (NULL);
-	reply = original != NULL ? xpc_dictionary_create_reply(original) :
-	    NULL;
-	if (reply == NULL || xpc_get_type(reply) != XPC_TYPE_DICTIONARY) {
-		if (reply != NULL)
-			xpc_release(reply);
-		reply = xpc_dictionary_create_empty();
-	}
-	while (*p != '\0' && *p != '}') {
-		char key[128];
-		const char *kstart;
-		xpc_object_t value = NULL;
-		char *sval = NULL;
-
-		while (*p == ' ' || *p == '\t' || *p == '\n' || *p == ',' ||
-		    *p == '{')
-			p++;
-		if (*p == '\0' || *p == '}')
-			break;
-		if (strncmp(p, "%string", 7) == 0) {
-			const char *k = va_arg(arguments, const char *);
-			snprintf(key, sizeof(key), "%s", k != NULL ? k : "");
-			p += 7;
-		} else {
-			size_t n = 0;
-			kstart = p;
-			while (*p != '\0' && *p != ':' && *p != ',' &&
-			    *p != '}' && *p != ' ')
-				p++;
-			if (n = (size_t)(p - kstart), n >= sizeof(key))
-				n = sizeof(key) - 1;
-			memcpy(key, kstart, n);
-			key[n] = '\0';
-		}
-		while (*p == ' ' || *p == '\t')
-			p++;
-		if (*p != ':') {
-			xpc_release(reply);
-			return (NULL);
-		}
-		p++;
-		while (*p == ' ' || *p == '\t')
-			p++;
-		if (strncmp(p, "%value", 6) == 0) {
-			value = va_arg(arguments, xpc_object_t);
-			p += 6;
-		} else if (strncmp(p, "%string", 7) == 0) {
-			sval = va_arg(arguments, char *);
-			p += 7;
-			value = sval != NULL ? xpc_string_create(sval) :
-			    xpc_string_create("");
-		} else if (strncmp(p, "%lld", 4) == 0) {
-			value = xpc_int64_create(
-			    va_arg(arguments, long long));
-			p += 4;
-		} else if (strncmp(p, "%int64", 6) == 0) {
-			value = xpc_int64_create(
-			    va_arg(arguments, long long));
-			p += 6;
-		} else {
-			xpc_release(reply);
-			return (NULL);
-		}
-		if (value != NULL) {
-			xpc_dictionary_set_value(reply, key, value);
-			if (sval != NULL)
-				xpc_release(value);
-		}
-		entries++;
-	}
-	if (entries == 0) {
-		xpc_release(reply);
-		return (original == NULL ? xpc_dictionary_create_empty() :
-		    NULL);
-	}
-	return (reply);
+	return c3_format_parse(format, arguments, true, original);
 }
 
 xpc_object_t

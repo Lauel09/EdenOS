@@ -269,6 +269,7 @@ struct xpc_connection {
 struct xpc_shmem_state {
 	void *region;
 	size_t length;
+	bool readonly;
 #ifdef __MACH__
 	mach_port_t port;
 #endif
