@@ -184,7 +184,10 @@ _xpc_data_set_value(xpc_object_t object, const void *bytes, size_t length)
 xpc_object_t
 xpc_date_create_absolute(double seconds)
 {
-	double ns = seconds * (double)C3_DATE_NS_PER_SEC;
+	/* Host probe C244: absolute seconds are Unix-epoch seconds; the
+	 * stored value is nanoseconds since 2001. */
+	double ns = seconds * (double)C3_DATE_NS_PER_SEC +
+	    (double)C3_DATE_EPOCH2001_NS;
 	int64_t v;
 	if (ns > 9.0e18) v = INT64_MAX;
 	else if (ns < -9.0e18) v = INT64_MIN;
@@ -198,7 +201,8 @@ xpc_date_get_value_absolute(xpc_object_t object)
 	struct xpc_object *xo = object;
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_DATE)
 		return 0.0;
-	return (double)xo->xo_int / (double)C3_DATE_NS_PER_SEC;
+	return (double)xo->xo_int / (double)C3_DATE_NS_PER_SEC -
+	    (double)C3_DATE_EPOCH2001_NS / (double)C3_DATE_NS_PER_SEC;
 }
 
 bool
@@ -262,14 +266,16 @@ xpc_dictionary_apply_f(xpc_object_t xdict, void *context, c3_dict_applier_f_t ap
 void
 xpc_array_set_pointer(xpc_object_t xarray, size_t index, void *pointer)
 {
-	struct xpc_object *xo = xarray, *cur;
+	struct xpc_object *xo = xarray;
+	xpc_object_t xp;
+
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ARRAY)
 		return;
-	if (index >= xo->xo_size)
-		return; /* host aborts; ravyn no-ops (documented divergence) */
-	cur = xo->xo_array.items[index];
-	cur->xo_xpc_type = _XPC_TYPE_POINTER;
-	cur->xo_u.ptr = (uintptr_t)pointer;
+	/* Host probe C244: XPC_ARRAY_APPEND appends a new pointer object
+	 * (the old in-place slot mutation no-oped on an empty array). */
+	xp = xpc_pointer_create(pointer, 0);
+	xpc_array_set_value(xarray, index, xp);
+	xpc_release(xp);
 }
 
 void *

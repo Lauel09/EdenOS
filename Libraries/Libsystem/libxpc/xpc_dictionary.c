@@ -650,6 +650,9 @@ xpc_dictionary_set_value(xpc_object_t xdict, const char *key,
 	struct xpc_dict_pair *pair;
 
 	xo = xdict;
+	/* Host probe C244: setting on a non-dictionary traps (Apple assert). */
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_DICTIONARY)
+		__builtin_trap();
 	head = &xo->xo_dict;
 
 	TAILQ_FOREACH(pair, head, xo_link) {
