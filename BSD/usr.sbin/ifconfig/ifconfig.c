@@ -18,10 +18,12 @@
 #include <netinet/in.h>
 #include <netinet6/in6_var.h>
 #include <netinet6/nd6.h>
+#include <regex.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/sockio.h>
@@ -31,6 +33,10 @@
 
 /* Pseudo address family: "link", "ether", "lladdr" print no address lines. */
 #define F_LINK (-1)
+
+static int Lflag;	/* -L: print IPv6 address lifetimes */
+static int xflag;	/* -X: filter interface names by pattern */
+static regex_t if_reg;
 
 struct bit {
 	unsigned int mask;
@@ -213,6 +219,44 @@ parse_family(const char *s)
 	    strcmp(s, "lladdr") == 0)
 		return F_LINK;
 	return 0;
+}
+
+static int
+name_matches(const char *name)
+{
+	return !xflag || regexec(&if_reg, name, 0, NULL, 0) == 0;
+}
+
+static void
+list_cloners(void)
+{
+	struct if_clonereq ifcr;
+	char *buf, *cp;
+	int s, i;
+
+	s = socket(AF_INET, SOCK_DGRAM, 0);
+	if (s == -1)
+		err(1, "socket(AF_INET,SOCK_DGRAM)");
+	memset(&ifcr, 0, sizeof(ifcr));
+	if (ioctl(s, SIOCIFGCLONERS, &ifcr) < 0)
+		err(1, "SIOCIFGCLONERS for count");
+	buf = malloc(ifcr.ifcr_total * IFNAMSIZ);
+	if (buf == NULL)
+		err(1, "unable to allocate cloner name buffer");
+	ifcr.ifcr_count = ifcr.ifcr_total;
+	ifcr.ifcr_buffer = buf;
+	if (ioctl(s, SIOCIFGCLONERS, &ifcr) < 0)
+		err(1, "SIOCIFGCLONERS for names");
+	if (ifcr.ifcr_count > ifcr.ifcr_total)
+		ifcr.ifcr_count = ifcr.ifcr_total;
+	for (cp = buf, i = 0; i < ifcr.ifcr_count; i++, cp += IFNAMSIZ) {
+		if (i > 0)
+			putchar(' ');
+		printf("%s", cp);
+	}
+	putchar('\n');
+	free(buf);
+	close(s);
 }
 
 static void
@@ -497,6 +541,39 @@ print_inet6(const struct ifaddrs *ifa)
 	print_names(in6_bits, flags6);
 	if (sin6->sin6_scope_id)
 		printf("scopeid 0x%x ", sin6->sin6_scope_id);
+	if (Lflag) {
+		struct in6_addrlifetime lt;
+		time_t now = time(NULL);
+
+		memset(&ifr6, 0, sizeof(ifr6));
+		strncpy(ifr6.ifr_name, ifa->ifa_name, IFNAMSIZ - 1);
+		ifr6.ifr_addr = *sin6;
+		if ((s6 = socket(AF_INET6, SOCK_DGRAM, 0)) < 0) {
+			warn("socket(AF_INET6,SOCK_DGRAM)");
+		} else if (ioctl(s6, SIOCGIFALIFETIME_IN6, &ifr6) < 0) {
+			warn("ioctl(SIOCGIFALIFETIME_IN6)");
+			close(s6);
+		} else {
+			lt = ifr6.ifr_ifru.ifru_lifetime;
+			close(s6);
+			if (lt.ia6t_preferred != 0 || lt.ia6t_expire != 0) {
+				printf("pltime ");
+				if (lt.ia6t_preferred != 0)
+					printf("%lu ", lt.ia6t_preferred < now ?
+					    0UL : (unsigned long)
+					    (lt.ia6t_preferred - now));
+				else
+					printf("infty ");
+				printf("vltime ");
+				if (lt.ia6t_expire != 0)
+					printf("%lu ", lt.ia6t_expire < now ?
+					    0UL : (unsigned long)
+					    (lt.ia6t_expire - now));
+				else
+					printf("infty ");
+			}
+		}
+	}
 	printf("\n");
 }
 
@@ -788,7 +865,8 @@ list_names(int uflag, int dflag)
 	if (getifaddrs(&ifap) != 0)
 		err(1, "getifaddrs");
 	for (ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
-		if (seen_before(ifap, ifa) || !selected(ifa, uflag, dflag))
+		if (seen_before(ifap, ifa) || !selected(ifa, uflag, dflag) ||
+		    !name_matches(ifa->ifa_name))
 			continue;
 		printf("%s%s", first ? "" : " ", ifa->ifa_name);
 		first = 0;
@@ -810,7 +888,8 @@ list_detail(int family, int uflag, int dflag, int mflag, int vflag)
 	if (getifaddrs(&ifap) != 0)
 		err(1, "getifaddrs");
 	for (ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
-		if (seen_before(ifap, ifa) || !selected(ifa, uflag, dflag))
+		if (seen_before(ifap, ifa) || !selected(ifa, uflag, dflag) ||
+		    !name_matches(ifa->ifa_name))
 			continue;
 		print_interface(s, ifa->ifa_name, family, ifa->ifa_flags, ifap,
 		    mflag, vflag);
@@ -826,19 +905,21 @@ main(int argc, char **argv)
 	const char *name;
 	struct ifaddrs *ifap;
 	struct ifreq ifr;
-	int aflag = 0, Cflag = 0, dflag = 0, lflag = 0, Lflag = 0;
+	int aflag = 0, dflag = 0, lflag = 0;
 	int mflag = 0, uflag = 0, vflag = 0, family = 0;
 	char *xpattern = NULL;
 	int ch, s;
 
 	while ((ch = getopt(argc, argv, "aCdlmuvLX:")) != -1) {
+		if (xflag)
+			break;
 		switch (ch) {
 		case 'a':
 			aflag = 1;
 			break;
 		case 'C':
-			Cflag = 1;
-			break;
+			list_cloners();
+			exit(0);
 		case 'd':
 			dflag = 1;
 			break;
@@ -858,6 +939,7 @@ main(int argc, char **argv)
 			vflag = 1;
 			break;
 		case 'X':
+			xflag = 1;
 			xpattern = optarg;
 			break;
 		default:
@@ -867,32 +949,30 @@ main(int argc, char **argv)
 	argc -= optind;
 	argv += optind;
 
-	if ((dflag && uflag) || (aflag && lflag))
+	if ((dflag && uflag) || (lflag && (aflag || mflag)))
 		usage();
-	if (Cflag) {
-		warnx("-C not implemented");
-		return 1;
-	}
-	if (Lflag) {
-		warnx("-L not implemented");
-		return 1;
-	}
-	if (xpattern != NULL) {
-		warnx("-X not implemented");
-		return 1;
-	}
+	if (xpattern != NULL && (xpattern[0] == '\0' ||
+	    regcomp(&if_reg, xpattern, REG_EXTENDED | REG_NOSUB) != 0))
+		errx(1, "bad interface pattern '%s'", xpattern);
 
-	if (lflag) {
-		if (argc > 0) {
+	if (!lflag && argc < 1)
+		aflag = 1;
+	if (aflag || lflag) {
+		if (argc > 1)
+			usage();
+		if (argc == 1) {
 			family = parse_family(argv[0]);
-			if (family == 0 || argc > 1)
+			if (family == 0)
 				usage();
 		}
 		/* Apple's -l ignores the address family. */
-		return list_names(uflag, dflag);
+		if (lflag)
+			return list_names(uflag, dflag);
+		return list_detail(family, uflag, dflag, mflag, vflag);
 	}
-
-	if (aflag || argc == 0) {
+	if (xpattern != NULL) {
+		/* The host applies a trailing command to every matching
+		 * interface; only the listing forms are supported here. */
 		if (argc > 0) {
 			family = parse_family(argv[0]);
 			if (family == 0 || argc > 1)

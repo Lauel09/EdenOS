@@ -1,3 +1,5 @@
+## 2026-12-16 - B107 gate PASS: networking CLI 14 (ifconfig -C cloneable interface names, -L IPv6 address lifetimes, -X regex interface filter; -C wins over -l and family args, -X filters both -l names and detail listing; host golden x2 27/27, warm B107-GATE PASS 27/27 x2 testers; B105/B85 host regression PASS)
+
 ## 2026-12-16 - F155 gate PASS: Foundation breadth 28 (json3-tld/serialization, pred3 functions/expressions, kvc3 search order and proxies, decimal3 behavior/locale, cal3 ISO week, locale3 components, number3 factory promotion; fixes NSKeyValueCoding setArgument &ioValue/&outError, Foundation promoted d565639a; warm F155-gate 1/1, F152/F150 regression diff=0)
 
 ## 2026-12-16 - C237 gate PASS: libxpc breadth 27 (307 golden lines, 15 new groups / 269 cases: serializer wire types INT64_MIN/UINT64_MAX, 511-deep arrays, duplicate keys, NaN/inf/-0.0, xpc_data NUL hash, deep equal/hash/copy, dict NULL removes, shmem copy/hash/write, string numerics, error hash matrix, session missing service, count getters on wrong types; host diff 297/297; warm C237-DIFF pass=297 known=1; libxpc xpc_array_set_value traps past end like Apple)

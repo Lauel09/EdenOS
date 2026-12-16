@@ -1,0 +1,27 @@
+## check c-rc: yes
+## check c-line: yes
+## check c-deterministic: yes
+## check c-nonempty: yes
+## check c-wins-l: yes
+## check c-wins-family: yes
+## check c-after-x-consumed: yes
+## value x-l-lo0: lo0
+## value x-l-group: lo0
+## check x-l-all-eq-l: yes
+## check x-status-lo0-eq-block: yes
+## check x-l-after-x-ignored: yes
+## check x-dedup: yes
+## check x-family-inet-no-inet6: yes
+## check x-family-inet-yes-inet: yes
+## value x-nomatch: 
+## check x-u-filter: yes
+## check x-d-filter: yes
+## value x-bad: ifconfig: bad interface pattern '['
+## value x-bad-rc: 1
+## value x-empty: ifconfig: bad interface pattern ''
+## value x-empty-rc: 1
+## check L-l-nochange: yes
+## check L-lo0-nochange: yes
+## check L-v-lo0-nochange: yes
+## check L-strip-eq-v: yes
+## check L-lifetime-wellformed: yes
