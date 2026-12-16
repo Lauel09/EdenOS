@@ -1,6 +1,32 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # libsystem_malloc breadth (rolling)
 
+## C245 breadth 24 (successor of C242)
+- Probe tools/tests/C245-probe.c, goldens C245-probe{,.scribble}.host.txt:
+  C242 corpus + 8 groups (goodsize_props3, size_eq_good3, calloc_reuse2,
+  mstats_edges3, thread_stress2, zone_apis4, nano_geom3, mwo_matrix3);
+  2953 pinned keys per env, 401 new; two identical host runs each
+  (3a4aa174 / 93850032). Host --check-e PASS 2953/2953 against b92fc1c0,
+  base and MallocScribble=1.
+- Slice fix (host-pinned): c29_align_valid exempted align==sizeof(void*)
+  from the size%align check, so malloc_zone_malloc_with_options(zone, 8,
+  size%8!=0) returned storage; the host returns NULL. Every nonzero pow2
+  align now requires size%align==0 (align 0 accepts any size), as the
+  host does for the whole align/size matrix.
+- New pinned facts: good_size is monotonic, >= the request, idempotent
+  and 16-aligned over 0..65536; dense malloc_size == good_size(request),
+  from_ptr returns the default zone and the first/last byte are claimed;
+  calloc zeroes reused dirty blocks (16B..2MB) and a created zone;
+  mstats bytes_total >= bytes_used, chunk/byte deltas per allocation,
+  NULL-zone statistics equal the sum of zone statistics; a 4-thread
+  malloc/realloc/free stress keeps contents intact; created-zone
+  zero-size, batch(0), memalign and from_ptr edges; tiny classes are
+  16-aligned and <= 256 with equal size for equal requests.
+  malloc_with_options: align 0/1 accept any size, nonzero pow2 align
+  requires size%align==0, align 3 NULL, NULL zone validates first.
+- Guest: REQ-RUN C245 r1 PASS warm (BULKTEST2), probes 2/2, C226-PASS
+  2953/2953 base and MallocScribble=1; promoted to sysroot-arm64.
+
 ## C242 breadth 23 (successor of C238)
 - Probe tools/tests/C242-probe.c, goldens C242-probe{,.scribble}.host.txt:
   C238 corpus + 6 groups (zone_apis3, printf4, nano_stats2, type_realloc2,

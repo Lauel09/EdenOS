@@ -41,7 +41,7 @@ unsigned long malloc_memorypressure_mask_msl_4libdispatch = 0xf0000037UL;
 static int
 c29_align_valid(size_t align, size_t size)
 {
-	if (align == 0 || align == C29_DEFAULT_ALIGN)
+	if (align == 0)
 		return 1;
 	if ((align & (align - 1)) != 0)
 		return 0;
