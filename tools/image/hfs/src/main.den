@@ -1,5 +1,6 @@
 // hfs -- HFS+/HFSX volume writer/verifier (protolang port of tools/image/hfs.py).
 use std.fs
+use std.math
 use std.os
 use std.strings
 
@@ -8,7 +9,7 @@ pub enum ArgFail {
 }
 
 fn argfail(m: string, level: int) -> ArgFail {
-    return ArgFail.Msg(m.clone(), level)
+    return .Msg(m.clone(), level)
 }
 
 struct Args {
@@ -301,10 +302,10 @@ fn dash_eq_list(level: int) -> string {
     return "-h, --help"
 }
 
-fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
-        bhi: int) -> int {
+fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int
+    bhi: int) -> int {
     if alo < 0 || blo < 0 || ahi < alo || bhi < blo || ahi > a.len ||
-            bhi > b.len {
+    bhi > b.len {
         return 0
     }
     mut bi := alo
@@ -314,15 +315,15 @@ fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
         for j in blo..bhi {
             mut k := 0
             for _ in 0..ahi {
-                ii := i.sat_add(k)
-                jj := j.sat_add(k)
+                ii := math.sat_add(i, k)
+                jj := math.sat_add(j, k)
                 if ii >= ahi || jj >= bhi {
                     break
                 }
                 if byte_at(a, len_u64(ii)) != byte_at(b, len_u64(jj)) {
                     break
                 }
-                k = k.sat_add(1)
+                k = math.sat_add(k, 1)
             }
             if k > bk {
                 bk = k
@@ -335,8 +336,8 @@ fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
         return 0
     }
     left := match_count(a, alo, bi, b, blo, bj)
-    right := match_count(a, bi.sat_add(bk), ahi, b, bj.sat_add(bk), bhi)
-    return bk.sat_add(left).sat_add(right)
+    right := match_count(a, math.sat_add(bi, bk), ahi, b, math.sat_add(bj, bk), bhi)
+    return math.sat_add(math.sat_add(bk, left), right)
 }
 
 fn choice_suggest(val: string, c1: string, c2: string) -> string {
@@ -345,12 +346,12 @@ fn choice_suggest(val: string, c1: string, c2: string) -> string {
     if a.len <= 200 {
         bb := []u8(c1)
         mb := match_count(a, 0, a.len, bb, 0, bb.len)
-        tb := a.len.sat_add(bb.len)
+        tb := math.sat_add(a.len, bb.len)
         bw := []u8(c2)
         mw := match_count(a, 0, a.len, bw, 0, bw.len)
-        tw := a.len.sat_add(bw.len)
-        if mb.sat_mul(10) >= tb.sat_mul(3) || mw.sat_mul(10) >= tw.sat_mul(3) {
-            if mw.sat_mul(tb) > mb.sat_mul(tw) {
+        tw := math.sat_add(a.len, bw.len)
+        if math.sat_mul(mb, 10) >= math.sat_mul(tb, 3) || math.sat_mul(mw, 10) >= math.sat_mul(tw, 3) {
+            if math.sat_mul(mw, tb) > math.sat_mul(mb, tw) {
                 sugg = c2.clone()
             } else {
                 sugg = c1.clone()
@@ -405,7 +406,7 @@ fn next_value_ok(argv: []string, i: int) -> bool {
     if 1 >= argv.len - i {
         return false
     }
-    ii := i.sat_add(1)
+    ii := math.sat_add(i, 1)
     if ii < 0 || ii >= argv.len {
         return false
     }
@@ -433,7 +434,7 @@ fn normalize_path(s: string) -> string {
     } else if lead >= 1 {
         prefix = "/"
     }
-    mut comps := [..]string{}
+    mut comps := list()
     mut cur := strings.Builder.with_cap(32)
     mut have_cur := false
     for i in lead..b.len {
@@ -452,7 +453,7 @@ fn normalize_path(s: string) -> string {
     if have_cur {
         comps.push(cur.finish())
     }
-    mut kept := [..]string{}
+    mut kept := list()
     for i in 0..comps.len {
         c := comps[i].clone()
         if c == "." {
@@ -479,8 +480,8 @@ fn normalize_path(s: string) -> string {
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras_top := [..]string{}
-    mut extras_sub := [..]string{}
+    mut extras_top := list()
+    mut extras_sub := list()
     mut mode := 0
     mut terminated := false
     mut i := 1
@@ -738,7 +739,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     if mode == 0 {
         return Err(argfail("the following arguments are required: cmd", 0))
     }
-    mut missing := [..]string{}
+    mut missing := list()
     if mode == 1 {
         if !a.output_found {
             missing.push("-o/--output")
@@ -751,7 +752,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     if missing.len > 0 {
         return Err(argfail("the following arguments are required: {join_comma(missing)}", mode))
     }
-    mut all_extras := [..]string{}
+    mut all_extras := list()
     for i in 0..extras_top.len {
         all_extras.push(extras_top[i].clone())
     }
@@ -823,7 +824,7 @@ fn do_verify(a: Args) -> Result[void, Fail] {
 
 fn owned_bytes(s: string) -> [..]u8 {
     bb := []u8(s)
-    mut out := [..]u8{}
+    mut out := list()
     for i in 0..bb.len {
         out.push(bb[i])
     }
@@ -835,7 +836,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
     switch parse_args(argv) {
         case Ok(v):
             a = v.clone()
-        case Err(ArgFail.Msg(m, level)):
+        case Err(.Msg(m, level)):
             eprint_usage(level)
             eprint("{err_prefix(level)} {m}")
             return 2

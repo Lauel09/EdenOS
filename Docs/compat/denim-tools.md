@@ -1,11 +1,8 @@
-# Denim tools
+# Denim host tools
 
-- Denim (compiler/stdlib at ~/denim) is the language for EdenOS tools; every EdenOS package lives in this repo, never under ~/denim.
-- Current packages: `tools/clt/xcode-select`, `tools/clt/xcrun`, `tools/symaudit` (migrated from protolang 2026-12-16).
-- Every package is strict: `[checks] unproved = "error"` in its `package.toml`; no check may run at runtime.
-- Every package is formatted: `denim fmt --check <pkg>/src`.
-- Build one: `denim build <pkg> -o <bin>` (compiler: `denim` on PATH or ~/.local/bin/denim).
-- `symaudit` host probe: `tools/tests/D5-probe.sh` (Denim vs `tools/symaudit.py` on real host Mach-O input, <2s warm).
-- `symaudit` parity suite: `tools/tests/test_symaudit_denim.py` (fake otool/nm/dyld_info fixtures, 22 cases).
-- `tools/xnu-boot.sh` builds and runs the Denim symaudit with `EDEN_SYMAUDIT=denim`; the default stays `python`.
-- `symaudit` does not read `.tbd` stubs: a dependency resolves only to a real Mach-O file in the sysroot.
+- tools/image/disk and tools/image/hfs are strict Denim packages (migrated from protolang .pk, D9, 2026-12-16). No shell wrappers: MBR/FAT/HFS parsing and writing live in src/*.den.
+- Both package.toml files set `[checks] unproved = "error"`; `denim check` proves every check (disk 522, hfs 674) with 0 left to runtime, and `denim fmt --check` is clean.
+- Fast parity probe: tools/tests/D9-probe.sh. It builds both tools, packs a real ESP+HFS MBR disk, and compares denim vs python on verify output (text and json), CLI usage/error text, and byte-identical build images. Its gate is CPU time < 2s (wall time is printed but not gated: the shared host can be loaded). Python's argparse group title `optional arguments:` (before 3.10) is normalized to `options:`.
+- Known deliberate divergence: python leaks a traceback for uncaught verifier errors; denim prints the one-line `<tool>: <message>` form with the same rc. The exhaustive harnesses compare the error line.
+- Exhaustive CLI/edge parity: tools/tests/test_disk_proto.py and tools/tests/test_hfs_proto.py, run with `PROTO=denim` (they only need `PROTO build <pkg> -o <bin>`). test_disk_proto.py and test_hfs_proto.py both pass on the host python3.15 (disk 10 tests, hfs 16 tests).
+- Callers: tools/mkimage.sh builds them with `EDEN_DISK=denim` / `EDEN_HFS=denim` (`proto` is accepted as an alias); defaults stay python/native. A real-format mkimage run with both denim backends writes a disk that `disk verify` reports identically to python (`VERIFY OK: disk(2 partitions, esp=5 files, hfs=6 files)`). package.lock is the Denim-generated lock (`denim update`).

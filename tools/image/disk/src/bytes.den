@@ -1,12 +1,13 @@
 // Shared byte/string helpers for the disk port (patterns from the pe port).
 use std.strings
+use std.math
 
 pub enum Fail {
     Msg(m: string)
 }
 
 pub fn fail(m: string) -> Fail {
-    return Fail.Msg(m.clone())
+    return .Msg(m.clone())
 }
 
 pub enum Bound {
@@ -54,9 +55,9 @@ struct Dec {
 }
 
 fn decode_utf8(b: []u8, i: int) -> Dec {
-    bad := Dec{cp: u32(0), nb: 1, ok: false}
+    bad := Dec{cp: 0, nb: 1, ok: false}
     if i < 0 || i >= b.len {
-        return Dec{cp: u32(0), nb: 0, ok: false}
+        return Dec{cp: 0, nb: 0, ok: false}
     }
     lead := u32(b[i])
     if lead < u32(0x80) {
@@ -66,7 +67,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
         if 1 < b.len - i {
             c1 := u32(b[i + 1])
             if c1 >= u32(0x80) && c1 <= u32(0xBF) {
-                return Dec{cp: ((lead & u32(31)) << 6) | (c1 & u32(63)), nb: 2, ok: true}
+                return Dec{cp: ((lead & 31) << 6) | (c1 & 63), nb: 2, ok: true}
             }
         }
         return bad
@@ -90,9 +91,9 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
             c2 := u32(b[i + 2])
             c3 := u32(b[i + 3])
             if c1 >= u32(0x80) && c1 <= u32(0xBF) && c2 >= u32(0x80) && c2 <= u32(0xBF) &&
-                    c3 >= u32(0x80) && c3 <= u32(0xBF) {
+            c3 >= u32(0x80) && c3 <= u32(0xBF) {
                 cp := ((lead & u32(7)) << 18) | ((c1 & u32(63)) << 12) |
-                    ((c2 & u32(63)) << 6) | (c3 & u32(63))
+                ((c2 & u32(63)) << 6) | (c3 & u32(63))
                 if cp >= u32(0x10000) && cp <= u32(0x10FFFF) {
                     return Dec{cp: cp, nb: 4, ok: true}
                 }
@@ -105,7 +106,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
 
 fn slice_b(b: []u8, lo: int, hi: int) -> [..]u8 {
     if lo < 0 || hi < lo || hi > b.len {
-        return [..]u8{}
+        return list()
     }
     return b[lo..hi].clone()
 }
@@ -129,9 +130,9 @@ fn disp(s: string) -> string {
         if !d.ok {
             out.write("\\udc{b[i]:02x}")
         } else {
-            out.write(slice_b(b, i, i.sat_add(step)))
+            out.write(slice_b(b, i, math.sat_add(i, step)))
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return out.finish()
 }
@@ -177,7 +178,7 @@ fn py_repr(s: string) -> string {
             if c < u8(0x20) || c == u8(0x7f) {
                 out.write("\\x{c:02x}")
             } else {
-                out.write(slice_b(b, i, i.sat_add(1)))
+                out.write(slice_b(b, i, math.sat_add(i, 1)))
             }
         } else {
             d := decode_utf8(b, i)
@@ -186,7 +187,7 @@ fn py_repr(s: string) -> string {
                 step = 1
             }
             if d.ok && d.cp >= u32(0xA0) {
-                out.write(slice_b(b, i, i.sat_add(step)))
+                out.write(slice_b(b, i, math.sat_add(i, step)))
             } else if d.ok && d.cp <= u32(0xFF) {
                 out.write("\\x{d.cp:02x}")
             } else if d.ok && d.cp <= u32(0xFFFF) {
@@ -198,7 +199,7 @@ fn py_repr(s: string) -> string {
                 step = 1
             }
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     out.write(quote)
     return out.finish()
@@ -238,7 +239,7 @@ fn json_escape(mut out: strings.Builder, s: string) {
         } else if d.cp < u32(0x20) || d.cp == u32(0x7f) {
             out.write("\\u{d.cp:04x}")
         } else if d.cp < u32(0x7f) {
-            out.write(slice_b(b, i, i.sat_add(1)))
+            out.write(slice_b(b, i, math.sat_add(i, 1)))
         } else if d.cp <= u32(0xFFFF) {
             out.write("\\u{d.cp:04x}")
         } else {
@@ -247,7 +248,7 @@ fn json_escape(mut out: strings.Builder, s: string) {
             lo := u32(0xDC00) + (rest & u32(0x3FF))
             out.write("\\u{hi:04x}\\u{lo:04x}")
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
 }
 
@@ -261,7 +262,7 @@ fn hex_digits(v: u64) -> string {
     if v == u64(0) {
         return "0"
     }
-    mut buf := [..]u8{}
+    mut buf := list()
     mut rem := v
     for _ in 0..16 {
         if rem == u64(0) {
@@ -301,71 +302,71 @@ fn hex04(v: u64) -> string {
 
 fn rd16le(b: []u8, off: u64) -> u64 {
     if off > u64(2147483647) {
-        return u64(0)
+        return 0
     }
     oi := int(off)
     if oi < 0 || oi > b.len || 2 > b.len - oi {
-        return u64(0)
+        return 0
     }
     return u64(b[oi]) | (u64(b[oi + 1]) << 8)
 }
 
 fn rd32le(b: []u8, off: u64) -> u64 {
     if off > u64(2147483647) {
-        return u64(0)
+        return 0
     }
     oi := int(off)
     if oi < 0 || oi > b.len || 4 > b.len - oi {
-        return u64(0)
+        return 0
     }
     return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
-        (u64(b[oi + 3]) << 24)
+    (u64(b[oi + 3]) << 24)
 }
 
 fn rd16be(b: []u8, off: u64) -> u64 {
     if off > u64(2147483647) {
-        return u64(0)
+        return 0
     }
     oi := int(off)
     if oi < 0 || oi > b.len || 2 > b.len - oi {
-        return u64(0)
+        return 0
     }
     return (u64(b[oi]) << 8) | u64(b[oi + 1])
 }
 
 fn rd32be(b: []u8, off: u64) -> u64 {
     if off > u64(2147483647) {
-        return u64(0)
+        return 0
     }
     oi := int(off)
     if oi < 0 || oi > b.len || 4 > b.len - oi {
-        return u64(0)
+        return 0
     }
     return (u64(b[oi]) << 24) | (u64(b[oi + 1]) << 16) |
-        (u64(b[oi + 2]) << 8) | u64(b[oi + 3])
+    (u64(b[oi + 2]) << 8) | u64(b[oi + 3])
 }
 
 fn rd64be(b: []u8, off: u64) -> u64 {
     if off > u64(2147483647) {
-        return u64(0)
+        return 0
     }
     oi := int(off)
     if oi < 0 || oi > b.len || 8 > b.len - oi {
-        return u64(0)
+        return 0
     }
     return (u64(b[oi]) << 56) | (u64(b[oi + 1]) << 48) |
-        (u64(b[oi + 2]) << 40) | (u64(b[oi + 3]) << 32) |
-        (u64(b[oi + 4]) << 24) | (u64(b[oi + 5]) << 16) |
-        (u64(b[oi + 6]) << 8) | u64(b[oi + 7])
+    (u64(b[oi + 2]) << 40) | (u64(b[oi + 3]) << 32) |
+    (u64(b[oi + 4]) << 24) | (u64(b[oi + 5]) << 16) |
+    (u64(b[oi + 6]) << 8) | u64(b[oi + 7])
 }
 
 fn byte_at(b: []u8, off: u64) -> u64 {
     if off > u64(2147483647) {
-        return u64(0)
+        return 0
     }
     oi := int(off)
     if oi < 0 || oi >= b.len {
-        return u64(0)
+        return 0
     }
     return u64(b[oi])
 }
@@ -387,14 +388,14 @@ fn to_int(v: u64) -> int {
 
 fn len_u64(n: int) -> u64 {
     if n < 0 {
-        return u64(0)
+        return 0
     }
     return u64(n & 2147483647)
 }
 
 fn is_ws(c: u8) -> bool {
     return c == u8(32) || c == u8(9) || c == u8(10) || c == u8(11) || c == u8(12) ||
-        c == u8(13)
+    c == u8(13)
 }
 
 fn parse_int10(s: string) -> Option[Bound] {
@@ -424,7 +425,7 @@ fn parse_int10(s: string) -> Option[Bound] {
     if lo >= hi {
         return None
     }
-    mut v := u64(0)
+    mut v := 0
     mut seen := false
     mut prev_digit := false
     for lo < hi {
@@ -441,7 +442,7 @@ fn parse_int10(s: string) -> Option[Bound] {
             return None
         }
         d := u64(int(c) - 48)
-        v = v.sat_mul(u64(10)).sat_add(d)
+        v = math.sat_add(math.sat_mul(v, u64(10)), d)
         seen = true
         prev_digit = true
         lo += 1
@@ -450,95 +451,95 @@ fn parse_int10(s: string) -> Option[Bound] {
         return None
     }
     if neg && v != u64(0) {
-        return Bound.Neg(v)
+        return .Neg(v)
     }
-    return Bound.Pos(v)
+    return .Pos(v)
 }
 
 fn u8_of(v: u64) -> u8 {
     if v <= u64(255) {
         return u8(v)
     }
-    return u8(0)
+    return 0
 }
 
 fn u64_at(xs: []u64, idx: u64) -> u64 {
     if idx > u64(2147483647) {
-        return u64(0)
+        return 0
     }
     oi := int(idx)
     if oi < 0 || oi >= xs.len {
-        return u64(0)
+        return 0
     }
     return xs[oi]
 }
 
 fn u8_at(b: []u8, off: u64) -> u8 {
     if off > u64(2147483647) {
-        return u8(0)
+        return 0
     }
     oi := int(off)
     if oi < 0 || oi >= b.len {
-        return u8(0)
+        return 0
     }
     return b[oi]
 }
 
 fn rd16be32(b: []u8, off: u64) -> u32 {
-    return (u32(u8_at(b, off)) << 8) | u32(u8_at(b, off.sat_add(u64(1))))
+    return (u32(u8_at(b, off)) << 8) | u32(u8_at(b, math.sat_add(off, u64(1))))
 }
 
 fn pow2_u64(k: u64) -> u64 {
     if k == u64(0) {
-        return u64(1)
+        return 1
     }
     if k == u64(1) {
-        return u64(2)
+        return 2
     }
     if k == u64(2) {
-        return u64(4)
+        return 4
     }
     if k == u64(3) {
-        return u64(8)
+        return 8
     }
     if k == u64(4) {
-        return u64(16)
+        return 16
     }
     if k == u64(5) {
-        return u64(32)
+        return 32
     }
     if k == u64(6) {
-        return u64(64)
+        return 64
     }
     if k == u64(7) {
-        return u64(128)
+        return 128
     }
-    return u64(1)
+    return 1
 }
 
 fn pow2_bit7(k: int) -> u64 {
     if k == 0 {
-        return u64(128)
+        return 128
     }
     if k == 1 {
-        return u64(64)
+        return 64
     }
     if k == 2 {
-        return u64(32)
+        return 32
     }
     if k == 3 {
-        return u64(16)
+        return 16
     }
     if k == 4 {
-        return u64(8)
+        return 8
     }
     if k == 5 {
-        return u64(4)
+        return 4
     }
     if k == 6 {
-        return u64(2)
+        return 2
     }
-    return u64(1)
+    return 1
 }
 
 fn put_byte(mut b: [..]u8, off: int, v: u8) {
@@ -588,7 +589,7 @@ fn is_py_ws(cp: u32) -> bool {
         return true
     }
     return cp == u32(0x2028) || cp == u32(0x2029) || cp == u32(0x202F) ||
-        cp == u32(0x205F) || cp == u32(0x3000)
+    cp == u32(0x205F) || cp == u32(0x3000)
 }
 
 fn cps_rstrip_ws(cps: []u32) -> [..]u32 {
@@ -599,7 +600,7 @@ fn cps_rstrip_ws(cps: []u32) -> [..]u32 {
         }
         end -= 1
     }
-    mut out := [..]u32{}
+    mut out := list()
     for i in 0..end {
         out.push(cps[i])
     }
@@ -607,7 +608,7 @@ fn cps_rstrip_ws(cps: []u32) -> [..]u32 {
 }
 
 fn ascii_replace_cps(b: []u8, lo: int, hi: int) -> [..]u32 {
-    mut out := [..]u32{}
+    mut out := list()
     if lo < 0 || hi < lo || hi > b.len {
         return out
     }
@@ -616,14 +617,14 @@ fn ascii_replace_cps(b: []u8, lo: int, hi: int) -> [..]u32 {
         if c < u32(0x80) {
             out.push(c)
         } else {
-            out.push(u32(0xFFFD))
+            out.push(0xFFFD)
         }
     }
     return out
 }
 
 fn utf16_units_cps(units: []u32) -> [..]u32 {
-    mut out := [..]u32{}
+    mut out := list()
     mut i := 0
     for _ in 0..units.len {
         if i < 0 || i >= units.len {
@@ -635,37 +636,37 @@ fn utf16_units_cps(units: []u32) -> [..]u32 {
             if i + 1 < units.len {
                 u2 := units[i + 1]
                 if u2 >= u32(0xDC00) && u2 <= u32(0xDFFF) {
-                    out.push(u32(0x10000) + ((u - u32(0xD800)) << 10) +
-                        (u2 - u32(0xDC00)))
+                    out.push(0x10000 + ((u - 0xD800) << 10) +
+                        (u2 - 0xDC00))
                     step = 2
                 } else {
-                    out.push(u32(0xFFFD))
+                    out.push(0xFFFD)
                 }
             } else {
-                out.push(u32(0xFFFD))
+                out.push(0xFFFD)
             }
         } else if u >= u32(0xDC00) && u <= u32(0xDFFF) {
-            out.push(u32(0xFFFD))
+            out.push(0xFFFD)
         } else {
             out.push(u)
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return out
 }
 
 fn utf16le_cps(b: []u8, lo: int, hi: int) -> [..]u32 {
-    mut units := [..]u32{}
+    mut units := list()
     if lo < 0 || hi < lo || hi > b.len {
-        return [..]u32{}
+        return list()
     }
     mut i := lo
-    for _ in 0..((hi - lo) / 2).sat_add(1) {
+    for _ in 0..math.sat_add(((hi - lo) / 2), 1) {
         if i < 0 || i >= hi {
             break
         }
         if 1 >= hi - i {
-            units.push(u32(0xFFFD))
+            units.push(0xFFFD)
             break
         }
         units.push(u32(b[i]) | (u32(b[i + 1]) << 8))

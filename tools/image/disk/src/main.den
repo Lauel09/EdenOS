@@ -1,5 +1,6 @@
 // disk -- two-partition MBR packer/verifier (protolang port of tools/image/disk.py).
 use std.fs
+use std.math
 use std.io
 use std.os
 use std.strings
@@ -9,7 +10,7 @@ pub enum ArgFail {
 }
 
 fn argfail(m: string, level: int) -> ArgFail {
-    return ArgFail.Msg(m.clone(), level)
+    return .Msg(m.clone(), level)
 }
 
 struct Args {
@@ -151,7 +152,7 @@ fn normalize_path(s: string) -> string {
             break
         }
         if rb[i] == u8(47) {
-            collapsed.buf.push(u8(47))
+            collapsed.buf.push(47)
             for i < rb.len && rb[i] == u8(47) {
                 i += 1
             }
@@ -383,10 +384,10 @@ fn dash_eq_list(level: int) -> string {
     return "-h, --help"
 }
 
-fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
-        bhi: int) -> int {
+fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int
+    bhi: int) -> int {
     if alo < 0 || blo < 0 || ahi < alo || bhi < blo || ahi > a.len ||
-            bhi > b.len {
+    bhi > b.len {
         return 0
     }
     mut bi := alo
@@ -396,15 +397,15 @@ fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
         for j in blo..bhi {
             mut k := 0
             for _ in 0..ahi {
-                ii := i.sat_add(k)
-                jj := j.sat_add(k)
+                ii := math.sat_add(i, k)
+                jj := math.sat_add(j, k)
                 if ii >= ahi || jj >= bhi {
                     break
                 }
                 if byte_at(a, len_u64(ii)) != byte_at(b, len_u64(jj)) {
                     break
                 }
-                k = k.sat_add(1)
+                k = math.sat_add(k, 1)
             }
             if k > bk {
                 bk = k
@@ -417,8 +418,8 @@ fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
         return 0
     }
     left := match_count(a, alo, bi, b, blo, bj)
-    right := match_count(a, bi.sat_add(bk), ahi, b, bj.sat_add(bk), bhi)
-    return bk.sat_add(left).sat_add(right)
+    right := match_count(a, math.sat_add(bi, bk), ahi, b, math.sat_add(bj, bk), bhi)
+    return math.sat_add(math.sat_add(bk, left), right)
 }
 
 fn choice_suggestion(val: string) -> string {
@@ -430,12 +431,12 @@ fn choice_suggestion(val: string) -> string {
     b2 := []u8("verify")
     m1 := match_count(a, 0, a.len, b1, 0, b1.len)
     m2 := match_count(a, 0, a.len, b2, 0, b2.len)
-    t1 := a.len.sat_add(b1.len)
-    t2 := a.len.sat_add(b2.len)
-    q1 := t1 > 0 && m1.sat_mul(10) >= t1.sat_mul(3)
-    q2 := t2 > 0 && m2.sat_mul(10) >= t2.sat_mul(3)
+    t1 := math.sat_add(a.len, b1.len)
+    t2 := math.sat_add(a.len, b2.len)
+    q1 := t1 > 0 && math.sat_mul(m1, 10) >= math.sat_mul(t1, 3)
+    q2 := t2 > 0 && math.sat_mul(m2, 10) >= math.sat_mul(t2, 3)
     if q1 && q2 {
-        if m1.sat_mul(t2) >= m2.sat_mul(t1) {
+        if math.sat_mul(m1, t2) >= math.sat_mul(m2, t1) {
             return "build"
         }
         return "verify"
@@ -476,7 +477,7 @@ fn next_value_ok(argv: []string, i: int) -> bool {
     if 1 >= argv.len - i {
         return false
     }
-    ii := i.sat_add(1)
+    ii := math.sat_add(i, 1)
     if ii < 0 || ii >= argv.len {
         return false
     }
@@ -488,8 +489,8 @@ fn next_value_ok(argv: []string, i: int) -> bool {
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras_top := [..]string{}
-    mut extras_sub := [..]string{}
+    mut extras_top := list()
+    mut extras_sub := list()
     mut mode := 0
     mut terminated := false
     mut just_filled := false
@@ -818,7 +819,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
         return Err(argfail("the following arguments are required: cmd", 0))
     }
     if mode == 1 {
-        mut missing := [..]string{}
+        mut missing := list()
         if !a.esp_found {
             missing.push("--esp")
         }
@@ -837,7 +838,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
             return Err(argfail("the following arguments are required: image", 2))
         }
     }
-    mut all_extras := [..]string{}
+    mut all_extras := list()
     for i in 0..extras_top.len {
         all_extras.push(extras_top[i].clone())
     }
@@ -904,18 +905,20 @@ fn path_valid_utf8(s: string) -> bool {
         if step < 1 || step > 4 {
             step = 1
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return i >= b.len
 }
 
 fn errno_text(path: string, e: fs.Error) -> string {
     switch e {
-        case fs.Error.NotFound(_):
+        case .NotFound(_):
             return "[Errno 2] No such file or directory: {py_repr(path)}"
-        case fs.Error.PermissionDenied(_):
+        case .PermissionDenied(_):
             return "[Errno 13] Permission denied: {py_repr(path)}"
-        case fs.Error.Io(_):
+        case .Exists(_):
+            return "[Errno 17] File exists: {py_repr(path)}"
+        case .Io(_):
             if !path_valid_utf8(path) {
                 return "[Errno 92] Illegal byte sequence: {py_repr(path)}"
             }
@@ -960,8 +963,8 @@ fn write_stream_all(path: string, st: io.Stream, data: []u8) -> Result[void, Fai
     }
 }
 
-fn write_zeros(path: string, st: io.Stream, zeros: []u8,
-        total: u64) -> Result[void, Fail] {
+fn write_zeros(path: string, st: io.Stream, zeros: []u8
+    total: u64) -> Result[void, Fail] {
     if zeros.len == 0 {
         return
     }
@@ -974,7 +977,7 @@ fn write_zeros(path: string, st: io.Stream, zeros: []u8,
     if ticks > u64(2000000000) {
         ticks = u64(2000000000)
     }
-    for _ in 0..to_int(ticks).sat_add(1) {
+    for _ in 0..math.sat_add(to_int(ticks), 1) {
         if remaining == u64(0) {
             break
         }
@@ -984,7 +987,7 @@ fn write_zeros(path: string, st: io.Stream, zeros: []u8,
         } else {
             _ := write_stream_all(path, st,
                 slice_b(zeros, 0, to_int(remaining)))?
-            remaining = u64(0)
+            remaining = 0
         }
     }
     return
@@ -1006,8 +1009,8 @@ struct PartEnt {
 }
 
 fn default_part() -> PartEnt {
-    return PartEnt{idx: -1, bootid: u64(0), typ: u64(0), start: u64(0),
-        count: u64(0)}
+    return PartEnt{idx: -1, bootid: 0, typ: 0, start: 0,
+        count: 0}
 }
 
 fn do_build(a: Args) -> Result[void, Fail] {
@@ -1025,7 +1028,7 @@ fn do_build(a: Args) -> Result[void, Fail] {
     if hfs.len % 512 != 0 {
         return Err(fail("hfs image is not a multiple of 512 bytes"))
     }
-    mut align := u64(0)
+    mut align := 0
     switch a.align.clone() {
         case Bound.Pos(m):
             align = m
@@ -1038,68 +1041,68 @@ fn do_build(a: Args) -> Result[void, Fail] {
     esp_sectors := len_u64(esp.len) / u64(512)
     hfs_sectors := len_u64(hfs.len) / u64(512)
     hfs_start := align
-    esp_start := ((hfs_start.sat_add(hfs_sectors).sat_add(align.sat_sub(u64(1)))) / align).sat_mul(align)
-    total_sectors := esp_start.sat_add(esp_sectors)
-    mut parts := [..]PartSpec{}
-    parts.push(PartSpec{bootid: u64(0), typ: u64(0xAF), start: hfs_start,
+    esp_start := math.sat_mul(((math.sat_add(math.sat_add(hfs_start, hfs_sectors), math.sat_sub(align, u64(1)))) / align), align)
+    total_sectors := math.sat_add(esp_start, esp_sectors)
+    mut parts := list()
+    parts.push(PartSpec{bootid: 0, typ: 0xAF, start: hfs_start,
         count: hfs_sectors})
-    parts.push(PartSpec{bootid: u64(0x80), typ: u64(0x0B), start: esp_start,
+    parts.push(PartSpec{bootid: 0x80, typ: 0x0B, start: esp_start,
         count: esp_sectors})
-    mut mbr := [..]u8{}
+    mut mbr := list()
     for _ in 0..512 {
-        mbr.push(u8(0))
+        mbr.push(0)
     }
     for pi in 0..parts.len {
         p := parts[pi].clone()
         if p.start == u64(0) || p.count == u64(0) ||
-                p.start.sat_add(p.count) > u64(0xFFFFFFFF) {
+        math.sat_add(p.start, p.count) > u64(0xFFFFFFFF) {
             return Err(fail("invalid partition geometry"))
         }
         if (p.bootid & u64(0x7F)) != u64(0) && p.typ == u64(0xAF) {
             return Err(fail("Apple_HFS slice must have (bootid & 0x7F) == 0"))
         }
-        off := 446.sat_add(pi.sat_mul(16))
+        off := math.sat_add(446, math.sat_mul(pi, 16))
         put_byte(mut mbr, off, u8_of(p.bootid))
-        put_byte(mut mbr, off.sat_add(1), u8(0xFE))
-        put_byte(mut mbr, off.sat_add(2), u8(0xFF))
-        put_byte(mut mbr, off.sat_add(3), u8(0xFF))
-        put_byte(mut mbr, off.sat_add(4), u8_of(p.typ))
-        put_byte(mut mbr, off.sat_add(5), u8(0xFE))
-        put_byte(mut mbr, off.sat_add(6), u8(0xFF))
-        put_byte(mut mbr, off.sat_add(7), u8(0xFF))
+        put_byte(mut mbr, math.sat_add(off, 1), u8(0xFE))
+        put_byte(mut mbr, math.sat_add(off, 2), u8(0xFF))
+        put_byte(mut mbr, math.sat_add(off, 3), u8(0xFF))
+        put_byte(mut mbr, math.sat_add(off, 4), u8_of(p.typ))
+        put_byte(mut mbr, math.sat_add(off, 5), u8(0xFE))
+        put_byte(mut mbr, math.sat_add(off, 6), u8(0xFF))
+        put_byte(mut mbr, math.sat_add(off, 7), u8(0xFF))
         s32 := p.start & u64(0xFFFFFFFF)
         c32 := p.count & u64(0xFFFFFFFF)
-        put_byte(mut mbr, off.sat_add(8), u8_of(s32 & u64(0xFF)))
-        put_byte(mut mbr, off.sat_add(9), u8_of((s32 >> 8) & u64(0xFF)))
-        put_byte(mut mbr, off.sat_add(10), u8_of((s32 >> 16) & u64(0xFF)))
-        put_byte(mut mbr, off.sat_add(11), u8_of((s32 >> 24) & u64(0xFF)))
-        put_byte(mut mbr, off.sat_add(12), u8_of(c32 & u64(0xFF)))
-        put_byte(mut mbr, off.sat_add(13), u8_of((c32 >> 8) & u64(0xFF)))
-        put_byte(mut mbr, off.sat_add(14), u8_of((c32 >> 16) & u64(0xFF)))
-        put_byte(mut mbr, off.sat_add(15), u8_of((c32 >> 24) & u64(0xFF)))
+        put_byte(mut mbr, math.sat_add(off, 8), u8_of(s32 & u64(0xFF)))
+        put_byte(mut mbr, math.sat_add(off, 9), u8_of((s32 >> 8) & u64(0xFF)))
+        put_byte(mut mbr, math.sat_add(off, 10), u8_of((s32 >> 16) & u64(0xFF)))
+        put_byte(mut mbr, math.sat_add(off, 11), u8_of((s32 >> 24) & u64(0xFF)))
+        put_byte(mut mbr, math.sat_add(off, 12), u8_of(c32 & u64(0xFF)))
+        put_byte(mut mbr, math.sat_add(off, 13), u8_of((c32 >> 8) & u64(0xFF)))
+        put_byte(mut mbr, math.sat_add(off, 14), u8_of((c32 >> 16) & u64(0xFF)))
+        put_byte(mut mbr, math.sat_add(off, 15), u8_of((c32 >> 24) & u64(0xFF)))
     }
     put_byte(mut mbr, 510, u8(0x55))
     put_byte(mut mbr, 511, u8(0xAA))
     mut st := match_stream(fs.create(a.output.clone()), a.output.clone())?
     write_stream_all(a.output.clone(), st, mbr)?
-    mut zeros := [..]u8{}
+    mut zeros := list()
     for _ in 0..1048576 {
-        zeros.push(u8(0))
+        zeros.push(0)
     }
     write_zeros(a.output.clone(), st, zeros,
-        (hfs_start.sat_sub(u64(1))).sat_mul(u64(512)))?
+        math.sat_mul((math.sat_sub(hfs_start, u64(1))), u64(512)))?
     write_stream_all(a.output.clone(), st, []u8(hfs))?
     write_zeros(a.output.clone(), st, zeros,
-        esp_start.sat_sub(hfs_start).sat_sub(hfs_sectors).sat_mul(u64(512)))?
+        math.sat_mul(math.sat_sub(math.sat_sub(esp_start, hfs_start), hfs_sectors), u64(512)))?
     write_stream_all(a.output.clone(), st, []u8(esp))?
     _ := st.close()
-    image_bytes := total_sectors.sat_mul(u64(512))
+    image_bytes := math.sat_mul(total_sectors, u64(512))
     print("disk: wrote {a.output} ({image_bytes} bytes, 2 partitions)")
     return
 }
 
-fn match_stream(r: Result[io.Stream, fs.Error],
-        path: string) -> Result[io.Stream, Fail] {
+fn match_stream(r: Result[io.Stream, fs.Error]
+    path: string) -> Result[io.Stream, Fail] {
     switch r {
         case Ok(v):
             return v.clone()
@@ -1108,8 +1111,8 @@ fn match_stream(r: Result[io.Stream, fs.Error],
     }
 }
 
-fn json_report(a: Args, b: []u8, live_parts: []PartEnt, fat: FatInfo,
-        hfs: HfsInfo) -> string {
+fn json_report(a: Args, b: []u8, live_parts: []PartEnt, fat: FatInfo
+    hfs: HfsInfo) -> string {
     mut out := strings.Builder.with_cap(1024)
     out.write("\{\n")
     out.write("  \"esp\": \{\n")
@@ -1139,7 +1142,7 @@ fn json_report(a: Args, b: []u8, live_parts: []PartEnt, fat: FatInfo,
             out.write("      \"sectors\": {part.count},\n")
             out.write("      \"start_lba\": {part.start},\n")
             out.write("      \"type\": \"0x{hex02(part.typ)}\"\n")
-            if li.sat_add(1) < live_parts.len {
+            if math.sat_add(li, 1) < live_parts.len {
                 out.write("    \},\n")
             } else {
                 out.write("    \}\n")
@@ -1160,24 +1163,24 @@ fn do_verify(a: Args) -> Result[void, Fail] {
     if rd16le(b, u64(510)) != u64(0xAA55) {
         return Err(fail("missing 0xAA55 MBR signature at offset 510"))
     }
-    mut parts := [..]PartEnt{}
+    mut parts := list()
     for idx in 0..4 {
-        off := len_u64(idx.sat_mul(16).sat_add(446))
+        off := len_u64(math.sat_add(math.sat_mul(idx, 16), 446))
         parts.push(PartEnt{idx: idx, bootid: byte_at(b, off),
-            typ: byte_at(b, off.sat_add(u64(4))),
-            start: rd32le(b, off.sat_add(u64(8))),
-            count: rd32le(b, off.sat_add(u64(12)))})
+            typ: byte_at(b, math.sat_add(off, u64(4))),
+            start: rd32le(b, math.sat_add(off, u64(8))),
+            count: rd32le(b, math.sat_add(off, u64(12)))})
     }
-    mut live_parts := [..]PartEnt{}
+    mut live_parts := list()
     for pi in 0..parts.len {
         part := parts[pi].clone()
         if part.typ != u64(0) && part.count != u64(0) {
-            offb := part.start.sat_mul(u64(512))
-            sizeb := part.count.sat_mul(u64(512))
-            if offb.sat_add(sizeb) > len_u64(b.len) {
+            offb := math.sat_mul(part.start, u64(512))
+            sizeb := math.sat_mul(part.count, u64(512))
+            if math.sat_add(offb, sizeb) > len_u64(b.len) {
                 return Err(fail("partition {part.idx} extends past end of image"))
             }
-            live_parts.push(own part)
+            live_parts.push(part)
         }
     }
     mut esp_part := default_part()
@@ -1187,7 +1190,7 @@ fn do_verify(a: Args) -> Result[void, Fail] {
     for li in 0..live_parts.len {
         part := live_parts[li].clone()
         if !have_esp && (part.typ == u64(0x06) || part.typ == u64(0x0B) ||
-                part.typ == u64(0x0C) || part.typ == u64(0xEF)) {
+            part.typ == u64(0x0C) || part.typ == u64(0xEF)) {
             esp_part = part.clone()
             have_esp = true
         }
@@ -1205,11 +1208,11 @@ fn do_verify(a: Args) -> Result[void, Fail] {
     if (hfs_part.bootid & u64(0x7F)) != u64(0) {
         return Err(fail("Apple_HFS slice bootid has bits 0..6 set"))
     }
-    esp_slice := vol_slice(b, esp_part.start.sat_mul(u64(512)),
-        esp_part.start.sat_add(esp_part.count).sat_mul(u64(512)))
+    esp_slice := vol_slice(b, math.sat_mul(esp_part.start, u64(512)),
+        math.sat_mul(math.sat_add(esp_part.start, esp_part.count), u64(512)))
     fat := verify_fat16(esp_slice, "ESP")?
     if !contains_str(fat.files, "EFI/BOOT/BOOTX64.EFI") &&
-            !contains_str(fat.files, "EFI/BOOT/BOOTAA64.EFI") {
+    !contains_str(fat.files, "EFI/BOOT/BOOTAA64.EFI") {
         return Err(fail("ESP has no EFI/BOOT/BOOTX64.EFI (x86_64) or EFI/BOOT/BOOTAA64.EFI (arm64) (firmware cannot boot it)"))
     }
     hfs := verify_hfs_slice(b, hfs_part.idx)?
@@ -1227,7 +1230,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
     switch parse_args(argv) {
         case Ok(v):
             a = v.clone()
-        case Err(ArgFail.Msg(m, level)):
+        case Err(.Msg(m, level)):
             eprint_usage(level)
             eprint("{err_prefix(level)} {m}")
             return 2
