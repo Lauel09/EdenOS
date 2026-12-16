@@ -1,5 +1,6 @@
-// pe -- PE32+ UEFI validator (protolang port of tools/image/pe.py).
+// pe -- PE32+ UEFI validator (Denim port of tools/image/pe.py).
 use std.fs
+use std.math
 use std.os
 use std.strings
 
@@ -51,7 +52,7 @@ fn print_help() {
     print("positional arguments:")
     print("  file                  the .efi / .img payload to inspect")
     print("")
-    print("options:")
+    print("optional arguments:")
     print("  -h, --help            show this help message and exit")
     print("  --require-subsystem N")
     print("                        also require this subsystem (10 = EFI application)")
@@ -135,9 +136,9 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
             c2 := u32(b[i + 2])
             c3 := u32(b[i + 3])
             if c1 >= u32(0x80) && c1 <= u32(0xBF) && c2 >= u32(0x80) && c2 <= u32(0xBF) &&
-                    c3 >= u32(0x80) && c3 <= u32(0xBF) {
+            c3 >= u32(0x80) && c3 <= u32(0xBF) {
                 cp := ((lead & u32(7)) << 18) | ((c1 & u32(63)) << 12) |
-                    ((c2 & u32(63)) << 6) | (c3 & u32(63))
+                ((c2 & u32(63)) << 6) | (c3 & u32(63))
                 if cp >= u32(0x10000) && cp <= u32(0x10FFFF) {
                     return Dec{cp: cp, nb: 4, ok: true}
                 }
@@ -174,9 +175,9 @@ fn disp(s: string) -> string {
         if !d.ok {
             out.write("\\udc{b[i]:02x}")
         } else {
-            out.write(slice_b(b, i, i.sat_add(step)))
+            out.write(slice_b(b, i, math.sat_add(i, step)))
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return out.finish()
 }
@@ -222,7 +223,7 @@ fn py_repr(s: string) -> string {
             if c < u8(0x20) || c == u8(0x7f) {
                 out.write("\\x{c:02x}")
             } else {
-                out.write(slice_b(b, i, i.sat_add(1)))
+                out.write(slice_b(b, i, math.sat_add(i, 1)))
             }
         } else {
             d := decode_utf8(b, i)
@@ -231,7 +232,7 @@ fn py_repr(s: string) -> string {
                 step = 1
             }
             if d.ok && d.cp >= u32(0xA0) {
-                out.write(slice_b(b, i, i.sat_add(step)))
+                out.write(slice_b(b, i, math.sat_add(i, step)))
             } else if d.ok && d.cp <= u32(0xFF) {
                 out.write("\\x{d.cp:02x}")
             } else if d.ok && d.cp <= u32(0xFFFF) {
@@ -243,7 +244,7 @@ fn py_repr(s: string) -> string {
                 step = 1
             }
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     out.write(quote)
     return out.finish()
@@ -283,7 +284,7 @@ fn json_escape(mut out: strings.Builder, s: string) {
         } else if d.cp < u32(0x20) || d.cp == u32(0x7f) {
             out.write("\\u{d.cp:04x}")
         } else if d.cp < u32(0x7f) {
-            out.write(slice_b(b, i, i.sat_add(1)))
+            out.write(slice_b(b, i, math.sat_add(i, 1)))
         } else if d.cp <= u32(0xFFFF) {
             out.write("\\u{d.cp:04x}")
         } else {
@@ -292,7 +293,7 @@ fn json_escape(mut out: strings.Builder, s: string) {
             lo := u32(0xDC00) + (rest & u32(0x3FF))
             out.write("\\u{hi:04x}\\u{lo:04x}")
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
 }
 
@@ -372,7 +373,7 @@ fn rd32(b: []u8, off: u64) -> u64 {
         return u64(0)
     }
     return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
-        (u64(b[oi + 3]) << 24)
+    (u64(b[oi + 3]) << 24)
 }
 
 fn rd64(b: []u8, off: u64) -> u64 {
@@ -384,8 +385,8 @@ fn rd64(b: []u8, off: u64) -> u64 {
         return u64(0)
     }
     return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
-        (u64(b[oi + 3]) << 24) | (u64(b[oi + 4]) << 32) | (u64(b[oi + 5]) << 40) |
-        (u64(b[oi + 6]) << 48) | (u64(b[oi + 7]) << 56)
+    (u64(b[oi + 3]) << 24) | (u64(b[oi + 4]) << 32) | (u64(b[oi + 5]) << 40) |
+    (u64(b[oi + 6]) << 48) | (u64(b[oi + 7]) << 56)
 }
 
 fn to_int(v: u64) -> int {
@@ -397,7 +398,7 @@ fn to_int(v: u64) -> int {
 
 fn is_ws(c: u8) -> bool {
     return c == u8(32) || c == u8(9) || c == u8(10) || c == u8(11) || c == u8(12) ||
-        c == u8(13)
+    c == u8(13)
 }
 
 fn parse_int10(s: string) -> Option[Bound] {
@@ -444,7 +445,7 @@ fn parse_int10(s: string) -> Option[Bound] {
             return None
         }
         d := u64(int(c) - 48)
-        v = v.sat_mul(u64(10)).sat_add(d)
+        v = math.sat_add(math.sat_mul(v, u64(10)), d)
         seen = true
         prev_digit = true
         lo += 1
@@ -518,22 +519,41 @@ fn ambig_list(name: string) -> string {
     return out.finish()
 }
 
+fn short_kind(c: u8) -> int {
+    if c == u8(104) {
+        return 1
+    }
+    if c == u8(113) {
+        return 4
+    }
+    return 0
+}
+
 fn negative_like(s: string) -> bool {
+    // argparse: ^-\d+$|^-\d*\.\d+$
     b := []u8(s)
     if b.len < 2 || b[0] != u8(45) {
         return false
     }
-    c1 := b[1]
-    if c1 >= u8(48) && c1 <= u8(57) {
-        return true
+    mut i := 1
+    mut whole := 0
+    for i < b.len && b[i] >= u8(48) && b[i] <= u8(57) {
+        i += 1
+        whole += 1
     }
-    if c1 == u8(46) && b.len > 2 {
-        c2 := b[2]
-        if c2 >= u8(48) && c2 <= u8(57) {
-            return true
-        }
+    if i == b.len {
+        return whole > 0
     }
-    return false
+    if b[i] != u8(46) {
+        return false
+    }
+    i += 1
+    mut frac := 0
+    for i < b.len && b[i] >= u8(48) && b[i] <= u8(57) {
+        i += 1
+        frac += 1
+    }
+    return i == b.len && frac > 0
 }
 
 fn option_like(s: string) -> bool {
@@ -659,46 +679,57 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                     i += 2
                 }
             }
-        } else if has_prefix(arg, "-=") {
-            return Err(argfail("ambiguous option: {disp(arg)} could match -h, --help, --require-subsystem, --json, -q, --quiet"))
         } else if is_short_bundle(arg) {
             ab := []u8(arg)
-            eqpos := eq_index(arg)
-            mut eq_val := ""
-            if eqpos >= 0 && eqpos < 2147483647 && eqpos <= arg.len {
-                eq_val = substr_from(arg, eqpos + 1, arg.len)
-            }
-            mut pending_help := false
-            mut last_kind := 0
-            mut j := 1
-            for j < ab.len {
-                c := ab[j]
-                if c == u8(104) {
-                    pending_help = true
-                    last_kind = 1
-                    j += 1
-                } else if c == u8(113) {
-                    a.quiet = true
-                    last_kind = 4
-                    j += 1
-                } else if c == u8(61) && last_kind == 1 {
-                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(eq_val)}"))
-                } else if c == u8(61) && last_kind == 4 {
-                    return Err(argfail("argument -q/--quiet: ignored explicit argument {py_repr(eq_val)}"))
-                } else {
-                    mut rest := strings.Builder.with_cap(16)
-                    rest.write("-")
-                    rest.write(slice_b(ab, j, ab.len))
-                    extras.push(rest.finish())
-                    j = ab.len
+            mut cur := short_kind(ab[1])
+            if cur == 0 {
+                extras.push(arg.clone())
+                just_filled = false
+                i += 1
+            } else {
+                mut rest := substr_from(arg, 2, arg.len)
+                mut last := 0
+                mut saw_help := false
+                mut saw_quiet := false
+                for _ in 0..arg.len {
+                    last = cur
+                    if cur == 1 {
+                        saw_help = true
+                    } else {
+                        saw_quiet = true
+                    }
+                    if rest.len == 0 {
+                        break
+                    } else {
+                        rb := []u8(rest)
+                        if rb[0] == u8(61) {
+                            eqv := substr_from(rest, 1, rest.len)
+                            if last == 1 {
+                                return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(eqv)}"))
+                            }
+                            return Err(argfail("argument -q/--quiet: ignored explicit argument {py_repr(eqv)}"))
+                        }
+                        nk := short_kind(rb[0])
+                        if nk == 0 {
+                            if last == 1 {
+                                return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(rest)}"))
+                            }
+                            return Err(argfail("argument -q/--quiet: ignored explicit argument {py_repr(rest)}"))
+                        }
+                        cur = nk
+                        rest = substr_from(rest, 1, rest.len)
+                    }
                 }
+                if saw_help {
+                    a.help = true
+                    return a
+                }
+                if saw_quiet {
+                    a.quiet = true
+                }
+                just_filled = false
+                i += 1
             }
-            if pending_help {
-                a.help = true
-                return a
-            }
-            just_filled = false
-            i += 1
         } else {
             if !a.path_found {
                 a.path = arg.clone()
@@ -754,6 +785,8 @@ fn errno_msg(path: string, e: fs.Error, verb: string) -> string {
             return "{verb} {disp(path)}: [Errno 2] No such file or directory: {py_repr(path)}"
         case fs.Error.PermissionDenied(_):
             return "{verb} {disp(path)}: [Errno 13] Permission denied: {py_repr(path)}"
+        case fs.Error.Exists(_):
+            return "{verb} {disp(path)}: [Errno 17] File exists: {py_repr(path)}"
         case fs.Error.Io(_):
             if is_dir(path) {
                 return "{verb} {disp(path)}: [Errno 21] Is a directory: {py_repr(path)}"
@@ -771,6 +804,8 @@ fn read_errno_msg(path: string, e: fs.Error) -> string {
             return "{disp(path)}: [Errno 2] No such file or directory: {py_repr(path)}"
         case fs.Error.PermissionDenied(_):
             return "{disp(path)}: [Errno 13] Permission denied: {py_repr(path)}"
+        case fs.Error.Exists(_):
+            return "{disp(path)}: [Errno 17] File exists: {py_repr(path)}"
         case fs.Error.Io(_):
             if is_dir(path) {
                 return "{disp(path)}: [Errno 21] Is a directory: {py_repr(path)}"
@@ -943,7 +978,7 @@ fn parse_pe(data: string) -> Result[Info, Fail] {
     }
     len_u := u64(len_n & 2147483647)
     e_lfanew := rd32(b, u64(0x3C))
-    if e_lfanew < u64(0x40) || e_lfanew.sat_add(u64(4)) > len_u {
+    if e_lfanew < u64(0x40) || math.sat_add(e_lfanew, u64(4)) > len_u {
         return Err(fail("PE header offset {e_lfanew} is outside the file"))
     }
     if e_lfanew > u64(2147483647) {
@@ -956,25 +991,25 @@ fn parse_pe(data: string) -> Result[Info, Fail] {
     if !(b[eoff] == u8(80) && b[eoff + 1] == u8(69) && b[eoff + 2] == u8(0) && b[eoff + 3] == u8(0)) {
         return Err(fail("no 'PE\\0\\0' signature at offset {e_lfanew}"))
     }
-    coff := e_lfanew.sat_add(u64(4))
-    if coff.sat_add(u64(20)) > len_u {
+    coff := math.sat_add(e_lfanew, u64(4))
+    if math.sat_add(coff, u64(20)) > len_u {
         return Err(fail("COFF header: header field at offset {coff} runs past the end of the {len_n}-byte file"))
     }
     machine := rd16(b, coff)
-    nsections := rd16(b, coff.sat_add(u64(2)))
-    opt_size := rd16(b, coff.sat_add(u64(16)))
-    characteristics := rd16(b, coff.sat_add(u64(18)))
+    nsections := rd16(b, math.sat_add(coff, u64(2)))
+    opt_size := rd16(b, math.sat_add(coff, u64(16)))
+    characteristics := rd16(b, math.sat_add(coff, u64(18)))
     if nsections == u64(0) {
         return Err(fail("COFF header declares zero sections"))
     }
     if nsections > u64(96) {
         return Err(fail("COFF header declares {nsections} sections (limit 96)"))
     }
-    opt := coff.sat_add(u64(20))
+    opt := math.sat_add(coff, u64(20))
     if opt_size < u64(112) {
         return Err(fail("optional header is {opt_size} bytes; a PE32+ header needs at least 112"))
     }
-    if opt.sat_add(opt_size) > len_u {
+    if math.sat_add(opt, opt_size) > len_u {
         return Err(fail("optional header runs past the end of the file"))
     }
     magic := rd16(b, opt)
@@ -984,19 +1019,19 @@ fn parse_pe(data: string) -> Result[Info, Fail] {
     if magic != u64(0x20B) {
         return Err(fail("optional header magic is {hexalt(magic)}, expected 0x20b (PE32+)"))
     }
-    entry_rva := rd32(b, opt.sat_add(u64(16)))
-    image_base := rd64(b, opt.sat_add(u64(24)))
-    section_align := rd32(b, opt.sat_add(u64(32)))
-    file_align := rd32(b, opt.sat_add(u64(36)))
-    size_of_image := rd32(b, opt.sat_add(u64(56)))
-    size_of_headers := rd32(b, opt.sat_add(u64(60)))
-    subsystem := rd16(b, opt.sat_add(u64(68)))
-    num_dirs := rd32(b, opt.sat_add(u64(108)))
+    entry_rva := rd32(b, math.sat_add(opt, u64(16)))
+    image_base := rd64(b, math.sat_add(opt, u64(24)))
+    section_align := rd32(b, math.sat_add(opt, u64(32)))
+    file_align := rd32(b, math.sat_add(opt, u64(36)))
+    size_of_image := rd32(b, math.sat_add(opt, u64(56)))
+    size_of_headers := rd32(b, math.sat_add(opt, u64(60)))
+    subsystem := rd16(b, math.sat_add(opt, u64(68)))
+    num_dirs := rd32(b, math.sat_add(opt, u64(108)))
     if !(file_align >= u64(0x200) && file_align <= u64(0x10000)) ||
-            (file_align & file_align.sat_sub(u64(1))) != u64(0) {
+    (file_align & math.sat_sub(file_align, u64(1))) != u64(0) {
         return Err(fail("file alignment {hexalt(file_align)} is not a power of two in 0x200..0x10000"))
     }
-    if section_align == u64(0) || (section_align & section_align.sat_sub(u64(1))) != u64(0) {
+    if section_align == u64(0) || (section_align & math.sat_sub(section_align, u64(1))) != u64(0) {
         return Err(fail("section alignment {hexalt(section_align)} is not a power of two"))
     }
     if size_of_image == u64(0) || size_of_image % section_align != u64(0) {
@@ -1012,12 +1047,12 @@ fn parse_pe(data: string) -> Result[Info, Fail] {
     if mname.len == 0 {
         return Err(fail("COFF machine {hex06(machine)} is not a known architecture"))
     }
-    section_table := opt.sat_add(opt_size)
+    section_table := math.sat_add(opt, opt_size)
     nsec := to_int(nsections)
     mut sections := [..]Section{}
     for i in 0..nsec {
-        off_u := section_table.sat_add(u64(i & 2147483647).sat_mul(u64(40)))
-        if off_u.sat_add(u64(40)) > len_u {
+        off_u := math.sat_add(section_table, math.sat_mul(u64(i & 2147483647), u64(40)))
+        if math.sat_add(off_u, u64(40)) > len_u {
             return Err(fail("section header {i} runs past the end of the file"))
         }
         if off_u > u64(2147483647) {
@@ -1027,7 +1062,7 @@ fn parse_pe(data: string) -> Result[Info, Fail] {
         if oi < 0 || oi > len_n || 40 > len_n - oi {
             return Err(fail("section header {i} runs past the end of the file"))
         }
-        raw := slice_b(b, oi, oi.sat_add(8))
+        raw := slice_b(b, oi, math.sat_add(oi, 8))
         mut nn := 0
         for t in 0..raw.len {
             if raw[t] != u8(0) {
@@ -1053,24 +1088,24 @@ fn parse_pe(data: string) -> Result[Info, Fail] {
         if name.len == 0 {
             name_or = "{i}"
         }
-        base := off_u.sat_add(u64(8))
+        base := math.sat_add(off_u, u64(8))
         vsize := rd32(b, base)
-        vaddr := rd32(b, base.sat_add(u64(4)))
-        rawsize := rd32(b, base.sat_add(u64(8)))
-        rawptr := rd32(b, base.sat_add(u64(12)))
-        chars := rd32(b, base.sat_add(u64(28)))
+        vaddr := rd32(b, math.sat_add(base, u64(4)))
+        rawsize := rd32(b, math.sat_add(base, u64(8)))
+        rawptr := rd32(b, math.sat_add(base, u64(12)))
+        chars := rd32(b, math.sat_add(base, u64(28)))
         if rawsize != u64(0) {
             if rawptr == u64(0) {
                 return Err(fail("section {name_or} has raw data of {rawsize} bytes at offset 0"))
             }
-            if rawptr.sat_add(rawsize) > len_u {
+            if math.sat_add(rawptr, rawsize) > len_u {
                 return Err(fail("section {name_or} declares {rawsize} raw bytes at offset {rawptr}, past the end of the {len_n}-byte file"))
             }
             if rawptr < size_of_headers {
                 return Err(fail("section {name_or} raw data overlaps the headers"))
             }
         }
-        sections.push(Section{name: name, vsize: vsize, vaddr: vaddr,
+        sections.push(Section{name: own name, vsize: vsize, vaddr: vaddr,
             rawsize: rawsize, rawptr: rawptr,
             exec: (chars & u64(0x20000000)) != u64(0)})
     }
@@ -1119,14 +1154,14 @@ fn parse_pe(data: string) -> Result[Info, Fail] {
     if maxd < 0 {
         maxd = 0
     }
-    opt_limit := opt.sat_add(opt_size)
+    opt_limit := math.sat_add(opt, opt_size)
     for i in 0..maxd {
-        doff := opt.sat_add(u64(112)).sat_add(u64(i & 2147483647).sat_mul(u64(8)))
-        if doff.sat_add(u64(8)) > opt_limit {
+        doff := math.sat_add(math.sat_add(opt, u64(112)), math.sat_mul(u64(i & 2147483647), u64(8)))
+        if math.sat_add(doff, u64(8)) > opt_limit {
             break
         }
         rva := rd32(b, doff)
-        dsize := rd32(b, doff.sat_add(u64(4)))
+        dsize := rd32(b, math.sat_add(doff, u64(4)))
         if rva != u64(0) || dsize != u64(0) {
             dirs.push(DirEnt{idx: i, name: dir_name(i), rva: rva, size: dsize})
         }

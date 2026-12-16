@@ -24,17 +24,17 @@ PROTO_PKG = os.path.join(TOOLS, "image", "stamp")
 T0 = 1700000000000000000
 
 
-def _proto_bin():
-    exe = os.environ.get("PROTO")
+def _denim_bin():
+    exe = os.environ.get("DENIM")
     if exe:
         return exe
-    found = shutil.which("proto")
+    found = shutil.which("denim")
     if found:
         return found
-    cand = os.path.expanduser("~/.local/bin/proto")
+    cand = os.path.expanduser("~/.local/bin/denim")
     if os.path.exists(cand):
         return cand
-    raise unittest.SkipTest("proto compiler not found (set PROTO)")
+    raise unittest.SkipTest("denim compiler not found (set DENIM)")
 
 
 class StampProtoParity(unittest.TestCase):
@@ -42,8 +42,8 @@ class StampProtoParity(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls._cleanup)
-        cls.bin = os.path.join(cls.tmp.name, "stamp-proto")
-        subprocess.run([_proto_bin(), "build", PROTO_PKG, "-o", cls.bin],
+        cls.bin = os.path.join(cls.tmp.name, "stamp-denim")
+        subprocess.run([_denim_bin(), "build", PROTO_PKG, "-o", cls.bin],
                        check=True, stdout=subprocess.DEVNULL)
         shutil.rmtree(os.path.join(PROTO_PKG, "out"), ignore_errors=True)
         cls.seq = 0

@@ -271,24 +271,24 @@ STAGE=$(mktempdir ravynos-stage)
 register_tmpdir "$STAGE"
 mkdir -p "$STAGE/root"
 
-ensure_denim_bootstub() {
-    _bsbin="${OUT:-$BASE}.bootstub-denim"
-    _denim=$(command -v denim 2>/dev/null || true)
-    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
-    [ -x "$_denim" ] ||
-        die "EDEN_BOOTSTUB=denim needs the Denim compiler (~/.local/bin/denim)"
+ensure_proto_bootstub() {
+    _bsbin="${OUT:-$BASE}.bootstub-proto"
+    _proto=$(command -v proto 2>/dev/null || true)
+    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
+    [ -x "$_proto" ] ||
+        die "EDEN_BOOTSTUB=proto needs the proto compiler (~/.local/bin/proto)"
     _stale=0
     [ -x "$_bsbin" ] || _stale=1
     if [ "$_stale" = 0 ]; then
-        for _src in "$SCRIPT_DIR/image/bootstub/src/"*.den \
+        for _src in "$SCRIPT_DIR/image/bootstub/src/"*.pk \
                     "$SCRIPT_DIR/image/bootstub/package.toml"; do
             [ "$_src" -nt "$_bsbin" ] && _stale=1
         done
     fi
     [ "$_stale" = 0 ] && return 0
-    log "  building Denim bootstub ($_denim)"
-    "$_denim" build "$SCRIPT_DIR/image/bootstub" -o "$_bsbin" ||
-        die "Denim bootstub build failed (tools/image/bootstub)"
+    log "  building protolang bootstub ($_proto)"
+    "$_proto" build "$SCRIPT_DIR/image/bootstub" -o "$_bsbin" ||
+        die "protolang bootstub build failed (tools/image/bootstub)"
     rm -rf "$SCRIPT_DIR/image/bootstub/out"
 }
 
@@ -303,13 +303,13 @@ stage_stub() {
     fi
     mkdir -p "$STAGE/root/BOOT"
     [ -n "$BOOT_IMAGE" ] || BOOT_IMAGE=BOOT/BOOTSTUB.BIN
-    if [ "${EDEN_BOOTSTUB:-auto}" = denim ] || \
+    if [ "${EDEN_BOOTSTUB:-auto}" = proto ] || \
        { [ "${EDEN_BOOTSTUB:-auto}" = auto ] && ! have nasm; }; then
-        ensure_denim_bootstub
+        ensure_proto_bootstub
         # shellcheck disable=SC2086 -- the marker list is intentionally split
-        "${OUT:-$BASE}.bootstub-denim" -o "$STAGE/root/$BOOT_IMAGE" $marker_args \
-            || die "boot stub generation failed (Denim)"
-        log "staged boot stub with the Denim generator"
+        "${OUT:-$BASE}.bootstub-proto" -o "$STAGE/root/$BOOT_IMAGE" $marker_args \
+            || die "boot stub generation failed (protolang)"
+        log "staged boot stub with the protolang generator"
     elif have nasm; then
         # Keep the readable .asm sources authoritative when an assembler
         # exists; the python generator is the fallback for bare hosts.
@@ -452,52 +452,52 @@ stage_minimal_root() {
     rm -f "$STAGE/root/System/Library/LaunchDaemons"/org.ravyn.d16ws*.plist
 }
 
-ensure_proto_elf() {
-    _elfbin="${OUT:-$BASE}.elf-proto"
-    _proto=$(command -v proto 2>/dev/null || true)
-    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
-    [ -x "$_proto" ] ||
-        die "EDEN_ELF=proto needs the proto compiler (~/.local/bin/proto)"
+ensure_denim_elf() {
+    _elfbin="${OUT:-$BASE}.elf-denim"
+    _denim=$(command -v denim 2>/dev/null || true)
+    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
+    [ -x "$_denim" ] ||
+        die "EDEN_ELF=denim needs the denim compiler (~/.local/bin/denim)"
     _stale=0
     [ -x "$_elfbin" ] || _stale=1
     if [ "$_stale" = 0 ]; then
-        for _src in "$SCRIPT_DIR/image/elf/src/"*.pk \
+        for _src in "$SCRIPT_DIR/image/elf/src/"*.den \
                     "$SCRIPT_DIR/image/elf/package.toml"; do
             [ "$_src" -nt "$_elfbin" ] && _stale=1
         done
     fi
     [ "$_stale" = 0 ] && return 0
-    log "  building protolang elf validator ($_proto)"
-    "$_proto" build "$SCRIPT_DIR/image/elf" -o "$_elfbin" ||
-        die "protolang elf validator build failed (tools/image/elf)"
+    log "  building denim elf validator ($_denim)"
+    "$_denim" build "$SCRIPT_DIR/image/elf" -o "$_elfbin" ||
+        die "denim elf validator build failed (tools/image/elf)"
     rm -rf "$SCRIPT_DIR/image/elf/out"
 }
 
-ensure_proto_pe() {
-    _pebin="${OUT:-$BASE}.pe-proto"
-    _proto=$(command -v proto 2>/dev/null || true)
-    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
-    [ -x "$_proto" ] ||
-        die "EDEN_PE=proto needs the proto compiler (~/.local/bin/proto)"
+ensure_denim_pe() {
+    _pebin="${OUT:-$BASE}.pe-denim"
+    _denim=$(command -v denim 2>/dev/null || true)
+    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
+    [ -x "$_denim" ] ||
+        die "EDEN_PE=denim needs the denim compiler (~/.local/bin/denim)"
     _stale=0
     [ -x "$_pebin" ] || _stale=1
     if [ "$_stale" = 0 ]; then
-        for _src in "$SCRIPT_DIR/image/pe/src/"*.pk \
+        for _src in "$SCRIPT_DIR/image/pe/src/"*.den \
                     "$SCRIPT_DIR/image/pe/package.toml"; do
             [ "$_src" -nt "$_pebin" ] && _stale=1
         done
     fi
     [ "$_stale" = 0 ] && return 0
-    log "  building protolang pe validator ($_proto)"
-    "$_proto" build "$SCRIPT_DIR/image/pe" -o "$_pebin" ||
-        die "protolang pe validator build failed (tools/image/pe)"
+    log "  building denim pe validator ($_denim)"
+    "$_denim" build "$SCRIPT_DIR/image/pe" -o "$_pebin" ||
+        die "denim pe validator build failed (tools/image/pe)"
     rm -rf "$SCRIPT_DIR/image/pe/out"
 }
 
 run_pe() {
-    if [ "${EDEN_PE:-python}" = proto ]; then
-        ensure_proto_pe
-        "${OUT:-$BASE}.pe-proto" "$@"
+    if [ "${EDEN_PE:-python}" = denim ]; then
+        ensure_denim_pe
+        "${OUT:-$BASE}.pe-denim" "$@"
     else
         "$PYTHON" "$SCRIPT_DIR/image/pe.py" "$@"
     fi
@@ -563,31 +563,31 @@ run_disk() {
     fi
 }
 
-ensure_denim_fat() {
-    _fatbin="${OUT:-$BASE}.fat-denim"
-    _denim=$(command -v denim 2>/dev/null || true)
-    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
-    [ -x "$_denim" ] ||
-        die "EDEN_FAT=denim needs the Denim compiler (~/.local/bin/denim)"
+ensure_proto_fat() {
+    _fatbin="${OUT:-$BASE}.fat-proto"
+    _proto=$(command -v proto 2>/dev/null || true)
+    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
+    [ -x "$_proto" ] ||
+        die "EDEN_FAT=proto needs the proto compiler (~/.local/bin/proto)"
     _stale=0
     [ -x "$_fatbin" ] || _stale=1
     if [ "$_stale" = 0 ]; then
-        for _src in "$SCRIPT_DIR/image/fat/src/"*.den \
+        for _src in "$SCRIPT_DIR/image/fat/src/"*.pk \
                     "$SCRIPT_DIR/image/fat/package.toml"; do
             [ "$_src" -nt "$_fatbin" ] && _stale=1
         done
     fi
     [ "$_stale" = 0 ] && return 0
-    log "  building Denim fat writer ($_denim)"
-    "$_denim" build "$SCRIPT_DIR/image/fat" -o "$_fatbin" ||
-        die "Denim fat writer build failed (tools/image/fat)"
+    log "  building protolang fat writer ($_proto)"
+    "$_proto" build "$SCRIPT_DIR/image/fat" -o "$_fatbin" ||
+        die "protolang fat writer build failed (tools/image/fat)"
     rm -rf "$SCRIPT_DIR/image/fat/out"
 }
 
 run_fat() {
-    if [ "${EDEN_FAT:-python}" = denim ]; then
-        ensure_denim_fat
-        "${OUT:-$BASE}.fat-denim" "$@"
+    if [ "${EDEN_FAT:-python}" = proto ]; then
+        ensure_proto_fat
+        "${OUT:-$BASE}.fat-proto" "$@"
     else
         "$PYTHON" "$SCRIPT_DIR/image/fat.py" "$@"
     fi
@@ -606,7 +606,7 @@ stage_root() {
         # The loader searches EFI/KERNEL.ELF first and BOOT/KERNEL second
         # (see tools/bootloader/uefi_stub.c); stage both names so either
         # convention works and the shell's `kernel` builtin finds it.
-        [ "${EDEN_ELF:-proto}" = proto ] || [ -n "${PYTHON:-}" ] ||
+        [ "${EDEN_ELF:-denim}" = denim ] || [ -n "${PYTHON:-}" ] ||
             die "validating --kernel needs python3"
         if [ "$REAL" = 1 ]; then
             kmagic=$(od -An -tx1 -N4 "$KERNEL" | tr -d ' \n') ||
@@ -617,12 +617,12 @@ stage_root() {
             # tools/image/elf.py validates EM_X86_64 only; arm64 kernels are
             # Mach-O and reach images through --format real.
             die "--kernel ELF validation is x86_64-only; for --arch arm64 use --format real with a Mach-O kernel" 2
-        elif [ "${EDEN_ELF:-proto}" = proto ]; then
-            ensure_proto_elf
-            "${OUT:-$BASE}.elf-proto" "$KERNEL" --require-load \
+        elif [ "${EDEN_ELF:-denim}" = denim ]; then
+            ensure_denim_elf
+            "${OUT:-$BASE}.elf-denim" "$KERNEL" --require-load \
                 --min-vaddr 0x100000 --max-end 0x100000000 -q ||
                 die "--kernel $KERNEL is not a loadable x86-64 kernel ELF"
-            log "validated --kernel with the protolang elf validator"
+            log "validated --kernel with the denim elf validator"
         else
             "$PYTHON" "$SCRIPT_DIR/image/elf.py" "$KERNEL" --require-load \
                 --min-vaddr 0x100000 --max-end 0x100000000 -q ||
@@ -635,7 +635,7 @@ stage_root() {
     fi
     if [ -n "$SHELL" ]; then
         [ -f "$SHELL" ] || die "shell not found: $SHELL"
-        [ "${EDEN_PE:-python}" = proto ] || [ -n "${PYTHON:-}" ] || die "validating --shell needs python3"
+        [ "${EDEN_PE:-python}" = denim ] || [ -n "${PYTHON:-}" ] || die "validating --shell needs python3"
         run_pe "$SHELL" --require-subsystem 10 -q ||
             die "--shell $SHELL is not a PE32+ EFI application"
         mkdir -p "$STAGE/root/EFI"
@@ -658,7 +658,7 @@ stage_root() {
         # wrap the application in the FAT volume every UEFI ISO ships.
         [ -f "$STAGE/root/$EFI_PAYLOAD" ] ||
             die "--efi-payload $EFI_PAYLOAD is not present in the staged root"
-        [ "${EDEN_PE:-python}" = proto ] || [ -n "${PYTHON:-}" ] || die "--efi-payload needs python3"
+        [ "${EDEN_PE:-python}" = denim ] || [ -n "${PYTHON:-}" ] || die "--efi-payload needs python3"
         if ! run_pe "$STAGE/root/$EFI_PAYLOAD" \
                 --require-subsystem 10 -q; then
             die "--efi-payload $EFI_PAYLOAD is not a PE32+ EFI application (see above)"
@@ -722,7 +722,7 @@ stage_root() {
     # old instruction) is caught here with an actionable message instead of
     # being discovered as a timeout.
     if [ -n "$EFI_IMAGE" ] && [ -z "$EFI_PAYLOAD" ] && [ "$_want_efi_entry" = 1 ]; then
-        [ "${EDEN_PE:-python}" = proto ] || [ "${EDEN_VERIFY:-python}" = proto ] || [ -n "${PYTHON:-}" ] || die "validating --efi-image needs python3"
+        [ "${EDEN_PE:-python}" = denim ] || [ "${EDEN_VERIFY:-python}" = proto ] || [ -n "${PYTHON:-}" ] || die "validating --efi-image needs python3"
         if ! run_verify efiboot \
                 "$STAGE/root/$EFI_IMAGE" -q 2>/dev/null; then
             if run_pe "$STAGE/root/$EFI_IMAGE" \

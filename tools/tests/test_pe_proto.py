@@ -14,17 +14,17 @@ PY_PE = os.path.join(ROOT, "image", "pe.py")
 PROTO_PKG = os.path.join(ROOT, "image", "pe")
 
 
-def _proto_bin():
-    exe = os.environ.get("PROTO")
+def _denim_bin():
+    exe = os.environ.get("DENIM")
     if exe:
         return exe
-    found = shutil.which("proto")
+    found = shutil.which("denim")
     if found:
         return found
-    cand = os.path.expanduser("~/.local/bin/proto")
+    cand = os.path.expanduser("~/.local/bin/denim")
     if os.path.exists(cand):
         return cand
-    raise unittest.SkipTest("proto compiler not found (set PROTO)")
+    raise unittest.SkipTest("denim compiler not found (set DENIM)")
 
 
 def section(name=b".text", vsize=0x100, vaddr=0x1000, rawsize=0x200,
@@ -91,8 +91,8 @@ class PeProtoParity(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
-        cls.bin = os.path.join(cls.tmp.name, "pe-proto")
-        subprocess.run([_proto_bin(), "build", PROTO_PKG, "-o", cls.bin],
+        cls.bin = os.path.join(cls.tmp.name, "pe-denim")
+        subprocess.run([_denim_bin(), "build", PROTO_PKG, "-o", cls.bin],
                        check=True, stdout=subprocess.DEVNULL)
         shutil.rmtree(os.path.join(PROTO_PKG, "out"), ignore_errors=True)
         cls.counter = 0

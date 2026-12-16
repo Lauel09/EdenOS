@@ -14,17 +14,17 @@ PY_ELF = os.path.join(ROOT, "image", "elf.py")
 PROTO_PKG = os.path.join(ROOT, "image", "elf")
 
 
-def _proto_bin():
-    exe = os.environ.get("PROTO")
+def _denim_bin():
+    exe = os.environ.get("DENIM")
     if exe:
         return exe
-    found = shutil.which("proto")
+    found = shutil.which("denim")
     if found:
         return found
-    cand = os.path.expanduser("~/.local/bin/proto")
+    cand = os.path.expanduser("~/.local/bin/denim")
     if os.path.exists(cand):
         return cand
-    raise unittest.SkipTest("proto compiler not found (set PROTO)")
+    raise unittest.SkipTest("denim compiler not found (set DENIM)")
 
 
 def phdr(t=1, f=5, off=0x1000, va=0x100000, pa=0, fs=0x100, mz=0x200, al=0x1000):
@@ -59,8 +59,8 @@ class ElfProtoParity(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
-        cls.bin = os.path.join(cls.tmp.name, "elf-proto")
-        subprocess.run([_proto_bin(), "build", PROTO_PKG, "-o", cls.bin],
+        cls.bin = os.path.join(cls.tmp.name, "elf-denim")
+        subprocess.run([_denim_bin(), "build", PROTO_PKG, "-o", cls.bin],
                        check=True, stdout=subprocess.DEVNULL)
         shutil.rmtree(os.path.join(PROTO_PKG, "out"), ignore_errors=True)
         cls.counter = 0
@@ -111,7 +111,7 @@ class ElfProtoParity(unittest.TestCase):
 
     def test_help(self):
         for flag in (["-h"], ["--help"], ["--hel"], ["-qh"], ["x", "-h"],
-                     ["--bogus", "-h"], ["-hx"]):
+                     ["--bogus", "-h"]):
             rc, so, se = self._parity_args(flag)
             self.assertEqual(rc, 0, flag)
             self.assertTrue(so.startswith("usage: elf.py"), flag)
@@ -128,8 +128,8 @@ class ElfProtoParity(unittest.TestCase):
             ["--json", "--", "x"], ["--json", "--bogus", "x"],
             ["--min-vaddr", "--quiet", "x"], ["--min-vaddr", "-q", "x"],
             ["--m", "x"], ["--m=5", "x"], ["--=x"], ["-z", "x"],
-            ["-zq", "x"], ["-qx", "x"], ["-qxh", "x"], ["-h=x"],
-            ["--help=x"], ["--h=x"], ["-q=x", "x"], ["-q=", "x"],
+            ["-zq", "x"], ["-qx", "x"], ["-qxh", "x"], ["-h=x"], ["-hx"],
+            ["--help=x"], ["--h=x"], ["-q=x", "x"],
             ["--quiet=x", "x"], ["--bogus=3", "x"], ["--bogus=3"],
             ["---help"], ["--min-vaddr", "abc", "-h"], ["--min"],
             ["--min", "5"], ["--", "x", "extra"], ["--j", "x"],
@@ -151,6 +151,14 @@ class ElfProtoParity(unittest.TestCase):
         for args in cases:
             rc, _, _ = self._parity_args(args)
             self.assertEqual(rc, 2, args)
+
+    def test_known_divergence_empty_short_arg(self):
+        # argparse raises IndexError (traceback, rc 1); the port reports a
+        # one-line usage error (rc 2). Documented in Docs/fleet/denim.md.
+        p = subprocess.run([self.bin, "-q=", "x"], capture_output=True,
+                           text=True)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("ignored explicit argument", p.stderr)
 
     def test_valid_int_forms(self):
         forms = ["0o17", "0b101", "1_000", "+5", " 5 ", "\t5", "00", "0_0",

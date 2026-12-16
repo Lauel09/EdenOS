@@ -1,4 +1,5 @@
-// stamp -- content stamp for xnu-boot.sh staging (protolang port of tools/image/stamp.py).
+// stamp -- content stamp for xnu-boot.sh staging (Denim port of tools/image/stamp.py).
+use std.math
 use std.os
 use std.proc
 use std.strings
@@ -108,9 +109,9 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
             c2 := u32(b[i + 2])
             c3 := u32(b[i + 3])
             if c1 >= u32(0x80) && c1 <= u32(0xBF) && c2 >= u32(0x80) && c2 <= u32(0xBF) &&
-                    c3 >= u32(0x80) && c3 <= u32(0xBF) {
+            c3 >= u32(0x80) && c3 <= u32(0xBF) {
                 cp := ((lead & u32(7)) << 18) | ((c1 & u32(63)) << 12) |
-                    ((c2 & u32(63)) << 6) | (c3 & u32(63))
+                ((c2 & u32(63)) << 6) | (c3 & u32(63))
                 if cp >= u32(0x10000) && cp <= u32(0x10FFFF) {
                     return Dec{cp: cp, nb: 4, ok: true}
                 }
@@ -135,14 +136,14 @@ fn utf8_replace(b: []u8) -> [..]u8 {
             if step < 1 || step > 4 {
                 step = 1
             }
-            part := slice_b(b, i, i.sat_add(step))
+            part := slice_b(b, i, math.sat_add(i, step))
             for j in 0..part.len {
                 out.push(part[j])
             }
         } else {
             out.push(u8(63))
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return out
 }
@@ -168,8 +169,8 @@ fn strict_first_bad(b: []u8) -> BadRes {
         if step < 1 || step > 4 {
             step = 1
         }
-        i = i.sat_add(step)
-        cp_idx = cp_idx.sat_add(1)
+        i = math.sat_add(i, step)
+        cp_idx = math.sat_add(cp_idx, 1)
     }
     return BadRes{found: false, cp_idx: cp_idx, bad: u8(0)}
 }
@@ -189,11 +190,11 @@ fn disp_backslash(s: string) -> string {
             if step < 1 || step > 4 {
                 step = 1
             }
-            out.write(slice_b(b, i, i.sat_add(step)))
+            out.write(slice_b(b, i, math.sat_add(i, step)))
         } else {
             out.write("\\udc{b[i]:02x}")
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return out.finish()
 }
@@ -219,13 +220,13 @@ fn hex_decode(s: string) -> [..]u8 {
         if i < 0 || i >= b.len {
             break
         }
-        j := i.sat_add(1)
+        j := math.sat_add(i, 1)
         if j >= b.len {
             break
         }
-        v := hex_val(ubyte(b.clone(), i)).sat_mul(u64(16)).sat_add(hex_val(ubyte(b.clone(), j)))
+        v := math.sat_add(math.sat_mul(hex_val(ubyte(b.clone(), i)), u64(16)), hex_val(ubyte(b.clone(), j)))
         out.push(u8_of(v))
-        i = i.sat_add(2)
+        i = math.sat_add(i, 2)
     }
     return out
 }
@@ -240,9 +241,9 @@ fn parse_dec_u64(s: string) -> u64 {
         }
         c := b[i]
         if c >= u8(48) && c <= u8(57) {
-            v = v.sat_mul(u64(10)).sat_add(u64(int(c) - 48))
+            v = math.sat_add(math.sat_mul(v, u64(10)), u64(int(c) - 48))
         }
-        i = i.sat_add(1)
+        i = math.sat_add(i, 1)
     }
     return v
 }
@@ -294,7 +295,7 @@ fn octal_str(v0: u64) -> string {
     }
     mut out := strings.Builder.with_cap(16)
     for ri in 0..rev.len {
-        idx := rev.len.sat_sub(1).sat_sub(ri)
+        idx := math.sat_sub(math.sat_sub(rev.len, 1), ri)
         out.write(str_at(rev.clone(), idx))
     }
     return out.finish()
@@ -343,7 +344,7 @@ fn basename_of(s: string) -> string {
             last = i
         }
     }
-    return substr_from(s.clone(), last.sat_add(1), b.len)
+    return substr_from(s.clone(), math.sat_add(last, 1), b.len)
 }
 
 fn bytes_to_string(b: []u8) -> string {
@@ -363,9 +364,9 @@ fn split_on(s: string, sep: u8) -> [..]string {
         }
         if b[i] == sep {
             out.push(bytes_to_string(slice_b(b, start, i)))
-            start = i.sat_add(1)
+            start = math.sat_add(i, 1)
         }
-        i = i.sat_add(1)
+        i = math.sat_add(i, 1)
     }
     if start < b.len {
         out.push(bytes_to_string(slice_b(b, start, b.len)))
@@ -411,7 +412,7 @@ fn proc_exit_code(e: proc.Exit) -> int {
         case proc.Exit.Code(c):
             return c
         case proc.Exit.Signal(s):
-            return s.sat_mul(-1)
+            return math.sat_mul(s, -1)
     }
 }
 
@@ -773,19 +774,19 @@ fn sha_block(msg: []u8, blk: int, mut hs: [..]u64) {
         w.push(u64(0))
     }
     for i in 0..16 {
-        off := blk.sat_mul(64).sat_add(i.sat_mul(4))
+        off := math.sat_add(math.sat_mul(blk, 64), math.sat_mul(i, 4))
         b0 := byte_at(msg, len_u64(off))
-        b1 := byte_at(msg, len_u64(off.sat_add(1)))
-        b2 := byte_at(msg, len_u64(off.sat_add(2)))
-        b3 := byte_at(msg, len_u64(off.sat_add(3)))
+        b1 := byte_at(msg, len_u64(math.sat_add(off, 1)))
+        b2 := byte_at(msg, len_u64(math.sat_add(off, 2)))
+        b3 := byte_at(msg, len_u64(math.sat_add(off, 3)))
         w_set(mut w, i, ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3) & mask)
     }
     for t in 16..64 {
-        x15 := w_at(w, t.sat_sub(15))
-        x2 := w_at(w, t.sat_sub(2))
+        x15 := w_at(w, math.sat_sub(t, 15))
+        x2 := w_at(w, math.sat_sub(t, 2))
         s0 := rotr32(x15, 7) ^ rotr32(x15, 18) ^ (x15 >> 3)
         s1 := rotr32(x2, 17) ^ rotr32(x2, 19) ^ (x2 >> 10)
-        v := (s1.sat_add(w_at(w, t.sat_sub(7))).sat_add(s0).sat_add(w_at(w, t.sat_sub(16)))) & mask
+        v := (math.sat_add(math.sat_add(math.sat_add(s1, w_at(w, math.sat_sub(t, 7))), s0), w_at(w, math.sat_sub(t, 16)))) & mask
         w_set(mut w, t, v)
     }
     mut a := u64_at(hs.clone(), 0)
@@ -800,27 +801,27 @@ fn sha_block(msg: []u8, blk: int, mut hs: [..]u64) {
         s1 := rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)
         note := (mask ^ e) & mask
         ch := (e & f) ^ (note & g)
-        t1 := (h.sat_add(s1).sat_add(ch).sat_add(k_at(t)).sat_add(w_at(w, t))) & mask
+        t1 := (math.sat_add(math.sat_add(math.sat_add(math.sat_add(h, s1), ch), k_at(t)), w_at(w, t))) & mask
         s0 := rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)
         maj := (a & b) ^ (a & c) ^ (b & c)
-        t2 := (s0.sat_add(maj)) & mask
+        t2 := (math.sat_add(s0, maj)) & mask
         h = g
         g = f
         f = e
-        e = (d.sat_add(t1)) & mask
+        e = (math.sat_add(d, t1)) & mask
         d = c
         c = b
         b = a
-        a = (t1.sat_add(t2)) & mask
+        a = (math.sat_add(t1, t2)) & mask
     }
-    set_u64(mut hs, 0, (u64_at(hs.clone(), 0).sat_add(a)) & mask)
-    set_u64(mut hs, 1, (u64_at(hs.clone(), 1).sat_add(b)) & mask)
-    set_u64(mut hs, 2, (u64_at(hs.clone(), 2).sat_add(c)) & mask)
-    set_u64(mut hs, 3, (u64_at(hs.clone(), 3).sat_add(d)) & mask)
-    set_u64(mut hs, 4, (u64_at(hs.clone(), 4).sat_add(e)) & mask)
-    set_u64(mut hs, 5, (u64_at(hs.clone(), 5).sat_add(f)) & mask)
-    set_u64(mut hs, 6, (u64_at(hs.clone(), 6).sat_add(g)) & mask)
-    set_u64(mut hs, 7, (u64_at(hs.clone(), 7).sat_add(h)) & mask)
+    set_u64(mut hs, 0, (math.sat_add(u64_at(hs.clone(), 0), a)) & mask)
+    set_u64(mut hs, 1, (math.sat_add(u64_at(hs.clone(), 1), b)) & mask)
+    set_u64(mut hs, 2, (math.sat_add(u64_at(hs.clone(), 2), c)) & mask)
+    set_u64(mut hs, 3, (math.sat_add(u64_at(hs.clone(), 3), d)) & mask)
+    set_u64(mut hs, 4, (math.sat_add(u64_at(hs.clone(), 4), e)) & mask)
+    set_u64(mut hs, 5, (math.sat_add(u64_at(hs.clone(), 5), f)) & mask)
+    set_u64(mut hs, 6, (math.sat_add(u64_at(hs.clone(), 6), g)) & mask)
+    set_u64(mut hs, 7, (math.sat_add(u64_at(hs.clone(), 7), h)) & mask)
 }
 
 fn sha256(data: []u8) -> [..]u8 {
@@ -828,7 +829,7 @@ fn sha256(data: []u8) -> [..]u8 {
     for i in 0..data.len {
         msg.push(data[i])
     }
-    bitlen := len_u64(data.len).sat_mul(u64(8))
+    bitlen := math.sat_mul(len_u64(data.len), u64(8))
     msg.push(u8(128))
     for _ in 0..128 {
         if msg.len % 64 == 56 {
@@ -912,20 +913,20 @@ fn parse_args(argv: []string) -> Parsed {
         }
         tok := argv[i].clone()
         if tok == "--sysroot" {
-            j := i.sat_add(1)
+            j := math.sat_add(i, 1)
             if j >= 0 && j < argv.len {
                 p.sysroot_name = argv[j].clone()
-                i = i.sat_add(2)
+                i = math.sat_add(i, 2)
             } else {
                 p.err_arg = tok.clone()
                 p.has_err = true
                 return p
             }
         } else if tok == "--job" {
-            j := i.sat_add(1)
+            j := math.sat_add(i, 1)
             if j >= 0 && j < argv.len {
                 p.jobs.push(argv[j].clone())
-                i = i.sat_add(2)
+                i = math.sat_add(i, 2)
             } else {
                 p.err_arg = tok.clone()
                 p.has_err = true
@@ -933,7 +934,7 @@ fn parse_args(argv: []string) -> Parsed {
             }
         } else {
             p.err_arg = tok.clone()
-                p.has_err = true
+            p.has_err = true
             return p
         }
     }
@@ -966,8 +967,8 @@ fn push_jobs(mut ops: [..]string, jobs: [..]string) {
     }
 }
 
-fn build_rargs(root: string, build: string, sysroot_name: string,
-        jobs: [..]string) -> [..]string {
+fn build_rargs(root: string, build: string, sysroot_name: string
+    jobs: [..]string) -> [..]string {
     sysroot := pjoin(build.clone(), sysroot_name.clone())
     mut ops := [..]string{}
     push_walks(mut ops, sysroot.clone(), sysroot_trees())
@@ -1005,7 +1006,7 @@ fn process_records(stdout: string, mut out: [..]u8) -> Result[int in 0..=255, Fa
             relb := hex_decode(str_at(toks.clone(), 1))
             bad2 := strict_first_bad(relb.clone())
             if bad2.found {
-                eprint(unicode_err_text(bad2.bad, bad2.cp_idx.sat_add(8)))
+                eprint(unicode_err_text(bad2.bad, math.sat_add(bad2.cp_idx, 8)))
                 return 1
             }
             app_s(mut out, "MISSING ")
@@ -1056,7 +1057,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
         nb := []u8(sn)
         bad := strict_first_bad(nb.clone())
         if bad.found {
-            eprint(unicode_err_text(bad.bad, bad.cp_idx.sat_add(31)))
+            eprint(unicode_err_text(bad.bad, math.sat_add(bad.cp_idx, 31)))
             return 1
         }
         app_s(mut out, "ravyn-rootimg-stamp-v1 sysroot=")
