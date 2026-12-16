@@ -64,6 +64,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    id checkFirst=_key ? [first valueForKeyPath:_key] : first;
    id checkSecond=_key ? [second valueForKeyPath:_key] : second;
    NSComparisonResult result;
+   BOOL firstNil=(checkFirst==nil || [checkFirst isKindOfClass:[NSNull class]]);
+   BOOL secondNil=(checkSecond==nil || [checkSecond isKindOfClass:[NSNull class]]);
+
+   if(firstNil || secondNil){
+    if(firstNil && secondNil)
+     result=NSOrderedSame;
+    else
+     result=firstNil ? NSOrderedAscending : NSOrderedDescending;
+    if(!_ascending)
+     result=(result==NSOrderedAscending) ? NSOrderedDescending :
+            ((result==NSOrderedDescending) ? NSOrderedAscending : NSOrderedSame);
+    return result;
+   }
 
    if(_ascending)
     result=(NSComparisonResult)[checkFirst performSelector:_selector withObject:checkSecond];

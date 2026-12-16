@@ -25,6 +25,7 @@ typedef NSInteger NSOperationQueuePriority;
 @interface NSOperation : NSObject {
     NSOperationQueuePriority priority;
     NSMutableArray *dependencies;
+    void (^completionBlock)(void);
 
     int executing : 1;
     int cancelled : 1;
@@ -50,6 +51,8 @@ typedef NSInteger NSOperationQueuePriority;
 - (BOOL)isExecuting;
 - (BOOL)isFinished;
 - (BOOL)isReady;
+
+@property (copy) void (^completionBlock)(void);
 
 @end
 

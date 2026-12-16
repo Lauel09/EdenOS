@@ -232,10 +232,8 @@ static void removeObjectAtIndex(NSMutableArray_concrete *self,NSUInteger index) 
 }
 
 -(void)removeLastObject {
-   if(_count==0){
-    NSRaiseException(NSRangeException,self,_cmd,@"index %d beyond count %d",1,[self count]);
+   if(_count==0)
     return;
-   }
 
    removeObjectAtIndex(self,_count-1);
 }

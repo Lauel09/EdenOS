@@ -145,13 +145,20 @@ static NSUInteger positionOfRangeLessThanOrEqualToLocation(NSRange *ranges,NSUIn
     if(max>rangeMax)
      max=rangeMax;
     
-    for(location=_ranges[first].location;location<max && result<capacity;location++)
+    location=_ranges[first].location;
+    if(location<range.location)
+     location=range.location;
+    for(;location<max && result<capacity;location++)
      buffer[result++]=location;
    }
    
    if(rangePtr!=NULL){
     NSUInteger max=NSMaxRange(*rangePtr);
     
+    if(location<range.location)
+     location=range.location;
+    if(location>max)
+     location=max;
     rangePtr->location=location;
     rangePtr->length=max-rangePtr->location;
    }

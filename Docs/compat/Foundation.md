@@ -93,3 +93,24 @@
 - Portability: arch-neutral Foundation code, no machine constants; x86_64 paths untouched
 - Local host-run diff: clean except lock1, which crashes in NSobjc_msgSendv because the host libobjc lacks _lookUpImpOrForward (Eden libobjc exports it); guest is authoritative
 - Guest PASS 2026-12-17 00:08 (cold, BULKTEST): F163-gate 1/1, F163-GATE PASS, 5 artifacts; the 3 earlier warm FAILs were fixed first
+
+## F166 (Foundation breadth 33, 2026-12-17)
+- Golden: tools/tests/F166-probe/F166-survey.host.txt (2 identical host runs, -AppleLocale en_US); Gate: tools/tests/F166-probe/F166-gate.sh (F166 diff=0 + F163/F161 regression when installed); request ../fleet/test-requests/F166.md (req block, warm auto)
+- url5: full field set and standardized form (userinfo/port, dot-segments, query/fragment), file/data URLs, ';'/',' kept in path, relative URL with ':' in first segment nil, URLComponents query items
+- fm2: create file/dir/symlink, item attribute matrix (type/size/permissions/owner/date/extension keys), isDirectory/isReadable/isExecutable, contentsAtPath, copy/move/remove error codes, enumerator skipHidden/subpaths, filesystem attributes
+- proc2: pid, processName set/restore, arguments/environment, host/user/process/globallyUnique names, operatingSystemVersion, processor counts, physicalMemory, uptime
+- def2: argument-domain locale, object/bool/int/double/string/URL set-get, array/dict/data preservation, removeObject, volatile domain keys, standardUserDefaults identity
+- runloop1: current/main loop identity, default/common modes, mode nil outside runMode:, timer fire order/invalidate, runMode:beforeDate: timeout and wake
+- pred6: TRUEPREDICATE/FALSEPREDICATE, format and eval of comparisons, BEGINSWITH/ENDSWITH/CONTAINS/LIKE/MATCHES, IN/BETWEEN, AND/OR/NOT, blocks, SUBQUERY, CAST, $var, malformed format raises
+- sortdesc5: descriptor key/selector/ascending, nil keys, compare:, case-insensitive compare, sortedArrayUsingDescriptors with mixed keys
+- idxrange1: NSIndexSet ranges/count/first/last/enumerate/contains (NSNotFound), NSRange make/max/equal/union/intersection/containsLocation, NSIndexPath section/item/row edges and compare
+- json5: reading options (fragments, mutable containers), writing options (pretty, sorted, fragments), invalid inputs (empty, whitespace, scalar fragment, trailing garbage, bad escapes, lone surrogate), NSNumber booleans, isValidJSONObject
+- notif2: add/remove for name and nil-name wildcard, block tokens, duplicate observers, object/userInfo filtering, post from another thread
+- undo1: groupsByEvent/levels defaults, registration without a group raises, undo/redo state and names, menu titles, grouping levels, levelsOfUndo pruning, disabled registration, removeAllActions(WithTarget), undo inside a group raises, nested group undo, Will/Did change notifications, run loop modes
+- meas1: NSMeasurement magnitude/unit symbol for length/mass/duration/volume/temperature, conversion to/from base unit, unit equality and description
+- thread2: main thread flags/name, current identity, thread name/dictionary/priority, isMultiThreaded before/after spawn, detach, performSelectorOnMainThread waitUntilDone, isFinished
+- Fixes: NSUndoManager (undo keeps an open group and raises, empty undo/redo post no Will/Did change notifications, description NSUndoManager<0x...>), NSMutableArray removeLastObject no-op on empty, NSURL (RFC 3986 path: ';'/',' kept, dot-segments keeping empty components, ':' in first segment of a relative reference rejected, trailing slash), NSString localizedCaseInsensitiveCompare: (was unimplemented) and plain-compare canonical ordering, NSNotification isEqual: name/object/userInfo, NSIndexSet enumerateIndexesInRange: clamping, NSIndexPath isEqual: memcmp length, NSRange union of adjacent ranges, NSRunLoop block copy/release, NSTimer timeInterval 0 when not repeating, NSJSONSerialization non-mutable leaves, NSOperation completionBlock copy/release, NSOperationQueue addOperationWithBlock:, NSSortDescriptor nil/NSNull ordering (ascending and descending), NSUserDefaults volatile domains and URL/string getters, NSFileManager writeToFile:atomically: attributes, owner id, extension hidden, remove error codes
+- Portability: arch-neutral Foundation code, no machine constants; x86_64 paths untouched
+- Local host-run diff: clean except undo1, which crashes in NSobjc_msgSendv because the host libobjc lacks _lookUpImpOrForward (Eden libobjc exports it); the guest run is authoritative
+- r1 FAILs fixed: warm gate diff and cold undo1 NSRangeException (empty removeLastObject), undo-in-group, empty redo notifications; host probes in out/F166/{rmlast,undogroup,undonotif2}.m pin each
+- Guest PASS 2026-12-17 03:47 (cold, BULKTEST3): F166-gate 1/1, F166-GATE PASS, 5 artifacts; Foundation 8762be1e promoted to build/sysroot-arm64

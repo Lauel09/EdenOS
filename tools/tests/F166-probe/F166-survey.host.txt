@@ -1,0 +1,585 @@
+== url5
+u0=[http://user:pass@example.com:8080/a/b/../c?q=1#frag] scheme=http host=example.com port=8080 path=[/a/b/../c] q=q=1 f=frag user=user pass=pass file=0 last=c ext=
+u0.std=[http://user:pass@example.com:8080/a/c?q=1#frag] scheme=http host=example.com port=8080 path=[/a/c] q=q=1 f=frag user=user pass=pass file=0 last=c ext=
+u1=[http://example.com] scheme=http host=example.com port=(nil) path=[] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last= ext=
+u1.std=[http://example.com] scheme=http host=example.com port=(nil) path=[] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last= ext=
+u2=[http://example.com/] scheme=http host=example.com port=(nil) path=[/] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=/ ext=
+u2.std=[http://example.com/] scheme=http host=example.com port=(nil) path=[/] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=/ ext=
+u3=[http://example.com/a%20b] scheme=http host=example.com port=(nil) path=[/a b] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=a b ext=
+u3.std=[http://example.com/a%20b] scheme=http host=example.com port=(nil) path=[/a b] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=a b ext=
+u4=[file:///tmp/x] scheme=file host=(nil) port=(nil) path=[/tmp/x] q=(nil) f=(nil) user=(nil) pass=(nil) file=1 last=x ext=
+u4.std=[file:///tmp/x] scheme=file host=(nil) port=(nil) path=[/tmp/x] q=(nil) f=(nil) user=(nil) pass=(nil) file=1 last=x ext=
+u5=[file:/tmp/x] scheme=file host=(nil) port=(nil) path=[/tmp/x] q=(nil) f=(nil) user=(nil) pass=(nil) file=1 last=x ext=
+u5.std=[file:///tmp/x] scheme=file host=(nil) port=(nil) path=[/tmp/x] q=(nil) f=(nil) user=(nil) pass=(nil) file=1 last=x ext=
+u6=[mailto:user@example.com] scheme=mailto host=(nil) port=(nil) path=[(nil)] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=(nil) ext=(nil)
+u6.std=[mailto:user@example.com] scheme=mailto host=(nil) port=(nil) path=[(nil)] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=(nil) ext=(nil)
+u7=[ftp://ftp.example.com/pub/file.txt;type=i] scheme=ftp host=ftp.example.com port=(nil) path=[/pub/file.txt;type=i] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=file.txt;type=i ext=txt;type=i
+u7.std=[ftp://ftp.example.com/pub/file.txt;type=i] scheme=ftp host=ftp.example.com port=(nil) path=[/pub/file.txt;type=i] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=file.txt;type=i ext=txt;type=i
+u8=[data:text/plain;base64,SGVsbG8=] scheme=data host=(nil) port=(nil) path=[(nil)] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=(nil) ext=(nil)
+u8.std=[data:text/plain;base64,SGVsbG8=] scheme=data host=(nil) port=(nil) path=[(nil)] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=(nil) ext=(nil)
+u9=[//example.com/path] scheme=(nil) host=example.com port=(nil) path=[/path] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=path ext=
+u9.std=[example.com/path] scheme=(nil) host=(nil) port=(nil) path=[example.com/path] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=path ext=
+u10=[/relative/path] scheme=(nil) host=(nil) port=(nil) path=[/relative/path] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=path ext=
+u10.std=[/relative/path] scheme=(nil) host=(nil) port=(nil) path=[/relative/path] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=path ext=
+u11=[?query] scheme=(nil) host=(nil) port=(nil) path=[(nil)] q=query f=(nil) user=(nil) pass=(nil) file=0 last=(nil) ext=(nil)
+u11.std=[?query] scheme=(nil) host=(nil) port=(nil) path=[(nil)] q=query f=(nil) user=(nil) pass=(nil) file=0 last=(nil) ext=(nil)
+u12=[#frag] scheme=(nil) host=(nil) port=(nil) path=[(nil)] q=(nil) f=frag user=(nil) pass=(nil) file=0 last=(nil) ext=(nil)
+u12.std=[#frag] scheme=(nil) host=(nil) port=(nil) path=[(nil)] q=(nil) f=frag user=(nil) pass=(nil) file=0 last=(nil) ext=(nil)
+u13=[http://[::1]:8080/x] scheme=http host=::1 port=8080 path=[/x] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=x ext=
+u13.std=[http://[::1]:8080/x] scheme=http host=::1 port=8080 path=[/x] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=x ext=
+u14=[http://example.com/a?b=c&d=e#f] scheme=http host=example.com port=(nil) path=[/a] q=b=c&d=e f=f user=(nil) pass=(nil) file=0 last=a ext=
+u14.std=[http://example.com/a?b=c&d=e#f] scheme=http host=example.com port=(nil) path=[/a] q=b=c&d=e f=f user=(nil) pass=(nil) file=0 last=a ext=
+u15=[] scheme=(nil) host=(nil) port=(nil) path=[(nil)] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=(nil) ext=(nil)
+u15.std=[] scheme=(nil) host=(nil) port=(nil) path=[(nil)] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=(nil) ext=(nil)
+u16=(nil)
+u17=(nil)
+u18=[http://example.com/%25zz] scheme=http host=example.com port=(nil) path=[/%zz] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=%zz ext=
+u18.std=[http://example.com/%25zz] scheme=http host=example.com port=(nil) path=[/%zz] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=%zz ext=
+u19=[http://example.com/%41] scheme=http host=example.com port=(nil) path=[/A] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=A ext=
+u19.std=[http://example.com/%41] scheme=http host=example.com port=(nil) path=[/A] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=A ext=
+u20=[http://example.com/a//b/./c] scheme=http host=example.com port=(nil) path=[/a//b/./c] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=c ext=
+u20.std=[http://example.com/a//b/c] scheme=http host=example.com port=(nil) path=[/a//b/c] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=c ext=
+rel=[http://example.com/dir/sub/x?y#z] scheme=http host=example.com port=(nil) path=[/dir/sub/x] q=y f=z user=(nil) pass=(nil) file=0 last=x ext=
+relAbs=[http://example.com/dir/sub/x?y#z] scheme=http host=example.com port=(nil) path=[/dir/sub/x] q=y f=z user=(nil) pass=(nil) file=0 last=x ext=
+relBase=[http://example.com/dir/] scheme=http host=example.com port=(nil) path=[/dir] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=dir ext=
+relStd=[../up] scheme=(nil) host=(nil) port=(nil) path=[../up] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=up ext=
+filePath=[file:///tmp/a%20b/c.txt] scheme=file host=(nil) port=(nil) path=[/tmp/a b/c.txt] q=(nil) f=(nil) user=(nil) pass=(nil) file=1 last=c.txt ext=txt
+fileIsFile=1
+filePathStr=[/tmp/a b/c.txt]
+fileDesc=[file:///tmp/a%20b/c.txt]
+append=[http://example.com/a/b.txt/c.d] scheme=http host=example.com port=(nil) path=[/a/b.txt/c.d] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=c.d ext=d
+appendExt=[http://example.com/a/b.json] scheme=http host=example.com port=(nil) path=[/a/b.json] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=b.json ext=json
+delLast=[http://example.com/a/b/] scheme=http host=example.com port=(nil) path=[/a/b] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=b ext=
+delExt=[http://example.com/a/b] scheme=http host=example.com port=(nil) path=[/a/b] q=(nil) f=(nil) user=(nil) pass=(nil) file=0 last=b ext=
+resourceSpec=[//example.com/a?b#c]
+pathComponents=[/,a,b]
+hasDirPath=1
+eqTrailing=1
+eqSlash=0
+eqRelAbs=0
+badSpaceNil=0
+badSpace=[http://x/y%20z]
+c.scheme=[http]
+c.host=[example.com]
+c.port=8080
+c.path=[/a/b]
+c.query=[q=1]
+c.fragment=[f]
+c.user=[user]
+c.password=[pass]
+c.string=[http://user:pass@example.com:8080/a/b?q=1#f]
+c.pePath=[/a/b]
+c.item=q=1
+c2.string=[https://user:pass@EXAMPLE.org:443/x%20y/z?a=1&b=2#fg]
+c2.encoded=[a=1&b=2]
+c2.pePath=[/x%20y/z]
+EXC NSInvalidArgumentException
+== fm2
+createFile=1
+file.err=-
+file.NSFileType=NSFileTypeRegular
+file.NSFileSize=5
+file.NSFilePosixPermissions=416
+file.NSFileOwnerAccountID=1
+file.NSFileExtensionHidden=0
+file.NSFileReferenceCount=1
+dir.err=-
+dir.NSFileType=NSFileTypeDirectory
+dir.NSFilePosixPermissions=488
+setAttrs=1
+setAttrs.err=(nil)/0
+file2.err=-
+file2.NSFilePosixPermissions=384
+file2.NSFileModificationDate=600000000
+symlink=1
+symDest=[f.txt]
+link.err=-
+link.NSFileType=NSFileTypeSymbolicLink
+link.NSFileSize=5
+dangling=1
+dangling.err=-
+dangling.NSFileType=NSFileTypeSymbolicLink
+dangling.NSFileSize=4
+danglingDest=[nope]
+fileExistsLink=1
+fileExistsDangling=0
+isDir=1
+fileIsDir=0
+readable=1
+writable=1
+executable=0
+dirExecutable=1
+contents=[.hidden,a.txt,b]
+subpaths=[.hidden,a.txt,b,b/c.txt]
+enum1=[.hidden,a.txt,b,b/c.txt]
+enum2=[a.txt,b,c.txt]
+enum3=[.hidden,a.txt,b,c.txt]
+copyItem=1
+contentsEqual=1
+moveItem=1
+copyGone=0
+movedThere=1
+removeItem=1
+removedGone=0
+removeMissingErr=NSCocoaErrorDomain/4
+defaultSame=1
+displayName=[f.txt]
+dirContentsCount=0
+fsKeys=[NSFileSystemFreeNodes,NSFileSystemFreeSize,NSFileSystemNodes,NSFileSystemNumber,NSFileSystemSize]
+fsSizePos=1
+fsFreeNonNeg=1
+== proc2
+pidPos=1
+processName=[F166-survey]
+processNameSet=[F166-renamed]
+processNameBack=[F166-survey]
+argsNonEmpty=1
+argsLocale=1
+argsFirstSelf=1
+envCustom=[v1]
+envHome=1
+envPath=1
+envMatchesGetenv=1
+osMajorRange=1
+osMinorRange=1
+osStringNonEmpty=1
+osAtLeastZero=1
+osAtLeastHuge=0
+osAtLeastSelf=1
+procCount=1
+activeCount=1
+activeLE=1
+memPos=1
+uptimePos=1
+uptimeMono=1
+guidNonEmpty=1
+guidUnique=1
+guidNoSlash=1
+hostName=[(set)]
+userNameSet=1
+fullUserNameSet=1
+hostNoSpace=1
+== def2
+stdSame=1
+argLocale=[en_US]
+argLocaleObj=[en_US]
+argMissing=[(nil)]
+argMissingBool=0
+argMissingInt=0
+regStr=[reg]
+regInt=7
+regBool=1
+regOver=[over]
+regRestored=[reg]
+volNamesHas=1
+volA=[A]
+volReadA=[(nil)]
+volReadN=0
+dictRepA=(nil)
+volNamesHas2=0
+volGoneA=[(nil)]
+suiteNonNil=1
+s=[strval]
+i=123
+b=1
+f=2.5
+floatAsInt=2
+intAsStr=[123]
+intAsBool=1
+boolAsStr=[1]
+mixedStrArr=[(nil)]
+arrAsStr=[(nil)]
+dictAsStr=[(nil)]
+dataAsStr=[(nil)]
+persistKeys=[arr,b,data,dict,f,i,mixed,s,urlstr]
+syncAgain=0
+goneAfterRemove=1
+m1 obj=1
+ bool=1
+ int=1
+ dbl=1
+ str=[1]
+ arr=[(nil)]
+ dict=[(nil)]
+ strarr=[(nil)]
+ data=[(nil)]
+m2 obj=42
+ bool=1
+ int=42
+ dbl=42
+ str=[42]
+ arr=[(nil)]
+ dict=[(nil)]
+ strarr=[(nil)]
+ data=[(nil)]
+m3 obj=42
+ bool=0
+ int=42
+ dbl=42
+ str=[42]
+ arr=[(nil)]
+ dict=[(nil)]
+ strarr=[(nil)]
+ data=[(nil)]
+m4 obj=YES
+ bool=1
+ int=0
+ dbl=0
+ str=[YES]
+ arr=[(nil)]
+ dict=[(nil)]
+ strarr=[(nil)]
+ data=[(nil)]
+m5 obj=hello
+ bool=0
+ int=0
+ dbl=0
+ str=[hello]
+ arr=[(nil)]
+ dict=[(nil)]
+ strarr=[(nil)]
+ data=[(nil)]
+m6 obj=(
+    1,
+    2
+)
+ bool=0
+ int=0
+ dbl=0
+ str=[(nil)]
+ arr=[arr]
+ dict=[(nil)]
+ strarr=[(nil)]
+ data=[(nil)]
+== runloop1
+rlNonNil=1
+mainIsCurrent=1
+defaultMode=[kCFRunLoopDefaultMode]
+commonModes=[kCFRunLoopCommonModes]
+modeNilOutside=1
+runModePast=1
+tValid0=1
+tFireDateFuture=1
+tInterval=0
+tUserInfo=[info]
+limitNonNil=1
+tFires=1
+tInvalidAfterFire=1
+tFireDatePast=1
+t3Fires=3
+t3Invalid=1
+t3AfterManualFire=3
+t4Ran=1
+t4Stopped=1
+performSel=1
+performCancelled=2
+performBlock=1
+== pred6
+trueFmt=[TRUEPREDICATE]
+falseFmt=[FALSEPREDICATE]
+trueEval=1
+falseEval=0
+EXC NSInvalidArgumentException
+== sortdesc5
+dcKeyNil=1
+dcAsc=1
+dcSel=[compare:]
+sortedCompare=[Apple,Ápple,apple,banana,cherry]
+sortedCI=[Apple,apple,Ápple,banana,cherry]
+sortedLocalized=[Apple,apple,Ápple,banana,cherry]
+sortedDesc=[cherry,banana,apple,Ápple,Apple]
+revAsc=1
+sortedRev=[Apple,Ápple,apple,banana,cherry]
+byA=[2,1,1]
+byAB=[1,2,1]
+byBA=[1,1,2]
+k1key=[a]
+k1desc=(a, ascending, NO, compare:)
+k1cmp=-1
+k1cmp2=1
+k1cmpMissing=noexc
+mixedSort=EXC:NSInvalidArgumentException
+numSort=[1.5,2,10]
+nilKeySort=noexc
+nullKeySort=noexc
+== idxrange1
+count=10
+first=5
+last=14
+has5=1
+has14=1
+has15=0
+hasMax=0
+containsRange=1
+containsRange2=1
+containsRange3=0
+intersects=1
+intersects2=0
+countInRange=3
+gt14=9223372036854775807
+gt13=14
+lt5=9223372036854775807
+lt6=5
+gte15=9223372036854775807
+lte4=9223372036854775807
+get4=4
+buf=5,6,7,8
+get4r=4
+rem={14,1}
+buf2=10,11,12,13
+enumIdx=[5,6,7,8,]
+enumRng=[{5,10},]
+s2rng={5,3}
+passEven=6
+passGe10=10
+passNone=9223372036854775807
+evenCount=5
+revFirst=12
+inRangeCount=4
+inRangeFirst=8
+equal=1
+containsSet=1
+msCount=4
+msCount2=2
+msFirst=3
+msLast=11
+msIdx=[3,10,]
+msEmpty=0
+msEmptyFirst=9223372036854775807
+msEmptyLast=9223372036854775807
+indexMax=noexc
+rangeOverflow=noexc
+maxNotFound={9223372036854775807,1}
+maxNormal={9223372036854775806,1}
+locIn=1
+locIn2=0
+locIn3=0
+equalR=1
+notEqualR=0
+unionOverlap={1,6}
+unionDisjoint={1,11}
+unionAdjacent={1,5}
+unionEmpty={0,4}
+unionEmptyFirst={0,4}
+interOverlap={3,3}
+interNone={0,0}
+interAdjacent={0,0}
+rangeStr=[{1, 2}]
+rangeParse={1,2}
+rangeParseSp={3,4}
+rangeParseBad={0,0}
+rangeParseEmpty={0,0}
+rangeParseSingle={7,0}
+rangeParseNeg={1,2}
+ipLen=3
+ip0=1
+ip2=3
+ipDesc=<NSIndexPath: 0xP> {length = 3, path = 1 - 2 - 3}
+ip2Len=4
+ip2Last=4
+ip3Len=2
+ipEq=1
+ipHash=1
+ipNe=1
+ipCmpPrefix=-1
+ipCmpSelf=0
+ipCmpLonger=1
+ipOut=1,2
+== json5
+empty=ERR NSCocoaErrorDomain/3840
+ws=ERR NSCocoaErrorDomain/3840
+null=ERR NSCocoaErrorDomain/3840
+nullFrag=<null>
+true=ERR NSCocoaErrorDomain/3840
+num=ERR NSCocoaErrorDomain/3840
+numFrag=42
+str=ERR NSCocoaErrorDomain/3840
+strFrag=hi
+arr=[1;2;]
+obj={a=1;}
+trailing=ERR NSCocoaErrorDomain/3840
+twoValues=ERR NSCocoaErrorDomain/3840
+leadingZero=ERR NSCocoaErrorDomain/3840
+leadingZeroFrag=ERR NSCocoaErrorDomain/3840
+dot5=ERR NSCocoaErrorDomain/3840
+oneDot=ERR NSCocoaErrorDomain/3840
+plus=ERR NSCocoaErrorDomain/3840
+expBad=ERR NSCocoaErrorDomain/3840
+inf=ERR NSCocoaErrorDomain/3840
+nan=ERR NSCocoaErrorDomain/3840
+bom={a=1;}
+badutff=ERR NSCocoaErrorDomain/3840
+loneSurrogate=ERR NSCocoaErrorDomain/3840
+surrogatePair=😀
+nulEscape=a
+escapedSlash=a/b
+badEscape=ERR NSCocoaErrorDomain/3840
+dupKey={a=1;}
+bigExp=ERR NSCocoaErrorDomain/3840
+bigInt=123456789012345678901234567890
+negZero=0
+comment=ERR NSCocoaErrorDomain/3840
+singleQuote=ERR NSCocoaErrorDomain/3840
+trailingComma=[1;2;]
+classes plain=0,0,0,0
+classes mutC=1,1,1,0
+classes mutL=0,0,0,0
+classes mutB=1,1,1,0
+frag42=42
+nullIsNull=1
+utf16NoBomNil=1
+utf16NoBomErr=NSCocoaErrorDomain/3840
+writeSorted=[{"a":2,"m":{"b":2,"y":1},"z":1}]
+writePretty=[{\n  "a" : 2,\n  "m" : {\n    "b" : 2,\n    "y" : 1\n  },\n  "z" : 1\n}]
+0=[[0]]
+1=[[1]]
+-1=[[-1]]
+1.5=[[1.5]]
+0.1=[[0.10000000000000001]]
+10000000000=[[10000000000]]
+1e+300=[[1.0000000000000001e+300]]
+9223372036854775807=[[9223372036854775807]]
+18446744073709551615=[[18446744073709551615]]
+1=[[true]]
+EXC NSInvalidArgumentException
+== notif2
+defaultSame=1
+r1=[A:(nil):(nil),A:X:(nil)]
+r2=[A:X:(nil),B:X:(nil)]
+r3both=[A:Q:(nil),A:Q:(nil)]
+r3removed=[]
+r3removedAll=[]
+blockCount=2
+queueCount=1
+queueCount2=1
+selfRemove=[rm:E]
+r5=[F:O:v]
+r5b=[F:O:v,F:O:(nil)]
+noteDesc=NSConcreteNotification 0xP {name = F; object = O; userInfo = {
+    k = v;
+}}
+noteName=[F]
+noteObj=[O]
+noteInfo={
+    k = v;
+}
+noteEq=1
+noteEqNo=0
+postNilName=noexc
+postNilNameUser=noexc
+== undo1
+groupsByEvent=0
+levelsDefault=0
+canUndo0=0
+canRedo0=0
+regEnabled=1
+grouping0=0
+undoName0=[]
+redoName0=[]
+undoMenu0=[Undo]
+redoMenu0=[Redo]
+undoNoGroup=EXC:NSInternalInconsistencyException
+canUndo1=1
+undoName1=[]
+redoName1=[]
+stateAfterUndo=7
+canUndoAfter=0
+canRedoAfter=0
+redoNameAfter=[]
+stateAfterRedo=7
+canRedoAfter2=0
+actionName=[Do Five]
+menuTitle=[Undo Do Five]
+menuForName=[Undo Named]
+state5=5
+state5r=5
+grouping1=1
+canUndoInGroup=1
+canUndoAfterGroup=1
+stateGroupUndo=1
+stateGroupRedo=1
+levelsSet=1
+levelsUndo1=2
+levelsCanUndo=0
+canUndoRemoved=0
+regDisabled=1
+canUndoDisabled=0
+canUndoRemovedTarget=0
+undoInGroup=EXC:NSInternalInconsistencyException
+stateNested=8
+notes=[NSUndoManagerWillUndoChangeNotification:NSUndoManager<0xP>:(nil),NSUndoManagerDidUndoChangeNotification:NSUndoManager<0xP>:(nil)]
+runLoopModes=[kCFRunLoopDefaultMode]
+== meas1
+mSym=[m]
+kmSym=[km]
+miSym=[mi]
+ftSym=[ft]
+inchSym=[in]
+mIsDimension=1
+mBaseSym=[m]
+xVal=1
+xUnit=[km]
+xCanM=1
+xCanKg=0
+kmToM=1000
+kmToMi=0.62137119223733395
+miToKm=1.6093440000000001
+ftToInch=12.000000000000002
+add=5
+sub=1
+eq=1
+ne=0
+hashEq=1
+desc=<NSMeasurement: 0xP> value: 3.000000 unit: m
+addMismatch=noexc
+convMismatch=EXC:NSInvalidArgumentException
+100CtoF=211.99999999999454
+32FtoC=2.2168933355715126e-12
+0CtoK=273.14999999999998
+0KtoC=-273.14999999999998
+1lbKg=0.453592
+90sMin=1.5
+fmtKm=[0.621 mi]
+fmtM=[0.002 mi]
+fmtKmProv=[1 km]
+== thread2
+multiBefore=0
+mainNow=1
+mainEq=1
+mainNameEq=1
+threadsDone=2
+multiAfter=1
+thr=t1 curIsMain=0
+thr=t1 main=0 name=t1 dict=t1
+thr=t2 curIsMain=0
+thr=t2 main=0 name=t2 dict=t2
+mainDictClean=1
+threadDictSame=1
+lockNameNil=1
+lockName=[L]
+lockTry2=0
+lockTry3=1
+lockTryAfter=1
+rec1=1
+rec2=1
+recAfter=1
+condPast=0
+clCond=5
+cl5=1
+cl4=0
+clCond2=7
+cl7=1
+execBlocks=2
+opRuns=2
+opDone=1
+opFinished=1
+opCancelled=0
+opRunsCancelled=2
+op2Cancelled=1
+suspCount=1
+suspFlag=1
+suspRuns=1
+queueCountEnd=0
+syncIn=1
+syncEnter=0
+syncExit=0

@@ -43,6 +43,8 @@ enum {
 
 - (void)addOperation:(NSOperation *)op;
 
+- (void)addOperationWithBlock:(void (^)(void))block;
+
 - (void)addOperations:(NSArray *)ops waitUntilFinished:(BOOL)wait;
 
 - (NSArray *)operations;

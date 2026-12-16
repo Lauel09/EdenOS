@@ -150,7 +150,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)removeLastObject {
-   [self removeObjectAtIndex:[self count]-1];
+   NSUInteger count=[self count];
+
+   if(count==0)
+    return;
+   [self removeObjectAtIndex:count-1];
 }
 
 -(void)removeObject:object {

@@ -17,6 +17,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSKeyValueObserving.h>
 #import <Foundation/NSInvocation.h>
+#include <Block.h>
 
 @implementation NSOperation
 
@@ -108,6 +109,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	return YES;
 }
 
+-(void)setCompletionBlock:(void (^)(void))block {
+	if (completionBlock != block) {
+		Block_release(completionBlock);
+		completionBlock = Block_copy(block);
+	}
+}
+
+-(void (^)(void))completionBlock {
+	return completionBlock;
+}
+
 -(void)start {
 	if (!executing && !finished) {
 		if (!cancelled) {
@@ -125,10 +137,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 		[self didChangeValueForKey: @"isFinished"];
 		[self didChangeValueForKey: @"isExecuting"];
 	}
+
+	if (completionBlock != NULL) {
+		void (^block)(void) = completionBlock;
+		completionBlock = NULL;
+		block();
+		Block_release(block);
+	}
 }
 
 -(void)dealloc {
    [dependencies release];
+	Block_release(completionBlock);
 	[super dealloc];
 }
 

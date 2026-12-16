@@ -19,6 +19,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSPlatform.h>
 #import <Foundation/NSSelectInputSource.h>
 #import <Foundation/NSRaise.h>
+#include <Block.h>
 
 @implementation NSRunLoop
 
@@ -311,11 +312,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)_runBlock:(void (^)(void))block {
    block();
-   [block release];
+   Block_release(block);
 }
 
 -(void)performBlock:(void (^)(void))block inModes:(NSArray *)modes {
-   [self performSelector:@selector(_runBlock:) target:self argument:(id)[block copy] order:0 modes:modes];
+   [self performSelector:@selector(_runBlock:) target:self argument:(id)Block_copy(block) order:0 modes:modes];
 }
 
 -(void)performBlock:(void (^)(void))block {

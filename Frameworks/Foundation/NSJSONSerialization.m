@@ -245,7 +245,7 @@ static int jhex(unsigned char c) {
 }
 
 static NSString *jfinishString(JReader *r, NSMutableString *s) {
-    if (r->opt & NSJSONReadingMutableLeaves) return s;
+    /* host: even NSJSONReadingMutableLeaves returns non-mutable string instances */
     return [NSString stringWithString:s];
 }
 

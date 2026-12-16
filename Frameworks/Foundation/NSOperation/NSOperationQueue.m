@@ -109,6 +109,10 @@ static NSMutableArray *gEdenQueues = nil;
 	}
 }
 
+- (void)addOperationWithBlock:(void (^)(void))block {
+	[self addOperation:[NSBlockOperation blockOperationWithBlock:block]];
+}
+
 - (void)cancelAllOperations {
 	[[self operations] makeObjectsPerformSelector:@selector(cancel)];
 }

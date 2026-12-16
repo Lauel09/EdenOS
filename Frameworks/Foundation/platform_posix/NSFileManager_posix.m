@@ -31,6 +31,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <pwd.h>
 #include <grp.h>
 #include <time.h>
+#include <utime.h>
 #include <dirent.h>
 #include <errno.h>
 
@@ -64,7 +65,11 @@ static void NSFileManagerCollectSubpaths(NSFileManager *manager, NSString *path,
 
 -(BOOL)createFileAtPath:(NSString *)path contents:(NSData *)data
              attributes:(NSDictionary *)attributes {
-    return [[NSPlatform currentPlatform] writeContentsOfFile:path bytes:[data bytes] length:[data length] options:NSAtomicWrite error:NULL];
+    BOOL result = [[NSPlatform currentPlatform] writeContentsOfFile:path bytes:[data bytes] length:[data length] options:NSAtomicWrite error:NULL];
+
+    if (result && attributes != nil)
+        result = [self setAttributes:attributes ofItemAtPath:path error:NULL];
+    return result;
 }
 
 -(NSArray *)directoryContentsAtPath:(NSString *)path {
@@ -535,6 +540,11 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
                forKey:NSFileDeviceIdentifier];
     [result setObject:[NSNumber numberWithUnsignedLong:(statBuf.st_mode & 07777)]
                forKey:NSFilePosixPermissions];
+    [result setObject:[NSNumber numberWithUnsignedLong:statBuf.st_uid]
+               forKey:NSFileOwnerAccountID];
+    /* The extension-hidden flag lives in Finder metadata, not in stat(). */
+    [result setObject:[NSNumber numberWithBool:NO]
+               forKey:NSFileExtensionHidden];
 
     // ugh.. skip this if we can
     if (!S_ISREG(statBuf.st_mode)) {
@@ -584,11 +594,42 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
 
 -(BOOL)setAttributes:(NSDictionary *)attributes ofItemAtPath:(NSString *)path error:(NSError **)error
 {
-    if (error != NULL) {
-        //TODO set error
+    const char *cpath = [path fileSystemRepresentation];
+    id value;
+
+    if (cpath == NULL) {
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(ENOENT, YES);
+        return NO;
     }
-    
-    return NO;
+
+    value = [attributes objectForKey:NSFilePosixPermissions];
+    if (value != nil && chmod(cpath, (mode_t)[value unsignedLongValue]) != 0) {
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(errno, YES);
+        return NO;
+    }
+
+    value = [attributes objectForKey:NSFileModificationDate];
+    if (value != nil) {
+        struct stat statBuf;
+        struct utimbuf times;
+
+        if (stat(cpath, &statBuf) != 0) {
+            if (error != NULL)
+                *error = NSFileManagerErrorForErrno(errno, YES);
+            return NO;
+        }
+        times.actime = statBuf.st_atime;
+        times.modtime = (time_t)[value timeIntervalSince1970];
+        if (utime(cpath, &times) != 0) {
+            if (error != NULL)
+                *error = NSFileManagerErrorForErrno(errno, YES);
+            return NO;
+        }
+    }
+
+    return YES;
 }
 
 -(const char *)fileSystemRepresentationWithPath:(NSString *)path {

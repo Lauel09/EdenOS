@@ -74,4 +74,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return nil;
 }
 
+-(BOOL)isEqual:(id)other {
+   if (self == other)
+    return YES;
+   if (![other isKindOfClass:[NSNotification class]])
+    return NO;
+   if (![[self name] isEqual:[other name]])
+    return NO;
+   if ([self object] != [other object] && ![[self object] isEqual:[other object]])
+    return NO;
+   if ([self userInfo] != [other userInfo] && ![[self userInfo] isEqual:[other userInfo]])
+    return NO;
+   return YES;
+}
+
+-(NSUInteger)hash {
+   return [[self name] hash];
+}
+
 @end

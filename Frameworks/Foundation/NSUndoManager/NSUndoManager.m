@@ -230,6 +230,9 @@ NSString * const NSUndoManagerDidRedoChangeNotification=@"NSUndoManagerDidRedoCh
     [[NSNotificationCenter defaultCenter] postNotificationName:NSUndoManagerCheckpointNotification
                                                         object:self];
 
+    if ([_undoStack count] == 0)
+        return;
+
     [[NSNotificationCenter defaultCenter] postNotificationName:NSUndoManagerWillUndoChangeNotification
                                                         object:self];
 
@@ -248,9 +251,6 @@ NSString * const NSUndoManagerDidRedoChangeNotification=@"NSUndoManagerDidRedoCh
 
 - (void)undo
 {
-    if ([self groupingLevel] == 1)
-        [self endUndoGrouping];
-    
     [self undoNestedGroup];
 }
 
@@ -277,6 +277,9 @@ NSString * const NSUndoManagerDidRedoChangeNotification=@"NSUndoManagerDidRedoCh
 
     [[NSNotificationCenter defaultCenter] postNotificationName:NSUndoManagerCheckpointNotification
                                                         object:self];
+
+    if ([_redoStack count] == 0)
+        return;
 
     [[NSNotificationCenter defaultCenter] postNotificationName:NSUndoManagerWillRedoChangeNotification
                                                         object:self];
@@ -409,10 +412,10 @@ NSString * const NSUndoManagerDidRedoChangeNotification=@"NSUndoManagerDidRedoCh
 
 - (NSString *)undoActionName
 {
-    if ([self canUndo])
+    if ([self canUndo] && _actionName != nil)
         return _actionName;
     
-    return nil;
+    return @"";
 }
 
 - (NSString *)undoMenuItemTitle
@@ -435,10 +438,10 @@ NSString * const NSUndoManagerDidRedoChangeNotification=@"NSUndoManagerDidRedoCh
 
 - (NSString *)redoActionName
 {
-    if ([self canRedo])
+    if ([self canRedo] && _actionName != nil)
         return _actionName;
-
-    return nil;
+    
+    return @"";
 }
 
 - (NSString *)redoMenuItemTitle
@@ -462,6 +465,11 @@ NSString * const NSUndoManagerDidRedoChangeNotification=@"NSUndoManagerDidRedoCh
 {
   if (_state == NSUndoManagerNormal)
       [_redoStack removeAllObjects];
+}
+
+- (NSString *)description
+{
+    return [NSString stringWithFormat:@"NSUndoManager<%p>", self];
 }
 
 @end

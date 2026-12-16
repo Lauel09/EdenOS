@@ -45,7 +45,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (BOOL) isEqual:  other {
 	if ([other isKindOfClass: [NSIndexPath class]]) {
 		NSIndexPath* otherPath = other;
-		return _length == otherPath->_length && memcmp(_indexes, otherPath->_indexes, _length);
+		return _length == otherPath->_length &&
+		       memcmp(_indexes, otherPath->_indexes, _length * sizeof(NSUInteger)) == 0;
 	}
 	return NO;
 }

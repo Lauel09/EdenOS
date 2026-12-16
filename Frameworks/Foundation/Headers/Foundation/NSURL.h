@@ -68,6 +68,7 @@ FOUNDATION_EXPORT NSString *const NSFileExtensionHidden;
 - (NSURL *)URLByDeletingPathExtension;
 - (NSString *)lastPathComponent;
 - (NSString *)pathExtension;
+- (BOOL)hasDirectoryPath;
 
 - (BOOL)setProperty:property forKey:(NSString *)key;
 

@@ -29,6 +29,7 @@ FOUNDATION_EXPORT NSString *const NSUserDefaultsDidChangeNotification;
 
 @interface NSUserDefaults : NSObject {
     NSMutableDictionary *_domains;
+    NSMutableDictionary *_volatileDomains;
     NSArray *_searchList;
     NSDictionary *_dictionaryRep;
     NSString *_suiteName;

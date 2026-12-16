@@ -59,7 +59,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSTimeInterval)timeInterval {
-   return _timeInterval;
+   return _repeats ? _timeInterval : 0;
 }
 
 

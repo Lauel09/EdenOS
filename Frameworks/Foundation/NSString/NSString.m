@@ -621,7 +621,9 @@ static NSFoldBuffer NSFoldSubstring(NSString *string, NSRange range, NSStringCom
       unichar decomposed[16];
       NSUInteger decomposedLength = srcLength;
       memcpy(decomposed, unit, sizeof(unichar) * srcLength);
-      if (stripMarks) {
+      {
+         /* plain compare: is canonically ordered (host: precomposed U+00C1
+            sorts like A + U+0301); stripMarks drops the marks afterwards */
          UErrorCode status = U_ZERO_ERROR;
          const UNormalizer2 *nfd = unorm2_getNFDInstance(&status);
          unichar normalized[16];
@@ -632,9 +634,11 @@ static NSFoldBuffer NSFoldSubstring(NSString *string, NSRange range, NSStringCom
          if (U_SUCCESS(status)) {
             decomposedLength = 0;
             for (int32_t k = 0; k < n; k++) {
-               int8_t t = u_charType(normalized[k]);
-               if (t == U_NON_SPACING_MARK || t == U_ENCLOSING_MARK)
-                  continue;
+               if (stripMarks) {
+                  int8_t t = u_charType(normalized[k]);
+                  if (t == U_NON_SPACING_MARK || t == U_ENCLOSING_MARK)
+                     continue;
+               }
                decomposed[decomposedLength++] = normalized[k];
             }
          }
@@ -787,8 +791,24 @@ static UCollator *NSICUCollatorForLocale(NSString *localeIdentifier, BOOL numeri
    return r < 0 ? NSOrderedAscending : r > 0 ? NSOrderedDescending : NSOrderedSame;
 }
 -(NSComparisonResult)localizedCaseInsensitiveCompare:(NSString *)other {
-   NSUnimplementedMethod();
-   return 0;
+   if (other == nil) return NSOrderedDescending;
+   UCollator *collator = NSICUCollatorForLocale([[NSLocale currentLocale] localeIdentifier], NO);
+   if (collator == NULL)
+      return compareWithOptions(self, other, NSCaseInsensitiveSearch, NSMakeRange(0, [self length]));
+   /* Case-insensitive localized order: primary + secondary (accents) only. */
+   UErrorCode status = U_ZERO_ERROR;
+   UColAttributeValue saved = ucol_getStrength(collator);
+   ucol_setStrength(collator, UCOL_SECONDARY);
+   unichar *a = NSZoneMalloc(NULL, ([self length] + 1) * sizeof(unichar));
+   unichar *b = NSZoneMalloc(NULL, ([other length] + 1) * sizeof(unichar));
+   [self getCharacters:a];
+   [other getCharacters:b];
+   int32_t r = ucol_strcoll(collator, a, (int32_t)[self length], b, (int32_t)[other length]);
+   NSZoneFree(NULL, a);
+   NSZoneFree(NULL, b);
+   ucol_setStrength(collator, saved);
+   (void)status;
+   return r < 0 ? NSOrderedAscending : r > 0 ? NSOrderedDescending : NSOrderedSame;
 }
 
 -(NSUInteger)hash {

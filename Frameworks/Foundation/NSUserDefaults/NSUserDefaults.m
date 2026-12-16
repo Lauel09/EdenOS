@@ -107,6 +107,7 @@ NSString * const NSUserDefaultsDidChangeNotification=@"NSUserDefaultsDidChangeNo
 
 -init {
    _domains=[NSMutableDictionary new];
+   _volatileDomains=[NSMutableDictionary new];
    _searchList=[[NSArray allocWithZone:NULL] initWithObjects:
       NSArgumentDomain,
       [[NSProcessInfo processInfo] processName],
@@ -314,7 +315,11 @@ static NSUserDefaults* stdUserDefaults = nil;
 
 
 -(NSArray *)volatileDomainNames {
-   return [NSArray arrayWithObjects:NSArgumentDomain, NSRegistrationDomain, nil];
+   @synchronized(self) {
+      if([_volatileDomains count]==0)
+       return nil;
+      return [_volatileDomains allKeys];
+   }
 }
 
 -(NSArray *)persistentDomainNames {
@@ -349,6 +354,7 @@ static NSUserDefaults* stdUserDefaults = nil;
   forName:(NSString *)name {
    @synchronized(self) {
       [_domains setObject:[[domain mutableCopy] autorelease] forKey:name];
+      [_volatileDomains setObject:[[domain mutableCopy] autorelease] forKey:name];
       [_dictionaryRep release];
       _dictionaryRep=nil;
    }
@@ -379,6 +385,7 @@ static NSUserDefaults* stdUserDefaults = nil;
       if([name isEqual:NSArgumentDomain] || [name isEqual:NSRegistrationDomain])
           return;
       [_domains removeObjectForKey:name];
+      [_volatileDomains removeObjectForKey:name];
       [_dictionaryRep release];
       _dictionaryRep=nil;
    }
@@ -443,9 +450,13 @@ static NSUserDefaults* stdUserDefaults = nil;
 }
 
 -(NSString *)stringForKey:(NSString *)defaultName {
-   NSString *string=[self objectForKey:defaultName];
+   id value=[self objectForKey:defaultName];
 
-   return [string isKindOfClass:objc_lookUpClass("NSString")]?string:(NSString *)nil;
+   if([value isKindOfClass:objc_lookUpClass("NSString")])
+    return value;
+   if([value isKindOfClass:objc_lookUpClass("NSNumber")])
+    return [value description];
+   return nil;
 }
 
 -(NSArray *)arrayForKey:(NSString *)defaultName {

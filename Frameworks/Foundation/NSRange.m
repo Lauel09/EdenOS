@@ -61,7 +61,7 @@ NSRange NSIntersectionRange(NSRange range,NSRange otherRange){
    min=(max1<max2)?max1:max2;
    loc=(range.location>otherRange.location)?range.location:otherRange.location;
 
-   if(min<loc)
+   if(min<=loc)
     result.location=result.length=0;
    else{
     result.location=loc;

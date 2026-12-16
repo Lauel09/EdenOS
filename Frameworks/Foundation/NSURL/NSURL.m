@@ -459,30 +459,6 @@ static BOOL scan_scheme(urlScanner *scanner,NSURL *url){
    return NO;
 }
 
-static void scan_params(urlScanner *scanner,NSURL *url){
-   if(!more_characters(scanner))
-    return;
-    
-   if(peekCharacter(scanner)!=';')
-    return;
-   
-   nextCharacter(scanner);
-   
-   beginPartScan(scanner);
-
-   while(more_characters(scanner)){
-    consume_pchar(scanner);
-
-    unichar check=peekCharacter(scanner);
-    if((check=='/') || (check==';'))
-     consume_next(scanner);
-    else
-     break;
-   }
-
-   url->_parameter=allocPart(scanner);
-}
-
 static void scan_rel_path(urlScanner *scanner,NSURL *url){
    beginPartScan(scanner);
 
@@ -490,15 +466,18 @@ static void scan_rel_path(urlScanner *scanner,NSURL *url){
     consume_pchar(scanner);
 
     unichar check=peekCharacter(scanner);
-    if(check=='/')
+    /* RFC 3986 sub-delims stay in the path; Apple keeps ";" and "," there
+       (host: ftp ;type=i, data: base64 payload). */
+    if(check=='/' || check==';' || check==',')
      consume_next(scanner);
     else
      break;
    }
 
    url->_path=allocPart(scanner);
-   
-   scan_params(scanner,url);
+
+   /* Apple keeps ";params" in the path (parameterString is always nil
+      since 10.15; host probe: ftp://...;type=i). */
    scan_query(scanner,url);
 }
 
@@ -607,7 +586,20 @@ static BOOL scanURL(urlScanner *scanner,NSURL *url){
     [self dealloc];
     return nil;
    }
-   
+
+   /* RFC 3986: the first segment of a relative-path reference cannot hold
+      ":" (host: "%20http://example.com", "1a:b" are nil; "a/b:c" is fine). */
+   if(_scheme==nil && _host==nil && _path!=nil){
+    NSRange slash=[_path rangeOfString:@"/"];
+    NSString *first=(slash.location==NSNotFound) ? _path :
+        [_path substringToIndex:slash.location];
+
+    if([first rangeOfString:@":"].location!=NSNotFound){
+     [self dealloc];
+     return nil;
+    }
+   }
+
    _baseURL=[parent copy];
    _string=[string copy];
    
@@ -965,25 +957,48 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
    return NO;
 }
 
+/* RFC 3986 remove_dot_segments, keeping empty components ("a//b" stays). */
+static NSString *StandardizePathComponents(NSString *path){
+   NSArray *components=[path componentsSeparatedByString:@"/"];
+   NSMutableArray *stack=[NSMutableArray arrayWithCapacity:[components count]];
+
+   for(NSString *part in components){
+    if([part isEqualToString:@"."])
+     continue;
+    if([part isEqualToString:@".."]){
+     if([stack count]>0)
+      [stack removeLastObject];
+     continue;
+    }
+    [stack addObject:part];
+   }
+   return [stack componentsJoinedByString:@"/"];
+}
+
 -(NSURL *)standardizedURL {
-   /* RFC 3986 path normalization; host probe: 08-nsurl std lines. */
+   /* Host truth (F166 host probe): scheme/host/path are standardized
+      independently; the path keeps interior empty components and drops
+      "."/".." segments; a scheme with a path but no authority gets "//". */
    NSString *string=[self absoluteString];
 
    if(string==nil)
     return self;
 
-   NSString *prefix=@"";
+   NSString *scheme=nil;
    NSString *rest=string;
-   NSRange scheme=[string rangeOfString:@"://"];
+   NSUInteger colon=[string rangeOfString:@":"].location;
+   NSUInteger slash=[string rangeOfString:@"/"].location;
+   NSUInteger qmark=[string rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"?#"]].location;
 
-   if(scheme.location!=NSNotFound){
-    prefix=[string substringToIndex:NSMaxRange(scheme)];
-    rest=[string substringFromIndex:NSMaxRange(scheme)];
+   if(colon!=NSNotFound &&
+      (slash==NSNotFound || colon<slash) &&
+      (qmark==NSNotFound || colon<qmark)){
+    scheme=[string substringToIndex:colon];
+    rest=[string substringFromIndex:colon+1];
    }
 
    NSString *tail=@"";
    NSRange tailRange=[rest rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"?#"]];
-
    if(tailRange.location!=NSNotFound){
     tail=[rest substringFromIndex:tailRange.location];
     rest=[rest substringToIndex:tailRange.location];
@@ -991,22 +1006,44 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
 
    NSString *authority=nil;
    NSString *path=rest;
-   NSRange slash=[rest rangeOfString:@"/"];
 
-   if(slash.location!=NSNotFound){
-    authority=[rest substringToIndex:slash.location];
-    path=[rest substringFromIndex:slash.location];
+   if([rest hasPrefix:@"//"]){
+    NSRange next=[[rest substringFromIndex:2] rangeOfString:@"/"];
+    if(next.location==NSNotFound){
+     authority=[rest substringFromIndex:2];
+     path=@"";
+    }
+    else {
+     authority=[rest substringWithRange:NSMakeRange(2,next.location)];
+     path=[rest substringFromIndex:2+next.location];
+    }
    }
 
-   if([path length]==0)
+   if([path length]==0 && scheme==nil && authority==nil)
     return self;
 
-   NSString *normalized=NormalizePath(path);
+   NSString *normalized=[path length] ? StandardizePathComponents(path) : path;
 
-   if([path hasPrefix:@"/"] && ![normalized hasPrefix:@"/"])
-    normalized=[@"/" stringByAppendingString:normalized];
+   NSMutableString *result=[NSMutableString string];
 
-   NSString *result=[NSString stringWithFormat:@"%@%@%@%@",prefix,authority?authority:@"",normalized,tail];
+   if(scheme!=nil){
+    [result appendString:scheme];
+    [result appendString:@":"];
+    if(authority!=nil){
+     [result appendString:@"//"];
+     [result appendString:authority];
+    }
+    else if([normalized hasPrefix:@"/"]){
+     [result appendString:@"//"];
+    }
+    [result appendString:normalized];
+   }
+   else {
+    if(authority!=nil)
+     [result appendString:authority];
+    [result appendString:normalized];
+   }
+   [result appendString:tail];
 
    return [NSURL URLWithString:result];
 }
@@ -1121,6 +1158,22 @@ static NSString * const Y3NSURLIsDirectoryKey = @"NSURLIsDirectoryKey";
     if (path == nil) return nil;
     if ([path length] <= 1) return @"";
     return [path pathExtension];
+}
+
+- (BOOL)hasDirectoryPath
+{
+    /* The raw path keeps the trailing slash that -path strips. */
+    NSString *rawPath = [self _basePath];
+    if (rawPath != nil && [rawPath length] > 0 && [rawPath hasSuffix:@"/"])
+        return YES;
+    NSString *path = [self path];
+    if (path == nil || [path length] == 0) return NO;
+    if ([self isFileURL]) {
+        BOOL isDirectory = NO;
+        if ([[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDirectory])
+            return isDirectory;
+    }
+    return NO;
 }
 
 @end
