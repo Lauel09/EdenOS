@@ -90,6 +90,8 @@ struct vring_used_elem {
 #define EV_KEY  1
 #define EV_ABS  3
 #define EV_REL  2
+#define REL_X   0
+#define REL_Y   1
 #define ABS_X   0
 #define ABS_Y   1
 #define BTN_LEFT   0x110
@@ -224,9 +226,13 @@ class RavynVirtIOPointingService : public IOHIDEventService
     OSDeclareDefaultStructors(RavynVirtIOPointingService);
     SInt32 _x, _y;
     UInt32 _buttons;
+    bool   _isRelative;
 public:
     virtual bool init(OSDictionary *dict = 0);
-    void postAbs(UInt32 axis, SInt32 value);
+    void setRelative(bool rel);
+    void setAbsAxis(UInt32 axis, SInt32 value);
+    void flushAbs(void);
+    void postRel(SInt32 dx, SInt32 dy);
     void postButton(UInt32 evdev, bool down);
 private:
     void postPointerEvent(void);
@@ -242,11 +248,19 @@ bool RavynVirtIOPointingService::init(OSDictionary *dict)
     _x = 0;
     _y = 0;
     _buttons = 0;
+    _isRelative = false;
     setProperty(kIOHIDDeviceUsagePageKey, (uint64_t)kHIDPage_GenericDesktop, 32);
     setProperty(kIOHIDDeviceUsageKey, (uint64_t)kHIDUsage_GD_Mouse, 32);
     setProperty(kIOHIDProductKey, "ravynOS VirtIO Tablet");
     setProperty(kIOHIDManufacturerKey, "ravynOS");
     return true;
+}
+
+void
+RavynVirtIOPointingService::setRelative(bool rel)
+{
+    _isRelative = rel;
+    setProperty(kIOHIDProductKey, rel ? "ravynOS VirtIO Mouse" : "ravynOS VirtIO Tablet");
 }
 
 void
@@ -265,15 +279,26 @@ RavynVirtIOPointingService::postPointerEvent(void)
 }
 
 void
-RavynVirtIOPointingService::postAbs(UInt32 axis, SInt32 value)
+RavynVirtIOPointingService::setAbsAxis(UInt32 axis, SInt32 value)
 {
     if (axis == ABS_X)
         _x = value;
     else if (axis == ABS_Y)
         _y = value;
-    else
-        return;
+}
+
+void
+RavynVirtIOPointingService::flushAbs(void)
+{
     postPointerEvent();
+}
+
+void
+RavynVirtIOPointingService::postRel(SInt32 dx, SInt32 dy)
+{
+    AbsoluteTime now;
+    clock_get_uptime((uint64_t *)&now);
+    dispatchRelativePointerEvent(now, dx, dy, _buttons);
 }
 
 void
@@ -293,7 +318,10 @@ RavynVirtIOPointingService::postButton(UInt32 evdev, bool down)
         _buttons |= bit;
     else
         _buttons &= ~bit;
-    postPointerEvent();
+    if (_isRelative)
+        postRel(0, 0);
+    else
+        postPointerEvent();
 }
 
 #undef super
@@ -357,12 +385,16 @@ class RavynVirtIOPointing : public IOHIPointing
     OSDeclareDefaultStructors(RavynVirtIOPointing);
     IOGPoint _loc;
     UInt32   _buttons;
+    bool     _isRelative;
 public:
     virtual bool init(OSDictionary *dict = 0);
     virtual UInt32 deviceType();
     virtual UInt32 interfaceID();
     virtual IOFixed resolution();
-    void postAbs(UInt32 axis, SInt32 value);
+    void setRelative(bool rel);
+    void setAbsAxis(UInt32 axis, SInt32 value);
+    void flushAbs(void);
+    void postRel(SInt32 dx, SInt32 dy);
     void postButton(UInt32 evdev, bool down);
 };
 
@@ -376,7 +408,13 @@ bool RavynVirtIOPointing::init(OSDictionary *dict)
     _loc.x = 0;
     _loc.y = 0;
     _buttons = 0;
+    _isRelative = false;
     return true;
+}
+
+void RavynVirtIOPointing::setRelative(bool rel)
+{
+    _isRelative = rel;
 }
 
 UInt32 RavynVirtIOPointing::deviceType()
@@ -395,17 +433,19 @@ IOFixed RavynVirtIOPointing::resolution()
 }
 
 void
-RavynVirtIOPointing::postAbs(UInt32 axis, SInt32 value)
+RavynVirtIOPointing::setAbsAxis(UInt32 axis, SInt32 value)
 {
-    IOGBounds bounds;
-    AbsoluteTime now;
-
     if (axis == ABS_X)
         _loc.x = value;
     else if (axis == ABS_Y)
         _loc.y = value;
-    else
-        return;
+}
+
+void
+RavynVirtIOPointing::flushAbs(void)
+{
+    IOGBounds bounds;
+    AbsoluteTime now;
 
     bounds.minx = 0;
     bounds.maxx = 0x7fff;
@@ -419,11 +459,17 @@ RavynVirtIOPointing::postAbs(UInt32 axis, SInt32 value)
 }
 
 void
+RavynVirtIOPointing::postRel(SInt32 dx, SInt32 dy)
+{
+    AbsoluteTime now;
+    clock_get_uptime((uint64_t *)&now);
+    dispatchRelativePointerEvent(dx, dy, _buttons, *(AbsoluteTime *)&now);
+}
+
+void
 RavynVirtIOPointing::postButton(UInt32 evdev, bool down)
 {
-    IOGBounds bounds;
     UInt32 bit;
-    AbsoluteTime now;
 
     if (evdev == BTN_LEFT)
         bit = 1;
@@ -437,13 +483,10 @@ RavynVirtIOPointing::postButton(UInt32 evdev, bool down)
         _buttons |= bit;
     else
         _buttons &= ~bit;
-    bounds.minx = 0;
-    bounds.maxx = 0x7fff;
-    bounds.miny = 0;
-    bounds.maxy = 0x7fff;
-    clock_get_uptime((uint64_t *)&now);
-    dispatchAbsolutePointerEvent(&_loc, &bounds, _buttons, true, 0, 0, 1, 0,
-        *(AbsoluteTime *)&now);
+    if (_isRelative)
+        postRel(0, 0);
+    else
+        flushAbs();
 }
 
 #undef super
@@ -479,11 +522,18 @@ private:
     RavynVirtIOPointingService *fPointingService;
 #endif
     bool                    fIsTablet;
+    bool                    fIsMouse;
+    bool                    fIsPointer;
+    SInt32                  fPendingRelX;
+    SInt32                  fPendingRelY;
+    bool                    fAbsDirty;
+    bool                    fRelDirty;
     bool                    fStarted;
 
     bool mapCaps(IOPCIDevice *pci);
     IOMemoryMap *mapBar(IOPCIDevice *pci, UInt8 bar);
     bool inputHasAbs(void);
+    bool inputHasRel(void);
     bool setupQueue(void);
     void poll(void);
     static void timerFired(OSObject *owner, IOTimerEventSource *sender);
@@ -519,6 +569,12 @@ bool RavynVirtIOHID::init(OSDictionary *dict)
     fPointingService = 0;
 #endif
     fIsTablet = false;
+    fIsMouse = false;
+    fIsPointer = false;
+    fPendingRelX = 0;
+    fPendingRelY = 0;
+    fAbsDirty = false;
+    fRelDirty = false;
     fStarted = false;
     return true;
 }
@@ -637,6 +693,21 @@ RavynVirtIOHID::inputHasAbs(void)
         return false;
     OSSynchronizeIO();
     /* ABS_X is bit 0 of the first bitmap byte. */
+    return (fDevice[8] & 0x01) != 0;
+}
+
+bool
+RavynVirtIOHID::inputHasRel(void)
+{
+    if (!fDevice)
+        return false;
+    fDevice[0] = 0x11;      /* VIRTIO_INPUT_CFG_EV_BITS */
+    fDevice[1] = EV_REL;
+    OSSynchronizeIO();
+    if (fDevice[2] == 0)
+        return false;
+    OSSynchronizeIO();
+    /* REL_X is bit 0 of the first bitmap byte. */
     return (fDevice[8] & 0x01) != 0;
 }
 
@@ -776,14 +847,14 @@ RavynVirtIOHID::poll(void)
         fLastUsed++;
 
         if (type == EV_KEY) {
-            if (fIsTablet && code >= BTN_LEFT) {
+            if (fIsPointer && code >= BTN_LEFT) {
                 if (fPointing)
                     fPointing->postButton(code, value != 0);
 #if RAVYN_W2_MODERN_HID
                 if (fPointingService)
                     fPointingService->postButton(code, value != 0);
 #endif
-            } else if (fKeyboard && code < 0x100) {
+            } else if (!fIsPointer && fKeyboard && code < 0x100) {
                 fKeyboard->postEvdevKey(code, value != 0);
 #if RAVYN_W2_MODERN_HID
                 if (fKeyboardService)
@@ -792,11 +863,41 @@ RavynVirtIOHID::poll(void)
             }
         } else if (fIsTablet && type == EV_ABS) {
             if (fPointing)
-                fPointing->postAbs(code, value);
+                fPointing->setAbsAxis(code, value);
 #if RAVYN_W2_MODERN_HID
             if (fPointingService)
-                fPointingService->postAbs(code, value);
+                fPointingService->setAbsAxis(code, value);
 #endif
+            fAbsDirty = true;
+        } else if (fIsMouse && type == EV_REL) {
+            if (code == REL_X) {
+                fPendingRelX += value;
+                fRelDirty = true;
+            } else if (code == REL_Y) {
+                fPendingRelY += value;
+                fRelDirty = true;
+            }
+        } else if (type == EV_SYN) {
+            if (fAbsDirty) {
+                if (fPointing)
+                    fPointing->flushAbs();
+#if RAVYN_W2_MODERN_HID
+                if (fPointingService)
+                    fPointingService->flushAbs();
+#endif
+                fAbsDirty = false;
+            }
+            if (fRelDirty) {
+                if (fPointing)
+                    fPointing->postRel(fPendingRelX, fPendingRelY);
+#if RAVYN_W2_MODERN_HID
+                if (fPointingService)
+                    fPointingService->postRel(fPendingRelX, fPendingRelY);
+#endif
+                fPendingRelX = 0;
+                fPendingRelY = 0;
+                fRelDirty = false;
+            }
         }
 
         availRing[fAvailIdx % fQNum] = (UInt16)id;
@@ -851,21 +952,24 @@ RavynVirtIOHID::start(IOService *provider)
         return false;
     }
     fIsTablet = inputHasAbs();
+    fIsMouse = !fIsTablet && inputHasRel();
+    fIsPointer = fIsTablet || fIsMouse;
     if (!setupQueue()) {
         IOLog("RavynVirtIOHID: queue setup failed\n");
         return false;
     }
 
-    if (fIsTablet) {
+    if (fIsPointer) {
         fPointing = new RavynVirtIOPointing;
         if (!fPointing || !fPointing->init()) {
             IOLog("RavynVirtIOHID: pointing alloc failed\n");
             return false;
         }
+        fPointing->setRelative(fIsMouse);
         fPointing->attach(this);
         if (!fPointing->start(this))
             return false;
-        IOLog("RavynVirtIOHID: IOHIPointing published\n");
+        IOLog("RavynVirtIOHID: IOHIPointing published (%s)\n", fIsMouse ? "mouse" : "tablet");
     } else {
         fKeyboard = new RavynVirtIOKeyboard;
         if (!fKeyboard || !fKeyboard->init()) {
@@ -891,8 +995,8 @@ RavynVirtIOHID::start(IOService *provider)
             pair->setObject(kIOHIDDeviceUsagePageKey,
                 OSNumber::withNumber((uint64_t)kHIDPage_GenericDesktop, 32));
             pair->setObject(kIOHIDDeviceUsageKey,
-                OSNumber::withNumber(fIsTablet ? (uint64_t)kHIDUsage_GD_Mouse
-                                               : (uint64_t)kHIDUsage_GD_Keyboard, 32));
+                OSNumber::withNumber(fIsPointer ? (uint64_t)kHIDUsage_GD_Mouse
+                                                : (uint64_t)kHIDUsage_GD_Keyboard, 32));
             pairs->setObject(pair);
             setProperty(kIOHIDDeviceUsagePairsKey, pairs);
             ok = true;
@@ -904,16 +1008,18 @@ RavynVirtIOHID::start(IOService *provider)
             return false;
         }
     }
-    if (fIsTablet) {
+    if (fIsPointer) {
         fPointingService = new RavynVirtIOPointingService;
         if (!fPointingService || !fPointingService->init()) {
             IOLog("RavynVirtIOHID: pointing service alloc failed\n");
             return false;
         }
+        fPointingService->setRelative(fIsMouse);
         fPointingService->attach(this);
         if (!fPointingService->start(this))
             return false;
-        IOLog("RavynVirtIOHID: IOHIDEventService pointing published\n");
+        IOLog("RavynVirtIOHID: IOHIDEventService pointing published (%s)\n",
+            fIsMouse ? "mouse" : "tablet");
     } else {
         fKeyboardService = new RavynVirtIOKeyboardService;
         if (!fKeyboardService || !fKeyboardService->init()) {
@@ -937,7 +1043,8 @@ RavynVirtIOHID::start(IOService *provider)
     }
     fStarted = true;
     fTimer->setTimeoutUS(POLL_INTERVAL_US);
-    IOLog("RavynVirtIOHID: ready, %s\n", fIsTablet ? "tablet" : "keyboard");
+    IOLog("RavynVirtIOHID: ready, %s\n",
+        fIsTablet ? "tablet" : (fIsMouse ? "mouse" : "keyboard"));
     return true;
 }
 

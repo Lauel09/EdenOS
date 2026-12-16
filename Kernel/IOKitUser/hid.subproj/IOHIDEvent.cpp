@@ -150,10 +150,34 @@ extern "C" uint64_t IOHIDEventGetTimeStamp(IOHIDEventRef event)
     return s ? *(uint64_t *)&s->timeStamp : 0;
 }
 
+extern "C" void IOHIDEventSetTimeStamp(IOHIDEventRef event, uint64_t timeStamp)
+{
+    struct IOHIDEvent *s = (struct IOHIDEvent *)event;
+    if (s) s->timeStamp = *(AbsoluteTime *)&timeStamp;
+}
+
 extern "C" uint64_t IOHIDEventGetSenderID(IOHIDEventRef event)
 {
     struct IOHIDEvent *s = (struct IOHIDEvent *)event;
     return s ? s->senderID : 0;
+}
+
+extern "C" void IOHIDEventSetSenderID(IOHIDEventRef event, uint64_t senderID)
+{
+    struct IOHIDEvent *s = (struct IOHIDEvent *)event;
+    if (s) s->senderID = senderID;
+}
+
+extern "C" uint32_t IOHIDEventGetEventFlags(IOHIDEventRef event)
+{
+    struct IOHIDEvent *s = (struct IOHIDEvent *)event;
+    return s ? (uint32_t)s->options : 0;
+}
+
+extern "C" void IOHIDEventSetEventFlags(IOHIDEventRef event, uint32_t flags)
+{
+    struct IOHIDEvent *s = (struct IOHIDEvent *)event;
+    if (s) s->options = (IOOptionBits)flags;
 }
 
 extern "C" CFArrayRef IOHIDEventGetChildren(IOHIDEventRef event)
@@ -264,6 +288,60 @@ IOHIDEventGetDoubleValue(IOHIDEventRef event, IOHIDEventField key)
     return (double)IOHIDEventGetIntegerValue(event, key);
 }
 
+extern "C" void
+IOHIDEventSetIntegerValue(IOHIDEventRef event, IOHIDEventField key, CFIndex value)
+{
+    struct IOHIDEvent *s0 = (struct IOHIDEvent *)event;
+    IOHIDEventType ftype = (key >> 16) & 0xffff;
+    uint32_t off = key & 0xffff;
+    struct IOHIDEvent *s = __eventForType(s0, ftype);
+    if (!s || !s->data) return;
+    IOHIDEventData *d = s->data;
+
+    switch (s->type) {
+    case kIOHIDEventTypeKeyboard: {
+        IOHIDKeyboardEventData *k = (IOHIDKeyboardEventData *)d;
+        switch (off) {
+        case 0: k->usagePage = (uint16_t)value; return;
+        case 1: k->usage = (uint16_t)value; return;
+        case 2: k->down = value ? 1 : 0; return;
+        case 3: k->options.repeat = value ? 1 : 0; return;
+        case 4: k->pressCount = (uint32_t)value; return;
+        }
+        break;
+    }
+    case kIOHIDEventTypePointer: {
+        IOHIDPointerEventData *p = (IOHIDPointerEventData *)d;
+        switch (off) {
+        case 0: p->position.x = (IOFixed)((int32_t)value << 16); return;
+        case 1: p->position.y = (IOFixed)((int32_t)value << 16); return;
+        case 2: p->position.z = (IOFixed)((int32_t)value << 16); return;
+        case 3: p->button.mask = (uint32_t)value; return;
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+extern "C" void
+IOHIDEventSetDoubleValue(IOHIDEventRef event, IOHIDEventField key, double value)
+{
+    struct IOHIDEvent *s0 = (struct IOHIDEvent *)event;
+    IOHIDEventType ftype = (key >> 16) & 0xffff;
+    uint32_t off = key & 0xffff;
+    struct IOHIDEvent *s = __eventForType(s0, ftype);
+    if (!s || !s->data) return;
+    if (s->type == kIOHIDEventTypePointer) {
+        IOHIDPointerEventData *p = (IOHIDPointerEventData *)s->data;
+        if (off == 0) { p->position.x = (IOFixed)(value * 65536.0); return; }
+        if (off == 1) { p->position.y = (IOFixed)(value * 65536.0); return; }
+        if (off == 2) { p->position.z = (IOFixed)(value * 65536.0); return; }
+    }
+    IOHIDEventSetIntegerValue(event, key, (CFIndex)value);
+}
+
 extern "C" Boolean
 IOHIDEventConformsTo(IOHIDEventRef event, IOHIDEventType type)
 {
@@ -316,6 +394,42 @@ IOHIDEventCreateVendorDefinedEvent(CFAllocatorRef allocator, AbsoluteTime timeSt
     v->length = (uint32_t)length;
     if (data && length > 0) memcpy(v->data, data, length);
     return event;
+}
+
+extern "C" IOHIDEventRef
+IOHIDEventCreateKeyboardEvent(CFAllocatorRef allocator, uint64_t timeStamp,
+    uint32_t usagePage, uint32_t usage, Boolean down, IOHIDEventOptionBits options)
+{
+    IOHIDEventRef event = __W2EventCreate(allocator, sizeof(IOHIDKeyboardEventData),
+        kIOHIDEventTypeKeyboard, timeStamp, options);
+    if (!event) return NULL;
+    IOHIDKeyboardEventData *k = (IOHIDKeyboardEventData *)((struct IOHIDEvent *)event)->data;
+    k->usagePage = (uint16_t)usagePage;
+    k->usage = (uint16_t)usage;
+    k->down = down ? 1 : 0;
+    return event;
+}
+
+extern "C" IOHIDEventRef
+IOHIDEventCreateRelativePointerEvent(CFAllocatorRef allocator, uint64_t timeStamp,
+    double x, double y, double z, uint32_t buttonState, IOHIDEventOptionBits options)
+{
+    IOHIDEventRef event = __W2EventCreate(allocator, sizeof(IOHIDPointerEventData),
+        kIOHIDEventTypePointer, timeStamp, options);
+    if (!event) return NULL;
+    IOHIDPointerEventData *p = (IOHIDPointerEventData *)((struct IOHIDEvent *)event)->data;
+    p->position.x = (IOFixed)(x * 65536.0);
+    p->position.y = (IOFixed)(y * 65536.0);
+    p->position.z = (IOFixed)(z * 65536.0);
+    p->button.mask = buttonState;
+    return event;
+}
+
+extern "C" IOHIDEventRef
+IOHIDEventCreateMouseEvent(CFAllocatorRef allocator, uint64_t timeStamp,
+    IOHIDFloat x, IOHIDFloat y, IOHIDFloat z, uint32_t buttonMask, IOOptionBits options)
+{
+    return IOHIDEventCreateRelativePointerEvent(allocator, timeStamp, x, y, z, buttonMask, options);
 }
 
 extern "C" CFStringRef

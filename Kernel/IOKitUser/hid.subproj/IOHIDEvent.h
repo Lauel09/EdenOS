@@ -53,8 +53,17 @@ struct IOHIDEvent { // FIXME: is this the right order??
 };
 
 IOHIDEventType IOHIDEventGetType(IOHIDEventRef event);
+uint64_t IOHIDEventGetTimeStamp(IOHIDEventRef event);
+void IOHIDEventSetTimeStamp(IOHIDEventRef event, uint64_t timeStamp);
+uint64_t IOHIDEventGetSenderID(IOHIDEventRef event);
+void IOHIDEventSetSenderID(IOHIDEventRef event, uint64_t senderID);
+IOOptionBits IOHIDEventGetEventFlags(IOHIDEventRef event);
+void IOHIDEventSetEventFlags(IOHIDEventRef event, IOOptionBits flags);
 Boolean IOHIDEventConformsTo(IOHIDEventRef event, IOHIDEventType type);
 CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef event, IOHIDEventField key);
+void IOHIDEventSetIntegerValue(IOHIDEventRef event, IOHIDEventField key, CFIndex value);
+double IOHIDEventGetDoubleValue(IOHIDEventRef event, IOHIDEventField key);
+void IOHIDEventSetDoubleValue(IOHIDEventRef event, IOHIDEventField key, double value);
 CFArrayRef IOHIDEventGetChildren(IOHIDEventRef event);
 
 void IOHIDEventGetVendorDefinedData(IOHIDEventRef event,
@@ -65,6 +74,29 @@ void IOHIDEventAppendEvent(IOHIDEventRef event,
         IOHIDEventRef childEvent,
 	uint32_t flags __unused);
 
+IOHIDEventRef IOHIDEventCreateKeyboardEvent(CFAllocatorRef allocator,
+    uint64_t timeStamp,
+    uint32_t usagePage,
+    uint32_t usage,
+    Boolean down,
+    IOOptionBits options);
+
+IOHIDEventRef IOHIDEventCreateRelativePointerEvent(CFAllocatorRef allocator,
+    uint64_t timeStamp,
+    IOHIDFloat x,
+    IOHIDFloat y,
+    IOHIDFloat z,
+    uint32_t buttonState,
+    IOOptionBits options);
+
+IOHIDEventRef IOHIDEventCreateMouseEvent(CFAllocatorRef allocator,
+    uint64_t timeStamp,
+    IOHIDFloat x,
+    IOHIDFloat y,
+    IOHIDFloat z,
+    uint32_t buttonMask,
+    IOOptionBits options);
+
 IOHIDEventRef IOHIDEventCreateVendorDefinedEvent(CFAllocatorRef allocator,
     AbsoluteTime timeStamp,
     uint16_t usagePage,
@@ -73,6 +105,8 @@ IOHIDEventRef IOHIDEventCreateVendorDefinedEvent(CFAllocatorRef allocator,
     const uint8_t *data,
     CFIndex length,
     IOHIDEventOptionBits options);
+
+CFStringRef IOHIDEventCopyDescription(IOHIDEventRef event);
 
 
 __END_DECLS

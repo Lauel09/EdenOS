@@ -109,7 +109,7 @@ static kern_return_t __sendPorts(mach_port_t remote, uint32_t kind, uint32_t cli
     msg.base.ports[0].disposition = MACH_MSG_TYPE_COPY_SEND;
     msg.base.ports[0].type = MACH_MSG_PORT_DESCRIPTOR;
     msg.clientType = clientType;
-    return mach_msg(&msg.base.header, MACH_SEND_MSG, sizeof(msg), 0, MACH_PORT_NULL, MACH_SEND_TIMEOUT, MACH_PORT_NULL);
+    return mach_msg(&msg.base.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(msg), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
 }
 
 static kern_return_t __sendPlain(mach_port_t remote, uint32_t kind, const void *payload, uint32_t payloadLen)
@@ -126,7 +126,7 @@ static kern_return_t __sendPlain(mach_port_t remote, uint32_t kind, const void *
     uint32_t *words = (uint32_t *)(buf + sizeof(mach_msg_header_t));
     if (payloadLen >= 4) memcpy(words, payload, 4);
     if (payloadLen > 4) memcpy(words + 2, (const uint8_t *)payload + 4, payloadLen - 4);
-    return mach_msg(h, MACH_SEND_MSG, size, 0, MACH_PORT_NULL, MACH_SEND_TIMEOUT, MACH_PORT_NULL);
+    return mach_msg(h, MACH_SEND_MSG | MACH_SEND_TIMEOUT, size, 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
 }
 
 static void __clientRelease(CFTypeRef object)
@@ -601,8 +601,10 @@ Boolean IOHIDEventSystemClientDispatchEvent(IOHIDEventSystemClientRef client, IO
     memset(buf, 0, sizeof(buf));
     uint64_t ts = IOHIDEventGetTimeStamp(event);
     uint64_t sender = IOHIDEventGetSenderID(event);
+    uint32_t opts = (uint32_t)s->options;
     memcpy(buf + 0, &ts, 8);
     memcpy(buf + 8, &sender, 8);
+    memcpy(buf + 16, &opts, 4);
     uint32_t count = 1;
     CFIndex i, n = s->children ? CFArrayGetCount(s->children) : 0;
     count += (uint32_t)n;
@@ -632,5 +634,5 @@ Boolean IOHIDEventSystemClientDispatchEvent(IOHIDEventSystemClientRef client, IO
     h->msgh_id = kW2MsgDispatch;
     memcpy(msg + sizeof(mach_msg_header_t), words, 8);
     memcpy(msg + sizeof(mach_msg_header_t) + 8, buf, off);
-    return mach_msg(h, MACH_SEND_MSG, h->msgh_size, 0, MACH_PORT_NULL, MACH_SEND_TIMEOUT, MACH_PORT_NULL) == KERN_SUCCESS;
+    return mach_msg(h, MACH_SEND_MSG | MACH_SEND_TIMEOUT, h->msgh_size, 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL) == KERN_SUCCESS;
 }

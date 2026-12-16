@@ -55,9 +55,14 @@ static int gEventLogCount = 0;
 
 static uint32_t __propNumber(io_service_t svc, const char *key, const char *fallback)
 {
-    CFTypeRef v = IORegistryEntryCreateCFProperty(svc, CFStringCreateWithCString(kCFAllocatorDefault, key, kCFStringEncodingUTF8), kCFAllocatorDefault, 0);
-    if (!v && fallback)
-        v = IORegistryEntryCreateCFProperty(svc, CFStringCreateWithCString(kCFAllocatorDefault, fallback, kCFStringEncodingUTF8), kCFAllocatorDefault, 0);
+    CFStringRef k1 = CFStringCreateWithCString(kCFAllocatorDefault, key, kCFStringEncodingUTF8);
+    CFTypeRef v = k1 ? IORegistryEntryCreateCFProperty(svc, k1, kCFAllocatorDefault, 0) : NULL;
+    if (k1) CFRelease(k1);
+    if (!v && fallback) {
+        CFStringRef k2 = CFStringCreateWithCString(kCFAllocatorDefault, fallback, kCFStringEncodingUTF8);
+        v = k2 ? IORegistryEntryCreateCFProperty(svc, k2, kCFAllocatorDefault, 0) : NULL;
+        if (k2) CFRelease(k2);
+    }
     uint32_t result = 0;
     if (v) {
         if (CFGetTypeID(v) == CFNumberGetTypeID())
@@ -70,7 +75,9 @@ static uint32_t __propNumber(io_service_t svc, const char *key, const char *fall
 static void __propString(io_service_t svc, const char *key, char *buf, size_t bufSize)
 {
     buf[0] = 0;
-    CFTypeRef v = IORegistryEntryCreateCFProperty(svc, CFStringCreateWithCString(kCFAllocatorDefault, key, kCFStringEncodingUTF8), kCFAllocatorDefault, 0);
+    CFStringRef k = CFStringCreateWithCString(kCFAllocatorDefault, key, kCFStringEncodingUTF8);
+    CFTypeRef v = k ? IORegistryEntryCreateCFProperty(svc, k, kCFAllocatorDefault, 0) : NULL;
+    if (k) CFRelease(k);
     if (v) {
         if (CFGetTypeID(v) == CFStringGetTypeID())
             CFStringGetCString(v, buf, bufSize, kCFStringEncodingUTF8);
@@ -104,8 +111,14 @@ static void __forwardEvent(const uint8_t *bytes, uint32_t len)
     }
     gEventLogCount++;
     for (i = 0; i < gClientCount; i++) {
-        if (gClients[i].eventPort != MACH_PORT_NULL)
-            __sendEventToClient(gClients[i].eventPort, bytes, len);
+        if (gClients[i].eventPort != MACH_PORT_NULL) {
+            kern_return_t kr = __sendEventToClient(gClients[i].eventPort, bytes, len);
+            if (kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_INVALID_RIGHT) {
+                mach_port_deallocate(mach_task_self(), gClients[i].eventPort);
+                gClients[i].eventPort = MACH_PORT_NULL;
+                gClients[i].clientType = 0;
+            }
+        }
     }
 }
 
@@ -261,25 +274,33 @@ static void __handleServerMessage(void *msgBytes, mach_msg_size_t msgSize)
     (void)msgSize;
     if (h->msgh_id == kW2MsgRegister) {
         W2MsgPorts *m = (W2MsgPorts *)msgBytes;
-        if (m->body.msgh_descriptor_count >= 1 && gClientCount < 64) {
+        if (m->body.msgh_descriptor_count >= 1) {
             mach_port_t clientPort = m->ports[0].name;
             uint32_t clientType = 3;
+            int slot = -1, ci;
             if (h->msgh_size >= sizeof(W2MsgPorts) + sizeof(uint32_t))
                 memcpy(&clientType, (uint8_t *)msgBytes + sizeof(W2MsgPorts), sizeof(uint32_t));
-            gClients[gClientCount].eventPort = clientPort;
-            gClients[gClientCount].clientType = clientType;
-            gClientCount++;
-            char reply[sizeof(mach_msg_header_t) + 8];
-            mach_msg_header_t *rh = (mach_msg_header_t *)reply;
-            memset(reply, 0, sizeof(reply));
-            rh->msgh_bits = MACH_MSGH_BITS_REMOTE(MACH_MSG_TYPE_COPY_SEND);
-            rh->msgh_remote_port = clientPort;
-            rh->msgh_local_port = MACH_PORT_NULL;
-            rh->msgh_size = sizeof(reply);
-            rh->msgh_id = kW2MsgRegisterReply;
-            mach_msg(rh, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(reply), 0, MACH_PORT_NULL, 250, MACH_PORT_NULL);
-            printf("W2HIDD-REGISTER type=%u clients=%d\n", clientType, gClientCount);
-            fflush(stdout);
+            for (ci = 0; ci < gClientCount; ci++) {
+                if (gClients[ci].eventPort == MACH_PORT_NULL) { slot = ci; break; }
+            }
+            if (slot < 0 && gClientCount < 64) slot = gClientCount++;
+            if (slot >= 0) {
+                gClients[slot].eventPort = clientPort;
+                gClients[slot].clientType = clientType;
+                char reply[sizeof(mach_msg_header_t) + 8];
+                mach_msg_header_t *rh = (mach_msg_header_t *)reply;
+                memset(reply, 0, sizeof(reply));
+                rh->msgh_bits = MACH_MSGH_BITS_REMOTE(MACH_MSG_TYPE_COPY_SEND);
+                rh->msgh_remote_port = clientPort;
+                rh->msgh_local_port = MACH_PORT_NULL;
+                rh->msgh_size = sizeof(reply);
+                rh->msgh_id = kW2MsgRegisterReply;
+                mach_msg(rh, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(reply), 0, MACH_PORT_NULL, 250, MACH_PORT_NULL);
+                printf("W2HIDD-REGISTER type=%u slot=%d clients=%d\n", clientType, slot, gClientCount);
+                fflush(stdout);
+            } else {
+                mach_port_deallocate(mach_task_self(), clientPort);
+            }
         }
     } else if (h->msgh_id == kW2MsgCopyServices) {
         W2MsgPorts *m = (W2MsgPorts *)msgBytes;
@@ -355,7 +376,13 @@ int main(int argc, char *argv[])
     }
     /* launchd owns the name when the daemon plist is loaded: check in.
      * Started by hand (gate boot), register the name ourselves. */
-    if (bootstrap_check_in(bootstrap, W2_HID_SERVICE_NAME, &gServerPort) != BOOTSTRAP_SUCCESS) {
+    kern_return_t bkr = bootstrap_check_in(bootstrap, W2_HID_SERVICE_NAME, &gServerPort);
+    if (bkr == BOOTSTRAP_SUCCESS) {
+        printf("W2HIDD-CHECKIN ok service=%s\n", W2_HID_SERVICE_NAME);
+        fflush(stdout);
+    } else {
+        printf("W2HIDD-CHECKIN fallback-register kr=0x%x service=%s\n", bkr, W2_HID_SERVICE_NAME);
+        fflush(stdout);
         if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &gServerPort) != KERN_SUCCESS) {
             fprintf(stderr, "W2HIDD-FAIL allocate server port\n");
             return 1;
