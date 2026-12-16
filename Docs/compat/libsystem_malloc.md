@@ -1,6 +1,40 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # libsystem_malloc breadth (rolling)
 
+## C248 breadth 25 (successor of C245)
+- Probe tools/tests/C248-probe.c, goldens C248-probe{,.scribble,.guard}.host.txt:
+  C245 corpus + 8 groups (zone_api5, size_class4, realloc_calloc3,
+  stats_fields4, nano_tiny4, mwo_matrix4, guard_env, zone_introspect5);
+  3297 pinned keys per env, 344 new, none lost; two identical host runs
+  each (e77e90a3 / 2561438c, guard 28 keys 9a3831a3 with
+  MallocGuardEdges=1). Host --check-e PASS 3297/3297 base and
+  MallocScribble=1, 28/28 guard, against b92fc1c0; no library change.
+- New pinned facts: exact tiny classes for 16..128B (size==good_size,
+  16-aligned, equal request -> equal bucket, 256/257 boundary, good_size
+  idempotent); realloc shrink keeps the prefix and size>=request, same-size
+  keeps data, grow to 100000 keeps the prefix, realloc(NULL,0/77) non-NULL,
+  calloc(0,x)/(x,0)/1 byte all non-NULL with positive size and zeroed
+  products, a 200B calloc leaves a 0xaa neighbor intact; created-zone
+  statistics: one 4096B block adds one block and >=4096 bytes, realloc to
+  64K keeps the block count, all freed returns blocks/size/max to 0 while
+  size_allocated stays positive, default-zone tiny adds one block, a 2MB
+  large adds its bytes and both frees only lower the counters; nano/tiny
+  relations: engaged in 0..2, sizes 1..256 are 16-aligned and <=256,
+  257B is >256 and 16-aligned; malloc_with_options option-bit matrix and
+  zone variants; guard/scribble env leaves the contract intact;
+  introspect vtable slots callable directly, like the host.
+- Observed, not pinned: created-zone blocks_in_use never returns to 0 after
+  memalign or in-place shrink. tiny_memalign and tiny_try_shrink_in_place
+  create split block headers (mag_num_objects++) and free them with
+  partial_free=TRUE, which skips the decrement (magazine_tiny.c), so phantom
+  counts accumulate (2 per memalign, 1 per shrink); the host returns 0 and
+  size_in_use is 0 on both. The rest of the 237 host/Eden key differences
+  are already-recorded observations: size-class geometry
+  (good_size/tiny/nano classes), nano engagement, region footprint
+  (size_allocated), guard-page signals, purgeable-zone vtable version 12 vs
+  16, MSL reader family, scalable default-zone fields, stale freed linkage.
+
+
 ## C245 breadth 24 (successor of C242)
 - Probe tools/tests/C245-probe.c, goldens C245-probe{,.scribble}.host.txt:
   C242 corpus + 8 groups (goodsize_props3, size_eq_good3, calloc_reuse2,
