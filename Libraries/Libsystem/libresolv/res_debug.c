@@ -655,8 +655,13 @@ p_option(u_long option) {
 #ifdef RES_USE_EDNS0	/* KAME extension */
 	case RES_USE_EDNS0:	return "edns0";
 #endif
+#ifdef RES_NSID
+	case RES_NSID:		return "nsid";
+#endif
+#ifndef __RAVYNOS__
 #ifdef RES_USE_A6
 	case RES_USE_A6:	return "a6";
+#endif
 #endif
 #ifdef RES_USE_DNAME
 	case RES_USE_DNAME:	return "dname";
