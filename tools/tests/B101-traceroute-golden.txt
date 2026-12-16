@@ -1,0 +1,416 @@
+## DET
+## traceroute 
+Version 1.4a12+Darwin
+Usage: traceroute [-adDeFInrSvx] [-A as_server] [-f first_ttl] [-g gateway] [-i iface]
+	[-M first_ttl] [-m max_ttl] [-p port] [-P proto] [-q nqueries] [-s src_addr]
+	[-t tos] [-w waittime] [-z pausemsecs] host [packetlen]
+## rc=1
+## traceroute -h
+Version 1.4a12+Darwin
+Usage: traceroute [-adDeFInrSvx] [-A as_server] [-f first_ttl] [-g gateway] [-i iface]
+	[-M first_ttl] [-m max_ttl] [-p port] [-P proto] [-q nqueries] [-s src_addr]
+	[-t tos] [-w waittime] [-z pausemsecs] host [packetlen]
+## rc=1
+## traceroute -Z 127.0.0.1
+Version 1.4a12+Darwin
+Usage: traceroute [-adDeFInrSvx] [-A as_server] [-f first_ttl] [-g gateway] [-i iface]
+	[-M first_ttl] [-m max_ttl] [-p port] [-P proto] [-q nqueries] [-s src_addr]
+	[-t tos] [-w waittime] [-z pausemsecs] host [packetlen]
+## rc=1
+## traceroute -m
+Version 1.4a12+Darwin
+Usage: traceroute [-adDeFInrSvx] [-A as_server] [-f first_ttl] [-g gateway] [-i iface]
+	[-M first_ttl] [-m max_ttl] [-p port] [-P proto] [-q nqueries] [-s src_addr]
+	[-t tos] [-w waittime] [-z pausemsecs] host [packetlen]
+## rc=1
+## traceroute -q
+Version 1.4a12+Darwin
+Usage: traceroute [-adDeFInrSvx] [-A as_server] [-f first_ttl] [-g gateway] [-i iface]
+	[-M first_ttl] [-m max_ttl] [-p port] [-P proto] [-q nqueries] [-s src_addr]
+	[-t tos] [-w waittime] [-z pausemsecs] host [packetlen]
+## rc=1
+## traceroute -s
+Version 1.4a12+Darwin
+Usage: traceroute [-adDeFInrSvx] [-A as_server] [-f first_ttl] [-g gateway] [-i iface]
+	[-M first_ttl] [-m max_ttl] [-p port] [-P proto] [-q nqueries] [-s src_addr]
+	[-t tos] [-w waittime] [-z pausemsecs] host [packetlen]
+## rc=1
+## traceroute -i
+Version 1.4a12+Darwin
+Usage: traceroute [-adDeFInrSvx] [-A as_server] [-f first_ttl] [-g gateway] [-i iface]
+	[-M first_ttl] [-m max_ttl] [-p port] [-P proto] [-q nqueries] [-s src_addr]
+	[-t tos] [-w waittime] [-z pausemsecs] host [packetlen]
+## rc=1
+## traceroute -A
+Version 1.4a12+Darwin
+Usage: traceroute [-adDeFInrSvx] [-A as_server] [-f first_ttl] [-g gateway] [-i iface]
+	[-M first_ttl] [-m max_ttl] [-p port] [-P proto] [-q nqueries] [-s src_addr]
+	[-t tos] [-w waittime] [-z pausemsecs] host [packetlen]
+## rc=1
+## traceroute 127.0.0.1 60 extra
+Version 1.4a12+Darwin
+Usage: traceroute [-adDeFInrSvx] [-A as_server] [-f first_ttl] [-g gateway] [-i iface]
+	[-M first_ttl] [-m max_ttl] [-p port] [-P proto] [-q nqueries] [-s src_addr]
+	[-t tos] [-w waittime] [-z pausemsecs] host [packetlen]
+## rc=1
+## traceroute bogus.invalid
+traceroute: unknown host bogus.invalid
+## rc=1
+## traceroute ::1
+traceroute: unknown host ::1
+## rc=1
+## traceroute -m 0 127.0.0.1
+traceroute: max ttl must be > 0
+## rc=1
+## traceroute -m 256 127.0.0.1
+traceroute: max ttl must be <= 255
+## rc=1
+## traceroute -m -1 127.0.0.1
+traceroute: max ttl must be > 0
+## rc=1
+## traceroute -m abc 127.0.0.1
+traceroute: "abc" bad value for max ttl 
+## rc=1
+## traceroute -m 1abc 127.0.0.1
+traceroute: "1abc" bad value for max ttl 
+## rc=1
+## traceroute -m 999999999999999999999 127.0.0.1
+traceroute: max ttl must be > 0
+## rc=1
+## traceroute -m 4294967296 127.0.0.1
+traceroute: max ttl must be > 0
+## rc=1
+## traceroute -f 0 127.0.0.1
+traceroute: first ttl must be > 0
+## rc=1
+## traceroute -f -1 127.0.0.1
+traceroute: first ttl must be > 0
+## rc=1
+## traceroute -f abc 127.0.0.1
+traceroute: "abc" bad value for first ttl 
+## rc=1
+## traceroute -f 300 127.0.0.1
+traceroute: first ttl must be <= 255
+## rc=1
+## traceroute -f 2 -m 1 127.0.0.1
+traceroute: first ttl (2) may not be greater than max ttl (1)
+## rc=1
+## traceroute -f 255 127.0.0.1
+traceroute: first ttl (255) may not be greater than max ttl (64)
+## rc=1
+## traceroute -M 0 127.0.0.1
+traceroute: first ttl must be > 0
+## rc=1
+## traceroute -M abc 127.0.0.1
+traceroute: "abc" bad value for first ttl 
+## rc=1
+## traceroute -q 0 127.0.0.1
+traceroute: nprobes must be > 0
+## rc=1
+## traceroute -q -1 127.0.0.1
+traceroute: nprobes must be > 0
+## rc=1
+## traceroute -q abc 127.0.0.1
+traceroute: "abc" bad value for nprobes 
+## rc=1
+## traceroute -q 99999999999999999999 127.0.0.1
+traceroute: nprobes must be > 0
+## rc=1
+## traceroute -w 0 127.0.0.1
+traceroute: wait time must be > 0
+## rc=1
+## traceroute -w -1 127.0.0.1
+traceroute: wait time must be > 0
+## rc=1
+## traceroute -w abc 127.0.0.1
+traceroute: "abc" bad value for wait time 
+## rc=1
+## traceroute -w 99999999999999999999 127.0.0.1
+traceroute: wait time must be > 0
+## rc=1
+## traceroute -t 256 127.0.0.1
+traceroute: tos must be <= 255
+## rc=1
+## traceroute -t -1 127.0.0.1
+traceroute: tos must be >= 0
+## rc=1
+## traceroute -t abc 127.0.0.1
+traceroute: "abc" bad value for tos 
+## rc=1
+## traceroute -p 0 127.0.0.1
+traceroute: port must be > 0
+## rc=1
+## traceroute -p 70000 127.0.0.1
+traceroute: port must be <= 65535
+## rc=1
+## traceroute -p -1 127.0.0.1
+traceroute: port must be > 0
+## rc=1
+## traceroute -p abc 127.0.0.1
+traceroute: "abc" bad value for port 
+## rc=1
+## traceroute -p 99999999999999999999 127.0.0.1
+traceroute: port must be > 0
+## rc=1
+## traceroute -z -1 127.0.0.1
+traceroute: pause msecs must be >= 0
+## rc=1
+## traceroute -z abc 127.0.0.1
+traceroute: "abc" bad value for pause msecs 
+## rc=1
+## traceroute -z 3600001 127.0.0.1
+traceroute: pause msecs must be <= 3600000
+## rc=1
+## traceroute -s bogus 127.0.0.1
+traceroute: unknown host bogus
+## rc=1
+## traceroute -s 999.1.1.1 127.0.0.1
+traceroute: unknown host 999.1.1.1
+## rc=1
+## traceroute -s 192.0.2.99 -m 1 127.0.0.1
+traceroute: no device for: 192.0.2.99
+## rc=1
+## traceroute -i bogus0 -m 1 127.0.0.1
+traceroute: Can't find interface bogus0
+## rc=1
+## traceroute -i  -m 1 127.0.0.1
+traceroute: Can't find interface 
+## rc=1
+## traceroute -g bogus 127.0.0.1
+traceroute: unknown host bogus
+## rc=1
+## traceroute -g 999.1.1.1 127.0.0.1
+traceroute: unknown host 999.1.1.1
+## rc=1
+## traceroute -g 127.0.0.1 -g 127.0.0.1 -g 127.0.0.1 -g 127.0.0.1 -g 127.0.0.1 -g 127.0.0.1 -g 127.0.0.1 -g 127.0.0.1 -g 127.0.0.1 127.0.0.1
+traceroute: No more than 8 gateways
+## rc=1
+## traceroute -P bogus 127.0.0.1
+traceroute: "bogus" bad value for proto number 
+## rc=1
+## traceroute -P 999 127.0.0.1
+traceroute: proto number must be <= 255
+## rc=1
+## traceroute -P 256 127.0.0.1
+traceroute: proto number must be <= 255
+## rc=1
+## traceroute -P 0 127.0.0.1
+traceroute: proto number must be > 0
+## rc=1
+## traceroute -P -1 127.0.0.1
+traceroute: proto number must be > 0
+## rc=1
+## traceroute -P tcp -n -m 1 -q 1 127.0.0.1
+traceroute: pcap_activate() failed: 
+## rc=71
+## traceroute -P 6 -n -m 1 -q 1 127.0.0.1
+traceroute: pcap_activate() failed: 
+## rc=71
+## traceroute -P tcp bogus.invalid
+traceroute: unknown host bogus.invalid
+## rc=1
+## traceroute -n 127.0.0.1 0
+traceroute: packet length must be > 27
+## rc=1
+## traceroute -n 127.0.0.1 -5
+traceroute: packet length must be > 27
+## rc=1
+## traceroute -n 127.0.0.1 abc
+traceroute: "abc" bad value for packet length 
+## rc=1
+## traceroute -n 127.0.0.1 12abc
+traceroute: "12abc" bad value for packet length 
+## rc=1
+## traceroute -n 127.0.0.1 27
+traceroute: packet length must be > 27
+## rc=1
+## traceroute -n 127.0.0.1 70000
+traceroute: packet length must be <= 32768
+## rc=1
+## traceroute -n 127.0.0.1 32769
+traceroute: packet length must be <= 32768
+## rc=1
+## traceroute -n 127.0.0.1 99999999999999999999
+traceroute: packet length must be > 27
+## rc=1
+## traceroute -I -n 127.0.0.1 47
+traceroute: packet length must be > 47
+## rc=1
+## traceroute -P gre -n -m 1 -q 1 -w 1 127.0.0.1 8
+traceroute: packet length must be > 27
+## rc=1
+## traceroute -a -m 0 127.0.0.1
+traceroute: max ttl must be > 0
+## rc=1
+## LIVE
+## traceroute -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -n -m 2 -q 3 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 2 hops max, 40 byte packets
+ 1  127.0.0.1  T ms  T ms  T ms
+## rc=0
+## traceroute -I -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 48 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -n -m 1 -q 1 127.0.0.1 60
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 60 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -f 2 -m 3 -q 1 -n 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 3 hops max, 40 byte packets
+ 2  127.0.0.1  T ms
+## rc=0
+## traceroute -M 2 -m 2 -n -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 2 hops max, 40 byte packets
+ 2  127.0.0.1  T ms
+## rc=0
+## traceroute -n -m 1 -q 1 localhost
+traceroute to localhost (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -m 1 -q 1 localhost
+traceroute to localhost (127.0.0.1), 1 hops max, 40 byte packets
+ 1  localhost (127.0.0.1)  T ms
+## rc=0
+## traceroute -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  localhost (127.0.0.1)  T ms
+## rc=0
+## traceroute -- 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 64 hops max, 40 byte packets
+ 1  localhost (127.0.0.1)  T ms  T ms  T ms
+## rc=0
+## traceroute -x -n -m 1 -q 1 127.0.0.1
+traceroute: Warning: ip checksums disabled
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -v -n -m 1 -q 1 127.0.0.1
+Using interface: lo0
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1 36 bytes to 127.0.0.1  T ms
+## rc=0
+## traceroute -v -I -n -m 1 -q 1 127.0.0.1
+Using interface: lo0
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 48 byte packets
+ 1  127.0.0.1 28 bytes to 127.0.0.1  T ms
+## rc=0
+## traceroute -E -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms (ecn=passed)
+## rc=0
+## traceroute -S -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms (0% loss)
+## rc=0
+## traceroute -S -P gre -n -m 1 -q 1 -w 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  * (100% loss)
+## rc=0
+## traceroute -D -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+vhtslen id  off tlprsum srcip   dstip   spt dpt len sum
+HEX
+HEX
+
+## rc=0
+## traceroute -D -I -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 48 byte packets
+ 1  127.0.0.1  T ms
+vhtslen id  off tlprsum srcip   dstip   typ cod sum 
+HEX
+
+
+## rc=0
+## traceroute -a -n -m 1 -q 1 127.0.0.1
+traceroute: whois.radb.net: Unknown host
+traceroute: as_setup failed, AS# lookups disabled
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -A bogus.invalid -n -m 1 -q 1 127.0.0.1
+traceroute: bogus.invalid: Unknown host
+traceroute: as_setup failed, AS# lookups disabled
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -s 127.0.0.1 -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1) from 127.0.0.1, 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -s localhost -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1) from localhost, 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -i lo0 -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -P udp -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -P icmp -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 48 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -P 17 -n -m 1 -q 1 -w 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  *
+## rc=0
+## traceroute -P 1 -n -m 1 -q 1 -w 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  *
+## rc=0
+## traceroute -P gre -n -m 1 -q 1 -w 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  *
+## rc=0
+## traceroute -d -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -r -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -F -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -e -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -t 255 -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -p 12345 -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -z 0 -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -w 1 -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -q 5 -n -m 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms  T ms  T ms  T ms  T ms
+## rc=0
+## traceroute -n -m 1 -q 1 2130706433
+traceroute to 2130706433 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -n -m 1 -q 1 127.0.0.1 32768
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 32768 byte packets
+ 1  127.0.0.1  T ms
+## rc=0

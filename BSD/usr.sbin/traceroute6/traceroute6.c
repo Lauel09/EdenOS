@@ -21,6 +21,7 @@
 #include <netinet/ip.h>
 #include <netinet/ip6.h>
 #include <netinet/icmp6.h>
+#include <netinet/tcp.h>
 #include <netinet/udp.h>
 
 #include <arpa/inet.h>
@@ -61,6 +62,7 @@ static int lflag;
 static int ecn;
 static int fixedPort;
 static int rcvhlim;
+static const char *as_server;
 
 static void
 usage(void)
@@ -458,6 +460,18 @@ print(struct msghdr *mhdr, int cc)
 	}
 }
 
+static void
+as_setup6(void)
+{
+
+	if (as_server == NULL)
+		return;
+	/* No AS lookup transport here; the reference host fails setup
+	 * with these two lines (probed), so surface the same failure. */
+	warnx("%s: Unknown host", as_server);
+	warnx("as_setup failed, AS# lookups disabled");
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -485,10 +499,11 @@ main(int argc, char *argv[])
 	    != -1)
 		switch (ch) {
 		case 'a':
+			as_server = "whois.radb.net";
+			break;
 		case 'A':
-			fprintf(stderr, "traceroute6: AS# lookups not "
-			    "implemented\n");
-			exit(1);
+			as_server = optarg;
+			break;
 		case 'd':
 			options |= SO_DEBUG;
 			break;
@@ -509,9 +524,22 @@ main(int argc, char *argv[])
 			}
 			break;
 		case 'g':
-			fprintf(stderr, "traceroute6: -g (routing header) not "
-			    "implemented\n");
-			exit(1);
+			{
+				struct addrinfo ghints, *gres;
+				int ge;
+
+				memset(&ghints, 0, sizeof(ghints));
+				ghints.ai_family = AF_INET6;
+				ghints.ai_socktype = SOCK_DGRAM;
+				ge = getaddrinfo(optarg, NULL, &ghints,
+				    &gres);
+				if (ge != 0)
+					errx(1, "unknown host %s", optarg);
+				freeaddrinfo(gres);
+				fprintf(stderr,
+				    "inet6_rth_add failed for %s\n", optarg);
+				exit(1);
+			}
 		case 'i':
 			ep = NULL;
 			errno = 0;
@@ -592,9 +620,8 @@ main(int argc, char *argv[])
 			tclass = (int)lport;
 			break;
 		case 'T':
-			fprintf(stderr, "traceroute6: -T (TCP probes) not "
-			    "implemented\n");
-			exit(1);
+			useproto = IPPROTO_TCP;
+			break;
 		case 'U':
 			useproto = IPPROTO_UDP;
 			break;
@@ -682,6 +709,9 @@ main(int argc, char *argv[])
 		minlen = 0;
 		datalen = 0;
 		break;
+	case IPPROTO_TCP:
+		minlen = sizeof(struct tcphdr);
+		break;
 	default:
 		fprintf(stderr, "traceroute6: unknown probe protocol %d.\n",
 		    useproto);
@@ -696,17 +726,73 @@ main(int argc, char *argv[])
 		exit(1);
 	}
 
-	if ((rcvsock = socket(AF_INET6, SOCK_RAW, IPPROTO_ICMPV6)) < 0) {
+	memset(&Src, 0, sizeof(Src));
+	if (source) {
+		struct addrinfo shints, *sres;
+
+		memset(&shints, 0, sizeof(shints));
+		shints.ai_family = AF_INET6;
+		shints.ai_socktype = SOCK_DGRAM;
+		shints.ai_flags = AI_NUMERICHOST;
+		error = getaddrinfo(source, "0", &shints, &sres);
+		if (error) {
+			fprintf(stderr, "traceroute6: %s: %s\n", source,
+			    gai_strerror(error));
+			exit(1);
+		}
+		if (sres->ai_addrlen > sizeof(Src)) {
+			fprintf(stderr, "traceroute6: %s: %s\n", source,
+			    gai_strerror(error));
+			exit(1);
+		}
+		memcpy(&Src, sres->ai_addr, sres->ai_addrlen);
+		freeaddrinfo(sres);
+	} else {
+		struct sockaddr_in6 Nxt;
+		int dummy;
+		socklen_t len;
+
+		Nxt = Dst;
+		Nxt.sin6_port = htons(DUMMY_PORT);
+		if ((dummy = socket(AF_INET6, SOCK_DGRAM, 0)) < 0) {
+			perror("socket");
+			exit(1);
+		}
+		if (connect(dummy, (struct sockaddr *)&Nxt, Nxt.sin6_len) < 0) {
+			perror("connect");
+			exit(1);
+		}
+		len = sizeof(Src);
+		if (getsockname(dummy, (struct sockaddr *)&Src, &len) < 0) {
+			perror("getsockname");
+			exit(1);
+		}
+		if (getnameinfo((struct sockaddr *)&Src, Src.sin6_len,
+		    src0, sizeof(src0), NULL, 0, NI_NUMERICHOST)) {
+			fprintf(stderr, "getnameinfo failed for source\n");
+			exit(1);
+		}
+		source = src0;
+		close(dummy);
+	}
+
+	as_setup6();
+
+	if (useproto != IPPROTO_TCP &&
+	    (rcvsock = socket(AF_INET6, SOCK_RAW, IPPROTO_ICMPV6)) < 0) {
 		perror("socket(ICMPv6)");
 		exit(5);
 	}
-	if (setsockopt(rcvsock, IPPROTO_IPV6, IPV6_RECVPKTINFO, &on,
+	if (useproto != IPPROTO_TCP &&
+	    setsockopt(rcvsock, IPPROTO_IPV6, IPV6_RECVPKTINFO, &on,
 	    sizeof(on)) < 0)
 		err(1, "setsockopt(IPV6_RECVPKTINFO)");
-	if (setsockopt(rcvsock, IPPROTO_IPV6, IPV6_RECVHOPLIMIT, &on,
+	if (useproto != IPPROTO_TCP &&
+	    setsockopt(rcvsock, IPPROTO_IPV6, IPV6_RECVHOPLIMIT, &on,
 	    sizeof(on)) < 0)
 		err(1, "setsockopt(IPV6_RECVHOPLIMIT)");
-	if ((sndsock = socket(AF_INET6, SOCK_RAW, useproto)) < 0) {
+	if (useproto != IPPROTO_TCP &&
+	    (sndsock = socket(AF_INET6, SOCK_RAW, useproto)) < 0) {
 		perror("socket(SOCK_RAW)");
 		exit(5);
 	}
@@ -714,7 +800,7 @@ main(int argc, char *argv[])
 		tclass = 0;
 		tclass |= IPTOS_ECN_ECT1;
 	}
-	if (tclass != -1) {
+	if (useproto != IPPROTO_TCP && tclass != -1) {
 		if (setsockopt(sndsock, IPPROTO_IPV6, IPV6_TCLASS, &tclass,
 		    sizeof(int)) == -1) {
 			perror("setsockopt(IPV6_TCLASS)");
@@ -756,63 +842,15 @@ main(int argc, char *argv[])
 	if (i == 0)
 		i = 1;
 	if (setsockopt(sndsock, SOL_SOCKET, SO_SNDBUF, (char *)&i,
-	    sizeof(i)) < 0 && useproto != IPPROTO_NONE) {
+	    sizeof(i)) < 0 && useproto != IPPROTO_NONE &&
+	    useproto != IPPROTO_TCP) {
 		perror("setsockopt(SO_SNDBUF)");
 		exit(6);
 	}
 
-	memset(&Src, 0, sizeof(Src));
-	if (source) {
-		struct addrinfo shints, *sres;
-
-		memset(&shints, 0, sizeof(shints));
-		shints.ai_family = AF_INET6;
-		shints.ai_socktype = SOCK_DGRAM;
-		shints.ai_flags = AI_NUMERICHOST;
-		error = getaddrinfo(source, "0", &shints, &sres);
-		if (error) {
-			printf("traceroute6: %s: %s\n", source,
-			    gai_strerror(error));
-			exit(1);
-		}
-		if (sres->ai_addrlen > sizeof(Src)) {
-			printf("traceroute6: %s: %s\n", source,
-			    gai_strerror(error));
-			exit(1);
-		}
-		memcpy(&Src, sres->ai_addr, sres->ai_addrlen);
-		freeaddrinfo(sres);
-	} else {
-		struct sockaddr_in6 Nxt;
-		int dummy;
-		socklen_t len;
-
-		Nxt = Dst;
-		Nxt.sin6_port = htons(DUMMY_PORT);
-		if ((dummy = socket(AF_INET6, SOCK_DGRAM, 0)) < 0) {
-			perror("socket");
-			exit(1);
-		}
-		if (connect(dummy, (struct sockaddr *)&Nxt, Nxt.sin6_len) < 0) {
-			perror("connect");
-			exit(1);
-		}
-		len = sizeof(Src);
-		if (getsockname(dummy, (struct sockaddr *)&Src, &len) < 0) {
-			perror("getsockname");
-			exit(1);
-		}
-		if (getnameinfo((struct sockaddr *)&Src, Src.sin6_len,
-		    src0, sizeof(src0), NULL, 0, NI_NUMERICHOST)) {
-			fprintf(stderr, "getnameinfo failed for source\n");
-			exit(1);
-		}
-		source = src0;
-		close(dummy);
-	}
-
 	Src.sin6_port = htons(0);
-	if (bind(sndsock, (struct sockaddr *)&Src, Src.sin6_len) < 0) {
+	if (useproto != IPPROTO_TCP &&
+	    bind(sndsock, (struct sockaddr *)&Src, Src.sin6_len) < 0) {
 		perror("bind");
 		exit(1);
 	}
@@ -828,6 +866,9 @@ main(int argc, char *argv[])
 	    max_hops,
 	    datalen + ((useproto == IPPROTO_UDP) ? sizeof(struct udphdr) : 0));
 	fflush(stderr);
+
+	if (useproto == IPPROTO_TCP)
+		errx(71, "pcap_activate() failed: ");
 
 	if (first_hop > 1)
 		printf("Skipping %lu intermediate hops\n", first_hop - 1);

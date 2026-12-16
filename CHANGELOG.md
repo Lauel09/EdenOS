@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-16 - B101 gate PASS: networking CLI 11 (traceroute/traceroute6 loopback parity: getopt suppression, number() overflow, -t/-z/-f/-M bounds, packetlen<=32768, -s/-g/-P names, -D/-E/-S/-a host text; warm PASS 4/4 x2 B101+B95 gates; promoted traceroute ddba44c7 traceroute6 56778f44)
 ## 2026-12-16 - F151 gate PASS: ImageIO breadth 20 (CGColorSpaceCopyICCData host profiles incl GenericCMYK, PNG sRGB/iCCP+cICP rules, JPEG APP2 rule, TIFF host layout+ICC tag 8773 multi-strip rule; warm PASS F151-GATE checks=123; promoted CoreGraphics 092788e6 Onyx2D fcfd7b59 ImageIO d7dd6770)
 ## 2026-12-16 - C218 gate PASS: libsystem_kernel breadth 15 probe-only (147 new cases/12 groups on C212 corpus; warm PASS C218-CHECK n=1669 diffs=58 known=58 incl aio lio_wait + ptrace handovers; promoted C218-probe 64dffd93)
 ## 2026-12-16 - C217 gate PASS: libxpc breadth 24 (session/conn peer-CS second-call traps, transaction unmatched-end trap, named-conn audit token -1s, xpc_hash error-as-dict; warm PASS x2 C217-DIFF pass=220 known=1; promoted libxpc 98096a16)

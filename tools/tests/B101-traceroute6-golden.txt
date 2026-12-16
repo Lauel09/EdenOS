@@ -1,0 +1,317 @@
+## DET
+## traceroute6 
+usage: traceroute6 [-adeEIlnNrTUv] [-A as_server] [-f firsthop] [-g gateway]
+       [-m hoplimit] [-p port] [-q probes] [-s src] [-w waittime] target
+       [datalen]
+## rc=1
+## traceroute6 -h
+traceroute6: illegal option -- h
+usage: traceroute6 [-adeEIlnNrTUv] [-A as_server] [-f firsthop] [-g gateway]
+       [-m hoplimit] [-p port] [-q probes] [-s src] [-w waittime] target
+       [datalen]
+## rc=1
+## traceroute6 -Z ::1
+traceroute6: illegal option -- Z
+usage: traceroute6 [-adeEIlnNrTUv] [-A as_server] [-f firsthop] [-g gateway]
+       [-m hoplimit] [-p port] [-q probes] [-s src] [-w waittime] target
+       [datalen]
+## rc=1
+## traceroute6 -m
+traceroute6: option requires an argument -- m
+usage: traceroute6 [-adeEIlnNrTUv] [-A as_server] [-f firsthop] [-g gateway]
+       [-m hoplimit] [-p port] [-q probes] [-s src] [-w waittime] target
+       [datalen]
+## rc=1
+## traceroute6 -q
+traceroute6: option requires an argument -- q
+usage: traceroute6 [-adeEIlnNrTUv] [-A as_server] [-f firsthop] [-g gateway]
+       [-m hoplimit] [-p port] [-q probes] [-s src] [-w waittime] target
+       [datalen]
+## rc=1
+## traceroute6 -s
+traceroute6: option requires an argument -- s
+usage: traceroute6 [-adeEIlnNrTUv] [-A as_server] [-f firsthop] [-g gateway]
+       [-m hoplimit] [-p port] [-q probes] [-s src] [-w waittime] target
+       [datalen]
+## rc=1
+## traceroute6 -p
+traceroute6: option requires an argument -- p
+usage: traceroute6 [-adeEIlnNrTUv] [-A as_server] [-f firsthop] [-g gateway]
+       [-m hoplimit] [-p port] [-q probes] [-s src] [-w waittime] target
+       [datalen]
+## rc=1
+## traceroute6 ::1 40 extra
+usage: traceroute6 [-adeEIlnNrTUv] [-A as_server] [-f firsthop] [-g gateway]
+       [-m hoplimit] [-p port] [-q probes] [-s src] [-w waittime] target
+       [datalen]
+## rc=1
+## traceroute6 bogus.invalid
+traceroute6: nodename nor servname provided, or not known
+## rc=1
+## traceroute6 -n -m 1 -q 1 127.0.0.1
+traceroute6: nodename nor servname provided, or not known
+## rc=1
+## traceroute6 -m -1 ::1
+traceroute6: invalid max hoplimit.
+## rc=1
+## traceroute6 -m abc ::1
+traceroute6: invalid max hoplimit.
+## rc=1
+## traceroute6 -m 0 ::1
+traceroute6: max hoplimit must be larger than first hoplimit.
+## rc=1
+## traceroute6 -m 300 ::1
+traceroute6: invalid max hoplimit.
+## rc=1
+## traceroute6 -m 99999999999 ::1
+traceroute6: invalid max hoplimit.
+## rc=1
+## traceroute6 -f -1 ::1
+traceroute6: invalid min hoplimit.
+## rc=1
+## traceroute6 -f abc ::1
+traceroute6: invalid min hoplimit.
+## rc=1
+## traceroute6 -f 300 ::1
+traceroute6: invalid min hoplimit.
+## rc=1
+## traceroute6 -f 255 ::1
+traceroute6: max hoplimit must be larger than first hoplimit.
+## rc=1
+## traceroute6 -f 3 -m 2 ::1
+traceroute6: max hoplimit must be larger than first hoplimit.
+## rc=1
+## traceroute6 -q 0 ::1
+traceroute6: nprobes must be >0.
+## rc=1
+## traceroute6 -q abc ::1
+traceroute6: invalid nprobes.
+## rc=1
+## traceroute6 -w 0 ::1
+traceroute6: wait must be >= 1 sec.
+## rc=1
+## traceroute6 -w -1 ::1
+traceroute6: wait must be >= 1 sec.
+## rc=1
+## traceroute6 -w abc ::1
+traceroute6: invalid wait time.
+## rc=1
+## traceroute6 -t 256 ::1
+traceroute6: invalid traffic class.
+## rc=1
+## traceroute6 -t -1 ::1
+traceroute6: invalid traffic class.
+## rc=1
+## traceroute6 -t abc ::1
+traceroute6: invalid traffic class.
+## rc=1
+## traceroute6 -p 0 ::1
+traceroute6: port out of range.
+## rc=1
+## traceroute6 -p 70000 ::1
+traceroute6: port out of range.
+## rc=1
+## traceroute6 -p -1 ::1
+traceroute6: port out of range.
+## rc=1
+## traceroute6 -p abc ::1
+traceroute6: invalid port.
+## rc=1
+## traceroute6 -i abc ::1
+traceroute6: invalid ident.
+## rc=1
+## traceroute6 -i -1 ::1
+traceroute6: invalid ident.
+## rc=1
+## traceroute6 -i 70000 ::1
+traceroute6: invalid ident.
+## rc=1
+## traceroute6 -s bogus ::1
+traceroute6: bogus: nodename nor servname provided, or not known
+## rc=1
+## traceroute6 -s 127.0.0.1 ::1
+traceroute6: 127.0.0.1: nodename nor servname provided, or not known
+## rc=1
+## traceroute6 -s localhost ::1
+traceroute6: localhost: nodename nor servname provided, or not known
+## rc=1
+## traceroute6 -g foo ::1
+traceroute6: unknown host foo
+## rc=1
+## traceroute6 -g ::1 -n -m 1 -q 1 ::1
+inet6_rth_add failed for ::1
+## rc=1
+## traceroute6 -g localhost ::1
+inet6_rth_add failed for localhost
+## rc=1
+## traceroute6 -T bogus.invalid
+traceroute6: nodename nor servname provided, or not known
+## rc=1
+## traceroute6 -T -m 0 ::1
+traceroute6: max hoplimit must be larger than first hoplimit.
+## rc=1
+## traceroute6 -n ::1 abc
+traceroute6: invalid packet length.
+## rc=1
+## traceroute6 -n ::1 -5
+traceroute6: packet size must be 8 <= s < 65535.
+## rc=1
+## traceroute6 -n ::1 65535
+traceroute6: packet size must be 8 <= s < 65535.
+## rc=1
+## traceroute6 -n ::1 70000
+traceroute6: packet size must be 8 <= s < 65535.
+## rc=1
+## LIVE
+## traceroute6 -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -n -m 2 -q 2 ::1
+traceroute6 to ::1 (::1) from ::1, 2 hops max, 28 byte packets
+ 1  ::1  T ms  T ms
+## rc=0
+## traceroute6 -I -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 20 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -n -m 1 -q 1 ::1 40
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 48 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -v -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1 68 bytes of data to ::1  T ms
+## rc=0
+## traceroute6 -n -m 1 -q 1 -p 12345 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -n -m 1 -q 1 -p 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -f 2 -n -m 2 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 2 hops max, 28 byte packets
+Skipping 1 intermediate hops
+ 2  ::1  T ms
+## rc=0
+## traceroute6 -f 0 -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 0  ::1  T ms
+## rc=0
+## traceroute6 -f 0 -m 0 -n -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 0 hops max, 28 byte packets
+ 0  ::1  T ms
+## rc=0
+## traceroute6 -n -m 1 -q 1 -w 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -e -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -n -m 1 -q 1 -s ::1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -s fe80::1 -n -m 1 -q 1 ::1
+bind: Can't assign requested address
+## rc=1
+## traceroute6 -s 0:0:0:0:0:0:0:1 -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from 0:0:0:0:0:0:0:1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  localhost  T ms
+## rc=0
+## traceroute6 -l -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  localhost (::1)  T ms
+## rc=0
+## traceroute6 -l -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -n -m 1 -q 1 localhost
+traceroute6 to localhost (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -m 1 -q 1 localhost
+traceroute6 to localhost (::1) from ::1, 1 hops max, 28 byte packets
+ 1  localhost  T ms
+## rc=0
+## traceroute6 -r -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -d -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -E -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  (ecn=passed) ::1  T ms
+## rc=0
+## traceroute6 -U -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -U -I -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 20 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -I -U -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -N -n -m 1 -q 1 -w 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 0 byte packets
+ 1  *
+## rc=0
+## traceroute6 -a -n -m 1 -q 1 ::1
+traceroute6: whois.radb.net: Unknown host
+traceroute6: as_setup failed, AS# lookups disabled
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -A bogus.invalid -n -m 1 -q 1 ::1
+traceroute6: bogus.invalid: Unknown host
+traceroute6: as_setup failed, AS# lookups disabled
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -i 0 -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -i 65535 -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -n -m 1 -q 1 ::1 0
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 16 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -n -m 1 -q 1 ::1 19
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 27 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -n -m 1 -q 1 ::1 1000
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 1008 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -T -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 20 byte packets
+traceroute6: pcap_activate() failed: 
+## rc=71
+## traceroute6 -T -n -m 1 -q 1 ::1 40
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 40 byte packets
+traceroute6: pcap_activate() failed: 
+## rc=71
+## traceroute6 -T -n -m 1 -q 1 ::1 5
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 20 byte packets
+traceroute6: pcap_activate() failed: 
+## rc=71

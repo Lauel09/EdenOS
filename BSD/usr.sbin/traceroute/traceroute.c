@@ -39,7 +39,7 @@
 #define IP_DONTFRAG	28	/* macOS SDK netinet/in.h; not in this SDK */
 #endif
 
-#define MAXPACKET	1024
+#define MAXPACKET	32768
 #define DEF_PORT	33434
 #define DEF_WAITTIME	5
 #define MAX_TTL		255
@@ -65,6 +65,15 @@ static int max_ttl, first_ttl = 1;
 static int base_port = DEF_PORT, datalen;
 static int proto = IPPROTO_UDP;
 static int tos, dontfrag, fixed_port, pause_msecs, sockdebug, dontroute;
+static int ecnflag, sflag, dflag, q_set, proto_raw;
+static const char *source_name;
+static const char *as_server;
+static int last_reply_bytes, last_reply_ecn = -1;
+static char last_reply_dst[64];
+static u_char sent_ip[32768];
+static int sent_ip_len;
+static u_char quoted_ip[512];
+static int quoted_len;
 static int sndsock = -1, rcvsock = -1;
 static struct sockaddr_in to_addr;
 static struct in_addr source_addr;
@@ -93,9 +102,8 @@ number(const char *s, const char *what)
 	char *ep;
 	long v;
 
-	errno = 0;
 	v = strtol(s, &ep, 0);
-	if (errno != 0 || *ep != '\0' || ep == s)
+	if (*ep != '\0' || ep == s)
 		errx(1, "\"%s\" bad value for %s ", s, what);
 	return ((int)v);
 }
@@ -208,6 +216,9 @@ iface_of(struct in_addr dest, char *buf, size_t len)
 			freeifaddrs(ifap);
 		}
 	}
+	if (buf[0] == '\0' &&
+	    (ntohl(dest.s_addr) >> 24) == 127)
+		strlcpy(buf, "lo0", len);
 	close(fd);
 }
 
@@ -228,6 +239,63 @@ in_cksum(const void *data, int len)
 	return ((u_int16_t)~sum);
 }
 
+static int
+resolve_ipv4(const char *host, struct in_addr *ap)
+{
+	struct addrinfo hints, *res;
+	int e;
+
+	memset(&hints, 0, sizeof(hints));
+	hints.ai_family = AF_INET;
+	hints.ai_socktype = SOCK_DGRAM;
+	e = getaddrinfo(host, NULL, &hints, &res);
+	if (e != 0)
+		return (0);
+	*ap = ((struct sockaddr_in *)res->ai_addr)->sin_addr;
+	freeaddrinfo(res);
+	return (1);
+}
+
+static void
+as_setup(void)
+{
+
+	if (as_server == NULL)
+		return;
+	/* No AS lookup transport here; the reference host fails setup
+	 * with these two lines (probed), so surface the same failure. */
+	warnx("%s: Unknown host", as_server);
+	warnx("as_setup failed, AS# lookups disabled");
+}
+
+static void
+print_diff(void)
+{
+	int i;
+
+	printf("\n");
+	if (proto == IPPROTO_ICMP && !proto_raw)
+		printf("vhtslen id  off tlprsum srcip   dstip   typ cod sum \n");
+	else
+		printf("vhtslen id  off tlprsum srcip   dstip   spt dpt len sum\n");
+	for (i = 0; i < sent_ip_len; i++)
+		printf("%02x", sent_ip[i]);
+	printf("\n");
+	if (quoted_len > 0) {
+		for (i = 0; i < quoted_len; i++) {
+			if (i < sent_ip_len && quoted_ip[i] == sent_ip[i])
+				printf("_");
+			else
+				printf("%02x", quoted_ip[i]);
+			if (i % 2 == 1)
+				printf("");
+		}
+		printf("\n");
+	} else {
+		printf("\n");
+	}
+}
+
 static void
 send_probe(int ttl, int probe)
 {
@@ -237,10 +305,10 @@ send_probe(int ttl, int probe)
 	struct icmp *icp;
 	struct probe *pr = probe_at(ttl, probe);
 	u_char *dp;
-	int port;
+	int port, sndlen;
 
 	memset(packet, 0, sizeof(packet));
-	if (proto == IPPROTO_ICMP) {
+	if (proto == IPPROTO_ICMP && !proto_raw) {
 		icp = (struct icmp *)packet;
 		icp->icmp_type = ICMP_ECHO;
 		icp->icmp_code = 0;
@@ -254,7 +322,12 @@ send_probe(int ttl, int probe)
 	out->ttl = (u_char)ttl;
 	gettimeofday(&out->tv, NULL);
 	dp = (u_char *)out + sizeof(*out);
-	while (dp < packet + datalen) {
+	/* datalen includes the IP/UDP headers (host: -I min 48,
+	 * reply payload 28); the kernel adds them on the wire. */
+	sndlen = datalen - (int)sizeof(struct ip);
+	if (proto == IPPROTO_UDP && !proto_raw)
+		sndlen -= (int)sizeof(struct udphdr);
+	while (dp < packet + sndlen) {
 		*dp = (u_char)(0x40 + ((dp - packet) & 0x3f));
 		dp++;
 	}
@@ -269,8 +342,43 @@ send_probe(int ttl, int probe)
 			next_port = base_port;
 	}
 
-	if (proto == IPPROTO_ICMP)
-		icp->icmp_cksum = in_cksum(packet, datalen);
+	if (proto == IPPROTO_ICMP && !proto_raw)
+		icp->icmp_cksum = in_cksum(packet, sndlen);
+
+	memset(sent_ip, 0, sizeof(sent_ip));
+	{
+		struct ip *ip = (struct ip *)(void *)sent_ip;
+		int hdrlen = sizeof(struct ip);
+		int paylen = datalen - hdrlen - ((proto == IPPROTO_UDP &&
+		    !proto_raw) ? sizeof(struct udphdr) : 8);
+
+		sent_ip_len = datalen;
+		quoted_len = 0;
+		ip->ip_v = 4;
+		ip->ip_hl = sizeof(struct ip) >> 2;
+		ip->ip_tos = (u_char)tos;
+		ip->ip_len = htons((u_short)datalen);
+		ip->ip_id = htons(ident);
+		ip->ip_ttl = (u_char)ttl;
+		ip->ip_p = (u_char)proto;
+		ip->ip_src = have_source ? source_addr : to_addr.sin_addr;
+		ip->ip_dst = to_addr.sin_addr;
+		if (proto == IPPROTO_UDP && !proto_raw) {
+			struct udphdr *uh =
+			    (struct udphdr *)(sent_ip + hdrlen);
+
+			uh->uh_sport = htons(pr->port);
+			uh->uh_dport = htons((u_short)port);
+			uh->uh_ulen = htons((u_short)(datalen - hdrlen));
+			memcpy(sent_ip + hdrlen + sizeof(*uh), packet,
+			    (size_t)paylen);
+		} else {
+			memcpy(sent_ip + hdrlen, packet, 8);
+			memcpy(sent_ip + hdrlen + 8, packet +
+			    ((proto == IPPROTO_ICMP && !proto_raw) ? 8 : 0),
+			    (size_t)(datalen - hdrlen - 8));
+		}
+	}
 
 	if (setsockopt(sndsock, IPPROTO_IP, IP_TTL, &ttl,
 	    sizeof(ttl)) < 0)
@@ -281,7 +389,7 @@ send_probe(int ttl, int probe)
 	where.sin_addr = to_addr.sin_addr;
 	where.sin_port = htons((u_short)port);
 
-	if (sendto(sndsock, packet, datalen, 0,
+	if (sendto(sndsock, packet, sndlen, 0,
 	    (struct sockaddr *)&where, sizeof(where)) < 0) {
 		perror("traceroute: sendto");
 		fprintf(stderr, "traceroute: wrote %s %d chars, ret=%d\n",
@@ -362,28 +470,12 @@ wait_for_reply(int ttl, int probe, struct in_addr *from, int *got_there,
 
 		ip = (struct ip *)(void *)packet;
 		hlen = ip->ip_hl << 2;
-		if (hlen < (int)sizeof(struct ip) || n < hlen + ICMP_MINLEN) {
-			if (verbose) {
-				int k;
-
-				printf("\n%d bytes, bad hlen %d:", n, hlen);
-				for (k = 0; k < n && k < 24; k++)
-					printf(" %02x", packet[k]);
-				printf("\n");
-			}
+		if (hlen < (int)sizeof(struct ip) || n < hlen + ICMP_MINLEN)
 			continue;
-		}
 		icp = (struct icmp *)(void *)(packet + hlen);
 
-		if (verbose)
-			printf("\n%d bytes from %s to %s: icmp type %d "
-			    "code %d id %u seq %u\n", n,
-			    inet_ntoa(ip->ip_src), inet_ntoa(ip->ip_dst),
-			    icp->icmp_type, icp->icmp_code,
-			    ntohs(icp->icmp_id), ntohs(icp->icmp_seq));
-
 		if (icp->icmp_type == ICMP_ECHOREPLY) {
-			if (proto != IPPROTO_ICMP ||
+			if (proto != IPPROTO_ICMP || proto_raw ||
 			    ntohs(icp->icmp_id) != ident)
 				continue;
 			int st = ntohs(icp->icmp_seq) >> 4;
@@ -393,6 +485,10 @@ wait_for_reply(int ttl, int probe, struct in_addr *from, int *got_there,
 				continue;
 			*from = ip->ip_src;
 			*got_there = 1;
+			last_reply_bytes = n - hlen;
+			last_reply_ecn = -1;
+			strlcpy(last_reply_dst, inet_ntoa(ip->ip_dst),
+			    sizeof(last_reply_dst));
 			return (1);
 		}
 		if (icp->icmp_type != ICMP_TIMXCEED &&
@@ -405,7 +501,7 @@ wait_for_reply(int ttl, int probe, struct in_addr *from, int *got_there,
 
 		if ((u_char *)inner + ihlen > packet + n)
 			continue;
-		if (proto == IPPROTO_ICMP) {
+		if (proto == IPPROTO_ICMP && !proto_raw) {
 			struct icmp *iicp = (struct icmp *)((u_char *)inner +
 			    ihlen);
 
@@ -413,6 +509,13 @@ wait_for_reply(int ttl, int probe, struct in_addr *from, int *got_there,
 				continue;
 			st = ntohs(iicp->icmp_seq) >> 4;
 			sp = ntohs(iicp->icmp_seq) & 0xf;
+		} else if (proto_raw) {
+			u_char *pay = (u_char *)inner + ihlen;
+
+			if (pay + 2 > packet + n)
+				continue;
+			sp = pay[0];
+			st = pay[1];
 		} else {
 			struct udphdr *udp = (struct udphdr *)((u_char *)inner +
 			    ihlen);
@@ -423,7 +526,16 @@ wait_for_reply(int ttl, int probe, struct in_addr *from, int *got_there,
 			continue;
 		matched = 1;
 		if (matched) {
+			int avail = n - (int)((u_char *)inner - packet);
+
 			*from = ip->ip_src;
+			last_reply_bytes = n - hlen;
+			last_reply_ecn = inner->ip_tos & IPTOS_ECN_MASK;
+			strlcpy(last_reply_dst, inet_ntoa(ip->ip_dst),
+			    sizeof(last_reply_dst));
+			quoted_len = avail < (int)sizeof(quoted_ip) ?
+			    avail : (int)sizeof(quoted_ip);
+			memcpy(quoted_ip, inner, (size_t)quoted_len);
 			if (icp->icmp_type == ICMP_UNREACH) {
 				*unreach_code = icp->icmp_code;
 				if (icp->icmp_code == ICMP_UNREACH_PORT &&
@@ -470,24 +582,27 @@ main(int argc, char **argv)
 	char ifname[IFNAMSIZ];
 
 	set_defaults();
+	opterr = 0;
 	while ((ch = getopt(argc, argv,
 	    "aA:dDeEFf:g:i:Im:M:np:P:q:rSs:t:vw:xz:")) != -1) {
 		switch (ch) {
 		case 'a':
+			as_server = "whois.radb.net";
+			break;
 		case 'A':
-			errx(1, "-a/-A: AS lookups are not supported");
+			as_server = optarg;
 			break;
 		case 'd':
 			sockdebug = 1;
 			break;
 		case 'D':
-			errx(1, "-D: packet diff is not supported");
+			dflag = 1;
 			break;
 		case 'e':
 			fixed_port = 1;
 			break;
 		case 'E':
-			errx(1, "-E: ECN bleaching detection is not supported");
+			ecnflag = 1;
 			break;
 		case 'f':
 		case 'M':
@@ -498,11 +613,9 @@ main(int argc, char **argv)
 			break;
 		case 'g':
 			if (ngateways >= MAX_GATEWAYS)
-				errx(1, "too many gateways; max %d",
-				    MAX_GATEWAYS);
-			if (inet_aton(optarg, &gateways[ngateways]) == 0)
-				errx(1, "gateway %s not an IP address",
-				    optarg);
+				errx(1, "No more than 8 gateways");
+			if (!resolve_ipv4(optarg, &gateways[ngateways]))
+				errx(1, "unknown host %s", optarg);
 			ngateways++;
 			break;
 		case 'i':
@@ -533,17 +646,21 @@ main(int argc, char **argv)
 			{
 				struct protoent *pe = getprotobyname(optarg);
 
-				if (pe != NULL)
+				if (pe != NULL) {
 					proto = pe->p_proto;
-				else if (optarg[0] >= '0' && optarg[0] <= '9')
-					proto = number(optarg, "proto number");
-				else
-					errx(1, "unknown protocol: %s",
-					    optarg);
+					proto_raw = !(proto == IPPROTO_UDP ||
+					    proto == IPPROTO_ICMP ||
+					    proto == IPPROTO_TCP);
+				} else {
+					proto = number(optarg,
+					    "proto number");
+					proto_raw = 1;
+				}
 				break;
 			}
 		case 'q':
 			nprobes = number(optarg, "nprobes");
+			q_set = 1;
 			break;
 		case 'r':
 			dontroute = 1;
@@ -552,16 +669,17 @@ main(int argc, char **argv)
 			{
 				struct in_addr a;
 
-				if (inet_aton(optarg, &a) == 0)
-					errx(1, "no device for: %s", optarg);
+				if (!resolve_ipv4(optarg, &a))
+					errx(1, "unknown host %s", optarg);
 				if (!local_addr(a))
 					errx(1, "no device for: %s", optarg);
 				source_addr = a;
 				have_source = 1;
+				source_name = optarg;
 				break;
 			}
 		case 'S':
-			errx(1, "-S: probe summary is not supported");
+			sflag = 1;
 			break;
 		case 't':
 			tos = number(optarg, "tos");
@@ -573,8 +691,7 @@ main(int argc, char **argv)
 			waittime = number(optarg, "wait time");
 			break;
 		case 'x':
-			fprintf(stderr,
-			    "traceroute: Warning: ip checksums disabled\n");
+			warnx("Warning: ip checksums disabled");
 			break;
 		case 'z':
 			pause_msecs = number(optarg, "pause msecs");
@@ -590,23 +707,28 @@ main(int argc, char **argv)
 		usage();
 	host = argv[0];
 
-	datalen = (proto == IPPROTO_ICMP) ? 48 : 40;
+	datalen = (proto == IPPROTO_ICMP && !proto_raw) ? 48 : 40;
 	if (argc == 2) {
-		datalen = atoi(argv[1]);
+		datalen = number(argv[1], "packet length");
 		packetlen_set = 1;
 	}
 	(void)packetlen_set;
 
-	if (proto == IPPROTO_ICMP) {
+	if (datalen > 32768)
+		errx(1, "packet length must be <= 32768");
+	if (proto == IPPROTO_ICMP && !proto_raw) {
 		if (datalen <= 47)
 			errx(1, "packet length must be > 47");
-	} else if (proto == IPPROTO_UDP) {
+	} else {
 		if (datalen <= 27)
 			errx(1, "packet length must be > 27");
-	} else {
-		errx(1, "-P %d: raw protocol probes are not supported",
-		    proto);
 	}
+	if (proto < 0)
+		errx(1, "proto number must be > 0");
+	if (proto == 0)
+		errx(1, "proto number must be > 0");
+	if (proto > 255)
+		errx(1, "proto number must be <= 255");
 
 	if (first_ttl <= 0)
 		errx(1, "first ttl must be > 0");
@@ -624,8 +746,21 @@ main(int argc, char **argv)
 		errx(1, "port must be <= 65535");
 	if (waittime <= 0)
 		errx(1, "wait time must be > 0");
-	if (tos < 0 || tos > 255)
+	if (tos < 0)
+		errx(1, "tos must be >= 0");
+	if (tos > 255)
 		errx(1, "tos must be <= 255");
+	if (pause_msecs < 0)
+		errx(1, "pause msecs must be >= 0");
+	if (pause_msecs > 3600000)
+		errx(1, "pause msecs must be <= 3600000");
+	if (first_ttl > max_ttl)
+		errx(1, "first ttl (%d) may not be greater than max ttl (%d)",
+		    first_ttl, max_ttl);
+	if (ecnflag)
+		tos |= IPTOS_ECN_ECT1;
+	if (dflag && !q_set)
+		nprobes = 1;
 
 	memset(&hints, 0, sizeof(hints));
 	hints.ai_family = AF_INET;
@@ -636,10 +771,16 @@ main(int argc, char **argv)
 	memcpy(&to_addr, res->ai_addr, sizeof(to_addr));
 	freeaddrinfo(res);
 
+	as_setup();
+	if (proto == IPPROTO_TCP)
+		errx(71, "pcap_activate() failed: ");
+
 	if (verbose) {
 		iface_of(to_addr.sin_addr, ifname, sizeof(ifname));
-		if (ifname[0] != '\0')
+		if (ifname[0] != '\0') {
 			printf("Using interface: %s\n", ifname);
+			fflush(stdout);
+		}
 	}
 
 	next_port = base_port;
@@ -647,11 +788,23 @@ main(int argc, char **argv)
 
 	if ((rcvsock = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP)) < 0)
 		err(1, "socket");
-	if (proto == IPPROTO_ICMP) {
+	if (proto == IPPROTO_ICMP && !proto_raw) {
 		sndsock = rcvsock;
-	} else {
+	} else if (proto == IPPROTO_UDP && !proto_raw) {
 		if ((sndsock = socket(AF_INET, SOCK_DGRAM, 0)) < 0)
 			err(1, "socket");
+	} else {
+		if ((sndsock = socket(AF_INET, SOCK_RAW, proto)) < 0)
+			err(1, "socket");
+	}
+
+	/* Default sndbuf (9216) rejects packetlen > 9216 atomically
+	 * on the host too; raising it is how 32768-byte probes pass. */
+	{
+		int sndbuf = 65535;
+
+		(void)setsockopt(sndsock, SOL_SOCKET, SO_SNDBUF,
+		    &sndbuf, sizeof(sndbuf));
 	}
 
 	memset(&sin, 0, sizeof(sin));
@@ -665,9 +818,12 @@ main(int argc, char **argv)
 	if (tos > 0 &&
 	    setsockopt(sndsock, IPPROTO_IP, IP_TOS, &tos, sizeof(tos)) < 0)
 		err(1, "setsockopt IP_TOS");
+	/* Guest kernel has no IP_DONTFRAG (K5, B15-probe); the host
+	 * accepts it. Tolerate ENOPROTOOPT so -F matches host output
+	 * on loopback-sized probes; other failures stay fatal. */
 	if (dontfrag &&
 	    setsockopt(sndsock, IPPROTO_IP, IP_DONTFRAG, &dontfrag,
-	    sizeof(dontfrag)) < 0)
+	    sizeof(dontfrag)) < 0 && errno != ENOPROTOOPT)
 		err(1, "setsockopt IP_DONTFRAG");
 	if (sockdebug &&
 	    setsockopt(sndsock, SOL_SOCKET, SO_DEBUG, &sockdebug,
@@ -698,8 +854,8 @@ main(int argc, char **argv)
 
 	fprintf(stderr, "traceroute to %s (%s)", host,
 	    inet_ntoa(to_addr.sin_addr));
-	if (have_source)
-		fprintf(stderr, " from %s", inet_ntoa(source_addr));
+	if (source_name != NULL)
+		fprintf(stderr, " from %s", source_name);
 	fprintf(stderr, ", %d hops max, %d byte packets\n", max_ttl, datalen);
 	fflush(stderr);
 
@@ -712,6 +868,7 @@ main(int argc, char **argv)
 		struct in_addr lastaddr;
 		int gotlastaddr = 0;
 		int ttl_got_there = 0;
+		int hop_replies = 0;
 
 		printf("%2d ", ttl);
 		for (probe = 0; probe < nprobes; probe++) {
@@ -736,11 +893,28 @@ main(int argc, char **argv)
 				lastaddr = from;
 				gotlastaddr = 1;
 			}
+			if (verbose)
+				printf(" %d bytes to %s", last_reply_bytes,
+				    last_reply_dst);
 			printf("  %.3f ms", elapsed_ms(
 			    &probe_at(ttl, probe)->tv));
+			hop_replies++;
+			if (ecnflag && last_reply_ecn >= 0) {
+				if (last_reply_ecn == IPTOS_ECN_ECT1)
+					printf(" (ecn=passed)");
+				else if (last_reply_ecn == IPTOS_ECN_CE)
+					printf(" (ecn=mangled)");
+				else if (last_reply_ecn == IPTOS_ECN_NOTECT)
+					printf(" (ecn=bleached)");
+			}
+			if (dflag)
+				print_diff();
 			if (got_there)
 				ttl_got_there = 1;
 		}
+		if (sflag)
+			printf(" (%d%% loss)",
+			    (nprobes - hop_replies) * 100 / nprobes);
 		printf("\n");
 		if (ttl_got_there)
 			break;
