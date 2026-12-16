@@ -1,3 +1,4 @@
+## 2026-12-16 - D10 gate PASS: iso9660 + kcgen ported to strict Denim (461/461 + 1687/1687 proved, fmt clean, D10-probe 11/11 twice; 10 .pk removed, mkimage.sh denim backends)
 ## 2026-12-16 - C243 gate PASS: libsystem_kernel breadth 20 (probe-only; 2165 checks, warm BULKTEST PASS 17:04, no wrapper bug found)
 ## 2026-12-16 - D9 gate PASS: disk+hfs ported to strict Denim (522/522 + 674/674 proved, fmt clean, D9-probe PASS x2; 9 .pk removed)
 ## 2026-12-16 - F157 gate PASS: Foundation breadth 29 (KVC @count, de_DE measure, decomposableCharacterSet.bitmap; warm BULKTEST PASS 15:44; promoted Foundation 0b24d008)

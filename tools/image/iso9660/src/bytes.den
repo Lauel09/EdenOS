@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: MPL-2.0
 // Shared byte/string helpers for the iso9660 port (patterns from the disk port).
 use std.strings
+use std.math
 
 pub enum Fail {
     Msg(m: string)
@@ -90,9 +92,9 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
             c2 := u32(b[i + 2])
             c3 := u32(b[i + 3])
             if c1 >= u32(0x80) && c1 <= u32(0xBF) && c2 >= u32(0x80) && c2 <= u32(0xBF) &&
-                    c3 >= u32(0x80) && c3 <= u32(0xBF) {
+            c3 >= u32(0x80) && c3 <= u32(0xBF) {
                 cp := ((lead & u32(7)) << 18) | ((c1 & u32(63)) << 12) |
-                    ((c2 & u32(63)) << 6) | (c3 & u32(63))
+                ((c2 & u32(63)) << 6) | (c3 & u32(63))
                 if cp >= u32(0x10000) && cp <= u32(0x10FFFF) {
                     return Dec{cp: cp, nb: 4, ok: true}
                 }
@@ -129,9 +131,9 @@ fn disp(s: string) -> string {
         if !d.ok {
             out.write("\\udc{b[i]:02x}")
         } else {
-            out.write(slice_b(b, i, i.sat_add(step)))
+            out.write(slice_b(b, i, math.sat_add(i, step)))
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return out.finish()
 }
@@ -177,7 +179,7 @@ fn py_repr(s: string) -> string {
             if c < u8(0x20) || c == u8(0x7f) {
                 out.write("\\x{c:02x}")
             } else {
-                out.write(slice_b(b, i, i.sat_add(1)))
+                out.write(slice_b(b, i, math.sat_add(i, 1)))
             }
         } else {
             d := decode_utf8(b, i)
@@ -186,7 +188,7 @@ fn py_repr(s: string) -> string {
                 step = 1
             }
             if d.ok && d.cp >= u32(0xA0) {
-                out.write(slice_b(b, i, i.sat_add(step)))
+                out.write(slice_b(b, i, math.sat_add(i, step)))
             } else if d.ok && d.cp <= u32(0xFF) {
                 out.write("\\x{d.cp:02x}")
             } else if d.ok && d.cp <= u32(0xFFFF) {
@@ -198,7 +200,7 @@ fn py_repr(s: string) -> string {
                 step = 1
             }
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     out.write(quote)
     return out.finish()
@@ -227,7 +229,7 @@ fn u8_of(v: u64) -> u8 {
 
 fn is_ws(c: u8) -> bool {
     return c == u8(32) || c == u8(9) || c == u8(10) || c == u8(11) || c == u8(12) ||
-        c == u8(13)
+    c == u8(13)
 }
 
 fn parse_int10(s: string) -> Option[Bound] {
@@ -274,7 +276,7 @@ fn parse_int10(s: string) -> Option[Bound] {
             return None
         }
         d := u64(int(c) - 48)
-        v = v.sat_mul(u64(10)).sat_add(d)
+        v = math.sat_add(math.sat_mul(v, u64(10)), d)
         seen = true
         prev_digit = true
         lo += 1
@@ -370,7 +372,7 @@ fn dec_int(v: int) -> string {
     if v < 0 {
         mut out := strings.Builder.with_cap(24)
         out.write("-")
-        out.write(dec_u64(len_u64(0.sat_sub(v))))
+        out.write(dec_u64(len_u64(math.sat_sub(0, v))))
         return out.finish()
     }
     return dec_u64(len_u64(v))
@@ -415,23 +417,23 @@ fn civil_from_days(days0: int) -> Civil {
     if days > 3000000 {
         days = 3000000
     }
-    z := days.sat_add(719468)
+    z := math.sat_add(days, 719468)
     mut era := z / 146097
     if z < 0 && z % 146097 != 0 {
-        era = era.sat_sub(1)
+        era = math.sat_sub(era, 1)
     }
-    doe := z.sat_sub(era.sat_mul(146097))
-    yoe := (doe.sat_sub(doe / 1460).sat_add(doe / 36524).sat_sub(doe / 146096)) / 365
-    mut y := yoe.sat_add(era.sat_mul(400))
-    doy := doe.sat_sub(365.sat_mul(yoe).sat_add(yoe / 4).sat_sub(yoe / 100))
-    mp := (5.sat_mul(doy).sat_add(2)) / 153
-    d := doy.sat_sub((153.sat_mul(mp).sat_add(2)) / 5).sat_add(1)
-    mut m := mp.sat_add(3)
+    doe := math.sat_sub(z, math.sat_mul(era, 146097))
+    yoe := (math.sat_sub(math.sat_add(math.sat_sub(doe, doe / 1460), doe / 36524), doe / 146096)) / 365
+    mut y := math.sat_add(yoe, math.sat_mul(era, 400))
+    doy := math.sat_sub(doe, math.sat_sub(math.sat_add(math.sat_mul(365, yoe), yoe / 4), yoe / 100))
+    mp := (math.sat_add(math.sat_mul(5, doy), 2)) / 153
+    d := math.sat_add(math.sat_sub(doy, (math.sat_add(math.sat_mul(153, mp), 2)) / 5), 1)
+    mut m := math.sat_add(mp, 3)
     if mp >= 10 {
-        m = mp.sat_sub(9)
+        m = math.sat_sub(mp, 9)
     }
     if m <= 2 {
-        y = y.sat_add(1)
+        y = math.sat_add(y, 1)
     }
     return Civil{year: y, mon: m, day: d, hour: 0, min: 0, sec: 0}
 }
@@ -487,24 +489,24 @@ fn year4_bytes(y: int) -> [..]u8 {
     mut out := [..]u8{}
     if y < 0 {
         out.push(u8(45))
-        ay := 0.sat_sub(y)
-        out.push(u8_of(len_u64((ay / 100).sat_add(48))))
-        out.push(u8_of(len_u64(((ay / 10) % 10).sat_add(48))))
-        out.push(u8_of(len_u64((ay % 10).sat_add(48))))
+        ay := math.sat_sub(0, y)
+        out.push(u8_of(len_u64(math.sat_add((ay / 100), 48))))
+        out.push(u8_of(len_u64(math.sat_add(((ay / 10) % 10), 48))))
+        out.push(u8_of(len_u64(math.sat_add((ay % 10), 48))))
         return out
     }
-    out.push(u8_of(len_u64((y / 1000).sat_add(48))))
-    out.push(u8_of(len_u64(((y / 100) % 10).sat_add(48))))
-    out.push(u8_of(len_u64(((y / 10) % 10).sat_add(48))))
-    out.push(u8_of(len_u64((y % 10).sat_add(48))))
+    out.push(u8_of(len_u64(math.sat_add((y / 1000), 48))))
+    out.push(u8_of(len_u64(math.sat_add(((y / 100) % 10), 48))))
+    out.push(u8_of(len_u64(math.sat_add(((y / 10) % 10), 48))))
+    out.push(u8_of(len_u64(math.sat_add((y % 10), 48))))
     return out
 }
 
 fn dir_date_bytes(c: Civil) -> [..]u8 {
     mut out := [..]u8{}
-    mut yb := c.year.sat_sub(1900) % 256
+    mut yb := math.sat_sub(c.year, 1900) % 256
     if yb < 0 {
-        yb = yb.sat_add(256)
+        yb = math.sat_add(yb, 256)
     }
     out.push(u8_of(len_u64(yb)))
     out.push(u8_of(len_u64(c.mon)))

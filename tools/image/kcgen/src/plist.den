@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: MPL-2.0
 // Property-list (XML) parse and emit, matching Python plistlib's XML
 // serialization byte for byte (sorted keys, tab indent, base64 <data>).
+use std.math
 use std.strings
 
 pub const P_STR = 0
@@ -123,7 +125,7 @@ fn find_pair(nodes: []PNode, kids: []int, key: string, last: bool) -> int {
                 return found
             }
         }
-        i = i.sat_add(2)
+        i = math.sat_add(i, 2)
     }
     return found
 }
@@ -217,7 +219,7 @@ pub fn clone_plist(src: Plist) -> Result[Plist, Fail] {
         map.push(-1)
     }
     root := clone_tree(src, src.root, mut nodes, mut map)
-    return Plist{nodes: nodes, root: root}
+    return Plist{nodes: own nodes, root: root}
 }
 
 // ---------- parser ----------
@@ -300,20 +302,20 @@ fn skip_misc(mut p: XmlParser) -> Result[void, Fail] {
             break
         }
         if starts_at(p, "<!--") {
-            end := find_from(p, p.pos.sat_add(4), "-->") or {
+            end := find_from(p, math.sat_add(p.pos, 4), "-->") or {
                 return Err(fail("unterminated XML comment"))
             }
-            p.pos = end.sat_add(3)
+            p.pos = math.sat_add(end, 3)
         } else if starts_at(p, "<?") {
-            end := find_from(p, p.pos.sat_add(2), "?>") or {
+            end := find_from(p, math.sat_add(p.pos, 2), "?>") or {
                 return Err(fail("unterminated XML declaration"))
             }
-            p.pos = end.sat_add(2)
+            p.pos = math.sat_add(end, 2)
         } else if starts_at(p, "<!") {
-            end := find_from(p, p.pos.sat_add(2), ">") or {
+            end := find_from(p, math.sat_add(p.pos, 2), ">") or {
                 return Err(fail("unterminated XML declaration"))
             }
-            p.pos = end.sat_add(1)
+            p.pos = math.sat_add(end, 1)
         } else {
             break
         }
@@ -333,7 +335,7 @@ fn read_name(mut p: XmlParser) -> Result[string, Fail] {
         }
         c := []u8(p.data)[p.pos]
         if c == u8(32) || c == u8(9) || c == u8(10) || c == u8(13) ||
-                c == u8(47) || c == u8(62) {
+        c == u8(47) || c == u8(62) {
             break
         }
         p.pos += 1
@@ -360,7 +362,7 @@ fn finish_tag(mut p: XmlParser) -> Result[bool, Fail] {
         } else if c == u8(62) {
             return closed
         } else if c != u8(32) && c != u8(9) && c != u8(10) && c != u8(13) &&
-                !closed {
+        !closed {
             // attribute text; quotes may hold '>' but plists have no such attributes
             closed = false
         }
@@ -372,7 +374,7 @@ fn open_tag(mut p: XmlParser) -> Result[Tag, Fail] {
     skip_misc(mut p)?
     name := read_name(mut p)?
     closed := finish_tag(mut p)?
-    return Tag{name: name, closed: closed}
+    return Tag{name: own name, closed: closed}
 }
 
 fn utf8_append(mut out: [..]u8, cp: u32) -> Result[void, Fail] {
@@ -431,13 +433,13 @@ fn decode_text(raw: []u8) -> Result[string, Fail] {
             } else if ent.len == 2 && ent[0] == u8(103) && ent[1] == u8(116) {
                 out.push(u8(62))
             } else if ent.len == 3 && ent[0] == u8(97) && ent[1] == u8(109) &&
-                    ent[2] == u8(112) {
+            ent[2] == u8(112) {
                 out.push(u8(38))
             } else if ent.len == 4 && ent[0] == u8(113) && ent[1] == u8(117) &&
-                    ent[2] == u8(111) && ent[3] == u8(116) {
+            ent[2] == u8(111) && ent[3] == u8(116) {
                 out.push(u8(34))
             } else if ent.len == 4 && ent[0] == u8(97) && ent[1] == u8(112) &&
-                    ent[2] == u8(111) && ent[3] == u8(115) {
+            ent[2] == u8(111) && ent[3] == u8(115) {
                 out.push(u8(39))
             } else if ent.len > 1 && ent[0] == u8(35) {
                 mut cp := u32(0)
@@ -455,7 +457,7 @@ fn decode_text(raw: []u8) -> Result[string, Fail] {
                     if d < 0 || u32(d) >= base {
                         return Err(fail("bad XML character entity"))
                     }
-                    cp = cp.sat_mul(base).sat_add(u32(d))
+                    cp = math.sat_add(math.sat_mul(cp, base), u32(d))
                     j += 1
                 }
                 utf8_append(mut out, cp)?
@@ -487,7 +489,7 @@ fn element_text(mut p: XmlParser, name: string) -> Result[string, Fail] {
         return Err(fail("unterminated <{name}> element"))
     }
     raw := []u8(p.data)[start..end]
-    p.pos = end.sat_add([]u8(close).len)
+    p.pos = math.sat_add(end, []u8(close).len)
     return decode_text(raw)
 }
 
@@ -508,7 +510,7 @@ fn starts_close(mut p: XmlParser, name: string) -> Result[bool, Fail] {
         }
         c := []u8(p.data)[p.pos]
         if c == u8(32) || c == u8(9) || c == u8(10) || c == u8(13) ||
-                c == u8(62) {
+        c == u8(62) {
             break
         }
         p.pos += 1
@@ -552,7 +554,7 @@ fn parse_int_text(raw: string) -> Result[i64, Fail] {
         if d < 0 || i64(d) >= base {
             return Err(fail("bad <integer>"))
         }
-        v = v.sat_mul(base).sat_add(i64(d))
+        v = math.sat_add(math.sat_mul(v, base), i64(d))
         i += 1
     }
     if v < 0 {
@@ -668,7 +670,7 @@ fn dict_set_nodes(mut nodes: [..]PNode, dict_idx: int, key: string, val_idx: int
 }
 
 fn parse_plist(own data: string) -> Result[Plist, Fail] {
-    mut p := XmlParser{data: data, pos: 0, nodes: [..]PNode{}}
+    mut p := XmlParser{data: own data, pos: 0, nodes: [..]PNode{}}
     skip_misc(mut p)?
     root_tag := open_tag(mut p)?
     if root_tag.name != "plist" {
@@ -681,7 +683,7 @@ fn parse_plist(own data: string) -> Result[Plist, Fail] {
     if !starts_close(mut p, "plist")? {
         return Err(fail("expected </plist>"))
     }
-    return Plist{nodes: p.nodes, root: root}
+    return Plist{nodes: own p.nodes, root: root}
 }
 
 fn b64_val(c: u8) -> int {
@@ -822,7 +824,7 @@ fn sort_keys(nodes: []PNode, idx: []int) -> [..]int {
 fn write_data(mut out: strings.Builder, level: int, s: string) -> Result[void, Fail] {
     indent(mut out, level)
     out.write("<data>\n")
-    mut wrap := int(76).sat_sub(level.sat_mul(8))
+    mut wrap := math.sat_sub(int(76), math.sat_mul(level, 8))
     if wrap < 16 {
         wrap = 16
     }
@@ -880,7 +882,7 @@ fn emit_value(nodes: []PNode, idx: int, level: int, mut out: strings.Builder) ->
                 if c < 0 || c >= nodes.len {
                     return Err(fail("internal plist node index"))
                 }
-                emit_value(nodes, c, level.sat_add(1), mut out)?
+                emit_value(nodes, c, math.sat_add(level, 1), mut out)?
             }
             indent(mut out, level)
             out.write("</array>\n")
@@ -900,7 +902,7 @@ fn emit_value(nodes: []PNode, idx: int, level: int, mut out: strings.Builder) ->
                     break
                 }
                 keys.push(kids[i])
-                i = i.sat_add(2)
+                i = math.sat_add(i, 2)
             }
             sorted := sort_keys(nodes, keys)
             indent(mut out, level)
@@ -910,7 +912,7 @@ fn emit_value(nodes: []PNode, idx: int, level: int, mut out: strings.Builder) ->
                 if sk < 0 || sk >= nodes.len {
                     return Err(fail("internal plist node index"))
                 }
-                simple_text(mut out, level.sat_add(1), "key", nodes[sk].sval)?
+                simple_text(mut out, math.sat_add(level, 1), "key", nodes[sk].sval)?
                 // value index sits right after its key
                 mut val := -1
                 mut j := 0
@@ -925,12 +927,12 @@ fn emit_value(nodes: []PNode, idx: int, level: int, mut out: strings.Builder) ->
                         val = kids[j + 1]
                         break
                     }
-                    j = j.sat_add(2)
+                    j = math.sat_add(j, 2)
                 }
                 if val < 0 {
                     return Err(fail("internal plist dict mismatch"))
                 }
-                emit_value(nodes, val, level.sat_add(1), mut out)?
+                emit_value(nodes, val, math.sat_add(level, 1), mut out)?
             }
             indent(mut out, level)
             out.write("</dict>\n")

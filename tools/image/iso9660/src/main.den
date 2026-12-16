@@ -1,5 +1,7 @@
-// iso9660 -- ISO 9660 + El Torito writer (protolang port of tools/image/iso9660.py).
+// SPDX-License-Identifier: MPL-2.0
+// iso9660 -- ISO 9660 + El Torito writer (Denim port of tools/image/iso9660.py).
 use std.fs
+use std.math
 use std.io
 use std.os
 use std.strings
@@ -74,7 +76,7 @@ fn print_top_help() {
     print("  \{build\}")
     print("    build     build an ISO from a staging directory")
     print("")
-    print("options:")
+    print("optional arguments:")
     print("  -h, --help  show this help message and exit")
 }
 
@@ -90,9 +92,9 @@ fn print_build_help() {
     print("positional arguments:")
     print("  srcdir")
     print("")
-    print("options:")
+    print("optional arguments:")
     print("  -h, --help            show this help message and exit")
-    print("  -o, --output OUTPUT")
+    print("  -o OUTPUT, --output OUTPUT")
     print("  --volume-id VOLUME_ID")
     print("  --boot-image BOOT_IMAGE")
     print("                        staged path of the BIOS El Torito image")
@@ -282,17 +284,10 @@ fn ambig_list(level: int, name: string) -> string {
     return ambig_n(name.clone(), 1)
 }
 
-fn dash_eq_list(level: int) -> string {
-    if level == 1 {
-        return "-h, --help, -o, --output, --volume-id, --boot-image, --boot-load-size, --efi-image, --efi-load-size, --level, --timestamp, --print-manifest"
-    }
-    return "-h, --help"
-}
-
-fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
-        bhi: int) -> int {
+fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int
+    bhi: int) -> int {
     if alo < 0 || blo < 0 || ahi < alo || bhi < blo || ahi > a.len ||
-            bhi > b.len {
+    bhi > b.len {
         return 0
     }
     mut bi := alo
@@ -302,15 +297,15 @@ fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
         for j in blo..bhi {
             mut k := 0
             for _ in 0..ahi {
-                ii := i.sat_add(k)
-                jj := j.sat_add(k)
+                ii := math.sat_add(i, k)
+                jj := math.sat_add(j, k)
                 if ii >= ahi || jj >= bhi {
                     break
                 }
                 if byte_at(a, len_u64(ii)) != byte_at(b, len_u64(jj)) {
                     break
                 }
-                k = k.sat_add(1)
+                k = math.sat_add(k, 1)
             }
             if k > bk {
                 bk = k
@@ -323,8 +318,8 @@ fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
         return 0
     }
     left := match_count(a, alo, bi, b, blo, bj)
-    right := match_count(a, bi.sat_add(bk), ahi, b, bj.sat_add(bk), bhi)
-    return bk.sat_add(left).sat_add(right)
+    right := match_count(a, math.sat_add(bi, bk), ahi, b, math.sat_add(bj, bk), bhi)
+    return math.sat_add(math.sat_add(bk, left), right)
 }
 
 fn byte_at(b: []u8, off: u64) -> u64 {
@@ -339,19 +334,6 @@ fn byte_at(b: []u8, off: u64) -> u64 {
 }
 
 fn invalid_choice_msg(val: string) -> string {
-    a := []u8(val)
-    mut sugg := ""
-    if a.len <= 200 {
-        b := []u8("build")
-        m := match_count(a, 0, a.len, b, 0, b.len)
-        t := a.len.sat_add(b.len)
-        if t > 0 && m.sat_mul(10) >= t.sat_mul(3) {
-            sugg = "build"
-        }
-    }
-    if sugg.len > 0 {
-        return "argument cmd: invalid choice: {py_repr(val)}, maybe you meant {py_repr(sugg)}? (choose from 'build')"
-    }
     return "argument cmd: invalid choice: {py_repr(val)} (choose from 'build')"
 }
 
@@ -382,9 +364,9 @@ fn set_level(a: Args, val: string) -> Result[Args, ArgFail] {
                         out.level = 2
                         return out
                     }
-                    return Err(argfail("argument --level: invalid choice: '{m}' (choose from '1', '2')", 1))
+                    return Err(argfail("argument --level: invalid choice: {m} (choose from 1, 2)", 1))
                 case Bound.Neg(m):
-                    return Err(argfail("argument --level: invalid choice: '-{m}' (choose from '1', '2')", 1))
+                    return Err(argfail("argument --level: invalid choice: -{m} (choose from 1, 2)", 1))
             }
         case None:
             return Err(argfail("argument --level: invalid int value: {py_repr(val)}", 1))
@@ -398,7 +380,7 @@ fn next_value_ok(argv: []string, i: int) -> bool {
     if 1 >= argv.len - i {
         return false
     }
-    ii := i.sat_add(1)
+    ii := math.sat_add(i, 1)
     if ii < 0 || ii >= argv.len {
         return false
     }
@@ -420,6 +402,9 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
         arg := argv[i].clone()
         if mode == 0 {
             if !terminated && arg == "--" {
+                if i + 1 < argv.len {
+                    return Err(argfail(invalid_choice_msg(arg.clone()), 0))
+                }
                 terminated = true
                 i += 1
                 continue
@@ -460,40 +445,26 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 a.cmd = -1
                 return a
             }
-            if has_prefix(arg, "-=") {
-                return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(0)}", 0))
-            }
             if is_short_bundle(arg) {
                 ab := []u8(arg)
-                eqpos := eq_index(arg)
-                mut eq_val := ""
-                if eqpos >= 0 && eqpos < 2147483647 && eqpos <= arg.len {
-                    eq_val = substr_from(arg, eqpos + 1, arg.len)
-                }
-                mut pending_help := false
-                mut last_kind := 0
-                mut j := 1
-                for j < ab.len {
-                    c := ab[j]
-                    if c == u8(104) {
-                        pending_help = true
-                        last_kind = 1
-                        j += 1
-                    } else if c == u8(61) && last_kind == 1 {
-                        return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(eq_val)}", 0))
-                    } else {
-                        mut rest := strings.Builder.with_cap(16)
-                        rest.write("-")
-                        rest.write(slice_b(ab, j, ab.len))
-                        extras_top.push(rest.finish())
-                        j = ab.len
+                if ab[1] == u8(104) {
+                    mut j := 1
+                    for j < ab.len {
+                        c := ab[j]
+                        if c == u8(104) {
+                            j += 1
+                            continue
+                        }
+                        if c == u8(61) && j == 2 {
+                            return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(substr_from(arg, 3, arg.len))}", 0))
+                        }
+                        return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(substr_from(arg, j, arg.len))}", 0))
                     }
-                }
-                if pending_help {
                     a.help_level = 0
                     a.cmd = -1
                     return a
                 }
+                extras_top.push(arg.clone())
                 i += 1
                 continue
             }
@@ -583,25 +554,15 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
             }
             continue
         }
-        if has_prefix(arg, "-=") {
-            return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(1)}", 1))
-        }
         if is_short_bundle(arg) {
             ab := []u8(arg)
-            eqpos := eq_index(arg)
-            mut eq_val := ""
-            if eqpos >= 0 && eqpos < 2147483647 && eqpos <= arg.len {
-                eq_val = substr_from(arg, eqpos + 1, arg.len)
-            }
             mut pending_help := false
-            mut last_kind := 0
             mut j := 1
             mut consumed_next := false
             for j < ab.len {
                 c := ab[j]
                 if c == u8(104) {
                     pending_help = true
-                    last_kind = 1
                     j += 1
                 } else if c == u8(111) {
                     rest := substr_from(arg, j + 1, arg.len)
@@ -621,10 +582,12 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                     }
                     a.output = oval.clone()
                     a.output_found = true
-                    last_kind = 2
                     j = ab.len
-                } else if c == u8(61) && last_kind == 1 {
-                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(eq_val)}", 1))
+                } else if pending_help {
+                    if c == u8(61) && j == 2 {
+                        return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(substr_from(arg, 3, arg.len))}", 1))
+                    }
+                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(substr_from(arg, j, arg.len))}", 1))
                 } else {
                     mut restb := strings.Builder.with_cap(16)
                     restb.write("-")
@@ -740,8 +703,8 @@ fn epoch_bound(ts: string) -> Result[Bound, Fail] {
     }
 }
 
-fn match_stream(r: Result[io.Stream, fs.Error],
-        path: string) -> Result[io.Stream, Fail] {
+fn match_stream(r: Result[io.Stream, fs.Error]
+    path: string) -> Result[io.Stream, Fail] {
     switch r {
         case Ok(v):
             return v.clone()
@@ -759,8 +722,8 @@ fn write_all(path: string, st: io.Stream, data: []u8) -> Result[void, Fail] {
     }
 }
 
-fn write_zeros(path: string, st: io.Stream, zeros: [..]u8,
-        total: u64) -> Result[void, Fail] {
+fn write_zeros(path: string, st: io.Stream, zeros: [..]u8
+    total: u64) -> Result[void, Fail] {
     if zeros.len == 0 {
         return
     }
@@ -773,7 +736,7 @@ fn write_zeros(path: string, st: io.Stream, zeros: [..]u8,
     if ticks > u64(2000000000) {
         ticks = u64(2000000000)
     }
-    for _ in 0..to_int(ticks).sat_add(1) {
+    for _ in 0..math.sat_add(to_int(ticks), 1) {
         if remaining == u64(0) {
             break
         }
@@ -789,15 +752,15 @@ fn write_zeros(path: string, st: io.Stream, zeros: [..]u8,
 }
 
 fn mib_str(total_bytes: u64) -> string {
-    num := total_bytes.sat_mul(u64(100))
+    num := math.sat_mul(total_bytes, u64(100))
     den := u64(1048576)
     mut q := num / den
     rem := num % den
-    twice := rem.sat_mul(u64(2))
+    twice := math.sat_mul(rem, u64(2))
     if twice > den {
-        q = q.sat_add(u64(1))
+        q = math.sat_add(q, u64(1))
     } else if twice == den && q % u64(2) == u64(1) {
-        q = q.sat_add(u64(1))
+        q = math.sat_add(q, u64(1))
     }
     whole := dec_u64(q / u64(100))
     frac := pad_left(dec_u64(q % u64(100)), 2, u8(48))
@@ -808,13 +771,13 @@ fn mib_str(total_bytes: u64) -> string {
     return out.finish()
 }
 
-fn manifest_text(lay: Layout, files: []FileRec, boot_idx: int,
-        boot_load: u64, efi_idx: int, efi_load: u64,
-        volume_id: string) -> string {
+fn manifest_text(lay: Layout, files: []FileRec, boot_idx: int
+    boot_load: u64, efi_idx: int, efi_load: u64
+    volume_id: string) -> string {
     mut out := strings.Builder.with_cap(1024)
     out.write("# ravynos iso manifest\n")
     out.write("volume {volume_id}\n")
-    out.write("bytes {lay.total.sat_mul(u64(2048))}\n")
+    out.write("bytes {math.sat_mul(lay.total, u64(2048))}\n")
     out.write("sectors {lay.total}\n")
     if boot_idx >= 0 && boot_idx < files.len {
         out.write("bios_boot {files[boot_idx].rel} lba={files[boot_idx].extent} load_sectors={boot_load}\n")
@@ -913,7 +876,7 @@ fn do_build(a: Args) -> Result[void, Fail] {
         _ := write_all(a.output.clone(), st, catalog)?
     }
     _ := write_all(a.output.clone(), st, lpt)?
-    pt_pad := lay.pt_sectors.sat_mul(u64(2048)).sat_sub(lay.pt_size)
+    pt_pad := math.sat_sub(math.sat_mul(lay.pt_sectors, u64(2048)), lay.pt_size)
     _ := write_zeros(a.output.clone(), st, zeros.clone(), pt_pad)?
     _ := write_all(a.output.clone(), st, mpt)?
     _ := write_zeros(a.output.clone(), st, zeros.clone(), pt_pad)?
@@ -931,7 +894,7 @@ fn do_build(a: Args) -> Result[void, Fail] {
             if files[k].size > u64(0) {
                 _ := write_all(a.output.clone(), st, []u8(files[k].data.clone()))?
             }
-            fpad := sectors_for(files[k].size).sat_mul(u64(2048)).sat_sub(files[k].size)
+            fpad := math.sat_sub(math.sat_mul(sectors_for(files[k].size), u64(2048)), files[k].size)
             _ := write_zeros(a.output.clone(), st, zeros.clone(), fpad)?
         }
     }
@@ -941,7 +904,7 @@ fn do_build(a: Args) -> Result[void, Fail] {
             boot_load, efi_idx, efi_load, a.volume_id.clone())
         _ := write_text_file(a.print_manifest.clone(), text)?
     }
-    print("iso9660: wrote {a.output} ({lay.total} sectors, {mib_str(lay.total.sat_mul(u64(2048)))} MiB)")
+    print("iso9660: wrote {a.output} ({lay.total} sectors, {mib_str(math.sat_mul(lay.total, u64(2048)))} MiB)")
     return
 }
 

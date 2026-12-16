@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: MPL-2.0
 // ISO 9660 + El Torito tree, layout and records for the port.
 use std.fs
+use std.math
 use std.strings
 
 struct DirRec {
@@ -87,7 +89,7 @@ fn upper_str(s: string) -> string {
         } else {
             out.buf.push(b[i])
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return out.finish()
 }
@@ -143,7 +145,7 @@ fn keep_d(s: string) -> string {
             }
             cp := d.cp
             if (cp >= u32(65) && cp <= u32(90)) || (cp >= u32(48) && cp <= u32(57)) ||
-                    cp == u32(95) {
+            cp == u32(95) {
                 good = true
             }
         }
@@ -152,7 +154,7 @@ fn keep_d(s: string) -> string {
         } else {
             out.buf.push(u8(95))
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return out.finish()
 }
@@ -164,7 +166,7 @@ fn mangle(name: string, level: int) -> string {
     mut ext := ""
     if dot >= 0 {
         base = substr_from(upper, 0, dot)
-        ext = substr_from(upper, dot.sat_add(1), upper.len)
+        ext = substr_from(upper, math.sat_add(dot, 1), upper.len)
     }
     base = keep_d(base)
     ext = keep_d(ext)
@@ -184,7 +186,7 @@ fn mangle(name: string, level: int) -> string {
         }
         mut room := 30
         if ext.len > 0 {
-            room = 30.sat_sub(ext.len.sat_add(1))
+            room = math.sat_sub(30, math.sat_add(ext.len, 1))
         }
         if room < 1 {
             room = 1
@@ -214,7 +216,7 @@ fn unique_ident(ident: string, mut used: [..]string, level: int) -> Result[strin
     mut ext := ""
     if dot >= 0 {
         stem = substr_from(ident, 0, dot)
-        ext = substr_from(ident, dot.sat_add(1), ident.len)
+        ext = substr_from(ident, math.sat_add(dot, 1), ident.len)
     }
     mut n := 1
     for _ in 0..1000 {
@@ -240,7 +242,7 @@ fn unique_ident(ident: string, mut used: [..]string, level: int) -> Result[strin
         } else {
             mut room := 30 - suffix.len
             if ext.len > 0 {
-                room = room.sat_sub(ext.len.sat_add(1))
+                room = math.sat_sub(room, math.sat_add(ext.len, 1))
             }
             if room < 1 {
                 room = 1
@@ -323,7 +325,7 @@ fn path_valid_utf8(s: string) -> bool {
         if step < 1 || step > 4 {
             step = 1
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     return i >= b.len
 }
@@ -358,6 +360,8 @@ fn errno_text(path: string, e: fs.Error) -> string {
             return "[Errno 13] Permission denied: {py_repr(path)}"
         case fs.Error.Io(_):
             return errno_text_io(path.clone())
+        case fs.Error.Exists(_):
+            return "[Errno 17] File exists: {py_repr(path)}"
     }
 }
 
@@ -368,6 +372,8 @@ fn err_text_for_list_root(srcdir: string, e: fs.Error) -> string {
         case fs.Error.NotFound(_):
             return "not a directory: {disp(srcdir)}"
         case fs.Error.Io(_):
+            return "not a directory: {disp(srcdir)}"
+        case fs.Error.Exists(_):
             return "not a directory: {disp(srcdir)}"
     }
 }
@@ -403,8 +409,8 @@ fn sort_entry_indices(entries: [..]fs.DirEntry) -> [..]int {
     return out
 }
 
-fn walk(mut dirs: [..]DirRec, mut files: [..]FileRec, path: string,
-        dir_idx: int, rel: string, level: int) -> Result[void, Fail] {
+fn walk(mut dirs: [..]DirRec, mut files: [..]FileRec, path: string
+    dir_idx: int, rel: string, level: int) -> Result[void, Fail] {
     mut entries := [..]fs.DirEntry{}
     switch fs.list(path.clone()) {
         case Ok(v):
@@ -544,17 +550,17 @@ fn assign_numbers(mut dirs: [..]DirRec) -> [..]int {
         for ki in 0..kids.len {
             k := kids[ki]
             if k >= 0 && k < dirs.len {
-                dirs[k].number = ordered.len.sat_add(1)
+                dirs[k].number = math.sat_add(ordered.len, 1)
             }
             ordered.push(k)
         }
-        i = i.sat_add(1)
+        i = math.sat_add(i, 1)
     }
     return ordered
 }
 
 fn sectors_for(n: u64) -> u64 {
-    return n.sat_add(u64(2047)) / u64(2048)
+    return math.sat_add(n, u64(2047)) / u64(2048)
 }
 
 fn both32_into(mut out: [..]u8, v: u64) -> Result[void, Fail] {
@@ -615,8 +621,8 @@ fn pack16_into(mut out: [..]u8, v: u64, big: bool) -> Result[void, Fail] {
     return
 }
 
-fn dir_record(ident: [..]u8, extent: u64, size: u64, is_dir: bool,
-        c: Civil) -> Result[[..]u8, Fail] {
+fn dir_record(ident: [..]u8, extent: u64, size: u64, is_dir: bool
+    c: Civil) -> Result[[..]u8, Fail] {
     mut rec := [..]u8{}
     rec.push(u8(0))
     rec.push(u8(0))
@@ -661,8 +667,8 @@ fn pack_record(mut out: [..]u8, rec: [..]u8) {
     }
 }
 
-fn dir_data(didx: int, dirs: []DirRec, files: []FileRec,
-        c: Civil) -> Result[[..]u8, Fail] {
+fn dir_data(didx: int, dirs: []DirRec, files: []FileRec
+    c: Civil) -> Result[[..]u8, Fail] {
     if didx < 0 || didx >= dirs.len {
         return Err(fail("internal directory index out of range"))
     }
@@ -708,8 +714,8 @@ fn dir_data(didx: int, dirs: []DirRec, files: []FileRec,
     return out
 }
 
-fn path_table(ordered: [..]int, dirs: []DirRec,
-        big: bool) -> Result[[..]u8, Fail] {
+fn path_table(ordered: [..]int, dirs: []DirRec
+    big: bool) -> Result[[..]u8, Fail] {
     mut out := [..]u8{}
     for oi in 0..ordered.len {
         idx := ordered[oi]
@@ -761,7 +767,7 @@ fn pad_ascii(text: string, width: int, padbyte: u8) -> [..]u8 {
         } else {
             out.push(u8(63))
         }
-        i = i.sat_add(step)
+        i = math.sat_add(i, step)
     }
     mut k := out.len
     for k < width {
@@ -774,7 +780,7 @@ fn pad_ascii(text: string, width: int, padbyte: u8) -> [..]u8 {
 fn put_slice(mut sector: [..]u8, off: int, data: [..]u8) {
     mut i := 0
     for i < data.len {
-        idx := off.sat_add(i)
+        idx := math.sat_add(off, i)
         if idx >= 0 && idx < sector.len && i >= 0 && i < data.len {
             sector[idx] = data[i]
         }
@@ -797,9 +803,9 @@ fn zeros_sector() -> [..]u8 {
     return out
 }
 
-fn primary_volume_descriptor(volume_id: string, total_sectors: u64,
-        path_table_size: u64, l_path_lba: u64, m_path_lba: u64,
-        root_extent: u64, root_size: u64, c: Civil) -> Result[[..]u8, Fail] {
+fn primary_volume_descriptor(volume_id: string, total_sectors: u64
+    path_table_size: u64, l_path_lba: u64, m_path_lba: u64
+    root_extent: u64, root_size: u64, c: Civil) -> Result[[..]u8, Fail] {
     mut d := zeros_sector()
     put_byte(mut d, 0, u8(1))
     put_slice(mut d, 1, owned_bytes("CD001"))
@@ -887,8 +893,8 @@ fn catalog_entry(lba: u64, load_sectors: u64) -> Result[[..]u8, Fail] {
     return e
 }
 
-fn boot_catalog(has_bios: bool, bios_lba: u64, bios_load: u64,
-        has_efi: bool, efi_lba: u64, efi_load: u64) -> Result[[..]u8, Fail] {
+fn boot_catalog(has_bios: bool, bios_lba: u64, bios_load: u64
+    has_efi: bool, efi_lba: u64, efi_load: u64) -> Result[[..]u8, Fail] {
     mut cat := zeros_sector()
     mut val := [..]u8{}
     for _ in 0..32 {
@@ -902,9 +908,9 @@ fn boot_catalog(has_bios: bool, bios_lba: u64, bios_load: u64,
     mut off := 0
     for _ in 0..16 {
         lo := byte_at(val, len_u64(off))
-        hi := byte_at(val, len_u64(off.sat_add(1)))
-        sum = sum.sat_add(lo.sat_add(hi.sat_mul(u64(256))))
-        off = off.sat_add(2)
+        hi := byte_at(val, len_u64(math.sat_add(off, 1)))
+        sum = math.sat_add(sum, math.sat_add(lo, math.sat_mul(hi, u64(256))))
+        off = math.sat_add(off, 2)
     }
     masked := sum & u64(0xFFFF)
     mut checksum := u64(0)
@@ -941,7 +947,7 @@ fn split_parts(relpath: string) -> [..]string {
     b := []u8(relpath)
     mut start := 0
     mut i := 0
-    for _ in 0..b.len.sat_add(1) {
+    for _ in 0..math.sat_add(b.len, 1) {
         if i > b.len {
             break
         }
@@ -953,15 +959,15 @@ fn split_parts(relpath: string) -> [..]string {
             if i > start {
                 out.push(substr_from(relpath, start, i))
             }
-            start = i.sat_add(1)
+            start = math.sat_add(i, 1)
         }
-        i = i.sat_add(1)
+        i = math.sat_add(i, 1)
     }
     return out
 }
 
-fn find_entry(dirs: []DirRec, files: []FileRec,
-        relpath: string) -> Result[int, Fail] {
+fn find_entry(dirs: []DirRec, files: []FileRec
+    relpath: string) -> Result[int, Fail] {
     wanted := split_parts(relpath)
     mut node := 0
     for wi in 0..wanted.len {
@@ -1005,13 +1011,13 @@ fn find_entry(dirs: []DirRec, files: []FileRec,
     return Err(fail("empty boot image path"))
 }
 
-fn resolve_efi_load(file_idx: int, files: []FileRec,
-        requested: string) -> Result[u64, Fail] {
+fn resolve_efi_load(file_idx: int, files: []FileRec
+    requested: string) -> Result[u64, Fail] {
     if file_idx < 0 || file_idx >= files.len {
         return u64(1)
     }
     fsize := files[file_idx].size
-    needed0 := fsize.sat_add(u64(511)) / u64(512)
+    needed0 := math.sat_add(fsize, u64(511)) / u64(512)
     mut needed := needed0
     if needed < u64(1) {
         needed = u64(1)
@@ -1039,8 +1045,8 @@ fn resolve_efi_load(file_idx: int, files: []FileRec,
     }
 }
 
-fn layout(mut dirs: [..]DirRec, mut files: [..]FileRec, has_boot: bool,
-        c: Civil) -> Result[Layout, Fail] {
+fn layout(mut dirs: [..]DirRec, mut files: [..]FileRec, has_boot: bool
+    c: Civil) -> Result[Layout, Fail] {
     ordered := assign_numbers(mut dirs)
     pt0 := path_table(ordered.clone(), dirs.clone(), false)?
     pt_size := len_u64(pt0.len)
@@ -1050,23 +1056,23 @@ fn layout(mut dirs: [..]DirRec, mut files: [..]FileRec, has_boot: bool,
     }
     mut lba := u64(16)
     pvd_lba := lba
-    lba = lba.sat_add(u64(1))
+    lba = math.sat_add(lba, u64(1))
     mut br_lba := u64(0)
     if has_boot {
         br_lba = lba
-        lba = lba.sat_add(u64(1))
+        lba = math.sat_add(lba, u64(1))
     }
     mut term_lba := lba
-    lba = lba.sat_add(u64(1))
+    lba = math.sat_add(lba, u64(1))
     mut catalog_lba := u64(0)
     if has_boot {
         catalog_lba = lba
-        lba = lba.sat_add(u64(1))
+        lba = math.sat_add(lba, u64(1))
     }
     l_path_lba := lba
-    lba = lba.sat_add(pt_sectors)
+    lba = math.sat_add(lba, pt_sectors)
     m_path_lba := lba
-    lba = lba.sat_add(pt_sectors)
+    lba = math.sat_add(lba, pt_sectors)
     for oi in 0..ordered.len {
         idx := ordered[oi]
         if idx < 0 || idx >= dirs.len {
@@ -1076,7 +1082,7 @@ fn layout(mut dirs: [..]DirRec, mut files: [..]FileRec, has_boot: bool,
         dd := dir_data(idx, dirs.clone(), files.clone(), c)?
         dsize := len_u64(dd.len)
         dirs[idx].size = dsize
-        lba = lba.sat_add(dsize / u64(2048))
+        lba = math.sat_add(lba, dsize / u64(2048))
     }
     mut manifest := [..]ManEnt{}
     for oi in 0..ordered.len {
@@ -1090,7 +1096,7 @@ fn layout(mut dirs: [..]DirRec, mut files: [..]FileRec, has_boot: bool,
             files[k].extent = lba
             manifest.push(ManEnt{path: files[k].rel.clone(),
                 extent: lba, size: files[k].size})
-            lba = lba.sat_add(sectors_for(files[k].size))
+            lba = math.sat_add(lba, sectors_for(files[k].size))
         }
     }
     total := lba

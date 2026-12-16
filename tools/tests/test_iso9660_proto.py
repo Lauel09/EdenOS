@@ -109,17 +109,17 @@ USAGE_CASES = [
 ]
 
 
-def _proto_bin():
-    exe = os.environ.get("PROTO")
+def _denim_bin():
+    exe = os.environ.get("DENIM")
     if exe:
         return exe
-    found = shutil.which("proto")
+    found = shutil.which("denim")
     if found:
         return found
-    cand = os.path.expanduser("~/.local/bin/proto")
+    cand = os.path.expanduser("~/.local/bin/denim")
     if os.path.exists(cand):
         return cand
-    raise unittest.SkipTest("proto compiler not found (set PROTO)")
+    raise unittest.SkipTest("denim compiler not found (set DENIM)")
 
 
 class IsoProtoParity(unittest.TestCase):
@@ -127,8 +127,8 @@ class IsoProtoParity(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
-        cls.bin = os.path.join(cls.tmp.name, "iso9660-proto")
-        subprocess.run([_proto_bin(), "build", PROTO_PKG, "-o", cls.bin],
+        cls.bin = os.path.join(cls.tmp.name, "iso9660-denim")
+        subprocess.run([_denim_bin(), "build", PROTO_PKG, "-o", cls.bin],
                        check=True, stdout=subprocess.DEVNULL)
         shutil.rmtree(os.path.join(PROTO_PKG, "out"), ignore_errors=True)
         root = Path(cls.tmp.name)

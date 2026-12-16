@@ -18,17 +18,17 @@ PY_KCGEN = os.path.join(ROOT, "image", "kcgen.py")
 PROTO_PKG = os.path.join(ROOT, "image", "kcgen")
 
 
-def _proto_bin():
-    exe = os.environ.get("PROTO")
+def _denim_bin():
+    exe = os.environ.get("DENIM")
     if exe:
         return exe
-    found = shutil.which("proto")
+    found = shutil.which("denim")
     if found:
         return found
-    cand = os.path.expanduser("~/.local/bin/proto")
+    cand = os.path.expanduser("~/.local/bin/denim")
     if os.path.exists(cand):
         return cand
-    raise unittest.SkipTest("proto compiler not found (set PROTO)")
+    raise unittest.SkipTest("denim compiler not found (set DENIM)")
 
 
 class KcgenProtoParity(unittest.TestCase):
@@ -37,8 +37,8 @@ class KcgenProtoParity(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
         root = cls.tmp.name
-        cls.bin = os.path.join(root, "kcgen-proto")
-        subprocess.run([_proto_bin(), "build", PROTO_PKG, "-o", cls.bin],
+        cls.bin = os.path.join(root, "kcgen-denim")
+        subprocess.run([_denim_bin(), "build", PROTO_PKG, "-o", cls.bin],
                        check=True, stdout=subprocess.DEVNULL)
         shutil.rmtree(os.path.join(PROTO_PKG, "out"), ignore_errors=True)
         cls.dep = fixtures.make_kext(root, "com.example.dep", "dep",

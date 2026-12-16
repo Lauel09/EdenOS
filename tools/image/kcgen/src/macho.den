@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: MPL-2.0
 // Minimal Mach-O 64-bit little-endian parser (arm64), enough for kcgen.
 
+use std.math
 const MH_MAGIC_64 = u32(0xFEEDFACF)
 const CPU_TYPE_ARM64 = u32(0x0100000C)
 const LC_SEGMENT_64 = u32(0x19)
@@ -132,7 +134,7 @@ fn parse_section(b: []u8, off: int) -> Result[Section, Fail] {
     offset := u32_at(b, off + 48)
     align_ := u32_at(b, off + 52)
     flags := u32_at(b, off + 64)
-    return Section{sectname: sectname, segname: segname, addr: addr,
+    return Section{sectname: own sectname, segname: own segname, addr: addr,
         size: size, offset: offset, align_: align_, flags: flags,
         cmd_off: off}
 }
@@ -153,19 +155,30 @@ fn parse_segment(b: []u8, off: int) -> Result[Segment, Fail] {
     if nsects > u32(2147483647) {
         return Err(fail("segment sections exceed file"))
     }
-    if u64(nsects).sat_mul(u64(80)).sat_add(u64(72)) > u64(b.len & 2147483647) {
+    if math.sat_add(math.sat_mul(u64(nsects), u64(80)), u64(72)) > u64(b.len & 2147483647) {
         return Err(fail("segment sections exceed file"))
     }
     mut secs := [..]Section{}
     mut soff := off + 72
     for _ in 0..int(nsects) {
         secs.push(parse_section(b, soff)?)
-        soff = soff.sat_add(80)
+        soff = math.sat_add(soff, 80)
     }
-    return Segment{segname: segname, vmaddr: vmaddr, vmsize: vmsize,
+    return Segment{segname: own segname, vmaddr: vmaddr, vmsize: vmsize,
         fileoff: fileoff, filesize: filesize, maxprot: maxprot,
-        initprot: initprot, nsects: nsects, flags: flags, sections: secs,
+        initprot: initprot, nsects: nsects, flags: flags, sections: own secs,
         cmd_off: off, new_vmaddr: u64(0)}
+}
+
+fn dysymtab_u32(path: string, b: []u8, off: int, rel: int) -> Result[u32, Fail] {
+    p := math.sat_add(off, rel)
+    if p < 0 || p > b.len {
+        return Err(fail("{path}: truncated dysymtab command"))
+    }
+    if 4 > b.len - p {
+        return Err(fail("{path}: truncated dysymtab command"))
+    }
+    return u32_at(b, p)
 }
 
 pub fn parse_macho(path: string, own data: string) -> Result[MachO, Fail] {
@@ -230,22 +243,22 @@ pub fn parse_macho(path: string, own data: string) -> Result[MachO, Fail] {
                 return Err(fail("{path}: truncated dysymtab command"))
             }
             m.has_dysymtab = true
-            m.extreloff = u32_at(buf, off + 8 + 14 * 4)
-            m.nextrel = u32_at(buf, off + 8 + 15 * 4)
-            m.locreloff = u32_at(buf, off + 8 + 16 * 4)
-            m.nlocrel = u32_at(buf, off + 8 + 17 * 4)
+            m.extreloff = dysymtab_u32(path, buf, off, 8 + 14 * 4)?
+            m.nextrel = dysymtab_u32(path, buf, off, 8 + 15 * 4)?
+            m.locreloff = dysymtab_u32(path, buf, off, 8 + 16 * 4)?
+            m.nlocrel = dysymtab_u32(path, buf, off, 8 + 17 * 4)?
         } else if cmd == LC_SEGMENT_SPLIT_INFO ||
-                cmd == (LC_SEGMENT_SPLIT_INFO | u32(0x80000000)) {
+        cmd == (LC_SEGMENT_SPLIT_INFO | u32(0x80000000)) {
             m.has_split_info = true
         } else if cmd == LC_DYLD_CHAINED_FIXUPS {
             return Err(fail("{path}: LC_DYLD_CHAINED_FIXUPS present; chained fixups are not used by this tree's kext bundles and are not supported by kcgen"))
         } else if cmd == LC_DYLD_INFO_ONLY || cmd == LC_DYLD_EXPORTS_TRIE {
             return Err(fail("{path}: dyld info load command 0x{cmd:x} present; kcgen only handles dysymtab-relocated kext bundles"))
         }
-        off += int(cmdsize)
+        off = math.sat_add(off, int(cmdsize))
     }
     m.path = path.clone()
-    m.data = buf
+    m.data = own buf
     m.symbols = read_symbols(m)?
     mut flat := [..]Section{}
     for si in 0..m.segments.len {
@@ -258,7 +271,7 @@ pub fn parse_macho(path: string, own data: string) -> Result[MachO, Fail] {
             }
         }
     }
-    m.sections_flat = flat
+    m.sections_flat = own flat
     return m
 }
 
@@ -273,14 +286,14 @@ fn read_symbols(m: MachO) -> Result[[..]Symbol, Fail] {
     if !m.has_symtab {
         return out
     }
-    if u64(m.symoff).sat_add(u64(m.nsyms).sat_mul(u64(16))) > u64(m.data.len & 2147483647) {
+    if math.sat_add(u64(m.symoff), math.sat_mul(u64(m.nsyms), u64(16))) > u64(m.data.len & 2147483647) {
         return Err(fail("{m.path}: symbol table exceeds file"))
     }
-    if u64(m.stroff).sat_add(u64(m.strsize)) > u64(m.data.len & 2147483647) {
+    if math.sat_add(u64(m.stroff), u64(m.strsize)) > u64(m.data.len & 2147483647) {
         return Err(fail("{m.path}: string table exceeds file"))
     }
     if m.nsyms > u32(2147483647) || m.symoff > u32(2147483647) ||
-            m.stroff > u32(2147483647) || m.strsize > u32(2147483647) {
+    m.stroff > u32(2147483647) || m.strsize > u32(2147483647) {
         return Err(fail("{m.path}: symbol table exceeds file"))
     }
     mut so := int(m.symoff)
@@ -298,9 +311,9 @@ fn read_symbols(m: MachO) -> Result[[..]Symbol, Fail] {
             if n_strx > u32(2147483647) {
                 return Err(fail("{m.path}: bad string index"))
             }
-            name = cstr_at(m.data, int(m.stroff).sat_add(int(n_strx)))?
+            name = cstr_at(m.data, math.sat_add(int(m.stroff), int(n_strx)))?
         }
-        out.push(Symbol{name: name, n_type: n_type, n_sect: n_sect,
+        out.push(Symbol{name: own name, n_type: n_type, n_sect: n_sect,
             n_desc: n_desc, n_value: n_value})
         so += 16
     }
@@ -368,16 +381,16 @@ fn relocs(m: MachO) -> Result[Relocs, Fail] {
     mut ext := [..]Reloc{}
     mut loc := [..]Reloc{}
     if !m.has_dysymtab {
-        return Relocs{ext: ext, loc: loc}
+        return Relocs{ext: own ext, loc: own loc}
     }
-    if u64(m.extreloff).sat_add(u64(m.nextrel).sat_mul(u64(8))) > u64(m.data.len & 2147483647) {
+    if math.sat_add(u64(m.extreloff), math.sat_mul(u64(m.nextrel), u64(8))) > u64(m.data.len & 2147483647) {
         return Err(fail("{m.path}: external relocations exceed file"))
     }
-    if u64(m.locreloff).sat_add(u64(m.nlocrel).sat_mul(u64(8))) > u64(m.data.len & 2147483647) {
+    if math.sat_add(u64(m.locreloff), math.sat_mul(u64(m.nlocrel), u64(8))) > u64(m.data.len & 2147483647) {
         return Err(fail("{m.path}: local relocations exceed file"))
     }
     if m.extreloff > u32(2147483647) || m.nextrel > u32(2147483647) ||
-            m.locreloff > u32(2147483647) || m.nlocrel > u32(2147483647) {
+    m.locreloff > u32(2147483647) || m.nlocrel > u32(2147483647) {
         return Err(fail("{m.path}: relocations exceed file"))
     }
     mut eo := int(m.extreloff)
@@ -396,7 +409,7 @@ fn relocs(m: MachO) -> Result[Relocs, Fail] {
         loc.push(read_reloc(m.data, lo))
         lo += 8
     }
-    return Relocs{ext: ext, loc: loc}
+    return Relocs{ext: own ext, loc: own loc}
 }
 
 fn read_reloc(b: []u8, off: int) -> Reloc {

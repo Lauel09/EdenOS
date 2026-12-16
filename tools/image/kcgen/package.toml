@@ -3,6 +3,4 @@ name = "kcgen"
 version = "0.1.0"
 
 [checks]
-# runtime is the narrowest setting: dynamic Mach-O/plist offsets cannot be
-# proved today (see Docs/fleet/protolang-feedback.md, strict-mode gaps).
 unproved = "error"

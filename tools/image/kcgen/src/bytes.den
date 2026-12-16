@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: MPL-2.0
 // Little-endian byte access, strings and sorting helpers for kcgen.
 
+use std.math
 pub enum Fail {
     Msg(m: string)
 }
@@ -32,7 +34,7 @@ fn u32_at(b: []u8, off: int) -> u32 {
     assert(off <= b.len)
     assert(4 <= b.len - off)
     return u32(b[off]) | (u32(b[off + 1]) << 8) |
-        (u32(b[off + 2]) << 16) | (u32(b[off + 3]) << 24)
+    (u32(b[off + 2]) << 16) | (u32(b[off + 3]) << 24)
 }
 
 fn u64_at(b: []u8, off: int) -> u64 {
@@ -222,7 +224,7 @@ const B64_TBL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+
 
 pub fn base64(data: []u8, wrap: int) -> string {
     mut out := [..]u8{}
-    out.reserve(data.len.sat_mul(2).sat_add(8))
+    out.reserve(math.sat_add(math.sat_mul(data.len, 2), 8))
     mut col := 0
     mut b0 := u8(0)
     mut b1 := u8(0)
@@ -265,7 +267,7 @@ fn put_pad(mut out: [..]u8, mut col: int, wrap: int) {
         col = 0
     }
     out.push(u8(61))
-    col = col.sat_add(1)
+    col = math.sat_add(col, 1)
 }
 
 fn put_b64(mut out: [..]u8, mut col: int, wrap: int, c: u8) {
@@ -275,7 +277,7 @@ fn put_b64(mut out: [..]u8, mut col: int, wrap: int, c: u8) {
         col = 0
     }
     out.push([]u8(B64_TBL)[int(c) & 63])
-    col = col.sat_add(1)
+    col = math.sat_add(col, 1)
 }
 
 fn add_i64(a: u64, d: i64) -> u64 {

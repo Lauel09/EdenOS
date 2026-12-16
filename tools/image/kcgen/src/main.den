@@ -1,5 +1,7 @@
-// kcgen -- portable arm64 kernelcache builder (protolang port).
+// SPDX-License-Identifier: MPL-2.0
+// kcgen -- portable arm64 kernelcache builder (Denim port).
 use std.fs
+use std.math
 use std.os
 use std.strings
 
@@ -18,12 +20,45 @@ struct Args {
     help: bool
 }
 
-fn usage_text() {
-    print("usage: kcgen [-h] [--kernel KERNEL] [--out OUT] [--kext KEXT]")
-    print("             [--kext-dir KEXT_DIR] [--library-kext LIBRARY_KEXT]")
-    print("             [--format \{coalesced,old\}] [--page-size PAGE_SIZE]")
-    print("             [--kernel-exports KERNEL_EXPORTS] [--check]")
-    print("             [--allow-unresolved-kernel] [--manifest MANIFEST]")
+fn eprint_usage() {
+    eprint("usage: kcgen.py [-h] [--kernel KERNEL] [--out OUT] [--kext KEXT]")
+    eprint("                [--kext-dir KEXT_DIR] [--library-kext LIBRARY_KEXT]")
+    eprint("                [--format \{coalesced,old\}] [--page-size PAGE_SIZE]")
+    eprint("                [--kernel-exports KERNEL_EXPORTS] [--check]")
+    eprint("                [--allow-unresolved-kernel] [--manifest MANIFEST]")
+}
+
+fn print_help() {
+    print("usage: kcgen.py [-h] [--kernel KERNEL] [--out OUT] [--kext KEXT]")
+    print("                [--kext-dir KEXT_DIR] [--library-kext LIBRARY_KEXT]")
+    print("                [--format \{coalesced,old\}] [--page-size PAGE_SIZE]")
+    print("                [--kernel-exports KERNEL_EXPORTS] [--check]")
+    print("                [--allow-unresolved-kernel] [--manifest MANIFEST]")
+    print("")
+    print("Portable arm64 kernelcache builder (kcgen).")
+    print("")
+    print("optional arguments:")
+    print("  -h, --help            show this help message and exit")
+    print("  --kernel KERNEL       arm64 XNU kernel Mach-O")
+    print("  --out OUT             output kernelcache path")
+    print("  --kext KEXT           kext bundle path (repeatable)")
+    print("  --kext-dir KEXT_DIR   directory scanned for *.kext (repeatable)")
+    print("  --library-kext LIBRARY_KEXT")
+    print("                        library/pseudo-kext bundle or System.kext")
+    print("                        (repeatable); default: System.kext/PlugIns under each")
+    print("                        --kext-dir plus the kernel-relative")
+    print("                        Extensions/System.kext")
+    print("  --format \{coalesced,old\}")
+    print("  --page-size PAGE_SIZE")
+    print("                        segment/page alignment (default 0x4000)")
+    print("  --kernel-exports KERNEL_EXPORTS")
+    print("                        *.arm64.exports file listing kernel symbols (check")
+    print("                        mode, or supplement a stripped kernel)")
+    print("  --check               validate only: topo order + every undefined symbol")
+    print("                        resolves to kernel exports or a kext")
+    print("  --allow-unresolved-kernel")
+    print("                        link kernel-list symbols as 0 (check/test only)")
+    print("  --manifest MANIFEST   write JSON manifest to this path")
 }
 
 fn parse_int_base0(s: string) -> Option[int] {
@@ -69,7 +104,7 @@ fn parse_int_base0(s: string) -> Option[int] {
         if d >= base {
             return None
         }
-        v = v.sat_mul(u64(base)).sat_add(u64(d))
+        v = math.sat_add(math.sat_mul(v, u64(base)), u64(d))
         i += 1
     }
     if neg {
@@ -87,22 +122,26 @@ fn parse_int_base0(s: string) -> Option[int] {
     return int(v)
 }
 
-fn parse_args(argv: []string) -> Result[Args, Fail] {
-    mut a := Args{kernel: "", out: "", kexts: [..]string{},
+fn default_args() -> Args {
+    return Args{kernel: "", out: "", kexts: [..]string{},
         kext_dirs: [..]string{}, library_kexts: [..]string{},
         format: "coalesced", page_size: PAGE, exports: [..]string{},
         check: false, allow: false, manifest: "", help: false}
+}
+
+fn parse_args(argv: []string) -> Result[Args, Fail] {
+    mut a := default_args()
     mut i := 1
     for i < argv.len {
         arg := argv[i].clone()
         if arg == "-h" || arg == "--help" {
             a.help = true
-            i += 1
+            return a
         } else if arg == "--kernel" || arg == "--out" ||
-                arg == "--kext" || arg == "--kext-dir" ||
-                arg == "--library-kext" || arg == "--format" ||
-                arg == "--page-size" || arg == "--kernel-exports" ||
-                arg == "--manifest" {
+        arg == "--kext" || arg == "--kext-dir" ||
+        arg == "--library-kext" || arg == "--format" ||
+        arg == "--page-size" || arg == "--kernel-exports" ||
+        arg == "--manifest" {
             if i + 1 >= argv.len {
                 return Err(fail("argument {arg}: expected one argument"))
             }
@@ -124,7 +163,7 @@ fn parse_args(argv: []string) -> Result[Args, Fail] {
                 a.format = val.clone()
             } else if arg == "--page-size" {
                 a.page_size = parse_int_base0(val) or {
-                    return Err(fail("argument --page-size: invalid value: '{val}'"))
+                    return Err(fail("argument --page-size: invalid <lambda> value: '{val}'"))
                 }
             } else if arg == "--kernel-exports" {
                 a.exports.push(val.clone())
@@ -345,9 +384,17 @@ fn print_lib_summary(libraries: []PseudoKext, lib_selected: []int) {
 }
 
 fn run(argv: []string) -> Result[int in 0..=255, Fail] {
-    args := parse_args(argv)?
+    mut args := default_args()
+    switch parse_args(argv) {
+        case Ok(v):
+            args = own v
+        case Err(Fail.Msg(m)):
+            eprint_usage()
+            eprint("kcgen.py: error: {m}")
+            return 2
+    }
     if args.help {
-        usage_text()
+        print_help()
         return 0
     }
     mut real_paths := [..]string{}
@@ -358,7 +405,9 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
     }
     bundles := discover_kexts(real_paths, args.kext_dirs)?
     if bundles.len == 0 {
-        return Err(fail("the following arguments are required: --kext/--kext-dir (no kext bundles given)"))
+        eprint_usage()
+        eprint("kcgen.py: error: no kext bundles given (--kext/--kext-dir)")
+        return 2
     }
     mut lib_explicit := [..]string{}
     for p in args.library_kexts {
@@ -395,10 +444,14 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
         return 0
     }
     if args.out.len == 0 {
-        return Err(fail("--out is required unless --check"))
+        eprint_usage()
+        eprint("kcgen.py: error: --out is required unless --check")
+        return 2
     }
     if args.kernel.len == 0 {
-        return Err(fail("--kernel is required unless --check (use --check with --kernel-exports before A1 links)"))
+        eprint_usage()
+        eprint("kcgen.py: error: --kernel is required unless --check (use --check with --kernel-exports before A1 links)")
+        return 2
     }
     result := build_kernelcache(Some(args.kernel.clone()), bundles, args.format,
         page, args.exports, args.allow, library_paths)?
