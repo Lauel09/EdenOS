@@ -1,6 +1,43 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # libsystem_malloc breadth (rolling)
 
+## C252 breadth 26 (successor of C248)
+- Probe tools/tests/C252-probe.c, goldens C252-probe{,.scribble,.guard,.nano}.host.txt:
+  C248 corpus + 9 groups (tiny_count, purgeable_edges4, zone_apis6,
+  realloc_zero4, align6, size_matrix5, pressure_relief2, print_zone3,
+  env_nano2); 3429 pinned keys base and MallocScribble=1 (132 new, none
+  lost), 28 guard (MallocGuardEdges=1), 6 nano (MallocNanoZone=0); two
+  identical host runs each (97a1fc9e / 5429c92e / 9a3831a3 / 6d02263c).
+- Host-pinned fix (magazine_tiny.c): tiny_memalign and
+  tiny_try_shrink_in_place bumped mag_num_objects for split headers that are
+  freed with partial_free=TRUE, which does not decrement, so a created
+  zone's blocks_in_use never returned to 0; it now does after memalign and
+  after in-place shrink (tiny_count; host 0 before and after).
+- Host-pinned fix (magazine_tiny.c): tiny_malloc_from_free_list returns
+  zeroed storage for a block served from a free list, matching the host
+  (macOS zeroes on free, then writes the free-list linkage).
+- New pinned facts: purgeable zone malloc/valloc/calloc/owned size, pressure
+  relief, claimed and check; zone_realloc(NULL,0) and zone_calloc(0,0)
+  non-NULL, zone_calloc overflow NULL+ENOMEM, from_ptr(NULL) NULL, claimed
+  inside/outside, NULL-zone statistics/check/pressure/name calls isolated;
+  realloc grow/shrink keeps a zeroed prefix, reallocf and reallocarray max
+  NULL+ENOMEM keep the original, grow keeps contents; valloc 0..4097
+  page-aligned and owned, pvalloc page multiples, posix_memalign keeps
+  errno, aligned_alloc(16,0) non-NULL, aligned_alloc(0,x) isolated; the
+  malloc_size matrix (tiny, large, calloc, realloc, memalign, valloc);
+  memory_pressure_relief on live, free and default zone; print_zone
+  verbose/brief/pointer/log and statistics fields.
+- Observations, not pinned: scalable_zone_statistics on a created zone traps
+  on the host for every subzone probed (isolated; zone_apis6), the MSL
+  reader family crashes in a dlopened-library context, nano engagement is a
+  process opt-in so only the 0..2 range is pinned (nano_malloc_common.c
+  nano_common_init), and reused 256B blocks differ by nano engagement.
+- Staged in ../build/sysroot-C252: library 00ec0e71, probe e7140b6d, 4
+  goldens. Host --check-e PASS 3429/3429 base and scribble, 28/28 guard,
+  6/6 nano against 00ec0e71.
+- Guest: REQ-RUN C252 r1 PASS warm (BULKTEST2, 6 artifacts, 4/4 probes);
+  promoted to ../build/sysroot-arm64.
+
 ## C248 breadth 25 (successor of C245)
 - Probe tools/tests/C248-probe.c, goldens C248-probe{,.scribble,.guard}.host.txt:
   C245 corpus + 8 groups (zone_api5, size_class4, realloc_calloc3,

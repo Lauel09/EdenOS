@@ -1471,7 +1471,6 @@ tiny_memalign(szone_t *szone, size_t alignment, size_t size, size_t span)
 				REGION_TRAILER_FOR_TINY_REGION(TINY_REGION_FOR_PTR(p)),
 				MAGAZINE_INDEX_FOR_TINY_REGION(TINY_REGION_FOR_PTR(p)));
 		set_tiny_meta_header_in_use(q, msize);
-		tiny_mag_ptr->mag_num_objects++;
 
 		// set_tiny_meta_header_in_use() "reaffirms" the block_header on the *following* block, so
 		// now set its in_use bit as well. But only if its within the original allocation made above.
@@ -1493,7 +1492,6 @@ tiny_memalign(szone_t *szone, size_t alignment, size_t size, size_t span)
 				REGION_TRAILER_FOR_TINY_REGION(TINY_REGION_FOR_PTR(p)),
 				MAGAZINE_INDEX_FOR_TINY_REGION(TINY_REGION_FOR_PTR(p)));
 		set_tiny_meta_header_in_use(q, mwaste);
-		tiny_mag_ptr->mag_num_objects++;
 		SZONE_MAGAZINE_PTR_UNLOCK(tiny_mag_ptr);
 
 		// Give up mwaste blocks beginning at q to the tiny free list
@@ -1525,7 +1523,6 @@ tiny_try_shrink_in_place(rack_t *rack, void *ptr, size_t old_size, size_t new_go
 
 		// Mark q as block header and in-use, thus creating two blocks.
 		set_tiny_meta_header_in_use(q, mshrinkage);
-		tiny_mag_ptr->mag_num_objects++;
 
 		SZONE_MAGAZINE_PTR_UNLOCK(tiny_mag_ptr);
 		free_tiny(rack, q, TINY_REGION_FOR_PTR(q), 0, true);
@@ -2012,6 +2009,7 @@ tiny_malloc_from_free_list(rack_t *rack, magazine_t *tiny_mag_ptr, mag_index_t m
 #endif
 	msize_t leftover_msize;
 	tiny_free_list_t *leftover_ptr;
+	boolean_t from_free_list = false;
 
 	// Assumes we've locked the region
 	CHECK_MAGAZINE_PTR_LOCKED(szone, tiny_mag_ptr, __PRETTY_FUNCTION__);
@@ -2035,6 +2033,7 @@ tiny_malloc_from_free_list(rack_t *rack, magazine_t *tiny_mag_ptr, mag_index_t m
 #endif
 		tiny_update_region_free_list_for_remove(slot, ptr, next);
 
+		from_free_list = true;
 		goto return_tiny_alloc;
 	}
 
@@ -2102,6 +2101,7 @@ tiny_malloc_from_free_list(rack_t *rack, magazine_t *tiny_mag_ptr, mag_index_t m
 			this_msize = msize;
 			tiny_update_region_free_list_for_remove(NUM_TINY_SLOTS, ptr, leftover_ptr);
 
+			from_free_list = true;
 			goto return_tiny_alloc;
 		}
 		if (next) {
@@ -2152,6 +2152,7 @@ try_tiny_malloc_from_end:
 	return NULL;
 
 add_leftover_and_proceed:
+	from_free_list = true;
 	if (!this_msize || (this_msize > msize)) {
 		leftover_msize = this_msize - msize;
 		leftover_ptr = (tiny_free_list_t *)((unsigned char *)ptr + TINY_BYTES_FOR_MSIZE(msize));
@@ -2165,6 +2166,11 @@ add_leftover_and_proceed:
 	}
 
 return_tiny_alloc:
+	if (from_free_list) {
+		// Host-pinned: a block served from a free list is returned zeroed
+		// (macOS zeroes on free, then stores the free-list linkage).
+		memset(ptr, 0, TINY_BYTES_FOR_MSIZE(this_msize));
+	}
 	tiny_mag_ptr->mag_num_objects++;
 	tiny_mag_ptr->mag_num_bytes_in_objects += TINY_BYTES_FOR_MSIZE(this_msize);
 
