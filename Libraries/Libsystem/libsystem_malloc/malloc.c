@@ -1657,23 +1657,27 @@ malloc_zone_unregister(malloc_zone_t *z)
 void
 malloc_set_zone_name(malloc_zone_t *z, const char *name)
 {
-	char *newName;
-
 	mprotect(z, sizeof(malloc_zone_t), PROT_READ | PROT_WRITE);
 	if (z->zone_name) {
-		// Free via the owning zone: it may already be unregistered
-		// (malloc_destroy_zone is documented to follow malloc_zone_unregister).
-		malloc_zone_free(z, (char *)z->zone_name);
+		// The old name may be a constant from an image or may belong to a
+		// zone other than z; free it only through the zone that owns it.
+		malloc_zone_t *old_zone = find_registered_zone(z->zone_name, NULL);
+		if (old_zone) {
+			malloc_zone_free(old_zone, (char *)z->zone_name);
+		}
 		z->zone_name = NULL;
 	}
 	if (name) {
 		size_t buflen = strlen(name) + 1;
-		newName = malloc_zone_malloc(z, buflen);
-		if (newName) {
-			strlcpy(newName, name, buflen);
-			z->zone_name = (const char *)newName;
+		if (_dyld_is_memory_immutable(name, buflen)) {
+			// Constants in an image outlive the zone: no copy needed.
+			z->zone_name = name;
 		} else {
-			z->zone_name = NULL;
+			char *newName = malloc_zone_malloc(z, buflen);
+			if (newName) {
+				strlcpy(newName, name, buflen);
+				z->zone_name = (const char *)newName;
+			}
 		}
 	}
 	mprotect(z, sizeof(malloc_zone_t), PROT_READ);

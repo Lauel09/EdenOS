@@ -665,10 +665,10 @@ szone_batch_malloc(szone_t *szone, size_t size, void **results, unsigned count)
 	// Tiny has a real batch path; everything else is served one block at a
 	// time, which the API contract allows (the result is a best attempt and
 	// clients must fall back to malloc for the rest anyway).
-	if (size <= TINY_LIMIT_THRESHOLD) {
-		return tiny_batch_malloc(szone, size, results, count);
-	}
 	unsigned found = 0;
+	if (size <= TINY_LIMIT_THRESHOLD) {
+		found = tiny_batch_malloc(szone, size, results, count);
+	}
 	while (found < count) {
 		void *ptr = szone_malloc(szone, size);
 		if (!ptr) {

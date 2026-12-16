@@ -1,0 +1,1693 @@
+/*
+ * C200 probe - libsystem_malloc breadth 13 differential probe.
+ *
+ * Every case runs in a forked child. In the child the case is called twice:
+ * once on the process allocator (side h) and once on the freshly dlopened
+ * Eden dylib (side e), printing "c200.<case>.<key> h=<value>" /
+ * "c200.<case>.<key> e=<value>" lines. A crash in one case cannot hide the
+ * others; the parent pairs the lines and reports EQ/NE per key.
+ *
+ * Checks are counts, flags, sizes and errno values only (no addresses).
+ * Keys prefixed "obs." are recorded observations that are known to differ
+ * or are not stable; they are printed but never pinned in the golden.
+ *
+ * Usage: C200-probe [FRESH_DYLIB]                 print every key
+ *        C200-probe --golden [FRESH_DYLIB]        print the pinned h keys
+ *        C200-probe --check GOLDEN [FRESH_DYLIB]  compare h keys with golden
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ */
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <malloc/malloc.h>
+#include <mach/mach.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern void *reallocarray(void *, size_t, size_t);
+extern void *reallocf(void *, size_t);
+extern void vfree(void *);
+extern malloc_zone_t *malloc_default_purgeable_zone(void);
+extern void malloc_make_purgeable(void *);
+extern int malloc_make_nonpurgeable(void *);
+extern int malloc_engaged_nano(void);
+extern uint64_t malloc_get_thread_options(void);
+extern void malloc_set_thread_options(uint64_t);
+extern boolean_t malloc_zone_claimed_address(malloc_zone_t *, void *);
+extern boolean_t malloc_claimed_address(void *);
+
+struct api {
+	void *(*malloc)(size_t);
+	void *(*calloc)(size_t, size_t);
+	void *(*realloc)(void *, size_t);
+	void *(*reallocf)(void *, size_t);
+	void *(*reallocarray)(void *, size_t, size_t);
+	void (*free)(void *);
+	size_t (*malloc_size)(const void *);
+	size_t (*malloc_good_size)(size_t);
+	void *(*valloc)(size_t);
+	void (*vfree)(void *);
+	void *(*pvalloc)(size_t);
+	int (*posix_memalign)(void **, size_t, size_t);
+	void *(*aligned_alloc)(size_t, size_t);
+	malloc_zone_t *(*default_zone)(void);
+	malloc_zone_t *(*create_zone)(vm_size_t, unsigned);
+	void (*destroy_zone)(malloc_zone_t *);
+	void (*unregister_zone)(malloc_zone_t *);
+	malloc_zone_t *(*from_ptr)(const void *);
+	void *(*zone_malloc)(malloc_zone_t *, size_t);
+	void *(*zone_calloc)(malloc_zone_t *, size_t, size_t);
+	void *(*zone_valloc)(malloc_zone_t *, size_t);
+	void (*zone_free)(malloc_zone_t *, void *);
+	void *(*zone_realloc)(malloc_zone_t *, void *, size_t);
+	void *(*zone_memalign)(malloc_zone_t *, size_t, size_t);
+	unsigned (*zone_batch_malloc)(malloc_zone_t *, size_t, void **, unsigned);
+	void (*zone_batch_free)(malloc_zone_t *, void **, unsigned);
+	size_t (*zone_pressure_relief)(malloc_zone_t *, size_t);
+	void (*zone_statistics)(malloc_zone_t *, malloc_statistics_t *);
+	boolean_t (*zone_check)(malloc_zone_t *);
+	boolean_t (*zone_claimed)(malloc_zone_t *, void *);
+	boolean_t (*claimed)(void *);
+	void (*set_zone_name)(malloc_zone_t *, const char *);
+	const char *(*get_zone_name)(malloc_zone_t *);
+	void *(*malloc_with_options)(malloc_zone_t *, size_t, size_t, unsigned);
+	malloc_zone_t *(*purgeable_zone)(void);
+	void (*make_purgeable)(void *);
+	int (*make_nonpurgeable)(void *);
+	int (*engaged_nano)(void);
+	uint64_t (*get_thread_options)(void);
+	void (*set_thread_options)(uint64_t);
+	struct mstats (*mstats)(void);
+	kern_return_t (*get_all_zones)(task_t, memory_reader_t, vm_address_t **, unsigned *);
+	int32_t *num_zones;
+	void (*memory_event)(unsigned long);
+	void (*printf_fn)(const char *, ...);
+};
+
+static struct api H, E;
+
+static int
+fill(struct api *a, void *handle)
+{
+#define SYM(field, name) a->field = (void *)dlsym(handle, name)
+	SYM(malloc, "malloc");
+	SYM(calloc, "calloc");
+	SYM(realloc, "realloc");
+	SYM(reallocf, "reallocf");
+	SYM(reallocarray, "reallocarray");
+	if (!a->reallocarray) SYM(reallocarray, "reallocarray$DARWIN_EXTSN");
+	SYM(free, "free");
+	SYM(malloc_size, "malloc_size");
+	SYM(malloc_good_size, "malloc_good_size");
+	SYM(valloc, "valloc");
+	SYM(vfree, "vfree");
+	SYM(pvalloc, "pvalloc");
+	SYM(posix_memalign, "posix_memalign");
+	SYM(aligned_alloc, "aligned_alloc");
+	SYM(default_zone, "malloc_default_zone");
+	SYM(create_zone, "malloc_create_zone");
+	SYM(destroy_zone, "malloc_destroy_zone");
+	SYM(unregister_zone, "malloc_zone_unregister");
+	SYM(from_ptr, "malloc_zone_from_ptr");
+	SYM(zone_malloc, "malloc_zone_malloc");
+	SYM(zone_calloc, "malloc_zone_calloc");
+	SYM(zone_valloc, "malloc_zone_valloc");
+	SYM(zone_free, "malloc_zone_free");
+	SYM(zone_realloc, "malloc_zone_realloc");
+	SYM(zone_memalign, "malloc_zone_memalign");
+	SYM(zone_batch_malloc, "malloc_zone_batch_malloc");
+	SYM(zone_batch_free, "malloc_zone_batch_free");
+	SYM(zone_pressure_relief, "malloc_zone_pressure_relief");
+	SYM(zone_statistics, "malloc_zone_statistics");
+	SYM(zone_check, "malloc_zone_check");
+	SYM(zone_claimed, "malloc_zone_claimed_address");
+	SYM(claimed, "malloc_claimed_address");
+	SYM(set_zone_name, "malloc_set_zone_name");
+	SYM(get_zone_name, "malloc_get_zone_name");
+	SYM(malloc_with_options, "malloc_zone_malloc_with_options");
+	SYM(purgeable_zone, "malloc_default_purgeable_zone");
+	SYM(make_purgeable, "malloc_make_purgeable");
+	SYM(make_nonpurgeable, "malloc_make_nonpurgeable");
+	SYM(engaged_nano, "malloc_engaged_nano");
+	SYM(get_thread_options, "malloc_get_thread_options");
+	SYM(set_thread_options, "malloc_set_thread_options");
+	SYM(mstats, "mstats");
+	SYM(get_all_zones, "malloc_get_all_zones");
+	SYM(memory_event, "malloc_memory_event_handler");
+	SYM(printf_fn, "malloc_printf");
+	a->num_zones = (int32_t *)dlsym(handle, "malloc_num_zones");
+	return a->malloc && a->calloc && a->realloc && a->free && a->malloc_size &&
+	    a->malloc_good_size && a->valloc && a->posix_memalign && a->aligned_alloc &&
+	    a->default_zone && a->create_zone && a->destroy_zone && a->from_ptr &&
+	    a->zone_malloc && a->zone_free && a->zone_statistics && a->get_all_zones;
+}
+
+static const char *g_case;
+static const char *g_side;
+
+static void
+rec(const char *id, long long v)
+{
+	printf("c200.%s.%s %s=%lld\n", g_case, id, g_side, v);
+}
+
+static void
+recs(const char *id, const char *s)
+{
+	printf("c200.%s.%s %s=%s\n", g_case, id, g_side, s ? s : "(null)");
+}
+
+static void
+obs(const char *id, long long v)
+{
+	char id2[64];
+	snprintf(id2, sizeof id2, "obs.%s", id);
+	rec(id2, v);
+}
+
+static void
+obss(const char *id, const char *s)
+{
+	char id2[64];
+	snprintf(id2, sizeof id2, "obs.%s", id);
+	recs(id2, s);
+}
+
+/* ---- reallocarray / reallocf ---- */
+static void
+c_reallocarray(struct api *a)
+{
+	if (!a->reallocarray) {
+		rec("missing", 1);
+		return;
+	}
+	errno = 0;
+	void *p = a->reallocarray(a->malloc(8), (size_t)-1, 2);
+	rec("ov.null", p == NULL);
+	rec("ov.errno", errno);
+	if (p) a->free(p);
+	errno = 0;
+	p = a->reallocarray(a->malloc(8), (size_t)-1 / 2, 3);
+	rec("ov2.null", p == NULL);
+	rec("ov2.errno", errno);
+	if (p) a->free(p);
+	unsigned char *q = a->malloc(16);
+	for (int i = 0; i < 16; i++) q[i] = (unsigned char)(i + 1);
+	errno = 0;
+	q = a->reallocarray(q, 10, 10);
+	int kept = q != NULL;
+	for (int i = 0; i < 16 && kept; i++) kept &= q[i] == i + 1;
+	rec("grow.kept", kept);
+	rec("grow.size_ge", q && a->malloc_size(q) >= 100);
+	rec("grow.errno", errno);
+	a->free(q);
+	p = a->reallocarray(NULL, 0, 8);
+	rec("null0.nonnull", p != NULL);
+	a->free(p);
+}
+
+static void
+c_reallocf(struct api *a)
+{
+	if (!a->reallocf) {
+		rec("missing", 1);
+		return;
+	}
+	errno = 0;
+	void *q = a->reallocf(a->malloc(8), (size_t)-1);
+	rec("max.null", q == NULL);
+	rec("max.errno", errno);
+	unsigned char *r = a->malloc(16);
+	for (int i = 0; i < 16; i++) r[i] = (unsigned char)(i + 1);
+	r = a->reallocf(r, 5000);
+	int kept = r != NULL;
+	for (int i = 0; i < 16 && kept; i++) kept &= r[i] == i + 1;
+	rec("grow.kept", kept);
+	rec("grow.size_ge", r && a->malloc_size(r) >= 5000);
+	a->free(r);
+	rec("zero.null", a->reallocf(a->malloc(16), 0) == NULL);
+}
+
+/* ---- good_size / huge allocations ---- */
+static void
+c_goodsize(struct api *a)
+{
+	static const size_t v[] = {
+		0, 1, (size_t)1 << 20, ((size_t)1 << 20) + 1, (size_t)1 << 40,
+		(size_t)1 << 62, (size_t)-1 - 8192, (size_t)-1,
+	};
+	char id[64];
+	for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
+		size_t g = a->malloc_good_size(v[i]);
+		snprintf(id, sizeof id, "g%u.ge", i);
+		rec(id, g >= v[i]);
+		snprintf(id, sizeof id, "g%u.idem", i);
+		rec(id, a->malloc_good_size(g) == g);
+		snprintf(id, sizeof id, "g%u.val", i);
+		rec(id, (long long)g);
+	}
+}
+
+static void
+c_malloc_huge(struct api *a)
+{
+	static const size_t v[] = { (size_t)-1, (size_t)-1 / 2, (size_t)1 << 62 };
+	char id[64];
+	for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
+		errno = 0;
+		void *p = a->malloc(v[i]);
+		snprintf(id, sizeof id, "m%u.null", i);
+		rec(id, p == NULL);
+		snprintf(id, sizeof id, "m%u.errno", i);
+		rec(id, errno);
+		a->free(p);
+	}
+}
+
+/* ---- batch ---- */
+static void
+c_batch(struct api *a)
+{
+	void *res[16];
+	malloc_zone_t *z = a->default_zone();
+	unsigned n = a->zone_batch_malloc(z, 64, res, 16);
+	rec("d.count_le", n <= 16);
+	rec("d.count_pos", n > 0);
+	int nonnull = 1, distinct = 1, sized = 1;
+	for (unsigned i = 0; i < n && i < 16; i++) {
+		nonnull &= res[i] != NULL;
+		sized &= res[i] && a->malloc_size(res[i]) >= 64;
+		for (unsigned j = 0; j < i; j++) distinct &= res[i] != res[j];
+	}
+	rec("d.nonnull", nonnull);
+	rec("d.distinct", distinct);
+	rec("d.size_ge", sized);
+	if (n && n <= 16) a->zone_batch_free(z, res, n);
+	malloc_zone_t *c = a->create_zone(0, 0);
+	n = a->zone_batch_malloc(c, 100, res, 8);
+	rec("c.count_le", n <= 8);
+	if (n && n <= 8) a->zone_batch_free(c, res, n);
+	malloc_statistics_t st = {0};
+	a->zone_statistics(c, &st);
+	rec("c.blocks_after_free", st.blocks_in_use);
+	a->destroy_zone(c);
+}
+
+/* ---- malloc_with_options ---- */
+static void
+c_options(struct api *a)
+{
+	if (!a->malloc_with_options) {
+		rec("missing", 1);
+		return;
+	}
+	malloc_zone_t *z = a->default_zone();
+	void *p = a->malloc_with_options(z, 0, 100, 0);
+	rec("none.nonnull", p != NULL);
+	rec("none.size_ge", p && a->malloc_size(p) >= 100);
+	a->free(p);
+	p = a->malloc_with_options(z, 64, 100, 0);
+	rec("a64.aligned", p && ((uintptr_t)p % 64) == 0);
+	a->free(p);
+	p = a->malloc_with_options(z, 0, 100, 1);
+	int zero = p != NULL;
+	if (p) {
+		unsigned char *q = p;
+		for (int i = 0; i < 100 && zero; i++) zero &= q[i] == 0;
+	}
+	rec("clear.zeroed", zero);
+	a->free(p);
+	p = a->malloc_with_options(z, 3, 100, 0);
+	rec("a3.null", p == NULL);
+	a->free(p);
+}
+
+/* ---- pressure relief ---- */
+static void
+c_pressure(struct api *a)
+{
+	malloc_zone_t *z = a->create_zone(0, 0);
+	void *ps[8];
+	for (int i = 0; i < 8; i++) ps[i] = a->zone_malloc(z, 4096);
+	size_t got = a->zone_pressure_relief(z, 0);
+	obs("created.bytes", (long long)got);
+	obs("created.bytes_pos", got > 0);
+	for (int i = 0; i < 8; i++) a->zone_free(z, ps[i]);
+	a->destroy_zone(z);
+	size_t d = a->zone_pressure_relief(a->default_zone(), 0);
+	obs("default.bytes", (long long)d);
+	rec("default.ge0", 1);
+}
+
+/* ---- zone check ---- */
+static void
+c_zonecheck(struct api *a)
+{
+	malloc_zone_t *z = a->create_zone(0, 0);
+	void *p = a->zone_malloc(z, 100);
+	rec("created.after_alloc", a->zone_check(z));
+	a->zone_free(z, p);
+	rec("created.after_free", a->zone_check(z));
+	void *q = a->malloc(100);
+	rec("default.after_alloc", a->zone_check(a->default_zone()));
+	a->free(q);
+	rec("default.after_free", a->zone_check(a->default_zone()));
+	a->destroy_zone(z);
+}
+
+/* ---- claimed address ---- */
+static void
+c_claimed(struct api *a)
+{
+	void *p = a->malloc(100);
+	rec("own", a->claimed(p));
+	rec("interior", a->claimed((char *)p + 1));
+	rec("null", a->claimed(NULL));
+	int stackvar = 0;
+	rec("stack", a->claimed(&stackvar));
+	static char staticvar[64];
+	rec("static", a->claimed(staticvar));
+	malloc_zone_t *z = a->default_zone();
+	rec("zone_own", a->zone_claimed(z, p));
+	rec("zone_null", a->zone_claimed(z, NULL));
+	a->free(p);
+	obs("freed", a->claimed(p));
+	malloc_zone_t *c = a->create_zone(0, 0);
+	void *q = a->zone_malloc(c, 100);
+	rec("zone_created_own", a->zone_claimed(c, q));
+	obs("zone_wrong", a->zone_claimed(z, q));
+	a->zone_free(c, q);
+	a->destroy_zone(c);
+}
+
+/* ---- purgeable zone ---- */
+static void
+c_purgeable(struct api *a)
+{
+	malloc_zone_t *pz = a->purgeable_zone();
+	rec("zone_nonnull", pz != NULL);
+	if (!pz) return;
+	void *p = a->zone_malloc(pz, 100);
+	rec("alloc_nonnull", p != NULL);
+	if (!p) return;
+	memset(p, 0x5a, 100);
+	a->make_purgeable(p);
+	int rc = a->make_nonpurgeable(p);
+	rec("nonpurgeable_rc", rc);
+	int kept = rc == 0;
+	for (int i = 0; i < 100 && kept; i++) kept &= ((unsigned char *)p)[i] == 0x5a;
+	rec("contents_kept", kept);
+	rec("from_ptr_zone", a->from_ptr(p) == pz);
+	a->zone_free(pz, p);
+}
+
+/* ---- zone name ---- */
+static void
+c_zonename(struct api *a)
+{
+	malloc_zone_t *z = a->create_zone(0, 0);
+	recs("created", a->get_zone_name(z));
+	a->set_zone_name(z, "C200-zone");
+	recs("renamed", a->get_zone_name(z));
+	a->set_zone_name(z, NULL);
+	recs("name_null", a->get_zone_name(z));
+	a->destroy_zone(z);
+	obss("default", a->get_zone_name(a->default_zone()));
+}
+
+/* ---- mstats ---- */
+static void
+c_mstats(struct api *a)
+{
+	if (!a->mstats) {
+		rec("missing", 1);
+		return;
+	}
+	a->free(a->malloc(16));
+	struct mstats b = a->mstats();
+	void *p = a->malloc(100);
+	struct mstats m = a->mstats();
+	rec("alloc.chunks_delta", (long long)m.chunks_used - (long long)b.chunks_used);
+	rec("alloc.bytes_pos", m.bytes_used > b.bytes_used);
+	a->free(p);
+	struct mstats e = a->mstats();
+	rec("free.chunks_back", (long long)e.chunks_used - (long long)b.chunks_used);
+	obs("chunks_free_pos", b.chunks_free > 0);
+}
+
+/* ---- vfree / nano / thread options ---- */
+static void
+c_vfree(struct api *a)
+{
+	void *p = a->valloc(100);
+	rec("nonnull", p != NULL);
+	rec("from_ptr", a->from_ptr(p) == a->default_zone());
+	if (a->vfree) a->vfree(p);
+	else a->free(p);
+	rec("after.no_crash", 1);
+	void *q = a->malloc(100);
+	rec("next.nonnull", q != NULL);
+	a->free(q);
+}
+
+static void
+c_nano(struct api *a)
+{
+	if (!a->engaged_nano) {
+		rec("missing", 1);
+		return;
+	}
+	obs("engaged", a->engaged_nano());
+}
+
+static void
+c_threadopts(struct api *a)
+{
+	if (!a->get_thread_options || !a->set_thread_options) {
+		rec("missing", 1);
+		return;
+	}
+	uint64_t orig = a->get_thread_options();
+	a->set_thread_options(0);
+	rec("zero", a->get_thread_options() == 0);
+	a->set_thread_options(orig);
+	rec("restored", a->get_thread_options() == orig);
+}
+
+/* ---- memalign / posix_memalign errno ---- */
+static void
+c_memalign(struct api *a)
+{
+	malloc_zone_t *z = a->create_zone(0, 0);
+	volatile size_t big = (size_t)1 << 63;
+	void *p = a->zone_memalign(z, (size_t)1 << 20, 100);
+	rec("a20.aligned", p && ((uintptr_t)p % ((size_t)1 << 20)) == 0);
+	rec("a20.size_ge", p && a->malloc_size(p) >= 100);
+	a->zone_free(z, p);
+	errno = 0;
+	p = a->zone_memalign(z, big, 100);
+	rec("a63.null", p == NULL);
+	rec("a63.errno", errno);
+	a->zone_free(z, p);
+	errno = 0;
+	p = a->zone_memalign(z, 3, 100);
+	rec("a3.null", p == NULL);
+	rec("a3.errno", errno);
+	a->destroy_zone(z);
+	errno = 0;
+	p = a->zone_memalign(a->default_zone(), big, 100);
+	rec("d.a63.null", p == NULL);
+	rec("d.a63.errno", errno);
+	a->free(p);
+}
+
+static void
+c_pm_errno(struct api *a)
+{
+	volatile size_t big = (size_t)1 << 63;
+	volatile size_t max = (size_t)-1;
+	volatile size_t half = (size_t)-1 / 2;
+	void *p = NULL;
+	errno = 0;
+	int rc = a->posix_memalign(&p, big, 100);
+	rec("a63.rc", rc);
+	rec("a63.errno", errno);
+	a->free(p);
+	errno = 0;
+	p = NULL;
+	rc = a->posix_memalign(&p, 16, max);
+	rec("max.rc", rc);
+	rec("max.errno", errno);
+	a->free(p);
+	errno = 0;
+	p = NULL;
+	rc = a->posix_memalign(&p, 16, half);
+	rec("half.rc", rc);
+	rec("half.errno", errno);
+	a->free(p);
+	errno = 0;
+	p = NULL;
+	rc = a->posix_memalign(&p, 3, 12);
+	rec("a3.rc", rc);
+	rec("a3.errno", errno);
+	a->free(p);
+	errno = 0;
+	p = a->aligned_alloc(4096, max);
+	rec("aa_max.null", p == NULL);
+	rec("aa_max.errno", errno);
+	a->free(p);
+	errno = 0;
+	p = a->aligned_alloc(4096, 100);
+	rec("aa4096.nonnull", p != NULL);
+	rec("aa4096.errno", errno);
+	a->free(p);
+}
+
+/* ---- statistics ---- */
+static void
+c_stats_default(struct api *a)
+{
+	malloc_statistics_t s0 = {0}, s1 = {0}, s2 = {0};
+	malloc_zone_t *z = a->default_zone();
+	a->zone_statistics(z, &s0);
+	void *p = a->malloc(100);
+	a->zone_statistics(z, &s1);
+	rec("alloc.blocks_delta", (long long)s1.blocks_in_use - (long long)s0.blocks_in_use);
+	obs("alloc.size_delta", (long long)s1.size_in_use - (long long)s0.size_in_use);
+	a->free(p);
+	a->zone_statistics(z, &s2);
+	rec("free.blocks_delta", (long long)s2.blocks_in_use - (long long)s0.blocks_in_use);
+	rec("free.size_eq0", s2.size_in_use == s0.size_in_use);
+}
+
+static void
+c_stats_created(struct api *a)
+{
+	malloc_zone_t *z = a->create_zone(0, 0);
+	malloc_statistics_t s0 = {0}, s1 = {0}, s2 = {0};
+	a->zone_statistics(z, &s0);
+	rec("zero", s0.blocks_in_use == 0 && s0.size_in_use == 0);
+	void *p = a->zone_malloc(z, 100);
+	a->zone_statistics(z, &s1);
+	rec("alloc.blocks", s1.blocks_in_use);
+	rec("alloc.size_pos", s1.size_in_use > 0);
+	a->zone_free(z, p);
+	a->zone_statistics(z, &s2);
+	rec("free.blocks", s2.blocks_in_use);
+	rec("free.size_zero", s2.size_in_use == 0);
+	obs("free.max_pos", s2.max_size_in_use > 0);
+	a->destroy_zone(z);
+}
+
+/* ---- from_ptr / malloc_size ---- */
+static void
+c_fromptr(struct api *a)
+{
+	malloc_zone_t *z = a->default_zone();
+	void *p = a->calloc(1, 100);
+	rec("calloc", a->from_ptr(p) == z);
+	a->free(p);
+	p = a->valloc(100);
+	rec("valloc", a->from_ptr(p) == z);
+	a->free(p);
+	p = NULL;
+	a->posix_memalign(&p, 256, 100);
+	rec("memalign", a->from_ptr(p) == z);
+	a->free(p);
+	p = a->realloc(NULL, 100);
+	rec("realloc_null", a->from_ptr(p) == z);
+	a->free(p);
+	rec("null", a->from_ptr(NULL) == NULL);
+	p = a->malloc(100);
+	rec("interior", a->from_ptr((char *)p + 1) == a->default_zone());
+	a->free(p);
+	rec("freed_null", a->from_ptr(p) == NULL);
+}
+
+static void
+c_malloc_size(struct api *a)
+{
+	rec("null", (long long)a->malloc_size(NULL));
+	void *p = a->malloc(0);
+	rec("zero_pos", a->malloc_size(p) > 0);
+	a->free(p);
+	p = a->valloc(1);
+	rec("valloc_ge_pg", a->malloc_size(p) >= (size_t)sysconf(_SC_PAGESIZE));
+	a->free(p);
+}
+
+/* ---- zone realloc edges ---- */
+static void
+c_zone_realloc(struct api *a)
+{
+	malloc_zone_t *z = a->default_zone();
+	errno = 0;
+	void *p = a->zone_realloc(z, NULL, 0);
+	rec("null0.null", p == NULL);
+	rec("null0.errno", errno);
+	a->free(p);
+	p = a->zone_realloc(z, NULL, 100);
+	rec("null100.nonnull", p != NULL);
+	rec("null100.size_ge", p && a->malloc_size(p) >= 100);
+	a->free(p);
+	unsigned char *q = a->zone_malloc(z, 200);
+	for (int i = 0; i < 200 && q; i++) q[i] = (unsigned char)(i + 1);
+	errno = 0;
+	p = a->zone_realloc(z, q, 0);
+	rec("to0.null", p == NULL);
+	rec("to0.errno", errno);
+	a->free(p);
+	q = a->zone_malloc(z, 200);
+	for (int i = 0; i < 200; i++) q[i] = (unsigned char)(i + 1);
+	q = a->zone_realloc(z, q, 8);
+	int kept = q != NULL;
+	for (int i = 0; i < 8 && kept; i++) kept &= q[i] == (unsigned char)(i + 1);
+	rec("shrink.kept", kept);
+	rec("shrink.size_ge", q && a->malloc_size(q) >= 8);
+	a->free(q);
+}
+
+/* ---- realloc edges ---- */
+static void
+c_realloc_edges(struct api *a)
+{
+	void *p = a->realloc(NULL, 0);
+	rec("null0.null", p == NULL);
+	a->free(p);
+	p = a->malloc(16);
+	if (p) memset(p, 0x5a, 16);
+	p = a->realloc(p, 4096);
+	int kept = p != NULL;
+	for (int i = 0; i < 16 && kept; i++) kept &= ((unsigned char *)p)[i] == 0x5a;
+	rec("grow.kept", kept);
+	rec("grow.size_ge", p && a->malloc_size(p) >= 4096);
+	a->free(p);
+	p = a->malloc(4096);
+	if (p) memset(p, 0x6b, 4096);
+	p = a->realloc(p, 16);
+	int kept2 = p != NULL;
+	for (int i = 0; i < 16 && kept2; i++) kept2 &= ((unsigned char *)p)[i] == 0x6b;
+	rec("shrink.kept", kept2);
+	a->free(p);
+}
+
+/* ---- calloc overflow ---- */
+static void
+c_calloc_ov(struct api *a)
+{
+	void *p;
+	errno = 0;
+	p = a->calloc((size_t)-1, 2);
+	rec("max.null", p == NULL);
+	rec("max.errno", errno);
+	a->free(p);
+	errno = 0;
+	p = a->calloc((size_t)1 << 62, 8);
+	rec("big.null", p == NULL);
+	rec("big.errno", errno);
+	a->free(p);
+	malloc_zone_t *z = a->default_zone();
+	errno = 0;
+	p = a->zone_calloc(z, (size_t)-1, 2);
+	rec("zone.max.null", p == NULL);
+	rec("zone.max.errno", errno);
+	a->zone_free(z, p);
+	p = a->calloc(0, 0);
+	rec("zero.nonnull", p != NULL);
+	rec("zero.size_pos", p && a->malloc_size(p) > 0);
+	a->free(p);
+}
+
+/* ---- posix_memalign alignment edges ---- */
+static void
+c_pm_align(struct api *a)
+{
+	static const size_t al[] = { 0, 1, 2, 3, 4, 8, 24, 64 };
+	char id[64];
+	for (unsigned i = 0; i < sizeof al / sizeof al[0]; i++) {
+		void *p = NULL;
+		errno = 0;
+		int rc = a->posix_memalign(&p, al[i], 100);
+		size_t want = al[i] < sizeof(void *) ? sizeof(void *) : al[i];
+		snprintf(id, sizeof id, "a%u.rc", i);
+		rec(id, rc);
+		snprintf(id, sizeof id, "a%u.p_nonnull", i);
+		rec(id, p != NULL);
+		snprintf(id, sizeof id, "a%u.aligned", i);
+		rec(id, p == NULL || ((uintptr_t)p % want) == 0);
+		a->free(p);
+	}
+}
+
+/* ---- zone valloc / calloc / batch edges ---- */
+static void
+c_zone_extra(struct api *a)
+{
+	malloc_zone_t *z = a->default_zone();
+	size_t pg = (size_t)sysconf(_SC_PAGESIZE);
+	void *p = a->zone_valloc(z, 1);
+	rec("valloc.page_aligned", p && ((uintptr_t)p % pg) == 0);
+	rec("valloc.size_ge", p && a->malloc_size(p) >= pg);
+	a->zone_free(z, p);
+	p = a->zone_valloc(z, pg + 1);
+	rec("valloc2.page_aligned", p && ((uintptr_t)p % pg) == 0);
+	rec("valloc2.size_ge", p && a->malloc_size(p) >= pg + 1);
+	a->zone_free(z, p);
+	p = a->zone_calloc(z, 10, 10);
+	int zero = p != NULL;
+	for (int i = 0; i < 100 && zero; i++) zero &= ((unsigned char *)p)[i] == 0;
+	rec("calloc.zeroed", zero);
+	a->zone_free(z, p);
+	void *arr[4];
+	unsigned n = a->zone_batch_malloc(z, 16, arr, 0);
+	rec("batch0.count", n);
+}
+
+/* ---- zone statistics fields ---- */
+static void
+c_stats_fields(struct api *a)
+{
+	malloc_zone_t *z = a->create_zone(0, 0);
+	malloc_statistics_t s1 = {0}, s2 = {0};
+	void *p = a->zone_malloc(z, 100);
+	a->zone_statistics(z, &s1);
+	obs("alloc.max_pos", s1.max_size_in_use > 0);
+	obs("alloc.size_allocated_pos", s1.size_allocated > 0);
+	a->zone_free(z, p);
+	a->zone_statistics(z, &s2);
+	obs("free.max", (long long)s2.max_size_in_use);
+	obs("free.size_allocated", (long long)s2.size_allocated);
+	a->destroy_zone(z);
+	malloc_zone_t *d = a->default_zone();
+	malloc_statistics_t d2 = {0};
+	void *q = a->malloc(100);
+	a->free(q);
+	a->zone_statistics(d, &d2);
+	obs("default.size_allocated_pos", d2.size_allocated > 0);
+	obs("default.free_max_pos", d2.max_size_in_use > 0);
+}
+
+/* ---- zone enumeration ---- */
+static kern_return_t
+reader_self(task_t task, vm_address_t addr, vm_size_t size, void **local)
+{
+	(void)task;
+	(void)size;
+	*local = (void *)addr;
+	return KERN_SUCCESS;
+}
+
+static void
+c_zoneenum(struct api *a)
+{
+	vm_address_t *zones = NULL;
+	unsigned n = 0;
+	a->get_all_zones(mach_task_self(), reader_self, &zones, &n);
+	rec("count_pos", n > 0);
+	rec("count_eq_num", a->num_zones && n == (unsigned)*a->num_zones);
+	int has_default = 0;
+	for (unsigned i = 0; i < n; i++) has_default |= zones[i] == (vm_address_t)a->default_zone();
+	obs("has_default", has_default);
+	int32_t n0 = a->num_zones ? *a->num_zones : -1;
+	malloc_zone_t *z = a->create_zone(0, 0);
+	rec("create_delta", a->num_zones ? *a->num_zones - n0 : -1);
+	a->unregister_zone(z);
+	rec("unregister_delta", a->num_zones ? *a->num_zones - n0 : -1);
+	a->destroy_zone(z);
+	rec("destroy_delta", a->num_zones ? *a->num_zones - n0 : -1);
+}
+
+/* ================= C200 groups ================= */
+
+/* Runs fn in a grandchild so a trap/abort is reported as a number instead of
+ * killing the case. stderr goes to /dev/null: invalid-pointer reports are noisy
+ * and their text is not a stable interface. */
+static int
+run_isolated(void (*fn)(struct api *), struct api *a)
+{
+	fflush(stdout);
+	pid_t pid = fork();
+	if (pid == 0) {
+		int dn = open("/dev/null", O_WRONLY);
+		if (dn >= 0) dup2(dn, 2);
+		alarm(5);
+		fn(a);
+		_exit(0);
+	}
+	int st = 0;
+	if (pid < 0) return -1;
+	waitpid(pid, &st, 0);
+	if (WIFSIGNALED(st)) return WTERMSIG(st);
+	if (WIFEXITED(st)) return WEXITSTATUS(st);
+	return 255;
+}
+
+/* A real process (and the guest, where libSystem initializes malloc) has the
+ * allocator initialized before free() is ever called; a freshly dlopened dylib
+ * does not. Warm it so free-of-invalid-pointer paths behave as on the host. */
+static void warm(struct api *a) { void *p = a->malloc(16); a->free(p); }
+static void d_free_null(struct api *a) { a->free(NULL); rec("ok", 1); }
+static void d_free_interior(struct api *a) { void *p = a->malloc(100); a->free((char *)p + 1); }
+static void d_free_twice(struct api *a) { void *p = a->malloc(100); a->free(p); a->free(p); }
+static void d_free_bogus(struct api *a) { warm(a); a->free((void *)0x1000); }
+static void d_free_stack(struct api *a) { warm(a); int x = 0; a->free(&x); }
+static void d_free_onepast(struct api *a) { void *p = a->malloc(100); a->free((char *)p + a->malloc_size(p)); }
+static void d_free_huge(struct api *a) { warm(a); a->free((void *)(uintptr_t)0xfffffffffffffff0ULL); }
+static void d_size_interior(struct api *a) { void *p = a->malloc(100); rec("interior.v", (long long)a->malloc_size((char *)p + 1)); }
+static void d_size_freed(struct api *a) { void *p = a->malloc(100); a->free(p); rec("freed.v", (long long)a->malloc_size(p)); }
+static void d_size_stack(struct api *a) { int x = 0; rec("stack.v", (long long)a->malloc_size(&x)); }
+static void d_topt8(struct api *a) { a->set_thread_options(8); }
+static void d_topt16(struct api *a) { a->set_thread_options(16); }
+static void d_toptmax(struct api *a) { a->set_thread_options((uint64_t)-1); }
+static void d_aa3(struct api *a) { errno = 0; void *p = a->aligned_alloc(3, 12); rec("null", p == NULL); rec("errno", errno); a->free(p); }
+static void d_aa0(struct api *a) { errno = 0; void *p = a->aligned_alloc(0, 0); rec("null", p == NULL); rec("errno", errno); a->free(p); }
+static void d_printf_specs(struct api *a)
+{
+	a->printf_fn("x %d %u %ld %lu %s %y %p %% %c\n", -7, 7u, -8L, 8UL, "s", (size_t)9, (void *)0, 'c');
+	rec("returned", 1);
+}
+static void d_printf_empty(struct api *a) { a->printf_fn(""); rec("returned", 1); }
+static void d_purge_normal(struct api *a)
+{
+	void *p = a->malloc(100);
+	memset(p, 0x5a, 100);
+	a->make_purgeable(p);
+	int rc = a->make_nonpurgeable(p);
+	rec("rc", rc);
+	rec("kept", ((unsigned char *)p)[50] == 0x5a);
+	a->free(p);
+}
+static void d_options2(struct api *a)
+{
+	void *p = a->malloc_with_options(a->default_zone(), 0, 100, 2);
+	rec("nonnull", p != NULL);
+	int zero = p != NULL;
+	for (int i = 0; i < 100 && zero; i++) zero &= ((unsigned char *)p)[i] == 0;
+	obs("zeroed", zero);
+	a->free(p);
+}
+static void d_options3(struct api *a)
+{
+	void *p = a->malloc_with_options(a->default_zone(), 0, 100, 3);
+	rec("nonnull", p != NULL);
+	int zero = p != NULL;
+	for (int i = 0; i < 100 && zero; i++) zero &= ((unsigned char *)p)[i] == 0;
+	rec("zeroed", zero);
+	a->free(p);
+}
+static void d_memalign0(struct api *a)
+{
+	errno = 0;
+	void *p = a->zone_memalign(a->default_zone(), 0, 100);
+	rec("null", p == NULL);
+	rec("errno", errno);
+	a->free(p);
+}
+static void d_valloc_max(struct api *a)
+{
+	errno = 0;
+	void *p = a->valloc((size_t)-1);
+	rec("null", p == NULL);
+	rec("errno", errno);
+	a->free(p);
+}
+static void d_vfree_null(struct api *a) { if (a->vfree) a->vfree(NULL); rec("ok", 1); }
+
+/* ---- pvalloc ---- */
+static void
+c_pvalloc(struct api *a)
+{
+	if (!a->pvalloc) {
+		rec("missing", 1);
+		return;
+	}
+	size_t pg = (size_t)sysconf(_SC_PAGESIZE);
+	void *p = a->pvalloc(1);
+	rec("one.page", p != NULL && ((uintptr_t)p % pg) == 0);
+	rec("one.size_ge_pg", p != NULL && a->malloc_size(p) >= pg);
+	a->free(p);
+	p = a->pvalloc(pg + 1);
+	rec("pg1.page", p != NULL && ((uintptr_t)p % pg) == 0);
+	rec("pg1.size_ge_2pg", p != NULL && a->malloc_size(p) >= 2 * pg);
+	a->free(p);
+	errno = 0;
+	p = a->pvalloc((size_t)-1);
+	rec("max.null", p == NULL);
+	rec("max.errno", errno);
+	a->free(p);
+}
+
+/* ---- zone_from_ptr / claimed boundaries ---- */
+static void
+c_bounds(struct api *a)
+{
+	static const size_t v[] = { 1, 100, (size_t)1 << 20 };
+	char id[96];
+	malloc_zone_t *z = a->default_zone();
+	for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
+		void *p = a->malloc(v[i]);
+		size_t s = p ? a->malloc_size(p) : 0;
+		snprintf(id, sizeof id, "s%u.aligned16", i);
+		rec(id, p != NULL && ((uintptr_t)p % 16) == 0);
+		snprintf(id, sizeof id, "s%u.from_start", i);
+		rec(id, a->from_ptr(p) == z);
+		snprintf(id, sizeof id, "s%u.from_1_null", i);
+		rec(id, a->from_ptr((char *)p + 1) == NULL);
+		snprintf(id, sizeof id, "s%u.from_last_null", i);
+		rec(id, a->from_ptr((char *)p + s - 1) == NULL);
+		snprintf(id, sizeof id, "s%u.obs.from_end_null", i);
+		rec(id, a->from_ptr((char *)p + s) == NULL);
+		snprintf(id, sizeof id, "s%u.claimed_start", i);
+		rec(id, a->claimed(p));
+		snprintf(id, sizeof id, "s%u.claimed_1", i);
+		rec(id, a->claimed((char *)p + 1));
+		snprintf(id, sizeof id, "s%u.claimed_last", i);
+		rec(id, a->claimed((char *)p + s - 1));
+		snprintf(id, sizeof id, "s%u.claimed_end", i);
+		if (i == 2) obs(id, a->claimed((char *)p + s));
+		else rec(id, a->claimed((char *)p + s));
+		snprintf(id, sizeof id, "s%u.zclaimed_start", i);
+		rec(id, a->zone_claimed(z, p));
+		snprintf(id, sizeof id, "s%u.zclaimed_end", i);
+		if (i == 2) obs(id, a->zone_claimed(z, (char *)p + s));
+		else rec(id, a->zone_claimed(z, (char *)p + s));
+		a->free(p);
+		snprintf(id, sizeof id, "s%u.after.from_start_null", i);
+		rec(id, a->from_ptr(p) == NULL);
+	}
+	rec("null.from_null", a->from_ptr(NULL) == NULL);
+	rec("null.claimed", a->claimed(NULL));
+	rec("null.zclaimed", a->zone_claimed(z, NULL));
+	int sv = 0;
+	rec("stack.from_null", a->from_ptr(&sv) == NULL);
+	rec("stack.claimed", a->claimed(&sv));
+	static char st[64];
+	rec("static.claimed", a->claimed(st));
+}
+
+/* ---- batch edges ---- */
+static void
+c_batch_edges(struct api *a)
+{
+	malloc_zone_t *z = a->default_zone();
+	void *res[32];
+	rec("n0.count", a->zone_batch_malloc(z, 64, res, 0));
+	unsigned n = a->zone_batch_malloc(z, 0, res, 4);
+	rec("sz0.count_pos", n > 0);
+	rec("sz0.size_pos", n > 0 && a->malloc_size(res[0]) > 0);
+	a->zone_batch_free(z, res, n);
+	n = a->zone_batch_malloc(z, 1, res, 32);
+	rec("one.count_le", n <= 32);
+	int nn = 1, dist = 1;
+	for (unsigned i = 0; i < n && i < 32; i++) {
+		nn &= res[i] != NULL;
+		for (unsigned j = 0; j < i; j++) dist &= res[i] != res[j];
+	}
+	rec("one.nonnull", nn);
+	rec("one.distinct", dist);
+	a->zone_batch_free(z, res, n);
+	n = a->zone_batch_malloc(z, 16384, res, 8);
+	rec("large.count_le", n <= 8);
+	rec("large.size_ge", n == 0 || a->malloc_size(res[0]) >= 16384);
+	a->zone_batch_free(z, res, n);
+	malloc_zone_t *c = a->create_zone(0, 0);
+	malloc_statistics_t s0 = {0}, s1 = {0}, s2 = {0};
+	a->zone_statistics(c, &s0);
+	n = a->zone_batch_malloc(c, 100, res, 8);
+	a->zone_statistics(c, &s1);
+	rec("created.count", n);
+	rec("created.blocks_delta_minus_n", (long long)s1.blocks_in_use - (long long)s0.blocks_in_use - (long long)n);
+	a->zone_batch_free(c, res, n);
+	a->zone_statistics(c, &s2);
+	rec("created.blocks_after_free", s2.blocks_in_use);
+	a->zone_batch_free(c, res, 0);
+	rec("free0.no_crash", 1);
+	a->destroy_zone(c);
+}
+
+/* ---- zone_memalign matrix ---- */
+static void
+c_memalign_matrix(struct api *a)
+{
+	static const size_t al[] = { 0, 1, 2, 4, 8, 16, 32, 64, 4096, 16384, (size_t)1 << 20 };
+	char id[64];
+	malloc_zone_t *c = a->create_zone(0, 0);
+	for (unsigned i = 0; i < sizeof al / sizeof al[0]; i++) {
+		errno = 0;
+		void *p = a->zone_memalign(c, al[i], 100);
+		size_t want = al[i] < sizeof(void *) ? sizeof(void *) : al[i];
+		snprintf(id, sizeof id, "c.a%zu.null", al[i]);
+		rec(id, p == NULL);
+		snprintf(id, sizeof id, "c.a%zu.errno", al[i]);
+		rec(id, errno);
+		snprintf(id, sizeof id, "c.a%zu.aligned", al[i]);
+		rec(id, p == NULL || ((uintptr_t)p % want) == 0);
+		snprintf(id, sizeof id, "c.a%zu.size_ge", al[i]);
+		rec(id, p == NULL || a->malloc_size(p) >= 100);
+		a->zone_free(c, p);
+	}
+	a->destroy_zone(c);
+	errno = 0;
+	void *p = a->zone_memalign(a->default_zone(), 64, 100);
+	rec("d.a64.aligned", p != NULL && ((uintptr_t)p % 64) == 0);
+	a->free(p);
+	rec("a0.signal", run_isolated(d_memalign0, a));
+}
+
+/* ---- valloc edges ---- */
+static void
+c_valloc_edges(struct api *a)
+{
+	size_t pg = (size_t)sysconf(_SC_PAGESIZE);
+	void *p = a->valloc(0);
+	rec("z.nonnull", p != NULL);
+	rec("z.page", p != NULL && ((uintptr_t)p % pg) == 0);
+	rec("z.size_ge_pg", p != NULL && a->malloc_size(p) >= pg);
+	a->free(p);
+	p = a->valloc(pg + 1);
+	rec("pg1.page", p != NULL && ((uintptr_t)p % pg) == 0);
+	rec("pg1.size_ge", p != NULL && a->malloc_size(p) >= pg + 1);
+	rec("pg1.size_mult", p != NULL && (a->malloc_size(p) % pg) == 0);
+	a->free(p);
+	rec("max.signal", run_isolated(d_valloc_max, a));
+	rec("vfree_null.signal", run_isolated(d_vfree_null, a));
+	malloc_zone_t *c = a->create_zone(0, 0);
+	p = a->zone_valloc(c, 1);
+	rec("c.page", p != NULL && ((uintptr_t)p % pg) == 0);
+	rec("c.from_ptr", p != NULL && a->from_ptr(p) == c);
+	a->zone_free(c, p);
+	a->destroy_zone(c);
+}
+
+/* ---- realloc ladder across magazines ---- */
+static void
+c_realloc_ladder(struct api *a)
+{
+	static const size_t v[] = {
+		1, 2, 8, 15, 16, 17, 48, 49, 64, 100, 240, 241, 256, 1000, 1008,
+		1009, 1024, 16384, 16385, 100000, (size_t)1 << 20,
+	};
+	unsigned char *p = NULL;
+	size_t cur = 0;
+	int kept = 1, size_ok = 1, nonnull = 1;
+	for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
+		p = a->realloc(p, v[i]);
+		if (!p) { nonnull = 0; break; }
+		for (size_t j = 0; j < cur; j++) kept &= p[j] == (unsigned char)(j * 7 + 3);
+		for (size_t j = 0; j < v[i]; j++) p[j] = (unsigned char)(j * 7 + 3);
+		size_ok &= a->malloc_size(p) >= v[i];
+		cur = v[i];
+	}
+	rec("grow.nonnull", nonnull);
+	rec("grow.kept", kept);
+	rec("grow.size_ok", size_ok);
+	int shrink_kept = 1;
+	for (int i = (int)(sizeof v / sizeof v[0]) - 1; i >= 0 && p; i--) {
+		p = a->realloc(p, v[i]);
+		if (!p) { shrink_kept = 0; break; }
+		for (size_t j = 0; j < v[i]; j++) shrink_kept &= p[j] == (unsigned char)(j * 7 + 3);
+	}
+	rec("shrink.kept", shrink_kept);
+	a->free(p);
+
+	malloc_zone_t *z = a->default_zone();
+	p = a->zone_malloc(z, 10);
+	for (int i = 0; i < 10; i++) p[i] = (unsigned char)(i + 1);
+	p = a->zone_realloc(z, p, 20000);
+	int zk = p != NULL;
+	for (int i = 0; i < 10 && zk; i++) zk &= p[i] == i + 1;
+	rec("zone.grow.kept", zk);
+	rec("zone.grow.size_ge", p && a->malloc_size(p) >= 20000);
+	a->free(p);
+}
+
+/* ---- large allocations ---- */
+static void
+c_large_alloc(struct api *a)
+{
+	static const size_t v[] = { 16384, 16385, 65536, (size_t)1 << 20, (size_t)8 << 20 };
+	size_t pg = (size_t)sysconf(_SC_PAGESIZE);
+	char id[64];
+	for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
+		void *p = a->malloc(v[i]);
+		snprintf(id, sizeof id, "l%u.nonnull", i);
+		rec(id, p != NULL);
+		snprintf(id, sizeof id, "l%u.size_ge", i);
+		rec(id, p && a->malloc_size(p) >= v[i]);
+		snprintf(id, sizeof id, "l%u.obs.size_mult_pg", i);
+		rec(id, p && (a->malloc_size(p) % pg) == 0);
+		snprintf(id, sizeof id, "l%u.from_ptr", i);
+		rec(id, p && a->from_ptr(p) == a->default_zone());
+		int touch = 0;
+		if (p) {
+			((char *)p)[0] = 1;
+			((char *)p)[v[i] - 1] = 2;
+			touch = ((char *)p)[0] == 1 && ((char *)p)[v[i] - 1] == 2;
+		}
+		snprintf(id, sizeof id, "l%u.touch", i);
+		rec(id, touch);
+		a->free(p);
+	}
+}
+
+/* ---- malloc_printf ---- */
+static void
+c_printf(struct api *a)
+{
+	if (!a->printf_fn) {
+		rec("missing", 1);
+		return;
+	}
+	rec("specs.signal", run_isolated(d_printf_specs, a));
+	rec("empty.signal", run_isolated(d_printf_empty, a));
+}
+
+/* ---- zone name semantics ---- */
+static void
+c_zone_name_ext(struct api *a)
+{
+	malloc_zone_t *z = a->create_zone(0, 0);
+	char buf[64];
+	strcpy(buf, "C200-stack");
+	a->set_zone_name(z, buf);
+	const char *g = a->get_zone_name(z);
+	recs("content", g);
+	rec("sameptr", g == buf);
+	strcpy(buf, "MUTATED");
+	recs("after_mutate", a->get_zone_name(z));
+	a->set_zone_name(z, "C200-literal");
+	g = a->get_zone_name(z);
+	recs("lit.content", g);
+	rec("lit.sameptr", g == (const char *)"C200-literal");
+	a->set_zone_name(z, NULL);
+	recs("null", a->get_zone_name(z));
+	a->destroy_zone(z);
+	malloc_zone_t *d = a->default_zone();
+	const char *orig = a->get_zone_name(d);
+	char save[128];
+	snprintf(save, sizeof save, "%s", orig ? orig : "");
+	a->set_zone_name(d, "C200-default");
+	g = a->get_zone_name(d);
+	recs("default.set", g);
+	rec("default.sameptr", g == (const char *)"C200-default");
+	a->set_zone_name(d, save);
+	recs("default.restored", a->get_zone_name(d));
+}
+
+/* ---- thread options matrix ---- */
+static void
+c_threadopts_matrix(struct api *a)
+{
+	if (!a->get_thread_options || !a->set_thread_options) {
+		rec("missing", 1);
+		return;
+	}
+	uint64_t orig = a->get_thread_options();
+	char id[32];
+	for (int v = 0; v <= 7; v++) {
+		a->set_thread_options((uint64_t)v);
+		snprintf(id, sizeof id, "v%d", v);
+		rec(id, (long long)a->get_thread_options());
+	}
+	a->set_thread_options(orig);
+	rec("restored", a->get_thread_options() == orig);
+	rec("bit4.signal", run_isolated(d_topt16, a));
+	obs("bit3.signal", run_isolated(d_topt8, a));
+	obs("max.signal", run_isolated(d_toptmax, a));
+}
+
+/* ---- posix_memalign matrix ---- */
+static void
+c_pm_matrix(struct api *a)
+{
+	static const size_t al[] = {
+		0, 1, 2, 3, 4, 8, 16, 24, 32, 64, 128, 256, 512, 1024, 2048,
+		4096, 8192, 16384, 32768, (size_t)1 << 20,
+	};
+	char id[64];
+	for (unsigned i = 0; i < sizeof al / sizeof al[0]; i++) {
+		void *p = NULL;
+		errno = 0;
+		int rc = a->posix_memalign(&p, al[i], 100);
+		snprintf(id, sizeof id, "a%zu.rc", al[i]);
+		rec(id, rc);
+		snprintf(id, sizeof id, "a%zu.errno", al[i]);
+		rec(id, errno);
+		snprintf(id, sizeof id, "a%zu.p_nonnull", al[i]);
+		rec(id, p != NULL);
+		if (p) {
+			snprintf(id, sizeof id, "a%zu.aligned", al[i]);
+			rec(id, al[i] <= 1 || ((uintptr_t)p % al[i]) == 0);
+		}
+		a->free(p);
+	}
+	void *p = NULL;
+	int rc = a->posix_memalign(&p, 4096, 0);
+	rec("sz0.rc", rc);
+	rec("sz0.p_nonnull", p != NULL);
+	a->free(p);
+	rec("aa3.signal", run_isolated(d_aa3, a));
+	rec("aa0.signal", run_isolated(d_aa0, a));
+}
+
+/* ---- calloc overflow edges ---- */
+static void
+c_calloc_ov2(struct api *a)
+{
+	static const size_t v[][2] = {
+		{ (size_t)-1, 1 }, { (size_t)-1, 2 }, { (size_t)-1 / 2, 2 },
+		{ (size_t)-1 / 2 + 1, 2 }, { (size_t)1 << 32, (size_t)1 << 32 },
+		{ (size_t)1 << 61, 8 }, { (size_t)-1, 0 }, { 0, (size_t)-1 },
+		{ (size_t)1 << 62, 4 },
+	};
+	char id[64];
+	for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
+		errno = 0;
+		void *p = a->calloc(v[i][0], v[i][1]);
+		int overcommit = i == 0 || i == 8;
+		snprintf(id, sizeof id, "i%u.%snull", i, overcommit ? "obs." : "");
+		if (overcommit) {
+			char oid[32];
+			snprintf(oid, sizeof oid, "i%u.null", i);
+			obs(oid, p == NULL);
+		} else {
+			rec(id, p == NULL);
+			snprintf(id, sizeof id, "i%u.errno", i);
+			rec(id, errno);
+		}
+		a->free(p);
+	}
+	void *p = a->calloc(0, 0);
+	rec("zero.nonnull", p != NULL);
+	rec("zero.size_pos", p && a->malloc_size(p) > 0);
+	a->free(p);
+}
+
+/* ---- free of interior / invalid pointers ---- */
+static void
+c_free_edges(struct api *a)
+{
+	rec("null.signal", run_isolated(d_free_null, a));
+	// Host: a pointer claimed by a zone but not an allocated block traps in
+	// the zone free error path; Eden aborts there. Both crash.
+	obs("interior.signal", run_isolated(d_free_interior, a));
+	obs("twice.signal", run_isolated(d_free_twice, a));
+	rec("bogus.signal", run_isolated(d_free_bogus, a));
+	rec("stack.signal", run_isolated(d_free_stack, a));
+	obs("onepast.signal", run_isolated(d_free_onepast, a));
+	rec("huge.signal", run_isolated(d_free_huge, a));
+}
+
+/* ---- malloc_size edges ---- */
+static void
+c_malloc_size_edges(struct api *a)
+{
+	rec("null", (long long)a->malloc_size(NULL));
+	void *p = a->malloc(0);
+	rec("zero_pos", a->malloc_size(p) > 0);
+	a->free(p);
+	p = a->calloc(1, 0);
+	rec("calloc0_pos", a->malloc_size(p) > 0);
+	a->free(p);
+	p = a->realloc(NULL, 0);
+	rec("realloc0_pos", a->malloc_size(p) > 0);
+	a->free(p);
+	p = a->malloc(100);
+	rec("exact_ge", a->malloc_size(p) >= 100);
+	a->free(p);
+	rec("interior.signal", run_isolated(d_size_interior, a));
+	rec("freed.signal", run_isolated(d_size_freed, a));
+	rec("stack.signal", run_isolated(d_size_stack, a));
+}
+
+/* ---- memory pressure hooks ---- */
+static void ev0(struct api *a) { a->memory_event(0); rec("ok", 1); }
+static void ev1(struct api *a) { a->memory_event(1); rec("ok", 1); }
+static void ev2(struct api *a) { a->memory_event(2); rec("ok", 1); }
+static void ev4(struct api *a) { a->memory_event(4); rec("ok", 1); }
+static void
+c_pressure_hooks(struct api *a)
+{
+	if (!a->memory_event) {
+		rec("missing", 1);
+		return;
+	}
+	rec("ev0.signal", run_isolated(ev0, a));
+	rec("ev1.signal", run_isolated(ev1, a));
+	rec("ev2.signal", run_isolated(ev2, a));
+	// Event 4 (MSL_STATUS) reaches _dlopen, which libSystem installs at
+	// startup; a dlopened dylib has it NULL. The guest is initialized.
+	obs("ev4.signal", run_isolated(ev4, a));
+	void *p = a->malloc(100);
+	rec("after.nonnull", p != NULL);
+	a->free(p);
+	malloc_zone_t *z = a->create_zone(0, 0);
+	void *ps[8];
+	for (int i = 0; i < 8; i++) ps[i] = a->zone_malloc(z, 4096);
+	for (int i = 0; i < 8; i++) a->zone_free(z, ps[i]);
+	obs("relief.goal", (long long)a->zone_pressure_relief(z, 4096));
+	a->destroy_zone(z);
+}
+
+/* ---- tiny allocations ---- */
+static void
+c_tiny_alloc(struct api *a)
+{
+	void *ps[16];
+	int aligned = 1, distinct = 1, sized = 1, contents = 1;
+	for (int i = 0; i < 16; i++) {
+		size_t sz = (size_t)i + 1;
+		ps[i] = a->malloc(sz);
+		aligned &= ps[i] && ((uintptr_t)ps[i] % 16) == 0;
+		sized &= ps[i] && a->malloc_size(ps[i]) >= sz;
+		for (int j = 0; j < i; j++) distinct &= ps[i] != ps[j];
+		if (ps[i]) memset(ps[i], 0xa0 + i, sz);
+	}
+	for (int i = 0; i < 16; i++)
+		for (size_t j = 0; j < (size_t)i + 1 && ps[i]; j++)
+			contents &= ((unsigned char *)ps[i])[j] == (unsigned char)(0xa0 + i);
+	rec("aligned16", aligned);
+	rec("distinct", distinct);
+	rec("size_ge", sized);
+	rec("contents", contents);
+	unsigned char *q = ps[0];
+	q = a->realloc(q, 32);
+	int kept = q != NULL;
+	for (int j = 0; j < 1 && kept; j++) kept &= q[j] == 0xa0;
+	rec("realloc.kept", kept);
+	for (int i = 1; i < 16; i++) a->free(ps[i]);
+	a->free(q);
+}
+
+/* ---- statistics after multiple blocks ---- */
+static void
+c_stats_blocks(struct api *a)
+{
+	malloc_zone_t *z = a->create_zone(0, 0);
+	malloc_statistics_t s0 = {0}, s1 = {0}, s2 = {0};
+	a->zone_statistics(z, &s0);
+	void *p1 = a->zone_malloc(z, 100), *p2 = a->zone_malloc(z, 5000);
+	a->zone_statistics(z, &s1);
+	rec("two.blocks_delta", (long long)s1.blocks_in_use - (long long)s0.blocks_in_use);
+	obs("two.size_delta", (long long)s1.size_in_use - (long long)s0.size_in_use);
+	a->zone_free(z, p1);
+	a->zone_free(z, p2);
+	a->zone_statistics(z, &s2);
+	rec("freed.blocks", s2.blocks_in_use);
+	rec("freed.size_eq", s2.size_in_use == s0.size_in_use);
+	obs("freed.max", (long long)s2.max_size_in_use);
+	a->destroy_zone(z);
+}
+
+/* ---- mstats large ---- */
+static void
+c_mstats_large(struct api *a)
+{
+	if (!a->mstats) {
+		rec("missing", 1);
+		return;
+	}
+	// Warm up one large allocation first: the first one initializes bookkeeping
+	// that stays accounted forever, which is not the steady-state semantics.
+	a->free(a->malloc((size_t)1 << 20));
+	struct mstats b = a->mstats();
+	void *p = a->malloc((size_t)1 << 20);
+	struct mstats m = a->mstats();
+	rec("large.chunks_delta", (long long)m.chunks_used - (long long)b.chunks_used);
+	rec("large.bytes_delta_ge", m.bytes_used - b.bytes_used >= ((size_t)1 << 20));
+	a->free(p);
+	struct mstats e = a->mstats();
+	rec("large.chunks_back", (long long)e.chunks_used - (long long)b.chunks_used);
+	obs("total_pos", b.bytes_total > 0);
+	obs("free_chunks_pos", b.chunks_free > 0);
+}
+
+/* ---- purgeable on a normal pointer ---- */
+static void
+c_purgeable_normal(struct api *a)
+{
+	rec("signal", run_isolated(d_purge_normal, a));
+}
+
+/* ---- malloc_with_options matrix ---- */
+static void
+c_options_matrix(struct api *a)
+{
+	if (!a->malloc_with_options) {
+		rec("missing", 1);
+		return;
+	}
+	static const size_t al[] = { 0, 1, 16, 64, 4096 };
+	char id[64];
+	malloc_zone_t *z = a->default_zone();
+	for (unsigned i = 0; i < sizeof al / sizeof al[0]; i++) {
+		void *p = a->malloc_with_options(z, al[i], 100, 0);
+		snprintf(id, sizeof id, "a%zu.nonnull", al[i]);
+		rec(id, p != NULL);
+		snprintf(id, sizeof id, "a%zu.aligned", al[i]);
+		rec(id, p == NULL || al[i] <= 1 || ((uintptr_t)p % al[i]) == 0);
+		snprintf(id, sizeof id, "a%zu.size_ge", al[i]);
+		rec(id, p == NULL || a->malloc_size(p) >= 100);
+		a->free(p);
+	}
+	rec("opts2.signal", run_isolated(d_options2, a));
+	rec("opts3.signal", run_isolated(d_options3, a));
+}
+
+static const struct {
+	const char *name;
+	void (*fn)(struct api *);
+} cases[] = {
+	{ "reallocarray", c_reallocarray },
+	{ "reallocf", c_reallocf },
+	{ "goodsize", c_goodsize },
+	{ "malloc_huge", c_malloc_huge },
+	{ "batch", c_batch },
+	{ "options", c_options },
+	{ "pressure", c_pressure },
+	{ "zonecheck", c_zonecheck },
+	{ "claimed", c_claimed },
+	{ "purgeable", c_purgeable },
+	{ "zonename", c_zonename },
+	{ "mstats", c_mstats },
+	{ "vfree", c_vfree },
+	{ "nano", c_nano },
+	{ "threadopts", c_threadopts },
+	{ "memalign", c_memalign },
+	{ "pm_errno", c_pm_errno },
+	{ "stats_default", c_stats_default },
+	{ "stats_created", c_stats_created },
+	{ "fromptr", c_fromptr },
+	{ "malloc_size", c_malloc_size },
+	{ "zone_realloc", c_zone_realloc },
+	{ "realloc_edges", c_realloc_edges },
+	{ "calloc_ov", c_calloc_ov },
+	{ "pm_align", c_pm_align },
+	{ "zone_extra", c_zone_extra },
+	{ "stats_fields", c_stats_fields },
+	{ "zoneenum", c_zoneenum },
+	{ "bounds", c_bounds },
+	{ "batch_edges", c_batch_edges },
+	{ "memalign_matrix", c_memalign_matrix },
+	{ "valloc_edges", c_valloc_edges },
+	{ "pvalloc", c_pvalloc },
+	{ "realloc_ladder", c_realloc_ladder },
+	{ "large_alloc", c_large_alloc },
+	{ "printf", c_printf },
+	{ "zone_name_ext", c_zone_name_ext },
+	{ "threadopts_matrix", c_threadopts_matrix },
+	{ "pm_matrix", c_pm_matrix },
+	{ "calloc_ov2", c_calloc_ov2 },
+	{ "free_edges", c_free_edges },
+	{ "malloc_size_edges", c_malloc_size_edges },
+	{ "pressure_hooks", c_pressure_hooks },
+	{ "tiny_alloc", c_tiny_alloc },
+	{ "stats_blocks", c_stats_blocks },
+	{ "mstats_large", c_mstats_large },
+	{ "purgeable_normal", c_purgeable_normal },
+	{ "options_matrix", c_options_matrix },
+};
+
+struct ent {
+	char key[128];
+	char h[160];
+	char e[160];
+	int has_h, has_e;
+};
+
+static struct ent ents[1024];
+static int nents;
+
+static struct ent *
+ent_for(const char *key)
+{
+	for (int i = 0; i < nents; i++) {
+		if (strcmp(ents[i].key, key) == 0) return &ents[i];
+	}
+	if (nents >= (int)(sizeof ents / sizeof ents[0])) return NULL;
+	struct ent *x = &ents[nents++];
+	memset(x, 0, sizeof *x);
+	snprintf(x->key, sizeof x->key, "%s", key);
+	return x;
+}
+
+static void
+run_case(const char *name, void (*fn)(struct api *))
+{
+	char buf[65536];
+	size_t len = 0;
+	fflush(stdout);
+	int fd[2];
+	if (pipe(fd) != 0) return;
+	pid_t pid = fork();
+	if (pid == 0) {
+		close(fd[0]);
+		dup2(fd[1], 1);
+		close(fd[1]);
+		setvbuf(stdout, NULL, _IONBF, 0);
+		alarm(10);
+		g_case = name;
+		g_side = "h";
+		fn(&H);
+		g_side = "e";
+		fn(&E);
+		fflush(stdout);
+		_exit(0);
+	}
+	close(fd[1]);
+	ssize_t r;
+	while (len < sizeof buf - 1 && (r = read(fd[0], buf + len, sizeof buf - 1 - len)) > 0) {
+		len += (size_t)r;
+	}
+	close(fd[0]);
+	int st = 0;
+	waitpid(pid, &st, 0);
+	buf[len] = 0;
+	char *line = buf, *nl;
+	while ((nl = strchr(line, '\n'))) {
+		*nl = 0;
+		char *sp = strchr(line, ' ');
+		if (sp && strncmp(line, "c200.", 5) == 0) {
+			*sp = 0;
+			char *val = sp + 1;
+			char *eq = strchr(val, '=');
+			if (eq) {
+				*eq = 0;
+				struct ent *x = ent_for(line);
+				if (x) {
+					if (strcmp(val, "h") == 0) {
+						snprintf(x->h, sizeof x->h, "%s", eq + 1);
+						x->has_h = 1;
+					} else if (strcmp(val, "e") == 0) {
+						snprintf(x->e, sizeof x->e, "%s", eq + 1);
+						x->has_e = 1;
+					}
+				}
+			}
+		}
+		line = nl + 1;
+	}
+	if (WIFSIGNALED(st)) {
+		printf("C200-CASE %s CRASH signal=%d\n", name, WTERMSIG(st));
+	}
+}
+
+static int
+pinned(const char *key)
+{
+	return strstr(key, ".obs.") == NULL;
+}
+
+int
+main(int argc, char **argv)
+{
+	const char *golden = NULL;
+	const char *fresh = NULL;
+	int want_golden = 0;
+	int want_check_e = 0;
+	if (argc > 2 && strcmp(argv[1], "--check") == 0) {
+		golden = argv[2];
+		fresh = argc > 3 ? argv[3] : NULL;
+	} else if (argc > 2 && strcmp(argv[1], "--check-e") == 0) {
+		golden = argv[2];
+		fresh = argc > 3 ? argv[3] : NULL;
+		want_check_e = 1;
+	} else if (argc > 1 && strcmp(argv[1], "--golden") == 0) {
+		want_golden = 1;
+		fresh = argc > 2 ? argv[2] : NULL;
+	} else {
+		fresh = argc > 1 ? argv[1] : NULL;
+	}
+	setvbuf(stdout, NULL, _IONBF, 0);
+
+	void *fh = NULL;
+	if (fresh) {
+		fh = dlopen(fresh, RTLD_LAZY | RTLD_LOCAL);
+		if (!fh) {
+			printf("C200-FAIL fresh-load %s\n", dlerror());
+			return 1;
+		}
+	}
+	if (!fill(&H, RTLD_DEFAULT)) {
+		printf("C200-FAIL host-symbols\n");
+		return 1;
+	}
+	if (fh) {
+		if (!fill(&E, fh)) {
+			printf("C200-FAIL eden-symbols\n");
+			return 1;
+		}
+	} else {
+		E = H;
+	}
+
+	for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+		run_case(cases[i].name, cases[i].fn);
+	}
+
+	if (want_golden) {
+		for (int i = 0; i < nents; i++) {
+			if (pinned(ents[i].key) && ents[i].has_h) printf("%s=%s\n", ents[i].key, ents[i].h);
+		}
+		return 0;
+	}
+
+	if (!golden) {
+		int ne = 0, np = 0;
+		for (int i = 0; i < nents; i++) {
+			struct ent *x = &ents[i];
+			int eq = x->has_h && x->has_e && strcmp(x->h, x->e) == 0;
+			if (pinned(x->key)) np++;
+			if (!eq) {
+				ne++;
+				printf("C200-DIFF %s h=%s e=%s\n", x->key,
+				    x->has_h ? x->h : "(none)", x->has_e ? x->e : "(none)");
+			} else if (!pinned(x->key)) {
+				printf("C200-OBS %s h=%s\n", x->key, x->h);
+			}
+		}
+		printf("C200-DONE keys=%d pinned=%d ne=%d\n", nents, np, ne);
+		return 0;
+	}
+
+	FILE *g = fopen(golden, "r");
+	if (!g) {
+		printf("C200-FAIL no-golden %s\n", golden);
+		return 1;
+	}
+	int ok = 0, bad = 0;
+	for (int i = 0; i < nents; i++) {
+		struct ent *x = &ents[i];
+		if (!pinned(x->key)) continue;
+		int has = want_check_e ? x->has_e : x->has_h;
+		const char *val = want_check_e ? x->e : x->h;
+		char line[256], want[192];
+		int found = 0;
+		rewind(g);
+		snprintf(want, sizeof want, "%s=%s", x->key, has ? val : "(none)");
+		while (fgets(line, sizeof line, g)) {
+			line[strcspn(line, "\n")] = 0;
+			if (strcmp(line, want) == 0) {
+				found = 1;
+				break;
+			}
+		}
+		if (found) ok++;
+		else {
+			bad++;
+			printf("C200-MISMATCH %s got %s\n", x->key, has ? val : "(none)");
+		}
+	}
+	fclose(g);
+	if (bad) {
+		printf("C200-FAIL %d/%d\n", ok, ok + bad);
+		return 1;
+	}
+	printf("C200-PASS %d/%d\n", ok, ok);
+	return 0;
+}
