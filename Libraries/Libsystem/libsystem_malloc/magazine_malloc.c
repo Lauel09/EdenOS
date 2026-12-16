@@ -828,8 +828,8 @@ szone_good_size(szone_t *szone, size_t size)
 	return rounded;
 }
 
-boolean_t
-szone_claimed_address(szone_t *szone, void *ptr)
+static boolean_t
+szone_claimed_own_address(szone_t *szone, void *ptr)
 {
 	return tiny_claimed_address(&szone->tiny_rack, ptr)
 			|| small_claimed_address(&szone->small_rack, ptr)
@@ -838,6 +838,23 @@ szone_claimed_address(szone_t *szone, void *ptr)
 					medium_claimed_address(&szone->medium_rack, ptr))
 #endif // CONFIG_MEDIUM_ALLOCATOR
 			|| large_claimed_address(szone, ptr);
+}
+
+static __thread int szone_claimed_depth;
+
+boolean_t
+szone_claimed_address(szone_t *szone, void *ptr)
+{
+	if (szone_claimed_own_address(szone, ptr)) {
+		return true;
+	}
+	if (szone_claimed_depth) {
+		return false;
+	}
+	szone_claimed_depth++;
+	boolean_t result = malloc_claimed_address(ptr);
+	szone_claimed_depth--;
+	return result;
 }
 
 unsigned szone_check_counter = 0;
@@ -1550,7 +1567,7 @@ scalable_zone_statistics(malloc_zone_t *zone, malloc_statistics_t *stats, unsign
 		stats->blocks_in_use = t;
 		stats->size_in_use = u;
 		stats->size_allocated = (szone->tiny_rack.num_regions - szone->tiny_rack.num_regions_dealloc) * TINY_REGION_SIZE;
-		stats->max_size_in_use = stats->size_allocated - s;
+		stats->max_size_in_use = 0;
 		return 1;
 	}
 	case 1: {
@@ -1569,13 +1586,14 @@ scalable_zone_statistics(malloc_zone_t *zone, malloc_statistics_t *stats, unsign
 		stats->blocks_in_use = t;
 		stats->size_in_use = u;
 		stats->size_allocated = (szone->small_rack.num_regions - szone->small_rack.num_regions_dealloc) * SMALL_REGION_SIZE;
-		stats->max_size_in_use = stats->size_allocated - s;
+		stats->max_size_in_use = 0;
 		return 1;
 	}
 	case 2:
 		stats->blocks_in_use = szone->num_large_objects_in_use;
 		stats->size_in_use = szone->num_bytes_in_large_objects;
-		stats->max_size_in_use = stats->size_allocated = stats->size_in_use;
+		stats->max_size_in_use = 0;
+		stats->size_allocated = stats->size_in_use;
 		return 1;
 	case 3:
 		stats->blocks_in_use = 0; // DEPRECATED szone->num_huge_entries;
@@ -1605,7 +1623,7 @@ scalable_zone_statistics(malloc_zone_t *zone, malloc_statistics_t *stats, unsign
 		stats->blocks_in_use = t;
 		stats->size_in_use = u;
 		stats->size_allocated = sa;
-		stats->max_size_in_use = stats->size_allocated - s;
+		stats->max_size_in_use = 0;
 		return 1;
 	}}
 	return 0;
@@ -1681,18 +1699,17 @@ szone_statistics_task(task_t task, vm_address_t zone_address,
 
 	stats->blocks_in_use = t + szone->num_large_objects_in_use;
 	stats->size_in_use = u + large;
-	stats->max_size_in_use = stats->size_allocated =
+	stats->size_allocated =
 			(szone->tiny_rack.num_regions - szone->tiny_rack.num_regions_dealloc) * TINY_REGION_SIZE +
 			(szone->small_rack.num_regions - szone->small_rack.num_regions_dealloc) * SMALL_REGION_SIZE + large;
 
 #if CONFIG_MEDIUM_ALLOCATOR
 	if (szone->is_medium_engaged) {
-		stats->max_size_in_use += (szone->medium_rack.num_regions -
+		stats->size_allocated += (szone->medium_rack.num_regions -
 				szone->medium_rack.num_regions_dealloc) * MEDIUM_REGION_SIZE;
 	}
 #endif
-	// Now we account for the untouched areas
-	stats->max_size_in_use -= s;
+	stats->max_size_in_use = 0;
 
 	return KERN_SUCCESS;
 }

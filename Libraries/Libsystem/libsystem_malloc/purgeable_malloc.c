@@ -303,7 +303,8 @@ static void
 purgeable_statistics(szone_t *szone, malloc_statistics_t *stats)
 {
 	stats->blocks_in_use = szone->num_large_objects_in_use;
-	stats->size_in_use = stats->max_size_in_use = stats->size_allocated = szone->num_bytes_in_large_objects;
+	stats->size_in_use = stats->size_allocated = szone->num_bytes_in_large_objects;
+	stats->max_size_in_use = 0;
 }
 
 static boolean_t

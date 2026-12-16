@@ -120,9 +120,9 @@ large_entry_containing_pointer_no_lock(szone_t *szone, const void *ptr)
 
 	do {
 		range = szone->large_entries + index;
-		if (range->address == (vm_address_t)ptr) {
+		if (range->address && range->address == (vm_address_t)ptr) {
 			return range;
-		} else if ((vm_address_t)ptr >= range->address
+		} else if (range->address && (vm_address_t)ptr >= range->address
 				&& (vm_address_t)ptr < range->address + range->size) {
 			return range;
 		}

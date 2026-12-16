@@ -2581,6 +2581,9 @@ malloc_register_stack_logger(void)
 	if (msl.dylib != NULL) {
 		return true;
 	}
+	if (_dlopen == NULL) {
+		return false;
+	}
 	void *dylib = _dlopen("/System/Library/PrivateFrameworks/Alternate/MallocStackLogging.framework/MallocStackLogging", RTLD_GLOBAL);
 	if (dylib == NULL) {
 		dylib = _dlopen("/System/Library/PrivateFrameworks/MallocStackLogging.framework/MallocStackLogging", RTLD_GLOBAL);
