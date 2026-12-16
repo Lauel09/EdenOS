@@ -1,0 +1,12 @@
+c226.checkheap_abort.env.abort=1
+c226.checkheap_abort.env.start=2
+c226.checkheap_abort.env.each=3
+c226.checkheap_abort.env.scribble=1
+c226.checkheap_abort.cs_ge2=1
+c226.checkheap_abort.ce=3
+c226.checkheap_abort.cs_mod=2
+c226.checkheap_abort.szs=0
+c226.checkheap_abort.szm=1
+c226.checkheap_abort.fresh.aa=1
+c226.checkheap_abort.reuse.aa=1
+c226.checkheap_abort.check=1

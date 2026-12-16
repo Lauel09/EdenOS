@@ -344,7 +344,7 @@ large_in_use_enumerator(task_t task,
 	}
 
 	index = num_entries;
-	if (type_mask & MALLOC_ADMIN_REGION_RANGE_TYPE) {
+	if ((type_mask & MALLOC_ADMIN_REGION_RANGE_TYPE) && num_entries) {
 		range.address = large_entries_address;
 		range.size = round_page_quanta(num_entries * sizeof(large_entry_t));
 		recorder(task, context, MALLOC_ADMIN_REGION_RANGE_TYPE, &range, 1);

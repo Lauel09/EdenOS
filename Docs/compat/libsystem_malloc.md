@@ -1,6 +1,54 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # libsystem_malloc breadth (rolling)
 
+## C276 breadth 29 (successor of C270)
+- Probe tools/tests/C276-probe.c, goldens C276-probe{,.scribble,.guard,.nano,.checkheap,.nano1,.guard-all,.nano-guard,.checkheap-abort}.host.txt:
+  C270 corpus + 9 groups (zone_vm_range, try_free, size_class2, realloc_align2,
+  pm_errors2, pressure_handler2, stats_fields5, nano_guard, checkheap_abort); 4169
+  pinned keys base and MallocScribble=1 (329 new, none lost), 28 guard, 6 nano,
+  11 checkheap, 54 nano1, 17 guard-all, 41 nano-guard, 12 checkheap-abort; two
+  identical host runs each (0a374455 / e56813db / 9a3831a3 / 6d02263c / 07697c42 /
+  e452eb24 / ec59b157 / a74798c8 / e31091d9).
+- Host-pinned fix (magazine_large.c): large_in_use_enumerator recorded an admin
+  range of size 0 (and address 0) when the zone had no large entries; the host
+  never records an empty admin range. It records it only when num_entries > 0.
+  Library f96a209e; host --check-e PASS 4169/4169 base and scribble.
+- New pinned facts: the default-zone in-use enumerator returns KERN_SUCCESS with
+  nonzero ranges only, including a live 100-byte block; region and admin masks
+  succeed and mask 7 covers both; a created zone's in-use ranges contain its 3
+  live blocks and >= 300 bytes; task_statistics fields are consistent.
+- malloc_size over 36 sizes 1..100000: >= request, 16-aligned, equal to
+  malloc_good_size, good_size >= request, idempotent and monotone, calloc size
+  equal to malloc size.
+- realloc of aligned_alloc/valloc/posix_memalign/zone_memalign blocks keeps the
+  prefix with size >= request (created-zone blocks stays 1); shrink to 17 keeps
+  17 bytes; realloc to the same malloc_size keeps contents.
+- posix_memalign: alignments 0/3/5/6/7/12/24/48 return EINVAL with the out
+  pointer untouched and errno unchanged; 2^40 succeeds, 2^48 returns ENOMEM and
+  SIZE_MAX EINVAL; size SIZE_MAX with align 16 returns ENOMEM, pointer untouched;
+  success keeps errno.
+- memory_event_handler for 0..255 keeps a live 64K block's contents and the
+  pressure masks, mstats stays consistent; make_nonpurgeable after a VM pressure
+  event returns 0 or 1 and a later malloc works; default-zone relief keeps
+  mstats relations.
+- statistics: a fresh created zone is 0/0/0; 16+1000+100000 live blocks give
+  blocks 3, size >= 101016, allocated >= size (max stays 0, host value); one
+  free gives blocks 2 with size less and max not less; realloc 100000 -> 200000
+  gives blocks 2 and size >= 201000; all freed gives blocks 0, size 0 and max
+  kept. mstats grows by >= the 1M request.
+- nano+guard together (MallocNanoZone=1 MallocGuardEdges=1): 1..65536 blocks are
+  non-NULL, size >= request, 16-aligned, owned by the default zone, first/last
+  byte read back, calloc zero; realloc grow/shrink keep the prefix.
+- MallocCheckHeapAbort=1 with Start=2 Each=3 and MallocScribble=1: check_each 3,
+  check_start >= 2 and start % 3 == 2, szone values unchanged; fresh and reused
+  64-byte blocks start 0xaa; zone_check true.
+- Observations, not pinned: the ravyn SDK malloc.h is older than the host SDK
+  (the zone struct ends at claimed_address), so slots from version 13 on
+  (try_free_default, malloc_with_options, typed entry points) cannot be
+  addressed on Eden's version-12 zones; the host created zone emits no admin
+  ranges while Eden's szone does; realloc of a 4096-aligned block keeps the
+  alignment only sometimes.
+
 ## C270 breadth 28 (successor of C266)
 - Probe tools/tests/C270-probe.c, goldens C270-probe{,.scribble,.guard,.nano,.checkheap,.nano1,.guard-all}.host.txt:
   C266 corpus + 8 groups (zone_enum8, zone_api8, realloc_zero6, align_sizes8,
