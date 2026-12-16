@@ -239,6 +239,7 @@ static int iccModel(CFDataRef data, size_t *components) {
     if (memcmp(bytes + 16, "RGB ", 4) == 0) { *components = 3; return kO2ColorSpaceModelRGB; }
     if (memcmp(bytes + 16, "CMYK", 4) == 0) { *components = 4; return kO2ColorSpaceModelCMYK; }
     if (memcmp(bytes + 16, "Lab ", 4) == 0) { *components = 3; return kO2ColorSpaceModelLab; }
+    if (memcmp(bytes + 16, "XYZ ", 4) == 0) { *components = 3; return kO2ColorSpaceModelXYZ; }
     return -2;
 }
 

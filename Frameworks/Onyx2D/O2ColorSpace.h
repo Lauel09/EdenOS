@@ -30,6 +30,7 @@ typedef enum {
     kO2ColorSpaceModelDeviceN,
     kO2ColorSpaceModelIndexed,
     kO2ColorSpaceModelPattern,
+    kO2ColorSpaceModelXYZ,
 } O2ColorSpaceModel;
 
 /* Colorimetry of a color space, when it is a known standard space. Device

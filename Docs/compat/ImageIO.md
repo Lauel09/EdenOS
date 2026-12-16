@@ -11,3 +11,13 @@
 - TIFF (Onyx2D): CMYK sources write PhotometricInterpretation 5 with 4 samples (raw strips; 16-bit samples big-endian), ICC in tag 8773; the F151 layout rules are unchanged.
 - CMYK-model encodes: structure gated, pixel bytes var. Host facts: PNG converts with an sRGB chunk, eXIf and no iCCP; JPEG is nc=4 with APP14 Adobe and APP2 ICC only when the space carries a profile (GenericCMYK 55296, DeviceCMYK none); TIFF photometric 5, 4 samples, ICC 55280; GIF goes through the generic palette path. The host CMYK->RGB conversion itself is not reproduced bit-exactly.
 - Machine assumptions: none specific to this probe; all checks are format-level and arch-neutral. GIF bins above 256 fall back to coarser bins (host merge rule unmeasured).
+
+# F160: ImageIO breadth 22 (named colour spaces, ICC, APNG framing, encoder lengths)
+
+- Probe `tools/tests/F160-probe`: `F160-survey.m` (same source host Mac and guest), `F160-gate`, `F160-build.sh`, `golden/F160-survey.host.txt` (two host runs gated-identical, sha fc23921d6cc1). Lines start `F160S `; the gate drops `F160S var ` lines. 351 gated checks.
+- APNG decode (host): every frame's `{PNG}` properties carry the base PNG properties derived from index 0 (Gamma 0.45455 from sRGB, sRGBIntent, Chromaticities) plus per-frame DelayTime/UnclampedDelayTime and InterlaceType; file-level `{PNG}` carries CanvasPixelWidth/Height, LoopCount and the FrameInfo delay array.
+- APNG encode (host): frames of differing sizes become a plain single-frame PNG of frame 0 (no acTL); DelayTime 0 is kept as 0 (0.1 only when the delay is absent); the zlib header CMF advertises the smallest window that holds the stream while the deflate window still covers the whole stream.
+- TIFF encode (host): the IFD starts word-aligned (one pad byte after an odd strip area); 8-bit gray+alpha (16 bpp) strips hold straight gray+alpha samples.
+- PNG decode: gray+alpha (color type 4) keeps the decoder's two 8-bit samples (16 bpp gray+alpha output) when no RGBA path exists.
+- XYZ ICC: a profile whose data colour space is `XYZ ` maps to a 3-component XYZ model in CGColorSpace and O2ColorSpace, so `CGColorSpaceCreateWithICCData` names it and `CGColorSpaceCopyICCData` roundtrips.
+- Machine assumptions: none; all checks are format-level and arch-neutral.

@@ -128,6 +128,9 @@ size_t O2ColorSpaceGetNumberOfComponents(O2ColorSpaceRef self) {
     case kO2ColorSpaceModelLab:
      return 3;
 
+    case kO2ColorSpaceModelXYZ:
+     return 3;
+
     case kO2ColorSpaceModelPattern: {
      O2ColorSpaceRef base=[self baseColorSpace];
      return base!=NULL?O2ColorSpaceGetNumberOfComponents(base):0;

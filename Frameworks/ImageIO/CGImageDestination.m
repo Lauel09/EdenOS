@@ -573,9 +573,14 @@ static CFDataRef png_frame_idat(const pixdata *im)
         stream[y * (im->stride + 1)] = (unsigned char)bestFilter;
     }
     free(cand); free(prevZero);
-    int wbits = 8;
-    while (wbits < 15 && ((size_t)1 << wbits) < streamLen) wbits++;
-    int deflateBits = wbits < 9 ? 9 : wbits;
+    /* Host: the deflate window covers the whole stream, while the zlib
+       header advertises the smallest window that holds it (probed:
+       8x6 RGBA16 stream 390 -> CMF 0x18 but output of window 10). */
+    int hdrBits = 8;
+    while (hdrBits < 15 && ((size_t)1 << hdrBits) < streamLen) hdrBits++;
+    int deflateBits = hdrBits + 1;
+    if (deflateBits < 9) deflateBits = 9;
+    if (deflateBits > 15) deflateBits = 15;
     z_stream zs; memset(&zs, 0, sizeof zs);
     if (deflateInit2(&zs, 1, Z_DEFLATED, deflateBits, 8, Z_DEFAULT_STRATEGY) != Z_OK) { free(stream); return NULL; }
     CFMutableDataRef idat = CFDataCreateMutable(NULL, 0);
@@ -590,10 +595,11 @@ static CFDataRef png_frame_idat(const pixdata *im)
     } while (zret == Z_OK);
     deflateEnd(&zs);
     free(stream);
-    if (wbits == 8 && CFDataGetLength(idat) >= 2) {
+    if (CFDataGetLength(idat) >= 2) {
         unsigned char *ib = (unsigned char *)CFDataGetBytePtr(idat);
-        int rem = (0x08 << 8) % 31;
-        ib[0] = 0x08;
+        unsigned char cmf = (unsigned char)(((hdrBits - 8) << 4) | 8);
+        unsigned rem = ((unsigned)cmf << 8) % 31;
+        ib[0] = cmf;
         ib[1] = (unsigned char)(rem ? 31 - rem : 0);
     }
     return idat;
@@ -1752,7 +1758,7 @@ static BOOL write_apng(CFMutableDataRef out, NSArray *frames, int plays)
     for (NSUInteger i = 0; i < [frames count]; i++) {
         _F84PixFrame *fr = [frames objectAtIndex:i];
         double dsec = f84_subdict_delay(fr->props, "{PNG}");
-        if (dsec <= 0) dsec = 0.1;
+        if (dsec < 0) dsec = 0.1;
         unsigned delayNum = (unsigned)lround(dsec * 1000.0);
         unsigned char fctl[26];
         put32be(fctl, seq++);
@@ -1810,17 +1816,31 @@ bool CGImageDestinationFinalize(CGImageDestinationRef dst)
             ok = write_png_ex(out, &fr->pd, (uint32_t)lround(fr->dpiXpts), (uint32_t)lround(fr->dpiYpts),
                               fr->srgb, fr->csTag, fr->orientation, fr->hasExtra ? &fr->extra : NULL, fr->share, fr->icc, fr->csName);
         } else if ([w->_pngFrames count] > 1) {
-            int plays = 0;
-            if (w->_setProps) {
-                double dv = f84_subdict_delay(w->_setProps, "{PNG}");
-                (void)dv;
-                CFDictionaryRef pg = (CFDictionaryRef)dict_get_equal(w->_setProps, CFSTR("{PNG}"));
-                if (pg && CFGetTypeID(pg) == CFDictionaryGetTypeID()) {
-                    CFNumberRef n = (CFNumberRef)dict_get_equal(pg, CFSTR("LoopCount"));
-                    if (n) { int v = 0; CFNumberGetValue(n, kCFNumberIntType, &v); plays = v; }
-                }
+            _F84PixFrame *first = [w->_pngFrames objectAtIndex:0];
+            BOOL uniform = YES;
+            for (NSUInteger i = 1; i < [w->_pngFrames count]; i++) {
+                _F84PixFrame *fr = [w->_pngFrames objectAtIndex:i];
+                if (fr->pd.w != first->pd.w || fr->pd.h != first->pd.h) { uniform = NO; break; }
             }
-            ok = write_apng(out, w->_pngFrames, plays);
+            if (!uniform) {
+                /* Host: frames of differing sizes are written as a plain
+                   single-frame PNG of the first frame (no acTL). */
+                ok = write_png_ex(out, &first->pd, (uint32_t)lround(first->dpiXpts), (uint32_t)lround(first->dpiYpts),
+                                  first->srgb, first->csTag, first->orientation, first->hasExtra ? &first->extra : NULL,
+                                  first->share, first->icc, first->csName);
+            } else {
+                int plays = 0;
+                if (w->_setProps) {
+                    double dv = f84_subdict_delay(w->_setProps, "{PNG}");
+                    (void)dv;
+                    CFDictionaryRef pg = (CFDictionaryRef)dict_get_equal(w->_setProps, CFSTR("{PNG}"));
+                    if (pg && CFGetTypeID(pg) == CFDictionaryGetTypeID()) {
+                        CFNumberRef n = (CFNumberRef)dict_get_equal(pg, CFSTR("LoopCount"));
+                        if (n) { int v = 0; CFNumberGetValue(n, kCFNumberIntType, &v); plays = v; }
+                    }
+                }
+                ok = write_apng(out, w->_pngFrames, plays);
+            }
         }
         if (ok) ok = [w sinkPut:out];
         CFRelease(out);

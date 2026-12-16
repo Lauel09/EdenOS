@@ -1544,7 +1544,18 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     }
     if (isApng && index >= (ai.fatal ? 1 : ai.numFrames)) return nil;
     if (!isApng && index >= [self count]) return nil;
-    CFDictionaryRef base = (_src && index < [_src count]) ? [_src copyPropertiesAtIndex:index options:options] : NULL;
+    /* Host APNG frames after the first still carry the base PNG properties
+       (Gamma, sRGBIntent, Chromaticities): the underlying source has only
+       the first frame and the PNG-derived properties are added by
+       augmentProperties for index 0, so base them on this source's own
+       index 0 properties. */
+    CFDictionaryRef base = NULL;
+    if (_src) {
+        if (isApng && index >= [_src count] && [_src count] > 0)
+            base = [self copyPropertiesAtIndex:0 options:options];
+        else if (index < [_src count])
+            base = [_src copyPropertiesAtIndex:index options:options];
+    }
     CFDictionaryRef aug = [self augmentProperties:base index:index fileLevel:NO];
     if (!isApng) return aug;
     NSMutableDictionary *m = [(NSDictionary *)aug mutableCopy];
@@ -2274,14 +2285,20 @@ static CGImageRef tiff_native_image(const unsigned char *p, uint32_t len, const 
                 result = recreate_image(img, 8, 8, bpr, cs, (CGBitmapInfo)kCGImageAlphaNone, raw);
                 CGColorSpaceRelease(cs);
             }
-        } else if (info.ctype == 4 && haveRGBA) {
-            CFMutableDataRef ga = CFDataCreateMutable(NULL, w * h * 2);
-            for (size_t i = 0; i < w * h; i++) { unsigned char ga2[2] = { rgba[i * 4], rgba[i * 4 + 3] }; CFDataAppendBytes(ga, ga2, 2); }
+        } else if (info.ctype == 4) {
             CGColorSpaceRef cs = png_icc_space(&info, YES);
             if (!cs) cs = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
             if (!cs) cs = CGColorSpaceCreateDeviceGray();
-            result = recreate_image(img, 8, 16, w * 2, cs, (CGBitmapInfo)kCGImageAlphaLast, ga);
-            CGColorSpaceRelease(cs); CFRelease(ga);
+            if (haveRGBA) {
+                CFMutableDataRef ga = CFDataCreateMutable(NULL, w * h * 2);
+                for (size_t i = 0; i < w * h; i++) { unsigned char ga2[2] = { rgba[i * 4], rgba[i * 4 + 3] }; CFDataAppendBytes(ga, ga2, 2); }
+                result = recreate_image(img, 8, 16, w * 2, cs, (CGBitmapInfo)kCGImageAlphaLast, ga);
+                CFRelease(ga);
+            } else if (CGImageGetBitsPerPixel(img) == 16 && rawlen >= (CFIndex)(w * h * 2)) {
+                /* The PNG decoder already keeps gray+alpha as two samples. */
+                result = recreate_image(img, 8, 16, CGImageGetBytesPerRow(img), cs, (CGBitmapInfo)kCGImageAlphaLast, raw);
+            }
+            CGColorSpaceRelease(cs);
         } else if (info.ctype == 3 && haveRGBA && info.hasPLTE && info.plteCount > 0) {
             CFMutableDataRef idx = CFDataCreateMutable(NULL, w * h);
             for (size_t i = 0; i < w * h; i++) {

@@ -1,0 +1,447 @@
+F160S MARK SPACES
+F160S SPACE.s0 name=kCGColorSpaceSRGB model=1 ncomp=3 icclen=3144 phash=38467b1f907e685f ver=02100000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=17[cprt:336:51,desc:388:108,wtpt:496:20,bkpt:516:20,rXYZ:536:20,gXYZ:556:20,bXYZ:576:20,dmnd:596:112,dmdd:708:136,vued:844:134,view:980:36,lumi:1016:20,meas:1036:36,tech:1072:12,rTRC:1084:2060,gTRC:1084:2060,bTRC:1084:2060]
+F160S SPACE.s0.rt ok=1 model=1 ncomp=3 len=3144 same=1
+F160S var SPACE.s0.rt name=kCGColorSpaceSRGB
+F160S SPACE.s1 name=kCGColorSpaceDisplayP3 model=1 ncomp=3 icclen=536 phash=d281c3685a0feb31 ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=10[desc:252:48,cprt:300:80,wtpt:380:20,rXYZ:400:20,gXYZ:420:20,bXYZ:440:20,rTRC:460:32,chad:492:44,bTRC:460:32,gTRC:460:32]
+F160S SPACE.s1.rt ok=1 model=1 ncomp=3 len=536 same=1
+F160S var SPACE.s1.rt name=kCGColorSpaceDisplayP3
+F160S SPACE.s2 name=kCGColorSpaceDisplayP3_PQ model=1 ncomp=3 icclen=13312 phash=69490eef8caf649b ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=8[desc:228:84,cprt:312:80,wtpt:392:20,A2B0:412:6412,B2A0:6824:6412,chad:13236:44,cicp:13280:12,lumi:13292:20]
+F160S SPACE.s2.rt ok=1 model=1 ncomp=3 len=13312 same=1
+F160S var SPACE.s2.rt name=kCGColorSpaceDisplayP3_PQ
+F160S SPACE.s3 name=kCGColorSpaceDisplayP3_HLG model=1 ncomp=3 icclen=7168 phash=a6feb79a2195bb2b ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=8[desc:228:84,cprt:312:80,wtpt:392:20,A2B0:412:3340,B2A0:3752:3340,chad:7092:44,cicp:7136:12,lumi:7148:20]
+F160S SPACE.s3.rt ok=1 model=1 ncomp=3 len=7168 same=1
+F160S var SPACE.s3.rt name=kCGColorSpaceDisplayP3_HLG
+F160S SPACE.s4 name=kCGColorSpaceAdobeRGB1998 model=1 ncomp=3 icclen=560 phash=b18cf38d13e9cf0c ver=02100000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=10[cprt:252:50,desc:304:107,wtpt:412:20,bkpt:432:20,rTRC:452:14,gTRC:468:14,bTRC:484:14,rXYZ:500:20,gXYZ:520:20,bXYZ:540:20]
+F160S SPACE.s4.rt ok=1 model=1 ncomp=3 len=560 same=1
+F160S var SPACE.s4.rt name=kCGColorSpaceAdobeRGB1998
+F160S SPACE.s5 name=kCGColorSpaceGenericRGB model=1 ncomp=3 icclen=1992 phash=a757c780a894c393 ver=02200000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=11[desc:264:111,dscm:376:1418,cprt:1796:56,wtpt:1852:20,rXYZ:1872:20,gXYZ:1892:20,bXYZ:1912:20,rTRC:1932:14,chad:1948:44,bTRC:1932:14,gTRC:1932:14]
+F160S SPACE.s5.rt ok=1 model=1 ncomp=3 len=1992 same=1
+F160S var SPACE.s5.rt name=kCGColorSpaceGenericRGB
+F160S SPACE.s6 name=kCGColorSpaceGenericRGBLinear model=1 ncomp=3 icclen=484 phash=83f1705c4b18e94c ver=02100000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=9[desc:240:110,cprt:352:35,wtpt:388:20,rXYZ:408:20,gXYZ:428:20,bXYZ:448:20,rTRC:468:14,bTRC:468:14,gTRC:468:14]
+F160S SPACE.s6.rt ok=1 model=1 ncomp=3 len=484 same=1
+F160S var SPACE.s6.rt name=kCGColorSpaceGenericRGBLinear
+F160S SPACE.s7 name=kCGColorSpaceLinearSRGB model=1 ncomp=3 icclen=572 phash=30b722bc0b63ef52 ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=11[desc:264:76,cprt:340:80,wtpt:420:20,rXYZ:440:20,gXYZ:460:20,bXYZ:480:20,rTRC:500:16,chad:516:44,cicp:560:12,bTRC:500:16,gTRC:500:16]
+F160S SPACE.s7.rt ok=1 model=1 ncomp=3 len=572 same=1
+F160S var SPACE.s7.rt name=kCGColorSpaceLinearSRGB
+F160S SPACE.s8 name=kCGColorSpaceExtendedSRGB model=1 ncomp=3 icclen=3144 phash=38467b1f907e685f ver=02100000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=17[cprt:336:51,desc:388:108,wtpt:496:20,bkpt:516:20,rXYZ:536:20,gXYZ:556:20,bXYZ:576:20,dmnd:596:112,dmdd:708:136,vued:844:134,view:980:36,lumi:1016:20,meas:1036:36,tech:1072:12,rTRC:1084:2060,gTRC:1084:2060,bTRC:1084:2060]
+F160S SPACE.s8.rt ok=1 model=1 ncomp=3 len=3144 same=1
+F160S var SPACE.s8.rt name=kCGColorSpaceSRGB
+F160S SPACE.s9 name=kCGColorSpaceExtendedLinearSRGB model=1 ncomp=3 icclen=572 phash=30b722bc0b63ef52 ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=11[desc:264:76,cprt:340:80,wtpt:420:20,rXYZ:440:20,gXYZ:460:20,bXYZ:480:20,rTRC:500:16,chad:516:44,cicp:560:12,bTRC:500:16,gTRC:500:16]
+F160S SPACE.s9.rt ok=1 model=1 ncomp=3 len=572 same=1
+F160S var SPACE.s9.rt name=kCGColorSpaceLinearSRGB
+F160S SPACE.s10 name=kCGColorSpaceLinearDisplayP3 model=1 ncomp=3 icclen=560 phash=23409d22316fdc32 ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=11[desc:264:62,cprt:328:80,wtpt:408:20,rXYZ:428:20,gXYZ:448:20,bXYZ:468:20,rTRC:488:16,chad:504:44,cicp:548:12,bTRC:488:16,gTRC:488:16]
+F160S SPACE.s10.rt ok=1 model=1 ncomp=3 len=560 same=1
+F160S var SPACE.s10.rt name=-
+F160S SPACE.s11 name=kCGColorSpaceExtendedDisplayP3 model=1 ncomp=3 icclen=536 phash=d281c3685a0feb31 ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=10[desc:252:48,cprt:300:80,wtpt:380:20,rXYZ:400:20,gXYZ:420:20,bXYZ:440:20,rTRC:460:32,chad:492:44,bTRC:460:32,gTRC:460:32]
+F160S SPACE.s11.rt ok=1 model=1 ncomp=3 len=536 same=1
+F160S var SPACE.s11.rt name=kCGColorSpaceDisplayP3
+F160S SPACE.s12 name=kCGColorSpaceExtendedLinearDisplayP3 model=1 ncomp=3 icclen=560 phash=23409d22316fdc32 ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=11[desc:264:62,cprt:328:80,wtpt:408:20,rXYZ:428:20,gXYZ:448:20,bXYZ:468:20,rTRC:488:16,chad:504:44,cicp:548:12,bTRC:488:16,gTRC:488:16]
+F160S SPACE.s12.rt ok=1 model=1 ncomp=3 len=560 same=1
+F160S var SPACE.s12.rt name=-
+F160S SPACE.s13 name=kCGColorSpaceITUR_2020 model=1 ncomp=3 icclen=556 phash=9a6561ce341ab101 ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=10[desc:252:68,cprt:320:80,wtpt:400:20,rXYZ:420:20,gXYZ:440:20,bXYZ:460:20,rTRC:480:32,chad:512:44,bTRC:480:32,gTRC:480:32]
+F160S SPACE.s13.rt ok=1 model=1 ncomp=3 len=556 same=1
+F160S var SPACE.s13.rt name=kCGColorSpaceITUR_2020
+F160S SPACE.s14 name=kCGColorSpaceITUR_2020_sRGBGamma model=1 ncomp=3 icclen=580 phash=29afdcca83f3c7b0 ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=10[desc:252:92,cprt:344:80,wtpt:424:20,rXYZ:444:20,gXYZ:464:20,bXYZ:484:20,rTRC:504:32,chad:536:44,bTRC:504:32,gTRC:504:32]
+F160S SPACE.s14.rt ok=1 model=1 ncomp=3 len=580 same=1
+F160S var SPACE.s14.rt name=kCGColorSpaceITUR_2020_sRGBGamma
+F160S SPACE.s15 name=kCGColorSpaceITUR_2100_PQ model=1 ncomp=3 icclen=13300 phash=0a2fef8dce3e84ff ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=8[desc:228:70,cprt:300:80,wtpt:380:20,A2B0:400:6412,B2A0:6812:6412,chad:13224:44,cicp:13268:12,lumi:13280:20]
+F160S SPACE.s15.rt ok=1 model=1 ncomp=3 len=13300 same=1
+F160S var SPACE.s15.rt name=kCGColorSpaceITUR_2100_PQ
+F160S SPACE.s16 name=kCGColorSpaceITUR_2100_HLG model=1 ncomp=3 icclen=7156 phash=45513efda5d8e7c3 ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=8[desc:228:72,cprt:300:80,wtpt:380:20,A2B0:400:3340,B2A0:3740:3340,chad:7080:44,cicp:7124:12,lumi:7136:20]
+F160S SPACE.s16.rt ok=1 model=1 ncomp=3 len=7156 same=1
+F160S var SPACE.s16.rt name=kCGColorSpaceITUR_2100_HLG
+F160S SPACE.s17 name=kCGColorSpaceITUR_709 model=1 ncomp=3 icclen=556 phash=31173c901c37ab69 ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=10[desc:252:66,cprt:320:80,wtpt:400:20,rXYZ:420:20,gXYZ:440:20,bXYZ:460:20,rTRC:480:32,chad:512:44,bTRC:480:32,gTRC:480:32]
+F160S SPACE.s17.rt ok=1 model=1 ncomp=3 len=556 same=1
+F160S var SPACE.s17.rt name=kCGColorSpaceITUR_709
+F160S SPACE.s18 name=kCGColorSpaceITUR_709_PQ model=1 ncomp=3 icclen=13332 phash=0cd37ed31b8904b3 ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=8[desc:228:102,cprt:332:80,wtpt:412:20,A2B0:432:6412,B2A0:6844:6412,chad:13256:44,cicp:13300:12,lumi:13312:20]
+F160S SPACE.s18.rt ok=1 model=1 ncomp=3 len=13332 same=1
+F160S var SPACE.s18.rt name=kCGColorSpaceITUR_709_PQ
+F160S SPACE.s19 name=kCGColorSpaceITUR_709_HLG model=1 ncomp=3 icclen=7188 phash=4a9707165b4ff03f ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=8[desc:228:102,cprt:332:80,wtpt:412:20,A2B0:432:3340,B2A0:3772:3340,chad:7112:44,cicp:7156:12,lumi:7168:20]
+F160S SPACE.s19.rt ok=1 model=1 ncomp=3 len=7188 same=1
+F160S var SPACE.s19.rt name=kCGColorSpaceITUR_709_HLG
+F160S SPACE.s20 name=kCGColorSpaceLinearITUR_2020 model=1 ncomp=3 icclen=580 phash=9fe82269f936459d ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=11[desc:264:82,cprt:348:80,wtpt:428:20,rXYZ:448:20,gXYZ:468:20,bXYZ:488:20,rTRC:508:16,chad:524:44,cicp:568:12,bTRC:508:16,gTRC:508:16]
+F160S SPACE.s20.rt ok=1 model=1 ncomp=3 len=580 same=1
+F160S var SPACE.s20.rt name=-
+F160S SPACE.s21 name=kCGColorSpaceExtendedLinearITUR_2020 model=1 ncomp=3 icclen=580 phash=9fe82269f936459d ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=11[desc:264:82,cprt:348:80,wtpt:428:20,rXYZ:448:20,gXYZ:468:20,bXYZ:488:20,rTRC:508:16,chad:524:44,cicp:568:12,bTRC:508:16,gTRC:508:16]
+F160S SPACE.s21.rt ok=1 model=1 ncomp=3 len=580 same=1
+F160S var SPACE.s21.rt name=-
+F160S SPACE.s22 name=kCGColorSpaceDCIP3 model=1 ncomp=3 icclen=556 phash=4acbb87201d37521 ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=10[desc:252:84,cprt:336:80,wtpt:416:20,rXYZ:436:20,gXYZ:456:20,bXYZ:476:20,rTRC:496:16,chad:512:44,bTRC:496:16,gTRC:496:16]
+F160S SPACE.s22.rt ok=1 model=1 ncomp=3 len=556 same=1
+F160S var SPACE.s22.rt name=-
+F160S SPACE.s23 name=kCGColorSpaceROMMRGB model=1 ncomp=3 icclen=568 phash=763b9bc4e325ba86 ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=10[desc:252:80,cprt:332:80,wtpt:412:20,rXYZ:432:20,gXYZ:452:20,bXYZ:472:20,rTRC:492:32,chad:524:44,bTRC:492:32,gTRC:492:32]
+F160S SPACE.s23.rt ok=1 model=1 ncomp=3 len=568 same=1
+F160S var SPACE.s23.rt name=kCGColorSpaceROMMRGB
+F160S SPACE.s24 name=kCGColorSpaceACESCGLinear model=1 ncomp=3 icclen=600 phash=bbedb560759ba064 ver=04000000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=10[desc:252:128,cprt:380:80,wtpt:460:20,rXYZ:480:20,gXYZ:500:20,bXYZ:520:20,rTRC:540:14,chad:556:44,bTRC:540:14,gTRC:540:14]
+F160S SPACE.s24.rt ok=1 model=1 ncomp=3 len=600 same=1
+F160S var SPACE.s24.rt name=-
+F160S SPACE.s25 name=kCGColorSpaceCoreMedia709 model=1 ncomp=3 icclen=660 phash=bb0b99baf8dbd797 ver=02100000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=12[desc:276:95,cprt:372:34,wtpt:408:20,rXYZ:428:20,gXYZ:448:20,bXYZ:468:20,rTRC:488:14,vcgt:504:48,ndin:552:62,chad:616:44,bTRC:488:14,gTRC:488:14]
+F160S SPACE.s25.rt ok=1 model=1 ncomp=3 len=660 same=1
+F160S var SPACE.s25.rt name=kCGColorSpaceCoreMedia709
+F160S SPACE.s26 name=kCGColorSpaceGenericGrayGamma2_2 model=0 ncomp=1 icclen=4508 phash=6947089f00184184 ver=02000000 cls=mntr spc=GRAY pcs=XYZ  intent=0 tags=5[desc:192:121,dscm:316:2074,cprt:2392:35,wtpt:2428:20,kTRC:2448:2060]
+F160S SPACE.s26.rt ok=1 model=0 ncomp=1 len=4508 same=1
+F160S var SPACE.s26.rt name=kCGColorSpaceGenericGrayGamma2_2
+F160S SPACE.s27 name=kCGColorSpaceGenericGray model=0 ncomp=1 icclen=2020 phash=327436051f8f9fc1 ver=02200000 cls=mntr spc=GRAY pcs=XYZ  intent=0 tags=5[desc:192:111,dscm:304:1622,cprt:1928:56,wtpt:1984:20,kTRC:2004:14]
+F160S SPACE.s27.rt ok=1 model=0 ncomp=1 len=2020 same=1
+F160S var SPACE.s27.rt name=kCGColorSpaceGenericGray
+F160S SPACE.s28 name=kCGColorSpaceLinearGray model=0 ncomp=1 icclen=356 phash=c208f60fc25e4ef6 ver=02100000 cls=mntr spc=GRAY pcs=XYZ  intent=0 tags=4[desc:180:102,cprt:284:35,wtpt:320:20,kTRC:340:14]
+F160S SPACE.s28.rt ok=1 model=0 ncomp=1 len=356 same=1
+F160S var SPACE.s28.rt name=kCGColorSpaceLinearGray
+F160S SPACE.s29 name=kCGColorSpaceExtendedGray model=0 ncomp=1 icclen=4508 phash=6947089f00184184 ver=02000000 cls=mntr spc=GRAY pcs=XYZ  intent=0 tags=5[desc:192:121,dscm:316:2074,cprt:2392:35,wtpt:2428:20,kTRC:2448:2060]
+F160S SPACE.s29.rt ok=1 model=0 ncomp=1 len=4508 same=1
+F160S var SPACE.s29.rt name=kCGColorSpaceGenericGrayGamma2_2
+F160S SPACE.s30 name=kCGColorSpaceExtendedLinearGray model=0 ncomp=1 icclen=356 phash=c208f60fc25e4ef6 ver=02100000 cls=mntr spc=GRAY pcs=XYZ  intent=0 tags=4[desc:180:102,cprt:284:35,wtpt:320:20,kTRC:340:14]
+F160S SPACE.s30.rt ok=1 model=0 ncomp=1 len=356 same=1
+F160S var SPACE.s30.rt name=kCGColorSpaceLinearGray
+F160S SPACE.s31 name=kCGColorSpaceGenericCMYK model=2 ncomp=4 icclen=55280 phash=28ff7b21fb6367fe ver=02200000 cls=prtr spc=CMYK pcs=Lab  intent=0 tags=11[desc:264:111,dscm:376:1476,cprt:1852:56,wtpt:1908:20,A2B0:1928:21523,B2A0:23452:21492,gamt:44944:10334,A2B1:1928:21523,A2B2:1928:21523,B2A1:23452:21492,B2A2:23452:21492]
+F160S SPACE.s31.rt ok=1 model=2 ncomp=4 len=55280 same=1
+F160S var SPACE.s31.rt name=kCGColorSpaceGenericCMYK
+F160S SPACE.s32 name=kCGColorSpaceGenericLab model=3 ncomp=3 icclen=496 phash=dae9352c62b158bc ver=02100000 cls=spac spc=Lab  pcs=Lab  intent=0 tags=6[desc:204:109,cprt:316:35,wtpt:352:20,A2B0:372:124,bkpt:352:20,B2A0:372:124]
+F160S SPACE.s32.rt ok=1 model=3 ncomp=3 len=496 same=1
+F160S var SPACE.s32.rt name=-
+F160S SPACE.s33 name=kCGColorSpaceGenericXYZ model=7 ncomp=3 icclen=1936 phash=bc0f27385c4cef31 ver=02200000 cls=spac spc=XYZ  pcs=XYZ  intent=0 tags=6[desc:204:111,dscm:316:1418,cprt:1736:56,wtpt:1792:20,B2A0:1812:124,A2B0:1812:124]
+F160S SPACE.s33.rt ok=1 model=7 ncomp=3 len=1936 same=1
+F160S var SPACE.s33.rt name=-
+F160S SPACE.s34 name=kCGColorSpacePerceptualStandardRGB model=1 ncomp=3 icclen=54192 phash=0e0cdb02af984c14 ver=02000000 cls=prtr spc=RGB  pcs=Lab  intent=0 tags=10[desc:252:118,cprt:372:35,wtpt:408:20,A2B1:428:13872,B2A2:14300:29554,gamt:43856:10334,A2B0:428:13872,A2B2:428:13872,B2A0:14300:29554,B2A1:14300:29554]
+F160S SPACE.s34.rt ok=1 model=1 ncomp=3 len=54192 same=1
+F160S var SPACE.s34.rt name=-
+F160S SPACE.s35 name=kCGColorSpaceGenericExtendedLinearRGB model=1 ncomp=3 icclen=484 phash=83f1705c4b18e94c ver=02100000 cls=mntr spc=RGB  pcs=XYZ  intent=0 tags=9[desc:240:110,cprt:352:35,wtpt:388:20,rXYZ:408:20,gXYZ:428:20,bXYZ:448:20,rTRC:468:14,bTRC:468:14,gTRC:468:14]
+F160S SPACE.s35.rt ok=1 model=1 ncomp=3 len=484 same=1
+F160S var SPACE.s35.rt name=kCGColorSpaceGenericRGBLinear
+F160S MARK CONST
+F160S CONST.apng.loop=LoopCount
+F160S CONST.apng.delay=DelayTime
+F160S CONST.apng.unclamped=UnclampedDelayTime
+F160S CONST.apng.frameinfo=FrameInfo
+F160S CONST.apng.canvasw=CanvasPixelWidth
+F160S CONST.apng.canvash=CanvasPixelHeight
+F160S CONST.pngdict={PNG}
+F160S CONST.tiffdict={TIFF}
+F160S MARK LEN8
+F160S M.1x1.png len=150 chunks:
+IHDR=13,sRGB=1,eXIf=56,IDAT=12,IEND=0
+F160S M.1x1.png.rt img=1 cs=1 icclen=3144 phash=38467b1f907e685f
+F160S var M.1x1.png hash=575f83c071117474
+F160S M.1x1.tif len=198 hash=48f7761cf71755a5
+F160S M.1x1.tif ifd@ 0100:t3:c1=v65536 0101:t3:c1=v65536 0102:t3:c3=v186 0103:t3:c1=v65536 0106:t3:c1=v131072 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v196608 0116:t3:c1=v65536 0117:t4:c1=v3 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c3=v192
+F160S M.1x1.gif len=49 hdr=GIF87a lsd=24887,1 packed=91 bg=0
+F160S M.1x1.gif gct=000000,000000,0b3055,ffffff,
+F160S var M.1x1.gif hash=b3c3c57e47fa9f13
+F160S M.1x1.gif gce0 packed=04 delay=0 trans=0
+F160S M.1x1.gif img0 0,0 1x1 packed=00 lct=0 mincode=2
+F160S M.1x1.jpg markers=E0=16,E1=64,C0=17(h=1,w=1,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67,DB=67,DD=4(dri=1),DA=12(nc=3 hdr=03010002110311003f00)
+F160S M.1x1.jpg scan rst=0 seqbad=0 eoi=1
+F160S var M.1x1.jpg len=706 scanhash=d56ce71a4d075274
+F160S M.7x5.png len=175 chunks:
+IHDR=13,sRGB=1,eXIf=56,IDAT=37,IEND=0
+F160S M.7x5.png.rt img=1 cs=1 icclen=3144 phash=38467b1f907e685f
+F160S var M.7x5.png hash=3569d81abb220f2a
+F160S M.7x5.tif len=300 hash=3344af3ab681ea6a
+F160S M.7x5.tif ifd@ 0100:t3:c1=v458752 0101:t3:c1=v327680 0102:t3:c3=v288 0103:t3:c1=v65536 0106:t3:c1=v131072 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v196608 0116:t3:c1=v327680 0117:t4:c1=v105 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c3=v294
+F160S M.7x5.gif len=260 hdr=GIF87a lsd=24887,7 packed=d5 bg=0
+F160S M.7x5.gif gct=000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,04294e,0c3156,14395e,1d4267,264b70,2f5479,365b80,3f6489,486d92,51769b,597ea3,6186ab,6a8fb4,7398bd,7a9fc4,7ca1c6,83a8cd,8cb1d6,95badf,9ec3e8,a5caef,aed3f8,b7dc01,c0e50a,c7ec11,c9ee13,d0f51a,d9fe23,e2072c,e90e33,eb1035,f2173c,fb2045,ffffff,
+F160S var M.7x5.gif hash=885e611bedddd96b
+F160S M.7x5.gif gce0 packed=04 delay=0 trans=0
+F160S M.7x5.gif img0 0,0 7x5 packed=00 lct=0 mincode=6
+F160S M.7x5.jpg markers=E0=16,E1=64,C0=17(h=5,w=7,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67,DB=67,DD=4(dri=1),DA=12(nc=3 hdr=03010002110311003f00)
+F160S M.7x5.jpg scan rst=0 seqbad=0 eoi=1
+F160S var M.7x5.jpg len=824 scanhash=8068bc9240f8dbba
+F160S M.33x17.png len=524 chunks:
+IHDR=13,sRGB=1,eXIf=56,IDAT=386,IEND=0
+F160S M.33x17.png.rt img=1 cs=1 icclen=3144 phash=38467b1f907e685f
+F160S var M.33x17.png hash=38d97312e6342f68
+F160S M.33x17.tif len=1878 hash=4aa804a86b9b3815
+F160S M.33x17.tif ifd@ 0100:t3:c1=v2162688 0101:t3:c1=v1114112 0102:t3:c3=v1866 0103:t3:c1=v65536 0106:t3:c1=v131072 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v196608 0116:t3:c1=v1114112 0117:t4:c1=v1683 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c3=v1872
+F160S M.33x17.gif len=806 hdr=GIF87a lsd=24887,33 packed=e6 bg=0
+F160S M.33x17.gif gct=000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,01264b,04294e,072c51,092e53,0c3156,0f3459,11365b,14395e,163b60,193e63,1c4166,1f4469,21466b,24496e,264b70,294e73,2c5176,2f5479,31567b,34597e,365b80,395e83,3c6186,3f6489,41668b,44698e,476c91,496e93,4c7196,4f7499,51769b,54799e,577ca1,597ea3,5c81a6,5f84a9,6186ab,6489ae,678cb1,698eb3,6c91b6,6f94b9,7196bb,7499be,779cc1,799ec3,7ca1c6,7fa4c9,81a6cb,84a9ce,87acd1,89aed3,8cb1d6,8eb3d8,91b6db,94b9de,97bce1,99bee3,9cc1e6,9ec3e8,a1c6eb,a4c9ee,a7ccf1,a9cef3,acd1f6,aed3f8,b1d6fb,b4d9fe,b7dc01,b9de03,bce106,bfe409,c1e60b,c4e90e,c7ec11,c9ee13,ccf116,cff419,d1f61b,d4f91e,d7fc21,d9fe23,dc0126,df0429,e1062b,e4092e,e70c31,e90e33,ec1136,ef1439,f1163b,f4193e,f71c41,f91e43,fc2146,ff2449,ffffff,
+F160S var M.33x17.gif hash=8b4d4d96669e5185
+F160S M.33x17.gif gce0 packed=04 delay=0 trans=0
+F160S M.33x17.gif img0 0,0 33x17 packed=00 lct=0 mincode=7
+F160S M.33x17.jpg markers=E0=16,E1=64,C0=17(h=17,w=33,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67,DB=67,DD=4(dri=3),DA=12(nc=3 hdr=03010002110311003f00)
+F160S M.33x17.jpg scan rst=1 seqbad=0 eoi=1
+F160S var M.33x17.jpg len=1397 scanhash=591d9e71a34f997f
+F160S M.64x64.png len=593 chunks:
+IHDR=13,sRGB=1,eXIf=56,IDAT=455,IEND=0
+F160S M.64x64.png.rt img=1 cs=1 icclen=3144 phash=38467b1f907e685f
+F160S var M.64x64.png hash=9a01534920fd1135
+F160S M.64x64.tif len=12482 hash=f5084d1de31c21f1
+F160S M.64x64.tif ifd@ 0100:t3:c1=v4194304 0101:t3:c1=v4194304 0102:t3:c3=v12470 0103:t3:c1=v65536 0106:t3:c1=v131072 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v196608 0116:t3:c1=v4194304 0117:t4:c1=v12288 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c3=v12476
+F160S M.64x64.gif len=1986 hdr=GIF87a lsd=24887,64 packed=e6 bg=0
+F160S M.64x64.gif gct=000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,01264b,04294e,072c51,092e53,0c3156,0f3459,11365b,14395e,173c61,193e63,1c4166,1f4469,21466b,24496e,274c71,294e73,2c5176,2f5479,31567b,34597e,375c81,395e83,3c6186,3f6489,41668b,44698e,476c91,496e93,4c7196,4f7499,51769b,54799e,577ca1,597ea3,5c81a6,5f84a9,6186ab,6489ae,678cb1,698eb3,6c91b6,6f94b9,7196bb,7499be,779cc1,799ec3,7ca1c6,7fa4c9,81a6cb,84a9ce,87acd1,89aed3,8cb1d6,8fb4d9,91b6db,94b9de,97bce1,99bee3,9cc1e6,9fc4e9,a1c6eb,a4c9ee,a7ccf1,a9cef3,acd1f6,afd4f9,b1d6fb,b4d9fe,b7dc01,b9de03,bce106,bfe409,c1e60b,c4e90e,c7ec11,c9ee13,ccf116,cff419,d1f61b,d4f91e,d7fc21,d9fe23,dc0126,df0429,e1062b,e4092e,e70c31,e90e33,ec1136,ef1439,f1163b,f4193e,f71c41,f91e43,fc2146,ff2449,ffffff,
+F160S var M.64x64.gif hash=0a92cc0a7b03c37e
+F160S M.64x64.gif gce0 packed=04 delay=0 trans=0
+F160S M.64x64.gif img0 0,0 64x64 packed=00 lct=0 mincode=7
+F160S M.64x64.jpg markers=E0=16,E1=64,C0=17(h=64,w=64,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67,DB=67,DD=4(dri=4),DA=12(nc=3 hdr=03010002110311003f00)
+F160S M.64x64.jpg scan rst=3 seqbad=0 eoi=1
+F160S var M.64x64.jpg len=3867 scanhash=ad4d06b07322b534
+F160S M.256x16.png len=549 chunks:
+IHDR=13,sRGB=1,eXIf=56,IDAT=411,IEND=0
+F160S M.256x16.png.rt img=1 cs=1 icclen=3144 phash=38467b1f907e685f
+F160S var M.256x16.png hash=25704355bba2f730
+F160S M.256x16.tif len=12482 hash=7c5c6a40909fc26c
+F160S M.256x16.tif ifd@ 0100:t3:c1=v16777216 0101:t3:c1=v1048576 0102:t3:c3=v12470 0103:t3:c1=v65536 0106:t3:c1=v131072 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v196608 0116:t3:c1=v1048576 0117:t4:c1=v12288 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c3=v12476
+F160S M.256x16.gif len=1986 hdr=GIF87a lsd=24887,256 packed=e6 bg=0
+F160S M.256x16.gif gct=000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,01264b,04294e,072c51,092e53,0c3156,0f3459,11365b,14395e,173c61,193e63,1c4166,1f4469,21466b,24496e,274c71,294e73,2c5176,2f5479,31567b,34597e,375c81,395e83,3c6186,3f6489,41668b,44698e,476c91,496e93,4c7196,4f7499,51769b,54799e,577ca1,597ea3,5c81a6,5f84a9,6186ab,6489ae,678cb1,698eb3,6c91b6,6f94b9,7196bb,7499be,779cc1,799ec3,7ca1c6,7fa4c9,81a6cb,84a9ce,87acd1,89aed3,8cb1d6,8fb4d9,91b6db,94b9de,97bce1,99bee3,9cc1e6,9fc4e9,a1c6eb,a4c9ee,a7ccf1,a9cef3,acd1f6,afd4f9,b1d6fb,b4d9fe,b7dc01,b9de03,bce106,bfe409,c1e60b,c4e90e,c7ec11,c9ee13,ccf116,cff419,d1f61b,d4f91e,d7fc21,d9fe23,dc0126,df0429,e1062b,e4092e,e70c31,e90e33,ec1136,ef1439,f1163b,f4193e,f71c41,f91e43,fc2146,ff2449,ffffff,
+F160S var M.256x16.gif hash=c1ae76a8365d2a36
+F160S M.256x16.gif gce0 packed=04 delay=0 trans=0
+F160S M.256x16.gif img0 0,0 256x16 packed=00 lct=0 mincode=7
+F160S M.256x16.jpg markers=E0=16,E1=64,C0=17(h=16,w=256,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67,DB=67,DD=4(dri=16),DA=12(nc=3 hdr=03010002110311003f00)
+F160S M.256x16.jpg scan rst=0 seqbad=0 eoi=1
+F160S var M.256x16.jpg len=2063 scanhash=55b955485a26d50c
+F160S M.gray8x6.png len=157 chunks:
+IHDR=13,eXIf=56,IDAT=32,IEND=0
+F160S M.gray8x6.png.rt img=1 cs=1 icclen=4508 phash=6947089f00184184
+F160S var M.gray8x6.png hash=c63bfb99734cd42b
+F160S M.gray8x6.tif len=230 hash=87970d9f801bcca4
+F160S M.gray8x6.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c1=v524288 0103:t3:c1=v65536 0106:t3:c1=v65536 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v65536 0116:t3:c1=v393216 0117:t4:c1=v48 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c1=v65536
+F160S M.gray8x6.gif len=271 hdr=GIF87a lsd=24887,8 packed=d5 bg=0
+F160S M.gray8x6.gif gct=000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,0b0b0b,0e0e0e,111111,141414,171717,1a1a1a,1d1d1d,303030,333333,363636,393939,3c3c3c,3f3f3f,424242,555555,585858,5b5b5b,5e5e5e,616161,646464,676767,7a7a7a,7d7d7d,808080,838383,868686,898989,8c8c8c,9f9f9f,a2a2a2,a5a5a5,a8a8a8,ababab,aeaeae,b1b1b1,c4c4c4,c7c7c7,cacaca,cdcdcd,d0d0d0,d3d3d3,d6d6d6,e9e9e9,ececec,efefef,f2f2f2,f5f5f5,f8f8f8,
+F160S var M.gray8x6.gif hash=c343f70c994ff3fc
+F160S M.gray8x6.gif gce0 packed=04 delay=0 trans=0
+F160S M.gray8x6.gif img0 0,0 8x6 packed=00 lct=0 mincode=6
+F160S M.gray8x6.jpg markers=E0=16,E1=64,C0=11(h=6,w=8,nc=1 [1 samp=11 tq=0]),C4=31,C4=181,DB=67,DD=4(dri=1),DA=8(nc=1 hdr=010100003f00)
+F160S M.gray8x6.jpg scan rst=0 seqbad=0 eoi=1
+F160S var M.gray8x6.jpg len=451 scanhash=14bc90b53d712918
+F160S M.gray64.png len=204 chunks:
+IHDR=13,eXIf=56,IDAT=79,IEND=0
+F160S M.gray64.png.rt img=1 cs=1 icclen=4508 phash=6947089f00184184
+F160S var M.gray64.png hash=3772bf4f80da8f79
+F160S M.gray64.tif len=4278 hash=c838c7e4492e457c
+F160S M.gray64.tif ifd@ 0100:t3:c1=v4194304 0101:t3:c1=v4194304 0102:t3:c1=v524288 0103:t3:c1=v65536 0106:t3:c1=v65536 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v65536 0116:t3:c1=v4194304 0117:t4:c1=v4096 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c1=v65536
+F160S M.gray64.gif len=2503 hdr=GIF87a lsd=24887,64 packed=f7 bg=0
+F160S M.gray64.gif gct=000000,010101,020202,030303,040404,050505,060606,070707,080808,090909,0a0a0a,0b0b0b,0c0c0c,0d0d0d,0e0e0e,0f0f0f,101010,111111,121212,131313,141414,151515,161616,171717,181818,191919,1a1a1a,1b1b1b,1c1c1c,1d1d1d,1e1e1e,1f1f1f,202020,212121,222222,232323,242424,252525,262626,272727,282828,292929,2a2a2a,2b2b2b,2c2c2c,2d2d2d,2e2e2e,2f2f2f,303030,313131,323232,333333,343434,353535,363636,373737,383838,393939,3a3a3a,3b3b3b,3c3c3c,3d3d3d,3e3e3e,3f3f3f,404040,414141,424242,434343,444444,454545,464646,474747,484848,494949,4a4a4a,4b4b4b,4c4c4c,4d4d4d,4e4e4e,4f4f4f,505050,515151,525252,535353,545454,555555,565656,575757,585858,595959,5a5a5a,5b5b5b,5c5c5c,5d5d5d,5e5e5e,5f5f5f,606060,616161,626262,636363,646464,656565,666666,676767,686868,696969,6a6a6a,6b6b6b,6c6c6c,6d6d6d,6e6e6e,6f6f6f,707070,717171,727272,737373,747474,757575,767676,777777,787878,797979,7a7a7a,7b7b7b,7c7c7c,7d7d7d,7e7e7e,7f7f7f,808080,818181,828282,838383,848484,858585,868686,878787,888888,898989,8a8a8a,8b8b8b,8c8c8c,8d8d8d,8e8e8e,8f8f8f,909090,919191,929292,939393,949494,959595,969696,979797,989898,999999,9a9a9a,9b9b9b,9c9c9c,9d9d9d,9e9e9e,9f9f9f,a0a0a0,a1a1a1,a2a2a2,a3a3a3,a4a4a4,a5a5a5,a6a6a6,a7a7a7,a8a8a8,a9a9a9,aaaaaa,ababab,acacac,adadad,aeaeae,afafaf,b0b0b0,b1b1b1,b2b2b2,b3b3b3,b4b4b4,b5b5b5,b6b6b6,b7b7b7,b8b8b8,b9b9b9,bababa,bbbbbb,bcbcbc,bdbdbd,bebebe,bfbfbf,c0c0c0,c1c1c1,c2c2c2,c3c3c3,c4c4c4,c5c5c5,c6c6c6,c7c7c7,c8c8c8,c9c9c9,cacaca,cbcbcb,cccccc,cdcdcd,cecece,cfcfcf,d0d0d0,d1d1d1,d2d2d2,d3d3d3,d4d4d4,d5d5d5,d6d6d6,d7d7d7,d8d8d8,d9d9d9,dadada,dbdbdb,dcdcdc,dddddd,dedede,dfdfdf,e0e0e0,e1e1e1,e2e2e2,e3e3e3,e4e4e4,e5e5e5,e6e6e6,e7e7e7,e8e8e8,e9e9e9,eaeaea,ebebeb,ececec,ededed,eeeeee,efefef,f0f0f0,f1f1f1,f2f2f2,f3f3f3,f4f4f4,f5f5f5,f6f6f6,f7f7f7,f8f8f8,f9f9f9,fafafa,fbfbfb,fcfcfc,fdfdfd,fefefe,ffffff,
+F160S var M.gray64.gif hash=2ab7acba2cc6561f
+F160S M.gray64.gif gce0 packed=04 delay=0 trans=0
+F160S M.gray64.gif img0 0,0 64x64 packed=00 lct=0 mincode=8
+F160S M.gray64.jpg markers=E0=16,E1=64,C0=11(h=64,w=64,nc=1 [1 samp=11 tq=0]),C4=31,C4=181,DB=67,DD=4(dri=8),DA=8(nc=1 hdr=010100003f00)
+F160S M.gray64.jpg scan rst=7 seqbad=0 eoi=1
+F160S var M.gray64.jpg len=3632 scanhash=769c827cb42bf139
+F160S M.1x1gray.png len=135 chunks:
+IHDR=13,eXIf=56,IDAT=10,IEND=0
+F160S M.1x1gray.png.rt img=1 cs=1 icclen=4508 phash=6947089f00184184
+F160S var M.1x1gray.png hash=dd23072a1aee14b6
+F160S M.1x1gray.tif len=184 hash=5ee741f560355431
+F160S M.1x1gray.tif ifd@ 0100:t3:c1=v65536 0101:t3:c1=v65536 0102:t3:c1=v524288 0103:t3:c1=v65536 0106:t3:c1=v65536 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v65536 0116:t3:c1=v65536 0117:t4:c1=v1 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c1=v65536
+F160S M.1x1gray.gif len=43 hdr=GIF87a lsd=24887,1 packed=80 bg=0
+F160S M.1x1gray.gif gct=000000,0b0b0b,
+F160S var M.1x1gray.gif hash=6ab0e1686547e1c2
+F160S M.1x1gray.gif gce0 packed=04 delay=0 trans=0
+F160S M.1x1gray.gif img0 0,0 1x1 packed=00 lct=0 mincode=2
+F160S M.1x1gray.jpg markers=E0=16,E1=64,C0=11(h=1,w=1,nc=1 [1 samp=11 tq=0]),C4=31,C4=181,DB=67,DD=4(dri=1),DA=8(nc=1 hdr=010100003f00)
+F160S M.1x1gray.jpg scan rst=0 seqbad=0 eoi=1
+F160S var M.1x1gray.jpg len=405 scanhash=0f8f957535d3d11f
+F160S M.rgba.png len=347 chunks:
+IHDR=13,sRGB=1,eXIf=56,IDAT=209,IEND=0
+F160S M.rgba.png.rt img=1 cs=1 icclen=3144 phash=38467b1f907e685f
+F160S var M.rgba.png hash=7c8d328f12655b4d
+F160S M.rgba.tif len=402 hash=a28b7144d78d45bc
+F160S M.rgba.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c4=v386 0103:t3:c1=v65536 0106:t3:c1=v131072 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v262144 0116:t3:c1=v393216 0117:t4:c1=v192 011c:t3:c1=v65536 0128:t3:c1=v131072 0152:t3:c1=v65536 0153:t3:c4=v394
+F160S M.rgba.gif len=269 hdr=GIF87a lsd=24887,8 packed=d5 bg=0
+F160S M.rgba.gif gct=000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,0759ac,0f5faf,1764b2,1e69b4,256eb6,2c72b9,3b7cbe,4784c2,4c88c3,528cc6,5b92c9,6397cb,679acc,6d9ece,70a0cf,73a2d0,7aa6d3,83acd6,88b0d7,8cb3d9,90b5da,ff0080,ff0d86,ff2491,ff2d96,ff369b,ff46a3,ff4da6,ffff07,ffff32,ffff42,ffff50,ffff67,ffff70,ffffff,
+F160S var M.rgba.gif hash=99e6b9be614b66d5
+F160S M.rgba.gif gce0 packed=09 delay=0 trans=36
+F160S M.rgba.gif img0 0,0 8x6 packed=00 lct=0 mincode=6
+F160S M.rgba.jpg markers=E0=16,E1=64,C0=17(h=6,w=8,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67,DB=67,DD=4(dri=1),DA=12(nc=3 hdr=03010002110311003f00)
+F160S M.rgba.jpg scan rst=0 seqbad=0 eoi=1
+F160S var M.rgba.jpg len=783 scanhash=e95d86349cf76508
+F160S M.graya.png len=238 chunks:
+IHDR=13,eXIf=56,IDAT=113,IEND=0
+F160S M.graya.png.rt img=1 cs=1 icclen=4508 phash=6947089f00184184
+F160S var M.graya.png hash=b4e55b40ac8835b0
+F160S M.graya.tif len=290 hash=350255654b4b2c72
+F160S M.graya.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c2=v524296 0103:t3:c1=v65536 0106:t3:c1=v65536 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v131072 0116:t3:c1=v393216 0117:t4:c1=v96 011c:t3:c1=v65536 0128:t3:c1=v131072 0152:t3:c1=v131072 0153:t3:c2=v65537
+F160S var M.graya.gif len=163 hash=f0462ea39c5a64b1 hdr=GIF87a packed=c4 gn=32
+F160S M.graya.jpg markers=E0=16,E1=64,C0=11(h=6,w=8,nc=1 [1 samp=11 tq=0]),C4=31,C4=181,DB=67,DD=4(dri=1),DA=8(nc=1 hdr=010100003f00)
+F160S M.graya.jpg scan rst=0 seqbad=0 eoi=1
+F160S var M.graya.jpg len=437 scanhash=cd8844e4ace98736
+F160S MARK LEN16
+F160S N.rgb16.png len=273 chunks:
+IHDR=13,sRGB=1,eXIf=56,IDAT=135,IEND=0
+F160S N.rgb16.png.rt img=1 cs=1 icclen=3144 phash=38467b1f907e685f
+F160S var N.rgb16.png hash=7d82344197f9527f
+F160S N.rgb16.tif len=482 hash=6ef2b8e99f596413
+F160S N.rgb16.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c3=v470 0103:t3:c1=v65536 0106:t3:c1=v131072 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v196608 0116:t3:c1=v393216 0117:t4:c1=v288 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c3=v476
+F160S N.gray16.png len=178 chunks:
+IHDR=13,eXIf=56,IDAT=53,IEND=0
+F160S N.gray16.png.rt img=1 cs=1 icclen=4508 phash=6947089f00184184
+F160S var N.gray16.png hash=ee9eb9f9baa12d35
+F160S N.gray16.tif len=278 hash=ee3b4120b5777e8c
+F160S N.gray16.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c1=v1048576 0103:t3:c1=v65536 0106:t3:c1=v65536 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v65536 0116:t3:c1=v393216 0117:t4:c1=v96 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c1=v65536
+F160S N.rgba16.png len=324 chunks:
+IHDR=13,sRGB=1,eXIf=56,IDAT=186,IEND=0
+F160S N.rgba16.png.rt img=1 cs=1 icclen=3144 phash=38467b1f907e685f
+F160S var N.rgba16.png hash=df46bb5da6560428
+F160S N.rgba16.tif len=594 hash=95a2e87699860c70
+F160S N.rgba16.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c4=v578 0103:t3:c1=v65536 0106:t3:c1=v131072 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v262144 0116:t3:c1=v393216 0117:t4:c1=v384 011c:t3:c1=v65536 0128:t3:c1=v131072 0152:t3:c1=v65536 0153:t3:c4=v586
+F160S N.rgb16w.png len=455 chunks:
+IHDR=13,sRGB=1,eXIf=56,IDAT=317,IEND=0
+F160S N.rgb16w.png.rt img=1 cs=1 icclen=3144 phash=38467b1f907e685f
+F160S var N.rgb16w.png hash=354bc079fd5b6475
+F160S N.rgb16w.tif len=3560 hash=372b8a755d7311ce
+F160S N.rgb16w.tif ifd@ 0100:t3:c1=v2162688 0101:t3:c1=v1114112 0102:t3:c3=v3548 0103:t3:c1=v65536 0106:t3:c1=v131072 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v196608 0116:t3:c1=v1114112 0117:t4:c1=v3366 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c3=v3554
+F160S MARK LENSPACE
+F160S S.p3.png lenx=314 chunks:
+IHDR=13,iCCP=*[name=kCGColorSpaceDisplayP3,cm=0,plen=536,pmhash=d281c3685a0feb31],cICP=4,eXIf=56,IDAT=161,IEND=0
+F160S var iCCP.S.p3 chash=0e087bdf1e71b53a
+F160S S.p3.png.rt img=1 cs=1 icclen=536 phash=d281c3685a0feb31
+F160S var S.p3.png hash=27a919982292e48f
+F160S var S.p3.png filelen=687 zlen=373
+F160S S.p3.tif len=886 hash=d2a1d0bdb77be4d3
+F160S S.p3.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c3=v338 0103:t3:c1=v65536 0106:t3:c1=v131072 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v196608 0116:t3:c1=v393216 0117:t4:c1=v144 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c3=v344 8773:t7:c536=v350[icc phash=d281c3685a0feb31]
+F160S S.p3.jpg markers=E0=16,E1=64,E2=552,C0=17(h=6,w=8,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67,DB=67,DD=4(dri=1),DA=12(nc=3 hdr=03010002110311003f00)
+F160S S.p3.jpg scan rst=0 seqbad=0 eoi=1
+F160S var S.p3.jpg len=1377 scanhash=54771765f1d6ceed
+F160S S.linear.png lenx=314 chunks:
+IHDR=13,iCCP=*[name=kCGColorSpaceLinearSRGB,cm=0,plen=572,pmhash=30b722bc0b63ef52],cICP=4,eXIf=56,IDAT=161,IEND=0
+F160S var iCCP.S.linear chash=7f9ee8b988964d5a
+F160S S.linear.png.rt img=1 cs=1 icclen=572 phash=30b722bc0b63ef52
+F160S var S.linear.png hash=33b4d2222b1060c6
+F160S var S.linear.png filelen=699 zlen=385
+F160S S.linear.tif len=922 hash=d8a5f6db6d347cbf
+F160S S.linear.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c3=v338 0103:t3:c1=v65536 0106:t3:c1=v131072 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v196608 0116:t3:c1=v393216 0117:t4:c1=v144 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c3=v344 8773:t7:c572=v350[icc phash=30b722bc0b63ef52]
+F160S S.linear.jpg markers=E0=16,E1=64,E2=588,C0=17(h=6,w=8,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67,DB=67,DD=4(dri=1),DA=12(nc=3 hdr=03010002110311003f00)
+F160S S.linear.jpg scan rst=0 seqbad=0 eoi=1
+F160S var S.linear.jpg len=1413 scanhash=54771765f1d6ceed
+F160S S.extgray.png lenx=171 chunks:
+IHDR=13,iCCP=*[name=kCGColorSpaceExtendedGray,cm=0,plen=4508,pmhash=6947089f00184184],eXIf=56,IDAT=34,IEND=0
+F160S var iCCP.S.extgray chash=cdf14aa1b894b786
+F160S S.extgray.png.rt img=1 cs=1 icclen=4508 phash=6947089f00184184
+F160S var S.extgray.png hash=38a46b57ab30fa3d
+F160S var S.extgray.png filelen=3496 zlen=3325
+F160S S.extgray.tif len=4750 hash=29e20b1890217538
+F160S S.extgray.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c1=v524288 0103:t3:c1=v65536 0106:t3:c1=v65536 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v65536 0116:t3:c1=v393216 0117:t4:c1=v48 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c1=v65536 8773:t7:c4508=v242[icc phash=6947089f00184184]
+F160S S.lineargray.png lenx=171 chunks:
+IHDR=13,iCCP=*[name=kCGColorSpaceLinearGray,cm=0,plen=356,pmhash=c208f60fc25e4ef6],eXIf=56,IDAT=34,IEND=0
+F160S var iCCP.S.lineargray chash=a87af6e1d27fd67b
+F160S S.lineargray.png.rt img=1 cs=1 icclen=356 phash=c208f60fc25e4ef6
+F160S var S.lineargray.png hash=9a860af30ce9633f
+F160S var S.lineargray.png filelen=367 zlen=196
+F160S S.lineargray.tif len=598 hash=4478463542119361
+F160S S.lineargray.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c1=v524288 0103:t3:c1=v65536 0106:t3:c1=v65536 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v65536 0116:t3:c1=v393216 0117:t4:c1=v48 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c1=v65536 8773:t7:c356=v242[icc phash=c208f60fc25e4ef6]
+F160S S.itur2020.png lenx=314 chunks:
+IHDR=13,iCCP=*[name=kCGColorSpaceITUR_2020,cm=0,plen=556,pmhash=9a6561ce341ab101],cICP=4,eXIf=56,IDAT=161,IEND=0
+F160S var iCCP.S.itur2020 chash=0bb9289323c2360c
+F160S S.itur2020.png.rt img=1 cs=1 icclen=556 phash=9a6561ce341ab101
+F160S var S.itur2020.png hash=524a101e7965f032
+F160S var S.itur2020.png filelen=691 zlen=377
+F160S S.itur2020.tif len=906 hash=c8bfd1aeb91d682e
+F160S S.itur2020.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c3=v338 0103:t3:c1=v65536 0106:t3:c1=v131072 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v196608 0116:t3:c1=v393216 0117:t4:c1=v144 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c3=v344 8773:t7:c556=v350[icc phash=9a6561ce341ab101]
+F160S S.itur2020.jpg markers=E0=16,E1=64,E2=572,C0=17(h=6,w=8,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67,DB=67,DD=4(dri=1),DA=12(nc=3 hdr=03010002110311003f00)
+F160S S.itur2020.jpg scan rst=0 seqbad=0 eoi=1
+F160S var S.itur2020.jpg len=1397 scanhash=54771765f1d6ceed
+F160S S.genericrgb.png lenx=298 chunks:
+IHDR=13,iCCP=*[name=kCGColorSpaceGenericRGB,cm=0,plen=1992,pmhash=a757c780a894c393],eXIf=56,IDAT=161,IEND=0
+F160S var iCCP.S.genericrgb chash=397f2f243f0bb9a7
+F160S S.genericrgb.png.rt img=1 cs=1 icclen=1992 phash=a757c780a894c393
+F160S var S.genericrgb.png hash=1b1ef5d9884d2b8d
+F160S var S.genericrgb.png filelen=1336 zlen=1038
+F160S S.genericrgb.tif len=2342 hash=f3bca7accb22ad7a
+F160S S.genericrgb.tif ifd@ 0100:t3:c1=v524288 0101:t3:c1=v393216 0102:t3:c3=v338 0103:t3:c1=v65536 0106:t3:c1=v131072 010a:t3:c1=v65536 0111:t4:c1=v8 0112:t3:c1=v65536 0115:t3:c1=v196608 0116:t3:c1=v393216 0117:t4:c1=v144 011c:t3:c1=v65536 0128:t3:c1=v131072 0153:t3:c3=v344 8773:t7:c1992=v350[icc phash=a757c780a894c393]
+F160S S.genericrgb.jpg markers=E0=16,E1=64,E2=2008,C0=17(h=6,w=8,nc=3 [1 samp=22 tq=0] [2 samp=11 tq=1] [3 samp=11 tq=1]),C4=31,C4=181,C4=31,C4=181,DB=67,DB=67,DD=4(dri=1),DA=12(nc=3 hdr=03010002110311003f00)
+F160S S.genericrgb.jpg scan rst=0 seqbad=0 eoi=1
+F160S var S.genericrgb.jpg len=2833 scanhash=54771765f1d6ceed
+F160S MARK APNG1
+F160S A1.apng.enc ok=1
+F160S A1.apng chunks=IHDR=13(w=8,h=6,depth=8,ctype=2),acTL=8(frames=3,plays=0),sRGB=1,eXIf=56,fcTL=26(seq=0 w=8 h=6 x=0 y=0 num=500 den=1000 disp=0 blend=0),IDAT=161,fcTL=26(seq=1 w=8 h=6 x=0 y=0 num=1250 den=1000 disp=0 blend=0),fdAT=43(seq=2),fcTL=26(seq=3 w=8 h=6 x=0 y=0 num=0 den=1000 disp=0 blend=0),fdAT=48(seq=4),IEND=0
+F160S var A1.apng len=548 hash=e3d258ae7604e29f
+F160S A1.apng.dec count=3
+F160S A1.apng.dec0 img=8x6
+F160S A1.dec0.png dictn=6
+F160S A1.dec0.png DelayTime=0.5
+F160S A1.dec0.png UnclampedDelayTime=0.5
+F160S A1.dec0.png Gamma=0.45455
+F160S A1.dec0.png InterlaceType=0
+F160S A1.dec0.png sRGBIntent=0
+F160S A1.dec0.png Chromaticities=arr[8]
+F160S A1.apng.dec1 img=8x6
+F160S A1.dec1.png dictn=6
+F160S A1.dec1.png DelayTime=1.25
+F160S A1.dec1.png UnclampedDelayTime=1.25
+F160S A1.dec1.png Gamma=0.45455
+F160S A1.dec1.png InterlaceType=0
+F160S A1.dec1.png sRGBIntent=0
+F160S A1.dec1.png Chromaticities=arr[8]
+F160S A1.apng.dec2 img=8x6
+F160S A1.dec2.png dictn=6
+F160S A1.dec2.png DelayTime=0.05
+F160S A1.dec2.png UnclampedDelayTime=0
+F160S A1.dec2.png Gamma=0.45455
+F160S A1.dec2.png InterlaceType=0
+F160S A1.dec2.png sRGBIntent=0
+F160S A1.dec2.png Chromaticities=arr[8]
+F160S A1.dec.png dictn=4
+F160S A1.dec.png CanvasPixelWidth=8
+F160S A1.dec.png CanvasPixelHeight=6
+F160S A1.dec.png LoopCount=0
+F160S A1.dec.png FrameInfo=arr[3]
+F160S MARK APNG2
+F160S A2.apng.enc ok=1
+F160S A2.apng chunks=IHDR=13(w=8,h=6,depth=8,ctype=2),acTL=8(frames=3,plays=2),sRGB=1,eXIf=56,fcTL=26(seq=0 w=8 h=6 x=0 y=0 num=100 den=1000 disp=0 blend=0),IDAT=161,fcTL=26(seq=1 w=8 h=6 x=0 y=0 num=100 den=1000 disp=0 blend=0),fdAT=43(seq=2),fcTL=26(seq=3 w=8 h=6 x=0 y=0 num=100 den=1000 disp=0 blend=0),fdAT=48(seq=4),IEND=0
+F160S var A2.apng len=548 hash=d5cfbe8e2f90902b
+F160S A2.apng.dec count=3
+F160S A2.apng.dec0 img=8x6
+F160S A2.dec0.png dictn=6
+F160S A2.dec0.png DelayTime=0.1
+F160S A2.dec0.png UnclampedDelayTime=0.1
+F160S A2.dec0.png Gamma=0.45455
+F160S A2.dec0.png InterlaceType=0
+F160S A2.dec0.png sRGBIntent=0
+F160S A2.dec0.png Chromaticities=arr[8]
+F160S A2.apng.dec1 img=8x6
+F160S A2.dec1.png dictn=6
+F160S A2.dec1.png DelayTime=0.1
+F160S A2.dec1.png UnclampedDelayTime=0.1
+F160S A2.dec1.png Gamma=0.45455
+F160S A2.dec1.png InterlaceType=0
+F160S A2.dec1.png sRGBIntent=0
+F160S A2.dec1.png Chromaticities=arr[8]
+F160S A2.apng.dec2 img=8x6
+F160S A2.dec2.png dictn=6
+F160S A2.dec2.png DelayTime=0.1
+F160S A2.dec2.png UnclampedDelayTime=0.1
+F160S A2.dec2.png Gamma=0.45455
+F160S A2.dec2.png InterlaceType=0
+F160S A2.dec2.png sRGBIntent=0
+F160S A2.dec2.png Chromaticities=arr[8]
+F160S A2.dec.png dictn=4
+F160S A2.dec.png CanvasPixelWidth=8
+F160S A2.dec.png CanvasPixelHeight=6
+F160S A2.dec.png LoopCount=2
+F160S A2.dec.png FrameInfo=arr[3]
+F160S MARK APNG3
+F160S A3.apng.enc ok=1
+F160S A3.apng chunks=IHDR=13(w=8,h=6,depth=8,ctype=2),sRGB=1,eXIf=56,IDAT=161,IEND=0
+F160S var A3.apng len=299 hash=684d21682e351f3f
+F160S A3.apng.dec count=1
+F160S A3.apng.dec0 img=8x6
+F160S A3.dec0.png dictn=4
+F160S A3.dec0.png Gamma=0.45455
+F160S A3.dec0.png InterlaceType=0
+F160S A3.dec0.png sRGBIntent=0
+F160S A3.dec0.png Chromaticities=arr[8]
+F160S A3.dec.png dict=null
+F160S MARK APNG4
+F160S A4.apng.enc ok=1
+F160S A4.apng chunks=IHDR=13(w=8,h=6,depth=8,ctype=2),acTL=8(frames=2,plays=0),sRGB=1,eXIf=56,fcTL=26(seq=0 w=8 h=6 x=0 y=0 num=100 den=1000 disp=0 blend=0),IDAT=161,fcTL=26(seq=1 w=8 h=6 x=0 y=0 num=100 den=1000 disp=0 blend=0),fdAT=43(seq=2),IEND=0
+F160S var A4.apng len=450 hash=45e03179142f0da9
+F160S A4.apng.dec count=2
+F160S A4.apng.dec0 img=8x6
+F160S A4.dec0.png dictn=6
+F160S A4.dec0.png DelayTime=0.1
+F160S A4.dec0.png UnclampedDelayTime=0.1
+F160S A4.dec0.png Gamma=0.45455
+F160S A4.dec0.png InterlaceType=0
+F160S A4.dec0.png sRGBIntent=0
+F160S A4.dec0.png Chromaticities=arr[8]
+F160S A4.apng.dec1 img=8x6
+F160S A4.dec1.png dictn=6
+F160S A4.dec1.png DelayTime=0.1
+F160S A4.dec1.png UnclampedDelayTime=0.1
+F160S A4.dec1.png Gamma=0.45455
+F160S A4.dec1.png InterlaceType=0
+F160S A4.dec1.png sRGBIntent=0
+F160S A4.dec1.png Chromaticities=arr[8]
+F160S A4.dec.png dictn=4
+F160S A4.dec.png CanvasPixelWidth=8
+F160S A4.dec.png CanvasPixelHeight=6
+F160S A4.dec.png LoopCount=0
+F160S A4.dec.png FrameInfo=arr[2]

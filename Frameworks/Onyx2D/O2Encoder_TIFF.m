@@ -357,6 +357,24 @@ static BOOL readStraightRow8(O2ImageRef image,int y,uint8_t *rgba,size_t width){
    return YES;
 }
 
+/* Straight gray+alpha samples (2 bytes per pixel) from the provider. */
+static BOOL readStraightGrayAlphaRow8(O2ImageRef image,int y,uint8_t *ga,size_t width){
+   CFDataRef data=O2DataProviderCopyData(O2ImageGetDataProvider(image));
+   if(data==NULL)
+    return NO;
+   const uint8_t *row=CFDataGetBytePtr(data)+(size_t)y*O2ImageGetBytesPerRow(image);
+   O2BitmapInfo bi=O2ImageGetBitmapInfo(image);
+   O2ImageAlphaInfo alpha=(O2ImageAlphaInfo)(bi&kO2BitmapAlphaInfoMask);
+   size_t i;
+
+   for(i=0;i<width;i++){
+    if(alpha==kO2ImageAlphaFirst){ ga[i*2]=row[i*2+1]; ga[i*2+1]=row[i*2]; }
+    else { ga[i*2]=row[i*2]; ga[i*2+1]=row[i*2+1]; }
+   }
+   CFRelease(data);
+   return YES;
+}
+
 void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self,O2ImageRef image,CFDictionaryRef properties,bool lastImage) {
   size_t          imageWidth=O2ImageGetWidth(image);
   size_t          imageHeight=O2ImageGetHeight(image);
@@ -424,7 +442,9 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self,O2ImageRef image,CFDictionary
   uint32_t imageStart=currentPosition(self);
   bool firstImage=!self->_wroteImage;
   uint32_t stripStart=imageStart+(firstImage?4:0);
-  uint32_t ifdOffset=stripStart+stripSize;
+  /* Host: the IFD starts on a word boundary, so an odd-sized strip area
+     gets one pad byte. */
+  uint32_t ifdOffset=stripStart+stripSize+(stripSize&1);
   uint32_t extOffset=ifdOffset+2+tagCount*12+4;
   uint32_t bpsOffset=0,sampleFormatOffset=0,iccOffset=0;
   uint32_t byteCountsOffset=0,stripOffsetsOffset=0;
@@ -499,6 +519,10 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self,O2ImageRef image,CFDictionary
      BOOL haveStraight=((imageAlphaInfo==kO2ImageAlphaLast||imageAlphaInfo==kO2ImageAlphaFirst) &&
                         O2ImageGetBitsPerPixel(image)==32 &&
                         readStraightRow8(image,y,straight,(size_t)imageWidth));
+     BOOL haveGrayAlpha=((imageAlphaInfo==kO2ImageAlphaLast||imageAlphaInfo==kO2ImageAlphaFirst) &&
+                         imageIsGray && imageHasAlpha &&
+                         O2ImageGetBitsPerComponent(image)==8 &&
+                         O2ImageGetBitsPerPixel(image)==16);
 
      if(haveStraight){
       size_t x;
@@ -515,6 +539,8 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self,O2ImageRef image,CFDictionary
         if(imageHasAlpha) tiffRowBuffer[x*4+3]=straight[x*4+3];
        }
       }
+     }
+     else if(haveGrayAlpha && readStraightGrayAlphaRow8(image,y,tiffRowBuffer,(size_t)imageWidth)){
      }
      else {
       imageRow=image->_read_argb8u(image,0,y,imageRowBuffer,imageWidth);
@@ -535,6 +561,9 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self,O2ImageRef image,CFDictionary
     }
    }
   }
+
+  if(stripSize&1)
+   putUnsigned8(self,0);
 
   putUnsigned16(self,tagCount);
   putUnsigned16(self,NSTIFFTagImageWidth);
