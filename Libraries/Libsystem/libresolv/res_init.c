@@ -1465,6 +1465,14 @@ res_ndestroy(res_state statp)
 		statp->_u._ext.ext = NULL;
 		statp->_pad = 9;
 	}
+#ifdef __RAVYNOS__
+	/* Host frees ext regardless of _pad (C224 O06 host probe). */
+	else if (statp->_u._ext.ext != NULL)
+	{
+		free(statp->_u._ext.ext);
+		statp->_u._ext.ext = NULL;
+	}
+#endif
 }
 
 const char *
