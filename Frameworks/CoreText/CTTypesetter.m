@@ -95,10 +95,20 @@ static CFIndex _EdenExtendToCluster(CFStringRef s, CFIndex index, CFIndex length
     return index;
 }
 
+/* Break characters a suggestion keeps after its last cluster. NEL is a
+   mandatory break for layout but is not kept this way (host probe:
+   "ab\u0085cd" from 1 suggests 1 at width 0, while LF suggests 2). */
+static BOOL _EdenIsKeptBreak(UniChar c) {
+    return c == 0x0A || c == 0x0B || c == 0x0C || c == 0x0D || c == 0x2028 || c == 0x2029;
+}
+
+/* Host probe: a cluster suggestion past the end returns -(startIndex+1)
+   only when the width is not positive (empty string: -1 at 0, -2 at 1 at
+   width 0, but 0 at width 1e9), while a line suggestion returns 0. */
 static CFIndex _EdenSuggestLineBreak(CFAttributedStringRef string, CFIndex startIndex, double width, BOOL cluster) {
     CFIndex length = CFAttributedStringGetLength(string);
     if (startIndex < 0) startIndex = 0;
-    if (startIndex >= length) return 0;
+    if (startIndex >= length) return (cluster && !(width > 0)) ? -(startIndex + 1) : 0;
     CFIndex fit = _EdenFitPrefix(string, startIndex, length, width);
     /* Host probe: a width too small for the first cluster still takes it,
        then keeps the trailing spaces and break characters with the line
@@ -108,9 +118,18 @@ static CFIndex _EdenSuggestLineBreak(CFAttributedStringRef string, CFIndex start
     CFStringRef s = CFAttributedStringGetString(string);
     if (forced) {
         CFIndex end = _EdenExtendToCluster(s, startIndex + 1, length);
+        BOOL sawBreak = NO;
         while (end < length) {
             UniChar c = CFStringGetCharacterAtIndex(s, end);
-            if (c != ' ' && c != '\t' && !_EdenIsLineBreakChar(c)) break;
+            /* Host probe: once a break is kept, only further breaks follow it
+               ("b  \n  cd" from 1 suggests 4, "b\n\tcd" 2); NEL is never kept
+               after the first cluster ("ab\u0085cd" from 1 suggests 1). */
+            if (_EdenIsKeptBreak(c)) {
+                sawBreak = YES;
+                end++;
+                continue;
+            }
+            if (sawBreak || (c != ' ' && c != '\t')) break;
             end++;
         }
         return end - startIndex;
@@ -149,6 +168,12 @@ static CFIndex _EdenSuggestLineBreak(CFAttributedStringRef string, CFIndex start
         UniChar c = CFStringGetCharacterAtIndex(s, brk);
         if (c != ' ' && c != '\t') break;
         brk++;
+    }
+    /* Host probe: a break after those spaces is kept too ("ab  \n  cd" at
+       the width of "ab" suggests 5, "ab  \n" not "ab  "), and only further
+       breaks follow it. */
+    if (brk < length && _EdenIsKeptBreak(CFStringGetCharacterAtIndex(s, brk))) {
+        while (brk < length && _EdenIsKeptBreak(CFStringGetCharacterAtIndex(s, brk))) brk++;
     }
     /* The API returns a count of characters from startIndex, not an end index. */
     return brk - startIndex;

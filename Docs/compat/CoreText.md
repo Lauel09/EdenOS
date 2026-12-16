@@ -21,6 +21,19 @@ Rolling CoreText doc: F149/F154/F156 slices and known diffs are in Docs/compat/F
 
 ## Not implemented / known differences
 
+- F162 survey round (tools/tests/F162-probe, 1452 host checks, host gate PASS in out/F162/host-gate3.log; guest diff in EdenOS/out/arm64-bulktest2/req-F162/serial.log) pins these families and they still differ between host and guest:
+- Default ignorables: the host drops ZWSP/WJ/SHY/LRM/LRE/PDF/RLM/BOM from the glyph stream (or leaves zero-advance runs), consumes ZWJ/VS16 into shaping and splits runs at some; Eden keeps an .notdef or zero-advance glyph with its own advance (ign-* lines, e.g. ign-zwsp host glyphs=2 guest 3).
+- Vertical forms stay horizontal in Eden (vert-*, host status=4 with negative y positions; already listed above).
+- Variable fonts: the host applies the opsz axis from point size (ps InterVariable-Thin, advA 10.1104 at 17 pt), Eden does not (InterVariable, 11.7290).
+- Font descriptor matching: host CTFontDescriptorCreateMatchingFontDescriptors yields 9 URLs, 2 symbols, 2 variation axes and a localized family; Eden yields 1 URL, 0 symbols, 1 axis and family Inter (desc2-* lines).
+- Thai line breaking: the host uses dictionary word breaks, Eden breaks per character (brk thai lines).
+- RTL run order: the host emits visual-order runs for RTL lines, Eden logical order; it shows in carets/index-for-pos/bounds-arabic, fitline-off and trunc2-arabic.
+- Truncation keeps the host's per-run splits (trunc2-multi-1/-2 runs=3 vs 2 merged).
+- CTFramesetter: the host returns a 0x0 frame for a 1e9 width and one line where Eden lays out two (frame size/lines/visible-string).
+- Foundation string gaps still gate the diag case: class names differ (__NSCFString vs NSCFString) and NSMutableString_unicodePtr lacks _fastCStringContents:/_fastCharacterContents: (EXC diag-ms-* lines).
+- Fixed from BULKTEST r3/r4/r6: a cluster suggestion past the end returns -(startIndex+1) only at width <= 0; the forced first cluster keeps a following break but not NEL and no spaces after a break; a break after trailing spaces is kept; CTLineGetPenOffsetForFlush clamps to 0; ZWNJ extends a cluster; optical bounds win over glyph path bounds; a rotated font matrix scales the ascent by its d component (copy-attrs asc 25.5047).
+- Warm test caveat: a swapped CoreText framework is not reloaded by the persistent warm guest, so framework artifacts need `warm: no` (round 8 cold run, BULKTEST3 22:22, was the first to show the ascent fix).
+
 - Font fallback cases are not pinned: CJK text, U+3000 and emoji resolve through the host's system fonts, which the guest image does not carry, so a golden built from them pins font availability, not CoreText behavior.
 - Default-ignorable glyphs (ZWSP): the host drops the glyph from the run; Eden keeps a zero-advance entry.
 - Vertical forms (kCTVerticalFormsAttributeName): the host lays the run out vertically (rotated advances, negative y positions, kCTRunStatusNonMonotonic); Eden ignores the attribute and lays out horizontally.

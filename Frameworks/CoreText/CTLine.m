@@ -1251,7 +1251,10 @@ CGRect CTLineGetImageBounds(CTLineRef lineRef, CGContextRef ctx) {
 CGRect CTLineGetBoundsWithOptions(CTLineRef lineRef, CTLineBoundsOptions options) {
     _EdenCTLine *line = (_EdenCTLine *)lineRef;
     if (!line) return CGRectNull;
-    if (options & kCTLineBoundsUseGlyphPathBounds) {
+    /* Host probe: kCTLineBoundsUseOpticalBounds wins over
+       kCTLineBoundsUseGlyphPathBounds when both are set (31 and 63 return the
+       typographic/language-extent box, not the image bounds). */
+    if ((options & kCTLineBoundsUseGlyphPathBounds) && !(options & kCTLineBoundsUseOpticalBounds)) {
         if (!line->_run || line->_run->_glyphCount == 0) return CGRectZero;
         return _EdenLineImageBounds(line, NULL);
     }
@@ -1344,8 +1347,10 @@ double CTLineGetPenOffsetForFlush(CTLineRef lineRef, CGFloat flushFactor, double
     if (!line) return 0;
     if (flushFactor < 0) flushFactor = 0;
     if (flushFactor > 1) flushFactor = 1;
-    /* Host probe: trailing whitespace does not count as line width here. */
-    return flushFactor * (flushWidth - (line->_width - line->_trailingWhitespace));
+    /* Host probe: trailing whitespace does not count as line width here, and
+       a flush width below the line width gives 0, never a negative offset. */
+    double offset = flushFactor * (flushWidth - (line->_width - line->_trailingWhitespace));
+    return offset > 0 ? offset : 0;
 }
 
 CFTypeID CTLineGetTypeID(void) { return (CFTypeID)11; }
@@ -1785,6 +1790,7 @@ BOOL _EdenStringClusterExtends(CFStringRef str, CFIndex i) {
     unichar c = CFStringGetCharacterAtIndex(str, i), p = CFStringGetCharacterAtIndex(str, i - 1);
     if (c >= 0xDC00 && c <= 0xDFFF && p >= 0xD800 && p <= 0xDBFF) return YES;
     if (p == 0x200D || c == 0x200D) return YES;
+    if (c == 0x200C) return YES;
     if (c >= 0x0300 && c <= 0x036F) return YES;
     if (c >= 0x0483 && c <= 0x0489) return YES;
     if (c >= 0x0591 && c <= 0x05C7) return YES;

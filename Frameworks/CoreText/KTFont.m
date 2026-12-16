@@ -78,7 +78,10 @@ static CGFloat KTScaleMetric(CGFloat units, NSUInteger upem, CGFloat size) {
 }
 
 -(CGFloat)ascender {
-   return KTScaleMetric(CGFontGetAscent(_font), _unitsPerEm, _size);
+   CGFloat a=KTScaleMetric(CGFontGetAscent(_font), _unitsPerEm, _size);
+   /* Host probe (F162 metric2 copy-attrs): a rotated matrix reports the y
+      component of the transformed ascent, 25.5047 = 29.0625 * 0.8776. */
+   return a*_matrix.d;
 }
 
 // CT descenter is the opposite of the CG one on Cocoa
