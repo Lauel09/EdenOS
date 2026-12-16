@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: MPL-2.0
+// plutil -- Property list validator, converter, inspector, extractor, and editor (bplist00, xml1, json).
+use std.fs
+use std.io
+use std.math
+use std.os
+use std.strings
+
+enum PlistFmt {
+    Binary1
+    Xml1
+    Json
+}
+
+struct LoadedPlist {
+    doc: PlistDoc
+    fmt: PlistFmt
+}
+
+fn detect_fmt(data: []u8) -> PlistFmt {
+    if data.len >= 7 && data[0] == 'b' && data[1] == 'p' && data[2] == 'l' &&
+    data[3] == 'i' && data[4] == 's' && data[5] == 't' && data[6] == '0' {
+        return .Binary1
+    }
+    mut i := 0
+    if data.len >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF {
+        i = 3
+    }
+    for _ in 0..data.len {
+        if i < 0 || i >= data.len {
+            break
+        }
+        c := data[i]
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            i = math.sat_add(i, 1)
+        } else {
+            if c == '<' {
+                return .Xml1
+            }
+            return .Json
+        }
+    }
+    return .Xml1
+}
+
+fn read_input(path: string) -> Result[[..]u8, PlistError] {
+    if path == "-" {
+        mut st := io.stdin()
+        mut out := list()
+        mut buf := [4096]u8{}
+        for _ in 0..100000 {
+            n := st.read(mut buf) or _ {
+                return Err(perr("failed reading stdin"))
+            }
+            if n == 0 {
+                break
+            }
+            for i in 0..n {
+                out.push(buf[i])
+            }
+        }
+        return out
+    }
+    raw := fs.read(path) or _ {
+        return Err(perr("{path}: file does not exist or is not readable or is not a regular file (Error Domain=NSCocoaErrorDomain Code=260)"))
+    }
+    b := []u8(raw)
+    mut out := list()
+    out.reserve(b.len)
+    for i in 0..b.len {
+        out.push(b[i])
+    }
+    return out
+}
+
+fn write_output(out_path: string, data: []u8) -> Result[void, PlistError] {
+    if out_path == "-" {
+        st := io.stdout()
+        st.write_all(data) or _ {
+            return Err(perr("failed writing stdout"))
+        }
+        return
+    }
+    fs.write(out_path, data.raw_str()) or _ {
+        return Err(perr("failed writing {out_path}"))
+    }
+    return
+}
+
+fn load_plist(path: string) -> Result[LoadedPlist, PlistError] {
+    data := read_input(path)?
+    fmt := detect_fmt(data)
+    switch fmt {
+        case .Binary1:
+            doc := parse_bplist(data)?
+            return LoadedPlist{doc: own doc, fmt: .Binary1}
+        case .Xml1:
+            doc := parse_xml(data)?
+            return LoadedPlist{doc: own doc, fmt: .Xml1}
+        case .Json:
+            doc := parse_json(data)?
+            return LoadedPlist{doc: own doc, fmt: .Json}
+    }
+}
+
+fn encode_doc(doc: PlistDoc, fmt: PlistFmt) -> Result[[..]u8, PlistError] {
+    switch fmt {
+        case .Binary1:
+            return serialize_bplist(doc)
+        case .Xml1:
+            s := serialize_xml(doc)
+            b := []u8(s)
+            mut out := list()
+            out.reserve(b.len)
+            for i in 0..b.len {
+                out.push(b[i])
+            }
+            return out
+        case .Json:
+            s := serialize_json(doc)?
+            b := []u8(s)
+            mut out := list()
+            out.reserve(b.len)
+            for i in 0..b.len {
+                out.push(b[i])
+            }
+            return out
+    }
+}
+
+fn parse_fmt_arg(s: string) -> Result[PlistFmt, PlistError] {
+    if s == "xml1" {
+        return .Xml1
+    }
+    if s == "binary1" {
+        return .Binary1
+    }
+    if s == "json" {
+        return .Json
+    }
+    return Err(perr("unrecognized format: {s}"))
+}
+
+fn build_replace_node(mut doc: PlistDoc, typ: string, val: string) -> Result[int, PlistError] {
+    if typ == "-string" {
+        return doc.add(.Str(val.clone()))
+    }
+    if typ == "-integer" {
+        n := strings.parse_int(val.trim()) or _ {
+            return Err(perr("invalid integer value: {val}"))
+        }
+        return doc.add(.Int(i64(n)))
+    }
+    if typ == "-float" {
+        f := strings.parse_f64(val.trim()) or _ {
+            return Err(perr("invalid float value: {val}"))
+        }
+        return doc.add(.Real(f))
+    }
+    if typ == "-bool" {
+        lo := strings.to_lower(val.trim())
+        if lo == "true" || lo == "yes" || lo == "1" {
+            return doc.add(.Bool(true))
+        }
+        if lo == "false" || lo == "no" || lo == "0" {
+            return doc.add(.Bool(false))
+        }
+        return Err(perr("invalid bool value: {val}"))
+    }
+    if typ == "-data" {
+        bytes := b64_decode(val)?
+        return doc.add(.Data(own bytes))
+    }
+    if typ == "-date" {
+        secs := parse_iso_date(val)?
+        return doc.add(.Date(secs))
+    }
+    if typ == "-json" {
+        sub := parse_json([]u8(val))?
+        // Copy root node into doc
+        return copy_subtree(sub, sub.root, 0, mut doc)
+    }
+    if typ == "-xml" {
+        sub := parse_xml([]u8(val))?
+        return copy_subtree(sub, sub.root, 0, mut doc)
+    }
+    return Err(perr("unsupported -replace type: {typ}"))
+}
+
+fn copy_subtree(src: PlistDoc, id: int, depth: int, mut dst: PlistDoc) -> Result[int, PlistError] {
+    if depth > 64 {
+        return Err(perr("nesting too deep"))
+    }
+    n := node_at(src, id) or { return Err(perr("missing node")) }
+    next_d := math.sat_add(depth, 1)
+    switch n {
+        case .Null:
+            return dst.add(.Null)
+        case .Bool(v):
+            return dst.add(.Bool(v))
+        case .Int(v):
+            return dst.add(.Int(v))
+        case .Real(v):
+            return dst.add(.Real(v))
+        case .Str(s):
+            return dst.add(.Str(s.clone()))
+        case .Data(bytes):
+            return dst.add(.Data(bytes.clone()))
+        case .Date(secs):
+            return dst.add(.Date(secs))
+        case .Array(items):
+            mut new_items := list()
+            for i in 0..items.len {
+                cid := copy_subtree(src, items[i], next_d, mut dst)?
+                new_items.push(cid)
+            }
+            return dst.add(.Array(own new_items))
+        case .Dict(keys, vals):
+            mut new_keys := list()
+            mut new_vals := list()
+            for i in 0..keys.len {
+                if i < vals.len {
+                    cid := copy_subtree(src, vals[i], next_d, mut dst)?
+                    new_keys.push(keys[i].clone())
+                    new_vals.push(cid)
+                }
+            }
+            return dst.add(.Dict(own new_keys, own new_vals))
+    }
+}
+
+fn run(argv: []string) -> Result[int in 0..=255, PlistError] {
+    if argv.len < 2 {
+        return Err(perr("usage: plutil [-lint | -p | -convert xml1|binary1|json | -extract keypath fmt | -replace keypath -type val] [-o path] [-s] file..."))
+    }
+    mut mode := ""
+    mut silent := false
+    mut convert_fmt := ""
+    mut extract_kp := ""
+    mut extract_fmt := ""
+    mut replace_kp := ""
+    mut replace_typ := ""
+    mut replace_val := ""
+    mut out_path := ""
+    mut files := list()
+
+    mut i := 1
+    for _ in 0..argv.len {
+        if i < 0 || i >= argv.len {
+            break
+        }
+        tok := argv[i]
+        if tok == "-lint" {
+            mode = "lint"
+            i = math.sat_add(i, 1)
+        } else if tok == "-p" {
+            mode = "p"
+            i = math.sat_add(i, 1)
+        } else if tok == "-s" {
+            silent = true
+            i = math.sat_add(i, 1)
+        } else if tok == "-convert" {
+            mode = "convert"
+            j := math.sat_add(i, 1)
+            if j < 0 || j >= argv.len {
+                return Err(perr("missing format after -convert"))
+            }
+            convert_fmt = argv[j].clone()
+            i = math.sat_add(i, 2)
+        } else if tok == "-extract" {
+            mode = "extract"
+            j1 := math.sat_add(i, 1)
+            j2 := math.sat_add(i, 2)
+            if j1 < 0 || j1 >= argv.len || j2 < 0 || j2 >= argv.len {
+                return Err(perr("missing keypath or format after -extract"))
+            }
+            extract_kp = argv[j1].clone()
+            extract_fmt = argv[j2].clone()
+            i = math.sat_add(i, 3)
+        } else if tok == "-replace" {
+            mode = "replace"
+            j1 := math.sat_add(i, 1)
+            j2 := math.sat_add(i, 2)
+            j3 := math.sat_add(i, 3)
+            if j1 < 0 || j1 >= argv.len || j2 < 0 || j2 >= argv.len || j3 < 0 || j3 >= argv.len {
+                return Err(perr("missing arguments after -replace"))
+            }
+            replace_kp = argv[j1].clone()
+            replace_typ = argv[j2].clone()
+            replace_val = argv[j3].clone()
+            i = math.sat_add(i, 4)
+        } else if tok == "-o" {
+            j := math.sat_add(i, 1)
+            if j < 0 || j >= argv.len {
+                return Err(perr("missing path after -o"))
+            }
+            out_path = argv[j].clone()
+            i = math.sat_add(i, 2)
+        } else if tok == "--" {
+            i = math.sat_add(i, 1)
+            for _ in 0..argv.len {
+                if i < 0 || i >= argv.len {
+                    break
+                }
+                files.push(argv[i].clone())
+                i = math.sat_add(i, 1)
+            }
+        } else {
+            files.push(tok.clone())
+            i = math.sat_add(i, 1)
+        }
+    }
+
+    if files.len == 0 {
+        return Err(perr("No files specified."))
+    }
+
+    if mode == "lint" {
+        mut had_err := false
+        for fi in 0..files.len {
+            fpath := files[fi]
+            switch load_plist(fpath) {
+                case Ok(_):
+                    if !silent {
+                        print("{fpath}: OK")
+                    }
+                case Err(.Msg(text)):
+                    eprint("{fpath}: {text}")
+                    had_err = true
+            }
+        }
+        return if had_err then 1 else 0
+    }
+    if mode == "p" {
+        for fi in 0..files.len {
+            loaded := load_plist(files[fi])?
+            print(format_pretty(loaded.doc))
+        }
+        return 0
+    }
+    if mode == "convert" {
+        dst_fmt := parse_fmt_arg(convert_fmt)?
+        for fi in 0..files.len {
+            fpath := files[fi]
+            loaded := load_plist(fpath)?
+            bytes := encode_doc(loaded.doc, dst_fmt)?
+            dst := if out_path.is_empty() then fpath else out_path
+            write_output(dst, bytes)?
+        }
+        return 0
+    }
+    if mode == "extract" {
+        loaded := load_plist(files[0])?
+        target_id := lookup_keypath(loaded.doc, extract_kp)?
+        if extract_fmt == "raw" {
+            raw_s := format_raw(loaded.doc, target_id)?
+            if out_path.is_empty() || out_path == "-" {
+                print(raw_s)
+            } else {
+                s_nl := "{raw_s}\n"
+                write_output(out_path, []u8(s_nl))?
+            }
+            return 0
+        }
+        dst_fmt := parse_fmt_arg(extract_fmt)?
+        mut sub := loaded.doc.clone()
+        sub.root = target_id
+        bytes := encode_doc(sub, dst_fmt)?
+        dst := if out_path.is_empty() then "-" else out_path
+        write_output(dst, bytes)?
+        return 0
+    }
+    if mode == "replace" {
+        fpath := files[0]
+        loaded := load_plist(fpath)?
+        mut doc := loaded.doc.clone()
+        new_id := build_replace_node(mut doc, replace_typ, replace_val)?
+        replace_keypath(mut doc, replace_kp, new_id)?
+        bytes := encode_doc(doc, loaded.fmt)?
+        dst := if out_path.is_empty() then fpath else out_path
+        write_output(dst, bytes)?
+        return 0
+    }
+    return Err(perr("No command specified"))
+}
+
+fn main() {
+    argv := os.args()
+    switch run(argv) {
+        case Ok(code):
+            os.exit(code)
+        case Err(.Msg(text)):
+            eprint("{text}")
+            os.exit(1)
+    }
+}

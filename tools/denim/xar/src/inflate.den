@@ -1,0 +1,438 @@
+// SPDX-License-Identifier: MPL-2.0
+// Pure-Denim RFC 1951 DEFLATE, RFC 1950 zlib, and RFC 1952 gzip decompressor.
+use std.math
+
+pub enum InflateError {
+    Msg(text: string)
+}
+
+fn ierr(s: string) -> InflateError {
+    return .Msg(s.clone())
+}
+
+fn byte_at(b: []u8, idx: int) -> u8 {
+    if idx < 0 || idx >= b.len {
+        return 0
+    }
+    return b[idx]
+}
+
+struct BitReader {
+    data: [..]u8
+    pos: int
+    bit_buf: u32
+    bit_cnt: int
+}
+
+impl BitReader {
+    fn new(src: []u8, start: int) -> BitReader {
+        mut copy := list()
+        copy.reserve(src.len)
+        for i in 0..src.len {
+            copy.push(src[i])
+        }
+        return BitReader{data: own copy, pos: start, bit_buf: 0, bit_cnt: 0}
+    }
+
+    fn ensure(mut self, n: int) -> Result[void, InflateError] {
+        for _ in 0..8 {
+            if self.bit_cnt >= n {
+                return
+            }
+            if self.pos < 0 || self.pos >= self.data.len {
+                return Err(ierr("unexpected end of deflate stream"))
+            }
+            b := u32(self.data[self.pos])
+            self.pos = math.sat_add(self.pos, 1)
+            sh := u32(self.bit_cnt & 31)
+            self.bit_buf = u32(w32(self.bit_buf) | (w32(b) << sh))
+            self.bit_cnt = math.sat_add(self.bit_cnt, 8)
+        }
+        if self.bit_cnt < n {
+            return Err(ierr("bit reader underflow"))
+        }
+        return
+    }
+
+    fn read_bits(mut self, n: int) -> Result[u32, InflateError] {
+        if n <= 0 {
+            return 0
+        }
+        if n > 24 {
+            return Err(ierr("read_bits width too large"))
+        }
+        self.ensure(n)?
+        mask := u32((w32(1) << u32(n)) - w32(1))
+        val := self.bit_buf & mask
+        self.bit_buf = u32(w32(self.bit_buf) >> u32(n))
+        self.bit_cnt = math.sat_sub(self.bit_cnt, n)
+        return val
+    }
+
+    fn align_byte(mut self) {
+        rem := self.bit_cnt & 7
+        if rem > 0 {
+            self.bit_buf = u32(w32(self.bit_buf) >> u32(rem))
+            self.bit_cnt = math.sat_sub(self.bit_cnt, rem)
+        }
+    }
+
+    fn read_aligned_u16(mut self) -> Result[u16, InflateError] {
+        lo := self.read_bits(8)?
+        hi := self.read_bits(8)?
+        return u16((lo | (hi << 8)) & u32(0xFFFF))
+    }
+}
+
+// Canonical Huffman table (max 15 bits)
+struct HuffTable {
+    counts: [16]int
+    symbols: [..]int
+}
+
+fn build_huff(lengths: []int) -> Result[HuffTable, InflateError] {
+    mut counts := [16]int{}
+    for i in 0..lengths.len {
+        l := lengths[i]
+        if l < 0 || l > 15 {
+            return Err(ierr("invalid huffman code length"))
+        }
+        counts[l] = math.sat_add(counts[l], 1)
+    }
+    mut offs := [16]int{}
+    mut total := 0
+    for bits in 1..16 {
+        offs[bits] = total
+        total = math.sat_add(total, counts[bits])
+    }
+    mut syms := list()
+    syms.reserve(total)
+    for _ in 0..total {
+        syms.push(0)
+    }
+    for sym in 0..lengths.len {
+        l := lengths[sym]
+        if l > 0 && l <= 15 {
+            idx := offs[l]
+            if idx >= 0 && idx < syms.len {
+                syms[idx] = sym
+            }
+            offs[l] = math.sat_add(idx, 1)
+        }
+    }
+    return HuffTable{counts: counts, symbols: own syms}
+}
+
+fn decode_huff(mut br: BitReader, tbl: HuffTable) -> Result[int, InflateError] {
+    mut code := 0
+    mut first := 0
+    mut index := 0
+    for bits in 1..16 {
+        b := int(br.read_bits(1)? & u32(1))
+        code = math.sat_add(math.sat_mul(code, 2), b)
+        cnt := tbl.counts[bits]
+        diff := math.sat_sub(code, first)
+        if diff >= 0 && diff < cnt {
+            si := math.sat_add(index, diff)
+            if si >= 0 && si < tbl.symbols.len {
+                return tbl.symbols[si]
+            }
+            return Err(ierr("huffman symbol index out of range"))
+        }
+        index = math.sat_add(index, cnt)
+        first = math.sat_mul(math.sat_add(first, cnt), 2)
+    }
+    return Err(ierr("invalid huffman code"))
+}
+
+fn build_fixed_lit() -> Result[HuffTable, InflateError] {
+    mut lens := list()
+    lens.reserve(288)
+    for i in 0..288 {
+        if i <= 143 {
+            lens.push(8)
+        } else if i <= 255 {
+            lens.push(9)
+        } else if i <= 279 {
+            lens.push(7)
+        } else {
+            lens.push(8)
+        }
+    }
+    return build_huff(lens)
+}
+
+fn build_fixed_dist() -> Result[HuffTable, InflateError] {
+    mut lens := list()
+    lens.reserve(32)
+    for _ in 0..32 {
+        lens.push(5)
+    }
+    return build_huff(lens)
+}
+
+const LEN_BASE: [29]int = [
+    3, 4, 5, 6, 7, 8, 9, 10,
+    11, 13, 15, 17, 19, 23, 27, 31,
+    35, 43, 51, 59, 67, 83, 99, 115,
+    131, 163, 195, 227, 258,
+]
+
+const LEN_EXTRA: [29]int = [
+    0, 0, 0, 0, 0, 0, 0, 0,
+    1, 1, 1, 1, 2, 2, 2, 2,
+    3, 3, 3, 3, 4, 4, 4, 4,
+    5, 5, 5, 5, 0,
+]
+
+const DIST_BASE: [30]int = [
+    1, 2, 3, 4, 5, 7, 9, 13,
+    17, 25, 33, 49, 65, 97, 129, 193,
+    257, 385, 513, 769, 1025, 1537, 2049, 3073,
+    4097, 6145, 8193, 12289, 16385, 24577,
+]
+
+const DIST_EXTRA: [30]int = [
+    0, 0, 0, 0, 1, 1, 2, 2,
+    3, 3, 4, 4, 5, 5, 6, 6,
+    7, 7, 8, 8, 9, 9, 10, 10,
+    11, 11, 12, 12, 13, 13,
+]
+
+const CL_ORDER: [19]int = [
+    16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+]
+
+fn decode_huff_block(mut br: BitReader, lit_tbl: HuffTable, dist_tbl: HuffTable, mut out: [..]u8) -> Result[void, InflateError] {
+    for _ in 0..100000000 {
+        sym := decode_huff(mut br, lit_tbl)?
+        if sym < 256 {
+            if sym >= 0 {
+                out.push(u8(sym & 255))
+            }
+        } else if sym == 256 {
+            return
+        } else {
+            lidx := math.sat_sub(sym, 257)
+            if lidx < 0 || lidx >= 29 {
+                return Err(ierr("invalid length symbol"))
+            }
+            lextra := LEN_EXTRA[lidx]
+            ladd := int(br.read_bits(lextra)? & u32(0xFFFF))
+            length := math.sat_add(LEN_BASE[lidx], ladd)
+
+            dsym := decode_huff(mut br, dist_tbl)?
+            if dsym < 0 || dsym >= 30 {
+                return Err(ierr("invalid distance symbol"))
+            }
+            dextra := DIST_EXTRA[dsym]
+            dadd := int(br.read_bits(dextra)? & u32(0xFFFF))
+            dist := math.sat_add(DIST_BASE[dsym], dadd)
+            if dist <= 0 || dist > out.len {
+                return Err(ierr("invalid back-reference distance"))
+            }
+            for _ in 0..length {
+                src_idx := math.sat_sub(out.len, dist)
+                if src_idx < 0 || src_idx >= out.len {
+                    return Err(ierr("LZ77 copy out of bounds"))
+                }
+                out.push(out[src_idx])
+            }
+        }
+    }
+    return Err(ierr("deflate block exceeded iteration limit"))
+}
+
+struct DynTables {
+    lit: HuffTable
+    dist: HuffTable
+}
+
+fn push_repeated(mut dst: [..]int, val: int, count: int, limit: int) {
+    for i in 0..count {
+        if i >= count || dst.len >= limit {
+            break
+        }
+        dst.push(val)
+    }
+}
+
+fn read_dynamic_lengths(mut br: BitReader, cl_tbl: HuffTable, total: int) -> Result[[..]int, InflateError] {
+    mut all_lens := list()
+    all_lens.reserve(total)
+    for _ in 0..total {
+        if all_lens.len >= total {
+            break
+        }
+        sym := decode_huff(mut br, cl_tbl)?
+        if sym < 16 {
+            all_lens.push(sym)
+        } else if sym == 16 {
+            if all_lens.len == 0 {
+                return Err(ierr("repeat code with no previous length"))
+            }
+            prev_i := math.sat_sub(all_lens.len, 1)
+            prev := if prev_i >= 0 && prev_i < all_lens.len then all_lens[prev_i] else 0
+            rep := math.sat_add(int(br.read_bits(2)? & u32(3)), 3)
+            push_repeated(mut all_lens, prev, rep, total)
+        } else if sym == 17 {
+            rep := math.sat_add(int(br.read_bits(3)? & u32(7)), 3)
+            push_repeated(mut all_lens, 0, rep, total)
+        } else if sym == 18 {
+            rep := math.sat_add(int(br.read_bits(7)? & u32(127)), 11)
+            push_repeated(mut all_lens, 0, rep, total)
+        } else {
+            return Err(ierr("invalid code length symbol"))
+        }
+    }
+    return all_lens
+}
+
+fn read_dynamic_tables(mut br: BitReader) -> Result[DynTables, InflateError] {
+    hlit := math.sat_add(int(br.read_bits(5)? & u32(31)), 257)
+    hdist := math.sat_add(int(br.read_bits(5)? & u32(31)), 1)
+    hclen := math.sat_add(int(br.read_bits(4)? & u32(15)), 4)
+
+    mut cl_lens := list()
+    for _ in 0..19 {
+        cl_lens.push(0)
+    }
+    for i in 0..hclen {
+        if i < 19 {
+            v := int(br.read_bits(3)? & u32(7))
+            slot := CL_ORDER[i]
+            if slot >= 0 && slot < cl_lens.len {
+                cl_lens[slot] = v
+            }
+        }
+    }
+    cl_tbl := build_huff(cl_lens)?
+
+    total := math.sat_add(hlit, hdist)
+    if total <= 0 || total > 350 {
+        return Err(ierr("invalid dynamic huffman total"))
+    }
+    all_lens := read_dynamic_lengths(mut br, cl_tbl, total)?
+    if all_lens.len < total {
+        return Err(ierr("incomplete dynamic huffman lengths"))
+    }
+    mut lit_lens := list()
+    lit_lens.reserve(hlit)
+    for i in 0..hlit {
+        if i < all_lens.len {
+            lit_lens.push(all_lens[i])
+        }
+    }
+    mut dist_lens := list()
+    dist_lens.reserve(hdist)
+    for i in 0..hdist {
+        idx := math.sat_add(hlit, i)
+        if idx >= 0 && idx < all_lens.len {
+            dist_lens.push(all_lens[idx])
+        }
+    }
+    lit_tbl := build_huff(lit_lens)?
+    dist_tbl := build_huff(dist_lens)?
+    return DynTables{lit: own lit_tbl, dist: own dist_tbl}
+}
+
+pub fn inflate_raw(data: []u8, start: int) -> Result[[..]u8, InflateError] {
+    mut br := BitReader.new(data, start)
+    mut out := list()
+    out.reserve(math.sat_mul(data.len, 2))
+    for _ in 0..1000000 {
+        bfinal := br.read_bits(1)?
+        btype := br.read_bits(2)?
+        if btype == 0 {
+            br.align_byte()
+            ln := br.read_aligned_u16()?
+            nln := br.read_aligned_u16()?
+            if (u32(ln) ^ u32(nln)) != u32(0xFFFF) {
+                return Err(ierr("stored block length mismatch"))
+            }
+            for _ in 0..int(ln) {
+                b := br.read_bits(8)?
+                out.push(u8(b & u32(0xFF)))
+            }
+        } else if btype == 1 {
+            lit_tbl := build_fixed_lit()?
+            dist_tbl := build_fixed_dist()?
+            decode_huff_block(mut br, lit_tbl, dist_tbl, mut out)?
+        } else if btype == 2 {
+            dyn := read_dynamic_tables(mut br)?
+            decode_huff_block(mut br, dyn.lit, dyn.dist, mut out)?
+        } else {
+            return Err(ierr("invalid deflate block type 3"))
+        }
+        if bfinal != 0 {
+            return out
+        }
+    }
+    return Err(ierr("too many deflate blocks"))
+}
+
+pub fn inflate_zlib(data: []u8) -> Result[[..]u8, InflateError] {
+    if data.len < 6 {
+        return Err(ierr("zlib stream too short"))
+    }
+    cmf := u32(data[0])
+    flg := u32(data[1])
+    if (cmf & u32(0x0F)) != u32(8) {
+        return Err(ierr("unsupported zlib compression method"))
+    }
+    if ((cmf * u32(256)) + flg) % u32(31) != 0 {
+        return Err(ierr("invalid zlib header checksum"))
+    }
+    mut start := 2
+    if (flg & u32(0x20)) != 0 {
+        start = 6
+    }
+    return inflate_raw(data, start)
+}
+
+pub fn inflate_gzip(data: []u8) -> Result[[..]u8, InflateError] {
+    if data.len < 18 || data[0] != 0x1F || data[1] != 0x8B || data[2] != 8 {
+        return Err(ierr("invalid gzip header"))
+    }
+    flg := data[3]
+    mut pos := 10
+    if (flg & u8(0x04)) != 0 {
+        xlen := int(u32(byte_at(data, pos)) | (u32(byte_at(data, math.sat_add(pos, 1))) << 8))
+        pos = math.sat_add(math.sat_add(pos, 2), xlen)
+    }
+    if (flg & u8(0x08)) != 0 {
+        for _ in 0..data.len {
+            if pos < 0 || pos >= data.len {
+                break
+            }
+            c := data[pos]
+            pos = math.sat_add(pos, 1)
+            if c == 0 {
+                break
+            }
+        }
+    }
+    if (flg & u8(0x10)) != 0 {
+        for _ in 0..data.len {
+            if pos < 0 || pos >= data.len {
+                break
+            }
+            c := data[pos]
+            pos = math.sat_add(pos, 1)
+            if c == 0 {
+                break
+            }
+        }
+    }
+    if (flg & u8(0x02)) != 0 {
+        pos = math.sat_add(pos, 2)
+    }
+    return inflate_raw(data, pos)
+}
+
+pub fn inflate_auto(data: []u8) -> Result[[..]u8, InflateError] {
+    if data.len >= 2 && data[0] == 0x1F && data[1] == 0x8B {
+        return inflate_gzip(data)
+    }
+    return inflate_zlib(data)
+}

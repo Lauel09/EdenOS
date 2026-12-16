@@ -1,0 +1,448 @@
+// SPDX-License-Identifier: MPL-2.0
+// Pure-Denim Apple BOM (BOMStore) binary tree reader (lsbom).
+use std.fs
+use std.math
+use std.os
+use std.strings
+
+enum BomError {
+    Msg(text: string)
+}
+
+fn berr(s: string) -> BomError {
+    return .Msg(s.clone())
+}
+
+fn byte_at(b: []u8, idx: int) -> u8 {
+    if idx < 0 || idx >= b.len {
+        return 0
+    }
+    return b[idx]
+}
+
+fn read_be_u16(b: []u8, off: int) -> u16 {
+    b0 := w32(byte_at(b, off))
+    b1 := w32(byte_at(b, math.sat_add(off, 1)))
+    return u16(u32((b0 << 8) | b1) & u32(0xFFFF))
+}
+
+fn read_be_u32(b: []u8, off: int) -> u32 {
+    b0 := w32(byte_at(b, off))
+    b1 := w32(byte_at(b, math.sat_add(off, 1)))
+    b2 := w32(byte_at(b, math.sat_add(off, 2)))
+    b3 := w32(byte_at(b, math.sat_add(off, 3)))
+    return u32((b0 << 24) | (b1 << 16) | (b2 << 8) | b3)
+}
+
+struct BlockSpan {
+    addr: int
+    len: int
+}
+
+struct BomEntry {
+    id: u32
+    parent: u32
+    name: string
+    path: string
+    kind: u8
+    mode: u16
+    uid: u32
+    gid: u32
+    mtime: u32
+    size: u32
+    checksum: u32
+    link_target: string
+}
+
+fn read_cstr(data: []u8, start: int, max_len: int) -> string {
+    if start < 0 || start >= data.len || max_len <= 0 {
+        return ""
+    }
+    mut end := math.sat_add(start, max_len)
+    if end > data.len {
+        end = data.len
+    }
+    mut actual := start
+    for i in start..end {
+        if data[i] == 0 {
+            break
+        }
+        actual = math.sat_add(i, 1)
+    }
+    if actual <= start || actual > data.len {
+        return ""
+    }
+    return data[start..actual].raw_str().clone()
+}
+
+fn get_block(blocks: []BlockSpan, idx: int) -> Result[BlockSpan, BomError] {
+    if idx < 0 || idx >= blocks.len {
+        return Err(berr("BOM block index out of range: {idx}"))
+    }
+    return blocks[idx]
+}
+
+fn parse_bom(data: []u8) -> Result[[..]BomEntry, BomError] {
+    if data.len < 512 {
+        return Err(berr("BOM file too short"))
+    }
+    if data[0] != 'B' || data[1] != 'O' || data[2] != 'M' || data[3] != 'S' ||
+    data[4] != 't' || data[5] != 'o' || data[6] != 'r' || data[7] != 'e' {
+        return Err(berr("not a BOMStore file"))
+    }
+    idx_off := int(read_be_u32(data, 16) & u32(0x7FFFFFFF))
+    vars_off := int(read_be_u32(data, 24) & u32(0x7FFFFFFF))
+    if idx_off < 0 || math.sat_add(idx_off, 4) > data.len {
+        return Err(berr("BOM block table offset out of bounds"))
+    }
+    block_cnt := int(read_be_u32(data, idx_off) & u32(0x3FFFFFFF))
+    if block_cnt <= 0 || block_cnt > 2000000 {
+        return Err(berr("BOM invalid block count"))
+    }
+    mut blocks := list()
+    blocks.reserve(block_cnt)
+    table_start := math.sat_add(idx_off, 4)
+    for i in 0..block_cnt {
+        pos := math.sat_add(table_start, math.sat_mul(i, 8))
+        if math.sat_add(pos, 8) > data.len {
+            break
+        }
+        a := int(read_be_u32(data, pos) & u32(0x7FFFFFFF))
+        l := int(read_be_u32(data, math.sat_add(pos, 4)) & u32(0x7FFFFFFF))
+        blocks.push(BlockSpan{addr: a, len: l})
+    }
+
+    // Parse BOMVars to find "Paths"
+    if vars_off < 0 || math.sat_add(vars_off, 4) > data.len {
+        return Err(berr("BOM vars table out of bounds"))
+    }
+    vcnt := int(read_be_u32(data, vars_off) & u32(0xFFFF))
+    mut vpos := math.sat_add(vars_off, 4)
+    mut paths_idx := -1
+    for _ in 0..vcnt {
+        if math.sat_add(vpos, 5) > data.len {
+            break
+        }
+        bidx := int(read_be_u32(data, vpos) & u32(0x7FFFFFFF))
+        nlen := int(byte_at(data, math.sat_add(vpos, 4)))
+        name_start := math.sat_add(vpos, 5)
+        name_end := math.sat_add(name_start, nlen)
+        if name_start < 0 || name_end < name_start || name_end > data.len {
+            break
+        }
+        vname := data[name_start..name_end].raw_str()
+        if vname == "Paths" {
+            paths_idx = bidx
+            break
+        }
+        vpos = name_end
+    }
+    if paths_idx < 0 {
+        return Err(berr("BOM missing Paths variable"))
+    }
+
+    pblk := get_block(blocks, paths_idx)?
+    if pblk.addr < 0 || math.sat_add(pblk.addr, 20) > data.len {
+        return Err(berr("BOM Paths tree header out of bounds"))
+    }
+    if byte_at(data, pblk.addr) != 't' || byte_at(data, math.sat_add(pblk.addr, 1)) != 'r' ||
+    byte_at(data, math.sat_add(pblk.addr, 2)) != 'e' || byte_at(data, math.sat_add(pblk.addr, 3)) != 'e' {
+        return Err(berr("BOM Paths is not a tree"))
+    }
+    mut node_idx := int(read_be_u32(data, math.sat_add(pblk.addr, 8)) & u32(0x7FFFFFFF))
+
+    // Descend internal B-tree nodes to the leftmost leaf
+    for _ in 0..64 {
+        nblk := get_block(blocks, node_idx)?
+        if nblk.addr < 0 || math.sat_add(nblk.addr, 12) > data.len {
+            return Err(berr("BOM tree node out of bounds"))
+        }
+        is_leaf := read_be_u16(data, nblk.addr)
+        if is_leaf != 0 {
+            break
+        }
+        ncnt := int(read_be_u16(data, math.sat_add(nblk.addr, 2)))
+        if ncnt <= 0 {
+            return list()
+        }
+        node_idx = int(read_be_u32(data, math.sat_add(nblk.addr, 12)) & u32(0x7FFFFFFF))
+    }
+
+    // Walk leaf nodes via forward pointers
+    mut entries := list()
+    mut visited := 0
+    for _ in 0..1000000 {
+        if node_idx == 0 || visited > 1000000 {
+            break
+        }
+        visited = math.sat_add(visited, 1)
+        nblk := get_block(blocks, node_idx)?
+        if nblk.addr < 0 || math.sat_add(nblk.addr, 12) > data.len {
+            return Err(berr("BOM leaf node out of bounds"))
+        }
+        ncnt := int(read_be_u16(data, math.sat_add(nblk.addr, 2)))
+        fwd := int(read_be_u32(data, math.sat_add(nblk.addr, 4)) & u32(0x7FFFFFFF))
+        for i in 0..ncnt {
+            epos := math.sat_add(math.sat_add(nblk.addr, 12), math.sat_mul(i, 8))
+            if math.sat_add(epos, 8) > data.len {
+                break
+            }
+            vidx := int(read_be_u32(data, epos) & u32(0x7FFFFFFF))
+            kidx := int(read_be_u32(data, math.sat_add(epos, 4)) & u32(0x7FFFFFFF))
+            kblk := get_block(blocks, kidx)?
+            vblk := get_block(blocks, vidx)?
+            if kblk.addr < 0 || kblk.len < 4 || math.sat_add(kblk.addr, kblk.len) > data.len {
+                continue
+            }
+            if vblk.addr < 0 || vblk.len < 8 || math.sat_add(vblk.addr, vblk.len) > data.len {
+                continue
+            }
+            parent_id := read_be_u32(data, kblk.addr)
+            name := read_cstr(data, math.sat_add(kblk.addr, 4), math.sat_sub(kblk.len, 4))
+            p1_id := read_be_u32(data, vblk.addr)
+            p2_idx := int(read_be_u32(data, math.sat_add(vblk.addr, 4)) & u32(0x7FFFFFFF))
+            p2blk := get_block(blocks, p2_idx)?
+            if p2blk.addr < 0 || p2blk.len < 23 || math.sat_add(p2blk.addr, p2blk.len) > data.len {
+                continue
+            }
+            kind := byte_at(data, p2blk.addr)
+            mode := read_be_u16(data, math.sat_add(p2blk.addr, 4))
+            uid := read_be_u32(data, math.sat_add(p2blk.addr, 6))
+            gid := read_be_u32(data, math.sat_add(p2blk.addr, 10))
+            mtime := read_be_u32(data, math.sat_add(p2blk.addr, 14))
+            size := read_be_u32(data, math.sat_add(p2blk.addr, 18))
+            mut checksum := 0
+            if p2blk.len >= 27 {
+                checksum = read_be_u32(data, math.sat_add(p2blk.addr, 23))
+            }
+            mut link_target := ""
+            if kind == 3 && p2blk.len >= 31 {
+                llen := int(read_be_u32(data, math.sat_add(p2blk.addr, 27)) & u32(0xFFFF))
+                if llen > 0 && math.sat_add(31, llen) <= p2blk.len {
+                    link_target = read_cstr(data, math.sat_add(p2blk.addr, 31), llen)
+                }
+            }
+            entries.push(BomEntry{
+                id: p1_id,
+                parent: parent_id,
+                name: own name,
+                path: "",
+                kind: kind,
+                mode: mode,
+                uid: uid,
+                gid: gid,
+                mtime: mtime,
+                size: size,
+                checksum: checksum,
+                link_target: own link_target,
+            })
+        }
+        node_idx = fwd
+    }
+
+    // Reconstruct full paths from parent IDs
+    for i in 0..entries.len {
+        mut segs := list()
+        mut cur_name := entries[i].name.clone()
+        mut cur_parent := entries[i].parent
+        segs.push(own cur_name)
+        for _ in 0..64 {
+            if cur_parent == 0 {
+                break
+            }
+            mut found := -1
+            for j in 0..entries.len {
+                if entries[j].id == cur_parent {
+                    found = j
+                    break
+                }
+            }
+            if found < 0 || found >= entries.len {
+                break
+            }
+            segs.push(entries[found].name.clone())
+            cur_parent = entries[found].parent
+        }
+        mut sb := strings.Builder.with_cap(64)
+        mut k := math.sat_sub(segs.len, 1)
+        for _ in 0..segs.len {
+            if k < 0 || k >= segs.len {
+                break
+            }
+            if sb.buf.len > 0 {
+                sb.buf.push('/')
+            }
+            sb.write(segs[k])
+            if k == 0 {
+                break
+            }
+            k = math.sat_sub(k, 1)
+        }
+        entries[i].path = sb.finish()
+    }
+
+    return entries
+}
+
+fn sorted_entry_indices(entries: []BomEntry) -> [..]int {
+    mut idxs := list()
+    idxs.reserve(entries.len)
+    for i in 0..entries.len {
+        idxs.push(i)
+    }
+    for i in 1..idxs.len {
+        mut j := i
+        for _ in 0..idxs.len {
+            if j <= 0 || j >= idxs.len {
+                break
+            }
+            prev := math.sat_sub(j, 1)
+            if prev < 0 || prev >= idxs.len {
+                break
+            }
+            ia := idxs[prev]
+            ib := idxs[j]
+            if ia >= 0 && ia < entries.len && ib >= 0 && ib < entries.len {
+                if entries[ia].path > entries[ib].path {
+                    idxs.swap(prev, j)
+                    j = prev
+                } else {
+                    break
+                }
+            } else {
+                break
+            }
+        }
+    }
+    return idxs
+}
+
+fn format_octal_u16(v: u16) -> string {
+    if v == 0 {
+        return "0"
+    }
+    mut digits := list()
+    mut x := u32(v)
+    for _ in 0..8 {
+        if x == 0 {
+            break
+        }
+        d := u8((x & u32(7)) + u32('0'))
+        digits.push(d)
+        x = x >> 3
+    }
+    mut out := list()
+    mut i := math.sat_sub(digits.len, 1)
+    for _ in 0..digits.len {
+        if i < 0 || i >= digits.len {
+            break
+        }
+        out.push(digits[i])
+        if i == 0 {
+            break
+        }
+        i = math.sat_sub(i, 1)
+    }
+    return out.raw_str().clone()
+}
+
+fn main() {
+    args := os.args()
+    mut paths_only := false
+    mut only_files := false
+    mut only_dirs := false
+    mut only_links := false
+    mut files := list()
+
+    for i in 1..args.len {
+        a := args[i]
+        if a == "-s" {
+            paths_only = true
+        } else if a == "-f" {
+            only_files = true
+        } else if a == "-d" {
+            only_dirs = true
+        } else if a == "-l" {
+            only_links = true
+        } else if a == "-h" || a == "--help" {
+            print("usage: lsbom [-s] [-f] [-d] [-l] bomfile ...")
+            os.exit(0)
+        } else if a.starts_with("-") {
+            // Accept common single-letter bundled flags like -sf
+            ab := []u8(a)
+            for k in 1..ab.len {
+                c := ab[k]
+                if c == 's' {
+                    paths_only = true
+                } else if c == 'f' {
+                    only_files = true
+                } else if c == 'd' {
+                    only_dirs = true
+                } else if c == 'l' {
+                    only_links = true
+                }
+            }
+        } else {
+            files.push(a.clone())
+        }
+    }
+
+    if files.len == 0 {
+        eprint("usage: lsbom [-s] [-f] [-d] [-l] bomfile ...")
+        os.exit(1)
+    }
+
+    filter_active := only_files || only_dirs || only_links
+
+    for fi in 0..files.len {
+        path := files[fi]
+        raw := fs.read(path) or _ {
+            eprint("lsbom: cannot open {path}")
+            os.exit(1)
+        }
+        entries := parse_bom([]u8(raw)) or e {
+            switch e {
+                case .Msg(m):
+                    eprint("lsbom: {path}: {m}")
+            }
+            os.exit(1)
+        }
+        order := sorted_entry_indices(entries)
+        for oi in 0..order.len {
+            idx := order[oi]
+            if idx < 0 || idx >= entries.len {
+                continue
+            }
+            ent := entries[idx]
+            if filter_active {
+                mut ok := false
+                if only_files && ent.kind == 1 {
+                    ok = true
+                }
+                if only_dirs && ent.kind == 2 {
+                    ok = true
+                }
+                if only_links && ent.kind == 3 {
+                    ok = true
+                }
+                if !ok {
+                    continue
+                }
+            }
+            if paths_only {
+                print(ent.path)
+                continue
+            }
+            mode_s := format_octal_u16(ent.mode)
+            if ent.kind == 2 {
+                print("{ent.path}\t{mode_s}\t{ent.uid}/{ent.gid}")
+            } else if ent.kind == 3 {
+                print("{ent.path}\t{mode_s}\t{ent.uid}/{ent.gid}\t{ent.size}\t{ent.checksum}\t{ent.link_target}")
+            } else if ent.kind == 1 {
+                print("{ent.path}\t{mode_s}\t{ent.uid}/{ent.gid}\t{ent.size}\t{ent.checksum}")
+            } else {
+                print("{ent.path}\t{mode_s}\t{ent.uid}/{ent.gid}\t{ent.checksum}")
+            }
+        }
+    }
+}

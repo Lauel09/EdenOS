@@ -1,0 +1,577 @@
+// SPDX-License-Identifier: MPL-2.0
+// Full bplist00 binary property list parser and serializer.
+use std.math
+
+fn u64_bits_to_i64(u: u64) -> i64 {
+    if u <= u64(9223372036854775807) {
+        return i64(u)
+    }
+    mag := u64(18446744073709551615) - u
+    if mag <= u64(9223372036854775807) {
+        return math.sat_sub(i64(0), math.sat_add(i64(mag), i64(1)))
+    }
+    return 0
+}
+
+fn read_be_u64(b: []u8, off: int, nbytes: int) -> u64 {
+    mut v := w64(0)
+    for i in 0..nbytes {
+        v = (v << 8) | w64(byte_at(b, math.sat_add(off, i)))
+    }
+    return u64(v)
+}
+
+fn push_be_u64(mut out: [..]u8, v: u64, nbytes: int) {
+    if nbytes == 1 {
+        out.push(u8(v & u64(0xFF)))
+    } else if nbytes == 2 {
+        out.push(u8((v >> 8) & u64(0xFF)))
+        out.push(u8(v & u64(0xFF)))
+    } else if nbytes == 4 {
+        out.push(u8((v >> 24) & u64(0xFF)))
+        out.push(u8((v >> 16) & u64(0xFF)))
+        out.push(u8((v >> 8) & u64(0xFF)))
+        out.push(u8(v & u64(0xFF)))
+    } else if nbytes == 8 {
+        out.push(u8((v >> 56) & u64(0xFF)))
+        out.push(u8((v >> 48) & u64(0xFF)))
+        out.push(u8((v >> 40) & u64(0xFF)))
+        out.push(u8((v >> 32) & u64(0xFF)))
+        out.push(u8((v >> 24) & u64(0xFF)))
+        out.push(u8((v >> 16) & u64(0xFF)))
+        out.push(u8((v >> 8) & u64(0xFF)))
+        out.push(u8(v & u64(0xFF)))
+    }
+}
+
+struct BplistCtx {
+    offset_size: int
+    ref_size: int
+    num_objects: int
+    offset_table_off: int
+}
+
+struct LenRes {
+    count: int
+    next_off: int
+}
+
+fn read_bplist_len(data: []u8, off: int, info: int) -> Result[LenRes, PlistError] {
+    if info < 15 {
+        return LenRes{count: info, next_off: math.sat_add(off, 1)}
+    }
+    tag_off := math.sat_add(off, 1)
+    if tag_off < 0 || tag_off >= data.len {
+        return Err(perr("bplist truncated length"))
+    }
+    tag := data[tag_off]
+    if (tag & u8(0xF0)) != u8(0x10) {
+        return Err(perr("bplist extended length must be int"))
+    }
+    pow := int(tag & u8(0x0F))
+    if pow > 3 {
+        return Err(perr("bplist extended length too wide"))
+    }
+    nbytes := int(u32(w32(1) << u32(pow)))
+    val_off := math.sat_add(tag_off, 1)
+    if math.sat_add(val_off, nbytes) > data.len {
+        return Err(perr("bplist truncated extended length"))
+    }
+    v := read_be_u64(data, val_off, nbytes)
+    if v > u64(0x3FFFFFFF) {
+        return Err(perr("bplist length overflow"))
+    }
+    return LenRes{count: int(v), next_off: math.sat_add(val_off, nbytes)}
+}
+
+fn push_utf8_cp(mut out: [..]u8, cp: u32) {
+    if cp < u32(0x80) {
+        out.push(u8(cp & u32(0xFF)))
+    } else if cp < u32(0x800) {
+        out.push(u8((u32(0xC0) | ((cp >> 6) & u32(0x1F))) & u32(0xFF)))
+        out.push(u8((u32(0x80) | (cp & u32(0x3F))) & u32(0xFF)))
+    } else if cp < u32(0x10000) {
+        out.push(u8((u32(0xE0) | ((cp >> 12) & u32(0x0F))) & u32(0xFF)))
+        out.push(u8((u32(0x80) | ((cp >> 6) & u32(0x3F))) & u32(0xFF)))
+        out.push(u8((u32(0x80) | (cp & u32(0x3F))) & u32(0xFF)))
+    } else {
+        out.push(u8((u32(0xF0) | ((cp >> 18) & u32(0x07))) & u32(0xFF)))
+        out.push(u8((u32(0x80) | ((cp >> 12) & u32(0x3F))) & u32(0xFF)))
+        out.push(u8((u32(0x80) | ((cp >> 6) & u32(0x3F))) & u32(0xFF)))
+        out.push(u8((u32(0x80) | (cp & u32(0x3F))) & u32(0xFF)))
+    }
+}
+
+fn decode_utf16be(data: []u8, start: int, units: int) -> string {
+    mut out := list()
+    mut i := 0
+    for _ in 0..units {
+        if i >= units {
+            break
+        }
+        off := math.sat_add(start, math.sat_mul(i, 2))
+        u1 := u32(read_be_u64(data, off, 2) & u64(0xFFFF))
+        if u1 >= u32(0xD800) && u1 <= u32(0xDBFF) && math.sat_add(i, 1) < units {
+            off2 := math.sat_add(start, math.sat_mul(math.sat_add(i, 1), 2))
+            u2 := u32(read_be_u64(data, off2, 2) & u64(0xFFFF))
+            if u2 >= u32(0xDC00) && u2 <= u32(0xDFFF) {
+                cp := math.sat_add(u32(0x10000), ((u1 - u32(0xD800)) << 10) | (u2 - u32(0xDC00)))
+                push_utf8_cp(mut out, cp)
+                i = math.sat_add(i, 2)
+                continue
+            }
+        }
+        push_utf8_cp(mut out, u1)
+        i = math.sat_add(i, 1)
+    }
+    return out.raw_str().clone()
+}
+
+fn bplist_obj_offset(data: []u8, ctx: BplistCtx, ref_id: int) -> Result[int, PlistError] {
+    if ref_id < 0 || ref_id >= ctx.num_objects {
+        return Err(perr("bplist object reference out of range"))
+    }
+    pos := math.sat_add(ctx.offset_table_off, math.sat_mul(ref_id, ctx.offset_size))
+    if pos < 0 || math.sat_add(pos, ctx.offset_size) > data.len {
+        return Err(perr("bplist offset table out of bounds"))
+    }
+    off_u := read_be_u64(data, pos, ctx.offset_size)
+    if off_u >= u64(data.len) {
+        return Err(perr("bplist object offset out of bounds"))
+    }
+    return int(off_u)
+}
+
+fn parse_bplist_obj(data: []u8, ctx: BplistCtx, ref_id: int, depth: int, mut doc: PlistDoc) -> Result[int, PlistError] {
+    if depth > 128 {
+        return Err(perr("bplist nesting too deep"))
+    }
+    off := bplist_obj_offset(data, ctx, ref_id)?
+    if off < 0 || off >= data.len {
+        return Err(perr("bplist offset out of bounds"))
+    }
+    marker := data[off]
+    hi := int((marker >> 4) & u8(0x0F))
+    lo := int(marker & u8(0x0F))
+
+    if hi == 0 {
+        if lo == 0 {
+            return doc.add(.Null)
+        }
+        if lo == 8 {
+            return doc.add(.Bool(false))
+        }
+        if lo == 9 {
+            return doc.add(.Bool(true))
+        }
+        return Err(perr("bplist unsupported primitive marker"))
+    }
+    if hi == 1 {
+        if lo > 4 {
+            return Err(perr("bplist unsupported int width"))
+        }
+        nbytes := int(u32(w32(1) << u32(lo)))
+        start := math.sat_add(off, 1)
+        if math.sat_add(start, nbytes) > data.len {
+            return Err(perr("bplist truncated int"))
+        }
+        if nbytes == 16 {
+            u := read_be_u64(data, math.sat_add(start, 8), 8)
+            return doc.add(.Int(u64_bits_to_i64(u)))
+        }
+        u := read_be_u64(data, start, nbytes)
+        return doc.add(.Int(u64_bits_to_i64(u)))
+    }
+    if hi == 2 {
+        start := math.sat_add(off, 1)
+        if lo == 2 {
+            if math.sat_add(start, 4) > data.len {
+                return Err(perr("bplist truncated f32"))
+            }
+            bits := u32(read_be_u64(data, start, 4) & u64(0xFFFFFFFF))
+            return doc.add(.Real(f64(f32.from_bits(bits))))
+        }
+        if lo == 3 {
+            if math.sat_add(start, 8) > data.len {
+                return Err(perr("bplist truncated f64"))
+            }
+            bits := read_be_u64(data, start, 8)
+            return doc.add(.Real(f64.from_bits(bits)))
+        }
+        return Err(perr("bplist unsupported real width"))
+    }
+    if hi == 3 {
+        start := math.sat_add(off, 1)
+        if lo != 3 || math.sat_add(start, 8) > data.len {
+            return Err(perr("bplist invalid date"))
+        }
+        bits := read_be_u64(data, start, 8)
+        return doc.add(.Date(f64.from_bits(bits)))
+    }
+    if hi == 4 {
+        lr := read_bplist_len(data, off, lo)?
+        end := math.sat_add(lr.next_off, lr.count)
+        if lr.next_off < 0 || end < lr.next_off || end > data.len {
+            return Err(perr("bplist truncated data"))
+        }
+        mut bytes := list()
+        bytes.reserve(lr.count)
+        for i in lr.next_off..end {
+            bytes.push(data[i])
+        }
+        return doc.add(.Data(own bytes))
+    }
+    if hi == 5 {
+        lr := read_bplist_len(data, off, lo)?
+        end := math.sat_add(lr.next_off, lr.count)
+        if lr.next_off < 0 || end < lr.next_off || end > data.len {
+            return Err(perr("bplist truncated ascii string"))
+        }
+        s := data[lr.next_off..end].raw_str().clone()
+        return doc.add(.Str(own s))
+    }
+    if hi == 6 {
+        lr := read_bplist_len(data, off, lo)?
+        byte_len := math.sat_mul(lr.count, 2)
+        end := math.sat_add(lr.next_off, byte_len)
+        if lr.next_off < 0 || end < lr.next_off || end > data.len {
+            return Err(perr("bplist truncated utf16 string"))
+        }
+        s := decode_utf16be(data, lr.next_off, lr.count)
+        return doc.add(.Str(own s))
+    }
+    if hi == 10 {
+        lr := read_bplist_len(data, off, lo)?
+        mut items := list()
+        items.reserve(lr.count)
+        next_d := math.sat_add(depth, 1)
+        for i in 0..lr.count {
+            rpos := math.sat_add(lr.next_off, math.sat_mul(i, ctx.ref_size))
+            if math.sat_add(rpos, ctx.ref_size) > data.len {
+                return Err(perr("bplist truncated array"))
+            }
+            rid := int(read_be_u64(data, rpos, ctx.ref_size) & u64(0x7FFFFFFF))
+            child := parse_bplist_obj(data, ctx, rid, next_d, mut doc)?
+            items.push(child)
+        }
+        return doc.add(.Array(own items))
+    }
+    if hi == 13 {
+        lr := read_bplist_len(data, off, lo)?
+        vals_base := math.sat_add(lr.next_off, math.sat_mul(lr.count, ctx.ref_size))
+        if math.sat_add(vals_base, math.sat_mul(lr.count, ctx.ref_size)) > data.len {
+            return Err(perr("bplist truncated dict"))
+        }
+        mut keys := list()
+        mut vals := list()
+        keys.reserve(lr.count)
+        vals.reserve(lr.count)
+        next_d := math.sat_add(depth, 1)
+        for i in 0..lr.count {
+            kpos := math.sat_add(lr.next_off, math.sat_mul(i, ctx.ref_size))
+            vpos := math.sat_add(vals_base, math.sat_mul(i, ctx.ref_size))
+            krid := int(read_be_u64(data, kpos, ctx.ref_size) & u64(0x7FFFFFFF))
+            vrid := int(read_be_u64(data, vpos, ctx.ref_size) & u64(0x7FFFFFFF))
+            kid := parse_bplist_obj(data, ctx, krid, next_d, mut doc)?
+            vid := parse_bplist_obj(data, ctx, vrid, next_d, mut doc)?
+            knode := node_at(doc, kid) or { return Err(perr("bplist missing dict key")) }
+            switch knode {
+                case .Str(ks):
+                    keys.push(ks.clone())
+                    vals.push(vid)
+                default:
+                    return Err(perr("bplist dictionary key is not a string"))
+            }
+        }
+        return doc.add(.Dict(own keys, own vals))
+    }
+    return Err(perr("bplist unsupported marker type {hi}"))
+}
+
+pub fn parse_bplist(data: []u8) -> Result[PlistDoc, PlistError] {
+    if data.len < 40 {
+        return Err(perr("bplist too short"))
+    }
+    if data[0] != 'b' || data[1] != 'p' || data[2] != 'l' || data[3] != 'i' ||
+    data[4] != 's' || data[5] != 't' || data[6] != '0' {
+        return Err(perr("invalid bplist header"))
+    }
+    tr := math.sat_sub(data.len, 32)
+    off_sz := int(byte_at(data, math.sat_add(tr, 6)))
+    ref_sz := int(byte_at(data, math.sat_add(tr, 7)))
+    if (off_sz != 1 && off_sz != 2 && off_sz != 4 && off_sz != 8) ||
+    (ref_sz != 1 && ref_sz != 2 && ref_sz != 4) {
+        return Err(perr("invalid bplist trailer sizes"))
+    }
+    num_u := read_be_u64(data, math.sat_add(tr, 8), 8)
+    top_u := read_be_u64(data, math.sat_add(tr, 16), 8)
+    ot_u := read_be_u64(data, math.sat_add(tr, 24), 8)
+    if tr < 0 || num_u == 0 || num_u > u64(10000000) || top_u >= num_u || ot_u >= u64(tr) || ot_u > u64(0x7FFFFFFF) {
+        return Err(perr("invalid bplist trailer counts"))
+    }
+    ctx := BplistCtx{
+        offset_size: off_sz,
+        ref_size: ref_sz,
+        num_objects: int(num_u),
+        offset_table_off: int(ot_u),
+    }
+    mut doc := PlistDoc.new()
+    root_id := parse_bplist_obj(data, ctx, int(top_u), 0, mut doc)?
+    doc.root = root_id
+    return doc
+}
+
+// bplist00 serializer
+struct FlatObj {
+    kind: int
+    // kind: 0=Null, 1=False, 2=True, 3=Int, 4=Real, 5=Date, 6=Data, 7=Str, 8=Array, 9=Dict
+    ival: i64
+    fval: f64
+    sval: string
+    dval: [..]u8
+    arr_refs: [..]int
+    key_refs: [..]int
+    val_refs: [..]int
+}
+
+fn flatten_node(doc: PlistDoc, id: int, depth: int, mut objs: [..]FlatObj) -> Result[int, PlistError] {
+    if depth > 128 {
+        return Err(perr("plist nesting too deep to serialize"))
+    }
+    n := node_at(doc, id) or { return Err(perr("missing node")) }
+    next_d := math.sat_add(depth, 1)
+    switch n {
+        case .Null:
+            idx := objs.len
+            objs.push(FlatObj{kind: 0, ival: 0, fval: 0.0, sval: "", dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            return idx
+        case .Bool(v):
+            idx := objs.len
+            objs.push(FlatObj{kind: if v then 2 else 1, ival: 0, fval: 0.0, sval: "", dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            return idx
+        case .Int(v):
+            idx := objs.len
+            objs.push(FlatObj{kind: 3, ival: v, fval: 0.0, sval: "", dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            return idx
+        case .Real(v):
+            idx := objs.len
+            objs.push(FlatObj{kind: 4, ival: 0, fval: v, sval: "", dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            return idx
+        case .Date(secs):
+            idx := objs.len
+            objs.push(FlatObj{kind: 5, ival: 0, fval: secs, sval: "", dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            return idx
+        case .Data(bytes):
+            idx := objs.len
+            objs.push(FlatObj{kind: 6, ival: 0, fval: 0.0, sval: "", dval: bytes.clone(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            return idx
+        case .Str(s):
+            idx := objs.len
+            objs.push(FlatObj{kind: 7, ival: 0, fval: 0.0, sval: s.clone(), dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            return idx
+        case .Array(items):
+            my_idx := objs.len
+            objs.push(FlatObj{kind: 8, ival: 0, fval: 0.0, sval: "", dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            mut refs := list()
+            refs.reserve(items.len)
+            for i in 0..items.len {
+                r := flatten_node(doc, items[i], next_d, mut objs)?
+                refs.push(r)
+            }
+            if my_idx >= 0 && my_idx < objs.len {
+                objs[my_idx].arr_refs = own refs
+            }
+            return my_idx
+        case .Dict(keys, vals):
+            my_idx := objs.len
+            objs.push(FlatObj{kind: 9, ival: 0, fval: 0.0, sval: "", dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            order := sorted_indices(keys)
+            mut krefs := list()
+            mut vrefs := list()
+            krefs.reserve(order.len)
+            vrefs.reserve(order.len)
+            for oi in 0..order.len {
+                idx := order[oi]
+                if idx >= 0 && idx < keys.len && idx < vals.len {
+                    kr := objs.len
+                    objs.push(FlatObj{kind: 7, ival: 0, fval: 0.0, sval: keys[idx].clone(), dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+                    vr := flatten_node(doc, vals[idx], next_d, mut objs)?
+                    krefs.push(kr)
+                    vrefs.push(vr)
+                }
+            }
+            if my_idx >= 0 && my_idx < objs.len {
+                objs[my_idx].key_refs = own krefs
+                objs[my_idx].val_refs = own vrefs
+            }
+            return my_idx
+    }
+}
+
+fn push_bplist_header(mut out: [..]u8, hi: u8, count: int) {
+    hi_sh := (hi & u8(0x0F)) << 4
+    if count < 15 {
+        out.push(hi_sh | u8(count & 15))
+        return
+    }
+    out.push(hi_sh | 0x0F)
+    if count <= 255 {
+        out.push(0x10)
+        out.push(u8(count & 255))
+    } else if count <= 65535 {
+        out.push(0x11)
+        push_be_u64(mut out, u64(count & 65535), 2)
+    } else {
+        out.push(0x12)
+        push_be_u64(mut out, u64(count & 0x7FFFFFFF), 4)
+    }
+}
+
+fn ref_byte_width(n: int) -> int {
+    if n <= 255 {
+        return 1
+    }
+    if n <= 65535 {
+        return 2
+    }
+    return 4
+}
+
+fn is_ascii_bytes(b: []u8) -> bool {
+    for i in 0..b.len {
+        if b[i] >= 0x80 {
+            return false
+        }
+    }
+    return true
+}
+
+pub fn serialize_bplist(doc: PlistDoc) -> Result[[..]u8, PlistError] {
+    mut objs := list()
+    _ := flatten_node(doc, doc.root, 0, mut objs)?
+    nobj := objs.len
+    if nobj <= 0 {
+        return Err(perr("empty plist"))
+    }
+    ref_sz := ref_byte_width(nobj)
+    mut out := list()
+    out.reserve(math.sat_add(64, math.sat_mul(nobj, 16)))
+    // Magic header "bplist00"
+    hdr := []u8("bplist00")
+    for i in 0..hdr.len {
+        out.push(hdr[i])
+    }
+    mut offsets := list()
+    offsets.reserve(nobj)
+    for i in 0..nobj {
+        offsets.push(out.len)
+        o := objs[i]
+        if o.kind == 0 {
+            out.push(0x00)
+        } else if o.kind == 1 {
+            out.push(0x08)
+        } else if o.kind == 2 {
+            out.push(0x09)
+        } else if o.kind == 3 {
+            if o.ival >= 0 && o.ival <= 255 {
+                out.push(0x10)
+                out.push(u8(o.ival))
+            } else if o.ival >= 0 && o.ival <= 65535 {
+                out.push(0x11)
+                push_be_u64(mut out, u64(o.ival), 2)
+            } else if o.ival >= 0 && o.ival <= 4294967295 {
+                out.push(0x12)
+                push_be_u64(mut out, u64(o.ival), 4)
+            } else {
+                out.push(0x13)
+                push_be_u64(mut out, u64(w64(o.ival)), 8)
+            }
+        } else if o.kind == 4 {
+            out.push(0x23)
+            push_be_u64(mut out, o.fval.to_bits(), 8)
+        } else if o.kind == 5 {
+            out.push(0x33)
+            push_be_u64(mut out, o.fval.to_bits(), 8)
+        } else if o.kind == 6 {
+            push_bplist_header(mut out, 4, o.dval.len)
+            for k in 0..o.dval.len {
+                out.push(o.dval[k])
+            }
+        } else if o.kind == 7 {
+            sb := []u8(o.sval)
+            if is_ascii_bytes(sb) {
+                push_bplist_header(mut out, 5, sb.len)
+                for k in 0..sb.len {
+                    out.push(sb[k])
+                }
+            } else {
+                // Encode UTF-8 string as UTF-16BE
+                mut units := list()
+                for c in o.sval.chars() {
+                    cb := []u8(c)
+                    mut cp := 0xFFFD
+                    if cb.len == 1 {
+                        cp = u32(cb[0])
+                    } else if cb.len == 2 {
+                        cp = ((u32(cb[0]) & 0x1F) << 6) | (u32(cb[1]) & 0x3F)
+                    } else if cb.len == 3 {
+                        cp = ((u32(cb[0]) & 0x0F) << 12) | ((u32(cb[1]) & 0x3F) << 6) | (u32(cb[2]) & 0x3F)
+                    } else if cb.len == 4 {
+                        cp = ((u32(cb[0]) & 0x07) << 18) | ((u32(cb[1]) & 0x3F) << 12) | ((u32(cb[2]) & 0x3F) << 6) | (u32(cb[3]) & 0x3F)
+                    }
+                    if cp < u32(0x10000) {
+                        units.push(u16(cp))
+                    } else {
+                        v := cp - u32(0x10000)
+                        units.push(u16(u32(0xD800) + ((v >> 10) & u32(0x3FF))))
+                        units.push(u16(u32(0xDC00) + (v & u32(0x3FF))))
+                    }
+                }
+                push_bplist_header(mut out, 6, units.len)
+                for k in 0..units.len {
+                    push_be_u64(mut out, u64(units[k]), 2)
+                }
+            }
+        } else if o.kind == 8 {
+            push_bplist_header(mut out, 10, o.arr_refs.len)
+            for k in 0..o.arr_refs.len {
+                r := o.arr_refs[k]
+                if r >= 0 {
+                    push_be_u64(mut out, u64(r), ref_sz)
+                }
+            }
+        } else if o.kind == 9 {
+            push_bplist_header(mut out, 13, o.key_refs.len)
+            for k in 0..o.key_refs.len {
+                r := o.key_refs[k]
+                if r >= 0 {
+                    push_be_u64(mut out, u64(r), ref_sz)
+                }
+            }
+            for k in 0..o.val_refs.len {
+                r := o.val_refs[k]
+                if r >= 0 {
+                    push_be_u64(mut out, u64(r), ref_sz)
+                }
+            }
+        }
+    }
+    offset_table_off := out.len
+    off_sz := ref_byte_width(offset_table_off)
+    for i in 0..offsets.len {
+        off_i := offsets[i]
+        if off_i >= 0 {
+            push_be_u64(mut out, u64(off_i), off_sz)
+        }
+    }
+    // 32-byte trailer: 6 unused bytes, offset_int_size, object_ref_size, num_objects, top_object, offset_table_offset
+    for _ in 0..6 {
+        out.push(0)
+    }
+    out.push(u8(off_sz & 255))
+    out.push(u8(ref_sz & 255))
+    push_be_u64(mut out, u64(nobj), 8)
+    push_be_u64(mut out, 0, 8)
+    push_be_u64(mut out, u64(offset_table_off), 8)
+    return out
+}

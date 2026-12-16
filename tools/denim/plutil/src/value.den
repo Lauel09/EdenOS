@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: MPL-2.0
+// Plist value arena, Base64, ISO-8601 date codec, keypath navigation, and -p pretty-printer.
+use std.math
+use std.strings
+
+pub enum PlistError {
+    Msg(text: string)
+}
+
+pub fn perr(s: string) -> PlistError {
+    return .Msg(s.clone())
+}
+
+pub enum NodeKind {
+    Null
+    Bool(v: bool)
+    Int(v: i64)
+    Real(v: f64)
+    Str(s: string)
+    Data(bytes: [..]u8)
+    Date(secs: f64)
+    Array(items: [..]int)
+    Dict(keys: [..]string, vals: [..]int)
+}
+
+pub struct PlistDoc {
+    pub nodes: [..]NodeKind
+    pub root: int
+}
+
+impl PlistDoc {
+    pub fn new() -> PlistDoc {
+        return PlistDoc{nodes: list(), root: -1}
+    }
+
+    pub fn add(mut self, own node: NodeKind) -> int {
+        id := self.nodes.len
+        self.nodes.push(own node)
+        return id
+    }
+}
+
+pub fn node_at(doc: PlistDoc, id: int) -> Option[NodeKind] {
+    if id < 0 || id >= doc.nodes.len {
+        return None
+    }
+    return doc.nodes[id].clone()
+}
+
+pub fn byte_at(b: []u8, idx: int) -> u8 {
+    if idx < 0 || idx >= b.len {
+        return 0
+    }
+    return b[idx]
+}
+
+// Base64 encoding and decoding for XML <data> elements.
+const B64_ALPHA: string = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+pub fn b64_encode(data: []u8) -> string {
+    alpha := []u8(B64_ALPHA)
+    mut out := strings.Builder.with_cap(math.sat_add(data.len, data.len / 2))
+    mut i := 0
+    for _ in 0..data.len {
+        if i < 0 || i >= data.len {
+            break
+        }
+        b0 := u32(byte_at(data, i))
+        has1 := math.sat_add(i, 1) < data.len
+        has2 := math.sat_add(i, 2) < data.len
+        b1 := if has1 then u32(byte_at(data, math.sat_add(i, 1))) else 0
+        b2 := if has2 then u32(byte_at(data, math.sat_add(i, 2))) else 0
+        triple := (b0 << 16) | (b1 << 8) | b2
+        c0 := int((triple >> 18) & u32(63))
+        c1 := int((triple >> 12) & u32(63))
+        c2 := int((triple >> 6) & u32(63))
+        c3 := int(triple & u32(63))
+        if c0 >= 0 && c0 < alpha.len {
+            out.buf.push(alpha[c0])
+        }
+        if c1 >= 0 && c1 < alpha.len {
+            out.buf.push(alpha[c1])
+        }
+        if has1 && c2 >= 0 && c2 < alpha.len {
+            out.buf.push(alpha[c2])
+        } else {
+            out.buf.push('=')
+        }
+        if has2 && c3 >= 0 && c3 < alpha.len {
+            out.buf.push(alpha[c3])
+        } else {
+            out.buf.push('=')
+        }
+        i = math.sat_add(i, 3)
+    }
+    return out.finish()
+}
+
+fn b64_val(c: u8) -> int {
+    if c >= 'A' && c <= 'Z' {
+        return int(c) - int(u8('A'))
+    }
+    if c >= 'a' && c <= 'z' {
+        return math.sat_add(int(c) - int(u8('a')), 26)
+    }
+    if c >= '0' && c <= '9' {
+        return math.sat_add(int(c) - int(u8('0')), 52)
+    }
+    if c == '+' {
+        return 62
+    }
+    if c == '/' {
+        return 63
+    }
+    return -1
+}
+
+pub fn b64_decode(s: string) -> Result[[..]u8, PlistError] {
+    raw := []u8(s)
+    mut clean := list()
+    for i in 0..raw.len {
+        c := raw[i]
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            continue
+        }
+        clean.push(c)
+    }
+    mut out := list()
+    mut i := 0
+    for _ in 0..clean.len {
+        if i < 0 || i >= clean.len {
+            break
+        }
+        c0 := byte_at(clean, i)
+        c1 := byte_at(clean, math.sat_add(i, 1))
+        c2 := byte_at(clean, math.sat_add(i, 2))
+        c3 := byte_at(clean, math.sat_add(i, 3))
+        v0 := b64_val(c0)
+        v1 := b64_val(c1)
+        if v0 < 0 || v0 > 63 || v1 < 0 || v1 > 63 {
+            return Err(perr("invalid base64 data"))
+        }
+        out.push(u8(((u32(v0) << 2) | (u32(v1) >> 4)) & u32(0xFF)))
+        if math.sat_add(i, 2) < clean.len && c2 != '=' {
+            v2 := b64_val(c2)
+            if v2 < 0 || v2 > 63 {
+                return Err(perr("invalid base64 data"))
+            }
+            out.push(u8((((u32(v1) & u32(15)) << 4) | (u32(v2) >> 2)) & u32(0xFF)))
+            if math.sat_add(i, 3) < clean.len && c3 != '=' {
+                v3 := b64_val(c3)
+                if v3 < 0 || v3 > 63 {
+                    return Err(perr("invalid base64 data"))
+                }
+                out.push(u8((((u32(v2) & u32(3)) << 6) | u32(v3)) & u32(0xFF)))
+            }
+        }
+        i = math.sat_add(i, 4)
+    }
+    return out
+}
+
+// Civil days conversion for Apple epoch (2001-01-01T00:00:00Z = Unix 978307200).
+const APPLE_EPOCH_UNIX: int = 978307200
+
+fn days_from_civil(y0: int, m0: int, d: int) -> int {
+    y := if m0 <= 2 then math.sat_sub(y0, 1) else y0
+    era := if y >= 0 then y / 400 else math.sat_sub(y, 399) / 400
+    yoe := math.sat_sub(y, math.sat_mul(era, 400))
+    mp := if m0 > 2 then math.sat_sub(m0, 3) else math.sat_add(m0, 9)
+    doy := math.sat_sub(math.sat_add(math.sat_add(math.sat_mul(153, mp), 2) / 5, d), 1)
+    doe := math.sat_sub(math.sat_add(math.sat_add(math.sat_mul(yoe, 365), yoe / 4), doy), yoe / 100)
+    return math.sat_sub(math.sat_add(math.sat_mul(era, 146097), doe), 719468)
+}
+
+pub fn format_iso_date(apple_secs: f64) -> string {
+    whole := apple_secs.floor().checked_int() or 0
+    unix_secs := math.sat_add(whole, APPLE_EPOCH_UNIX)
+    mut days := unix_secs / 86400
+    mut rem := unix_secs % 86400
+    if rem < 0 {
+        rem = math.sat_add(rem, 86400)
+        days = math.sat_sub(days, 1)
+    }
+    z := math.sat_add(days, 719468)
+    era := if z >= 0 then z / 146097 else math.sat_sub(z, 146096) / 146097
+    doe := math.sat_sub(z, math.sat_mul(era, 146097))
+    yoe := math.sat_sub(math.sat_add(math.sat_sub(doe, doe / 1460), doe / 36524), doe / 146096) / 365
+    y := math.sat_add(yoe, math.sat_mul(era, 400))
+    doy := math.sat_sub(doe, math.sat_sub(math.sat_add(math.sat_mul(365, yoe), yoe / 4), yoe / 100))
+    mp := math.sat_add(math.sat_mul(5, doy), 2) / 153
+    day := math.sat_add(math.sat_sub(doy, math.sat_add(math.sat_mul(153, mp), 2) / 5), 1)
+    month := if mp < 10 then math.sat_add(mp, 3) else math.sat_sub(mp, 9)
+    year := if month <= 2 then math.sat_add(y, 1) else y
+    hour := rem / 3600
+    minute := (rem % 3600) / 60
+    sec := rem % 60
+    return "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{sec:02}Z"
+}
+
+pub fn format_pretty_date(apple_secs: f64) -> string {
+    iso := format_iso_date(apple_secs)
+    b := []u8(iso)
+    if b.len < 19 {
+        return iso
+    }
+    d := b[0..10].raw_str()
+    t := b[11..19].raw_str()
+    return "{d} {t} +0000"
+}
+
+fn parse_2d(s: string, off: int) -> Option[int] {
+    b := []u8(s)
+    next := math.sat_add(off, 1)
+    if off < 0 || off >= b.len || next < 0 || next >= b.len {
+        return None
+    }
+    c0 := b[off]
+    c1 := b[next]
+    if c0 < '0' || c0 > '9' || c1 < '0' || c1 > '9' {
+        return None
+    }
+    return math.sat_add(math.sat_mul(int(c0) - int(u8('0')), 10), int(c1) - int(u8('0')))
+}
+
+pub fn parse_iso_date(s: string) -> Result[f64, PlistError] {
+    t := s.trim()
+    b := []u8(t)
+    if b.len < 20 {
+        return Err(perr("invalid ISO-8601 date: {t}"))
+    }
+    y_hi := parse_2d(t, 0) or { return Err(perr("invalid date year")) }
+    y_lo := parse_2d(t, 2) or { return Err(perr("invalid date year")) }
+    year := math.sat_add(math.sat_mul(y_hi, 100), y_lo)
+    mon := parse_2d(t, 5) or { return Err(perr("invalid date month")) }
+    day := parse_2d(t, 8) or { return Err(perr("invalid date day")) }
+    hr := parse_2d(t, 11) or { return Err(perr("invalid date hour")) }
+    mn := parse_2d(t, 14) or { return Err(perr("invalid date minute")) }
+    sc := parse_2d(t, 17) or { return Err(perr("invalid date second")) }
+    days := days_from_civil(year, mon, day)
+    unix_secs := math.sat_add(math.sat_mul(days, 86400), math.sat_add(math.sat_mul(hr, 3600), math.sat_add(math.sat_mul(mn, 60), sc)))
+    apple_secs := math.sat_sub(unix_secs, APPLE_EPOCH_UNIX)
+    return f64(apple_secs)
+}
+
+pub fn sorted_indices(keys: []string) -> [..]int {
+    mut idxs := list()
+    idxs.reserve(keys.len)
+    for i in 0..keys.len {
+        idxs.push(i)
+    }
+    // Insertion sort by key (case-insensitive then byte order matching macOS plutil -p / xml1)
+    for i in 1..idxs.len {
+        mut j := i
+        for _ in 0..idxs.len {
+            if j <= 0 || j >= idxs.len {
+                break
+            }
+            prev := math.sat_sub(j, 1)
+            if prev < 0 || prev >= idxs.len {
+                break
+            }
+            ia := idxs[prev]
+            ib := idxs[j]
+            if ia >= 0 && ia < keys.len && ib >= 0 && ib < keys.len {
+                if keys[ia] > keys[ib] {
+                    idxs.swap(prev, j)
+                    j = prev
+                } else {
+                    break
+                }
+            } else {
+                break
+            }
+        }
+    }
+    return idxs
+}
+
+pub fn sorted_indices_ci(keys: []string) -> [..]int {
+    mut idxs := list()
+    idxs.reserve(keys.len)
+    for i in 0..keys.len {
+        idxs.push(i)
+    }
+    for i in 1..idxs.len {
+        mut j := i
+        for _ in 0..idxs.len {
+            if j <= 0 || j >= idxs.len {
+                break
+            }
+            prev := math.sat_sub(j, 1)
+            if prev < 0 || prev >= idxs.len {
+                break
+            }
+            ia := idxs[prev]
+            ib := idxs[j]
+            if ia >= 0 && ia < keys.len && ib >= 0 && ib < keys.len {
+                ka := strings.to_lower(keys[ia])
+                kb := strings.to_lower(keys[ib])
+                if ka > kb || (ka == kb && keys[ia] > keys[ib]) {
+                    idxs.swap(prev, j)
+                    j = prev
+                } else {
+                    break
+                }
+            } else {
+                break
+            }
+        }
+    }
+    return idxs
+}
+
+fn write_indent(mut sb: strings.Builder, depth: int) {
+    for _ in 0..depth {
+        sb.write("  ")
+    }
+}
+
+fn format_pretty_node(doc: PlistDoc, id: int, depth: int, mut sb: strings.Builder) {
+    if depth > 64 {
+        sb.write("<depth limit>")
+        return
+    }
+    n := node_at(doc, id) or {
+        sb.write("null")
+        return
+    }
+    switch n {
+        case .Null:
+            sb.write("null")
+        case .Bool(v):
+            sb.write(if v then "true" else "false")
+        case .Int(v):
+            sb.write("{v}")
+        case .Real(v):
+            sb.write("{v}")
+        case .Str(s):
+            sb.write("\"")
+            sb.write(s)
+            sb.write("\"")
+        case .Data(bytes):
+            sb.write("\{length = {bytes.len}, bytes = 0x")
+            for i in 0..bytes.len {
+                b := bytes[i]
+                sb.write("{b:02x}")
+            }
+            sb.write("\}")
+        case .Date(secs):
+            sb.write(format_pretty_date(secs))
+        case .Array(items):
+            sb.write("[\n")
+            next_d := math.sat_add(depth, 1)
+            for i in 0..items.len {
+                write_indent(mut sb, next_d)
+                sb.write("{i} => ")
+                format_pretty_node(doc, items[i], next_d, mut sb)
+                sb.write("\n")
+            }
+            write_indent(mut sb, depth)
+            sb.write("]")
+        case .Dict(keys, vals):
+            sb.write("\{\n")
+            next_d := math.sat_add(depth, 1)
+            order := sorted_indices_ci(keys)
+            for oi in 0..order.len {
+                idx := order[oi]
+                if idx >= 0 && idx < keys.len && idx < vals.len {
+                    write_indent(mut sb, next_d)
+                    sb.write("\"")
+                    sb.write(keys[idx])
+                    sb.write("\" => ")
+                    format_pretty_node(doc, vals[idx], next_d, mut sb)
+                    sb.write("\n")
+                }
+            }
+            write_indent(mut sb, depth)
+            sb.write("\}")
+    }
+}
+
+pub fn format_pretty(doc: PlistDoc) -> string {
+    mut sb := strings.Builder.with_cap(256)
+    format_pretty_node(doc, doc.root, 0, mut sb)
+    return sb.finish()
+}
+
+pub fn format_raw(doc: PlistDoc, id: int) -> Result[string, PlistError] {
+    n := node_at(doc, id) or { return Err(perr("missing node")) }
+    switch n {
+        case .Null:
+            return "null"
+        case .Bool(v):
+            return if v then "true" else "false"
+        case .Int(v):
+            return "{v}"
+        case .Real(v):
+            return "{v}"
+        case .Str(s):
+            return s.clone()
+        case .Data(bytes):
+            return b64_encode(bytes)
+        case .Date(secs):
+            return format_iso_date(secs)
+        case .Array(items):
+            return "{items.len}"
+        case .Dict(keys, _):
+            return "{keys.len}"
+    }
+}
+
+pub fn lookup_keypath(doc: PlistDoc, keypath: string) -> Result[int, PlistError] {
+    if keypath.is_empty() {
+        return doc.root
+    }
+    parts := keypath.split(".").list()
+    mut cur := doc.root
+    for pi in 0..parts.len {
+        seg := parts[pi]
+        n := node_at(doc, cur) or { return Err(perr("keypath segment not found: {seg}")) }
+        switch n {
+            case .Dict(keys, vals):
+                mut found := -1
+                for ki in 0..keys.len {
+                    if keys[ki] == seg && ki < vals.len {
+                        found = vals[ki]
+                        break
+                    }
+                }
+                if found < 0 {
+                    return Err(perr("Could not extract value, error: No value at that key path or invalid key path: {keypath}"))
+                }
+                cur = found
+            case .Array(items):
+                idx := strings.parse_int(seg) or _ {
+                    return Err(perr("invalid array index in keypath: {seg}"))
+                }
+                if idx < 0 || idx >= items.len {
+                    return Err(perr("array index out of range in keypath: {seg}"))
+                }
+                cur = items[idx]
+            default:
+                return Err(perr("cannot traverse into scalar at keypath segment: {seg}"))
+        }
+    }
+    return cur
+}
+
+pub fn replace_keypath(mut doc: PlistDoc, keypath: string, new_val_id: int) -> Result[void, PlistError] {
+    if keypath.is_empty() {
+        doc.root = new_val_id
+        return
+    }
+    parts := keypath.split(".").list()
+    if parts.len == 0 {
+        doc.root = new_val_id
+        return
+    }
+    mut cur := doc.root
+    last_i := math.sat_sub(parts.len, 1)
+    if last_i < 0 || last_i >= parts.len {
+        return Err(perr("invalid keypath"))
+    }
+    for pi in 0..last_i {
+        if pi >= parts.len {
+            break
+        }
+        seg := parts[pi]
+        n := node_at(doc, cur) or { return Err(perr("keypath parent not found: {seg}")) }
+        switch n {
+            case .Dict(keys, vals):
+                mut found := -1
+                for ki in 0..keys.len {
+                    if keys[ki] == seg && ki < vals.len {
+                        found = vals[ki]
+                        break
+                    }
+                }
+                if found < 0 {
+                    return Err(perr("keypath parent missing: {seg}"))
+                }
+                cur = found
+            case .Array(items):
+                idx := strings.parse_int(seg) or _ {
+                    return Err(perr("invalid array index: {seg}"))
+                }
+                if idx < 0 || idx >= items.len {
+                    return Err(perr("array index out of range: {seg}"))
+                }
+                cur = items[idx]
+            default:
+                return Err(perr("cannot traverse scalar at: {seg}"))
+        }
+    }
+    last_key := parts[last_i]
+    if cur < 0 || cur >= doc.nodes.len {
+        return Err(perr("invalid parent node"))
+    }
+    parent := doc.nodes[cur].clone()
+    switch parent {
+        case .Dict(keys, vals):
+            mut new_keys := keys.clone()
+            mut new_vals := vals.clone()
+            mut updated := false
+            for ki in 0..new_keys.len {
+                if new_keys[ki] == last_key && ki < new_vals.len {
+                    new_vals[ki] = new_val_id
+                    updated = true
+                    break
+                }
+            }
+            if !updated {
+                new_keys.push(last_key.clone())
+                new_vals.push(new_val_id)
+            }
+            doc.nodes[cur] = .Dict(own new_keys, own new_vals)
+            return
+        case .Array(items):
+            idx := strings.parse_int(last_key) or _ {
+                return Err(perr("invalid array index: {last_key}"))
+            }
+            mut new_items := items.clone()
+            if idx < 0 || idx >= new_items.len {
+                return Err(perr("array index out of range: {last_key}"))
+            }
+            new_items[idx] = new_val_id
+            doc.nodes[cur] = .Array(own new_items)
+            return
+        default:
+            return Err(perr("parent is not a container for keypath: {keypath}"))
+    }
+}

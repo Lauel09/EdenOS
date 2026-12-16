@@ -1,0 +1,640 @@
+// SPDX-License-Identifier: MPL-2.0
+// Pure-Denim XAR (.pkg / .xar) binary header, zlib XML TOC parser, and extractor.
+use std.fs
+use std.math
+use std.os
+use std.strings
+
+enum XarError {
+    Msg(text: string)
+}
+
+fn xerr(s: string) -> XarError {
+    return .Msg(s.clone())
+}
+
+fn xbyte(b: []u8, idx: int) -> u8 {
+    if idx < 0 || idx >= b.len {
+        return 0
+    }
+    return b[idx]
+}
+
+fn read_be_u16(b: []u8, off: int) -> u16 {
+    b0 := w32(xbyte(b, off))
+    b1 := w32(xbyte(b, math.sat_add(off, 1)))
+    return u16(u32((b0 << 8) | b1) & u32(0xFFFF))
+}
+
+fn read_be_u64(b: []u8, off: int) -> u64 {
+    mut v := w64(0)
+    for i in 0..8 {
+        v = (v << 8) | w64(xbyte(b, math.sat_add(off, i)))
+    }
+    return u64(v)
+}
+
+struct XarEntry {
+    path: string
+    kind: string
+    offset: int
+    length: int
+    size: int
+    encoding: string
+    has_data: bool
+}
+
+struct XmlCursor {
+    buf: [..]u8
+    pos: int
+}
+
+impl XmlCursor {
+    fn new(src: []u8) -> XmlCursor {
+        mut copy := list()
+        copy.reserve(src.len)
+        for i in 0..src.len {
+            copy.push(src[i])
+        }
+        return XmlCursor{buf: own copy, pos: 0}
+    }
+
+    fn eof(self) -> bool {
+        return self.pos < 0 || self.pos >= self.buf.len
+    }
+
+
+
+
+    fn find_char(self, ch: u8) -> int {
+        if self.pos < 0 || self.pos >= self.buf.len {
+            return -1
+        }
+        for i in self.pos..self.buf.len {
+            if self.buf[i] == ch {
+                return i
+            }
+        }
+        return -1
+    }
+}
+
+fn unescape_xml(s: string) -> string {
+    b := []u8(s)
+    mut out := strings.Builder.with_cap(b.len)
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        if b[i] == '&' {
+            mut semi := -1
+            start_e := math.sat_add(i, 1)
+            end_lim := math.sat_add(i, 12)
+            for j in start_e..end_lim {
+                if j < 0 || j >= b.len {
+                    break
+                }
+                if b[j] == ';' {
+                    semi = j
+                    break
+                }
+            }
+            if start_e >= 0 && semi >= start_e && semi < b.len {
+                ent := b[start_e..semi].raw_str()
+                if ent == "amp" {
+                    out.buf.push('&')
+                    i = math.sat_add(semi, 1)
+                    continue
+                }
+                if ent == "lt" {
+                    out.buf.push('<')
+                    i = math.sat_add(semi, 1)
+                    continue
+                }
+                if ent == "gt" {
+                    out.buf.push('>')
+                    i = math.sat_add(semi, 1)
+                    continue
+                }
+                if ent == "quot" {
+                    out.buf.push('"')
+                    i = math.sat_add(semi, 1)
+                    continue
+                }
+                if ent == "apos" {
+                    out.buf.push('\'')
+                    i = math.sat_add(semi, 1)
+                    continue
+                }
+            }
+        }
+        out.buf.push(b[i])
+        i = math.sat_add(i, 1)
+    }
+    return out.finish()
+}
+
+fn extract_attr(tag_body: string, attr_name: string) -> string {
+    needle := "{attr_name}=\""
+    tb := []u8(tag_body)
+    nb := []u8(needle)
+    if nb.len == 0 || nb.len > tb.len {
+        return ""
+    }
+    limit := math.sat_sub(tb.len, nb.len)
+    for i in 0..math.sat_add(limit, 1) {
+        mut ok := true
+        for k in 0..nb.len {
+            pos := math.sat_add(i, k)
+            if pos < 0 || pos >= tb.len || tb[pos] != nb[k] {
+                ok = false
+                break
+            }
+        }
+        if ok {
+            val_start := math.sat_add(i, nb.len)
+            mut val_end := val_start
+            for j in val_start..tb.len {
+                if j < 0 || j >= tb.len {
+                    break
+                }
+                if tb[j] == '"' {
+                    val_end = j
+                    break
+                }
+            }
+            if val_start >= 0 && val_end >= val_start && val_end <= tb.len {
+                return unescape_xml(tb[val_start..val_end].raw_str().clone())
+            }
+        }
+    }
+    return ""
+}
+
+fn read_text_until_close(mut cur: XmlCursor) -> string {
+    start := cur.pos
+    lt := cur.find_char('<')
+    mut end := if lt < 0 then cur.buf.len else lt
+    if start < 0 || end < start || end > cur.buf.len {
+        return ""
+    }
+    cur.pos = end
+    return unescape_xml(cur.buf[start..end].raw_str().clone()).trim().clone()
+}
+
+fn tag_name_of(raw_tag: string) -> string {
+    b := []u8(raw_tag)
+    mut end := b.len
+    for i in 0..b.len {
+        c := b[i]
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '/' {
+            end = i
+            break
+        }
+    }
+    if end <= 0 || end > b.len {
+        return ""
+    }
+    return b[0..end].raw_str().clone()
+}
+
+fn is_self_closing(raw_tag: string) -> bool {
+    t := raw_tag.trim()
+    b := []u8(t)
+    if b.len == 0 {
+        return false
+    }
+    last := math.sat_sub(b.len, 1)
+    if last < 0 || last >= b.len {
+        return false
+    }
+    return b[last] == '/'
+}
+
+struct DataMeta {
+    offset: int
+    length: int
+    size: int
+    encoding: string
+    has_data: bool
+}
+
+fn parse_data_elem(mut cur: XmlCursor) -> DataMeta {
+    mut meta := DataMeta{offset: 0, length: 0, size: 0, encoding: "application/octet-stream", has_data: true}
+    for _ in 0..10000 {
+        if cur.eof() {
+            break
+        }
+        lt := cur.find_char('<')
+        if lt < 0 {
+            cur.pos = cur.buf.len
+            break
+        }
+        cur.pos = math.sat_add(lt, 1)
+        gt := cur.find_char('>')
+        if gt < 0 || cur.pos < 0 || gt < cur.pos || gt > cur.buf.len {
+            cur.pos = cur.buf.len
+            break
+        }
+        raw := cur.buf[cur.pos..gt].raw_str().clone()
+        cur.pos = math.sat_add(gt, 1)
+        if raw.starts_with("/data") {
+            break
+        }
+        if raw.starts_with("/") || raw.starts_with("?") || raw.starts_with("!") {
+            continue
+        }
+        tname := tag_name_of(raw)
+        if tname == "encoding" {
+            st := extract_attr(raw, "style")
+            if !st.is_empty() {
+                meta.encoding = own st
+            }
+        } else if tname == "offset" && !is_self_closing(raw) {
+            txt := read_text_until_close(mut cur)
+            meta.offset = strings.parse_int(txt) or 0
+        } else if tname == "length" && !is_self_closing(raw) {
+            txt := read_text_until_close(mut cur)
+            meta.length = strings.parse_int(txt) or 0
+        } else if tname == "size" && !is_self_closing(raw) {
+            txt := read_text_until_close(mut cur)
+            meta.size = strings.parse_int(txt) or 0
+        }
+    }
+    return meta
+}
+
+fn parse_file_elem(mut cur: XmlCursor, parent_path: string, depth: int, mut out: [..]XarEntry) {
+    if depth > 64 {
+        return
+    }
+    my_idx := out.len
+    out.push(XarEntry{
+        path: "",
+        kind: "file",
+        offset: 0,
+        length: 0,
+        size: 0,
+        encoding: "application/octet-stream",
+        has_data: false,
+    })
+    mut my_name := ""
+    mut my_path := ""
+    mut path_set := false
+
+    for _ in 0..100000 {
+        if cur.eof() {
+            break
+        }
+        lt := cur.find_char('<')
+        if lt < 0 {
+            cur.pos = cur.buf.len
+            break
+        }
+        cur.pos = math.sat_add(lt, 1)
+        gt := cur.find_char('>')
+        if gt < 0 || cur.pos < 0 || gt < cur.pos || gt > cur.buf.len {
+            cur.pos = cur.buf.len
+            break
+        }
+        raw := cur.buf[cur.pos..gt].raw_str().clone()
+        cur.pos = math.sat_add(gt, 1)
+        if raw.starts_with("/file") {
+            break
+        }
+        if raw.starts_with("/") || raw.starts_with("?") || raw.starts_with("!") {
+            continue
+        }
+        tname := tag_name_of(raw)
+        if tname == "name" && !is_self_closing(raw) {
+            my_name = read_text_until_close(mut cur)
+            my_path = if parent_path.is_empty() then my_name.clone() else "{parent_path}/{my_name}"
+            path_set = true
+            if my_idx >= 0 && my_idx < out.len {
+                out[my_idx].path = my_path.clone()
+            }
+        } else if tname == "type" && !is_self_closing(raw) {
+            k := read_text_until_close(mut cur)
+            if my_idx >= 0 && my_idx < out.len {
+                out[my_idx].kind = own k
+            }
+        } else if tname == "data" && !is_self_closing(raw) {
+            dm := parse_data_elem(mut cur)
+            if my_idx >= 0 && my_idx < out.len {
+                out[my_idx].offset = dm.offset
+                out[my_idx].length = dm.length
+                out[my_idx].size = dm.size
+                out[my_idx].encoding = dm.encoding.clone()
+                out[my_idx].has_data = dm.has_data
+            }
+        } else if tname == "file" && !is_self_closing(raw) {
+            cur_parent := if path_set then my_path.clone() else parent_path.clone()
+            parse_file_elem(mut cur, cur_parent, math.sat_add(depth, 1), mut out)
+        }
+    }
+}
+
+struct XarArchive {
+    heap_base: int
+    entries: [..]XarEntry
+}
+
+fn parse_xar(data: []u8) -> Result[XarArchive, XarError] {
+    if data.len < 28 {
+        return Err(xerr("xar file too short"))
+    }
+    if data[0] != 'x' || data[1] != 'a' || data[2] != 'r' || data[3] != '!' {
+        return Err(xerr("invalid xar magic header"))
+    }
+    hdr_size := int(read_be_u16(data, 4))
+    toc_comp_u := read_be_u64(data, 8)
+    if hdr_size < 28 || hdr_size > data.len || toc_comp_u > u64(0x3FFFFFFF) {
+        return Err(xerr("invalid xar header sizes"))
+    }
+    toc_comp := int(toc_comp_u)
+    toc_end := math.sat_add(hdr_size, toc_comp)
+    if toc_end < hdr_size || toc_end > data.len {
+        return Err(xerr("xar TOC extends past end of file"))
+    }
+    toc_xml := inflate_zlib(data[hdr_size..toc_end]) or e {
+        switch e {
+            case .Msg(m):
+                return Err(xerr("failed inflating xar TOC: {m}"))
+        }
+    }
+
+    mut cur := XmlCursor.new(toc_xml)
+    mut entries := list()
+    mut in_toc := false
+    for _ in 0..100000 {
+        if cur.eof() {
+            break
+        }
+        lt := cur.find_char('<')
+        if lt < 0 {
+            break
+        }
+        cur.pos = math.sat_add(lt, 1)
+        gt := cur.find_char('>')
+        if gt < 0 || cur.pos < 0 || gt < cur.pos || gt > cur.buf.len {
+            break
+        }
+        raw := cur.buf[cur.pos..gt].raw_str().clone()
+        cur.pos = math.sat_add(gt, 1)
+        if raw.starts_with("/toc") {
+            break
+        }
+        if raw.starts_with("/") || raw.starts_with("?") || raw.starts_with("!") {
+            continue
+        }
+        tname := tag_name_of(raw)
+        if tname == "toc" {
+            in_toc = true
+        } else if in_toc && tname == "file" && !is_self_closing(raw) {
+            parse_file_elem(mut cur, "", 0, mut entries)
+        }
+    }
+    return XarArchive{heap_base: toc_end, entries: own entries}
+}
+
+fn ensure_parent_dirs(full_path: string) {
+    b := []u8(full_path)
+    mut last_slash := -1
+    for i in 0..b.len {
+        if b[i] == '/' {
+            last_slash = i
+        }
+    }
+    if last_slash > 0 && last_slash <= b.len {
+        parent := b[0..last_slash].raw_str().clone()
+        _ := fs.mkdir_all(parent)
+    }
+}
+
+fn is_safe_relpath(p: string) -> bool {
+    if p.is_empty() || p.starts_with("/") {
+        return false
+    }
+    parts := p.split("/").list()
+    for i in 0..parts.len {
+        if parts[i] == ".." {
+            return false
+        }
+    }
+    return true
+}
+
+fn matches_filter(path: string, filters: []string) -> bool {
+    if filters.len == 0 {
+        return true
+    }
+    for i in 0..filters.len {
+        f := filters[i]
+        if path == f || path.starts_with("{f}/") {
+            return true
+        }
+    }
+    return false
+}
+
+fn sorted_xar_indices(entries: []XarEntry) -> [..]int {
+    mut idxs := list()
+    idxs.reserve(entries.len)
+    for i in 0..entries.len {
+        idxs.push(i)
+    }
+    for i in 1..idxs.len {
+        mut j := i
+        for _ in 0..idxs.len {
+            if j <= 0 || j >= idxs.len {
+                break
+            }
+            prev := math.sat_sub(j, 1)
+            if prev < 0 || prev >= idxs.len {
+                break
+            }
+            ia := idxs[prev]
+            ib := idxs[j]
+            if ia >= 0 && ia < entries.len && ib >= 0 && ib < entries.len {
+                if entries[ia].path > entries[ib].path {
+                    idxs.swap(prev, j)
+                    j = prev
+                } else {
+                    break
+                }
+            } else {
+                break
+            }
+        }
+    }
+    return idxs
+}
+
+fn main() {
+    args := os.args()
+    mut do_list := false
+    mut do_extract := false
+    mut verbose := false
+    mut archive_path := ""
+    mut out_dir := "."
+    mut filters := list()
+
+    mut i := 1
+    for _ in 0..args.len {
+        if i < 0 || i >= args.len {
+            break
+        }
+        a := args[i]
+        if a == "-h" || a == "--help" {
+            print("usage: xar [-t | -x] [-v] [-C dir] -f archive.xar [files...]")
+            os.exit(0)
+        } else if a == "-f" {
+            j := math.sat_add(i, 1)
+            if j < 0 || j >= args.len {
+                eprint("xar: -f requires an archive path")
+                os.exit(1)
+            }
+            archive_path = args[j].clone()
+            i = math.sat_add(i, 2)
+        } else if a == "-C" {
+            j := math.sat_add(i, 1)
+            if j < 0 || j >= args.len {
+                eprint("xar: -C requires a directory")
+                os.exit(1)
+            }
+            out_dir = args[j].clone()
+            i = math.sat_add(i, 2)
+        } else if a.starts_with("-") && a.len > 1 {
+            ab := []u8(a)
+            mut need_f := false
+            for k in 1..ab.len {
+                c := ab[k]
+                if c == 't' {
+                    do_list = true
+                } else if c == 'x' {
+                    do_extract = true
+                } else if c == 'v' {
+                    verbose = true
+                } else if c == 'f' {
+                    need_f = true
+                }
+            }
+            if need_f {
+                j := math.sat_add(i, 1)
+                if j < 0 || j >= args.len {
+                    eprint("xar: -f requires an archive path")
+                    os.exit(1)
+                }
+                archive_path = args[j].clone()
+                i = math.sat_add(i, 2)
+            } else {
+                i = math.sat_add(i, 1)
+            }
+        } else {
+            filters.push(a.clone())
+            i = math.sat_add(i, 1)
+        }
+    }
+
+    if archive_path.is_empty() || (!do_list && !do_extract) {
+        eprint("usage: xar [-t | -x] [-v] [-C dir] -f archive.xar [files...]")
+        os.exit(1)
+    }
+
+    raw := fs.read(archive_path) or _ {
+        eprint("xar: cannot open {archive_path}")
+        os.exit(1)
+    }
+    data := []u8(raw)
+    arc := parse_xar(data) or e {
+        switch e {
+            case .Msg(m):
+                eprint("xar: {m}")
+        }
+        os.exit(1)
+    }
+
+    if do_list {
+        order := sorted_xar_indices(arc.entries)
+        for oi in 0..order.len {
+            ei := order[oi]
+            if ei < 0 || ei >= arc.entries.len {
+                continue
+            }
+            ent := arc.entries[ei]
+            if ent.path.is_empty() {
+                continue
+            }
+            if matches_filter(ent.path, filters) {
+                print(ent.path)
+            }
+        }
+        return
+    }
+
+    if do_extract {
+        for ei in 0..arc.entries.len {
+            ent := arc.entries[ei]
+            if ent.path.is_empty() || !matches_filter(ent.path, filters) {
+                continue
+            }
+            if !is_safe_relpath(ent.path) {
+                eprint("xar: skipping unsafe path: {ent.path}")
+                continue
+            }
+            dst := if out_dir == "." then ent.path.clone() else "{out_dir}/{ent.path}"
+            if ent.kind == "directory" {
+                _ := fs.mkdir_all(dst)
+                if verbose {
+                    print(ent.path)
+                }
+                continue
+            }
+            if ent.kind == "file" {
+                ensure_parent_dirs(dst)
+                if !ent.has_data || ent.length <= 0 {
+                    fs.write(dst, "") or _ {
+                        eprint("xar: failed writing {dst}")
+                        os.exit(1)
+                    }
+                    if verbose {
+                        print(ent.path)
+                    }
+                    continue
+                }
+                start := math.sat_add(arc.heap_base, ent.offset)
+                end := math.sat_add(start, ent.length)
+                if start < 0 || end < start || end > data.len {
+                    eprint("xar: entry {ent.path} data out of bounds")
+                    os.exit(1)
+                }
+                slice := data[start..end]
+                if ent.encoding == "application/octet-stream" || ent.encoding == "none" {
+                    fs.write(dst, slice.raw_str()) or _ {
+                        eprint("xar: failed writing {dst}")
+                        os.exit(1)
+                    }
+                } else if ent.encoding == "application/x-gzip" || ent.encoding == "application/zlib" {
+                    dec := inflate_auto(slice) or e {
+                        switch e {
+                            case .Msg(m):
+                                eprint("xar: failed inflating {ent.path}: {m}")
+                        }
+                        os.exit(1)
+                    }
+                    fs.write(dst, dec.raw_str()) or _ {
+                        eprint("xar: failed writing {dst}")
+                        os.exit(1)
+                    }
+                } else {
+                    eprint("xar: unsupported encoding {ent.encoding} for {ent.path}")
+                    os.exit(1)
+                }
+                if verbose {
+                    print(ent.path)
+                }
+            }
+        }
+    }
+}

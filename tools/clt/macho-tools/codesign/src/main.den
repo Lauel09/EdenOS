@@ -1,0 +1,589 @@
+// SPDX-License-Identifier: MPL-2.0
+// codesign -- Ad-hoc arm64 Mach-O signer and signature inspector (FREEDOM policy: never enforces rejection).
+use std.fs
+use std.math
+use std.os
+use std.path
+use std.strings
+
+const MH_MAGIC_64: u32 = 0xFEEDFACF
+const FAT_MAGIC: u32 = 0xCAFEBABE
+const MH_EXECUTE: u32 = 2
+const LC_SEGMENT_64: u32 = 0x19
+const LC_CODE_SIGNATURE: u32 = 0x1D
+
+const CSMAGIC_EMBEDDED_SIGNATURE: u32 = 0xFADE0CC0
+const CSMAGIC_CODEDIRECTORY: u32 = 0xFADE0C02
+const CSSLOT_CODEDIRECTORY: u32 = 0
+const CS_ADHOC: u32 = 0x00000002
+const CS_EXECSEG_MAIN_BINARY: u64 = 1
+
+const CPU_TYPE_ARM64: u32 = 0x0100000C
+const CPU_TYPE_X86_64: u32 = 0x01000007
+
+enum CsError {
+    Msg(text: string)
+}
+
+fn err_msg(s: string) -> CsError {
+    return .Msg(s.clone())
+}
+
+fn byte_at(b: []u8, idx: int) -> u8 {
+    if idx < 0 || idx >= b.len {
+        return 0
+    }
+    return b[idx]
+}
+
+fn set_byte(mut out: [..]u8, idx: int, v: u8) {
+    if idx >= 0 && idx < out.len {
+        out[idx] = v
+    }
+}
+
+fn read_u32_le(b: []u8, off: int) -> u32 {
+    b0 := u32(byte_at(b, off))
+    b1 := u32(byte_at(b, math.sat_add(off, 1)))
+    b2 := u32(byte_at(b, math.sat_add(off, 2)))
+    b3 := u32(byte_at(b, math.sat_add(off, 3)))
+    return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+}
+
+fn read_u64_le(b: []u8, off: int) -> u64 {
+    lo := u64(read_u32_le(b, off))
+    hi := u64(read_u32_le(b, math.sat_add(off, 4)))
+    return lo | (hi << 32)
+}
+
+fn read_u32_be(b: []u8, off: int) -> u32 {
+    b0 := u32(byte_at(b, off))
+    b1 := u32(byte_at(b, math.sat_add(off, 1)))
+    b2 := u32(byte_at(b, math.sat_add(off, 2)))
+    b3 := u32(byte_at(b, math.sat_add(off, 3)))
+    return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+}
+
+fn write_u32_le(mut out: [..]u8, off: int, v: u32) {
+    set_byte(mut out, off, u8(v & u32(0xFF)))
+    set_byte(mut out, math.sat_add(off, 1), u8((v >> 8) & u32(0xFF)))
+    set_byte(mut out, math.sat_add(off, 2), u8((v >> 16) & u32(0xFF)))
+    set_byte(mut out, math.sat_add(off, 3), u8((v >> 24) & u32(0xFF)))
+}
+
+fn write_u64_le(mut out: [..]u8, off: int, v: u64) {
+    write_u32_le(mut out, off, u32(v & u64(0xFFFFFFFF)))
+    write_u32_le(mut out, math.sat_add(off, 4), u32((v >> 32) & u64(0xFFFFFFFF)))
+}
+
+fn push_u32_be(mut out: [..]u8, v: u32) {
+    out.push(u8((v >> 24) & u32(0xFF)))
+    out.push(u8((v >> 16) & u32(0xFF)))
+    out.push(u8((v >> 8) & u32(0xFF)))
+    out.push(u8(v & u32(0xFF)))
+}
+
+fn push_u64_be(mut out: [..]u8, v: u64) {
+    push_u32_be(mut out, u32((v >> 32) & u64(0xFFFFFFFF)))
+    push_u32_be(mut out, u32(v & u64(0xFFFFFFFF)))
+}
+
+fn read_cstr(b: []u8, start: int, limit: int) -> string {
+    if start < 0 || start >= b.len || limit > b.len || start >= limit {
+        return ""
+    }
+    mut end := start
+    for i in start..limit {
+        if b[i] == 0 {
+            end = i
+            break
+        }
+        end = math.sat_add(i, 1)
+    }
+    if end <= start || end > b.len {
+        return ""
+    }
+    return b[start..end].raw_str().clone()
+}
+
+fn align_up(n: int, step: int > 0) -> int {
+    if n < 0 {
+        return 0
+    }
+    rem := n % step
+    if rem == 0 {
+        return n
+    }
+    return math.sat_add(n, step - rem)
+}
+
+fn arch_label(ct: u32, cst: u32) -> string {
+    sub := cst & u32(0x00FFFFFF)
+    if ct == CPU_TYPE_ARM64 {
+        if sub == 2 {
+            return "arm64e"
+        }
+        return "arm64"
+    }
+    if ct == CPU_TYPE_X86_64 {
+        return "x86_64"
+    }
+    return "unknown"
+}
+
+struct MachoLayout {
+    cputype: u32
+    cpusubtype: u32
+    filetype: u32
+    ncmds: int
+    sizeofcmds: int
+    first_sec_off: int
+    text_fileoff: u64
+    text_filesize: u64
+    linkedit_cmd_off: int
+    linkedit_fileoff: u64
+    codesig_cmd_off: int
+    codesig_dataoff: int
+    codesig_datasize: int
+}
+
+fn scan_macho(data: []u8) -> Result[MachoLayout, CsError] {
+    if data.len < 32 {
+        return Err(err_msg("truncated Mach-O file"))
+    }
+    if read_u32_le(data, 0) != MH_MAGIC_64 {
+        return Err(err_msg("unsupported Mach-O magic (expected 64-bit little-endian)"))
+    }
+    cputype := read_u32_le(data, 4)
+    cpusubtype := read_u32_le(data, 8)
+    filetype := read_u32_le(data, 12)
+    ncmds := int(read_u32_le(data, 16))
+    sizeofcmds := int(read_u32_le(data, 20))
+    end_cmds := math.sat_add(32, sizeofcmds)
+    if ncmds < 0 || sizeofcmds < 0 || end_cmds > data.len {
+        return Err(err_msg("malformed Mach-O load commands"))
+    }
+    mut first_sec_off := data.len
+    mut text_fileoff := 0
+    mut text_filesize := 0
+    mut linkedit_cmd_off := -1
+    mut linkedit_fileoff := 0
+    mut codesig_cmd_off := -1
+    mut codesig_dataoff := 0
+    mut codesig_datasize := 0
+
+    mut pos := 32
+    for _ in 0..ncmds {
+        if pos < 32 || math.sat_add(pos, 8) > end_cmds {
+            return Err(err_msg("load command exceeds sizeofcmds"))
+        }
+        cmd := read_u32_le(data, pos)
+        cmdsize := int(read_u32_le(data, math.sat_add(pos, 4)))
+        cmd_end := math.sat_add(pos, cmdsize)
+        if cmdsize < 8 || cmd_end > end_cmds {
+            return Err(err_msg("invalid load command size"))
+        }
+        if cmd == LC_SEGMENT_64 && cmdsize >= 72 {
+            segname := read_cstr(data, math.sat_add(pos, 8), math.sat_add(pos, 24))
+            fileoff := read_u64_le(data, math.sat_add(pos, 40))
+            filesize := read_u64_le(data, math.sat_add(pos, 48))
+            if segname == "__TEXT" {
+                text_fileoff = fileoff
+                text_filesize = filesize
+            } else if segname == "__LINKEDIT" {
+                linkedit_cmd_off = pos
+                linkedit_fileoff = fileoff
+            }
+            nsects := int(read_u32_le(data, math.sat_add(pos, 64)))
+            for si in 0..nsects {
+                sec_off := math.sat_add(pos, math.sat_add(72, math.sat_mul(si, 80)))
+                if math.sat_add(sec_off, 80) <= cmd_end {
+                    foff := int(read_u32_le(data, math.sat_add(sec_off, 48)))
+                    if foff > 0 && foff < first_sec_off {
+                        first_sec_off = foff
+                    }
+                }
+            }
+        } else if cmd == LC_CODE_SIGNATURE && cmdsize >= 16 {
+            codesig_cmd_off = pos
+            codesig_dataoff = int(read_u32_le(data, math.sat_add(pos, 8)))
+            codesig_datasize = int(read_u32_le(data, math.sat_add(pos, 12)))
+        }
+        pos = cmd_end
+    }
+    return MachoLayout{
+        cputype: cputype,
+        cpusubtype: cpusubtype,
+        filetype: filetype,
+        ncmds: ncmds,
+        sizeofcmds: sizeofcmds,
+        first_sec_off: first_sec_off,
+        text_fileoff: text_fileoff,
+        text_filesize: text_filesize,
+        linkedit_cmd_off: linkedit_cmd_off,
+        linkedit_fileoff: linkedit_fileoff,
+        codesig_cmd_off: codesig_cmd_off,
+        codesig_dataoff: codesig_dataoff,
+        codesig_datasize: codesig_datasize,
+    }
+}
+
+fn build_superblob(body: []u8, code_limit: int, ident: string, layout: MachoLayout) -> Result[[..]u8, CsError] {
+    if code_limit <= 0 || code_limit > body.len || code_limit > 0x7FFFFFFF {
+        return Err(err_msg("invalid code limit"))
+    }
+    id_bytes := []u8(ident)
+    n_code_slots := math.sat_add(code_limit, 4095) / 4096
+    if n_code_slots <= 0 || n_code_slots > 1000000 {
+        return Err(err_msg("invalid code slot count"))
+    }
+    ident_off := 88
+    hash_off := math.sat_add(ident_off, math.sat_add(id_bytes.len, 1))
+    cd_len := math.sat_add(hash_off, math.sat_mul(n_code_slots, 32))
+    super_len := math.sat_add(20, cd_len)
+    if super_len < 0 || cd_len < 0 || hash_off < 0 || super_len > 0x7FFFFFFF || cd_len > 0x7FFFFFFF || hash_off > 0x7FFFFFFF {
+        return Err(err_msg("signature blob overflow"))
+    }
+
+    mut blob := list()
+    blob.reserve(super_len)
+    // SuperBlob header (12 bytes) + 1 BlobIndex (8 bytes) = 20 bytes
+    push_u32_be(mut blob, CSMAGIC_EMBEDDED_SIGNATURE)
+    push_u32_be(mut blob, u32(super_len))
+    push_u32_be(mut blob, 1)
+    push_u32_be(mut blob, CSSLOT_CODEDIRECTORY)
+    push_u32_be(mut blob, 20)
+
+    // CodeDirectory v20400 (88-byte header)
+    push_u32_be(mut blob, CSMAGIC_CODEDIRECTORY)
+    push_u32_be(mut blob, u32(cd_len))
+    push_u32_be(mut blob, 0x00020400)
+    push_u32_be(mut blob, CS_ADHOC)
+    push_u32_be(mut blob, u32(hash_off))
+    push_u32_be(mut blob, u32(ident_off))
+    push_u32_be(mut blob, 0)
+    push_u32_be(mut blob, u32(n_code_slots))
+    push_u32_be(mut blob, u32(code_limit))
+    blob.push(32)
+    blob.push(2)
+    blob.push(0)
+    blob.push(12)
+    push_u32_be(mut blob, 0)
+    push_u32_be(mut blob, 0)
+    push_u32_be(mut blob, 0)
+    push_u32_be(mut blob, 0)
+    push_u64_be(mut blob, 0)
+    push_u64_be(mut blob, layout.text_fileoff)
+    push_u64_be(mut blob, layout.text_filesize)
+    exec_flags := if layout.filetype == MH_EXECUTE then CS_EXECSEG_MAIN_BINARY else 0
+    push_u64_be(mut blob, exec_flags)
+
+    // Identifier + NUL
+    for i in 0..id_bytes.len {
+        blob.push(id_bytes[i])
+    }
+    blob.push(0)
+
+    // SHA-256 page hashes (4096-byte pages over [0..code_limit))
+    for p in 0..n_code_slots {
+        start := math.sat_mul(p, 4096)
+        mut end := math.sat_add(start, 4096)
+        if end > code_limit {
+            end = code_limit
+        }
+        if start >= 0 && start <= end && end <= body.len {
+            digest := sha256(body[start..end])
+            for k in 0..digest.len {
+                blob.push(digest[k])
+            }
+        }
+    }
+    return blob
+}
+
+fn sign_thin_adhoc(data: []u8, ident: string, force: bool, file_path: string) -> Result[[..]u8, CsError] {
+    layout := scan_macho(data)?
+    if layout.codesig_cmd_off >= 0 && !force {
+        return Err(err_msg("{file_path}: is already signed"))
+    }
+    // Determine base body length before signature
+    mut base_len := data.len
+    if layout.codesig_cmd_off >= 0 && layout.codesig_dataoff > 0 && layout.codesig_dataoff <= data.len {
+        base_len = layout.codesig_dataoff
+    }
+    code_limit := align_up(base_len, 16)
+    id_bytes := []u8(ident)
+    n_code_slots := math.sat_add(code_limit, 4095) / 4096
+    super_len := math.sat_add(20, math.sat_add(88, math.sat_add(math.sat_add(id_bytes.len, 1), math.sat_mul(n_code_slots, 32))))
+    if code_limit < 0 || super_len < 0 || code_limit > 0x7FFFFFFF || super_len > 0x7FFFFFFF {
+        return Err(err_msg("binary too large to sign"))
+    }
+
+    // Build body up to code_limit (zero-padded to 16 bytes)
+    mut out := list()
+    out.reserve(math.sat_add(code_limit, super_len))
+    mut copy_end := base_len
+    if copy_end > data.len {
+        copy_end = data.len
+    }
+    for i in 0..copy_end {
+        out.push(data[i])
+    }
+    for out.len < code_limit {
+        out.push(0)
+    }
+
+    // Update or append LC_CODE_SIGNATURE load command BEFORE hashing
+    if layout.codesig_cmd_off >= 0 {
+        write_u32_le(mut out, math.sat_add(layout.codesig_cmd_off, 8), u32(code_limit))
+        write_u32_le(mut out, math.sat_add(layout.codesig_cmd_off, 12), u32(super_len))
+    } else {
+        new_cmd_off := math.sat_add(32, layout.sizeofcmds)
+        new_end := math.sat_add(new_cmd_off, 16)
+        if new_end > layout.first_sec_off {
+            return Err(err_msg("no header padding space for LC_CODE_SIGNATURE"))
+        }
+        new_ncmds := math.sat_add(layout.ncmds, 1)
+        new_sizeofcmds := math.sat_add(layout.sizeofcmds, 16)
+        if new_ncmds < 0 || new_sizeofcmds < 0 || new_ncmds > 0x7FFFFFFF || new_sizeofcmds > 0x7FFFFFFF {
+            return Err(err_msg("load command overflow"))
+        }
+        write_u32_le(mut out, 16, u32(new_ncmds))
+        write_u32_le(mut out, 20, u32(new_sizeofcmds))
+        write_u32_le(mut out, new_cmd_off, LC_CODE_SIGNATURE)
+        write_u32_le(mut out, math.sat_add(new_cmd_off, 4), 16)
+        write_u32_le(mut out, math.sat_add(new_cmd_off, 8), u32(code_limit))
+        write_u32_le(mut out, math.sat_add(new_cmd_off, 12), u32(super_len))
+    }
+
+    // Update __LINKEDIT filesize and vmsize (16384-aligned on arm64)
+    total_file_size := math.sat_add(code_limit, super_len)
+    if layout.linkedit_cmd_off >= 0 && total_file_size >= 0 && u64(total_file_size) >= layout.linkedit_fileoff {
+        new_le_filesz := u64(total_file_size) - layout.linkedit_fileoff
+        page_sz := if layout.cputype == CPU_TYPE_ARM64 then u64(16384) else 4096
+        rem := new_le_filesz % page_sz
+        new_le_vmsz := if rem == 0 then new_le_filesz else math.sat_add(new_le_filesz, page_sz - rem)
+        write_u64_le(mut out, math.sat_add(layout.linkedit_cmd_off, 32), new_le_vmsz)
+        write_u64_le(mut out, math.sat_add(layout.linkedit_cmd_off, 48), new_le_filesz)
+    }
+
+    // Compute SuperBlob with SHA-256 page hashes over finalized header + code
+    blob := build_superblob(out, code_limit, ident, layout)?
+    for i in 0..blob.len {
+        out.push(blob[i])
+    }
+    return out
+}
+
+fn display_signature(file_path: string, data: []u8) -> Result[int in 0..=255, CsError] {
+    mut slice_lo := 0
+    mut slice_hi := data.len
+    mut format_str := ""
+    if data.len >= 8 && read_u32_be(data, 0) == FAT_MAGIC {
+        nfat := int(read_u32_be(data, 4))
+        mut archs := list()
+        mut first_off := -1
+        mut first_sz := 0
+        for i in 0..nfat {
+            base := math.sat_add(8, math.sat_mul(i, 20))
+            ct := read_u32_be(data, base)
+            cst := read_u32_be(data, math.sat_add(base, 4))
+            off := int(read_u32_be(data, math.sat_add(base, 8)))
+            sz := int(read_u32_be(data, math.sat_add(base, 12)))
+            archs.push(arch_label(ct, cst))
+            if first_off < 0 || ct == CPU_TYPE_ARM64 {
+                first_off = off
+                first_sz = sz
+            }
+        }
+        format_str = "Mach-O universal ({strings.join(archs, " ")})"
+        end := math.sat_add(first_off, first_sz)
+        if first_off >= 0 && end >= first_off && end <= data.len {
+            slice_lo = first_off
+            slice_hi = end
+        }
+    }
+    if slice_lo < 0 || slice_hi < slice_lo || slice_hi > data.len {
+        return Err(err_msg("{file_path}: invalid fat slice"))
+    }
+    target := data[slice_lo..slice_hi]
+    layout := scan_macho(target)?
+    if format_str.is_empty() {
+        format_str = "Mach-O thin ({arch_label(layout.cputype, layout.cpusubtype)})"
+    }
+    if layout.codesig_cmd_off < 0 || layout.codesig_datasize < 20 {
+        eprint("{file_path}: code object is not signed at all")
+        return 1
+    }
+    off := layout.codesig_dataoff
+    end := math.sat_add(off, layout.codesig_datasize)
+    if off < 0 || end < off || end > target.len {
+        eprint("{file_path}: invalid LC_CODE_SIGNATURE bounds")
+        return 1
+    }
+    sb := target[off..end]
+    if sb.len < 12 || read_u32_be(sb, 0) != CSMAGIC_EMBEDDED_SIGNATURE {
+        eprint("{file_path}: invalid SuperBlob magic")
+        return 1
+    }
+    count := int(read_u32_be(sb, 8))
+    mut cd_off := -1
+    for i in 0..count {
+        idx_off := math.sat_add(12, math.sat_mul(i, 8))
+        if math.sat_add(idx_off, 8) <= sb.len {
+            slot_type := read_u32_be(sb, idx_off)
+            slot_off := int(read_u32_be(sb, math.sat_add(idx_off, 4)))
+            if slot_type == CSSLOT_CODEDIRECTORY {
+                cd_off = slot_off
+                break
+            }
+        }
+    }
+    if cd_off < 0 || cd_off > sb.len || math.sat_add(cd_off, 40) > sb.len {
+        eprint("{file_path}: missing CodeDirectory")
+        return 1
+    }
+    cd := sb[cd_off..sb.len]
+    if read_u32_be(cd, 0) != CSMAGIC_CODEDIRECTORY {
+        eprint("{file_path}: invalid CodeDirectory magic")
+        return 1
+    }
+    cd_size := read_u32_be(cd, 4)
+    cd_ver := read_u32_be(cd, 8)
+    cd_flags := read_u32_be(cd, 12)
+    ident_off := int(read_u32_be(cd, 20))
+    n_special := read_u32_be(cd, 24)
+    n_code := read_u32_be(cd, 28)
+    ident := read_cstr(cd, ident_off, cd.len)
+    flag_desc := if (cd_flags & CS_ADHOC) != 0 then "adhoc" else "none"
+    eprint("Executable={file_path}")
+    eprint("Identifier={ident}")
+    eprint("Format={format_str}")
+    eprint("CodeDirectory v={cd_ver:x} size={cd_size} flags=0x{cd_flags:x}({flag_desc}) hashes={n_code}+{n_special} location=embedded")
+    if (cd_flags & CS_ADHOC) != 0 {
+        eprint("Signature=adhoc")
+    }
+    eprint("Info.plist=not bound")
+    eprint("TeamIdentifier=not set")
+    eprint("Sealed Resources=none")
+    return 0
+}
+
+fn run(argv: []string) -> Result[int in 0..=255, CsError] {
+    if argv.len < 2 {
+        return Err(err_msg("usage: codesign [-s -] [-f] [-i ident] [-d] [-v] <file>"))
+    }
+    mut do_sign := false
+    mut do_display := false
+    mut do_verify := false
+    mut force := false
+    mut ident_opt := None
+    mut targets := list()
+
+    mut i := 1
+    for _ in 0..argv.len {
+        if i < 0 || i >= argv.len {
+            break
+        }
+        tok := argv[i]
+        if tok == "-s" || tok == "--sign" {
+            j := math.sat_add(i, 1)
+            if j < 0 || j >= argv.len {
+                return Err(err_msg("missing identity for -s"))
+            }
+            do_sign = true
+            i = math.sat_add(i, 2)
+        } else if tok == "-i" || tok == "--identifier" {
+            j := math.sat_add(i, 1)
+            if j < 0 || j >= argv.len {
+                return Err(err_msg("missing argument for -i"))
+            }
+            ident_opt = argv[j].clone()
+            i = math.sat_add(i, 2)
+        } else if tok == "-f" || tok == "--force" {
+            force = true
+            i = math.sat_add(i, 1)
+        } else if tok == "-d" || tok == "--display" {
+            do_display = true
+            i = math.sat_add(i, 1)
+        } else if tok == "-v" || tok == "--verify" || tok == "-vv" || tok == "-vvv" {
+            if !do_display {
+                do_verify = true
+            }
+            i = math.sat_add(i, 1)
+        } else if tok == "-dv" || tok == "-dvv" || tok == "-dvvv" {
+            do_display = true
+            i = math.sat_add(i, 1)
+        } else if tok == "--deep" || tok == "--strict" || tok == "--no-strict" || tok == "--preserve-metadata" {
+            i = math.sat_add(i, 1)
+        } else if tok == "-o" || tok == "--options" || tok == "--entitlements" || tok == "-r" || tok == "--requirements" {
+            i = math.sat_add(i, 2)
+        } else if tok.starts_with("-") && tok.len > 1 {
+            // Handle combined short flags like -fs
+            if tok.contains("f") {
+                force = true
+            }
+            if tok.contains("d") {
+                do_display = true
+            }
+            if tok.contains("s") {
+                do_sign = true
+                i = math.sat_add(i, 2)
+                continue
+            }
+            i = math.sat_add(i, 1)
+        } else {
+            targets.push(tok.clone())
+            i = math.sat_add(i, 1)
+        }
+    }
+    if targets.len == 0 {
+        return Err(err_msg("no target file specified"))
+    }
+    if do_sign {
+        for ti in 0..targets.len {
+            tpath := targets[ti]
+            raw := fs.read(tpath) or _ {
+                return Err(err_msg("{tpath}: No such file or directory"))
+            }
+            orig_mode := fs.stat(tpath) or fs.Info{kind: .File, size: 0, mode: 0o755, modified_ns: 0}
+            ident := ident_opt.clone() or path.of(tpath).name()
+            signed := sign_thin_adhoc([]u8(raw), ident, force, tpath)?
+            fs.write(tpath, signed.raw_str()) or _ {
+                return Err(err_msg("failed to write signed binary: {tpath}"))
+            }
+            m := orig_mode.mode & u32(0o7777)
+            if m != 0 {
+                _ := fs.set_mode(tpath, m)
+            }
+        }
+        return 0
+    }
+    if do_display {
+        raw := fs.read(targets[0]) or _ {
+            return Err(err_msg("{targets[0]}: No such file or directory"))
+        }
+        return display_signature(targets[0], []u8(raw))
+    }
+    if do_verify {
+        // FREEDOM policy: never enforce signature rejection; verify target exists and allow.
+        for ti in 0..targets.len {
+            if !fs.exists(targets[ti]) {
+                return Err(err_msg("{targets[ti]}: No such file or directory"))
+            }
+        }
+        return 0
+    }
+    return Err(err_msg("no operation specified"))
+}
+
+fn main() {
+    argv := os.args()
+    switch run(argv) {
+        case Ok(code):
+            os.exit(code)
+        case Err(.Msg(text)):
+            eprint("{text}")
+            os.exit(1)
+    }
+}

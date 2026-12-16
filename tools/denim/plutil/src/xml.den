@@ -1,0 +1,539 @@
+// SPDX-License-Identifier: MPL-2.0
+// XML1 property list parser and serializer.
+use std.math
+use std.strings
+
+struct XmlCursor {
+    b: [..]u8
+    pos: int
+}
+
+impl XmlCursor {
+    fn new(data: []u8) -> XmlCursor {
+        mut copy := list()
+        copy.reserve(data.len)
+        for i in 0..data.len {
+            copy.push(data[i])
+        }
+        return XmlCursor{b: own copy, pos: 0}
+    }
+
+    fn eof(self) -> bool {
+        return self.pos < 0 || self.pos >= self.b.len
+    }
+
+    fn peek(self) -> u8 {
+        if self.pos < 0 || self.pos >= self.b.len {
+            return 0
+        }
+        return self.b[self.pos]
+    }
+
+    fn starts_with(self, pat: string) -> bool {
+        pb := []u8(pat)
+        if self.pos < 0 || math.sat_add(self.pos, pb.len) > self.b.len {
+            return false
+        }
+        for i in 0..pb.len {
+            idx := math.sat_add(self.pos, i)
+            if idx < 0 || idx >= self.b.len || self.b[idx] != pb[i] {
+                return false
+            }
+        }
+        return true
+    }
+
+    fn skip_ws_and_comments(mut self) -> Result[void, PlistError] {
+        for _ in 0..self.b.len {
+            if self.eof() {
+                break
+            }
+            c := self.peek()
+            if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+                self.pos = math.sat_add(self.pos, 1)
+                continue
+            }
+            if self.starts_with("<!--") {
+                self.pos = math.sat_add(self.pos, 4)
+                mut closed := false
+                for _ in 0..self.b.len {
+                    if self.eof() {
+                        break
+                    }
+                    if self.starts_with("-->") {
+                        self.pos = math.sat_add(self.pos, 3)
+                        closed = true
+                        break
+                    }
+                    self.pos = math.sat_add(self.pos, 1)
+                }
+                if !closed {
+                    return Err(perr("unterminated XML comment"))
+                }
+                continue
+            }
+            if self.starts_with("<?") {
+                self.pos = math.sat_add(self.pos, 2)
+                mut closed := false
+                for _ in 0..self.b.len {
+                    if self.eof() {
+                        break
+                    }
+                    if self.starts_with("?>") {
+                        self.pos = math.sat_add(self.pos, 2)
+                        closed = true
+                        break
+                    }
+                    self.pos = math.sat_add(self.pos, 1)
+                }
+                if !closed {
+                    return Err(perr("unterminated XML processing instruction"))
+                }
+                continue
+            }
+            if self.starts_with("<!DOCTYPE") {
+                self.pos = math.sat_add(self.pos, 9)
+                mut depth := 1
+                for _ in 0..self.b.len {
+                    if self.eof() || depth <= 0 {
+                        break
+                    }
+                    ch := self.peek()
+                    if ch == '<' {
+                        depth = math.sat_add(depth, 1)
+                    } else if ch == '>' {
+                        depth = math.sat_sub(depth, 1)
+                    }
+                    self.pos = math.sat_add(self.pos, 1)
+                }
+                continue
+            }
+            break
+        }
+        return
+    }
+}
+
+struct XmlTag {
+    name: string
+    closing: bool
+    self_closing: bool
+}
+
+fn read_tag(mut cur: XmlCursor) -> Result[XmlTag, PlistError] {
+    cur.skip_ws_and_comments()?
+    if cur.eof() || cur.peek() != '<' {
+        return Err(perr("expected '<' in XML plist"))
+    }
+    cur.pos = math.sat_add(cur.pos, 1)
+    mut closing := false
+    if !cur.eof() && cur.peek() == '/' {
+        closing = true
+        cur.pos = math.sat_add(cur.pos, 1)
+    }
+    name_start := cur.pos
+    for _ in 0..cur.b.len {
+        if cur.eof() {
+            break
+        }
+        c := cur.peek()
+        if c == '>' || c == '/' || c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            break
+        }
+        cur.pos = math.sat_add(cur.pos, 1)
+    }
+    name_end := cur.pos
+    if name_start < 0 || name_end <= name_start || name_end > cur.b.len {
+        return Err(perr("empty XML tag name"))
+    }
+    tname := cur.b[name_start..name_end].raw_str().clone()
+    mut self_closing := false
+    mut in_quote := 0
+    mut found_gt := false
+    for _ in 0..cur.b.len {
+        if cur.eof() {
+            break
+        }
+        c := cur.peek()
+        if in_quote != 0 {
+            if c == in_quote {
+                in_quote = 0
+            }
+            cur.pos = math.sat_add(cur.pos, 1)
+            continue
+        }
+        if c == '"' || c == '\'' {
+            in_quote = c
+            cur.pos = math.sat_add(cur.pos, 1)
+            continue
+        }
+        if c == '/' && cur.starts_with("/>") {
+            self_closing = true
+            cur.pos = math.sat_add(cur.pos, 2)
+            found_gt = true
+            break
+        }
+        if c == '>' {
+            cur.pos = math.sat_add(cur.pos, 1)
+            found_gt = true
+            break
+        }
+        cur.pos = math.sat_add(cur.pos, 1)
+    }
+    if !found_gt {
+        return Err(perr("unterminated XML tag <{tname}>"))
+    }
+    return XmlTag{name: own tname, closing: closing, self_closing: self_closing}
+}
+
+fn unescape_xml(raw: string) -> Result[string, PlistError] {
+    b := []u8(raw)
+    mut out := list()
+    out.reserve(b.len)
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        if b[i] != '&' {
+            out.push(b[i])
+            i = math.sat_add(i, 1)
+            continue
+        }
+        mut semi := -1
+        mut j := math.sat_add(i, 1)
+        for _ in 0..16 {
+            if j < 0 || j >= b.len {
+                break
+            }
+            if b[j] == ';' {
+                semi = j
+                break
+            }
+            j = math.sat_add(j, 1)
+        }
+        if semi < 0 {
+            return Err(perr("unterminated XML entity"))
+        }
+        ent_start := math.sat_add(i, 1)
+        if ent_start < 0 || semi < ent_start || semi > b.len {
+            return Err(perr("invalid XML entity"))
+        }
+        ent := b[ent_start..semi].raw_str()
+        if ent == "amp" {
+            out.push('&')
+        } else if ent == "lt" {
+            out.push('<')
+        } else if ent == "gt" {
+            out.push('>')
+        } else if ent == "quot" {
+            out.push('"')
+        } else if ent == "apos" {
+            out.push('\'')
+        } else if ent.starts_with("#x") || ent.starts_with("#X") {
+            hex_s := ent[2..ent.len]
+            mut cp := w32(0)
+            hb := []u8(hex_s)
+            for k in 0..hb.len {
+                c := hb[k]
+                if c >= '0' && c <= '9' {
+                    cp = (cp << 4) | w32(int(c) - int(u8('0')))
+                } else if c >= 'a' && c <= 'f' {
+                    cp = (cp << 4) | w32(math.sat_add(int(c) - int(u8('a')), 10))
+                } else if c >= 'A' && c <= 'F' {
+                    cp = (cp << 4) | w32(math.sat_add(int(c) - int(u8('A')), 10))
+                }
+            }
+            push_utf8_cp(mut out, u32(cp))
+        } else if ent.starts_with("#") {
+            dec_s := ent[1..ent.len]
+            n := strings.parse_int(dec_s) or 0
+            if n >= 0 && n <= 0x10FFFF {
+                push_utf8_cp(mut out, u32(n))
+            }
+        } else {
+            return Err(perr("unknown XML entity &{ent};"))
+        }
+        i = math.sat_add(semi, 1)
+    }
+    return out.raw_str().clone()
+}
+
+fn read_text_until_close(mut cur: XmlCursor, expected: string) -> Result[string, PlistError] {
+    start := cur.pos
+    for _ in 0..cur.b.len {
+        if cur.eof() || cur.peek() == '<' {
+            break
+        }
+        cur.pos = math.sat_add(cur.pos, 1)
+    }
+    end := cur.pos
+    if start < 0 || end < start || end > cur.b.len {
+        return Err(perr("invalid XML text span"))
+    }
+    raw_text := cur.b[start..end].raw_str().clone()
+    close_tag := read_tag(mut cur)?
+    if !close_tag.closing || close_tag.name != expected {
+        return Err(perr("expected </{expected}>, got <{close_tag.name}>"))
+    }
+    return unescape_xml(raw_text)
+}
+
+fn parse_xml_value(mut cur: XmlCursor, depth: int, mut doc: PlistDoc) -> Result[int, PlistError] {
+    if depth > 128 {
+        return Err(perr("XML plist nesting too deep"))
+    }
+    tag := read_tag(mut cur)?
+    if tag.closing {
+        return Err(perr("unexpected closing tag </{tag.name}>"))
+    }
+    if tag.name == "true" {
+        if !tag.self_closing {
+            ct := read_tag(mut cur)?
+            if !ct.closing || ct.name != "true" {
+                return Err(perr("expected </true>"))
+            }
+        }
+        return doc.add(.Bool(true))
+    }
+    if tag.name == "false" {
+        if !tag.self_closing {
+            ct := read_tag(mut cur)?
+            if !ct.closing || ct.name != "false" {
+                return Err(perr("expected </false>"))
+            }
+        }
+        return doc.add(.Bool(false))
+    }
+    if tag.name == "string" {
+        if tag.self_closing {
+            return doc.add(.Str(""))
+        }
+        s := read_text_until_close(mut cur, "string")?
+        return doc.add(.Str(own s))
+    }
+    if tag.name == "integer" {
+        if tag.self_closing {
+            return doc.add(.Int(0))
+        }
+        txt := read_text_until_close(mut cur, "integer")?
+        n := strings.parse_int(txt.trim()) or _ {
+            return Err(perr("invalid integer in XML plist: {txt}"))
+        }
+        return doc.add(.Int(i64(n)))
+    }
+    if tag.name == "real" {
+        if tag.self_closing {
+            return doc.add(.Real(0.0))
+        }
+        txt := read_text_until_close(mut cur, "real")?
+        f := strings.parse_f64(txt.trim()) or _ {
+            return Err(perr("invalid real in XML plist: {txt}"))
+        }
+        return doc.add(.Real(f))
+    }
+    if tag.name == "data" {
+        if tag.self_closing {
+            return doc.add(.Data(list()))
+        }
+        txt := read_text_until_close(mut cur, "data")?
+        bytes := b64_decode(txt)?
+        return doc.add(.Data(own bytes))
+    }
+    if tag.name == "date" {
+        if tag.self_closing {
+            return Err(perr("empty <date/> element"))
+        }
+        txt := read_text_until_close(mut cur, "date")?
+        secs := parse_iso_date(txt)?
+        return doc.add(.Date(secs))
+    }
+    if tag.name == "array" {
+        if tag.self_closing {
+            return doc.add(.Array(list()))
+        }
+        mut items := list()
+        next_d := math.sat_add(depth, 1)
+        for _ in 0..cur.b.len {
+            cur.skip_ws_and_comments()?
+            if cur.starts_with("</array>") {
+                _ := read_tag(mut cur)?
+                return doc.add(.Array(own items))
+            }
+            child := parse_xml_value(mut cur, next_d, mut doc)?
+            items.push(child)
+        }
+        return Err(perr("unterminated <array>"))
+    }
+    if tag.name == "dict" {
+        if tag.self_closing {
+            return doc.add(.Dict(list(), list()))
+        }
+        mut keys := list()
+        mut vals := list()
+        next_d := math.sat_add(depth, 1)
+        for _ in 0..cur.b.len {
+            cur.skip_ws_and_comments()?
+            if cur.starts_with("</dict>") {
+                _ := read_tag(mut cur)?
+                return doc.add(.Dict(own keys, own vals))
+            }
+            ktag := read_tag(mut cur)?
+            if ktag.closing || ktag.name != "key" {
+                return Err(perr("expected <key> inside <dict>, got <{ktag.name}>"))
+            }
+            mut kstr := ""
+            if !ktag.self_closing {
+                kstr = read_text_until_close(mut cur, "key")?
+            }
+            vid := parse_xml_value(mut cur, next_d, mut doc)?
+            // Duplicate key keeps last value (matching Apple plist parser)
+            mut replaced := false
+            for ki in 0..keys.len {
+                if keys[ki] == kstr && ki < vals.len {
+                    vals[ki] = vid
+                    replaced = true
+                    break
+                }
+            }
+            if !replaced {
+                keys.push(own kstr)
+                vals.push(vid)
+            }
+        }
+        return Err(perr("unterminated <dict>"))
+    }
+    return Err(perr("unexpected XML plist tag <{tag.name}>"))
+}
+
+pub fn parse_xml(data: []u8) -> Result[PlistDoc, PlistError] {
+    mut cur := XmlCursor.new(data)
+    // Skip optional UTF-8 BOM
+    if cur.b.len >= 3 && cur.b[0] == 0xEF && cur.b[1] == 0xBB && cur.b[2] == 0xBF {
+        cur.pos = 3
+    }
+    cur.skip_ws_and_comments()?
+    root_tag := read_tag(mut cur)?
+    if root_tag.closing || root_tag.name != "plist" {
+        return Err(perr("expected <plist> root element"))
+    }
+    if root_tag.self_closing {
+        return Err(perr("empty <plist/> element"))
+    }
+    mut doc := PlistDoc.new()
+    root_id := parse_xml_value(mut cur, 0, mut doc)?
+    cur.skip_ws_and_comments()?
+    close_tag := read_tag(mut cur)?
+    if !close_tag.closing || close_tag.name != "plist" {
+        return Err(perr("expected </plist>"))
+    }
+    doc.root = root_id
+    return doc
+}
+
+// XML1 serializer
+fn write_tabs(mut sb: strings.Builder, depth: int) {
+    for _ in 0..depth {
+        sb.write("\t")
+    }
+}
+
+fn write_xml_escaped(mut sb: strings.Builder, s: string) {
+    b := []u8(s)
+    for i in 0..b.len {
+        c := b[i]
+        if c == '&' {
+            sb.write("&amp;")
+        } else if c == '<' {
+            sb.write("&lt;")
+        } else if c == '>' {
+            sb.write("&gt;")
+        } else {
+            sb.buf.push(c)
+        }
+    }
+}
+
+fn serialize_xml_node(doc: PlistDoc, id: int, depth: int, mut sb: strings.Builder) {
+    if depth > 64 {
+        return
+    }
+    n := node_at(doc, id) or { return }
+    switch n {
+        case .Null:
+            write_tabs(mut sb, depth)
+            sb.write("<string></string>\n")
+        case .Bool(v):
+            write_tabs(mut sb, depth)
+            sb.write(if v then "<true/>\n" else "<false/>\n")
+        case .Int(v):
+            write_tabs(mut sb, depth)
+            sb.write("<integer>{v}</integer>\n")
+        case .Real(v):
+            write_tabs(mut sb, depth)
+            sb.write("<real>{v}</real>\n")
+        case .Str(s):
+            write_tabs(mut sb, depth)
+            sb.write("<string>")
+            write_xml_escaped(mut sb, s)
+            sb.write("</string>\n")
+        case .Data(bytes):
+            write_tabs(mut sb, depth)
+            sb.write("<data>\n")
+            write_tabs(mut sb, depth)
+            sb.write(b64_encode(bytes))
+            sb.write("\n")
+            write_tabs(mut sb, depth)
+            sb.write("</data>\n")
+        case .Date(secs):
+            write_tabs(mut sb, depth)
+            sb.write("<date>")
+            sb.write(format_iso_date(secs))
+            sb.write("</date>\n")
+        case .Array(items):
+            write_tabs(mut sb, depth)
+            if items.len == 0 {
+                sb.write("<array/>\n")
+                return
+            }
+            sb.write("<array>\n")
+            next_d := math.sat_add(depth, 1)
+            for i in 0..items.len {
+                serialize_xml_node(doc, items[i], next_d, mut sb)
+            }
+            write_tabs(mut sb, depth)
+            sb.write("</array>\n")
+        case .Dict(keys, vals):
+            write_tabs(mut sb, depth)
+            if keys.len == 0 {
+                sb.write("<dict/>\n")
+                return
+            }
+            sb.write("<dict>\n")
+            next_d := math.sat_add(depth, 1)
+            order := sorted_indices(keys)
+            for oi in 0..order.len {
+                idx := order[oi]
+                if idx >= 0 && idx < keys.len && idx < vals.len {
+                    write_tabs(mut sb, next_d)
+                    sb.write("<key>")
+                    write_xml_escaped(mut sb, keys[idx])
+                    sb.write("</key>\n")
+                    serialize_xml_node(doc, vals[idx], next_d, mut sb)
+                }
+            }
+            write_tabs(mut sb, depth)
+            sb.write("</dict>\n")
+    }
+}
+
+pub fn serialize_xml(doc: PlistDoc) -> string {
+    mut sb := strings.Builder.with_cap(512)
+    sb.write(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+`)
+    serialize_xml_node(doc, doc.root, 0, mut sb)
+    sb.write("</plist>\n")
+    return sb.finish()
+}
