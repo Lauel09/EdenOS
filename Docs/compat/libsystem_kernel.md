@@ -1,4 +1,47 @@
-# libsystem_kernel - rolling compat notes (latest: C279 breadth 25, CANON Phase 1)
+# libsystem_kernel - rolling compat notes (latest: C284 breadth 26, CANON Phase 1)
+
+- Probe tools/tests/C284-probe.c: C279's set unchanged plus 6 c284
+  groups (host golden 6b5902dc, two identical host runs plus --check-host
+  C284-CHECK PASS n=2677; c233.thr.task_threads and c273.kq.proc are
+  host-nondeterministic and listed in known_outoflane).
+  - c284.fd: dup2 same and high fd (high fd clamped to RLIMIT_NOFILE
+    minus 1 and compared as eq/ge, since the guest's limit is lower
+    than the host's: C284 r1 saw dup2(1000) EBADF and F_DUPFD(1000)
+    EINVAL in the guest, so the raw fd number is not pinned),
+    F_DUPFD min 0 and high, dup(-1),
+    close twice, read/write on a closed fd, pipe end accmodes,
+    read on the write end, write on the read end, nonblocking fill to
+    EAGAIN, drain to EOF.
+  - c284.lock3: F_SETLKW blocks until the holder unlocks (>=100ms),
+    child F_SETLK conflict EAGAIN(35), child F_GETLK sees F_WRLCK with
+    l_pid>0, flock LOCK_NB conflict, OFD set/get supported on host,
+    pipe F_FULLFSYNC/F_GETPATH/F_PREALLOCATE EBADF(9),
+    F_GET/SETNOSIGPIPE roundtrip.
+  - c284.mm2: madvise SEQUENTIAL/RANDOM/NORMAL, MAP_NORESERVE, mmap
+    fd -1 without MAP_ANON EBADF, mincore on PROT_NONE and length 0
+    succeed, file mapping MADV_DONTNEED reloads from the file,
+    msync MS_INVALIDATE.
+  - c284.sigt: sigwait consumes a coalesced pending SIGUSR1 (nothing
+    left pending), sigsuspend with handler EINTR, SA_NODEFER vs default
+    handler-time mask, signal() previous dispositions, sigaction
+    get-only, bad signo EINVAL.
+  - c284.spawn: posix_spawn missing file returns ENOENT(2) without
+    setting errno, spawnp missing same, addopen+adddup2, dup2 then
+    close, close then dup2 (source fd >= 50), dup2 same fd,
+    addchdir+addopen order (open path relative to the new cwd).
+  - c284.sem: sem_init ENOSYS(78) on macOS 26 (pshared and not), named
+    sem_open trywait/post/wait, sem_wait EINTR on SIGALRM,
+    cross-process post; sem_timedwait is absent at runtime
+    (dlsym present=0).
+- Probes that crashed or hung on the host while writing this set and
+  were dropped or reordered: posix_spawn_file_actions_addchdir(NULL)
+  segfaults the host, and a second sigwait for a coalesced standard
+  signal never returns.
+- Guest result (../fleet/test-results/C284.md, PASS 03:41:05 for the
+  refiled request; the tester numbered the rerun r1 again): PASS,
+  n=2677 diffs=72 known_outoflane=72 inlane=0. The 72 are the C279
+  set's already-classified kernel handovers/FREEDOM plus the two
+  host-nondeterministic lines; no new in-lane diff.
 
 - Probe tools/tests/C279-probe.c: C273's set unchanged plus 7 c279
   groups (host golden two identical runs sha256 a8c6b780, --check-host
