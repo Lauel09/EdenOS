@@ -2094,13 +2094,6 @@ static BOOL hostIsBigEndian(void)
    host raster from the strips for plain uncompressed chunky pages. */
 static CGImageRef tiff_native_image(const unsigned char *p, uint32_t len, const tiffinfo *ti)
 {
-    printf("F139S var DBG tiffnative bits=%d hasBits=%d photo=%d hasPhoto=%d spp=%d extra=%d hasExtra=%d strips=%d rps=%u icc=%u bpc=%d comp=%d planar=%d orient=%d\n",
-           ti->bits, ti->hasBits?1:0, ti->photometric, ti->hasPhotometric?1:0,
-           ti->hasSPP?ti->spp:-1, ti->extra, ti->hasExtra?1:0, ti->nStrips,
-           ti->hasRPS?ti->rowsPerStrip:0, ti->hasICC?ti->iccLen:0,
-           ti->hasBits?ti->bits:0, ti->hasCompression?ti->compression:-1,
-           ti->hasPlanar?ti->planar:-1, ti->hasOrientation?ti->orientation:-1);
-    fflush(stdout);
     if (!ti->hasWidth || !ti->hasHeight || ti->width == 0 || ti->height == 0) return NULL;
     if (!ti->hasBits || (ti->bits != 8 && ti->bits != 16)) return NULL;
     if (ti->hasCompression && ti->compression != 1) return NULL;
@@ -2117,7 +2110,7 @@ static CGImageRef tiff_native_image(const unsigned char *p, uint32_t len, const 
     size_t need = rowBytes * H;
     size_t have = 0;
     for (int s = 0; s < ti->nStrips; s++) have += ti->stripBytes[s];
-    if (have < need) { printf("F139S var DBG tiffnative bail=have have=%zu need=%zu\n", have, need); fflush(stdout); return NULL; }
+    if (have < need) return NULL;
     uint32_t rps = ti->hasRPS && ti->rowsPerStrip ? ti->rowsPerStrip : (uint32_t)H;
     unsigned char *rows = malloc(need);
     if (!rows) return NULL;
@@ -2185,9 +2178,6 @@ static CGImageRef tiff_native_image(const unsigned char *p, uint32_t len, const 
     CGColorSpaceRelease(cs);
     if (out != rows) free(out);
     else free(rows);
-    printf("F139S var DBG tiffnative result=%d bpp=%zu alpha=%u\n", result!=NULL?1:0,
-           result?CGImageGetBitsPerPixel(result):0, result?(unsigned)(CGImageGetBitmapInfo(result)&kCGBitmapAlphaInfoMask):0);
-    fflush(stdout);
     return result;
 }
 

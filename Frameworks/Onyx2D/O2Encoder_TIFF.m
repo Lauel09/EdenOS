@@ -373,13 +373,6 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self,O2ImageRef image,CFDictionary
   O2BitmapInfo   imageByteOrder=(O2BitmapInfo)(imageBitmapInfo&kO2BitmapByteOrderMask);
   int             sourceSamples=(int)(O2ImageGetBitsPerPixel(image)/(O2ImageGetBitsPerComponent(image)?O2ImageGetBitsPerComponent(image):8));
   int             littleSamples=(imageByteOrder==kO2BitmapByteOrder16Little || imageByteOrder==kO2BitmapByteOrder32Little);
-  printf("F139S var DBG tiffenc w=%zu h=%zu bpc=%zu bpp=%zu alpha=%u order=%u model=%d gray=%d hasAlpha=%d assoc=%d srcSamples=%d little=%d\n",
-         imageWidth,imageHeight,O2ImageGetBitsPerComponent(image),O2ImageGetBitsPerPixel(image),
-         (unsigned)imageAlphaInfo,(unsigned)imageByteOrder,
-         imageColorSpace!=NULL?(int)O2ColorSpaceGetModel(imageColorSpace):-1,
-         imageIsGray?1:0,imageHasAlpha?1:0,associatedAlpha?1:0,sourceSamples,littleSamples?1:0);
-  fflush(stdout);
-
   int tiffBitsPerComponent=8;
   CFDataRef rawProvider=NULL;
   if(O2ImageGetBitsPerComponent(image)==16 && sourceSamples>=1 && sourceSamples<=4 &&
@@ -394,69 +387,72 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self,O2ImageRef image,CFDictionary
   int tiffBytesPerRow=(tiffBitsPerPixel*imageWidth)/8;
   
   size_t tiffPixelByteCount=imageHeight*tiffBytesPerRow;
-    
-  uint32_t idealStripSize=MAX(8192,tiffBytesPerRow); // 8k recommended by spec.
-  uint32_t rowsPerStrip=(idealStripSize/tiffBytesPerRow);
-  uint32_t stripSize=rowsPerStrip*tiffBytesPerRow;
-  uint32_t stripCount=(tiffPixelByteCount+(stripSize-1))/stripSize;
-  uint32_t stripOffsetsPosition;
-  uint32_t stripOffsets[stripCount];
-  uint32_t stripByteCountsPosition;
-  uint32_t stripByteCounts[stripCount];
+
+  /* Host layout (F151 probe): strips first (RowsPerStrip =
+     floor(131072/rowBytes), capped at the height, at least 1), then
+     the IFD with ascending tags; external BitsPerSample,
+     StripByteCounts, StripOffsets, SampleFormat arrays and any ICC
+     profile (tag 8773) follow the IFD in that order. */
+  CFDataRef iccData=properties!=NULL?(CFDataRef)CFDictionaryGetValue(properties,CFSTR("EdenTIFFICCData")):NULL;
+  uint32_t iccLen=iccData!=NULL?(uint32_t)CFDataGetLength(iccData):0;
+  if(iccLen==0) iccData=NULL;
+  uint32_t tagCount=14+(imageHasAlpha?1:0)+(iccLen>0?1:0);
+  uint32_t stripSize=(uint32_t)tiffPixelByteCount;
+  uint32_t rowsPerStrip=(uint32_t)imageHeight;
+  if(tiffBytesPerRow>0 && imageHeight>0){
+   uint32_t bySize=131072u/(uint32_t)tiffBytesPerRow;
+   if(bySize==0) bySize=1;
+   if(bySize<rowsPerStrip) rowsPerStrip=bySize;
+  }
+  uint32_t stripCount=rowsPerStrip>0?(uint32_t)((imageHeight+rowsPerStrip-1)/rowsPerStrip):1;
+  if(stripCount==0) stripCount=1;
+  uint32_t *stripOffsets=NULL,*stripByteCounts=NULL;
+  if(stripCount>1){
+   stripOffsets=NSZoneMalloc(NULL,stripCount*sizeof(uint32_t));
+   stripByteCounts=NSZoneMalloc(NULL,stripCount*sizeof(uint32_t));
+  }
   O2argb8u imageRowBuffer[imageWidth];
   O2argb8u *imageRow;
   uint8_t tiffRowBuffer[tiffBytesPerRow];
-      
-  int strip,y=0;
-  
-  for(strip=0;strip<stripCount;strip++)
-   stripOffsets[strip]=stripByteCounts[strip]=0;
-  
-  beginBuffering(self);
 
-  putUnsigned32(self,currentPosition(self)+4);
+  int y=0;
 
-  putUnsigned16(self,imageHasAlpha?13:12);
-  putUnsigned16(self,NSTIFFTagImageWidth);
-  encodeUnsigned16OrUnsigned32(self,imageWidth);
-  putUnsigned16(self,NSTIFFTagImageLength);
-  encodeUnsigned16OrUnsigned32(self,imageHeight);
-  putUnsigned16(self,NSTIFFTagBitsPerSample);
-  uint32_t bpsPosition=reserveArrayOfUnsigned16(self);
-  putUnsigned16(self,NSTIFFTagCompression);
-  encodeUnsigned16(self,NSTIFFCompression_none);
-  if(imageHasAlpha){
-   putUnsigned16(self,NSTIFFTagExtraSamples);
-   encodeUnsigned16(self,associatedAlpha?NSTIFFExtraSamples_associatedAlpha:NSTIFFExtraSamples_unassociatedAlpha);
+  if(self->_mutableBytes==NULL)
+   beginBuffering(self);
+
+  uint32_t imageStart=currentPosition(self);
+  bool firstImage=!self->_wroteImage;
+  uint32_t stripStart=imageStart+(firstImage?4:0);
+  uint32_t ifdOffset=stripStart+stripSize;
+  uint32_t extOffset=ifdOffset+2+tagCount*12+4;
+  uint32_t bpsOffset=0,sampleFormatOffset=0,iccOffset=0;
+  uint32_t byteCountsOffset=0,stripOffsetsOffset=0;
+  if(tiffSamplesPerPixel>2){bpsOffset=extOffset;extOffset+=(uint32_t)tiffSamplesPerPixel*2;}
+  if(stripCount>1){
+   uint32_t s;
+   byteCountsOffset=extOffset;extOffset+=stripCount*4;
+   stripOffsetsOffset=extOffset;extOffset+=stripCount*4;
+   for(s=0;s<stripCount;s++){
+    uint32_t rowsLeft=(uint32_t)imageHeight-s*rowsPerStrip;
+    uint32_t rowsHere=rowsLeft<rowsPerStrip?rowsLeft:rowsPerStrip;
+    stripByteCounts[s]=rowsHere*(uint32_t)tiffBytesPerRow;
+    stripOffsets[s]=stripStart+s*rowsPerStrip*(uint32_t)tiffBytesPerRow;
+   }
   }
-  putUnsigned16(self,NSTIFFTagPhotometricInterpretation);
-  encodeUnsigned16(self,imageIsGray?NSTIFFPhotometricInterpretationBlackIsZero:NSTIFFPhotometricInterpretationRGB);
-  putUnsigned16(self,NSTIFFTagStripOffsets);
-  stripOffsetsPosition=reserveArrayOfUnsigned32(self);
-  putUnsigned16(self,NSTIFFTagSamplesPerPixel);
-  encodeUnsigned16(self,tiffSamplesPerPixel);
-  putUnsigned16(self,NSTIFFTagRowsPerStrip);
-  encodeUnsigned32(self,rowsPerStrip);
-  putUnsigned16(self,NSTIFFTagStripByteCounts);
-  stripByteCountsPosition=reserveArrayOfUnsigned32(self);
-  putUnsigned16(self,NSTIFFTagXResolution);
-  uint32_t xResolutionPosition=reserveRational(self);
-  putUnsigned16(self,NSTIFFTagYResolution);
-  uint32_t yResolutionPosition=reserveRational(self);
-  putUnsigned16(self,NSTIFFTagResolutionUnit);
-  encodeUnsigned16(self,NSTIFFResolutionUnit_inch);
-  
-  uint32_t nextEntryOffsetPosition=currentPosition(self);
-  putUnsigned32(self,0);
-  
-  for(strip=0;strip<stripCount;strip++){
-   int row,rowCount=MIN(rowsPerStrip,imageHeight-(strip*rowsPerStrip));
-   
-   stripOffsets[strip]=currentPosition(self);
-   
-   uint32_t compressedSize=rowCount*tiffBytesPerRow;
-   
-   for(row=0;row<rowCount;row++,y++){
+  if(tiffSamplesPerPixel>2){sampleFormatOffset=extOffset;extOffset+=(uint32_t)tiffSamplesPerPixel*2;}
+  if(iccLen>0){iccOffset=extOffset;extOffset+=iccLen;}
+
+  if(self->_hasPendingNext){
+   putUnsigned32AtPosition(self,ifdOffset,(uint32_t)self->_pendingNextPos);
+   self->_hasPendingNext=false;
+  }
+  if(firstImage)
+   putUnsigned32(self,ifdOffset);
+
+   {
+   int row;
+
+   for(row=0;row<(int)imageHeight;row++,y++){
    
     if(tiffBitsPerComponent==16){
      const uint8_t *rowBytes=CFDataGetBytePtr(rawProvider)+(size_t)y*O2ImageGetBytesPerRow(image);
@@ -516,27 +512,92 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self,O2ImageRef image,CFDictionary
 
      putBytes(self,tiffRowBuffer,tiffBytesPerRow);
     }
-   };
-   
-   stripByteCounts[strip]=compressedSize;
+   }
   }
-  
-  encodeArrayOfUnsigned32AtPosition(self,stripOffsets,stripCount,stripOffsetsPosition);
-  encodeArrayOfUnsigned32AtPosition(self,stripByteCounts,stripCount,stripByteCountsPosition);
-  uint16_t bps[4]={(uint16_t)tiffBitsPerComponent,(uint16_t)tiffBitsPerComponent,(uint16_t)tiffBitsPerComponent,(uint16_t)tiffBitsPerComponent};
-  encodeArrayOfUnsigned16AtPosition(self,bps,tiffSamplesPerPixel,bpsPosition);
-  encodeRationalAtPosition(self,72.0,xResolutionPosition);
-  encodeRationalAtPosition(self,72.0,yResolutionPosition);
-  
+
+  putUnsigned16(self,tagCount);
+  putUnsigned16(self,NSTIFFTagImageWidth);
+  encodeUnsigned16OrUnsigned32(self,imageWidth);
+  putUnsigned16(self,NSTIFFTagImageLength);
+  encodeUnsigned16OrUnsigned32(self,imageHeight);
+  putUnsigned16(self,NSTIFFTagBitsPerSample);
+  putUnsigned16(self,NSTIFFTypeSHORT);
+  putUnsigned32(self,tiffSamplesPerPixel);
+  if(tiffSamplesPerPixel==1){putUnsigned16(self,(uint16_t)tiffBitsPerComponent);putUnsigned16(self,0);}
+  else if(tiffSamplesPerPixel==2){putUnsigned16(self,(uint16_t)tiffBitsPerComponent);putUnsigned16(self,(uint16_t)tiffBitsPerComponent);}
+  else putUnsigned32(self,bpsOffset);
+  putUnsigned16(self,NSTIFFTagCompression);
+  encodeUnsigned16(self,NSTIFFCompression_none);
+  putUnsigned16(self,NSTIFFTagPhotometricInterpretation);
+  encodeUnsigned16(self,imageIsGray?NSTIFFPhotometricInterpretationBlackIsZero:NSTIFFPhotometricInterpretationRGB);
+  putUnsigned16(self,0x010a); /* FillOrder = 1 */
+  encodeUnsigned16(self,1);
+  putUnsigned16(self,NSTIFFTagStripOffsets);
+  if(stripCount>1){putUnsigned16(self,NSTIFFTypeLONG);putUnsigned32(self,stripCount);putUnsigned32(self,stripOffsetsOffset);}
+  else encodeUnsigned32(self,stripStart);
+  putUnsigned16(self,NSTIFFTagOrientation);
+  encodeUnsigned16(self,1);
+  putUnsigned16(self,NSTIFFTagSamplesPerPixel);
+  encodeUnsigned16(self,tiffSamplesPerPixel);
+  putUnsigned16(self,NSTIFFTagRowsPerStrip);
+  encodeUnsigned16OrUnsigned32(self,rowsPerStrip);
+  putUnsigned16(self,NSTIFFTagStripByteCounts);
+  if(stripCount>1){putUnsigned16(self,NSTIFFTypeLONG);putUnsigned32(self,stripCount);putUnsigned32(self,byteCountsOffset);}
+  else encodeUnsigned32(self,stripSize);
+  putUnsigned16(self,0x011c); /* PlanarConfiguration = 1 */
+  encodeUnsigned16(self,1);
+  putUnsigned16(self,NSTIFFTagResolutionUnit);
+  encodeUnsigned16(self,NSTIFFResolutionUnit_inch);
+  if(imageHasAlpha){
+   putUnsigned16(self,NSTIFFTagExtraSamples);
+   encodeUnsigned16(self,associatedAlpha?NSTIFFExtraSamples_associatedAlpha:NSTIFFExtraSamples_unassociatedAlpha);
+  }
+  putUnsigned16(self,NSTIFFTagSampleFormat);
+  putUnsigned16(self,NSTIFFTypeSHORT);
+  putUnsigned32(self,tiffSamplesPerPixel);
+  if(tiffSamplesPerPixel==1){putUnsigned16(self,1);putUnsigned16(self,0);}
+  else if(tiffSamplesPerPixel==2){putUnsigned16(self,1);putUnsigned16(self,1);}
+  else putUnsigned32(self,sampleFormatOffset);
+  if(iccLen>0){
+   putUnsigned16(self,0x8773); /* InterColorProfile */
+   putUnsigned16(self,7); /* NSTIFFTypeUNDEFINED */
+   putUnsigned32(self,iccLen);
+   putUnsigned32(self,iccOffset);
+  }
+
+  uint32_t nextEntryOffsetPosition=currentPosition(self);
+  putUnsigned32(self,0);
+  if(!lastImage){
+   self->_pendingNextPos=nextEntryOffsetPosition;
+   self->_hasPendingNext=true;
+  }
+
+  {
+   int si;
+   if(bpsOffset!=0)
+    for(si=0;si<tiffSamplesPerPixel;si++) putUnsigned16(self,(uint16_t)tiffBitsPerComponent);
+   if(stripCount>1){
+    uint32_t s;
+    for(s=0;s<stripCount;s++) putUnsigned32(self,stripByteCounts[s]);
+    for(s=0;s<stripCount;s++) putUnsigned32(self,stripOffsets[s]);
+   }
+   if(sampleFormatOffset!=0)
+    for(si=0;si<tiffSamplesPerPixel;si++) putUnsigned16(self,1);
+   if(iccLen>0)
+    putBytes(self,(uint8_t *)CFDataGetBytePtr(iccData),iccLen);
+  }
+
   if(rawProvider!=NULL)
    CFRelease(rawProvider);
+  if(stripOffsets!=NULL) NSZoneFree(NULL,stripOffsets);
+  if(stripByteCounts!=NULL) NSZoneFree(NULL,stripByteCounts);
 
-  if(!lastImage)
-   putUnsigned32AtPosition(self,currentPosition(self),nextEntryOffsetPosition);
-   
-  endBuffering(self);
+  self->_wroteImage=true;
+  if(lastImage)
+   endBuffering(self);
 }
 
 void O2TIFFEncoderEnd(O2TIFFEncoderRef self) {
-
+ if(self->_mutableBytes!=NULL)
+  endBuffering(self);
 }

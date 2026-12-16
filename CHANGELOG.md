@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-16 - F151 gate PASS: ImageIO breadth 20 (CGColorSpaceCopyICCData host profiles incl GenericCMYK, PNG sRGB/iCCP+cICP rules, JPEG APP2 rule, TIFF host layout+ICC tag 8773 multi-strip rule; warm PASS F151-GATE checks=123; promoted CoreGraphics 092788e6 Onyx2D fcfd7b59 ImageIO d7dd6770)
 ## 2026-12-16 - C218 gate PASS: libsystem_kernel breadth 15 probe-only (147 new cases/12 groups on C212 corpus; warm PASS C218-CHECK n=1669 diffs=58 known=58 incl aio lio_wait + ptrace handovers; promoted C218-probe 64dffd93)
 ## 2026-12-16 - C217 gate PASS: libxpc breadth 24 (session/conn peer-CS second-call traps, transaction unmatched-end trap, named-conn audit token -1s, xpc_hash error-as-dict; warm PASS x2 C217-DIFF pass=220 known=1; promoted libxpc 98096a16)
 ## 2026-12-16 - B100 gate PASS: Security breadth 42 (SecItemCopyMatching edges, trust/SSL setters, SecKey bad sizes, local MD2 per RFC1319 - libcommonCrypto lacks CC_MD2, EC encrypt-transform, ACL/CMS/PKCS12 edges; warm+cold PASS x4 B100-CHECK; promoted Security bb0a40d5)

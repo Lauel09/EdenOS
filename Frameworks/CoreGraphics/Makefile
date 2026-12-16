@@ -43,6 +43,7 @@ HEADERS= \
 	CGAffineTransform.h \
 	CGBitmapContext.h \
 	CGColor.h \
+	CGColorConversionInfo.h \
 	CGColorSpace.h \
 	CGContext.h \
 	CGConversions.h \

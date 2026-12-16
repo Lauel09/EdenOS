@@ -12,6 +12,7 @@
 #import <ImageIO/CGImageMetadata.h>
 #include "../../Libraries/Libsystem/eden_unimpl.h"
 #include "ShareICCData.h"
+#include "F151AdobePNGProfile.h"
 #import <CoreGraphics/CGImage.h>
 #import <CoreGraphics/CGColorSpace.h>
 #import <CoreGraphics/CGDataProvider.h>
@@ -482,19 +483,31 @@ static void append_iccp_chunk(CFMutableDataRef out)
     CFRelease(iccp);
 }
 
-/* iCCP chunk carrying the image's own profile (zlib-compressed here). */
-static void append_iccp_profile_chunk(CFMutableDataRef out, CFDataRef profile)
+/* iCCP chunk carrying the image's own profile (zlib-compressed here).
+   Host (F151 probe): profile name is the colour-space name and the
+   payload is zlib level 6 of CGColorSpaceCopyICCData, except
+   AdobeRGB1998 where the host PNG profile is 544 B, not 560 B. */
+static void append_iccp_profile_chunk(CFMutableDataRef out, CFDataRef profile, CFStringRef csName)
 {
     if (!profile || CFDataGetLength(profile) <= 0) return;
-    uLongf bound = compressBound((uLong)CFDataGetLength(profile));
+    char namebuf[128] = "ICC Profile";
+    if (csName != NULL)
+        CFStringGetCString(csName, namebuf, sizeof namebuf, kCFStringEncodingUTF8);
+    const unsigned char *bytes = CFDataGetBytePtr(profile);
+    uLong srcLen = (uLong)CFDataGetLength(profile);
+    if (strcmp(namebuf, "kCGColorSpaceAdobeRGB1998") == 0 && srcLen == 560) {
+        bytes = kF151AdobePNGProfile;
+        srcLen = sizeof kF151AdobePNGProfile;
+    }
+    uLongf bound = compressBound(srcLen);
     unsigned char *cb = malloc(bound);
     if (!cb) return;
-    if (compress(cb, &bound, CFDataGetBytePtr(profile), (uLong)CFDataGetLength(profile)) != Z_OK) {
+    if (compress(cb, &bound, bytes, srcLen) != Z_OK) {
         free(cb);
         return;
     }
     CFMutableDataRef iccp = CFDataCreateMutable(NULL, 0);
-    buf_append(iccp, "ICC Profile", 11);
+    buf_append(iccp, namebuf, strlen(namebuf));
     unsigned char zero = 0;
     buf_append(iccp, &zero, 1); /* name terminator */
     buf_append(iccp, &zero, 1); /* compression method 0 (zlib) */
@@ -502,6 +515,21 @@ static void append_iccp_profile_chunk(CFMutableDataRef out, CFDataRef profile)
     append_chunk(out, "iCCP", CFDataGetBytePtr(iccp), (uint32_t)CFDataGetLength(iccp));
     CFRelease(iccp);
     free(cb);
+}
+
+/* PNG cICP chunk for the colour spaces the host tags (F151 probe). */
+static void append_cicp_chunk(CFMutableDataRef out, CFStringRef csName)
+{
+    if (csName == NULL) return;
+    unsigned char cicp[4];
+    if (CFEqual(csName, kCGColorSpaceDisplayP3)) {
+        cicp[0] = 12; cicp[1] = 13; cicp[2] = 0; cicp[3] = 1;
+    } else if (CFEqual(csName, kCGColorSpaceLinearSRGB)) {
+        cicp[0] = 1; cicp[1] = 8; cicp[2] = 0; cicp[3] = 1;
+    } else if (CFEqual(csName, kCGColorSpaceITUR_2020)) {
+        cicp[0] = 9; cicp[1] = 14; cicp[2] = 0; cicp[3] = 1;
+    } else return;
+    append_chunk(out, "cICP", cicp, 4);
 }
 
 /* Filtered+deflated IDAT payload for one pixdata frame (host rules:
@@ -572,7 +600,7 @@ static CFDataRef png_frame_idat(const pixdata *im)
 }
 
 static BOOL write_png_ex(CFMutableDataRef out, const pixdata *im, uint32_t dpiXpts, uint32_t dpiYpts, BOOL sRGB, int orientation,
-                         const f84exifextra *extra, BOOL share, CFDataRef icc)
+                         const f84exifextra *extra, BOOL share, CFDataRef icc, CFStringRef csName)
 {
     uint32_t dpiX = dpiXpts ? (uint32_t)lround(dpiXpts * 100.0 / 2.54) : 0;
     uint32_t dpiY = dpiYpts ? (uint32_t)lround(dpiYpts * 100.0 / 2.54) : 0;
@@ -584,18 +612,25 @@ static BOOL write_png_ex(CFMutableDataRef out, const pixdata *im, uint32_t dpiXp
     append_chunk(out, "IHDR", ihdr, 13);
     if (im->ctype == 3 && im->paletteCount > 0)
         append_chunk(out, "PLTE", im->palette, (uint32_t)im->paletteCount * 3);
+    /* Host (F151): RGB sRGB-named (or device, icc NULL) gets an sRGB
+       chunk; every other space with a profile gets iCCP, then cICP
+       for DisplayP3/LinearSRGB/ITUR_2020. Gray without profile: none. */
+    BOOL wroteICCP = NO;
     if (im->ctype == 2 || im->ctype == 6) {
         if (share) {
             append_iccp_chunk(out);
-        } else if (icc) {
-            append_iccp_profile_chunk(out, icc);
+        } else if (icc && !sRGB) {
+            append_iccp_profile_chunk(out, icc, csName);
+            wroteICCP = YES;
         } else {
             unsigned char srgb = 0;
             append_chunk(out, "sRGB", &srgb, 1);
         }
     } else if (icc) {
-        append_iccp_profile_chunk(out, icc);
+        append_iccp_profile_chunk(out, icc, csName);
+        wroteICCP = YES;
     }
+    if (wroteICCP) append_cicp_chunk(out, csName);
     {
         CFMutableDataRef exif = CFDataCreateMutable(NULL, 0);
         build_exif2(exif, im->w, im->h, dpiXpts, dpiYpts, sRGB, orientation, extra, NULL, 0, NO);
@@ -742,7 +777,9 @@ static BOOL transform_jpeg(CFMutableDataRef out, CFDataRef in, uint32_t imgW, ui
         buf_append(app1, xmpHdr, sizeof(xmpHdr));
         buf_append(app1, CFDataGetBytePtr(xmpPacket), CFDataGetLength(xmpPacket));
     }
-    if (icc && CFDataGetLength(icc) > 0) {
+    /* Host (F151): APP2 ICC_PROFILE for every profiled space except
+       sRGB-named; sRGB/DeviceRGB JPEGs carry no APP2. */
+    if (!sRGB && icc && CFDataGetLength(icc) > 0) {
         /* APP2 ICC_PROFILE, split so each segment stays under 64 KiB. */
         CFIndex total = CFDataGetLength(icc);
         int chunks = (int)((total + 65518) / 65519);
@@ -820,6 +857,7 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
     BOOL share;
     BOOL srgb;
     CFDataRef icc;
+    CFStringRef csName;
     double dpiXpts, dpiYpts;
     int orientation;
 }
@@ -831,6 +869,7 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
     pixdata_free(&pd);
     if (props) CFRelease(props);
     if (icc) CFRelease(icc);
+    if (csName) CFRelease(csName);
     [super dealloc];
 }
 @end
@@ -1326,7 +1365,11 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
         fr->pd = pd;
         fr->props = props ? (CFDictionaryRef)CFRetain(props) : NULL;
         fr->srgb = color_space_is_srgb(CGImageGetColorSpace(img));
-        if (CGImageGetColorSpace(img)) fr->icc = CGColorSpaceCopyICCData(CGImageGetColorSpace(img));
+        /* Host: CMYK images are converted for PNG and carry an sRGB
+           chunk, never the CMYK profile as iCCP. */
+        if (CGImageGetColorSpace(img) && CGColorSpaceGetModel(CGImageGetColorSpace(img)) != kCGColorSpaceModelCMYK)
+            fr->icc = CGColorSpaceCopyICCData(CGImageGetColorSpace(img));
+        if (CGImageGetColorSpace(img)) fr->csName = CGColorSpaceCopyName(CGImageGetColorSpace(img));
         fr->dpiXpts = dpiXpts; fr->dpiYpts = dpiYpts;
         fr->orientation = metaOrientation > 0 ? metaOrientation : orientation_from_props(props, w);
         fr->share = props && CFDictionaryGetValue(props, CFSTR("kCGImageDestinationOptimizeColorForSharing")) == kCFBooleanTrue;
@@ -1357,7 +1400,20 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
             }
         }
     } else if (w->_mode == F29MODE_TIFF) {
-        if (w->_tiffDest) O2ImageDestinationAddImage(w->_tiffDest, (O2ImageRef)img, props);
+        if (w->_tiffDest) {
+            /* Host (F151): TIFF tag 8773 carries the space profile.
+               Hand it to the Onyx2D encoder via the properties dict. */
+            CFDataRef tiffICC = CGImageGetColorSpace(img) ? CGColorSpaceCopyICCData(CGImageGetColorSpace(img)) : NULL;
+            if (tiffICC != NULL) {
+                NSMutableDictionary *m = props ? [(NSDictionary *)props mutableCopy] : [[NSMutableDictionary alloc] init];
+                [m setObject:(NSData *)tiffICC forKey:@"EdenTIFFICCData"];
+                O2ImageDestinationAddImage(w->_tiffDest, (O2ImageRef)img, (CFDictionaryRef)m);
+                [m release];
+                CFRelease(tiffICC);
+            } else {
+                O2ImageDestinationAddImage(w->_tiffDest, (O2ImageRef)img, props);
+            }
+        }
     } else if (w->_mode == F29MODE_GIF) {
         /* GIF cannot store orientation: the host bakes it into the pixels. */
         int go = orientation_from_props(props, w);
@@ -1480,13 +1536,16 @@ static BOOL write_apng(CFMutableDataRef out, NSArray *frames, int plays)
     }
     if (im->ctype == 3 && im->paletteCount > 0)
         append_chunk(out, "PLTE", im->palette, (uint32_t)im->paletteCount * 3);
+    BOOL wroteICCP = NO;
     if (im->ctype == 2 || im->ctype == 6) {
         if (first->share) append_iccp_chunk(out);
-        else if (first->icc) append_iccp_profile_chunk(out, first->icc);
+        else if (first->icc && !first->srgb) { append_iccp_profile_chunk(out, first->icc, first->csName); wroteICCP = YES; }
         else { unsigned char srgb = 0; append_chunk(out, "sRGB", &srgb, 1); }
     } else if (first->icc) {
-        append_iccp_profile_chunk(out, first->icc);
+        append_iccp_profile_chunk(out, first->icc, first->csName);
+        wroteICCP = YES;
     }
+    if (wroteICCP) append_cicp_chunk(out, first->csName);
     {
         CFMutableDataRef exif = CFDataCreateMutable(NULL, 0);
         build_exif2(exif, im->w, im->h, (uint32_t)lround(first->dpiXpts), (uint32_t)lround(first->dpiYpts),
@@ -1561,7 +1620,7 @@ bool CGImageDestinationFinalize(CGImageDestinationRef dst)
         if ([w->_pngFrames count] == 1) {
             _F84PixFrame *fr = [w->_pngFrames objectAtIndex:0];
             ok = write_png_ex(out, &fr->pd, (uint32_t)lround(fr->dpiXpts), (uint32_t)lround(fr->dpiYpts),
-                              fr->srgb, fr->orientation, fr->hasExtra ? &fr->extra : NULL, fr->share, fr->icc);
+                              fr->srgb, fr->orientation, fr->hasExtra ? &fr->extra : NULL, fr->share, fr->icc, fr->csName);
         } else if ([w->_pngFrames count] > 1) {
             int plays = 0;
             if (w->_setProps) {

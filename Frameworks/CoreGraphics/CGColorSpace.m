@@ -793,9 +793,52 @@ CGColorSpaceRef CGColorSpaceCreateWithColorSyncProfile(ColorSyncProfileRef profi
     return NULL;
 }
 
+#include "CGICCProfiles.inc"
+
+/* Host: named and variant spaces return their system ICC profile;
+   device, calibrated, uncalibrated and pattern spaces return NULL. */
+static CFDataRef iccDataForName(const char *name) {
+    if (name == NULL)
+        return NULL;
+    for (size_t i = 0; i < sizeof kCGICCProfiles / sizeof kCGICCProfiles[0]; i++) {
+        if (strcmp(name, kCGICCProfiles[i].name) == 0)
+            return CFDataCreate(NULL, kCGICCProfiles[i].data, (CFIndex)kCGICCProfiles[i].len);
+    }
+    return NULL;
+}
+
 CFDataRef CGColorSpaceCopyICCData(CGColorSpaceRef space) {
-    if (space != NULL && [space isKindOfClass:[CGColorSpace_icc class]])
+    if (space == NULL)
+        return NULL;
+    if ([space isKindOfClass:[CGColorSpace_icc class]])
         return (CFDataRef)CFRetain([(CGColorSpace_icc *)space iccData]);
+    if ([space isKindOfClass:[CGColorSpace_variant class]]) {
+        const char *name = [(CGColorSpace_variant *)space nameCString];
+        CFDataRef data = iccDataForName(name);
+        if (data != NULL)
+            return data;
+        /* Extended (non-linear) variants share the base profile (host). */
+        if (name != NULL && strcmp(name, "kCGColorSpaceExtendedSRGB") == 0)
+            return iccDataForName("kCGColorSpaceSRGB");
+        if (name != NULL && strcmp(name, "kCGColorSpaceExtendedGray") == 0)
+            return iccDataForName("kCGColorSpaceGenericGrayGamma2_2");
+        if (name != NULL && strcmp(name, "kCGColorSpaceExtendedDisplayP3") == 0)
+            return iccDataForName("kCGColorSpaceDisplayP3");
+        EDEN_UNIMPL_LOG("CoreGraphics", CGColorSpaceCopyICCData);
+        return NULL;
+    }
+    CGNamedSpace *entry = namedEntry(space);
+    if (entry != NULL) {
+        CFDataRef data = iccDataForName(entry->name);
+        if (data != NULL)
+            return data;
+        if (strcmp(entry->name, "kCGColorSpaceExtendedSRGB") == 0)
+            return iccDataForName("kCGColorSpaceSRGB");
+        if (strcmp(entry->name, "kCGColorSpaceExtendedGray") == 0)
+            return iccDataForName("kCGColorSpaceGenericGrayGamma2_2");
+        if (strcmp(entry->name, "kCGColorSpaceExtendedDisplayP3") == 0)
+            return iccDataForName("kCGColorSpaceDisplayP3");
+    }
     return NULL;
 }
 
