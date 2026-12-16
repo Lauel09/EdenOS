@@ -10,6 +10,7 @@
  * tools/tests/B90-probe.host.txt (two identical runs). */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -236,7 +237,7 @@ run(const char *name, void (*fn)(void))
 {
     fflush(stdout);
     pid_t p = fork();
-    if (p == 0) {
+    if (p == 0) { sec_test_disable_ui();
         int devnull = open("/dev/null", 1);
         if (devnull >= 0)
             dup2(devnull, 2);
@@ -772,7 +773,7 @@ static void g_null_values(void) { printf("null-values: %s\n", SecCertificateCopy
 
 int
 main(void)
-{
+{ 
     setbuf(stdout, NULL);
     certs[0] = make(cert_leaf_rsa, cert_leaf_rsa_len);
     certs[1] = make(cert_ca_ec, cert_ca_ec_len);

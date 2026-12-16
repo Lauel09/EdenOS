@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -386,7 +387,7 @@ static void section_gen(void) {
       CFRelease(p); CFRelease(nb); }
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     setvbuf(stdout, NULL, _IOLBF, 0);
     const char *sec = argc > 1 ? argv[1] : "all";
     unsigned char dig512[64];

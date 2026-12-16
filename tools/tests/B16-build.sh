@@ -34,13 +34,13 @@ init_home() {
 	h=$1
 	mkdir -p "$h/Library/Keychains" "$h/Library/Preferences"
 	kc=$h/Library/Keychains/login.keychain-db
-	if [ -s "$kc" ] && [ "$(wc -c < "$kc")" -gt 100 ] && HOME=$h security unlock-keychain -p b16test "$kc" 2>/dev/null; then
+# isolated temp keychain handled in-process via sec_test_isolate.h
 		return 0
 	fi
 	rm -f "$kc"
-	HOME=$h security create-keychain -p b16test "$kc"
-	HOME=$h security default-keychain -s "$kc"
-	HOME=$h security unlock-keychain -p b16test "$kc"
+# isolated temp keychain handled in-process via sec_test_isolate.h
+# isolated temp keychain handled in-process via sec_test_isolate.h
+# isolated temp keychain handled in-process via sec_test_isolate.h
 }
 _t=host
 if want "$@"; then

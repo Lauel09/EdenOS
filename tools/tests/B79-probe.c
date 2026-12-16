@@ -5,6 +5,7 @@
  * unknown-code format. Host golden: tools/tests/B79-probe.host.txt (two
  * identical runs). */
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <limits.h>
 #include <stdio.h>
@@ -81,7 +82,7 @@ static void show(CSSM_RETURN code) {
     printf("%d [%s]\n", (int)code, s);
 }
 
-int main(void) {
+int main(void) { sec_test_disable_ui();
     static const CSSM_RETURN edges[] = {
         0, -1, 1, 2, 22, 1000, INT_MIN, INT_MAX, -123456789, 2147483392,
         99999, 100256

@@ -448,7 +448,7 @@ OSStatus CMSEncoderUpdateContent(CMSEncoderRef e, const void *content, size_t le
     OSStatus st = enc_check_ref(e);
     if (st) return st;
     if (!content) return CMS_ERR_PARAM;
-    if (CFArrayGetCount(e->signers) == 0 && CFArrayGetCount(e->recipients) == 0) return CMS_ERR_PARAM;
+    if (CFArrayGetCount(e->signers) == 0 && CFArrayGetCount(e->recipients) == 0 && CFArrayGetCount(e->certs) == 0) return CMS_ERR_PARAM;
     if (!e->content) return CMS_ERR_PARAM;
     CFDataAppendBytes(e->content, content, (CFIndex)len);
     e->contentUpdated = true;
@@ -718,7 +718,6 @@ OSStatus CMSEncoderCopyEncodedContent(CMSEncoderRef e, CFDataRef *out) {
     CFIndex nc = CFArrayGetCount(e->certs);
     if (ns == 0 && nc == 0) return CMS_ERR_PARAM;
     if (ns > 0 && !e->contentUpdated) return CMS_ERR_PARAM;
-    if (ns == 0 && e->contentUpdated) return CMS_ERR_PARAM;
     return encode_signed_data(e, out);
 }
 

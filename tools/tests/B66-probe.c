@@ -2,6 +2,7 @@
 /* B66 probe: public Security data constants and algorithm<->OID mapping.
  * Host golden: tools/tests/B66-probe.host.txt (two identical runs). */
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <CoreFoundation/CoreFoundation.h>
 #if !defined(EDEN_BUILD)
 #include <Security/oids.h>
@@ -55,7 +56,7 @@ static void p_algoid(void) {
     printf("algtooid.null=%d\n", cssmAlgToOid((CSSM_ALGORITHMS)-1) != NULL);
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     setvbuf(stdout, NULL, _IONBF, 0);
     const char *one = argc > 1 ? argv[1] : "all";
     if (!strcmp(one, "all") || !strcmp(one, "ders")) p_ders();

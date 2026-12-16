@@ -20,6 +20,7 @@
  */
 #include <Security/SecureTransport.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <Security/SecTrust.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -212,7 +213,7 @@ static void trust_case(const char *tag, int port, CFArrayRef anchors) {
     g_fd = -1;
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     int port;
     CFArrayRef ca, wrong;
     if (argc < 4) {

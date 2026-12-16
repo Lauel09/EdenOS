@@ -3,6 +3,7 @@
  * Prints one deterministic line per check; run on the macOS host and in Eden. */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -286,7 +287,7 @@ static void trustsettings_section(void) {
     printf("trustsettings.importext st=%d\n", (int)tsi);
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     setvbuf(stdout, NULL, _IONBF, 0);
     const char *which = argc > 1 ? argv[1] : "all";
     if (!strcmp(which, "all") || !strcmp(which, "cert")) cert_section();

@@ -2,6 +2,7 @@
 // B47 Security breadth probe: SecBase64 codec and the digest / encode / decode
 // transforms. Prints one "key=value" line per check; deterministic on the host.
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -343,7 +344,7 @@ static void section_decode(void) {
     }
 }
 
-int main(void) {
+int main(void) { sec_test_disable_ui();
     setvbuf(stdout, NULL, _IONBF, 0);
     strval("kSecDigestMD2", kSecDigestMD2);
     strval("kSecDigestMD4", kSecDigestMD4);

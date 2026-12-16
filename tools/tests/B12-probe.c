@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <CoreFoundation/CoreFoundation.h>
 
 static void pstr(const char *label, CFStringRef s) {
@@ -80,7 +81,7 @@ static void dict_str(char *out, size_t outsz, CFDictionaryRef d, CFStringRef key
     else snprintf(out, outsz, "%s", v ? "<non-string>" : "<missing>");
 }
 
-int main(void) {
+int main(void) { sec_test_disable_ui();
     setvbuf(stdout, NULL, _IOLBF, 0);
     printf("== constants ==\n");
     pstr("kSecClass", kSecClass);
@@ -517,12 +518,18 @@ int main(void) {
 
     printf("== SecItem generic ==\n");
     {
+        char kcpath[512]; SecKeychainRef kc = NULL;
+        sec_test_create_temp_keychain(kcpath, sizeof kcpath, "B12", "b12test", &kc);
+        CFArrayRef ksl = sec_test_make_search_list(kc);
         CFMutableDictionaryRef q = mkdict();
         CFDictionarySetValue(q, kSecClass, kSecClassGenericPassword);
         CFDictionarySetValue(q, kSecAttrAccount, CFSTR("b12final-acct"));
         CFDictionarySetValue(q, kSecAttrService, CFSTR("b12final-svce"));
+        if (ksl) CFDictionarySetValue(q, kSecMatchSearchList, ksl);
         SecItemDelete(q);
         CFMutableDictionaryRef add = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, q);
+        CFDictionaryRemoveValue(add, kSecMatchSearchList);
+        if (kc) CFDictionarySetValue(add, kSecUseKeychain, kc);
         CFDataRef secret = mkdata("secret1");
         CFDictionarySetValue(add, kSecValueData, secret);
         CFRelease(secret);
@@ -632,6 +639,7 @@ int main(void) {
         CFRelease(qr);
         CFRelease(add);
         CFRelease(q);
+            if (ksl) CFRelease(ksl); sec_test_cleanup_temp_keychain(&kc, kcpath);
     }
 
     printf("== SecItem internet ==\n");

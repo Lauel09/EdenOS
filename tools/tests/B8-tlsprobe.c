@@ -7,6 +7,7 @@
  * Usage: B8-tlsprobe [host [port]].
  */
 #include <arpa/inet.h>
+#include "sec_test_isolate.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -232,7 +233,7 @@ static int resolve_probe(int argc, char **argv) {
     return ok ? 0 : 1;
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     if (argc > 2 && strcmp(argv[1], "--resolve") == 0) return resolve_probe(argc, argv);
     if (argc > 2 && strcmp(argv[1], "--resolve-thread") == 0) return resolve_thread_probe(argc, argv);
     const char *host = argc > 1 ? argv[1] : "example.com";

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdio.h>
 #include <string.h>
@@ -424,7 +425,7 @@ static void sec_identity(void){
 
 static void sec_searchlist(void){
  printf("== searchlist ==\n");
- const char*pa="/tmp/B30kcA.keychain-db"; const char*pb="/tmp/B30kcB.keychain-db";
+ char pa[512], pb[512]; sec_test_temp_kc_path(pa, sizeof pa, "B30kcA"); sec_test_temp_kc_path(pb, sizeof pb, "B30kcB");
  remove(pa); remove(pb);
  SecKeychainRef ka=NULL,kb=NULL;
  OSStatus st=SecKeychainCreate(pa,0,NULL,false,NULL,&ka); printf("kcA.create st=%d ref=%d\n",(int)st,ka!=NULL);
@@ -467,7 +468,7 @@ static void sec_constants(void){
  printf("errcodes param=-50 dup=-25299 notfound=-25300 nosuchattr=-25303\n");
 }
 
-int main(int argc,char**argv){
+int main(int argc,char**argv){ sec_test_disable_ui();
  setvbuf(stdout,NULL,_IONBF,0);
  const char*sec=argc>1?argv[1]:"all";
  int all=!strcmp(sec,"all");

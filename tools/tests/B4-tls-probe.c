@@ -1,5 +1,6 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -203,7 +204,7 @@ static void stdio_end(void) {
     printf("B4-STDIO-END\n");
     fflush(stdout);
 }
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     int stdio = argc > 1 && strcmp(argv[1], "--stdio") == 0;
     if (!stdio && argc < 3) { printf("usage: %s <ip> <port> | --stdio\n", argv[0]); return 2; }
     int fd;

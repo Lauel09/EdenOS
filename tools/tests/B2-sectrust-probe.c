@@ -3,6 +3,7 @@
 #include <string.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include "B2-sectrust-certs.h"
 
 static const unsigned char *embedded_cert(const char *name, CFIndex *len_out) {
@@ -105,7 +106,7 @@ static void legacy_case(const char *label, SecCertificateRef leaf, SecCertificat
     CFRelease(anchors); CFRelease(certs); CFRelease(pol); CFRelease(trust);
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     if (argc < 2) { printf("usage: %s CERTDIR\n", argv[0]); return 2; }
     const char *dir = argv[1];
     CFIndex leaf_len = 0;

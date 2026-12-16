@@ -3,6 +3,7 @@
 // aggregate SecImportExport formats (PKCS7, PKCS12, PEM sequence).
 // One key=value line per check; deterministic.
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #if __has_include(<Security/SecAsn1Coder.h>)
 #include <Security/SecAsn1Coder.h>
 #include <Security/SecAsn1Templates.h>
@@ -274,7 +275,7 @@ static void section_import(void) {
     CFRelease(cert);
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     setvbuf(stdout, NULL, _IONBF, 0);
     const char *what = argc > 1 ? argv[1] : "all";
     if (!strcmp(what, "all") || !strcmp(what, "asn1")) section_asn1();

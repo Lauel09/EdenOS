@@ -4,6 +4,7 @@
    argv[1] (default /usr/local/share/B27). Deterministic output. */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <mach/mach.h>
 #include <mach-o/dyld.h>
 #include <stdio.h>
@@ -546,7 +547,7 @@ static void section_constants(void) {
 
 static const char *fixtures[] = { "adhoc", "adhoc-ent", "adhoc-req", "adhoc-runtime", "unsigned", "fat", "apple", "text" };
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc > 1) gdir = argv[1];
     printf("B27-probe start\n");

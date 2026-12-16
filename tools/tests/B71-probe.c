@@ -6,6 +6,7 @@
  * (type identity, retain/release, CFEqual) - never addresses or type ids.
  * Host golden: tools/tests/B71-probe.host.txt (two identical runs). */
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -440,7 +441,7 @@ static void add_matrix(void) {
     }
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     bool all = argc < 2 || strcmp(argv[1], "all") == 0;
     if (all || strcmp(argv[1], "const") == 0) constants_dump();
     if (all || strcmp(argv[1], "create") == 0) create_matrix();

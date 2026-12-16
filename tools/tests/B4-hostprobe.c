@@ -1,5 +1,6 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <stdio.h>
 #include <string.h>
 #include "B4-certs.h"
@@ -54,7 +55,7 @@ static void keyrep(const char *name, SecCertificateRef c) {
         CFRelease(k);
     }
 }
-int main(void) {
+int main(void) { sec_test_disable_ui();
     pstr("kSecAttrApplicationLabel", kSecAttrApplicationLabel);
     pstr("kSecAttrPublicKeyHash", kSecAttrPublicKeyHash);
     pstr("kSecImportItemIdentity", kSecImportItemIdentity);

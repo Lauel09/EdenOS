@@ -4,6 +4,7 @@
 // SecKeychain item attribute round-trips, SecAccessControl constraints.
 // One deterministic dump per check; no raw dates tied to wall clock.
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -275,7 +276,7 @@ static int cdat_ok(const void *data, uint32_t len) {
 }
 
 static void kitem_checks(void) {
-    const char *path = "/tmp/B55-probe.keychain";
+    char path[512]; sec_test_temp_kc_path(path, sizeof path, "B55");
     char pwpath[300];
     snprintf(pwpath, sizeof pwpath, "%s.pw", path);
     unlink(path);
@@ -381,7 +382,7 @@ static void access_checks(void) {
     if (err) CFRelease(err);
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     setvbuf(stdout, NULL, _IONBF, 0);
     const char *sel = argc > 1 ? argv[1] : "all";
     int all = !strcmp(sel, "all");

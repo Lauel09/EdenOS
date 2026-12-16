@@ -19,6 +19,7 @@
  * SecTrustGetAnchorCertificatesOnly / SecKeychainFindCertificate. */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #if !defined(EDEN_SECURITY_H)
 #include <Security/Authorization.h>
 #include <Security/SecKey.h>
@@ -57,9 +58,10 @@ static const char *kind(CFTypeRef v) {
     if (t == CFBooleanGetTypeID()) return "bool";
     return "other";
 }
+static SecKeychainRef KC = NULL;
 static void run(const char *n, void (*fn)(void)) {
     fflush(stdout); pid_t p = fork();
-    if (p == 0) { int dn = open("/dev/null", 1); if (dn >= 0) dup2(dn, 2); fn(); fflush(stdout); _exit(0); }
+    if (p == 0) { sec_test_disable_ui(); int dn = open("/dev/null", 1); if (dn >= 0) dup2(dn, 2); fn(); if (KC) { SecKeychainDelete(KC); CFRelease(KC); KC = NULL; } fflush(stdout); _exit(0); }
     int st = 0, t = 0; pid_t w;
     while ((w = waitpid(p, &st, WNOHANG)) == 0 && t < 120) { usleep(100000); t++; }
     if (w == 0) { kill(p, SIGKILL); waitpid(p, &st, 0); printf("%s: child timeout\n", n); return; }
@@ -175,11 +177,11 @@ static void cert_edges2(void) {
 }
 
 /* ---- SecItem classes ---- */
-static SecKeychainRef KC;
+
 static CFArrayRef SEARCH;
 static void kcsetup(void) {
-    char path[256]; snprintf(path, sizeof path, "/tmp/B102-%d.keychain", (int)getpid()); unlink(path);
-    SecKeychainCreate(path, 4, "pass", false, NULL, &KC);
+    static char kcpath[512]; sec_test_temp_kc_path(kcpath, sizeof kcpath, "B102"); unlink(kcpath);
+    SecKeychainCreate(kcpath, 4, "pass", false, NULL, &KC);
     SEARCH = CFArrayCreate(NULL, (const void **)&KC, 1, &kCFTypeArrayCallBacks);
 }
 static void qr(const char *tag, OSStatus st, CFTypeRef r) {
@@ -426,7 +428,7 @@ static void az_rightget(void) {
     printf("az-rightget-nullname st=%d nn=%d\n", (int)st, d ? 1 : 0); if (d) CFRelease(d);
 }
 
-int main(void) {
+int main(void) { 
     setbuf(stdout, NULL);
     certs[0] = make(cert_leaf_rsa, cert_leaf_rsa_len);
     certs[1] = make(cert_ca_ec, cert_ca_ec_len);

@@ -10,6 +10,7 @@
 #include "Security.h"
 #else
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #endif
 static OSStatus rd(const void *conn, void *data, size_t *len) {
     int fd = (int)(intptr_t)conn;
@@ -74,7 +75,7 @@ static CFArrayRef load_bundle(const char *path) {
     free(buf);
     return arr;
 }
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     if (argc < 5) { printf("usage: %s <ip> <port> <peername> <cafile>\n", argv[0]); return 2; }
     const char *ip = argv[1];
     int port = atoi(argv[2]);

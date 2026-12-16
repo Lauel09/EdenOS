@@ -17,6 +17,7 @@
  * passes kSecUseDataProtectionKeychain to work in this environment. */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #if !defined(EDEN_SECURITY_H)
 #include <Security/SecKey.h>
 #include <Security/SecPolicy.h>
@@ -56,7 +57,7 @@ static const char *kind(CFTypeRef v) {
 }
 static void run(const char *n, void (*fn)(void)) {
     fflush(stdout); pid_t p = fork();
-    if (p == 0) { int dn = open("/dev/null", 1); if (dn >= 0) dup2(dn, 2); fn(); fflush(stdout); _exit(0); }
+    if (p == 0) { sec_test_disable_ui(); int dn = open("/dev/null", 1); if (dn >= 0) dup2(dn, 2); fn(); fflush(stdout); _exit(0); }
     int st = 0, t = 0; pid_t w;
     while ((w = waitpid(p, &st, WNOHANG)) == 0 && t < 120) { usleep(100000); t++; }
     if (w == 0) { kill(p, SIGKILL); waitpid(p, &st, 0); printf("%s: child timeout\n", n); return; }
@@ -411,7 +412,7 @@ static void tr_twice(void) {
     if (r1) CFRelease(r1); if (r2) CFRelease(r2); CFRelease(t); CFRelease(d);
 }
 
-int main(void) {
+int main(void) { 
     setbuf(stdout, NULL);
     certs[0] = make(cert_leaf_rsa, cert_leaf_rsa_len);
     certs[1] = make(cert_ca_ec, cert_ca_ec_len);

@@ -4,6 +4,7 @@
 // and SecBase64Encode2 flag/return-code behaviour.
 // One key=value line per check; deterministic.
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -276,7 +277,7 @@ static void certs_only_checks(void) {
     if (cert) CFRelease(cert);
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     const char *sel = argc > 1 ? argv[1] : "all";
     int all = strcmp(sel, "all") == 0;
     if (all || strcmp(sel, "b64") == 0) b64_checks();

@@ -6,12 +6,13 @@
  * Only stable facts are printed, never a concrete session id or attribute set.
  * Host golden: tools/tests/B75-probe.host.txt (two identical runs). */
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
-int main(void) {
+int main(void) { sec_test_disable_ui();
     SecuritySessionId sid = 12345, sid2 = 0;
     SessionAttributeBits attrs = 0xdead;
     OSStatus st;

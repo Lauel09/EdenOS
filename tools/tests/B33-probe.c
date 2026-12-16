@@ -5,6 +5,7 @@
  * Prints one deterministic line per check; run on the macOS host and in Eden. */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -393,7 +394,7 @@ static void section_props(void) {
     CFRelease(leafca); CFRelease(caa); CFRelease(basic); CFRelease(sslbad);
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     setvbuf(stdout, NULL, _IONBF, 0);
     CA = cert_from(b28cert_ca, b28cert_ca_len);
     LEAF = cert_from(b28cert_leaf, b28cert_leaf_len);

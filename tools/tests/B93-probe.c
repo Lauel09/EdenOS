@@ -10,6 +10,7 @@
  * Host golden: tools/tests/B93-probe.host.txt (two identical runs). */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #if !defined(EDEN_SECURITY_H) && __has_include(<Security/SecAsn1Coder.h>)
 #include <Security/SecAsn1Coder.h>
 #include <Security/SecAsn1Templates.h>
@@ -181,7 +182,7 @@ run(const char *name, void (*fn)(void))
 {
     fflush(stdout);
     pid_t p = fork();
-    if (p == 0) {
+    if (p == 0) { sec_test_disable_ui();
         int devnull = open("/dev/null", 1);
         if (devnull >= 0 && !getenv("B93_DEBUG_STDERR"))
             dup2(devnull, 2);
@@ -582,7 +583,7 @@ g_access_more(void)
 
 int
 main(void)
-{
+{ 
     setbuf(stdout, NULL);
     certs[0] = make(cert_leaf_rsa, cert_leaf_rsa_len);
     certs[1] = make(cert_ca_ec, cert_ca_ec_len);

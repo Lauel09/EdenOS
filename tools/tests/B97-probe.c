@@ -15,6 +15,7 @@
  * runs). */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #if !defined(EDEN_SECURITY_H) && __has_include(<Security/SecAsn1Coder.h>)
 #include <Security/SecAsn1Coder.h>
 #include <Security/SecAsn1Templates.h>
@@ -274,7 +275,7 @@ run(const char *name, void (*fn)(void))
 {
     fflush(stdout);
     pid_t p = fork();
-    if (p == 0) {
+    if (p == 0) { sec_test_disable_ui();
         int devnull = open("/dev/null", 1);
         if (devnull >= 0 && !getenv("B93_DEBUG_STDERR"))
             dup2(devnull, 2);
@@ -1799,7 +1800,7 @@ static void
 kc_rw(void)
 {
     char path[256];
-    snprintf(path, sizeof(path), "/tmp/B97-kc-%d.keychain", (int)getpid());
+    sec_test_temp_kc_path(path, sizeof(path), "B97-kc");
     unlink(path);
     SecKeychainRef kc = NULL;
     OSStatus st = SecKeychainCreate(path, 4, "pass", false, NULL, &kc);
@@ -1944,6 +1945,7 @@ kc_rw(void)
     printf("kcrw-unlock-bad: status=%d\n", (int)st);
     st = SecKeychainUnlock(kc, 4, "pass", true);
     printf("kcrw-unlock: status=%d\n", (int)st);
+    SecKeychainDelete(kc);
     CFRelease(kc);
     unlink(path);
 }
@@ -2610,7 +2612,7 @@ cms_matrix(void)
 
 int
 main(void)
-{
+{ 
     setbuf(stdout, NULL);
     certs[0] = make(cert_leaf_rsa, cert_leaf_rsa_len);
     certs[1] = make(cert_ca_ec, cert_ca_ec_len);

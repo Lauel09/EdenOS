@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -323,7 +324,7 @@ static void symgen_checks(void) {
     }
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     setvbuf(stdout, NULL, _IONBF, 0);
     const char *sel = argc > 1 ? argv[1] : "all";
     int all = !strcmp(sel, "all");

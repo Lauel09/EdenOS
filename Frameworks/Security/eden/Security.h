@@ -698,6 +698,11 @@ CFStringRef SecTaskCopySigningIdentifier(SecTaskRef task, CFErrorRef *error);
 CFStringRef SecTaskCopyTeamIdentifier(SecTaskRef task, CFErrorRef *error);
 typedef struct __SecKeychainItem *SecKeychainItemRef;
 typedef uint32_t SecKeychainStatus;
+enum {
+    kSecUnlockStateStatus = 1,
+    kSecReadPermStatus = 2,
+    kSecWritePermStatus = 4
+};
 CFTypeID SecKeychainGetTypeID(void);
 CFTypeID SecKeychainItemGetTypeID(void);
 OSStatus SecKeychainOpen(const char *pathName, SecKeychainRef *keychain);
@@ -736,6 +741,7 @@ typedef struct __SecKeychainSearch *SecKeychainSearchRef;
 typedef struct SecKeychainAttribute { uint32_t tag; uint32_t length; void *data; } SecKeychainAttribute;
 typedef struct SecKeychainAttributeList { uint32_t count; SecKeychainAttribute *attr; } SecKeychainAttributeList;
 typedef struct SecKeychainAttributeInfo { uint32_t count; uint32_t *tag; uint32_t *format; } SecKeychainAttributeInfo;
+#define SEC_KEYCHAIN_SETTINGS_VERS1 1
 typedef struct SecKeychainSettings { uint32_t version; Boolean lockOnSleep; Boolean useLockInterval; uint32_t lockInterval; } SecKeychainSettings;
 typedef int SecPreferencesDomain;
 enum { kSecPreferencesDomainUser = 0, kSecPreferencesDomainSystem = 1, kSecPreferencesDomainCommon = 2, kSecPreferencesDomainDynamic = 3 };
@@ -747,7 +753,20 @@ enum { kSecLockEvent = 1, kSecUnlockEvent = 2, kSecAddEvent = 3, kSecDeleteEvent
 enum { kSecLockEventMask = 1u << 1, kSecUnlockEventMask = 1u << 2, kSecAddEventMask = 1u << 3, kSecDeleteEventMask = 1u << 4, kSecUpdateEventMask = 1u << 5, kSecPasswordChangedEventMask = 1u << 6, kSecDefaultChangedEventMask = 1u << 9, kSecKeychainListChangedMask = 1u << 11, kSecTrustSettingsChangedEventMask = 1u << 12, kSecEveryEventMask = 0xffffffffu };
 typedef uint32_t SecItemClass;
 enum { kSecInternetPasswordItemClass = 'inet', kSecGenericPasswordItemClass = 'genp', kSecCertificateItemClass = 0x80001000 };
-enum { kSecServiceItemAttr = 'svce' };
+enum {
+    kSecDescriptionItemAttr = 'desc',
+    kSecCommentItemAttr = 'icmt',
+    kSecLabelItemAttr = 'labl',
+    kSecAccountItemAttr = 'acct',
+    kSecServiceItemAttr = 'svce',
+    kSecGenericItemAttr = 'gena',
+    kSecSecurityDomainItemAttr = 'sdmn',
+    kSecServerItemAttr = 'srvr',
+    kSecAuthenticationTypeItemAttr = 'atyp',
+    kSecPortItemAttr = 'port',
+    kSecPathItemAttr = 'path',
+    kSecProtocolItemAttr = 'ptcl'
+};
 typedef uint32_t CSSM_CSP_HANDLE;
 typedef struct cssm_dl_db_handle { uint32_t DLHandle; uint32_t DBHandle; } CSSM_DL_DB_HANDLE;
 struct cssm_db_unique_record;

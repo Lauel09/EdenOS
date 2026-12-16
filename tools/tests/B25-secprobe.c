@@ -4,6 +4,7 @@
  * Usage: B25-secprobe <ca.pem> <srv.pem>
  */
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <Security/SecureTransport.h>
 #include <Security/SecTrust.h>
 #include <stdio.h>
@@ -64,7 +65,7 @@ static SecCertificateRef load_cert(const char *path) {
     return cert;
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     SecCertificateRef ca, leaf;
     CFArrayRef anchors, chain, roots;
     SSLContextRef ctx;

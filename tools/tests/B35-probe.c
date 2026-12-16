@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #if !defined(EDEN_BUILD)
 #include <Security/cssmtype.h>
 #endif
@@ -285,7 +286,7 @@ static void section_misc(void) {
         pc = SecCertificateCopyPreferred(CFSTR("B35 probe"), NULL);
         printf("misc.cert.copypreferred nonnull=%d\n", pc != NULL);
         if (pc) CFRelease(pc);
-        const char *kcp = "/tmp/B35-misc.keychain";
+        char kcp[512]; sec_test_temp_kc_path(kcp, sizeof kcp, "B35-misc");
         remove(kcp);
         SecKeychainRef kc = NULL;
         st = SecKeychainCreate(kcp, 8, "b35test!", false, NULL, &kc);
@@ -556,7 +557,7 @@ static void section_random(void) {
     if (d) CFRelease(d);
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     setvbuf(stdout, NULL, _IONBF, 0);
     const char *which = argc > 1 ? argv[1] : "all";
     if (!strcmp(which, "all") || !strcmp(which, "key")) section_key();

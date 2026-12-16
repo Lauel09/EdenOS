@@ -1038,7 +1038,7 @@ static OSStatus store_add(const char *path, CFMutableDictionaryRef stored, SecKe
     if (dup) { CFRelease(items); return ERR_DUPLICATE; }
     CFArrayAppendValue(items, stored);
     int rc = save_store(path, items);
-    if (outRef) *outRef = item_new_from_dict(stored);
+    if (outRef) *outRef = item_new_with_path(stored, path);
     CFRelease(items);
     return rc == 0 ? 0 : -36;
 }
@@ -1556,6 +1556,7 @@ static bool keychain_item_matches_legacy(CFDictionaryRef item, CFStringRef cls, 
     return true;
 }
 static OSStatus legacy_find(SecKeychainRef kc, CFStringRef cls, CFStringRef *keys, CFTypeRef *vals, int nkeys, uint32_t *passwordLength, void **passwordData, SecKeychainItemRef *itemRef) {
+    if (kc && is_kc(kc) && ((struct __SecKeychain *)kc)->locked && passwordData) return -25308;
     char buf[1024];
     const char *path = kc_path(kc, buf, sizeof buf);
     char *pathcopy = malloc(strlen(path) + 1);

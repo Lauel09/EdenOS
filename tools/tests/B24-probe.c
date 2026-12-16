@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -263,12 +264,18 @@ static void section_items(void) {
     CFStringRef acct = CFSTR("B24-secprobe-acct");
     CFDataRef d1 = CFDataCreate(NULL, (const UInt8 *)"secret1", 7);
     CFDataRef d2 = CFDataCreate(NULL, (const UInt8 *)"secret2", 7);
+    char kcpath[512]; SecKeychainRef kc = NULL;
+    sec_test_create_temp_keychain(kcpath, sizeof kcpath, "B24", "b24test", &kc);
+    CFArrayRef ksl = sec_test_make_search_list(kc);
     CFMutableDictionaryRef base = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFDictionarySetValue(base, kSecClass, kSecClassGenericPassword);
     CFDictionarySetValue(base, kSecAttrService, svc);
     CFDictionarySetValue(base, kSecAttrAccount, acct);
+    if (ksl) CFDictionarySetValue(base, kSecMatchSearchList, ksl);
     SecItemDelete(base);
     CFMutableDictionaryRef add = CFDictionaryCreateMutableCopy(NULL, 0, base);
+    CFDictionaryRemoveValue(add, kSecMatchSearchList);
+    if (kc) CFDictionarySetValue(add, kSecUseKeychain, kc);
     CFDictionarySetValue(add, kSecValueData, d1);
     printf("item.add=%d\n", (int)SecItemAdd(add, NULL));
     CFMutableDictionaryRef qd = CFDictionaryCreateMutableCopy(NULL, 0, base);
@@ -363,7 +370,7 @@ static void section_errmsg(void) {
         if (s) CFRelease(s);
     }
 }
-int main(void) {
+int main(void) { sec_test_disable_ui();
     printf("B24-probe start\n");
     section_random();
     section_cert();

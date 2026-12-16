@@ -1,0 +1,98 @@
+kc-create st=0 nn=1
+kc-ui-disabled st=0 v=0
+kc-status st=0 unlocked=1
+kc-add st=0 nn=1
+kc-copy st=0 cls=1734700656 dlen=3 deq=1 nattrs=2
+kc-modify st=0
+kc-find-old st=-25300 nn=0
+kc-find-new st=0 nn=1 peq=1
+kc-lock st=0 unlocked=0
+kc-find-locked st=-25308 nn=0
+kc-unlock st=0 unlocked=1
+kc-delete st=0
+kc-find-deleted st=-25300 nn=0
+kc-settings-copy st=0
+kc-settings-rt st=0,0 sleep-same=1 useint-same=1 int-same=1
+kc-version st=0 nonzero=1
+kc-path st=0 nonzero=1
+si-kc st=0 nn=1
+si-gp-add st=0
+si-gp-dup st=-25299
+si-gp-find st=0 eq=1
+si-gp-upd st=0
+si-gp-find2 st=0 eq=1
+si-gp-del st=0
+si-gp-del2 st=-25300
+si-cert-add st=0
+si-cert-dup st=-25299
+si-cert-find st=0 eq=1
+si-id-miss st=-25300 nn=0
+si-ip-add st=0
+si-ip-find st=0 eq=1
+ac-create nn=1 err=0 tid=1
+ac-or nn=0 err=-50
+ac-and1 nn=0 err=-50
+ac-badprot nn=0 err=-50
+ac-apppw nn=1 err=0
+acc-create st=0 nn=1
+acc-acls cnt=3
+acl-create st=0 nn=1
+acl-get0 st=-50 n=1
+acl-update st=0
+acl-get1 st=-50 n=2
+acl-tags st=0 n=2: 24 35
+acl-set st=0
+acl-get2 st=-50 n=2
+acl-remove st=0
+acc-after cnt=4
+tr-create st=0 nn=1
+tr-count n=1 eq0=1
+tr-chain nn=1 cnt=1
+tr-key nn=1
+tr-date st=0 same=1
+tr-fetch0 st=0 v=0
+tr-fetch-off st=0 v=0
+tr-fetch-on st=0 v=1
+tr-aonly st=0
+tr-sct-null st=0
+tr-pol-set st=0
+tr-pol-copy st=0 cnt=2
+tr-pol st=0 oid=2a864886f763640102
+tr-pol st=0 oid=2a864886f763640103
+tr-pol-single st=0
+tr-pol1 st=0 oid=2a864886f763640102
+tr-eval ok=0 err=-67843
+tr-result st=0 r=5
+tr-resdict nn=1 cnt=3: TrustEvaluationDate TrustResultDetails TrustResultValue
+ck-summary=leaf.example.com
+ck-serial nn=1 err=0 len=20
+ck-ec-gen nn=1 err=0 blk=32
+ck-ec-sign nn=1 err=0 verify=1
+ck-ecdh nn=1,1 eq=1 len=32
+ck-ec-rt nn=1 eq=1
+tx-sha256 len=32 hex=f8356781c1071b2ece315cdef4e3dcca02856b127d3c251b40aaeb15c2287901
+tx-b64-grp nn=1 eq=1
+cm-create st=0 nn=1
+cm-sup st=0
+cm-sup-null st=0
+cm-signattr st=0
+cm-update st=0,0
+cm-detached st=-50
+cm-encode st=0 nn=1
+cm-dec-create st=0 nn=1
+cm-dec-update st=0
+cm-dec-final st=0
+cm-dec-enc st=0 v=0
+cm-dec-ect st=0 nn=1
+cm-dec-ect-oid len=9 hex=2a864886f70d010701
+cm-dec-content st=0 nn=1 len=5
+cm-dec-signers st=0 n=0
+cm-dec-certs st=0 cnt=2
+cm-dec-signercert st=-50 nn=0
+cm-dec-reuse st=-50
+cm-dec-refinal st=-50
+cm-trunc-update st=0
+cm-trunc-final st=-25257
+au-ext-null st=-60002
+au-fromext-null st=-60004
+au-free-null st=-60002

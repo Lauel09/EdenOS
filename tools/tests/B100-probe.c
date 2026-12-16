@@ -19,6 +19,7 @@
  * every variant while Eden creates in-process refs (B45); see Docs. */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #if !defined(EDEN_SECURITY_H)
 #include <Security/Authorization.h>
 #include <Security/CMSDecoder.h>
@@ -56,9 +57,10 @@ static const char *kind(CFTypeRef v) {
     if (t == CFBooleanGetTypeID()) return "bool";
     return "other";
 }
+static SecKeychainRef KC = NULL;
 static void run(const char *n, void (*fn)(void)) {
     fflush(stdout); pid_t p = fork();
-    if (p == 0) { int dn = open("/dev/null", 1); if (dn >= 0) dup2(dn, 2); fn(); fflush(stdout); _exit(0); }
+    if (p == 0) { sec_test_disable_ui(); int dn = open("/dev/null", 1); if (dn >= 0) dup2(dn, 2); fn(); if (KC) { SecKeychainDelete(KC); CFRelease(KC); KC = NULL; } fflush(stdout); _exit(0); }
     int st = 0, t = 0; pid_t w;
     while ((w = waitpid(p, &st, WNOHANG)) == 0 && t < 120) { usleep(100000); t++; }
     if (w == 0) { kill(p, SIGKILL); waitpid(p, &st, 0); printf("%s: child timeout\n", n); return; }
@@ -90,11 +92,11 @@ static void print_keys_sorted(const char *tag, CFDictionaryRef d) {
 }
 
 /* ---- keychain item edges (own keychain per case) ---- */
-static SecKeychainRef KC;
+
 static CFArrayRef SEARCH;
 static void kcsetup(void) {
-    char path[256]; snprintf(path, sizeof path, "/tmp/B100-%d.keychain", (int)getpid()); unlink(path);
-    SecKeychainCreate(path, 4, "pass", false, NULL, &KC);
+    static char kcpath[512]; sec_test_temp_kc_path(kcpath, sizeof kcpath, "B100"); unlink(kcpath);
+    SecKeychainCreate(kcpath, 4, "pass", false, NULL, &KC);
     CFMutableDictionaryRef add = md();
     CFDictionarySetValue(add, kSecClass, kSecClassGenericPassword);
     CFDictionarySetValue(add, kSecAttrService, CFSTR("svc"));
@@ -385,9 +387,9 @@ static void id_edges(void) {
     SecIdentityRef id = NULL; OSStatus st;
     st = SecIdentityCreateWithCertificate(NULL, certs[0], &id); printf("id-create-default st=%d nn=%d\n", (int)st, id ? 1 : 0); if (id) CFRelease(id); id = NULL;
     st = SecIdentityCreateWithCertificate(NULL, NULL, &id); printf("id-create-nullcert st=%d nn=%d\n", (int)st, id ? 1 : 0); if (id) CFRelease(id); id = NULL;
-    char path[256]; snprintf(path, sizeof path, "/tmp/B100-id-%d.keychain", (int)getpid()); unlink(path);
+    char path[512]; sec_test_temp_kc_path(path, sizeof path, "B100-id"); unlink(path);
     SecKeychainRef kc = NULL; SecKeychainCreate(path, 4, "pass", false, NULL, &kc);
-    if (kc) { st = SecIdentityCreateWithCertificate(kc, certs[0], &id); printf("id-create-customkc st=%d nn=%d\n", (int)st, id ? 1 : 0); if (id) CFRelease(id); id = NULL; CFRelease(kc); }
+    if (kc) { st = SecIdentityCreateWithCertificate(kc, certs[0], &id); printf("id-create-customkc st=%d nn=%d\n", (int)st, id ? 1 : 0); if (id) CFRelease(id); id = NULL; SecKeychainDelete(kc); CFRelease(kc); }
     unlink(path);
 }
 static void access_edges(void) {
@@ -489,20 +491,20 @@ static void cms_dec_reuse(void) {
 
 /* ---- keychain search/open ---- */
 static void kc_createdup(void) {
-    char path[256]; snprintf(path, sizeof path, "/tmp/B100-dup-%d.keychain", (int)getpid()); unlink(path);
+    char path[512]; sec_test_temp_kc_path(path, sizeof path, "B100-dup"); unlink(path);
     SecKeychainRef kc = NULL; printf("kc-create1 st=%d nn=%d\n", (int)SecKeychainCreate(path, 4, "pass", false, NULL, &kc), kc ? 1 : 0);
     SecKeychainRef d2 = NULL; printf("kc-create-dup st=%d nn=%d\n", (int)SecKeychainCreate(path, 4, "pass", false, NULL, &d2), d2 ? 1 : 0);
-    if (d2) CFRelease(d2); if (kc) CFRelease(kc); unlink(path);
+    if (d2) CFRelease(d2); if (kc) { SecKeychainDelete(kc); CFRelease(kc); } unlink(path);
 }
 static void kc_opennope(void) {
-    char path[256]; snprintf(path, sizeof path, "/tmp/B100-nope-%d.keychain", (int)getpid()); unlink(path);
+    char path[512]; sec_test_temp_kc_path(path, sizeof path, "B100-nope"); unlink(path);
     SecKeychainRef o = NULL; OSStatus st = SecKeychainOpen(path, &o);
     printf("kc-open-nope st=%d nn=%d\n", (int)st, o ? 1 : 0);
     if (o) { SecKeychainStatus ks = 0; OSStatus s2 = SecKeychainGetStatus(o, &ks); printf(" open-nope-status st=%d val=0x%x\n", (int)s2, (unsigned)ks); CFRelease(o); }
     unlink(path);
 }
 static void kc_search(void) {
-    char path[256]; snprintf(path, sizeof path, "/tmp/B100-srch-%d.keychain", (int)getpid()); unlink(path);
+    char path[512]; sec_test_temp_kc_path(path, sizeof path, "B100-srch"); unlink(path);
     SecKeychainRef kc = NULL; SecKeychainCreate(path, 4, "pass", false, NULL, &kc);
     printf("kcs-create st=%d nn=%d\n", (int)(kc ? 0 : -1), kc ? 1 : 0); if (!kc) return;
     SecKeychainItemRef item = NULL;
@@ -523,7 +525,7 @@ static void kc_search(void) {
         }
         printf("kcs-search-end st=%d n=%d\n", (int)st, n); CFRelease(srch);
     }
-    CFRelease(kc); unlink(path);
+    SecKeychainDelete(kc); CFRelease(kc); unlink(path);
 }
 
 /* ---- SecStaticCode paths ---- */
@@ -538,7 +540,7 @@ static void static_edges(void) {
     st = SecStaticCodeCreateWithPath(u, 0, &sc); printf("static-empty st=%d nn=%d\n", (int)st, sc ? 1 : 0); if (sc) CFRelease(sc); sc = NULL; if (u) CFRelease(u);
 }
 
-int main(void) {
+int main(void) { 
     setbuf(stdout, NULL);
     certs[0] = make(cert_leaf_rsa, cert_leaf_rsa_len);
     certs[1] = make(cert_ca_ec, cert_ca_ec_len);

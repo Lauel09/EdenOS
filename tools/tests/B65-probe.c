@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <CoreFoundation/CoreFoundation.h>
 #if !defined(EDEN_BUILD)
 #include <Security/SecureTransport.h>
@@ -73,7 +74,7 @@ static void p_sslcfg(void) {
     CFRelease(c1);
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     setvbuf(stdout, NULL, _IONBF, 0);
     const char *one = argc > 1 ? argv[1] : "all";
     if (!strcmp(one, "all") || !strcmp(one, "consts")) p_consts();

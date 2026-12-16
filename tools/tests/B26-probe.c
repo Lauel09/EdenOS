@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -221,7 +222,7 @@ static void section_item(const char *kcpath) {
     printf("item.nulladd=%d nulldelete=%d emptydelete=%d\n", (int)SecItemAdd(NULL, NULL), (int)SecItemDelete(NULL),
            (int)SecItemDelete(CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks)));
     CFRelease(add); CFRelease(add2); CFRelease(qd); CFRelease(base); CFRelease(d1); CFRelease(d2);
-    if (kc) CFRelease(kc);
+    if (kc) { SecKeychainDelete(kc); CFRelease(kc); }
 }
 
 static SecCertificateRef cert_from(const unsigned char *b, unsigned int n) {
@@ -463,10 +464,10 @@ static void section_trust(void) {
     CFRelease(leaf); CFRelease(anchor); CFRelease(wrong);
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     setvbuf(stdout, NULL, _IOLBF, 0);
     const char *sec = argc > 1 ? argv[1] : "all";
-    const char *kcpath = argc > 2 ? argv[2] : "/tmp/B26-test.keychain-db";
+    char kcpath_buf[512]; sec_test_temp_kc_path(kcpath_buf, sizeof kcpath_buf, "B26"); const char *kcpath = argc > 2 ? argv[2] : kcpath_buf;
     int all = strcmp(sec, "all") == 0;
     if (all || strcmp(sec, "item") == 0) section_item(kcpath);
     if (all || strcmp(sec, "cert") == 0) section_cert();

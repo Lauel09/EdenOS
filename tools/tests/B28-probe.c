@@ -6,6 +6,7 @@
 #include <dlfcn.h>
 #include <sys/wait.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include "B28-certs.h"
 extern CFStringRef kSecTrustResultDetails;
 
@@ -488,7 +489,7 @@ static void section_async_inner(void) {
 }
 static void section_async(void) {
     pid_t pid = fork();
-    if (pid == 0) { section_async_inner(); fflush(stdout); _exit(0); }
+    if (pid == 0) { sec_test_disable_ui(); section_async_inner(); fflush(stdout); _exit(0); }
     int status = 0;
     if (pid < 0 || waitpid(pid, &status, 0) < 0) { printf("async.forkfail=1\n"); return; }
     printf("async.raised=%d\n", WIFSIGNALED(status) ? WTERMSIG(status) : 0);
@@ -501,7 +502,7 @@ static void section_symbols(void) {
     printf("ksec.trustresultvalue=%s details=%s\n", S(kSecTrustResultValue), S(kSecTrustResultDetails));
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { 
     setvbuf(stdout, NULL, _IOLBF, 0);
     const char *sec = argc > 1 ? argv[1] : "all";
     int all = strcmp(sec, "all") == 0;

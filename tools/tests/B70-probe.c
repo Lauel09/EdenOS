@@ -7,6 +7,7 @@
  * kind 0, anything else is a single entry.
  * Host golden: tools/tests/B70-probe.host.txt (two identical runs). */
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -108,7 +109,7 @@ static int dump(const SecAsn1Template *t) {
     }
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     (void)argc; (void)argv;
     setvbuf(stdout, NULL, _IONBF, 0);
     for (size_t i = 0; i < B70_COUNT; i++) {

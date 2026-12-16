@@ -3,6 +3,7 @@
 // SecTrustStore / SecTrustSettings / Authorization rights. Prints one
 // "key=value" line per check.
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -99,7 +100,7 @@ static void section_access(void) {
 
 static void section_identity(void) {
     char path[256];
-    snprintf(path, sizeof path, "/tmp/B45-probe-%d.keychain", (int)getpid());
+    sec_test_temp_kc_path(path, sizeof path, "B45");
     unlink(path);
     SecKeychainRef kc = NULL;
     OSStatus st = SecKeychainCreate(path, 8, "password", false, NULL, &kc);
@@ -306,7 +307,7 @@ static void rm_rf(const char *path) {
     }
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     setbuf(stdout, NULL);
     char tmp[] = "/tmp/B45-probe-XXXXXX";
     char *dir = mkdtemp(tmp);

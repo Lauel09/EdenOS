@@ -2,6 +2,7 @@
 // B48 Security breadth probe: SecAsn1Coder, SecACL simple contents and
 // SecImportExport simple formats. One key=value line per check; deterministic.
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #if __has_include(<Security/SecAsn1Coder.h>)
 #include <Security/SecAsn1Coder.h>
 #include <Security/SecAsn1Templates.h>
@@ -432,7 +433,7 @@ static void section_import(void) {
     CFRelease(der);
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     const char *what = argc > 1 ? argv[1] : "all";
     if (!strcmp(what, "all") || !strcmp(what, "acl")) section_acl();
     if (!strcmp(what, "all") || !strcmp(what, "asn1")) section_asn1();

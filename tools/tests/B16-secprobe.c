@@ -4,6 +4,7 @@
    and in the guest; output is deterministic and compared line by line. */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -76,17 +77,24 @@ static void section_items(void) {
     CFStringRef acct = CFSTR("B16-secprobe-acct");
     CFDataRef d1 = CFDataCreate(NULL, (const UInt8 *)"secret1", 7);
     CFDataRef d2 = CFDataCreate(NULL, (const UInt8 *)"secret2", 7);
+    char kcpath[512]; SecKeychainRef kc = NULL;
+    sec_test_create_temp_keychain(kcpath, sizeof kcpath, "B16", "b16test", &kc);
+    CFArrayRef ksl = sec_test_make_search_list(kc);
     CFMutableDictionaryRef base = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFDictionarySetValue(base, kSecClass, kSecClassGenericPassword);
     CFDictionarySetValue(base, kSecAttrService, svc);
     CFDictionarySetValue(base, kSecAttrAccount, acct);
+    if (ksl) CFDictionarySetValue(base, kSecMatchSearchList, ksl);
     SecItemDelete(base);
     CFMutableDictionaryRef add = CFDictionaryCreateMutableCopy(NULL, 0, base);
+    CFDictionaryRemoveValue(add, kSecMatchSearchList);
+    if (kc) CFDictionarySetValue(add, kSecUseKeychain, kc);
     CFDictionarySetValue(add, kSecValueData, d1);
     printf("item.add=%d\n", (int)SecItemAdd(add, NULL));
     CFDictionaryRef q = dict2(kSecClass, kSecClassGenericPassword, kSecAttrService, svc);
     CFMutableDictionaryRef qd = CFDictionaryCreateMutableCopy(NULL, 0, q);
     CFDictionarySetValue(qd, kSecAttrAccount, acct);
+    if (ksl) CFDictionarySetValue(qd, kSecMatchSearchList, ksl);
     CFDictionarySetValue(qd, kSecReturnData, kCFBooleanTrue);
     CFTypeRef out = NULL;
     int st = (int)SecItemCopyMatching(qd, &out);
@@ -119,7 +127,7 @@ static void section_items(void) {
     printf("item.delete=%d\n", (int)SecItemDelete(base));
     printf("item.delete2=%d\n", (int)SecItemDelete(base));
     CFRelease(add); CFRelease(attrs); CFRelease(d1); CFRelease(d2);
-    CFRelease(base); CFRelease(q); CFRelease(qd);
+    CFRelease(base); CFRelease(q); CFRelease(qd); if (ksl) CFRelease(ksl); sec_test_cleanup_temp_keychain(&kc, kcpath);
 }
 
 static void key_case(const char *label, CFStringRef type, int bits, CFStringRef alg, int isEC) {
@@ -512,7 +520,7 @@ static void section_code(void) {
     CFRelease(tu); unlink(tmp);
 }
 
-int main(void) {
+int main(void) { sec_test_disable_ui();
     printf("B16-secprobe start\n");
     section_random();
     section_items();

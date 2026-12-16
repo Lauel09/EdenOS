@@ -7,6 +7,7 @@
  * retain counts), never addresses or object ids.
  * Host golden: tools/tests/B73-probe.host.txt (two identical runs). */
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -124,7 +125,7 @@ static void facts(void) {
     CFRelease(data);
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     (void)argc;
     (void)argv;
     facts();

@@ -3,6 +3,7 @@
  * properties/options/accessor surface around it).
  * Host golden: tools/tests/B68-probe.host.txt (two identical runs). */
 #include <Security/Security.h>
+#include "sec_test_isolate.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdio.h>
 #include <string.h>
@@ -323,7 +324,7 @@ static void t_checks(void) {
 #undef X
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) { sec_test_disable_ui();
     setvbuf(stdout, NULL, _IONBF, 0);
     const char *one = argc > 1 ? argv[1] : "all";
     int doall = !strcmp(one, "all");
