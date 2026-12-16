@@ -262,6 +262,7 @@ struct xpc_connection {
 	struct xpc_connection *	xc_listener;
 	TAILQ_HEAD(, xpc_connection) xc_clients;
 	TAILQ_ENTRY(xpc_connection) xc_client_link;
+	bool			xc_cs_requirement_set; /* cs setter traps on 2nd call after success (host probe) */
 };
 
 struct xpc_shmem_state {
@@ -288,6 +289,7 @@ struct xpc_session_state {
 	xpc_object_t	self;		/* self-retain while the wire block can run */
 	int		state;		/* 0 inactive, 1 active, 2 canceled */
 	bool		adopted_conn;	/* conn was adopted, not created here */
+	bool		cs_requirement_set; /* cs setter traps on 2nd call after success (host probe) */
 };
 
 struct xpc_listener_state {

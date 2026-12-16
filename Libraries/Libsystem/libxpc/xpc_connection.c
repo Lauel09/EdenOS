@@ -192,6 +192,10 @@ xpc_connection_create(const char *name, dispatch_queue_t targetq)
 		 * endpoint connections keep the zeroed credentials. */
 		conn->xc_creds.xc_remote_euid = (uid_t)-1;
 		conn->xc_creds.xc_remote_guid = (gid_t)-1;
+		/* Host probe C217: its audit token is all -1 except pid 0. */
+		for (int i = 0; i < 8; i++)
+			if (i != 5)
+				conn->xc_creds.xc_audit_token.val[i] = 0xFFFFFFFFu;
 	}
 	if (name == NULL) {
 		/* Anonymous listener: it belongs to this process. */
@@ -1131,8 +1135,10 @@ xpc_transaction_begin(void)
 void
 xpc_transaction_end(void)
 {
-	if (xpc_tx_depth > 0)
-		xpc_tx_depth--;
+	/* Host probe (C217): an unmatched end traps in libxpc. */
+	if (xpc_tx_depth == 0)
+		__builtin_trap();
+	xpc_tx_depth--;
 	_vproc_transaction_end();
 }
 

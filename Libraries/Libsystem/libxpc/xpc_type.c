@@ -829,9 +829,12 @@ xpc_hash(xpc_object_t obj)
 		    xpc_data_get_bytes_ptr(obj),
 		    xpc_data_get_length(obj)));
 
+	case _XPC_TYPE_ERROR:
 	case _XPC_TYPE_DICTIONARY:
 		/* Host probe C167: the hash is the sum of the value hashes;
-		 * keys do not contribute (dict {a:1} == array [1]). */
+		 * keys do not contribute (dict {a:1} == array [1]).
+		 * Host probe C217: error globals hash like their dictionary
+		 * contents (a copy hashes equal to the global). */
 		xpc_dictionary_apply(obj, ^(const char *k, xpc_object_t v) {
 			(void)k;
 			hash += xpc_hash(v);

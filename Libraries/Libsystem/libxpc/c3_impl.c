@@ -1470,8 +1470,19 @@ int
 xpc_connection_set_peer_code_signing_requirement(xpc_connection_t connection,
     const char *requirement)
 {
-	(void)connection;
-	return (xpc113_codesigning_valid(requirement) ? 0 : 22);
+	struct xpc_connection *xc = (struct xpc_connection *)connection;
+	int rc;
+
+	/* Host probe (C217): a second call after a successful one traps. */
+	if (xc != NULL &&
+	    xpc_get_type((xpc_object_t)xc) == XPC_TYPE_CONNECTION &&
+	    xc->xc_cs_requirement_set)
+		__builtin_trap();
+	rc = xpc113_codesigning_valid(requirement) ? 0 : 22;
+	if (rc == 0 && xc != NULL &&
+	    xpc_get_type((xpc_object_t)xc) == XPC_TYPE_CONNECTION)
+		xc->xc_cs_requirement_set = true;
+	return (rc);
 }
 
 int
@@ -1996,8 +2007,16 @@ int
 xpc_session_set_peer_code_signing_requirement(xpc_session_t session,
     const char *requirement)
 {
-	(void)session;
-	return (xpc113_codesigning_valid(requirement) ? 0 : 22);
+	struct xpc_session_state *ss = sess_state((xpc_object_t)session);
+	int rc;
+
+	/* Host probe (C217): a second call after a successful one traps. */
+	if (ss != NULL && ss->cs_requirement_set)
+		__builtin_trap();
+	rc = xpc113_codesigning_valid(requirement) ? 0 : 22;
+	if (rc == 0 && ss != NULL)
+		ss->cs_requirement_set = true;
+	return (rc);
 }
 
 void
