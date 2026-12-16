@@ -1,0 +1,231 @@
+## ping -c 0 127.0.0.1
+ping: invalid count of packets to transmit: `0'
+## rc=64
+## ping -c -1 127.0.0.1
+ping: invalid count of packets to transmit: `-1'
+## rc=64
+## ping -c 1 -t 0 127.0.0.1
+ping: invalid timeout: `0'
+## rc=64
+## ping -c 1 -t -1 127.0.0.1
+ping: invalid timeout: `-1'
+## rc=64
+## ping -c 1 -t 1 127.0.0.1
+PING 127.0.0.1 (127.0.0.1): 56 data bytes
+64 bytes from 127.0.0.1: icmp_seq=N ttl=64 time=N ms
+
+--- 127.0.0.1 ping statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping -c 2 127.0.0.1
+PING 127.0.0.1 (127.0.0.1): 56 data bytes
+64 bytes from 127.0.0.1: icmp_seq=N ttl=64 time=N ms
+64 bytes from 127.0.0.1: icmp_seq=N ttl=64 time=N ms
+
+--- 127.0.0.1 ping statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping -c 1 -W 0 127.0.0.1
+PING 127.0.0.1 (127.0.0.1): 56 data bytes
+
+--- 127.0.0.1 ping statistics ---
+N packets transmitted, N packets received, N% packet loss, N packets out of wait time
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping -c 1 -W 1 127.0.0.1
+PING 127.0.0.1 (127.0.0.1): 56 data bytes
+
+--- 127.0.0.1 ping statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping -c 1 -W -1 127.0.0.1
+PING 127.0.0.1 (127.0.0.1): 56 data bytes
+
+--- 127.0.0.1 ping statistics ---
+N packets transmitted, N packets received, N% packet loss, N packets out of wait time
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping -c 1 -W 500 192.0.2.1
+PING 192.0.2.1 (192.0.2.1): 56 data bytes
+
+--- 192.0.2.1 ping statistics ---
+N packets transmitted, N packets received, N% packet loss
+## rc=2
+## ping -c 1 -W 100 localhost
+PING localhost (127.0.0.1): 56 data bytes
+64 bytes from 127.0.0.1: icmp_seq=N ttl=64 time=N ms
+
+--- localhost ping statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping -c 1 127.0.0.1 extra
+usage: ping [-AaDdfnoQqRrv] [-c count] [-G sweepmaxsize]
+            [-g sweepminsize] [-h sweepincrsize] [-i wait]
+            [-l preload] [-M mask | time] [-m ttl] [-p pattern]
+            [-S src_addr] [-s packetsize] [-t timeout][-W waittime]
+            [-z tos] host
+       ping [-AaDdfLnoQqRrv] [-c count] [-I iface] [-i wait]
+            [-l preload] [-M mask | time] [-m ttl] [-p pattern] [-S src_addr]
+            [-s packetsize] [-T ttl] [-t timeout] [-W waittime]
+            [-z tos] mcast-group
+Apple specific options (to be specified before mcast-group or host like all options)
+            -b boundif           # bind the socket to the interface
+            -k traffic_class     # set traffic class socket option
+            -K net_service_type  # set traffic class socket options
+            --apple-connect      # call connect(2) in the socket
+            --apple-time         # display current time
+            --apple-print-id     # display echo ID
+            --apple-print-req    # display echo request
+## rc=64
+## ping -c 1 --apple-print-id 127.0.0.1
+PING 127.0.0.1 (127.0.0.1): 56 data bytes
+64 bytes from 127.0.0.1: icmp_seq=N icmp_id=N ttl=64 time=N ms
+
+--- 127.0.0.1 ping statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping -c 1 --apple-print-req 127.0.0.1
+PING 127.0.0.1 (127.0.0.1): 56 data bytes
+64 bytes to 127.0.0.1: icmp_seq=N
+64 bytes from 127.0.0.1: icmp_seq=N ttl=64 time=N ms
+
+--- 127.0.0.1 ping statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping -c 1 --apple-time 127.0.0.1
+PING 127.0.0.1 (127.0.0.1): 56 data bytes
+TIME 64 bytes from 127.0.0.1: icmp_seq=0 ttl=64 time=N ms
+
+--- 127.0.0.1 ping statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping -c 1 -i 0 127.0.0.1 (irule)
+IRULE ok
+## ping -c 1 -i 0.001 127.0.0.1 (irule)
+IRULE ok
+## ping -c 1 -i -1 127.0.0.1 (irule)
+IRULE ok
+## ping -c 1 -i 0.002 127.0.0.1
+PING 127.0.0.1 (127.0.0.1): 56 data bytes
+64 bytes from 127.0.0.1: icmp_seq=N ttl=64 time=N ms
+
+--- 127.0.0.1 ping statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping -c 1 -i 0.01 127.0.0.1
+PING 127.0.0.1 (127.0.0.1): 56 data bytes
+64 bytes from 127.0.0.1: icmp_seq=N ttl=64 time=N ms
+
+--- 127.0.0.1 ping statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping -c 1 -i 0.1 127.0.0.1
+PING 127.0.0.1 (127.0.0.1): 56 data bytes
+64 bytes from 127.0.0.1: icmp_seq=N ttl=64 time=N ms
+
+--- 127.0.0.1 ping statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping6 -c 0 ::1
+ping6: illegal number of packets -- 0
+## rc=1
+## ping6 -c -1 ::1
+ping6: illegal number of packets -- -1
+## rc=1
+## ping6 -c 2 ::1
+PING6(56=40+8+8 bytes) ::1 --> ::1
+16 bytes from ::1, icmp_seq=N hlim=64 time=N ms
+16 bytes from ::1, icmp_seq=N hlim=64 time=N ms
+
+--- ::1 ping6 statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping6 -c 1 -t 0 ::1
+ping6: nodename nor servname provided, or not known
+## rc=1
+## ping6 -c 1 -W 0 ::1
+ping6: nodename nor servname provided, or not known
+## rc=1
+## ping6 -c 1 -w 0 ::1
+ping6: nodename nor servname provided, or not known
+## rc=1
+## ping6 -c 1 -B lo0 ::1
+PING6(56=40+8+8 bytes) ::1 --> ::1
+16 bytes from ::1, icmp_seq=N hlim=64 time=N ms
+
+--- ::1 ping6 statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping6 -c 1 -B nosuch0 ::1
+ping6: bad interface name
+## rc=1
+## ping6 -c 1 --apple-print-id ::1
+PING6(56=40+8+8 bytes) ::1 --> ::1
+16 bytes from ::1, icmp_seq=N icmp_id=N hlim=64 time=N ms
+
+--- ::1 ping6 statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping6 -c 1 --apple-print-req ::1
+PING6(56=40+8+8 bytes) ::1 --> ::1
+16 bytes to ::1, icmp_seq=N
+16 bytes from ::1, icmp_seq=N hlim=64 time=N ms
+
+--- ::1 ping6 statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping6 -c 1 --apple-time ::1
+PING6(56=40+8+8 bytes) ::1 --> ::1
+TIME 16 bytes from ::1, icmp_seq=0 hlim=64 time=N ms
+
+--- ::1 ping6 statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping6 -c 1 --apple-connect ::1
+PING6(56=40+8+8 bytes) ::1 --> ::1
+16 bytes from ::1, icmp_seq=N hlim=64 time=N ms
+
+--- ::1 ping6 statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping6 -c 1 nosuch.invalid
+ping6: getaddrinfo -- nodename nor servname provided, or not known
+## rc=1
+## ping6 -c 1 -i 0 ::1 (irule)
+IRULE ok
+## ping6 -c 1 -i 0.001 ::1 (irule)
+IRULE ok
+## ping6 -c 1 -i -1 ::1 (irule)
+IRULE ok
+## ping6 -c 1 -i 0.002 ::1
+PING6(56=40+8+8 bytes) ::1 --> ::1
+16 bytes from ::1, icmp_seq=N hlim=64 time=N ms
+
+--- ::1 ping6 statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping6 -c 1 -i 0.01 ::1
+PING6(56=40+8+8 bytes) ::1 --> ::1
+16 bytes from ::1, icmp_seq=N hlim=64 time=N ms
+
+--- ::1 ping6 statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0

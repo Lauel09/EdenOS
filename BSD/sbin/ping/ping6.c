@@ -121,6 +121,9 @@ static char sccsid[] = "@(#)ping.c	8.1 (Berkeley) 6/5/93";
 #include <libcasper.h>
 
 #include <ctype.h>
+#ifdef __APPLE__
+#include <getopt.h>
+#endif
 #include <err.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -198,6 +201,11 @@ struct tv32 {
 #define F_NOUSERDATA	(F_NODEADDR | F_FQDN | F_FQDNOLD | F_SUPTYPES)
 #define	F_WAITTIME	0x2000000
 #define	F_DOT		0x4000000
+#ifdef __APPLE__
+#define	F_APPLE_TIME	0x8000000
+#define	F_APPLE_PRID	0x10000000
+#define	F_APPLE_PRREQ	0x20000000
+#endif
 
 #define IN6LEN		sizeof(struct in6_addr)
 #define SA6LEN		sizeof(struct sockaddr_in6)
@@ -318,6 +326,13 @@ ping6(int argc, char *argv[])
 	cap_rights_t rights_srecv;
 	cap_rights_t rights_ssend;
 	cap_rights_t rights_stdin;
+#ifdef __APPLE__
+	static struct option longopts[] = {
+		APPLE_LONGOPTS,
+		{ NULL, 0, NULL, 0 }
+	};
+	int boundif = 0;
+#endif
 
 	/* just to be sure */
 	memset(&smsghdr, 0, sizeof(smsghdr));
@@ -331,7 +346,11 @@ ping6(int argc, char *argv[])
 	datap = &outpack[ICMP6ECHOLEN + ICMP6ECHOTMLEN];
 	capdns = capdns_setup();
 
+#ifdef __APPLE__
+	while ((ch = getopt_long(argc, argv, PING6OPTS, longopts, NULL)) != -1) {
+#else
 	while ((ch = getopt(argc, argv, PING6OPTS)) != -1) {
+#endif
 		switch (ch) {
 		case '.':
 			options |= F_DOT;
@@ -343,6 +362,24 @@ ping6(int argc, char *argv[])
 		case '6':
 			/* This option is processed in main(). */
 			break;
+#ifdef __APPLE__
+		case 'B':		/* bind to interface */
+			boundif = if_nametoindex(optarg);
+			if (boundif == 0)
+				errx(1, "bad interface name");
+			break;
+		case OPT_APPLE_CONNECT:
+			break;
+		case OPT_APPLE_TIME:
+			options |= F_APPLE_TIME;
+			break;
+		case OPT_APPLE_PRINT_ID:
+			options |= F_APPLE_PRID;
+			break;
+		case OPT_APPLE_PRINT_REQ:
+			options |= F_APPLE_PRREQ;
+			break;
+#endif
 		case 'k':
 		{
 			char *cp;
@@ -453,10 +490,18 @@ ping6(int argc, char *argv[])
 			t = strtod(optarg, &e);
 			if (*optarg == '\0' || *e != '\0')
 				errx(1, "illegal timing interval %s", optarg);
+#ifdef __APPLE__
+			if (t < 0.002 && getuid()) {
+				errx(1,
+				    "%s: only root may use interval < 0.002s",
+				    strerror(EPERM));
+			}
+#else
 			if (t < 1 && getuid()) {
 				errx(1, "%s: only root may use interval < 1s",
 				    strerror(EPERM));
 			}
+#endif
 			intvl.tv_sec = (time_t)t;
 			intvl.tv_nsec =
 			    (long)((t - intvl.tv_sec) * 1000000000);
@@ -555,6 +600,21 @@ ping6(int argc, char *argv[])
 			options &= ~F_NOUSERDATA;
 			options |= F_FQDNOLD;
 			break;
+#ifdef __APPLE__
+		/* Apple -W/-w/-t are no-argument Node Information queries. */
+		case 'W':
+			options &= ~F_NOUSERDATA;
+			options |= F_FQDNOLD;
+			break;
+		case 'w':
+			options &= ~F_NOUSERDATA;
+			options |= F_FQDN;
+			break;
+		case 't':
+			options &= ~F_NOUSERDATA;
+			options |= F_SUPTYPES;
+			break;
+#else
 		case 'W':
 			t = strtod(optarg, &e);
 			if (*e || e == optarg || t > (double)INT_MAX)
@@ -581,6 +641,7 @@ ping6(int argc, char *argv[])
 					err(1, "setitimer");
 			}
 			break;
+#endif /* !__APPLE__ */
 		case 'z':		/* traffic class */
 			tclass = strtol(optarg, &e, 10);
 			if (*optarg == '\0' || *e != '\0')
@@ -699,6 +760,13 @@ ping6(int argc, char *argv[])
 	}
 #endif
 	freeaddrinfo(res);
+
+#ifdef __APPLE__
+	if (boundif != 0 &&
+	    setsockopt(ssend, IPPROTO_IPV6, IPV6_BOUND_IF, &boundif,
+	    sizeof(boundif)) < 0)
+		err(1, "setsockopt(IPV6_BOUND_IF)");
+#endif
 
 	/* set the source address if specified. */
 	if ((options & F_SRCADDR) != 0) {
@@ -994,6 +1062,36 @@ ping6(int argc, char *argv[])
 			errx(1, "can't initialize rthdr");
 
 		for (hops = 0; hops < argc - 1; hops++) {
+#ifdef __APPLE__
+			/*
+			 * Apple's ping6 resolves hops like gethostbyname2(3)
+			 * with AF_INET6: IPv6 literals and v6 names pass,
+			 * inet_aton shorthand forms ("0", "2130706433")
+			 * fail with EAI_NONAME even though getaddrinfo(3)
+			 * would map them to ::ffff:a.b.c.d. Host-probed.
+			 */
+			{
+				struct hostent *hp;
+				struct in_addr a4;
+				static struct sockaddr_in6 hop6;
+
+				if (inet_aton(argv[hops], &a4) != 0)
+					errx(1, "%s",
+					    gai_strerror(EAI_NONAME));
+				hp = cap_gethostbyname2(capdns, argv[hops],
+				    AF_INET6);
+				if (hp == NULL || hp->h_addrtype != AF_INET6 ||
+				    hp->h_addr_list[0] == NULL)
+					errx(1, "%s",
+					    gai_strerror(EAI_NONAME));
+				memset(&hop6, 0, sizeof(hop6));
+				hop6.sin6_family = AF_INET6;
+				hop6.sin6_len = sizeof(hop6);
+				memcpy(&hop6.sin6_addr, hp->h_addr_list[0],
+				    sizeof(hop6.sin6_addr));
+				sin6 = &hop6;
+			}
+#else
 			memset(&hints, 0, sizeof(hints));
 			hints.ai_family = AF_INET6;
 
@@ -1004,9 +1102,12 @@ ping6(int argc, char *argv[])
 				errx(1,
 				    "bad addr family of an intermediate addr");
 			sin6 = (struct sockaddr_in6 *)(void *)res->ai_addr;
+#endif
 			if (inet6_rth_add(rthdr, &sin6->sin6_addr))
 				errx(1, "can't add an intermediate node");
+#ifndef __APPLE__
 			freeaddrinfo(res);
+#endif
 		}
 
 		scmsgp = CMSG_NXTHDR(&smsghdr, scmsgp);
@@ -1459,6 +1560,11 @@ pinger(void)
 		(void)printf("ping: wrote %s %d chars, ret=%d\n",
 		    hostname, cc, i);
 	}
+#ifdef __APPLE__
+	if (options & F_APPLE_PRREQ)
+		(void)printf("%d bytes to %s, icmp_seq=%u\n", cc,
+		    pr_addr((struct sockaddr *)&dst, sizeof(dst)), seq);
+#endif
 	if (!(options & F_QUIET) && options & F_DOT)
 		(void)write(STDOUT_FILENO, &DOT[DOTidx++ % DOTlen], 1);
 
@@ -1662,8 +1768,26 @@ pr_pack(u_char *buf, int cc, struct msghdr *mhdr)
 		else {
 			if (options & F_AUDIBLE)
 				(void)write(STDOUT_FILENO, &BBELL, 1);
+#ifdef __APPLE__
+			if (options & F_APPLE_TIME) {
+				struct timespec wall;
+				struct tm tm;
+				char tbuf[32];
+
+				(void)clock_gettime(CLOCK_REALTIME, &wall);
+				localtime_r(&wall.tv_sec, &tm);
+				strftime(tbuf, sizeof(tbuf), "%H:%M:%S", &tm);
+				(void)printf("%s.%06ld ", tbuf,
+				    (long)(wall.tv_nsec / 1000));
+			}
+#endif
 			(void)printf("%d bytes from %s, icmp_seq=%u", cc,
 			    pr_addr(from, fromlen), seq);
+#ifdef __APPLE__
+			if (options & F_APPLE_PRID)
+				(void)printf(" icmp_id=%u",
+				    ntohs(icp->icmp6_id));
+#endif
 			(void)printf(" hlim=%d", hoplim);
 			if ((options & F_VERBOSE) != 0) {
 				struct sockaddr_in6 dstsa;

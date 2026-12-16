@@ -58,7 +58,7 @@
 #undef PING4OPTS
 #undef PING6OPTS
 #define PING4OPTS "AaCDdfLnoQqRrvb:c:G:g:h:i:k:K:l:M:m:p:S:s:T:t:W:z:I:"
-#define PING6OPTS "DdfHmnNoqrRtvwWa:b:c:g:h:I:i:l:p:S:s:z:k:K:"
+#define PING6OPTS "DdfHmnNoqrRtvwWa:b:B:c:g:h:I:i:l:p:S:s:z:k:K:"
 
 #define OPT_APPLE_CONNECT	0x1000
 #define OPT_APPLE_TIME		0x1001

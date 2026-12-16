@@ -483,10 +483,18 @@ ping(int argc, char *const *argv)
 				    optarg);
 			options |= F_INTERVAL;
 			interval = (int)t;
+#ifdef __APPLE__
+			/* Apple: only the super-user may use interval < 0.002s. */
+			if (uid && interval < 2) {
+				errno = EPERM;
+				err(EX_NOPERM, "-i interval too short");
+			}
+#else
 			if (uid && interval < 1000) {
 				errno = EPERM;
 				err(EX_NOPERM, "-i interval too short");
 			}
+#endif
 			break;
 		case 'L':
 			options |= F_NOLOOP;
