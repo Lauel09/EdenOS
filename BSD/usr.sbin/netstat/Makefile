@@ -7,6 +7,7 @@ MAN =
 CSTD = c99
 
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+         -I${RAVYN_SDKROOT}/System/Library/Frameworks/System.framework/PrivateHeaders \
          -Wno-nullability-completeness -Wno-error
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
           -fuse-ld=${LD}

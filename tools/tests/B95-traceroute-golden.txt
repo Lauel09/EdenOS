@@ -1,0 +1,76 @@
+## DET
+## traceroute 
+Version 1.4a12+Darwin
+Usage: traceroute [-adDeFInrSvx] [-A as_server] [-f first_ttl] [-g gateway] [-i iface]
+	[-M first_ttl] [-m max_ttl] [-p port] [-P proto] [-q nqueries] [-s src_addr]
+	[-t tos] [-w waittime] [-z pausemsecs] host [packetlen]
+## rc=1
+## traceroute bogus.invalid
+traceroute: unknown host bogus.invalid
+## rc=1
+## traceroute -m 0 127.0.0.1
+traceroute: max ttl must be > 0
+## rc=1
+## traceroute -q 0 127.0.0.1
+traceroute: nprobes must be > 0
+## rc=1
+## traceroute -f 0 127.0.0.1
+traceroute: first ttl must be > 0
+## rc=1
+## traceroute -f 300 127.0.0.1
+traceroute: first ttl must be <= 255
+## rc=1
+## traceroute -m 300 127.0.0.1
+traceroute: max ttl must be <= 255
+## rc=1
+## traceroute -p 0 127.0.0.1
+traceroute: port must be > 0
+## rc=1
+## traceroute -p 70000 127.0.0.1
+traceroute: port must be <= 65535
+## rc=1
+## traceroute -w 0 127.0.0.1
+traceroute: wait time must be > 0
+## rc=1
+## traceroute -t 256 127.0.0.1
+traceroute: tos must be <= 255
+## rc=1
+## traceroute -n -m 1 127.0.0.1 8
+traceroute: packet length must be > 27
+## rc=1
+## traceroute -I -n -m 1 127.0.0.1 8
+traceroute: packet length must be > 47
+## rc=1
+## traceroute -i bogus0 -m 1 127.0.0.1
+traceroute: Can't find interface bogus0
+## rc=1
+## traceroute -s 192.0.2.99 -m 1 127.0.0.1
+traceroute: no device for: 192.0.2.99
+## rc=1
+## traceroute -z abc 127.0.0.1
+traceroute: "abc" bad value for pause msecs 
+## rc=1
+## traceroute -f abc 127.0.0.1
+traceroute: "abc" bad value for first ttl 
+## rc=1
+## LIVE
+## traceroute -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 40 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -n -m 2 -q 3 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 2 hops max, 40 byte packets
+ 1  127.0.0.1  T ms  T ms  T ms
+## rc=0
+## traceroute -I -n -m 1 -q 1 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 48 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -n -m 1 -q 1 127.0.0.1 60
+traceroute to 127.0.0.1 (127.0.0.1), 1 hops max, 60 byte packets
+ 1  127.0.0.1  T ms
+## rc=0
+## traceroute -f 2 -m 3 -q 1 -n 127.0.0.1
+traceroute to 127.0.0.1 (127.0.0.1), 3 hops max, 40 byte packets
+ 2  127.0.0.1  T ms
+## rc=0

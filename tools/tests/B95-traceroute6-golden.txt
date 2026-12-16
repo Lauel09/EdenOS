@@ -1,0 +1,87 @@
+## DET
+## traceroute6 
+usage: traceroute6 [-adeEIlnNrTUv] [-A as_server] [-f firsthop] [-g gateway]
+       [-m hoplimit] [-p port] [-q probes] [-s src] [-w waittime] target
+       [datalen]
+## rc=1
+## traceroute6 bogus.invalid
+traceroute6: nodename nor servname provided, or not known
+## rc=1
+## traceroute6 -f 300 ::1
+traceroute6: invalid min hoplimit.
+## rc=1
+## traceroute6 -m 300 ::1
+traceroute6: invalid max hoplimit.
+## rc=1
+## traceroute6 -q 0 ::1
+traceroute6: nprobes must be >0.
+## rc=1
+## traceroute6 -p 0 ::1
+traceroute6: port out of range.
+## rc=1
+## traceroute6 -p 70000 ::1
+traceroute6: port out of range.
+## rc=1
+## traceroute6 -w 0 ::1
+traceroute6: wait must be >= 1 sec.
+## rc=1
+## traceroute6 -t 256 ::1
+traceroute6: invalid traffic class.
+## rc=1
+## traceroute6 -i 70000 ::1
+traceroute6: invalid ident.
+## rc=1
+## traceroute6 -f 3 -m 2 ::1
+traceroute6: max hoplimit must be larger than first hoplimit.
+## rc=1
+## traceroute6 -Z ::1
+traceroute6: illegal option -- Z
+usage: traceroute6 [-adeEIlnNrTUv] [-A as_server] [-f firsthop] [-g gateway]
+       [-m hoplimit] [-p port] [-q probes] [-s src] [-w waittime] target
+       [datalen]
+## rc=1
+## traceroute6 ::1 70000
+traceroute6: packet size must be 8 <= s < 65535.
+## rc=1
+## LIVE
+## traceroute6 -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -n -m 2 -q 2 ::1
+traceroute6 to ::1 (::1) from ::1, 2 hops max, 28 byte packets
+ 1  ::1  T ms  T ms
+## rc=0
+## traceroute6 -I -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 20 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -n -m 1 -q 1 ::1 40
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 48 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -v -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1 68 bytes of data to ::1  T ms
+## rc=0
+## traceroute6 -n -m 1 -q 1 -p 12345 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -f 2 -n -m 2 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 2 hops max, 28 byte packets
+Skipping 1 intermediate hops
+ 2  ::1  T ms
+## rc=0
+## traceroute6 -n -m 1 -q 1 -w 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -e -n -m 1 -q 1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0
+## traceroute6 -n -m 1 -q 1 -s ::1 ::1
+traceroute6 to ::1 (::1) from ::1, 1 hops max, 28 byte packets
+ 1  ::1  T ms
+## rc=0

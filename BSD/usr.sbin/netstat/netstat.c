@@ -3,12 +3,13 @@
  * netstat -- routing table and interface reports in Apple's netstat(1)
  * display format.
  *
- * Format reference: Apple network_cmds netstat.tproj (route.c, if.c),
- * studied as published APSL-2.0 source; every byte of the output is pinned
- * by host probes (tools/tests/B78-probe.sh, B81-probe.sh) against the macOS
- * netstat binary. Routing data comes from the public NET_RT_DUMP2 sysctl
- * (rt_msghdr2), interface data from NET_RT_IFLIST2 (if_msghdr2, ifa_msghdr,
- * ifma_msghdr2).
+ * Format reference: Apple network_cmds netstat.tproj (route.c, if.c,
+ * mcast.c), studied as published APSL-2.0 source; every byte of the output
+ * is pinned by host probes (tools/tests/B78-probe.sh, B81-probe.sh,
+ * B95-netstat-probe.sh) against the macOS netstat binary. Routing data
+ * comes from the public NET_RT_DUMP2/NET_RT_STAT/NET_RT_TRASH sysctls
+ * (rt_msghdr2, rtstat), interface data from NET_RT_IFLIST2 (if_msghdr2,
+ * ifa_msghdr, ifma_msghdr2).
  */
 #include <sys/param.h>
 #include <sys/socket.h>
@@ -31,6 +32,7 @@
 #include <netinet/ip_var.h>
 #include <netinet/icmp_var.h>
 #include <netinet/igmp_var.h>
+#include <netinet6/mld6_var.h>
 #define TCPSTATES
 #include <netinet/tcp_fsm.h>
 #include <netinet/tcp_var.h>
@@ -40,6 +42,7 @@
 #include <arpa/inet.h>
 #include <err.h>
 #include <errno.h>
+#include <ifaddrs.h>
 #include <netdb.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -53,12 +56,17 @@
 #define NI_WITHSCOPEID 0
 #endif
 
+/* In the host SDK's route.h; the ravynOS SDK omits it. */
+#ifndef RTF_GLOBAL
+#define RTF_GLOBAL 0x40000000
+#endif
+
 #define ROUNDUP(a) \
 	((a) > 0 ? (1 + (((a) - 1) | (sizeof(uint32_t) - 1))) : sizeof(uint32_t))
 
 #define C(x)	((x) & 0xff)
 
-static int aflag, bflag, dflag, iflag, nflag, rflag, tflag, Wflag;
+static int aflag, bflag, dflag, gflag, iflag, nflag, rflag, tflag, Wflag;
 static int sflag, lflag, Lflag, Aflag, mflag, interval;
 static int af = AF_UNSPEC;
 static const char *ifname;
@@ -665,6 +673,499 @@ multipr(int family, char *buf, char *lim)
 		if (fmt != NULL)
 			printf("%23s %s\n", "", fmt);
 	}
+}
+
+/*
+ * Multicast group memberships (-g).  getifmaddrs() walks NET_RT_IFLIST2 and
+ * returns the RTM_NEWMADDR2 entries (ifma_msghdr2) as ifmaddrs.  Format
+ * reference: Apple network_cmds netstat.tproj mcast.c, reimplemented.
+ */
+static void
+mcast_dump_af(const struct ifmaddrs *ifmap, int family)
+{
+	const struct ifmaddrs *ifma;
+	const char *afname;
+
+	switch (family) {
+	case AF_INET:
+		afname = "IPv4";
+		break;
+	case AF_INET6:
+		afname = "IPv6";
+		break;
+	case AF_LINK:
+		afname = "Link-layer";
+		break;
+	default:
+		return;
+	}
+
+	printf("%s Multicast Group Memberships\n", afname);
+	printf("%-20s\t%-16s\t%s\n", "Group", "Link-layer Address",
+	    "Netif");
+
+	for (ifma = ifmap; ifma != NULL; ifma = ifma->ifma_next) {
+		struct sockaddr *sa, *llsa, *nsa;
+		const char *group = NULL, *lladdr = "<none>";
+		const char *ifname_out = "";
+		static char myifname[IFNAMSIZ];
+
+		if (ifma->ifma_name == NULL || ifma->ifma_addr == NULL)
+			continue;
+		sa = ifma->ifma_addr;
+		if (sa->sa_family != family)
+			continue;
+
+		switch (family) {
+		case AF_INET:
+			group = inet_ntoa(((struct sockaddr_in *)sa)->sin_addr);
+			break;
+		case AF_INET6:
+			group = routename6((struct sockaddr_in6 *)sa);
+			break;
+		case AF_LINK: {
+			struct sockaddr_dl *sdl = (struct sockaddr_dl *)sa;
+
+			if (sdl->sdl_alen == ETHER_ADDR_LEN ||
+			    sdl->sdl_type == IFT_ETHER)
+				group = ether_ntoa((struct ether_addr *)
+				    sdl->sdl_data);
+			break;
+		}
+		}
+		if (group == NULL)
+			continue;
+
+		llsa = ifma->ifma_lladdr;
+		if (llsa != NULL) {
+			if (llsa->sa_family == AF_LINK) {
+				struct sockaddr_dl *sdl =
+				    (struct sockaddr_dl *)llsa;
+
+				if (sdl->sdl_alen == ETHER_ADDR_LEN ||
+				    sdl->sdl_type == IFT_ETHER)
+					lladdr = ether_ntoa(
+					    (struct ether_addr *)sdl->sdl_data);
+			} else {
+				lladdr = "<invalid>";
+			}
+		}
+
+		nsa = ifma->ifma_name;
+		if (nsa != NULL && nsa->sa_family == AF_LINK) {
+			char *colon;
+
+			strlcpy(myifname,
+			    link_ntoa((struct sockaddr_dl *)nsa),
+			    sizeof(myifname));
+			colon = strchr(myifname, ':');
+			if (colon != NULL)
+				*colon = '\0';
+			ifname_out = myifname;
+		}
+
+		printf("%-20s\t%-16s\t%s\n", group, lladdr, ifname_out);
+	}
+}
+
+/*
+ * Per-interface multicast state for -g -s.  Format reference: Apple
+ * network_cmds netstat.tproj mcast.c (ifmalist_dump_mcstat), reimplemented.
+ * Interface info comes from the net.inet.igmp.ifinfo and net.inet6.mld.ifinfo
+ * sysctls, group filter modes from net.inet.ip.mcast.filters and
+ * net.inet6.ip6.mcast.filters.
+ */
+union sockunion {
+	struct sockaddr_storage ss;
+	struct sockaddr sa;
+	struct sockaddr_dl sdl;
+	struct sockaddr_in sin;
+	struct sockaddr_in6 sin6;
+	char _padding[SOCK_MAXADDRLEN];
+};
+
+#define	sa_equal(a1, a2)	\
+	(bcmp((a1), (a2), ((const struct sockaddr *)(a1))->sa_len) == 0)
+#define	sa_dl_equal(a1, a2)	\
+	((((const struct sockaddr_dl *)(a1))->sdl_len == \
+	 ((const struct sockaddr_dl *)(a2))->sdl_len) && \
+	 (bcmp(LLADDR((const struct sockaddr_dl *)(a1)), \
+	       LLADDR((const struct sockaddr_dl *)(a2)), \
+	       ((const struct sockaddr_dl *)(a1))->sdl_alen) == 0))
+
+static const char *
+sdl_addr_to_hex(const struct sockaddr_dl *sdl, char *buf, size_t buflen)
+{
+	const u_char *lladdr = (const u_char *)sdl->sdl_data + sdl->sdl_nlen;
+	size_t i, maxbytes = buflen / 3;
+	char *p = buf;
+
+	if (maxbytes > sdl->sdl_alen)
+		maxbytes = sdl->sdl_alen;
+	*buf = '\0';
+	for (i = 0; i < maxbytes; i++)
+		p += snprintf(p, buflen - (size_t)(p - buf), "%02x%s",
+		    lladdr[i], i == maxbytes - 1 ? "" : ":");
+	return buf;
+}
+
+/* %b-style bit field: bits string is "\0<bit><name>..." i.e. real
+ * names are preceded by control characters giving their bit number. */
+static void
+printb(const char *label, unsigned int v, const char *bits)
+{
+	const char *name;
+	int bit, first = 1;
+
+	printf("%s=%x<", label, v);
+	if (*bits == '\020')
+		bits++;
+	while (*bits != '\0') {
+		bit = *bits++;
+		name = bits;
+		while (*bits > 32)
+			bits++;
+		if ((v & (1u << (bit - 1))) == 0)
+			continue;
+		printf("%s%.*s", first ? "" : ",", (int)(bits - name),
+		    name);
+		first = 0;
+	}
+	putchar('>');
+}
+
+static const char *
+inm_mode(u_int mode)
+{
+	switch (mode) {
+	case 1:
+		return "include";
+	case 2:
+		return "exclude";
+	default:
+		return NULL;
+	}
+}
+
+static const char *
+in6_n2a(const struct in6_addr *p)
+{
+	static char buf[NI_MAXHOST];
+	struct sockaddr_in6 sin6;
+	uint32_t scopeid;
+
+	memset(&sin6, 0, sizeof(sin6));
+	sin6.sin6_family = AF_INET6;
+	sin6.sin6_len = sizeof(sin6);
+	sin6.sin6_addr = *p;
+	if (IN6_IS_ADDR_LINKLOCAL(p) || IN6_IS_ADDR_MC_LINKLOCAL(p) ||
+	    IN6_IS_ADDR_MC_NODELOCAL(p)) {
+		scopeid = ntohs(*(u_int16_t *)(void *)&sin6.sin6_addr.
+		    s6_addr[2]);
+		if (scopeid) {
+			sin6.sin6_scope_id = scopeid;
+			sin6.sin6_addr.s6_addr[2] = 0;
+			sin6.sin6_addr.s6_addr[3] = 0;
+		}
+	}
+	if (getnameinfo((struct sockaddr *)&sin6, sin6.sin6_len, buf,
+	    sizeof(buf), NULL, 0, NI_NUMERICHOST) != 0)
+		return "(invalid)";
+	return buf;
+}
+
+static void
+igmp_ifinfo(uint32_t ifindex)
+{
+	struct igmp_ifinfo igi;
+	int mib[5];
+	size_t mibsize = sizeof(mib) / sizeof(mib[0]), len = sizeof(igi);
+
+	if (sysctlnametomib("net.inet.igmp.ifinfo", mib, &mibsize) == -1) {
+		warn("sysctlnametomib");
+		return;
+	}
+	mib[mibsize] = (int)ifindex;
+	if (sysctl(mib, (u_int)mibsize + 1, &igi, &len, NULL, 0) == -1) {
+		warn("sysctl net.inet.igmp.ifinfo");
+		return;
+	}
+	printf("\t");
+	switch (igi.igi_version) {
+	case IGMP_VERSION_1:
+	case IGMP_VERSION_2:
+	case IGMP_VERSION_3:
+		printf("igmpv%u", igi.igi_version);
+		break;
+	default:
+		printf("igmpv?(%u)", igi.igi_version);
+		break;
+	}
+	printb(" flags", igi.igi_flags, "\020\1SILENT\2LOOPBACK");
+	if (igi.igi_version == IGMP_VERSION_3)
+		printf(" rv %u qi %u qri %u uri %u", igi.igi_rv,
+		    igi.igi_qi, igi.igi_qri, igi.igi_uri);
+	printf("\n");
+}
+
+static void
+mld_ifinfo(uint32_t ifindex)
+{
+	struct mld_ifinfo mli;
+	int mib[5];
+	size_t mibsize = sizeof(mib) / sizeof(mib[0]), len = sizeof(mli);
+
+	if (sysctlnametomib("net.inet6.mld.ifinfo", mib, &mibsize) == -1) {
+		warn("sysctlnametomib");
+		return;
+	}
+	mib[mibsize] = (int)ifindex;
+	if (sysctl(mib, (u_int)mibsize + 1, &mli, &len, NULL, 0) == -1) {
+		warn("sysctl net.inet6.mld.ifinfo");
+		return;
+	}
+	printf("\t");
+	switch (mli.mli_version) {
+	case MLD_VERSION_1:
+	case MLD_VERSION_2:
+		printf("mldv%u", mli.mli_version);
+		break;
+	default:
+		printf("mldv?(%u)", mli.mli_version);
+		break;
+	}
+	printb(" flags", mli.mli_flags, "\020\1SILENT");
+	if (mli.mli_version == MLD_VERSION_2)
+		printf(" rv %u qi %u qri %u uri %u", mli.mli_rv,
+		    mli.mli_qi, mli.mli_qri, mli.mli_uri);
+	printf("\n");
+}
+
+static void
+mcast_filter_mode(int mib[], size_t miblen)
+{
+	size_t needed, len;
+	char *buf;
+	uint32_t *p, fmode;
+	const char *mode;
+	int try = 0;
+
+	for (;;) {
+		needed = 0;
+		if (sysctl(mib, (u_int)miblen, NULL, &needed, NULL, 0) == -1)
+			return;
+		if ((buf = malloc(needed)) == NULL)
+			return;
+		if (sysctl(mib, (u_int)miblen, buf, &needed, NULL, 0) == 0)
+			break;
+		free(buf);
+		if (errno != ENOMEM || ++try >= 5)
+			return;
+	}
+	len = needed;
+	if (len < sizeof(uint32_t)) {
+		free(buf);
+		return;
+	}
+	p = (uint32_t *)(void *)buf;
+	fmode = *p;
+	free(buf);
+	mode = inm_mode(fmode);
+	if (mode != NULL)
+		printf(" mode %s", mode);
+	else
+		printf(" mode (%u)", fmode);
+}
+
+static void
+inm_print_sources(uint32_t ifindex, struct in_addr gina)
+{
+	int mib[7];
+	size_t mibsize = sizeof(mib) / sizeof(mib[0]);
+
+	if (sysctlnametomib("net.inet.ip.mcast.filters", mib, &mibsize) == -1)
+		return;
+	mib[5] = (int)ifindex;
+	mib[6] = (int)gina.s_addr;
+	mcast_filter_mode(mib, mibsize + 2);
+}
+
+static void
+in6m_print_sources(uint32_t ifindex, struct in6_addr *pgroup)
+{
+	int mib[10], *pi;
+	size_t mibsize = sizeof(mib) / sizeof(mib[0]);
+	int i;
+
+	if (sysctlnametomib("net.inet6.ip6.mcast.filters", mib, &mibsize) == -1)
+		return;
+	mib[5] = (int)ifindex;
+	pi = (int *)(void *)pgroup;
+	for (i = 0; i < 4; i++)
+		mib[6 + i] = *pi++;
+	mcast_filter_mode(mib, mibsize + 5);
+}
+
+static int
+mcast_stats(struct ifmaddrs *ifmap)
+{
+	char thisifname[IFNAMSIZ], addrbuf[NI_MAXHOST];
+	struct ifaddrs *ifap = NULL, *ifa;
+	struct ifmaddrs *ifma;
+	union sockunion lastifasa, *psa, *pgsa, *pllsa, *pifasa;
+	uint32_t lastifindex = 0, thisifindex, ifindex = 0;
+	const char *pafname;
+	char *pcolon;
+	int error = 0;
+
+	if (ifname != NULL)
+		ifindex = if_nametoindex(ifname);
+	if (getifaddrs(&ifap) != 0) {
+		warn("getifaddrs");
+		return -1;
+	}
+	lastifasa.ss.ss_family = AF_UNSPEC;
+
+	for (ifma = ifmap; ifma != NULL; ifma = ifma->ifma_next) {
+		if (ifma->ifma_name == NULL || ifma->ifma_addr == NULL)
+			continue;
+		psa = (union sockunion *)(void *)ifma->ifma_name;
+		if (psa->sa.sa_family != AF_LINK) {
+			fprintf(stderr,
+			    "WARNING: Kernel returned invalid data.\n");
+			error = -1;
+			break;
+		}
+		thisifindex = psa->sdl.sdl_index;
+		if (ifindex != 0 && thisifindex != ifindex)
+			continue;
+		pgsa = (union sockunion *)(void *)ifma->ifma_addr;
+		if (af != 0 && pgsa->sa.sa_family != af)
+			continue;
+		strlcpy(thisifname, link_ntoa(&psa->sdl),
+		    sizeof(thisifname));
+		pcolon = strchr(thisifname, ':');
+		if (pcolon != NULL)
+			*pcolon = '\0';
+		if (lastifindex == 0 || lastifindex != thisifindex) {
+			lastifindex = thisifindex;
+			printf("%s:\n", thisifname);
+		}
+
+		pifasa = NULL;
+		for (ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
+			if (strcmp(ifa->ifa_name, thisifname) != 0 ||
+			    ifa->ifa_addr == NULL ||
+			    ifa->ifa_addr->sa_family != pgsa->sa.sa_family)
+				continue;
+			pifasa = (union sockunion *)(void *)ifa->ifa_addr;
+			if (pifasa->sa.sa_family == AF_INET6 &&
+			    !IN6_IS_ADDR_LINKLOCAL(&pifasa->sin6.
+			    sin6_addr)) {
+				pifasa = NULL;
+				continue;
+			}
+			break;
+		}
+		if (pifasa == NULL)
+			continue;
+		if (pifasa->sa.sa_family == AF_LINK)
+			continue;
+
+		if (lastifasa.ss.ss_family == AF_UNSPEC ||
+		    (lastifasa.ss.ss_family == AF_LINK &&
+		     !sa_dl_equal(&lastifasa.sa, &pifasa->sa)) ||
+		    !sa_equal(&lastifasa.sa, &pifasa->sa)) {
+			switch (pifasa->sa.sa_family) {
+			case AF_INET:
+				pafname = "inet";
+				break;
+			case AF_INET6:
+				pafname = "inet6";
+				break;
+			case AF_LINK:
+				pafname = "link";
+				break;
+			default:
+				pafname = "unknown";
+				break;
+			}
+			switch (pifasa->sa.sa_family) {
+			case AF_INET6:
+				strlcpy(addrbuf, in6_n2a(&pifasa->sin6.
+				    sin6_addr), sizeof(addrbuf));
+				break;
+			case AF_INET:
+				if (getnameinfo(&pifasa->sa,
+				    pifasa->sa.sa_len, addrbuf,
+				    sizeof(addrbuf), NULL, 0,
+				    NI_NUMERICHOST) != 0)
+					addrbuf[0] = '\0';
+				break;
+			case AF_LINK:
+				sdl_addr_to_hex(&pifasa->sdl, addrbuf,
+				    sizeof(addrbuf));
+				break;
+			default:
+				addrbuf[0] = '\0';
+				break;
+			}
+			printf("\t%s %s\n", pafname, addrbuf);
+			if (pifasa->sa.sa_family == AF_INET)
+				igmp_ifinfo(thisifindex);
+			else if (pifasa->sa.sa_family == AF_INET6)
+				mld_ifinfo(thisifindex);
+			memcpy(&lastifasa, pifasa, pifasa->sa.sa_len);
+		}
+
+		if (pgsa->sa.sa_family == AF_INET6)
+			strlcpy(addrbuf, in6_n2a(&pgsa->sin6.sin6_addr),
+			    sizeof(addrbuf));
+		else if (pgsa->sa.sa_family == AF_INET) {
+			if (getnameinfo(&pgsa->sa, pgsa->sa.sa_len, addrbuf,
+			    sizeof(addrbuf), NULL, 0, NI_NUMERICHOST) != 0)
+				addrbuf[0] = '\0';
+		} else
+			sdl_addr_to_hex(&pgsa->sdl, addrbuf,
+			    sizeof(addrbuf));
+		printf("\t\tgroup %s", addrbuf);
+		if (pgsa->sa.sa_family == AF_INET)
+			inm_print_sources(thisifindex, pgsa->sin.sin_addr);
+		else if (pgsa->sa.sa_family == AF_INET6)
+			in6m_print_sources(thisifindex, &pgsa->sin6.sin6_addr);
+		printf("\n");
+
+		pllsa = (union sockunion *)(void *)ifma->ifma_lladdr;
+		if (pllsa != NULL) {
+			sdl_addr_to_hex(&pllsa->sdl, addrbuf,
+			    sizeof(addrbuf));
+			printf("\t\t\tmcast-macaddr %s\n", addrbuf);
+		}
+	}
+	freeifaddrs(ifap);
+	return error;
+}
+
+static int
+mcast_dump(void)
+{
+	struct ifmaddrs *ifmap;
+
+	if (getifmaddrs(&ifmap) != 0) {
+		warn("getifmaddrs");
+		return -1;
+	}
+	mcast_dump_af(ifmap, AF_LINK);
+	putchar('\n');
+	mcast_dump_af(ifmap, AF_INET);
+	putchar('\n');
+	mcast_dump_af(ifmap, AF_INET6);
+	if (sflag) {
+		putchar('\n');
+		mcast_stats(ifmap);
+	}
+	freeifmaddrs(ifmap);
+	return 0;
 }
 
 static int
@@ -1481,6 +1982,89 @@ static const struct protox protox[] = {
 	{ NULL, 0, NULL }
 };
 
+/*
+ * Routing statistics (-rs).  Apple's 64-bit NET_RT_STAT_64 op and
+ * struct rtstat_64 are not in the public SDK; the op number (11) and the
+ * six uint64 fields in rtstat order are host-probed facts (the 48-byte
+ * sysctl result matched struct rtstat field for field).  Kernels without
+ * it, ravynOS included, serve the 32-bit NET_RT_STAT instead.
+ */
+#define NET_RT_STAT64	11
+struct rtstat_64 {
+	uint64_t rts_badredirect;
+	uint64_t rts_dynamic;
+	uint64_t rts_newgateway;
+	uint64_t rts_unreach;
+	uint64_t rts_wildcard;
+	uint64_t rts_badrtgwroute;
+};
+
+static void
+rt_stats(void)
+{
+	struct rtstat_64 rs64;
+	struct rtstat rs;
+	int mib[6];
+	size_t len;
+	int rttrash, pcbcount;
+
+	printf("routing:\n");
+
+	mib[0] = CTL_NET;
+	mib[1] = PF_ROUTE;
+	mib[2] = 0;
+	mib[3] = 0;
+	mib[4] = NET_RT_STAT64;
+	mib[5] = 0;
+	len = sizeof(rs64);
+	if (sysctl(mib, 6, &rs64, &len, NULL, 0) == 0) {
+#define	PR64(f, m) if (rs64.f || sflag <= 1) \
+	printf(m, (unsigned long long)rs64.f, plural(rs64.f))
+		PR64(rts_badredirect, "\t%llu bad routing redirect%s\n");
+		PR64(rts_dynamic, "\t%llu dynamically created route%s\n");
+		PR64(rts_newgateway, "\t%llu new gateway%s due to redirects\n");
+		PR64(rts_unreach, "\t%llu destination%s found unreachable\n");
+		PR64(rts_wildcard, "\t%llu use%s of a wildcard route\n");
+		PR64(rts_badrtgwroute, "\t%llu lookup%s returned indirect "
+		    "routes pointing to indirect gateway route\n");
+#undef PR64
+	} else {
+		mib[4] = NET_RT_STAT;
+		len = sizeof(rs);
+		if (sysctl(mib, 6, &rs, &len, NULL, 0) == 0) {
+#define	PR32(f, m) if (rs.f || sflag <= 1) \
+	printf(m, rs.f, plural(rs.f))
+			PR32(rts_badredirect,
+			    "\t%d bad routing redirect%s\n");
+			PR32(rts_dynamic,
+			    "\t%d dynamically created route%s\n");
+			PR32(rts_newgateway,
+			    "\t%d new gateway%s due to redirects\n");
+			PR32(rts_unreach,
+			    "\t%d destination%s found unreachable\n");
+			PR32(rts_wildcard,
+			    "\t%d use%s of a wildcard route\n");
+			PR32(rts_badrtgwroute, "\t%d lookup%s returned "
+			    "indirect routes pointing to indirect "
+			    "gateway route\n");
+#undef PR32
+		}
+	}
+
+	mib[4] = NET_RT_TRASH;
+	len = sizeof(rttrash);
+	if (sysctl(mib, 6, &rttrash, &len, NULL, 0) == 0 &&
+	    (rttrash || sflag <= 1))
+		printf("\t%u route%s not in table but not freed\n",
+		    rttrash, plural((uintmax_t)rttrash));
+
+	len = sizeof(pcbcount);
+	if (sysctlbyname("net.route.pcbcount", &pcbcount, &len, NULL,
+	    0) == 0 && (pcbcount != 0 || sflag <= 1))
+		printf("\t%u open routing socket%s\n", pcbcount,
+		    plural((uintmax_t)pcbcount));
+}
+
 static int
 stats_display(void)
 {
@@ -1488,8 +2072,8 @@ stats_display(void)
 	int ret = 0;
 
 	if (rflag) {
-		warnx("routing statistics are not implemented");
-		return 1;
+		rt_stats();
+		return 0;
 	}
 	if (proto_name != NULL) {
 		for (tp = protox; tp->name != NULL; tp++)
@@ -2284,6 +2868,8 @@ main(int argc, char *argv[])
 			iflag = 1;
 			break;
 		case 'g':
+			gflag = 1;
+			break;
 		case 'M':
 		case 'q':
 		case 'R':
@@ -2321,11 +2907,16 @@ main(int argc, char *argv[])
 			sleep((unsigned int)interval);
 		}
 	}
+	if (rflag) {
+		if (sflag)
+			return stats_display();
+		return routepr() < 0 ? 1 : 0;
+	}
+	if (gflag)
+		return mcast_dump() < 0 ? 1 : 0;
 	if (sflag)
 		return stats_display();
 	if (iflag)
 		return intpr() < 0 ? 1 : 0;
-	if (rflag)
-		return routepr() < 0 ? 1 : 0;
 	return sock_display();
 }
