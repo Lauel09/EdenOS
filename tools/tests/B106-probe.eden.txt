@@ -1,0 +1,141 @@
+cm-leaf nn=1(leaf.example.com)
+cm-leaf nn=1 len=1142 hex=308204723082035aa00302010202144b
+cm-leaf nn=1 len=20 hex=4bc358f5a407cc189f1b353f67b4dec6
+cm-leaf-serial err=0
+cm-leaf nn=1 t=599529600
+cm-leaf nn=1 t=1230681600
+cm-leaf nn=1 len=161 hex=30819e310b3009060355040613025553
+cm-leaf nn=1 len=161 hex=30819e310b3009060355040613025553
+cm-ca nn=1(Eden Test CA)
+cm-ca nn=1 len=472 hex=308201d430820179a00302010202141b
+cm-ca nn=1 len=20 hex=1b43c467587587552489a7012a8ec43a
+cm-ca-serial err=0
+cm-ca nn=1 t=567993600
+cm-ca nn=1 t=1199145600
+cm-ca nn=1 len=72 hex=3046310b300906035504061302444531
+cm-ca nn=1 len=72 hex=3046310b300906035504061302444531
+cm-san nn=1(sanonly.example)
+cm-san nn=1 len=754 hex=308202ee308201d6a00302010202144b
+cm-san nn=1 len=20 hex=4bdce8d1af3ba6034620f368097efbbd
+cm-san-serial err=0
+cm-san nn=1 t=631152000
+cm-san nn=1 t=1262304000
+cm-san nn=1 len=2 hex=3000
+cm-san nn=1 len=2 hex=3000
+cm-email nn=1(mail.example.com)
+cm-email nn=1 len=880 hex=3082036c30820254a003020102021471
+cm-email nn=1 len=20 hex=71b8cd0fd5e241c644c0cd294f3ca8e9
+cm-email-serial err=0
+cm-email nn=1 t=631152000
+cm-email nn=1 t=1262304000
+cm-email nn=1 len=74 hex=3048310b300906035504061302555331
+cm-email nn=1 len=74 hex=3048310b300906035504061302555331
+cm-mail0 st=0 nn=1 cnt=2 [0]=leaf@example.com [1]=leaf@example.com
+cm-mail1 st=0 nn=1 cnt=0
+cm-eku-ca nn=0 cnt=-1
+cm-eku-leaf nn=1 cnt=2 [0]=data [1]=data
+cm-keyusage leaf=2147483653 ca=2147483744
+cm-akid-leaf nn=0 len=-1
+cm-skid-ca nn=1 len=20 hex=7414010baa0c0806a48f85352aa3e725
+cm-version leaf=3 ca=3 len leaf=1142 ca=472
+cm-subjstr nn=1(C=US,ST=California,L=Cupertino,O=Eden Test Org,OU=Test Unit,CN=leaf.example.com,1.2.840.113549.1.9.1=#16106C656166406578616D706C652E636F6D)
+cv-six nn=1 cnt=6 err=0
+ cv-six[2.16.840.1.113741.2.1.1.1.8] kind=dict label=str val=arr(Subject Name) ekeys=label,value,localized label,type
+ cv-six[2.16.840.1.113741.2.1.1.1.5] kind=dict label=str val=arr(Issuer Name) ekeys=label,value,localized label,type
+ cv-six[2.16.840.1.113741.2.1.1.1.3] kind=dict label=str val=str(Serial Number)(4B C3 58 F5 A4 07 CC 18 9F 1B 35 3F 67 B4 DE C6 3C BD 96 4C) ekeys=label,value,localized label,type
+ cv-six[2.16.840.1.113741.2.1.1.1.6] kind=dict label=str val=num(Not Valid Before)(599529600) ekeys=label,value,localized label,type
+ cv-six[2.16.840.1.113741.2.1.1.1.7] kind=dict label=str val=num(Not Valid After)(1230681600) ekeys=label,value,localized label,type
+ cv-six[2.5.4.3] kind=dict label=str val=arr(CN) ekeys=label,value,localized label,type
+cv-ext nn=1 cnt=3 err=0
+ cv-ext[2.5.29.17] kind=null
+ cv-ext[2.5.29.15] kind=dict label=str val=num(Key Usage)(-2147483552) ekeys=label,value,localized label,type
+ cv-ext[2.5.29.37] kind=null
+ cv-ext[2.5.29.19] kind=dict label=str val=arr(2.5.29.19) ekeys=label,value,localized label,type
+ cv-ext[2.5.29.14] kind=dict label=str val=arr(2.5.29.14) ekeys=label,value,localized label,type
+ cv-ext[2.5.29.35] kind=null
+cv-unknown nn=1 cnt=2 err=0
+ cv-unknown[1.2.3.4.5] kind=null
+ cv-unknown[2.16.840.1.113741.2.1.1.1.8] kind=dict label=str val=arr(Subject Name) ekeys=label,value,localized label,type
+ cv-unknown[2.5.4.3] kind=dict label=str val=arr(CN) ekeys=label,value,localized label,type
+cv-san nn=1 cnt=1 err=0
+ cv-san[2.5.29.17] kind=dict label=str val=arr(2.5.29.17) ekeys=label,value,localized label,type
+cv-san-none nn=1 cnt=1 err=0
+ cv-san-none[2.5.29.17] kind=dict label=str val=arr(2.5.29.17) ekeys=label,value,localized label,type
+cv-empty nn=1 cnt=1 err=0
+ cv-empty[2.16.840.1.113741.2.1.1.1.8] kind=dict label=str val=arr(Subject Name) ekeys=label,value,localized label,type
+tm-create st=0 nn=1
+tm-key nn=1
+tm-setanchors 0
+tm-setonly1 0
+tm-copyanchors st=0 cnt=1 eq0=1
+tm-setoptions 0
+tm-result st=0 res=0
+tm-exc-before nn=1
+tm-setpol-single 0
+tm-pols st=0 cnt=1
+tm-addinput 0 count=1
+tm-setsct 0
+tm-setanchors-null 0
+tm-props nn=1 cnt=1
+tm-prop keys=error,title
+tm-create st=0 nn=1
+tm-chaincount=1
+pm-create nn=0 tid=0
+pm-nulloid nn=0 tid=0
+pm-sslname cnt=2
+pm-bogus nn=0 tid=0
+pm-rev3 nn=1 tid=1
+pm-rev3 oid st=0 len=9 hex=2a864886f763640115
+pm-name nn=1(revocation)
+pm-oidstr nn=1(1.2.840.113635.100.1.21)
+pm-compat nn=1(1.2.840.113635.100.1.21)
+pm-props cnt=1
+pm keys=SecPolicyOid
+kx-gen nn=1
+kx-ext-priv nn=1 err=0
+kx-ext-pub nn=1 err=0 len=140
+kx-block priv=128 pub=128
+kx-recon-pub nn=1 err=0 eq=1
+kx-recon-priv nn=1 err=0
+kx-pkcs1-enc nn=1 err=0 len=128
+kx-pkcs1-dec nn=1 err=0 eq=1
+kx-wrongalg-dec nn=0 err=-50
+kx-oaep-enc nn=1 err=0 len=128
+kx-oaep-dec nn=1 err=0 eq=1
+kx-certkey-enc nn=1 err=0 len=256
+kx-recreate-verify sig=1 ok=1 err=0
+kx-ec-gen 1 1
+kx-ecdh-1 nn=1 err=0 len=32
+kx-ecdh-2 nn=1 err=0 eq=1
+kx-ec-block=32
+kx-ec-rsa-alg nn=0 err=-50
+th-sha1 create nn=1 err=0
+th-sha1 exec nn=1 err=0 kind=data hex=694abd10842d161ddbc54df8a0d57cf64d0dbcc9
+th-sha256 create nn=1 err=0
+th-sha256 exec nn=1 err=0 kind=data hex=9946dad4e00e913fc8be8e5d3f7e110a4a9e832f83fb09c345285d78638d8a0e
+th-sha256-nokey create nn=1 err=0
+th-sha256-nokey exec nn=1 err=0 kind=data hex=fd7adb152c05ef80dccf50a1fa4c05d5a3ec6da95575fc312ae7c5d091836351
+th-md5 create nn=1 err=0
+th-md5 exec nn=1 err=0 kind=data hex=d9bf7c3a63eae7031c4e6d7c9b78ba93
+te-b32 create nn=1 err=0
+te-b32 exec nn=1 err=0 kind=data txt=NBSWY3DPEB3W64TMMQ======
+te-b64 create nn=1 err=0
+te-b64 exec nn=1 err=0 kind=data txt=aGVsbG8gd29ybGQ=
+td-bad create nn=1 err=0
+td-bad exec nn=1 err=0
+tg-create g=1 d=1 b=1 err=0
+tg-name-set 1
+tg-connect nn=1 same=1 err=0
+tg-last nn=1 eqb=1
+tg-exec1 nn=1 err=0 kind=data txt=ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=
+tg-exec2 nn=0 err=16 eq=0
+tg-find nn=1 eq=1
+tg-has d=1 b=1
+tg-bogus-attr 0
+tg-bogus err=16
+kl-genpair st=0 pub=1 priv=1
+kl-enc st=0 len=128
+kl-dec st=0 len=13 eq=1
+kl-rawsign st=0 len=128
+kl-rawverify st=0
+kl-rawverify-bad st=-9809

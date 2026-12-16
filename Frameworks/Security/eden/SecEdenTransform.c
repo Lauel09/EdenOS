@@ -286,6 +286,10 @@ Boolean SecTransformSetAttribute(SecTransformRef transformRef, CFStringRef attri
     }
     if (v) CFDictionarySetValue(x->values, name, v);
     else CFDictionaryRemoveValue(x->values, name);
+    if (CFEqual(name, kSecTransformTransformName) && v && CFGetTypeID(v) == CFStringGetTypeID()) {
+        CFStringRef nn = CFStringCreateCopy(kCFAllocatorDefault, (CFStringRef)v);
+        if (nn) { if (x->name) CFRelease(x->name); x->name = nn; }
+    }
     CFTypeRef abort = CFDictionaryGetValue(x->values, kSecTransformAbortAttributeName);
     if (abort && CFGetTypeID(abort) == CFErrorGetTypeID()) {
         if (error) *error = (CFErrorRef)CFRetain(abort);
@@ -321,7 +325,12 @@ static CFTypeRef xf_run_one(Xf *x, CFErrorRef *error) {
     CFTypeRef input = NULL;
     CFStringRef inName = kSecTransformInputAttributeName;
     if (x->source) {
-        CFTypeRef srcOut = xf_run_one(x->source, error);
+        /* A group runs its members in order; a source that already ran is
+           reused instead of running twice (host: second group execute is
+           the one that fails with TransformIsExecuting). */
+        CFTypeRef srcOut;
+        if (x->source->executed) srcOut = x->source->output ? CFRetain(x->source->output) : NULL;
+        else srcOut = xf_run_one(x->source, error);
         if (!srcOut && error && *error) return NULL;
         input = srcOut;
         /* The connected value is what the INPUT attribute holds while the

@@ -70,6 +70,42 @@ static void key_finalize(CFTypeRef cf) {
     free(k->ecX); free(k->ecY); free(k->ecPriv); free(k->symKey);
 }
 
+static Boolean key_equal(CFTypeRef a, CFTypeRef b) {
+    if (a == b) return true;
+    struct __SecKey *x = (struct __SecKey *)a, *y = (struct __SecKey *)b;
+    if (x->kind != y->kind || x->keyClass != y->keyClass) return false;
+    if (x->kind == 1) {
+        if (x->nLen != y->nLen || x->eLen != y->eLen || x->dLen != y->dLen) return false;
+        if (x->nLen && memcmp(x->n, y->n, (size_t)x->nLen)) return false;
+        if (x->eLen && memcmp(x->e, y->e, (size_t)x->eLen)) return false;
+        if (x->dLen && memcmp(x->d, y->d, (size_t)x->dLen)) return false;
+        return true;
+    }
+    if (x->kind == 2) {
+        if (x->ecCurve != y->ecCurve || x->ecCoordLen != y->ecCoordLen) return false;
+        if (x->ecCoordLen && (memcmp(x->ecX, y->ecX, (size_t)x->ecCoordLen) || memcmp(x->ecY, y->ecY, (size_t)x->ecCoordLen))) return false;
+        if ((x->ecPriv == NULL) != (y->ecPriv == NULL)) return false;
+        if (x->ecPriv && memcmp(x->ecPriv, y->ecPriv, (size_t)x->ecCoordLen)) return false;
+        return true;
+    }
+    if (x->kind == 3) {
+        if (x->symLen != y->symLen || x->symAlg != y->symAlg) return false;
+        return !x->symLen || memcmp(x->symKey, y->symKey, (size_t)x->symLen) == 0;
+    }
+    return false;
+}
+
+static CFHashCode key_hash(CFTypeRef cf) {
+    struct __SecKey *k = (struct __SecKey *)cf;
+    CFHashCode h = (CFHashCode)(k->kind * 131 + k->keyClass);
+    const uint8_t *p = NULL; CFIndex n = 0;
+    if (k->kind == 1) { p = k->n; n = k->nLen; }
+    else if (k->kind == 2) { p = k->ecX; n = k->ecCoordLen; }
+    else if (k->kind == 3) { p = k->symKey; n = k->symLen; }
+    for (CFIndex i = 0; p && i < n; i++) h = h * 131 + p[i];
+    return h;
+}
+
 static void identity_finalize(CFTypeRef cf) {
     struct __SecIdentity *id = (struct __SecIdentity *)cf;
     if (id->cert) CFRelease(id->cert);
@@ -77,7 +113,7 @@ static void identity_finalize(CFTypeRef cf) {
 }
 
 static void register_types(void) {
-    static const SecRuntimeClass keyClass = {0, "SecKey", NULL, NULL, key_finalize, NULL, NULL, NULL, NULL, NULL, NULL, 0};
+    static const SecRuntimeClass keyClass = {0, "SecKey", NULL, NULL, key_finalize, key_equal, key_hash, NULL, NULL, NULL, NULL, 0};
     static const SecRuntimeClass idClass = {0, "SecIdentity", NULL, NULL, identity_finalize, NULL, NULL, NULL, NULL, NULL, NULL, 0};
     keyTypeID = _CFRuntimeRegisterClass(&keyClass);
     identityTypeID = _CFRuntimeRegisterClass(&idClass);
@@ -1237,16 +1273,7 @@ size_t SecKeyGetBlockSize(SecKeyRef key) {
     if (!is_key_obj(key)) return 0;
     struct __SecKey *k = (struct __SecKey *)key;
     if (k->kind == 1) return (size_t)k->nLen;
-    if (k->kind == 2) {
-        /* Host probe: keys made by SecKeyCreateRandomKey (and their public
-         * copies) report the maximum DER ECDSA signature length (P-256 72,
-         * P-384 104, P-521 141); keys created from data or a certificate
-         * report the coordinate length. */
-        if (!k->ecGenerated) return (size_t)k->ecCoordLen;
-        size_t content = 2 * ((size_t)k->ecCoordLen + 3);
-        size_t lenbytes = content < 128 ? 1 : (content < 256 ? 2 : 3);
-        return 1 + lenbytes + content;
-    }
+    if (k->kind == 2) return (size_t)k->ecCoordLen;
     if (k->kind == 3) return (k->symAlg == 1 || k->symAlg == 2) ? 8 : 16;
     return 0;
 }

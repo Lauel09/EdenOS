@@ -1,3 +1,7 @@
+## 2026-12-16 - C234 gate PASS: libsystem_malloc breadth 21 (2197 pinned keys/env, 235 new in 7 groups: typed edges, zone registry/statistics, purgeable vtable/stats, alignment matrix, thread options, fork inheritance, msl reader obs; warm PASS 2/2 envs C226-PASS 2197/2197; probe-only, no library change)
+
+## 2026-12-16 - B106 gate PASS: Security breadth 45 (8 new survey groups: certificate field getters/normalized sequences, multi-OID CopyValues, trust anchors/exceptions/options/key, policy name/options/compatibility OID, key encrypt/decrypt + ECDH + CreateWithData, HMAC/base32 transforms, transform group execution/find, legacy key pair/encrypt/raw sign; 141-line host golden x2, 0 eden-host diffs; warm PASS x2 testers B106-CHECK PASS; fixes EC SecKeyGetBlockSize coordinate length, SecKey CFEqual/CFHash, transform group output reuse + TransformName, SecTrustGetTrustResult no-evaluate)
+
 ## 2026-12-16 - C231 gate PASS: libxpc breadth 26 (254 cases/292 golden lines, 33 new groups: serializer depth/width, shmem, conn/session/endpoint edges, activity, event streams, error/dict, traps; host diff 282/282; warm C231-DIFF pass=282 known=1; lib fixes xpc_type equal/hash/copy NULL, shmem identity hash, xpc_connection NULL traps)
 
 ## 2026-12-16 - B105 gate PASS: networking CLI 13 (ifconfig link-level report detail: ether/lladdr, media/status/supported -m, index/eflags/xflags/hwassist/capabilities -v, link quality, state, timestamp, qosmarking, low power, mpklog, routermode4/6; host golden 41/41 x2 runs, B85 regression 34/34; warm PASS 3x x2 testers 41/41)
