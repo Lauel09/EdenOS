@@ -1,0 +1,1464 @@
+c203.iconv.0=ret=0 il=0 out=h\xe9 errno=0 oleft=61 close=0 errno=0
+c203.iconv.1=ret=0 il=0 out=h\xc3\xa9 errno=0 oleft=60 close=0 errno=0
+c203.iconv.2=ret=-1 il=2 out= errno=92 oleft=63 close=0 errno=0
+c203.iconv.3=ret=1 il=0 out=az errno=0 oleft=61 close=0 errno=0
+c203.iconv.4=ret=1 il=0 out='e errno=0 oleft=61 close=0 errno=0
+c203.iconv.5=ret=0 il=0 out=A\x00\xe9\x00 errno=0 oleft=59 close=0 errno=0
+c203.iconv.6=ret=0 il=0 out=A\xc3\xa9 errno=0 oleft=60 close=0 errno=0
+c203.iconv.7=ret=0 il=0 out=\xfe\xff\x00A errno=0 oleft=59 close=0 errno=0
+c203.iconv.8=ret=0 il=0 out=A\xc3\xa9 errno=0 oleft=60 close=0 errno=0
+c203.iconv.9=ret=0 il=0 out=\xa4\xa2 errno=0 oleft=61 close=0 errno=0
+c203.iconv.10=open_errno=22
+c203.iconv.11=ret=0 il=0 out=abc errno=0 oleft=60 reset=0 errno=0 close=0 errno=0
+c203.mbstate.0=ret=1 wc=c3 errno=0
+c203.mbstate.1=a=1 b=1 wc=a9
+c203.mbstate.2=ret=1 wc=ff errno=0
+c203.mbstate.3=ret=1 errno=0
+c203.mbstate.4=ret=1
+c203.mbstate.5=ret=0 wc=0
+c203.mbstate.6=ret=1
+c203.mbstate.7=ret=3 src=(null) wc=61,c3,a9,
+c203.mbstate.8=ret=2 off=2 wc=61,c3,
+c203.mbstate.9=ret=2 off=-1 errno=0
+c203.mbstate.10=ret=1 buf=\xe9
+c203.mbstate.11=ret=1 buf=\x00
+c203.mbstate.12=ret=3 end=0
+c203.stdio.0=nbf=0 lbf=0 fbf=0
+c203.stdio.1=after_io=0 errno=0
+c203.stdio.2=tell=3 flushed=3 buf=abc
+c203.stdio.3=buf=z tell=1
+c203.stdio.4=x=a u1=Z u2=Y y=Y
+c203.stdio.5=ungetc_eof=-1
+c203.stdio.6=n=2 feof=1 ferror=0
+c203.stdio.7=ftry=0
+c203.stdio.8=a=h b=i eof=-1
+c203.stdio.9=query=0 set1=1 query2=1
+c203.stdio.10=getpos=0 setpos=0 at=-1 eof=1
+c203.stdio.11=feof=1 clear=0 ferror=0
+c203.memstream.0=buf=abc sz=3 tell=3 nul=1
+c203.memstream.1=buf=aXY sz=3 tell=3
+c203.memstream.2=close=0 buf=abcZ sz=4
+c203.memstream.3=buf=\x00\x00\x00\x00\x00Q sz=6 tell=6
+c203.memstream.4=n=8 buf=7-x-2.50 sz=8
+c203.memstream.5=n=3 buf=a\x00b sz=3 nul=1
+c203.memstream.6=initial_null=0 after=q sz=1
+c203.memstream.7=close=0 buf=hello sz=5
+c203.memstream.8=wsz=2 tell=2 cp=61,e9,
+c203.memstream.9=wsz=0 cp=
+c203.memstream.10=n=5 b=hello eof=1 next=-1
+c203.memstream.11=buf=abc\x00QQQQ tell=3
+c203.memstream.12=buf=abcdQ tell=4
+c203.memstream.13=tell0=2 buf=hijk\x00\x00 tell=4
+c203.memstream.14=buf=XY\x00lo\x00 tell=2
+c203.memstream.15=n=3 b=xyz
+c203.memstream.16=nullbuf=NULL errno=22
+c203.printf_pos.0=n=5 out=20 10
+c203.printf_pos.1=n=3 out=5 5
+c203.printf_pos.2=n=6 out=    42
+c203.printf_pos.3=n=3 out=b-a
+c203.printf_pos.4=n=4 out=3.14
+c203.printf_pos.5=n=3 out=abc
+c203.printf_pos.6=n=23 fields=2 same=1 len=11
+c203.printf_pos.7=n=6 out=44 300
+c203.printf_pos.8=n=3 out=2%1
+c203.printf_pos.9=cnt=3 n=3 out=abc
+c203.printf_pos.10=n=9 out=abc     |
+c203.scanf.0=ret=2 s=abc t=(init) d=123
+c203.scanf.1=ret=1 s=abc t=(init) d=-1
+c203.scanf.2=ret=1 s=a] t=(init) d=-1
+c203.scanf.3=ret=1 s=a t=(init) d=-1
+c203.scanf.4=ret=0 s=(init) t=(init) d=-1
+c203.scanf.5=ret=1 s=abc t=(init) d=-1
+c203.scanf.6=ret=2 s=abc t=def d=-1
+c203.scanf.7=n=3 ret=0 s=(init) t=(init) d=-1
+c203.scanf.8=ret=1 s=ab t=(init) d=-1
+c203.scanf.9=ret=1 w=61,62,63,
+c203.scanf.10=ret=2 s=ab t=(init) d=12
+c203.scanf.11=ret=1 s=ab t=(init) d=-1
+c203.scanf.12=ret=1 s=x y t=(init) d=-1
+c203.scanf.13=ret=1 s=(init) t=(init) d=42
+c203.tz.0=tz=UTC0 when=1710000000 2024-03-09 16:00:00 wd=6 yd=68 isdst=0 off=0
+c203.tz.1=tz=UTC0 when=1700000000 2023-11-14 22:13:20 wd=2 yd=317 isdst=0 off=0
+c203.tz.2=tz=EST5EDT when=1710000000 2024-03-09 11:00:00 wd=6 yd=68 isdst=0 off=-18000
+c203.tz.3=tz=EST5EDT when=1700000000 2023-11-14 17:13:20 wd=2 yd=317 isdst=0 off=-18000
+c203.tz.4=tz=<+0530>-5:30 when=1710000000 2024-03-09 21:30:00 wd=6 yd=68 isdst=0 off=19800
+c203.tz.5=tz=<+0530>-5:30 when=1700000000 2023-11-15 03:43:20 wd=3 yd=318 isdst=0 off=19800
+c203.tz.6=tz=GMT0BST,M3.5.0/1,M10.5.0 when=1710000000 2024-03-09 16:00:00 wd=6 yd=68 isdst=0 off=0
+c203.tz.7=tz=GMT0BST,M3.5.0/1,M10.5.0 when=1700000000 2023-11-14 22:13:20 wd=2 yd=317 isdst=0 off=0
+c203.tz.8=tz=PST8PDT when=1710000000 2024-03-09 08:00:00 wd=6 yd=68 isdst=0 off=-28800
+c203.tz.9=tz=PST8PDT when=1700000000 2023-11-14 14:13:20 wd=2 yd=317 isdst=0 off=-28800
+c203.tz.10=fmt=%Y-%m-%d %H:%M:%S n=19 out=2024-01-15 12:34:56
+c203.tz.11=fmt=%Z %z %s n=20 out=EST -0500 1705340096
+c203.tz.12=fmt=%c %x %X n=42 out=Mon Jan 15 12:34:56 2024 01/15/24 12:34:56
+c203.tz.13=fmt=%j %U %W %e %k %l %P %p n=23 out=015 02 03 15 12 12 P PM
+c203.tz.14=fmt=%a %A %b %B %h n=26 out=Mon Monday Jan January Jan
+c203.tz.15=fmt=%+ %E %O %G %g %V %u n=43 out=Mon Jan 15 12:34:56 EST 2024   2024 24 03 1
+c203.tz.16=in=2024-01-15 12:34:56 +0530 fmt=%Y-%m-%d %H:%M:%S %z end=ok used=25 2024-01-15 02:04:56 wd=1 yd=14 isdst=0 off=-18000
+c203.tz.17=in=Mon Jan 15 12:34:56 EST 2024 fmt=%a %b %d %H:%M:%S %Z %Y end=ok used=28 2024-01-15 12:34:56 wd=1 yd=14 isdst=0 off=0
+c203.tz.18=in=2024-015 fmt=%Y-%j end=ok used=8 2024-01-15 00:00:00 wd=1 yd=14 isdst=0 off=0
+c203.tz.19=in=15/01/2024 12:34 PM fmt=%d/%m/%Y %I:%M %p end=ok used=19 2024-01-15 12:34:00 wd=1 yd=14 isdst=0 off=0
+c203.tz.20=in=garbage fmt=%Y-%m-%d end=NULL 1900-01-00 00:00:00 wd=0 yd=0 isdst=0 off=0
+c203.tz.21=isdst_in=-1 epoch=1710055800 2024-03-10 03:30:00 wd=0 yd=69 isdst=1 off=-14400
+c203.tz.22=isdst_in=0 epoch=1710055800 2024-03-10 03:30:00 wd=0 yd=69 isdst=1 off=-14400
+c203.tz.23=isdst_in=1 epoch=1710052200 2024-03-10 01:30:00 wd=0 yd=69 isdst=0 off=-18000
+c203.tz.24=isdst_in=-1 epoch=1730611800 2024-11-03 01:30:00 wd=0 yd=307 isdst=1 off=-14400
+c203.tz.25=isdst_in=0 epoch=1730615400 2024-11-03 01:30:00 wd=0 yd=307 isdst=0 off=-18000
+c203.tz.26=isdst_in=1 epoch=1730611800 2024-11-03 01:30:00 wd=0 yd=307 isdst=1 off=-14400
+c203.glob.0=ret=0 pathc=7 [0]=[ab] [1]=a [2]=b.txt [3]=c d [4]=home [5]=link [6]=sub
+c203.glob.1=ret=0 pathc=1 [0]=a
+c203.glob.2=ret=-3 pathc=0
+c203.glob.3=ret=0 pathc=1 [0]=nomatch*
+c203.glob.4=ret=0 pathc=3 [0]=. [1]=.. [2]=.hidden
+c203.glob.5=ret=0 pathc=7 [0]=[ab] [1]=a [2]=b.txt [3]=c d [4]=home/ [5]=link [6]=sub/
+c203.glob.6=ret=0 pathc=2 [0]=home/ [1]=sub/
+c203.glob.7=ret=0 pathc=1 [0]=a
+c203.glob.8=ret=0 pathc=8 [0]=a [1]=[ab] [2]=a [3]=b.txt [4]=c d [5]=home [6]=link [7]=sub
+c203.glob.9=ret=0 pathc=1 [0]=(null)
+c203.glob.10=ret=0 pathc=1 [0]=[ab]
+c203.glob.11=ret=-3 pathc=0
+c203.glob.12=ret=0 pathc=1 [0]=@/home/f1
+c203.glob.13=ret=0 pathc=1 [0]=@/home
+c203.glob.14=ret=0 pathc=2 [0]=a [1]=b.txt
+c203.glob.15=ret=-3 pathc=0
+c203.nameslash.0=ret=0 errno=0 type=dir
+c203.nameslash.1=ret=-1 errno=2
+c203.nameslash.2=ret=-1 errno=20
+c203.nameslash.3=ret=-1 errno=20
+c203.nameslash.4=ret=0 n=2 [0]=ld/ [1]=sd/
+c203.nameslash.5=ret=-3 n=0
+c203.nameslash.6=ret=-1 errno=2
+c203.nameslash.7=ret=-1 errno=20
+c203.wordexp.0=ret=0 count=3 offs=0 [0]=a [1]=b [2]=c end=1
+c203.wordexp.1=ret=0 count=2 offs=0 [0]=v [1]=v end=1
+c203.wordexp.2=ret=0 count=1 offs=0 [0]=$C203A end=1
+c203.wordexp.3=ret=0 count=1 offs=0 [0]=v v end=1
+c203.wordexp.4=ret=0 count=0 offs=0 end=1
+c203.wordexp.5=ret=0 count=0 offs=0 end=1
+c203.wordexp.6=ret=2
+c203.wordexp.7=ret=0 count=2 offs=2 [0]=(null) [1]=(null) [2]=a [3]=b end=1
+c203.wordexp.8=ret=0 count=3 offs=0 [0]=x [1]=y [2]=z end=1
+c203.wordexp.9=ret=3
+c203.wordexp.10=ret=0 count=1 offs=0 [0]=/c183home/sub end=1
+c203.wordexp.11=ret=0 count=1 offs=0 [0]=a b end=1
+c203.wordexp.12=ret=0 count=1 offs=0 [0]=c end=1
+c203.wordexp.13=ret=0 count=3 offs=0 [0]=v [1]=vv [2]=v end=1
+c203.realpath.0=res=@/a errno=0
+c203.realpath.1=res=@/a errno=0
+c203.realpath.2=res=@/a errno=0
+c203.realpath.3=res=(null) errno=2
+c203.realpath.4=res=(null) errno=2
+c203.realpath.5=res=@ errno=0
+c203.realpath.6=res=@/sub/x errno=0
+c203.realpath.7=res=@/sub/x errno=0
+c203.realpath.8=res=@/sub errno=0
+c203.realpath.9=res=(null) errno=2
+c203.realpath.10=res=/ errno=0
+c203.realpath.11=res=@/a errno=0
+c203.realpath.12=res=(null) errno=62
+c203.realpath.13=res=@ errno=0
+c203.realpath.14=res=@/sub/x errno=0
+c203.realpath.15=res=@/sub/x errno=0
+c203.realpath.16=res=@/a errno=0
+c203.realpath.17=same=1 res=@/a errno=0
+c203.realpath.18=res=(null) errno=63
+c203.syslog.0=old=63 cur=31 want=31
+c203.syslog.1=mask=8 cur=8
+c203.syslog.2=mask=63
+c203.syslog.3=a=8 b=8
+c203.syslog.4=upto_debug=255 combo=72
+c203.syslog.5=alive mask=255
+c203.syslog.6=mask=255
+c203.err.0=C203-survey: warn 1: Undefined error: 0\n
+c203.err.1=C203-survey: warnx x\n
+c203.err.2=C203-survey: e: Permission denied\n
+c203.err.3=C203-survey: f: No such file or directory\n
+c203.err.4=C203-survey: errx 7\n exit=3
+c203.err.5=C203-survey: err v: Invalid argument\n exit=4
+c203.err.6=C203-survey: zero: Undefined error: 0\n
+c203.err.7=C203-survey: \n
+c203.err.8=C203-survey: a=2\n
+c203.err.9=C203-survey: wx\n
+c203.err.10=C203-survey: multi\nline\n exit=1
+c203.dbm.0=store=0 got=v1
+c203.dbm.1=dptr=0 dsize=0
+c203.dbm.2=dup_insert=1
+c203.dbm.3=replace=0 got=v2
+c203.dbm.4=del=0 dptr=0
+c203.dbm.5=del_missing=-1
+c203.dbm.6=ro=v1
+c203.dbm.7=nkeys=5 k0 k1 k2 k3 k4
+c203.dbm.8=store=0 dptr=1 dsize=0
+c203.dbm.9=dirfno=1 err=0 clear=0
+c203.dbm.10=open=NULL errno=2
+c203.dbm.11=reopen=v1
+c203.dbm.12=store=0 dsize=2000 first=A last=X
+c203.dbm.13=dptr=0
+c203.dbm.14=replace=0 got=v1
+c203.dbm.15=store=0 dptr=1 dsize=2
+c203.reg.0=comp=0 nsub=1 exec=0 m0=2,8 m1=6,7 m2=-1,-1 m3=-1,-1
+c203.reg.1=comp=0 nsub=1 exec=0 m0=1,4 m1=2,3
+c203.reg.2=comp=0 nsub=0 exec=0 m0=0,5
+c203.reg.3=comp=0 nsub=0 exec=0 m0=-2,-2 m1=-2,-2 m2=-2,-2 m3=-2,-2
+c203.reg.4=comp=0 nsub=0 exec=1(regexec() failed to match)
+c203.reg.5=comp=0 nsub=0 exec=0 m0=2,3
+c203.reg.6=comp=0 nsub=0 exec=0 m0=0,3
+c203.reg.7=comp=0 nsub=0 exec=1(regexec() failed to match)
+c203.reg.8=comp=0 nsub=0 exec=1(regexec() failed to match)
+c203.reg.9=comp=0 nsub=0 exec=1(regexec() failed to match)
+c203.reg.10=startend=0 m0=4,5 m1=-2,-2
+c203.reg.11=comp=8(parentheses not balanced)
+c203.reg.12=comp=7(brackets ([ ]) not balanced)
+c203.reg.13=comp=13(repetition-operator operand invalid)
+c203.reg.14=comp=9(braces not balanced)
+c203.reg.15=comp=5(trailing backslash (\\))
+c203.reg.16=nomatch need=26 n4=26 buf=reg badpat need=27 n=27 buf=invalid regular
+c203.reg.17=comp=0 nsub=0 exec=0 m0=0,2 m1=-1,-1
+c203.reg.18=comp=0 nsub=0 exec=0 m0=0,3
+c203.reg.19=comp=0 nsub=1 exec=1(regexec() failed to match)
+c203.reg.20=comp=0 nsub=0 exec=0 m0=0,1
+c203.reg.21=comp=0 nsub=0 exec=0 m0=0,3
+c203.reg.22=comp=0 nsub=0 exec=1(regexec() failed to match)
+c203.reg.23=comp=14(empty (sub)expression)
+c203.reg.24=comp=0 nsub=3 exec=0 m0=0,4 m1=0,2 m2=2,3 m3=3,4
+c203.reg.25=comp=0 nsub=0 exec=1(regexec() failed to match)
+c203.reg.26=comp=14(empty (sub)expression)
+c203.reg.27=comp=0 nsub=0 exec=0 m0=0,3
+c203.reg.28=comp=0 nsub=0 exec=0 m0=0,1
+c203.reg.29=snb=1 m0=1,2
+c203.ctype.0=upper=0000000000000000feffff070000000000000000000000000000000000000000 eof=0
+c203.ctype.1=lower=000000000000000000000000feffff0700000000000000000000000000000000 eof=0
+c203.ctype.2=alpha=0000000000000000feffff07feffff0700000000000000000000000000000000 eof=0
+c203.ctype.3=digit=000000000000ff03000000000000000000000000000000000000000000000000 eof=0
+c203.ctype.4=xdigit=000000000000ff037e0000007e00000000000000000000000000000000000000 eof=0
+c203.ctype.5=space=003e000001000000000000000000000000000000000000000000000000000000 eof=0
+c203.ctype.6=blank=0002000001000000000000000000000000000000000000000000000000000000 eof=0
+c203.ctype.7=cntrl=ffffffff00000000000000000000008000000000000000000000000000000000 eof=0
+c203.ctype.8=punct=00000000feff00fc010000f80100007800000000000000000000000000000000 eof=0
+c203.ctype.9=print=00000000ffffffffffffffffffffff7f00000000000000000000000000000000 eof=0
+c203.ctype.10=graph=00000000feffffffffffffffffffff7f00000000000000000000000000000000 eof=0
+c203.ctype.11=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f406162636465666768696a6b6c6d6e6f707172737475767778797a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff eof=-1
+c203.ctype.12=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f604142434445464748494a4b4c4d4e4f505152535455565758595a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff eof=-1
+c203.ctype.13=all=C ctype=C posix=POSIX back=C
+c203.wcwidth.0=U+0=0
+c203.wcwidth.1=U+1=-1
+c203.wcwidth.2=U+7f=-1
+c203.wcwidth.3=U+80=-1
+c203.wcwidth.4=U+9f=-1
+c203.wcwidth.5=U+a0=-1
+c203.wcwidth.6=U+ad=-1
+c203.wcwidth.7=U+300=-1
+c203.wcwidth.8=U+301=-1
+c203.wcwidth.9=U+1100=-1
+c203.wcwidth.10=U+115f=-1
+c203.wcwidth.11=U+1160=-1
+c203.wcwidth.12=U+200b=-1
+c203.wcwidth.13=U+200d=-1
+c203.wcwidth.14=U+2028=-1
+c203.wcwidth.15=U+3000=-1
+c203.wcwidth.16=U+4e00=-1
+c203.wcwidth.17=U+ac00=-1
+c203.wcwidth.18=U+ff01=-1
+c203.wcwidth.19=U+ff61=-1
+c203.wcwidth.20=U+1f600=-1
+c203.wcwidth.21=U+1f1e6=-1
+c203.wcwidth.22=U+e000=-1
+c203.wcwidth.23=U+d800=-1
+c203.wcwidth.24=U+10ffff=-1
+c203.wcwidth.25=U+110000=-1
+c203.wcwidth.26=U+ffffffff=-1
+c203.wcwidth.27=str=3
+c203.wcwidth.28=comb=-1
+c203.wcwidth.29=inv=-1
+c203.wcwidth.30=empty=0
+c203.sortr.0=1 2 3 5 6 7 8 9 
+c203.sortr.1=9 8 7 6 5 3 2 1 
+c203.sortr.2=apple banana cherry fig pear 
+c203.sortr.3=zero
+c203.sortr.4=one=42
+c203.tsearch.0= dup0 dup1 dup2 dup3 dup4 dup5 dup6root=1 0:0:5 0:1:3 3:2:1 1:1:3 3:2:4 2:1:3 1:0:5 0:1:8 3:2:7 1:1:8 3:2:9 2:1:8 2:0:5
+c203.tsearch.1=same=0
+c203.tsearch.2=f4=1 f6=0
+c203.tsearch.3=del=1 root=1 0:0:5 0:1:4 3:2:1 1:1:4 2:1:4 1:0:5 0:1:8 3:2:7 1:1:8 3:2:9 2:1:8 2:0:5 again=1
+c203.tsearch.4=empty=1
+c203.tsearch.5=del=1 root=1 0:0:8 3:1:3 1:0:8 2:0:8 f5=0 f3=1 f8=1
+c203.tsearch.6=same=1 n=0
+c203.tsearch.7=emptyfind=0
+c203.tsearch.8=del=1 root=0
+c203.tsearch.9=root=0
+c203.fts.0=open=ok [1]top lvl=0 [8]top/a.txt lvl=1 [12]top/broken lvl=1 [1]top/d1 lvl=1 [8]top/d1/b.txt lvl=2 [1]top/d1/sub lvl=2 [8]top/d1/sub/c.txt lvl=3 [6]top/d1/sub lvl=2 [6]top/d1 lvl=1 [12]top/flink lvl=1 [12]top/link lvl=1 [6]top lvl=0 errno=0 close=0
+c203.fts.1=open=ok [1]top lvl=0 [8]top/a.txt lvl=1 [13]top/broken lvl=1 [1]top/d1 lvl=1 [8]top/d1/b.txt lvl=2 [1]top/d1/sub lvl=2 [8]top/d1/sub/c.txt lvl=3 [6]top/d1/sub lvl=2 [6]top/d1 lvl=1 [13]top/flink lvl=1 [1]top/link lvl=1 [8]top/link/b.txt lvl=2 [1]top/link/sub lvl=2 [8]top/link/sub/c.txt lvl=3 [6]top/link/sub lvl=2 [6]top/link lvl=1 [6]top lvl=0 errno=0 close=0
+c203.fts.2=open=ok [1]top lvl=0 [11]top/a.txt lvl=1 [11]top/broken lvl=1 [1]top/d1 lvl=1 [11]top/d1/b.txt lvl=2 [1]top/d1/sub lvl=2 [11]top/d1/sub/c.txt lvl=3 [6]top/d1/sub lvl=2 [6]top/d1 lvl=1 [11]top/flink lvl=1 [11]top/link lvl=1 [6]top lvl=0 errno=0 close=0
+c203.fts.3=open=ok [1]top lvl=0 [8]top/a.txt lvl=1 [12]top/broken lvl=1 [1]top/d1 lvl=1 skip=0 [6]top/d1 lvl=1 [12]top/flink lvl=1 [12]top/link lvl=1 [6]top lvl=0 errno=0 close=0
+c203.fts.4=open=ok [1]top lvl=0 [8]top/a.txt lvl=1 [12]top/broken lvl=1 [1]top/d1 lvl=1 [8]top/d1/b.txt lvl=2 [1]top/d1/sub lvl=2 [8]top/d1/sub/c.txt lvl=3 [6]top/d1/sub lvl=2 [6]top/d1 lvl=1 [12]top/flink lvl=1 foll=0 [13]top/flink lvl=1 [12]top/link lvl=1 [6]top lvl=0 errno=0 close=0
+c203.fts.5=open=ok first=1 c0=a.txt:8 c1=broken:12 c2=d1:1 c3=flink:12 c4=link:12 errno=0 close=0
+c203.fts.6=open=1 errno=2
+c203.fts.7=empty=1 errno=0
+c203.fts.8= [13]top/broken errno=0
+c203.fts.9=open=ok [1]top lvl=0 [8]top/a.txt lvl=1 [12]top/broken lvl=1 [1]top/d1 lvl=1 [8]top/d1/b.txt lvl=2 [1]top/d1/sub lvl=2 [8]top/d1/sub/c.txt lvl=3 [6]top/d1/sub lvl=2 [6]top/d1 lvl=1 [12]top/flink lvl=1 [12]top/link lvl=1 [6]top lvl=0 errno=0 close=0
+c203.fts.10=open=ok first=1 c0=a.txt:11 c1=broken:11 c2=d1:1 c3=flink:11 c4=link:11 errno=0 close=0
+c203.fts.11= [1]deep lvl=0 [1]d lvl=1 [1]d lvl=2 [6]d lvl=2 [8]f1 lvl=2 [6]d lvl=1 [8]f0 lvl=1 [6]deep lvl=0 n=92 max=30 errno=0
+c203.fts.12=n=92 nostat=92 errno=0
+c203.fts.13= root=deep root=deep root=d root=d n=181 errno=0
+c203.fts.14= first=1 c0=.:5 c1=..:5 c2=a.txt:8 c3=broken:12 c4=d1:1 c5=flink:12 c6=link:12
+c203.fts.15= [1]cyc [8]a [2]back [6]cyc n=4 errno=0
+c203.fts.16= opts=0 first=12 opts=1 first=1
+c203.nftw.0=rc=0 errno=0 n=12 |0 lvl=1 base=4 top/a.txt |0 lvl=2 base=7 top/d1/b.txt |0 lvl=2 base=9 top/link/b.txt |0 lvl=3 base=11 top/d1/sub/c.txt |0 lvl=3 base=13 top/link/sub/c.txt |1 lvl=0 base=0 top |1 lvl=1 base=4 top/d1 |1 lvl=1 base=4 top/link |1 lvl=2 base=7 top/d1/sub |1 lvl=2 base=9 top/link/sub |6 lvl=1 base=4 top/broken |6 lvl=1 base=4 top/flink
+c203.nftw.1=rc=0 errno=0 n=9 |0 lvl=1 base=4 top/a.txt |0 lvl=2 base=7 top/d1/b.txt |0 lvl=3 base=11 top/d1/sub/c.txt |1 lvl=0 base=0 top |1 lvl=1 base=4 top/d1 |1 lvl=2 base=7 top/d1/sub |5 lvl=1 base=4 top/broken |5 lvl=1 base=4 top/flink |5 lvl=1 base=4 top/link
+c203.nftw.2=rc=0 errno=0 n=12 |0 lvl=1 base=4 top/a.txt |0 lvl=2 base=7 top/d1/b.txt |0 lvl=2 base=9 top/link/b.txt |0 lvl=3 base=11 top/d1/sub/c.txt |0 lvl=3 base=13 top/link/sub/c.txt |3 lvl=0 base=0 top |3 lvl=1 base=4 top/d1 |3 lvl=1 base=4 top/link |3 lvl=2 base=7 top/d1/sub |3 lvl=2 base=9 top/link/sub |6 lvl=1 base=4 top/broken |6 lvl=1 base=4 top/flink
+c203.nftw.3=rc=0 errno=0 n=9 |0 lvl=1 base=4 top/a.txt |0 lvl=2 base=7 top/d1/b.txt |0 lvl=3 base=11 top/d1/sub/c.txt |3 lvl=0 base=0 top |3 lvl=1 base=4 top/d1 |3 lvl=2 base=7 top/d1/sub |5 lvl=1 base=4 top/broken |5 lvl=1 base=4 top/flink |5 lvl=1 base=4 top/link
+c203.nftw.4=rc=0 errno=0 n=9 |0 lvl=1 base=4 top/a.txt |0 lvl=2 base=7 top/d1/b.txt |0 lvl=3 base=11 top/d1/sub/c.txt |1 lvl=0 base=0 top |1 lvl=1 base=4 top/d1 |1 lvl=2 base=7 top/d1/sub |5 lvl=1 base=4 top/broken |5 lvl=1 base=4 top/flink |5 lvl=1 base=4 top/link
+c203.nftw.5=rc=7 errno=0 n=1 |1 lvl=0 base=0 top
+c203.nftw.6=rc=-1 errno=2 n=0
+c203.nftw.7=rc=0 errno=0 n=9 |0 lvl=1 base=4 top/a.txt |0 lvl=2 base=7 top/d1/b.txt |0 lvl=3 base=11 top/d1/sub/c.txt |1 lvl=0 base=0 top |1 lvl=1 base=4 top/d1 |1 lvl=2 base=7 top/d1/sub |5 lvl=1 base=4 top/broken |5 lvl=1 base=4 top/flink |5 lvl=1 base=4 top/link
+c203.nftw.8=rc=0 errno=0 n=9 |0 lvl=1 base=4 top/a.txt |0 lvl=2 base=7 top/d1/b.txt |0 lvl=3 base=11 top/d1/sub/c.txt |1 lvl=0 base=0 top |1 lvl=1 base=4 top/d1 |1 lvl=2 base=7 top/d1/sub |5 lvl=1 base=4 top/broken |5 lvl=1 base=4 top/flink |5 lvl=1 base=4 top/link
+c203.fnm.0=ret=0
+c203.fnm.1=ret=1
+c203.fnm.2=ret=1
+c203.fnm.3=ret=0
+c203.fnm.4=ret=0
+c203.fnm.5=ret=1
+c203.fnm.6=ret=0
+c203.fnm.7=ret=0
+c203.fnm.8=ret=1
+c203.fnm.9=ret=0
+c203.fnm.10=ret=1
+c203.fnm.11=ret=0
+c203.fnm.12=ret=1
+c203.fnm.13=ret=1
+c203.fnm.14=ret=1
+c203.fnm.15=ret=0
+c203.fnm.16=ret=0
+c203.fnm.17=ret=2
+c203.fnm.18=ret=0
+c203.fnm.19=ret=0
+c203.fnm.20=ret=1
+c203.fnm.21=ret=0
+c203.fnm.22=ret=0
+c203.fnm.23=ret=0
+c203.fnm.24=ret=0
+c203.fnm.25=ret=1
+c203.fnm.26=ret=0
+c203.fnm.27=ret=1
+c203.fnm.28=ret=0
+c203.fnm.29=ret=0
+c203.fnm.30=ret=1
+c203.fnm.31=ret=1
+c203.fnm.32=ret=0
+c203.fnm.33=ret=1
+c203.fnm.34=ret=1
+c203.fnm.35=ret=0
+c203.ffmt.0=%.17g=0.10000000000000001
+c203.ffmt.1=%.20g=0.10000000000000000555
+c203.ffmt.2=%.17g=0.33333333333333331
+c203.ffmt.3=%.17g=0.30000000000000004
+c203.ffmt.4=%.0f=0
+c203.ffmt.5=%.0f=2
+c203.ffmt.6=%.0f=2
+c203.ffmt.7=%.1f=0.2
+c203.ffmt.8=%.1f=0.3
+c203.ffmt.9=%.2f=1.00
+c203.ffmt.10=%.17g=9.9999999999999992e+22
+c203.ffmt.11=%.17g=1e-300
+c203.ffmt.12=%.17g=4.9406564584124654e-324
+c203.ffmt.13=%.17g=1.7976931348623157e+308
+c203.ffmt.14=%.17g=2.2250738585072014e-308
+c203.ffmt.15=%g=-0
+c203.ffmt.16=%.0f=-0
+c203.ffmt.17=%f=inf
+c203.ffmt.18=%f=-inf
+c203.ffmt.19=%f=nan
+c203.ffmt.20=%+f=+inf
+c203.ffmt.21=%.2f=123456789.00
+c203.ffmt.22=%.0f=100000000000000005250476025520442024870446858110815915491585411551180245798890819578637137508044786404370444383288387817694252323536043057564479218478670698284838720092657580373783023379478809005936895323497079994508111903896764088007465274278014249457925
+c203.ffmt.23=%a=0x1.999999999999ap-4
+c203.ffmt.24=%a=0x1p+0
+c203.ffmt.25=%#.0f=256.
+c203.ffmt.26=%e=1.000000e-04
+c203.ffmt.27=%g=1e-05
+c203.ffmt.28=%g=1.23457e+06
+c203.ffmt.29=%.0f=9007199254740992
+c203.ffmt.30=%.17g=2.2250738585072009e-308
+c203.ffmt.31= [0]=0.10000000000000001 errno=0 end= [1]=inf errno=34 end= [2]=-inf errno=34 end= [3]=3 errno=0 end= [4]=nan errno=0 end= [5]=1.7976931348623157e+308 errno=0 end= [6]=4.9406564584124654e-324 errno=34 end= [7]=3.5 errno=0 end=xyz [8]=1 errno=0 end=,5
+c203.ffmt.32=roundtrip=1 f005=1.00
+c203.scanfm.0=ret=0 p=(null)
+c203.scanfm.1=ret=0 p=(null)
+c203.scanfm.2=ret=0 p=(null)
+c203.scanfm.3=ret=0 p=(null)
+c203.scanfm.4=ret=0 p=(null)
+c203.scanfm.5=ret=0 p=(null)
+c203.scanfm.6=ret=0 p=(null)
+c203.scanfm.7=ret=0 p=(null)
+c203.mktemp.0=fd=1 len=8 pre=1 mode=600 reg=1 nlink=1
+c203.mktemp.1=f1=1 f2=1 diff=1
+c203.mktemp.2=fd=1 suffix=.suf
+c203.mktemp.3=dir=ok mode=700 isdir=1
+c203.mktemp.4=fd=1 errno=0 tmpl=abc
+c203.mktemp.5=fd=-1 errno=2
+c203.mktemp.6=mode=600
+c203.mktemp.7=fd=1 cloexec=1
+c203.mktemp.8=fd=1 append=1
+c203.tty.0=ret=25 errno=25 name= bad=9 errno=9
+c203.tty.1=name=NULL errno=25
+c203.tty.2=openpt=ok grant=0 unlock=0 pts=/dev/ttys### errno=0 pts_r=0 errno=0 name=/dev/ttys### small=-1 errno=34 bad=-1 errno=9
+c203.tty.3=slave=1 isatty=1 tty_r=0 errno=0 name=/dev/ttys### eq=1 small=34 errno=0
+c203.tty.4=openpty=0 isatty=1,1 eq=1 name=/dev/ttys###
+c203.tty.5=get=0 errno=0 echo=1 icanon=1 icrnl=1 isig=1 opost=1 cs8=1 ispeed=9600 ospeed=9600
+c203.tty.6=ret=34 errno=0 name=/dev/ slave=/dev/ttys### eq=0
+c203.tty.7=bad=0 errno=9 null=0
+c203.tty.8=ret=-1 errno=25 name=
+c203.tty.9=null=/dev/ttybuf=/dev/tty same=1
+c203.conf.0=_SC_ARG_MAX=1048576 e=0
+c203.conf.1=_SC_CLK_TCK=100 e=0
+c203.conf.2=_SC_PAGESIZE=16384 e=0
+c203.conf.3=_SC_TZNAME_MAX=255 e=0
+c203.conf.4=_SC_VERSION=200112 e=0
+c203.conf.5=_SC_IOV_MAX=1024 e=0
+c203.conf.6=_SC_LOGIN_NAME_MAX=255 e=0
+c203.conf.7=_SC_HOST_NAME_MAX=255 e=0
+c203.conf.8=_SC_LINE_MAX=2048 e=0
+c203.conf.9=_SC_NGROUPS_MAX=16 e=0
+c203.conf.10=_SC_SYMLOOP_MAX=32 e=0
+c203.conf.11=_SC_MONOTONIC_CLOCK=-1 e=0
+c203.conf.12=_SC_MQ_OPEN_MAX=-1 e=0
+c203.conf.13=_SC_2_VERSION=200112 e=0
+c203.conf.14=_SC_2_C_BIND=200112 e=0
+c203.conf.15=_SC_XOPEN_VERSION=600 e=0
+c203.conf.16=_SC_RE_DUP_MAX=255 e=0
+c203.conf.17=_SC_COLL_WEIGHTS_MAX=2 e=0
+c203.conf.18=_SC_EXPR_NEST_MAX=32 e=0
+c203.conf.19=_SC_BC_BASE_MAX=99 e=0
+c203.conf.20=bad=-1 e=22
+c203.conf.21=path=/ _PC_LINK_MAX=32767 e=0 _PC_MAX_CANON=-1 e=22 _PC_MAX_INPUT=-1 e=22 _PC_NAME_MAX=255 e=0 _PC_PATH_MAX=1024 e=0 _PC_PIPE_BUF=512 e=0 _PC_CHOWN_RESTRICTED=200112 e=0 _PC_NO_TRUNC=200112 e=0 _PC_VDISABLE=-1 e=22
+c203.conf.22=path=/dev/null _PC_LINK_MAX=32767 e=0 _PC_MAX_CANON=1024 e=0 _PC_MAX_INPUT=1024 e=0 _PC_NAME_MAX=-1 e=22 _PC_PATH_MAX=-1 e=22 _PC_PIPE_BUF=512 e=0 _PC_CHOWN_RESTRICTED=200112 e=0 _PC_NO_TRUNC=-1 e=22 _PC_VDISABLE=255 e=0
+c203.conf.23=path=/tmp _PC_LINK_MAX=32767 e=0 _PC_MAX_CANON=-1 e=22 _PC_MAX_INPUT=-1 e=22 _PC_NAME_MAX=255 e=0 _PC_PATH_MAX=1024 e=0 _PC_PIPE_BUF=512 e=0 _PC_CHOWN_RESTRICTED=200112 e=0 _PC_NO_TRUNC=200112 e=0 _PC_VDISABLE=-1 e=22
+c203.conf.24=pipe pbuf=512 e=0 pipe canon=-1 e=22
+c203.conf.25=badfd=-1 e=9
+c203.conf.26=badid=-1 e=22
+c203.conf.27=cspath=(need) e=0 val=/usr/bin:/bin:/usr/sbin:/sbin n=30
+c203.conf.28=badconf=0 e=22
+c203.wcnocmd.0=ret=3
+c203.wcnocmd.1=ret=3
+c203.wcnocmd.2=ret=0 count=2 offs=0 [0]=echo [1]=3 end=1
+c203.wcnocmd.3=ret=3
+c203.wcnocmd.4=ret=0 count=2 offs=0 [0]=a [1]=b end=1
+c203.wcnocmd.5=ret=2
+c203.wcnocmd.6=ret=3
+c203.wcnocmd.7=ret=3
+c203.hsearch.0=create=1 enter=1 dup=1 find2=0 find1=1
+c203.hsearch.1=create=1 find=0 errno=0
+c203.hsearch.2=create0=1 errno=0
+c203.lsearch.0=find=1 idx=1 n=5
+c203.lsearch.1=find=0 n=5
+c203.lsearch.2=add=1 n=6 last=42
+c203.wexp2.0=ret=0 count=1 offs=0 [0]=a:b end=1
+c203.wexp2.1=ret=0 count=2 offs=0 [0]= [1]=x end=1
+c203.wexp2.2=ret=6
+c203.wexp2.3=ret=6
+c203.wexp2.4=ret=0 count=1 offs=0 [0]=`x` end=1
+c203.wexp2.5=ret=0 count=1 offs=0 [0]=/c183home end=1
+c203.wexp2.6=ret=0 count=2 offs=0 [0]=v [1]=vx end=1
+c203.wexp2.7=ret=0 count=1 offs=0 [0]=def end=1
+c203.wexp2.8=ret=0 count=0 offs=0 end=1
+c203.wexp2.9=ret=0 count=2 offs=3 [0]=(null) [1]=(null) [2]=(null) [3]=a [4]=b end=1
+c203.locale.0=set(C)=C; 
+c203.locale.1=set(POSIX)=POSIX; 
+c203.locale.2=set(en_US.UTF-8)=en_US.UTF-8; 
+c203.locale.3=set(xx_YY.INVALID)=(null); 
+c203.locale.4=query=C
+c203.locale.5=empty=C
+c203.locale.6=badlc=(null)
+c203.locale.7=dp=. ts= grp=
+c203.locale.8=ic= cs= mdp= mts= mgrp=
+c203.locale.9=fd=127 ifd=127 pcs=127 pss=127 ncs=127 nss=127 psp=127 nsp=127
+c203.locale.10=ps= ns= ips=127 ins=127
+c203.locale.11=codeset=US-ASCII
+c203.locale.12=radix=. thousep= crncy=
+c203.locale.13=yes=^[yY] no=^[nN]
+c203.locale.14=dtfmt=%a %b %e %H:%M:%S %Y
+c203.locale.15=dfmt=%m/%d/%y tfmt=%H:%M:%S
+c203.locale.16=am=AM pm=PM
+c203.locale.17=day1=Sunday abday1=Sun mon1=January abmon1=Jan
+c203.locale.18=new=1; 
+c203.locale.19=dup=1 use=1 dp=. back=1; 
+c203.locale.20=use=1 back=1; 
+c203.locale.21=badnew=0; 
+c203.locale.22=coll=1/1/1
+c203.locale.23=xfrm n=5 s=hello
+c203.locale.24=xfrm tiny n=5 s=hel
+c203.locale.25=u8 coll=1/1/1
+c203.pf.0=a1=[0x1p+0] n=6 e=0; 
+c203.pf.1=a05=[0x1p-1] n=6 e=0; 
+c203.pf.2=a3=[0x1.5555555555555p-2] n=20 e=0; 
+c203.pf.3=an0=[-0x0p+0] n=7 e=0; 
+c203.pf.4=A=[0X1.8P+0] n=8 e=0; 
+c203.pf.5=adbl=[0x1p-1022] n=9 e=0; 
+c203.pf.6=amax=[0x1.fffffffffffffp+1023] n=23 e=0; 
+c203.pf.7=e0=[1e+04] n=5 e=0; 
+c203.pf.8=e6=[1.000000e-01] n=12 e=0; 
+c203.pf.9=e17=[1.00000000000000006e-01] n=23 e=0; 
+c203.pf.10=E=[1.000E+300] n=10 e=0; 
+c203.pf.11=g0=[0.0001] n=6 e=0; 
+c203.pf.12=g1=[1e+01] n=5 e=0; 
+c203.pf.13=g6=[1e-300] n=6 e=0; 
+c203.pf.14=G=[123456789] n=9 e=0; 
+c203.pf.15=f05=[0] n=1 e=0; 
+c203.pf.16=f15=[2] n=1 e=0; 
+c203.pf.17=f25=[2] n=1 e=0; 
+c203.pf.18=f35=[4] n=1 e=0; 
+c203.pf.19=fneg=[-0.1] n=4 e=0; 
+c203.pf.20=hasho=[0] n=1 e=0; 
+c203.pf.21=hashx=[0] n=1 e=0; 
+c203.pf.22=hashX=[0XFF] n=4 e=0; 
+c203.pf.23=plus=[+5] n=2 e=0; 
+c203.pf.24=space=[ 5] n=2 e=0; 
+c203.pf.25=zeros=[-0042] n=5 e=0; 
+c203.pf.26=left=[[42   ]] n=7 e=0; 
+c203.pf.27=pluszero=[+0042] n=5 e=0; 
+c203.pf.28=starn=[007   ] n=6 e=0; 
+c203.pf.29=starnegp=[     7] n=6 e=0; 
+c203.pf.30=c0=[\x00] n=1 e=0; 
+c203.pf.31=cA=[  A] n=3 e=0; 
+c203.pf.32=sprec=[abc] n=3 e=0; 
+c203.pf.33=sprec0=[] n=0 e=0; 
+c203.pf.34=pnull=[0x0] n=3 e=0; 
+c203.pf.35=hhd=[44] n=2 e=0; 
+c203.pf.36=hd=[4464] n=4 e=0; 
+c203.pf.37=ld=[-1] n=2 e=0; 
+c203.pf.38=lld=[-1] n=2 e=0; 
+c203.pf.39=jd=[-1] n=2 e=0; 
+c203.pf.40=zd=[-1] n=2 e=0; 
+c203.pf.41=td=[-1] n=2 e=0; 
+c203.pf.42=u=[4294967295] n=10 e=0; 
+c203.pf.43=x=[ffffffff] n=8 e=0; 
+c203.pf.44=La=[0x1p+0] n=6 e=0; 
+c203.pf.45=Le=[3.333e-01] n=9 e=0; 
+c203.pf.46=Lg=[1e+300] n=6 e=0; 
+c203.pf.47=m0=[m] n=1 e=0; 
+c203.pf.48=pctn=[abcd] n=4 k=2 e=0; 
+c203.pf.49=lcHi n=1 e=0 out=[\xe9]; 
+c203.pf.50=lsHi n=1 e=0 out=[\xe9]; 
+c203.pf.51=trunc n=6 e=0 out=[abcd]; 
+c203.pf.52=nullbuf n=6 e=0; 
+c203.pf.53=pct=[100%] n=4 e=0; 
+c203.pf.54=pctflags=[00042%] n=6 e=0; 
+c203.pf.55=macc=[m] n=1 e=13; 
+c203.sc2.0=i_hex n=1 v=16 k=4 e=0
+c203.sc2.1=i_oct n=1 v=8
+c203.sc2.2=u_neg n=1 v=4294967295
+c203.sc2.3=x n=1 v=4294967295
+c203.sc2.4=o n=1 v=511
+c203.sc2.5=a n=1 v=3
+c203.sc2.6=lf n=1 v=125
+c203.sc2.7=f n=1 v=3.5
+c203.sc2.8=c n=2 a=x b=y
+c203.sc2.9=c3 n=1 b=abc
+c203.sc2.10=scan n=1 v=hello
+c203.sc2.11=scanne n=1 v=abc
+c203.sc2.12=scanbr n=1 v=]a
+c203.sc2.13=supp n=0 k=3
+c203.sc2.14=fail n=0 v=-1
+c203.sc2.15=eof n=-1
+c203.sc2.16=ws n=1 v=42
+c203.sc2.17=width n=2 v=123 c=4
+c203.sc2.18=lld n=1 v=-9223372036854775808
+c203.sc2.19=hd n=1 v=4464
+c203.sc2.20=hhd n=1 v=44
+c203.sc2.21=stop n=1 v=12
+c203.sc2.22=p n=1 v=4660
+c203.sc2.23=pct n=0
+c203.sc2.24=wlc n=1 wc=41
+c203.sc2.25=wls n=1 w0=61 w1=62
+c203.sc2.26=s3 n=1 v=abc k=3
+c203.sc2.27=ib n=1 v=0
+c203.sc2.28=llx n=1 v=ffffffffffffffff
+c203.sc2.29=inf n=1 v=inf
+c203.sc2.30=nan n=1 isnan=1
+c203.str.0=lcpy n=5 b=hel
+c203.str.1=lcat n=5 b=hel
+c203.str.2=lcpy0 n=2 b0=78
+c203.str.3=lcatfit n=6 t=abc
+c203.str.4=nlen n=4
+c203.str.5=nlenmax n=3
+c203.str.6=stpncpy d=2 bytes=6162000000
+c203.str.7=memccpy p=0 t=XYZWef
+c203.str.8=memccpy2 p=3 t=XYZdef
+c203.str.9=memmem p=2
+c203.str.10=memmem2 p=0
+c203.str.11=[a][][b] end=1
+c203.str.12=[a][b]
+c203.str.13=case=0/0/1
+c203.str.14=dup=dup
+c203.str.15=ndup=abc
+c203.str.16=pbrk=1
+c203.str.17=spn=4 cspn=4
+c203.str.18=emptyspn=0 emptycspn=3
+c203.str.19=bsearch=3
+c203.str.20=bsearch2=0
+c203.str.21=msort ret=0 1 3 5 7 9
+c203.str.22=hsort ret=0 1 3 5 7 9
+c203.str.23=mode755=?rwxr-xr-x 
+c203.str.24=mode644=-rw-r--r-- 
+c203.str.25=modedir=drwxr-xr-x 
+c203.str.26=modelink=lrwxrwxrwx 
+c203.str.27=modeall=?rwsrwsrwt 
+c203.str.28=sig=Segmentation fault: 11
+c203.str.29=sigbad=Unknown signal: 9999
+c203.str.30=sigterm=Terminated: 15
+c203.str.31=errr ret=0 t=Operation not permitted
+c203.str.32=errr tiny ret=34 t=Ope
+c203.str.33=errr bad ret=22 t=Unknown error: 9999
+c203.str.34=base=b dir=/a
+c203.str.35=base2=/ dir2=/
+c203.str.36=base3=. dir3=.
+c203.str.37=base4=/ dir4=/
+c203.str.38=base5=b dir5=a
+c203.str.39=num=123 e=0
+c203.str.40=num2=0 why=too large
+c203.str.41=num3=0 why=invalid
+c203.str.42=num4=0 why=too small
+c203.str.43=num5=-7 why=(null)
+c203.glob2.0=txt rc=0 n=3 [a.txt] [b.txt] [x y.txt]
+c203.glob2.1=nocheck rc=0 n=1 [nomatch*]
+c203.glob2.2=nomatch rc=-3 n=0
+c203.glob2.3=mark rc=0 n=1 [sub/]
+c203.glob2.4=append rc=0 n=3 [a*][a.txt]
+c203.glob2.5=dooffs rc=0 n=1 p0=1 p2=a.txt
+c203.glob2.6=esc rc=0 n=1 [a*]
+c203.glob2.7=noesc rc=-3 n=0
+c203.glob2.8=brace rc=0 n=2 [a.txt] [b.txt]
+c203.glob2.9=nosort rc=0 n=6
+c203.glob2.10=tilde rc=0 n=1 [~]
+c203.glob2.11=nomagic rc=0 n=1 [nomagic]
+c203.glob2.12=magchar rc=0 mag=1
+c203.wexp3.0=v rc=0 n=2 [one][two]
+c203.wexp3.1=undef rc=2 n=0
+c203.wexp3.2=dooffs rc=0 n=2 p2=a
+c203.wexp3.3=append rc=0 rc2=0 n=3 [a][b][c]
+c203.wexp3.4=reuse rc=0 rc2=0 n=1 [b]
+c203.wexp3.5=syntax rc=6
+c203.wexp3.6=badchar rc=1
+c203.wexp3.7=cmdsub rc=3
+c203.wexp3.8=tilde rc=0 p=/c190home/x
+c203.wexp3.9=dflt rc=0 n=2 [one][two]
+c203.wexp3.10=split rc=0 n=3 [a][b][c]
+c203.wexp3.11=quote rc=0 n=2 [a b][c]
+c203.iconv2.0=ret=-1 il=1 e=22 out=a close=0 e=0
+c203.iconv2.1=ret=-1 il=1 e=92 out=a close=0 e=0
+c203.iconv2.2=ret=-1 il=2 e=7 out=ab close=0 e=0
+c203.iconv2.3=ret=0 il=0 e=0 out=\xfe\xff\x00A close=0 e=0
+c203.iconv2.4=ret=0 il=0 e=0 out=\x00\x00\xfe\xff\x00\x00\x00A close=0 e=0
+c203.iconv2.5=ret=0 il=0 e=0 out=A\x00\xe9\x00 close=0 e=0
+c203.iconv2.6=ret=0 il=0 e=0 out=\x00A\x00\xe9 close=0 e=0
+c203.iconv2.7=ret=0 il=0 e=0 out=\x1b$B$" flush=0 e=0 out=\x1b(B close=0 e=0
+c203.iconv2.8=ret=0 il=0 e=0 out=\x8e close=0 e=0
+c203.iconv2.9=ret=0 il=0 e=0 out=\x82\xa0 close=0 e=0
+c203.iconv2.10=ret=-1 il=2 e=22 out= close=0 e=0
+c203.iconv2.11=open_errno=22
+c203.iconv2.12=ret=0 il=0 e=0 out=abc reset=0 e=0 close=0 e=0
+c203.iconv2.13=ret=0 il=0 e=0 out=hi rt=0 e=0 out= close=0 e=0
+c203.iconv2.14=ret=0 il=0 e=0 out=abc close=0 e=0
+c203.mb2.0=A n=1 wc=41 init=1
+c203.mb2.1=nul n=0 wc=0
+c203.mb2.2=hi n=1 e=0
+c203.mb2.3=reset n=0
+c203.mb2.4=zero n=-2
+c203.mb2.5=mbrlen n=1
+c203.mb2.6=wcrtA n=1 b=41
+c203.mb2.7=wcrtHi n=1 e=0
+c203.mb2.8=mbtowc k=1 wc=41
+c203.mb2.9=mblen k=1
+c203.mb2.10=wctomb k=1 b=41
+c203.mb2.11=mbstowcs k=3
+c203.mb2.12=mbstowcs2 k=3 w0=61
+c203.mb2.13=wcstombs k=3
+c203.mb2.14=mbsrtowcs k=3 s=(null)
+c203.mb2.15=wcsrtombs k=2 done=1 b=ab
+c203.mb2.16=u8 n=2 wc=e9
+c203.mb2.17=u8p n=-2 init=0 u8p2 n=1 wc=e9
+c203.mb2.18=u8bad n=-1 e=92
+c203.mb2.19=u8wc n=4 out=\xf0\x9f\x98\x80
+c203.mb2.20=u8rt n=2 w1=e9
+c203.mb2.21=u8ws n=3 out=a\xc3\xa9
+c203.stdio2.0=lock held=0 after=0
+c203.stdio2.1=unlocked=A
+c203.stdio2.2=read_w k=0 eof=0 ferr=1 e=9
+c203.stdio2.3=write_r k=0 ferr=1 e=9
+c203.stdio2.4=fread0 k=0 ferr=0
+c203.stdio2.5=ungetc k=49/50 c=50,49,97,98
+c203.stdio2.6=pos=ÿ
+c203.stdio2.7=fdopen_w k=0 ferr=1
+c203.stdio2.8=unbuf=x
+c203.stdio2.9=linebuf=x
+c203.stdio2.10=fflush=0 e=0
+c203.stdio2.11=fflushall=0 e=0
+c203.stdio2.12=C203per: Permission denied\nperror done
+c203.stdio2.13=fwide b=0 set=-1 q=-1
+c203.stdio2.14=fwidew set=1 wc=A
+c203.stdio2.15=fputwc=128 e=0
+c203.stdio2.16=dprintf k=4 rb=42-x
+c203.stdio2.17=fmem_r k=h
+c203.stdio2.18=fmem_w=abc nul=0
+c203.stdio2.19=ferr=1/0
+c203.stdio2.20=feof 0/0/1
+c203.stdio2.21=freopen=1
+c203.stdio2.22=fileno=1
+c203.getopt.0=0:c=971:c=98 arg=val end=-1 optind=4
+c203.getopt.1=0:c=63 optopt=120 end=-1 optind=2
+c203.getopt.2=0:c=63 optopt=98 end=-1 optind=3
+c203.getopt.3=0:c=58 end=-1 optind=3
+c203.getopt.4= end=-1 optind=1 rest=foo
+c203.getopt.5= end=-1 optind=1 rest=foo
+c203.getopt.6=0:c=97 end=-1 optind=3 rest=-b
+c203.getopt.7=0:c=97 end=-1 optind=2 rest=foo
+c203.getopt.8=0:c=971:c=98 arg=val end=-1 optind=3
+c203.getopt.9=0:c=63 optopt=1201:c=63 optopt=1182:c=973:c=63 optopt=108 end=-1 optind=2
+c203.getopt.10=0:c=971:c=97 end=-1 optind=3
+c203.getopt.11= end=-1 optind=1 rest=-
+c203.getopt.12=0:c=63 optopt=97 end=-1 optind=2
+c203.getopt.13= end=-1 optind=2 rest=-a
+c203.getopt.14=0:c=971:c=63 optopt=1202:c=97 end=-1 optind=4
+c203.getsubopt.0=c=0 val=1 sub=a rest= errno=0
+c203.getsubopt.1=c=0 val=(null) sub=a rest= errno=0
+c203.getsubopt.2=c=1 val=2 sub=b rest= errno=0
+c203.getsubopt.3=c=-1 val=3 sub=c rest= errno=0
+c203.getsubopt.4=c=-1 val=(null) sub=(null) rest= errno=0
+c203.getsubopt.5=c1=0 v1= c2=1 v2=(null) rest=
+c203.getsubopt.6=c=0 val=b\=c sub=a rest= errno=0
+c203.getsubopt.7=c=-1 val=(null) sub=x rest=a errno=0
+c203.getsubopt.8=c=-1 val=1 sub=q rest= errno=0
+c203.regex3.0=exec=1 msg=regexec() failed to match
+c203.regex3.1=exec=1 msg=regexec() failed to match
+c203.regex3.2=exec=0 g0=0,2 g1=0,1 g2=-1,-1 g3=-1,-1 g4=-1,-1 g5=-1,-1
+c203.regex3.3=exec=0 g0=0,4 g1=0,2 g2=-1,-1 g3=-1,-1 g4=-1,-1 g5=-1,-1
+c203.regex3.4=exec=0 g0=0,7 g1=0,3 g2=-1,-1 g3=-1,-1 g4=-1,-1 g5=-1,-1
+c203.regex3.5=exec=0 g0=2,3 g1=-1,-1 g2=-1,-1 g3=-1,-1
+c203.regex3.6=exec=0 g0=0,1 g1=-1,-1 g2=-1,-1 g3=-1,-1
+c203.regex3.7=exec=1 msg=regexec() failed to match
+c203.regex3.8=exec=1 msg=regexec() failed to match
+c203.regex3.9=exec=0 g0=-1,-1 g1=-1,-1 g2=-1,-1 g3=-1,-1
+c203.regex3.10=exec=0 g0=1,4 g1=-1,-1 g2=-1,-1 g3=-1,-1
+c203.regex3.11=exec=0 g0=2,6 g1=-1,-1 g2=-1,-1 g3=-1,-1
+c203.regex3.12=exec=0 g0=1,2 g1=-1,-1 g2=-1,-1 g3=-1,-1
+c203.regex3.13=exec=0 g0=2,3 g1=-1,-1 g2=-1,-1 g3=-1,-1
+c203.regex3.14=comp=8 errno=0 msg=parentheses not balanced
+c203.regex3.15=comp=11 errno=0 msg=invalid character range
+c203.regex3.16=comp=14 errno=0 msg=empty (sub)expression
+c203.regex3.17=exec=0 g0=0,0 g1=-1,-1 g2=-1,-1 g3=-1,-1
+c203.regex3.18=exec=0 g0=0,2 g1=0,2 g2=0,1 g3=1,2 g4=-1,-1 g5=-1,-1
+c203.regex3.19=exec=1 msg=regexec() failed to match
+c203.regex3.20=exec=0 g0=0,3 g1=-1,-1 g2=-1,-1 g3=-1,-1
+c203.regex3.21=exec=0 g0=0,2 g1=1,2 g2=-1,-1 g3=-1,-1
+c203.regex3.22=exec=0 g0=0,2 g1=0,1 g2=-1,-1 g3=-1,-1
+c203.nl2.0=CODESET=US-ASCII
+c203.nl2.1=D_T_FMT=%a %b %e %H:%M:%S %Y
+c203.nl2.2=D_FMT=%m/%d/%y
+c203.nl2.3=T_FMT=%H:%M:%S
+c203.nl2.4=T_FMT_AMPM=%I:%M:%S %p
+c203.nl2.5=AM_STR=AM
+c203.nl2.6=PM_STR=PM
+c203.nl2.7=DAY_4=Wednesday
+c203.nl2.8=DAY_7=Saturday
+c203.nl2.9=ABDAY_7=Sat
+c203.nl2.10=MON_2=February
+c203.nl2.11=MON_12=December
+c203.nl2.12=ABMON_12=Dec
+c203.nl2.13=ERA=
+c203.nl2.14=ERA_D_FMT=
+c203.nl2.15=ERA_D_T_FMT=
+c203.nl2.16=ERA_T_FMT=
+c203.nl2.17=ALT_DIGITS=
+c203.nl2.18=RADIXCHAR=.
+c203.nl2.19=THOUSEP=
+c203.nl2.20=YESEXPR=^[yY]
+c203.nl2.21=NOEXPR=^[nN]
+c203.nl2.22=YESSTR=yes
+c203.nl2.23=NOSTR=no
+c203.nl2.24=CRNCYSTR=
+c203.nl2.25=D_MD_ORDER=md
+c203.nl2.26=CODESET=UTF-8
+c203.nl2.27=D_T_FMT=%a %b %e %X %Y
+c203.nl2.28=T_FMT_AMPM=%I:%M:%S %p
+c203.nl2.29=AM_STR=AM
+c203.nl2.30=PM_STR=PM
+c203.nl2.31=DAY_1=Sunday
+c203.nl2.32=MON_1=January
+c203.nl2.33=ABMON_1=Jan
+c203.nl2.34=ALT_DIGITS=
+c203.nl2.35=RADIXCHAR=.
+c203.nl2.36=THOUSEP=,
+c203.nl2.37=YESEXPR=^(([yY]([eE][sS])?)|([yY]))
+c203.nl2.38=D_MD_ORDER=md
+c203.sftime.0=fmt=%Y-%m-%d %H:%M:%S n=19 out=2024-02-29 12:34:56 errno=0
+c203.sftime.1=fmt=%F %T n=19 out=2024-02-29 12:34:56 errno=0
+c203.sftime.2=fmt=%s n=10 out=1709210096 errno=0
+c203.sftime.3=fmt=%z %Z n=9 out=+0000 UTC errno=0
+c203.sftime.4=fmt=%a|%A|%b|%B|%h n=29 out=Thu|Thursday|Feb|February|Feb errno=0
+c203.sftime.5=fmt=%C|%y|%e|%k|%l|%p|%P|%r n=31 out=20|24|29|12|12|PM|P|12:34:56 PM errno=0
+c203.sftime.6=fmt=%j|%U|%W|%V|%G|%g|%u|%w n=24 out=060|08|09|09|2024|24|4|4 errno=0
+c203.sftime.7=fmt=%D|%x|%X|%c|%R n=57 out=02/29/24|02/29/24|12:34:56|Thu Feb 29 12:34:56 2024|12:34 errno=0
+c203.sftime.8=fmt=%n|%t|%% n=5 out=\n|\t|% errno=0
+c203.sftime.9=fmt=%Q n=1 out=Q errno=0
+c203.sftime.10=fmt= n=0 out= errno=0
+c203.sftime.11=fmt=%5Y|%-d|%_m|%0e n=11 out=5Y|29| 2|29 errno=0
+c203.sftime.12=fmt=%Ec|%Ex|%EX|%Ey n=45 out=Thu Feb 29 12:34:56 2024|02/29/24|12:34:56|24 errno=0
+c203.sftime.13=win n=20 out=EST|-0500|1705338000 sum n=20 out=EDT|-0400|1721059200
+c203.sftime.14=n=9 out=UTC|+0000
+c203.sftime.15=n=0 untouched=0
+c203.sftime.16=n=25 out=2024-14-00 25:61:61 9 401
+c203.sftime.17=n=9 out=UTC|+0000
+c203.sftime.18= %a=3:Thu %b=3:Feb %p=2:PM %c=24:Thu Feb 29 12:34:56 2024
+c203.sptime.0=ret=19 y=124 mo=1 d=29 h=12 mi=34 s=56 wd=4 yd=59 dst=0 rest=
+c203.sptime.1=ret=19 y=124 mo=1 d=29 h=12 mi=34 s=56 wd=4 yd=59 dst=0 rest=
+c203.sptime.2=ret=8 y=124 mo=1 d=29 h=0 mi=0 s=0 wd=4 yd=59 dst=0 rest=
+c203.sptime.3=ret=11 y=0 mo=0 d=0 h=12 mi=34 s=56 wd=0 yd=0 dst=0 rest=
+c203.sptime.4=ret=11 y=124 mo=1 d=29 h=0 mi=0 s=0 wd=4 yd=59 dst=0 rest=
+c203.sptime.5=ret=8 y=0 mo=0 d=0 h=0 mi=0 s=0 wd=4 yd=0 dst=0 rest=
+c203.sptime.6=ret=8 y=124 mo=1 d=29 h=0 mi=0 s=0 wd=4 yd=59 dst=0 rest=
+c203.sptime.7=ret=7 y=124 mo=2 d=3 h=0 mi=0 s=0 wd=0 yd=62 dst=0 rest=
+c203.sptime.8=ret=NULL errno=0
+c203.sptime.9=ret=NULL errno=0
+c203.sptime.10=ret=10 y=124 mo=1 d=29 h=0 mi=0 s=0 wd=4 yd=59 dst=0 rest=xyz
+c203.sptime.11=ret=0 y=0 mo=0 d=0 h=0 mi=0 s=0 wd=0 yd=0 dst=0 rest=
+c203.sptime.12=ret=2 y=-1888 mo=0 d=0 h=0 mi=0 s=0 wd=0 yd=0 dst=0 rest=
+c203.sptime.13=ret=0 y=0 mo=0 d=0 h=0 mi=0 s=0 wd=0 yd=0 dst=0 rest=2024-02-29
+c203.sptime.14=ret=5 y=69 mo=11 d=31 h=23 mi=59 s=59 wd=3 yd=364 dst=0 rest=
+c203.sptime.15=ret=3 y=0 mo=0 d=0 h=0 mi=0 s=0 wd=0 yd=0 dst=0 rest=
+c203.sptime.16=ret=6 y=124 mo=0 d=0 h=0 mi=0 s=0 wd=0 yd=0 dst=0 rest=
+c203.sptime.17=ret=7 y=124 mo=1 d=0 h=0 mi=0 s=0 wd=0 yd=0 dst=0 rest=
+c203.sptime.18=ret=8 y=0 mo=0 d=0 h=12 mi=34 s=56 wd=0 yd=0 dst=0 rest=,123
+c203.jmp.0=k=3 v=2
+c203.jmp.1=k=4 v=2
+c203.jmp.2=k=5 blocked=1
+c203.jmp.3=k=6 blocked=1
+c203.jmp.4=k=7 sig=30 blocked=0
+c203.jmp.5=k=1
+c203.spawn.0=rc=0 exit=0 sig=0 out=hi\n
+c203.spawn.1=rc=0 exit=0 sig=0 out=err\n
+c203.spawn.2=rc=0 exit=3 sig=0 out=
+c203.spawn.3=rc=2
+c203.spawn.4=rc=0 exit=0 sig=0 out=alive\n
+c203.spawn.5=rc=0 exit=-1 sig=30 out=
+c203.spawn.6=rc=0 exit=0 sig=0 out=hi\n
+c203.spawn.7=rc=0 exit=0 sig=0 out=/\n
+c203.spawn.8=rc=0 exit=0 sig=0 out=a|b|c|
+c203.spawn.9=setflags=0 getflags=0 fl=12 setpg=0 getpg=0 pg=0
+c203.fmtmsg.0=rc=0 out=LABEL: ERROR: text here\nTO FIX: do it TAG\n
+c203.fmtmsg.1=rc=0 out=bare\nTO FIX: \n
+c203.fmtmsg.2=rc=0 out=HALT: \nTO FIX:  \n
+c203.fmtmsg.3=rc=0 out=L: WARNING: multi\nline\nTO FIX: act\nline T\n
+c203.fmtmsg.4=rc=0 out=
+c203.stdio3.0=tell=3 first=97 next=98
+c203.stdio3.1=read=97 put=88 again=88
+c203.stdio3.2=tell=6 all=oldnew
+c203.stdio3.3=tell0=0 tell1=2 all=xyZ
+c203.stdio3.4=got=97 tell_ungetc=0 tell_seek=2
+c203.stdio3.5=ungetc_eof=-1 next=97
+c203.stdio3.6=k=49,50,51 get=51,50,49
+c203.stdio3.7=n=3 data=Xab
+c203.stdio3.8=size=11 n=11 last=58data=0000000000000000000058
+c203.stdio3.9=past_eof=-1 feof=1
+c203.stdio3.10=n=3 eof=1 next=0
+c203.stdio3.11=ok=1 first=120
+c203.stdio3.12=setvbuf=0 errno=0
+c203.stdio3.13=c=97 flush=0 next=98
+c203.stdio3.14=c=104 tell=1
+c203.stdio3.15=c=97 put=88 buf=aX
+c203.stdio3.16=tell=2 sz=2 61 e9
+c203.stdio3.17=sz=2 61 58
+c203.pf2.0=n=1 out=m
+c203.pf2.1=n=1 out=m
+c203.pf2.2=n=4 out=x\=m!
+c203.pf2.3=n=1 out=m
+c203.pf2.4=n=5 out=0|0|0
+c203.pf2.5=n=4 out=|+| 
+c203.pf2.6=n=18 out=     042|+7    |+0
+c203.pf2.7=n=3 b0=65 b1=0 b2=66
+c203.pf2.8=n=3 out=\xe9|Z
+c203.pf2.9=n=2 out=a\xe9
+c203.pf2.10=n=8 out=-5|-6|-7
+c203.pf2.11=n=24 out=0x1.8p+0|0.100000|1e+300
+c203.pf2.12=n=37 out=0x1p+0|0x1.999999999999ap-4|0x1p-1022
+c203.pf2.13=n=27 out=0|1e-05|1.23457e+08|1.00000
+c203.pf2.14=n=4 out=34 m
+c203.pf2.15=n=6 t=abc
+c203.sc3.0=ret=1 s=(i) t=(i) d=31 n=-1 f=-1
+c203.sc3.1=ret=1 s=(i) t=(i) d=63 n=-1 f=-1
+c203.sc3.2=ret=1 s=(i) t=(i) d=0 n=-1 f=-1
+c203.sc3.3=ret=1 s=(i) t=(i) d=-1 n=-1 f=8
+c203.sc3.4=ret=1 s=(i) t=(i) d=-1 n=-1 f=350
+c203.sc3.5=ret=1 s=ab t=(i) d=-1 n=-1 f=-1
+c203.sc3.6=ret=-1 s=(i) t=(i) d=-1 n=-1 f=-1
+c203.sc3.7=ret=0 s=(i) t=(i) d=-1 n=-1 f=-1
+c203.sc3.8=ret=0 s=(i) t=(i) d=-1 n=-1 f=-1
+c203.sc3.9=ret=0 s=(i) t=(i) d=-1 n=-1 f=-1
+c203.sc3.10=ret=1 s=(i) t=(i) d=123 n=3 f=-1
+c203.sc3.11=ret=1 s=(i) t=(i) d=-1 n=-1 f=-1 p=0x10
+c203.sc3.12=ret=0 s=(i) t=(i) d=-1 n=-1 f=-1 q=(null)
+c203.sc3.13=ret=2 s=(i) t=(i) d=1 n=2 f=-1
+c203.reg4.0=comp=10(invalid repetition count(s))
+c203.reg4.1=comp=8(parentheses not balanced)
+c203.reg4.2=comp=5(trailing backslash (\\))
+c203.reg4.3=comp=11(invalid character range)
+c203.reg4.4=comp=11(invalid character range)
+c203.reg4.5=comp=0 nsub=9 exec=0 m0=0,9 m1=0,1 m2=1,2 m3=2,3 m4=3,4 m5=4,5 m6=5,6 m7=6,7
+c203.reg4.6=comp=0 nsub=0 exec=1(regexec() failed to match)
+c203.reg4.7=comp=0 nsub=0 exec=1(regexec() failed to match)
+c203.reg4.8=comp=0 nsub=0 exec=0 m0=0,0
+c203.reg4.9=comp=0 nsub=0 exec=1(regexec() failed to match)
+c203.reg4.10=comp=0 nsub=0 exec=0 m0=0,1
+c203.reg4.11=comp=0 nsub=0 exec=0 m0=0,1
+c203.reg4.12=comp=0 nsub=0 exec=0 m0=0,2
+c203.reg4.13=comp=0 nsub=1 exec=0 m0=0,2 m1=0,1
+c203.reg4.14=comp=0 nsub=0 exec=0 m0=0,0
+c203.reg4.15=comp=0 nsub=2 exec=0 m0=0,1 m1=0,1 m2=0,1
+c203.coll.0=loc=C a=a b=b cmp=-1 n=1,1 eq=0
+c203.coll.1=loc=C a=a b=A cmp=1 n=1,1 eq=0
+c203.coll.2=loc=C a= b=a cmp=-1 n=0,1 eq=-1
+c203.coll.3=loc=U a=a b=B cmp=-1 n=9,9 eq=0
+c203.coll.4=loc=U a=a b=A cmp=-1 n=9,9 eq=0
+c203.coll.5=loc=U a=\xc3\xa9 b=e cmp=1 n=11,9 eq=-1
+c203.coll.6=loc=U a=a b=\xc3\xa1 cmp=-1 n=9,11 eq=-1
+c203.coll.7=strcoll_l=-1
+c203.coll.8=n=2 w=61,e9
+c203.coll.9=n=-1 errno=92
+c203.coll.10=n=2 w=61,62
+c203.coll.11=n=3 m=a\xc3\xa9
+c203.coll.12=n=3 left=(null) w=61,e9,62
+c203.coll.13=n=3 m=a\xc3\xa9 left=0
+c203.coll.14=incomplete=-2 invalid=-1 errno=92 nul=0
+c203.coll.15=wcscoll=1 wcsxfrm=13
+c203.iconv3.0=rc=0 errno=0 calls=1 used=5 left=0 flush=0out=611b244224221b284262
+c203.iconv3.1=rc=0 errno=7 calls=2 used=5 left=0 flush=0out=611b244224221b284262
+c203.iconv3.2=rc=0 errno=0 calls=1 used=8 left=0 flush=0out=e38182
+c203.iconv3.3=rc=-1 errno=22 calls=1 used=1 left=1 flush=0out=61
+c203.iconv3.4=rc=-1 errno=92 calls=1 used=1 left=2 flush=0out=61
+c203.iconv3.5=rc=0 errno=0 calls=1 used=3 left=0 flush=0out=6162
+c203.iconv3.6=rc=1 errno=0 calls=1 used=2 left=0 flush=0out=2765
+c203.iconv3.7=rc=0 errno=0 calls=1 used=6 left=0 flush=0out=41c398c39e
+c203.iconv3.8=rc=0 errno=0 calls=1 used=1 left=0 flush=0out=feff0041
+c203.iconv3.9=rc=0 errno=0 calls=1 used=2 left=0 flush=0out=e38182
+c203.iconv3.10=rc=-1 errno=92 calls=1 used=0 left=1 flush=0out=
+c203.iconv3.11=open_errno=22
+c203.fnm2.0= pat=*.txt str=a.txt fl=0 C=0 UTF8=0
+c203.fnm2.1= pat=a?c str=a\xc3\xa9c fl=0 C=1 UTF8=0
+c203.fnm2.2= pat=[[:alpha:]] str=\xc3\xa9 fl=0 C=1 UTF8=0
+c203.fnm2.3= pat=a\\*b str=a*b fl=0 C=0 UTF8=0
+c203.fnm2.4= pat=a*b str=a/b fl=2 C=1 UTF8=1
+c203.fnm2.5= pat=* str=.a fl=4 C=1 UTF8=1
+c203.fnm2.6= pat=A str=a fl=16 C=0 UTF8=0
+c203.fnm2.7= pat=[a-z] str=B fl=16 C=0 UTF8=0
+c203.fnm2.8= pat=*.c str=x.C fl=16 C=0 UTF8=0
+c203.fnm2.9= pat=[!a] str=b fl=0 C=0 UTF8=0
+c203.fnm2.10= pat=a[ str=a[ fl=0 C=2 UTF8=2
+c203.fnm2.11= pat=[[:digit:]] str=7 fl=0 C=0 UTF8=0
+c203.path.0=dirname(/usr/lib)=/usr
+c203.path.1=basename(/usr/lib)=lib
+c203.path.2=dirname(/usr/)=/
+c203.path.3=basename(/usr/)=usr
+c203.path.4=dirname()=.
+c203.path.5=basename()=.
+c203.path.6=dirname(//)=/
+c203.path.7=basename(//)=/
+c203.path.8=dirname(a//b)=a
+c203.path.9=basename(a//b)=b
+c203.path.10=dirname(..)=.
+c203.path.11=basename(..)=..
+c203.path.12=dirname(/)=/
+c203.path.13=basename(/)=/
+c203.path.14=dirname(a/b//)=a
+c203.path.15=basename(a/b//)=b
+c203.tz2.0=tz=EST5EDT when=0 1969-12-31 19:00:00 wd=3 yd=364 isdst=0 off=-18000
+c203.tz2.1=tz=<+0530>-5:30 when=0 1970-01-01 05:30:00 wd=4 yd=0 isdst=0 off=19800
+c203.tz2.2=tz=GMT0BST,M3.5.0/1,M10.5.0/2 when=1710000000 2024-03-09 16:00:00 wd=6 yd=68 isdst=0 off=0
+c203.tz2.3=tz=GMT0BST,M3.5.0/1,M10.5.0/2 when=1700000000 2023-11-14 22:13:20 wd=2 yd=317 isdst=0 off=0
+c203.tz2.4=tz=UTC0 when=1710000000 2024-03-09 16:00:00 wd=6 yd=68 isdst=0 off=0
+c203.tz2.5=out=-0400|EDT|1719849600|001
+c203.tz2.6=end=1 off=-18000
+c203.tz2.7=end=1 isdst=0
+c203.tz2.8=epoch=1705338000 isdst=0 off=-18000
+c203.tz2.9=difftime=100
+c203.tz2.10=tz=:America/New_York when=1710000000 2024-03-09 11:00:00 wd=6 yd=68 isdst=0 off=-18000
+c203.err2.0=myprog: hello\n
+c203.err2.1=p1: wc: No such file or directory\n
+c203.err2.2=p2: ec 5: Invalid argument\n exit=3
+c203.err2.3=prog=c
+c203.err2.4=prog=[]
+c203.err2.5=p3: m\n
+c203.jmp2.0=after0
+c203.jmp2.1=restored blocked=0
+c203.jmp2.2=kept blocked=1
+c203.jmp2.3=sig=30 blocked=0
+c203.jmp2.4=k=1
+c203.jmp2.5=outer
+c203.sort2.0= 0/3 1/1 1/4 2/0 2/2 2/5
+c203.sort2.1= 0/5 1/4 2/3 3/2 4/1 5/0
+c203.sort2.2= 5/0 4/1 3/2 2/3 1/4 0/5
+c203.sort2.3= appl bana fig pear
+c203.sort2.4= appl bana fig pear
+c203.sort2.5= 1 1 1 3 3 3
+c203.xl.0=mask=ALL loc=1 errno=0
+c203.xl.1=mask=CTYPE loc=1 errno=0
+c203.xl.2=mask=COLLATE loc=1 errno=0
+c203.xl.3=mask=TIME loc=1 errno=0
+c203.xl.4=mask=NUMERIC loc=1 errno=0
+c203.xl.5=mask=MESSAGES loc=1 errno=0
+c203.xl.6=mask=MONETARY loc=1 errno=0
+c203.xl.7=mask=NONE loc=1 errno=0
+c203.stdio4.0=tell=5 n=5 data=hello
+c203.stdio4.1=open=0 errno=22
+c203.stdio4.2=n=6 eof=1data=616200636400
+c203.stdio4.3=n=4data=61627171
+c203.stdio4.4=tell0=8 tell1=8buf=6162635a5a5a5a5a
+c203.stdio4.5=tell=2buf=6162005a5a5a5a5a
+c203.stdio4.6=c=97 put=88buf=6158006465660000
+c203.stdio4.7=seek=-1 put=81 errno=22
+c203.stdio4.8=before=0after=3 buf=abcclosed=3 buf=abc
+c203.stdio4.9=size=7buf=6162000000005a
+c203.stdio4.10=n=11 data=cookie-data reads=2
+c203.stdio4.11=w=2 s=1 c=0 data=aZc off=2closes=1
+c203.stdio4.12=n=0 errno=9 ferror=1
+c203.stdio4.13=before=0 after_byte=-1 set_wide=-1
+c203.stdio4.14=g=JIHGFEDCBAxy
+c203.stdio4.15=setvbuf=0 errno=0
+c203.pf3.0=n=33 out=0x1p+0|0x1p+0|0x1.0p+0|0x1.000p+0
+c203.pf3.1=n=44 out=0x1.999999999999ap-4|0x1.fffffffffffffp+1023
+c203.pf3.2=n=16 out=-0X1.8P+0|0X0P+0
+c203.pf3.3=n=12 out=inf|nan|-INF
+c203.pf3.4=n=7 out=   42|5
+c203.pf3.5=n=3 out=abc
+c203.pf3.6=n=500 t=   
+c203.pf3.7=n=502 t=1.00000
+c203.pf3.8=n=2 d=2
+c203.pf3.9=n=5 out=\xe9\xe9|\xe9\xe9
+c203.pf3.10=n=10out=5b2020005d5b7a20205d
+c203.pf3.11=n=12 out=1234567|1234
+c203.pf3.12=n=10 out=44|4464|44
+c203.pf3.13=n=12 out=1.e+00|2.|3.
+c203.pf3.14=n=19 out=100000|0.0001|1e+02
+c203.sc4.0=ret=1 s= d=-1 n=-1 f=8
+c203.sc4.1=ret=1 s=abc d=-1 n=-1 f=-1
+c203.sc4.2=ret=1 s=ab d=-1 n=-1 f=-1
+c203.sc4.3=ret=0 s= d=-1 n=-1 f=-1
+c203.sc4.4=ret=1 s= d=-1 n=-1 f=nan
+c203.sc4.5=ret=1 s= d=-1 n=-1 f=inf
+c203.sc4.6=ret=1 s= d=44 n=-1 f=-1
+c203.sc4.7=ret=0 s= d=-1 n=2 f=-1
+c203.sc4.8=ret=1 s= d=12 n=-1 f=-1
+c203.sc4.9=ret=0 s= d=-1 n=-1 f=-1 q=(null)
+c203.sc4.10=ret=1 s=x d=-1 n=-1 f=-1
+c203.sc4.11=ret=1 s= d=5 n=-1 f=-1
+c203.mb3.0=bytes=0000k=2 wc=e9
+c203.mb3.1=bytes=000000k=3 wc=20ac
+c203.mb3.2=bytes=00000000k=4 wc=1f600
+c203.mb3.3=first=18446744073709551614 wc=0 st=0 second=2 wc=20ac st=1
+c203.mb3.4=k=18446744073709551615 errno=92 wc=0
+c203.mb3.5=k=18446744073709551614 st=0
+c203.mb3.6=k=0 wc=0
+c203.mb3.7=k=2bytes=c3a9
+c203.mb3.8=k=1 errno=0
+c203.mb3.9=k=18446744073709551615 errno=92
+c203.mb3.10=k=2 rest=0
+c203.mb3.11=k=3
+c203.mb3.12=k=2 w0=61 w1=62 off=2
+c203.mb3.13=k=2 c0=61 c1=62
+c203.mb3.14=k=18446744073709551614
+c203.mb3.15=btowc80=ffffffff wctob_e9=-1 btowc_eof=ffffffff mbmax=4
+c203.loc3.0=dp=. ts= grp= fd=127 cs=0 ps=0
+c203.loc3.1=dp=. ts=, grp=\x03 fd=2 cs=1 ps=0
+c203.loc3.2=32 -32 -1
+c203.loc3.3=5 -5
+c203.loc3.4=ret=3 errno=0
+c203.loc3.5=loc=1 ctype=C
+c203.loc3.6=dup=1 ctype=C
+c203.loc3.7=C mb=1 utf8 mb=4
+c203.loc3.8=C cs=US-ASCII utf8 cs=UTF-8
+c203.loc3.9=initial=C reset=C
+c203.loc3.10=grp=\x03 ts=,
+c203.iconv4.0=k=0 errno=0 inleft=0 outleft=60out=6100e900
+c203.iconv4.1=k=0 errno=0 inleft=0 outleft=61out=61c3a9
+c203.iconv4.2=k=0 errno=0 inleft=0 outleft=63out=61
+c203.iconv4.3=k=0 errno=0 inleft=0 outleft=60out=ac200000
+c203.iconv4.4=k=-1 errno=92 inleft=2 outleft=63out=61
+c203.iconv4.5=k=-1 errno=22 inleft=1 outleft=63out=61
+c203.iconv4.6=k=-1 errno=7 inleft=2 outleft=0out=6162
+c203.iconv4.7=k=-1 errno=7 inleft=2 outleft=1out=61
+c203.iconv4.8=k=0 errno=0 inleft=0 outleft=62out=617a
+c203.iconv4.9=k=1 errno=0 inleft=0 outleft=61out=682765
+c203.iconv4.10=k=0 errno=0 inleft=0 outleft=61out=616263flush=0 errno=0 outleft=61flushed=616263
+c203.iconv4.11=open=-1 errno=22
+c203.reg5.0=comp=0 nsub=0 exec=0 m0=2,3
+c203.reg5.1=comp=0 nsub=0 exec=0 m0=0,1
+c203.reg5.2=comp=0 nsub=0 exec=1(regexec() failed to match)
+c203.reg5.3=comp=0 nsub=0 exec=1(regexec() failed to match)
+c203.reg5.4=comp=0 nsub=1 exec=1(regexec() failed to match)
+c203.reg5.5=comp=0 nsub=0 exec=1(regexec() failed to match)
+c203.reg5.6=comp=0 nsub=0 exec=0 m0=0,3
+c203.reg5.7=comp=0 nsub=0 exec=0 m0=2,5
+c203.reg5.8=comp=0 nsub=0 exec=0
+c203.reg5.9=comp=0 nsub=1 exec=1(regexec() failed to match)
+c203.reg5.10=comp=0 nsub=0 exec=0 m0=0,0
+c203.reg5.11=comp=0 nsub=0 exec=1(regexec() failed to match)
+c203.reg5.12=comp=0 nsub=0 exec=0 m0=2,2
+c203.reg5.13=comp=0 nsub=0 exec=0 m0=0,3
+c203.reg5.14=exec=0 m0=2,3
+c203.glob3.0=rc=0 n=3 mag=1 [0]=a.txt [1]=b.txt [2]=c.txt
+c203.glob3.1=rc=-3
+c203.glob3.2=rc=0 n=1 mag=0 [0]=zzz
+c203.glob3.3=rc=0 n=1 mag=0 [0]=dd/
+c203.glob3.4=rc=0 n=8 mag=1 [0]=a* [1]=a.txt [2]=b.c [3]=b.txt [4]=c.txt [5]=dd/ [6]=link/ [7]=sp ace
+c203.glob3.5=rc=0 n=2 mag=0 [0]=a.txt [1]=b.txt
+c203.glob3.6=rc=-3
+c203.glob3.7=rc=0 n=1 mag=0 [0]=a*
+c203.glob3.8=rc=-3
+c203.glob3.9=k=0,0 n=3 [0]=a* [1]=a.txt [2]=b.c
+c203.glob3.10=rc=0 n=3 mag=1 pad0=1 pad1=1 [0]=a.txt [1]=b.txt [2]=c.txt
+c203.glob3.11=rc=0 n=2 mag=1 [0]=a* [1]=a.txt
+c203.glob3.12=rc=-3
+c203.glob3.13=rc=-3
+c203.glob3.14=rc=-3
+c203.glob3.15=rc=-3
+c203.sftime2.0=n=10 out=1614834367
+c203.sftime2.1=n=9 out=+0000|UTC
+c203.sftime2.2=n=8 out= 4| 5| 5
+c203.sftime2.3=n=8 out=09|09|09
+c203.sftime2.4=n=7 out=2021|21
+c203.sftime2.5=n=16 out=P|AM|05:06:07 AM
+c203.sftime2.6=n=28 out=Thu Mar  4 05:06:07 UTC 2021
+c203.sftime2.7=n=19 out=2021-03-04|05:06:07
+c203.sftime2.8=n=6 out=063|20
+c203.sftime2.9=n=16 out=03/04/21|Mar|\n|\t
+c203.sftime2.10=n=1 out=Q
+c203.sftime2.11=n=22 out=Thursday|Thu|March|Mar
+c203.sftime2.12=n=42 out=Thu Mar  4 05:06:07 2021|03/04/21|05:06:07
+c203.sftime2.13=n=5 out=%2021
+c203.sptime2.0=end=2 y=168 m=999 d=999 H=999 M=999 S=999 wd=999 yd=999 dst=999
+c203.sptime2.1=end=2 y=69 m=999 d=999 H=999 M=999 S=999 wd=999 yd=999 dst=999
+c203.sptime2.2=end=2 y=70 m=999 d=999 H=999 M=999 S=999 wd=999 yd=999 dst=999
+c203.sptime2.3=end=2 y=99 m=999 d=999 H=999 M=999 S=999 wd=999 yd=999 dst=999
+c203.sptime2.4=end=2 y=100 m=999 d=999 H=999 M=999 S=999 wd=999 yd=999 dst=999
+c203.sptime2.5=end=10 y=120 m=1 d=29 H=999 M=999 S=999 wd=6 yd=59 dst=999
+c203.sptime2.6=end=8 y=121 m=2 d=999 H=999 M=999 S=999 wd=999 yd=999 dst=999
+c203.sptime2.7=end=7 y=120 m=1 d=2 H=999 M=999 S=999 wd=0 yd=32 dst=999
+c203.sptime2.8=end=7 y=120 m=1 d=3 H=999 M=999 S=999 wd=1 yd=33 dst=999
+c203.sptime2.9=end=10 y=120 m=8 d=13 H=12 M=26 S=40 wd=0 yd=256 dst=0
+c203.sptime2.10=end=5 y=1085 m=1 d=4 H=2 M=25 S=39 wd=5 yd=34 dst=0
+c203.sptime2.11=end=3 y=999 m=999 d=999 H=999 M=999 S=999 wd=999 yd=999 dst=0
+c203.sptime2.12=end=10 y=120 m=0 d=2 H=999 M=999 S=999 wd=4 yd=1 dst=999
+c203.sptime2.13=end=5 y=999 m=999 d=999 H=12 M=34 S=999 wd=999 yd=999 dst=999
+c203.sptime2.14=end=14 y=121 m=2 d=4 H=999 M=999 S=999 wd=4 yd=62 dst=999
+c203.sptime2.15=end=19 y=121 m=2 d=4 H=5 M=6 S=7 wd=4 yd=62 dst=999
+c203.pwdgrp.0=k=0 resnull=1 errno=0
+c203.pwdgrp.1=k=0 ok=1 name=root uid=0 gid=0
+c203.pwdgrp.2=k=0 ok=1 name=root uid=0 gid=0
+c203.pwdgrp.3=k=0 resnull=1 errno=0
+c203.pwdgrp.4=k=0 ok=1 name=wheel gid=0
+c203.pwdgrp.5=k=0 resnull=1 errno=0
+c203.pwdgrp.6=k=0 ng=2
+c203.pwdgrp.7=k=34 resnull=1 errno=0
+c203.pwdgrp.8=same=1 nonnull=1
+c203.fts2.0=t=1 t/a=8 t/b=1 t/b/c=8 t/b=6 t/d=1 t/d/e=1 t/d/e/f=8 t/d/e=6 t/d=6 t/lf=12 t/loop=12 t=6 
+c203.fts2.1=t=1 t/a=11 t/b=1 t/b/c=11 t/b=6 t/d=1 t/d/e=1 t/d/e/f=11 t/d/e=6 t/d=6 t/lf=11 t/loop=11 t=6 
+c203.fts2.2=t=1 t/a=8 t/b=1 t/b/c=8 t/b=6 t/d=1 t/d/e=1 t/d/e/f=8 t/d/e=6 t/d=6 t/lf=8 t/loop=2 t=6 stop=13
+c203.fts2.3=t/loop=1 t/loop/a=8 t/loop/b=1 t/loop/b/c=8 t/loop/b=6 t/loop/d=1 t/loop/d/e=1 t/loop/d/e/f=8 t/loop/d/e=6 t/loop/d=6 t/loop/lf=8 t/loop/loop=2 t/loop=6 
+c203.fts2.4=root=t=1 a=8 b=1 d=1 lf=12 loop=12
+c203.fts2.5=root=t loop lf d b a
+c203.fts2.6=skip=0 n=12
+c203.fts2.7=visits=2
+c203.fts2.8=n=42 maxlevel=20
+c203.fts2.9=read=1 errno=0
+c203.fts2.10=t/a=8 level=0
+c203.tio.0=k=0 iflag=2b02 oflag=3 cflag=4b00 lflag=5cb
+c203.tio.1=k=0 iflag=801 oflag=2 cflag=4b00 lflag=41
+c203.tio.2=ispeed=9600 ospeed=9600
+c203.tio.3=k=0,0 ispeed=9600 ospeed=19200
+c203.tio.4=k=0 errno=0 ispeed=12345 ospeed=12345
+c203.tio.5=vmin=3 vtime=7
+c203.tio.6=parenb=1 parodd=1
+c203.tio.7=cs7=1 cs8=0
+c203.tio.8=flush=0 drain=0
+c203.tio.9=k=-1 errno=25
+c203.tio.10=k=0,0 row=24 col=80
+c203.tio.11=k=0 errno=0 prefix=1
+c203.tio.12=master=1 slave=1
+c203.tio.13=ptr=0 prefix=0
+c203.syslog2.0=old=0x3f new=0x1f
+c203.syslog2.1=prev=0x3f cur=0x8
+c203.syslog2.2=0x1 0x2 0x4 0x8 0x10 0x20 0x40 0x80 
+c203.syslog2.3=0xe 7
+c203.syslog2.4=0xff
+c203.syslog2.5=k=0xff
+c203.dbm2.0=dsize=0 fetch=0
+c203.dbm2.1=dsize=5 data=v30
+c203.dbm2.2=first=0 second=1
+c203.dbm2.3=k=0 data=two
+c203.dbm2.4=cnt=5 all=5
+c203.dbm2.5=cnt=2
+c203.dbm2.6=err=0 clear=0 dirfd=1
+c203.dbm2.7=k=0 dsize=1000 first=A last=Z
+c203.dbm2.8=k=0 dptr=1 dsize=0
+c203.sort3.0=1 3 3 5 7 9 
+c203.sort3.1=bdacfe
+c203.sort3.2=1 3 3 5 7 9 
+c203.sort3.3=apple apple fig pear 
+c203.sort3.4=5 4 3 2 1 
+c203.sort3.5=ok
+c203.sort3.6=found=1 val=7
+c203.sort3.7=42 
+c203.sort3.8=1 2 3 4 5 
+c203.sort3.9=missing=0
+c203.getdate.0=y=120 m=1 d=29 H=12 M=34 S=56 wd=6 yd=59 dst=0
+c203.getdate.1=null err=1
+c203.getdate.2=null err=2
+c203.getdate.3=null err=7
+c203.getdate.4=null err=7
+c203.getdate.5=y=99 m=11 d=25 wd=6 yd=358 dst=0
+c203.getdate.6=y=99 m=11 d=25 wd=6 yd=358 dst=0
+c203.getdate.7=null err=7
+c203.getdate.8=y=120 m=4 d=6 wd=3 yd=126 dst=0
+c203.stdio5.0=tell=8 c=97
+c203.stdio5.1=tell=2buf=6162005a5a5a
+c203.stdio5.2=c1=97 c2=98 eof=0 err=0 c3=-1 eof=1
+c203.stdio5.3=seek=-1 tell=0 errno=22 c=97
+c203.stdio5.4=seek=0 size=1buf=5a
+c203.stdio5.5=size=2 buf=XYcdef
+c203.stdio5.6=size=3buf=610062
+c203.stdio5.7=n=0 errno=0 err=1 eof=0
+c203.stdio5.8=n=6 flush=0 errno=0 writes=3 err=0data=656600000000
+c203.stdio5.9=seek=-1 errno=22 seeks=1 tell=-1
+c203.stdio5.10=n=2 tell=6buf=616263646566
+c203.stdio5.11=g=0 s=0 tell=0
+c203.stdio5.12=set=0 tell=2
+c203.stdio5.13=set=0 n=8buf=6f6e650a74776f0a
+c203.stdio5.14=put=97 wide=1 tell=1 getwc=-1 err=0
+c203.stdio5.15=wide=1 tell=1 wc=e9 byte-after=-1
+c203.pf4.0=n=41 out=-9223372036854775808|18446744073709551615
+c203.pf4.1=n=9 out=-42|42|-7
+c203.pf4.2=n=10 out=0|2|2|0.12
+c203.pf4.3=n=46 out=0.000000e+00|1.000000000000000e+00|1e+20|1e-05
+c203.pf4.4=n=12 out=0|0xff|-3| 3
+c203.pf4.5=n=5 out=c|a|b
+c203.pf4.6=n=6 out=42    
+c203.pf4.7=n=8 out=1.250000
+c203.pf4.8=n=10 out=(nu|(null)
+c203.pf4.9=n=0 out=
+c203.pf4.10=n=4 d=2
+c203.pf4.11=n=4 out=\xe9|h\xe9
+c203.pf4.12=n=3 out=0x0
+c203.pf4.13=n=20 out=12345.500000|1234567
+c203.pf4.14=n=18 out= 1|001.2|1.250   |
+c203.pf4.15=n=33 out=0x1p-1074|0x1.fffffffffffffp+1023
+c203.sc5.0=ret=-1 d=-99 l=-99 u=999 f=-99 n=-1 pnull=0 s= s2=
+c203.sc5.1=ret=-1 d=-99 l=-99 u=999 f=-99 n=-1 pnull=0 s= s2=
+c203.sc5.2=ret=0 d=-99 l=-99 u=999 f=-99 n=-1 pnull=0 s= s2=
+c203.sc5.3=ret=1 d=-1 l=-99 u=999 f=-99 n=-1 pnull=0 s= s2=
+c203.sc5.4=ret=1 d=-99 l=-99 u=4294967295 f=-99 n=-1 pnull=0 s= s2=
+c203.sc5.5=ret=1 d=31 l=-99 u=999 f=-99 n=-1 pnull=0 s= s2=
+c203.sc5.6=ret=1 d=7 l=-99 u=999 f=-99 n=-1 pnull=0 s= s2=
+c203.sc5.7=ret=2 d=-99 l=-99 u=999 f=-99 n=-1 pnull=0 s=ab s2=cdef
+c203.sc5.8=ret=0 d=-99 l=-99 u=999 f=-99 n=-1 pnull=0 s= s2=
+c203.sc5.9=ret=1 d=-99 l=-99 u=999 f=-99 n=-1 pnull=0 s=abc s2=
+c203.sc5.10=ret=0 d=-99 l=-99 u=999 f=-99 n=-1 pnull=0 s= s2=
+c203.sc5.11=ret=1 d=12 l=-99 u=999 f=-99 n=2 pnull=0 s= s2=
+c203.sc5.12=ret=1 d=-99 l=-99 u=999 f=inf n=-1 pnull=0 s= s2=
+c203.sc5.13=ret=1 d=-99 l=42 u=999 f=-99 n=-1 pnull=0 s= s2=
+c203.mb4.0=k=2 init=1
+c203.mb4.1=k=1 init=1
+c203.mb4.2=k=18446744073709551615 errno=92 wc=0
+c203.mb4.3=k=18446744073709551615 errno=92 wc=0
+c203.mb4.4=k=18446744073709551615 errno=92 wc=0
+c203.mb4.5=k=18446744073709551615 errno=92 wc=0
+c203.mb4.6=k=2 off=3 w1=e9
+c203.mb4.7=k=1 consumed=1bytes=6100
+c203.mb4.8=k=0 off=0
+c203.mb4.9=w0=61 w1=e9
+c203.mb4.10=wide=-1 wc=61 err=0
+c203.mb4.11=k=4 init=1
+c203.mb4.12=k=18446744073709551615 errno=92
+c203.mb4.13=k=1 b0=0
+c203.mb4.14=k=18446744073709551615
+c203.mb4.15=k=18446744073709551615 errno=92 off=1
+c203.loc4.0=old=1 now=C
+c203.loc4.1=dupglobal=1 nullret=0
+c203.loc4.2=loc=0 errno=2
+c203.loc4.3=cs=C zero=0 term=1
+c203.loc4.4=ok=1 ctype=en_US.UTF-8
+c203.loc4.5=coll=1 xfrm=3
+c203.loc4.6=n=3,3 cmp=-1 same0=1
+c203.loc4.7=wcscoll=1
+c203.loc4.8=radix=. thou= yes=1
+c203.loc4.9=ctype-only=C numeric=C
+c203.loc4.10=strcoll_l=1 dup=1
+c203.loc4.11=dtype=1
+c203.loc4.12=mb=1 oldctype=C
+c203.loc4.13=n=1 out=z
+c203.iconv5.0=k=-1 inleft=1 out=6out=e38193e38293
+c203.iconv5.1=k=0pre=6162 flush=0out=6162
+c203.iconv5.2=k=-1 e=22 in=1 k2=-1 outlen=0out=
+c203.iconv5.3=k=-1 e=92 inleft=4 outlen=1 resume=-1 inleft=2out=6162
+c203.iconv5.4=k=-1 e=7 outleft=3out=
+c203.iconv5.5=out=00e9
+c203.iconv5.6=k=-1 e=92 inleft=3out=
+c203.iconv5.7=out=c280c3bf
+c203.iconv5.8=k=-1 e=92 inleft=8out=
+c203.iconv5.9=k=-1 e=22 out=a
+c203.iconv5.10=out=e38182
+c203.iconv5.11=reset=0 errno=0
+c203.iconv5.12=k=1 out=az
+c203.iconv5.13=k=0 out=abc
+c203.reg6.0=exec=0 m0=1,4 m1=0,0
+c203.reg6.1=exec=1
+c203.reg6.2=comp=10(invalid repetition count(s))
+c203.reg6.3=comp=8(parentheses not balanced)
+c203.reg6.4=comp=13(repetition-operator operand invalid)
+c203.reg6.5=comp=13(repetition-operator operand invalid)
+c203.reg6.6=comp=7(brackets ([ ]) not balanced)
+c203.reg6.7=comp=5(trailing backslash (\\))
+c203.reg6.8=exec=0 m0=3,6 m1=0,0
+c203.reg6.9=exec=0 m0=2,4 m1=0,0
+c203.reg6.10=exec=1
+c203.reg6.11=exec=0 m0=1,7 m1=5,7
+c203.reg6.12=comp=14(empty (sub)expression)
+c203.reg6.13=comp=14(empty (sub)expression)
+c203.reg6.14=exec=0 m0=0,1 m1=0,0
+c203.reg6.15=exec=0 m0=0,1 m1=0,0
+c203.glob4.0=rc=0 n=4 mag=1 [0]=a_star* [1]=aa.txt [2]=ab.txt [3]=b.txt
+c203.glob4.1=rc=-3
+c203.glob4.2=rc=0 n=1 mag=0 [0]=dd/
+c203.glob4.3=rc=0 n=1 mag=0 [0]=sl/
+c203.glob4.4=rc=0 n=1 mag=1 [0]=b.txt
+c203.glob4.5=rc=0 n=3 mag=1 [0]=aa.txt [1]=ab.txt [2]=b.txt
+c203.glob4.6=rc=-3
+c203.glob4.7=rc=-3
+c203.glob4.8=rc=0 n=2 mag=1 [0]=dd/x.txt [1]=sl/x.txt
+c203.glob4.9=rc=0 n=2 mag=1 [0]=dd/x.txt [1]=sl/x.txt
+c203.glob4.10=rc=0 n=1 mag=0 [0]=a_star*
+c203.glob4.11=rc=-3
+c203.glob4.12=rc=0 n=1 mag=0 [0]=dd/
+c203.glob4.13=rc=0 n=1 mag=0 [0]=sl/
+c203.sftime3.0=n=20 out=2020-02-29 001 01 00
+c203.sftime3.1=n=21 out=2019-12-29 2018-W52-7
+c203.sftime3.2=n=21 out=2020-01-01 2019-W52-7
+c203.sftime3.3=n=19 out=2019-12-30 2018-W52
+c203.sftime3.4=n=10 out=12 12 PM P
+c203.sftime3.5=n=16 out=00 12 AM P  0 12
+c203.sftime3.6=n=8 out=23 11 PM
+c203.sftime3.7=n=11 out=29|29|29|29 |10  4| 4|4|04
+c203.sftime3.8=n=7 out=29| 2|2
+c203.sftime3.9=n=10 out=1582934400
+c203.sftime3.10=n=22 out=1969-12-31 23:59:59 -1
+c203.sftime3.11=n=6 out=a\nb\tc%
+c203.sftime3.12=n=42 out=Sun Feb 29 00:00:00 2020|02/29/20|00:00:00
+c203.sftime3.13=norm y=120 m=2 d=1
+c203.sftime3.14=n=0 out=2020
+c203.sftime3.15=n=18 out=20|19|2019|20|2020
+c203.sftime3.16=n=0 g4=Z g5=Z first4=2020
+c203.sptime3.0=end=8 y=999 m=999 d=999 H=0 M=0 yd=999
+c203.sptime3.1=end=8 y=999 m=999 d=999 H=12 M=0 yd=999
+c203.sptime3.2=end=-1 y=999 m=999 d=999 H=12 M=0 yd=999
+c203.sptime3.3=end=8 y=999 m=999 d=999 H=23 M=59 yd=999
+c203.sptime3.4=end=10 y=120 m=1 d=29 H=999 M=999 yd=59
+c203.sptime3.5=end=10 y=119 m=1 d=29 H=999 M=999 yd=59
+c203.sptime3.6=end=2 y=999 m=999 d=4 H=999 M=999 yd=999
+c203.sptime3.7=end=-1 y=999 m=999 d=999 H=999 M=999 yd=999
+c203.sptime3.8=end=10 y=121 m=0 d=5 H=999 M=999 yd=4
+c203.sptime3.9=end=10 y=121 m=0 d=5 H=999 M=999 yd=4
+c203.sptime3.10=end=15 y=121 m=0 d=5 H=999 M=999 yd=4
+c203.sptime3.11=end=-1 y=999 m=999 d=999 H=999 M=999 yd=999
+c203.sptime3.12=end=-1 y=999 m=999 d=999 H=999 M=999 yd=999
+c203.sptime3.13=end=-1 y=999 m=999 d=999 H=999 M=999 yd=999
+c203.sptime3.14=end=8 y=120 m=11 d=31 H=999 M=999 yd=365
+c203.sptime3.15=end=-1 y=999 m=999 d=999 H=999 M=999 yd=999
+c203.pwdgrp2.0=k=34 resnull=1 errno_name=34
+c203.pwdgrp2.1=k=34 resnull=1
+c203.pwdgrp2.2=k=0 ok=1 name=wheel gid=0
+c203.pwdgrp2.3=k=0 resnull=1 errno=0
+c203.pwdgrp2.4=kpos=1 ngpos=1 has0=1
+c203.pwdgrp2.5=k=0 ng=2 g0=42 g1=-1
+c203.pwdgrp2.6=ok=1 name=root shell_present=1 home_present=1
+c203.pwdgrp2.7=ok=1 name=wheel
+c203.pwdgrp2.8=found=1
+c203.pwdgrp2.9=k=0 ok=1 uid=0
+c203.pwdgrp2.10=same=1
+c203.pwdgrp2.11=self=1
+c203.fts3.0=n=9
+c203.fts3.1=dc=t/sub/up n=9
+c203.fts3.2=info=3 name=pipe
+c203.fts3.3=first=8 second=-1
+c203.fts3.4=n=9
+c203.fts3.5=n=13
+c203.fts3.6=info=12
+c203.fts3.7=set=0 set=0 done
+c203.fts3.8=accmode=1 ino_pos=1 name=a
+c203.fts3.9=e=1 errno=0
+c203.fts3.10=rootlevel=0 rootname=t nextlevel=1
+c203.fts3.11=n=9
+c203.tio2.0=k=0 brk=0 icrnl=0
+c203.tio2.1=k=0 veol=5 veof=4
+c203.tio2.2=k=0 speed=38400
+c203.tio2.3=k=0 speed=0
+c203.tio2.4=flow=0
+c203.tio2.5=k=0
+c203.tio2.6=flush=0
+c203.tio2.7=k=0 echo=0 canon=0
+c203.tio2.8=k=0 opost=0
+c203.tio2.9=cfmakeraw=1 raw_iflag=801 lflag_has_icanon=0
+c203.tio2.10=k=34 errno=0
+c203.tio2.11=isatty_bad=0
+c203.syslog3.0=old=0
+c203.syslog3.1=prev=0x7 cur=0x7f
+c203.syslog3.2=1 0 0
+c203.syslog3.3=err=0x8 crit=0x4 notice=0x20
+c203.syslog3.4=prev=0x3f cur=0xc
+c203.syslog3.5=k=0xff
+c203.syslog3.6=0x8f
+c203.syslog3.7=allprev=0x3f cur=0xffffffff
+c203.dbm3.0=dptrnull=1 dsize=0 err=0
+c203.dbm3.1=del=-1 err=0
+c203.dbm3.2=store=0 dsize=1
+c203.dbm3.3=store=0 dsize=6
+c203.dbm3.4=cnt=50
+c203.dbm3.5=persist=1
+c203.dbm3.6=store_ro=-1 err=1
+c203.dbm3.7=first_size=1 next_dptrnull=1 next_size=0
+c203.dbm3.8=del=0 fetchnull=1 err=0
+c203.dbm3.9=dirfno_ge0=1 err=0
+c203.dbm3.10=open=0 errno=2
+c203.dbm3.11=repl=0 dsize=2 first=v
+c203.sort4.0=1 2 3 4 6 7 8 9 
+c203.sort4.1=all=1
+c203.sort4.2=-10 -3 0 7 
+c203.sort4.3=mergesort0=0
+c203.sort4.4=heapsort0=0
+c203.sort4.5=first=1
+c203.sort4.6=last=1
+c203.sort4.7=bdgacfeh
+c203.sort4.8=1 2 3 4 5 
+c203.sort4.9=5 4 3 2 1 
+c203.sort4.10=apple mango zebra 
+c203.sort4.11=one=42
+c203.getdate2.0=y=120 m=1 d=29
+c203.getdate2.1=null err=8
+c203.getdate2.2=null err=7
+c203.getdate2.3=H=23 M=59
+c203.getdate2.4=y=120 m=0 d=1
+c203.getdate2.5=y=120 m=0 d=2 H=3 M=4 S=5
+c203.getdate2.6=wd=4
+c203.getdate2.7=y=120 m=8 d=13 H=12 M=26 S=40
+c203.getdate2.8=y=120 m=0 d=1
+c203.getdate2.9=nonnull=1
+c203.getdate2.10=y=120 m=0 d=1
+c203.getdate2.11=null err=7
+c203.misc5.0=n=6 . .. a1 a10 a2 b2
+c203.misc5.1=all=5 . .. keep.txt keep2.txt skip.c
+c203.misc5.2=apple apple fig pear
+c203.misc5.3=apple apple fig pear
+c203.misc5.4=-rw-r--r--  drwxr-xr-x 
+c203.misc5.5=lrwxrwxrwx  crw-rw---- 
+c203.misc5.6=k=0 out=550e8400-e29b-41d4-a716-446655440000
+c203.misc5.7=cmp=0
+c203.misc5.8=alpha_e=1 space20=1 print_e=1 upper=1
+c203.misc5.9=up=c9 e=c9 lower=e9
+c203.misc5.10=v=42 e=(null)
+c203.misc5.11=v=0 e=too large
+c203.misc5.12=l64a=t.1 a64l=12345
+c203.misc5.13=prog=C203-survey

@@ -1090,6 +1090,19 @@ _fsi_get_grouplist(si_mod_t *si, const char *user)
 			gidcount = 1;
 		}
 	}
+	/* An unknown user yields a one-element grouplist holding -1,
+	 * matching the host DirectoryService reply (getgrouplist then
+	 * returns [basegid, -1]); returning "not found" here gave only
+	 * [basegid], which the host never produces for unknown users. */
+	else if (gidcount == 0 && !user_found)
+	{
+		gidlist = (gid_t *)reallocf(gidlist, sizeof(gid_t));
+		if (gidlist != NULL)
+		{
+			gidlist[0] = (gid_t)-1;
+			gidcount = 1;
+		}
+	}
 #endif
 
 	if (gidcount != 0) {

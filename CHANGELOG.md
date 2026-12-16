@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-16 - C203 gate PASS: libsystem_c breadth 10 (1464 host-pinned cases; fixed libsystem_info getgrouplist unknown-user [base,-1]; warm PASS C203-CHECK n=1462 matched=1462 skipped=2 tzdata; promoted libsystem_info 0119b6af)
 ## 2026-12-16 - C206 gate PASS: libsystem_kernel breadth 12 (fsync/ftruncate/lseek/flock, O_EVTONLY/O_NOFOLLOW/O_APPEND, mach_vm, SA_SIGINFO/sigaltstack, proc_info, renamex_np/exchangedata, EVFILT_VNODE, dirent, mlockall, posix_spawn edges; probe-only, no source change; warm PASS C206-CHECK n=1216 diffs=50 known_outoflane=50 incl exchangedata kernel handover; promoted C206-probe 18f031a6)
 ## 2026-12-16 - C201 gate PASS: libxpc breadth 22 (array/dict mutation, endpoint/listener matrix, connection state machine, shmem/fd passing edges; probe-only, no source change; warm PASS C201-DIFF pass=136 known=1 launchd check-in handover)
 ## 2026-12-16 - C200 gate PASS: libsystem_malloc breadth 14 (zone_from_ptr/batch/memalign/valloc/realloc/pressure edges; fixed malloc_set_zone_name ownership, szone_batch_malloc count, malloc_set_thread_options TSD bits; warm PASS x2 C200-PASS 487/487; promoted malloc a8743c64)
