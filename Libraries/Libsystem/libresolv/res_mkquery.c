@@ -256,7 +256,7 @@ res_nopt(statp, n0, buf, buflen, anslen)
 
 	putshort(T_OPT, cp);	/* TYPE */
 	cp += NS_INT16SZ;
-	putshort(anslen & 0xffff, cp);	/* CLASS = UDP payload size */
+	putshort(MIN(anslen, 0xffff), cp);	/* CLASS = UDP payload size */
 	cp += NS_INT16SZ;
 	*cp++ = ns_r_noerror;	/* extended RCODE */
 	*cp++ = 0;		/* EDNS version */

@@ -1,6 +1,44 @@
 # libresolv - rolling compat notes
 
-- C235 (237 lines, 51 new) is the latest; C232 (186 lines) PASSed before it.
+- C247 (273 lines, 36 new) is the latest; C235 (237 lines) PASSed before it.
+- C247 golden 31f611d3 (two identical host runs), probe
+  tools/tests/C247-infoprobe.c, harness tools/tests/C247-build.sh, SYSROOT
+  build/sysroot-C247. The 237 C235 lines keep their order.
+- C247 new groups, all host-pinned:
+  - Z dns_open(file) resolver-config parsing: domain vs search, six search
+    entries, multi-word search line, comments/blank/leading blanks, port
+    before/after nameserver, MAXNS servers (v4+v6), malformed and
+    addr:port nameserver forms, ndots order, trailing-dot search entry.
+  - B p_option names not covered by C235, RES_NOALIASES (HOSTALIASES),
+    RES_DEFNAMES off (no search), RES_NOTLDQUERY (no final as-is try).
+  - O dn_comp 14-bit pointer boundary (suffix at 0x3ff0 vs 0x4000),
+    exact-size buffer, root/empty name, dn_expand pointer chain and
+    end-of-message pointer, over-255-byte expanded name.
+  - U res_nsearch ndots=1/2 order, trailing dot, root search entry,
+    six-entry search list, global res_search.
+  - V res_nopt payload 0/512/65535/65536/-1, minimal buffer, two OPT RRs,
+    pre-set arcount, RES_USE_DNSSEC DO flag, res_nopt_rdata boundaries.
+  - J1 no retry on SERVFAIL or NXDOMAIN.
+- Host-pinned bug fixed: res_nopt (res_mkquery.c) used `anslen & 0xffff`
+  (65536 -> 0); the host clamps to 65535 (65536/65537/70000 -> ffff,
+  -1 -> ffff, -2 -> fffe). Now `putshort(MIN(anslen, 0xffff), cp)`.
+  V01 pins it. New libresolv 8bb8bc54.
+- xl notes (host --check-lib PASS notes=4: X01-X03, X09), measured:
+  X01-X03 bitstring suffix: host dnsinfo config leaves it empty, the file
+  path (image) uses the ip6.arpa default (res_init.c:604); X09 the host
+  libresolv binds dns_configuration_copy directly so the probe interposer
+  is visible to dlsym but never called, the image dlsyms it. X04/X05
+  RES_RETRY* are honored only on the dnsinfo path (res_init.c:1204).
+- Host gates: --check-host PASS 273 notes=0; --check-lib PASS 273 notes=4.
+- BULKTEST r1 PASS warm 13s, probes 1/1, 3 artifacts overlaid
+  (C247-CHECK PASS 273 notes=5; the 5th is X04 bnsc/nsc, the guest
+  resolver config, same xl family as X01-X03).
+- Promoted under coord/buildlock into build/sysroot-arm64: probe
+  2267376c, golden 31f611d3, libresolv 8bb8bc54 verified.
+
+## C235 history
+
+- C235 (237 lines, 51 new); C232 (186 lines) PASSed before it.
 - C235 golden 0806f63a (two identical host runs), probe
   tools/tests/C235-infoprobe.c, harness tools/tests/C235-build.sh, SYSROOT
   build/sysroot-C235. The 186 C232 lines are byte-identical.
