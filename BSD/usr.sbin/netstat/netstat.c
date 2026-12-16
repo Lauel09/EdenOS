@@ -21,6 +21,7 @@
 #include <net/ethernet.h>
 #include <net/if.h>
 #include <net/if_dl.h>
+#include <net/if_mib.h>
 #include <net/if_types.h>
 #include <net/route.h>
 
@@ -1268,6 +1269,29 @@ intpr(void)
 			timer = if2m->ifm_timer;
 			drops = if2m->ifm_snd_drops;
 
+			/*
+			 * The IFINFO2 byte counters are 32-bit limited in
+			 * the kernel; IFDATA_GENERAL carries the full
+			 * 64-bit if_data64 counters the host netstat shows.
+			 */
+			{
+				struct ifmibdata ifmd;
+				size_t miblen = sizeof(ifmd);
+				int name[6];
+
+				name[0] = CTL_NET;
+				name[1] = PF_LINK;
+				name[2] = NETLINK_GENERIC;
+				name[3] = IFMIB_IFDATA;
+				name[4] = if2m->ifm_index;
+				name[5] = IFDATA_GENERAL;
+				if (sysctl(name, 6, &ifmd, &miblen, NULL, 0)
+				    == 0) {
+					ibytes = ifmd.ifmd_data.ifi_ibytes;
+					obytes = ifmd.ifmd_data.ifi_obytes;
+				}
+			}
+
 			get_rtaddrs(if2m->ifm_addrs,
 			    (struct sockaddr *)(if2m + 1), rti_info);
 			sa = rti_info[RTAX_IFP];
@@ -1453,6 +1477,44 @@ ifsum_read(struct ifsum *s, unsigned int ifindex)
 		s->drops += if2m->ifm_snd_drops;
 	}
 	free(buf);
+
+	/*
+	 * Same 32-bit limit as in intpr(): the IFMIB if_data64 counters
+	 * carry the full byte counts.
+	 */
+	{
+		struct ifmibdata *all;
+		int ifcount = 0, i, name[6];
+		size_t l = sizeof(ifcount);
+
+		name[0] = CTL_NET;
+		name[1] = PF_LINK;
+		name[2] = NETLINK_GENERIC;
+		name[3] = IFMIB_SYSTEM;
+		name[4] = IFMIB_IFCOUNT;
+		if (sysctl(name, 5, &ifcount, &l, NULL, 0) == 0 && ifcount > 0 &&
+		    (all = malloc(ifcount * sizeof(*all))) != NULL) {
+			l = ifcount * sizeof(*all);
+			name[3] = IFMIB_IFALLDATA;
+			name[4] = 0;
+			name[5] = IFDATA_GENERAL;
+			if (sysctl(name, 6, all, &l, NULL, 0) == 0) {
+				s->ibytes = 0;
+				s->obytes = 0;
+				for (i = 0; i < ifcount; i++) {
+					if (ifindex != 0 &&
+					    if_nametoindex(all[i].ifmd_name) !=
+					    ifindex)
+						continue;
+					s->ibytes +=
+					    all[i].ifmd_data.ifi_ibytes;
+					s->obytes +=
+					    all[i].ifmd_data.ifi_obytes;
+				}
+			}
+			free(all);
+		}
+	}
 	return 0;
 }
 
@@ -2981,6 +3043,8 @@ sock_addrprint(struct xinpcb64 *inp, const char *name)
 	if (inp->inp_vflag & INP_IPV4) {
 		inetprint4(&inp->inp_dependladdr.inp46_local.ia46_addr4,
 		    inp->inp_lport, name, numeric);
+		if (Lflag)
+			return;
 		inetprint4(&inp->inp_dependfaddr.inp46_foreign.ia46_addr4,
 		    inp->inp_fport, name,
 		    nflag ? 1 : (inp->inp_flags & INP_ANONPORT) ? 0 :
@@ -2988,6 +3052,8 @@ sock_addrprint(struct xinpcb64 *inp, const char *name)
 	} else if (inp->inp_vflag & INP_IPV6) {
 		inetprint6(&inp->inp_dependladdr.inp6_local,
 		    inp->inp_lport, name, numeric);
+		if (Lflag)
+			return;
 		inetprint6(&inp->inp_dependfaddr.inp6_foreign,
 		    inp->inp_fport, name,
 		    nflag ? 1 : (inp->inp_flags & INP_ANONPORT) ? 0 :
@@ -3010,6 +3076,8 @@ sock_addrprint_n(struct xinpcb_n *inp, const char *name)
 	if (inp->inp_vflag & INP_IPV4) {
 		inetprint4(&inp->inp_dependladdr.inp46_local.ia46_addr4,
 		    inp->inp_lport, name, numeric);
+		if (Lflag)
+			return;
 		inetprint4(&inp->inp_dependfaddr.inp46_foreign.ia46_addr4,
 		    inp->inp_fport, name,
 		    nflag ? 1 : (inp->inp_flags & INP_ANONPORT) ? 0 :
@@ -3017,6 +3085,8 @@ sock_addrprint_n(struct xinpcb_n *inp, const char *name)
 	} else if (inp->inp_vflag & INP_IPV6) {
 		inetprint6(&inp->inp_dependladdr.inp6_local,
 		    inp->inp_lport, name, numeric);
+		if (Lflag)
+			return;
 		inetprint6(&inp->inp_dependfaddr.inp6_foreign,
 		    inp->inp_fport, name,
 		    nflag ? 1 : (inp->inp_flags & INP_ANONPORT) ? 0 :
@@ -3730,15 +3800,19 @@ sock_display(void)
 		warnx("%s: unknown or uninstrumented protocol", proto_name);
 		return 1;
 	}
-	if (uflag)
+	if (uflag) {
+		if (Lflag)
+			return 0;
 		return unix_sockpr() < 0 ? 1 : 0;
+	}
 	if (af == AF_UNSPEC || af == AF_INET || af == AF_INET6) {
 		if (inet_sockpr(IPPROTO_TCP, "tcp") < 0)
 			ret = 1;
 		if (inet_sockpr(IPPROTO_UDP, "udp") < 0)
 			ret = 1;
 	}
-	if (af == AF_UNIX || af == AF_UNSPEC) {
+	/* The host's -L reports internet listen queues only. */
+	if ((af == AF_UNIX || af == AF_UNSPEC) && !Lflag) {
 		if (unix_sockpr() < 0)
 			ret = 1;
 	}

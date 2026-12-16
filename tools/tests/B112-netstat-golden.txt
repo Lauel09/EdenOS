@@ -1,0 +1,22 @@
+## [-ibI lo0]
+## rc=0
+104 Name Mtu Network Address Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll
+104 loN N <Link#N> N N N N N N N
+104 loN N N localhost N - N N - N -
+104 loN N localhost ::N N - N N - N -
+104 loN N feN::N%loN feN:N::N N - N N - N -
+## [-L]
+## rc=0
+## [-L -f unix]
+## rc=0
+## [-L -u]
+## rc=0
+## [-aL -f unix]
+## rc=0
+## [-aL -p tcp]
+## rc=0
+Current listen queue sizes (qlen/incqlen/maxqlen)
+Listen         Local Address         
+N/N/N          localhost.N        
+N/N/N          localhost.N        
+## fixed rows=2
