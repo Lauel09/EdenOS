@@ -1,10 +1,36 @@
 # libsystem_c - rolling compat notes
 
-- C318 latest (4698 cases = C313 4593 + 105 new in 15 families); warm
-  guest REQ-RUN PASS (BULKTEST, 2026-12-17 09:23 IST): C318-CHECK PASS
-  n=4686 matched=4686 diffs=0 skipped=12.
+- C325 latest (4803 cases = C318 4698 + 105 new in 15 families); warm
+  guest REQ-RUN PASS (BULKTEST, 2026-12-17 10:46 IST): C325-CHECK PASS
+  n=4791 matched=4791 diffs=0 skipped=12.
 
-## C318 (latest)
+## C325 (latest)
+
+- Probe tools/tests/C325-survey.c includes the C318 corpus (main renamed)
+  and adds 105 cases in 15 families: acl325 inet325 uuid325 utx325 mnt325
+  sig325 stdio_l325 conv_l325 mkpath325 pty325 vis325 hash325 alloc325
+  sort325 printf_l325.
+- Corners: ACL text/size/ext/mask entries and bad text, inet_makeaddr/
+  lnaof/netof, uuid parse/unparse/generate/is_null, utmpx/wtmpx
+  line/id/name and getutmp/getutmpx (pid pinned as self/other), statvfs/
+  fstatvfs/getmntinfo predicates, sigset ops/sigwait/legacy sigvec,
+  wide and byte stdio unlocked/_l, strto*_l/ctype_l, mkpath/mkstempsat_np/
+  mkfifoat modes, openpty/forkpty, vis/strnvisx/strsenvisx/strsnvisx,
+  hash_search/traverse/destroy, malloc corners/posix_memalign, mergesort/
+  heapsort/psort stability, snprintf_l/vsnprintf_l/%n.
+- Golden: three identical host runs, sha256 0192e3f4; host self-check
+  C325-CHECK PASS n=4803 matched=4803 diffs=0 skipped=0.
+- Warm guest (BULKTEST, 2026-12-17 10:46 IST): PASS
+  C325-CHECK PASS n=4791 matched=4791 diffs=0 skipped=12 (env classes:
+  tzdata/zoneinfo 4, euid=0/root 6, /var/tmp 2).
+- r1 FAIL was probe over-pinning, not libc: mnt325.4 printed the raw mount
+  count and mnt325.5 the root fs type (apfs vs hfs); now predicates.
+- Determinism fixes in the probe/generated includes: utx325.5 pid
+  predicate, C285 tmpfile9.4 errno masked (UB on malformed mkstemp
+  template), mnt325.1 fd predicate, vis325.3 ender int* + non-NULL extra.
+- No libsystem_c source change host-pinned yet; x86_64 paths untouched.
+
+## C318 (previous)
 
 - Probe tools/tests/C318-survey.c includes the C313 corpus (main renamed)
   and adds 105 cases in 15 families: re318 glob318 iconv318 scanf318
