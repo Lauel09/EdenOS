@@ -19,7 +19,55 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <xpc/xpc.h>
+
+/* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
+typedef struct os_log_s *eden_os_log_t;
+extern eden_os_log_t os_log_create(const char *subsystem, const char *category);
+extern void _os_log_internal(void *dso, eden_os_log_t log, uint8_t type, const char *fmt, ...);
+extern void _os_log_info(void *dso, eden_os_log_t log, const char *fmt, ...);
+extern void _os_log_error(void *dso, eden_os_log_t log, const char *fmt, ...);
+#define DISTNOTED_LOG(fmt, ...)       _os_log_internal(NULL, g_oslog, 0x00, (fmt), ##__VA_ARGS__)
+#define DISTNOTED_LOG_INFO(fmt, ...)  _os_log_info(NULL, g_oslog, (fmt), ##__VA_ARGS__)
+#define DISTNOTED_LOG_ERROR(fmt, ...) _os_log_error(NULL, g_oslog, (fmt), ##__VA_ARGS__)
+
+static eden_os_log_t g_oslog = NULL;
+
+static void *dn_ready_oslog_thread(void *arg) {
+    char *msg = (char *)arg;
+    for (int i = 0; i < 200; i++) {
+        if (access("/var/run/logd.sock", F_OK) == 0) {
+            usleep(20000);
+            DISTNOTED_LOG("%s", msg);
+            free(msg);
+            return NULL;
+        }
+        usleep(50000);
+    }
+    DISTNOTED_LOG("%s", msg);
+    free(msg);
+    return NULL;
+}
+
+static void dn_emit_ready_oslog(const char *msg) {
+    if (access("/var/run/logd.sock", F_OK) == 0) {
+        DISTNOTED_LOG("%s", msg);
+        return;
+    }
+    char *copy = strdup(msg);
+    if (!copy) {
+        DISTNOTED_LOG("%s", msg);
+        return;
+    }
+    pthread_t th;
+    if (pthread_create(&th, NULL, dn_ready_oslog_thread, copy) == 0) {
+        pthread_detach(th);
+    } else {
+        DISTNOTED_LOG("%s", copy);
+        free(copy);
+    }
+}
 
 #ifndef DN_SERVICE_AGENT
 #define DN_SERVICE_AGENT  "com.apple.distributed_notifications@Uv3"
@@ -80,6 +128,7 @@ static void unregister_peer(dn_daemon_t *d, uint64_t peer_id) {
     }
     pthread_mutex_unlock(&d->mu);
     dn_broker_peer_disconnected(d->broker, peer_id);
+    DISTNOTED_LOG_INFO("client disconnected peer_id=%llu", (unsigned long long)peer_id);
     if (rel) xpc_release(rel);
 }
 
@@ -194,6 +243,7 @@ static void handle_message(dn_daemon_t *d, xpc_connection_t peer,
 }
 
 int main(int argc, char **argv) {
+    g_oslog = os_log_create("com.apple.distnoted", "broker");
     bool is_daemon = (argc > 1 && strcmp(argv[1], "daemon") == 0);
     const char *service = is_daemon ? DN_SERVICE_DAEMON : DN_SERVICE_AGENT;
 
@@ -214,6 +264,7 @@ int main(int argc, char **argv) {
         service, q, XPC_CONNECTION_MACH_SERVICE_LISTENER);
     if (!listener) {
         fprintf(stderr, "distnoted: failed to bind %s\n", service);
+        DISTNOTED_LOG_ERROR("failed to bind Mach service %s", service);
         dn_broker_destroy(g_dn.broker);
         return 1;
     }
@@ -223,9 +274,12 @@ int main(int argc, char **argv) {
         xpc_connection_t peer = (xpc_connection_t)event;
         uint64_t peer_id = register_peer(&g_dn, peer);
         if (peer_id == 0u) {
+            DISTNOTED_LOG_ERROR("failed to register peer on %s", service);
             xpc_connection_cancel(peer);
             return;
         }
+        DISTNOTED_LOG_INFO("client connected peer_id=%llu service=%s",
+                           (unsigned long long)peer_id, service);
         xpc_connection_set_target_queue(peer, q);
         xpc_connection_set_event_handler(peer, ^(xpc_object_t msg) {
             xpc_type_t t = xpc_get_type(msg);
@@ -264,6 +318,12 @@ int main(int argc, char **argv) {
 
     xpc_connection_resume(listener);
     fprintf(stderr, "distnoted: listening on %s\n", service);
+    {
+        char ready_msg[256];
+        snprintf(ready_msg, sizeof(ready_msg),
+                 "distnoted listening service=%s", service);
+        dn_emit_ready_oslog(ready_msg);
+    }
     dispatch_main();
     return 0;
 }

@@ -13,14 +13,63 @@
 #include "lsdb.h"
 
 #include <errno.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+
+/* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
+typedef struct os_log_s *eden_os_log_t;
+extern eden_os_log_t os_log_create(const char *subsystem, const char *category);
+extern void _os_log_internal(void *dso, eden_os_log_t log, uint8_t type, const char *fmt, ...);
+extern void _os_log_info(void *dso, eden_os_log_t log, const char *fmt, ...);
+extern void _os_log_error(void *dso, eden_os_log_t log, const char *fmt, ...);
+#define LSD_LOG(fmt, ...)       _os_log_internal(NULL, g_oslog, 0x00, (fmt), ##__VA_ARGS__)
+#define LSD_LOG_INFO(fmt, ...)  _os_log_info(NULL, g_oslog, (fmt), ##__VA_ARGS__)
+#define LSD_LOG_ERROR(fmt, ...) _os_log_error(NULL, g_oslog, (fmt), ##__VA_ARGS__)
+
+static eden_os_log_t g_oslog = NULL;
+
+static void *lsd_ready_oslog_thread(void *arg) {
+    char *msg = (char *)arg;
+    for (int i = 0; i < 200; i++) {
+        if (access("/var/run/logd.sock", F_OK) == 0) {
+            usleep(20000);
+            LSD_LOG("%s", msg);
+            free(msg);
+            return NULL;
+        }
+        usleep(50000);
+    }
+    LSD_LOG("%s", msg);
+    free(msg);
+    return NULL;
+}
+
+static void lsd_emit_ready_oslog(const char *msg) {
+    if (access("/var/run/logd.sock", F_OK) == 0) {
+        LSD_LOG("%s", msg);
+        return;
+    }
+    char *copy = strdup(msg);
+    if (!copy) {
+        LSD_LOG("%s", msg);
+        return;
+    }
+    pthread_t th;
+    if (pthread_create(&th, NULL, lsd_ready_oslog_thread, copy) == 0) {
+        pthread_detach(th);
+    } else {
+        LSD_LOG("%s", copy);
+        free(copy);
+    }
+}
 
 static volatile sig_atomic_t g_stop = 0;
 
@@ -68,6 +117,7 @@ static void handle_client_line(ls_db_t *db, int fd, const char *line) {
             snprintf(reply, sizeof(reply), "NOTFOUND\n");
         }
     } else {
+        LSD_LOG_ERROR("unknown client command");
         snprintf(reply, sizeof(reply), "ERR unknown_command\n");
     }
 
@@ -89,10 +139,21 @@ static int run_socket_loop(ls_db_t *db, const char *sock_path) {
     unlink(sock_path);
 
     if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(srv, 16) != 0) {
+        LSD_LOG_ERROR("failed to bind/listen socket=%s errno=%d", sock_path, errno);
         close(srv);
         return -1;
     }
     fprintf(stderr, "lsd: listening on %s\n", sock_path);
+    {
+        char ready_msg[320];
+        snprintf(ready_msg, sizeof(ready_msg),
+                 "lsd listening socket=%s generation=%llu bundles=%zu utis=%zu",
+                 sock_path,
+                 (unsigned long long)ls_db_generation(db),
+                 ls_db_bundle_count(db),
+                 ls_uti_count(ls_db_uti_registry(db)));
+        lsd_emit_ready_oslog(ready_msg);
+    }
 
     while (!g_stop) {
         int cfd = accept(srv, NULL, NULL);
@@ -104,6 +165,7 @@ static int run_socket_loop(ls_db_t *db, const char *sock_path) {
         ssize_t n = read(cfd, buf, sizeof(buf) - 1u);
         if (n > 0) {
             buf[n] = '\0';
+            LSD_LOG_INFO("client request len=%zd", n);
             handle_client_line(db, cfd, buf);
         }
         close(cfd);
@@ -115,6 +177,7 @@ static int run_socket_loop(ls_db_t *db, const char *sock_path) {
 }
 
 int main(int argc, char **argv) {
+    g_oslog = os_log_create("com.apple.launchservices", "lsd");
     bool run_as_root = false;
     bool dump_only = false;
     const char *db_path = NULL;
@@ -135,6 +198,7 @@ int main(int argc, char **argv) {
     ls_db_t *db = ls_db_create();
     if (!db) {
         fprintf(stderr, "lsd: failed to initialize database\n");
+        LSD_LOG_ERROR("failed to initialize LaunchServices database");
         return 1;
     }
 

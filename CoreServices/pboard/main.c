@@ -11,6 +11,7 @@
 #include "store.h"
 
 #include <mach/mach.h>
+#include <pthread.h>
 #include <servers/bootstrap.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -19,6 +20,53 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+/* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
+typedef struct os_log_s *eden_os_log_t;
+extern eden_os_log_t os_log_create(const char *subsystem, const char *category);
+extern void _os_log_internal(void *dso, eden_os_log_t log, uint8_t type, const char *fmt, ...);
+extern void _os_log_info(void *dso, eden_os_log_t log, const char *fmt, ...);
+extern void _os_log_error(void *dso, eden_os_log_t log, const char *fmt, ...);
+#define PBOARD_LOG(fmt, ...)       _os_log_internal(NULL, g_oslog, 0x00, (fmt), ##__VA_ARGS__)
+#define PBOARD_LOG_INFO(fmt, ...)  _os_log_info(NULL, g_oslog, (fmt), ##__VA_ARGS__)
+#define PBOARD_LOG_ERROR(fmt, ...) _os_log_error(NULL, g_oslog, (fmt), ##__VA_ARGS__)
+
+static eden_os_log_t g_oslog = NULL;
+
+static void *pb_ready_oslog_thread(void *arg) {
+    char *msg = (char *)arg;
+    for (int i = 0; i < 200; i++) {
+        if (access("/var/run/logd.sock", F_OK) == 0) {
+            usleep(20000);
+            PBOARD_LOG("%s", msg);
+            free(msg);
+            return NULL;
+        }
+        usleep(50000);
+    }
+    PBOARD_LOG("%s", msg);
+    free(msg);
+    return NULL;
+}
+
+static void pb_emit_ready_oslog(const char *msg) {
+    if (access("/var/run/logd.sock", F_OK) == 0) {
+        PBOARD_LOG("%s", msg);
+        return;
+    }
+    char *copy = strdup(msg);
+    if (!copy) {
+        PBOARD_LOG("%s", msg);
+        return;
+    }
+    pthread_t th;
+    if (pthread_create(&th, NULL, pb_ready_oslog_thread, copy) == 0) {
+        pthread_detach(th);
+    } else {
+        PBOARD_LOG("%s", copy);
+        free(copy);
+    }
+}
 
 typedef struct {
     pb_mach_req_t msg;
@@ -100,13 +148,21 @@ static void handle_request(pb_store_t *store, const pb_mach_req_rcv_t *rcv) {
     case PB_OP_CLEAR: {
         uint64_t gen = 0;
         st = pb_store_clear(store, name, peer_id, &gen);
-        if (st == PB_OK) rep.change_count = gen;
+        if (st == PB_OK) {
+            rep.change_count = gen;
+            PBOARD_LOG_INFO("pasteboard clear name=%s peer=%u gen=%llu",
+                            name, (unsigned)peer_id, (unsigned long long)gen);
+        }
         break;
     }
 
     case PB_OP_PUT_FLAVOR:
         st = pb_store_put_flavor(store, name, peer_id, req->item_id,
                                  uti, in_ool, in_ool_len, req->flags);
+        if (st == PB_OK) {
+            PBOARD_LOG_INFO("pasteboard put name=%s uti=%s len=%zu peer=%u",
+                            name, uti, in_ool_len, (unsigned)peer_id);
+        }
         break;
 
     case PB_OP_GET_ITEM_COUNT: {
@@ -204,6 +260,7 @@ static void handle_request(pb_store_t *store, const pb_mach_req_rcv_t *rcv) {
 }
 
 int main(void) {
+    g_oslog = os_log_create("com.apple.pboard", "pasteboard");
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, handle_signal);
     signal(SIGINT, handle_signal);
@@ -213,6 +270,7 @@ int main(void) {
     pb_store_t *store = pb_store_create(&cfg);
     if (!store) {
         fprintf(stderr, "pboard: pb_store_create failed\n");
+        PBOARD_LOG_ERROR("pb_store_create failed");
         return 1;
     }
 
@@ -222,6 +280,8 @@ int main(void) {
     if (kr != KERN_SUCCESS || service_port == MACH_PORT_NULL) {
         fprintf(stderr, "pboard: bootstrap_check_in(%s) failed kr=%d\n",
                 PBOARD_MACH_SERVICE, (int)kr);
+        PBOARD_LOG_ERROR("bootstrap_check_in(%s) failed kr=%d",
+                         PBOARD_MACH_SERVICE, (int)kr);
         pb_store_destroy(store);
         return 1;
     }
@@ -229,6 +289,13 @@ int main(void) {
     fprintf(stderr, "pboard: checked in %s port=%u\n",
             PBOARD_MACH_SERVICE, (unsigned)service_port);
     fflush(stderr);
+    {
+        char ready_msg[192];
+        snprintf(ready_msg, sizeof(ready_msg),
+                 "pboard ready service=%s port=%u",
+                 PBOARD_MACH_SERVICE, (unsigned)service_port);
+        pb_emit_ready_oslog(ready_msg);
+    }
 
     while (!g_stop) {
         pb_mach_req_rcv_t rcv;
@@ -242,6 +309,7 @@ int main(void) {
         if (kr != KERN_SUCCESS) {
             if (g_stop) break;
             fprintf(stderr, "pboard: mach_msg rcv error kr=%d\n", (int)kr);
+            PBOARD_LOG_ERROR("mach_msg rcv error kr=%d", (int)kr);
             continue;
         }
         handle_request(store, &rcv);

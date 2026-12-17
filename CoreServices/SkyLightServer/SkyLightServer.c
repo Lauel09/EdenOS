@@ -25,6 +25,55 @@
 #include "CARenderProto.h"
 #include "CARenderServerCore.h"
 
+/* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
+typedef struct os_log_s *eden_os_log_t;
+extern eden_os_log_t os_log_create(const char *subsystem, const char *category);
+extern void _os_log_internal(void *dso, eden_os_log_t log, uint8_t type, const char *fmt, ...);
+extern void _os_log_info(void *dso, eden_os_log_t log, const char *fmt, ...);
+extern void _os_log_error(void *dso, eden_os_log_t log, const char *fmt, ...);
+#define SKY_LOG(fmt, ...)       _os_log_internal(NULL, g_sky_oslog, 0x00, (fmt), ##__VA_ARGS__)
+#define SKY_LOG_INFO(fmt, ...)  _os_log_info(NULL, g_sky_oslog, (fmt), ##__VA_ARGS__)
+#define SKY_LOG_ERROR(fmt, ...) _os_log_error(NULL, g_sky_oslog, (fmt), ##__VA_ARGS__)
+
+eden_os_log_t g_sky_oslog = NULL;
+
+static void *sky_ready_oslog_thread(void *arg)
+{
+    char *msg = (char *)arg;
+    for (int i = 0; i < 200; i++) {
+        if (access("/var/run/logd.sock", F_OK) == 0) {
+            usleep(20000);
+            SKY_LOG("%s", msg);
+            free(msg);
+            return NULL;
+        }
+        usleep(50000);
+    }
+    SKY_LOG("%s", msg);
+    free(msg);
+    return NULL;
+}
+
+static void sky_emit_ready_oslog(const char *msg)
+{
+    if (access("/var/run/logd.sock", F_OK) == 0) {
+        SKY_LOG("%s", msg);
+        return;
+    }
+    char *copy = strdup(msg);
+    if (!copy) {
+        SKY_LOG("%s", msg);
+        return;
+    }
+    pthread_t th;
+    if (pthread_create(&th, NULL, sky_ready_oslog_thread, copy) == 0) {
+        pthread_detach(th);
+    } else {
+        SKY_LOG("%s", copy);
+        free(copy);
+    }
+}
+
 /* IOHIDEvent & private client C functions exported by IOKit.framework */
 typedef struct IOHIDEvent *IOHIDEventRef;
 extern IOHIDEventType IOHIDEventGetType(IOHIDEventRef event);
@@ -434,10 +483,13 @@ static void handle_40202(mach_port_t reply_port, unsigned int req_bits,
     fprintf(stderr, "W4SKY 40202 connect ticket=%08x ports=%u,%u\n",
             ticket, p0, p1);
     fflush(stderr);
+    SKY_LOG_INFO("client connect ticket=%08x ports=%u,%u", ticket, p0, p1);
     kern_return_t kr = mach_msg(h, MACH_SEND_MSG, 120, 0, MACH_PORT_NULL,
                                 MACH_PORT_NULL, MACH_PORT_NULL);
-    if (kr != KERN_SUCCESS)
+    if (kr != KERN_SUCCESS) {
         fprintf(stderr, "W4SKY 40302 send kr=%d\n", (int)kr);
+        SKY_LOG_ERROR("40302 connect reply send failed kr=%d", (int)kr);
+    }
     if (p0 != MACH_PORT_NULL)
         spawn_serve(p0, conn);
     if (p1 != MACH_PORT_NULL)
@@ -1162,6 +1214,8 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
         if (!was_ready) {
             ca_damage_mark_full();
             check_dirty = 1;
+            SKY_LOG_INFO("desktop session ready label=%s cursor=%d,%d",
+                         g_active_title_override, g_cursor_x, g_cursor_y);
         } else if (label_changed) {
             ca_damage_mark_rect(0, 0, 8192, CA_MENUBAR_HEIGHT);
             check_dirty = 1;
@@ -1811,6 +1865,7 @@ int main(int argc, char **argv)
 {
     (void)argc;
     (void)argv;
+    g_sky_oslog = os_log_create("com.apple.SkyLight", "compositor");
     setvbuf(stderr, NULL, _IONBF, 0);
     signal(SIGPIPE, SIG_IGN);
     signal(SIGHUP, SIG_IGN);
@@ -1839,6 +1894,7 @@ int main(int argc, char **argv)
     }
     if (ok == 0) {
         fprintf(stderr, "W4SKY FAIL no service checked in\n");
+        SKY_LOG_ERROR("no Mach services checked in");
         return 1;
     }
     ca_render_server_init();
@@ -1857,6 +1913,13 @@ int main(int argc, char **argv)
     fprintf(stderr, "W4SKY ready ports=%d CARenderServer=%u uuid=%s\n", ok,
             carender, g_uuid);
     fflush(stderr);
+    {
+        char ready_msg[256];
+        snprintf(ready_msg, sizeof(ready_msg),
+                 "SkyLightServer ready ports=%d CARenderServer=%u uuid=%s",
+                 ok, carender, g_uuid);
+        sky_emit_ready_oslog(ready_msg);
+    }
     spawn_hid_thread();
     /* Event-paced kqueue compositor loop: sleeps at ~0% CPU when idle */
     ca_render_server_run_compositor_loop();

@@ -30,6 +30,14 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOSurface/IOSurfaceRef.h>
 
+/* Shared SkyLight compositor os_log handle defined in SkyLightServer.c */
+typedef struct os_log_s *eden_os_log_t;
+extern eden_os_log_t g_sky_oslog;
+extern void _os_log_info(void *dso, eden_os_log_t log, const char *fmt, ...);
+extern void _os_log_error(void *dso, eden_os_log_t log, const char *fmt, ...);
+#define CA_OSLOG_INFO(fmt, ...)  do { if (g_sky_oslog) _os_log_info(NULL, g_sky_oslog, (fmt), ##__VA_ARGS__); } while (0)
+#define CA_OSLOG_ERROR(fmt, ...) do { if (g_sky_oslog) _os_log_error(NULL, g_sky_oslog, (fmt), ##__VA_ARGS__); } while (0)
+
 #define CA_MAX_CONTEXTS 64
 
 struct ca_context {
@@ -347,6 +355,8 @@ static void ca_display_probe_internal_locked(int force_reprobe)
     } else {
         fprintf(stderr, "NEON-CA compositor IOSurfaceCreate failed (%ux%u)\n",
                 g_disp.width, g_disp.height);
+        CA_OSLOG_ERROR("compositor IOSurfaceCreate failed %ux%u",
+                       g_disp.width, g_disp.height);
     }
 
     ca_damage_mark_full();
@@ -354,6 +364,9 @@ static void ca_display_probe_internal_locked(int force_reprobe)
             g_disp.width, g_disp.height, g_disp.depth, g_disp.stride,
             g_disp.backing_scale, g_disp.comp_surface_id);
     fflush(stderr);
+    CA_OSLOG_INFO("display ready fb=%ux%u@%ubpp stride=%u scale=%.1f comp_surf=%u",
+                  g_disp.width, g_disp.height, g_disp.depth, g_disp.stride,
+                  g_disp.backing_scale, g_disp.comp_surface_id);
 }
 
 static void ca_display_probe_locked(void)
@@ -691,6 +704,11 @@ static int present_iosurface_rect_to_fb_locked(IOSurfaceRef surf,
             g_disp.width, g_disp.height, g_disp.depth, g_disp.stride,
             r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, crc);
     fflush(stderr);
+    if (g_disp.present_seq <= 5) {
+        CA_OSLOG_INFO("present seq=%u surface=%u fb=%ux%u crc=%08x",
+                      g_disp.present_seq, (uint32_t)IOSurfaceGetID(surf),
+                      g_disp.width, g_disp.height, crc);
+    }
     return 1;
 }
 

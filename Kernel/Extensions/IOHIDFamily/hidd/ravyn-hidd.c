@@ -14,12 +14,61 @@
 #include <mach/mach.h>
 #include <mach/bootstrap.h>
 #include <servers/bootstrap.h>
+#include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/codesign.h>
 #include "W2HIDWire.h"
+
+/* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
+typedef struct os_log_s *eden_os_log_t;
+extern eden_os_log_t os_log_create(const char *subsystem, const char *category);
+extern void _os_log_internal(void *dso, eden_os_log_t log, uint8_t type, const char *fmt, ...);
+extern void _os_log_info(void *dso, eden_os_log_t log, const char *fmt, ...);
+extern void _os_log_error(void *dso, eden_os_log_t log, const char *fmt, ...);
+#define HIDD_LOG(fmt, ...)       _os_log_internal(NULL, g_oslog, 0x00, (fmt), ##__VA_ARGS__)
+#define HIDD_LOG_INFO(fmt, ...)  _os_log_info(NULL, g_oslog, (fmt), ##__VA_ARGS__)
+#define HIDD_LOG_ERROR(fmt, ...) _os_log_error(NULL, g_oslog, (fmt), ##__VA_ARGS__)
+
+static eden_os_log_t g_oslog = NULL;
+
+static void *hidd_ready_oslog_thread(void *arg) {
+    char *msg = (char *)arg;
+    for (int i = 0; i < 200; i++) {
+        if (access("/var/run/logd.sock", F_OK) == 0) {
+            usleep(20000);
+            HIDD_LOG("%s", msg);
+            free(msg);
+            return NULL;
+        }
+        usleep(50000);
+    }
+    HIDD_LOG("%s", msg);
+    free(msg);
+    return NULL;
+}
+
+static void hidd_emit_ready_oslog(const char *msg) {
+    if (access("/var/run/logd.sock", F_OK) == 0) {
+        HIDD_LOG("%s", msg);
+        return;
+    }
+    char *copy = strdup(msg);
+    if (!copy) {
+        HIDD_LOG("%s", msg);
+        return;
+    }
+    pthread_t th;
+    if (pthread_create(&th, NULL, hidd_ready_oslog_thread, copy) == 0) {
+        pthread_detach(th);
+    } else {
+        HIDD_LOG("%s", copy);
+        free(copy);
+    }
+}
 
 #define kIOHIDEventServiceUserClientOpen 0
 #define W2_ESUC_TYPE 'esuc'
@@ -192,6 +241,7 @@ static bool __openService(io_service_t service)
     if (kr != KERN_SUCCESS) {
         printf("W2HIDD-FAIL open service reg=%llu kr=0x%x\n", (unsigned long long)svc.registryID, kr);
         fflush(stdout);
+        HIDD_LOG_ERROR("open service failed reg=%llu kr=0x%x", (unsigned long long)svc.registryID, kr);
         return false;
     }
     uint64_t scalars = 0;
@@ -199,6 +249,7 @@ static bool __openService(io_service_t service)
     if (kr != KERN_SUCCESS) {
         printf("W2HIDD-FAIL userclient open reg=%llu kr=0x%x\n", (unsigned long long)svc.registryID, kr);
         fflush(stdout);
+        HIDD_LOG_ERROR("userclient open failed reg=%llu kr=0x%x", (unsigned long long)svc.registryID, kr);
         IOServiceClose(svc.conn);
         return false;
     }
@@ -208,6 +259,7 @@ static bool __openService(io_service_t service)
     if (kr != KERN_SUCCESS || addr == 0) {
         printf("W2HIDD-FAIL map queue reg=%llu kr=0x%x\n", (unsigned long long)svc.registryID, kr);
         fflush(stdout);
+        HIDD_LOG_ERROR("map queue failed reg=%llu kr=0x%x", (unsigned long long)svc.registryID, kr);
         IOServiceClose(svc.conn);
         return false;
     }
@@ -215,6 +267,7 @@ static bool __openService(io_service_t service)
     for (si = 0; si < 32; si++) if (gServices[si].service == IO_OBJECT_NULL) { slot = si; break; }
     if (slot < 0) {
         fprintf(stderr, "W2HIDD-FAIL no free service slot\n");
+        HIDD_LOG_ERROR("no free HID service slot");
         IOServiceClose(svc.conn);
         return false;
     }
@@ -237,6 +290,9 @@ static bool __openService(io_service_t service)
         (unsigned long long)gServices[slot].registryID, gServices[slot].usagePage,
         gServices[slot].usage, gServices[slot].product);
     fflush(stdout);
+    HIDD_LOG_INFO("hid service added reg=%llu page=%u usage=%u product=%s",
+        (unsigned long long)gServices[slot].registryID, gServices[slot].usagePage,
+        gServices[slot].usage, gServices[slot].product);
     __drainService(&gServices[slot]);
     return true;
 }
@@ -298,6 +354,7 @@ static void __handleServerMessage(void *msgBytes, mach_msg_size_t msgSize)
                 mach_msg(rh, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(reply), 0, MACH_PORT_NULL, 250, MACH_PORT_NULL);
                 printf("W2HIDD-REGISTER type=%u slot=%d clients=%d\n", clientType, slot, gClientCount);
                 fflush(stdout);
+                HIDD_LOG_INFO("hid client registered type=%u slot=%d clients=%d", clientType, slot, gClientCount);
             } else {
                 mach_port_deallocate(mach_task_self(), clientPort);
             }
@@ -354,6 +411,7 @@ static void __serverCallback(CFMachPortRef port, void *msg, CFIndex size, void *
 
 int main(int argc, char *argv[])
 {
+    g_oslog = os_log_create("com.apple.iohideventsystem", "hidd");
     (void)argc; (void)argv;
     setvbuf(stdout, NULL, _IOLBF, 0);
 
@@ -372,6 +430,7 @@ int main(int argc, char *argv[])
     mach_port_t bootstrap = MACH_PORT_NULL;
     if (task_get_bootstrap_port(mach_task_self(), &bootstrap) != KERN_SUCCESS) {
         fprintf(stderr, "W2HIDD-FAIL bootstrap port\n");
+        HIDD_LOG_ERROR("task_get_bootstrap_port failed");
         return 1;
     }
     /* launchd owns the name when the daemon plist is loaded: check in.
@@ -380,16 +439,19 @@ int main(int argc, char *argv[])
     if (bkr == BOOTSTRAP_SUCCESS) {
         printf("W2HIDD-CHECKIN ok service=%s\n", W2_HID_SERVICE_NAME);
         fflush(stdout);
+        HIDD_LOG_INFO("bootstrap checkin ok service=%s", W2_HID_SERVICE_NAME);
     } else {
         printf("W2HIDD-CHECKIN fallback-register kr=0x%x service=%s\n", bkr, W2_HID_SERVICE_NAME);
         fflush(stdout);
         if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &gServerPort) != KERN_SUCCESS) {
             fprintf(stderr, "W2HIDD-FAIL allocate server port\n");
+            HIDD_LOG_ERROR("allocate server port failed");
             return 1;
         }
         mach_port_insert_right(mach_task_self(), gServerPort, gServerPort, MACH_MSG_TYPE_MAKE_SEND);
         if (bootstrap_register(bootstrap, W2_HID_SERVICE_NAME, gServerPort) != BOOTSTRAP_SUCCESS) {
             fprintf(stderr, "W2HIDD-FAIL register %s\n", W2_HID_SERVICE_NAME);
+            HIDD_LOG_ERROR("bootstrap_register failed service=%s", W2_HID_SERVICE_NAME);
             return 1;
         }
     }
@@ -406,6 +468,7 @@ int main(int argc, char *argv[])
     gNotifyPort = IONotificationPortCreate(kIOMasterPortDefault);
     if (!gNotifyPort) {
         fprintf(stderr, "W2HIDD-FAIL notification port\n");
+        HIDD_LOG_ERROR("IONotificationPortCreate failed");
         return 1;
     }
     CFRunLoopAddSource(CFRunLoopGetCurrent(),
@@ -421,6 +484,13 @@ int main(int argc, char *argv[])
 
     printf("W2HIDD-READY services=%d\n", gServiceCount);
     fflush(stdout);
+    {
+        char ready_msg[192];
+        snprintf(ready_msg, sizeof(ready_msg),
+                 "hidd ready service=%s services=%d",
+                 W2_HID_SERVICE_NAME, gServiceCount);
+        hidd_emit_ready_oslog(ready_msg);
+    }
     CFRunLoopRun();
     return 0;
 }

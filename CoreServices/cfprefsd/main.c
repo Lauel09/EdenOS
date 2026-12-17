@@ -12,14 +12,63 @@
 
 #include <dispatch/dispatch.h>
 #include <errno.h>
+#include <pthread.h>
 #include <pwd.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
 #include <xpc/xpc.h>
+
+/* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
+typedef struct os_log_s *eden_os_log_t;
+extern eden_os_log_t os_log_create(const char *subsystem, const char *category);
+extern void _os_log_internal(void *dso, eden_os_log_t log, uint8_t type, const char *fmt, ...);
+extern void _os_log_info(void *dso, eden_os_log_t log, const char *fmt, ...);
+extern void _os_log_error(void *dso, eden_os_log_t log, const char *fmt, ...);
+#define CFPREFSD_LOG(fmt, ...)       _os_log_internal(NULL, g_oslog, 0x00, (fmt), ##__VA_ARGS__)
+#define CFPREFSD_LOG_INFO(fmt, ...)  _os_log_info(NULL, g_oslog, (fmt), ##__VA_ARGS__)
+#define CFPREFSD_LOG_ERROR(fmt, ...) _os_log_error(NULL, g_oslog, (fmt), ##__VA_ARGS__)
+
+static eden_os_log_t g_oslog = NULL;
+
+static void *ready_oslog_thread(void *arg) {
+	char *msg = (char *)arg;
+	for (int i = 0; i < 200; i++) {
+		if (access("/var/run/logd.sock", F_OK) == 0) {
+			usleep(20000);
+			CFPREFSD_LOG("%s", msg);
+			free(msg);
+			return NULL;
+		}
+		usleep(50000);
+	}
+	CFPREFSD_LOG("%s", msg);
+	free(msg);
+	return NULL;
+}
+
+static void emit_ready_oslog(const char *msg) {
+	if (access("/var/run/logd.sock", F_OK) == 0) {
+		CFPREFSD_LOG("%s", msg);
+		return;
+	}
+	char *copy = strdup(msg);
+	if (!copy) {
+		CFPREFSD_LOG("%s", msg);
+		return;
+	}
+	pthread_t th;
+	if (pthread_create(&th, NULL, ready_oslog_thread, copy) == 0) {
+		pthread_detach(th);
+	} else {
+		CFPREFSD_LOG("%s", copy);
+		free(copy);
+	}
+}
 
 enum {
 	CFPREFS_OP_GET           = 1,
@@ -194,6 +243,7 @@ static void handle_message(xpc_connection_t peer, xpc_object_t req) {
 	default:
 		fprintf(stderr, "[EDEN-UNIMPL] cfprefsd pid=%d op=%lld\n",
 		        (int)getpid(), (long long)op);
+		CFPREFSD_LOG_ERROR("unsupported op=%lld", (long long)op);
 		xpc_dictionary_set_int64(reply, "CFPreferencesError", -ENOTSUP);
 		break;
 	}
@@ -204,6 +254,7 @@ static void handle_message(xpc_connection_t peer, xpc_object_t req) {
 }
 
 int main(int argc, char **argv) {
+	g_oslog = os_log_create("com.apple.cfprefsd", "daemon");
 	const char *mode = "agent";
 	const char *root_prefix = "";
 	const char *shmem_override = NULL;
@@ -259,6 +310,7 @@ int main(int argc, char **argv) {
 	if (rc != 0) {
 		fprintf(stderr, "cfprefsd: store init failed (%s): %s\n",
 		        shmem_path, strerror(-rc));
+		CFPREFSD_LOG_ERROR("store init failed path=%s err=%s", shmem_path, strerror(-rc));
 		return 1;
 	}
 
@@ -267,10 +319,14 @@ int main(int argc, char **argv) {
 	void (^accept_handler)(xpc_object_t) = ^(xpc_object_t event) {
 		if (xpc_get_type(event) == XPC_TYPE_CONNECTION) {
 			xpc_connection_t peer = (xpc_connection_t)event;
+			CFPREFSD_LOG_INFO("client connected service=%s", service_name);
 			xpc_connection_set_target_queue(peer, q);
 			xpc_connection_set_event_handler(peer, ^(xpc_object_t msg) {
-				if (xpc_get_type(msg) == XPC_TYPE_DICTIONARY) {
+				xpc_type_t mt = xpc_get_type(msg);
+				if (mt == XPC_TYPE_DICTIONARY) {
 					handle_message(peer, msg);
+				} else if (mt == XPC_TYPE_ERROR) {
+					CFPREFSD_LOG_INFO("client disconnected service=%s", service_name);
 				}
 			});
 			xpc_connection_resume(peer);
@@ -281,6 +337,7 @@ int main(int argc, char **argv) {
 		service_name, q, XPC_CONNECTION_MACH_SERVICE_LISTENER);
 	if (!listener) {
 		fprintf(stderr, "cfprefsd: failed to create Mach service %s\n", service_name);
+		CFPREFSD_LOG_ERROR("failed to create Mach service %s", service_name);
 		cfprefs_store_destroy(&g_store);
 		return 1;
 	}
@@ -299,6 +356,13 @@ int main(int argc, char **argv) {
 	signal(SIGPIPE, SIG_IGN);
 	xpc_connection_resume(listener);
 	fprintf(stderr, "cfprefsd: listening on %s\n", service_name);
+	{
+		char ready_msg[256];
+		snprintf(ready_msg, sizeof(ready_msg),
+		         "cfprefsd listening service=%s mode=%s shmem=%s",
+		         service_name, g_daemon_mode ? "daemon" : "agent", shmem_path);
+		emit_ready_oslog(ready_msg);
+	}
 	dispatch_main();
 	return 0;
 }

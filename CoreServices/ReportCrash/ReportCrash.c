@@ -20,6 +20,7 @@ extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
 #include <mach/mach_vm.h>
 #include <mach/thread_status.h>
 #include <kern/kcdata.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -29,6 +30,53 @@ extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+
+/* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
+typedef struct os_log_s *eden_os_log_t;
+extern eden_os_log_t os_log_create(const char *subsystem, const char *category);
+extern void _os_log_internal(void *dso, eden_os_log_t log, uint8_t type, const char *fmt, ...);
+extern void _os_log_info(void *dso, eden_os_log_t log, const char *fmt, ...);
+extern void _os_log_error(void *dso, eden_os_log_t log, const char *fmt, ...);
+#define RC_LOG(fmt, ...)       _os_log_internal(NULL, g_oslog, 0x00, (fmt), ##__VA_ARGS__)
+#define RC_LOG_INFO(fmt, ...)  _os_log_info(NULL, g_oslog, (fmt), ##__VA_ARGS__)
+#define RC_LOG_ERROR(fmt, ...) _os_log_error(NULL, g_oslog, (fmt), ##__VA_ARGS__)
+
+static eden_os_log_t g_oslog = NULL;
+
+static void *rc_ready_oslog_thread(void *arg) {
+    char *msg = (char *)arg;
+    for (int i = 0; i < 200; i++) {
+        if (access("/var/run/logd.sock", F_OK) == 0) {
+            usleep(20000);
+            RC_LOG("%s", msg);
+            free(msg);
+            return NULL;
+        }
+        usleep(50000);
+    }
+    RC_LOG("%s", msg);
+    free(msg);
+    return NULL;
+}
+
+static void rc_emit_ready_oslog(const char *msg) {
+    if (access("/var/run/logd.sock", F_OK) == 0) {
+        RC_LOG("%s", msg);
+        return;
+    }
+    char *copy = strdup(msg);
+    if (!copy) {
+        RC_LOG("%s", msg);
+        return;
+    }
+    pthread_t th;
+    if (pthread_create(&th, NULL, rc_ready_oslog_thread, copy) == 0) {
+        pthread_detach(th);
+    } else {
+        RC_LOG("%s", copy);
+        free(copy);
+    }
+}
 
 extern kern_return_t task_map_corpse_info_64(
     task_t task,
@@ -446,6 +494,9 @@ write_crash_report(task_t task_port, thread_t thread_port,
     fprintf(stderr, "ReportCrash: wrote %s (pid=%d sig=%s far=0x%llx)\n",
             final_path, meta.pid, sig_name(bsd_sig), (unsigned long long)fault_addr);
     fflush(stderr);
+    RC_LOG_ERROR("crash report written path=%s proc=%s pid=%d sig=%s far=0x%llx",
+                 final_path, meta.proc_name, meta.pid, sig_name(bsd_sig),
+                 (unsigned long long)fault_addr);
 
     free(imgs);
 }
@@ -453,6 +504,7 @@ write_crash_report(task_t task_port, thread_t thread_port,
 int
 main(void)
 {
+    g_oslog = os_log_create("com.apple.ReportCrash", "crash");
     signal(SIGPIPE, SIG_IGN);
     ensure_dir(CRASH_DIR);
 
@@ -460,12 +512,14 @@ main(void)
     kern_return_t kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &exc_port);
     if (kr != KERN_SUCCESS) {
         fprintf(stderr, "ReportCrash: mach_port_allocate failed: %d\n", kr);
+        RC_LOG_ERROR("mach_port_allocate failed kr=%d", (int)kr);
         return 1;
     }
 
     kr = mach_port_insert_right(mach_task_self(), exc_port, exc_port, MACH_MSG_TYPE_MAKE_SEND);
     if (kr != KERN_SUCCESS) {
         fprintf(stderr, "ReportCrash: mach_port_insert_right failed: %d\n", kr);
+        RC_LOG_ERROR("mach_port_insert_right failed kr=%d", (int)kr);
         return 1;
     }
 
@@ -475,11 +529,19 @@ main(void)
         THREAD_STATE_NONE);
     if (kr != KERN_SUCCESS) {
         fprintf(stderr, "ReportCrash: host_set_exception_ports(EXC_MASK_CORPSE_NOTIFY) failed: %d\n", kr);
+        RC_LOG_ERROR("host_set_exception_ports(EXC_MASK_CORPSE_NOTIFY) failed kr=%d", (int)kr);
         return 1;
     }
 
     fprintf(stderr, "ReportCrash: registered host EXC_MASK_CORPSE_NOTIFY handler (pid=%d)\n", getpid());
     fflush(stderr);
+    {
+        char ready_msg[192];
+        snprintf(ready_msg, sizeof(ready_msg),
+                 "ReportCrash ready host EXC_MASK_CORPSE_NOTIFY handler pid=%d",
+                 (int)getpid());
+        rc_emit_ready_oslog(ready_msg);
+    }
 
     for (;;) {
         struct mach_exc_raise_req req;
@@ -492,6 +554,7 @@ main(void)
                       MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         if (kr != KERN_SUCCESS) {
             fprintf(stderr, "ReportCrash: mach_msg receive error: %d\n", kr);
+            RC_LOG_ERROR("mach_msg receive error kr=%d", (int)kr);
             continue;
         }
 
