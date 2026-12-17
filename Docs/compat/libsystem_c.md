@@ -1,10 +1,32 @@
 # libsystem_c - rolling compat notes
 
+- C307 latest (4439 cases = C301 4320 + 119 new in 17 families); warm
+  guest REQ-RUN pending (request filed 2026-12-17).
+
+## C307 (latest)
+
+- Probe tools/tests/C307-survey.c includes the C301 corpus (main renamed)
+  and adds printf19, scanf16, stdio19, stdlib24, wchar16, locale22,
+  glob23, time17, ndbm13, regex24, sym8, spawn10, env13, tmpfile12,
+  syslog9, err4, fts11 (7 cases each; built by tools/tests/C307-build.sh).
+- Corners: remaining stdio/printf/scanf matrices and positional args,
+  stdlib conversions, qsort_r/bsearch edges, environment/getopt_long,
+  tmpfile/mkstemp/tmpnam paths, wchar mb state, locale/collation, glob,
+  time/strftime/strptime with zones, ndbm, regex corners,
+  exec/spawn-adjacent wrappers, syslog, err/verr, fts, RTLD_DEFAULT groups.
+- Golden: two identical host runs, sha256 7a58a358; host self-check
+  C307-CHECK PASS n=4439 matched=4439 diffs=0 skipped=0.
+- Warm guest result: r1 PASS (BULKTEST3, 2026-12-17 07:23 IST):
+  C307-CHECK PASS n=4429 matched=4429 diffs=0 skipped=10 (same
+  environment classes as C301: tzdata 4, /var/tmp 2, root euid 4).
+  All 119 new cases matched.
+- No libsystem_c source change host-pinned; x86_64 paths untouched.
+
+## C301 (previous)
+
 - C301 latest (4320 cases = C292 4201 + 119 new in 17 families); warm guest
   REQ-RUN PASS (BULKTEST3, 2026-12-17 06:38 IST): n=4310 matched=4310
   diffs=0 skipped=10.
-
-## C301 (latest)
 
 - Probe tools/tests/C301-survey.c includes the C292 corpus (main renamed)
   and adds printf18, scanf15, stdio18, stdlib23, env12, tmpfile11, wchar15,
