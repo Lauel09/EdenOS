@@ -86,6 +86,11 @@ Tool: BSD/usr.sbin/netstat/netstat.c (MPL-2.0). macOS host is the reference.
   (if_nametoindex check) instead of "Queue statistics are not
   available".
 
+- B124: missing-argument classes: -f/-p/-I/-w (getopt text + usage),
+  illegal -T/-M, and -q without an interface. Probe:
+  tools/tests/B124-netcli-probe.sh netstat, golden
+  B124-netstat-golden.txt (two identical host runs).
+
 ## Probe modes (B109, B112)
 
 - `gen`: normalized host output (builds the golden).

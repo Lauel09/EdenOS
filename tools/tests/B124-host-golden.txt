@@ -1,0 +1,30 @@
+## host -t 12345 localhost
+rc=2
+[stdout]
+[stderr]
+host: invalid type: 12345
+## host -t 65536 localhost
+rc=2
+[stdout]
+[stderr]
+host: invalid type: 65536
+## host -t -1 localhost
+rc=2
+[stdout]
+[stderr]
+host: invalid type: -1
+## host -c abc localhost
+rc=2
+[stdout]
+[stderr]
+host: invalid class: abc
+## host -c 12345 localhost
+rc=2
+[stdout]
+[stderr]
+host: invalid class: 12345
+## host -V extra
+rc=0
+[stdout]
+[stderr]
+host 9.10.6

@@ -71,6 +71,13 @@ Tool: BSD/sbin/ping (ping.c, ping6.c). macOS host is the reference.
   probe is root. The guest image has no su/sudo and the host has no
   working sudo, so no root golden and no unprivileged guest run exist.
 
+- B124: ping6 -P is rejected (invalid option + usage, like the host),
+  -K with an invalid service type warns the host's exact (typo'd)
+  `ping6: setsockopt(SO_NET_SERVICE_TYPE: Invalid argument` and still
+  pings (exit 0), and -z bad/out-of-range values print
+  `illegal TOS value -- <v>`. Probe: tools/tests/B124-netcli-probe.sh
+  ping6, golden B124-ping6-golden.txt (two identical host runs).
+
 ## Related
 
 - B99: loopback edge cases (-c/-t/-i/-W minimums, exit codes,

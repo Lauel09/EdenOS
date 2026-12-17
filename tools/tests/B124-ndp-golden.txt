@@ -1,0 +1,63 @@
+## ndp -d ::1 extra
+rc=1
+[stdout]
+usage: ndp hostname
+       ndp -a[lntx]
+       ndp -A wait [-nt]
+       ndp -c[nt]
+       ndp -d[nt] hostname
+       ndp -f[nt] filename
+       ndp -H
+       ndp -i interface [flags...]
+       ndp -I [interface | delete]
+       ndp -p
+       ndp -P
+       ndp -r
+       ndp -R
+       ndp -s hostname ether_addr [temp] [proxy]
+       ndp -w
+       ndp -W cfgfile
+       ndp -z[n]
+[stderr]
+## ndp -f /dev/null extra
+rc=1
+[stdout]
+usage: ndp hostname
+       ndp -a[lntx]
+       ndp -A wait [-nt]
+       ndp -c[nt]
+       ndp -d[nt] hostname
+       ndp -f[nt] filename
+       ndp -H
+       ndp -i interface [flags...]
+       ndp -I [interface | delete]
+       ndp -p
+       ndp -P
+       ndp -r
+       ndp -R
+       ndp -s hostname ether_addr [temp] [proxy]
+       ndp -w
+       ndp -W cfgfile
+       ndp -z[n]
+[stderr]
+## ndp -W 1 2
+rc=1
+[stdout]
+usage: ndp hostname
+       ndp -a[lntx]
+       ndp -A wait [-nt]
+       ndp -c[nt]
+       ndp -d[nt] hostname
+       ndp -f[nt] filename
+       ndp -H
+       ndp -i interface [flags...]
+       ndp -I [interface | delete]
+       ndp -p
+       ndp -P
+       ndp -r
+       ndp -R
+       ndp -s hostname ether_addr [temp] [proxy]
+       ndp -w
+       ndp -W cfgfile
+       ndp -z[n]
+[stderr]

@@ -24,6 +24,12 @@ Tool: BSD/usr.sbin/ifconfig. macOS host is the reference.
   with a named interface now apply selected() to that interface (it
   printed the interface regardless of up/down state).
 
+- B124: lo0 display shapes `lo0 inet|inet6|link|ether` (flags, mtu,
+  options, inet/inet6 and nd6 lines). Probe:
+  tools/tests/B124-netcli-probe.sh ifconfig, golden
+  B124-ifconfig-golden.txt (two identical host runs); B121's guest run
+  showed the lo0 fields match the host.
+
 ## Related
 
 - B105/B107: listing detail and -C/-L/-X modifiers.

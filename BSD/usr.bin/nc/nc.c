@@ -477,6 +477,7 @@ main(int argc, char **argv)
 	int i, lmode = 0, fd;
 	unsigned short sport = 0;
 	const char *host = NULL, *portstr = NULL, *path = NULL;
+	const char *sportstr = NULL;
 	const char *arg, *pos[2];
 	int npos = 0;
 
@@ -486,7 +487,7 @@ main(int argc, char **argv)
 			const char *p;
 			if (strcmp(a, "-p") == 0) {
 				if (++i >= argc) usage();
-				sport = (unsigned short)atoi(argv[i]);
+				sportstr = argv[i];
 				continue;
 			}
 			for (p = a + 1; *p; p++) {
@@ -539,10 +540,12 @@ next:
 		else
 			usage();
 	}
-	if (zeromode && lmode)
-		errx(1, "cannot use -z and -l");
 	if (source != NULL && lmode)
 		errx(1, "cannot use -s and -l");
+	if (sportstr != NULL && lmode)
+		errx(1, "cannot use -p and -l");
+	if (zeromode && lmode)
+		errx(1, "cannot use -z and -l");
 	if (unixsock) {
 		if (npos != 1)
 			usage();
@@ -565,6 +568,9 @@ next:
 			usage();
 	}
 
+	if (keepmode && !lmode)
+		errx(1, "must use -l with -k");
+
 	if (unixsock) {
 		if (zeromode) {
 			close(unix_connect(path));
@@ -574,6 +580,25 @@ next:
 	} else {
 		if (portstr == NULL)
 			usage();
+		if (sportstr != NULL) {
+			struct addrinfo hints, *res;
+			int rc;
+
+			memset(&hints, 0, sizeof(hints));
+			hints.ai_family = AF_UNSPEC;
+			hints.ai_socktype = SOCK_STREAM;
+			hints.ai_flags = AI_PASSIVE;
+			rc = getaddrinfo(NULL, sportstr, &hints, &res);
+			if (rc != 0)
+				errx(1, "getaddrinfo: %s", gai_strerror(rc));
+			if (res->ai_family == AF_INET6)
+				sport = ntohs(((struct sockaddr_in6 *)
+				    res->ai_addr)->sin6_port);
+			else
+				sport = ntohs(((struct sockaddr_in *)
+				    res->ai_addr)->sin_port);
+			freeaddrinfo(res);
+		}
 		if (zeromode) {
 			connect_mode(host != NULL ? host : "127.0.0.1",
 			    portstr, sport);

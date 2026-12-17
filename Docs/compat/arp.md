@@ -23,6 +23,10 @@ Tool: BSD/usr.sbin/arp. macOS host is the reference.
   Probe: tools/tests/B121-nbr-probe.sh, golden B121-nbr-golden.txt
   (two identical host runs).
 
+- B124: -a with a hostname is usage, and -i lo0 -n 127.0.0.1 prints
+  the no-entry text. Probe: tools/tests/B124-netcli-probe.sh arp,
+  golden B124-arp-golden.txt (two identical host runs).
+
 ## Related
 
 - B95: -a/-l/-x live table shapes.

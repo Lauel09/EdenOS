@@ -26,6 +26,11 @@ Tool: BSD/usr.sbin/ndp. macOS host is the reference.
   are not run. Probe: tools/tests/B121-nbr-probe.sh, golden
   B121-nbr-golden.txt (two identical host runs).
 
+- B124: -d/-f/-W with a second operand print usage (the host requires
+  exactly one); the guest probe runs as root, so only the usage path is
+  pinned, never a real delete. Probe: tools/tests/B124-netcli-probe.sh
+  ndp, golden B124-ndp-golden.txt (two identical host runs).
+
 ## Related
 
 - B95: -a/-l table shapes.

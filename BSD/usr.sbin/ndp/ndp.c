@@ -223,11 +223,11 @@ main(int argc, char *argv[])
 		else
 			dump(NULL);
 	} else if (dflag) {
-		if (argc < 1)
+		if (argc != 1)
 			usage();
 		delete(argv[0]);
 	} else if (fflag) {
-		if (argc < 1)
+		if (argc != 1)
 			usage();
 		file(argv[0]);
 	} else if (pflag) {
@@ -247,7 +247,7 @@ main(int argc, char *argv[])
 	} else if (wflag) {
 		read_cga_parameters();
 	} else if (Wflag) {
-		if (argc < 1)
+		if (argc != 1)
 			usage();
 		write_cga_parameters(argv[0]);
 	} else if (zflag) {

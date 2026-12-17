@@ -48,3 +48,6 @@ Tool: BSD/usr.sbin/configd/scutil.tproj. macOS host is the reference.
   reach com.apple.SystemConfiguration.configd (...)` and --show demands
   an argument, so the configd paths cannot be host-pinned; the guest
   answer depends on whether configd runs there.
+- B124: DNS/config display stays host-only: the shipped scutil is not
+  the Apple tool, so --dns/--show/--get shapes can only be
+  property-gated (B121) and --dns values depend on configd.

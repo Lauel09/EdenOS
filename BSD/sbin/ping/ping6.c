@@ -439,8 +439,6 @@ ping6(int argc, char *argv[])
 				errx(EX_USAGE, "bad network service type: `%s'",
 				    optarg);
 			break;
-		case 'P':
-			break;
 #endif
 		case 'b':
 #if defined(SO_SNDBUF) && defined(SO_RCVBUF)
@@ -743,10 +741,10 @@ ping6(int argc, char *argv[])
 		case 'z':		/* traffic class */
 			tclass = strtol(optarg, &e, 10);
 			if (*optarg == '\0' || *e != '\0')
-				errx(1, "illegal traffic class %s", optarg);
+				errx(1, "illegal TOS value -- %s", optarg);
 			if (255 < tclass || tclass < -1)
 				errx(1,
-				    "illegal traffic class -- %s", optarg);
+				    "illegal TOS value -- %s", optarg);
 			break;
 #ifdef IPSEC
 #ifdef IPSEC_POLICY_IPSEC
@@ -1149,7 +1147,7 @@ ping6(int argc, char *argv[])
 	if (nst != -2 &&
 	    setsockopt(ssend, SOL_SOCKET, SO_NET_SERVICE_TYPE, &nst,
 	    sizeof(nst)) < 0)
-		err(1, "setsockopt(SO_NET_SERVICE_TYPE)");
+		warn("setsockopt(SO_NET_SERVICE_TYPE");
 #endif
 
 #ifdef IPV6_VLAN_PCP

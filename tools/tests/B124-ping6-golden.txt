@@ -1,0 +1,36 @@
+## ping6 -P 1 -c 1 ::1
+rc=1
+[stdout]
+[stderr]
+ping6: invalid option -- P
+usage: ping6 [-DdfHmnNoqrRtvwW] [-a addrtype] [-b bufsiz] [-c count]
+             [-g gateway] [-h hoplimit] [-I interface] [-i wait] [-l preload]
+             [-p pattern] [-S sourceaddr] [-s packetsize] [-z tclass] [-k traffic_class] [-K net_service_type] [hops ...] host
+Apple specific options (to be specified before hops or host like all options)
+            -b boundif           # bind the socket to the interface
+            -k traffic_class     # set traffic class socket option
+            -K net_service_type  # set traffic class socket options
+            --apple-connect      # call connect(2) in the socket
+            --apple-time         # display current time
+            --apple-print-id     # display echo ID
+            --apple-print-req    # display echo request
+## ping6 -K 300 -c 1 ::1
+rc=0
+[stdout]
+PING6(56=40+8+8 bytes) ::1 --> ::1
+16 bytes from ::1, icmp_seq=0 hlim=64 time=T ms
+--- ::1 ping6 statistics ---
+1 packets transmitted, 1 packets received, 0.0% packet loss
+round-trip min/avg/max/std-dev = M
+[stderr]
+ping6: setsockopt(SO_NET_SERVICE_TYPE: Invalid argument
+## ping6 -z 256 -c 1 ::1
+rc=1
+[stdout]
+[stderr]
+ping6: illegal TOS value -- 256
+## ping6 -z abc -c 1 ::1
+rc=1
+[stdout]
+[stderr]
+ping6: illegal TOS value -- abc

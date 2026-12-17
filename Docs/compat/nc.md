@@ -44,6 +44,13 @@ Tool: BSD/usr.bin/nc/nc.c (BSD-2-Clause clean-room). macOS host is the reference
     listen address is given.
   - Probe: tools/tests/B116-nc-probe.sh, golden B116-nc-golden.txt.
 
+- B124: -p source port is resolved like the host (getaddrinfo service
+  lookup: numeric 0..65535 or a service name; anything else is
+  `nc: getaddrinfo: nodename nor servname provided, or not known`),
+  `-p` with `-l` is `cannot use -p and -l`, `-k` without `-l` is
+  `must use -l with -k`. Probe: tools/tests/B124-netcli-probe.sh nc,
+  golden B124-nc-golden.txt (two identical host runs).
+
 ## Probe design
 
 - `gen` writes the host golden; `check` re-runs it and diffs. Every

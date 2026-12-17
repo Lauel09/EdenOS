@@ -31,6 +31,11 @@ Tool: BSD/sbin/route. macOS host is the reference.
   tools/tests/B122-route-probe.sh, golden B122-route-golden.txt (two
   identical host runs). Nothing here alters the routing table.
 
+- B124: monitor argument errors in the family probe (monitor -inet foo,
+  monitor foo bar, -q monitor foo). Probe:
+  tools/tests/B124-netcli-probe.sh route, golden B124-route-golden.txt
+  (two identical host runs). Nothing here alters the routing table.
+
 ## Known gaps (documented, not gated)
 
 - `route flush` alters the table, so it stays out of the probes. The

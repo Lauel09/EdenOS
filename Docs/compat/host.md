@@ -28,6 +28,11 @@ Tool: BSD/usr.bin/host/host.c (MPL-2.0 reimplementation of BIND host
   Probe: tools/tests/B121-host-probe.sh, golden B121-host-golden.txt
   (two identical host runs).
 
+- B124: numeric type/class range errors (-t 12345/-t 65536/-t -1,
+  -c 12345) and -V with an extra operand (prints the version, ignores
+  it). Probe: tools/tests/B124-netcli-probe.sh host, golden
+  B124-host-golden.txt (two identical host runs).
+
 ## Known gaps (documented, not gated)
 
 - dig(1) is not shipped; only host(1) is.
