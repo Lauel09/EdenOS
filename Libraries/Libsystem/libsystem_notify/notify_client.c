@@ -825,15 +825,24 @@ _notify_lib_init_locked(notify_globals_t globals, uint32_t event)
 	/* But then we don't need dispatch_once -- clean this up in 39829810 */
 	os_unfair_lock_assert_owner(&globals->notify_lock);
 	
-	/* Look up the notifyd server port just once. */
+	/* Look up the notifyd server port; retry if an early-boot lookup failed
+	 * before launchd finished loading com.apple.notifyd.plist. */
 	kstatus = KERN_SUCCESS;
-	dispatch_once(&globals->notify_server_port_once, ^{
+	if (!MACH_PORT_VALID(globals->notify_server_port))
+	{
+		if (bootstrap_port == MACH_PORT_NULL)
+		{
+			return NOTIFY_STATUS_SERVER_NOT_FOUND;
+		}
 		kstatus = bootstrap_look_up2(bootstrap_port, NOTIFY_SERVICE_NAME, &globals->notify_server_port, 0, BOOTSTRAP_PRIVILEGED_SERVER);
-	});
+	}
 
 	if ((kstatus != KERN_SUCCESS) || !(MACH_PORT_VALID(globals->notify_server_port)))
 	{
-		EDEN_UNIMPL_LOG("libsystem_notify", notifyd_unreachable);
+		if (getpid() > 2)
+		{
+			EDEN_UNIMPL_LOG("libsystem_notify", notifyd_unreachable);
+		}
 		return NOTIFY_STATUS_SERVER_NOT_FOUND;
 	}
 

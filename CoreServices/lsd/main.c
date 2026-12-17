@@ -92,6 +92,7 @@ static int run_socket_loop(ls_db_t *db, const char *sock_path) {
         close(srv);
         return -1;
     }
+    fprintf(stderr, "lsd: listening on %s\n", sock_path);
 
     while (!g_stop) {
         int cfd = accept(srv, NULL, NULL);

@@ -48,10 +48,18 @@ static CFTypeRef _CFApplicationPreferencesCreateValueForKey2(_CFApplicationPrefe
 
 // Right now, nothing is getting destroyed pretty much ever.  We probably don't want this to be the case, but it's very tricky - domains live in the cache as well as a given application's preferences, and since they're not CFTypes, there's no reference count.  Also, it's not clear we ever want domains destroyed.  When they're synchronized, they clear their internal state (to force reading from the disk again), so they're not very big.... REW, 12/17/98
 
+extern CFPropertyListRef _CFPrefsdCopyAppValue(CFStringRef key, CFStringRef appName, Boolean *handled);
+extern Boolean _CFPrefsdSetValue(CFStringRef key, CFTypeRef value, CFStringRef appName, CFStringRef user, CFStringRef host);
+extern Boolean _CFPrefsdSynchronize(CFStringRef appName, CFStringRef user, CFStringRef host, Boolean *handled);
+
 CFPropertyListRef CFPreferencesCopyAppValue(CFStringRef key, CFStringRef appName) {
     _CFApplicationPreferences *standardPrefs;
     CFAssert1(appName != NULL, __kCFLogAssertion, "%s(): Cannot access application preferences with a NULL application name", __PRETTY_FUNCTION__);
     CFAssert1(key != NULL, __kCFLogAssertion, "%s(): Cannot access preferences with a NULL key", __PRETTY_FUNCTION__);
+
+    Boolean handled = false;
+    CFPropertyListRef remote = _CFPrefsdCopyAppValue(key, appName, &handled);
+    if (handled) return remote;
     
     standardPrefs = _CFStandardApplicationPreferences(appName);
     return standardPrefs ? _CFApplicationPreferencesCreateValueForKey2(standardPrefs, key) : NULL;
@@ -171,6 +179,10 @@ void CFPreferencesSetAppValue(CFStringRef key, CFTypeRef value, CFStringRef appN
     CFAssert1(appName != NULL, __kCFLogAssertion, "%s(): Cannot access application preferences with a NULL application name", __PRETTY_FUNCTION__);
     CFAssert1(key != NULL, __kCFLogAssertion, "%s(): Cannot access preferences with a NULL key", __PRETTY_FUNCTION__);
 
+    if (_CFPrefsdSetValue(key, value, appName, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)) {
+        return;
+    }
+
     standardPrefs = _CFStandardApplicationPreferences(appName);
     if (standardPrefs) {
         if (value) _CFApplicationPreferencesSet(standardPrefs, key, value);
@@ -186,6 +198,10 @@ Boolean CFPreferencesAppSynchronize(CFStringRef appName) {
     _CFApplicationPreferences *standardPrefs;
     Boolean result;
     CFAssert1(appName != NULL, __kCFLogAssertion, "%s(): Cannot access application preferences with a NULL application name", __PRETTY_FUNCTION__);
+
+    Boolean handled = false;
+    Boolean ok = _CFPrefsdSynchronize(appName, kCFPreferencesCurrentUser, kCFPreferencesAnyHost, &handled);
+    if (handled) return ok;
     
     // Do not call _CFStandardApplicationPreferences(), as we do not want to create the preferences only to synchronize
     __CFLock(&__CFApplicationPreferencesLock);

@@ -218,7 +218,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    xpc_connection_set_event_handler(listener, ^(xpc_object_t event) {
+    void (^accept_handler)(xpc_object_t) = ^(xpc_object_t event) {
         if (xpc_get_type(event) != XPC_TYPE_CONNECTION) return;
         xpc_connection_t peer = (xpc_connection_t)event;
         uint64_t peer_id = register_peer(&g_dn, peer);
@@ -236,7 +236,19 @@ int main(int argc, char **argv) {
             }
         });
         xpc_connection_resume(peer);
-    });
+    };
+
+    xpc_connection_set_event_handler(listener, accept_handler);
+
+    xpc_connection_t agent_listener = NULL;
+    if (strcmp(service, DN_SERVICE_DAEMON) == 0) {
+        agent_listener = xpc_connection_create_mach_service(
+            DN_SERVICE_AGENT, q, XPC_CONNECTION_MACH_SERVICE_LISTENER);
+        if (agent_listener) {
+            xpc_connection_set_event_handler(agent_listener, accept_handler);
+            xpc_connection_resume(agent_listener);
+        }
+    }
 
     signal(SIGTERM, SIG_IGN);
     dispatch_source_t term =
@@ -244,12 +256,14 @@ int main(int argc, char **argv) {
                                dispatch_get_main_queue());
     dispatch_source_set_event_handler(term, ^{
         xpc_connection_cancel(listener);
+        if (agent_listener) xpc_connection_cancel(agent_listener);
         dn_broker_destroy(g_dn.broker);
         exit(0);
     });
     dispatch_resume(term);
 
     xpc_connection_resume(listener);
+    fprintf(stderr, "distnoted: listening on %s\n", service);
     dispatch_main();
     return 0;
 }

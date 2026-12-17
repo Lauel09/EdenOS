@@ -78,6 +78,7 @@ SRCS = A8CFInit.c \
 	CFPlugIn_Instance.c \
 	CFPlugIn_PlugIn.c \
 	CFPreferences.c \
+	CFPrefsdClient.c \
 	CFPropertyList.c \
 	CFRunArray.c \
 	CFRunLoop.c \

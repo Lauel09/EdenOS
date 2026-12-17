@@ -53,7 +53,12 @@ static void handle_message(xpc_connection_t peer, xpc_object_t req) {
 	const char *domain = xpc_dictionary_get_string(req, "CFPreferencesDomain");
 	bool any_user = xpc_dictionary_get_bool(req, "CFPreferencesAnyUser");
 	bool cur_host = xpc_dictionary_get_bool(req, "CFPreferencesCurrentHost");
-	cfprefs_user_scope_t u_scope = (g_daemon_mode || any_user)
+	const char *req_home = xpc_dictionary_get_string(req, "CFPreferencesHomeDir");
+	const char *saved_home = g_store.env.home_dir;
+	if (!any_user && req_home && req_home[0] == '/') {
+		g_store.env.home_dir = req_home;
+	}
+	cfprefs_user_scope_t u_scope = any_user
 		? CFPREFS_USER_ANY : CFPREFS_USER_CURRENT;
 	cfprefs_host_scope_t h_scope = cur_host
 		? CFPREFS_HOST_CURRENT : CFPREFS_HOST_ANY;
@@ -193,6 +198,7 @@ static void handle_message(xpc_connection_t peer, xpc_object_t req) {
 		break;
 	}
 
+	g_store.env.home_dir = saved_home;
 	xpc_connection_send_message(peer, reply);
 	xpc_release(reply);
 }
@@ -245,6 +251,11 @@ int main(int argc, char **argv) {
 	}
 
 	int rc = cfprefs_store_init(&g_store, &env, shmem_path);
+	if (rc != 0 && !shmem_override && g_daemon_mode) {
+		snprintf(shmem_path, sizeof(shmem_path), "%s/tmp/cfprefsd.daemon.shmem",
+		         root_prefix);
+		rc = cfprefs_store_init(&g_store, &env, shmem_path);
+	}
 	if (rc != 0) {
 		fprintf(stderr, "cfprefsd: store init failed (%s): %s\n",
 		        shmem_path, strerror(-rc));
@@ -253,15 +264,7 @@ int main(int argc, char **argv) {
 
 	dispatch_queue_t q = dispatch_queue_create("com.apple.cfprefsd.main",
 	                                           DISPATCH_QUEUE_SERIAL);
-	xpc_connection_t listener = xpc_connection_create_mach_service(
-		service_name, q, XPC_CONNECTION_MACH_SERVICE_LISTENER);
-	if (!listener) {
-		fprintf(stderr, "cfprefsd: failed to create Mach service %s\n", service_name);
-		cfprefs_store_destroy(&g_store);
-		return 1;
-	}
-
-	xpc_connection_set_event_handler(listener, ^(xpc_object_t event) {
+	void (^accept_handler)(xpc_object_t) = ^(xpc_object_t event) {
 		if (xpc_get_type(event) == XPC_TYPE_CONNECTION) {
 			xpc_connection_t peer = (xpc_connection_t)event;
 			xpc_connection_set_target_queue(peer, q);
@@ -272,10 +275,30 @@ int main(int argc, char **argv) {
 			});
 			xpc_connection_resume(peer);
 		}
-	});
+	};
+
+	xpc_connection_t listener = xpc_connection_create_mach_service(
+		service_name, q, XPC_CONNECTION_MACH_SERVICE_LISTENER);
+	if (!listener) {
+		fprintf(stderr, "cfprefsd: failed to create Mach service %s\n", service_name);
+		cfprefs_store_destroy(&g_store);
+		return 1;
+	}
+	xpc_connection_set_event_handler(listener, accept_handler);
+
+	xpc_connection_t agent_listener = NULL;
+	if (g_daemon_mode) {
+		agent_listener = xpc_connection_create_mach_service(
+			"com.apple.cfprefsd.agent", q, XPC_CONNECTION_MACH_SERVICE_LISTENER);
+		if (agent_listener) {
+			xpc_connection_set_event_handler(agent_listener, accept_handler);
+			xpc_connection_resume(agent_listener);
+		}
+	}
 
 	signal(SIGPIPE, SIG_IGN);
 	xpc_connection_resume(listener);
+	fprintf(stderr, "cfprefsd: listening on %s\n", service_name);
 	dispatch_main();
 	return 0;
 }

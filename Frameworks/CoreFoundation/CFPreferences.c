@@ -249,10 +249,21 @@ static CFMutableDictionaryRef  domainCache = NULL; // mutable
 
 // Public API
 
+extern CFPropertyListRef _CFPrefsdCopyValue(CFStringRef key, CFStringRef appName, CFStringRef user, CFStringRef host, Boolean *handled);
+extern CFDictionaryRef _CFPrefsdCopyMultiple(CFArrayRef keysToFetch, CFStringRef appName, CFStringRef user, CFStringRef host, Boolean *handled);
+extern Boolean _CFPrefsdSetValue(CFStringRef key, CFTypeRef value, CFStringRef appName, CFStringRef user, CFStringRef host);
+extern Boolean _CFPrefsdSetMultiple(CFDictionaryRef keysToSet, CFArrayRef keysToRemove, CFStringRef appName, CFStringRef user, CFStringRef host);
+extern Boolean _CFPrefsdSynchronize(CFStringRef appName, CFStringRef user, CFStringRef host, Boolean *handled);
+extern CFArrayRef _CFPrefsdCopyKeyList(CFStringRef appName, CFStringRef user, CFStringRef host, Boolean *handled);
+
 CFTypeRef  CFPreferencesCopyValue(CFStringRef  key, CFStringRef  appName, CFStringRef  user, CFStringRef  host) {
     CFPreferencesDomainRef domain;
     CFAssert1(appName != NULL && user != NULL && host != NULL, __kCFLogAssertion, "%s(): Cannot access preferences for a NULL application name, user, or host", __PRETTY_FUNCTION__);
     CFAssert1(key != NULL, __kCFLogAssertion, "%s(): Cannot access preferences with a NULL key", __PRETTY_FUNCTION__);
+
+    Boolean handled = false;
+    CFPropertyListRef remote = _CFPrefsdCopyValue(key, appName, user, host, &handled);
+    if (handled) return remote;
     
     domain = _CFPreferencesStandardDomain(appName, user, host);
     if (domain) {
@@ -271,6 +282,10 @@ CFDictionaryRef CFPreferencesCopyMultiple(CFArrayRef keysToFetch, CFStringRef ap
     __CFGenericValidateType(appName, CFStringGetTypeID());
     __CFGenericValidateType(user, CFStringGetTypeID());
     __CFGenericValidateType(host, CFStringGetTypeID());
+
+    Boolean handled = false;
+    CFDictionaryRef remote = _CFPrefsdCopyMultiple(keysToFetch, appName, user, host, &handled);
+    if (handled) return remote;
 
     domain = _CFPreferencesStandardDomain(appName, user, host);
     if (!domain) return NULL;
@@ -300,6 +315,10 @@ void CFPreferencesSetValue(CFStringRef  key, CFTypeRef  value, CFStringRef  appN
     CFAssert1(appName != NULL && user != NULL && host != NULL, __kCFLogAssertion, "%s(): Cannot access preferences for a NULL application name, user, or host", __PRETTY_FUNCTION__);
     CFAssert1(key != NULL, __kCFLogAssertion, "%s(): Cannot access preferences with a NULL key", __PRETTY_FUNCTION__);
 
+    if (_CFPrefsdSetValue(key, value, appName, user, host)) {
+        return;
+    }
+
     domain = _CFPreferencesStandardDomain(appName, user, host);
     if (domain) {
         _CFPreferencesDomainSet(domain, key, value);
@@ -317,6 +336,10 @@ void CFPreferencesSetMultiple(CFDictionaryRef keysToSet, CFArrayRef keysToRemove
     __CFGenericValidateType(appName, CFStringGetTypeID());
     __CFGenericValidateType(user, CFStringGetTypeID());
     __CFGenericValidateType(host, CFStringGetTypeID());
+
+    if (_CFPrefsdSetMultiple(keysToSet, keysToRemove, appName, user, host)) {
+        return;
+    }
 
     CFTypeRef *keys = NULL;
     CFTypeRef *values;
@@ -355,6 +378,10 @@ Boolean CFPreferencesSynchronize(CFStringRef  appName, CFStringRef  user, CFStri
     CFPreferencesDomainRef domain;
     CFAssert1(appName != NULL && user != NULL && host != NULL, __kCFLogAssertion, "%s(): Cannot access preferences for a NULL application name, user, or host", __PRETTY_FUNCTION__);
 
+    Boolean handled = false;
+    Boolean ok = _CFPrefsdSynchronize(appName, user, host, &handled);
+    if (handled) return ok;
+
     domain = _CFPreferencesStandardDomain(appName, user, host);
     if(domain) _CFApplicationPreferencesDomainHasChanged(domain);
     
@@ -371,6 +398,10 @@ CFArrayRef  CFPreferencesCopyApplicationList(CFStringRef  user, CFStringRef  hos
 CFArrayRef  CFPreferencesCopyKeyList(CFStringRef  appName, CFStringRef  user, CFStringRef  host) {
     CFPreferencesDomainRef domain;
     CFAssert1(appName != NULL && user != NULL && host != NULL, __kCFLogAssertion, "%s(): Cannot access preferences for a NULL application name, user, or host", __PRETTY_FUNCTION__);
+
+    Boolean handled = false;
+    CFArrayRef remote = _CFPrefsdCopyKeyList(appName, user, host, &handled);
+    if (handled) return remote;
 
     domain = _CFPreferencesStandardDomain(appName, user, host);
     if (!domain) {

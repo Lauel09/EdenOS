@@ -161,6 +161,9 @@ static int f16_dn_ensure_conn(void) {
             if (svc == MACH_PORT_NULL &&
                 bootstrap_look_up_per_user(bp, F16_DN_SERVICE, getuid(), &svc) != KERN_SUCCESS)
                 svc = MACH_PORT_NULL;
+            if (svc == MACH_PORT_NULL &&
+                bootstrap_look_up(bp, "com.apple.distributed_notifications@1v3", &svc) != KERN_SUCCESS)
+                svc = MACH_PORT_NULL;
         }
         if (svc != MACH_PORT_NULL) {
             /* The resolved service port name is the connection's remote port:
@@ -219,23 +222,20 @@ void F16CFDistAddObserver(CFNotificationCenterRef center, const void *observer,
     const char *obuf = f16_dn_utf8_dup(objStr);
     if (obuf) xpc_dictionary_set_string(msg, "object", obuf);
     xpc_dictionary_set_uint64(msg, "suspension", (uint64_t)suspensionBehavior);
-    dispatch_queue_t q = f16_dn_queue;
-    xpc_connection_send_message_with_reply(f16_dn_conn, msg, q, ^(xpc_object_t reply) {
-        if (xpc_get_type(reply) != XPC_TYPE_DICTIONARY) {
-            const char *d = xpc_dictionary_get_string(reply, XPC_ERROR_KEY_DESCRIPTION);
-            fprintf(stderr, "F16CFDistClient: register reply error %s\n", d ? d : "?");
-            free((void *)nbuf); free((void *)obuf);
-            return;
-        }
-        free((void *)nbuf); free((void *)obuf);
-        if (xpc_dictionary_get_int64(reply, "status") != 0) return;
-        uint64_t tok = xpc_dictionary_get_uint64(reply, "token");
-        pthread_mutex_lock(&f16_dn_lock);
-        for (size_t i = 0; i < f16_dn_count; i++)
-            if (f16_dn_obs[i].local_id == local_id) f16_dn_obs[i].token = tok;
-        pthread_mutex_unlock(&f16_dn_lock);
-    });
+    xpc_object_t reply = xpc_connection_send_message_with_reply_sync(f16_dn_conn, msg);
+    free((void *)nbuf); free((void *)obuf);
     xpc_release(msg);
+    if (reply) {
+        if (xpc_get_type(reply) == XPC_TYPE_DICTIONARY &&
+            xpc_dictionary_get_int64(reply, "status") == 0) {
+            uint64_t tok = xpc_dictionary_get_uint64(reply, "token");
+            pthread_mutex_lock(&f16_dn_lock);
+            for (size_t i = 0; i < f16_dn_count; i++)
+                if (f16_dn_obs[i].local_id == local_id) f16_dn_obs[i].token = tok;
+            pthread_mutex_unlock(&f16_dn_lock);
+        }
+        xpc_release(reply);
+    }
 }
 
 static int f16_dn_matches(const f16_dn_observer_t *e, const void *observer,
@@ -326,18 +326,16 @@ void F16CFDistPost(CFStringRef name, const void *object, CFDictionaryRef userInf
         }
     }
     xpc_dictionary_set_uint64(msg, "options", (uint64_t)options);
-    dispatch_queue_t q = f16_dn_queue;
-    xpc_connection_send_message_with_reply(f16_dn_conn, msg, q, ^(xpc_object_t reply) {
+    xpc_object_t reply = xpc_connection_send_message_with_reply_sync(f16_dn_conn, msg);
+    if (reply) {
         if (xpc_get_type(reply) == XPC_TYPE_DICTIONARY) {
             int64_t st = xpc_dictionary_get_int64(reply, "status");
             if (st != 0)
                 fprintf(stderr, "F16CFDistClient: post status=%lld\n", (long long)st);
-        } else {
-            const char *d = xpc_dictionary_get_string(reply, XPC_ERROR_KEY_DESCRIPTION);
-            fprintf(stderr, "F16CFDistClient: post reply error %s\n", d ? d : "?");
         }
-        free((void *)nbuf); free((void *)obuf);
-        if (data) CFRelease(data);
-    });
+        xpc_release(reply);
+    }
+    free((void *)nbuf); free((void *)obuf);
+    if (data) CFRelease(data);
     xpc_release(msg);
 }
