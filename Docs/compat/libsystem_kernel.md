@@ -1,4 +1,33 @@
-# libsystem_kernel - rolling compat notes (latest: C298 breadth 28, CANON Phase 1)
+# libsystem_kernel - rolling compat notes (latest: C309 breadth 29, CANON Phase 1)
+
+- Probe tools/tests/C309-probe.c (MPL-2.0): C298's set unchanged plus 16
+  breadth-29 groups (guard, crash, e1, thr6, proc6, clock7, mm5, sock5,
+  ipc2, fd5, filex3, vec2, sp4, sel2, sys3, more2), 277 new lines:
+  guard pages, crash/signal info, invalid-argument errno matrix,
+  pthread/thread traps, process/wait/id corners, clock corners,
+  mmap/madvise/mincore matrix, socket argument corners, mach port and
+  semaphore corners, fd/fcntl corners, *at path corners, readv/writev
+  corners, posix_spawn corners, select/poll corners, sysctl/misc wrap,
+  file offset/truncate corners. Host golden two identical host runs
+  sha256 df091127, --check-host C309-CHECK PASS n=3320.
+- Two C298 probe lines made environment-independent: c202.mmap.prot_unmapped
+  mprotects a hole in our own 3-page mapping (host errno varied 12/13 with
+  ASLR), c298.sys.pri/setpri emit inrange= and same= instead of the
+  inherited nice value.
+- Guest (../fleet/test-results/C309.md): r1 FAIL inlane=29 - 16 lines from
+  the baseline library lacking the C298 wrapper fixes, 13 c309 lines;
+  r2 with the rebuilt library PASSED (cold, 4 artifacts, serial
+  C309-CHECK PASS n=3320 diffs=91 known_outoflane=91 inlane=0, wall 206s).
+- No new libsystem_kernel source change was host-pinned. The rebuilt
+  dylib (sha256 1106e0b8, exports unchanged, 1599 symbols) was promoted
+  into ../build/sysroot-arm64 after the PASS.
+- Newly classified kernel handovers (not libsystem_kernel):
+  c309.e1.send_neg (sendto validation order), c309.e1.kill_neg2 (pgrp
+  permission), c309.mm.mem_entry (mach_make_memory_entry_64),
+  c309.sock.bind_long (long sun_path), c309.file.linkat_nofollow
+  (symlink itself), c309.vec.rv_nullbase (readv EOF vs EFAULT),
+  c309.more.fchmod_modebad (errno residue on success),
+  c309.more.dirent_* (16-byte buffer to getdirentries).
 
 - Probe tools/tests/C298-probe.c (MPL-2.0): C295's set unchanged plus 16
   breadth-28 groups (vec, fifo, flink, ulock, kq5, sel, sp3, ipc, aio4,
