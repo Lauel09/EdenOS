@@ -1,6 +1,29 @@
 # libsystem_info - rolling compat notes
 
-- C311 (187 host-pinned lines, PASS) is the latest; C305 (204) came before.
+- C316 (82 host-pinned lines, PASS) is the latest; C311 (187) came before.
+- C316 probe tools/tests/C316-infoprobe.c, harness tools/tests/C316-build.sh,
+  golden tools/tests/C316-infoprobe.host.txt (two identical host runs, sha
+  f04e68e0), --check-host PASS. SYSROOT build/sysroot-C316.
+- C316 guest: req-run warm PASS (BULKTEST2 2026-12-17 08:34):
+  C316-CHECK PASS 82, 3 artifacts (probe db40c711, golden f04e68e0,
+  libsystem_info.dylib 388bad3a). The earlier r1 (BULKTEST3 08:23, probe
+  built before the B21 normalization) failed B21unknown: host n_eq1=1 vs
+  guest 2. No library change.
+- C316 families on top of C311: passwd/group setpassent/setgroupent and
+  iterator/lookup interleave; getgrouplist exact/short buffers,
+  getgrouplist_2 and getgroupcount; netdb family/case/malformed corners;
+  servent/protoent set*ent(0) rewind; getaddrinfo/getnameinfo service and
+  flag corners; getipnodeby* matrix; netgroup miss/long/post-end; dnsinfo
+  key; ifaddrs lengths and ifmaddrs; fork safety of grent/protoent; threaded
+  _r lookups; uuid/ether malformed forms; in6addr constants; XDR round
+  trips; kvbuf round trips.
+- B21unknown accepts both host-observed DirectoryService shapes for an
+  unknown user: [basegid,-1] when DS answers, [basegid] when DS is
+  unreachable (probe shells in the agent sandbox have no DS; dscl returns
+  eServerError and getpwuid(getuid()) fails there). The guest's file module
+  returns the -1 sentinel, matching the DS-answering host.
+
+- C311 (187 host-pinned lines, PASS) came before; C305 (204) before that.
 - C311 probe tools/tests/C311-infoprobe.c, harness tools/tests/C311-build.sh,
   golden tools/tests/C311-infoprobe.host.txt (two identical host runs, sha
   de1f27e6), --check-host PASS 187. SYSROOT build/sysroot-C311.

@@ -1,4 +1,5 @@
 ## 2026-12-17 - D18 gate PASS: macho-tools parity 2 (size in strict Denim, 93/93 checks proved; 47-case differential probe + host golden from two identical runs; warm PASS r1 1/1; Docs/compat/denim-tools.md updated)
+## 2026-12-17 - C316 gate PASS: libsystem_info breadth 23 (82 checks; golden f04e68e0 from two identical host runs; probe-only, no library change; warm PASS r1 1/1)
 ## 2026-12-17 - C314 gate PASS: libxpc breadth 39 (409 cases, 91 new lines; xpc_connection now drops queued messages after cancel like the host; golden from two identical host runs; warm PASS r1 1/1)
 ## 2026-12-17 - C312 gate PASS: libresolv breadth 22 (702 checks, 78 new over C306; golden 9d83b20b from two identical host runs; probe-only, no library change; warm PASS r1 1/1)
 ## 2026-12-17 - B122 gate PASS: networking CLI 25 (traceroute6 -s/-g host-pinned fixes + 37-case differential probe, route monitor argument errors pinned; Docs/compat/{traceroute6,route,scutil,nc,ping}.md updated; warm PASS r1 2/2 probes)
