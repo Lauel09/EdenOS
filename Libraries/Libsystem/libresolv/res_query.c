@@ -597,11 +597,6 @@ res_nquery_soa_min(res_state statp, const char *name, int class, int type, u_cha
 	oflags = statp->_flags;
 
 again:
-	/* The host Mac keeps h_errno from the caller (e.g. res_nsearch's
-	 * HOST_NOT_FOUND) when the query succeeds; only failures set it. */
-#ifndef __RAVYNOS__
-	__h_errno_set(statp, 0);
-#endif
 	hp->rcode = ns_r_noerror;	/* default */
 
 #ifdef DEBUG
@@ -697,6 +692,9 @@ res_nquery(res_state statp, const char *name, int class, int type, u_char *answe
 
 	l = sizeof(struct sockaddr_storage);
 
+	/* Host probe: res_nquery is the as-is (NULL domain) query and
+	 * clears global h_errno, keeping statp->res_h_errno. */
+	h_errno = 0;
 	return res_nquery_2(statp, name, class, type, answer, anslen, (struct sockaddr *)&f, &l);
 }
 
@@ -717,6 +715,9 @@ res_nquerydomain_2(res_state statp, const char *name, const char *domain, int cl
 #endif
 	if (domain == NULL)
 	{
+		/* Host probe: the as-is query clears global h_errno (not
+		 * statp->res_h_errno) before it is sent. */
+		h_errno = 0;
 		/*
 		 * Check for trailing '.';
 		 * copy without '.' if present.

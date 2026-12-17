@@ -1037,6 +1037,7 @@ res_vinit_from_file(res_state statp, int preinit, char *resconf_file)
 #endif
 
 	statp->options |= RES_INIT;
+	h_errno = 0;	/* host probe: res_init/res_ninit clear the global */
 	return (0);
 }
 

@@ -1,5 +1,33 @@
 # libresolv - rolling compat notes
 
+- C319 (765 lines, 63 new) extends C312; golden ea0c11f4 (two identical host
+  runs), probe tools/tests/C319-infoprobe.c, harness tools/tests/C319-build.sh,
+  SYSROOT build/sysroot-C319.
+- C319 new groups, all host-pinned:
+  - R9 RES_OPTIONS matrix beyond R8: edns0 rotate, use-vc trust-ad,
+    no-tld-query inet6 dname, nibble/nibble2/bitstring suffixes, v6revmode
+    single/both, prefix matches (rotateXYZ, edns0blah, ndots:2x, inet6xyz).
+  - HE3 herror output formats (h_errno 0/1/2/4/unknown, NULL/empty/text).
+  - DX3 dn_comp/dn_expand compression and length edges.
+  - NP3 ns_initparse/ns_parserr malformed sections.
+  - EO res_nopt EDNS buffer sizes and rdata boundaries.
+  - RQ res_query/res_search continuation and error mapping.
+  - SW res_send split-write and truncation corners.
+  - TB3 TCP fallback reassembly and truncation more.
+  - MT3 resolver reentrancy and fork safety.
+- Host-pinned libresolv fixes: h_errno is a process-global on macOS
+  (netdb.h extern int, not TLS). __res_vinit clears it (host res_init/
+  res_ninit do); res_nquery and res_nquerydomain(NULL) clear the global but
+  keep res_h_errno; the search entry keeps __h_errno_set; global res_query
+  uses the non-resetting res_nquery_2 core.
+- xl notes (host --check-lib PASS notes=5): X01-X03, X09 as before; R904
+  bitstring: in RES_OPTIONS is the same bsuffix family as X01-X03.
+- Host gates: --check-host PASS 765 notes=0; --check-lib PASS 765 notes=5.
+- Regressions after the lib change: C312 --check-lib PASS 702 notes=4;
+  C210 --check-lib PASS 185 notes=0.
+- BULKTEST: r1 PASS warm 95s, probes 1/1 (probe 3173dc99, golden
+  ea0c11f4, libresolv 32d088ca); promoted into build/sysroot-arm64
+  under coord/buildlock.
 - C312 (702 lines, 78 new) extends C306; golden 9d83b20b (two identical host
   runs), probe tools/tests/C312-infoprobe.c, harness tools/tests/C312-build.sh,
   SYSROOT build/sysroot-C312.

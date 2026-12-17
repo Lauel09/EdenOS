@@ -213,7 +213,15 @@ res_query(const char *name, int class, int type, u_char *answer, int anslen)
 		RES_SET_H_ERRNO(_res_static, NETDB_INTERNAL);
 		return -1;
 	}
-	return (res_nquery(_res_static, name, class, type, answer, anslen));
+	/* Host probe: the global res_query path does not clear h_errno
+	 * (unlike res_nquery), so call the non-resetting core directly. */
+	{
+		struct sockaddr_storage f;
+		int l = sizeof(struct sockaddr_storage);
+
+		return (res_nquery_2(_res_static, name, class, type, answer,
+		    anslen, (struct sockaddr *)&f, &l));
+	}
 }
 
 void
