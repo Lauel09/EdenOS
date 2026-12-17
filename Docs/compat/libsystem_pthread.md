@@ -411,6 +411,53 @@ facts.
 - dlsym tranche 9: every listed host name resolves (48 names, from
   _pthread_atfork_prepare through __unix_conforming).
 
+## Pinned facts (C324 host golden)
+- mutex: after the owner thread dies a NORMAL mutex stays locked (child
+  trylock EBUSY 16, unlock 0) and an ERRORCHECK one can only be unlocked by
+  its owner (child unlock EPERM 1, trylock EBUSY, destroy EBUSY); a RECURSIVE
+  mutex held by the parent is EBUSY-trylock in the child but destroyable there
+  after the parent joins; setpolicy accepts (OTHER,1) and (FIFO,3) but not
+  (OTHER,3), (FIFO,1), (RR,3) or 99 (EINVAL), and getpolicy always reads
+  OTHER; PRIO_INHERIT reads back with ceiling 1; legacy mode: relock EDEADLK
+  11, extra unlock EPERM, non-owner unlock EPERM.
+- cond: pshared accepts 1/2 only (99 and -1 EINVAL, get keeps the old);
+  destroy with a waiter is 0, then signal and a second destroy are EINVAL;
+  relative timedwait with a NULL timeout is EINVAL; signal_thread_np on
+  another cond's waiter leaves it waiting until broadcast; an ERRORCHECK
+  mutex wait works and destroys cleanly.
+- rwlock: same pshared matrix; destroy with a blocked writer is 0; 100 nested
+  read locks and unlocks.
+- $NOCANCEL: cond wait and timedwait ignore a pending cancel and return 0
+  with no cleanup (the plain wait is canceled), while sigwait$NOCANCEL IS
+  canceled.
+- QoS: an attr QoS USER_INTERACTIVE thread runs as 25; on a worker
+  set_qos_class_self_np sets UTILITY 17 then BACKGROUND 9 (rp -5), an invalid
+  class 99 is EINVAL and keeps the old; all four role setters on main return
+  0.
+- stack: the main stack contains itself, is <= rlimit and not heap; a min
+  stack size thread works; a custom 8-page stack with guard is used exactly
+  (131072); zombie introspection works.
+- naming/sigmask: a zombie's name is empty and settable; names truncate to
+  size-1; pthread_sigmask with a bad how returns 0/errno 0; a blocked
+  SIGUSR1 is reported; pending signals are consumed in numeric order (30 then
+  31); sigwait with SIGKILL in the set still returns the pending SIGUSR1.
+- spawn/exec: posix_spawn inherits the mask by default and SETSIGMASK sets
+  it; an ignored SIGUSR1 stays ignored and SETSIGDEF restores the default
+  (killed 158); fork+exec inherits a blocked mask.
+- cancel: a cancel pending at pthread_exit is not acted on (exit value
+  returned), self-cancel at return neither, async self-cancel is not
+  delivered immediately (reached=1, no cleanup), sigwait is a cancel point,
+  a cancel during a once function is acted on by the next testcancel,
+  setcancelstate returns the old state.
+- cleanup: at exit cleanup handlers run before TSD destructors (3 then 7);
+  pop(0) runs no handler and the pending cancel is delivered by testcancel;
+  pthread_exit inside a cleanup handler crashes (pinned).
+- detach: detaching twice is EINVAL 22, detach self is 0, joining a detached
+  thread is EINVAL, detach after join is ESRCH 3.
+- misc: main_threaded is 0 before any thread, main_np is 1, the mach thread
+  port equals mach_thread_self(); schedparam get/set round-trips (main prio
+  31 then 20, policy 1).
+
 ## Results
 - C166: 1012 checks, 0 diffs, no library change.
 - C262: 246 checks, 0 diffs, no library change (r1 195 checks and r2 246
@@ -440,3 +487,12 @@ facts.
   was the stale baseline dylib with the pthread_self_is_exiting_np stub, not
   a source bug - the request overlays the current dylib bbb2f2e0). Facts
   above are from the C315 host golden 7f3d78ac.
+- C324: 233 checks, 0 diffs (warm PASS run by BULKTEST3 in
+  fleet/test-results/C324.md). r1 had 3 diffs: nx10.1/nx10.2 showed
+  $NOCANCEL cond wait/timedwait being canceled; fixed in pthread_cond.c by
+  testing for cancellation after cvwait only when the conformance is
+  PTHREAD_CONFORM_UNIX03_CANCELABLE (NOCANCEL is 1, not CANCELABLE), and
+  cl10 pinned the crash signal of pthread_exit in a cleanup handler, now
+  pinned as a crash (forked subcase) instead of an exact signal. Dylib
+  323551d3 promoted to sysroot-arm64. Facts above are from the C324 host
+  golden 12ae1b63.

@@ -1,0 +1,233 @@
+mx10.n_init=0
+mx10.n_create=0
+mx10.n_join=0
+mx10.n_try=16
+mx10.n_unlock=0
+mx10.n_try2=0
+mx10.n_unlock2=0
+mx10.n_destroy=0
+mx10.e_attr=0
+mx10.e_settype=0
+mx10.e_init=0
+mx10.e_attrdestroy=0
+mx10.e_create=0
+mx10.e_join=0
+mx10.e_try=16
+mx10.e_unlock=1
+mx10.e_try2=16
+mx10.e_destroy=16
+mx10.r_init=0
+mx10.r_create=0
+mx10.r_try_main=16
+mx10.r_join=0
+mx10.r_destroy=0
+mx10.pol_attr=0
+mx10.pol.0.set=22 get=0 val=3
+mx10.pol.1.set=0 get=0 val=1
+mx10.pol.2.set=22 get=0 val=1
+mx10.pol.3.set=0 get=0 val=3
+mx10.pol.4.set=22 get=0 val=3
+mx10.pol.99.set=22 get=0 val=3
+mx10.pol_attrdestroy=0
+mx10.pr_set_inherit=0
+mx10.pr_get_inherit=0
+mx10.pr_val_inherit=1
+mx10.pr_init=0
+mx10.pr_getceil=0
+mx10.pr_ceil=0
+mx10.pr_destroy=0
+mx10.l_init=0
+mx10.l_lock=0
+mx10.l_relock=11
+mx10.l_unlock=0
+mx10.l_unlock2=1
+mx10.l_create=0
+mx10.l_nonowner_unlock=1
+mx10.l_join=0
+mx10.l_destroy=0
+cd10.ps.0.set=22 get=0 val=2
+cd10.ps.1.set=0 get=0 val=1
+cd10.ps.2.set=0 get=0 val=2
+cd10.ps.99.set=22 get=0 val=2
+cd10.ps.-1.set=22 get=0 val=2
+cd10.d_destroy_busy=0
+cd10.d_signal=22
+cd10.d_join=0
+cd10.d_destroy=22
+cd10.rn_signal=0
+cd10.rn_join=0
+cd10.rn_rc=22
+cd10.st_signal_other=0
+cd10.st_still_waiting=1
+cd10.st_broadcast=0
+cd10.st_join=0
+cd10.ec_signal=0
+cd10.ec_join=0
+cd10.ec_destroy=0
+cd10.ec_mdestroy=0
+rw10.ps.0.set=22 get=0 val=2
+rw10.ps.1.set=0 get=0 val=1
+rw10.ps.2.set=0 get=0 val=2
+rw10.ps.99.set=22 get=0 val=2
+rw10.ps.-1.set=22 get=0 val=2
+rw10.b_destroy_blocked=0 status=0
+rw10.r_init=0
+rw10.r_locked=100
+rw10.r_unlocked=100
+rw10.r_trywrite=0
+rw10.r_unlock=0
+rw10.r_destroy=0
+nx10.has_cw=1
+nx10.has_ctw=1
+nx10.has_sw=1
+nx10.0.canceled=1 rc=-1 clean=1 sig=-1
+nx10.1.canceled=0 rc=0 clean=0 sig=-1
+nx10.2.canceled=0 rc=0 clean=0 sig=-1
+nx10.3.canceled=1 rc=-1 clean=1 sig=-1
+qo10.a_set_ui=0
+qo10.a_create=0
+qo10.a_get_thread=0
+qo10.a_thread_class=25 rp=0
+qo10.a_join=0
+qo10.w_create=0
+qo10.w_set_util=0
+qo10.w_get_util=0
+qo10.w_class_util=17 rp_util=0
+qo10.w_set_bg=0
+qo10.w_get_bg=0
+qo10.w_class_bg=9 rp_bg=-5
+qo10.w_self_eq=1
+qo10.w_set_bad=22
+qo10.w_get_bad=0
+qo10.w_class_bad=9 rp_bad=-5
+qo10.w_join=0
+qo10.main_fixed=0
+qo10.main_timeshare=0
+qo10.main_amx=0
+qo10.main_cluster=0
+sk10.main_addr_nonnull=1 size_pos=1
+sk10.main_contains_self=1
+sk10.main_le_rlimit=1
+sk10.main_span=1
+sk10.main_not_heap=1
+sk10.w_create=0
+sk10.w_addr_nonnull=1 size_pos=1 contains=1
+sk10.w_join=0
+sk10.min_set=0
+sk10.min_create=0
+sk10.min_size_ge=1
+sk10.min_join=0
+sk10.cs_mmap=1
+sk10.cs_setstack=0
+sk10.cs_setguard=0
+sk10.cs_create=0
+sk10.cs_top=1
+sk10.cs_size=131072
+sk10.cs_join=0
+sk10.z_create=0
+sk10.z_addr_nonnull=1 size_pos=1
+sk10.z_join=0
+nm10.z_setname=0
+nm10.z_getname_rc=0
+nm10.z_name=
+nm10.z_join=0
+nm10.n_set=0
+nm10.n_get4=0
+nm10.n_got4=abc
+nm10.n_get3=0
+nm10.n_got3=ab
+nm10.sm_block=0
+nm10.sm_query=0
+nm10.sm_query_has=1
+nm10.sm_badhow=0
+nm10.sm_badhow_errno=0
+nm10.po_wait1=0
+nm10.po_sig1=30
+nm10.po_wait2=0
+nm10.po_sig2=31
+nm10.k_wait=0
+nm10.k_sig=30
+nm10.d_create=0
+nm10.d_kill0=0
+fx10.sp_none_rc=0
+fx10.sp_none=20
+fx10.sp_mask_rc=0
+fx10.sp_mask=10
+fx10.sp_ign_rc=0
+fx10.sp_ign=0
+fx10.sp_def_rc=0
+fx10.sp_def=158
+fx10.fexec=10
+cn10.ep_create=0
+cn10.ep_cancel=0
+cn10.ep_join=0
+cn10.ep_res1234=1 res_canceled=0
+cn10.sc_create=0
+cn10.sc_join=0
+cn10.sc_res5678=1 res_canceled=0
+cn10.as_create=0
+cn10.as_join=0
+cn10.as_canceled=0 clean=0 reached=1
+cn10.sw_create=0
+cn10.sw_cancel=0
+cn10.sw_kill=3
+cn10.sw_join=0
+cn10.sw_canceled=1 sig=-1 clean=1
+cn10.on_create=0
+cn10.on_cancel=0
+cn10.on_join=0
+cn10.on_canceled=1 after_once=1 after_tc=0
+cn10.cs_dis=0
+cn10.cs_dis_old=1
+cn10.cs_en=0
+cn10.cs_en_old=0
+dt10.create=0
+dt10.detach=0
+dt10.detach2=22
+dt10.detach_self=0
+dt10.z_create=0
+dt10.z_detach=0
+dt10.j_create=0
+dt10.j_detach=0
+dt10.j_join=22
+dt10.k_create=0
+dt10.k_join=0
+dt10.k_detach_after_join=3
+ok10.sd_key=0
+ok10.sd_create=0
+ok10.sd_join=0
+ok10.sd_iters=1
+ok10.oa_key=0
+ok10.ob_key=0
+ok10.ord_create=0
+ok10.ord_join=0
+ok10.ord_n=2
+ok10.ord_v=1
+ok10.ord_v=2
+ok10.gs_invalid_null=1
+cl10.eo_create=0
+cl10.eo_join=0
+cl10.eo_resnull=1
+cl10.eo_n=2
+cl10.eo_v=3
+cl10.eo_v=7
+cl10.pp_create=0
+cl10.pp_join=0
+cl10.pp_canceled=1 after=0
+cl10.eh_crashed=1
+ms10.main_threaded=0
+ms10.equal_self=1
+ms10.equal_null=0
+ms10.main_np=1
+ms10.main_thread_np=1
+ms10.mach_eq=1
+ms10.yield=1
+ms10.t_create=0
+ms10.t_threaded=1
+ms10.t_join=0
+ms10.getschedparam=0
+ms10.main_policy=1 prio=31
+ms10.setschedparam=0
+ms10.after_policy=1 prio=20
+ms10.fork_conc=0
+ms10.fork_threaded=0

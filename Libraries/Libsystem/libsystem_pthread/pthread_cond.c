@@ -582,7 +582,9 @@ _pthread_cond_wait(pthread_cond_t *ocond,
 	if (conforming) {
 		pthread_cleanup_push(_pthread_cond_cleanup, (void *)cond);
 		updateval = __psynch_cvwait(ocond, cvlsgen, ucntval, (pthread_mutex_t *)npmtx, mugen, flags, (int64_t)then.tv_sec, (int32_t)then.tv_nsec);
-		_pthread_testcancel(conforming);
+		if (conforming == PTHREAD_CONFORM_UNIX03_CANCELABLE) {
+			_pthread_testcancel(conforming);
+		}
 		pthread_cleanup_pop(0);
 	} else {
 		updateval = __psynch_cvwait(ocond, cvlsgen, ucntval, (pthread_mutex_t *)npmtx, mugen, flags, (int64_t)then.tv_sec, (int32_t)then.tv_nsec);
