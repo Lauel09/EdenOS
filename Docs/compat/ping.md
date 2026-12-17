@@ -65,6 +65,11 @@ Tool: BSD/sbin/ping (ping.c, ping6.c). macOS host is the reference.
   differ by design.
 - B122: ping6 -m/-l stay unpinned for that same privilege split; the
   host has no sudo for a root golden.
+- B123: re-checked, still host-blocked. As a user ping6 -l prints
+  "Must be superuser to preload" and -m fails with
+  "setsockopt(IPV6_RECVPATHMTU): Operation not permitted"; the guest
+  probe is root. The guest image has no su/sudo and the host has no
+  working sudo, so no root golden and no unprivileged guest run exist.
 
 ## Related
 

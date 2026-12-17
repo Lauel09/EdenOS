@@ -56,13 +56,18 @@ Tool: BSD/usr.bin/nc/nc.c (BSD-2-Clause clean-room). macOS host is the reference
 
 - Usage text lists only the implemented subset; the host prints its
   full Apple option set, and the usage error paths/messages differ.
-- Proxy (-X/-x), -b boundif, -s source address, -i interval, -w
-  timeout, -t, -o/-O hexdump and the --apple-* socket options are not
-  implemented.
+- Proxy (-x), -t, -o/-O hexdump, -K and the --apple-* socket options
+  are not implemented. -X is validated but starts no proxy: without -x
+  the host also connects directly.
 - UDP data transfer and -U -z are not gated (both ends block without a
   peer reply); -p source-port edge cases are not gated.
-- B122: the option-error paths of options the shipped nc does not
-  implement (-X/-x proxy, -i, -w, -b, -s, --apple-*) are not pinned: the
-  host prints its own errors (`nc: unsupported proxy protocol`, `nc:
-  interval cannot be negative`, ...) while ours reach the shorter usage
-  text. Port-range and -u -z shapes already match the host.
+- B123: -i/-w/-b/-X/-s are implemented and host-pinned. -i/-w parse
+  with strtol and reject trailing junk or a negative int (the host's
+  "interval/timeout cannot be negative" for both); -b validates with
+  if_nametoindex ("bad interface name") and applies IP_BOUND_IF /
+  IPV6_BOUND_IF; -X accepts only 4, 5 and connect ("unsupported proxy
+  protocol"); -s resolves per target family with AI_ADDRCONFIG, binds
+  silently on failure and is refused with -l ("cannot use -s and -l").
+  Probe: tools/tests/B123-nc-probe.sh, golden B123-nc-golden.txt (two
+  identical host runs, under 1s). The -i pump delay and -w connect/idle
+  timeout are implemented but not golden-pinned (timing only).

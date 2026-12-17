@@ -39,6 +39,9 @@ Tool: BSD/usr.sbin/configd/scutil.tproj. macOS host is the reference.
 - Dynamic-store values are machine state and are not pinned: --get
   HostName, the values inside --dns/--proxy/--nwi, and -r targets
   other than loopback.
+- B123: re-checked; the host scutil still rejects --list/--show
+  (`unrecognized option`, rc 64), so these shipped-tool extensions stay
+  unpinnable and the guest answer still depends on configd.
 - B122: --list/--show are shipped-tool extensions, not host options:
   the host scutil answers `unrecognized option` plus its full usage for
   both. On the host the shipped scutil --list prints `scutil: could not

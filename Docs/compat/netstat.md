@@ -111,6 +111,10 @@ Tool: BSD/usr.sbin/netstat/netstat.c (MPL-2.0). macOS host is the reference.
   (Device Netif Flags Recv RDrop RMatch ... Written WDrop Command);
   the public net/bpf.h only exposes BIOCGSTATS (bs_recv, bs_drop), and
   as non-root the host shows the header only. Not implemented.
+- B123: re-checked. As a user the host's `-B` prints only the 18-column
+  bpf_d header (rc 0) and `-b -f unix` lists the live UNIX table; the
+  guest probe runs as root, so `-B` would show bpf device rows there and
+  neither shape is host-pinnable. `-B` stays unimplemented.
 - `-q` queue stats: the host uses SIOCGIFQUEUESTATS with private
   struct if_qstatsreq/if_ifclassq_stats and prints FQ_CODEL internals
   (our kernel implements the ioctl, the SDK does not export the

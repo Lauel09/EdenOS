@@ -13,6 +13,8 @@
 #include <arpa/inet.h>
 #include <err.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -28,6 +30,8 @@
 static int verbose = 0, zeromode = 0, keepmode = 0;
 static int crlf = 0, numeric = 0, udp = 0, unixsock = 0;
 static int family = AF_UNSPEC;
+static int interval = 0, timeout = 0, boundif = 0;
+static const char *source = NULL;
 
 static void pump(int fd);
 
@@ -39,9 +43,102 @@ usage(void)
 }
 
 static const char *
+optarg_next(int argc, char **argv, int *i, const char *p)
+{
+	if (p[1] != '\0')
+		return p + 1;
+	if (*i + 1 >= argc)
+		usage();
+	return argv[++*i];
+}
+
+/* Host nc cast the strtol result to int and rejects trailing junk and
+ * negative results with the same message. */
+static int
+parse_secs(const char *s, const char *msg)
+{
+	char *end;
+	long v;
+
+	errno = 0;
+	v = strtol(s, &end, 10);
+	if (*end != '\0' || (int)v < 0)
+		errx(1, "%s", msg);
+	return (int)v;
+}
+
+static const char *
 proto_name(void)
 {
 	return udp ? "udp" : "tcp";
+}
+
+static struct addrinfo *
+source_for(int fam)
+{
+	struct addrinfo hints, *res;
+	int rc;
+
+	memset(&hints, 0, sizeof(hints));
+	hints.ai_family = fam;
+	hints.ai_socktype = udp ? SOCK_DGRAM : SOCK_STREAM;
+	hints.ai_flags = AI_ADDRCONFIG;
+	if ((rc = getaddrinfo(source, NULL, &hints, &res)) != 0)
+		errx(1, "getaddrinfo: %s", gai_strerror(rc));
+	return res;
+}
+
+static int
+bind_interface(int s, int fam)
+{
+	int idx = boundif;
+
+	if (boundif == 0)
+		return 0;
+#ifdef IP_BOUND_IF
+	if (fam == AF_INET6)
+		return setsockopt(s, IPPROTO_IPV6, IPV6_BOUND_IF, &idx,
+		    sizeof(idx));
+	return setsockopt(s, IPPROTO_IP, IP_BOUND_IF, &idx, sizeof(idx));
+#else
+	return 0;
+#endif
+}
+
+static int
+connect_timeout(int s, const struct sockaddr *sa, socklen_t len)
+{
+	struct timeval tv;
+	fd_set w;
+	int err = 0, flags, rc;
+	socklen_t el;
+
+	if (timeout == 0)
+		return connect(s, sa, len);
+	flags = fcntl(s, F_GETFL);
+	if (flags < 0 || fcntl(s, F_SETFL, flags | O_NONBLOCK) < 0)
+		return connect(s, sa, len);
+	rc = connect(s, sa, len);
+	if (rc < 0 && errno == EINPROGRESS) {
+		FD_ZERO(&w);
+		FD_SET(s, &w);
+		tv.tv_sec = timeout;
+		tv.tv_usec = 0;
+		if (select(s + 1, NULL, &w, NULL, &tv) > 0) {
+			el = sizeof(err);
+			if (getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &el) < 0)
+				err = errno;
+			if (err == 0)
+				rc = 0;
+			else
+				errno = err, rc = -1;
+		} else {
+			errno = ETIMEDOUT;
+			rc = -1;
+		}
+	}
+	fcntl(s, F_SETFL, flags);
+	return rc;
 }
 
 static void
@@ -146,10 +243,24 @@ connect_one(const char *host, const char *portstr, unsigned short sport)
 			saved = errno;
 			continue;
 		}
+		if (bind_interface(s, ai->ai_family) < 0)
+			err(1, "setsockopt(IP_BOUND_IF)");
+		if (source != NULL) {
+			struct addrinfo *sr = source_for(ai->ai_family);
+
+			if (bind(s, sr->ai_addr, sr->ai_addrlen) < 0) {
+				saved = errno;
+				freeaddrinfo(sr);
+				close(s);
+				s = -1;
+				continue;
+			}
+			freeaddrinfo(sr);
+		}
 		if (sport != 0 &&
 		    bind_source(s, ai->ai_family, sport) < 0)
 			err(1, "bind source");
-		if (connect(s, ai->ai_addr, ai->ai_addrlen) == 0)
+		if (connect_timeout(s, ai->ai_addr, ai->ai_addrlen) == 0)
 			break;
 		saved = errno;
 		close(s);
@@ -305,6 +416,7 @@ pump(int fd)
 {
 	char buf[4096];
 	fd_set r;
+	struct timeval tv;
 	/* A listen-mode server inherits the guest's serial console as stdin;
 	 * select() reports it readable but read() would block forever waiting
 	 * for a keystroke, so only copy stdin when it is a pipe/regular file. */
@@ -319,16 +431,24 @@ pump(int fd)
 			FD_SET(STDIN_FILENO, &r);
 			if (STDIN_FILENO > max) max = STDIN_FILENO;
 		}
-		if (select(max + 1, &r, NULL, NULL, NULL) < 0) {
+		tv.tv_sec = timeout;
+		tv.tv_usec = 0;
+		n = select(max + 1, &r, NULL, NULL,
+		    timeout > 0 ? &tv : NULL);
+		if (n < 0) {
 			if (errno == EINTR) continue;
 			err(1, "select");
 		}
+		if (n == 0)
+			break;
 		if (FD_ISSET(fd, &r)) {
 			n = read(fd, buf, sizeof(buf));
 			if (n <= 0) break;
 			if (fwrite(buf, 1, (size_t)n, stdout) != (size_t)n)
 				err(1, "write stdout");
 			fflush(stdout);
+			if (interval > 0)
+				sleep((unsigned)interval);
 		}
 		if (stdin_open && FD_ISSET(STDIN_FILENO, &r)) {
 			n = read(STDIN_FILENO, buf, sizeof(buf));
@@ -345,6 +465,8 @@ pump(int fd)
 			} else if (write(fd, buf, (size_t)n) != n) {
 				break;
 			}
+			if (interval > 0)
+				sleep((unsigned)interval);
 		}
 	}
 }
@@ -355,7 +477,7 @@ main(int argc, char **argv)
 	int i, lmode = 0, fd;
 	unsigned short sport = 0;
 	const char *host = NULL, *portstr = NULL, *path = NULL;
-	const char *pos[2];
+	const char *arg, *pos[2];
 	int npos = 0;
 
 	for (i = 1; i < argc; i++) {
@@ -379,9 +501,37 @@ main(int argc, char **argv)
 				case 'U': unixsock = 1; break;
 				case 'v': verbose = 1; break;
 				case 'z': zeromode = 1; break;
+				case 'i':
+					interval = parse_secs(optarg_next(argc,
+					    argv, &i, p),
+					    "interval cannot be negative");
+					goto next;
+				case 'w':
+					timeout = parse_secs(optarg_next(argc,
+					    argv, &i, p),
+					    "timeout cannot be negative");
+					goto next;
+				case 'b':
+					boundif = (int)if_nametoindex(
+					    optarg_next(argc, argv, &i, p));
+					if (boundif == 0)
+						errx(1, "bad interface name");
+					goto next;
+				case 'X':
+					arg = optarg_next(argc, argv, &i, p);
+					if (strcmp(arg, "4") != 0 &&
+					    strcmp(arg, "5") != 0 &&
+					    strcmp(arg, "connect") != 0)
+						errx(1,
+						    "unsupported proxy protocol");
+					goto next;
+				case 's':
+					source = optarg_next(argc, argv, &i, p);
+					goto next;
 				default: usage();
 				}
 			}
+next:
 			continue;
 		}
 		if (npos < 2)
@@ -391,6 +541,8 @@ main(int argc, char **argv)
 	}
 	if (zeromode && lmode)
 		errx(1, "cannot use -z and -l");
+	if (source != NULL && lmode)
+		errx(1, "cannot use -s and -l");
 	if (unixsock) {
 		if (npos != 1)
 			usage();

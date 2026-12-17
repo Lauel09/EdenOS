@@ -22,3 +22,4 @@ Tool: BSD/usr.sbin/traceroute. macOS host is the reference.
 - Options that need network answers (hops, timeouts) are not pinned.
 - B121: loopback output shape is not pinned: the host traceroute is
   setuid root, so an unprivileged built binary cannot reproduce it.
+- B123: re-checked, still setuid-only; nothing new to pin without root.
