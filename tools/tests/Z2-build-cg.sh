@@ -9,8 +9,8 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=${BUILD:-$ROOT/../build}
 SRCKEY=$ROOT
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 MIN=10.15
 
 CG_SRC=$ROOT/Frameworks/CoreGraphics
@@ -18,7 +18,7 @@ CG_OBJ=$BUILD$SRCKEY/Frameworks/CoreGraphics
 
 echo "Z2: refreshing CoreGraphics public headers in sysroot + build SDK"
 SYSROOT=$BUILD/sysroot
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 for dest in \
     "$SYSROOT/System/Library/Frameworks/CoreGraphics.framework/Headers" \
     "$SDK/System/Library/Frameworks/CoreGraphics.framework/Headers"; do

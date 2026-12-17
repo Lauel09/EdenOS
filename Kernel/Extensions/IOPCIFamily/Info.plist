@@ -59,12 +59,12 @@
 			<key>IOProviderClass</key>
 			<string>IOPCIDevice</string>
 		</dict>
-		<key>RavynPCIECAMBridge-arm64</key>
+		<key>EdenPCIECAMBridge-arm64</key>
 		<dict>
 			<key>CFBundleIdentifier</key>
 			<string>com.apple.iokit.IOPCIFamily</string>
 			<key>IOClass</key>
-			<string>RavynPCIECAMBridge</string>
+			<string>EdenPCIECAMBridge</string>
 			<key>IONameMatch</key>
 			<string>pci</string>
 			<key>IOProviderClass</key>

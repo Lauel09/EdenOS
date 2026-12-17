@@ -5,8 +5,8 @@
 # Proves on a cold ARM64 QEMU boot with -netdev user,id=net0 -device e1000e,netdev=net0
 # (NO virtio-net-pci):
 #   1. R1-R9 boot rungs green on the updated kernelcache.
-#   2. en0 attaches via EdenIntelE1000e (8086:10D3), NOT RavynVirtIONet.
-#   3. ravyn-ipconfigd obtains DHCP 10.0.2.15 on en0.
+#   2. en0 attaches via EdenIntelE1000e (8086:10D3), NOT EdenVirtIONet.
+#   3. eden-ipconfigd obtains DHCP 10.0.2.15 on en0.
 #   4. DNS resolves example.com and `curl -fsS https://example.com` succeeds over e1000e DMA.
 set -eu
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -230,9 +230,9 @@ check_re "DHCP 10.0.2.15 on en0" "inet 10\.0\.2\.15"
 check_re "DNS resolved IP"       "DNS_IP=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+"
 check_re "HTTPS example.com OK"  "HB-L6-ETH-PASS"
 
-if grep -q "RavynVirtIONet: ready" "$SER_LOG"; then
-    echo "  FAIL  RavynVirtIONet must NOT be attached"
+if grep -q "EdenVirtIONet: ready" "$SER_LOG"; then
+    echo "  FAIL  EdenVirtIONet must NOT be attached"
     exit 1
 fi
-echo "  PASS  No RavynVirtIONet attached"
+echo "  PASS  No EdenVirtIONet attached"
 echo "HB-L6-ethernet-gate: ALL PASS (serial: $SER_LOG)"

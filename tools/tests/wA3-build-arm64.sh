@@ -39,7 +39,7 @@ B3BKEY="sbin/fsck_hfs sbin/newfs_hfs"
 IOKITBIN="System/Library/Frameworks/IOKit.framework/Versions/A/IOKit"
 # A3c: arm64 CoreFoundation in sysroot + SDK (SDK under $BUILD).
 CFBIN="System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
-SDKCF="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk/$CFBIN"
+SDKCF="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/$CFBIN"
 # The static archive BSD/sbin links (objdir under MAKEOBJDIRPREFIX).
 LIBIOKIT="$BUILD/out/arm64-obj$ROOT/Kernel/IOKitUser/libIOKit.a"
 # Root-volume text files the x86 image carries (login/boot path).

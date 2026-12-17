@@ -18,14 +18,14 @@ SRCS = src/lib/creat-safer.c \
     src/lib/xmalloc.c \
     src/lib/yesno.c
 
-CFLAGS += --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS += --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -DGNU_STANDARD=0 -DNO_UTIME -mdynamic-no-pic -I${.CURDIR}/src/lib \
         -Wno-nullability-completeness -D__GETOPT_PREFIX="" \
         -D__getopt_argv_const="const"
-LDFLAGS += --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+LDFLAGS += --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -fuse-ld=${LD}
 
-PROG_CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+PROG_CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -DGNU_STANDARD=0 -DS_IRWXUGO=ACCESSPERMS -DNO_UTIME -DO_BINARY=0 \
         -D__GETOPT_PREFIX="" -D__getopt_argv_const="const" \
         -I${.CURDIR}/src/lib

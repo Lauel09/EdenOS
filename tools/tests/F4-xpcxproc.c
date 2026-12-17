@@ -180,7 +180,7 @@ int main(int argc,char**argv){
    if(strcmp(argv[1],"server")==0){ int rc=run_server(); fflush(stdout); _exit(rc); }
    if(strcmp(argv[1],"client")==0){ int rc=run_client(); fflush(stdout); _exit(rc); }
  }
- snprintf(g_name,sizeof g_name,"org.ravyn.f4xpc%d",(int)getpid());
+ snprintf(g_name,sizeof g_name,"org.eden.f4xpc%d",(int)getpid());
  char exe[4096]; exe[0]=0;
  if(argv[0] && argv[0][0]=='/') snprintf(exe,sizeof exe,"%s",argv[0]);
  else { uint32_t esz=sizeof exe; if(_NSGetExecutablePath(exe,&esz)!=0){ printf("F4X exe-path-fail\n"); return 1; } }

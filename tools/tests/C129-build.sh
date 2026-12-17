@@ -8,7 +8,7 @@ set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BASE=
 for b in "$ROOT/../build" "$ROOT/../../build"; do
-    if [ -x "$b/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang" ]; then
+    if [ -x "$b/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang" ]; then
         BASE=$(CDPATH= cd -- "$b" && pwd -P)
         break
     fi
@@ -16,8 +16,8 @@ done
 [ -n "$BASE" ] || { echo "C129-build: FAIL no build tree with Developer/" >&2; exit 2; }
 COORD=$(CDPATH= cd -- "$BASE/../coord" && pwd -P)
 SYSROOT=${SYSROOT:-$BASE/sysroot-C129}
-SDK=$BASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BASE/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BASE/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 OUT=${C129_OUT:-$ROOT/out/C129}
 LOG=$OUT/build.log
 

@@ -6,9 +6,9 @@ sleep 5
 echo Z5BEG-$((6*7))
 cat /var/run/ravyn-launchagents.0.domain; echo Z5-DOMAIN-RC=$?
 cat /tmp/z5-agent-domain; echo Z5-AGENTDOMAIN-RC=$?
-/bin/launchctl asuser 0 /bin/launchctl list org.ravyn.z5agent > /tmp/z5-userlist 2>&1; echo Z5-USERLIST-RC=$?
+/bin/launchctl asuser 0 /bin/launchctl list org.eden.z5agent > /tmp/z5-userlist 2>&1; echo Z5-USERLIST-RC=$?
 head -3 /tmp/z5-userlist
-/bin/launchctl list org.ravyn.z5agent > /tmp/z5-syslist 2>&1; echo Z5-SYSLIST-RC=$?
+/bin/launchctl list org.eden.z5agent > /tmp/z5-syslist 2>&1; echo Z5-SYSLIST-RC=$?
 z5oslog > /tmp/z5-oslog.out 2>&1; echo Z5-OSLOG-RC=$?
 cat /tmp/z5-oslog.out
 echo Z5END-$((6*7))

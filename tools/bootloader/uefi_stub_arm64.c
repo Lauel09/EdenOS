@@ -491,7 +491,7 @@ _Static_assert(__builtin_offsetof(boot_args_arm64_t, memSizeActual) == 728, "mem
 
 /* ravyn loader -> kernel handoff extension (lane X3): immediately after the
  * Apple boot_args in the same boot-data window. Mirrors
- * Kernel/xnu/pexpert/pexpert/arm64/ravyn_handoff.h (the loader has no kernel
+ * Kernel/xnu/pexpert/pexpert/arm64/eden_handoff.h (the loader has no kernel
  * headers); the offsets are the contract (BOOT-CONTRACT.md §4). The window is
  * zeroed first, so an older loader leaves magic 0 and the kernel falls back. */
 #define RAVYN_HANDOFF_MAGIC   0x48564152u
@@ -993,14 +993,14 @@ static void scan_gicr_frames(UINT64 base, UINT64 limit, UINT64 *redist_size_out,
  * The DT root gets a "model" property so hw.model / getModelName have
  * the board identity and getMachineName no longer inherits the Apple
  * DT behaviour (which reads "model" as the machine name; the expert
- * override in RavynDTPlatformExpert returns the "arm64" arch token,
+ * override in EdenDTPlatformExpert returns the "arm64" arch token,
  * mirroring ACPIPlatformExpert's "x86" on x86_64 and the host Mac's
  * hw.machine=arm64 / hw.model=<DT model>). Source, in order: the
  * UEFI DeviceTreeTable configuration entry (UEFI spec GUID
  * B1B621D5-F48F-4046-A145-BA6FD3DE666D) flattened device tree root
  * "model" then "compatible" (first string of the list), else a
  * generic fallback. The root "compatible" stays "qemu-virt": it is
- * the IONameMatch key RavynDTPlatformExpert matches on
+ * the IONameMatch key EdenDTPlatformExpert matches on
  * (IODeviceTreeSupport CompareKey accepts compatible or model), and
  * firmware strings must not silently unmatch the expert. */
 #define EFI_DEVICE_TREE_TABLE_GUID \
@@ -2477,7 +2477,7 @@ static void esp_accept_dtb(const UINT8 *buf, UINT64 sz)
  * device 0 function 0 reads back a stable, plausible PCI header:
  * vendor/device neither 0 nor 0xffff (an unassigned window reads 0 and
  * an absent function reads 0xffffffff, the kernel bridge's evidence,
- * RavynPCIECAMBridge.cpp) and header type 0. Runs only when firmware
+ * EdenPCIECAMBridge.cpp) and header type 0. Runs only when firmware
  * described no PCI at all; the caller logs the verdict, never silent. */
 static int ecam_fallback_probe(UINT64 base, UINT32 *id_out)
 {

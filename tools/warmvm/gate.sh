@@ -24,8 +24,8 @@ clang -arch arm64 -mmacosx-version-min=11.0 \
 echo "gate: probes built"
 otool -L "$H2OUT/probes/hello" | sed -n '1,4p'
 SR=${WARMVM_SYSROOT:-$ROOT/../build/sysroot-arm64}
-KCBIN="$SR/System/Library/Extensions/RavynVirtIOConsole.kext/Contents/MacOS/RavynVirtIOConsole"
-WANT=$( { cat "$ROOT/tools/warmvm/agent/warmvm-agent.c" "$ROOT/tools/warmvm/agent/com.ravyn.warmvm.agent.plist" "$ROOT/tools/warmvm/boot.sh"
+KCBIN="$SR/System/Library/Extensions/EdenVirtIOConsole.kext/Contents/MacOS/EdenVirtIOConsole"
+WANT=$( { cat "$ROOT/tools/warmvm/agent/warmvm-agent.c" "$ROOT/tools/warmvm/agent/com.eden.warmvm.agent.plist" "$ROOT/tools/warmvm/boot.sh"
           shasum -a 256 "$KCBIN" 2>/dev/null
           shasum -a 256 "$SR/System/Library/Kernels/kernel" "$SR/System/Library/Kernels/kernelcache" 2>/dev/null; } | shasum -a 256 | cut -c1-16)
 HAVE=$(cat "$VMSTATE/image/.h2stamp" 2>/dev/null || echo none)
@@ -39,7 +39,7 @@ else
 fi
 python3 -I "$RUN" boot
 if [ "$TRANSPORT" = virtio ]; then
-    grep -a "RavynVirtIOConsole" "$VMSTATE/serial.log" | tail -10 || true
+    grep -a "EdenVirtIOConsole" "$VMSTATE/serial.log" | tail -10 || true
     grep -a "WARMVM-AGENT-READY" "$VMSTATE/serial.log" | tail -3 || true
     python3 -I "$RUN" status | grep -q "transport=virtio" || {
         echo "WARMVM-GATE FAIL: transport is not virtio: $(python3 -I "$RUN" status)"

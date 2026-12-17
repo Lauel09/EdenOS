@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # a13-desktop2-qmp: QMP stimulus for the A13 commit-gate desktop
 # (WindowServer + AppKit). The guest driver (A64-interactive.py mode
-# desktop2) starts WindowServer and RavynDesktop.app; this script syncs on
+# desktop2) starts WindowServer and EdenDesktop.app; this script syncs on
 # the app's serial markers and drives the mouse/keyboard:
 #   DESKTOP-APP-READY -> shot1
 #   click button rect (app prints DESKTOP-BUTTON-RECT) -> DESKTOP-BUTTON-CLICK

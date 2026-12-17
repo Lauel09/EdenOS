@@ -4244,7 +4244,7 @@ index 76555f6..b3367cc 100644
  #include <libkern/crypto/sha1.h>
  #include <libkern/OSAtomic.h>
 +#if defined(__arm64__)
-+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1d initWithArgs markers (no-op off arm64/BCM2837) */
++#include <pexpert/arm64/eden_early_trace.h>	/* lane A1d initWithArgs markers (no-op off arm64/BCM2837) */
 +#else
 +#define RAVYN_EARLY_TRACE(s) ((void)0)
 +#define RAVYN_LATE_PUTC(c) ((void)0)
@@ -4400,12 +4400,12 @@ index 95553a0..0c9c5a5 100644
  #include <IOKit/assert.h>
  #include <sys/conf.h>
 +#if defined(__arm64__)
-+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1d StartIOKit markers (no-op off arm64/BCM2837) */
++#include <pexpert/arm64/eden_early_trace.h>	/* lane A1d StartIOKit markers (no-op off arm64/BCM2837) */
 +#else
 +#define RAVYN_EARLY_TRACE(s) ((void)0)
 +#define RAVYN_LATE_PUTC(c) ((void)0)
 +#endif
-+#include "RavynDTPlatformExpert.h"	/* lane A1d: personality registration hook (no-op off arm64) */
++#include "EdenDTPlatformExpert.h"	/* lane A1d: personality registration hook (no-op off arm64) */
  
  #include "IOKitKernelInternal.h"
  
@@ -4413,7 +4413,7 @@ index 95553a0..0c9c5a5 100644
  
  #include <kern/clock.h>
  #include <sys/time.h>
-+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1b late trace */
++#include <pexpert/arm64/eden_early_trace.h>	/* lane A1b late trace */
 +
 +/*
 + * ravynOS: under emulation the RTC driver can publish IORTC after the 30 s
@@ -4506,17 +4506,17 @@ index 95553a0..0c9c5a5 100644
  }
  
  void
-diff --git a/iokit/Kernel/RavynDTPlatformExpert.cpp b/iokit/Kernel/RavynDTPlatformExpert.cpp
+diff --git a/iokit/Kernel/EdenDTPlatformExpert.cpp b/iokit/Kernel/EdenDTPlatformExpert.cpp
 new file mode 100644
 index 0000000..0e5bd40
 --- /dev/null
-+++ b/iokit/Kernel/RavynDTPlatformExpert.cpp
++++ b/iokit/Kernel/EdenDTPlatformExpert.cpp
 @@ -0,0 +1,658 @@
 +/*
-+ * RavynDTPlatformExpert - ravynOS device-tree platform expert for the
++ * EdenDTPlatformExpert - ravynOS device-tree platform expert for the
 + * QEMU virt machine (lane A1d, Docs/arm64/A1d.md).
 + *
-+ * See RavynDTPlatformExpert.h. Inherited start/configure run
++ * See EdenDTPlatformExpert.h. Inherited start/configure run
 + * IOPlatformExpert::start -> IODTPlatformExpert::configure ->
 + * processTopLevel, which publishes /cpus and the loader DT's
 + * top-level children (chosen, memory-map, arm-io, psci, and pci
@@ -4547,15 +4547,15 @@ index 0000000..0e5bd40
 +#include <mach/mach_time.h>
 +#include <libkern/c++/OSDictionary.h>
 +#include <libkern/c++/OSUnserialize.h>
-+#include <pexpert/arm64/ravyn_early_trace.h>
-+#include "RavynDTPlatformExpert.h"
++#include <pexpert/arm64/eden_early_trace.h>
++#include "EdenDTPlatformExpert.h"
 +
 +#define super IODTPlatformExpert
 +
-+OSDefineMetaClassAndStructors(RavynDTPlatformExpert, IODTPlatformExpert)
++OSDefineMetaClassAndStructors(EdenDTPlatformExpert, IODTPlatformExpert)
 +
 +IOService *
-+RavynDTPlatformExpert::probe(IOService *provider, SInt32 *score)
++EdenDTPlatformExpert::probe(IOService *provider, SInt32 *score)
 +{
 +	RAVYN_LATE_PUTC(0x37);	/* '7': expert probe entered */
 +	if (!super::probe(provider, score)) {
@@ -4565,21 +4565,21 @@ index 0000000..0e5bd40
 +	 * order does not depend on the personality parse. */
 +	*score = 20000;
 +	RAVYN_LATE_PUTC(0x38);	/* '8': DT name matched */
-+	IOLog("RavynDTPlatformExpert: probing %s\n",
++	IOLog("EdenDTPlatformExpert: probing %s\n",
 +	    provider ? provider->getName() : "(null)");
 +	return this;
 +}
 +
 +bool
-+RavynDTPlatformExpert::start(IOService *provider)
++EdenDTPlatformExpert::start(IOService *provider)
 +{
 +	bool ok;
 +
-+	IOLog("RavynDTPlatformExpert: start\n");
++	IOLog("EdenDTPlatformExpert: start\n");
 +	RAVYN_LATE_PUTC(0x39);	/* '9': super start entered */
 +	ok = super::start(provider);
 +	RAVYN_LATE_PUTC(0x6e);	/* 'n': super start returned */
-+	IOLog("RavynDTPlatformExpert: start returned %d\n", ok);
++	IOLog("EdenDTPlatformExpert: start returned %d\n", ok);
 +	if (ok) {
 +		/* Mirror ACPIPlatformExpert::start (IOACPIFamily): the
 +		 * platform expert must registerService() itself to reach
@@ -4592,7 +4592,7 @@ index 0000000..0e5bd40
 +}
 +
 +void
-+RavynDTPlatformExpert::processTopLevel(IORegistryEntry *rootEntry)
++EdenDTPlatformExpert::processTopLevel(IORegistryEntry *rootEntry)
 +{
 +	unsigned int cpus = 0;
 +	IORegistryEntry *cpusNode;
@@ -4621,19 +4621,19 @@ index 0000000..0e5bd40
 +	RAVYN_LATE_PUTC(0x75);	/* 'u': before ml_init_max_cpus */
 +	ml_set_max_cpus(cpus);
 +	RAVYN_LATE_PUTC(0x76);	/* 'v': after ml_init_max_cpus */
-+	IOLog("RavynDTPlatformExpert: ml_set_max_cpus(%u)\n", cpus);
++	IOLog("EdenDTPlatformExpert: ml_set_max_cpus(%u)\n", cpus);
 +
 +	super::processTopLevel(rootEntry);
 +}
 +
 +const char *
-+RavynDTPlatformExpert::deleteList(void)
++EdenDTPlatformExpert::deleteList(void)
 +{
 +	return "";
 +}
 +
 +const char *
-+RavynDTPlatformExpert::excludeList(void)
++EdenDTPlatformExpert::excludeList(void)
 +{
 +	return "";
 +}
@@ -4650,7 +4650,7 @@ index 0000000..0e5bd40
 + * returns the CPU brand string (ACPIPlatformExpert.cpp:1313-1328),
 + * so uname -a has the same shape on both arches. */
 +bool
-+RavynDTPlatformExpert::getMachineName(char *name, int maxLength)
++EdenDTPlatformExpert::getMachineName(char *name, int maxLength)
 +{
 +	if (name == NULL || maxLength <= 0) {
 +		return false;
@@ -4660,7 +4660,7 @@ index 0000000..0e5bd40
 +}
 +
 +bool
-+RavynDTPlatformExpert::getModelName(char *name, int maxLength)
++EdenDTPlatformExpert::getModelName(char *name, int maxLength)
 +{
 +	OSData *prop = NULL;
 +
@@ -4721,7 +4721,7 @@ index 0000000..0e5bd40
 +}
 +
 +long
-+RavynDTPlatformExpert::getGMTTimeOfDay(void)
++EdenDTPlatformExpert::getGMTTimeOfDay(void)
 +{
 +	uint64_t boot = ravyn_loader_boot_time(getProvider());
 +
@@ -4733,7 +4733,7 @@ index 0000000..0e5bd40
 +}
 +
 +void
-+RavynDTPlatformExpert::setGMTTimeOfDay(long secs)
++EdenDTPlatformExpert::setGMTTimeOfDay(long secs)
 +{
 +	uint64_t boot = ravyn_loader_boot_time(getProvider());
 +
@@ -5007,12 +5007,12 @@ index 0000000..0e5bd40
 +		sgi = ravyn_smp_probe_sgi((unsigned int)boot, phys, boot,
 +		    &tim, &allDelta, &bootDelta, &var);
 +	}
-+	IOLog("RavynDTPlatformExpert: cpu %d online=1 sgi=%d var=%d tim=%u all=%llu boot=%u\n",
++	IOLog("EdenDTPlatformExpert: cpu %d online=1 sgi=%d var=%d tim=%u all=%llu boot=%u\n",
 +	    boot, sgi, var, tim, (unsigned long long)allDelta, bootDelta);
 +}
 +
 +void
-+RavynDTPlatformExpert::startSMPs(void)
++EdenDTPlatformExpert::startSMPs(void)
 +{
 +	unsigned int       count = ml_get_cpu_count();
 +	int                boot = ml_get_boot_cpu_number();
@@ -5023,7 +5023,7 @@ index 0000000..0e5bd40
 +	unsigned int       i, nobj = 0;
 +	boolean_t          istate;
 +
-+	IOLog("RavynDTPlatformExpert: SMP cpus=%u boot=%d psci=%d hw.ncpu=%u\n",
++	IOLog("EdenDTPlatformExpert: SMP cpus=%u boot=%d psci=%d hw.ncpu=%u\n",
 +	    count, boot, (int)pe_psci_present(),
 +	    (unsigned)ml_wait_max_cpus());
 +	if (count <= 1 || !pe_psci_present()) {
@@ -5035,7 +5035,7 @@ index 0000000..0e5bd40
 +		 * (probe serials: frame1 = 0x01000001; winner SGI was 0x2).
 +		 * Secondaries not started yet: these prints cannot race. */
 +		for (i = 0; i < count; i++) {
-+			IOLog("RavynDTPlatformExpert: gicr typer frame %u aff 0x%x\n",
++			IOLog("EdenDTPlatformExpert: gicr typer frame %u aff 0x%x\n",
 +			    i, pe_gicv3_frame_affinity(i));
 +		}
 +	}
@@ -5051,7 +5051,7 @@ index 0000000..0e5bd40
 +		}
 +	}
 +	if (attachTo == NULL) {
-+		IOLog("RavynDTPlatformExpert: SMP no attach provider; skipping\n");
++		IOLog("EdenDTPlatformExpert: SMP no attach provider; skipping\n");
 +		if (cpusNode != NULL) cpusNode->release();
 +		return;
 +	}
@@ -5067,14 +5067,14 @@ index 0000000..0e5bd40
 +		}
 +		obj = new RavynDTIOCPU;
 +		if (obj == NULL || !obj->init()) {
-+			IOLog("RavynDTPlatformExpert: cpu %u IOCPU alloc/init failed\n", i);
++			IOLog("EdenDTPlatformExpert: cpu %u IOCPU alloc/init failed\n", i);
 +			if (obj != NULL) obj->release();
 +			continue;
 +		}
 +		obj->setupCPU(i, phys, (int)i == boot);
 +		obj->attach(attachTo);
 +		if (!obj->start(attachTo)) {
-+			IOLog("RavynDTPlatformExpert: cpu %u IOCPU start failed\n", i);
++			IOLog("EdenDTPlatformExpert: cpu %u IOCPU start failed\n", i);
 +			obj->release();
 +			continue;
 +		}
@@ -5113,7 +5113,7 @@ index 0000000..0e5bd40
 +		}
 +		logId = (unsigned)objs[i]->getCPUNumber();
 +		kr = processor_start(objs[i]->getMachProcessor());
-+		IOLog("RavynDTPlatformExpert: cpu %u processor_start rc=%d\n",
++		IOLog("EdenDTPlatformExpert: cpu %u processor_start rc=%d\n",
 +		    logId, (int)kr);
 +		online = (kr == KERN_SUCCESS) &&
 +		    ravyn_smp_wait_online(logId, 5ULL * NSEC_PER_SEC);
@@ -5122,7 +5122,7 @@ index 0000000..0e5bd40
 +			    ml_get_cpu_phys_id(logId), boot,
 +			    &tim, &allDelta, &bootDelta, &var);
 +		}
-+		IOLog("RavynDTPlatformExpert: cpu %u online=%d sgi=%d var=%d tim=%u all=%llu boot=%u\n",
++		IOLog("EdenDTPlatformExpert: cpu %u online=%d sgi=%d var=%d tim=%u all=%llu boot=%u\n",
 +		    logId, (int)online, sgi, var, tim,
 +		    (unsigned long long)allDelta, bootDelta);
 +	}
@@ -5138,7 +5138,7 @@ index 0000000..0e5bd40
 +static const char *kRavynDTPlatformPersonality =
 +    "("
 +    "   {"
-+    "     'IOClass'         = RavynDTPlatformExpert;"
++    "     'IOClass'         = EdenDTPlatformExpert;"
 +    "     'IOProviderClass' = IOPlatformExpertDevice;"
 +    "     'IONameMatch'     = qemu-virt;"
 +    "     'IOProbeScore'    = 20000:32;"
@@ -5159,25 +5159,25 @@ index 0000000..0e5bd40
 +	array = OSDynamicCast(OSArray, obj);
 +	if (array) {
 +		if (gIOCatalogue->addDrivers(array, false)) {
-+			IOLog("RavynDTPlatformExpert: personality registered\n");
++			IOLog("EdenDTPlatformExpert: personality registered\n");
 +		} else {
-+			IOLog("RavynDTPlatformExpert: addDrivers failed\n");
++			IOLog("EdenDTPlatformExpert: addDrivers failed\n");
 +		}
 +	} else {
-+		IOLog("RavynDTPlatformExpert: personality parse failed: %s\n",
++		IOLog("EdenDTPlatformExpert: personality parse failed: %s\n",
 +		    errorString ? errorString->getCStringNoCopy() : "(null)");
 +	}
 +	OSSafeReleaseNULL(errorString);
 +	OSSafeReleaseNULL(obj);
 +}
-diff --git a/iokit/Kernel/RavynDTPlatformExpert.h b/iokit/Kernel/RavynDTPlatformExpert.h
+diff --git a/iokit/Kernel/EdenDTPlatformExpert.h b/iokit/Kernel/EdenDTPlatformExpert.h
 new file mode 100644
 index 0000000..fe0321b
 --- /dev/null
-+++ b/iokit/Kernel/RavynDTPlatformExpert.h
++++ b/iokit/Kernel/EdenDTPlatformExpert.h
 @@ -0,0 +1,101 @@
 +/*
-+ * RavynDTPlatformExpert - ravynOS device-tree platform expert for the
++ * EdenDTPlatformExpert - ravynOS device-tree platform expert for the
 + * QEMU virt machine (lane A1d, Docs/arm64/A1d.md).
 + *
 + * The plain arm64 kernel carries no concrete DT platform expert, so
@@ -5198,7 +5198,7 @@ index 0000000..fe0321b
 +/* Registers this class's personality with the catalogue. Called from
 + * StartIOKit immediately before the root nub registers (catalogue is
 + * initialized by then); a no-op on non-arm64 builds, which do not
-+ * compile RavynDTPlatformExpert.cpp. */
++ * compile EdenDTPlatformExpert.cpp. */
 +void ravyn_register_dt_platform_expert_personality(void);
 +
 +#if defined(__arm64__)
@@ -5208,9 +5208,9 @@ index 0000000..fe0321b
 +#define RAVYN_REGISTER_DT_PLATFORM_PERSONALITY() ((void)0)
 +#endif
 +
-+class RavynDTPlatformExpert : public IODTPlatformExpert
++class EdenDTPlatformExpert : public IODTPlatformExpert
 +{
-+	OSDeclareDefaultStructors(RavynDTPlatformExpert);
++	OSDeclareDefaultStructors(EdenDTPlatformExpert);
 +
 +public:
 +	virtual IOService *probe(IOService *provider,
@@ -5759,7 +5759,7 @@ index f2aa835..877ff92 100644
  iokit/Kernel/IOPMrootDomain.cpp    					optional iokitcpp
  
 +# ravynOS QEMU virt device-tree platform expert (lane A1d)
-+iokit/Kernel/RavynDTPlatformExpert.cpp				optional iokitcpp
++iokit/Kernel/EdenDTPlatformExpert.cpp				optional iokitcpp
 +
  # SMP
  iokit/Kernel/arm/AppleARMSMP.cpp    					optional iokitcpp
@@ -5976,7 +5976,7 @@ index 6690846..fb69c7a 100644
  #endif
  #include <pexpert/arm/consistent_debug.h>
 +#include <pexpert/arm/pe_gicv3.h>
-+#include <pexpert/arm64/ravyn_early_trace.h>
++#include <pexpert/arm64/eden_early_trace.h>
  #include <pexpert/device_tree.h>
  #include <arm64/proc_reg.h>
  #include <arm/pmap.h>
@@ -6100,7 +6100,7 @@ index 6690846..fb69c7a 100644
  
 +#if __arm64__
 +	/* ravyn virt SMP evidence (lane A2g): flag read back by the boot
-+	 * CPU in RavynDTPlatformExpert::startSMPs (staggered bring-up);
++	 * CPU in EdenDTPlatformExpert::startSMPs (staggered bring-up);
 +	 * the kprintf above can interleave with boot-CPU prints. */
 +	ml_cpu_set_online(cpu_data_ptr->cpu_number);
 +#endif /* __arm64__ */
@@ -6116,7 +6116,7 @@ index f81176e..a23d0cf 100644
  #include <vm/vm_map_xnu.h>
  #include <arm/pmap.h>
  #include <san/kasan.h>
-+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1c late trace */
++#include <pexpert/arm64/eden_early_trace.h>	/* lane A1c late trace */
  
  extern vm_offset_t virtual_space_start;     /* Next available kernel VA */
  
@@ -6169,7 +6169,7 @@ index 19e7e67..3141f68 100644
  #include <vm/vm_map_xnu.h>
  #include <vm/vm_kern.h>
  #include <vm/vm_protos.h>
-+#include <pexpert/arm64/ravyn_early_trace.h>
++#include <pexpert/arm64/eden_early_trace.h>
  #include <vm/vm_object_internal.h>
  #include <vm/vm_page_internal.h>
  #include <vm/vm_pageout.h>
@@ -6340,7 +6340,7 @@ index 9c758b0..031ac21 100644
  #include <vm/vm_pageout.h>
  
  #include <arm/pmap/pmap_internal.h>
-+#include <pexpert/arm64/ravyn_early_trace.h>
++#include <pexpert/arm64/eden_early_trace.h>
  
  /**
   * Physical Page Attribute Table.
@@ -6466,7 +6466,7 @@ index 756af52..b4c2b94 100644
  
  #include <machine/atomic.h>
  #include <arm64/proc_reg.h>
-+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1b early PL011 trace */
++#include <pexpert/arm64/eden_early_trace.h>	/* lane A1b early PL011 trace */
  #include <arm64/lowglobals.h>
  #include <arm/cpu_data_internal.h>
  #include <arm/misc_protos.h>
@@ -6477,7 +6477,7 @@ index 756af52..b4c2b94 100644
 +#if defined(__arm64__) && (defined(BCM2837) || defined(QEMU_VIRT))
 +/* PL011 PA for the post-TTBR-switch trace alias: resolved from the DT
 + * serial node at arm_vm_init entry (lane X2), QEMU virt fallback until
-+ * then. Consumed by RAVYN_LATE_PUTC (ravyn_early_trace.h). */
++ * then. Consumed by RAVYN_LATE_PUTC (eden_early_trace.h). */
 +uint64_t ravyn_pl011_alias_pa = RAVYN_PL011_FALLBACK_PA;
 +#endif
 +
@@ -6821,7 +6821,7 @@ index 53f9ce5..b023559 100644
  #include <machine/atomic.h>
  #include <machine/machine_cpc.h>
  #include <san/kasan.h>
-+#include <pexpert/arm64/ravyn_early_trace.h>
++#include <pexpert/arm64/eden_early_trace.h>
  
  #if KPERF
  #include <kperf/kptimer.h>
@@ -6887,7 +6887,7 @@ index 43b73c0..7fea6eb 100644
  #include <machine/static_if.h>
  #include <vm/vm_map.h>
  #include <pexpert/arm64/boot.h>
-+#include <pexpert/arm64/ravyn_handoff.h>
++#include <pexpert/arm64/eden_handoff.h>
  #include <arm64/machine_machdep.h>
  #include <arm64/proc_reg.h>
  #include <arm64/sop.h>
@@ -7094,7 +7094,7 @@ index 6aa6fe4..c78ebe5 100644
 +/*
 + * Read the ravyn handoff extension (immediately after the Apple boot_args)
 + * and publish the early UART base for the trace macros below and for
-+ * ravyn_early_trace.h. x20 = boot_args physical pointer. Runs before the
++ * eden_early_trace.h. x20 = boot_args physical pointer. Runs before the
 + * MMU is enabled (firmware identity map) and after (V=P map), both of which
 + * cover the boot-data window. No-op with an older loader (magic 0).
 + */
@@ -7526,7 +7526,7 @@ index 6aa6fe4..c78ebe5 100644
 + * start_first_cpu; 0x09000000 is the documented QEMU-virt fallback for an
 + * older loader). ravyn_pl011_trace_ok is 1 while the UART is reachable in
 + * the current tables (firmware identity, then the V=P bootstrap block
-+ * installed in start_first_cpu). Read by ravyn_early_trace.h.
++ * installed in start_first_cpu). Read by eden_early_trace.h.
 + */
 +	.section __DATA,__data
 +	.align 3
@@ -7623,7 +7623,7 @@ index 48f9405..e7d4073 100644
  #include <console/serial_protos.h>
  #include <IOKit/IOBSD.h>
  #include <libkern/crc.h>
-+#include <pexpert/arm64/ravyn_early_trace.h>
++#include <pexpert/arm64/eden_early_trace.h>
  
  #if !(MACH_KDP && CONFIG_KDP_INTERACTIVE_DEBUGGING)
  #include <kdp/kdp_udp.h>
@@ -7737,7 +7737,7 @@ index c977c98..10dea49 100644
  #include <sys/code_signing.h>
  #include <libkern/section_keywords.h>
 +#if defined(__arm64__)
-+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1e post-PE_init markers (no-op off arm64/BCM2837) */
++#include <pexpert/arm64/eden_early_trace.h>	/* lane A1e post-PE_init markers (no-op off arm64/BCM2837) */
 +#else
 +#define RAVYN_EARLY_TRACE(s) ((void)0)
 +#define RAVYN_LATE_PUTC(c) ((void)0)
@@ -8413,7 +8413,7 @@ index 937ce42..6ce1b9e 100644
 +#if defined(__arm64__)
 +#include <pexpert/arm/pe_gicv3.h>
 +#endif
-+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1b late trace */
++#include <pexpert/arm64/eden_early_trace.h>	/* lane A1b late trace */
  
  /* Local declarations */
  void pe_identify_machine(boot_args * bootArgs);
@@ -8483,7 +8483,7 @@ index db1c4a0..8dc0b75 100644
  #include <os/overflow.h>
  
  #include <pexpert/arm64/board_config.h>
-+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1b early PL011 trace */
++#include <pexpert/arm64/eden_early_trace.h>	/* lane A1b early PL011 trace */
  
  #if CONFIG_SPTM
  #include <arm64/sptm/sptm.h>
@@ -8610,7 +8610,7 @@ index 7a4bbd3..28a9d8c 100644
  #include <kern/simple_lock.h>
  #include <os/log_private.h>
  #include <libkern/section_keywords.h>
-+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1b late trace */
++#include <pexpert/arm64/eden_early_trace.h>	/* lane A1b late trace */
  
  /* Globals */
  typedef void (*PE_kputc_t)(char);
@@ -8991,8 +8991,8 @@ index 75938b5..d580399 100644
 -	VMAPPLE.h
 +	VMAPPLE.h \
 +	QEMU_VIRT.h \
-+	ravyn_early_trace.h \
-+	ravyn_handoff.h
++	eden_early_trace.h \
++	eden_handoff.h
  
  
  # Headers installed into System.framework/PrivateHeaders (userspace internal SDK only).
@@ -9098,11 +9098,11 @@ index 5a6cd33..2d1d7d5 100644
  #ifndef HAS_UNCORE_CTRS
  #undef UNCORE_VERSION
  #undef UNCORE_PER_CLUSTER
-diff --git a/pexpert/pexpert/arm64/ravyn_early_trace.h b/pexpert/pexpert/arm64/ravyn_early_trace.h
+diff --git a/pexpert/pexpert/arm64/eden_early_trace.h b/pexpert/pexpert/arm64/eden_early_trace.h
 new file mode 100644
 index 0000000..3256f71
 --- /dev/null
-+++ b/pexpert/pexpert/arm64/ravyn_early_trace.h
++++ b/pexpert/pexpert/arm64/eden_early_trace.h
 @@ -0,0 +1,115 @@
 +/*
 + * ravynOS early-boot trace (lane A1b, Docs/arm64/A1b.md).
@@ -9219,11 +9219,11 @@ index 0000000..3256f71
 +#endif /* __arm64__ && BCM2837 */
 +
 +#endif /* _RAVYN_EARLY_TRACE_H */
-diff --git a/pexpert/pexpert/arm64/ravyn_handoff.h b/pexpert/pexpert/arm64/ravyn_handoff.h
+diff --git a/pexpert/pexpert/arm64/eden_handoff.h b/pexpert/pexpert/arm64/eden_handoff.h
 new file mode 100644
 index 0000000..82777f8
 --- /dev/null
-+++ b/pexpert/pexpert/arm64/ravyn_handoff.h
++++ b/pexpert/pexpert/arm64/eden_handoff.h
 @@ -0,0 +1,48 @@
 +/*
 + * ravynOS arm64 loader -> kernel handoff extension (lane X3).

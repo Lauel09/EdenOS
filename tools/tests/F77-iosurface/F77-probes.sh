@@ -7,8 +7,8 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../../coord" && pwd -P)
 SYSROOT=${SYSROOT:-$BUILD/sysroot-F77}
-SDK=${SDK:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=${SDK:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 SRC=$ROOT/tools/tests/F77-iosurface
 OUT=$ROOT/../../out/F77
 LOCK_TIMEOUT_S=${LOCK_TIMEOUT_S:-1800}

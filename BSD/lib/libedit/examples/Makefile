@@ -193,7 +193,7 @@ AUTOMAKE = ${SHELL} '/nest/ravynos/BSD/lib/libedit/missing' automake-1.18
 AWK = gawk
 CC = /Library/Developer/Toolchains/Default.xctoolchain/usr/bin/clang
 CCDEPMODE = depmode=gcc3
-CFLAGS = --sysroot=/Library/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk -mmacos-version-min=10.15
+CFLAGS = --sysroot=/Library/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk -mmacos-version-min=10.15
 CPPFLAGS = 
 CSCOPE = cscope
 CTAGS = ctags
@@ -218,7 +218,7 @@ INSTALL_PROGRAM = ${INSTALL}
 INSTALL_SCRIPT = ${INSTALL}
 INSTALL_STRIP_PROGRAM = $(install_sh) -c -s
 LD = /Library/Developer/Toolchains/Default.xctoolchain/usr/bin/ld64
-LDFLAGS = --sysroot=/Library/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk -mmacos-version-min=10.15 -fuse-ld=/Library/Developer/Toolchains/Default.xctoolchain/usr/bin/ld64
+LDFLAGS = --sysroot=/Library/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk -mmacos-version-min=10.15 -fuse-ld=/Library/Developer/Toolchains/Default.xctoolchain/usr/bin/ld64
 LIBOBJS =  ${LIBOBJDIR}lstat$U.o ${LIBOBJDIR}stat$U.o
 LIBS = -lncurses 
 LIBTOOL = $(SHELL) $(top_builddir)/libtool

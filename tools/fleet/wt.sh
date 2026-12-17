@@ -223,7 +223,7 @@ if [ "$CMD" = create ]; then
         lock_acquire
         clone_sysroot "$EDEN_BUILD_DIR/sysroot-arm64" "$SYSROOT" sysroot
         if [ "$CLONE_SDK" = 1 ]; then
-            SDK_REL=Developer/Platforms/ravynOS.platform/Developer/SDKs
+            SDK_REL=Developer/Platforms/EdenOS.platform/Developer/SDKs
             clone_sysroot "$EDEN_BUILD_DIR/$SDK_REL/ravynOS-arm64.sdk" "$EDEN_BUILD_DIR/$SDK_REL/ravynOS-arm64-$LANE.sdk" sdk
             echo "SDK $EDEN_BUILD_DIR/$SDK_REL/ravynOS-arm64-$LANE.sdk"
         fi

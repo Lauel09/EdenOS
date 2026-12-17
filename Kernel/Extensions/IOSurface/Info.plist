@@ -9,7 +9,7 @@
     <key>CFBundleGetInfoString</key>
     <string>1.0.0, Copyright (C) 2026 ravynOS Project. All rights reserved.</string>
     <key>CFBundleIdentifier</key>
-    <string>com.ravynos.iokit.IOSurfaceRoot</string>
+    <string>com.edenos.iokit.IOSurfaceRoot</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
@@ -27,11 +27,11 @@
         <key>IOSurfaceRoot</key>
         <dict>
             <key>CFBundleIdentifier</key>
-            <string>com.ravynos.iokit.IOSurfaceRoot</string>
+            <string>com.edenos.iokit.IOSurfaceRoot</string>
             <key>IOClass</key>
             <string>IOSurfaceRoot</string>
             <key>IOMatchCategory</key>
-            <string>com.ravynos.iokit.IOSurfaceRoot-Category</string>
+            <string>com.edenos.iokit.IOSurfaceRoot-Category</string>
             <key>IOProviderClass</key>
             <string>IOResources</string>
             <key>IOResourceMatch</key>

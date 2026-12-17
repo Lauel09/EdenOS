@@ -16,7 +16,7 @@ WOBJ="$BUILD/${ROOT#/}/Libraries/dyld"
 if [ "$SEED" = "$WOBJ" ]; then
     echo "D7-build-dyld: main tree, using the bmake world build"; exit 0
 fi
-SDK="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk"
+SDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
 mkdir -p "$WOBJ" "$SDK/usr/include/mach-o" "$BUILD/sysroot/usr/lib/system"
 
 # Export the top-level bmake variables and generate a dry-run recipe log so the
@@ -27,7 +27,7 @@ LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR \
 PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN \
 MACOSX_DEPLOYMENT_TARGET RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
 XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
-RAVYN_SDKROOT RAVYN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
+EDEN_SDKROOT EDEN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
 MAKEOBJDIRPREFIX TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT \
 MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_CC HOST_CXX HOST_LD"
 cd "$ROOT"
@@ -43,7 +43,7 @@ unset MACOSX_DEPLOYMENT_TARGET || true
 
 # The introspection SPI header is tracked SDK source; keep the private SDK copy
 # current before compiling the probe against it.
-cp -f "$ROOT/Developer/ravynOS.sdk/usr/include/mach-o/dyld_introspection.h" \
+cp -f "$ROOT/Developer/EdenOS.sdk/usr/include/mach-o/dyld_introspection.h" \
       "$SDK/usr/include/mach-o/dyld_introspection.h"
 
 cp -f "$SEED/libdyld.a" "$WOBJ/libdyld.a"
@@ -97,7 +97,7 @@ ar = "/usr/bin/ar"
 subprocess.run([ar, "-r", wobj + "/libdyld.a", wobj + "/macho_utils.o"], check=True)
 
 tools = os.environ["TOOLS"]
-sdk   = os.environ["RAVYN_SDKROOT"]
+sdk   = os.environ["EDEN_SDKROOT"]
 arch  = os.environ["CpuArch"]
 minos = os.environ["MACOS_VERSION_MIN"]
 ld    = os.environ.get("LD", tools + "/ld64")

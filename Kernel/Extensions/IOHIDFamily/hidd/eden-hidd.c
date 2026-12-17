@@ -1,0 +1,502 @@
+/*
+ * EdenOS — derived from ravynOS (2021-2026, ravynOS Project).
+ * EdenOS modifications: Copyright (C) 2026 Siddharth Upadhyay.
+ * Licensed under this file's existing license terms.
+ */
+
+/*
+ * eden W2: ravyn hidd daemon (CANON Phase 4A).
+ *
+ * Owns com.apple.iohideventsystem. For each IOHIDEventService in the
+ * registry it opens the kernel IOHIDEventServiceUserClient, drains the
+ * shared IOSharedDataQueue, and forwards serialized queue elements to
+ * registered IOHIDEventSystemClient Mach clients. See W2HIDWire.h and
+ * Docs/hid/W2.md. The Apple hidd.c (IOHIDEventSystem API) is not used:
+ * that userspace API is an empty import in this tree.
+ */
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
+#include <IOKit/IODataQueueClient.h>
+#include <mach/mach.h>
+#include <mach/bootstrap.h>
+#include <servers/bootstrap.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/codesign.h>
+#include "W2HIDWire.h"
+
+/* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
+typedef struct os_log_s *eden_os_log_t;
+extern eden_os_log_t os_log_create(const char *subsystem, const char *category);
+extern void _os_log_internal(void *dso, eden_os_log_t log, uint8_t type, const char *fmt, ...);
+extern void _os_log_info(void *dso, eden_os_log_t log, const char *fmt, ...);
+extern void _os_log_error(void *dso, eden_os_log_t log, const char *fmt, ...);
+#define HIDD_LOG(fmt, ...)       _os_log_internal(NULL, g_oslog, 0x00, (fmt), ##__VA_ARGS__)
+#define HIDD_LOG_INFO(fmt, ...)  _os_log_info(NULL, g_oslog, (fmt), ##__VA_ARGS__)
+#define HIDD_LOG_ERROR(fmt, ...) _os_log_error(NULL, g_oslog, (fmt), ##__VA_ARGS__)
+
+static eden_os_log_t g_oslog = NULL;
+
+static void *hidd_ready_oslog_thread(void *arg) {
+    char *msg = (char *)arg;
+    for (int i = 0; i < 200; i++) {
+        if (access("/var/run/logd.sock", F_OK) == 0) {
+            usleep(20000);
+            HIDD_LOG("%s", msg);
+            free(msg);
+            return NULL;
+        }
+        usleep(50000);
+    }
+    HIDD_LOG("%s", msg);
+    free(msg);
+    return NULL;
+}
+
+static void hidd_emit_ready_oslog(const char *msg) {
+    if (access("/var/run/logd.sock", F_OK) == 0) {
+        HIDD_LOG("%s", msg);
+        return;
+    }
+    char *copy = strdup(msg);
+    if (!copy) {
+        HIDD_LOG("%s", msg);
+        return;
+    }
+    pthread_t th;
+    if (pthread_create(&th, NULL, hidd_ready_oslog_thread, copy) == 0) {
+        pthread_detach(th);
+    } else {
+        HIDD_LOG("%s", copy);
+        free(copy);
+    }
+}
+
+#define kIOHIDEventServiceUserClientOpen 0
+#define W2_ESUC_TYPE 'esuc'
+
+typedef struct {
+    io_service_t service;
+    io_connect_t conn;
+    void *queueBase;
+    mach_port_t notifyPort;
+    CFMachPortRef machPort;
+    CFRunLoopSourceRef source;
+    uint64_t registryID;
+    uint32_t usagePage;
+    uint32_t usage;
+    uint32_t vendorID;
+    uint32_t productID;
+    char product[64];
+} W2Service;
+
+typedef struct {
+    mach_port_t eventPort;
+    uint32_t clientType;
+} W2Client;
+
+static W2Service gServices[32];
+static int gServiceCount = 0; /* active slots are those with service != NULL */
+static W2Client gClients[64];
+static int gClientCount = 0;
+static mach_port_t gServerPort = MACH_PORT_NULL;
+static CFMachPortRef gServerMachPort = NULL;
+static IONotificationPortRef gNotifyPort = NULL;
+static int gEventLogCount = 0;
+
+static uint32_t __propNumber(io_service_t svc, const char *key, const char *fallback)
+{
+    CFStringRef k1 = CFStringCreateWithCString(kCFAllocatorDefault, key, kCFStringEncodingUTF8);
+    CFTypeRef v = k1 ? IORegistryEntryCreateCFProperty(svc, k1, kCFAllocatorDefault, 0) : NULL;
+    if (k1) CFRelease(k1);
+    if (!v && fallback) {
+        CFStringRef k2 = CFStringCreateWithCString(kCFAllocatorDefault, fallback, kCFStringEncodingUTF8);
+        v = k2 ? IORegistryEntryCreateCFProperty(svc, k2, kCFAllocatorDefault, 0) : NULL;
+        if (k2) CFRelease(k2);
+    }
+    uint32_t result = 0;
+    if (v) {
+        if (CFGetTypeID(v) == CFNumberGetTypeID())
+            CFNumberGetValue(v, kCFNumberSInt32Type, &result);
+        CFRelease(v);
+    }
+    return result;
+}
+
+static void __propString(io_service_t svc, const char *key, char *buf, size_t bufSize)
+{
+    buf[0] = 0;
+    CFStringRef k = CFStringCreateWithCString(kCFAllocatorDefault, key, kCFStringEncodingUTF8);
+    CFTypeRef v = k ? IORegistryEntryCreateCFProperty(svc, k, kCFAllocatorDefault, 0) : NULL;
+    if (k) CFRelease(k);
+    if (v) {
+        if (CFGetTypeID(v) == CFStringGetTypeID())
+            CFStringGetCString(v, buf, bufSize, kCFStringEncodingUTF8);
+        CFRelease(v);
+    }
+}
+
+static kern_return_t __sendEventToClient(mach_port_t dest, const uint8_t *bytes, uint32_t len)
+{
+    char buf[sizeof(mach_msg_header_t) + 8 + W2_HID_MAX_EVENT_BYTES];
+    mach_msg_header_t *h = (mach_msg_header_t *)buf;
+    memset(buf, 0, sizeof(buf));
+    h->msgh_bits = MACH_MSGH_BITS_REMOTE(MACH_MSG_TYPE_COPY_SEND);
+    h->msgh_remote_port = dest;
+    h->msgh_local_port = MACH_PORT_NULL;
+    h->msgh_size = (mach_msg_size_t)(sizeof(mach_msg_header_t) + 8 + len);
+    h->msgh_id = kW2MsgEvent;
+    uint32_t *words = (uint32_t *)(buf + sizeof(mach_msg_header_t));
+    words[0] = 0;
+    words[1] = len;
+    memcpy(buf + sizeof(mach_msg_header_t) + 8, bytes, len);
+    return mach_msg(h, MACH_SEND_MSG | MACH_SEND_TIMEOUT, h->msgh_size, 0, MACH_PORT_NULL, 250, MACH_PORT_NULL);
+}
+
+static void __forwardEvent(const uint8_t *bytes, uint32_t len)
+{
+    int i;
+    if (gEventLogCount < 20) {
+        printf("W2HIDD-EVENT len=%u\n", len);
+        fflush(stdout);
+    }
+    gEventLogCount++;
+    for (i = 0; i < gClientCount; i++) {
+        if (gClients[i].eventPort != MACH_PORT_NULL) {
+            kern_return_t kr = __sendEventToClient(gClients[i].eventPort, bytes, len);
+            if (kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_INVALID_RIGHT) {
+                mach_port_deallocate(mach_task_self(), gClients[i].eventPort);
+                gClients[i].eventPort = MACH_PORT_NULL;
+                gClients[i].clientType = 0;
+            }
+        }
+    }
+}
+
+static void __drainService(W2Service *svc)
+{
+    uint8_t buf[W2_HID_MAX_EVENT_BYTES];
+    for (;;) {
+        uint32_t len = sizeof(buf);
+        kern_return_t kr = IODataQueueDequeue((IODataQueueMemory *)svc->queueBase, buf, &len);
+        if (kr != KERN_SUCCESS || len == 0) break;
+        if (len <= W2_HID_MAX_EVENT_BYTES) __forwardEvent(buf, len);
+    }
+}
+
+static void __queueCallback(CFMachPortRef port, void *msg, CFIndex size, void *info)
+{
+    (void)port; (void)msg; (void)size;
+    __drainService((W2Service *)info);
+}
+
+static void __closeService(W2Service *svc)
+{
+    int i;
+    if (svc->source) {
+        CFRunLoopRemoveSource(CFRunLoopGetCurrent(), svc->source, kCFRunLoopCommonModes);
+        CFRelease(svc->source);
+        svc->source = NULL;
+    }
+    if (svc->machPort) { CFMachPortInvalidate(svc->machPort); CFRelease(svc->machPort); svc->machPort = NULL; }
+    if (svc->queueBase) {
+        mach_vm_size_t qsize = 0;
+        /* size recovered via ports teardown below; munmap with 0 is invalid,
+           so unmap using the mapped size stored in the first queue word is
+           unnecessary for daemon lifetime: leak the mapping on removal. */
+        (void)qsize;
+        svc->queueBase = NULL;
+    }
+    if (svc->notifyPort != MACH_PORT_NULL) { mach_port_destroy(mach_task_self(), svc->notifyPort); svc->notifyPort = MACH_PORT_NULL; }
+    if (svc->conn != IO_OBJECT_NULL) { IOServiceClose(svc->conn); svc->conn = IO_OBJECT_NULL; }
+    if (svc->service != IO_OBJECT_NULL) { IOObjectRelease(svc->service); svc->service = IO_OBJECT_NULL; }
+    (void)i;
+    memset(svc, 0, sizeof(*svc));
+    gServiceCount--;
+}
+
+static bool __openService(io_service_t service)
+{
+    uint64_t existingID = 0;
+    IORegistryEntryGetRegistryEntryID(service, &existingID);
+    int ei;
+    for (ei = 0; ei < 32; ei++) {
+        if (gServices[ei].service != IO_OBJECT_NULL && gServices[ei].registryID == existingID) {
+            IOObjectRelease(service);
+            return true;
+        }
+    }
+    W2Service svc;
+    memset(&svc, 0, sizeof(svc));
+    svc.service = service;
+    svc.conn = IO_OBJECT_NULL;
+    svc.notifyPort = MACH_PORT_NULL;
+    svc.registryID = 0;
+    IORegistryEntryGetRegistryEntryID(service, &svc.registryID);
+    svc.usagePage = __propNumber(service, "DeviceUsagePage", "PrimaryUsagePage");
+    svc.usage = __propNumber(service, "DeviceUsage", "PrimaryUsage");
+    svc.vendorID = __propNumber(service, "VendorID", NULL);
+    svc.productID = __propNumber(service, "ProductID", NULL);
+    __propString(service, "Product", svc.product, sizeof(svc.product));
+
+    kern_return_t kr = IOServiceOpen(service, mach_task_self(), W2_ESUC_TYPE, &svc.conn);
+    if (kr != KERN_SUCCESS) {
+        printf("W2HIDD-FAIL open service reg=%llu kr=0x%x\n", (unsigned long long)svc.registryID, kr);
+        fflush(stdout);
+        HIDD_LOG_ERROR("open service failed reg=%llu kr=0x%x", (unsigned long long)svc.registryID, kr);
+        return false;
+    }
+    uint64_t scalars = 0;
+    kr = IOConnectCallMethod(svc.conn, kIOHIDEventServiceUserClientOpen, &scalars, 1, NULL, 0, NULL, NULL, NULL, NULL);
+    if (kr != KERN_SUCCESS) {
+        printf("W2HIDD-FAIL userclient open reg=%llu kr=0x%x\n", (unsigned long long)svc.registryID, kr);
+        fflush(stdout);
+        HIDD_LOG_ERROR("userclient open failed reg=%llu kr=0x%x", (unsigned long long)svc.registryID, kr);
+        IOServiceClose(svc.conn);
+        return false;
+    }
+    mach_vm_address_t addr = 0;
+    mach_vm_size_t size = 0;
+    kr = IOConnectMapMemory(svc.conn, 0, mach_task_self(), &addr, &size, kIOMapAnywhere);
+    if (kr != KERN_SUCCESS || addr == 0) {
+        printf("W2HIDD-FAIL map queue reg=%llu kr=0x%x\n", (unsigned long long)svc.registryID, kr);
+        fflush(stdout);
+        HIDD_LOG_ERROR("map queue failed reg=%llu kr=0x%x", (unsigned long long)svc.registryID, kr);
+        IOServiceClose(svc.conn);
+        return false;
+    }
+    int slot = -1, si;
+    for (si = 0; si < 32; si++) if (gServices[si].service == IO_OBJECT_NULL) { slot = si; break; }
+    if (slot < 0) {
+        fprintf(stderr, "W2HIDD-FAIL no free service slot\n");
+        HIDD_LOG_ERROR("no free HID service slot");
+        IOServiceClose(svc.conn);
+        return false;
+    }
+    gServices[slot] = svc;
+    svc.queueBase = (void *)addr;
+    gServices[slot].queueBase = svc.queueBase;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &gServices[slot].notifyPort) == KERN_SUCCESS) {
+        mach_port_insert_right(mach_task_self(), gServices[slot].notifyPort, gServices[slot].notifyPort, MACH_MSG_TYPE_MAKE_SEND);
+        IOConnectSetNotificationPort(svc.conn, 0, gServices[slot].notifyPort, 0);
+        CFMachPortContext ctx = { 0, &gServices[slot], NULL, NULL, NULL };
+        Boolean shouldFree = false;
+        gServices[slot].machPort = CFMachPortCreateWithPort(kCFAllocatorDefault, gServices[slot].notifyPort, __queueCallback, &ctx, &shouldFree);
+        if (gServices[slot].machPort) {
+            gServices[slot].source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, gServices[slot].machPort, 0);
+            if (gServices[slot].source) CFRunLoopAddSource(CFRunLoopGetCurrent(), gServices[slot].source, kCFRunLoopCommonModes);
+        }
+    }
+    gServiceCount++;
+    printf("W2HIDD-SERVICE reg=%llu page=%u usage=%u product=%s\n",
+        (unsigned long long)gServices[slot].registryID, gServices[slot].usagePage,
+        gServices[slot].usage, gServices[slot].product);
+    fflush(stdout);
+    HIDD_LOG_INFO("hid service added reg=%llu page=%u usage=%u product=%s",
+        (unsigned long long)gServices[slot].registryID, gServices[slot].usagePage,
+        gServices[slot].usage, gServices[slot].product);
+    __drainService(&gServices[slot]);
+    return true;
+}
+
+static void __serviceAdded(void *refcon, io_iterator_t iterator)
+{
+    (void)refcon;
+    io_service_t service;
+    while ((service = IOIteratorNext(iterator)) != IO_OBJECT_NULL) {
+        __openService(service);
+    }
+}
+
+static void __serviceTerminated(void *refcon, io_iterator_t iterator)
+{
+    (void)refcon;
+    io_service_t service;
+    while ((service = IOIteratorNext(iterator)) != IO_OBJECT_NULL) {
+        uint64_t regID = 0;
+        IORegistryEntryGetRegistryEntryID(service, &regID);
+        int i;
+        for (i = 0; i < 32; i++) {
+            if (gServices[i].service != IO_OBJECT_NULL && gServices[i].registryID == regID) {
+                __closeService(&gServices[i]);
+                break;
+            }
+        }
+        IOObjectRelease(service);
+    }
+}
+
+static void __handleServerMessage(void *msgBytes, mach_msg_size_t msgSize)
+{
+    mach_msg_header_t *h = (mach_msg_header_t *)msgBytes;
+    (void)msgSize;
+    if (h->msgh_id == kW2MsgRegister) {
+        W2MsgPorts *m = (W2MsgPorts *)msgBytes;
+        if (m->body.msgh_descriptor_count >= 1) {
+            mach_port_t clientPort = m->ports[0].name;
+            uint32_t clientType = 3;
+            int slot = -1, ci;
+            if (h->msgh_size >= sizeof(W2MsgPorts) + sizeof(uint32_t))
+                memcpy(&clientType, (uint8_t *)msgBytes + sizeof(W2MsgPorts), sizeof(uint32_t));
+            for (ci = 0; ci < gClientCount; ci++) {
+                if (gClients[ci].eventPort == MACH_PORT_NULL) { slot = ci; break; }
+            }
+            if (slot < 0 && gClientCount < 64) slot = gClientCount++;
+            if (slot >= 0) {
+                gClients[slot].eventPort = clientPort;
+                gClients[slot].clientType = clientType;
+                char reply[sizeof(mach_msg_header_t) + 8];
+                mach_msg_header_t *rh = (mach_msg_header_t *)reply;
+                memset(reply, 0, sizeof(reply));
+                rh->msgh_bits = MACH_MSGH_BITS_REMOTE(MACH_MSG_TYPE_COPY_SEND);
+                rh->msgh_remote_port = clientPort;
+                rh->msgh_local_port = MACH_PORT_NULL;
+                rh->msgh_size = sizeof(reply);
+                rh->msgh_id = kW2MsgRegisterReply;
+                mach_msg(rh, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(reply), 0, MACH_PORT_NULL, 250, MACH_PORT_NULL);
+                printf("W2HIDD-REGISTER type=%u slot=%d clients=%d\n", clientType, slot, gClientCount);
+                fflush(stdout);
+                HIDD_LOG_INFO("hid client registered type=%u slot=%d clients=%d", clientType, slot, gClientCount);
+            } else {
+                mach_port_deallocate(mach_task_self(), clientPort);
+            }
+        }
+    } else if (h->msgh_id == kW2MsgCopyServices) {
+        W2MsgPorts *m = (W2MsgPorts *)msgBytes;
+        if (m->body.msgh_descriptor_count >= 1) {
+            mach_port_t replyPort = m->ports[0].name;
+            char reply[sizeof(mach_msg_header_t) + 8 + W2_HID_MAX_SERVICES * sizeof(W2ServiceEntry)];
+            mach_msg_header_t *rh = (mach_msg_header_t *)reply;
+            memset(reply, 0, sizeof(reply));
+            uint32_t *words = (uint32_t *)(reply + sizeof(mach_msg_header_t));
+            W2ServiceEntry *entries = (W2ServiceEntry *)(reply + sizeof(mach_msg_header_t) + 8);
+            int i, count = 0;
+            for (i = 0; i < 32 && count < W2_HID_MAX_SERVICES; i++) {
+                if (gServices[i].service == IO_OBJECT_NULL) continue;
+                entries[count].registryID = gServices[i].registryID;
+                entries[count].usagePage = gServices[i].usagePage;
+                entries[count].usage = gServices[i].usage;
+                entries[count].vendorID = gServices[i].vendorID;
+                entries[count].productID = gServices[i].productID;
+                strncpy(entries[count].product, gServices[i].product, sizeof(entries[count].product) - 1);
+                count++;
+            }
+            words[0] = (uint32_t)count;
+            words[1] = 0;
+            rh->msgh_bits = MACH_MSGH_BITS_REMOTE(MACH_MSG_TYPE_COPY_SEND);
+            rh->msgh_remote_port = replyPort;
+            rh->msgh_local_port = MACH_PORT_NULL;
+            rh->msgh_size = (mach_msg_size_t)(sizeof(mach_msg_header_t) + 8 + count * sizeof(W2ServiceEntry));
+            rh->msgh_id = kW2MsgServicesReply;
+            kern_return_t rkr = mach_msg(rh, MACH_SEND_MSG | MACH_SEND_TIMEOUT, rh->msgh_size, 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+            printf("W2HIDD-REPLY count=%d kr=0x%x\n", count, rkr);
+            fflush(stdout);
+            mach_port_deallocate(mach_task_self(), replyPort);
+        }
+    } else if (h->msgh_id == kW2MsgDispatch) {
+        uint32_t *words = (uint32_t *)((uint8_t *)msgBytes + sizeof(mach_msg_header_t));
+        uint32_t len = words[1];
+        if (len > 0 && len <= W2_HID_MAX_EVENT_BYTES &&
+            sizeof(mach_msg_header_t) + 8 + len <= h->msgh_size) {
+            printf("W2HIDD-DISPATCH type=%u len=%u\n", words[0], len);
+            fflush(stdout);
+            __forwardEvent((uint8_t *)msgBytes + sizeof(mach_msg_header_t) + 8, len);
+        }
+    }
+}
+
+static void __serverCallback(CFMachPortRef port, void *msg, CFIndex size, void *info)
+{
+    (void)port; (void)info;
+    __handleServerMessage(msg, (mach_msg_size_t)size);
+}
+
+int main(int argc, char *argv[])
+{
+    g_oslog = os_log_create("com.apple.iohideventsystem", "hidd");
+    (void)argc; (void)argv;
+    setvbuf(stdout, NULL, _IOLBF, 0);
+
+    {
+        uint32_t csflags = 0;
+        char entBuf[4096];
+        size_t entLen = 0;
+        if (csops(getpid(), CS_OPS_STATUS, &csflags, sizeof(csflags)) == 0) {
+            entLen = (size_t)csops(getpid(), CS_OPS_ENTITLEMENTS_BLOB, entBuf, sizeof(entBuf));
+            printf("W2HIDD-CS flags=0x%x entitlements=%s\n", csflags,
+                entLen > 0 && entLen != (size_t)-1 ? "present" : "absent");
+            fflush(stdout);
+        }
+    }
+
+    mach_port_t bootstrap = MACH_PORT_NULL;
+    if (task_get_bootstrap_port(mach_task_self(), &bootstrap) != KERN_SUCCESS) {
+        fprintf(stderr, "W2HIDD-FAIL bootstrap port\n");
+        HIDD_LOG_ERROR("task_get_bootstrap_port failed");
+        return 1;
+    }
+    /* launchd owns the name when the daemon plist is loaded: check in.
+     * Started by hand (gate boot), register the name ourselves. */
+    kern_return_t bkr = bootstrap_check_in(bootstrap, W2_HID_SERVICE_NAME, &gServerPort);
+    if (bkr == BOOTSTRAP_SUCCESS) {
+        printf("W2HIDD-CHECKIN ok service=%s\n", W2_HID_SERVICE_NAME);
+        fflush(stdout);
+        HIDD_LOG_INFO("bootstrap checkin ok service=%s", W2_HID_SERVICE_NAME);
+    } else {
+        printf("W2HIDD-CHECKIN fallback-register kr=0x%x service=%s\n", bkr, W2_HID_SERVICE_NAME);
+        fflush(stdout);
+        if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &gServerPort) != KERN_SUCCESS) {
+            fprintf(stderr, "W2HIDD-FAIL allocate server port\n");
+            HIDD_LOG_ERROR("allocate server port failed");
+            return 1;
+        }
+        mach_port_insert_right(mach_task_self(), gServerPort, gServerPort, MACH_MSG_TYPE_MAKE_SEND);
+        if (bootstrap_register(bootstrap, W2_HID_SERVICE_NAME, gServerPort) != BOOTSTRAP_SUCCESS) {
+            fprintf(stderr, "W2HIDD-FAIL register %s\n", W2_HID_SERVICE_NAME);
+            HIDD_LOG_ERROR("bootstrap_register failed service=%s", W2_HID_SERVICE_NAME);
+            return 1;
+        }
+    }
+    {
+        CFMachPortContext ctx = { 0, NULL, NULL, NULL, NULL };
+        Boolean shouldFree = false;
+        gServerMachPort = CFMachPortCreateWithPort(kCFAllocatorDefault, gServerPort, __serverCallback, &ctx, &shouldFree);
+        if (gServerMachPort) {
+            CFRunLoopSourceRef src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, gServerMachPort, 0);
+            if (src) CFRunLoopAddSource(CFRunLoopGetCurrent(), src, kCFRunLoopCommonModes);
+        }
+    }
+
+    gNotifyPort = IONotificationPortCreate(kIOMasterPortDefault);
+    if (!gNotifyPort) {
+        fprintf(stderr, "W2HIDD-FAIL notification port\n");
+        HIDD_LOG_ERROR("IONotificationPortCreate failed");
+        return 1;
+    }
+    CFRunLoopAddSource(CFRunLoopGetCurrent(),
+        IONotificationPortGetRunLoopSource(gNotifyPort), kCFRunLoopCommonModes);
+
+    io_iterator_t added = IO_OBJECT_NULL, terminated = IO_OBJECT_NULL;
+    CFMutableDictionaryRef matching = IOServiceMatching("IOHIDEventService");
+    IOServiceAddMatchingNotification(gNotifyPort, kIOPublishNotification,
+        matching, __serviceAdded, NULL, &added);
+    IOServiceAddMatchingNotification(gNotifyPort, kIOTerminatedNotification,
+        IOServiceMatching("IOHIDEventService"), __serviceTerminated, NULL, &terminated);
+    if (added) __serviceAdded(NULL, added);
+
+    printf("W2HIDD-READY services=%d\n", gServiceCount);
+    fflush(stdout);
+    {
+        char ready_msg[192];
+        snprintf(ready_msg, sizeof(ready_msg),
+                 "hidd ready service=%s services=%d",
+                 W2_HID_SERVICE_NAME, gServiceCount);
+        hidd_emit_ready_oslog(ready_msg);
+    }
+    CFRunLoopRun();
+    return 0;
+}

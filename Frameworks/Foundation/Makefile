@@ -385,9 +385,9 @@ SRCS = 	NSFormatter.m \
 CFLAGS = -fblocks -DAPPLE_RUNTIME_4 -DDARWIN -DNULL=0 -DTARGET_OS_IOSMAC=0 \
 	-DPLATFORM_IS_POSIX -DPLATFORM_USES_BSD_SOCKETS -DNSBUILDINGFOUNDATION \
         -DTOLL_FREE_BRIDGING \
-	--sysroot=${RAVYN_SDKROOT} -Wno-implicit-function-declaration \
+	--sysroot=${EDEN_SDKROOT} -Wno-implicit-function-declaration \
 	-Wno-nullability-completeness \
-	-I${RAVYN_SDKROOT}/usr/local/include/kernel -I${.CURDIR}/Headers \
+	-I${EDEN_SDKROOT}/usr/local/include/kernel -I${.CURDIR}/Headers \
 	-I${.CURDIR:H} -I${ROOT_SOURCE_DIR}/Libraries/objc4 \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/libsystem_info/lookup.subproj \
         -I${ROOT_SOURCE_DIR}/Libraries/Libsystem/liblaunch
@@ -399,9 +399,9 @@ ACFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN}
 # to link against Foundation and libobjc :)  Like macOS's Foundation, this
 # re-exports libobjc and CoreFoundation (clients of @"" need CF's
 # __CFConstantStringClassReference through -framework Foundation alone).
-LDFLAGS = --sysroot=${RAVYN_SDKROOT} -Wl,-current_version,1677.104.0 \
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -Wl,-current_version,1677.104.0 \
 	-Wl,-compatibility_version,300.0.0 -Xlinker -reexport-lobjc \
-	-F${RAVYN_SDKROOT}/System/Library/Frameworks \
+	-F${EDEN_SDKROOT}/System/Library/Frameworks \
 	-Wl,-reexport_framework,CoreFoundation -Wl,-framework,Security -lSystem -licucore
 
 .for file in NSProcessInfo NSStringsFileParser NSData NSNumberFormatter
@@ -410,7 +410,7 @@ CFLAGS.${file}.o = -I${.CURDIR}/NSString
 CFLAGS.NSAutoreleasePool.o = -I${ROOT_SOURCE_DIR}/Libraries/objc4
 CFLAGS.NSBlocks.o = -I${ROOT_SOURCE_DIR}/Libraries/Libsystem/libsystem_blocks
 CFLAGS.forwarding.o = -I${ROOT_SOURCE_DIR}/Libraries/objc4 \
-	-I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders \
+	-I${EDEN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders \
 	-I/nest/ravynos/Libraries/Libsystem/private \
         -include${.CURDIR:H}/CoreFoundation/ForFoundationOnly.h
 SUBDIR =
@@ -419,10 +419,10 @@ SUBDIR =
 # CoreGraphics library needs Onyx2D/OpenGL (D13); until it builds, the SDK
 # carries just the headers Foundation's public API includes.
 CG_SDK_HEADERS = CGGeometry.h CoreGraphicsExport.h
-CG_SDK_DIR = ${RAVYN_SDKROOT}/System/Library/Frameworks/CoreGraphics.framework/Headers
+CG_SDK_DIR = ${EDEN_SDKROOT}/System/Library/Frameworks/CoreGraphics.framework/Headers
 
 fmwk-install-hook:
-.for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
+.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
 	rm -rf ${dir}${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}

@@ -140,7 +140,7 @@ do_raw(const char *tag, int fd, int with_sockets, size_t fdcnt_mul, mach_port_t 
 		printf("LT %s FAILED mig_allocate\n", tag);
 		return 1;
 	}
-	launch_data_t msg = make_submit_msg("org.ravyn.a11lt", fd, with_sockets);
+	launch_data_t msg = make_submit_msg("org.eden.a11lt", fd, with_sockets);
 	sz = launch_data_pack(msg, (void *)request, bufsz, out_fds, &nout);
 	if (sz == 0) {
 		printf("LT %s FAILED launch_data_pack\n", tag);
@@ -194,7 +194,7 @@ do_msg_fd(void)
 		printf("LT msg-fd FAILED socket/bind errno=%d (%s)\n", errno, strerror(errno));
 		return 1;
 	}
-	msg = make_submit_msg("org.ravyn.a11lt", s, 1);
+	msg = make_submit_msg("org.eden.a11lt", s, 1);
 	errno = 0;
 	resp = launch_msg(msg);
 	printf("LT msg-fd resp=%p errno=%d (%s)\n", (void *)resp, errno, strerror(errno));

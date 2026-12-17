@@ -59,12 +59,13 @@ CFLAGS.IOPCIDevice.o = -include${.CURDIR}/iig_shims.h
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 # CONFIG_EMBEDDED matches the embedded BCM2837 kernel (OSMetaClass.h:161): vtable padding 0.
 CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED \
-	-I${RAVYN_SDKROOT}/System/Library/Frameworks/Kernel.framework/Versions/A/PrivateHeaders \
-	-I${RAVYN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
+	-I${EDEN_SDKROOT}/System/Library/Frameworks/Kernel.framework/Versions/A/PrivateHeaders \
+	-I${EDEN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
+	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/eden-arm64-embedded.h \
 	-include IOKit/IOInterrupts.h
 LDFLAGS += --target=aarch64-apple-darwin19
-# RavynPCIECAMBridge (lane A7, ravyn file): ECAM host bridge, arm64 only.
-SRCS += RavynPCIECAMBridge.cpp
+# EdenPCIECAMBridge (lane A7, ravyn file): ECAM host bridge, arm64 only.
+SRCS += EdenPCIECAMBridge.cpp
 
 # 12377 kernel headers: OSMetaClassBase::_ptmf2ptf lost its arm64 PAC
 # discriminator argument. XNU12377_HDRS is prepended so OSMemberFunctionCast

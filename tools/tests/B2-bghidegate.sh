@@ -43,7 +43,7 @@ mkdir -p "$ROOT/tools/bootloader"
 
 sh "$ROOT/tools/tests/w2-xnu-boot.sh" \
     --boot-args -s --no-build --fast \
-    --test-job "$ROOT/tools/tests/org.ravyn.w2cursor.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.w2cursor.plist" \
     --serial-input "$ROOT/tools/tests/B2-bghide-serial.txt" \
     --stop-on "B2BG-STOP-$((6*7))" \
     --secs 700 --out "$OUT" > "$OUT-run.log" 2>&1 || true

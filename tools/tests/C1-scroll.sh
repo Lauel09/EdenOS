@@ -30,7 +30,7 @@ mkdir -p "$ROOT/tools/bootloader"
 BOOT_SCRIPT=tools/tests/C1-xnu-boot.sh \
 sh "$ROOT/tools/tests/C1-runboot.sh" "$NAME" \
     --boot-args -s --no-build --fast \
-    --test-job "$ROOT/tools/tests/org.ravyn.w2cursor.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.w2cursor.plist" \
     --serial-input "$ROOT/tools/tests/C1-scroll-serial.txt" \
     --input-script "$ROOT/tools/tests/C1-scroll.qmp" \
     --stop-on "C1SCROLL-STOP-$((6*7))" \

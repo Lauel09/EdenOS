@@ -7,8 +7,8 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 # Z8: WS has no bmake here; derive its strictness from its own Makefile.
 . "$ROOT/tools/tests/Z8-worldflags.sh"
 BUILD=${BUILD:-$ROOT/../build}
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 SYSROOT=$BUILD/sysroot
 WS_SRC=$ROOT/CoreServices/WindowServer
 # WindowServer/Makefile sets MK_WERROR=no, so world builds without -Werror.

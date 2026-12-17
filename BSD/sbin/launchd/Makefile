@@ -2,8 +2,8 @@ SUBDIR =
 PROG= launchd
 
 # When built standalone (not via top-level bmake), compute SDK path.
-.if !defined(RAVYN_SDKROOT)
-RAVYN_SDKROOT = ${.CURDIR}/../../../Developer/ravynOS.sdk
+.if !defined(EDEN_SDKROOT)
+EDEN_SDKROOT = ${.CURDIR}/../../../Developer/EdenOS.sdk
 .endif
 
 .PATH: .
@@ -19,7 +19,7 @@ BASE_INCLUDE+= -I${.CURDIR}/../../sys
 BASE_INCLUDE+= -I${MACHINE_INCLUDES}
 .endif
 DEFINES= -D__APPLE__ -fblocks -DLIBC_NO_LIBCRASHREPORTERCLIENT -DPRIVATE
-MIG_FLAGS= ${BASE_INCLUDE} -I${RAVYN_SDKROOT}/usr/include ${DEFINES}
+MIG_FLAGS= ${BASE_INCLUDE} -I${EDEN_SDKROOT}/usr/include ${DEFINES}
 #override default CFLAGS
 # Do NOT add -target/-arch x86_64 here: with SDKROOT and MACOSX_DEPLOYMENT_TARGET both
 # in the environment, clang aborts with "conflicting deployment targets ... present in
@@ -27,7 +27,7 @@ MIG_FLAGS= ${BASE_INCLUDE} -I${RAVYN_SDKROOT}/usr/include ${DEFINES}
 # clang at build/.../Default.xctoolchain/usr/bin/clang). The toolchain's default target
 # is x86_64-apple-darwin, so --sysroot + -mmacos-version-min (the house pattern used by
 # BSD/sbin/mount_hfs) yields x86_64 objects without the conflict.
-CFLAGS= ${MIG_FLAGS}  -D__MigTypeCheck -nostdinc --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -isystem ${RAVYN_SDKROOT}/usr/include -include ${.CURDIR}/../../include/sys/mach/availability_stub.h
+CFLAGS= ${MIG_FLAGS}  -D__MigTypeCheck -nostdinc --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -isystem ${EDEN_SDKROOT}/usr/include -include ${.CURDIR}/../../include/sys/mach/availability_stub.h
 CFLAGS+= -I${.CURDIR}/../../contrib/openbsm -I${.CURDIR}/../../lib/liblaunch -I${.CURDIR}/../../../BSD/old-launchd/liblaunch
 CFLAGS+= -fPIC -DHAVE_INTTYPES_H
 # The SDK now ships sandbox.h/quarantine.h, but the declarations launchd uses
@@ -50,7 +50,7 @@ MK_WERROR=no
 LDFLAGS+= -lSystem -Wl,-flat_namespace -undefined dynamic_lookup
 # runtime.c's 128-bit timebase division emits ___udivti3; libSystem does not
 # export it, so use the real clang runtime like Apple's own binaries do.
-LDADD+= ${RAVYN_SDKROOT}/usr/lib/libclang_rt.osx.a
+LDADD+= ${EDEN_SDKROOT}/usr/lib/libclang_rt.osx.a
 
 helper.h: ${.CURDIR}/helper.defs
 	mig ${MIG_FLAGS} -user /dev/null -server /dev/null -header helper.h \

@@ -49,10 +49,10 @@ if [ -f "$SERIES" ]; then
 fi
 if [ "$DO_BUILD" = 1 ]; then
   SDK=$(xcrun --show-sdk-path)
-  TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr
+  TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr
   IIG=$TC/bin/iig
   [ -x "$IIG" ] || IIG=$(command -v iig || echo /bin/true)
-  AVAIL=$ROOT/Developer/ravynOS.sdk/usr/local/libexec/availability.pl
+  AVAIL=$ROOT/Developer/EdenOS.sdk/usr/local/libexec/availability.pl
   mkdir -p "$OBJ"
   VERSION=${TAG#xnu-}
   cd "$WORK"

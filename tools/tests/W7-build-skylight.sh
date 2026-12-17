@@ -5,9 +5,9 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 SYSROOT=$BUILD/sysroot-arm64
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$ROOT/../coord
 OBJ=$ROOT/out/W7
 
@@ -50,7 +50,7 @@ LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR \
 PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN \
 RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
 XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
-RAVYN_SDKROOT_MACOSX TARGET_TRIPLE \
+EDEN_SDKROOT_MACOSX TARGET_TRIPLE \
 TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT \
 MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
 set --
@@ -60,13 +60,13 @@ for v in $VARS; do
     [ -n "$val" ] && set -- "$@" "$v=$val"
 done
 unset SUBDIR
-set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT RAVYN_SDKROOT=$SDK \
+set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT EDEN_SDKROOT=$SDK \
     MAKEOBJDIRPREFIX=$BUILD/out/arm64-obj HOST_CC=/usr/bin/clang \
     HOST_CXX=/usr/bin/clang++
 export CC="$_wrapdir/clang-arm64" CXX="$_wrapdir/clang++-arm64"
 export MAKEOBJDIRPREFIX="$BUILD/out/arm64-obj"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
-export SYSROOT_DIR="$SYSROOT" RAVYN_SDKROOT="$SDK" TARGET_ARCH=arm64
+export SYSROOT_DIR="$SYSROOT" EDEN_SDKROOT="$SDK" TARGET_ARCH=arm64
 export HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
 export CFLAGS="-Wno-incompatible-sysroot"
 unset MACOSX_DEPLOYMENT_TARGET

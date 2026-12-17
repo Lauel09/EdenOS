@@ -17,7 +17,7 @@ for v in ROOT_BINARY_DIR TARGET_ARCH ARCH_CONFIGS KERNEL_CONFIGS \
     PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN \
     MACOSX_DEPLOYMENT_TARGET RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
     XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
-    RAVYN_SDKROOT RAVYN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
+    EDEN_SDKROOT EDEN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
     MAKEOBJDIRPREFIX TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT \
     MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_CC HOST_CXX HOST_LD; do
     val=$(env -u SUBDIR bmake -V "$v" 2>/dev/null || true)
@@ -34,7 +34,7 @@ clang -Wno-deprecated-declarations -DZ3_HOST -mmacos-version-min=10.15 -framewor
 echo "Z3: host keys: $(grep -c '^Z3_' "$HERE/Z3-host.txt")"
 
 echo "Z3: compiling guest probe"
-"$TOOLS/clang" -Wno-deprecated-declarations -mmacos-version-min=10.15 --sysroot="$RAVYN_SDKROOT" \
+"$TOOLS/clang" -Wno-deprecated-declarations -mmacos-version-min=10.15 --sysroot="$EDEN_SDKROOT" \
     -F"$SYSROOT_DIR/System/Library/Frameworks" \
     -o "$SYSROOT_DIR/usr/local/bin/Z3-fprobe" "$HERE/Z3-fprobe.m" \
     -framework Foundation -lSystem 2>"$HERE/Z3-guest-compile.err" || {

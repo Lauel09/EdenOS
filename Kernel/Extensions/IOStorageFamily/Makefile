@@ -38,9 +38,9 @@ CFLAGS = -Wno-implicit-int-conversion \
 # XNU_KERNEL_PRIVATE (unlike i386) using IOInterruptHandler from
 # IOKit/IOInterrupts.h, which not every TU includes first; force it.
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-# CONFIG_EMBEDDED + ravyn-arm64-embedded.h (TARGET_OS_IPHONE=1) match the embedded BCM2837 kernel (OSMetaClass.h:161/171): vtable padding 0.
+# CONFIG_EMBEDDED + eden-arm64-embedded.h (TARGET_OS_IPHONE=1) match the embedded BCM2837 kernel (OSMetaClass.h:161/171): vtable padding 0.
 CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED \
-	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/ravyn-arm64-embedded.h \
+	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/eden-arm64-embedded.h \
 	-include IOKit/IOInterrupts.h
 LDFLAGS += --target=aarch64-apple-darwin19
 .endif

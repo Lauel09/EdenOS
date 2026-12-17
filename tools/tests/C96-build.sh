@@ -5,8 +5,8 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=/Users/ariya/Documents/eden-os/build
 SYSROOT=${SYSROOT:-$BUILD/sysroot-C96}
 OBJ=${MAKEOBJDIRPREFIX:-$BUILD/out/arm64-obj-C96}
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 WRAP=$OBJ/tools
 COORD=/Users/ariya/Documents/eden-os/coord
 comp=$1; shift
@@ -29,7 +29,7 @@ env -u MACOSX_DEPLOYMENT_TARGET -u SUBDIR \
   bmake -m "$ROOT/BSD/share/mk" \
     TARGET_ARCH=arm64 CpuArch=aarch64 MK_AUTO_OBJ=yes \
     ROOT_SOURCE_DIR="$ROOT" ROOT_BINARY_DIR="$BUILD" \
-    SYSROOT_DIR="$SYSROOT" RAVYN_SDKROOT="$SDK" \
+    SYSROOT_DIR="$SYSROOT" EDEN_SDKROOT="$SDK" \
     DEVEL="$ROOT/Developer" TOOLCHAIN="$TC" TOOLS="$TC/usr/bin" \
     LD="$TC/usr/bin/ld64" MACOS_VERSION_MIN=10.15 \
     -j2 "$@"

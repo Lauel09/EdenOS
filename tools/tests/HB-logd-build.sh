@@ -11,8 +11,8 @@ BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 SYSROOT=$BUILD/sysroot-arm64
 OBJDIR=$BUILD/out/arm64-obj
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 LOCK="$COORD/buildlock"
 DENIM=${DENIM:-$HOME/denim/lang/target/release/denim}
 [ -x "$DENIM" ] || DENIM=/Users/ariya/denim/lang/target/release/denim

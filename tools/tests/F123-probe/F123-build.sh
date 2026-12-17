@@ -5,8 +5,8 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd -P)
 BUILD=/Users/ariya/eden-os/build
 SYSROOT=${SYSROOT:-$BUILD/sysroot-F123}
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 OUT=${OUT:-$ROOT/out/F123}
 MIN=10.15
 SRC=$ROOT/tools/tests/F123-probe

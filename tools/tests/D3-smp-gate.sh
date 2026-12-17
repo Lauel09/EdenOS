@@ -18,8 +18,8 @@ if [ "${GATE_ARCH:-arm64}" = arm64 ]; then
     HOST=$OUT.host
     BUILD=$ROOT/../build
     COORD=$ROOT/../coord
-    TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-    SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+    TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+    SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
     SYSROOT=$BUILD/sysroot-arm64
     cd "$ROOT" || exit 2
     fail() { echo "D3-smp FAIL (arm64): $*" >&2; exit 1; }
@@ -106,8 +106,8 @@ COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 OUT=${1:-out/D3-smp}
 HOST=$OUT.host
 BUILD=$ROOT/../build
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 SYSROOT=$BUILD/sysroot
 cd "$ROOT" || exit 2
 fail() { echo "D3-smp FAIL: $*"; exit 1; }

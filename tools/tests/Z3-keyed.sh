@@ -7,13 +7,13 @@ COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 N=${1:-1}; OUT=out/Z3-keyed-$N
 cd "$ROOT" || exit 2
 export SUBDIR=""
-for v in RAVYN_SDKROOT SYSROOT_DIR TOOLS MACOS_VERSION_MIN; do
+for v in EDEN_SDKROOT SYSROOT_DIR TOOLS MACOS_VERSION_MIN; do
   val=$(env -u SUBDIR bmake -V "$v" 2>/dev/null || true); [ -n "$val" ] && export "$v=$val"
 done
 unset SUBDIR
 clang -Wno-deprecated-declarations -DZ3_HOST -framework Foundation -o /tmp/Z3-keyed-host "$HERE/Z3-keyed.m" 2>/dev/null
 /tmp/Z3-keyed-host > "$HERE/Z3-keyed-host.txt"
-"$TOOLS/clang" -Wno-deprecated-declarations --sysroot="$RAVYN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" \
+"$TOOLS/clang" -Wno-deprecated-declarations --sysroot="$EDEN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" \
   -o "$SYSROOT_DIR/usr/local/bin/Z3-keyed" "$HERE/Z3-keyed.m" -framework Foundation -lSystem 2>/dev/null
 printf 'mount -uw /\n/usr/local/bin/Z3-keyed; echo "Z3KPROBE-$((6*7))-DONE"\n' > "$HERE/Z3-keyed-serial.txt"
 SLOT=""; cleanup(){ [ -z "$SLOT" ] || { rm -f "$COORD/$SLOT/owner"; rmdir "$COORD/$SLOT" 2>/dev/null || true; }; }

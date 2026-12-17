@@ -3,8 +3,8 @@ set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
 OUT=out/B5
 BUILD=${ROOT_BINARY_DIR:-$PWD/../build}
-SDK=${RAVYN_SDKROOT:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
-TC=${TOOLCHAIN:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain}
+SDK=${EDEN_SDKROOT:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
+TC=${TOOLCHAIN:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain}
 CC=$TC/usr/bin/clang
 CLT=/Library/Developer/CommandLineTools/usr
 mkdir -p "$OUT/prefix/bin" "$OUT/prefix/lib" "$OUT/bin" "$OUT/lib"

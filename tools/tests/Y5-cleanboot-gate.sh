@@ -8,8 +8,8 @@ cd "$ROOT" || exit 2
 OUT=${1:-out/Y5-cleanboot}
 sh "$HERE/Y5-boot.sh" "$OUT" --serial-expect 'login: ' \
     --serial-input "$HERE/gates/mu-serial.txt" \
-    --test-job "$HERE/org.ravyn.cn.plist" \
-    --test-job "$HERE/org.ravyn.mu.plist" \
+    --test-job "$HERE/org.eden.cn.plist" \
+    --test-job "$HERE/org.eden.mu.plist" \
     --stop-on '^MU-SHELL-LATE-56' > "$OUT-run.log" 2>&1 || {
         echo "Y5-cleanboot: boot failed (see $OUT-run.log)" >&2; exit 1; }
 python3 tools/bootlog.py "$OUT/serial.log" > "$OUT/bootlog.txt" 2>&1 || exit 1

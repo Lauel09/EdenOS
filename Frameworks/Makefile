@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------------
-#  RAVYNOS BUILD SYSTEM - Frameworks
+#  EDENOS BUILD SYSTEM - Frameworks
 # ------------------------------------------------------------------------
 
 # D9a built CoreFoundation; D12 adds CoreServices (with CFNetwork's public

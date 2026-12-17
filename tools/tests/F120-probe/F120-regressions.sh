@@ -6,9 +6,9 @@ BUILD=$(CDPATH= cd -- "$ROOT/../../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../../coord" && pwd -P)
 SYSROOT=${SYSROOT:-$BUILD/sysroot-F120}
 OBJDIR=${OBJDIR:-$BUILD/out/arm64-obj-F120}
-BASE_SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+BASE_SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 LANE_SDK=$OBJDIR/sdk/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 OUT=$ROOT/out/F120
 MIN=10.15
 TESTS=$ROOT/tools/tests

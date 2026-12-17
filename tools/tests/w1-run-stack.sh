@@ -9,7 +9,7 @@ cd "$ROOT"
 sh tools/tests/w1-runboot.sh "$OUT" \
     --boot-args -s \
     --serial-input "$ROOT/tools/tests/w1-gate2-serial.txt" \
-    --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.d16ws.plist" \
     --stop-on '^W1S-DONE' \
     --screendump "$REL/dump1.ppm@W1S2-READY" \
     --screendump "$REL/dump2.ppm@W1S1-FRONT" \

@@ -9,7 +9,7 @@ MICRO=          0
 VERSION=        ${MAJOR}.${MINOR}.${MICRO}
 SHLIB_MAJOR=	${MAJOR}
 SHLIB_NAME=	libinput.so.1
-SYSROOT=	--sysroot=${RAVYN_SDKROOT}
+SYSROOT=	--sysroot=${EDEN_SDKROOT}
 
 SRCS=   libinput-version.h \
 	libinput-git-version.h .WAIT \
@@ -66,7 +66,7 @@ INCS=   include/valgrind/valgrind.h \
 
 MK_WERROR=	no
 WARNS=	        1
-CFLAGS+=	--sysroot=${RAVYN_SDKROOT} -D__ravynos__
+CFLAGS+=	--sysroot=${EDEN_SDKROOT} -D__ravynos__
 CFLAGS+=	-I${.CURDIR}/src -I${.CURDIR}/include -I${MAKEOBJDIR}
 CFLAGS+=        -I${.CURDIR}/../libevdev -I${.CURDIR}
 CFLAGS+=	-I${.CURDIR}/../mtdev/include
@@ -79,11 +79,11 @@ CFLAGS+=        -DMESON_BUILD_ROOT=\"\" -DPTRACE_ATTACH=PT_ATTACH -DHAVE_XLOCALE
 CFLAGS+=	-DPTRACE_CONT=PT_CONTINUE -DPTRACE_DETACH=PT_DETACH -DHAVE_INSTALLED_TESTS=0
 CFLAGS+=	-Dprogram_invocation_short_name=\"getprogname\(\)\" -fvisibility=hidden
 CFLAGS+=	-DHAVE_LIBEVDEV_DISABLE_PROPERTY -DHAVE_LIBWACOM=0 -DHAVE_DEBUG_GUI=0 -fPIC
-LDFLAGS+=	-shared --sysroot=${RAVYN_SDKROOT} \
-		-L${RAVYN_SDKROOT}/usr/lib
+LDFLAGS+=	-shared --sysroot=${EDEN_SDKROOT} \
+		-L${EDEN_SDKROOT}/usr/lib
 LDFLAGS+=	-L${.OBJDIR}/../mtdev -lmtdev
 LDFLAGS+=	-L${.OBJDIR}/../libevdev -levdev
-LDFLAGS+=	-L${RAVYN_SDKROOT}/usr/lib -lepoll -ludev
+LDFLAGS+=	-L${EDEN_SDKROOT}/usr/lib -lepoll -ludev
 LDFLAGS+=	-L${.OBJDIR} -linput-util -lquirks -lfilter -lm
 LDFLAGS+=	-Wl,-rpath,'$$ORIGIN/../Resources'
 

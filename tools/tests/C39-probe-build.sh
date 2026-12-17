@@ -14,8 +14,8 @@ for b in "$ROOT/../build" "$ROOT/../../build"; do
 done
 [ -n "$BASE" ] || { echo "C39-probe-build: FAIL no build tree with Developer/" >&2; exit 2; }
 SYSROOT=${SYSROOT:-$BASE/sysroot-C39}
-SDK=$BASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BASE/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BASE/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 OUT=$ROOT/out/C39
 SRC=tools/tests/C39-dispatch.c
 GOLD=tools/tests/C39-dispatch.host.txt

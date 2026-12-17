@@ -7,8 +7,8 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=$ROOT/../build
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 SYSROOT=$BUILD/sysroot
 APP_SDK=${Y9_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk}
 TMP=/private/var/folders/70/3sf2jl0x4rz019_1qqpgmfz00000gn/T/opencode
@@ -30,7 +30,7 @@ clang -arch x86_64 -isysroot "$APP_SDK" -mmacos-version-min=10.15 -O2 -w \
 echo "B1: ravyn-toolchain min4 -> A1-cocoa-min4-ravynsrc"
 "$TOOLS/clang" -c -fobjc-exceptions -fobjc-arc -g -mmacos-version-min=10.15 \
     --sysroot=$SDK -I$ROOT/Frameworks -o "$TMP/B1-min4.o" \
-    tools/tests/A1-cocoa-min4-ravynsrc.m
+    tools/tests/A1-cocoa-min4-edensrc.m
 "$TOOLS/clang" -mmacos-version-min=10.15 --sysroot=$SDK --ld-path=$TOOLS/ld64 \
     -F$SYSROOT/System/Library/Frameworks \
     -o "$BIN/A1-cocoa-min4-ravynsrc" "$TMP/B1-min4.o" \

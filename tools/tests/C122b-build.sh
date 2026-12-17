@@ -8,7 +8,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BASE=
 for cand in "$ROOT/../../build" "$ROOT/../build"; do
-    if [ -x "$cand/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang" ]; then
+    if [ -x "$cand/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang" ]; then
         BASE=$(CDPATH= cd -- "$cand" && pwd -P)
         break
     fi

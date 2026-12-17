@@ -22,8 +22,8 @@ COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 OUT=${1:-out/IMPL1-slsprobe}
 HOST=$OUT.host
 BUILD=$ROOT/../build
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 SYSROOT=$BUILD/sysroot
 cd "$ROOT" || exit 2
 mkdir -p "$HOST"
@@ -62,7 +62,7 @@ done
 printf 'IMPL1 %s %s slsprobe\n' "$$" "$(date +%s)" > "$COORD/$SLOT/owner"
 
 sh tools/tests/w2-xnu-boot.sh --boot-args -s --no-build --fast \
-    --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.d16ws.plist" \
     --serial-input "$ROOT/tools/tests/IMPL1-sls-serial.txt" \
     --stop-on "IMPL1SLS-STOP-$((6*7))" \
     --secs 600 --out "$OUT" > "$HOST/run.log" 2>&1 || true

@@ -10,13 +10,13 @@ PCRE_ARCH = x86_64
 all:
 	mkdir -p ${.OBJDIR}/build
 	cd ${.OBJDIR}/build && \
-	CC=${CC} CFLAGS="--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -arch ${PCRE_ARCH}" \
-	LDFLAGS="--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -arch ${PCRE_ARCH} -L${SYSROOT_DIR}/usr/lib/system -L${SYSROOT_DIR}/usr/lib -Wl,-search_paths_first" \
+	CC=${CC} CFLAGS="--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -arch ${PCRE_ARCH}" \
+	LDFLAGS="--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -arch ${PCRE_ARCH} -L${SYSROOT_DIR}/usr/lib/system -L${SYSROOT_DIR}/usr/lib -Wl,-search_paths_first" \
 	${SRCDIR}/configure --prefix=/usr --disable-cpp --enable-utf \
 	    --enable-unicode-properties --disable-pcregrep-libz --disable-pcregrep-libbz2 \
 	    --disable-shared
 	cd ${.OBJDIR}/build && MAKEFLAGS="" ${GMAKE} -j2 libpcre.la
-	${CC} --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	${CC} --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	    -arch ${PCRE_ARCH} -fuse-ld=${LD} -dynamiclib -o ${.OBJDIR}/libpcre.0.dylib \
 	    -Wl,-force_load,${.OBJDIR}/build/.libs/libpcre.a \
 	    -Wl,-current_version,1.1.0 -Wl,-compatibility_version,1.0.0 \

@@ -4,8 +4,8 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 SYSROOT=$BUILD/sysroot-arm64
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$ROOT/../coord
 OUT=$ROOT/out/C18
 LOG=$OUT/build.log
@@ -52,13 +52,13 @@ export CC="$_wrapdir/clang-arm64" CXX="$_wrapdir/clang++-arm64"
 export MAKEOBJDIRPREFIX="$BUILD/out/arm64-obj"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
 export SYSROOT_DIR="$SYSROOT"
-export RAVYN_SDKROOT="$SDK"
+export EDEN_SDKROOT="$SDK"
 export TARGET_ARCH=arm64
 export HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
 export CFLAGS="-Wno-incompatible-sysroot"
 unset MACOSX_DEPLOYMENT_TARGET
 cd "$ROOT" || exit 1
-VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR ARCH_CONFIGS KERNEL_CONFIGS PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR RAVYN_SDKROOT_MACOSX TARGET_TRIPLE TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
+VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR ARCH_CONFIGS KERNEL_CONFIGS PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR EDEN_SDKROOT_MACOSX TARGET_TRIPLE TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
 set --
 export SUBDIR=""
 for v in $VARS; do
@@ -66,17 +66,17 @@ for v in $VARS; do
     [ -n "$val" ] && set -- "$@" "$v=$val"
 done
 unset SUBDIR
-bmake -C "$ROOT/Libraries/Libsystem/libxpc" "$@" TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT RAVYN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$BUILD/out/arm64-obj HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ -j2 all >>"$LOG" 2>&1 || {
+bmake -C "$ROOT/Libraries/Libsystem/libxpc" "$@" TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT EDEN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$BUILD/out/arm64-obj HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ -j2 all >>"$LOG" 2>&1 || {
     echo "C18-build: FAIL libxpc build (log $LOG)" >&2
     exit 1
 }
 echo "C18-build: libxpc built"
-bmake -C "$ROOT/Libraries/Libsystem/libdispatch" "$@" TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT RAVYN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$BUILD/out/arm64-obj HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ -j2 all >>"$LOG" 2>&1 || {
+bmake -C "$ROOT/Libraries/Libsystem/libdispatch" "$@" TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT EDEN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$BUILD/out/arm64-obj HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ -j2 all >>"$LOG" 2>&1 || {
     echo "C18-build: FAIL libdispatch build (log $LOG)" >&2
     exit 1
 }
 echo "C18-build: libdispatch built"
-bmake -C "$ROOT/Libraries/Libsystem/libsystem_dnssd/libdns_services" "$@" TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT RAVYN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$BUILD/out/arm64-obj HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ -j2 all >>"$LOG" 2>&1 || {
+bmake -C "$ROOT/Libraries/Libsystem/libsystem_dnssd/libdns_services" "$@" TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT EDEN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$BUILD/out/arm64-obj HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ -j2 all >>"$LOG" 2>&1 || {
     echo "C18-build: FAIL libdns_services build (log $LOG)" >&2
     exit 1
 }
@@ -84,7 +84,7 @@ echo "C18-build: libdns_services built"
 _ptbd="$SDK/usr/lib/system/libsystem_platform.tbd"
 _ptbd_moved=0
 if [ -f "$_ptbd" ]; then mv "$_ptbd" "$_ptbd.c18bak"; _ptbd_moved=1; fi
-bmake -C "$ROOT/Libraries/Libsystem/libsystem_pthread" "$@" TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT RAVYN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$BUILD/out/arm64-obj HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ -j2 all >>"$LOG" 2>&1 || {
+bmake -C "$ROOT/Libraries/Libsystem/libsystem_pthread" "$@" TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT EDEN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$BUILD/out/arm64-obj HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ -j2 all >>"$LOG" 2>&1 || {
     echo "C18-build: FAIL libsystem_pthread build (log $LOG)" >&2
     exit 1
 }

@@ -8,8 +8,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 cd "$ROOT" || exit 2
 . "$ROOT/tools/tests/Z8-worldflags.sh"
 BUILD=$ROOT/../build
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 pass=0; fail=0
 ok()  { printf '  PASS %s\n' "$1"; pass=$((pass+1)); }
 bad() { printf '  FAIL %s: %s\n' "$1" "$2"; fail=$((fail+1)); }

@@ -7,8 +7,8 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 BUILD=$ROOT/../build
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 SYS=$BUILD/sysroot
 OUT=${1:-out/D3-rsa}
 cd "$ROOT" || exit 1

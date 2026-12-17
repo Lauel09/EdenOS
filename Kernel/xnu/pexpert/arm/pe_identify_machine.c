@@ -18,7 +18,7 @@
 #if defined(__arm64__)
 #include <pexpert/arm/pe_gicv3.h>
 #endif
-#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1c late trace */
+#include <pexpert/arm64/eden_early_trace.h>	/* lane A1c late trace */
 #if DEVELOPMENT || DEBUG
 #include <kern/simple_lock.h>
 #include <kern/cpu_number.h>

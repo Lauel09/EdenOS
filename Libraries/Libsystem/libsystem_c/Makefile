@@ -41,23 +41,23 @@ COMMON_DEFS = -D__LIBC__ -D_FORTIFY_SOURCE=0 -DPR_13085474_CHECK=0 \
 	-D__DARWIN_UNIX03 -D__DARWIN_64_BIT_INO_T -D__DARWIN_NON_CANCELABLE \
 	-D__DARWIN_VERS_1050
 
-CFLAGS = --target=${CpuArch}-apple-darwin --sysroot=${RAVYN_SDKROOT} \
+CFLAGS = --target=${CpuArch}-apple-darwin --sysroot=${EDEN_SDKROOT} \
 	 ${COMMON_DEFS} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-std=gnu11 -fdollars-in-identifiers -fno-common -fverbose-asm -w \
 	-Wno-error=shorten-64-to-32 -Wno-int-conversion -Wno-implicit-int \
 	-Wno-error=incompatible-pointer-types-discards-qualifiers \
 	-Wno-nullability-completeness -Wno-implicit-function-declaration \
-	-isystem${RAVYN_SDKROOT}/usr/include/c++/v1 \
+	-isystem${EDEN_SDKROOT}/usr/include/c++/v1 \
 	-isystem${ROOT_BINARY_DIR}/${CpuArch} \
-	-isystem${RAVYN_SDKROOT}/usr/local/include \
-	-isystem${RAVYN_SDKROOT}/usr/include \
+	-isystem${EDEN_SDKROOT}/usr/local/include \
+	-isystem${EDEN_SDKROOT}/usr/include \
 	-I${.CURDIR}/fbsdcompat -I${.CURDIR}/include -I${.CURDIR}/gen \
 	-I${.CURDIR}/locale -I${.CURDIR}/locale/FreeBSD \
 	-I${.CURDIR}/stdtime/FreeBSD -I${.CURDIR}/darwin \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/spawn
 .export CFLAGS
 
-ACFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}
+ACFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}
 
 SRCS = darwin/forceLibcToBuild.c darwin/compatibility_hacks.c
 
@@ -69,7 +69,7 @@ ${ROOT_BINARY_DIR}/${CpuArch}/libc-features.h:
 	DERIVED_FILES_DIR=${ROOT_BINARY_DIR} SRCROOT=${.CURDIR} \
 		perl ${.CURDIR}/xcodescripts/generate_features.pl
 	perl ${.CURDIR}/xcodescripts/patch_headers_variants.pl \
-		${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders \
+		${EDEN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders \
 		${ROOT_BINARY_DIR}/${CpuArch}/System.framework/Versions/B
 
 #-----------------------------------------------------------------------------
@@ -129,10 +129,10 @@ generateLinkLists:
 # -llaunch before -Wl,-upward-lxpc: the seeded CLT libxpc.tbd claims
 # _bootstrap_parent, but only liblaunch exports it at runtime.
 LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-Wl,-syslibroot,${RAVYN_SDKROOT}/usr/lib \
+	-Wl,-syslibroot,${EDEN_SDKROOT}/usr/lib \
 	-Wl,-current_version,1725.0.11 -Wl,-compatibility_version,1.0.0 \
 	-Wl,-install_name,/usr/lib/system/libsystem_c.dylib -umbrella System \
-	-L${RAVYN_SDKROOT}/usr/lib/system -L${RAVYN_SDKROOT}/usr/lib \
+	-L${EDEN_SDKROOT}/usr/lib/system -L${EDEN_SDKROOT}/usr/lib \
 	-Wl,-search_paths_first -Wl,-all_load \
 	${.OBJDIR}/libPlatform/libPlatform.a \
 	${.OBJDIR}/libBase/libBase.a ${.OBJDIR}/libNetBSD/libNetBSD.a \
@@ -157,10 +157,10 @@ LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} \
 
 lib${LIB}.dylib: lib${LIB}.a
 	${CC} -shared -dylib -fuse-ld=${LD} -o ${.TARGET} ${LDFLAGS}
-	mkdir -p ${SYSROOT_DIR}/usr/lib/system ${RAVYN_SDKROOT}/usr/lib/system
+	mkdir -p ${SYSROOT_DIR}/usr/lib/system ${EDEN_SDKROOT}/usr/lib/system
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/system/
-	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/system/
-	rm -f ${RAVYN_SDKROOT}/usr/lib/system/libsystem_c.tbd
+	cp -f ${.TARGET} ${EDEN_SDKROOT}/usr/lib/system/
+	rm -f ${EDEN_SDKROOT}/usr/lib/system/libsystem_c.tbd
 
 .include <bsd.lib.mk>
 .include <bsd.subdir.mk>

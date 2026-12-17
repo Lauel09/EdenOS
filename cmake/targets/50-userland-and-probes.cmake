@@ -206,8 +206,8 @@ if(EXISTS "${_ws_src}/main.m")
             "${_ws_app}/Contents/Info.plist"
         COMMAND /bin/sh -c "cp -f '${_ws_src}/Icon.png' '${_ws_src}'/Cursors/*.png '${_ws_src}'/Decorations/*.png '${_ws_src}'/libinput/quirks/* '${_ws_app}/Contents/Resources/'"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/tools/tests/org.ravyn.d16ws-app.plist"
-            "${EDEN_SYSROOT}/System/Library/LaunchDaemons/org.ravyn.d16ws-app.plist"
+            "${CMAKE_SOURCE_DIR}/tools/tests/org.eden.d16ws-app.plist"
+            "${EDEN_SYSROOT}/System/Library/LaunchDaemons/org.eden.d16ws-app.plist"
         DEPENDS WindowServer
         COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Assembling WindowServer.app"
     )

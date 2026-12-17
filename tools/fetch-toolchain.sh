@@ -88,7 +88,7 @@ case $(uname -m) in
 esac
 HOST_TAG=$_os-$_arch
 
-TOOLCHAINS_DIR=$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/Toolchains
+TOOLCHAINS_DIR=$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/Toolchains
 DEST=$TOOLCHAINS_DIR/Default.xctoolchain
 if [ -e "$DEST/usr/bin/clang" ]; then
     if [ "$FORCE" = 0 ]; then

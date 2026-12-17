@@ -17,16 +17,16 @@ set -ex
 unset MACOSX_DEPLOYMENT_TARGET
 KERNEL_CONFIG=${KERNEL_CONFIG:-RELEASE}
 MACHINE_CONFIG=${MACHINE_CONFIG:-QEMU_VIRT}
-TC=${BUILD}/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
-if [ -d "${BUILD}/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/include" ]; then
-  SRCSDK=${BUILD}/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
+if [ -d "${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/include" ]; then
+  SRCSDK=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 else
-  SRCSDK=${BUILD}/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+  SRCSDK=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 fi
 SDK=${REPO}/out/arm64-sdk
 OBJ=${REPO}/out/arm64-xnu
 SYSROOT_ARM64=${SYSROOT_ARM64:-${BUILD}/sysroot-arm64}
-export RAVYN_SDKROOT=${SDK}
+export EDEN_SDKROOT=${SDK}
 
 # Optional ccache wrapper for XNU C/C++ compiles (never wraps the linker).
 _XNU_CC=${TC}/usr/bin/clang
@@ -47,7 +47,7 @@ if [ "${EDEN_NO_CCACHE:-0}" != "1" ]; then
   fi
 fi
 
-# Staged SDK: copy of the x86_64 ravynOS.sdk (headers/tools tree). installhdrs
+# Staged SDK: copy of the x86_64 EdenOS.sdk (headers/tools tree). installhdrs
 # below re-points machine/ at arm64; the x86 SDK itself is left untouched.
 if [ ! -d "${SDK}/usr/include" ]; then
   mkdir -p "${SDK}"
@@ -140,7 +140,7 @@ ${TC}/usr/bin/clang -arch arm64 --sysroot=${SDK} -mkernel -mmacos-version-min=10
   -I${REPO}/Kernel/xnu/osfmk -I${REPO}/Kernel/xnu/libkern \
   -I${REPO}/Kernel/xnu/libkern/firehose -I${REPO}/Kernel/xnu/bsd \
   -I${REPO}/Libraries/Libsystem/private \
-  -I${SDK_SOURCE_DIR:-${REPO}/Developer/ravynOS.sdk}/usr/include \
+  -I${SDK_SOURCE_DIR:-${REPO}/Developer/EdenOS.sdk}/usr/include \
   -I${SDK}/usr/local/include -I${SDK}/usr/local/include/kernel \
   -Wno-packed -Wno-sign-conversion -Wno-implicit-function-declaration -Wno-cast-align \
   -c -o ${OBJ}/firehose_buffer.o ${VEN}/firehose_buffer.c

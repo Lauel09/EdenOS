@@ -67,7 +67,7 @@ case $OUT_DIR in
     *) OUT_DIR=$(pwd)/$OUT_DIR ;;
 esac
 
-TOOLCHAINS_DIR=$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/Toolchains
+TOOLCHAINS_DIR=$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/Toolchains
 TOOLCHAIN=$TOOLCHAINS_DIR/Default.xctoolchain
 
 # Host tag: <os>-<arch>, e.g. macos-arm64, linux-x86_64.  The bundle is

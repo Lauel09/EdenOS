@@ -83,7 +83,7 @@
 #include <machine/commpage.h>
 #include <vm/vm_map.h>
 #include <pexpert/arm64/boot.h>
-#include <pexpert/arm64/ravyn_handoff.h>
+#include <pexpert/arm64/eden_handoff.h>
 #include <arm64/proc_reg.h>
 #include <prng/random.h>
 

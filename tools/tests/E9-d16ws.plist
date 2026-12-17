@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>com.ravynos.WindowServer</string>
+	<string>com.edenos.WindowServer</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/usr/local/bin/WindowServer</string>
@@ -18,7 +18,7 @@
 	</dict>
 	<key>MachServices</key>
 	<dict>
-		<key>com.ravynos.WindowServer</key>
+		<key>com.edenos.WindowServer</key>
 		<true/>
 	</dict>
 	<key>StandardErrorPath</key>

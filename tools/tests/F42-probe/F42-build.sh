@@ -3,8 +3,8 @@
 set -eu
 EDEN=/Users/ariya/Documents/eden-os
 WT=$EDEN/wt/F42
-SDK=$EDEN/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$EDEN/build/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$EDEN/build/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$EDEN/build/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 SYSROOT=$EDEN/build/sysroot-F42
 mkdir -p "$SYSROOT/usr/local/bin" "$SYSROOT/usr/local/share/f42" "$EDEN/out/F42"
 clang -O1 -fobjc-arc -framework Foundation -o "$EDEN/out/F42/F42-formatters-host" "$WT/tools/tests/F42-probe/formatters.m" 2>"$EDEN/out/F42/host-fmt.log"

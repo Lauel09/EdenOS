@@ -18,7 +18,7 @@ chmod +x "$TMP/bin/bmake"
 export D7_ENV_OUT="$TMP/env.txt"
 PATH="$TMP/bin:$PATH" sh tools/tests/w3-build.sh BSD/bin/cat > "$TMP/w3.log" 2>&1 || {
     echo "FAIL: w3-build.sh exited nonzero"; tail -20 "$TMP/w3.log"; exit 1; }
-for v in ROOT_SOURCE_DIR ROOT_BINARY_DIR SYSROOT_DIR RAVYN_SDKROOT \
+for v in ROOT_SOURCE_DIR ROOT_BINARY_DIR SYSROOT_DIR EDEN_SDKROOT \
          MACOS_VERSION_MIN MK_SYSROOT SYSROOT MK_TESTS CFLAGS_LAST \
          MACHINE MACHINE_ARCH MACHINE_CPUARCH TARGET_ARCH TOOLCHAIN TOOLS \
          LD MAKEOBJDIRPREFIX; do

@@ -6,10 +6,10 @@ ${.OBJDIR}/build/lib/libncurses.6.dylib: ${.CURDIR}/Makefile
 	rm -rf ${.OBJDIR}/build
 	mkdir -p ${.OBJDIR}/build
 	cd ${.OBJDIR}/build && \
-	CC=${CC} CXX=${CXX} CPP="${CC} -E --sysroot=${RAVYN_SDKROOT}" CXXCPP="${CXX} -E --sysroot=${RAVYN_SDKROOT}" \
-	CFLAGS="--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
-	CXXFLAGS="--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
-	LDFLAGS="--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD} -L${SYSROOT_DIR}/usr/lib/system -L${SYSROOT_DIR}/usr/lib -Wl,-search_paths_first" \
+	CC=${CC} CXX=${CXX} CPP="${CC} -E --sysroot=${EDEN_SDKROOT}" CXXCPP="${CXX} -E --sysroot=${EDEN_SDKROOT}" \
+	CFLAGS="--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
+	CXXFLAGS="--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
+	LDFLAGS="--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD} -L${SYSROOT_DIR}/usr/lib/system -L${SYSROOT_DIR}/usr/lib -Wl,-search_paths_first" \
 	${.CURDIR}/configure --prefix=/usr \
         --sysconfdir=/private/etc \
         --localstatedir=/private/var \
@@ -22,10 +22,10 @@ ${.OBJDIR}/build/lib/libncurses.6.dylib: ${.CURDIR}/Makefile
 	--enable-termcap --enable-symlinks --enable-ext-colors --without-cxx --without-cxx-binding \
         --enable-rgb-color
 	cd ${.OBJDIR}/build && MAKEFLAGS="" ${GMAKE} -j2
-	mkdir -p ${RAVYN_SDKROOT}/usr/lib ${SYSROOT_DIR}/usr/lib
-	cp -f ${.OBJDIR}/build/lib/libncurses.6.dylib ${RAVYN_SDKROOT}/usr/lib/
+	mkdir -p ${EDEN_SDKROOT}/usr/lib ${SYSROOT_DIR}/usr/lib
+	cp -f ${.OBJDIR}/build/lib/libncurses.6.dylib ${EDEN_SDKROOT}/usr/lib/
 	cp -f ${.OBJDIR}/build/lib/libncurses.6.dylib ${SYSROOT_DIR}/usr/lib/
-	ln -sf libncurses.6.dylib ${RAVYN_SDKROOT}/usr/lib/libncurses.dylib
+	ln -sf libncurses.6.dylib ${EDEN_SDKROOT}/usr/lib/libncurses.dylib
 	ln -sf libncurses.6.dylib ${SYSROOT_DIR}/usr/lib/libncurses.dylib
 
 ncurses54: ${.OBJDIR}/build54/lib/libncurses.6.dylib
@@ -34,10 +34,10 @@ ${.OBJDIR}/build54/lib/libncurses.6.dylib: ${.CURDIR}/Makefile
 	rm -rf ${.OBJDIR}/build54
 	mkdir -p ${.OBJDIR}/build54
 	cd ${.OBJDIR}/build54 && \
-	CC=${CC} CXX=${CXX} CPP="${CC} -E --sysroot=${RAVYN_SDKROOT}" CXXCPP="${CXX} -E --sysroot=${RAVYN_SDKROOT}" \
-	CFLAGS="--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
-	CXXFLAGS="--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
-	LDFLAGS="--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD} -L${SYSROOT_DIR}/usr/lib/system -L${SYSROOT_DIR}/usr/lib -Wl,-search_paths_first" \
+	CC=${CC} CXX=${CXX} CPP="${CC} -E --sysroot=${EDEN_SDKROOT}" CXXCPP="${CXX} -E --sysroot=${EDEN_SDKROOT}" \
+	CFLAGS="--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
+	CXXFLAGS="--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
+	LDFLAGS="--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD} -L${SYSROOT_DIR}/usr/lib/system -L${SYSROOT_DIR}/usr/lib -Wl,-search_paths_first" \
 	${.CURDIR}/configure --prefix=/usr \
         --sysconfdir=/private/etc \
         --localstatedir=/private/var \

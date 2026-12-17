@@ -5,13 +5,13 @@
  *
  * Apple: libsystem_coreservices/dirhelper.c and Libc/gen/confstr.c; launchd
  * creates the same per-user /var/folders tree.  The layout and the mode are
- * taken from the Apple host probe and from A5's ravyn-userdirs helper:
+ * taken from the Apple host probe and from A5's eden-userdirs helper:
  *
  *   /var/folders/<hash[0:2]>/<hash>/{0,T,C}/
  *
  * where <hash> is the 20 hex chars of SHA1("ravyn-user-<uid>") (a stand-in
  * for Apple's user-GUID hash: ravynOS has no Directory Services GUID).  A5's
- * /usr/libexec/ravyn-userdirs uses the very same seed, so confstr() and the
+ * /usr/libexec/eden-userdirs uses the very same seed, so confstr() and the
  * TMPDIR exported by the login profiles agree.
  */
 
@@ -26,7 +26,7 @@
 #include <string.h>
 #include <unistd.h>
 
-/* Hash source (A5's ravyn-userdirs), kept in sync with BSD/libexec/ravyn-userdirs. */
+/* Hash source (A5's eden-userdirs), kept in sync with BSD/libexec/eden-userdirs. */
 #define DIRHELPER_SEED "ravyn-user-%u"
 
 /* ---------------- SHA-1 (FIPS 180-1, public-domain implementation) ------- */
@@ -165,7 +165,7 @@ _dirhelper(int which, char *path, size_t pathlen)
 	sha1_final(&ctx, digest);
 
 	static const char hex[] = "0123456789abcdef";
-	/* A5's ravyn-userdirs uses `shasum | cut -c1-20`: the first 20 hex
+	/* A5's eden-userdirs uses `shasum | cut -c1-20`: the first 20 hex
 	 * characters.  Use the same slice so confstr() and the TMPDIR exported
 	 * by the login profiles agree. */
 	for (i = 0; i < 10; i++) {
@@ -189,7 +189,7 @@ _dirhelper(int which, char *path, size_t pathlen)
 	n = snprintf(built_path, sizeof(built_path), "%s/%c%c", base, sub[0], sub[1]);
 	if (n >= sizeof(built_path)) { errno = ENAMETOOLONG; return NULL; }
 	if (mkdir_moded(built_path, 0700) != 0 && errno != EEXIST) {
-		/* A5's ravyn-userdirs may already have created it at 0700. */
+		/* A5's eden-userdirs may already have created it at 0700. */
 		if (errno != EEXIST)
 			return NULL;
 	}

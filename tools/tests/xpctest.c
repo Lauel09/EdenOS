@@ -1,7 +1,7 @@
 /*
  * D11 XPC check, run in the guest.
- *   xpctest server  -- launchd job (org.ravyn.xpctest.plist) owning the
- *                      MachService org.ravyn.xpctest; replies to each request
+ *   xpctest server  -- launchd job (org.eden.xpctest.plist) owning the
+ *                      MachService org.eden.xpctest; replies to each request
  *   xpctest client  -- looks the service up through launchd, sends
  *                      {op: "add", a, b, tag}, and expects {sum, tag, pid}
  * Public XPC API only, as a macOS program would use it.
@@ -13,7 +13,7 @@
 #include <dispatch/dispatch.h>
 #include <xpc/xpc.h>
 
-#define SERVICE "org.ravyn.xpctest"
+#define SERVICE "org.eden.xpctest"
 
 static int
 server(void)

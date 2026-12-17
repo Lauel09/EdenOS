@@ -4,11 +4,11 @@
 # Mirrors tools/fbcheck.py semantics (share of pixels within tolerance
 # of the expected colour) but takes fractional regions, so expectations
 # are resolution-independent. Expected geometry mirrors the layout in
-# SysApps/RavynDesktop/ravyndesk.c (button_rect, term_rect, menu bar):
+# SysApps/EdenDesktop/edendesk.c (button_rect, term_rect, menu bar):
 #   button centre (0.50, 0.55), size 0.18W x 0.09H
 #   Terminal menu hitbox x 0.10..0.21W, y < 0.035H
 #   terminal window x 0.15..0.85W, y 0.15..0.85H, titlebar 32px at top
-# Colours are the ravyndesk COL_* constants (RGB; PPM is RGB order).
+# Colours are the edendesk COL_* constants (RGB; PPM is RGB order).
 #
 # Usage: a13-checkshots.py OUT_DIR  (shot1..shot4.ppm in OUT_DIR)
 # Exit 0 iff every check passes; prints one A13-SHOT line per check.

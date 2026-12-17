@@ -28,8 +28,8 @@
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-compose.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
-#include <xkbcommon/ravyn-us-keymap.h>
-#include <xkbcommon/ravyn-us-compose.h>
+#include <xkbcommon/eden-us-keymap.h>
+#include <xkbcommon/eden-us-compose.h>
 
 #undef direction
 #include <linux/input.h>

@@ -6,8 +6,8 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../../build" && pwd -P)
 SYSROOT=${SYSROOT:-$BUILD/sysroot-F65}
-SDK=${SDK:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
-TC=${TC:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain}
+SDK=${SDK:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
+TC=${TC:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain}
 SRC=$ROOT/tools/tests/F65
 OUT=${OUT:-$ROOT/out/F65}
 MODE=${1:-all}

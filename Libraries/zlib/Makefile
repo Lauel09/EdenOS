@@ -17,10 +17,10 @@ ZARCH = arm64
 ZARCH = x86_64
 .endif
 
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -fPIC -arch ${ZARCH} -m64 -DNO_FSEEKO -DNO_STRERROR \
         -DHAVE_vsnprintf -DHAVE_HIDDEN
-ASFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+ASFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -fPIC -arch ${ZARCH} -m64 -DNO_FSEEKO -DNO_STRERROR \
         -DHAVE_vsnprintf -DHAVE_HIDDEN
 LDFLAGS = -fuse-ld=${LD} -arch ${ZARCH}
@@ -40,18 +40,18 @@ SHAREDLIB = lib${LIB}.1.dylib
 all: lib${LIB}.a ${SHAREDLIB}
 	$(AR) $(ARFLAGS) $@ $(OBJS)
 	-@ ($(RANLIB) $@ || true) >/dev/null 2>&1
-	mkdir -p ${RAVYN_SDKROOT}/usr/lib ${RAVYN_SDKROOT}/usr/share/man/man3
-	cp -f ${.OBJDIR}/lib${LIB}.a ${RAVYN_SDKROOT}/usr/lib/
-	cp -f ${MAN} ${RAVYN_SDKROOT}/usr/share/man/man3/
+	mkdir -p ${EDEN_SDKROOT}/usr/lib ${EDEN_SDKROOT}/usr/share/man/man3
+	cp -f ${.OBJDIR}/lib${LIB}.a ${EDEN_SDKROOT}/usr/lib/
+	cp -f ${MAN} ${EDEN_SDKROOT}/usr/share/man/man3/
 
 ${SHAREDLIB}: ${OBJS}
 	${CC} -shared -dylib -o ${.TARGET} \
-	  --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  -fuse-ld=${LD} -Wl,-install_name,/usr/lib/libz.1.dylib \
 	  -Wl,-current_version,1.2.12 -Wl,-compatibility_version,1.0.0 \
 	  ${OBJS} -lSystem
-	mkdir -p ${RAVYN_SDKROOT}/usr/lib ${SYSROOT_DIR}/usr/lib
-	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/
+	mkdir -p ${EDEN_SDKROOT}/usr/lib ${SYSROOT_DIR}/usr/lib
+	cp -f ${.TARGET} ${EDEN_SDKROOT}/usr/lib/
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/
 
 match.o: match.S

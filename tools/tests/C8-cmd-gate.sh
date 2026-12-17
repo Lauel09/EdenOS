@@ -11,8 +11,8 @@ cd "$ROOT" || exit 2
 mkdir -p "$OUT"
 
 BUILD=$ROOT/../build
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 
 # Apple's locale semantics must reproduce the host command before we trust
 # the guest.  Built natively for the host, then against the private SDK.

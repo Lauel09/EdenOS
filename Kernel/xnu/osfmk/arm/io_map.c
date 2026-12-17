@@ -60,7 +60,7 @@
 #include <arm/pmap.h>
 #include <arm/io_map_entries.h>
 #include <san/kasan.h>
-#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1c late trace */
+#include <pexpert/arm64/eden_early_trace.h>	/* lane A1c late trace */
 
 extern vm_offset_t      virtual_space_start;     /* Next available kernel VA */
 

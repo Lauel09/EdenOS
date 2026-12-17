@@ -21,7 +21,7 @@ LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR \
 PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN \
 MACOSX_DEPLOYMENT_TARGET RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
 XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
-RAVYN_SDKROOT RAVYN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
+EDEN_SDKROOT EDEN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
 MAKEOBJDIRPREFIX TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT \
 MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_CC HOST_CXX HOST_LD"
 export SUBDIR=""
@@ -41,13 +41,13 @@ SRC="$ROOT/Frameworks/CoreFoundation"
 CRT="$ROOT/../build$ROOT/Libraries/llvm_target/compiler-rt/lib/ravynos/libclang_rt.osx.a"
 VERSION=$(sed -n 's/^VERSION=//p' "$SRC/MakefileVersion")
 FW="$CFOBJ/CoreFoundation.framework/Versions/A/CoreFoundation"
-echo "A8-CF: target=$TARGET_ARCH sysroot=$SYSROOT_DIR sdk=$RAVYN_SDKROOT"
+echo "A8-CF: target=$TARGET_ARCH sysroot=$SYSROOT_DIR sdk=$EDEN_SDKROOT"
 
 # ravyn's ld64 ignores -Wl,-init, so add __CFInitialize through a normal
 # constructor as well (A8CFInit.c).  __CFInitialize itself is idempotent.
 echo "A8-CF: compiling CF init shim"
 "$TOOLS/clang" -arch "$TARGET_ARCH" -ObjC -DCF_BUILDING_CF -DDEPLOYMENT_TARGET_MACOSX \
-  -DVERSION="$VERSION" --sysroot="$RAVYN_SDKROOT" \
+  -DVERSION="$VERSION" --sysroot="$EDEN_SDKROOT" \
   -mmacos-version-min="$MACOS_VERSION_MIN" \
   -c "$SRC/A8CFInit.c" -o "$CFOBJ/A8CFInit.o"
 "$TOOLS/ar" r "$CFOBJ/libCoreFoundation.a" "$CFOBJ/A8CFInit.o"
@@ -63,9 +63,9 @@ echo "A8-CF: relinking CoreFoundation with Foundation ObjC class re-exports"
   -Wl,-sectcreate,__UNICODE,__properties,"$SRC/CFUniCharPropertyDatabase.data" \
   -Wl,-sectcreate,__UNICODE,__data,"$SRC/CFUnicodeData-L.mapping" \
   -Wl,-segprot,__UNICODE,r,r \
-  --sysroot="$RAVYN_SDKROOT" \
-  -F"$RAVYN_SDKROOT/System/Library/Frameworks" -framework System \
-  -L"$RAVYN_SDKROOT/usr/lib" -licucore -Xlinker -reexport-lobjc \
+  --sysroot="$EDEN_SDKROOT" \
+  -F"$EDEN_SDKROOT/System/Library/Frameworks" -framework System \
+  -L"$EDEN_SDKROOT/usr/lib" -licucore -Xlinker -reexport-lobjc \
   -Wl,-reexported_symbols_list,"$SRC/A8ObjCClassReexports" \
   -framework Foundation "$CRT" \
   -mmacos-version-min="$MACOS_VERSION_MIN" \
@@ -80,6 +80,6 @@ echo "A8-CF: verifying CF initializer is registered"
     echo "A8-CF: FAIL: __CFInitialize constructor missing"; exit 1; }
 
 echo "A8-CF: installing CoreFoundation into SDK and sysroot"
-cp -f "$FW" "$RAVYN_SDKROOT/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
+cp -f "$FW" "$EDEN_SDKROOT/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
 cp -f "$FW" "$SYSROOT_DIR/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
 echo "A8-CF: CoreFoundation rebuilt with ObjC class re-exports"

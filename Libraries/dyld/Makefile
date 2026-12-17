@@ -34,7 +34,7 @@ SRCS = ./src/start_glue.s \
 
 COMMONFLAGS = -w --target=${CpuArch}-apple-darwin -dylib \
 	-mmacos-version-min=${MACOS_VERSION_MIN} \
-	--sysroot=${RAVYN_SDKROOT} -DPRIVATE  \
+	--sysroot=${EDEN_SDKROOT} -DPRIVATE  \
 	-DBUILDING_LIBDYLD -DWITHOUT_SANDBOX -DBROKEN_VECTOR_BASE \
 	-D__USING_SJLJ_EXCEPTIONS__=0 -D_USE_EXTENDED_LOCALES_ \
 	-D__DARWIN_C_LEVEL=__DARWIN_C_FULL -DTARGET_OS_BRIDGE=0 \
@@ -53,7 +53,7 @@ COMMONFLAGS = -w --target=${CpuArch}-apple-darwin -dylib \
 	-I${.CURDIR}/../Libsystem/liblaunch -I${.CURDIR}/../openbsm \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/libproc \
-	-I${RAVYN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
+	-I${EDEN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/EXTERNAL_HEADERS
 
 # arm64 (lane A3): <sys/stat.h> resolves to Kernel/xnu/bsd/sys/stat.h
@@ -91,13 +91,13 @@ CFLAGS = ${COMMONFLAGS} ${CFLAGS.${.TARGET:T}}
 CXXFLAGS = ${COMMONFLAGS} -std=c++20 ${C_INCS} ${CFLAGS.${.TARGET:T}}
 # dyld's Array.h calls CRSetCrashLogMessage.  libSystem.B is built later, so
 # link the static CrashReporterClient that Libraries already produced.
-CRLIB = ${RAVYN_SDKROOT}/usr/lib/system/libCrashReporterClient.a
+CRLIB = ${EDEN_SDKROOT}/usr/lib/system/libCrashReporterClient.a
 
 # libdyld is part of the System umbrella.  Its libsystem_* dependencies are
 # upward links: the individual dylibs are built later by Libsystem, and
 # linking them directly here fails with "library not found for -lsystem_malloc".
-LDFLAGS = --target=${CpuArch}-apple-darwin --sysroot=${RAVYN_SDKROOT} \
-	-L${RAVYN_SDKROOT}/usr/lib/system -L${RAVYN_SDKROOT}/usr/lib \
+LDFLAGS = --target=${CpuArch}-apple-darwin --sysroot=${EDEN_SDKROOT} \
+	-L${EDEN_SDKROOT}/usr/lib/system -L${EDEN_SDKROOT}/usr/lib \
 	-Wl,-no_inits -Wl,-no_warn_unused_dylibs -fuse-ld=${LD} -shared \
 	-umbrella System "-Wl,-unexported_symbol,__ZNSt3*" \
 	-mmacos-version-min=${MACOS_VERSION_MIN} \
@@ -117,10 +117,10 @@ mkdirs: .PHONY
 
 lib${LIB}.dylib: mkdirs lib${LIB}.a ${CRLIB}
 	${CC} -o ${.TARGET} -Wl,-force_load,lib${LIB}.a ${LDFLAGS}
-	mkdir -p ${RAVYN_SDKROOT}/usr/lib/system
-	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/system/
+	mkdir -p ${EDEN_SDKROOT}/usr/lib/system
+	cp -f ${.TARGET} ${EDEN_SDKROOT}/usr/lib/system/
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/system/
-	cp -f ${.OBJDIR}/lib${LIB}.a ${RAVYN_SDKROOT}/usr/lib/system/
+	cp -f ${.OBJDIR}/lib${LIB}.a ${EDEN_SDKROOT}/usr/lib/system/
 	cp -f ${.OBJDIR}/lib${LIB}.a ${SYSROOT_DIR}/usr/lib/system/
 
 libdyld: ${.OBJDIR}/lib${LIB}.dylib

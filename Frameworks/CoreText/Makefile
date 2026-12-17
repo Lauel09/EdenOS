@@ -73,7 +73,7 @@ installresources: std_install_hook fontresources fontdata
 fontdata:
 	mkdir -p ${SYSROOT_DIR}/private/etc/fonts ${SYSROOT_DIR}/System/Library/Fonts \
 	    ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/Resources/Fonts
-	cp -f ${.CURDIR}/fonts.conf.ravyn ${SYSROOT_DIR}/private/etc/fonts/fonts.conf
+	cp -f ${.CURDIR}/fonts.conf.eden ${SYSROOT_DIR}/private/etc/fonts/fonts.conf
 .for f in Inter-Medium.ttf NimbusSans-Regular.ttf NimbusRoman-Regular.ttf
 	cp -f ${ROOT_SOURCE_DIR}/SystemLibrary/Fonts/TTF/${f} ${SYSROOT_DIR}/System/Library/Fonts/
 	cp -f ${ROOT_SOURCE_DIR}/SystemLibrary/Fonts/TTF/${f} \
@@ -83,7 +83,7 @@ fontdata:
 # Guest proof: FcInitLoadConfigAndFonts + FcFontList (libfontconfig.a is static).
 fontstest: fontdata
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
-	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 	  --ld-path=${TOOLS}/ld64 -F${SYSROOT_DIR}/System/Library/Frameworks \
 	  -I${.CURDIR}/fontconfig -o ${SYSROOT_DIR}/usr/local/bin/fontstest ${.CURDIR}/tests/fontstest.c \
 	  -framework Onyx2D -lfontconfig -lxml2 ${SYSROOT_DIR}/usr/lib/libiconv.2.dylib \
@@ -99,7 +99,7 @@ fmwk-install-hook:
 	# (Libraries/libiconv, current 7) and liblzma 5.4.3 (BSD/lib/liblzma,
 	# current 6.3), per SDK usr/lib/lib{iconv,lzma}.tbd.  CoreText itself links
 	# neither; overwriting them broke libarchive and the i18n modules (s8 merge).
-.for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
+.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
 .endfor

@@ -11,7 +11,7 @@ INCS=
 
 MK_WERROR=	no
 WARNS=	        1
-SYSROOT=	--sysroot=${RAVYN_SDKROOT}
+SYSROOT=	--sysroot=${EDEN_SDKROOT}
 CFLAGS+=	-I${.CURDIR}/src -I${.CURDIR}/include -I${MAKEOBJDIR} \
 		-I${.CURDIR}/../libevdev/include/linux \
 		-D__RAVYNOS__ -D__u8=uint8_t -D__u16=uint16_t \
@@ -20,8 +20,8 @@ CFLAGS+=	-I${.CURDIR}/src -I${.CURDIR}/include -I${MAKEOBJDIR} \
 		-D_IOC_NONE=1U -D_IOC_READ=2U -D_IOC_WRITE=4U -fPIC \
 		${SYSROOT}
 LDFLAGS+=	-Wl,-rpath,'$$ORIGIN/../Resources' \
-		--sysroot=${RAVYN_SDKROOT} \
-		-L${RAVYN_SDKROOT}/usr/lib \
+		--sysroot=${EDEN_SDKROOT} \
+		-L${EDEN_SDKROOT}/usr/lib \
 		-shared
 
 # No sub-directories here (an inherited SUBDIR from a parent make must not recurse).

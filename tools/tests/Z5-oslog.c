@@ -30,7 +30,7 @@ int
 main(void)
 {
 	STAGE(1);
-	os_log_t log = os_log_create("org.ravyn.z5", "probe");
+	os_log_t log = os_log_create("org.eden.z5", "probe");
 	printf("Z5OSLOG-CREATE=%p\n", (void *)log);
 	fflush(stdout);
 	if (!log)

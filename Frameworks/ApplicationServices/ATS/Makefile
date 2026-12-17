@@ -9,7 +9,7 @@ INSTALL_NAME_DIR = ${SLF}/ApplicationServices.framework/Versions/A/Frameworks/AT
 LDFLAGS = -lSystem -Wl,-compatibility_version,1.0.0 -Wl,-current_version,236.0.0
 
 fmwk-install-hook:
-.for dir in ${RAVYN_SDKROOT} ${SYSROOT_DIR}
+.for dir in ${EDEN_SDKROOT} ${SYSROOT_DIR}
 	mkdir -p ${dir}/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks
 	rm -rf ${dir}/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework
 	cp -Rf ${.OBJDIR}/ATS.framework ${dir}/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/

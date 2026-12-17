@@ -46,7 +46,7 @@ function(eden_add_bmake_stage TARGET_NAME)
         "TARGET_ARCH=${EDEN_TARGET_ARCH}"
         "ROOT_BINARY_DIR=${EDEN_BUILD_DIR}"
         "SYSROOT_DIR=${EDEN_SYSROOT}"
-        "RAVYN_SDKROOT=${EDEN_SDKROOT}"
+        "EDEN_SDKROOT=${EDEN_SDKROOT}"
         "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
         "HOST_CC=/usr/bin/clang"
         "HOST_CXX=/usr/bin/clang++"

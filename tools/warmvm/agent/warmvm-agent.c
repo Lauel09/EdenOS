@@ -324,7 +324,7 @@ static void scan_dir(const char *dir) {
 /* ---------- virtio console transport ---------- */
 /* Frame: "WMV1" magic, u32 type, u32 len (little endian), then len bytes.
    Both ends of the warm-VM link speak this; the device side is
-   RavynVirtIOConsole (/dev/virtiocon0). */
+   EdenVirtIOConsole (/dev/virtiocon0). */
 #define VF_MAGIC 0x574d5631u
 enum {
     VT_PING = 1, VT_PONG = 2,

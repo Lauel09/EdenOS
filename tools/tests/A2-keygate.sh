@@ -37,7 +37,7 @@ cp -f "$BUILD/sysroot/usr/local/bin/WindowServer" \
 M1=A2KEY; M2=STOP
 sh "$ROOT/tools/tests/w2-xnu-boot.sh" \
     --boot-args -s --no-build --fast \
-    --test-job "$ROOT/tools/tests/org.ravyn.w2cursor.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.w2cursor.plist" \
     --serial-input "$ROOT/tools/tests/A2-key-serial.txt" \
     --input-script "$ROOT/tools/tests/A2-key.qmp" \
     --stop-on "$M1-$M2-$((6*7))" \

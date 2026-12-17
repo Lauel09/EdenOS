@@ -6,8 +6,8 @@ EDEN=/Users/ariya/Documents/eden-os
 WT=$EDEN/wt/F58
 BUILD=$EDEN/build
 SYSROOT=$BUILD/sysroot-F58
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 OBJ=$BUILD/out/arm64-obj-F58
 WRAP=$BUILD/ninja-arm64/tools
 LOCK=$EDEN/coord/buildlock
@@ -26,7 +26,7 @@ lock() {
     done
     trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
 }
-BMK_VARS="TARGET_ARCH=arm64 CpuArch=aarch64 ROOT_SOURCE_DIR=$WT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR=$SYSROOT RAVYN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$OBJ AR=$TC/usr/bin/ar RANLIB=$TC/usr/bin/ranlib NM=$TC/usr/bin/nm LD=$TC/usr/bin/ld64 HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ LLVM_VERSION_MAJOR=17 LLVM_VERSION_MINOR=0 LLVM_VERSION_PATCH=6 LLVM_VERSION=17.0.6 SKIP_STAGE_DEPS=1"
+BMK_VARS="TARGET_ARCH=arm64 CpuArch=aarch64 ROOT_SOURCE_DIR=$WT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR=$SYSROOT EDEN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$OBJ AR=$TC/usr/bin/ar RANLIB=$TC/usr/bin/ranlib NM=$TC/usr/bin/nm LD=$TC/usr/bin/ld64 HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ LLVM_VERSION_MAJOR=17 LLVM_VERSION_MINOR=0 LLVM_VERSION_PATCH=6 LLVM_VERSION=17.0.6 SKIP_STAGE_DEPS=1"
 BMK_ENV="MAKESYSPATH=$WT/BSD/share/mk MAKEOBJDIRPREFIX=$OBJ CC=$WRAP/cc CXX=$WRAP/cxx TARGET_CLANG=$WRAP/cc"
 HOST_INC="-I$INC -I$PRIV"
 PROBES="F58-cf-private F58-cf-urlconst"

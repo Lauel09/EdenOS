@@ -7,7 +7,7 @@
 #   "disk<anchorID><slicePath>", and :3210-3262 allocates anchor IDs from 0;
 #   partition schemes set location "1" (IOFDiskPartitionScheme.cpp:529-533),
 #   giving disk1s1 for the second whole media.
-# Ravyn defect fixed: RavynAHCIPort.cpp used the stale PxSIG reset value
+# Ravyn defect fixed: EdenAHCIPort.cpp used the stale PxSIG reset value
 # (0xffffffff) before COMRESET and skipped a present ATA disk.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -59,7 +59,7 @@ until mkdir "$BUILDLOCK" 2>/dev/null; do
 done
 BL=1
 printf 'I2 %s kext build\n' "$$" > "$BUILDLOCK/owner"
-if ! sh "$ROOT/tools/tests/E2-build-kext.sh" RavynAHCIPort > "$OUT/build.log" 2>&1; then
+if ! sh "$ROOT/tools/tests/E2-build-kext.sh" EdenAHCIPort > "$OUT/build.log" 2>&1; then
   rm -rf "$BUILDLOCK"; BL=0
   fail "AHCI kext build (see $OUT/build.log)"
 fi

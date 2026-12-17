@@ -27,8 +27,8 @@ if [ "${1:-}" = "xnu" ]; then
             "$log" || tail -20 "$log"
     }
 
-    echo "D1: refreshing Developer/ravynOS.sdk (build-sdk.log)"
-    if env SUBDIR=Developer/ravynOS.sdk "$BMAKE" all \
+    echo "D1: refreshing Developer/EdenOS.sdk (build-sdk.log)"
+    if env SUBDIR=Developer/EdenOS.sdk "$BMAKE" all \
             >"$ROOT/build-sdk.log" 2>&1; then
         :
     else
@@ -96,7 +96,7 @@ fi
 
 # a. build loader + stub kernel
 "$ROOT/tools/bootloader/build.sh" -q
-"$ROOT/Kernel/ravynkern/build.sh" -q
+"$ROOT/Kernel/edenkern/build.sh" -q
 
 # b. build the stub Mach-O kernel
 TMP=$(mktemp -d)
@@ -131,4 +131,4 @@ run_boot() {
 }
 
 run_boot "$TMP/boot_stub" "$STUB" "System/Library/Kernels/kernel"
-run_boot "$TMP/boot_elf" "$ROOT/Kernel/ravynkern/KERNEL.ELF" "EFI/KERNEL.ELF"
+run_boot "$TMP/boot_elf" "$ROOT/Kernel/edenkern/KERNEL.ELF" "EFI/KERNEL.ELF"

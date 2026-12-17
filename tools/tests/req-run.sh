@@ -369,7 +369,7 @@ run_warm() {
         for _bf in "$BASE/System/Library/Kernels/kernel" "$BASE/System/Library/Kernels/kernelcache" "$BASE/usr/libexec/warmvm-agent"; do
             [ -f "$_bf" ] && sha256_file "$_bf"
         done
-        cat "$ROOT/tools/warmvm/agent/com.ravyn.warmvm.agent.plist" "$ROOT/tools/warmvm/boot.sh"
+        cat "$ROOT/tools/warmvm/agent/com.eden.warmvm.agent.plist" "$ROOT/tools/warmvm/boot.sh"
     } | sha256_stdin16 )
     _have=$(cat "$WARM_STATE/image/.reqstamp" 2>/dev/null || echo none)
     if [ "$_want" != "$_have" ]; then

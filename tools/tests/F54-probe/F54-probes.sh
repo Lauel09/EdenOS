@@ -5,8 +5,8 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd -P)
 BUILD=${BUILD:-$(CDPATH= cd -- "$ROOT/../../build" && pwd -P)}
 COORD=$(CDPATH= cd -- "$ROOT/../../coord" && pwd -P)
 SYSROOT=${SYSROOT:-$BUILD/sysroot-F54}
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SDK=${SDK:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=${SDK:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
 MIN=10.15
 SRC=$ROOT/tools/tests/F54-probe
 OUT=$ROOT/out/F54

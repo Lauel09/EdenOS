@@ -6,7 +6,7 @@
 # A click toggles the window background to RGB(204,115,26).  Terminal.app
 # opens a dark pty window; typed "echo hi" changes glyph pixels.
 # All regions are fractions of the framebuffer, so the checks are
-# resolution-independent.  Colours come from RavynDesktopApp.m drawRect.
+# resolution-independent.  Colours come from EdenDesktopApp.m drawRect.
 #
 # Usage: a13-desktop2-checkshots.py OUT_DIR
 import os

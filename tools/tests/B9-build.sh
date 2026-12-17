@@ -3,8 +3,8 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 SYSROOT=$BUILD/sysroot-arm64
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$ROOT/../coord
 OUT=$ROOT/out/B9
 LOG=$OUT/build.log
@@ -33,12 +33,12 @@ lock_acquire
 : > "$LOG"
 
 "$TC/usr/bin/clang" -w -O2 --target=aarch64-apple-darwin19 -mmacos-version-min=10.15 --sysroot="$SDK" \
-    -Wl,-no_uuid -o "$OUT/ravyn-ipconfigd" "$ROOT/SysApps/ipconfigd/ravyn-ipconfigd.c" \
+    -Wl,-no_uuid -o "$OUT/eden-ipconfigd" "$ROOT/SysApps/ipconfigd/eden-ipconfigd.c" \
     -L"$SDK/usr/lib" -lSystem >>"$LOG" 2>&1 || {
-    echo "B9-build: FAIL ravyn-ipconfigd cross build (log $LOG)" >&2
+    echo "B9-build: FAIL eden-ipconfigd cross build (log $LOG)" >&2
     exit 1
 }
-file "$OUT/ravyn-ipconfigd" | grep -q arm64 || { echo "B9-build: FAIL ravyn-ipconfigd not arm64" >&2; exit 1; }
+file "$OUT/eden-ipconfigd" | grep -q arm64 || { echo "B9-build: FAIL eden-ipconfigd not arm64" >&2; exit 1; }
 
 "$TC/usr/bin/clang" -w -O2 --target=aarch64-apple-darwin19 -mmacos-version-min=10.15 --sysroot="$SDK" \
     -Wl,-no_uuid -o "$OUT/B9-probe" "$ROOT/tools/tests/B9-probe.c" \
@@ -58,15 +58,15 @@ clang -w -O2 -o "$OUT/B9-probe-host" "$ROOT/tools/tests/B9-probe.c" >>"$LOG" 2>&
 }
 
 mkdir -p "$SYSROOT/usr/libexec" "$SYSROOT/usr/local/bin" "$SYSROOT/System/Library/LaunchDaemons"
-cp -f "$OUT/ravyn-ipconfigd" "$SYSROOT/usr/libexec/ravyn-ipconfigd"
-chmod 755 "$SYSROOT/usr/libexec/ravyn-ipconfigd"
-cp -f "$ROOT/SysApps/ipconfigd/org.ravyn.ipconfigd.plist" \
-    "$SYSROOT/System/Library/LaunchDaemons/org.ravyn.ipconfigd.plist"
+cp -f "$OUT/eden-ipconfigd" "$SYSROOT/usr/libexec/eden-ipconfigd"
+chmod 755 "$SYSROOT/usr/libexec/eden-ipconfigd"
+cp -f "$ROOT/SysApps/ipconfigd/org.eden.ipconfigd.plist" \
+    "$SYSROOT/System/Library/LaunchDaemons/org.eden.ipconfigd.plist"
 cp -f "$OUT/B9-probe" "$SYSROOT/usr/local/bin/B9-probe"
 chmod 755 "$SYSROOT/usr/local/bin/B9-probe"
 
-for _p in usr/libexec/ravyn-ipconfigd usr/local/bin/B9-probe \
-          System/Library/LaunchDaemons/org.ravyn.ipconfigd.plist; do
+for _p in usr/libexec/eden-ipconfigd usr/local/bin/B9-probe \
+          System/Library/LaunchDaemons/org.eden.ipconfigd.plist; do
     printf 'B9-build: staged %s sha=%s\n' "$_p" \
         "$(shasum -a 256 "$SYSROOT/$_p" | cut -c1-16)"
 done

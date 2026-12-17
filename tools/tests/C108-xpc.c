@@ -399,7 +399,7 @@ case_sync_invalid(void)
 {
 	dispatch_queue_t q = dispatch_queue_create("c108.syncinv", NULL);
 	xpc_connection_t c = xpc_connection_create_mach_service(
-	    "com.ravynos.C108.no.such.service", q, 0);
+	    "com.edenos.C108.no.such.service", q, 0);
 
 	xpc_connection_set_event_handler(c, ^(xpc_object_t e) { (void)e; });
 	xpc_connection_resume(c);
@@ -631,7 +631,7 @@ case_endpoint_create_client(void)
 
 /* ------------------------------------------------- activity CHECK_IN */
 
-#define ACT_NAME "com.ravynos.C108.activity"
+#define ACT_NAME "com.edenos.C108.activity"
 
 static void
 case_activity_state(void)
@@ -688,7 +688,7 @@ case_event_stream(void)
 	__block int is_error = 0;
 	dispatch_semaphore_t tick = dispatch_semaphore_create(0);
 
-	xpc_set_event_stream_handler("com.ravynos.C108.stream", q,
+	xpc_set_event_stream_handler("com.edenos.C108.stream", q,
 	    ^(xpc_object_t e) {
 		called++;
 		if (xpc_get_type(e) == XPC_TYPE_ERROR)

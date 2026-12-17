@@ -3,9 +3,9 @@ set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 PARENT=$(dirname "$ROOT")
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-SDKDIR=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDKDIR=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$PARENT/coord
 WORK=$ROOT/out/H1/probe-work
 mkdir -p "$WORK"
@@ -66,7 +66,7 @@ build_cg() {
     chmod +x "$OBJROOT/tools/clang-arm64" "$OBJROOT/tools/clang++-arm64"
     export MAKESYSPATH=$WT/BSD/share/mk MAKEOBJDIRPREFIX=$OBJROOT CC=$OBJROOT/tools/clang-arm64 CXX=$OBJROOT/tools/clang++-arm64
     run_timed 900 bmake -C "$WT/Frameworks/CoreGraphics" -j2 TARGET_ARCH=arm64 MK_AUTO_OBJ=yes MKOBJDIRS=auto MAKEOBJDIRPREFIX=$OBJROOT \
-        SYSROOT_DIR=$BUILD/sysroot-$L RAVYN_SDKROOT=$SDKDIR/ravynOS-arm64-$L.sdk ROOT_BINARY_DIR=$BUILD \
+        SYSROOT_DIR=$BUILD/sysroot-$L EDEN_SDKROOT=$SDKDIR/ravynOS-arm64-$L.sdk ROOT_BINARY_DIR=$BUILD \
         ROOT_SOURCE_DIR=$WT SRCTOP=$WT SRCROOT=$WT OBJTOP=$BUILD \
         TOOLCHAIN=$TC TOOLS=$TC/usr/bin AR=$TC/usr/bin/ar RANLIB=$TC/usr/bin/ranlib LD=$TC/usr/bin/ld64 \
         NM=$TC/usr/bin/nm STRIP=$TC/usr/bin/strip LIPO=$TC/usr/bin/lipo \

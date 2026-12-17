@@ -3,8 +3,8 @@
 set -eu
 EDEN=/Users/ariya/Documents/eden-os
 WT=$EDEN/wt/F35
-SDK=$EDEN/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$EDEN/build/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$EDEN/build/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$EDEN/build/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 SYSROOT=$EDEN/build/sysroot-F35
 mkdir -p $SYSROOT/usr/local/bin $SYSROOT/usr/local/share/f35 out/F35
 clang -arch arm64 -O1 -Wno-deprecated-declarations -o out/F35/F35-cf-dates-host $WT/tools/tests/F35-cf-dates.c -framework CoreFoundation 2>out/F35/host-build.log

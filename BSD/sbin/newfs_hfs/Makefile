@@ -8,11 +8,11 @@ MAN = newfs_hfs.8
 PROJ_VER = @(\#)PROGRAM:newfs_hfs  PROJECT:hfs-556~41\n
 IOKIT_STORAGE = ${ROOT_SOURCE_DIR}/Kernel/Extensions/IOStorageFamily
 LIBUTIL = ${ROOT_SOURCE_DIR}/BSD/lib/libutil
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -I${.CURDIR} -I${.CURDIR:H}/mount_hfs/include -I${LIBUTIL} \
         -I${ROOT_SOURCE_DIR}/Frameworks -I${IOKIT_STORAGE} \
         '-DPROJ_VER="${PROJ_VER}"' -include${.CURDIR}/hfs_macos_defs.h
-LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -fuse-ld=${LD} -L${MAKEOBJDIRPREFIX}${LIBUTIL} -lutil \
         -framework CoreFoundation -lc++ \
         ${MAKEOBJDIRPREFIX}${ROOT_SOURCE_DIR}/Kernel/IOKitUser/libIOKit.a

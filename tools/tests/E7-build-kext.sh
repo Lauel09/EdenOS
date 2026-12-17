@@ -5,8 +5,8 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 B=${E7_BUILD:-$ROOT/../build}
-SDK=$B/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
-T=$B/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$B/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+T=$B/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 SYS=$B/sysroot
 
 # Remove any products left by an earlier component build in the source tree.
@@ -16,7 +16,7 @@ rm -rf "$ROOT/Kernel/Extensions/corecrypto/corecrypto.kext"
 MAKESYSPATH="$ROOT/BSD/share/mk" \
 bmake -C "$ROOT/Kernel/Extensions/corecrypto" \
     MAKEOBJDIRPREFIX="$B" \
-    RAVYN_SDKROOT="$SDK" ROOT_SOURCE_DIR="$ROOT" \
+    EDEN_SDKROOT="$SDK" ROOT_SOURCE_DIR="$ROOT" \
     CC="$T/clang" CXX="$T/clang++" LD="$T/ld64" \
     MACOS_VERSION_MIN=10.15 all
 

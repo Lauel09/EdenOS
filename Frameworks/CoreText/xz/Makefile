@@ -2,12 +2,12 @@ all: ${.OBJDIR}/Makefile build
 
 ${.OBJDIR}/Makefile: ${.CURDIR}/configure
 	CC=${CC} CXX=${CXX} LD=${CC} AR=${AR} RANLIB=${RANLIB} LIBTOOL=${LIBTOOL} \
-	LDFLAGS="-fuse-ld=${LD} --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
-	CFLAGS="--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
+	LDFLAGS="-fuse-ld=${LD} --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
+	CFLAGS="--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
 	${.CURDIR}/configure --prefix=/usr --sysconfdir=/etc \
         --localstatedir=/var --host=${CpuArch}-apple-darwin \
         --disable-doc --disable-nls --disable-rpath  \
-        --with-sysroot=${RAVYN_SDKROOT}
+        --with-sysroot=${EDEN_SDKROOT}
 
 build: ${.OBJDIR}/Makefile
 	# Fresh-checkout timestamps can make the pregenerated autotools files

@@ -7,7 +7,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd -P)
 BUILD=${BUILD:-$(CDPATH= cd -- "$ROOT/../../build" && pwd -P)}
 COORD=${COORD:-$(CDPATH= cd -- "$ROOT/../../coord" && pwd -P)}
 SYSROOT=${SYSROOT:-$BUILD/sysroot-F48}
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 SDK=${SDK:-$ROOT/out/F48/sdk}
 MIN=10.15
 SRC=$ROOT/tools/tests/F48

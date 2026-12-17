@@ -15,14 +15,14 @@ HDRS = -I${.CURDIR} \
 	-I${ROOT_SOURCE_DIR}/BSD/usr.sbin/mDNSResponder/mDNSShared \
 	-I${ROOT_SOURCE_DIR}/BSD/usr.sbin/configd/dnsinfo
 
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-D__APPLE__ -D__RAVYNOS__ -fno-common -Wno-int-conversion -Wno-implicit-int \
 	-Wno-implicit-function-declaration -Wno-deprecated-declarations \
-	${HDRS} -I${RAVYN_SDKROOT}/usr/include \
-	-I${RAVYN_SDKROOT}/usr/include/arpa
+	${HDRS} -I${EDEN_SDKROOT}/usr/include \
+	-I${EDEN_SDKROOT}/usr/include/arpa
 
-LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-fuse-ld=${LD} -Wl,-syslibroot,${RAVYN_SDKROOT} \
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	-fuse-ld=${LD} -Wl,-syslibroot,${EDEN_SDKROOT} \
 	-Wl,-install_name,/usr/lib/libresolv.9.dylib \
 	-Wl,-current_version,9.0.0 -Wl,-compatibility_version,1.0.0
 
@@ -31,11 +31,11 @@ all: ${.OBJDIR}/lib${LIB}.dylib
 ${.OBJDIR}/lib${LIB}.dylib: lib${LIB}.a
 	${CC} -shared -dylib -o ${.TARGET} ${LDFLAGS} \
 		-Wl,-force_load,${.OBJDIR}/lib${LIB}.a -lSystem
-	mkdir -p ${RAVYN_SDKROOT}/usr/lib ${SYSROOT_DIR}/usr/lib
+	mkdir -p ${EDEN_SDKROOT}/usr/lib ${SYSROOT_DIR}/usr/lib
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/libresolv.9.dylib
 	ln -sf libresolv.9.dylib ${SYSROOT_DIR}/usr/lib/libresolv.dylib
-	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/libresolv.9.dylib
-	ln -sf libresolv.9.dylib ${RAVYN_SDKROOT}/usr/lib/libresolv.dylib
-	rm -f ${RAVYN_SDKROOT}/usr/lib/libresolv.tbd
+	cp -f ${.TARGET} ${EDEN_SDKROOT}/usr/lib/libresolv.9.dylib
+	ln -sf libresolv.9.dylib ${EDEN_SDKROOT}/usr/lib/libresolv.dylib
+	rm -f ${EDEN_SDKROOT}/usr/lib/libresolv.tbd
 
 .include <bsd.lib.mk>

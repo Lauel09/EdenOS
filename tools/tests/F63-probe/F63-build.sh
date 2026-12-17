@@ -7,8 +7,8 @@ SYSROOT=${SYSROOT:-$EDEN/build/sysroot-F63}
 OBJ=${OBJ:-$EDEN/build/out/arm64-obj-F63}
 OUT=${OUT:-$EDEN/out/F63}
 LOCK=$EDEN/coord/buildlock
-SDK=$EDEN/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$EDEN/build/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$EDEN/build/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$EDEN/build/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 WRAP=$OBJ/tools
 PROBES=$WT/tools/tests/F63-probe
 mkdir -p "$OUT"

@@ -13,7 +13,7 @@
 .include <bsd.init.mk>
 
 LOCALE=		${.CURDIR}
-DESTDIR?=	${RAVYN_SDKROOT}
+DESTDIR?=	${EDEN_SDKROOT}
 
 all:
 

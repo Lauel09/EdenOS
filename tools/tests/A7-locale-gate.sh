@@ -8,8 +8,8 @@ OUT=${1:-out/A7-locale}
 cd "$ROOT" || exit 2
 
 BUILD=$ROOT/../build
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 "$TC/usr/bin/clang" -O2 -std=gnu11 --sysroot="$SDK" -mmacos-version-min=10.15 \
     -o "$BUILD/sysroot/usr/bin/a7locale" "$HERE/A7-locale.c" -lSystem \
     > "$OUT-build.log" 2>&1 || { echo "A7-locale: probe build failed"; exit 2; }

@@ -26,8 +26,8 @@ if [ "$mode" = host ] || [ "$mode" = hostdigests ]; then
     fi
 else
     BUILD=$ROOT/../build
-    TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-    SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+    TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+    SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
     SYS=$BUILD/sysroot
     E7_SYSROOT=$SDK bash "$HERE/E7-kat-build.sh" kpi "$SYS/usr/local/bin/E7katprobe" \
         "$TOOLS/clang" "$TOOLS/clang++" || { echo "E7-kat: FAIL guest build"; exit 1; }

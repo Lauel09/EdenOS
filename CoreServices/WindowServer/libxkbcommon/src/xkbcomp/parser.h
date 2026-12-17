@@ -154,7 +154,7 @@ union YYSTYPE
         XkbFile         *file;
         struct { XkbFile *head; XkbFile *last; } fileList;
 
-#line 158 "src/xkbcomp/ravyn-generated/parser.h"
+#line 158 "src/xkbcomp/eden-generated/parser.h"
 
 };
 typedef union YYSTYPE YYSTYPE;

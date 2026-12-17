@@ -34,7 +34,7 @@ endif
 # builds the freestanding subset (the same sources Apple bundles in
 # libclang_rt.cc_kext.a) and stages it beside libcc_kext.a, which is already
 # on this search path, on every host.
-XNU_PROFILE_RT_DIR = $(RAVYN_SDKROOT)/usr/local/lib/kernel
+XNU_PROFILE_RT_DIR = $(EDEN_SDKROOT)/usr/local/lib/kernel
 
 ifeq ($(BUILD_JSON_COMPILATION_DATABASE),1)
 do_build_setup::

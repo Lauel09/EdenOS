@@ -10,8 +10,8 @@ BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 FLEET=$(CDPATH= cd -- "$ROOT/../fleet" && pwd -P)
 SYSROOT="$BUILD/sysroot-arm64"
-SDK="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-TC="$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+SDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 LOCK="$COORD/buildlock"
 OUT="$ROOT/../out/HB-L6-wifi"
 STAGE="$OUT/stage"
@@ -47,7 +47,7 @@ find "$KDIR" \( -name '*.o' -o -name '.depend*' \) -type f -delete
 rm -rf "$KDIR/kmod_info.c" "$KDIR/IO80211Family.kext"
 mkdir -p "$KDIR/IO80211Family.kext/Contents/MacOS"
 env ROOT_SOURCE_DIR="$ROOT" SRCROOT="$ROOT" SRCTOP="$ROOT" ROOT_BINARY_DIR="$BUILD" \
-    RAVYN_SDKROOT="$SDK" SYSROOT_DIR="$SYSROOT" TOOLCHAIN="$TC" TOOLS="$TC/usr/bin" \
+    EDEN_SDKROOT="$SDK" SYSROOT_DIR="$SYSROOT" TOOLCHAIN="$TC" TOOLS="$TC/usr/bin" \
     CC="$TC/usr/bin/clang" CXX="$TC/usr/bin/clang++" AR="$TC/usr/bin/ar" NM="$TC/usr/bin/nm" LD="$TC/usr/bin/ld64" \
     MIGCOM="$TC/usr/libexec/migcom" MIG="$TC/usr/bin/mig" IIG="$TC/usr/bin/iig" UNIFDEF="$TC/usr/bin/unifdef" \
     MACOS_VERSION_MIN=10.15 KERNEL_CONFIGS=RELEASE ARCH_CONFIGS=ARM64 TARGET_ARCH=arm64 \

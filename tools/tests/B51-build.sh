@@ -15,7 +15,7 @@ fi
 COORD=$PARENT/../coord
 [ -d "$COORD" ] || COORD=$PARENT/coord
 OUT=${B51_OUT:-$ROOT/out/B51}
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 TC=$BUILD/Developer/Toolchains/Default.xctoolchain
 HOST_SDK=${HOST_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk}
 LANE=$(basename "$ROOT")

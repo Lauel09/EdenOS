@@ -5,9 +5,9 @@ set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
 ROOT=$PWD
 BUILD=${ROOT_BINARY_DIR:-$ROOT/../build}
-SDK=${RAVYN_SDKROOT:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk}
+SDK=${EDEN_SDKROOT:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk}
 SYS=${SYSROOT_DIR:-$BUILD/sysroot}
-TC=${TOOLCHAIN:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain}
+TC=${TOOLCHAIN:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain}
 CC=$TC/usr/bin/clang
 AR=$TC/usr/bin/ar
 LD=$TC/usr/bin/ld64

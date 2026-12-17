@@ -32,7 +32,7 @@ plus the B51 installer/ripgrep/doctor/nice regression.
   original paths have no header space for a longer one) and
   libzstd/libssl/libcrypto shipped there.
 - TMPDIR: the probe creates the shared /var/folders/<2-char> dir 0755
-  root:wheel before ravyn-userdirs runs as uid 501 (dirhelper should create
+  root:wheel before eden-userdirs runs as uid 501 (dirhelper should create
   it; C63 owns that fix, requested in fleet/progress/C63.md). confstr EIO is
   reported as a named base gap (libsystem dirhelper), not a B63 failure.
 - Expect `^B63-GATE-OK$`.

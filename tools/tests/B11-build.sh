@@ -12,7 +12,7 @@ esac
 BUILD=$(CDPATH= cd -- "$PARENT/build" && pwd -P)
 COORD=$PARENT/coord
 OUT=$ROOT/out/B11
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 LANE=$(basename "$ROOT")
 if [ -d "$BUILD/sysroot-$LANE" ]; then
     SYSROOT=${SYSROOT_DIR:-$BUILD/sysroot-$LANE}
@@ -42,7 +42,7 @@ for v in $VARS; do
 done
 unset SUBDIR
 export "$@"
-export RAVYN_SDKROOT=$SDK SYSROOT_DIR=$SYSROOT
+export EDEN_SDKROOT=$SDK SYSROOT_DIR=$SYSROOT
 export AOBJDIR
 export MAKEOBJDIR='${AOBJDIR}${.CURDIR}'
 export MAKESYSPATH=$ROOT/BSD/share/mk

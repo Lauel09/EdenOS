@@ -7,12 +7,12 @@
  *      bootstrap_check_in hijack is rejected (proving launchd owns & handed
  *      off the Mach service to hidd).
  *   2. IOHIDEventSystemClient subscribes and enumerates kernel
- *      RavynVirtIOHID IOHIDEventService providers (keyboard, tablet, mouse).
+ *      EdenVirtIOHID IOHIDEventService providers (keyboard, tablet, mouse).
  *   3. Synthetic IOHIDEvent injection (key down/up, pointer move + button)
  *      round-trips through com.apple.iohideventsystem with exact timestamps,
  *      senderIDs, usage pages/usages, coordinates, and button masks.
  *   4. (--hw mode) Real QEMU virtio-keyboard / virtio-tablet / virtio-mouse
- *      hardware events injected via QMP flow cleanly through RavynVirtIOHID
+ *      hardware events injected via QMP flow cleanly through EdenVirtIOHID
  *      -> IOHIDFamily -> IOSharedDataQueue -> hidd -> Mach IPC -> client.
  */
 

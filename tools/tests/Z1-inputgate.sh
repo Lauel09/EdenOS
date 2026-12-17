@@ -24,7 +24,7 @@ trap cleanup EXIT
 
 sh "$ROOT/tools/tests/w2-build-keyapp.sh"
 # w1-build-ws.sh writes /usr/local/bin/WindowServer, but the launchd job in
-# org.ravyn.w2cursor.plist launches the WindowServer.app bundle.  Stage the
+# org.eden.w2cursor.plist launches the WindowServer.app bundle.  Stage the
 # just-built binary into the private sysroot's bundle so the guest runs it.
 BUILD=$ROOT/../build
 cp -f "$BUILD/sysroot/usr/local/bin/WindowServer" \
@@ -33,7 +33,7 @@ cp -f "$BUILD/sysroot/usr/local/bin/WindowServer" \
 M1=W2KEYAPP; M2=DONE
 sh "$ROOT/tools/tests/w2-xnu-boot.sh" \
     --boot-args -s --no-build --fast \
-    --test-job "$ROOT/tools/tests/org.ravyn.w2cursor.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.w2cursor.plist" \
     --serial-input "$ROOT/tools/tests/Y1-input-serial.txt" \
     --input-script "$ROOT/tools/tests/Z1-repeat.qmp" \
     --stop-on "$M1-$M2" \

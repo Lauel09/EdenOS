@@ -3,8 +3,8 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 SYSROOT=$BUILD/sysroot-arm64
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$ROOT/../coord
 KDIR=$ROOT/Kernel/IOKitUser
 OUT=$ROOT/out/W2
@@ -31,7 +31,7 @@ chmod +x "$WRAPDIR/clang-arm64" "$WRAPDIR/clang++-arm64"
 echo "w2-build-iokit: bmake IOKitUser (arm64)" | tee "$LOG"
 export ROOT_SOURCE_DIR="$ROOT" SRCROOT="$ROOT" SRCTOP="$ROOT"
 export ROOT_BINARY_DIR="$BUILD"
-export RAVYN_SDKROOT="$SDK" SYSROOT_DIR="$SYSROOT"
+export EDEN_SDKROOT="$SDK" SYSROOT_DIR="$SYSROOT"
 export TOOLCHAIN="$TC" TOOLS="$TC/usr/bin"
 export CC="$WRAPDIR/clang-arm64" CXX="$WRAPDIR/clang++-arm64"
 export AR="$TC/usr/bin/ar" NM="$TC/usr/bin/nm" LD="$TC/usr/bin/ld64"

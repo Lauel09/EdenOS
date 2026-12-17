@@ -13,14 +13,14 @@ OUT=$ROOT/out/B82
 LANE=B82
 LANE_SYSROOT=${SYSROOT_DIR:-$BUILD/sysroot-$LANE}
 AOBJDIR=${MAKEOBJDIRPREFIX:-$BUILD/out/arm64-obj-$LANE}
-SDK=${RAVYN_SDKROOT:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
+SDK=${EDEN_SDKROOT:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
 if [ ! -e "$SDK/usr/lib/libSystem.tbd" ]; then
 	SDK=
 	for d in "$BUILD"/out/arm64-obj-*/sdk/ravynOS-arm64.sdk; do
 		[ -e "$d/usr/lib/libSystem.tbd" ] && { SDK=$d; break; }
 	done
 fi
-[ -n "$SDK" ] || { echo "B82-build: no arm64 SDK (set RAVYN_SDKROOT)" >&2; exit 1; }
+[ -n "$SDK" ] || { echo "B82-build: no arm64 SDK (set EDEN_SDKROOT)" >&2; exit 1; }
 mkdir -p "$OUT" "$AOBJDIR"
 
 LOCK=$COORD/buildlock
@@ -55,7 +55,7 @@ for v in $VARS; do
 done
 unset SUBDIR
 export "$@"
-export RAVYN_SDKROOT=$SDK SYSROOT_DIR=$LANE_SYSROOT
+export EDEN_SDKROOT=$SDK SYSROOT_DIR=$LANE_SYSROOT
 export MK_SYSROOT=yes SYSROOT=$SDK MK_TESTS=no
 export CFLAGS_LAST="-mmacos-version-min=$MACOS_VERSION_MIN -Wno-nullability-completeness -Wno-incompatible-sysroot"
 export AOBJDIR

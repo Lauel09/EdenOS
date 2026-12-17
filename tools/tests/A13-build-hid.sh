@@ -1,5 +1,5 @@
 #!/bin/sh
-# A13: build the RavynVirtIOHID kext for arm64 and stage it into sysroot-arm64.
+# A13: build the EdenVirtIOHID kext for arm64 and stage it into sysroot-arm64.
 #
 # The kext publishes IOHIKeyboard/IOHIPointing nubs for the QEMU virtio
 # keyboard/tablet so IOHIDSystem can deliver events the Apple way. It is NOT
@@ -12,10 +12,10 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 SYSROOT=$BUILD/sysroot-arm64
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$ROOT/../coord
-KDIR=$ROOT/Kernel/Extensions/RavynVirtIOHID
+KDIR=$ROOT/Kernel/Extensions/EdenVirtIOHID
 OUT=$ROOT/out/A13
 LOG=$OUT/hid-build.log
 mkdir -p "$OUT"
@@ -43,18 +43,18 @@ trap 'lock_release' EXIT INT TERM
 clean_products() {
     find "$KDIR" \( -name '*.o' -o -name '.depend*' \) -type f -delete
     rm -f "$KDIR/kmod_info.c"
-    rm -rf "$KDIR/RavynVirtIOHID.kext"
+    rm -rf "$KDIR/EdenVirtIOHID.kext"
 }
 
 lock_acquire
 clean_products
-mkdir -p "$KDIR/RavynVirtIOHID.kext/Contents/MacOS"
+mkdir -p "$KDIR/EdenVirtIOHID.kext/Contents/MacOS"
 
-echo "A13-build-hid: bmake RavynVirtIOHID (arm64)" | tee "$LOG"
+echo "A13-build-hid: bmake EdenVirtIOHID (arm64)" | tee "$LOG"
 env \
   ROOT_SOURCE_DIR="$ROOT" SRCROOT="$ROOT" SRCTOP="$ROOT" \
   ROOT_BINARY_DIR="$BUILD" \
-  RAVYN_SDKROOT="$SDK" SYSROOT_DIR="$SYSROOT" \
+  EDEN_SDKROOT="$SDK" SYSROOT_DIR="$SYSROOT" \
   TOOLCHAIN="$TC" TOOLS="$TC/usr/bin" \
   CC="$TC/usr/bin/clang" CXX="$TC/usr/bin/clang++" \
   AR="$TC/usr/bin/ar" NM="$TC/usr/bin/nm" LD="$TC/usr/bin/ld64" \
@@ -68,8 +68,8 @@ env \
     exit 1
 }
 
-KEXT=$KDIR/RavynVirtIOHID.kext
-BIN=$KEXT/Contents/MacOS/RavynVirtIOHID
+KEXT=$KDIR/EdenVirtIOHID.kext
+BIN=$KEXT/Contents/MacOS/EdenVirtIOHID
 [ -f "$BIN" ] || { echo "A13-build-hid: FAIL no binary" >&2; clean_products; exit 1; }
 file "$BIN" | grep -q arm64 || { echo "A13-build-hid: FAIL not arm64: $(file "$BIN")" >&2; clean_products; exit 1; }
 
@@ -77,11 +77,11 @@ file "$BIN" | grep -q arm64 || { echo "A13-build-hid: FAIL not arm64: $(file "$B
 # directory, and this kext must not own the virtio queue during /dev/fb
 # evdev boots. Load it explicitly with kextload from the staging path.
 mkdir -p "$SYSROOT/usr/local/share/A13"
-rm -rf "$SYSROOT/usr/local/share/A13/RavynVirtIOHID.kext"
+rm -rf "$SYSROOT/usr/local/share/A13/EdenVirtIOHID.kext"
 cp -Rf "$KEXT" "$SYSROOT/usr/local/share/A13/"
 
 # Symbols the loader must resolve against IOHIDFamily/kernel.
-for sym in _start _stop RavynVirtIOHID RavynVirtIOKeyboard RavynVirtIOPointing; do
+for sym in _start _stop EdenVirtIOHID RavynVirtIOKeyboard RavynVirtIOPointing; do
     "$TC/usr/bin/nm" -g "$BIN" 2>/dev/null | grep -q " $sym\$" || {
         echo "A13-build-hid: WARN symbol $sym not global (may still be resolved dynamically)" | tee -a "$LOG"
     }
@@ -93,6 +93,6 @@ done
     { echo "A13-build-hid: FAIL A13-kextload build" >&2; exit 1; }
 cp -f "$OUT/A13-kextload" "$SYSROOT/usr/local/bin/A13-kextload"
 chmod 755 "$SYSROOT/usr/local/bin/A13-kextload"
-echo "A13-build-hid: staged $(cd "$SYSROOT/usr/local/share/A13" && ls -d RavynVirtIOHID.kext) $(file -b "$BIN")" | tee -a "$LOG"
+echo "A13-build-hid: staged $(cd "$SYSROOT/usr/local/share/A13" && ls -d EdenVirtIOHID.kext) $(file -b "$BIN")" | tee -a "$LOG"
 clean_products
 echo "A13-build-hid: PASS"

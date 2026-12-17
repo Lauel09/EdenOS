@@ -10,8 +10,8 @@ OUT=${1:-out/D1-gate4}
 WORK=${OUT}.work
 HOST=$WORK/host
 BUILD=$ROOT/../build
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 SYSROOT=$BUILD/sysroot
 SERIAL=${OUT}.serial.txt
 cd "$ROOT" || exit 2
@@ -39,7 +39,7 @@ stty -echo 2>/dev/null || true
 sleep 3
 mount -uw /
 /sbin/mount_hfs -o update /dev/disk1s1 / 2>/dev/null || true
-/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.d16ws.plist 2>/dev/null || true
+/bin/launchctl load /System/Library/LaunchDaemons/org.eden.d16ws.plist 2>/dev/null || true
 /bin/sleep 15
 echo D1W-BEFORE
 sleep 1
@@ -64,7 +64,7 @@ done
 printf 'D1 %s %s window\n' "$$" "$(date +%s)" > "$COORD/$SLOT/owner"
 df -g "$ROOT/.." | awk 'NR==2{print "D1-gate4 free GB:", $4}'
 sh tools/xnu-boot.sh --boot-args -s --fast \
-    --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.d16ws.plist" \
     --serial-input "$SERIAL" --stop-on 'D1G42DONE' --secs 900 \
     --screendump "$OUT/before.ppm@D1W-BEFORE" \
     --screendump "$OUT/after.ppm@D1WIN-READY" \

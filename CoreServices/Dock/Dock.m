@@ -139,9 +139,9 @@ extern Dock *dock; // our singleton object in main.m
     NSString *path = [dict objectForKey:@"Path"];
 
     // just to be safe
-    if([bundleID isEqualToString:@"com.ravynos.Dock"] ||
-        [bundleID isEqualToString:@"com.ravynos.WindowServer"] ||
-        [bundleID isEqualToString:@"com.ravynos.SystemUIServer"] ||
+    if([bundleID isEqualToString:@"com.edenos.Dock"] ||
+        [bundleID isEqualToString:@"com.edenos.WindowServer"] ||
+        [bundleID isEqualToString:@"com.edenos.SystemUIServer"] ||
         [bundleID isEqualToString:@"com.ravynOS.LoginWindow"])
             return;
 
@@ -236,7 +236,7 @@ extern Dock *dock; // our singleton object in main.m
     NSMutableArray *a = [NSMutableArray new];
     for(int i = 0; i < [_items count]; ++i) {
         DockItem *di = [_items objectAtIndex:i];
-        if(![di isPersistent] || [[di bundleIdentifier] hasPrefix:@"com.ravynos.Dock"])
+        if(![di isPersistent] || [[di bundleIdentifier] hasPrefix:@"com.edenos.Dock"])
             continue;
         [a addObject:[di tileData]];
     }

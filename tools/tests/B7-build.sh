@@ -2,9 +2,9 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 SYSROOT=$BUILD/sysroot-arm64
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$ROOT/../coord
 OUT=$ROOT/out/B7
 cd "$ROOT" || exit 1
@@ -44,7 +44,7 @@ unset MACOSX_DEPLOYMENT_TARGET
 mkdir -p "$MAKEOBJDIRPREFIX$ROOT/contrib/curl"
 echo "B7-build: curl + libcurl (arm64)"
 bmake -C "$ROOT/contrib/curl" "$@" TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT" \
-    RAVYN_SDKROOT="$SDK" MAKEOBJDIRPREFIX="$MAKEOBJDIRPREFIX" -j4 all \
+    EDEN_SDKROOT="$SDK" MAKEOBJDIRPREFIX="$MAKEOBJDIRPREFIX" -j4 all \
     || { echo "B7-build: FAIL curl build" >&2; exit 1; }
 BUILDDIR="$MAKEOBJDIRPREFIX$ROOT/contrib/curl/cmake-build"
 CURLBIN="$BUILDDIR/src/curl"

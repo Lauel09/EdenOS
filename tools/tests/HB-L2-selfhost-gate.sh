@@ -66,7 +66,7 @@ if [ "${SKIP_MKIMAGE:-0}" != "1" ] || [ ! -f "$ESP_IMG" ] || [ ! -f "$HFS_IMG" ]
     if [ "${REFRESH_SDK:-0}" = "1" ] || [ ! -f "$SDK_DIR/SDKSettings.json" ]; then
         python3 "$ROOT/tools/clt/gen-guest-sdk.py" \
             --sysroot "$SYSROOT" \
-            --dev-sdk "$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk" \
+            --dev-sdk "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk" \
             --repo "$ROOT" --manifest "$OUT/sdk-manifest.json" || exit 1
     fi
 

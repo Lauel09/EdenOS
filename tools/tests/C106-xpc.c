@@ -434,7 +434,7 @@ case_activity_criteria(void)
 	__block int after_set_null = 0, null_at_checkin = 0;
 	xpc_dictionary_set_string(crit2, "k", "v2");
 
-	xpc_activity_register("com.ravynos.c106.act", XPC_ACTIVITY_CHECK_IN,
+	xpc_activity_register("com.edenos.c106.act", XPC_ACTIVITY_CHECK_IN,
 	    ^(xpc_activity_t act) {
 		xpc_object_t c = xpc_activity_copy_criteria(act);
 		null_at_checkin = c == NULL;
@@ -448,7 +448,7 @@ case_activity_criteria(void)
 		dispatch_semaphore_signal(done);
 	});
 	int got = wait_ms(done, 2000);
-	xpc_activity_unregister("com.ravynos.c106.act");
+	xpc_activity_unregister("com.edenos.c106.act");
 	xpc_release(crit2);
 	chk("activity_criteria", "got=%d null_at_checkin=%d after_set_null=%d",
 	    got, null_at_checkin, after_set_null);

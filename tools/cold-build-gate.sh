@@ -24,7 +24,7 @@ done
 
 echo "==> cold-build-gate: wiping sysroot-arm64, ravynOS-arm64.sdk, and ninja-arm64 (keeping ccache + toolchain)"
 rm -rf "$BUILD/sysroot-arm64" \
-       "$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk" \
+       "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk" \
        "$BUILD/ninja-arm64"
 
 cd "$ROOT"

@@ -4,4 +4,4 @@ iokit/Families/IONVRAM/IONVRAMController.cpp				optional iokitcpp
 iokit/Kernel/IOPMrootDomain.cpp    					optional iokitcpp
 
 # ravynOS QEMU virt device-tree platform expert (lane A1d)
-iokit/Kernel/RavynDTPlatformExpert.cpp				optional iokitcpp
+iokit/Kernel/EdenDTPlatformExpert.cpp				optional iokitcpp

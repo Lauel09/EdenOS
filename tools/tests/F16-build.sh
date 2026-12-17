@@ -9,7 +9,7 @@ else
     BASE=$(CDPATH= cd -- "$ROOT/../.." && pwd -P)
 fi
 BUILD="$BASE/build"
-SDK="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+SDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 case "$ROOT" in
     */wt/*)
         _lane=${ROOT##*/}
@@ -21,14 +21,14 @@ case "$ROOT" in
         _obj="${MAKEOBJDIRPREFIX:-$BUILD/out/arm64-obj}"
         ;;
 esac
-TOOLS="$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
+TOOLS="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
 export TOOLS
 export TARGET_ARCH=arm64
 export SYSROOT_DIR="$SYSROOT"
-export RAVYN_SDKROOT="$SDK"
+export EDEN_SDKROOT="$SDK"
 export MAKEOBJDIRPREFIX="$_obj"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
-VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR TARGET_ARCH RAVYN_SDKROOT MACOS_VERSION_MIN SRCTOP OBJTOP DEVEL"
+VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR TARGET_ARCH EDEN_SDKROOT MACOS_VERSION_MIN SRCTOP OBJTOP DEVEL"
 export SUBDIR=""
 for v in $VARS; do
     val=$(env -u SUBDIR bmake -C "$ROOT" -V "$v" 2>/dev/null || true)
@@ -37,7 +37,7 @@ done
 unset SUBDIR
 export TARGET_ARCH=arm64
 export SYSROOT_DIR="$SYSROOT"
-export RAVYN_SDKROOT="$SDK"
+export EDEN_SDKROOT="$SDK"
 export MAKEOBJDIRPREFIX="$_obj"
 _wrapdir="$MAKEOBJDIRPREFIX/tools"
 mkdir -p "$_wrapdir"
@@ -90,10 +90,10 @@ echo "F16-CF: target=$TARGET_ARCH obj=$CFOBJ sysroot=$SYSROOT_DIR"
 cd "$SRC"
 if [ ! -f "$CFOBJ/libCoreFoundation.a" ] || [ "$(ar t "$CFOBJ/libCoreFoundation.a" 2>/dev/null | wc -l)" -lt 80 ]; then
     echo "F16-CF: archive incomplete, building libCoreFoundation.a"
-    env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" -j2 TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT_DIR" RAVYN_SDKROOT="$RAVYN_SDKROOT" MAKEOBJDIRPREFIX="$MAKEOBJDIRPREFIX" libCoreFoundation.a || { echo "F16-CF: FAIL archive build"; exit 1; }
+    env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" -j2 TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT_DIR" EDEN_SDKROOT="$EDEN_SDKROOT" MAKEOBJDIRPREFIX="$MAKEOBJDIRPREFIX" libCoreFoundation.a || { echo "F16-CF: FAIL archive build"; exit 1; }
 fi
 rm -f "$CFOBJ/A8CFNotificationCenter.o" "$SRC/A8CFNotificationCenter.o" "$SRC/A8CFNotificationCenter.d"
-env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT_DIR" RAVYN_SDKROOT="$RAVYN_SDKROOT" MAKEOBJDIRPREFIX="$MAKEOBJDIRPREFIX" A8CFNotificationCenter.o
+env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT_DIR" EDEN_SDKROOT="$EDEN_SDKROOT" MAKEOBJDIRPREFIX="$MAKEOBJDIRPREFIX" A8CFNotificationCenter.o
 if [ -f "$SRC/A8CFNotificationCenter.o" ]; then
     cp -f "$SRC/A8CFNotificationCenter.o" "$CFOBJ/A8CFNotificationCenter.o"
     rm -f "$SRC/A8CFNotificationCenter.o" "$SRC/A8CFNotificationCenter.d"
@@ -101,7 +101,7 @@ fi
 if ! file "$CFOBJ/A8CFNotificationCenter.o" | grep -q 'arm64'; then
     echo "F16-CF: A8 object not arm64 on first try, retrying"
     rm -f "$CFOBJ/A8CFNotificationCenter.o" "$SRC/A8CFNotificationCenter.o" "$SRC/A8CFNotificationCenter.d"
-    env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT_DIR" RAVYN_SDKROOT="$RAVYN_SDKROOT" MAKEOBJDIRPREFIX="$MAKEOBJDIRPREFIX" A8CFNotificationCenter.o
+    env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT_DIR" EDEN_SDKROOT="$EDEN_SDKROOT" MAKEOBJDIRPREFIX="$MAKEOBJDIRPREFIX" A8CFNotificationCenter.o
     if [ -f "$SRC/A8CFNotificationCenter.o" ]; then
         cp -f "$SRC/A8CFNotificationCenter.o" "$CFOBJ/A8CFNotificationCenter.o"
         rm -f "$SRC/A8CFNotificationCenter.o" "$SRC/A8CFNotificationCenter.d"
@@ -110,7 +110,7 @@ if ! file "$CFOBJ/A8CFNotificationCenter.o" | grep -q 'arm64'; then
 fi
 echo "F16-CF: compiling dist client"
 "$TOOLS/clang" -arch "$TARGET_ARCH" -ObjC -DCF_BUILDING_CF -DDEPLOYMENT_TARGET_MACOSX \
-  -DVERSION="$VERSION" --sysroot="$RAVYN_SDKROOT" -I"$SRC" \
+  -DVERSION="$VERSION" --sysroot="$EDEN_SDKROOT" -I"$SRC" \
   -mmacos-version-min="$MACOS_VERSION_MIN" \
   -c "$SRC/F16CFDistClient.c" -o "$CFOBJ/F16CFDistClient.o"
 "$TOOLS/ar" r "$CFOBJ/libCoreFoundation.a" "$CFOBJ/A8CFNotificationCenter.o" "$CFOBJ/F16CFDistClient.o"
@@ -125,9 +125,9 @@ echo "F16-CF: relinking"
   -Wl,-sectcreate,__UNICODE,__properties,"$SRC/CFUniCharPropertyDatabase.data" \
   -Wl,-sectcreate,__UNICODE,__data,"$SRC/CFUnicodeData-L.mapping" \
   -Wl,-segprot,__UNICODE,r,r \
-  --sysroot="$RAVYN_SDKROOT" \
-  -F"$RAVYN_SDKROOT/System/Library/Frameworks" -framework System \
-  -L"$RAVYN_SDKROOT/usr/lib" -licucore \
+  --sysroot="$EDEN_SDKROOT" \
+  -F"$EDEN_SDKROOT/System/Library/Frameworks" -framework System \
+  -L"$EDEN_SDKROOT/usr/lib" -licucore \
   -Wl,-reexported_symbols_list,"$SRC/A8ObjCClassReexports" \
   -framework Foundation -Xlinker -reexport-lobjc "$CRT" \
   -mmacos-version-min="$MACOS_VERSION_MIN" \
@@ -136,25 +136,25 @@ echo "F16-CF: verifying exports"
 for s in _F16CFDistAddObserver _F16CFDistPost _F16CFDistRemoveObserver _CFNotificationCenterGetDistributedCenter _CFPreferencesAppSynchronize; do
     "$TOOLS/nm" -gU "$FW" | grep -qF "$s" || { echo "F16-CF: FAIL missing export $s"; exit 1; }
 done
-cp -f "$FW" "$RAVYN_SDKROOT/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
+cp -f "$FW" "$EDEN_SDKROOT/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
 cp -f "$FW" "$SYSROOT_DIR/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
 echo "F16-CF: OK sha=$(shasum -a 256 "$FW" | cut -d' ' -f1)"
 echo "F16: building guest probes"
 mkdir -p "$SYSROOT_DIR/usr/local/bin"
 "$CC" -arch "$TARGET_ARCH" -O0 -Wall -Wno-incompatible-sysroot -o "$SYSROOT_DIR/usr/local/bin/f16-prefs-probe" "$ROOT/tools/tests/F16-prefs-probe.c" \
-  --sysroot="$RAVYN_SDKROOT" -F"$RAVYN_SDKROOT/System/Library/Frameworks" \
+  --sysroot="$EDEN_SDKROOT" -F"$EDEN_SDKROOT/System/Library/Frameworks" \
   -framework CoreFoundation -mmacos-version-min="$MACOS_VERSION_MIN"
 "$CC" -arch "$TARGET_ARCH" -O0 -Wall -Wno-incompatible-sysroot -o "$SYSROOT_DIR/usr/local/bin/f16-distnoted-probe" "$ROOT/tools/tests/F16-distnoted-probe.c" \
-  --sysroot="$RAVYN_SDKROOT" -F"$RAVYN_SDKROOT/System/Library/Frameworks" \
+  --sysroot="$EDEN_SDKROOT" -F"$EDEN_SDKROOT/System/Library/Frameworks" \
   -framework CoreFoundation -mmacos-version-min="$MACOS_VERSION_MIN"
 "$CC" -arch "$TARGET_ARCH" -O0 -Wall -Wno-incompatible-sysroot -o "$SYSROOT_DIR/usr/local/bin/f16-bootstrap-probe" "$ROOT/tools/tests/F16-bootstrap-probe.c" \
-  --sysroot="$RAVYN_SDKROOT" -F"$RAVYN_SDKROOT/System/Library/Frameworks" \
+  --sysroot="$EDEN_SDKROOT" -F"$EDEN_SDKROOT/System/Library/Frameworks" \
   -mmacos-version-min="$MACOS_VERSION_MIN"
 "$CC" -arch "$TARGET_ARCH" -O0 -Wall -Wno-incompatible-sysroot -o "$SYSROOT_DIR/usr/local/bin/f16-xpc-probe" "$ROOT/tools/tests/F16-xpc-probe.c" \
-  --sysroot="$RAVYN_SDKROOT" -F"$RAVYN_SDKROOT/System/Library/Frameworks" \
+  --sysroot="$EDEN_SDKROOT" -F"$EDEN_SDKROOT/System/Library/Frameworks" \
   -framework CoreFoundation -mmacos-version-min="$MACOS_VERSION_MIN"
 "$CC" -arch "$TARGET_ARCH" -O0 -Wall -Wno-incompatible-sysroot -o "$SYSROOT_DIR/usr/local/bin/f16-loopq-probe" "$ROOT/tools/tests/F16-loopq-probe.c" \
-  --sysroot="$RAVYN_SDKROOT" -F"$RAVYN_SDKROOT/System/Library/Frameworks" \
+  --sysroot="$EDEN_SDKROOT" -F"$EDEN_SDKROOT/System/Library/Frameworks" \
   -framework CoreFoundation -mmacos-version-min="$MACOS_VERSION_MIN"
 chmod +x "$SYSROOT_DIR/usr/local/bin/f16-prefs-probe" "$SYSROOT_DIR/usr/local/bin/f16-distnoted-probe" "$SYSROOT_DIR/usr/local/bin/f16-bootstrap-probe" "$SYSROOT_DIR/usr/local/bin/f16-xpc-probe" "$SYSROOT_DIR/usr/local/bin/f16-loopq-probe"
 echo "F16: staged artifacts"

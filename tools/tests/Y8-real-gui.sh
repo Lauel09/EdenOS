@@ -42,7 +42,7 @@ free=$(df -g "$ROOT" | awk 'NR==2{print $4}')
 [ "${free:-0}" -ge 10 ] || fail "disk low ($free GB)"
 
 mkdir -p "$OUT/boot"
-# mkimage deliberately strips org.ravyn.d16ws*.plist from a real root, so the
+# mkimage deliberately strips org.eden.d16ws*.plist from a real root, so the
 # GUI gate stages its WindowServer job under a different name.
 mkdir -p "$SYSROOT/System/Library/LaunchDaemons"
 cp -f "$ROOT/tools/tests/Y8-ws-gui.plist" \

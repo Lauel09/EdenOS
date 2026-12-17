@@ -20,10 +20,10 @@ MAKEOBJDIRPREFIX = ${.CURDIR:H:H:H}/../build
 SYSROOT_DIR = ${MAKEOBJDIRPREFIX}/sysroot
 .endif
 .if !defined(TOOLCHAIN)
-TOOLCHAIN = ${MAKEOBJDIRPREFIX}/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+TOOLCHAIN = ${MAKEOBJDIRPREFIX}/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 .endif
-.if !defined(RAVYN_SDKROOT)
-RAVYN_SDKROOT = ${MAKEOBJDIRPREFIX}/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+.if !defined(EDEN_SDKROOT)
+EDEN_SDKROOT = ${MAKEOBJDIRPREFIX}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 .endif
 .if !defined(MACOS_VERSION_MIN)
 MACOS_VERSION_MIN = 10.15
@@ -41,7 +41,7 @@ ZHOST=		aarch64-apple-darwin19
 ZARCH=		x86_64
 ZHOST=		x86_64-apple-darwin19
 .endif
-ZSYSFLAGS=	--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -arch ${ZARCH}
+ZSYSFLAGS=	--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -arch ${ZARCH}
 
 CONFIGURE_ARGS+=	--host=${ZHOST} --build=x86_64-apple-darwin23
 CONFIGURE_ARGS+=	--prefix=/usr --sysconfdir=/etc --bindir=/bin

@@ -46,7 +46,7 @@ M1=B2SCROLL; M2=STOP
 export QMP_INPUT_TIMELINE="$OUT/qmp-timeline.txt"
 sh "$ROOT/tools/tests/w2-xnu-boot.sh" \
     --boot-args -s --no-build --fast \
-    --test-job "$ROOT/tools/tests/org.ravyn.w2cursor.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.w2cursor.plist" \
     --serial-input "$ROOT/tools/tests/B2-scroll-serial.txt" \
     --input-script "$ROOT/tools/tests/B2-scroll.qmp" \
     --stop-on "$M1-$M2-$((6*7))" \

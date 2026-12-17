@@ -9,8 +9,8 @@ else
 fi
 BUILD=$EDEN/build
 SYSROOT=${SYSROOT:-$BUILD/sysroot-W8}
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$EDEN/coord
 KDIR=$ROOT/Kernel/Extensions/IOSurface
 OUT=$ROOT/out/W8
@@ -41,7 +41,7 @@ lock_acquire
 : > "$LOG"
 export ROOT_SOURCE_DIR="$ROOT" SRCROOT="$ROOT" SRCTOP="$ROOT"
 export ROOT_BINARY_DIR="$BUILD"
-export RAVYN_SDKROOT="$SDK" SYSROOT_DIR="$SYSROOT"
+export EDEN_SDKROOT="$SDK" SYSROOT_DIR="$SYSROOT"
 export TOOLCHAIN="$TC" TOOLS="$TC/usr/bin"
 _wrapdir="$BUILD/out/arm64-obj/tools"
 mkdir -p "$_wrapdir"

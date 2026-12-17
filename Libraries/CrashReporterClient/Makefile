@@ -5,7 +5,7 @@ LIB = CrashReporterClient
 # define the same symbols as CRClient.c.  Build the C implementation alone.
 SRCS = CRClient.c
 CRC_OBJS = ${SRCS:S/.c$/.o/}
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -Wno-nullability-completeness
 LDFLAGS =
 SUBDIR =
@@ -14,9 +14,9 @@ all: ${.OBJDIR}/lib${LIB}.dylib
 
 ${.OBJDIR}/lib${LIB}.a: ${CRC_OBJS}
 	rm -f ${.TARGET}
-	mkdir -p ${.TARGET:H} ${RAVYN_SDKROOT}/usr/lib
+	mkdir -p ${.TARGET:H} ${EDEN_SDKROOT}/usr/lib
 	${AR} rcs ${.TARGET} ${CRC_OBJS}
-	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/system/
+	cp -f ${.TARGET} ${EDEN_SDKROOT}/usr/lib/system/
 
 ${.OBJDIR}/lib${LIB}.dylib: ${.OBJDIR}/lib${LIB}.a
 	# This dylib only defines the CR* entry points and touches no libc or
@@ -29,7 +29,7 @@ ${.OBJDIR}/lib${LIB}.dylib: ${.OBJDIR}/lib${LIB}.a
 	  -Wl,-current_version,1.0.0 \
 	  -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a ${LDFLAGS}
-	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/system/
+	cp -f ${.TARGET} ${EDEN_SDKROOT}/usr/lib/system/
 	mkdir -p ${SYSROOT_DIR}/usr/lib/system
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/system/
 

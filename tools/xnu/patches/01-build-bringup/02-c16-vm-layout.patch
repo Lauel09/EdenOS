@@ -97,7 +97,7 @@ index bc0abd1196..3ef00b5a9d 100644
 +#if defined(__arm64__) && (defined(BCM2837) || defined(QEMU_VIRT))
  /* PL011 PA for the post-TTBR-switch trace alias: resolved from the DT
   * serial node at arm_vm_init entry (lane X2), QEMU virt fallback until
-  * then. Consumed by RAVYN_LATE_PUTC (ravyn_early_trace.h). */
+  * then. Consumed by RAVYN_LATE_PUTC (eden_early_trace.h). */
 @@ -919,8 +919,10 @@ arm_vm_page_granular_helper(vm_offset_t start, vm_offset_t _end, vm_offset_t va,
  				 * be fully covered by this mapping request.
  				 */

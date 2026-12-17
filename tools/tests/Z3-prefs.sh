@@ -7,7 +7,7 @@ COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 N=${1:-1}; OUT=out/Z3-prefs-$N
 cd "$ROOT" || exit 2
 export SUBDIR=""
-for v in RAVYN_SDKROOT SYSROOT_DIR TOOLS MACOS_VERSION_MIN; do
+for v in EDEN_SDKROOT SYSROOT_DIR TOOLS MACOS_VERSION_MIN; do
   val=$(env -u SUBDIR bmake -V "$v" 2>/dev/null || true); [ -n "$val" ] && export "$v=$val"
 done
 unset SUBDIR
@@ -17,7 +17,7 @@ rm -f "$HOME/Library/Preferences/$DOM.plist"
 mkdir -p /tmp/Z3prefsbin
 clang -Wno-deprecated-declarations -DZ3_HOST -framework Foundation -o /tmp/Z3prefsbin/Z3-prefs "$HERE/Z3-prefs.m" 2>/dev/null
 /tmp/Z3prefsbin/Z3-prefs > "$HERE/Z3-prefs-host.txt" || true
-"$TOOLS/clang" -Wno-deprecated-declarations --sysroot="$RAVYN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" \
+"$TOOLS/clang" -Wno-deprecated-declarations --sysroot="$EDEN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" \
   -o "$SYSROOT_DIR/usr/local/bin/Z3-prefs" "$HERE/Z3-prefs.m" -framework Foundation -lSystem 2>/dev/null || {
   echo "Z3P: guest compile FAILED"; exit 2; }
 printf 'mount -uw /\nZ3_DOMAIN=%s /usr/local/bin/Z3-prefs; echo "Z3PPROBE-$((6*7))-DONE"\n' "$DOM" > "$HERE/Z3-prefs-serial.txt"

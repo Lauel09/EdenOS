@@ -9,7 +9,7 @@ SLF = /System/Library/Frameworks
 
 # notify_probes.h is the disabled-probe form of notify_probes.d (no DTrace).
 
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-DPRIVATE -D__APPLE__ -fblocks -DDISPATCH_USE_DTRACE=0 \
 	-DTARGET_OS_BRIDGE=0 \
 	-w -Wno-int-conversion -Wno-implicit-int \
@@ -19,16 +19,16 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${.CURDIR}/../libdispatch/private  \
 	-I${.OBJDIR} \
 	-I${ROOT_BINARY_DIR}/${CpuArch} \
-	-I${RAVYN_SDKROOT}/usr/local/include/kernel \
-	-I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
+	-I${EDEN_SDKROOT}/usr/local/include/kernel \
+	-I${EDEN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
 
 MIG_FLAGS = ${CFLAGS} -D__MigTypeCheck
 
 # List liblaunch before libxpc: the seeded CLT libxpc.tbd also claims
 # _bootstrap_look_up2, and a first-match link binds it to libxpc, which does
 # not export it at runtime (liblaunch does).
-LDFLAGS = -Wl,-syslibroot,${RAVYN_SDKROOT}/usr/lib -umbrella System \
-	-L${RAVYN_SDKROOT}/usr/lib -L${RAVYN_SDKROOT}/usr/lib/system \
+LDFLAGS = -Wl,-syslibroot,${EDEN_SDKROOT}/usr/lib -umbrella System \
+	-L${EDEN_SDKROOT}/usr/lib -L${EDEN_SDKROOT}/usr/lib/system \
 	-Wl,-current_version,241 -Wl,-compatibility_version,1 \
 	-Wl,-install_name,/usr/lib/system/libsystem_notify.dylib \
 	-mmacos-version-min=${MACOS_VERSION_MIN} -llaunch -lxpc -lsystem_blocks \
@@ -49,9 +49,9 @@ libnotify.o: notify_ipc.h
 ${.OBJDIR}/lib${LIB}.dylib: lib${LIB}.a
 	${CC} -fuse-ld=${LD} -shared -dylib -o ${.TARGET} \
 		-Wl,-force_load,${.OBJDIR}/lib${LIB}.a ${LDFLAGS}
-	mkdir -p ${RAVYN_SDKROOT}/usr/lib/system ${SYSROOT_DIR}/usr/lib/system
-	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/system/
-	rm -f ${RAVYN_SDKROOT}/usr/lib/system/libsystem_notify.tbd
+	mkdir -p ${EDEN_SDKROOT}/usr/lib/system ${SYSROOT_DIR}/usr/lib/system
+	cp -f ${.TARGET} ${EDEN_SDKROOT}/usr/lib/system/
+	rm -f ${EDEN_SDKROOT}/usr/lib/system/libsystem_notify.tbd
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/system/
 
 .include <bsd.lib.mk>

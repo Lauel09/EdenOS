@@ -3,7 +3,7 @@ SUBDIR =
 KEXT = IOGOPFramebuffer
 KERNEL_PRIVATE = yes
 INFO_PLIST = Info-IOGOPFramebuffer.plist
-BUNDLE_IDENTIFIER = com.ravynos.iokit.IOGOPFramebuffer
+BUNDLE_IDENTIFIER = com.edenos.iokit.IOGOPFramebuffer
 BUNDLE_VERSION = 1.0.0
 MAIN_FUNCTION = IOGraphicsFamilyModuleStart
 
@@ -60,10 +60,10 @@ CFLAGS += -include${.CURDIR}/shims.h
 # (=1, boot.h:108); the arm64 boot.h has no such macro.
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 CFLAGS := ${CFLAGS:N*shims.h}
-# CONFIG_EMBEDDED + ravyn-arm64-embedded.h (TARGET_OS_IPHONE=1) match the embedded BCM2837 kernel (OSMetaClass.h:161/171): vtable padding 0.
+# CONFIG_EMBEDDED + eden-arm64-embedded.h (TARGET_OS_IPHONE=1) match the embedded BCM2837 kernel (OSMetaClass.h:161/171): vtable padding 0.
 CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED \
 	-DGRAPHICS_MODE=1 \
-	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/ravyn-arm64-embedded.h \
+	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/eden-arm64-embedded.h \
 	-include IOKit/IOInterrupts.h -include${.CURDIR}/shims.h
 LDFLAGS += --target=aarch64-apple-darwin19
 

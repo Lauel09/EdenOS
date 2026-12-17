@@ -524,17 +524,17 @@ sec_connection(void)
 	 * service is launchd policy (macOS refuses, ravynOS accepts), not a
 	 * libxpc fact; only the connection's identity is pinned here. */
 	xpc_connection_t ml = xpc_connection_create_mach_service(
-	    "com.ravynos.c104.listen", q, XPC_CONNECTION_MACH_SERVICE_LISTENER);
+	    "com.edenos.c104.listen", q, XPC_CONNECTION_MACH_SERVICE_LISTENER);
 	chk("c_mach_listener", "created=%d name_ok=%d pid_self=%d euid_self=%d egid_self=%d",
 	    ml != NULL, ml != NULL && strcmp(xpc_connection_get_name(ml),
-	    "com.ravynos.c104.listen") == 0,
+	    "com.edenos.c104.listen") == 0,
 	    ml != NULL && xpc_connection_get_pid(ml) == getpid(),
 	    ml != NULL && xpc_connection_get_euid(ml) == geteuid(),
 	    ml != NULL && xpc_connection_get_egid(ml) == getegid());
 	xpc_connection_cancel(ml);
 
 	xpc_connection_t mc = xpc_connection_create_mach_service(
-	    "com.ravynos.c104.missing", q, 0);
+	    "com.edenos.c104.missing", q, 0);
 	xpc_connection_set_event_handler(mc, ^(xpc_object_t event) {
 		(void)event;
 	});
@@ -543,7 +543,7 @@ sec_connection(void)
 	 * lookup are not deterministic (not self and not zero), so unpinned. */
 	chk("c_mach_client_ids", "pid_zero=%d name_ok=%d",
 	    xpc_connection_get_pid(mc) == 0,
-	    strcmp(xpc_connection_get_name(mc), "com.ravynos.c104.missing") == 0);
+	    strcmp(xpc_connection_get_name(mc), "com.edenos.c104.missing") == 0);
 	xpc_connection_cancel(mc);
 
 	xpc_connection_cancel(listener);
@@ -562,12 +562,12 @@ sec_activity(void)
 	__block int set_done = -1;
 	__block int state_after = -1;
 
-	xpc_activity_register("com.ravynos.c104.activity", XPC_ACTIVITY_CHECK_IN,
+	xpc_activity_register("com.edenos.c104.activity", XPC_ACTIVITY_CHECK_IN,
 	    ^(xpc_activity_t act) {
 		state = xpc_activity_get_state(act);
 		char *id = xpc_activity_copy_identifier(act);
 		ident_ok = id != NULL &&
-		    strcmp(id, "com.ravynos.c104.activity") == 0;
+		    strcmp(id, "com.edenos.c104.activity") == 0;
 		free(id);
 		xpc_object_t crit = xpc_activity_copy_criteria(act);
 		crit_count = crit == NULL ? -1 : xpc_dictionary_get_count(crit);
@@ -581,19 +581,19 @@ sec_activity(void)
 	    "got=%d state=%lld ident=%d crit_null=%d defer=%d set_done=%d state_after=%lld",
 	    got, (long long)state, ident_ok, crit_count == -1, defer, set_done,
 	    (long long)state_after);
-	xpc_activity_unregister("com.ravynos.c104.activity");
+	xpc_activity_unregister("com.edenos.c104.activity");
 
 	dispatch_semaphore_t sem2 = dispatch_semaphore_create(0);
 	xpc_object_t crit = xpc_dictionary_create(NULL, NULL, 0);
 	xpc_dictionary_set_int64(crit, XPC_ACTIVITY_INTERVAL, 3600);
-	xpc_activity_register("com.ravynos.c104.activity2", crit,
+	xpc_activity_register("com.edenos.c104.activity2", crit,
 	    ^(xpc_activity_t act) {
 		(void)act;
 		dispatch_semaphore_signal(sem2);
 	});
 	int got2 = wait_ms(sem2, 500);
 	chk("act_future", "handler_now=%d", got2);
-	xpc_activity_unregister("com.ravynos.c104.activity2");
+	xpc_activity_unregister("com.edenos.c104.activity2");
 }
 
 int

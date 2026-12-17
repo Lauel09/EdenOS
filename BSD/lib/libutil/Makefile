@@ -24,14 +24,14 @@ MAN = getmntopts.3 \
       wipefs.3
 
 
-CFLAGS = -ObjC --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS = -ObjC --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -I${.CURDIR} -I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/spawn \
         -I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
-        -include${RAVYN_SDKROOT}/usr/include/os/object.h ${CFLAGS.${.TARGET}}
-CXXFLAGS = -ObjC++ --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+        -include${EDEN_SDKROOT}/usr/include/os/object.h ${CFLAGS.${.TARGET}}
+CXXFLAGS = -ObjC++ --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -I${.CURDIR} -I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/spawn \
         -I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern
-LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -fuse-ld=${LD}
 LDFLAGS += -L${SYSROOT_DIR}/usr/lib/system -L${SYSROOT_DIR}/usr/lib -Wl,-search_paths_first
 all: libutil.dylib
@@ -44,7 +44,7 @@ libutil.dylib: libutil.a
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/libutil.dylib
 
 CFLAGS.tzlink.o = -I${ROOT_SOURCE_DIR}/Libraries/Libsystem/liblaunch \
-        -include${RAVYN_SDKROOT}/usr/include/os/object.h
+        -include${EDEN_SDKROOT}/usr/include/os/object.h
 
 #SUBDIR = tzlinkd
 

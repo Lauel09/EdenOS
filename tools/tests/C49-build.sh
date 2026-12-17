@@ -6,15 +6,15 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BASE=
 for cand in "$ROOT/../../build" "$ROOT/../build"; do
-    if [ -d "$cand/Developer/Platforms/ravynOS.platform/Developer/SDKs" ]; then
+    if [ -d "$cand/Developer/Platforms/EdenOS.platform/Developer/SDKs" ]; then
         BASE=$(CDPATH= cd -- "$cand" && pwd -P)
         break
     fi
 done
 [ -n "$BASE" ] || { echo "C49-build: SKIP no build tree" >&2; exit 2; }
 SYSROOT=${SYSROOT:-$BASE/sysroot-C49}
-SDK=$BASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TOOLCHAIN=$BASE/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TOOLCHAIN=$BASE/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$BASE/../coord
 OUT=$ROOT/out/C49
 SRC=tools/tests/C49-probe.c

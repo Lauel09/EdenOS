@@ -6,11 +6,11 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=$ROOT/../build
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 
 export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR=$BUILD/sysroot \
-    RAVYN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 SYSROOT=$SDK MK_TESTS=no \
+    EDEN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 SYSROOT=$SDK MK_TESTS=no \
     CFLAGS_LAST="-mmacos-version-min=10.15 -Wno-nullability-completeness -Wno-incompatible-sysroot" \
     MACHINE=amd64 MACHINE_ARCH=amd64 MACHINE_CPUARCH=amd64 TARGET_ARCH=x86_64 \
     CC="$TC/usr/bin/clang" CXX="$TC/usr/bin/clang++" LD="$TC/usr/bin/ld64" \

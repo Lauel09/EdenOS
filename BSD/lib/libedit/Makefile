@@ -43,9 +43,9 @@ SRCS =  chared.c \
         fcns.h \
         help.h
 
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${.CURDIR}/src -I${.CURDIR} -I${.OBJDIR}
-LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -fuse-ld=${LD}
 LDFLAGS += -L${SYSROOT_DIR}/usr/lib/system -L${SYSROOT_DIR}/usr/lib -Wl,-search_paths_first
 
@@ -73,7 +73,7 @@ lib${LIB}.dylib: lib${LIB}.a
 	  -Wl,-install_name,/usr/lib/libedit.dylib \
 	  -Wl,-current_version,3.1 -Wl,-compatibility_version,1.0 \
 	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a 
-	cp -f ${.OBJDIR}/lib${LIB}.dylib ${RAVYN_SDKROOT}/usr/lib/
+	cp -f ${.OBJDIR}/lib${LIB}.dylib ${EDEN_SDKROOT}/usr/lib/
 	cp -f ${.OBJDIR}/lib${LIB}.dylib ${SYSROOT_DIR}/usr/lib/
 
 lib${LIB}.3.dylib: lib${LIB}.a
@@ -81,7 +81,7 @@ lib${LIB}.3.dylib: lib${LIB}.a
 	  -Wl,-install_name,/usr/lib/libedit.3.dylib \
 	  -Wl,-current_version,3.0 -Wl,-compatibility_version,2.0 \
 	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a
-	cp -f ${.OBJDIR}/lib${LIB}.3.dylib ${RAVYN_SDKROOT}/usr/lib/
+	cp -f ${.OBJDIR}/lib${LIB}.3.dylib ${EDEN_SDKROOT}/usr/lib/
 	cp -f ${.OBJDIR}/lib${LIB}.3.dylib ${SYSROOT_DIR}/usr/lib/
 
 .include <bsd.lib.mk>

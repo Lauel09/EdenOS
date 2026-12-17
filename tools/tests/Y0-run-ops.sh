@@ -11,7 +11,7 @@ cd "$ROOT"
 sh tools/tests/w1-runboot.sh "$OUT" \
     --boot-args -s \
     --serial-input "$ROOT/tools/tests/Y0-ops-serial.txt" \
-    --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.d16ws.plist" \
     --stop-on '^Y0-DONE' \
     --screendump "$REL/base.ppm@Y0-OPS-BASE" \
     --screendump "$REL/moved.ppm@Y0-OPS-MOVED" \

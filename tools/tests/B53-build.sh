@@ -17,7 +17,7 @@ MAKEOBJDIRPREFIX=${MAKEOBJDIRPREFIX:-$BUILD/out/arm64-obj-$LANE}
 # The canonical SDK is ${BUILD}/Developer/.../ravynOS-arm64.sdk; when that tree
 # has been pruned, reuse the newest built SDK from an objdir.
 sdk_ok() { [ -d "$1/usr/include" ] && [ -e "$1/usr/lib/libSystem.tbd" ]; }
-SDK=${RAVYN_SDKROOT:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
+SDK=${EDEN_SDKROOT:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
 if ! sdk_ok "$SDK"; then
 	SDK=
 	for d in "$BUILD"/out/arm64-obj-*/sdk/ravynOS-arm64.sdk; do
@@ -25,8 +25,8 @@ if ! sdk_ok "$SDK"; then
 		if sdk_ok "$d"; then SDK=$d; break; fi
 	done
 fi
-[ -n "$SDK" ] && sdk_ok "$SDK" || { echo "B53-build: no usable ravynOS arm64 SDK (set RAVYN_SDKROOT)" >&2; exit 1; }
-TC=${TOOLCHAIN_DIR:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain}
+[ -n "$SDK" ] && sdk_ok "$SDK" || { echo "B53-build: no usable ravynOS arm64 SDK (set EDEN_SDKROOT)" >&2; exit 1; }
+TC=${TOOLCHAIN_DIR:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain}
 
 mkdir -p "$OUT" "$SYSROOT_DIR" "$MAKEOBJDIRPREFIX"
 want() {
@@ -100,7 +100,7 @@ if want "$@"; then
 	for h in CFAttributedString.h CFFileDescriptor.h CFNotificationCenter.h CFStringTokenizer.h; do
 		ln -sf "$ROOT/Frameworks/CoreFoundation/$h" "$OUT/sdkinc/CoreFoundation/$h"
 	done
-	export TARGET_ARCH=arm64 SYSROOT_DIR RAVYN_SDKROOT=$SDK MAKEOBJDIRPREFIX MAKESYSPATH=$ROOT/BSD/share/mk MACOS_VERSION_MIN=10.15
+	export TARGET_ARCH=arm64 SYSROOT_DIR EDEN_SDKROOT=$SDK MAKEOBJDIRPREFIX MAKESYSPATH=$ROOT/BSD/share/mk MACOS_VERSION_MIN=10.15
 	export TOOLS=$OUT/tools
 	for v in ROOT_SOURCE_DIR ROOT_BINARY_DIR DEVEL; do eval "val=\$(env -u SUBDIR bmake -C "$ROOT" -V "$v" 2>/dev/null || true)"; [ -n "$val" ] && export "$v=$val"; done
 	export ROOT_BINARY_DIR=$BUILD

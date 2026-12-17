@@ -10,8 +10,8 @@ RT=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/nul
 [ -d "$RT/build/Developer" ] || { echo "B46-build: FAIL no $RT/build/Developer (RT=$RT)"; exit 1; }
 REALBASE=$RT/build
 SYSROOT=${SYSROOT:-$REALBASE/sysroot-B46}
-SDK=$REALBASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$REALBASE/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$REALBASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$REALBASE/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 LOCK=$RT/coord/buildlock
 OUT=$RT/out/B46
 SRC=$ROOT/BSD/usr.sbin/mDNSResponder

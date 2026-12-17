@@ -9,7 +9,7 @@
 set -eu
 REPO=${REPO:-$(cd "$(dirname "$0")/../.." && pwd)}
 K=${K:-${REPO}/../build/sysroot-arm64/System/Library/Kernels/kernel}
-TC=${REPO}/../build/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+TC=${REPO}/../build/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 OBJ=${REPO}/out/arm64-xnu/RELEASE_ARM64_BCM2837
 [ -f "$K" ] || { echo "FAIL kernel missing: $K"; exit 1; }
 file "$K" | grep -q "Mach-O 64-bit executable arm64" || { echo "FAIL not arm64 Mach-O"; file "$K"; exit 1; }

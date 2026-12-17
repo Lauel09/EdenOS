@@ -21,8 +21,8 @@ DATAFILES = \
 	hurricane.h \
 	BCM2837.h \
 	QEMU_VIRT.h \
-	ravyn_early_trace.h \
-	ravyn_handoff.h \
+	eden_early_trace.h \
+	eden_handoff.h \
 	spr_locks.h
 
 

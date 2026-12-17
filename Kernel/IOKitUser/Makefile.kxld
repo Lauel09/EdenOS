@@ -22,7 +22,7 @@ SRCS =	kxld.c \
 	kxld_vtable.c \
 	kxld_versionmin.c
 
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${.CURDIR:H}/xnu/libkern -I${.CURDIR:H}/xnu/EXTERNAL_HEADERS \
 	-I${.CURDIR:H}/xnu/libkern/libkern -DPRIVATE -g \
 	-Wno-nullability-completeness
@@ -32,7 +32,7 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 .if ${TARGET_ARCH} == "arm64"
 CFLAGS.kxld_util.o += -include${.CURDIR}/kxld-arm64-pagesize.h
 .endif
-LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}
 
 all: lib${LIB}.a
 

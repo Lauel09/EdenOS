@@ -32,7 +32,7 @@ BUILD="$ROOT/../build" sh "$ROOT/tools/tests/A0-build-cursorprobe.sh" \
 
 sh "$ROOT/tools/tests/w2-xnu-boot.sh" \
     --boot-args -s --no-build --fast \
-    --test-job "$ROOT/tools/tests/org.ravyn.w2cursor.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.w2cursor.plist" \
     --serial-input "$ROOT/tools/tests/A0-hideserial.txt" \
     --screendump "$OUT/hidden.ppm@A0P-HIDDEN" \
     --screendump "$OUT/warped.ppm@A0P-WARPED" \

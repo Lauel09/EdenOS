@@ -12,7 +12,7 @@ sh "$ROOT/tools/tests/w2-build-tools.sh"
 
 sh "$ROOT/tools/tests/w2-xnu-boot.sh" \
     --boot-args -s --no-build --fast \
-    --test-job "$ROOT/tools/tests/org.ravyn.w2cursor.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.w2cursor.plist" \
     --serial-input "$ROOT/tools/tests/w2-cursor-serial.txt" \
     --input-script "$ROOT/tools/tests/w2-cursor.qmp" \
     --screendump "$OUT/before.ppm@W2CUR-BEFORE-42" \

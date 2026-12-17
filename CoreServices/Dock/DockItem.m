@@ -139,7 +139,7 @@
     [self addSubview:_icon];
 
     _flags = DIF_NORMAL;
-    if([_bundleID isEqualToString:@"com.ravynos.Filer"] || [_bundleID hasPrefix:@"com.ravynos.Dock"])
+    if([_bundleID isEqualToString:@"com.edenos.Filer"] || [_bundleID hasPrefix:@"com.edenos.Dock"])
         [self setLocked:YES];
 
     _windows = [NSMutableArray new];

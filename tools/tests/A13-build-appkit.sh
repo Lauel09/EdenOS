@@ -6,9 +6,9 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 SYSROOT=$BUILD/sysroot-arm64
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$ROOT/../coord
 cd "$ROOT" || exit 1
 
@@ -32,7 +32,7 @@ export CC="$_wrapdir/clang-arm64" CXX="$_wrapdir/clang++-arm64"
 export MAKEOBJDIRPREFIX="$BUILD/out/arm64-obj"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
 export SYSROOT_DIR="$SYSROOT"
-export RAVYN_SDKROOT="$SDK"
+export EDEN_SDKROOT="$SDK"
 export TARGET_ARCH=arm64
 export HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
 export CFLAGS="-Wno-incompatible-sysroot"

@@ -41,7 +41,7 @@ M1=A2WHEEL; M2=STOP
 export QMP_INPUT_TIMELINE="$OUT/qmp-timeline.txt"
 sh "$ROOT/tools/tests/w2-xnu-boot.sh" \
     --boot-args -s --no-build --fast \
-    --test-job "$ROOT/tools/tests/org.ravyn.w2cursor.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.w2cursor.plist" \
     --serial-input "$ROOT/tools/tests/A2-wheel-serial.txt" \
     --input-script "$ROOT/tools/tests/A2-wheel.qmp" \
     --stop-on "$M1-$M2-$((6*7))" \

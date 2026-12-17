@@ -14,10 +14,10 @@ cd "$ROOT"
 export TARGET_ARCH=arm64
 export MAKEOBJDIRPREFIX="$BASE/out/arm64-obj-C81"
 export SYSROOT_DIR="$BASE/sysroot-C81"
-export RAVYN_SDKROOT="$ROOT/out/C81/sdk"
+export EDEN_SDKROOT="$ROOT/out/C81/sdk"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
 mkdir -p "$MAKEOBJDIRPREFIX/tools" "$ROOT/out/C81"
-TC="$BASE/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+TC="$BASE/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang" --target=aarch64-apple-darwin "$@"\n' "$TC" > "$MAKEOBJDIRPREFIX/tools/clang-arm64"
 printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang++" --target=aarch64-apple-darwin "$@"\n' "$TC" > "$MAKEOBJDIRPREFIX/tools/clang++-arm64"
 chmod +x "$MAKEOBJDIRPREFIX/tools/clang-arm64" "$MAKEOBJDIRPREFIX/tools/clang++-arm64"
@@ -29,10 +29,10 @@ LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR \
 PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN \
 MACOSX_DEPLOYMENT_TARGET RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
 XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
-RAVYN_SDKROOT RAVYN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
+EDEN_SDKROOT EDEN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
 MAKEOBJDIRPREFIX TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT \
 MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_CC HOST_CXX HOST_LD"
-BM_ARGS="TARGET_ARCH=arm64 ROOT_SOURCE_DIR=$ROOT SRCTOP=$ROOT SRCROOT=$ROOT ROOT_BINARY_DIR=$BASE OBJTOP=$BASE SYSROOT_DIR=$SYSROOT_DIR MAKEOBJDIRPREFIX=$MAKEOBJDIRPREFIX RAVYN_SDKROOT=$RAVYN_SDKROOT"
+BM_ARGS="TARGET_ARCH=arm64 ROOT_SOURCE_DIR=$ROOT SRCTOP=$ROOT SRCROOT=$ROOT ROOT_BINARY_DIR=$BASE OBJTOP=$BASE SYSROOT_DIR=$SYSROOT_DIR MAKEOBJDIRPREFIX=$MAKEOBJDIRPREFIX EDEN_SDKROOT=$EDEN_SDKROOT"
 export SUBDIR=""
 for v in $VARS; do
     val=$(env -u SUBDIR bmake $BM_ARGS -V "$v" 2>/dev/null || true)
@@ -75,23 +75,23 @@ done
 printf 'C81 %s C81-build\n' "$$" > "$LOCK/owner"
 trap 'rm -rf "$LOCK"' EXIT INT TERM
 
-rm -rf "$RAVYN_SDKROOT"
-cp -cR "$BASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk" "$RAVYN_SDKROOT"
+rm -rf "$EDEN_SDKROOT"
+cp -cR "$BASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk" "$EDEN_SDKROOT"
 rm -rf "$SYSROOT_DIR"
 cp -cR "$BASE/sysroot-arm64-good" "$SYSROOT_DIR"
 for d in usr/lib usr/lib/system; do
     for l in "$SYSROOT_DIR/$d"/*.dylib; do
         b=$(basename "$l")
-        [ -L "$RAVYN_SDKROOT/$d/$b" ] && continue
-        cp -c "$l" "$RAVYN_SDKROOT/$d/$b"
+        [ -L "$EDEN_SDKROOT/$d/$b" ] && continue
+        cp -c "$l" "$EDEN_SDKROOT/$d/$b"
     done
 done
 (cd "$ROOT/Libraries/dyld" && env -u SUBDIR bmake $BM_ARGS -j4 mkdirs libdyld.a)
 WOBJ="$MAKEOBJDIRPREFIX$ROOT/Libraries/dyld"
 [ -f "$WOBJ/libdyld.a" ] || { echo "C81-build: FAIL no libdyld.a in $WOBJ" >&2; exit 1; }
 /usr/bin/clang -o "$WOBJ/libdyld.dylib" "-Wl,-force_load,$WOBJ/libdyld.a" \
-    --target="${CpuArch:-aarch64}-apple-darwin" --sysroot="$RAVYN_SDKROOT" \
-    -L"$RAVYN_SDKROOT/usr/lib/system" -L"$RAVYN_SDKROOT/usr/lib" \
+    --target="${CpuArch:-aarch64}-apple-darwin" --sysroot="$EDEN_SDKROOT" \
+    -L"$EDEN_SDKROOT/usr/lib/system" -L"$EDEN_SDKROOT/usr/lib" \
     -Wl,-no_inits -Wl,-no_warn_unused_dylibs -Wl,-undefined,dynamic_lookup \
     -Wl,-not_for_dyld_shared_cache \
     -shared -umbrella System "-Wl,-unexported_symbol,__ZNSt3*" "-Wl,-unexported_symbol,__ZNKSt3*" \
@@ -102,12 +102,12 @@ WOBJ="$MAKEOBJDIRPREFIX$ROOT/Libraries/dyld"
     -Wl,-upward-lxpc -Wl,-upward-lc++ \
     -Wl,-upward-lsystem_blocks -Wl,-upward-lsystem_kernel \
     -Wl,-upward-ldispatch -Wl,-upward-lcompiler_rt \
-    "$RAVYN_SDKROOT/usr/lib/system/libCrashReporterClient.a"
+    "$EDEN_SDKROOT/usr/lib/system/libCrashReporterClient.a"
 mkdir -p "$SYSROOT_DIR/usr/lib/system"
 cp -f "$WOBJ/libdyld.dylib" "$SYSROOT_DIR/usr/lib/system/"
-cp -f "$WOBJ/libdyld.dylib" "$RAVYN_SDKROOT/usr/lib/system/"
+cp -f "$WOBJ/libdyld.dylib" "$EDEN_SDKROOT/usr/lib/system/"
 cp -f "$WOBJ/libdyld.a" "$SYSROOT_DIR/usr/lib/system/"
-cp -f "$WOBJ/libdyld.a" "$RAVYN_SDKROOT/usr/lib/system/"
+cp -f "$WOBJ/libdyld.a" "$EDEN_SDKROOT/usr/lib/system/"
 LIBDYLD="$SYSROOT_DIR/usr/lib/system/libdyld.dylib"
 [ -f "$LIBDYLD" ] || { echo "C81-build: FAIL no libdyld" >&2; exit 1; }
 

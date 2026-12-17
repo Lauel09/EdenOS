@@ -8,9 +8,9 @@ SYSROOT=${SYSROOT:-$BUILD/sysroot-F132}
 OBJDIR=${OBJDIR:-$BUILD/out/arm64-obj-F132}
 OUT=${OUT:-/Users/ariya/eden-os/out/F132}
 NINJA=${NINJA:-$BUILD/ninja-arm64}
-BASE_SDK=${BASE_SDK:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
+BASE_SDK=${BASE_SDK:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
 SDK=${SDK:-$OBJDIR/sdk/ravynOS-arm64.sdk}
-TC=${TC:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain}
+TC=${TC:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain}
 JOBS=${JOBS:-4}
 MIN=10.15
 SRC=$ROOT/tools/tests/F132-probe
@@ -49,7 +49,7 @@ for fw in $FRAMEWORKS; do
         MAKESYSPATH="$ROOT/BSD/share/mk" \
         CC="$NINJA/tools/cc" CXX="$NINJA/tools/cxx" TARGET_CLANG="$NINJA/tools/cc" \
         /opt/homebrew/bin/bmake -C "$ROOT" -j"$JOBS" TARGET_ARCH=arm64 \
-        ROOT_BINARY_DIR="$BUILD" SYSROOT_DIR="$SYSROOT" RAVYN_SDKROOT="$SDK" \
+        ROOT_BINARY_DIR="$BUILD" SYSROOT_DIR="$SYSROOT" EDEN_SDKROOT="$SDK" \
         MAKEOBJDIRPREFIX="$OBJDIR/bmake-obj" \
         HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ \
         LLVM_VERSION_MAJOR=17 LLVM_VERSION_MINOR=0 LLVM_VERSION_PATCH=6 LLVM_VERSION=17.0.6 \

@@ -60,7 +60,7 @@ CFLAGS.objc-auto.o = -fexceptions
 CFLAGS.objc-exception.o = -fexceptions
 CFLAGS.objc-lockdebug.o = -Os
 
-COMMONFLAGS = --sysroot=${RAVYN_SDKROOT} \
+COMMONFLAGS = --sysroot=${EDEN_SDKROOT} \
 		-mmacos-version-min=${MACOS_VERSION_MIN} \
 		-momit-leaf-frame-pointer \
 		-fdollars-in-identifiers \
@@ -73,9 +73,9 @@ COMMONFLAGS = --sysroot=${RAVYN_SDKROOT} \
 		-I${.OBJDIR}/../Libsystem/libsystem_kernel/mig_hdr/include \
 		-I${.CURDIR}/../Libsystem/private \
 		-I${.CURDIR}/../Libsystem/libsystem_blocks \
-		-I${RAVYN_SDKROOT}/usr/local/include \
-		-I${RAVYN_SDKROOT}/usr/local/include/kernel \
-		-I${RAVYN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
+		-I${EDEN_SDKROOT}/usr/local/include \
+		-I${EDEN_SDKROOT}/usr/local/include/kernel \
+		-I${EDEN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
 		-I${ROOT_BINARY_DIR}/${CpuArch} ${CFLAGS.${.TARGET:T}}
 
 # arm64 (lane A3): <sys/cdefs.h> resolves to Kernel/xnu/bsd/sys/cdefs.h
@@ -105,9 +105,9 @@ ACFLAGS = ${COMMONFLAGS}
 # this point (Libsystem comes later in Libraries), and the seeded libSystem
 # TBD does not export the CR symbols, so link the tree's static
 # CrashReporterClient directly.
-CRLIB = ${RAVYN_SDKROOT}/usr/lib/system/libCrashReporterClient.a
+CRLIB = ${EDEN_SDKROOT}/usr/lib/system/libCrashReporterClient.a
 
-LDFLAGS = --sysroot=${RAVYN_SDKROOT} -L${RAVYN_SDKROOT}/usr/lib \
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -L${EDEN_SDKROOT}/usr/lib \
 	-mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-install_name,/usr/lib/libobjc.A.dylib -Wl,-current_version,228 \
 	-Wl,-compatibility_version,1  \
@@ -122,25 +122,25 @@ all: ${.OBJDIR}/libobjc-trampolines.dylib ${.OBJDIR}/libobjc.A.dylib
 ${.OBJDIR}/libobjc-trampolines.dylib: ${.CURDIR}/runtime/${TRAMP_S}
 	${CC} --target=${CpuArch}-apple-darwin -x assembler-with-cpp \
 	  -mmacos-version-min=${MACOS_VERSION_MIN} \
-	  --sysroot=${RAVYN_SDKROOT} -fpic -shared -Wl,-dylib \
+	  --sysroot=${EDEN_SDKROOT} -fpic -shared -Wl,-dylib \
 	  -fuse-ld=${LD} -o ${.OBJDIR}/libobjc-trampolines.dylib \
 	  -Wl,-install_name,/usr/lib/libobjc-trampolines.dylib \
 	  -Wl,-current_version,228 -lSystem \
 	  ${.ALLSRC}
-	mkdir -p ${SYSROOT_DIR}/usr/lib ${RAVYN_SDKROOT}/usr/lib
-	cp -f ${.OBJDIR}/libobjc-trampolines.dylib ${RAVYN_SDKROOT}/usr/lib/
+	mkdir -p ${SYSROOT_DIR}/usr/lib ${EDEN_SDKROOT}/usr/lib
+	cp -f ${.OBJDIR}/libobjc-trampolines.dylib ${EDEN_SDKROOT}/usr/lib/
 	cp -f ${.OBJDIR}/libobjc-trampolines.dylib ${SYSROOT_DIR}/usr/lib/
 
 ${.OBJDIR}/libobjc.A.dylib: lib${LIB}.a ${.OBJDIR}/libobjc-trampolines.dylib ${CRLIB}
 	${CC} -fuse-ld=${LD} -shared -o ${.TARGET} ${OBJS} ${LDFLAGS} \
-		-L${RAVYN_SDKROOT}/usr/lib -lobjc-trampolines
-	mkdir -p ${RAVYN_SDKROOT}/usr/lib ${SYSROOT_DIR}/usr/lib
-	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/
+		-L${EDEN_SDKROOT}/usr/lib -lobjc-trampolines
+	mkdir -p ${EDEN_SDKROOT}/usr/lib ${SYSROOT_DIR}/usr/lib
+	cp -f ${.TARGET} ${EDEN_SDKROOT}/usr/lib/
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/
-	ln -sf libobjc.A.dylib ${RAVYN_SDKROOT}/usr/lib/libobjc.dylib
+	ln -sf libobjc.A.dylib ${EDEN_SDKROOT}/usr/lib/libobjc.dylib
 	# The seeded macOS libobjc.tbd lacks this runtime's exports (NSObject's
 	# cfinfo ivar, lookUpImpOrForward); link against the real dylib.
-	rm -f ${RAVYN_SDKROOT}/usr/lib/libobjc.tbd ${RAVYN_SDKROOT}/usr/lib/libobjc.A.tbd
+	rm -f ${EDEN_SDKROOT}/usr/lib/libobjc.tbd ${EDEN_SDKROOT}/usr/lib/libobjc.A.tbd
 	ln -sf libobjc.A.dylib ${SYSROOT_DIR}/usr/lib/libobjc.dylib
 
 #add_executable(objcdt STATIC

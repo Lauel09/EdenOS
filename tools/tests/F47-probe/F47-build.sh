@@ -3,8 +3,8 @@
 set -eu
 EDEN=/Users/ariya/Documents/eden-os
 WT=$EDEN/wt/F47
-SDK=$EDEN/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$EDEN/build/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$EDEN/build/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$EDEN/build/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 SYSROOT=${SYSROOT:-$EDEN/build/sysroot-F47}
 mkdir -p "$SYSROOT/usr/local/bin" "$SYSROOT/usr/local/share/f47" "$EDEN/wt/out/F47"
 

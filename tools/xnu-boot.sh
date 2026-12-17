@@ -1034,7 +1034,7 @@ log_info "loader $(shasum -a 256 "$OUT/fat/EFI/BOOT/$LOADER_NAME" | cut -c1-16),
 
 if [ "$ARCH" = arm64 ]; then
     # ESP attaches as virtio-blk (MMIO); the HFS root attaches as AHCI
-    # over PCIe (lane A7: RavynAHCIPort; see ROOT attach below).
+    # over PCIe (lane A7: EdenAHCIPort; see ROOT attach below).
     PFLASH1=""
     [ -f "$OUT/vars.fd" ] && PFLASH1="-drive if=pflash,format=raw,file=$OUT/vars.fd"
     ESPDRIVE="-drive format=raw,file=fat:rw:$OUT/fat,if=virtio"
@@ -1082,7 +1082,7 @@ if [ -n "$ROOT_IMG" ]; then
     _snap=""
     [ "$SNAPSHOT" = 1 ] && _snap=",snapshot=on"
     if [ "$ARCH" = arm64 ]; then
-        # Lane A7: root disk on AHCI (PCIe) for RavynAHCIPort.
+        # Lane A7: root disk on AHCI (PCIe) for EdenAHCIPort.
         set -- "$@" -device ahci,id=ahci0 \
             -drive if=none,id=root,format="$ROOT_DRIVE_FORMAT",file="$ROOT_DRIVE_FILE"$_snap \
             -device ide-hd,drive=root,bus=ahci0.0

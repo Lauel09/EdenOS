@@ -18,7 +18,7 @@ sh "$ROOT/tools/tests/B1-build.sh" >"$OUT/build.log" 2>&1 || {
 BOOTROOT=${TARGET:-$SYSROOT}
 for p in usr/local/bin/B1-netprobe usr/local/bin/A13-kextload \
          System/Library/Extensions/IONetworkingFamily.kext \
-         System/Library/Extensions/RavynVirtIONet.kext \
+         System/Library/Extensions/EdenVirtIONet.kext \
          System/Library/Kernels/kernel; do
     [ -e "$BOOTROOT/$p" ] || {
         echo "B1-gate: SKIP missing $BOOTROOT/$p" >&2

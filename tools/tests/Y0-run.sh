@@ -14,7 +14,7 @@ cd "$ROOT"
 sh tools/tests/w1-runboot.sh "$OUT" \
     --boot-args -s \
     --serial-input "$SERIAL" \
-    --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.d16ws.plist" \
     --stop-on "$STOP" \
     --screendump "$REL/win.ppm@Y0-APPKIT-WIN-OK" \
     --secs "${Y0_SECS:-600}" --out "$REL" > "$REL-run.log" 2>&1 || true

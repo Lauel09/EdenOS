@@ -5,8 +5,8 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 BUILD=/Users/ariya/Documents/eden-os/build
 SYSROOT=${SYSROOT:-$BUILD/sysroot-C96}
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 OUT=${OUT:-/Users/ariya/Documents/eden-os/out/C96}
 mkdir -p "$OUT" "$SYSROOT/usr/local/bin" "$SYSROOT/usr/local/share/C96"
 clang -arch arm64 -O2 -Wall -Wextra -Wno-deprecated-declarations \

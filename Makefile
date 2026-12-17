@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------------
-#  RAVYNOS BUILD SYSTEM - TOP LEVEL
+#  EDENOS BUILD SYSTEM - TOP LEVEL
 # ------------------------------------------------------------------------
 
 PROD_VERSION = 0.7.1
@@ -64,7 +64,7 @@ zsh:
 
 # ------------------------------------------------------------------------
 
-# Don't warn about ravynOS.sdk vs MacOSX.sdk naming
+# Don't warn about EdenOS.sdk vs MacOSX.sdk naming
 CFLAGS = -Wno-incompatible-sysroot
 
 # If we are building from a different OS, we want to use the host's tools
@@ -118,7 +118,7 @@ MK_TOOLCHAIN ?= yes
 .endif
 
 .if ${MK_TOOLCHAIN} == "yes"
-TOOLCHAIN = ${ROOT_BINARY_DIR}/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+TOOLCHAIN = ${ROOT_BINARY_DIR}/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 .endif
 
 # On Darwin prefer the in-tree built toolchain whenever it exists.  sys.mk
@@ -131,9 +131,9 @@ TOOLCHAIN = ${ROOT_BINARY_DIR}/Developer/Platforms/ravynOS.platform/Developer/To
 # xcbuild xcrun accepts that DEVELOPER_DIR -- it finds tools under
 # $DEVELOPER_DIR/Toolchains, which Kernel/Makefile xnu_devdir links --
 # and was hand-verified in §1.
-.if "${.MAKE.OS}" == "Darwin" && exists(${ROOT_BINARY_DIR}/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain)
+.if "${.MAKE.OS}" == "Darwin" && exists(${ROOT_BINARY_DIR}/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain)
 MK_TOOLCHAIN = no
-TOOLCHAIN = ${ROOT_BINARY_DIR}/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+TOOLCHAIN = ${ROOT_BINARY_DIR}/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 .endif
 .export MK_TOOLCHAIN
 TOOLS = ${TOOLCHAIN}/usr/bin
@@ -172,10 +172,10 @@ RUNTIME_SPEC_PATH = ${ROOT_SOURCE_DIR}/Developer/xcbuild/Specifications
 
 XNU_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Kernel/xnu
 KEXT_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Kernel/Extensions
-SDK_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Developer/ravynOS.sdk
-PLATFORM_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Developer/ravynOS.platform
-RAVYN_SDKROOT = ${ROOT_BINARY_DIR}/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
-RAVYN_SDKROOT_MACOSX = ${ROOT_BINARY_DIR}/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
+SDK_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Developer/EdenOS.sdk
+PLATFORM_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Developer/EdenOS.platform
+EDEN_SDKROOT = ${ROOT_BINARY_DIR}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+EDEN_SDKROOT_MACOSX = ${ROOT_BINARY_DIR}/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
 SYSROOT_DIR = ${ROOT_BINARY_DIR}/sysroot
 
 TARGET_TRIPLE = ${CpuArch}-apple-darwin${DARWIN_MAJOR}
@@ -189,8 +189,8 @@ SUBDIR ?= ${TOP_SUBDIR}
 	LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR \
 	DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN MACOSX_DEPLOYMENT_TARGET \
 	RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR \
-	KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR RAVYN_SDKROOT \
-	RAVYN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE MAKEOBJDIRPREFIX \
+	KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR EDEN_SDKROOT \
+	EDEN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE MAKEOBJDIRPREFIX \
 	TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR \
 	HOST_CC HOST_CXX HOST_LD
 
@@ -223,7 +223,7 @@ CFTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/cftest.c
 ${SYSROOT_DIR}/usr/local/bin/cftest: ${CFTEST_SRC} ${_DEP_FRAMEWORKS}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
 	${TARGET_CLANG} -fconstant-cfstrings -mmacos-version-min=${MACOS_VERSION_MIN} \
-	  --sysroot=${RAVYN_SDKROOT} \
+	  --sysroot=${EDEN_SDKROOT} \
 	  -F${SYSROOT_DIR}/System/Library/Frameworks \
 	  -o ${.TARGET} ${CFTEST_SRC} -framework CoreFoundation
 
@@ -234,7 +234,7 @@ RNGTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/rngtest.c
 ${SYSROOT_DIR}/usr/local/bin/rngtest: ${RNGTEST_SRC} ${_DEP_LIBRARIES}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
 	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${RNGTEST_SRC}
+	  --sysroot=${EDEN_SDKROOT} -o ${.TARGET} ${RNGTEST_SRC}
 
 rngtest: ${SYSROOT_DIR}/usr/local/bin/rngtest
 
@@ -243,7 +243,7 @@ XPCTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/xpctest.c
 ${SYSROOT_DIR}/usr/local/bin/xpctest: ${XPCTEST_SRC} ${_DEP_LIBRARIES}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
 	${TARGET_CLANG} -fblocks -mmacos-version-min=${MACOS_VERSION_MIN} \
-	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${XPCTEST_SRC}
+	  --sysroot=${EDEN_SDKROOT} -o ${.TARGET} ${XPCTEST_SRC}
 
 xpctest: ${SYSROOT_DIR}/usr/local/bin/xpctest
 
@@ -252,7 +252,7 @@ MATHTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/mathtest.c
 ${SYSROOT_DIR}/usr/local/bin/mathtest: ${MATHTEST_SRC} ${_DEP_LIBRARIES}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
 	${TARGET_CLANG} -fno-builtin -mmacos-version-min=${MACOS_VERSION_MIN} \
-	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${MATHTEST_SRC}
+	  --sysroot=${EDEN_SDKROOT} -o ${.TARGET} ${MATHTEST_SRC}
 
 mathtest: ${SYSROOT_DIR}/usr/local/bin/mathtest
 
@@ -260,7 +260,7 @@ FDNTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/fdntest.m
 ${SYSROOT_DIR}/usr/local/bin/fdntest: ${FDNTEST_SRC} ${_DEP_FRAMEWORKS}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
 	${TARGET_CLANG} -fobjc-exceptions -mmacos-version-min=${MACOS_VERSION_MIN} \
-	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${FDNTEST_SRC} -framework Foundation
+	  --sysroot=${EDEN_SDKROOT} -o ${.TARGET} ${FDNTEST_SRC} -framework Foundation
 
 fdntest: ${SYSROOT_DIR}/usr/local/bin/fdntest
 
@@ -269,7 +269,7 @@ D14FBTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/d14fbtest.c
 ${SYSROOT_DIR}/usr/local/bin/d14fbtest: ${D14FBTEST_SRC} ${_DEP_LIBRARIES}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
 	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${D14FBTEST_SRC}
+	  --sysroot=${EDEN_SDKROOT} -o ${.TARGET} ${D14FBTEST_SRC}
 
 d14fbtest: ${SYSROOT_DIR}/usr/local/bin/d14fbtest
 
@@ -280,7 +280,7 @@ D16FBPROBE_SRC = ${ROOT_SOURCE_DIR}/tools/tests/d16fbprobe.c
 ${SYSROOT_DIR}/usr/local/bin/d16fbprobe: ${D16FBPROBE_SRC} ${_DEP_LIBRARIES}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
 	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${D16FBPROBE_SRC}
+	  --sysroot=${EDEN_SDKROOT} -o ${.TARGET} ${D16FBPROBE_SRC}
 
 d16fbprobe: ${SYSROOT_DIR}/usr/local/bin/d16fbprobe
 
@@ -289,7 +289,7 @@ EVDEVTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/evdevtest.c
 ${SYSROOT_DIR}/usr/local/bin/evdevtest: ${EVDEVTEST_SRC} ${_DEP_LIBRARIES}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
 	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${EVDEVTEST_SRC}
+	  --sysroot=${EDEN_SDKROOT} -o ${.TARGET} ${EVDEVTEST_SRC}
 
 evdevtest: ${SYSROOT_DIR}/usr/local/bin/evdevtest
 
@@ -299,8 +299,8 @@ D14DRAWTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/d14drawtest.m
 ${SYSROOT_DIR}/usr/local/bin/d14drawtest: ${D14DRAWTEST_SRC} ${_DEP_FRAMEWORKS}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
 	${TARGET_CLANG} -c -fobjc-exceptions -fobjc-arc -mmacos-version-min=${MACOS_VERSION_MIN} \
-	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET}.o ${D14DRAWTEST_SRC}
-	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	  --sysroot=${EDEN_SDKROOT} -o ${.TARGET}.o ${D14DRAWTEST_SRC}
+	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 	  --ld-path=${TOOLS}/ld64 -F${SYSROOT_DIR}/System/Library/Frameworks \
 	  -o ${.TARGET} ${.TARGET}.o \
 	  -framework Foundation -framework CoreGraphics -framework Onyx2D -framework CoreFoundation
@@ -313,8 +313,8 @@ D16APPKIT_SRC = ${ROOT_SOURCE_DIR}/tools/tests/d16appkit.m
 ${SYSROOT_DIR}/usr/local/bin/d16appkit: ${D16APPKIT_SRC} ${_DEP_FRAMEWORKS}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
 	${TARGET_CLANG} -c -fobjc-exceptions -fobjc-arc -mmacos-version-min=${MACOS_VERSION_MIN} \
-	  --sysroot=${RAVYN_SDKROOT} -I${ROOT_SOURCE_DIR}/Frameworks -o ${.TARGET}.o ${D16APPKIT_SRC}
-	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	  --sysroot=${EDEN_SDKROOT} -I${ROOT_SOURCE_DIR}/Frameworks -o ${.TARGET}.o ${D16APPKIT_SRC}
+	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 	  --ld-path=${TOOLS}/ld64 -F${SYSROOT_DIR}/System/Library/Frameworks \
 	  -o ${.TARGET} ${.TARGET}.o \
 	  -framework Foundation -framework AppKit -framework CoreFoundation
@@ -330,7 +330,7 @@ WS_OBJ = ${MAKEOBJDIRPREFIX}${ROOT_SOURCE_DIR}/CoreServices/WindowServer
 WS_MISC = ${MAKEOBJDIRPREFIX}${ROOT_SOURCE_DIR}/Libraries/MiscLibs
 WS_FILES = main WindowServer WSInput WSDisplay BSDFramebuffer WSAppRecord WSWindowRecord
 WS_CFLAGS = -fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__ravynos__ -pthread \
-	-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 	-I${WS_SRC} -I${WS_SRC}/libinput/src -I${WS_SRC}/libinput/include \
 	-I${ROOT_SOURCE_DIR}/Frameworks -I${WS_SRC}/libxkbcommon/include \
 	-I${ROOT_SOURCE_DIR}/CoreServices -I${ROOT_SOURCE_DIR}/Frameworks/Foundation/Headers \
@@ -341,7 +341,7 @@ ${SYSROOT_DIR}/usr/local/bin/WindowServer: ${_DEP_FRAMEWORKS}
 .for f in ${WS_FILES}
 	${TARGET_CLANG} -c ${WS_CFLAGS} -o ${WS_OBJ}/ws.obj/${f}.o ${WS_SRC}/${f}.m
 .endfor
-	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 	  --ld-path=${TOOLS}/ld64 -pthread -F${SYSROOT_DIR}/System/Library/Frameworks \
 	  -o ${.TARGET} ${WS_FILES:S|^|${WS_OBJ}/ws.obj/|:S|$|.o|} \
 	  ${WS_OBJ}/libinput/libinput.a ${WS_OBJ}/libinput/libquirks.a \
@@ -368,7 +368,7 @@ windowserver-app:
 	  ${WS_APP}/Contents/Resources/
 	cp -f ${WS_SRC}/libinput/quirks/* ${WS_APP}/Contents/Resources/
 	mkdir -p ${SYSROOT_DIR}/System/Library/LaunchDaemons
-	cp -f ${ROOT_SOURCE_DIR}/tools/tests/org.ravyn.d16ws-app.plist \
-	  ${SYSROOT_DIR}/System/Library/LaunchDaemons/org.ravyn.d16ws-app.plist
+	cp -f ${ROOT_SOURCE_DIR}/tools/tests/org.eden.d16ws-app.plist \
+	  ${SYSROOT_DIR}/System/Library/LaunchDaemons/org.eden.d16ws-app.plist
 
 .include "./BSD/share/mk/bsd.subdir.mk"

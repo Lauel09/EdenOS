@@ -10,7 +10,7 @@ esac
 BUILD=$(CDPATH= cd -- "$PARENT/build" && pwd -P)
 COORD=$PARENT/coord
 OUT=${B39_OUT:-$ROOT/out/B39}
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 LANE=$(basename "$ROOT")
 SYSROOT=${SYSROOT_DIR:-$BUILD/sysroot-$LANE}
 B34SYS=${B34_SYSROOT:-$BUILD/sysroot-B34}

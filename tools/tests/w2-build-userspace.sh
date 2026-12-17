@@ -3,8 +3,8 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 SYSROOT=$BUILD/sysroot-arm64
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$ROOT/../coord
 OUT=$ROOT/out/W2
 LOG=$OUT/userspace-build.log
@@ -24,7 +24,7 @@ trap 'rm -rf "$COORD/buildlock"' EXIT INT TERM
 echo "w2-build-userspace: clang hidd + probe (arm64)" | tee "$LOG"
 "$TC/usr/bin/clang" -w -O1 --target=aarch64-apple-darwin -mmacos-version-min=10.15 --sysroot="$SDK" \
     -I"$ROOT/Kernel/IOKitUser/hid.subproj" \
-    -o "$OUT/hidd" "$ROOT/Kernel/Extensions/IOHIDFamily/hidd/ravyn-hidd.c" \
+    -o "$OUT/hidd" "$ROOT/Kernel/Extensions/IOHIDFamily/hidd/eden-hidd.c" \
     -framework IOKit -framework CoreFoundation -L"$SDK/usr/lib" -lSystem >>"$LOG" 2>&1 ||
   { echo "w2-build-userspace: FAIL hidd build (log $LOG)" >&2; exit 1; }
 

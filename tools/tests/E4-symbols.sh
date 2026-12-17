@@ -9,7 +9,7 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
 BUILD=${E4_BUILD:-$ROOT/../build}
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 KOBJ=$BUILD$ROOT/Kernel/xnu/RELEASE_X86_64
 KEXTBUILD=$RT/wt/E4/kexts-build
 CONF=$ROOT/tools/kexts/kexts.conf

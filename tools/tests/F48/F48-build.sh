@@ -10,7 +10,7 @@ BUILD=${BUILD:-$(CDPATH= cd -- "$ROOT/../../build" && pwd -P)}
 NINJA=${NINJA:-$BUILD/ninja-arm64-F48}
 SYSROOT=${SYSROOT:-$BUILD/sysroot-F48}
 SDK=${SDK:-$ROOT/out/F48/sdk}
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 JOBS=${JOBS:-4}
 LOCK_TIMEOUT_S=${LOCK_TIMEOUT_S:-1800}
 
@@ -28,7 +28,7 @@ for fw in Onyx2D CoreGraphics; do
         MAKEOBJDIRPREFIX="$NINJA/bmake-obj" \
         CC="$NINJA/tools/cc" CXX="$NINJA/tools/cxx" TARGET_CLANG="$NINJA/tools/cc" \
         /opt/homebrew/bin/bmake -C "$ROOT" -j"$JOBS" TARGET_ARCH=arm64 \
-        ROOT_BINARY_DIR="$BUILD" SYSROOT_DIR="$SYSROOT" RAVYN_SDKROOT="$SDK" \
+        ROOT_BINARY_DIR="$BUILD" SYSROOT_DIR="$SYSROOT" EDEN_SDKROOT="$SDK" \
         MAKEOBJDIRPREFIX="$NINJA/bmake-obj" \
         HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ \
         LLVM_VERSION_MAJOR=17 LLVM_VERSION_MINOR=0 LLVM_VERSION_PATCH=6 LLVM_VERSION=17.0.6 \

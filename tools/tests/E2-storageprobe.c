@@ -121,7 +121,7 @@ static void list_dev_disks(void)
 int main(void)
 {
     static const char *classes[] = {
-        "RavynAHCIPort", "RavynXHCIPort",
+        "EdenAHCIPort", "EdenXHCIPort",
         "IOBlockStorageDevice", "IOBlockStorageDriver",
         "IOMedia", "IOMediaBSDClient"
     };

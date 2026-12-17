@@ -182,7 +182,7 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
         return;
     }
     int _id = data->windowID;
-    if([senderBundle isEqualToString:@"com.ravynos.Dock"]) {
+    if([senderBundle isEqualToString:@"com.edenos.Dock"]) {
         NSMutableDictionary *md = [NSMutableDictionary new];
         [md setObject:[NSNumber numberWithInt:pid] forKey:@"ProcessID"];
         [md setObject:senderBundle forKey:@"BundleID"];
@@ -191,7 +191,7 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
         [[NSNotificationCenter defaultCenter]
             postNotificationName:@"WSWindowDidChangeState" object:nil
                           userInfo:md];
-        if(![senderBundle isEqualToString:@"com.ravynos.Dock"])
+        if(![senderBundle isEqualToString:@"com.edenos.Dock"])
             return;
     }
     NSWindow *window = [self windowWithWindowNumber:_id];
@@ -225,7 +225,7 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
     _isActive = active;
     [self _checkForAppActivation];
 
-    if([senderBundle isEqualToString:@"com.ravynos.SystemUIServer"]) {
+    if([senderBundle isEqualToString:@"com.edenos.SystemUIServer"]) {
         NSMutableDictionary *md = [NSMutableDictionary new];
         [md setObject:[NSNumber numberWithInt:pid] forKey:@"ProcessID"];
         [md setObject:senderBundle forKey:@"BundleID"];
@@ -436,7 +436,7 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
             }
                         case CODE_MENU_FOR_APP:
                         {
-                            if([bundleID isEqualToString:@"com.ravynos.SystemUIServer"]) {
+                            if([bundleID isEqualToString:@"com.edenos.SystemUIServer"]) {
                                 NSMutableData *data = [NSMutableData new];
                                 [data appendBytes:msg->data length:msg->len];
 
@@ -475,8 +475,8 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                         }
                         case CODE_APP_EXITED:
                         {
-                            if([bundleID isEqualToString:@"com.ravynos.SystemUIServer"] ||
-                               [bundleID isEqualToString:@"com.ravynos.Dock"]) {
+                            if([bundleID isEqualToString:@"com.edenos.SystemUIServer"] ||
+                               [bundleID isEqualToString:@"com.edenos.Dock"]) {
                                 NSMutableDictionary *md = [NSMutableDictionary new];
                                 [md setObject:[NSNumber numberWithInt:msg->pid] forKey:@"ProcessID"];
                                 [md setObject:[NSString stringWithCString:msg->bundleID] forKey:@"BundleID"];
@@ -490,7 +490,7 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                         }
                         case CODE_APP_LAUNCHED:
                         {
-                            if([bundleID isEqualToString:@"com.ravynos.Dock"]) {
+                            if([bundleID isEqualToString:@"com.edenos.Dock"]) {
                                 NSMutableDictionary *md = [NSMutableDictionary new];
                                 [md setObject:[NSNumber numberWithInt:msg->pid] forKey:@"ProcessID"];
                                 [md setObject:[NSString stringWithCString:msg->bundleID] forKey:@"BundleID"];
@@ -619,7 +619,7 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
    bundleID = [mainBundle bundleIdentifier];
     if(bundleID == nil)
         bundleID = [NSString stringWithFormat:@"unix.%u", getpid()];
-   if(!([bundleID isEqualToString:@"com.ravynos.WindowServer"])) {
+   if(!([bundleID isEqualToString:@"com.edenos.WindowServer"])) {
         NSLog(@"Finding service %s (%u)", WINDOWSERVER_SVC_NAME, bootstrap_port);
         if(bootstrap_look_up(bootstrap_port, WINDOWSERVER_SVC_NAME, &_wsSvcPort) != KERN_SUCCESS) {
             NSLog(@"Failed to locate service");

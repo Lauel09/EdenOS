@@ -17,8 +17,8 @@ OUT=${1:-out/D1-gate3}
 WORK=${OUT}.work
 HOST=$WORK/host
 BUILD=$ROOT/../build
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 SYSROOT=$BUILD/sysroot
 SERIAL=${OUT}.serial.txt
 cd "$ROOT" || exit 2
@@ -59,7 +59,7 @@ stty -echo 2>/dev/null || true
 sleep 3
 mount -uw /
 /sbin/mount_hfs -o update /dev/disk1s1 / 2>/dev/null || true
-/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.d16ws.plist 2>/dev/null || true
+/bin/launchctl load /System/Library/LaunchDaemons/org.eden.d16ws.plist 2>/dev/null || true
 /bin/sleep 15
 echo D1G$((6*7))B0
 /usr/local/bin/D1nibgraph /usr/local/bin/D1graph/Main.app /usr/local/bin/D1graph/Win1.app /usr/local/bin/D1graph/Win2.app; echo D1G$((6*7))E0:$?
@@ -83,7 +83,7 @@ done
 printf 'D1 %s %s nibgraph\n' "$$" "$(date +%s)" > "$COORD/$SLOT/owner"
 df -g "$ROOT/.." | awk 'NR==2{print "D1-gate3 free GB:", $4}'
 sh tools/xnu-boot.sh --boot-args -s --fast \
-    --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.d16ws.plist" \
     --serial-input "$SERIAL" --stop-on 'D1G42DONE' --secs 900 \
     --out "$OUT" > "${OUT}.run.log" 2>&1 || true
 [ -f "$OUT/serial.log" ] || { echo "D1-gate3: FAIL no serial log"; exit 1; }

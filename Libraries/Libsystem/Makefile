@@ -3,13 +3,13 @@ MK_WERROR = no
 LIB = System.B
 SRCS = init.c CompatibilityHacks.c stubs.c corecrypto_stubs.c
 
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -w \
+CFLAGS = --sysroot=${EDEN_SDKROOT} -w \
 	-mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-implicit-function-declaration \
 	-Wno-int-conversion -Wno-implicit-int -fno-common \
 	-I${.CURDIR}/libsystem_c/darwin \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/EXTERNAL_HEADERS \
-	-I${RAVYN_SDKROOT}/usr/include/pthread -I${.CURDIR}/private \
+	-I${EDEN_SDKROOT}/usr/include/pthread -I${.CURDIR}/private \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/mach \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers \
@@ -17,17 +17,17 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} -w \
 	-I${ROOT_BINARY_DIR}/Kernel/xnu/bsd \
 	-I${ROOT_BINARY_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
 	-I${ROOT_BINARY_DIR}/${CpuArch} \
-	-I${RAVYN_SDKROOT}/usr/include \
-	-I${RAVYN_SDKROOT}/usr/local/include \
+	-I${EDEN_SDKROOT}/usr/include \
+	-I${EDEN_SDKROOT}/usr/local/include \
 	-D__DARWIN_UNIX03 \
 	-include${.OBJDIR}/config.${CpuArch}.normal.h
 
 LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} \
-	--sysroot=${RAVYN_SDKROOT} \
-	-Wl,-syslibroot,${RAVYN_SDKROOT}/usr/lib \
-	-L${RAVYN_SDKROOT}/usr/lib/system \
-	-L${RAVYN_SDKROOT}/usr/local/lib/system \
-	-L${RAVYN_SDKROOT}/usr/lib -Wl,-no_warn_inits \
+	--sysroot=${EDEN_SDKROOT} \
+	-Wl,-syslibroot,${EDEN_SDKROOT}/usr/lib \
+	-L${EDEN_SDKROOT}/usr/lib/system \
+	-L${EDEN_SDKROOT}/usr/local/lib/system \
+	-L${EDEN_SDKROOT}/usr/lib -Wl,-no_warn_inits \
 	-Wl,-install_name,/usr/lib/libSystem.B.dylib \
 	-Wl,-current_version,1356 \
 	-Wl,-compatibility_version,1.0.0 \
@@ -114,7 +114,7 @@ ${.OBJDIR}/lib${LIB}.dylib: ${SUBDIR_DEPS}
 ${s:R}.o: ${.OBJDIR}/config.${CpuArch}.normal.h
 .endfor
 
-# config scans ${RAVYN_SDKROOT}/usr/lib/system for required libs
+# config scans ${EDEN_SDKROOT}/usr/lib/system for required libs
 # (linker_arguments.sh); libunwind.dylib must be installed there first
 # (fresh arm64 SDK has no pre-seeded copy; x86_64 SDKs carry one).
 .if "${.MAKE.OS}" == "Darwin"
@@ -129,48 +129,48 @@ ${.OBJDIR}/config.${CpuArch}.normal.h: libunwind.dylib
 	RUNTIME_SPEC_PATH=${TOOLCHAIN}/Library/Xcode/Specifications \
 	PATH="${_LINKER_ARGS_PATH}" \
 	${.CURDIR}/xcodescripts/linker_arguments.sh \
-	${CpuArch} normal ${.OBJDIR} ${RAVYN_SDKROOT} ${.CURDIR}
+	${CpuArch} normal ${.OBJDIR} ${EDEN_SDKROOT} ${.CURDIR}
 
 libunwind.dylib: ${.OBJDIR}/libunwind-glue.o ${.OBJDIR}/../llvm_target/libunwind/lib/libunwind.a
-	mkdir -p ${RAVYN_SDKROOT}/usr/lib/system ${SYSROOT_DIR}/usr/lib/system
+	mkdir -p ${EDEN_SDKROOT}/usr/lib/system ${SYSROOT_DIR}/usr/lib/system
 	${CC} -umbrella System -Wl,-all_load -fuse-ld=${LD} -shared \
-	  -dylib -o ${RAVYN_SDKROOT}/usr/lib/system/libunwind.dylib \
+	  -dylib -o ${EDEN_SDKROOT}/usr/lib/system/libunwind.dylib \
 	  -Wl,-install_name,/usr/lib/system/libunwind.dylib \
 	  -Wl,-compatibility_version,1.0.0 -Wl,-current_version,1900.125 \
-	  -L${RAVYN_SDKROOT}/usr/lib -L${RAVYN_SDKROOT}/usr/lib/system \
+	  -L${EDEN_SDKROOT}/usr/lib -L${EDEN_SDKROOT}/usr/lib/system \
 	  -mmacosx-version-min=${MACOS_VERSION_MIN} ${.ALLSRC} \
 	  -lsystem_c -lsystem_pthread -lsystem_platform -lcompiler_rt \
 	  -lsystem_malloc -ldyld
-	cp -f ${RAVYN_SDKROOT}/usr/lib/system/libunwind.dylib \
+	cp -f ${EDEN_SDKROOT}/usr/lib/system/libunwind.dylib \
 		${SYSROOT_DIR}/usr/lib/system/
 
 # Host SDK libunwind.tbd exports these two; LLVM 17 libunwind does not have
 # them. Facts and implementation: libunwind-glue.c.
 ${.OBJDIR}/libunwind-glue.o: ${.CURDIR}/libunwind-glue.c
-	${CC} -c -o ${.TARGET} --sysroot=${RAVYN_SDKROOT} \
-	  -I${RAVYN_SDKROOT}/usr/include \
+	${CC} -c -o ${.TARGET} --sysroot=${EDEN_SDKROOT} \
+	  -I${EDEN_SDKROOT}/usr/include \
 	  -mmacosx-version-min=${MACOS_VERSION_MIN} ${.ALLSRC}
 
 ${.OBJDIR}/lib${LIB}.dylib: ${.OBJDIR}/config.${CpuArch}.normal.h \
 lib${LIB}.a libunwind.dylib copyfile
 	${CC} -fuse-ld=${LD} -shared -dylib -o ${.TARGET} ${OBJS} ${LDFLAGS}
 	${.CURDIR}/xcodescripts/create_dylib_symlinks.sh \
-	  ${RAVYN_SDKROOT} install normal
+	  ${EDEN_SDKROOT} install normal
 	${.CURDIR}/xcodescripts/create_dylib_symlinks.sh \
 	  ${SYSROOT_DIR} install normal
 	${.CURDIR}/xcodescripts/create_system_framework.sh \
 	  ${SYSROOT_DIR} - - - normal
-	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/
+	cp -f ${.TARGET} ${EDEN_SDKROOT}/usr/lib/
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/
 	# The seeded macOS libSystem stubs fold liblaunch into libxpc and list
 	# libraries ravynOS lacks; once the real umbrella exists, link against it
 	# (as each member does by deleting its own .tbd).
-	rm -f ${RAVYN_SDKROOT}/usr/lib/libSystem.tbd ${RAVYN_SDKROOT}/usr/lib/libSystem.B.tbd
+	rm -f ${EDEN_SDKROOT}/usr/lib/libSystem.tbd ${EDEN_SDKROOT}/usr/lib/libSystem.B.tbd
 	mkdir -p \
-	  ${RAVYN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/Resources \
+	  ${EDEN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/Resources \
 	  ${SYSROOT_DIR}/System/Library/Frameworks/System.framework/Versions/B/Resources
 	cp -f ${.CURDIR}/Info.plist \
-	  ${RAVYN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/Resources/
+	  ${EDEN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/Resources/
 	cp -f ${.CURDIR}/Info.plist \
 	  ${SYSROOT_DIR}/System/Library/Frameworks/System.framework/Versions/B/Resources/
 

@@ -10,7 +10,7 @@ N=${1:-1}; OUT=out/A8-cf-gate-$N
 WORK=out/A8-cf-work-$N
 cd "$ROOT" || exit 2
 export SUBDIR=""
-for v in RAVYN_SDKROOT SYSROOT_DIR TOOLS MACOS_VERSION_MIN; do
+for v in EDEN_SDKROOT SYSROOT_DIR TOOLS MACOS_VERSION_MIN; do
   val=$(env -u SUBDIR bmake -V "$v" 2>/dev/null || true); [ -n "$val" ] && export "$v=$val"
 done
 unset SUBDIR

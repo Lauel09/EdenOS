@@ -385,7 +385,7 @@ static NSString *_pathForPID(pid_t pid) {
     winrec.state = data->state;
     winrec.styleMask = data->style;
     winrec.geometry = NSMakeRect(data->x, data->y, data->w, data->h); // FIXME: bounds check?
-    if([app.bundleID isEqualToString:@"com.ravynos.LoginWindow"])
+    if([app.bundleID isEqualToString:@"com.edenos.LoginWindow"])
         winrec.level = kCGOverlayWindowLevelKey;
     else if(data->level >= kCGMinimumWindowLevelKey && data->level <= kCGMaximumWindowLevelKey)
         winrec.level = data->level;
@@ -503,7 +503,7 @@ static NSString *_pathForPID(pid_t pid) {
     winrec.icon = nil;
     winrec.frame = winrec.geometry;
 
-    if(![app.bundleID isEqualToString:@"com.ravynos.LoginWindow"]) {
+    if(![app.bundleID isEqualToString:@"com.edenos.LoginWindow"]) {
         if(data->level >= kCGMinimumWindowLevelKey && data->level <= kCGMaximumWindowLevelKey
             && data->level != winrec.level) {
             [self removeWindowByLevel:winrec];
@@ -1965,8 +1965,8 @@ static NSString *_pathForPID(pid_t pid) {
                     rec = [WSAppRecord new];
                     rec.bundleID = bundleID;
                     rec.port = port;
-                    if([bundleID isEqualToString:@"com.ravynos.SystemUIServer"] ||
-                            [bundleID isEqualToString:@"com.ravynos.Dock"])
+                    if([bundleID isEqualToString:@"com.edenos.SystemUIServer"] ||
+                            [bundleID isEqualToString:@"com.edenos.Dock"])
                         [rec skipSwitcher:YES];
                 }
                 rec.pid = pid;
@@ -1976,7 +1976,7 @@ static NSString *_pathForPID(pid_t pid) {
                             rec.bundleID, pid, rec.port, port);
                 [apps setObject:rec forKey:bundleID];
 
-                WSAppRecord *dock = [apps objectForKey:@"com.ravynos.Dock"];
+                WSAppRecord *dock = [apps objectForKey:@"com.edenos.Dock"];
                 if(dock == nil) {
                     NSLog(@"Cannot notify for new app - is Dock running?");
                 } else {
@@ -2008,7 +2008,7 @@ static NSString *_pathForPID(pid_t pid) {
                 switch(recv->msg.code) {
                     case CODE_MENU_FOR_APP:
                     {
-                        WSAppRecord *app = [apps objectForKey:@"com.ravynos.SystemUIServer"];
+                        WSAppRecord *app = [apps objectForKey:@"com.edenos.SystemUIServer"];
                         if(app == nil) {
                             NSLog(@"Cannot install menus for client - is SystemUIServer running?");
                             break;
@@ -2137,12 +2137,12 @@ static NSString *_pathForPID(pid_t pid) {
                         [self removeWindowFromAllLevels:[[app windows] objectAtIndex:x]];
                     [app removeAllWindows];
 
-                    WSAppRecord *sysui = [apps objectForKey:@"com.ravynos.SystemUIServer"];
+                    WSAppRecord *sysui = [apps objectForKey:@"com.edenos.SystemUIServer"];
                     if(sysui != nil)
                         notifyAppExited([sysui port], out[i].ident,
                                 [app.bundleID UTF8String], [app.path UTF8String]);
 
-                    WSAppRecord *dock = [apps objectForKey:@"com.ravynos.Dock"];
+                    WSAppRecord *dock = [apps objectForKey:@"com.edenos.Dock"];
                     if(dock != nil)
                         notifyAppExited([dock port], out[i].ident,
                                 [app.bundleID UTF8String], [app.path UTF8String]);
@@ -2454,7 +2454,7 @@ static NSString *_pathForPID(pid_t pid) {
 }
 
 - (BOOL)notifyDock:(void *)data length:(int)length withCode:(int)code forApp:(WSAppRecord *)app {
-    WSAppRecord *dock = [apps objectForKey:@"com.ravynos.Dock"];
+    WSAppRecord *dock = [apps objectForKey:@"com.edenos.Dock"];
     if(dock == nil) {
         if(logLevel >= WS_WARNING)
             NSLog(@"Cannot notify Dock - is it running?");
@@ -2526,7 +2526,7 @@ static NSString *_pathForPID(pid_t pid) {
 
     Message *msg = WSAllocMessage();
     struct mach_activation_data data = {0};
-    WSAppRecord *sysui = [apps objectForKey:@"com.ravynos.SystemUIServer"];
+    WSAppRecord *sysui = [apps objectForKey:@"com.edenos.SystemUIServer"];
     if(sysui == nil) {
         NSLog(@"cannot notify for deactivated app - is SystemUIServer running?");
         return;
@@ -2549,7 +2549,7 @@ static NSString *_pathForPID(pid_t pid) {
 
     Message *msg = WSAllocMessage();
     struct mach_activation_data data = {0, 1};
-    WSAppRecord *sysui = [apps objectForKey:@"com.ravynos.SystemUIServer"];
+    WSAppRecord *sysui = [apps objectForKey:@"com.edenos.SystemUIServer"];
     if(sysui == nil) {
         NSLog(@"cannot notify for activated app - is SystemUIServer running?");
         return;
@@ -2647,7 +2647,7 @@ static NSString *_pathForPID(pid_t pid) {
     [self performLogout:0];
     pid_t pid = fork();
     if(pid == 0)
-        execl("/bin/launchctl", "launchctl", "remove", "com.ravynos.WindowServer", NULL);
+        execl("/bin/launchctl", "launchctl", "remove", "com.edenos.WindowServer", NULL);
     else
         waitpid(pid, NULL, 0);
     ready = NO;

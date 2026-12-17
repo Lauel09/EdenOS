@@ -5,7 +5,7 @@
  * output: any difference is a binary-compatibility defect.
  *
  * Host:  clang -arch x86_64 -isysroot $SDK -o w4layout-host w4-layout.c
- * Guest: $TOOLS/clang --sysroot=$RAVYN_SDKROOT -mmacos-version-min=10.15 \
+ * Guest: $TOOLS/clang --sysroot=$EDEN_SDKROOT -mmacos-version-min=10.15 \
  *            -o w4layout w4-layout.c -L$SYSROOT/usr/lib -lSystem
  */
 #ifndef _XOPEN_SOURCE

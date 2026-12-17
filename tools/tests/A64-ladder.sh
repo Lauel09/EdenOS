@@ -259,7 +259,7 @@ if [ "$IMAGE_RC" = 0 ]; then
             -serial "file:$SERIAL" -monitor none -no-reboot
     fi
     if [ "$BOOT_MODE" = real ]; then
-        # Lane A7: HFS root on AHCI over PCIe (RavynAHCIPort, class
+        # Lane A7: HFS root on AHCI over PCIe (EdenAHCIPort, class
         # 0x010601); ESP stays virtio-blk so EDK2 still boots it.
         set -- "$@" -device ahci,id=ahci0 \
             -drive "if=none,id=root,format=raw,file=$HFS_IMG" \
@@ -445,7 +445,7 @@ fi
 
 # R10 (lane A2g, conditional on LADDER_SMP>1): every vCPU online with
 # IPI delivery proven. Evidence is the boot CPU's readback lines
-# (`RavynDTPlatformExpert: cpu N online=1 sgi=1`), not arm_init_cpu's
+# (`EdenDTPlatformExpert: cpu N online=1 sgi=1`), not arm_init_cpu's
 # secondary kprintf: the boot CPU never calls arm_init_cpu (it enters
 # via arm_init, start.s start_first_cpu) so cpu0 could never print it,
 # and secondary copies interleaved byte-wise with boot prints in
@@ -457,14 +457,14 @@ if [ "$SMP" -gt 1 ]; then
     _smp_ok=1; _smp_missing=""
     _i=0
     while [ "$_i" -lt "$SMP" ]; do
-        if ! grepq "RavynDTPlatformExpert: cpu $_i online=1"; then
+        if ! grepq "EdenDTPlatformExpert: cpu $_i online=1"; then
             _smp_ok=0; _smp_missing="$_smp_missing cpu$_i"
         fi
         _i=$((_i + 1))
     done
     _i=1
     while [ "$_i" -lt "$SMP" ]; do
-        if ! grepq "RavynDTPlatformExpert: cpu $_i online=1 sgi=1"; then
+        if ! grepq "EdenDTPlatformExpert: cpu $_i online=1 sgi=1"; then
             _smp_ok=0; _smp_missing="$_smp_missing cpu$_i(sgi)"
         fi
         _i=$((_i + 1))

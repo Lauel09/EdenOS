@@ -10,7 +10,7 @@ fi
 COORD=$(CDPATH= cd -- "$BUILD/../coord" && pwd -P)
 SDK=$ROOT/out/C32/sdk/ravynOS-arm64.sdk
 SYSROOT=$BUILD/sysroot-C32
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 mkdir -p "$ROOT/out/C32/guest" "$SYSROOT/usr/local/bin"
 _deadline=$(( $(date +%s) + 1800 ))
 until mkdir "$COORD/buildlock" 2>/dev/null; do

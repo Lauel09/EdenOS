@@ -8,7 +8,7 @@ BUILD=${BUILD:-$(CDPATH= cd -- "$ROOT/../../build" && pwd -P)}
 NINJA=${NINJA:-$BUILD/ninja-arm64}
 SYSROOT=${SYSROOT:-$BUILD/sysroot-F74}
 OBJDIR=${OBJDIR:-$BUILD/out/arm64-obj-F74}
-BASE_SDK=${BASE_SDK:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
+BASE_SDK=${BASE_SDK:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
 SDK=${SDK:-$OBJDIR/sdk/ravynOS-arm64.sdk}
 JOBS=${JOBS:-2}
 LOCK_TIMEOUT_S=${LOCK_TIMEOUT_S:-1800}
@@ -34,7 +34,7 @@ for fw in $FRAMEWORKS; do
         MAKESYSPATH="$ROOT/BSD/share/mk" \
         CC="$NINJA/tools/cc" CXX="$NINJA/tools/cxx" TARGET_CLANG="$NINJA/tools/cc" \
         /opt/homebrew/bin/bmake -C "$ROOT" -j"$JOBS" TARGET_ARCH=arm64 \
-        ROOT_BINARY_DIR="$BUILD" SYSROOT_DIR="$SYSROOT" RAVYN_SDKROOT="$SDK" \
+        ROOT_BINARY_DIR="$BUILD" SYSROOT_DIR="$SYSROOT" EDEN_SDKROOT="$SDK" \
         MAKEOBJDIRPREFIX="$OBJDIR/bmake-obj" \
         HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ \
         LLVM_VERSION_MAJOR=17 LLVM_VERSION_MINOR=0 LLVM_VERSION_PATCH=6 LLVM_VERSION=17.0.6 \

@@ -7,9 +7,9 @@ MK_WERROR= no
 
 # Standalone builds (SUBDIR=BSD/bin/launchctl) do not get the exported flags
 # from BSD/bin/Makefile; repeating them there is harmless.
-CFLAGS+= --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS+= --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-nullability-completeness
-LDFLAGS+= --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+LDFLAGS+= --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-fuse-ld=${LD}
 
 LAUNCHD_SRC= ${.CURDIR}/../../old-launchd
@@ -22,16 +22,16 @@ LAUNCHD_SRC= ${.CURDIR}/../../old-launchd
 # userland interfaces come from the staged SDK.
 CFLAGS+= -I${LAUNCHD_SRC}/support -I${LAUNCHD_SRC}/liblaunch -I${LAUNCHD_SRC}/src
 CFLAGS+= -I${.CURDIR}/../../include/apple
-CFLAGS+= -I${RAVYN_SDKROOT}/System/Library/Frameworks/System.framework/PrivateHeaders
+CFLAGS+= -I${EDEN_SDKROOT}/System/Library/Frameworks/System.framework/PrivateHeaders
 CFLAGS+= -I${.CURDIR}/../../usr.sbin/mDNSResponder/mDNSShared
 CFLAGS+= -I${.CURDIR}/../../lib/libedit/src
 CFLAGS+= -fblocks -D__APPLE__ -DPRIVATE -D_DARWIN_USE_64_BIT_INODE=1
-CFLAGS+= -F${RAVYN_SDKROOT}/System/Library/Frameworks
+CFLAGS+= -F${EDEN_SDKROOT}/System/Library/Frameworks
 
 # Apple's launchctl links libSystem plus CoreFoundation and IOKit.  libedit is
 # a weak import (launchctl checks `if (!readline)`), and dns_sd.h is included
 # but no symbol from it is referenced.
-LDFLAGS+= -F${RAVYN_SDKROOT}/System/Library/Frameworks
+LDFLAGS+= -F${EDEN_SDKROOT}/System/Library/Frameworks
 # ld64 refuses a direct link to liblaunch.dylib (it is umbrella-only), so use
 # the same flat-namespace form as BSD/sbin/launchd/Makefile: libSystem.B
 # re-exports the real liblaunch at runtime, where _launch_msg/_vproc_* live.
@@ -43,7 +43,7 @@ LDFLAGS+= -lSystem -Wl,-flat_namespace -undefined dynamic_lookup -ledit
 # runtime.c's opaque-time conversion uses __uint128_t division; the compiler
 # emits ___udivti3, which libSystem does not export.  Apple's own programs get
 # it from libclang_rt, built by the Libraries stage before BSD.
-LDADD+= ${RAVYN_SDKROOT}/usr/lib/libclang_rt.osx.a
+LDADD+= ${EDEN_SDKROOT}/usr/lib/libclang_rt.osx.a
 
 SRCS= launchctl.c
 

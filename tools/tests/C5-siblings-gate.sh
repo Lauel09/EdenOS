@@ -11,7 +11,7 @@ mkdir -p "$ROOT/$OUT/include/mach-o"
 
 fail() { echo "C5-siblings: FAIL $*"; exit 1; }
 
-cp -f "$ROOT/Developer/ravynOS.sdk/usr/include/mach-o/dyld_introspection.h" \
+cp -f "$ROOT/Developer/EdenOS.sdk/usr/include/mach-o/dyld_introspection.h" \
       "$ROOT/$OUT/include/mach-o/dyld_introspection.h"
 clang -O0 -fblocks -mmacos-version-min=12.0 -I"$ROOT/$OUT/include" \
     -o "$ROOT/$OUT-host" "$HERE/C5-siblings-probe.c" \

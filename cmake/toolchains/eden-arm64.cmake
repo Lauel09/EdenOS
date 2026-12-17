@@ -13,9 +13,9 @@ if(NOT DEFINED EDEN_BUILD_DIR)
     get_filename_component(EDEN_BUILD_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../build" ABSOLUTE)
 endif()
 
-set(EDEN_TOOLCHAIN "${EDEN_BUILD_DIR}/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+set(EDEN_TOOLCHAIN "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
     CACHE PATH "Path to Default.xctoolchain")
-set(EDEN_SDKROOT "${EDEN_BUILD_DIR}/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+set(EDEN_SDKROOT "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
     CACHE PATH "Path to arm64 ravynOS SDK")
 set(EDEN_SYSROOT "${EDEN_BUILD_DIR}/sysroot-arm64"
     CACHE PATH "Path to arm64 sysroot")

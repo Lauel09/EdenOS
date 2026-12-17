@@ -3,11 +3,11 @@ SUBDIR =
 LIB = kmod
 SRCS = c_start.c c_stop.c pure.c
 
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-I${RAVYN_SDKROOT}/usr/local/include/kernel \
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	-I${EDEN_SDKROOT}/usr/local/include/kernel \
 	-I${ROOT_SOURCE_DIR}/Frameworks
 
-LIBDIR = ${RAVYN_SDKROOT}/usr/local/lib/kernel
+LIBDIR = ${EDEN_SDKROOT}/usr/local/lib/kernel
 
 # arm64 (TARGET_ARCH=arm64): cross-compile for aarch64 so the staged
 # libkmod.a matches the arm64 SDK consumers link against (A5 saw

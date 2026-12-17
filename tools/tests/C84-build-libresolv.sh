@@ -6,8 +6,8 @@ RT=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")
 REALBASE=$RT/build
 SYSROOT=${SYSROOT:-$REALBASE/sysroot-C84}
 OBJDIR=$REALBASE/out/arm64-obj-C84
-SDK=$REALBASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$REALBASE/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$REALBASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$REALBASE/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 LOCK=$RT/coord/buildlock
 OUT=$ROOT/out/C84
 mkdir -p "$OUT" "$OBJDIR/tools"

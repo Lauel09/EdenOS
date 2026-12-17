@@ -4,15 +4,15 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BASE=
 for b in "$ROOT/../build" "$ROOT/../../build"; do
-    if [ -x "$b/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang" ]; then
+    if [ -x "$b/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang" ]; then
         BASE=$(CDPATH= cd -- "$b" && pwd -P)
         break
     fi
 done
 [ -n "$BASE" ] || { echo "C103-build: FAIL no build tree with Developer/" >&2; exit 2; }
 SYSROOT=${SYSROOT:-$BASE/sysroot-C103}
-SDK=$BASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BASE/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BASE/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$BASE/../coord
 OUT=$ROOT/../../out/C103
 LOG=$OUT/build.log
@@ -59,13 +59,13 @@ export CC="$_wrapdir/clang-arm64-c103" CXX="$_wrapdir/clang++-arm64-c103"
 export MAKEOBJDIRPREFIX="$BASE/out/arm64-obj-C103"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
 export SYSROOT_DIR="$SYSROOT"
-export RAVYN_SDKROOT="$SDK"
+export EDEN_SDKROOT="$SDK"
 export TARGET_ARCH=arm64
 export HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
 export CFLAGS="-Wno-incompatible-sysroot"
 unset MACOSX_DEPLOYMENT_TARGET
 cd "$ROOT"
-VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR ARCH_CONFIGS KERNEL_CONFIGS PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR RAVYN_SDKROOT_MACOSX TARGET_TRIPLE TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
+VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR ARCH_CONFIGS KERNEL_CONFIGS PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR EDEN_SDKROOT_MACOSX TARGET_TRIPLE TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
 set --
 export SUBDIR=""
 for v in $VARS; do
@@ -77,7 +77,7 @@ for v in $VARS; do
 done
 set -- "$@" "ROOT_BINARY_DIR=$BASE" "OBJTOP=$BASE"
 unset SUBDIR
-bmake -C "$ROOT/Libraries/Libsystem/libxpc" "$@" TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT RAVYN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$BASE/out/arm64-obj-C103 HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ -j4 all >>"$LOG" 2>&1 || {
+bmake -C "$ROOT/Libraries/Libsystem/libxpc" "$@" TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT EDEN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$BASE/out/arm64-obj-C103 HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ -j4 all >>"$LOG" 2>&1 || {
     echo "C103-build: FAIL libxpc build (log $LOG)" >&2
     exit 1
 }

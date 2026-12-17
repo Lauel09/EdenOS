@@ -6,13 +6,13 @@ if [ -d "$ROOT/../../build/Developer" ]; then
 else
     BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 fi
-SDK="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+SDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 SYSROOT="${SYSROOT_DIR:-$BUILD/sysroot-arm64}"
 OBJDIR="${MAKEOBJDIRPREFIX:-$BUILD/out/arm64-obj}"
-TOOLS="$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
+TOOLS="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
 export TARGET_ARCH=arm64
 export SYSROOT_DIR="$SYSROOT"
-export RAVYN_SDKROOT="$SDK"
+export EDEN_SDKROOT="$SDK"
 export MAKEOBJDIRPREFIX="$OBJDIR"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
 VARS="ROOT_SOURCE_DIR TARGET_ARCH MACOS_VERSION_MIN SRCTOP OBJTOP"
@@ -24,11 +24,11 @@ done
 unset SUBDIR
 export TARGET_ARCH=arm64
 export SYSROOT_DIR="$SYSROOT"
-export RAVYN_SDKROOT="$SDK"
+export EDEN_SDKROOT="$SDK"
 export MAKEOBJDIRPREFIX="$OBJDIR"
 export TOOLS="$TOOLS"
 export ROOT_BINARY_DIR="$BUILD"
-export DEVEL="$BUILD/Developer/Platforms/ravynOS.platform/Developer"
+export DEVEL="$BUILD/Developer/Platforms/EdenOS.platform/Developer"
 _wrapdir="$MAKEOBJDIRPREFIX/tools"
 mkdir -p "$_wrapdir"
 printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/clang" --target=aarch64-apple-darwin "$@"\n' "$TOOLS" > "$_wrapdir/clang-arm64"
@@ -50,13 +50,13 @@ trap 'rm -rf "$LOCK"' EXIT
 printf 'F15 %s F15-build\n' "$$" > "$LOCK/owner"
 CFOBJ="$MAKEOBJDIRPREFIX$ROOT/Frameworks/CoreFoundation"
 SRC="$ROOT/Frameworks/CoreFoundation"
-CRT="$RAVYN_SDKROOT/usr/lib/libclang_rt.osx.a"
+CRT="$EDEN_SDKROOT/usr/lib/libclang_rt.osx.a"
 VERSION=$(sed -n 's/^VERSION=//p' "$SRC/MakefileVersion")
 FW="$CFOBJ/CoreFoundation.framework/Versions/A/CoreFoundation"
 echo "F15-CF: target=$TARGET_ARCH obj=$CFOBJ sysroot=$SYSROOT_DIR"
 cd "$SRC"
 rm -f "$CFOBJ/CFBase.o" "$CFOBJ/A8NSConstants.o" "$CFOBJ/CFBundle.o" "$CFOBJ/CFUtilities.o" "$CFOBJ/CFFileSecurity.o" "$CFOBJ/CFXPCBridge.o"
-env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT_DIR" RAVYN_SDKROOT="$RAVYN_SDKROOT" MAKEOBJDIRPREFIX="$MAKEOBJDIRPREFIX" TOOLS="$TOOLS" ROOT_BINARY_DIR="$BUILD" DEVEL="$DEVEL" CFBase.o A8NSConstants.o CFBundle.o CFUtilities.o CFFileSecurity.o CFXPCBridge.o
+env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT_DIR" EDEN_SDKROOT="$EDEN_SDKROOT" MAKEOBJDIRPREFIX="$MAKEOBJDIRPREFIX" TOOLS="$TOOLS" ROOT_BINARY_DIR="$BUILD" DEVEL="$DEVEL" CFBase.o A8NSConstants.o CFBundle.o CFUtilities.o CFFileSecurity.o CFXPCBridge.o
 for o in CFBase A8NSConstants CFBundle CFUtilities CFFileSecurity CFXPCBridge; do
     if [ -f "$SRC/$o.o" ]; then
         cp -f "$SRC/$o.o" "$CFOBJ/$o.o"
@@ -65,7 +65,7 @@ for o in CFBase A8NSConstants CFBundle CFUtilities CFFileSecurity CFXPCBridge; d
 done
 echo "F15-CF: compiling shim"
 "$TOOLS/clang" -arch "$TARGET_ARCH" -ObjC -DCF_BUILDING_CF -DDEPLOYMENT_TARGET_MACOSX \
-  -DVERSION="$VERSION" --sysroot="$RAVYN_SDKROOT" -I"$SRC" \
+  -DVERSION="$VERSION" --sysroot="$EDEN_SDKROOT" -I"$SRC" \
   -mmacos-version-min="$MACOS_VERSION_MIN" \
   -c "$SRC/F15Shim.c" -o "$CFOBJ/F15Shim.o"
 "$TOOLS/ar" r "$CFOBJ/libCoreFoundation.a" "$CFOBJ/CFBase.o" "$CFOBJ/A8NSConstants.o" "$CFOBJ/CFBundle.o" "$CFOBJ/CFUtilities.o" "$CFOBJ/CFFileSecurity.o" "$CFOBJ/CFXPCBridge.o" "$CFOBJ/F15Shim.o"
@@ -80,9 +80,9 @@ echo "F15-CF: relinking"
   -Wl,-sectcreate,__UNICODE,__properties,"$SRC/CFUniCharPropertyDatabase.data" \
   -Wl,-sectcreate,__UNICODE,__data,"$SRC/CFUnicodeData-L.mapping" \
   -Wl,-segprot,__UNICODE,r,r \
-  --sysroot="$RAVYN_SDKROOT" \
-  -F"$SYSROOT_DIR/System/Library/Frameworks" -F"$RAVYN_SDKROOT/System/Library/Frameworks" -I"$ROOT/Frameworks" -framework System \
-  -L"$RAVYN_SDKROOT/usr/lib" -licucore \
+  --sysroot="$EDEN_SDKROOT" \
+  -F"$SYSROOT_DIR/System/Library/Frameworks" -F"$EDEN_SDKROOT/System/Library/Frameworks" -I"$ROOT/Frameworks" -framework System \
+  -L"$EDEN_SDKROOT/usr/lib" -licucore \
   -Wl,-reexported_symbols_list,"$SRC/A8ObjCClassReexports" \
   -framework Foundation -Xlinker -reexport-lobjc "$CRT" \
   -mmacos-version-min="$MACOS_VERSION_MIN" \
@@ -93,25 +93,25 @@ for s in _CFAllocatorAllocateTyped _CFAllocatorReallocateTyped _CFAllocatorAlloc
 done
 "$TOOLS/nm" -gU "$FW" | grep -q "_CFAllocatorAllocateTyped" || { echo "F15-CF: FAIL typed alloc missing"; exit 1; }
 if [ "$SYSROOT" = "$BUILD/sysroot-arm64" ]; then
-    cp -f "$FW" "$RAVYN_SDKROOT/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
+    cp -f "$FW" "$EDEN_SDKROOT/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
 fi
 cp -f "$FW" "$SYSROOT_DIR/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
 echo "F15-CF: OK sha=$(shasum -a 256 "$FW" | cut -d' ' -f1)"
 echo "F15: building guest probes"
 mkdir -p "$SYSROOT_DIR/usr/local/bin"
 "$CC" -arch "$TARGET_ARCH" -O0 -w -Wno-incompatible-sysroot -o "$SYSROOT_DIR/usr/local/bin/f15-cf-probe" "$ROOT/tools/tests/f15-cf/probe.m" \
-  --sysroot="$RAVYN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" -F"$RAVYN_SDKROOT/System/Library/Frameworks" -I"$ROOT/Frameworks" \
+  --sysroot="$EDEN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" -F"$EDEN_SDKROOT/System/Library/Frameworks" -I"$ROOT/Frameworks" \
   "$SYSROOT_DIR/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation" \
   -framework Foundation -mmacos-version-min="$MACOS_VERSION_MIN"
 "$CC" -arch "$TARGET_ARCH" -O0 -w -Wno-incompatible-sysroot -o "$SYSROOT_DIR/usr/local/bin/f15-cf-linkprobe" "$ROOT/tools/tests/f15-cf/linkprobe.c" \
-  --sysroot="$RAVYN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" -F"$RAVYN_SDKROOT/System/Library/Frameworks" -I"$ROOT/Frameworks" \
+  --sysroot="$EDEN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" -F"$EDEN_SDKROOT/System/Library/Frameworks" -I"$ROOT/Frameworks" \
   -lobjc -mmacos-version-min="$MACOS_VERSION_MIN"
 "$CC" -arch "$TARGET_ARCH" -O0 -w -Wno-incompatible-sysroot -o "$SYSROOT_DIR/usr/local/bin/f15-cf-xpcprobe" "$ROOT/tools/tests/f15-cf/xpcprobe.m" \
-  --sysroot="$RAVYN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" -F"$RAVYN_SDKROOT/System/Library/Frameworks" -I"$ROOT/Frameworks" \
+  --sysroot="$EDEN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" -F"$EDEN_SDKROOT/System/Library/Frameworks" -I"$ROOT/Frameworks" \
   "$SYSROOT_DIR/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation" \
   -mmacos-version-min="$MACOS_VERSION_MIN"
 "$CC" -arch "$TARGET_ARCH" -O0 -w -Wno-incompatible-sysroot -o "$SYSROOT_DIR/usr/local/bin/f15-cf-errprobe" "$ROOT/tools/tests/f15-cf/errprobe.m" \
-  --sysroot="$RAVYN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" -F"$RAVYN_SDKROOT/System/Library/Frameworks" -I"$ROOT/Frameworks" \
+  --sysroot="$EDEN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" -F"$EDEN_SDKROOT/System/Library/Frameworks" -I"$ROOT/Frameworks" \
   "$SYSROOT_DIR/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation" \
   -framework Foundation -mmacos-version-min="$MACOS_VERSION_MIN"
 chmod +x "$SYSROOT_DIR/usr/local/bin/f15-cf-probe" "$SYSROOT_DIR/usr/local/bin/f15-cf-linkprobe" "$SYSROOT_DIR/usr/local/bin/f15-cf-xpcprobe" "$SYSROOT_DIR/usr/local/bin/f15-cf-errprobe"

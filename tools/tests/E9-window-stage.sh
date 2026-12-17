@@ -53,8 +53,8 @@ AK="$SYSROOT/System/Library/Frameworks/AppKit.framework/Versions"
 # Hide the compositor arrow: it is drawn last at display centre, over the
 # window content, and would corrupt a host-vs-guest pixel comparison.
 BUILD=$ROOT/../build
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SDKR=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDKR=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 "$TOOLS/clang" -O0 -D__ravynos__ -mmacos-version-min=10.15 --sysroot="$SDKR" \
     -F"$SYSROOT/System/Library/Frameworks" -o "$SYSROOT/usr/local/bin/E9-hide-cursor" \
     "$HERE/E9-hide-cursor.c" -framework SkyLight -framework CoreFoundation \

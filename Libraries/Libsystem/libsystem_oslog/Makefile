@@ -6,16 +6,16 @@ MK_OBJC_RUNTIME = no
 LIB = system_oslog
 SRCS = stubs.c os_log_class.m
 
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-nullability-completeness
 # Host macOS 26 and every SDK ship no libsystem_oslog; os_log lives in
 # libsystem_trace. Reexport it so binaries that import the os_log API from
 # the historical install name still resolve, with one shared _os_log_default.
-LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-current_version,1.0 -Wl,-compatibility_version,1.0.0 \
 	-umbrella System \
 	-Wl,-install_name,/usr/lib/system/libsystem_oslog.dylib \
-	-L${RAVYN_SDKROOT}/usr/lib/system -L${RAVYN_SDKROOT}/usr/lib \
+	-L${EDEN_SDKROOT}/usr/lib/system -L${EDEN_SDKROOT}/usr/lib \
 	-Wl,-upward-lobjc -Wl,-reexport-lsystem_trace
 
 all: ${.OBJDIR}/lib${LIB}.dylib
@@ -23,8 +23,8 @@ all: ${.OBJDIR}/lib${LIB}.dylib
 ${.OBJDIR}/lib${LIB}.dylib: lib${LIB}.a
 	${CC} -fuse-ld=${LD} -shared -dylib -o ${.TARGET} \
 	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a ${LDFLAGS}
-	mkdir -p ${RAVYN_SDKROOT}/usr/lib/system ${SYSROOT_DIR}/usr/lib/system
-	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/system/
+	mkdir -p ${EDEN_SDKROOT}/usr/lib/system ${SYSROOT_DIR}/usr/lib/system
+	cp -f ${.TARGET} ${EDEN_SDKROOT}/usr/lib/system/
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/system/
 
 .include <bsd.lib.mk>

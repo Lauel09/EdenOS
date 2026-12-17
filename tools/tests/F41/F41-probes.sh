@@ -7,11 +7,11 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd -P)
 BUILD=${BUILD:-$(CDPATH= cd -- "$ROOT/../../build" && pwd -P)}
 COORD=${COORD:-$(CDPATH= cd -- "$ROOT/../../coord" && pwd -P)}
 SYSROOT=${SYSROOT:-$BUILD/sysroot-F41}
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 OBJDIR=$BUILD/out/arm64-obj-F41
 # Prefer the lane SDK: it carries the CoreGraphics headers this lane installs.
 SDK=${SDK:-$OBJDIR/sdk/ravynOS-arm64.sdk}
-[ -d "$SDK" ] || SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+[ -d "$SDK" ] || SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 MIN=10.15
 SRC=$ROOT/tools/tests/F41
 OUT=$ROOT/out/F41

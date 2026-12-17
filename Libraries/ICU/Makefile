@@ -1,11 +1,11 @@
 MK_WERROR = no
 LIB = icu
 
-CFLAGS =--sysroot=${RAVYN_SDKROOT} -fuse-ld=${LD} \
+CFLAGS =--sysroot=${EDEN_SDKROOT} -fuse-ld=${LD} \
 	-mmacos-version-min=${MACOS_VERSION_MIN}
-CXXFLAGS =-std=gnu++17 --sysroot=${RAVYN_SDKROOT} -fuse-ld=${LD} \
+CXXFLAGS =-std=gnu++17 --sysroot=${EDEN_SDKROOT} -fuse-ld=${LD} \
 	-mmacos-version-min=${MACOS_VERSION_MIN}
-LDFLAGS =--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+LDFLAGS =--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-fuse-ld=${LD}
 # Libraries for the merged libicucore link only.  They cannot be in LDFLAGS:
 # configure's compiler probes run before libicudata.dylib exists.
@@ -13,7 +13,7 @@ LDFLAGS =--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 # (../build/out/arm64-obj), not ../build, and its archive is installed
 # into the (arm64) SDK; use the SDK copy there.  x86_64 path unchanged.
 ICU_LINK_LIBS = -L${.OBJDIR}/target/lib -licudata -lc++ \
-	${RAVYN_SDKROOT}/usr/lib/libclang_rt.osx.a
+	${EDEN_SDKROOT}/usr/lib/libclang_rt.osx.a
 
 # Apple ships /usr/lib/libicucore.A.dylib with unversioned symbol names, so
 # build with renaming disabled to match its ABI (nm -gU must show no _78
@@ -65,7 +65,7 @@ lib${LIB}.a: ${.CURDIR}/Makefile
 .endif
 	mkdir -p ${.OBJDIR}/target
 	cd ${.OBJDIR}/target; unset MACOSX_DEPLOYMENT_TARGET; \
-	  ICU_CROSS_BUILD=1 SDKROOT=${RAVYN_SDKROOT} \
+	  ICU_CROSS_BUILD=1 SDKROOT=${EDEN_SDKROOT} \
 	  CFLAGS="${CFLAGS}" CXXFLAGS="${CXXFLAGS}" LDFLAGS="${LDFLAGS}" \
 	  CC=${CC} CXX=${CXX} CPP="${CC} -E" LD=${LD} AR=${AR} \
 	  STRIP=${STRIP} MAKEFLAGS="" \
@@ -82,7 +82,7 @@ libicucore.A.dylib: lib${LIB}.a
 	  -Wl,-current_version,78.3 -Wl,-compatibility_version,1 \
 	  $$(find ${.OBJDIR}/target/common ${.OBJDIR}/target/i18n \
 	  ${.OBJDIR}/target/io -name '*.o') ${LDFLAGS} ${ICU_LINK_LIBS}
-.for dir in ${RAVYN_SDKROOT} ${SYSROOT_DIR}
+.for dir in ${EDEN_SDKROOT} ${SYSROOT_DIR}
 	mkdir -p ${dir}/usr/lib ${dir}/usr/include/unicode
 	cp -f ${.OBJDIR}/${.TARGET} ${dir}/usr/lib/
 	ln -sf ${.TARGET} ${dir}/usr/lib/libicucore.dylib

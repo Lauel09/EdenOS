@@ -13,7 +13,7 @@ sh tools/tests/A1-runboot.sh "$OUT" \
     --boot-args -s --fast \
     --serial-input "$ROOT/tools/tests/A1-demo-serial.txt" \
     --input-script "$ROOT/tools/tests/A1-demo.qmp" \
-    --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.d16ws.plist" \
     --stop-on '^A1DEMO-STOP-42' \
     --screendump "$REL/ready.ppm@A1DEMO-READY" \
     --screendump "$REL/late.ppm@A1DEMO-SHOT-60" \

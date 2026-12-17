@@ -114,17 +114,17 @@ CFLAGS = -DOMITPENDINGKEYCAPS \
 	-DAVAILABLE_MAC_OS_X_VERSION_10_13_AND_LATER="" \
 	-I${.CURDIR} -I${.CURDIR:H} -I${.CURDIR:H}/IOHIDFamily \
 	-I${.CURDIR}/IOKit/hidsystem \
-        -I${RAVYN_SDKROOT}/usr/local/include/kernel \
+        -I${EDEN_SDKROOT}/usr/local/include/kernel \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/iokit \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/bsd \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/libkern \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/san \
-	-include${RAVYN_SDKROOT}/usr/include/i386/endian.h \
-	-include${RAVYN_SDKROOT}/usr/local/include/kernel/os/object.h \
+	-include${EDEN_SDKROOT}/usr/include/i386/endian.h \
+	-include${EDEN_SDKROOT}/usr/local/include/kernel/os/object.h \
 	${CFLAGS.${.TARGET}}
 
-LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 	-fuse-ld=${LD}
 
 
@@ -133,11 +133,11 @@ LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
 # usr/include/i386/endian.h -> arm/endian.h in the arm64 SDK.
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 CFLAGS := ${CFLAGS:N*i386/endian.h}
-# XNU_KERNEL_PRIVATE + CONFIG_EMBEDDED match the embedded BCM2837 kernel (OSMetaClass.h:161/171): vtable padding 0. ravyn-arm64-private.h supplies C11 atomics for the private libkern/os headers (TARGET_OS_IPHONE=1 breaks this TU: SDK IOHIDEvent.h redefines the in-tree class).
+# XNU_KERNEL_PRIVATE + CONFIG_EMBEDDED match the embedded BCM2837 kernel (OSMetaClass.h:161/171): vtable padding 0. eden-arm64-private.h supplies C11 atomics for the private libkern/os headers (TARGET_OS_IPHONE=1 breaks this TU: SDK IOHIDEvent.h redefines the in-tree class).
 CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED -DXNU_KERNEL_PRIVATE \
-	-F${RAVYN_SDKROOT}/System/Library/Frameworks \
-	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/ravyn-arm64-private.h \
-	-include${RAVYN_SDKROOT}/usr/include/arm/endian.h \
+	-F${EDEN_SDKROOT}/System/Library/Frameworks \
+	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/eden-arm64-private.h \
+	-include${EDEN_SDKROOT}/usr/include/arm/endian.h \
 	-include IOKit/IOInterrupts.h
 LDFLAGS += --target=aarch64-apple-darwin19
 .endif

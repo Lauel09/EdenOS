@@ -56,11 +56,11 @@ chmod 755 "$SYS/usr/local/bin/d5-md5-probe.sh"
 # 2. Rebuild md5 from this worktree with the private build dir.  w3-build.sh's
 #    export list is broken by its comment block, so spell out the env here
 #    (the values are exactly the helper's intended ones).
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 (
   export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR=$SYS \
-    RAVYN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 \
+    EDEN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 \
     MK_SYSROOT=yes SYSROOT=$SDK MK_TESTS=no \
     CFLAGS_LAST="-mmacos-version-min=10.15 -Wno-nullability-completeness -Wno-incompatible-sysroot" \
     MACHINE=amd64 MACHINE_ARCH=amd64 MACHINE_CPUARCH=amd64 TARGET_ARCH=x86_64 \

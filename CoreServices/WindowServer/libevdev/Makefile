@@ -15,7 +15,7 @@ INCSDIR=        ${INCLUDEDIR}/${PACKAGE}
 INCS=	        libevdev/libevdev-uinput.h \
                 libevdev/libevdev.h
 
-CFLAGS+=        --sysroot=${RAVYN_SDKROOT} \
+CFLAGS+=        --sysroot=${EDEN_SDKROOT} \
                 -I${SRCTOP}/sys/compat/linuxkpi/common/include \
                 -I${.CURDIR}/include \
 	        -I${.CURDIR} \
@@ -38,9 +38,9 @@ CFLAGS+=        --sysroot=${RAVYN_SDKROOT} \
                 -Wno-error=macro-redefined \
                 -Wno-nullability-completeness
 WARNS?=	2
-SYSROOT=	--sysroot=${RAVYN_SDKROOT}
-LDFLAGS+=	-shared --sysroot=${RAVYN_SDKROOT} \
-		-L${RAVYN_SDKROOT}/usr/lib \
+SYSROOT=	--sysroot=${EDEN_SDKROOT}
+LDFLAGS+=	-shared --sysroot=${EDEN_SDKROOT} \
+		-L${EDEN_SDKROOT}/usr/lib \
 		-Wl,-rpath,'$$ORIGIN/../Resources'
 
 config.h:

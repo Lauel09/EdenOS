@@ -12,8 +12,8 @@ BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 SYSROOT="$BUILD/sysroot-arm64"
 OBJDIR="$BUILD/out/arm64-obj"
-SDK="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-TC="$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+SDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 LOCK="$COORD/buildlock"
 STAGE="$OBJDIR/hb-daemon-oslog-stage"
 
@@ -73,7 +73,7 @@ echo "HB-daemon-oslog-build: 7/8 hidd"
     -w -O1 "$LD_FLAG" \
     -I"$ROOT/Kernel/IOKitUser/hid.subproj" \
     -o "$STAGE/hidd" \
-    "$ROOT/Kernel/Extensions/IOHIDFamily/hidd/ravyn-hidd.c" \
+    "$ROOT/Kernel/Extensions/IOHIDFamily/hidd/eden-hidd.c" \
     -framework IOKit -framework CoreFoundation -L"$SDK/usr/lib" -lSystem -lpthread
 codesign -s - --pagesize 4096 \
     --entitlements "$ROOT/Kernel/Extensions/IOHIDFamily/hidd/hidd-Entitlements.plist" \

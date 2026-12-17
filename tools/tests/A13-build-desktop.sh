@@ -1,11 +1,11 @@
 #!/bin/sh
 # A13: build the arm64 minimal-desktop products into
 # ../build/sysroot-arm64 (never the x86_64 sysroot):
-#   usr/local/bin/ravyndesk   (SysApps/RavynDesktop: /dev/fb shell +
+#   usr/local/bin/edendesk   (SysApps/EdenDesktop: /dev/fb shell +
 #                              pty terminal, plain C, libc only)
 #   usr/local/bin/d16fbprobe  (tools/tests, guest /dev/fb pixel probe
 #                              used by the A13 gate driver)
-#   System/Library/LaunchDaemons/org.ravyn.desktop.plist (manual-load;
+#   System/Library/LaunchDaemons/org.eden.desktop.plist (manual-load;
 #                              no RunAtLoad until login-session wiring)
 #
 # Recipe mirrors A11-build-d9d11.sh direct-clang arm64 lines.
@@ -14,9 +14,9 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 SYSROOT=$BUILD/sysroot-arm64
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$ROOT/../coord
 cd "$ROOT" || exit 1
 
@@ -35,21 +35,21 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/A13build.XXXXXX")
 trap 'rm -rf "$COORD/buildlock" "$TMP"' EXIT INT TERM
 
 mkdir -p "$SYSROOT/usr/local/bin" "$SYSROOT/System/Library/LaunchDaemons"
-echo "A13-build: ravyndesk (direct clang, arm64)"
+echo "A13-build: edendesk (direct clang, arm64)"
 "$TC/usr/bin/clang" --target=aarch64-apple-darwin \
     -mmacos-version-min=10.15 --sysroot="$SDK" -Wall -Wextra -Werror \
-    -o "$TMP/ravyndesk" "$ROOT/SysApps/RavynDesktop/ravyndesk.c"
+    -o "$TMP/edendesk" "$ROOT/SysApps/EdenDesktop/edendesk.c"
 echo "A13-build: d16fbprobe (direct clang, arm64)"
 "$TC/usr/bin/clang" --target=aarch64-apple-darwin \
     -mmacos-version-min=10.15 --sysroot="$SDK" -Wall -Wextra -Werror \
     -o "$TMP/d16fbprobe" "$ROOT/tools/tests/d16fbprobe.c"
 
-for f in ravyndesk d16fbprobe; do
+for f in edendesk d16fbprobe; do
     cp -f "$TMP/$f" "$SYSROOT/usr/local/bin/$f"
     chmod 755 "$SYSROOT/usr/local/bin/$f"
 done
-cp -f "$ROOT/SysApps/RavynDesktop/org.ravyn.desktop.plist" \
-    "$SYSROOT/System/Library/LaunchDaemons/org.ravyn.desktop.plist"
+cp -f "$ROOT/SysApps/EdenDesktop/org.eden.desktop.plist" \
+    "$SYSROOT/System/Library/LaunchDaemons/org.eden.desktop.plist"
 
 # a13-shell: SHELL for the AppKit gate's Terminal.app. Proves the pty
 # reached a real shell on the serial log, then hands over to zsh.
@@ -79,22 +79,22 @@ chmod 755 "$SYSROOT/usr/local/bin/a13-shell"
 # /dev/fb diagnostic gate build never depends on the WS lane.
 if [ -f "$SYSROOT/System/Library/Frameworks/AppKit.framework/Versions/A/AppKit" ]; then
     echo "A13-build: AppKit desktop apps (arm64)"
-    make -C "$ROOT/SysApps/RavynTerminal" install TARGET_ARCH=arm64
-    make -C "$ROOT/SysApps/RavynDesktop/app" install TARGET_ARCH=arm64
+    make -C "$ROOT/SysApps/EdenTerminal" install TARGET_ARCH=arm64
+    make -C "$ROOT/SysApps/EdenDesktop/app" install TARGET_ARCH=arm64
 else
-    echo "A13-build: WARN AppKit not staged (A14) — skipped RavynDesktop.app/Terminal.app" >&2
+    echo "A13-build: WARN AppKit not staged (A14) — skipped EdenDesktop.app/Terminal.app" >&2
 fi
 
 echo "A13-build: staged products (expect Mach-O arm64):"
-for p in usr/local/bin/ravyndesk usr/local/bin/d16fbprobe \
-         System/Library/LaunchDaemons/org.ravyn.desktop.plist; do
+for p in usr/local/bin/edendesk usr/local/bin/d16fbprobe \
+         System/Library/LaunchDaemons/org.eden.desktop.plist; do
     if [ -e "$SYSROOT/$p" ]; then
         printf '  %-58s %s\n' "$p" "$(file -b "$SYSROOT/$p" 2>/dev/null | cut -c1-60)"
     else
         echo "A13-build: FAIL missing staged $SYSROOT/$p" >&2; exit 1
     fi
 done
-for p in usr/local/bin/ravyndesk usr/local/bin/d16fbprobe; do
+for p in usr/local/bin/edendesk usr/local/bin/d16fbprobe; do
     case "$(file -b "$SYSROOT/$p")" in
         *arm64*) ;;
         *) echo "A13-build: FAIL $p is not arm64: $(file -b "$SYSROOT/$p")" >&2; exit 1 ;;
@@ -103,7 +103,7 @@ done
 if [ -e "$SYSROOT/Applications/Terminal.app/Contents/MacOS/Terminal" ]; then
     echo "A13-build: AppKit products (WindowServer path; gate waits on A14)"
     for p in Applications/Terminal.app/Contents/MacOS/Terminal \
-             Applications/RavynDesktop.app/Contents/MacOS/RavynDesktopApp; do
+             Applications/EdenDesktop.app/Contents/MacOS/EdenDesktopApp; do
         case "$(file -b "$SYSROOT/$p" 2>/dev/null)" in
             *arm64*) printf '  %-58s %s\n' "$p" "Mach-O arm64" ;;
             *) echo "A13-build: FAIL $p missing/not arm64" >&2; exit 1 ;;

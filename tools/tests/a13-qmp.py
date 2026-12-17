@@ -3,7 +3,7 @@
 #
 # Connects to the QMP socket A64-gate-boot opens for GATE_MODE=desktop
 # (ramfb + virtio-keyboard-pci id=vkbd + virtio-tablet-pci id=vtab),
-# watches serial.log for ravyndesk markers, and drives the desktop:
+# watches serial.log for edendesk markers, and drives the desktop:
 #   DESK-READY -> screendump shot1 -> click button -> DESK-CLICK ->
 #   shot2 -> click Terminal menu item -> TERM-OPEN -> shot3 ->
 #   send-key "echo hi" + Return -> TERM>> hi -> shot4.

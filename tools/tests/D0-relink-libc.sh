@@ -13,7 +13,7 @@ LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR \
 PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN \
 MACOSX_DEPLOYMENT_TARGET RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
 XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
-RAVYN_SDKROOT RAVYN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
+EDEN_SDKROOT EDEN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
 MAKEOBJDIRPREFIX TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT \
 MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_CC HOST_CXX HOST_LD"
 export SUBDIR=""
@@ -40,7 +40,7 @@ for obj in "$@"; do
     echo "D0-relink: replaced $ar_name in $archive.a"
 done
 
-S="$RAVYN_SDKROOT"
+S="$EDEN_SDKROOT"
 LDFLAGS="-mmacos-version-min=$MACOS_VERSION_MIN -Wl,-syslibroot,$S/usr/lib \
  -Wl,-current_version,1353.0.10 -Wl,-compatibility_version,1.0.0 \
  -Wl,-install_name,/usr/lib/system/libsystem_c.dylib -umbrella System \
@@ -60,8 +60,8 @@ LDFLAGS="-mmacos-version-min=$MACOS_VERSION_MIN -Wl,-syslibroot,$S/usr/lib \
  -lsystem_malloc -lsystem_platform -lsystem_pthread -lsystem_kernel \
  -lmacho -ldyld -lsystem_m -lCrashReporterClient"
 "$CC" -shared -dylib -fuse-ld="$LD" -o "$OBJDIR/libsystem_c.dylib" $LDFLAGS
-mkdir -p "$SYSROOT_DIR/usr/lib/system" "$RAVYN_SDKROOT/usr/lib/system"
+mkdir -p "$SYSROOT_DIR/usr/lib/system" "$EDEN_SDKROOT/usr/lib/system"
 cp -f "$OBJDIR/libsystem_c.dylib" "$SYSROOT_DIR/usr/lib/system/"
-cp -f "$OBJDIR/libsystem_c.dylib" "$RAVYN_SDKROOT/usr/lib/system/"
-rm -f "$RAVYN_SDKROOT/usr/lib/system/libsystem_c.tbd"
+cp -f "$OBJDIR/libsystem_c.dylib" "$EDEN_SDKROOT/usr/lib/system/"
+rm -f "$EDEN_SDKROOT/usr/lib/system/libsystem_c.tbd"
 echo "D0-relink: PASS libsystem_c.dylib -> $SYSROOT_DIR/usr/lib/system"

@@ -6,15 +6,15 @@
 set -eu
 SRC=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=${BUILD:-$SRC/../build}
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 # XNU EXPORT_HDRS in the build clone are keyed to the main source path.
 MAIN_SRC=$(CDPATH= cd -- "$SRC/../../../ravynos" 2>/dev/null && pwd || echo "$SRC")
 
 env \
   ROOT_SOURCE_DIR="$MAIN_SRC" SRCROOT="$MAIN_SRC" SRCTOP="$MAIN_SRC" \
   ROOT_BINARY_DIR="$BUILD" \
-  RAVYN_SDKROOT="$SDK" SYSROOT_DIR="$BUILD/sysroot" \
+  EDEN_SDKROOT="$SDK" SYSROOT_DIR="$BUILD/sysroot" \
   TOOLCHAIN="$TC" TOOLS="$TC/usr/bin" \
   CC="$TC/usr/bin/clang" CXX="$TC/usr/bin/clang++" \
   AR="$TC/usr/bin/ar" NM="$TC/usr/bin/nm" LD="$TC/usr/bin/ld64" \

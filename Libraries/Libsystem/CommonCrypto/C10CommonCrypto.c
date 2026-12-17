@@ -241,7 +241,7 @@ void CCHmac(uint32_t alg, const void *key, size_t keyLength,
 }
 
 /* --------------- item 1 (s10): CCHmac SPI (CommonHMacSPI.h) --------------
- * SDK: Developer/ravynOS.sdk/usr/include/Private/CommonCrypto/CommonHMacSPI.h
+ * SDK: Developer/EdenOS.sdk/usr/include/Private/CommonCrypto/CommonHMacSPI.h
  * gives the signatures; CommonDigestSPI.h gives the CCDigestAlg values
  * (MD5=3, SHA1=8, SHA224=9, SHA256=10, SHA384=11, SHA512=12).  Host probe
  * tools/tests/D3-hmac-probe.c pins CCHmacOutputSize() for every alg value

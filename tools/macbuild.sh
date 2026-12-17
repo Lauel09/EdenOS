@@ -109,7 +109,7 @@ if [ -n "$CCACHE_BIN" ]; then
 fi
 
 # arm64 (lane A3): per-arch objdir/sysroot/SDK so an arm64 run never
-# overwrites the x86_64 ../build/sysroot or ravynOS.sdk (top Makefile
+# overwrites the x86_64 ../build/sysroot or EdenOS.sdk (top Makefile
 # hardcodes both under ROOT_BINARY_DIR; command-line variables override
 # its plain `=` assignments). ROOT_BINARY_DIR stays ../build so the
 # shared dual-backend toolchain is reused (MK_TOOLCHAIN=no path).
@@ -120,9 +120,9 @@ fi
 # executables on this arm64 host. See Docs/arm64/A3.md.
 ARM64_BMAKE_ARGS=
 if [ "$ARCH" = arm64 ]; then
-    _tc="$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+    _tc="$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
     _ARM64_SYSROOT=${SYSROOT_DIR:-$BUILD_DIR/sysroot-arm64}
-    _ARM64_SDKROOT=${RAVYN_SDKROOT:-$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
+    _ARM64_SDKROOT=${EDEN_SDKROOT:-$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
     _ARM64_OBJDIR=${MAKEOBJDIRPREFIX:-$BUILD_DIR/out/arm64-obj}
     _wrapdir="$_ARM64_OBJDIR/tools"
     mkdir -p "$_wrapdir" "$_ARM64_SYSROOT" "$_ARM64_SDKROOT"
@@ -253,7 +253,7 @@ preflight() {
     if [ -d "$BUILD_DIR/Developer" ]; then
         size=$(du -sh "$BUILD_DIR/Developer" 2>/dev/null | cut -f1)
         note "cached toolchain" "$size in ${BUILD_DIR#"$ROOT"/}"
-        _tc=$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+        _tc=$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
         if [ -x "$_tc/usr/bin/clang" ] && [ -e "$_tc/usr/libexec/migcom" ]; then
             note "toolchain bundle" "present (clang + migcom) -- LLVM will not be recompiled"
         fi
@@ -294,12 +294,12 @@ record_stage() {
 
 stage_sentinel_ok() {
     _sr=${SYSROOT_DIR:-$BUILD_DIR/sysroot}
-    _sdk=${RAVYN_SDKROOT:-$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk}
+    _sdk=${EDEN_SDKROOT:-$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk}
     if [ "$ARCH" = arm64 ]; then
         _sr=$_ARM64_SYSROOT
         _sdk=$_ARM64_SDKROOT
     fi
-    _tc="$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+    _tc="$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
     case "$1" in
         version)      [ -f "$_sr/System/Library/CoreServices/SystemVersion.plist" ] ;;
         Developer)    [ -x "$_tc/usr/bin/clang" ] && [ -f "$_sdk/usr/include/stdlib.h" ] ;;
@@ -387,7 +387,7 @@ fi
 if [ "$ARCH" = arm64 ]; then
     set -- "TARGET_ARCH=$ARCH" \
         "SYSROOT_DIR=$_ARM64_SYSROOT" \
-        "RAVYN_SDKROOT=$_ARM64_SDKROOT" \
+        "EDEN_SDKROOT=$_ARM64_SDKROOT" \
         "MAKEOBJDIRPREFIX=$_ARM64_OBJDIR" \
         "HOST_CC=/usr/bin/clang" \
         "HOST_CXX=/usr/bin/clang++" \

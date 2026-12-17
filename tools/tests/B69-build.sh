@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# B69: build the DHCP client (ravyn-ipconfigd) and the B69 differential
+# B69: build the DHCP client (eden-ipconfigd) and the B69 differential
 # name-resolution probe for arm64, stage them into $SYSROOT (default
 # <eden>/build/sysroot-B69), and produce tools/tests/B69-probe.host.txt.
 set -eu
@@ -8,8 +8,8 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 MAIN=$(git -C "$ROOT" worktree list --porcelain | sed -n 's/^worktree //p' | head -1)
 BUILD=${EDEN_BUILD:-$MAIN/../build}
 SYSROOT=${SYSROOT:-$BUILD/sysroot-B69}
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$MAIN/../coord
 OUT=$ROOT/out/B69
 MDNS=$ROOT/BSD/usr.sbin/mDNSResponder
@@ -46,12 +46,12 @@ if ! diff -u "$GOLDEN" "$OUT/host1.txt" > "$OUT/golden.diff"; then
     exit 1
 fi
 
-$CC $TCFLAGS -o "$OUT/ravyn-ipconfigd" \
-    "$ROOT/SysApps/ipconfigd/ravyn-ipconfigd.c" \
+$CC $TCFLAGS -o "$OUT/eden-ipconfigd" \
+    "$ROOT/SysApps/ipconfigd/eden-ipconfigd.c" \
     -L"$SDK/usr/lib" -lSystem >>"$LOG" 2>&1 || {
-    echo "B69-build: FAIL ravyn-ipconfigd cross build (log $LOG)" >&2; exit 1; }
-file "$OUT/ravyn-ipconfigd" | grep -q arm64 || {
-    echo "B69-build: FAIL ravyn-ipconfigd not arm64" >&2; exit 1; }
+    echo "B69-build: FAIL eden-ipconfigd cross build (log $LOG)" >&2; exit 1; }
+file "$OUT/eden-ipconfigd" | grep -q arm64 || {
+    echo "B69-build: FAIL eden-ipconfigd not arm64" >&2; exit 1; }
 
 $CC $TCFLAGS -I "$MDNS/mDNSShared" -I "$DNSINFO" \
     -I "$SDK/usr/include/arpa" \
@@ -94,12 +94,12 @@ printf 'B69 %s B69-build\n' "$$" > "$COORD/buildlock/owner"
 mkdir -p "$SYSROOT/usr/libexec" "$SYSROOT/usr/local/bin" \
     "$SYSROOT/usr/local/share/B69" "$SYSROOT/System/Library/LaunchDaemons" \
     "$SYSROOT/usr/sbin"
-cp -f "$OUT/ravyn-ipconfigd" "$SYSROOT/usr/libexec/ravyn-ipconfigd"
-chmod 755 "$SYSROOT/usr/libexec/ravyn-ipconfigd"
+cp -f "$OUT/eden-ipconfigd" "$SYSROOT/usr/libexec/eden-ipconfigd"
+chmod 755 "$SYSROOT/usr/libexec/eden-ipconfigd"
 cp -f "$OUT/mDNSResponder" "$SYSROOT/usr/sbin/mDNSResponder"
 chmod 755 "$SYSROOT/usr/sbin/mDNSResponder"
-cp -f "$ROOT/SysApps/ipconfigd/org.ravyn.ipconfigd.plist" \
-    "$SYSROOT/System/Library/LaunchDaemons/org.ravyn.ipconfigd.plist"
+cp -f "$ROOT/SysApps/ipconfigd/org.eden.ipconfigd.plist" \
+    "$SYSROOT/System/Library/LaunchDaemons/org.eden.ipconfigd.plist"
 cp -f "$OUT/B69-probe" "$SYSROOT/usr/local/bin/B69-probe"
 chmod 755 "$SYSROOT/usr/local/bin/B69-probe"
 cp -f "$GOLDEN" "$SYSROOT/usr/local/share/B69/B69-probe.host.txt"
@@ -108,8 +108,8 @@ rm -rf "$COORD/buildlock"
 trap - EXIT INT TERM
 
 echo "B69-build: PASS host golden $(grep -c . "$GOLDEN") lines"
-for f in usr/libexec/ravyn-ipconfigd \
-    System/Library/LaunchDaemons/org.ravyn.ipconfigd.plist \
+for f in usr/libexec/eden-ipconfigd \
+    System/Library/LaunchDaemons/org.eden.ipconfigd.plist \
     usr/local/bin/B69-probe usr/local/share/B69/B69-probe.host.txt \
     usr/sbin/mDNSResponder; do
     printf 'B69-build: staged %s sha=%s\n' "$f" \

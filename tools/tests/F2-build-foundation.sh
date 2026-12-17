@@ -4,9 +4,9 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$ROOT"
 export TARGET_ARCH=arm64
 export SYSROOT_DIR="$ROOT/../build/sysroot-arm64"
-export RAVYN_SDKROOT="$ROOT/../build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+export EDEN_SDKROOT="$ROOT/../build/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 export MAKEOBJDIRPREFIX="$ROOT/../build/out/arm64-obj"
-VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR TARGET_ARCH RAVYN_SDKROOT SYSROOT_DIR TOOLS MACOS_VERSION_MIN SRCTOP OBJTOP MAKEOBJDIRPREFIX"
+VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR TARGET_ARCH EDEN_SDKROOT SYSROOT_DIR TOOLS MACOS_VERSION_MIN SRCTOP OBJTOP MAKEOBJDIRPREFIX"
 export SUBDIR=""
 for v in $VARS; do
     val=$(env -u SUBDIR bmake -V "$v" 2>/dev/null || true)
@@ -16,7 +16,7 @@ unset SUBDIR
 
 export TARGET_ARCH=arm64
 export SYSROOT_DIR="$ROOT/../build/sysroot-arm64"
-export RAVYN_SDKROOT="$ROOT/../build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+export EDEN_SDKROOT="$ROOT/../build/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 export MAKEOBJDIRPREFIX="$ROOT/../build/out/arm64-obj"
 if [ "$TARGET_ARCH" = "arm64" ] || [ "$TARGET_ARCH" = "aarch64" ]; then
     case "$SYSROOT_DIR" in *sysroot-arm64) ;; *) SYSROOT_DIR="$ROOT/../build/sysroot-arm64" ;; esac
@@ -24,8 +24,8 @@ fi
 _wrapdir="$MAKEOBJDIRPREFIX/tools"
 mkdir -p "$_wrapdir"
 if [ ! -x "$_wrapdir/clang-arm64" ]; then
-    printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang" --target=aarch64-apple-darwin "$@"\n' "$ROOT/../build/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain" > "$_wrapdir/clang-arm64"
-    printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang++" --target=aarch64-apple-darwin "$@"\n' "$ROOT/../build/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain" > "$_wrapdir/clang++-arm64"
+    printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang" --target=aarch64-apple-darwin "$@"\n' "$ROOT/../build/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain" > "$_wrapdir/clang-arm64"
+    printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang++" --target=aarch64-apple-darwin "$@"\n' "$ROOT/../build/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain" > "$_wrapdir/clang++-arm64"
     chmod +x "$_wrapdir/clang-arm64" "$_wrapdir/clang++-arm64"
 fi
 export CC="$_wrapdir/clang-arm64"
@@ -41,7 +41,7 @@ OBJS="NSNumber/NSNumber_BOOL.o NSNumber/NSNumber_BOOL_const.o NSNumber/NSConstan
 echo "F2-FOUNDATION: target=$TARGET_ARCH obj=$OBJ sysroot=$SYSROOT_DIR"
 for o in $OBJS; do rm -f "$ROOT/Frameworks/Foundation/$o" "$ROOT/Frameworks/Foundation/${o%.o}.d"; done
 cd "$ROOT/Frameworks/Foundation"
-env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT_DIR" RAVYN_SDKROOT="$RAVYN_SDKROOT" MAKEOBJDIRPREFIX="$MAKEOBJDIRPREFIX" $OBJS
+env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT_DIR" EDEN_SDKROOT="$EDEN_SDKROOT" MAKEOBJDIRPREFIX="$MAKEOBJDIRPREFIX" $OBJS
 for o in $OBJS; do
     if [ -f "$ROOT/Frameworks/Foundation/$o" ]; then
         cp -f "$ROOT/Frameworks/Foundation/$o" "$OBJ/$o"
@@ -54,21 +54,21 @@ FW="$OBJ/Foundation.framework/Versions/C/Foundation"
 echo "F2-FOUNDATION: relinking"
 "$CC" -arch "$TARGET_ARCH" -shared -dylib -o "$FW" \
   -Wl,-force_load,"$OBJ/libFoundation.a" \
-  --sysroot="$RAVYN_SDKROOT" \
+  --sysroot="$EDEN_SDKROOT" \
   -Wl,-current_version,1677.104.0 -Wl,-compatibility_version,300.0.0 \
   -Xlinker -reexport-lobjc \
-  -F"$RAVYN_SDKROOT/System/Library/Frameworks" \
+  -F"$EDEN_SDKROOT/System/Library/Frameworks" \
   -Wl,-reexport_framework,CoreFoundation -lSystem -licucore \
   -mmacos-version-min="$MACOS_VERSION_MIN" \
   -Wl,-install_name,/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
 cp -f "$ROOT/Frameworks/Foundation/Headers/Foundation/NSUUID.h" "$OBJ/Foundation.framework/Versions/C/Headers/"
 cp -f "$ROOT/Frameworks/Foundation/Headers/Foundation/Foundation.h" "$OBJ/Foundation.framework/Versions/C/Headers/"
 cp -f "$ROOT/Frameworks/Foundation/Headers/Foundation/NSObject.h" "$OBJ/Foundation.framework/Versions/C/Headers/"
-cp -f "$FW" "$RAVYN_SDKROOT/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+cp -f "$FW" "$EDEN_SDKROOT/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
 cp -f "$FW" "$SYSROOT_DIR/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
-cp -f "$ROOT/Frameworks/Foundation/Headers/Foundation/NSUUID.h" "$RAVYN_SDKROOT/System/Library/Frameworks/Foundation.framework/Versions/C/Headers/" 2>/dev/null || true
-cp -f "$ROOT/Frameworks/Foundation/Headers/Foundation/Foundation.h" "$RAVYN_SDKROOT/System/Library/Frameworks/Foundation.framework/Versions/C/Headers/" 2>/dev/null || true
-cp -f "$ROOT/Frameworks/Foundation/Headers/Foundation/NSObject.h" "$RAVYN_SDKROOT/System/Library/Frameworks/Foundation.framework/Versions/C/Headers/" 2>/dev/null || true
+cp -f "$ROOT/Frameworks/Foundation/Headers/Foundation/NSUUID.h" "$EDEN_SDKROOT/System/Library/Frameworks/Foundation.framework/Versions/C/Headers/" 2>/dev/null || true
+cp -f "$ROOT/Frameworks/Foundation/Headers/Foundation/Foundation.h" "$EDEN_SDKROOT/System/Library/Frameworks/Foundation.framework/Versions/C/Headers/" 2>/dev/null || true
+cp -f "$ROOT/Frameworks/Foundation/Headers/Foundation/NSObject.h" "$EDEN_SDKROOT/System/Library/Frameworks/Foundation.framework/Versions/C/Headers/" 2>/dev/null || true
 cp -f "$ROOT/Frameworks/Foundation/Headers/Foundation/NSUUID.h" "$SYSROOT_DIR/System/Library/Frameworks/Foundation.framework/Versions/C/Headers/" 2>/dev/null || true
 cp -f "$ROOT/Frameworks/Foundation/Headers/Foundation/Foundation.h" "$SYSROOT_DIR/System/Library/Frameworks/Foundation.framework/Versions/C/Headers/" 2>/dev/null || true
 cp -f "$ROOT/Frameworks/Foundation/Headers/Foundation/NSObject.h" "$SYSROOT_DIR/System/Library/Frameworks/Foundation.framework/Versions/C/Headers/" 2>/dev/null || true

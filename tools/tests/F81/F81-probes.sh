@@ -8,7 +8,7 @@ BUILD=${BUILD:-$(CDPATH= cd -- "$ROOT/../../build" && pwd -P)}
 COORD=${COORD:-$(CDPATH= cd -- "$ROOT/../../coord" && pwd -P)}
 SYSROOT=${SYSROOT:-$BUILD/sysroot-F81}
 SDK=${SDK:-$BUILD/out/arm64-obj-F81/sdk/ravynOS-arm64.sdk}
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 MIN=10.15
 SRC=$ROOT/tools/tests/F81
 OUT=$ROOT/out/F81

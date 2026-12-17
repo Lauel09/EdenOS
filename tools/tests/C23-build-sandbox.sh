@@ -2,13 +2,13 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd)
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 SYSROOT=$BUILD/sysroot-arm64
 OBJROOT=$BUILD/out/arm64-obj
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 cd "$ROOT"
 S="$ROOT/Libraries/Libsystem/libsystem_sandbox"
-BMAKEV="TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT RAVYN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$OBJROOT MACOS_VERSION_MIN=10.15"
+BMAKEV="TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT EDEN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$OBJROOT MACOS_VERSION_MIN=10.15"
 OBJ_S=$(cd "$S" && env -u SUBDIR bmake $BMAKEV -V .OBJDIR 2>/dev/null)
 (cd "$S" && env -u SUBDIR bmake $BMAKEV d7_rootless.o)
 mkdir -p "$OBJ_S"

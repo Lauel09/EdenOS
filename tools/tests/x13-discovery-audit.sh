@@ -3,10 +3,10 @@ set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$HERE/../.." && pwd)
 LOADER="$REPO/tools/bootloader/uefi_stub_arm64.c"
-BRIDGE="$REPO/Kernel/Extensions/IOPCIFamily/RavynPCIECAMBridge.cpp"
-VHID="$REPO/Kernel/Extensions/RavynVirtIOHID/RavynVirtIOHID.cpp"
-AHCI="$REPO/Kernel/Extensions/RavynAHCIPort/RavynAHCIPort.cpp"
-XHCI="$REPO/Kernel/Extensions/RavynXHCIPort/RavynXHCIPort.cpp"
+BRIDGE="$REPO/Kernel/Extensions/IOPCIFamily/EdenPCIECAMBridge.cpp"
+VHID="$REPO/Kernel/Extensions/EdenVirtIOHID/EdenVirtIOHID.cpp"
+AHCI="$REPO/Kernel/Extensions/EdenAHCIPort/EdenAHCIPort.cpp"
+XHCI="$REPO/Kernel/Extensions/EdenXHCIPort/EdenXHCIPort.cpp"
 P="$REPO/out/X13"
 mkdir -p "$P"
 fail=0

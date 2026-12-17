@@ -3,8 +3,8 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 SYSROOT=$BUILD/sysroot-arm64
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$ROOT/../coord
 OUT=$ROOT/out/B1
 LOG=$OUT/build.log
@@ -45,7 +45,7 @@ build_kext() {
     env \
       ROOT_SOURCE_DIR="$ROOT" SRCROOT="$ROOT" SRCTOP="$ROOT" \
       ROOT_BINARY_DIR="$BUILD" \
-      RAVYN_SDKROOT="$SDK" SYSROOT_DIR="$SYSROOT" \
+      EDEN_SDKROOT="$SDK" SYSROOT_DIR="$SYSROOT" \
       TOOLCHAIN="$TC" TOOLS="$TC/usr/bin" \
       CC="$TC/usr/bin/clang" CXX="$TC/usr/bin/clang++" \
       AR="$TC/usr/bin/ar" NM="$TC/usr/bin/nm" LD="$TC/usr/bin/ld64" \
@@ -72,7 +72,7 @@ build_kext() {
 lock_acquire
 : > "$LOG"
 build_kext IONetworkingFamily
-build_kext RavynVirtIONet
+build_kext EdenVirtIONet
 
 for _prog in B1-netprobe B1-regprobe; do
     "$TC/usr/bin/clang" -w -O1 --target=aarch64-apple-darwin19 -mmacos-version-min=10.15 --sysroot="$SDK" \
@@ -90,23 +90,23 @@ for _prog in B1-netprobe B1-regprobe; do
 done
 
 "$TC/usr/bin/clang" -w -O1 --target=aarch64-apple-darwin19 -mmacos-version-min=10.15 --sysroot="$SDK" \
-    -I"$ROOT/Frameworks" -o "$OUT/ravyn-ifnamer" \
-    "$ROOT/Kernel/Extensions/IONetworkingFamily/ifnamer/ravyn-ifnamer.c" \
+    -I"$ROOT/Frameworks" -o "$OUT/eden-ifnamer" \
+    "$ROOT/Kernel/Extensions/IONetworkingFamily/ifnamer/eden-ifnamer.c" \
     -F"$SDK/System/Library/Frameworks" -framework IOKit -framework CoreFoundation \
     -L"$SDK/usr/lib" -lSystem >>"$LOG" 2>&1 || {
-    echo "B1-build: FAIL ravyn-ifnamer cross build (log $LOG)" >&2
+    echo "B1-build: FAIL eden-ifnamer cross build (log $LOG)" >&2
     exit 1
 }
-file "$OUT/ravyn-ifnamer" | grep -q arm64 || { echo "B1-build: FAIL ravyn-ifnamer not arm64" >&2; exit 1; }
+file "$OUT/eden-ifnamer" | grep -q arm64 || { echo "B1-build: FAIL eden-ifnamer not arm64" >&2; exit 1; }
 mkdir -p "$SYSROOT/usr/libexec" "$SYSROOT/System/Library/LaunchDaemons"
-cp -f "$OUT/ravyn-ifnamer" "$SYSROOT/usr/libexec/ravyn-ifnamer"
-chmod 755 "$SYSROOT/usr/libexec/ravyn-ifnamer"
-cp -f "$ROOT/Kernel/Extensions/IONetworkingFamily/ifnamer/org.ravyn.ifnamer.plist" \
-    "$SYSROOT/System/Library/LaunchDaemons/org.ravyn.ifnamer.plist"
-echo "B1-build: staged ravyn-ifnamer $(file -b "$OUT/ravyn-ifnamer")" | tee -a "$LOG"
+cp -f "$OUT/eden-ifnamer" "$SYSROOT/usr/libexec/eden-ifnamer"
+chmod 755 "$SYSROOT/usr/libexec/eden-ifnamer"
+cp -f "$ROOT/Kernel/Extensions/IONetworkingFamily/ifnamer/org.eden.ifnamer.plist" \
+    "$SYSROOT/System/Library/LaunchDaemons/org.eden.ifnamer.plist"
+echo "B1-build: staged eden-ifnamer $(file -b "$OUT/eden-ifnamer")" | tee -a "$LOG"
 
-for sym in _start _stop RavynVirtIONet; do
-    "$TC/usr/bin/nm" -g "$SYSROOT/System/Library/Extensions/RavynVirtIONet.kext/Contents/MacOS/RavynVirtIONet" 2>/dev/null | grep -q " $sym\$" ||
-        echo "B1-build: WARN RavynVirtIONet symbol $sym not global" | tee -a "$LOG"
+for sym in _start _stop EdenVirtIONet; do
+    "$TC/usr/bin/nm" -g "$SYSROOT/System/Library/Extensions/EdenVirtIONet.kext/Contents/MacOS/EdenVirtIONet" 2>/dev/null | grep -q " $sym\$" ||
+        echo "B1-build: WARN EdenVirtIONet symbol $sym not global" | tee -a "$LOG"
 done
 echo "B1-build: PASS"

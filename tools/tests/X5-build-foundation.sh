@@ -14,7 +14,7 @@ LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR \
 PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN \
 MACOSX_DEPLOYMENT_TARGET RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
 XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
-RAVYN_SDKROOT RAVYN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
+EDEN_SDKROOT EDEN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
 MAKEOBJDIRPREFIX TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT \
 MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_CC HOST_CXX HOST_LD"
 export SUBDIR=""
@@ -55,15 +55,15 @@ echo "X5: relinking Foundation dylib"
 FW="$OBJ/Foundation.framework/Versions/C/Foundation"
 "$TOOLS/clang" -shared -dylib -o "$FW" \
   -Wl,-force_load,"$OBJ/libFoundation.a" \
-  --sysroot="$RAVYN_SDKROOT" \
+  --sysroot="$EDEN_SDKROOT" \
   -Wl,-current_version,1677.104.0 -Wl,-compatibility_version,300.0.0 \
   -Xlinker -reexport-lobjc \
-  -F"$RAVYN_SDKROOT/System/Library/Frameworks" \
+  -F"$EDEN_SDKROOT/System/Library/Frameworks" \
   -Wl,-reexport_framework,CoreFoundation -lSystem -licucore \
   -mmacos-version-min="$MACOS_VERSION_MIN" \
   -Wl,-install_name,/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
 
 echo "X5: installing Foundation dylib"
-cp -f "$FW" "$RAVYN_SDKROOT/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+cp -f "$FW" "$EDEN_SDKROOT/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
 cp -f "$FW" "$SYSROOT_DIR/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
 echo "X5: Foundation rebuilt"

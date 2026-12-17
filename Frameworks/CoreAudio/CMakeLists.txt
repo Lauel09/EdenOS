@@ -10,7 +10,7 @@ add_framework_bundle(CoreAudio
 target_include_directories(CoreAudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_sources(CoreAudio PRIVATE AudioHardware.c HALEngine.c)
 target_compile_options(CoreAudio PRIVATE
-    -isysroot${RAVYN_SDKROOT}
+    -isysroot${EDEN_SDKROOT}
     -mmacos-version-min=${MACOS_VERSION_MIN}
     -std=c11
     -fblocks

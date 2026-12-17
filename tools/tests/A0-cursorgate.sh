@@ -48,7 +48,7 @@ cp -f "$ROOT/../build/sysroot/usr/local/bin/WindowServer" \
 
 sh "$ROOT/tools/tests/w2-xnu-boot.sh" \
     --boot-args -s --no-build --fast \
-    --test-job "$ROOT/tools/tests/org.ravyn.w2cursor.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.w2cursor.plist" \
     --serial-input "$ROOT/tools/tests/A0-cursor-serial.txt" \
     --input-script "$ROOT/tools/tests/A0-cursor.qmp" \
     --screendump "$OUT/p1.ppm@A0CUR-POS1-42" \

@@ -17,7 +17,7 @@
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 LOG=$BUILD/build-frameworks-probe.log
 
 [ -d "$SDK/usr/include" ] || { echo "SKIP: no built SDK at $SDK (run tools/macbuild.sh --stage Developer)"; exit 2; }
@@ -41,7 +41,7 @@ check_file "$BUILD/sysroot/System/Library/Frameworks/CoreFoundation.framework/Ve
 check_file "$SDK/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
 check_file "$BUILD/sysroot/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
 
-CLANG=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang
+CLANG=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang
 cat >"$BUILD/w6-launchctl-probe.c" <<'EOF'
 #include <CoreFoundation/CFPriv.h>
 int main(void) { return 0; }

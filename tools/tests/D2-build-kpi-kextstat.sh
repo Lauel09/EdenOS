@@ -3,15 +3,15 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=${D2_BUILD:-$ROOT/../build}
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 SYSROOT=$BUILD/sysroot
 # Lane A8: GATE_ARCH=arm64 builds --target=aarch64-apple-darwin against
 # ravynOS-arm64.sdk and stages into sysroot-arm64; default is x86_64.
 GATE_ARCH=${GATE_ARCH:-x86_64}
 TARGET_FLAG=
 if [ "$GATE_ARCH" = arm64 ]; then
-  SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+  SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
   SYSROOT=$BUILD/sysroot-arm64
   TARGET_FLAG="--target=aarch64-apple-darwin"
 fi

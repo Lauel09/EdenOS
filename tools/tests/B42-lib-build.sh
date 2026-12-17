@@ -6,8 +6,8 @@ RT=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/nul
 [ -n "$RT" ] && [ -d "$RT/coord" ] || RT=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")
 REALBASE=$RT/build
 SYSROOT=${SYSROOT:-$REALBASE/sysroot-B42}
-SDK=$REALBASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$REALBASE/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$REALBASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$REALBASE/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 LOCK=$RT/coord/buildlock
 OUT=$ROOT/out/B42
 OBJ=$REALBASE/out/arm64-obj-B42

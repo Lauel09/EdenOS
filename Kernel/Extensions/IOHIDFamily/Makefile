@@ -102,7 +102,7 @@ CFLAGS = -Wno-implicit-int-conversion -Wno-sign-conversion \
         -DOMITPENDINGKEYCAPS \
 	-I${.CURDIR}/IOHIDSystem -I${.CURDIR} -I${.CURDIR}/IOHIDFamily \
 	-I${.CURDIR}/IOHIDSystem/IOKit/hidsystem \
-        -I${RAVYN_SDKROOT}/usr/local/include/kernel \
+        -I${EDEN_SDKROOT}/usr/local/include/kernel \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/iokit \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/bsd \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/libkern \
@@ -111,11 +111,11 @@ CFLAGS = -Wno-implicit-int-conversion -Wno-sign-conversion \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/san \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/security \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk \
-	-include${RAVYN_SDKROOT}/usr/include/i386/endian.h \
-	-include${RAVYN_SDKROOT}/usr/local/include/kernel/os/object.h \
+	-include${EDEN_SDKROOT}/usr/include/i386/endian.h \
+	-include${EDEN_SDKROOT}/usr/local/include/kernel/os/object.h \
 	${CFLAGS.${.TARGET}}
 
-LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 	-fuse-ld=${LD}
 
 CFLAGS.IOHIDSystem.o = -include${.CURDIR}/IOHIDFamily/IOHIDElement.h
@@ -125,16 +125,16 @@ all: copyheaders
 
 copyheaders:
 	cp -fv ${.CURDIR}/IOHIDFamily/IOHIDInterface.h \
-	    ${RAVYN_SDKROOT}${SLF}/IOKit.framework/Headers/hid/
-	mkdir -p ${RAVYN_SDKROOT}${SLF}/IOKit.framework/Headers/usb
-	touch ${RAVYN_SDKROOT}${SLF}/IOKit.framework/Headers/usb/IOUSBHostFamily.h
-	mkdir -p ${RAVYN_SDKROOT}${SLF}/IOKit.framework/Headers/hidsystem
+	    ${EDEN_SDKROOT}${SLF}/IOKit.framework/Headers/hid/
+	mkdir -p ${EDEN_SDKROOT}${SLF}/IOKit.framework/Headers/usb
+	touch ${EDEN_SDKROOT}${SLF}/IOKit.framework/Headers/usb/IOUSBHostFamily.h
+	mkdir -p ${EDEN_SDKROOT}${SLF}/IOKit.framework/Headers/hidsystem
 	cp -fv ${.CURDIR}/IOHIDFamily/IOHIDUsageTables.h \
-	    ${RAVYN_SDKROOT}${SLF}/IOKit.framework/Headers/hidsystem
-	mkdir -p ${RAVYN_SDKROOT}/usr/local/include/kernel/IOKit/hid
-	cp -fv ${.CURDIR}/IOHIDFamily/*.h ${RAVYN_SDKROOT}/usr/local/include/kernel/IOKit/hid/
-	mkdir -p ${RAVYN_SDKROOT}/usr/local/include/kernel/IOKit/hidevent
-	cp -fv ${.CURDIR}/IOHIDFamily/*.h ${RAVYN_SDKROOT}/usr/local/include/kernel/IOKit/hidevent/
+	    ${EDEN_SDKROOT}${SLF}/IOKit.framework/Headers/hidsystem
+	mkdir -p ${EDEN_SDKROOT}/usr/local/include/kernel/IOKit/hid
+	cp -fv ${.CURDIR}/IOHIDFamily/*.h ${EDEN_SDKROOT}/usr/local/include/kernel/IOKit/hid/
+	mkdir -p ${EDEN_SDKROOT}/usr/local/include/kernel/IOKit/hidevent
+	cp -fv ${.CURDIR}/IOHIDFamily/*.h ${EDEN_SDKROOT}/usr/local/include/kernel/IOKit/hidevent/
 
 SUBDIR = IOHIDSystem
 #SUBDIR += HID
@@ -145,12 +145,12 @@ SUBDIR = IOHIDSystem
 # usr/include/i386/endian.h -> arm/endian.h in the arm64 SDK.
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 CFLAGS := ${CFLAGS:N*i386/endian.h}
-# XNU_KERNEL_PRIVATE + CONFIG_EMBEDDED match the embedded BCM2837 kernel (OSMetaClass.h:161/171): vtable padding 0. ravyn-arm64-private.h supplies C11 atomics + kqueue_id_t for the private/EXPORT_HDRS headers (TARGET_OS_IPHONE=1 breaks IOHIDSystem.cpp: SDK IOHIDEvent.h redefines the in-tree class).
+# XNU_KERNEL_PRIVATE + CONFIG_EMBEDDED match the embedded BCM2837 kernel (OSMetaClass.h:161/171): vtable padding 0. eden-arm64-private.h supplies C11 atomics + kqueue_id_t for the private/EXPORT_HDRS headers (TARGET_OS_IPHONE=1 breaks IOHIDSystem.cpp: SDK IOHIDEvent.h redefines the in-tree class).
 CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED -DXNU_KERNEL_PRIVATE \
-	-F${RAVYN_SDKROOT}/System/Library/Frameworks \
+	-F${EDEN_SDKROOT}/System/Library/Frameworks \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/iokit \
-	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/ravyn-arm64-private.h \
-	-include${RAVYN_SDKROOT}/usr/include/arm/endian.h \
+	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/eden-arm64-private.h \
+	-include${EDEN_SDKROOT}/usr/include/arm/endian.h \
 	-include IOKit/IOInterrupts.h
 LDFLAGS += --target=aarch64-apple-darwin19
 # 12377 kernel headers: OSMetaClassBase::_ptmf2ptf lost its arm64 PAC

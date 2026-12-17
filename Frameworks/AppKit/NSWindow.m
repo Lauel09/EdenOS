@@ -232,7 +232,7 @@ const float WSWindowEdgePad = 2;
 
     /* Apple's window numbers are small integers; the pointer truncation
      * used here before made the shm surface name exceed PSHMNAMLEN (31)
-     * on arm64 (e.g. /org.ravyn.desk/43/win/1148000000). */
+     * on arm64 (e.g. /org.eden.desk/43/win/1148000000). */
     _number = ++sNextWindowNumber;
     _styleMask=styleMask;
     _frame=[self frameRectForContentRect:contentRect];

@@ -76,7 +76,7 @@ EXTRA
     # AppKit needs WindowServer; the app itself logs "Failed to locate
     # service" without it (same start sequence as Y9-app-serial.txt).
     echo '/sbin/mount_hfs -o update /dev/disk1s1 /'
-    echo '/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.d16ws.plist'
+    echo '/bin/launchctl load /System/Library/LaunchDaemons/org.eden.d16ws.plist'
     echo '/bin/sleep 15'
     echo '/usr/local/bin/d5_appkit'
     echo 'sleep 8'
@@ -98,7 +98,7 @@ echo "D5-gate: boot in $SLOT -> $OUT"
 reached=0
 for attempt in 1 2; do
     sh tools/xnu-boot.sh --boot-args -s --fast \
-        --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+        --test-job "$ROOT/tools/tests/org.eden.d16ws.plist" \
         --serial-input "$WORK/serial.txt" --stop-on 'D5ALL-42-DONE' \
         --secs 900 --out "$OUT" \
         --screendump "$OUT/app.ppm@D5P:appkit:quit" \

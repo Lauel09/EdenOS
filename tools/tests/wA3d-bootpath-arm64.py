@@ -64,7 +64,7 @@ EXTRA_BOOT = [
     "bin/zsh", "usr/bin/false", "sbin/fsck", "sbin/mount_hfs",
     "sbin/newfs_hfs", "sbin/dmesg", "sbin/reboot", "sbin/shutdown",
     "sbin/halt", "sbin/poweroff", "usr/libexec/path_helper",
-    "usr/libexec/ravyn-loadagents",
+    "usr/libexec/eden-loadagents",
 ]
 # tools/mkimage.sh stage_minimal_root copies these from BSD/etc.
 MKIMAGE_ETC = ["passwd", "group", "master.passwd", "shells", "profile",

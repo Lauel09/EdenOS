@@ -32,7 +32,7 @@
 #   tools/mkimage.sh --root ../build/stage --boot-image BOOT/BOOTX64.BIN \
 #                    --format both -o out/ravynos.iso --verify
 #   tools/mkimage.sh --root stage --efi-payload EFI/BOOT/BOOTX64.EFI \
-#                    --kernel Kernel/ravynkern/KERNEL.ELF \
+#                    --kernel Kernel/edenkern/KERNEL.ELF \
 #                    --shell tools/shell/SHELL.EFI --format both -o out/uefi
 #
 # Every output gets a sibling .manifest.txt (deterministic, one line per file)
@@ -447,9 +447,9 @@ stage_minimal_root() {
     chmod 600 "$STAGE/root/private/etc/master.passwd" 2>/dev/null || true
     # Gate-only test jobs (W1's WindowServer draw proof, etc.) are installed
     # by xnu-boot --test-job for specific gates; they are not part of a
-    # production root volume.  Leaving org.ravyn.d16ws-app in a real image
+    # production root volume.  Leaving org.eden.d16ws-app in a real image
     # launches WindowServer and its D16 crash pollutes the boot verdict.
-    rm -f "$STAGE/root/System/Library/LaunchDaemons"/org.ravyn.d16ws*.plist
+    rm -f "$STAGE/root/System/Library/LaunchDaemons"/org.eden.d16ws*.plist
 }
 
 ensure_denim_elf() {
@@ -1218,7 +1218,7 @@ write_real() {
     # The combined image boots to login on AHCI/IDE (BSD root disk0s1 via
     # IOFDiskPartitionScheme), but not from a USB stick: no USB host /
     # mass-storage driver is staged in the ESP (Kernel/Extensions/Makefile
-    # leaves RavynXHCIPort unbuilt and IOUSBFamily fails to link — see
+    # leaves EdenXHCIPort unbuilt and IOUSBFamily fails to link — see
     # Docs/handoff/E2.md), so the XHCI device never becomes an IOMedia and
     # IOFindBSDRoot waits forever.  Until that stack lands, also emit the
     # proven two-drive bundle: an MBR-wrapped HFS root disk plus the bare FAT

@@ -21,7 +21,7 @@ sh tools/tests/B1-build-abi-probe.sh > "$REL-build.log" 2>&1 || {
 XNU_BOOT_FAST=1 sh tools/tests/B1-runboot.sh "$OUT" \
     --boot-args -s \
     --serial-input "$ROOT/tools/tests/B1-abi-serial.txt" \
-    --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.d16ws.plist" \
     --stop-on 'B1ABI-DONE-42' \
     --secs "${B1_SECS:-600}" --out "$REL" > "$REL-run.log" 2>&1 || {
     echo "B1-gate FAIL: guest boot failed"; tail -20 "$REL-run.log"; exit 1; }

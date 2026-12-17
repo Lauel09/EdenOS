@@ -211,24 +211,24 @@ xpc_connection_create(const char *name, dispatch_queue_t targetq)
 	conn->xc_suspend_count = 1;
 
 	/* Create send queue */
-	asprintf(&qname, "com.ravynos.xpc.connection.sendq.%p", conn);
+	asprintf(&qname, "com.edenos.xpc.connection.sendq.%p", conn);
 	conn->xc_send_queue = dispatch_queue_create(qname, NULL);
 
 	/* Sends issued before the first resume/activate are held here
 	 * until activation (host probe C113); suspend() does not hold
 	 * sends, only receives. */
-	asprintf(&qname, "com.ravynos.xpc.connection.heldq.%p", conn);
+	asprintf(&qname, "com.edenos.xpc.connection.heldq.%p", conn);
 	conn->xc_held_queue = dispatch_queue_create(qname, NULL);
 	dispatch_suspend(conn->xc_held_queue);
 
 	/* Create recv queue */
-	asprintf(&qname, "com.ravynos.xpc.connection.recvq.%p", conn);
+	asprintf(&qname, "com.edenos.xpc.connection.recvq.%p", conn);
 	conn->xc_recv_queue = dispatch_queue_create(qname, NULL);
 
 	/* Target queue: as on macOS, the default is a private serial queue, not
 	 * the main queue (a sync send from the main thread would deadlock, and a
 	 * server's handlers would depend on the main queue draining). */
-	asprintf(&qname, "com.ravynos.xpc.connection.targetq.%p", conn);
+	asprintf(&qname, "com.edenos.xpc.connection.targetq.%p", conn);
 	conn->xc_default_target_queue = dispatch_queue_create(qname, NULL);
 	conn->xc_target_queue = targetq ? targetq : conn->xc_default_target_queue;
 

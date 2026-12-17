@@ -7,15 +7,15 @@
 # 2. Compile tools/tests/a16-offscreen.m against the arm64 SDK and stage it
 #    as /usr/local/bin/a16-offscreen.
 # 3. Stage the System colour list (menu/button catalog colours) and the
-#    RavynDesktop AppKit demo app.
+#    EdenDesktop AppKit demo app.
 #
 # Exit: 0 = PASS, 2 = prerequisites missing, 1 = failure.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 SYSROOT=$BUILD/sysroot-arm64
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$ROOT/../coord
 OBJROOT="$BUILD/out/arm64-obj$ROOT"
 OUT="$ROOT/out/A16"
@@ -88,15 +88,15 @@ chmod 755 "$SYSROOT/usr/local/bin/a16-offscreen"
 cp -f SystemLibrary/Colors/*.clr "$SYSROOT/System/Library/Colors/"
 CT_RES="$SYSROOT/System/Library/Frameworks/CoreText.framework/Versions/A/Resources"
 mkdir -p "$SYSROOT/private/etc/fonts" "$SYSROOT/System/Library/Fonts" "$CT_RES/Fonts"
-cp -f Frameworks/CoreText/fonts.conf.ravyn "$SYSROOT/private/etc/fonts/fonts.conf"
+cp -f Frameworks/CoreText/fonts.conf.eden "$SYSROOT/private/etc/fonts/fonts.conf"
 for f in Inter-Medium.ttf NimbusSans-Regular.ttf NimbusRoman-Regular.ttf; do
     cp -f "SystemLibrary/Fonts/TTF/$f" "$SYSROOT/System/Library/Fonts/"
     cp -f "SystemLibrary/Fonts/TTF/$f" "$CT_RES/Fonts/"
 done
 lock_release
 
-lock_acquire "build RavynDesktopApp"
-make -C "$ROOT/SysApps/RavynDesktop/app" install TARGET_ARCH=arm64 \
+lock_acquire "build EdenDesktopApp"
+make -C "$ROOT/SysApps/EdenDesktop/app" install TARGET_ARCH=arm64 \
     >"$OUT/demo-build.log" 2>&1 || {
     lock_release
     tail -20 "$OUT/demo-build.log" >&2

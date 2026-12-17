@@ -13,9 +13,9 @@ CFLAGS += -mmacos-version-min=${MACOS_VERSION_MIN} -Wno-nullability-completeness
 LDFLAGS += -mmacos-version-min=${MACOS_VERSION_MIN}
 .endif
 
-.if defined(RAVYN_SDKROOT)
-CFLAGS += --sysroot=${RAVYN_SDKROOT}
-LDFLAGS += --sysroot=${RAVYN_SDKROOT}
+.if defined(EDEN_SDKROOT)
+CFLAGS += --sysroot=${EDEN_SDKROOT}
+LDFLAGS += --sysroot=${EDEN_SDKROOT}
 .else
 .if defined(SDKROOT)
 CFLAGS += --sysroot=${SDKROOT}

@@ -10,9 +10,9 @@ OUT=${1:-out/Z5-session}
 # Install the edited loader into this worktree's private sysroot.  The merger
 # build installs it via BSD/libexec/getty/Makefile.  Make the target writable
 # first: a prior gate run leaves it 0555.
-chmod u+w "$ROOT/../build/sysroot/usr/libexec/ravyn-loadagents" 2>/dev/null || true
-cp BSD/libexec/ravyn-loadagents "$ROOT/../build/sysroot/usr/libexec/ravyn-loadagents"
-chmod 0555 "$ROOT/../build/sysroot/usr/libexec/ravyn-loadagents"
+chmod u+w "$ROOT/../build/sysroot/usr/libexec/eden-loadagents" 2>/dev/null || true
+cp BSD/libexec/eden-loadagents "$ROOT/../build/sysroot/usr/libexec/eden-loadagents"
+chmod 0555 "$ROOT/../build/sysroot/usr/libexec/eden-loadagents"
 
 sh "$HERE/Z5-boot.sh" "$OUT" --serial-expect 'login: ' \
     --test-job "$HERE/Z5-agentsetup.plist" \
@@ -42,7 +42,7 @@ agent_ok   = any("Z5AGENTDOMAINOK" in l for l in seg)
 agent_uid  = any(l == "0" for l in seg)
 user_rc    = val("Z5-USERLIST-RC=")
 sys_rc     = val("Z5-SYSLIST-RC=")
-agent_seen_user = any("org.ravyn.z5agent" in l for l in seg)
+agent_seen_user = any("org.eden.z5agent" in l for l in seg)
 
 print("loader recorded domain      :", state_bg, "|", "PASS" if state_bg else "FAIL")
 print("agent LimitLoadToSessionType: Background:", limit_bg,

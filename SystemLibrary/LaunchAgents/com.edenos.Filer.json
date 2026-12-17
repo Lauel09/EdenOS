@@ -1,0 +1,18 @@
+{
+  "EnvironmentVariables": {
+    "ASL_DISABLE": "1"
+  },
+  "MachServices": {
+    "com.edenos.Filer": {
+      "HostSpecialPort": 11
+    }
+  },
+  "EnableTransactions": true,
+  "ProgramArguments": [
+    "/System/Library/CoreServices/Filer.app/Contents/ravynOS/Filer",
+    "--desktop"
+  ],
+  "RunAtLoad": false,
+  "KeepAlive": true,
+  "Label": "com.edenos.Filer"
+}

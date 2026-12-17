@@ -18,9 +18,9 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 SYSROOT=$BUILD/sysroot-arm64
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$ROOT/../coord
 cd "$ROOT" || exit 1
 
@@ -48,7 +48,7 @@ export CC="$_wrapdir/clang-arm64" CXX="$_wrapdir/clang++-arm64"
 export MAKEOBJDIRPREFIX="$BUILD/out/arm64-obj"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
 export SYSROOT_DIR="$SYSROOT"
-export RAVYN_SDKROOT="$SDK"
+export EDEN_SDKROOT="$SDK"
 export TARGET_ARCH=arm64
 export HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
 export CFLAGS="-Wno-incompatible-sysroot"
@@ -63,7 +63,7 @@ LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR \
 PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN \
 MACOSX_DEPLOYMENT_TARGET RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
 XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
-RAVYN_SDKROOT_MACOSX TARGET_TRIPLE \
+EDEN_SDKROOT_MACOSX TARGET_TRIPLE \
 TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT \
 MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
 # NOTE: values are accumulated as positional parameters, not a word string:
@@ -76,7 +76,7 @@ for v in $VARS; do
     [ -n "$val" ] && set -- "$@" "$v=$val"
 done
 unset SUBDIR
-set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT RAVYN_SDKROOT=$SDK \
+set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT EDEN_SDKROOT=$SDK \
     MAKEOBJDIRPREFIX=$BUILD/out/arm64-obj HOST_CC=/usr/bin/clang \
     HOST_CXX=/usr/bin/clang++
 
@@ -91,11 +91,11 @@ fwbin() { # $1=framework $2=version-letter
 # which arm64 libSystem does not export (host probe:
 # out/A12/probe/p.c -> base.o has $INODE64/$1050 even with -D flags, since
 # the header redefines them to 0). The in-tree source header
-# Developer/ravynOS.sdk/usr/include/sys/cdefs.h (identical to the x86_64
+# Developer/EdenOS.sdk/usr/include/sys/cdefs.h (identical to the x86_64
 # SDK copy) has the host-SDK arch guard: non-x86 -> 1/1, plain symbols.
 # Sync that one header into the arm64 SDK; on a header change drop the
 # Foundation objects (bmake does not rebuild on header changes).
-SRCCDEFS="$ROOT/Developer/ravynOS.sdk/usr/include/sys/cdefs.h"
+SRCCDEFS="$ROOT/Developer/EdenOS.sdk/usr/include/sys/cdefs.h"
 SDKCDEFS="$SDK/usr/include/sys/cdefs.h"
 FDNOBJ="$BUILD/out/arm64-obj$ROOT/Frameworks/Foundation"
 if ! cmp -s "$SRCCDEFS" "$SDKCDEFS"; then

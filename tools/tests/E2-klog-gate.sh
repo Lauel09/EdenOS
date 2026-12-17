@@ -15,7 +15,7 @@ fail() { echo "E2-klog FAIL: $*" >&2; exit 1; }
 
 [ "$(df -g "$ROOT" | awk 'NR==2{print $4}')" -ge 10 ] || fail "less than 10 GiB free"
 mkdir -p "$OUT"
-sh "$ROOT/tools/tests/E2-build-kext.sh" RavynAHCIPort > "$OUT/build.log" 2>&1 || fail "AHCI kext build"
+sh "$ROOT/tools/tests/E2-build-kext.sh" EdenAHCIPort > "$OUT/build.log" 2>&1 || fail "AHCI kext build"
 sh "$ROOT/tools/tests/E2-build-kext.sh" msdosfs >> "$OUT/build.log" 2>&1 || fail "msdosfs kext build"
 sh "$ROOT/tools/tests/E2-build-mountmsdos.sh" >> "$OUT/build.log" 2>&1 || fail "mount_msdos build"
 sh "$ROOT/tools/tests/E2-build-fsync.sh" >> "$OUT/build.log" 2>&1 || fail "sync helper build"
@@ -26,7 +26,7 @@ sh "$ROOT/tools/tests/E2-build-klogcopy.sh" >> "$OUT/build.log" 2>&1 || fail "lo
 /usr/bin/python3 - <<'PY'
 import plistlib, pathlib, os
 base = pathlib.Path(os.environ['BUILD_SYSROOT']) / 'System/Library/Extensions'
-a = base / 'RavynAHCIPort.kext/Contents/Info.plist'
+a = base / 'EdenAHCIPort.kext/Contents/Info.plist'
 with open(a, 'rb') as f: d = plistlib.load(f)
 d.setdefault('OSBundleLibraries', {})['com.apple.filesystems.msdosfs'] = '1.0'
 with open(a, 'wb') as f: plistlib.dump(d, f)

@@ -15,7 +15,7 @@ cd "$ROOT" || exit 2
 mkdir -p "$OUT"
 
 export SUBDIR=""
-for v in TOOLS RAVYN_SDKROOT SYSROOT_DIR; do
+for v in TOOLS EDEN_SDKROOT SYSROOT_DIR; do
     val=$(env -u SUBDIR bmake -V "$v" 2>/dev/null || true)
     [ -n "$val" ] && export "$v=$val"
 done
@@ -28,7 +28,7 @@ clang -framework Foundation "$HERE/C6-dirprobe.m" -o "/tmp/C6-host-$N" \
 "/tmp/C6-host-$N" > "/tmp/C6-host-$N.txt"
 
 echo "C6: compiling guest probe"
-"$TOOLS/clang" -mmacos-version-min=10.15 --sysroot="$RAVYN_SDKROOT" \
+"$TOOLS/clang" -mmacos-version-min=10.15 --sysroot="$EDEN_SDKROOT" \
     -F"$SYSROOT_DIR/System/Library/Frameworks" \
     -o "$SYSROOT_DIR/usr/local/bin/C6-dirprobe" "$HERE/C6-dirprobe.m" \
     -framework Foundation -lSystem 2>"$OUT/C6-guest-compile.err" || {

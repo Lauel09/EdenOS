@@ -29,7 +29,7 @@ if [ -d "$PARENT/build/Developer" ]; then BUILD=$PARENT/build
 else BUILD=$PARENT/../build; fi
 
 TOOLCHAIN=$BUILD/Developer/Toolchains/Default.xctoolchain
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 HOST_SDK=${HOST_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk}
 GMAKE=
 INSTALL=

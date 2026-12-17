@@ -34,7 +34,7 @@
  * (w1-build-ws.sh, bmake windowserver) link the stub archive unconditionally,
  * so embedding the implementation here is the only way every build path gets
  * Apple-faithful key translation. */
-#include "libxkbcommon/ravyn-xkb-impl.h"
+#include "libxkbcommon/eden-xkb-impl.h"
 
 double clipTo(double val, double min, double max) {
     if(val < min) val = min;
@@ -109,7 +109,7 @@ static BOOL z1_is_numpad_evdev(uint32_t evdev) {
  * right Control never asserts XKB's Control modifier.  The evdev values below
  * are the keycode-8 aliases in C9_US_KEYMAP (SDK: linux/input-event-codes.h;
  * keymap: CoreServices/WindowServer/libxkbcommon/include/xkbcommon/
- * ravyn-us-keymap.h).  Physical kVK_* values stay in w2_evdev_to_kvk. */
+ * eden-us-keymap.h).  Physical kVK_* values stay in w2_evdev_to_kvk. */
 static uint32_t z1_xkb_evdev(uint32_t evdev) {
     switch(evdev) {
         case 0x5b: return 0x7d; /* E0 5B -> KEY_LEFTMETA (LWIN 133) */
@@ -135,8 +135,8 @@ static uint32_t z1_xkb_evdev(uint32_t evdev) {
 /*
  * C9: keycode -> keysym/UTF-8 now comes from the real, vendored libxkbcommon
  * (1.6.0, MIT) instead of a private evdev->character table.  The compiled-in
- * US keymap (ravyn-us-keymap.h) has Level3/Level4 entries captured from the
- * host Mac with the public UCKeyTranslate API, and ravyn-us-compose.h carries
+ * US keymap (eden-us-keymap.h) has Level3/Level4 entries captured from the
+ * host Mac with the public UCKeyTranslate API, and eden-us-compose.h carries
  * the host's dead-key composition results.  Apple's WindowServer maps key
  * codes with UCKeyTranslate/UCKeyMap; this is our Apple-faithful equivalent.
  * Ground truth: host probe tools/tests/C9-apple-levels.txt and

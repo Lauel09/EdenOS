@@ -9,10 +9,10 @@ LIB = commonCrypto
 SRCS = X4CommonDigest.c Z7CommonCorecrypto.c C10CommonCrypto.c D3GCM.c D3CAST.c D3BLOWFISH.c D3SPI.c D3KDF.c D4BN.c D3RSA.c D4EC.c D4BNapi.c D4DH.c B14ccder.c B14shims.c C71CommonCrypto.c C71CommonNumerics.c
 # Apple's corecrypto ABI headers are vendored in Kernel/Extensions; include
 # them read-only to keep our struct layouts in sync with the SDK's ABI.
-CFLAGS += -O2 -w -fno-common --sysroot=${RAVYN_SDKROOT} \
+CFLAGS += -O2 -w -fno-common --sysroot=${EDEN_SDKROOT} \
 	-I${ROOT_SOURCE_DIR}/Kernel/Extensions/corecrypto/include \
 	-mmacos-version-min=${MACOS_VERSION_MIN} -Wno-incompatible-sysroot
-LDFLAGS += -fuse-ld=${LD} --sysroot=${RAVYN_SDKROOT} \
+LDFLAGS += -fuse-ld=${LD} --sysroot=${EDEN_SDKROOT} \
 	-mmacos-version-min=${MACOS_VERSION_MIN}
 
 all: ${.OBJDIR}/lib${LIB}.dylib
@@ -72,9 +72,9 @@ ${.OBJDIR}/lib${LIB}.dylib: ${.OBJDIR}/X4CommonDigest.o ${.OBJDIR}/Z7CommonCorec
 	${CC} -shared -dylib -umbrella System ${LDFLAGS} -o ${.TARGET} ${.ALLSRC} \
 	  -Wl,-install_name,/usr/lib/system/libcommonCrypto.dylib \
 	  -Wl,-current_version,60165 -Wl,-compatibility_version,1.0.0 \
-	  -L${RAVYN_SDKROOT}/usr/lib/system -lSystem
-	mkdir -p ${RAVYN_SDKROOT}/usr/lib/system ${SYSROOT_DIR}/usr/lib/system
-	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/system/
+	  -L${EDEN_SDKROOT}/usr/lib/system -lSystem
+	mkdir -p ${EDEN_SDKROOT}/usr/lib/system ${SYSROOT_DIR}/usr/lib/system
+	cp -f ${.TARGET} ${EDEN_SDKROOT}/usr/lib/system/
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/system/
 
 .include <bsd.lib.mk>

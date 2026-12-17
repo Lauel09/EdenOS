@@ -9,7 +9,7 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 BASE=$(CDPATH= cd -- "$ROOT/.." && pwd)
 OUT="$BASE/out/HB-L2-ipc"
-SDK="$BASE/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+SDK="$BASE/build/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 SYSROOT="$BASE/build/sysroot-arm64"
 mkdir -p "$OUT/stage"
 
@@ -21,9 +21,9 @@ for sub in oslog sysctl telemetry trust util voucher; do
 	fi
 done
 
-# 2. Verify stale org.ravyn.d16ws-app.plist is removed from sysroot
-if [ -e "$SYSROOT/System/Library/LaunchDaemons/org.ravyn.d16ws-app.plist" ]; then
-	echo "FAIL: stale org.ravyn.d16ws-app.plist still in sysroot" >&2
+# 2. Verify stale org.eden.d16ws-app.plist is removed from sysroot
+if [ -e "$SYSROOT/System/Library/LaunchDaemons/org.eden.d16ws-app.plist" ]; then
+	echo "FAIL: stale org.eden.d16ws-app.plist still in sysroot" >&2
 	exit 1
 fi
 

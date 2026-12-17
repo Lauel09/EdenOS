@@ -9,8 +9,8 @@ RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
 BUILD=$ROOT/../build
 SRC=$RT/wt/E4/kexts-src
 OUT=$RT/wt/E4/kexts-build
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 XNUOBJ=$BUILD$ROOT/Kernel/xnu
 # The worktree's build clone is an APFS clone of the main build, so objdirs are
 # keyed by the main tree path (xnu-boot.sh uses the same fallback).

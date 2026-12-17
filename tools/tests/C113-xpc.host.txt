@@ -16,8 +16,8 @@ C113 set_peer_rcs codesign_valid=0 codesign_ident=0 codesign_and=0 codesign_garb
 C113 match_received got=1 team=0 team_err=1 plat=0 ent=0 lwcr=0 lwcr_err=1 entmatch=0
 C113 rich_error sess_null=1 err_nonnull=1 err_rich=1 retry=0 desc_eq=1 generic_eq=1 typename_rich=1 copy_new=1 copy_type_rich=1 copy_desc_eq=1
 C113 rich_error_xpcsvc sess_null=1 err_nonnull=1 desc_eq=1
-C113 session_missing inactive_nonnull=1 desc0=[Session<com.ravynos.c113.nope>(Inactive)] activate_ok=0 err_nonnull=1 err_retry=0 cancel_got=1 cancel_calls=1 cancel_rich=1 desc1=[Session<com.ravynos.c113.nope>(Canceled)]
+C113 session_missing inactive_nonnull=1 desc0=[Session<com.edenos.c113.nope>(Inactive)] activate_ok=0 err_nonnull=1 err_retry=0 cancel_got=1 cancel_calls=1 cancel_rich=1 desc1=[Session<com.edenos.c113.nope>(Canceled)]
 C113 session_cancelled_send send_err_nonnull=1 send_desc_eq=1 retry=0 async_got=1 async_called=1 async_reply_null=1 async_err_rich=1 sync_reply_null=1 sync_err_nonnull=1
-C113 listener_inactive nonnull=1 desc0=[Listener<com.ravynos.c113.nope>(Inactive)] desc1=[Listener<com.ravynos.c113.nope>(Canceled)]
+C113 listener_inactive nonnull=1 desc0=[Listener<com.edenos.c113.nope>(Inactive)] desc1=[Listener<com.edenos.c113.nope>(Canceled)]
 C113 dispatch_extra workitem_ran=1 cancelled_ran=0 notify=0 group_wait_timeout=1 label_eq=1
 C113-DONE fails=0

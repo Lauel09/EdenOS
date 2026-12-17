@@ -86,7 +86,7 @@ static int scan(const char *cls)
 int main(void)
 {
     printf("B1-REG-BEGIN\n");
-    scan("RavynVirtIONet");
+    scan("EdenVirtIONet");
     scan("IOEthernetController");
     scan("IOEthernetInterface");
     scan("IONetworkInterface");

@@ -417,7 +417,7 @@ banner "3b. kernel build"
 # ld) and validated with tools/image/elf.py, which is the same contract the
 # loader enforces before it jumps.
 KOUT="$TMP/KERNEL.ELF"
-if OUT="$KOUT" "$ROOT_UNDER_TEST/Kernel/ravynkern/build.sh" -q 2>"$TMP/kernel.err"; then
+if OUT="$KOUT" "$ROOT_UNDER_TEST/Kernel/edenkern/build.sh" -q 2>"$TMP/kernel.err"; then
     if "$PYTHON" "$TOOLS/image/elf.py" "$KOUT" --require-load \
             --min-vaddr 0x100000 --max-end 0x100000000 -q; then
         ok "kernel builds into a loadable ELF64 ($(file_size "$KOUT") bytes)"
@@ -561,7 +561,7 @@ banner "6b. toolchain bundle"
 #     older than the LLVM recipe targets, so bmake does not rerun the
 #     LLVM recipe against the bundle.
 TCB="$TMP/tcbundle"
-FIXTC="$TCB/build/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+FIXTC="$TCB/build/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 mkdir -p "$FIXTC/usr/bin" "$FIXTC/usr/libexec" "$FIXTC/usr/lib" "$TCB"
 for b in ld64 xcrun; do
     printf '#!/bin/sh\necho fixture %s\n' "$b" > "$FIXTC/usr/bin/$b"
@@ -598,7 +598,7 @@ printf 'tapi-fixture\n' > "$FIXTC/usr/lib/libtapi.dylib"
 expect_ok "fetch-toolchain installs a local bundle" \
     "$TOOLS/fetch-toolchain.sh" --file "$TCB_ARCHIVE" \
     --build-dir "$TCB/fetchbuild" -q
-FETCHED_TC="$TCB/fetchbuild/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+FETCHED_TC="$TCB/fetchbuild/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 if "$FETCHED_TC/usr/bin/clang" --version 2>/dev/null | grep -q 'fixture'; then
     ok "fetched clang runs and reports the fixture version"
 else

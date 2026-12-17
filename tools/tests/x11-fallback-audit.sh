@@ -36,8 +36,8 @@ chk "start-handoff-published-zero-honoured" "$v"
 has "$ARMVM" 'DTFindEntry("boot-console"'; chk "armvm-alias-dt-resolved" "$?"
 G=$(git -C "$REPO" grep -l 'QEMU_VIRT_GICD_BASE\|QEMU_VIRT_GICR_BASE\|QEMU_VIRT_PL011_BASE' -- Kernel tools/bootloader 2>/dev/null | grep -v 'QEMU_VIRT.h' || true)
 [ -z "$G" ]; chk "qemu_virt-gic-pl011-defines-no-consumers [$G]" "$?"
-G=$(git -C "$REPO" grep -n -E '0x09000000|0x09020000|0x080A0000' -- Kernel/ravynkern 2>/dev/null || true)
-[ -z "$G" ]; chk "ravynkern-no-virt-literals [$G]" "$?"
+G=$(git -C "$REPO" grep -n -E '0x09000000|0x09020000|0x080A0000' -- Kernel/edenkern 2>/dev/null || true)
+[ -z "$G" ]; chk "edenkern-no-virt-literals [$G]" "$?"
 has "$REPO/Kernel/xnu/pexpert/arm/pe_gicv3.c" 'DTGetProperty(entryP, "reg"'; chk "pe_gicv3-dt-reg-driven" "$?"
 has "$REPO/Kernel/xnu/pexpert/arm/pe_serial.c" 'uart_base = ml_io_map(soc_base + reg_prop[0]'; chk "pe_serial-dt-reg-driven" "$?"
 if [ "$fail" = "0" ]; then say "RESULT PASS"; else say "RESULT FAIL"; fi

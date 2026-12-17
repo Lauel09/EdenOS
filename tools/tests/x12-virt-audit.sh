@@ -5,7 +5,7 @@ REPO=$(CDPATH= cd -- "$HERE/../.." && pwd)
 LOADER="$REPO/tools/bootloader/uefi_stub_arm64.c"
 STARTS="$REPO/Kernel/xnu/osfmk/arm64/start.s"
 QVH="$REPO/Kernel/xnu/pexpert/pexpert/arm64/QEMU_VIRT.h"
-BRIDGE="$REPO/Kernel/Extensions/IOPCIFamily/RavynPCIECAMBridge.cpp"
+BRIDGE="$REPO/Kernel/Extensions/IOPCIFamily/EdenPCIECAMBridge.cpp"
 fail=0
 say() { printf '%s\n' "$*"; }
 chk() { if [ "$2" = "0" ]; then say "PASS $1"; else say "FAIL $1"; fail=1; fi; }
@@ -62,15 +62,15 @@ G=$(git -C "$REPO" grep -l 'QEMU_VIRT_PL011_BASE\|QEMU_VIRT_PL011_SIZE\|QEMU_VIR
 [ -z "$G" ]; chk "dead-defines-zero-consumers [$G]" "$?"
 if grep -q '#define QEMU_VIRT_PL011_BASE\|#define QEMU_VIRT_GICD_BASE\|#define QEMU_VIRT_GICR_BASE' "$QVH"; then v=1; else v=0; fi
 chk "dead-defines-removed-from-header" "$v"
-G=$(git -C "$REPO" grep -n -i 'pl031' -- Kernel/xnu/osfmk/arm64 Kernel/ravynkern 2>/dev/null || true)
+G=$(git -C "$REPO" grep -n -i 'pl031' -- Kernel/xnu/osfmk/arm64 Kernel/edenkern 2>/dev/null || true)
 [ -z "$G" ]; chk "kernel-no-pl031-consumer [$G]" "$?"
 has "$LOADER" 'rtc_utc_seconds'; chk "loader-rtc-is-firmware-gettime" "$?"
-G=$(git -C "$REPO" grep -n '0x09010000\|0x09010000ULL' -- Kernel/xnu/osfmk/arm64 Kernel/ravynkern "$LOADER" 2>/dev/null || true)
+G=$(git -C "$REPO" grep -n '0x09010000\|0x09010000ULL' -- Kernel/xnu/osfmk/arm64 Kernel/edenkern "$LOADER" 2>/dev/null || true)
 [ -z "$G" ]; chk "no-pl031-virt-address-consumer [$G]" "$?"
-G=$(git -C "$REPO" grep -n -i 'virtio-mmio\|virtio_mmio' -- Kernel/xnu/osfmk/arm64 Kernel/ravynkern Kernel/xnu/pexpert/arm 2>/dev/null || true)
+G=$(git -C "$REPO" grep -n -i 'virtio-mmio\|virtio_mmio' -- Kernel/xnu/osfmk/arm64 Kernel/edenkern Kernel/xnu/pexpert/arm 2>/dev/null || true)
 [ -z "$G" ]; chk "no-virtio-mmio-consumer [$G]" "$?"
 has "$REPO/Kernel/xnu/pexpert/arm/pe_gicv3.c" 'DTGetProperty(entryP, "reg"'; chk "gic-dt-reg-driven" "$?"
-G=$(git -C "$REPO" grep -n '0x08000000ULL\|0x080A0000\|0x080a0000' -- Kernel/xnu/pexpert/arm/pe_gicv3.c Kernel/xnu/pexpert/arm/pe_serial.c Kernel/xnu/osfmk/arm64 Kernel/ravynkern 2>/dev/null || true)
+G=$(git -C "$REPO" grep -n '0x08000000ULL\|0x080A0000\|0x080a0000' -- Kernel/xnu/pexpert/arm/pe_gicv3.c Kernel/xnu/pexpert/arm/pe_serial.c Kernel/xnu/osfmk/arm64 Kernel/edenkern 2>/dev/null || true)
 [ -z "$G" ]; chk "no-virt-gic-pl011_literals-in-kernel-consumers [$G]" "$?"
 has "$REPO/Kernel/xnu/pexpert/arm/pe_serial.c" 'uart_base = ml_io_map(soc_base + reg_prop[0]'; chk "pl011-dt-reg-driven" "$?"
 has "$REPO/Kernel/xnu/pexpert/arm/pe_init.c" 'DTLookupEntry(0, "pram"'; chk "panic-log-dt-first" "$?"
@@ -81,8 +81,8 @@ has "$LOADER" 'if (!gFacts.have_uart)'; chk "x11-uart-fallback-gate-intact" "$?"
 if grep -A3 'RAVYN_HANDOFF_EARLY_UART_OFF' "$STARTS" | grep -q 'cbz.x14'; then v=1; else v=0; fi
 chk "x11-published-zero-early-uart-intact" "$v"
 has "$BRIDGE" '#if defined(__arm64__)'; chk "bridge-arm64-only-x86-intact" "$?"
-G=$(git -C "$REPO" grep -n -E '0x09000000|0x09020000|0x080A0000' -- Kernel/ravynkern 2>/dev/null || true)
-[ -z "$G" ]; chk "ravynkern-no-virt-literals [$G]" "$?"
+G=$(git -C "$REPO" grep -n -E '0x09000000|0x09020000|0x080A0000' -- Kernel/edenkern 2>/dev/null || true)
+[ -z "$G" ]; chk "edenkern-no-virt-literals [$G]" "$?"
 has "$REPO/Kernel/xnu/pexpert/arm/pe_gicv3.c" 'gGicTimerPpi = 30'; chk "timer-ppi-fallback-documented-in-driver" "$?"
 if [ "$fail" = "0" ]; then say "RESULT PASS"; else say "RESULT FAIL"; fi
 exit "$fail"

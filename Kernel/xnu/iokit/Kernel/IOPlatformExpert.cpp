@@ -49,7 +49,7 @@
 #include <libkern/crypto/sha1.h>
 #include <libkern/OSAtomic.h>
 #if defined(__arm64__)
-#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1d initWithArgs markers (no-op off arm64/BCM2837) */
+#include <pexpert/arm64/eden_early_trace.h>	/* lane A1d initWithArgs markers (no-op off arm64/BCM2837) */
 #else
 #define RAVYN_EARLY_TRACE(s) ((void)0)
 #define RAVYN_LATE_PUTC(c) ((void)0)

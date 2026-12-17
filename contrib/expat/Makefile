@@ -19,9 +19,9 @@ SRCS=	${.CURDIR}/lib/xmlparse.c ${.CURDIR}/lib/xmltok.c ${.CURDIR}/lib/xmlrole.c
 
 CFLAGS+=	-I${.CURDIR} -I${.CURDIR}/lib -DHAVE_EXPAT_CONFIG_H -fPIC
 
-.if defined(RAVYN_SDKROOT)
-CFLAGS+=	--sysroot=${RAVYN_SDKROOT}
-LDFLAGS+=	--sysroot=${RAVYN_SDKROOT}
+.if defined(EDEN_SDKROOT)
+CFLAGS+=	--sysroot=${EDEN_SDKROOT}
+LDFLAGS+=	--sysroot=${EDEN_SDKROOT}
 .endif
 .if defined(MACOS_VERSION_MIN)
 CFLAGS+=	-mmacos-version-min=${MACOS_VERSION_MIN}

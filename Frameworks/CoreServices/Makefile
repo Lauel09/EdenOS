@@ -19,8 +19,8 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 # binaries are placeholder dylibs with Apple's install names staged by
 # tools/tests/B2-build.sh (no implementations yet; see Docs/compat/B2.md).
 LDFLAGS = -Wl,-current_version,1226.0.0 -Wl,-compatibility_version,1.0.0 \
-	-F${RAVYN_SDKROOT}/System/Library/Frameworks \
-	-F${RAVYN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks \
+	-F${EDEN_SDKROOT}/System/Library/Frameworks \
+	-F${EDEN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks \
 	-Wl,-reexport_framework,CFNetwork -Wl,-reexport_framework,CoreFoundation \
 	-Wl,-reexport_framework,AE -Wl,-reexport_framework,CarbonCore \
 	-Wl,-reexport_framework,DictionaryServices -Wl,-reexport_framework,FSEvents \
@@ -29,25 +29,25 @@ LDFLAGS = -Wl,-current_version,1226.0.0 -Wl,-compatibility_version,1.0.0 \
 	-Wl,-reexport_framework,SharedFileList \
 	-Wl,-reexported_symbols_list,${.CURDIR}/CoreServices.reexports -lSystem
 
-CFN_SUBFW = ${RAVYN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CFNetwork.framework
+CFN_SUBFW = ${EDEN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CFNetwork.framework
 CFNETWORK_HEADERS = CFFTPStream.h CFHost.h CFHTTPAuthentication.h CFHTTPMessage.h \
 	CFHTTPStream.h CFNetDiagnostics.h CFNetServices.h CFNetwork.h \
 	CFNetworkDefs.h CFSocketStream.h
 
 fmwk-install-hook:
-	mkdir -p ${RAVYN_SDKROOT}/System/Library/Frameworks \
+	mkdir -p ${EDEN_SDKROOT}/System/Library/Frameworks \
 	  ${SYSROOT_DIR}/System/Library/Frameworks
 	@stash=${.OBJDIR}/cs-stash; mkdir -p $$stash; \
-	for d in "${RAVYN_SDKROOT}" "${SYSROOT_DIR}"; do \
+	for d in "${EDEN_SDKROOT}" "${SYSROOT_DIR}"; do \
 	  fw="$$d/System/Library/Frameworks/CoreServices.framework"; \
 	  if [ -d "$$fw/Versions/A/Frameworks" ]; then \
 	    rm -rf "$$stash/$$(basename $$d)-Frameworks"; \
 	    cp -Rf "$$fw/Versions/A/Frameworks" "$$stash/$$(basename $$d)-Frameworks"; \
 	  fi; \
 	done
-	rm -rf ${RAVYN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework \
+	rm -rf ${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework \
 	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${RAVYN_SDKROOT}/System/Library/Frameworks
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${EDEN_SDKROOT}/System/Library/Frameworks
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks
 	# CFNetwork is a CoreServices subframework on macOS, and CoreServices.h
 	# (pulled in by Foundation.h via NSURLError.h) includes it.  The CFNetwork
@@ -58,9 +58,9 @@ fmwk-install-hook:
 	cp -f ${.CURDIR:H}/CFNetwork/${h} ${CFN_SUBFW}/Headers/
 .endfor
 	ln -sfh Versions/A/Frameworks \
-	  ${RAVYN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Frameworks
+	  ${EDEN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Frameworks
 	@stash=${.OBJDIR}/cs-stash; \
-	for d in "${RAVYN_SDKROOT}" "${SYSROOT_DIR}"; do \
+	for d in "${EDEN_SDKROOT}" "${SYSROOT_DIR}"; do \
 	  fw="$$d/System/Library/Frameworks/CoreServices.framework"; \
 	  src="$$stash/$$(basename $$d)-Frameworks"; \
 	  if [ -d "$$src" ]; then \
@@ -82,7 +82,7 @@ _stage_subframework_stubs: .PHONY
 	@stage_stub() { \
 	  _name="$$1"; _destfw="$$2"; _install="$$3"; _cur="$$4"; _comp="$$5"; \
 	  _stamp="${.OBJDIR}/stubs/$$_name.version"; \
-	  if [ -f "${RAVYN_SDKROOT}/$$_destfw/Versions/A/$$_name" ] && \
+	  if [ -f "${EDEN_SDKROOT}/$$_destfw/Versions/A/$$_name" ] && \
 	     [ -f "${SYSROOT_DIR}/$$_destfw/Versions/A/$$_name" ]; then \
 	    if [ ! -f "$$_stamp" ] || \
 	       [ "$$(cat "$$_stamp")" = "$$_cur/$$_comp" ]; then \
@@ -90,14 +90,14 @@ _stage_subframework_stubs: .PHONY
 	    fi; \
 	  fi; \
 	  _bin="${.OBJDIR}/stubs/$$_name"; \
-	  ${CC} -shared -dylib --sysroot=${RAVYN_SDKROOT} \
+	  ${CC} -shared -dylib --sysroot=${EDEN_SDKROOT} \
 	    -mmacos-version-min=${MACOS_VERSION_MIN} \
 	    -o "$$_bin" ${ROOT_SOURCE_DIR}/tools/tests/B2-substub.c \
 	    ${SYSROOT_DIR}/usr/lib/libSystem.B.dylib \
 	    -Wl,-install_name,"$$_install" \
 	    -Wl,-current_version,$$_cur -Wl,-compatibility_version,$$_comp \
 	    --ld-path=${LD} || exit 1; \
-	  for _base in "${RAVYN_SDKROOT}" "${SYSROOT_DIR}"; do \
+	  for _base in "${EDEN_SDKROOT}" "${SYSROOT_DIR}"; do \
 	    _dir="$$_base/$$_destfw/Versions/A"; \
 	    mkdir -p "$$_dir"; \
 	    cp -f "$$_bin" "$$_dir/$$_name"; \

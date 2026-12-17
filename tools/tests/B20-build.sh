@@ -6,9 +6,9 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=${EDEN_BUILD_DIR:-/Users/ariya/Documents/eden-os/build}
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 SYSROOT=${B20_SYSROOT:-$BUILD/sysroot-B20}
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 
 [ -d "$SDK" ] || { echo "B20-build: no SDK at $SDK" >&2; exit 2; }
 [ -x "$TC/usr/bin/clang" ] || { echo "B20-build: no clang in $TC" >&2; exit 2; }

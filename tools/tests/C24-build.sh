@@ -2,15 +2,15 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=$ROOT/../build
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 WRAP=$ROOT/out/C24/tools
 mkdir -p "$WRAP"
 printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang" --target=aarch64-apple-darwin "$@"\n' "$TC" > "$WRAP/clang-arm64"
 printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang++" --target=aarch64-apple-darwin "$@"\n' "$TC" > "$WRAP/clang++-arm64"
 chmod +x "$WRAP/clang-arm64" "$WRAP/clang++-arm64"
 export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR=$BUILD/sysroot-arm64 \
-    RAVYN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 \
+    EDEN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 \
     MK_SYSROOT=yes SYSROOT=$SDK MK_TESTS=no \
     CFLAGS_LAST="-mmacos-version-min=10.15 -Wno-nullability-completeness \
                  -Wno-incompatible-sysroot" \

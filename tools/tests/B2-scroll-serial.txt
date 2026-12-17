@@ -1,6 +1,6 @@
 echo B2SCROLL-BEGIN
 /sbin/mount_hfs -o update /dev/disk1s1 /
-/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.w2cursor.plist
+/bin/launchctl load /System/Library/LaunchDaemons/org.eden.w2cursor.plist
 /bin/sleep 25
 /usr/local/bin/B2-scrollapp; echo B2SCROLL-EXIT=$?
 /bin/sleep 5

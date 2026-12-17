@@ -9,8 +9,8 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 # Z8: BSD leaf builds use world's bmake default (MK_WERROR=yes, DEFAULTWARNS=6,
 # i.e. -Werror + WARNS=6 from bsd.sys.mk).  Do not suppress it in CFLAGS_LAST.
 BUILD=$ROOT/../build
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 
 # Z8: no global error-suppression flag here.  bsd.sys.mk adds -Werror +
 # WARNS=6 before CFLAGS_LAST; a global "no-error" suffix used to silently
@@ -19,7 +19,7 @@ TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xcto
 # trailing "\" terminates the export command, leaving CFLAGS_LAST, MACHINE*,
 # TOOLCHAIN, LD and MAKEOBJDIRPREFIX unexported to bmake (sprint-10 D5 finding).
 export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR=$BUILD/sysroot \
-    RAVYN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 \
+    EDEN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 \
     MK_SYSROOT=yes SYSROOT=$SDK MK_TESTS=no \
     CFLAGS_LAST="-mmacos-version-min=10.15 -Wno-nullability-completeness \
                  -Wno-incompatible-sysroot" \

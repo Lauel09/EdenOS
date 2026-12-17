@@ -13,8 +13,8 @@ if [ -d "$ROOT/../coord" ]; then
 fi
 BUILD=$ROOT/../build
 RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 
 # Seeded objdir is keyed by the MAIN tree source path.
 SEED=$(CDPATH= cd -- "$BUILD$ROOT/Libraries/Libsystem/libsystem_c" && pwd)

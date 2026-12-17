@@ -2,7 +2,7 @@
  * a14wsclient — tiny AppKit client for the A14 WindowServer draw gate.
  *
  * Proves the client connection contract on arm64: bootstrap_look_up of
- * com.ravynos.WindowServer, app registration, kWSWindowCreate with a client
+ * com.edenos.WindowServer, app registration, kWSWindowCreate with a client
  * shm surface, and a window that the compositor draws. The content view
  * fills one solid green rect so the host screendump can identify it.
  *

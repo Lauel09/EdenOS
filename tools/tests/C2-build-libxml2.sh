@@ -6,9 +6,9 @@ set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
 ROOT=$PWD
 BUILD=${ROOT_BINARY_DIR:-$ROOT/../build}
-SDK=${RAVYN_SDKROOT:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk}
+SDK=${EDEN_SDKROOT:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk}
 SYS=${SYSROOT_DIR:-$BUILD/sysroot}
-TC=${TOOLCHAIN:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain}
+TC=${TOOLCHAIN:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain}
 CC=${TC}/usr/bin/clang
 LD=${TC}/usr/bin/ld64
 SRC=$ROOT/Libraries/libxml2
@@ -26,8 +26,8 @@ esac
 
 CFLAGS_COMMON=(
   $ARCHFLAG --sysroot="$SDK" -mmacos-version-min=10.15 -O2 -DHAVE_CONFIG_H
-  -DNO_LARGEFILE_SOURCE -DTRUE=1 -DFALSE=0 -include "$SRC/ravyn-compat.h"
-  -I"$SRC/ravyn-include" -I"$SRC" -I"$SRC/include" -I"$ROOT/Libraries/zlib" -Wno-everything
+  -DNO_LARGEFILE_SOURCE -DTRUE=1 -DFALSE=0 -include "$SRC/eden-compat.h"
+  -I"$SRC/eden-include" -I"$SRC" -I"$SRC/include" -I"$ROOT/Libraries/zlib" -Wno-everything
 )
 LDFLAGS_COMMON=($ARCHFLAG --sysroot="$SDK" -mmacos-version-min=10.15 -fuse-ld="$LD")
 

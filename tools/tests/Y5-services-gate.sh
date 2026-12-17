@@ -27,12 +27,12 @@ def first(pred):
     return next((l for l in lines if pred(l)), None)
 
 item2_agent = first(lambda l: l == "Y5AGENTOK")
-item2_label = first(lambda l: '"Label" = "org.ravyn.y5agent";' in l)
+item2_label = first(lambda l: '"Label" = "org.eden.y5agent";' in l)
 item2_rc    = first(lambda l: l.startswith("Y5ALLLISTR="))
 item3_line  = next((l for l in lines if re.match(
                     r"^[A-Z][a-z]{2}\s+\d+\s+\d\d:\d\d:\d\d\s+\S+.*Y5LOGGERPROBE42", l)), None)
 item3_rc    = first(lambda l: l.startswith("Y5ALLLOGRE="))
-item4_wait = first(lambda l: l == "org.ravyn.y5wait")
+item4_wait = first(lambda l: l == "org.eden.y5wait")
 
 i2 = item2_agent is not None and item2_label is not None and item2_rc == "Y5ALLLISTR=0"
 i3 = item3_line is not None and item3_rc == "Y5ALLLOGRE=0"

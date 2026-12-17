@@ -3,8 +3,8 @@
 set -eu
 EDEN=/Users/ariya/Documents/eden-os
 WT=$EDEN/wt/F40
-SDK=$EDEN/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$EDEN/build/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$EDEN/build/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$EDEN/build/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 SYSROOT=${SYSROOT_DIR:-$EDEN/build/sysroot-F40}
 OUT=$EDEN/out/F40
 T=$WT/tools/tests

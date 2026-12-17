@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>org.ravyn.a5watch</string>
+	<string>org.eden.a5watch</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/bin/sh</string>

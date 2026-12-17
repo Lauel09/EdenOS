@@ -4,8 +4,8 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=${EDEN_BUILD_DIR:-$ROOT/../build}
 SYSROOT=${SYSROOT:-$BUILD/sysroot-W9}
-SDK=${SDK:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=${SDK:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 CLANG=$TC/usr/bin/clang
 ENVROOT=$(dirname "${FLEET:-$ROOT/../fleet}")
 COORD=$ENVROOT/coord

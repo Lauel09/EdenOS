@@ -10,7 +10,7 @@ mkdir -p "$OUT"
 cd "$ROOT"
 
 export SUBDIR=""
-for v in TOOLS RAVYN_SDKROOT; do
+for v in TOOLS EDEN_SDKROOT; do
     val=$(env -u SUBDIR bmake -V "$v" 2>/dev/null || true)
     [ -n "$val" ] && export "$v=$val"
 done

@@ -13,7 +13,7 @@ objdir=$(mktemp -d "${TMPDIR:-/tmp}/f48syn.XXXXXX")
 trap 'rm -rf "$objdir"' EXIT
 
 cmd=$(MAKESYSPATH=$ROOT/BSD/share/mk MAKEOBJDIRPREFIX=$objdir bmake -C "$ROOT/$component" -n \
-    TARGET_ARCH=arm64 ROOT_BINARY_DIR=$BUILD SYSROOT_DIR=$SYSROOT RAVYN_SDKROOT=$SDK \
+    TARGET_ARCH=arm64 ROOT_BINARY_DIR=$BUILD SYSROOT_DIR=$SYSROOT EDEN_SDKROOT=$SDK \
     CC=$BUILD/ninja-arm64-F48/tools/cc HOST_CC=/usr/bin/clang SKIP_STAGE_DEPS=1 2>/dev/null \
     | grep -m1 -- "-c ${source} " || true)
 if [ -z "$cmd" ]; then

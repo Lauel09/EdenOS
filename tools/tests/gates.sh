@@ -134,7 +134,7 @@ run_floor() {
             appkitwin)
                 tools/xnu-boot.sh --fast --boot-args -s \
                     --serial-input "$ROOT/tools/tests/w1-gate5-serial.txt" \
-                    --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+                    --test-job "$ROOT/tools/tests/org.eden.d16ws.plist" \
                     --stop-on '^W1AK-DONE' \
                     --screendump "$out/win.ppm@W1-APPKIT-WIN-OK" \
                     --secs 600 --out "$out" > "$out.run.log" 2>&1 || true
@@ -173,7 +173,7 @@ if [ "$FLOOR" = 1 ]; then run_floor; exit $?; fi
 gate_define() {
     case $1 in
     d12) DESC="single-user D12: launchctl, syslogd, notifyd, XPC, Foundation"; SECS=400
-         ARGS="--boot-args -s --stop-on ^D10-DONE --serial-input $G/d12-serial.txt --test-job $G/org.ravyn.d10.plist --test-job $G/org.ravyn.xpctest.plist"
+         ARGS="--boot-args -s --stop-on ^D10-DONE --serial-input $G/d12-serial.txt --test-job $G/org.eden.d10.plist --test-job $G/org.eden.xpctest.plist"
          MARKS='^D12-SHELL-OK
 ^XPCTEST-OK
 ^RNG-OK
@@ -186,7 +186,7 @@ pow=1448\.154688
 ^[0-9]+[[:space:]]+-[[:space:]]+com\.apple\.notifyd
 ^D10-DONE' ;;
     d15) DESC="non-s boot: fsck/mount, launchd, syslogd + notifyd"; SECS=240
-         ARGS="--stop-on ^D10-DONE --test-job $G/org.ravyn.d15.plist"
+         ARGS="--stop-on ^D10-DONE --test-job $G/org.eden.d15.plist"
          MARKS='hfs: mounted
 Executing fsck_hfs
 launchd\[1\] has started up\. \*\*\*
@@ -196,7 +196,7 @@ launchd\[1\] has started up\. \*\*\*
 ^D10-REPORT-2
 ^D10-DONE' ;;
     mu) DESC="multi-user login gate (mu-7): getty, root login, console survives"; SECS=420
-         ARGS="--serial-expect login:[[:space:]] --stop-on ^MU-SHELL-LATE-56 --serial-input $G/mu-serial.txt --test-job $G/org.ravyn.cn.plist --test-job $G/org.ravyn.mu.plist"
+         ARGS="--serial-expect login:[[:space:]] --stop-on ^MU-SHELL-LATE-56 --serial-input $G/mu-serial.txt --test-job $G/org.eden.cn.plist --test-job $G/org.eden.mu.plist"
          MARKS='^CN-REPORT-1
 login: root
 ^CN-REPORT-2

@@ -9,7 +9,7 @@
 #
 # arm64 topology (Docs/arm64/A7.md ss3, A64-ladder.sh boot args): EDK2 boots
 # the ESP from virtio-blk, but no virtio-blk kext is staged in sysroot-arm64,
-# so the guest-visible storage stack is RavynAHCIPort only.  The HFS root
+# so the guest-visible storage stack is EdenAHCIPort only.  The HFS root
 # image (MBR-wrapped, partition 1 = Apple_HFS) is AHCI port 0 and the data
 # image (MBR+FAT32, partition 1) added by the gate is AHCI port 1, hence
 # anchorID 0 = root whole disk, anchorID 1 = data whole disk.  Guest

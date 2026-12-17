@@ -4,7 +4,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BASE=
 for cand in "$ROOT/../../build" "$ROOT/../build"; do
-	if [ -d "$cand/Developer/Platforms/ravynOS.platform/Developer/SDKs" ]; then
+	if [ -d "$cand/Developer/Platforms/EdenOS.platform/Developer/SDKs" ]; then
 		BASE=$(CDPATH= cd -- "$cand" && pwd -P)
 		break
 	fi
@@ -82,10 +82,10 @@ case "${1:-}" in
 	export TARGET_ARCH=arm64
 	export MAKEOBJDIRPREFIX="$BASE/out/arm64-obj-C203"
 	export SYSROOT_DIR="$SYSROOT"
-	export RAVYN_SDKROOT="$BASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+	export EDEN_SDKROOT="$BASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 	export MAKESYSPATH="$ROOT/BSD/share/mk"
 	mkdir -p "$MAKEOBJDIRPREFIX/tools"
-	TC="$BASE/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+	TC="$BASE/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 	CLANG="$TC/usr/bin/clang"
 	[ -x "$CLANG" ] || CLANG=$(command -v clang)
 	MAIN=$(git worktree list --porcelain | sed -n 's/^worktree //p' | head -1)
@@ -97,7 +97,7 @@ case "${1:-}" in
 	done
 	mkdir -p "$OUT/shadow"
 	rm -f "$OUT/shadow"/*.h
-	printf '#include "%s/usr/include/spawn.h"\n' "$RAVYN_SDKROOT" > "$OUT/shadow/spawn.h"
+	printf '#include "%s/usr/include/spawn.h"\n' "$EDEN_SDKROOT" > "$OUT/shadow/spawn.h"
 	for hd in BSD/usr.sbin/mDNSResponder/mDNSShared BSD/usr.sbin/configd/dnsinfo; do
 		[ -d "$MAIN/$hd" ] && cp -f "$MAIN/$hd"/*.h "$OUT/shadow/" 2>/dev/null || true
 	done
@@ -108,10 +108,10 @@ case "${1:-}" in
 	    "$CLANG" "$OUT" "$FALLBACK" > "$MAKEOBJDIRPREFIX/tools/clang-arm64"
 	chmod +x "$MAKEOBJDIRPREFIX/tools/clang-arm64"
 	export CC="$MAKEOBJDIRPREFIX/tools/clang-arm64"
-	VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR TARGET_ARCH ARCH_CONFIGS KERNEL_CONFIGS PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN MACOSX_DEPLOYMENT_TARGET RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR RAVYN_SDKROOT RAVYN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE MAKEOBJDIRPREFIX TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_CC HOST_CXX HOST_LD"
-	BM_ARGS="TARGET_ARCH=arm64 ROOT_SOURCE_DIR=$ROOT SRCTOP=$ROOT SRCROOT=$ROOT ROOT_BINARY_DIR=$BASE OBJTOP=$BASE SYSROOT_DIR=$SYSROOT MAKEOBJDIRPREFIX=$MAKEOBJDIRPREFIX RAVYN_SDKROOT=$RAVYN_SDKROOT"
-	[ -d "$ROOT/Developer/ravynOS.sdk" ] || \
-	    BM_ARGS="$BM_ARGS SDK_SOURCE_DIR=$MAIN/Developer/ravynOS.sdk"
+	VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR TARGET_ARCH ARCH_CONFIGS KERNEL_CONFIGS PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN MACOSX_DEPLOYMENT_TARGET RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR EDEN_SDKROOT EDEN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE MAKEOBJDIRPREFIX TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_CC HOST_CXX HOST_LD"
+	BM_ARGS="TARGET_ARCH=arm64 ROOT_SOURCE_DIR=$ROOT SRCTOP=$ROOT SRCROOT=$ROOT ROOT_BINARY_DIR=$BASE OBJTOP=$BASE SYSROOT_DIR=$SYSROOT MAKEOBJDIRPREFIX=$MAKEOBJDIRPREFIX EDEN_SDKROOT=$EDEN_SDKROOT"
+	[ -d "$ROOT/Developer/EdenOS.sdk" ] || \
+	    BM_ARGS="$BM_ARGS SDK_SOURCE_DIR=$MAIN/Developer/EdenOS.sdk"
 	export SUBDIR=""
 	for v in $VARS; do
 		val=$(env -u SUBDIR bmake $BM_ARGS -V "$v" 2>/dev/null || true)

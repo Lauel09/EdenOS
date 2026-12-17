@@ -2133,7 +2133,7 @@ case_machservice_edges(void)
 	 * policy difference, documented in Docs/compat/C111.md. */
 	dispatch_queue_t q2 = dispatch_queue_create("c111.msvc.client", NULL);
 	xpc_connection_t client = xpc_connection_create_mach_service(
-	    "com.ravynos.C111.no.such.service", q2, 0);
+	    "com.edenos.C111.no.such.service", q2, 0);
 	dispatch_semaphore_t rsem = dispatch_semaphore_create(0);
 	__block int r_inv = 0, r_other = 0;
 	xpc_connection_set_event_handler(client, ^(xpc_object_t e) { (void)e; });
@@ -2165,7 +2165,7 @@ case_activity_extra(void)
 	    criteria_nonnull = 0, criteria_is_dict = 0,
 	    criteria_is_checkin = 0, ident_ok = 0;
 
-	xpc_activity_register("com.ravynos.C111.activity",
+	xpc_activity_register("com.edenos.C111.activity",
 	    XPC_ACTIVITY_CHECK_IN, ^(xpc_activity_t act) {
 		state_is_checkin = xpc_activity_get_state(act) ==
 		    XPC_ACTIVITY_STATE_CHECK_IN;
@@ -2185,13 +2185,13 @@ case_activity_extra(void)
 			xpc_release(crit);
 		char *ident = xpc_activity_copy_identifier(act);
 		ident_ok = ident != NULL &&
-		    strcmp(ident, "com.ravynos.C111.activity") == 0;
+		    strcmp(ident, "com.edenos.C111.activity") == 0;
 		free(ident);
 		dispatch_semaphore_signal(sem);
 	});
 	int got = wait_ms(sem, 3000);
-	xpc_activity_unregister("com.ravynos.C111.activity");
-	xpc_activity_unregister("com.ravynos.C111.never.registered");
+	xpc_activity_unregister("com.edenos.C111.activity");
+	xpc_activity_unregister("com.edenos.C111.never.registered");
 	chk("activity_extra",
 	    "got=%d checkin=%d defer=%d set_checkin=%d set_defer=%d "
 	    "set_done=%d state_after=%d crit_nonnull=%d crit_dict=%d "

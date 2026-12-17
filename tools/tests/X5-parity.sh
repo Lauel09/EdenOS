@@ -19,7 +19,7 @@ for v in ROOT_BINARY_DIR TARGET_ARCH ARCH_CONFIGS KERNEL_CONFIGS \
     PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN \
     MACOSX_DEPLOYMENT_TARGET RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
     XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
-    RAVYN_SDKROOT RAVYN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
+    EDEN_SDKROOT EDEN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
     MAKEOBJDIRPREFIX TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT \
     MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_CC HOST_CXX HOST_LD; do
     val=$(env -u SUBDIR bmake -V "$v" 2>/dev/null || true)
@@ -36,7 +36,7 @@ clang -DX5_HOST -mmacos-version-min=10.15 -framework Foundation \
 echo "X5: host keys: $(grep -c '^X5_' "$HERE/X5-host.txt")"
 
 echo "X5: compiling guest probe"
-"$TOOLS/clang" -mmacos-version-min=10.15 --sysroot="$RAVYN_SDKROOT" \
+"$TOOLS/clang" -mmacos-version-min=10.15 --sysroot="$EDEN_SDKROOT" \
     -F"$SYSROOT_DIR/System/Library/Frameworks" \
     -o "$SYSROOT_DIR/usr/local/bin/X5-fprobe" "$HERE/X5-fprobe.m" \
     -framework Foundation -lSystem 2>"$HERE/X5-guest-compile.err" || {

@@ -4,7 +4,7 @@ SUBDIR =
 KEXT = IOSurfaceRoot
 KERNEL_PRIVATE = yes
 INFO_PLIST = Info.plist
-BUNDLE_IDENTIFIER = com.ravynos.iokit.IOSurfaceRoot
+BUNDLE_IDENTIFIER = com.edenos.iokit.IOSurfaceRoot
 BUNDLE_VERSION = 1.0.0
 
 CXXSTD = gnu++11
@@ -34,7 +34,7 @@ CFLAGS += -D_MACH_INIT_=1
 
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED \
-	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/ravyn-arm64-embedded.h \
+	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/eden-arm64-embedded.h \
 	-include IOKit/IOInterrupts.h
 LDFLAGS += --target=aarch64-apple-darwin19
 .endif

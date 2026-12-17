@@ -10,8 +10,8 @@ cd "$ROOT" || exit 2
 mkdir -p "$OUT"
 
 BUILD=$ROOT/../build
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 
 clang -O2 -std=c11 -o "$OUT/d0collate-host" "$HERE/D0-collate.c" \
     > "$OUT-host-build.log" 2>&1 || {

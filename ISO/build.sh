@@ -108,8 +108,8 @@ cd overlays/uzip
 cp -rvf * "${uzip}/"
 cd ../..
 
-if [ -e "${cwd}/settings/script.ravynOS" ] ; then
-    "${cwd}/settings/script.ravynOS"
+if [ -e "${cwd}/settings/script.EdenOS" ] ; then
+    "${cwd}/settings/script.EdenOS"
 fi
 
 if [ -n "$CIRRUS_CI" ] ; then

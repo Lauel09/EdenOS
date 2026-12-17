@@ -11,7 +11,7 @@ SRCS=           SystemUIServer.m \
                 Label.m \
                 AboutWindow.m
 RELEASE_LOGO=	hyena.png
-RESOURCES=	${.CURDIR}/../Icon.png ${.CURDIR}/ravynos-mark-64.png \
+RESOURCES=	${.CURDIR}/../Icon.png ${.CURDIR}/edenos-mark-64.png \
 		${SRCTOP}/Logo_Assets/${RELEASE_LOGO} \
 		${.CURDIR}/kickSession
 

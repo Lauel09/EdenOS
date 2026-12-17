@@ -6,7 +6,7 @@
  *
  * Sources: SDK Private/CommonCrypto/CommonCryptorSPI.h and
  * CommonCollabKeyGen.h (signatures and constants in
- * Developer/ravynOS.sdk/usr/include/Private/CommonCrypto/); SDK
+ * Developer/EdenOS.sdk/usr/include/Private/CommonCrypto/); SDK
  * usr/lib/system/libcommonCrypto.tbd (export names); host probes
  * tools/tests/C71-probe.c against the host Mac (sizes, error codes, stream
  * semantics); public standards RFC 8439, RFC 1320, FIPS 186-5 / SEC 1 EC

@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>org.ravyn.e2-klogcopy</string>
+	<string>org.eden.e2-klogcopy</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/usr/local/bin/E2-klogcopy.sh</string>

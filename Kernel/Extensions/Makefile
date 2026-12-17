@@ -7,16 +7,16 @@
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 SUBDIR = IOPCIFamily IOStorageFamily IONVMEFamily IOVirtIOFamily \
 	 IOVirtIOBlock msdosfs hfs AppleFileSystemDriver \
-	 RavynAHCIPort IOGraphics corecrypto pthread IOHIDFamily \
-	 RavynVirtIOHID RavynXHCIPort IOUSBFamily \
-	 IONetworkingFamily RavynVirtIONet RavynVirtIOConsole IOSurface
+	 EdenAHCIPort IOGraphics corecrypto pthread IOHIDFamily \
+	 EdenVirtIOHID EdenXHCIPort IOUSBFamily \
+	 IONetworkingFamily EdenVirtIONet EdenVirtIOConsole IOSurface
 .else
 SUBDIR = AppleAPIC IOACPIFamily IOPCIFamily AppleI386PCI IOStorageFamily IONVMEFamily \
 	 IOVirtIOFamily IOVirtIOBlock IOATAFamily \
-	 AppleIntelPIIXATA msdosfs hfs AppleFileSystemDriver RavynAHCIPort \
+	 AppleIntelPIIXATA msdosfs hfs AppleFileSystemDriver EdenAHCIPort \
 	 IOGraphics corecrypto pthread IOHIDFamily ApplePS2Controller \
-         RavynVirtIOHID RavynXHCIPort IOUSBFamily \
-	 IONetworkingFamily RavynVirtIONet RavynVirtIOConsole IOSurface
+         EdenVirtIOHID EdenXHCIPort IOUSBFamily \
+	 IONetworkingFamily EdenVirtIONet EdenVirtIOConsole IOSurface
 .endif
 
 # All 18 kexts must build on every host; only the prelinked cache is
@@ -33,7 +33,7 @@ all: kernelcache
 .endif
 # hfs_encodings is a SUBDIR of hfs, so the ${SUBDIR} loop misses it;
 # hfs.kext needs it at boot (cf. the kernelcache list below).
-.for target_dir in ${RAVYN_SDKROOT}/System/Library/Extensions \
+.for target_dir in ${EDEN_SDKROOT}/System/Library/Extensions \
   ${SYSROOT_DIR}/System/Library/Extensions
 	mkdir -p ${target_dir}
 .for kext in ${SUBDIR}
@@ -58,7 +58,7 @@ kernelcache: ${SUBDIR}
 	${EXTENSIONS}/AppleI386PCI/AppleI386PCI.kext \
 	${EXTENSIONS}/corecrypto/corecrypto.kext \
 	${EXTENSIONS}/pthread/pthread.kext \
-	${EXTENSIONS}/RavynAHCIPort/RavynAHCIPort.kext \
+	${EXTENSIONS}/EdenAHCIPort/EdenAHCIPort.kext \
 	${EXTENSIONS}/IOATAFamily/IOATAFamily.kext \
 	${EXTENSIONS}/IOStorageFamily/IOStorageFamily.kext \
 	${EXTENSIONS}/AppleFileSystemDriver/AppleFileSystemDriver.kext \
@@ -67,8 +67,8 @@ kernelcache: ${SUBDIR}
 	${EXTENSIONS}/IOGraphics/IOGOPFramebuffer.kext \
 	${EXTENSIONS}/IOHIDFamily/IOHIDFamily.kext \
 	${EXTENSIONS}/IOUSBFamily/IOUSBFamily.kext \
-	${EXTENSIONS}/RavynXHCIPort/RavynXHCIPort.kext \
-	${EXTENSIONS}/RavynVirtIOConsole/RavynVirtIOConsole.kext \
+	${EXTENSIONS}/EdenXHCIPort/EdenXHCIPort.kext \
+	${EXTENSIONS}/EdenVirtIOConsole/EdenVirtIOConsole.kext \
 	${EXTENSIONS}/IOSurface/IOSurfaceRoot.kext
 	chmod 0644 ${.TARGET}.tmp
 	${LIPO} -create -output ${.OBJDIR}/${.TARGET} \

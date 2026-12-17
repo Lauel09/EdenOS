@@ -11,7 +11,7 @@ add_framework_bundle(CoreAutoLayout
 target_include_directories(CoreAutoLayout PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_sources(CoreAutoLayout PRIVATE cassowary.c CoreAutoLayout.m)
 target_compile_options(CoreAutoLayout PRIVATE
-    -isysroot${RAVYN_SDKROOT}
+    -isysroot${EDEN_SDKROOT}
     -mmacos-version-min=${MACOS_VERSION_MIN}
     -fobjc-arc
     -fblocks

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for the K1 stub kernel ELF (Docs/KernelHandoff.md).
 
-Verifies the loader-facing contract of Kernel/ravynkern/KERNEL.ELF without
+Verifies the loader-facing contract of Kernel/edenkern/KERNEL.ELF without
 booting anything: single PT_LOAD covering 0x100000..entry, entry inside an
 executable segment, zero-filled .bss beyond FileSiz (boot stack), and the
 BOOTKSTACK_TOP symbol resolving to boot_kstack + 64 KiB.  Only stdlib is
@@ -18,7 +18,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-KERNEL_ELF = os.path.join(REPO, "Kernel", "ravynkern", "KERNEL.ELF")
+KERNEL_ELF = os.path.join(REPO, "Kernel", "edenkern", "KERNEL.ELF")
 
 PT_LOAD = 1
 
@@ -57,7 +57,7 @@ class StubKernelElfTest(unittest.TestCase):
         # binary let the pipeline package a kernel nobody had built).  Build it
         # on demand with whatever toolchain exists; skip when there is none.
         if not os.path.exists(KERNEL_ELF):
-            build = os.path.join(REPO, "Kernel", "ravynkern", "build.sh")
+            build = os.path.join(REPO, "Kernel", "edenkern", "build.sh")
             try:
                 proc = subprocess.run([build, "-q"], capture_output=True,
                                       text=True, timeout=300)

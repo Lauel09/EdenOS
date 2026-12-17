@@ -15,16 +15,16 @@ SLF = /System/Library/Frameworks
 SRCS = notifyd.c notify_proc.c pathwatch.c service.c timer.c \
 	notify_ipcServer.c notifyServer.c
 
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-DPRIVATE -D__APPLE__ -fblocks -DDISPATCH_USE_DTRACE=0 \
 	-DTARGET_OS_BRIDGE=0 -DTARGET_OS_SIMULATOR=0 \
 	-Wno-nullability-completeness -Wno-int-conversion \
 	-I${.OBJDIR} -I${.CURDIR} -I${LIBNOTIFY} -I${OPENBSM} -I${OPENBSM}/sys \
 	-I${LIBNOTIFY}/../private -I${LIBNOTIFY}/../libdispatch/private \
-	-I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
+	-I${EDEN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
 MIG_FLAGS = ${CFLAGS} -D__MigTypeCheck
-LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-fuse-ld=${LD} -L${RAVYN_SDKROOT}/usr/lib/system
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	-fuse-ld=${LD} -L${EDEN_SDKROOT}/usr/lib/system
 LDADD = -lbsm
 
 notify_ipc.h notify_ipcServer.c notify_ipcServer.h: ${LIBNOTIFY}/notify_ipc.defs
@@ -32,10 +32,10 @@ notify_ipc.h notify_ipcServer.c notify_ipcServer.h: ${LIBNOTIFY}/notify_ipc.defs
 		-sheader notify_ipcServer.h -server notify_ipcServer.c \
 		${LIBNOTIFY}/notify_ipc.defs
 
-notifyServer.c notifyServer.h: ${RAVYN_SDKROOT}/usr/include/mach/notify.defs
+notifyServer.c notifyServer.h: ${EDEN_SDKROOT}/usr/include/mach/notify.defs
 	${MIG} ${MIG_FLAGS} -user /dev/null -header /dev/null \
 		-sheader notifyServer.h -server notifyServer.c \
-		${RAVYN_SDKROOT}/usr/include/mach/notify.defs
+		${EDEN_SDKROOT}/usr/include/mach/notify.defs
 
 notifyd.o notify_proc.o service.o pathwatch.o timer.o: notify_ipc.h \
 	notify_ipcServer.h notifyServer.h

@@ -17,8 +17,8 @@ clang -arch x86_64 -O2 -std=gnu17 -o "$HOST/D7probe2-host" "$HERE/D7-probe2.c" \
     echo "D7-probe2: host probe failed"; exit 2; }
 
 BUILD=$ROOT/../build
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 mkdir -p "$BUILD/sysroot/usr/local/bin"
 "$TOOLS/clang" -O2 -std=gnu17 --sysroot="$SDK" -mmacos-version-min=10.15 \
     -o "$BUILD/sysroot/usr/local/bin/D7probe2" "$HERE/D7-probe2.c" \

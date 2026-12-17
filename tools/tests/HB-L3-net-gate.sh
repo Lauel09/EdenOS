@@ -6,7 +6,7 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 BASE=$(CDPATH= cd -- "$ROOT/.." && pwd)
 OUT="$BASE/out/HB-L3-net"
 CERTS="$OUT/certs"
-SDK="$BASE/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+SDK="$BASE/build/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 SYSROOT="$BASE/build/sysroot-arm64"
 mkdir -p "$CERTS" "$OUT/stage"
 

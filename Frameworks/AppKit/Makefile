@@ -579,7 +579,7 @@ RESOURCES = Info.plist en.lproj de.lproj fr.lproj \
 	NSSwitch.tiff \
 	NSKeyboardBinding/StandardKeyBindings.keyBindings
 
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
     -I${.OBJDIR}/hdr \
     -I${.CURDIR:H} -I${.CURDIR}/Headers -I${.CURDIR:H}/Foundation/Headers \
     -I${.CURDIR:H}/Foundation/platform_posix \
@@ -656,7 +656,7 @@ fmwk-install-hook:
 	-cp -R ${.CURDIR}/NSSystemInfoPanel/${lproj}/NSSystemInfoPanel.nib \
                 ${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/${lproj}/
 .endfor
-.for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
+.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
 	rm -rf ${dir}/${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}

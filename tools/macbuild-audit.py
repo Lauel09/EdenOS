@@ -83,7 +83,7 @@ ALLOWLIST = {
     # Legacy zsh wrapper for the old FreeBSD build; historical reference.
     "tools/build.sh",
     # The installer script runs on the installed system, not the build host.
-    "tools/ravynOS_install.sh",
+    "tools/edenOS_install.sh",
 }
 
 BUILD_FILES = (".mk", "Makefile", "makefile", "GNUmakefile")

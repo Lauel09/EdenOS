@@ -1,9 +1,9 @@
 # ------------------------------------------------------------------------
-#  RAVYNOS BUILD SYSTEM - Kernel and Extensions
+#  EDENOS BUILD SYSTEM - Kernel and Extensions
 # ------------------------------------------------------------------------
 
-AVAILABILITY_PL = ${RAVYN_SDKROOT}/usr/local/libexec/availability.pl
-AVAILABILITY_PL_PATH = ${RAVYN_SDKROOT}/usr/local/libexec/availability.pl
+AVAILABILITY_PL = ${EDEN_SDKROOT}/usr/local/libexec/availability.pl
+AVAILABILITY_PL_PATH = ${EDEN_SDKROOT}/usr/local/libexec/availability.pl
 SEED_DEFINES = -DRC_ENABLE_XNU_PRODUCT_INFO_FILTER
 PATH := ${TOOLCHAIN}/usr/bin:${PATH}
 
@@ -29,7 +29,7 @@ TARGETS += xnu_all
 MAKEFLAGS=
 .MAKEFLAGS=
 
-PLATFORM_DIR=${ROOT_BINARY_DIR}/Developer/Platforms/ravynOS.platform
+PLATFORM_DIR=${ROOT_BINARY_DIR}/Developer/Platforms/EdenOS.platform
 
 # On a macOS host, /Library/Developer/CommandLineTools is Apple's CLT, which the
 # ravynOS xcrun cannot use: every `xcrun -sdk macosx -find nm` (NM, LIPO,
@@ -41,7 +41,7 @@ XNU_DEVELOPER_DIR=/Library/Developer/CommandLineTools
 # SETUP programs are host executables.  They must use the host macOS SDK,
 # not the incompletely populated ravynOS target SDK that XNU itself is
 # installing headers into.  Keep the Linux/default xcrun resolution unchanged.
-XNU_INSTALL_HOST_SDKROOT=${RAVYN_SDKROOT}
+XNU_INSTALL_HOST_SDKROOT=${EDEN_SDKROOT}
 XNU_INSTALL_HOST_SDKROOT_RESOLVED=
 XNU_INSTALL_HOST_TOOL_ARGS=
 XNU_ALL_HOST_ARGS=
@@ -63,7 +63,7 @@ XNU_XCRUN=${XCRUN}
 
 xnu_devdir: .PHONY
 .if "${.MAKE.OS}" == "Darwin"
-	ln -sfn Platforms/ravynOS.platform/Developer/Toolchains ${RAVYN_DEVELOPER_DIR}/Toolchains
+	ln -sfn Platforms/EdenOS.platform/Developer/Toolchains ${RAVYN_DEVELOPER_DIR}/Toolchains
 .endif
 
 all: ${TARGETS}
@@ -74,7 +74,7 @@ installhdrs: .PHONY xnu_devdir
 	PATH="${PATH}" SHELL=/bin/bash ${GMAKE} -C ${.CURDIR}/xnu LOGCOLORS=y PLATFORM=MacOSX BUILD_LTO=0 \
 		BUILD_PROFILE=0 BUILD_WERROR=0 DO_CTFMERGE=0 \
 		SDKVERSION=${MACOS_VERSION_MIN} SRCROOT=${.CURDIR}/xnu \
-		OBJROOT=${.OBJDIR}/xnu DSTROOT=${RAVYN_SDKROOT} \
+		OBJROOT=${.OBJDIR}/xnu DSTROOT=${EDEN_SDKROOT} \
 		MIGCOM=${MIGCOM} MIG=${MIG} IIG=${IIG} MIGCC=${CC} \
 		CC=${CC} CXX=${CXX} HOST_OS_VERSION=${MACOS_VERSION_MIN} \
 		UNIFDEF=${UNIFDEF} CTFCONVERT=${CTFCONVERT} \
@@ -118,23 +118,23 @@ libfirehose_kernel: installhdrs .PHONY
 # The profile runtime is compiled against the SDK that installhdrs stages, so
 # it must wait for the headers.  Without this, xnu_all's prerequisites run in
 # parallel under -j and the compile races the header install:
-#   .../ravynOS.sdk/usr/include/sys/_types.h:33:10: fatal error:
+#   .../EdenOS.sdk/usr/include/sys/_types.h:33:10: fatal error:
 #   'machine/_types.h' file not found
 libclang_rt_profile: installhdrs .PHONY
 	${MAKE} -C ${ROOT_SOURCE_DIR}/Libraries/libclang_rt_profile all
 
 compiler_rt: .PHONY
-	mkdir -p ${RAVYN_SDKROOT}/usr/lib ${RAVYN_SDKROOT}/usr/local/lib/kernel
+	mkdir -p ${EDEN_SDKROOT}/usr/lib ${EDEN_SDKROOT}/usr/local/lib/kernel
 	cp -f /Library/Developer/CommandLineTools/usr/lib/clang/17/lib/darwin/libclang_rt.osx.a \
-	  ${RAVYN_SDKROOT}/usr/lib/libclang_rt.osx.a
+	  ${EDEN_SDKROOT}/usr/lib/libclang_rt.osx.a
 	cp -f /Library/Developer/CommandLineTools/usr/lib/clang/17/lib/darwin/libclang_rt.cc_kext.a \
-	  ${RAVYN_SDKROOT}/usr/local/lib/kernel/libcc_kext.a
+	  ${EDEN_SDKROOT}/usr/local/lib/kernel/libcc_kext.a
 
 xnu_all: xnu_devdir installhdrs libfirehose_kernel compiler_rt libclang_rt_profile
 	PATH="${PATH}" SHELL=/bin/bash ${GMAKE} -C ${.CURDIR}/xnu LOGCOLORS=y \
 		PLATFORM=MacOSX BUILD_LTO=0 BUILD_WERROR=0 DO_CTFMERGE=0 \
 		SDKVERSION=${MACOS_VERSION_MIN} SRCROOT=${.CURDIR}/xnu \
-		OBJROOT=${.OBJDIR}/xnu DSTROOT=${RAVYN_SDKROOT} \
+		OBJROOT=${.OBJDIR}/xnu DSTROOT=${EDEN_SDKROOT} \
 		SYMROOT=${.OBJDIR}/xnu/sym BUILD_STATIC_LINK=1 \
 		MIGCOM=${MIGCOM} MIG=${MIG} IIG=${IIG} CC=${CC} CXX=${CXX} \
 		UNIFDEF=${UNIFDEF} CTFCONVERT=${CTFCONVERT} LD="${CC} --ld-path=${LD}" \
@@ -149,7 +149,7 @@ xnu_all: xnu_devdir installhdrs libfirehose_kernel compiler_rt libclang_rt_profi
 		LIBTOOL=${TOOLCHAIN}/usr/bin/libtool VERBOSE=YES \
 		KERNEL_CONFIGS=${KERNEL_CONFIGS} ARCH_CONFIGS=${ARCH_CONFIGS} \
 		HOST_CC=${HOST_CC} HOST_CXX=${HOST_CXX} HOST_LD=${HOST_LD} all install
-.for target_dir in ${RAVYN_SDKROOT}/System/Library/Kernels \
+.for target_dir in ${EDEN_SDKROOT}/System/Library/Kernels \
   ${SYSROOT_DIR}/System/Library/Kernels
 	mkdir -p ${target_dir} ${target_dir:H}/Extensions
 	# xnu names the kernel kernel[.config[.machine]] (MakeInc.def:938-948;

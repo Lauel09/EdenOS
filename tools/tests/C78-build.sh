@@ -10,7 +10,7 @@ set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BASE=
 for b in "$ROOT/../build" "$ROOT/../../build"; do
-    if [ -x "$b/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang" ] &&
+    if [ -x "$b/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang" ] &&
        [ -d "$b/sysroot-C78" ]; then
         BASE=$(CDPATH= cd -- "$b" && pwd -P)
         break
@@ -18,7 +18,7 @@ for b in "$ROOT/../build" "$ROOT/../../build"; do
 done
 if [ -z "$BASE" ]; then
     for b in "$ROOT/../build" "$ROOT/../../build"; do
-        if [ -x "$b/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang" ]; then
+        if [ -x "$b/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang" ]; then
             BASE=$(CDPATH= cd -- "$b" && pwd -P)
             break
         fi
@@ -32,8 +32,8 @@ done
 [ -n "$COORD" ] || { echo "C78-build: FAIL no coord directory for buildlock" >&2; exit 2; }
 SYSROOT=${SYSROOT:-$BASE/sysroot-C78}
 OBJ=${MAKEOBJDIRPREFIX:-$BASE/out/arm64-obj-C78}
-SDK=$BASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BASE/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BASE/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 OUT=$ROOT/out/C78
 LOG=$OUT/build.log
 
@@ -45,7 +45,7 @@ OVL=$OUT/sdk-overlay
 rm -rf "$OVL"
 mkdir -p "$OVL/dispatch"
 for h in object.h queue.h workloop.h; do
-    cp -f "$ROOT/Developer/ravynOS.sdk/usr/include/dispatch/$h" "$OVL/dispatch/$h" || exit 2
+    cp -f "$ROOT/Developer/EdenOS.sdk/usr/include/dispatch/$h" "$OVL/dispatch/$h" || exit 2
 done
 
 deadline=$(( $(date +%s) + 2400 ))
@@ -79,13 +79,13 @@ export CC="$_wrapdir/clang-arm64" CXX="$_wrapdir/clang++-arm64"
 export MAKEOBJDIRPREFIX="$OBJ"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
 export SYSROOT_DIR="$SYSROOT"
-export RAVYN_SDKROOT="$SDK"
+export EDEN_SDKROOT="$SDK"
 export TARGET_ARCH=arm64
 export HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
 export CFLAGS="-Wno-incompatible-sysroot"
 unset MACOSX_DEPLOYMENT_TARGET
 cd "$ROOT" || exit 1
-VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR ARCH_CONFIGS KERNEL_CONFIGS PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR RAVYN_SDKROOT_MACOSX TARGET_TRIPLE TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
+VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR ARCH_CONFIGS KERNEL_CONFIGS PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR EDEN_SDKROOT_MACOSX TARGET_TRIPLE TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
 set --
 export SUBDIR=""
 WTBUILD=$(CDPATH= cd -- "$ROOT/.." 2>/dev/null && pwd -P)/build
@@ -100,7 +100,7 @@ done
 unset SUBDIR
 JOBS=${JOBS:-4}
 bmake -C "$ROOT/Libraries/Libsystem/libdispatch" "$@" TARGET_ARCH=arm64 \
-    SYSROOT_DIR=$SYSROOT RAVYN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$OBJ \
+    SYSROOT_DIR=$SYSROOT EDEN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$OBJ \
     HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ -j"$JOBS" all >>"$LOG" 2>&1 || {
     echo "C78-build: FAIL libdispatch build (log $LOG)" >&2
     exit 1

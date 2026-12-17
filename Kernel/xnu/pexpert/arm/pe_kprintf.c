@@ -12,7 +12,7 @@
 #include <kern/simple_lock.h>
 #include <os/log_private.h>
 #include <libkern/section_keywords.h>
-#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1c late trace */
+#include <pexpert/arm64/eden_early_trace.h>	/* lane A1c late trace */
 
 /* Globals */
 void            (*PE_kputc)(char c) = 0;
@@ -23,7 +23,7 @@ void            (*PE_kputc)(char c) = 0;
  * every ordering: kprintf_lock -> cnputc_lock, ring locks ->
  * cnputc_lock) around the whole kprintf message makes lines atomic
  * across CPUs. Declared here (osfmk/console private) like the
- * pexpert-private headers in RavynDTPlatformExpert.cpp. */
+ * pexpert-private headers in EdenDTPlatformExpert.cpp. */
 extern void console_out_lock(void);
 extern void console_out_unlock(void);
 

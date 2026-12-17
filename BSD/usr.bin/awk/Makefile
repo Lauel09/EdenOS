@@ -7,9 +7,9 @@ PROG = awk
 MK_WERROR = no
 SRCS = b.c main.c parse.c proctab.c tran.c lib.c run.c lex.c awkgram.tab.c collate_lookup.c
 CSTD = c99
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
          -Wno-nullability-completeness -Wno-error
-LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
           -fuse-ld=${LD} -lm
 
 all: to-sysroot

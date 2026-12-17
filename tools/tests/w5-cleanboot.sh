@@ -14,8 +14,8 @@ COMMENT='#'
 rm -rf "$OUT"
 tools/xnu-boot.sh --fast --serial-expect 'login: ' \
     --serial-input "$HERE/gates/mu-serial.txt" \
-    --test-job "$HERE/org.ravyn.cn.plist" \
-    --test-job "$HERE/org.ravyn.mu.plist" \
+    --test-job "$HERE/org.eden.cn.plist" \
+    --test-job "$HERE/org.eden.mu.plist" \
     --stop-on '^MU-SHELL-LATE-56' \
     --secs 600 --out "$OUT" > "$OUT-run.log" 2>&1 || {
         echo "w5-cleanboot: boot failed (see $OUT-run.log)" >&2; exit 1; }

@@ -49,8 +49,8 @@ HOST_XAR=$(tar -tf "$FX/fixture.xar" | LC_ALL=C sort)
 printf '%s\n' "$HOST_XAR" > "$REF/xar-host.txt"
 
 # 2. Guest probes, built against the private sysroot.
-TC=${TOOLCHAIN:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain}
-RS=${RAVYN_SDKROOT:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk}
+TC=${TOOLCHAIN:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain}
+RS=${EDEN_SDKROOT:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk}
 GPP="$TC/usr/bin/clang --sysroot=$RS -mmacos-version-min=10.15 -fuse-ld=$TC/usr/bin/ld64"
 $GPP -o "$OUT/c2-iconv-probe" "$HERE/C2-iconv-probe.c" \
     -L"$SYS/usr/lib" -liconv -Wl,-rpath,/usr/lib 2>"$OUT/iconv-guest-build.log" || {

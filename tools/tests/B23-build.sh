@@ -4,8 +4,8 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../../build" && pwd -P)
 SYSROOT=$BUILD/sysroot-B23
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$(CDPATH= cd -- "$ROOT/../../coord" && pwd -P)
 OUT=$(CDPATH= cd -- "$ROOT/../../out" && pwd -P)/B23
 SRC=$ROOT/BSD/usr.sbin/mDNSResponder

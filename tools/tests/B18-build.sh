@@ -15,8 +15,8 @@ EDEN_TOP=$ROOT/..
 [ -d "$EDEN_TOP/build" ] || EDEN_TOP=$ROOT/../..
 BUILD=$(CDPATH= cd -- "$EDEN_TOP/build" && pwd -P)
 COORD=$(CDPATH= cd -- "$EDEN_TOP/coord" && pwd -P)
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 OUT=$ROOT/out/B18
 SYSROOT_DIR=${SYSROOT_DIR:-$BUILD/sysroot-B18}
 CLT=/Library/Developer/CommandLineTools/usr

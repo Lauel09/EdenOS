@@ -100,7 +100,7 @@ __pycache__/
 # it in seconds, and the pipeline rebuilds it before staging.
 *.o
 *.obj
-/Kernel/ravynkern/KERNEL.ELF
+/Kernel/edenkern/KERNEL.ELF
 /tools/bootloader/BOOTX64.EFI
 /tools/shell/SHELL.EFI
 

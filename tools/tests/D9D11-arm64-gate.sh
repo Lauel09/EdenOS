@@ -2,7 +2,7 @@
 # D9D11-arm64-gate (lane A11): DarwinBoot D9a/D9b/D10/D11 on arm64.
 #
 # x86_64 reference (Docs/archive/DarwinBoot-log.md): D9a cftest parses a
-# plist via CoreFoundation+ICU; D9b Apple launchctl loads org.ravyn.d9b;
+# plist via CoreFoundation+ICU; D9b Apple launchctl loads org.eden.d9b;
 # D10 rngtest proves real entropy and syslogd/notifyd run from their
 # LaunchDaemon plists in a multi-user boot; D11 xpctest client/server
 # round-trip over Mach through launchd. This gate proves the same

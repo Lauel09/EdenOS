@@ -91,7 +91,7 @@ ETAGS		= etags
 
 CC		= /Library/Developer/Toolchains/Default.xctoolchain/usr/bin/clang
 CPP		= /lib/cpp
-CFLAGS		= --sysroot=/Library/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk -mmacos-version-min=10.15 -Qunused-arguments -Wno-error=implicit-function-declaration -no-cpp-precomp 
+CFLAGS		= --sysroot=/Library/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk -mmacos-version-min=10.15 -Qunused-arguments -Wno-error=implicit-function-declaration -no-cpp-precomp 
 
 INCDIR		= $(top_srcdir)/include
 NCUDIR		= $(top_srcdir)/ncurses
@@ -113,7 +113,7 @@ LOCAL_LIBDIR	= /nest/ncurses/lib
 
 LD		= ld
 LINK		=  $(LIBTOOL_LINK)
-LDFLAGS		=  --sysroot=/Library/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk -mmacos-version-min=10.15 -fuse-ld=/Library/Developer/Toolchains/Default.xctoolchain/usr/bin/ld64 -Wl,-search_paths_first
+LDFLAGS		=  --sysroot=/Library/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk -mmacos-version-min=10.15 -fuse-ld=/Library/Developer/Toolchains/Default.xctoolchain/usr/bin/ld64 -Wl,-search_paths_first
 RPATH_LIST	= ${libdir}
 
 LDFLAGS_LIBTOOL	= $(LDFLAGS) $(CFLAGS_LIBTOOL)

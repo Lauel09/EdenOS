@@ -23,11 +23,11 @@
 #              done-file X4CC PASS|FAIL
 #   d9d11      login (lane A11, DarwinBoot D9a/D9b/D10/D11 gates);
 #              /usr/local/bin/cftest (CF-PLIST-OK), rngtest (RNG-OK),
-#              launchctl load of org.ravyn.d9b.plist written to /tmp by
+#              launchctl load of org.eden.d9b.plist written to /tmp by
 #              heredoc (D9B-PLIST-OK), com.apple.syslogd/com.apple.notifyd
 #              running from their LaunchDaemon plists and still up after
 #              30 s (manual-load fallback recorded in evidence), launchctl
-#              load of org.ravyn.xpctest.plist + xpctest client
+#              load of org.eden.xpctest.plist + xpctest client
 #              (XPCTEST-OK); done-file D9D11 PASS|FAIL
 #   e1smp      login (lane A10, E1/D3 gates); sysctl hw.ncpu/hw.activecpu,
 #              /usr/local/bin/d3smpprobe, /usr/local/bin/e1commprobe, then a
@@ -48,7 +48,7 @@
 #   desktop    login (lane A13, minimal desktop gate); /dev/fb +
 #              /dev/input nodes, d16fbprobe precheck (ENXIO here is the
 #              BLOCKED-VIDEO evidence: loader GOP handoff missing),
-#              launchctl load org.ravyn.desktop, then serial-marker waits
+#              launchctl load org.eden.desktop, then serial-marker waits
 #              DESK-READY -> DESK-CLICK (post-click fbprobe at the button
 #              centre parsed from DESK-FB) -> TERM-OPEN -> TERM>> hi.
 #              QMP clicks/keys are injected by tools/tests/a13-qmp.py.
@@ -541,7 +541,7 @@ try:
             # jobmgr_init_session) has already loaded every LaunchDaemon
             # plist before login: -- D10's post-exit multi-user state,
             # reached directly. Test-job plists are written to /tmp by
-            # heredoc (verbatim from tools/tests/org.ravyn.{d9b,xpctest}
+            # heredoc (verbatim from tools/tests/org.eden.{d9b,xpctest}
             # .plist) instead of staged in LaunchDaemons, so a staged
             # RunAtLoad test job can never fire at boot on any gate.
             D9B_PLIST = (
@@ -549,7 +549,7 @@ try:
                 "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
                 "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
                 "<plist version=\"1.0\">\n<dict>\n"
-                "\t<key>Label</key>\n\t<string>org.ravyn.d9b</string>\n"
+                "\t<key>Label</key>\n\t<string>org.eden.d9b</string>\n"
                 "\t<key>ProgramArguments</key>\n\t<array>\n"
                 "\t\t<string>/bin/sh</string>\n\t\t<string>-c</string>\n"
                 "\t\t<string>echo D9B-PLIST-OK &gt; /dev/console</string>\n"
@@ -560,12 +560,12 @@ try:
                 "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
                 "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
                 "<plist version=\"1.0\">\n<dict>\n"
-                "\t<key>Label</key>\n\t<string>org.ravyn.xpctest</string>\n"
+                "\t<key>Label</key>\n\t<string>org.eden.xpctest</string>\n"
                 "\t<key>ProgramArguments</key>\n\t<array>\n"
                 "\t\t<string>/usr/local/bin/xpctest</string>\n"
                 "\t\t<string>server</string>\n\t</array>\n"
                 "\t<key>MachServices</key>\n\t<dict>\n"
-                "\t\t<key>org.ravyn.xpctest</key>\n\t\t<true/>\n\t</dict>\n"
+                "\t\t<key>org.eden.xpctest</key>\n\t\t<true/>\n\t</dict>\n"
                 "\t<key>StandardErrorPath</key>\n"
                 "\t<string>/dev/console</string>\n"
                 "</dict>\n</plist>\n")
@@ -605,10 +605,10 @@ try:
                          "RNG-OK rc0" if ok_rng else
                          "missing RNG-OK/rc0: %r" % (out[-200:] if out else None))
             # D9b: Apple launchctl loads a plist job; the job runs.
-            ok_w = write_plist("/tmp/org.ravyn.d9b.plist", D9B_PLIST,
+            ok_w = write_plist("/tmp/org.eden.d9b.plist", D9B_PLIST,
                                "A11-END-WD9B")
             _start = len(read_log())
-            out = send_cmd("/bin/launchctl load /tmp/org.ravyn.d9b.plist; "
+            out = send_cmd("/bin/launchctl load /tmp/org.eden.d9b.plist; "
                            "sleep 3; echo A11-END-D9B-$((9*9))",
                            rb"A11-END-D9B-81", 60.0)
             ok_job = wait_count(rb"D9B-PLIST-OK", 1, 30.0, _start)
@@ -625,13 +625,13 @@ try:
             # renamed, V2 the real plist with its socket path in /tmp.
             # Each job is removed right after, so labels never clash.
             VARIANTS = [
-                ("V3", "/tmp/a11v3.plist", "org.ravyn.a11v3",
+                ("V3", "/tmp/a11v3.plist", "org.eden.a11v3",
                  "cat > /tmp/a11v3.plist <<'A11V3EOF'\n"
                  "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                  "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
                  "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
                  "<plist version=\"1.0\">\n<dict>\n"
-                 "\t<key>Label</key>\n\t<string>org.ravyn.a11v3</string>\n"
+                 "\t<key>Label</key>\n\t<string>org.eden.a11v3</string>\n"
                  "\t<key>ProgramArguments</key>\n\t<array>\n"
                  "\t\t<string>/bin/sleep</string>\n\t\t<string>20</string>\n"
                  "\t</array>\n\t<key>RunAtLoad</key>\n\t<true/>\n"
@@ -651,12 +651,12 @@ try:
                 # V3b repeats V3 after its first run created the socket
                 # file: unlink() then succeeds, so a stale errno from
                 # unlink cannot explain a repeated ENOENT.
-                ("V3b", "/tmp/a11v3.plist", "org.ravyn.a11v3", ""),
+                ("V3b", "/tmp/a11v3.plist", "org.eden.a11v3", ""),
                 # V7 pre-creates the socket path for the same reason,
                 # with a fresh label/path.
-                ("V7", "/tmp/a11v7.plist", "org.ravyn.a11v7",
+                ("V7", "/tmp/a11v7.plist", "org.eden.a11v7",
                  "sed 's#/tmp/a11v3.sock#/tmp/a11v7.sock#; "
-                 "s#org.ravyn.a11v3#org.ravyn.a11v7#' /tmp/a11v3.plist "
+                 "s#org.eden.a11v3#org.eden.a11v7#' /tmp/a11v3.plist "
                  "> /tmp/a11v7.plist\n"
                  "touch /tmp/a11v7.sock\n"),
             ]
@@ -772,9 +772,9 @@ try:
                          if ok_stay else
                          "gone or killed-by-signal=%d after 30s" % kills)
             # D11: XPC client/server round-trip through launchd.
-            ok_w = write_plist("/tmp/org.ravyn.xpctest.plist", XPCTEST_PLIST,
+            ok_w = write_plist("/tmp/org.eden.xpctest.plist", XPCTEST_PLIST,
                                "A11-END-WXPC")
-            out = send_cmd("/bin/launchctl load /tmp/org.ravyn.xpctest.plist; "
+            out = send_cmd("/bin/launchctl load /tmp/org.eden.xpctest.plist; "
                            "sleep 2; echo A11-END-LXPC-$((9*9))",
                            rb"A11-END-LXPC-81", 60.0)
             ok_load = bool(ok_w and out is not None)
@@ -908,9 +908,9 @@ try:
         elif mode == "desktop":
             # Lane A13 (minimal desktop): drawn desktop + clickable
             # button + Terminal menu opening a shell on a pty. The
-            # serial side launches ravyndesk via launchd; all pointer/
+            # serial side launches edendesk via launchd; all pointer/
             # keyboard stimulus comes from a13-qmp.py over QMP, synced
-            # through the DESK-*/TERM-* markers ravyndesk writes to
+            # through the DESK-*/TERM-* markers edendesk writes to
             # /dev/console (this serial log). Per-check verdicts name
             # the failing stage; a missing GOP handoff fails fast as
             # BLOCKED-VIDEO evidence instead of a generic timeout.
@@ -919,13 +919,13 @@ try:
                     log("A13-DIAG loader %s" % _ln.strip()[:160])
             outn = send_cmd(
                 "ls -l /dev/fb /dev/input/event0 /dev/input/event1 "
-                "/usr/local/bin/ravyndesk /usr/local/bin/d16fbprobe "
-                "/System/Library/LaunchDaemons/org.ravyn.desktop.plist; "
+                "/usr/local/bin/edendesk /usr/local/bin/d16fbprobe "
+                "/System/Library/LaunchDaemons/org.eden.desktop.plist; "
                 "echo A13-END-NODES-$((9*9))", rb"A13-END-NODES-81", 60.0)
             ok_nodes = bool(outn and re.search(rb"/dev/fb", outn)
-                            and re.search(rb"ravyndesk", outn))
+                            and re.search(rb"edendesk", outn))
             gate_verdict("nodes", ok_nodes,
-                         "fb+evdev+ravyndesk listed" if ok_nodes else
+                         "fb+evdev+edendesk listed" if ok_nodes else
                          "missing nodes/binaries: %r" % (outn[-200:] if outn else None,))
             out = send_cmd("/usr/local/bin/d16fbprobe pre 10 10; "
                            "echo A13-PROBE-RC-$?", rb"A13-PROBE-RC-\d+", 60.0)
@@ -941,9 +941,9 @@ try:
             # on other gates), so load+start: `launchctl start` is the
             # standard trigger for an already-loaded job.
             out = send_cmd("/bin/launchctl load "
-                           "/System/Library/LaunchDaemons/org.ravyn.desktop.plist; "
+                           "/System/Library/LaunchDaemons/org.eden.desktop.plist; "
                            "echo A13-LOAD-RC-$?; "
-                           "/bin/launchctl start org.ravyn.desktop; "
+                           "/bin/launchctl start org.eden.desktop; "
                            "echo A13-START-RC-$?", rb"A13-START-RC-\d+", 60.0)
             ok_load = bool(out and re.search(rb"A13-LOAD-RC-0\b", out)
                            and re.search(rb"A13-START-RC-0\b", out))
@@ -992,7 +992,7 @@ try:
                 gate_done(bool(ok_nodes and ok_fb and ok_load and shot_ok))
             ok_click = wait_count(rb"DESK-CLICK \d+", 1, 180.0)
             gate_verdict("button-click", ok_click,
-                         "DESK-CLICK seen (ravyndesk logged the click)"
+                         "DESK-CLICK seen (edendesk logged the click)"
                          if ok_click else
                          "no DESK-CLICK in 180s (QMP click missed? input producer dead?)")
             ok_btn_px = False
@@ -1018,11 +1018,11 @@ try:
             gate_verdict("term-open", ok_term,
                          "TERM-OPEN seen" if ok_term else
                          "no TERM-OPEN in 120s (menu click missed?)")
-            out = send_cmd("/bin/ps -ax | grep -E 'ravyndesk|zsh'; "
+            out = send_cmd("/bin/ps -ax | grep -E 'edendesk|zsh'; "
                            "echo A13-PS-END-$((9*9))", rb"A13-PS-END-81", 60.0)
             if out:
                 for _ln in out.decode("utf-8", "replace").splitlines():
-                    if "ravyndesk" in _ln or "zsh" in _ln:
+                    if "edendesk" in _ln or "zsh" in _ln:
                         log("A13-DIAG ps %s" % _ln.strip()[:160])
             ok_hi = wait_count(rb"TERM>> hi\r*\n", 1, 120.0)
             gate_verdict("term-echo-hi", ok_hi,
@@ -1034,7 +1034,7 @@ try:
         elif mode == "desktop2":
             # Lane A13 commit-gate path: the desktop through WindowServer +
             # AppKit. A14's WindowServer must be up and composing; this
-            # driver then launches RavynDesktop.app (NSMenu Shell>Terminal,
+            # driver then launches EdenDesktop.app (NSMenu Shell>Terminal,
             # NSButton) and waits for the markers its qmp stimulus causes.
             # A24: env-gated key-routing trace markers (WS + AppKit).
             send_cmd("export A24_TRACE=1; echo A24-TRACE-$((3*3))",
@@ -1044,14 +1044,14 @@ try:
                     log("A13-DIAG loader %s" % _ln.strip()[:160])
             outn = send_cmd(
                 "ls -l /dev/fb /usr/local/bin/WindowServer "
-                "/System/Library/LaunchDaemons/org.ravyn.wsdraw.plist "
-                "/Applications/RavynDesktop.app/Contents/MacOS/RavynDesktopApp "
+                "/System/Library/LaunchDaemons/org.eden.wsdraw.plist "
+                "/Applications/EdenDesktop.app/Contents/MacOS/EdenDesktopApp "
                 "/Applications/Terminal.app/Contents/MacOS/Terminal; "
                 "echo A13-END-NODES-$((9*9))", rb"A13-END-NODES-81", 60.0)
             ok_nodes = bool(outn and re.search(rb"/dev/fb", outn)
                             and re.search(rb"WindowServer", outn)
-                            and re.search(rb"org.ravyn.wsdraw.plist", outn)
-                            and re.search(rb"RavynDesktopApp", outn)
+                            and re.search(rb"org.eden.wsdraw.plist", outn)
+                            and re.search(rb"EdenDesktopApp", outn)
                             and re.search(rb"Terminal", outn))
             gate_verdict("nodes", ok_nodes,
                          "fb+WindowServer+apps+plist listed" if ok_nodes else
@@ -1073,9 +1073,9 @@ try:
                      "launchctl getenv A24_TRACE; echo A24-LGET-$?",
                      rb"A24-LGET-", 30.0)
             out = send_cmd("/bin/launchctl load "
-                           "/System/Library/LaunchDaemons/org.ravyn.wsdraw.plist; "
+                           "/System/Library/LaunchDaemons/org.eden.wsdraw.plist; "
                            "echo A13-WSL-RC-$?; "
-                           "/bin/launchctl start com.ravynos.WindowServer; "
+                           "/bin/launchctl start com.edenos.WindowServer; "
                            "echo A13-WSS-RC-$?",
                            rb"A13-WSS-RC-\d+", 60.0)
             ok_ws = bool(out and re.search(rb"A13-WSL-RC-0\b", out)
@@ -1084,7 +1084,7 @@ try:
             used_direct = False
             if not ok_draw:
                 send_cmd("/bin/launchctl unload "
-                         "/System/Library/LaunchDaemons/org.ravyn.wsdraw.plist; "
+                         "/System/Library/LaunchDaemons/org.eden.wsdraw.plist; "
                          "RV_DRAW_PROOF=1 LIBINPUT_QUIRKS_DIR=/System/Library/"
                          "CoreServices/WindowServer.app/Contents/Resources "
                          "/System/Library/CoreServices/WindowServer.app/Contents"
@@ -1104,8 +1104,8 @@ try:
             send_cmd("MallocScribble=1 A13_POOLPRINT=1 "
                      "SHELL=/usr/local/bin/a13-shell "
                      "RAVYN_TERMINAL=/Applications/Terminal.app/Contents/MacOS/"
-                     "Terminal /Applications/RavynDesktop.app/Contents/MacOS/"
-                     "RavynDesktopApp >/dev/console 2>&1 & "
+                     "Terminal /Applications/EdenDesktop.app/Contents/MacOS/"
+                     "EdenDesktopApp >/dev/console 2>&1 & "
                      "echo A13-APP-START-$((7*7))", rb"A13-APP-START-49", 30.0)
             ok_ready = wait_count(rb"DESKTOP-APP-READY", 1, 120.0)
             gate_verdict("app-ready", ok_ready,
@@ -1175,11 +1175,11 @@ try:
             outn = send_cmd(
                 "ls -l /dev/fb /usr/local/bin/WindowServer "
                 "/System/Library/CoreServices/WindowServer.app/Contents/MacOS/WindowServer "
-                "/System/Library/LaunchDaemons/org.ravyn.wsdraw.plist; "
+                "/System/Library/LaunchDaemons/org.eden.wsdraw.plist; "
                 "echo A14-END-NODES-$((9*9))", rb"A14-END-NODES-81", 60.0)
             ok_nodes = bool(outn and re.search(rb"/dev/fb", outn)
                             and re.search(rb"WindowServer", outn)
-                            and re.search(rb"org.ravyn.wsdraw.plist", outn))
+                            and re.search(rb"org.eden.wsdraw.plist", outn))
             gate_verdict("nodes", ok_nodes,
                          "fb+WindowServer+plist listed" if ok_nodes else
                          "missing nodes/binaries: %r" % (outn[-200:] if outn else None,))
@@ -1202,12 +1202,12 @@ try:
                           "com.apple.WindowServer.plist")
                 _label = "com.apple.WindowServer"
                 _pre = ("/bin/launchctl unload "
-                        "/System/Library/LaunchDaemons/org.ravyn.wsdraw.plist "
+                        "/System/Library/LaunchDaemons/org.eden.wsdraw.plist "
                         ">/dev/null 2>&1; ")
             else:
                 _plist = ("/System/Library/LaunchDaemons/"
-                          "org.ravyn.wsdraw.plist")
-                _label = "com.ravynos.WindowServer"
+                          "org.eden.wsdraw.plist")
+                _label = "com.edenos.WindowServer"
                 _pre = ""
             out = send_cmd(_pre + "/bin/launchctl load " + _plist + "; "
                            "echo A14-LOAD-RC-$?; "
@@ -1227,7 +1227,7 @@ try:
                 # (BSD/sbin/launchd/core.c:9280); unloading releases the
                 # name so the direct process can register it (legacy path).
                 send_cmd("/bin/launchctl unload "
-                         "/System/Library/LaunchDaemons/org.ravyn.wsdraw.plist; "
+                         "/System/Library/LaunchDaemons/org.eden.wsdraw.plist; "
                          "RV_DRAW_PROOF=1 LIBINPUT_QUIRKS_DIR=/System/Library/"
                          "CoreServices/WindowServer.app/Contents/Resources "
                          "/System/Library/CoreServices/WindowServer.app/Contents"
@@ -1442,14 +1442,14 @@ try:
                 # approach as A14's wswin gate); the Cocoa client is only
                 # meaningful once the compositor logged D16WS-DRAW-OK.
                 send_cmd("/bin/launchctl load "
-                         "/System/Library/LaunchDaemons/org.ravyn.wsdraw.plist; "
-                         "/bin/launchctl start com.ravynos.WindowServer; "
+                         "/System/Library/LaunchDaemons/org.eden.wsdraw.plist; "
+                         "/bin/launchctl start com.edenos.WindowServer; "
                          "echo A15-WS-START-$((6*7))", rb"A15-WS-START-42", 60.0)
                 ws_ok = wait_count(rb"D16WS-DRAW-OK", 1, 60.0)
                 if not ws_ok:
                     send_cmd("/bin/launchctl unload "
                              "/System/Library/LaunchDaemons/"
-                             "org.ravyn.wsdraw.plist; "
+                             "org.eden.wsdraw.plist; "
                              "RV_DRAW_PROOF=1 LIBINPUT_QUIRKS_DIR=/System/"
                              "Library/CoreServices/WindowServer.app/Contents/"
                              "Resources /System/Library/CoreServices/"
@@ -1514,7 +1514,7 @@ try:
             # prog=0 verdicts below are the whole gate (see a19-qmp.py).
             outn = send_cmd(
                 "ls -l /dev/fb /usr/local/bin/WindowServer "
-                "/System/Library/LaunchDaemons/org.ravyn.wsdraw.plist "
+                "/System/Library/LaunchDaemons/org.eden.wsdraw.plist "
                 "/usr/local/bin/compat-cocoa /usr/local/bin/d16fbprobe; "
                 "echo A19-END-NODES-$((9*9))", rb"A19-END-NODES-81", 60.0)
             ok_nodes = bool(outn and re.search(rb"/dev/fb", outn)
@@ -1534,14 +1534,14 @@ try:
             if not ok_fb:
                 gate_done(False)
             send_cmd("/bin/launchctl load "
-                     "/System/Library/LaunchDaemons/org.ravyn.wsdraw.plist; "
-                     "/bin/launchctl start com.ravynos.WindowServer; "
+                     "/System/Library/LaunchDaemons/org.eden.wsdraw.plist; "
+                     "/bin/launchctl start com.edenos.WindowServer; "
                      "echo A19-WS-START-$((6*7))", rb"A19-WS-START-42", 60.0)
             ok_draw = wait_count(rb"D16WS-DRAW-OK", 1, 60.0)
             if not ok_draw:
                 send_cmd("/bin/launchctl unload "
                          "/System/Library/LaunchDaemons/"
-                         "org.ravyn.wsdraw.plist; "
+                         "org.eden.wsdraw.plist; "
                          "RV_DRAW_PROOF=1 LIBINPUT_QUIRKS_DIR=/System/"
                          "Library/CoreServices/WindowServer.app/Contents/"
                          "Resources /System/Library/CoreServices/"
@@ -1739,16 +1739,16 @@ try:
                            "/usr/local/share/B1/IONetworkingFamily.kext; "
                            "echo B1-LOAD-FAM=$?; "
                            "/usr/local/bin/A13-kextload "
-                           "/usr/local/share/B1/RavynVirtIONet.kext; "
+                           "/usr/local/share/B1/EdenVirtIONet.kext; "
                            "echo B1-LOAD-NET=$?", rb"B1-LOAD-NET=\d+", 180.0)
             if out is not None:
                 for _ln in out.decode("utf-8", "replace").splitlines():
                     _ln = _ln.strip()
                     if _ln:
                         log("B1-DIAG %s" % _ln[:200])
-            ok_ready = wait_count(rb"RavynVirtIONet: ready", 1, 30.0)
+            ok_ready = wait_count(rb"EdenVirtIONet: ready", 1, 30.0)
             gate_verdict("driver-ready", bool(ok_ready),
-                         "RavynVirtIONet ready on serial" if ok_ready
+                         "EdenVirtIONet ready on serial" if ok_ready
                          else "no ready line (see serial/kextload diag)")
             out = send_cmd("/usr/local/bin/B1-regprobe; "
                            "echo B1REG-RC=$?", rb"B1REG-RC=\d+", 120.0)
@@ -1810,8 +1810,8 @@ try:
             send_cmd("/usr/local/bin/A13-kextload "
                      "/usr/local/share/B1/IONetworkingFamily.kext; "
                      "/usr/local/bin/A13-kextload "
-                     "/usr/local/share/B1/RavynVirtIONet.kext", rb"$", 60.0)
-            wait_count(rb"RavynVirtIONet: ready", 1, 30.0)
+                     "/usr/local/share/B1/EdenVirtIONet.kext", rb"$", 60.0)
+            wait_count(rb"EdenVirtIONet: ready", 1, 30.0)
             out = send_cmd("ifconfig en0 2>/dev/null | grep 'inet '; echo B4-IFC-$?",
                            rb"B4-IFC-\d+", 30.0)
             _hasaddr = bool(out and re.search(rb"inet ", out))
@@ -1846,11 +1846,11 @@ try:
                 log("B2-DIAG %s" % _ln.strip()[:200])
             gate_done(ok_all)
         elif mode == "hidload":
-            # A13 R6: load RavynVirtIOHID.kext (Apple IOHID path) into the
+            # A13 R6: load EdenVirtIOHID.kext (Apple IOHID path) into the
             # live kernel and prove it loads and lists. Nub-publish lines
             # (IOHIKeyboard/IOHIPointing) land in serial, read by the caller.
             out = send_cmd("/usr/local/bin/A13-kextload "
-                           "/usr/local/share/A13/RavynVirtIOHID.kext; "
+                           "/usr/local/share/A13/EdenVirtIOHID.kext; "
                            "echo HIDLOAD=$?", rb"HIDLOAD=\d+", 180.0)
             ok_load = bool(out and re.search(rb"HIDLOAD=0\b", out))
             if out is not None:
@@ -1858,11 +1858,11 @@ try:
                     _ln = _ln.strip()
                     if _ln:
                         log("HID-DIAG %s" % _ln[:200])
-            ok_point = wait_count(rb"RavynVirtIOHID: IOHIPointing published",
+            ok_point = wait_count(rb"EdenVirtIOHID: IOHIPointing published",
                                   1, 60.0)
-            ok_kbd = wait_count(rb"RavynVirtIOHID: IOHIKeyboard published",
+            ok_kbd = wait_count(rb"EdenVirtIOHID: IOHIKeyboard published",
                                 1, 60.0)
-            ok_ready = wait_count(rb"RavynVirtIOHID: ready, ", 2, 60.0)
+            ok_ready = wait_count(rb"EdenVirtIOHID: ready, ", 2, 60.0)
             gate_verdict("kextload", ok_load,
                          "A13-kextload rc0" if ok_load
                          else "load failed: %r" % (out[-300:] if out else None))
@@ -1876,14 +1876,14 @@ try:
                          "expected 2 'ready' lines (kbd+tablet)")
             gate_done(bool(ok_load and ok_point and ok_kbd and ok_ready))
         elif mode == "hidboot":
-            # A13 R6d: RavynVirtIOHID is prelinked into the kernelcache, so
+            # A13 R6d: EdenVirtIOHID is prelinked into the kernelcache, so
             # IOKit matches it at boot (no kextd in the guest). Prove the nubs
             # publish and IOHIDSystem is up; serial has the IOLog lines.
-            ok_point = wait_count(rb"RavynVirtIOHID: IOHIPointing published",
+            ok_point = wait_count(rb"EdenVirtIOHID: IOHIPointing published",
                                   1, 60.0)
-            ok_kbd = wait_count(rb"RavynVirtIOHID: IOHIKeyboard published",
+            ok_kbd = wait_count(rb"EdenVirtIOHID: IOHIKeyboard published",
                                 1, 60.0)
-            ok_ready = wait_count(rb"RavynVirtIOHID: ready, ", 2, 60.0)
+            ok_ready = wait_count(rb"EdenVirtIOHID: ready, ", 2, 60.0)
             ok_sys = wait_count(rb"IOHIDSystem started", 1, 60.0)
             gate_verdict("hid-nubs", bool(ok_point and ok_kbd),
                          "IOHIPointing+IOHIKeyboard published"

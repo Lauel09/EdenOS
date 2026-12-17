@@ -114,7 +114,7 @@ extern char *xpc_connection_copy_invalidation_reason(xpc_connection_t);
 extern xpc_object_t xpc_string_create_with_format_and_arguments(const char *,
     va_list);
 
-#define C113_MISSING_SERVICE "com.ravynos.c113.nope"
+#define C113_MISSING_SERVICE "com.edenos.c113.nope"
 #define C113_LOOKUP_DESC \
     "Underlying connection was invalidated. Reason: " \
     "failed at lookup with error 3 - No such process"

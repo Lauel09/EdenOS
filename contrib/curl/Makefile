@@ -11,7 +11,7 @@
 #   bmake -C contrib/curl all        # build in ${.OBJDIR}/cmake-build
 #   bmake -C contrib/curl install    # install into ${SYSROOT_DIR}
 #
-# The build needs RAVYN_SDKROOT (SDK with the ravynOS frameworks) and,
+# The build needs EDEN_SDKROOT (SDK with the ravynOS frameworks) and,
 # for install, SYSROOT_DIR.  Both are set by tools/macbuild.sh.
 #
 
@@ -37,7 +37,7 @@ SECFLAGS=	-include os/availability.h -Wno-undef-prefix \
 
 CMAKE_ARGS=	-S${.CURDIR} -B${BUILDDIR} -G Ninja \
 		-DCMAKE_SYSTEM_NAME=Darwin \
-		-DCMAKE_OSX_SYSROOT=${RAVYN_SDKROOT} \
+		-DCMAKE_OSX_SYSROOT=${EDEN_SDKROOT} \
 		-DCMAKE_OSX_ARCHITECTURES=${CURL_ARCH} \
 		-DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOS_VERSION_MIN} \
 		-DCMAKE_C_COMPILER=${CC} \
@@ -56,7 +56,7 @@ CMAKE_ARGS=	-S${.CURDIR} -B${BUILDDIR} -G Ninja \
 		-DCURL_DISABLE_LDAP=ON -DCURL_DISABLE_LDAPS=ON \
 		-DCURL_ZLIB=ON \
 		-DZLIB_INCLUDE_DIR=${ROOT_SOURCE_DIR}/Libraries/zlib \
-		-DZLIB_LIBRARY=${RAVYN_SDKROOT}/usr/lib/libz.1.dylib
+		-DZLIB_LIBRARY=${EDEN_SDKROOT}/usr/lib/libz.1.dylib
 
 all:	${BUILDDIR}/build.ninja
 	${NINJA} -C ${BUILDDIR} -j${NINJA_JOBS}

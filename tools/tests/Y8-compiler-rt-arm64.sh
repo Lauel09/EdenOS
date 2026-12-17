@@ -13,13 +13,13 @@
 # SDK and checks the Mach-O arch plus __isOSVersionAtLeast symbols.
 #
 # Usage: tools/tests/Y8-compiler-rt-arm64.sh [--sdk DIR] [--clang PATH]
-# Defaults: ../build/.../ravynOS.sdk and the built toolchain clang.
+# Defaults: ../build/.../EdenOS.sdk and the built toolchain clang.
 # Exit: 0 = all pass, 1 = a check failed, 2 = prerequisites missing.
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
-SDK=$ROOT/../build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
-CLANG=$ROOT/../build/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang
+SDK=$ROOT/../build/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+CLANG=$ROOT/../build/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang
 while [ $# -gt 0 ]; do
     case "$1" in
         --sdk) SDK=$2; shift ;;

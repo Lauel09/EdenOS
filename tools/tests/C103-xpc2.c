@@ -491,7 +491,7 @@ sec_connection(void)
 
 	/* missing Mach service: sync send returns the invalid error */
 	xpc_connection_t miss = xpc_connection_create_mach_service(
-	    "com.ravynos.c103.missing", q, 0);
+	    "com.edenos.c103.missing", q, 0);
 	xpc_connection_set_event_handler(miss, ^(xpc_object_t event) {
 		(void)event;
 	});

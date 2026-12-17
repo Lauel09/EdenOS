@@ -8,7 +8,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd)
 COORD=$ROOT/../coord
 OUT=$ROOT/out/B8
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 SYSROOT=$BUILD/sysroot-arm64
 AOBJDIR=$BUILD/out/arm64-obj
 mkdir -p "$OUT"
@@ -31,7 +31,7 @@ for v in $VARS; do
 done
 unset SUBDIR
 export "$@"
-export RAVYN_SDKROOT=$SDK SYSROOT_DIR=$SYSROOT
+export EDEN_SDKROOT=$SDK SYSROOT_DIR=$SYSROOT
 export AOBJDIR
 export MAKEOBJDIR='${AOBJDIR}${.CURDIR}'
 export MAKESYSPATH=$ROOT/BSD/share/mk

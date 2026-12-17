@@ -23,11 +23,11 @@ trap 'rm -rf "$COORD/buildlock"' EXIT INT TERM
 printf 'H2 %s warmvm image build\n' "$$" > "$COORD/buildlock/owner"
 sh "$ROOT/tools/warmvm/agent/build.sh" --install > "$ROOT/out/H2/boot-agent.log" 2>&1
 if ! sh "$ROOT/tools/xnu-boot.sh" --arch arm64 --image-only --no-reuse-image \
-    --test-job "$ROOT/tools/warmvm/agent/com.ravyn.warmvm.agent.plist" \
+    --test-job "$ROOT/tools/warmvm/agent/com.eden.warmvm.agent.plist" \
     --out "$IMG" > "$ROOT/out/H2/boot-image.log" 2>&1; then
     echo "warmvm boot.sh: xnu-boot failed (see out/H2/boot-image.log); retrying with EDEN_STAMP=python" >&2
     EDEN_STAMP=python sh "$ROOT/tools/xnu-boot.sh" --arch arm64 --image-only --no-reuse-image \
-        --test-job "$ROOT/tools/warmvm/agent/com.ravyn.warmvm.agent.plist" \
+        --test-job "$ROOT/tools/warmvm/agent/com.eden.warmvm.agent.plist" \
         --out "$IMG" > "$ROOT/out/H2/boot-image2.log" 2>&1
 fi
 rm -rf "$IMG/fat/warmvm" "$ROOT/out/H2/warmvm/mailbox"

@@ -11,10 +11,10 @@ cd "$ROOT"
 export TARGET_ARCH=arm64
 export MAKEOBJDIRPREFIX="$BASE/out/arm64-obj-C29"
 export SYSROOT_DIR="$BASE/sysroot-C29"
-export RAVYN_SDKROOT="$BASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+export EDEN_SDKROOT="$BASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
 mkdir -p "$MAKEOBJDIRPREFIX/tools"
-TC="$BASE/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+TC="$BASE/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang" --target=aarch64-apple-darwin "$@"\n' "$TC" > "$MAKEOBJDIRPREFIX/tools/clang-arm64"
 printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang++" --target=aarch64-apple-darwin "$@"\n' "$TC" > "$MAKEOBJDIRPREFIX/tools/clang++-arm64"
 chmod +x "$MAKEOBJDIRPREFIX/tools/clang-arm64" "$MAKEOBJDIRPREFIX/tools/clang++-arm64"
@@ -26,10 +26,10 @@ LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR \
 PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN \
 MACOSX_DEPLOYMENT_TARGET RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
 XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
-RAVYN_SDKROOT RAVYN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
+EDEN_SDKROOT EDEN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
 MAKEOBJDIRPREFIX TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT \
 MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_CC HOST_CXX HOST_LD"
-BM_ARGS="TARGET_ARCH=arm64 ROOT_SOURCE_DIR=$ROOT SRCTOP=$ROOT SRCROOT=$ROOT ROOT_BINARY_DIR=$BASE OBJTOP=$BASE SYSROOT_DIR=$SYSROOT_DIR MAKEOBJDIRPREFIX=$MAKEOBJDIRPREFIX RAVYN_SDKROOT=$RAVYN_SDKROOT"
+BM_ARGS="TARGET_ARCH=arm64 ROOT_SOURCE_DIR=$ROOT SRCTOP=$ROOT SRCROOT=$ROOT ROOT_BINARY_DIR=$BASE OBJTOP=$BASE SYSROOT_DIR=$SYSROOT_DIR MAKEOBJDIRPREFIX=$MAKEOBJDIRPREFIX EDEN_SDKROOT=$EDEN_SDKROOT"
 export SUBDIR=""
 for v in $VARS; do
     val=$(env -u SUBDIR bmake $BM_ARGS -V "$v" 2>/dev/null || true)
@@ -38,7 +38,7 @@ done
 export LD="$TOOLS/ld64" HOST_LD="$TOOLS/ld64"
 export ROOT_SOURCE_DIR="$ROOT" SRCTOP="$ROOT" SRCROOT="$ROOT"
 export ROOT_BINARY_DIR="$BASE" OBJTOP="$BASE"
-export RAVYN_SDKROOT="$BASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+export EDEN_SDKROOT="$BASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 export SYSROOT_DIR="$BASE/sysroot-C29"
 export MAKEOBJDIRPREFIX="$BASE/out/arm64-obj-C29"
 export SHLIB_FULLVERSION=
@@ -56,8 +56,8 @@ printf 'C29 %s C29-build\n' "$$" > "$LOCK/owner"
 trap 'rm -rf "$LOCK"' EXIT INT TERM
 SHADOW="$ROOT/out/C29/sdkstub"
 mkdir -p "$SHADOW"
-for f in "$RAVYN_SDKROOT"/usr/lib/system/*.dylib; do ln -sf "$f" "$SHADOW/"; done
-SDK_LIB="$RAVYN_SDKROOT/usr/lib"
+for f in "$EDEN_SDKROOT"/usr/lib/system/*.dylib; do ln -sf "$f" "$SHADOW/"; done
+SDK_LIB="$EDEN_SDKROOT/usr/lib"
 C="$ROOT/Libraries/Libsystem/libsystem_c"
 OBJ_C=$(cd "$C" && env -u SUBDIR bmake $BM_ARGS -V .OBJDIR 2>/dev/null)
 LCFLAGS=$(cd "$C" && env -u SUBDIR bmake $BM_ARGS -V CFLAGS 2>/dev/null)
@@ -67,10 +67,10 @@ LCFLAGS=${LCFLAGS//\$\{.CURDIR\}/$C}
 ar -r "$OBJ_C/libBase/libBase.a" "$OBJ_C/libBase/c29_libc.o"
 (cd "$C/libFreeBSD" && env -u SUBDIR bmake $BM_ARGS CFLAGS="$LCFLAGS" COMMON_DEFS="$LDEFS" stdlib/FreeBSD/exit.o)
 ar -r "$OBJ_C/libFreeBSD/libFreeBSD.a" "$OBJ_C/libFreeBSD/stdlib/FreeBSD/exit.o"
-CFLAGS_LINK="-mmacos-version-min=$MACOS_VERSION_MIN -Wl,-syslibroot,$RAVYN_SDKROOT/usr/lib \
+CFLAGS_LINK="-mmacos-version-min=$MACOS_VERSION_MIN -Wl,-syslibroot,$EDEN_SDKROOT/usr/lib \
  -Wl,-current_version,1353.0.10 -Wl,-compatibility_version,1.0.0 \
  -Wl,-install_name,/usr/lib/system/libsystem_c.dylib -umbrella System \
- -L$ROOT/out/C29/sdkstub -L$RAVYN_SDKROOT/usr/lib/system -L$RAVYN_SDKROOT/usr/lib -Wl,-search_paths_first -Wl,-all_load \
+ -L$ROOT/out/C29/sdkstub -L$EDEN_SDKROOT/usr/lib/system -L$EDEN_SDKROOT/usr/lib -Wl,-search_paths_first -Wl,-all_load \
  $OBJ_C/libPlatform/libPlatform.a $OBJ_C/libBase/libBase.a \
  $OBJ_C/libNetBSD/libNetBSD.a $OBJ_C/libFortifySource/libFortifySource.a \
  $OBJ_C/libFreeBSD/libFreeBSD.a $OBJ_C/libTRE/libTRE.a \
@@ -89,11 +89,11 @@ CFLAGS_LINK="-mmacos-version-min=$MACOS_VERSION_MIN -Wl,-syslibroot,$RAVYN_SDKRO
 cp -f "$OBJ_C/libsystem_c.dylib" "$SHADOW/"
 K="$ROOT/Libraries/Libsystem/libsystem_kernel"
 OBJ_K=$(cd "$K" && env -u SUBDIR bmake $BM_ARGS -V .OBJDIR 2>/dev/null)
-"$CC" --sysroot="$RAVYN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
+"$CC" --sysroot="$EDEN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
  -fdollars-in-identifiers -fno-common -fno-stack-protector \
  -D__DARWIN_ONLY_64_BIT_INO_T=1 -D__DARWIN_UNIX03 -DLIBSYSCALL_INTERFACE \
- -I"$ROOT/Kernel/xnu/bsd" -I"$RAVYN_SDKROOT/usr/local/include" \
- -I"$RAVYN_SDKROOT/usr/include" \
+ -I"$ROOT/Kernel/xnu/bsd" -I"$EDEN_SDKROOT/usr/local/include" \
+ -I"$EDEN_SDKROOT/usr/include" \
  -c "$K/c29_kernel.c" -o "$OBJ_K/c29_kernel.o"
 ar -r "$OBJ_K/libsystem_kernel.a" "$OBJ_K/c29_kernel.o"
 "$TOOLS/llvm-libtool-darwin" -static -no_warning_for_no_symbols \
@@ -102,22 +102,22 @@ ar -r "$OBJ_K/libsystem_kernel.a" "$OBJ_K/c29_kernel.o"
 "$CC" -shared -dylib -fuse-ld="$LD" -nostdlib \
  -o "$OBJ_K/libsystem_kernel.dylib" -umbrella System \
  -mmacos-version-min="$MACOS_VERSION_MIN" \
- -L"$ROOT/out/C29/sdkstub" -L"$RAVYN_SDKROOT/usr/lib/system" \
+ -L"$ROOT/out/C29/sdkstub" -L"$EDEN_SDKROOT/usr/lib/system" \
  -Wl,-install_name,/usr/lib/system/libsystem_kernel.dylib \
  -Wl,-current_version,6153.0.168 -Wl,-compatibility_version,1.0.0 \
  -Wl,-force_load,"$OBJ_K/libkernel.a" \
  -Wl,-force_load,"$OBJ_K/_libc_funcptr.o" \
- -L"$ROOT/out/C29/sdkstub" -L"$RAVYN_SDKROOT/usr/lib/system" -lsystem_c -ldyld
+ -L"$ROOT/out/C29/sdkstub" -L"$EDEN_SDKROOT/usr/lib/system" -lsystem_c -ldyld
 cp -f "$OBJ_K/libsystem_kernel.dylib" "$SHADOW/"
 MA="$ROOT/Libraries/Libsystem/libsystem_malloc"
 OBJ_MA=$(cd "$MA" && env -u SUBDIR bmake $BM_ARGS -V .OBJDIR 2>/dev/null)
 (cd "$MA" && env -u SUBDIR bmake $BM_ARGS c29_malloc.o)
 ar -r "$OBJ_MA/libsystem_malloc.a" "$OBJ_MA/c29_malloc.o"
-"$CC" --sysroot="$RAVYN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
+"$CC" --sysroot="$EDEN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
  -shared -dylib -umbrella System -o "$OBJ_MA/libsystem_malloc.dylib" \
  -Wl,-install_name,/usr/lib/system/libsystem_malloc.dylib \
  -Wl,-current_version,283 -Wl,-compatibility_version,1.0.0 \
- -Wl,-search_paths_first -L"$ROOT/out/C29/sdkstub" -L"$RAVYN_SDKROOT/usr/lib/system" \
+ -Wl,-search_paths_first -L"$ROOT/out/C29/sdkstub" -L"$EDEN_SDKROOT/usr/lib/system" \
  -Wl,-force_load,"$OBJ_MA/libsystem_malloc.a" \
  -lCrashReporterClient -lsystem_platform -Wl,-upward-lsystem_c \
  -ldyld -lsystem_kernel \
@@ -127,14 +127,14 @@ PL="$ROOT/Libraries/Libsystem/libsystem_platform"
 OBJ_PL=$(cd "$PL/dylib" && env -u SUBDIR bmake $BM_ARGS -V .OBJDIR 2>/dev/null)
 (cd "$PL/dylib" && env -u SUBDIR bmake $BM_ARGS c29_platform.o lock.o)
 ar -r "$OBJ_PL/libsystem_platform.a" "$OBJ_PL/c29_platform.o" "$OBJ_PL/lock.o"
-"$CC" --sysroot="$RAVYN_SDKROOT" -shared -dylib \
- -Wl,-syslibroot,"$RAVYN_SDKROOT/usr/lib" -L"$ROOT/out/C29/sdkstub" \
+"$CC" --sysroot="$EDEN_SDKROOT" -shared -dylib \
+ -Wl,-syslibroot,"$EDEN_SDKROOT/usr/lib" -L"$ROOT/out/C29/sdkstub" \
  -mmacos-version-min="$MACOS_VERSION_MIN" -fuse-ld="$LD" \
  -Wl,-install_name,/usr/lib/system/libsystem_platform.dylib \
  -Wl,-current_version,220 -Wl,-compatibility_version,1.0.0 \
  -Wl,-search_paths_first -umbrella System \
  -Wl,-force_load,"$OBJ_PL/libsystem_platform.a" \
- -L"$ROOT/out/C29/sdkstub" -L"$RAVYN_SDKROOT/usr/lib/system" -L"$RAVYN_SDKROOT/usr/lib" \
+ -L"$ROOT/out/C29/sdkstub" -L"$EDEN_SDKROOT/usr/lib/system" -L"$EDEN_SDKROOT/usr/lib" \
  -lsystem_kernel -ldyld \
  -Wl,-alias_list,"$PL/xcodeconfig/libplatform.aliases" \
  -o "$OBJ_PL/libsystem_platform.dylib"
@@ -143,12 +143,12 @@ PT="$ROOT/Libraries/Libsystem/libsystem_pthread"
 OBJ_PT=$(cd "$PT" && env -u SUBDIR bmake $BM_ARGS -V .OBJDIR 2>/dev/null)
 (cd "$PT" && env -u SUBDIR bmake $BM_ARGS c29_pthread.o d7_pthread.o)
 ar -r "$OBJ_PT/libsystem_pthread.a" "$OBJ_PT/c29_pthread.o" "$OBJ_PT/d7_pthread.o"
-"$CC" --sysroot="$RAVYN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
+"$CC" --sysroot="$EDEN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
  -o "$OBJ_PT/libsystem_pthread.dylib" \
  -Wl,-install_name,/usr/lib/system/libsystem_pthread.dylib \
  -Wl,-current_version,416.0.6 -Wl,-compatibility_version,1.0.0 \
  -shared -dylib -rdynamic -nodefaultlibs -Wl,-search_paths_first -all_load \
- -L"$ROOT/out/C29/sdkstub" -L"$RAVYN_SDKROOT/usr/lib/system" -umbrella System \
+ -L"$ROOT/out/C29/sdkstub" -L"$EDEN_SDKROOT/usr/lib/system" -umbrella System \
  -Wl,-force_load,"$OBJ_PT/libsystem_pthread.a" \
  -ldyld -lsystem_platform -lsystem_c -lsystem_kernel -lcompiler_rt \
  -Wl,-dirty_data_list,"$PT/xcodescripts/pthread.dirty" \
@@ -160,8 +160,8 @@ OBJ_IN=$(cd "$IN" && env -u SUBDIR bmake $BM_ARGS -V .OBJDIR 2>/dev/null)
 ar -r "$OBJ_IN/libsystem_info.a" "$OBJ_IN/c29_info.o"
 "$CC" -fuse-ld="$LD" -shared -dylib -o "$OBJ_IN/libsystem_info.dylib" \
  -Wl,-force_load,"$OBJ_IN/libsystem_info.a" \
- -Wl,-syslibroot,"$RAVYN_SDKROOT/usr/lib" -L"$ROOT/out/C29/sdkstub" -umbrella System \
- -L"$RAVYN_SDKROOT/usr/lib" -L"$ROOT/out/C29/sdkstub" -L"$RAVYN_SDKROOT/usr/lib/system" \
+ -Wl,-syslibroot,"$EDEN_SDKROOT/usr/lib" -L"$ROOT/out/C29/sdkstub" -umbrella System \
+ -L"$EDEN_SDKROOT/usr/lib" -L"$ROOT/out/C29/sdkstub" -L"$EDEN_SDKROOT/usr/lib/system" \
  -Wl,-current_version,"$PROD_VERSION" -Wl,-compatibility_version,1 \
  -Wl,-install_name,/usr/lib/system/libsystem_info.dylib \
  -lsystem_c -lxpc -lsystem_blocks -lsystem_malloc -lsystem_platform \

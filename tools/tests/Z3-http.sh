@@ -8,7 +8,7 @@ COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 N=${1:-1}; OUT=out/Z3-http-$N
 cd "$ROOT" || exit 2
 export SUBDIR=""
-for v in RAVYN_SDKROOT SYSROOT_DIR TOOLS MACOS_VERSION_MIN; do
+for v in EDEN_SDKROOT SYSROOT_DIR TOOLS MACOS_VERSION_MIN; do
   val=$(env -u SUBDIR bmake -V "$v" 2>/dev/null || true); [ -n "$val" ] && export "$v=$val"
 done
 unset SUBDIR
@@ -23,9 +23,9 @@ kill $HPD 2>/dev/null || true
 wait $HPD 2>/dev/null || true
 
 echo "Z3H: guest probe"
-"$TOOLS/clang" --sysroot="$RAVYN_SDKROOT" -o "$SYSROOT_DIR/usr/local/bin/Z3-httpd" "$HERE/Z3-httpd.c" -lSystem 2>/dev/null || {
+"$TOOLS/clang" --sysroot="$EDEN_SDKROOT" -o "$SYSROOT_DIR/usr/local/bin/Z3-httpd" "$HERE/Z3-httpd.c" -lSystem 2>/dev/null || {
   echo "Z3H: guest httpd compile FAILED"; exit 2; }
-"$TOOLS/clang" -Wno-deprecated-declarations --sysroot="$RAVYN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" \
+"$TOOLS/clang" -Wno-deprecated-declarations --sysroot="$EDEN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" \
   -o "$SYSROOT_DIR/usr/local/bin/Z3-http" "$HERE/Z3-http.m" -framework Foundation -lSystem 2>/dev/null || {
   echo "Z3H: guest probe compile FAILED"; exit 2; }
 cat > "$HERE/Z3-http-serial.txt" <<'EOF'

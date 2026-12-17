@@ -2,7 +2,7 @@
 arm64-kernel-dyld-path                         PASS /usr/lib/dyld (mach_loader.c DEFAULT_DYLD_PATH)
 arm64-plist-same-com.apple.getty.plist         PASS byte-identical to ref root
 arm64-rc-files                                 INFO none (launchd is PID 1; same model in ref root)
-arm64-script-interp-/usr/libexec/ravyn-loadagents PASS #! /bin/sh present
+arm64-script-interp-/usr/libexec/eden-loadagents PASS #! /bin/sh present
 arm64-deps-exist                               PASS all 59 closure dylibs present (weak loads: see WARN)
 arm64-arch-all                                 PASS 59 files carry arm64
 arm64-dyld-id-dylinker                         PASS LC_ID_DYLINKER='/usr/lib/dyld'
@@ -116,7 +116,7 @@ x86_64-kernel-dyld-path                        PASS /usr/lib/dyld (mach_loader.c
 x86_64-plist-same-com.apple.getty.plist        PASS byte-identical to ref root
 x86_64-rc-files                                INFO none (launchd is PID 1; same model in ref root)
 x86_64-boot-missing-/sbin/newfs_hfs            FAIL present in ref root, absent here (core-extra)
-x86_64-script-interp-/usr/libexec/ravyn-loadagents PASS #! /bin/sh present
+x86_64-script-interp-/usr/libexec/eden-loadagents PASS #! /bin/sh present
 x86_64-deps-exist                              PASS all 59 closure dylibs present (weak loads: see WARN)
 x86_64-arch-all                                PASS 59 files carry x86_64
 x86_64-id-mismatch-/usr/lib/libobjc.A.dylib    WARN install name /usr/lib/libobjc.dylib (loaded via /usr/lib/libobjc.A.dylib)
@@ -229,7 +229,7 @@ wA3d-bootpath-x86_64: FAIL (1 FAIL, 3 WARN, closure=59 files, unresolved binds=0
 arm64-kernel-dyld-path                         PASS /usr/lib/dyld (mach_loader.c DEFAULT_DYLD_PATH)
 arm64-plist-same-com.apple.getty.plist         PASS byte-identical to ref root
 arm64-rc-files                                 INFO none (launchd is PID 1; same model in ref root)
-arm64-script-interp-/usr/libexec/ravyn-loadagents PASS #! /bin/sh present
+arm64-script-interp-/usr/libexec/eden-loadagents PASS #! /bin/sh present
 arm64-deps-exist                               PASS all 59 closure dylibs present (weak loads: see WARN)
 arm64-arch-all                                 PASS 59 files carry arm64
 arm64-dyld-id-dylinker                         PASS LC_ID_DYLINKER='/usr/lib/dyld'

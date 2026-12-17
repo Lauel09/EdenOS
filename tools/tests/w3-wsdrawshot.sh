@@ -18,7 +18,7 @@ mkdir -p "$OUT"
 "$ROOT/tools/xnu-boot.sh" \
     --boot-args -s \
     --serial-input "$ROOT/tools/tests/wsdrawshot-serial.txt" \
-    --test-job "$ROOT/tools/tests/org.ravyn.d16ws-draw.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.d16ws-draw.plist" \
     --stop-on '^WSDRAW-DONE' \
     --screendump "$OUT/ws.ppm@D16WS-DRAW-OK" \
     --secs 300 --out "$OUT" > "$OUT-run.log" 2>&1 || true

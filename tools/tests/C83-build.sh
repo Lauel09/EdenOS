@@ -12,10 +12,10 @@ cd "$ROOT"
 export TARGET_ARCH=arm64
 export MAKEOBJDIRPREFIX="$BASE/out/arm64-obj-C83"
 export SYSROOT_DIR="$BASE/sysroot-C83"
-export RAVYN_SDKROOT="$BASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+export EDEN_SDKROOT="$BASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
 mkdir -p "$MAKEOBJDIRPREFIX/tools" "$BASE/../out/C83/host"
-TC="$BASE/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+TC="$BASE/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang" --target=aarch64-apple-darwin "$@"\n' "$TC" > "$MAKEOBJDIRPREFIX/tools/clang-arm64"
 printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang++" --target=aarch64-apple-darwin "$@"\n' "$TC" > "$MAKEOBJDIRPREFIX/tools/clang++-arm64"
 chmod +x "$MAKEOBJDIRPREFIX/tools/clang-arm64" "$MAKEOBJDIRPREFIX/tools/clang++-arm64"
@@ -26,10 +26,10 @@ PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR \
 LLVM_VERSION_MINOR LLVM_VERSION_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH \
 MACOS_VERSION_MIN MACOSX_DEPLOYMENT_TARGET RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
 XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
-RAVYN_SDKROOT RAVYN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
+EDEN_SDKROOT EDEN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
 MAKEOBJDIRPREFIX TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT \
 MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_CC HOST_CXX HOST_LD"
-BM_ARGS="TARGET_ARCH=arm64 ROOT_SOURCE_DIR=$ROOT SRCTOP=$ROOT SRCROOT=$ROOT ROOT_BINARY_DIR=$BASE OBJTOP=$BASE SYSROOT_DIR=$SYSROOT_DIR MAKEOBJDIRPREFIX=$MAKEOBJDIRPREFIX RAVYN_SDKROOT=$RAVYN_SDKROOT"
+BM_ARGS="TARGET_ARCH=arm64 ROOT_SOURCE_DIR=$ROOT SRCTOP=$ROOT SRCROOT=$ROOT ROOT_BINARY_DIR=$BASE OBJTOP=$BASE SYSROOT_DIR=$SYSROOT_DIR MAKEOBJDIRPREFIX=$MAKEOBJDIRPREFIX EDEN_SDKROOT=$EDEN_SDKROOT"
 export SUBDIR=""
 for v in $VARS; do
     val=$(env -u SUBDIR bmake $BM_ARGS -V "$v" 2>/dev/null || true)
@@ -38,7 +38,7 @@ done
 export LD="$TOOLS/ld64" HOST_LD="$TOOLS/ld64"
 export ROOT_SOURCE_DIR="$ROOT" SRCTOP="$ROOT" SRCROOT="$ROOT"
 export ROOT_BINARY_DIR="$BASE" OBJTOP="$BASE"
-export RAVYN_SDKROOT="$BASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+export EDEN_SDKROOT="$BASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 export SYSROOT_DIR="$BASE/sysroot-C83"
 export MAKEOBJDIRPREFIX="$BASE/out/arm64-obj-C83"
 export SHLIB_FULLVERSION=
@@ -105,9 +105,9 @@ build_notify() {
     ar -r "$OBJ_T/libsystem_notify.a" "$OBJ_T/libnotify.o" "$OBJ_T/notify_client.o" "$OBJ_T/table.o" "$OBJ_T/notify_ipcUser.o"
     "$CC" -fuse-ld="$LD" -shared -dylib -o "$OBJ_T/libsystem_notify.dylib" \
       -Wl,-force_load,"$OBJ_T/libsystem_notify.a" \
-      --sysroot="$RAVYN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
-      -Wl,-syslibroot,"$RAVYN_SDKROOT/usr/lib" -umbrella System \
-      -L"$RAVYN_SDKROOT/usr/lib" -L"$RAVYN_SDKROOT/usr/lib/system" \
+      --sysroot="$EDEN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
+      -Wl,-syslibroot,"$EDEN_SDKROOT/usr/lib" -umbrella System \
+      -L"$EDEN_SDKROOT/usr/lib" -L"$EDEN_SDKROOT/usr/lib/system" \
       -Wl,-current_version,241 -Wl,-compatibility_version,1 \
       -Wl,-install_name,/usr/lib/system/libsystem_notify.dylib \
       -llaunch -lxpc -lsystem_blocks -lsystem_c -lsystem_kernel \
@@ -125,9 +125,9 @@ build_conf() {
     ar -r "$OBJ_T/libsystem_configuration.a" "$OBJ_T/configagent.o" "$OBJ_T/dnsinfo.o"
     "$CC" -fuse-ld="$LD" -shared -dylib -o "$OBJ_T/libsystem_configuration.dylib" \
       -Wl,-force_load,"$OBJ_T/libsystem_configuration.a" \
-      --sysroot="$RAVYN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
-      -Wl,-syslibroot,"$RAVYN_SDKROOT/usr/lib" \
-      -L"$RAVYN_SDKROOT/usr/lib" -L"$RAVYN_SDKROOT/usr/lib/system" \
+      --sysroot="$EDEN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
+      -Wl,-syslibroot,"$EDEN_SDKROOT/usr/lib" \
+      -L"$EDEN_SDKROOT/usr/lib" -L"$EDEN_SDKROOT/usr/lib/system" \
       -Wl,-current_version,1385.60.3 -Wl,-compatibility_version,1.0.0 \
       -umbrella System \
       -Wl,-install_name,/usr/lib/system/libsystem_configuration.dylib \

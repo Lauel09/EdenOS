@@ -3,8 +3,8 @@
 set -eu
 EDEN=/Users/ariya/Documents/eden-os
 WT=$EDEN/wt/F37
-SDK=$EDEN/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$EDEN/build/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$EDEN/build/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$EDEN/build/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 SYSROOT=$EDEN/build/sysroot-F37
 mkdir -p "$SYSROOT/usr/local/bin" "$SYSROOT/usr/local/share/f37" "$EDEN/out/F37"
 clang -O1 -fobjc-arc -framework Foundation -o "$EDEN/out/F37/F37-units-host" "$WT/tools/tests/F37-probe/units.m" 2>"$EDEN/out/F37/host-units.log"

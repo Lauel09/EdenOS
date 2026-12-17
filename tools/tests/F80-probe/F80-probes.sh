@@ -5,7 +5,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd -P)
 BUILD=${BUILD:-$(CDPATH= cd -- "$ROOT/../../build" && pwd -P)}
 COORD=$(CDPATH= cd -- "$ROOT/../../coord" && pwd -P)
 SYSROOT=${SYSROOT:-$BUILD/sysroot-F80}
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 SDK=${SDK:-$BUILD/out/arm64-obj-F80/sdk/ravynOS-arm64.sdk}
 MIN=10.15
 SRC=$ROOT/tools/tests/F80-probe
@@ -24,7 +24,7 @@ diff -q "$OUT/host-run1.txt" "$OUT/host-run2.txt"
 grep '^F80 ' "$OUT/host-run1.txt" > "$SRC/golden/f80-imageprobe.host.txt"
 echo "golden checks: $(wc -l < "$SRC/golden/f80-imageprobe.host.txt")"
 
-[ -d "$SDK" ] || SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+[ -d "$SDK" ] || SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 [ -d "$SDK" ] || { echo "F80-probes: SKIP no SDK at $SDK" >&2; exit 2; }
 [ -d "$SYSROOT" ] || { echo "F80-probes: SKIP no SYSROOT at $SYSROOT" >&2; exit 2; }
 

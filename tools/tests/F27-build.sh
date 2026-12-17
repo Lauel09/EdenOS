@@ -4,14 +4,14 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 _find_build() {
     for c in "$ROOT/../../build" "$ROOT/../build"; do
-        [ -x "$c/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang" ] && { echo "$c"; return 0; }
+        [ -x "$c/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang" ] && { echo "$c"; return 0; }
     done
     return 1
 }
 BUILD=$(_find_build) || { echo "F27-build: SKIP no toolchain build dir" >&2; exit 2; }
 BASE=$(dirname "$BUILD")
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 SYSROOT=${F27_SYSROOT:-$BUILD/sysroot-F27}
 OBJROOT=${F27_OBJROOT:-$BUILD/out/arm64-obj-F27}
 COORD=$BASE/coord
@@ -31,7 +31,7 @@ export CC="$OBJROOT/tools/clang-arm64" CXX="$OBJROOT/tools/clang++-arm64"
 export MAKEOBJDIRPREFIX="$OBJROOT"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
 export SYSROOT_DIR="$SYSROOT"
-export RAVYN_SDKROOT="$SDK"
+export EDEN_SDKROOT="$SDK"
 export TARGET_ARCH=arm64
 export HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
 export CFLAGS="-Wno-incompatible-sysroot"
@@ -43,7 +43,7 @@ LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR \
 PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN \
 MACOSX_DEPLOYMENT_TARGET RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
 XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
-RAVYN_SDKROOT_MACOSX TARGET_TRIPLE \
+EDEN_SDKROOT_MACOSX TARGET_TRIPLE \
 SRCTOP SRCROOT \
 MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
 set --
@@ -53,7 +53,7 @@ for v in $VARS; do
     [ -n "$val" ] && set -- "$@" "$v=$val"
 done
 unset SUBDIR
-set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT" RAVYN_SDKROOT="$SDK" \
+set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT" EDEN_SDKROOT="$SDK" \
     MAKEOBJDIRPREFIX="$OBJROOT" HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ \
     ROOT_BINARY_DIR="$BUILD" TOOLCHAIN="$TC" TOOLS="$TC/usr/bin"
 

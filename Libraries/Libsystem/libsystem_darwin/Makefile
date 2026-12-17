@@ -17,7 +17,7 @@ SRCS = bsd.c \
 	variant.c
 
 SLF = /System/Library/Frameworks
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-DTARGET_OS_BRIDGE=0 -D__DARWIN_UNIX03 -Dguardid_t=uint64_t \
 	-D_LIBC_NO_FEATURE_VERIFICATION -DDARWIN_BUILDING_LIBSYSTEM_DARWIN \
 	-DOS_CRASH_ENABLE_EXPERIMENTAL_LIBTRACE -DMAC_OS_X_VERSION_MIN_REQUIRED=1150 \
@@ -37,8 +37,8 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/spawn \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/libproc \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/libkern \
-	-I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders \
-	-include${RAVYN_SDKROOT}/usr/include/os/availability.h \
+	-I${EDEN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders \
+	-include${EDEN_SDKROOT}/usr/include/os/availability.h \
 	-include${.CURDIR}/../../openbsm/sys/bsm/audit.h
 
 # arm64 (lane A3): -I${XNU}/bsd makes <sys/cdefs.h> leave
@@ -49,12 +49,12 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 CFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1
 .endif
 
-LDFLAGS = --target=${CpuArch}-apple-darwin -Wl,-syslibroot,${RAVYN_SDKROOT} \
+LDFLAGS = --target=${CpuArch}-apple-darwin -Wl,-syslibroot,${EDEN_SDKROOT} \
 	-mmacos-version-min=${MACOS_VERSION_MIN} -nostdlib -nodefaultlibs \
 	-Wl,-current_version,10.15.0 -Wl,-compatibility_version,1.0.0 \
 	-Wl,-search_paths_first -umbrella System \
 	-Wl,-install_name,/usr/lib/system/libsystem_darwin.dylib \
-	-L${RAVYN_SDKROOT}/usr/lib/system -lsystem_kernel \
+	-L${EDEN_SDKROOT}/usr/lib/system -lsystem_kernel \
 	-L${.OBJDIR}/../../dyld -ldyld -lsystem_malloc -lsystem_platform \
 	-lsystem_pthread -lsystem_c -lunwind -ldyld -lsystem_m -lsystem_trace -llaunch -ldispatch -lxpc
 
@@ -63,12 +63,12 @@ all: ${.OBJDIR}/lib${LIB}.dylib
 ${.OBJDIR}/lib${LIB}.dylib: headers lib${LIB}.a
 	${CC} -fuse-ld=${LD} -shared -dylib -o ${.TARGET} \
 	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a ${LDFLAGS}
-	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/system/
-	rm -f ${RAVYN_SDKROOT}/usr/lib/system/libsystem_darwin.tbd
+	cp -f ${.TARGET} ${EDEN_SDKROOT}/usr/lib/system/
+	rm -f ${EDEN_SDKROOT}/usr/lib/system/libsystem_darwin.tbd
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/system/
 
 headers:
-	mkdir -p ${RAVYN_SDKROOT}/usr/local/include/os
-	cp -f ${.CURDIR}/h/*.h ${RAVYN_SDKROOT}/usr/local/include/os/
+	mkdir -p ${EDEN_SDKROOT}/usr/local/include/os
+	cp -f ${.CURDIR}/h/*.h ${EDEN_SDKROOT}/usr/local/include/os/
 
 .include <bsd.lib.mk>

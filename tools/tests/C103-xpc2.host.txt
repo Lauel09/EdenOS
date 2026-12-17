@@ -47,7 +47,7 @@ C103 c_client_ids pid_self=1 euid_self=1 gid_self=1 asid_nonzero=1
 C103 c_rich_roundtrip seen=1 all_equal=1
 C103 c_plain_reply pushed=1 reply_null=1
 C103 c_fd_roundtrip read=3
-C103 c_mach_name name=com.ravynos.c103.missing
+C103 c_mach_name name=com.edenos.c103.missing
 C103 c_mach_missing_sync is_error=1 is_invalid=1
 C103 c_cancel_twice ok=1
 C103 d_qos_attr_bg self=9 want=9

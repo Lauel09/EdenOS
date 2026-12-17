@@ -8,8 +8,8 @@ if [ -f "$BASE/EdenOS/Makefile" ]; then
     SRC=$BASE/EdenOS
 fi
 SDK=
-for cand in "${RAVYN_SDKROOT:-}" "$SRC/out/arm64-sdk" "$BASE/out/arm64-sdk" \
-    "$BASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"; do
+for cand in "${EDEN_SDKROOT:-}" "$SRC/out/arm64-sdk" "$BASE/out/arm64-sdk" \
+    "$BASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"; do
     if [ -n "$cand" ] && [ -d "$cand/usr/include" ]; then
         SDK=$cand
         break
@@ -70,15 +70,15 @@ case "${1:-}" in
     printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nn=\nfor a in "$@"; do\n    case "$a" in\n    --sysroot=*) n="$n -isysroot ${a#--sysroot=}" ;;\n    *) n="$n $a" ;;\n    esac\ndone\nexec xcrun clang --target=aarch64-apple-darwin -iframework %s/System/Library/Frameworks $n\n' "$SDK" > "$OBJ/tools/clang-arm64"
     chmod +x "$OBJ/tools/clang-arm64"
     CC=$OBJ/tools/clang-arm64
-    BM_ARGS="TARGET_ARCH=arm64 ROOT_SOURCE_DIR=$SRC SRCTOP=$SRC SRCROOT=$SRC ROOT_BINARY_DIR=$BASE/build OBJTOP=$BASE/build SYSROOT_DIR=$SYSROOT MAKEOBJDIRPREFIX=$OBJ MK_AUTO_OBJ=yes RAVYN_SDKROOT=$SDK CC=$CC"
+    BM_ARGS="TARGET_ARCH=arm64 ROOT_SOURCE_DIR=$SRC SRCTOP=$SRC SRCROOT=$SRC ROOT_BINARY_DIR=$BASE/build OBJTOP=$BASE/build SYSROOT_DIR=$SYSROOT MAKEOBJDIRPREFIX=$OBJ MK_AUTO_OBJ=yes EDEN_SDKROOT=$SDK CC=$CC"
     export SUBDIR=""
-    for v in MACOS_VERSION_MIN MACOSX_DEPLOYMENT_TARGET TARGET_TRIPLE MAKEOBJDIRPREFIX TOOLS CpuArch BuildArch ARCH_CONFIGS KERNEL_CONFIGS PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH OPSYS MACHINE XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR RAVYN_SDKROOT_MACOSX HOST_CC HOST_CXX HOST_LD; do
+    for v in MACOS_VERSION_MIN MACOSX_DEPLOYMENT_TARGET TARGET_TRIPLE MAKEOBJDIRPREFIX TOOLS CpuArch BuildArch ARCH_CONFIGS KERNEL_CONFIGS PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH OPSYS MACHINE XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR EDEN_SDKROOT_MACOSX HOST_CC HOST_CXX HOST_LD; do
         val=$(env -u SUBDIR bmake $BM_ARGS -V "$v" 2>/dev/null || true)
         [ -n "$val" ] && export "$v=$val"
     done
     export ROOT_SOURCE_DIR="$SRC" SRCTOP="$SRC" SRCROOT="$SRC"
     export ROOT_BINARY_DIR="$BASE/build" OBJTOP="$BASE/build"
-    export SYSROOT_DIR="$SYSROOT" RAVYN_SDKROOT="$SDK" CC
+    export SYSROOT_DIR="$SYSROOT" EDEN_SDKROOT="$SDK" CC
     export SHLIB_FULLVERSION=
     unset MACOSX_DEPLOYMENT_TARGET
     cd Libraries/Libsystem/libsystem_kernel

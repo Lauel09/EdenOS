@@ -9,8 +9,8 @@ set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$ROOT" || exit 1
 BUILD=${BUILD:-$ROOT/../build}
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 SYSROOT=$BUILD/sysroot
 OUT=${1:-out/A3-cgs}
 HOSTSDK=/Library/Developer/CommandLineTools/SDKs/MacOSX26.0.sdk
@@ -82,7 +82,7 @@ if [ "${free:-99}" -lt 10 ]; then sleep 300; fi
 
 echo "A3 cgs: booting guest (slot $slot)"
 sh tools/xnu-boot.sh --boot-args -s \
-    --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.d16ws.plist" \
     --serial-input tools/tests/A3-cgs-serial.txt \
     --stop-on 'A3CURSOR-DONE=42' \
     --secs 600 --out "$OUT" > "$OUT/boot.log" 2>&1 || {

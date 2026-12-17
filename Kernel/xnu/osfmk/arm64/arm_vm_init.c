@@ -41,7 +41,7 @@
 
 #include <machine/atomic.h>
 #include <arm64/proc_reg.h>
-#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1b early PL011 trace */
+#include <pexpert/arm64/eden_early_trace.h>	/* lane A1b early PL011 trace */
 #include <arm64/lowglobals.h>
 #include <arm/cpu_data_internal.h>
 #include <arm/misc_protos.h>
@@ -102,7 +102,7 @@ extern void PE_slide_devicetree(vm_offset_t);
 #if defined(__arm64__) && (defined(BCM2837) || defined(QEMU_VIRT))
 /* PL011 PA for the post-TTBR-switch trace alias: resolved from the DT
  * serial node at arm_vm_init entry (lane X2), QEMU virt fallback until
- * then. Consumed by RAVYN_LATE_PUTC (ravyn_early_trace.h). */
+ * then. Consumed by RAVYN_LATE_PUTC (eden_early_trace.h). */
 uint64_t ravyn_pl011_alias_pa = RAVYN_PL011_FALLBACK_PA;
 #endif
 

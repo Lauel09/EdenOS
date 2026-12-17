@@ -20,7 +20,7 @@ target_sources(AudioToolbox PRIVATE
     AudioUnit.c
 )
 target_compile_options(AudioToolbox PRIVATE
-    -isysroot${RAVYN_SDKROOT}
+    -isysroot${EDEN_SDKROOT}
     -mmacos-version-min=${MACOS_VERSION_MIN}
     -std=c11
     -Wall

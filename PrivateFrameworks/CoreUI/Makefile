@@ -20,7 +20,7 @@ LDFLAGS += -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-Wl,-current_version,809.0 -Wl,-compatibility_version,1.0
 
 fmwk-install-hook:
-.for dir in ${RAVYN_SDKROOT}/System/Library/PrivateFrameworks/ ${SYSROOT_DIR}/System/Library/PrivateFrameworks/
+.for dir in ${EDEN_SDKROOT}/System/Library/PrivateFrameworks/ ${SYSROOT_DIR}/System/Library/PrivateFrameworks/
 	mkdir -p ${dir}
 	rm -rf ${dir}${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}

@@ -1,8 +1,8 @@
 SYSLIB= /System/Library/LaunchAgents
 LIBLIB= /Library/LaunchAgents
 
-SYSAGENTS=	com.ravynos.Dock.json \
-		com.ravynos.Filer.json \
+SYSAGENTS=	com.edenos.Dock.json \
+		com.edenos.Filer.json \
 		org.freedesktop.dbus-session.json
 AGENTS=
 

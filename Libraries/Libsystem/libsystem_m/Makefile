@@ -333,13 +333,13 @@ CFLAGS.s_fma.c = -Dfma=___c85_fma_impl -DC85_NO_ALIASES
 CFLAGS.s_fmaf.c = -Dfmaf=___c85_fmaf_impl -DC85_NO_ALIASES
 .endif
 
-CFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+CFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 	-Wno-nullability-completeness -fno-math-errno -fno-builtin -w \
 	-I${.CURDIR}/compat ${MSUN_INCS} \
 	-include ${.CURDIR}/compat/msun_compat.h
 CFLAGS.apple_fenv.c = -DAPPLE_FENV_IMPL
 CXXFLAGS = ${CFLAGS}
-LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 	-Wl,-install_name,/usr/lib/system/libsystem_m.dylib \
 	-Wl,-current_version,3307.0.1 -Wl,-compatibility_version,1 \
 	-Wl,-all_load -umbrella System -Wl,-unexported_symbol,___msun_* -Wl,-unexported_symbol,____c61_* -Wl,-unexported_symbol,____c85_*
@@ -349,9 +349,9 @@ all: ${.OBJDIR}/lib${LIB}.dylib
 ${.OBJDIR}/lib${LIB}.dylib: lib${LIB}.a
 	${CC} -fuse-ld=${LD} -shared -dylib -o ${.TARGET} \
 	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a ${LDFLAGS}
-	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/system/
-	rm -f ${RAVYN_SDKROOT}/usr/lib/system/libsystem_m.tbd
-	cp -f ${.CURDIR}/fenv.h ${RAVYN_SDKROOT}/usr/include/fenv.h
+	cp -f ${.TARGET} ${EDEN_SDKROOT}/usr/lib/system/
+	rm -f ${EDEN_SDKROOT}/usr/lib/system/libsystem_m.tbd
+	cp -f ${.CURDIR}/fenv.h ${EDEN_SDKROOT}/usr/include/fenv.h
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/system/
 
 .include <bsd.lib.mk>

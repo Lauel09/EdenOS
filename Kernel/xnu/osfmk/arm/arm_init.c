@@ -53,7 +53,7 @@
 #include <pexpert/arm/consistent_debug.h>
 #include <pexpert/device_tree.h>
 #include <arm/proc_reg.h>
-#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1b early PL011 trace */
+#include <pexpert/arm64/eden_early_trace.h>	/* lane A1b early PL011 trace */
 #if __arm64__
 /* lane A2g: secondary-CPU GIC init; pe_gicv3.h is not in osfmk's
  * exported headers, so declare locally (same shape as the ravyn
@@ -676,7 +676,7 @@ arm_init_cpu(
 
 #if __arm64__
 	/* ravyn virt SMP evidence (lane A2g): flag read back by the boot
-	 * CPU in RavynDTPlatformExpert::startSMPs (staggered bring-up);
+	 * CPU in EdenDTPlatformExpert::startSMPs (staggered bring-up);
 	 * the kprintf above can interleave with boot-CPU prints. */
 	ml_cpu_set_online(cpu_data_ptr->cpu_number);
 #endif /* __arm64__ */

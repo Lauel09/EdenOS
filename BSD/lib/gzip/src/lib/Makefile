@@ -123,7 +123,7 @@ AUTOMAKE = ${SHELL} /nest/ravynos/BSD/lib/gzip/src/build-aux/missing --run autom
 AWK = gawk
 CC = /Library/Developer/Toolchains/Default.xctoolchain/usr/bin/clang
 CCDEPMODE = depmode=gcc3
-CFLAGS = --sysroot=/Library/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk -mmacos-version-min=10.15
+CFLAGS = --sysroot=/Library/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk -mmacos-version-min=10.15
 CPP = /lib/cpp
 CPPFLAGS = 
 CYGPATH_W = echo
@@ -162,7 +162,7 @@ INSTALL_DATA = ${INSTALL} -m 644
 INSTALL_PROGRAM = ${INSTALL}
 INSTALL_SCRIPT = ${INSTALL}
 INSTALL_STRIP_PROGRAM = $(install_sh) -c -s
-LDFLAGS = --sysroot=/Library/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk -mmacos-version-min=10.15 -fuse-ld=/Library/Developer/Toolchains/Default.xctoolchain/usr/bin/ld64
+LDFLAGS = --sysroot=/Library/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk -mmacos-version-min=10.15 -fuse-ld=/Library/Developer/Toolchains/Default.xctoolchain/usr/bin/ld64
 LIBGZIP_LIBDEPS = 
 LIBGZIP_LTLIBDEPS = 
 LIBINTL = 

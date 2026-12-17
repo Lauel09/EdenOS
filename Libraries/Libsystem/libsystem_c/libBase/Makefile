@@ -145,10 +145,10 @@ CFLAGS.frune.o = -D__FBSDID=__RCSID
 CFLAGS.mbrune.o = -D__FBSDID=__RCSID
 CFLAGS.runedepreciated.o = -D__FBSDID=__RCSID
 CFLAGS.setinvalidrune.o = -D__FBSDID=__RCSID
-CFLAGS._libc_init.o = -I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
-CFLAGS.gettimeofday.o = -I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
-CFLAGS.assumes.o = -I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
-CFLAGS.disklabel.o = -I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
+CFLAGS._libc_init.o = -I${EDEN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
+CFLAGS.gettimeofday.o = -I${EDEN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
+CFLAGS.assumes.o = -I${EDEN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
+CFLAGS.disklabel.o = -I${EDEN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
 CFLAGS.posix_spawn.o = -I${ROOT_SOURCE_DIR}/BSD/include/apple
 
 .include <bsd.lib.mk>

@@ -368,7 +368,7 @@ case_activity_extra(void)
 	dispatch_semaphore_t sem = dispatch_semaphore_create(0);
 	int got;
 
-	xpc_activity_register("com.ravynos.c117.act", XPC_ACTIVITY_CHECK_IN,
+	xpc_activity_register("com.edenos.c117.act", XPC_ACTIVITY_CHECK_IN,
 	    ^(xpc_activity_t a) {
 		act = a;
 		dispatch_semaphore_signal(sem);
@@ -393,7 +393,7 @@ case_activity_extra(void)
 		    "label_eq=%d pct_int=%d comp0_rc=%d comp1_rc=%d "
 		    "after_thresh=1", got, act != NULL, aq != NULL,
 		    label != NULL && strcmp(label,
-			"com.apple.xpc.activity.com.ravynos.c117.act") == 0,
+			"com.apple.xpc.activity.com.edenos.c117.act") == 0,
 		    (int)(pct + 0.5), comp0, comp1);
 		if (aq != NULL)
 			dispatch_release(aq);
@@ -538,7 +538,7 @@ case_setters(void)
 		xpc_connection_set_legacy(client);
 	    });
 
-	mach = xpc_connection_create_mach_service("com.ravynos.c117.nope",
+	mach = xpc_connection_create_mach_service("com.edenos.c117.nope",
 	    dispatch_get_global_queue(0, 0), 0);
 	xpc_connection_set_target_uid(mach, geteuid());
 	xpc_connection_set_target_uid(mach, 501);

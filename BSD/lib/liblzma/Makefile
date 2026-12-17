@@ -40,13 +40,13 @@ SRCS = \
 	simple/powerpc.c simple/simple_coder.c simple/simple_decoder.c \
 	simple/simple_encoder.c simple/sparc.c simple/x86.c
 
-CFLAGS += --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS += --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${.CURDIR} -I${.CURDIR}/api -I${.CURDIR}/common -I${.CURDIR}/check \
 	-I${.CURDIR}/lz -I${.CURDIR}/rangecoder -I${.CURDIR}/lzma \
 	-I${.CURDIR}/delta -I${.CURDIR}/simple \
 	-DHAVE_CONFIG_H -DTUKLIB_SYMBOL_PREFIX=lzma_ -Wno-everything
-ACFLAGS += --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}
-LDFLAGS += --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+ACFLAGS += --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}
+LDFLAGS += --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-fuse-ld=${LD}
 
 all: lib${LIB}.${MAJOR}.dylib

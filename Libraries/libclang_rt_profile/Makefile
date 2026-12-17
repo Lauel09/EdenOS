@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------------
-#  RAVYNOS BUILD SYSTEM - kernel profiling runtime (libclang_rt.profile_osx)
+#  EDENOS BUILD SYSTEM - kernel profiling runtime (libclang_rt.profile_osx)
 # ------------------------------------------------------------------------
 #
 # XNU's PGO support calls the LLVM instrumentation runtime: bsd/pgo/
@@ -53,7 +53,7 @@ DEFINES = -DKERNEL_USE=1 -DVISIBILITY_HIDDEN
 
 INCLUDES = -I${PROFILE_SRC}/lib/profile -I${PROFILE_SRC}/include
 
-CFLAGS = --sysroot=${RAVYN_SDKROOT} ${DEFINES} ${INCLUDES} \
+CFLAGS = --sysroot=${EDEN_SDKROOT} ${DEFINES} ${INCLUDES} \
 	 -mmacos-version-min=${MACOS_VERSION_MIN} -mkernel \
 	 -fPIC -O3 -fvisibility=hidden -fomit-frame-pointer -Wall \
 	 -Wno-unused-command-line-argument -Wno-incompatible-sysroot
@@ -69,9 +69,9 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} ${DEFINES} ${INCLUDES} \
 #
 # The final rm drops any leftover from the earlier revision that staged the
 # archive without its "lib" prefix; nothing else writes that name.
-all: ${RAVYN_SDKROOT}/usr/local/lib/kernel/lib${LIB}.a
+all: ${EDEN_SDKROOT}/usr/local/lib/kernel/lib${LIB}.a
 
-${RAVYN_SDKROOT}/usr/local/lib/kernel/lib${LIB}.a: lib${LIB}.a
-	mkdir -p ${RAVYN_SDKROOT}/usr/local/lib/kernel
+${EDEN_SDKROOT}/usr/local/lib/kernel/lib${LIB}.a: lib${LIB}.a
+	mkdir -p ${EDEN_SDKROOT}/usr/local/lib/kernel
 	cp -f lib${LIB}.a ${.TARGET}
-	rm -f ${RAVYN_SDKROOT}/usr/local/lib/kernel/${LIB}.a
+	rm -f ${EDEN_SDKROOT}/usr/local/lib/kernel/${LIB}.a

@@ -63,7 +63,7 @@ boot_app() {
     XNU_BOOT_FAST=1 sh "$HERE/Y9-boot.sh" m5-app \
         tools/xnu-boot.sh --boot-args -s \
         --serial-input "$HERE/Y9-app-serial.txt" \
-        --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+        --test-job "$ROOT/tools/tests/org.eden.d16ws.plist" \
         --stop-on 'Y9APP-ALL-DONE-45' \
         --screendump "$1/app.ppm@Y9APP-WINDOW-OK" \
         --secs 600 --out "$1" \

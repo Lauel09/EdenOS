@@ -8,9 +8,9 @@ BUILD=$(CDPATH= cd -- "$ROOT/../../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../../coord" && pwd -P)
 SYSROOT=$BUILD/sysroot-F36
 OBJDIR=$BUILD/out/arm64-obj-F36
-BASE_SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+BASE_SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 LANE_SDK=$OBJDIR/sdk/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 OUT=$ROOT/out/F36
 LOCK_TIMEOUT_S=${LOCK_TIMEOUT_S:-1800}
 FRAMEWORKS="$*"
@@ -51,7 +51,7 @@ LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR \
 PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN \
 RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
 XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
-RAVYN_SDKROOT_MACOSX TARGET_TRIPLE \
+EDEN_SDKROOT_MACOSX TARGET_TRIPLE \
 TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT \
 MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
 
@@ -63,14 +63,14 @@ for v in $VARS; do
 done
 unset SUBDIR
 
-set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT" RAVYN_SDKROOT="$LANE_SDK" \
+set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT" EDEN_SDKROOT="$LANE_SDK" \
     MAKEOBJDIRPREFIX="$OBJDIR" HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ \
     ROOT_BINARY_DIR="$BUILD" OBJROOT="$BUILD" TOOLCHAIN="$TC" TOOLS="$TC/usr/bin"
 
 export CC="$_wrapdir/clang-arm64" CXX="$_wrapdir/clang++-arm64"
 export MAKEOBJDIRPREFIX="$OBJDIR"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
-export SYSROOT_DIR="$SYSROOT" RAVYN_SDKROOT="$LANE_SDK" TARGET_ARCH=arm64
+export SYSROOT_DIR="$SYSROOT" EDEN_SDKROOT="$LANE_SDK" TARGET_ARCH=arm64
 export HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
 export CFLAGS="-Wno-incompatible-sysroot"
 unset MACOSX_DEPLOYMENT_TARGET

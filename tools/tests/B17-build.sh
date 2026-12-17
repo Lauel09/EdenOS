@@ -8,8 +8,8 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 MAIN=$(git -C "$ROOT" worktree list --porcelain | sed -n 's/^worktree //p' | head -1)
 BUILD=${EDEN_BUILD:-$MAIN/../build}
 SYSROOT=${SYSROOT:-$BUILD/sysroot-B17}
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$MAIN/../coord
 OUT=$ROOT/out/B17
 SRC=$ROOT/BSD/usr.sbin/mDNSResponder
@@ -91,28 +91,28 @@ chmod 755 "$SYSROOT/usr/local/bin/B17-probe"
 cp -f "$ROOT/tools/tests/B17-probe.host.txt" "$SYSROOT/usr/local/share/B17-probe.host.txt"
 
 # IONetworkStack BSD-attaches en0 only when a userland client asks it to;
-# ravyn-ifnamer is that client (Docs/net/B1.md), and the baseline runs none.
+# eden-ifnamer is that client (Docs/net/B1.md), and the baseline runs none.
 mkdir -p "$SYSROOT/usr/libexec"
 $CC -w -O1 --target=aarch64-apple-darwin19 -mmacos-version-min=10.15 --sysroot=$SDK \
-    -I"$ROOT/Frameworks" -o "$OUT/ravyn-ifnamer" \
-    "$ROOT/Kernel/Extensions/IONetworkingFamily/ifnamer/ravyn-ifnamer.c" \
+    -I"$ROOT/Frameworks" -o "$OUT/eden-ifnamer" \
+    "$ROOT/Kernel/Extensions/IONetworkingFamily/ifnamer/eden-ifnamer.c" \
     -F"$SDK/System/Library/Frameworks" -framework IOKit -framework CoreFoundation \
     -L"$SDK/usr/lib" -lSystem >>"$LOG" 2>&1 || {
-    echo "B17-build: FAIL ravyn-ifnamer cross build (log $LOG)" >&2
+    echo "B17-build: FAIL eden-ifnamer cross build (log $LOG)" >&2
     exit 1
 }
-file "$OUT/ravyn-ifnamer" | grep -q arm64 || { echo "B17-build: FAIL ravyn-ifnamer not arm64" >&2; exit 1; }
-cp -f "$OUT/ravyn-ifnamer" "$SYSROOT/usr/libexec/ravyn-ifnamer"
-chmod 755 "$SYSROOT/usr/libexec/ravyn-ifnamer"
-cp -f "$ROOT/Kernel/Extensions/IONetworkingFamily/ifnamer/org.ravyn.ifnamer.plist" \
-    "$SYSROOT/System/Library/LaunchDaemons/org.ravyn.ifnamer.plist"
+file "$OUT/eden-ifnamer" | grep -q arm64 || { echo "B17-build: FAIL eden-ifnamer not arm64" >&2; exit 1; }
+cp -f "$OUT/eden-ifnamer" "$SYSROOT/usr/libexec/eden-ifnamer"
+chmod 755 "$SYSROOT/usr/libexec/eden-ifnamer"
+cp -f "$ROOT/Kernel/Extensions/IONetworkingFamily/ifnamer/org.eden.ifnamer.plist" \
+    "$SYSROOT/System/Library/LaunchDaemons/org.eden.ifnamer.plist"
 
 for _p in usr/sbin/mDNSResponder \
           System/Library/LaunchDaemons/com.apple.mDNSResponder.plist \
           usr/local/bin/B17-probe \
           usr/local/share/B17-probe.host.txt \
-          usr/libexec/ravyn-ifnamer \
-          System/Library/LaunchDaemons/org.ravyn.ifnamer.plist; do
+          usr/libexec/eden-ifnamer \
+          System/Library/LaunchDaemons/org.eden.ifnamer.plist; do
     printf 'B17-build: staged %s sha=%s\n' "$_p" \
         "$(shasum -a 256 "$SYSROOT/$_p" | cut -c1-16)"
 done

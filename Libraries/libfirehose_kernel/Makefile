@@ -24,21 +24,21 @@ INCLUDES = -I${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk \
 	  -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
 	  -I${.CURDIR}/../Libsystem/private \
 	  -I${SDK_SOURCE_DIR}/usr/include \
-	  -I${RAVYN_SDKROOT}/usr/local/include \
-	  -I${RAVYN_SDKROOT}/usr/local/include/kernel
+	  -I${EDEN_SDKROOT}/usr/local/include \
+	  -I${EDEN_SDKROOT}/usr/local/include/kernel
 
-CFLAGS = --sysroot=${RAVYN_SDKROOT} ${DEFINES} ${INCLUDES} \
+CFLAGS = --sysroot=${EDEN_SDKROOT} ${DEFINES} ${INCLUDES} \
 	  -mmacos-version-min=${MACOS_VERSION_MIN} -mkernel -Wno-packed \
 	  -Wno-sign-conversion -Wno-implicit-function-declaration \
 	  -Wno-cast-align
 
-ACFLAGS = --sysroot=${RAVYN_SDKROOT} ${DEFINES} ${INCLUDES} \
+ACFLAGS = --sysroot=${EDEN_SDKROOT} ${DEFINES} ${INCLUDES} \
 	  -mkernel -mmacos-version-min=${MACOS_VERSION_MIN}
 
-all: ${RAVYN_SDKROOT}/usr/local/lib/kernel/${LIB}.a
+all: ${EDEN_SDKROOT}/usr/local/lib/kernel/${LIB}.a
 
-${RAVYN_SDKROOT}/usr/local/lib/kernel/${LIB}.a: ${OBJS}
-	mkdir -p ${RAVYN_SDKROOT}/usr/local/lib/kernel
+${EDEN_SDKROOT}/usr/local/lib/kernel/${LIB}.a: ${OBJS}
+	mkdir -p ${EDEN_SDKROOT}/usr/local/lib/kernel
 	${TOOLS}/libtool -static \
 	  -o ${.TARGET} -no_warning_for_no_symbols ${OBJS}
 

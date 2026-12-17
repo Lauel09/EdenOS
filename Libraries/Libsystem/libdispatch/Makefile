@@ -53,11 +53,11 @@ CFLAGS = -fvisibility=hidden -DTARGET_OS_BRIDGE=0 -DHAVE_CONFIG_H -DHAVE_MACH \
 	-DUSE_MACH_SEM -DUSE_OBJC -DOS_FIREHOSE_SPI -DDISPATCH_DEBUG \
 	-DHAVE_PTHREAD_WORKQUEUE_QOS -DVOUCHER_USE_MACH_VOUCHER -D__BLOCKS__ \
 	-DPRIVATE -DDISPATCH_COCOA_COMPAT -DDISPATCH_USE_KEVENT_WORKLOOP \
-	--sysroot=${RAVYN_SDKROOT} -w -Wno-elaborated-enum-base \
+	--sysroot=${EDEN_SDKROOT} -w -Wno-elaborated-enum-base \
 	-fno-exceptions -fblocks -fdollars-in-identifiers \
 	-momit-leaf-frame-pointer -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-I${RAVYN_SDKROOT}/usr/local/include/kernel \
-	-I${RAVYN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
+	-I${EDEN_SDKROOT}/usr/local/include/kernel \
+	-I${EDEN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
 	-I${.CURDIR}/.. -I${.CURDIR} -I${.CURDIR}/private/dispatch \
 	-I${.CURDIR}/../../libsystem_blocks -I${.OBJDIR}/.. -I${.CURDIR}/src \
 	-I${.OBJDIR} -I${.CURDIR}/../../libsystem_pthread \
@@ -69,13 +69,13 @@ CFLAGS = -fvisibility=hidden -DTARGET_OS_BRIDGE=0 -DHAVE_CONFIG_H -DHAVE_MACH \
 	-I${ROOT_SOURCE_DIR}/Frameworks/Foundation/Headers \
 	-I${.CURDIR}/../../private -I${.CURDIR}/../private
 
-MIG_FLAGS = --sysroot=${RAVYN_SDKROOT} -g -DPRIVATE \
+MIG_FLAGS = --sysroot=${EDEN_SDKROOT} -g -DPRIVATE \
 	-mmacos-version-min=${MACOS_VERSION_MIN} -D__MigTypeCheck
 MIGCC = ${CC}
 .export MIGCC
 
-LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-L${RAVYN_SDKROOT}/usr/lib/system -L${RAVYN_SDKROOT}/usr/lib \
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	-L${EDEN_SDKROOT}/usr/lib/system -L${EDEN_SDKROOT}/usr/lib \
 	-Wl,-compatibility_version,1 \
 	-Wl,-current_version,1173.0.3 \
 	-Wl,-install_name,/usr/lib/system/libdispatch.dylib \
@@ -111,8 +111,8 @@ migs: protocolServer.h firehoseServer.h firehose_replyServer.h
 
 ${.OBJDIR}/lib${LIB}.dylib: migs ${LOBJS} 
 	${CC} -fuse-ld=${LD} -shared -dylib -o ${.TARGET} ${LOBJS} ${LDFLAGS}
-	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/system/
-	rm -f ${RAVYN_SDKROOT}/usr/lib/system/libdispatch.tbd
+	cp -f ${.TARGET} ${EDEN_SDKROOT}/usr/lib/system/
+	rm -f ${EDEN_SDKROOT}/usr/lib/system/libdispatch.tbd
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/system/
 
 .include <bsd.lib.mk>

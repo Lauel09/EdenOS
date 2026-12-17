@@ -23,5 +23,5 @@ com.apple.kpi.libkern	19.6
 com.apple.kpi.mach	19.6
 com.apple.kpi.private	19.6
 com.apple.kpi.unsupported	19.6
-com.ravynos.driver.RavynAHCIPort	1
-com.ravynos.iokit.IOGOPFramebuffer	1
+com.edenos.driver.EdenAHCIPort	1
+com.edenos.iokit.IOGOPFramebuffer	1

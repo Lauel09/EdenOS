@@ -7,9 +7,9 @@ MK_WERROR = no
 SRCS = tr.c cmap.c cset.c str.c collate_lookup.c
 CSTD = c99
 
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
          -Wno-nullability-completeness -Wno-error -D__APPLE__
-LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
           -fuse-ld=${LD}
 
 all: to-sysroot

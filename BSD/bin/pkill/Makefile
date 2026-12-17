@@ -6,10 +6,10 @@ PROG = pkill
 SRCS = pkill.c
 CSTD = c99
 
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
          -Wno-nullability-completeness -Wno-error \
          -I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/libproc
-LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
           -fuse-ld=${LD}
 
 LINKS = ${BINDIR}/pkill ${BINDIR}/pgrep

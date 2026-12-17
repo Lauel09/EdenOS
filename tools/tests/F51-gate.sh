@@ -4,14 +4,14 @@ set -u
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=${F51_BUILD_DIR:-$ROOT/../build}
-TCREL=Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+TCREL=Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 if [ ! -x "$BUILD/$TCREL/usr/bin/clang" ] && [ -x "$ROOT/../../build/$TCREL/usr/bin/clang" ]; then
     BUILD=$ROOT/../../build
 fi
 OUT=${F51_OUT:-$ROOT/out/F51}
 SYSROOT=${SYSROOT:-$BUILD/sysroot-F51}
-RSDK=${RAVYN_SDKROOT:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
-TC=${F51_TOOLCHAIN:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain}
+RSDK=${EDEN_SDKROOT:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
+TC=${F51_TOOLCHAIN:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain}
 HOST_SDK=${F51_HOST_SDK:-$(xcrun --show-sdk-path)}
 HOST_CC=${HOST_CC:-xcrun clang}
 ASFW=System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks

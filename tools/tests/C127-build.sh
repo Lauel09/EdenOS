@@ -9,7 +9,7 @@ set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BASE=
 for b in "$ROOT/../build" "$ROOT/../../build"; do
-    if [ -x "$b/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang" ]; then
+    if [ -x "$b/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang" ]; then
         BASE=$(CDPATH= cd -- "$b" && pwd -P)
         break
     fi
@@ -18,8 +18,8 @@ done
 COORD=$(CDPATH= cd -- "$BASE/../coord" && pwd -P)
 SYSROOT=${SYSROOT:-$BASE/sysroot-C127}
 OBJ=${MAKEOBJDIRPREFIX:-$BASE/out/arm64-obj-C127}
-SDK=$BASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BASE/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BASE/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 OUT=${C127_OUT:-$ROOT/out/C127}
 LOG=$OUT/build.log
 
@@ -49,29 +49,29 @@ restore_sdk() {
 trap restore_sdk EXIT INT TERM
 
 : > "$LOG"
-OVERLAY=$OUT/sdk-overlay/Developer/ravynOS.sdk/usr/include
+OVERLAY=$OUT/sdk-overlay/Developer/EdenOS.sdk/usr/include
 if [ ! -d "$OVERLAY/dispatch" ]; then
     mkdir -p "$OUT/sdk-overlay"
-    git -C "$ROOT" archive HEAD Developer/ravynOS.sdk/usr/include/dispatch |
+    git -C "$ROOT" archive HEAD Developer/EdenOS.sdk/usr/include/dispatch |
         tar -x -C "$OUT/sdk-overlay" || exit 2
 fi
 _wrapdir="$OBJ/tools"
 mkdir -p "$_wrapdir" "$OBJ"
-printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang" --target=aarch64-apple-darwin -I"%s" "$@"\n' "$TC" "$OUT/sdk-overlay/Developer/ravynOS.sdk/usr/include" > "$_wrapdir/clang-arm64"
-printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang++" --target=aarch64-apple-darwin -I"%s" "$@"\n' "$TC" "$OUT/sdk-overlay/Developer/ravynOS.sdk/usr/include" > "$_wrapdir/clang++-arm64"
+printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang" --target=aarch64-apple-darwin -I"%s" "$@"\n' "$TC" "$OUT/sdk-overlay/Developer/EdenOS.sdk/usr/include" > "$_wrapdir/clang-arm64"
+printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang++" --target=aarch64-apple-darwin -I"%s" "$@"\n' "$TC" "$OUT/sdk-overlay/Developer/EdenOS.sdk/usr/include" > "$_wrapdir/clang++-arm64"
 chmod +x "$_wrapdir/clang-arm64" "$_wrapdir/clang++-arm64"
 export CC="$_wrapdir/clang-arm64" CXX="$_wrapdir/clang++-arm64"
 export MAKEOBJDIRPREFIX="$OBJ"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
 export SYSROOT_DIR="$SYSROOT"
-export RAVYN_SDKROOT="$SDK"
+export EDEN_SDKROOT="$SDK"
 export TARGET_ARCH=arm64
 export HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
 export CFLAGS="-Wno-incompatible-sysroot"
 unset MACOSX_DEPLOYMENT_TARGET
 cd "$ROOT" || exit 1
 if [ "${C127_BUILD_DISPATCH:-0}" = 1 ]; then
-VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR ARCH_CONFIGS KERNEL_CONFIGS PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR RAVYN_SDKROOT_MACOSX TARGET_TRIPLE TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
+VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR ARCH_CONFIGS KERNEL_CONFIGS PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR EDEN_SDKROOT_MACOSX TARGET_TRIPLE TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
 set --
 export SUBDIR=""
 WTBUILD=$(CDPATH= cd -- "$ROOT/.." 2>/dev/null && pwd -P)/build
@@ -85,7 +85,7 @@ for v in $VARS; do
 done
 unset SUBDIR
 bmake -C "$ROOT/Libraries/Libsystem/libdispatch" "$@" TARGET_ARCH=arm64 \
-    SYSROOT_DIR=$SYSROOT RAVYN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$OBJ \
+    SYSROOT_DIR=$SYSROOT EDEN_SDKROOT=$SDK MAKEOBJDIRPREFIX=$OBJ \
     HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ -j4 all >>"$LOG" 2>&1 || {
     echo "C127-build: FAIL libdispatch build (log $LOG)" >&2
     exit 1

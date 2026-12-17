@@ -10,7 +10,7 @@ esac
 BUILD=$(CDPATH= cd -- "$PARENT/build" && pwd -P)
 COORD=$PARENT/coord
 OUT=${B44_OUT:-$PARENT/out/B44}
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 TC=$BUILD/Developer/Toolchains/Default.xctoolchain
 HOST_SDK=${HOST_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk}
 LANE=$(basename "$ROOT")

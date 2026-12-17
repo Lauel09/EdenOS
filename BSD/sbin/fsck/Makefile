@@ -4,7 +4,7 @@ PROG = fsck
 SRCS = fsck.c
 MAN =
 
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}
 
 all: to-sysroot
 

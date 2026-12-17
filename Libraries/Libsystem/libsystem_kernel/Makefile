@@ -23,7 +23,7 @@ CFLAGS.cpu_in_cksum_gen.o = -fno-builtin
 CFLAGS.os_channel_event.o = -fno-builtin
 
 CFLAGS = \
-	--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-implicit-int -Wno-implicit-function-declaration \
 	-Wno-int-conversion -Wno-incompatible-sysroot \
 	-Wno-nullability-completeness -no-cpp-precomp -nostdlib \
@@ -43,9 +43,9 @@ CFLAGS = \
 	-I${XNU}/libsyscall \
 	-I${XNU}/libsyscall/mach \
 	-I${ROOT_BINARY_DIR}/${CpuArch} \
-	-I${RAVYN_SDKROOT}/usr/local/include \
-	-I${RAVYN_SDKROOT}/usr/local/include/kernel \
-	-I${RAVYN_SDKROOT}${SLF}/${SYSPRIVHDR} \
+	-I${EDEN_SDKROOT}/usr/local/include \
+	-I${EDEN_SDKROOT}/usr/local/include/kernel \
+	-I${EDEN_SDKROOT}${SLF}/${SYSPRIVHDR} \
 	-I${.OBJDIR}/internal_hdr/include \
 	-I${.OBJDIR}/internal_hdr/include/mach \
 	-I${.OBJDIR}/${CpuArch} \
@@ -218,7 +218,7 @@ SRCS += \
 
 LDFLAGS = \
 	-umbrella System -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-L${RAVYN_SDKROOT}/usr/lib/system \
+	-L${EDEN_SDKROOT}/usr/lib/system \
 	-Wl,-install_name,/usr/lib/system/libsystem_kernel.dylib \
 	-Wl,-current_version,6153.0.168 -Wl,-compatibility_version,1.0.0
 
@@ -242,7 +242,7 @@ PLATFORMS_DIR = ${XNU}/libsyscall/Platforms
 .endif
 
 MIG_FLAGS = -novouchers -arch ${MIGARCH} -cc ${MIGCC} \
-	-I${RAVYN_SDKROOT}/usr/include -I${RAVYN_SDKROOT}/usr/local/include \
+	-I${EDEN_SDKROOT}/usr/include -I${EDEN_SDKROOT}/usr/local/include \
 	-mmacos-version-min=${MACOS_VERSION_MIN} -fno-stack-check \
 	-fno-stack-protector
 
@@ -260,8 +260,8 @@ all: lib${LIB}.dylib
 lib${LIB}.dylib: ${.OBJDIR}/lib${LIB}.dylib
 
 copy_defs: ${MACH_DEFS}
-	mkdir -p ${RAVYN_SDKROOT}${SLF}/${SYSPRIVHDR}/mach
-	cp -f ${MACH_DEFS} ${RAVYN_SDKROOT}${SLF}/${SYSPRIVHDR}/mach/
+	mkdir -p ${EDEN_SDKROOT}${SLF}/${SYSPRIVHDR}/mach
+	cp -f ${MACH_DEFS} ${EDEN_SDKROOT}${SLF}/${SYSPRIVHDR}/mach/
 
 # syscall-arm64.map is an arm64-only staging input: depend on (and
 # stage) it only for arm64, so an x86_64 build never needs it and a
@@ -278,7 +278,7 @@ ${.OBJDIR}/libsyscalls.a: ${XNU}/bsd/kern/syscalls.master copy_defs ${XNU}/libsy
 	cp -f ${XNU}/libsyscall/Platforms/syscall.map ${.OBJDIR}/platforms/
 	test -s ${XNU}/libsyscall/Platforms/syscall.map
 	if [ "${MIGARCH}" = arm64 ]; then test -s ${.CURDIR}/syscall-arm64.map && cp -f ${.CURDIR}/syscall-arm64.map ${.OBJDIR}/platforms/MacOSX/arm64/syscall.map && test -s ${.OBJDIR}/platforms/MacOSX/arm64/syscall.map; fi
-	env SDKROOT=${RAVYN_SDKROOT} BUILT_PRODUCTS_DIR=${.OBJDIR} \
+	env SDKROOT=${EDEN_SDKROOT} BUILT_PRODUCTS_DIR=${.OBJDIR} \
 	${DEVELOPER_DIR_ENV} \
 	PATH="${PATH}:${TOOLS}" ARCHS=${MIGARCH} SRCROOT=${XNU}/libsyscall \
 	OBJROOT=${.OBJDIR} \
@@ -286,7 +286,7 @@ ${.OBJDIR}/libsyscalls.a: ${XNU}/bsd/kern/syscalls.master copy_defs ${XNU}/libsy
 	  ${XNU}/bsd/kern/syscalls.master ${XNU}/libsyscall/custom \
 	  ${PLATFORMS_DIR} MacOSX ${.OBJDIR}/sys
 	test -s ${.OBJDIR}/sys/stubs.list || { echo "error: create-syscalls.pl produced no stubs for arch ${MIGARCH} (missing Platforms map?)"; exit 1; }
-	env SDKROOT=${RAVYN_SDKROOT} SDK_INSTALL_HEADERS_ROOT=. \
+	env SDKROOT=${EDEN_SDKROOT} SDK_INSTALL_HEADERS_ROOT=. \
 	BUILT_PRODUCTS_DIR=${.OBJDIR} \
 	${DEVELOPER_DIR_ENV} PATH="${PATH}:${TOOLS}" \
 	ARCHS=${MIGARCH} SRCROOT=${XNU}/libsyscall OBJROOT=${.OBJDIR} \
@@ -299,7 +299,7 @@ ${.OBJDIR}/libmach.a: ${MACH_DEFS}
 	  ${.OBJDIR}/obj/mig_hdr/include/servers \
 	  ${.OBJDIR}/obj/internal_hdr/include/mach \
 	  ${.OBJDIR}/${CpuArch}
-	SDKROOT=${RAVYN_SDKROOT} PLATFORM_NAME=MacOSX ARCHS=${MIGARCH} \
+	SDKROOT=${EDEN_SDKROOT} PLATFORM_NAME=MacOSX ARCHS=${MIGARCH} \
 	SRCROOT=${XNU}/libsyscall OBJROOT=${.OBJDIR}/obj \
 	BUILT_PRODUCTS_DIR=${.OBJDIR} \
 	${DEVELOPER_DIR_ENV} PATH="${PATH}:${TOOLS}" \
@@ -320,7 +320,7 @@ ${.OBJDIR}/_libc_funcptr.o: ${XNU}/libsyscall/wrappers/_libc_funcptr.c
 	${CC} -c ${.ALLSRC} -o ${.TARGET} ${CFLAGS}
 
 ${.OBJDIR}/lib${LIB}.dylib: ${.OBJDIR}/_libc_funcptr.o lib${LIB}.a
-	mkdir -p ${RAVYN_SDKROOT}/usr/local/lib/kernel
+	mkdir -p ${EDEN_SDKROOT}/usr/local/lib/kernel
 	${TOOLS}/llvm-libtool-darwin -static -no_warning_for_no_symbols \
 	  -o ${.OBJDIR}/libkernel.a ${.OBJDIR}/lib${LIB}.a \
 		${.OBJDIR}/libmach.a ${.OBJDIR}/libsyscalls.a
@@ -330,12 +330,12 @@ ${.OBJDIR}/lib${LIB}.dylib: ${.OBJDIR}/_libc_funcptr.o lib${LIB}.a
 	  -Wl,-install_name,/usr/lib/system/libsystem_kernel.dylib \
 	  -Wl,-current_version,6153.0.168 \
 	  -Wl,-compatibility_version,1.0.0 \
-	  -L${RAVYN_SDKROOT}/usr/lib/system -lsystem_c -ldyld
-	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/system/
-	rm -f ${RAVYN_SDKROOT}/usr/lib/system/libsystem_kernel.tbd
+	  -L${EDEN_SDKROOT}/usr/lib/system -lsystem_c -ldyld
+	cp -f ${.TARGET} ${EDEN_SDKROOT}/usr/lib/system/
+	rm -f ${EDEN_SDKROOT}/usr/lib/system/libsystem_kernel.tbd
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/system/
 	cp -f ${.OBJDIR}/libkernel.a \
-	  ${RAVYN_SDKROOT}/usr/local/lib/kernel/libkernel.a
+	  ${EDEN_SDKROOT}/usr/local/lib/kernel/libkernel.a
 
 # s9 merge: D7 sources live beside this Makefile; bmake rejects absolute OBJS paths.
 .PATH: ${.CURDIR}

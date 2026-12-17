@@ -16,13 +16,13 @@ export EDITOR
 
 # Y5: load per-user LaunchAgents at login (Apple: launchd(8) FILES).
 # ravyn's launchd has no per-user instance/dir watcher yet; loader is
-# idempotent per UID (shared /usr/libexec/ravyn-loadagents).
-/usr/libexec/ravyn-loadagents >/dev/null 2>&1
+# idempotent per UID (shared /usr/libexec/eden-loadagents).
+/usr/libexec/eden-loadagents >/dev/null 2>&1
 
 # A5: per-user /var/folders layout (Apple confstr(_CS_DARWIN_USER_TEMP_DIR)).
 # The helper creates this uid's T/C directories and prints the T path; export
 # it so confstr()'s TMPDIR fallback returns the Apple-shaped path.
-_rv_tmpdir=$(/usr/libexec/ravyn-userdirs 2>/dev/null) || _rv_tmpdir=
+_rv_tmpdir=$(/usr/libexec/eden-userdirs 2>/dev/null) || _rv_tmpdir=
 case "$_rv_tmpdir" in
     "") ;;
     *)  TMPDIR=$_rv_tmpdir; export TMPDIR ;;

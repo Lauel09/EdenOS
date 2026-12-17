@@ -97,7 +97,7 @@ ETAGS		= etags
 
 CC		= /Library/Developer/Toolchains/Default.xctoolchain/usr/bin/clang
 CPP		= /lib/cpp
-CFLAGS		= --sysroot=/Library/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk -mmacos-version-min=10.15 -Qunused-arguments -Wno-error=implicit-function-declaration -no-cpp-precomp 
+CFLAGS		= --sysroot=/Library/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk -mmacos-version-min=10.15 -Qunused-arguments -Wno-error=implicit-function-declaration -no-cpp-precomp 
 
 INCDIR		= $(top_srcdir)/include
 BASE_DIR 	= $(top_srcdir)/ncurses
@@ -114,7 +114,7 @@ CFLAGS_SHARED	= $(CCFLAGS) -dynamic
 CFLAGS_DEFAULT	= $(CFLAGS_SHARED)
 
 LINK		= $(LIBTOOL_LINK)
-LDFLAGS		= --sysroot=/Library/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk -mmacos-version-min=10.15 -fuse-ld=/Library/Developer/Toolchains/Default.xctoolchain/usr/bin/ld64 -Wl,-search_paths_first  -lpthread 
+LDFLAGS		= --sysroot=/Library/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk -mmacos-version-min=10.15 -fuse-ld=/Library/Developer/Toolchains/Default.xctoolchain/usr/bin/ld64 -Wl,-search_paths_first  -lpthread 
 
 SHLIB_DIRS	= -L../lib
 SHLIB_LIST	= $(SHLIB_DIRS) -lncurses 

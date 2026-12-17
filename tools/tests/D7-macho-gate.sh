@@ -18,8 +18,8 @@ diff -u "$HERE/D7-macho-probe.host.txt" "$HOST/host.txt" > "$HOST/host-diff.log"
     echo "D7-macho: host output drifted from committed .host.txt"; exit 2; }
 
 BUILD=$ROOT/../build
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 DYLD=$BUILD/sysroot/usr/lib/system/libdyld.dylib
 
 for s in __dyld_shared_cache_contains_path _macho_arch_name_for_cpu_type \

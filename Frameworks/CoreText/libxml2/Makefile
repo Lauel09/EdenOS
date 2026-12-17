@@ -6,13 +6,13 @@ SUBDIR =
 
 all: libintl
 	CC=${CC} CXX=${CXX} LD=${CC} AR=${AR} RANLIB=${RANLIB} LIBTOOL=${LIBTOOL} \
-	LDFLAGS="-fuse-ld=${LD} --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
+	LDFLAGS="-fuse-ld=${LD} --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
 	cmake -G "Unix Makefiles" \
 		-DCMAKE_C_COMPILER="${CC}" \
 		-DCMAKE_CXX_COMPILER="${CXX}" \
 		-DCMAKE_AR="${AR}" \
 		-DCMAKE_RANLIB="${RANLIB}" \
-		-DCMAKE_C_FLAGS="--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
+		-DCMAKE_C_FLAGS="--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
 		-DCMAKE_SYSTEM_NAME="Darwin" \
 		-DCMAKE_SHARED_LIBRARY_VERSION_SCRIPT_FLAG="" \
 		-DCMAKE_SHARED_LIBRARY_SONAME_FLAG="" \
@@ -34,17 +34,17 @@ all: libintl
 	${MAKE} -C ${.OBJDIR}
 # libxml2 is linked statically (libxml2.a); its tools (xmllint, ...) must not
 # land in the guest image, so install into the SDK only.
-	${MAKE} install DESTDIR=${RAVYN_SDKROOT}
+	${MAKE} install DESTDIR=${EDEN_SDKROOT}
 
 
 
 libintl: ${.CURDIR:H}/gettext-tiny/Makefile
 	CC=${CC} CXX=${CXX} LD=${CC} AR=${AR} RANLIB=${RANLIB} \
 	NM=${NM} LIBTOOL=${LIBTOOL} \
-	LDFLAGS="-fuse-ld=${LD} --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -L${.OBJDIR:H}/libiconv/lib/.libs/" \
-	CFLAGS="--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -I${.OBJDIR:H}/libiconv/include" \
+	LDFLAGS="-fuse-ld=${LD} --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -L${.OBJDIR:H}/libiconv/lib/.libs/" \
+	CFLAGS="--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -I${.OBJDIR:H}/libiconv/include" \
 	MAKEFLAGS="" ${GMAKE} LIBINTL=1 -C ${.CURDIR:H}/gettext-tiny
-	cp -fv ${.CURDIR:H}/gettext-tiny/libintl.a ${RAVYN_SDKROOT}/usr/lib
+	cp -fv ${.CURDIR:H}/gettext-tiny/libintl.a ${EDEN_SDKROOT}/usr/lib
 
 
 .include <rvn.framework.mk>

@@ -18,7 +18,7 @@ LDFLAGS = -F${SYSROOT_DIR}/System/Library/Frameworks \
 # Apple installs SkyLight as a PrivateFramework; expose it to the build SDK
 # the same way so clients can link against CoreGraphics' re-export.
 fmwk-install-hook:
-.for dir in ${RAVYN_SDKROOT}/System/Library/PrivateFrameworks/ ${SYSROOT_DIR}/System/Library/PrivateFrameworks/
+.for dir in ${EDEN_SDKROOT}/System/Library/PrivateFrameworks/ ${SYSROOT_DIR}/System/Library/PrivateFrameworks/
 	mkdir -p ${dir}
 	rm -rf ${dir}${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}

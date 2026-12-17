@@ -7,12 +7,12 @@ set -ex
 : "${BUILD:=$(CDPATH= cd -- "${REPO}/../build" && pwd)}"
 unset MACOSX_DEPLOYMENT_TARGET
 KERNEL_CONFIG=${KERNEL_CONFIG:-RELEASE}
-TC=${BUILD}/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
-SRCSDK=${BUILD}/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
+SRCSDK=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 SDK=${REPO}/out/amd64-sdk
 OBJ=${REPO}/out/amd64-xnu
 SYSROOT_AMD64=${SYSROOT_AMD64:-${BUILD}/sysroot-amd64}
-export RAVYN_SDKROOT=${SDK}
+export EDEN_SDKROOT=${SDK}
 
 # Optional ccache wrapper for XNU C/C++ compiles (never wraps the linker).
 _XNU_CC=${TC}/usr/bin/clang
@@ -67,7 +67,7 @@ ${TC}/usr/bin/clang -arch x86_64 --sysroot=${SDK} -mkernel -mmacos-version-min=1
   -I${REPO}/Kernel/xnu/osfmk -I${REPO}/Kernel/xnu/libkern \
   -I${REPO}/Kernel/xnu/libkern/firehose -I${REPO}/Kernel/xnu/bsd \
   -I${REPO}/Libraries/Libsystem/private \
-  -I${REPO}/Developer/ravynOS.sdk/usr/include \
+  -I${REPO}/Developer/EdenOS.sdk/usr/include \
   -I${SDK}/usr/local/include -I${SDK}/usr/local/include/kernel \
   -Wno-packed -Wno-sign-conversion -Wno-implicit-function-declaration -Wno-cast-align \
   -c -o ${OBJ}/firehose_buffer.o ${VEN}/firehose_buffer.c

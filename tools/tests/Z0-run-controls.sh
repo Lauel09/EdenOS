@@ -11,7 +11,7 @@ cd "$ROOT"
 sh tools/tests/w1-runboot.sh "$OUT" \
     --boot-args -s \
     --serial-input "$ROOT/tools/tests/Z0-controls-serial.txt" \
-    --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.d16ws.plist" \
     --stop-on '^Z0CT-DONE' \
     --screendump "$REL/win.ppm@Z0-CTL-WIN-OK" \
     --secs "${Z0_SECS:-600}" --out "$REL" > "$REL-run.log" 2>&1 || true

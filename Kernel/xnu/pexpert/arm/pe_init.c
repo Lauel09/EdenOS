@@ -21,7 +21,7 @@
 #include <pexpert/arm/board_config.h>
 #elif defined __arm64__
 #include <pexpert/arm64/board_config.h>
-#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1b early PL011 trace */
+#include <pexpert/arm64/eden_early_trace.h>	/* lane A1b early PL011 trace */
 #endif
 
 

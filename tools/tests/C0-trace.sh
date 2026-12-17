@@ -114,7 +114,7 @@ echo "C0-trace: boot the unmodified host Cocoa app (slot via A1-runboot.sh)"
 XNU_BOOT_FAST=1 sh tools/tests/A1-runboot.sh "$OUT" \
     --boot-args -s \
     --serial-input "$ROOT/tools/tests/A1-combo-serial.txt" \
-    --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.d16ws.plist" \
     --stop-on 'Y9APP-ALL-DONE-45' \
     --screendump "$REL/app.ppm@Y9APP-WINDOW-OK" \
     --secs "${C0_SECS:-600}" --out "$REL" > "$REL-run.log" 2>&1 || true

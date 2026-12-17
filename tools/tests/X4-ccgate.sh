@@ -6,8 +6,8 @@ set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 BUILD=$ROOT/../build
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 SYS=$BUILD/sysroot
 COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 OUT=${1:-out/X4-ccprobe}
@@ -18,7 +18,7 @@ cd "$ROOT" || exit 2
 # GATE_ARCH=x86_64 selects the original path unchanged below.
 if [ "${GATE_ARCH:-arm64}" = arm64 ]; then
     SYS=$BUILD/sysroot-arm64
-    SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+    SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
     # (a) symaudit on the arm64 sysroot
     bash tools/tests/w5-symaudit.sh "$SYS" > "$OUT-symaudit.txt" 2>/dev/null || exit 1
     if grep -Ei 'CC_SHA|CC_MD5|_cc_clear|_ccdigest_|_ccsha' "$OUT-symaudit.txt"; then

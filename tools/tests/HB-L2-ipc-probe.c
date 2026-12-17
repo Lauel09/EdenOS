@@ -322,7 +322,7 @@ int main(int argc, char **argv) {
 
 	const char *self = argv[0];
 
-	/* 0. Stale org.ravyn.d16ws-app.plist verified absent in sysroot-arm64 by gate */
+	/* 0. Stale org.eden.d16ws-app.plist verified absent in sysroot-arm64 by gate */
 
 	/* 1. 6 libsystem_* umbrella dylibs */
 	if (check_libsystem_reexports() != 0) return 1;

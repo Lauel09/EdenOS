@@ -6,7 +6,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BASE=
 for cand in "$ROOT/../../build" "$ROOT/../build"; do
-    if [ -d "$cand/Developer/Platforms/ravynOS.platform/Developer/SDKs" ]; then
+    if [ -d "$cand/Developer/Platforms/EdenOS.platform/Developer/SDKs" ]; then
         BASE=$(CDPATH= cd -- "$cand" && pwd -P)
         break
     fi

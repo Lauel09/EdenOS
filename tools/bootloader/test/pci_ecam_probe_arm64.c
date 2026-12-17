@@ -327,7 +327,7 @@ static u64 bar_size(u32 bus, u32 dev, u32 fn, u32 reg, u32 *rawlo)
 
 /* --- AHCI functional test (A7b): bring up port 0, IDENTIFY, read LBA0 ---
  * Proves ECAM config writes, BAR5 MMIO (plain ldr/str) and PCIe DMA under
- * HVF before the real kernel exists. Mirrors RavynAHCIPort's sequence
+ * HVF before the real kernel exists. Mirrors EdenAHCIPort's sequence
  * (Docs/arm64/A7.md §3): GHC.AE, COMRESET, rebase CLB/FB to a static DMA
  * arena (identity-mapped, so virt==phys), slot-0 FIS/PRDT, poll CI.
  * QEMU virt DMA is coherent; dsb sy still brackets the CI doorbell. */
@@ -419,7 +419,7 @@ static void ahci_probe(void)
         if (p == 32) p = i; /* remember first implemented as fallback */
     }
     if (p == 32) { puts_("AHCIPROBE FAIL no implemented port\n"); return; }
-    /* Kernel order (RavynAHCIPort rebasePort + resetPort): stop engine,
+    /* Kernel order (EdenAHCIPort rebasePort + resetPort): stop engine,
      * set CLB/FB, clear IS/SERR, start FRE|ST, THEN COMRESET.  Round 1
      * did COMRESET first with the engine never started: TFD stuck at
      * 0x7f (BSY set) and IDENTIFY never completed. */

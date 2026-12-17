@@ -21,8 +21,8 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 SYSROOT="$BUILD/sysroot-arm64"
-SDK="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-TC="$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
+SDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
 LOCK="$COORD/buildlock"
 OUT="${GATE_OUT:-$ROOT/../out/HB-L6-usb-xhci-gate}"
 FW="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
@@ -204,19 +204,19 @@ check_pat() {
     fi
 }
 
-check_pat "\\[RavynXHCIPort\\] start complete"             "xHCI controller initialized"
+check_pat "\\[EdenXHCIPort\\] start complete"             "xHCI controller initialized"
 check_pat "QEMU USB HARDDRIVE"                           "USB Mass Storage device enumerated"
 check_pat "QEMU USB Keyboard"                            "USB Keyboard device enumerated"
 check_pat "QEMU USB Tablet"                              "USB Tablet device enumerated"
-check_pat "\\[RavynXHCIPort\\] usbdisk0 init"              "USB Mass Storage disk published (usbdisk0)"
-check_pat "RavynXHCIKeyboardService=1"                   "USB Keyboard live IOHIDEventService"
-check_pat "RavynXHCIPointingService=1"                   "USB Tablet live IOHIDEventService"
+check_pat "\\[EdenXHCIPort\\] usbdisk0 init"              "USB Mass Storage disk published (usbdisk0)"
+check_pat "EdenXHCIKeyboardService=1"                   "USB Keyboard live IOHIDEventService"
+check_pat "EdenXHCIPointingService=1"                   "USB Tablet live IOHIDEventService"
 check_pat "XHCI-PROBE: USB-MSC-ROUNDTRIP-PASS"           "USB Mass Storage SHA-256 roundtrip"
 check_pat "XHCI-PROBE: USB-MSC-UNMOUNT-PASS"             "USB Mass Storage clean unmount"
 check_pat "HB-L6-USB-XHCI-PROBE: PASS"                   "Guest probe overall PASS"
 
 echo "=== Key serial lines ==="
-grep -E "\\[RavynXHCIPort\\] (start complete|slot [0-9]+ |usbdisk0 init)|RavynXHCIHID:|IOUSBCompositeDriver:|XHCI-PROBE:|HB-L6-USB-XHCI-PROBE:" "$OUT/serial.log" | head -n 60 || true
+grep -E "\\[EdenXHCIPort\\] (start complete|slot [0-9]+ |usbdisk0 init)|EdenXHCIHID:|IOUSBCompositeDriver:|XHCI-PROBE:|HB-L6-USB-XHCI-PROBE:" "$OUT/serial.log" | head -n 60 || true
 
 if [ "$FAIL" -ne 0 ]; then
     echo "HB-L6-usb-xhci-gate: FAIL ($FAIL checks failed; log=$OUT/serial.log)"

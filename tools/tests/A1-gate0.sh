@@ -10,7 +10,7 @@ cd "$ROOT"
 sh tools/tests/A1-runboot.sh "$OUT" \
     --boot-args -s \
     --serial-input "$ROOT/tools/tests/w1-gate5-serial.txt" \
-    --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.d16ws.plist" \
     --stop-on '^W1AK-DONE' \
     --screendump "$REL/win.ppm@W1-APPKIT-WIN-OK" \
     --secs "${A1_SECS:-600}" --out "$REL" > "$REL-run.log" 2>&1 || true

@@ -128,7 +128,7 @@
 /*
  * Read the ravyn handoff extension (immediately after the Apple boot_args)
  * and publish the early UART base for the trace macros below and for
- * ravyn_early_trace.h. x20 = boot_args physical pointer. Runs before the
+ * eden_early_trace.h. x20 = boot_args physical pointer. Runs before the
  * MMU is enabled (firmware identity map) and after (V=P map), both of which
  * cover the boot-data window. No-op with an older loader (magic 0).
  */
@@ -1884,7 +1884,7 @@ LEXT(ravyn_kva_roundtrip)
  * start_first_cpu; 0x09000000 is the documented QEMU-virt fallback for an
  * older loader). ravyn_pl011_trace_ok is 1 while the UART is reachable in
  * the current tables (firmware identity, then the V=P bootstrap block
- * installed in start_first_cpu). Read by ravyn_early_trace.h.
+ * installed in start_first_cpu). Read by eden_early_trace.h.
  */
 	.section __DATA,__data
 	.align 3

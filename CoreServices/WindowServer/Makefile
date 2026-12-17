@@ -14,7 +14,7 @@ SRCS=           WindowServer.m \
 		WSDisplay.m \
 		main.m
 RESOURCES=	${.CURDIR}/Icon.png \
-		${.CURDIR}/10-ravyn-virtio.quirks \
+		${.CURDIR}/10-eden-virtio.quirks \
 		${.CURDIR}/Cursors/arrowCursor.png \
 		${.CURDIR}/Cursors/resizeCursor.png \
 		${.CURDIR}/Decorations/close.png \
@@ -28,7 +28,7 @@ RESOURCES=	${.CURDIR}/Icon.png \
 MK_WERROR=	no
 MK_PIE=		no
 WARNS=	        1
-SYSROOT=        --sysroot=${RAVYN_SDKROOT} -B${TOOLS}
+SYSROOT=        --sysroot=${EDEN_SDKROOT} -B${TOOLS}
 CFLAGS+=	-fobjc-arc -g -D__WSRPC -pthread \
 		-I${.CURDIR} -I${.OBJDIR} -I${.CURDIR}/libinput/src \
 		-I${.CURDIR}/libinput/include -I${ROOT_SOURCE_DIR}/Frameworks \
@@ -40,7 +40,7 @@ LDFLAGS+=	-L${.OBJDIR} \
 		-L${.OBJDIR}/../libinput \
 		-L${.OBJDIR}/../libevdev \
 		-L${.OBJDIR}/../mtdev \
-		-L${RAVYN_SDKROOT}/usr/lib \
+		-L${EDEN_SDKROOT}/usr/lib \
 		-lAppKit -lFoundation -lCoreGraphics -lcrypt -llaunch \
 		-lCoreFoundation -lOnyx2D -lxml2 -pthread -lobjc -lSystem -lkvm -lm \
 		-linput -lxkbcommon-stub -levdev -lmtdev -lepoll -ludev \

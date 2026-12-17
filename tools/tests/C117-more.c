@@ -111,7 +111,7 @@ c_act_criteria(void)
 	int got;
 	xpc_object_t c;
 
-	xpc_activity_register("com.ravynos.c117.crit3", XPC_ACTIVITY_CHECK_IN,
+	xpc_activity_register("com.edenos.c117.crit3", XPC_ACTIVITY_CHECK_IN,
 	    ^(xpc_activity_t a) {
 		act = a;
 		dispatch_semaphore_signal(sem);

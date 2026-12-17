@@ -218,7 +218,7 @@ CFLAGS += -I${.CURDIR} -I${.CURDIR:H} -I${.CURDIR:H}/Foundation/Headers \
         -Wno-missing-method-return-type -Wno-missing-prototypes \
 	-Wno-implicit-function-declaration
 CFLAGS += -I${.CURDIR}/freetype/include \
-	-include${RAVYN_SDKROOT}/usr/include/sys/param.h
+	-include${EDEN_SDKROOT}/usr/include/sys/param.h
 LDFLAGS += ${.OBJDIR}/jpeg/libjpeg.a ${.OBJDIR}/png/libpng.a \
 	${.OBJDIR}/tiff/libtiff/libtiff.a ${.OBJDIR}/freetype/libfreetype.a \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
@@ -228,23 +228,23 @@ LDFLAGS += ${.OBJDIR}/jpeg/libjpeg.a ${.OBJDIR}/png/libpng.a \
 lib${FRAMEWORK}.a: libjpeg.a libpng.a libtiff.a freetype
 
 libjpeg.a:
-	CFLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT}" \
+	CFLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT}" \
 	    LDFLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD}" \
 	    cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_COMPILER=${CC} \
 	    -DCMAKE_SYSTEM_NAME=Darwin \
-	    -DCMAKE_SYSROOT=${RAVYN_SDKROOT} \
+	    -DCMAKE_SYSROOT=${EDEN_SDKROOT} \
 	    -DCMAKE_SYSTEM_VERSION=${MACOS_VERSION_MIN} \
 	    -DCMAKE_SYSTEM_PROCESSOR=${CpuArch} \
 	    -S${ROOT_SOURCE_DIR}/BSD/lib/libjpeg -B${.OBJDIR}/jpeg
 	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL cmake --build ${.OBJDIR}/jpeg
 
 libpng.a:
-	SDKROOT=${RAVYN_SDKROOT} cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_COMPILER=${CC} \
-	    -DCMAKE_C_FLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	SDKROOT=${EDEN_SDKROOT} cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_COMPILER=${CC} \
+	    -DCMAKE_C_FLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 		-I${ROOT_SOURCE_DIR}/Libraries/zlib -fuse-ld=${LD}" \
 	    -DCMAKE_EXE_LINKER_FLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD}" \
 	    -DCMAKE_SYSTEM_NAME=Darwin \
-	    -DCMAKE_SYSROOT=${RAVYN_SDKROOT} \
+	    -DCMAKE_SYSROOT=${EDEN_SDKROOT} \
 	    -DCMAKE_SYSTEM_VERSION=${MACOS_VERSION_MIN} \
 	    -DCMAKE_SYSTEM_PROCESSOR=${CpuArch} \
 	    -DPNG_TOOLS=OFF -DPNG_SHARED=OFF -DPNG_TESTS=OFF \
@@ -255,12 +255,12 @@ libpng.a:
 libtiff.a:
 	cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_COMPILER=${CC} -DCMAKE_CXX_COMPILER=${CXX} \
 	    -DCMAKE_C_COMPILER_LINKER=${LD} \
-	    -DCMAKE_C_FLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	    -DCMAKE_C_FLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 		-I${ROOT_SOURCE_DIR}/Libraries/zlib -I${ROOT_SOURCE_DIR}/BSD/lib/libtiff" \
-	    -DCMAKE_CXX_FLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT}" \
+	    -DCMAKE_CXX_FLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT}" \
 	    -DCMAKE_EXE_LINKER_FLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD}" \
 	    -DCMAKE_SYSTEM_NAME=Darwin \
-	    -DCMAKE_SYSROOT=${RAVYN_SDKROOT} \
+	    -DCMAKE_SYSROOT=${EDEN_SDKROOT} \
 	    -DCMAKE_SYSTEM_VERSION=${MACOS_VERSION_MIN} \
 	    -DCMAKE_SYSTEM_PROCESSOR=${CpuArch} \
 	    -DBUILD_SHARED_LIBS=OFF -Dtiff-tools=OFF -Dtiff-tests=OFF -Dtiff-contrib=OFF -Dtiff-docs=OFF \
@@ -269,7 +269,7 @@ libtiff.a:
 	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL cmake --build ${.OBJDIR}/tiff
 
 fmwk-install-hook:
-.for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
+.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
 	rm -rf ${dir}${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}

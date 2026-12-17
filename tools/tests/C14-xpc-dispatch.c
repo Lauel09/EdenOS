@@ -416,7 +416,7 @@ sec_xpc_connection(void)
 	sem = dispatch_semaphore_create(0);
 	__block int mach_err = 0;
 	xpc_connection_t missing = xpc_connection_create_mach_service(
-	    "com.ravynos.c14.missing", q, 0);
+	    "com.edenos.c14.missing", q, 0);
 	if (missing == NULL) {
 		chk("x_mach_missing", "conn=null");
 	} else {

@@ -79,7 +79,7 @@ tmpdir_run() {
 	if [ "$MODE" = host ]; then
 		tmpdir_line primary "$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)" self
 	else
-		_ur=$(/usr/local/bin/B63-runas "$USER_ID" "$GROUP_ID" /usr/libexec/ravyn-userdirs 2>&1)
+		_ur=$(/usr/local/bin/B63-runas "$USER_ID" "$GROUP_ID" /usr/libexec/eden-userdirs 2>&1)
 		_p1=$(printf '%s' "$_ur" | head -1)
 		say "TMPDIR userdirs-path $(normalize_tmp "$_p1")"
 		# dirhelper (root) creates the per-user /var/folders tree on demand;
@@ -688,7 +688,7 @@ host)
 gate)
 	setup
 	tmpdir_run
-	TDIR=$(/usr/local/bin/B63-runas "$USER_ID" "$GROUP_ID" /usr/libexec/ravyn-userdirs 2>/dev/null | head -1)
+	TDIR=$(/usr/local/bin/B63-runas "$USER_ID" "$GROUP_ID" /usr/libexec/eden-userdirs 2>/dev/null | head -1)
 	case $TDIR in */T/) ;; *) TDIR=/tmp ;; esac
 	say "BREW-TMPDIR $TDIR"
 	clt_run

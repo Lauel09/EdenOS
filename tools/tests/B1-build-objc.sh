@@ -20,7 +20,7 @@ LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR \
 PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN \
 RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
 XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
-RAVYN_SDKROOT RAVYN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
+EDEN_SDKROOT EDEN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
 MAKEOBJDIRPREFIX TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT \
 MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_CC HOST_CXX HOST_LD"
 export SUBDIR=""
@@ -36,13 +36,13 @@ export HOST_LD="$TOOLS/ld64"
 # MACOSX_DEPLOYMENT_TARGET makes clang reject a duplicate deployment target.
 unset MACOSX_DEPLOYMENT_TARGET
 # The .s assembly rules do not inherit --sysroot from COMMONFLAGS.
-export AFLAGS="--sysroot=$RAVYN_SDKROOT"
+export AFLAGS="--sysroot=$EDEN_SDKROOT"
 
 # The SDK's objc headers are installed from this source by
-# Developer/ravynOS.sdk/Makefile; refresh them the same way so libobjc (which
+# Developer/EdenOS.sdk/Makefile; refresh them the same way so libobjc (which
 # includes <objc/NSObject.h> via objc-private.h) sees our source change.
 cp -f "$ROOT/Libraries/objc4/runtime/NSObject.h" \
-      "$RAVYN_SDKROOT/usr/include/objc/NSObject.h"
+      "$EDEN_SDKROOT/usr/include/objc/NSObject.h"
 
 # Seed the component objdir with the previously built objects if empty.
 OBJDIR="$ROOT/../build$ROOT/Libraries/objc4"
@@ -54,7 +54,7 @@ fi
 
 # Recompile NSObject.o with the current header.  zsh does not word-split
 # $COMMONFLAGS, so run the command through a /bin/sh script.
-COMMONFLAGS="--target=${CpuArch}-apple-darwin --sysroot=$RAVYN_SDKROOT \
+COMMONFLAGS="--target=${CpuArch}-apple-darwin --sysroot=$EDEN_SDKROOT \
 -mmacos-version-min=$MACOS_VERSION_MIN -momit-leaf-frame-pointer \
 -fdollars-in-identifiers -fobjc-legacy-dispatch \
 -fno-objc-convert-messages-to-runtime-calls -fblocks -Wno-deprecated-declarations \
@@ -62,8 +62,8 @@ COMMONFLAGS="--target=${CpuArch}-apple-darwin --sysroot=$RAVYN_SDKROOT \
 -I$OBJDIR/../Libsystem/libsystem_kernel/mig_hdr/include \
 -I$ROOT/Libraries/objc4/../Libsystem/private \
 -I$ROOT/Libraries/objc4/../Libsystem/libsystem_blocks \
--I$RAVYN_SDKROOT/usr/local/include -I$RAVYN_SDKROOT/usr/local/include/kernel \
--I$RAVYN_SDKROOT/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
+-I$EDEN_SDKROOT/usr/local/include -I$EDEN_SDKROOT/usr/local/include/kernel \
+-I$EDEN_SDKROOT/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
 -I$ROOT_BINARY_DIR/$CpuArch -D_LIBC_NO_FEATURE_VERIFICATION -DTARGET_OS_IOSMAC=0 \
 -DTARGET_OS_OSX=1 -D__OBJC2__ -DSUPPORT_PREOPT -DNDEBUG \
 -DSUPPORT_DIRECT_THREAD_KEYS -DSUPPORT_RETURN_AUTORELEASE \

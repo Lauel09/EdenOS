@@ -25,7 +25,7 @@ trap cleanup EXIT
 
 sh "$ROOT/tools/tests/w2-xnu-boot.sh" \
     --boot-args -s --no-build --fast \
-    --test-job "$ROOT/tools/tests/org.ravyn.w2cursor.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.w2cursor.plist" \
     --serial-input "$ROOT/tools/tests/Y1-input-serial.txt" \
     --input-script "$ROOT/tools/tests/Y1-input.qmp" \
     --stop-on 'Y1INPUT-STOP-42' \

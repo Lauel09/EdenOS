@@ -3,7 +3,7 @@ echo Y8GUI-BEGIN
 # mounts it writable, so an update failure here is harmless.
 /sbin/mount_hfs -o update /dev/disk1s1 / 2>/dev/null || \
     /sbin/mount_hfs -o update /dev/disk0s1 / 2>/dev/null || true
-# mkimage strips org.ravyn.d16ws*.plist from a production root, so the GUI
+# mkimage strips org.eden.d16ws*.plist from a production root, so the GUI
 # gate stages this job under its own name.
 /bin/launchctl load /System/Library/LaunchDaemons/Y8-ws-gui.plist
 /bin/sleep 15

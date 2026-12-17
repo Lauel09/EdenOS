@@ -10,8 +10,8 @@
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-SEED=$ROOT/Developer/ravynOS.sdk/usr/include
-BUILT=${2:-$ROOT/../build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk}
+SEED=$ROOT/Developer/EdenOS.sdk/usr/include
+BUILT=${2:-$ROOT/../build/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk}
 [ "${1:-}" = --built ] && BUILT=${2:-$BUILT}
 cd "$ROOT" || exit 2
 

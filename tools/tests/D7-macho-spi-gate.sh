@@ -23,8 +23,8 @@ clang -fblocks -arch x86_64 -O2 -o "$HOST/D7macho-host" "$HERE/D7-macho-probe.c"
     echo "D7-macho-spi: host macho probe failed"; exit 2; }
 
 BUILD=$ROOT/../build
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
-TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 DYLD=$BUILD/sysroot/usr/lib/system/libdyld.dylib
 for s in _macho_for_each_dependent_dylib _macho_for_each_defined_rpath _macho_source_version; do
     nm -gU "$DYLD" | awk '{print $NF}' | grep -qx "$s" || {

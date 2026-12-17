@@ -4,7 +4,7 @@
 #
 # IONDRVSupport demands library kext com.apple.iokit.IOGraphicsFamily (v1.1).
 # ravyn builds its in-tree IOGraphicsFamily sources as IOGOPFramebuffer.kext
-# with bundle id com.ravynos.iokit.IOGOPFramebuffer v1.0.0, so kextload cannot
+# with bundle id com.edenos.iokit.IOGOPFramebuffer v1.0.0, so kextload cannot
 # find the library.  Expose that same built binary under Apple's bundle id and
 # version for the boot only; replace (never duplicate) the kext so the class
 # registry sees no duplicate IOService subclass.  Cross-lane request: make the

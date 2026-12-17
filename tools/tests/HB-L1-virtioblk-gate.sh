@@ -6,7 +6,7 @@
 # Proves:
 #   1. Root HFS+ mounts cleanly as /dev/disk0s2 over modern VirtIO 1.0 PCI
 #      (virtio-blk-pci, disable-legacy=on, NOT AHCI) with interrupt-driven
-#      multi-request DMA and VIRTIO_BLK_F_FLUSH enabled, while RavynAHCIPort
+#      multi-request DMA and VIRTIO_BLK_F_FLUSH enabled, while EdenAHCIPort
 #      stays intact on a secondary AHCI disk.
 #   2. 4-thread concurrent sequential + random R/W + fsync/F_FULLFSYNC across
 #      128 MB of data with exact throughput measurement and SHA-256 checks.
@@ -20,8 +20,8 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 SYSROOT="$BUILD/sysroot-arm64"
-SDK="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-TC="$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
+SDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
 LOCK="$COORD/buildlock"
 OUT="${GATE_OUT:-$ROOT/../out/HB-L1-virtioblk-gate}"
 FW="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
@@ -74,7 +74,7 @@ fi
 cleanup_lock
 trap - EXIT
 
-# Create 16 MB secondary disk image for RavynAHCIPort verification
+# Create 16 MB secondary disk image for EdenAHCIPort verification
 dd if=/dev/zero of="$SEC_IMG" bs=1m count=16 >/dev/null 2>&1
 
 # Inline QEMU + stdio serial driver: spawns QEMU with -serial stdio (no Unix

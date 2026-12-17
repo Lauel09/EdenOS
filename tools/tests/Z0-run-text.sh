@@ -15,7 +15,7 @@ BOOT_SCRIPT=tools/tests/w2-xnu-boot.sh sh tools/tests/w1-runboot.sh "$OUT" \
     --boot-args -s \
     --serial-input "$ROOT/tools/tests/Z0-text-serial.txt" \
     --input-script "$ROOT/tools/tests/Z0-text.qmp" \
-    --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+    --test-job "$ROOT/tools/tests/org.eden.d16ws.plist" \
     --stop-on '^Z0-TEXT-VALUE=' \
     --screendump "$REL/win.ppm@Z0-TEXT-VALUE=" \
     --secs "${Z0_SECS:-150}" --out "$REL" > "$REL-run.log" 2>&1 || true

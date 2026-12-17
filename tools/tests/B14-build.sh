@@ -6,8 +6,8 @@ EDEN_TOP=$ROOT/..
 [ -d "$EDEN_TOP/build" ] && [ -d "$EDEN_TOP/coord" ] || EDEN_TOP=$ROOT/../..
 BUILD=$(CDPATH= cd -- "$EDEN_TOP/build" && pwd -P)
 COORD=$(CDPATH= cd -- "$EDEN_TOP/coord" && pwd -P)
-SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 OUT=$ROOT/out/B14/stable
 OBJ=$ROOT/out/B14/obj-cc
 WRAP=$ROOT/out/B14/tools
@@ -63,7 +63,7 @@ if want "$@"; then
 	cp -f "$OUT/libbsm.0.dylib" "$SYSROOT_DIR/usr/lib/libbsm.0.dylib"
 	shasum -a 256 "$OUT/libbsm.0.dylib"
 fi
-export TARGET_ARCH=arm64 SYSROOT_DIR RAVYN_SDKROOT=$SDK MAKEOBJDIRPREFIX MAKESYSPATH=$ROOT/BSD/share/mk MACOS_VERSION_MIN=10.15
+export TARGET_ARCH=arm64 SYSROOT_DIR EDEN_SDKROOT=$SDK MAKEOBJDIRPREFIX MAKESYSPATH=$ROOT/BSD/share/mk MACOS_VERSION_MIN=10.15
 _b14_sysroot=$SYSROOT_DIR
 _b14_obj=$MAKEOBJDIRPREFIX
 for v in ROOT_SOURCE_DIR ROOT_BINARY_DIR TOOLS DEVEL; do eval "val=\$(env -u SUBDIR bmake -C "$ROOT" -V "$v" 2>/dev/null || true)"; [ -n "$val" ] && export "$v=$val"; done
@@ -75,19 +75,19 @@ _t=cf
 if want "$@"; then
 	CFOBJ=$MAKEOBJDIRPREFIX$ROOT/Frameworks/CoreFoundation
 	SRC=$ROOT/Frameworks/CoreFoundation
-	CRT=$RAVYN_SDKROOT/usr/lib/libclang_rt.osx.a
+	CRT=$EDEN_SDKROOT/usr/lib/libclang_rt.osx.a
 	VERSION=$(sed -n 's/^VERSION=//p' "$SRC/MakefileVersion")
 	FW=$CFOBJ/CoreFoundation.framework/Versions/A/CoreFoundation
 	mkdir -p "$(dirname "$FW")" "$SYSROOT_DIR/System/Library/Frameworks/CoreFoundation.framework/Versions/A"
 	rm -f "$CFOBJ/CFBase.o" "$CFOBJ/A8NSConstants.o"
 	export CC="$WRAP/clang-arm64" CXX="$WRAP/clang++-arm64"
-	env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT_DIR" RAVYN_SDKROOT="$RAVYN_SDKROOT" MAKEOBJDIRPREFIX="$MAKEOBJDIRPREFIX" -C "$SRC" CFBase.o A8NSConstants.o || { echo "B14-build: CFBase/A8 rc=$?" >&2; exit 1; }
+	env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT_DIR" EDEN_SDKROOT="$EDEN_SDKROOT" MAKEOBJDIRPREFIX="$MAKEOBJDIRPREFIX" -C "$SRC" CFBase.o A8NSConstants.o || { echo "B14-build: CFBase/A8 rc=$?" >&2; exit 1; }
 	for o in CFBase A8NSConstants; do if [ -f "$SRC/$o.o" ]; then cp -f "$SRC/$o.o" "$CFOBJ/$o.o"; rm -f "$SRC/$o.o" "$SRC/$o.d"; fi; done
-	"$TOOLS/clang" -arch arm64 -ObjC -DCF_BUILDING_CF -DDEPLOYMENT_TARGET_MACOSX -DVERSION="$VERSION" --sysroot="$RAVYN_SDKROOT" -I"$SRC" -mmacos-version-min=10.15 -c "$SRC/F15Shim.c" -o "$CFOBJ/F15Shim.o"
-	"$TOOLS/clang" -arch arm64 -ObjC -fblocks -DCF_BUILDING_CF -DDEPLOYMENT_TARGET_MACOSX -DVERSION="$VERSION" --sysroot="$RAVYN_SDKROOT" -I"$SRC" -mmacos-version-min=10.15 -c "$SRC/CFXPCBridge.c" -o "$CFOBJ/CFXPCBridge.o"
+	"$TOOLS/clang" -arch arm64 -ObjC -DCF_BUILDING_CF -DDEPLOYMENT_TARGET_MACOSX -DVERSION="$VERSION" --sysroot="$EDEN_SDKROOT" -I"$SRC" -mmacos-version-min=10.15 -c "$SRC/F15Shim.c" -o "$CFOBJ/F15Shim.o"
+	"$TOOLS/clang" -arch arm64 -ObjC -fblocks -DCF_BUILDING_CF -DDEPLOYMENT_TARGET_MACOSX -DVERSION="$VERSION" --sysroot="$EDEN_SDKROOT" -I"$SRC" -mmacos-version-min=10.15 -c "$SRC/CFXPCBridge.c" -o "$CFOBJ/CFXPCBridge.o"
 	"$TOOLS/ar" r "$CFOBJ/libCoreFoundation.a" "$CFOBJ/CFBase.o" "$CFOBJ/A8NSConstants.o" "$CFOBJ/F15Shim.o" "$CFOBJ/CFXPCBridge.o"
 	"$TOOLS/ranlib" "$CFOBJ/libCoreFoundation.a" 2>/dev/null || true
-	"$WRAP/clang-arm64" -arch arm64 -shared -dylib -o "$FW" -Wl,-force_load,"$CFOBJ/libCoreFoundation.a" -fexceptions -Wl,-init,___CFInitialize -Wl,-compatibility_version,150 -Wl,-current_version,"$VERSION" -Wl,-alias_list,"$SRC/SymbolAliases" -Wl,-sectcreate,__UNICODE,__csbitmaps,"$SRC/CFCharacterSetBitmaps.bitmap" -Wl,-sectcreate,__UNICODE,__properties,"$SRC/CFUniCharPropertyDatabase.data" -Wl,-sectcreate,__UNICODE,__data,"$SRC/CFUnicodeData-L.mapping" -Wl,-segprot,__UNICODE,r,r --sysroot="$RAVYN_SDKROOT" -F"$RAVYN_SDKROOT/System/Library/Frameworks" -framework System -L"$RAVYN_SDKROOT/usr/lib" -licucore -Wl,-reexported_symbols_list,"$SRC/A8ObjCClassReexports" -framework Foundation -Xlinker -reexport-lobjc "$CRT" -mmacos-version-min=10.15 -Wl,-install_name,/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation || { echo "B14-build: CF link rc=$?" >&2; exit 1; }
+	"$WRAP/clang-arm64" -arch arm64 -shared -dylib -o "$FW" -Wl,-force_load,"$CFOBJ/libCoreFoundation.a" -fexceptions -Wl,-init,___CFInitialize -Wl,-compatibility_version,150 -Wl,-current_version,"$VERSION" -Wl,-alias_list,"$SRC/SymbolAliases" -Wl,-sectcreate,__UNICODE,__csbitmaps,"$SRC/CFCharacterSetBitmaps.bitmap" -Wl,-sectcreate,__UNICODE,__properties,"$SRC/CFUniCharPropertyDatabase.data" -Wl,-sectcreate,__UNICODE,__data,"$SRC/CFUnicodeData-L.mapping" -Wl,-segprot,__UNICODE,r,r --sysroot="$EDEN_SDKROOT" -F"$EDEN_SDKROOT/System/Library/Frameworks" -framework System -L"$EDEN_SDKROOT/usr/lib" -licucore -Wl,-reexported_symbols_list,"$SRC/A8ObjCClassReexports" -framework Foundation -Xlinker -reexport-lobjc "$CRT" -mmacos-version-min=10.15 -Wl,-install_name,/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation || { echo "B14-build: CF link rc=$?" >&2; exit 1; }
 	for s in __CFXPCCreateCFObjectFromXPCObject __NSIsNSString _CFAllocatorAllocateTyped; do "$TOOLS/nm" -gU "$FW" | grep -qF "$s" || { echo "B14-build: CF missing $s" >&2; exit 1; }; done
 	cp -f "$FW" "$SYSROOT_DIR/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
 	cp -f "$FW" "$OUT/CoreFoundation"
@@ -95,7 +95,7 @@ if want "$@"; then
 fi
 _t=launchd
 if want "$@"; then
-	( export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR RAVYN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 TARGET_ARCH=arm64 TOOLCHAIN=$TC TOOLS=$TC/usr/bin MAKEOBJDIRPREFIX DEVEL=$ROOT/Developer CpuArch=arm64 CC=$WRAP/clang-arm64 CXX=$WRAP/clang++-arm64 LD=$TC/usr/bin/ld64; bmake -m "$ROOT/BSD/share/mk" -C "$ROOT/BSD/sbin/launchd" all ) || { echo "B14-build: launchd rc=$?" >&2; exit 1; }
+	( export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR EDEN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 TARGET_ARCH=arm64 TOOLCHAIN=$TC TOOLS=$TC/usr/bin MAKEOBJDIRPREFIX DEVEL=$ROOT/Developer CpuArch=arm64 CC=$WRAP/clang-arm64 CXX=$WRAP/clang++-arm64 LD=$TC/usr/bin/ld64; bmake -m "$ROOT/BSD/share/mk" -C "$ROOT/BSD/sbin/launchd" all ) || { echo "B14-build: launchd rc=$?" >&2; exit 1; }
 	LDBIN=$SYSROOT_DIR/sbin/launchd
 	[ -f "$LDBIN" ] || { echo "B14-build: missing $LDBIN" >&2; exit 1; }
 	cp -f "$LDBIN" "$OUT/launchd"
@@ -104,8 +104,8 @@ if want "$@"; then
 fi
 _t=xpc
 if want "$@"; then
-	( export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR RAVYN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 TARGET_ARCH=arm64 TOOLCHAIN=$TC TOOLS=$TC/usr/bin MAKEOBJDIRPREFIX DEVEL=$ROOT/Developer CpuArch=arm64 CC=$WRAP/clang-arm64 CXX=$WRAP/clang++-arm64 LD=$TC/usr/bin/ld64; bmake -m "$ROOT/BSD/share/mk" -j2 -C "$ROOT/Libraries/MiscLibs" all ) || { echo "B14-build: misc rc=$?" >&2; exit 1; }
-	( export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR RAVYN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 TARGET_ARCH=arm64 TOOLCHAIN=$TC TOOLS=$TC/usr/bin MAKEOBJDIRPREFIX DEVEL=$ROOT/Developer CpuArch=arm64 CC=$WRAP/clang-arm64 CXX=$WRAP/clang++-arm64 LD=$TC/usr/bin/ld64; bmake -m "$ROOT/BSD/share/mk" -j2 -C "$ROOT/Libraries/Libsystem/libxpc" all ) || { echo "B14-build: xpc rc=$?" >&2; exit 1; }
+	( export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR EDEN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 TARGET_ARCH=arm64 TOOLCHAIN=$TC TOOLS=$TC/usr/bin MAKEOBJDIRPREFIX DEVEL=$ROOT/Developer CpuArch=arm64 CC=$WRAP/clang-arm64 CXX=$WRAP/clang++-arm64 LD=$TC/usr/bin/ld64; bmake -m "$ROOT/BSD/share/mk" -j2 -C "$ROOT/Libraries/MiscLibs" all ) || { echo "B14-build: misc rc=$?" >&2; exit 1; }
+	( export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR EDEN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 TARGET_ARCH=arm64 TOOLCHAIN=$TC TOOLS=$TC/usr/bin MAKEOBJDIRPREFIX DEVEL=$ROOT/Developer CpuArch=arm64 CC=$WRAP/clang-arm64 CXX=$WRAP/clang++-arm64 LD=$TC/usr/bin/ld64; bmake -m "$ROOT/BSD/share/mk" -j2 -C "$ROOT/Libraries/Libsystem/libxpc" all ) || { echo "B14-build: xpc rc=$?" >&2; exit 1; }
 	XPCDY=$SYSROOT_DIR/usr/lib/system/libxpc.dylib
 	[ -f "$XPCDY" ] || { echo "B14-build: missing $XPCDY" >&2; exit 1; }
 	cp -f "$XPCDY" "$OUT/libxpc.dylib"
@@ -114,7 +114,7 @@ if want "$@"; then
 fi
 _t=objc
 if want "$@"; then
-	( export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR RAVYN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 TARGET_ARCH=arm64 TOOLCHAIN=$TC TOOLS=$TC/usr/bin MAKEOBJDIRPREFIX DEVEL=$ROOT/Developer CpuArch=arm64 CC=$WRAP/clang-arm64 CXX=$WRAP/clang++-arm64 LD=$TC/usr/bin/ld64; bmake -m "$ROOT/BSD/share/mk" -j2 -C "$ROOT/Libraries/objc4" all ) || { echo "B14-build: objc rc=$?" >&2; exit 1; }
+	( export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR EDEN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 TARGET_ARCH=arm64 TOOLCHAIN=$TC TOOLS=$TC/usr/bin MAKEOBJDIRPREFIX DEVEL=$ROOT/Developer CpuArch=arm64 CC=$WRAP/clang-arm64 CXX=$WRAP/clang++-arm64 LD=$TC/usr/bin/ld64; bmake -m "$ROOT/BSD/share/mk" -j2 -C "$ROOT/Libraries/objc4" all ) || { echo "B14-build: objc rc=$?" >&2; exit 1; }
 	OBJLIB=$SYSROOT_DIR/usr/lib/libobjc.A.dylib
 	[ -f "$OBJLIB" ] || { echo "B14-build: missing $OBJLIB" >&2; exit 1; }
 	cp -f "$OBJLIB" "$OUT/libobjc.A.dylib"

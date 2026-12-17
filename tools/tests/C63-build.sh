@@ -12,10 +12,10 @@ cd "$ROOT"
 export TARGET_ARCH=arm64
 export MAKEOBJDIRPREFIX="$BASE/out/arm64-obj-C63"
 export SYSROOT_DIR="$BASE/sysroot-C63"
-export RAVYN_SDKROOT="$BASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+export EDEN_SDKROOT="$BASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
 mkdir -p "$MAKEOBJDIRPREFIX/tools" "$BASE/../out/C63/host"
-TC="$BASE/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+TC="$BASE/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang" --target=aarch64-apple-darwin "$@"\n' "$TC" > "$MAKEOBJDIRPREFIX/tools/clang-arm64"
 printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang++" --target=aarch64-apple-darwin "$@"\n' "$TC" > "$MAKEOBJDIRPREFIX/tools/clang++-arm64"
 chmod +x "$MAKEOBJDIRPREFIX/tools/clang-arm64" "$MAKEOBJDIRPREFIX/tools/clang++-arm64"
@@ -27,10 +27,10 @@ LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR \
 PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN \
 MACOSX_DEPLOYMENT_TARGET RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
 XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
-RAVYN_SDKROOT RAVYN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
+EDEN_SDKROOT EDEN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
 MAKEOBJDIRPREFIX TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT \
 MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_CC HOST_CXX HOST_LD"
-BM_ARGS="TARGET_ARCH=arm64 ROOT_SOURCE_DIR=$ROOT SRCTOP=$ROOT SRCROOT=$ROOT ROOT_BINARY_DIR=$BASE OBJTOP=$BASE SYSROOT_DIR=$SYSROOT_DIR MAKEOBJDIRPREFIX=$MAKEOBJDIRPREFIX RAVYN_SDKROOT=$RAVYN_SDKROOT"
+BM_ARGS="TARGET_ARCH=arm64 ROOT_SOURCE_DIR=$ROOT SRCTOP=$ROOT SRCROOT=$ROOT ROOT_BINARY_DIR=$BASE OBJTOP=$BASE SYSROOT_DIR=$SYSROOT_DIR MAKEOBJDIRPREFIX=$MAKEOBJDIRPREFIX EDEN_SDKROOT=$EDEN_SDKROOT"
 export SUBDIR=""
 for v in $VARS; do
     val=$(env -u SUBDIR bmake $BM_ARGS -V "$v" 2>/dev/null || true)
@@ -39,7 +39,7 @@ done
 export LD="$TOOLS/ld64" HOST_LD="$TOOLS/ld64"
 export ROOT_SOURCE_DIR="$ROOT" SRCTOP="$ROOT" SRCROOT="$ROOT"
 export ROOT_BINARY_DIR="$BASE" OBJTOP="$BASE"
-export RAVYN_SDKROOT="$BASE/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+export EDEN_SDKROOT="$BASE/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 export SYSROOT_DIR="$BASE/sysroot-C63"
 export MAKEOBJDIRPREFIX="$BASE/out/arm64-obj-C63"
 export SHLIB_FULLVERSION=
@@ -119,13 +119,13 @@ DARWIN_O=$(find "$MAKEOBJDIRPREFIX" -name "c63_darwin.o" -path "*libsystem_darwi
 cp "$DARWIN_A" "$BASE/../out/C63/libsystem_darwin.a"
 ar r "$BASE/../out/C63/libsystem_darwin.a" "$DARWIN_O"
 "$CC" -fuse-ld="$LD" -shared -dylib -o "$SYSROOT_DIR/usr/lib/system/libsystem_darwin.dylib" \
-    --target=${CpuArch}-apple-darwin -Wl,-syslibroot,"$RAVYN_SDKROOT" \
+    --target=${CpuArch}-apple-darwin -Wl,-syslibroot,"$EDEN_SDKROOT" \
     -mmacos-version-min="$MACOS_VERSION_MIN" -nostdlib -nodefaultlibs \
     -Wl,-current_version,10.15.0 -Wl,-compatibility_version,1.0.0 \
     -Wl,-search_paths_first -umbrella System \
     -Wl,-install_name,/usr/lib/system/libsystem_darwin.dylib \
     -Wl,-force_load,"$BASE/../out/C63/libsystem_darwin.a" \
-    -L"$RAVYN_SDKROOT/usr/lib/system" -lsystem_kernel -ldyld -lsystem_malloc \
+    -L"$EDEN_SDKROOT/usr/lib/system" -lsystem_kernel -ldyld -lsystem_malloc \
     -lsystem_platform -lsystem_pthread -lsystem_c -lunwind -lsystem_m \
     -lsystem_trace -llaunch -ldispatch -lxpc || { echo "C63-build: FAIL darwin link"; exit 1; }
 

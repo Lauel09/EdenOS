@@ -4,8 +4,8 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 OUT=$ROOT/out/K4
 BUILD=${ROOT_BINARY_DIR:-$ROOT/../build}
-SDK=${RAVYN_SDKROOT:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
-TC=${TOOLCHAIN:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain}
+SDK=${EDEN_SDKROOT:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
+TC=${TOOLCHAIN:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain}
 mkdir -p "$OUT/bin" "$OUT/host"
 clang -arch arm64 -O1 -Wall -o "$OUT/host/K4stress" "$ROOT/tools/tests/K4-stress.c"
 clang -arch arm64 -O1 -Wall -o "$OUT/host/K4pagein" "$ROOT/tools/tests/K4-pagein.c"

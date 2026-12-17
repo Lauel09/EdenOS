@@ -8,7 +8,7 @@ extern void xpc_connection_activate(xpc_connection_t);
 int main(int argc,char**argv){
  setvbuf(stdout,NULL,_IONBF,0);
  const char*mode=argc>1?argv[1]:"listener";
- const char*name=argc>2?argv[2]:"org.ravyn.f4xpctest";
+ const char*name=argc>2?argv[2]:"org.eden.f4xpctest";
  if(strcmp(mode,"rawserver")==0){
    mach_port_t p=MACH_PORT_NULL;
    kern_return_t kr=bootstrap_check_in(bootstrap_port,name,&p);

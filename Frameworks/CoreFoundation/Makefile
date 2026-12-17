@@ -154,7 +154,7 @@ CFLAGS = -ObjC -DCF_BUILDING_CF -DU_SHOW_CPLUSPLUS_API -DU_SHOW_DRAFT_API \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/removefile \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/private \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/libsystem_blocks \
-	-I${RAVYN_SDKROOT}/usr/local/include/kernel ${CFLAGS.${.TARGET:T}} \
+	-I${EDEN_SDKROOT}/usr/local/include/kernel ${CFLAGS.${.TARGET:T}} \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
         -I${.CURDIR:H}/Foundation/Headers \
 	-include${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/mach/error.h \
@@ -176,7 +176,7 @@ CFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1
 # arm64 (lane A3c): compiler-rt's objdir is under MAKEOBJDIRPREFIX, not
 # ROOT_BINARY_DIR, and the archive is installed into the (arm64) SDK; use
 # the SDK copy there (Libraries/ICU precedent). x86_64 path unchanged.
-CF_COMPILER_RT = ${RAVYN_SDKROOT}/usr/lib/libclang_rt.osx.a
+CF_COMPILER_RT = ${EDEN_SDKROOT}/usr/lib/libclang_rt.osx.a
 
 LDFLAGS = -Wl,-dylib -fexceptions -Wl,-init,___CFInitialize \
 	-Wl,-compatibility_version,150 -Wl,-current_version,${VERSION} \
@@ -185,8 +185,8 @@ LDFLAGS = -Wl,-dylib -fexceptions -Wl,-init,___CFInitialize \
 	-Wl,-sectcreate,__UNICODE,__properties,${.CURDIR}/CFUniCharPropertyDatabase.data \
 	-Wl,-sectcreate,__UNICODE,__data,${.CURDIR}/${unicode_data_file_name} \
 	-Wl,-segprot,__UNICODE,r,r \
-	-F${RAVYN_SDKROOT}/System/Library/Frameworks -framework System \
-	-L${RAVYN_SDKROOT}/usr/lib -licucore -Xlinker -reexport-lobjc \
+	-F${EDEN_SDKROOT}/System/Library/Frameworks -framework System \
+	-L${EDEN_SDKROOT}/usr/lib -licucore -Xlinker -reexport-lobjc \
 	${CF_COMPILER_RT}
 SUBDIR =
 
@@ -199,16 +199,16 @@ ${FRAMEWORK}: ${.OBJDIR}/mach-o/arch.h
 FRAMEWORK_LIB = ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/${FRAMEWORK}
 ${FRAMEWORK}.framework.dSYM: ${FRAMEWORK}
 	${DSYMUTIL} ${FRAMEWORK_LIB} -o ${.TARGET}
-	cp -Rf ${.OBJDIR}/${.TARGET} ${RAVYN_SDKROOT}/System/Library/Frameworks/
+	cp -Rf ${.OBJDIR}/${.TARGET} ${EDEN_SDKROOT}/System/Library/Frameworks/
 
 fmwk-install-hook:
-	mkdir -p ${RAVYN_SDKROOT}/System/Library/Frameworks \
+	mkdir -p ${EDEN_SDKROOT}/System/Library/Frameworks \
 	  ${SYSROOT_DIR}/System/Library/Frameworks
-	rm -rf ${RAVYN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework \
+	rm -rf ${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework \
 	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${RAVYN_SDKROOT}/System/Library/Frameworks
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${EDEN_SDKROOT}/System/Library/Frameworks
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks
-.for _fwdir in ${RAVYN_SDKROOT}/System/Library/Frameworks ${SYSROOT_DIR}/System/Library/Frameworks
+.for _fwdir in ${EDEN_SDKROOT}/System/Library/Frameworks ${SYSROOT_DIR}/System/Library/Frameworks
 	sed -e 's/\$$(EXECUTABLE_NAME)/${FRAMEWORK}/' -e 's/\$$(CURRENT_PROJECT_VERSION)/${VERSION}/' \
 	  ${.CURDIR}/Info.plist > ${_fwdir}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/Info.plist
 .endfor
@@ -229,14 +229,14 @@ cf-class-reexports: ${FRAMEWORK} ${F53_CLASSES_OBJ}
 	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a ${LDFLAGS} \
 	  -Wl,-reexported_symbols_list,${.OBJDIR}/cf-reexports.syms \
 	  -F${SYSROOT_DIR}/System/Library/Frameworks \
-	  -F${RAVYN_SDKROOT}/System/Library/Frameworks \
+	  -F${EDEN_SDKROOT}/System/Library/Frameworks \
 	  ${SYSROOT_DIR}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
 	${NM} -m ${FRAMEWORK_LIB}.reexports | grep -q 'indirect.*_OBJC_CLASS_\$$_NSDictionary'
 	mv -f ${FRAMEWORK_LIB}.reexports ${FRAMEWORK_LIB}
-	${MAKE} -C ${.CURDIR} fmwk-install-hook RAVYN_SDKROOT=${SYSROOT_DIR}
+	${MAKE} -C ${.CURDIR} fmwk-install-hook EDEN_SDKROOT=${SYSROOT_DIR}
 
 ${F53_CLASSES_OBJ}: ${.CURDIR}/F53BridgedClasses.m
-	${CC} -c -o ${.TARGET} ${CFLAGS} -F${RAVYN_SDKROOT}/System/Library/Frameworks ${.CURDIR}/F53BridgedClasses.m
+	${CC} -c -o ${.TARGET} ${CFLAGS} -F${EDEN_SDKROOT}/System/Library/Frameworks ${.CURDIR}/F53BridgedClasses.m
 .endif
 
 .include <rvn.framework.mk>

@@ -366,7 +366,7 @@ jobs:
             python3 tools/image/pe.py "$TMPDIR/uefi/SHELL.EFI" \
               --require-subsystem 10 --json "$TMPDIR/uefi/pe-shell.json"
             echo "== kernel =="
-            OUT="$TMPDIR/uefi/KERNEL.ELF" Kernel/ravynkern/build.sh
+            OUT="$TMPDIR/uefi/KERNEL.ELF" Kernel/edenkern/build.sh
             python3 tools/image/elf.py "$TMPDIR/uefi/KERNEL.ELF" \
               --require-load --min-vaddr 0x100000 --max-end 0x100000000 \
               --json "$TMPDIR/uefi/kernel.json"
