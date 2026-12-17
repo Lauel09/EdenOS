@@ -1,5 +1,41 @@
 # libresolv - rolling compat notes
 
+- C306 (624 lines, 44 new) extends C300; golden 1b3bbf32 (two identical host
+  runs), probe tools/tests/C306-infoprobe.c, harness tools/tests/C306-build.sh,
+  SYSROOT build/sysroot-C306.
+- C306 new groups, all host-pinned:
+  - R7 res_state option corners: RES_INSECURE2 accepts a wrong-question reply
+    and RES_INSECURE1 a wrong-source one (both rejected otherwise, h=2);
+    RES_USEVC closes the TCP socket after res_nquery, RES_STAYOPEN keeps it
+    open until res_nclose.
+  - QB res_nquery answer-buffer edges: anslen 12 truncates, 11 and 0 are
+    EINVAL, exact reply size vs one less.
+  - DX dn_comp/dn_expand malformed names: bad label length, compression
+    loop, pointer past end, root/empty name, exact and short buffers.
+  - NP ns_parserr/ns_name_* record corners: section/count edges, OPT and A
+    records, compressed rdata, ns_name_pton/ntop/unpack/pack round trips,
+    ns_name_skip cross-section.
+  - DQ resolver search/domain ordering through dns_open(file): bare
+    `search` line, search then domain, repeated search lines append.
+  - DI automatic EDNS0 OPT interactions: OPT class follows anslen (512,
+    1232 with RES_USE_DNSSEC), OPT is not counted in the answer count,
+    res_nopt_rdata option length.
+  - HF h_errno/errno state across fork: a child's h_errno/errno changes do
+    not leak back to the parent.
+  - MT _res mutex and per-thread state: eight concurrent threads get eight
+    distinct zeroed states, a thread never changes the main _res, an exited
+    thread's state is fresh for the next.
+  - SY4 remaining symbol presence for the res_9_* helper aliases.
+- Host-pinned bug fixed in Libraries/Libsystem/libresolv (new libresolv
+  a1222718): dns.c _pdns_file_open passes no NULL value to _pdns_build:
+  a resolv.conf key with no value (bare `search`) is skipped (the guest
+  crashed, the host keeps no search entries).
+- Host gates: --check-host PASS 624 notes=0; --check-lib PASS 624 notes=4
+  (X01-X03, X09 as in C300).
+- BULKTEST3 r1 PASS warm 27s, probes 1/1, 3 artifacts overlaid (guest
+  C306-CHECK PASS 624 notes=5: the same documented image-config diffs).
+  Promoted under coord/buildlock into build/sysroot-arm64: probe 81d6ca53,
+  golden 1b3bbf32, libresolv a1222718.
 - C300 (580 lines, 69 new) extends C293; golden c3fae498 (two identical host
   runs), probe tools/tests/C300-infoprobe.c, harness tools/tests/C300-build.sh,
   SYSROOT build/sysroot-C300.

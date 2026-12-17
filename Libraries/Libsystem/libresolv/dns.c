@@ -661,6 +661,10 @@ _pdns_file_open(const char *name)
 		else 
 		{
 			y = res_next_word(&p);
+#ifdef __RAVYNOS__
+			/* host probe: a key with no value is ignored */
+			if (y == NULL) continue;
+#endif
 			_pdns_build(pdns, x, y);
 
 			if ((!strcmp(x, "domain")) && (pdns->name == NULL)) _pdns_set_name(pdns, y);
