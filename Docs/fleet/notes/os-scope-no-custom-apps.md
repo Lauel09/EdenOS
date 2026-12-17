@@ -4,8 +4,13 @@ description: Build a solid macOS-compatible base OS + hardware drivers (Ethernet
 metadata:
   type: policy
 ---
-EdenOS is a **bare-minimum, rock-solid macOS-compatible base OS** with real hardware drivers (Ethernet, Wi-Fi, GPU/display, NVMe/VirtIO storage, USB xHCI, HID, Audio) so users can download and run whatever unmodified macOS apps and tools they want.
-**Why:** user ruling (2026-12-17) — do NOT spend fleet or model effort building custom EdenOS GUI apps (`Dock`, `Filer`, `Terminal.app`, `TextEdit`, etc.).
+EdenOS is a **rock-solid macOS-compatible OS** with real hardware drivers (Ethernet, Wi-Fi, GPU/display, NVMe/VirtIO storage, USB xHCI, HID, Audio) and the **authentic macOS core desktop shell (`CoreServices`)** so unmodified macOS apps interact with the same system UI surfaces (login screen, menu bar + `NSStatusBar`, `Dock` + `NSDockTile`, `SkyLight` window management, `Cmd+Tab`, `LaunchServices`) with minimal difference.
+**Why:** user rulings (2026-12-17) — do NOT build custom end-user GUI apps (`TextEdit`, custom `Terminal.app`, browsers, editors); DO build the core macOS `CoreServices` desktop shell (`loginwindow` UI, `WindowServer`/`SkyLightServer`, `Dock.app`, `SystemUIServer`) so real macOS apps behave identically to macOS, and ship unmodified upstream `Alacritty.app` as the default terminal.
 **How to apply:**
-- **BANNED:** Never queue, design, or build custom EdenOS end-user GUI applications (`W-eden-dock`, `W-eden-filer`, `HB-L6-terminal-app`, custom browsers/editors/launchers).
-- **FOCUS:** Spend 100% of effort on OS layers that unmodified macOS software and real hardware require: kernel & SMP stability, real PCIe/VirtIO/USB/NVMe/Ethernet/Wi-Fi/GPU/Audio drivers, core daemons (`launchd`, `logd`, `cfprefsd`, `distnoted`, `lsd`, `ReportCrash`, `SkyLightServer`), system frameworks (`Network`, `Security`, `Foundation`, `CoreGraphics`, `CoreText`, `CoreAudio`, `Metal`, `AppKit`), and unmodified macOS CLI/GUI binary compatibility gates.
+- **BANNED:** Custom end-user GUI applications (custom `Terminal.app`, `TextEdit`, browsers, editors, bespoke non-macOS shells).
+- **IN SCOPE (CoreServices OS desktop shell):**
+  - `loginwindow` (macOS-style login screen + user session handoff, keeping an auto-login boot-arg/flag for automated CI gates)
+  - `SkyLightServer` / `WindowServer` (macOS window management: traffic-light buttons, resize, focus/z-order, `Cmd+Tab`, active-app menu bar switching, damage-driven 1280x800+ / HiDPI compositing)
+  - `/System/Library/CoreServices/Dock.app` (macOS-style Dock: pinned + running apps, launch/focus/minimize, `NSDockTile`, `LaunchServices`)
+  - `/System/Library/CoreServices/SystemUIServer` (right-side menu bar clock, network, audio, and `NSStatusBar` host for third-party menu bar extras)
+- **FOCUS:** OS kernel/SMP, real hardware drivers, core daemons, system frameworks, macOS `CoreServices` desktop shell, and unmodified macOS CLI/GUI app compatibility (`Alacritty.app` + real app corpus).

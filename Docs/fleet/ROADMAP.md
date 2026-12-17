@@ -189,24 +189,17 @@ Supersedes breadth-driven lane scheduling under `Docs/CANON.md`. Every layer is 
   - **No `.dmg` / `.pkg` installer workflow & no real third-party `.app` corpus:** Real macOS software ships as `.dmg` or `.pkg` archives and expects `Dock`, `Filer`, `Terminal`, and `SystemUIServer` in a coherent desktop session.
 
 ### Smarter-Model Hard Blockers (`Docs/fleet/HARD-BLOCKERS.md`)
-- **`HB-L6-terminal-app`:** Build a rock-solid native Cocoa/SkyLight `/Applications/Utilities/Terminal.app` (real `/dev/ptmx` PTY forkpty, `kqueue` non-blocking master read, xterm-256color/truecolor VT parser, `CoreText` monospace cell renderer, live `TIOCSWINSZ`/`SIGWINCH` resize, scrollback buffer, `Cmd+C`/`Cmd+V` via `pboard`, multi-tab/multi-window), gated by launching `Terminal.app` on cold boot and running interactive `zsh`, `nvim`, and `brew --version` via QMP keystrokes.
-- **`HB-L6-desktop-session`:** Upgrade `loginwindow` into a complete desktop session manager launching `SystemUIServer` (top-right clock, network & memory status in menu bar), `Dock.app`, and desktop background surface, with `Cmd+Tab` window/app switching via `SkyLightServer` + `LaunchServices` and crash isolation (restarting a crashed desktop agent without dropping user apps).
+- **`HB-L6-alacritty-terminal` (replaces custom `Terminal.app` per `Docs/fleet/notes/os-scope-no-custom-apps.md`):** Ship unmodified upstream **`Alacritty.app`** in `/Applications/Alacritty.app` as the default interactive graphical terminal (standalone Rust Mach-O exercising `AppKit`, `CoreText`, `CoreGraphics`, `QuartzCore`, `OpenGL`, `/dev/ptmx` PTY, `TIOCSWINSZ`/`SIGWINCH`, and `pboard` `Cmd+C`/`Cmd+V` without requiring SwiftUI), gated on both `arm64` and `amd64` by launching `Alacritty.app` on cold boot and running interactive `zsh`, `nvim`, and `brew --version` via QMP keystrokes.
+- **`HB-L6-desktop-session`:** Stabilize `loginwindow` + `SkyLightServer` + `LaunchServices` multi-app session management (clean `Cmd+Tab` window/app switching, active-app menu bar switching, crash isolation, launching default `/Applications/Alacritty.app`) without building custom end-user GUI apps.
 
-### Free-Model Fleet Lanes (Unlocked progressively: `D-dmg-pkg` now; GUI lanes after Layer 5 `UNMODIFIED-COCOA-GATE`)
+### Free-Model Fleet Lanes (Unlocked progressively: `D-dmg-pkg` now; real-app corpus after `HB-L6-alacritty-terminal`)
+- **BANNED per `Docs/fleet/notes/os-scope-no-custom-apps.md`:** `W-eden-dock`, `W-eden-filer`, and custom `Terminal.app` are permanently retired — ship unmodified third-party macOS apps instead.
 - **`D-dmg-pkg-installer` (Owner: `tools/image/dmg/`, `tools/clt/pkgutil/` | Max budget: 2 commits, can run immediately after `D-cctools-finish`):**
   - **Goal:** Build pure strict-Denim (`unproved = "error"`) hostile-format readers/extractors: Commit 1: `dmg` tool parsing UDIF `koly` trailer, XML plist `blkx` run tables (raw/zero/zlib/lzfse/adc), GPT/Apple_HFS partition extraction into directory or `.hfs` image. Commit 2: `pkgutil` (`--expand`, `--Bom`, payload `cpio`/`pbzx` extraction using `xar`+`lsbom` logic) to unpack real macOS `.pkg` and `.dmg` distributions directly into `/Applications` inside EdenOS.
   - **Gate:** `<2s` host-vs-guest extraction + SHA-256 tree verification on real macOS `.dmg` (zlib + lzfse `blkx`) and `.pkg` fixtures.
   - **Stop condition:** 2 commits max; both tools staged in `/usr/bin` and verified on real `.dmg`/`.pkg` fixtures.
-- **`W-eden-dock` (Owner: `CoreServices/Dock/` rewrite on Cocoa/SkyLight | Max budget: 2 commits, post-Layer 5):**
-  - **Goal:** Minimalist, vibrant Eden-themed `Dock.app` (no botanical/green clichés; clean Sanctuary Fig Leaf accent palette) discovering `/Applications` & `/Applications/Utilities` via `LaunchServices`, displaying pinned + running app icons, launching via `LSOpen`, and focusing/unminimizing windows via `SkyLight`.
-  - **Gate:** Cold boot desktop screenshot + QMP click on `Dock` icon launches and focuses target `.app`.
-  - **Stop condition:** 2 commits max.
-- **`W-eden-filer` (Owner: `CoreServices/Filer/` rewrite on Cocoa/SkyLight | Max budget: 2 commits, post-Layer 5):**
-  - **Goal:** Fast, minimalist Miller-column `Filer.app` using `AppKit` + `UniformTypeIdentifiers` + `LaunchServices` (navigate volumes/folders, create folder, copy/move/rename/delete, double-click `.app` to launch or text file to open).
-  - **Gate:** Cold/warm GUI guest QMP navigation in `Filer.app` into `/Applications` + double-click launch verified via screenshot & `LaunchServices` active-app state.
-  - **Stop condition:** 2 commits max.
-- **`W-real-app-corpus` (Owner: `tools/tests/corpus-apps/` | Max budget: 2 commits, post-`HB-L6-terminal-app`):**
-  - **Goal:** Commit 1 (`CORPUS-TUI-10`): run 10 real interactive TUI apps (`nvim`, `tmux`, `zsh` line-editor, `python3` REPL, `node` REPL, `sqlite3`, `less`, `top`, `git log -p`, `nc` chat) inside PTY/`Terminal.app` with scripted keystrokes. Commit 2 (`CORPUS-APP-10`): run 10 real unmodified stock-SDK macOS arm64 `.app` bundles (mixed Objective-C & Swift: calculator, text editor, image viewer, plist/JSON inspector, multi-window preferences app, and real open-source macOS `.app` releases unpacked via `dmg`/`pkgutil`) verifying launch, rendering, click/key dispatch, pasteboard, and clean `Cmd+Q`.
+- **`W-real-app-corpus` (Owner: `tools/tests/corpus-apps/` | Max budget: 2 commits, post-`HB-L6-alacritty-terminal`):**
+  - **Goal:** Commit 1 (`CORPUS-TUI-10`): run 10 real interactive TUI apps (`nvim`, `tmux`, `zsh` line-editor, `python3` REPL, `node` REPL, `sqlite3`, `less`, `top`, `git log -p`, `nc` chat) inside PTY/`Alacritty.app` with scripted keystrokes. Commit 2 (`CORPUS-APP-10`): run 10 real unmodified stock-SDK macOS `.app` bundles (mixed Objective-C, Rust/C, & Swift, unpacked via `dmg`/`pkgutil`) verifying launch, rendering, click/key dispatch, pasteboard, and clean `Cmd+Q`.
   - **Gate:** `10/10` TUI and `10/10` unmodified `.app` bundles pass with `0` crashes (`CORPUS-APP-10-PASS`).
   - **Stop condition:** Both corpus gates green and wired into `phase-status.py`.
 
