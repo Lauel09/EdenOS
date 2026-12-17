@@ -96,7 +96,7 @@ CFLAGS+= -I${.CURDIR:H}/OpenGL -I${.CURDIR:H} -I${.OBJDIR:H} -fblocks \
 # (absent from Apple's OpenGL; host CG imports none), so RTLD_NOW binds clean.
 LDFLAGS+= -Wl,-upward_library,${SYSROOT_DIR}/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight
 LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
-	-framework Onyx2D -framework Foundation -framework CoreFoundation \
+	-framework Onyx2D -framework ColorSync -framework Foundation -framework CoreFoundation \
 	-lobjc -lSystem \
 	-Wl,-current_version,1965.2.3 -Wl,-compatibility_version,64
 

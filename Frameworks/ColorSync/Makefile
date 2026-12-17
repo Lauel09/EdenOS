@@ -1,12 +1,12 @@
 MK_WERROR = no
 FRAMEWORK = ColorSync
 FMWK_VERSION = A
-SRCS = ColorSync.c
+SRCS = ColorSync.c ColorSyncProfile.c ColorSyncICC.c ColorSyncTransform.c
 HEADERS = ColorSync.h
 RESOURCES = Info.plist
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
-LDFLAGS = -lSystem -Wl,-compatibility_version,1.0.0 -Wl,-current_version,3813.2.2
+LDFLAGS = -lSystem -framework CoreFoundation -Wl,-compatibility_version,1.0.0 -Wl,-current_version,3813.2.2
 
 fmwk-install-hook:
 	mkdir -p ${EDEN_SDKROOT}/System/Library/Frameworks \
