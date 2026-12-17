@@ -60,6 +60,7 @@ int _proto_stayopen;
 
 extern struct addrinfo *si_list_to_addrinfo(si_list_t *list);
 extern int getnameinfo_link(const struct sockaddr *sa, socklen_t salen, char *host, size_t hostlen, char *serv, size_t servlen, int flags);
+extern void si_cache_add_item(si_mod_t *si, si_mod_t *src, si_item_t *item);
 __private_extern__ void search_set_flags(si_mod_t *si, const char *name, uint32_t flag);
 
 /*
@@ -259,8 +260,20 @@ getpwuid(uid_t uid)
 	// Search the file module first for all system uids
 	// (ie, uid value < 500) since they should all be
 	// in the /etc/*passwd file.
+	// The host shares the search item cache with this path: a repeated
+	// lookup (by id or by name) returns the same item.
 	if (uid < SYSTEM_UID_LIMIT)
-		item = si_user_byuid(si_search_file(), uid);
+	{
+		si_mod_t *cache = si_module_with_name("cache");
+		si_mod_t *file = si_search_file();
+
+		item = si_user_byuid(cache, uid);
+		if (item == NULL)
+		{
+			item = si_user_byuid(file, uid);
+			if (item != NULL) si_cache_add_item(cache, file, item);
+		}
+	}
 
 	if (item == NULL)
 		item = si_user_byuid(si_search(), uid);
@@ -3359,21 +3372,9 @@ user_from_uid(uid_t uid, int nouser)
 {
 	struct passwd *pw;
 	static char buf[16];
-	static char name[256];
-	static uid_t last_uid;
-	static int have_last;
-
-	/* host returns the same pointer for a repeated known id */
-	if (have_last && (uid == last_uid)) return name;
 
 	pw = getpwuid(uid);
-	if (pw != NULL)
-	{
-		snprintf(name, sizeof(name), "%s", pw->pw_name);
-		last_uid = uid;
-		have_last = 1;
-		return name;
-	}
+	if (pw != NULL) return pw->pw_name;
 
 	if (nouser) return NULL;
 

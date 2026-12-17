@@ -1,5 +1,29 @@
 # libsystem_info - rolling compat notes
 
+- C305 (204 host-pinned lines, PASS) is the latest; C296 (480) came before.
+- C305 probe tools/tests/C305-infoprobe.c, harness tools/tests/C305-build.sh,
+  golden tools/tests/C305-infoprobe.host.txt (two identical host runs, sha
+  aad2d546), --check-host PASS 204. SYSROOT build/sysroot-C305.
+- C305 guest: req-run warm PASS (BULKTEST3 2026-12-17 07:02):
+  C305-CHECK PASS 204, 3 artifacts (probe, golden, libsystem_info.dylib
+  388bad3a). r1 FAIL (BULKTEST) had 3 diffs: A10pw-root-ptr same=0,
+  A14pw-name-id same=0 again=0, A54ufu-vs-pw same=0 (golden all 1).
+- C305 families on top of C296: A lookup module caches and file-first paths
+  (uid/gid below and above 500, pointer stability, interleaved lookups, _r
+  buffer matrix); B netdb _r iteration and errno; C getaddrinfo hints matrix
+  (AI_ADDRCONFIG/V4MAPPED/AI_NUMERICSERV); D getnameinfo salen and short
+  buffers; E netgroup parsing; F dnsinfo/mdns presence; G ifaddrs/
+  if_nameindex edges; H ns_* and res_nopt corners; I uuid/rhosts leftovers.
+- Host-pinned fix (arch-neutral, x86_64 paths untouched): libinfo.c
+  getpwuid's file-first path (uid<500) now consults and fills the search
+  "cache" module item cache, so a repeated lookup by id or name returns the
+  same item like the host; user_from_uid returns pw->pw_name (host A54;
+  replaces C296's static copy, which would hide the sharing), unknown ids
+  keep the shared numeric buffer. Promoted to sysroot-arm64.
+- Host-pinned facts worth keeping: getpwuid(0), getpwnam("root") and
+  user_from_uid(0) share one cached item; getpwuid(0) and getpwuid(-2) are
+  distinct items and both stay valid (cache holds 20 per category).
+
 - C296 (480 host-pinned lines, PASS) is the latest; C289 (298) came before.
 - C296 probe tools/tests/C296-infoprobe.c, harness tools/tests/C296-build.sh,
   golden tools/tests/C296-infoprobe.host.txt (two identical host runs, sha
