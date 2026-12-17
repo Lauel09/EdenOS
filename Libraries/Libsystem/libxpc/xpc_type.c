@@ -686,7 +686,19 @@ xpc_object_t
 xpc_copy(xpc_object_t obj)
 {
 	struct xpc_object *xo, *xotmp;
+	size_t i;
 
+	/* Host probe C302 null-type/copy-sent: copying a type sentinel never
+	 * dereferences it; the sentinel comes back unchanged, except the
+	 * endpoint/fd/shmem sentinels, which the host copies to NULL. */
+	for (i = 0; i < sizeof(xpc_typemap) / sizeof(xpc_typemap[0]); i++)
+		if (obj == (xpc_object_t)xpc_typemap[i] && obj != NULL) {
+			if (obj == (xpc_object_t)XPC_TYPE_ENDPOINT ||
+			    obj == (xpc_object_t)XPC_TYPE_FD ||
+			    obj == (xpc_object_t)XPC_TYPE_SHMEM)
+				return (NULL);
+			return (obj);
+		}
 	xo = obj;
 	/* Host probe C231: copying NULL traps. */
 	if (xo == NULL)

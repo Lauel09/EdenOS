@@ -1,6 +1,28 @@
 # libxpc - rolling breadth notes (CANON Phase 1)
 
-- Latest: C297, libxpc breadth 36 (2026-12-17). Probe
+- Latest: C302, libxpc breadth 37 (2026-12-17). Probe
+  tools/tests/C302-probe.c = C297 probe + 9 groups, 388 cases, 776 lines;
+  golden tools/tests/C302-probe.host.txt from two identical host runs;
+  host-diff PASS 776 case lines identical known=11; guest gate req-run
+  PASS warm 776 known=11 (../fleet/test-results/C302.md); libxpc 4047fad7
+  promoted to build/sysroot-arm64 under coord/buildlock.
+- Guest note: C302-guest-run.sh compares the probe's stdout only, like
+  the host golden; r1 merged stderr and the kernel [EDEN-FATAL] text
+  interleaved with the probe lines.
+- New C302 groups pinned: type sentinels (xpc_copy identity for
+  null/bool/int64/uint64/double/date/uuid, NULL for endpoint/fd/shmem, the
+  host's SIGSEGV/SIGABRT/SIGTRAP set for data/string/array/dict/error/
+  connection, xpc_hash of a sentinel faults, string length on a type);
+  embedded-NUL string over the wire; connection audit token,
+  invalidation reason and entitlement lookup before/after cancel; send
+  after cancel; reply/cancel handler ordering; shmem fd ownership;
+  endpoint round trip.
+- Fix (host-pinned, this lane): xpc_type.c xpc_copy returns a type
+  sentinel unchanged (it was read as a struct xpc_object and returned
+  NULL) and NULL for the endpoint/fd/shmem sentinels.
+- Known-line set 11: as C297 (6) plus the C302 sentinel-hash, wire-strnul,
+  send-err2 signal and copy-sent trap families.
+- Earlier: C297, libxpc breadth 36 (2026-12-17). Probe
   tools/tests/C297-probe.c = C290 probe + 6 groups, 379 cases, 776 lines;
   golden tools/tests/C297-probe.host.txt from two identical host runs;
   host-diff PASS 776 case lines identical known=6; guest gate req-run r1
