@@ -71,11 +71,27 @@ task_inspect_for_pid(unsigned int target_tport, int pid, unsigned int *t)
 }
 #endif
 
+/* Host-pinned order for a negative preadv offset: the fd/type error wins
+ * first (EBADF, ESPIPE for a pipe; EISDIR is reported as EINVAL), and only
+ * a healthy fd gives EINVAL.  pread(...,0) surfaces the fd/type error. */
+static ssize_t
+c29_preadv_neg_offset(int fd)
+{
+	if (pread(fd, NULL, 0, 0) < 0) {
+		if (errno == EISDIR)
+			errno = EINVAL;
+		return -1;
+	}
+	errno = EINVAL;
+	return -1;
+}
+
 static ssize_t
 c29_preadv_impl(int fd, const struct iovec *iov, int iovcnt, off_t offset)
 {
 	int i;
 	ssize_t total = 0;
+	int all_zero = 1;
 
 	if (iovcnt <= 0 || iovcnt > IOV_MAX) {
 		errno = EINVAL;
@@ -84,6 +100,17 @@ c29_preadv_impl(int fd, const struct iovec *iov, int iovcnt, off_t offset)
 	if (iov == NULL) {
 		errno = EFAULT;
 		return -1;
+	}
+	if (offset < 0)
+		return c29_preadv_neg_offset(fd);
+	for (i = 0; i < iovcnt; i++) {
+		if (iov[i].iov_len != 0)
+			all_zero = 0;
+	}
+	if (all_zero) {
+		/* Zero-length iovecs still reach the file's read op on the
+		 * host: a pipe gives ESPIPE, a directory EISDIR. */
+		return pread(fd, NULL, 0, offset);
 	}
 	for (i = 0; i < iovcnt; i++) {
 		const char *base = (const char *)iov[i].iov_base;
@@ -108,6 +135,7 @@ c29_pwritev_impl(int fd, const struct iovec *iov, int iovcnt, off_t offset)
 {
 	int i;
 	ssize_t total = 0;
+	int all_zero = 1;
 
 	if (iovcnt <= 0 || iovcnt > IOV_MAX) {
 		errno = EINVAL;
@@ -117,6 +145,19 @@ c29_pwritev_impl(int fd, const struct iovec *iov, int iovcnt, off_t offset)
 		errno = EFAULT;
 		return -1;
 	}
+	/* Host order differs from preadv: a negative offset is EINVAL even
+	 * for a bad fd or a pipe (host probe: pwritev(-1,..,-1) and
+	 * pwritev(pipe,..,-1) are both EINVAL). */
+	if (offset < 0) {
+		errno = EINVAL;
+		return -1;
+	}
+	for (i = 0; i < iovcnt; i++) {
+		if (iov[i].iov_len != 0)
+			all_zero = 0;
+	}
+	if (all_zero)
+		return pwrite(fd, NULL, 0, offset);
 	for (i = 0; i < iovcnt; i++) {
 		const char *base = (const char *)iov[i].iov_base;
 		size_t len = iov[i].iov_len;
@@ -177,6 +218,23 @@ c29_resolve_at(int dirfd, const char *path, char *fullpath, size_t fullpath_size
 	if (path == NULL) {
 		errno = EFAULT;
 		return -1;
+	}
+	if (path[0] == '\0') {
+		/* The host validates the dirfd even for an empty path:
+		 * mkfifoat(-1,"") is EBADF, mkfifoat(regfd,"") ENOTDIR,
+		 * mkfifoat(dfd,"") ENOENT.  Never join "<dir>/" (EEXIST). */
+		if (dirfd != AT_FDCWD) {
+			if (fcntl(dirfd, F_GETPATH, dirpath) < 0)
+				return -1;
+			if (fstat(dirfd, &st) < 0)
+				return -1;
+			if (!S_ISDIR(st.st_mode)) {
+				errno = ENOTDIR;
+				return -1;
+			}
+		}
+		fullpath[0] = '\0';
+		return 0;
 	}
 	if (path[0] == '/' || dirfd == AT_FDCWD) {
 		size_t len = strlen(path);
@@ -246,11 +304,22 @@ freadlink(int fd, char *buf, size_t bufsize)
 	}
 	/* Eden kernel has no SYS_freadlink (551 > 539); emulate via
 	 * F_GETPATH + readlink.  A symlink unlinked after open is not
-	 * resolvable this way (host would still answer); acceptable
-	 * until the kernel gains the syscall. */
-	if (fcntl(fd, F_GETPATH, pathbuf) < 0)
+	 * resolvable this way; the host's freadlink answers EINVAL there,
+	 * so map the vanished path to EINVAL to match it. */
+	if (fcntl(fd, F_GETPATH, pathbuf) < 0) {
+		if (errno == ENOENT)
+			errno = EINVAL;
 		return -1;
-	return readlink(pathbuf, buf, bufsize);
+	}
+	{
+		ssize_t n = readlink(pathbuf, buf, bufsize);
+
+		/* F_GETPATH can still name the old path after unlink; the
+		 * host's freadlink reads the vnode and answers EINVAL. */
+		if (n < 0 && errno == ENOENT)
+			errno = EINVAL;
+		return n;
+	}
 }
 
 struct c29_audit_token {

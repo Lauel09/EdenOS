@@ -1,4 +1,29 @@
-# libsystem_kernel - rolling compat notes (latest: C295 breadth 27, CANON Phase 1)
+# libsystem_kernel - rolling compat notes (latest: C298 breadth 28, CANON Phase 1)
+
+- Probe tools/tests/C298-probe.c (MPL-2.0): C295's set unchanged plus 16
+  breadth-28 groups (vec, fifo, flink, ulock, kq5, sel, sp3, ipc, aio4,
+  clock6, thr5, proc5, mm4, sock4, sys2, more) and in-lane wrappers
+  (task_read_for_pid, openat_dprotected_np). Host golden two identical
+  host runs sha256 87ba9ef4, --check-host C298-CHECK PASS n=3038
+  (c233.thr.task_threads and c273.kq.proc are host-nondeterministic and
+  listed in known_outoflane).
+- Guest (../fleet/test-results/C298.md): r1 probe-only FAIL with 5
+  in-lane diffs, all in c298 groups (77 known_outoflane); after the
+  wrapper fixes the request with request mtime 1797468843 PASSED (cold
+  boot, 3 artifacts, marker ^C298-CHECK PASS, wall 164s).
+- Host-pinned wrapper fixes in c29_kernel.c (no kernel change), each
+  validated by a host harness that compiles the wrapper beside the real
+  host calls:
+  preadv/pwritev emulation validates a negative offset like the host
+  (preadv: EBADF/ESPIPE first, EISDIR reported as EINVAL; pwritev:
+  EINVAL first) and zero-length iovecs still reach the read/write op
+  (pipe ESPIPE, dir EISDIR); freadlink maps a vanished path to EINVAL
+  (host freadlink on an unlinked O_SYMLINK fd); mkfifoat/mknodat with an
+  empty path validate the dirfd (-1 EBADF, regular fd ENOTDIR, dir fd
+  ENOENT) and are never joined to "<dir>/" (that was EEXIST).
+- Kernel handovers classified known_outoflane, not libsystem_kernel:
+  c298.aio.pipe_cancel (kern_aio.c cancel differs), c298.sys.pri
+  (scheduler priority value differs).
 
 - Probe tools/tests/C295-probe.c (MPL-2.0): C284's set unchanged plus 8
   breadth-27 groups and a c295.lsk group (host golden two identical host
