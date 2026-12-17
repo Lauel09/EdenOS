@@ -36,6 +36,8 @@ struct ParsedMachO {
 
 enum LipoError {
     Msg(text: string)
+    Usage(text: string)
+    Arch(text: string)
 }
 
 fn err_msg(s: string) -> LipoError {
@@ -85,7 +87,7 @@ fn arch_name(cputype: u32, cpusubtype: u32) -> string {
             return "arm64e"
         }
         if sub == u32(1) {
-            return "arm64_v8"
+            return "arm64v8"
         }
         return "arm64"
     }
@@ -130,6 +132,87 @@ fn default_align(cputype: u32) -> u32 {
         return 14
     }
     return 12
+}
+
+const MH_OBJECT: u32 = 1
+
+fn thin_align(cputype: u32, filetype: u32) -> u32 {
+    if filetype == MH_OBJECT {
+        return 14
+    }
+    return default_align(cputype)
+}
+
+struct ArchGuess {
+    found: bool
+    cputype: u32
+    cpusubtype: u32
+}
+
+fn parse_decimal(b: []u8, off: int, len: int) -> u64 {
+    mut v := 0
+    mut i := off
+    end := math.sat_add(off, len)
+    for _ in 0..len {
+        if i < 0 || i >= b.len || i >= end {
+            break
+        }
+        c := b[i]
+        if c != u8(32) {
+            if c < u8(48) || c > u8(57) {
+                break
+            }
+            v = math.sat_add(math.sat_mul(v, u64(10)), u64(c - u8(48)))
+        }
+        i = math.sat_add(i, 1)
+    }
+    return v
+}
+
+fn is_archive(b: []u8) -> bool {
+    return b.len >= 8 && b[0] == u8(0x21) && b[1] == u8(0x3C) && b[2] == u8(0x61) &&
+    b[3] == u8(0x72) && b[4] == u8(0x63) && b[5] == u8(0x68)
+}
+
+fn archive_macho_arch(b: []u8) -> ArchGuess {
+    mut pos := 8
+    for _ in 0..b.len {
+        if pos < 8 || math.sat_add(pos, 60) > b.len {
+            break
+        }
+        raw_size := parse_decimal(b, math.sat_add(pos, 48), 10)
+        if raw_size > u64(b.len) {
+            break
+        }
+        size := int(raw_size)
+        mut name_len := 0
+        if byte_at(b, pos) == u8(35) && byte_at(b, math.sat_add(pos, 1)) == u8(49) &&
+        byte_at(b, math.sat_add(pos, 2)) == u8(47) {
+            raw_name := parse_decimal(b, math.sat_add(pos, 3), 13)
+            if raw_name <= u64(b.len) {
+                name_len = int(raw_name)
+            }
+        }
+        data_off := math.sat_add(pos, 60)
+        data_end := math.sat_add(data_off, size)
+        macho_off := math.sat_add(data_off, name_len)
+        if size >= name_len && data_end >= data_off && macho_off >= data_off &&
+        math.sat_add(macho_off, 32) <= b.len && math.sat_add(macho_off, 32) <= data_end {
+            magic := read_u32_le(b, macho_off)
+            if magic == MH_MAGIC_64 || magic == MH_MAGIC {
+                return ArchGuess{
+                    found: true,
+                    cputype: read_u32_le(b, math.sat_add(macho_off, 4)),
+                    cpusubtype: read_u32_le(b, math.sat_add(macho_off, 8)),
+                }
+            }
+        }
+        pos = data_end
+        if size % 2 == 1 {
+            pos = math.sat_add(pos, 1)
+        }
+    }
+    return ArchGuess{found: false, cputype: 0, cpusubtype: 0}
 }
 
 fn parse_macho(b: []u8, path: string) -> Result[ParsedMachO, LipoError] {
@@ -187,6 +270,21 @@ fn parse_macho(b: []u8, path: string) -> Result[ParsedMachO, LipoError] {
         }
         return ParsedMachO{is_fat: true, slices: own slices}
     }
+    if is_archive(b) {
+        guess := archive_macho_arch(b)
+        if !guess.found {
+            return Err(err_msg("can't figure out the architecture type of: {path}"))
+        }
+        mut slices := list()
+        slices.push(SliceInfo{
+            cputype: guess.cputype,
+            cpusubtype: guess.cpusubtype,
+            offset: 0,
+            size: u64(b.len),
+            align: 3,
+        })
+        return ParsedMachO{is_fat: false, slices: own slices}
+    }
     if b.len < 28 {
         return Err(err_msg("can't figure out the architecture type of: {path}"))
     }
@@ -194,35 +292,50 @@ fn parse_macho(b: []u8, path: string) -> Result[ParsedMachO, LipoError] {
     if magic_le == MH_MAGIC_64 || magic_le == MH_MAGIC {
         ct := read_u32_le(b, 4)
         cst := read_u32_le(b, 8)
+        ft := read_u32_le(b, 12)
         mut slices := list()
         slices.push(SliceInfo{
             cputype: ct,
             cpusubtype: cst,
             offset: 0,
             size: u64(b.len),
-            align: default_align(ct),
+            align: thin_align(ct, ft),
         })
         return ParsedMachO{is_fat: false, slices: own slices}
     }
     if magic_be == MH_MAGIC_64 || magic_be == MH_MAGIC {
         ct := read_u32_be(b, 4)
         cst := read_u32_be(b, 8)
+        ft := read_u32_be(b, 12)
         mut slices := list()
         slices.push(SliceInfo{
             cputype: ct,
             cpusubtype: cst,
             offset: 0,
             size: u64(b.len),
-            align: default_align(ct),
+            align: thin_align(ct, ft),
         })
         return ParsedMachO{is_fat: false, slices: own slices}
     }
     return Err(err_msg("can't figure out the architecture type of: {path}"))
 }
 
+fn fs_err_text(e: fs.Error) -> string {
+    switch e {
+        case .NotFound(_):
+            return "No such file or directory"
+        case .PermissionDenied(_):
+            return "Permission denied"
+        case .Exists(_):
+            return "File exists"
+        case .Io(_):
+            return "Input/output error"
+    }
+}
+
 fn read_file_bytes(path: string) -> Result[[..]u8, LipoError] {
-    raw := fs.read(path) or _ {
-        return Err(err_msg("can't open input file: {path} (No such file or directory)"))
+    raw := fs.read(path) or e {
+        return Err(err_msg("can't open input file: {path} ({fs_err_text(e)})"))
     }
     b := []u8(raw)
     mut out := list()
@@ -234,8 +347,8 @@ fn read_file_bytes(path: string) -> Result[[..]u8, LipoError] {
 }
 
 fn write_file_bytes(path: string, data: []u8, exec_mode: bool) -> Result[void, LipoError] {
-    fs.write(path, data.raw_str()) or _ {
-        return Err(err_msg("can't create output file: {path}"))
+    fs.write(path, data.raw_str()) or e {
+        return Err(err_msg("can't create output file: {path} ({fs_err_text(e)})"))
     }
     if exec_mode {
         _ := fs.set_mode(path, 0o755)
@@ -244,7 +357,10 @@ fn write_file_bytes(path: string, data: []u8, exec_mode: bool) -> Result[void, L
 }
 
 fn is_exec_file(path: string) -> bool {
-    info := fs.stat(path) or _ {
+    real := fs.real_path(path) or _ {
+        return false
+    }
+    info := fs.stat(real) or _ {
         return false
     }
     return (info.mode & u32(0o111)) != u32(0)
@@ -287,58 +403,520 @@ fn align_up(v: int, align_pow: u32) -> int {
     return math.sat_add(v, step - rem)
 }
 
-fn cmd_info(path: string) -> Result[void, LipoError] {
-    data := read_file_bytes(path)?
-    parsed := parse_macho(data, path)?
-    if !parsed.is_fat {
-        if parsed.slices.len == 0 {
-            return Err(err_msg("empty file: {path}"))
+// ---- command line ----
+
+const ARCH_FLAGS: string = "any little big ppc64 x86_64 x86_64h arm64 ppc970-64 arm64_32 arm64e ppc i386 m68k hppa sparc m88k i860 veo arm ppc601 ppc603 ppc603e ppc603ev ppc604 ppc604e ppc750 ppc7400 ppc7450 ppc970 i486 i486SX pentium i586 pentpro i686 pentIIm3 pentIIm5 pentium4 m68030 m68040 hppa7100LC veo1 veo2 veo3 veo4 armv4t armv5 xscale armv6 armv6m armv7 armv7f armv7s armv7k armv7m armv7em armv8m.main armv8m.base armv8.1m.main arm64v8"
+
+const USAGE_TEXT: string = `usage: lipo <input_file> <command> [<options> ...]
+  command is one of:
+    -archs
+    -create
+    -detailed_info
+    -extract <arch_type> [-extract <arch_type> ...]
+    -extract_family <arch_type> [-extract_family <arch_type> ...]
+    -info
+    -remove <arch_type> [-remove <arch_type> ...]
+    -replace <arch_type> <file_name> [-replace <arch_type> <file_name> ...]
+    -thin <arch_type>
+    -verify_arch <arch_type> ...
+  options are one or more of:
+    -arch <arch_type> <input_file>
+    -hideARM64
+    -output <output_file>
+    -segalign <arch_type> <alignment>`
+
+const OP_LIST_NONE: string = "one of -create, -thin <arch_type>, -extract <arch_type>, -remove <arch_type>, -replace <arch_type> <file_name>, -verify_arch <arch_type> ... , -archs, -info, or -detailed_info must be specified"
+const OP_LIST_MULTI: string = "only one of -create, -thin <arch_type>, -extract <arch_type>, -remove <arch_type>, -replace <arch_type> <file_name>, -verify_arch <arch_type> ..., -info, -archs, or -detailed_info can be specified"
+
+struct ArchId {
+    cputype: u32
+    cpusubtype: u32
+}
+
+struct SegAlign {
+    arch: string
+    align: u32
+}
+
+struct CreateInput {
+    path: string
+    arch: string
+}
+
+struct ReplaceOp {
+    arch: string
+    file: string
+}
+
+struct Cmd {
+    op: string
+    multi: bool
+    output_op: bool
+    archs: [..]string
+    reps: [..]ReplaceOp
+    inputs: [..]string
+    create_inputs: [..]CreateInput
+    segaligns: [..]SegAlign
+    out_path: string
+    hide_arm64: bool
+}
+
+impl Cmd {
+    fn note_op(mut self, name: string) {
+        if self.op.is_empty() {
+            self.op = name
+        } else if self.op != name {
+            self.multi = true
         }
-        s := parsed.slices[0]
-        aname := arch_name(s.cputype, s.cpusubtype)
-        print("Non-fat file: {path} is architecture: {aname}")
-        return
+        if name == "create" || name == "thin" || name == "extract" || name == "extract_family" ||
+        name == "remove" || name == "replace" {
+            self.output_op = true
+        }
     }
-    mut sb := strings.Builder.with_cap(128)
-    sb.write("Architectures in the fat file: ")
-    sb.write(path)
-    sb.write(" are: ")
-    for i in 0..parsed.slices.len {
-        s := parsed.slices[i]
-        sb.write(arch_name(s.cputype, s.cpusubtype))
-        sb.write(" ")
+}
+
+struct HexVal {
+    ok: bool
+    value: u32
+}
+
+fn is_known_arch(name: string) -> bool {
+    for t in ARCH_FLAGS.split(" ") {
+        if t == name {
+            return true
+        }
     }
-    print(sb.finish())
+    return false
+}
+
+fn arch_id(name: string) -> ArchId {
+    if name == "arm64" {
+        return ArchId{cputype: CPU_TYPE_ARM64, cpusubtype: 0}
+    }
+    if name == "arm64v8" {
+        return ArchId{cputype: CPU_TYPE_ARM64, cpusubtype: 1}
+    }
+    if name == "arm64e" {
+        return ArchId{cputype: CPU_TYPE_ARM64, cpusubtype: 2}
+    }
+    if name == "arm64_32" {
+        return ArchId{cputype: CPU_TYPE_ARM64_32, cpusubtype: 0}
+    }
+    if name == "x86_64" {
+        return ArchId{cputype: CPU_TYPE_X86_64, cpusubtype: 3}
+    }
+    if name == "x86_64h" {
+        return ArchId{cputype: CPU_TYPE_X86_64, cpusubtype: 8}
+    }
+    if name == "i386" {
+        return ArchId{cputype: CPU_TYPE_I386, cpusubtype: 3}
+    }
+    if name == "ppc" {
+        return ArchId{cputype: CPU_TYPE_POWERPC, cpusubtype: 0}
+    }
+    if name == "ppc64" || name == "ppc970-64" {
+        return ArchId{cputype: CPU_TYPE_POWERPC64, cpusubtype: 0}
+    }
+    if name == "arm" {
+        return ArchId{cputype: CPU_TYPE_ARM, cpusubtype: 0}
+    }
+    if name == "armv7" {
+        return ArchId{cputype: CPU_TYPE_ARM, cpusubtype: 9}
+    }
+    if name == "armv7s" {
+        return ArchId{cputype: CPU_TYPE_ARM, cpusubtype: 11}
+    }
+    if name == "armv7k" {
+        return ArchId{cputype: CPU_TYPE_ARM, cpusubtype: 12}
+    }
+    return ArchId{cputype: 0, cpusubtype: 0}
+}
+
+fn check_arch(name: string, context: string) -> Result[void, LipoError] {
+    if !is_known_arch(name) {
+        return Err(.Arch("unknown architecture specification flag: {name} in specifying {context}"))
+    }
+    return
+}
+
+fn parse_hex(s: string) -> HexVal {
+    if s.is_empty() {
+        return HexVal{ok: false, value: 0}
+    }
+    mut v := 0
+    for i in 0..s.len {
+        c := []u8(s)[i]
+        mut d := -1
+        if c >= u8(48) && c <= u8(57) {
+            d = int(c - u8(48))
+        } else if c >= u8(97) && c <= u8(102) {
+            d = int(c - u8(97)) + 10
+        } else if c >= u8(65) && c <= u8(70) {
+            d = int(c - u8(65)) + 10
+        }
+        if d < 0 {
+            return HexVal{ok: false, value: 0}
+        }
+        v = math.sat_add(math.sat_mul(v, 16), d)
+    }
+    if v < 0 || v > int(u32.MAX) {
+        return HexVal{ok: false, value: 0}
+    }
+    return HexVal{ok: true, value: u32(v)}
+}
+
+fn is_pow2(v: u32) -> bool {
+    if v == u32(0) {
+        return false
+    }
+    return (v & (v - u32(1))) == u32(0)
+}
+
+fn log2_u32(v: u32) -> u32 {
+    mut p := 0
+    mut x := v
+    for _ in 0..32 {
+        if x <= u32(1) {
+            return p
+        }
+        x = x >> u32(1)
+        p = p + 1
+    }
+    return p
+}
+
+fn parse_cmd(argv: []string) -> Result[Cmd, LipoError] {
+    mut cmd := Cmd{
+        op: "",
+        multi: false,
+        output_op: false,
+        archs: list(),
+        reps: list(),
+        inputs: list(),
+        create_inputs: list(),
+        segaligns: list(),
+        out_path: "",
+        hide_arm64: false,
+    }
+    mut i := 1
+    for _ in 0..argv.len {
+        if i < 0 || i >= argv.len {
+            break
+        }
+        tok := argv[i]
+        if tok == "-info" || tok == "-detailed_info" || tok == "-archs" || tok == "-create" {
+            if tok == "-info" {
+                cmd.note_op("info")
+            } else if tok == "-detailed_info" {
+                cmd.note_op("detailed_info")
+            } else if tok == "-archs" {
+                cmd.note_op("archs")
+            } else {
+                cmd.note_op("create")
+            }
+            i = math.sat_add(i, 1)
+            continue
+        }
+        if tok == "-thin" || tok == "-extract" || tok == "-extract_family" || tok == "-remove" {
+            if tok == "-thin" && cmd.op == "thin" {
+                return Err(.Msg("more than one -thin option specified"))
+            }
+            j := math.sat_add(i, 1)
+            if j < 0 || j >= argv.len {
+                return Err(.Usage("missing argument to {tok} option"))
+            }
+            name := argv[j]
+            if tok == "-thin" {
+                check_arch(name, "thin operation: -thin {name}")?
+                cmd.note_op("thin")
+            } else if tok == "-extract" {
+                check_arch(name, "extract operation: -extract {name}")?
+                cmd.note_op("extract")
+            } else if tok == "-extract_family" {
+                check_arch(name, "extract operation: -extract_family {name}")?
+                cmd.note_op("extract_family")
+            } else {
+                check_arch(name, "remove operation: -remove {name}")?
+                cmd.note_op("remove")
+            }
+            cmd.archs.push(name.clone())
+            i = math.sat_add(j, 1)
+            continue
+        }
+        if tok == "-replace" {
+            j := math.sat_add(i, 1)
+            k := math.sat_add(i, 2)
+            if j < 0 || j >= argv.len || k < 0 || k >= argv.len {
+                return Err(.Usage("missing argument(s) to -replace option"))
+            }
+            name := argv[j]
+            f := argv[k]
+            check_arch(name, "replace operation: -replace {name} {f}")?
+            cmd.note_op("replace")
+            cmd.reps.push(ReplaceOp{arch: name.clone(), file: f.clone()})
+            i = math.sat_add(k, 1)
+            continue
+        }
+        if tok == "-verify_arch" {
+            cmd.note_op("verify_arch")
+            i = math.sat_add(i, 1)
+            start := cmd.archs.len
+            for _ in 0..argv.len {
+                if i < 0 || i >= argv.len {
+                    break
+                }
+                if argv[i].starts_with("-") {
+                    break
+                }
+                check_arch(argv[i], "-verify_arch operation")?
+                cmd.archs.push(argv[i].clone())
+                i = math.sat_add(i, 1)
+            }
+            if cmd.archs.len == start {
+                return Err(.Usage("missing argument(s) to -verify_arch option"))
+            }
+            continue
+        }
+        if tok == "-arch" {
+            j := math.sat_add(i, 1)
+            k := math.sat_add(i, 2)
+            if j < 0 || j >= argv.len || k < 0 || k >= argv.len {
+                return Err(.Usage("missing argument(s) to -arch option"))
+            }
+            name := argv[j]
+            f := argv[k]
+            check_arch(name, "input file -arch {name} {f}")?
+            cmd.create_inputs.push(CreateInput{path: f.clone(), arch: name.clone()})
+            i = math.sat_add(k, 1)
+            continue
+        }
+        if tok == "-segalign" {
+            j := math.sat_add(i, 1)
+            k := math.sat_add(i, 2)
+            if j < 0 || j >= argv.len || k < 0 || k >= argv.len {
+                return Err(.Usage("missing argument(s) to -segalign option"))
+            }
+            name := argv[j]
+            val := argv[k]
+            check_arch(name, "segment alignment: -segalign {name} {val}")?
+            hex := parse_hex(val)
+            if !hex.ok {
+                return Err(.Msg("argument for -segalign <arch_type> {val} not a proper hexadecimal number"))
+            }
+            if !is_pow2(hex.value) {
+                return Err(.Msg("argument to -segalign <arch_type> {val} (hex) must be a non-zero power of two"))
+            }
+            cmd.segaligns.push(SegAlign{arch: name.clone(), align: log2_u32(hex.value)})
+            i = math.sat_add(k, 1)
+            continue
+        }
+        if tok == "-output" || tok == "-o" {
+            j := math.sat_add(i, 1)
+            if j < 0 || j >= argv.len {
+                return Err(.Usage("missing argument to -output option"))
+            }
+            cmd.out_path = argv[j].clone()
+            i = math.sat_add(j, 1)
+            continue
+        }
+        if tok == "-hideARM64" {
+            cmd.hide_arm64 = true
+            i = math.sat_add(i, 1)
+            continue
+        }
+        if tok.starts_with("-") {
+            return Err(.Msg("unknown flag: {tok}"))
+        }
+        cmd.inputs.push(tok.clone())
+        cmd.create_inputs.push(CreateInput{path: tok.clone(), arch: ""})
+        i = math.sat_add(i, 1)
+    }
+    return cmd
+}
+
+// ---- operations ----
+
+fn cmd_info(inputs: []string) -> Result[void, LipoError] {
+    mut parsed_list := list()
+    for i in 0..inputs.len {
+        data := read_file_bytes(inputs[i])?
+        p := parse_macho(data, inputs[i])?
+        parsed_list.push(own p)
+    }
+    for i in 0..parsed_list.len {
+        p := parsed_list[i]
+        path := inputs[i]
+        if p.is_fat {
+            mut sb := strings.Builder.with_cap(128)
+            sb.write("Architectures in the fat file: {path} are: ")
+            for j in 0..p.slices.len {
+                s := p.slices[j]
+                sb.write(arch_name(s.cputype, s.cpusubtype))
+                sb.write(" ")
+            }
+            print(sb.finish())
+        } else if p.slices.len > 0 {
+            s := p.slices[0]
+            print("Non-fat file: {path} is architecture: {arch_name(s.cputype, s.cpusubtype)}")
+        }
+    }
+    return
+}
+
+fn cputype_name(ct: u32) -> string {
+    if ct == CPU_TYPE_X86_64 {
+        return "CPU_TYPE_X86_64"
+    }
+    if ct == CPU_TYPE_I386 {
+        return "CPU_TYPE_I386"
+    }
+    if ct == CPU_TYPE_ARM64 {
+        return "CPU_TYPE_ARM64"
+    }
+    if ct == CPU_TYPE_ARM64_32 {
+        return "CPU_TYPE_ARM64_32"
+    }
+    if ct == CPU_TYPE_ARM {
+        return "CPU_TYPE_ARM"
+    }
+    if ct == CPU_TYPE_POWERPC {
+        return "CPU_TYPE_POWERPC"
+    }
+    if ct == CPU_TYPE_POWERPC64 {
+        return "CPU_TYPE_POWERPC64"
+    }
+    return "CPU_TYPE({ct})"
+}
+
+fn cpusubtype_name(ct: u32, cst: u32) -> string {
+    sub := cst & CPU_SUBTYPE_MASK
+    if ct == CPU_TYPE_ARM64 {
+        if sub == u32(0) {
+            return "CPU_SUBTYPE_ARM64_ALL"
+        }
+        if sub == u32(1) {
+            return "CPU_SUBTYPE_ARM64_V8"
+        }
+        if sub == u32(2) {
+            return "CPU_SUBTYPE_ARM64E"
+        }
+    }
+    if ct == CPU_TYPE_X86_64 {
+        if sub == u32(3) {
+            return "CPU_SUBTYPE_X86_64_ALL"
+        }
+        if sub == u32(8) {
+            return "CPU_SUBTYPE_X86_64_H"
+        }
+    }
+    if ct == CPU_TYPE_I386 && sub == u32(3) {
+        return "CPU_SUBTYPE_I386_ALL"
+    }
+    if ct == CPU_TYPE_ARM {
+        if sub == u32(0) {
+            return "CPU_SUBTYPE_ARM_ALL"
+        }
+        if sub == u32(9) {
+            return "CPU_SUBTYPE_ARM_V7"
+        }
+        if sub == u32(11) {
+            return "CPU_SUBTYPE_ARM_V7S"
+        }
+        if sub == u32(12) {
+            return "CPU_SUBTYPE_ARM_V7K"
+        }
+    }
+    return "CPU_SUBTYPE({sub})"
+}
+
+fn capabilities_name(ct: u32, cst: u32) -> string {
+    cap := cst & u32(0xFF000000)
+    if cap == u32(0) {
+        return "0x0"
+    }
+    sub := cst & CPU_SUBTYPE_MASK
+    if ct == CPU_TYPE_ARM64 && sub == u32(2) {
+        return "PTR_AUTH_VERSION USERSPACE 0"
+    }
+    return "0x{cap:08x}"
+}
+
+fn pow2_value(p: u32) -> int {
+    mut q := p
+    if q > 16 {
+        q = 16
+    }
+    return int(u32(w32(1) << q))
+}
+
+fn cmd_detailed_info(inputs: []string) -> Result[void, LipoError] {
+    mut datas := list()
+    mut parsed_list := list()
+    for i in 0..inputs.len {
+        data := read_file_bytes(inputs[i])?
+        p := parse_macho(data, inputs[i])?
+        datas.push(own data)
+        parsed_list.push(own p)
+    }
+    for i in 0..parsed_list.len {
+        p := parsed_list[i]
+        path := inputs[i]
+        if !p.is_fat {
+            print("input file {path} is not a fat file")
+            if p.slices.len > 0 {
+                s := p.slices[0]
+                print("Non-fat file: {path} is architecture: {arch_name(s.cputype, s.cpusubtype)}")
+            }
+            continue
+        }
+        magic := read_u32_be(datas[i], 0)
+        print("Fat header in: {path}")
+        print("fat_magic 0x{magic:x}")
+        print("nfat_arch {p.slices.len}")
+        for j in 0..p.slices.len {
+            s := p.slices[j]
+            print("architecture {arch_name(s.cputype, s.cpusubtype)}")
+            print("    cputype {cputype_name(s.cputype)}")
+            print("    cpusubtype {cpusubtype_name(s.cputype, s.cpusubtype)}")
+            print("    capabilities {capabilities_name(s.cputype, s.cpusubtype)}")
+            print("    offset {s.offset}")
+            print("    size {s.size}")
+            print("    align 2^{s.align} ({pow2_value(s.align)})")
+        }
+    }
     return
 }
 
 fn cmd_archs(path: string) -> Result[void, LipoError] {
     data := read_file_bytes(path)?
-    parsed := parse_macho(data, path)?
-    mut names := list()
-    for i in 0..parsed.slices.len {
-        s := parsed.slices[i]
-        names.push(arch_name(s.cputype, s.cpusubtype))
+    p := parse_macho(data, path)?
+    mut sb := strings.Builder.with_cap(32)
+    for i in 0..p.slices.len {
+        s := p.slices[i]
+        if i > 0 {
+            sb.write(" ")
+        }
+        sb.write(arch_name(s.cputype, s.cpusubtype))
     }
-    print(strings.join(names, " "))
+    print(sb.finish())
     return
 }
 
 fn cmd_thin(in_path: string, target_arch: string, out_path: string) -> Result[void, LipoError] {
-    if out_path.is_empty() {
-        return Err(err_msg("no output file specified"))
-    }
     data := read_file_bytes(in_path)?
-    parsed := parse_macho(data, in_path)?
-    for i in 0..parsed.slices.len {
-        s := parsed.slices[i]
+    p := parse_macho(data, in_path)?
+    if !p.is_fat {
+        return Err(.Msg("input file ({in_path}) must be a fat file when the -thin option is specified"))
+    }
+    for i in 0..p.slices.len {
+        s := p.slices[i]
         if arch_name(s.cputype, s.cpusubtype) == target_arch {
             slice_bytes := copy_range(data, s.offset, s.size)
             write_file_bytes(out_path, slice_bytes, is_exec_file(in_path))?
             return
         }
     }
-    return Err(err_msg("fat file: {in_path} does not contain the specified architecture ({target_arch}) to thin it to"))
+    return Err(.Msg("fat input file ({in_path}) does not contain the specified architecture ({target_arch}) to thin it to"))
 }
 
 struct FatEntry {
@@ -346,53 +924,49 @@ struct FatEntry {
     cpusubtype: u32
     align: u32
     data: [..]u8
+    src: string
 }
 
-fn build_fat(entries: []FatEntry) -> Result[[..]u8, LipoError] {
+fn entry_less(a: FatEntry, b: FatEntry) -> bool {
+    if a.cputype != b.cputype {
+        return a.cputype < b.cputype
+    }
+    return a.cpusubtype < b.cpusubtype
+}
+
+fn build_fat(mut entries: []FatEntry) -> Result[[..]u8, LipoError] {
     n := entries.len
     if n <= 0 {
-        return Err(err_msg("no input files specified"))
+        return Err(.Msg("no architectures to write"))
     }
     if n > 64 {
-        return Err(err_msg("too many architectures"))
+        return Err(.Msg("too many architectures"))
     }
-    // Check duplicate architectures
-    for i in 0..n {
-        ai := arch_name(entries[i].cputype, entries[i].cpusubtype)
-        for j in 0..n {
-            if j <= i {
-                continue
-            }
-            aj := arch_name(entries[j].cputype, entries[j].cpusubtype)
-            if ai == aj {
-                return Err(err_msg("duplicate architecture {ai} in -create"))
-            }
-        }
-    }
+    sort_by(mut entries, (a, b) => entry_less(a, b))
     header_size := math.sat_add(8, math.sat_mul(n, 20))
     mut offsets := list()
     mut cur := header_size
-    for i in 0..n {
+    for i in 0..entries.len {
         al := entries[i].align
         cur = align_up(cur, al)
         offsets.push(cur)
         cur = math.sat_add(cur, entries[i].data.len)
     }
     if cur < 0 || cur > 0x7FFFFFFF {
-        return Err(err_msg("fat output exceeds 32-bit offset limit"))
+        return Err(.Msg("fat output exceeds 32-bit offset limit"))
     }
     mut out := list()
     out.reserve(cur)
     push_u32_be(mut out, FAT_MAGIC)
     push_u32_be(mut out, u32(n))
-    for i in 0..n {
+    for i in 0..entries.len {
         if i >= offsets.len {
             break
         }
         e := entries[i]
         off_i := offsets[i]
         if off_i < 0 || off_i > 0x7FFFFFFF || e.data.len > 0x7FFFFFFF {
-            return Err(err_msg("invalid fat offset or slice size"))
+            return Err(.Msg("invalid fat offset or slice size"))
         }
         push_u32_be(mut out, e.cputype)
         push_u32_be(mut out, e.cpusubtype)
@@ -400,13 +974,16 @@ fn build_fat(entries: []FatEntry) -> Result[[..]u8, LipoError] {
         push_u32_be(mut out, u32(e.data.len))
         push_u32_be(mut out, e.align)
     }
-    for i in 0..n {
+    for i in 0..entries.len {
         if i >= offsets.len {
             break
         }
         target_off := offsets[i]
         for out.len < target_off {
             out.push(0)
+        }
+        if i >= entries.len {
+            break
         }
         d := entries[i].data
         for k in 0..d.len {
@@ -416,85 +993,304 @@ fn build_fat(entries: []FatEntry) -> Result[[..]u8, LipoError] {
     return out
 }
 
-fn cmd_create(inputs: []string, out_path: string) -> Result[void, LipoError] {
-    if out_path.is_empty() {
-        return Err(err_msg("no output file specified"))
-    }
-    if inputs.len == 0 {
-        return Err(err_msg("no input files specified"))
-    }
-    mut entries := list()
-    mut any_exec := false
-    for i in 0..inputs.len {
-        p := inputs[i]
-        if is_exec_file(p) {
-            any_exec = true
-        }
-        data := read_file_bytes(p)?
-        parsed := parse_macho(data, p)?
-        for j in 0..parsed.slices.len {
-            s := parsed.slices[j]
-            mut al := s.align
-            if al == u32(0) || al > u32(16) {
-                al = default_align(s.cputype)
-            }
-            entries.push(FatEntry{
-                cputype: s.cputype,
-                cpusubtype: s.cpusubtype,
-                align: al,
-                data: copy_range(data, s.offset, s.size),
-            })
+fn segalign_for(cmd: Cmd, name: string) -> u32 {
+    for i in 0..cmd.segaligns.len {
+        sa := cmd.segaligns[i]
+        if sa.arch == name {
+            return sa.align
         }
     }
-    fat_bytes := build_fat(entries)?
-    write_file_bytes(out_path, fat_bytes, any_exec)?
+    return 0
+}
+
+fn entry_align(cmd: Cmd, s: SliceInfo, name: string) -> u32 {
+    ov := segalign_for(cmd, name)
+    if ov > 0 {
+        return ov
+    }
+    if s.align == 0 || s.align > 16 {
+        return default_align(s.cputype)
+    }
+    return s.align
+}
+
+fn add_entry(mut entries: [..]FatEntry, data: []u8, s: SliceInfo, src: string, align: u32) -> Result[void, LipoError] {
+    name := arch_name(s.cputype, s.cpusubtype)
+    for i in 0..entries.len {
+        e := entries[i]
+        if arch_name(e.cputype, e.cpusubtype) == name {
+            return Err(.Msg("{e.src} and {src} have the same architectures ({name}) and can't be in the same fat output file"))
+        }
+    }
+    entries.push(FatEntry{
+        cputype: s.cputype,
+        cpusubtype: s.cpusubtype,
+        align: align,
+        data: copy_range(data, s.offset, s.size),
+        src: src.clone(),
+    })
     return
 }
 
-fn cmd_remove(in_path: string, rm_arch: string, out_path: string) -> Result[void, LipoError] {
-    if out_path.is_empty() {
-        return Err(err_msg("no output file specified"))
+fn macho_filetype(b: []u8) -> u32 {
+    if b.len < 16 {
+        return 0
     }
-    data := read_file_bytes(in_path)?
-    parsed := parse_macho(data, in_path)?
+    le := read_u32_le(b, 0)
+    if le == MH_MAGIC_64 || le == MH_MAGIC {
+        return read_u32_le(b, 12)
+    }
+    be := read_u32_be(b, 0)
+    if be == MH_MAGIC_64 || be == MH_MAGIC {
+        return read_u32_be(b, 12)
+    }
+    return 0
+}
+
+const MH_EXECUTE: u32 = 2
+
+fn cmd_create(cmd: Cmd) -> Result[void, LipoError] {
     mut entries := list()
-    mut removed := false
-    for i in 0..parsed.slices.len {
-        s := parsed.slices[i]
-        if arch_name(s.cputype, s.cpusubtype) == rm_arch {
-            removed = true
-        } else {
-            mut al := s.align
-            if al == u32(0) || al > u32(16) {
-                al = default_align(s.cputype)
+    mut out_exec := false
+    for i in 0..cmd.create_inputs.len {
+        ci := cmd.create_inputs[i]
+        out_exec = is_exec_file(ci.path)
+        data := read_file_bytes(ci.path)?
+        p := parse_macho(data, ci.path)?
+        if !ci.arch.is_empty() && p.is_fat {
+            return Err(.Msg("architecture specifed for fat input file: {ci.path} (architectures can't be specifed for fat input files)"))
+        }
+        if cmd.hide_arm64 && !p.is_fat && macho_filetype(data) != MH_EXECUTE {
+            return Err(.Msg("-hideARM64 specified but thin file {ci.path} is not of type MH_EXECUTE"))
+        }
+        if !ci.arch.is_empty() {
+            mut matched := false
+            for j in 0..p.slices.len {
+                s := p.slices[j]
+                name := arch_name(s.cputype, s.cpusubtype)
+                if name == ci.arch {
+                    add_entry(mut entries, data, s, ci.path, entry_align(cmd, s, name))?
+                    matched = true
+                }
             }
+            if !matched {
+                want := arch_id(ci.arch)
+                mut have_ct := 0
+                mut have_cst := 0
+                if p.slices.len > 0 {
+                    have_ct = p.slices[0].cputype
+                    have_cst = p.slices[0].cpusubtype
+                }
+                return Err(.Msg("specifed architecture type ({ci.arch}) for file ({ci.path}) does not match its cputype ({have_ct}) and cpusubtype ({have_cst}) (should be cputype ({want.cputype}) and cpusubtype ({want.cpusubtype}))"))
+            }
+        } else {
+            for j in 0..p.slices.len {
+                s := p.slices[j]
+                name := arch_name(s.cputype, s.cpusubtype)
+                add_entry(mut entries, data, s, ci.path, entry_align(cmd, s, name))?
+            }
+        }
+    }
+    fat_bytes := build_fat(mut entries)?
+    write_file_bytes(cmd.out_path, fat_bytes, out_exec)?
+    return
+}
+
+fn cmd_extract(cmd: Cmd) -> Result[void, LipoError] {
+    if cmd.inputs.len == 0 {
+        return Err(.Usage("no input files specified"))
+    }
+    in_path := cmd.inputs[0]
+    data := read_file_bytes(in_path)?
+    p := parse_macho(data, in_path)?
+    if !p.is_fat {
+        return Err(.Msg("input file ({in_path}) must be a fat file when the -extract option is specified"))
+    }
+    mut entries := list()
+    for i in 0..cmd.archs.len {
+        a := cmd.archs[i]
+        mut found := false
+        for j in 0..p.slices.len {
+            s := p.slices[j]
+            name := arch_name(s.cputype, s.cpusubtype)
+            if name == a {
+                entries.push(FatEntry{
+                    cputype: s.cputype,
+                    cpusubtype: s.cpusubtype,
+                    align: entry_align(cmd, s, name),
+                    data: copy_range(data, s.offset, s.size),
+                    src: in_path.clone(),
+                })
+                found = true
+            }
+        }
+        if !found {
+            return Err(.Msg("-extract {a} specified but fat file: {in_path} does not contain that architecture"))
+        }
+    }
+    fat_bytes := build_fat(mut entries)?
+    write_file_bytes(cmd.out_path, fat_bytes, is_exec_file(in_path))?
+    return
+}
+
+fn cmd_extract_family(cmd: Cmd) -> Result[void, LipoError] {
+    if cmd.inputs.len == 0 || cmd.archs.len == 0 {
+        return Err(.Usage("no input files specified"))
+    }
+    in_path := cmd.inputs[0]
+    family := cmd.archs[0]
+    data := read_file_bytes(in_path)?
+    p := parse_macho(data, in_path)?
+    if !p.is_fat {
+        return Err(.Msg("input file ({in_path}) must be a fat file when the -extract_family option is specified"))
+    }
+    want := arch_id(family)
+    mut entries := list()
+    for j in 0..p.slices.len {
+        s := p.slices[j]
+        if s.cputype == want.cputype {
+            name := arch_name(s.cputype, s.cpusubtype)
             entries.push(FatEntry{
                 cputype: s.cputype,
                 cpusubtype: s.cpusubtype,
-                align: al,
+                align: entry_align(cmd, s, name),
                 data: copy_range(data, s.offset, s.size),
+                src: in_path.clone(),
             })
         }
     }
-    if !removed {
-        return Err(err_msg("fat file: {in_path} does not contain architecture {rm_arch}"))
+    if entries.len == 0 {
+        return Err(.Msg("-extract_family {family} specified but fat file: {in_path} does not contain that architecture"))
+    }
+    if entries.len == 1 {
+        e := entries[0]
+        write_file_bytes(cmd.out_path, e.data, is_exec_file(in_path))?
+        return
+    }
+    fat_bytes := build_fat(mut entries)?
+    write_file_bytes(cmd.out_path, fat_bytes, is_exec_file(in_path))?
+    return
+}
+
+fn cmd_remove(cmd: Cmd) -> Result[void, LipoError] {
+    if cmd.inputs.len == 0 {
+        return Err(.Usage("no input files specified"))
+    }
+    in_path := cmd.inputs[0]
+    data := read_file_bytes(in_path)?
+    p := parse_macho(data, in_path)?
+    if !p.is_fat {
+        return Err(.Msg("input file ({in_path}) must be a fat file when the -remove option is specified"))
+    }
+    for i in 0..cmd.archs.len {
+        a := cmd.archs[i]
+        mut found := false
+        for j in 0..p.slices.len {
+            s := p.slices[j]
+            if arch_name(s.cputype, s.cpusubtype) == a {
+                found = true
+            }
+        }
+        if !found {
+            return Err(.Msg("-remove {a} specified but fat file: {in_path} does not contain that architecture"))
+        }
+    }
+    mut entries := list()
+    for j in 0..p.slices.len {
+        s := p.slices[j]
+        name := arch_name(s.cputype, s.cpusubtype)
+        mut drop := false
+        for i in 0..cmd.archs.len {
+            if cmd.archs[i] == name {
+                drop = true
+            }
+        }
+        if !drop {
+            entries.push(FatEntry{
+                cputype: s.cputype,
+                cpusubtype: s.cpusubtype,
+                align: entry_align(cmd, s, name),
+                data: copy_range(data, s.offset, s.size),
+                src: in_path.clone(),
+            })
+        }
     }
     if entries.len == 0 {
-        return Err(err_msg("-remove {rm_arch} would result in an empty fat file"))
+        return Err(.Msg("-remove's specified would result in an empty fat file"))
     }
-    fat_bytes := build_fat(entries)?
-    write_file_bytes(out_path, fat_bytes, is_exec_file(in_path))?
+    fat_bytes := build_fat(mut entries)?
+    write_file_bytes(cmd.out_path, fat_bytes, is_exec_file(in_path))?
+    return
+}
+
+fn cmd_replace(cmd: Cmd) -> Result[void, LipoError] {
+    if cmd.inputs.len == 0 {
+        return Err(.Usage("no input files specified"))
+    }
+    in_path := cmd.inputs[0]
+    data := read_file_bytes(in_path)?
+    p := parse_macho(data, in_path)?
+    if !p.is_fat {
+        return Err(.Msg("input file ({in_path}) must be a fat file when the -replace option is specified"))
+    }
+    mut entries := list()
+    for j in 0..p.slices.len {
+        s := p.slices[j]
+        name := arch_name(s.cputype, s.cpusubtype)
+        entries.push(FatEntry{
+            cputype: s.cputype,
+            cpusubtype: s.cpusubtype,
+            align: entry_align(cmd, s, name),
+            data: copy_range(data, s.offset, s.size),
+            src: in_path.clone(),
+        })
+    }
+    for k in 0..cmd.reps.len {
+        rep := cmd.reps[k]
+        rdata := read_file_bytes(rep.file)?
+        rp := parse_macho(rdata, rep.file)?
+        if rp.is_fat {
+            return Err(.Msg("replacement file: {rep.file} is a fat file (must be a thin file)"))
+        }
+        mut rs := SliceInfo{cputype: 0, cpusubtype: 0, offset: 0, size: 0, align: 0}
+        if rp.slices.len > 0 {
+            rs = rp.slices[0]
+        }
+        rname := arch_name(rs.cputype, rs.cpusubtype)
+        if rname != rep.arch {
+            return Err(.Msg("specified architecture: {rep.arch} for replacement file: {rep.file} does not match the file's architecture"))
+        }
+        mut found := false
+        for j in 0..entries.len {
+            e := entries[j]
+            if arch_name(e.cputype, e.cpusubtype) == rep.arch {
+                entries[j] = FatEntry{
+                    cputype: e.cputype,
+                    cpusubtype: e.cpusubtype,
+                    align: e.align,
+                    data: copy_range(rdata, rs.offset, rs.size),
+                    src: rep.file.clone(),
+                }
+                found = true
+            }
+        }
+        if !found {
+            return Err(.Msg("-replace {rep.arch} <file_name> specified but fat file: {in_path} does not contain that architecture"))
+        }
+    }
+    fat_bytes := build_fat(mut entries)?
+    write_file_bytes(cmd.out_path, fat_bytes, is_exec_file(in_path))?
     return
 }
 
 fn cmd_verify_arch(in_path: string, want_archs: []string) -> Result[int in 0..=255, LipoError] {
     data := read_file_bytes(in_path)?
-    parsed := parse_macho(data, in_path)?
+    p := parse_macho(data, in_path)?
     for i in 0..want_archs.len {
         w := want_archs[i]
         mut found := false
-        for j in 0..parsed.slices.len {
-            s := parsed.slices[j]
+        for j in 0..p.slices.len {
+            s := p.slices[j]
             if arch_name(s.cputype, s.cpusubtype) == w {
                 found = true
                 break
@@ -508,128 +1304,104 @@ fn cmd_verify_arch(in_path: string, want_archs: []string) -> Result[int in 0..=2
 }
 
 fn run(argv: []string) -> Result[int in 0..=255, LipoError] {
-    if argv.len < 2 {
-        return Err(err_msg("usage: lipo [-info | -archs | -thin <arch> | -create | -remove <arch> | -verify_arch <archs...>] [-output <file>] <input...>"))
+    cmd := parse_cmd(argv)?
+    if cmd.op.is_empty() {
+        return Err(.Usage(OP_LIST_NONE))
     }
-    mut mode := ""
-    mut arch_arg := ""
-    mut out_path := ""
-    mut inputs := list()
-    mut verify_archs := list()
-    mut i := 1
-    for _ in 0..argv.len {
-        if i < 0 || i >= argv.len {
-            break
-        }
-        tok := argv[i]
-        if tok == "-info" || tok == "-detailed_info" {
-            mode = "info"
-            i = math.sat_add(i, 1)
-        } else if tok == "-archs" {
-            mode = "archs"
-            i = math.sat_add(i, 1)
-        } else if tok == "-create" {
-            mode = "create"
-            i = math.sat_add(i, 1)
-        } else if tok == "-thin" {
-            mode = "thin"
-            j := math.sat_add(i, 1)
-            if j < 0 || j >= argv.len {
-                return Err(err_msg("missing argument to -thin"))
-            }
-            arch_arg = argv[j].clone()
-            i = math.sat_add(i, 2)
-        } else if tok == "-remove" {
-            mode = "remove"
-            j := math.sat_add(i, 1)
-            if j < 0 || j >= argv.len {
-                return Err(err_msg("missing argument to -remove"))
-            }
-            arch_arg = argv[j].clone()
-            i = math.sat_add(i, 2)
-        } else if tok == "-verify_arch" {
-            mode = "verify_arch"
-            i = math.sat_add(i, 1)
-            for _ in 0..argv.len {
-                if i < 0 || i >= argv.len {
-                    break
-                }
-                if argv[i].starts_with("-") {
-                    break
-                }
-                verify_archs.push(argv[i].clone())
-                i = math.sat_add(i, 1)
-            }
-        } else if tok == "-output" || tok == "-o" {
-            j := math.sat_add(i, 1)
-            if j < 0 || j >= argv.len {
-                return Err(err_msg("missing argument to -output"))
-            }
-            out_path = argv[j].clone()
-            i = math.sat_add(i, 2)
-        } else if tok == "-arch" {
-            // Skip arch tag and accept following input file
-            j := math.sat_add(i, 2)
-            if j < 0 || j >= argv.len {
-                return Err(err_msg("missing argument to -arch"))
-            }
-            inputs.push(argv[j].clone())
-            i = math.sat_add(i, 3)
-        } else {
-            inputs.push(tok.clone())
-            i = math.sat_add(i, 1)
-        }
+    op := cmd.op
+    if cmd.output_op && cmd.out_path.is_empty() {
+        return Err(.Usage("no output file specified"))
     }
-    if mode == "info" {
-        if inputs.len == 0 {
-            return Err(err_msg("no input files specified"))
+    if cmd.multi {
+        return Err(.Usage(OP_LIST_MULTI))
+    }
+    if op == "create" {
+        if cmd.create_inputs.len == 0 {
+            return Err(.Usage("no input files specified"))
         }
-        for k in 0..inputs.len {
-            cmd_info(inputs[k])?
+        cmd_create(cmd)?
+        return 0
+    }
+    if cmd.inputs.len == 0 {
+        return Err(.Usage("no input files specified"))
+    }
+    if op == "info" {
+        cmd_info(cmd.inputs)?
+        return 0
+    }
+    if op == "detailed_info" {
+        cmd_detailed_info(cmd.inputs)?
+        return 0
+    }
+    if op == "archs" {
+        if cmd.inputs.len > 1 {
+            return Err(.Usage("only one input file allowed with -archs"))
+        }
+        cmd_archs(cmd.inputs[0])?
+        return 0
+    }
+    if op == "verify_arch" {
+        return cmd_verify_arch(cmd.inputs[0], cmd.archs)
+    }
+    if op == "thin" {
+        if cmd.inputs.len > 1 {
+            return Err(.Msg("only one input file can be specified with the -thin option"))
+        }
+        if cmd.archs.len > 0 {
+            cmd_thin(cmd.inputs[0], cmd.archs[0], cmd.out_path)?
         }
         return 0
     }
-    if mode == "archs" {
-        if inputs.len == 0 {
-            return Err(err_msg("no input files specified"))
+    if op == "extract" {
+        if cmd.inputs.len > 1 {
+            return Err(.Msg("only one input file can be specified with the -extract option"))
         }
-        cmd_archs(inputs[0])?
+        cmd_extract(cmd)?
         return 0
     }
-    if mode == "thin" {
-        if inputs.len == 0 {
-            return Err(err_msg("no input files specified"))
+    if op == "extract_family" {
+        if cmd.inputs.len > 1 {
+            return Err(.Msg("only one input file can be specified with the -extract_family option"))
         }
-        cmd_thin(inputs[0], arch_arg, out_path)?
+        cmd_extract_family(cmd)?
         return 0
     }
-    if mode == "create" {
-        cmd_create(inputs, out_path)?
+    if op == "remove" {
+        if cmd.inputs.len > 1 {
+            return Err(.Msg("only one input file can be specified with the -remove option"))
+        }
+        cmd_remove(cmd)?
         return 0
     }
-    if mode == "remove" {
-        if inputs.len == 0 {
-            return Err(err_msg("no input files specified"))
+    if op == "replace" {
+        if cmd.inputs.len > 1 {
+            return Err(.Msg("only one input file can be specified with the -replace option"))
         }
-        cmd_remove(inputs[0], arch_arg, out_path)?
+        if cmd.reps.len > 0 {
+            cmd_replace(cmd)?
+        }
         return 0
     }
-    if mode == "verify_arch" {
-        if inputs.len == 0 {
-            return Err(err_msg("no input files specified"))
-        }
-        return cmd_verify_arch(inputs[0], verify_archs)
-    }
-    return Err(err_msg("no operation specified"))
+    return Err(.Usage(OP_LIST_NONE))
 }
 
 fn main() {
     argv := os.args()
+    exe := if argv.len > 0 then argv[0] else "lipo"
     switch run(argv) {
         case Ok(code):
             os.exit(code)
         case Err(.Msg(text)):
-            eprint("lipo: {text}")
+            eprint("fatal error: {exe}: {text}")
+            os.exit(1)
+        case Err(.Usage(text)):
+            eprint("error: {exe}: {text}")
+            eprint(USAGE_TEXT)
+            os.exit(1)
+        case Err(.Arch(text)):
+            eprint("error: {exe}: {text}")
+            eprint("{exe}: known architecture flags are: {ARCH_FLAGS}")
+            eprint(USAGE_TEXT)
             os.exit(1)
     }
 }

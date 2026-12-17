@@ -29,3 +29,13 @@
 - D16 xcode-select: a plain directory at the link path is refused with `cannot create <link>: is a directory` (a symlink there is still replaced); every install failure path removes its staging dir; the SHA-256 env value is trimmed and ignored for directory sources; `--list` order and active markers (outside prefix, dangling link, plain dir) are pinned.
 - D16 probe: tools/tests/D16-probe.sh (host/guest modes, 344 checks, two host runs identical, golden tools/tests/D16-host.txt); host gate is CPU time <6s (observed 3.5-4.8s under shared host load).
 - D16 known difference: permission checks run only on the host; in the guest the probe runs as root and prints SKIP-permission-checks-as-root.
+
+## macho-tools: lipo / install_name_tool / codesign (D17, 2026-12-17)
+
+- tools/clt/macho-tools/{lipo,install_name_tool,codesign} are strict Denim packages (`unproved = "error"`): lipo 209 checks, install_name_tool 136, codesign 205, 0 left to runtime; `denim fmt --check` clean.
+- Fast differential probe: tools/tests/D17-probe.sh (host/guest/golden modes, 83 cases); golden tools/tests/D17-host.txt is two identical host runs; guest mode runs the `/usr/bin` tools against the golden (`GOLDEN` overrides its path).
+- lipo: usage/error text with argv[0] prefixes (usage keeps the literal `lipo`), `-create` sort/align/`-segalign`, `-info`/`-archs`/`-detailed_info` for thin, fat and thin archives, `-thin`/`-extract`/`-remove`/`-replace`/`-verify_arch` and their error texts.
+- install_name_tool: `-id`/`-change`/`-add_rpath`/`-delete_rpath`/`-rpath` on thin and fat Mach-O, duplicate dylib names, no-op options print Usage rc 1, parse errors add usage while file errors do not.
+- codesign: `-d` prints only `Executable=`; `-dv` adds Identifier/Format/CodeDirectory/Signature/Info.plist/TeamIdentifier/Sealed Resources/Internal requirements; `-v` verifies SHA-256 page hashes (`not signed at all` for unsigned, `invalid signature...` plus `In architecture:` for modified); `-s -` ad-hoc signing (CD v20400, 16 KiB pages on arm64, 4 KiB otherwise) with default identifier `<basename>-55554944<uuid>`; `--entitlements :-` prints the stored XML plist on stdout.
+- Known deliberate divergence: on a signed input Apple's install_name_tool re-signs after editing (`<f>: replacing existing signature`); ours preserves LC_CODE_SIGNATURE and its fields untouched (signature invalidated). The probe normalizes that one host line.
+- codesign prints the stored XML entitlements verbatim; Apple re-serializes through CFPropertyList (compact, https DTD). The fixture uses the canonical form so both agree.

@@ -16,12 +16,42 @@ const LC_REEXPORT_DYLIB: u32 = 0x8000001F
 const LC_LAZY_LOAD_DYLIB: u32 = 0x00000020
 const LC_LOAD_UPWARD_DYLIB: u32 = 0x80000023
 
+const CPU_TYPE_ARM64: u32 = 0x0100000C
+const CPU_TYPE_X86_64: u32 = 0x01000007
+
 enum IntError {
+    Usage
     Msg(text: string)
+    Reported
+}
+
+struct RewriteResult {
+    data: [..]u8
+    errors: bool
 }
 
 fn err_msg(s: string) -> IntError {
     return .Msg(s.clone())
+}
+
+
+
+fn usage(argv: []string) {
+    eprint("Usage: {argv[0]} [-change old new] ... [-rpath old new] ... [-add_rpath new] ... [-delete_rpath old] ... [-id name] input")
+}
+
+fn arch_label(ct: u32, cst: u32) -> string {
+    sub := cst & u32(0x00FFFFFF)
+    if ct == CPU_TYPE_ARM64 {
+        if sub == 2 {
+            return "arm64e"
+        }
+        return "arm64"
+    }
+    if ct == CPU_TYPE_X86_64 {
+        return "x86_64"
+    }
+    return "unknown"
 }
 
 fn byte_at(b: []u8, idx: int) -> u8 {
@@ -156,6 +186,7 @@ struct ChangePair {
 }
 
 struct Options {
+    exe: string
     new_id: Option[string]
     changes: [..]ChangePair
     add_rpaths: [..]string
@@ -173,30 +204,35 @@ fn has_rpath(existing_rpaths: []string, target: string) -> bool {
     return false
 }
 
-fn validate_rpath_ops(existing_rpaths: []string, opts: Options) -> Result[void, IntError] {
+fn report_rpath_ops(existing_rpaths: []string, opts: Options, path: string, arch: string) -> Result[bool, IntError] {
+    mut had := false
     for ai in 0..opts.add_rpaths.len {
         rp := opts.add_rpaths[ai]
         if has_rpath(existing_rpaths, rp) {
-            return Err(err_msg("duplicate LC_RPATH {rp} in: {opts.input_path}"))
+            eprint("error: {opts.exe}: for: {path} (for architecture {arch}) option \"-add_rpath {rp}\" would duplicate path, file already has LC_RPATH for: {rp}")
+            had = true
         }
     }
     for di in 0..opts.del_rpaths.len {
         rp := opts.del_rpaths[di]
         if !has_rpath(existing_rpaths, rp) {
-            return Err(err_msg("no LC_RPATH load command with path: {rp} found in: {opts.input_path}"))
+            eprint("error: {opts.exe}: no LC_RPATH load command with path: {rp} found in: {path} (for architecture {arch}), required for specified option \"-delete_rpath {rp}\"")
+            return Err(.Reported)
         }
     }
     for ri in 0..opts.rpath_changes.len {
         old_rp := opts.rpath_changes[ri].old_name
         new_rp := opts.rpath_changes[ri].new_name
         if has_rpath(existing_rpaths, new_rp) {
-            return Err(err_msg("rpath {new_rp} would duplicate a path already in {opts.input_path}"))
+            eprint("error: {opts.exe}: for: {path} (for architecture {arch}) option \"-rpath {old_rp} {new_rp}\" would duplicate path, file already has LC_RPATH for: {new_rp}")
+            had = true
         }
         if !has_rpath(existing_rpaths, old_rp) {
-            return Err(err_msg("no LC_RPATH load command with path: {old_rp} found in: {opts.input_path}"))
+            eprint("error: {opts.exe}: no LC_RPATH load command with path: {old_rp} found in: {path} (for architecture {arch}), required for specified option \"-rpath {old_rp} {new_rp}\"")
+            return Err(.Reported)
         }
     }
-    return
+    return had
 }
 
 fn transform_cmds(cmds: [][..]u8, opts: Options) -> [..][..]u8 {
@@ -275,16 +311,16 @@ fn transform_cmds(cmds: [][..]u8, opts: Options) -> [..][..]u8 {
     return new_cmds
 }
 
-fn apply_new_cmds(data: []u8, new_cmds: [][..]u8, first_sec_off: int, end_cmds: int) -> Result[[..]u8, IntError] {
+fn apply_new_cmds(data: []u8, new_cmds: [][..]u8, first_sec_off: int, end_cmds: int, path: string, arch: string) -> Result[[..]u8, string] {
     mut new_sizeofcmds := 0
     for ci in 0..new_cmds.len {
         new_sizeofcmds = math.sat_add(new_sizeofcmds, new_cmds[ci].len)
     }
     if new_sizeofcmds < 0 || math.sat_add(32, new_sizeofcmds) > first_sec_off {
-        return Err(err_msg("updated load commands do not fit in Mach-O header padding"))
+        return Err("changing install names or rpaths can't be redone for: {path} (for architecture {arch}) because larger updated load commands do not fit (the program must be relinked, and you may need to use -headerpad or -headerpad_max_install_names)")
     }
     if new_cmds.len > 0x7FFFFFFF || new_sizeofcmds > 0x7FFFFFFF {
-        return Err(err_msg("load command table overflow"))
+        return Err("load command table overflow")
     }
     mut out := list()
     out.reserve(data.len)
@@ -309,32 +345,58 @@ fn apply_new_cmds(data: []u8, new_cmds: [][..]u8, first_sec_off: int, end_cmds: 
     return out
 }
 
-fn rewrite_thin_macho(data: []u8, opts: Options) -> Result[[..]u8, IntError] {
+fn codesig_flags(data: []u8, off: int, size: int) -> u32 {
+    if off < 0 || size < 20 || math.sat_add(off, size) > data.len {
+        return 0
+    }
+    if read_u32_be(data, off) != u32(0xFADE0CC0) {
+        return 0
+    }
+    count := int(read_u32_be(data, math.sat_add(off, 8)))
+    for i in 0..count {
+        idx := math.sat_add(off, math.sat_add(12, math.sat_mul(i, 8)))
+        if math.sat_add(idx, 8) > math.sat_add(off, size) {
+            break
+        }
+        slot_type := read_u32_be(data, idx)
+        slot_off := int(read_u32_be(data, math.sat_add(idx, 4)))
+        cd := math.sat_add(off, slot_off)
+        if slot_type == 0 && cd >= 0 && math.sat_add(cd, 16) <= data.len {
+            return read_u32_be(data, math.sat_add(cd, 12))
+        }
+    }
+    return 0
+}
+
+fn rewrite_thin_macho(data: []u8, opts: Options, path: string, fat: bool) -> Result[RewriteResult, IntError] {
     if data.len < 32 {
-        return Err(err_msg("truncated Mach-O file"))
+        return Err(.Reported)
     }
     magic := read_u32_le(data, 0)
     if magic != MH_MAGIC_64 {
-        return Err(err_msg("unsupported Mach-O magic (expected 64-bit little-endian)"))
+        return Err(.Reported)
     }
+    arch := arch_label(read_u32_le(data, 4), read_u32_le(data, 8))
     ncmds := int(read_u32_le(data, 16))
     sizeofcmds := int(read_u32_le(data, 20))
     if ncmds < 0 || sizeofcmds < 0 || math.sat_add(32, sizeofcmds) > data.len {
-        return Err(err_msg("malformed Mach-O load commands"))
+        return Err(.Reported)
     }
     mut first_sec_off := data.len
     mut existing_rpaths := list()
     mut cmds := list()
+    mut codesig_off := -1
+    mut codesig_size := 0
     mut pos := 32
     end_cmds := math.sat_add(32, sizeofcmds)
     for _ in 0..ncmds {
         if pos < 32 || math.sat_add(pos, 8) > end_cmds {
-            return Err(err_msg("load command exceeds sizeofcmds"))
+            return Err(.Reported)
         }
         cmd := read_u32_le(data, pos)
         cmdsize := int(read_u32_le(data, math.sat_add(pos, 4)))
         if cmdsize < 8 || math.sat_add(pos, cmdsize) > end_cmds {
-            return Err(err_msg("invalid load command size"))
+            return Err(.Reported)
         }
         cmd_end := math.sat_add(pos, cmdsize)
         if cmd == LC_SEGMENT_64 && cmdsize >= 72 {
@@ -356,6 +418,10 @@ fn rewrite_thin_macho(data: []u8, opts: Options) -> Result[[..]u8, IntError] {
                 existing_rpaths.push(own rp)
             }
         }
+        if cmd == 0x1D && cmdsize >= 16 {
+            codesig_off = int(read_u32_le(data, math.sat_add(pos, 8)))
+            codesig_size = int(read_u32_le(data, math.sat_add(pos, 12)))
+        }
         mut raw := list()
         raw.reserve(cmdsize)
         for k in pos..cmd_end {
@@ -366,49 +432,94 @@ fn rewrite_thin_macho(data: []u8, opts: Options) -> Result[[..]u8, IntError] {
         cmds.push(own raw)
         pos = cmd_end
     }
-    validate_rpath_ops(existing_rpaths, opts)?
+    if codesig_off >= 0 {
+        flags := codesig_flags(data, codesig_off, codesig_size)
+        if (flags & u32(0x20000)) == 0 {
+            if fat {
+                eprint("{opts.exe}: warning: changes being made to the file will invalidate the code signature in: {path} (for architecture {arch})")
+            } else {
+                eprint("{opts.exe}: warning: changes being made to the file will invalidate the code signature in: {path}")
+            }
+        }
+    }
+    had_err := report_rpath_ops(existing_rpaths, opts, path, arch)?
     new_cmds := transform_cmds(cmds, opts)
-    return apply_new_cmds(data, new_cmds, first_sec_off, end_cmds)
+    updated := apply_new_cmds(data, new_cmds, first_sec_off, end_cmds, path, arch) or etext {
+        eprint("error: {opts.exe}: {etext}")
+        return Err(.Reported)
+    }
+    return RewriteResult{data: own updated, errors: had_err}
 }
 
-fn rewrite_file(data: []u8, opts: Options) -> Result[[..]u8, IntError] {
+fn rewrite_file(data: []u8, opts: Options) -> Result[RewriteResult, IntError] {
     if data.len >= 8 && read_u32_be(data, 0) == FAT_MAGIC {
         nfat := int(read_u32_be(data, 4))
         if nfat <= 0 || nfat > 64 {
-            return Err(err_msg("invalid fat header"))
+            return Err(.Reported)
         }
         mut out := list()
         out.reserve(data.len)
         for i in 0..data.len {
             out.push(data[i])
         }
+        mut had_err := false
         for i in 0..nfat {
             base := math.sat_add(8, math.sat_mul(i, 20))
             off := int(read_u32_be(data, math.sat_add(base, 8)))
             sz := int(read_u32_be(data, math.sat_add(base, 12)))
             end := math.sat_add(off, sz)
             if off < 0 || sz < 0 || end < off || end > data.len {
-                return Err(err_msg("fat slice out of bounds"))
+                return Err(.Reported)
             }
             slice_in := data[off..end]
-            slice_out := rewrite_thin_macho(slice_in, opts)?
+            slice_res := rewrite_thin_macho(slice_in, opts, opts.input_path, true)?
+            slice_out := slice_res.data
+            if slice_res.errors {
+                had_err = true
+            }
             if slice_out.len != sz {
-                return Err(err_msg("slice size mismatch"))
+                return Err(.Reported)
             }
             for k in 0..slice_out.len {
                 set_byte(mut out, math.sat_add(off, k), slice_out[k])
             }
         }
-        return out
+        return RewriteResult{data: own out, errors: had_err}
     }
-    return rewrite_thin_macho(data, opts)
+    return rewrite_thin_macho(data, opts, opts.input_path, false)
+}
+
+fn open_error(path: string, e: fs.Error) -> IntError {
+    switch e {
+        case .NotFound(_):
+            return err_msg("can't open file: {path} (No such file or directory)")
+        case .PermissionDenied(_):
+            return err_msg("can't open file: {path} (Permission denied)")
+        case .Exists(_):
+            return err_msg("can't open file: {path} (File exists)")
+        case .Io(_):
+            return err_msg("can't map file: {path} (Invalid argument)")
+    }
+}
+
+fn report_file_error(opts: Options, e: IntError) -> IntError {
+    switch e {
+        case .Msg(text):
+            eprint("error: {opts.exe}: {text}")
+        case .Reported:
+            return .Reported
+        case .Usage:
+            return .Usage
+    }
+    return .Reported
 }
 
 fn run(argv: []string) -> Result[int in 0..=255, IntError] {
     if argv.len < 2 {
-        return Err(err_msg("usage: install_name_tool [-id name] [-change old new] [-add_rpath path] [-delete_rpath path] [-rpath old new] input"))
+        return Err(.Usage)
     }
     mut opts := Options{
+        exe: argv[0].clone(),
         new_id: None,
         changes: list(),
         add_rpaths: list(),
@@ -416,6 +527,7 @@ fn run(argv: []string) -> Result[int in 0..=255, IntError] {
         rpath_changes: list(),
         input_path: "",
     }
+    mut id_seen := false
     mut i := 1
     for _ in 0..argv.len {
         if i < 0 || i >= argv.len {
@@ -425,29 +537,33 @@ fn run(argv: []string) -> Result[int in 0..=255, IntError] {
         if tok == "-id" {
             j := math.sat_add(i, 1)
             if j < 0 || j >= argv.len {
-                return Err(err_msg("missing argument to -id"))
+                return Err(err_msg("missing argument to: -id option"))
             }
+            if id_seen {
+                return Err(err_msg("more than one: -id option specified"))
+            }
+            id_seen = true
             opts.new_id = argv[j].clone()
             i = math.sat_add(i, 2)
         } else if tok == "-change" {
             j1 := math.sat_add(i, 1)
             j2 := math.sat_add(i, 2)
             if j1 < 0 || j1 >= argv.len || j2 < 0 || j2 >= argv.len {
-                return Err(err_msg("missing arguments to -change"))
+                return Err(err_msg("missing argument(s) to: -change option"))
             }
             opts.changes.push(ChangePair{old_name: argv[j1].clone(), new_name: argv[j2].clone()})
             i = math.sat_add(i, 3)
         } else if tok == "-add_rpath" {
             j := math.sat_add(i, 1)
             if j < 0 || j >= argv.len {
-                return Err(err_msg("missing argument to -add_rpath"))
+                return Err(err_msg("missing argument(s) to: -add_rpath option"))
             }
             opts.add_rpaths.push(argv[j].clone())
             i = math.sat_add(i, 2)
         } else if tok == "-delete_rpath" {
             j := math.sat_add(i, 1)
             if j < 0 || j >= argv.len {
-                return Err(err_msg("missing argument to -delete_rpath"))
+                return Err(err_msg("missing argument(s) to: -delete_rpath option"))
             }
             opts.del_rpaths.push(argv[j].clone())
             i = math.sat_add(i, 2)
@@ -455,41 +571,68 @@ fn run(argv: []string) -> Result[int in 0..=255, IntError] {
             j1 := math.sat_add(i, 1)
             j2 := math.sat_add(i, 2)
             if j1 < 0 || j1 >= argv.len || j2 < 0 || j2 >= argv.len {
-                return Err(err_msg("missing arguments to -rpath"))
+                return Err(err_msg("missing argument(s) to: -rpath option"))
             }
             opts.rpath_changes.push(ChangePair{old_name: argv[j1].clone(), new_name: argv[j2].clone()})
             i = math.sat_add(i, 3)
         } else {
+            if !opts.input_path.is_empty() {
+                return Err(err_msg("more than one input file specified ({tok} and {opts.input_path})"))
+            }
             opts.input_path = tok.clone()
             i = math.sat_add(i, 1)
         }
     }
     if opts.input_path.is_empty() {
-        return Err(err_msg("no input file specified"))
+        return Err(.Usage)
     }
-    raw := fs.read(opts.input_path) or _ {
-        return Err(err_msg("can't open file: {opts.input_path}"))
+    if opts.new_id == None && opts.changes.len == 0 && opts.add_rpaths.len == 0 && opts.del_rpaths.len == 0 && opts.rpath_changes.len == 0 {
+        return Err(.Usage)
     }
-    orig_mode := fs.stat(opts.input_path) or fs.Info{kind: .File, size: 0, mode: 0o755, modified_ns: 0}
+    info := fs.stat(opts.input_path) or e {
+        return Err(report_file_error(opts, open_error(opts.input_path, e)))
+    }
+    if info.kind == .Folder {
+        return Err(report_file_error(opts, err_msg("can't map file: {opts.input_path} (Invalid argument)")))
+    }
+    raw := fs.read(opts.input_path) or e {
+        return Err(report_file_error(opts, open_error(opts.input_path, e)))
+    }
     b := []u8(raw)
-    updated := rewrite_file(b, opts)?
-    fs.write(opts.input_path, updated.raw_str()) or _ {
-        return Err(err_msg("can't write output file: {opts.input_path}"))
+    if b.len < 8 || (read_u32_le(b, 0) != MH_MAGIC_64 && read_u32_be(b, 0) != FAT_MAGIC) {
+        return Err(report_file_error(opts, err_msg("input file: {opts.input_path} is not a Mach-O file")))
     }
-    m := orig_mode.mode & u32(0o7777)
+    res := rewrite_file(b, opts)?
+    fs.write(opts.input_path, res.data.raw_str()) or e {
+        return Err(report_file_error(opts, open_error(opts.input_path, e)))
+    }
+    m := info.mode & u32(0o7777)
     if m != 0 {
         _ := fs.set_mode(opts.input_path, m)
+    }
+    if res.errors {
+        return 1
     }
     return 0
 }
 
 fn main() {
     argv := os.args()
+    if argv.len < 1 {
+        os.exit(1)
+    }
     switch run(argv) {
         case Ok(code):
             os.exit(code)
-        case Err(.Msg(text)):
-            eprint("error: install_name_tool: {text}")
+        case Err(err):
+            switch err {
+                case .Usage:
+                    usage(argv)
+                case .Msg(text):
+                    eprint("error: {argv[0]}: {text}")
+                    usage(argv)
+                case .Reported:
+            }
             os.exit(1)
     }
 }
