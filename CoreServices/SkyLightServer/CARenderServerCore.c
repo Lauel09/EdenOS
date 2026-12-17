@@ -78,6 +78,14 @@ struct ca_display_state {
     int clock_drawn;
     int last_clock_hour;
     int last_clock_min;
+    uint32_t *wallpaper_cache;
+    uint32_t wallpaper_w;
+    uint32_t wallpaper_h;
+    uint64_t perf_frames;
+    uint64_t perf_total_us;
+    uint64_t perf_max_us;
+    uint64_t perf_cursor_frames;
+    uint64_t perf_cursor_total_us;
 };
 
 static pthread_mutex_t g_ca_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -742,7 +750,8 @@ static int present_iosurface_rect_to_fb_locked(IOSurfaceRef surf,
                                                struct ca_clip dirty,
                                                uint32_t *out_crc)
 {
-    ca_display_probe_locked();
+    if (!g_disp.available || g_disp.fb_map == NULL)
+        ca_display_probe_locked();
     if (!g_disp.available || g_disp.fb_map == NULL || surf == NULL)
         return 0;
 
@@ -804,19 +813,26 @@ static int present_iosurface_rect_to_fb_locked(IOSurfaceRef surf,
 
     virtiogpu_flush_rect_locked(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
 
-    uint32_t crc = fb_checksum(g_disp.fb_map, g_disp.width, g_disp.height,
-                               g_disp.depth, g_disp.stride);
+    /* Hash cached RAM IOSurface (never uncached VRAM), and skip if dirty rect
+     * does not touch the 64x64 top-left hash sample and no caller asked for CRC. */
+    uint32_t crc = g_disp.last_frame_crc;
+    if (out_crc != NULL || g_disp.present_seq == 0 || (r.x0 < 64 && r.y0 < 64)) {
+        crc = fb_checksum(src, copy_w, copy_h, (uint32_t)(sbpe * 8), (uint32_t)sbpr);
+    }
     g_disp.present_seq++;
     g_disp.last_frame_crc = crc;
     if (out_crc != NULL)
         *out_crc = crc;
 
     IOSurfaceUnlock(surf, kIOSurfaceLockReadOnly, NULL);
-    fprintf(stderr, "NEON-CA present seq=%u surface=%u fb=%ux%u@%ubpp stride=%u dirty=%d,%d,%dx%d crc=%08x\n",
-            g_disp.present_seq, (uint32_t)IOSurfaceGetID(surf),
-            g_disp.width, g_disp.height, g_disp.depth, g_disp.stride,
-            r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, crc);
-    fflush(stderr);
+    if (g_disp.present_seq <= 12 || (out_crc != NULL && (g_disp.present_seq % 20) == 0)) {
+        fprintf(stderr, "NEON-CA present seq=%u surface=%u fb=%ux%u@%ubpp stride=%u dirty=%d,%d,%dx%d crc=%08x\n",
+                g_disp.present_seq, (uint32_t)IOSurfaceGetID(surf),
+                g_disp.width, g_disp.height, g_disp.depth, g_disp.stride,
+                r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, crc);
+        if (g_disp.present_seq <= 12)
+            fflush(stderr);
+    }
     if (g_disp.present_seq <= 5) {
         CA_OSLOG_INFO("present seq=%u surface=%u fb=%ux%u crc=%08x",
                       g_disp.present_seq, (uint32_t)IOSurfaceGetID(surf),
@@ -1279,7 +1295,119 @@ static void draw_text_5x7(uint8_t *base, uint32_t stride, struct ca_clip clip,
     }
 }
 
-/* Vibrant minimalist EdenOS gradient wallpaper (deep sapphire -> cerulean -> indigo-violet) */
+/* Rich multi-stop macOS-style layered aurora/horizon wallpaper, cached once per
+ * display resolution so dirty-rect wallpaper redraws are a pure memcpy. */
+static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h)
+{
+    if (w == 0 || h == 0)
+        return;
+    if (g_disp.wallpaper_cache != NULL && g_disp.wallpaper_w == w && g_disp.wallpaper_h == h)
+        return;
+    free(g_disp.wallpaper_cache);
+    g_disp.wallpaper_cache = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+    if (g_disp.wallpaper_cache == NULL) {
+        g_disp.wallpaper_w = 0;
+        g_disp.wallpaper_h = 0;
+        return;
+    }
+    g_disp.wallpaper_w = w;
+    g_disp.wallpaper_h = h;
+
+    /* Precompute 1D column curves (O(w) transcendentals instead of O(w*h)) */
+    float *w1_c = (float *)malloc((size_t)w * sizeof(float));
+    float *w1_w = (float *)malloc((size_t)w * sizeof(float));
+    float *w2_c = (float *)malloc((size_t)w * sizeof(float));
+    float *w2_w = (float *)malloc((size_t)w * sizeof(float));
+    float *rdg  = (float *)malloc((size_t)w * sizeof(float));
+    float *gxx  = (float *)malloc((size_t)w * sizeof(float));
+    float *vxx  = (float *)malloc((size_t)w * sizeof(float));
+    if (!w1_c || !w1_w || !w2_c || !w2_w || !rdg || !gxx || !vxx) {
+        free(w1_c); free(w1_w); free(w2_c); free(w2_w); free(rdg); free(gxx); free(vxx);
+        free(g_disp.wallpaper_cache); g_disp.wallpaper_cache = NULL;
+        return;
+    }
+    float inv_w = (w > 1) ? (1.0f / (float)(w - 1)) : 0.0f;
+    float inv_h = (h > 1) ? (1.0f / (float)(h - 1)) : 0.0f;
+    for (uint32_t x = 0; x < w; x++) {
+        float tx = (float)x * inv_w;
+        w1_c[x] = 0.38f + 0.14f * sinf(tx * 4.2f - 0.6f) + 0.05f * cosf(tx * 7.5f);
+        w1_w[x] = 0.55f + 0.45f * tx;
+        w2_c[x] = 0.60f + 0.12f * cosf(tx * 3.6f + 0.9f) - 0.04f * sinf(tx * 6.0f);
+        w2_w[x] = 0.45f + 0.55f * (1.0f - tx);
+        rdg[x]  = 0.80f + 0.055f * sinf(tx * 5.2f + 1.1f) + 0.025f * sinf(tx * 11.0f);
+        float gx = tx - 0.78f;
+        gxx[x]  = gx * gx * 2.4f;
+        float vx = (tx - 0.5f) * 2.0f;
+        vxx[x]  = vx * vx;
+    }
+
+    for (uint32_t y = 0; y < h; y++) {
+        float ty = (float)y * inv_h;
+        float br0, bg0, bb0;
+        if (ty < 0.34f) {
+            float k = ty * (1.0f / 0.34f);
+            br0 = 14.0f + k * 10.0f;
+            bg0 = 24.0f + k * 44.0f;
+            bb0 = 64.0f + k * 78.0f;
+        } else if (ty < 0.68f) {
+            float k = (ty - 0.34f) * (1.0f / 0.34f);
+            br0 = 24.0f + k * 40.0f;
+            bg0 = 68.0f + k * 36.0f;
+            bb0 = 142.0f + k * 44.0f;
+        } else {
+            float k = (ty - 0.68f) * (1.0f / 0.32f);
+            br0 = 64.0f + k * 54.0f;
+            bg0 = 104.0f - k * 38.0f;
+            bb0 = 186.0f - k * 28.0f;
+        }
+        float gy = ty - 0.24f;
+        float gyy = gy * gy * 3.2f;
+        float vy = (ty - 0.5f) * 2.0f;
+        float vyy = vy * vy;
+        uint32_t *row = g_disp.wallpaper_cache + (size_t)y * w;
+
+        for (uint32_t x = 0; x < w; x++) {
+            float r_ = br0, g_ = bg0, b_ = bb0;
+            /* Fast smooth rational aurora ribbons (zero per-pixel expf) */
+            float d1 = ty - w1_c[x];
+            float b1 = w1_w[x] / (1.0f + d1 * d1 * 48.0f);
+            r_ += b1 * 28.0f;
+            g_ += b1 * 116.0f;
+            b_ += b1 * 124.0f;
+
+            float d2 = ty - w2_c[x];
+            float b2 = w2_w[x] / (1.0f + d2 * d2 * 34.0f);
+            r_ += b2 * 136.0f;
+            g_ += b2 * 48.0f;
+            b_ += b2 * 118.0f;
+
+            float glow = 1.0f / (1.0f + gxx[x] + gyy);
+            r_ += glow * 34.0f;
+            g_ += glow * 72.0f;
+            b_ += glow * 104.0f;
+
+            float ridge = rdg[x];
+            if (ty > ridge) {
+                float rk = (ty - ridge) * 4.545f;
+                if (rk > 1.0f) rk = 1.0f;
+                float a = 0.38f * rk;
+                r_ = r_ * (1.0f - a) + 26.0f * a;
+                g_ = g_ * (1.0f - a) + 24.0f * a;
+                b_ = b_ * (1.0f - a) + 58.0f * a;
+            }
+
+            float vig = 1.0f - 0.07f * (vxx[x] + vyy);
+            r_ *= vig; g_ *= vig; b_ *= vig;
+            if (r_ < 0.0f) r_ = 0.0f; else if (r_ > 255.0f) r_ = 255.0f;
+            if (g_ < 0.0f) g_ = 0.0f; else if (g_ > 255.0f) g_ = 255.0f;
+            if (b_ < 0.0f) b_ = 0.0f; else if (b_ > 255.0f) b_ = 255.0f;
+            row[x] = (255u << 24) | ((uint32_t)(uint8_t)(r_ + 0.5f) << 16) |
+                     ((uint32_t)(uint8_t)(g_ + 0.5f) << 8) | (uint32_t)(uint8_t)(b_ + 0.5f);
+        }
+    }
+    free(w1_c); free(w1_w); free(w2_c); free(w2_w); free(rdg); free(gxx); free(vxx);
+}
+
 static void draw_desktop_wallpaper_bgra(uint8_t *base, uint32_t w, uint32_t h,
                                         uint32_t stride, struct ca_clip clip)
 {
@@ -1288,30 +1416,20 @@ static void draw_desktop_wallpaper_bgra(uint8_t *base, uint32_t w, uint32_t h,
     struct ca_clip r = clip_intersect(clip, (struct ca_clip){ 0, 0, (int)w, (int)h });
     if (r.x0 >= r.x1 || r.y0 >= r.y1)
         return;
-    for (int y = r.y0; y < r.y1; y++) {
-        float ty = (h > 1) ? ((float)y / (float)(h - 1)) : 0.0f;
-        uint32_t *row = (uint32_t *)(base + (size_t)y * stride);
-        for (int x = r.x0; x < r.x1; x++) {
-            float tx = (w > 1) ? ((float)x / (float)(w - 1)) : 0.0f;
-            /* Smooth vibrant two-stop diagonal-weighted gradient */
-            float m = ty * 0.78f + tx * 0.22f;
-            float r_, g_, b_;
-            if (m < 0.55f) {
-                float k = m / 0.55f;
-                r_ = 22.0f + k * (34.0f - 22.0f);
-                g_ = 54.0f + k * (126.0f - 54.0f);
-                b_ = 138.0f + k * (218.0f - 138.0f);
-            } else {
-                float k = (m - 0.55f) / 0.45f;
-                r_ = 34.0f + k * (102.0f - 34.0f);
-                g_ = 126.0f + k * (76.0f - 126.0f);
-                b_ = 218.0f + k * (198.0f - 218.0f);
-            }
-            uint8_t rb = (uint8_t)(r_ + 0.5f);
-            uint8_t gb = (uint8_t)(g_ + 0.5f);
-            uint8_t bb = (uint8_t)(b_ + 0.5f);
-            row[x] = (255u << 24) | ((uint32_t)rb << 16) | ((uint32_t)gb << 8) | (uint32_t)bb;
+    ensure_wallpaper_cache_locked(w, h);
+    if (g_disp.wallpaper_cache != NULL) {
+        size_t copy_bytes = (size_t)(r.x1 - r.x0) * 4;
+        for (int y = r.y0; y < r.y1; y++) {
+            memcpy(base + (size_t)y * stride + (size_t)r.x0 * 4,
+                   g_disp.wallpaper_cache + (size_t)y * w + (size_t)r.x0,
+                   copy_bytes);
         }
+        return;
+    }
+    for (int y = r.y0; y < r.y1; y++) {
+        uint32_t *row = (uint32_t *)(base + (size_t)y * stride);
+        for (int x = r.x0; x < r.x1; x++)
+            row[x] = 0xFF1A3678u;
     }
 }
 
@@ -1411,20 +1529,29 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
     if (bar.x0 >= bar.x1 || bar.y0 >= bar.y1)
         return;
 
-    /* Crisp frosted-light 26px top bar */
+    /* Translucent frosted-glass 26px top menu bar alpha-blended over wallpaper */
     int grad_y1 = bar.y1 < (mb_h - 1) ? bar.y1 : (mb_h - 1);
     for (int y = bar.y0; y < grad_y1; y++) {
         float t = (mb_h > 2) ? ((float)y / (float)(mb_h - 2)) : 0.0f;
-        uint8_t r = (uint8_t)(246.0f - t * 14.0f);
-        uint8_t g = (uint8_t)(248.0f - t * 12.0f);
-        uint8_t b = (uint8_t)(253.0f - t * 8.0f);
-        uint32_t px = (255u << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+        uint32_t sr = (uint32_t)(248.0f - t * 14.0f);
+        uint32_t sg = (uint32_t)(250.0f - t * 12.0f);
+        uint32_t sb = (uint32_t)(255.0f - t * 8.0f);
+        uint32_t sa = (y == 0) ? 232u : 212u;
+        uint32_t inv = 255u - sa;
         uint32_t *row = (uint32_t *)(base + (size_t)y * stride);
-        for (int x = bar.x0; x < bar.x1; x++)
-            row[x] = px;
+        for (int x = bar.x0; x < bar.x1; x++) {
+            uint32_t dst = row[x];
+            uint32_t dr = (dst >> 16) & 0xffu;
+            uint32_t dg = (dst >> 8) & 0xffu;
+            uint32_t db = dst & 0xffu;
+            uint32_t or_ = (sr * sa + dr * inv) / 255u;
+            uint32_t og = (sg * sa + dg * inv) / 255u;
+            uint32_t ob = (sb * sa + db * inv) / 255u;
+            row[x] = (255u << 24) | (or_ << 16) | (og << 8) | ob;
+        }
     }
     if (mb_h >= 1)
-        fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 184, 196, 214, 255);
+        fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 40, 56, 84, 72);
 
     /* Small geometric EdenOS diamond accent mark */
     int ecx = 14, ecy = mb_h / 2;
@@ -1680,8 +1807,13 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
     int presented = 0;
     uint32_t crc = 0;
 
+    struct timespec t_start, t_end;
+    clock_gettime(CLOCK_MONOTONIC, &t_start);
+
     pthread_mutex_lock(&g_ca_lock);
-    ca_display_probe_locked();
+    if (!g_disp.available || g_disp.comp_surface == NULL)
+        ca_display_probe_locked();
+    int dirty_w = 0, dirty_h = 0;
     if (g_disp.available && g_disp.comp_surface != NULL) {
         struct ca_clip full = { 0, 0, (int)g_disp.width, (int)g_disp.height };
         struct ca_clip dirty = full_dmg
@@ -1770,16 +1902,43 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
                         if (cy < 0) cy = 0;
                         if (cx >= (int)g_disp.width) cx = (int)g_disp.width - 1;
                         if (cy >= (int)g_disp.height) cy = (int)g_disp.height - 1;
-                        struct ca_clip cb = { cx, cy, cx + 15, cy + 22 };
+                        struct ca_clip cb = { cx, cy, cx + 16, cy + 23 };
                         struct ca_clip ci = clip_intersect(dirty, cb);
                         if (ci.x0 < ci.x1 && ci.y0 < ci.y1)
                             draw_cursor_bgra(base, (uint32_t)bpr, dirty, cx, cy);
                     }
                 }
                 IOSurfaceUnlock(g_disp.comp_surface, 0, NULL);
+                dirty_w = dirty.x1 - dirty.x0;
+                dirty_h = dirty.y1 - dirty.y0;
                 presented = present_iosurface_rect_to_fb_locked(
-                    g_disp.comp_surface, dirty, &crc);
+                    g_disp.comp_surface, dirty, out_crc != NULL ? &crc : NULL);
             }
+        }
+    }
+    if (presented) {
+        clock_gettime(CLOCK_MONOTONIC, &t_end);
+        uint64_t dt_us = (uint64_t)((t_end.tv_sec - t_start.tv_sec) * 1000000LL +
+                                    (t_end.tv_nsec - t_start.tv_nsec) / 1000LL);
+        g_disp.perf_frames++;
+        g_disp.perf_total_us += dt_us;
+        if (dt_us > g_disp.perf_max_us) g_disp.perf_max_us = dt_us;
+        int is_small_dirty = (dirty_w <= 128 && dirty_h <= 128);
+        if (is_small_dirty) {
+            g_disp.perf_cursor_frames++;
+            g_disp.perf_cursor_total_us += dt_us;
+        }
+        if (g_disp.perf_frames == 5 || (g_disp.perf_frames % 30) == 0) {
+            uint64_t avg_us = g_disp.perf_total_us / g_disp.perf_frames;
+            uint64_t cavg_us = g_disp.perf_cursor_frames
+                ? (g_disp.perf_cursor_total_us / g_disp.perf_cursor_frames) : 0;
+            fprintf(stderr, "NEON-CA perf frames=%llu avg_us=%llu max_us=%llu cursor_frames=%llu cursor_avg_us=%llu last_dirty=%dx%d\n",
+                    (unsigned long long)g_disp.perf_frames,
+                    (unsigned long long)avg_us,
+                    (unsigned long long)g_disp.perf_max_us,
+                    (unsigned long long)g_disp.perf_cursor_frames,
+                    (unsigned long long)cavg_us,
+                    dirty_w, dirty_h);
         }
     }
     if (out_present_seq != NULL)
@@ -1809,12 +1968,35 @@ int ca_render_server_composite_and_present(uint32_t *out_present_seq,
                                             out_disp_w, out_disp_h);
 }
 
+/* 60 Hz (~16 ms) frame-paced compositor loop: coalesces consecutive pointer
+ * moves and dirty rects between frames instead of presenting per HID event. */
 void ca_render_server_run_compositor_loop(void)
 {
     ca_damage_init();
+    const int64_t kFrameNs = 16000000LL; /* ~62.5 Hz / 16 ms */
+    int64_t last_frame_ns = 0;
     for (;;) {
-        if (ca_damage_has_pending())
+        if (ca_damage_has_pending()) {
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            int64_t now_ns = (int64_t)now.tv_sec * 1000000000LL + (int64_t)now.tv_nsec;
+            int64_t elapsed = now_ns - last_frame_ns;
+            if (last_frame_ns != 0 && elapsed >= 0 && elapsed < kFrameNs) {
+                int64_t rem_ns = kFrameNs - elapsed;
+                struct timespec ts;
+                ts.tv_sec = rem_ns / 1000000000LL;
+                ts.tv_nsec = rem_ns % 1000000000LL;
+                /* Sleep out the remainder of the 16 ms frame budget via
+                 * nanosleep rather than kevent so incoming pointer-move
+                 * EVFILT_USER notifications coalesce instead of busy-spinning. */
+                (void)nanosleep(&ts, NULL);
+                continue;
+            }
             (void)ca_render_server_composite_dirty(NULL, NULL, NULL, NULL);
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            last_frame_ns = (int64_t)now.tv_sec * 1000000000LL + (int64_t)now.tv_nsec;
+            continue;
+        }
         int kq = g_kq_fd;
         if (kq < 0) {
             pause();

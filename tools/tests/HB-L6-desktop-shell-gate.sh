@@ -104,9 +104,29 @@ build_arch() {
 </dict></plist>
 PLIST
 
+    # Build & stage hidd (pointer-move coalescing + non-blocking client sends)
+    mkdir -p "$_sys/usr/libexec"
+    if [ "$_arch" = "arm64" ]; then
+        "$_wd/clang-$_arch" --sysroot="$_sdk" -mmacos-version-min=10.15 -w -O2 \
+            -I"$ROOT/Kernel/IOKitUser/hid.subproj" \
+            -o "$_sys/usr/libexec/hidd" \
+            "$ROOT/Kernel/Extensions/IOHIDFamily/hidd/eden-hidd.c" \
+            -framework IOKit -framework CoreFoundation -L"$_sdk/usr/lib" -lSystem -lpthread
+    else
+        "$_wd/clang-$_arch" --sysroot="$_sdk" -mmacos-version-min=10.15 -w -O2 \
+            -I"$ROOT/Kernel/IOKitUser/hid.subproj" \
+            -o "$_sys/usr/libexec/hidd" \
+            "$ROOT/Kernel/Extensions/IOHIDFamily/hidd/eden-hidd.c" \
+            -framework IOKit -framework CoreFoundation -L"$_sdk/usr/lib" -lSystem -lpthread
+    fi
+    codesign -s - --pagesize 4096 \
+        --entitlements "$ROOT/Kernel/Extensions/IOHIDFamily/hidd/hidd-Entitlements.plist" \
+        --force "$_sys/usr/libexec/hidd"
+
     # Strict lipo -archs isolation & SHA-256 report
     echo "=== [$_arch] Staged binaries (lipo -archs + SHA-256) ==="
     for rel in \
+        usr/libexec/hidd \
         usr/local/bin/SkyLightServer \
         usr/local/bin/loginwindow \
         System/Library/CoreServices/Dock.app/Contents/MacOS/Dock \
@@ -248,7 +268,7 @@ argv += [
 ser = open(os.path.join(out, "serial.log"), "wb", buffering=0)
 p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(os.path.join(out, "qemu.log"), "wb"), bufsize=0)
 open(os.path.join(out, "qemu.pid"), "w").write(str(p.pid))
-buf = bytearray(); sent_login = False; sent_cmd = False; t0 = time.time()
+buf = bytearray(); sent_login = False; shell_ready = False; sent_cmd = False; t0 = time.time()
 try:
     while time.time() - t0 < 420:
         if p.poll() is not None:
@@ -261,8 +281,13 @@ try:
             txt = buf.decode("utf-8", "replace")
             if not sent_login and "login:" in txt:
                 p.stdin.write(b"root\n"); p.stdin.flush(); sent_login = True
-            if sent_login and not sent_cmd and ("#" in txt[-120:] or "$" in txt[-120:]):
-                p.stdin.write(b"sh /usr/local/share/gate-cmds.sh\n"); p.stdin.flush(); sent_cmd = True
+            if sent_login and not shell_ready and ("#" in txt[-120:] or "$" in txt[-120:]):
+                shell_ready = True
+            # Wait until QMP finishes typing login password ("desktop session ready")
+            # so IOHIKeyboard console echo on amd64 never collides with gate-cmds.sh,
+            # and clear any echoed chars on the shell line with Ctrl-U first.
+            if shell_ready and not sent_cmd and "LOGINWINDOW: desktop session ready" in txt:
+                p.stdin.write(b"\x15sh /usr/local/share/gate-cmds.sh\n"); p.stdin.flush(); sent_cmd = True
             if "GATE-OK" in txt or "FAIL:" in txt:
                 break
 finally:

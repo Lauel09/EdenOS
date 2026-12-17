@@ -426,7 +426,7 @@ static void mark_win_dirty_locked(const struct swin *s)
 
 static void mark_cursor_dirty(int32_t cx, int32_t cy)
 {
-    ca_damage_mark_rect(cx, cy, cx + 15, cy + 22);
+    ca_damage_mark_rect(cx, cy, cx + 16, cy + 23);
 }
 
 static void mark_focus_transition_locked(uint32_t old_fwid, uint32_t new_fwid)
@@ -1392,6 +1392,8 @@ static void handle_win_set_title(mach_port_t reply_port, mach_msg_header_t *h)
         }
         s->titled = new_titled;
         memcpy(s->title, new_title, CA_TITLE_MAX);
+        fprintf(stderr, "W7SKY set_title wid=%u titled=%d title=%s\n",
+                s->wid, s->titled, s->title);
         rep.status = 0;
         rep.width = (uint32_t)s->w;
         rep.height = (uint32_t)s->h;
@@ -1515,8 +1517,7 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
         ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc,
                                          &rep.disp_width, &rep.disp_height);
     } else {
-        ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc,
-                                         &rep.disp_width, &rep.disp_height);
+        ca_render_server_get_display_size(&rep.disp_width, &rep.disp_height);
     }
     rep.status = 0;
     mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
@@ -2040,10 +2041,20 @@ static void send_wakeup_locked(struct sconn *c, int *delivered)
     }
 }
 
-static void deliver_event_target(struct sconn *target)
+static int g_log_input_events = -1;
+
+static int sky_log_input_events_enabled(void)
+{
+    if (g_log_input_events < 0) {
+        const char *v = getenv("EDEN_SKY_LOG_EVENTS");
+        g_log_input_events = (v != NULL && v[0] != '\0' && v[0] != '0') ? 1 : 0;
+    }
+    return g_log_input_events;
+}
+
+static int deliver_event_target_locked(struct sconn *target, int *out_seq)
 {
     int n = 0;
-    pthread_mutex_lock(&g_wlock);
     g_event_seq++;
     if (target != NULL && !target->dead && target->client[0] != MACH_PORT_NULL) {
         send_wakeup_locked(target, &n);
@@ -2051,10 +2062,21 @@ static void deliver_event_target(struct sconn *target)
         for (struct sconn *c = g_conns; c != NULL; c = c->next)
             send_wakeup_locked(c, &n);
     }
-    int seq = g_event_seq;
+    if (out_seq != NULL)
+        *out_seq = g_event_seq;
+    return n;
+}
+
+static void deliver_event_target(struct sconn *target)
+{
+    int seq = 0;
+    pthread_mutex_lock(&g_wlock);
+    int n = deliver_event_target_locked(target, &seq);
     pthread_mutex_unlock(&g_wlock);
-    fprintf(stderr, "W7SKY event seq=%d delivered=%d\n", seq, n);
-    fflush(stderr);
+    if (sky_log_input_events_enabled()) {
+        fprintf(stderr, "W7SKY event seq=%d delivered=%d\n", seq, n);
+        fflush(stderr);
+    }
 }
 
 /* Hit-test (px, py) against visible windows front-to-back. Returns topmost match. */
@@ -2390,11 +2412,15 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
             if (fw != NULL)
                 focus_conn = fw->conn;
         }
+        int seq = 0;
+        int delivered = deliver_event_target_locked(focus_conn, &seq);
         pthread_mutex_unlock(&g_wlock);
 
         if (dirty)
             ca_damage_notify();
-        deliver_event_target(focus_conn);
+        if ((left_down || left_up) && sky_log_input_events_enabled()) {
+            fprintf(stderr, "W7SKY event seq=%d delivered=%d\n", seq, delivered);
+        }
         return;
     }
 
@@ -2455,9 +2481,10 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
         pthread_mutex_unlock(&g_wlock);
         if (dirty)
             ca_damage_notify();
-        fprintf(stderr, "W7SKY key focus_wid=%u usage=0x%lx down=%ld consumed=%d\n",
-                fwid, (unsigned long)usage, (long)down, consumed);
-        fflush(stderr);
+        if ((down || consumed) && sky_log_input_events_enabled()) {
+            fprintf(stderr, "W7SKY key focus_wid=%u usage=0x%lx down=%ld consumed=%d\n",
+                    fwid, (unsigned long)usage, (long)down, consumed);
+        }
         if (!consumed || focus_conn != NULL)
             deliver_event_target(focus_conn);
         return;

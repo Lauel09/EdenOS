@@ -187,7 +187,7 @@ static int lw_win_set_surface(mach_port_t srv, uint32_t wid, IOSurfaceRef surf)
     return rc;
 }
 
-static void lw_win_flush(mach_port_t srv, uint32_t wid, int w, int h)
+static void lw_win_flush_rect(mach_port_t srv, uint32_t wid, int x, int y, int w, int h)
 {
     mach_port_t reply = MACH_PORT_NULL;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
@@ -201,6 +201,8 @@ static void lw_win_flush(mach_port_t srv, uint32_t wid, int w, int h)
     req.header.msgh_local_port = reply;
     req.header.msgh_id = CA_MSG_WIN_FLUSH;
     req.wid = wid;
+    req.dirty_x = x;
+    req.dirty_y = y;
     req.dirty_w = w;
     req.dirty_h = h;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
@@ -210,6 +212,11 @@ static void lw_win_flush(mach_port_t srv, uint32_t wid, int w, int h)
                        0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL);
     }
     mach_port_destroy(mach_task_self(), reply);
+}
+
+static void lw_win_flush(mach_port_t srv, uint32_t wid, int w, int h)
+{
+    lw_win_flush_rect(srv, wid, 0, 0, w, h);
 }
 
 /* ---- Minimal crisp 5x7 bitmap font & 2D drawing for Login Card ---- */
@@ -473,8 +480,17 @@ static int lw_should_autologin(void)
 
 /* ---- Graphical Login Window State & Event Loop ---- */
 
-#define LW_CARD_W 360
-#define LW_CARD_H 300
+#define LW_CARD_W 384
+#define LW_CARD_H 332
+#define LW_SHADOW_PAD 12
+#define LW_PASS_X 52
+#define LW_PASS_Y 180
+#define LW_PASS_W (LW_CARD_W - 104)
+#define LW_PASS_H 36
+#define LW_BTN_X  122
+#define LW_BTN_Y  232
+#define LW_BTN_W  140
+#define LW_BTN_H  36
 
 typedef struct lw_ui_state {
     mach_port_t carender;
@@ -492,74 +508,174 @@ typedef struct lw_ui_state {
     int shift_down;
     int cur_x, cur_y;
     uint32_t prev_btn;
+    uint64_t btn_senders[4];
+    uint32_t btn_masks[4];
+    int btn_sender_count;
+    int pass_focused;
+    int caret_visible;
+    int btn_hover;
+    int btn_pressed;
     int authenticated;
     CFRunLoopRef runloop;
 } lw_ui_state_t;
 
-static void lw_render_card(lw_ui_state_t *ui)
+static uint32_t lw_combine_buttons(lw_ui_state_t *ui, uint64_t sid, uint32_t mask)
+{
+    int idx = -1;
+    for (int i = 0; i < ui->btn_sender_count; i++) {
+        if (ui->btn_senders[i] == sid) { idx = i; break; }
+    }
+    if (idx < 0) {
+        if (ui->btn_sender_count < 4) idx = ui->btn_sender_count++;
+        else idx = 0;
+        ui->btn_senders[idx] = sid;
+    }
+    ui->btn_masks[idx] = mask;
+    uint32_t combined = 0;
+    for (int i = 0; i < ui->btn_sender_count; i++)
+        combined |= ui->btn_masks[i];
+    return combined;
+}
+
+static uint32_t g_lw_card_bg[LW_CARD_W * LW_CARD_H];
+static int g_lw_card_bg_ready = 0;
+
+static void lw_build_card_bg(const char *username)
+{
+    int W = LW_CARD_W, H = LW_CARD_H;
+    int pad = LW_SHADOW_PAD;
+    int cw = W - pad * 2;
+    int ch = H - pad * 2;
+    uint8_t *bg = (uint8_t *)g_lw_card_bg;
+    size_t bpr = (size_t)W * 4;
+
+    memset(bg, 0, bpr * (size_t)H);
+
+    /* Soft multi-layer ambient drop shadow */
+    fill_rrect(bg, bpr, W, H, pad - 4, pad + 4, cw + 8, ch + 4, 24, 6, 10, 22, 36);
+    fill_rrect(bg, bpr, W, H, pad - 2, pad + 2, cw + 4, ch + 2, 22, 8, 12, 26, 54);
+    fill_rrect(bg, bpr, W, H, pad,     pad + 1, cw,     ch,     20, 10, 16, 32, 42);
+
+    /* Frosted translucent glass rounded card + crisp specular outer rim */
+    fill_rrect(bg, bpr, W, H, pad, pad, cw, ch, 20, 255, 255, 255, 195);
+    fill_rrect(bg, bpr, W, H, pad + 1, pad + 1, cw - 2, ch - 2, 19, 240, 245, 253, 228);
+    /* Subtle top glass luminance highlight */
+    fill_rrect(bg, bpr, W, H, pad + 2, pad + 2, cw - 4, ch / 2, 18, 252, 254, 255, 72);
+
+    /* Header brand label */
+    draw_text(bg, bpr, W, H, (W - 6 * 6) / 2, pad + 14, "EdenOS", 1, 82, 98, 124);
+
+    /* User avatar circle with crisp white ring + layered sapphire gradient disc */
+    int acx = W / 2, acy = pad + 78;
+    fill_circle(bg, bpr, W, H, acx, acy + 2, 42, 14, 24, 48, 52);
+    fill_circle(bg, bpr, W, H, acx, acy, 41, 255, 255, 255, 232);
+    fill_circle(bg, bpr, W, H, acx, acy, 38, 30, 108, 224, 255);
+    fill_circle(bg, bpr, W, H, acx, acy + 5, 32, 62, 152, 248, 196);
+    fill_circle(bg, bpr, W, H, acx - 8, acy - 12, 18, 130, 198, 255, 68);
+    char init_str[2] = { 'U', '\0' };
+    if (username[0] >= 'a' && username[0] <= 'z')
+        init_str[0] = (char)(username[0] - 'a' + 'A');
+    else if (username[0] != '\0')
+        init_str[0] = username[0];
+    draw_text(bg, bpr, W, H, acx - 10, acy - 14, init_str, 4, 255, 255, 255);
+
+    /* User display name (crisp scaled 2x) */
+    int ulen = (int)strlen(username);
+    draw_text(bg, bpr, W, H, (W - ulen * 12) / 2, pad + 132, username, 2, 20, 28, 44);
+
+    g_lw_card_bg_ready = 1;
+}
+
+static void lw_render_card_rect(lw_ui_state_t *ui, int dx, int dy, int dw, int dh)
 {
     if (!ui || !ui->surf) return;
+    if (!g_lw_card_bg_ready)
+        lw_build_card_bg(ui->username);
     if (IOSurfaceLock(ui->surf, 0, NULL) != KERN_SUCCESS) return;
     uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(ui->surf);
     size_t bpr = IOSurfaceGetBytesPerRow(ui->surf);
     int W = LW_CARD_W, H = LW_CARD_H;
 
-    /* Clear transparent */
-    memset(base, 0, bpr * (size_t)H);
+    int pass_only = (dx == LW_PASS_X && dy == LW_PASS_Y &&
+                     dw == LW_PASS_W && dh == LW_PASS_H);
+    int rx0 = pass_only ? (LW_PASS_X - 4) : 0;
+    int ry0 = pass_only ? (LW_PASS_Y - 4) : 0;
+    int rx1 = pass_only ? (LW_PASS_X + LW_PASS_W + 4) : W;
+    int ry1 = pass_only ? (LW_PASS_Y + LW_PASS_H + 4) : H;
+    if (rx0 < 0) rx0 = 0;
+    if (ry0 < 0) ry0 = 0;
+    if (rx1 > W) rx1 = W;
+    if (ry1 > H) ry1 = H;
 
-    /* Frosted glass rounded card background */
-    fill_rrect(base, bpr, W, H, 0, 0, W, H, 20, 244, 247, 252, 240);
-    /* Subtle top highlight border */
-    fill_rrect(base, bpr, W, H, 2, 2, W - 4, H - 4, 18, 250, 252, 255, 245);
+    /* Fast blit of cached static glass card backdrop for the dirty rows */
+    size_t row_bytes = (size_t)(rx1 - rx0) * 4;
+    for (int y = ry0; y < ry1; y++) {
+        memcpy(base + (size_t)y * bpr + (size_t)rx0 * 4,
+               &g_lw_card_bg[y * W + rx0], row_bytes);
+    }
 
-    /* Header brand label */
-    draw_text(base, bpr, W, H, (W - 6 * 6) / 2, 18, "EdenOS", 1, 70, 88, 114);
-
-    /* User avatar circle (vibrant sapphire gradient disc + white initial) */
-    int acx = W / 2, acy = 84;
-    fill_circle(base, bpr, W, H, acx, acy, 38, 38, 126, 232, 255);
-    fill_circle(base, bpr, W, H, acx, acy + 4, 32, 56, 146, 244, 200);
-    char init_str[2] = { 'U', '\0' };
-    if (ui->username[0] >= 'a' && ui->username[0] <= 'z')
-        init_str[0] = (char)(ui->username[0] - 'a' + 'A');
-    else if (ui->username[0] != '\0')
-        init_str[0] = ui->username[0];
-    draw_text(base, bpr, W, H, acx - 10, acy - 14, init_str, 4, 255, 255, 255);
-
-    /* User display name */
-    int ulen = (int)strlen(ui->username);
-    draw_text(base, bpr, W, H, (W - ulen * 12) / 2, 136, ui->username, 2, 22, 30, 44);
-
-    /* Password input field */
-    int fx = 46, fy = 172, fw = W - 92, fh = 34;
-    fill_rrect(base, bpr, W, H, fx - 2, fy - 2, fw + 4, fh + 4, 10, 56, 138, 240, 255);
-    fill_rrect(base, bpr, W, H, fx, fy, fw, fh, 8, 255, 255, 255, 255);
-
-    if (ui->pass_len == 0) {
-        draw_text(base, bpr, W, H, fx + 12, fy + 13, "Enter Password", 1, 152, 162, 178);
+    /* Rounded pill password input field with active focus ring */
+    int fx = LW_PASS_X, fy = LW_PASS_Y, fw = LW_PASS_W, fh = LW_PASS_H;
+    int fr = fh / 2;
+    if (ui->pass_focused) {
+        fill_rrect(base, bpr, W, H, fx - 3, fy - 3, fw + 6, fh + 6, fr + 3, 56, 142, 248, 110);
+        fill_rrect(base, bpr, W, H, fx - 1, fy - 1, fw + 2, fh + 2, fr + 1, 38, 126, 236, 255);
     } else {
-        size_t dots = ui->pass_len > 24 ? 24 : ui->pass_len;
+        fill_rrect(base, bpr, W, H, fx - 1, fy - 1, fw + 2, fh + 2, fr + 1, 172, 184, 202, 220);
+    }
+    fill_rrect(base, bpr, W, H, fx, fy, fw, fh, fr, 255, 255, 255, 248);
+
+    int caret_x = fx + 16;
+    if (ui->pass_len == 0) {
+        draw_text(base, bpr, W, H, fx + 16, fy + 14, "Enter Password", 1, 142, 152, 170);
+        caret_x = fx + 14;
+    } else {
+        size_t dots = ui->pass_len > 22 ? 22 : ui->pass_len;
         for (size_t i = 0; i < dots; i++) {
-            fill_circle(base, bpr, W, H, fx + 16 + (int)i * 10, fy + fh / 2, 3, 28, 36, 50, 255);
+            fill_circle(base, bpr, W, H, fx + 18 + (int)i * 11, fy + fh / 2, 3, 24, 32, 48, 255);
+        }
+        caret_x = fx + 18 + (int)dots * 11;
+    }
+    /* Blinking text caret when password field is focused */
+    if (ui->pass_focused && ui->caret_visible && caret_x < fx + fw - 12) {
+        fill_rrect(base, bpr, W, H, caret_x, fy + 9, 2, fh - 18, 1, 34, 118, 232, 255);
+    }
+
+    if (!pass_only) {
+        /* Styled rounded pill Sign In button with hover & press feedback */
+        int bx = LW_BTN_X, by = LW_BTN_Y, bw = LW_BTN_W, bh = LW_BTN_H;
+        uint8_t br = 34, bg = 122, bb = 232;
+        if (ui->btn_pressed) { br = 22; bg = 94; bb = 196; }
+        else if (ui->btn_hover) { br = 52; bg = 140; bb = 248; }
+        fill_rrect(base, bpr, W, H, bx, by + 2, bw, bh, bh / 2, 16, 48, 112, 72);
+        fill_rrect(base, bpr, W, H, bx, by, bw, bh, bh / 2, br, bg, bb, 255);
+        /* Top glossy highlight */
+        fill_rrect(base, bpr, W, H, bx + 4, by + 2, bw - 8, bh / 2 - 2, (bh / 2) - 2, 255, 255, 255, 36);
+        draw_text(base, bpr, W, H, bx + (bw - 7 * 12) / 2 + 4, by + 11, "Sign In", 2, 255, 255, 255);
+
+        /* Inline status / error pill */
+        if (ui->status_msg[0] != '\0') {
+            int slen = (int)strlen(ui->status_msg);
+            int tw = slen * 6;
+            int sx = (W - tw) / 2;
+            int sy = LW_BTN_Y + LW_BTN_H + 16;
+            if (ui->status_is_err) {
+                fill_rrect(base, bpr, W, H, sx - 10, sy - 5, tw + 20, 17, 8, 232, 58, 58, 36);
+                draw_text(base, bpr, W, H, sx, sy, ui->status_msg, 1, 196, 36, 44);
+            } else {
+                fill_rrect(base, bpr, W, H, sx - 10, sy - 5, tw + 20, 17, 8, 38, 168, 96, 36);
+                draw_text(base, bpr, W, H, sx, sy, ui->status_msg, 1, 24, 128, 72);
+            }
         }
     }
 
-    /* Sign In button (y=222..256, centered) */
-    int bx = 110, by = 222, bw = 140, bh = 34;
-    fill_rrect(base, bpr, W, H, bx, by, bw, bh, 17, 38, 126, 232, 255);
-    draw_text(base, bpr, W, H, bx + (bw - 7 * 12) / 2 + 4, by + 10, "Sign In", 2, 255, 255, 255);
-
-    /* Status / error line */
-    if (ui->status_msg[0] != '\0') {
-        int slen = (int)strlen(ui->status_msg);
-        uint8_t sr = ui->status_is_err ? 214 : 36;
-        uint8_t sg = ui->status_is_err ? 56  : 138;
-        uint8_t sb = ui->status_is_err ? 56  : 78;
-        draw_text(base, bpr, W, H, (W - slen * 6) / 2, 270, ui->status_msg, 1, sr, sg, sb);
-    }
-
     IOSurfaceUnlock(ui->surf, 0, NULL);
-    lw_win_flush(ui->carender, ui->wid, W, H);
+    lw_win_flush_rect(ui->carender, ui->wid, rx0, ry0, rx1 - rx0, ry1 - ry0);
+}
+
+static void lw_render_card(lw_ui_state_t *ui)
+{
+    lw_render_card_rect(ui, 0, 0, LW_CARD_W, LW_CARD_H);
 }
 
 static void lw_try_submit(lw_ui_state_t *ui)
@@ -570,6 +686,7 @@ static void lw_try_submit(lw_ui_state_t *ui)
         LW_LOG_INFO("authenticated user=%s", ui->username);
         snprintf(ui->status_msg, sizeof(ui->status_msg), "Signing in...");
         ui->status_is_err = 0;
+        ui->btn_pressed = 0;
         lw_render_card(ui);
         ui->authenticated = 1;
         if (ui->runloop) CFRunLoopStop(ui->runloop);
@@ -578,6 +695,9 @@ static void lw_try_submit(lw_ui_state_t *ui)
         LW_LOG_ERROR("authentication failed for user=%s", ui->username);
         memset(ui->password, 0, sizeof(ui->password));
         ui->pass_len = 0;
+        ui->pass_focused = 1;
+        ui->caret_visible = 1;
+        ui->btn_pressed = 0;
         snprintf(ui->status_msg, sizeof(ui->status_msg), "Incorrect password");
         ui->status_is_err = 1;
         lw_render_card(ui);
@@ -623,40 +743,106 @@ static void lw_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef ev
             lw_try_submit(ui);
             return;
         }
+        if (!ui->pass_focused) {
+            ui->pass_focused = 1;
+            ui->caret_visible = 1;
+        }
         if (usage == 0x2A) { /* Backspace */
             if (ui->pass_len > 0) {
+                int had_status = (ui->status_msg[0] != '\0');
                 ui->pass_len--;
                 ui->password[ui->pass_len] = '\0';
                 ui->status_msg[0] = '\0';
-                lw_render_card(ui);
+                ui->caret_visible = 1;
+                if (had_status)
+                    lw_render_card(ui);
+                else
+                    lw_render_card_rect(ui, LW_PASS_X, LW_PASS_Y, LW_PASS_W, LW_PASS_H);
             }
             return;
         }
         char ch = hid_usage_to_ascii(usage, ui->shift_down);
         if (ch != 0 && ui->pass_len + 1 < sizeof(ui->password)) {
+            int had_status = (ui->status_msg[0] != '\0');
             ui->password[ui->pass_len++] = ch;
             ui->password[ui->pass_len] = '\0';
             ui->status_msg[0] = '\0';
-            lw_render_card(ui);
+            ui->caret_visible = 1;
+            if (had_status)
+                lw_render_card(ui);
+            else
+                lw_render_card_rect(ui, LW_PASS_X, LW_PASS_Y, LW_PASS_W, LW_PASS_H);
         }
     } else if (type == kIOHIDEventTypePointer) {
         double rx = IOHIDEventGetDoubleValue(ev, kIOHIDEventFieldPointerX);
         double ry = IOHIDEventGetDoubleValue(ev, kIOHIDEventFieldPointerY);
         uint32_t btn = (uint32_t)IOHIDEventGetIntegerValue(ev, kIOHIDEventFieldPointerButtonMask);
+        uint64_t sid = IOHIDEventGetSenderID(ev);
         if (rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0 && (rx != 0.0 || ry != 0.0)) {
             ui->cur_x = (int)llround(rx * (double)ui->disp_w);
             ui->cur_y = (int)llround(ry * (double)ui->disp_h);
+        } else if (rx != 0.0 || ry != 0.0) {
+            ui->cur_x += (int)llround(rx);
+            ui->cur_y += (int)llround(ry);
+            if (ui->cur_x < 0) ui->cur_x = 0;
+            if (ui->cur_y < 0) ui->cur_y = 0;
+            if (ui->cur_x >= ui->disp_w) ui->cur_x = ui->disp_w - 1;
+            if (ui->cur_y >= ui->disp_h) ui->cur_y = ui->disp_h - 1;
         }
-        int left_down = (btn & 1u) && !(ui->prev_btn & 1u);
-        ui->prev_btn = btn;
-        if (left_down) {
-            int lx = ui->cur_x - ui->win_x;
-            int ly = ui->cur_y - ui->win_y;
-            /* Sign In button rect: x=110..250, y=222..256 */
-            if (lx >= 110 && lx <= 250 && ly >= 222 && ly <= 256) {
-                lw_try_submit(ui);
+        uint32_t combined = lw_combine_buttons(ui, sid, btn);
+        int left_down = (combined & 1u) && !(ui->prev_btn & 1u);
+        int left_up   = !(combined & 1u) && (ui->prev_btn & 1u);
+        ui->prev_btn = combined;
+
+        if (left_down || left_up) {
+            /* Sync authoritative cursor position from SkyLightServer so clicks
+             * match the visible cursor for both tablet and relative mouse. */
+            ca_msg_desktop_ctrl_rep_t qrep;
+            memset(&qrep, 0, sizeof(qrep));
+            if (send_desktop_control(ui->carender, CA_DESKTOP_ACT_QUERY, "", &qrep) == 0) {
+                ui->cur_x = qrep.cursor_x;
+                ui->cur_y = qrep.cursor_y;
             }
         }
+
+        int lx = ui->cur_x - ui->win_x;
+        int ly = ui->cur_y - ui->win_y;
+        int in_btn = (lx >= LW_BTN_X && lx <= LW_BTN_X + LW_BTN_W &&
+                      ly >= LW_BTN_Y && ly <= LW_BTN_Y + LW_BTN_H);
+        int in_pass = (lx >= LW_PASS_X - 4 && lx <= LW_PASS_X + LW_PASS_W + 4 &&
+                       ly >= LW_PASS_Y - 4 && ly <= LW_PASS_Y + LW_PASS_H + 4);
+        int need_redraw = 0;
+        int btn_only_redraw = 0;
+
+        if (in_btn != ui->btn_hover) {
+            ui->btn_hover = in_btn;
+            btn_only_redraw = 1;
+        }
+        if (left_down) {
+            if (in_pass) {
+                if (!ui->pass_focused) {
+                    ui->pass_focused = 1;
+                    ui->caret_visible = 1;
+                    need_redraw = 1;
+                }
+            } else if (in_btn) {
+                ui->btn_pressed = 1;
+                lw_render_card_rect(ui, LW_BTN_X - 4, LW_BTN_Y - 4, LW_BTN_W + 8, LW_BTN_H + 8);
+                lw_try_submit(ui);
+                return;
+            } else if (ui->pass_focused) {
+                ui->pass_focused = 0;
+                need_redraw = 1;
+            }
+        } else if (left_up && ui->btn_pressed) {
+            ui->btn_pressed = 0;
+            btn_only_redraw = 1;
+        }
+
+        if (need_redraw)
+            lw_render_card(ui);
+        else if (btn_only_redraw)
+            lw_render_card_rect(ui, LW_BTN_X - 4, LW_BTN_Y - 4, LW_BTN_W + 8, LW_BTN_H + 8);
     }
 }
 
@@ -678,6 +864,8 @@ static int lw_run_graphical_login(mach_port_t carender, char *out_user, size_t u
     ui.win_y = (dh - LW_CARD_H) / 2;
     ui.cur_x = dw / 2;
     ui.cur_y = dh / 2;
+    ui.pass_focused = 1;
+    ui.caret_visible = 1;
     lw_pick_login_user(ui.username, sizeof(ui.username), ui.gecos, sizeof(ui.gecos));
 
     ui.cid = SLSMainConnectionID();
@@ -726,12 +914,12 @@ static int lw_run_graphical_login(mach_port_t carender, char *out_user, size_t u
     if (fm) {
         fprintf(fm, "login_ui=1 user=%s x=%d y=%d w=%d h=%d btn_x=%d btn_y=%d\n",
                 ui.username, ui.win_x, ui.win_y, LW_CARD_W, LW_CARD_H,
-                ui.win_x + 180, ui.win_y + 239);
+                ui.win_x + LW_BTN_X + LW_BTN_W / 2, ui.win_y + LW_BTN_Y + LW_BTN_H / 2);
         fclose(fm);
     }
     fprintf(stderr, "LOGINWINDOW: login screen ready user=%s rect=(%d,%d %dx%d) btn=(%d,%d)\n",
             ui.username, ui.win_x, ui.win_y, LW_CARD_W, LW_CARD_H,
-            ui.win_x + 180, ui.win_y + 239);
+            ui.win_x + LW_BTN_X + LW_BTN_W / 2, ui.win_y + LW_BTN_Y + LW_BTN_H / 2);
     LW_LOG_INFO("login screen ready user=%s", ui.username);
 
     IOHIDEventSystemClientRef hid = NULL;
@@ -746,8 +934,21 @@ static int lw_run_graphical_login(mach_port_t carender, char *out_user, size_t u
         IOHIDEventSystemClientScheduleWithRunLoop(hid, ui.runloop, kCFRunLoopDefaultMode);
     }
 
+    struct timespec last_blink;
+    clock_gettime(CLOCK_MONOTONIC, &last_blink);
     while (!ui.authenticated && !g_stop) {
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, true);
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.15, true);
+        if (!ui.authenticated && ui.pass_focused) {
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            long ms = (now.tv_sec - last_blink.tv_sec) * 1000L +
+                      (now.tv_nsec - last_blink.tv_nsec) / 1000000L;
+            if (ms >= 550) {
+                last_blink = now;
+                ui.caret_visible = !ui.caret_visible;
+                lw_render_card_rect(&ui, LW_PASS_X, LW_PASS_Y, LW_PASS_W, LW_PASS_H);
+            }
+        }
     }
 
     if (hid != NULL) {

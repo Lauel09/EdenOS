@@ -216,13 +216,17 @@ RavynVirtIOKeyboardService::postEvdevKey(UInt32 evdev, bool down)
     AbsoluteTime now;
 
     if (usage == 0xffff) {
+#ifdef EDEN_VIRTIO_HID_VERBOSE_KEYS
         IOLog("EdenVirtIOHID: no HID usage for evdev 0x%x\n", (unsigned)evdev);
+#endif
         return;
     }
     clock_get_uptime((uint64_t *)&now);
     dispatchKeyboardEvent(now, kHIDPage_KeyboardOrKeypad, usage, down ? 1 : 0);
+#ifdef EDEN_VIRTIO_HID_VERBOSE_KEYS
     IOLog("EdenVirtIOHID: modern key evdev=0x%x usage=0x%x page=0x07 %s\n",
         (unsigned)evdev, (unsigned)usage, down ? "down" : "up");
+#endif
 }
 
 #undef super
@@ -375,13 +379,17 @@ RavynVirtIOKeyboard::postEvdevKey(UInt32 evdev, bool down)
     AbsoluteTime now;
 
     if (kvk == 0xffff) {
+#ifdef EDEN_VIRTIO_HID_VERBOSE_KEYS
         IOLog("EdenVirtIOHID: no kVK for evdev 0x%x\n", (unsigned)evdev);
+#endif
         return;
     }
     clock_get_uptime((uint64_t *)&now);
     dispatchKeyboardEvent(kvk, down, *(AbsoluteTime *)&now);
+#ifdef EDEN_VIRTIO_HID_VERBOSE_KEYS
     IOLog("EdenVirtIOHID: key evdev=0x%x kvk=0x%x %s\n",
         (unsigned)evdev, (unsigned)kvk, down ? "down" : "up");
+#endif
 }
 
 #undef super

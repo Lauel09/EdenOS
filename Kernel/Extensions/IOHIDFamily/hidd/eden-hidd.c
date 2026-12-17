@@ -140,7 +140,43 @@ static void __propString(io_service_t svc, const char *key, char *buf, size_t bu
     }
 }
 
-static kern_return_t __sendEventToClient(mach_port_t dest, const uint8_t *bytes, uint32_t len)
+/* Wire layout of single IOHIDPointerEventData inside W2QueueElement->payload */
+typedef struct __attribute__((packed)) {
+    uint32_t size;
+    uint32_t type;       /* kIOHIDEventTypePointer == 11 */
+    uint32_t options;
+    int32_t  x;          /* IOFixed (16.16) */
+    int32_t  y;          /* IOFixed (16.16) */
+    int32_t  z;          /* IOFixed (16.16) */
+    uint32_t buttonMask;
+} W2PointerEventData;
+
+#define W2_HID_EVENT_TYPE_POINTER 11u
+
+static int __isPointerEvent(const uint8_t *bytes, uint32_t len,
+                            uint64_t *outSender, uint32_t *outBtn,
+                            uint32_t *outOpts, uint32_t *outPayloadOff)
+{
+    if (len < sizeof(W2QueueElement) + sizeof(W2PointerEventData))
+        return 0;
+    const W2QueueElement *qe = (const W2QueueElement *)bytes;
+    if (qe->eventCount != 1)
+        return 0;
+    uint32_t off = (uint32_t)sizeof(W2QueueElement) + qe->attributeLength;
+    if (off + sizeof(W2PointerEventData) > len)
+        return 0;
+    const W2PointerEventData *pe = (const W2PointerEventData *)(bytes + off);
+    if (pe->type != W2_HID_EVENT_TYPE_POINTER)
+        return 0;
+    if (outSender) *outSender = qe->senderID;
+    if (outBtn) *outBtn = pe->buttonMask;
+    if (outOpts) *outOpts = pe->options;
+    if (outPayloadOff) *outPayloadOff = off;
+    return 1;
+}
+
+static kern_return_t __sendEventToClient(mach_port_t dest, const uint8_t *bytes,
+                                         uint32_t len, mach_msg_timeout_t timeout_ms)
 {
     char buf[sizeof(mach_msg_header_t) + 8 + W2_HID_MAX_EVENT_BYTES];
     mach_msg_header_t *h = (mach_msg_header_t *)buf;
@@ -154,20 +190,26 @@ static kern_return_t __sendEventToClient(mach_port_t dest, const uint8_t *bytes,
     words[0] = 0;
     words[1] = len;
     memcpy(buf + sizeof(mach_msg_header_t) + 8, bytes, len);
-    return mach_msg(h, MACH_SEND_MSG | MACH_SEND_TIMEOUT, h->msgh_size, 0, MACH_PORT_NULL, 250, MACH_PORT_NULL);
+    return mach_msg(h, MACH_SEND_MSG | MACH_SEND_TIMEOUT, h->msgh_size, 0,
+                    MACH_PORT_NULL, timeout_ms, MACH_PORT_NULL);
 }
 
-static void __forwardEvent(const uint8_t *bytes, uint32_t len)
+static void __forwardEvent(const uint8_t *bytes, uint32_t len, int isPureMotion)
 {
     int i;
-    if (gEventLogCount < 20) {
+    if (!isPureMotion && gEventLogCount < 20) {
         printf("W2HIDD-EVENT len=%u\n", len);
         fflush(stdout);
+        gEventLogCount++;
     }
-    gEventLogCount++;
+    /* Drop pure pointer-motion immediately if a client's port queue is full
+     * (0ms timeout) so slow/busy listeners never stall hidd or SkyLightServer.
+     * Keep a 250ms timeout for discrete button/key events so clicks and
+     * keystrokes are never dropped even under software-emulated (TCG) load. */
+    mach_msg_timeout_t timeout_ms = isPureMotion ? 0 : 250;
     for (i = 0; i < gClientCount; i++) {
         if (gClients[i].eventPort != MACH_PORT_NULL) {
-            kern_return_t kr = __sendEventToClient(gClients[i].eventPort, bytes, len);
+            kern_return_t kr = __sendEventToClient(gClients[i].eventPort, bytes, len, timeout_ms);
             if (kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_INVALID_RIGHT) {
                 mach_port_deallocate(mach_task_self(), gClients[i].eventPort);
                 gClients[i].eventPort = MACH_PORT_NULL;
@@ -180,11 +222,70 @@ static void __forwardEvent(const uint8_t *bytes, uint32_t len)
 static void __drainService(W2Service *svc)
 {
     uint8_t buf[W2_HID_MAX_EVENT_BYTES];
+    uint8_t pending[W2_HID_MAX_EVENT_BYTES];
+    uint32_t pendingLen = 0;
+    uint64_t pendingSender = 0;
+    uint32_t pendingBtn = 0;
+    uint32_t pendingOpts = 0;
+    uint32_t pendingOff = 0;
+    int hasPending = 0;
+    int isTablet = (strstr(svc->product, "Tablet") != NULL ||
+                    strstr(svc->product, "tablet") != NULL);
+
     for (;;) {
         uint32_t len = sizeof(buf);
         kern_return_t kr = IODataQueueDequeue((IODataQueueMemory *)svc->queueBase, buf, &len);
         if (kr != KERN_SUCCESS || len == 0) break;
-        if (len <= W2_HID_MAX_EVENT_BYTES) __forwardEvent(buf, len);
+        if (len > W2_HID_MAX_EVENT_BYTES) continue;
+
+        uint64_t sid = 0;
+        uint32_t btn = 0, opts = 0, off = 0;
+        if (__isPointerEvent(buf, len, &sid, &btn, &opts, &off)) {
+            if (hasPending && sid == pendingSender && btn == pendingBtn &&
+                opts == pendingOpts && off == pendingOff) {
+                /* Coalesce consecutive pointer moves with identical button state */
+                W2QueueElement *pqe = (W2QueueElement *)pending;
+                const W2QueueElement *nqe = (const W2QueueElement *)buf;
+                W2PointerEventData *ppe = (W2PointerEventData *)(pending + pendingOff);
+                const W2PointerEventData *npe = (const W2PointerEventData *)(buf + off);
+                pqe->timeStamp = nqe->timeStamp;
+                if (isTablet || (opts & 1u)) {
+                    ppe->x = npe->x;
+                    ppe->y = npe->y;
+                    ppe->z = npe->z;
+                } else {
+                    ppe->x += npe->x;
+                    ppe->y += npe->y;
+                    ppe->z += npe->z;
+                }
+                continue;
+            }
+            if (hasPending) {
+                /* Previous pointer event had different button state/sender: flush reliably */
+                __forwardEvent(pending, pendingLen, 0);
+            }
+            memcpy(pending, buf, len);
+            pendingLen = len;
+            pendingSender = sid;
+            pendingBtn = btn;
+            pendingOpts = opts;
+            pendingOff = off;
+            hasPending = 1;
+            continue;
+        }
+
+        if (hasPending) {
+            __forwardEvent(pending, pendingLen, 0);
+            hasPending = 0;
+        }
+        __forwardEvent(buf, len, 0);
+    }
+
+    if (hasPending) {
+        /* Last coalesced pointer event in drain: if button state is 0, allow 0ms
+         * non-blocking send so slow listeners never stall hidd. */
+        int pureMotion = (pendingBtn == 0);
+        __forwardEvent(pending, pendingLen, pureMotion);
     }
 }
 
@@ -404,7 +505,7 @@ static void __handleServerMessage(void *msgBytes, mach_msg_size_t msgSize)
             sizeof(mach_msg_header_t) + 8 + len <= h->msgh_size) {
             printf("W2HIDD-DISPATCH type=%u len=%u\n", words[0], len);
             fflush(stdout);
-            __forwardEvent((uint8_t *)msgBytes + sizeof(mach_msg_header_t) + 8, len);
+            __forwardEvent((uint8_t *)msgBytes + sizeof(mach_msg_header_t) + 8, len, 0);
         }
     }
 }

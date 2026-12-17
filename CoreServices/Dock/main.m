@@ -43,9 +43,11 @@
 
 #define DOCK_MAX_TILES   16
 #define DOCK_TILE_SIZE   44
-#define DOCK_TILE_GAP    10
-#define DOCK_PAD_X       14
-#define DOCK_HEIGHT      64
+#define DOCK_TILE_GAP    12
+#define DOCK_PAD_X       16
+#define DOCK_PILL_Y      24
+#define DOCK_PILL_H      62
+#define DOCK_HEIGHT      90
 
 typedef struct dock_tile {
     int  used;
@@ -75,6 +77,11 @@ static int g_disp_h = (int)CA_DEFAULT_DISP_HEIGHT;
 static int g_dock_x = 0, g_dock_y = 0, g_dock_w = 0, g_dock_h = DOCK_HEIGHT;
 static int g_cur_x = 0, g_cur_y = 0;
 static uint32_t g_prev_btn = 0;
+static uint64_t g_btn_senders[4];
+static uint32_t g_btn_masks[4];
+static int g_btn_sender_count = 0;
+static int g_hover_idx = -1;
+static int g_press_idx = -1;
 
 /* Persistent badge table keyed by bundle_id / app_name */
 static struct {
@@ -456,12 +463,22 @@ static void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl)
         }
     }
 
-    /* 4. Apply NSDockTile badges & compute tile layout */
-    int x = DOCK_PAD_X;
-    int saw_min = 0;
+    /* 4. Apply NSDockTile badges & compute horizontally centered tile layout */
+    int total_w = 0;
+    int has_min_div = 0;
     for (int i = 0; i < g_tile_count; i++) {
         const char *b = lookup_badge_locked(g_tiles[i].bundle_id, g_tiles[i].name);
         strncpy(g_tiles[i].badge, b, DOCK_BADGE_MAX - 1);
+        if (g_tiles[i].is_minimized && !has_min_div) {
+            has_min_div = 1;
+            total_w += 12;
+        }
+        total_w += DOCK_TILE_SIZE;
+        if (i + 1 < g_tile_count) total_w += DOCK_TILE_GAP;
+    }
+    int x = (g_dock_w > total_w + DOCK_PAD_X * 2) ? (g_dock_w - total_w) / 2 : DOCK_PAD_X;
+    int saw_min = 0;
+    for (int i = 0; i < g_tile_count; i++) {
         if (g_tiles[i].is_minimized && !saw_min) {
             saw_min = 1;
             x += 12; /* divider gap */
@@ -480,10 +497,58 @@ static void dock_write_ready_file_locked(void)
     for (int i = 0; i < g_tile_count; i++) {
         fprintf(f, "tile[%d]=%s cx=%d cy=%d running=%d min=%d badge=%s\n",
                 i, g_tiles[i].name, g_dock_x + g_tiles[i].local_x,
-                g_dock_y + DOCK_HEIGHT / 2, g_tiles[i].is_running,
+                g_dock_y + DOCK_PILL_Y + DOCK_PILL_H / 2 - 2, g_tiles[i].is_running,
                 g_tiles[i].is_minimized, g_tiles[i].badge);
     }
     fclose(f);
+}
+
+static void dock_draw_tile_icon(uint8_t *base, size_t bpr, int W, int H,
+                                const dock_tile_t *t, int tx, int ty, int pressed)
+{
+    int sz = DOCK_TILE_SIZE;
+    /* Subtle drop shadow under icon */
+    fill_rrect(base, bpr, W, H, tx + 1, ty + 3, sz - 2, sz - 1, 10, 8, 14, 28, 76);
+
+    if (strcasecmp(t->name, "Alacritty") == 0 || strcasecmp(t->name, "Terminal") == 0) {
+        /* Authentic macOS Terminal / Alacritty icon: dark slate glass + >_ prompt */
+        fill_rrect(base, bpr, W, H, tx, ty, sz, sz, 11, 210, 218, 232, 235);
+        fill_rrect(base, bpr, W, H, tx + 1, ty + 1, sz - 2, sz - 2, 10, 26, 32, 44, 255);
+        /* Subtle top title strip + tiny traffic dots */
+        fill_rrect(base, bpr, W, H, tx + 2, ty + 2, sz - 4, 8, 4, 46, 54, 70, 255);
+        fill_circle(base, bpr, W, H, tx + 7, ty + 6, 1, 255, 95, 86, 255);
+        fill_circle(base, bpr, W, H, tx + 12, ty + 6, 1, 255, 189, 46, 255);
+        fill_circle(base, bpr, W, H, tx + 17, ty + 6, 1, 39, 201, 63, 255);
+        /* Crisp >_ terminal prompt */
+        draw_text(base, bpr, W, H, tx + 8, ty + 18, ">_", 2, 92, 236, 152);
+    } else if (strcasecmp(t->name, "Filer") == 0 || strcasecmp(t->name, "Finder") == 0) {
+        /* Classic two-tone blue Finder/Filer face icon */
+        fill_rrect(base, bpr, W, H, tx, ty, sz, sz, 11, 46, 134, 242, 255);
+        fill_rrect(base, bpr, W, H, tx + sz / 2, ty, sz / 2, sz, 9, 138, 204, 255, 255);
+        /* Eyes + clean smile */
+        fill_rrect(base, bpr, W, H, tx + 13, ty + 13, 3, 6, 1, 18, 38, 72, 255);
+        fill_rrect(base, bpr, W, H, tx + 28, ty + 13, 3, 6, 1, 18, 38, 72, 255);
+        fill_rrect(base, bpr, W, H, tx + 13, ty + 29, 18, 3, 1, 18, 38, 72, 255);
+        fill_rrect(base, bpr, W, H, tx + 11, ty + 27, 3, 3, 1, 18, 38, 72, 255);
+        fill_rrect(base, bpr, W, H, tx + 30, ty + 27, 3, 3, 1, 18, 38, 72, 255);
+    } else if (strcasecmp(t->name, "HBStatusApp") == 0) {
+        /* Vibrant emerald-teal status monitor squircle with crisp pulse emblem */
+        fill_rrect(base, bpr, W, H, tx, ty, sz, sz, 11, 24, 158, 168, 255);
+        fill_rrect(base, bpr, W, H, tx + 2, ty + 2, sz - 4, sz / 2 - 2, 9, 112, 232, 236, 86);
+        fill_circle(base, bpr, W, H, tx + sz / 2, ty + sz / 2, 12, 255, 255, 255, 58);
+        draw_text(base, bpr, W, H, tx + 10, ty + 15, "HB", 2, 255, 255, 255);
+    } else {
+        /* Glossy macOS app squircle with specular sheen + crisp monogram */
+        fill_rrect(base, bpr, W, H, tx, ty, sz, sz, 11, t->cr, t->cg, t->cb, 255);
+        fill_rrect(base, bpr, W, H, tx + 2, ty + 2, sz - 4, sz / 2 - 2, 9, 255, 255, 255, 48);
+        char mono[3] = { t->name[0] ? t->name[0] : 'A', t->name[1] ? t->name[1] : '\0', '\0' };
+        int tw = (int)strlen(mono) * 12;
+        draw_text(base, bpr, W, H, tx + (sz - tw) / 2 + 1, ty + 15, mono, 2, 255, 255, 255);
+    }
+
+    if (pressed) {
+        fill_rrect(base, bpr, W, H, tx, ty, sz, sz, 11, 10, 16, 28, 72);
+    }
 }
 
 static void dock_render_locked(void)
@@ -496,29 +561,52 @@ static void dock_render_locked(void)
 
     memset(base, 0, bpr * (size_t)H);
 
-    /* Frosted translucent glass Dock pill */
-    fill_rrect(base, bpr, W, H, 0, 2, W, H - 4, 16, 236, 242, 250, 224);
-    fill_rrect(base, bpr, W, H, 1, 3, W - 2, H - 6, 15, 246, 250, 255, 215);
+    /* Compute tight pill width around active tiles (centered inside surface) */
+    int pill_y = DOCK_PILL_Y;
+    int pill_h = DOCK_PILL_H;
+    int pill_x = 4;
+    int pill_w = W - 8;
+    if (g_tile_count > 0) {
+        int left_edge = g_tiles[0].local_x - DOCK_TILE_SIZE / 2 - DOCK_PAD_X;
+        int right_edge = g_tiles[g_tile_count - 1].local_x + DOCK_TILE_SIZE / 2 + DOCK_PAD_X;
+        if (left_edge < 4) left_edge = 4;
+        if (right_edge > W - 4) right_edge = W - 4;
+        if (right_edge - left_edge >= 120) {
+            pill_x = left_edge;
+            pill_w = right_edge - left_edge;
+        }
+    }
+
+    /* Soft floating drop shadow under Dock pill */
+    fill_rrect(base, bpr, W, H, pill_x - 2, pill_y + 3, pill_w + 4, pill_h + 1, 20, 6, 10, 24, 48);
+    fill_rrect(base, bpr, W, H, pill_x,     pill_y + 1, pill_w,     pill_h,     18, 8, 14, 30, 56);
+
+    /* Frosted translucent glass Dock pill + crisp 1px specular border */
+    fill_rrect(base, bpr, W, H, pill_x,     pill_y,     pill_w,     pill_h,     18, 255, 255, 255, 168);
+    fill_rrect(base, bpr, W, H, pill_x + 1, pill_y + 1, pill_w - 2, pill_h - 2, 17, 236, 243, 252, 198);
+    fill_rrect(base, bpr, W, H, pill_x + 2, pill_y + 2, pill_w - 4, pill_h / 2 - 2, 15, 255, 255, 255, 52);
 
     int saw_min = 0;
     for (int i = 0; i < g_tile_count; i++) {
         dock_tile_t *t = &g_tiles[i];
+        int hovered = (i == g_hover_idx);
+        int pressed = (i == g_press_idx);
         int tx = t->local_x - DOCK_TILE_SIZE / 2;
-        int ty = 8;
+        int ty = pill_y + 6 + (hovered ? -3 : 0) + (pressed ? 2 : 0);
         if (t->is_minimized && !saw_min) {
             saw_min = 1;
-            fill_rrect(base, bpr, W, H, tx - 7, 12, 2, H - 24, 1, 150, 164, 184, 220);
+            fill_rrect(base, bpr, W, H, tx - 7, pill_y + 10, 2, pill_h - 20, 1, 130, 148, 174, 210);
         }
-        /* App icon rounded square */
-        fill_rrect(base, bpr, W, H, tx, ty, DOCK_TILE_SIZE, DOCK_TILE_SIZE, 10, t->cr, t->cg, t->cb, 255);
-        /* Crisp 2-letter monogram inside icon */
-        char mono[3] = { t->name[0] ? t->name[0] : 'A', t->name[1] ? t->name[1] : '\0', '\0' };
-        int tw = (int)strlen(mono) * 12;
-        draw_text(base, bpr, W, H, tx + (DOCK_TILE_SIZE - tw) / 2 + 1, ty + 15, mono, 2, 255, 255, 255);
+        /* Hover glow halo behind tile */
+        if (hovered) {
+            fill_rrect(base, bpr, W, H, tx - 3, ty - 3, DOCK_TILE_SIZE + 6, DOCK_TILE_SIZE + 6, 13, 255, 255, 255, 118);
+        }
 
-        /* Running indicator dot below icon */
+        dock_draw_tile_icon(base, bpr, W, H, t, tx, ty, pressed);
+
+        /* Crisp running-indicator dot below icon */
         if (t->is_running) {
-            fill_circle(base, bpr, W, H, t->local_x, H - 6, 2, 26, 36, 52, 255);
+            fill_circle(base, bpr, W, H, t->local_x, pill_y + pill_h - 5, 2, 24, 34, 54, 245);
         }
 
         /* Red NSDockTile notification badge pill (top-right) */
@@ -528,8 +616,20 @@ static void dock_render_locked(void)
             if (bw < 16) bw = 16;
             int bx = tx + DOCK_TILE_SIZE - bw + 4;
             int by = ty - 4;
-            fill_rrect(base, bpr, W, H, bx, by, bw, 15, 7, 232, 46, 46, 255);
+            fill_rrect(base, bpr, W, H, bx, by, bw, 15, 7, 236, 48, 48, 255);
             draw_text(base, bpr, W, H, bx + 4, by + 4, t->badge, 1, 255, 255, 255);
+        }
+
+        /* Floating hover tooltip label above hovered icon */
+        if (hovered && t->name[0] != '\0') {
+            int nlen = (int)strlen(t->name);
+            int lw = nlen * 6 + 14;
+            int lx = t->local_x - lw / 2;
+            if (lx < 4) lx = 4;
+            if (lx + lw > W - 4) lx = W - 4 - lw;
+            int ly = 2;
+            fill_rrect(base, bpr, W, H, lx, ly, lw, 17, 8, 24, 30, 44, 224);
+            draw_text(base, bpr, W, H, lx + 7, ly + 5, t->name, 1, 246, 250, 255);
         }
     }
 
@@ -613,42 +713,118 @@ static void *dock_ipc_thread(void *arg)
 
 /* ---- Pointer click handler ---- */
 
-static void dock_handle_click(int sx, int sy)
+static uint32_t dock_combine_buttons(uint64_t sid, uint32_t mask)
 {
-    if (sy < g_dock_y || sy >= g_dock_y + g_dock_h || sx < g_dock_x || sx >= g_dock_x + g_dock_w)
-        return;
-
-    int lx = sx - g_dock_x;
-    dock_tile_t chosen;
-    memset(&chosen, 0, sizeof(chosen));
-
-    pthread_mutex_lock(&g_lock);
-    for (int i = 0; i < g_tile_count; i++) {
-        int left = g_tiles[i].local_x - DOCK_TILE_SIZE / 2 - 4;
-        int right = g_tiles[i].local_x + DOCK_TILE_SIZE / 2 + 4;
-        if (lx >= left && lx <= right) {
-            chosen = g_tiles[i];
-            break;
-        }
+    int idx = -1;
+    for (int i = 0; i < g_btn_sender_count; i++) {
+        if (g_btn_senders[i] == sid) { idx = i; break; }
     }
-    pthread_mutex_unlock(&g_lock);
+    if (idx < 0) {
+        if (g_btn_sender_count < 4) idx = g_btn_sender_count++;
+        else idx = 0;
+        g_btn_senders[idx] = sid;
+    }
+    g_btn_masks[idx] = mask;
+    uint32_t combined = 0;
+    for (int i = 0; i < g_btn_sender_count; i++)
+        combined |= g_btn_masks[i];
+    return combined;
+}
 
-    if (!chosen.used) return;
+static int dock_query_cursor(int *out_x, int *out_y)
+{
+    if (g_carender == MACH_PORT_NULL) return -1;
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return -1;
+    union {
+        ca_msg_desktop_ctrl_req_t req;
+        ca_msg_desktop_ctrl_rep_t rep;
+        uint8_t pad[sizeof(ca_msg_desktop_ctrl_rep_t) + 64];
+    } u;
+    memset(&u, 0, sizeof(u));
+    u.req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    u.req.header.msgh_size = sizeof(u.req);
+    u.req.header.msgh_remote_port = g_carender;
+    u.req.header.msgh_local_port = reply;
+    u.req.header.msgh_id = CA_MSG_DESKTOP_CONTROL;
+    u.req.action = CA_DESKTOP_ACT_QUERY;
+    int rc = -1;
+    if (mach_msg(&u.req.header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
+                 sizeof(u.req), sizeof(u), reply, 200, MACH_PORT_NULL) == KERN_SUCCESS &&
+        u.rep.status == 0) {
+        *out_x = u.rep.cursor_x;
+        *out_y = u.rep.cursor_y;
+        rc = 0;
+    }
+    mach_port_destroy(mach_task_self(), reply);
+    return rc;
+}
 
-    if (chosen.is_running && chosen.wid != 0) {
-        int rc = dock_sls_activate(chosen.wid, chosen.name);
-        fprintf(stderr, "DOCK: click tile=%s activate wid=%u rc=%d\n", chosen.name, chosen.wid, rc);
-    } else if (chosen.app_path[0] != '\0') {
+static int dock_hit_tile_locked(int sx, int sy)
+{
+    if (sy < g_dock_y + DOCK_PILL_Y - 4 || sy >= g_dock_y + g_dock_h ||
+        sx < g_dock_x || sx >= g_dock_x + g_dock_w)
+        return -1;
+    int lx = sx - g_dock_x;
+    for (int i = 0; i < g_tile_count; i++) {
+        int left = g_tiles[i].local_x - DOCK_TILE_SIZE / 2 - 5;
+        int right = g_tiles[i].local_x + DOCK_TILE_SIZE / 2 + 5;
+        if (lx >= left && lx <= right)
+            return i;
+    }
+    return -1;
+}
+
+static void *dock_action_worker(void *arg)
+{
+    dock_tile_t *chosen = (dock_tile_t *)arg;
+    if (!chosen) return NULL;
+    if ((chosen->is_running || chosen->is_minimized) && chosen->wid != 0) {
+        int rc = dock_sls_activate(chosen->wid, chosen->name);
+        fprintf(stderr, "DOCK: click tile=%s activate wid=%u rc=%d\n", chosen->name, chosen->wid, rc);
+    } else if (chosen->app_path[0] != '\0') {
         CFURLRef url = CFURLCreateFromFileSystemRepresentation(
-            kCFAllocatorDefault, (const UInt8 *)chosen.app_path,
-            (CFIndex)strlen(chosen.app_path), true);
+            kCFAllocatorDefault, (const UInt8 *)chosen->app_path,
+            (CFIndex)strlen(chosen->app_path), true);
         OSStatus st = -1;
         if (url != NULL) {
             st = LSOpenCFURLRef(url, NULL);
             CFRelease(url);
         }
         fprintf(stderr, "DOCK: click tile=%s launched path=%s via LSOpenCFURLRef st=%d\n",
-                chosen.name, chosen.app_path, (int)st);
+                chosen->name, chosen->app_path, (int)st);
+    }
+    free(chosen);
+    pthread_mutex_lock(&g_lock);
+    if (g_press_idx != -1) {
+        g_press_idx = -1;
+        dock_render_locked();
+    }
+    pthread_mutex_unlock(&g_lock);
+    return NULL;
+}
+
+static void dock_handle_click(int sx, int sy)
+{
+    dock_tile_t *chosen = NULL;
+    pthread_mutex_lock(&g_lock);
+    int idx = dock_hit_tile_locked(sx, sy);
+    if (idx >= 0) {
+        chosen = (dock_tile_t *)malloc(sizeof(dock_tile_t));
+        if (chosen) *chosen = g_tiles[idx];
+        g_press_idx = idx;
+        g_hover_idx = idx;
+        dock_render_locked();
+    }
+    pthread_mutex_unlock(&g_lock);
+
+    if (!chosen) return;
+    pthread_t th;
+    if (pthread_create(&th, NULL, dock_action_worker, chosen) == 0) {
+        pthread_detach(th);
+    } else {
+        dock_action_worker(chosen);
     }
 }
 
@@ -661,14 +837,52 @@ static void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef 
     double rx = IOHIDEventGetDoubleValue(ev, kIOHIDEventFieldPointerX);
     double ry = IOHIDEventGetDoubleValue(ev, kIOHIDEventFieldPointerY);
     uint32_t btn = (uint32_t)IOHIDEventGetIntegerValue(ev, kIOHIDEventFieldPointerButtonMask);
+    uint64_t sid = IOHIDEventGetSenderID(ev);
     if (rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0 && (rx != 0.0 || ry != 0.0)) {
         g_cur_x = (int)llround(rx * (double)g_disp_w);
         g_cur_y = (int)llround(ry * (double)g_disp_h);
+    } else if (rx != 0.0 || ry != 0.0) {
+        g_cur_x += (int)llround(rx);
+        g_cur_y += (int)llround(ry);
+        if (g_cur_x < 0) g_cur_x = 0;
+        if (g_cur_y < 0) g_cur_y = 0;
+        if (g_cur_x >= g_disp_w) g_cur_x = g_disp_w - 1;
+        if (g_cur_y >= g_disp_h) g_cur_y = g_disp_h - 1;
     }
-    int left_down = (btn & 1u) && !(g_prev_btn & 1u);
-    g_prev_btn = btn;
-    if (left_down)
+    uint32_t combined = dock_combine_buttons(sid, btn);
+    int left_down = (combined & 1u) && !(g_prev_btn & 1u);
+    int left_up   = !(combined & 1u) && (g_prev_btn & 1u);
+    g_prev_btn = combined;
+
+    if (left_down) {
+        int qx = g_cur_x, qy = g_cur_y;
+        if (dock_query_cursor(&qx, &qy) == 0) {
+            g_cur_x = qx;
+            g_cur_y = qy;
+        }
         dock_handle_click(g_cur_x, g_cur_y);
+        return;
+    }
+    if (left_up) {
+        pthread_mutex_lock(&g_lock);
+        if (g_press_idx != -1) {
+            g_press_idx = -1;
+            dock_render_locked();
+        }
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
+    /* Fast-path pointer motion outside the Dock band when not hovering a tile */
+    if (g_hover_idx == -1 && (g_cur_y < g_dock_y - 4 || g_cur_x < g_dock_x - 4 || g_cur_x > g_dock_x + g_dock_w + 4))
+        return;
+
+    pthread_mutex_lock(&g_lock);
+    int nh = dock_hit_tile_locked(g_cur_x, g_cur_y);
+    if (nh != g_hover_idx) {
+        g_hover_idx = nh;
+        dock_render_locked();
+    }
+    pthread_mutex_unlock(&g_lock);
 }
 
 int main(int argc, char **argv)
