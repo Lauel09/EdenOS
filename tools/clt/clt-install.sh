@@ -106,6 +106,7 @@ cat > "$CBIN/clang" <<'WRAP'
 # target from the kernel release; a CLT always has a native arch and a
 # valid default, and the Darwin driver reads MACOSX_DEPLOYMENT_TARGET twice
 # (MacOS + ravynOS platforms), which errors when the variable is set.
+prog=${0##*/}
 self=$0
 while [ -L "$self" ]; do
 	link=$(readlink "$self")
@@ -115,9 +116,13 @@ while [ -L "$self" ]; do
 	esac
 done
 d=$(dirname "$self")
-case "$1" in
---version) "$d/clang-17" --version | sed '1s/$/ (clang-1700.0.0)/'; exit 0 ;;
--dumpmachine|-print-target-triple|--print-target-triple) exec "$d/clang-17" "$@" ;;
+_mode=
+case "$prog" in
+clang++|c++) _mode="--driver-mode=g++" ;;
+esac
+case "${1:-}" in
+--version) "$d/clang-17" $_mode --version | sed '1s/$/ (clang-1700.0.0)/'; exit 0 ;;
+-dumpmachine|-print-target-triple|--print-target-triple) exec "$d/clang-17" $_mode "$@" ;;
 esac
 _arch=
 _min=
@@ -129,8 +134,8 @@ for a in "$@"; do
 	-isysroot|-sysroot|--sysroot|-isysroot=*|-sysroot=*|--sysroot=*) _sdk=1 ;;
 	esac
 done
-_extra=
-[ -n "$_arch" ] || _extra="-arch $(uname -m)"
+_extra="$_mode"
+[ -n "$_arch" ] || _extra="$_extra -arch $(uname -m)"
 if [ -z "$_min" ]; then
 	_extra="$_extra -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET:-11.0}"
 fi
@@ -140,21 +145,15 @@ exec "$d/clang-17" $_extra "$@"
 WRAP
 chmod 755 "$CBIN/clang"
 ln -sfn clang "$CBIN/cc"
+ln -sfn clang "$CBIN/clang++"
+ln -sfn clang "$CBIN/c++"
 
 log "SDK"
-rm -rf "$SDKDIR/usr/include"
-mkdir -p "$SDKDIR/usr/include"
-cp -R "$SDK/usr/include/." "$SDKDIR/usr/include/"
-for f in "$SDK"/usr/lib/*.tbd; do cp -f "$f" "$SDKDIR/usr/lib/"; done
-ln -sfn ../../../../../../../usr/lib/libiconv.2.dylib "$SDKDIR/usr/lib/libiconv.2.dylib"
-ln -sfn ../../../../../../../usr/lib/libcharset.1.dylib "$SDKDIR/usr/lib/libcharset.1.dylib"
-ln -sfn libiconv.2.dylib "$SDKDIR/usr/lib/libiconv.dylib"
-cp -f "$HOST_SDK/usr/lib/crt1.o" "$SDKDIR/usr/lib/crt1.o"
-_ver=$(sed -n 's/.*<string>\(26[0-9.]*\)<\/string>.*/\1/p' \
-	"$ROOT/System/Library/CoreServices/SystemVersion.plist" 2>/dev/null | head -1)
-[ -n "$_ver" ] || _ver=26.3.1
-printf '{"Version":"%s","CanonicalName":"macosx","DisplayName":"macOS %s"}\n' \
-	"$_ver" "$_ver" > "$SDKDIR/SDKSettings.json"
+python3 "$SELF_DIR/gen-guest-sdk.py" \
+	--sysroot "$ROOT" \
+	--dev-sdk "$SDK" \
+	--repo "$REPO" \
+	--host-sdk "$HOST_SDK" || die "gen-guest-sdk.py failed"
 
 log "xcrun, xcode-select and the /usr/bin proxies"
 DENIM=${DENIM:-$HOME/denim/lang/target/release/denim}
@@ -172,9 +171,18 @@ denim_tool() {
 	[ -x "$DENIM_TMP/$1/$1" ] || return 1
 	printf '%s\n' "$DENIM_TMP/$1/$1"
 }
+is_macho() {
+	[ -f "$1" ] && [ ! -L "$1" ] || return 1
+	case "$(LC_ALL=C od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n')" in
+	cffaedfe|feedfacf|cafebabe|bebafeca) return 0 ;;
+	*) return 1 ;;
+	esac
+}
 if _tool=$(denim_tool xcrun); then
 	cp -f "$_tool" "$ROOT/usr/bin/xcrun"
 	log "xcrun: Denim"
+elif [ "$NO_DENIM" = 0 ] && is_macho "$ROOT/usr/bin/xcrun"; then
+	log "xcrun: kept existing Denim binary"
 else
 	cp -f "$SELF_DIR/xcrun.sh" "$ROOT/usr/bin/xcrun"
 	log "xcrun: shell proxy"
@@ -183,12 +191,14 @@ chmod 755 "$ROOT/usr/bin/xcrun"
 if _tool=$(denim_tool xcode-select); then
 	cp -f "$_tool" "$ROOT/usr/bin/xcode-select"
 	log "xcode-select: Denim"
+elif [ "$NO_DENIM" = 0 ] && is_macho "$ROOT/usr/bin/xcode-select"; then
+	log "xcode-select: kept existing Denim binary"
 else
 	cp -f "$SELF_DIR/xcode-select.sh" "$ROOT/usr/bin/xcode-select"
 	log "xcode-select: shell proxy"
 fi
 chmod 755 "$ROOT/usr/bin/xcode-select"
-for t in clang cc ld ar ranlib nm strip dsymutil; do
+for t in clang cc clang++ c++ ld ar ranlib nm strip dsymutil; do
 	cp -f "$SELF_DIR/tool-proxy.sh" "$ROOT/usr/bin/$t"
 	chmod 755 "$ROOT/usr/bin/$t"
 done
@@ -199,6 +209,9 @@ if [ -n "$GMAKE" ]; then
 	cp -f "$GMAKE" "$ROOT/usr/bin/make"
 	cp -f "$GMAKE" "$CBIN/make"
 	chmod 755 "$ROOT/usr/bin/gmake" "$ROOT/usr/bin/make" "$CBIN/make"
+elif [ -x "$ROOT/usr/bin/make" ]; then
+	cp -f "$ROOT/usr/bin/make" "$CBIN/make"
+	chmod 755 "$CBIN/make"
 fi
 if [ -n "$INSTALL" ]; then
 	[ -x "$INSTALL" ] || die "install $INSTALL is not executable"
