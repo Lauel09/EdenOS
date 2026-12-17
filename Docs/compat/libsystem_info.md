@@ -1,5 +1,30 @@
 # libsystem_info - rolling compat notes
 
+- C311 (187 host-pinned lines, PASS) is the latest; C305 (204) came before.
+- C311 probe tools/tests/C311-infoprobe.c, harness tools/tests/C311-build.sh,
+  golden tools/tests/C311-infoprobe.host.txt (two identical host runs, sha
+  de1f27e6), --check-host PASS 187. SYSROOT build/sysroot-C311.
+- C311 guest: req-run warm PASS (BULKTEST3 2026-12-17 07:45):
+  C311-CHECK PASS 187, 3 artifacts (probe 5123d9fe, golden de1f27e6,
+  libsystem_info.dylib 388bad3a). No library change: no host-pinned bug
+  surfaced.
+- C311 families on top of C305: passwd/group enumeration and rewind,
+  getpwent after endpwent, gr_mem termination; getgrouplist buffer edges and
+  membership uuid round trips; netdb named lookups and pwd/grp _r buffer
+  matrix; servent/protoent stayopen continuation, named lookup keeps the
+  iterator position, setservent rewind and after-end restart; getaddrinfo flag
+  corners (AI_NUMERICHOST/AI_NUMERICSERV name forms, AI_V4MAPPED/AI_ALL alone,
+  AF_UNIX, NULL node, 65536/-1 services, raw icmp, family mismatch);
+  gethostbyname2 family matrix and hostent alias/addr termination;
+  gethostbyaddr short/mixed lengths; netgroup long names and post-end state;
+  dnsinfo/mdns presence; ifaddrs/if_nameindex churn; fork safety of the
+  pwent/servent iterators; concurrent getpwnam/getaddrinfo/getservbyname vs
+  serial; uuid/ether_addr; symbol presence matrix (incl. the absent netdb _r
+  family).
+- Not host-pinnable unprivileged: initgroups (EPERM on the host), interface
+  up/down churn, dnsinfo config parsing (the guest's provider is
+  libsystem_configuration, not libsystem_info): presence only.
+
 - C305 (204 host-pinned lines, PASS) is the latest; C296 (480) came before.
 - C305 probe tools/tests/C305-infoprobe.c, harness tools/tests/C305-build.sh,
   golden tools/tests/C305-infoprobe.host.txt (two identical host runs, sha
