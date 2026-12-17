@@ -1,9 +1,30 @@
 # libsystem_c - rolling compat notes
 
-- C307 latest (4439 cases = C301 4320 + 119 new in 17 families); warm
-  guest REQ-RUN pending (request filed 2026-12-17).
+- C313 latest (4593 cases = C307 4439 + 154 new in 22 families); warm
+  guest REQ-RUN PASS (BULKTEST3, 2026-12-17).
 
-## C307 (latest)
+## C313 (latest)
+
+- Probe tools/tests/C313-survey.c includes the C307 corpus (main renamed)
+  and adds 154 cases in 22 families: qsort1 strtol1 strtod1 mbwc1 fnmatch1
+  wordexp1 getopt1 tsearch1 rand48 crypt1 path1 fts12 wstdio1 printf20
+  locale23 time18 spawn11 env14 tmpfile13 getsubopt1 syslog10 err5.
+- Corners: qsort/mergesort/heapsort stability, bsearch/qsort_r, strto*
+  edges, mb/wc conversion and collation, fnmatch/wordexp, getopt(_long),
+  tsearch/hsearch, rand48, crypt, basename/dirname, fts, wide stdio,
+  printf floating/positional, locale matrices, mktime/strftime/strptime
+  round trips, posix_spawn attrs, setenv corners, mkstemp/tmpfile,
+  getsubopt, syslog/err formats.
+- Golden: two identical host runs, sha256 5e6a5168; host self-check
+  C313-CHECK PASS n=4593 matched=4593 diffs=0 skipped=0.
+- Warm guest (BULKTEST3, 2026-12-17 08:09 IST): PASS
+  C313-CHECK PASS n=4581 matched=4581 diffs=0 skipped=12 (env classes:
+  tzdata 4, euid=0 5, /var/tmp 2, root 1).
+- First run (BULKTEST) FAILed on getopt1.4: probe printed an uninitialized
+  buffer when getopt parsed no option (probe bug, not libc); fixed, PASS.
+- No libsystem_c source change host-pinned; x86_64 paths untouched.
+
+## C307 (previous)
 
 - Probe tools/tests/C307-survey.c includes the C301 corpus (main renamed)
   and adds printf19, scanf16, stdio19, stdlib24, wchar16, locale22,
