@@ -796,7 +796,7 @@ _fsi_parse_user(si_mod_t *si, const char *name, uid_t uid, int which, char *data
 
 	/* XXX MATCH GECOS? XXX*/
 	if (which == SEL_ALL) match = 1;
-	else if ((which == SEL_NAME) && (string_equal(name, tokens[0]))) match = 1;
+	else if ((which == SEL_NAME) && (strcasecmp(name, tokens[0]) == 0)) match = 1;
 	else if ((which == SEL_NUMBER) && (uid == xuid)) match = 1;
 
 	if (match == 0)
@@ -913,7 +913,7 @@ _fsi_parse_group(si_mod_t *si, const char *name, gid_t gid, int which, char *dat
 	match = 0;
 
 	if (which == SEL_ALL) match = 1;
-	else if ((which == SEL_NAME) && (string_equal(name, tokens[0]))) match = 1;
+	else if ((which == SEL_NAME) && (strcasecmp(name, tokens[0]) == 0)) match = 1;
 	else if ((which == SEL_NUMBER) && (gid == xgid)) match = 1;
 
 	if (match == 0)

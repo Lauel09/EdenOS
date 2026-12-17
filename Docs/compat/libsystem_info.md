@@ -1,6 +1,28 @@
 # libsystem_info - rolling compat notes
 
-- C289 (298 host-pinned lines, PASS) is the latest; C281 (189) came before.
+- C296 (480 host-pinned lines, PASS) is the latest; C289 (298) came before.
+- C296 probe tools/tests/C296-infoprobe.c, harness tools/tests/C296-build.sh,
+  golden tools/tests/C296-infoprobe.host.txt (two identical host runs, sha
+  977cbb31), --check-host PASS 480. SYSROOT build/sysroot-C296.
+- C296 guest: req-run warm PASS (BULKTEST 2026-12-17 06:08):
+  C296-CHECK PASS 480, 3 artifacts (probe, golden, libsystem_info.dylib
+  82b64fb1). r1 FAIL had one diff, T30ufu-ptr-known same=0 nou-same=0.
+- C296 families on top of C289: N _r buffer/errno matrix; O gai/gni service
+  and flag corners; P netdb aliases and malformed names; Q ifaddrs/
+  if_nameindex round trips; R remaining inet_* conversions; S ns_* parser
+  corners; T hosts_access presence, netgroup miss, uuid, id-pointer caches;
+  U malformed pwent/grent.
+- Host-pinned fixes (arch-neutral, x86_64 paths untouched):
+  file_module.c user/group name match is case-insensitive (host U2upper,
+  U9mixed-case, U10gr-upper find entries; services/protocols stay
+  case-sensitive per P9/P15/P16); libinfo.c user_from_uid returns the same
+  pointer for a repeated known id (T30; the name is copied, so it cannot
+  dangle when getpwuid releases its item). Promoted to sysroot-arm64.
+- Host-pinned facts worth keeping: getpwuid for uid<500 goes straight to the
+  file module and bypasses the search-module item cache, which is why the
+  user pointer was unstable while group_from_gid was already stable.
+
+- C289 (298 host-pinned lines, PASS) came before.
 - C289 probe tools/tests/C289-infoprobe.c, harness tools/tests/C289-build.sh,
   golden tools/tests/C289-infoprobe.host.txt (two identical host runs, sha
   3d985dd4), --check-host PASS 298. SYSROOT build/sysroot-C289.

@@ -3359,9 +3359,21 @@ user_from_uid(uid_t uid, int nouser)
 {
 	struct passwd *pw;
 	static char buf[16];
+	static char name[256];
+	static uid_t last_uid;
+	static int have_last;
+
+	/* host returns the same pointer for a repeated known id */
+	if (have_last && (uid == last_uid)) return name;
 
 	pw = getpwuid(uid);
-	if (pw != NULL) return pw->pw_name;
+	if (pw != NULL)
+	{
+		snprintf(name, sizeof(name), "%s", pw->pw_name);
+		last_uid = uid;
+		have_last = 1;
+		return name;
+	}
 
 	if (nouser) return NULL;
 
