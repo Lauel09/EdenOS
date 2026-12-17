@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // kcgen -- portable arm64 kernelcache builder (Denim port).
+use json
 use std.fs
 use std.math
 use std.os
@@ -193,177 +194,98 @@ fn opt_str(v: Option[string]) -> string {
     }
 }
 
-fn json_escape(mut out: strings.Builder, s: string) {
-    b := []u8(s)
-    for i in 0..b.len {
-        c := b[i]
-        if c == u8(34) {
-            out.write("\\\"")
-        } else if c == u8(92) {
-            out.write("\\\\")
-        } else if c == u8(10) {
-            out.write("\\n")
-        } else if c == u8(9) {
-            out.write("\\t")
-        } else if c == u8(13) {
-            out.write("\\r")
-        } else if c < u8(0x20) {
-            out.write("\\u00{c:02x}")
-        } else {
-            out.write(b[i..i + 1])
-        }
-    }
-}
-
-fn json_str(mut out: strings.Builder, s: string) {
-    out.write("\"")
-    json_escape(mut out, s)
-    out.write("\"")
-}
-
-fn json_str_indent(mut out: strings.Builder, s: string, indent: int) {
-    for _ in 0..indent {
-        out.write(" ")
-    }
-    json_str(mut out, s)
-}
-
 fn write_manifest(path: string, kexts: []Kext, order: []int, fmt: string, has_layout: bool, kc_va: []u64, kernel_path: string, libraries: []PseudoKext, selected: []int, unresolved: []Unresolved) -> Result[void, Fail] {
-    mut out := strings.Builder.with_cap(4096)
-    out.write("\{\n \"format\": ")
-    json_str(mut out, fmt)
-    out.write(",\n \"kernel\": ")
+    mut w := json.Writer.with_indent_capacity(1, 4096) or json.Writer.with_indent(1)
+    _ := w.begin_object()
+    _ := w.field_string("format", fmt)
     if kernel_path.len == 0 {
-        out.write("null")
+        _ := w.field_null("kernel")
     } else {
-        json_str(mut out, kernel_path)
+        _ := w.field_string("kernel", kernel_path)
     }
-    out.write(",\n \"segments\": ")
     if !has_layout {
-        out.write("null")
+        _ := w.field_null("segments")
     } else {
-        out.write("\{\n")
+        _ := w.write_key("segments")
+        _ := w.begin_object()
         for kpos in [0, 2, 1, 3, 4, 5] {
             if kpos < 0 || kpos >= KC_SEGMENTS.len || kpos >= kc_va.len {
                 continue
             }
-            if kpos != 0 {
-                out.write(",\n")
-            }
-            json_str_indent(mut out, KC_SEGMENTS[kpos], 2)
-            out.write(": {kc_va[kpos]}")
+            _ := w.field_u64(KC_SEGMENTS[kpos], kc_va[kpos])
         }
-        out.write("\n \}")
+        _ := w.end_object()
     }
-    out.write(",\n \"kexts\": [")
-    if order.len == 0 {
-        out.write("]")
-    } else {
-        out.write("\n")
-        for oi_pos in 0..order.len {
-            oi := order[oi_pos]
-            if oi < 0 || oi >= kexts.len {
-                continue
-            }
-            out.write("  \{\n   \"id\": ")
-            json_str(mut out, kexts[oi].identifier)
-            out.write(",\n   \"bundle\": ")
-            json_str(mut out, kexts[oi].bundle)
-            out.write(",\n   \"load_addr\": {kexts[oi].load_addr}")
-            out.write(",\n   \"exec_size\": {kexts[oi].exec_size}")
-            out.write(",\n   \"kmod_info\": {kexts[oi].kmod_info_va}")
-            out.write(",\n   \"pc_relocs_fixed\": {kexts[oi].pc_relocs_fixed}")
-            out.write(",\n   \"kaslr_relocs\": {kexts[oi].kaslr_offsets.len}")
-            out.write("\n  \}")
-            if oi_pos + 1 < order.len {
-                out.write(",")
-            }
-            out.write("\n")
+    _ := w.write_key("kexts")
+    _ := w.begin_array()
+    for oi_pos in 0..order.len {
+        oi := order[oi_pos]
+        if oi < 0 || oi >= kexts.len {
+            continue
         }
-        out.write(" ]")
+        _ := w.begin_object()
+        _ := w.field_string("id", kexts[oi].identifier)
+        _ := w.field_string("bundle", kexts[oi].bundle)
+        _ := w.field_u64("load_addr", kexts[oi].load_addr)
+        _ := w.field_u64("exec_size", kexts[oi].exec_size)
+        _ := w.field_u64("kmod_info", kexts[oi].kmod_info_va)
+        _ := w.field_i64("pc_relocs_fixed", i64(kexts[oi].pc_relocs_fixed))
+        _ := w.field_i64("kaslr_relocs", i64(kexts[oi].kaslr_offsets.len))
+        _ := w.end_object()
     }
-    out.write(",\n \"library_kexts\": [")
-    if selected.len == 0 {
-        out.write("]")
-    } else {
-        out.write("\n")
-        for sp in 0..selected.len {
-            si := selected[sp]
-            if si < 0 || si >= libraries.len {
-                continue
-            }
-            out.write("  \{\n   \"id\": ")
-            json_str(mut out, libraries[si].identifier)
-            out.write(",\n   \"bundle\": ")
-            json_str(mut out, libraries[si].bundle)
-            out.write(",\n   \"version\": ")
-            v := dict_find_str(libraries[si].info, libraries[si].info.root, "CFBundleVersion")
-            switch v {
-                case Some(x):
-                    json_str(mut out, x)
-                case None:
-                    out.write("null")
-            }
-            out.write(",\n   \"compatible_version\": ")
-            cv := dict_find_str(libraries[si].info, libraries[si].info.root, "OSBundleCompatibleVersion")
-            switch cv {
-                case Some(x):
-                    json_str(mut out, x)
-                case None:
-                    out.write("null")
-            }
-            out.write(",\n   \"required_by\": [")
-            if libraries[si].required_by.len == 0 {
-                out.write("]")
-            } else {
-                out.write("\n")
-                sorted := sort_strings(libraries[si].required_by)
-                for ri in 0..sorted.len {
-                    out.write("    ")
-                    json_str(mut out, sorted[ri])
-                    if ri + 1 < sorted.len {
-                        out.write(",")
-                    }
-                    out.write("\n")
-                }
-                out.write("   ]")
-            }
-            out.write("\n  \}")
-            if sp + 1 < selected.len {
-                out.write(",")
-            }
-            out.write("\n")
+    _ := w.end_array()
+    _ := w.write_key("library_kexts")
+    _ := w.begin_array()
+    for sp in 0..selected.len {
+        si := selected[sp]
+        if si < 0 || si >= libraries.len {
+            continue
         }
-        out.write(" ]")
-    }
-    out.write(",\n \"unresolved\": \{")
-    if unresolved.len == 0 {
-        out.write("\}")
-    } else {
-        for ui in 0..unresolved.len {
-            if ui > 0 {
-                out.write(",")
-            }
-            out.write("\n  ")
-            json_str(mut out, unresolved[ui].id)
-            out.write(": [")
-            mut names := [..]string{}
-            for n in unresolved[ui].names {
-                names.push(n.clone())
-            }
-            sorted := sort_strings(names)
-            for ni in 0..sorted.len {
-                if ni > 0 {
-                    out.write(", ")
-                }
-                json_str(mut out, sorted[ni])
-            }
-            out.write("]")
+        _ := w.begin_object()
+        _ := w.field_string("id", libraries[si].identifier)
+        _ := w.field_string("bundle", libraries[si].bundle)
+        v := dict_find_str(libraries[si].info, libraries[si].info.root, "CFBundleVersion")
+        switch v {
+            case Some(x):
+                _ := w.field_string("version", x)
+            case None:
+                _ := w.field_null("version")
         }
-        out.write("\n \}")
+        cv := dict_find_str(libraries[si].info, libraries[si].info.root, "OSBundleCompatibleVersion")
+        switch cv {
+            case Some(x):
+                _ := w.field_string("compatible_version", x)
+            case None:
+                _ := w.field_null("compatible_version")
+        }
+        _ := w.write_key("required_by")
+        _ := w.begin_array()
+        sorted := sort_strings(libraries[si].required_by)
+        for ri in 0..sorted.len {
+            _ := w.write_string(sorted[ri])
+        }
+        _ := w.end_array()
+        _ := w.end_object()
     }
-    out.write("\n\}")
-    fs.write(path, out.finish()) or {
+    _ := w.end_array()
+    _ := w.write_key("unresolved")
+    _ := w.begin_object()
+    for ui in 0..unresolved.len {
+        _ := w.write_key(unresolved[ui].id)
+        _ := w.begin_array()
+        mut names := list()
+        for n in unresolved[ui].names {
+            names.push(n.clone())
+        }
+        sorted := sort_strings(names)
+        for ni in 0..sorted.len {
+            _ := w.write_string(sorted[ni])
+        }
+        _ := w.end_array()
+    }
+    _ := w.end_object()
+    _ := w.end_object()
+    fs.write(path, w.finish()) or {
         return Err(fail("{path}: cannot write manifest"))
     }
     return

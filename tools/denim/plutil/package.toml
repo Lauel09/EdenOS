@@ -4,5 +4,8 @@ name = "plutil"
 version = "0.1.0"
 targets = ["64-bit"]
 
+[deps]
+json = { path = "../pkgs/json" }
+
 [checks]
 unproved = "error"

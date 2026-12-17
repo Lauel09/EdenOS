@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // xcode-select(1): print or change the active developer directory.
+use json
 use std.args
 use std.fs
 use std.os
@@ -286,15 +287,14 @@ fn list_versions() {
 }
 
 fn json_field(text: string, key: string) -> Option[string] {
-    qneedle := "\"{key}\""
-    i := text.index_of(qneedle)?
-    rest := text[i..]
-    c := rest.index_of(":")?
-    after := rest[c..]
-    q := after.index_of("\"")?
-    value := after[q..].trim_prefix("\"")
-    e := value.index_of("\"")?
-    return value[0..e].clone()
+    raw := []u8(text)
+    doc := json.parse(raw) or _ {
+        return None
+    }
+    s := doc.root(raw).field(key).as_str() or _ {
+        return None
+    }
+    return s
 }
 
 fn archive_source() -> Option[string] {

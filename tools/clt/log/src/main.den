@@ -348,7 +348,7 @@ pub fn cli_run_stats(argv: []string, stats_wire: []u8, now_wall_ns: u64) -> int 
     }
 
     if o.filter.json {
-        print("\{\"boot_id\":\"{st.boot_id:016x}\",\"sources\":\{\"kernel\":{st.src_kernel},\"os_log\":{st.src_os_log},\"signpost\":{st.src_signpost},\"syslog\":{st.src_syslog}\},\"levels\":\{\"debug\":{st.lvl_debug},\"info\":{st.lvl_info},\"default\":{st.lvl_default},\"error\":{st.lvl_error},\"fault\":{st.lvl_fault}\},\"ring_bytes\":{st.ring_bytes},\"ring_count\":{st.ring_count},\"dropped_count\":{st.dropped_count},\"segment_bytes\":{st.segment_bytes},\"segment_count\":{st.segment_count},\"corrupt_records\":{st.corrupt_count}\}")
+        print(elog.format_stats_json(st))
     } else {
         print("boot_id: {st.boot_id:016x}")
         print("sources: kernel={st.src_kernel} os_log={st.src_os_log} signpost={st.src_signpost} syslog={st.src_syslog}")

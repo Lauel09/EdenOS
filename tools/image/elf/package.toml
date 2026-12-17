@@ -2,5 +2,8 @@
 name = "elf"
 version = "0.1.0"
 
+[deps]
+json = { path = "../../denim/pkgs/json" }
+
 [checks]
 unproved = "error"

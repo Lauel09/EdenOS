@@ -1,4 +1,5 @@
 // verify -- structural image verifier (protolang port of tools/image/verify.py).
+use json
 use std.fs
 use std.os
 use std.strings
@@ -530,29 +531,27 @@ fn summarise_efiboot(res: EfiBootRes, path: string) {
     print("  boot          /{b.path} ({b.size} B, {b.machine} {b.subsystem}, entry {hexalt(b.entry_rva)})")
 }
 
-fn json_kernel(mut out: strings.Builder, k: KernelRes) {
+fn write_json_kernel(mut w: json.Writer, k: KernelRes) {
     if !k.found {
-        out.write("null")
+        _ := w.write_null()
         return
     }
-    out.write("\{\n")
-    out.write("            \"path\": ")
-    json_str(mut out, k.path.clone())
-    out.write(",\n            \"size\": {k.size},\n")
-    out.write("            \"entry\": {k.entry},\n")
-    out.write("            \"segments\": {k.segments}\n")
-    out.write("          \}")
+    _ := w.begin_object()
+    _ := w.field_string("path", k.path)
+    _ := w.field_u64("size", k.size)
+    _ := w.field_u64("entry", k.entry)
+    _ := w.field_u64("segments", k.segments)
+    _ := w.end_object()
 }
 
 fn error_json(path: string, err: string) -> string {
-    mut out := strings.Builder.with_cap(256)
-    out.write("\{\n")
-    out.write("  \"path\": ")
-    json_str(mut out, path.clone())
-    out.write(",\n  \"valid\": false,\n  \"error\": ")
-    json_str(mut out, err.clone())
-    out.write("\n\}")
-    return out.finish()
+    mut w := json.Writer.with_indent_capacity(2, 256) or json.Writer.with_indent(2)
+    _ := w.begin_object()
+    _ := w.field_string("path", path)
+    _ := w.field_bool("valid", false)
+    _ := w.field_string("error", err)
+    _ := w.end_object()
+    return w.finish()
 }
 
 fn fail_out(a: Args, msg: string) {
@@ -564,247 +563,176 @@ fn fail_out(a: Args, msg: string) {
 }
 
 fn iso_json(res: IsoRes, path: string) -> string {
-    mut out := strings.Builder.with_cap(1024)
-    out.write("\{\n")
-    out.write("  \"valid\": true,\n")
-    out.write("  \"format\": \"iso9660\",\n")
-    out.write("  \"path\": ")
-    json_str(mut out, path.clone())
-    out.write(",\n  \"volume_id\": ")
-    json_str(mut out, res.volume_id.clone())
-    out.write(",\n  \"sectors\": {res.sectors},\n")
-    out.write("  \"bytes\": {res.nbytes},\n")
-    out.write("  \"root_entries\": {res.files.len},\n")
-    out.write("  \"files\": ")
-    if res.files.len == 0 {
-        out.write("[]")
-    } else {
-        out.write("[\n")
-        for i in 0..res.files.len {
-            f := res.files[i].clone()
-            if i > 0 {
-                out.write(",\n")
-            }
-            out.write("    \{\n")
-            out.write("      \"path\": ")
-            json_str(mut out, f.path.clone())
-            out.write(",\n      \"lba\": {f.lba},\n")
-            out.write("      \"size\": {f.size}\n")
-            out.write("    \}")
-        }
-        out.write("\n  ]")
+    mut w := json.Writer.with_indent_capacity(2, 1024) or json.Writer.with_indent(2)
+    _ := w.begin_object()
+    _ := w.field_bool("valid", true)
+    _ := w.field_string("format", "iso9660")
+    _ := w.field_string("path", path)
+    _ := w.field_string("volume_id", res.volume_id)
+    _ := w.field_u64("sectors", res.sectors)
+    _ := w.field_u64("bytes", res.nbytes)
+    _ := w.field_i64("root_entries", i64(res.files.len))
+    _ := w.write_key("files")
+    _ := w.begin_array()
+    for i in 0..res.files.len {
+        f := res.files[i].clone()
+        _ := w.begin_object()
+        _ := w.field_string("path", f.path)
+        _ := w.field_u64("lba", f.lba)
+        _ := w.field_u64("size", f.size)
+        _ := w.end_object()
     }
-    out.write(",\n  \"boot\": ")
+    _ := w.end_array()
+    _ := w.write_key("boot")
     if !res.boot_found {
-        out.write("null")
+        _ := w.write_null()
     } else {
         b := res.boot.clone()
-        out.write("\{\n")
-        out.write("    \"catalog_lba\": {b.catalog_lba},\n")
-        out.write("    \"platform\": {b.platform},\n")
-        out.write("    \"entries\": ")
-        if b.entries.len == 0 {
-            out.write("[]")
-        } else {
-            out.write("[\n")
-            for ei in 0..b.entries.len {
-                e := b.entries[ei].clone()
-                if ei > 0 {
-                    out.write(",\n")
-                }
-                out.write("      \{\n")
-                out.write("        \"kind\": ")
-                json_str(mut out, e.kind.clone())
-                out.write(",\n        \"bootable\": ")
-                if e.bootable {
-                    out.write("true")
-                } else {
-                    out.write("false")
-                }
-                out.write(",\n        \"media\": {e.media},\n")
-                out.write("        \"load_segment\": {e.load_segment},\n")
-                out.write("        \"load_sectors\": {e.load_sectors},\n")
-                out.write("        \"load_lba\": {e.load_lba}")
-                if e.has_warning {
-                    out.write(",\n        \"warning\": ")
-                    json_str(mut out, e.warning.clone())
-                }
-                if e.has_payload {
-                    p := e.payload.clone()
-                    out.write(",\n        \"payload\": \{\n")
-                    out.write("          \"path\": ")
-                    json_str(mut out, p.path.clone())
-                    out.write(",\n          \"size\": {p.size},\n")
-                    out.write("          \"format\": \"fat16\",\n")
-                    out.write("          \"kernel\": ")
-                    json_kernel(mut out, p.kernel.clone())
-                    out.write(",\n          \"boot\": ")
-                    json_str(mut out, p.boot.clone())
-                    out.write(",\n          \"machine\": ")
-                    json_str(mut out, p.machine.clone())
-                    out.write(",\n          \"subsystem\": ")
-                    json_str(mut out, p.subsystem.clone())
-                    out.write(",\n          \"entry_rva\": {p.entry_rva}\n")
-                    out.write("        \}")
-                }
-                out.write("\n      \}")
+        _ := w.begin_object()
+        _ := w.field_u64("catalog_lba", b.catalog_lba)
+        _ := w.field_u64("platform", b.platform)
+        _ := w.write_key("entries")
+        _ := w.begin_array()
+        for ei in 0..b.entries.len {
+            e := b.entries[ei].clone()
+            _ := w.begin_object()
+            _ := w.field_string("kind", e.kind)
+            _ := w.field_bool("bootable", e.bootable)
+            _ := w.field_u64("media", e.media)
+            _ := w.field_u64("load_segment", e.load_segment)
+            _ := w.field_u64("load_sectors", e.load_sectors)
+            _ := w.field_u64("load_lba", e.load_lba)
+            if e.has_warning {
+                _ := w.field_string("warning", e.warning)
             }
-            out.write("\n    ]")
+            if e.has_payload {
+                p := e.payload.clone()
+                _ := w.write_key("payload")
+                _ := w.begin_object()
+                _ := w.field_string("path", p.path)
+                _ := w.field_u64("size", p.size)
+                _ := w.field_string("format", "fat16")
+                _ := w.write_key("kernel")
+                write_json_kernel(mut w, p.kernel.clone())
+                _ := w.field_string("boot", p.boot)
+                _ := w.field_string("machine", p.machine)
+                _ := w.field_string("subsystem", p.subsystem)
+                _ := w.field_u64("entry_rva", p.entry_rva)
+                _ := w.end_object()
+            }
+            _ := w.end_object()
         }
-        out.write("\n  \}")
+        _ := w.end_array()
+        _ := w.end_object()
     }
-    out.write(",\n  \"problems\": []\n\}")
-    return out.finish()
+    _ := w.write_key("problems")
+    _ := w.begin_array()
+    _ := w.end_array()
+    _ := w.end_object()
+    return w.finish()
 }
 
-fn json_efi_images(mut out: strings.Builder, images: [..]EfiImage, indent: string) {
-    if images.len == 0 {
-        out.write("[]")
-        return
-    }
-    out.write("[\n")
+fn write_json_efi_images(mut w: json.Writer, images: []EfiImage) {
+    _ := w.begin_array()
     for i in 0..images.len {
         e := images[i].clone()
-        if i > 0 {
-            out.write(",\n")
-        }
-        out.write("{indent}  \{\n")
-        out.write("{indent}    \"path\": ")
-        json_str(mut out, e.path.clone())
-        out.write(",\n{indent}    \"machine\": ")
-        json_str(mut out, e.machine.clone())
-        out.write(",\n{indent}    \"subsystem\": ")
-        json_str(mut out, e.subsystem.clone())
-        out.write(",\n{indent}    \"entry_rva\": {e.entry_rva},\n")
-        out.write("{indent}    \"size\": {e.size}\n")
-        out.write("{indent}  \}")
+        _ := w.begin_object()
+        _ := w.field_string("path", e.path)
+        _ := w.field_string("machine", e.machine)
+        _ := w.field_string("subsystem", e.subsystem)
+        _ := w.field_u64("entry_rva", e.entry_rva)
+        _ := w.field_u64("size", e.size)
+        _ := w.end_object()
     }
-    out.write("\n{indent}]")
+    _ := w.end_array()
 }
 
 fn img_json(res: ImgRes, path: string) -> string {
-    mut out := strings.Builder.with_cap(1024)
-    out.write("\{\n")
-    out.write("  \"valid\": true,\n")
-    out.write("  \"format\": \"gpt-fat16\",\n")
-    out.write("  \"path\": ")
-    json_str(mut out, path.clone())
-    out.write(",\n  \"sectors\": {res.sectors},\n")
-    out.write("  \"bytes\": {res.nbytes},\n")
-    out.write("  \"partitions\": ")
-    if res.partitions.len == 0 {
-        out.write("[]")
-    } else {
-        out.write("[\n")
-        for i in 0..res.partitions.len {
-            p := res.partitions[i].clone()
-            if i > 0 {
-                out.write(",\n")
-            }
-            out.write("    \{\n")
-            out.write("      \"index\": {p.index},\n")
-            out.write("      \"type_guid\": ")
-            json_str(mut out, p.type_guid.clone())
-            out.write(",\n      \"is_esp\": ")
-            if p.is_esp {
-                out.write("true")
-            } else {
-                out.write("false")
-            }
-            out.write(",\n      \"start_lba\": {p.start},\n")
-            out.write("      \"end_lba\": {p.end},\n")
-            out.write("      \"sectors\": {p.sectors},\n")
-            out.write("      \"name\": ")
-            json_str(mut out, p.name.clone())
-            out.write("\n    \}")
-        }
-        out.write("\n  ]")
+    mut w := json.Writer.with_indent_capacity(2, 1024) or json.Writer.with_indent(2)
+    _ := w.begin_object()
+    _ := w.field_bool("valid", true)
+    _ := w.field_string("format", "gpt-fat16")
+    _ := w.field_string("path", path)
+    _ := w.field_u64("sectors", res.sectors)
+    _ := w.field_u64("bytes", res.nbytes)
+    _ := w.write_key("partitions")
+    _ := w.begin_array()
+    for i in 0..res.partitions.len {
+        p := res.partitions[i].clone()
+        _ := w.begin_object()
+        _ := w.field_i64("index", i64(p.index))
+        _ := w.field_string("type_guid", p.type_guid)
+        _ := w.field_bool("is_esp", p.is_esp)
+        _ := w.field_u64("start_lba", p.start)
+        _ := w.field_u64("end_lba", p.end)
+        _ := w.field_u64("sectors", p.sectors)
+        _ := w.field_string("name", p.name)
+        _ := w.end_object()
     }
+    _ := w.end_array()
     esp := res.esp.clone()
-    out.write(",\n  \"esp\": \{\n")
-    out.write("    \"label\": ")
-    json_str(mut out, esp.label.clone())
-    out.write(",\n    \"cluster_count\": {esp.cluster_count},\n")
-    out.write("    \"sectors_per_cluster\": {esp.sectors_per_cluster},\n")
-    out.write("    \"sectors_per_fat\": {esp.sectors_per_fat},\n")
-    out.write("    \"files\": ")
-    if esp.files.len == 0 {
-        out.write("[]")
-    } else {
-        out.write("[\n")
-        for i in 0..esp.files.len {
-            f := esp.files[i].clone()
-            if i > 0 {
-                out.write(",\n")
-            }
-            out.write("      \{\n")
-            out.write("        \"path\": ")
-            json_str(mut out, f.path.clone())
-            out.write(",\n        \"size\": {f.size}\n")
-            out.write("      \}")
-        }
-        out.write("\n    ]")
+    _ := w.write_key("esp")
+    _ := w.begin_object()
+    _ := w.field_string("label", esp.label)
+    _ := w.field_i64("cluster_count", i64(esp.cluster_count))
+    _ := w.field_i64("sectors_per_cluster", i64(esp.sectors_per_cluster))
+    _ := w.field_i64("sectors_per_fat", i64(esp.sectors_per_fat))
+    _ := w.write_key("files")
+    _ := w.begin_array()
+    for i in 0..esp.files.len {
+        f := esp.files[i].clone()
+        _ := w.begin_object()
+        _ := w.field_string("path", f.path)
+        _ := w.field_u64("size", f.size)
+        _ := w.end_object()
     }
-    out.write(",\n    \"free_clusters\": {esp.free_clusters},\n")
-    out.write("    \"kernel\": ")
-    if !res.kernel.found {
-        out.write("null")
-    } else {
-        k := res.kernel.clone()
-        out.write("\{\n")
-        out.write("      \"path\": ")
-        json_str(mut out, k.path.clone())
-        out.write(",\n      \"size\": {k.size},\n")
-        out.write("      \"entry\": {k.entry},\n")
-        out.write("      \"segments\": {k.segments}\n")
-        out.write("    \}")
-    }
-    out.write(",\n    \"efi_images\": ")
-    json_efi_images(mut out, res.efi_images.clone(), "    ")
-    out.write("\n  \},\n  \"problems\": []\n\}")
-    return out.finish()
+    _ := w.end_array()
+    _ := w.field_u64("free_clusters", esp.free_clusters)
+    _ := w.write_key("kernel")
+    write_json_kernel(mut w, res.kernel.clone())
+    _ := w.write_key("efi_images")
+    write_json_efi_images(mut w, res.efi_images)
+    _ := w.end_object()
+    _ := w.write_key("problems")
+    _ := w.begin_array()
+    _ := w.end_array()
+    _ := w.end_object()
+    return w.finish()
 }
 
 fn efiboot_json(res: EfiBootRes, path: string) -> string {
-    mut out := strings.Builder.with_cap(1024)
-    out.write("\{\n")
-    out.write("  \"valid\": true,\n")
-    out.write("  \"format\": \"fat16-efiboot\",\n")
-    out.write("  \"path\": ")
-    json_str(mut out, path.clone())
-    out.write(",\n  \"bytes\": {res.nbytes},\n")
-    out.write("  \"files\": ")
-    if res.files.len == 0 {
-        out.write("[]")
-    } else {
-        out.write("[\n")
-        for i in 0..res.files.len {
-            f := res.files[i].clone()
-            if i > 0 {
-                out.write(",\n")
-            }
-            out.write("    \{\n")
-            out.write("      \"path\": ")
-            json_str(mut out, f.path.clone())
-            out.write(",\n      \"size\": {f.size}\n")
-            out.write("    \}")
-        }
-        out.write("\n  ]")
+    mut w := json.Writer.with_indent_capacity(2, 1024) or json.Writer.with_indent(2)
+    _ := w.begin_object()
+    _ := w.field_bool("valid", true)
+    _ := w.field_string("format", "fat16-efiboot")
+    _ := w.field_string("path", path)
+    _ := w.field_u64("bytes", res.nbytes)
+    _ := w.write_key("files")
+    _ := w.begin_array()
+    for i in 0..res.files.len {
+        f := res.files[i].clone()
+        _ := w.begin_object()
+        _ := w.field_string("path", f.path)
+        _ := w.field_u64("size", f.size)
+        _ := w.end_object()
     }
-    out.write(",\n  \"efi_images\": ")
-    json_efi_images(mut out, res.efi_images.clone(), "  ")
+    _ := w.end_array()
+    _ := w.write_key("efi_images")
+    write_json_efi_images(mut w, res.efi_images)
     b := res.boot.clone()
-    out.write(",\n  \"boot\": \{\n")
-    out.write("    \"path\": ")
-    json_str(mut out, b.path.clone())
-    out.write(",\n    \"machine\": ")
-    json_str(mut out, b.machine.clone())
-    out.write(",\n    \"subsystem\": ")
-    json_str(mut out, b.subsystem.clone())
-    out.write(",\n    \"entry_rva\": {b.entry_rva},\n")
-    out.write("    \"size\": {b.size}\n")
-    out.write("  \},\n  \"problems\": []\n\}")
-    return out.finish()
+    _ := w.write_key("boot")
+    _ := w.begin_object()
+    _ := w.field_string("path", b.path)
+    _ := w.field_string("machine", b.machine)
+    _ := w.field_string("subsystem", b.subsystem)
+    _ := w.field_u64("entry_rva", b.entry_rva)
+    _ := w.field_u64("size", b.size)
+    _ := w.end_object()
+    _ := w.write_key("problems")
+    _ := w.begin_array()
+    _ := w.end_array()
+    _ := w.end_object()
+    return w.finish()
 }
 
 fn run(argv: []string) -> int in 0..=255 {

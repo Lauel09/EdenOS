@@ -1,4 +1,5 @@
 // disk -- two-partition MBR packer/verifier (protolang port of tools/image/disk.py).
+use json
 use std.fs
 use std.math
 use std.io
@@ -1113,45 +1114,36 @@ fn match_stream(r: Result[io.Stream, fs.Error]
 
 fn json_report(a: Args, b: []u8, live_parts: []PartEnt, fat: FatInfo
     hfs: HfsInfo) -> string {
-    mut out := strings.Builder.with_cap(1024)
-    out.write("\{\n")
-    out.write("  \"esp\": \{\n")
-    out.write("    \"files\": {fat.files.len},\n")
-    out.write("    \"label\": ")
-    json_str(mut out, fat.label.clone())
-    out.write("\n  \},\n")
-    out.write("  \"hfs\": \{\n")
-    out.write("    \"entries\": {hfs.entries},\n")
-    out.write("    \"files\": {hfs.file_count},\n")
-    out.write("    \"folders\": {hfs.folder_count},\n")
-    out.write("    \"mbr\": true\n")
-    out.write("  \},\n")
-    out.write("  \"image\": ")
-    json_str(mut out, a.image.clone())
-    out.write(",\n")
-    out.write("  \"image_bytes\": {b.len},\n")
-    out.write("  \"partitions\": ")
-    if live_parts.len == 0 {
-        out.write("[]")
-    } else {
-        out.write("[\n")
-        for li in 0..live_parts.len {
-            part := live_parts[li].clone()
-            out.write("    \{\n")
-            out.write("      \"index\": {part.idx},\n")
-            out.write("      \"sectors\": {part.count},\n")
-            out.write("      \"start_lba\": {part.start},\n")
-            out.write("      \"type\": \"0x{hex02(part.typ)}\"\n")
-            if math.sat_add(li, 1) < live_parts.len {
-                out.write("    \},\n")
-            } else {
-                out.write("    \}\n")
-            }
-        }
-        out.write("  ]")
+    mut w := json.Writer.with_indent_capacity(2, 1024) or json.Writer.with_indent(2)
+    _ := w.begin_object()
+    _ := w.write_key("esp")
+    _ := w.begin_object()
+    _ := w.field_i64("files", i64(fat.files.len))
+    _ := w.field_string("label", fat.label)
+    _ := w.end_object()
+    _ := w.write_key("hfs")
+    _ := w.begin_object()
+    _ := w.field_u64("entries", hfs.entries)
+    _ := w.field_u64("files", hfs.file_count)
+    _ := w.field_u64("folders", hfs.folder_count)
+    _ := w.field_bool("mbr", true)
+    _ := w.end_object()
+    _ := w.field_string("image", a.image)
+    _ := w.field_i64("image_bytes", i64(b.len))
+    _ := w.write_key("partitions")
+    _ := w.begin_array()
+    for li in 0..live_parts.len {
+        part := live_parts[li].clone()
+        _ := w.begin_object()
+        _ := w.field_i64("index", i64(part.idx))
+        _ := w.field_u64("sectors", part.count)
+        _ := w.field_u64("start_lba", part.start)
+        _ := w.field_string("type", "0x{hex02(part.typ)}")
+        _ := w.end_object()
     }
-    out.write("\n\}")
-    return out.finish()
+    _ := w.end_array()
+    _ := w.end_object()
+    return w.finish()
 }
 
 fn do_verify(a: Args) -> Result[void, Fail] {

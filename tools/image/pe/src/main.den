@@ -1,4 +1,5 @@
 // pe -- PE32+ UEFI validator (Denim port of tools/image/pe.py).
+use json
 use std.fs
 use std.math
 use std.os
@@ -250,58 +251,6 @@ fn py_repr(s: string) -> string {
     return out.finish()
 }
 
-fn json_escape(mut out: strings.Builder, s: string) {
-    b := []u8(s)
-    mut i := 0
-    for _ in 0..b.len {
-        if i < 0 || i >= b.len {
-            break
-        }
-        d := decode_utf8(b, i)
-        mut step := 1
-        if d.ok {
-            step = d.nb
-            if step < 1 || step > 4 {
-                step = 1
-            }
-        }
-        if !d.ok {
-            out.write("\\udc{b[i]:02x}")
-        } else if d.cp == u32(34) {
-            out.write("\\\"")
-        } else if d.cp == u32(92) {
-            out.write("\\\\")
-        } else if d.cp == u32(10) {
-            out.write("\\n")
-        } else if d.cp == u32(13) {
-            out.write("\\r")
-        } else if d.cp == u32(9) {
-            out.write("\\t")
-        } else if d.cp == u32(8) {
-            out.write("\\b")
-        } else if d.cp == u32(12) {
-            out.write("\\f")
-        } else if d.cp < u32(0x20) || d.cp == u32(0x7f) {
-            out.write("\\u{d.cp:04x}")
-        } else if d.cp < u32(0x7f) {
-            out.write(slice_b(b, i, math.sat_add(i, 1)))
-        } else if d.cp <= u32(0xFFFF) {
-            out.write("\\u{d.cp:04x}")
-        } else {
-            rest := d.cp - u32(0x10000)
-            hi := u32(0xD800) + (rest >> 10)
-            lo := u32(0xDC00) + (rest & u32(0x3FF))
-            out.write("\\u{hi:04x}\\u{lo:04x}")
-        }
-        i = math.sat_add(i, step)
-    }
-}
-
-fn json_str(mut out: strings.Builder, s: string) {
-    out.write("\"")
-    json_escape(mut out, s)
-    out.write("\"")
-}
 
 fn hex_digits(v: u64) -> string {
     if v == u64(0) {
@@ -1177,7 +1126,7 @@ fn parse_pe(data: string) -> Result[Info, Fail] {
         characteristics: characteristics,
         exec_image: (characteristics & u64(0x0002)) != u64(0),
         dll: (characteristics & u64(0x2000)) != u64(0),
-        sections: sections, dirs: dirs, nbytes: len_n}
+        sections: own sections, dirs: own dirs, nbytes: len_n}
 }
 
 fn validate_file(path: string, a: Args) -> Result[Info, Fail] {
@@ -1239,94 +1188,54 @@ fn print_summary(info: Info) {
 }
 
 fn json_report(info: Info) -> string {
-    mut out := strings.Builder.with_cap(1024)
-    out.write("\{\n")
-    out.write("  \"bytes\": {info.nbytes},\n")
-    out.write("  \"characteristics\": {info.characteristics},\n")
-    out.write("  \"data_directories\": ")
-    if info.dirs.len == 0 {
-        out.write("[]")
-    } else {
-        out.write("[\n")
-        for di in 0..info.dirs.len {
-            d := info.dirs[di].clone()
-            if di > 0 {
-                out.write(",\n")
-            }
-            out.write("    \{\n")
-            out.write("      \"index\": {d.idx},\n")
-            out.write("      \"name\": ")
-            json_str(mut out, d.name.clone())
-            out.write(",\n      \"rva\": {d.rva},\n")
-            out.write("      \"size\": {d.size}\n")
-            out.write("    \}")
-        }
-        out.write("\n  ]")
+    mut w := json.Writer.with_indent_capacity(2, 1024) or json.Writer.with_indent(2)
+    _ := w.begin_object()
+    _ := w.field_i64("bytes", i64(info.nbytes))
+    _ := w.field_u64("characteristics", info.characteristics)
+    _ := w.write_key("data_directories")
+    _ := w.begin_array()
+    for di in 0..info.dirs.len {
+        d := info.dirs[di].clone()
+        _ := w.begin_object()
+        _ := w.field_i64("index", i64(d.idx))
+        _ := w.field_string("name", d.name)
+        _ := w.field_u64("rva", d.rva)
+        _ := w.field_u64("size", d.size)
+        _ := w.end_object()
     }
-    out.write(",\n  \"dll\": ")
-    if info.dll {
-        out.write("true")
-    } else {
-        out.write("false")
+    _ := w.end_array()
+    _ := w.field_bool("dll", info.dll)
+    _ := w.field_u64("entry_rva", info.entry_rva)
+    _ := w.field_string("entry_section", info.entry_section)
+    _ := w.field_bool("executable_image", info.exec_image)
+    _ := w.field_u64("file_alignment", info.file_align)
+    _ := w.field_string("format", "pe32+")
+    _ := w.field_u64("image_base", info.image_base)
+    _ := w.field_u64("image_size", info.image_size)
+    _ := w.field_u64("machine", info.machine)
+    _ := w.field_string("machine_name", info.mname)
+    _ := w.field_string("path", info.file)
+    _ := w.field_u64("section_alignment", info.section_align)
+    _ := w.write_key("sections")
+    _ := w.begin_array()
+    for si in 0..info.sections.len {
+        s := info.sections[si].clone()
+        _ := w.begin_object()
+        _ := w.field_bool("executable", s.exec)
+        _ := w.field_string("name", s.name)
+        _ := w.field_u64("raw_offset", s.rawptr)
+        _ := w.field_u64("raw_size", s.rawsize)
+        _ := w.field_u64("virtual_address", s.vaddr)
+        _ := w.field_u64("virtual_size", s.vsize)
+        _ := w.end_object()
     }
-    out.write(",\n  \"entry_rva\": {info.entry_rva},\n")
-    out.write("  \"entry_section\": ")
-    json_str(mut out, info.entry_section.clone())
-    out.write(",\n  \"executable_image\": ")
-    if info.exec_image {
-        out.write("true")
-    } else {
-        out.write("false")
-    }
-    out.write(",\n  \"file_alignment\": {info.file_align},\n")
-    out.write("  \"format\": \"pe32+\",\n")
-    out.write("  \"image_base\": {info.image_base},\n")
-    out.write("  \"image_size\": {info.image_size},\n")
-    out.write("  \"machine\": {info.machine},\n")
-    out.write("  \"machine_name\": ")
-    json_str(mut out, info.mname.clone())
-    out.write(",\n  \"path\": ")
-    json_str(mut out, info.file.clone())
-    out.write(",\n  \"section_alignment\": {info.section_align},\n")
-    out.write("  \"sections\": ")
-    if info.sections.len == 0 {
-        out.write("[]")
-    } else {
-        out.write("[\n")
-        for si in 0..info.sections.len {
-            s := info.sections[si].clone()
-            if si > 0 {
-                out.write(",\n")
-            }
-            out.write("    \{\n")
-            out.write("      \"executable\": ")
-            if s.exec {
-                out.write("true")
-            } else {
-                out.write("false")
-            }
-            out.write(",\n      \"name\": ")
-            json_str(mut out, s.name.clone())
-            out.write(",\n      \"raw_offset\": {s.rawptr},\n")
-            out.write("      \"raw_size\": {s.rawsize},\n")
-            out.write("      \"virtual_address\": {s.vaddr},\n")
-            out.write("      \"virtual_size\": {s.vsize}\n")
-            out.write("    \}")
-        }
-        out.write("\n  ]")
-    }
-    out.write(",\n  \"size_of_headers\": {info.size_of_headers},\n")
-    out.write("  \"subsystem\": {info.subsystem},\n")
-    out.write("  \"subsystem_name\": ")
-    json_str(mut out, info.sname.clone())
-    out.write(",\n  \"uefi\": ")
-    if info.uefi {
-        out.write("true")
-    } else {
-        out.write("false")
-    }
-    out.write("\n\}\n")
-    return out.finish()
+    _ := w.end_array()
+    _ := w.field_u64("size_of_headers", info.size_of_headers)
+    _ := w.field_u64("subsystem", info.subsystem)
+    _ := w.field_string("subsystem_name", info.sname)
+    _ := w.field_bool("uefi", info.uefi)
+    _ := w.end_object()
+    return "{w.finish()}\n"
 }
 
 fn run(argv: []string) -> Result[int in 0..=255, Fail] {

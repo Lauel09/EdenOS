@@ -205,58 +205,6 @@ fn py_repr(s: string) -> string {
     return out.finish()
 }
 
-fn json_escape(mut out: strings.Builder, s: string) {
-    b := []u8(s)
-    mut i := 0
-    for _ in 0..b.len {
-        if i < 0 || i >= b.len {
-            break
-        }
-        d := decode_utf8(b, i)
-        mut step := 1
-        if d.ok {
-            step = d.nb
-            if step < 1 || step > 4 {
-                step = 1
-            }
-        }
-        if !d.ok {
-            out.write("\\udc{b[i]:02x}")
-        } else if d.cp == u32(34) {
-            out.write("\\\"")
-        } else if d.cp == u32(92) {
-            out.write("\\\\")
-        } else if d.cp == u32(10) {
-            out.write("\\n")
-        } else if d.cp == u32(13) {
-            out.write("\\r")
-        } else if d.cp == u32(9) {
-            out.write("\\t")
-        } else if d.cp == u32(8) {
-            out.write("\\b")
-        } else if d.cp == u32(12) {
-            out.write("\\f")
-        } else if d.cp < u32(0x20) || d.cp == u32(0x7f) {
-            out.write("\\u{d.cp:04x}")
-        } else if d.cp < u32(0x7f) {
-            out.write(slice_b(b, i, math.sat_add(i, 1)))
-        } else if d.cp <= u32(0xFFFF) {
-            out.write("\\u{d.cp:04x}")
-        } else {
-            rest := d.cp - u32(0x10000)
-            hi := u32(0xD800) + (rest >> 10)
-            lo := u32(0xDC00) + (rest & u32(0x3FF))
-            out.write("\\u{hi:04x}\\u{lo:04x}")
-        }
-        i = math.sat_add(i, step)
-    }
-}
-
-fn json_str(mut out: strings.Builder, s: string) {
-    out.write("\"")
-    json_escape(mut out, s)
-    out.write("\"")
-}
 
 fn hex_digits(v: u64) -> string {
     if v == u64(0) {

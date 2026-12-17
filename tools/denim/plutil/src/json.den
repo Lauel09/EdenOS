@@ -1,379 +1,102 @@
 // SPDX-License-Identifier: MPL-2.0
-// JSON parser and serializer for plutil.
+// JSON adapter for plutil backed by the in-repo strict Denim json package.
+use json
 use std.math
-use std.strings
 
-struct JsonCursor {
-    b: [..]u8
-    pos: int
-}
-
-impl JsonCursor {
-    fn new(data: []u8) -> JsonCursor {
-        mut copy := list()
-        copy.reserve(data.len)
-        for i in 0..data.len {
-            copy.push(data[i])
-        }
-        return JsonCursor{b: own copy, pos: 0}
-    }
-
-    fn eof(self) -> bool {
-        return self.pos < 0 || self.pos >= self.b.len
-    }
-
-    fn peek(self) -> u8 {
-        if self.pos < 0 || self.pos >= self.b.len {
-            return 0
-        }
-        return self.b[self.pos]
-    }
-
-    fn skip_ws(mut self) {
-        for _ in 0..self.b.len {
-            if self.eof() {
-                break
-            }
-            c := self.peek()
-            if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
-                self.pos = math.sat_add(self.pos, 1)
-            } else {
-                break
-            }
-        }
-    }
-
-    fn eat_literal(mut self, lit: string) -> bool {
-        lb := []u8(lit)
-        if self.pos < 0 || math.sat_add(self.pos, lb.len) > self.b.len {
-            return false
-        }
-        for i in 0..lb.len {
-            idx := math.sat_add(self.pos, i)
-            if idx < 0 || idx >= self.b.len || self.b[idx] != lb[i] {
-                return false
-            }
-        }
-        self.pos = math.sat_add(self.pos, lb.len)
-        return true
-    }
-}
-
-fn hex_nibble(c: u8) -> int {
-    if c >= '0' && c <= '9' {
-        return int(c) - int(u8('0'))
-    }
-    if c >= 'a' && c <= 'f' {
-        return math.sat_add(int(c) - int(u8('a')), 10)
-    }
-    if c >= 'A' && c <= 'F' {
-        return math.sat_add(int(c) - int(u8('A')), 10)
-    }
-    return -1
-}
-
-fn parse_json_string(mut cur: JsonCursor) -> Result[string, PlistError] {
-    cur.skip_ws()
-    if cur.eof() || cur.peek() != '"' {
-        return Err(perr("expected '\"' in JSON"))
-    }
-    cur.pos = math.sat_add(cur.pos, 1)
-    mut out := list()
-    for _ in 0..cur.b.len {
-        if cur.eof() {
-            return Err(perr("unterminated JSON string"))
-        }
-        c := cur.peek()
-        cur.pos = math.sat_add(cur.pos, 1)
-        if c == '"' {
-            return out.raw_str().clone()
-        }
-        if c == '\\' {
-            if cur.eof() {
-                return Err(perr("unterminated JSON escape"))
-            }
-            esc := cur.peek()
-            cur.pos = math.sat_add(cur.pos, 1)
-            if esc == '"' || esc == '\\' || esc == '/' {
-                out.push(esc)
-            } else if esc == 'b' {
-                out.push(8)
-            } else if esc == 'f' {
-                out.push(12)
-            } else if esc == 'n' {
-                out.push('\n')
-            } else if esc == 'r' {
-                out.push('\r')
-            } else if esc == 't' {
-                out.push('\t')
-            } else if esc == 'u' {
-                mut cp := w32(0)
-                for _ in 0..4 {
-                    if cur.eof() {
-                        return Err(perr("truncated \\u escape in JSON"))
-                    }
-                    nib := hex_nibble(cur.peek())
-                    if nib < 0 {
-                        return Err(perr("invalid hex in \\u escape"))
-                    }
-                    cp = (cp << 4) | w32(nib)
-                    cur.pos = math.sat_add(cur.pos, 1)
-                }
-                push_utf8_cp(mut out, u32(cp))
-            } else {
-                return Err(perr("invalid JSON escape"))
-            }
-        } else {
-            out.push(c)
-        }
-    }
-    return Err(perr("unterminated JSON string"))
-}
-
-fn parse_json_value(mut cur: JsonCursor, depth: int, mut doc: PlistDoc) -> Result[int, PlistError] {
-    if depth > 128 {
-        return Err(perr("JSON nesting too deep"))
-    }
-    cur.skip_ws()
-    if cur.eof() {
-        return Err(perr("unexpected end of JSON"))
-    }
-    c := cur.peek()
-    if c == '"' {
-        s := parse_json_string(mut cur)?
-        return doc.add(.Str(own s))
-    }
-    if c == 't' {
-        if cur.eat_literal("true") {
-            return doc.add(.Bool(true))
-        }
-        return Err(perr("invalid JSON literal"))
-    }
-    if c == 'f' {
-        if cur.eat_literal("false") {
-            return doc.add(.Bool(false))
-        }
-        return Err(perr("invalid JSON literal"))
-    }
-    if c == 'n' {
-        if cur.eat_literal("null") {
+fn dom_to_plist(dom: json.Dom, mut doc: PlistDoc) -> Result[int, PlistError] {
+    switch dom {
+        case .Null:
             return doc.add(.Null)
-        }
-        return Err(perr("invalid JSON literal"))
-    }
-    if c == '[' {
-        cur.pos = math.sat_add(cur.pos, 1)
-        cur.skip_ws()
-        mut items := list()
-        if !cur.eof() && cur.peek() == ']' {
-            cur.pos = math.sat_add(cur.pos, 1)
-            return doc.add(.Array(own items))
-        }
-        next_d := math.sat_add(depth, 1)
-        for _ in 0..cur.b.len {
-            child := parse_json_value(mut cur, next_d, mut doc)?
-            items.push(child)
-            cur.skip_ws()
-            if cur.eof() {
-                return Err(perr("unterminated JSON array"))
+        case .Bool(v):
+            return doc.add(.Bool(v))
+        case .Int(v):
+            return doc.add(.Int(v))
+        case .Float(v):
+            return doc.add(.Real(v))
+        case .String(s):
+            return doc.add(.Str(s.clone()))
+        case .Array(items):
+            mut out := list()
+            out.reserve(items.len)
+            for i in 0..items.len {
+                child := dom_to_plist(items[i], mut doc)?
+                out.push(child)
             }
-            sep := cur.peek()
-            if sep == ',' {
-                cur.pos = math.sat_add(cur.pos, 1)
-                continue
-            }
-            if sep == ']' {
-                cur.pos = math.sat_add(cur.pos, 1)
-                return doc.add(.Array(own items))
-            }
-            return Err(perr("expected ',' or ']' in JSON array"))
-        }
-        return Err(perr("unterminated JSON array"))
-    }
-    if c == '{' {
-        cur.pos = math.sat_add(cur.pos, 1)
-        cur.skip_ws()
-        mut keys := list()
-        mut vals := list()
-        if !cur.eof() && cur.peek() == '}' {
-            cur.pos = math.sat_add(cur.pos, 1)
-            return doc.add(.Dict(own keys, own vals))
-        }
-        next_d := math.sat_add(depth, 1)
-        for _ in 0..cur.b.len {
-            k := parse_json_string(mut cur)?
-            cur.skip_ws()
-            if cur.eof() || cur.peek() != ':' {
-                return Err(perr("expected ':' in JSON object"))
-            }
-            cur.pos = math.sat_add(cur.pos, 1)
-            vid := parse_json_value(mut cur, next_d, mut doc)?
-            mut replaced := false
-            for ki in 0..keys.len {
-                if keys[ki] == k && ki < vals.len {
-                    vals[ki] = vid
-                    replaced = true
-                    break
-                }
-            }
-            if !replaced {
-                keys.push(own k)
+            return doc.add(.Array(own out))
+        case .Object(fields):
+            mut keys := list()
+            mut vals := list()
+            keys.reserve(fields.len)
+            vals.reserve(fields.len)
+            for i in 0..fields.len {
+                vid := dom_to_plist(fields[i].value, mut doc)?
+                keys.push(fields[i].key.clone())
                 vals.push(vid)
             }
-            cur.skip_ws()
-            if cur.eof() {
-                return Err(perr("unterminated JSON object"))
-            }
-            sep := cur.peek()
-            if sep == ',' {
-                cur.pos = math.sat_add(cur.pos, 1)
-                continue
-            }
-            if sep == '}' {
-                cur.pos = math.sat_add(cur.pos, 1)
-                return doc.add(.Dict(own keys, own vals))
-            }
-            return Err(perr("expected ',' or '\}' in JSON object"))
-        }
-        return Err(perr("unterminated JSON object"))
+            return doc.add(.Dict(own keys, own vals))
     }
-    if c == '-' || (c >= '0' && c <= '9') {
-        start := cur.pos
-        mut is_float := false
-        if c == '-' {
-            cur.pos = math.sat_add(cur.pos, 1)
-        }
-        for _ in 0..cur.b.len {
-            if cur.eof() {
-                break
-            }
-            ch := cur.peek()
-            if (ch >= '0' && ch <= '9') || ch == '.' || ch == 'e' || ch == 'E' || ch == '+' || ch == '-' {
-                if ch == '.' || ch == 'e' || ch == 'E' {
-                    is_float = true
-                }
-                cur.pos = math.sat_add(cur.pos, 1)
-            } else {
-                break
-            }
-        }
-        end := cur.pos
-        if start < 0 || end <= start || end > cur.b.len {
-            return Err(perr("invalid JSON number"))
-        }
-        num_s := cur.b[start..end].raw_str()
-        if is_float {
-            f := strings.parse_f64(num_s) or _ {
-                return Err(perr("invalid JSON float: {num_s}"))
-            }
-            return doc.add(.Real(f))
-        }
-        n := strings.parse_int(num_s) or _ {
-            return Err(perr("invalid JSON integer: {num_s}"))
-        }
-        return doc.add(.Int(i64(n)))
-    }
-    return Err(perr("unexpected token in JSON"))
 }
 
 pub fn parse_json(data: []u8) -> Result[PlistDoc, PlistError] {
-    mut cur := JsonCursor.new(data)
-    mut doc := PlistDoc.new()
-    root_id := parse_json_value(mut cur, 0, mut doc)?
-    cur.skip_ws()
-    if !cur.eof() {
-        return Err(perr("trailing garbage after JSON root value"))
+    dom := json.parse_dom(data) or e {
+        return Err(perr("{e}"))
     }
-    doc.root = root_id
+    mut doc := PlistDoc.new()
+    doc.root = dom_to_plist(dom, mut doc)?
     return doc
 }
 
-// JSON serializer
-fn write_json_string(mut sb: strings.Builder, s: string) {
-    sb.write("\"")
-    b := []u8(s)
-    for i in 0..b.len {
-        c := b[i]
-        if c == '"' {
-            sb.write("\\\"")
-        } else if c == '\\' {
-            sb.write("\\\\")
-        } else if c == '\n' {
-            sb.write("\\n")
-        } else if c == '\r' {
-            sb.write("\\r")
-        } else if c == '\t' {
-            sb.write("\\t")
-        } else if c == 8 {
-            sb.write("\\b")
-        } else if c == 12 {
-            sb.write("\\f")
-        } else if c < 32 {
-            sb.write("\\u00{c:02x}")
-        } else {
-            sb.buf.push(c)
-        }
-    }
-    sb.write("\"")
-}
-
-fn serialize_json_node(doc: PlistDoc, id: int, depth: int, mut sb: strings.Builder) -> Result[void, PlistError] {
+fn plist_to_dom(doc: PlistDoc, id: int, depth: int) -> Result[json.Dom, PlistError] {
     if depth > 64 {
         return Err(perr("JSON serialization depth limit"))
     }
     n := node_at(doc, id) or {
-        sb.write("null")
-        return
+        return .Null
     }
     next_d := math.sat_add(depth, 1)
     switch n {
         case .Null:
-            sb.write("null")
+            return .Null
         case .Bool(v):
-            sb.write(if v then "true" else "false")
+            return .Bool(v)
         case .Int(v):
-            sb.write("{v}")
+            return .Int(v)
         case .Real(v):
             if !v.is_finite() {
                 return Err(perr("non-finite float cannot be serialized as JSON"))
             }
-            sb.write("{v}")
+            return .Float(v)
         case .Str(s):
-            write_json_string(mut sb, s)
+            return .String(s.clone())
         case .Data(_):
             return Err(perr("invalid object in plist for destination format"))
         case .Date(_):
             return Err(perr("invalid object in plist for destination format"))
         case .Array(items):
-            sb.write("[")
+            mut out := list()
+            out.reserve(items.len)
             for i in 0..items.len {
-                if i > 0 {
-                    sb.write(",")
-                }
-                serialize_json_node(doc, items[i], next_d, mut sb)?
+                elem := plist_to_dom(doc, items[i], next_d)?
+                out.push(own elem)
             }
-            sb.write("]")
+            return .Array(own out)
         case .Dict(keys, vals):
-            sb.write("\{")
-            order := sorted_indices(keys)
-            for oi in 0..order.len {
-                if oi > 0 {
-                    sb.write(",")
-                }
-                idx := order[oi]
-                if idx >= 0 && idx < keys.len && idx < vals.len {
-                    write_json_string(mut sb, keys[idx])
-                    sb.write(":")
-                    serialize_json_node(doc, vals[idx], next_d, mut sb)?
+            mut fields := list()
+            fields.reserve(keys.len)
+            for i in 0..keys.len {
+                if i < vals.len {
+                    v := plist_to_dom(doc, vals[i], next_d)?
+                    fields.push(json.DomField{key: keys[i].clone(), value: own v})
                 }
             }
-            sb.write("\}")
+            return .Object(own fields)
     }
-    return
 }
 
 pub fn serialize_json(doc: PlistDoc) -> Result[string, PlistError] {
-    mut sb := strings.Builder.with_cap(256)
-    serialize_json_node(doc, doc.root, 0, mut sb)?
-    return sb.finish()
+    dom := plist_to_dom(doc, doc.root, 0)?
+    out := json.encode_sorted(dom) or e {
+        return Err(perr("{e}"))
+    }
+    return out
 }
