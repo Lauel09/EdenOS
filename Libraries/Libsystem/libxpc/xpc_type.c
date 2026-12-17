@@ -498,22 +498,28 @@ xpc_string_create_with_format(const char *fmt, ...)
 {
 	va_list ap;
 	xpc_u val;
+	int n;
 
 	va_start(ap, fmt);
-	vasprintf(&val.str, fmt, ap);
+	n = vasprintf(&val.str, fmt, ap);
 	va_end(ap);
+	if (n < 0)
+		return (NULL);
 	return _xpc_prim_create_flags(_XPC_TYPE_STRING, val,
-	    strlen(val.str), _XPC_OWNS_BYTES);
+	    (size_t)n, _XPC_OWNS_BYTES);
 }
 
 xpc_object_t
 xpc_string_create_with_format_and_arguments(const char *fmt, va_list ap)
 {
 	xpc_u val;
+	int n;
 
-	vasprintf(&val.str, fmt, ap);
+	n = vasprintf(&val.str, fmt, ap);
+	if (n < 0)
+		return (NULL);
 	return _xpc_prim_create_flags(_XPC_TYPE_STRING, val,
-	    strlen(val.str), _XPC_OWNS_BYTES);
+	    (size_t)n, _XPC_OWNS_BYTES);
 }
 
 size_t

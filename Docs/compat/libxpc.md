@@ -1,6 +1,30 @@
 # libxpc - rolling breadth notes (CANON Phase 1)
 
-- Latest: C290, libxpc breadth 35 (2026-12-17). Probe
+- Latest: C297, libxpc breadth 36 (2026-12-17). Probe
+  tools/tests/C297-probe.c = C290 probe + 6 groups, 379 cases, 776 lines;
+  golden tools/tests/C297-probe.host.txt from two identical host runs;
+  host-diff PASS 776 case lines identical known=6; guest gate req-run r1
+  PASS warm 776 known=6 (../fleet/test-results/C297.md); libxpc 24ecde82
+  promoted to build/sysroot-arm64 under coord/buildlock.
+- New C297 groups pinned: the conversion matrix (a bool/int64/uint64/
+  double/date/uuid value through every typed getter, incl. nan and
+  signed/unsigned edges); string getters with an embedded NUL keep the
+  full formatted length (xpc_string_create_with_format and
+  _and_arguments, and a dictionary value); data/shmem fd ownership
+  survives the source object's release (same inode, OWN disposition);
+  dictionary duplicate key keeps the last, self-insert into an array and
+  a dictionary; a connection's target queue changed before and after
+  resume; session cancel handler set twice, after cancel and NULL in a
+  child.
+- Fix (host-pinned, this lane): xpc_type.c
+  xpc_string_create_with_format[_and_arguments] use the vasprintf return
+  length instead of strlen (the host keeps 3/2/5 for embedded-NUL
+  formats, Eden kept 1/0/1).
+- Known-line set 6: 1 launchd-context lookup code (C201 rich-err), the 3
+  C282 unsafe-input trap families, the C290 mut2 trap family and C297
+  sess-cancel2 (the host asserts on setting a session cancel handler
+  after cancel, Eden accepts it).
+- Earlier: C290, libxpc breadth 35 (2026-12-17). Probe
   tools/tests/C290-probe.c = C282 probe + 8 groups, 373 cases, 795 lines;
   golden tools/tests/C290-probe.host.txt from two identical host runs;
   host-diff PASS 759 case lines identical known=5; guest gate req-run r1
