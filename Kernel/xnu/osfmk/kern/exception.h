@@ -65,6 +65,10 @@ extern kern_return_t exception_triage_thread(
 	mach_msg_type_number_t  codeCnt,
 	thread_t                thread);
 
+extern boolean_t exception_has_active_handler(
+	thread_t                thread,
+	exception_type_t        exception);
+
 /* Notify system performance monitor */
 extern kern_return_t sys_perf_notify(thread_t thread, int pid);
 

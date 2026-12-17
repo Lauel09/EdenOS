@@ -488,7 +488,7 @@ proc_pidfdlist(proc_t p, user_addr_t buffer, uint32_t  buffersize, int32_t *retv
 
 	pfd = (struct proc_fdinfo *)kbuf;
 
-	for (n = 0; ((n < (int)numfds) && (n < p->p_fd->fd_nfiles)); n++) {
+	for (n = 0; ((count < (int)numfds) && (n < p->p_fd->fd_nfiles)); n++) {
 		if (((fp = p->p_fd->fd_ofiles[n]) != 0)
 		    && ((p->p_fd->fd_ofileflags[n] & UF_RESERVED) == 0)) {
 			file_type_t fdtype = FILEGLOB_DTYPE(fp->f_fglob);
@@ -2106,7 +2106,9 @@ proc_pidinfo(int pid, int flavor, uint64_t arg, user_addr_t buffer, uint32_t  bu
 		struct proc_taskallinfo pall;
 		bzero(&pall, sizeof(pall));
 		error = proc_pidbsdinfo(p, &pall.pbsd, 0);
-		error =  proc_pidtaskinfo(p, &pall.ptinfo);
+		if (error == 0) {
+			error = proc_pidtaskinfo(p, &pall.ptinfo);
+		}
 		if (error == 0) {
 			error = copyout(&pall, buffer, sizeof(struct proc_taskallinfo));
 			if (error == 0) {

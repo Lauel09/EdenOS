@@ -2165,9 +2165,13 @@ task_deliver_crash_notification(
 	assert(IP_NULL == old_notify);
 
 	wsave = thread_interrupt_level(THREAD_UNINT);
-	kr = exception_triage_thread(EXC_CORPSE_NOTIFY, code, EXCEPTION_CODE_MAX, thread);
-	if (kr != KERN_SUCCESS) {
-		printf("Failed to send exception EXC_CORPSE_NOTIFY. error code: %d for pid %d\n", kr, task_pid(task));
+	if (exception_has_active_handler(thread, EXC_CORPSE_NOTIFY)) {
+		kr = exception_triage_thread(EXC_CORPSE_NOTIFY, code, EXCEPTION_CODE_MAX, thread);
+		if (kr != KERN_SUCCESS) {
+			printf("Failed to send exception EXC_CORPSE_NOTIFY. error code: %d for pid %d\n", kr, task_pid(task));
+		}
+	} else {
+		kr = KERN_SUCCESS;
 	}
 
 	(void)thread_interrupt_level(wsave);

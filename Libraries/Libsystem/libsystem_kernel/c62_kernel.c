@@ -664,11 +664,17 @@ __oslog_coproc_reg(void)
 	return -1;
 }
 
+extern int __proc_info(int32_t callnum, int32_t pid, uint32_t flavor,
+    uint64_t arg, void *buffer, int32_t buffersize);
+
 int
-__proc_info_extended_id(void)
+__proc_info_extended_id(int32_t callnum, int32_t pid, uint32_t flavor,
+    uint64_t flags, uint64_t ext_id, uint64_t arg, void *buffer,
+    int32_t buffersize)
 {
-	EDEN_UNIMPL_LOG("libsystem_kernel", __proc_info_extended_id);
-	return -1;
+	(void)flags;
+	(void)ext_id;
+	return __proc_info(callnum, pid, flavor, arg, buffer, buffersize);
 }
 
 int

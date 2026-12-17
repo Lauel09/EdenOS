@@ -515,6 +515,51 @@ out:
 	return kr;
 }
 
+static boolean_t
+exception_action_is_active(
+	struct exception_action *excp,
+	exception_type_t        exception,
+	lck_mtx_t               *mutex)
+{
+	ipc_port_t port;
+	boolean_t active = FALSE;
+
+	if (excp == NULL || exception >= EXC_TYPES_COUNT) {
+		return FALSE;
+	}
+	lck_mtx_lock(mutex);
+	port = excp[exception].port;
+	if (IP_VALID(port)) {
+		ip_lock(port);
+		active = ip_active(port) ? TRUE : FALSE;
+		ip_unlock(port);
+	}
+	lck_mtx_unlock(mutex);
+	return active;
+}
+
+boolean_t
+exception_has_active_handler(
+	thread_t                thread,
+	exception_type_t        exception)
+{
+	task_t task = thread->task;
+	host_priv_t host_priv = host_priv_self();
+
+	if (exception_action_is_active(thread->exc_actions, exception, &thread->mutex)) {
+		return TRUE;
+	}
+	if (task != TASK_NULL &&
+	    exception_action_is_active(task->exc_actions, exception, &task->itk_lock_data)) {
+		return TRUE;
+	}
+	if (host_priv != HOST_PRIV_NULL &&
+	    exception_action_is_active(host_priv->exc_actions, exception, &host_priv->lock)) {
+		return TRUE;
+	}
+	return FALSE;
+}
+
 /*
  *	Routine:	exception_triage
  *	Purpose:
