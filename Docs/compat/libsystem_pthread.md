@@ -47,6 +47,13 @@ facts.
   POSIX_SPAWN_SETEXEC, pending cancel), cancellation state machine (self,
   disabled, async, suspended, exit), stack size/guard/join edges, naming and
   signal masks, misc SPI and the next dlsym tranche.
+- tools/tests/C310-probe.c: what C303 left unpinned - attr matrix edges,
+  mutex protocol/ownership, rwlock recursion and destroy, cond attrs/timeouts/
+  broadcast, once/key guards, key exhaustion, TSD destructor iterations,
+  300-deep cleanup split between pop and exit, QoS attr/override/role corners,
+  semaphore names and timeouts, fork (atfork traces, TSD at exit vs _exit,
+  read lock across fork, pending cancel), the cancellation state machine,
+  stack edges, naming/sigmask, misc SPI and the next dlsym tranche.
 
 ## Pinned facts (C262 host golden)
 - pthread_getname_np(main) is empty; setname with a >63 char name fails and
@@ -256,6 +263,67 @@ facts.
   case.qos_endnull6.status=139).
 - dlsym: 39 names resolve on the host, 2 do not.
 
+## Pinned facts (C310 host golden)
+- attr: PTHREAD_STACK_MIN 16384, PTHREAD_KEYS_MAX 512,
+  PTHREAD_DESTRUCTOR_ITERATIONS 4; defaults detach 1, inherit 2, scope 1,
+  policy 1, param 31, stacksize 524288, guardsize 0. setdetachstate(42),
+  setinheritsched(7), setscope(9), setschedpolicy(99), setstacksize below min
+  or non-page-multiple, setguardsize(1) are all EINVAL and keep the old value;
+  setscope(PROCESS) is 45 (ENOTSUP). setparam(99) is accepted.
+  setstackaddr(mbuf) does not make getstack return mbuf (deprecated no-op);
+  setstack(mbuf, 32K) round-trips.
+- mutex: defaults type 0, protocol 0, policy 3, pshared 2, prio 0;
+  setprotocol(77)/setpolicy(99)/setpshared(3) are EINVAL and keep the old
+  value; prioceiling 64 accepted, set 15 returns old 64. trylock of a held
+  NORMAL mutex from another thread is 16; unlock by a non-owner is 0; extra
+  unlock 0; destroy twice 22; destroy while locked 16. ERRORCHECK: relock 11,
+  self trylock 16, worker unlock 1 (EPERM), extra unlock 1. RECURSIVE: relock
+  twice ok, 4th unlock 1.
+- rwlock: pshared default 2; 3 read locks ok; tryrdlock/trywrlock while the
+  same thread holds the write lock are 11 (EDEADLK); destroy twice 22;
+  with a reader holding, trywrlock is 16, rdlock succeeds, destroy is 16.
+- cond: pshared default 2; pthread_condattr_setclock/getclock are not
+  exported; timedwait with a past timespec (mutex held) is 60, tv_nsec 1e9
+  and relative 1e9 are 22; broadcast woke 2 waiters.
+- once/key: once runs once across 5 threads; setspecific on key 100000 is
+  22; delete twice 22; pthread_key_init_np on a dynamic key is 22.
+- TSD: a destructor that re-arms its key runs 4 iterations; key exhaustion
+  ends with 35 (EAGAIN), not exactly PTHREAD_KEYS_MAX because keys are in use.
+- cleanup: 300-deep push, pop(1) on the way out runs LIFO 300..1; a worker
+  that pthread_exits after pop(0) for all but 50 runs exactly those 50.
+- QoS: classes UI 33, UI_INIT 25, DEFAULT 21, UTILITY 17, BG 9,
+  UNSPECIFIED 0; attr default 0/0; positive relative priority reads back 0,
+  -15 reads back -15; the attr setters accept an invalid class 2 and it
+  reads back as 0. Nested overrides on another thread report the base class.
+  Double pthread_override_qos_class_end_np crashes (SIGTRAP, case status
+  133) - a deliberate pin. Role setters all return 0. max_parallelism is
+  > 0 but core-count dependent (10/4 on the host, 1 on a 1-vCPU guest).
+- sem: the name limit is 30 chars (31+ is ENAMETOOLONG 63); names without a
+  leading slash and with an embedded slash are accepted on macOS; trywait on
+  an empty sem is EAGAIN 35; two sem_open of one name can return different
+  pointers; reopen after unlink is ENOENT 2, unlink twice ENOENT.
+- fork: atfork prepare handlers run in reverse registration order, child and
+  parent handlers forward; a fork child resets a pending cancel (testcancel
+  survives, old state 0); a read lock inherited by the child makes trywrlock
+  16 and unlock 0.
+- cancel: a disabled thread canceled while waiting is canceled at join with
+  its cleanup run; after re-enable, testcancel does not complete the pending
+  cancel (tc_done 0); sem_wait and read are cancel points with cleanup
+  (1 hit); cond_wait cancel leaves the mutex held; a canceled joiner is
+  PTHREAD_CANCELED and the victim still joins; pthread_exit(PTHREAD_CANCELED)
+  joins as PTHREAD_CANCELED.
+- stack: with a min stack, thread_stacksize_np is 28672 (16K page); custom
+  stack addr+size is the top and the size; join a detached thread 22, join
+  self 11.
+- naming: setname 63 ok, 64 is -1, "" and NULL are 0; worker name is empty.
+- sigmask: a new thread inherits the mask; SIGKILL cannot be blocked;
+  pthread_kill(self, -1) is 22, 0 is 0; sigwait got SIGUSR1 30.
+- misc: pthread_fchdir_np(-1) returns 0; main thread np 1 (worker 0), worker
+  is not the main thread; from_mach(thread) round-trips; is_threaded_np 0 on
+  main; qos_max_parallelism with an invalid class is -1/EINVAL.
+- dlsym: of the 51 names in the dg8 tranche only __pthread_workqueue_setkill
+  resolves on the host; guest-extra symbols are reported KNOWN.
+
 ## Results
 - C166: 1012 checks, 0 diffs, no library change.
 - C262: 246 checks, 0 diffs, no library change (r1 195 checks and r2 246
@@ -276,3 +344,7 @@ facts.
   BULKTEST2 and BULKTEST in fleet/test-results/C303.md; r1's 7 diffs were
   probe flaws - a qo6 worker print race and an ms6 cwd assumption). Facts
   above are from the C303 host golden dbb51c41.
+- C310: 635 checks, 0 diffs, no library change (warm PASS run by BULKTEST2
+  in fleet/test-results/C310.md; r1's 3 diffs were CPU-count-dependent
+  parallelism counts, now pinned as > 0). Facts above are from the C310 host
+  golden 40025d42.
