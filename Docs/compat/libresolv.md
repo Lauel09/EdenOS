@@ -1,5 +1,46 @@
 # libresolv - rolling compat notes
 
+- C312 (702 lines, 78 new) extends C306; golden 9d83b20b (two identical host
+  runs), probe tools/tests/C312-infoprobe.c, harness tools/tests/C312-build.sh,
+  SYSROOT build/sysroot-C312.
+- C312 new groups, all host-pinned:
+  - R8 RES_OPTIONS retransmit/retry/ndots parsing and clamps (timeout and
+    attempts 0 and huge, ndots 99, non-numeric timeout, attempts -1, and a
+    second res_ninit re-reading the changed env).
+  - N5 malformed replies: qdcount 0, a 5-byte reply, a cut question, an
+    ancount that lies (res_nquery still returns the header+question size),
+    anslen 12 on NXDOMAIN and on an AA-only NOERROR.
+  - TB2 TCP fallback: length prefix and body split across TCP writes, a
+    zero-length reply, a half body, a wrong-id TCP reply, an OPT in the TCP
+    reply (type 41, class = payload), a 652-byte TXT reply with anslen 512
+    and 4096 (the TCP path returns 652 both times), a TCP reply that is TC
+    again.
+  - DX2 name pointer loops: self pointer, two-pointer loop, pointer past the
+    end, a 50-link forward chain, dn_skipname on a self pointer, a 255-byte
+    name vs one 2 bytes over, comp past eom, a zero-length message.
+  - NP2 ns_parse corners: ancount lies (ns_initparse -1), TXT with two
+    character strings, ns_name_unpack2 on a self pointer, ns_skiprr zero and
+    oversized counts, every header flag bit through ns_msg_getflag.
+  - EV2 config reload: two dns_open handles stay independent, a rewritten
+    file is re-read by the next open, RES_OPTIONS and LOCALDOMAIN are
+    re-read by a second res_ninit.
+  - MT2 per-thread state across fork: a worker's ndots never becomes the
+    main thread's; a child forked from a worker inherits ndots 9 and can
+    res_init.
+  - AA IPv6/AA-only answers: AAAA rdata for A and AAAA queries, AA-only
+    NOERROR (h=4 NO_DATA) and NXDOMAIN (h=1), AA-only TXT, res_nsearch AAAA
+    (success keeps the earlier h=1).
+  - HE2 hstrerror text for -1..7 and the rcode h_errno matrix for A and TXT
+    (NOERROR-empty/NO_DATA, NXDOMAIN, SERVFAIL, REFUSED, NOTIMP).
+  - SY5 remaining function and data symbol presence.
+  - Not pinned: a host res_nquery on a fresh res_ninit state clears h_errno
+    on success, while the global _res path and a copied state keep it (host
+    experiment); the rule was not understood, so no line pins it and no fix
+    guesses it.
+- Host gates: --check-host PASS 702 notes=0; --check-lib PASS 702 notes=4
+  (X01-X03, X09 as in C306) -> no libresolv source change.
+- Guest: REQ-C312-r1 PASS (warm, BULKTEST3, 2026-12-17 08:28) 702 checks,
+  0 FAIL, notes=5 (X01-X04, X09: image resolver config differs from host).
 - C306 (624 lines, 44 new) extends C300; golden 1b3bbf32 (two identical host
   runs), probe tools/tests/C306-infoprobe.c, harness tools/tests/C306-build.sh,
   SYSROOT build/sysroot-C306.
