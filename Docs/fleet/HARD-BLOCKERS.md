@@ -38,3 +38,8 @@ Maintained by COORD. Free-model lanes leave hard architectural/kernel/multi-comp
   - `/System/Library/CoreServices/Dock.app` (macOS-style bottom Dock: pinned + running apps via `LaunchServices`, click to launch/focus/unminimize, `NSDockTile` support).
   - `/System/Library/CoreServices/SystemUIServer` (top-right menu bar clock, network/Wi-Fi, audio volume, and `NSStatusBar`/`NSStatusItem` host for unmodified apps).
 - **`HB-L6-alacritty-terminal` (ACTIVE — Priority 3 / parallel once `SkyLight` is ready, dual-arch `arm64` + `amd64`):** Ship unmodified upstream **`Alacritty.app`** in `/Applications/Alacritty.app` (pinned in the Dock) as the default interactive terminal, stabilize `AppKit`/`CoreText`/`OpenGL`/`QuartzCore`/`/dev/ptmx`/`pboard` against it, and gate cold on `arm64` + `amd64`.
+
+
+## B129 CORPUS-CLI-100 findings (2026-12-17, BULKTEST2 r1)
+- **`LDAP.framework` missing:** Homebrew `curl` (`libcurl.4.dylib`) links `/System/Library/Frameworks/LDAP.framework/Versions/A/LDAP`; the guest has no LDAP.framework anywhere (`find $SYSROOT -iname '*ldap*'` finds only perl modules), and the host framework directory holds no LDAP binary (dyld shared cache only) so it cannot be staged. Guest error: `dyld: Library not loaded: /System/Library/Frameworks/LDAP.framework/Versions/A/LDAP ... no such file`. Needs a real LDAP.framework in ravynOS; the B129 corpus runs core `/usr/bin/curl` instead.
+- **`/usr/lib/liblzma.5.dylib` older than macOS 26's:** the guest copy lacks `_lzma_mt_block_size`, so a macOS 26 binary linking it dies with `dyld: Symbol not found: _lzma_mt_block_size ... Expected in: /usr/lib/liblzma.5.dylib`. B129 works around it by staging Homebrew's liblzma at its literal Cellar path.
