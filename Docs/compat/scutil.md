@@ -28,7 +28,14 @@ Tool: BSD/usr.sbin/configd/scutil.tproj. macOS host is the reference.
   --get/--set ComputerName|HostName|LocalHostName, --show and --list,
   prints its own shorter usage and exits 1 where the host exits 64.
   The B118 host matrix FAILs against it (BULKTEST r2), so it is not
-  gated until the Apple-faithful scutil is what ships.
+  gated against the host.
+- B121 gates what the shipped scutil does implement: no-argument usage,
+  missing arguments for --get/--set/--show, bogus preferences, and
+  --dns in both shipped shapes (a DNS configuration or "No DNS
+  configuration available"). Probe: tools/tests/B121-scutil-probe.sh
+  (property gate, no host twin; validated against the same scutil
+  binary the image carries, sha cd97bb01). --list/--show output is not
+  gated: it depends on whether configd is reachable.
 - Dynamic-store values are machine state and are not pinned: --get
   HostName, the values inside --dns/--proxy/--nwi, and -r targets
   other than loopback.

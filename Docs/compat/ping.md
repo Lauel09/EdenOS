@@ -41,6 +41,29 @@ Tool: BSD/sbin/ping (ping.c, ping6.c). macOS host is the reference.
   is rejected by the host (sendto Message too long, rc 2) but delivered
   by the guest loopback (rc 0). ping6 -s 65508 stays pinned.
 
+- B121: remaining flag shapes and value errors, timings and the audible
+  bell normalized: ping -A -a -C -d -L -m 1 -P abc -R -r -t 1 -z 1 and the
+  parse errors of -i -W -t -s -p -M -Q -T -c -G -g -h -z -m -k -K -b;
+  ping6 -a -b -C -d -k 1 -K 1 -o -z 1 -e 1 -O -u -y 1 -Y 1 -t 1 and the
+  parse errors of -i -s -p -c -h -k -K -W. Probe:
+  tools/tests/B121-ping-probe.sh, golden B121-ping-golden.txt (two
+  identical host runs).
+- Fixes (B121, host-pinned in BSD/sbin/ping):
+  - ping.c: -P is accepted and ignored (no policy interface); -R sets no
+    IP options and reserves no option space on the unprivileged datagram
+    socket (the host prints no RR); -z uses setsockopt(IP_TOS) instead of
+    IP_HDRINCL (sendto was EINVAL); the sweep max/min message and its >=
+    bound match the host.
+  - ping6.c: -m is Apple's no-argument min-MTU flag (was a NULL strtol
+    segfault); -k/-K are traffic class / net service type (were FreeBSD
+    node-address flags / unknown); -a is the node-address addrtype (was
+    audible); -h hoplimit, -g gateway, -C cellular flag and -P policy
+    are accepted; -z prints tclass=N; the gateway error drops the cap_
+    prefix.
+- Not pinned (B121): ping6 -m and -l, because the guest probe runs as
+  root while the host golden is a user run, so their privilege messages
+  differ by design.
+
 ## Related
 
 - B99: loopback edge cases (-c/-t/-i/-W minimums, exit codes,

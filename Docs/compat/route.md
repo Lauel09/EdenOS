@@ -17,3 +17,16 @@ Tool: BSD/sbin/route. macOS host is the reference.
   metrics normalized. Probe: tools/tests/B120-route-probe.sh, golden
   B120-route-golden.txt (two identical host runs). Nothing here alters
   the routing table.
+- B121: remaining read-only corners: no command (usage), a bad -t
+  keyword, show with an address family, an extra address family on get,
+  a no-address get, a bad -ifscope, and the -q/-d/-v get shapes (kernel
+  metrics block and -v routing-socket report normalized). Probe:
+  tools/tests/B121-route-probe.sh, golden B121-route-golden.txt (two
+  identical host runs). Nothing here alters the routing table.
+
+
+## Known gaps (documented, not gated)
+
+- `route monitor` (blocks on the routing socket) and `route flush`
+  (alters the table) are not pinned; destructive or live commands stay
+  out of the probes.

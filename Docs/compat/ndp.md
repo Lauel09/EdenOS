@@ -21,6 +21,11 @@ Tool: BSD/usr.sbin/ndp. macOS host is the reference.
   from -p. Probe: tools/tests/B119-ndp-probe.sh, golden
   B119-ndp-golden.txt (two identical host runs).
 
+- B121: remaining missing-argument / no-mode paths: -A -W -t -x -l,
+  -a -A, and an unknown interface. Destructive modes (-c, -H, -P, -z)
+  are not run. Probe: tools/tests/B121-nbr-probe.sh, golden
+  B121-nbr-golden.txt (two identical host runs).
+
 ## Related
 
 - B95: -a/-l table shapes.

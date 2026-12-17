@@ -254,7 +254,7 @@ ping(int argc, char *const *argv)
 	int tc = -2, nst = -2;
 #endif
 	int almost_done, ch, df, hold, i, icmp_len, mib[4], preload;
-	int ssend_errno, srecv_errno, tos, ttl, pcp;
+	int ssend_errno, srecv_errno, tos, tos_set, ttl, pcp;
 #ifdef __APPLE__
 	char ctrl[CMSG_SPACE(sizeof(struct timespec)) +
 	    CMSG_SPACE(sizeof(int))];
@@ -332,7 +332,7 @@ ping(int argc, char *const *argv)
 	}
 #endif
 
-	alarmtimeout = df = preload = tos = pcp = 0;
+	alarmtimeout = df = preload = tos = tos_set = pcp = 0;
 
 	outpack = outpackhdr + sizeof(struct ip);
 #ifdef __APPLE__
@@ -563,6 +563,10 @@ ping(int argc, char *const *argv)
 			options |= F_PINGFILLED;
 			payload = optarg;
 			break;
+#ifdef __APPLE__
+		case 'P':	/* IPsec policy: no policy interface to apply it */
+			break;
+#endif
 		case 'Q':
 			options |= F_QUIET2;
 			break;
@@ -631,7 +635,11 @@ ping(int argc, char *const *argv)
 			waittime = (int)t;
 			break;
 		case 'z':
+#ifdef __APPLE__
+			tos_set = 1;
+#else
 			options |= F_HDRINCL;
+#endif
 			ltmp = strtol(optarg, &ep, 0);
 			if (*ep || ep == optarg || ltmp > MAXTOS || ltmp < 0)
 				errx(EX_USAGE, "invalid TOS: `%s'", optarg);
@@ -667,7 +675,12 @@ ping(int argc, char *const *argv)
 		break;
 	}
 	icmp_len = sizeof(struct ip) + ICMP_MINLEN + phdr_len;
+#ifdef __APPLE__
+	/* A datagram socket carries no record-route option (see above). */
+	if ((options & F_RROUTE) && !using_dgram)
+#else
 	if (options & F_RROUTE)
+#endif
 		icmp_len += MAX_IPOPTLEN;
 	maxpayload = IP_MAXPACKET - icmp_len;
 	if (datalen > maxpayload)
@@ -870,7 +883,15 @@ ping(int argc, char *const *argv)
 		err(1, "cap_rights_limit ssend");
 
 	/* record route option */
+#ifdef __APPLE__
+	/*
+	 * An unprivileged datagram ICMP socket carries no IP options; Apple's
+	 * ping records no route there either (host probe B121).
+	 */
+	if ((options & F_RROUTE) && !using_dgram) {
+#else
 	if (options & F_RROUTE) {
+#endif
 #ifdef IP_OPTIONS
 		bzero(rspace, sizeof(rspace));
 		rspace[IPOPT_OPTVAL] = IPOPT_RR;
@@ -886,6 +907,11 @@ ping(int argc, char *const *argv)
 #endif /* IP_OPTIONS */
 	}
 
+#ifdef __APPLE__
+	if (tos_set &&
+	    setsockopt(ssend, IPPROTO_IP, IP_TOS, &tos, sizeof(tos)) < 0)
+		err(EX_OSERR, "setsockopt IP_TOS");
+#endif
 	if (options & F_TTL) {
 		if (setsockopt(ssend, IPPROTO_IP, IP_TTL, &ttl,
 		    sizeof(ttl)) < 0) {
@@ -927,9 +953,9 @@ ping(int argc, char *const *argv)
 	}
 #endif
 	if (sweepmax) {
-		if (sweepmin > sweepmax)
+		if (sweepmin >= sweepmax)
 			errx(EX_USAGE,
-	    "Maximum packet size must be no less than the minimum packet size");
+	    "Maximum packet size must be greater than the minimum packet size");
 
 		if (sweepmax > maxpayload - TIMEVAL_LEN)
 			errx(EX_USAGE, "Invalid sweep maximum");

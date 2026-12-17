@@ -23,6 +23,11 @@ Tool: BSD/usr.bin/host/host.c (MPL-2.0 reimplementation of BIND host
   checks (the host prints usage when no name is given), and malformed
   names are rejected before any query with the host's messages.
 
+- B121: remaining no-query paths: -4 and -6 without a name, an empty
+  -t type and -c class, negative -m/-N/-W/-R values, and an illegal -x.
+  Probe: tools/tests/B121-host-probe.sh, golden B121-host-golden.txt
+  (two identical host runs).
+
 ## Known gaps (documented, not gated)
 
 - dig(1) is not shipped; only host(1) is.

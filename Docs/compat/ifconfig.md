@@ -15,6 +15,15 @@ Tool: BSD/usr.sbin/ifconfig. macOS host is the reference.
   golden B120-ifconfig-golden.txt (two identical host runs); no
   interface state is changed.
 
+- B121: display/flag shapes and the -d/-u corners: -X (bare, bogus
+  pattern), -d/-u with lo0, -m lo0, -d -u, -u -d, -l -d -u, -a -d -u,
+  lo0 -m, lo0 -v. Probe: tools/tests/B121-ifconfig-probe.sh, golden
+  B121-ifconfig-golden.txt (two identical host runs); no interface state
+  is changed.
+- Fix (B121, host-pinned in BSD/usr.sbin/ifconfig/ifconfig.c): -u/-d
+  with a named interface now apply selected() to that interface (it
+  printed the interface regardless of up/down state).
+
 ## Related
 
 - B105/B107: listing detail and -C/-L/-X modifiers.

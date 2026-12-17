@@ -1,0 +1,30 @@
+## netstat -S
+rc=0
+[stdout]
+[stderr]
+additional link status option requires interface name
+## netstat -q
+rc=0
+[stdout]
+[stderr]
+Queue statistics option requires interface name
+## netstat -q -I bogus
+rc=0
+[stdout]
+[stderr]
+Invalid interface name
+## netstat -w abc -I lo0 -n
+rc=0
+[stdout]
+Name Mtu Network Address Ipkts Ierrs Opkts Oerrs Coll
+loN N <Link#N> N N N N N
+loN N N N.N.N.N N - N - -
+loN N ::N/N ::N N - N - -
+loN N feN::N%loN feN:N::N N - N - -
+[stderr]
+## netstat -A -n -l
+rc=0
+[stdout]
+Active Internet connections
+Socket           Flowhash Proto Recv-Q Send-Q  Local Address                                 Foreign Address                               (state)
+[stderr]

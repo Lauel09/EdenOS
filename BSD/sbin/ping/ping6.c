@@ -297,6 +297,9 @@ ping6(int argc, char *argv[])
 	struct addrinfo hints, *res;
 	struct sigaction si_sa;
 	int cc, i;
+#ifdef __APPLE__
+	int tc = -2, nst = -2;
+#endif
 	int almost_done, ch, hold, packlen, preload, optval, error;
 	int nig_oldmcprefix = -1;
 	u_char *datap;
@@ -381,6 +384,12 @@ ping6(int argc, char *argv[])
 			break;
 #endif
 		case 'k':
+#ifdef __APPLE__
+			if (apple_traffic_class(optarg, &tc) != 0)
+				errx(EX_USAGE, "bad traffic class: `%s'",
+				    optarg);
+			break;
+#else
 		{
 			char *cp;
 
@@ -423,6 +432,16 @@ ping6(int argc, char *argv[])
 			}
 			break;
 		}
+#endif
+#ifdef __APPLE__
+		case 'K':
+			if (apple_net_service_type(optarg, &nst) != 0)
+				errx(EX_USAGE, "bad network service type: `%s'",
+				    optarg);
+			break;
+		case 'P':
+			break;
+#endif
 		case 'b':
 #if defined(SO_SNDBUF) && defined(SO_RCVBUF)
 			errno = 0;
@@ -438,12 +457,17 @@ ping6(int argc, char *argv[])
 #endif
 			break;
 		case 'C':		/* vlan priority code point */
+#ifdef __APPLE__
+			/* Stay off the cellular interface; nothing to do here. */
+			break;
+#else
 			pcp = strtol(optarg, &e, 10);
 			if (*optarg == '\0' || *e != '\0')
 				errx(1, "illegal vlan pcp %s", optarg);
 			if (7 < pcp || pcp < -1)
 				errx(1, "illegal vlan pcp -- %s", optarg);
 			break;
+#endif
 		case 'c':
 			npackets = strtol(optarg, &e, 10);
 			if (npackets <= 0 || *optarg == '\0' || *e != '\0')
@@ -468,10 +492,33 @@ ping6(int argc, char *argv[])
 		case 'e':
 			gateway = optarg;
 			break;
+#ifdef __APPLE__
+		case 'g':
+			gateway = optarg;
+			break;
+#endif
 		case 'H':
 			options |= F_HOSTNAME;
 			break;
-		case 'm':		/* hoplimit */
+		case 'm':
+#ifdef __APPLE__
+#ifdef IPV6_USE_MIN_MTU
+			mflag++;
+			break;
+#else
+			errx(1, "-%c is not supported on this platform", ch);
+			/*NOTREACHED*/
+#endif
+#else
+			hoplimit = strtol(optarg, &e, 10);
+			if (*optarg == '\0' || *e != '\0')
+				errx(1, "illegal hoplimit %s", optarg);
+			if (255 < hoplimit || hoplimit < -1)
+				errx(1,
+				    "illegal hoplimit -- %s", optarg);
+			break;
+#endif
+		case 'h':
 			hoplimit = strtol(optarg, &e, 10);
 			if (*optarg == '\0' || *e != '\0')
 				errx(1, "illegal hoplimit %s", optarg);
@@ -555,8 +602,53 @@ ping6(int argc, char *argv[])
 			options |= F_MISSED;
 			break;
 		case 'a':
+#ifdef __APPLE__
+		{
+			char *cp;
+
+			options &= ~F_NOUSERDATA;
+			options |= F_NODEADDR;
+			for (cp = optarg; *cp != '\0'; cp++) {
+				switch (*cp) {
+				case 'a':
+					naflags |= NI_NODEADDR_FLAG_ALL;
+					break;
+				case 'c':
+				case 'C':
+					naflags |= NI_NODEADDR_FLAG_COMPAT;
+					break;
+				case 'l':
+				case 'L':
+					naflags |= NI_NODEADDR_FLAG_LINKLOCAL;
+					break;
+				case 's':
+				case 'S':
+					naflags |= NI_NODEADDR_FLAG_SITELOCAL;
+					break;
+				case 'g':
+				case 'G':
+					naflags |= NI_NODEADDR_FLAG_GLOBAL;
+					break;
+				case 'A': /* experimental. not in the spec */
+#ifdef NI_NODEADDR_FLAG_ANYCAST
+					naflags |= NI_NODEADDR_FLAG_ANYCAST;
+					break;
+#else
+					errx(1,
+"-a A is not supported on the platform");
+					/*NOTREACHED*/
+#endif
+				default:
+					usage();
+					/*NOTREACHED*/
+				}
+			}
+			break;
+		}
+#else
 			options |= F_AUDIBLE;
 			break;
+#endif
 		case 'A':
 			options |= F_MISSED;
 			break;
@@ -798,8 +890,13 @@ ping6(int argc, char *argv[])
 
 		error = cap_getaddrinfo(capdns, gateway, NULL, &hints, &res);
 		if (error) {
+#ifdef __APPLE__
+			errx(1, "getaddrinfo for the gateway %s: %s",
+			     gateway, gai_strerror(error));
+#else
 			errx(1, "cap_getaddrinfo for the gateway %s: %s",
 			     gateway, gai_strerror(error));
+#endif
 		}
 		if (res->ai_next && (options & F_VERBOSE))
 			warnx("gateway resolves to multiple addresses");
@@ -1044,6 +1141,16 @@ ping6(int argc, char *argv[])
 		    &tclass, sizeof(tclass)) == -1)
 			err(1, "setsockopt(IPV6_TCLASS)");
 	}
+#ifdef __APPLE__
+	if (tc != -2 &&
+	    setsockopt(ssend, SOL_SOCKET, SO_TRAFFIC_CLASS, &tc,
+	    sizeof(tc)) < 0)
+		err(1, "setsockopt(SO_TRAFFIC_CLASS)");
+	if (nst != -2 &&
+	    setsockopt(ssend, SOL_SOCKET, SO_NET_SERVICE_TYPE, &nst,
+	    sizeof(nst)) < 0)
+		err(1, "setsockopt(SO_NET_SERVICE_TYPE)");
+#endif
 
 #ifdef IPV6_VLAN_PCP
 	if (pcp != -2) {
@@ -1807,6 +1914,10 @@ pr_pack(u_char *buf, int cc, struct msghdr *mhdr)
 			}
 			if (timing)
 				(void)printf(" time=%.3f ms", triptime);
+#ifdef __APPLE__
+			if (tclass != -1)
+				(void)printf(" tclass=%d", tclass);
+#endif
 			if (dupflag)
 				(void)printf("(DUP!)");
 			/* check the data */

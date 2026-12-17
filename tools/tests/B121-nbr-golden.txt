@@ -1,0 +1,181 @@
+## arp -i lo0
+rc=1
+[stdout]
+[stderr]
+usage: arp [-n] [-i interface] hostname
+       arp [-n] [-i interface] [-l] -a
+       arp -d hostname [pub] [ifscope interface]
+       arp -d [-i interface] -a
+       arp -s hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -S hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -f filename
+## arp -S
+rc=1
+[stdout]
+[stderr]
+usage: arp [-n] [-i interface] hostname
+       arp [-n] [-i interface] [-l] -a
+       arp -d hostname [pub] [ifscope interface]
+       arp -d [-i interface] -a
+       arp -s hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -S hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -f filename
+## arp -x
+rc=1
+[stdout]
+[stderr]
+usage: arp [-n] [-i interface] hostname
+       arp [-n] [-i interface] [-l] -a
+       arp -d hostname [pub] [ifscope interface]
+       arp -d [-i interface] -a
+       arp -s hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -S hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -f filename
+## arp -l -a -i lo0
+rc=0
+[stdout]
+Neighbor                Linklayer Address Expire(O) Expire(I)          Netif Refs Prbs
+[stderr]
+## arp -x -a -i lo0
+rc=0
+[stdout]
+Neighbor                Linklayer Address Expire(O) Expire(I)          Netif Refs Prbs RSSI    LQM     NPM
+[stderr]
+## arp -l -x -a -i lo0
+rc=0
+[stdout]
+Neighbor                Linklayer Address Expire(O) Expire(I)          Netif Refs Prbs RSSI    LQM     NPM
+[stderr]
+## ndp -A
+rc=1
+[stdout]
+usage: ndp hostname
+       ndp -a[lntx]
+       ndp -A wait [-nt]
+       ndp -c[nt]
+       ndp -d[nt] hostname
+       ndp -f[nt] filename
+       ndp -H
+       ndp -i interface [flags...]
+       ndp -I [interface | delete]
+       ndp -p
+       ndp -P
+       ndp -r
+       ndp -R
+       ndp -s hostname ether_addr [temp] [proxy]
+       ndp -w
+       ndp -W cfgfile
+       ndp -z[n]
+[stderr]
+ndp: option requires an argument -- A
+## ndp -W
+rc=1
+[stdout]
+usage: ndp hostname
+       ndp -a[lntx]
+       ndp -A wait [-nt]
+       ndp -c[nt]
+       ndp -d[nt] hostname
+       ndp -f[nt] filename
+       ndp -H
+       ndp -i interface [flags...]
+       ndp -I [interface | delete]
+       ndp -p
+       ndp -P
+       ndp -r
+       ndp -R
+       ndp -s hostname ether_addr [temp] [proxy]
+       ndp -w
+       ndp -W cfgfile
+       ndp -z[n]
+[stderr]
+## ndp -t
+rc=1
+[stdout]
+usage: ndp hostname
+       ndp -a[lntx]
+       ndp -A wait [-nt]
+       ndp -c[nt]
+       ndp -d[nt] hostname
+       ndp -f[nt] filename
+       ndp -H
+       ndp -i interface [flags...]
+       ndp -I [interface | delete]
+       ndp -p
+       ndp -P
+       ndp -r
+       ndp -R
+       ndp -s hostname ether_addr [temp] [proxy]
+       ndp -w
+       ndp -W cfgfile
+       ndp -z[n]
+[stderr]
+## ndp -x
+rc=1
+[stdout]
+usage: ndp hostname
+       ndp -a[lntx]
+       ndp -A wait [-nt]
+       ndp -c[nt]
+       ndp -d[nt] hostname
+       ndp -f[nt] filename
+       ndp -H
+       ndp -i interface [flags...]
+       ndp -I [interface | delete]
+       ndp -p
+       ndp -P
+       ndp -r
+       ndp -R
+       ndp -s hostname ether_addr [temp] [proxy]
+       ndp -w
+       ndp -W cfgfile
+       ndp -z[n]
+[stderr]
+## ndp -l
+rc=1
+[stdout]
+usage: ndp hostname
+       ndp -a[lntx]
+       ndp -A wait [-nt]
+       ndp -c[nt]
+       ndp -d[nt] hostname
+       ndp -f[nt] filename
+       ndp -H
+       ndp -i interface [flags...]
+       ndp -I [interface | delete]
+       ndp -p
+       ndp -P
+       ndp -r
+       ndp -R
+       ndp -s hostname ether_addr [temp] [proxy]
+       ndp -w
+       ndp -W cfgfile
+       ndp -z[n]
+[stderr]
+## ndp -a -A
+rc=1
+[stdout]
+usage: ndp hostname
+       ndp -a[lntx]
+       ndp -A wait [-nt]
+       ndp -c[nt]
+       ndp -d[nt] hostname
+       ndp -f[nt] filename
+       ndp -H
+       ndp -i interface [flags...]
+       ndp -I [interface | delete]
+       ndp -p
+       ndp -P
+       ndp -r
+       ndp -R
+       ndp -s hostname ether_addr [temp] [proxy]
+       ndp -w
+       ndp -W cfgfile
+       ndp -z[n]
+[stderr]
+ndp: option requires an argument -- A
+## ndp -I bogus
+rc=1
+[stdout]
+[stderr]
+ndp: failed to resolve i/f index for bogus: Device not configured

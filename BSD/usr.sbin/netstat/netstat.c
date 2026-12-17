@@ -4664,6 +4664,8 @@ main(int argc, char *argv[])
 		if (ifname == NULL)
 			fprintf(stderr,
 			    "Queue statistics option requires interface name\n");
+		else if (if_nametoindex(ifname) == 0)
+			fprintf(stderr, "Invalid interface name\n");
 		else
 			printf("Queue statistics are not available on %s\n",
 			    ifname);

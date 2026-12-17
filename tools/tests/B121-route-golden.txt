@@ -1,0 +1,80 @@
+## route 
+rc=64
+[stdout]
+[stderr]
+usage: route [-dnqtv] command [[modifiers] args]
+## route -n
+rc=64
+[stdout]
+[stderr]
+usage: route [-dnqtv] command [[modifiers] args]
+## route -t 0 get 127.0.0.1
+rc=64
+[stdout]
+[stderr]
+route: bad keyword: 0
+usage: route [-dnqtv] command [[modifiers] args]
+## route -n show -inet6
+rc=64
+[stdout]
+[stderr]
+route: bad keyword: show
+usage: route [-dnqtv] command [[modifiers] args]
+## route -n get 2001:db8::1
+rc=68
+[stdout]
+[stderr]
+route: bad address: 2001:db8::1
+## route -n get -inet6 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+127.0.0.1: nodename nor servname provided, or not known
+## route -n get -ifscope bogus 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+route: bad interface name
+## route -n get
+rc=0
+[stdout]
+[stderr]
+route: writing to routing socket: Invalid argument
+## route -n get -host 127.0.0.1
+rc=0
+[stdout]
+   route to: 127.0.0.1
+destination: 127.0.0.1
+  interface: lo0
+      flags: <UP,HOST,DONE,LOCAL>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+[stderr]
+## route -q get 127.0.0.1
+rc=0
+[stdout]
+   route to: localhost
+destination: localhost
+  interface: lo0
+      flags: <UP,HOST,DONE,LOCAL>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+[stderr]
+## route -d get 127.0.0.1
+rc=0
+[stdout]
+[stderr]
+## route -v get 127.0.0.1
+rc=0
+[stdout]
+u: inet 127.0.0.1; u: link ; RTM_GET: Report Metrics: len L, pid: P, seq S, errno 0, flags:<UP,GATEWAY,HOST,STATIC>
+locks:  inits:
+sockaddrs: <DST,IFP>
+ localhost index: X
+   route to: localhost
+destination: localhost
+  interface: lo0
+      flags: <UP,HOST,DONE,LOCAL>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+locks:  inits:
+sockaddrs: <DST,GATEWAY,IFP,IFA>
+ localhost localhost index: X lo0 localhost
+[stderr]

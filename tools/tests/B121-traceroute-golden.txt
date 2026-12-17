@@ -1,0 +1,107 @@
+## traceroute -m 0 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+traceroute: max ttl must be > 0
+## traceroute -m abc 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+traceroute: "abc" bad value for max ttl
+## traceroute -q 0 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+traceroute: nprobes must be > 0
+## traceroute -q abc 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+traceroute: "abc" bad value for nprobes
+## traceroute -w 0 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+traceroute: wait time must be > 0
+## traceroute -w abc 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+traceroute: "abc" bad value for wait time
+## traceroute -p 0 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+traceroute: port must be > 0
+## traceroute -p 70000 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+traceroute: port must be <= 65535
+## traceroute -f 0 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+traceroute: first ttl must be > 0
+## traceroute -f abc 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+traceroute: "abc" bad value for first ttl
+## traceroute -f 65 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+traceroute: first ttl (65) may not be greater than max ttl (64)
+## traceroute -i bogus 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+traceroute: Can't find interface bogus
+## traceroute -s bogus 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+traceroute: unknown host bogus
+## traceroute -t abc 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+traceroute: "abc" bad value for tos
+## traceroute -P bogus 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+traceroute: "bogus" bad value for proto number
+## traceroute -P tcp
+rc=1
+[stdout]
+[stderr]
+Version 1.4a12+Darwin
+Usage: traceroute [-adDeFInrSvx] [-A as_server] [-f first_ttl] [-g gateway] [-i iface]
+	[-M first_ttl] [-m max_ttl] [-p port] [-P proto] [-q nqueries] [-s src_addr]
+	[-t tos] [-w waittime] [-z pausemsecs] host [packetlen]
+## traceroute -n
+rc=1
+[stdout]
+[stderr]
+Version 1.4a12+Darwin
+Usage: traceroute [-adDeFInrSvx] [-A as_server] [-f first_ttl] [-g gateway] [-i iface]
+	[-M first_ttl] [-m max_ttl] [-p port] [-P proto] [-q nqueries] [-s src_addr]
+	[-t tos] [-w waittime] [-z pausemsecs] host [packetlen]
+## traceroute -A
+rc=1
+[stdout]
+[stderr]
+Version 1.4a12+Darwin
+Usage: traceroute [-adDeFInrSvx] [-A as_server] [-f first_ttl] [-g gateway] [-i iface]
+	[-M first_ttl] [-m max_ttl] [-p port] [-P proto] [-q nqueries] [-s src_addr]
+	[-t tos] [-w waittime] [-z pausemsecs] host [packetlen]
+## traceroute -a
+rc=1
+[stdout]
+[stderr]
+Version 1.4a12+Darwin
+Usage: traceroute [-adDeFInrSvx] [-A as_server] [-f first_ttl] [-g gateway] [-i iface]
+	[-M first_ttl] [-m max_ttl] [-p port] [-P proto] [-q nqueries] [-s src_addr]
+	[-t tos] [-w waittime] [-z pausemsecs] host [packetlen]

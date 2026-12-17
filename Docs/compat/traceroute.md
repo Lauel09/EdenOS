@@ -11,6 +11,14 @@ Tool: BSD/usr.sbin/traceroute. macOS host is the reference.
   rc 1. Probe: tools/tests/B120-traceroute-probe.sh, golden
   B120-traceroute-golden.txt (two identical host runs).
 
+- B121: numeric-value and address error paths plus the no-host usage
+  paths: -m 0/abc, -q 0/abc, -w 0/abc, -p 0/70000, -f 0/abc/65,
+  -i bogus, -s bogus, -t abc, -P bogus/tcp, and -n/-A/-a without a host.
+  Probe: tools/tests/B121-traceroute-probe.sh, golden
+  B121-traceroute-golden.txt (two identical host runs).
+
 ## Known gaps (documented, not gated)
 
 - Options that need network answers (hops, timeouts) are not pinned.
+- B121: loopback output shape is not pinned: the host traceroute is
+  setuid root, so an unprivileged built binary cannot reproduce it.

@@ -1034,6 +1034,19 @@ main(int argc, char **argv)
 
 	if (getifaddrs(&ifap) != 0)
 		err(1, "getifaddrs");
+	if (uflag || dflag) {
+		struct ifaddrs *ifa;
+
+		for (ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
+			if (strcmp(ifa->ifa_name, name) == 0)
+				break;
+		}
+		if (ifa == NULL || !selected(ifa, uflag, dflag)) {
+			freeifaddrs(ifap);
+			close(s);
+			return 0;
+		}
+	}
 	print_interface(s, name, family, ifr.ifr_flags, ifap, mflag, vflag);
 	freeifaddrs(ifap);
 	close(s);

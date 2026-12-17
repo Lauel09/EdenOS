@@ -18,6 +18,11 @@ Tool: BSD/usr.sbin/arp. macOS host is the reference.
   without -a. Probe: tools/tests/B119-arp-probe.sh, golden
   B119-arp-golden.txt (two identical host runs).
 
+- B121: remaining no-table option shapes: -i without a host, -S and -x
+  alone, the lo0 listing headers with -l and -x (empty table on lo0).
+  Probe: tools/tests/B121-nbr-probe.sh, golden B121-nbr-golden.txt
+  (two identical host runs).
+
 ## Related
 
 - B95: -a/-l/-x live table shapes.

@@ -76,6 +76,16 @@ Tool: BSD/usr.sbin/netstat/netstat.c (MPL-2.0). macOS host is the reference.
   B120-netstat-golden.txt (two identical host runs). Socket listings
   and live tables are not pinned.
 
+- B121: remaining option corners that need no live table: -S and -q
+  without an interface, -q with an unknown interface, -w abc -I lo0 -n
+  (digits collapsed), and the -A Flowhash header only. Probe:
+  tools/tests/B121-netstat-probe.sh, golden B121-netstat-golden.txt
+  (two identical host runs).
+- Fix (B121, host-pinned in BSD/usr.sbin/netstat/netstat.c): -q -I
+  <unknown interface> prints "Invalid interface name" like the host
+  (if_nametoindex check) instead of "Queue statistics are not
+  available".
+
 ## Probe modes (B109, B112)
 
 - `gen`: normalized host output (builds the golden).
