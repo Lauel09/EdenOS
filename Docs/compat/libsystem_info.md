@@ -1,5 +1,33 @@
 # libsystem_info - rolling compat notes
 
+- C326 (97 host-pinned lines, PASS) is the latest; C321 (90) came before.
+- C326 probe tools/tests/C326-infoprobe.c, harness tools/tests/C326-build.sh,
+  golden tools/tests/C326-infoprobe.host.txt (two identical host runs, sha
+  a4069869), --check-host PASS 97. SYSROOT build/sysroot-C326.
+- C326 guest: req-run warm PASS (BULKTEST 2026-12-17 10:37:36, 5s):
+  C326-CHECK PASS 97, 3 artifacts (probe c5045316, golden a4069869,
+  libsystem_info.dylib 141cef63 = lane build with the _mdns_init fix).
+  The first run failed only S0pw-ok: host errno=1234 after a successful
+  getpwnam("root"), guest errno=0; a diagnostic guest run (C326-errnodiag,
+  scratch out/C326) showed only the first si_search() clears errno.
+- Host-pinned fix: lookup.subproj/mdns_module.c _mdns_init opened
+  /etc/.mdns_debug then set errno=0 with no restore, so the one-time
+  search-module init clobbered the caller's errno. errno is now saved at
+  entry and restored at exit (arch-neutral, nothing else changed).
+  Promoted to sysroot-arm64.
+- C326 families on top of C321: N RPC clnt_sperrno/clnt_spcreateerror text,
+  authnone/authunix creation and xdr_authunix_parms; O XDR encoder corners
+  (primitive widths, opaque/bytes/array/string limits, netobj, pointer and
+  reference forms, unions, vectors, memory-stream bounds, record stream
+  framing, stdio round trip); P _si_ module SPI (module lookup/name/version,
+  item validity/retain, list iteration/reset/retain, file-module user/group/
+  host lookups, netgroup miss); Q mbr SID/string and uuid string round
+  trips, bad and overlong SIDs, identifier conversions; R getifaddrs deep
+  invariants (sockaddr_dl index/name, ifa_data, contiguous netmasks,
+  family/port pairing, lo0 v4/v6, if_nameindex cross-agreement);
+  S errno/h_errno preservation on success and miss, resolver byte helpers
+  (_getshort/_getlong), _gai_serv_to_port numeric/service.
+
 - C321 (90 host-pinned lines, PASS) is the latest; C316 (82) came before.
 - C321 probe tools/tests/C321-infoprobe.c, harness tools/tests/C321-build.sh,
   golden tools/tests/C321-infoprobe.host.txt (two identical host runs, sha

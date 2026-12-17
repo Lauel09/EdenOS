@@ -1,0 +1,97 @@
+N0sperrno e=0 s=RPC:\x20Success
+N0sperrno e=1 s=RPC:\x20Can't\x20encode\x20arguments
+N0sperrno e=2 s=RPC:\x20Can't\x20decode\x20result
+N0sperrno e=3 s=RPC:\x20Unable\x20to\x20send
+N0sperrno e=4 s=RPC:\x20Unable\x20to\x20receive
+N0sperrno e=5 s=RPC:\x20Timed\x20out
+N0sperrno e=6 s=RPC:\x20Incompatible\x20versions\x20of\x20RPC
+N0sperrno e=7 s=RPC:\x20Authentication\x20error
+N0sperrno e=8 s=RPC:\x20Program\x20unavailable
+N0sperrno e=9 s=RPC:\x20Program/version\x20mismatch
+N0sperrno e=10 s=RPC:\x20Procedure\x20unavailable
+N0sperrno e=11 s=RPC:\x20Server\x20can't\x20decode\x20arguments
+N0sperrno e=12 s=RPC:\x20Remote\x20system\x20error
+N0sperrno e=13 s=RPC:\x20Unknown\x20host
+N0sperrno e=14 s=RPC:\x20Port\x20mapper\x20failure
+N0sperrno e=15 s=RPC:\x20Program\x20not\x20registered
+N0sperrno e=16 s=RPC:\x20Failed\x20(unspecified\x20error)
+N0sperrno e=17 s=RPC:\x20Unknown\x20protocol
+N0sperrno e=18 s=RPC:\x20(unknown\x20error\x20code)
+N0sperrno e=19 s=RPC:\x20(unknown\x20error\x20code)
+N0sperrno e=20 s=RPC:\x20(unknown\x20error\x20code)
+N0sperrno e=21 s=RPC:\x20(unknown\x20error\x20code)
+N0sperrno e=22 s=RPC:\x20(unknown\x20error\x20code)
+N0sperrno e=23 s=RPC:\x20(unknown\x20error\x20code)
+N0sperrno e=24 s=RPC:\x20(unknown\x20error\x20code)
+N0sperrno e=25 s=RPC:\x20(unknown\x20error\x20code)
+N1sperrno unknown=RPC:\x20(unknown\x20error\x20code)
+N2spcreate stat0=probehost:\x20RPC:\x20Success\x0a
+N3spcreate notreg=probehost:\x20RPC:\x20Program\x20not\x20registered\x0a
+N4auth none=1 unix=1
+N5authunix r=1 pos=32 hex=11223344000000046d6163680000000000000000000000020000000000000014
+O0void r=1 pos=0 hex=
+O1int r=1 pos=4 hex=ffffffff
+O2uint r=1 pos=4 hex=12345678
+O3short r=1 pos=8 hex=fffffffe0000fffe
+O4long r=1 pos=8 hex=fffffffd00000003
+O5hyper r=1 pos=16 hex=1122334455667788fedcba9876543210
+O6llong r=1 pos=16 hex=ffffffffffffffff8000000000000001
+O7bool r=1 pos=8 hex=0000000100000000
+O8enum-char r=1 pos=12 hex=0000007f00000041000000ff
+O9float r=1 pos=12 hex=3fc000003ff8000000000000
+O10opaque r=1 pos=8 hex=6162636465000000
+O11bytes r=1 pos=8 hex=0000000261620000
+O12bytes-max r=0 pos=4 hex=00000002
+O13array r=1 pos=16 hex=00000003000000010000000200000003
+O14array-max r=0 pos=4 hex=00000003
+O15string r=1 pos=12 hex=000000036162630000000000
+O16string-max r=0 pos=4 hex=00000003
+O18wrap r=1 pos=8 hex=0000000268690000
+O19netobj r=1 pos=8 hex=0000000361626300
+O20ptr-null r=1 pos=4 hex=00000000
+O21ptr-val r=1 pos=8 hex=0000000100000007
+O22ref r=1 pos=4 hex=00000009
+O23union-int r=1 pos=8 hex=0000000000000005
+O24union-str r=1 pos=12 hex=000000010000000268690000
+O25union-default r=1 pos=4 hex=00000007
+O26vector r=1 pos=8 hex=00000007fffffff8
+O27roundtrip enc=1 dec=1 v=1,2
+O28mem-short r=0 pos=0
+O29rec-enc r=1 len=12 hex=8000000811223344fffffffb
+O30rec-dec r=1 v=287454020,-5 eof=1
+O31stdio r=1 v=42 s=hi
+P0mod file=1 search=1 none_null=1 name=file vers_gt0=1
+P1search se=1 name=search same_name=1
+P2user root=1 valid=1 retain_same=1
+P3user-miss null=1
+P4list all=1 first=1 reset_same=1 end_null=1 retain_same=1
+P5group wheel=1 valid=1
+P6host localhost=1 err=0
+P7host-miss null=1 err=1
+P8netgroup none=0
+Q0uuid-str rc=0 s=FFFFEEEE-DDDD-CCCC-BBBB-AAAA00000000 back_rc=0 eq=1
+Q1uuid-bad rc=-1
+Q2sid-root rc=0 kind=1 count=1 rt_rc=0 s=S-1-5-18
+Q3sid-dom rc=0 rt=0 s=S-1-5-21-1-2-3-500
+Q4sid-bad junk=22 empty=22 dash=22
+Q5sid-crafted rc=0 s=S-5-5-18-544
+Q6sid-over rc=22
+Q7ident uid_rc=0 gid_rc=0
+R0if rc=0 n_gt0=1 lo=1
+R1if-name nonempty=1
+R2if-link index_name=1
+R3if-data present=1
+R4if-mask prefix=1 family=1
+R5if-pair family_port=1
+R6if-lo v4=1 v4mask=1 addr=7f000001 mask=ff000000 v6=1
+R7if-nameindex consistent=1 n_gt0=1
+S0pw-ok ok=1 errno=1234 herrno=999
+S1serv-miss null=1 errno=1234
+S2serv-ok ok=1 errno=1234
+S3host-ok ok=1 errno=1234 herrno=0
+S4gai-ok rc=0 errno=1234
+S5gai-bad rc=8 errno=1234 null=1
+S6pton4 rc=0 errno=1234
+S7pton6 rc=0 errno=1234
+S8res short=1234 long=12345678
+S9gaiserv r=0,0,0 port=80,80,53

@@ -964,6 +964,8 @@ _mdns_atfork_child(void)
 static void
 _mdns_init(void)
 {
+	int save_errno = errno;
+
 	pthread_atfork(_mdns_atfork_prepare, _mdns_atfork_parent, _mdns_atfork_child);
 
 	if (getenv("RES_DEBUG") != NULL) _mdns_debug |= MDNS_DEBUG_STDOUT;
@@ -984,6 +986,7 @@ _mdns_init(void)
 			if ((c[i] == 'a') || (c[i] == 'A')) _mdns_debug |= MDNS_DEBUG_ASL;
 		}
 	}
+	errno = save_errno;
 }
 
 si_mod_t *
