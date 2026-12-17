@@ -1,10 +1,28 @@
 # libsystem_c - rolling compat notes
 
-- C278 latest (4006 cases = C271 3849 + 157 new in 12 families); warm guest
-  re-run PASS (BULKTEST, 2026-12-17 02:40 IST): n=4001 matched=4001
-  diffs=0 skipped=5.
+- C292 latest (4201 cases = C285 4096 + 105 new in 16 families); warm guest
+  re-run PASS (BULKTEST3, 2026-12-17 05:35 IST): n=4193 matched=4193
+  diffs=0 skipped=8.
 
-## C278 (latest)
+## C292 (latest)
+
+- Probe tools/tests/C292-survey.c includes the C285 corpus (main renamed)
+  and adds printf17, scanf14, stdlib22, env11, tmpfile10, wchar14, locale20,
+  glob21, time15, ndbm11, regex22, sym6, spawn8, syslog1, err1, fts292.
+- Corners: positional printf/scanf, conversions, qsort_r/bsearch edges,
+  environment/getopt_long, tmp file paths, mb state, locale/collation, glob,
+  strftime/strptime with zones, ndbm, regex corners, RTLD_DEFAULT groups,
+  posix_spawn, syslog, err/warn, fts.
+- Golden: two identical host runs, sha256 1f0bf551; host self-check
+  C292-CHECK PASS n=4201 matched=4201 diffs=0 skipped=0.
+- r1 warm FAIL: 4 diffs, all probe over-pins (tempnam fallback prefix, glob
+  root branch before its SKIP, regex pmatch after REG_NOMATCH); probe
+  hardened, r2 PASS.
+- 8 guest skips are environment classes: no tzdata (3), no /var/tmp (2),
+  root euid glob (2), _SC_TZNAME_MAX (1).
+- No libsystem_c source change was host-pinned.
+
+## C278 (previous)
 
 - Probe tools/tests/C278-survey.c includes the C271 corpus (main renamed)
   and adds printf15 14, scanf12 14, stdlib20 14, env9 14, wchar12 14,
