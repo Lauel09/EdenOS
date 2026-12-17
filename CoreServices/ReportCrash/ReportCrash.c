@@ -367,6 +367,19 @@ write_crash_report(task_t task_port, thread_t thread_port,
     bool have_es = (thread_get_state(thread_port, ARM_EXCEPTION_STATE64,
         (thread_state_t)&es, &es_cnt) == KERN_SUCCESS);
     uint64_t fault_addr = (c1 != 0) ? c1 : (have_es ? es.__far : 0);
+#elif defined(__x86_64__)
+    x86_thread_state64_t ts;
+    memset(&ts, 0, sizeof(ts));
+    mach_msg_type_number_t ts_cnt = x86_THREAD_STATE64_COUNT;
+    bool have_ts = (thread_get_state(thread_port, x86_THREAD_STATE64,
+        (thread_state_t)&ts, &ts_cnt) == KERN_SUCCESS);
+
+    x86_exception_state64_t es;
+    memset(&es, 0, sizeof(es));
+    mach_msg_type_number_t es_cnt = x86_EXCEPTION_STATE64_COUNT;
+    bool have_es = (thread_get_state(thread_port, x86_EXCEPTION_STATE64,
+        (thread_state_t)&es, &es_cnt) == KERN_SUCCESS);
+    uint64_t fault_addr = (c1 != 0) ? c1 : (have_es ? es.__faultvaddr : 0);
 #else
     bool have_ts = false;
     bool have_es = false;
@@ -414,7 +427,13 @@ write_crash_report(task_t task_port, thread_t thread_port,
     fprintf(fp, "Process:               %s [%d]\n", meta.proc_name, meta.pid);
     fprintf(fp, "Path:                  %s\n", meta.proc_path[0] ? meta.proc_path : "(unknown)");
     fprintf(fp, "Date/Time:             %s\n", ts_str);
+#if defined(__aarch64__) || defined(__arm64__)
     fprintf(fp, "OS Version:            EdenOS (ARM64)\n\n");
+#elif defined(__x86_64__)
+    fprintf(fp, "OS Version:            EdenOS (x86_64)\n\n");
+#else
+    fprintf(fp, "OS Version:            EdenOS\n\n");
+#endif
 
     fprintf(fp, "Exception Type:        %s (%s)\n",
             orig_exc ? exc_type_name(orig_exc) : exc_type_name(exception),
@@ -427,6 +446,11 @@ write_crash_report(task_t task_port, thread_t thread_port,
     if (have_es) {
         fprintf(fp, "ARM64 Exception State: ESR=0x%08x FAR=0x%016llx EXC=0x%08x\n",
                 es.__esr, (unsigned long long)es.__far, es.__exception);
+    }
+#elif defined(__x86_64__)
+    if (have_es) {
+        fprintf(fp, "x86_64 Exception State: trapno=0x%04x err=0x%08x faultvaddr=0x%016llx\n",
+                (unsigned)es.__trapno, (unsigned)es.__err, (unsigned long long)es.__faultvaddr);
     }
 #endif
     fprintf(fp, "\n");
@@ -473,6 +497,50 @@ write_crash_report(task_t task_port, thread_t thread_port,
                 (unsigned long long)ts.__lr, (unsigned long long)ts.__sp);
         fprintf(fp, "    pc: 0x%016llx  cpsr: 0x%08x\n\n",
                 (unsigned long long)ts.__pc, ts.__cpsr);
+    }
+#elif defined(__x86_64__)
+    if (have_ts) {
+        fprintf(fp, "Thread 0 Crashed (tid=0x%llx):\n", (unsigned long long)meta.crashed_tid);
+        uint64_t frames[MAX_FRAMES];
+        size_t nframes = 0;
+        if (ts.__rip != 0) frames[nframes++] = ts.__rip;
+        uint64_t fp_addr = ts.__rbp;
+        for (size_t i = 0; i < MAX_FRAMES && nframes < MAX_FRAMES && fp_addr != 0 && (fp_addr & 7ULL) == 0; i++) {
+            uint64_t pair[2] = {0, 0};
+            mach_vm_size_t got = 0;
+            if (mach_vm_read_overwrite(task_port, fp_addr, sizeof(pair),
+                    (mach_vm_address_t)(uintptr_t)pair, &got) != KERN_SUCCESS ||
+                got != sizeof(pair)) {
+                break;
+            }
+            if (pair[1] != 0) {
+                frames[nframes++] = pair[1];
+            }
+            if (pair[0] <= fp_addr) break;
+            fp_addr = pair[0];
+        }
+        for (size_t i = 0; i < nframes; i++) {
+            char sym[256];
+            format_addr_with_image(frames[i], imgs, nimgs, sym, sizeof(sym));
+            fprintf(fp, "%-3zu 0x%016llx  %s\n", i, (unsigned long long)frames[i], sym);
+        }
+        fprintf(fp, "\nThread 0 crashed with X86 Thread State (64-bit):\n");
+        fprintf(fp, "   rax: 0x%016llx   rbx: 0x%016llx   rcx: 0x%016llx   rdx: 0x%016llx\n",
+                (unsigned long long)ts.__rax, (unsigned long long)ts.__rbx,
+                (unsigned long long)ts.__rcx, (unsigned long long)ts.__rdx);
+        fprintf(fp, "   rdi: 0x%016llx   rsi: 0x%016llx   rbp: 0x%016llx   rsp: 0x%016llx\n",
+                (unsigned long long)ts.__rdi, (unsigned long long)ts.__rsi,
+                (unsigned long long)ts.__rbp, (unsigned long long)ts.__rsp);
+        fprintf(fp, "    r8: 0x%016llx    r9: 0x%016llx   r10: 0x%016llx   r11: 0x%016llx\n",
+                (unsigned long long)ts.__r8, (unsigned long long)ts.__r9,
+                (unsigned long long)ts.__r10, (unsigned long long)ts.__r11);
+        fprintf(fp, "   r12: 0x%016llx   r13: 0x%016llx   r14: 0x%016llx   r15: 0x%016llx\n",
+                (unsigned long long)ts.__r12, (unsigned long long)ts.__r13,
+                (unsigned long long)ts.__r14, (unsigned long long)ts.__r15);
+        fprintf(fp, "   rip: 0x%016llx   rfl: 0x%016llx    cs: 0x%016llx    fs: 0x%016llx\n",
+                (unsigned long long)ts.__rip, (unsigned long long)ts.__rflags,
+                (unsigned long long)ts.__cs, (unsigned long long)ts.__fs);
+        fprintf(fp, "    gs: 0x%016llx\n\n", (unsigned long long)ts.__gs);
     }
 #endif
 
