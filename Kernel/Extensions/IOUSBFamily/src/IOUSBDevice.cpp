@@ -161,6 +161,24 @@ void IOUSBDevice::SetProperties()
     setProperty(kUSBDeviceClass, (unsigned long long)_descriptor.bDeviceClass, 8);
     setProperty(kUSBDeviceSubClass, (unsigned long long)_descriptor.bDeviceSubClass, 8);
     setProperty(kUSBDeviceProtocol, (unsigned long long)_descriptor.bDeviceProtocol, 8);
+
+    char strBuf[128];
+    if (_descriptor.iManufacturer &&
+        GetStringDescriptor(_descriptor.iManufacturer, strBuf, sizeof(strBuf)) == kIOReturnSuccess &&
+        strBuf[0]) {
+        setProperty("USB Vendor Name", strBuf);
+    }
+    if (_descriptor.iProduct &&
+        GetStringDescriptor(_descriptor.iProduct, strBuf, sizeof(strBuf)) == kIOReturnSuccess &&
+        strBuf[0]) {
+        setProperty("USB Product Name", strBuf);
+        setName(strBuf);
+    }
+    if (_descriptor.iSerialNumber &&
+        GetStringDescriptor(_descriptor.iSerialNumber, strBuf, sizeof(strBuf)) == kIOReturnSuccess &&
+        strBuf[0]) {
+        setProperty("USB Serial Number", strBuf);
+    }
 }
 
 IOReturn IOUSBDevice::GetDeviceDescriptor(IOUSBDeviceDescriptor *desc, UInt32 size)

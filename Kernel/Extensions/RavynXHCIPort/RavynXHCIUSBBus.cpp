@@ -76,6 +76,10 @@ IOReturn RavynXHCIUSBBus::UIMAbortPipe(USBDeviceAddress address, Endpoint *endpo
 
 IOReturn RavynXHCIUSBBus::UIMClearPipeStall(USBDeviceAddress address, Endpoint *endpoint)
 {
+    UInt32 slotId = address;
+    if (slotId >= 64 || !endpoint || !fPort)
+        return kIOReturnBadArgument;
+    fPort->recoverHaltedEndpoint(slotId, endpoint->number, endpoint->direction == kUSBIn);
     return kIOReturnSuccess;
 }
 
@@ -115,7 +119,9 @@ IOReturn RavynXHCIUSBBus::UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddr
     }
 
     IOBufferMemoryDescriptor *bounce =
-        IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut, len);
+        IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut,
+            len, 0xFFFFFFFFFFFFFFFFULL);
     if (!bounce) return kIOReturnNoMemory;
 
     if (isWrite)

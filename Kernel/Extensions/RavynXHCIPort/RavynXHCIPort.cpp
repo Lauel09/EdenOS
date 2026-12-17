@@ -761,14 +761,18 @@ void RavynXHCIPort::pushTRB(volatile XHCITRB *ring, UInt32 &enqueue, UInt8 &cycl
 {
     ring[enqueue].param = param;
     ring[enqueue].status = status;
+    /* Ensure param and status are visible in DMA memory before flipping Cycle bit (ARM64). */
+    __sync_synchronize();
     ring[enqueue].control = control | (cycle ? TRB_CYCLE : 0);
     enqueue++;
     if (enqueue == ringSizeTRBs - 1) {
         /* LINK TRB sits at ringSizeTRBs-1; toggle our own cycle and loop. */
+        __sync_synchronize();
         ring[enqueue].control = (ring[enqueue].control & ~TRB_CYCLE) | (cycle ? TRB_CYCLE : 0);
         enqueue = 0;
         cycle ^= 1;
     }
+    __sync_synchronize();
 }
 
 void RavynXHCIPort::interruptOccurredStatic(OSObject *owner, IOInterruptEventSource *sender, int count)
@@ -799,11 +803,13 @@ void RavynXHCIPort::serviceEventRing()
      * keyboard poll thread) never consume and discard each other's events. */
     IOLockLock(fEventLock);
     for (;;) {
-        UInt64 evParam   = fEventRing[fEventRingDequeue].param;
         UInt32 evControl = fEventRing[fEventRingDequeue].control;
-        UInt32 evStatus  = fEventRing[fEventRingDequeue].status;
         if ((evControl & TRB_CYCLE) != (fEventRingCycle ? TRB_CYCLE : 0))
             break; /* ring empty (cycle bit doesn't match producer) */
+        /* Acquire barrier: read evParam/evStatus only after observing producer Cycle bit. */
+        __sync_synchronize();
+        UInt64 evParam   = fEventRing[fEventRingDequeue].param;
+        UInt32 evStatus  = fEventRing[fEventRingDequeue].status;
 
         UInt32 type = TRB_TYPE(evControl);
         if (type == TRB_TYPE_CMD_COMPLETION) {
@@ -1436,6 +1442,30 @@ bool RavynXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
     return true;
 }
 
+bool RavynXHCIPort::getStringDescriptor(UInt32 slotId, UInt8 index, char *outBuf, UInt32 maxLen)
+{
+    if (!outBuf || maxLen == 0) return false;
+    outBuf[0] = 0;
+    if (index == 0) return false;
+
+    UInt8 raw[128];
+    bzero(raw, sizeof(raw));
+    USBSetupPacket req = { 0x80, USB_REQ_GET_DESCRIPTOR,
+                           (UInt16)((3U /* STRING */ << 8) | index),
+                           0x0409 /* en-US */, sizeof(raw) };
+    if (!controlTransfer(slotId, req, raw, sizeof(raw), true) || raw[0] < 2)
+        return false;
+
+    UInt32 chars = (raw[0] - 2) / 2;
+    if (chars >= maxLen) chars = maxLen - 1;
+    for (UInt32 i = 0; i < chars; i++) {
+        UInt8 lo = raw[2 + i * 2];
+        outBuf[i] = (lo >= 0x20 && lo < 0x7f) ? (char)lo : '?';
+    }
+    outBuf[chars] = 0;
+    return chars > 0;
+}
+
 bool RavynXHCIPort::configureBulkEndpoints(UInt32 slotId, UInt8 inEp, UInt16 inMaxPkt,
                                            UInt8 outEp, UInt16 outMaxPkt)
 {
@@ -1510,11 +1540,24 @@ bool RavynXHCIPort::configureInterruptInEndpoint(UInt32 slotId, UInt8 epNum,
     sr.bulkInRing[kRingTRBs - 1].param = sr.bulkInRingMem->getPhysicalAddress();
     sr.bulkInRing[kRingTRBs - 1].control = TRB_SET_TYPE(TRB_TYPE_LINK) | TRB_TC | TRB_CYCLE;
 
-    /* EP Context dword0 bits 23:16 = Interval. For now pass through the
-     * endpoint descriptor value used by the existing path, but do provide
-     * Max ESIT Payload below; a periodic endpoint with zero ESIT payload can
-     * configure successfully yet never be scheduled by real controllers. */
-    ic->ep[inDCI - 1].dword0 = ((UInt32)interval << 16);
+    /* EP Context dword0 bits 23:16 = Interval (2^Interval * 125us per xHCI Table 6-12).
+     * LS/FS (speed 1 or 2): USB bInterval is in ms (1..255) -> fls(bInterval * 8) - 1, clamped 3..10.
+     * HS/SS (speed >= 3): USB bInterval is 1..16 -> bInterval - 1, clamped 0..15. */
+    UInt32 slotSpeed = (dc->slot.dword0 >> SLOT_CTX_SPEED_SHIFT) & 0xFU;
+    UInt32 xhciInterval = 6; /* safe 8ms default */
+    if (slotSpeed == 1 || slotSpeed == 2) {
+        UInt32 uf = (interval ? (UInt32)interval : 1U) * 8U;
+        UInt32 exp = 0;
+        while ((1U << (exp + 1)) <= uf && exp < 10) exp++;
+        if (exp < 3) exp = 3;
+        if (exp > 10) exp = 10;
+        xhciInterval = exp;
+    } else {
+        UInt32 exp = interval ? (UInt32)(interval - 1) : 0U;
+        if (exp > 15) exp = 15;
+        xhciInterval = exp;
+    }
+    ic->ep[inDCI - 1].dword0 = (xhciInterval << 16);
     ic->ep[inDCI - 1].dword1 = EP_CTX_CERR(3) | (EP_TYPE_INTERRUPT_IN << EP_CTX_TYPE_SHIFT) |
                                ((UInt32)maxPkt << EP_CTX_MAXPKT_SHIFT);
     ic->ep[inDCI - 1].trDequeuePtr = sr.bulkInRingMem->getPhysicalAddress() | 1;
@@ -1627,6 +1670,9 @@ bool RavynXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
     do {
         UInt32 chunk = remaining;
         if (chunk > kMaxTRBTransferBytes) chunk = kMaxTRBTransferBytes;
+        /* xHCI §4.11.7.1: a single TRB data buffer must not cross a 64KB boundary. */
+        UInt32 boundaryRem = 0x10000U - (UInt32)((base + offset) & 0xFFFFU);
+        if (chunk > boundaryRem) chunk = boundaryRem;
         bool isLast = (offset + chunk >= len);
         pushTRB(ring, enqueue, cycle, kRingTRBs,
                base + offset, chunk,
@@ -1681,6 +1727,21 @@ void RavynXHCIPort::recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in)
                            (UInt16)((epNum & USB_EP_ADDR_MASK) | (in ? USB_EP_DIR_IN : 0)), 0 };
     bool cok = controlTransfer(slotId, clr, NULL, 0, false);
     XHCI_Log("recover halted EP slot=%u dci=%u: ClearFeature ok=%d", slotId, dci, cok);
+    /* Advance TR Dequeue Pointer past the halted TRB per xHCI §4.6.8. */
+    if (slotId < 64) {
+        SlotResources &sr = fSlots[slotId];
+        IOBufferMemoryDescriptor *rm = in ? sr.bulkInRingMem : sr.bulkOutRingMem;
+        UInt32 enq = in ? sr.bulkInEnqueue : sr.bulkOutEnqueue;
+        UInt8 cyc  = in ? sr.bulkInCycle   : sr.bulkOutCycle;
+        if (rm) {
+            UInt64 newDeq = (rm->getPhysicalAddress() + (UInt64)enq * sizeof(XHCITRB)) | (cyc ? 1ULL : 0ULL);
+            UInt8 dcc = 0; UInt32 ds = 0;
+            bool dok = doCommand(newDeq, 0,
+                                 TRB_SET_TYPE(TRB_TYPE_SET_TR_DEQ) | TRB_SET_SLOT(slotId) | TRB_SET_EP(dci),
+                                 &dcc, &ds, 1000);
+            XHCI_Log("recover halted EP slot=%u dci=%u: SetTRDeq ok=%d cc=%u", slotId, dci, dok, dcc);
+        }
+    }
     ringDoorbell(slotId, dci);
 }
 
@@ -1900,9 +1961,14 @@ bool RavynXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UI
     USBSetupPacket getDevDesc = { 0x80, USB_REQ_GET_DESCRIPTOR,
                                   (UInt16)(USB_DESC_DEVICE << 8), 0, sizeof(devDesc) };
     if (!controlTransfer(slotId, getDevDesc, &devDesc, sizeof(devDesc), true)) return false;
-    XHCI_Log("slot %u (route=%05x): device class=%02x subclass=%02x proto=%02x vid=%04x pid=%04x cfgs=%u",
+    char mfgStr[64], prodStr[64];
+    mfgStr[0] = 0; prodStr[0] = 0;
+    if (devDesc.iManufacturer) getStringDescriptor(slotId, devDesc.iManufacturer, mfgStr, sizeof(mfgStr));
+    if (devDesc.iProduct)      getStringDescriptor(slotId, devDesc.iProduct, prodStr, sizeof(prodStr));
+    XHCI_Log("slot %u (route=%05x): device class=%02x subclass=%02x proto=%02x vid=%04x pid=%04x cfgs=%u mfg='%s' prod='%s'",
             slotId, routeString, devDesc.bDeviceClass, devDesc.bDeviceSubClass,
-            devDesc.bDeviceProtocol, devDesc.idVendor, devDesc.idProduct, devDesc.bNumConfigurations);
+            devDesc.bDeviceProtocol, devDesc.idVendor, devDesc.idProduct, devDesc.bNumConfigurations,
+            mfgStr, prodStr);
 
     if (devDesc.bNumConfigurations == 0) return false;
 
@@ -2170,8 +2236,9 @@ IOReturn RavynXHCIPort::botTransfer(UInt32 slotId,
     }
     USBBOTCommandBlockWrapper *cbw = (USBBOTCommandBlockWrapper *)cbwMem->getBytesNoCopy();
     bzero(cbw, sizeof(*cbw));
+    UInt32 thisTag = tag++;
     cbw->dCBWSignature = BOT_CBW_SIGNATURE;
-    cbw->dCBWTag = tag++;
+    cbw->dCBWTag = thisTag;
     cbw->dCBWDataTransferLength = dataLen;
     cbw->bmCBWFlags = dataIn ? 0x80 : 0x00;
     cbw->bCBWLUN = 0;
@@ -2201,12 +2268,21 @@ IOReturn RavynXHCIPort::botTransfer(UInt32 slotId,
         IOBufferMemoryDescriptor *cswMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
             kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, sizeof(USBBOTCommandStatusWrapper), mask);
         if (cswMem) {
-            bzero(cswMem->getBytesNoCopy(), sizeof(USBBOTCommandStatusWrapper));
-            if (bulkTransfer(slotId, m.bulkInEp, true, cswMem, sizeof(USBBOTCommandStatusWrapper), 2000)) {
-                USBBOTCommandStatusWrapper *csw = (USBBOTCommandStatusWrapper *)cswMem->getBytesNoCopy();
-                statusOk = (csw->dCSWSignature == BOT_CSW_SIGNATURE && csw->bCSWStatus == 0);
-                if (!statusOk)
-                    XHCI_Log("BOT CSW sig=%08x tag=%08x status=%u", csw->dCSWSignature, csw->dCSWTag, csw->bCSWStatus);
+            for (int cswTry = 0; cswTry < 2; cswTry++) {
+                bzero(cswMem->getBytesNoCopy(), sizeof(USBBOTCommandStatusWrapper));
+                if (bulkTransfer(slotId, m.bulkInEp, true, cswMem, sizeof(USBBOTCommandStatusWrapper), 2000)) {
+                    USBBOTCommandStatusWrapper *csw = (USBBOTCommandStatusWrapper *)cswMem->getBytesNoCopy();
+                    statusOk = (csw->dCSWSignature == BOT_CSW_SIGNATURE &&
+                                csw->dCSWTag == thisTag &&
+                                csw->bCSWStatus == 0);
+                    if (!statusOk)
+                        XHCI_Log("BOT CSW sig=%08x tag=%08x (want %08x) status=%u",
+                                 csw->dCSWSignature, csw->dCSWTag, thisTag, csw->bCSWStatus);
+                    break;
+                }
+                /* BOT §6.7.2: if CSW stalls once, clear halt and retry CSW read. */
+                if (cswTry == 0)
+                    recoverHaltedEndpoint(slotId, m.bulkInEp, true);
             }
             cswMem->release();
         }

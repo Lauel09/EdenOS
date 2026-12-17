@@ -308,6 +308,7 @@ private:
                                   UInt32 parentHubSlot, UInt32 parentPortNum);
     bool controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
                          void *buf, UInt16 len, bool in);
+    bool getStringDescriptor(UInt32 slotId, UInt8 index, char *outBuf, UInt32 maxLen);
     bool configureBulkEndpoints(UInt32 slotId, UInt8 inEp, UInt16 inMaxPkt,
                                 UInt8 outEp, UInt16 outMaxPkt);
     bool bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,

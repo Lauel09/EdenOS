@@ -6,7 +6,7 @@ INFO_PLIST = Info.plist
 BUNDLE_IDENTIFIER = com.ravynos.driver.RavynXHCIPort
 BUNDLE_VERSION = 1.0.0
 
-SRCS = RavynXHCIPort.cpp RavynXHCIMassStorageDisk.cpp RavynXHCIUSBBus.cpp
+SRCS = RavynXHCIPort.cpp RavynXHCIMassStorageDisk.cpp RavynXHCIUSBBus.cpp RavynXHCIHID.cpp
 
 SLF = /System/Library/Frameworks
 CFLAGS = -Wno-implicit-int-conversion -Wno-sign-conversion \
@@ -16,6 +16,8 @@ CFLAGS = -Wno-implicit-int-conversion -Wno-sign-conversion \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
 	-I${.CURDIR:H}/IOStorageFamily \
 	-I${.CURDIR:H}/IOPCIFamily \
+	-I${.CURDIR:H}/IOHIDFamily \
+	-I${.CURDIR:H}/IOHIDFamily/IOHIDSystem \
 	-I${.CURDIR:H}/IOUSBFamily/include \
 	-I${.CURDIR:H}/IOUSBFamily/include/IOKit/usb \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk
@@ -27,8 +29,9 @@ CFLAGS = -Wno-implicit-int-conversion -Wno-sign-conversion \
 # XNU_KERNEL_PRIVATE (unlike i386) using IOInterruptHandler from
 # IOKit/IOInterrupts.h, which not every TU includes first; force it.
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-# XNU_KERNEL_PRIVATE + CONFIG_EMBEDDED match the embedded BCM2837 kernel build (OSMetaClass.h:161): vtable padding 0.
-CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED -DXNU_KERNEL_PRIVATE \
+# XNU_KERNEL_PRIVATE + CONFIG_EMBEDDED + ravyn-arm64-embedded.h match the embedded kernel build (OSMetaClass.h): vtable padding 0.
+CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED -DXNU_KERNEL_PRIVATE -DRAVYN_W2_MODERN_HID=1 \
+	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/ravyn-arm64-embedded.h \
 	-include IOKit/IOInterrupts.h
 LDFLAGS += --target=aarch64-apple-darwin19
 .endif

@@ -83,8 +83,11 @@ private:
     char    fProductStr[17];
     char    fRevisionStr[5];
 
+    bool scsiTestUnitReady();
+    bool scsiRequestSense();
     bool scsiInquiry();
     bool scsiReadCapacity10();
+    bool scsiSynchronizeCache10();
     bool scsiReadWrite10(UInt64 block, UInt32 nblks, IOMemoryDescriptor *buffer,
                          UInt64 bufOff, bool write);
 };

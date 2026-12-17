@@ -32,10 +32,16 @@
 OSDefineMetaClassAndStructors(RavynXHCIMassStorageDisk, IOBlockStorageDevice);
 
 /* SCSI opcodes we need */
-#define SCSI_INQUIRY          0x12
-#define SCSI_READ_CAPACITY10  0x25
-#define SCSI_READ10           0x28
-#define SCSI_WRITE10          0x2A
+#define SCSI_TEST_UNIT_READY    0x00
+#define SCSI_REQUEST_SENSE      0x03
+#define SCSI_INQUIRY            0x12
+#define SCSI_READ_CAPACITY10    0x25
+#define SCSI_READ10             0x28
+#define SCSI_WRITE10            0x2A
+#define SCSI_SYNCHRONIZE_CACHE  0x35
+
+/* Max bytes per single BOT READ(10)/WRITE(10) chunk to keep DMA buffers <= 64 KB. */
+#define kMaxMSCChunkBytes       65536U
 
 bool
 RavynXHCIMassStorageDisk::initWithPort(RavynXHCIPort *parent, UInt32 mscIndex)
@@ -59,10 +65,20 @@ RavynXHCIMassStorageDisk::initWithPort(RavynXHCIPort *parent, UInt32 mscIndex)
     snprintf(buf, sizeof(buf) - 1, "usbdisk%u", mscIndex);
     setName(buf);
 
+    /* Clear initial Unit Attention (common on real USB sticks & QEMU usb-storage). */
+    for (int tur = 0; tur < 5; tur++) {
+        if (scsiTestUnitReady())
+            break;
+        scsiRequestSense();
+        IOSleep(20);
+    }
     if (!scsiInquiry())
         XHCI_Log("usbdisk%u: INQUIRY failed (continuing)", mscIndex);
-    if (!scsiReadCapacity10())
-        XHCI_Log("usbdisk%u: READ CAPACITY(10) failed", mscIndex);
+    if (!scsiReadCapacity10()) {
+        scsiRequestSense();
+        if (!scsiReadCapacity10())
+            XHCI_Log("usbdisk%u: READ CAPACITY(10) failed", mscIndex);
+    }
 
     XHCI_Log("usbdisk%u init slot=%u vendor=%s product=%s blocks=%llu blksz=%u",
             mscIndex, fSlotId, fVendorStr, fProductStr, fCapacityBlocks, fBlockSize);
@@ -86,6 +102,35 @@ RavynXHCIMassStorageDisk::free()
 {
     fParent = NULL;
     super::free();
+}
+
+bool
+RavynXHCIMassStorageDisk::scsiTestUnitReady()
+{
+    UInt8 cdb[6] = { SCSI_TEST_UNIT_READY, 0, 0, 0, 0, 0 };
+    return fParent->botTransfer(fSlotId, cdb, sizeof(cdb), 0, true, NULL, 0) == kIOReturnSuccess;
+}
+
+bool
+RavynXHCIMassStorageDisk::scsiRequestSense()
+{
+    UInt8 cdb[6] = { SCSI_REQUEST_SENSE, 0, 0, 0, 18, 0 };
+    IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::inTaskWithOptions(
+        kernel_task, kIODirectionInOut, 18);
+    if (!buf) return false;
+    bzero(buf->getBytesNoCopy(), 18);
+    IOReturn ret = fParent->botTransfer(fSlotId, cdb, sizeof(cdb), 18, true, buf, 0);
+    buf->release();
+    return ret == kIOReturnSuccess;
+}
+
+bool
+RavynXHCIMassStorageDisk::scsiSynchronizeCache10()
+{
+    UInt8 cdb[10];
+    bzero(cdb, sizeof(cdb));
+    cdb[0] = SCSI_SYNCHRONIZE_CACHE;
+    return fParent->botTransfer(fSlotId, cdb, sizeof(cdb), 0, false, NULL, 0) == kIOReturnSuccess;
 }
 
 bool
@@ -203,8 +248,21 @@ RavynXHCIMassStorageDisk::doAsyncReadWrite(IOMemoryDescriptor  * buffer,
 
     const bool isWrite = ((buffer->getDirection() & kIODirectionOut) != 0);
     UInt64 totBytes = nblks * (UInt64)fBlockSize;
+    UInt32 maxBlks = (fBlockSize > 0 && fBlockSize <= kMaxMSCChunkBytes)
+        ? (kMaxMSCChunkBytes / fBlockSize) : 128U;
+    if (maxBlks == 0) maxBlks = 1;
 
-    bool ok = scsiReadWrite10(block, (UInt32)nblks, buffer, 0, isWrite);
+    bool ok = true;
+    UInt64 doneBlks = 0;
+    while (doneBlks < nblks) {
+        UInt32 chunkBlks = (UInt32)((nblks - doneBlks > maxBlks) ? maxBlks : (nblks - doneBlks));
+        UInt64 bufOff = doneBlks * (UInt64)fBlockSize;
+        if (!scsiReadWrite10(block + doneBlks, chunkBlks, buffer, bufOff, isWrite)) {
+            ok = false;
+            break;
+        }
+        doneBlks += chunkBlks;
+    }
     buffer->complete();
 
     IOReturn ret = ok ? kIOReturnSuccess : kIOReturnIOError;
@@ -216,8 +274,12 @@ IOReturn
 RavynXHCIMassStorageDisk::doSynchronize(UInt64 block, UInt64 nblks,
                                         IOStorageSynchronizeOptions options)
 {
-    /* No SYNCHRONIZE CACHE support yet - bulk-only writes complete before
-     * CSW, which is good enough for a read-mostly boot/install stick. */
+    if (!fParent) return kIOReturnNoDevice;
+    /* Issue SCSI SYNCHRONIZE CACHE(10); if a stick rejects it (e.g. Illegal
+     * Request), clear sense and return success since BOT writes complete
+     * synchronously before CSW. */
+    if (!scsiSynchronizeCache10())
+        scsiRequestSense();
     return kIOReturnSuccess;
 }
 

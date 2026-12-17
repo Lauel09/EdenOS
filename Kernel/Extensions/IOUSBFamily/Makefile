@@ -9,7 +9,8 @@ BUNDLE_VERSION = 1.0.0
 .PATH: ${.CURDIR}/src
 
 SRCS = IOUSBBus.cpp IOUSBNub.cpp IOUSBController.cpp IOUSBControllerV2.cpp \
-	IOUSBDevice.cpp IOUSBInterface.cpp IOUSBPipe.cpp IOUSBPipeV2.cpp IOUSBFamily.cpp
+	IOUSBDevice.cpp IOUSBInterface.cpp IOUSBPipe.cpp IOUSBPipeV2.cpp \
+	IOUSBCompositeDriver.cpp IOUSBFamily.cpp
 
 SLF = /System/Library/Frameworks
 CFLAGS = -Wno-implicit-int-conversion -Wno-inconsistent-missing-override \
@@ -30,8 +31,9 @@ CXXFLAGS = ${CFLAGS} -std=c++11
 # XNU_KERNEL_PRIVATE (unlike i386) using IOInterruptHandler from
 # IOKit/IOInterrupts.h, which not every TU includes first; force it.
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-# XNU_KERNEL_PRIVATE + CONFIG_EMBEDDED match the embedded BCM2837 kernel build (OSMetaClass.h:161): vtable padding 0.
+# XNU_KERNEL_PRIVATE + CONFIG_EMBEDDED + ravyn-arm64-embedded.h match the embedded kernel build (OSMetaClass.h): vtable padding 0.
 CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED -DXNU_KERNEL_PRIVATE \
+	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/ravyn-arm64-embedded.h \
 	-include IOKit/IOInterrupts.h
 LDFLAGS += --target=aarch64-apple-darwin19
 .endif
