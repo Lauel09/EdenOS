@@ -1,5 +1,39 @@
 # libresolv - rolling compat notes
 
+- C300 (580 lines, 69 new) extends C293; golden c3fae498 (two identical host
+  runs), probe tools/tests/C300-infoprobe.c, harness tools/tests/C300-build.sh,
+  SYSROOT build/sysroot-C300.
+- C300 new groups, all host-pinned:
+  - NG ns_get16/get32/put16/put32 bytes and the full _ns_flagdata mask/shift
+    table.
+  - NU2 ns_name_unpack2 plain/compressed/bad-pointer/root/short-buffer; its
+    last argument is the unpacked length, not a pointer offset.
+  - MC ns_makecanon forms (already-canonical, empty, "a..b", over-long);
+    SD ns_samedomain/ns_subdomain/ns_samename matrix (empty names, root).
+  - LO loc_aton/loc_ntoa round trips (N/S/E/W, negative altitude, missing
+    fields) and bad input; B6 b64_ntop lengths 0-5 and small buffer,
+    b64_pton padding/newline/invalid/tiny-target forms.
+  - SP ns_sprintrr output for A/MX/TXT/CNAME/OPT plus a short buffer, and
+    ns_sprintrrf from parsed rdata.
+  - PQ p_query and fp_query output on a message exactly PACKETSZ long
+    (ns_initparse requires msg == eom), fp_nquery lengths 11/0.
+  - PN res_protocolname/res_servicename and res_buildprotolist/
+    destroyprotolist/destroyservicelist lifecycle; unknown protocol prints
+    its number, unknown service falls back to getservbyport.
+  - HA hostalias() and res_hostalias() against a HOSTALIASES file (hit,
+    second entry, miss).
+  - EV dns_open(file) precedence: LOCALDOMAIN does not apply to an explicit
+    file, and the last search/domain line wins.
+  - T4 thread-local _res lifecycle: a new thread starts zeroed (no ext),
+    and a thread's res_ninit/res_ndestroy leaves the main _res untouched.
+  - N4 res_nquery/search/querydomain return+errno+h_errno mapping, and
+    res_nsend with anslen equal to / one less than the reply.
+  - SY3 remaining symbol edges: p_*_syms tables, _ns_flagdata,
+    _res_9_h_errno_set, __res_9_state, hostalias_1/2, ns_sign*/unpack2
+    helpers; irs_* are absent from the host SDK surface (presence 0).
+- Host gates: --check-host PASS 580 notes=0; --check-lib PASS 580 notes=3
+  (X04, X05, X09) -> no libresolv source change. BULKTEST warm runs r1 PASS
+  twice (06:11, 06:19), same notes.
 - C293 (511 lines, 34 new) extends C287; golden 11fe9833 (two identical host
   runs), probe tools/tests/C293-infoprobe.c, harness tools/tests/C293-build.sh,
   SYSROOT build/sysroot-C293.
