@@ -22,6 +22,7 @@ SRCS = IOGOPFramebuffer.cpp \
         IOBacklightDisplay.cpp \
         IOKit/graphics/tl/osmemory.cpp \
         IOFramebufferUserClient.cpp \
+        IOAccelerator.cpp \
         lzvn_decode.c
 
 SLF = /System/Library/Frameworks
