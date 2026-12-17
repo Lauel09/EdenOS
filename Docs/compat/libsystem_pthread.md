@@ -32,6 +32,12 @@ facts.
 - tools/tests/C291-probe.c: what C286 left unpinned - attr/cond/mutex/rwlock/
   once/key/cleanup edges, the QoS override matrix, semaphore edges, fork/exec,
   cancellation corners, stack guard pages, naming/sigmask, misc SPI, dlsym.
+- tools/tests/C299-probe.c: what C291 left unpinned - attr sched policy/param
+  and stack defaults, mutex protocol/policy attrs, rwlock pshared/held edges,
+  cond clock edges, once/key guards, 64-deep cleanup on pop and pthread_exit,
+  QoS override on other threads, semaphore wait/timeout matrix, fork/exec
+  inheritance, cancellation state machine and cancel points, thread stack
+  sizes, naming/signal masks, misc SPI, remaining dlsym surface.
 
 ## Pinned facts (C262 host golden)
 - pthread_getname_np(main) is empty; setname with a >63 char name fails and
@@ -153,6 +159,52 @@ facts.
   a guest-extra symbol is permitted (FREEDOM), a host-has/guest-lacks one is
   still a probe failure.
 
+## Pinned facts (C299 host golden)
+- arm64-host (16K page) pins: attr guard default 16384, set 32768 reads back
+  32768, guard 1 and SIZE_MAX are EINVAL; a fresh attr getstack is NULL/524288;
+  default thread stack 536576; 128K stack + 2p guard reports 143360; a
+  PTHREAD_STACK_MIN thread's stack top is not page aligned.
+- attr: default sched policy 1 (SCHED_OTHER) priority 31, inherit 1; FIFO
+  reads back 4, RR 2; policy 99 is EINVAL (old kept); priority 47 and -5
+  round-trip; explicit inherit reads 2; setstacksize 1 and SIZE_MAX are EINVAL.
+- mutex: PRIO_PROTECT init works unprivileged, getprioceiling 20,
+  setprioceiling while locked returns old 20 and reads 30; PRIO_INHERIT locks;
+  protocol 99 EINVAL (old kept); attr policy default 3 (FAIRSHARE), 1
+  round-trips, 99 EINVAL.
+- rwlock: pshared 99 and -1 are EINVAL (stays 2); timed/rel-timed lock are not
+  exported; trywrlock while another thread holds a read lock is EBUSY,
+  tryrdlock succeeds.
+- cond: pshared 99 EINVAL; condattr_setclock and monotonic timedwait are not
+  exported; signal_thread_np on a live thread that is not waiting is 0.
+- once/key: a fork child runs a once the parent has not run, parent state is
+  untouched; deleting an unset key runs no destructor; setspecific(NULL) at
+  thread exit runs no destructor.
+- cleanup: 64 handlers run LIFO in the same order on pop(1) and on
+  pthread_exit from a worker.
+- QoS: attr class 99 is accepted and reads back 0,0; set_qos_class_np on
+  another thread is EPERM (1), get on it is 0; override on another thread
+  returns a token and end 0; override self with UNSPECIFIED returns NULL.
+- sem: sem_timedwait not exported; reopening an existing name (no O_CREAT)
+  shares the value; a 64-char name is ENAMETOOLONG; unlink twice is ENOENT.
+  Host quirk not reproduced by the guest and outside this library: sem_open("")
+  and sem_open("/") return a live default handle on macOS (errno 0), the guest
+  returns ENOENT.
+- fork: the child inherits the signal mask; a mutex held by a worker is EBUSY
+  in the child and unlock there is 0; exec after fork works; posix_spawnp does
+  PATH lookup; atfork handlers registered in a fork child run in the
+  grandchild (prepare A, child C, parent B); pthread_is_threaded_np() in a fork
+  child is 0.
+- cancel: sem_wait and cond_timedwait are cancel points (canceled, handler
+  ran; the cond mutex stays held); rwlock_wrlock is not (not canceled, the
+  write lock stays held, destroy EBUSY); type/state exchanges deferred/async
+  and enabled/disabled.
+- naming: 63 chars round-trip, 64 is rejected (-1); getname truncates to
+  size-1; pthread_kill on a joined thread is ESRCH (3).
+- misc: setconcurrency(4) then get 4, -1 is EINVAL; create_suspended_np +
+  thread_resume + join works; _pthread_mutex_enable_legacy_mode exists and
+  locks; __pthread_self is not exported; __is_threaded and __unix_conforming
+  are.
+
 ## Results
 - C166: 1012 checks, 0 diffs, no library change.
 - C262: 246 checks, 0 diffs, no library change (r1 195 checks and r2 246
@@ -165,3 +217,7 @@ facts.
 - C291: 427 checks, 0 diffs after classifying guest-extra dlsym symbols as
   KNOWN (probe change only), no library change (r1 PASS warm in
   fleet/test-results/C291.md). Facts above are from the C291 host golden.
+- C299: 362 checks, 0 diffs, no library change (r2 and r3 PASS warm in
+  fleet/test-results/C299.md; r1 had one sem_open("") diff outside this
+  library, probe changed). Facts above are from the C299 host golden
+  7e049fc14e0d.
