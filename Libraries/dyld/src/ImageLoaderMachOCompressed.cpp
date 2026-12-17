@@ -751,6 +751,42 @@ uintptr_t ImageLoaderMachOCompressed::resolveTwolevel(const LinkContext& context
 	if ( definedInImage->findExportedSymbolAddress(context, symbolName, requestorImage, requestorOrdinalOfDef, runResolver, foundIn, &address) )
 		return address;
 
+	// EdenOS Phase 5: macOS 13+ Swift binaries bind Foundation Swift overlay symbols
+	// directly to Foundation.framework, while EdenOS keeps Foundation.framework pure ObjC
+	// and provides the Swift overlay at /usr/lib/swift/libswiftFoundation.dylib.
+	if ( symbolName != NULL
+	     && ((symbolName[0] == '_' && symbolName[1] == '$' && (symbolName[2] == 's' || symbolName[2] == 'S'))
+	         || strncmp(symbolName, "__swift_", 8) == 0)
+	     && definedInImage->getPath() != NULL
+	     && strstr(definedInImage->getPath(), "/Foundation.framework/") != NULL ) {
+		try {
+			unsigned cacheIndex = 0;
+			ImageLoader* swiftFdn = context.loadLibrary("/usr/lib/swift/libswiftFoundation.dylib", false, NULL, NULL, cacheIndex);
+			if ( swiftFdn != NULL && swiftFdn != definedInImage ) {
+				if ( !swiftFdn->isLinked() ) {
+					ImageLoader::RPathChain emptyRPaths(NULL, NULL);
+					swiftFdn->link(context, false, false, false, emptyRPaths, "/usr/lib/swift/libswiftFoundation.dylib");
+					if ( context.linkingMainExecutable ) {
+						// ImageLoader::link() skips recursiveBind when linkingMainExecutable is true,
+						// expecting sMainExecutable->recursiveBindWithAccounting() to cover its static
+						// dependency graph. Because swiftFdn is loaded dynamically during main-executable
+						// binding, it is not in that static graph; bind it explicitly so LC_DYLD_CHAINED_FIXUPS
+						// are applied, and restore main-executable depths cleared by swiftFdn->link().
+						// Defer __DATA_CONST read-only protection so launch-time weakBind can still coalesce.
+						swiftFdn->recursiveBindWithAccounting(context, false, true);
+						this->recursiveUpdateDepth(context.imageCount());
+					}
+				}
+				if ( requestorImage != NULL && context.addDynamicReference != NULL )
+					context.addDynamicReference(const_cast<ImageLoader*>(requestorImage), swiftFdn);
+				if ( swiftFdn->findExportedSymbolAddress(context, symbolName, requestorImage, requestorOrdinalOfDef, runResolver, foundIn, &address) )
+					return address;
+			}
+		} catch (...) {
+			// Fall through to standard missing-symbol handling if overlay is absent
+		}
+	}
+
 	if ( weak_import ) {
 		// definition can't be found anywhere, ok because it is weak, just return 0
 		return 0;
