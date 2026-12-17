@@ -176,11 +176,7 @@ CFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1
 # arm64 (lane A3c): compiler-rt's objdir is under MAKEOBJDIRPREFIX, not
 # ROOT_BINARY_DIR, and the archive is installed into the (arm64) SDK; use
 # the SDK copy there (Libraries/ICU precedent). x86_64 path unchanged.
-.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 CF_COMPILER_RT = ${RAVYN_SDKROOT}/usr/lib/libclang_rt.osx.a
-.else
-CF_COMPILER_RT = ${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Libraries/llvm_target/compiler-rt/lib/ravynos/libclang_rt.osx.a
-.endif
 
 LDFLAGS = -Wl,-dylib -fexceptions -Wl,-init,___CFInitialize \
 	-Wl,-compatibility_version,150 -Wl,-current_version,${VERSION} \

@@ -16,7 +16,13 @@ LDFLAGS = -Wl,-current_version,61901.80.25 -Wl,-compatibility_version,1.0.0 \
 
 _copy_headers: ${.CURDIR}/eden/Security.h
 
+SECURITY_SUBHEADERS = SecureTransport.h SecTrust.h SecPolicy.h SecBase.h \
+	SecCertificate.h SecKey.h SecRandom.h SecItem.h SecCode.h
+
 fmwk-install-hook:
+.for h in ${SECURITY_SUBHEADERS}
+	printf '#include <Security/Security.h>\n' > ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Headers/${h}
+.endfor
 .for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
 	rm -rf ${dir}${FRAMEWORK}.framework

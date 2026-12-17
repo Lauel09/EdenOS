@@ -117,10 +117,17 @@ ${s:R}.o: ${.OBJDIR}/config.${CpuArch}.normal.h
 # config scans ${RAVYN_SDKROOT}/usr/lib/system for required libs
 # (linker_arguments.sh); libunwind.dylib must be installed there first
 # (fresh arm64 SDK has no pre-seeded copy; x86_64 SDKs carry one).
+.if "${.MAKE.OS}" == "Darwin"
+_LINKER_ARGS_DEV = /Library/Developer/CommandLineTools
+_LINKER_ARGS_PATH = /usr/bin:${TOOLS}:${PATH}
+.else
+_LINKER_ARGS_DEV = ${ROOT_BINARY_DIR}/Developer
+_LINKER_ARGS_PATH = ${TOOLS}:${PATH}
+.endif
 ${.OBJDIR}/config.${CpuArch}.normal.h: libunwind.dylib
-	DEVELOPER_DIR=${ROOT_BINARY_DIR}/Developer \
+	DEVELOPER_DIR=${_LINKER_ARGS_DEV} \
 	RUNTIME_SPEC_PATH=${TOOLCHAIN}/Library/Xcode/Specifications \
-	PATH="${TOOLS}:${PATH}" \
+	PATH="${_LINKER_ARGS_PATH}" \
 	${.CURDIR}/xcodescripts/linker_arguments.sh \
 	${CpuArch} normal ${.OBJDIR} ${RAVYN_SDKROOT} ${.CURDIR}
 

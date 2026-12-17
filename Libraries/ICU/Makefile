@@ -12,13 +12,8 @@ LDFLAGS =--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 # arm64 (lane A3): compiler-rt's objdir is under MAKEOBJDIRPREFIX
 # (../build/out/arm64-obj), not ../build, and its archive is installed
 # into the (arm64) SDK; use the SDK copy there.  x86_64 path unchanged.
-.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 ICU_LINK_LIBS = -L${.OBJDIR}/target/lib -licudata -lc++ \
 	${RAVYN_SDKROOT}/usr/lib/libclang_rt.osx.a
-.else
-ICU_LINK_LIBS = -L${.OBJDIR}/target/lib -licudata -lc++ \
-	${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Libraries/llvm_target/compiler-rt/lib/ravynos/libclang_rt.osx.a
-.endif
 
 # Apple ships /usr/lib/libicucore.A.dylib with unversioned symbol names, so
 # build with renaming disabled to match its ABI (nm -gU must show no _78

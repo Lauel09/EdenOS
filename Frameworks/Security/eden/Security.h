@@ -392,10 +392,14 @@ OSStatus SecIdentitySearchCopyNext(SecIdentitySearchRef searchRef, SecIdentityRe
 
 /* SecProtocol object wrappers and option defaults (SecProtocolTypes.h/SecProtocolOptions.h subset). */
 typedef struct sec_protocol_options *sec_protocol_options_t;
+typedef struct sec_protocol_metadata *sec_protocol_metadata_t;
 typedef struct sec_certificate *sec_certificate_t;
 typedef struct sec_trust *sec_trust_t;
 typedef struct sec_identity *sec_identity_t;
 typedef uint16_t tls_protocol_version_t;
+typedef uint16_t tls_ciphersuite_t;
+typedef void (^sec_protocol_verify_complete_t)(bool result);
+typedef void (^sec_protocol_verify_t)(sec_protocol_metadata_t metadata, sec_trust_t trust_ref, sec_protocol_verify_complete_t complete);
 enum {
     tls_protocol_version_TLSv10 = 0x0301,
     tls_protocol_version_TLSv11 = 0x0302,
@@ -419,6 +423,22 @@ tls_protocol_version_t sec_protocol_options_get_default_max_tls_protocol_version
 tls_protocol_version_t sec_protocol_options_get_default_min_dtls_protocol_version(void);
 tls_protocol_version_t sec_protocol_options_get_default_max_dtls_protocol_version(void);
 bool sec_protocol_options_are_equal(sec_protocol_options_t optionsA, sec_protocol_options_t optionsB);
+sec_protocol_options_t _eden_sec_protocol_options_create(void);
+void sec_protocol_options_set_min_tls_protocol_version(sec_protocol_options_t options, tls_protocol_version_t version);
+void sec_protocol_options_set_max_tls_protocol_version(sec_protocol_options_t options, tls_protocol_version_t version);
+void sec_protocol_options_set_tls_server_name(sec_protocol_options_t options, const char *server_name);
+void sec_protocol_options_set_local_identity(sec_protocol_options_t options, sec_identity_t identity);
+void sec_protocol_options_add_tls_application_protocol(sec_protocol_options_t options, const char *application_protocol);
+void sec_protocol_options_set_peer_authentication_required(sec_protocol_options_t options, bool peer_authentication_required);
+void sec_protocol_options_set_verify_block(sec_protocol_options_t options, sec_protocol_verify_t verify_block, dispatch_queue_t verify_block_queue);
+void _eden_sec_protocol_options_set_pem_files(sec_protocol_options_t options, const char *cert_pem_path, const char *key_pem_path);
+void _eden_sec_protocol_options_get_info(sec_protocol_options_t options, uint16_t *min_ver, uint16_t *max_ver, const char **server_name, const char **cert_pem, const char **key_pem, sec_identity_t *identity, sec_protocol_verify_t *verify_block, dispatch_queue_t *verify_queue);
+sec_protocol_metadata_t _eden_sec_protocol_metadata_create(uint16_t tls_ver, uint16_t ciphersuite, const char *server_name, const char *alpn, CFArrayRef peer_certs);
+tls_protocol_version_t sec_protocol_metadata_get_negotiated_tls_protocol_version(sec_protocol_metadata_t metadata);
+tls_ciphersuite_t sec_protocol_metadata_get_negotiated_tls_ciphersuite(sec_protocol_metadata_t metadata);
+const char *sec_protocol_metadata_get_negotiated_protocol(sec_protocol_metadata_t metadata);
+const char *sec_protocol_metadata_get_server_name(sec_protocol_metadata_t metadata);
+bool sec_protocol_metadata_access_peer_certificate_chain(sec_protocol_metadata_t metadata, void (^handler)(sec_certificate_t certificate));
 CFStringRef SecCertificateCopyLongDescription(CFAllocatorRef alloc, SecCertificateRef certificate, CFErrorRef *error);
 CFStringRef SecCertificateCopyShortDescription(CFAllocatorRef alloc, SecCertificateRef certificate, CFErrorRef *error);
 CFDataRef SecCertificateCopyNormalizedIssuerSequence(SecCertificateRef certificate);
@@ -474,7 +494,7 @@ OSStatus SecKeychainItemExport(CFTypeRef keychainItemOrArray, SecExternalFormat 
 OSStatus SecKeychainItemImport(CFDataRef importedData, CFStringRef originalFileName, SecExternalFormat *inputFormat, SecExternalItemType *itemType, SecItemImportExportFlags flags, const SecItemImportExportKeyParameters *keyParams, SecKeychainRef importKeychain, CFArrayRef *outItems);
 
 typedef struct SSLContext *SSLContextRef;
-typedef void *SSLConnectionRef;
+typedef const void *SSLConnectionRef;
 typedef uint32_t SSLCipherSuite;
 typedef int SSLProtocol;
 typedef int SSLProtocolSide;

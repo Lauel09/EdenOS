@@ -1140,6 +1140,9 @@ ping6(int argc, char *argv[])
 			err(1, "setsockopt(IPV6_TCLASS)");
 	}
 #ifdef __APPLE__
+#ifndef SO_TRAFFIC_CLASS
+#define SO_TRAFFIC_CLASS 0x1086	/* XNU bsd/sys/socket.h */
+#endif
 	if (tc != -2 &&
 	    setsockopt(ssend, SOL_SOCKET, SO_TRAFFIC_CLASS, &tc,
 	    sizeof(tc)) < 0)

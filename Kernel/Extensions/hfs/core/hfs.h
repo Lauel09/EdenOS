@@ -907,7 +907,7 @@ extern int check_for_dataless_file(struct vnode *vp, uint64_t op_type);
 static inline int
 hfs_nspace_snapshot_event(vnode_t vp, time_t ctime, uint64_t op_type, void *arg)
 {
-#if defined(__arm64__)
+#if defined(__arm64__) || defined(__x86_64__)
 	(void)vp;
 	(void)ctime;
 	(void)op_type;

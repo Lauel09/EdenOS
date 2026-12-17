@@ -14,9 +14,12 @@ RAVYN_SDKROOT = ${.CURDIR}/../../../Developer/ravynOS.sdk
 
 MK_PIE= no
 BASE_INCLUDE=  -I. -I${.CURDIR} -I${.CURDIR}/init -I${.CURDIR}/../../include/apple
-BASE_INCLUDE+= -I${.CURDIR}/../../sys -I${MACHINE_INCLUDES}
+BASE_INCLUDE+= -I${.CURDIR}/../../sys
+.if defined(MACHINE_INCLUDES) && !empty(MACHINE_INCLUDES)
+BASE_INCLUDE+= -I${MACHINE_INCLUDES}
+.endif
 DEFINES= -D__APPLE__ -fblocks -DLIBC_NO_LIBCRASHREPORTERCLIENT -DPRIVATE
-MIG_FLAGS= ${BASE_INCLUDE} 	${DEFINES}
+MIG_FLAGS= ${BASE_INCLUDE} -I${RAVYN_SDKROOT}/usr/include ${DEFINES}
 #override default CFLAGS
 # Do NOT add -target/-arch x86_64 here: with SDKROOT and MACOSX_DEPLOYMENT_TARGET both
 # in the environment, clang aborts with "conflicting deployment targets ... present in

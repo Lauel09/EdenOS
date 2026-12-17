@@ -124,6 +124,7 @@ private:
     IOLock                 *fLock;
     bool                    fStarted;
     bool                    fIrqEnabled;
+    UInt32                  fNetHdrLen;
     UInt32                  fTxKicks;
     UInt32                  fRxDone;
     UInt32                  fTxDone;
@@ -178,6 +179,7 @@ bool RavynVirtIONet::init(OSDictionary *dict)
     fLock = 0;
     fStarted = false;
     fIrqEnabled = false;
+    fNetHdrLen = NET_HDR_LEN;
     fTxKicks = 0;
     fRxDone = 0;
     fTxDone = 0;
@@ -499,8 +501,8 @@ RavynVirtIONet::outputPacket(mbuf_t m, void *param)
     }
     for (cur = m; cur; cur = mbuf_next(cur))
         len += mbuf_len(cur);
-    if (len == 0 || len > SLOT_SIZE - NET_HDR_LEN) {
-        if (len > SLOT_SIZE - NET_HDR_LEN)
+    if (len == 0 || len > SLOT_SIZE - fNetHdrLen) {
+        if (len > SLOT_SIZE - fNetHdrLen)
             IOLog("RavynVirtIONet: oversize %zu dropped\n", len);
         return kIOReturnOutputDropped;
     }
@@ -516,8 +518,8 @@ RavynVirtIONet::outputPacket(mbuf_t m, void *param)
         IOLockUnlock(fLock);
         return kIOReturnOutputStall;
     }
-    bzero(q->slotPtr[slot], NET_HDR_LEN);
-    if (mbuf_copydata(m, 0, len, q->slotPtr[slot] + NET_HDR_LEN) != 0) {
+    bzero(q->slotPtr[slot], fNetHdrLen);
+    if (mbuf_copydata(m, 0, len, q->slotPtr[slot] + fNetHdrLen) != 0) {
         IOLockUnlock(fLock);
         return kIOReturnOutputDropped;
     }
@@ -525,7 +527,7 @@ RavynVirtIONet::outputPacket(mbuf_t m, void *param)
 
     desc = (struct vring_desc *)q->ring;
     desc[slot].addr = q->slotPhys[slot];
-    desc[slot].len = (UInt32)(NET_HDR_LEN + len);
+    desc[slot].len = (UInt32)(fNetHdrLen + len);
     desc[slot].flags = 0;
     desc[slot].next = 0;
     avail = vringAvail(q);
@@ -575,9 +577,9 @@ RavynVirtIONet::pollRx(void)
         UInt32 total = e->len;
         q->lastUsed++;
 
-        if (id < q->qnum && total > NET_HDR_LEN &&
+        if (id < q->qnum && total > fNetHdrLen &&
             total <= SLOT_SIZE) {
-            UInt32 frameLen = total - NET_HDR_LEN;
+            UInt32 frameLen = total - fNetHdrLen;
             mbuf_t m = allocatePacket(frameLen);
             if (fRxDone < 4)
                 IOLog("RavynVirtIONet: rx #%u id=%u total=%u mbuf=%d\n",
@@ -585,7 +587,7 @@ RavynVirtIONet::pollRx(void)
             fRxDone++;
             if (m) {
                 if (mbuf_copyback(m, 0, frameLen,
-                        q->slotPtr[id] + NET_HDR_LEN, MBUF_WAITOK) == 0) {
+                        q->slotPtr[id] + fNetHdrLen, MBUF_WAITOK) == 0) {
                     fInterface->inputPacket(m, frameLen,
                         IONetworkInterface::kInputOptionQueuePacket, 0);
                     queued++;
@@ -744,14 +746,19 @@ RavynVirtIONet::start(IOService *provider)
     fCommon[VC_DEVICE_STATUS] = VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER;
 
     /* Offer only what the device supports (spec 2.1.2 step 3). */
+    *(volatile UInt32 *)(fCommon + 0x00) = 0;
+    OSSynchronizeIO();
     featuresLo = *(volatile UInt32 *)(fCommon + 0x04) &
         (VIRTIO_NET_F_MAC | VIRTIO_NET_F_STATUS);
-    featuresHi = *(volatile UInt32 *)(fCommon + 0x08) &
+    *(volatile UInt32 *)(fCommon + 0x00) = 1;
+    OSSynchronizeIO();
+    featuresHi = *(volatile UInt32 *)(fCommon + 0x04) &
         (1u << (VIRTIO_F_VERSION_1 - 32));
     *(volatile UInt32 *)(fCommon + 0x08) = 0;
     *(volatile UInt32 *)(fCommon + 0x0c) = featuresLo;
     *(volatile UInt32 *)(fCommon + 0x08) = 1;
     *(volatile UInt32 *)(fCommon + 0x0c) = featuresHi;
+    fNetHdrLen = (featuresHi & (1u << (VIRTIO_F_VERSION_1 - 32))) ? 12 : NET_HDR_LEN;
     fCommon[VC_DEVICE_STATUS] = VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER |
         VIRTIO_STATUS_FEATURES_OK;
     if ((fCommon[VC_DEVICE_STATUS] & VIRTIO_STATUS_FEATURES_OK) == 0) {

@@ -1,0 +1,111 @@
+#!/bin/sh
+# x86_64 (amd64) XNU kernel-only build (strictly isolated from arm64).
+# Outputs stay under out/amd64-* and ../build/sysroot-amd64; never touches
+# ravynOS-arm64.sdk or ../build/sysroot-arm64*.
+set -ex
+: "${REPO:=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)}"
+: "${BUILD:=$(CDPATH= cd -- "${REPO}/../build" && pwd)}"
+unset MACOSX_DEPLOYMENT_TARGET
+KERNEL_CONFIG=${KERNEL_CONFIG:-RELEASE}
+TC=${BUILD}/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+SRCSDK=${BUILD}/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK=${REPO}/out/amd64-sdk
+OBJ=${REPO}/out/amd64-xnu
+SYSROOT_AMD64=${SYSROOT_AMD64:-${BUILD}/sysroot-amd64}
+export RAVYN_SDKROOT=${SDK}
+
+# Optional ccache wrapper for XNU C/C++ compiles (never wraps the linker).
+_XNU_CC=${TC}/usr/bin/clang
+_XNU_CXX=${TC}/usr/bin/clang++
+if [ "${EDEN_NO_CCACHE:-0}" != "1" ]; then
+  _CCACHE=$(command -v ccache 2>/dev/null || true)
+  [ -z "$_CCACHE" ] && [ -x /opt/homebrew/bin/ccache ] && _CCACHE=/opt/homebrew/bin/ccache
+  if [ -n "$_CCACHE" ]; then
+    export CCACHE_DIR=${CCACHE_DIR:-${BUILD}/ccache}
+    export CCACHE_BASEDIR=${CCACHE_BASEDIR:-$(dirname "${REPO}")}
+    export CCACHE_SLOPPINESS=${CCACHE_SLOPPINESS:-time_macros,include_file_mtime,pch_defines}
+    mkdir -p "${OBJ}/tools" "${CCACHE_DIR}"
+    printf '#!/bin/sh\nexec "%s" "%s/usr/bin/clang" "$@"\n' "$_CCACHE" "$TC" > "${OBJ}/tools/clang"
+    printf '#!/bin/sh\nexec "%s" "%s/usr/bin/clang++" "$@"\n' "$_CCACHE" "$TC" > "${OBJ}/tools/clang++"
+    chmod +x "${OBJ}/tools/clang" "${OBJ}/tools/clang++"
+    _XNU_CC=${OBJ}/tools/clang
+    _XNU_CXX=${OBJ}/tools/clang++
+  fi
+fi
+
+# Staged SDK: isolated copy for x86_64 headers/libs; never mutates ravynOS-arm64.sdk.
+if [ ! -d "${SDK}/usr/include" ]; then
+  mkdir -p "${SDK}"
+  cp -a "${SRCSDK}/." "${SDK}/"
+fi
+mkdir -p "${SDK}/usr/lib" "${SDK}/usr/local/lib/kernel" "${OBJ}"
+cp -f /Library/Developer/CommandLineTools/usr/lib/clang/17/lib/darwin/libclang_rt.osx.a \
+  "${SDK}/usr/lib/libclang_rt.osx.a"
+cp -f /Library/Developer/CommandLineTools/usr/lib/clang/17/lib/darwin/libclang_rt.cc_kext.a \
+  "${SDK}/usr/local/lib/kernel/libcc_kext.a"
+
+export PATH="${TC}/usr/bin:/opt/homebrew/bin:${PATH}"
+JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 8)}
+GMAKE="SHELL=/bin/bash gmake -C ${REPO}/Kernel/xnu LOGCOLORS=y MAKEJOBS=--jobs=${JOBS} PLATFORM=MacOSX BUILD_LTO=0 BUILD_WERROR=0 DO_CTFMERGE=0 SDKVERSION=10.15 SRCROOT=${REPO}/Kernel/xnu MIGCOM=${TC}/usr/libexec/migcom MIG=${TC}/usr/bin/mig IIG=${TC}/usr/bin/iig CC=${_XNU_CC} CXX=${_XNU_CXX} UNIFDEF=${TC}/usr/bin/unifdef CTFCONVERT=${TC}/usr/bin/ctfconvert CTFMERGE=${TC}/usr/bin/ctfmerge CTFINSERT=${TC}/usr/bin/ctfinsert AR=${TC}/usr/bin/ar NM=${TC}/usr/bin/nm NMEDIT=${TC}/usr/bin/nmedit DSYMUTIL=${TC}/usr/bin/dsymutil LIPO=${TC}/usr/bin/lipo STRIP=${TC}/usr/bin/strip AS=${TC}/usr/bin/as AVAILABILITY_PL=${SDK}/usr/local/libexec/availability.pl AVAILABILITY_PL_PATH=${SDK}/usr/local/libexec/availability.pl XCRUN=env\\ DEVELOPER_DIR=${BUILD}/Developer\\ ${TC}/usr/bin/xcrun SDKROOT=macosx HOST_OS_VERSION=10.15 VERBOSE=YES DEVELOPER_DIR=/Library/Developer/CommandLineTools HOST_SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk HOST_SDKROOT_RESOLVED=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk HOST_FLEX=flex HOST_BISON=bison HOST_GM4=m4 HOST_CODESIGN_ALLOCATE=/bin/true LIBTOOL=${TC}/usr/bin/libtool KERNEL_CONFIGS=${KERNEL_CONFIG} ARCH_CONFIGS=X86_64 HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ HOST_LD="
+
+# 1. Install x86_64 kernel headers into isolated out/amd64-sdk
+eval ${GMAKE} OBJROOT=${OBJ} DSTROOT=${SDK} SYMROOT=${OBJ}/sym BUILD_STATIC_LINK=1 MACHINE=x86_64 installhdrs
+
+# Stage Libsystem private pthread headers
+for _PTH_DST in \
+    "${SDK}/System/Library/Frameworks/Kernel.framework/Versions/A/PrivateHeaders/pthread" \
+    "${SDK}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders/pthread"; do
+  mkdir -p "${_PTH_DST}"
+  cp -f "${REPO}"/Libraries/Libsystem/private/pthread/*.h "${_PTH_DST}/"
+done
+
+# 2. Build x86_64 libfirehose_kernel.a
+VEN=${REPO}/Libraries/Libsystem/libdispatch/src/firehose
+${TC}/usr/bin/clang -arch x86_64 --sysroot=${SDK} -mkernel -mmacos-version-min=10.15 \
+  -DKERNEL=1 -DDISPATCH_USE_DTRACE=0 \
+  -DOS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1 -DOS_ATOMIC_CONFIG_STARVATION_FREE_ONLY=0 \
+  -I${REPO}/Kernel/xnu/osfmk -I${REPO}/Kernel/xnu/libkern \
+  -I${REPO}/Kernel/xnu/libkern/firehose -I${REPO}/Kernel/xnu/bsd \
+  -I${REPO}/Libraries/Libsystem/private \
+  -I${REPO}/Developer/ravynOS.sdk/usr/include \
+  -I${SDK}/usr/local/include -I${SDK}/usr/local/include/kernel \
+  -Wno-packed -Wno-sign-conversion -Wno-implicit-function-declaration -Wno-cast-align \
+  -c -o ${OBJ}/firehose_buffer.o ${VEN}/firehose_buffer.c
+${TC}/usr/bin/clang -arch x86_64 --sysroot=${SDK} -mkernel -mmacos-version-min=10.15 \
+  -DKERNEL=1 -I${SDK}/usr/include -I${SDK}/usr/local/include \
+  -c -o ${OBJ}/hack.o ${REPO}/Libraries/libfirehose_kernel/hack.s
+${TC}/usr/bin/libtool -static -o ${SDK}/usr/local/lib/kernel/libfirehose_kernel.a \
+  -no_warning_for_no_symbols ${OBJ}/firehose_buffer.o ${OBJ}/hack.o
+
+# 3. Build x86_64 libclang_rt.profile_osx.a
+PROF=${REPO}/Developer/Default.xctoolchain/llvm/compiler-rt
+for f in InstrProfiling InstrProfilingBuffer InstrProfilingPlatformDarwin \
+    InstrProfilingWriter InstrProfilingInternal InstrProfilingVersionVar; do
+  ${TC}/usr/bin/clang -arch x86_64 --sysroot=${SDK} -DKERNEL_USE=1 -DVISIBILITY_HIDDEN \
+    -I${PROF}/lib/profile -I${PROF}/include -mmacos-version-min=10.15 -mkernel \
+    -fPIC -O3 -fvisibility=hidden -fomit-frame-pointer -Wall \
+    -Wno-unused-command-line-argument -Wno-incompatible-sysroot \
+    -c -o ${OBJ}/${f}.o ${PROF}/lib/profile/${f}.c
+done
+${TC}/usr/bin/libtool -static -o ${SDK}/usr/local/lib/kernel/libclang_rt.profile_osx.a \
+  ${OBJ}/InstrProfiling.o ${OBJ}/InstrProfilingBuffer.o ${OBJ}/InstrProfilingPlatformDarwin.o \
+  ${OBJ}/InstrProfilingWriter.o ${OBJ}/InstrProfilingInternal.o ${OBJ}/InstrProfilingVersionVar.o
+
+# DriverKit iig.cpp
+DKDIR=${OBJ}/${KERNEL_CONFIG}_X86_64/iokit/RELEASE/DriverKit
+mkdir -p "${DKDIR}"
+cp -f ${REPO}/Kernel/xnu/iokit/DriverKit/*.iig.cpp "${DKDIR}/" 2>/dev/null || true
+
+# 4. Build and install x86_64 XNU kernel
+eval ${GMAKE} OBJROOT=${OBJ} DSTROOT=${SDK} SYMROOT=${OBJ}/sym BUILD_STATIC_LINK=1 \
+  LD=\"${TC}/usr/bin/clang\ --ld-path=${TC}/usr/bin/ld64\" MACHINE=x86_64 all install
+
+mkdir -p "${SYSROOT_AMD64}/System/Library/Kernels" "${SYSROOT_AMD64}/System/Library/Extensions" \
+  "${SDK}/System/Library/Kernels" "${SDK}/System/Library/Extensions"
+cp -Rf "${OBJ}/sym/kernel.dSYM" "${SYSROOT_AMD64}/System/Library/Kernels/" 2>/dev/null || true
+cp -f "${OBJ}/sym/kernel" "${SYSROOT_AMD64}/System/Library/Kernels/kernel"
+cp -Rf "${OBJ}/sym/System.kext" "${SYSROOT_AMD64}/System/Library/Extensions/"
+cp -Rf "${OBJ}/sym/kernel.dSYM" "${SDK}/System/Library/Kernels/" 2>/dev/null || true
+cp -f "${OBJ}/sym/kernel" "${SDK}/System/Library/Kernels/kernel"
+cp -Rf "${OBJ}/sym/System.kext" "${SDK}/System/Library/Extensions/"
+file "${SYSROOT_AMD64}/System/Library/Kernels/kernel"

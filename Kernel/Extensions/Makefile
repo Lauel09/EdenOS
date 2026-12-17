@@ -11,7 +11,7 @@ SUBDIR = IOPCIFamily IOStorageFamily IONVMEFamily IOVirtIOFamily \
 	 RavynVirtIOHID RavynXHCIPort IOUSBFamily \
 	 IONetworkingFamily RavynVirtIONet RavynVirtIOConsole IOSurface
 .else
-SUBDIR = AppleAPIC IOACPIFamily IOPCIFamily IOStorageFamily IONVMEFamily \
+SUBDIR = AppleAPIC IOACPIFamily IOPCIFamily AppleI386PCI IOStorageFamily IONVMEFamily \
 	 IOVirtIOFamily IOVirtIOBlock IOATAFamily \
 	 AppleIntelPIIXATA msdosfs hfs AppleFileSystemDriver RavynAHCIPort \
 	 IOGraphics corecrypto pthread IOHIDFamily ApplePS2Controller \
