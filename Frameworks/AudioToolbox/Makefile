@@ -10,8 +10,8 @@ SUBDIR =
 MK_WERROR = no
 MK_INSTALLLIB = no
 
-SRCS = AudioFile.c ALACDecoder.c AudioConverter.c ExtAudioFile.c AudioUnit.c
-HEADERS = AudioToolbox.h AudioFile.h AudioConverter.h ExtendedAudioFile.h AudioComponent.h AudioUnit.h
+SRCS = AudioFile.c ALACDecoder.c AudioConverter.c ExtAudioFile.c AudioUnit.c AudioQueue.c
+HEADERS = AudioToolbox.h AudioFile.h AudioConverter.h ExtendedAudioFile.h AudioComponent.h AudioUnit.h AudioQueue.h
 RESOURCES = Info.plist
 
 CFLAGS += -I${.CURDIR} -I${.CURDIR}/../CoreAudio -std=c11 -Wall -Wextra -Wno-four-char-constants

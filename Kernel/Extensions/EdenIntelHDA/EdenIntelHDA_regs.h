@@ -1,0 +1,168 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * EdenIntelHDA_regs.h -- Intel High Definition Audio (HDA) 1.0a controller
+ * MMIO register definitions, BDL layout, and codec verb helpers.
+ *
+ * Copyright (C) 2026 Siddharth Upadhyay.
+ */
+
+#ifndef _EDEN_INTEL_HDA_REGS_H_
+#define _EDEN_INTEL_HDA_REGS_H_
+
+#include <stdint.h>
+
+/* ---- Global Controller Registers (BAR0 MMIO) ---- */
+#define HDA_REG_GCAP        0x00  /* 16-bit: Global Capabilities */
+#define HDA_REG_VMIN        0x02  /* 8-bit:  Minor Version */
+#define HDA_REG_VMAJ        0x03  /* 8-bit:  Major Version */
+#define HDA_REG_OUTPAY      0x04  /* 16-bit: Output Payload Capability */
+#define HDA_REG_INPAY       0x06  /* 16-bit: Input Payload Capability */
+#define HDA_REG_GCTL        0x08  /* 32-bit: Global Control */
+#define HDA_REG_WAKEEN      0x0C  /* 16-bit: Wake Enable */
+#define HDA_REG_STATESTS    0x0E  /* 16-bit: State Change Status (codec bitmask) */
+#define HDA_REG_GSTS        0x10  /* 16-bit: Global Status */
+#define HDA_REG_INTCTL      0x20  /* 32-bit: Interrupt Control */
+#define HDA_REG_INTSTS      0x24  /* 32-bit: Interrupt Status */
+#define HDA_REG_WALCLK      0x30  /* 32-bit: Wall Clock Counter */
+#define HDA_REG_SSYNC       0x38  /* 32-bit: Stream Synchronization */
+
+/* CORB (Command Output Ring Buffer) */
+#define HDA_REG_CORBLBASE   0x40  /* 32-bit */
+#define HDA_REG_CORBUBASE   0x44  /* 32-bit */
+#define HDA_REG_CORBWP      0x48  /* 16-bit */
+#define HDA_REG_CORBRP      0x4A  /* 16-bit */
+#define HDA_REG_CORBCTL     0x4C  /* 8-bit */
+#define HDA_REG_CORBSTS     0x4D  /* 8-bit */
+#define HDA_REG_CORBSIZE    0x4E  /* 8-bit */
+
+/* RIRB (Response Input Ring Buffer) */
+#define HDA_REG_RIRBLBASE   0x50  /* 32-bit */
+#define HDA_REG_RIRBUBASE   0x54  /* 32-bit */
+#define HDA_REG_RIRBWP      0x58  /* 16-bit */
+#define HDA_REG_RINTCNT     0x5A  /* 16-bit */
+#define HDA_REG_RIRBCTL     0x5C  /* 8-bit */
+#define HDA_REG_RIRBSTS     0x5D  /* 8-bit */
+#define HDA_REG_RIRBSIZE    0x5E  /* 8-bit */
+
+/* Immediate Command Interface */
+#define HDA_REG_ICW         0x60  /* 32-bit: Immediate Command Write */
+#define HDA_REG_IRR         0x64  /* 32-bit: Immediate Response Read */
+#define HDA_REG_ICS         0x68  /* 16-bit: Immediate Command Status */
+
+/* ---- Bitfields ---- */
+#define HDA_GCTL_CRST       (1U << 0)  /* Controller Reset (1 = active) */
+#define HDA_GCTL_FCNTRL     (1U << 1)  /* Flush Control */
+#define HDA_GCTL_UNSOL      (1U << 8)  /* Accept Unsolicited Response */
+
+#define HDA_INTCTL_GIE      (1U << 31) /* Global Interrupt Enable */
+#define HDA_INTCTL_CIE      (1U << 30) /* Controller Interrupt Enable */
+
+#define HDA_CORBRP_RST      (1U << 15)
+#define HDA_CORBCTL_RUN     (1U << 1)
+#define HDA_RIRBWP_RST      (1U << 15)
+#define HDA_RIRBCTL_DMAEN   (1U << 1)
+#define HDA_RIRBCTL_INTCTL  (1U << 0)
+#define HDA_RIRBSTS_RINTFL  (1U << 0)
+
+#define HDA_ICS_ICB         (1U << 0)  /* Immediate Command Busy */
+#define HDA_ICS_IRV         (1U << 1)  /* Immediate Result Valid */
+
+/* ---- Stream Descriptor Register Offsets (base = 0x80 + idx * 0x20) ---- */
+#define HDA_SD_BASE(idx)    (0x80U + ((uint32_t)(idx) * 0x20U))
+#define HDA_SD_CTL          0x00  /* 24-bit (read/write as 32-bit with STS in top byte) */
+#define HDA_SD_STS          0x03  /* 8-bit */
+#define HDA_SD_LPIB         0x04  /* 32-bit: Link Position in Current Buffer */
+#define HDA_SD_CBL          0x08  /* 32-bit: Cyclic Buffer Length */
+#define HDA_SD_LVI          0x0C  /* 16-bit: Last Valid Index */
+#define HDA_SD_FIFOS        0x10  /* 16-bit: FIFO Size */
+#define HDA_SD_FMT          0x12  /* 16-bit: Stream Format */
+#define HDA_SD_BDPL         0x18  /* 32-bit: BDL Pointer Lower */
+#define HDA_SD_BDPU         0x1C  /* 32-bit: BDL Pointer Upper */
+
+#define HDA_SD_CTL_SRST     (1U << 0)  /* Stream Reset */
+#define HDA_SD_CTL_RUN      (1U << 1)  /* Stream Run */
+#define HDA_SD_CTL_IOCE     (1U << 2)  /* Interrupt on Completion Enable */
+#define HDA_SD_CTL_FEIE     (1U << 3)  /* FIFO Error Interrupt Enable */
+#define HDA_SD_CTL_DEIE     (1U << 4)  /* Descriptor Error Interrupt Enable */
+#define HDA_SD_CTL_STRM_SHIFT 20
+
+#define HDA_SD_STS_BCIS     (1U << 2)  /* Buffer Completion Interrupt Status */
+#define HDA_SD_STS_FIFOE    (1U << 3)  /* FIFO Error */
+#define HDA_SD_STS_DESE     (1U << 4)  /* Descriptor Error */
+#define HDA_SD_STS_FIFORDY  (1U << 5)
+#define HDA_SD_STS_CLEAR    (HDA_SD_STS_BCIS | HDA_SD_STS_FIFOE | HDA_SD_STS_DESE)
+
+/* ---- Buffer Descriptor List Entry (16 bytes, 128-byte aligned array) ---- */
+typedef struct __attribute__((packed)) hda_bdl_entry {
+    uint64_t addr;
+    uint32_t length;
+    uint32_t ioc;     /* bit 0 = Interrupt on Completion */
+} hda_bdl_entry_t;
+
+/* ---- HDA Codec Verbs ---- */
+#define HDA_VERB_GET_PARAM              0xF00U
+#define HDA_VERB_SET_STREAM_FORMAT      0x200U
+#define HDA_VERB_SET_AMP_GAIN_MUTE      0x300U
+#define HDA_VERB_SET_POWER_STATE        0x705U
+#define HDA_VERB_SET_CHANNEL_STREAMID   0x706U
+#define HDA_VERB_SET_PIN_WIDGET_CTRL    0x707U
+#define HDA_VERB_SET_EAPD_BTLENABLE     0x70CU
+#define HDA_VERB_GET_CONFIG_DEFAULT     0xF1CU
+
+/* Codec Parameters (HDA_VERB_GET_PARAM payload) */
+#define HDA_PARAM_VENDOR_ID             0x00U
+#define HDA_PARAM_SUB_NODE_COUNT        0x04U
+#define HDA_PARAM_FUNC_GROUP_TYPE       0x05U
+#define HDA_PARAM_AUDIO_WIDGET_CAP      0x09U
+
+/* Widget Types (bits 23:20 of AUDIO_WIDGET_CAP) */
+#define HDA_WIDGET_AUDIO_OUT            0x0U
+#define HDA_WIDGET_AUDIO_IN             0x1U
+#define HDA_WIDGET_AUDIO_MIX            0x2U
+#define HDA_WIDGET_AUDIO_SEL            0x3U
+#define HDA_WIDGET_PIN_COMPLEX          0x4U
+
+/* Pin Widget Control bits */
+#define HDA_PIN_IN_EN                   (1U << 5)
+#define HDA_PIN_OUT_EN                  (1U << 6)
+#define HDA_PIN_HP_EN                   (1U << 7)
+
+static inline uint32_t hda_make_verb(uint8_t cad, uint8_t nid, uint32_t verb, uint32_t payload)
+{
+    if (verb < 0x10U) {
+        /* 4-bit verb + 16-bit payload (e.g. SET_STREAM_FORMAT=0x2, SET_AMP_GAIN_MUTE=0x3) */
+        return ((uint32_t)cad << 28) | ((uint32_t)nid << 20) |
+               ((verb & 0xFU) << 16) | (payload & 0xFFFFU);
+    }
+    if ((verb & 0xF00U) == 0x200U || (verb & 0xF00U) == 0x300U) {
+        return ((uint32_t)cad << 28) | ((uint32_t)nid << 20) |
+               (((verb >> 8) & 0xFU) << 16) | (payload & 0xFFFFU);
+    }
+    /* 12-bit verb + 8-bit payload */
+    return ((uint32_t)cad << 28) | ((uint32_t)nid << 20) |
+           ((verb & 0xFFFU) << 8) | (payload & 0xFFU);
+}
+
+static inline uint16_t hda_encode_format(uint32_t sample_rate, uint32_t channels, uint32_t bits)
+{
+    uint16_t fmt = 0;
+    /* Base rate: 0 = 48kHz, 1 = 44.1kHz */
+    if (sample_rate == 44100U) {
+        fmt |= (1U << 14);
+    } else if (sample_rate == 96000U) {
+        fmt |= (1U << 11); /* mult x2 */
+    }
+    /* Bits per sample: 001 = 16-bit */
+    if (bits == 24U)
+        fmt |= (3U << 4);
+    else if (bits == 32U)
+        fmt |= (4U << 4);
+    else
+        fmt |= (1U << 4); /* 16-bit */
+    /* Channels - 1 */
+    if (channels > 0 && channels <= 16)
+        fmt |= (uint16_t)(channels - 1U);
+    return fmt;
+}
+
+#endif /* _EDEN_INTEL_HDA_REGS_H_ */

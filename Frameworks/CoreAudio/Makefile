@@ -13,7 +13,7 @@ SRCS = AudioHardware.c HALEngine.c
 HEADERS = CoreAudio.h AudioHardware.h
 RESOURCES = Info.plist
 
-CFLAGS += -I${.CURDIR} -std=c11 -fblocks -Wall -Wextra -Wno-four-char-constants
+CFLAGS += -I${.CURDIR} -I${.CURDIR}/../../Kernel/Extensions/IOAudioFamily -std=c11 -fblocks -Wall -Wextra -Wno-four-char-constants
 LDFLAGS += -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework CoreFoundation -lSystem \
 	-Wl,-current_version,5.0 -Wl,-compatibility_version,1.0

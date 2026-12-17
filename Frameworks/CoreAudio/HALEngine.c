@@ -9,7 +9,9 @@
  */
 
 #include "CoreAudio.h"
+#include "IOAudioTypes.h"
 
+#include <fcntl.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <mach/thread_policy.h>
@@ -17,6 +19,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 
 #if defined(__BLOCKS__)
 #include <Block.h>
@@ -65,6 +69,9 @@ typedef struct {
     uint64_t         sample_cursor;
     uint64_t         last_host_time;
 
+    /* Live kernel audio device fd (/dev/edenaudio0) */
+    int              hw_fd;
+
     /* Optional deterministic IEEE-float WAV sink (EDEN_AUDIO_WAV_OUT) */
     FILE            *wav_fp;
     uint32_t         wav_data_bytes;
@@ -72,8 +79,56 @@ typedef struct {
 } ca_engine_t;
 
 static ca_engine_t g_eng = {
-    .lock = PTHREAD_MUTEX_INITIALIZER,
+    .lock  = PTHREAD_MUTEX_INITIALIZER,
+    .hw_fd = -1,
 };
+
+static void hw_open_and_start(Float64 sample_rate) {
+    if (g_eng.hw_fd >= 0) return;
+    int fd = open(EDEN_AUDIO_DEV_PATH, O_RDWR);
+    if (fd < 0) return;
+    eden_audio_format_t fmt;
+    memset(&fmt, 0, sizeof(fmt));
+    fmt.sample_rate     = (uint32_t)sample_rate;
+    fmt.channels        = CA_CHANNELS;
+    fmt.bits_per_sample = 16U;
+    (void)ioctl(fd, EDEN_AUDIO_IOC_SET_FORMAT, &fmt);
+    uint32_t dirs = EDEN_AUDIO_DIR_PLAYBACK;
+    if (ioctl(fd, EDEN_AUDIO_IOC_START, &dirs) != 0) {
+        close(fd);
+        return;
+    }
+    g_eng.hw_fd = fd;
+}
+
+static void hw_write_frames(const float *samples, UInt32 frames) {
+    int fd = g_eng.hw_fd;
+    if (fd < 0 || !samples || frames == 0) return;
+    int16_t pcm[1024 * CA_CHANNELS];
+    UInt32 done = 0;
+    while (done < frames) {
+        UInt32 chunk = frames - done;
+        if (chunk > 1024U) chunk = 1024U;
+        size_t n = (size_t)chunk * CA_CHANNELS;
+        const float *src = samples + (size_t)done * CA_CHANNELS;
+        for (size_t i = 0; i < n; i++) {
+            float v = src[i];
+            if (v > 1.0f) v = 1.0f;
+            else if (v < -1.0f) v = -1.0f;
+            pcm[i] = (int16_t)(v * 32767.0f);
+        }
+        (void)write(fd, pcm, n * sizeof(int16_t));
+        done += chunk;
+    }
+}
+
+static void hw_stop_and_close(void) {
+    if (g_eng.hw_fd < 0) return;
+    uint32_t dirs = EDEN_AUDIO_DIR_PLAYBACK;
+    (void)ioctl(g_eng.hw_fd, EDEN_AUDIO_IOC_STOP, &dirs);
+    close(g_eng.hw_fd);
+    g_eng.hw_fd = -1;
+}
 
 /* ---- Deterministic IEEE-Float RIFF/WAVE Sink ---- */
 
@@ -263,6 +318,7 @@ static void *io_thread_main(void *arg) {
             }
         }
 
+        hw_write_frames(mix_buf, frames);
         wav_append_frames(mix_buf, frames);
 
         if (joined_wg && os_workgroup_interval_finish) {
@@ -398,8 +454,10 @@ OSStatus AudioDeviceStart(AudioObjectID inDevice,
         g_eng.stop_requested = false;
         g_eng.sample_cursor  = 0;
         g_eng.last_host_time = AudioGetCurrentHostTime();
+        hw_open_and_start(rate);
         wav_open_if_requested(rate);
         if (pthread_create(&g_eng.thread, NULL, io_thread_main, NULL) != 0) {
+            hw_stop_and_close();
             wav_close();
             pthread_mutex_unlock(&g_eng.lock);
             return kAudioHardwareUnspecifiedError;
@@ -447,6 +505,7 @@ OSStatus AudioDeviceStop(AudioObjectID inDevice,
     if (need_join) {
         pthread_join(join_tid, NULL);
         pthread_mutex_lock(&g_eng.lock);
+        hw_stop_and_close();
         wav_close();
         pthread_mutex_unlock(&g_eng.lock);
         ca_hal_set_running(0U);

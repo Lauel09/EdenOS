@@ -12,11 +12,25 @@
  */
 
 #include "CoreAudio.h"
+#include "IOAudioTypes.h"
 
+#include <fcntl.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+
+static bool ca_hal_probe_hw(eden_audio_info_t *out) {
+    int fd = open(EDEN_AUDIO_DEV_PATH, O_RDONLY);
+    if (fd < 0) return false;
+    memset(out, 0, sizeof(*out));
+    int rc = ioctl(fd, EDEN_AUDIO_IOC_GET_INFO, out);
+    close(fd);
+    return (rc == 0 && out->name[0] != '\0');
+}
 
 /* ---- os_workgroup declarations (libdispatch, arch-neutral) ---- */
 
@@ -319,9 +333,24 @@ static OSStatus hal_get_property(AudioObjectID oid,
 
         switch (sel) {
             case kAudioObjectPropertyName: {
-                CFStringRef s = is_out_dev ? CFSTR("EdenOS Audio Output") : CFSTR("EdenOS Audio Input");
-                if (outData && *ioSize >= sizeof(CFStringRef)) CFRetain(s);
-                return write_prop_bytes(&s, sizeof(s), ioSize, outData);
+                eden_audio_info_t hw;
+                CFStringRef s = NULL;
+                if (ca_hal_probe_hw(&hw)) {
+                    char buf[96];
+                    if (is_out_dev) {
+                        snprintf(buf, sizeof(buf), "%s", hw.name);
+                    } else {
+                        snprintf(buf, sizeof(buf), "%s Input", hw.name);
+                    }
+                    s = CFStringCreateWithCString(kCFAllocatorDefault, buf, kCFStringEncodingUTF8);
+                }
+                if (!s) {
+                    s = is_out_dev ? CFSTR("EdenOS Audio Output") : CFSTR("EdenOS Audio Input");
+                    if (outData && *ioSize >= sizeof(CFStringRef)) CFRetain(s);
+                }
+                OSStatus st = write_prop_bytes(&s, sizeof(s), ioSize, outData);
+                if (!outData && s) CFRelease(s);
+                return st;
             }
             case kAudioDevicePropertyDeviceUID: {
                 CFStringRef s = is_out_dev ? CFSTR("EdenAudioOutput:0") : CFSTR("EdenAudioInput:0");

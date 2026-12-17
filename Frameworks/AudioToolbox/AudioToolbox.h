@@ -613,4 +613,6 @@ AT_EXTERN OSStatus AudioOutputUnitStop(AudioUnit ci);
 }
 #endif
 
+#include "AudioQueue.h"
+
 #endif /* EDEN_AUDIOTOOLBOX_H */
