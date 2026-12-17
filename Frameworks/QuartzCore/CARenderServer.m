@@ -432,12 +432,81 @@ mach_port_t CARenderServerGetPort(void)
     return ca_lookup_server_port();
 }
 
+static bool ca_query_display_properties(mach_port_t port, uint32_t displayId,
+                                        uint32_t action, float reqScale,
+                                        ca_msg_disp_props_rep_t *outRep)
+{
+    if (outRep == NULL)
+        return false;
+    if (port == MACH_PORT_NULL)
+        port = ca_lookup_server_port();
+    if (port == MACH_PORT_NULL)
+        return false;
+
+    ca_msg_disp_props_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.display_id = displayId ? displayId : SLMainDisplayID();
+    req.action = action;
+    req.requested_scale = reqScale;
+
+    struct {
+        ca_msg_disp_props_rep_t rep;
+        mach_msg_trailer_t trailer;
+    } rbuf;
+
+    kern_return_t kr = ca_rpc(port, &req, sizeof(req), CA_MSG_DISPLAY_PROPERTIES, 0,
+                              &rbuf, sizeof(rbuf));
+    if (kr == KERN_SUCCESS && rbuf.rep.status == 0) {
+        *outRep = rbuf.rep;
+        return true;
+    }
+    return false;
+}
+
 CGRect CARenderServerGetDisplayLogicalBounds(mach_port_t port, uint32_t displayId)
 {
-    (void)port;
+    ca_msg_disp_props_rep_t rep;
+    if (ca_query_display_properties(port, displayId, CA_DISP_PROP_GET, 0.0f, &rep) &&
+        rep.logical_width > 0 && rep.logical_height > 0) {
+        return CGRectMake(0.0, 0.0, (CGFloat)rep.logical_width, (CGFloat)rep.logical_height);
+    }
     if (displayId == 0)
         displayId = SLMainDisplayID();
-    return SLDisplayBounds(displayId);
+    CGRect b = SLDisplayBounds(displayId);
+    if (b.size.width > 0.0 && b.size.height > 0.0)
+        return b;
+    return CGRectMake(0.0, 0.0, (CGFloat)CA_DEFAULT_DISP_WIDTH, (CGFloat)CA_DEFAULT_DISP_HEIGHT);
+}
+
+float CARenderServerGetDisplayBackingScaleFactor(mach_port_t port, uint32_t displayId)
+{
+    ca_msg_disp_props_rep_t rep;
+    if (ca_query_display_properties(port, displayId, CA_DISP_PROP_GET, 0.0f, &rep) &&
+        rep.backing_scale >= 1.0f) {
+        return rep.backing_scale;
+    }
+    return 1.0f;
+}
+
+bool CARenderServerSetDisplayBackingScaleFactor(mach_port_t port, uint32_t displayId,
+                                                float scaleFactor)
+{
+    ca_msg_disp_props_rep_t rep;
+    return ca_query_display_properties(port, displayId, CA_DISP_PROP_SET_SCALE,
+                                       scaleFactor, &rep);
+}
+
+bool CARenderServerGetDisplayPixelSize(mach_port_t port, uint32_t displayId,
+                                       uint32_t *outWidth, uint32_t *outHeight)
+{
+    ca_msg_disp_props_rep_t rep;
+    if (ca_query_display_properties(port, displayId, CA_DISP_PROP_GET, 0.0f, &rep) &&
+        rep.pixel_width > 0 && rep.pixel_height > 0) {
+        if (outWidth != NULL) *outWidth = rep.pixel_width;
+        if (outHeight != NULL) *outHeight = rep.pixel_height;
+        return true;
+    }
+    return false;
 }
 
 bool CARenderServerRenderLayer(mach_port_t port, uint32_t clientId,

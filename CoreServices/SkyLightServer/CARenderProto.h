@@ -35,6 +35,7 @@
 #define CA_MSG_WIN_SET_TITLE     50114
 #define CA_MSG_WIN_GET_STATE     50115
 #define CA_MSG_DESKTOP_CONTROL   50116
+#define CA_MSG_DISPLAY_PROPERTIES 50117
 
 #define CA_WIN_ATTR_ALPHA        (1u << 0)
 #define CA_WIN_ATTR_LEVEL        (1u << 1)
@@ -45,6 +46,15 @@
 #define CA_DESKTOP_ACT_SESSION_READY 1u
 #define CA_DESKTOP_ACT_TICK          2u
 #define CA_DESKTOP_ACT_QUERY         3u
+
+/* Display properties actions (CA_MSG_DISPLAY_PROPERTIES) */
+#define CA_DISP_PROP_GET             0u
+#define CA_DISP_PROP_SET_SCALE       1u
+#define CA_DISP_PROP_REPROBE         2u
+
+/* Default logical resolution when no live GOP/ramfb framebuffer is attached */
+#define CA_DEFAULT_DISP_WIDTH        1280u
+#define CA_DEFAULT_DISP_HEIGHT       800u
 
 /* Layer node flags */
 #define CA_NODE_HIDDEN          (1u << 0)
@@ -261,5 +271,33 @@ typedef struct ca_msg_desktop_ctrl_rep {
     uint32_t          present_seq;
     uint32_t          frame_crc;
 } ca_msg_desktop_ctrl_rep_t;
+
+typedef struct ca_msg_disp_props_req {
+    mach_msg_header_t header;
+    uint32_t          display_id;
+    uint32_t          action;          /* CA_DISP_PROP_* */
+    float             requested_scale; /* 1.0f or 2.0f for SET_SCALE */
+    uint32_t          flags;
+} ca_msg_disp_props_req_t;
+
+typedef struct ca_msg_disp_props_rep {
+    mach_msg_header_t header;
+    int32_t           status;
+    uint32_t          fb_available;
+    uint32_t          pixel_width;
+    uint32_t          pixel_height;
+    uint32_t          logical_width;
+    uint32_t          logical_height;
+    uint32_t          disp_bpp;
+    uint32_t          disp_stride;
+    float             backing_scale;
+    float             default_scale;
+    uint32_t          present_seq;
+    uint32_t          last_frame_crc;
+    uint32_t          active_windows;
+    uint32_t          active_surfaces;
+    uint32_t          active_connections;
+    uint32_t          active_contexts;
+} ca_msg_disp_props_rep_t;
 
 #endif /* _CA_RENDER_PROTO_H_ */

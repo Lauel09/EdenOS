@@ -34,26 +34,65 @@ typedef struct ca_desktop_snapshot {
     char active_title[CA_TITLE_MAX];
 } ca_desktop_snapshot_t;
 
+typedef struct ca_dirty_rect {
+    int32_t x0, y0, x1, y1;
+} ca_dirty_rect_t;
+
+typedef struct ca_server_stats {
+    uint32_t active_windows;
+    uint32_t active_surfaces;
+    uint32_t active_connections;
+} ca_server_stats_t;
+
 /* Implemented by SkyLightServer.c: snapshots visible windows sorted back-to-front. */
 size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count);
 
 /* Implemented by SkyLightServer.c: snapshots cursor & desktop session state. */
 void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out);
 
+/* Implemented by SkyLightServer.c: returns live window/surface/connection counts. */
+void sls_get_server_stats(ca_server_stats_t *out);
+
 /* Query runtime-discovered display size (returns 0,0 if display unavailable). */
 void ca_render_server_get_display_size(uint32_t *out_w, uint32_t *out_h);
 
-/* Composite desktop wallpaper, titled windows + chrome, CARenderServer contexts,
- * top 26px menu bar, and alpha-blended mouse cursor, then present to /dev/fb. */
+/* Damage tracking & event-paced kqueue compositor wakeup */
+void ca_damage_init(void);
+void ca_damage_mark_rect(int32_t x0, int32_t y0, int32_t x1, int32_t y1);
+void ca_damage_mark_full(void);
+void ca_damage_notify(void);
+int  ca_damage_has_pending(void);
+
+/* Compute full visual bounding box of a window (including titlebar, border, shadow). */
+void ca_window_visual_bounds(int32_t x, int32_t y, int32_t w, int32_t h,
+                             int titled, ca_dirty_rect_t *out);
+
+/* Composite ONLY pending dirty bounding rect into /dev/fb.
+ * Returns 1 if presented, 0 if no damage was pending (0 redundant presents). */
+int ca_render_server_composite_dirty(uint32_t *out_present_seq,
+                                     uint32_t *out_crc,
+                                     uint32_t *out_disp_w,
+                                     uint32_t *out_disp_h);
+
+/* Mark full screen dirty and composite/present immediately. */
 int ca_render_server_composite_and_present(uint32_t *out_present_seq,
                                            uint32_t *out_crc,
                                            uint32_t *out_disp_w,
                                            uint32_t *out_disp_h);
 
+/* Check if top menu bar HH:MM clock changed; marks clock rect dirty if so. */
+int ca_render_server_check_clock_dirty(void);
+
+/* Reap CARenderServer contexts whose client PID no longer exists. */
+uint32_t ca_render_server_reap_dead_contexts(void);
+
+/* Run event-paced kqueue compositor loop (sleeps at ~0% CPU when idle). */
+void ca_render_server_run_compositor_loop(void);
+
 /* Returns 1 if msg->msgh_id was handled by CARenderServerCore, 0 otherwise. */
 int ca_render_server_dispatch(mach_msg_header_t *h);
 
-/* Initialize display probe (runtime /dev/fb discovery; no hardcoded geometry). */
+/* Initialize display probe & kqueue damage loop (runtime /dev/fb discovery). */
 void ca_render_server_init(void);
 
 #endif /* _CA_RENDER_SERVER_CORE_H_ */

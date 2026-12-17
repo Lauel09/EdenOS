@@ -38,6 +38,17 @@ CA_EXPORT bool CARenderServerPresentIOSurface(mach_port_t port,
                                               uint32_t *outPresentSeq,
                                               uint32_t *outFrameCRC);
 
+/* Dynamic resolution & 2x HiDPI backing-scale negotiation (HB-L5) */
+CA_EXPORT float CARenderServerGetDisplayBackingScaleFactor(mach_port_t port,
+                                                           uint32_t displayId);
+CA_EXPORT bool CARenderServerSetDisplayBackingScaleFactor(mach_port_t port,
+                                                          uint32_t displayId,
+                                                          float scaleFactor);
+CA_EXPORT bool CARenderServerGetDisplayPixelSize(mach_port_t port,
+                                                 uint32_t displayId,
+                                                 uint32_t *outWidth,
+                                                 uint32_t *outHeight);
+
 /* Internal hook invoked by CATransaction commit/flush */
 void _CACommitAllClients(void);
 
