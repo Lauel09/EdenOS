@@ -1,0 +1,1782 @@
+// SPDX-License-Identifier: MPL-2.0
+// strip -- remove symbols from Mach-O files (cctools-compatible subset).
+use std.fs
+use std.math
+use std.os
+use std.path
+use archive
+use std.strings
+
+const FAT_MAGIC: u32 = 0xCAFEBABE
+const FAT_MAGIC_64: u32 = 0xCAFEBABF
+const MH_MAGIC: u32 = 0xFEEDFACE
+const MH_MAGIC_64: u32 = 0xFEEDFACF
+
+const LC_SEGMENT: u32 = 0x1
+const LC_LOAD_DYLINKER: u32 = 0xE
+const LC_SYMTAB: u32 = 0x2
+const LC_DYSYMTAB: u32 = 0xb
+const LC_SEGMENT_64: u32 = 0x19
+const LC_UUID: u32 = 0x1b
+const LC_CODE_SIGNATURE: u32 = 0x1d
+const LC_SEGMENT_SPLIT_INFO: u32 = 0x1e
+const LC_DYLD_INFO: u32 = 0x22
+const LC_FUNCTION_STARTS: u32 = 0x26
+const LC_DATA_IN_CODE: u32 = 0x29
+const LC_DYLIB_CODE_SIGN_DRS: u32 = 0x2B
+const LC_LINKER_OPTIMIZATION_HINT: u32 = 0x2E
+const LC_DYLD_EXPORTS_TRIE: u32 = 0x80000033
+const LC_DYLD_CHAINED_FIXUPS: u32 = 0x80000034
+const LC_ATOM_INFO: u32 = 0x36
+const LC_DYLD_INFO_ONLY: u32 = 0x80000022
+
+const N_STAB: u8 = 0xE0
+const N_OPT: u8 = 0x3C
+const N_PEXT: u8 = 0x10
+const N_TYPE: u8 = 0x0E
+const N_EXT: u8 = 0x01
+const N_UNDF: u8 = 0x0
+const N_PBUD: u8 = 0xC
+const N_SECT: u8 = 0xE
+const N_INDR: u8 = 0xA
+const N_ABS: u8 = 0x2
+
+const REFERENCED_DYNAMICALLY: u16 = 0x10
+
+const CPU_TYPE_X86: u32 = 7
+const CPU_TYPE_X86_64: u32 = 0x01000007
+const CPU_TYPE_ARM: u32 = 12
+const CPU_TYPE_ARM64: u32 = 0x0100000C
+const CPU_TYPE_ARM64_32: u32 = 0x0200000C
+const CPU_TYPE_PPC: u32 = 18
+const CPU_TYPE_PPC64: u32 = 0x01000012
+const CPU_SUBTYPE_MASK: u32 = 0x00FFFFFF
+
+const ARCH_LIST: string = "any little big ppc64 x86_64 x86_64h arm64 ppc970-64 arm64_32 arm64e ppc i386 m68k hppa sparc m88k i860 veo arm ppc601 ppc603 ppc603e ppc603ev ppc604 ppc604e ppc750 ppc7400 ppc7450 ppc970 i486 i486SX pentium i586 pentpro i686 pentIIm3 pentIIm5 pentium4 m68030 m68040 hppa7100LC veo1 veo2 veo3 veo4 armv4t armv5 xscale armv6 armv6m armv7 armv7f armv7s armv7k armv7m armv7em armv8m.main armv8m.base armv8.1m.main arm64v8"
+
+struct Hdr {
+    is64: bool
+    le: bool
+    cputype: u32
+    cpusubtype: u32
+    filetype: u32
+    flags: u32
+    ncmds: u32
+    sizeofcmds: u32
+    hdr_size: int
+}
+
+struct Sym {
+    strx: u32
+    typ: u8
+    sect: u8
+    desc: u16
+    value: u64
+}
+
+struct Li {
+    symtab_lc: int
+    dysymtab_lc: int
+    symoff: int
+    nsyms: int
+    stroff: int
+    strsize: int
+    indirectoff: int
+    nindirect: int
+    extreloff: int
+    nextrel: int
+    locreloff: int
+    nlocrel: int
+    toc_off: int
+    ntoc: int
+    modtab_off: int
+    nmodtab: int
+    extref_off: int
+    nextrefsyms: int
+    ilocalsym: u32
+    nlocalsym: u32
+    iextdefsym: u32
+    nextdefsym: u32
+    iundefsym: u32
+    nundefsym: u32
+    seg_lc: int
+    dylinker_lc: int
+    linkedit_off: int
+    linkedit_filesize: int
+    linkedit_vmaddr: u64
+    linkedit_vmsize: u64
+    page: u64
+    cs_lc: int
+    cs_off: int
+    cs_size: int
+    uuid_lc: int
+    split_lc: int
+    atom_lc: int
+}
+
+struct Opts {
+    Sflag: bool
+    xflag: bool
+    Xflag: bool
+    uflag: bool
+    rflag: bool
+    Aflag: bool
+    nflag: bool
+    Nflag: bool
+    iflag: bool
+    vflag: bool
+    no_uuid: bool
+    no_split: bool
+    no_atom: bool
+    no_cs_warn: bool
+    ofile: string
+    sfile: string
+    Rfile: string
+    dfile: string
+    archs: [..]string
+    files: [..]string
+}
+
+fn prog(argv: []string) -> string {
+    if argv.len > 0 {
+        return argv[0].clone()
+    }
+    return "strip"
+}
+
+fn usage(pr: string) {
+    eprint("Usage: {pr} [-AnuSXx] [-] [-d filename] [-s filename] [-R filename] [-o output] file [...] ")
+}
+
+fn byte_at(b: []u8, idx: int) -> u8 {
+    if idx < 0 || idx >= b.len {
+        return 0
+    }
+    return b[idx]
+}
+
+fn read_u16(b: []u8, off: int, le: bool) -> u16 {
+    a := u16(byte_at(b, off))
+    c := u16(byte_at(b, math.sat_add(off, 1)))
+    if le {
+        return a | (c << 8)
+    }
+    return (a << 8) | c
+}
+
+fn read_u32(b: []u8, off: int, le: bool) -> u32 {
+    a := u32(byte_at(b, off))
+    c := u32(byte_at(b, math.sat_add(off, 1)))
+    d := u32(byte_at(b, math.sat_add(off, 2)))
+    e := u32(byte_at(b, math.sat_add(off, 3)))
+    if le {
+        return a | (c << 8) | (d << 16) | (e << 24)
+    }
+    return (a << 24) | (c << 16) | (d << 8) | e
+}
+
+fn read_u64(b: []u8, off: int, le: bool) -> u64 {
+    hi := u64(read_u32(b, off, le))
+    lo := u64(read_u32(b, math.sat_add(off, 4), le))
+    if le {
+        return hi | (lo << 32)
+    }
+    return (hi << 32) | lo
+}
+
+fn w32(b: []u8, off: int) -> u32 {
+    return read_u32(b, off, true)
+}
+
+fn u64_to_int(v: u64) -> int {
+    if v > u64(int.MAX) {
+        return int.MAX
+    }
+    return int(v)
+}
+
+fn to_u64(v: int) -> u64 {
+    if v < 0 {
+        return 0
+    }
+    return u64(v)
+}
+
+fn to_u32(v: int) -> u32 {
+    if v < 0 {
+        return 0
+    }
+    if v > 0xffffffff {
+        return 0xffffffff
+    }
+    return u32(v)
+}
+
+fn align_up(v: int, a: int) -> int {
+    if a <= 0 {
+        return v
+    }
+    mut r := math.sat_add(v, math.sat_sub(a, 1))
+    r = math.sat_sub(r, r % a)
+    return r
+}
+
+fn is_fat(b: []u8) -> bool {
+    m := read_u32(b, 0, false)
+    return m == FAT_MAGIC || m == FAT_MAGIC_64
+}
+
+fn parse_hdr(b: []u8) -> Result[Hdr, string] {
+    m := read_u32(b, 0, true)
+    mut is64 := false
+    mut le := true
+    if m == MH_MAGIC_64 {
+        is64 = true
+    } else if m == MH_MAGIC {
+        is64 = false
+    } else {
+        m2 := read_u32(b, 0, false)
+        if m2 == MH_MAGIC_64 {
+            is64 = true
+            le = false
+        } else if m2 == MH_MAGIC {
+            le = false
+        } else {
+            return Err("not a Mach-O file")
+        }
+    }
+    cputype := read_u32(b, 4, le)
+    cpusubtype := read_u32(b, 8, le)
+    filetype := read_u32(b, 12, le)
+    ncmds := read_u32(b, 16, le)
+    sizeofcmds := read_u32(b, 20, le)
+    flags := read_u32(b, 24, le)
+    hdr_size := if is64 then 32 else 28
+    return Ok(Hdr{
+        is64: is64,
+        le: le,
+        cputype: cputype,
+        cpusubtype: cpusubtype,
+        filetype: filetype,
+        flags: flags,
+        ncmds: ncmds,
+        sizeofcmds: sizeofcmds,
+        hdr_size: hdr_size,
+    })
+}
+
+fn scan(b: []u8, h: Hdr) -> Li {
+    mut li := Li{
+        symtab_lc: -1,
+        dysymtab_lc: -1,
+        symoff: 0,
+        nsyms: 0,
+        stroff: 0,
+        strsize: 0,
+        indirectoff: 0,
+        nindirect: 0,
+        extreloff: 0,
+        nextrel: 0,
+        locreloff: 0,
+        nlocrel: 0,
+        toc_off: 0,
+        ntoc: 0,
+        modtab_off: 0,
+        nmodtab: 0,
+        extref_off: 0,
+        nextrefsyms: 0,
+        ilocalsym: 0,
+        nlocalsym: 0,
+        iextdefsym: 0,
+        nextdefsym: 0,
+        iundefsym: 0,
+        nundefsym: 0,
+        seg_lc: -1,
+        dylinker_lc: -1,
+        linkedit_off: 0,
+        linkedit_filesize: 0,
+        linkedit_vmaddr: 0,
+        linkedit_vmsize: 0,
+        page: 0x1000,
+        cs_lc: -1,
+        cs_off: 0,
+        cs_size: 0,
+        uuid_lc: -1,
+        split_lc: -1,
+        atom_lc: -1,
+    }
+    if h.cputype == CPU_TYPE_ARM64 || h.cputype == CPU_TYPE_ARM64_32 {
+        li.page = 0x4000
+    }
+    mut pos := h.hdr_size
+    for _ in 0..h.ncmds {
+        if math.sat_add(pos, 8) > b.len {
+            break
+        }
+        cmd := read_u32(b, pos, h.le)
+        cmdsize := int(read_u32(b, math.sat_add(pos, 4), h.le))
+        if cmdsize < 8 || math.sat_add(pos, cmdsize) > b.len {
+            break
+        }
+        if cmd == LC_SYMTAB {
+            li.symtab_lc = pos
+            li.symoff = int(read_u32(b, math.sat_add(pos, 8), h.le))
+            li.nsyms = int(read_u32(b, math.sat_add(pos, 12), h.le))
+            li.stroff = int(read_u32(b, math.sat_add(pos, 16), h.le))
+            li.strsize = int(read_u32(b, math.sat_add(pos, 20), h.le))
+        } else if cmd == LC_DYSYMTAB {
+            li.dysymtab_lc = pos
+            li.ilocalsym = read_u32(b, math.sat_add(pos, 8), h.le)
+            li.nlocalsym = read_u32(b, math.sat_add(pos, 12), h.le)
+            li.iextdefsym = read_u32(b, math.sat_add(pos, 16), h.le)
+            li.nextdefsym = read_u32(b, math.sat_add(pos, 20), h.le)
+            li.iundefsym = read_u32(b, math.sat_add(pos, 24), h.le)
+            li.nundefsym = read_u32(b, math.sat_add(pos, 28), h.le)
+            li.toc_off = int(read_u32(b, math.sat_add(pos, 32), h.le))
+            li.ntoc = int(read_u32(b, math.sat_add(pos, 36), h.le))
+            li.modtab_off = int(read_u32(b, math.sat_add(pos, 40), h.le))
+            li.nmodtab = int(read_u32(b, math.sat_add(pos, 44), h.le))
+            li.extref_off = int(read_u32(b, math.sat_add(pos, 48), h.le))
+            li.nextrefsyms = int(read_u32(b, math.sat_add(pos, 52), h.le))
+            li.indirectoff = int(read_u32(b, math.sat_add(pos, 56), h.le))
+            li.nindirect = int(read_u32(b, math.sat_add(pos, 60), h.le))
+            li.extreloff = int(read_u32(b, math.sat_add(pos, 64), h.le))
+            li.nextrel = int(read_u32(b, math.sat_add(pos, 68), h.le))
+            li.locreloff = int(read_u32(b, math.sat_add(pos, 72), h.le))
+            li.nlocrel = int(read_u32(b, math.sat_add(pos, 76), h.le))
+        } else if cmd == LC_LOAD_DYLINKER {
+            li.dylinker_lc = pos
+        } else if cmd == LC_SEGMENT || cmd == LC_SEGMENT_64 {
+            segname := fixed_str(b, math.sat_add(pos, 8), 16)
+            if segname == "__LINKEDIT" {
+                li.seg_lc = pos
+                if cmd == LC_SEGMENT_64 {
+                    li.linkedit_vmaddr = read_u64(b, math.sat_add(pos, 24), h.le)
+                    li.linkedit_vmsize = read_u64(b, math.sat_add(pos, 32), h.le)
+                    li.linkedit_off = u64_to_int(read_u64(b, math.sat_add(pos, 40), h.le))
+                    li.linkedit_filesize = u64_to_int(read_u64(b, math.sat_add(pos, 48), h.le))
+                } else {
+                    li.linkedit_vmaddr = u64(read_u32(b, math.sat_add(pos, 24), h.le))
+                    li.linkedit_vmsize = u64(read_u32(b, math.sat_add(pos, 28), h.le))
+                    li.linkedit_off = int(read_u32(b, math.sat_add(pos, 32), h.le))
+                    li.linkedit_filesize = int(read_u32(b, math.sat_add(pos, 36), h.le))
+                }
+            }
+        } else if cmd == LC_CODE_SIGNATURE {
+            li.cs_lc = pos
+            li.cs_off = int(read_u32(b, math.sat_add(pos, 8), h.le))
+            li.cs_size = int(read_u32(b, math.sat_add(pos, 12), h.le))
+        } else if cmd == LC_UUID {
+            li.uuid_lc = pos
+        } else if cmd == LC_SEGMENT_SPLIT_INFO {
+            li.split_lc = pos
+        } else if cmd == LC_ATOM_INFO {
+            li.atom_lc = pos
+        }
+        pos = math.sat_add(pos, cmdsize)
+    }
+    return li
+}
+
+fn fixed_str(b: []u8, off: int, max_len: int) -> string {
+    mut out := list()
+    for i in 0..max_len {
+        c := byte_at(b, math.sat_add(off, i))
+        if c == 0 {
+            break
+        }
+        out.push(c)
+    }
+    return out.raw_str().clone()
+}
+
+fn str_at(b: []u8, off: int, limit: int) -> string {
+    mut out := list()
+    mut i := 0
+    for _ in 0..limit {
+        if i >= limit {
+            break
+        }
+        c := byte_at(b, math.sat_add(off, i))
+        if c == 0 {
+            break
+        }
+        out.push(c)
+        i += 1
+    }
+    return out.raw_str().clone()
+}
+
+fn read_syms(b: []u8, h: Hdr, li: Li) -> [..]Sym {
+    mut out := list()
+    esz := if h.is64 then 16 else 12
+    for i in 0..li.nsyms {
+        off := math.sat_add(li.symoff, math.sat_mul(i, esz))
+        if math.sat_add(off, esz) > b.len {
+            break
+        }
+        strx := read_u32(b, off, h.le)
+        typ := byte_at(b, math.sat_add(off, 4))
+        sect := byte_at(b, math.sat_add(off, 5))
+        desc := read_u16(b, math.sat_add(off, 6), h.le)
+        value := if h.is64 then read_u64(b, math.sat_add(off, 8), h.le) else u64(read_u32(b, math.sat_add(off, 8), h.le))
+        out.push(Sym{
+            strx: strx,
+            typ: typ,
+            sect: sect,
+            desc: desc,
+            value: value,
+        })
+    }
+    return out
+}
+
+fn sym_name(b: []u8, li: Li, s: Sym) -> string {
+    if s.strx == 0 {
+        return ""
+    }
+    return str_at(b, math.sat_add(li.stroff, int(s.strx)), math.sat_sub(li.strsize, int(s.strx)))
+}
+
+fn is_local(s: Sym) -> bool {
+    return (s.typ & N_STAB) != 0 || (s.typ & N_EXT) == 0
+}
+
+fn is_undef(s: Sym) -> bool {
+    return (s.typ & N_EXT) != 0 && ((s.typ & N_TYPE) == N_UNDF || (s.typ & N_TYPE) == N_PBUD)
+}
+
+fn is_extdef(s: Sym) -> bool {
+    return (s.typ & N_EXT) != 0 && !is_undef(s)
+}
+
+fn name_in(names: []string, n: string) -> bool {
+    for x in names {
+        if x == n {
+            return true
+        }
+    }
+    return false
+}
+
+fn arch_name(ct: u32, st: u32) -> string {
+    sub := st & CPU_SUBTYPE_MASK
+    if ct == CPU_TYPE_ARM64 {
+        if sub == 1 {
+            return "arm64v8"
+        }
+        if sub == 2 {
+            return "arm64e"
+        }
+        return "arm64"
+    }
+    if ct == CPU_TYPE_ARM64_32 {
+        return "arm64_32"
+    }
+    if ct == CPU_TYPE_X86_64 {
+        if sub == 8 {
+            return "x86_64h"
+        }
+        return "x86_64"
+    }
+    if ct == CPU_TYPE_X86 {
+        return "i386"
+    }
+    if ct == CPU_TYPE_PPC64 {
+        return "ppc64"
+    }
+    if ct == CPU_TYPE_PPC {
+        return "ppc"
+    }
+    if ct == CPU_TYPE_ARM {
+        return "arm"
+    }
+    return ""
+}
+
+fn arch_selected(o: Opts, ct: u32, st: u32) -> bool {
+    if o.archs.len == 0 {
+        return true
+    }
+    name := arch_name(ct, st)
+    for a in o.archs {
+        if a == "all" || a == "any" {
+            return true
+        }
+        if a == name {
+            return true
+        }
+    }
+    return false
+}
+
+fn is_valid_arch(name: string) -> bool {
+    for tok in ARCH_LIST.split(" ") {
+        if tok == name {
+            return true
+        }
+    }
+    return false
+}
+
+fn put_u8(mut b: [..]u8, off: int, v: u8) {
+    if off < 0 || off >= b.len {
+        return
+    }
+    b[off] = v
+}
+
+fn put_u32(mut b: [..]u8, off: int, v: u32, le: bool) {
+    if le {
+        put_u8(mut b, off, u8(v & 0xff))
+        put_u8(mut b, math.sat_add(off, 1), u8((v >> 8) & 0xff))
+        put_u8(mut b, math.sat_add(off, 2), u8((v >> 16) & 0xff))
+        put_u8(mut b, math.sat_add(off, 3), u8((v >> 24) & 0xff))
+    } else {
+        put_u8(mut b, off, u8((v >> 24) & 0xff))
+        put_u8(mut b, math.sat_add(off, 1), u8((v >> 16) & 0xff))
+        put_u8(mut b, math.sat_add(off, 2), u8((v >> 8) & 0xff))
+        put_u8(mut b, math.sat_add(off, 3), u8(v & 0xff))
+    }
+}
+
+fn put_u64(mut b: [..]u8, off: int, v: u64, le: bool) {
+    if le {
+        put_u32(mut b, off, u32(v & 0xffffffff), true)
+        put_u32(mut b, math.sat_add(off, 4), u32(v >> 32), true)
+    } else {
+        put_u32(mut b, off, u32(v >> 32), false)
+        put_u32(mut b, math.sat_add(off, 4), u32(v & 0xffffffff), false)
+    }
+}
+
+fn write_sym(mut b: [..]u8, off: int, s: Sym, is64: bool, le: bool) {
+    put_u32(mut b, off, s.strx, le)
+    put_u8(mut b, math.sat_add(off, 4), s.typ)
+    put_u8(mut b, math.sat_add(off, 5), s.sect)
+    if le {
+        put_u8(mut b, math.sat_add(off, 6), u8(s.desc & 0xff))
+        put_u8(mut b, math.sat_add(off, 7), u8((s.desc >> 8) & 0xff))
+    } else {
+        put_u8(mut b, math.sat_add(off, 6), u8((s.desc >> 8) & 0xff))
+        put_u8(mut b, math.sat_add(off, 7), u8(s.desc & 0xff))
+    }
+    if is64 {
+        put_u64(mut b, math.sat_add(off, 8), s.value, le)
+    } else {
+        put_u32(mut b, math.sat_add(off, 8), u32(s.value & 0xffffffff), le)
+    }
+}
+
+const MH_DYLDLINK: u32 = 0x4
+const MH_KEXT_BUNDLE: u32 = 0xb
+const INDIRECT_SYMBOL_LOCAL: u32 = 0x80000000
+const INDIRECT_SYMBOL_ABS: u32 = 0x40000000
+
+struct Region {
+    field: int
+    size: int
+    old: int
+}
+
+struct Placed {
+    old: int
+    new: int
+}
+
+struct RelRange {
+    off: int
+    n: u32
+}
+
+struct Names {
+    save: [..]string
+    remove: [..]string
+}
+
+fn abs_path(p: string) -> string {
+    if p.starts_with("/") {
+        return p.clone()
+    }
+    return path.join(os.cwd(), p)
+}
+
+fn need_arg(argv: []string, i: int, rest: string, what: string, pr: string, fatal: bool) -> string {
+    if rest.len > 0 {
+        return rest.clone()
+    }
+    n := math.sat_add(i, 1)
+    if n < 0 || n >= argv.len {
+        if fatal {
+            eprint("fatal error: {pr}: {what} requires an argument")
+        } else {
+            eprint("error: {pr}: missing argument(s) to {what} option")
+            usage(pr)
+        }
+        os.exit(1)
+    }
+    return argv[n].clone()
+}
+
+fn parse_opts(argv: []string, pr: string) -> Opts {
+    mut o := Opts{
+        Sflag: false, xflag: false, Xflag: false, uflag: false, rflag: false,
+        Aflag: false, nflag: false, Nflag: false, iflag: false, vflag: false,
+        no_uuid: false, no_split: false, no_atom: false, no_cs_warn: false,
+        ofile: "", sfile: "", Rfile: "", dfile: "",
+        archs: [..]string{}, files: [..]string{},
+    }
+    mut i := 1
+    mut no_more := false
+    for _ in 0..argv.len {
+        if i < 0 || i >= argv.len {
+            break
+        }
+        a := argv[i]
+        if no_more || a == "-" || !a.starts_with("-") {
+            if a == "-" && !no_more {
+                no_more = true
+            } else {
+                o.files.push(a.clone())
+            }
+            i = math.sat_add(i, 1)
+            continue
+        }
+        if a == "-arch" {
+            v := need_arg(argv, i, "", "-arch", pr, false)
+            if v == "-arch" || v.starts_with("-") {
+                eprint("error: {pr}: missing argument(s) to -arch option")
+                usage(pr)
+                os.exit(1)
+            }
+            if !is_valid_arch(v) {
+                eprint("error: {pr}: unknown architecture specification flag: -arch {v}")
+                eprint("{pr}: known architecture flags are: {ARCH_LIST}")
+                usage(pr)
+                os.exit(1)
+            }
+            o.archs.push(v.clone())
+            i = math.sat_add(i, 1)
+            i = math.sat_add(i, 1)
+            continue
+        }
+        if a == "-no_uuid" {
+            o.no_uuid = true
+            i = math.sat_add(i, 1)
+            continue
+        }
+        if a == "-no_split_info" {
+            o.no_split = true
+            i = math.sat_add(i, 1)
+            continue
+        }
+        if a == "-no_atom_info" {
+            o.no_atom = true
+            i = math.sat_add(i, 1)
+            continue
+        }
+        if a == "-no_code_signature_warning" {
+            o.no_cs_warn = true
+            i = math.sat_add(i, 1)
+            continue
+        }
+        if a.starts_with("-no") {
+            eprint("error: {pr}: unrecognized option: {a}")
+            usage(pr)
+            os.exit(1)
+        }
+        mut consumed_next := false
+        mut j := 1
+        for _ in 0..a.len {
+            if j >= a.len {
+                break
+            }
+            c := []u8(a)[j]
+            j += 1
+            if c == u8('A') {
+                o.Aflag = true
+            } else if c == u8('n') {
+                o.nflag = true
+            } else if c == u8('u') {
+                o.uflag = true
+            } else if c == u8('S') {
+                o.Sflag = true
+            } else if c == u8('X') {
+                o.Xflag = true
+            } else if c == u8('x') {
+                o.xflag = true
+            } else if c == u8('r') {
+                o.rflag = true
+            } else if c == u8('i') {
+                o.iflag = true
+            } else if c == u8('v') {
+                o.vflag = true
+            } else if c == u8('N') {
+                o.Nflag = true
+            } else if c == u8('s') || c == u8('R') || c == u8('o') || c == u8('d') {
+                rest := a[j..]
+                v := need_arg(argv, i, rest, "-{c.char()}", pr, true)
+                if rest.len == 0 {
+                    consumed_next = true
+                }
+                if c == u8('s') {
+                    o.sfile = own v
+                } else if c == u8('R') {
+                    o.Rfile = own v
+                } else if c == u8('o') {
+                    o.ofile = own v
+                } else {
+                    o.dfile = own v
+                }
+                j = a.len
+            } else {
+                eprint("error: {pr}: unrecognized option: -{c.char()}")
+                usage(pr)
+                os.exit(1)
+            }
+        }
+        i = math.sat_add(i, 1)
+        if consumed_next {
+            i = math.sat_add(i, 1)
+        }
+    }
+    return o
+}
+
+fn read_name_list(file: string, pr: string) -> [..]string {
+    data := fs.read(file) or {
+        eprint("error: {pr}: can't open: {file} (No such file or directory)")
+        os.exit(1)
+    }
+    mut out := [..]string{}
+    for line in data.split("\n") {
+        t := line.trim().clone()
+        if t.len == 0 || t.starts_with("#") {
+            continue
+        }
+        out.push(own t)
+    }
+    return out
+}
+
+fn in_names(xs: []string, name: string) -> bool {
+    for x in xs {
+        if x == name {
+            return true
+        }
+    }
+    return false
+}
+
+fn is_undef_strict(s: Sym) -> bool {
+    if (s.typ & N_EXT) == 0 {
+        return false
+    }
+    t := s.typ & N_TYPE
+    if t == N_PBUD {
+        return true
+    }
+    return t == N_UNDF && s.value == 0
+}
+
+fn is_dynamic_ref(s: Sym) -> bool {
+    if (s.typ & N_EXT) == 0 {
+        return false
+    }
+    return (s.desc & REFERENCED_DYNAMICALLY) != 0
+}
+
+fn is_abs_global(s: Sym) -> bool {
+    return (s.typ & (N_EXT | N_TYPE)) == (N_EXT | N_ABS) && s.value != 0
+}
+
+fn is_nsect_global(s: Sym) -> bool {
+    return (s.typ & N_EXT) != 0 && (s.typ & N_TYPE) == N_SECT
+}
+
+fn is_local_x(s: Sym) -> bool {
+    return (s.typ & N_EXT) == 0
+}
+
+struct Rules {
+    u: bool
+    r: bool
+    A: bool
+    n: bool
+    S: bool
+    x: bool
+    X: bool
+    has_save: bool
+    has_remove: bool
+    remove_all: bool
+    save_names: [..]string
+    remove_names: [..]string
+}
+
+fn make_rules(o: Opts, names: Names, dynamic: bool, force_s: bool) -> Rules {
+    mut u := o.uflag
+    mut r := o.rflag
+    mut remove_all := false
+    has_save := o.uflag || o.rflag || o.Aflag || o.nflag || o.sfile.len > 0
+    mut has_remove := o.Sflag || o.xflag || o.Xflag || o.Rfile.len > 0 || o.Nflag
+    mut sflag := o.Sflag
+    if force_s && !has_save && !has_remove {
+        sflag = true
+        has_remove = true
+    }
+    if !has_save && !has_remove {
+        if dynamic {
+            u = true
+            r = true
+        } else {
+            remove_all = true
+        }
+    }
+    return Rules{
+        u: u, r: r, A: o.Aflag, n: o.nflag, S: sflag, x: o.xflag, X: o.Xflag,
+        has_save: has_save || (u || r),
+        has_remove: has_remove,
+        remove_all: remove_all,
+        save_names: names.save.clone(),
+        remove_names: names.remove.clone(),
+    }
+}
+
+fn keep_sym(rl: Rules, s: Sym, name: string) -> bool {
+    if s.typ == N_OPT && name.starts_with("radr://") {
+        return true
+    }
+    if rl.remove_all {
+        return false
+    }
+    saved := (rl.u && is_undef_strict(s)) || (rl.r && is_dynamic_ref(s)) ||
+    (rl.A && is_abs_global(s)) || (rl.n && is_nsect_global(s)) ||
+    in_names(rl.save_names, name)
+    removed := (rl.S && (s.typ & N_STAB) != 0) ||
+    (rl.x && is_local_x(s)) ||
+    (rl.X && is_local_x(s) && name.starts_with("L")) ||
+    in_names(rl.remove_names, name)
+    if rl.has_save {
+        return saved && !removed
+    }
+    return !removed
+}
+
+fn move_bytes(mut b: [..]u8, old: int, new: int, size: int) {
+    for k in 0..size {
+        src := math.sat_add(old, k)
+        dst := math.sat_add(new, k)
+        if src < 0 || src >= b.len || dst < 0 || dst >= b.len {
+            return
+        }
+        b[dst] = b[src]
+    }
+}
+
+fn push_region(mut out: [..]Region, b: []u8, h: Hdr, pos: int, foff: int, soff: int, scale: int) {
+    o := int(read_u32(b, math.sat_add(pos, foff), h.le))
+    sz := math.sat_mul(int(read_u32(b, math.sat_add(pos, soff), h.le)), scale)
+    if o > 0 && sz > 0 {
+        out.push(Region{field: math.sat_add(pos, foff), size: sz, old: o})
+    }
+}
+
+fn add_regions(mut out: [..]Region, b: []u8, h: Hdr, cmd: u32, pos: int) {
+    if cmd == LC_DYSYMTAB {
+        modsz := if h.is64 then 56 else 52
+        push_region(mut out, b, h, pos, 32, 36, 8)
+        push_region(mut out, b, h, pos, 40, 44, modsz)
+        push_region(mut out, b, h, pos, 48, 52, 4)
+        push_region(mut out, b, h, pos, 56, 60, 4)
+        push_region(mut out, b, h, pos, 64, 68, 8)
+        push_region(mut out, b, h, pos, 72, 76, 8)
+    } else if cmd == LC_DYLD_INFO || cmd == LC_DYLD_INFO_ONLY {
+        push_region(mut out, b, h, pos, 8, 12, 1)
+        push_region(mut out, b, h, pos, 16, 20, 1)
+        push_region(mut out, b, h, pos, 24, 28, 1)
+        push_region(mut out, b, h, pos, 32, 36, 1)
+        push_region(mut out, b, h, pos, 40, 44, 1)
+    } else if cmd == LC_CODE_SIGNATURE || cmd == LC_SEGMENT_SPLIT_INFO ||
+    cmd == LC_FUNCTION_STARTS || cmd == LC_DATA_IN_CODE || cmd == LC_DYLIB_CODE_SIGN_DRS ||
+    cmd == LC_LINKER_OPTIMIZATION_HINT || cmd == LC_DYLD_EXPORTS_TRIE ||
+    cmd == LC_DYLD_CHAINED_FIXUPS || cmd == LC_ATOM_INFO {
+        push_region(mut out, b, h, pos, 8, 12, 1)
+    }
+}
+
+fn collect_regions(b: []u8, h: Hdr) -> [..]Region {
+    mut out := [..]Region{}
+    mut pos := h.hdr_size
+    for _ in 0..h.ncmds {
+        if pos < 0 || math.sat_add(pos, 8) > b.len {
+            break
+        }
+        cmd := read_u32(b, pos, h.le)
+        cmdsize := int(read_u32(b, math.sat_add(pos, 4), h.le))
+        if cmdsize < 8 || math.sat_add(pos, cmdsize) > b.len {
+            break
+        }
+        add_regions(mut out, b, h, cmd, pos)
+        pos = math.sat_add(pos, cmdsize)
+    }
+    return out
+}
+
+fn is_macho(b: []u8) -> bool {
+    if b.len < 4 {
+        return false
+    }
+    m := read_u32(b, 0, true)
+    if m == MH_MAGIC || m == MH_MAGIC_64 {
+        return true
+    }
+    m2 := read_u32(b, 0, false)
+    return m2 == MH_MAGIC || m2 == MH_MAGIC_64
+}
+
+fn is_archive(b: []u8) -> bool {
+    if b.len < 8 {
+        return false
+    }
+    return byte_at(b, 0) == 0x21 && byte_at(b, 1) == 0x3c && byte_at(b, 2) == 0x61 &&
+    byte_at(b, 3) == 0x72 && byte_at(b, 4) == 0x63 && byte_at(b, 5) == 0x68 &&
+    byte_at(b, 6) == 0x3e && byte_at(b, 7) == 0x0a
+}
+
+enum StripErr {
+    Failed
+}
+
+fn align_u64(v: int, a: u64) -> u64 {
+    aa := u64_to_int(a)
+    r := align_up(v, aa)
+    if r < 0 {
+        return 0
+    }
+    return u64(r)
+}
+
+fn remove_lc(mut b: [..]u8, h: Hdr, pos: int, len: int) {
+    if pos < h.hdr_size || len <= 0 {
+        return
+    }
+    lc_end := math.sat_add(pos, len)
+    area_end := math.sat_add(h.hdr_size, int(h.sizeofcmds))
+    if lc_end > area_end || area_end > b.len {
+        return
+    }
+    n := math.sat_sub(area_end, lc_end)
+    for k in 0..n {
+        src := math.sat_add(lc_end, k)
+        dst := math.sat_add(pos, k)
+        if src >= 0 && src < b.len && dst >= 0 && dst < b.len {
+            b[dst] = b[src]
+        }
+    }
+    for k in 0..len {
+        put_u8(mut b, math.sat_add(math.sat_sub(area_end, len), k), 0)
+    }
+    if h.ncmds > 0 {
+        put_u32(mut b, 16, h.ncmds - 1, h.le)
+    }
+    put_u32(mut b, 20, math.sat_sub(h.sizeofcmds, to_u32(len)), h.le)
+}
+
+struct Strtab {
+    data: [..]u8
+    map: [..]int
+}
+
+fn build_strtab(b: []u8, li: Li, syms: []Sym, kept: []bool) -> Strtab {
+    mut wanted := list()
+    for i in 0..syms.len {
+        if i < kept.len && kept[i] {
+            sx := int(syms[i].strx)
+            for _ in 0..math.sat_add(sx, 1) {
+                wanted.push(false)
+            }
+            if sx >= 0 && sx < wanted.len {
+                wanted[sx] = true
+            }
+        }
+    }
+    mut st := list()
+    st.push(0)
+    st.push(0)
+    st.push(0)
+    st.push(0)
+    mut newmap := list()
+    for _ in 0..wanted.len {
+        newmap.push(-1)
+    }
+    if li.stroff >= 0 && li.strsize >= 0 {
+        end := math.sat_add(li.stroff, li.strsize)
+        if end >= li.stroff && end <= b.len {
+            ost := b[li.stroff..end].raw_str()
+            mut off := 0
+            for part in ost.split("\0") {
+                if off >= 0 && off < wanted.len && off < newmap.len && wanted[off] {
+                    newmap[off] = st.len
+                    for c in []u8(part) {
+                        st.push(c)
+                    }
+                    st.push(0)
+                }
+                off = math.sat_add(math.sat_add(off, part.len), 1)
+            }
+        }
+    }
+    return Strtab{data: own st, map: own newmap}
+}
+
+fn section_relocs(b: []u8, h: Hdr) -> [..]RelRange {
+    mut out := list()
+    mut pos := h.hdr_size
+    for _ in 0..h.ncmds {
+        if pos < 0 || math.sat_add(pos, 8) > b.len {
+            break
+        }
+        cmd := read_u32(b, pos, h.le)
+        cmdsize := int(read_u32(b, math.sat_add(pos, 4), h.le))
+        if cmdsize < 8 || math.sat_add(pos, cmdsize) > b.len {
+            break
+        }
+        if cmd == LC_SEGMENT || cmd == LC_SEGMENT_64 {
+            nsects := int(read_u32(b, math.sat_add(pos, 64), h.le))
+            sect_off := if cmd == LC_SEGMENT_64 then 72 else 56
+            sect_size := if cmd == LC_SEGMENT_64 then 80 else 68
+            rel_field := if cmd == LC_SEGMENT_64 then 56 else 52
+            for s in 0..nsects {
+                sp := math.sat_add(math.sat_add(pos, sect_off), math.sat_mul(s, sect_size))
+                if math.sat_add(sp, sect_size) > b.len {
+                    break
+                }
+                ro := int(read_u32(b, math.sat_add(sp, rel_field), h.le))
+                nr := int(read_u32(b, math.sat_add(sp, math.sat_add(rel_field, 4)), h.le))
+                if nr > 0 {
+                    out.push(RelRange{off: ro, n: to_u32(nr)})
+                }
+            }
+        }
+        pos = math.sat_add(pos, cmdsize)
+    }
+    return out
+}
+
+fn push_bad_reloc(mut bad: [..]string, b: []u8, h: Hdr, li: Li, map: []int, syms: []Sym, v: u32) {
+    if ((v >> 27) & 1) == 0 {
+        return
+    }
+    if (h.cputype == CPU_TYPE_ARM64 || h.cputype == CPU_TYPE_ARM64_32) && ((v >> 28) & 0xf) == 10 {
+        return
+    }
+    sn := int(v & 0xffffff)
+    if sn < map.len && sn < syms.len && map[sn] < 0 {
+        nm := sym_name(b, li, syms[sn])
+        for x in bad {
+            if x == nm {
+                return
+            }
+        }
+        bad.push(nm.clone())
+    }
+}
+
+fn check_section_relocs(b: []u8, h: Hdr, li: Li, map: []int, syms: []Sym) -> [..]string {
+    mut bad := list()
+    for rr in section_relocs(b, h) {
+        for k32 in 0..rr.n {
+            k := int(k32)
+            eoff := math.sat_add(rr.off, math.sat_mul(k, 8))
+            if math.sat_add(eoff, 8) > b.len {
+                break
+            }
+            push_bad_reloc(mut bad, b, h, li, map, syms, read_u32(b, math.sat_add(eoff, 4), h.le))
+        }
+    }
+    return bad
+}
+
+fn patch_section_relocs(mut b: [..]u8, h: Hdr, map: []int) {
+    rrs := section_relocs(b, h)
+    for q in 0..rrs.len {
+        rr := rrs[q]
+        for k32 in 0..rr.n {
+            k := int(k32)
+            eoff := math.sat_add(rr.off, math.sat_mul(k, 8))
+            if math.sat_add(eoff, 8) > b.len {
+                break
+            }
+            v := read_u32(b, math.sat_add(eoff, 4), h.le)
+            if ((v >> 27) & 1) == 1 {
+                sn := int(v & 0xffffff)
+                if sn >= 0 && sn < map.len && map[sn] >= 0 {
+                    put_u32(mut b, math.sat_add(eoff, 4), (v & 0xff000000) | to_u32(map[sn]), h.le)
+                }
+            }
+        }
+    }
+}
+
+fn check_relocs(b: []u8, h: Hdr, li: Li, map: []int, syms: []Sym, n: u32) -> [..]string {
+    mut bad := list()
+    for k32 in 0..n {
+        k := int(k32)
+        eoff := math.sat_add(li.extreloff, math.sat_mul(k, 8))
+        if math.sat_add(eoff, 8) > b.len {
+            break
+        }
+        push_bad_reloc(mut bad, b, h, li, map, syms, read_u32(b, math.sat_add(eoff, 4), h.le))
+    }
+    return bad
+}
+
+fn fix_indirect(mut b: [..]u8, h: Hdr, li: Li, map: []int, syms: []Sym, n: u32) -> [..]string {
+    mut bad := list()
+    for k32 in 0..n {
+        k := int(k32)
+        ioff := math.sat_add(li.indirectoff, math.sat_mul(k, 4))
+        if math.sat_add(ioff, 4) > b.len {
+            break
+        }
+        v := read_u32(b, ioff, h.le)
+        if (v & INDIRECT_SYMBOL_LOCAL) == 0 && (v & INDIRECT_SYMBOL_ABS) == 0 {
+            sn := int(v)
+            if sn < map.len && sn < syms.len {
+                if map[sn] < 0 {
+                    nm := sym_name(b, li, syms[sn])
+                    if !name_in(bad, nm) {
+                        bad.push(own nm)
+                    }
+                } else {
+                    put_u32(mut b, ioff, (v & 0xff000000) | to_u32(map[sn]), h.le)
+                }
+            }
+        }
+    }
+    return bad
+}
+
+struct DysymCounts {
+    nl: int
+    ne: int
+    nu: int
+}
+
+struct RadrHack {
+    hack: bool
+}
+
+// dyld works around a classic-linker bug when an indirect symbol has index 0;
+// keep a dummy local N_OPT first when no local symbol would remain.
+fn radr_hack(o: Opts, h: Hdr, li: Li, syms: []Sym, mut map: [..]int) -> RadrHack {
+    if o.nflag && (h.flags & MH_DYLDLINK) != 0 && h.filetype != MH_KEXT_BUNDLE &&
+    li.dysymtab_lc >= 0 && li.nextrel == 0 {
+        return RadrHack{hack: false}
+    }
+    if li.nindirect == 0 {
+        return RadrHack{hack: false}
+    }
+    if count_dysyms(syms, map).nl != 0 {
+        return RadrHack{hack: false}
+    }
+    for i in 0..map.len {
+        if map[i] >= 0 {
+            map[i] = math.sat_add(map[i], 1)
+        }
+    }
+    return RadrHack{hack: true}
+}
+
+fn copy_strtab(mut b: [..]u8, at: int, st: []u8) {
+    mut j := 0
+    for c in st {
+        dst := math.sat_add(at, j)
+        if dst >= 0 && dst < b.len {
+            b[dst] = c
+        }
+        j = math.sat_add(j, 1)
+    }
+}
+
+fn patch_relocs(mut b: [..]u8, h: Hdr, li: Li, map: []int) {
+    n := to_u32(li.nextrel)
+    for k32 in 0..n {
+        k := int(k32)
+        eoff := math.sat_add(li.extreloff, math.sat_mul(k, 8))
+        if math.sat_add(eoff, 8) > b.len {
+            break
+        }
+        v := read_u32(b, math.sat_add(eoff, 4), h.le)
+        if ((v >> 27) & 1) == 1 {
+            sn := int(v & 0xffffff)
+            if sn >= 0 && sn < map.len && map[sn] >= 0 {
+                nv := (v & 0xff000000) | to_u32(map[sn])
+                put_u32(mut b, math.sat_add(eoff, 4), nv, h.le)
+            }
+        }
+    }
+}
+
+fn patch_indirect(mut b: [..]u8, h: Hdr, li: Li, map: []int) {
+    n := to_u32(li.nindirect)
+    for k32 in 0..n {
+        k := int(k32)
+        ioff := math.sat_add(li.indirectoff, math.sat_mul(k, 4))
+        if math.sat_add(ioff, 4) > b.len {
+            break
+        }
+        v := read_u32(b, ioff, h.le)
+        if (v & INDIRECT_SYMBOL_LOCAL) == 0 && (v & INDIRECT_SYMBOL_ABS) == 0 {
+            sn := int(v)
+            if sn >= 0 && sn < map.len && map[sn] >= 0 {
+                put_u32(mut b, ioff, to_u32(map[sn]), h.le)
+            }
+        }
+    }
+}
+
+fn count_dysyms(syms: []Sym, map: []int) -> DysymCounts {
+    mut nl := 0
+    mut ne := 0
+    mut nu := 0
+    for i in 0..syms.len {
+        if i >= map.len {
+            continue
+        }
+        if map[i] < 0 {
+            continue
+        }
+        s := syms[i]
+        if (s.typ & N_STAB) != 0 || is_local_x(s) {
+            nl = math.sat_add(nl, 1)
+        } else if is_undef_strict(s) {
+            nu = math.sat_add(nu, 1)
+        } else {
+            ne = math.sat_add(ne, 1)
+        }
+    }
+    return DysymCounts{nl: nl, ne: ne, nu: nu}
+}
+
+fn check_all_relocs(b: []u8, h: Hdr, li: Li, map: []int, syms: []Sym) -> [..]string {
+    mut bad := check_relocs(b, h, li, map, syms, to_u32(li.nextrel))
+    for nm in check_section_relocs(b, h, li, map, syms) {
+        bad.push(nm.clone())
+    }
+    return bad
+}
+
+fn write_kept_syms(mut b: [..]u8, h: Hdr, li: Li, map: []int, syms: []Sym, esz: int, newstrx: []u32) {
+    for i in 0..syms.len {
+        if i >= map.len {
+            continue
+        }
+        if map[i] < 0 {
+            continue
+        }
+        s := syms[i]
+        off := math.sat_add(li.symoff, math.sat_mul(map[i], esz))
+        nv := if i >= 0 && i < newstrx.len then newstrx[i] else 0
+        write_sym(mut b, off, Sym{strx: nv, typ: s.typ, sect: s.sect, desc: s.desc, value: s.value}, h.is64, h.le)
+    }
+}
+
+struct Layout {
+    base: int
+    stroff: int
+}
+
+fn place_regions(mut b: [..]u8, h: Hdr, regions: []Region, old_sym_end: int, old_stroff: int, start: int, st: []u8) -> Layout {
+    mut base := start
+    mut stroff := -1
+    mut seen := [..]Placed{}
+    for q in 0..regions.len {
+        rr := regions[q]
+        if rr.old < old_sym_end {
+            continue
+        }
+        if stroff < 0 && (st.len == 0 || rr.old > old_stroff) {
+            copy_strtab(mut b, base, st)
+            stroff = base
+            base = math.sat_add(base, st.len)
+        }
+        mut dup := false
+        for e in seen {
+            if e.old == rr.old {
+                dup = true
+                put_u32(mut b, rr.field, to_u32(e.new), h.le)
+            }
+        }
+        if dup {
+            continue
+        }
+        move_bytes(mut b, rr.old, base, rr.size)
+        put_u32(mut b, rr.field, to_u32(base), h.le)
+        seen.push(Placed{old: rr.old, new: base})
+        base = math.sat_add(base, rr.size)
+    }
+    if stroff < 0 {
+        copy_strtab(mut b, base, st)
+        stroff = base
+        base = math.sat_add(base, st.len)
+    }
+    return Layout{base: base, stroff: stroff}
+}
+
+fn missing_saved(b: []u8, li: Li, syms: []Sym, snames: []string) -> [..]string {
+    mut missing := [..]string{}
+    for i in 0..snames.len {
+        nm := snames[i]
+        mut found := false
+        for s in syms {
+            if (s.typ & N_EXT) != 0 && sym_name(b, li, s) == nm {
+                found = true
+            }
+        }
+        if !found {
+            missing.push(nm.clone())
+        }
+    }
+    return missing
+}
+
+fn strip_thin(b0: []u8, rl: Rules, o: Opts, label: string, pr: string) -> Result[[..]u8, StripErr] {
+    mut b := b0.clone()
+    h0 := parse_hdr(b) or {
+        eprint("error: {pr}: can't map file: {label} (Invalid argument)")
+        return Err(.Failed)
+    }
+    if o.no_uuid {
+        li0 := scan(b, h0)
+        if li0.uuid_lc >= 0 {
+            remove_lc(mut b, h0, li0.uuid_lc, 24)
+        }
+    }
+    h := parse_hdr(b) or {
+        return Err(.Failed)
+    }
+    li := scan(b, h)
+    if li.symtab_lc < 0 {
+        return Ok(b)
+    }
+    esz := if h.is64 then 16 else 12
+    if li.nsyms == 0 {
+        if h0.filetype == 1 {
+            eprint("{pr}: warning: input object file already stripped: {label}")
+        }
+        return Ok(b)
+    }
+    old_sym_end := math.sat_add(li.symoff, math.sat_mul(li.nsyms, esz))
+    if li.stroff < old_sym_end {
+        eprint("error: {pr}: unsupported symbol table layout in: {label}")
+        return Err(.Failed)
+    }
+    syms := read_syms(b, h, li)
+    mut map := [..]int{}
+    mut kept := [..]bool{}
+    mut nkept := 0
+    for i in 0..syms.len {
+        s := syms[i]
+        name := sym_name(b, li, s)
+        kp := keep_sym(rl, s, name)
+        kept.push(kp)
+        if kp {
+            map.push(nkept)
+            nkept = math.sat_add(nkept, 1)
+        } else {
+            map.push(-1)
+        }
+    }
+    sb := build_strtab(b, li, syms, kept)
+    newmap := sb.map.clone()
+    mut st := sb.data.clone()
+    rh := radr_hack(o, h, li, syms, mut map)
+    hack := rh.hack
+    mut radr_strx := 0
+    if hack {
+        nkept = math.sat_add(nkept, 1)
+        radr_strx = st.len
+        for c in []u8("radr://5614542") {
+            st.push(c)
+        }
+        st.push(0)
+    }
+    pad := math.sat_sub(align_up(st.len, 8), st.len)
+    for _ in 0..pad {
+        st.push(0)
+    }
+    mut newstrx := [..]u32{}
+    for i in 0..syms.len {
+        if i >= syms.len {
+            break
+        }
+        sx := int(syms[i].strx)
+        if i < kept.len && kept[i] && sx > 0 && sx < newmap.len && newmap[sx] >= 0 {
+            newstrx.push(to_u32(newmap[sx]))
+        } else {
+            newstrx.push(0)
+        }
+    }
+    if rl.save_names.len > 0 {
+        missing := missing_saved(b, li, syms, rl.save_names[..])
+        if missing.len > 0 && !o.iflag {
+            eprint("{pr}: error: symbols names listed in: {o.sfile} not in: {label}")
+            eprint("{strings.join(missing, "\n")}")
+            return Err(.Failed)
+        }
+    }
+    rel_bad := check_all_relocs(b, h, li, map, syms)
+    if rel_bad.len > 0 {
+        eprint("{pr}: error: symbols referenced by relocation entries that can't be stripped in: {label}")
+        eprint("{strings.join(rel_bad, "\n")}")
+        return Err(.Failed)
+    }
+    ind_bad := fix_indirect(mut b, h, li, map, syms, to_u32(li.nindirect))
+    if ind_bad.len > 0 {
+        eprint("{pr}: error: symbols referenced by indirect symbol table entries that can't be stripped in: {label}")
+        eprint("{strings.join(ind_bad, "\n")}")
+        return Err(.Failed)
+    }
+    write_kept_syms(mut b, h, li, map, syms, esz, newstrx)
+    if hack {
+        write_sym(mut b, li.symoff, Sym{strx: to_u32(radr_strx), typ: N_OPT, sect: 0, desc: 0, value: 0x05614542}, h.is64, h.le)
+    }
+    patch_relocs(mut b, h, li, map)
+    patch_section_relocs(mut b, h, map)
+    patch_indirect(mut b, h, li, map)
+    mut regions := collect_regions(b, h)
+    sort_by(mut regions, (x, y) => x.old < y.old)
+    lay := place_regions(mut b, h, regions, old_sym_end, li.stroff, math.sat_add(li.symoff, math.sat_mul(nkept, esz)), st)
+    base := lay.base
+    new_stroff := lay.stroff
+    mut new_filesize := 0
+    if li.seg_lc >= 0 {
+        mut fileoff := 0
+        if h.is64 {
+            fileoff = u64_to_int(read_u64(b, math.sat_add(li.seg_lc, 40), h.le))
+        } else {
+            fileoff = int(read_u32(b, math.sat_add(li.seg_lc, 32), h.le))
+        }
+        new_filesize = math.sat_sub(base, fileoff)
+        if new_filesize < 0 {
+            new_filesize = 0
+        }
+        if h.is64 {
+            put_u64(mut b, math.sat_add(li.seg_lc, 32), align_u64(new_filesize, li.page), h.le)
+            put_u64(mut b, math.sat_add(li.seg_lc, 48), to_u64(new_filesize), h.le)
+        } else {
+            put_u32(mut b, math.sat_add(li.seg_lc, 28), to_u32(align_up(new_filesize, u64_to_int(li.page))), h.le)
+            put_u32(mut b, math.sat_add(li.seg_lc, 36), to_u32(new_filesize), h.le)
+        }
+    }
+    put_u32(mut b, math.sat_add(li.symtab_lc, 12), to_u32(nkept), h.le)
+    put_u32(mut b, math.sat_add(li.symtab_lc, 16), to_u32(new_stroff), h.le)
+    put_u32(mut b, math.sat_add(li.symtab_lc, 20), to_u32(st.len), h.le)
+    if li.dysymtab_lc >= 0 {
+        dc := count_dysyms(syms, map)
+        nl := math.sat_add(dc.nl, if hack then 1 else 0)
+        ne := dc.ne
+        nu := dc.nu
+        put_u32(mut b, math.sat_add(li.dysymtab_lc, 8), 0, h.le)
+        put_u32(mut b, math.sat_add(li.dysymtab_lc, 12), to_u32(nl), h.le)
+        put_u32(mut b, math.sat_add(li.dysymtab_lc, 16), to_u32(nl), h.le)
+        put_u32(mut b, math.sat_add(li.dysymtab_lc, 20), to_u32(ne), h.le)
+        put_u32(mut b, math.sat_add(li.dysymtab_lc, 24), to_u32(math.sat_add(nl, ne)), h.le)
+        put_u32(mut b, math.sat_add(li.dysymtab_lc, 28), to_u32(nu), h.le)
+    }
+    if base >= 0 && base < b.len {
+        b.truncate(base)
+    } else if base > b.len {
+        for _ in 0..math.sat_sub(base, b.len) {
+            b.push(0)
+        }
+    }
+    return Ok(b)
+}
+
+struct FatSlice {
+    cputype: u32
+    cpusubtype: u32
+    offset: u64
+    size: u64
+    align: u32
+}
+
+struct FatPiece {
+    cputype: u32
+    cpusubtype: u32
+    align: u32
+    data: [..]u8
+}
+
+fn parse_fat(b: []u8) -> [..]FatSlice {
+    mut out := list()
+    if b.len < 8 {
+        return out
+    }
+    n := int(read_u32(b, 4, false))
+    is64 := read_u32(b, 0, false) == FAT_MAGIC_64
+    esz := if is64 then 32 else 20
+    for i in 0..n {
+        p := math.sat_add(8, math.sat_mul(i, esz))
+        if math.sat_add(p, esz) > b.len {
+            break
+        }
+        ct := read_u32(b, p, false)
+        cst := read_u32(b, math.sat_add(p, 4), false)
+        mut off := u64(read_u32(b, math.sat_add(p, 8), false))
+        mut sz := u64(read_u32(b, math.sat_add(p, 12), false))
+        mut al := read_u32(b, math.sat_add(p, 16), false)
+        if is64 {
+            off = read_u64(b, math.sat_add(p, 8), false)
+            sz = read_u64(b, math.sat_add(p, 16), false)
+            al = read_u32(b, math.sat_add(p, 24), false)
+        }
+        out.push(FatSlice{cputype: ct, cpusubtype: cst, offset: off, size: sz, align: al})
+    }
+    return out
+}
+
+fn slice_bytes(b: []u8, s: FatSlice) -> Result[[]u8, StripErr] {
+    end64 := math.sat_add(s.offset, s.size)
+    if s.offset > u64(b.len) || end64 > u64(b.len) {
+        return Err(.Failed)
+    }
+    assert(s.offset <= u64(b.len))
+    assert(end64 <= u64(b.len))
+    start := int(s.offset)
+    end := int(end64)
+    assert(start >= 0)
+    assert(end <= b.len)
+    if start > end {
+        return Err(.Failed)
+    }
+    return Ok(b[start..end])
+}
+
+fn align_pow(a: u32) -> int {
+    if a >= 31 {
+        return 0
+    }
+    mut r := 1
+    for _ in 0..a {
+        r = math.sat_mul(r, 2)
+    }
+    return r
+}
+
+fn build_fat(pieces: []FatPiece, is64: bool) -> [..]u8 {
+    esz := if is64 then 32 else 20
+    hdr := math.sat_add(8, math.sat_mul(pieces.len, esz))
+    mut offs := list()
+    mut cur := hdr
+    for p in pieces {
+        a := align_pow(p.align)
+        if a > 1 {
+            cur = align_up(cur, a)
+        }
+        offs.push(cur)
+        cur = math.sat_add(cur, p.data.len)
+    }
+    mut out := list()
+    out.append(zeros(hdr))
+    put_u32(mut out, 0, if is64 then FAT_MAGIC_64 else FAT_MAGIC, false)
+    put_u32(mut out, 4, to_u32(pieces.len), false)
+    for i in 0..pieces.len {
+        p := pieces[i]
+        pos := math.sat_add(8, math.sat_mul(i, esz))
+        put_u32(mut out, pos, p.cputype, false)
+        put_u32(mut out, math.sat_add(pos, 4), p.cpusubtype, false)
+        if is64 {
+            put_u64(mut out, math.sat_add(pos, 8), to_u64(offs[i]), false)
+            put_u64(mut out, math.sat_add(pos, 16), to_u64(p.data.len), false)
+            put_u32(mut out, math.sat_add(pos, 24), p.align, false)
+            put_u32(mut out, math.sat_add(pos, 28), 0, false)
+        } else {
+            put_u32(mut out, math.sat_add(pos, 8), to_u32(offs[i]), false)
+            put_u32(mut out, math.sat_add(pos, 12), to_u32(p.data.len), false)
+            put_u32(mut out, math.sat_add(pos, 16), p.align, false)
+        }
+    }
+    for i in 0..pieces.len {
+        pad := math.sat_sub(offs[i], out.len)
+        for _ in 0..pad {
+            out.push(0)
+        }
+        out.append(pieces[i].data)
+    }
+    return out
+}
+
+fn zeros(n: int) -> [..]u8 {
+    mut out := list()
+    for _ in 0..n {
+        out.push(0)
+    }
+    return out
+}
+
+fn zero_ar_date() -> bool {
+    return os.var("ZERO_AR_DATE") != None
+}
+
+fn strip_archive(data: []u8, o: Opts, names: Names, pr: string, label: string, arch: string) -> Result[[..]u8, StripErr] {
+    all := archive.parse_all(data) or {
+        eprint("error: {pr}: {label}: malformed archive")
+        return Err(.Failed)
+    }
+    mut with_symdef := false
+    mut sd_mtime := 0
+    mut sd_uid := 0
+    mut sd_gid := 0
+    for m in all {
+        if archive.is_symdef_name(m.name) {
+            with_symdef = true
+            sd_mtime = int(m.mtime)
+            sd_uid = int(m.uid)
+            sd_gid = int(m.gid)
+        }
+    }
+    now := if zero_ar_date() then 0 else sd_mtime
+    auid := if zero_ar_date() then 0 else sd_uid
+    agid := if zero_ar_date() then 0 else sd_gid
+    mut kept := list()
+    mut failed := false
+    for m in all {
+        if archive.is_symdef_name(m.name) {
+            continue
+        }
+        member_label := "{label}({m.name})"
+        mut nd := m.data.clone()
+        if parse_hdr(m.data).is_ok() {
+            switch process_unit(m.data, o, names, pr, member_label, arch, false) {
+                case Ok(d):
+                    nd = own d
+                case Err(_):
+                    failed = true
+            }
+        }
+        kept.push(archive.Member{
+            name: m.name.clone(),
+            mtime: m.mtime,
+            uid: m.uid,
+            gid: m.gid,
+            mode: m.mode,
+            data: own nd,
+        })
+    }
+    if failed {
+        return Err(.Failed)
+    }
+    return Ok(archive.build(kept, with_symdef, true, to_u32(now), to_u32(auid), to_u32(agid)))
+}
+
+fn process_unit(data: []u8, o: Opts, names: Names, pr: string, label: string, arch: string, force_s: bool) -> Result[[..]u8, StripErr] {
+    if is_archive(data) {
+        return strip_archive(data, o, names, pr, label, arch)
+    }
+    h := parse_hdr(data) or {
+        eprint("error: {pr}: {label}: not a Mach-O file")
+        return Err(.Failed)
+    }
+    li := scan(data, h)
+    rl := make_rules(o, names, li.dylinker_lc >= 0, force_s)
+    return strip_thin(data, rl, o, "{label}{arch}", pr)
+}
+
+fn process_data(data: []u8, o: Opts, names: Names, pr: string, label: string) -> Result[[..]u8, StripErr] {
+    if is_fat(data) {
+        slices := parse_fat(data)
+        is64 := read_u32(data, 0, false) == FAT_MAGIC_64
+        mut pieces := list()
+        mut failed := false
+        for s in slices {
+            sb := slice_bytes(data, s) or {
+                eprint("error: {pr}: truncated or malformed fat file: {label}")
+                return Err(.Failed)
+            }
+            an := arch_name(s.cputype, s.cpusubtype)
+            arch := if an.len > 0 then " (for architecture {an})" else ""
+            mut nd := sb.clone()
+            if o.archs.len == 0 || arch_selected(o, s.cputype, s.cpusubtype) {
+                switch process_unit(sb, o, names, pr, label, arch, false) {
+                    case Ok(d):
+                        nd = own d
+                    case Err(_):
+                        failed = true
+                }
+            }
+            pieces.push(FatPiece{
+                cputype: s.cputype,
+                cpusubtype: s.cpusubtype,
+                align: s.align,
+                data: own nd,
+            })
+        }
+        if failed {
+            return Err(.Failed)
+        }
+        return Ok(build_fat(pieces, is64))
+    }
+    return process_unit(data, o, names, pr, label, "", false)
+}
+
+fn process_file(o: Opts, names: Names, pr: string, path: string) -> bool {
+    info := fs.stat(path) or {
+        eprint("error: {pr}: can't open file: {path} (No such file or directory)")
+        return false
+    }
+    if info.kind == .Folder {
+        ap := abs_path(path)
+        eprint("error: {pr}: can't map file: {ap} (Invalid argument)")
+        return false
+    }
+    data := fs.read(path) or {
+        eprint("error: {pr}: can't open file: {path} (No such file or directory)")
+        return false
+    }
+    out := process_data([]u8(data), o, names, pr, abs_path(path)) or {
+        return false
+    }
+    dst := if o.ofile.len > 0 then o.ofile else path
+    fs.write(dst, out.raw_str()) or {
+        eprint("error: {pr}: can't write file: {dst}")
+        return false
+    }
+    return true
+}
+
+fn run(argv: []string) -> int {
+    pr := prog(argv)
+    o := parse_opts(argv, pr)
+    mut names := Names{save: list(), remove: list()}
+    if o.sfile.len > 0 {
+        names.save = read_name_list(o.sfile, pr)
+    }
+    if o.Rfile.len > 0 {
+        names.remove = read_name_list(o.Rfile, pr)
+    }
+    if o.dfile.len > 0 {
+        _ := read_name_list(o.dfile, pr)
+    }
+    if o.files.len == 0 {
+        eprint("fatal error: {pr}: no files specified")
+        return 1
+    }
+    mut had_err := false
+    for f in o.files {
+        if !process_file(o, names, pr, f) {
+            had_err = true
+        }
+    }
+    return if had_err then 1 else 0
+}
+
+fn main() {
+    code := run(os.args())
+    if code == 0 {
+        os.exit(0)
+    }
+    os.exit(1)
+}

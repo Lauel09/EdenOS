@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MPL-2.0
+[package]
+name = "archive"
+version = "0.1.0"
+targets = ["64-bit"]
+
+[checks]
+unproved = "error"

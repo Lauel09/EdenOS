@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MPL-2.0
+// ranlib -- rebuild the table of contents of a static archive.
+use std.fs
+use std.os
+use archive
+
+fn usage(pr: string) {
+    eprint("Usage: {pr} [-sactfqLT] [-] archive [...]")
+}
+
+fn main() {
+    argv := os.args()
+    pr := if argv.len > 0 then argv[0].clone() else "ranlib"
+    mut archives := list()
+    mut i := 1
+    for _ in 0..argv.len {
+        if i < 0 || i >= argv.len {
+            break
+        }
+        a := argv[i]
+        if a == "-" || !a.starts_with("-") {
+            archives.push(a.clone())
+        }
+        i += 1
+    }
+    if archives.len == 0 {
+        eprint("error: {pr}: no archives specified")
+        usage(pr)
+        os.exit(1)
+    }
+    mut failed := false
+    for a in archives {
+        data := fs.read(a) or {
+            eprint("error: {pr}: can't open file: {a} (No such file or directory)")
+            failed = true
+            continue
+        }
+        members := archive.parse([]u8(data)) or {
+            eprint("{pr}: {a}: malformed archive")
+            failed = true
+            continue
+        }
+        if archive.symbols(members).len == 0 {
+            eprint("warning: {pr}: archive library: {a} the table of contents is empty (no object file members in the library define global symbols)")
+        }
+        out := archive.build(members, true, true, 0, 0, 0)
+        fs.write(a, out.raw_str()) or {
+            eprint("{pr}: {a}: cannot write archive")
+            failed = true
+            continue
+        }
+    }
+    if failed {
+        os.exit(1)
+    }
+}

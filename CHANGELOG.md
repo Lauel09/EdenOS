@@ -1,3 +1,4 @@
+## 2026-12-17 - D22 gate PASS: D-cctools-finish (otool -hv/strings/strip/ar/ranlib strict-Denim; all 9 Mach-O tools staged in sysroot /usr/bin; warm PASS r1 1/1, host-golden 72/72 differential)
 ## 2026-12-17 - B126 gate PASS: B-macos-userland-clis (pbcopy/pbpaste/defaults/ditto/file/unzip/vm_stat/xz built from BSD sources, host-pinned column widths/option parsing/error shapes; warm PASS r1 5/5 probes: pboard, defaults, archive, file, vmstat)
 ## 2026-12-17 - F175 gate PASS: F-audio-stack (CoreAudio clocked Null HAL + AudioToolbox AudioQueue, ALAC decoder fixed against Apple's open-source reference; warm PASS r1 2/2 probes, RESULT=PASS fails=0)
 ## 2026-12-17 - F174 gate PASS: F-uniformtypeidentifiers (UTType.framework: 140 host UTType constants, identifier/extension/MIME tag matching, conformance hierarchy, dynamic UTI encoding; warm PASS r1 1/1, guest probe byte-identical to host golden)

@@ -1,0 +1,661 @@
+// SPDX-License-Identifier: MPL-2.0
+// strings -- find printable strings in Mach-O files, archives and raw data.
+use std.fs
+use std.io
+use std.math
+use std.os
+
+const FAT_MAGIC: u32 = 0xCAFEBABE
+const FAT_CIGAM: u32 = 0xBEBAFECA
+const FAT_MAGIC_64: u32 = 0xCAFEBABF
+const FAT_CIGAM_64: u32 = 0xBFBAFECA
+const MH_MAGIC: u32 = 0xFEEDFACE
+const MH_CIGAM: u32 = 0xCEFAEDFE
+const MH_MAGIC_64: u32 = 0xFEEDFACF
+const MH_CIGAM_64: u32 = 0xCFFAEDFE
+
+const LC_SEGMENT: u32 = 0x1
+const LC_SEGMENT_64: u32 = 0x19
+
+const CPU_TYPE_X86: u32 = 7
+const CPU_TYPE_X86_64: u32 = 0x01000007
+const CPU_TYPE_ARM: u32 = 12
+const CPU_TYPE_ARM64: u32 = 0x0100000C
+const CPU_TYPE_ARM64_32: u32 = 0x0200000C
+const CPU_TYPE_PPC: u32 = 18
+const CPU_TYPE_PPC64: u32 = 0x01000012
+const CPU_SUBTYPE_MASK: u32 = 0x00FFFFFF
+
+const ARCH_LIST: string = "any little big ppc64 x86_64 x86_64h arm64 ppc970-64 arm64_32 arm64e ppc i386 m68k hppa sparc m88k i860 veo arm ppc601 ppc603 ppc603e ppc603ev ppc604 ppc604e ppc750 ppc7400 ppc7450 ppc970 i486 i486SX pentium i586 pentpro i686 pentIIm3 pentIIm5 pentium4 m68030 m68040 hppa7100LC veo1 veo2 veo3 veo4 armv4t armv5 xscale armv6 armv6m armv7 armv7f armv7s armv7k armv7m armv7em armv8m.main armv8m.base armv8.1m.main arm64v8"
+
+const DEFAULT_MIN: int = 4
+
+enum Fail {
+    Usage
+}
+
+struct Options {
+    all_text: bool
+    all_bytes: bool
+    offsets: bool
+    radix: u8
+    min_len: int
+    arch_all: bool
+    archs: [..]string
+    files: [..]string
+}
+
+fn byte_at(b: []u8, idx: int) -> u8 {
+    if idx < 0 || idx >= b.len {
+        return 0
+    }
+    return b[idx]
+}
+
+fn read_u32(b: []u8, off: int, le: bool) -> u32 {
+    if le {
+        return u32(byte_at(b, off)) | (u32(byte_at(b, math.sat_add(off, 1))) << 8) |
+        (u32(byte_at(b, math.sat_add(off, 2))) << 16) | (u32(byte_at(b, math.sat_add(off, 3))) << 24)
+    }
+    return (u32(byte_at(b, off)) << 24) | (u32(byte_at(b, math.sat_add(off, 1))) << 16) |
+    (u32(byte_at(b, math.sat_add(off, 2))) << 8) | u32(byte_at(b, math.sat_add(off, 3)))
+}
+
+fn read_u64(b: []u8, off: int, le: bool) -> u64 {
+    hi := u64(read_u32(b, off, le))
+    lo := u64(read_u32(b, math.sat_add(off, 4), le))
+    if le {
+        return hi | (lo << 32)
+    }
+    return (hi << 32) | lo
+}
+
+fn fixed_str(b: []u8, off: int, max_len: int) -> string {
+    mut out := list()
+    for i in 0..max_len {
+        c := byte_at(b, math.sat_add(off, i))
+        if c == 0 {
+            break
+        }
+        out.push(c)
+    }
+    return out.raw_str().clone()
+}
+
+fn is_printable(c: u8) -> bool {
+    return (c >= u32(0x20) && c <= u32(0x7e)) || c == u32(0x0c)
+}
+
+fn is_string_char(c: u8) -> bool {
+    // Host wide mode is isprint() in the current locale; pin the C locale range.
+    return c >= u32(0x20) && c <= u32(0x7e)
+}
+
+fn is_fat(b: []u8) -> bool {
+    m := read_u32(b, 0, true)
+    return m == FAT_MAGIC || m == FAT_CIGAM || m == FAT_MAGIC_64 || m == FAT_CIGAM_64
+}
+
+fn fat_is_64(b: []u8) -> bool {
+    m := read_u32(b, 0, true)
+    return m == FAT_MAGIC_64 || m == FAT_CIGAM_64
+}
+
+fn fat_le(b: []u8) -> bool {
+    m := read_u32(b, 0, true)
+    return m == FAT_MAGIC || m == FAT_MAGIC_64
+}
+
+fn is_archive_at(b: []u8, off: int) -> bool {
+    return b.len >= math.sat_add(off, 8) && byte_at(b, off) == '!' && byte_at(b, math.sat_add(off, 1)) == '<' &&
+    byte_at(b, math.sat_add(off, 2)) == 'a' && byte_at(b, math.sat_add(off, 3)) == 'r' &&
+    byte_at(b, math.sat_add(off, 4)) == 'c' && byte_at(b, math.sat_add(off, 5)) == 'h' &&
+    byte_at(b, math.sat_add(off, 6)) == '>' && byte_at(b, math.sat_add(off, 7)) == '\n'
+}
+
+fn is_archive(b: []u8) -> bool {
+    return is_archive_at(b, 0)
+}
+
+fn macho_magic(b: []u8, off: int) -> u32 {
+    return read_u32(b, off, true)
+}
+
+fn is_macho(b: []u8, off: int) -> bool {
+    m := macho_magic(b, off)
+    return m == MH_MAGIC || m == MH_MAGIC_64 || m == MH_CIGAM || m == MH_CIGAM_64
+}
+
+fn macho_le(b: []u8, off: int) -> bool {
+    m := macho_magic(b, off)
+    return m == MH_MAGIC || m == MH_MAGIC_64
+}
+
+fn macho_is_64(b: []u8, off: int) -> bool {
+    m := macho_magic(b, off)
+    return m == MH_MAGIC_64 || m == MH_CIGAM_64
+}
+
+fn arch_name(cputype: u32, cpusubtype: u32) -> string {
+    sub := cpusubtype & CPU_SUBTYPE_MASK
+    if cputype == CPU_TYPE_ARM64 {
+        if sub == u32(2) {
+            return "arm64e"
+        }
+        if sub == u32(1) {
+            return "arm64v8"
+        }
+        return "arm64"
+    }
+    if cputype == CPU_TYPE_ARM64_32 {
+        return "arm64_32"
+    }
+    if cputype == CPU_TYPE_X86_64 {
+        if sub == u32(8) {
+            return "x86_64h"
+        }
+        return "x86_64"
+    }
+    if cputype == CPU_TYPE_X86 {
+        return "i386"
+    }
+    if cputype == CPU_TYPE_ARM {
+        return "arm"
+    }
+    if cputype == CPU_TYPE_PPC {
+        return "ppc"
+    }
+    if cputype == CPU_TYPE_PPC64 {
+        return "ppc64"
+    }
+    return "unknown"
+}
+
+fn is_valid_arch(name: string) -> bool {
+    for tok in ARCH_LIST.split(" ") {
+        if tok == name {
+            return true
+        }
+    }
+    return false
+}
+
+fn oct_digit_char(d: u32) -> string {
+    c := u8(d & u32(7)) + '0'
+    return "{c.char()}"
+}
+
+fn oct_str(v: u64) -> string {
+    if v == 0 {
+        return "0"
+    }
+    mut s := ""
+    mut n := v
+    for _ in 0..22 {
+        if n == 0 {
+            break
+        }
+        s = "{oct_digit_char(u32(n & u64(7)))}{s}"
+        n = n / 8
+    }
+    return s
+}
+
+fn emit(data: []u8, start: int, end: int, print_base: int, min_len: int, radix: u8) {
+    len := math.sat_sub(end, start)
+    if len < min_len || len <= 0 {
+        return
+    }
+    mut run := list()
+    for j in start..end {
+        run.push(byte_at(data, j))
+    }
+    s := run.raw_str()
+    off := print_base
+    uoff := if off < 0 then u64(0) else u64(off)
+    if radix == 'D' {
+        print("{off:7} {s}")
+    } else if radix == 'd' {
+        print("{off} {s}")
+    } else if radix == 'x' {
+        print("{uoff:x} {s}")
+    } else if radix == 'o' {
+        print("{oct_str(uoff)} {s}")
+    } else {
+        print(s)
+    }
+}
+
+fn scan_range(data: []u8, read_start: int, size: int, print_base: int, min_len: int, radix: u8) {
+    scan_range_mode(data, read_start, size, print_base, min_len, radix, false)
+}
+
+fn scan_range_mode(data: []u8, read_start: int, size: int, print_base: int, min_len: int, radix: u8, wide: bool) {
+    if size <= 0 || read_start < 0 || read_start >= data.len {
+        return
+    }
+    mut start := -1
+    for i in 0..size {
+        pos := math.sat_add(read_start, i)
+        if pos >= data.len {
+            break
+        }
+        c := byte_at(data, pos)
+        ok := if wide then is_string_char(c) else is_printable(c)
+        if ok {
+            if start < 0 {
+                start = i
+            }
+        } else {
+            if start >= 0 {
+                emit(data, math.sat_add(read_start, start), pos, math.sat_add(print_base, start), min_len, radix)
+                start = -1
+            }
+        }
+    }
+    if start >= 0 {
+        emit(data, math.sat_add(read_start, start), math.sat_add(read_start, size), math.sat_add(print_base, start), min_len, radix)
+    }
+}
+
+fn known_lc(cmd: u32) -> bool {
+    return cmd == 0x1 || cmd == 0x2 || cmd == 0x3 || cmd == 0x4 || cmd == 0x5 || cmd == 0x6 ||
+    cmd == 0x7 || cmd == 0x8 || cmd == 0x9 || cmd == 0xa || cmd == 0xb || cmd == 0xc || cmd == 0xd ||
+    cmd == 0xe || cmd == 0xf || cmd == 0x10 || cmd == 0x11 || cmd == 0x12 || cmd == 0x13 ||
+    cmd == 0x14 || cmd == 0x15 || cmd == 0x16 || cmd == 0x17 || cmd == 0x80000018 || cmd == 0x19 ||
+    cmd == 0x1a || cmd == 0x1b || cmd == 0x8000001c || cmd == 0x1d || cmd == 0x1e ||
+    cmd == 0x8000001f || cmd == 0x20 || cmd == 0x21 || cmd == 0x22 || cmd == 0x80000022 ||
+    cmd == 0x80000023 || cmd == 0x24 || cmd == 0x25 || cmd == 0x26 || cmd == 0x27 ||
+    cmd == 0x80000028 || cmd == 0x29 || cmd == 0x2a || cmd == 0x2b || cmd == 0x2c || cmd == 0x2d ||
+    cmd == 0x2e || cmd == 0x2f || cmd == 0x30 || cmd == 0x31 || cmd == 0x32 || cmd == 0x80000033 ||
+    cmd == 0x80000034 || cmd == 0x36
+}
+
+fn scan_macho(data: []u8, off: int, print_base: int, o: Options, label: string, exe: string) -> bool {
+    if !is_macho(data, off) {
+        return true
+    }
+    le := macho_le(data, off)
+    is64 := macho_is_64(data, off)
+    ncmds := read_u32(data, math.sat_add(off, 16), le)
+    sizeofcmds := read_u32(data, math.sat_add(off, 20), le)
+    mut pos := math.sat_add(off, if is64 then 32 else 28)
+    end := math.sat_add(pos, int(sizeofcmds))
+    mut idx := 0
+    for _ in 0..int(ncmds) {
+        if pos >= end || pos >= data.len {
+            break
+        }
+        cmd := read_u32(data, pos, le)
+        cmdsize := read_u32(data, math.sat_add(pos, 4), le)
+        if cmdsize < 8 {
+            break
+        }
+        if !known_lc(cmd) {
+            eprint("{exe}: object: {label} malformed object (unknown load command {idx})")
+            return false
+        }
+        pos = math.sat_add(pos, int(cmdsize))
+        idx += 1
+    }
+    pos = math.sat_add(off, if is64 then 32 else 28)
+    all_text := o.all_text
+    min_len := o.min_len
+    radix := o.radix
+    for _ in 0..int(ncmds) {
+        if pos >= end || pos >= data.len {
+            break
+        }
+        cmd := read_u32(data, pos, le)
+        cmdsize := read_u32(data, math.sat_add(pos, 4), le)
+        if cmdsize < 8 {
+            break
+        }
+        if cmd == LC_SEGMENT || cmd == LC_SEGMENT_64 {
+            seg_64 := cmd == LC_SEGMENT_64
+            nsects := read_u32(data, math.sat_add(pos, if seg_64 then 64 else 48), le)
+            mut sp := math.sat_add(pos, if seg_64 then 72 else 56)
+            for _ in 0..int(nsects) {
+                if sp >= data.len {
+                    break
+                }
+                s_size := if seg_64 then read_u64(data, math.sat_add(sp, 40), le) else u64(read_u32(data, math.sat_add(sp, 36), le))
+                s_off := if seg_64 then read_u32(data, math.sat_add(sp, 48), le) else read_u32(data, math.sat_add(sp, 40), le)
+                s_flags := if seg_64 then read_u32(data, math.sat_add(sp, 64), le) else read_u32(data, math.sat_add(sp, 56), le)
+                sp = math.sat_add(sp, if seg_64 then 80 else 68)
+                sect_type := s_flags & 0xff
+                zero_fill := sect_type == u32(1) || sect_type == u32(0xc) || sect_type == u32(0x12)
+                is_code := (s_flags & u32(0x80000000)) != 0
+                if !zero_fill && (all_text || !is_code) {
+                    scan_range(data, math.sat_add(off, int(s_off)), int(s_size & u64(0x7FFFFFFFFFFFFFFF)), math.sat_add(print_base, int(s_off)), min_len, radix)
+                }
+            }
+        }
+        pos = math.sat_add(pos, int(cmdsize))
+    }
+    return true
+}
+
+fn scan_archive(data: []u8, o: Options, label: string, exe: string, macho_base: int) -> bool {
+    mut pos := math.sat_add(macho_base, 8)
+    mut had_err := false
+    for _ in 0..data.len {
+        if pos > math.sat_sub(data.len, 60) {
+            break
+        }
+        raw_name := fixed_str(data, pos, 16)
+        raw_size := fixed_str(data, math.sat_add(pos, 48), 10)
+        size_s := raw_size.trim()
+        mut size := 0
+        for c in []u8(size_s) {
+            if c < '0' || c > '9' {
+                size = 0
+                break
+            }
+            size = math.sat_add(math.sat_mul(size, 10), int(c) - 48)
+        }
+        data_off := math.sat_add(pos, 60)
+        mut name_len := 0
+        if raw_name.starts_with("#1/") {
+            for c in []u8(raw_name[3..]) {
+                if c < '0' || c > '9' {
+                    break
+                }
+                name_len = math.sat_add(math.sat_mul(name_len, 10), int(c) - 48)
+            }
+        }
+        member_off := math.sat_add(data_off, name_len)
+        if member_off >= 0 && member_off < data.len {
+            if is_macho(data, member_off) {
+                mname := if name_len > 0 then fixed_str(data, data_off, name_len) else raw_name.trim()
+                if !scan_macho(data, member_off, math.sat_sub(member_off, macho_base), o, "{label}({mname})", exe) {
+                    had_err = true
+                }
+            } else {
+                scan_range(data, member_off, size, member_off, o.min_len, o.radix)
+            }
+        }
+        pos = math.sat_add(data_off, size)
+        if (size & 1) == 1 {
+            pos = math.sat_add(pos, 1)
+        }
+    }
+    return !had_err
+}
+
+fn arch_selected(o: Options, cputype: u32, cpusubtype: u32) -> bool {
+    if o.arch_all {
+        return true
+    }
+    if o.archs.len == 0 {
+        return true
+    }
+    name := arch_name(cputype, cpusubtype)
+    for a in o.archs {
+        if a == name {
+            return true
+        }
+    }
+    return false
+}
+
+fn scan_fat(data: []u8, o: Options, label: string, exe: string) -> bool {
+    mut had_err := false
+    le := fat_le(data)
+    is64 := fat_is_64(data)
+    n := int(read_u32(data, 4, le))
+    ent := if is64 then 32 else 20
+    for i in 0..n {
+        off := math.sat_add(8, math.sat_mul(i, ent))
+        if math.sat_add(off, ent) > data.len {
+            break
+        }
+        ct := read_u32(data, off, le)
+        cst := read_u32(data, math.sat_add(off, 4), le)
+        mut fo := u64(read_u32(data, math.sat_add(off, 8), le))
+        mut sz := u64(read_u32(data, math.sat_add(off, 12), le))
+        if is64 {
+            fo = read_u64(data, math.sat_add(off, 8), le)
+            sz = read_u64(data, math.sat_add(off, 16), le)
+        }
+        if arch_selected(o, ct, cst) {
+            fo_i := int(fo & u64(0x7FFFFFFFFFFFFFFF))
+            sz_i := int(sz & u64(0x7FFFFFFFFFFFFFFF))
+            if is_archive_at(data, fo_i) {
+                if !scan_archive(data, o, label, exe, fo_i) {
+                    had_err = true
+                }
+            } else if is_macho(data, fo_i) {
+                if !scan_macho(data, fo_i, 0, o, label, exe) {
+                    had_err = true
+                }
+            } else {
+                scan_range(data, fo_i, sz_i, 0, o.min_len, o.radix)
+            }
+        }
+    }
+    return !had_err
+}
+
+fn scan_file(data: []u8, o: Options, label: string, exe: string) -> bool {
+    if o.all_bytes {
+        wide := is_fat(data) || is_macho(data, 0)
+        scan_range_mode(data, 0, data.len, 0, o.min_len, o.radix, wide)
+        return true
+    }
+    if is_fat(data) {
+        return scan_fat(data, o, label, exe)
+    }
+    if is_archive(data) {
+        return scan_archive(data, o, label, exe, 0)
+    }
+    if is_macho(data, 0) {
+        return scan_macho(data, 0, 0, o, label, exe)
+    }
+    scan_range(data, 0, data.len, 0, o.min_len, o.radix)
+    return true
+}
+
+fn fs_err_text(e: fs.Error) -> string {
+    switch e {
+        case .NotFound(_):
+            return "No such file or directory"
+        case .PermissionDenied(_):
+            return "Permission denied"
+        case .Exists(_):
+            return "File exists"
+        case .Io(_):
+            return "Input/output error"
+    }
+}
+
+fn read_stdin() -> [..]u8 {
+    mut out := list()
+    stream := io.stdin()
+    mut buf := [65536]u8{}
+    for _ in 0..1_000_000 {
+        n := stream.read(mut buf) or { break }
+        if n == 0 {
+            break
+        }
+        out.append(buf[0..n])
+    }
+    return out
+}
+
+fn print_usage(exe: string) {
+    eprint("Usage: {exe} [-] [-a] [-o] [-t format] [-number] [-n number] [[-arch <arch_flag>] ...] [--] [file ...]")
+}
+
+fn parse_num(s: string) -> Option[int] {
+    if s.len == 0 {
+        return None
+    }
+    mut n := 0
+    for c in []u8(s) {
+        if c < '0' || c > '9' {
+            return None
+        }
+        n = math.sat_add(math.sat_mul(n, 10), int(c) - 48)
+    }
+    return n
+}
+
+fn parse_args(argv: []string) -> Result[Options, Fail] {
+    exe := if argv.len > 0 then argv[0] else "strings"
+    mut o := Options{
+        all_text: false,
+        all_bytes: false,
+        offsets: false,
+        radix: 0,
+        min_len: DEFAULT_MIN,
+        arch_all: false,
+        archs: list(),
+        files: list(),
+    }
+    mut end_opts := false
+    mut i := 1
+    for _ in 0..argv.len {
+        if i < 0 || i >= argv.len {
+            break
+        }
+        a := argv[i]
+        if end_opts || a == "-" || !a.starts_with("-") || a.len == 1 {
+            if a == "-" && !end_opts {
+                o.all_bytes = true
+            } else {
+                o.files.push(a.clone())
+            }
+            i += 1
+            continue
+        }
+        if a == "--" {
+            end_opts = true
+            i += 1
+            continue
+        }
+        if a == "-arch" || a.starts_with("-arch=") {
+            mut val := ""
+            if a == "-arch" {
+                ni := math.sat_add(i, 1)
+                if ni < 0 || ni >= argv.len {
+                    eprint("error: {exe}: missing argument to -arch")
+                    print_usage(exe)
+                    return Err(.Usage)
+                }
+                val = argv[ni].clone()
+                i = math.sat_add(i, 2)
+            } else {
+                val = a.trim_prefix("-arch=").clone()
+                i += 1
+            }
+            if val == "all" {
+                o.arch_all = true
+            } else if is_valid_arch(val) {
+                o.archs.push(own val)
+            } else {
+                eprint("error: {exe}: unknown architecture specification flag: -arch {val}")
+                eprint("{exe}: known architecture flags are: {ARCH_LIST}")
+                print_usage(exe)
+                return Err(.Usage)
+            }
+            continue
+        }
+        ab := []u8(a)
+        mut j := 1
+        mut consumed := false
+        for j < a.len {
+            c := ab[j]
+            if c == 'a' {
+                o.all_text = true
+            } else if c == 'o' {
+                o.offsets = true
+                o.radix = 'D'
+            } else if c == 't' || c == 'n' {
+                mut val := ""
+                nj := math.sat_add(j, 1)
+                ni := math.sat_add(i, 1)
+                if nj >= 0 && nj < a.len {
+                    val = a[nj..].clone()
+                } else if ni >= 0 && ni < argv.len {
+                    val = argv[ni].clone()
+                    consumed = true
+                }
+                if c == 't' {
+                    if val.len != 1 || (val != "d" && val != "o" && val != "x") {
+                        eprint("error: {exe}: invalid argument to option: -t {val}")
+                        print_usage(exe)
+                        return Err(.Usage)
+                    }
+                    o.radix = if val == "d" then 'd' else if val == "x" then 'x' else 'o'
+                } else {
+                    n := parse_num(val) or {
+                        eprint("error: {exe}: invalid decimal number in option: -n {val}")
+                        print_usage(exe)
+                        return Err(.Usage)
+                    }
+                    o.min_len = n
+                }
+                break
+            } else if c >= '0' && c <= '9' {
+                mut n := int(c) - 48
+                mut k := math.sat_add(j, 1)
+                for k < a.len {
+                    d := byte_at(ab, k)
+                    if d < '0' || d > '9' {
+                        break
+                    }
+                    n = math.sat_add(math.sat_mul(n, 10), int(d) - 48)
+                    k += 1
+                }
+                o.min_len = n
+                consumed = false
+                break
+            } else {
+                eprint("error: {exe}: unknown flag: -{c.char()}")
+                print_usage(exe)
+                return Err(.Usage)
+            }
+            j += 1
+        }
+        i = if consumed then math.sat_add(i, 2) else math.sat_add(i, 1)
+    }
+    return o
+}
+
+fn run(argv: []string) -> Result[void, Fail] {
+    o := parse_args(argv)?
+    exe := if argv.len > 0 then argv[0] else "strings"
+    mut had_err := false
+    if o.files.len == 0 {
+        data := read_stdin()
+        if !scan_file(data, o, "-", exe) {
+            return Err(.Usage)
+        }
+        return
+    }
+    for f in o.files {
+        data := fs.read(f) or e {
+            eprint("error: {exe}: can't open file: {f} ({fs_err_text(e)})")
+            had_err = true
+            continue
+        }
+        bytes := []u8(data)
+        if !scan_file(bytes, o, f, exe) {
+            had_err = true
+        }
+    }
+    if had_err {
+        return Err(.Usage)
+    }
+}
+
+fn main() {
+    argv := os.args()
+    switch run(argv) {
+        case Ok:
+            os.exit(0)
+        case Err(_):
+            os.exit(1)
+    }
+}

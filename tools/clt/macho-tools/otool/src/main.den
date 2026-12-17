@@ -110,6 +110,7 @@ struct Options {
     do_s: bool
     do_f: bool
     no_addr: bool
+    verbose: bool
     arch_all: bool
     archs: [..]string
     seg_filter: string
@@ -731,7 +732,7 @@ fn print_hex_uuid(b: []u8, off: int) {
     print("    uuid {u}")
 }
 
-fn print_mach_header(m: MachO) {
+fn print_mach_header(m: MachO, verbose: bool) {
     caps := (m.cpusubtype >> 24) & 0xff
     mut magic := if m.is64 then MH_MAGIC_64 else MH_MAGIC
     if !m.le {
@@ -739,8 +740,169 @@ fn print_mach_header(m: MachO) {
     }
     print("Mach header")
     print("      magic  cputype cpusubtype  caps    filetype ncmds sizeofcmds      flags")
+    if !verbose {
+        print(
+            " 0x{magic:08x} {m.cputype:7} {m.cpusubtype & CPU_SUBTYPE_MASK:10}  0x{caps:02x}  {m.filetype:10} {m.ncmds:5} {m.sizeofcmds:10} 0x{m.flags:08x}")
+        return
+    }
     print(
-        " 0x{magic:08x} {m.cputype:7} {m.cpusubtype & CPU_SUBTYPE_MASK:10}  0x{caps:02x}  {m.filetype:10} {m.ncmds:5} {m.sizeofcmds:10} 0x{m.flags:08x}")
+        "{magic_str(magic):11} {cputype_name(m.cputype):8}{subtype_name(m.cputype, m.cpusubtype & CPU_SUBTYPE_MASK):11}  0x{caps:02x} {filetype_name(m.filetype):11} {m.ncmds:5} {m.sizeofcmds:10}{flags_str(m.flags)}")
+}
+
+fn magic_str(magic: u32) -> string {
+    if magic == MH_MAGIC {
+        return "MH_MAGIC"
+    }
+    if magic == MH_CIGAM {
+        return "MH_CIGAM"
+    }
+    if magic == MH_MAGIC_64 {
+        return "MH_MAGIC_64"
+    }
+    return "MH_CIGAM_64"
+}
+
+fn cputype_name(ct: u32) -> string {
+    if ct == CPU_TYPE_ARM64 {
+        return "ARM64"
+    }
+    if ct == CPU_TYPE_ARM64_32 {
+        return "ARM64_32"
+    }
+    if ct == CPU_TYPE_X86_64 {
+        return "X86_64"
+    }
+    if ct == CPU_TYPE_X86 {
+        return "I386"
+    }
+    if ct == CPU_TYPE_ARM {
+        return "ARM"
+    }
+    if ct == CPU_TYPE_PPC64 {
+        return "PPC64"
+    }
+    if ct == CPU_TYPE_PPC {
+        return "PPC"
+    }
+    return "{ct}"
+}
+
+fn subtype_name(ct: u32, st: u32) -> string {
+    if ct == CPU_TYPE_ARM64 {
+        if st == 0 {
+            return "ALL"
+        }
+        if st == 1 {
+            return "V8"
+        }
+        if st == 2 {
+            return "E"
+        }
+    } else if ct == CPU_TYPE_X86_64 {
+        if st == 3 {
+            return "ALL"
+        }
+        if st == 8 {
+            return "H"
+        }
+    } else if ct == CPU_TYPE_X86 {
+        if st == 3 {
+            return "ALL"
+        }
+    } else if ct == CPU_TYPE_PPC || ct == CPU_TYPE_PPC64 {
+        if st == 0 {
+            return "ALL"
+        }
+    }
+    return "{st}"
+}
+
+fn filetype_name(ft: u32) -> string {
+    if ft == 1 {
+        return "OBJECT"
+    }
+    if ft == 2 {
+        return "EXECUTE"
+    }
+    if ft == 3 {
+        return "FVMLIB"
+    }
+    if ft == 4 {
+        return "CORE"
+    }
+    if ft == 5 {
+        return "PRELOAD"
+    }
+    if ft == 6 {
+        return "DYLIB"
+    }
+    if ft == 7 {
+        return "DYLINKER"
+    }
+    if ft == 8 {
+        return "BUNDLE"
+    }
+    if ft == 9 {
+        return "DYLIB_STUB"
+    }
+    if ft == 10 {
+        return "DSYM"
+    }
+    if ft == 11 {
+        return "KEXTBUNDLE"
+    }
+    if ft == 12 {
+        return "FILESET"
+    }
+    return "{ft}"
+}
+
+fn add_flag(mut s: string, mut rem: u32, bit: u32, name: string) {
+    if (rem & bit) != 0 {
+        s = "{s} {name}"
+        rem = rem & ~bit
+    }
+}
+
+fn flags_str(flags: u32) -> string {
+    mut s := ""
+    mut rem := flags
+    if (rem & 0x1) != 0 {
+        s = "{s}   NOUNDEFS"
+        rem = rem & ~u32(0x1)
+    }
+    add_flag(mut s, mut rem, 0x2, "INCRLINK")
+    add_flag(mut s, mut rem, 0x4, "DYLDLINK")
+    add_flag(mut s, mut rem, 0x8, "BINDATLOAD")
+    add_flag(mut s, mut rem, 0x10, "PREBOUND")
+    add_flag(mut s, mut rem, 0x20, "SPLIT_SEGS")
+    add_flag(mut s, mut rem, 0x40, "LAZY_INIT")
+    add_flag(mut s, mut rem, 0x80, "TWOLEVEL")
+    add_flag(mut s, mut rem, 0x100, "FORCE_FLAT")
+    add_flag(mut s, mut rem, 0x200, "NOMULTIDEFS")
+    add_flag(mut s, mut rem, 0x400, "NOFIXPREBINDING")
+    add_flag(mut s, mut rem, 0x800, "PREBINDABLE")
+    add_flag(mut s, mut rem, 0x1000, "ALLMODSBOUND")
+    add_flag(mut s, mut rem, 0x2000, "SUBSECTIONS_VIA_SYMBOLS")
+    add_flag(mut s, mut rem, 0x4000, "CANONICAL")
+    add_flag(mut s, mut rem, 0x8000, "WEAK_DEFINES")
+    add_flag(mut s, mut rem, 0x10000, "BINDS_TO_WEAK")
+    add_flag(mut s, mut rem, 0x20000, "ALLOW_STACK_EXECUTION")
+    add_flag(mut s, mut rem, 0x40000, "ROOT_SAFE")
+    add_flag(mut s, mut rem, 0x80000, "SETUID_SAFE")
+    add_flag(mut s, mut rem, 0x100000, "NO_REEXPORTED_DYLIBS")
+    add_flag(mut s, mut rem, 0x200000, "PIE")
+    add_flag(mut s, mut rem, 0x400000, "DEAD_STRIPPABLE_DYLIB")
+    add_flag(mut s, mut rem, 0x800000, "MH_HAS_TLV_DESCRIPTORS")
+    add_flag(mut s, mut rem, 0x1000000, "MH_NO_HEAP_EXECUTION")
+    add_flag(mut s, mut rem, 0x2000000, "APP_EXTENSION_SAFE")
+    add_flag(mut s, mut rem, 0x4000000, "NLIST_OUTOFSYNC_WITH_DYLDINFO")
+    add_flag(mut s, mut rem, 0x8000000, "SIM_SUPPORT")
+    add_flag(mut s, mut rem, 0x10000000, "PAGEZERO")
+    if rem != 0 || flags == 0 {
+        s = "{s} 0x{rem:08x}"
+    }
+    return s
 }
 
 fn print_fat_headers(b: []u8, slices: [..]FatSlice) {
@@ -826,7 +988,7 @@ fn print_sect(b: []u8, s: Section, m: MachO, tab: bool) {
 
 fn print_unit(b: []u8, m: MachO, o: Options) {
     if o.do_h {
-        print_mach_header(m)
+        print_mach_header(m, o.verbose)
     }
     if o.do_l {
         print_load_commands(b, m)
@@ -1259,7 +1421,7 @@ fn process_unit(o: Options, b: []u8, path: string, member: string, an: string, m
         print("{unit_name(path, member, an, multi)}: is a truncated object file")
         m0 := parse_macho(b) or { return }
         if o.do_h {
-            print_mach_header(m0)
+            print_mach_header(m0, o.verbose)
         }
         return
     }
@@ -1482,6 +1644,7 @@ fn parse_args(argv: []string, exe: string) -> Result[Options, OptErr] {
         do_s: false,
         do_f: false,
         no_addr: false,
+        verbose: false,
         arch_all: false,
         archs: list(),
         seg_filter: "",
@@ -1552,6 +1715,10 @@ fn parse_args(argv: []string, exe: string) -> Result[Options, OptErr] {
                 o.do_f = true
             } else if c == 'X' {
                 o.no_addr = true
+            } else if c == 'v' {
+                o.verbose = true
+            } else if c == 'V' {
+                o.verbose = true
             } else if c == 'q' || c == 'Q' || c == 'B' {
                 // disassembler selection: no effect without -v
             } else if c == 'm' {

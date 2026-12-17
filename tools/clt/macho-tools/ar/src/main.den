@@ -1,0 +1,699 @@
+// SPDX-License-Identifier: MPL-2.0
+// ar -- create and maintain BSD static archives.
+use std.fs
+use std.io
+use std.math
+use std.os
+use std.path
+use archive
+
+const USAGE: string = `usage:  ar -d [-TLsv] archive file ...
+	ar -m [-TLsv] archive file ...
+	ar -m [-abiTLsv] position archive file ...
+	ar -p [-TLsv] archive [file ...]
+	ar -q [-cTLsv] archive file ...
+	ar -r [-cuTLsv] archive file ...
+	ar -r [-abciuTLsv] position archive file ...
+	ar -t [-TLsv] archive [file ...]
+	ar -x [-ouTLsv] archive [file ...]`
+
+struct Opts {
+    op: u8
+    create: bool
+    update_newer: bool
+    verbose: bool
+    toc: bool
+    no_toc: bool
+    keep_owner: bool
+    pos_kind: u8
+    pos_name: string
+    archive: string
+    files: [..]string
+}
+
+enum Fail {
+    Usage
+}
+
+fn prog_name(argv: []string) -> string {
+    if argv.len > 0 {
+        return base_name(argv[0])
+    }
+    return "ar"
+}
+
+fn usage() {
+    eprint(USAGE)
+}
+
+fn is_op(c: u8) -> bool {
+    return c == 'r' || c == 'q' || c == 'd' || c == 't' || c == 'x' || c == 'p' || c == 'm' || c == 's'
+}
+
+fn parse_args(argv: []string) -> Result[Opts, Fail] {
+    if argv.len < 2 {
+        usage()
+        return Err(.Usage)
+    }
+    mut a1 := argv[1].clone()
+    if a1.starts_with("-") {
+        a1 = a1[1..].clone()
+    }
+    if a1.len == 0 {
+        usage()
+        return Err(.Usage)
+    }
+    mut op := 0
+    mut create := false
+    mut newer := false
+    mut verbose := false
+    mut toc := false
+    mut no_toc := false
+    mut keep := false
+    mut pos_kind := 0
+    for c in []u8(a1) {
+        if is_op(c) && op == 0 {
+            op = c
+        } else if c == 'c' {
+            create = true
+        } else if c == 'u' {
+            newer = true
+        } else if c == 'v' {
+            verbose = true
+        } else if c == 's' {
+            toc = true
+        } else if c == 'S' {
+            no_toc = true
+        } else if c == 'o' {
+            keep = true
+        } else if c == 'a' || c == 'b' || c == 'i' {
+            pos_kind = c
+        } else if c == 'T' || c == 'L' || c == 'l' || c == 'f' {
+            // accepted, no effect: thin/deterministic/local-symbol modifiers
+        } else {
+            eprint("{prog_name(argv)}: illegal option -- {c.char()}")
+            usage()
+            return Err(.Usage)
+        }
+    }
+    if op == 0 {
+        usage()
+        return Err(.Usage)
+    }
+    mut idx := 2
+    mut pos_name := ""
+    if pos_kind != 0 {
+        if idx >= argv.len {
+            usage()
+            return Err(.Usage)
+        }
+        pos_name = argv[idx].clone()
+        idx = math.sat_add(idx, 1)
+    }
+    if idx >= argv.len {
+        usage()
+        return Err(.Usage)
+    }
+    if idx < 0 || idx >= argv.len {
+        usage()
+        return Err(.Usage)
+    }
+    archive_name := argv[idx].clone()
+    idx = math.sat_add(idx, 1)
+    mut files := list()
+    for _ in 0..argv.len {
+        if idx < 0 || idx >= argv.len {
+            break
+        }
+        files.push(argv[idx].clone())
+        idx = math.sat_add(idx, 1)
+    }
+    return Opts{
+        op: op,
+        create: create,
+        update_newer: newer,
+        verbose: verbose,
+        toc: toc,
+        no_toc: no_toc,
+        keep_owner: keep,
+        pos_kind: pos_kind,
+        pos_name: own pos_name,
+        archive: own archive_name,
+        files: own files,
+    }
+}
+
+fn mtime_secs(st: fs.Info) -> u32 {
+    if st.modified_ns <= 0 || os.var("ZERO_AR_DATE") != None {
+        return 0
+    }
+    v := st.modified_ns / 1_000_000_000
+    return u32(v & 0xFFFFFFFF)
+}
+
+fn base_name(p: string) -> string {
+    return path.of(p).name().clone()
+}
+
+fn warn_create(pr: string, a: string, create: bool) {
+    if !create {
+        eprint("{pr}: creating archive {a}")
+    }
+}
+
+fn name_index(names: []string, name: string) -> int {
+    for i in 0..names.len {
+        if names[i] == name {
+            return i
+        }
+    }
+    return -1
+}
+
+fn int_in(xs: []int, v: int) -> bool {
+    for x in xs {
+        if x == v {
+            return true
+        }
+    }
+    return false
+}
+
+fn member_index(members: []archive.Member, name: string) -> int {
+    for i in 0..members.len {
+        if members[i].name == name {
+            return i
+        }
+    }
+    return -1
+}
+
+fn macho_filetype(d: []u8) -> u32 {
+    if d.len < 16 {
+        return 0
+    }
+    m := u32(d[0]) | (u32(d[1]) << 8) | (u32(d[2]) << 16) | (u32(d[3]) << 24)
+    if m == u32(0xFEEDFACE) || m == u32(0xFEEDFACF) {
+        return u32(d[12]) | (u32(d[13]) << 8) | (u32(d[14]) << 16) | (u32(d[15]) << 24)
+    }
+    return 0
+}
+
+fn has_symbols(members: []archive.Member) -> bool {
+    return archive.symbols(members).len > 0
+}
+
+fn write_archive(pr: string, a: string, members: []archive.Member, with_toc: bool) -> bool {
+    if with_toc && !has_symbols(members) {
+        eprint("warning: {pr}: archive library: {a} the table of contents is empty (no object file members in the library define global symbols)")
+    }
+    data := archive.build(members, with_toc, true, 0, 0, 0)
+    fs.write(a, data.raw_str()) or {
+        eprint("{pr}: {a}: cannot write archive")
+        return false
+    }
+    return true
+}
+
+fn load_members(a: string) -> [..]archive.Member {
+    data := fs.read(a) or { return list() }
+    parsed := archive.parse([]u8(data)) or { return list() }
+    return parsed
+}
+
+fn load_all_members(a: string) -> [..]archive.Member {
+    data := fs.read(a) or { return list() }
+    parsed := archive.parse_all([]u8(data)) or { return list() }
+    return parsed
+}
+
+fn add_members(o: Opts, pr: string) -> bool {
+    mut members := load_members(o.archive)
+    had := fs.exists(o.archive)
+    if !had {
+        warn_create(pr, o.archive, o.create)
+    }
+    mut had_toc := false
+    if had {
+        switch fs.read(o.archive) {
+            case Ok(d):
+                had_toc = archive.symdef_name([]u8(d)) != None
+            case Err(_):
+                had_toc = false
+        }
+    }
+    if o.files.len == 0 {
+        usage()
+        return false
+    }
+    mut added_object := false
+    mut replaced := list()
+    snapshot := members.len
+    mut pos := -1
+    if o.pos_kind != 0 {
+        pos = member_index(members, o.pos_name)
+        if pos < 0 {
+            eprint("{pr}: {o.archive}: {o.pos_name}: not found")
+            return false
+        }
+        if o.pos_kind == 'a' {
+            pos = math.sat_add(pos, 1)
+        } else if o.pos_kind == 'i' {
+            pos = math.sat_add(pos, 1)
+        }
+    }
+    for f in o.files {
+        st := fs.stat(f) or {
+            eprint("{pr}: {f}: No such file or directory")
+            return false
+        }
+        if st.kind == .Folder {
+            eprint("{pr}: {f}: Is a directory")
+            return false
+        }
+        data := fs.read(f) or {
+            eprint("{pr}: {f}: cannot read")
+            return false
+        }
+        mut bytes := list()
+        bytes.append([]u8(data))
+        ft := macho_filetype(bytes)
+        if ft == 6 {
+            eprint("warning: {pr}: file: {o.archive}({base_name(f)}) is a dynamic library, not added to the static library")
+            continue
+        }
+        m := archive.Member{
+            name: base_name(f),
+            mtime: mtime_secs(st),
+            uid: 0,
+            gid: 0,
+            mode: st.mode | 0o100000,
+            data: own bytes,
+        }
+        mut idx := -1
+        for i in 0..snapshot {
+            if members[i].name == m.name && !int_in(replaced, i) {
+                idx = i
+                break
+            }
+        }
+        if o.op == 'q' {
+            members.push(own m)
+            if o.verbose {
+                print("q - {base_name(f)}")
+            }
+        } else if idx >= 0 {
+            if o.update_newer && m.mtime <= members[idx].mtime {
+                continue
+            }
+            members[idx] = own m
+            replaced.push(idx)
+            if o.verbose {
+                print("r - {base_name(f)}")
+            }
+        } else {
+            if pos >= 0 && pos <= members.len {
+                members.insert(pos, own m)
+                pos = math.sat_add(pos, 1)
+            } else {
+                members.push(own m)
+            }
+            if o.verbose {
+                print("a - {base_name(f)}")
+            }
+        }
+        if ft == 1 {
+            added_object = true
+        }
+    }
+    with_toc := (o.toc || had_toc || added_object) && !o.no_toc
+    return write_archive(pr, o.archive, members, with_toc)
+}
+
+fn delete_members(o: Opts, pr: string) -> bool {
+    if o.files.len == 0 {
+        usage()
+        return false
+    }
+    data := fs.read(o.archive) or {
+        eprint("{pr}: {o.archive}: No such file or directory")
+        return false
+    }
+    had_toc := archive.symdef_name([]u8(data)) != None
+    members := load_members(o.archive)
+    mut missing := false
+    mut gone := list()
+    for f in o.files {
+        n := base_name(f)
+        mut idx := -1
+        for i in 0..members.len {
+            if members[i].name == n && !int_in(gone, i) {
+                idx = i
+                break
+            }
+        }
+        if idx < 0 {
+            eprint("{pr}: {n}: not found in archive")
+            missing = true
+            continue
+        }
+        gone.push(idx)
+        if o.verbose {
+            print("d - {n}")
+        }
+    }
+    mut kept := list()
+    for i in 0..members.len {
+        if !int_in(gone, i) {
+            kept.push(members[i].clone())
+        }
+    }
+    if !write_archive(pr, o.archive, kept, had_toc) {
+        return false
+    }
+    return !missing
+}
+
+fn move_members(o: Opts, pr: string) -> bool {
+    if o.files.len == 0 {
+        usage()
+        return false
+    }
+    data := fs.read(o.archive) or {
+        eprint("{pr}: {o.archive}: No such file or directory")
+        return false
+    }
+    had_toc := archive.symdef_name([]u8(data)) != None
+    members := load_members(o.archive)
+    mut moved := list()
+    for f in o.files {
+        n := base_name(f)
+        if member_index(members, n) < 0 {
+            eprint("{pr}: {o.archive}: {n}: not found")
+            continue
+        }
+        moved.push(own n)
+    }
+    mut target := members.len
+    if o.pos_kind != 0 {
+        p := member_index(members, o.pos_name)
+        if p < 0 {
+            eprint("{pr}: {o.archive}: {o.pos_name}: not found")
+            return false
+        }
+        target = if o.pos_kind == 'a' || o.pos_kind == 'i' then math.sat_add(p, 1) else p
+    }
+    mut first := list()
+    mut rest := list()
+    for m in members {
+        if name_index(moved, m.name) >= 0 {
+            rest.push(m.clone())
+        } else {
+            first.push(m.clone())
+        }
+    }
+    mut out := list()
+    mut placed := false
+    for m in first {
+        if !placed && out.len == target {
+            out.append(rest)
+            placed = true
+        }
+        out.push(m.clone())
+    }
+    if !placed {
+        out.append(rest)
+    }
+    if o.verbose {
+        for n in moved {
+            print("m - {n}")
+        }
+    }
+    return write_archive(pr, o.archive, out, had_toc)
+}
+
+fn month_name(m: int) -> string {
+    if m == 1 {
+        return "Jan"
+    } else if m == 2 {
+        return "Feb"
+    } else if m == 3 {
+        return "Mar"
+    } else if m == 4 {
+        return "Apr"
+    } else if m == 5 {
+        return "May"
+    } else if m == 6 {
+        return "Jun"
+    } else if m == 7 {
+        return "Jul"
+    } else if m == 8 {
+        return "Aug"
+    } else if m == 9 {
+        return "Sep"
+    } else if m == 10 {
+        return "Oct"
+    } else if m == 11 {
+        return "Nov"
+    }
+    return "Dec"
+}
+
+fn is_leap(y: int) -> bool {
+    if (y % 4) != 0 {
+        return false
+    }
+    if (y % 100) != 0 {
+        return true
+    }
+    return (y % 400) == 0
+}
+
+fn days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        return if is_leap(y) then 29 else 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+fn date_str(epoch: u32) -> string {
+    mut days := int(epoch / 86400)
+    secs := int(epoch % 86400)
+    mut year := 1970
+    for _ in 0..200 {
+        diy := if is_leap(year) then 366 else 365
+        if days < diy {
+            break
+        }
+        days = math.sat_sub(days, diy)
+        year = math.sat_add(year, 1)
+    }
+    mut month := 1
+    for _ in 0..12 {
+        dim := days_in_month(year, month)
+        if days < dim {
+            break
+        }
+        days = math.sat_sub(days, dim)
+        month = math.sat_add(month, 1)
+    }
+    day := math.sat_add(days, 1)
+    return "{month_name(month)} {day:2} {secs / 3600:02}:{secs / 60 % 60:02} {year}"
+}
+
+fn mode_str(mode: u32) -> string {
+    mut s := ""
+    s = "{s}{if (mode & 0o400) != 0 then "r" else "-"}"
+    s = "{s}{if (mode & 0o200) != 0 then "w" else "-"}"
+    if (mode & 0o4000) != 0 {
+        s = "{s}{if (mode & 0o100) != 0 then "s" else "S"}"
+    } else {
+        s = "{s}{if (mode & 0o100) != 0 then "x" else "-"}"
+    }
+    s = "{s}{if (mode & 0o040) != 0 then "r" else "-"}"
+    s = "{s}{if (mode & 0o020) != 0 then "w" else "-"}"
+    if (mode & 0o2000) != 0 {
+        s = "{s}{if (mode & 0o010) != 0 then "s" else "S"}"
+    } else {
+        s = "{s}{if (mode & 0o010) != 0 then "x" else "-"}"
+    }
+    s = "{s}{if (mode & 0o004) != 0 then "r" else "-"}"
+    s = "{s}{if (mode & 0o002) != 0 then "w" else "-"}"
+    if (mode & 0o1000) != 0 {
+        s = "{s}{if (mode & 0o001) != 0 then "t" else "T"}"
+    } else {
+        s = "{s}{if (mode & 0o001) != 0 then "x" else "-"}"
+    }
+    return "{s} "
+}
+
+fn is_fat_file(b: []u8) -> bool {
+    if b.len < 4 {
+        return false
+    }
+    m := u32(b[0]) | (u32(b[1]) << 8) | (u32(b[2]) << 16) | (u32(b[3]) << 24)
+    return m == u32(0xCAFEBABE) || m == u32(0xBEBAFECA) || m == u32(0xCAFEBABF) || m == u32(0xBFBAFECA)
+}
+
+fn list_members(o: Opts, pr: string) -> bool {
+    data := fs.read(o.archive) or {
+        eprint("{pr}: {o.archive}: No such file or directory")
+        return false
+    }
+    if is_fat_file([]u8(data)) {
+        eprint("{pr}: {o.archive} is a fat file (use libtool(1) or lipo(1) and ar(1) on it)")
+        eprint("{pr}: {o.archive}: Inappropriate file type or format")
+        return false
+    }
+    if o.verbose {
+        all := archive.parse_all([]u8(data)) or { return false }
+        for m in all {
+            if o.files.len == 0 || name_in(o.files, m.name) {
+                print("{mode_str(m.mode)} {m.uid:6}/{m.gid:-6} {m.data.len:8} {date_str(m.mtime)} {m.name}")
+            }
+        }
+        return true
+    }
+    sn := archive.symdef_name([]u8(data))
+    if o.files.len == 0 {
+        if s := sn {
+            print(s)
+        }
+    }
+    members := load_members(o.archive)
+    for m in members {
+        if o.files.len == 0 || name_in(o.files, m.name) {
+            print(m.name)
+        }
+    }
+    return true
+}
+
+fn print_members(o: Opts, pr: string) -> bool {
+    _ := fs.read(o.archive) or {
+        eprint("{pr}: {o.archive}: No such file or directory")
+        return false
+    }
+    members := load_all_members(o.archive)
+    for m in members {
+        if o.files.len == 0 || name_in(o.files, m.name) {
+            if o.verbose {
+                print("\n<{m.name}>\n")
+            }
+            _ := io.stdout().write_all(m.data)
+        }
+    }
+    mut ok := true
+    for f in o.files {
+        n := base_name(f)
+        mut found := false
+        for m in members {
+            if m.name == n {
+                found = true
+            }
+        }
+        if !found {
+            eprint("{pr}: {n}: not found in archive")
+            ok = false
+        }
+    }
+    return ok
+}
+
+fn name_in(files: []string, name: string) -> bool {
+    for f in files {
+        if base_name(f) == name {
+            return true
+        }
+    }
+    return false
+}
+
+fn extract_members(o: Opts, pr: string) -> bool {
+    _ := fs.read(o.archive) or {
+        eprint("{pr}: {o.archive}: No such file or directory")
+        return false
+    }
+    members := load_all_members(o.archive)
+    for m in members {
+        if o.files.len > 0 && !name_in(o.files, m.name) {
+            continue
+        }
+        fs.write(m.name, m.data.raw_str()) or {
+            eprint("{pr}: {m.name}: cannot write")
+            return false
+        }
+        if o.verbose {
+            print("x - {m.name}")
+        }
+    }
+    return true
+}
+
+fn write_toc(o: Opts, pr: string) -> bool {
+    _ := fs.read(o.archive) or {
+        eprint("{pr}: {o.archive}: No such file or directory")
+        return false
+    }
+    members := load_members(o.archive)
+    if !has_symbols(members) {
+        eprint("warning: {pr}: archive library: {o.archive} the table of contents is empty (no object file members in the library define global symbols)")
+    }
+    out := archive.build(members, true, true, 0, 0, 0)
+    fs.write(o.archive, out.raw_str()) or {
+        eprint("{pr}: {o.archive}: cannot write archive")
+        return false
+    }
+    return true
+}
+
+fn run(argv: []string) -> Result[void, Fail] {
+    o := parse_args(argv)?
+    pr := prog_name(argv)
+    switch o.op {
+        case 'r', 'q':
+            if !add_members(o, pr) {
+                return Err(.Usage)
+            }
+        case 'd':
+            if !delete_members(o, pr) {
+                return Err(.Usage)
+            }
+        case 'm':
+            if !move_members(o, pr) {
+                return Err(.Usage)
+            }
+        case 't':
+            if !list_members(o, pr) {
+                return Err(.Usage)
+            }
+        case 'p':
+            if !print_members(o, pr) {
+                return Err(.Usage)
+            }
+        case 'x':
+            if !extract_members(o, pr) {
+                return Err(.Usage)
+            }
+        case 's':
+            if !write_toc(o, pr) {
+                return Err(.Usage)
+            }
+        default:
+            usage()
+            return Err(.Usage)
+    }
+}
+
+fn main() {
+    argv := os.args()
+    switch run(argv) {
+        case Ok:
+            os.exit(0)
+        case Err(_):
+            os.exit(1)
+    }
+}

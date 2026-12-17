@@ -1,0 +1,514 @@
+// SPDX-License-Identifier: MPL-2.0
+// archive -- BSD ar(1) archive reading/writing and table-of-contents support.
+use std.math
+
+const MH_MAGIC: u32 = 0xFEEDFACE
+const MH_CIGAM: u32 = 0xCEFAEDFE
+const MH_MAGIC_64: u32 = 0xFEEDFACF
+const MH_CIGAM_64: u32 = 0xCFFAEDFE
+const FAT_MAGIC: u32 = 0xCAFEBABE
+const FAT_CIGAM: u32 = 0xBEBAFECA
+const FAT_MAGIC_64: u32 = 0xCAFEBABF
+const FAT_CIGAM_64: u32 = 0xBFBAFECA
+
+const LC_SYMTAB: u32 = 0x2
+
+const N_STAB: u8 = 0xe0
+const N_TYPE: u8 = 0x0e
+const N_EXT: u8 = 0x01
+const N_UNDF: u8 = 0x0
+
+pub const SYMDEF: string = "__.SYMDEF"
+pub const SYMDEF_SORTED: string = "__.SYMDEF SORTED"
+
+pub struct Member {
+    pub name: string
+    pub mtime: u32
+    pub uid: u32
+    pub gid: u32
+    pub mode: u32
+    pub data: [..]u8
+}
+
+pub struct Sym {
+    pub name: string
+    pub member: int
+}
+
+fn byte_at(b: []u8, idx: int) -> u8 {
+    if idx < 0 || idx >= b.len {
+        return 0
+    }
+    return b[idx]
+}
+
+fn read_u32(b: []u8, off: int, le: bool) -> u32 {
+    if le {
+        return u32(byte_at(b, off)) | (u32(byte_at(b, math.sat_add(off, 1))) << 8) |
+        (u32(byte_at(b, math.sat_add(off, 2))) << 16) | (u32(byte_at(b, math.sat_add(off, 3))) << 24)
+    }
+    return (u32(byte_at(b, off)) << 24) | (u32(byte_at(b, math.sat_add(off, 1))) << 16) |
+    (u32(byte_at(b, math.sat_add(off, 2))) << 8) | u32(byte_at(b, math.sat_add(off, 3)))
+}
+
+fn read_u64(b: []u8, off: int, le: bool) -> u64 {
+    hi := u64(read_u32(b, off, le))
+    lo := u64(read_u32(b, math.sat_add(off, 4), le))
+    if le {
+        return hi | (lo << 32)
+    }
+    return (hi << 32) | lo
+}
+
+fn to_u32(v: int) -> u32 {
+    if v < 0 {
+        return 0
+    }
+    return u32(v % 0x100000000)
+}
+
+fn parse_dec(s: string) -> int {
+    mut n := 0
+    for c in []u8(s) {
+        if c < '0' || c > '9' {
+            break
+        }
+        n = math.sat_add(math.sat_mul(n, 10), int(c) - 48)
+    }
+    return n
+}
+
+fn parse_oct(s: string) -> int {
+    mut n := 0
+    for c in []u8(s) {
+        if c < '0' || c > '7' {
+            break
+        }
+        n = math.sat_add(math.sat_mul(n, 8), int(c) - 48)
+    }
+    return n
+}
+
+pub fn is_symdef_name(name: string) -> bool {
+    return name == SYMDEF || name == SYMDEF_SORTED || name == "__.SYMDEF_64" || name == "__.SYMDEF_64 SORTED"
+}
+
+pub fn symdef_name(b: []u8) -> Option[string] {
+    if b.len < 68 {
+        return None
+    }
+    mut raw := list()
+    for i in 0..16 {
+        raw.push(byte_at(b, math.sat_add(8, i)))
+    }
+    name_s := raw.raw_str()
+    mut name := name_s.trim()
+    if name.ends_with("/") {
+        name = name.trim_suffix("/")
+    }
+    if name_s.starts_with("#1/") {
+        n := parse_dec(name_s.trim_prefix("#1/"))
+        mut real := list()
+        for i in 0..n {
+            c := byte_at(b, math.sat_add(68, i))
+            if c == 0 {
+                break
+            }
+            real.push(c)
+        }
+        name = real.raw_str().clone()
+    }
+    if is_symdef_name(name) {
+        return name.clone()
+    }
+    return None
+}
+
+pub fn parse_all(b: []u8) -> Result[[..]Member, string] {
+    mut out := list()
+    if b.len < 8 || byte_at(b, 0) != '!' || byte_at(b, 1) != '<' {
+        return Err("not an archive")
+    }
+    mut pos := 8
+    for _ in 0..b.len {
+        if pos > math.sat_sub(b.len, 60) {
+            break
+        }
+        mut raw_name := list()
+        for i in 0..16 {
+            raw_name.push(byte_at(b, math.sat_add(pos, i)))
+        }
+        name_s := raw_name.raw_str()
+        mut name := name_s.trim()
+        if name.ends_with("/") {
+            name = name.trim_suffix("/")
+        }
+        mtime_s := field_str(b, math.sat_add(pos, 16), 12)
+        uid_s := field_str(b, math.sat_add(pos, 28), 6)
+        gid_s := field_str(b, math.sat_add(pos, 34), 6)
+        mode_s := field_str(b, math.sat_add(pos, 40), 8)
+        size_s := field_str(b, math.sat_add(pos, 48), 10)
+        size := parse_dec(size_s)
+        data_off := math.sat_add(pos, 60)
+        mut name_len := 0
+        if name_s.starts_with("#1/") {
+            nraw := name_s.trim_prefix("#1/")
+            name_len = parse_dec(nraw)
+            mut real := list()
+            for i in 0..name_len {
+                c := byte_at(b, math.sat_add(data_off, i))
+                if c == 0 {
+                    break
+                }
+                real.push(c)
+            }
+            name = real.raw_str().clone()
+        }
+        mut data := list()
+        mut i := name_len
+        for _ in 0..size {
+            if i >= size {
+                break
+            }
+            data.push(byte_at(b, math.sat_add(data_off, i)))
+            i += 1
+        }
+        out.push(Member{
+            name: name.clone(),
+            mtime: to_u32(parse_dec(mtime_s)),
+            uid: to_u32(parse_dec(uid_s)),
+            gid: to_u32(parse_dec(gid_s)),
+            mode: to_u32(parse_oct(mode_s)),
+            data: own data,
+        })
+        total := math.sat_add(size, 60)
+        pos = math.sat_add(pos, total)
+    }
+    return out
+}
+
+pub fn parse(b: []u8) -> Result[[..]Member, string] {
+    all := parse_all(b)?
+    mut out := list()
+    for i in 0..all.len {
+        if !is_symdef_name(all[i].name) {
+            out.push(all[i].clone())
+        }
+    }
+    return out
+}
+
+fn field_str(b: []u8, off: int, width: int) -> string {
+    mut out := list()
+    for i in 0..width {
+        c := byte_at(b, math.sat_add(off, i))
+        if c == 0 {
+            break
+        }
+        out.push(c)
+    }
+    return out.raw_str().trim().clone()
+}
+
+pub fn macho_symbols(data: []u8, member: int) -> [..]Sym {
+    mut out := list()
+    if data.len < 4 {
+        return out
+    }
+    m := read_u32(data, 0, true)
+    if m == FAT_MAGIC || m == FAT_CIGAM || m == FAT_MAGIC_64 || m == FAT_CIGAM_64 {
+        le := m == FAT_MAGIC || m == FAT_MAGIC_64
+        n := int(read_u32(data, 4, le))
+        ent := if m == FAT_MAGIC_64 || m == FAT_CIGAM_64 then 32 else 20
+        for i in 0..n {
+            off := math.sat_add(8, math.sat_mul(i, ent))
+            if math.sat_add(off, ent) > data.len {
+                break
+            }
+            fo := if ent == 32 then read_u64(data, math.sat_add(off, 8), le) else u64(read_u32(data, math.sat_add(off, 8), le))
+            collect_macho(data, int(fo & u64(0x7FFFFFFFFFFFFFFF)), member, mut out)
+        }
+        return out
+    }
+    collect_macho(data, 0, member, mut out)
+    return out
+}
+
+fn collect_macho(data: []u8, base: int, member: int, mut out: [..]Sym) {
+    m := read_u32(data, base, true)
+    if m != MH_MAGIC && m != MH_CIGAM && m != MH_MAGIC_64 && m != MH_CIGAM_64 {
+        return
+    }
+    le := m == MH_MAGIC || m == MH_MAGIC_64
+    is64 := m == MH_MAGIC_64 || m == MH_CIGAM_64
+    ncmds := read_u32(data, math.sat_add(base, 16), le)
+    mut pos := math.sat_add(base, if is64 then 32 else 28)
+    for _ in 0..int(ncmds) {
+        if pos >= data.len {
+            break
+        }
+        cmd := read_u32(data, pos, le)
+        cmdsize := read_u32(data, math.sat_add(pos, 4), le)
+        if cmdsize < 8 {
+            break
+        }
+        if cmd == LC_SYMTAB {
+            symoff := read_u32(data, math.sat_add(pos, 8), le)
+            nsyms := read_u32(data, math.sat_add(pos, 12), le)
+            stroff := read_u32(data, math.sat_add(pos, 16), le)
+            strsize := read_u32(data, math.sat_add(pos, 20), le)
+            collect_syms(data, base, int(symoff), int(nsyms), int(stroff), int(strsize), is64, le, member, mut out)
+        }
+        pos = math.sat_add(pos, int(cmdsize))
+    }
+}
+
+fn str_at(data: []u8, off: int, limit: int) -> string {
+    mut out := list()
+    for i in 0..limit {
+        c := byte_at(data, math.sat_add(off, i))
+        if c == 0 {
+            break
+        }
+        out.push(c)
+    }
+    return out.raw_str().clone()
+}
+
+fn collect_syms(data: []u8, base: int, symoff: int, nsyms: int, stroff: int, strsize: int, is64: bool, le: bool, member: int, mut out: [..]Sym) {
+    ent := if is64 then 16 else 12
+    for i in 0..nsyms {
+        e := math.sat_add(base, math.sat_add(symoff, math.sat_mul(i, ent)))
+        if math.sat_add(e, ent) > data.len {
+            break
+        }
+        strx := read_u32(data, e, le)
+        ntype := byte_at(data, math.sat_add(e, 4))
+        if (ntype & N_STAB) != 0 || (ntype & N_EXT) == 0 {
+            continue
+        }
+        if (ntype & N_TYPE) == N_UNDF {
+            continue
+        }
+        name := str_at(data, math.sat_add(base, math.sat_add(stroff, int(strx))), strsize)
+        if name.len > 0 {
+            out.push(Sym{name: own name, member: member})
+        }
+    }
+}
+
+pub fn symbols(members: []Member) -> [..]Sym {
+    mut out := list()
+    for i in 0..members.len {
+        for s in macho_symbols(members[i].data, i) {
+            out.push(s.clone())
+        }
+    }
+    return out
+}
+
+pub fn push_u32(mut out: [..]u8, v: u32) {
+    out.push(u8(v & 0xff))
+    out.push(u8((v >> 8) & 0xff))
+    out.push(u8((v >> 16) & 0xff))
+    out.push(u8((v >> 24) & 0xff))
+}
+
+fn pad_right(s: string, width: int) -> string {
+    mut out := s.clone()
+    for _ in 0..width {
+        if out.len >= width {
+            break
+        }
+        out = "{out} "
+    }
+    return out
+}
+
+fn dec(v: u32) -> string {
+    return "{v}"
+}
+
+fn name_region(len: int) -> int {
+    mut r := math.sat_add(len, 3)
+    r = math.sat_sub(r, r % 4)
+    if r < 12 {
+        r = 12
+    }
+    return r
+}
+
+fn symdef_region(len: int) -> int {
+    return math.sat_add(align8(len), 4)
+}
+
+fn align8(v: int) -> int {
+    mut r := math.sat_add(v, 7)
+    r = math.sat_sub(r, r % 8)
+    return r
+}
+
+fn member_size(name_len: int, payload: int) -> int {
+    return math.sat_add(name_region(name_len), payload)
+}
+
+fn push_fields(mut out: [..]u8, mtime: u32, uid: u32, gid: u32, mode: u32, size: int) {
+    out.append([]u8(pad_right(dec(mtime), 12)))
+    out.append([]u8(pad_right(dec(uid), 6)))
+    out.append([]u8(pad_right(dec(gid), 6)))
+    out.append([]u8(pad_right(oct_str(mode), 8)))
+    out.append([]u8(pad_right("{size}", 10)))
+    out.push('`')
+    out.push('\n')
+}
+
+fn push_header_short(mut out: [..]u8, name: string, mtime: u32, uid: u32, gid: u32, mode: u32, size: int) {
+    out.append([]u8(pad_right(name, 16)))
+    push_fields(mut out, mtime, uid, gid, mode, size)
+}
+
+fn push_header_long(mut out: [..]u8, name: string, region: int, mtime: u32, uid: u32, gid: u32, mode: u32, payload: int) {
+    out.append([]u8(pad_right("#1/{region}", 16)))
+    push_fields(mut out, mtime, uid, gid, mode, math.sat_add(region, payload))
+}
+
+fn push_padded_str(mut out: [..]u8, s: string, width: int) {
+    out.append([]u8(s))
+    mut i := s.len
+    for _ in 0..width {
+        if i >= width {
+            break
+        }
+        out.push(0)
+        i += 1
+    }
+}
+
+fn oct_str(v: u32) -> string {
+    if v == 0 {
+        return "0"
+    }
+    mut s := ""
+    mut n := v
+    for _ in 0..12 {
+        if n == 0 {
+            break
+        }
+        c := u8(n % 8) + '0'
+        s = "{c.char()}{s}"
+        n = n / 8
+    }
+    return s
+}
+
+struct Entry {
+    name: string
+    strx: u32
+    member: int
+}
+
+fn less_entry(a: Entry, b: Entry) -> bool {
+    return a.name < b.name
+}
+
+fn member_total(m: Member, with_symdef: bool) -> int {
+    if with_symdef {
+        return math.sat_add(60, math.sat_add(symdef_region(m.name.len), math.sat_add(m.data.len, m.data.len % 2)))
+    }
+    if m.name.len <= 16 {
+        return math.sat_add(60, math.sat_add(m.data.len, m.data.len % 2))
+    }
+    return math.sat_add(60, math.sat_add(member_size(m.name.len, m.data.len), m.data.len % 2))
+}
+
+fn has_dup_symbols(syms: []Sym) -> bool {
+    for i in 0..syms.len {
+        for j in 0..i {
+            if syms[i].name == syms[j].name {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+pub fn build(members: []Member, with_symdef: bool, sorted: bool, now: u32, uid: u32, gid: u32) -> [..]u8 {
+    mut out := list()
+    out.append([]u8("!<arch>\n"))
+    syms := symbols(members)
+    mut member_offs := [..]int{}
+    for _ in 0..members.len {
+        member_offs.push(0)
+    }
+    if with_symdef {
+        mut strtab := list()
+        mut entries := list()
+        for s in syms {
+            entries.push(Entry{
+                name: s.name.clone(),
+                strx: to_u32(strtab.len),
+                member: s.member,
+            })
+            strtab.append([]u8(s.name))
+            strtab.push(0)
+        }
+        if sorted {
+            sort_by(mut entries, (a, b) => less_entry(a, b))
+        }
+        symdef_name := if sorted && !has_dup_symbols(syms) then SYMDEF_SORTED else SYMDEF
+        strtab_padded := align8(strtab.len)
+        symdef_data := math.sat_add(math.sat_add(4, math.sat_mul(entries.len, 8)), math.sat_add(4, strtab_padded))
+        mut pos := math.sat_add(8, math.sat_add(60, math.sat_add(symdef_region(symdef_name.len), symdef_data)))
+        for i in 0..members.len {
+            if i < member_offs.len {
+                member_offs[i] = pos
+            }
+            pos = math.sat_add(pos, member_total(members[i], true))
+        }
+        sr := symdef_region(symdef_name.len)
+        push_header_long(mut out, symdef_name, sr, now, uid, gid, 0o100644, symdef_data)
+        push_padded_str(mut out, symdef_name, sr)
+        push_u32(mut out, to_u32(math.sat_mul(entries.len, 8)))
+        for e in entries {
+            if e.member >= 0 && e.member < member_offs.len {
+                push_u32(mut out, e.strx)
+                push_u32(mut out, to_u32(member_offs[e.member]))
+            }
+        }
+        push_u32(mut out, to_u32(strtab_padded))
+        out.append(strtab)
+        for _ in 0..7 {
+            if (out.len % 8) == 0 {
+                break
+            }
+            out.push(0)
+        }
+    }
+    for i in 0..members.len {
+        m := members[i]
+        if with_symdef {
+            r := symdef_region(m.name.len)
+            push_header_long(mut out, m.name, r, m.mtime, m.uid, m.gid, m.mode, m.data.len)
+            push_padded_str(mut out, m.name, r)
+            out.append(m.data)
+            if (m.data.len % 2) != 0 {
+                out.push('\n')
+            }
+        } else if m.name.len <= 16 {
+            push_header_short(mut out, m.name, m.mtime, m.uid, m.gid, m.mode, m.data.len)
+            out.append(m.data)
+            if (m.data.len % 2) != 0 {
+                out.push('\n')
+            }
+        } else {
+            r := name_region(m.name.len)
+            push_header_long(mut out, m.name, r, m.mtime, m.uid, m.gid, m.mode, m.data.len)
+            push_padded_str(mut out, m.name, r)
+            out.append(m.data)
+            if (m.data.len % 2) != 0 {
+                out.push('\n')
+            }
+        }
+    }
+    return out
+}
