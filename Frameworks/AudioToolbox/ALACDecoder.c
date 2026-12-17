@@ -103,20 +103,15 @@ static uint32_t dyn_get_16(alac_br_t *br, uint32_t m, uint32_t k) {
         return br_read(br, 16U);
     }
     br_skip(br, prefix + 1U);
-    if (k <= 1U) {
-        return prefix;
+    uint32_t v = br_peek(br, k);
+    uint32_t result = prefix * m + v - 1U;
+    if (v < 2U) {
+        br_skip(br, k > 0U ? k - 1U : 0U);
+        result -= v - 1U;
+    } else {
+        br_skip(br, k);
     }
-    uint32_t extra = br_peek(br, k);
-    uint32_t thresh = (1U << k) - 1U - m; /* typically 0 when m == (1<<k)-1 */
-    /* Truncated binary coding with modulus m: values < (2^k - m) use k-1 bits */
-    uint32_t split = (1U << k) - m;
-    (void)thresh;
-    if ((extra >> 1) < split) {
-        br_skip(br, k - 1U);
-        return prefix * m + (extra >> 1);
-    }
-    br_skip(br, k);
-    return prefix * m + extra - split;
+    return result;
 }
 
 static uint32_t dyn_get_32(alac_br_t *br, uint32_t m, uint32_t k, unsigned maxbits) {
@@ -164,18 +159,15 @@ static bool alac_ag_decode(alac_br_t *br,
         int32_t  del = (int32_t)((ndecode + 1U) >> 1) * multiplier;
         out[c++] = del;
 
-        if (ndecode > ALAC_MEAN_CLAMP) {
-            mb = ALAC_MEAN_CLAMP * pb;
-        } else {
-            mb = pb * ndecode + mb - ((pb * mb) >> ALAC_MDNSHIFT);
+        mb = pb * ndecode + mb - ((pb * mb) >> ALAC_MDNSHIFT);
+        if (n > ALAC_MEAN_CLAMP) {
+            mb = ALAC_MEAN_CLAMP;
         }
-        /* Exact ALAC mb update: mb += pb * ndecode - ((pb * mb) >> 9) */
         zmode = 0;
 
         /* Check for zero-run escape */
         if (((mb << ALAC_MMULSHIFT) < ALAC_QB) && (c < num_samples)) {
-            uint32_t kz = clz32(mb) - 24U;
-            if (kz > kb) kz = kb;
+            uint32_t kz = clz32(mb) - 24U + ((mb + 16U) >> 6);
             uint32_t mz = ((1U << kz) - 1U) & wb;
             uint32_t run = dyn_get_16(br, mz, kz);
             if (run > num_samples - c) run = num_samples - c;
@@ -234,20 +226,20 @@ static void alac_unpc_block(const int32_t *pc1, int32_t *out, uint32_t num,
         out[i] = sign_extend32(pred, chan_bits);
 
         if (del0 > 0) {
-            for (int32_t j = (int32_t)num_active - 1; j >= 0 && del > 0; j--) {
+            for (int32_t j = (int32_t)num_active - 1; j >= 0; j--) {
                 int32_t dd = top - out[i - 1U - (uint32_t)j];
                 int32_t sg = sign_of_int(dd);
                 coefs[j] = (int16_t)(coefs[j] - sg);
-                int32_t val = (dd * sg) >> denshift;
-                del -= val * ((int32_t)num_active - j);
+                del0 -= (int32_t)(num_active - (uint32_t)j) * ((sg * dd) >> denshift);
+                if (del0 <= 0) break;
             }
         } else if (del0 < 0) {
-            for (int32_t j = (int32_t)num_active - 1; j >= 0 && del < 0; j--) {
+            for (int32_t j = (int32_t)num_active - 1; j >= 0; j--) {
                 int32_t dd = top - out[i - 1U - (uint32_t)j];
                 int32_t sg = sign_of_int(dd);
                 coefs[j] = (int16_t)(coefs[j] + sg);
-                int32_t val = (dd * sg) >> denshift;
-                del += val * ((int32_t)num_active - j);
+                del0 -= (int32_t)(num_active - (uint32_t)j) * (((-sg) * dd) >> denshift);
+                if (del0 >= 0) break;
             }
         }
     }
@@ -448,11 +440,12 @@ bool alac_decoder_decode_packet(alac_decoder_t *dec,
                 return false;
             }
             if (mode[c] == 15U) {
-                /* Two-pass: general FIR then 1st-order delta */
+                /* Apple's order: the 31-mode delta pass runs in place first,
+                   then the general FIR pass. */
                 alac_unpc_block(dec->pred_buf, dec->pred_buf, num_samples,
-                                coefs[c], num_coefs[c], chan_bits, denshift[c]);
-                alac_unpc_block(dec->pred_buf, dec->mix_buf[c], num_samples,
                                 coefs[c], 31U, chan_bits, 0U);
+                alac_unpc_block(dec->pred_buf, dec->mix_buf[c], num_samples,
+                                coefs[c], num_coefs[c], chan_bits, denshift[c]);
             } else {
                 alac_unpc_block(dec->pred_buf, dec->mix_buf[c], num_samples,
                                 coefs[c], num_coefs[c], chan_bits, denshift[c]);

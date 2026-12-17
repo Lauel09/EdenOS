@@ -137,6 +137,15 @@ ca_workgroup_t ca_hal_get_workgroup(void) {
     return wg;
 }
 
+/* Non-creating lookup for the real-time IO thread: creating an interval
+   workgroup from an RT-constrained thread faults in host libdispatch. */
+ca_workgroup_t ca_hal_peek_workgroup(void) {
+    pthread_mutex_lock(&g_ca_hal.lock);
+    ca_workgroup_t wg = g_ca_hal.workgroup;
+    pthread_mutex_unlock(&g_ca_hal.lock);
+    return wg;
+}
+
 /* ---- HostTime API ---- */
 
 static mach_timebase_info_data_t g_tb = { 0, 0 };

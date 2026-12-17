@@ -56,6 +56,8 @@ eden_add_framework_node(SkyLight            A CoreFoundation Foundation)
 eden_add_framework_node(IOSurface           A CoreFoundation Foundation)
 eden_add_framework_node(OpenGL              A CoreFoundation Foundation)
 eden_add_framework_node(ColorSync           A CoreFoundation)
+eden_add_framework_node(CoreAudio           A CoreFoundation)
+eden_add_framework_node(AudioToolbox        A CoreAudio CoreFoundation)
 eden_add_framework_node(CoreGraphics        A CoreFoundation Onyx2D SkyLight IOSurface)
 eden_add_framework_node(ImageIO             A CoreFoundation Foundation CoreGraphics)
 eden_add_framework_node(CoreText            A CoreFoundation Foundation Onyx2D CoreGraphics)
@@ -69,4 +71,5 @@ add_custom_target(eden-frameworks DEPENDS
     CoreFoundation Security CoreServices FSEvents Foundation Onyx2D
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
     CoreData QuartzCore AppKit ApplicationServices Cocoa
+    CoreAudio AudioToolbox
 )

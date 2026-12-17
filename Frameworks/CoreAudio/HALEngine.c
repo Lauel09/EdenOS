@@ -44,6 +44,7 @@ extern int  os_workgroup_interval_finish(ca_workgroup_t wg, ca_wg_interval_data_
 extern void           ca_hal_get_config(Float64 *out_rate, UInt32 *out_frames);
 extern void           ca_hal_set_running(UInt32 running);
 extern ca_workgroup_t ca_hal_get_workgroup(void);
+extern ca_workgroup_t ca_hal_peek_workgroup(void);
 
 #define CA_DEV_OUTPUT_ID  ((AudioDeviceID)2)
 #define CA_DEV_INPUT_ID   ((AudioDeviceID)4)
@@ -220,10 +221,9 @@ static void *io_thread_main(void *arg) {
     uint64_t period_ticks = AudioConvertNanosToHostTime(period_ns);
     if (period_ticks == 0) period_ticks = 1;
 
-    configure_realtime_thread(period_ticks);
+    ca_workgroup_t wg = ca_hal_peek_workgroup();
 
-    /* Join device os_workgroup if available */
-    ca_workgroup_t wg = ca_hal_get_workgroup();
+    configure_realtime_thread(period_ticks);
     uint8_t wg_token_buf[64];
     bool joined_wg = false;
     if (wg && os_workgroup_join) {
@@ -436,6 +436,10 @@ OSStatus AudioDeviceDestroyIOProcID(AudioObjectID inDevice,
 OSStatus AudioDeviceStart(AudioObjectID inDevice,
                           AudioDeviceIOProcID inProcID) {
     if (!valid_device(inDevice)) return kAudioHardwareBadDeviceError;
+
+    /* Create the device workgroup here, on the caller thread: host
+       libdispatch faults creating one from the RT-constrained IO thread. */
+    (void)ca_hal_get_workgroup();
 
     pthread_mutex_lock(&g_eng.lock);
     if (inProcID) {

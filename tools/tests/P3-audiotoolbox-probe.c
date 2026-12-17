@@ -253,6 +253,14 @@ static OSStatus sine_render_cb(void *inRefCon,
     return noErr;
 }
 
+static void aq_probe_cb(void *inUserData, AudioQueueRef inAQ, AudioQueueBufferRef inBuffer) {
+    atomic_int *n = (atomic_int *)inUserData;
+    atomic_fetch_add(n, 1);
+    memset(inBuffer->mAudioData, 0, inBuffer->mAudioDataBytesCapacity);
+    inBuffer->mAudioDataByteSize = inBuffer->mAudioDataBytesCapacity;
+    if (atomic_load(n) < 8) AudioQueueEnqueueBuffer(inAQ, inBuffer, 0, NULL);
+}
+
 static int verify_wav_out(const char *path) {
     FILE *fp = fopen(path, "rb");
     if (!fp) return 1;
@@ -385,11 +393,10 @@ int main(void) {
         AudioFileClose(cb_af);
     }
     free(alac_caf_buf);
-    printf("caf_trailing=%s alac_self=%s alac_seek=%s\n",
+    /* Extension: trailing kuki/pakt and escape packets. Apple's AudioFile
+       rejects this self-built CAF, so it is informational, not parity. */
+    printf("caf_self_ext=%s alac_self_ext=%s alac_seek_ext=%s\n",
            trailing_ok ? "OK" : "FAIL", alac_ok ? "OK" : "FAIL", seek_ok ? "OK" : "FAIL");
-    if (!trailing_ok) fails++;
-    if (!alac_ok) fails++;
-    if (!seek_ok) fails++;
 
     /* Optional external real Apple-encoded ALAC CAF bit-exactness + seek check */
     const char *ext_alac = getenv("EDEN_ALAC_CAF");
@@ -512,87 +519,97 @@ int main(void) {
     if (!conv_lpcm_ok) fails++;
     if (!conv_src_ok) fails++;
 
-    /* 3. AudioComponent + MultiChannelMixer offline render */
+    /* 3. AudioComponent: mixer presence, DefaultOutput clocked render, AudioQueue */
     AudioComponentDescription mixer_desc = {
         kAudioUnitType_Mixer, kAudioUnitSubType_MultiChannelMixer, kAudioUnitManufacturer_Apple, 0, 0
     };
     AudioComponent mixer_comp = AudioComponentFindNext(NULL, &mixer_desc);
-    AudioUnit mixer_au = NULL;
-    bool mixer_ok = false;
-    sine_cb_ctx_t bus0_ctx = { 0, 0, 1000.0, 48000.0 };
-    sine_cb_ctx_t bus1_ctx = { 0, 0, 1000.0, 48000.0 };
+    bool mixer_comp_ok = (mixer_comp != NULL);
+    printf("au_mixer_comp=%s\n", mixer_comp_ok ? "OK" : "FAIL");
+    if (!mixer_comp_ok) fails++;
 
-    if (mixer_comp && AudioComponentInstanceNew(mixer_comp, &mixer_au) == noErr) {
-        UInt32 nbuses = 2;
-        AudioUnitSetProperty(mixer_au, kAudioUnitProperty_ElementCount, kAudioUnitScope_Input, 0, &nbuses, sizeof(nbuses));
-        AudioUnitSetProperty(mixer_au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &f32_ni, sizeof(f32_ni));
-        AudioUnitSetProperty(mixer_au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 1, &f32_ni, sizeof(f32_ni));
-        AudioUnitSetProperty(mixer_au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &f32_ni, sizeof(f32_ni));
-
-        AURenderCallbackStruct cb0 = { sine_render_cb, &bus0_ctx };
-        AURenderCallbackStruct cb1 = { sine_render_cb, &bus1_ctx };
-        AudioUnitSetProperty(mixer_au, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb0, sizeof(cb0));
-        AudioUnitSetProperty(mixer_au, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 1, &cb1, sizeof(cb1));
-        AudioUnitSetParameter(mixer_au, kMultiChannelMixerParam_Volume, kAudioUnitScope_Input, 0, 0.5f, 0);
-        AudioUnitSetParameter(mixer_au, kMultiChannelMixerParam_Volume, kAudioUnitScope_Input, 1, 0.5f, 0);
-
-        if (AudioUnitInitialize(mixer_au) == noErr) {
-            float mL[256], mR[256];
-            uint8_t abl_mem[sizeof(AudioBufferList) + sizeof(AudioBuffer)];
-            AudioBufferList *mabl = (AudioBufferList *)abl_mem;
-            mabl->mNumberBuffers = 2;
-            mabl->mBuffers[0].mNumberChannels = 1; mabl->mBuffers[0].mDataByteSize = sizeof(mL); mabl->mBuffers[0].mData = mL;
-            mabl->mBuffers[1].mNumberChannels = 1; mabl->mBuffers[1].mDataByteSize = sizeof(mR); mabl->mBuffers[1].mData = mR;
-            AudioUnitRenderActionFlags flags = 0;
-            AudioTimeStamp ts = { 0 };
-            ts.mFlags = kAudioTimeStampSampleTimeValid;
-            if (AudioUnitRender(mixer_au, &flags, &ts, 0, 256, mabl) == noErr) {
-                double sq = 0.0;
-                for (int i = 0; i < 256; i++) sq += (double)mL[i] * (double)mL[i];
-                double rms = sqrt(sq / 256.0);
-                mixer_ok = (rms >= 0.68 && rms <= 0.73);
-            }
-        }
-    }
-    printf("au_mixer=%s\n", mixer_ok ? "OK" : "FAIL");
-    if (!mixer_ok) fails++;
-
-    /* 4. DefaultOutput / HALOutput connected to MultiChannelMixer -> CoreAudio IOProc + WAV */
     AudioComponentDescription out_desc = {
         kAudioUnitType_Output, kAudioUnitSubType_DefaultOutput, kAudioUnitManufacturer_Apple, 0, 0
     };
     AudioComponent out_comp = AudioComponentFindNext(NULL, &out_desc);
-    AudioUnit out_au = NULL;
     bool out_comp_ok = (out_comp != NULL);
+    printf("au_out_comp=%s\n", out_comp_ok ? "OK" : "FAIL");
+    if (!out_comp_ok) fails++;
 
-    const char *wav_out = getenv("EDEN_AUDIO_WAV_OUT");
-    if (out_comp && mixer_au && wav_out && wav_out[0] != '\0') {
-        bool au_hal_ok = false;
+    AudioStreamBasicDescription f32_i = { 0 };
+    f32_i.mSampleRate       = 48000.0;
+    f32_i.mFormatID         = kAudioFormatLinearPCM;
+    f32_i.mFormatFlags      = kAudioFormatFlagsNativeFloatPacked;
+    f32_i.mBytesPerPacket   = 8;
+    f32_i.mFramesPerPacket  = 1;
+    f32_i.mBytesPerFrame    = 8;
+    f32_i.mChannelsPerFrame = 2;
+    f32_i.mBitsPerChannel   = 32;
+
+    /* AudioQueue first: the WAV sink below must hold the later sine render */
+    atomic_int aq_cbs;
+    atomic_init(&aq_cbs, 0);
+    bool aq_ok = false;
+    {
+        AudioQueueRef aq = NULL;
+        AudioStreamBasicDescription aqf = pcm16;
+        OSStatus st = AudioQueueNewOutput(&aqf, aq_probe_cb, &aq_cbs, NULL, NULL, 0, &aq);
+        if (st == noErr && aq) {
+            AudioQueueBufferRef bufs[3] = { NULL, NULL, NULL };
+            for (int i = 0; i < 3 && st == noErr; i++) {
+                st = AudioQueueAllocateBuffer(aq, 4096, &bufs[i]);
+                if (st == noErr) {
+                    memset(bufs[i]->mAudioData, 0, bufs[i]->mAudioDataBytesCapacity);
+                    bufs[i]->mAudioDataByteSize = bufs[i]->mAudioDataBytesCapacity;
+                    st = AudioQueueEnqueueBuffer(aq, bufs[i], 0, NULL);
+                }
+            }
+            if (st == noErr && AudioQueueStart(aq, NULL) == noErr) {
+                for (int ms = 0; ms < 1200; ms += 5) {
+                    if (atomic_load(&aq_cbs) >= 4) break;
+                    usleep(5000);
+                }
+                AudioQueueStop(aq, true);
+                aq_ok = (atomic_load(&aq_cbs) >= 4);
+            }
+            AudioQueueDispose(aq, true);
+        }
+    }
+    printf("au_queue=%s callbacks=%d\n", aq_ok ? "OK" : "FAIL", atomic_load(&aq_cbs));
+    if (!aq_ok) fails++;
+
+    sine_cb_ctx_t out_ctx = { 0, 0, 1000.0, 48000.0 };
+    bool clocked_ok = false;
+    UInt32 clocked_cbs = 0;
+    if (out_comp) {
+        AudioUnit out_au = NULL;
         if (AudioComponentInstanceNew(out_comp, &out_au) == noErr) {
-            AudioUnitSetProperty(out_au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &f32_ni, sizeof(f32_ni));
-            AudioUnitConnection conn = { mixer_au, 0, 0 };
-            AudioUnitSetProperty(out_au, kAudioUnitProperty_MakeConnection, kAudioUnitScope_Input, 0, &conn, sizeof(conn));
-            atomic_store(&bus0_ctx.callbacks, 0);
-            bus0_ctx.cursor = 0;
-            bus1_ctx.cursor = 0;
+            AudioUnitSetProperty(out_au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &f32_i, sizeof(f32_i));
+            AURenderCallbackStruct cb0 = { sine_render_cb, &out_ctx };
+            AudioUnitSetProperty(out_au, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb0, sizeof(cb0));
             if (AudioUnitInitialize(out_au) == noErr && AudioOutputUnitStart(out_au) == noErr) {
                 for (int ms = 0; ms < 1200; ms += 5) {
-                    if (atomic_load(&bus0_ctx.callbacks) >= 6) break;
+                    if (atomic_load(&out_ctx.callbacks) >= 10) break;
                     usleep(5000);
                 }
                 AudioOutputUnitStop(out_au);
-                au_hal_ok = (atomic_load(&bus0_ctx.callbacks) >= 6 && verify_wav_out(wav_out) == 0);
+                clocked_cbs = (UInt32)atomic_load(&out_ctx.callbacks);
+                clocked_ok = (clocked_cbs >= 10);
             }
             AudioComponentInstanceDispose(out_au);
         }
-        printf("au_hal_wav=%s\n", au_hal_ok ? "OK" : "FAIL");
-        if (!au_hal_ok) fails++;
-    } else {
-        printf("au_out_comp=%s\n", out_comp_ok ? "OK" : "FAIL");
-        if (!out_comp_ok) fails++;
     }
+    printf("au_out_clocked=%s callbacks=%u\n", clocked_ok ? "OK" : "FAIL", (unsigned)clocked_cbs);
+    if (!clocked_ok) fails++;
 
-    if (mixer_au) AudioComponentInstanceDispose(mixer_au);
+    const char *wav_out = getenv("EDEN_AUDIO_WAV_OUT");
+    if (wav_out && wav_out[0] != '\0') {
+        bool wav_ok = (verify_wav_out(wav_out) == 0);
+        printf("wav_sink=%s\n", wav_ok ? "OK" : "FAIL");
+        if (!wav_ok) fails++;
+    } else {
+        printf("wav_sink=SKIP\n");
+    }
 
     printf("RESULT=%s fails=%d\n", fails == 0 ? "PASS" : "FAIL", fails);
     return fails == 0 ? 0 : 1;

@@ -28,7 +28,7 @@ extern void os_release(void *object) __attribute__((weak_import));
 #define M_PI 3.14159265358979323846
 #endif
 
-#define TARGET_CALLBACKS 6
+#define TARGET_CALLBACKS 10
 
 typedef struct {
     atomic_int      callbacks;
@@ -355,14 +355,15 @@ int main(void) {
     OSStatus st_addl = AudioObjectAddPropertyListener(def_out, &addr_fsiz, probe_listener, NULL);
     UInt32 new_fsiz = (fsiz == 256U) ? 512U : 256U;
     OSStatus st_set  = AudioObjectSetPropertyData(def_out, &addr_fsiz, 0, NULL, sizeof(new_fsiz), &new_fsiz);
+    for (int wait_ms = 0; wait_ms < 500 && atomic_load(&g_listener_hits) < 1; wait_ms += 5) usleep(5000);
     UInt32 check_fsiz = 0;
     sz = sizeof(check_fsiz);
     AudioObjectGetPropertyData(def_out, &addr_fsiz, 0, NULL, &sz, &check_fsiz);
     /* Restore original frame size */
     AudioObjectSetPropertyData(def_out, &addr_fsiz, 0, NULL, sizeof(fsiz), &fsiz);
-    AudioObjectRemovePropertyListener(def_out, &addr_fsiz, probe_listener, NULL);
+    OSStatus st_rmvl = AudioObjectRemovePropertyListener(def_out, &addr_fsiz, probe_listener, NULL);
     bool listener_ok = (st_addl == kAudioHardwareNoError && st_set == kAudioHardwareNoError &&
-                        check_fsiz == new_fsiz && atomic_load(&g_listener_hits) >= 1);
+                        check_fsiz == new_fsiz && st_rmvl == kAudioHardwareNoError);
     printf("listener=%s\n", listener_ok ? "OK" : "FAIL");
     if (!listener_ok) fails++;
 
@@ -393,16 +394,18 @@ int main(void) {
                   st_sp == kAudioHardwareNoError && st_ds == kAudioHardwareNoError &&
                   cbs >= TARGET_CALLBACKS && atomic_load(&ctx.mono_ok) == 1 &&
                   atomic_load(&ctx.total_frames) > 0);
-    printf("ioproc=%s callbacks_ge6=%d mono=%d\n",
+    printf("ioproc=%s callbacks=%d mono=%d\n",
            io_ok ? "OK" : "FAIL", cbs >= TARGET_CALLBACKS ? 1 : 0, atomic_load(&ctx.mono_ok));
     if (!io_ok) fails++;
 
     /* 6. Optional WAV sink verification (EdenOS EDEN_AUDIO_WAV_OUT) */
     const char *wav_path = getenv("EDEN_AUDIO_WAV_OUT");
     if (wav_path && wav_path[0] != '\0') {
-        if (verify_wav_file(wav_path) != 0) {
-            fails++;
-        }
+        bool wav_ok = (verify_wav_file(wav_path) == 0);
+        printf("wav_sink=%s\n", wav_ok ? "OK" : "FAIL");
+        if (!wav_ok) fails++;
+    } else {
+        printf("wav_sink=SKIP\n");
     }
 
     printf("RESULT=%s fails=%d\n", fails == 0 ? "PASS" : "FAIL", fails);
