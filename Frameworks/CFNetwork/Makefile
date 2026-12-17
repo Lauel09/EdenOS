@@ -1,9 +1,9 @@
-
+# SPDX-License-Identifier: MPL-2.0
 MK_WERROR = no
 
 FRAMEWORK = CFNetwork
 FMWK_VERSION = A
-VERSION = 7
+VERSION = 1498.700.2
 INFO_PLIST = Info.plist
 
 HEADERS = CFFTPStream.h CFHost.h CFHTTPAuthentication.h CFHTTPMessage.h \
@@ -18,38 +18,21 @@ PRIVATE_HEADERS = CFFTPStreamPriv.h CFHostPriv.h CFHTTPConnectionPriv.h \
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
-SRCS = CFNetwork.c SharedCode/CFServer.c SharedCode/CFNetConnection.c \
-	SharedCode/CFNetworkSchedule.c SharedCode/CFNetworkThreadSupport.c \
-	FTP/CFFTPStream.c Host/CFHost.c \
-	HTTP/CFHTTPAuthentication.c HTTP/CFHTTPConnection.c \
-	HTTP/CFHTTPFilter.c HTTP/CFHTTPMessage.c HTTP/CFHTTPServer.c \
-	HTTP/CFHTTPStream.c NetDiagnostics/CFNetDiagnosticPing.c \
-	NetDiagnostics/CFNetDiagnostics.c \
-	NetDiagnostics/CFNetDiagnosticsProtocolUser.c \
-	NetServices/CFNetServices.c NetServices/CFNetServiceBrowser.c \
-	NetServices/CFNetServiceMonitor.c \
-	NetServices/DeprecatedDNSServiceDiscovery.c Proxies/ProxySupport.c \
-	Stream/CFSocketStream.c URL/_CFURLAccess.c JavaScriptGlue.c \
-	libresolv.c HTTP/SPNEGO/spnegoBlob.cpp HTTP/SPNEGO/spnegoDER.cpp \
-	HTTP/SPNEGO/spnegoKrb.cpp HTTP/NTLM/ntlmBlobPriv.cpp \
-	HTTP/NTLM/NtlmGenerator.cpp
+SRCS = eden/CFNetworkEden.c
 
-LDFLAGS = -framework CoreFoundation -Wl,-compatibility_version,1
-#-framework Security -framework SystemConfiguration \
-	-F/usr/local/SecurityPieces/Frameworks -framework security_cdsa_utils
+CFLAGS += --sysroot=${RAVYN_SDKROOT} -fblocks -I${.CURDIR:H}/CoreFoundation \
+	-I${.CURDIR:H}/Security/eden -I${.CURDIR}/../../Libraries/Libsystem/libsystem_network \
+	-F${RAVYN_SDKROOT}/System/Library/Frameworks \
+	-Wno-nullability-completeness
+LDFLAGS += --sysroot=${RAVYN_SDKROOT} -F${RAVYN_SDKROOT}/System/Library/Frameworks \
+	-Wl,-current_version,1498.700.2 -Wl,-compatibility_version,1.0.0 \
+	-framework CoreFoundation -framework Security -framework Network -lSystem
 
-INCLUDES = -I${.CURDIR:H} -I${ROOT_SOURCE_DIR}/Libraries/Libsystem/liblaunch \
-	-I${.CURDIR}/SharedCode -I${.CURDIR}/Proxies -I${.CURDIR}/HTTP \
-	-I${.CURDIR} -I${ROOT_SOURCE_DIR}/Kernel/kext_tools/FILES/3rd
-DEFS = -DCF_ASSUME_NONNULL_BEGIN="" -DCF_ASSUME_NONNULL_END=""
-
-CFLAGS += -F${RAVYN_SDKROOT}${SLF}/CoreServices.framework/Frameworks \
-	-Wmissing-prototypes -Wpointer-arith -Wcast-align \
-	-Wno-unknown-pragmas -Wmissing-declarations -Wbad-function-cast \
-	-Wno-incompatible-function-pointer-types ${DEFS} ${INCLUDES}
-CPPFLAGS += -F${RAVYN_SDKROOT}${SLF}/CoreServices.framework/Frameworks \
-	-Wmissing-prototypes -Wpointer-arith -Wcast-align -Wno-unknown-pragmas \
-	-Wno-incompatible-function-pointer-types ${DEFS} ${INCLUDES}
-
+fmwk-install-hook:
+.for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
+	mkdir -p ${dir}
+	rm -rf ${dir}${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+.endfor
 
 .include <rvn.framework.mk>

@@ -306,3 +306,185 @@ CFArrayRef sec_identity_copy_certificates_ref(sec_identity_t identity) {
         return NULL;
     return (CFArrayRef)CFRetain(identity->certificates);
 }
+
+/* ---- sec_protocol_options & sec_protocol_metadata ---- */
+
+#include <Block.h>
+
+struct sec_protocol_options {
+    SecRuntimeBase base;
+    uint32_t magic;
+    uint16_t min_version;
+    uint16_t max_version;
+    char *server_name;
+    char *alpn;
+    char *cert_pem_path;
+    char *key_pem_path;
+    sec_identity_t local_identity;
+    bool peer_auth_required;
+    sec_protocol_verify_t verify_block;
+    dispatch_queue_t verify_queue;
+};
+
+struct sec_protocol_metadata {
+    SecRuntimeBase base;
+    uint32_t magic;
+    uint16_t tls_version;
+    uint16_t ciphersuite;
+    char *server_name;
+    char *alpn;
+    CFArrayRef peer_certs;
+};
+
+#define WRAP_MAGIC_PROTO_OPTS 0x4237334Fu
+#define WRAP_MAGIC_PROTO_META 0x4237334Du
+
+static CFTypeID protoOptsTypeID, protoMetaTypeID;
+static pthread_once_t protoOnce = PTHREAD_ONCE_INIT;
+
+static void proto_opts_finalize(CFTypeRef cf) {
+    struct sec_protocol_options *o = (struct sec_protocol_options *)cf;
+    free(o->server_name);
+    free(o->alpn);
+    free(o->cert_pem_path);
+    free(o->key_pem_path);
+    if (o->local_identity) CFRelease((CFTypeRef)o->local_identity);
+    if (o->verify_block) Block_release(o->verify_block);
+    if (o->verify_queue) dispatch_release(o->verify_queue);
+}
+
+static void proto_meta_finalize(CFTypeRef cf) {
+    struct sec_protocol_metadata *m = (struct sec_protocol_metadata *)cf;
+    free(m->server_name);
+    free(m->alpn);
+    if (m->peer_certs) CFRelease(m->peer_certs);
+}
+
+static void proto_register(void) {
+    static const SecRuntimeClass optsCls = {
+        .version = 0, .className = "sec_protocol_options", .finalize = proto_opts_finalize
+    };
+    static const SecRuntimeClass metaCls = {
+        .version = 0, .className = "sec_protocol_metadata", .finalize = proto_meta_finalize
+    };
+    protoOptsTypeID = _CFRuntimeRegisterClass(&optsCls);
+    protoMetaTypeID = _CFRuntimeRegisterClass(&metaCls);
+}
+
+sec_protocol_options_t _eden_sec_protocol_options_create(void) {
+    pthread_once(&protoOnce, proto_register);
+    struct sec_protocol_options *o = (struct sec_protocol_options *)_CFRuntimeCreateInstance(
+        NULL, protoOptsTypeID, sizeof(*o) - sizeof(SecRuntimeBase), NULL);
+    if (!o) return NULL;
+    o->magic = WRAP_MAGIC_PROTO_OPTS;
+    o->min_version = tls_protocol_version_TLSv12;
+    o->max_version = tls_protocol_version_TLSv13;
+    o->peer_auth_required = true;
+    return o;
+}
+
+void sec_protocol_options_set_min_tls_protocol_version(sec_protocol_options_t options, tls_protocol_version_t version) {
+    if (options && options->magic == WRAP_MAGIC_PROTO_OPTS) options->min_version = version;
+}
+
+void sec_protocol_options_set_max_tls_protocol_version(sec_protocol_options_t options, tls_protocol_version_t version) {
+    if (options && options->magic == WRAP_MAGIC_PROTO_OPTS) options->max_version = version;
+}
+
+void sec_protocol_options_set_tls_server_name(sec_protocol_options_t options, const char *server_name) {
+    if (!options || options->magic != WRAP_MAGIC_PROTO_OPTS) return;
+    free(options->server_name);
+    options->server_name = server_name ? strdup(server_name) : NULL;
+}
+
+void sec_protocol_options_set_local_identity(sec_protocol_options_t options, sec_identity_t identity) {
+    if (!options || options->magic != WRAP_MAGIC_PROTO_OPTS) return;
+    if (options->local_identity) CFRelease((CFTypeRef)options->local_identity);
+    options->local_identity = identity ? (sec_identity_t)CFRetain((CFTypeRef)identity) : NULL;
+}
+
+void sec_protocol_options_add_tls_application_protocol(sec_protocol_options_t options, const char *application_protocol) {
+    if (!options || options->magic != WRAP_MAGIC_PROTO_OPTS || !application_protocol) return;
+    free(options->alpn);
+    options->alpn = strdup(application_protocol);
+}
+
+void sec_protocol_options_set_peer_authentication_required(sec_protocol_options_t options, bool peer_authentication_required) {
+    if (options && options->magic == WRAP_MAGIC_PROTO_OPTS) options->peer_auth_required = peer_authentication_required;
+}
+
+void sec_protocol_options_set_verify_block(sec_protocol_options_t options, sec_protocol_verify_t verify_block, dispatch_queue_t verify_block_queue) {
+    if (!options || options->magic != WRAP_MAGIC_PROTO_OPTS) return;
+    if (options->verify_block) Block_release(options->verify_block);
+    if (options->verify_queue) dispatch_release(options->verify_queue);
+    options->verify_block = verify_block ? Block_copy(verify_block) : NULL;
+    if (verify_block_queue) dispatch_retain(verify_block_queue);
+    options->verify_queue = verify_block_queue;
+}
+
+void _eden_sec_protocol_options_set_pem_files(sec_protocol_options_t options, const char *cert_pem_path, const char *key_pem_path) {
+    if (!options || options->magic != WRAP_MAGIC_PROTO_OPTS) return;
+    free(options->cert_pem_path);
+    free(options->key_pem_path);
+    options->cert_pem_path = cert_pem_path ? strdup(cert_pem_path) : NULL;
+    options->key_pem_path = key_pem_path ? strdup(key_pem_path) : NULL;
+}
+
+void _eden_sec_protocol_options_get_info(sec_protocol_options_t options, uint16_t *min_ver, uint16_t *max_ver,
+    const char **server_name, const char **cert_pem, const char **key_pem, sec_identity_t *identity,
+    sec_protocol_verify_t *verify_block, dispatch_queue_t *verify_queue) {
+    if (!options || options->magic != WRAP_MAGIC_PROTO_OPTS) return;
+    if (min_ver) *min_ver = options->min_version;
+    if (max_ver) *max_ver = options->max_version;
+    if (server_name) *server_name = options->server_name;
+    if (cert_pem) *cert_pem = options->cert_pem_path;
+    if (key_pem) *key_pem = options->key_pem_path;
+    if (identity) *identity = options->local_identity;
+    if (verify_block) *verify_block = options->verify_block;
+    if (verify_queue) *verify_queue = options->verify_queue;
+}
+
+sec_protocol_metadata_t _eden_sec_protocol_metadata_create(uint16_t tls_ver, uint16_t ciphersuite,
+    const char *server_name, const char *alpn, CFArrayRef peer_certs) {
+    pthread_once(&protoOnce, proto_register);
+    struct sec_protocol_metadata *m = (struct sec_protocol_metadata *)_CFRuntimeCreateInstance(
+        NULL, protoMetaTypeID, sizeof(*m) - sizeof(SecRuntimeBase), NULL);
+    if (!m) return NULL;
+    m->magic = WRAP_MAGIC_PROTO_META;
+    m->tls_version = tls_ver;
+    m->ciphersuite = ciphersuite;
+    m->server_name = server_name ? strdup(server_name) : NULL;
+    m->alpn = alpn ? strdup(alpn) : NULL;
+    m->peer_certs = peer_certs ? (CFArrayRef)CFRetain(peer_certs) : NULL;
+    return m;
+}
+
+tls_protocol_version_t sec_protocol_metadata_get_negotiated_tls_protocol_version(sec_protocol_metadata_t metadata) {
+    return (metadata && metadata->magic == WRAP_MAGIC_PROTO_META) ? metadata->tls_version : 0;
+}
+
+tls_ciphersuite_t sec_protocol_metadata_get_negotiated_tls_ciphersuite(sec_protocol_metadata_t metadata) {
+    return (metadata && metadata->magic == WRAP_MAGIC_PROTO_META) ? metadata->ciphersuite : 0;
+}
+
+const char *sec_protocol_metadata_get_negotiated_protocol(sec_protocol_metadata_t metadata) {
+    return (metadata && metadata->magic == WRAP_MAGIC_PROTO_META) ? metadata->alpn : NULL;
+}
+
+const char *sec_protocol_metadata_get_server_name(sec_protocol_metadata_t metadata) {
+    return (metadata && metadata->magic == WRAP_MAGIC_PROTO_META) ? metadata->server_name : NULL;
+}
+
+bool sec_protocol_metadata_access_peer_certificate_chain(sec_protocol_metadata_t metadata, void (^handler)(sec_certificate_t certificate)) {
+    if (!metadata || metadata->magic != WRAP_MAGIC_PROTO_META || !metadata->peer_certs || !handler) return false;
+    CFIndex n = CFArrayGetCount(metadata->peer_certs);
+    for (CFIndex i = 0; i < n; i++) {
+        SecCertificateRef c = (SecCertificateRef)CFArrayGetValueAtIndex(metadata->peer_certs, i);
+        sec_certificate_t w = sec_certificate_create(c);
+        if (w) {
+            handler(w);
+            sec_release(w);
+        }
+    }
+    return n > 0;
+}

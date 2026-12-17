@@ -718,17 +718,34 @@ static int b64val(int c) {
     return -1;
 }
 
+static pthread_mutex_t default_roots_lock = PTHREAD_MUTEX_INITIALIZER;
 static SecCertificateRef *default_roots_cache = NULL;
 static CFIndex default_roots_count = 0;
 static bool default_roots_loaded = false;
+static time_t default_roots_mtime = 0;
+static off_t default_roots_size = 0;
 
 SecCertificateRef *sec_default_roots(CFIndex *count_out) {
-    if (!default_roots_loaded) {
+    pthread_mutex_lock(&default_roots_lock);
+    struct stat st;
+    bool have_stat = (stat("/etc/ssl/cert.pem", &st) == 0);
+    bool need_reload = !default_roots_loaded || (have_stat && (st.st_mtime != default_roots_mtime || st.st_size != default_roots_size));
+    if (need_reload) {
         default_roots_loaded = true;
+        if (default_roots_cache) {
+            for (CFIndex i = 0; i < default_roots_count; i++) CFRelease(default_roots_cache[i]);
+            free(default_roots_cache);
+            default_roots_cache = NULL;
+            default_roots_count = 0;
+        }
         FILE *f = fopen("/etc/ssl/cert.pem", "rb");
         if (!f) {
             sec_unimpl_once("default roots /etc/ssl/cert.pem missing");
         } else {
+            if (have_stat) {
+                default_roots_mtime = st.st_mtime;
+                default_roots_size = st.st_size;
+            }
             fseek(f, 0, SEEK_END);
             long sz = ftell(f);
             fseek(f, 0, SEEK_SET);
@@ -773,7 +790,9 @@ SecCertificateRef *sec_default_roots(CFIndex *count_out) {
         }
     }
     if (count_out) *count_out = default_roots_count;
-    return default_roots_cache;
+    SecCertificateRef *res = default_roots_cache;
+    pthread_mutex_unlock(&default_roots_lock);
+    return res;
 }
 
 static bool der_in_anchors(SecTrustRef t, SecCertificateRef c, bool from_default) {
@@ -836,10 +855,12 @@ static void build_chain(SecTrustRef t) {
         for (CFIndex i = 0; i < pooln; i++) {
             if (used[i]) continue;
             SecCertificateRef cand = pool[i];
-            if (cand && name_equal(cand->subject, cand->subjectLen, cur->issuer, cur->issuerLen)) { found = (int)i; break; }
+            if (!cand || !name_equal(cand->subject, cand->subjectLen, cur->issuer, cur->issuerLen)) continue;
+            if (!sec_verify_signature(cur, cand)) continue;
+            found = (int)i;
+            if (poolIsAnchor[i] || der_in_anchors(t, cand, use_default)) break;
         }
         if (found < 0) break;
-        if (!sec_verify_signature(cur, pool[found])) break;
         used[found] = true;
         t->chain[t->chainCount++] = pool[found];
         if (poolIsAnchor[found] || der_in_anchors(t, pool[found], use_default)) t->chainComplete = true;
@@ -853,7 +874,7 @@ static bool hostname_matches(const char *pat, const char *host) {
         const char *suffix = pat + 1;
         size_t hlen = strlen(host), slen = strlen(suffix);
         if (hlen <= slen) return false;
-        if (strcmp(host + hlen - slen, suffix) != 0) return false;
+        if (strcasecmp(host + hlen - slen, suffix) != 0) return false;
         const char *label_end = host + hlen - slen;
         if (label_end == host) return false;
         for (const char *p = host; p < label_end; p++) if (*p == '.') return false;
@@ -931,7 +952,10 @@ static void evaluate_core(SecTrustRef t) {
         SecCertificateRef c = t->chain[i];
         bool isAnchor = t->chainComplete && i == t->chainCount - 1;
         if (allowExpired || (isAnchor && allowExpiredRoot)) continue;
-        if (epoch < c->notBefore || epoch > c->notAfter) {
+        if (epoch < c->notBefore) {
+            t->temporalFail = true;
+            add_fail(t, i, "TemporalValidity", -2147409655, ERR_CERT_NOT_YET, SUBTYPE_EXPIRED);
+        } else if (epoch > c->notAfter) {
             t->temporalFail = true;
             add_fail(t, i, "TemporalValidity", -2147409654, ERR_CERT_EXPIRED, SUBTYPE_EXPIRED);
         }

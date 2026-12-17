@@ -2,14 +2,15 @@
 SUBDIR =
 MK_WERROR = no
 LIB = system_network
-SRCS = stubs.c
+SRCS = nw_core.c nw_tls_bridge.c nw_path.c nw_connection.c
 
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-Wno-nullability-completeness
+	-fblocks -Wno-nullability-completeness
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-current_version,1.0 -Wl,-compatibility_version,1.0.0 \
 	-umbrella System \
-	-Wl,-install_name,/usr/lib/system/libsystem_network.dylib
+	-Wl,-install_name,/usr/lib/system/libsystem_network.dylib \
+	-lSystem
 
 all: ${.OBJDIR}/lib${LIB}.dylib
 
