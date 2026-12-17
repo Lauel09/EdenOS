@@ -1,10 +1,31 @@
 # libsystem_c - rolling compat notes
 
-- C292 latest (4201 cases = C285 4096 + 105 new in 16 families); warm guest
-  re-run PASS (BULKTEST3, 2026-12-17 05:35 IST): n=4193 matched=4193
-  diffs=0 skipped=8.
+- C301 latest (4320 cases = C292 4201 + 119 new in 17 families); warm guest
+  REQ-RUN PASS (BULKTEST3, 2026-12-17 06:38 IST): n=4310 matched=4310
+  diffs=0 skipped=10.
 
-## C292 (latest)
+## C301 (latest)
+
+- Probe tools/tests/C301-survey.c includes the C292 corpus (main renamed)
+  and adds printf18, scanf15, stdio18, stdlib23, env12, tmpfile11, wchar15,
+  locale21, glob22, time16, ndbm12, regex23, sym7, spawn9, syslog8, err3,
+  fts10.
+- Corners: remaining stdio/printf/scanf matrices and positional args,
+  stdlib conversions, qsort_r/bsearch edges, environment/getopt_long,
+  tmpfile/mkstemp/tmpnam paths, wchar mb state, locale/collation, glob,
+  time/strftime/strptime with zones, ndbm, regex corners,
+  exec/spawn-adjacent wrappers, syslog, err/verr, fts, RTLD_DEFAULT groups.
+- Golden: two identical host runs, sha256 91eabb67; host self-check
+  C301-CHECK PASS n=4320 matched=4320 diffs=0 skipped=0.
+- r1 warm FAIL: 1 diff, probe over-pin, no libc bug: tempnam(NULL) prefers
+  an existing /var/tmp (P_tmpdir) over TMPDIR, and /var/tmp is absent in
+  the guest; both follow the same UNIX03 order. Probe hardened (accept
+  /var/tmp or TMPDIR), r2 PASS.
+- 10 guest skips are environment classes: no tzdata (2), no /var/tmp (2),
+  root euid glob/tmpfile (4), _SC_TZNAME_MAX (1), no /var/db/timezone (1).
+- No libsystem_c source change was host-pinned.
+
+## C292 (previous)
 
 - Probe tools/tests/C292-survey.c includes the C285 corpus (main renamed)
   and adds printf17, scanf14, stdlib22, env11, tmpfile10, wchar14, locale20,
