@@ -2122,7 +2122,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         [self breakUndoCoalescing];
 
         NSUndoSetAttributes *undoSetAttributes = [[[NSUndoSetAttributes alloc] initWithAffectedRange:range layoutManager:self.layoutManager undoManager:self.undoManager] autorelease];
-        [[self.undoManager prepareWithInvocationTarget:undoSetAttributes] undoRedo:self.textStorage];
+        [self.undoManager registerUndoWithTarget:undoSetAttributes selector:@selector(undoRedo:) object:self.textStorage];
 
     }
     [[self textStorage] addAttributes:attributes range:range];
@@ -2141,7 +2141,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         [self breakUndoCoalescing];
 
         NSUndoSetAttributes *undoSetAttributes = [[[NSUndoSetAttributes alloc] initWithAffectedRange:range layoutManager:self.layoutManager undoManager:self.undoManager] autorelease];
-        [[self.undoManager prepareWithInvocationTarget:undoSetAttributes] undoRedo:self.textStorage];
+        [self.undoManager registerUndoWithTarget:undoSetAttributes selector:@selector(undoRedo:) object:self.textStorage];
 
     }
     [[self textStorage] removeAttribute:key range:range];
@@ -2177,13 +2177,13 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
             }
             if (_undoTyping == nil) {
                 _undoTyping = [[NSUndoTyping alloc] initWithAffectedRange:range layoutManager:self.layoutManager undoManager:self.undoManager replacementRange:NSMakeRange(range.location, [string length])];
-                [[self.undoManager prepareWithInvocationTarget:_undoTyping] undoRedo:self.textStorage];
+                [self.undoManager registerUndoWithTarget:_undoTyping selector:@selector(undoRedo:) object:self.textStorage];
             }
         } else {
             [self breakUndoCoalescing];
 
             NSUndoReplaceCharacters *replace = [[[NSUndoReplaceCharacters alloc] initWithAffectedRange:range layoutManager:self.layoutManager undoManager:self.undoManager replacementRange:NSMakeRange(range.location, [string length])] autorelease];
-            [[self.undoManager prepareWithInvocationTarget:replace] undoRedo:self.textStorage];
+            [self.undoManager registerUndoWithTarget:replace selector:@selector(undoRedo:) object:self.textStorage];
         }
     }
     if (_isRichText) {

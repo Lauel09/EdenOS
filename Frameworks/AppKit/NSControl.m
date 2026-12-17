@@ -37,7 +37,6 @@ static NSMutableDictionary *cellClassDictionary = nil;
      * -description routes through the metaclass and can yield a bad
      * key); NSStringFromClass(self) is the stable class-name key. */
     NSString *key = NSStringFromClass(self);
-    NSLog(@"A13-CELLCLASS lookup key=%@", key);
     if ([cellClassDictionary objectForKey:key] == nil)
         [self setCellClass:[NSCell class]];
 
@@ -71,9 +70,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 -initWithFrame:(NSRect)frame {
    [super initWithFrame:frame];
    Class cc = [[self class] cellClass];
-   NSLog(@"A13-CELLCLASS got class=%@", NSStringFromClass(cc));
    NSCell *cell = [[[cc alloc] init] autorelease];
-   NSLog(@"A13-CELLCLASS allocInit done cell=%@", cell);
    [self setCell:cell];
    return self;
 }

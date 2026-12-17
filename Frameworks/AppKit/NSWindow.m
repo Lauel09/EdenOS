@@ -61,9 +61,10 @@
 #import <AppKit/NSControl.h>
 #import <AppKit/NSOpenGLView.h>
 #import <AppKit/NSDocument.h>
-#import <WindowServer/message.h>
-#import <WindowServer/rpc.h>
+#import <SkyLight/SkyLight.h>
+#import <IOSurface/IOSurfaceRef.h>
 #import "O2Context_builtin_FT.h"
+#include <math.h>
 
 NSString * const NSWindowDidBecomeKeyNotification=@"NSWindowDidBecomeKeyNotification";
 NSString * const NSWindowDidResignKeyNotification=@"NSWindowDidResignKeyNotification";
@@ -225,29 +226,47 @@ const float WSWindowEdgePad = 2;
    return self;
 }
 
+-(CGFloat)_slsScreenHeight {
+    CGDirectDisplayID did = SLMainDisplayID();
+    size_t h = (did != 0) ? SLDisplayPixelsHigh(did) : 0;
+    if(h == 0) {
+        NSScreen *s = [NSScreen mainScreen];
+        if(s != nil)
+            h = (size_t)[s frame].size.height;
+    }
+    return (h > 0) ? (CGFloat)h : 800.0;
+}
+
 -initWithContentRect:(NSRect)contentRect styleMask:(unsigned int)styleMask backing:(unsigned)backing defer:(BOOL)defer screen:(NSScreen *)screen {
     static int sNextWindowNumber = 0;
     NSRect backgroundFrame;
     NSRect contentViewFrame;
 
-    /* Apple's window numbers are small integers; the pointer truncation
-     * used here before made the shm surface name exceed PSHMNAMLEN (31)
-     * on arm64 (e.g. /org.eden.desk/43/win/1148000000). */
-    _number = ++sNextWindowNumber;
     _styleMask=styleMask;
     _frame=[self frameRectForContentRect:contentRect];
-    _frame=[self constrainFrameRect: _frame toScreen: [NSScreen mainScreen]];
+    if((_styleMask & NSAppKitPrivateWindow) == 0)
+        _frame=[self constrainFrameRect: _frame toScreen: [NSScreen mainScreen]];
     _level=NSNormalWindowLevel;
-    struct wsRPCWindow data = {
-        { kWSWindowCreate, sizeof(struct wsRPCWindow) - sizeof(struct wsRPCBase) },
-        _number, _frame.origin.x, _frame.origin.y,
-        _frame.size.width, _frame.size.height, _styleMask, 0, {'\0'}, _level
-    };
-    struct wsRPCSimple reply = {0};
-    int len = sizeof(reply);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &reply, &len);
-    if(ret != KERN_SUCCESS)
-        return nil;
+    _alphaValue=1.0;
+    _isOpaque=YES;
+
+    _slsConnection = SLSMainConnectionID();
+    _slsWindowID = 0;
+    _ioSurface = NULL;
+    if(_slsConnection != 0) {
+        CGFloat screenH = [self _slsScreenHeight];
+        float slX = (float)_frame.origin.x;
+        float slY = (float)(screenH - (_frame.origin.y + _frame.size.height));
+        CGRect localR = CGRectMake(0, 0, _frame.size.width, _frame.size.height);
+        CGSRegionRef rgn = NULL;
+        if(SLSNewRegionWithRect(&localR, &rgn) == kSLSErrorSuccess && rgn != NULL) {
+            CGSWindowID wid = 0;
+            if(SLSNewWindow(_slsConnection, 2, slX, slY, rgn, &wid) == kSLSErrorSuccess && wid != 0)
+                _slsWindowID = wid;
+            SLSReleaseRegion(rgn);
+        }
+    }
+    _number = (_slsWindowID != 0) ? (int)_slsWindowID : ++sNextWindowNumber;
 
     _preferredScreen = screen;
 
@@ -327,14 +346,9 @@ const float WSWindowEdgePad = 2;
     _isZoomed = NO;
     _isMiniaturized = NO;
 
-    buffer = NULL;
-    /* A20: retain bundleID/shmPath: both are used in dealloc (shm_unlink),
-     * which runs after the creating autorelease pool has drained (the
-     * menu-popup close was the first window dealloc to hit this). */
     bundleID = [[[NSBundle mainBundle] bundleIdentifier] retain];
     if(bundleID == nil)
         bundleID = [[NSString stringWithFormat:@"unix.%u", getpid()] retain];
-    shmPath = [[NSString stringWithFormat:@"/%s/%u/win/%u", [bundleID cString], getpid(), _number] retain];
 
     _context = [self cgContext];
     [[NSDraggingManager draggingManager] registerWindow:self dragTypes:nil];
@@ -353,17 +367,20 @@ const float WSWindowEdgePad = 2;
 
 -(void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    if(_context)
+    if(_context) {
         [_context release];
-    if(buffer && bufsize)
-        munmap(buffer, bufsize);
-    shm_unlink([shmPath cString]);
-    [shmPath release]; shmPath = nil;
+        _context = nil;
+    }
+    if(_slsConnection != 0 && _slsWindowID != 0) {
+        SLSOrderWindow(_slsConnection, _slsWindowID, kCGSOrderOut, 0);
+        SLSReleaseWindow(_slsConnection, _slsWindowID);
+        _slsWindowID = 0;
+    }
+    if(_ioSurface != NULL) {
+        CFRelease((IOSurfaceRef)_ioSurface);
+        _ioSurface = NULL;
+    }
     [bundleID release]; bundleID = nil;
-    //if(_cglContext)
-    //    [_cglContext release];
-    //if(_caContext)
-    //    [_caContext release];
     [_deviceDictionary release];
     [_childWindows release];
     [_title release];
@@ -385,31 +402,69 @@ const float WSWindowEdgePad = 2;
     [super dealloc];
 }
 
+-(IOSurfaceRef)_createBackingIOSurfaceForWidth:(int)w height:(int)h {
+    int32_t iw = (w > 0) ? w : 1;
+    int32_t ih = (h > 0) ? h : 1;
+    int32_t bpe = 4;
+    int32_t bpr = iw * bpe;
+    int32_t pfmt = 0x42475241; /* 'BGRA' */
+
+    CFMutableDictionaryRef dict = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 5, &kCFTypeDictionaryKeyCallBacks,
+        &kCFTypeDictionaryValueCallBacks);
+    if(dict == NULL)
+        return NULL;
+    CFNumberRef nw = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &iw);
+    CFNumberRef nh = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &ih);
+    CFNumberRef nbpe = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &bpe);
+    CFNumberRef nbpr = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &bpr);
+    CFNumberRef npfmt = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &pfmt);
+    CFDictionarySetValue(dict, kIOSurfaceWidth, nw);
+    CFDictionarySetValue(dict, kIOSurfaceHeight, nh);
+    CFDictionarySetValue(dict, kIOSurfaceBytesPerElement, nbpe);
+    CFDictionarySetValue(dict, kIOSurfaceBytesPerRow, nbpr);
+    CFDictionarySetValue(dict, kIOSurfacePixelFormat, npfmt);
+    IOSurfaceRef surf = IOSurfaceCreate(dict);
+    CFRelease(nw); CFRelease(nh); CFRelease(nbpe); CFRelease(nbpr); CFRelease(npfmt);
+    CFRelease(dict);
+    return surf;
+}
+
 -(O2Context *) createCGContextIfNeeded
 {
     if(_context == nil) {
-        if(buffer != NULL && bufsize > 0)
-            munmap(buffer, bufsize);
+        int w = (int)ceil(_frame.size.width);
+        int h = (int)ceil(_frame.size.height);
+        if(w < 1) w = 1;
+        if(h < 1) h = 1;
 
-        int depth = [_display depth] / 8;
-        int shmfd = shm_open([shmPath cString], O_RDWR, 0600);
-        bufsize = depth * _frame.size.width * _frame.size.height;
-
-        if(shmfd >= 0) {
-            buffer = mmap(NULL, bufsize, PROT_WRITE|PROT_READ, MAP_SHARED, shmfd, 0);
-            close(shmfd);
+        if(_ioSurface != NULL) {
+            CFRelease((IOSurfaceRef)_ioSurface);
+            _ioSurface = NULL;
+        }
+        IOSurfaceRef ioSurf = [self _createBackingIOSurfaceForWidth:w height:h];
+        void *base = NULL;
+        size_t bpr = (size_t)w * 4;
+        if(ioSurf != NULL) {
+            _ioSurface = ioSurf;
+            if(IOSurfaceLock(ioSurf, 0, NULL) == KERN_SUCCESS) {
+                base = IOSurfaceGetBaseAddress(ioSurf);
+                bpr = IOSurfaceGetBytesPerRow(ioSurf);
+                if(base != NULL)
+                    memset(base, 0, bpr * (size_t)h);
+                IOSurfaceUnlock(ioSurf, 0, NULL);
+            }
+            if(_slsConnection != 0 && _slsWindowID != 0)
+                SLSSetWindowSurface(_slsConnection, _slsWindowID, ioSurf);
         }
 
         O2ColorSpaceRef colorSpace = O2ColorSpaceCreateDeviceRGB();
-        O2Surface *surface = [[O2Surface alloc] initWithBytes:buffer
-                width:_frame.size.width height:_frame.size.height
-                bitsPerComponent:8 bytesPerRow:4*_frame.size.width colorSpace:colorSpace
-                bitmapInfo:kO2BitmapByteOrderDefault|kCGImageAlphaPremultipliedFirst];
+        O2Surface *surface = [[O2Surface alloc] initWithBytes:base
+                width:w height:h
+                bitsPerComponent:8 bytesPerRow:bpr colorSpace:colorSpace
+                bitmapInfo:kO2BitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst];
         _context = [[O2Context_builtin_FT alloc] initWithSurface:surface flipped:NO];
 
-        /* The current NSGraphicsContext is owned by the thread's shared
-         * dictionary; releasing it here leaves a dangling entry that crashes
-         * when the context is rebuilt (e.g. on setFrame: resize). */
         NSGraphicsContext *gc = [NSGraphicsContext graphicsContextWithGraphicsPort:_context flipped:NO];
         [NSGraphicsContext setCurrentContext:gc];
         NSValue *key = [NSValue valueWithPointer:[NSThread currentThread]];
@@ -869,6 +924,14 @@ const float WSWindowEdgePad = 2;
 
     if(!NSEqualSizes(_frame.size,size) || forceRebuild) {
         _frame.size = size;
+        if(_slsConnection != 0 && _slsWindowID != 0) {
+            CGRect localR = CGRectMake(0, 0, _frame.size.width, _frame.size.height);
+            CGSRegionRef rgn = NULL;
+            if(SLSNewRegionWithRect(&localR, &rgn) == kSLSErrorSuccess && rgn != NULL) {
+                SLSSetWindowShape(_slsConnection, _slsWindowID, 0.0f, 0.0f, rgn);
+                SLSReleaseRegion(rgn);
+            }
+        }
         [self _updateWSState];
 
         [_context release];
@@ -1865,6 +1928,10 @@ const float WSWindowEdgePad = 2;
 
         if(!([self isOpaque] && [_contentView isKindOfClass:[NSOpenGLView class]] && [_contentView isOpaque])) {
             O2ContextFlush(_context);
+            if(_slsConnection != 0 && _slsWindowID != 0 && _isVisible) {
+                SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
+                               CGRectMake(0, 0, _frame.size.width, _frame.size.height));
+            }
         }
     }
 }
@@ -2041,12 +2108,11 @@ const float WSWindowEdgePad = 2;
 
     [self postNotificationName:NSWindowWillCloseNotification];
 
-    struct wsRPCWindow data = {
-        { kWSWindowDestroy, sizeof(struct wsRPCWindow) - sizeof(struct wsRPCBase) },
-        _number, _frame.origin.x, _frame.origin.y,
-        _frame.size.width, _frame.size.height, _styleMask, 0, {'\0'}, _level
-    };
-    _windowServerRPC(&data, sizeof(data), NULL, NULL);
+    if(_slsConnection != 0 && _slsWindowID != 0) {
+        SLSOrderWindow(_slsConnection, _slsWindowID, kCGSOrderOut, 0);
+        SLSReleaseWindow(_slsConnection, _slsWindowID);
+        _slsWindowID = 0;
+    }
 
     if(_releaseWhenClosed)
         [self autorelease];
@@ -2069,8 +2135,6 @@ const float WSWindowEdgePad = 2;
 }
 
 -(void)orderWindow:(NSWindowOrderingMode)place relativeTo:(int)relativeTo {
-// The move notifications are sent under unknown conditions around orderFront: in the Apple AppKit, we do them all the time here until it's figured out. I suspect it is a side effect of off-screen windows being at off-screen coordinates (as opposed to just being hidden)
-
    [self postNotificationName:NSWindowWillMoveNotification];
 
    switch(place){
@@ -2078,10 +2142,14 @@ const float WSWindowEdgePad = 2;
      [self update];
 
      _isVisible=YES;
-     [self displayIfNeeded];
      [self _updateWSState];
-     // this is here since it would seem that doing this any earlier will not work.
-     if(![self isKindOfClass:[NSPanel class]] && ![self isExcludedFromWindowsMenu]) {
+     [self displayIfNeeded];
+     if(_slsConnection != 0 && _slsWindowID != 0) {
+         SLSOrderWindow(_slsConnection, _slsWindowID, kCGSOrderAbove, (CGSWindowID)relativeTo);
+         SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
+                        CGRectMake(0, 0, _frame.size.width, _frame.size.height));
+     }
+     if(![self isKindOfClass:[NSPanel class]] && ![self isExcludedFromWindowsMenu] && (_styleMask & NSAppKitPrivateWindow) == 0) {
          [NSApp changeWindowsItem:self title:_title filename:NO];
      }
 
@@ -2091,18 +2159,23 @@ const float WSWindowEdgePad = 2;
      [self update];
 
      _isVisible=YES;
-     [self displayIfNeeded];
      [self _updateWSState];
-     // this is here since it would seem that doing this any earlier will not work.
-     if(![self isKindOfClass:[NSPanel class]] && ![self isExcludedFromWindowsMenu]) {
+     [self displayIfNeeded];
+     if(_slsConnection != 0 && _slsWindowID != 0) {
+         SLSOrderWindow(_slsConnection, _slsWindowID, kCGSOrderBelow, (CGSWindowID)relativeTo);
+         SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
+                        CGRectMake(0, 0, _frame.size.width, _frame.size.height));
+     }
+     if(![self isKindOfClass:[NSPanel class]] && ![self isExcludedFromWindowsMenu] && (_styleMask & NSAppKitPrivateWindow) == 0) {
        [NSApp changeWindowsItem:self title:_title filename:NO];
      }
      break;
 
     case NSWindowOut:
      _isVisible=NO;
-     [self _updateWSState];
-     if (![self isKindOfClass:[NSPanel class]]) {
+     if(_slsConnection != 0 && _slsWindowID != 0)
+         SLSOrderWindow(_slsConnection, _slsWindowID, kCGSOrderOut, 0);
+     if (![self isKindOfClass:[NSPanel class]] && (_styleMask & NSAppKitPrivateWindow) == 0) {
        [NSApp removeWindowsItem:self];
      }
      break;
@@ -2112,18 +2185,11 @@ const float WSWindowEdgePad = 2;
 }
 
 -(void)orderFrontRegardless {
-   NSUnimplementedMethod();
+   [self orderWindow:NSWindowAbove relativeTo:0];
 }
 
 -(NSPoint)mouseLocationOutsideOfEventStream {
-    struct wsRPCSimple data = { {kCGGetLastMouseDelta, 0}, 0, 0, 0, 0};
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-
-    if(ret == KERN_SUCCESS)
-        return [self convertScreenToBase:NSMakePoint(data.val1, data.val2)];
-
-   return NSZeroPoint;
+   return [self convertScreenToBase:[NSEvent mouseLocation]];
 }
 
 -(NSEvent *)currentEvent {
@@ -2256,15 +2322,11 @@ const float WSWindowEdgePad = 2;
      break;
 
     case NSKeyDown:
-     NSLog(@"A13KEYDIAG winKeyDown fr=%s", _firstResponder ? NSStringFromClass([_firstResponder class]).UTF8String : "nil");
      [_firstResponder keyDown:event];
-     NSLog(@"A13KEYDIAG winKeyDownDone");
      break;
 
     case NSKeyUp:
-     NSLog(@"A13KEYDIAG winKeyUp fr=%s", _firstResponder ? NSStringFromClass([_firstResponder class]).UTF8String : "nil");
      [_firstResponder keyUp:event];
-     NSLog(@"A13KEYDIAG winKeyUpDone");
      break;
 
     case NSFlagsChanged:
@@ -3122,51 +3184,13 @@ const float WSWindowEdgePad = 2;
 -(void)requestResize:(NSEvent *)event {
 }
 
-// WindowServer wants us to do something...
--(void)processStateUpdate:(struct wsRPCWindow *)data {
-    switch(data->state) {
-        case NORMAL:
-            if(!_isVisible)
-                [self _setVisible:YES];
-            if([self isMiniaturized])
-                [self deminiaturize:self];
-            if([self isZoomed])
-                [self zoom:self];
-            break;
-        case MAXIMIZED:
-            if(![self isZoomed])
-                [self zoom:self];
-            break;
-        case MINIMIZED:
-            if(![self isMiniaturized])
-                [self miniaturize:self];
-            break;
-        case HIDDEN:
-            if(_isVisible)
-                [self _setVisible:NO];
-            break;
-        case CLOSED:
-            [self performClose:self];
-            return;
-    }
-
-    NSRect geom = NSMakeRect(data->x, data->y, data->w, data->h);
-
-    if(_styleMask != data->style)
-        [self setStyleMask:data->style];
-    if(!NSEqualPoints(geom.origin, _frame.origin) || !NSEqualSizes(geom.size, _frame.size))
-        [self setFrame:geom display:NO animate:NO tellWS:NO];
-}
-
 -(void)addEntriesToDeviceDictionary:(NSDictionary *)entries {
     [_deviceDictionary addEntriesFromDictionary:entries];
 }
 
 -(BOOL)setProperty:(NSString *)property toValue:(NSString *)value {
-    // FIXME: implement
     return YES;
 }
-
 
 -(NSPoint)transformPoint:(NSPoint)pos {
     return pos;
@@ -3176,22 +3200,19 @@ const float WSWindowEdgePad = 2;
     return frame;
 }
 
-
 -(BOOL)_updateWSState {
-    struct wsRPCWindow data = {
-        { kWSWindowModifyState, sizeof(struct wsRPCWindow) - sizeof(struct wsRPCBase) },
-        _number, _frame.origin.x, _frame.origin.y,
-        _frame.size.width, _frame.size.height, _styleMask, 0, {'\0'}, _level
-    };
-    strncpy(data.title, [_title UTF8String], sizeof(data.title));
-    if(_isMiniaturized == YES)
-        data.state = MINIMIZED;
-    else if(_isZoomed == YES)
-        data.state = MAXIMIZED;
-    else if(_isVisible == NO)
-        data.state = HIDDEN;
-    int len = sizeof(data);
-    return _windowServerRPC(&data, len, &data, &len) == KERN_SUCCESS;
+    if(_slsConnection == 0 || _slsWindowID == 0)
+        return NO;
+    CGFloat screenH = [self _slsScreenHeight];
+    CGPoint slOrigin = CGPointMake(_frame.origin.x,
+                                   screenH - (_frame.origin.y + _frame.size.height));
+    SLSMoveWindow(_slsConnection, _slsWindowID, &slOrigin);
+    SLSSetWindowLevel(_slsConnection, _slsWindowID, (int)_level);
+    SLSSetWindowAlpha(_slsConnection, _slsWindowID, (float)_alphaValue);
+    SLSSetWindowOpacity(_slsConnection, _slsWindowID, _isOpaque ? true : false);
+    if(_title != nil)
+        SLSSetWindowTitle(_slsConnection, _slsWindowID, (CFStringRef)_title);
+    return YES;
 }
 
 @end

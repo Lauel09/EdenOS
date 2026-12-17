@@ -113,10 +113,10 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
     BOOL _isZoomed;
     BOOL _isMiniaturized;
 
-    NSString *shmPath;
+    void *_ioSurface;
+    unsigned int _slsWindowID;
+    int _slsConnection;
     NSString *bundleID;
-    void *buffer;
-    int bufsize;
 
     NSRect _frame;
     NSUInteger _styleMask;

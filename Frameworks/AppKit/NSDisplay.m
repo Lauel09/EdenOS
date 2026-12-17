@@ -26,8 +26,11 @@ SOFTWARE. */
 #import <AppKit/NSFontTypeface.h>
 #import <Onyx2D/O2Font.h>
 #import <AppKit/O2Font_FT.h>
+#import <SkyLight/SkyLight.h>
 #import <fontconfig.h>
 #include <pthread.h>
+
+static NSUInteger _displayModifierFlags = 0;
 
 #define MENU_BAR_HEIGHT 24  // exclude from visibleFrame height
 
@@ -77,14 +80,24 @@ static pthread_mutex_t _eventQueueLock = PTHREAD_MUTEX_INITIALIZER;
 
     CGDirectDisplayID cgDisplays[8];
     uint32_t count = 0;
-    CGDirectDisplayID mainDisplay = CGMainDisplayID();
+    CGDirectDisplayID mainDisplay = SLMainDisplayID();
+    if(mainDisplay == 0)
+        mainDisplay = CGMainDisplayID();
     CGGetActiveDisplayList(8, &cgDisplays, &count);
 
     // make the main display first in our screen list
     // the main display is the one that has an origin of 0,0
     CGDisplayModeRef mode = CGDisplayCopyDisplayMode(mainDisplay);
     CGColorSpaceRef cs = CGDisplayCopyColorSpace(mainDisplay);
-    NSRect frame = NSMakeRect(0, 0, CGDisplayModeGetWidth(mode), CGDisplayModeGetHeight(mode));
+    size_t dispW = SLDisplayPixelsWide(mainDisplay);
+    size_t dispH = SLDisplayPixelsHigh(mainDisplay);
+    if((dispW == 0 || dispH == 0) && mode != NULL) {
+        dispW = CGDisplayModeGetWidth(mode);
+        dispH = CGDisplayModeGetHeight(mode);
+    }
+    if(dispW == 0) dispW = 1280;
+    if(dispH == 0) dispH = 800;
+    NSRect frame = NSMakeRect(0, 0, (CGFloat)dispW, (CGFloat)dispH);
     NSRect visFrame = frame;
     visFrame.size.height -= MENU_BAR_HEIGHT;
     NSScreen *screen = [[[NSScreen alloc] initWithFrame:frame visibleFrame:visFrame] retain];
@@ -205,15 +218,21 @@ static pthread_mutex_t _eventQueueLock = PTHREAD_MUTEX_INITIALIZER;
     NSEvent *result=nil;
 
     pthread_mutex_lock(&_eventQueueLock);
+    NSDate *waitDate = untilDate;
     if([_eventQueue count])
-        untilDate=[NSDate date];
+        waitDate=[NSDate date];
+    else {
+        NSDate *cap = [NSDate dateWithTimeIntervalSinceNow:0.05];
+        if(waitDate == nil || [waitDate timeIntervalSinceDate:cap] > 0)
+            waitDate = cap;
+    }
     /* A24-H4 (A20-owned file, marker only): queue depth on entry. */
     if(getenv("A24_TRACE") != NULL)
         NSLog(@"A24-H4 enter count=%d mask=0x%x", (int)[_eventQueue count], mask);
     pthread_mutex_unlock(&_eventQueueLock);
    
     [[NSRunLoop currentRunLoop] addInputSource:[NSApp inputSource] forMode:mode];
-    [[NSRunLoop currentRunLoop] runMode:mode beforeDate:untilDate];
+    [[NSRunLoop currentRunLoop] runMode:mode beforeDate:waitDate];
     [NSApp _drainPipe]; // if there are events, read one at a time
     [[NSRunLoop currentRunLoop] removeInputSource:[NSApp inputSource] forMode:mode];
 
@@ -448,12 +467,29 @@ static pthread_mutex_t _eventQueueLock = PTHREAD_MUTEX_INITIALIZER;
 }
 
 -(NSPoint)mouseLocation {
-    return pointerPos;
+    pthread_mutex_lock(&_eventQueueLock);
+    NSPoint pt = pointerPos;
+    pthread_mutex_unlock(&_eventQueueLock);
+    return pt;
+}
+
+-(void)_setMouseLocation:(NSPoint)point {
+    pthread_mutex_lock(&_eventQueueLock);
+    pointerPos = point;
+    pthread_mutex_unlock(&_eventQueueLock);
 }
 
 -(NSUInteger)currentModifierFlags {
-   NSUnimplementedMethod();
-   return 0;
+    pthread_mutex_lock(&_eventQueueLock);
+    NSUInteger flags = _displayModifierFlags;
+    pthread_mutex_unlock(&_eventQueueLock);
+    return flags;
+}
+
+-(void)_setModifierFlags:(NSUInteger)flags {
+    pthread_mutex_lock(&_eventQueueLock);
+    _displayModifierFlags = flags;
+    pthread_mutex_unlock(&_eventQueueLock);
 }
 
 @end

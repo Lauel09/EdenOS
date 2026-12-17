@@ -161,4 +161,16 @@ static NSColor *NSMenuBarColor(CGFloat v) {
     }
 }
 
+-(void)mouseDown:(NSEvent *)event {
+    NSPoint local = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSInteger idx = [self menuIndexAtPoint:local];
+    if (idx >= 0 && _menu != nil) {
+        [self setHighlightedIndex:idx];
+        [[self window] display];
+        [_menu _trackMenuBarItemAtIndex:idx withEvent:event];
+        [self setHighlightedIndex:-1];
+        [[self window] display];
+    }
+}
+
 @end

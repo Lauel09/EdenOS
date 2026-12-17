@@ -8,6 +8,13 @@
  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "O2Font_FT.h"
 #import <Onyx2D/O2Font_freetype.h>
+#import <Onyx2D/O2Encoding.h>
+#import <Foundation/NSData.h>
+#import <Foundation/NSArray.h>
+#import <Foundation/NSNumber.h>
+#import <CoreFoundation/CoreFoundation.h>
+#include <unistd.h>
+#include FT_TRUETYPE_TABLES_H
 
 O2FontRef O2FontCreateWithFontName_platform(NSString *name) {
     return [[O2Font_FT alloc] initWithFontName:name];
@@ -48,6 +55,22 @@ FcConfig *O2FontSharedFontConfig() {
 
    if(fontConfig==NULL){
     fontConfig=FcInitLoadConfigAndFonts();
+    if(fontConfig==NULL)
+     fontConfig=FcConfigCreate();
+    if(fontConfig!=NULL){
+     const char *fontDirs[] = {
+      "/System/Library/Fonts",
+      "/Library/Fonts",
+      "/usr/local/share/f78",
+      "/usr/local/share/f122/fonts",
+      "/usr/local/share/f75",
+      NULL
+     };
+     for(int i=0; fontDirs[i]!=NULL; i++){
+      if(access(fontDirs[i], R_OK)==0)
+       FcConfigAppFontAddDir(fontConfig, (const FcChar8 *)fontDirs[i]);
+     }
+    }
    }
 
    return fontConfig;
@@ -80,11 +103,24 @@ FcConfig *O2FontSharedFontConfig() {
    self = [super initWithFontName:name];
 
    NSString *filename=[[self class] filenameForPattern:name];
-   if(filename==nil) {
+   if(filename==nil || access([filename fileSystemRepresentation], R_OK)!=0) {
     filename=[[self class] filenameForPattern:@""];
-
-    if(filename==nil) {
-      filename=@"/System/Library/Fonts/NimbusSans-Regular.ttf";
+   }
+   if(filename==nil || access([filename fileSystemRepresentation], R_OK)!=0) {
+    const char *fallbacks[] = {
+     "/System/Library/Fonts/NimbusSans-Regular.ttf",
+     "/usr/local/share/f78/Inter-Regular.ttf",
+     "/usr/local/share/f122/fonts/Inter-Regular.ttf",
+     "/usr/local/share/f78/Inter-Medium.ttf",
+     "/usr/local/share/f75/Inter-Medium.ttf",
+     "/System/Library/Fonts/SFHebrew.ttf",
+     NULL
+    };
+    for(int i=0; fallbacks[i]!=NULL; i++) {
+     if(access(fallbacks[i], R_OK)==0) {
+      filename=[NSString stringWithUTF8String:fallbacks[i]];
+      break;
+     }
     }
    }
 
@@ -104,6 +140,7 @@ FcConfig *O2FontSharedFontConfig() {
    if(!(_face->face_flags&FT_FACE_FLAG_SCALABLE))
     NSLog(@"FreeType font face is not scalable: %@", name);
 
+   _platformType=O2FontPlatformTypeFreeType;
    _unitsPerEm=(float)_face->units_per_EM;
    _ascent=_face->ascender;
    _descent=_face->descender;
@@ -123,16 +160,76 @@ FcConfig *O2FontSharedFontConfig() {
 }
 
 -(void)dealloc {
-   FT_Done_Face(_face);
+   if(_face)
+    FT_Done_Face(_face);
+   [super dealloc];
 }
 
 -(FT_Face)face {
    return _face;
 }
 
+-(NSData *)copyTableForTag:(uint32_t)tag {
+   FT_ULong length=0;
+   if(_face==NULL)
+    return nil;
+   if(FT_Load_Sfnt_Table(_face,(FT_Tag)tag,0,NULL,&length)!=0 || length==0)
+    return nil;
+   NSMutableData *data=[NSMutableData dataWithLength:length];
+   if(FT_Load_Sfnt_Table(_face,(FT_Tag)tag,0,[data mutableBytes],&length)!=0)
+    return nil;
+   return [data retain];
+}
+
+-(NSArray *)copyTableTags {
+   NSMutableArray *result=[NSMutableArray array];
+   if(_face!=NULL){
+    FT_ULong tag=0,length=0;
+    FT_Int i=0;
+    while(FT_Sfnt_Table_Info(_face,i,&tag,&length)==0){
+     [result addObject:[NSNumber numberWithUnsignedInt:(unsigned int)tag]];
+     tag=0;
+     length=0;
+     i++;
+    }
+   }
+   return [result retain];
+}
+
+-(NSString *)copyGlyphNameForGlyph:(O2Glyph)glyph {
+   char buffer[256];
+   if(_face==NULL)
+    return nil;
+   if(FT_Get_Glyph_Name(_face,glyph,buffer,sizeof(buffer))!=0)
+    return nil;
+   return (NSString *)CFStringCreateWithCString(NULL,buffer,kCFStringEncodingUTF8);
+}
+
 -(O2Glyph)glyphWithGlyphName:(NSString *)name {
-// FIXME: implement
-   return 0;
+   if(_face==NULL || name==nil)
+    return 0;
+   return FT_Get_Name_Index(_face,(char *)[name UTF8String]);
+}
+
+-(O2Glyph)glyphForUnicode:(uint16_t)code {
+   if(_face==NULL)
+    return 0;
+   return FT_Get_Char_Index(_face,code);
+}
+
+-(void)getGlyphsForCodePoints:(uint16_t *)codes:(O2Glyph *)glyphs:(int)length {
+   int i;
+   for(i=0;i<length;i++)
+    glyphs[i]=_face ? FT_Get_Char_Index(_face,codes[i]) : 0;
+}
+
+-(CGRect)inkBoundsForGlyph:(O2Glyph)glyph {
+   FT_Glyph_Metrics *metrics;
+   if(_face==NULL || FT_Load_Glyph(_face,glyph,FT_LOAD_NO_SCALE)!=0)
+    return CGRectMake(0,0,0,0);
+   metrics=&_face->glyph->metrics;
+   return CGRectMake(metrics->horiBearingX,metrics->horiBearingY-metrics->height,
+     metrics->width,metrics->height);
 }
 
 -(void)fetchAdvances {

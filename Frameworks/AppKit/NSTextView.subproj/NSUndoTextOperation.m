@@ -199,7 +199,7 @@
 
     // Register the undo/redo operation
     NSUndoTyping *undoOperation = [[[[self class] alloc] initWithAffectedRange:_replacementRange layoutManager:_layoutManager undoManager:_undoManager replacementRange:_affectedRange] autorelease];
-    [[_undoManager prepareWithInvocationTarget: undoOperation] undoRedo: textStorage];
+    [_undoManager registerUndoWithTarget:undoOperation selector:@selector(undoRedo:) object:textStorage];
     
     // Undo the change
     // Reset the old value and select it
@@ -238,7 +238,7 @@
 
     // Register the undo/redo operation
     NSUndoSetAttributes *undoOperation = [[[[self class] alloc] initWithAffectedRange:_affectedRange layoutManager:_layoutManager undoManager:_undoManager] autorelease];
-    [[_undoManager prepareWithInvocationTarget: undoOperation] undoRedo: textStorage];
+    [_undoManager registerUndoWithTarget:undoOperation selector:@selector(undoRedo:) object:textStorage];
     
     // Undo the change
     [_attributes restoreAttributesOfTextStorage:textStorage];
@@ -270,7 +270,7 @@
     
     // Register the undo/redo operation
     NSUndoReplaceCharacters *undoOperation = [[[[self class] alloc] initWithAffectedRange:_replacementRange layoutManager:_layoutManager undoManager:_undoManager replacementRange:_affectedRange] autorelease];
-    [[_undoManager prepareWithInvocationTarget: undoOperation] undoRedo: textStorage];
+    [_undoManager registerUndoWithTarget:undoOperation selector:@selector(undoRedo:) object:textStorage];
  
     // Undo the change
     // Reset the old value and select it

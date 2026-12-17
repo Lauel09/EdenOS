@@ -93,8 +93,8 @@ typedef enum {
     NSWindow *_mainWindow;
     NSMenu *_mainMenu;
     NSMenu *_windowsMenu;
-    mach_port_t _wsReplyPort;
-    mach_port_t _wsSvcPort;
+    void *_hidClient;
+    NSWindow *_menuBarWindow;
 
     NSImage *_applicationIconImage;
 

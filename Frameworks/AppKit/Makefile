@@ -583,18 +583,23 @@ CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
     -I${.OBJDIR}/hdr \
     -I${.CURDIR:H} -I${.CURDIR}/Headers -I${.CURDIR:H}/Foundation/Headers \
     -I${.CURDIR:H}/Foundation/platform_posix \
-    -I${.CURDIR} -I${.OBJDIR} -I${ROOT_SOURCE_DIR}/CoreServices \
+    -I${.CURDIR} -I${.OBJDIR} \
 	-I${ROOT_SOURCE_DIR}/Frameworks/Onyx2D/freetype/include \
 	-I${ROOT_SOURCE_DIR}/Frameworks/CoreText/fontconfig/include \
 	-I${ROOT_SOURCE_DIR}/Frameworks/CoreText/fontconfig/fontconfig \
+	-I${ROOT_SOURCE_DIR}/Kernel/IOKitUser/hid.subproj \
+	-I${ROOT_SOURCE_DIR}/Kernel/IOKitUser/hidsystem.subproj \
 	-I${ROOT_SOURCE_DIR}/Libraries/zlib \
 	-D_BuildingFramework -DFREETYPE_PRESENT -pthread
 
 # LC versions per SDK AppKit.tbd: cur 2685.10.108 compat 45.  Re-exports
 # Foundation and ApplicationServices as the host AppKit does (dyld_info).
-LDFLAGS = -pthread -F${SYSROOT_DIR}/System/Library/Frameworks -Wl,-reexport_framework,Foundation -framework CoreFoundation \
+LDFLAGS = -pthread -F${SYSROOT_DIR}/System/Library/Frameworks \
+    -F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
+    -Wl,-reexport_framework,Foundation -framework CoreFoundation \
     -framework CoreGraphics -framework CoreText -framework CoreData \
-    -framework QuartzCore -framework OpenGL -framework Onyx2D \
+    -framework QuartzCore -framework SkyLight -framework IOSurface -framework IOKit \
+    -framework OpenGL -framework Onyx2D \
 	-lfontconfig -lxml2 ${SYSROOT_DIR}/usr/lib/libiconv.2.dylib ${SYSROOT_DIR}/usr/lib/liblzma.5.dylib -lz -lobjc -lSystem \
 	-Wl,-current_version,2685.10.108 -Wl,-compatibility_version,45 \
 	-Wl,-reexport_framework,ApplicationServices

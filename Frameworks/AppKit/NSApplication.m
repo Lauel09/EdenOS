@@ -48,26 +48,22 @@ extern void _objc_autoreleasePoolPrint(void);
 #include <stdlib.h>
 #include <unistd.h>
 
-#import <WindowServer/message.h>
-#import <WindowServer/rpc.h>
+#include <signal.h>
+#include <time.h>
 
-/* Apple's MIG clients use heap/vm-allocated buffers for Mach messages.  Keep
- * the 128 KiB wire structs off the 512 KiB secondary thread stacks. */
-static inline Message *WsAppMessage(void) { return (Message *)calloc(1, sizeof(Message)); }
-static inline PortMessage *WsAppPortMessage(void) { return (PortMessage *)calloc(1, sizeof(PortMessage)); }
-static inline kern_return_t WsAppSend(void *msg, mach_msg_size_t size, mach_msg_timeout_t timeout) {
-    kern_return_t r = mach_msg((mach_msg_header_t *)msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
-        size, 0, MACH_PORT_NULL, timeout, MACH_PORT_NULL);
-    free(msg);
-    return r;
-}
-/* A20: Message sends use their true wire size (header..data+len);
- * full-struct 128KiB sends pool-poisoned the sender (R33). */
-static inline kern_return_t WsAppSendMessage(Message *msg, mach_msg_timeout_t timeout) {
-    mach_msg_size_t sz = (mach_msg_size_t)(offsetof(Message, data) + msg->len);
-    msg->header.msgh_size = sz;
-    return WsAppSend(msg, sz, timeout);
-}
+#import <SkyLight/SkyLight.h>
+#import "NSMenu.subproj/NSMenuBarView.h"
+#include <IOKit/hid/IOHIDEventTypes.h>
+#include <IOKit/hid/IOHIDEventFieldDefs.h>
+#include <IOKit/hidsystem/IOHIDEventSystemClient.h>
+#include <IOKit/hidsystem/IOHIDServiceClient.h>
+#include "IOHIDEvent.h"
+#include "IOHIDEventSystemClientPrivate.h"
+
+@interface NSDisplay (Phase4LiveInput)
+-(void)_setMouseLocation:(NSPoint)point;
+-(void)_setModifierFlags:(NSUInteger)flags;
+@end
 
 NSString * const NSModalPanelRunLoopMode=@"NSModalPanelRunLoopMode";
 NSString * const NSEventTrackingRunLoopMode=@"NSEventTrackingRunLoopMode";
@@ -172,395 +168,413 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
     return nil;
 }
 
--(void)_handleWindowStateData:(NSDictionary *)boxed {
-    NSData *d = [boxed objectForKey:@"data"];
-    int pid = [[boxed objectForKey:@"pid"] intValue];
-    NSString *senderBundle = [boxed objectForKey:@"bundleID"];
-    struct wsRPCWindow *data = (struct wsRPCWindow *)[d bytes];
-    if([d length] != sizeof(struct wsRPCWindow)) {
-        NSLog(@"WINDOW_STATE: bad size %d", (int)[d length]);
-        return;
+/* ---- Phase 4 Live IOHIDEventSystemClient -> NSEvent bridge ---- */
+
+typedef struct {
+    int used;
+    uint64_t sid;
+    uint32_t btn;
+} AppKitHIDSenderBtn;
+
+typedef struct {
+    NSApplication *app;
+    NSDisplay *display;
+    IOHIDEventSystemClientRef client;
+    BOOL curInitialized;
+    double curX;
+    double curY;
+    uint32_t prevBtnMask;
+    AppKitHIDSenderBtn senderBtns[16];
+    NSUInteger modFlags;
+    NSTimeInterval lastClickTime;
+    NSTimeInterval lastRightClickTime;
+    unsigned clickCount;
+    unsigned rightClickCount;
+    uint64_t tabletSenders[16];
+    int tabletSenderCount;
+    uint64_t mouseSenders[16];
+    int mouseSenderCount;
+} AppKitHIDState;
+
+static uint32_t appkit_hid_combine_buttons(AppKitHIDState *st, uint64_t sid, uint32_t btn) {
+    int slot = -1;
+    for(int i = 0; i < 16; i++) {
+        if(st->senderBtns[i].used && st->senderBtns[i].sid == sid) {
+            slot = i;
+            break;
+        }
+        if(!st->senderBtns[i].used && slot < 0)
+            slot = i;
     }
-    int _id = data->windowID;
-    if([senderBundle isEqualToString:@"com.edenos.Dock"]) {
-        NSMutableDictionary *md = [NSMutableDictionary new];
-        [md setObject:[NSNumber numberWithInt:pid] forKey:@"ProcessID"];
-        [md setObject:senderBundle forKey:@"BundleID"];
-        [md setObject:[NSNumber numberWithInt:_id] forKey:@"WindowID"];
-        [md setObject:[NSNumber numberWithInt:data->state] forKey:@"State"];
-        [[NSNotificationCenter defaultCenter]
-            postNotificationName:@"WSWindowDidChangeState" object:nil
-                          userInfo:md];
-        if(![senderBundle isEqualToString:@"com.edenos.Dock"])
-            return;
+    if(slot >= 0) {
+        st->senderBtns[slot].used = 1;
+        st->senderBtns[slot].sid = sid;
+        st->senderBtns[slot].btn = btn;
     }
-    NSWindow *window = [self windowWithWindowNumber:_id];
-    if(window == nil) {
-        NSLog(@"WINDOW_STATE: ID %u, not found in window list!", _id);
-        return;
+    uint32_t combined = 0;
+    for(int i = 0; i < 16; i++) {
+        if(st->senderBtns[i].used)
+            combined |= st->senderBtns[i].btn;
     }
-    [window processStateUpdate:data];
+    return combined;
 }
 
--(void)_handleActivationData:(NSDictionary *)boxed {
-    int active = [[boxed objectForKey:@"active"] intValue];
-    int windowID = [[boxed objectForKey:@"windowID"] intValue];
-    int pid = [[boxed objectForKey:@"pid"] intValue];
-    NSString *senderBundle = [boxed objectForKey:@"bundleID"];
-    NSLog(@"A13KEYDIAG activation active=%d winID=%d", active, windowID);
-    if(active == 1 && windowID != 0) {
-        NSWindow *win = [self windowWithWindowNumber:windowID];
-        if(win)
-            [win _showForActivation];
-    }
-    NSLog(@"A13KEYDIAG activationDone");
-    if(active && !_isActive)
-        [[NSNotificationCenter defaultCenter]
-            postNotificationName:NSApplicationWillBecomeActiveNotification
-                          object:self];
-    else if(!active && _isActive)
-        [[NSNotificationCenter defaultCenter]
-            postNotificationName:NSApplicationWillResignActiveNotification
-                          object:self];
-    _isActive = active;
-    [self _checkForAppActivation];
-
-    if([senderBundle isEqualToString:@"com.edenos.SystemUIServer"]) {
-        NSMutableDictionary *md = [NSMutableDictionary new];
-        [md setObject:[NSNumber numberWithInt:pid] forKey:@"ProcessID"];
-        [md setObject:senderBundle forKey:@"BundleID"];
-        [[NSNotificationCenter defaultCenter]
-            postNotificationName: (_isActive ? NSApplicationDidBecomeActiveNotification
-                                             : NSApplicationDidResignActiveNotification)
-                           object:nil
-                         userInfo:md];
-    } else {
-        [[NSNotificationCenter defaultCenter]
-            postNotificationName: (_isActive ? NSApplicationDidBecomeActiveNotification
-                                             : NSApplicationDidResignActiveNotification)
-                            object:self];
-    }
-}
-
--(void)machServiceLoop:(id)object {
-    //NSLog(@"starting mach service loop");
-    NSTimeInterval lastClickTime = 0;
-    NSTimeInterval lastRightClickTime = 0;
-    unsigned clickCount = 0;
-    unsigned rightClickCount = 0;
-    struct timespec ts;
-
-    /* One long-lived receive buffer for this service thread (Apple MIG). */
-    ReceiveMessage *msg = calloc(1, sizeof(ReceiveMessage));
-    while(1) {
-        mach_msg_return_t result = mach_msg((mach_msg_header_t *)msg, MACH_RCV_MSG, 0, sizeof(*msg),
-            _wsReplyPort, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
-        if(result != MACH_MSG_SUCCESS)
-            NSLog(@"mach_msg receive error 0x%x", result);
-        else {
-            switch(msg->header.msgh_id) {
-                case MSG_ID_INLINE:
-                    switch(msg->code) {
-                        case CODE_WINDOW_STATE: {
-                            if(msg->len != sizeof(struct wsRPCWindow)) {
-                                NSLog(@"Incorrect data size in window state change: %d vs %d",
-                                        msg->len, sizeof(struct wsRPCWindow));
-                                break;
-                            }
-                            /* A20: processStateUpdate mutates window state
-                             * (visible/mini/zoom/frame/style) and may post
-                             * notifications; Apple applies WS state on the
-                             * main thread. Doing it on the mach service
-                             * thread races main-thread draw/event handling
-                             * of the same windows (pool-drain crash family,
-                             * R22). Box a copy and hop to main thread. */
-                            {
-                                NSDictionary *boxed = [NSDictionary dictionaryWithObjectsAndKeys:
-                                    [NSData dataWithBytes:msg->data length:msg->len], @"data",
-                                    [NSNumber numberWithInt:msg->pid], @"pid",
-                                    [NSString stringWithCString:msg->bundleID], @"bundleID",
-                                    nil];
-                                [self performSelectorOnMainThread:@selector(_handleWindowStateData:)
-                                                       withObject:boxed
-                                                    waitUntilDone:NO];
-                            }
-                            break;
-                        }
-                        // and all of these should really use Quartz Event Services
-                        case CODE_INPUT_EVENT: {
-                            struct mach_event me;
-                            if(msg->len != sizeof(me)) {
-                                NSLog(@"Incorrect data size in input event: %d vs %d", msg->len, sizeof(me));
-                                break;
-                            }
-                            memcpy(&me, msg->data, msg->len);
-                            NSWindow *window = (me.windowID == 0)
-                                ? [self mainWindow]
-                                : [self windowWithWindowNumber:me.windowID];
-                            /* A24-H3 (A20-owned file, marker only): proves
-                             * the mach thread received and resolved a
-                             * mouse/key event before posting it. */
-                            if(getenv("A24_TRACE") != NULL &&
-                               (me.code == NSKeyDown || me.code == NSKeyUp ||
-                                me.code == NSLeftMouseDown || me.code == NSLeftMouseUp))
-                                NSLog(@"A24-H3 code=%d winID=%u win=%s keycode=%u charsIg=%s",
-                                      me.code, me.windowID,
-                                      window ? NSStringFromClass([window class]).UTF8String : "nil",
-                                      me.keycode, me.charsIg);
-
-                            // translate screen to window coords
-                            me.x -= [window frame].origin.x;
-                            me.y -= [window frame].origin.y;
-                            switch(me.code) {
-                                case NSKeyUp:
-                                case NSKeyDown: {
-                                    NSEvent *e = [NSEvent keyEventWithType:me.code
-                                                  location:NSMakePoint(me.x, me.y)
-                                             modifierFlags:me.mods
-                                                    window:window
-                                                characters:[[NSString alloc] initWithUTF8String:me.chars]
-                               charactersIgnoringModifiers:[[NSString alloc] initWithUTF8String:me.charsIg]
-                                                 isARepeat:me.repeat
-                                                   keyCode:me.keycode];
-                                    [_display postEvent:e atStart:NO];
-                                    break;
-                                }
-                                case NSMouseMoved:
-                                case NSMouseEntered:
-                                case NSMouseExited: {
-                                    NSEvent *e = [NSEvent mouseEventWithType:me.code
-                                                        location:NSMakePoint(me.x, me.y)
-                                               modifierFlags:me.mods
-                                                      window:window
-                                                      clickCount:0
-                                                      deltaX:me.dx
-                                                      deltaY:me.dy];
-                                    [_display postEvent:e atStart:NO];
-                                    break;
-                                }
-                                case NSLeftMouseDown:
-                                    clock_gettime(CLOCK_MONOTONIC, &ts);
-                                    lastClickTime = ts.tv_sec + ts.tv_nsec/1000000000;
-                                    clickCount++;
-                                case NSLeftMouseUp: {
-                                    clock_gettime(CLOCK_MONOTONIC, &ts);
-                                    NSTimeInterval now = ts.tv_sec + ts.tv_nsec/1000000000;
-                                    if((now - lastClickTime) > [_display doubleClickInterval])
-                                        clickCount = 0;
-
-                                    NSEvent *e = [NSEvent mouseEventWithType:me.code
-                                                    location:NSMakePoint(me.x, me.y)
-                                               modifierFlags:me.mods
-                                                      window:window
-                                                  clickCount:clickCount
-                                                      deltaX:me.dx
-                                                      deltaY:me.dy];
-                                    [_display postEvent:e atStart:NO];
-                                    break;
-                                }
-                                case NSLeftMouseDragged: {
-                                    NSEvent *e = [NSEvent mouseEventWithType:me.code
-                                                    location:NSMakePoint(me.x, me.y)
-                                               modifierFlags:me.mods
-                                                      window:window
-                                                  clickCount:0
-                                                      deltaX:me.dx
-                                                      deltaY:me.dy];
-                                    [_display postEvent:e atStart:NO];
-                                    break;
-                                }
-                                case NSRightMouseDown:
-                                    clock_gettime(CLOCK_MONOTONIC, &ts);
-                                    lastRightClickTime = ts.tv_sec + ts.tv_nsec/1000000000;
-                                    rightClickCount++;
-                                case NSRightMouseUp: {
-                                    clock_gettime(CLOCK_MONOTONIC, &ts);
-                                    NSTimeInterval now = ts.tv_sec + ts.tv_nsec/1000000000;
-                                    if((now - lastRightClickTime) > [_display doubleClickInterval])
-                                        rightClickCount = 0;
-
-                                    NSEvent *e = [NSEvent mouseEventWithType:me.code
-                                                    location:NSMakePoint(me.x, me.y)
-                                               modifierFlags:me.mods
-                                                      window:window
-                                                  clickCount:rightClickCount
-                                                      deltaX:me.dx
-                                                      deltaY:me.dy];
-                                    [_display postEvent:e atStart:NO];
-                                    break;
-                                }
-                                case NSRightMouseDragged: {
-                                    NSEvent *e = [NSEvent mouseEventWithType:me.code
-                                                    location:NSMakePoint(me.x, me.y)
-                                               modifierFlags:me.mods
-                                                      window:window
-                                                  clickCount:0
-                                                      deltaX:me.dx
-                                                      deltaY:me.dy];
-                                    [_display postEvent:e atStart:NO];
-                                    break;
-                                }
-                                case NSScrollWheel: {
-                                    /* Apple: type 22 is NSEventTypeScrollWheel
-                                     * (SDK NSEvent.h).  WS already delivers the
-                                     * host-matching sign (wheel-up -> +deltaY,
-                                     * sprint-6 A2 host probe).  Post into the
-                                     * normal pump so sendEvent: -> window ->
-                                     * hitTest view scrollWheel: -> NSResponder
-                                     * chain runs, matching AppKit. */
-                                    NSEvent *e = [NSEvent mouseEventWithType:me.code
-                                                    location:NSMakePoint(me.x, me.y)
-                                               modifierFlags:me.mods
-                                                      window:window
-                                                  clickCount:0
-                                                      deltaX:me.dx
-                                                      deltaY:me.dy];
-                                    [_display postEvent:e atStart:NO];
-                                    break;
-                                }
-                                default:
-                                    NSLog(@"Unhandled input event type %d", me.code);
-                                    break;
-                            }
-                            break;
-                        }
-                        case CODE_STATUS_ITEM_ADDED:
-                        {
-                uint32_t handle;
-                if(msg->len != sizeof(handle)) {
-                NSLog(@"weirdness detected! expected size %d, got %d", sizeof(handle), msg->len);
-                break;
-                }
-                memcpy(&handle, msg->data, sizeof(handle));
-                NSLog(@"ZMK DEBUG: status item added with handle %u", handle);
+static void appkit_hid_refresh_senders(AppKitHIDState *st) {
+    if(st == NULL || st->client == NULL)
+        return;
+    st->tabletSenderCount = 0;
+    st->mouseSenderCount = 0;
+    CFArrayRef services = IOHIDEventSystemClientCopyServices(st->client);
+    if(services == NULL)
+        return;
+    CFIndex n = CFArrayGetCount(services);
+    for(CFIndex i = 0; i < n; i++) {
+        IOHIDServiceClientRef s = (IOHIDServiceClientRef)CFArrayGetValueAtIndex(services, i);
+        if(s == NULL)
+            continue;
+        CFTypeRef pPage = IOHIDServiceClientCopyProperty(s, CFSTR("DeviceUsagePage"));
+        CFTypeRef pUsage = IOHIDServiceClientCopyProperty(s, CFSTR("DeviceUsage"));
+        CFTypeRef pReg = IOHIDServiceClientCopyProperty(s, CFSTR("RegistryID"));
+        CFTypeRef pProd = IOHIDServiceClientCopyProperty(s, CFSTR("Product"));
+        int page = 0, usage = 0;
+        int64_t regID = 0;
+        char prod[64] = "";
+        if(pPage && CFGetTypeID(pPage) == CFNumberGetTypeID())
+            CFNumberGetValue((CFNumberRef)pPage, kCFNumberIntType, &page);
+        if(pUsage && CFGetTypeID(pUsage) == CFNumberGetTypeID())
+            CFNumberGetValue((CFNumberRef)pUsage, kCFNumberIntType, &usage);
+        if(pReg && CFGetTypeID(pReg) == CFNumberGetTypeID())
+            CFNumberGetValue((CFNumberRef)pReg, kCFNumberSInt64Type, &regID);
+        if(pProd && CFGetTypeID(pProd) == CFStringGetTypeID())
+            CFStringGetCString((CFStringRef)pProd, prod, sizeof(prod), kCFStringEncodingUTF8);
+        if(pPage) CFRelease(pPage);
+        if(pUsage) CFRelease(pUsage);
+        if(pReg) CFRelease(pReg);
+        if(pProd) CFRelease(pProd);
+        if(regID != 0) {
+            if((strstr(prod, "Tablet") != NULL || page == 0x0D || usage == 4 || usage == 5) &&
+               st->tabletSenderCount < 16) {
+                st->tabletSenders[st->tabletSenderCount++] = (uint64_t)regID;
+            } else if((strstr(prod, "Mouse") != NULL || (page == 0x01 && usage == 2)) &&
+                      st->mouseSenderCount < 16) {
+                st->mouseSenders[st->mouseSenderCount++] = (uint64_t)regID;
             }
-                        case CODE_MENU_FOR_APP:
-                        {
-                            if([bundleID isEqualToString:@"com.edenos.SystemUIServer"]) {
-                                NSMutableData *data = [NSMutableData new];
-                                [data appendBytes:msg->data length:msg->len];
-
-                                NSObject *o = nil;
-                                @try {
-                                    o = [NSKeyedUnarchiver unarchiveObjectWithData:data];
-                                }
-                                @catch(NSException *localException) {
-                                    NSLog(@"%@",localException);
-                                }
-
-                                if(o == nil || [o isKindOfClass:[NSDictionary class]] == NO) {
-                                    NSLog(@"menuForApp: not a dictionary");
-                                    break;
-                                }
-                                if([(NSDictionary *)o objectForKey:@"MainMenu"] == nil) {
-                                    NSLog(@"menuForApp: missing MainMenu key");
-                                    break;
-                                }
-                                if(![[(NSDictionary *)o objectForKey:@"MainMenu"] isKindOfClass:[NSMenu class]]) {
-                                    NSLog(@"menuForApp: invalid menu class");
-                                    break;
-                                }
-
-                                NSMutableDictionary *md = [NSMutableDictionary new];
-                                [md setDictionary:(NSDictionary *)o];
-                                [md setObject:[NSNumber numberWithInt:msg->pid] forKey:@"ProcessID"];
-                                [md setObject:[NSString stringWithCString:msg->bundleID] forKey:@"BundleID"];
-
-                                [[NSNotificationCenter defaultCenter]
-                                    postNotificationName:@"NSMenuDidUpdate" object:nil
-                                    userInfo:md];
-                                [o release];
-                            }
-                            break;
-                        }
-                        case CODE_APP_EXITED:
-                        {
-                            if([bundleID isEqualToString:@"com.edenos.SystemUIServer"] ||
-                               [bundleID isEqualToString:@"com.edenos.Dock"]) {
-                                NSMutableDictionary *md = [NSMutableDictionary new];
-                                [md setObject:[NSNumber numberWithInt:msg->pid] forKey:@"ProcessID"];
-                                [md setObject:[NSString stringWithCString:msg->bundleID] forKey:@"BundleID"];
-                                [md setObject:[NSString stringWithCString:msg->data] forKey:@"Path"];
-
-                                [[NSNotificationCenter defaultCenter]
-                                    postNotificationName:@"NSApplicationDidQuit" object:nil
-                                    userInfo:md];
-                            }
-                            break;
-                        }
-                        case CODE_APP_LAUNCHED:
-                        {
-                            if([bundleID isEqualToString:@"com.edenos.Dock"]) {
-                                NSMutableDictionary *md = [NSMutableDictionary new];
-                                [md setObject:[NSNumber numberWithInt:msg->pid] forKey:@"ProcessID"];
-                                [md setObject:[NSString stringWithCString:msg->bundleID] forKey:@"BundleID"];
-                                [md setObject:[NSString stringWithCString:msg->data] forKey:@"Path"];
-
-                                [[NSNotificationCenter defaultCenter]
-                                    postNotificationName:@"NSApplicationDidLaunch" object:nil
-                                    userInfo:md];
-                            }
-                            break;
-                        }
-                        case CODE_ITEM_CLICKED:
-                        {
-                            int itemID;
-                            if(msg->len != sizeof(itemID)) {
-                                NSLog(@"weirdness detected! expected size %d, got %d", sizeof(itemID), msg->len);
-                                break;
-                            }
-                            memcpy(&itemID, msg->data, sizeof(itemID));
-                            NSMenuItem *item = itemWithTag(_mainMenu, itemID);
-                            if(item != nil)
-                                [self sendAction:[item action] to:[item target] from:item];
-                            else
-                                NSLog(@"Error: cannot find menu item with tag %d!", itemID);
-                            break;
-                        }
-                        case CODE_ACTIVATION_STATE:
-                        {
-                            struct mach_activation_data data;
-                            if(msg->len != sizeof(data)) {
-                                NSLog(@"weirdness detected! expected size %d, got %d", sizeof(data), msg->len);
-                                break;
-                            }
-                            memcpy(&data, msg->data, sizeof(data));
-                            /* A20: activation notifications and window
-                             * activation mutate AppKit state and invoke
-                             * observers; Apple posts them on the main
-                             * thread. The mach service thread must not do
-                             * this work directly (Terminal aborted when
-                             * observers ran on the mach thread): box the
-                             * data and hop to the main thread. */
-                            {
-                                NSDictionary *boxed = [NSDictionary dictionaryWithObjectsAndKeys:
-                                    [NSNumber numberWithInt:data.active], @"active",
-                                    [NSNumber numberWithInt:data.windowID], @"windowID",
-                                    [NSNumber numberWithInt:msg->pid], @"pid",
-                                    [NSString stringWithCString:msg->bundleID], @"bundleID",
-                                    nil];
-                                [self performSelectorOnMainThread:@selector(_handleActivationData:)
-                                                       withObject:boxed
-                                                    waitUntilDone:NO];
-                            }
-                            break;
-                        }
-                        case CODE_APP_HIDE:
-                        {
-                            [self hide:nil];
-                            break;
-                        }
-                        default:
-                            NSLog(@"Unknown message code %u from WS", msg->code);
-
-                    }
-                    break;
-            }
-            // we received _something_ so wake the main event loop in case we posted
-            if([self _wakeUp] < 0)
-                NSLog(@"Error waking runloop - write: %s", strerror(errno));
         }
     }
+    CFRelease(services);
+}
+
+static BOOL appkit_hid_sender_in_list(const uint64_t *list, int count, uint64_t sid) {
+    for(int i = 0; i < count; i++)
+        if(list[i] == sid)
+            return YES;
+    return NO;
+}
+
+static void appkit_hid_map_usage(uint32_t usage, BOOL shift, unsigned short *outKeyCode,
+                                 char *outChar, char *outCharIg) {
+    *outKeyCode = 0;
+    *outChar = 0;
+    *outCharIg = 0;
+    if(usage >= 0x04 && usage <= 0x1D) {
+        static const unsigned short letterKC[26] = {
+            0x00, 0x0B, 0x08, 0x02, 0x0E, 0x03, 0x05, 0x04, 0x22, 0x26,
+            0x28, 0x25, 0x2E, 0x2D, 0x1F, 0x23, 0x0C, 0x0F, 0x01, 0x11,
+            0x20, 0x09, 0x0D, 0x07, 0x10, 0x06
+        };
+        char base = (char)('a' + (usage - 0x04));
+        *outKeyCode = letterKC[usage - 0x04];
+        *outCharIg = base;
+        *outChar = shift ? (char)('A' + (usage - 0x04)) : base;
+        return;
+    }
+    if(usage >= 0x1E && usage <= 0x27) {
+        static const unsigned short numKC[10] = {
+            0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1A, 0x1C, 0x19, 0x1D
+        };
+        static const char numBase[10]  = { '1','2','3','4','5','6','7','8','9','0' };
+        static const char numShift[10] = { '!','@','#','$','%','^','&','*','(',')' };
+        *outKeyCode = numKC[usage - 0x1E];
+        *outCharIg = numBase[usage - 0x1E];
+        *outChar = shift ? numShift[usage - 0x1E] : numBase[usage - 0x1E];
+        return;
+    }
+    switch(usage) {
+        case 0x28: *outKeyCode = 0x24; *outChar = '\r';   *outCharIg = '\r';   break;
+        case 0x29: *outKeyCode = 0x35; *outChar = 0x1B;  *outCharIg = 0x1B;  break;
+        case 0x2A: *outKeyCode = 0x33; *outChar = 0x7F;  *outCharIg = 0x7F;  break;
+        case 0x2B: *outKeyCode = 0x30; *outChar = '\t';  *outCharIg = '\t';  break;
+        case 0x2C: *outKeyCode = 0x31; *outChar = ' ';   *outCharIg = ' ';   break;
+        case 0x2D: *outKeyCode = 0x1B; *outCharIg = '-'; *outChar = shift ? '_' : '-'; break;
+        case 0x2E: *outKeyCode = 0x18; *outCharIg = '='; *outChar = shift ? '+' : '='; break;
+        case 0x2F: *outKeyCode = 0x21; *outCharIg = '['; *outChar = shift ? '{' : '['; break;
+        case 0x30: *outKeyCode = 0x1E; *outCharIg = ']'; *outChar = shift ? '}' : ']'; break;
+        case 0x31: *outKeyCode = 0x2A; *outCharIg = '\\'; *outChar = shift ? '|' : '\\'; break;
+        case 0x33: *outKeyCode = 0x29; *outCharIg = ';'; *outChar = shift ? ':' : ';'; break;
+        case 0x34: *outKeyCode = 0x27; *outCharIg = '\''; *outChar = shift ? '"' : '\''; break;
+        case 0x35: *outKeyCode = 0x32; *outCharIg = '`'; *outChar = shift ? '~' : '`'; break;
+        case 0x36: *outKeyCode = 0x2B; *outCharIg = ','; *outChar = shift ? '<' : ','; break;
+        case 0x37: *outKeyCode = 0x2F; *outCharIg = '.'; *outChar = shift ? '>' : '.'; break;
+        case 0x38: *outKeyCode = 0x2C; *outCharIg = '/'; *outChar = shift ? '?' : '/'; break;
+        default: break;
+    }
+}
+
+-(NSWindow *)_windowForScreenPoint:(NSPoint)screenPt {
+    if(_menuBarWindow != nil && [_menuBarWindow isVisible] &&
+       NSPointInRect(screenPt, [_menuBarWindow frame])) {
+        return _menuBarWindow;
+    }
+    NSWindow *best = nil;
+    NSInteger bestLevel = NSIntegerMin;
+    NSArray *wins = [NSArray arrayWithArray:_windows];
+    for(NSInteger i = (NSInteger)[wins count] - 1; i >= 0; i--) {
+        NSWindow *w = [wins objectAtIndex:i];
+        if(![w isVisible] || [w ignoresMouseEvents])
+            continue;
+        if(NSPointInRect(screenPt, [w frame])) {
+            NSInteger lvl = [w level];
+            if(best == nil || lvl >= bestLevel) {
+                best = w;
+                bestLevel = lvl;
+            }
+        }
+    }
+    return best;
+}
+
+static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHIDEventRef event) {
+    (void)target;
+    (void)sender;
+    AppKitHIDState *st = (AppKitHIDState *)refcon;
+    if(st == NULL || st->app == nil || event == NULL)
+        return;
+
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSApplication *app = st->app;
+    NSDisplay *disp = (st->display != nil) ? st->display : [NSDisplay currentDisplay];
+    CGDirectDisplayID did = SLMainDisplayID();
+    double dispW = (did != 0) ? (double)SLDisplayPixelsWide(did) : 800.0;
+    double dispH = (did != 0) ? (double)SLDisplayPixelsHigh(did) : 600.0;
+    if(dispW <= 0.0) dispW = 800.0;
+    if(dispH <= 0.0) dispH = 600.0;
+
+    IOHIDEventType type = IOHIDEventGetType(event);
+    uint64_t sid = IOHIDEventGetSenderID(event);
+    BOOL posted = NO;
+
+    if(type == kIOHIDEventTypePointer) {
+        double rx = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerX);
+        double ry = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerY);
+        uint32_t rawBtn = (uint32_t)IOHIDEventGetIntegerValue(event, kIOHIDEventFieldPointerButtonMask);
+        uint32_t btnMask = appkit_hid_combine_buttons(st, sid, rawBtn);
+
+        BOOL isAbs = appkit_hid_sender_in_list(st->tabletSenders, st->tabletSenderCount, sid);
+        BOOL isRel = appkit_hid_sender_in_list(st->mouseSenders, st->mouseSenderCount, sid);
+        if(!isAbs && !isRel && sid != 0) {
+            appkit_hid_refresh_senders(st);
+            isAbs = appkit_hid_sender_in_list(st->tabletSenders, st->tabletSenderCount, sid);
+            isRel = appkit_hid_sender_in_list(st->mouseSenders, st->mouseSenderCount, sid);
+        }
+        if(!isAbs && !isRel && rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0 && (rx != 0.0 || ry != 0.0))
+            isAbs = YES;
+
+        if(!st->curInitialized && !isAbs) {
+            st->curX = dispW * 0.5;
+            st->curY = dispH * 0.5;
+            st->curInitialized = YES;
+        }
+        double oldX = st->curX;
+        double oldY = st->curY;
+        if(isAbs) {
+            if(rx != 0.0 || ry != 0.0 || !st->curInitialized || btnMask == st->prevBtnMask) {
+                st->curX = rx * dispW;
+                st->curY = ry * dispH;
+                st->curInitialized = YES;
+            }
+        } else {
+            st->curX += rx;
+            st->curY += ry;
+        }
+        if(st->curX < 0.0) st->curX = 0.0;
+        if(st->curY < 0.0) st->curY = 0.0;
+        if(st->curX >= dispW) st->curX = dispW - 1.0;
+        if(st->curY >= dispH) st->curY = dispH - 1.0;
+
+        double dx = st->curX - oldX;
+        double dy = st->curY - oldY;
+        NSPoint screenPt = NSMakePoint(st->curX, dispH - st->curY);
+        [disp _setMouseLocation:screenPt];
+
+        NSWindow *win = [app _windowForScreenPoint:screenPt];
+        if(win == nil) win = [app keyWindow];
+        if(win == nil) win = [app mainWindow];
+        NSPoint loc = (win != nil)
+            ? NSMakePoint(screenPt.x - [win frame].origin.x, screenPt.y - [win frame].origin.y)
+            : screenPt;
+
+        uint32_t prev = st->prevBtnMask;
+        st->prevBtnMask = btnMask;
+
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        NSTimeInterval now = (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+
+        if(!(prev & 1) && (btnMask & 1)) {
+            if((now - st->lastClickTime) > [disp doubleClickInterval])
+                st->clickCount = 1;
+            else
+                st->clickCount++;
+            st->lastClickTime = now;
+            NSEvent *e = [NSEvent mouseEventWithType:NSLeftMouseDown
+                                            location:loc
+                                       modifierFlags:st->modFlags
+                                              window:win
+                                          clickCount:st->clickCount
+                                              deltaX:dx
+                                              deltaY:dy];
+            [disp postEvent:e atStart:NO];
+            posted = YES;
+        } else if((prev & 1) && !(btnMask & 1)) {
+            NSEvent *e = [NSEvent mouseEventWithType:NSLeftMouseUp
+                                            location:loc
+                                       modifierFlags:st->modFlags
+                                              window:win
+                                          clickCount:st->clickCount
+                                              deltaX:dx
+                                              deltaY:dy];
+            [disp postEvent:e atStart:NO];
+            posted = YES;
+        } else if(!(prev & 2) && (btnMask & 2)) {
+            if((now - st->lastRightClickTime) > [disp doubleClickInterval])
+                st->rightClickCount = 1;
+            else
+                st->rightClickCount++;
+            st->lastRightClickTime = now;
+            NSEvent *e = [NSEvent mouseEventWithType:NSRightMouseDown
+                                            location:loc
+                                       modifierFlags:st->modFlags
+                                              window:win
+                                          clickCount:st->rightClickCount
+                                              deltaX:dx
+                                              deltaY:dy];
+            [disp postEvent:e atStart:NO];
+            posted = YES;
+        } else if((prev & 2) && !(btnMask & 2)) {
+            NSEvent *e = [NSEvent mouseEventWithType:NSRightMouseUp
+                                            location:loc
+                                       modifierFlags:st->modFlags
+                                              window:win
+                                          clickCount:st->rightClickCount
+                                              deltaX:dx
+                                              deltaY:dy];
+            [disp postEvent:e atStart:NO];
+            posted = YES;
+        } else if(dx != 0.0 || dy != 0.0) {
+            NSEventType mt = (btnMask & 1) ? NSLeftMouseDragged :
+                             ((btnMask & 2) ? NSRightMouseDragged : NSMouseMoved);
+            NSEvent *e = [NSEvent mouseEventWithType:mt
+                                            location:loc
+                                       modifierFlags:st->modFlags
+                                              window:win
+                                          clickCount:0
+                                              deltaX:dx
+                                              deltaY:dy];
+            [disp postEvent:e atStart:NO];
+            posted = YES;
+        }
+    } else if(type == kIOHIDEventTypeKeyboard) {
+        CFIndex page = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardUsagePage);
+        CFIndex usage = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardUsage);
+        CFIndex down = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardDown);
+        if(page == 0x07) {
+            NSUInteger modBit = 0;
+            switch((uint32_t)usage) {
+                case 0xE0: case 0xE4: modBit = NSControlKeyMask; break;
+                case 0xE1: case 0xE5: modBit = NSShiftKeyMask; break;
+                case 0xE2: case 0xE6: modBit = NSAlternateKeyMask; break;
+                case 0xE3: case 0xE7: modBit = NSCommandKeyMask; break;
+                default: break;
+            }
+            NSWindow *win = [app keyWindow];
+            if(win == nil) win = [app mainWindow];
+            if(win == nil) {
+                NSArray *wins = [app windows];
+                for(NSUInteger i = 0; i < [wins count]; i++) {
+                    NSWindow *cand = [wins objectAtIndex:i];
+                    if([cand isVisible] && [cand canBecomeKeyWindow]) {
+                        win = cand;
+                        break;
+                    }
+                }
+            }
+            if(modBit != 0) {
+                if(down)
+                    st->modFlags |= modBit;
+                else
+                    st->modFlags &= ~modBit;
+                [disp _setModifierFlags:st->modFlags];
+                NSEvent *e = [NSEvent keyEventWithType:NSFlagsChanged
+                                              location:NSZeroPoint
+                                         modifierFlags:st->modFlags
+                                                window:win
+                                            characters:@""
+                           charactersIgnoringModifiers:@""
+                                             isARepeat:NO
+                                               keyCode:0];
+                [disp postEvent:e atStart:NO];
+                posted = YES;
+            } else {
+                unsigned short kc = 0;
+                char ch = 0, chIg = 0;
+                BOOL shift = (st->modFlags & NSShiftKeyMask) != 0;
+                appkit_hid_map_usage((uint32_t)usage, shift, &kc, &ch, &chIg);
+                char s1[2] = { ch, 0 };
+                char s2[2] = { chIg, 0 };
+                NSString *chars = ch ? [NSString stringWithUTF8String:s1] : @"";
+                NSString *charsIg = chIg ? [NSString stringWithUTF8String:s2] : @"";
+                NSEvent *e = [NSEvent keyEventWithType:(down ? NSKeyDown : NSKeyUp)
+                                              location:NSZeroPoint
+                                         modifierFlags:st->modFlags
+                                                window:win
+                                            characters:chars
+                           charactersIgnoringModifiers:charsIg
+                                             isARepeat:NO
+                                               keyCode:kc];
+                [disp postEvent:e atStart:NO];
+                posted = YES;
+            }
+        }
+    }
+
+    if(posted)
+        [app _wakeUp];
+    [pool release];
+}
+
+-(void)hidEventLoop:(id)object {
+    (void)object;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    IOHIDEventSystemClientRef client = IOHIDEventSystemClientCreateWithType(
+        kCFAllocatorDefault, kIOHIDEventSystemClientTypeMonitor, NULL);
+    if(client == NULL) {
+        NSLog(@"AppKit: IOHIDEventSystemClientCreateWithType returned NULL (com.apple.iohideventsystem unavailable)");
+        [pool release];
+        return;
+    }
+    _hidClient = client;
+
+    AppKitHIDState *st = (AppKitHIDState *)calloc(1, sizeof(AppKitHIDState));
+    st->app = self;
+    st->display = _display;
+    st->client = client;
+
+    appkit_hid_refresh_senders(st);
+
+    IOHIDEventSystemClientRegisterEventCallback(client, appkit_iohid_callback, self, st);
+    IOHIDEventSystemClientScheduleWithRunLoop(client, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode);
+    [pool release];
+    CFRunLoopRun();
 }
 
 /* Each event notification is 2 chars. Don't read more! */
@@ -578,13 +592,17 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
 }
 
 -(int)_wakeUp {
-    return(write(_machEventPipe[1], "\n", 2));
+    if(_machEventPipe[1] < 0)
+        return -1;
+    int r = (int)write(_machEventPipe[1], "\n", 2);
+    return r;
 }
 
 -init {
     if(NSApp)
         NSAssert(!NSApp, @"NSApplication is a singleton");
     NSApp=[self retain];
+    signal(SIGPIPE, SIG_IGN);
 
     if(pipe(_machEventPipe) != 0) {
         NSLog(@"pipe: %s", strerror(errno));
@@ -594,87 +612,46 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
             [[NSSocket_bsd socketWithDescriptor:_machEventPipe[0]] retain]] retain];
     [_inputSource setSelectEventMask:NSSelectReadEvent];
 
-    //[NSRunLoop mainRunLoop];
     [NSRunLoop currentRunLoop];
 
-    // Create a port with send/receive rights that communicates with WindowServer
-    mach_port_t task = mach_task_self();
-    if(mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &_wsReplyPort) != KERN_SUCCESS ||
-        mach_port_insert_right(task, _wsReplyPort, _wsReplyPort, MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS) {
-        NSLog(@"Failed to allocate mach_port _wsReplyPort");
-        exit(1);
-    }
-    [NSThread detachNewThreadSelector:@selector(machServiceLoop:) toTarget:self withObject:nil];
-
-   _wsSvcPort = MACH_PORT_NULL;
-
-   _display=[[NSDisplay currentDisplay] retain];
-
-   _windows=[[NSMutableArray new] retain];
-   _mainMenu=nil;
+    _hidClient = NULL;
+    _menuBarWindow = nil;
+    _display=[[NSDisplay currentDisplay] retain];
+    _windows=[[NSMutableArray new] retain];
+    _mainMenu=nil;
 
     NSBundle *mainBundle = [NSBundle mainBundle];
-
-   // don't try to find the service if this is the app that provides it...
-   bundleID = [mainBundle bundleIdentifier];
+    bundleID = [[mainBundle bundleIdentifier] retain];
     if(bundleID == nil)
-        bundleID = [NSString stringWithFormat:@"unix.%u", getpid()];
-   if(!([bundleID isEqualToString:@"com.edenos.WindowServer"])) {
-        NSLog(@"Finding service %s (%u)", WINDOWSERVER_SVC_NAME, bootstrap_port);
-        if(bootstrap_look_up(bootstrap_port, WINDOWSERVER_SVC_NAME, &_wsSvcPort) != KERN_SUCCESS) {
-            NSLog(@"Failed to locate service");
-            return nil;
-        }
+        bundleID = [[NSString stringWithFormat:@"unix.%u", getpid()] retain];
 
-        // register this app with WindowServer so we get events
-        PortMessage *msg = WsAppPortMessage();
-        msg->header.msgh_remote_port = _wsSvcPort;
-        msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, MACH_MSGH_BITS_COMPLEX);
-        msg->header.msgh_id = MSG_ID_PORT;
-        msg->header.msgh_size = sizeof(*msg);
-        msg->msgh_descriptor_count = 1;
-        msg->descriptor.type = MACH_MSG_PORT_DESCRIPTOR;
-        msg->descriptor.name = _wsReplyPort;
-        msg->descriptor.disposition = MACH_MSG_TYPE_MAKE_SEND;
-        msg->pid = getpid();
-        strncpy(msg->bundleID, [bundleID cString], sizeof(msg->bundleID));
+    (void)SLSMainConnectionID();
+    [NSThread detachNewThreadSelector:@selector(hidEventLoop:) toTarget:self withObject:nil];
 
-        int ret = 0;
-        if((ret = WsAppSend(msg, sizeof(*msg), 2000)) != MACH_MSG_SUCCESS)
-            NSLog(@"Failed to register with WS: mach_msg error 0x%x", ret);
-   }
+    _dockTile=[[NSDockTile alloc] initWithOwner:self];
+    _modalStack=[NSMutableArray new];
+    _lock=NSZoneMalloc(NULL,sizeof(pthread_mutex_t));
+    pthread_mutex_init(_lock,NULL);
 
-   _dockTile=[[NSDockTile alloc] initWithOwner:self];
-   _modalStack=[NSMutableArray new];
-
-   _lock=NSZoneMalloc(NULL,sizeof(pthread_mutex_t));
-
-   pthread_mutex_init(_lock,NULL);
-
-   // We can't display the splash until WindowServer gives us a real display to use. This will
-   // come as a mach msg processed by the service loop. Keep polling display until it is ready
-   // FIXME: need a timeout here?
-    //NSLog(@"waiting for display to become ready");
-    while([_display isReady] == NO) {
-        usleep(10000);
-    }
-
+    _isActive = YES;
     [self _showSplashImage];
-
-   return NSApp;
+    return NSApp;
 }
 
 -(NSSelectInputSource *)inputSource {
     return _inputSource;
 }
 
-// private internal method (also used by Dock)
 -(mach_port_t)_wsServicePort {
-    return _wsSvcPort;
+    return MACH_PORT_NULL;
 }
 
 -(void)dealloc {
-    mach_port_deallocate(mach_task_self(),_wsReplyPort);
+    if(_menuBarWindow != nil) {
+        [_menuBarWindow close];
+        [_menuBarWindow release];
+        _menuBarWindow = nil;
+    }
     [super dealloc];
 }
 
@@ -692,6 +669,9 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
 }
 
 -(NSWindow *)windowWithWindowNumber:(NSInteger)number {
+   if(_menuBarWindow != nil && (uint32_t)[_menuBarWindow windowNumber] == (uint32_t)number)
+    return _menuBarWindow;
+
    int i,count=[_windows count];
 
    for(i=0;i<count;i++){
@@ -885,12 +865,12 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    [_mainMenu autorelease];
    _mainMenu=[menu retain];
 
-   // ensure we have an "Apple" (application) menu
-   if([_mainMenu _menuWithName:@"NSAppleMenu"] == nil) {
+   // ensure we have an "Apple" (application) menu when none was provided
+   if(_mainMenu != nil && [_mainMenu numberOfItems] == 0) {
      NSString *appName = [[NSProcessInfo processInfo] processName];
-     NSMenuItem *appleMenuItem = [[NSMenuItem new] retain];
+     NSMenuItem *appleMenuItem = [[NSMenuItem new] autorelease];
      [appleMenuItem setTitle:appName];
-     NSMenu *appleMenu = [[[NSMenu alloc] initApplicationMenu:appName] retain];
+     NSMenu *appleMenu = [[[NSMenu alloc] initApplicationMenu:appName] autorelease];
      [appleMenuItem setSubmenu:appleMenu];
      [_mainMenu insertItem:appleMenuItem atIndex:0];
    }
@@ -924,121 +904,48 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     }
 }
 
--(void)sendMenusToWindowServer {
+-(void)_updateMenuBarWindow {
     if(_mainMenu == nil)
         return;
+    CGDirectDisplayID did = SLMainDisplayID();
+    CGFloat dispW = (did != 0) ? (CGFloat)SLDisplayPixelsWide(did) : 1280.0;
+    CGFloat dispH = (did != 0) ? (CGFloat)SLDisplayPixelsHigh(did) : 800.0;
+    if(dispW <= 0) dispW = 1280.0;
+    if(dispH <= 0) dispH = 800.0;
+    CGFloat barH = 24.0;
+    NSRect barFrame = NSMakeRect(0.0, dispH - barH, dispW, barH);
 
-    _tagAllMenus(_mainMenu, 1);
-    NSMenu *menuCopy = [_mainMenu copy];
-    [self _menuEnumerateAndChange:menuCopy];
-
-    NSDictionary *dict = [NSDictionary
-        dictionaryWithObjects:@[menuCopy]
-        forKeys:@[@"MainMenu"]];
-
-    NSData *d = [NSKeyedArchiver archivedDataWithRootObject:dict];
-
-    Message *msg = WsAppMessage();
-    msg->header.msgh_remote_port = _wsSvcPort;
-    msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-    msg->header.msgh_id = MSG_ID_INLINE;
-    msg->header.msgh_size = sizeof(*msg);
-    msg->code = CODE_MENU_FOR_APP;
-    msg->pid = getpid();
-    strncpy(msg->bundleID, [bundleID UTF8String], sizeof(msg->bundleID));
-    int len = MIN([d length], sizeof(msg->data));
-    memcpy(msg->data, [d bytes], len);
-    msg->len = len;
-
-    if(WsAppSendMessage(msg, 1000) != MACH_MSG_SUCCESS)
-        NSLog(@"Failed to send menus to WS");
-
-    /* Z0: also send a compact list of the top-level menu titles so
-     * WindowServer can draw the single global menu bar (Apple draws one
-     * menu bar owned by SystemUIServer; ravyn folds that into WS).  The
-     * first title is the app name (setMainMenu: inserts it at index 0),
-     * which Apple renders bold in the menu bar. */
-    NSMutableArray *titles = [NSMutableArray array];
-    NSArray *menuItems = [_mainMenu itemArray];
-    for(NSUInteger mi = 0; mi < [menuItems count]; ++mi) {
-        NSString *t = [[menuItems objectAtIndex:mi] title];
-        if([t length] > 0)
-            [titles addObject:t];
+    if(_menuBarWindow == nil) {
+        _menuBarWindow = [[NSWindow alloc] initWithContentRect:barFrame
+                                                     styleMask:(NSBorderlessWindowMask | NSAppKitPrivateWindow)
+                                                       backing:NSBackingStoreBuffered
+                                                         defer:NO];
+        [_menuBarWindow setLevel:NSMainMenuWindowLevel];
+        [_menuBarWindow setOpaque:YES];
+        [_menuBarWindow setHasShadow:NO];
+        [_menuBarWindow setReleasedWhenClosed:NO];
+        NSMenuBarView *barView = [[[NSMenuBarView alloc] initWithMenu:_mainMenu] autorelease];
+        [barView setFrame:NSMakeRect(0.0, 0.0, dispW, barH)];
+        [_menuBarWindow setContentView:barView];
+    } else {
+        NSMenuBarView *barView = (NSMenuBarView *)[_menuBarWindow contentView];
+        [barView setMenu:_mainMenu];
     }
-    NSString *joined = [titles componentsJoinedByString:@"\n"];
-    NSData *barData = [joined dataUsingEncoding:NSUTF8StringEncoding];
-    Message *barMsg = WsAppMessage();
-    barMsg->header.msgh_remote_port = _wsSvcPort;
-    barMsg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-    barMsg->header.msgh_id = MSG_ID_INLINE;
-    barMsg->header.msgh_size = sizeof(*barMsg);
-    barMsg->code = CODE_MENU_BAR_TITLES;
-    barMsg->pid = getpid();
-    strncpy(barMsg->bundleID, [bundleID UTF8String], sizeof(barMsg->bundleID));
-    int barLen = MIN([barData length], sizeof(barMsg->data));
-    memcpy(barMsg->data, [barData bytes], barLen);
-    barMsg->len = barLen;
-    {
-        kern_return_t barRet = WsAppSendMessage(barMsg, 1000);
-        if(barRet != MACH_MSG_SUCCESS)
-            NSLog(@"Failed to send menu-bar titles to WS (ret 0x%x)", barRet);
-    }
+    [_menuBarWindow setFrame:barFrame display:YES];
+    [_menuBarWindow orderFront:nil];
+    [_menuBarWindow display];
+}
 
-    [menuCopy release];
-    /* archivedDataWithRootObject: returns an autoreleased NSData (Foundation
-     * NSKeyedArchiver.m builds it with [NSMutableData data]); releasing it
-     * here over-releases and corrupts the autorelease pool, crashing every
-     * app that sets a main menu when the pool drains at exit. */
+-(void)sendMenusToWindowServer {
+    [self _updateMenuBarWindow];
 }
 
 - (void)addRecentItem:(NSURL *)url {
-    Message *msg = WsAppMessage();
-    msg->header.msgh_remote_port = _wsSvcPort;
-    msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-    msg->header.msgh_id = MSG_ID_INLINE;
-    msg->header.msgh_size = sizeof(*msg);
-    msg->code = CODE_ADD_RECENT_ITEM;
-    strncpy(msg->data, [[url absoluteString] UTF8String], sizeof(msg->data));
-    msg->len = strlen(msg->data);
-
-    if(WsAppSendMessage(msg, 1000) != MACH_MSG_SUCCESS)
-        NSLog(@"Failed to send recent item to WS");
+    (void)url;
 }
 
 - (void)_addStatusItem:(NSStatusItem *)item {
-    Message *msg = WsAppMessage();
-    msg->header.msgh_remote_port = _wsSvcPort;
-    msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-    msg->header.msgh_id = MSG_ID_INLINE;
-    msg->header.msgh_size = sizeof(*msg);
-    msg->code = CODE_ADD_STATUS_ITEM;
-
-    NSNumber *pid = [NSNumber numberWithUnsignedInt:getpid()];
-    NSDictionary *dict = [NSDictionary
-        dictionaryWithObjects:@[item,pid]
-        forKeys:@[@"StatusItem",@"ProcessID"]];
-    NSData *d = [NSKeyedArchiver archivedDataWithRootObject:dict];
-    NSObject *o = nil;
-    @try {
-    o = [NSKeyedUnarchiver unarchiveObjectWithData:d];
-    }
-    @catch(NSException *localException) {
-    NSLog(@"%@",localException);
-    }
-
-    if([d length] > sizeof(msg->data)) {
-    NSLog(@"Failed to send NSStatusItem to WS: overflow");
-    free(msg);
-    return;
-    }
-
-    memcpy(msg->data, [d bytes], [d length]);
-    msg->len = [d length];
-    [d release];
-    [dict release];
-
-    if(WsAppSendMessage(msg, 2000) != MACH_MSG_SUCCESS)
-        NSLog(@"Failed to send NSStatusItem to WS");
+    (void)item;
 }
 
 -(void)setMenu:(NSMenu *)menu {
@@ -1297,11 +1204,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 
     [self _checkForReleasedWindows];
     [self _checkForTerminate];
-    NSLog(@"A13KEYDIAG runBeforePoolRelease");
-    if (getenv("A13_POOLPRINT") != NULL)
-        _objc_autoreleasePoolPrint();
     [pool release];
-    NSLog(@"A13KEYDIAG runAfterPoolRelease");
    }while(_isRunning);
 }
 
@@ -1355,6 +1258,13 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    if([event type]==NSLeftMouseDown && [self _handleMenuBarMouseDown:event])
     return;
 
+   if([event type]==NSLeftMouseDown){
+    NSWindow *w=[event window];
+    if(w!=nil && w!=_menuBarWindow && [w canBecomeKeyWindow] && w!=[self keyWindow]){
+     [w makeKeyAndOrderFront:self];
+    }
+   }
+
    if([event type]==NSKeyDown){
     unsigned modifierFlags=[event modifierFlags];
 
@@ -1363,10 +1273,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
       return;
    }
 
-   NSLog(@"A13KEYDIAG sendEvent type=%d win=%s", (int)[event type],
-         [[event window] ? NSStringFromClass([[event window] class]) : @"nil" UTF8String]);
    [[event window] sendEvent:event];
-   NSLog(@"A13KEYDIAG sendEventDone type=%d", (int)[event type]);
 }
 
 // This method is used by NSWindow
@@ -1415,7 +1322,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    if(nextEvent!=nil){
     pthread_mutex_lock(_lock);
      [_currentEvent release];
-     _currentEvent=nextEvent;
+     _currentEvent=[nextEvent retain];
     pthread_mutex_unlock(_lock);
    }
 
@@ -1567,7 +1474,28 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 }
 
 -(void)activateIgnoringOtherApps:(BOOL)flag {
-   NSUnimplementedMethod();
+   (void)flag;
+   BOOL wasActive = _isActive;
+   if(!wasActive) {
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationWillBecomeActiveNotification object:self];
+    _isActive = YES;
+   }
+   [self _checkForAppActivation];
+   NSWindow *key = [self keyWindow];
+   if(key == nil) {
+    NSArray *wins = [NSArray arrayWithArray:_windows];
+    for(NSInteger i = (NSInteger)[wins count] - 1; i >= 0; i--) {
+     NSWindow *w = [wins objectAtIndex:i];
+     if(w != _menuBarWindow && [w isVisible] && [w canBecomeKeyWindow]) {
+      key = w;
+      break;
+     }
+    }
+   }
+   if(key != nil && [key isVisible])
+    [key makeKeyAndOrderFront:self];
+   if(!wasActive)
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidBecomeActiveNotification object:self];
 }
 
 -(void)deactivate {
@@ -2037,21 +1965,6 @@ standardAboutPanel] retain];
 
 -(void)_windowDidBecomeActive:(NSWindow *)window {
     if(![self isActiveExcludingWindow:window]){
-        if(_wsSvcPort) {
-            Message *msg = WsAppMessage();
-            msg->header.msgh_remote_port = _wsSvcPort;
-            msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-            msg->header.msgh_id = MSG_ID_INLINE;
-            msg->header.msgh_size = sizeof(*msg);
-            msg->code = CODE_APP_BECAME_ACTIVE;
-
-            unsigned int pid = getpid();
-            msg->len = sizeof(pid);
-            memcpy(msg->data, &pid, msg->len);
-
-            if(WsAppSendMessage(msg, 1000) != MACH_MSG_SUCCESS)
-                NSLog(@"Failed to send activation state to WS");
-        }
         [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidBecomeActiveNotification object:self];
    }
 }
@@ -2064,21 +1977,6 @@ standardAboutPanel] retain];
 
 -(void)_windowDidBecomeDeactive:(NSWindow *)window {
     if(![self isActive]){
-        if(_wsSvcPort) {
-            Message *msg = WsAppMessage();
-            msg->header.msgh_remote_port = _wsSvcPort;
-            msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-            msg->header.msgh_id = MSG_ID_INLINE;
-            msg->header.msgh_size = sizeof(*msg);
-            msg->code = CODE_APP_BECAME_INACTIVE;
-
-            unsigned int pid = getpid();
-            msg->len = sizeof(pid);
-            memcpy(msg->data, &pid, msg->len);
-
-            if(WsAppSendMessage(msg, 1000) != MACH_MSG_SUCCESS)
-                NSLog(@"Failed to send activation state to WS");
-        }
         // Exposed menus are running tight event tracking loops and would remain visible when the app deactivates (making
         // the UI less than community minded) - unfortunately because they're in these tracking loops they're waiting
         // on events and even though they could receive the notification sent here they can't deal with it until an event is

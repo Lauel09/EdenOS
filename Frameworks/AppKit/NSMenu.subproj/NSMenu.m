@@ -491,9 +491,10 @@ static BOOL _menuBarVisible=YES;
    if([_delegate respondsToSelector:@selector(menuWillOpen:)])
     [_delegate menuWillOpen:self];
 
+   BOOL sawUpOutside = NO;
    while(_isTracking){
     NSEvent *event=[NSApp nextEventMatchingMask:
-        (NSLeftMouseUpMask|NSLeftMouseDraggedMask|NSMouseMovedMask)
+        (NSLeftMouseDownMask|NSLeftMouseUpMask|NSLeftMouseDraggedMask|NSMouseMovedMask)
         untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]
         inMode:NSEventTrackingRunLoopMode dequeue:YES];
 
@@ -515,9 +516,21 @@ static BOOL _menuBarVisible=YES;
      [window display];
 
     if(event!=nil && [event type]==NSLeftMouseUp){
-     if(item!=nil && [item isEnabled])
+     if(item!=nil && [item isEnabled]){
       selected=YES;
+      break;
+     }
+     if(!sawUpOutside){
+      /* Standard macOS click-open menu: release on menu bar keeps menu open
+       * so a subsequent click selects an item or dismisses it. */
+      sawUpOutside=YES;
+      continue;
+     }
      break;
+    }
+    if(event!=nil && [event type]==NSLeftMouseDown && sawUpOutside){
+     if(item==nil)
+      break;
     }
    }
 
