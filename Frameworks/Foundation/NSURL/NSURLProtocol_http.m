@@ -148,12 +148,26 @@ enum {
    [_headers setObject:value forKey:normalized];
 }
 
+-(NSString *)_headerValueForKey:(NSString *)target {
+   for (NSString *k in _headers) {
+    if ([k caseInsensitiveCompare:target] == NSOrderedSame)
+     return [_headers objectForKey:k];
+   }
+   return nil;
+}
+
 -(BOOL)contentIsChunked {
-   return [[_headers objectForKey:@"Transfer-Encoding"] isEqual:@"chunked"];
+   NSString *te = [self _headerValueForKey:@"Transfer-Encoding"];
+   if (te == nil)
+    return NO;
+   return ([te rangeOfString:@"chunked" options:NSCaseInsensitiveSearch].location != NSNotFound);
 }
 	
 -(NSInteger)contentLength {
-   return [[_headers objectForKey:@"Content-Length"] integerValue];
+   NSString *cl = [self _headerValueForKey:@"Content-Length"];
+   if (cl == nil)
+    return -1;
+   return [cl integerValue];
 }
 
 -(void)didFinishLoading {
@@ -182,9 +196,15 @@ enum {
     return;
 
    if([data length]==0){
+    if(_state < STATE_waitingForLastLF && _statusCode == 0){
+     NSError *err = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNetworkConnectionLost userInfo:nil];
+     [self stopLoading];
+     [_client URLProtocol:self didFailWithError:err];
+     return;
+    }
     [self didFinishLoading];
     return;
-}
+   }
 
    if(_state==STATE_entity_body){
     [self didLoadData:data];
@@ -322,7 +342,7 @@ enum {
        _totalContentReceived=0;
        _state=STATE_entity_body_check_for_lf;
        rangeAction=advanceLocationToCurrent;
-		  }
+      }
       break;
 
      case STATE_waitingForChunkSize:
@@ -334,8 +354,8 @@ enum {
        _chunkSize=_chunkSize*16+(code-'A')+10;
       else if(code=='\015')
        _state=STATE_waitingForChunkSizeLF;
-      else{
-NSLog(@"parse error %d %o",__LINE__,code);
+      else if(code==';' || code==' ' || code=='\t'){
+       /* ignore chunk extension / OWS */
       }
       break;
 
@@ -344,16 +364,11 @@ NSLog(@"parse error %d %o",__LINE__,code);
        if(_chunkSize==0){
         [self didFinishLoading];
         return;
-NSLog(@"zero chunk");
        }
        else {
-NSLog(@"chunk=%d",(long)_chunkSize);
         _state=STATE_waitingForChunkCompletion;
         rangeAction=advanceLocationToNext;
        }
-      }
-      else {
-NSLog(@"parse error %d",__LINE__);
       }
       break;
 
@@ -361,19 +376,16 @@ NSLog(@"parse error %d",__LINE__);
       if(_range.length==_chunkSize){
        _state=STATE_waitingForChunkCompletionLF;
        _chunkSize=0;
-       if(code=='\015')
-        NSLog(@"got cr");
-		  NSLog(@"chunk done");
        [self didLoadData:[NSData dataWithBytes:_bytes+_range.location length:_range.length]];
-	   _range.location=NSMaxRange(_range);
-	   _range.length=0;
+       rangeAction=advanceLocationToNext;
       }
       break;
 
      case STATE_waitingForChunkCompletionLF:
-       if(code=='\012')
-        NSLog(@"got lf");
-      _state=STATE_waitingForChunkSize;
+      if(code=='\012'){
+       _state=STATE_waitingForChunkSize;
+       rangeAction=advanceLocationToNext;
+      }
       break;
 
      case STATE_entity_body_check_for_lf:
@@ -413,31 +425,52 @@ NSLog(@"parse error %d",__LINE__);
 
 -(void)loadOutputQueue {
    NSURL    *url=[_request URL];
-   NSString *path=[url relativePath];
+   NSString *path=[url path];
+   if(path==nil || [path length]==0)
+    path=@"/";
    NSString *query=[url query];
    
    if([query length])
     path=[NSString stringWithFormat:@"%@?%@",path,query];
 		
-   NSString        *host=[url host];
+   NSString *host=[url host];
+   NSNumber *portNum=[url port];
+   NSString *scheme=[url scheme];
+   NSString *hostHeader=host;
+   if(portNum!=nil){
+    int p=[portNum intValue];
+    BOOL isDefault=([scheme isEqualToString:@"https"] && p==443) || ([scheme isEqualToString:@"http"] && p==80);
+    if(!isDefault)
+     hostHeader=[NSString stringWithFormat:@"%@:%d",host,p];
+   }
    NSMutableString *string=[NSMutableString string];
    
    [string appendFormat:@"%@ %@ HTTP/1.1\015\012",[_request HTTPMethod],path];
-   [string appendFormat:@"Host: %@\015\012",host];
-   [string appendFormat:@"Accept: */*\015\012"];
 
    NSMutableDictionary *headers=[[[_request allHTTPHeaderFields] mutableCopy] autorelease];
+   BOOL hasHost=NO, hasAccept=NO, hasUA=NO, hasConn=NO;
+   BOOL contentLengthHeaderSetExplicitly = NO;
+   for (NSString *k in headers) {
+    if ([k caseInsensitiveCompare:@"Host"]==NSOrderedSame) hasHost=YES;
+    else if ([k caseInsensitiveCompare:@"Accept"]==NSOrderedSame) hasAccept=YES;
+    else if ([k caseInsensitiveCompare:@"User-Agent"]==NSOrderedSame) hasUA=YES;
+    else if ([k caseInsensitiveCompare:@"Connection"]==NSOrderedSame) hasConn=YES;
+    else if ([k caseInsensitiveCompare:@"Content-Length"]==NSOrderedSame) contentLengthHeaderSetExplicitly=YES;
+   }
+   if(!hasHost)
+    [string appendFormat:@"Host: %@\015\012",hostHeader];
+   if(!hasAccept)
+    [string appendFormat:@"Accept: */*\015\012"];
+   if(!hasUA)
+    [string appendFormat:@"User-Agent: EdenOS/1.0\015\012"];
+   if(!hasConn)
+    [string appendFormat:@"Connection: close\015\012"];
+
    NSEnumerator *state=[headers keyEnumerator];
    NSString     *key;
-
-    BOOL contentLengthHeaderSetExplicitly = NO;
-    
    while((key=[state nextObject])!=nil){     
     NSString *value=[headers objectForKey:key];
     [string appendFormat:@"%@: %@\015\012",key,value];
-       if ([key isEqualToString: @"Content-Length"]) {
-           contentLengthHeaderSetExplicitly = YES;
-       }
    }
 
     if (contentLengthHeaderSetExplicitly == NO && [[_request HTTPBody] length] > 0) {
@@ -545,6 +578,16 @@ NSLog(@"parse error %d",__LINE__);
      case NSStreamEventEndEncountered:
       [self advanceStateWithData:[NSData data]];
       break;
+
+     case NSStreamEventErrorOccurred:
+      {
+       NSError *error = [stream streamError];
+       if (error == nil)
+        error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorSecureConnectionFailed userInfo:nil];
+       [self stopLoading];
+       [_client URLProtocol:self didFailWithError:error];
+      }
+      break;
     
      default:
       break;
@@ -553,6 +596,14 @@ NSLog(@"parse error %d",__LINE__);
 
 -(void)outputStream:(NSOutputStream *)stream handleEvent:(NSStreamEvent)streamEvent 
 {
+	if(streamEvent==NSStreamEventErrorOccurred) {
+     NSError *error = [stream streamError];
+     if (error == nil)
+      error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorSecureConnectionFailed userInfo:nil];
+     [self stopLoading];
+     [_client URLProtocol:self didFailWithError:error];
+     return;
+    }
 	if(streamEvent==NSStreamEventHasSpaceAvailable) {
      if([_outputQueue count]==0){
 		}
@@ -571,7 +622,15 @@ NSLog(@"parse error %d",__LINE__);
        _outputNextOffset=0;
 	}
 
-      [stream write:buffer maxLength:length];
+      NSInteger written = [stream write:buffer maxLength:length];
+      if (written < 0) {
+       NSError *error = [stream streamError];
+       if (error == nil)
+        error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorSecureConnectionFailed userInfo:nil];
+       [self stopLoading];
+       [_client URLProtocol:self didFailWithError:error];
+       return;
+      }
 #ifdef DEBUG
          length = MIN(length, 256);
          NSData *dump = [NSData dataWithBytes: buffer length: length];
@@ -632,9 +691,12 @@ NSLog(@"parse error %d",__LINE__);
     NSMutableDictionary *sslProperties=[NSMutableDictionary new];
     
     [sslProperties setObject:NSStreamSocketSecurityLevelNegotiatedSSL forKey:NSStreamSocketSecurityLevelKey];
+    if(hostName!=nil && [hostName length]>0)
+     [sslProperties setObject:hostName forKey:@"kCFStreamSSLPeerName"];
     
     [_inputStream setProperty:sslProperties forKey:(NSString *)kCFStreamPropertySSLSettings];
     [_outputStream setProperty:sslProperties forKey:(NSString *)kCFStreamPropertySSLSettings];
+    [sslProperties release];
    }
    
    [_inputStream setDelegate:self];

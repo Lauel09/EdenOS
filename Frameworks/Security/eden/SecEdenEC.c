@@ -127,14 +127,90 @@ static void mod_dbl(const BN *a, const BN *mod, int limbs, BN *out) {
     }
 }
 
+typedef struct {
+    int limbs;
+    BN mod;
+    BN r2;
+    uint32_t n0;
+} MontCacheEntry;
+
+static uint32_t mont_n0(uint32_t m0) {
+    uint32_t inv = 1;
+    for (int i = 0; i < 5; i++) inv *= 2u - m0 * inv;
+    return 0u - inv;
+}
+
+static void mont_mul(const BN *a, const BN *b, const BN *mod, uint32_t n0, int limbs, BN *out) {
+    uint32_t t[MAXL + 2];
+    for (int i = 0; i < limbs + 2; i++) t[i] = 0;
+    for (int i = 0; i < limbs; i++) {
+        uint64_t ai = a->v[i];
+        uint64_t c = 0;
+        for (int j = 0; j < limbs; j++) {
+            uint64_t u = (uint64_t)t[j] + ai * b->v[j] + c;
+            t[j] = (uint32_t)u;
+            c = u >> 32;
+        }
+        uint64_t u = (uint64_t)t[limbs] + c;
+        t[limbs] = (uint32_t)u;
+        t[limbs + 1] = (uint32_t)(u >> 32);
+
+        uint64_t m = (uint32_t)(t[0] * n0);
+        c = ((uint64_t)t[0] + m * mod->v[0]) >> 32;
+        for (int j = 1; j < limbs; j++) {
+            uint64_t v = (uint64_t)t[j] + m * mod->v[j] + c;
+            t[j - 1] = (uint32_t)v;
+            c = v >> 32;
+        }
+        uint64_t v = (uint64_t)t[limbs] + c;
+        t[limbs - 1] = (uint32_t)v;
+        t[limbs] = t[limbs + 1] + (uint32_t)(v >> 32);
+        t[limbs + 1] = 0;
+    }
+    for (int i = 0; i < limbs; i++) out->v[i] = t[i];
+    if (t[limbs] || bn_cmp(out, mod, limbs) >= 0) bn_sub_raw(out, mod, limbs);
+}
+
+static const MontCacheEntry *mont_get(const BN *mod, int limbs) {
+    static __thread MontCacheEntry cache[8];
+    static __thread int cache_n = 0;
+    for (int i = 0; i < cache_n; i++) {
+        if (cache[i].limbs == limbs && memcmp(cache[i].mod.v, mod->v, (size_t)limbs * sizeof(limb)) == 0)
+            return &cache[i];
+    }
+    int idx = cache_n < 8 ? cache_n++ : 0;
+    MontCacheEntry *e = &cache[idx];
+    e->limbs = limbs;
+    e->mod = *mod;
+    e->n0 = mont_n0(mod->v[0]);
+    bn_zero(&e->r2, limbs);
+    e->r2.v[0] = 1;
+    int total_bits = 2 * 32 * limbs;
+    for (int i = 0; i < total_bits; i++) {
+        BN tmp;
+        mod_dbl(&e->r2, mod, limbs, &tmp);
+        e->r2 = tmp;
+    }
+    return e;
+}
+
 static void mod_mul(const BN *a, const BN *b, const BN *mod, int limbs, BN *out) {
+    BN aa = *a, bb = *b;
+    bn_mod_reduce(&aa, mod, limbs);
+    bn_mod_reduce(&bb, mod, limbs);
+    if ((mod->v[0] & 1u) != 0) {
+        const MontCacheEntry *mc = mont_get(mod, limbs);
+        BN t;
+        mont_mul(&aa, &bb, mod, mc->n0, limbs, &t);
+        mont_mul(&t, &mc->r2, mod, mc->n0, limbs, out);
+        return;
+    }
     BN result;
     bn_zero(&result, limbs);
-    BN cur = *a;
-    bn_mod_reduce(&cur, mod, limbs);
+    BN cur = aa;
     int bits = limbs * 32;
     for (int i = 0; i < bits; i++) {
-        if ((b->v[i / 32] >> (i % 32)) & 1u) {
+        if ((bb.v[i / 32] >> (i % 32)) & 1u) {
             BN t;
             mod_addmod(&result, &cur, mod, limbs, &t);
             result = t;

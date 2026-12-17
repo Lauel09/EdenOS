@@ -1014,10 +1014,24 @@ static NSURLSession *F47SharedSession = nil;
         _resumeOffset = 0;
     }
 
-    if (status >= 300 && status < 400 && [[(NSHTTPURLResponse *)response allHeaderFields] objectForKey:@"Location"] != nil) {
-        NSURL *target = [NSURL URLWithString:[[(NSHTTPURLResponse *)response allHeaderFields] objectForKey:@"Location"] relativeToURL:[response URL]];
+    NSString *locationVal = nil;
+    if (status >= 300 && status < 400 && [response isKindOfClass:[NSHTTPURLResponse class]]) {
+        NSDictionary *rh = [(NSHTTPURLResponse *)response allHeaderFields];
+        for (NSString *rk in rh) {
+            if ([rk caseInsensitiveCompare:@"Location"] == NSOrderedSame) {
+                locationVal = [rh objectForKey:rk];
+                break;
+            }
+        }
+    }
+    if (locationVal != nil && [locationVal length] > 0) {
+        NSURL *target = [[NSURL URLWithString:locationVal relativeToURL:[response URL]] absoluteURL];
         NSMutableURLRequest *next = [[_currentRequest mutableCopy] autorelease];
         [next setURL:target];
+        if (status == 303 || ((status == 301 || status == 302) && [[next HTTPMethod] caseInsensitiveCompare:@"POST"] == NSOrderedSame)) {
+            [next setHTTPMethod:@"GET"];
+            [next setHTTPBody:nil];
+        }
         NSURLRequest *chosen = next;
         if ([[self _effectiveDelegate] respondsToSelector:@selector(URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:)]) {
             NSCondition *cond = [[NSCondition alloc] init];
@@ -1211,34 +1225,66 @@ static OSStatus F73TLSReadCallback(SSLConnectionRef connection, void *data, size
 {
     int fd = (int)(intptr_t)connection;
     size_t want = *dataLength;
-    ssize_t got = read(fd, data, want);
-    if (got < 0) {
-        *dataLength = 0;
-        if (errno == EAGAIN || errno == EWOULDBLOCK)
-            return errSSLWouldBlock;
+    size_t done = 0;
+    uint8_t *dst = (uint8_t *)data;
+    while (done < want) {
+        ssize_t got = read(fd, dst + done, want - done);
+        if (got > 0) {
+            done += (size_t)got;
+            continue;
+        }
+        if (got == 0) {
+            *dataLength = done;
+            return done > 0 ? 0 : errSSLClosedGraceful;
+        }
+        if (errno == EINTR)
+            continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            struct pollfd pfd;
+            pfd.fd = fd;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            if (poll(&pfd, 1, 20000) > 0)
+                continue;
+            *dataLength = done;
+            return errSSLClosedAbort;
+        }
+        *dataLength = done;
         return errSSLClosedAbort;
     }
-    if (got == 0) {
-        *dataLength = 0;
-        return errSSLClosedGraceful;
-    }
-    *dataLength = (size_t)got;
-    return (size_t)got < want ? errSSLWouldBlock : 0;
+    *dataLength = done;
+    return 0;
 }
 
 static OSStatus F73TLSWriteCallback(SSLConnectionRef connection, const void *data, size_t *dataLength)
 {
     int fd = (int)(intptr_t)connection;
     size_t want = *dataLength;
-    ssize_t sent = write(fd, data, want);
-    if (sent < 0) {
-        *dataLength = 0;
-        if (errno == EAGAIN || errno == EWOULDBLOCK)
-            return errSSLWouldBlock;
+    size_t done = 0;
+    const uint8_t *src = (const uint8_t *)data;
+    while (done < want) {
+        ssize_t sent = write(fd, src + done, want - done);
+        if (sent > 0) {
+            done += (size_t)sent;
+            continue;
+        }
+        if (sent < 0 && errno == EINTR)
+            continue;
+        if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            struct pollfd pfd;
+            pfd.fd = fd;
+            pfd.events = POLLOUT;
+            pfd.revents = 0;
+            if (poll(&pfd, 1, 20000) > 0)
+                continue;
+            *dataLength = done;
+            return errSSLClosedAbort;
+        }
+        *dataLength = done;
         return errSSLClosedAbort;
     }
-    *dataLength = (size_t)sent;
-    return (size_t)sent < want ? errSSLWouldBlock : 0;
+    *dataLength = done;
+    return 0;
 }
 
 @implementation NSURLSessionStreamTask
@@ -1388,7 +1434,7 @@ static OSStatus F73TLSWriteCallback(SSLConnectionRef connection, const void *dat
 {
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof hints);
-    hints.ai_family = AF_UNSPEC;
+    hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
     char portStr[16];
     snprintf(portStr, sizeof portStr, "%ld", (long)_streamPort);

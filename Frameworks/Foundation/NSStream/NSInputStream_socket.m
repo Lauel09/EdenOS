@@ -141,11 +141,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     if(sslHandler==nil)
      result=[_socket hasBytesAvailable];
     else {
-     if([_socket hasBytesAvailable])
-      if([sslHandler transferOneBufferFromSocketToSSL:_socket]<=0){
-       // If the read failed we want to return YES so that the end of stream can be read
+     if([sslHandler readBytesAvailable]>0)
+      return YES;
+     if([_socket hasBytesAvailable]) {
+      NSInteger n=[sslHandler transferOneBufferFromSocketToSSL:_socket];
+      if(n<0 || [sslHandler hasFailed] || [sslHandler isAtEnd]){
+       // Only signal readable on actual error or EOF so delegate observes it
        return YES;
       }
+     }
 
      result=([sslHandler readBytesAvailable]>0)?YES:NO;
     }
@@ -175,10 +179,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [sslHandler runWithSocket:_socket];
    }
 
-   if(result==0)
+   if(result==0 && (sslHandler==nil || [sslHandler isAtEnd]))
     _status=NSStreamStatusAtEnd;
-   if(result==-1)
+   if(result==-1){
     _status=NSStreamStatusError;
+    if(sslHandler!=nil && [sslHandler lastError]!=nil){
+     [_error release];
+     _error=[[sslHandler lastError] retain];
+    }
+   }
 
    return result;
 }

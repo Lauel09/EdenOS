@@ -49,6 +49,8 @@ typedef struct CipherParams {
 } CipherParams;
 
 static const CipherParams CIPHERS[] = {
+    {0x1301, 2, 16, 0, 12, 1, 0, 1, 0},
+    {0x1302, 3, 32, 0, 12, 1, 0, 1, 0},
     {0xC02B, 2, 16, 0, 4, 1, 0, 1, 2},
     {0xC02F, 2, 16, 0, 4, 1, 0, 1, 1},
     {0xC02C, 3, 32, 0, 4, 1, 0, 1, 2},
@@ -94,11 +96,16 @@ struct SSLContext {
     uint8_t *peerID;
     size_t peerIDLen;
     int hsState;
+    bool isTLS13;
     bool cliKeysActive;
     bool srvKeysActive;
     bool closed;
     bool peerClosed;
     bool certRequested;
+    uint8_t tls13HsSecret[48];
+    uint8_t tls13CliHsTraffic[48];
+    uint8_t tls13SfHash[48];
+    int tls13HashAlg;
     uint32_t suite;
     const CipherParams *cp;
     uint8_t clientRandom[32];
@@ -187,6 +194,7 @@ static int ssl_protocol_to_version(int protocol) {
     case kTLSProtocol11: return 7;
     case kTLSProtocol12: return 8;
     case 9: return 9;
+    case kTLSProtocol13: return 10;
     default: return 0;
     }
 }
@@ -237,6 +245,58 @@ static void prf(int hashAlg, const uint8_t *secret, size_t slen, const char *lab
         if (done < olen) hmac_hash(hashAlg, secret, slen, a, hl, a);
     }
     free(full); free(a); free(buf);
+}
+
+static void hkdf_extract(int hashAlg, const uint8_t *salt, size_t saltLen, const uint8_t *ikm, size_t ikmLen, uint8_t *prkOut) {
+    uint8_t zeros[64];
+    if (!salt || saltLen == 0) {
+        memset(zeros, 0, sizeof(zeros));
+        salt = zeros;
+        saltLen = (size_t)hash_len(hashAlg);
+    }
+    hmac_hash(hashAlg, salt, saltLen, ikm, ikmLen, prkOut);
+}
+
+static void hkdf_expand_label(int hashAlg, const uint8_t *secret, size_t secretLen, const char *label, const uint8_t *ctx, size_t ctxLen, uint8_t *out, size_t olen) {
+    size_t llen = strlen(label);
+    size_t fullLabelLen = 6 + llen;
+    uint8_t info[512];
+    size_t pos = 0;
+    info[pos++] = (uint8_t)(olen >> 8);
+    info[pos++] = (uint8_t)(olen & 0xff);
+    info[pos++] = (uint8_t)fullLabelLen;
+    memcpy(info + pos, "tls13 ", 6); pos += 6;
+    memcpy(info + pos, label, llen); pos += llen;
+    info[pos++] = (uint8_t)ctxLen;
+    if (ctxLen) { memcpy(info + pos, ctx, ctxLen); pos += ctxLen; }
+    int hl = hash_len(hashAlg);
+    uint8_t t[64];
+    size_t tlen = 0;
+    size_t done = 0;
+    uint8_t ctr = 1;
+    while (done < olen) {
+        uint8_t inbuf[64 + 512 + 1];
+        size_t inlen = 0;
+        if (tlen) { memcpy(inbuf, t, tlen); inlen += tlen; }
+        memcpy(inbuf + inlen, info, pos); inlen += pos;
+        inbuf[inlen++] = ctr++;
+        hmac_hash(hashAlg, secret, secretLen, inbuf, inlen, t);
+        tlen = (size_t)hl;
+        size_t take = (olen - done < tlen) ? (olen - done) : tlen;
+        memcpy(out + done, t, take);
+        done += take;
+    }
+}
+
+static void tls13_derive_secret(int hashAlg, const uint8_t *secret, const char *label, const uint8_t *transcriptHash, uint8_t *out) {
+    size_t hl = (size_t)hash_len(hashAlg);
+    hkdf_expand_label(hashAlg, secret, hl, label, transcriptHash, hl, out, hl);
+}
+
+static void tls13_make_nonce(const uint8_t *iv, uint64_t seq, uint8_t nonce[12]) {
+    memcpy(nonce, iv, 12);
+    for (int i = 0; i < 8; i++)
+        nonce[11 - i] ^= (uint8_t)(seq >> (8 * i));
 }
 
 static int aes_crypt(int encrypt, int mode, const uint8_t *key, size_t klen, const uint8_t *iv, const uint8_t *in, size_t len, uint8_t *out) {
@@ -338,7 +398,7 @@ static void gcm_crypt(int encrypt, const uint8_t *key, size_t klen, const uint8_
     for (int i = 0; i < 16; i++) tag[i] = (uint8_t)(ej0[i] ^ y[i]);
 }
 
-static OSStatus io_read_exact(struct SSLContext *c, uint8_t *buf, size_t len) {
+static OSStatus io_read_exact(struct SSLContext *c, uint8_t *buf, size_t len, bool allowWouldBlockAtStart) {
     size_t done = 0;
     int retries = 0;
     while (done < len) {
@@ -350,6 +410,7 @@ static OSStatus io_read_exact(struct SSLContext *c, uint8_t *buf, size_t len) {
         }
         if (st == errSSLWouldBlock) {
             if (done == len) return 0;
+            if (done == 0 && allowWouldBlockAtStart) return errSSLWouldBlock;
             if (++retries > 10000) return st;
             usleep(1000);
             continue;
@@ -407,6 +468,28 @@ static OSStatus send_record(struct SSLContext *c, int type, const uint8_t *data,
         OSStatus st = io_write_all(c, hdr, 5);
         if (st) return st;
         return io_write_all(c, data, len);
+    }
+    if (c->isTLS13) {
+        const CipherParams *cp = c->cp;
+        size_t innerLen = len + 1;
+        size_t plen = innerLen + 16;
+        uint8_t *inner = malloc(innerLen);
+        uint8_t *payload = malloc(plen);
+        if (!inner || !payload) { free(inner); free(payload); return errSSLInternal; }
+        if (len) memcpy(inner, data, len);
+        inner[len] = (uint8_t)type;
+        hdr[0] = 23; hdr[1] = 0x03; hdr[2] = 0x03;
+        hdr[3] = (uint8_t)(plen >> 8); hdr[4] = (uint8_t)plen;
+        uint8_t nonce[12], tag[16];
+        tls13_make_nonce(c->cliIV, c->cliSeq, nonce);
+        gcm_crypt(1, c->cliKey, cp->keyLen, nonce, 12, hdr, 5, inner, innerLen, payload, tag);
+        memcpy(payload + innerLen, tag, 16);
+        free(inner);
+        OSStatus st = io_write_all(c, hdr, 5);
+        if (!st) st = io_write_all(c, payload, plen);
+        free(payload);
+        if (!st) c->cliSeq++;
+        return st;
     }
     const CipherParams *cp = c->cp;
     uint8_t *payload = NULL;
@@ -469,19 +552,38 @@ static OSStatus send_alert(struct SSLContext *c, int level, int desc) {
 
 static OSStatus recv_record(struct SSLContext *c, int *typeOut, uint8_t **dataOut, size_t *lenOut) {
     uint8_t hdr[5];
-    OSStatus st = io_read_exact(c, hdr, 5);
+    OSStatus st = io_read_exact(c, hdr, 5, c->hsState == 2);
     if (st) return st;
     int type = hdr[0];
     size_t plen = ((size_t)hdr[3] << 8) | hdr[4];
     if (plen > 18432) return errSSLRecordOverflow;
     uint8_t *raw = malloc(plen ? plen : 1);
     if (!raw) return errSSLInternal;
-    st = io_read_exact(c, raw, plen);
+    st = io_read_exact(c, raw, plen, false);
     if (st) { free(raw); return st; }
     *typeOut = type;
-    if (type == 20 || !c->srvKeysActive) {
+    if (type == 20 || !c->srvKeysActive || (c->isTLS13 && type == 21)) {
         *dataOut = raw;
         *lenOut = plen;
+        return 0;
+    }
+    if (c->isTLS13) {
+        if (type != 23 || plen < 17) { free(raw); return errSSLPeerDecryptionFail; }
+        const CipherParams *cp = c->cp;
+        size_t clen = plen - 16;
+        uint8_t nonce[12], tag[16];
+        tls13_make_nonce(c->srvIV, c->srvSeq, nonce);
+        uint8_t *plain = malloc(clen ? clen : 1);
+        if (!plain) { free(raw); return errSSLInternal; }
+        gcm_crypt(0, c->srvKey, cp->keyLen, nonce, 12, hdr, 5, raw, clen, plain, tag);
+        if (ct_memcmp(tag, raw + clen, 16) != 0) { free(raw); free(plain); return errSSLPeerBadRecordMac; }
+        free(raw);
+        c->srvSeq++;
+        while (clen > 0 && plain[clen - 1] == 0) clen--;
+        if (clen == 0) { free(plain); return errSSLPeerUnexpectedMsg; }
+        *typeOut = plain[clen - 1];
+        *dataOut = plain;
+        *lenOut = clen - 1;
         return 0;
     }
     const CipherParams *cp = c->cp;
@@ -569,6 +671,7 @@ static OSStatus read_hs_message(struct SSLContext *c, int *typeOut, uint8_t **bo
         if (rtype == 20) {
             bool badccs = (rlen != 1 || rec[0] != 0x01);
             free(rec);
+            if (c->isTLS13) { if (badccs) return errSSLPeerUnexpectedMsg; continue; }
             if (!expectCCS || badccs) return errSSLPeerUnexpectedMsg;
             c->srvKeysActive = true;
             c->srvSeq = 0;
@@ -704,6 +807,187 @@ static bool derive_keys(struct SSLContext *c, const uint8_t *premaster, size_t p
     return true;
 }
 
+static OSStatus tls13_finish_client(struct SSLContext *c) {
+    const CipherParams *cp = c->cp;
+    int ha = c->tls13HashAlg;
+    size_t hl = (size_t)hash_len(ha);
+    OSStatus st = 0;
+    if (c->certRequested) {
+        uint8_t emptyCert[4] = {0, 0, 0, 0};
+        st = hs_send(c, 11, emptyCert, 4);
+        if (st) return st;
+    }
+    uint8_t finKey[64], finHash[64], vd[64];
+    hkdf_expand_label(ha, c->tls13CliHsTraffic, hl, "finished", NULL, 0, finKey, hl);
+    hs_hash(c, ha, finHash);
+    hmac_hash(ha, finKey, hl, finHash, hl, vd);
+    st = hs_send(c, 20, vd, hl);
+    if (st) return st;
+
+    uint8_t emptyHash[64], derived2[64], zeros[64], masterSecret[64];
+    uint8_t cliAp[64], srvAp[64];
+    hash_oneshot(ha, (const uint8_t *)"", 0, emptyHash);
+    memset(zeros, 0, sizeof(zeros));
+    tls13_derive_secret(ha, c->tls13HsSecret, "derived", emptyHash, derived2);
+    hkdf_extract(ha, derived2, hl, zeros, hl, masterSecret);
+    tls13_derive_secret(ha, masterSecret, "c ap traffic", c->tls13SfHash, cliAp);
+    tls13_derive_secret(ha, masterSecret, "s ap traffic", c->tls13SfHash, srvAp);
+    hkdf_expand_label(ha, cliAp, hl, "key", NULL, 0, c->cliKey, (size_t)cp->keyLen);
+    hkdf_expand_label(ha, cliAp, hl, "iv", NULL, 0, c->cliIV, 12);
+    hkdf_expand_label(ha, srvAp, hl, "key", NULL, 0, c->srvKey, (size_t)cp->keyLen);
+    hkdf_expand_label(ha, srvAp, hl, "iv", NULL, 0, c->srvIV, 12);
+    c->cliSeq = 0;
+    c->srvSeq = 0;
+    c->cliKeysActive = true;
+    c->srvKeysActive = true;
+    c->hsState = 2;
+    return 0;
+}
+
+static OSStatus tls13_verify_cert_verify(struct SSLContext *c, uint16_t sigAlg, const uint8_t *sig, size_t sigLen, const uint8_t *transcriptHash, size_t thLen) {
+    if (!c->peerCertsArr || CFArrayGetCount(c->peerCertsArr) == 0) return errSSLBadCert;
+    SecCertificateRef leaf = (SecCertificateRef)CFArrayGetValueAtIndex(c->peerCertsArr, 0);
+    if (!leaf) return errSSLBadCert;
+    uint8_t content[64 + 34 + 64];
+    memset(content, 0x20, 64);
+    static const char ctxStr[] = "TLS 1.3, server CertificateVerify";
+    memcpy(content + 64, ctxStr, 34); /* includes NUL terminator */
+    memcpy(content + 64 + 34, transcriptHash, thLen);
+    size_t contentLen = 64 + 34 + thLen;
+    if (sigAlg == 0x0403 || sigAlg == 0x0503 || sigAlg == 0x0603) {
+        int hg = (sigAlg == 0x0503) ? 3 : ((sigAlg == 0x0603) ? 4 : 2);
+        uint8_t hash[64];
+        hash_oneshot(hg, content, contentLen, hash);
+        if (leaf->spkiType == 2 && leaf->ecCurve && leaf->ecX) {
+            uint8_t r[66], s[66];
+            if (parse_der_sig_rs(sig, sigLen, leaf->ecCoordLen, r, s) &&
+                sec_ecdsa_verify(leaf->ecCurve, leaf->ecX, leaf->ecY, hash, hash_len(hg), r, s))
+                return 0;
+        }
+        return errSSLPeerHandshakeFail;
+    }
+    if (sigAlg == 0x0804 || sigAlg == 0x0805 || sigAlg == 0x0806) {
+        int hg = (sigAlg == 0x0805) ? 3 : ((sigAlg == 0x0806) ? 4 : 2);
+        int secHg = (sigAlg == 0x0805) ? SEC_HASH_SHA384 : ((sigAlg == 0x0806) ? SEC_HASH_SHA512 : SEC_HASH_SHA256);
+        uint8_t hash[64];
+        hash_oneshot(hg, content, contentLen, hash);
+        if (leaf->spkiType == 1 &&
+            sec_rsa_pss_verify(leaf->rsaN, leaf->rsaNLen, leaf->rsaE, leaf->rsaELen, secHg, hash, hash_len(hg), sig, sigLen))
+            return 0;
+        return errSSLPeerHandshakeFail;
+    }
+    return errSSLPeerHandshakeFail;
+}
+
+static OSStatus do_handshake_tls13(struct SSLContext *c, const uint8_t *sharedSecret, size_t ssLen) {
+    const CipherParams *cp = c->cp;
+    int ha = cp->prfHash;
+    size_t hl = (size_t)hash_len(ha);
+    c->isTLS13 = true;
+    c->tls13HashAlg = ha;
+
+    uint8_t zeros[64], emptyHash[64], earlySecret[64], derived1[64], hsSecret[64];
+    uint8_t shHash[64], cliHs[64], srvHs[64];
+    memset(zeros, 0, sizeof(zeros));
+    hash_oneshot(ha, (const uint8_t *)"", 0, emptyHash);
+    hkdf_extract(ha, NULL, 0, zeros, hl, earlySecret);
+    tls13_derive_secret(ha, earlySecret, "derived", emptyHash, derived1);
+    hkdf_extract(ha, derived1, hl, sharedSecret, ssLen, hsSecret);
+    hs_hash(c, ha, shHash);
+    tls13_derive_secret(ha, hsSecret, "c hs traffic", shHash, cliHs);
+    tls13_derive_secret(ha, hsSecret, "s hs traffic", shHash, srvHs);
+    memcpy(c->tls13HsSecret, hsSecret, hl);
+    memcpy(c->tls13CliHsTraffic, cliHs, hl);
+
+    hkdf_expand_label(ha, cliHs, hl, "key", NULL, 0, c->cliKey, (size_t)cp->keyLen);
+    hkdf_expand_label(ha, cliHs, hl, "iv", NULL, 0, c->cliIV, 12);
+    hkdf_expand_label(ha, srvHs, hl, "key", NULL, 0, c->srvKey, (size_t)cp->keyLen);
+    hkdf_expand_label(ha, srvHs, hl, "iv", NULL, 0, c->srvIV, 12);
+    c->cliSeq = 0;
+    c->srvSeq = 0;
+    c->cliKeysActive = true;
+    c->srvKeysActive = true;
+
+    bool gotEE = false, gotCert = false, gotCV = false, gotFin = false;
+    while (!gotFin) {
+        int mtype = 0;
+        uint8_t *body = NULL;
+        size_t blen = 0;
+        OSStatus st = read_hs_message(c, &mtype, &body, &blen, false);
+        if (st) return st;
+        if (mtype == 8) {
+            gotEE = true;
+            if (!hs_append_received(c, mtype, body, blen)) { free(body); return errSSLInternal; }
+        } else if (mtype == 13) {
+            c->certRequested = true;
+            if (!hs_append_received(c, mtype, body, blen)) { free(body); return errSSLInternal; }
+        } else if (mtype == 11) {
+            if (blen < 4) { free(body); return errSSLBadCert; }
+            size_t ctxLen = body[0];
+            size_t p = 1 + ctxLen;
+            if (p + 3 > blen) { free(body); return errSSLBadCert; }
+            size_t listLen = ((size_t)body[p] << 16) | ((size_t)body[p + 1] << 8) | body[p + 2];
+            p += 3;
+            size_t listEnd = p + listLen;
+            if (listEnd > blen) { free(body); return errSSLBadCert; }
+            CFMutableArrayRef arr = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+            while (p + 3 <= listEnd) {
+                size_t certLen = ((size_t)body[p] << 16) | ((size_t)body[p + 1] << 8) | body[p + 2];
+                p += 3;
+                if (p + certLen + 2 > listEnd) break;
+                SecCertificateRef cert = sec_cert_create_from_bytes(body + p, certLen);
+                if (cert) { CFArrayAppendValue(arr, cert); CFRelease(cert); }
+                p += certLen;
+                size_t extLen = ((size_t)body[p] << 8) | body[p + 1];
+                p += 2 + extLen;
+            }
+            if (c->peerCertsArr) CFRelease(c->peerCertsArr);
+            c->peerCertsArr = arr;
+            c->certSeen = true;
+            gotCert = true;
+            if (!hs_append_received(c, mtype, body, blen)) { free(body); return errSSLInternal; }
+        } else if (mtype == 15) {
+            if (!gotCert || blen < 4) { free(body); return errSSLPeerUnexpectedMsg; }
+            uint16_t sigAlg = ((uint16_t)body[0] << 8) | body[1];
+            size_t sigLen = ((size_t)body[2] << 8) | body[3];
+            if (4 + sigLen > blen) { free(body); return errSSLBufferOverflow; }
+            uint8_t th[64];
+            hs_hash(c, ha, th);
+            OSStatus vst = tls13_verify_cert_verify(c, sigAlg, body + 4, sigLen, th, hl);
+            if (vst != 0) { free(body); send_alert(c, 2, 51); return vst; }
+            gotCV = true;
+            if (!hs_append_received(c, mtype, body, blen)) { free(body); return errSSLInternal; }
+        } else if (mtype == 20) {
+            if (!gotEE || !gotCert || !gotCV || blen != hl) { free(body); return errSSLPeerUnexpectedMsg; }
+            uint8_t th[64], srvFinKey[64], expected[64];
+            hs_hash(c, ha, th);
+            hkdf_expand_label(ha, srvHs, hl, "finished", NULL, 0, srvFinKey, hl);
+            hmac_hash(ha, srvFinKey, hl, th, hl, expected);
+            bool ok = (ct_memcmp(expected, body, hl) == 0);
+            if (!hs_append_received(c, mtype, body, blen)) { free(body); return errSSLInternal; }
+            free(body);
+            if (!ok) { send_alert(c, 2, 51); return errSSLPeerBadRecordMac; }
+            gotFin = true;
+            continue;
+        } else {
+            free(body);
+            return errSSLPeerUnexpectedMsg;
+        }
+        free(body);
+    }
+    hs_hash(c, ha, c->tls13SfHash);
+    if ((c->sessionOptions & 1u) && c->certVerify) {
+        c->authBreakDone = true;
+        return errSSLPeerAuthCompleted;
+    }
+    OSStatus tst = verify_trust(c);
+    if (tst != 0) {
+        send_alert(c, 2, tst == errSSLCertExpired ? 45 : (tst == errSSLHostNameMismatch ? 42 : 48));
+        return tst;
+    }
+    return tls13_finish_client(c);
+}
+
 static OSStatus do_handshake(struct SSLContext *c) {
     if (c->side != kSSLClientSide) {
         sec_unimpl_once("SSLHandshake server side");
@@ -713,17 +997,33 @@ static OSStatus do_handshake(struct SSLContext *c) {
         sec_unimpl_once("SSLHandshake TLS<1.2");
         return errSSLNegotiation;
     }
+    if (c->authBreakDone && c->isTLS13) {
+        return tls13_finish_client(c);
+    }
     SecCertificateRef leaf = NULL;
     OSStatus st = 0;
+    bool allowTLS13 = (c->protoMax == 0 || c->protoMax >= kTLSProtocol13);
+    uint8_t ksPriv[32], ksPubX[32], ksPubY[32];
+    bool haveKeyShare = false;
     if (!c->authBreakDone) {
     uint32_t now = (uint32_t)time(NULL);
     c->clientRandom[0] = (uint8_t)(now >> 24); c->clientRandom[1] = (uint8_t)(now >> 16); c->clientRandom[2] = (uint8_t)(now >> 8); c->clientRandom[3] = (uint8_t)now;
     if (SecRandomCopyBytes(NULL, 28, c->clientRandom + 4) != 0) return errSSLCrypto;
+    if (allowTLS13) {
+        if (sec_ec_random_scalar(SEC_EC_P256, ksPriv) && sec_ec_pubkey(SEC_EC_P256, ksPriv, ksPubX, ksPubY))
+            haveKeyShare = true;
+    }
     uint8_t ch[4096];
     size_t cl = 0;
     ch[cl++] = 0x03; ch[cl++] = 0x03;
     memcpy(ch + cl, c->clientRandom, 32); cl += 32;
-    ch[cl++] = 0;
+    if (haveKeyShare) {
+        ch[cl++] = 32;
+        if (SecRandomCopyBytes(NULL, 32, ch + cl) != 0) return errSSLCrypto;
+        cl += 32;
+    } else {
+        ch[cl++] = 0;
+    }
     size_t cipherPos = cl;
     ch[cl++] = 0; ch[cl++] = 0;
     uint16_t offered[16];
@@ -731,7 +1031,10 @@ static OSStatus do_handshake(struct SSLContext *c) {
     if (c->enabledSet) {
         for (size_t i = 0; i < c->enabledCount && offeredN < 16; i++) if (cipher_params(c->enabled[i])) offered[offeredN++] = (uint16_t)c->enabled[i];
     } else {
-        for (size_t i = 0; i < NCIPHERS; i++) offered[offeredN++] = (uint16_t)CIPHERS[i].suite;
+        for (size_t i = 0; i < NCIPHERS && offeredN < 16; i++) {
+            if (!haveKeyShare && (CIPHERS[i].suite == 0x1301 || CIPHERS[i].suite == 0x1302)) continue;
+            offered[offeredN++] = (uint16_t)CIPHERS[i].suite;
+        }
     }
     if (offeredN == 0) return errSSLNegotiation;
     for (size_t i = 0; i < offeredN; i++) { ch[cl++] = (uint8_t)(offered[i] >> 8); ch[cl++] = (uint8_t)offered[i]; }
@@ -778,9 +1081,23 @@ static OSStatus do_handshake(struct SSLContext *c) {
     {
         size_t _lp, _s;
         PUT_EXT(0x000d);
-        static const uint16_t sigAlgs[] = {0x0403,0x0503,0x0603,0x0401,0x0501,0x0601,0x0201,0x0203};
+        static const uint16_t sigAlgs[] = {0x0403,0x0503,0x0603,0x0804,0x0805,0x0806,0x0401,0x0501,0x0601,0x0201,0x0203};
         ch[cl++] = 0; ch[cl++] = (uint8_t)(sizeof(sigAlgs));
         for (size_t i = 0; i < sizeof(sigAlgs)/sizeof(sigAlgs[0]); i++) { ch[cl++] = (uint8_t)(sigAlgs[i] >> 8); ch[cl++] = (uint8_t)sigAlgs[i]; }
+        CLOSE_EXT();
+    }
+    if (haveKeyShare) {
+        size_t _lp, _s;
+        PUT_EXT(0x002b);
+        ch[cl++] = 4; ch[cl++] = 0x03; ch[cl++] = 0x04; ch[cl++] = 0x03; ch[cl++] = 0x03;
+        CLOSE_EXT();
+        PUT_EXT(0x0033);
+        ch[cl++] = 0x00; ch[cl++] = 69;
+        ch[cl++] = 0x00; ch[cl++] = 0x17;
+        ch[cl++] = 0x00; ch[cl++] = 65;
+        ch[cl++] = 0x04;
+        memcpy(ch + cl, ksPubX, 32); cl += 32;
+        memcpy(ch + cl, ksPubY, 32); cl += 32;
         CLOSE_EXT();
     }
     if (c->alpnList && CFArrayGetCount(c->alpnList) > 0) {
@@ -840,6 +1157,9 @@ static OSStatus do_handshake(struct SSLContext *c) {
             p += 2;
             if (p >= blen || body[p] != 0) { free(body); free(skeBodySaved); return errSSLNegotiation; }
             p++;
+            uint16_t shVer = 0x0303;
+            uint8_t srvKsPoint[65];
+            bool gotSrvKs = false;
             if (p + 2 <= blen) {
                 size_t elen = ((size_t)body[p] << 8) | body[p + 1];
                 p += 2;
@@ -854,11 +1174,27 @@ static OSStatus do_handshake(struct SSLContext *c) {
                         if (3 + al <= evlen) {
                             c->alpnSelected = CFDataCreate(kCFAllocatorDefault, body + p + 3, al);
                         }
+                    } else if (et == 0x002b && evlen == 2) {
+                        shVer = ((uint16_t)body[p] << 8) | body[p + 1];
+                    } else if (et == 0x0033 && evlen >= 4) {
+                        uint16_t grp = ((uint16_t)body[p] << 8) | body[p + 1];
+                        size_t klen = ((size_t)body[p + 2] << 8) | body[p + 3];
+                        if (grp == 0x0017 && klen == 65 && 4 + klen <= evlen && body[p + 4] == 0x04) {
+                            memcpy(srvKsPoint, body + p + 4, 65);
+                            gotSrvKs = true;
+                        }
                     }
                     p += evlen;
                 }
             }
             gotSH = true;
+            if (shVer == 0x0304) {
+                free(body); free(skeBodySaved);
+                if (!haveKeyShare || !gotSrvKs) return errSSLNegotiation;
+                uint8_t sharedSecret[32];
+                if (!sec_ecdh(SEC_EC_P256, ksPriv, srvKsPoint + 1, srvKsPoint + 33, sharedSecret)) return errSSLCrypto;
+                return do_handshake_tls13(c, sharedSecret, 32);
+            }
         } else if (mtype == 11) {
             if (blen < 3) { free(body); free(skeBodySaved); return errSSLBadCert; }
             size_t total = ((size_t)body[0] << 16) | ((size_t)body[1] << 8) | body[2];
@@ -1029,7 +1365,7 @@ SSLContextRef SSLCreateContext(CFAllocatorRef allocator, SSLProtocolSide protoco
     c->side = (int)protocolSide;
     c->connType = (int)connectionType;
     c->protoMin = kTLSProtocol1;
-    c->protoMax = kTLSProtocol12;
+    c->protoMax = kTLSProtocol13;
     c->certVerify = true;
     c->rsaBlinding = true;
     c->dtlsMtu = 1400;
@@ -1164,7 +1500,7 @@ OSStatus SSLSetProtocolVersionMin(SSLContextRef context, SSLProtocol minVersion)
         if (v < 9 || v > 9) return errSSLIllegalParam;
         if (v < context->protoMax) context->protoMax = v;
     } else {
-        if (v < kSSLProtocol3 || v > kTLSProtocol12) return errSSLIllegalParam;
+        if (v < kSSLProtocol3 || v > kTLSProtocol13) return errSSLIllegalParam;
         if (v > context->protoMax) context->protoMax = v;
     }
     context->protoMin = v;
@@ -1178,7 +1514,7 @@ OSStatus SSLSetProtocolVersionMax(SSLContextRef context, SSLProtocol maxVersion)
         if (v < 9 || v > 9) return errSSLIllegalParam;
         if (v > context->protoMin) context->protoMin = v;
     } else {
-        if (v < kSSLProtocol3 || v > kTLSProtocol12) return errSSLIllegalParam;
+        if (v < kSSLProtocol3 || v > kTLSProtocol13) return errSSLIllegalParam;
         if (v < context->protoMin) context->protoMin = v;
     }
     context->protoMax = v;
@@ -1345,7 +1681,16 @@ OSStatus SSLRead(SSLContextRef context, void *data, size_t dataLength, size_t *p
             c_buffered_read(context, data, dataLength, processed);
             break;
         }
+        if (rtype == 20 && context->isTLS13) {
+            free(rec);
+            continue;
+        }
         if (rtype == 22) {
+            if (context->isTLS13 && rlen >= 4 && rec[0] == 4) {
+                /* RFC 8446 NewSessionTicket post-handshake message */
+                free(rec);
+                continue;
+            }
             OSStatus ast = send_alert(context, 1, 100);
             (void)ast;
             free(rec);
@@ -1455,7 +1800,7 @@ OSStatus SSLGetNegotiatedCipher(SSLContextRef context, SSLCipherSuite *cipherSui
 
 OSStatus SSLGetNegotiatedProtocolVersion(SSLContextRef context, SSLProtocol *protocolVersion) {
     if (!is_ssl_ctx(context) || !protocolVersion) return ERR_PARAM2;
-    *protocolVersion = context->hsState == 2 ? (SSLProtocol)kTLSProtocol12 : (SSLProtocol)kSSLProtocolUnknown;
+    *protocolVersion = context->hsState == 2 ? (SSLProtocol)(context->isTLS13 ? kTLSProtocol13 : kTLSProtocol12) : (SSLProtocol)kSSLProtocolUnknown;
     return 0;
 }
 

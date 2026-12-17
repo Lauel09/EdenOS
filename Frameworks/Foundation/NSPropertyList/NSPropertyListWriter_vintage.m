@@ -11,6 +11,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSString.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
+#import <CoreFoundation/CFBase.h>
+#import <objc/runtime.h>
 
 #import "NSPropertyListWriter_vintage.h"
 
@@ -132,7 +134,22 @@ static NSInteger keySort(id key1, id key2, void *context)
    }
 }
 
+static BOOL _NSIsUnbridgedCFObject(id object) {
+   if (object == nil)
+    return NO;
+   uintptr_t isa = (uintptr_t)object_getClass(object);
+   if (isa < 4096)
+    return YES;
+   /* Unbridged CFTypeRefs store CFRuntimeClass* (version == 0 at offset 0) in _cfisa;
+      real ObjC Classes always have a non-null metaclass pointer at offset 0. */
+   if (*(const uintptr_t *)isa < 4096)
+    return YES;
+   return NO;
+}
+
 static BOOL _NSPropertyListIsCollection(id object) {
+   if (object == nil || _NSIsUnbridgedCFObject(object))
+    return NO;
    return [object isKindOfClass:objc_lookUpClass("NSArray")]
        || [object isKindOfClass:objc_lookUpClass("NSDictionary")];
 }
@@ -180,6 +197,17 @@ static BOOL _NSPropertyListIsCollection(id object) {
 }
 
 -(void)encodePropertyList:plist escape:(BOOL)escape indent:(NSInteger)indent {
+   if(plist==nil){
+    [self encodeString:@"(null)" escape:escape];
+    return;
+   }
+   if(_NSIsUnbridgedCFObject(plist)){
+    CFStringRef desc=CFCopyDescription((CFTypeRef)plist);
+    [self encodeString:(desc!=NULL?(NSString *)desc:@"(cf)") escape:escape];
+    if(desc!=NULL)
+     CFRelease(desc);
+    return;
+   }
    if([plist isKindOfClass:objc_lookUpClass("NSString")])
     [self encodeString:plist escape:escape];
    else if([plist isKindOfClass:objc_lookUpClass("NSArray")])

@@ -29,22 +29,25 @@
    [super dealloc];
 }
 
-/*
 -(NSUInteger)processImmediateEvents:(NSUInteger)selectEvent {
    if(selectEvent & NSSelectReadEvent) {
       uint8_t buf[256];
-      [_cancelRead read:buf maxLength:256];
-      _hasCanceled=NO;
+      @synchronized(self) {
+         [_cancelRead read:buf maxLength:256];
+         _hasCanceled=NO;
+      }
       return NSSelectReadEvent;
    }
    return 0;
-}*/
+}
 
 -(void)cancel {
-   if(!_hasCanceled) {
-      uint8_t buf[]="x";
-      _hasCanceled=YES;
-      [_cancelWrite write:buf maxLength:1];
+   @synchronized(self) {
+      if(!_hasCanceled) {
+         uint8_t buf[]="x";
+         _hasCanceled=YES;
+         [_cancelWrite write:buf maxLength:1];
+      }
    }
 }
 

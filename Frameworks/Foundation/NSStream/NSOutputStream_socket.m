@@ -168,8 +168,14 @@ static BOOL socketHasSpaceAvailable(NSSocket *socket){
 
     NSInteger check=[sslHandler writePlaintext:buffer maxLength:length];
 
-    if(check!=length)
-     NSCLog("failure writePlaintext:%d=%d",length,check);
+    if(check<0){
+     _status=NSStreamStatusError;
+     if([sslHandler lastError]!=nil){
+      [_error release];
+      _error=[[sslHandler lastError] retain];
+     }
+     return -1;
+    }
 
     [sslHandler runWithSocket:_socket];
     [_inputSource setSelectEventMask:[_inputSource selectEventMask]|NSSelectWriteEvent];

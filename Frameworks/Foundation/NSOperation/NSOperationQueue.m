@@ -94,16 +94,20 @@ static NSMutableArray *gEdenQueues = nil;
 	@synchronized(self) {
 		[_operations addObject: op];
 		[_operations sortUsingSelector: @selector(comparePriority:)];
-		[workAvailable signal];
 	}
+	[workAvailable lock];
+	[workAvailable signal];
+	[workAvailable unlock];
 }
 
 - (void)addOperations:(NSArray *)ops waitUntilFinished:(BOOL)wait {
 	@synchronized(self) {
 		[_operations addObjectsFromArray: ops];
 		[_operations sortUsingSelector: @selector(comparePriority:)];
-		[workAvailable signal];
 	}
+	[workAvailable lock];
+	[workAvailable broadcast];
+	[workAvailable unlock];
 	if (wait) {
 		[self waitUntilAllOperationsAreFinished];
 	}

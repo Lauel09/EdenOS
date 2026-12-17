@@ -126,8 +126,11 @@ static void transferSetToNative(NSSet *set,native_set *native){
    NSEnumerator *state=[set objectEnumerator];
    NSSocket_bsd *socket;
 
-   while((socket=[state nextObject])!=nil)
-    native_set_set(native,[socket descriptor]);
+   while((socket=[state nextObject])!=nil){
+    int fd=[socket descriptor];
+    if(fd>=0)
+     native_set_set(native,fd);
+   }
 }
 
 static void transferNativeToSetWithOriginals(native_set *sset,NSMutableSet *set,NSSet *original,NSSocket_bsd *cheater){
@@ -136,9 +139,13 @@ static void transferNativeToSetWithOriginals(native_set *sset,NSMutableSet *set,
    for(i=0;i<sset->max;i++){
     if(native_set_is_set(sset,i)){
      [cheater setDescriptor:i];
-     [set addObject:[original member:cheater]];
+     id orig=[original member:cheater];
+     if(orig!=nil)
+      [set addObject:orig];
     }
    }
+   /* Reset lookup helper so its -dealloc never closes a live socket fd. */
+   [cheater setDescriptor:-1];
 }
 
 
@@ -147,6 +154,10 @@ static void transferNativeToSetWithOriginals(native_set *sset,NSMutableSet *set,
     NSError *result = nil;
     NSSocket_bsd *cheater = [NSSocket_bsd socketWithDescriptor:-1];
     int maxDescriptor = maxDescriptorInThreeSets(_readSet, _writeSet, _exceptionSet);
+    if (maxDescriptor < 0) {
+        *outputSetX = [[[NSSelectSet alloc] init] autorelease];
+        return nil;
+    }
     native_set *activeRead = native_set_new(maxDescriptor);
     native_set *activeWrite = native_set_new(maxDescriptor);
     native_set *activeExcept = native_set_new(maxDescriptor);
@@ -171,7 +182,7 @@ static void transferNativeToSetWithOriginals(native_set *sset,NSMutableSet *set,
 
         timeval.tv_sec = interval;
         interval -= timeval.tv_sec;
-        timeval.tv_usec = (typeof(timeval.tv_usec))(interval * 1000);
+        timeval.tv_usec = (typeof(timeval.tv_usec))(interval * 1000000);
 
         if ((numFds = select(maxDescriptor + 1, activeRead->fdset, activeWrite->fdset, activeExcept->fdset, &timeval)) < 0) {
             if (errno != EINTR) {

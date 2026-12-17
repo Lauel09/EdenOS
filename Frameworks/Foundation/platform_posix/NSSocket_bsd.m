@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #ifdef PLATFORM_USES_BSD_SOCKETS
 #import "NSSocket_bsd.h"
+#import <Foundation/CFSSLHandler.h>
 #import <Foundation/NSError.h>
 #import <Foundation/NSHost.h>
 #import <Foundation/NSArray.h>
@@ -102,12 +103,12 @@ static inline void byteZero(void *vsrc,size_t size){
 
 - initConnectedToSocket: (NSSocket **)otherX
 {
-    int pipes[2];
-    if (pipe(pipes) == 0) {
-        *otherX = [[[object_getClass(self) alloc] initWithDescriptor:pipes[0]] autorelease];
-        return [self initWithDescriptor:pipes[1]];
+    int fds[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0) {
+        *otherX = [[[object_getClass(self) alloc] initWithDescriptor:fds[0]] autorelease];
+        return [self initWithDescriptor:fds[1]];
     } else {
-        NSLog(@"NSSocket: could not create pipe: (%d) %s", errno, strerror(errno));
+        NSLog(@"NSSocket: could not create socketpair: (%d) %s", errno, strerror(errno));
         [self release];
         return nil;
     }
@@ -138,7 +139,25 @@ static inline void byteZero(void *vsrc,size_t size){
 }
 
 -(NSError *)close {
-   return [self errorForReturnValue:close(_descriptor)];
+   if(_sslHandler!=nil){
+    [_sslHandler close];
+   }
+   if(_descriptor<0)
+    return nil;
+   int fd=_descriptor;
+   _descriptor=-1;
+   return [self errorForReturnValue:close(fd)];
+}
+
+-(void)dealloc {
+   [_sslHandler close];
+   [_sslHandler release];
+   _sslHandler=nil;
+   if(_descriptor>=0){
+    close(_descriptor);
+    _descriptor=-1;
+   }
+   [super dealloc];
 }
 
 -(NSError *)setOperationWouldBlock:(BOOL)blocks {
@@ -207,6 +226,8 @@ static inline void byteZero(void *vsrc,size_t size){
 }
 
 -(BOOL)hasBytesAvailable {
+    if(_descriptor<0)
+        return NO;
     struct timeval t;
     t.tv_sec = 0;
     t.tv_usec = 0;
@@ -217,6 +238,7 @@ static inline void byteZero(void *vsrc,size_t size){
 
     if(select(_descriptor+1, &s, NULL, NULL, &t) > 0)
         return FD_ISSET(_descriptor, &s) ? YES : NO;
+    return NO;
 }
 
 -(NSInteger)read:(uint8_t *)buffer maxLength:(NSUInteger)length {
@@ -243,7 +265,14 @@ static inline void byteZero(void *vsrc,size_t size){
 }
 
 - (CFSSLHandler*)sslHandler {
-    return nil;
+    return _sslHandler;
+}
+
+- (BOOL)setSSLProperties:(CFDictionaryRef)sslProperties {
+    if(_sslHandler==nil){
+        _sslHandler=[[CFSSLHandler alloc] initWithProperties:sslProperties];
+    }
+    return (_sslHandler!=nil);
 }
 
 @end

@@ -131,7 +131,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return NO;
    else {
     [_outputSet retain];
-   
     return [self fireSingleImmediateInputInMode:mode];
    }
 }

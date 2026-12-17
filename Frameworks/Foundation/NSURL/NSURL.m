@@ -790,7 +790,7 @@ static void AppendValueWithPrefix( NSMutableString *orig, NSString *prefix, NSSt
 	}
 }
 
-static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSString *host, NSString *user, NSString *password, NSString *path, NSString *parameterString, NSString * query, NSString *fragment )
+static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSString *host, NSNumber *port, NSString *user, NSString *password, NSString *path, NSString *parameterString, NSString * query, NSString *fragment )
 {
 	if (host) {
 		[result appendString:@"//"];
@@ -803,9 +803,13 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
 			[result appendString: @"@"];
 		}
 		[result appendString: host];
+		if (port) {
+			[result appendFormat:@":%@", port];
+		}
 	}
 	
-	[result appendString: path];
+	if (path)
+		[result appendString: path];
 	
 	AppendValueWithPrefix( result, @";", parameterString );
 	AppendValueWithPrefix( result, @"?", query );
@@ -817,6 +821,7 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
 -(NSString *)_buildResourceSpecifier 
 {
 	NSString *host = [self _baseHost];
+	NSNumber *port = [self port];
 	NSString *user = [self _baseUser];
 	NSString *password = [self _basePassword];
 	NSString *path = [self _basePath];
@@ -824,7 +829,7 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
 	NSString *query = [self query];
 	NSString *fragment = [self fragment];
 	
-	NSMutableString *spec = AssembleResourceSpecifier( [NSMutableString string], host, user, password, path, parameterString, query, fragment );
+	NSMutableString *spec = AssembleResourceSpecifier( [NSMutableString string], host, port, user, password, path, parameterString, query, fragment );
 	// A file URL has no host, but Apple still emits the "file://" delimiter.
 	if (host == nil && [self isFileURL] && ![spec hasPrefix:@"//"])
 		[spec insertString:@"//" atIndex:0];
@@ -903,7 +908,7 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
 }
 
 -(NSNumber *)port {
-   if(_port==nil)
+   if(_port==nil && !_scheme && !_host)
     return [_baseURL port];
 
    return _port;

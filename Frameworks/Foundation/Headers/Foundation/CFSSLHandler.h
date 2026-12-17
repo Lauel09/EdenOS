@@ -1,14 +1,28 @@
 #import <Foundation/NSObject.h>
 #import <CoreFoundation/CFDictionary.h>
 
-@class NSSocket;
+@class NSSocket, NSError, NSMutableData, NSString;
 
 @interface CFSSLHandler : NSObject {
+    void *_sslContext;
+    int _fd;
+    BOOL _handshaked;
+    BOOL _failed;
+    BOOL _eof;
+    BOOL _nonBlockingRead;
+    NSString *_peerName;
+    NSError *_lastError;
+    NSMutableData *_readBuf;
+    NSUInteger _readPos;
 }
 
 - initWithProperties:(CFDictionaryRef)properties;
 
 - (BOOL)isHandshaking;
+- (BOOL)isAtEnd;
+- (BOOL)hasFailed;
+- (NSError *)lastError;
+- (void)close;
 
 - (NSInteger)writePlaintext:(const uint8_t *)buffer maxLength:(NSUInteger)length;
 - (NSInteger)writeBytesAvailable;

@@ -10,7 +10,7 @@ SRCS = eden/SecEdenTrust.c eden/SecEdenX509.c eden/SecEdenCertExt.c eden/SecEden
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
-CFLAGS = -fblocks -I${.CURDIR:H}/CoreFoundation
+CFLAGS = -O2 -fblocks -I${.CURDIR:H}/CoreFoundation
 LDFLAGS = -Wl,-current_version,61901.80.25 -Wl,-compatibility_version,1.0.0 \
 	-framework CoreFoundation -lSystem -lz
 
