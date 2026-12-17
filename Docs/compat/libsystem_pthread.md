@@ -70,6 +70,13 @@ facts.
   on a zombie, cpu_number, self_is_exiting in a cleanup handler, concurrency,
   cwd SPI, mach-thread mapping and dlsym tranche 9.
 
+- tools/tests/C328-probe.c: the breadth-16 layer on top of C324 - attr
+  sched/stack/guard corners, mutex ceiling/policy/owner-death, cond and
+  rwlock wait edges, once recursion and static keys, cleanup depth and fork
+  inheritance, QoS override/role corners, named-semaphore matrix,
+  fork/exec inheritance of once/cancel/TSD, cancellation state machine,
+  stack size/guard, naming/sigmask, misc SPI and dlsym tranche 10.
+
 ## Pinned facts (C262 host golden)
 - pthread_getname_np(main) is empty; setname with a >63 char name fails and
   keeps the old name; getname with a 2-byte buffer returns 0.
@@ -458,6 +465,69 @@ facts.
   port equals mach_thread_self(); schedparam get/set round-trips (main prio
   31 then 20, policy 1).
 
+## Pinned facts (C328 host golden)
+- attr: defaults inherit 1, scope 1, policy 1, param 31, QoS 0/0;
+  setstacksize(PTHREAD_STACK_MIN 16384) ok, min-1 is EINVAL (old kept);
+  guardsize 16385 is EINVAL (reads back 16384), 16384 round-trips;
+  setstack(NULL, 32768) reads back NULL/32768; join of a detached-created
+  thread is EINVAL 22; a SCHED_OTHER attr with priority 47 creates policy 1
+  prio 47; an RR attr reads back 2.
+- mutex: attr prioceiling accepts 0/20/63/64/99/-1; a PRIO_PROTECT mutex
+  reads 20, set while locked returns old 20 and reads 30; a PRIO_INHERIT
+  mutex reads 0, set returns old 0 and reads 30. policy_np accepts (1,2) and
+  (3,1) only of the probed pairs; getpolicy reads the last accepted value.
+  A RECURSIVE mutex held by a dead owner: trylock EBUSY, unlock EPERM,
+  destroy EBUSY. Legacy mode: init/lock/unlock/destroy ok, a NORMAL relock
+  deadlocks (case killed by alarm, status 142).
+- cond: relative timedwait 1 ms is ETIMEDOUT; signal_thread_np on self is
+  0; signal on another cond leaves its waiter blocked, its own wakes it; a
+  canceled cond waiter is PTHREAD_CANCELED and its mutex stays locked
+  (destroy EBUSY); a RECURSIVE mutex timedwait is ETIMEDOUT and trylock then
+  succeeds; cond_wait with a NULL mutex crashes (status 139, pinned).
+- rwlock: trywrlock on a fresh rwlock succeeds then unlock/destroy 0;
+  a second destroy is EINVAL; tryrdlock and trywrlock while another thread
+  holds the write lock are both EBUSY; a fork child with the parent's read
+  lock held gets trywrlock EBUSY and unlock 0.
+- once/key: once runs once. Recursive once is UB and crashes on both sides
+  (host SIGKILL, guest SIGTRAP; pinned as crashed=1, not the signal).
+  pthread_key_init_np on key 0 is EINVAL and setspecific(0) is EINVAL;
+  two-key destructors at thread exit run kb (created first) then ka.
+- cleanup: pop(2) runs 2 handlers LIFO; 1500-deep push/pop recursion runs
+  1501; a fork child's pthread_exit and _exit both exit 0 and do not run
+  the parent thread's handler.
+- QoS: a plain worker is class 21; nested overrides on a blocked worker
+  return tokens and end 0, and get during them reports the base 21; an
+  UNSPECIFIED override on self is NULL; set_qos_class_self_np(DEFAULT, -7)
+  reads back 21/-7, UNSPECIFIED is EINVAL; max_parallelism is > 0; an
+  override on an exited thread is NULL; get_qos_class on a zombie crashes
+  (status 139, pinned).
+- sem: a 30-char name works, 31 is ENAMETOOLONG 63; reopen shares the value;
+  a fork child can post and the parent wait; after unlink the open handle
+  still posts/takes; sem_wait with an SA_RESTART alarm handler is interrupted
+  (-1, one alarm).
+- fork: once state is inherited (the child does not rerun it); the child's
+  cancel type/state read back as the defaults 0/0, not the parent's
+  async/disabled; TSD values are inherited and their destructors run at the
+  child's exit() and pthread_exit.
+- cancel: a canceled rwlock reader is not canceled; an async self-cancel in
+  a usleep loop is not delivered before the alarm kills it (142); a canceled
+  sem waiter is PTHREAD_CANCELED with cleanup run; type/state exchanges
+  return the old values.
+- stack: guardsize 16385 EINVAL; a 32K stack with the default guard reports
+  45056; a min stack thread works; a custom 64K mmap stack is used exactly;
+  a misaligned stack and a zero size are EINVAL; contains_np is true for a
+  local, false for NULL; the main stack has a positive size and a page-aligned
+  non-NULL top.
+- naming/sigmask: pthread_kill(self, 0) is 0; a sigwait thread receives a
+  blocked signal; mask block/query/unblock round-trip; a worker name is
+  inherited by a fork child; set/get of self and main names work.
+- misc: __is_threaded is 0 before any thread and equals the variable after
+  create; __unix_conforming is 1; cthread_yield resolves; posix_spawnattr
+  QoS set 17 then get 17 with the relative priority left at -99;
+  pthread_equal(self, self) and (main, main) are 1.
+- dlsym tranche 10: all 29 listed host names resolve (_pthread_start,
+  workqueue override/addthreads/init variants, posix_spawnattr QoS, ...).
+
 ## Results
 - C166: 1012 checks, 0 diffs, no library change.
 - C262: 246 checks, 0 diffs, no library change (r1 195 checks and r2 246
@@ -496,3 +566,8 @@ facts.
   pinned as a crash (forked subcase) instead of an exact signal. Dylib
   323551d3 promoted to sysroot-arm64. Facts above are from the C324 host
   golden 12ae1b63.
+- C328: 340 checks, 0 diffs, no library change (warm PASS run by
+  BULKTEST3 in fleet/test-results/C328.md; host golden aa5576a3, guest
+  probe d4166d44). Recursive pthread_once is pinned as a crash, not as an
+  exact signal (host SIGKILL vs guest SIGTRAP). Facts above are from the
+  C328 host golden.
