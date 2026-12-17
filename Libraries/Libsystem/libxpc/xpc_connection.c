@@ -593,8 +593,11 @@ xpc_connection_send_message_with_reply(xpc_connection_t xconn,
 	id = call->xp_id;
 	xpc_retain(message);
 	xpc_retain((xpc_object_t)conn);
-	((struct xpc_object *)message)->xo_flags |= _XPC_EXPECTS_REPLY;
 	xpc_connection_send_async(conn, ^{
+		/* The flag is per send, set just before this send is
+		 * serialized: two sends of the same message object each
+		 * get their own reply port (host probe C320 barrier 5). */
+		((struct xpc_object *)message)->xo_flags |= _XPC_EXPECTS_REPLY;
 		xpc_send((xpc_connection_t)conn, message, id);
 		((struct xpc_object *)message)->xo_flags &= ~_XPC_EXPECTS_REPLY;
 		xpc_release(message);

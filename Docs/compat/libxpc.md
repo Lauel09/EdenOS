@@ -286,6 +286,30 @@
 - Guest note: the kernel prints `[EDEN-FATAL] signal=... addr=...` to a
   trapping child's stderr, sometimes mid-line; C253-guest-run.sh (same
   logic as C240/C244's) strips the marker anywhere and rejoins the line.
+- C320 (libxpc breadth 40): probe tools/tests/C320-probe.c = C314 corpus
+  + 9 groups x 7 (apply/copy_matching, copy_description, serialization
+  round trips fd/shmem/endpoint/uint64 edges, send barriers, activate/
+  suspend/cancel order, activity criteria, event stream, pipe, error/
+  strerror), 418 cases, golden C320-probe.host.txt, host run identical
+  twice.
+- Fix (host-pinned): _XPC_EXPECTS_REPLY is set per send inside the send
+  block, so two sends of one message object each get their own reply
+  port (host: both replies arrive; before: the second was lost).
+- Probe notes: dictionary descriptions compare with sibling entries
+  sorted (hash order is unspecified); the suspended-connection barrier
+  and cancel cases are timing-dependent on the host, so the probe pins
+  barrier-on-canceled-connection and cancel-from-error-handler instead;
+  the activity child registers/unregisters its own activity (using the
+  parent's activity object after fork crashes the host intermittently);
+  C199 dq-two holds its clients until both messages arrive; tq-order 7
+  prints only w and dicts>0 (the error count/kind after cancel races).
+- Known divergences for the new cases: the host traps on double pipe
+  invalidation, a NULL pipe name and sync send after cancel; Eden
+  returns an error or survives.
+- Open finding (not fixed): a client released right after its send can
+  lose the first deferred message on Eden (~1/15); the host delivers
+  20/20. The peer is torn down by the client's dead-name before the
+  listener handler resumes it, dropping its deferred events.
 - Earlier per-lane detail: Docs/compat/C231.md, C237.md (predecessors
   C148..C221 are named there).
 
