@@ -10,7 +10,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSArray.h>
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSData.h>
+#import <Foundation/NSDate.h>
 #import <Foundation/NSDictionary.h>
+#import <Foundation/NSNumber.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSThread.h>
 #import <Foundation/NSProcessInfo.h>
@@ -19,7 +21,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSPlatform.h>
 #import <Foundation/NSPersistantDomain.h>
 #import <Foundation/NSRaiseException.h>
+#import <CoreFoundation/CoreFoundation.h>
+#import <CoreFoundation/CFPreferences.h>
 #import <langinfo.h>
+#import <stdlib.h>
+#import <string.h>
 
 NSString * const NSGlobalDomain=@"NSGlobalDomain";
 NSString * const NSArgumentDomain=@"NSArgumentDomain";
@@ -36,6 +42,258 @@ NSString * const NSShortWeekDayNameArray=@"NSShortWeekDayNameArray";
 NSString * const NSShortMonthNameArray=@"NSShortMonthNameArray";
 
 NSString * const NSUserDefaultsDidChangeNotification=@"NSUserDefaultsDidChangeNotification";
+
+/* --- CFPreferences (live cfprefsd) <-> Foundation marshaling --- */
+
+static CFStringRef udCreateCFString(NSString *s) {
+    if (s == nil || ![s isKindOfClass:[NSString class]]) return NULL;
+    const char *utf8 = [s UTF8String];
+    if (!utf8) return NULL;
+    return CFStringCreateWithCString(kCFAllocatorDefault, utf8, kCFStringEncodingUTF8);
+}
+
+static NSString *udNSStringFromCF(CFStringRef s) {
+    if (!s || CFGetTypeID(s) != CFStringGetTypeID()) return nil;
+    CFIndex len = CFStringGetLength(s);
+    CFIndex maxSz = CFStringGetMaximumSizeForEncoding(len, kCFStringEncodingUTF8) + 1;
+    char *buf = (char *)malloc((size_t)maxSz);
+    if (!buf) return nil;
+    NSString *res = nil;
+    if (CFStringGetCString(s, buf, maxSz, kCFStringEncodingUTF8)) {
+        res = [NSString stringWithUTF8String:buf];
+    }
+    free(buf);
+    return res;
+}
+
+static CFTypeRef udCreateCFPlist(id obj) {
+    if (obj == nil) return NULL;
+    if ([obj isKindOfClass:[NSString class]]) {
+        return udCreateCFString((NSString *)obj);
+    }
+    if ([obj isKindOfClass:[NSNumber class]]) {
+        NSNumber *n = (NSNumber *)obj;
+        if (n == (NSNumber *)kCFBooleanTrue || n == (NSNumber *)kCFBooleanFalse) {
+            return CFRetain((CFTypeRef)n);
+        }
+        const char *type = [n objCType];
+        if (type != NULL && strcmp(type, @encode(BOOL)) == 0) {
+            return CFRetain([n boolValue] ? kCFBooleanTrue : kCFBooleanFalse);
+        }
+        if (type != NULL && strcmp(type, @encode(double)) != 0 && strcmp(type, @encode(float)) != 0) {
+            long long v = [n longLongValue];
+            return CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &v);
+        }
+        double d = [n doubleValue];
+        return CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &d);
+    }
+    if ([obj isKindOfClass:[NSData class]]) {
+        NSData *d = (NSData *)obj;
+        return CFDataCreate(kCFAllocatorDefault, (const UInt8 *)[d bytes], (CFIndex)[d length]);
+    }
+    if ([obj isKindOfClass:[NSDate class]]) {
+        return CFDateCreate(kCFAllocatorDefault,
+                            (CFAbsoluteTime)[(NSDate *)obj timeIntervalSinceReferenceDate]);
+    }
+    if ([obj isKindOfClass:[NSArray class]]) {
+        NSArray *arr = (NSArray *)obj;
+        NSUInteger count = [arr count];
+        CFMutableArrayRef out = CFArrayCreateMutable(kCFAllocatorDefault, (CFIndex)count, &kCFTypeArrayCallBacks);
+        if (!out) return NULL;
+        for (NSUInteger i = 0; i < count; i++) {
+            CFTypeRef item = udCreateCFPlist([arr objectAtIndex:i]);
+            if (item) {
+                CFArrayAppendValue(out, item);
+                CFRelease(item);
+            }
+        }
+        return out;
+    }
+    if ([obj isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *dict = (NSDictionary *)obj;
+        NSUInteger count = [dict count];
+        CFMutableDictionaryRef out = CFDictionaryCreateMutable(
+            kCFAllocatorDefault, (CFIndex)count,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        if (!out) return NULL;
+        NSEnumerator *e = [dict keyEnumerator];
+        id k;
+        while ((k = [e nextObject]) != nil) {
+            if (![k isKindOfClass:[NSString class]]) continue;
+            CFStringRef ck = udCreateCFString((NSString *)k);
+            CFTypeRef cv = udCreateCFPlist([dict objectForKey:k]);
+            if (ck && cv) {
+                CFDictionarySetValue(out, ck, cv);
+            }
+            if (ck) CFRelease(ck);
+            if (cv) CFRelease(cv);
+        }
+        return out;
+    }
+    return NULL;
+}
+
+static id udNSObjectFromCF(CFTypeRef cf) {
+    if (!cf) return nil;
+    CFTypeID tid = CFGetTypeID(cf);
+    if (tid == CFStringGetTypeID()) {
+        return udNSStringFromCF((CFStringRef)cf);
+    }
+    if (tid == CFBooleanGetTypeID()) {
+        return [NSNumber numberWithBool:CFBooleanGetValue((CFBooleanRef)cf) ? YES : NO];
+    }
+    if (tid == CFNumberGetTypeID()) {
+        CFNumberRef num = (CFNumberRef)cf;
+        if (CFNumberIsFloatType(num)) {
+            double d = 0.0;
+            CFNumberGetValue(num, kCFNumberDoubleType, &d);
+            return [NSNumber numberWithDouble:d];
+        }
+        long long v = 0;
+        CFNumberGetValue(num, kCFNumberLongLongType, &v);
+        return [NSNumber numberWithLongLong:v];
+    }
+    if (tid == CFDataGetTypeID()) {
+        CFDataRef data = (CFDataRef)cf;
+        return [NSData dataWithBytes:CFDataGetBytePtr(data) length:(NSUInteger)CFDataGetLength(data)];
+    }
+    if (tid == CFDateGetTypeID()) {
+        return [NSDate dateWithTimeIntervalSinceReferenceDate:CFDateGetAbsoluteTime((CFDateRef)cf)];
+    }
+    if (tid == CFArrayGetTypeID()) {
+        CFArrayRef arr = (CFArrayRef)cf;
+        CFIndex count = CFArrayGetCount(arr);
+        NSMutableArray *out = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+        for (CFIndex i = 0; i < count; i++) {
+            id item = udNSObjectFromCF(CFArrayGetValueAtIndex(arr, i));
+            if (item != nil) [out addObject:item];
+        }
+        return out;
+    }
+    if (tid == CFDictionaryGetTypeID()) {
+        CFDictionaryRef dict = (CFDictionaryRef)cf;
+        CFIndex count = CFDictionaryGetCount(dict);
+        NSMutableDictionary *out = [NSMutableDictionary dictionaryWithCapacity:(NSUInteger)count];
+        if (count > 0) {
+            const void **keys = (const void **)malloc((size_t)count * sizeof(void *));
+            const void **vals = (const void **)malloc((size_t)count * sizeof(void *));
+            if (keys && vals) {
+                CFDictionaryGetKeysAndValues(dict, keys, vals);
+                for (CFIndex i = 0; i < count; i++) {
+                    id nk = udNSObjectFromCF(keys[i]);
+                    id nv = udNSObjectFromCF(vals[i]);
+                    if (nk != nil && nv != nil) {
+                        [out setObject:nv forKey:nk];
+                    }
+                }
+            }
+            free(keys);
+            free(vals);
+        }
+        return out;
+    }
+    return nil;
+}
+
+static CFStringRef udCFAppIDForDomain(NSString *name) {
+    if (name == nil || [name isEqualToString:NSGlobalDomain]) {
+        return (CFStringRef)CFRetain(kCFPreferencesAnyApplication);
+    }
+    return udCreateCFString(name);
+}
+
+@interface _NSCFPreferencesPersistentDomain : NSPersistantDomain {
+    NSString *_domainName;
+    CFStringRef _cfAppID;
+}
++ (_NSCFPreferencesPersistentDomain *)persistantDomainWithName:(NSString *)name;
+- (NSDictionary *)dictionaryRepresentation;
+- (BOOL)synchronizeBool;
+@end
+
+@implementation _NSCFPreferencesPersistentDomain
+
+- (id)initWithName:(NSString *)name {
+    self = [super init];
+    if (self != nil) {
+        _domainName = [name copy];
+        _cfAppID = udCFAppIDForDomain(name);
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_domainName release];
+    if (_cfAppID) CFRelease(_cfAppID);
+    [super dealloc];
+}
+
++ (_NSCFPreferencesPersistentDomain *)persistantDomainWithName:(NSString *)name {
+    return [[[self allocWithZone:NULL] initWithName:name] autorelease];
+}
+
+- (NSArray *)allKeys {
+    if (!_cfAppID) return [NSArray array];
+    CFArrayRef cfKeys = CFPreferencesCopyKeyList(_cfAppID, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (!cfKeys) return [NSArray array];
+    id nsKeys = udNSObjectFromCF(cfKeys);
+    CFRelease(cfKeys);
+    return [nsKeys isKindOfClass:[NSArray class]] ? (NSArray *)nsKeys : [NSArray array];
+}
+
+- (NSEnumerator *)keyEnumerator {
+    return [[self allKeys] objectEnumerator];
+}
+
+- (id)objectForKey:(NSString *)key {
+    if (!_cfAppID || key == nil) return nil;
+    CFStringRef cfKey = udCreateCFString(key);
+    if (!cfKey) return nil;
+    CFPropertyListRef cfVal = CFPreferencesCopyValue(cfKey, _cfAppID, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFRelease(cfKey);
+    if (!cfVal) return nil;
+    id val = udNSObjectFromCF(cfVal);
+    CFRelease(cfVal);
+    return val;
+}
+
+- (void)setObject:(id)object forKey:(NSString *)key {
+    if (!_cfAppID || key == nil) return;
+    CFStringRef cfKey = udCreateCFString(key);
+    if (!cfKey) return;
+    CFTypeRef cfVal = udCreateCFPlist(object);
+    CFPreferencesSetValue(cfKey, cfVal, _cfAppID, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (cfVal) CFRelease(cfVal);
+    CFRelease(cfKey);
+}
+
+- (void)removeObjectForKey:(NSString *)key {
+    if (!_cfAppID || key == nil) return;
+    CFStringRef cfKey = udCreateCFString(key);
+    if (!cfKey) return;
+    CFPreferencesSetValue(cfKey, NULL, _cfAppID, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFRelease(cfKey);
+}
+
+- (NSDictionary *)dictionaryRepresentation {
+    if (!_cfAppID) return [NSDictionary dictionary];
+    CFDictionaryRef cfDict = CFPreferencesCopyMultiple(NULL, _cfAppID, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (!cfDict) return [NSDictionary dictionary];
+    id nsDict = udNSObjectFromCF(cfDict);
+    CFRelease(cfDict);
+    return [nsDict isKindOfClass:[NSDictionary class]] ? (NSDictionary *)nsDict : [NSDictionary dictionary];
+}
+
+- (BOOL)synchronizeBool {
+    if (!_cfAppID) return NO;
+    return CFPreferencesSynchronize(_cfAppID, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) ? YES : NO;
+}
+
+- (void)synchronize {
+    [self synchronizeBool];
+}
+
+@end
 
 @implementation NSUserDefaults
 
@@ -98,7 +356,7 @@ NSString * const NSUserDefaultsDidChangeNotification=@"NSUserDefaultsDidChangeNo
     * (host probe Z3-prefs: Z3-prefs-host.plist, not noid.Z3-prefs-host.plist). */
    name=[[NSProcessInfo processInfo] processName];
    
-  domain=[[[NSPlatform currentPlatform] persistantDomainClass] persistantDomainWithName:name];
+  domain=[_NSCFPreferencesPersistentDomain persistantDomainWithName:name];
 
   [_domains setObject:domain forKey:[[NSProcessInfo processInfo] processName]];
 #endif
@@ -208,7 +466,7 @@ NSString * const NSUserDefaultsDidChangeNotification=@"NSUserDefaultsDidChangeNo
 
 -(instancetype)initWithSuiteName:(NSString *)suitename {
    self=[self init];
-   if(self!=nil){
+   if(self!=nil && suitename!=nil){
       _suiteName=[suitename copy];
       [self addSuiteNamed:suitename];
    }
@@ -241,9 +499,10 @@ static NSUserDefaults* stdUserDefaults = nil;
 }
 
 -(void)addSuiteNamed:(NSString *)name {
+   if(name==nil) return;
    @synchronized(self) {
       if([_domains objectForKey:name]==nil){
-         NSPersistantDomain *domain=[[[NSPlatform currentPlatform] persistantDomainClass] persistantDomainWithName:name];
+         NSPersistantDomain *domain=[_NSCFPreferencesPersistentDomain persistantDomainWithName:name];
          [_domains setObject:domain forKey:name];
       }
       NSMutableArray *list=[[_searchList mutableCopy] autorelease];
@@ -334,20 +593,8 @@ static NSUserDefaults* stdUserDefaults = nil;
 }
 
 -(NSDictionary *)persistentDomainForName:(NSString *)name {
-   NSMutableDictionary   *result=[NSMutableDictionary dictionary];
-   NSPersistantDomain    *domain=[[[NSPlatform currentPlatform] persistantDomainClass] persistantDomainWithName:name];
-   NSArray               *allKeys=[domain allKeys];
-   NSInteger                    i,count=[allKeys count];
-
-   for(i=0;i<count;i++){
-    NSString *key=[allKeys objectAtIndex:i];
-       id value = [domain objectForKey: key];
-       if (value) {
-           [result setObject:value forKey:key];
-       }
-   }
-
-   return result;
+   _NSCFPreferencesPersistentDomain *domain=[_NSCFPreferencesPersistentDomain persistantDomainWithName:name];
+   return [domain dictionaryRepresentation];
 }
 
 -(void)setVolatileDomain:(NSDictionary *)domain
@@ -363,7 +610,7 @@ static NSUserDefaults* stdUserDefaults = nil;
 -(void)setPersistentDomain:(NSDictionary *)domain
    forName:(NSString *)name {
    @synchronized(self) {
-      NSPersistantDomain *persistent=[[[NSPlatform currentPlatform] persistantDomainClass]
+      _NSCFPreferencesPersistentDomain *persistent=[_NSCFPreferencesPersistentDomain
           persistantDomainWithName:name];
       NSEnumerator *keys=[[persistent allKeys] objectEnumerator];
       NSString *key;
@@ -393,9 +640,16 @@ static NSUserDefaults* stdUserDefaults = nil;
 
 -(void)removePersistentDomainForName:(NSString *)name {
    @synchronized(self) {
-      NSString *path=[[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Preferences"]
-         stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"plist"]];
-      [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
+      CFStringRef cfAppID = udCFAppIDForDomain(name);
+      if (cfAppID) {
+         CFArrayRef keys = CFPreferencesCopyKeyList(cfAppID, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+         if (keys) {
+            CFPreferencesSetMultiple(NULL, keys, cfAppID, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+            CFRelease(keys);
+         }
+         CFPreferencesSynchronize(cfAppID, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+         CFRelease(cfAppID);
+      }
       [_domains removeObjectForKey:name];
       [_dictionaryRep release];
       _dictionaryRep=nil;
@@ -405,9 +659,13 @@ static NSUserDefaults* stdUserDefaults = nil;
 -(BOOL)synchronize {
    NSMutableDictionary *p = [self persistantDomain];
    if(p){
-      /* Flush like Apple, but return NO: host probe F30 defaults
-       * (macOS 26, standard/suite/renamed domains) returns NO. */
-      @try { [p synchronize]; }
+      @try {
+         if ([p isKindOfClass:[_NSCFPreferencesPersistentDomain class]]) {
+            return [(_NSCFPreferencesPersistentDomain *)p synchronizeBool];
+         }
+         [p synchronize];
+         return YES;
+      }
       @catch (id exception) { return NO; }
    }
    return NO;
@@ -419,7 +677,12 @@ static NSUserDefaults* stdUserDefaults = nil;
 		NSString *key = _suiteName!=nil?_suiteName:[[NSProcessInfo processInfo] processName];
 		dict = [_domains objectForKey:key];
 		if(dict==nil){
-			dict = (NSMutableDictionary *)[[[NSPlatform currentPlatform] persistantDomainClass] persistantDomainWithName:key];
+			NSString *domainName = _suiteName;
+			if (domainName == nil) {
+				domainName = [[NSBundle mainBundle] bundleIdentifier];
+				if (domainName == nil) domainName = [[NSProcessInfo processInfo] processName];
+			}
+			dict = (NSMutableDictionary *)[_NSCFPreferencesPersistentDomain persistantDomainWithName:domainName];
 			if(dict!=nil)
 				[_domains setObject:dict forKey:key];
 		}
@@ -429,11 +692,25 @@ static NSUserDefaults* stdUserDefaults = nil;
 }
 
 -objectForKey:(NSString *)defaultName {
+	if (defaultName == nil) return nil;
 	@synchronized(self) {
 	   NSInteger i,count=[_searchList count];
 
 	   for(i=0;i<count;i++){
-		NSDictionary *domain=[_domains objectForKey:[_searchList objectAtIndex:i]];
+		NSString *domainName=[_searchList objectAtIndex:i];
+		if ([domainName isEqualToString:NSGlobalDomain]) {
+		   CFStringRef cfKey = udCreateCFString(defaultName);
+		   if (cfKey) {
+		      CFPropertyListRef cfVal = CFPreferencesCopyValue(cfKey, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+		      CFRelease(cfKey);
+		      if (cfVal) {
+		         id val = udNSObjectFromCF(cfVal);
+		         CFRelease(cfVal);
+		         if (val != nil) return val;
+		      }
+		   }
+		}
+		NSDictionary *domain=[_domains objectForKey:domainName];
 		id            object=[domain objectForKey:defaultName];
 
 		if(object!=nil)
