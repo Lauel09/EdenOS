@@ -1,3 +1,4 @@
+## 2026-12-17 - C329 gate PASS: libresolv breadth 24 (ns_name_skip NULL name guard -> EMSGSIZE; host-pinned NP406; probe not committed, >600 LoC anti-churn rule)
 ## 2026-12-17 - B125 gate PASS: networking CLI 28 (33 host-pinned cases in 9 CLI families; nc -d accepted and stdin pump disabled; warm PASS r2 9/9 probes)
 ## 2026-12-17 - D20 gate PASS: macho-tools parity 4 (strict-Denim otool: -h/-l/-L/-D/-f/-t/-x/-s/-d/-arch, archives, fat files; 36 host-pinned cases vs /usr/bin/otool; warm PASS r1 36/36)
 ## 2026-12-17 - C325 gate PASS: libsystem_c breadth 30 (C318 corpus + 15 families, 105 new host-pinned cases: acl, inet, uuid, utmpx, statvfs/mntinfo, sigset/sigwait/sigvec, wide stdio + _l, strto*_l/ctype_l, mkpath/mkstempsat_np/mkfifoat, openpty/forkpty, vis family, hash, malloc corners, mergesort/heapsort/psort, snprintf_l/%n; 4803/4803 host self-check, golden from three identical host runs; no libsystem_c source change; warm PASS r2 1/1)

@@ -681,6 +681,10 @@ ns_name_skip(const u_char **ptrptr, const u_char *eom)
 	int l = 0;
 
 	cp = *ptrptr;
+	if (cp == NULL) {
+		errno = EMSGSIZE;
+		return (-1);
+	}
 	while (cp < eom && (n = *cp++) != 0) {
 		/* Check for indirection. */
 		switch (n & NS_CMPRSFLGS) {
