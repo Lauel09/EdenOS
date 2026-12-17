@@ -118,15 +118,34 @@ fn read_link_target() -> string {
 fn dev_dir() -> string {
     if v := os.var("DEVELOPER_DIR") {
         if !v.is_empty() {
-            if !is_dir(v) {
-                eprint("xcrun: error: missing DEVELOPER_DIR path: {v}")
+            mut p := v.clone()
+            if is_dir(path.join(p, "Contents/Developer")) {
+                p = path.join(p, "Contents/Developer")
+            }
+            if !is_dir(p) {
+                _ := fs.real_path(p) or {
+                    eprint("xcrun: error: missing DEVELOPER_DIR path: {v}")
+                    os.exit(1)
+                }
+                eprint("xcrun: error: unable to exec Xcode native xcrun (Not a directory).")
                 os.exit(1)
             }
-            if !is_file_exec(path.join(v, "usr/bin/xcrun")) && v != CLT {
-                eprint("xcrun: error: invalid DEVELOPER_DIR path ({v}), missing xcrun at: {path.join(v, "usr/bin/xcrun")}")
-                os.exit(1)
+            if p != CLT {
+                x := path.join(p, "usr/bin/xcrun")
+                rp := fs.real_path(x) or {
+                    eprint("xcrun: error: invalid DEVELOPER_DIR path ({p}), missing xcrun at: {x}")
+                    os.exit(1)
+                }
+                info := fs.stat(rp) or {
+                    eprint("xcrun: error: invalid DEVELOPER_DIR path ({p}), missing xcrun at: {x}")
+                    os.exit(1)
+                }
+                if info.kind == .Folder || (info.mode & 0o111) == 0 {
+                    eprint("xcrun: error: unable to exec Xcode native xcrun (Permission denied).")
+                    os.exit(1)
+                }
             }
-            return v.clone()
+            return p
         }
     }
     t := read_link_target()

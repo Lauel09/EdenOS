@@ -8,7 +8,7 @@
 - Callers: tools/mkimage.sh builds them with `EDEN_DISK=denim` / `EDEN_HFS=denim` (`proto` is accepted as an alias); defaults stay python/native. A real-format mkimage run with both denim backends writes a disk that `disk verify` reports identically to python (`VERIFY OK: disk(2 partitions, esp=5 files, hfs=6 files)`). package.lock is the Denim-generated lock (`denim update`).
 ## xcrun / xcode-select (D12, hardened in D13-D16, 2026-12-17)
 
-- tools/clt/xcrun and tools/clt/xcode-select are strict Denim packages: `denim check` proves xcrun 67 checks and xcode_select 38, 0 left to runtime; `denim fmt --check` is clean.
+- tools/clt/xcrun and tools/clt/xcode-select are strict Denim packages: `denim check` proves xcrun 70 checks and xcode_select 42, 0 left to runtime; `denim fmt --check` is clean.
 - xcrun resolves an SDK by its SDKSettings `CanonicalName` (exact, e.g. `macosx15.0`), a bare platform name (`macosx`) to the unversioned `MacOSX.sdk` (or the first matching SDK), and the default SDK only from the `MacOSX` platform (a newer iPhoneOS SDK is never picked). SDKs are found in `$DEVELOPER_DIR/SDKs` and every `Platforms/*.platform/Developer/SDKs`; `SDKROOT` may be a name or a path; `--sdk` also accepts a path and wins over `SDKROOT`.
 - A name (no `/`) that cannot be located prints `SDK "<name>" cannot be located` and tool lookup still falls back to the default SDK; a path-like value is used as a path, and show actions warn when it has no SDKSettings (host-pinned). `-k` with no tool or action exits 0 after invalidating; a bare `xcrun` is never looked up as a utility; `-h` prints help on stderr.
 - xcrun maps an SDK to the platform directory that contains it, reading the platform version from that platform's `Info.plist` (default `MacOSX.platform`). Path prefixes are compared cleaned, so a TMPDIR ending in `/` does not break matching.
@@ -29,6 +29,12 @@
 - D16 xcode-select: a plain directory at the link path is refused with `cannot create <link>: is a directory` (a symlink there is still replaced); every install failure path removes its staging dir; the SHA-256 env value is trimmed and ignored for directory sources; `--list` order and active markers (outside prefix, dangling link, plain dir) are pinned.
 - D16 probe: tools/tests/D16-probe.sh (host/guest modes, 344 checks, two host runs identical, golden tools/tests/D16-host.txt); host gate is CPU time <6s (observed 3.5-4.8s under shared host load).
 - D16 known difference: permission checks run only on the host; in the guest the probe runs as root and prints SKIP-permission-checks-as-root.
+
+- D21 host-pinned DEVELOPER_DIR error shapes: an Xcode-style dir gets Contents/Developer appended before validation; a plain file gives `unable to exec Xcode native xcrun (Not a directory).`; a dangling symlink gives `missing DEVELOPER_DIR path`; an existing non-exec file or a directory at usr/bin/xcrun gives `(Permission denied).`; a dangling usr/bin/xcrun gives `invalid DEVELOPER_DIR path`.
+- D21 xcrun CLI: an option value that looks like an option is consumed (`--sdk --show-sdk-path` -> no utility name, `--toolchain --sdk macosx` -> tool macosx), --version/-h win over a trailing word, bundled short options (-fn) and an empty `--sdk=` are unrecognized, `-k` with a failing tool still exits 72.
+- D21 xcode-select: `--` is an ordinary invalid argument (it is only consumed as an -s/--switch value); extra arguments after -p/-v/-s/--install are invalid arguments; multiple actions are refused; unknown short option text is pinned.
+- D21 known divergence: `-s` combined with -p/-v/--install/-h (the host ignores -s and runs the other action; with -r it validates the -s path) - ours reports `cannot execute multiple actions`.
+- D21 probe: tools/tests/D21-probe.sh (host/guest modes, 393 checks, two host runs identical, golden tools/tests/D21-host.txt); host gate is CPU time <6s (observed ~2.5s). Guest runs as root and skips the 5 permission checks.
 
 ## macho-tools: lipo / install_name_tool / codesign (D17, 2026-12-17)
 

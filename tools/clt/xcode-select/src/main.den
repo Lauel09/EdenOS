@@ -563,7 +563,27 @@ fn switch_version(v: string) {
     print("xcode-select: switched to Command Line Tools {want}")
 }
 
+fn first_bare_dashdash(argv: []string) -> Option[string] {
+    mut expect_val := false
+    mut i := 1
+    for i < argv.len {
+        raw := argv[i]
+        if expect_val {
+            expect_val = false
+        } else if raw == "--" {
+            return raw.clone()
+        } else if raw == "-s" || raw == "--switch" || raw == "--switch-version" {
+            expect_val = true
+        }
+        i += 1
+    }
+    return None
+}
+
 fn parse_cli(argv: []string) -> Result[Parsed, args.Error] {
+    if d := first_bare_dashdash(argv) {
+        return Err(.Unexpected(own d))
+    }
     mut a := args.of(argv)
     mut seen := false
     mut action := Action.Help

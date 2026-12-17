@@ -1,3 +1,4 @@
+## 2026-12-17 - D21 gate PASS: xcrun/xcode-select hardening 7 (host-pinned DEVELOPER_DIR error shapes, xcrun option-value/CLI corners, xcode-select -- handling and multiple-action refusal; strict Denim xcrun 70/70 + xcode_select 42/42 checks; warm PASS r1 393 guest checks, 0 FAIL)
 ## 2026-12-17 - W9 gate PASS: SkyLight bootstrap endpoints (CARenderServer-first lookup, per-connection reply ports for 40202/40254/40273, 40302 reply validation, SLSConnectionHasValidPort; warm PASS r1 22/22)
 ## 2026-12-17 - F170 gate PASS: CoreFoundation breadth (CFURLEnumerator is a real CF object with deallocate; umbrella exports CFURLEnumerator.h; empty Info.plist install race fixed in the build hook; probe not committed, >600 LoC anti-churn rule)
 ## 2026-12-17 - C332 gate PASS: libxpc breadth 41 (send_barrier runs on the connection target queue; mach-recv/pointer/string-cache descriptions; probe not committed, >600 LoC anti-churn rule)
