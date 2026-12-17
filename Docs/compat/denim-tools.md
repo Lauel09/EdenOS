@@ -39,3 +39,13 @@
 - codesign: `-d` prints only `Executable=`; `-dv` adds Identifier/Format/CodeDirectory/Signature/Info.plist/TeamIdentifier/Sealed Resources/Internal requirements; `-v` verifies SHA-256 page hashes (`not signed at all` for unsigned, `invalid signature...` plus `In architecture:` for modified); `-s -` ad-hoc signing (CD v20400, 16 KiB pages on arm64, 4 KiB otherwise) with default identifier `<basename>-55554944<uuid>`; `--entitlements :-` prints the stored XML plist on stdout.
 - Known deliberate divergence: on a signed input Apple's install_name_tool re-signs after editing (`<f>: replacing existing signature`); ours preserves LC_CODE_SIGNATURE and its fields untouched (signature invalidated). The probe normalizes that one host line.
 - codesign prints the stored XML entitlements verbatim; Apple re-serializes through CFPropertyList (compact, https DTD). The fixture uses the canonical form so both agree.
+
+## macho-tools: size (D18, 2026-12-17)
+
+- tools/clt/macho-tools/size is a strict Denim package (`unproved = "error"`): `denim check` proves 93 checks, 0 left to runtime; `denim fmt --check` clean.
+- Fast differential probe: tools/tests/D18-probe.sh (host/golden/guest modes, 47 cases); golden tools/tests/D18-host.txt is two identical host runs (1df83cb4); host mode D18-GATE-OK against /usr/bin/size.
+- Pinned: Berkeley totals (__TEXT/__DATA/__OBJC/others/dec/hex) for executables, MH_OBJECT (section sums), dylibs, fat slices and archive members, with the `file (for architecture X)` and `path(member)` labels only when more than one is printed; `-m` Darwin segment/section lines (zero-fill marker, per-segment section total, grand total), `-l` vmaddr/fileoff, `-x` hex sizes.
+- Pinned `-arch`: each requested arch is printed (duplicates repeat the slice) and each missing one gets its own `does not contain architecture` error, for thin files, fat files and archives; `-arch all` prints everything; `-arch bogus` lists the known flags.
+- Pinned errors: missing file, non-object, truncated header (`not an object file`), load commands past EOF (`truncated or malformed object (load commands extend past the end of the file)`), directory (`can't map file: ... (Invalid argument)`), no args means `a.out`.
+- `--` is accepted but ignored: this host size keeps parsing options after it (a later `-m` still switches format).
+- Known divergence: only the load-command extent is validated; deeper cctools diagnostics for segment/section extents are not replicated, and the probe does not pin them.

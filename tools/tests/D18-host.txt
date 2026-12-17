@@ -1,0 +1,483 @@
+CASE size/thin
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+16384	0	0	4294983680	4295000064	100008000
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/thin-multi
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+16384	0	0	4294983680	4295000064	100008000	f_arm64
+4096	0	0	4294971392	4294975488	100002000	f_x86
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/thin-multi-darwin
+RC 0
+OUT-BEGIN
+f_arm64:
+Segment __PAGEZERO: 4294967296 (zero fill) 
+Segment __TEXT: 16384
+	Section __text: 20
+	Section __unwind_info: 88
+	total 108
+Segment __LINKEDIT: 16384
+total 4295000064
+f_x86:
+Segment __PAGEZERO: 4294967296 (zero fill) 
+Segment __TEXT: 4096
+	Section __text: 15
+	Section __unwind_info: 88
+	total 103
+Segment __LINKEDIT: 4096
+total 4294975488
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/thin-two-same
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+16384	0	0	4294983680	4295000064	100008000	f_arm64
+16384	0	0	4294983680	4295000064	100008000	f_arm64
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/object
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+44	8	0	32	84	54
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/object-darwin
+RC 0
+OUT-BEGIN
+Segment : 88
+	Section (__TEXT, __text): 44
+	Section (__DATA, __data): 8
+	Section (__LD, __compact_unwind): 32
+	total 84
+total 88
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/object-darwin-long
+RC 0
+OUT-BEGIN
+Segment : 88 (vmaddr 0x0 fileoff 472)
+	Section (__TEXT, __text): 44 (addr 0x0 offset 472)
+	Section (__DATA, __data): 8 (addr 0x2c offset 516)
+	Section (__LD, __compact_unwind): 32 (addr 0x38 offset 528)
+	total 84
+total 88
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/dylib
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+16384	0	0	16384	32768	8000
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/dylib-darwin-hex
+RC 0
+OUT-BEGIN
+Segment __TEXT: 0x4000
+	Section __text: 0x14
+	Section __unwind_info: 0x58
+	total 0x6c
+Segment __LINKEDIT: 0x4000
+total 0x8000
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/fat
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+4096	0	0	4294971392	4294975488	100002000	fat (for architecture x86_64)
+16384	0	0	4294983680	4295000064	100008000	fat (for architecture arm64)
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/fat-darwin
+RC 0
+OUT-BEGIN
+fat (for architecture x86_64):
+Segment __PAGEZERO: 4294967296 (zero fill) 
+Segment __TEXT: 4096
+	Section __text: 15
+	Section __unwind_info: 88
+	total 103
+Segment __LINKEDIT: 4096
+total 4294975488
+fat (for architecture arm64):
+Segment __PAGEZERO: 4294967296 (zero fill) 
+Segment __TEXT: 16384
+	Section __text: 20
+	Section __unwind_info: 88
+	total 108
+Segment __LINKEDIT: 16384
+total 4295000064
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/fat-darwin-long
+RC 0
+OUT-BEGIN
+fat (for architecture x86_64):
+Segment __PAGEZERO: 4294967296 (zero fill)  (vmaddr 0x0 fileoff 0)
+Segment __TEXT: 4096 (vmaddr 0x100000000 fileoff 0)
+	Section __text: 15 (addr 0x100000340 offset 832)
+	Section __unwind_info: 88 (addr 0x100000350 offset 848)
+	total 103
+Segment __LINKEDIT: 4096 (vmaddr 0x100001000 fileoff 4096)
+total 4294975488
+fat (for architecture arm64):
+Segment __PAGEZERO: 4294967296 (zero fill)  (vmaddr 0x0 fileoff 0)
+Segment __TEXT: 16384 (vmaddr 0x100000000 fileoff 0)
+	Section __text: 20 (addr 0x100000358 offset 856)
+	Section __unwind_info: 88 (addr 0x10000036c offset 876)
+	total 108
+Segment __LINKEDIT: 16384 (vmaddr 0x100004000 fileoff 16384)
+total 4295000064
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/fat-darwin-hex
+RC 0
+OUT-BEGIN
+fat (for architecture x86_64):
+Segment __PAGEZERO: 0x100000000 (zero fill) 
+Segment __TEXT: 0x1000
+	Section __text: 0xf
+	Section __unwind_info: 0x58
+	total 0x67
+Segment __LINKEDIT: 0x1000
+total 0x100002000
+fat (for architecture arm64):
+Segment __PAGEZERO: 0x100000000 (zero fill) 
+Segment __TEXT: 0x4000
+	Section __text: 0x14
+	Section __unwind_info: 0x58
+	total 0x6c
+Segment __LINKEDIT: 0x4000
+total 0x100008000
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/fat-x-berkeley
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+4096	0	0	4294971392	4294975488	100002000	fat (for architecture x86_64)
+16384	0	0	4294983680	4295000064	100008000	fat (for architecture arm64)
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/fat-arch
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+16384	0	0	4294983680	4295000064	100008000
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/fat-arch-x86
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+4096	0	0	4294971392	4294975488	100002000
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/fat-arch-missing
+RC 1
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+OUT-END
+ERR-BEGIN
+error: @TOOL@: file: fat does not contain architecture: i386
+ERR-END
+CASE size/fat-arch-two
+RC 1
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+16384	0	0	4294983680	4295000064	100008000	fat (for architecture arm64)
+OUT-END
+ERR-BEGIN
+error: @TOOL@: file: fat does not contain architecture: i386
+ERR-END
+CASE size/fat-arch-dup
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+16384	0	0	4294983680	4295000064	100008000	fat (for architecture arm64)
+16384	0	0	4294983680	4295000064	100008000	fat (for architecture arm64)
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/fat-arch-all
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+4096	0	0	4294971392	4294975488	100002000	fat (for architecture x86_64)
+16384	0	0	4294983680	4295000064	100008000	fat (for architecture arm64)
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/fat-arch-darwin
+RC 0
+OUT-BEGIN
+Segment __PAGEZERO: 4294967296 (zero fill) 
+Segment __TEXT: 4096
+	Section __text: 15
+	Section __unwind_info: 88
+	total 103
+Segment __LINKEDIT: 4096
+total 4294975488
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/fat-two-files
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+4096	0	0	4294971392	4294975488	100002000	fat (for architecture x86_64)
+16384	0	0	4294983680	4295000064	100008000	fat (for architecture arm64)
+16384	0	0	4294983680	4295000064	100008000	f_arm64
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/all-flags
+RC 0
+OUT-BEGIN
+fat (for architecture x86_64):
+Segment __PAGEZERO: 0x100000000 (zero fill)  (vmaddr 0x0 fileoff 0)
+Segment __TEXT: 0x1000 (vmaddr 0x100000000 fileoff 0)
+	Section __text: 0xf (addr 0x100000340 offset 832)
+	Section __unwind_info: 0x58 (addr 0x100000350 offset 848)
+	total 0x67
+Segment __LINKEDIT: 0x1000 (vmaddr 0x100001000 fileoff 4096)
+total 0x100002000
+fat (for architecture arm64):
+Segment __PAGEZERO: 0x100000000 (zero fill)  (vmaddr 0x0 fileoff 0)
+Segment __TEXT: 0x4000 (vmaddr 0x100000000 fileoff 0)
+	Section __text: 0x14 (addr 0x100000358 offset 856)
+	Section __unwind_info: 0x58 (addr 0x10000036c offset 876)
+	total 0x6c
+Segment __LINKEDIT: 0x4000 (vmaddr 0x100004000 fileoff 16384)
+total 0x100008000
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/archive
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+79	0	0	32	111	6f	libx.a(m86.o)
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/archive-darwin
+RC 0
+OUT-BEGIN
+libx.a(m86.o):
+Segment : 112
+	Section (__TEXT, __text): 15
+	Section (__LD, __compact_unwind): 32
+	Section (__TEXT, __eh_frame): 64
+	total 111
+total 112
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/archive-arch
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+79	0	0	32	111	6f	libx.a(m86.o)
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/archive-arch-missing
+RC 1
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+OUT-END
+ERR-BEGIN
+error: @TOOL@: file: libx.a does not contain architecture: arm64
+ERR-END
+CASE size/archive-arch-two
+RC 1
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+79	0	0	32	111	6f	libx.a(m86.o)
+OUT-END
+ERR-BEGIN
+error: @TOOL@: file: libx.a does not contain architecture: arm64
+ERR-END
+CASE size/archive-arch-all
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+79	0	0	32	111	6f	libx.a(m86.o)
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/archive-two
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+79	0	0	32	111	6f	libx.a(m86.o)
+79	0	0	32	111	6f	libx.a(m86.o)
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/text
+RC 1
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+OUT-END
+ERR-BEGIN
+error: @TOOL@: file: t.txt is not an object file
+ERR-END
+CASE size/text-darwin
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+error: @TOOL@: file: t.txt is not an object file
+ERR-END
+CASE size/empty
+RC 1
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+OUT-END
+ERR-BEGIN
+error: @TOOL@: file: empty is not an object file
+ERR-END
+CASE size/trunc-header
+RC 1
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+OUT-END
+ERR-BEGIN
+error: @TOOL@: file: trunc is not an object file
+ERR-END
+CASE size/trunc-28
+RC 1
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+OUT-END
+ERR-BEGIN
+error: @TOOL@: file: trunc is not an object file
+ERR-END
+CASE size/trunc-cmds
+RC 1
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+OUT-END
+ERR-BEGIN
+@TOOL@: object: trunc truncated or malformed object (load commands extend past the end of the file)
+ERR-END
+CASE size/trunc-cmds-100
+RC 1
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+OUT-END
+ERR-BEGIN
+@TOOL@: object: trunc truncated or malformed object (load commands extend past the end of the file)
+ERR-END
+CASE size/dir
+RC 1
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+OUT-END
+ERR-BEGIN
+error: @TOOL@: can't map file: . (Invalid argument)
+ERR-END
+CASE size/dir-darwin
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+error: @TOOL@: can't map file: . (Invalid argument)
+ERR-END
+CASE size/missing
+RC 1
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+OUT-END
+ERR-BEGIN
+error: @TOOL@: can't open file: nope (No such file or directory)
+ERR-END
+CASE size/noargs
+RC 1
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+OUT-END
+ERR-BEGIN
+error: @TOOL@: can't open file: a.out (No such file or directory)
+ERR-END
+CASE size/dashdash-file
+RC 0
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+16384	0	0	4294983680	4295000064	100008000
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/dashdash-opt
+RC 0
+OUT-BEGIN
+Segment __PAGEZERO: 4294967296 (zero fill) 
+Segment __TEXT: 16384
+	Section __text: 20
+	Section __unwind_info: 88
+	total 108
+Segment __LINKEDIT: 16384
+total 4295000064
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE size/dashdash-only
+RC 1
+OUT-BEGIN
+__TEXT	__DATA	__OBJC	others	dec	hex
+OUT-END
+ERR-BEGIN
+error: @TOOL@: can't open file: a.out (No such file or directory)
+ERR-END
+CASE size/bad-flag
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+error: @TOOL@: invalid argument -z
+Usage: @TOOL@ [-m] [-l] [-x] [--] [[-arch <arch_flag>] ...] [file ...]
+ERR-END
+CASE size/arch-noarg
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+error: @TOOL@: missing argument(s) to -arch option
+Usage: @TOOL@ [-m] [-l] [-x] [--] [[-arch <arch_flag>] ...] [file ...]
+ERR-END
+CASE size/arch-bogus
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+error: @TOOL@: unknown architecture specification flag: -arch bogus
+@TOOL@: known architecture flags are: any little big ppc64 x86_64 x86_64h arm64 ppc970-64 arm64_32 arm64e ppc i386 m68k hppa sparc m88k i860 veo arm ppc601 ppc603 ppc603e ppc603ev ppc604 ppc604e ppc750 ppc7400 ppc7450 ppc970 i486 i486SX pentium i586 pentpro i686 pentIIm3 pentIIm5 pentium4 m68030 m68040 hppa7100LC veo1 veo2 veo3 veo4 armv4t armv5 xscale armv6 armv6m armv7 armv7f armv7s armv7k armv7m armv7em armv8m.main armv8m.base armv8.1m.main arm64v8
+Usage: @TOOL@ [-m] [-l] [-x] [--] [[-arch <arch_flag>] ...] [file ...]
+ERR-END
