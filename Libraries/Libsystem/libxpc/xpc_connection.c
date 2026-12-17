@@ -635,8 +635,17 @@ xpc_connection_send_barrier(xpc_connection_t xconn, dispatch_block_t barrier)
 	conn = (struct xpc_connection *)xconn;
 	/* Host probe C111 barrier_flush: the barrier is enqueued, not
 	 * synchronous - it runs after prior sends when the send queue
-	 * gets to it, and the call returns first. */
-	xpc_connection_send_async(conn, barrier);
+	 * gets to it, and the call returns first. Host probe C332
+	 * mainq 5: it then runs on the connection's target queue. */
+	xpc_retain((xpc_object_t)conn);
+	xpc_connection_send_async(conn, ^{
+		dispatch_queue_t tq = conn->xc_target_queue != NULL ?
+		    conn->xc_target_queue :
+		    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
+
+		dispatch_async(tq, barrier);
+		xpc_release((xpc_object_t)conn);
+	});
 }
 
 /* A client observes INTERRUPTED when its server side goes away: its

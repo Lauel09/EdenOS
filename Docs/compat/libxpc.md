@@ -1,6 +1,37 @@
 # libxpc - rolling breadth notes (CANON Phase 1)
 
-- Latest: C314, libxpc breadth 39 (2026-12-17). Probe
+- C332 (libxpc breadth 41): probe tools/tests/C332-probe.c = C320 corpus
+  + 5 groups x 7 (mainq, listener, evtpub, replyq, desc), 423 cases, 35
+  new lines; golden C332-probe.host.txt from two identical host runs;
+  host-diff against the Eden dylib PASS 994 lines identical known=21.
+- New C332 groups pinned: main-queue semantics (target-queue delivery of
+  connection messages, reply handlers, peer connection events, ordering,
+  the send barrier running on the target queue, cancel error, retarget);
+  listener lifecycle (endpoint before/after activate compares equal,
+  double activate and activate after cancel trap on the host, session
+  exchange send/reply, incoming-session handler override, endpoint after
+  cancel, cross-listener compare); event-publisher SPI (create with
+  NULL/empty name, activate, set/copy event, subscriber asid, fire
+  barrier, invalid-input traps) - stubbed in Eden; reply queues
+  (per-reply-queue delivery, sync+async, nested reply,
+  get_connection/get_remote_connection on a reply, expects-reply flag
+  per send, reverse reply, double reply); descriptions (pointer, mach
+  receive right, session pre/post activate, error objects, mixed
+  dictionary, short/clean, string cache).
+- Fixes (host-pinned, this lane): xpc_connection.c
+  xpc_connection_send_barrier runs the barrier on the connection's target
+  queue after the send queue drains it (was the send queue); xpc_misc.c
+  xpc_copy_description prints the host detail for pointers, mach receive
+  rights and string caches.
+- Known: the event publisher SPI is entirely stubbed in Eden
+  (EDEN_UNIMPL_LOG, returns 0), so evtpub 1/3/5/7 diverge from the host by
+  design; the host traps on create(NULL) and on set_event with an invalid
+  flag. Known-line set 21 = the C320 17 + these 4 evtpub lines.
+- Gate: ../fleet/test-requests/C332.md (warm) PASS r1
+  (../fleet/test-results/C332.md): C332-DIFF pass=994 known=21; libxpc
+  5a4d98d0 + probe/golden/runner promoted to build/sysroot-arm64 under
+  coord/buildlock.
+- Earlier: C314, libxpc breadth 39 (2026-12-17). Probe
   tools/tests/C314-probe.c = C308 probe + 11 groups, 409 cases (91 C314
   lines); golden tools/tests/C314-probe.host.txt from two identical host
   runs; host-diff PASS 895 lines identical known=17; guest gate req-run

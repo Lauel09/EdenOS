@@ -47,6 +47,9 @@
 
 #define RECV_BUFFER_SIZE	65536
 
+extern size_t xpc_string_cache_get_count(xpc_object_t);
+extern const char *xpc_string_cache_get_name(xpc_object_t, size_t);
+
 static void xpc_copy_description_level(xpc_object_t obj, struct sbuf *sbuf,
     int level);
 
@@ -596,6 +599,32 @@ xpc_copy_description_level(xpc_object_t obj, struct sbuf *sbuf, int level)
 #else
 		sbuf_printf(sbuf, "<mach send right: %p>", obj);
 #endif
+		break;
+	}
+
+	case _XPC_TYPE_MACH_RECV:
+		/* Host probe C332 desc 2: the port name, hex-prefixed. */
+		sbuf_printf(sbuf, "<mach receive right: %p> { name = 0x%x, "
+		    "right = receive }", obj, (unsigned)xo->xo_port);
+		break;
+
+	case _XPC_TYPE_POINTER:
+		/* Host probe C332 desc 1: the wrapped pointer after the
+		 * object address. */
+		sbuf_printf(sbuf, "<pointer: %p>: %p", obj,
+		    (void *)xo->xo_u.ptr);
+		break;
+
+	case _XPC_TYPE_STRING_CACHE: {
+		/* Host probe C332 desc 8: a fresh cache prints mutgen 0 and
+		 * count/peak_count 0; Eden does not model a mutation
+		 * generation or a peak. */
+		const char *name = xpc_string_cache_get_name(obj, 0);
+		size_t count = xpc_string_cache_get_count(obj);
+
+		sbuf_printf(sbuf, "<string cache: %p> { name = %s, "
+		    "mutgen = %u, count = %zu, peak_count = %zu, }", obj,
+		    name ? name : "(null)", 0u, count, count);
 		break;
 	}
 

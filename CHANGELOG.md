@@ -1,3 +1,4 @@
+## 2026-12-17 - C332 gate PASS: libxpc breadth 41 (send_barrier runs on the connection target queue; mach-recv/pointer/string-cache descriptions; probe not committed, >600 LoC anti-churn rule)
 ## 2026-12-17 - C329 gate PASS: libresolv breadth 24 (ns_name_skip NULL name guard -> EMSGSIZE; host-pinned NP406; probe not committed, >600 LoC anti-churn rule)
 ## 2026-12-17 - B125 gate PASS: networking CLI 28 (33 host-pinned cases in 9 CLI families; nc -d accepted and stdin pump disabled; warm PASS r2 9/9 probes)
 ## 2026-12-17 - D20 gate PASS: macho-tools parity 4 (strict-Denim otool: -h/-l/-L/-D/-f/-t/-x/-s/-d/-arch, archives, fat files; 36 host-pinned cases vs /usr/bin/otool; warm PASS r1 36/36)
