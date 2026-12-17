@@ -49,3 +49,10 @@
 - Pinned errors: missing file, non-object, truncated header (`not an object file`), load commands past EOF (`truncated or malformed object (load commands extend past the end of the file)`), directory (`can't map file: ... (Invalid argument)`), no args means `a.out`.
 - `--` is accepted but ignored: this host size keeps parsing options after it (a later `-m` still switches format).
 - Known divergence: only the load-command extent is validated; deeper cctools diagnostics for segment/section extents are not replicated, and the probe does not pin them.
+
+## macho-tools: nm (D19, 2026-12-17)
+
+- tools/clt/macho-tools/nm is a strict Denim package (`unproved = "error"`): `denim check` proves 150 checks, 0 left to runtime; `denim fmt --check` clean.
+- Fast differential probe: tools/tests/D19-probe.sh (host/golden/guest modes, 99 cases); golden tools/tests/D19-host.txt is two identical host runs (ef7f6416); host mode D19-GATE-OK against /usr/bin/nm.
+- Pinned: bsd (default), posix -P, darwin -m, sysv, just-symbols -j and hex -x formats; -u/-U/-g/-W/-a filters; -n/-p/-r sorting; -S and --size-sort (size column always zero, warning once per run: `--print-size` for a file unit, `-print-size` for an archive member, none for fat slices); -A/-o file prefixes; -s section filter; -t radix; -X accepted; -arch for thin, fat slices and archive members (missing arch per file, `all`, duplicates); multi-file headers; missing/non-object/truncated/directory/no-arg errors; missing option values are fatal; fat archives, thin archives and fat objects.
+- Known deliberate divergences: -h help lists only the supported subset (host lists LLVM options), -V prints our own identity instead of Apple LLVM's version lines, and only Mach-O/fat/archive inputs are read (no ELF/XCOFF/bitcode). The probe does not pin them.

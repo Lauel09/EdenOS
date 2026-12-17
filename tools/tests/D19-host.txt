@@ -1,0 +1,1334 @@
+CASE nm/bsd
+RC 0
+OUT-BEGIN
+0000000100000000 T __mh_execute_header
+0000000100000358 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/darwin
+RC 0
+OUT-BEGIN
+0000000100000000 (__TEXT,__text) [referenced dynamically] external __mh_execute_header
+0000000100000358 (__TEXT,__text) external _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/posix
+RC 0
+OUT-BEGIN
+__mh_execute_header T 100000000 0
+_main T 100000358 0
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/just
+RC 0
+OUT-BEGIN
+__mh_execute_header
+_main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/hex
+RC 0
+OUT-BEGIN
+0000000100000000 0f 01 0010 00000002 __mh_execute_header
+
+0000000100000358 0f 01 0000 00000016 _main
+
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/undef
+RC 0
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/defined
+RC 0
+OUT-BEGIN
+0000000100000000 T __mh_execute_header
+0000000100000358 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/ext
+RC 0
+OUT-BEGIN
+0000000100000000 T __mh_execute_header
+0000000100000358 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/dbg
+RC 0
+OUT-BEGIN
+0000000100000000 T __mh_execute_header
+0000000100000358 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/weak
+RC 0
+OUT-BEGIN
+0000000100000000 T __mh_execute_header
+0000000100000358 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/sec
+RC 0
+OUT-BEGIN
+0000000100000000 T __mh_execute_header
+0000000100000358 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/secbad
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+@TOOL@: error: a.out: No such file or directory
+ERR-END
+CASE nm/num
+RC 0
+OUT-BEGIN
+0000000100000000 T __mh_execute_header
+0000000100000358 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/nosort
+RC 0
+OUT-BEGIN
+0000000100000000 T __mh_execute_header
+0000000100000358 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/rev
+RC 0
+OUT-BEGIN
+0000000100000358 T _main
+0000000100000000 T __mh_execute_header
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/numrev
+RC 0
+OUT-BEGIN
+0000000100000358 T _main
+0000000100000000 T __mh_execute_header
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/dec
+RC 0
+OUT-BEGIN
+0000004294967296 T __mh_execute_header
+0000004294968152 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/oct
+RC 0
+OUT-BEGIN
+0000040000000000 T __mh_execute_header
+0000040000001530 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/afile
+RC 0
+OUT-BEGIN
+f_arm64: 0000000100000000 T __mh_execute_header
+f_arm64: 0000000100000358 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/ofile
+RC 0
+OUT-BEGIN
+f_arm64: 0000000100000000 T __mh_execute_header
+f_arm64: 0000000100000358 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/size
+RC 0
+OUT-BEGIN
+0000000100000000 0000000000000000 T __mh_execute_header
+0000000100000358 0000000000000000 T _main
+OUT-END
+ERR-BEGIN
+@TOOL@: warning: sizes with --print-size for Mach-O files are always zero.
+ERR-END
+CASE nm/sizesort
+RC 0
+OUT-BEGIN
+0000000000000000 T __mh_execute_header
+0000000000000000 T _main
+OUT-END
+ERR-BEGIN
+@TOOL@: warning: sizes with --print-size for Mach-O files are always zero.
+ERR-END
+CASE nm/fmtlong
+RC 0
+OUT-BEGIN
+0000000100000000 (__TEXT,__text) [referenced dynamically] external __mh_execute_header
+0000000100000358 (__TEXT,__text) external _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/port
+RC 0
+OUT-BEGIN
+__mh_execute_header T 100000000 0
+_main T 100000358 0
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/Xx
+RC 1
+OUT-BEGIN
+0000000100000000 T __mh_execute_header
+0000000100000358 T _main
+OUT-END
+ERR-BEGIN
+@TOOL@: error: : -X value should be one of: 32, 64, 32_64, (default) any
+ERR-END
+CASE nm/archarm
+RC 0
+OUT-BEGIN
+0000000100000000 T __mh_execute_header
+0000000100000358 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/archx86
+RC 0
+OUT-BEGIN
+0000000100000000 T __mh_execute_header
+0000000100000340 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/archall
+RC 0
+OUT-BEGIN
+
+fat (for architecture x86_64):
+0000000100000000 T __mh_execute_header
+0000000100000340 T _main
+
+fat (for architecture arm64):
+0000000100000000 T __mh_execute_header
+0000000100000358 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/archbad
+RC 1
+OUT-BEGIN
+0000000100000000 T __mh_execute_header
+0000000100000358 T _main
+OUT-END
+ERR-BEGIN
+@TOOL@: error: for the --arch option: Unknown architecture named 'bogus'
+ERR-END
+CASE nm/archivarm
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+@TOOL@: error: libx.a: No architecture specified
+ERR-END
+CASE nm/multi
+RC 0
+OUT-BEGIN
+
+f_arm64:
+0000000100000000 T __mh_execute_header
+0000000100000358 T _main
+
+f_x86:
+0000000100000000 T __mh_execute_header
+0000000100000340 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/multiA
+RC 0
+OUT-BEGIN
+f_arm64: 0000000100000000 T __mh_execute_header
+f_arm64: 0000000100000358 T _main
+f_x86: 0000000100000000 T __mh_execute_header
+f_x86: 0000000100000340 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/multidarwin
+RC 0
+OUT-BEGIN
+0000000100000000 (__TEXT,__text) [referenced dynamically] external __mh_execute_header
+0000000100000358 (__TEXT,__text) external _main
+0000000100000000 (__TEXT,__text) [referenced dynamically] external __mh_execute_header
+0000000100000358 (__TEXT,__text) external _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/dylib
+RC 0
+OUT-BEGIN
+00000000000002e0 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/dylibm
+RC 0
+OUT-BEGIN
+00000000000002e0 (__TEXT,__text) external _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/obj
+RC 0
+OUT-BEGIN
+0000000000000000 T _f
+000000000000002c D _g
+0000000000000030 d _s
+0000000000000000 t ltmp0
+000000000000002c d ltmp1
+0000000000000038 s ltmp2
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/objm
+RC 0
+OUT-BEGIN
+0000000000000000 (__TEXT,__text) external _f
+000000000000002c (__DATA,__data) external _g
+0000000000000030 (__DATA,__data) non-external _s
+0000000000000000 (__TEXT,__text) non-external ltmp0
+000000000000002c (__DATA,__data) non-external ltmp1
+0000000000000038 (__LD,__compact_unwind) non-external ltmp2
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/fatm
+RC 0
+OUT-BEGIN
+0000000100000000 (__TEXT,__text) [referenced dynamically] external __mh_execute_header
+0000000100000358 (__TEXT,__text) external _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/fatx
+RC 0
+OUT-BEGIN
+0000000100000000 0f 01 0010 00000002 __mh_execute_header
+
+0000000100000358 0f 01 0000 00000016 _main
+
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/archx
+RC 0
+OUT-BEGIN
+0000000100000000 0f 01 0010 00000002 __mh_execute_header
+
+0000000100000358 0f 01 0000 00000016 _main
+
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/ar
+RC 0
+OUT-BEGIN
+
+m86.o:
+0000000000000000 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/arA
+RC 0
+OUT-BEGIN
+libx.a:m86.o: 0000000000000000 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/text
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+@TOOL@: error: t.txt: The file was not recognized as a valid object file
+
+ERR-END
+CASE nm/empty
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+@TOOL@: error: empty: The file was not recognized as a valid object file
+
+ERR-END
+CASE nm/trunc
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+@TOOL@: error: trunc: The file was not recognized as a valid object file
+
+ERR-END
+CASE nm/missing
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+@TOOL@: error: nope: No such file or directory
+ERR-END
+CASE nm/dir
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+@TOOL@: error: .: Is a directory
+ERR-END
+CASE nm/noargs
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+@TOOL@: error: a.out: No such file or directory
+ERR-END
+CASE nm/badflag
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+@TOOL@: error: : unknown argument '-z'
+ERR-END
+CASE nm/fnoarg
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+@TOOL@: error: : -f: missing argument
+ERR-END
+CASE nm/tmissing
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+@TOOL@: error: : -t: missing argument
+ERR-END
+CASE nm/archmissing
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+@TOOL@: error: : -arch: missing argument
+ERR-END
+CASE nm/fmtmissing
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+@TOOL@: error: : --format: missing argument
+ERR-END
+CASE nm/tbad
+RC 1
+OUT-BEGIN
+0000004294967296 T __mh_execute_header
+0000004294968152 T _main
+OUT-END
+ERR-BEGIN
+@TOOL@: error: : --radix value should be one of: 'o' (octal), 'd' (decimal), 'x' (hexadecimal)
+ERR-END
+CASE nm/dashdash
+RC 0
+OUT-BEGIN
+0000000100000000 T __mh_execute_header
+0000000100000358 T _main
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/dashdashopt
+RC 1
+OUT-BEGIN
+
+f_arm64:
+0000000100000000 T __mh_execute_header
+0000000100000358 T _main
+OUT-END
+ERR-BEGIN
+@TOOL@: error: -m: No such file or directory
+ERR-END
+CASE nm/rich
+RC 0
+OUT-BEGIN
+0000000000000008 C _common_sym
+0000000000000010 S _const_sym
+0000000000000014 B _global_bss
+000000000000000c D _global_data
+0000000000000000 T _global_text
+0000000000000008 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000004 T _weak_text
+0000000000000000 t ltmp0
+000000000000000c d ltmp1
+0000000000000014 b ltmp2
+0000000000000010 s ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/richm
+RC 0
+OUT-BEGIN
+0000000000000008 (common) (alignment 2^3) external _common_sym
+0000000000000010 (__TEXT,__const) external _const_sym
+0000000000000014 (__DATA,__bss) external _global_bss
+000000000000000c (__DATA,__data) external _global_data
+0000000000000000 (__TEXT,__text) external _global_text
+0000000000000008 (__TEXT,__text) private external _private_text
+                 (undefined) external _undefined_sym
+                 (undefined) weak external _weak_ref_fn
+0000000000000004 (__TEXT,__text) weak external _weak_text
+0000000000000000 (__TEXT,__text) non-external ltmp0
+000000000000000c (__DATA,__data) non-external ltmp1
+0000000000000014 (__DATA,__bss) non-external ltmp2
+0000000000000010 (__TEXT,__const) non-external ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/richx86
+RC 0
+OUT-BEGIN
+0000000000000008 C _common_sym
+0000000000000007 S _const_sym
+000000000000000b B _global_bss
+0000000000000003 D _global_data
+0000000000000000 T _global_text
+0000000000000002 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000001 T _weak_text
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/richx86m
+RC 0
+OUT-BEGIN
+0000000000000008 (common) (alignment 2^3) external _common_sym
+0000000000000007 (__TEXT,__const) external _const_sym
+000000000000000b (__DATA,__bss) external _global_bss
+0000000000000003 (__DATA,__data) external _global_data
+0000000000000000 (__TEXT,__text) external _global_text
+0000000000000002 (__TEXT,__text) private external _private_text
+                 (undefined) external _undefined_sym
+                 (undefined) weak external _weak_ref_fn
+0000000000000001 (__TEXT,__text) weak external _weak_text
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/rich-undef
+RC 0
+OUT-BEGIN
+_undefined_sym
+_weak_ref_fn
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/rich-defined
+RC 0
+OUT-BEGIN
+0000000000000008 C _common_sym
+0000000000000010 S _const_sym
+0000000000000014 B _global_bss
+000000000000000c D _global_data
+0000000000000000 T _global_text
+0000000000000008 T _private_text
+0000000000000004 T _weak_text
+0000000000000000 t ltmp0
+000000000000000c d ltmp1
+0000000000000014 b ltmp2
+0000000000000010 s ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/richg
+RC 0
+OUT-BEGIN
+0000000000000008 C _common_sym
+0000000000000010 S _const_sym
+0000000000000014 B _global_bss
+000000000000000c D _global_data
+0000000000000000 T _global_text
+0000000000000008 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000004 T _weak_text
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/richW
+RC 0
+OUT-BEGIN
+0000000000000008 C _common_sym
+0000000000000010 S _const_sym
+0000000000000014 B _global_bss
+000000000000000c D _global_data
+0000000000000000 T _global_text
+0000000000000008 T _private_text
+                 U _undefined_sym
+0000000000000000 t ltmp0
+000000000000000c d ltmp1
+0000000000000014 b ltmp2
+0000000000000010 s ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/richhex
+RC 0
+OUT-BEGIN
+0000000000000008 01 00 0300 0000004b _common_sym
+
+0000000000000010 0f 04 0000 00000040 _const_sym
+
+0000000000000014 0f 03 0000 00000027 _global_bss
+
+000000000000000c 0f 02 0000 00000066 _global_data
+
+0000000000000000 0f 01 0000 00000001 _global_text
+
+0000000000000008 1f 01 0000 00000019 _private_text
+
+0000000000000000 01 00 0000 00000057 _undefined_sym
+
+0000000000000000 01 00 0040 00000033 _weak_ref_fn
+
+0000000000000004 0f 01 0080 0000000e _weak_text
+
+0000000000000000 0e 01 0000 00000085 ltmp0
+
+000000000000000c 0e 02 0000 0000007f ltmp1
+
+0000000000000014 0e 03 0000 00000079 ltmp2
+
+0000000000000010 0e 04 0000 00000073 ltmp3
+
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/richP
+RC 0
+OUT-BEGIN
+_common_sym C 8 0
+_const_sym S 10 0
+_global_bss B 14 0
+_global_data D c 0
+_global_text T 0 0
+_private_text T 8 0
+_undefined_sym U 0 0
+_weak_ref_fn U 0 0
+_weak_text T 4 0
+ltmp0 t 0 0
+ltmp1 d c 0
+ltmp2 b 14 0
+ltmp3 s 10 0
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/richj
+RC 0
+OUT-BEGIN
+_common_sym
+_const_sym
+_global_bss
+_global_data
+_global_text
+_private_text
+_undefined_sym
+_weak_ref_fn
+_weak_text
+ltmp0
+ltmp1
+ltmp2
+ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/richn
+RC 0
+OUT-BEGIN
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000000 T _global_text
+0000000000000000 t ltmp0
+0000000000000004 T _weak_text
+0000000000000008 C _common_sym
+0000000000000008 T _private_text
+000000000000000c D _global_data
+000000000000000c d ltmp1
+0000000000000010 S _const_sym
+0000000000000010 s ltmp3
+0000000000000014 B _global_bss
+0000000000000014 b ltmp2
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/richr
+RC 0
+OUT-BEGIN
+0000000000000010 s ltmp3
+0000000000000014 b ltmp2
+000000000000000c d ltmp1
+0000000000000000 t ltmp0
+0000000000000004 T _weak_text
+                 U _weak_ref_fn
+                 U _undefined_sym
+0000000000000008 T _private_text
+0000000000000000 T _global_text
+000000000000000c D _global_data
+0000000000000014 B _global_bss
+0000000000000010 S _const_sym
+0000000000000008 C _common_sym
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/richS
+RC 0
+OUT-BEGIN
+0000000000000008 0000000000000000 C _common_sym
+0000000000000010 0000000000000000 S _const_sym
+0000000000000014 0000000000000000 B _global_bss
+000000000000000c 0000000000000000 D _global_data
+0000000000000000 0000000000000000 T _global_text
+0000000000000008 0000000000000000 T _private_text
+                                  U _undefined_sym
+                                  U _weak_ref_fn
+0000000000000004 0000000000000000 T _weak_text
+0000000000000000 0000000000000000 t ltmp0
+000000000000000c 0000000000000000 d ltmp1
+0000000000000014 0000000000000000 b ltmp2
+0000000000000010 0000000000000000 s ltmp3
+OUT-END
+ERR-BEGIN
+@TOOL@: warning: sizes with --print-size for Mach-O files are always zero.
+ERR-END
+CASE nm/richss
+RC 0
+OUT-BEGIN
+0000000000000000 C _common_sym
+0000000000000000 S _const_sym
+0000000000000000 B _global_bss
+0000000000000000 D _global_data
+0000000000000000 T _global_text
+0000000000000000 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000000 T _weak_text
+0000000000000000 t ltmp0
+0000000000000000 d ltmp1
+0000000000000000 b ltmp2
+0000000000000000 s ltmp3
+OUT-END
+ERR-BEGIN
+@TOOL@: warning: sizes with --print-size for Mach-O files are always zero.
+ERR-END
+CASE nm/richd
+RC 0
+OUT-BEGIN
+0000000000000008 C _common_sym
+0000000000000016 S _const_sym
+0000000000000020 B _global_bss
+0000000000000012 D _global_data
+0000000000000000 T _global_text
+0000000000000008 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000004 T _weak_text
+0000000000000000 t ltmp0
+0000000000000012 d ltmp1
+0000000000000020 b ltmp2
+0000000000000016 s ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/richsec
+RC 0
+OUT-BEGIN
+0000000000000010 S _const_sym
+0000000000000010 s ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/richsec2
+RC 0
+OUT-BEGIN
+0000000000000014 B _global_bss
+0000000000000014 b ltmp2
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/richsec3
+RC 0
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/fatrich
+RC 0
+OUT-BEGIN
+0000000000000008 C _common_sym
+0000000000000010 S _const_sym
+0000000000000014 B _global_bss
+000000000000000c D _global_data
+0000000000000000 T _global_text
+0000000000000008 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000004 T _weak_text
+0000000000000000 t ltmp0
+000000000000000c d ltmp1
+0000000000000014 b ltmp2
+0000000000000010 s ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/fatrichm
+RC 0
+OUT-BEGIN
+0000000000000008 (common) (alignment 2^3) external _common_sym
+0000000000000010 (__TEXT,__const) external _const_sym
+0000000000000014 (__DATA,__bss) external _global_bss
+000000000000000c (__DATA,__data) external _global_data
+0000000000000000 (__TEXT,__text) external _global_text
+0000000000000008 (__TEXT,__text) private external _private_text
+                 (undefined) external _undefined_sym
+                 (undefined) weak external _weak_ref_fn
+0000000000000004 (__TEXT,__text) weak external _weak_text
+0000000000000000 (__TEXT,__text) non-external ltmp0
+000000000000000c (__DATA,__data) non-external ltmp1
+0000000000000014 (__DATA,__bss) non-external ltmp2
+0000000000000010 (__TEXT,__const) non-external ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/fatrichall
+RC 0
+OUT-BEGIN
+
+fatrich (for architecture x86_64):
+0000000000000008 C _common_sym
+0000000000000007 S _const_sym
+000000000000000b B _global_bss
+0000000000000003 D _global_data
+0000000000000000 T _global_text
+0000000000000002 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000001 T _weak_text
+
+fatrich (for architecture arm64):
+0000000000000008 C _common_sym
+0000000000000010 S _const_sym
+0000000000000014 B _global_bss
+000000000000000c D _global_data
+0000000000000000 T _global_text
+0000000000000008 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000004 T _weak_text
+0000000000000000 t ltmp0
+000000000000000c d ltmp1
+0000000000000014 b ltmp2
+0000000000000010 s ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/fatrichx
+RC 0
+OUT-BEGIN
+0000000000000008 C _common_sym
+0000000000000007 S _const_sym
+000000000000000b B _global_bss
+0000000000000003 D _global_data
+0000000000000000 T _global_text
+0000000000000002 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000001 T _weak_text
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/fatrich-arm64
+RC 0
+OUT-BEGIN
+0000000000000008 C _common_sym
+0000000000000010 S _const_sym
+0000000000000014 B _global_bss
+000000000000000c D _global_data
+0000000000000000 T _global_text
+0000000000000008 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000004 T _weak_text
+0000000000000000 t ltmp0
+000000000000000c d ltmp1
+0000000000000014 b ltmp2
+0000000000000010 s ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/fatrich2
+RC 0
+OUT-BEGIN
+
+fatrich (for architecture arm64):
+0000000000000008 C _common_sym
+0000000000000010 S _const_sym
+0000000000000014 B _global_bss
+000000000000000c D _global_data
+0000000000000000 T _global_text
+0000000000000008 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000004 T _weak_text
+0000000000000000 t ltmp0
+000000000000000c d ltmp1
+0000000000000014 b ltmp2
+0000000000000010 s ltmp3
+
+fatrich (for architecture x86_64):
+0000000000000008 C _common_sym
+0000000000000007 S _const_sym
+000000000000000b B _global_bss
+0000000000000003 D _global_data
+0000000000000000 T _global_text
+0000000000000002 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000001 T _weak_text
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/fatrich-file-name
+RC 0
+OUT-BEGIN
+(for architecture x86_64):fatrich: 0000000000000008 C _common_sym
+(for architecture x86_64):fatrich: 0000000000000007 S _const_sym
+(for architecture x86_64):fatrich: 000000000000000b B _global_bss
+(for architecture x86_64):fatrich: 0000000000000003 D _global_data
+(for architecture x86_64):fatrich: 0000000000000000 T _global_text
+(for architecture x86_64):fatrich: 0000000000000002 T _private_text
+(for architecture x86_64):fatrich:                  U _undefined_sym
+(for architecture x86_64):fatrich:                  U _weak_ref_fn
+(for architecture x86_64):fatrich: 0000000000000001 T _weak_text
+(for architecture arm64):fatrich: 0000000000000008 C _common_sym
+(for architecture arm64):fatrich: 0000000000000010 S _const_sym
+(for architecture arm64):fatrich: 0000000000000014 B _global_bss
+(for architecture arm64):fatrich: 000000000000000c D _global_data
+(for architecture arm64):fatrich: 0000000000000000 T _global_text
+(for architecture arm64):fatrich: 0000000000000008 T _private_text
+(for architecture arm64):fatrich:                  U _undefined_sym
+(for architecture arm64):fatrich:                  U _weak_ref_fn
+(for architecture arm64):fatrich: 0000000000000004 T _weak_text
+(for architecture arm64):fatrich: 0000000000000000 t ltmp0
+(for architecture arm64):fatrich: 000000000000000c d ltmp1
+(for architecture arm64):fatrich: 0000000000000014 b ltmp2
+(for architecture arm64):fatrich: 0000000000000010 s ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/fatrichm2
+RC 0
+OUT-BEGIN
+
+fatrich (for architecture x86_64):
+0000000000000008 (common) (alignment 2^3) external _common_sym
+0000000000000007 (__TEXT,__const) external _const_sym
+000000000000000b (__DATA,__bss) external _global_bss
+0000000000000003 (__DATA,__data) external _global_data
+0000000000000000 (__TEXT,__text) external _global_text
+0000000000000002 (__TEXT,__text) private external _private_text
+                 (undefined) external _undefined_sym
+                 (undefined) weak external _weak_ref_fn
+0000000000000001 (__TEXT,__text) weak external _weak_text
+
+fatrich (for architecture arm64):
+0000000000000008 (common) (alignment 2^3) external _common_sym
+0000000000000010 (__TEXT,__const) external _const_sym
+0000000000000014 (__DATA,__bss) external _global_bss
+000000000000000c (__DATA,__data) external _global_data
+0000000000000000 (__TEXT,__text) external _global_text
+0000000000000008 (__TEXT,__text) private external _private_text
+                 (undefined) external _undefined_sym
+                 (undefined) weak external _weak_ref_fn
+0000000000000004 (__TEXT,__text) weak external _weak_text
+0000000000000000 (__TEXT,__text) non-external ltmp0
+000000000000000c (__DATA,__data) non-external ltmp1
+0000000000000014 (__DATA,__bss) non-external ltmp2
+0000000000000010 (__TEXT,__const) non-external ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/librich
+RC 0
+OUT-BEGIN
+
+librich.a(rich_arm64.o):
+0000000000000008 C _common_sym
+0000000000000010 S _const_sym
+0000000000000014 B _global_bss
+000000000000000c D _global_data
+0000000000000000 T _global_text
+0000000000000008 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000004 T _weak_text
+0000000000000000 t ltmp0
+000000000000000c d ltmp1
+0000000000000014 b ltmp2
+0000000000000010 s ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/librichm
+RC 0
+OUT-BEGIN
+
+librich.a(rich_arm64.o):
+0000000000000008 (common) (alignment 2^3) external _common_sym
+0000000000000010 (__TEXT,__const) external _const_sym
+0000000000000014 (__DATA,__bss) external _global_bss
+000000000000000c (__DATA,__data) external _global_data
+0000000000000000 (__TEXT,__text) external _global_text
+0000000000000008 (__TEXT,__text) private external _private_text
+                 (undefined) external _undefined_sym
+                 (undefined) weak external _weak_ref_fn
+0000000000000004 (__TEXT,__text) weak external _weak_text
+0000000000000000 (__TEXT,__text) non-external ltmp0
+000000000000000c (__DATA,__data) non-external ltmp1
+0000000000000014 (__DATA,__bss) non-external ltmp2
+0000000000000010 (__TEXT,__const) non-external ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/librich-arm64
+RC 0
+OUT-BEGIN
+
+librich.a(rich_arm64.o):
+0000000000000008 C _common_sym
+0000000000000010 S _const_sym
+0000000000000014 B _global_bss
+000000000000000c D _global_data
+0000000000000000 T _global_text
+0000000000000008 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000004 T _weak_text
+0000000000000000 t ltmp0
+000000000000000c d ltmp1
+0000000000000014 b ltmp2
+0000000000000010 s ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/librichx
+RC 0
+OUT-BEGIN
+
+librich.a(rich_x86_64.o):
+0000000000000008 C _common_sym
+0000000000000007 S _const_sym
+000000000000000b B _global_bss
+0000000000000003 D _global_data
+0000000000000000 T _global_text
+0000000000000002 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000001 T _weak_text
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/librichall
+RC 0
+OUT-BEGIN
+
+librich.a(rich_arm64.o) (for architecture arm64):
+0000000000000008 C _common_sym
+0000000000000010 S _const_sym
+0000000000000014 B _global_bss
+000000000000000c D _global_data
+0000000000000000 T _global_text
+0000000000000008 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000004 T _weak_text
+0000000000000000 t ltmp0
+000000000000000c d ltmp1
+0000000000000014 b ltmp2
+0000000000000010 s ltmp3
+
+librich.a(rich_x86_64.o) (for architecture x86_64):
+0000000000000008 C _common_sym
+0000000000000007 S _const_sym
+000000000000000b B _global_bss
+0000000000000003 D _global_data
+0000000000000000 T _global_text
+0000000000000002 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000001 T _weak_text
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/librich-file-name
+RC 0
+OUT-BEGIN
+librich.a:rich_arm64.o: 0000000000000008 C _common_sym
+librich.a:rich_arm64.o: 0000000000000010 S _const_sym
+librich.a:rich_arm64.o: 0000000000000014 B _global_bss
+librich.a:rich_arm64.o: 000000000000000c D _global_data
+librich.a:rich_arm64.o: 0000000000000000 T _global_text
+librich.a:rich_arm64.o: 0000000000000008 T _private_text
+librich.a:rich_arm64.o:                  U _undefined_sym
+librich.a:rich_arm64.o:                  U _weak_ref_fn
+librich.a:rich_arm64.o: 0000000000000004 T _weak_text
+librich.a:rich_arm64.o: 0000000000000000 t ltmp0
+librich.a:rich_arm64.o: 000000000000000c d ltmp1
+librich.a:rich_arm64.o: 0000000000000014 b ltmp2
+librich.a:rich_arm64.o: 0000000000000010 s ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/librichthin
+RC 0
+OUT-BEGIN
+
+rich_arm64.o:
+0000000000000008 C _common_sym
+0000000000000010 S _const_sym
+0000000000000014 B _global_bss
+000000000000000c D _global_data
+0000000000000000 T _global_text
+0000000000000008 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000004 T _weak_text
+0000000000000000 t ltmp0
+000000000000000c d ltmp1
+0000000000000014 b ltmp2
+0000000000000010 s ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/librichthinm
+RC 0
+OUT-BEGIN
+
+rich_arm64.o:
+0000000000000008 (common) (alignment 2^3) external _common_sym
+0000000000000010 (__TEXT,__const) external _const_sym
+0000000000000014 (__DATA,__bss) external _global_bss
+000000000000000c (__DATA,__data) external _global_data
+0000000000000000 (__TEXT,__text) external _global_text
+0000000000000008 (__TEXT,__text) private external _private_text
+                 (undefined) external _undefined_sym
+                 (undefined) weak external _weak_ref_fn
+0000000000000004 (__TEXT,__text) weak external _weak_text
+0000000000000000 (__TEXT,__text) non-external ltmp0
+000000000000000c (__DATA,__data) non-external ltmp1
+0000000000000014 (__DATA,__bss) non-external ltmp2
+0000000000000010 (__TEXT,__const) non-external ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/librichthin_arch
+RC 0
+OUT-BEGIN
+
+rich_arm64.o:
+0000000000000008 C _common_sym
+0000000000000010 S _const_sym
+0000000000000014 B _global_bss
+000000000000000c D _global_data
+0000000000000000 T _global_text
+0000000000000008 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000004 T _weak_text
+0000000000000000 t ltmp0
+000000000000000c d ltmp1
+0000000000000014 b ltmp2
+0000000000000010 s ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/librichthin_archx
+RC 1
+OUT-BEGIN
+OUT-END
+ERR-BEGIN
+@TOOL@: error: librich_thin.a: No architecture specified
+ERR-END
+CASE nm/multi2
+RC 0
+OUT-BEGIN
+
+rich_arm64.o:
+0000000000000008 C _common_sym
+0000000000000010 S _const_sym
+0000000000000014 B _global_bss
+000000000000000c D _global_data
+0000000000000000 T _global_text
+0000000000000008 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000004 T _weak_text
+0000000000000000 t ltmp0
+000000000000000c d ltmp1
+0000000000000014 b ltmp2
+0000000000000010 s ltmp3
+
+rich_x86_64.o:
+0000000000000008 C _common_sym
+0000000000000007 S _const_sym
+000000000000000b B _global_bss
+0000000000000003 D _global_data
+0000000000000000 T _global_text
+0000000000000002 T _private_text
+                 U _undefined_sym
+                 U _weak_ref_fn
+0000000000000001 T _weak_text
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/multi2m
+RC 0
+OUT-BEGIN
+0000000000000008 (common) (alignment 2^3) external _common_sym
+0000000000000010 (__TEXT,__const) external _const_sym
+0000000000000014 (__DATA,__bss) external _global_bss
+000000000000000c (__DATA,__data) external _global_data
+0000000000000000 (__TEXT,__text) external _global_text
+0000000000000008 (__TEXT,__text) private external _private_text
+                 (undefined) external _undefined_sym
+                 (undefined) weak external _weak_ref_fn
+0000000000000004 (__TEXT,__text) weak external _weak_text
+0000000000000000 (__TEXT,__text) non-external ltmp0
+000000000000000c (__DATA,__data) non-external ltmp1
+0000000000000014 (__DATA,__bss) non-external ltmp2
+0000000000000010 (__TEXT,__const) non-external ltmp3
+0000000000000008 (common) (alignment 2^3) external _common_sym
+0000000000000007 (__TEXT,__const) external _const_sym
+000000000000000b (__DATA,__bss) external _global_bss
+0000000000000003 (__DATA,__data) external _global_data
+0000000000000000 (__TEXT,__text) external _global_text
+0000000000000002 (__TEXT,__text) private external _private_text
+                 (undefined) external _undefined_sym
+                 (undefined) weak external _weak_ref_fn
+0000000000000001 (__TEXT,__text) weak external _weak_text
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/multithinfat
+RC 0
+OUT-BEGIN
+0000000000000008 (common) (alignment 2^3) external _common_sym
+0000000000000010 (__TEXT,__const) external _const_sym
+0000000000000014 (__DATA,__bss) external _global_bss
+000000000000000c (__DATA,__data) external _global_data
+0000000000000000 (__TEXT,__text) external _global_text
+0000000000000008 (__TEXT,__text) private external _private_text
+                 (undefined) external _undefined_sym
+                 (undefined) weak external _weak_ref_fn
+0000000000000004 (__TEXT,__text) weak external _weak_text
+0000000000000000 (__TEXT,__text) non-external ltmp0
+000000000000000c (__DATA,__data) non-external ltmp1
+0000000000000014 (__DATA,__bss) non-external ltmp2
+0000000000000010 (__TEXT,__const) non-external ltmp3
+0000000000000008 (common) (alignment 2^3) external _common_sym
+0000000000000010 (__TEXT,__const) external _const_sym
+0000000000000014 (__DATA,__bss) external _global_bss
+000000000000000c (__DATA,__data) external _global_data
+0000000000000000 (__TEXT,__text) external _global_text
+0000000000000008 (__TEXT,__text) private external _private_text
+                 (undefined) external _undefined_sym
+                 (undefined) weak external _weak_ref_fn
+0000000000000004 (__TEXT,__text) weak external _weak_text
+0000000000000000 (__TEXT,__text) non-external ltmp0
+000000000000000c (__DATA,__data) non-external ltmp1
+0000000000000014 (__DATA,__bss) non-external ltmp2
+0000000000000010 (__TEXT,__const) non-external ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
+CASE nm/Sarchive
+RC 0
+OUT-BEGIN
+
+m86.o:
+0000000000000000 0000000000000000 T _main
+
+f_arm64:
+0000000100000000 0000000000000000 T __mh_execute_header
+0000000100000358 0000000000000000 T _main
+OUT-END
+ERR-BEGIN
+@TOOL@: warning: sizes with -print-size for Mach-O files are always zero.
+ERR-END
+CASE nm/Sfile
+RC 0
+OUT-BEGIN
+
+f_arm64:
+0000000100000000 0000000000000000 T __mh_execute_header
+0000000100000358 0000000000000000 T _main
+
+rich_arm64.o:
+0000000000000008 0000000000000000 C _common_sym
+0000000000000010 0000000000000000 S _const_sym
+0000000000000014 0000000000000000 B _global_bss
+000000000000000c 0000000000000000 D _global_data
+0000000000000000 0000000000000000 T _global_text
+0000000000000008 0000000000000000 T _private_text
+                                  U _undefined_sym
+                                  U _weak_ref_fn
+0000000000000004 0000000000000000 T _weak_text
+0000000000000000 0000000000000000 t ltmp0
+000000000000000c 0000000000000000 d ltmp1
+0000000000000014 0000000000000000 b ltmp2
+0000000000000010 0000000000000000 s ltmp3
+OUT-END
+ERR-BEGIN
+@TOOL@: warning: sizes with --print-size for Mach-O files are always zero.
+ERR-END
+CASE nm/Sfat
+RC 0
+OUT-BEGIN
+0000000000000008 0000000000000000 C _common_sym
+0000000000000010 0000000000000000 S _const_sym
+0000000000000014 0000000000000000 B _global_bss
+000000000000000c 0000000000000000 D _global_data
+0000000000000000 0000000000000000 T _global_text
+0000000000000008 0000000000000000 T _private_text
+                                  U _undefined_sym
+                                  U _weak_ref_fn
+0000000000000004 0000000000000000 T _weak_text
+0000000000000000 0000000000000000 t ltmp0
+000000000000000c 0000000000000000 d ltmp1
+0000000000000014 0000000000000000 b ltmp2
+0000000000000010 0000000000000000 s ltmp3
+OUT-END
+ERR-BEGIN
+ERR-END
