@@ -1,0 +1,17 @@
+## route get
+rc=0
+[stdout]
+[stderr]
+route: writing to routing socket: Invalid argument
+## route -Z
+rc=64
+[stdout]
+[stderr]
+route: illegal option -- Z
+usage: route [-dnqtv] command [[modifiers] args]
+## route -n show -f bogus
+rc=64
+[stdout]
+[stderr]
+route: bad keyword: show
+usage: route [-dnqtv] command [[modifiers] args]

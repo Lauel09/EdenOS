@@ -27,6 +27,11 @@ Tool: BSD/usr.sbin/arp. macOS host is the reference.
   the no-entry text. Probe: tools/tests/B124-netcli-probe.sh arp,
   golden B124-arp-golden.txt (two identical host runs).
 
+- B125: -n 127.0.0.1 and -x -n 127.0.0.1 no-entry text, -i lo0 -x -l
+  usage, -i bogus -n 127.0.0.1 = `interface bogus does not exist`.
+  Probe: tools/tests/B125-netcli-probe.sh arp, golden
+  B125-arp-golden.txt (two identical host runs).
+
 ## Related
 
 - B95: -a/-l/-x live table shapes.

@@ -33,6 +33,10 @@ Tool: BSD/usr.bin/host/host.c (MPL-2.0 reimplementation of BIND host
   it). Probe: tools/tests/B124-netcli-probe.sh host, golden
   B124-host-golden.txt (two identical host runs).
 
+- B125: boundary type/class 0 (`-t 0`, `-c 0` = invalid type/class
+  messages). Probe: tools/tests/B125-netcli-probe.sh host, golden
+  B125-host-golden.txt (two identical host runs).
+
 ## Known gaps (documented, not gated)
 
 - dig(1) is not shipped; only host(1) is.

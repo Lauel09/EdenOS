@@ -17,6 +17,12 @@ Tool: BSD/usr.sbin/traceroute. macOS host is the reference.
   Probe: tools/tests/B121-traceroute-probe.sh, golden
   B121-traceroute-golden.txt (two identical host runs).
 
+- B125: -z abc, -Q abc, -M bogus, -a with a packet length argument
+  (bad value for packet length), -g abc (unknown host), -P 999
+  (proto number must be <= 255) and -t 999 (tos must be <= 255) are
+  value errors. Probe: tools/tests/B125-netcli-probe.sh traceroute,
+  golden B125-traceroute-golden.txt (two identical host runs).
+
 ## Known gaps (documented, not gated)
 
 - Options that need network answers (hops, timeouts) are not pinned.

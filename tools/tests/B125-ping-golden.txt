@@ -1,0 +1,75 @@
+## ping -c 1 127.1
+rc=0
+[stdout]
+PING 127.1 (127.0.0.1): 56 data bytes
+64 bytes from 127.0.0.1: icmp_seq=0 ttl=64 time=T ms
+--- 127.1 ping statistics ---
+1 packets transmitted, 1 packets received, 0.0% packet loss
+round-trip min/avg/max/stddev = M
+[stderr]
+## ping -c 1 0x7f.0.0.1
+rc=0
+[stdout]
+PING 0x7f.0.0.1 (127.0.0.1): 56 data bytes
+64 bytes from 127.0.0.1: icmp_seq=0 ttl=64 time=T ms
+--- 0x7f.0.0.1 ping statistics ---
+1 packets transmitted, 1 packets received, 0.0% packet loss
+round-trip min/avg/max/stddev = M
+[stderr]
+## ping -c 1 -S 127.0.0.1 127.0.0.1
+rc=0
+[stdout]
+PING 127.0.0.1 (127.0.0.1) from 127.0.0.1: 56 data bytes
+64 bytes from 127.0.0.1: icmp_seq=0 ttl=64 time=T ms
+--- 127.0.0.1 ping statistics ---
+1 packets transmitted, 1 packets received, 0.0% packet loss
+round-trip min/avg/max/stddev = M
+[stderr]
+## ping -c 1 -I 127.0.0.1 127.0.0.1
+rc=64
+[stdout]
+[stderr]
+ping: -I, -L, -T flags cannot be used with unicast destination
+## ping -c 1 -h 1 127.0.0.1
+rc=64
+[stdout]
+[stderr]
+ping: Maximum sweep size must be specified
+## ping -c 1 -G 1 127.0.0.1
+rc=0
+[stdout]
+PING 127.0.0.1 (127.0.0.1): (0 ... 1) data bytes
+8 bytes from 127.0.0.1: icmp_seq=0 ttl=64
+9 bytes from 127.0.0.1: icmp_seq=1 ttl=64
+--- 127.0.0.1 ping statistics ---
+2 packets transmitted, 2 packets received, 0.0% packet loss
+[stderr]
+## ping -c 1 -G 8 -h 4 127.0.0.1
+rc=0
+[stdout]
+PING 127.0.0.1 (127.0.0.1): (0 ... 8) data bytes
+8 bytes from 127.0.0.1: icmp_seq=0 ttl=64
+12 bytes from 127.0.0.1: icmp_seq=1 ttl=64
+16 bytes from 127.0.0.1: icmp_seq=2 ttl=64
+--- 127.0.0.1 ping statistics ---
+3 packets transmitted, 3 packets received, 0.0% packet loss
+[stderr]
+## ping -c 1 -G 1 -g 1 127.0.0.1
+rc=64
+[stdout]
+[stderr]
+ping: Maximum packet size must be greater than the minimum packet size
+## ping -c 1 -g 127.0.0.1 127.0.0.1
+rc=64
+[stdout]
+[stderr]
+ping: invalid packet size: `127.0.0.1'
+## ping -c 1 -s 0 -p 0102 127.0.0.1
+rc=0
+[stdout]
+PATTERN: 0x0102
+PING 127.0.0.1 (127.0.0.1): 0 data bytes
+8 bytes from 127.0.0.1: icmp_seq=0 ttl=64
+--- 127.0.0.1 ping statistics ---
+1 packets transmitted, 1 packets received, 0.0% packet loss
+[stderr]

@@ -91,6 +91,10 @@ Tool: BSD/usr.sbin/netstat/netstat.c (MPL-2.0). macOS host is the reference.
   tools/tests/B124-netcli-probe.sh netstat, golden
   B124-netstat-golden.txt (two identical host runs).
 
+- B125: -N is an illegal option (getopt text + usage). Probe:
+  tools/tests/B125-netcli-probe.sh netstat, golden
+  B125-netstat-golden.txt (two identical host runs).
+
 ## Probe modes (B109, B112)
 
 - `gen`: normalized host output (builds the golden).

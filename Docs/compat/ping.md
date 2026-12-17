@@ -78,6 +78,15 @@ Tool: BSD/sbin/ping (ping.c, ping6.c). macOS host is the reference.
   `illegal TOS value -- <v>`. Probe: tools/tests/B124-netcli-probe.sh
   ping6, golden B124-ping6-golden.txt (two identical host runs).
 
+- B125: address literal forms (`127.1`, `0x7f.0.0.1`), `-S` source echo,
+  `-I`/`-T` on a unicast destination (rejected), `-h` without `-G` (sweep
+  max required), sweep sizes `-G 1` and `-G 8 -h 4`, `-G 1 -g 1` (max
+  must exceed min), `-g` parse error and `-s 0 -p 0102` (pattern line
+  with no round-trip line); ping6 `-h 1` (success shapes) and `-N 1`
+  (nodename error). Timings normalized. Probe:
+  tools/tests/B125-netcli-probe.sh ping/ping6, goldens
+  B125-{ping,ping6}-golden.txt (two identical host runs).
+
 ## Related
 
 - B99: loopback edge cases (-c/-t/-i/-W minimums, exit codes,

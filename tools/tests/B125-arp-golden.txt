@@ -1,0 +1,26 @@
+## arp -n 127.0.0.1
+rc=1
+[stdout]
+127.0.0.1 (127.0.0.1) -- no entry
+[stderr]
+## arp -i lo0 -x -l
+rc=1
+[stdout]
+[stderr]
+usage: arp [-n] [-i interface] hostname
+       arp [-n] [-i interface] [-l] -a
+       arp -d hostname [pub] [ifscope interface]
+       arp -d [-i interface] -a
+       arp -s hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -S hostname ether_addr [temp] [reject] [blackhole] [pub [only]] [ifscope interface]
+       arp -f filename
+## arp -x -n 127.0.0.1
+rc=1
+[stdout]
+127.0.0.1 (127.0.0.1) -- no entry
+[stderr]
+## arp -i bogus -n 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+arp: interface bogus does not exist

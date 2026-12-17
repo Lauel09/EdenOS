@@ -30,6 +30,18 @@ Tool: BSD/usr.sbin/ifconfig. macOS host is the reference.
   B124-ifconfig-golden.txt (two identical host runs); B121's guest run
   showed the lo0 fields match the host.
 
+- B125: `-m lo0` (the capabilities line; the lo0 fields are B124's).
+  Probe: tools/tests/B125-netcli-probe.sh ifconfig, golden
+  B125-ifconfig-golden.txt (two identical host runs).
+
+## Known gaps (documented, not gated)
+
+- B125: this ifconfig is a subset with no keyword table. An
+  unimplemented keyword prints `ifconfig: <kw>: bad value` where the
+  host prints keyword-specific errors (e.g. `'vlan' requires argument`,
+  `'tunnel' requires 2 arguments`), so those host shapes are not
+  pinned.
+
 ## Related
 
 - B105/B107: listing detail and -C/-L/-X modifiers.

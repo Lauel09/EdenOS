@@ -36,6 +36,12 @@ Tool: BSD/sbin/route. macOS host is the reference.
   tools/tests/B124-netcli-probe.sh route, golden B124-route-golden.txt
   (two identical host runs). Nothing here alters the routing table.
 
+- B125: `get` with no arguments (routing socket Invalid argument, rc
+  0), -Z illegal option, and `-n show -f bogus` (bad keyword + usage).
+  Probe: tools/tests/B125-netcli-probe.sh route, golden
+  B125-route-golden.txt (two identical host runs). Nothing here alters
+  the routing table.
+
 ## Known gaps (documented, not gated)
 
 - `route flush` alters the table, so it stays out of the probes. The

@@ -29,6 +29,7 @@
 
 static int verbose = 0, zeromode = 0, keepmode = 0;
 static int crlf = 0, numeric = 0, udp = 0, unixsock = 0;
+static int no_stdin = 0;
 static int family = AF_UNSPEC;
 static int interval = 0, timeout = 0, boundif = 0;
 static const char *source = NULL;
@@ -38,7 +39,7 @@ static void pump(int fd);
 static void
 usage(void)
 {
-	fprintf(stderr, "usage: nc [-46cklnuUvz] [-p source_port] [host] port\n");
+	fprintf(stderr, "usage: nc [-46cdklnuUvz] [-p source_port] [host] port\n");
 	exit(1);
 }
 
@@ -420,7 +421,7 @@ pump(int fd)
 	/* A listen-mode server inherits the guest's serial console as stdin;
 	 * select() reports it readable but read() would block forever waiting
 	 * for a keystroke, so only copy stdin when it is a pipe/regular file. */
-	int stdin_open = !isatty(STDIN_FILENO);
+	int stdin_open = !isatty(STDIN_FILENO) && !no_stdin;
 
 	while (1) {
 		int n, max;
@@ -495,6 +496,7 @@ main(int argc, char **argv)
 				case '4': family = AF_INET; break;
 				case '6': family = AF_INET6; break;
 				case 'c': crlf = 1; break;
+				case 'd': no_stdin = 1; break;
 				case 'k': keepmode = 1; break;
 				case 'l': lmode = 1; break;
 				case 'n': numeric = 1; break;

@@ -50,6 +50,9 @@ Tool: BSD/usr.bin/nc/nc.c (BSD-2-Clause clean-room). macOS host is the reference
   `-p` with `-l` is `cannot use -p and -l`, `-k` without `-l` is
   `must use -l with -k`. Probe: tools/tests/B124-netcli-probe.sh nc,
   golden B124-nc-golden.txt (two identical host runs).
+- B125: -d (do not read stdin) is accepted and turns the stdin side of
+  the pump off; usage lists d. Probe: tools/tests/B125-netcli-probe.sh
+  nc, golden B125-nc-golden.txt (two identical host runs).
 
 ## Probe design
 

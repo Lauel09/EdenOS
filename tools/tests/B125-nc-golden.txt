@@ -1,0 +1,14 @@
+## nc -d 127.0.0.1 1
+rc=1
+[stdout]
+[stderr]
+## nc -vv -z 127.0.0.1 1
+rc=1
+[stdout]
+[stderr]
+nc: connectx to 127.0.0.1 port 1 (tcp) failed: Connection refused
+## nc -u -z -v 127.0.0.1 1
+rc=0
+[stdout]
+[stderr]
+Connection to 127.0.0.1 port 1 [udp/tcpmux] succeeded!
