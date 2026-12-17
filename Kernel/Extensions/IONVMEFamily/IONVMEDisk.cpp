@@ -2,7 +2,11 @@
 #include "IONVMEDisk.h"
 
 #include <IOKit/IOLib.h>
+#include <IOKit/IOKitKeys.h>
 #include <IOKit/storage/IOStorage.h>
+#include <IOKit/storage/IOBlockStorageDriver.h>
+#include <IOKit/storage/IOStorageDeviceCharacteristics.h>
+#include <IOKit/storage/IOStorageProtocolCharacteristics.h>
 
 #define super IOBlockStorageDevice
 OSDefineMetaClassAndStructors(IONVMEDisk, IOBlockStorageDevice);
@@ -17,9 +21,53 @@ IONVMEDisk::initWithController(IONVMEController *controller)
     strlcpy(fVendor, "NVMe", sizeof(fVendor));
     strlcpy(fProduct, controller->modelString(), sizeof(fProduct));
     strlcpy(fRevision, controller->firmwareString(), sizeof(fRevision));
+
     setProperty(kIOBlockStorageDeviceTypeKey, kIOBlockStorageDeviceTypeGeneric);
     setName("nvme0");
     setLocation("0");
+
+    UInt64 maxBytes = controller->maxTransferBytes();
+    UInt64 maxBlocks = (controller->blockSize() > 0) ? (maxBytes / controller->blockSize()) : 1;
+    UInt64 maxSegs = 513;
+    setProperty(kIOMaximumByteCountReadKey, maxBytes, 64);
+    setProperty(kIOMaximumByteCountWriteKey, maxBytes, 64);
+    setProperty(kIOMaximumBlockCountReadKey, maxBlocks, 64);
+    setProperty(kIOMaximumBlockCountWriteKey, maxBlocks, 64);
+    setProperty(kIOMaximumSegmentCountReadKey, maxSegs, 64);
+    setProperty(kIOMaximumSegmentCountWriteKey, maxSegs, 64);
+    setProperty(kIOMaximumSegmentByteCountReadKey, maxBytes, 64);
+    setProperty(kIOMaximumSegmentByteCountWriteKey, maxBytes, 64);
+
+    if (OSDictionary *devChars = OSDictionary::withCapacity(2)) {
+        if (OSString *med = OSString::withCString(kIOPropertyMediumTypeSolidStateKey)) {
+            devChars->setObject(kIOPropertyMediumTypeKey, med);
+            med->release();
+        }
+        setProperty(kIOPropertyDeviceCharacteristicsKey, devChars);
+        devChars->release();
+    }
+
+    if (OSDictionary *protoChars = OSDictionary::withCapacity(2)) {
+        if (OSString *ic = OSString::withCString("PCI-Express")) {
+            protoChars->setObject(kIOPropertyPhysicalInterconnectTypeKey, ic);
+            ic->release();
+        }
+        if (OSString *loc = OSString::withCString(kIOPropertyInternalKey)) {
+            protoChars->setObject(kIOPropertyPhysicalInterconnectLocationKey, loc);
+            loc->release();
+        }
+        setProperty(kIOPropertyProtocolCharacteristicsKey, protoChars);
+        protoChars->release();
+    }
+
+    if (controller->supportsDSM()) {
+        if (OSDictionary *features = OSDictionary::withCapacity(1)) {
+            features->setObject(kIOStorageFeatureUnmap, kOSBooleanTrue);
+            setProperty(kIOStorageFeaturesKey, features);
+            features->release();
+        }
+    }
+
     return true;
 }
 
@@ -47,8 +95,7 @@ IONVMEDisk::doAsyncReadWrite(IOMemoryDescriptor *buffer,
                              IOStorageCompletion *completion)
 {
     (void)attributes;
-    // an error return means not started and IOBlockStorageDriver completes the request itself:
-    // completing here as well ran its completion twice, the second time on a freed context
+    // An error return means not started and IOBlockStorageDriver completes the request itself.
     if (!fController || !buffer)
         return kIOReturnBadArgument;
 
@@ -57,11 +104,11 @@ IONVMEDisk::doAsyncReadWrite(IOMemoryDescriptor *buffer,
     if (prep != kIOReturnSuccess)
         return prep;
 
-    IOReturn ret = fController->readWrite(write, block, nblks, buffer, 0);
-    buffer->complete();
-    IOStorage::complete(completion, ret,
-        ret == kIOReturnSuccess ? nblks * fController->blockSize() : 0);
-    return kIOReturnSuccess;
+    // asyncReadWrite takes ownership of buffer->complete() + IOStorage::complete() on kIOReturnSuccess.
+    IOReturn ret = fController->asyncReadWrite(write, block, nblks, buffer, completion);
+    if (ret != kIOReturnSuccess)
+        buffer->complete();
+    return ret;
 }
 
 IOReturn
@@ -75,7 +122,25 @@ IONVMEDisk::doSynchronize(UInt64 block,
     return fController ? fController->flush() : kIOReturnNoDevice;
 }
 
+IOReturn
+IONVMEDisk::doSynchronizeCache(void)
+{
+    return doSynchronize(0, 0, 0);
+}
+
+IOReturn
+IONVMEDisk::doUnmap(IOBlockStorageDeviceExtent *extents,
+                    UInt32 extentsCount,
+                    IOStorageUnmapOptions options)
+{
+    (void)options;
+    if (!fController)
+        return kIOReturnNoDevice;
+    return fController->unmap(extents, extentsCount);
+}
+
 IOReturn IONVMEDisk::doEjectMedia(void) { return kIOReturnUnsupported; }
+
 IOReturn IONVMEDisk::doFormatMedia(UInt64 byteCapacity)
 {
     (void)byteCapacity;
