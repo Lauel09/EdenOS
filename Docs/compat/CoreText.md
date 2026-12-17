@@ -48,3 +48,12 @@ Rolling CoreText doc: F149/F154/F156 slices and known diffs are in Docs/compat/F
 ## Arch
 
 - Arch-neutral C/ObjC only; x86_64 paths untouched by construction.
+
+## Fonts (F171)
+
+- Staged flat into /System/Library/Fonts by SystemLibrary/Fonts/Makefile; CoreText scans that directory non-recursively (the old Fonts/TTF subdir was invisible to it), Onyx2D scans both.
+- Families, Regular/Bold/Italic/BoldItalic: Inter 4.000 (UI/Sans, tree asset), JetBrains Mono 2.304 (Monospace), Liberation Serif and Liberation Mono 2.1.5; all SIL OFL 1.1.
+- Sources: Inter already in the tree; JetBrains Mono from jbm.zip sha256 6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf; Liberation from Debian fonts-liberation2 2.1.5-1 (lib2.deb sha256 35ffaa54f117e633e89a5da89af235a073b34dbe582726fbf6989568f7fd9bda).
+- Alias map (CTFontManager canonicalFamilyName, O2Font_freetype O2FontFamilyAlias): .AppleSystemUIFont/.SFNS/.SFUI/SF Pro/San Francisco/Lucida Grande/Geneva -> Inter; Menlo/Monaco/SFMono/Andale Mono -> JetBrains Mono; Times/Georgia -> Liberation Serif; Courier -> Liberation Mono; Helvetica/Helvetica Neue/Arial -> Nimbus Sans (Onyx2D).
+- CTFontCreateUIFontForLanguage no longer raises: host-probed table (type 0 Helvetica, 1 Menlo, 14 .Keyboard mapped to Inter as a substitute, the rest the UI font, bold for 3/5/7/15/18/20) resolves through the alias map.
+- Probe tools/tests/F171/fontprobe.m; host golden out/F171/fontprobe.host.txt (40 checks, 0 fail).

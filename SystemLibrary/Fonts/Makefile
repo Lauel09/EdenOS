@@ -1,13 +1,9 @@
 SYSLIB= /System/Library/Fonts
 FILES!= ls ${.CURDIR}/TTF/*.ttf
 
-all: clean build
+all: build
 build:
-	mkdir -pv ${BUILDROOT}${SYSLIB}/TTF
+	mkdir -pv ${BUILDROOT}${SYSLIB}
 .for f in ${FILES}
-	${INSTALL} -m 0644 ${f} ${BUILDROOT}${SYSLIB}/TTF
+	${INSTALL} -m 0644 ${f} ${BUILDROOT}${SYSLIB}
 .endfor
-
-clean:
-	rm -rf ${BUILDROOT}${SYSLIB}
-

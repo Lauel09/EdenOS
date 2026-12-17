@@ -633,9 +633,17 @@ static NSString *O2FontFamilyAlias(NSString *normalized) {
    if([normalized hasPrefix:@"helvetica"] || [normalized hasPrefix:@"arial"])
     return @"nimbussans";
    if([normalized hasPrefix:@"times"])
-    return @"nimbusroman";
+    return @"liberationserif";
    if([normalized hasPrefix:@"courier"])
-    return @"nimbusmono";
+    return @"liberationmono";
+   if([normalized hasPrefix:@"menlo"] || [normalized hasPrefix:@"monaco"] ||
+      [normalized hasPrefix:@"sfmono"] || [normalized hasPrefix:@"andalemono"])
+    return @"jetbrainsmono";
+   if([normalized hasPrefix:@".applesystemuifont"] || [normalized hasPrefix:@".sfns"] ||
+      [normalized hasPrefix:@".sfui"] || [normalized hasPrefix:@"sfpro"] ||
+      [normalized hasPrefix:@"sanfrancisco"] || [normalized hasPrefix:@"lucidagrande"] ||
+      [normalized hasPrefix:@"geneva"])
+    return @"inter";
    return normalized;
 }
 

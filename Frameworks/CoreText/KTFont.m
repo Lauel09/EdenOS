@@ -6,6 +6,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "KTFont.h"
+#import "CTInternal.h"
 #import <Onyx2D/O2Exceptions.h>
 #import <Onyx2D/O2Encoding.h>
 #import <Foundation/NSArray.h>
@@ -38,8 +39,21 @@ static CGFloat KTScaleMetric(CGFloat units, NSUInteger upem, CGFloat size) {
 }
 
 -initWithUIFontType:(CTFontUIFontType)uiFontType size:(CGFloat)size language:(NSString *)language {
-   O2InvalidAbstractInvocation();
-   return nil;
+   (void)language;
+   /* Host probe: type 0 is Helvetica, 1 Menlo, everything else the system UI
+      font, bold for the emphasized types 3, 5, 7, 15, 18 and 20. */
+   CFStringRef family = CFSTR(".AppleSystemUIFont");
+   if (uiFontType == 0) family = CFSTR("Helvetica");
+   else if (uiFontType == 1) family = CFSTR("Menlo");
+   BOOL bold = uiFontType == 3 || uiFontType == 5 || uiFontType == 7 ||
+       uiFontType == 15 || uiFontType == 18 || uiFontType == 20;
+   CGFontRef font = _EdenCTFontManagerCopyFontForFamilyAndTraits(family,
+       bold ? kCTFontTraitBold : 0, bold ? 0.4 : 0.0);
+   if (font == NULL) font = CGFontCreateWithFontName(family);
+   if (font == NULL) return nil;
+   self = [self initWithFont:font size:size];
+   CGFontRelease(font);
+   return self;
 }
 
 -(void)dealloc {

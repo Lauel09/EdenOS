@@ -260,6 +260,35 @@ static NSArray *fontDirectories(void) {
         nil];
 }
 
+/* macOS system font families map onto the installed substitutes; the
+   Onyx2D font lookup applies the same table. */
+static NSString *canonicalFamilyName(NSString *family) {
+    if (family == nil) return nil;
+    NSString *normalized = [[family lowercaseString] stringByReplacingOccurrencesOfString:@" " withString:@""];
+    normalized = [normalized stringByReplacingOccurrencesOfString:@"-" withString:@""];
+    static const struct { const char *prefix; const char *substitute; } table[] = {
+        { ".applesystemuifont", "Inter" },
+        { ".sfns", "Inter" },
+        { ".sfui", "Inter" },
+        { "sfpro", "Inter" },
+        { "sanfrancisco", "Inter" },
+        { "lucidagrande", "Inter" },
+        { "geneva", "Inter" },
+        { "menlo", "JetBrains Mono" },
+        { "monaco", "JetBrains Mono" },
+        { "sfmono", "JetBrains Mono" },
+        { "andalemono", "JetBrains Mono" },
+        { "times", "Liberation Serif" },
+        { "georgia", "Liberation Serif" },
+        { "courier", "Liberation Mono" },
+    };
+    for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
+        if ([normalized hasPrefix:[NSString stringWithUTF8String:table[i].prefix]])
+            return [NSString stringWithUTF8String:table[i].substitute];
+    }
+    return family;
+}
+
 static bool fontFileExtension(NSString *path) {
     NSString *ext = [[path pathExtension] lowercaseString];
     return [ext isEqualToString:@"ttf"] || [ext isEqualToString:@"otf"] || [ext isEqualToString:@"ttc"] || [ext isEqualToString:@"dfont"];
@@ -377,6 +406,8 @@ CFArrayRef _EdenCTFontManagerCreateMatchingDescriptors(CFDictionaryRef query) {
     CFTypeRef name = CFDictionaryGetValue(query, kCTFontNameAttribute);
     bool all = CFDictionaryGetCount(query) == 0;
     if (!all && family == NULL && name == NULL) return NULL;
+    if (family != NULL && CFGetTypeID(family) == CFStringGetTypeID())
+        family = (CFTypeRef)canonicalFamilyName((NSString *)family);
     initState();
     CFMutableArrayRef result = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
     NSMutableArray *paths = [NSMutableArray arrayWithArray:_EdenCopyInstalledFontPaths()];
@@ -752,6 +783,7 @@ static void _EdenFaceTraits(CFDataRef data, unsigned face, unsigned *weightOut, 
    process-registered files. */
 CGFontRef _EdenCTFontManagerCopyFontForFamilyAndTraits(CFStringRef family, CTFontSymbolicTraits traits, double target) {
     if (family == NULL) return NULL;
+    family = (CFStringRef)canonicalFamilyName((NSString *)family);
     initState();
     unsigned want = (unsigned)traits & (kCTFontTraitBold | kCTFontTraitItalic);
     NSMutableArray *paths = [NSMutableArray arrayWithArray:_EdenCopyInstalledFontPaths()];
