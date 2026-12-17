@@ -53,7 +53,10 @@ struct sls_conn {
     mach_port_t port[2];    /* server send rights from the 40202 reply */
     mach_port_t event;      /* client event port, receive right kept */
     mach_port_t event2;     /* second client port the request carries */
-    uint32_t ticket;
+    mach_port_t reply;      /* reply port of the connect exchange */
+    uint32_t ticket;        /* 40302 inline word 15 */
+    char uuid[37];          /* 40302 UUID string, NUL-terminated */
+    int session;            /* 40254/40273 sent (main connection) */
 };
 
 static struct sls_conn sls_conns[SLS_MAX_CONN];
@@ -93,6 +96,12 @@ static void sls_release_conn(struct sls_conn *c)
             c->port[i] = MACH_PORT_NULL;
         }
     }
+    if (c->reply != MACH_PORT_NULL) {
+        mach_port_deallocate(mach_task_self(), c->reply);
+        mach_port_mod_refs(mach_task_self(), c->reply, MACH_PORT_RIGHT_RECEIVE,
+                           -1);
+        c->reply = MACH_PORT_NULL;
+    }
     mach_port_t p[2] = {c->event, c->event2};
     for (int i = 0; i < 2; i++) {
         if (p[i] == MACH_PORT_NULL)
@@ -110,9 +119,12 @@ static int sls_service_lookup(void)
     if (sls_service_port != MACH_PORT_NULL)
         return 1;
     mach_port_t p = MACH_PORT_NULL;
-    if (bootstrap_look_up(bootstrap_port, "com.apple.windowserver.active", &p)
+    /* Host trace: the connection is made to the com.apple.CARenderServer
+     * port (Docs/specs/skylight-bootstrap.md).  windowserver.active is the
+     * fallback name the server also checks in. */
+    if (bootstrap_look_up(bootstrap_port, "com.apple.CARenderServer", &p)
         != KERN_SUCCESS &&
-        bootstrap_look_up(bootstrap_port, "com.apple.CARenderServer", &p)
+        bootstrap_look_up(bootstrap_port, "com.apple.windowserver.active", &p)
         != KERN_SUCCESS)
         return 0;
     sls_service_port = p;
@@ -133,12 +145,28 @@ static int sls_exchange(uint32_t *buf, mach_msg_size_t send_size,
     return kr == KERN_SUCCESS ? 0 : (int)kr;
 }
 
+/* 40302 UUID field: 36 uppercase hex/dash chars + NUL on the host
+ * (tools/tests/W4-skyprobe.host.txt). */
+static int sls_uuid_valid(const char *u)
+{
+    for (int i = 0; i < 36; i++) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (u[i] != '-')
+                return 0;
+        } else if (!((u[i] >= '0' && u[i] <= '9')
+                     || (u[i] >= 'A' && u[i] <= 'F'))) {
+            return 0;
+        }
+    }
+    return u[36] == '\0';
+}
+
 static int sls_connect_one(struct sls_conn *c, int session)
 {
     uint32_t req[40];
-    mach_port_t reply = sls_make_client_port();
     int ok = 0;
-    if (reply == MACH_PORT_NULL || !sls_service_lookup())
+    c->reply = sls_make_client_port();
+    if (c->reply == MACH_PORT_NULL || !sls_service_lookup())
         goto out;
     c->event = sls_make_client_port();
     c->event2 = sls_make_client_port();
@@ -159,7 +187,7 @@ static int sls_connect_one(struct sls_conn *c, int session)
     req[18] = 0x00130000u;
     req[21] = 0x01000100u;
     req[24] = 1;
-    if (sls_exchange(req, 108, 152, reply) != 0)
+    if (sls_exchange(req, 108, 152, c->reply) != 0)
         goto out;
     /* MOVE_SEND left only the receive rights: restore the send rights so the
      * event ports are RECV|SEND like the host's. */
@@ -167,33 +195,46 @@ static int sls_connect_one(struct sls_conn *c, int session)
                            MACH_MSG_TYPE_MAKE_SEND);
     mach_port_insert_right(mach_task_self(), c->event2, c->event2,
                            MACH_MSG_TYPE_MAKE_SEND);
-    if (h->msgh_id != 40302 || h->msgh_size != 120 || req[6] != 2
-        || req[7] == MACH_PORT_NULL || req[10] == MACH_PORT_NULL)
+    /* 40302 shape: Docs/specs/skylight-mig.md and W4-skyprobe.host.txt --
+     * complex reply, 2 port descriptors (type 0x00110000), inline words
+     * 0,1,ticket,0xa9,0,0x25, then the UUID string. */
+    if (h->msgh_id != 40302 || h->msgh_size != 120
+        || !(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) || req[6] != 2
+        || req[7] == MACH_PORT_NULL || req[10] == MACH_PORT_NULL
+        || req[9] != 0x00110000u || req[12] != 0x00110000u
+        || req[13] != 0 || req[14] != 1 || req[16] != 0xa9
+        || req[17] != 0 || req[18] != 0x25
+        || !sls_uuid_valid((const char *)&req[19]))
         goto out;
     c->port[0] = req[7];
     c->port[1] = req[10];
     c->ticket = req[15];
+    memcpy(c->uuid, &req[19], 37);
+    c->session = session;
     if (session) {
         static const int ids[2] = {40254, 40273};
         static const uint32_t sizes[2] = {40, 48};
+        static const uint32_t words[2][6] = {
+            {0, 1, 0, 0x10, 0, 0},
+            {0, 1, 0, 0x4000, 0x4000, 0x8000},
+        };
+        static const int nwords[2] = {4, 6};
         for (int i = 0; i < 2; i++) {
             memset(req, 0, 24);
             h = (mach_msg_header_t *)req;
             h->msgh_bits = 0x00001513u;
             h->msgh_id = ids[i];
-            if (sls_exchange(req, 24, 56, reply) != 0
+            if (sls_exchange(req, 24, 56, c->reply) != 0
                 || h->msgh_id != ids[i] + 100
                 || h->msgh_size != sizes[i])
                 goto out;
+            for (int w = 0; w < nwords[i]; w++)
+                if (req[6 + w] != words[i][w])
+                    goto out;
         }
     }
     ok = 1;
 out:
-    if (reply != MACH_PORT_NULL) {
-        mach_port_deallocate(mach_task_self(), reply);
-        mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE,
-                           -1);
-    }
     return ok;
 }
 
@@ -1320,8 +1361,22 @@ int SLSKitVersion(void) { return 0; }     /* host probe: 0 */
 
 bool SLSConnectionHasValidPort(unsigned int connectionID)
 {
-    /* host probe: 1 for the calling connection (the current session). */
-    return (CGSConnectionID)connectionID == SLSMainConnectionID();
+    /* Host probe (Docs/specs/skylight-abi-audit.md 6.2): 0 for the caller's
+     * own connection id and for 0.  The argument is a Mach port name, not a
+     * connection id, so other values report whether the name is a live port
+     * in this task. */
+    if (connectionID == 0)
+        return false;
+    pthread_mutex_lock(&sls_lock);
+    int is_conn = (CGSConnectionID)connectionID == sls_main_id
+                  || sls_conn_find((CGSConnectionID)connectionID) != NULL;
+    pthread_mutex_unlock(&sls_lock);
+    if (is_conn)
+        return false;
+    mach_port_type_t t = 0;
+    if (mach_port_type(mach_task_self(), connectionID, &t) != KERN_SUCCESS)
+        return false;
+    return t != 0;
 }
 
 /* ------------------------------------------------------------------------- *

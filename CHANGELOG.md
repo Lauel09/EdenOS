@@ -1,3 +1,4 @@
+## 2026-12-17 - W9 gate PASS: SkyLight bootstrap endpoints (CARenderServer-first lookup, per-connection reply ports for 40202/40254/40273, 40302 reply validation, SLSConnectionHasValidPort; warm PASS r1 22/22)
 ## 2026-12-17 - F170 gate PASS: CoreFoundation breadth (CFURLEnumerator is a real CF object with deallocate; umbrella exports CFURLEnumerator.h; empty Info.plist install race fixed in the build hook; probe not committed, >600 LoC anti-churn rule)
 ## 2026-12-17 - C332 gate PASS: libxpc breadth 41 (send_barrier runs on the connection target queue; mach-recv/pointer/string-cache descriptions; probe not committed, >600 LoC anti-churn rule)
 ## 2026-12-17 - C329 gate PASS: libresolv breadth 24 (ns_name_skip NULL name guard -> EMSGSIZE; host-pinned NP406; probe not committed, >600 LoC anti-churn rule)
