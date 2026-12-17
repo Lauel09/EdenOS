@@ -1,0 +1,90 @@
+A0pw-nam-r rc0=34 rc1=34 n0=1 n1=1 big=0 eq=1 errE=0 errOK=0
+A1pw-bound min_ok=1 below_eq_erange=1
+A2pw-uid-r rc0=34 rc1=34 n0=1 n1=1 big=0 eq=1
+A3pw-miss unknown=0 unull=1 empty=0 enull=1 long=0 lnull=1
+A4pw-uid-dash rc=0 null=1
+A5pw-null-name rc=0 null=1
+A6pw-null-buf rc=34 null=1
+B0v4mapped-v6fam rc=0 n=2 fam0=30 port0=80
+B1v4mapped-v4fam rc=0 n=2 fam0=2 port0=80
+B2all-alone rc=8 n=0 fam0=-1 port0=-1
+B3numhost-canon rc=0 n=1 fam0=2 port0=80
+B4passive-node rc=0 n=1 fam0=2 port0=80
+B5serv-dgram rc=0 n=1 fam0=2 port0=80
+B6badfam rc=5 n=0 fam0=-1 port0=-1
+B7numserv-name rc=8 n=0 fam0=-1 port0=-1
+B8gni-unix rc=5
+B9gni-badfam rc=5
+C0sym gethostbyname2_r=0
+C1sym gethostbyname_r=0
+C2sym gethostbyaddr_r=0
+C3sym gethostent_r=0
+C4sym getnetbyname_r=0
+C5sym getservbyport_r=0
+C6sym getprotobyname_r=0
+D0serv-53-tcp ok=1 name=domain proto=tcp port=53
+D1serv-53-udp ok=1 name=domain proto=udp port=53
+D2serv-80-tcp ok=1 name=http proto=tcp port=80
+D3serv-80-udp ok=1 name=http proto=udp port=80
+D4serv-53-TCP ok=0 name=- proto=- port=-1
+D5serv-53-bad ok=0 name=- proto=- port=-1
+D6serv-65535 ok=0 name=- proto=- port=-1
+D7serv-0 ok=0 name=- proto=- port=-1
+E0if-rc rc=0 n_gt0=1
+E1if-lo up=1 loop=1 bcast_or_pp=0
+E2if-ioctl match=1
+E3if-mask family_pair=1
+E4if-link header=1
+E5if-loop name=1
+E6if-twice same=1
+F0empty rc=0
+F1empty-repeat rc=0
+F2innetgr-empty 0
+F3innetgr-long 0
+F4set-long rc=0
+F5post-end rc=0
+F6restart rc=0
+G0sym mdns_addrinfo=0
+G1sym DNSServiceQueryRecord=1
+G2sym DNSServiceGetAddrInfo=1
+G3sym DNSServiceProcessResult=1
+G4sym dns_configuration_copy=1
+G5sym dns_configuration_notify_key=1
+G6sym mdns_search=0
+H0ds-root name=root uid=0 gid=0
+H1ds-uid0 name_eq=1 ptr_same=1
+H2ds-unknown null=1 errno=0
+H3ds-empty null=1
+H4ds-gr ok=1 bygid=1 byname=1
+H5ds-uid-dash null=1
+H6ds-nobody ok=1 gr0=wheel
+I0fork-pwent child=1 parent=1
+I1fork-servent child=1 parent=1
+I2fork-ifaddrs child=1
+I3fork-mbr child=1
+I4threads bad=0
+J0shell n_gt0=1 slash=1 dup=0 rewind=1 stable=1
+J1shell-after-end null=0
+J2shell-terminates lt1000=1
+J3shell-exhausted repeat_null=1
+J4shell-double-set first_eq=1
+J5shell-after-end-again null=0
+J6shell-reopen first_eq=1
+K0login r0_nonzero=1 r1_nonzero=1 err0=0
+K1login big_consistent=1
+K2login repeat_same=1
+K3login r2_nonzero=1
+K4login rbig_twice_eq=1
+K5login small_then_big=1
+L0ttyslot nonneg=1 stable=1
+L1ttyslot notty_zero=1
+L2ttyslot ttyname_consist=1
+L3ttyslot pipe t=0 isatty=0
+L4ttyslot devnull t=0 isatty=0
+M0mbr-ids uid_eq=1 gid_eq=1 rc=0 id=0 type=0 unknown_rc=0
+M1mbr-rcs uid=0 name=0 gid=0 gname=0
+M2mbr-root-uuid ffffeeee-dddd-cccc-bbbb-aaaa00000000
+M3mbr-synth rc=0 id=4242 type=0
+M4mbr-gid-round rc=0 id=20 type=1
+M5mbr-neg-round rc=0 id=-1 type=0
+M6mbr-name-round rc=0 id=0 type=0

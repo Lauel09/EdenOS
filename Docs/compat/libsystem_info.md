@@ -1,6 +1,32 @@
 # libsystem_info - rolling compat notes
 
-- C316 (82 host-pinned lines, PASS) is the latest; C311 (187) came before.
+- C321 (90 host-pinned lines, PASS) is the latest; C316 (82) came before.
+- C321 probe tools/tests/C321-infoprobe.c, harness tools/tests/C321-build.sh,
+  golden tools/tests/C321-infoprobe.host.txt (two identical host runs, sha
+  7a00901c), --check-host PASS 90. SYSROOT build/sysroot-C321.
+- C321 guest: req-run warm PASS (BULKTEST3 2026-12-17 09:23, 6s):
+  C321-CHECK PASS 90, 3 artifacts (probe 1de8aa61, golden 7a00901c,
+  libsystem_info.dylib c165fce9 = fresh build of the lane source). No
+  host-pinned bug surfaced, so no source change; the sysroot-arm64 baseline
+  (388bad3a) stays.
+- C321 families on top of C316: getpwnam_r/getpwuid_r bufsize 0/1/min/below
+  ERANGE and miss shapes (unknown/empty/600-char/NULL name/NULL buf);
+  getaddrinfo AI_V4MAPPED+ALL cross-family, AI_PASSIVE, AI_CANONNAME,
+  AI_NUMERICSERV, bad family, AF_UNIX and bad-family getnameinfo; the netdb
+  _r presence matrix; getservbyport proto case and edge ports; getifaddrs
+  flag/ioctl/family/link invariants and repeat stability; netgroup
+  empty/long/post-end/restart; mDNS and dns_configuration symbol presence;
+  DirectoryService edges via files (root cache pointer, unknown/empty/uid
+  -1, by-name/by-gid group, nobody's group); fork safety of pwent/servent/
+  ifaddrs/membership and threaded lookups; getusershell/setusershell
+  rewind/dup/exhaustion; getlogin/getlogin_r error and buffer consistency;
+  ttyslot no-tty/pipe/stdin-redirect; mbr id/name/uuid round trips.
+- C321 build note: the worktree sparse checkout needed BSD/usr.sbin/
+  mDNSResponder (dns_sd.h), BSD/usr.sbin/configd and BSD/sbin/launchd for the
+  libsystem_info build; the lib build then passed with the existing shim
+  os/log.h and atomic shim.
+
+- C316 (82 host-pinned lines, PASS) came before; C311 (187) before it.
 - C316 probe tools/tests/C316-infoprobe.c, harness tools/tests/C316-build.sh,
   golden tools/tests/C316-infoprobe.host.txt (two identical host runs, sha
   f04e68e0), --check-host PASS. SYSROOT build/sysroot-C316.
