@@ -1,5 +1,26 @@
 # libresolv - rolling compat notes
 
+- C293 (511 lines, 34 new) extends C287; golden 11fe9833 (two identical host
+  runs), probe tools/tests/C293-infoprobe.c, harness tools/tests/C293-build.sh,
+  SYSROOT build/sysroot-C293.
+- C293 new groups, all host-pinned:
+  - DV dns_* utils: dns_print_handle and dns_print_reply output shapes
+    (flags masks), dns_free_reply on parsed and bad buffers, dns_class/type
+    names and numbers, dns_get/set_buffer_size.
+  - DB res_debug: fp_resstat and res_pquery output for a scripted reply and
+    an options-rich state.
+  - TS ns_find_tsig on signed/unsigned/short messages; BY _getshort/
+    _getlong/_putshort/_putlong byte helpers; TH fork + h_errno across it
+    and thread ids; ND res_nsend argument edges (NULL query, qlen 0/1/11/12,
+    qdcount 0, anslen 12/-1/512/65536).
+  - FZ res_findzonecut2 on NXDOMAIN (trace only); SY2 symbol presence for
+    the dns_*/ns_find_tsig/res_9_* helper aliases (gethostbyname_r absent).
+- Host gates: --check-host PASS 511 notes=0; --check-lib PASS 511 notes=4
+  (X01-X03, X09 as below) -> no libresolv source change.
+- BULKTEST3 r1 PASS warm 40s, probes 1/1, 3 artifacts overlaid
+  (C293-CHECK PASS 511 notes=5: X01-X04 image resolver config, X09).
+  Promoted under coord/buildlock into build/sysroot-arm64: probe
+  def049b5, golden 11fe9833, libresolv 7a2fc33e.
 - C287 (477 lines, 33 new) extends C277; golden cd89c53c (two identical host
   runs), probe tools/tests/C287-infoprobe.c, harness tools/tests/C287-build.sh,
   SYSROOT build/sysroot-C287.
