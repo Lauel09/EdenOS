@@ -170,13 +170,41 @@ ESP_IMG="$OUT/gate.esp.img"; HFS_IMG="$OUT/gate.hfs.img"
 [ -f "$ESP_IMG" ] && [ -f "$HFS_IMG" ] || fail "mkimage sidecars missing (see $OUT/mkimage.log)"
 release_locks
 
+if [ -n "${BOOT_SLOTS:-}" ]; then
+    _slots="$BOOT_SLOTS"
+else
+    case "$OUT" in
+        *HB-*|*hb-*) _slots="4 5 6 7 8 1 2 3" ;;
+        *)
+            if [ "${GATE_PRIORITY:-0}" = 1 ]; then
+                _slots="4 5 6 7 8 1 2 3"
+            else
+                _slots="1 2 3"
+            fi
+            ;;
+    esac
+fi
 _deadline=$(( $(date +%s) + 600 ))
 until [ -n "$SLOT" ]; do
-    for _n in ${BOOT_SLOTS:-1 2}; do
-        if mkdir "$COORD/bootslot.$_n" 2>/dev/null; then SLOT=$_n; break; fi
+    for _n in $_slots; do
+        _sd="$COORD/bootslot.$_n"
+        if mkdir "$_sd" 2>/dev/null; then SLOT=$_n; break; fi
+        if [ -f "$_sd/owner" ]; then
+            _opid=$(awk '{print $2; exit}' "$_sd/owner" 2>/dev/null || true)
+            if [ -n "$_opid" ] && ! kill -0 "$_opid" 2>/dev/null; then
+                rm -rf "$_sd" 2>/dev/null || true
+                if mkdir "$_sd" 2>/dev/null; then SLOT=$_n; break; fi
+            fi
+        else
+            _dm=$(stat -f %m "$_sd" 2>/dev/null || stat -c %Y "$_sd" 2>/dev/null || echo 0)
+            if [ "$_dm" -gt 0 ] && [ $(( $(date +%s) - _dm )) -gt 15 ]; then
+                rm -rf "$_sd" 2>/dev/null || true
+                if mkdir "$_sd" 2>/dev/null; then SLOT=$_n; break; fi
+            fi
+        fi
     done
     [ -n "$SLOT" ] && break
-    [ "$(date +%s)" -lt "$_deadline" ] || fail "no bootslot (${BOOT_SLOTS:-1 2}) within 600s"
+    [ "$(date +%s)" -lt "$_deadline" ] || fail "no bootslot ($_slots) within 600s"
     sleep 2
 done
 printf 'A8 %s A64-gate-boot %s boot\n' "$$" "$MODE" > "$COORD/bootslot.$SLOT/owner"
