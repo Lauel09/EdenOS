@@ -308,7 +308,17 @@ typedef struct {
     BOOL hasFocal; uint32_t focalN, focalD;
     BOOL hasExifVer; unsigned char exifVer[4];
     BOOL hasJFIF; int jfifX, jfifY, jfifUnit;
+    BOOL hasMake; char make[64];
+    BOOL hasModel; char model[64];
+    BOOL hasGps; char latRef[4]; double lat;
+    BOOL hasColorSpace; int colorSpace;
 } f84exifextra;
+
+static BOOL f84_extra_empty(const f84exifextra *e)
+{
+    return !e || !(e->hasDTO || e->hasExp || e->hasFNum || e->hasISO || e->hasFocal ||
+                   e->hasExifVer || e->hasJFIF || e->hasMake || e->hasModel || e->hasGps);
+}
 
 typedef struct {
     uint16_t tag, type;
@@ -339,6 +349,14 @@ static void exif_add_rational(exifent *list, int *n, uint16_t tag, uint32_t num,
     e->tag = tag; e->type = 5; e->count = 1;
     put32be(e->ext, num); put32be(e->ext + 4, den);
     e->extLen = 8;
+}
+static void exif_add_rational3(exifent *list, int *n, uint16_t tag, const uint32_t v[3])
+{
+    exifent *e = &list[(*n)++];
+    memset(e, 0, sizeof *e);
+    e->tag = tag; e->type = 5; e->count = 3;
+    for (int i = 0; i < 3; i++) { put32be(e->ext + i * 8, v[i]); put32be(e->ext + i * 8 + 4, 1); }
+    e->extLen = 24;
 }
 static void exif_add_ascii(exifent *list, int *n, uint16_t tag, const char *str)
 {
@@ -401,16 +419,23 @@ static void build_exif2(CFMutableDataRef out, uint32_t w, uint32_t h,
 {
     BOOL hasDPI = dpiX > 0;
     BOOL hasOrient = orientation > 1;
-    exifent ifd0[8]; int n0 = 0;
+    exifent ifd0[12]; int n0 = 0;
     if (hasOrient) exif_add_short(ifd0, &n0, 0x0112, (uint32_t)orientation);
     if (hasDPI) {
         exif_add_rational(ifd0, &n0, 0x011A, dpiX, 1);
         exif_add_rational(ifd0, &n0, 0x011B, dpiY, 1);
         exif_add_short(ifd0, &n0, 0x0128, 2);
     }
+    if (extra && extra->hasMake) exif_add_ascii(ifd0, &n0, 0x010F, extra->make);
+    if (extra && extra->hasModel) exif_add_ascii(ifd0, &n0, 0x0110, extra->model);
     /* placeholder for the EXIF pointer, filled once layout is known */
     int exifPtrIdx = n0;
     exif_add_long(ifd0, &n0, 0x8769, 0);
+    int gpsPtrIdx = -1;
+    if (extra && extra->hasGps) {
+        gpsPtrIdx = n0;
+        exif_add_long(ifd0, &n0, 0x8825, 0);
+    }
 
     exifent exif[12]; int n1 = 0;
     if (extra) {
@@ -422,6 +447,7 @@ static void build_exif2(CFMutableDataRef out, uint32_t w, uint32_t h,
         if (extra->hasFocal) exif_add_rational(exif, &n1, 0x920A, extra->focalN, extra->focalD);
     }
     if (colorSpaceTag) exif_add_short(exif, &n1, 0xA001, 1);
+    else if (extra && extra->hasColorSpace) exif_add_short(exif, &n1, 0xA001, (uint32_t)extra->colorSpace);
     if (!suppressPixelDims) {
         exif_add_long(exif, &n1, 0xA002, w);
         exif_add_long(exif, &n1, 0xA003, h);
@@ -434,6 +460,21 @@ static void build_exif2(CFMutableDataRef out, uint32_t w, uint32_t h,
     BOOL hasThumb = thumb && thumbLen > 0;
     uint32_t thumbOff = ifd1Off + 2 + 12 * 3 + 4;
     put32be(ifd0[exifPtrIdx].field, exifOff);
+    /* GPS IFD goes after the optional thumbnail IFD; the pointer in IFD0
+       is the only path to it. */
+    exifent gps[4]; int ng = 0;
+    uint32_t gpsOff = hasThumb ? thumbOff + thumbLen : ifd1Off;
+    uint32_t extgOff = gpsOff + 2 + 12 * (uint32_t)(extra && extra->hasGps ? 2 : 0) + 4;
+    if (extra && extra->hasGps) {
+        exif_add_ascii(gps, &ng, 0x0001, extra->latRef[0] ? extra->latRef : "N");
+        double v = extra->lat < 0 ? -extra->lat : extra->lat;
+        uint32_t deg = (uint32_t)v;
+        uint32_t min = (uint32_t)((v - deg) * 60.0);
+        uint32_t sec = (uint32_t)(((v - deg) * 60.0 - min) * 60.0 + 0.5);
+        uint32_t lat3[3] = {deg, min, sec};
+        exif_add_rational3(gps, &ng, 0x0002, lat3);
+        put32be(ifd0[gpsPtrIdx].field, gpsOff);
+    }
 
     unsigned char hdr[8] = {'M','M',0,42,0,0,0,8};
     buf_append(out, hdr, 8);
@@ -448,6 +489,10 @@ static void build_exif2(CFMutableDataRef out, uint32_t w, uint32_t h,
         exif_add_long(ifd1, &n2, 0x0202, thumbLen);
         exif_write_ifd(out, ifd1, n2, thumbOff, 0);
         buf_append(out, thumb, thumbLen);
+    }
+    if (ng) {
+        exif_write_ifd(out, gps, ng, extgOff, 0);
+        exif_write_ext(out, gps, ng);
     }
 }
 
@@ -605,6 +650,57 @@ static CFDataRef png_frame_idat(const pixdata *im)
     return idat;
 }
 
+/* XMP packet for the properties-derived metadata: the same tags the eXIf
+   chunk carries, so a reader merging both sees one entry per path. */
+static void xmp_add_tag(CGMutableImageMetadataRef md, CFStringRef ns, CFStringRef prefix,
+                        const char *name, const char *value)
+{
+    CFStringRef nm = CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8);
+    CFStringRef vl = CFStringCreateWithCString(NULL, value, kCFStringEncodingUTF8);
+    char path[128];
+    char pb[32] = "", nb[64] = "";
+    CFStringGetCString(prefix, pb, sizeof pb, kCFStringEncodingUTF8);
+    CFStringGetCString(nm, nb, sizeof nb, kCFStringEncodingUTF8);
+    snprintf(path, sizeof path, "%s:%s", pb, nb);
+    CFStringRef pth = CFStringCreateWithCString(NULL, path, kCFStringEncodingUTF8);
+    CGImageMetadataTagRef t = (nm && vl) ? CGImageMetadataTagCreate(ns, prefix, nm, kCGImageMetadataTypeString, vl) : NULL;
+    if (t && pth) CGImageMetadataSetTagWithPath(md, NULL, pth, t);
+    if (t) CFRelease(t);
+    if (pth) CFRelease(pth);
+    if (nm) CFRelease(nm);
+    if (vl) CFRelease(vl);
+}
+
+static void append_xmp_itxt(CFMutableDataRef out, uint32_t w, uint32_t h, const f84exifextra *extra)
+{
+    if (!extra) return;
+    CGMutableImageMetadataRef md = CGImageMetadataCreateMutable();
+    if (!md) return;
+    char vb[64];
+    if (extra->hasMake) xmp_add_tag(md, kCGImageMetadataNamespaceTIFF, kCGImageMetadataPrefixTIFF, "Make", extra->make);
+    if (extra->hasModel) xmp_add_tag(md, kCGImageMetadataNamespaceTIFF, kCGImageMetadataPrefixTIFF, "Model", extra->model);
+    if (extra->hasGps) {
+        xmp_add_tag(md, kCGImageMetadataNamespaceExif, kCGImageMetadataPrefixExif, "GPSLatitudeRef", extra->latRef);
+        int deg = (int)extra->lat;
+        int min = (int)lround((extra->lat - deg) * 60.0);
+        snprintf(vb, sizeof vb, "%d,%d%s", deg, min, extra->latRef);
+        xmp_add_tag(md, kCGImageMetadataNamespaceExif, kCGImageMetadataPrefixExif, "GPSLatitude", vb);
+    }
+    if (extra->hasColorSpace) { snprintf(vb, sizeof vb, "%d", extra->colorSpace); xmp_add_tag(md, kCGImageMetadataNamespaceExif, kCGImageMetadataPrefixExif, "ColorSpace", vb); }
+    snprintf(vb, sizeof vb, "%u", w); xmp_add_tag(md, kCGImageMetadataNamespaceExif, kCGImageMetadataPrefixExif, "PixelXDimension", vb);
+    snprintf(vb, sizeof vb, "%u", h); xmp_add_tag(md, kCGImageMetadataNamespaceExif, kCGImageMetadataPrefixExif, "PixelYDimension", vb);
+    CFDataRef xmp = CGImageMetadataCreateXMPData(md, NULL);
+    CFRelease(md);
+    if (!xmp) return;
+    CFMutableDataRef text = CFDataCreateMutable(NULL, 0);
+    static const unsigned char hdr[22] = "XML:com.adobe.xmp";
+    buf_append(text, hdr, sizeof hdr);
+    buf_append(text, CFDataGetBytePtr(xmp), CFDataGetLength(xmp));
+    append_chunk(out, "iTXt", CFDataGetBytePtr(text), (uint32_t)CFDataGetLength(text));
+    CFRelease(text);
+    CFRelease(xmp);
+}
+
 static BOOL write_png_ex(CFMutableDataRef out, const pixdata *im, uint32_t dpiXpts, uint32_t dpiYpts, BOOL sRGB, BOOL csTag, int orientation,
                          const f84exifextra *extra, BOOL share, CFDataRef icc, CFStringRef csName)
 {
@@ -648,6 +744,7 @@ static BOOL write_png_ex(CFMutableDataRef out, const pixdata *im, uint32_t dpiXp
         put32be(phys, dpiX); put32be(phys + 4, dpiY); phys[8] = 1;
         append_chunk(out, "pHYs", phys, 9);
     }
+    append_xmp_itxt(out, im->w, im->h, extra);
     CFDataRef idat = png_frame_idat(im);
     if (!idat) return NO;
     append_chunk(out, "IDAT", CFDataGetBytePtr(idat), (uint32_t)CFDataGetLength(idat));
@@ -658,6 +755,20 @@ static BOOL write_png_ex(CFMutableDataRef out, const pixdata *im, uint32_t dpiXp
 
 /* ---------- GIF writing ---------- */
 typedef struct { unsigned char *rgba; uint32_t w, h; BOOL hasAlpha; BOOL isGray; } gifframe;
+
+/* Host palette model: colors go through the premultiplied roundtrip
+   (round(c*a/255) then round(pm*255/a)) before binning. */
+static void gifPixel(const unsigned char *px, int *r, int *g, int *b)
+{
+    int a = px[3], rr = px[0], gg = px[1], bb = px[2];
+    if (a == 0) { rr = gg = bb = 0; }
+    else if (a < 255) {
+        int pr = (rr * a + 127) / 255, pg = (gg * a + 127) / 255, pb = (bb * a + 127) / 255;
+        rr = (pr * 255 + a / 2) / a; gg = (pg * 255 + a / 2) / a; bb = (pb * 255 + a / 2) / a;
+        if (rr > 255) rr = 255; if (gg > 255) gg = 255; if (bb > 255) bb = 255;
+    }
+    *r = rr; *g = gg; *b = bb;
+}
 
 /* Host palette model (Docs/compat/F153.md): one global palette for all
    frames. Gray sources: exact sorted distinct gray values. RGB sources:
@@ -707,14 +818,19 @@ static BOOL write_gif2(CFMutableDataRef out, gifframe *frames, int nframes, cons
                 for (uint32_t i = 0; i < frames[f].w * frames[f].h; i++) {
                     const unsigned char *px = frames[f].rgba + i * 4;
                     if (px[3] == 0 && transAppended) continue;
-                    bk = GIFBIN(px[0], px[1], px[2]);
+                    int pr, pg, pb;
+                    gifPixel(px, &pr, &pg, &pb);
+                    bk = GIFBIN(pr, pg, pb);
                     if (counts[bk] == 0) cnt++;
-                    counts[bk]++; sums[bk * 3] += px[0]; sums[bk * 3 + 1] += px[1]; sums[bk * 3 + 2] += px[2];
+                    counts[bk]++; sums[bk * 3] += pr; sums[bk * 3 + 1] += pg; sums[bk * 3 + 2] += pb;
                 }
             if (cnt + (transAppended ? 1 : 0) <= 256 || widths == 2) {
+                int wb = (maxv << (2 * widths)) | (maxv << widths) | maxv;
                 for (int b = 0; b < nbins; b++) if (counts[b] > 0) {
                     idxMap[b] = nEntries;
-                    for (int c = 0; c < 3; c++)
+                    if (b == 0) { pal[nEntries][0] = pal[nEntries][1] = pal[nEntries][2] = 0; }
+                    else if (b == wb) { pal[nEntries][0] = pal[nEntries][1] = pal[nEntries][2] = 255; }
+                    else for (int c = 0; c < 3; c++)
                         pal[nEntries][c] = (unsigned char)((2 * sums[b * 3 + c] + counts[b]) / (2 * counts[b]));
                     nEntries++;
                 }
@@ -767,12 +883,14 @@ static BOOL write_gif2(CFMutableDataRef out, gifframe *frames, int nframes, cons
         for (uint32_t i = 0; i < npix; i++) {
             const unsigned char *px = frames[f].rgba + i * 4;
             int idx;
-            if (px[3] == 0 && transAppended) idx = transIndex;
+            if (px[3] < 64 && transAppended) idx = transIndex;
             else if (grayMode) {
                 idx = 0;
                 for (int e = 0; e < nEntries; e++) if (pal[e][0] == px[0]) { idx = e; break; }
             } else {
-                int bk = (((px[1] >> sh) << (2 * widths)) | (((px[0] >> sh)) << widths) | (px[2] >> sh));
+                int pr, pg, pb;
+                gifPixel(px, &pr, &pg, &pb);
+                int bk = (((pg >> sh) << (2 * widths)) | ((pr >> sh) << widths) | (pb >> sh));
                 idx = (bk < 32768) ? idxMap[bk] : -1;
                 if (idx < 0) idx = transAppended ? transIndex : 0;
             }
@@ -875,7 +993,12 @@ static BOOL transform_jpeg(CFMutableDataRef out, CFDataRef in, uint32_t imgW, ui
     CFMutableDataRef app1 = CFDataCreateMutable(NULL, 0);
     {
         buf_append(app1, "Exif\0\0", 6);
-        build_exif2(app1, sofW, sofH, 0, 0, sRGB, orientation, extra, thumb, thumbLen, extra != NULL);
+        /* Host: the JPEG EXIF keeps the pixel dimensions but no ColorSpace
+           tag, even when the properties name one (PNG and TIFF keep it). */
+        BOOL metaExtra = extra != NULL;
+        f84exifextra ex2;
+        if (metaExtra) { ex2 = *extra; ex2.hasColorSpace = NO; extra = &ex2; }
+        build_exif2(app1, sofW, sofH, 0, 0, metaExtra ? NO : sRGB, orientation, extra, thumb, thumbLen, NO);
         CFIndex payloadLen = CFDataGetLength(app1);
         CFMutableDataRef withHdr = CFDataCreateMutable(NULL, 0);
         unsigned char soi[2] = {0xFF, 0xE1};
@@ -1060,6 +1183,7 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
     CFDataRef _jpegXMP;
     CFDataRef _jpegICC;
     O2ImageDestinationRef _tiffDest;
+    CFDictionaryRef _tiffProps;
 }
 - (BOOL)sinkPut:(CFMutableDataRef)data;
 @end
@@ -1083,6 +1207,7 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
     if (_thumbData) CFRelease(_thumbData);
     if (_jpegXMP) CFRelease(_jpegXMP);
     if (_jpegICC) CFRelease(_jpegICC);
+    if (_tiffProps) CFRelease(_tiffProps);
     [_tiffDest release];
     [_urlPath release];
     if (_setProps) CFRelease(_setProps);
@@ -1365,8 +1490,39 @@ static void f84_extra_from_props(CFDictionaryRef props, f84exifextra *extra)
 {
     memset(extra, 0, sizeof *extra);
     if (!props) return;
+    CFDictionaryRef tiffd = (CFDictionaryRef)CFDictionaryGetValue(props, CFSTR("{TIFF}"));
+    if (tiffd && CFGetTypeID(tiffd) == CFDictionaryGetTypeID()) {
+        CFStringRef mk = (CFStringRef)CFDictionaryGetValue(tiffd, CFSTR("Make"));
+        CFStringRef md = (CFStringRef)CFDictionaryGetValue(tiffd, CFSTR("Model"));
+        if (mk && CFGetTypeID(mk) == CFStringGetTypeID()) {
+            CFStringGetCString(mk, extra->make, sizeof extra->make, kCFStringEncodingUTF8);
+            extra->hasMake = YES;
+        }
+        if (md && CFGetTypeID(md) == CFStringGetTypeID()) {
+            CFStringGetCString(md, extra->model, sizeof extra->model, kCFStringEncodingUTF8);
+            extra->hasModel = YES;
+        }
+    }
+    CFDictionaryRef gpsd = (CFDictionaryRef)CFDictionaryGetValue(props, CFSTR("{GPS}"));
+    if (gpsd && CFGetTypeID(gpsd) == CFDictionaryGetTypeID()) {
+        CFStringRef ref = (CFStringRef)CFDictionaryGetValue(gpsd, CFSTR("LatitudeRef"));
+        CFNumberRef lat = (CFNumberRef)CFDictionaryGetValue(gpsd, CFSTR("Latitude"));
+        if (lat && CFGetTypeID(lat) == CFNumberGetTypeID()) {
+            double v = 0;
+            CFNumberGetValue(lat, kCFNumberDoubleType, &v);
+            extra->lat = v;
+            extra->hasGps = YES;
+            if (ref && CFGetTypeID(ref) == CFStringGetTypeID())
+                CFStringGetCString(ref, extra->latRef, sizeof extra->latRef, kCFStringEncodingUTF8);
+        }
+    }
     CFDictionaryRef exifd = (CFDictionaryRef)CFDictionaryGetValue(props, CFSTR("{Exif}"));
     if (!exifd) return;
+    CFNumberRef csn = (CFNumberRef)CFDictionaryGetValue(exifd, CFSTR("ColorSpace"));
+    if (csn && CFGetTypeID(csn) == CFNumberGetTypeID()) {
+        CFNumberGetValue(csn, kCFNumberIntType, &extra->colorSpace);
+        extra->hasColorSpace = YES;
+    }
     CFStringRef dto = (CFStringRef)CFDictionaryGetValue(exifd, CFSTR("DateTimeOriginal"));
     if (dto) {
         CFStringGetCString(dto, extra->dto, sizeof extra->dto, kCFStringEncodingUTF8);
@@ -1560,7 +1716,7 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
         fr->orientation = metaOrientation > 0 ? metaOrientation : orientation_from_props(props, w);
         fr->share = props && CFDictionaryGetValue(props, CFSTR("kCGImageDestinationOptimizeColorForSharing")) == kCFBooleanTrue;
         if (metaExtra) { fr->extra = *metaExtra; fr->hasExtra = YES; }
-        else { f84_extra_from_props(props, &fr->extra); fr->hasExtra = fr->extra.hasDTO; }
+        else { f84_extra_from_props(props, &fr->extra); fr->hasExtra = !f84_extra_empty(&fr->extra); }
         [w->_pngFrames addObject:fr];
         [fr release];
     } else if (w->_mode == F29MODE_JPEG) {
@@ -1571,7 +1727,10 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
         w->_jpegHasProps = (props != NULL && CFGetTypeID(props) == CFDictionaryGetTypeID() && CFDictionaryGetCount(props) > 0);
         w->_jpegOrientation = metaOrientation > 0 ? metaOrientation : orientation_from_props(props, w);
         if (metaExtra) { w->_jpegExtra = *metaExtra; w->_jpegHasExtra = YES; }
-        else { f84_extra_from_props(props, &w->_jpegExtra); w->_jpegHasExtra = w->_jpegExtra.hasDTO; }
+        else { f84_extra_from_props(props, &w->_jpegExtra); w->_jpegHasExtra = !f84_extra_empty(&w->_jpegExtra); }
+        /* Host: the JPEG EXIF carries no ColorSpace tag even when the
+           properties dictionary names one (PNG and TIFF do). */
+        w->_jpegExtra.hasColorSpace = NO;
         if (w->_jpegDest) {
             double dpiXpts, dpiYpts;
             dpi_points_from_props(props, w, &dpiXpts, &dpiYpts);
@@ -1591,6 +1750,19 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
             /* Host (F151): TIFF tag 8773 carries the space profile.
                Hand it to the Onyx2D encoder via the properties dict. */
             CFDataRef tiffICC = CGImageGetColorSpace(img) ? CGColorSpaceCopyICCData(CGImageGetColorSpace(img)) : NULL;
+            /* Host (F165): an EXIF ColorSpace of 1 adds the sRGB profile
+               even when the colour space itself carries none. */
+            if (tiffICC == NULL && props != NULL && CFGetTypeID(props) == CFDictionaryGetTypeID()) {
+                CFDictionaryRef ed = (CFDictionaryRef)CFDictionaryGetValue(props, CFSTR("{Exif}"));
+                CFNumberRef cs = ed && CFGetTypeID(ed) == CFDictionaryGetTypeID() ? (CFNumberRef)CFDictionaryGetValue(ed, CFSTR("ColorSpace")) : NULL;
+                int csv = 0;
+                if (cs && CFNumberGetValue(cs, kCFNumberIntType, &csv) && csv == 1) {
+                    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                    if (srgb) { tiffICC = CGColorSpaceCopyICCData(srgb); CGColorSpaceRelease(srgb); }
+                }
+            }
+            if (w->_tiffProps) { CFRelease(w->_tiffProps); w->_tiffProps = NULL; }
+            if (props != NULL) w->_tiffProps = (CFDictionaryRef)CFRetain(props);
             if (tiffICC != NULL) {
                 NSMutableDictionary *m = props ? [(NSDictionary *)props mutableCopy] : [[NSMutableDictionary alloc] init];
                 [m setObject:(NSData *)tiffICC forKey:@"EdenTIFFICCData"];
@@ -1787,6 +1959,8 @@ static BOOL write_apng(CFMutableDataRef out, NSArray *frames, int plays)
     return YES;
 }
 
+static CFMutableDataRef f96_tiff_add_metadata(CFDataRef tiff, CFDictionaryRef props);
+
 bool CGImageDestinationFinalize(CGImageDestinationRef dst)
 {
     if (!dest_is_wrapper(dst)) {
@@ -1860,7 +2034,13 @@ bool CGImageDestinationFinalize(CGImageDestinationRef dst)
         } else ok = NO;
         CFRelease(out);
     } else if (w->_mode == F29MODE_TIFF) {
-        ok = w->_tiffDest ? (O2ImageDestinationFinalize(w->_tiffDest) ? [w sinkPut:w->_temp] : NO) : NO;
+        if (w->_tiffDest && O2ImageDestinationFinalize(w->_tiffDest)) {
+            /* Single-page TIFF only: the IFD chain rebuild keeps the strips
+               before IFD0 and cannot carry further pages. */
+            CFMutableDataRef patched = (w->_tiffProps && w->_added == 1) ? f96_tiff_add_metadata(w->_temp, w->_tiffProps) : NULL;
+            if (patched) { CFRelease(w->_temp); w->_temp = patched; }
+            ok = [w sinkPut:w->_temp];
+        } else ok = NO;
     } else if (w->_mode == F29MODE_GIF) {
         int nf = (int)[w->_gifFramesData count];
         if (nf > 0) {
@@ -2200,6 +2380,123 @@ static CFMutableDataRef f96_tiff_edit(CFDataRef tiff, int orient, const char *dt
     if (thumb) buf_append(out, thumb, thumbLen);
     free(thumb);
     f96_ifd_free(&ifd0); f96_ifd_free(&exif); f96_ifd_free(&gps); f96_ifd_free(&ifd1);
+    return out;
+}
+
+/* Add EXIF/TIFF/GPS metadata to a whole TIFF file whose IFD chain is a
+   single page: the image strips before IFD0 are kept verbatim, the IFD and
+   its external data are rebuilt (host F165 probe: Make/Model in IFD0, an
+   EXIF IFD with ColorSpace/PixelXDimension/PixelYDimension, a GPS IFD with
+   LatitudeRef and a 3-rational Latitude). */
+static CFMutableDataRef f96_tiff_add_metadata(CFDataRef tiff, CFDictionaryRef props)
+{
+    if (!tiff || !props) return NULL;
+    const unsigned char *p = (const unsigned char *)CFDataGetBytePtr(tiff);
+    CFIndex len = CFDataGetLength(tiff);
+    if (len < 8) return NULL;
+    int le;
+    if (p[0] == 'I' && p[1] == 'I') le = 1;
+    else if (p[0] == 'M' && p[1] == 'M') le = 0;
+    else return NULL;
+    if (f96_rd16(p + 2, le) != 42) return NULL;
+    uint32_t ifd0Off = f96_rd32(p + 4, le);
+    f96ifd ifd0 = {0}, exif = {0}, gps = {0};
+    BOOL hasExif = NO, hasGPS = NO;
+    uint32_t next0 = 0;
+    if (!f96_parse_ifd(p, len, le, ifd0Off, &ifd0, &next0)) { f96_ifd_free(&ifd0); return NULL; }
+    if (next0) { f96_ifd_free(&ifd0); return NULL; } /* multi-page: untouched */
+    {
+        f96ent *e = f96_ifd_find(&ifd0, 0x8769);
+        if (e && e->type == 4 && e->count == 1 && e->dlen >= 4) hasExif = f96_parse_ifd(p, len, le, f96_rd32(e->data, le), &exif, NULL);
+    }
+    {
+        f96ent *e = f96_ifd_find(&ifd0, 0x8825);
+        if (e && e->type == 4 && e->count == 1 && e->dlen >= 4) hasGPS = f96_parse_ifd(p, len, le, f96_rd32(e->data, le), &gps, NULL);
+    }
+    CFDictionaryRef td = (CFDictionaryRef)CFDictionaryGetValue(props, CFSTR("{TIFF}"));
+    CFDictionaryRef ed = (CFDictionaryRef)CFDictionaryGetValue(props, CFSTR("{Exif}"));
+    CFDictionaryRef gd = (CFDictionaryRef)CFDictionaryGetValue(props, CFSTR("{GPS}"));
+    BOOL touched = NO;
+    if (td && CFGetTypeID(td) == CFDictionaryGetTypeID()) {
+        CFStringRef mk = (CFStringRef)CFDictionaryGetValue(td, CFSTR("Make"));
+        CFStringRef md = (CFStringRef)CFDictionaryGetValue(td, CFSTR("Model"));
+        if (mk && CFGetTypeID(mk) == CFStringGetTypeID()) {
+            char b[256]; if (CFStringGetCString(mk, b, sizeof b, kCFStringEncodingUTF8))
+                f96_ifd_set(&ifd0, 0x010F, 2, (uint32_t)strlen(b) + 1, (const unsigned char *)b, (uint32_t)strlen(b) + 1);
+            touched = YES;
+        }
+        if (md && CFGetTypeID(md) == CFStringGetTypeID()) {
+            char b[256]; if (CFStringGetCString(md, b, sizeof b, kCFStringEncodingUTF8))
+                f96_ifd_set(&ifd0, 0x0110, 2, (uint32_t)strlen(b) + 1, (const unsigned char *)b, (uint32_t)strlen(b) + 1);
+            touched = YES;
+        }
+    }
+    if (ed && CFGetTypeID(ed) == CFDictionaryGetTypeID()) {
+        CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(ed, CFSTR("ColorSpace"));
+        if (n && CFGetTypeID(n) == CFNumberGetTypeID()) {
+            int v = 0; CFNumberGetValue(n, kCFNumberIntType, &v);
+            unsigned char b[2]; f96_wr16(b, (uint16_t)v, le);
+            f96_ifd_set(&exif, 0xA001, 3, 1, b, 2);
+            hasExif = YES; touched = YES;
+        }
+        n = (CFNumberRef)CFDictionaryGetValue(ed, CFSTR("PixelXDimension"));
+        if (n && CFGetTypeID(n) == CFNumberGetTypeID()) {
+            uint32_t v = 0; CFNumberGetValue(n, kCFNumberSInt32Type, &v);
+            unsigned char b[4]; f96_wr32(b, v, le);
+            f96_ifd_set(&exif, 0xA002, 4, 1, b, 4);
+            hasExif = YES; touched = YES;
+        }
+        n = (CFNumberRef)CFDictionaryGetValue(ed, CFSTR("PixelYDimension"));
+        if (n && CFGetTypeID(n) == CFNumberGetTypeID()) {
+            uint32_t v = 0; CFNumberGetValue(n, kCFNumberSInt32Type, &v);
+            unsigned char b[4]; f96_wr32(b, v, le);
+            f96_ifd_set(&exif, 0xA003, 4, 1, b, 4);
+            hasExif = YES; touched = YES;
+        }
+    }
+    if (gd && CFGetTypeID(gd) == CFDictionaryGetTypeID()) {
+        CFStringRef rf = (CFStringRef)CFDictionaryGetValue(gd, CFSTR("LatitudeRef"));
+        CFNumberRef lat = (CFNumberRef)CFDictionaryGetValue(gd, CFSTR("Latitude"));
+        if (rf && CFGetTypeID(rf) == CFStringGetTypeID()) {
+            char b[8] = "N"; CFStringGetCString(rf, b, sizeof b, kCFStringEncodingUTF8);
+            char rb[2] = {b[0] ? b[0] : 'N', 0};
+            f96_ifd_set(&gps, 0x0001, 2, 2, (const unsigned char *)rb, 2);
+            hasGPS = YES; touched = YES;
+        }
+        if (lat && CFGetTypeID(lat) == CFNumberGetTypeID()) {
+            double v = 0; CFNumberGetValue(lat, kCFNumberDoubleType, &v);
+            if (v < 0) v = -v;
+            uint32_t deg = (uint32_t)v;
+            uint32_t min = (uint32_t)((v - deg) * 60.0);
+            uint32_t sec = (uint32_t)(((v - deg) * 60.0 - min) * 60.0 + 0.5);
+            uint32_t r3[3] = {deg, min, sec};
+            unsigned char b[24];
+            for (int i = 0; i < 3; i++) { f96_wr32(b + i * 8, r3[i], le); f96_wr32(b + i * 8 + 4, 1, le); }
+            f96_ifd_set(&gps, 0x0002, 5, 3, b, 24);
+            hasGPS = YES; touched = YES;
+        }
+    }
+    if (!touched) { f96_ifd_free(&ifd0); f96_ifd_free(&exif); f96_ifd_free(&gps); return NULL; }
+    if (hasExif) { unsigned char z[4] = {0, 0, 0, 0}; f96_ifd_set(&ifd0, 0x8769, 4, 1, z, 4); }
+    if (hasGPS) { unsigned char z[4] = {0, 0, 0, 0}; f96_ifd_set(&ifd0, 0x8825, 4, 1, z, 4); }
+    f96_ifd_sort(&ifd0); f96_ifd_sort(&exif); f96_ifd_sort(&gps);
+    uint32_t ext0Off = ifd0Off + 2 + 12 * (uint32_t)ifd0.n + 4;
+    uint32_t exifOff = ext0Off + f96_ifd_extsize(&ifd0);
+    uint32_t ext1Off = exifOff + (hasExif ? 2 + 12 * (uint32_t)exif.n + 4 : 0);
+    uint32_t gpsOff = ext1Off + (hasExif ? f96_ifd_extsize(&exif) : 0);
+    uint32_t ext2Off = gpsOff + (hasGPS ? 2 + 12 * (uint32_t)gps.n + 4 : 0);
+    {
+        f96ent *e;
+        if (hasExif && (e = f96_ifd_find(&ifd0, 0x8769))) f96_wr32(e->data, exifOff, le);
+        if (hasGPS && (e = f96_ifd_find(&ifd0, 0x8825))) f96_wr32(e->data, gpsOff, le);
+    }
+    CFMutableDataRef out = CFDataCreateMutable(NULL, 0);
+    buf_append(out, p, (uint32_t)ifd0Off);
+    f96_write_ifd(out, &ifd0, le, ext0Off, 0);
+    f96_write_ext(out, &ifd0);
+    if (hasExif) { f96_write_ifd(out, &exif, le, ext1Off, 0); f96_write_ext(out, &exif); }
+    if (hasGPS) { f96_write_ifd(out, &gps, le, ext2Off, 0); f96_write_ext(out, &gps); }
+    f96_ifd_free(&ifd0); f96_ifd_free(&exif); f96_ifd_free(&gps);
     return out;
 }
 

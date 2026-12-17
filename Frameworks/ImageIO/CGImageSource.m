@@ -382,6 +382,7 @@ typedef struct {
     BOOL hasPhys; uint32_t physX, physY; int physUnit;
     BOOL hasCHRM; double chrm[8];
     const unsigned char *exif; uint32_t exifLen;
+    const unsigned char *xmp; uint32_t xmpLen;
     BOOL hasICCP; const unsigned char *iccp; uint32_t iccpLen;
 } pnginfo;
 
@@ -460,6 +461,9 @@ static void parse_png(const unsigned char *p, CFIndex len, pnginfo *out)
             out->hasCHRM = YES;
             for (int i = 0; i < 8; i++) out->chrm[i] = be32(data + i * 4) / 100000.0;
         } else if (!memcmp(type, "eXIf", 4)) { out->exif = data; out->exifLen = clen; }
+        /* XMP lives in an uncompressed iTXt with the Adobe keyword. */
+        else if (!memcmp(type, "iTXt", 4) && clen > 22 && !memcmp(data, "XML:com.adobe.xmp", 17) && data[17] == 0 && data[18] == 0)
+            { out->xmp = data + 22; out->xmpLen = clen - 22; }
         else if (!memcmp(type, "iCCP", 4) && clen > 3) { out->hasICCP = YES; out->iccp = data; out->iccpLen = clen; }
         else if (!memcmp(type, "IEND", 4)) break;
         pos += 12 + clen;
@@ -1144,6 +1148,9 @@ static CGImageRef f96_decode_png_partial(const unsigned char *p, CFIndex len, BO
     f96_png_layout(&info, channels, &bpc, &bpp, &alpha, &order);
     BOOL gray = info.ctype == 0 || info.ctype == 4;
     if (info.ctype == 2 && sample == 1) {
+        /* Host partial decode of an RGB stream keeps the fourth byte as a
+           real (opaque) alpha channel: alpha Last, not NoneSkipLast. */
+        alpha = kCGImageAlphaLast;
         pixRow = (size_t)info.width * (channels + 1);
         pixels = calloc(1, (size_t)info.height * pixRow);
         if (!pixels) { free(rows); return NULL; }
@@ -1247,8 +1254,8 @@ static void append_synthetic_iend_if_png(CFMutableDataRef data)
 }
 
 /* Scale an 8-bit image, preserving colour space and bitmap info.
-   factor != 0: average factor x factor blocks anchored at the origin
-   (host PNG subsample; remainder rows/columns dropped). */
+   factor != 0: Catmull-Rom resample (host PNG subsample);
+   factor == 0: box average (JPEG/TIFF subsample). */
 static CGImageRef f84_scale_image(CGImageRef img, size_t tw, size_t th, size_t factor)
 {
     size_t bpc = CGImageGetBitsPerComponent(img), bpp = CGImageGetBitsPerPixel(img);
@@ -1285,26 +1292,92 @@ static CGImageRef f84_scale_image(CGImageRef img, size_t tw, size_t th, size_t f
     CGContextRelease(sctx);
     unsigned char *boxed = calloc(tw * th * 4, 1);
     if (!boxed) { free(srcbuf); CGColorSpaceRelease(rgb); return NULL; }
-    for (size_t dy = 0; dy < th; dy++) {
-        size_t y0 = factor ? dy * factor : dy * sh / th;
-        size_t y1 = factor ? y0 + factor : (dy + 1) * sh / th;
-        if (y1 <= y0) y1 = y0 + 1;
-        if (y1 > sh) y1 = sh;
+    if (factor) {
+        /* Host (probed): cubic Catmull-Rom, clamp-to-edge, output centre at
+           (i + 0.5) * src / dst - 0.5. */
+        int *xi = calloc(tw * 4, sizeof(int));
+        int *yi = calloc(th * 4, sizeof(int));
+        double *xw = calloc(tw * 4, sizeof(double));
+        double *yw = calloc(th * 4, sizeof(double));
+        if (!xi || !yi || !xw || !yw) {
+            free(xi); free(yi); free(xw); free(yw);
+            free(srcbuf); free(boxed); CGColorSpaceRelease(rgb); return NULL;
+        }
         for (size_t dx = 0; dx < tw; dx++) {
-            size_t x0 = factor ? dx * factor : dx * sw / tw;
-            size_t x1 = factor ? x0 + factor : (dx + 1) * sw / tw;
-            if (x1 <= x0) x1 = x0 + 1;
-            if (x1 > sw) x1 = sw;
-            unsigned sum[4] = {0, 0, 0, 0};
-            size_t cnt = 0;
-            for (size_t yy = y0; yy < y1; yy++)
-                for (size_t xx = x0; xx < x1; xx++) {
-                    const unsigned char *px = srcbuf + (yy * sw + xx) * 4;
-                    for (int c = 0; c < 4; c++) sum[c] += px[c];
-                    cnt++;
+            double c = ((double)dx + 0.5) * (double)sw / (double)tw - 0.5;
+            double fl = floor(c);
+            for (int k = 0; k < 4; k++) {
+                long ix = (long)fl - 1 + k;
+                double t = c - (double)ix;
+                if (t < 0) t = -t;
+                double wgt = 0;
+                if (t < 1.0) wgt = (1.5 * t - 2.5) * t * t + 1.0;
+                else if (t < 2.0) wgt = ((-0.5 * t + 2.5) * t - 4.0) * t + 2.0;
+                if (ix < 0) ix = 0;
+                if (ix > (long)sw - 1) ix = (long)sw - 1;
+                xi[dx * 4 + k] = (int)ix;
+                xw[dx * 4 + k] = wgt;
+            }
+        }
+        for (size_t dy = 0; dy < th; dy++) {
+            double c = ((double)dy + 0.5) * (double)sh / (double)th - 0.5;
+            double fl = floor(c);
+            for (int k = 0; k < 4; k++) {
+                long iy = (long)fl - 1 + k;
+                double t = c - (double)iy;
+                if (t < 0) t = -t;
+                double wgt = 0;
+                if (t < 1.0) wgt = (1.5 * t - 2.5) * t * t + 1.0;
+                else if (t < 2.0) wgt = ((-0.5 * t + 2.5) * t - 4.0) * t + 2.0;
+                if (iy < 0) iy = 0;
+                if (iy > (long)sh - 1) iy = (long)sh - 1;
+                yi[dy * 4 + k] = (int)iy;
+                yw[dy * 4 + k] = wgt;
+            }
+        }
+        for (size_t dy = 0; dy < th; dy++)
+            for (size_t dx = 0; dx < tw; dx++) {
+                double acc[4] = {0, 0, 0, 0};
+                for (int ky = 0; ky < 4; ky++) {
+                    const unsigned char *row = srcbuf + (size_t)yi[dy * 4 + ky] * sw * 4;
+                    double wy = yw[dy * 4 + ky];
+                    for (int kx = 0; kx < 4; kx++) {
+                        const unsigned char *px = row + (size_t)xi[dx * 4 + kx] * 4;
+                        double wv = wy * xw[dx * 4 + kx];
+                        for (int c = 0; c < 4; c++) acc[c] += wv * (double)px[c];
+                    }
                 }
-            unsigned char *op = boxed + (dy * tw + dx) * 4;
-            for (int c = 0; c < 4; c++) op[c] = (unsigned char)((sum[c] + cnt / 2) / cnt);
+                unsigned char *op = boxed + (dy * tw + dx) * 4;
+                for (int c = 0; c < 4; c++) {
+                    double v = acc[c] + 0.5;
+                    if (v < 0) v = 0;
+                    if (v > 255) v = 255;
+                    op[c] = (unsigned char)v;
+                }
+            }
+        free(xi); free(yi); free(xw); free(yw);
+    } else {
+        for (size_t dy = 0; dy < th; dy++) {
+            size_t y0 = dy * sh / th;
+            size_t y1 = (dy + 1) * sh / th;
+            if (y1 <= y0) y1 = y0 + 1;
+            if (y1 > sh) y1 = sh;
+            for (size_t dx = 0; dx < tw; dx++) {
+                size_t x0 = dx * sw / tw;
+                size_t x1 = (dx + 1) * sw / tw;
+                if (x1 <= x0) x1 = x0 + 1;
+                if (x1 > sw) x1 = sw;
+                unsigned sum[4] = {0, 0, 0, 0};
+                size_t cnt = 0;
+                for (size_t yy = y0; yy < y1; yy++)
+                    for (size_t xx = x0; xx < x1; xx++) {
+                        const unsigned char *px = srcbuf + (yy * sw + xx) * 4;
+                        for (int c = 0; c < 4; c++) sum[c] += px[c];
+                        cnt++;
+                    }
+                unsigned char *op = boxed + (dy * tw + dx) * 4;
+                for (int c = 0; c < 4; c++) op[c] = (unsigned char)((sum[c] + cnt / 2) / cnt);
+            }
         }
     }
     free(srcbuf);
@@ -1324,6 +1397,25 @@ static CGImageRef f84_scale_image(CGImageRef img, size_t tw, size_t th, size_t f
     CGContextRelease(dctx);
     free(dstbuf);
     CGColorSpaceRelease(rgb);
+    return out;
+}
+
+/* Host: a non-final incremental PNG/JPEG source hands out opaque RGB data
+   labelled Last (alpha=3) instead of NoneSkipLast; pixel bytes are
+   unchanged for opaque alpha. */
+static CGImageRef f84_alpha_last(CGImageRef img)
+{
+    if (!img || CGImageGetAlphaInfo(img) != kCGImageAlphaNoneSkipLast) return img;
+    CGDataProviderRef dp = CGImageGetDataProvider(img);
+    if (!dp) return img;
+    CGBitmapInfo bi = (CGBitmapInfo)(kCGImageAlphaLast |
+                                    (CGImageGetBitmapInfo(img) & kCGBitmapByteOrderMask));
+    CGImageRef out = CGImageCreate(CGImageGetWidth(img), CGImageGetHeight(img),
+                                  CGImageGetBitsPerComponent(img), CGImageGetBitsPerPixel(img),
+                                  CGImageGetBytesPerRow(img), CGImageGetColorSpace(img), bi, dp,
+                                  NULL, false, CGImageGetRenderingIntent(img));
+    if (!out) return img;
+    CGImageRelease(img);
     return out;
 }
 
@@ -1557,6 +1649,26 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
             base = [_src copyPropertiesAtIndex:index options:options];
     }
     CFDictionaryRef aug = [self augmentProperties:base index:index fileLevel:NO];
+    /* Host: while an incremental source is not final, an RGB stream decodes
+       with an opaque fourth alpha byte and the properties say HasAlpha;
+       the final decode drops it again. */
+    if (!isApng && aug && _incremental && !_final && _data && _sigType &&
+        CFDictionaryGetCount(aug) > 0) {
+        BOOL addHA = NO;
+        if (CFEqual(_sigType, CFSTR("public.png"))) {
+            pnginfo pi; parse_png(CFDataGetBytePtr(_data), CFDataGetLength(_data), &pi);
+            if (pi.ok && pi.ctype == 2 && pi.depth == 8 && pi.interlace == 0) addHA = YES;
+        } else if (CFEqual(_sigType, CFSTR("public.jpeg"))) {
+            addHA = YES;
+        }
+        if (addHA) {
+            NSMutableDictionary *m = [(NSDictionary *)aug mutableCopy];
+            [m setObject:[NSNumber numberWithBool:YES] forKey:@"HasAlpha"];
+            CFRelease(aug);
+            aug = (CFDictionaryRef)[m copy];
+            [m release];
+        }
+    }
     if (!isApng) return aug;
     NSMutableDictionary *m = [(NSDictionary *)aug mutableCopy];
     [m setObject:[NSNumber numberWithUnsignedInt:ai.width] forKey:@"PixelWidth"];
@@ -1628,16 +1740,20 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
         }
         if (raw) CFRelease(raw);
         CGImageRelease(fr);
-        if (disp == 2) {
-            for (size_t y = 0; y < fh; y++) {
-                for (size_t x = 0; x < fw; x++) {
-                    int cx = fx + (int)x, cy = fy + (int)y;
-                    if (cx < 0 || cy < 0 || cx >= (int)W || cy >= (int)H) continue;
-                    memset(canvas + ((size_t)cy * W + cx) * 4, 0, 4);
+        /* Disposal applies before the next frame, never to the frame the
+           caller asked for (host keeps the last frame's pixels). */
+        if (f < index) {
+            if (disp == 2) {
+                for (size_t y = 0; y < fh; y++) {
+                    for (size_t x = 0; x < fw; x++) {
+                        int cx = fx + (int)x, cy = fy + (int)y;
+                        if (cx < 0 || cy < 0 || cx >= (int)W || cy >= (int)H) continue;
+                        memset(canvas + ((size_t)cy * W + cx) * 4, 0, 4);
+                    }
                 }
+            } else if (disp == 3) {
+                memcpy(canvas, snap, W * H * 4);
             }
-        } else if (disp == 3) {
-            memcpy(canvas, snap, W * H * 4);
         }
     }
     BOOL anyTrans = frameHadTrans;
@@ -1669,7 +1785,7 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     if (_sigType && [(NSString *)_sigType isEqualToString:@"public.jpeg"] && _data && !f96_jpeg_has_sos(_data)) return nil;
     if (f96_is_gif_type(_sigType) && _data && f96_gif_avail_frames(_data) == 0) return nil;
     [self rebuild];
-    if (f96_is_gif_type(_sigType) && _src && _data) {
+    if (f96_is_gif_type(_sigType) && _src && _data && index < [_src count]) {
         CGImageRef canvas = [self createGifCanvasAtIndex:index];
         if (canvas) return canvas;
     }
@@ -1691,8 +1807,10 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
         /* pass options through except subsample (handled below) */
         img = [_src createImageAtIndex:index options:options];
     }
+    BOOL partial = NO;
     if (!img && index == 0 && _data && _sigType && [(NSString *)_sigType isEqualToString:@"public.png"]) {
         img = f96_decode_png_partial(CFDataGetBytePtr(_data), CFDataGetLength(_data), _incremental && !_final);
+        partial = (img != NULL);
     }
     if (!img && _data && _sigType && [(NSString *)_sigType isEqualToString:@"public.tiff"]) {
         img = decode_tiff_page(CFDataGetBytePtr(_data), (uint32_t)CFDataGetLength(_data), index);
@@ -1703,6 +1821,9 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     }
     if (!img) return nil;
     if (!isApng && normalize) img = [self normalizeImage:img index:index];
+    if (_incremental && !_final && !partial && _sigType &&
+        (CFEqual(_sigType, CFSTR("public.png")) || CFEqual(_sigType, CFSTR("public.jpeg"))))
+        img = f84_alpha_last(img);
     /* kCGImageSourceSubsampleFactor: the host rounds the factor down to the
        next power of two, then JPEG accepts 2/4/8, PNG 2/4 and TIFF only 2. */
     if (options) {
@@ -1827,13 +1948,13 @@ static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
         }
         if (ti->hasLatRef) [gd setObject:[NSString stringWithUTF8String:ti->latRef] forKey:@"LatitudeRef"];
         if (ti->hasLat) {
-            char b[64]; snprintf(b, sizeof b, "%g", ti->lat[0] + ti->lat[1] / 60.0 + ti->lat[2] / 3600.0);
-            [gd setObject:[NSString stringWithUTF8String:b] forKey:@"Latitude"];
+            [gd setObject:[NSNumber numberWithDouble:ti->lat[0] + ti->lat[1] / 60.0 + ti->lat[2] / 3600.0]
+                   forKey:@"Latitude"];
         }
         if (ti->hasLonRef) [gd setObject:[NSString stringWithUTF8String:ti->lonRef] forKey:@"LongitudeRef"];
         if (ti->hasLon) {
-            char b[64]; snprintf(b, sizeof b, "%g", ti->lon[0] + ti->lon[1] / 60.0 + ti->lon[2] / 3600.0);
-            [gd setObject:[NSString stringWithUTF8String:b] forKey:@"Longitude"];
+            [gd setObject:[NSNumber numberWithDouble:ti->lon[0] + ti->lon[1] / 60.0 + ti->lon[2] / 3600.0]
+                   forKey:@"Longitude"];
         }
         [m setObject:gd forKey:@"{GPS}"];
     }
@@ -1979,8 +2100,25 @@ static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
             }
             if (info.components == 3 && ![m objectForKey:@"ProfileName"])
                 [m setObject:@"sRGB IEC61966-2.1" forKey:@"ProfileName"];
+            /* Host: a one-component scan without a profile is named after
+               the gray space the decoder uses. */
+            if (info.components == 1 && ![m objectForKey:@"ProfileName"])
+                [m setObject:@"Generic Gray Gamma 2.2 Profile" forKey:@"ProfileName"];
         }
-        if (info.hasExif) apply_tiff_info(&info.exif, m);
+        if (info.hasExif) {
+            apply_tiff_info(&info.exif, m);
+            /* O2EXIFDecoder reports raw EXIF GPS tag names next to the
+               normalized keys the host exposes; keep only the normalized. */
+            NSMutableDictionary *gd = [[(NSDictionary *)[m objectForKey:@"{GPS}"] mutableCopy] autorelease];
+            if (gd) {
+                NSArray *keys = [[gd allKeys] copy];
+                for (NSString *k in keys)
+                    if ([k hasPrefix:@"GPS"] && [gd objectForKey:[k substringFromIndex:3]])
+                        [gd removeObjectForKey:k];
+                [keys release];
+                [m setObject:gd forKey:@"{GPS}"];
+            }
+        }
         if (info.hasJFIF) {
             NSMutableDictionary *jd = [[(NSDictionary *)[m objectForKey:@"{JFIF}"] mutableCopy] autorelease];
             if (!jd) jd = [NSMutableDictionary dictionary];
@@ -2051,6 +2189,10 @@ static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
         if (ti.hasBits) [m setObject:[NSNumber numberWithInt:ti.bits] forKey:@"Depth"];
         if (ti.hasPhotometric) [m setObject:(ti.photometric == 1 ? @"Gray" : @"RGB") forKey:@"ColorModel"];
         apply_tiff_info(&ti, m);
+        if (ti.hasICC && ![m objectForKey:@"ProfileName"]) {
+            NSString *pn = icc_profile_name(ti.icc, ti.iccLen);
+            if (pn) [m setObject:pn forKey:@"ProfileName"];
+        }
         if (ti.hasXRes && ti.hasResUnit) {
             double mul = ti.resUnit == 3 ? 2.54 : 1.0;
             [m setObject:[NSNumber numberWithLongLong:lround(ti.xres * mul)] forKey:@"DPIWidth"];
@@ -2058,6 +2200,10 @@ static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
         }
         if (!ti.hasXRes) [m removeObjectForKey:@"DPIWidth"];
         if (!ti.hasYRes) [m removeObjectForKey:@"DPIHeight"];
+        /* Host: a page with an alpha sample reports HasAlpha. */
+        if (![m objectForKey:@"HasAlpha"] &&
+            ((ti.hasSPP && ti.spp >= 4) || (ti.hasExtra && ti.extra > 0)))
+            [m setObject:[NSNumber numberWithBool:YES] forKey:@"HasAlpha"];
     } else if (type && [(NSString *)type isEqualToString:@"com.microsoft.bmp"]) {
         if (fileLevel || index != 0) goto done;
         if (len >= 54) {
@@ -2070,12 +2216,27 @@ static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
             [m setObject:[NSNumber numberWithInt:bh < 0 ? -bh : bh] forKey:@"PixelHeight"];
             [m setObject:[NSNumber numberWithInt:bitcount > 8 ? 8 : bitcount] forKey:@"Depth"];
             [m setObject:@"RGB" forKey:@"ColorModel"];
+            if (bitcount <= 8) {
+                /* Host: palette images keep the palette and report sRGB. */
+                [m setObject:[NSNumber numberWithBool:YES] forKey:@"IsIndexed"];
+                [m setObject:@"sRGB IEC61966-2.1" forKey:@"ProfileName"];
+            }
             if (xppm) [m setObject:[NSNumber numberWithLongLong:lround(xppm * 0.0254)] forKey:@"DPIWidth"];
             if (yppm) [m setObject:[NSNumber numberWithLongLong:lround(yppm * 0.0254)] forKey:@"DPIHeight"];
         }
     }
 done:
     {
+        /* The host never reports an empty sub-dictionary (Onyx2D's EXIF
+           reader creates one for an IFD entry without a value). */
+        static const char *subKeys[] = { "{TIFF}", "{Exif}", "{GPS}", "{PNG}", "{JFIF}",
+            "{GIF}", "{IPTC}", "{ExifAux}", "{8BIM}", NULL };
+        for (int s = 0; subKeys[s]; s++) {
+            NSString *k = [NSString stringWithUTF8String:subKeys[s]];
+            NSDictionary *v = [m objectForKey:k];
+            if (v && [v isKindOfClass:[NSDictionary class]] && [v count] == 0)
+                [m removeObjectForKey:k];
+        }
         CFDictionaryRef result = (CFDictionaryRef)[m copy];
         if (props) CFRelease(props);
         return result;
@@ -2408,6 +2569,55 @@ static CGImageRef tiff_native_image(const unsigned char *p, uint32_t len, const 
         return result;
     }
     if (type && [(NSString *)type isEqualToString:@"com.microsoft.bmp"]) {
+        /* Host keeps an 8-bit palette BMP as an indexed 8bpp image (row
+           stride is the width, top-down, palette as stored). */
+        if (len >= 54) {
+            int32_t bw = (int32_t)(bytes[18] | (bytes[19] << 8) | (bytes[20] << 16) | ((uint32_t)bytes[21] << 24));
+            int32_t bh = (int32_t)(bytes[22] | (bytes[23] << 8) | (bytes[24] << 16) | ((uint32_t)bytes[25] << 24));
+            uint16_t bitcount = (uint16_t)(bytes[28] | (bytes[29] << 8));
+            uint32_t off = (uint32_t)(bytes[10] | (bytes[11] << 8) | (bytes[12] << 16) | ((uint32_t)bytes[13] << 24));
+            uint32_t used = (uint32_t)(bytes[46] | (bytes[47] << 8) | (bytes[48] << 16) | ((uint32_t)bytes[49] << 24));
+            int32_t ah = bh < 0 ? -bh : bh;
+            if (bitcount == 8 && bw > 0 && ah > 0 && used > 0 && used <= 256 && off <= len) {
+                size_t stride = ((size_t)bw + 3) & ~(size_t)3;
+                if (off + stride * (size_t)ah <= (size_t)len) {
+                    unsigned char *idx = malloc((size_t)bw * (size_t)ah);
+                    unsigned char *plte = malloc((size_t)used * 3);
+                    if (idx && plte) {
+                        for (uint32_t i = 0; i < used; i++) {
+                            const unsigned char *e = bytes + 54 + (size_t)i * 4;
+                            plte[i * 3] = e[2]; plte[i * 3 + 1] = e[1]; plte[i * 3 + 2] = e[0];
+                        }
+                        for (int32_t y = 0; y < ah; y++) {
+                            int32_t sy = bh > 0 ? ah - 1 - y : y;
+                            memcpy(idx + (size_t)y * (size_t)bw, bytes + off + (size_t)sy * stride, (size_t)bw);
+                        }
+                        CFDataRef idata = CFDataCreate(NULL, idx, (CFIndex)((size_t)bw * (size_t)ah));
+                        CGDataProviderRef idp = idata ? CGDataProviderCreateWithCFData(idata) : NULL;
+                        O2ColorSpaceRef base = O2ColorSpaceCreateDeviceRGB();
+                        Class ics = NSClassFromString(@"O2ColorSpace_indexed");
+                        id icsObj = (ics && base) ? [[ics alloc] initWithColorSpace:base hival:used - 1 bytes:plte] : nil;
+                        if (icsObj && idp) {
+                            CGImageRef out = CGImageCreate((size_t)bw, (size_t)ah, 8, 8, (size_t)bw,
+                                (CGColorSpaceRef)icsObj, (CGBitmapInfo)kCGImageAlphaNone, idp,
+                                NULL, false, kCGRenderingIntentDefault);
+                            if (icsObj) [icsObj release];
+                            if (base) [base release];
+                            if (idp) CGDataProviderRelease(idp);
+                            if (idata) CFRelease(idata);
+                            free(idx); free(plte);
+                            if (out) return out;
+                            return img;
+                        }
+                        if (icsObj) [icsObj release];
+                        if (base) [base release];
+                        if (idp) CGDataProviderRelease(idp);
+                        if (idata) CFRelease(idata);
+                    }
+                    free(idx); free(plte);
+                }
+            }
+        }
         CGDataProviderRef prov = CGImageGetDataProvider(img);
         CFDataRef raw = prov ? CGDataProviderCopyData(prov) : NULL;
         if (!raw) return img;
@@ -2716,11 +2926,17 @@ static BOOL jpeg_exif_tiff(const unsigned char *p, CFIndex len, const unsigned c
 
 static CGImageRef render_thumbnail(CGImageRef img, size_t w0, size_t h0,
                                    size_t dw, size_t dh, size_t tw, size_t th,
-                                   int orient, CGBitmapInfo fmt, size_t bpc)
+                                   int orient, CGBitmapInfo fmt, size_t bpc,
+                                   CGColorSpaceRef srcCS)
 {
     size_t row = tw * 4 * bpc / 8;
     unsigned char *buf = calloc(th, row);
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    /* Host renders thumbnails in the source image's own colour space (sRGB
+       for the probed formats), not a generic device space. */
+    CGColorSpaceRef cs = srcCS;
+    if (cs && CGColorSpaceGetModel(cs) == kCGColorSpaceModelRGB) CFRetain(cs);
+    else cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!cs) cs = CGColorSpaceCreateDeviceRGB();
     CGContextRef ctx = buf ? CGBitmapContextCreate(buf, tw, th, bpc, row, cs, fmt) : NULL;
     CGColorSpaceRelease(cs);
     if (!ctx) { free(buf); return NULL; }
@@ -2788,26 +3004,29 @@ CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef source, size_t i
     size_t dw = swap ? h0 : w0, dh = swap ? w0 : h0;
     /* Host: Always with no max pixel size returns the normalized image. */
     if (maxpx == 0 && always) return img;
+    CGColorSpaceRef srcCS = CGImageGetColorSpace(img);
+    if (srcCS) CFRetain(srcCS);
     CGImageRelease(img);
     /* Our GIF decoder zeroes background-colour pixels; normalize restores
        them (the host's raw thumbnail keeps the background colour). */
     BOOL gif = w && w->_sigType && CFEqual((CFStringRef)w->_sigType, CFSTR("com.compuserve.gif"));
     CGImageRef raw = w ? [w createImageAtIndex:(unsigned)index options:NULL normalize:gif] : NULL;
-    if (!raw) return CGImageSourceCreateImageAtIndex(source, index, NULL);
+    if (!raw) { if (srcCS) CFRelease(srcCS); return CGImageSourceCreateImageAtIndex(source, index, NULL); }
     size_t bpc = 0;
     CGBitmapInfo fmt = thumbnail_format(raw, alpha0, &bpc);
     BOOL rotate = (transform && orient >= 2 && orient <= 8);
     BOOL needScale = (maxpx > 0 && (dw > (size_t)maxpx || dh > (size_t)maxpx));
     if (!needScale && !rotate &&
         CGImageGetBitsPerComponent(raw) == bpc && CGImageGetBitmapInfo(raw) == fmt)
-        return raw;
+        { if (srcCS) CFRelease(srcCS); return raw; }
     double scale = (double)maxpx / (double)(dw > dh ? dw : dh);
     if (scale > 1) scale = 1;
     size_t tw = needScale ? (size_t)rint(dw * scale) : dw;
     size_t th = needScale ? (size_t)rint(dh * scale) : dh;
     if (!tw) tw = 1;
     if (!th) th = 1;
-    CGImageRef out = render_thumbnail(raw, w0, h0, dw, dh, tw, th, rotate ? orient : 1, fmt, bpc);
+    CGImageRef out = render_thumbnail(raw, w0, h0, dw, dh, tw, th, rotate ? orient : 1, fmt, bpc, srcCS);
+    if (srcCS) CFRelease(srcCS);
     CGImageRelease(raw);
     return out;
 }
@@ -3072,13 +3291,26 @@ static void f84_meta_add(_F84Metadata *md, CFStringRef ns, const char *prefix, c
     if (t) { [md->_tags addObject:t]; [t release]; }
 }
 
-static _F84Metadata *f84_meta_from_tiffinfo(tiffinfo *ti)
+static _F84Metadata *f84_meta_from_tiffinfo(tiffinfo *ti, BOOL gpsRefTag, BOOL fileTags)
 {
     _F84Metadata *md = [[_F84Metadata alloc] init];
     char buf[128];
     if (ti->hasOrientation) {
         snprintf(buf, sizeof buf, "%d", ti->orientation);
         f84_meta_add(md, kCGImageMetadataNamespaceTIFF, "tiff", "Orientation", 1, f84_cstr(buf));
+    }
+    /* Host: a TIFF file also exposes the mandatory IFD tags as metadata. */
+    if (fileTags && ti->hasCompression) {
+        snprintf(buf, sizeof buf, "%d", ti->compression);
+        f84_meta_add(md, kCGImageMetadataNamespaceTIFF, "tiff", "Compression", 1, f84_cstr(buf));
+    }
+    if (fileTags && ti->hasPhotometric) {
+        snprintf(buf, sizeof buf, "%d", ti->photometric);
+        f84_meta_add(md, kCGImageMetadataNamespaceTIFF, "tiff", "PhotometricInterpretation", 1, f84_cstr(buf));
+    }
+    if (fileTags && ti->hasResUnit) {
+        snprintf(buf, sizeof buf, "%d", ti->resUnit);
+        f84_meta_add(md, kCGImageMetadataNamespaceTIFF, "tiff", "ResolutionUnit", 1, f84_cstr(buf));
     }
     if (ti->hasExpRat && ti->expDen) {
         snprintf(buf, sizeof buf, "%u/%u", ti->expNum, ti->expDen);
@@ -3115,6 +3347,29 @@ static _F84Metadata *f84_meta_from_tiffinfo(tiffinfo *ti)
         if (vb[10] == ' ') vb[10] = 'T';
         f84_meta_add(md, kCGImageMetadataNamespacePhotoshop, "photoshop", "DateCreated", 1, f84_cstr(vb));
     }
+    if (ti->hasMake) f84_meta_add(md, kCGImageMetadataNamespaceTIFF, "tiff", "Make", 1, f84_cstr(ti->make));
+    if (ti->hasModel) f84_meta_add(md, kCGImageMetadataNamespaceTIFF, "tiff", "Model", 1, f84_cstr(ti->model));
+    if (ti->hasColorSpace) {
+        snprintf(buf, sizeof buf, "%d", ti->colorSpace);
+        f84_meta_add(md, kCGImageMetadataNamespaceExif, "exif", "ColorSpace", 1, f84_cstr(buf));
+    }
+    if (ti->hasPixelX) {
+        snprintf(buf, sizeof buf, "%u", ti->pixelX);
+        f84_meta_add(md, kCGImageMetadataNamespaceExif, "exif", "PixelXDimension", 1, f84_cstr(buf));
+    }
+    if (ti->hasPixelY) {
+        snprintf(buf, sizeof buf, "%u", ti->pixelY);
+        f84_meta_add(md, kCGImageMetadataNamespaceExif, "exif", "PixelYDimension", 1, f84_cstr(buf));
+    }
+    /* Host: only the PNG path (XMP-backed) exposes GPSLatitudeRef as a tag;
+       JPEG and TIFF fold the ref into GPSLatitude. */
+    if (ti->hasLatRef && gpsRefTag) f84_meta_add(md, kCGImageMetadataNamespaceExif, "exif", "GPSLatitudeRef", 1, f84_cstr(ti->latRef));
+    if (ti->hasLat) {
+        char vb[64];
+        if (ti->lat[2] != 0) snprintf(vb, sizeof vb, "%g,%g,%g%s", ti->lat[0], ti->lat[1], ti->lat[2], ti->latRef);
+        else snprintf(vb, sizeof vb, "%g,%g%s", ti->lat[0], ti->lat[1], ti->latRef);
+        f84_meta_add(md, kCGImageMetadataNamespaceExif, "exif", "GPSLatitude", 1, f84_cstr(vb));
+    }
     return md;
 }
 
@@ -3139,24 +3394,50 @@ CGImageMetadataRef CGImageSourceCopyMetadataAtIndex(CGImageSourceRef source, siz
     [w rebuild];
     if (index >= [w count]) return NULL;
     tiffinfo ti;
+    BOOL isPNG = NO, isTIFF = NO;
+    const unsigned char *pngXMP = NULL;
+    uint32_t pngXMPLen = 0;
     memset(&ti, 0, sizeof ti);
     if ((int)index < 64 && w->_data && CFDataGetLength(w->_data) > 0) {
         const unsigned char *bytes = CFDataGetBytePtr(w->_data);
         CFIndex len = CFDataGetLength(w->_data);
         CFStringRef type = w->_src ? [w->_src type] : w->_sigType;
+        isPNG = type && [(NSString *)type isEqualToString:@"public.png"];
+        isTIFF = type && [(NSString *)type isEqualToString:@"public.tiff"];
         if (type && [(NSString *)type isEqualToString:@"public.jpeg"]) {
             jpeginfo ji; parse_jpeg(bytes, len, &ji);
             if (ji.hasExif) ti = ji.exif;
         } else if (type && [(NSString *)type isEqualToString:@"public.png"]) {
             pnginfo pi; parse_png(bytes, len, &pi);
             if (index == 0 && pi.exif) parse_tiff(pi.exif, pi.exifLen, &ti);
+            if (index == 0 && pi.xmp) { pngXMP = pi.xmp; pngXMPLen = pi.xmpLen; }
         } else if (type && [(NSString *)type isEqualToString:@"public.tiff"]) {
             tiffinfo pages[16];
             int np = parse_tiff_pages(bytes, (uint32_t)len, pages, 16);
             if (np > 0 && (int)index < np) ti = pages[index];
         }
     }
-    return (CGImageMetadataRef)f84_meta_from_tiffinfo(&ti);
+    _F84Metadata *md = f84_meta_from_tiffinfo(&ti, isPNG, isTIFF);
+    /* A PNG XMP packet contributes its tags, first writer wins: the EXIF
+       paths already present keep their values and XMP adds the rest
+       (iio:hasXMP comes from the XMP parser itself). */
+    if (md && pngXMP && pngXMPLen) {
+        CFDataRef xd = CFDataCreate(NULL, pngXMP, (CFIndex)pngXMPLen);
+        CGImageMetadataRef xm = xd ? CGImageMetadataCreateFromXMPData(xd) : NULL;
+        if (xd) CFRelease(xd);
+        _F84Metadata *xmd = as_meta(xm);
+        if (xmd) {
+            for (_F84MetaTag *t in xmd->_tags) {
+                BOOL seen = NO;
+                for (_F84MetaTag *e in md->_tags)
+                    if (e->_prefix && t->_prefix && e->_name && t->_name &&
+                        CFEqual(e->_prefix, t->_prefix) && CFEqual(e->_name, t->_name)) { seen = YES; break; }
+                if (!seen) [md->_tags addObject:t];
+            }
+        }
+        if (xm) CFRelease(xm);
+    }
+    return (CGImageMetadataRef)md;
 }
 
 CFTypeID CGImageMetadataGetTypeID(void)

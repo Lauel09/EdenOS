@@ -1,0 +1,26 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+probe=${PROBE:-/usr/local/bin/f165-survey}
+gold=${GOLD:-/usr/local/share/f165-survey-golden.txt}
+dir=${TMPDIR:-/tmp}
+full=$dir/f165-survey-full.$$
+act=$dir/f165-survey-act.$$
+gated=$dir/f165-survey-gated.$$
+trap 'rm -f "$full" "$act" "$gated"' EXIT INT TERM
+[ -x "$probe" ] && [ -f "$gold" ] || { echo "F165-GATE FAIL missing probe or golden"; exit 1; }
+"$probe" 2>/dev/null > "$full" || true
+grep -v '^F165S var ' "$full" > "$act"
+grep -v '^F165S var ' "$gold" > "$gated"
+n=$(wc -l < "$gated" | tr -d ' ')
+if diff -q "$gated" "$act" >/dev/null 2>&1; then
+    echo "F165-GATE PASS checks=$n"
+else
+    d=$(diff "$gated" "$act" | grep -c '^[<>]' || true)
+    echo "F165-GATE FAIL diffs=$d checks=$n"
+    diff -u "$gated" "$act" | head -400
+    echo "--- ACT-END ---"
+    echo "--- VAR-BEGIN ---"
+    grep '^F165S var ' "$full" | head -250
+    echo "--- VAR-END ---"
+    exit 1
+fi

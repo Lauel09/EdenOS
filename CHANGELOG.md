@@ -1,3 +1,4 @@
+## 2026-12-17 - F165 gate PASS: ImageIO breadth 23 (533 host-pinned checks; decode properties PNG/JPEG/GIF/TIFF/BMP, source options, incremental, metadata roundtrip; resampler pinned to vImageScale high-quality with 5 var rawhashes; warm PASS r1 1/1, BULKTEST3)
 ## 2026-12-17 - F167 gate PASS: Foundation breadth 34 (15-family survey host-pinned; Foundation fixes in file handles, KVO/KVC, locale/timezone/calendar, plist writer, scanner/regexp, archiver; FREEDOM: NSFileCoordinator succeeds where the host sandbox refuses; cold PASS r1 1/1, BULKTEST3)
 ## 2026-12-17 - C315 gate PASS: libsystem_pthread breadth 14 (438 host-pinned checks, 0 diffs; export survey 208 host symbols all present, 2 guest-extra FREEDOM; no library change; warm PASS r1)
 ## 2026-12-17 - D18 gate PASS: macho-tools parity 2 (size in strict Denim, 93/93 checks proved; 47-case differential probe + host golden from two identical runs; warm PASS r1 1/1; Docs/compat/denim-tools.md updated)
