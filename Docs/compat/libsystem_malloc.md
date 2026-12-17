@@ -1,6 +1,66 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # libsystem_malloc breadth (rolling)
 
+## C294 breadth 32 (successor of C288)
+- Probe tools/tests/C294-probe.c, goldens C294-probe{,.scribble,.guard-scribble,
+  .nano-scribble,.guard-nano-scribble,.align-env-scribble-guard,
+  .align-env-scribble-nano,.align-env-scribble-guard-nano,.align-env-nano0,
+  .align-env-guard-all,.checkheap,.nano-v1}.host.txt: C288 corpus + 10 groups
+  (symbol_edges11, zone_api11, zone_enum_stats11, size_matrix11,
+  realloc_corners11, vm_large11, purgeable_edges8, thread_fork11,
+  env_checkheap11, nano_modes11); 6832 pinned keys base and 6896 under
+  MallocScribble=1 (1099 new, none lost), 64 guard-scribble, 64
+  nano-scribble, 64 guard-nano-scribble, 212 align-env under 5 envs, 7
+  checkheap, 57 nano-v1; two identical host runs each (14c695bc / 1becced3 /
+  ddc33229 / 8c658199 / 6a7c8ee8 / 7841b769 / e5dd383d / 2f052dcd /
+  76ab6ccd / 3021e624 / 23aa8952 / 64513c67).
+- No library change: the C276 dylib f96a209e already matches the host on the
+  whole corpus. Host --check-e PASS 6832/6832 base, 6896/6896 scribble, 64/64
+  in each of the 3 guard/nano envs, 212/212 align-env in each of the 5 envs,
+  7/7 checkheap, 57/57 nano-v1.
+- New pinned facts: all 63 probed public malloc entry points resolve on both
+  sides (reallocarray/reallocarrayf via the $DARWIN_EXTSN fallback); zone
+  realloc(NULL,0) and realloc(p,0) are non-NULL, same-size realloc keeps 64
+  bytes, free_definite_size on the created and the default zone restores
+  blocks/size, created-zone pressure_relief is >= 0, claimed_address(live) is
+  true, malloc_with_options(CLEAR) is zeroed, default version >= 10.
+- Enumeration/statistics: masks 8, 0x101, 0x108, 0x200 and 0xffffffff complete
+  without signal and record no empty ranges; in-use bytes cover the sum of
+  malloc_size for 3 then 2 live blocks, and no in-use ranges remain after all
+  frees; num_zones is +1 on create and back after unregister,
+  num_zones_allocated >= num_zones; mstats bytes/chunks grow by a 4 MiB block
+  and bytes_total >= bytes_used after free.
+- Size matrix: dense 0..256 malloc_size >= n, 16-aligned, == good_size; 24
+  mixed sizes have calloc size == malloc size and realloc size >= request.
+- Realloc grid: 64 from/to pairs (0..100000) keep min(from,to) bytes with
+  size >= to; realloc to SIZE_MAX is NULL+ENOMEM and keeps the 32 original
+  bytes; realloc to the same malloc_size keeps 64 bytes; created-zone grow
+  keeps 100 bytes and zone_realloc(z,p,0) is non-NULL.
+- VM large: 1/4/16 MiB blocks are owned, claimed, 16-aligned, size >= request,
+  first/middle/last byte read back; 8 -> 16 MiB grow keeps both ends,
+  16 -> 1 MiB shrink keeps the prefix; 4 MiB valloc is page-aligned with a
+  page-multiple size; purgeable 4 MiB keeps 4 KiB at both ends through
+  make_purgeable/nonpurgeable; mstats grows by 16 MiB.
+- Purgeable: 8 x 64 KiB blocks raise size_in_use by >= 512 KiB with
+  size_allocated >= size_in_use, nonpurgeable returns 0/1 keeping contents,
+  realloc 64 KiB -> 200 KiB keeps 64 KiB, size drops after free, zone_check
+  true. The block count delta is obs only.
+- Threads/fork: thread options 0x400/0x800/2^62 are per thread and the main
+  thread keeps its value; 3 threads x 100 created-zone blocks give exactly
+  +300 blocks, back to 0 after frees; a forked child allocates/frees in the
+  inherited zone and the parent statistics stay unchanged.
+- Checkheap: with MallocCheckHeapStart=2/Each=3, each is 3, start >= 2,
+  start % each == 2, counter >= 0, contents survive realloc, calloc is zero,
+  szone modulo <= 1; without the env start is 0 and each 1000.
+- Nano modes: under MallocNanoZone=V1, 11 request sizes are non-NULL,
+  >= request, 16-aligned, owned by the default zone and read/write at both
+  ends; a 256 B block is <= 256 while 257 B is > 256. Engaged nano stays obs.
+- Guest proof (BULKTEST, warm, req ../fleet/test-requests/C294.md): PASS
+  2026-12-17, 12/12 probes matched, repeated runs, the last with the hardened
+  probe 90aa19a6 (--check also fails when a golden key goes unverified, so a
+  guest-only crash cannot shrink the denominator). msl2 crashes with signal
+  11 on host and guest alike (all its keys are obs, none pinned).
+
 ## C288 breadth 31 (successor of C283)
 - Probe tools/tests/C288-probe.c, goldens C288-probe{,.scribble,.guard-scribble,
   .nano-scribble,.guard-nano-scribble,.align-env-scribble-guard,
