@@ -1,0 +1,7 @@
+c226.env_checkheap11.each3=1
+c226.env_checkheap11.start_ge2=1
+c226.env_checkheap11.start_mod2=1
+c226.env_checkheap11.counter_pos=1
+c226.env_checkheap11.content=1
+c226.env_checkheap11.calloc_zero=1
+c226.env_checkheap11.szm_le1=1

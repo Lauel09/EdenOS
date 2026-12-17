@@ -1,6 +1,69 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # libsystem_malloc breadth (rolling)
 
+## C323 breadth 34 (successor of C304)
+- Probe tools/tests/C323-probe.c, goldens C323-probe{,.scribble,.guard-scribble,
+  .nano-scribble,.guard-nano-scribble,.align-env-scribble-guard,
+  .align-env-scribble-nano,.align-env-scribble-guard-nano,.align-env-nano0,
+  .align-env-guard-all,.checkheap,.nano-v1}.host.txt: C304 corpus + 13 groups
+  (zone_enum13, pressure_relief13, stats_delta_edges13, goodsize_more13,
+  realloc_dealloc13, pm_align_families13, nano_transitions13,
+  magazine_threads13, fork_safety13, zone_name13, error_strings13,
+  default_zone13, zone_from_ptr13); 7368 pinned keys base and 7438 under
+  MallocScribble=1 (none lost), 115 guard-scribble, 85 nano-scribble, 128
+  guard-nano-scribble, 212 align-env under each of 5 envs, 7 checkheap, 77
+  nano-v1; two identical host runs each (0e68b367 / dfe70fe9 / eed7f0eb /
+  c58f00a8 / c709f243 / 7841b769 / e5dd383d / 2f052dcd / 76ab6ccd /
+  3021e624 / 23aa8952 / 958343c4).
+- No library change: the current dylib f96a209e already matches the host on the
+  whole corpus. Host --check-e PASS 7368/7368 base, 7438/7438 scribble,
+  115/115 guard-scribble, 85/85 nano-scribble, 128/128 guard-nano-scribble,
+  212/212 in each of the 5 align envs, 7/7 checkheap, 77/77 nano-v1.
+- New pinned facts: get_all_zones returns exactly malloc_num_zones zones, all
+  v>=5 with malloc/free/size and no empty name, the reader callback is used,
+  the purgeable zone is registered, and create/unregister/destroy move the
+  count +1/back/back; pressure relief with goal 0/1/SIZE_MAX keeps live blocks
+  and their sizes (default, created, purgeable), respects goal 0/1 (<= goal),
+  a fresh created zone returns 0, and zone_check stays true; per-zone
+  statistics gain exactly 1 block and >= requested bytes on malloc/calloc,
+  keep 1 block across realloc grow/shrink, free restores blocks and size
+  exactly (created zone too), mstats chunks/bytes grow by a 1 MiB block;
+  good_size over 11 values is >= request, 16-aligned, idempotent and monotone,
+  malloc_size(malloc(n)) == good_size(n) for all 11, page-1/page/page+1 hold;
+  realloc(NULL,0) and realloc(p,0) are non-NULL, same-size keeps, calloc grow
+  stays zero and shrink keeps the prefix, free(NULL) is fine, valloc,
+  aligned_alloc and posix_memalign blocks can be freed, a valloc block can be
+  realloced, zone_realloc keeps content and from_ptr; posix_memalign succeeds
+  for alignments 8..4096 (aligned, sized, writable) and returns EINVAL leaving
+  the pointer untouched for 0/3/24, size 0 returns a 64-aligned block; tiny
+  sizes 1/16/100/256 are sized, 16-aligned and rw, realloc 16->1024->16 keeps
+  the prefix; 4 threads x 32 blocks of 512..1280 all allocate and keep content
+  (+ >= 128 blocks), cross-thread free and realloc work, blocks return to the
+  baseline and zone_check is true; a forked child can malloc/realloc/free
+  inherited blocks while the parent block stays intact, three more forks run
+  zeroed calloc, zone_check is true afterwards; zone names can be set, are
+  copied, shortened, cleared to NULL and set again, survive allocation, and
+  the default name can be aliased and restored, get == the zone field;
+  invalid frees (0x10, stack, foreign zone, bogus realloc) crash,
+  malloc_size(stack) does not; the default zone is stable, v5, has
+  malloc/free/size/realloc and a name, zone_check true, zone_malloc blocks and
+  plain malloc blocks resolve to it from_ptr, statistics keep
+  size_allocated >= size_in_use, the purgeable zone is distinct,
+  num_zones_allocated >= num_zones and mstats bytes_total >= bytes_used;
+  from_ptr is NULL for NULL, 0x1000, 0x10, -1, -16, stack, static and text, is
+  the default zone for a live block and its last byte, NULL for a freed block,
+  the created zone for its block, and the default zone for a valloc block.
+- Observations, not pinned: free(pvalloc(100)) segfaults on the host; the
+  interior-free signal is environment dependent (SIGTRAP base, other
+  signals under MallocScribble), so signals are pinned only as "crashed" and
+  their exact values recorded as obs; the malloc error text reaches fd 2 on
+  ravynOS but not on the host (lost on abort even to a file), so message
+  length is obs too; exact pressure-relief returns, nano engagement and
+  magazine reuse are obs.
+- Guest proof: request ../fleet/test-requests/C323.md PASS in the warm guest
+  2026-12-17 09:43 (12/12 probes matched; msl2's SIGSEGV is the known obs-only
+  case, the error text length is obs). No library change, nothing to promote.
+
 ## C304 breadth 33 (successor of C294)
 - Probe tools/tests/C304-probe.c, goldens C304-probe{,.scribble,.guard-scribble,
   .nano-scribble,.guard-nano-scribble,.align-env-scribble-guard,
