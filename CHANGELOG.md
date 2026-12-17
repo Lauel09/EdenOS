@@ -1,3 +1,4 @@
+## 2026-12-17 - F170 gate PASS: CoreFoundation breadth (CFURLEnumerator is a real CF object with deallocate; umbrella exports CFURLEnumerator.h; empty Info.plist install race fixed in the build hook; probe not committed, >600 LoC anti-churn rule)
 ## 2026-12-17 - C332 gate PASS: libxpc breadth 41 (send_barrier runs on the connection target queue; mach-recv/pointer/string-cache descriptions; probe not committed, >600 LoC anti-churn rule)
 ## 2026-12-17 - C329 gate PASS: libresolv breadth 24 (ns_name_skip NULL name guard -> EMSGSIZE; host-pinned NP406; probe not committed, >600 LoC anti-churn rule)
 ## 2026-12-17 - B125 gate PASS: networking CLI 28 (33 host-pinned cases in 9 CLI families; nc -d accepted and stdin pump disabled; warm PASS r2 9/9 probes)
