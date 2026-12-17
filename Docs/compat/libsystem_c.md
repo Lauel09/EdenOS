@@ -1,9 +1,41 @@
 # libsystem_c - rolling compat notes
 
-- C313 latest (4593 cases = C307 4439 + 154 new in 22 families); warm
-  guest REQ-RUN PASS (BULKTEST3, 2026-12-17).
+- C318 latest (4698 cases = C313 4593 + 105 new in 15 families); warm
+  guest REQ-RUN PASS (BULKTEST, 2026-12-17 09:23 IST): C318-CHECK PASS
+  n=4686 matched=4686 diffs=0 skipped=12.
 
-## C313 (latest)
+## C318 (latest)
+
+- Probe tools/tests/C318-survey.c includes the C313 corpus (main renamed)
+  and adds 105 cases in 15 families: re318 glob318 iconv318 scanf318
+  memstr318 getline318 jmp318 coll318 rand318 div318 qsort318 atexit318
+  tmpnam318 strerror318 fdopen318.
+- Corners: regcomp error codes + regerror text, REG_NEWLINE/NOTBOL/
+  NOTEOL/STARTEND/NOSUB and nmatch windows; glob NOCHECK/APPEND/DOOFFS/
+  BRACE/NOMAGIC/MARK/NOSORT sets; iconv E2BIG/EILSEQ/EINVAL, UTF-16 BOM
+  state, flush/reset, bad encoding names, surrogate output; sscanf
+  conversion matrix, scansets, %n, length modifiers, EOF; fmemopen
+  read/write/append/overflow, open_memstream flush/close/overwrite hole;
+  getline/getdelim/fgetln edges and embedded NUL; setjmp/longjmp values,
+  sigsetjmp savemask 0/1 mask restore, _setjmp, nested and loop longjmp;
+  strcoll/strxfrm(C locale, NULL, truncation), wcwidth/wcswidth, *_l;
+  seeded random()/rand()/initstate sequences, arc4random shapes;
+  div/ldiv/lldiv/imaxdiv extremes and identities; qsort_r context sorts,
+  n<=1 comparator calls, 1000-element equivalence; atexit LIFO order,
+  _exit skip, exit status, on_exit presence via dlsym; tempnam/mkdtemp
+  predicates and errno; strerror_r messages, tiny buffers, unknown and
+  negative errno; fdopen/freopen fd reuse, append, mode change, ferror.
+- Golden: two identical host runs, sha256 81627aaf; host self-check
+  C318-CHECK PASS n=4698 matched=4698 diffs=0 skipped=0.
+- Warm guest (BULKTEST, 2026-12-17 09:23 IST): PASS
+  C318-CHECK PASS n=4686 matched=4686 diffs=0 skipped=12 (env classes:
+  tzdata 4, euid=0 4, /var/tmp 2, root 2; same classes as C313).
+- Determinism fixes only in generated includes: C301 ndbm12.3 qsort
+  sorted char* slots by pointer bytes (ASLR) -> x318_cmp_str; C285
+  wchar13.3 read an unterminated mb buffer -> memset first.
+- No libsystem_c source change host-pinned yet; x86_64 paths untouched.
+
+## C313 (previous)
 
 - Probe tools/tests/C313-survey.c includes the C307 corpus (main renamed)
   and adds 154 cases in 22 families: qsort1 strtol1 strtod1 mbwc1 fnmatch1
