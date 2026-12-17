@@ -1,5 +1,22 @@
-# libsystem_kernel - rolling compat notes (latest: C309 breadth 29, CANON Phase 1)
+# libsystem_kernel - rolling compat notes (latest: C317 breadth 30, CANON Phase 1)
 
+- Probe tools/tests/C317-probe.c (MPL-2.0): C309's set unchanged plus 6
+  breadth-30 groups (openx, guarded, fileport, spawnnp, kq_ext, sel_ext),
+  3366 lines: __open_extended/__mkdir_extended/__mkfifo_extended/
+  __fchmod_extended/__fstat_extended/__lstat_extended/__chmod_extended,
+  guarded_open_np/guarded_write_np/guarded_pwrite_np/guarded_writev_np/
+  change_fdguard_np/guarded_close_np/guarded_kqueue_np, fileport_makeport/
+  fileport_makefd/posix_spawn_file_actions_add_fileportdup2_np,
+  posix_spawnattr_getpcontrol_np/getprocesstype_np/get_qos_clamp_np/
+  getcpumonitor/setcpumonitor_default/getmacpolicyinfo_np, kevent_qos/
+  kevent_id/__kqueue_workloop_ctl, select$DARWIN_EXTSN/select$NOCANCEL/
+  poll$NOCANCEL. Host golden two identical host runs sha256 d22c4e69,
+  --check-host C317-CHECK PASS n=3366.
+- Guest (../fleet/test-results/C317.md): r1 PASS twice (BULKTEST3 cold
+  185s, BULKTEST2 cold 187s; 4 artifacts incl. the C309-PASS library
+  1106e0b8), C317-CHECK PASS n=3366 diffs=91 known_outoflane=91
+  inlane=0. Every c317 line matched the host: no new library bug and
+  no new kernel handover. The 91 known diffs are the C309 set.
 - Probe tools/tests/C309-probe.c (MPL-2.0): C298's set unchanged plus 16
   breadth-29 groups (guard, crash, e1, thr6, proc6, clock7, mm5, sock5,
   ipc2, fd5, filex3, vec2, sp4, sel2, sys3, more2), 277 new lines:
