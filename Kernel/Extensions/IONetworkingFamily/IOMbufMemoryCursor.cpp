@@ -362,7 +362,8 @@ UInt32 IOMbufMemoryCursor::genPhysicalSegments(mbuf_t packet, void *vector,
          */
         src = (uintptr_t)mbuf_data(packet);
 
-        if ( trunc_page(src) == trunc_page(src + mbuf_len(packet) - 1) )
+        if ( mbuf_len(packet) > 0 &&
+             trunc_page(src) == trunc_page(src + mbuf_len(packet) - 1) )
         {
             physSeg.location = (IOPhysicalAddress) mbuf_data_to_physical((char *)src);
             if ( physSeg.location )

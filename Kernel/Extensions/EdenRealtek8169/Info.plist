@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>English</string>
+    <key>CFBundleExecutable</key>
+    <string>EdenRealtek8169</string>
+    <key>CFBundleGetInfoString</key>
+    <string>1.0.0, Copyright (C) 2026 EdenOS Project. MPL-2.0 / BSD if_re hardware definitions.</string>
+    <key>CFBundleIdentifier</key>
+    <string>org.edenos.driver.EdenRealtek8169</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>EdenRealtek8169</string>
+    <key>CFBundlePackageType</key>
+    <string>KEXT</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleSignature</key>
+    <string>????</string>
+    <key>CFBundleVersion</key>
+    <string>1.0.0</string>
+    <key>IOKitPersonalities</key>
+    <dict>
+        <key>Realtek RTL8168/8169/8111/8136 Ethernet</key>
+        <dict>
+            <key>CFBundleIdentifier</key>
+            <string>org.edenos.driver.EdenRealtek8169</string>
+            <key>IOClass</key>
+            <string>EdenRealtek8169</string>
+            <key>IOPCIPrimaryMatch</key>
+            <string>0x816810EC 0x816910EC 0x813610EC 0x816710EC 0x816110EC 0x816210EC 0x260010EC 0x43001186 0x43021186 0xC1071259 0x011616EC 0x10321737</string>
+            <key>IOProbeScore</key>
+            <integer>5000</integer>
+            <key>IOProviderClass</key>
+            <string>IOPCIDevice</string>
+        </dict>
+    </dict>
+    <key>OSBundleLibraries</key>
+    <dict>
+        <key>com.apple.iokit.IONetworkingFamily</key>
+        <string>3.4</string>
+        <key>com.apple.iokit.IOPCIFamily</key>
+        <string>2.9</string>
+        <key>com.apple.kpi.iokit</key>
+        <string>8.0.0</string>
+        <key>com.apple.kpi.libkern</key>
+        <string>8.0.0</string>
+        <key>com.apple.kpi.mach</key>
+        <string>8.0.0</string>
+        <key>com.apple.kpi.bsd</key>
+        <string>8.0.0</string>
+    </dict>
+    <key>OSBundleCompatibleVersion</key>
+    <string>1.0.0</string>
+    <key>OSBundleRequired</key>
+    <string>Network-Root</string>
+</dict>
+</plist>
