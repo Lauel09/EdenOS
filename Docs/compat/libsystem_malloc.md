@@ -1,6 +1,51 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # libsystem_malloc breadth (rolling)
 
+## C327 breadth 35 (successor of C323)
+- Probe tools/tests/C327-probe.c, goldens C327-probe{,.scribble,.guard-scribble,
+  .nano-scribble,.guard-nano-scribble,.align-env-scribble-guard,
+  .align-env-scribble-nano,.align-env-scribble-guard-nano,.align-env-nano0,
+  .align-env-guard-all,.checkheap,.nano-v1}.host.txt: C323 corpus + 14 groups
+  (zone_enum14, zone_register14, stats_fields14, goodsize14,
+  realloc_matrix14, aligned_families14, nano_transitions14,
+  magazine_threads14, fork_safety14, error_strings14, default_zone14,
+  zone_from_ptr14, print_check_spi14, env_knobs14); 7567 pinned keys base
+  and 7637 under MallocScribble=1, 129 guard-scribble, 99 nano-scribble, 142
+  guard-nano-scribble, 226 align-env under each of 5 envs, 22 checkheap, 91
+  nano-v1; two identical host runs each (750b5cad / b7e01d8c / 76cb2401 /
+  c7b63cdf / d8426a11 / 3aa48bf2 / 78fbd057 / da0f3573 / d2a580d0 /
+  40864456 / 1e18b81e / cc1c8330).
+- No library change: Host --check-e against dylib f96a209e PASS 7567/7567
+  base, 7637/7637 scribble, 129/129 guard-scribble, 99/99 nano-scribble,
+  142/142 guard-nano-scribble, 226/226 in each of the 5 align envs, 22/22
+  checkheap, 91/91 nano-v1 (logs out/C327/check-host3.log,
+  out/C327/check-host-envs.log).
+- New pinned facts: get_all_zones with a failing/invalid reader returns that
+  exact kern_return; the default zone appears exactly once; each
+  malloc_create_zone adds exactly one zone and each unregister removes one
+  (absolute counts are obs: lazy zone init differs by process), and
+  get_all_zones count == malloc_num_zones; register/unregister cycle keeps
+  the zone enumerable and usable; per-zone statistics track blocks and bytes
+  through malloc/free/realloc; good_size stays >= request, 16-aligned,
+  idempotent and monotone and malloc_size(malloc(n)) == good_size(n);
+  realloc/calloc/reallocf/reallocarray matrix (kept contents, zero fill,
+  shrink prefix, overflow NULL+ENOMEM); aligned families across alignments;
+  nano/small boundary transitions; 4-thread magazine churn with cross-thread
+  free/realloc; fork safety; default-zone introspection slots and mstats
+  relations; from_ptr corners (NULL/stack/text/bogus, mid/last byte, freed,
+  created zone, valloc, batch, posix_memalign); print/check SPI crash flags.
+- Observations, not pinned: absolute zone counts (lazy zone creation is
+  process-state dependent); max_size_in_use >= size_in_use at process start
+  (the host itself reports 0 there, Eden 1); the host traps on
+  free(end pointer) while Eden does not (Eden error-detection gap, no small
+  fix); invalid-free signals and error text length/hash; print output text.
+- Guest proof: request ../fleet/test-requests/C327.md PASS in the warm guest
+  2026-12-17 10:56 (12/12 probes matched; base and scribble full runs
+  C226-PASS, the 5 align envs 226/226, checkheap 22/22, nano-v1 91/91;
+  msl2's SIGSEGV is the known obs-only case). First run failed only because
+  the request's C327_ONLY lists omitted env_knobs14; fixed in the request.
+  No library change, nothing to promote.
+
 ## C323 breadth 34 (successor of C304)
 - Probe tools/tests/C323-probe.c, goldens C323-probe{,.scribble,.guard-scribble,
   .nano-scribble,.guard-nano-scribble,.align-env-scribble-guard,
