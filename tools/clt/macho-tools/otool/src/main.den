@@ -1,0 +1,1632 @@
+// SPDX-License-Identifier: MPL-2.0
+// otool -- Mach-O display tool (llvm-otool compatible subset).
+use std.fs
+use std.io
+use std.math
+use std.os
+use std.strings
+
+const FAT_MAGIC: u32 = 0xCAFEBABE
+const FAT_CIGAM: u32 = 0xBEBAFECA
+const FAT_MAGIC_64: u32 = 0xCAFEBABF
+const FAT_CIGAM_64: u32 = 0xBFBAFECA
+const MH_MAGIC: u32 = 0xFEEDFACE
+const MH_CIGAM: u32 = 0xCEFAEDFE
+const MH_MAGIC_64: u32 = 0xFEEDFACF
+const MH_CIGAM_64: u32 = 0xCFFAEDFE
+
+const LC_SEGMENT: u32 = 0x1
+const LC_SYMTAB: u32 = 0x2
+const LC_DYSYMTAB: u32 = 0xb
+const LC_LOAD_DYLIB: u32 = 0xc
+const LC_ID_DYLIB: u32 = 0xd
+const LC_LOAD_DYLINKER: u32 = 0xe
+const LC_ID_DYLINKER: u32 = 0xf
+const LC_SEGMENT_64: u32 = 0x19
+const LC_UUID: u32 = 0x1b
+const LC_VERSION_MIN_MACOSX: u32 = 0x24
+const LC_VERSION_MIN_IPHONEOS: u32 = 0x25
+const LC_VERSION_MIN_TVOS: u32 = 0x2f
+const LC_VERSION_MIN_WATCHOS: u32 = 0x30
+const LC_FUNCTION_STARTS: u32 = 0x26
+const LC_DYLD_INFO: u32 = 0x22
+const LC_DYLD_INFO_ONLY: u32 = 0x80000022
+const LC_MAIN: u32 = 0x80000028
+const LC_DATA_IN_CODE: u32 = 0x29
+const LC_SOURCE_VERSION: u32 = 0x2A
+const LC_DYLIB_CODE_SIGN_DRS: u32 = 0x2B
+const LC_ENCRYPTION_INFO_64: u32 = 0x2C
+const LC_LINKER_OPTION: u32 = 0x2D
+const LC_LINKER_OPTIMIZATION_HINT: u32 = 0x2E
+const LC_NOTE: u32 = 0x31
+const LC_BUILD_VERSION: u32 = 0x32
+const LC_DYLD_EXPORTS_TRIE: u32 = 0x80000033
+const LC_DYLD_CHAINED_FIXUPS: u32 = 0x80000034
+const LC_FILESET_ENTRY: u32 = 0x80000035
+const LC_ATOM_INFO: u32 = 0x36
+const LC_LAZY_LOAD_DYLIB: u32 = 0x20
+const LC_LOAD_WEAK_DYLIB: u32 = 0x80000018
+const LC_RPATH: u32 = 0x8000001c
+const LC_REEXPORT_DYLIB: u32 = 0x8000001f
+const LC_LOAD_UPWARD_DYLIB: u32 = 0x80000023
+const LC_CODE_SIGNATURE: u32 = 0x1d
+const LC_SEGMENT_SPLIT_INFO: u32 = 0x1e
+
+const CPU_TYPE_X86: u32 = 7
+const CPU_TYPE_X86_64: u32 = 0x01000007
+const CPU_TYPE_ARM: u32 = 12
+const CPU_TYPE_ARM64: u32 = 0x0100000C
+const CPU_TYPE_ARM64_32: u32 = 0x0200000C
+const CPU_TYPE_PPC: u32 = 18
+const CPU_TYPE_PPC64: u32 = 0x01000012
+const CPU_SUBTYPE_MASK: u32 = 0x00FFFFFF
+
+const ARCH_LIST: string = "any little big ppc64 x86_64 x86_64h arm64 ppc970-64 arm64_32 arm64e ppc i386 m68k hppa sparc m88k i860 veo arm ppc601 ppc603 ppc603e ppc603ev ppc604 ppc604e ppc750 ppc7400 ppc7450 ppc970 i486 i486SX pentium i586 pentpro i686 pentIIm3 pentIIm5 pentium4 m68030 m68040 hppa7100LC veo1 veo2 veo3 veo4 armv4t armv5 xscale armv6 armv6m armv7 armv7f armv7s armv7k armv7m armv7em armv8m.main armv8m.base armv8.1m.main arm64v8"
+
+struct Section {
+    segname: string
+    sectname: string
+    addr: u64
+    size: u64
+    offset: u32
+    flags: u32
+}
+
+struct MachO {
+    is64: bool
+    le: bool
+    cputype: u32
+    cpusubtype: u32
+    filetype: u32
+    ncmds: u32
+    sizeofcmds: u32
+    flags: u32
+    hdr_size: int
+    sections: [..]Section
+}
+
+struct FatSlice {
+    cputype: u32
+    cpusubtype: u32
+    offset: u64
+    size: u64
+    align: u32
+}
+
+struct ArMember {
+    name: string
+    off: int
+    len: int
+}
+
+struct Options {
+    do_h: bool
+    do_l: bool
+    do_L: bool
+    do_D: bool
+    do_t: bool
+    do_d: bool
+    do_x: bool
+    do_s: bool
+    do_f: bool
+    no_addr: bool
+    arch_all: bool
+    archs: [..]string
+    seg_filter: string
+    sect_filter: string
+    files: [..]string
+    had_opt_error: bool
+}
+
+enum OptErr {
+    Fatal(text: string)
+    Done
+}
+
+fn byte_at(b: []u8, idx: int) -> u8 {
+    if idx < 0 || idx >= b.len {
+        return 0
+    }
+    return b[idx]
+}
+
+fn read_u16(b: []u8, off: int, le: bool) -> u16 {
+    b0 := u16(byte_at(b, off))
+    b1 := u16(byte_at(b, math.sat_add(off, 1)))
+    if le {
+        return b0 | (b1 << 8)
+    }
+    return (b0 << 8) | b1
+}
+
+fn read_u32(b: []u8, off: int, le: bool) -> u32 {
+    b0 := u32(byte_at(b, off))
+    b1 := u32(byte_at(b, math.sat_add(off, 1)))
+    b2 := u32(byte_at(b, math.sat_add(off, 2)))
+    b3 := u32(byte_at(b, math.sat_add(off, 3)))
+    if le {
+        return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+    }
+    return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+}
+
+fn read_u64(b: []u8, off: int, le: bool) -> u64 {
+    if le {
+        lo := u64(read_u32(b, off, true))
+        hi := u64(read_u32(b, math.sat_add(off, 4), true))
+        return lo | (hi << 32)
+    }
+    hi := u64(read_u32(b, off, false))
+    lo := u64(read_u32(b, math.sat_add(off, 4), false))
+    return (hi << 32) | lo
+}
+
+fn fixed_str(b: []u8, off: int, max_len: int) -> string {
+    if off < 0 || off >= b.len || max_len <= 0 {
+        return ""
+    }
+    mut end := off
+    mut lim := math.sat_add(off, max_len)
+    if lim > b.len {
+        lim = b.len
+    }
+    for i in off..lim {
+        if b[i] == 0 {
+            break
+        }
+        end = math.sat_add(i, 1)
+    }
+    if end <= off || end > b.len {
+        return ""
+    }
+    return b[off..end].raw_str().clone()
+}
+
+fn fs_err_text(e: fs.Error) -> string {
+    switch e {
+        case .NotFound(_):
+            return "No such file or directory"
+        case .PermissionDenied(_):
+            return "Permission denied"
+        case .Exists(_):
+            return "File exists"
+        case .Io(_):
+            return "Input/output error"
+    }
+}
+
+fn read_stdin() -> [..]u8 {
+    mut out := list()
+    mut buf := [65536]u8{}
+    input := io.stdin()
+    for _ in 0..1048576 {
+        n := input.read(mut buf) or { break }
+        if n == 0 {
+            break
+        }
+        for i in 0..n {
+            out.push(buf[i])
+        }
+    }
+    return out
+}
+
+fn read_file(path: string) -> Result[[..]u8, string] {
+    if path == "-" {
+        return read_stdin()
+    }
+    info := fs.stat(path) or e {
+        return Err("{fs_err_text(e)}")
+    }
+    if info.kind == .Folder {
+        return Err("Invalid argument")
+    }
+    raw := fs.read(path) or e {
+        return Err("{fs_err_text(e)}")
+    }
+    b := []u8(raw)
+    mut out := list()
+    out.reserve(b.len)
+    for i in 0..b.len {
+        out.push(b[i])
+    }
+    return out
+}
+
+fn arch_name(cputype: u32, cpusubtype: u32) -> string {
+    sub := cpusubtype & CPU_SUBTYPE_MASK
+    if cputype == CPU_TYPE_ARM64 {
+        if sub == u32(2) {
+            return "arm64e"
+        }
+        if sub == u32(1) {
+            return "arm64v8"
+        }
+        return "arm64"
+    }
+    if cputype == CPU_TYPE_ARM64_32 {
+        if sub == u32(1) {
+            return "arm64_32_v8"
+        }
+        return "arm64_32"
+    }
+    if cputype == CPU_TYPE_X86_64 {
+        if sub == u32(8) {
+            return "x86_64h"
+        }
+        return "x86_64"
+    }
+    if cputype == CPU_TYPE_X86 {
+        return "i386"
+    }
+    if cputype == CPU_TYPE_ARM {
+        if sub == u32(9) {
+            return "armv7"
+        }
+        if sub == u32(11) {
+            return "armv7s"
+        }
+        if sub == u32(12) {
+            return "armv7k"
+        }
+        return "arm"
+    }
+    if cputype == CPU_TYPE_PPC {
+        return "ppc"
+    }
+    if cputype == CPU_TYPE_PPC64 {
+        return "ppc64"
+    }
+    return "unknown"
+}
+
+fn is_valid_arch(name: string) -> bool {
+    for tok in ARCH_LIST.split(" ") {
+        if tok == name {
+            return true
+        }
+    }
+    return false
+}
+
+fn is_fat(b: []u8) -> bool {
+    m := read_u32(b, 0, true)
+    return m == FAT_MAGIC || m == FAT_CIGAM || m == FAT_MAGIC_64 || m == FAT_CIGAM_64
+}
+
+fn fat_is_64(b: []u8) -> bool {
+    m := read_u32(b, 0, true)
+    return m == FAT_MAGIC_64 || m == FAT_CIGAM_64
+}
+
+fn fat_le(b: []u8) -> bool {
+    m := read_u32(b, 0, true)
+    return m == FAT_MAGIC || m == FAT_MAGIC_64
+}
+
+fn is_archive(b: []u8) -> bool {
+    if b.len < 8 {
+        return false
+    }
+    return b[0] == '!' && b[1] == '<' && b[2] == 'a' && b[3] == 'r' && b[4] == 'c' && b[5] == 'h' &&
+    b[6] == '>' && b[7] == '\n'
+}
+
+fn is_macho_magic(b: []u8) -> bool {
+    m := read_u32(b, 0, true)
+    return m == MH_MAGIC || m == MH_MAGIC_64 || m == MH_CIGAM || m == MH_CIGAM_64
+}
+
+fn parse_fat(b: []u8) -> [..]FatSlice {
+    mut out := list()
+    le := fat_le(b)
+    is64 := fat_is_64(b)
+    n := int(read_u32(b, 4, le))
+    ent := if is64 then 32 else 20
+    for i in 0..n {
+        off := math.sat_add(8, math.sat_mul(i, ent))
+        if off >= b.len {
+            break
+        }
+        ct := read_u32(b, off, le)
+        cst := read_u32(b, math.sat_add(off, 4), le)
+        if is64 {
+            fo := read_u64(b, math.sat_add(off, 8), le)
+            sz := read_u64(b, math.sat_add(off, 16), le)
+            al := read_u32(b, math.sat_add(off, 24), le)
+            out.push(FatSlice{cputype: ct, cpusubtype: cst, offset: fo, size: sz, align: al})
+        } else {
+            fo := read_u32(b, math.sat_add(off, 8), le)
+            sz := read_u32(b, math.sat_add(off, 12), le)
+            al := read_u32(b, math.sat_add(off, 16), le)
+            out.push(FatSlice{cputype: ct, cpusubtype: cst, offset: u64(fo), size: u64(sz), align: al})
+        }
+    }
+    return out
+}
+
+fn parse_archive(b: []u8) -> [..]ArMember {
+    mut out := list()
+    if b.len <= 8 {
+        return out
+    }
+    mut pos := 8
+    for _ in 0..b.len {
+        if pos > math.sat_sub(b.len, 60) {
+            break
+        }
+        name_f := fixed_str(b, pos, 16)
+        size_s := fixed_str(b, math.sat_add(pos, 48), 10).trim().clone()
+        sz := strings.parse_int(size_s) or 0
+        if sz < 0 {
+            break
+        }
+        data_start := math.sat_add(pos, 60)
+        if math.sat_add(data_start, sz) > b.len {
+            break
+        }
+        mut name := name_f.trim().clone()
+        mut start := data_start
+        mut len := sz
+        if name.starts_with("#1/") {
+            rest := name.trim_prefix("#1/")
+            nl := strings.parse_int(rest.trim()) or 0
+            if nl >= 0 && nl <= sz {
+                name = fixed_str(b, data_start, nl)
+                start = math.sat_add(data_start, nl)
+                len = math.sat_sub(sz, nl)
+            }
+        }
+        if !name.starts_with("__.SYMDEF") && name != "/" && name != "//" && len > 0 {
+            out.push(ArMember{name: own name, off: start, len: len})
+        }
+        pos = math.sat_add(data_start, sz)
+        if pos % 2 != 0 {
+            pos = math.sat_add(pos, 1)
+        }
+    }
+    return out
+}
+
+fn parse_macho(b: []u8) -> Result[MachO, string] {
+    magic := read_u32(b, 0, true)
+    mut is64 := false
+    mut le := true
+    if magic == MH_MAGIC {
+        is64 = false
+        le = true
+    } else if magic == MH_MAGIC_64 {
+        is64 = true
+        le = true
+    } else if magic == MH_CIGAM {
+        is64 = false
+        le = false
+    } else if magic == MH_CIGAM_64 {
+        is64 = true
+        le = false
+    } else {
+        return Err("not an object")
+    }
+    cputype := read_u32(b, 4, le)
+    cpusubtype := read_u32(b, 8, le)
+    filetype := read_u32(b, 12, le)
+    ncmds := read_u32(b, 16, le)
+    sizeofcmds := read_u32(b, 20, le)
+    hdr_flags := read_u32(b, 24, le)
+    hdr := if is64 then 32 else 28
+    mut sections := list()
+    mut off := hdr
+    for _ in 0..int(ncmds) {
+        if math.sat_add(off, 8) > b.len {
+            break
+        }
+        cmd := read_u32(b, off, le)
+        cmdsize := int(read_u32(b, math.sat_add(off, 4), le))
+        if cmdsize < 8 || math.sat_add(off, cmdsize) > b.len {
+            break
+        }
+        if cmd == LC_SEGMENT_64 || cmd == LC_SEGMENT {
+            mut nsects := 0
+            mut sec_off := 0
+            mut sec_size := 0
+            if cmd == LC_SEGMENT_64 {
+                nsects = int(read_u32(b, math.sat_add(off, 64), le))
+                sec_off = math.sat_add(off, 72)
+                sec_size = 80
+            } else {
+                nsects = int(read_u32(b, math.sat_add(off, 48), le))
+                sec_off = math.sat_add(off, 56)
+                sec_size = 68
+            }
+            for j in 0..nsects {
+                so := math.sat_add(sec_off, math.sat_mul(j, sec_size))
+                if math.sat_add(so, 40) > b.len {
+                    break
+                }
+                sname := fixed_str(b, so, 16)
+                sgname := fixed_str(b, math.sat_add(so, 16), 16)
+                if cmd == LC_SEGMENT_64 {
+                    addr := read_u64(b, math.sat_add(so, 32), le)
+                    size := read_u64(b, math.sat_add(so, 40), le)
+                    offset := read_u32(b, math.sat_add(so, 48), le)
+                    flags := read_u32(b, math.sat_add(so, 64), le)
+                    sections.push(Section{segname: own sgname, sectname: own sname, addr: addr, size: size, offset: offset, flags: flags})
+                } else {
+                    addr := u64(read_u32(b, math.sat_add(so, 32), le))
+                    size := u64(read_u32(b, math.sat_add(so, 36), le))
+                    offset := read_u32(b, math.sat_add(so, 40), le)
+                    flags := read_u32(b, math.sat_add(so, 56), le)
+                    sections.push(Section{segname: own sgname, sectname: own sname, addr: addr, size: size, offset: offset, flags: flags})
+                }
+            }
+        }
+        off = math.sat_add(off, cmdsize)
+    }
+    return MachO{
+        is64: is64,
+        le: le,
+        cputype: cputype,
+        cpusubtype: cpusubtype,
+        filetype: filetype,
+        ncmds: ncmds,
+        sizeofcmds: sizeofcmds,
+        flags: hdr_flags,
+        hdr_size: hdr,
+        sections: own sections,
+    }
+}
+
+fn arch_is_64(cputype: u32) -> bool {
+    return cputype == CPU_TYPE_ARM64 || cputype == CPU_TYPE_ARM64_32 || cputype == CPU_TYPE_X86_64 ||
+    cputype == CPU_TYPE_PPC64
+}
+
+fn arch_prints_bytes(cputype: u32) -> bool {
+    return cputype == CPU_TYPE_X86 || cputype == CPU_TYPE_X86_64
+}
+
+fn pow2(a: u32) -> u32 {
+    if a >= 32 {
+        return 0
+    }
+    mut r := u32(1)
+    for _ in 0..int(a) {
+        r = math.sat_mul(r, u32(2))
+    }
+    return r
+}
+
+fn ver3(v: u32) -> string {
+    return "{v >> 16}.{(v >> 8) & 0xff}.{v & 0xff}"
+}
+
+fn ver3_na(v: u32) -> string {
+    if v == 0xffffffff {
+        return "n/a"
+    }
+    return ver3(v)
+}
+
+fn ver_trim(v: u32) -> string {
+    major := v >> 16
+    minor := (v >> 8) & 0xff
+    patch := v & 0xff
+    if patch != 0 {
+        return "{major}.{minor}.{patch}"
+    }
+    return "{major}.{minor}"
+}
+
+fn src_ver(v: u64) -> string {
+    a := v >> 40
+    b := (v >> 30) & 0x3ff
+    c := (v >> 20) & 0x3ff
+    d := (v >> 10) & 0x3ff
+    e := v & 0x3ff
+    if e != 0 {
+        return "{a}.{b}.{c}.{d}.{e}"
+    }
+    if d != 0 {
+        return "{a}.{b}.{c}.{d}"
+    }
+    if c != 0 {
+        return "{a}.{b}.{c}"
+    }
+    return "{a}.{b}"
+}
+
+fn weekday_name(w: u64) -> string {
+    if w == 0 {
+        return "Sun"
+    }
+    if w == 1 {
+        return "Mon"
+    }
+    if w == 2 {
+        return "Tue"
+    }
+    if w == 3 {
+        return "Wed"
+    }
+    if w == 4 {
+        return "Thu"
+    }
+    if w == 5 {
+        return "Fri"
+    }
+    return "Sat"
+}
+
+fn month_name(m: u64) -> string {
+    if m == 1 {
+        return "Jan"
+    }
+    if m == 2 {
+        return "Feb"
+    }
+    if m == 3 {
+        return "Mar"
+    }
+    if m == 4 {
+        return "Apr"
+    }
+    if m == 5 {
+        return "May"
+    }
+    if m == 6 {
+        return "Jun"
+    }
+    if m == 7 {
+        return "Jul"
+    }
+    if m == 8 {
+        return "Aug"
+    }
+    if m == 9 {
+        return "Sep"
+    }
+    if m == 10 {
+        return "Oct"
+    }
+    if m == 11 {
+        return "Nov"
+    }
+    return "Dec"
+}
+
+fn ctime_utc(t: u32) -> string {
+    secs := u64(t)
+    days := secs / 86400
+    rem := secs % 86400
+    hh := rem / 3600
+    mm := (rem % 3600) / 60
+    ss := rem % 60
+    z := math.sat_add(days, u64(719468))
+    era := z / 146097
+    doe := math.sat_sub(z, math.sat_mul[u64](era, u64(146097)))
+    yoe := math.sat_sub(
+        math.sat_add(math.sat_sub(doe, doe / 1460), math.sat_sub(doe / 36524, doe / 146096)),
+        doe / 146096) / 365
+    y := math.sat_add(yoe, math.sat_mul[u64](era, u64(400)))
+    doy := math.sat_sub(doe, math.sat_sub(math.sat_add(365 * yoe, yoe / 4), yoe / 100))
+    mp := math.sat_add(math.sat_mul[u64](u64(5), doy), u64(2)) / u64(153)
+    d := math.sat_add[u64](math.sat_sub(doy, math.sat_add(math.sat_mul[u64](u64(153), mp), u64(2)) / u64(5)), u64(1))
+    mo := if mp < u64(10) then math.sat_add(mp, u64(3)) else math.sat_sub(mp, u64(9))
+    mut year := y
+    if mo <= 2 {
+        year = math.sat_add(y, u64(1))
+    }
+    wd := math.sat_add(days, u64(4)) % u64(7)
+    return "{weekday_name(wd)} {month_name(mo)} {d:2} {hh:02}:{mm:02}:{ss:02} {year}"
+}
+
+fn load_cmd_name(cmd: u32) -> string {
+    switch cmd {
+        case LC_SEGMENT:
+            return "LC_SEGMENT"
+        case LC_SYMTAB:
+            return "LC_SYMTAB"
+        case LC_DYSYMTAB:
+            return "LC_DYSYMTAB"
+        case LC_LOAD_DYLIB:
+            return "LC_LOAD_DYLIB"
+        case LC_ID_DYLIB:
+            return "LC_ID_DYLIB"
+        case LC_LOAD_DYLINKER:
+            return "LC_LOAD_DYLINKER"
+        case LC_ID_DYLINKER:
+            return "LC_ID_DYLINKER"
+        case LC_SEGMENT_64:
+            return "LC_SEGMENT_64"
+        case LC_UUID:
+            return "LC_UUID"
+        case LC_VERSION_MIN_MACOSX:
+            return "LC_VERSION_MIN_MACOSX"
+        case LC_VERSION_MIN_IPHONEOS:
+            return "LC_VERSION_MIN_IPHONEOS"
+        case LC_VERSION_MIN_TVOS:
+            return "LC_VERSION_MIN_TVOS"
+        case LC_VERSION_MIN_WATCHOS:
+            return "LC_VERSION_MIN_WATCHOS"
+        case LC_FUNCTION_STARTS:
+            return "LC_FUNCTION_STARTS"
+        case LC_DYLD_INFO:
+            return "LC_DYLD_INFO"
+        case LC_DYLD_INFO_ONLY:
+            return "LC_DYLD_INFO_ONLY"
+        case LC_MAIN:
+            return "LC_MAIN"
+        case LC_DATA_IN_CODE:
+            return "LC_DATA_IN_CODE"
+        case LC_SOURCE_VERSION:
+            return "LC_SOURCE_VERSION"
+        case LC_DYLIB_CODE_SIGN_DRS:
+            return "LC_DYLIB_CODE_SIGN_DRS"
+        case LC_ENCRYPTION_INFO_64:
+            return "LC_ENCRYPTION_INFO_64"
+        case LC_LINKER_OPTION:
+            return "LC_LINKER_OPTION"
+        case LC_LINKER_OPTIMIZATION_HINT:
+            return "LC_LINKER_OPTIMIZATION_HINT"
+        case LC_NOTE:
+            return "LC_NOTE"
+        case LC_BUILD_VERSION:
+            return "LC_BUILD_VERSION"
+        case LC_DYLD_EXPORTS_TRIE:
+            return "LC_DYLD_EXPORTS_TRIE"
+        case LC_DYLD_CHAINED_FIXUPS:
+            return "LC_DYLD_CHAINED_FIXUPS"
+        case LC_FILESET_ENTRY:
+            return "LC_FILESET_ENTRY"
+        case LC_ATOM_INFO:
+            return "LC_ATOM_INFO"
+        case LC_LAZY_LOAD_DYLIB:
+            return "LC_LAZY_LOAD_DYLIB"
+        case LC_LOAD_WEAK_DYLIB:
+            return "LC_LOAD_WEAK_DYLIB"
+        case LC_RPATH:
+            return "LC_RPATH"
+        case LC_REEXPORT_DYLIB:
+            return "LC_REEXPORT_DYLIB"
+        case LC_LOAD_UPWARD_DYLIB:
+            return "LC_LOAD_UPWARD_DYLIB"
+        case LC_CODE_SIGNATURE:
+            return "LC_CODE_SIGNATURE"
+        case LC_SEGMENT_SPLIT_INFO:
+            return "LC_SEGMENT_SPLIT_INFO"
+        default:
+            return ""
+    }
+}
+
+fn is_dylib_load(cmd: u32) -> bool {
+    return cmd == LC_LOAD_DYLIB || cmd == LC_LOAD_WEAK_DYLIB || cmd == LC_REEXPORT_DYLIB ||
+    cmd == LC_LOAD_UPWARD_DYLIB || cmd == LC_LAZY_LOAD_DYLIB
+}
+
+fn is_linkedit_data(cmd: u32) -> bool {
+    return cmd == LC_CODE_SIGNATURE || cmd == LC_SEGMENT_SPLIT_INFO || cmd == LC_FUNCTION_STARTS ||
+    cmd == LC_DATA_IN_CODE || cmd == LC_DYLIB_CODE_SIGN_DRS || cmd == LC_LINKER_OPTIMIZATION_HINT ||
+    cmd == LC_DYLD_EXPORTS_TRIE || cmd == LC_DYLD_CHAINED_FIXUPS || cmd == LC_ATOM_INFO
+}
+
+fn lc_str(b: []u8, off: int, cmdsize: int, str_off: u32) -> string {
+    so := int(str_off)
+    if so < 0 || so >= cmdsize {
+        return ""
+    }
+    return fixed_str(b, math.sat_add(off, so), math.sat_sub(cmdsize, so))
+}
+
+fn print_hex_uuid(b: []u8, off: int) {
+    mut sb := strings.Builder.with_cap(40)
+    for i in 0..16 {
+        v := byte_at(b, math.sat_add(off, i))
+        sb.write("{v:02X}")
+        if i == 3 || i == 5 || i == 7 || i == 9 {
+            sb.write("-")
+        }
+    }
+    u := sb.finish()
+    print("    uuid {u}")
+}
+
+fn print_mach_header(m: MachO) {
+    caps := (m.cpusubtype >> 24) & 0xff
+    mut magic := if m.is64 then MH_MAGIC_64 else MH_MAGIC
+    if !m.le {
+        magic = if m.is64 then MH_CIGAM_64 else MH_CIGAM
+    }
+    print("Mach header")
+    print("      magic  cputype cpusubtype  caps    filetype ncmds sizeofcmds      flags")
+    print(
+        " 0x{magic:08x} {m.cputype:7} {m.cpusubtype & CPU_SUBTYPE_MASK:10}  0x{caps:02x}  {m.filetype:10} {m.ncmds:5} {m.sizeofcmds:10} 0x{m.flags:08x}")
+}
+
+fn print_fat_headers(b: []u8, slices: [..]FatSlice) {
+    is64 := fat_is_64(b)
+    magic := read_u32(b, 0, fat_le(b))
+    print("Fat headers")
+    print("fat_magic 0x{magic:08x}")
+    print("nfat_arch {slices.len}")
+    mut i := 0
+    for s in slices {
+        caps := (s.cpusubtype >> 24) & 0xff
+        print("architecture {i}")
+        print("    cputype {s.cputype}")
+        print("    cpusubtype {s.cpusubtype & CPU_SUBTYPE_MASK}")
+        print("    capabilities 0x{caps:x}")
+        print("    offset {s.offset}")
+        print("    size {s.size}")
+        print("    align 2^{s.align} ({pow2(s.align)})")
+        if is64 {
+            // fat_arch_64 has a reserved field
+            print("    reserved 0")
+        }
+        i += 1
+    }
+}
+
+fn print_sect(b: []u8, s: Section, m: MachO, tab: bool) {
+    if (s.flags & 0xff) == 1 {
+        print("zerofill section and has no contents in the file")
+        return
+    }
+    off := int(s.offset)
+    if off < 0 || off >= b.len {
+        return
+    }
+    avail := u64(b.len - off)
+    n64 := if s.size < avail then s.size else avail
+    n := int(n64)
+    sep := if tab then "\t" else " "
+    nlines := if n > 0 then (n - 1) / 16 + 1 else 0
+    for li in 0..nlines {
+        pos := math.sat_mul(li, 16)
+        addr := math.sat_add[u64](s.addr, math.sat_mul[u64](u64(li), u64(16)))
+        mut sb := strings.Builder.with_cap(96)
+        if m.cputype == CPU_TYPE_X86 || m.cputype == CPU_TYPE_X86_64 {
+            for k in 0..16 {
+                if math.sat_add(pos, k) < n {
+                    idx := math.sat_add(off, math.sat_add(pos, k))
+                    if idx >= 0 && idx < b.len {
+                        sb.write("{b[idx]:02x} ")
+                    }
+                }
+            }
+        } else {
+            for w in 0..4 {
+                wpos := math.sat_add(pos, math.sat_mul(w, 4))
+                if wpos < n {
+                    if math.sat_add(wpos, 4) <= n {
+                        idx := math.sat_add(off, wpos)
+                        v := read_u32(b, idx, m.le)
+                        sb.write("{v:08x} ")
+                    } else {
+                        for k in 0..4 {
+                            if math.sat_add(wpos, k) < n {
+                                idx := math.sat_add(off, math.sat_add(wpos, k))
+                                if idx >= 0 && idx < b.len {
+                                    sb.write("{b[idx]:02x} ")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        line := sb.finish()
+        if m.is64 {
+            print("{addr:016x}{sep}{line}")
+        } else {
+            print("{addr:08x}{sep}{line}")
+        }
+    }
+}
+
+fn print_unit(b: []u8, m: MachO, o: Options) {
+    if o.do_h {
+        print_mach_header(m)
+    }
+    if o.do_l {
+        print_load_commands(b, m)
+    }
+    if o.do_L {
+        print_shared_libraries(b, m)
+    }
+    if o.do_D {
+        print_dylib_id(b, m)
+    }
+    if o.do_t {
+        for s in m.sections {
+            if s.segname == "__TEXT" && s.sectname == "__text" {
+                if !o.no_addr {
+                    print("(__TEXT,__text) section")
+                }
+                print_sect(b, s, m, false)
+            }
+        }
+    }
+    if o.do_x {
+        for s in m.sections {
+            if s.sectname == "__text" {
+                if !o.no_addr {
+                    print("({s.segname},__text) section")
+                }
+                print_sect(b, s, m, false)
+            }
+        }
+    }
+    if o.do_d {
+        for s in m.sections {
+            if s.segname == "__DATA" && s.sectname == "__data" {
+                if !o.no_addr {
+                    print("(__DATA,__data) section")
+                }
+                print_sect(b, s, m, true)
+            }
+        }
+    }
+    if o.do_s {
+        for s in m.sections {
+            if s.segname == o.seg_filter && s.sectname == o.sect_filter {
+                if !o.no_addr {
+                    print("Contents of ({s.segname},{s.sectname}) section")
+                }
+                print_sect(b, s, m, true)
+            }
+        }
+    }
+}
+
+fn print_shared_libraries(b: []u8, m: MachO) {
+    mut off := m.hdr_size
+    for _ in 0..int(m.ncmds) {
+        if math.sat_add(off, 8) > b.len {
+            return
+        }
+        cmd := read_u32(b, off, m.le)
+        cmdsize := int(read_u32(b, math.sat_add(off, 4), m.le))
+        if cmdsize < 8 || math.sat_add(off, cmdsize) > b.len {
+            return
+        }
+        if is_dylib_load(cmd) || cmd == LC_ID_DYLIB {
+            noff := read_u32(b, math.sat_add(off, 8), m.le)
+            name := lc_str(b, off, cmdsize, noff)
+            cur := read_u32(b, math.sat_add(off, 16), m.le)
+            compat := read_u32(b, math.sat_add(off, 20), m.le)
+            mut suffix := ""
+            if cmd == LC_LOAD_WEAK_DYLIB {
+                suffix = ", weak"
+            }
+            if cmd == LC_REEXPORT_DYLIB {
+                suffix = ", reexport"
+            }
+            if cmd == LC_LOAD_UPWARD_DYLIB {
+                suffix = ", upward"
+            }
+            print("\t{name} (compatibility version {ver3(compat)}, current version {ver3(cur)}{suffix})")
+        }
+        off = math.sat_add(off, cmdsize)
+    }
+}
+
+fn print_dylib_id(b: []u8, m: MachO) {
+    mut off := m.hdr_size
+    for _ in 0..int(m.ncmds) {
+        if math.sat_add(off, 8) > b.len {
+            return
+        }
+        cmd := read_u32(b, off, m.le)
+        cmdsize := int(read_u32(b, math.sat_add(off, 4), m.le))
+        if cmdsize < 8 || math.sat_add(off, cmdsize) > b.len {
+            return
+        }
+        if cmd == LC_ID_DYLIB {
+            noff := read_u32(b, math.sat_add(off, 8), m.le)
+            name := lc_str(b, off, cmdsize, noff)
+            print("{name}")
+        }
+        off = math.sat_add(off, cmdsize)
+    }
+}
+
+fn print_load_commands(b: []u8, m: MachO) {
+    mut off := m.hdr_size
+    for i in 0..int(m.ncmds) {
+        if math.sat_add(off, 8) > b.len {
+            return
+        }
+        cmd := read_u32(b, off, m.le)
+        cmdsize := int(read_u32(b, math.sat_add(off, 4), m.le))
+        print("Load command {i}")
+        if cmdsize < 8 {
+            print("  cmdsize {cmdsize}")
+            return
+        }
+        print_load_command(b, m, off, cmd, cmdsize)
+        off = math.sat_add(off, cmdsize)
+    }
+}
+
+fn print_load_command(b: []u8, m: MachO, off: int, cmd: u32, cmdsize: int) {
+    le := m.le
+    if cmd == LC_SEGMENT_64 || cmd == LC_SEGMENT {
+        if cmd == LC_SEGMENT_64 {
+            segname := fixed_str(b, math.sat_add(off, 8), 16)
+            vmaddr := read_u64(b, math.sat_add(off, 24), le)
+            vmsize := read_u64(b, math.sat_add(off, 32), le)
+            fileoff := read_u64(b, math.sat_add(off, 40), le)
+            filesize := read_u64(b, math.sat_add(off, 48), le)
+            maxprot := read_u32(b, math.sat_add(off, 56), le)
+            initprot := read_u32(b, math.sat_add(off, 60), le)
+            nsects := read_u32(b, math.sat_add(off, 64), le)
+            sgflags := read_u32(b, math.sat_add(off, 68), le)
+            print("      cmd LC_SEGMENT_64")
+            print("  cmdsize {cmdsize}")
+            print("  segname {segname}")
+            print("   vmaddr 0x{vmaddr:016x}")
+            print("   vmsize 0x{vmsize:016x}")
+            print("  fileoff {fileoff}")
+            print(" filesize {filesize}")
+            print("  maxprot 0x{maxprot:08x}")
+            print(" initprot 0x{initprot:08x}")
+            print("   nsects {nsects}")
+            print("    flags 0x{sgflags:x}")
+            for j in 0..int(nsects) {
+                so := math.sat_add(math.sat_add(off, 72), math.sat_mul(j, 80))
+                if math.sat_add(so, 80) > b.len {
+                    break
+                }
+                print_section64(b, so, le)
+            }
+        } else {
+            segname := fixed_str(b, math.sat_add(off, 8), 16)
+            vmaddr := read_u32(b, math.sat_add(off, 24), le)
+            vmsize := read_u32(b, math.sat_add(off, 28), le)
+            fileoff := read_u32(b, math.sat_add(off, 32), le)
+            filesize := read_u32(b, math.sat_add(off, 36), le)
+            maxprot := read_u32(b, math.sat_add(off, 40), le)
+            initprot := read_u32(b, math.sat_add(off, 44), le)
+            nsects := read_u32(b, math.sat_add(off, 48), le)
+            sgflags := read_u32(b, math.sat_add(off, 52), le)
+            print("      cmd LC_SEGMENT")
+            print("  cmdsize {cmdsize}")
+            print("  segname {segname}")
+            print("   vmaddr 0x{vmaddr:08x}")
+            print("   vmsize 0x{vmsize:08x}")
+            print("  fileoff {fileoff}")
+            print(" filesize {filesize}")
+            print("  maxprot 0x{maxprot:08x}")
+            print(" initprot 0x{initprot:08x}")
+            print("   nsects {nsects}")
+            print("    flags 0x{sgflags:x}")
+            for j in 0..int(nsects) {
+                so := math.sat_add(math.sat_add(off, 56), math.sat_mul(j, 68))
+                if math.sat_add(so, 68) > b.len {
+                    break
+                }
+                print_section32(b, so, le)
+            }
+        }
+    } else if cmd == LC_SYMTAB {
+        symoff := read_u32(b, math.sat_add(off, 8), le)
+        nsyms := read_u32(b, math.sat_add(off, 12), le)
+        stroff := read_u32(b, math.sat_add(off, 16), le)
+        strsize := read_u32(b, math.sat_add(off, 20), le)
+        print("     cmd LC_SYMTAB")
+        print(" cmdsize {cmdsize}")
+        print("  symoff {symoff}")
+        print("   nsyms {nsyms}")
+        print("  stroff {stroff}")
+        print(" strsize {strsize}")
+    } else if cmd == LC_DYSYMTAB {
+        ilocalsym := read_u32(b, math.sat_add(off, 8), le)
+        nlocalsym := read_u32(b, math.sat_add(off, 12), le)
+        iextdefsym := read_u32(b, math.sat_add(off, 16), le)
+        nextdefsym := read_u32(b, math.sat_add(off, 20), le)
+        iundefsym := read_u32(b, math.sat_add(off, 24), le)
+        nundefsym := read_u32(b, math.sat_add(off, 28), le)
+        tocoff := read_u32(b, math.sat_add(off, 32), le)
+        ntoc := read_u32(b, math.sat_add(off, 36), le)
+        modtaboff := read_u32(b, math.sat_add(off, 40), le)
+        nmodtab := read_u32(b, math.sat_add(off, 44), le)
+        extrefsymoff := read_u32(b, math.sat_add(off, 48), le)
+        nextrefsyms := read_u32(b, math.sat_add(off, 52), le)
+        indirectsymoff := read_u32(b, math.sat_add(off, 56), le)
+        nindirectsyms := read_u32(b, math.sat_add(off, 60), le)
+        extreloff := read_u32(b, math.sat_add(off, 64), le)
+        nextrel := read_u32(b, math.sat_add(off, 68), le)
+        locreloff := read_u32(b, math.sat_add(off, 72), le)
+        nlocrel := read_u32(b, math.sat_add(off, 76), le)
+        print("            cmd LC_DYSYMTAB")
+        print("        cmdsize {cmdsize}")
+        print("      ilocalsym {ilocalsym}")
+        print("      nlocalsym {nlocalsym}")
+        print("     iextdefsym {iextdefsym}")
+        print("     nextdefsym {nextdefsym}")
+        print("      iundefsym {iundefsym}")
+        print("      nundefsym {nundefsym}")
+        print("         tocoff {tocoff}")
+        print("           ntoc {ntoc}")
+        print("      modtaboff {modtaboff}")
+        print("        nmodtab {nmodtab}")
+        print("   extrefsymoff {extrefsymoff}")
+        print("    nextrefsyms {nextrefsyms}")
+        print(" indirectsymoff {indirectsymoff}")
+        print("  nindirectsyms {nindirectsyms}")
+        print("      extreloff {extreloff}")
+        print("        nextrel {nextrel}")
+        print("      locreloff {locreloff}")
+        print("        nlocrel {nlocrel}")
+    } else if is_dylib_load(cmd) || cmd == LC_ID_DYLIB {
+        noff := read_u32(b, math.sat_add(off, 8), le)
+        name := lc_str(b, off, cmdsize, noff)
+        tstamp := read_u32(b, math.sat_add(off, 12), le)
+        cur := read_u32(b, math.sat_add(off, 16), le)
+        compat := read_u32(b, math.sat_add(off, 20), le)
+        cname := load_cmd_name(cmd)
+        print("          cmd {cname}")
+        print("      cmdsize {cmdsize}")
+        print("         name {name} (offset {noff})")
+        print("   time stamp {tstamp} {ctime_utc(tstamp)}")
+        print("      current version {ver3_na(cur)}")
+        print("compatibility version {ver3_na(compat)}")
+    } else if cmd == LC_LOAD_DYLINKER || cmd == LC_ID_DYLINKER {
+        noff := read_u32(b, math.sat_add(off, 8), le)
+        name := lc_str(b, off, cmdsize, noff)
+        cname := load_cmd_name(cmd)
+        print("          cmd {cname}")
+        print("      cmdsize {cmdsize}")
+        print("         name {name} (offset {noff})")
+    } else if cmd == LC_RPATH {
+        noff := read_u32(b, math.sat_add(off, 8), le)
+        name := lc_str(b, off, cmdsize, noff)
+        print("          cmd LC_RPATH")
+        print("      cmdsize {cmdsize}")
+        print("         path {name} (offset {noff})")
+    } else if cmd == LC_UUID {
+        print("     cmd LC_UUID")
+        print(" cmdsize {cmdsize}")
+        print_hex_uuid(b, math.sat_add(off, 8))
+    } else if cmd == LC_BUILD_VERSION {
+        platform := read_u32(b, math.sat_add(off, 8), le)
+        minos := read_u32(b, math.sat_add(off, 12), le)
+        sdk := read_u32(b, math.sat_add(off, 16), le)
+        ntools := read_u32(b, math.sat_add(off, 20), le)
+        print("      cmd LC_BUILD_VERSION")
+        print("  cmdsize {cmdsize}")
+        print(" platform {platform}")
+        print("    minos {ver_trim(minos)}")
+        print("      sdk {ver_trim(sdk)}")
+        print("   ntools {ntools}")
+        for j in 0..int(ntools) {
+            to := math.sat_add(math.sat_add(off, 24), math.sat_mul(j, 8))
+            if math.sat_add(to, 8) > b.len {
+                break
+            }
+            tool := read_u32(b, to, le)
+            tver := read_u32(b, math.sat_add(to, 4), le)
+            print("     tool {tool}")
+            print("  version {ver_trim(tver)}")
+        }
+    } else if cmd == LC_VERSION_MIN_MACOSX || cmd == LC_VERSION_MIN_IPHONEOS || cmd == LC_VERSION_MIN_TVOS ||
+    cmd == LC_VERSION_MIN_WATCHOS {
+        version := read_u32(b, math.sat_add(off, 8), le)
+        sdk := read_u32(b, math.sat_add(off, 12), le)
+        cname := load_cmd_name(cmd)
+        print("      cmd {cname}")
+        print("  cmdsize {cmdsize}")
+        print("  version {ver_trim(version)}")
+        print("      sdk {ver_trim(sdk)}")
+    } else if cmd == LC_SOURCE_VERSION {
+        version := read_u64(b, math.sat_add(off, 8), le)
+        print("      cmd LC_SOURCE_VERSION")
+        print("  cmdsize {cmdsize}")
+        print("  version {src_ver(version)}")
+    } else if cmd == LC_MAIN {
+        entryoff := read_u64(b, math.sat_add(off, 8), le)
+        stacksize := read_u64(b, math.sat_add(off, 16), le)
+        print("       cmd LC_MAIN")
+        print("   cmdsize {cmdsize}")
+        print("  entryoff {entryoff}")
+        print(" stacksize {stacksize}")
+    } else if is_linkedit_data(cmd) {
+        dataoff := read_u32(b, math.sat_add(off, 8), le)
+        datasize := read_u32(b, math.sat_add(off, 12), le)
+        cname := load_cmd_name(cmd)
+        print("      cmd {cname}")
+        print("  cmdsize {cmdsize}")
+        print("  dataoff {dataoff}")
+        print(" datasize {datasize}")
+    } else if cmd == LC_DYLD_INFO || cmd == LC_DYLD_INFO_ONLY {
+        rebase_off := read_u32(b, math.sat_add(off, 8), le)
+        rebase_size := read_u32(b, math.sat_add(off, 12), le)
+        bind_off := read_u32(b, math.sat_add(off, 16), le)
+        bind_size := read_u32(b, math.sat_add(off, 20), le)
+        weak_bind_off := read_u32(b, math.sat_add(off, 24), le)
+        weak_bind_size := read_u32(b, math.sat_add(off, 28), le)
+        lazy_bind_off := read_u32(b, math.sat_add(off, 32), le)
+        lazy_bind_size := read_u32(b, math.sat_add(off, 36), le)
+        export_off := read_u32(b, math.sat_add(off, 40), le)
+        export_size := read_u32(b, math.sat_add(off, 44), le)
+        cname := load_cmd_name(cmd)
+        print("          cmd {cname}")
+        print("      cmdsize {cmdsize}")
+        print("     rebase_off {rebase_off}")
+        print("    rebase_size {rebase_size}")
+        print("       bind_off {bind_off}")
+        print("      bind_size {bind_size}")
+        print("  weak_bind_off {weak_bind_off}")
+        print(" weak_bind_size {weak_bind_size}")
+        print("  lazy_bind_off {lazy_bind_off}")
+        print(" lazy_bind_size {lazy_bind_size}")
+        print("     export_off {export_off}")
+        print("    export_size {export_size}")
+    } else {
+        print("      cmd ?(0x{cmd:08x}) Unknown load command")
+        print("  cmdsize {cmdsize}")
+        print_cmd_payload(b, off, cmdsize, le)
+    }
+}
+
+fn print_cmd_payload(b: []u8, off: int, cmdsize: int, le: bool) {
+    nlines := if cmdsize > 8 then (cmdsize - 8 - 1) / 16 + 1 else 0
+    for li in 0..nlines {
+        pos := math.sat_add(8, math.sat_mul(li, 16))
+        mut sb := strings.Builder.with_cap(40)
+        for k in 0..16 {
+            if k % 4 == 0 && math.sat_add(pos, k) < cmdsize {
+                idx := math.sat_add(off, math.sat_add(pos, k))
+                if math.sat_add(idx, 4) <= b.len {
+                    v := read_u32(b, idx, le)
+                    sb.write("{v:08x} ")
+                } else {
+                    for j in 0..4 {
+                        if math.sat_add(idx, j) < b.len && math.sat_add(math.sat_add(pos, k), j) < cmdsize {
+                            v := byte_at(b, math.sat_add(idx, j))
+                            sb.write("{v:02x}")
+                        }
+                    }
+                }
+            }
+        }
+        print(sb.finish())
+    }
+}
+
+fn print_section64(b: []u8, so: int, le: bool) {
+    sname := fixed_str(b, so, 16)
+    sgname := fixed_str(b, math.sat_add(so, 16), 16)
+    addr := read_u64(b, math.sat_add(so, 32), le)
+    size := read_u64(b, math.sat_add(so, 40), le)
+    offset := read_u32(b, math.sat_add(so, 48), le)
+    align := read_u32(b, math.sat_add(so, 52), le)
+    reloff := read_u32(b, math.sat_add(so, 56), le)
+    nreloc := read_u32(b, math.sat_add(so, 60), le)
+    flags := read_u32(b, math.sat_add(so, 64), le)
+    r1 := read_u32(b, math.sat_add(so, 68), le)
+    r2 := read_u32(b, math.sat_add(so, 72), le)
+    print("Section")
+    print("  sectname {sname}")
+    print("   segname {sgname}")
+    print("      addr 0x{addr:016x}")
+    print("      size 0x{size:016x}")
+    print("    offset {offset}")
+    print("     align 2^{align} ({pow2(align)})")
+    print("    reloff {reloff}")
+    print("    nreloc {nreloc}")
+    print("     flags 0x{flags:08x}")
+    print(" reserved1 {r1}")
+    print(" reserved2 {r2}")
+}
+
+fn print_section32(b: []u8, so: int, le: bool) {
+    sname := fixed_str(b, so, 16)
+    sgname := fixed_str(b, math.sat_add(so, 16), 16)
+    addr := read_u32(b, math.sat_add(so, 32), le)
+    size := read_u32(b, math.sat_add(so, 36), le)
+    offset := read_u32(b, math.sat_add(so, 40), le)
+    align := read_u32(b, math.sat_add(so, 44), le)
+    reloff := read_u32(b, math.sat_add(so, 48), le)
+    nreloc := read_u32(b, math.sat_add(so, 52), le)
+    flags := read_u32(b, math.sat_add(so, 56), le)
+    r1 := read_u32(b, math.sat_add(so, 60), le)
+    r2 := read_u32(b, math.sat_add(so, 64), le)
+    print("Section")
+    print("  sectname {sname}")
+    print("   segname {sgname}")
+    print("      addr 0x{addr:08x}")
+    print("      size 0x{size:08x}")
+    print("    offset {offset}")
+    print("     align 2^{align} ({pow2(align)})")
+    print("    reloff {reloff}")
+    print("    nreloc {nreloc}")
+    print("     flags 0x{flags:08x}")
+    print(" reserved1 {r1}")
+    print(" reserved2 {r2}")
+}
+
+fn any_print(o: Options) -> bool {
+    return o.do_h || o.do_l || o.do_L || o.do_D || o.do_t || o.do_d || o.do_x || o.do_s
+}
+
+fn process_unit(o: Options, b: []u8, path: string, member: string, an: string, multi: bool) {
+    if !is_macho_magic(b) {
+        return
+    }
+    if header_size(b) > b.len {
+        print("{unit_name(path, member, an, multi)}: is a truncated object file")
+        m0 := parse_macho(b) or { return }
+        if o.do_h {
+            print_mach_header(m0)
+        }
+        return
+    }
+    m := parse_macho(b) or { return }
+    if !o.no_addr && any_print(o) {
+        print("{unit_name(path, member, an, multi)}:")
+    }
+    print_unit(b, m, o)
+}
+
+fn unit_name(path: string, member: string, an: string, multi: bool) -> string {
+    mut label := path.clone()
+    if member != "" {
+        label = "{path}({member})"
+    }
+    if multi {
+        label = "{label} (architecture {an})"
+    }
+    return label
+}
+
+fn header_size(b: []u8) -> int {
+    m := read_u32(b, 0, true)
+    if m == MH_MAGIC_64 || m == MH_CIGAM_64 {
+        return 32
+    }
+    return 28
+}
+
+fn process_archive(o: Options, b: []u8, path: string, an: string, from_fat: bool) -> bool {
+    mut had_err := false
+    if !o.no_addr {
+        if from_fat {
+            print("Archive : {path} (architecture {an})")
+        } else {
+            print("Archive : {path}")
+        }
+    }
+    members := parse_archive(b)
+    for mem in members {
+        start := mem.off
+        if start < 0 || start >= b.len {
+            continue
+        }
+        end := math.sat_add(start, mem.len)
+        if end <= start || end > b.len {
+            continue
+        }
+        mb := b[start..end]
+        if !is_macho_magic(mb) {
+            continue
+        }
+        if any_print(o) {
+            process_unit(o, mb, path, mem.name, an, from_fat)
+        } else if o.do_f {
+            // nothing
+        }
+    }
+    _ := had_err
+    return false
+}
+
+fn process_slice(o: Options, data: []u8, s: FatSlice, path: string, multi: bool, mut had_err: bool) -> bool {
+    end64 := math.sat_add(s.offset, s.size)
+    if s.offset > u64(data.len) || end64 > u64(data.len) {
+        print("error: truncated or malformed fat file: {path}")
+        return true
+    }
+    assert(s.offset <= u64(data.len))
+    assert(end64 <= u64(data.len))
+    start := int(s.offset)
+    end := int(end64)
+    assert(start >= 0)
+    assert(end <= data.len)
+    if start > end {
+        return true
+    }
+    an := arch_name(s.cputype, s.cpusubtype)
+    mb := data[start..end]
+    if is_archive(mb) {
+        _ := process_archive(o, mb, path, an, true)
+        return had_err
+    }
+    if !is_macho_magic(mb) {
+        return had_err
+    }
+    process_unit(o, mb, path, "", an, multi)
+    _ := had_err
+    return false
+}
+
+fn process_file(o: Options, exe: string, path: string) -> bool {
+    data := read_file(path) or msg {
+        if msg == "Invalid argument" {
+            eprint("error: {exe}: can't map file: {path} ({msg})")
+        } else {
+            eprint("error: {exe}: can't open file: {path} ({msg})")
+        }
+        return true
+    }
+    mut had_err := false
+    if is_fat(data) {
+        slices := parse_fat(data)
+        if o.do_f {
+            print_fat_headers(data, slices)
+        }
+        mut chosen := list()
+        if o.arch_all {
+            for s in slices {
+                chosen.push(s)
+            }
+        } else if o.archs.len > 0 {
+            for a in o.archs {
+                for s in slices {
+                    if arch_name(s.cputype, s.cpusubtype) == a {
+                        chosen.push(s)
+                        break
+                    }
+                }
+            }
+        } else {
+            for s in slices {
+                chosen.push(s)
+            }
+        }
+        multi := chosen.len > 1
+        for s in chosen {
+            had_err = process_slice(o, data, s, path, multi, mut had_err)
+        }
+        return had_err
+    }
+    if is_archive(data) {
+        return process_archive(o, data, path, "", false)
+    }
+    if !is_macho_magic(data) {
+        print("{path}: is not an object file")
+        return false
+    }
+    process_unit(o, data, path, "", "", false)
+    return had_err
+}
+
+fn print_usage(exe: string) {
+    eprint("Usage: {exe} [-arch arch_type] [-fahlLDtdorSTMRIHGvVcXmqQjCP] [-mcpu=arg] [--version] <object file> ...")
+    eprint("	-f print the fat headers")
+    eprint("	-a print the archive header")
+    eprint("	-h print the mach header")
+    eprint("	-l print the load commands")
+    eprint("	-L print shared libraries used")
+    eprint("	-D print shared library id name")
+    eprint("	-t print the text section (disassemble with -v)")
+    eprint("	-x print all text sections (disassemble with -v)")
+    eprint("	-p <routine name>  start dissassemble from routine name")
+    eprint("	-s <segname> <sectname> print contents of section")
+    eprint("	-d print the data section")
+    eprint("	-o print the Objective-C segment")
+    eprint("	-r print the relocation entries")
+    eprint("	-S print the table of contents of a library (obsolete)")
+    eprint("	-T print the table of contents of a dynamic shared library (obsolete)")
+    eprint("	-M print the module table of a dynamic shared library (obsolete)")
+    eprint("	-R print the reference table of a dynamic shared library (obsolete)")
+    eprint("	-I print the indirect symbol table")
+    eprint("	-H print the two-level hints table (obsolete)")
+    eprint("	-G print the data in code table")
+    eprint("	-v print verbosely (symbolically) when possible")
+    eprint("	-V print disassembled operands symbolically")
+    eprint("	-c print argument strings of a core file")
+    eprint("	-X print no leading addresses or headers")
+    eprint("	-m don't use archive(member) syntax")
+    eprint("	-B force Thumb disassembly (ARM objects only)")
+    eprint("	-q use llvm's disassembler (the default)")
+    eprint("	-Q use otool(1)'s disassembler")
+    eprint("	-mcpu=arg use `arg' as the cpu for disassembly")
+    eprint("	-j print opcode bytes")
+    eprint("	-P print the info plist section as strings")
+    eprint("	-C print linker optimization hints")
+    eprint("	--version print the version of {exe}")
+}
+
+fn add_arch(mut o: Options, name: string, exe: string) -> bool {
+    if name == "all" {
+        o.arch_all = true
+        return true
+    }
+    if is_valid_arch(name) {
+        o.archs.push(name.clone())
+        return true
+    }
+    eprint("error: {exe}: unknown architecture specification flag: -arch {name}")
+    eprint("{exe}: known architecture flags are: {ARCH_LIST}")
+    return false
+}
+
+struct OptVal {
+    val: string
+    next: int
+    ok: bool
+}
+
+fn take_value(argv: []string, idx: int, consumed: int, rest: string) -> OptVal {
+    if rest.len > 0 {
+        return OptVal{val: rest.clone(), next: consumed, ok: true}
+    }
+    pos := math.sat_add(math.sat_add(idx, 1), consumed)
+    if pos < 0 || pos >= argv.len {
+        return OptVal{val: "", next: consumed, ok: false}
+    }
+    return OptVal{val: argv[pos].clone(), next: math.sat_add(consumed, 1), ok: true}
+}
+
+fn parse_args(argv: []string, exe: string) -> Result[Options, OptErr] {
+    mut o := Options{
+        do_h: false,
+        do_l: false,
+        do_L: false,
+        do_D: false,
+        do_t: false,
+        do_d: false,
+        do_x: false,
+        do_s: false,
+        do_f: false,
+        no_addr: false,
+        arch_all: false,
+        archs: list(),
+        seg_filter: "",
+        sect_filter: "",
+        files: list(),
+        had_opt_error: false,
+    }
+    mut soft := false
+    mut end_opts := false
+    mut i := 1
+    for _ in 0..argv.len {
+        if i < 0 || i >= argv.len {
+            break
+        }
+        a := argv[i]
+        if end_opts || a == "-" || !a.starts_with("-") || a.len == 1 {
+            o.files.push(a.clone())
+            i += 1
+            continue
+        }
+        if a == "--version" {
+            print("llvm-otool(1): EdenOS otool 0.1.0 (Denim)")
+            print("otool(1): EdenOS otool 0.1.0 (Denim)")
+            return Err(.Done)
+        }
+        if a == "-arch" {
+            tv := take_value(argv, i, 0, "")
+            if !tv.ok {
+                eprint("error: {exe}: missing argument(s) to -arch option")
+                print_usage(exe)
+                return Err(.Fatal(""))
+            }
+            if !add_arch(mut o, tv.val, exe) {
+                print_usage(exe)
+                return Err(.Fatal(""))
+            }
+            i = math.sat_add(math.sat_add(i, tv.next), 1)
+            continue
+        }
+        if a.starts_with("-arch=") {
+            if !add_arch(mut o, a[6..].clone(), exe) {
+                print_usage(exe)
+                return Err(.Fatal(""))
+            }
+            i += 1
+            continue
+        }
+        ab := []u8(a)
+        mut j := 1
+        mut consumed := 0
+        for j < a.len {
+            c := ab[j]
+            if c == 'h' {
+                o.do_h = true
+            } else if c == 'l' {
+                o.do_l = true
+            } else if c == 'L' {
+                o.do_L = true
+            } else if c == 'D' {
+                o.do_D = true
+            } else if c == 't' {
+                o.do_t = true
+            } else if c == 'd' {
+                o.do_d = true
+            } else if c == 'x' {
+                o.do_x = true
+            } else if c == 'f' {
+                o.do_f = true
+            } else if c == 'X' {
+                o.no_addr = true
+            } else if c == 'q' || c == 'Q' || c == 'B' {
+                // disassembler selection: no effect without -v
+            } else if c == 'm' {
+                // archive(member) syntax toggle: accepted, default syntax kept
+            } else if c == 's' {
+                tv := take_value(argv, i, 0, a[j + 1..].clone())
+                mut sect := ""
+                mut ok := tv.ok
+                consumed = tv.next
+                if tv.ok {
+                    tv2 := take_value(argv, i, tv.next, "")
+                    consumed = tv2.next
+                    if tv2.ok {
+                        sect = tv2.val.clone()
+                    } else {
+                        ok = false
+                    }
+                }
+                if !ok {
+                    eprint("error: {exe}: missing argument(s) to -s option")
+                    print_usage(exe)
+                    return Err(.Fatal(""))
+                }
+                o.do_s = true
+                o.seg_filter = own tv.val
+                o.sect_filter = own sect
+                break
+            } else {
+                eprint("error: {exe}: unknown char `{c.char()}' in flag -{c.char()}")
+                eprint("")
+                print_usage(exe)
+                return Err(.Fatal(""))
+            }
+            j += 1
+        }
+        i = math.sat_add(math.sat_add(i, consumed), 1)
+    }
+    if o.do_s && o.seg_filter == "__TEXT" && o.sect_filter == "__text" {
+        o.do_s = false
+        o.do_t = true
+    }
+    if o.files.len == 0 {
+        eprint("error: {exe}: at least one file must be specified")
+        print_usage(exe)
+        return Err(.Fatal(""))
+    }
+    if !any_print(o) && !o.do_f {
+        eprint("error: {exe}: one of -fahlLtdoOrTMRIHCGScisPx or --version must be specified")
+        print_usage(exe)
+        return Err(.Fatal(""))
+    }
+    _ := soft
+    return o
+}
+
+fn run(argv: []string) -> Result[int, OptErr] {
+    exe := if argv.len > 0 then argv[0] else "otool"
+    o := parse_args(argv, exe)?
+    mut had_err := o.had_opt_error
+    for f in o.files {
+        if process_file(o, exe, f) {
+            had_err = true
+        }
+    }
+    return if had_err then 1 else 0
+}
+
+fn main() {
+    argv := os.args()
+    switch run(argv) {
+        case Ok(code):
+            os.exit(code)
+        case Err(.Fatal(_)):
+            os.exit(1)
+        case Err(.Done):
+            os.exit(0)
+    }
+}
