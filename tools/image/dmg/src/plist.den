@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: MPL-2.0
+// Minimal XML property-list scanner: only what the UDIF resource fork needs
+// (resource-fork -> blkx array of dicts with Name, ID and base64 Data).
+use std.math
+
+pub struct BlkxEntry {
+    pub name: string
+    pub id: string
+    pub data: [..]u8
+}
+
+struct XmlCursor {
+    buf: [..]u8
+    pos: int
+}
+
+impl XmlCursor {
+    fn new(src: []u8) -> XmlCursor {
+        mut copy := list()
+        copy.reserve(src.len)
+        for i in 0..src.len {
+            copy.push(src[i])
+        }
+        return XmlCursor{buf: own copy, pos: 0}
+    }
+
+    fn eof(self) -> bool {
+        return self.pos < 0 || self.pos >= self.buf.len
+    }
+
+    fn find_char(self, ch: u8) -> int {
+        if self.pos < 0 || self.pos >= self.buf.len {
+            return -1
+        }
+        for i in self.pos..self.buf.len {
+            if self.buf[i] == ch {
+                return i
+            }
+        }
+        return -1
+    }
+}
+
+fn tag_name_of(raw_tag: string) -> string {
+    b := []u8(raw_tag)
+    mut end := b.len
+    for i in 0..b.len {
+        c := b[i]
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '/' {
+            end = i
+            break
+        }
+    }
+    if end <= 0 || end > b.len {
+        return ""
+    }
+    return b[0..end].raw_str().clone()
+}
+
+fn is_self_closing(raw_tag: string) -> bool {
+    t := raw_tag.trim()
+    b := []u8(t)
+    if b.len == 0 {
+        return false
+    }
+    last := math.sat_sub(b.len, 1)
+    if last < 0 || last >= b.len {
+        return false
+    }
+    return b[last] == '/'
+}
+
+fn b64_value(c: u8) -> int {
+    if c >= 'A' && c <= 'Z' {
+        return int(c - 'A')
+    }
+    if c >= 'a' && c <= 'z' {
+        return int(c - 'a') + 26
+    }
+    if c >= '0' && c <= '9' {
+        return int(c - '0') + 52
+    }
+    if c == '+' {
+        return 62
+    }
+    if c == '/' {
+        return 63
+    }
+    return -1
+}
+
+fn decode_base64(src: []u8) -> [..]u8 {
+    mut out := list()
+    out.reserve(math.sat_add(math.sat_mul(src.len / 4, 3), 3))
+    mut acc := 0
+    mut sextets := 0
+    for i in 0..src.len {
+        c := src[i]
+        v := b64_value(c)
+        if v < 0 {
+            continue
+        }
+        acc = ((acc & 0x3FFFF) << 6) | v
+        sextets += 1
+        if sextets == 4 {
+            out.push(u8((acc >> 16) & 0xFF))
+            out.push(u8((acc >> 8) & 0xFF))
+            out.push(u8(acc & 0xFF))
+            acc = 0
+            sextets = 0
+        }
+    }
+    if sextets == 2 {
+        v := (acc >> 4) & 0xFF
+        out.push(u8(v))
+    } else if sextets == 3 {
+        v1 := (acc >> 10) & 0xFF
+        v2 := (acc >> 2) & 0xFF
+        out.push(u8(v1))
+        out.push(u8(v2))
+    }
+    return out
+}
+
+fn read_text_until_lt(mut cur: XmlCursor) -> string {
+    start := cur.pos
+    lt := cur.find_char('<')
+    end := if lt < 0 then cur.buf.len else lt
+    if start < 0 || end < start || end > cur.buf.len {
+        return ""
+    }
+    cur.pos = end
+    return cur.buf[start..end].raw_str().trim().clone()
+}
+
+fn next_tag(mut cur: XmlCursor) -> Option[string] {
+    lt := cur.find_char('<')
+    if lt < 0 {
+        cur.pos = cur.buf.len
+        return None
+    }
+    cur.pos = math.sat_add(lt, 1)
+    gt := cur.find_char('>')
+    if gt < 0 || cur.pos < 0 || gt < cur.pos || gt > cur.buf.len {
+        cur.pos = cur.buf.len
+        return None
+    }
+    raw := cur.buf[cur.pos..gt].raw_str().clone()
+    cur.pos = math.sat_add(gt, 1)
+    return raw
+}
+
+fn read_data_elem(mut cur: XmlCursor, mut out: [..]u8) {
+    for _ in 0..1000000 {
+        if cur.eof() {
+            break
+        }
+        start := cur.pos
+        lt := cur.find_char('<')
+        if lt < 0 {
+            cur.pos = cur.buf.len
+            if start >= 0 && start < cur.buf.len {
+                out.append(cur.buf[start..cur.buf.len])
+            }
+            break
+        }
+        if lt > start {
+            out.append(cur.buf[start..lt])
+        }
+        cur.pos = lt
+        raw := next_tag(mut cur) or { break }
+        if raw.starts_with("/data") {
+            break
+        }
+    }
+}
+
+pub fn parse_blkx(xml: []u8) -> Result[[..]BlkxEntry, DmgError] {
+    mut cur := XmlCursor.new(xml)
+    mut seen_blkx_key := false
+    mut in_array := false
+    mut pending_key := ""
+    mut entry := BlkxEntry{name: "", id: "", data: list()}
+    mut entries := list()
+    for _ in 0..1000000 {
+        if cur.eof() {
+            break
+        }
+        raw := next_tag(mut cur) or { break }
+        if raw.starts_with("?") || raw.starts_with("!") {
+            continue
+        }
+        closing := raw.starts_with("/")
+        tname := if closing then tag_name_of(raw[1..]) else tag_name_of(raw)
+        if closing {
+            if tname == "array" && in_array {
+                in_array = false
+                seen_blkx_key = false
+            } else if tname == "dict" && in_array {
+                entries.push(BlkxEntry{name: own entry.name, id: own entry.id, data: own entry.data})
+                entry = BlkxEntry{name: "", id: "", data: list()}
+            }
+            continue
+        }
+        if is_self_closing(raw) {
+            continue
+        }
+        if tname == "key" {
+            pending_key = read_text_until_lt(mut cur)
+            if pending_key == "blkx" {
+                seen_blkx_key = true
+            }
+        } else if tname == "array" {
+            if seen_blkx_key && !in_array {
+                in_array = true
+            } else if in_array {
+                // nested array: not expected in the blkx section
+            }
+        } else if tname == "string" {
+            txt := read_text_until_lt(mut cur)
+            if in_array && pending_key == "Name" {
+                entry.name = own txt
+            } else if in_array && pending_key == "ID" {
+                entry.id = own txt
+            }
+            pending_key = ""
+        } else if tname == "data" {
+            if in_array && pending_key == "Data" {
+                mut raw64 := list()
+                read_data_elem(mut cur, mut raw64)
+                entry.data = decode_base64(raw64)
+            } else {
+                mut sink := list()
+                read_data_elem(mut cur, mut sink)
+            }
+            pending_key = ""
+        }
+    }
+    return entries
+}

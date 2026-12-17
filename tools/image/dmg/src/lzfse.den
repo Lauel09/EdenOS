@@ -1,0 +1,1021 @@
+// SPDX-License-Identifier: MPL-2.0
+// LZFSE / LZVN decoder (bvx-, bvxn, bvx1, bvx2, bvx$) for UDIF runs.
+use std.math
+
+pub enum LzfseError {
+    Msg(text: string)
+}
+
+fn lerr(s: string) -> LzfseError {
+    return .Msg(s.clone())
+}
+
+const L_SYMBOLS: int = 20
+const M_SYMBOLS: int = 20
+const D_SYMBOLS: int = 64
+const LITERAL_SYMBOLS: int = 256
+const TOTAL_SYMBOLS: int = 360
+const L_STATES: int = 64
+const M_STATES: int = 64
+const D_STATES: int = 256
+const LITERAL_STATES: int = 1024
+
+const MAGIC_EOS: u32 = 0x24787662
+const MAGIC_RAW: u32 = 0x2d787662
+const MAGIC_V1: u32 = 0x31787662
+const MAGIC_V2: u32 = 0x32787662
+const MAGIC_VN: u32 = 0x6e787662
+
+const L_EXTRA_BITS: [20]int = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 5, 8]
+const L_BASE_VALUE: [20]int = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20, 28, 60]
+const M_EXTRA_BITS: [20]int = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 5, 8, 11]
+const M_BASE_VALUE: [20]int = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 24, 56, 312]
+const D_EXTRA_BITS: [64]int = [
+    0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3,
+    4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7,
+    8, 8, 8, 8, 9, 9, 9, 9, 10, 10, 10, 10, 11, 11, 11, 11,
+    12, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14, 14, 15, 15, 15, 15,
+]
+const D_BASE_VALUE: [64]int = [
+    0, 1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 24, 28, 36, 44, 52,
+    60, 76, 92, 108, 124, 156, 188, 220, 252, 316, 380, 444,
+    508, 636, 764, 892, 1020, 1276, 1532, 1788, 2044, 2556, 3068, 3580,
+    4092, 5116, 6140, 7164, 8188, 10236, 12284, 14332,
+    16380, 20476, 24572, 28668, 32764, 40956, 49148, 57340,
+    65532, 81916, 98300, 114684, 131068, 163836, 196604, 229372,
+]
+const FREQ_NBITS: [32]int = [
+    2, 3, 2, 5, 2, 3, 2, 8, 2, 3, 2, 5, 2, 3, 2, 14,
+    2, 3, 2, 5, 2, 3, 2, 8, 2, 3, 2, 5, 2, 3, 2, 14,
+]
+const FREQ_VALUE: [32]int = [
+    0, 2, 1, 4, 0, 3, 1, -1, 0, 2, 1, 5, 0, 3, 1, -1,
+    0, 2, 1, 6, 0, 3, 1, -1, 0, 2, 1, 7, 0, 3, 1, -1,
+]
+
+struct FseIn {
+    accum: u64
+    nbits: int
+    pos: int
+}
+
+impl FseIn {
+    fn init(mut self, nbits: int, end: int, start: int, data: []u8) -> Result[void, LzfseError] {
+        if nbits > 0 || nbits < -64 {
+            return Err(lerr("invalid FSE bit count"))
+        }
+        if end < start || start < 0 || end > data.len {
+            return Err(lerr("FSE payload range out of bounds"))
+        }
+        self.pos = end
+        if nbits != 0 {
+            if math.sat_sub(self.pos, start) < 8 {
+                avail := math.sat_sub(self.pos, start)
+                mut v := 0
+                for i in 0..avail {
+                    sh := math.sat_mul(8, math.sat_add(math.sat_sub(8, avail), i))
+                    if sh < 0 || sh >= 64 {
+                        return Err(lerr("FSE short-buffer shift out of range"))
+                    }
+                    v = v | (w64(u8_at(data, math.sat_add(start, i))) << u64(sh))
+                }
+                self.pos = start
+                self.accum = u64(v)
+                self.nbits = math.sat_add(nbits, 64)
+                return
+            }
+            self.pos = math.sat_sub(self.pos, 8)
+            self.accum = le64(data, self.pos)
+            self.nbits = math.sat_add(nbits, 64)
+        } else {
+            if math.sat_sub(self.pos, start) < 7 {
+                avail := math.sat_sub(self.pos, start)
+                mut v := 0
+                for i in 0..avail {
+                    sh := math.sat_mul(8, math.sat_add(math.sat_sub(7, avail), i))
+                    if sh < 0 || sh >= 64 {
+                        return Err(lerr("FSE short-buffer shift out of range"))
+                    }
+                    v = v | (w64(u8_at(data, math.sat_add(start, i))) << u64(sh))
+                }
+                self.pos = start
+                self.accum = u64(v)
+                self.nbits = 56
+                return
+            }
+            self.pos = math.sat_sub(self.pos, 7)
+            mut v := 0
+            for i in 0..7 {
+                sh := math.sat_mul(8, i)
+                if sh < 0 || sh >= 64 {
+                    return Err(lerr("FSE shift out of range"))
+                }
+                v = v | (w64(u8_at(data, math.sat_add(self.pos, i))) << u64(sh))
+            }
+            self.accum = u64(v)
+            self.nbits = 56
+        }
+        if self.nbits < 56 || self.nbits >= 64 {
+            return Err(lerr("FSE bit reservoir out of range"))
+        }
+        return
+    }
+
+    fn flush(mut self, start: int, data: []u8) {
+        if self.nbits < 0 || self.nbits > 63 {
+            return
+        }
+        nbytes := math.sat_sub(63, self.nbits) / 8
+        if nbytes <= 0 {
+            return
+        }
+        avail := math.sat_sub(self.pos, start)
+        if avail < 0 {
+            return
+        }
+        if avail < nbytes {
+            if avail > 0 {
+                self.pos = math.sat_sub(self.pos, avail)
+                mut incoming := 0
+                for i in 0..avail {
+                    sh := math.sat_mul(8, i)
+                    if sh < 0 || sh >= 64 {
+                        return
+                    }
+                    incoming = incoming | (w64(u8_at(data, math.sat_add(self.pos, i))) << u64(sh))
+                }
+                shift := math.sat_mul(avail, 8)
+                if shift < 0 || shift >= 64 {
+                    return
+                }
+                self.accum = u64((w64(self.accum) << u64(shift)) | incoming)
+                self.nbits = math.sat_add(self.nbits, shift)
+            }
+            return
+        }
+        self.pos = math.sat_sub(self.pos, nbytes)
+        mut incoming := 0
+        for i in 0..nbytes {
+            sh := math.sat_mul(8, i)
+            if sh < 0 || sh >= 64 {
+                return
+            }
+            incoming = incoming | (w64(u8_at(data, math.sat_add(self.pos, i))) << u64(sh))
+        }
+        shift := math.sat_mul(nbytes, 8)
+        if shift < 0 || shift >= 64 {
+            return
+        }
+        self.accum = u64((w64(self.accum) << u64(shift)) | incoming)
+        self.nbits = math.sat_add(self.nbits, shift)
+    }
+
+    fn pull(mut self, n: int) -> Result[u64, LzfseError] {
+        if n <= 0 {
+            return 0
+        }
+        if n > self.nbits {
+            return Err(lerr("FSE bit underflow"))
+        }
+        self.nbits = math.sat_sub(self.nbits, n)
+        if self.nbits < 0 || self.nbits >= 64 {
+            return Err(lerr("FSE bit count out of range"))
+        }
+        v := w64(self.accum) >> u64(self.nbits)
+        if self.nbits == 0 {
+            self.accum = 0
+        } else {
+            mask := (w64(1) << u64(self.nbits)) - w64(1)
+            self.accum = u64(w64(self.accum) & mask)
+        }
+        return u64(v)
+    }
+}
+
+fn u64_checked_int(v: u64) -> int {
+    if v > u64(int.MAX) {
+        return -1
+    }
+    return int(v)
+}
+
+fn lz_le16(b: []u8, off: int) -> int {
+    lo := int(u8_at(b, off))
+    hi := int(u8_at(b, math.sat_add(off, 1)))
+    return lo | (hi << 8)
+}
+
+fn clz32(x: int) -> int {
+    if x <= 0 {
+        return 32
+    }
+    mut v := x & 0xFFFFFFFF
+    mut n := 0
+    for _ in 0..32 {
+        if (v & 0x80000000) != 0 {
+            break
+        }
+        v = (v << 1) & 0xFFFFFFFF
+        n = math.sat_add(n, 1)
+    }
+    return n
+}
+
+fn extract_bits(v: u64, offset: int, width: int) -> u64 {
+    if offset < 0 || offset >= 64 || width <= 0 {
+        return 0
+    }
+    if width >= 64 {
+        return u64(w64(v) >> u64(offset))
+    }
+    mask := (w64(1) << u64(width)) - w64(1)
+    return u64((w64(v) >> u64(offset)) & mask)
+}
+
+struct DecEntry {
+    k: int
+    symbol: u8
+    delta: int
+}
+
+struct ValEntry {
+    total_bits: int
+    value_bits: int
+    delta: int
+    vbase: int
+}
+
+fn build_dec_table(nstates: int, nsymbols: int, freq: []int, mut table: [..]DecEntry) -> Result[void, LzfseError] {
+    if nstates <= 0 || nsymbols <= 0 || freq.len < nsymbols {
+        return Err(lerr("invalid FSE decoder table parameters"))
+    }
+    n_clz := clz32(nstates)
+    mut sum := 0
+    for sym in 0..nsymbols {
+        if sym < 0 || sym >= freq.len {
+            return Err(lerr("FSE frequency index out of range"))
+        }
+        f := freq[sym]
+        if f == 0 {
+            continue
+        }
+        if f < 0 || f > nstates {
+            return Err(lerr("FSE frequency out of range"))
+        }
+        sum = math.sat_add(sum, f)
+        if sum > nstates {
+            return Err(lerr("FSE frequency sum exceeds state count"))
+        }
+        k := math.sat_sub(clz32(f), n_clz)
+        if k < 0 || k >= 32 {
+            return Err(lerr("FSE code length out of range"))
+        }
+        if sym > 255 {
+            return Err(lerr("FSE symbol out of range"))
+        }
+        base := math.sat_mul(2, nstates)
+        j0 := math.sat_sub(base >> k, f)
+        mut scale := 1
+        for _ in 0..k {
+            scale = math.sat_mul(scale, 2)
+        }
+        for j in 0..f {
+            if j < j0 || j0 < 0 {
+                delta := math.sat_sub(math.sat_mul(math.sat_add(f, j), scale), nstates)
+                table.push(DecEntry{k: k, symbol: u8(sym), delta: delta})
+            } else {
+                if k < 1 {
+                    return Err(lerr("FSE code length underflow"))
+                }
+                kk := math.sat_sub(k, 1)
+                delta := math.sat_mul(math.sat_sub(j, j0), scale / 2)
+                table.push(DecEntry{k: kk, symbol: u8(sym), delta: delta})
+            }
+        }
+    }
+    if sum != nstates || table.len != nstates {
+        return Err(lerr("FSE frequencies do not fill the state table"))
+    }
+    return
+}
+
+fn build_val_table(nstates: int, nsymbols: int, freq: []int, vbits: []int, vbase: []int, mut table: [..]ValEntry) -> Result[void, LzfseError] {
+    if nstates <= 0 || nsymbols <= 0 || freq.len < nsymbols || vbits.len < nsymbols || vbase.len < nsymbols {
+        return Err(lerr("invalid FSE value table parameters"))
+    }
+    n_clz := clz32(nstates)
+    mut sum := 0
+    for sym in 0..nsymbols {
+        if sym < 0 || sym >= freq.len || sym >= vbits.len || sym >= vbase.len {
+            return Err(lerr("FSE value index out of range"))
+        }
+        f := freq[sym]
+        if f == 0 {
+            continue
+        }
+        if f < 0 || f > nstates {
+            return Err(lerr("FSE frequency out of range"))
+        }
+        sum = math.sat_add(sum, f)
+        if sum > nstates {
+            return Err(lerr("FSE frequency sum exceeds state count"))
+        }
+        vb := vbits[sym]
+        if vb < 0 || vb >= 64 {
+            return Err(lerr("FSE value bit count out of range"))
+        }
+        k := math.sat_sub(clz32(f), n_clz)
+        if k < 0 || k >= 32 {
+            return Err(lerr("FSE code length out of range"))
+        }
+        base := math.sat_mul(2, nstates)
+        j0 := math.sat_sub(base >> k, f)
+        mut scale := 1
+        for _ in 0..k {
+            scale = math.sat_mul(scale, 2)
+        }
+        for j in 0..f {
+            if j < j0 || j0 < 0 {
+                total := math.sat_add(k, vb)
+                if total < 0 || total >= 64 {
+                    return Err(lerr("FSE total bit count out of range"))
+                }
+                delta := math.sat_sub(math.sat_mul(math.sat_add(f, j), scale), nstates)
+                table.push(ValEntry{total_bits: total, value_bits: vb, delta: delta, vbase: vbase[sym]})
+            } else {
+                if k < 1 {
+                    return Err(lerr("FSE code length underflow"))
+                }
+                kk := math.sat_sub(k, 1)
+                total := math.sat_add(kk, vb)
+                if total < 0 || total >= 64 {
+                    return Err(lerr("FSE total bit count out of range"))
+                }
+                delta := math.sat_mul(math.sat_sub(j, j0), scale / 2)
+                table.push(ValEntry{total_bits: total, value_bits: vb, delta: delta, vbase: vbase[sym]})
+            }
+        }
+    }
+    if sum != nstates || table.len != nstates {
+        return Err(lerr("FSE frequencies do not fill the state table"))
+    }
+    return
+}
+
+struct SymResult {
+    symbol: u8
+    state: int
+}
+
+fn decode_sym(mut s: FseIn, state: int, table: []DecEntry) -> Result[SymResult, LzfseError] {
+    if state < 0 || state >= table.len {
+        return Err(lerr("FSE symbol state out of range"))
+    }
+    e := table[state]
+    bits := s.pull(e.k) or e {
+        return Err(e)
+    }
+    nb := u64_checked_int(bits)
+    if nb < 0 {
+        return Err(lerr("FSE symbol bits too large"))
+    }
+    st := math.sat_add(e.delta, nb)
+    if st < 0 || st >= table.len {
+        return Err(lerr("FSE symbol state left the table"))
+    }
+    return SymResult{symbol: e.symbol, state: st}
+}
+
+struct ValResult {
+    value: int
+    state: int
+}
+
+fn decode_val(mut s: FseIn, state: int, table: []ValEntry) -> Result[ValResult, LzfseError] {
+    if state < 0 || state >= table.len {
+        return Err(lerr("FSE value state out of range"))
+    }
+    e := table[state]
+    bits := s.pull(e.total_bits) or e {
+        return Err(e)
+    }
+    vb := e.value_bits
+    if vb < 0 || vb >= 64 {
+        return Err(lerr("FSE value bit width out of range"))
+    }
+    state_bits := w64(bits) >> u64(vb)
+    shifted := w64(1) << u64(vb)
+    mask := shifted - 1
+    val_bits := if vb == 0 then w64(0) else w64(bits) & mask
+    sb := u64_checked_int(u64(state_bits))
+    if sb < 0 {
+        return Err(lerr("FSE state bits too large"))
+    }
+    vv := u64_checked_int(u64(val_bits))
+    if vv < 0 {
+        return Err(lerr("FSE value bits too large"))
+    }
+    st := math.sat_add(e.delta, sb)
+    if st < 0 || st >= table.len {
+        return Err(lerr("FSE value state left the table"))
+    }
+    return ValResult{value: math.sat_add(e.vbase, vv), state: st}
+}
+
+struct FreqVal {
+    val: int
+    nbits: int
+}
+
+fn decode_freq_val(bits: u64) -> FreqVal {
+    b := u64_checked_int(bits & 31)
+    if b < 0 || b >= 32 {
+        return FreqVal{val: -1, nbits: 0}
+    }
+    n := FREQ_NBITS[b]
+    if n == 8 {
+        v := u64_checked_int((bits >> u64(4)) & 15)
+        return FreqVal{val: math.sat_add(8, v), nbits: n}
+    }
+    if n == 14 {
+        v := u64_checked_int((bits >> u64(4)) & 1023)
+        return FreqVal{val: math.sat_add(24, v), nbits: n}
+    }
+    return FreqVal{val: FREQ_VALUE[b], nbits: n}
+}
+
+struct BlockHeader {
+    n_raw_bytes: int
+    n_literals: int
+    n_matches: int
+    n_literal_payload_bytes: int
+    n_lmd_payload_bytes: int
+    literal_bits: int
+    literal_state: [4]int
+    lmd_bits: int
+    l_state: int
+    m_state: int
+    d_state: int
+    l_freq: [..]int
+    m_freq: [..]int
+    d_freq: [..]int
+    literal_freq: [..]int
+    hdr_size: int
+}
+
+fn empty_header() -> BlockHeader {
+    return BlockHeader{
+        n_raw_bytes: 0,
+        n_literals: 0,
+        n_matches: 0,
+        n_literal_payload_bytes: 0,
+        n_lmd_payload_bytes: 0,
+        literal_bits: 0,
+        literal_state: [4]int{},
+        lmd_bits: 0,
+        l_state: 0,
+        m_state: 0,
+        d_state: 0,
+        l_freq: list(),
+        m_freq: list(),
+        d_freq: list(),
+        literal_freq: list(),
+        hdr_size: 0,
+    }
+}
+
+fn parse_v1_header(data: []u8, base: int, avail: int) -> Result[BlockHeader, LzfseError] {
+    v1_size := math.sat_add(50, math.sat_mul(2, TOTAL_SYMBOLS))
+    if avail < v1_size {
+        return Err(lerr("truncated LZFSE v1 header"))
+    }
+    if base < 0 || math.sat_add(base, v1_size) > data.len {
+        return Err(lerr("LZFSE header out of bounds"))
+    }
+    mut h := empty_header()
+    h.n_raw_bytes = u64_checked_int(le32(data, math.sat_add(base, 4)))
+    h.n_literals = u64_checked_int(le32(data, math.sat_add(base, 12)))
+    h.n_matches = u64_checked_int(le32(data, math.sat_add(base, 16)))
+    h.n_literal_payload_bytes = u64_checked_int(le32(data, math.sat_add(base, 20)))
+    h.n_lmd_payload_bytes = u64_checked_int(le32(data, math.sat_add(base, 24)))
+    h.literal_bits = u64_checked_int(le32(data, math.sat_add(base, 28)))
+    h.literal_state[0] = lz_le16(data, math.sat_add(base, 32))
+    h.literal_state[1] = lz_le16(data, math.sat_add(base, 34))
+    h.literal_state[2] = lz_le16(data, math.sat_add(base, 36))
+    h.literal_state[3] = lz_le16(data, math.sat_add(base, 38))
+    h.lmd_bits = u64_checked_int(le32(data, math.sat_add(base, 40)))
+    h.l_state = lz_le16(data, math.sat_add(base, 44))
+    h.m_state = lz_le16(data, math.sat_add(base, 46))
+    h.d_state = lz_le16(data, math.sat_add(base, 48))
+    mut fp := math.sat_add(base, 50)
+    for _ in 0..L_SYMBOLS {
+        h.l_freq.push(lz_le16(data, fp))
+        fp = math.sat_add(fp, 2)
+    }
+    for _ in 0..M_SYMBOLS {
+        h.m_freq.push(lz_le16(data, fp))
+        fp = math.sat_add(fp, 2)
+    }
+    for _ in 0..D_SYMBOLS {
+        h.d_freq.push(lz_le16(data, fp))
+        fp = math.sat_add(fp, 2)
+    }
+    for _ in 0..LITERAL_SYMBOLS {
+        h.literal_freq.push(lz_le16(data, fp))
+        fp = math.sat_add(fp, 2)
+    }
+    h.hdr_size = v1_size
+    return h
+}
+
+fn parse_v2_header(data: []u8, base: int, avail: int) -> Result[BlockHeader, LzfseError] {
+    if avail < 32 {
+        return Err(lerr("truncated LZFSE v2 header"))
+    }
+    if base < 0 || math.sat_add(base, 32) > data.len {
+        return Err(lerr("LZFSE header out of bounds"))
+    }
+    mut h := empty_header()
+    h.n_raw_bytes = u64_checked_int(le32(data, math.sat_add(base, 4)))
+    v0 := le64(data, math.sat_add(base, 8))
+    v1 := le64(data, math.sat_add(base, 16))
+    v2 := le64(data, math.sat_add(base, 24))
+    h.n_literals = u64_checked_int(extract_bits(v0, 0, 20))
+    h.n_literal_payload_bytes = u64_checked_int(extract_bits(v0, 20, 20))
+    h.n_matches = u64_checked_int(extract_bits(v0, 40, 20))
+    h.literal_bits = math.sat_sub(u64_checked_int(extract_bits(v0, 60, 3)), 7)
+    h.literal_state[0] = u64_checked_int(extract_bits(v1, 0, 10))
+    h.literal_state[1] = u64_checked_int(extract_bits(v1, 10, 10))
+    h.literal_state[2] = u64_checked_int(extract_bits(v1, 20, 10))
+    h.literal_state[3] = u64_checked_int(extract_bits(v1, 30, 10))
+    h.n_lmd_payload_bytes = u64_checked_int(extract_bits(v1, 40, 20))
+    h.lmd_bits = math.sat_sub(u64_checked_int(extract_bits(v1, 60, 3)), 7)
+    header_size := u64_checked_int(extract_bits(v2, 0, 32))
+    h.l_state = u64_checked_int(extract_bits(v2, 32, 10))
+    h.m_state = u64_checked_int(extract_bits(v2, 42, 10))
+    h.d_state = u64_checked_int(extract_bits(v2, 52, 10))
+    if header_size < 32 || header_size > avail {
+        return Err(lerr("invalid LZFSE v2 header size"))
+    }
+    if math.sat_add(base, header_size) > data.len {
+        return Err(lerr("LZFSE v2 header out of bounds"))
+    }
+    mut accum := 0
+    mut accum_nbits := 0
+    mut fp := math.sat_add(base, 32)
+    fp_end := math.sat_add(base, header_size)
+    for i in 0..TOTAL_SYMBOLS {
+        for _ in 0..8 {
+            if accum_nbits >= 16 || fp >= fp_end {
+                break
+            }
+            if accum_nbits < 0 || accum_nbits >= 64 {
+                return Err(lerr("LZFSE frequency accumulator out of range"))
+            }
+            accum = accum | (w64(u8_at(data, fp)) << u64(accum_nbits))
+            fp = math.sat_add(fp, 1)
+            accum_nbits = math.sat_add(accum_nbits, 8)
+        }
+        fv := decode_freq_val(u64(accum))
+        if fv.val < 0 || fv.nbits < 0 || fv.nbits > accum_nbits || fv.nbits >= 64 {
+            return Err(lerr("invalid LZFSE frequency code"))
+        }
+        if i < L_SYMBOLS {
+            h.l_freq.push(fv.val)
+        } else if i < math.sat_add(L_SYMBOLS, M_SYMBOLS) {
+            h.m_freq.push(fv.val)
+        } else if i < math.sat_add(math.sat_add(L_SYMBOLS, M_SYMBOLS), D_SYMBOLS) {
+            h.d_freq.push(fv.val)
+        } else {
+            h.literal_freq.push(fv.val)
+        }
+        accum = accum >> u64(fv.nbits)
+        accum_nbits = math.sat_sub(accum_nbits, fv.nbits)
+    }
+    h.hdr_size = header_size
+    return h
+}
+
+fn copy_match(mut out: [..]u8, m: int, dist: int, block_end: int) -> Result[void, LzfseError] {
+    if dist <= 0 {
+        return Err(lerr("LZFSE match distance is zero"))
+    }
+    if m < 0 || math.sat_add(out.len, m) > block_end {
+        return Err(lerr("LZFSE match exceeds the block"))
+    }
+    for _ in 0..m {
+        src := math.sat_sub(out.len, dist)
+        if src < 0 || src >= out.len {
+            return Err(lerr("LZFSE match distance exceeds the output"))
+        }
+        out.push(out[src])
+    }
+    return
+}
+
+fn decode_fse_block(data: []u8, h: BlockHeader, pay: int, pay_len: int, mut out: [..]u8, cap: int) -> Result[void, LzfseError] {
+    if h.n_raw_bytes < 0 || h.n_literals < 0 || h.n_matches < 0 ||
+    h.n_literal_payload_bytes < 0 || h.n_lmd_payload_bytes < 0 ||
+    h.literal_bits < -64 || h.literal_bits > 0 || h.lmd_bits < -64 || h.lmd_bits > 0 {
+        return Err(lerr("invalid LZFSE block header values"))
+    }
+    if (h.n_literals & 3) != 0 || h.n_literals > (1 << 20) {
+        return Err(lerr("invalid LZFSE literal count"))
+    }
+    if math.sat_add(h.n_literal_payload_bytes, h.n_lmd_payload_bytes) > pay_len {
+        return Err(lerr("LZFSE payload is shorter than the header says"))
+    }
+    pay_end := math.sat_add(pay, pay_len)
+    if pay < 0 || pay_len < 0 || pay_end < pay || pay_end > data.len {
+        return Err(lerr("LZFSE payload out of bounds"))
+    }
+    payload := data[pay..pay_end]
+    block_start := out.len
+    block_end := math.sat_add(block_start, h.n_raw_bytes)
+    if block_end < block_start || block_end > cap {
+        return Err(lerr("LZFSE block does not fit the output"))
+    }
+    if h.l_state < 0 || h.l_state >= L_STATES ||
+    h.m_state < 0 || h.m_state >= M_STATES ||
+    h.d_state < 0 || h.d_state >= D_STATES {
+        return Err(lerr("LZFSE initial state out of range"))
+    }
+    for i in 0..4 {
+        if h.literal_state[i] < 0 || h.literal_state[i] >= LITERAL_STATES {
+            return Err(lerr("LZFSE literal state out of range"))
+        }
+    }
+
+    mut lit_table := list()
+    lit_table.reserve(LITERAL_STATES)
+    build_dec_table(LITERAL_STATES, LITERAL_SYMBOLS, h.literal_freq, mut lit_table) or e {
+        return Err(e)
+    }
+    mut l_table := list()
+    l_table.reserve(L_STATES)
+    build_val_table(L_STATES, L_SYMBOLS, h.l_freq, L_EXTRA_BITS[..], L_BASE_VALUE[..], mut l_table) or e {
+        return Err(e)
+    }
+    mut m_table := list()
+    m_table.reserve(M_STATES)
+    build_val_table(M_STATES, M_SYMBOLS, h.m_freq, M_EXTRA_BITS[..], M_BASE_VALUE[..], mut m_table) or e {
+        return Err(e)
+    }
+    mut d_table := list()
+    d_table.reserve(D_STATES)
+    build_val_table(D_STATES, D_SYMBOLS, h.d_freq, D_EXTRA_BITS[..], D_BASE_VALUE[..], mut d_table) or e {
+        return Err(e)
+    }
+
+    mut literals := list()
+    literals.reserve(h.n_literals)
+    if h.n_literals > 0 {
+        mut lit_in := FseIn{accum: 0, nbits: 0, pos: 0}
+        lit_in.init(h.literal_bits, h.n_literal_payload_bytes, 0, payload) or e {
+            return Err(e)
+        }
+        mut s0 := h.literal_state[0]
+        mut s1 := h.literal_state[1]
+        mut s2 := h.literal_state[2]
+        mut s3 := h.literal_state[3]
+        for _ in 0..(h.n_literals / 4) {
+            lit_in.flush(0, payload)
+            r0 := decode_sym(mut lit_in, s0, lit_table[..]) or e {
+                return Err(e)
+            }
+            s0 = r0.state
+            literals.push(r0.symbol)
+            r1 := decode_sym(mut lit_in, s1, lit_table[..]) or e {
+                return Err(e)
+            }
+            s1 = r1.state
+            literals.push(r1.symbol)
+            r2 := decode_sym(mut lit_in, s2, lit_table[..]) or e {
+                return Err(e)
+            }
+            s2 = r2.state
+            literals.push(r2.symbol)
+            r3 := decode_sym(mut lit_in, s3, lit_table[..]) or e {
+                return Err(e)
+            }
+            s3 = r3.state
+            literals.push(r3.symbol)
+        }
+    }
+
+    lmd_start := h.n_literal_payload_bytes
+    lmd_end := math.sat_add(lmd_start, h.n_lmd_payload_bytes)
+    if lmd_start < 0 || lmd_end < lmd_start || lmd_end > pay_len {
+        return Err(lerr("LZFSE LMD payload out of bounds"))
+    }
+    mut lmd_in := FseIn{accum: 0, nbits: 0, pos: 0}
+    if h.n_matches > 0 {
+        lmd_in.init(h.lmd_bits, lmd_end, lmd_start, payload) or e {
+            return Err(e)
+        }
+    }
+    mut ls := h.l_state
+    mut ms := h.m_state
+    mut ds := h.d_state
+    mut prev_d := 0
+    mut lit_cur := 0
+    for _ in 0..h.n_matches {
+        lmd_in.flush(lmd_start, payload)
+        rl := decode_val(mut lmd_in, ls, l_table[..]) or e {
+            return Err(e)
+        }
+        ls = rl.state
+        rm := decode_val(mut lmd_in, ms, m_table[..]) or e {
+            return Err(e)
+        }
+        ms = rm.state
+        rd := decode_val(mut lmd_in, ds, d_table[..]) or e {
+            return Err(e)
+        }
+        ds = rd.state
+        lit_len := rl.value
+        match_len := rm.value
+        dist := rd.value
+        if lit_len < 0 || match_len < 0 || dist < 0 {
+            return Err(lerr("negative LZFSE sequence value"))
+        }
+        use_d := if dist == 0 then prev_d else dist
+        if dist != 0 {
+            prev_d = use_d
+        }
+        if lit_len > math.sat_sub(literals.len, lit_cur) {
+            return Err(lerr("LZFSE literal overrun"))
+        }
+        if math.sat_add(out.len, lit_len) > block_end {
+            return Err(lerr("LZFSE literals exceed the block"))
+        }
+        for _ in 0..lit_len {
+            if lit_cur < 0 || lit_cur >= literals.len {
+                return Err(lerr("LZFSE literal index out of range"))
+            }
+            out.push(literals[lit_cur])
+            lit_cur = math.sat_add(lit_cur, 1)
+        }
+        copy_match(mut out, match_len, use_d, block_end) or e {
+            return Err(e)
+        }
+    }
+    if lit_cur < literals.len && out.len < block_end {
+        rem_lit := math.sat_sub(literals.len, lit_cur)
+        rem_dst := math.sat_sub(block_end, out.len)
+        n := if rem_lit < rem_dst then rem_lit else rem_dst
+        for _ in 0..n {
+            if lit_cur < 0 || lit_cur >= literals.len {
+                return Err(lerr("LZFSE trailing literal index out of range"))
+            }
+            out.push(literals[lit_cur])
+            lit_cur = math.sat_add(lit_cur, 1)
+        }
+    }
+    if out.len != block_end {
+        return Err(lerr("LZFSE block decoded {out.len} bytes, expected {block_end}"))
+    }
+    return
+}
+
+fn lzvn_match(mut out: [..]u8, m: int, dist: int, end: int, base: int) -> Result[void, LzfseError] {
+    if dist <= 0 || math.sat_sub(out.len, base) < dist {
+        return Err(lerr("LZVN match distance is invalid"))
+    }
+    if m < 0 || math.sat_add(out.len, m) > end {
+        return Err(lerr("LZVN match exceeds the output"))
+    }
+    for _ in 0..m {
+        src := math.sat_sub(out.len, dist)
+        if src < 0 || src >= out.len {
+            return Err(lerr("LZVN match distance exceeds the output"))
+        }
+        out.push(out[src])
+    }
+    return
+}
+
+fn lzvn_literals(src: []u8, mut s: int, n: int, s_end: int, mut out: [..]u8, end: int) -> Result[int, LzfseError] {
+    if n < 0 || math.sat_add(s, n) > s_end {
+        return Err(lerr("LZVN literal overrun"))
+    }
+    if math.sat_add(out.len, n) > end {
+        return Err(lerr("LZVN literals exceed the output"))
+    }
+    for _ in 0..n {
+        if s < 0 || s >= src.len {
+            return Err(lerr("LZVN literal index out of range"))
+        }
+        out.push(src[s])
+        s = math.sat_add(s, 1)
+    }
+    return s
+}
+
+fn lzvn_decode(src: []u8, start: int, src_len: int, mut out: [..]u8, want: int) -> Result[void, LzfseError] {
+    if start < 0 || src_len < 0 || math.sat_add(start, src_len) > src.len {
+        return Err(lerr("LZVN input out of bounds"))
+    }
+    if want < 0 {
+        return Err(lerr("LZVN output size is negative"))
+    }
+    base := out.len
+    end := math.sat_add(base, want)
+    if end < base {
+        return Err(lerr("LZVN output size overflows"))
+    }
+    s_end := math.sat_add(start, src_len)
+    mut s := start
+    mut prev_d := 0
+    for _ in 0..100000000 {
+        if s < 0 || s >= s_end {
+            break
+        }
+        if s >= src.len {
+            return Err(lerr("LZVN input index out of range"))
+        }
+        op := int(src[s])
+        if op == 0x06 {
+            s = math.sat_add(s, 1)
+            break
+        }
+        if op == 0x0e || op == 0x16 {
+            s = math.sat_add(s, 1)
+            continue
+        }
+        if op == 0x1e || op == 0x26 || op == 0x2e || op == 0x36 || op == 0x3e ||
+        (op >= 0x70 && op <= 0x7f) || (op >= 0xd0 && op <= 0xdf) {
+            return Err(lerr("undefined LZVN opcode"))
+        }
+        if op == 0xe0 {
+            if math.sat_sub(s_end, s) < 2 {
+                return Err(lerr("truncated LZVN large literal"))
+            }
+            n := math.sat_add(int(u8_at(src, math.sat_add(s, 1))), 16)
+            s = math.sat_add(s, 2)
+            s = lzvn_literals(src, mut s, n, s_end, mut out, end) or e {
+                return Err(e)
+            }
+            continue
+        }
+        if op >= 0xe1 && op <= 0xef {
+            n := op & 0x0f
+            s = math.sat_add(s, 1)
+            s = lzvn_literals(src, mut s, n, s_end, mut out, end) or e {
+                return Err(e)
+            }
+            continue
+        }
+        if op == 0xf0 {
+            if math.sat_sub(s_end, s) < 2 {
+                return Err(lerr("truncated LZVN large match"))
+            }
+            n := math.sat_add(int(u8_at(src, math.sat_add(s, 1))), 16)
+            s = math.sat_add(s, 2)
+            lzvn_match(mut out, n, prev_d, end, base) or e {
+                return Err(e)
+            }
+            continue
+        }
+        if op >= 0xf1 {
+            n := op & 0x0f
+            s = math.sat_add(s, 1)
+            lzvn_match(mut out, n, prev_d, end, base) or e {
+                return Err(e)
+            }
+            continue
+        }
+        if op >= 0xa0 && op <= 0xbf {
+            if math.sat_sub(s_end, s) < 3 {
+                return Err(lerr("truncated LZVN medium distance"))
+            }
+            w := lz_le16(src, math.sat_add(s, 1))
+            lit := (op >> 3) & 0x03
+            m := math.sat_add(((op & 0x07) << 2) | (w & 0x03), 3)
+            d := w >> 2
+            s = math.sat_add(s, 3)
+            s = lzvn_literals(src, mut s, lit, s_end, mut out, end) or e {
+                return Err(e)
+            }
+            prev_d = d
+            lzvn_match(mut out, m, d, end, base) or e {
+                return Err(e)
+            }
+            continue
+        }
+        low3 := op & 0x07
+        lit := (op >> 6) & 0x03
+        m := math.sat_add((op >> 3) & 0x07, 3)
+        mut d := 0
+        if low3 == 0x06 {
+            s = math.sat_add(s, 1)
+            d = prev_d
+        } else if low3 == 0x07 {
+            if math.sat_sub(s_end, s) < 3 {
+                return Err(lerr("truncated LZVN large distance"))
+            }
+            d = lz_le16(src, math.sat_add(s, 1))
+            s = math.sat_add(s, 3)
+            prev_d = d
+        } else {
+            if math.sat_sub(s_end, s) < 2 {
+                return Err(lerr("truncated LZVN small distance"))
+            }
+            d = (low3 << 8) | int(u8_at(src, math.sat_add(s, 1)))
+            s = math.sat_add(s, 2)
+            prev_d = d
+        }
+        s = lzvn_literals(src, mut s, lit, s_end, mut out, end) or e {
+            return Err(e)
+        }
+        lzvn_match(mut out, m, d, end, base) or e {
+            return Err(e)
+        }
+    }
+    if out.len != end {
+        return Err(lerr("LZVN decoded {out.len} bytes, expected {end}"))
+    }
+    return
+}
+
+pub fn lzfse_decode(src: []u8, cap: int) -> Result[[..]u8, LzfseError] {
+    if cap < 0 {
+        return Err(lerr("invalid LZFSE output capacity"))
+    }
+    mut out := list()
+    out.reserve(cap)
+    mut pos := 0
+    for _ in 0..1000000 {
+        if math.sat_add(pos, 4) > src.len {
+            return Err(lerr("truncated LZFSE stream"))
+        }
+        magic := le32(src, pos)
+        if magic == MAGIC_EOS {
+            return out
+        }
+        if magic == MAGIC_RAW {
+            if math.sat_add(pos, 8) > src.len {
+                return Err(lerr("truncated LZFSE raw block"))
+            }
+            n := u64_checked_int(le32(src, math.sat_add(pos, 4)))
+            if n < 0 {
+                return Err(lerr("LZFSE raw block too large"))
+            }
+            if math.sat_add(math.sat_add(pos, 8), n) > src.len {
+                return Err(lerr("truncated LZFSE raw block data"))
+            }
+            if math.sat_add(out.len, n) > cap {
+                return Err(lerr("LZFSE raw block exceeds the output"))
+            }
+            for i in 0..n {
+                out.push(u8_at(src, math.sat_add(math.sat_add(pos, 8), i)))
+            }
+            pos = math.sat_add(math.sat_add(pos, 8), n)
+            continue
+        }
+        if magic == MAGIC_VN {
+            if math.sat_add(pos, 12) > src.len {
+                return Err(lerr("truncated LZVN block"))
+            }
+            n_raw := u64_checked_int(le32(src, math.sat_add(pos, 4)))
+            n_pay := u64_checked_int(le32(src, math.sat_add(pos, 8)))
+            if n_raw < 0 || n_pay < 0 {
+                return Err(lerr("LZVN block sizes too large"))
+            }
+            if math.sat_add(math.sat_add(pos, 12), n_pay) > src.len {
+                return Err(lerr("truncated LZVN block data"))
+            }
+            if math.sat_add(out.len, n_raw) > cap {
+                return Err(lerr("LZVN block exceeds the output"))
+            }
+            lzvn_decode(src, math.sat_add(pos, 12), n_pay, mut out, n_raw) or e {
+                return Err(e)
+            }
+            pos = math.sat_add(math.sat_add(pos, 12), n_pay)
+            continue
+        }
+        if magic == MAGIC_V1 || magic == MAGIC_V2 {
+            avail := math.sat_sub(src.len, pos)
+            h := if magic == MAGIC_V1 then parse_v1_header(src, pos, avail) or e {
+                return Err(e)
+            } else parse_v2_header(src, pos, avail) or e {
+                return Err(e)
+            }
+            if h.n_raw_bytes < 0 || h.hdr_size <= 0 || math.sat_add(pos, h.hdr_size) > src.len {
+                return Err(lerr("invalid LZFSE block header"))
+            }
+            pos = math.sat_add(pos, h.hdr_size)
+            pay := math.sat_add(h.n_literal_payload_bytes, h.n_lmd_payload_bytes)
+            if pay < 0 || math.sat_add(pos, pay) > src.len {
+                return Err(lerr("truncated LZFSE payload"))
+            }
+            decode_fse_block(src, h, pos, pay, mut out, cap) or e {
+                return Err(e)
+            }
+            pos = math.sat_add(pos, pay)
+            continue
+        }
+        return Err(lerr("unknown LZFSE block magic"))
+    }
+    return Err(lerr("LZFSE stream did not terminate"))
+}

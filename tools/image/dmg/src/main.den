@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: MPL-2.0
+// dmg: UDIF disk image inspector and partition extractor.
+use std.fs
+use std.math
+use std.os
+use std.strings
+
+const USAGE: string = "usage: dmg [-l] [-i] [-x dir] [-H file.hfs] [-p n] image.dmg"
+
+fn sanitize(s: string) -> string {
+    b := []u8(s)
+    mut out := list()
+    out.reserve(b.len)
+    for i in 0..b.len {
+        c := b[i]
+        ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_'
+        out.push(if ok then c else '_')
+    }
+    return out.raw_str().clone()
+}
+
+fn load_partitions(data: []u8) -> Result[[..]Partition, DmgError] {
+    k := parse_koly(data)?
+    xml := plist_bytes(data, k)?
+    entries := parse_blkx(xml)?
+    mut parts := list()
+    for i in 0..entries.len {
+        e := entries[i]
+        if e.data.len == 0 {
+            continue
+        }
+        p := parse_mish(e.data, i, e.name.clone(), e.id.clone())?
+        parts.push(own p)
+    }
+    return parts
+}
+
+fn gpt_window(data: []u8, k: Koly, parts: []Partition) -> Result[[..]u8, DmgError] {
+    mut need := 64
+    for _ in 0..4 {
+        win := read_sectors(data, k, parts, 0, need)?
+        if win.len < 1024 {
+            return Err(derr("disk image too small for a GPT header"))
+        }
+        hdr := win[512..1024]
+        if byte_at(hdr, 0) != 'E' || byte_at(hdr, 1) != 'F' || byte_at(hdr, 2) != 'I' || byte_at(hdr, 3) != ' ' {
+            return Err(derr("no GPT header at LBA 1"))
+        }
+        elba := le64(hdr, 72)
+        n := le32(hdr, 80)
+        esize := le32(hdr, 84)
+        if n == u32(0) || n > u32(4096) || esize < u32(128) || esize > u32(4096) {
+            return Err(derr("invalid GPT entry table {n} x {esize}"))
+        }
+        table_end := math.sat_add(math.sat_mul(u64_to_int(elba)?, 512), math.sat_mul(int(n), int(esize)))
+        mut needed_sectors := math.sat_add(math.sat_sub((math.sat_add(table_end, 511)) / 512, 1), 1)
+        if needed_sectors < 1 {
+            needed_sectors = 1
+        }
+        if needed_sectors <= int(need) {
+            return win
+        }
+        if needed_sectors > 4096 {
+            return Err(derr("GPT entry table larger than 4096 sectors"))
+        }
+        need = u64(needed_sectors)
+    }
+    return Err(derr("GPT entry table did not converge"))
+}
+
+fn find_hfs_in_gpt(parts: []GptPart) -> Option[GptPart] {
+    for i in 0..parts.len {
+        if parts[i].is_hfs {
+            return GptPart{
+                index: parts[i].index,
+                first_lba: parts[i].first_lba,
+                last_lba: parts[i].last_lba,
+                name: parts[i].name.clone(),
+                is_hfs: true,
+            }
+        }
+    }
+    return None
+}
+
+fn match_blkx(parts: []Partition, first: u64, count: u64) -> Option[int] {
+    for i in 0..parts.len {
+        p := parts[i]
+        if p.first_sector == first && p.sector_count == count {
+            return i
+        }
+    }
+    return None
+}
+
+fn find_hfs_by_name(parts: []Partition) -> Option[int] {
+    for i in 0..parts.len {
+        if parts[i].name.contains("Apple_HFS") && parts[i].sector_count > u64(0) {
+            return i
+        }
+    }
+    return None
+}
+
+fn extract_hfs_raw(data: []u8, path: string) -> Result[void, DmgError] {
+    parts := parse_gpt(data)?
+    hp := find_hfs_in_gpt(parts) or {
+        return Err(derr("no Apple_HFS partition in the GPT"))
+    }
+    first := u64_to_int(hp.first_lba)?
+    last := u64_to_int(hp.last_lba)?
+    if last < first {
+        return Err(derr("GPT Apple_HFS partition has an inverted range"))
+    }
+    start := math.sat_mul(first, SECTOR)
+    end := math.sat_mul(math.sat_add(last, 1), SECTOR)
+    if start < 0 || end < start || end > data.len {
+        return Err(derr("GPT Apple_HFS partition out of bounds"))
+    }
+    out := fs.create(path) or _ {
+        return Err(derr("cannot write {path}"))
+    }
+    out.write_all(data[start..end]) or _ {
+        return Err(derr("cannot write {path}"))
+    }
+    out.close() or _ {
+        return Err(derr("cannot write {path}"))
+    }
+    return
+}
+
+fn extract_hfs_udif(data: []u8, k: Koly, parts: []Partition, path: string) -> Result[void, DmgError] {
+    mut idx := -1
+    win := gpt_window(data, k, parts) or list()
+    if win.len >= 1024 {
+        gparts := parse_gpt(win) or list()
+        if hp := find_hfs_in_gpt(gparts) {
+            if hp.last_lba >= hp.first_lba {
+                if m := match_blkx(parts, hp.first_lba, math.sat_add[u64](math.sat_sub(hp.last_lba, hp.first_lba), 1)) {
+                    idx = m
+                }
+            }
+        }
+    }
+    if idx < 0 {
+        if m := find_hfs_by_name(parts) {
+            idx = m
+        }
+    }
+    i := idx
+    if i < 0 {
+        return Err(derr("no Apple_HFS partition found"))
+    }
+    if i < 0 || i >= parts.len {
+        return Err(derr("partition index out of range"))
+    }
+    return extract_partition(data, k, parts[i], path)
+}
+
+fn run() -> Result[void, DmgError] {
+    argv := os.args()
+    mut do_list := false
+    mut do_info := false
+    mut out_dir := ""
+    mut hfs_path := ""
+    mut only := -1
+    mut image := ""
+    mut i := 1
+    for _ in 0..argv.len {
+        if i < 0 || i >= argv.len {
+            break
+        }
+        a := argv[i]
+        if a == "-h" || a == "--help" {
+            print(USAGE)
+            return
+        } else if a == "-l" || a == "--list" {
+            do_list = true
+            i = math.sat_add(i, 1)
+        } else if a == "-i" || a == "--info" {
+            do_info = true
+            i = math.sat_add(i, 1)
+        } else if a == "-x" || a == "--extract" {
+            j := math.sat_add(i, 1)
+            if j < 0 || j >= argv.len {
+                return Err(derr("-x requires a directory"))
+            }
+            out_dir = argv[j].clone()
+            i = math.sat_add(i, 2)
+        } else if a == "-H" || a == "--hfs" {
+            j := math.sat_add(i, 1)
+            if j < 0 || j >= argv.len {
+                return Err(derr("-H requires an output path"))
+            }
+            hfs_path = argv[j].clone()
+            i = math.sat_add(i, 2)
+        } else if a == "-p" || a == "--partition" {
+            j := math.sat_add(i, 1)
+            if j < 0 || j >= argv.len {
+                return Err(derr("-p requires a partition index"))
+            }
+            n := strings.parse_int(argv[j]) or _ {
+                return Err(derr("invalid partition index {argv[j]}"))
+            }
+            only = n
+            i = math.sat_add(i, 2)
+        } else if a.starts_with("-") && a.len > 1 {
+            return Err(derr("unknown option {a}"))
+        } else {
+            if !image.is_empty() {
+                return Err(derr("only one image may be given"))
+            }
+            image = a.clone()
+            i = math.sat_add(i, 1)
+        }
+    }
+    if image.is_empty() {
+        return Err(derr("no image given"))
+    }
+    raw := fs.read(image) or _ {
+        return Err(derr("cannot read {image}"))
+    }
+    data := owned_bytes(raw)
+
+    if !has_koly(data) {
+        if do_info {
+            print("format: RAW")
+            print("bytes: {data.len}")
+        }
+        if do_list {
+            gparts := parse_gpt(data)?
+            for gi in 0..gparts.len {
+                g := gparts[gi]
+                kind := if g.is_hfs then "Apple_HFS" else "other"
+                print("{g.index}\t{kind}\t{g.first_lba}\t{g.last_lba}\t{g.name}")
+            }
+        }
+        if !hfs_path.is_empty() {
+            extract_hfs_raw(data, hfs_path) or e {
+                return Err(e)
+            }
+        }
+        if !out_dir.is_empty() {
+            return Err(derr("directory extraction needs a UDIF image"))
+        }
+        return
+    }
+
+    k := parse_koly(data)?
+    parts := load_partitions(data)?
+    if do_info {
+        print("format: UDIF")
+        print("sectors: {k.sector_count}")
+        print("data fork: {k.data_fork_length}")
+        print("xml: {k.xml_length}")
+        print("partitions: {parts.len}")
+    }
+    if do_list {
+        for pi in 0..parts.len {
+            p := parts[pi]
+            print("{p.index}\t{p.id}\t{p.name}\t{p.first_sector}\t{p.sector_count}")
+        }
+    }
+    if !hfs_path.is_empty() {
+        if only >= 0 {
+            n := only
+            mut found := false
+            for pi in 0..parts.len {
+                if parts[pi].index == n {
+                    extract_partition(data, k, parts[pi], hfs_path) or e {
+                        return Err(e)
+                    }
+                    found = true
+                    break
+                }
+            }
+            if !found {
+                return Err(derr("no partition with index {n}"))
+            }
+        } else {
+            extract_hfs_udif(data, k, parts, hfs_path) or e {
+                return Err(e)
+            }
+        }
+    }
+    if !out_dir.is_empty() {
+        _ := fs.mkdir_all(out_dir)
+        for pi in 0..parts.len {
+            p := parts[pi]
+            if only >= 0 {
+                n := only
+                if p.index != n {
+                    continue
+                }
+            }
+            fname := "{out_dir}/{p.index}-{sanitize(p.name)}.img"
+            extract_partition(data, k, p, fname) or e {
+                return Err(e)
+            }
+            print(fname)
+        }
+    }
+    return
+}
+
+fn main() {
+    run() or e {
+        switch e {
+            case .Msg(m):
+                eprint("dmg: {m}")
+        }
+        os.exit(1)
+    }
+}

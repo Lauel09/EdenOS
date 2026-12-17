@@ -79,3 +79,14 @@
 - Host-pinned archive facts: a SYMDEF is written as `__.SYMDEF SORTED` iff the symbol table has no duplicate symbol names (duplicate members or duplicate symbols -> plain `__.SYMDEF`); `ar r` keeps duplicates (replace one pre-existing member per input, append the rest); `ar d` removes one occurrence per name argument; `ar tv` owner field is `%6d/%-6d`.
 - Known divergences: ar member headers store uid/gid 0 (Denim fs.Info exposes no file owner), so archive bytes and the `ar tv` owner field differ from the host; the probe normalizes the owner field. strip of a top-level archive: the host leaves members untouched (rc 0), ours strips thin Mach-O members (rc 1 when relocations pin symbols); the probe marks this case KNOWN-DIV. strip does not prune the exports trie (D17). Timestamps print in UTC (probe pins TZ=UTC).
 - ar p prints binary member bytes, which the host sed normalizer rejects ("illegal byte sequence"); that case compares `wc -c` and `cksum` of the extracted member instead. Guest `cp` cannot copy a zero-byte file (`fcopyfile failed: Invalid argument`), so the probe copies fixtures with `cat`.
+
+## dmg and pkgutil (D23, 2026-12-17)
+
+- tools/image/dmg and tools/clt/pkgutil are strict Denim packages (`unproved = "error"`): `denim check` proves dmg 363 and pkgutil 226 checks, 0 left to runtime; `denim fmt --check` clean.
+- dmg reads the UDIF `koly` trailer (version 4, 512-byte header; sector_count at koly offset 492, matching hdiutil imageinfo), the XML plist `blkx` tables and their `mish` run tables: raw, zero, zlib, ADC and LZFSE runs, then GPT and Apple_HFS extraction to a `.hfs` file (-H) or every partition to a directory (-x). bzip2 runs are refused: `blkx 3 unsupported run type 80000006`.
+- The HFS extracted from the raw, zlib, ADC and LZFSE images is byte-identical (sha256 19af083c1c82..., 8347648 bytes), equal to the hdiutil reference.
+- pkgutil: --expand (xar entries, gzip Scripts cpio), --bom, --payload-files and --payload-extract (pbzx/gzip payload, newc/odc cpio reusing the xar, BOM and inflate logic).
+- Probe tools/tests/D23-probe.sh (host/golden/guest), golden tools/tests/D23-host.txt (13 cases, two identical host runs); fixtures are embedded (base/zlib/adc/lzfse/bzip2 dmg and comp.pkg). Host gate CPU < 2000ms (observed 1.3-1.6s); guest CPU is printed but not gated (the warm VM runs on the shared host).
+- Host pins: the --expand tree, the --payload-files listing and the --bom basename equal /usr/sbin/pkgutil (macOS puts it in /usr/sbin, not /usr/bin).
+- Known divergences: --bom prints a temporary path (normalised to @BOM@/Bom), error texts are our own one-liners instead of Apple's usage dump, and bzip2-compressed images are not decoded.
+- Guest: request in ../fleet/test-requests/D23.md (warm); probe, golden and both binaries staged in build/sysroot-D23.

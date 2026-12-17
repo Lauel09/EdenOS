@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MPL-2.0
+// Apple Data Compression (ADC) decoder for UDCO disk images.
+use std.math
+
+fn adc_copy_match(mut out: [..]u8, dist: int, n: int, want: int) -> bool {
+    for _ in 0..n {
+        if out.len >= want {
+            return true
+        }
+        if dist <= 0 || dist > out.len {
+            return false
+        }
+        src := math.sat_sub(out.len, dist)
+        if src < 0 || src >= out.len {
+            return false
+        }
+        out.push(out[src])
+    }
+    return true
+}
+
+pub fn adc_decode(src: []u8, want: int) -> Result[[..]u8, DmgError] {
+    if want < 0 {
+        return Err(derr("invalid ADC output size"))
+    }
+    mut out := list()
+    out.reserve(want)
+    mut pos := 0
+    for _ in 0..100000000 {
+        if pos < 0 || pos >= src.len || out.len >= want {
+            break
+        }
+        tag := int(u8_at(src, pos))
+        pos = math.sat_add(pos, 1)
+        if (tag & 0x80) != 0 {
+            n := (tag & 0x7F) + 1
+            mut end := math.sat_add(pos, n)
+            if end > src.len {
+                end = src.len
+            }
+            for i in pos..end {
+                if out.len >= want {
+                    break
+                }
+                out.push(u8_at(src, i))
+            }
+            pos = end
+        } else if (tag & 0x40) != 0 {
+            n := (tag & 0x3F) + 4
+            if math.sat_add(pos, 2) > src.len {
+                break
+            }
+            off := (int(u8_at(src, pos)) << 8) | int(u8_at(src, math.sat_add(pos, 1)))
+            pos = math.sat_add(pos, 2)
+            if !adc_copy_match(mut out, math.sat_add(off, 1), n, want) {
+                return Err(derr("invalid ADC back-reference"))
+            }
+        } else {
+            n := ((tag & 0x3C) >> 2) + 3
+            if pos >= src.len {
+                break
+            }
+            off := ((tag & 0x03) << 8) | int(u8_at(src, pos))
+            pos = math.sat_add(pos, 1)
+            if !adc_copy_match(mut out, math.sat_add(off, 1), n, want) {
+                return Err(derr("invalid ADC back-reference"))
+            }
+        }
+    }
+    for _ in 0..want {
+        if out.len >= want {
+            break
+        }
+        out.push(0)
+    }
+    return out
+}

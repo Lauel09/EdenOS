@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MPL-2.0
+// Symlink creation helper: Denim has no symlink syscall binding yet, so the
+// standard ln(1) is used. Recorded in Docs/compat/denim-tools.md.
+use std.proc
+
+pub fn make_symlink(target: string, at: string) -> Result[void, XarError] {
+    mut args := list()
+    args.push("-s" .clone())
+    args.push(target.clone())
+    args.push(at.clone())
+    out := proc.run(proc.Cmd{bin: "ln" .clone(), args: own args, dir: None, env: None, input: ""}) or _ {
+        return Err(xerr("cannot run ln for {at}"))
+    }
+    switch out.exit {
+        case .Code(c):
+            if c != 0 {
+                return Err(xerr("ln failed for {at}: {out.stderr.trim()}"))
+            }
+        case .Signal(_):
+            return Err(xerr("ln was killed for {at}"))
+    }
+    return
+}

@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: MPL-2.0
+// Byte readers shared by the UDIF, plist and GPT parsers.
+use std.math
+
+pub enum DmgError {
+    Msg(text: string)
+}
+
+pub fn derr(s: string) -> DmgError {
+    return .Msg(s.clone())
+}
+
+pub fn u8_at(b: []u8, idx: int) -> u8 {
+    if idx < 0 || idx >= b.len {
+        return 0
+    }
+    return b[idx]
+}
+
+pub fn be16(b: []u8, off: int) -> u16 {
+    b0 := w32(u8_at(b, off))
+    b1 := w32(u8_at(b, math.sat_add(off, 1)))
+    return u16(u32((b0 << 8) | b1) & u32(0xFFFF))
+}
+
+pub fn be32(b: []u8, off: int) -> u32 {
+    b0 := w32(u8_at(b, off))
+    b1 := w32(u8_at(b, math.sat_add(off, 1)))
+    b2 := w32(u8_at(b, math.sat_add(off, 2)))
+    b3 := w32(u8_at(b, math.sat_add(off, 3)))
+    return u32((b0 << 24) | (b1 << 16) | (b2 << 8) | b3)
+}
+
+pub fn be64(b: []u8, off: int) -> u64 {
+    mut v := w64(0)
+    for i in 0..8 {
+        v = (v << 8) | w64(u8_at(b, math.sat_add(off, i)))
+    }
+    return u64(v)
+}
+
+pub fn le32(b: []u8, off: int) -> u32 {
+    b0 := w32(u8_at(b, off))
+    b1 := w32(u8_at(b, math.sat_add(off, 1)))
+    b2 := w32(u8_at(b, math.sat_add(off, 2)))
+    b3 := w32(u8_at(b, math.sat_add(off, 3)))
+    return u32(b0 | (b1 << 8) | (b2 << 16) | (b3 << 24))
+}
+
+pub fn le64(b: []u8, off: int) -> u64 {
+    mut v := w64(0)
+    for j in 0..8 {
+        i := 7 - j
+        v = (v << 8) | w64(u8_at(b, math.sat_add(off, i)))
+    }
+    return u64(v)
+}
+
+pub fn u64_to_int(v: u64) -> Result[int, DmgError] {
+    if v > u64(int.MAX) {
+        return Err(derr("value does not fit in int"))
+    }
+    return int(v)
+}
+
+pub fn owned_bytes(s: string) -> [..]u8 {
+    b := []u8(s)
+    mut out := list()
+    out.reserve(b.len)
+    for i in 0..b.len {
+        out.push(b[i])
+    }
+    return out
+}
+
+pub fn bytes_equal(a: []u8, b: []u8) -> bool {
+    if a.len != b.len {
+        return false
+    }
+    for i in 0..a.len {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    return true
+}

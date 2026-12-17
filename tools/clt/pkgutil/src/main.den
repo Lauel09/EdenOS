@@ -1,0 +1,331 @@
+// SPDX-License-Identifier: MPL-2.0
+// pkgutil: expand flat packages, extract BOM files, list/extract payloads.
+use std.fs
+use std.math
+use std.os
+
+const USAGE: string = "usage: pkgutil [--expand PKG DIR | --bom PATH | --payload-files PATH | --payload-extract PKG DIR]"
+
+fn read_pkg(path: string) -> Result[[..]u8, XarError] {
+    raw := fs.read(path) or _ {
+        return Err(xerr("cannot open {path}"))
+    }
+    b := []u8(raw)
+    mut out := list()
+    out.reserve(b.len)
+    for i in 0..b.len {
+        out.push(b[i])
+    }
+    return out
+}
+
+fn basename(p: string) -> string {
+    b := []u8(p)
+    mut start := 0
+    for i in 0..b.len {
+        if b[i] == '/' {
+            start = math.sat_add(i, 1)
+        }
+    }
+    if start < 0 || start >= b.len {
+        return p.clone()
+    }
+    return b[start..].raw_str().clone()
+}
+
+fn ends_with_bom(p: string) -> bool {
+    if p == "Bom" {
+        return true
+    }
+    return p.ends_with("/Bom")
+}
+
+fn entry_bytes(data: []u8, arc: XarArchive, ent: XarEntry) -> Result[[..]u8, XarError] {
+    mut out := list()
+    if !ent.has_data || ent.length <= 0 {
+        return out
+    }
+    start := math.sat_add(arc.heap_base, ent.offset)
+    end := math.sat_add(start, ent.length)
+    if start < 0 || end < start || end > data.len {
+        return Err(xerr("entry {ent.path} data out of bounds"))
+    }
+    slice := data[start..end]
+    if ent.encoding == "application/octet-stream" || ent.encoding == "none" {
+        out.append(slice)
+        return out
+    }
+    if ent.encoding == "application/x-gzip" || ent.encoding == "application/zlib" {
+        dec := inflate_auto(slice) or e {
+            switch e {
+                case .Msg(m):
+                    return Err(xerr("failed inflating {ent.path}: {m}"))
+            }
+        }
+        out.append(dec)
+        return out
+    }
+    return Err(xerr("unsupported encoding {ent.encoding} for {ent.path}"))
+}
+
+fn cmd_expand(pkg: string, dir: string) -> Result[void, XarError] {
+    if fs.exists(dir) {
+        return Err(xerr("Error encountered while creating {dir}. Error 17: File exists"))
+    }
+    data := read_pkg(pkg) or _ {
+        return Err(xerr("Could not open package for expansion: {pkg}"))
+    }
+    arc := parse_xar(data) or _ {
+        return Err(xerr("Could not open package for expansion: {pkg}"))
+    }
+    fs.mkdir_all(dir) or _ {
+        return Err(xerr("cannot create {dir}"))
+    }
+    order := sorted_xar_indices(arc.entries)
+    for oi in 0..order.len {
+        ei := order[oi]
+        if ei < 0 || ei >= arc.entries.len {
+            continue
+        }
+        ent := arc.entries[ei]
+        if ent.path.is_empty() || !is_safe_relpath(ent.path) {
+            continue
+        }
+        dst := "{dir}/{ent.path}"
+        if ent.kind == "directory" {
+            _ := fs.mkdir_all(dst)
+            continue
+        }
+        ensure_parent_dirs(dst)
+        if ent.kind == "symlink" {
+            _ := fs.remove(dst)
+            make_symlink(ent.link.clone(), dst) or e {
+                switch e {
+                    case .Msg(m):
+                        eprint("pkgutil: {m}")
+                }
+                continue
+            }
+            continue
+        }
+        if ent.kind == "file" {
+            content := entry_bytes(data, arc, ent) or e {
+                return Err(e)
+            }
+            if ent.path == "Scripts" || ent.path.ends_with("/Scripts") {
+                fs.mkdir_all(dst) or _ {
+                    return Err(xerr("cannot create {dst}"))
+                }
+                mut scripts := content.clone()
+                if content.len >= 2 && content[0] == 0x1F && content[1] == 0x8B {
+                    scripts = inflate_auto(content) or _ {
+                        return Err(xerr("cannot inflate {ent.path}"))
+                    }
+                }
+                cpio_extract(scripts, dst.clone()) or e {
+                    return Err(e)
+                }
+                continue
+            }
+            fs.write_bytes(dst.clone(), content) or _ {
+                return Err(xerr("failed writing {dst}"))
+            }
+            if ent.mode != u16(0) {
+                mode := u32(ent.mode) & u32(0o7777)
+                _ := fs.set_mode(dst, mode)
+            }
+        }
+    }
+    return
+}
+
+fn cmd_bom(pkg: string) -> Result[void, XarError] {
+    data := read_pkg(pkg) or _ {
+        return Err(xerr("Could not open package to extract Bom: {pkg}"))
+    }
+    arc := parse_xar(data) or _ {
+        return Err(xerr("Could not open package to extract Bom: {pkg}"))
+    }
+    tmp := fs.make_temp_dir("{basename(pkg)}.boms.") or _ {
+        return Err(xerr("cannot create a temporary directory"))
+    }
+    mut n := 0
+    for ei in 0..arc.entries.len {
+        ent := arc.entries[ei]
+        if !ends_with_bom(ent.path) {
+            continue
+        }
+        content := entry_bytes(data, arc, ent) or e {
+            return Err(e)
+        }
+        fname := if n == 0 then "{tmp}/Bom" else "{tmp}/Bom{n}"
+        fs.write_bytes(fname.clone(), content) or _ {
+            return Err(xerr("failed writing {fname}"))
+        }
+        print(fname)
+        n = math.sat_add(n, 1)
+    }
+    if n == 0 {
+        return Err(xerr("no Bom found in {pkg}"))
+    }
+    return
+}
+
+fn uncompress_chunk(part: []u8) -> Result[[..]u8, XarError] {
+    mut out := list()
+    if part.len >= 2 && part[0] == 0x1F && part[1] == 0x8B {
+        dec := inflate_auto(part) or _ {
+            return Err(xerr("cannot inflate a compressed stream"))
+        }
+        out.append(dec)
+        return out
+    }
+    out.append(part)
+    return out
+}
+
+fn payload_stream(content: []u8) -> Result[[..]u8, XarError] {
+    mut stream := list()
+    if has_pbzx(content) {
+        chunks := parse_pbzx(content)
+        for ci in 0..chunks.len {
+            c := chunks[ci]
+            start := c.data_off
+            end := math.sat_add(start, c.data_len)
+            if start < 0 || end < start || end > content.len {
+                continue
+            }
+            part := content[start..end]
+            if part.len >= 6 && part[0] == 0xFD && part[1] == 0x37 && part[2] == 0x7A && part[3] == 0x58 && part[4] == 0x5A && part[5] == 0x00 {
+                return Err(xerr("pbzx payload uses XZ compression, which is not supported yet"))
+            }
+            piece := uncompress_chunk(part) or e {
+                return Err(e)
+            }
+            stream.append(piece)
+        }
+        return stream
+    }
+    piece := uncompress_chunk(content) or e {
+        return Err(e)
+    }
+    stream.append(piece)
+    return stream
+}
+
+fn cmd_payload_files(pkg: string) -> Result[void, XarError] {
+    data := read_pkg(pkg) or _ {
+        return Err(xerr("Could not open package to list files: {pkg}"))
+    }
+    arc := parse_xar(data) or _ {
+        return Err(xerr("Could not open package to list files: {pkg}"))
+    }
+    for ei in 0..arc.entries.len {
+        ent := arc.entries[ei]
+        if !(ent.path == "Payload" || ent.path.ends_with("/Payload")) {
+            continue
+        }
+        content := entry_bytes(data, arc, ent) or e {
+            return Err(e)
+        }
+        stream := payload_stream(content) or e {
+            return Err(e)
+        }
+        entries := parse_cpio(stream)
+        for i in 0..entries.len {
+            print(entries[i].name)
+        }
+    }
+    return
+}
+
+fn cmd_payload_extract(pkg: string, dir: string) -> Result[void, XarError] {
+    data := read_pkg(pkg) or _ {
+        return Err(xerr("cannot open {pkg}"))
+    }
+    arc := parse_xar(data) or _ {
+        return Err(xerr("cannot read {pkg} as a xar archive"))
+    }
+    fs.mkdir_all(dir) or _ {
+        return Err(xerr("cannot create {dir}"))
+    }
+    for ei in 0..arc.entries.len {
+        ent := arc.entries[ei]
+        if !(ent.path == "Payload" || ent.path.ends_with("/Payload")) {
+            continue
+        }
+        content := entry_bytes(data, arc, ent) or e {
+            return Err(e)
+        }
+        stream := payload_stream(content) or e {
+            return Err(e)
+        }
+        cpio_extract(stream, dir) or e {
+            return Err(e)
+        }
+    }
+    return
+}
+
+fn run() -> Result[void, XarError] {
+    argv := os.args()
+    mut cmd := ""
+    mut arg1 := ""
+    mut arg2 := ""
+    mut i := 1
+    for _ in 0..argv.len {
+        if i < 0 || i >= argv.len {
+            break
+        }
+        a := argv[i]
+        if a == "-h" || a == "--help" {
+            print(USAGE)
+            return
+        }
+        if a == "--expand" || a == "--payload-extract" {
+            j := math.sat_add(i, 1)
+            k := math.sat_add(i, 2)
+            if j < 0 || j >= argv.len || k < 0 || k >= argv.len {
+                return Err(xerr("option {a} requires two arguments"))
+            }
+            cmd = a.clone()
+            arg1 = argv[j].clone()
+            arg2 = argv[k].clone()
+            i = math.sat_add(i, 3)
+        } else if a == "--bom" || a == "--payload-files" {
+            j := math.sat_add(i, 1)
+            if j < 0 || j >= argv.len {
+                return Err(xerr("option {a} requires an argument"))
+            }
+            cmd = a.clone()
+            arg1 = argv[j].clone()
+            i = math.sat_add(i, 2)
+        } else {
+            return Err(xerr("unrecognized argument {a}"))
+        }
+    }
+    if cmd == "--expand" {
+        return cmd_expand(arg1, arg2)
+    }
+    if cmd == "--payload-extract" {
+        return cmd_payload_extract(arg1, arg2)
+    }
+    if cmd == "--bom" {
+        return cmd_bom(arg1)
+    }
+    if cmd == "--payload-files" {
+        return cmd_payload_files(arg1)
+    }
+    print(USAGE)
+    return Err(xerr("no command given"))
+}
+
+fn main() {
+    run() or e {
+        switch e {
+            case .Msg(m):
+                eprint("{m}")
+        }
+        os.exit(1)
+    }
+}

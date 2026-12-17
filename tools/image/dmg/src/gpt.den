@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MPL-2.0
+// GPT parsing for the partition discovery step of dmg extraction.
+use std.math
+
+pub const HFS_TYPE: [16]u8 = [
+    0x00, 0x53, 0x46, 0x48, 0x00, 0x00, 0xAA, 0x11,
+    0xAA, 0x11, 0x00, 0x30, 0x65, 0x43, 0xEC, 0xAC,
+]
+
+pub struct GptPart {
+    pub index: int
+    pub first_lba: u64
+    pub last_lba: u64
+    pub name: string
+    pub is_hfs: bool
+}
+
+fn utf16le_name(e: []u8, off: int, max_bytes: int) -> string {
+    mut out := list()
+    mut i := 0
+    for _ in 0..(max_bytes / 2) {
+        pos := math.sat_add(off, math.sat_mul(i, 2))
+        lo := w32(u8_at(e, pos))
+        hi := w32(u8_at(e, math.sat_add(pos, 1)))
+        code := u32((hi << 8) | lo)
+        if code == u32(0) {
+            break
+        }
+        if code < u32(0x80) {
+            out.push(u8(code))
+        } else {
+            out.push('?')
+        }
+        i += 1
+    }
+    return out.raw_str().clone()
+}
+
+pub fn parse_gpt(disk: []u8) -> Result[[..]GptPart, DmgError] {
+    if disk.len < 1024 {
+        return Err(derr("disk image too small for a GPT header"))
+    }
+    hdr := disk[512..1024]
+    if u8_at(hdr, 0) != 'E' || u8_at(hdr, 1) != 'F' || u8_at(hdr, 2) != 'I' || u8_at(hdr, 3) != ' ' {
+        return Err(derr("no GPT header at LBA 1"))
+    }
+    entry_lba := le64(hdr, 72)
+    n := le32(hdr, 80)
+    esize := le32(hdr, 84)
+    if n == u32(0) || n > u32(4096) || esize < u32(128) || esize > u32(4096) {
+        return Err(derr("invalid GPT entry table {n} x {esize}"))
+    }
+    elba := u64_to_int(entry_lba)?
+    count := int(n)
+    size := int(esize)
+    table_off := math.sat_mul(elba, 512)
+    table_len := math.sat_mul(count, size)
+    table_end := math.sat_add(table_off, table_len)
+    if table_off < 0 || table_end < table_off || table_end > disk.len {
+        return Err(derr("GPT entry table out of bounds"))
+    }
+    mut parts := list()
+    for i in 0..count {
+        off := math.sat_add(table_off, math.sat_mul(i, size))
+        end := math.sat_add(off, size)
+        if off < 0 || end < off || end > disk.len {
+            break
+        }
+        e := disk[off..end]
+        if e.len < 16 {
+            continue
+        }
+        mut all_zero := true
+        for j in 0..16 {
+            if u8_at(e, j) != u8(0) {
+                all_zero = false
+                break
+            }
+        }
+        if all_zero {
+            continue
+        }
+        first := le64(e, 32)
+        last := le64(e, 40)
+        name := utf16le_name(e, 56, math.sat_sub(size, 56))
+        parts.push(GptPart{
+            index: math.sat_add(i, 1),
+            first_lba: first,
+            last_lba: last,
+            name: own name,
+            is_hfs: bytes_equal(e[0..16], HFS_TYPE),
+        })
+    }
+    return parts
+}

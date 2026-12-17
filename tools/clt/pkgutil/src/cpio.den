@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: MPL-2.0
+// cpio archive reader (newc 070701/070702 and odc 070707) for pkg payloads.
+use std.fs
+use std.math
+use std.strings
+
+pub struct CpioEntry {
+    pub name: string
+    pub mode: u32
+    pub uid: u32
+    pub gid: u32
+    pub mtime: u32
+    pub ino: u32
+    pub nlink: u32
+    pub size: int
+    pub data_off: int
+}
+
+fn cbyte(b: []u8, idx: int) -> u8 {
+    if idx < 0 || idx >= b.len {
+        return 0
+    }
+    return b[idx]
+}
+
+fn hex_val(c: u8) -> int {
+    if c >= '0' && c <= '9' {
+        return int(c - '0')
+    }
+    if c >= 'a' && c <= 'f' {
+        return int(c - 'a') + 10
+    }
+    if c >= 'A' && c <= 'F' {
+        return int(c - 'A') + 10
+    }
+    return -1
+}
+
+fn parse_hex_field(b: []u8, off: int, width: int) -> u32 {
+    mut v := w32(0)
+    for i in 0..width {
+        d := hex_val(cbyte(b, math.sat_add(off, i)))
+        if d < 0 {
+            return u32(0)
+        }
+        v = (v << 4) | w32(d)
+    }
+    return u32(v)
+}
+
+fn parse_oct_field(b: []u8, off: int, width: int) -> u32 {
+    mut v := w32(0)
+    for i in 0..width {
+        c := cbyte(b, math.sat_add(off, i))
+        if c < '0' || c > '7' {
+            return u32(0)
+        }
+        v = (v << 3) | w32(int(c - '0'))
+    }
+    return u32(v)
+}
+
+fn align4(x: int) -> int {
+    return math.sat_mul(math.sat_add(x, 3) / 4, 4)
+}
+
+fn pad4(x: int) -> int {
+    return math.sat_sub(align4(x), x)
+}
+
+fn pad2(x: int) -> int {
+    return x & 1
+}
+
+pub fn cpio_newc(data: []u8) -> bool {
+    return cbyte(data, 0) == '0' && cbyte(data, 1) == '7' && cbyte(data, 2) == '0' &&
+    cbyte(data, 3) == '7' && cbyte(data, 4) == '0' && cbyte(data, 5) == '1'
+}
+
+pub fn parse_cpio(data: []u8) -> [..]CpioEntry {
+    mut entries := list()
+    if cpio_newc(data) {
+        mut pos := 0
+        for _ in 0..1000000 {
+            if math.sat_add(pos, 110) > data.len {
+                break
+            }
+            name_size := int(parse_hex_field(data, math.sat_add(pos, 94), 8))
+            file_size := int(parse_hex_field(data, math.sat_add(pos, 54), 8))
+            name_start := math.sat_add(pos, 110)
+            name_end := math.sat_add(name_start, name_size)
+            if name_size <= 0 || name_end > data.len {
+                break
+            }
+            name := read_cstr(data, name_start, math.sat_sub(name_end, name_start))
+            data_off := math.sat_add(name_end, pad4(name_end))
+            if name == "TRAILER!!!" {
+                break
+            }
+            entries.push(CpioEntry{
+                name: own name,
+                mode: parse_hex_field(data, math.sat_add(pos, 14), 8),
+                uid: parse_hex_field(data, math.sat_add(pos, 22), 8),
+                gid: parse_hex_field(data, math.sat_add(pos, 30), 8),
+                mtime: parse_hex_field(data, math.sat_add(pos, 46), 8),
+                ino: parse_hex_field(data, math.sat_add(pos, 6), 8),
+                nlink: parse_hex_field(data, math.sat_add(pos, 38), 8),
+                size: file_size,
+                data_off: data_off,
+            })
+            pos = math.sat_add(data_off, align4(file_size))
+        }
+    } else if cbyte(data, 0) == '0' && cbyte(data, 1) == '7' && cbyte(data, 2) == '0' && cbyte(data, 3) == '7' && cbyte(data, 4) == '0' && cbyte(data, 5) == '7' {
+        mut pos := 0
+        for _ in 0..1000000 {
+            if math.sat_add(pos, 76) > data.len {
+                break
+            }
+            name_size := int(parse_oct_field(data, math.sat_add(pos, 59), 6))
+            file_size := int(parse_oct_field(data, math.sat_add(pos, 65), 11))
+            name_start := math.sat_add(pos, 76)
+            name_end := math.sat_add(name_start, name_size)
+            if name_size <= 0 || name_end > data.len {
+                break
+            }
+            name := read_cstr(data, name_start, math.sat_sub(name_end, name_start))
+            if name == "TRAILER!!!" {
+                break
+            }
+            entries.push(CpioEntry{
+                name: own name,
+                mode: parse_oct_field(data, math.sat_add(pos, 18), 6),
+                uid: parse_oct_field(data, math.sat_add(pos, 24), 6),
+                gid: parse_oct_field(data, math.sat_add(pos, 30), 6),
+                mtime: parse_oct_field(data, math.sat_add(pos, 48), 11),
+                ino: parse_oct_field(data, math.sat_add(pos, 12), 6),
+                nlink: parse_oct_field(data, math.sat_add(pos, 36), 6),
+                size: file_size,
+                data_off: name_end,
+            })
+            pos = math.sat_add(name_end, file_size)
+        }
+    }
+    return entries
+}
+
+pub fn cpio_extract(data: []u8, out_dir: string) -> Result[void, XarError] {
+    entries := parse_cpio(data)
+    mut linked := list()
+    mut linked_names := list()
+    for i in 0..entries.len {
+        e := entries[i]
+        rel := e.name
+        if rel.is_empty() || rel == "." {
+            continue
+        }
+        clean := rel.trim_prefix("./")
+        if !is_safe_relpath(clean) {
+            eprint("pkgutil: skipping unsafe path: {rel}")
+            continue
+        }
+        dst := "{out_dir}/{clean}"
+        kind := e.mode & u32(0o170000)
+        if kind == u32(0o040000) {
+            _ := fs.mkdir_all(dst)
+            continue
+        }
+        ensure_parent_dirs(dst)
+        if kind == u32(0o120000) {
+            if e.size > 0 && e.data_off >= 0 && math.sat_add(e.data_off, e.size) <= data.len {
+                target := read_cstr(data, e.data_off, e.size)
+                _ := fs.remove(dst)
+                _ := make_symlink(target.clone(), dst.clone())
+            }
+            continue
+        }
+        if e.nlink > u32(1) && e.size == 0 {
+            mut src := ""
+            for k in 0..linked.len {
+                if linked[k] == e.ino {
+                    src = linked_names[k].clone()
+                    break
+                }
+            }
+            if !src.is_empty() {
+                _ := fs.remove(dst)
+                fs.link(src.clone(), dst.clone()) or _ {
+                    eprint("pkgutil: cannot link {dst} -> {src}")
+                    continue
+                }
+                continue
+            }
+        }
+        start := e.data_off
+        end := math.sat_add(start, e.size)
+        if start < 0 || end < start || end > data.len {
+            eprint("pkgutil: truncated payload entry {rel}")
+            continue
+        }
+        fs.write_bytes(dst.clone(), data[start..end]) or _ {
+            eprint("pkgutil: cannot write {dst}")
+            continue
+        }
+        if e.nlink > u32(1) {
+            linked.push(e.ino)
+            linked_names.push(dst.clone())
+        }
+        m := e.mode & u32(0o7777)
+        if m != u32(0) {
+            _ := fs.set_mode(dst, m)
+        }
+    }
+    return
+}

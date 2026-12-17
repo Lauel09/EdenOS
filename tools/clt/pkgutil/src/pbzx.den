@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MPL-2.0
+// pbzx payload container parser (chunks are normally XZ streams).
+use std.math
+
+fn u8_at(b: []u8, idx: int) -> u8 {
+    if idx < 0 || idx >= b.len {
+        return 0
+    }
+    return b[idx]
+}
+
+pub struct PbzxChunk {
+    pub flags: u32
+    pub data_off: int
+    pub data_len: int
+}
+
+pub fn has_pbzx(data: []u8) -> bool {
+    return u8_at(data, 0) == 'p' && u8_at(data, 1) == 'b' && u8_at(data, 2) == 'z' && u8_at(data, 3) == 'x'
+}
+
+fn pb_be64(data: []u8, off: int) -> u64 {
+    mut v := w64(0)
+    for i in 0..8 {
+        v = (v << 8) | w64(u8_at(data, math.sat_add(off, i)))
+    }
+    return u64(v)
+}
+
+fn pb_be32(data: []u8, off: int) -> u32 {
+    b0 := w32(u8_at(data, off))
+    b1 := w32(u8_at(data, math.sat_add(off, 1)))
+    b2 := w32(u8_at(data, math.sat_add(off, 2)))
+    b3 := w32(u8_at(data, math.sat_add(off, 3)))
+    return u32((b0 << 24) | (b1 << 16) | (b2 << 8) | b3)
+}
+
+pub fn parse_pbzx(data: []u8) -> [..]PbzxChunk {
+    mut chunks := list()
+    if !has_pbzx(data) {
+        return chunks
+    }
+    mut pos := 12
+    for _ in 0..1000000 {
+        if math.sat_add(pos, 12) > data.len {
+            break
+        }
+        clen := pb_be64(data, pos)
+        flags := pb_be32(data, math.sat_add(pos, 8))
+        pos = math.sat_add(pos, 12)
+        if clen > u64(int.MAX) {
+            break
+        }
+        n := int(clen) - 12
+        if n < 0 {
+            break
+        }
+        mut end := math.sat_add(pos, n)
+        if end > data.len {
+            end = data.len
+        }
+        chunks.push(PbzxChunk{flags: flags, data_off: pos, data_len: math.sat_sub(end, pos)})
+        pos = end
+    }
+    return chunks
+}

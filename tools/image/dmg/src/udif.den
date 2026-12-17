@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: MPL-2.0
+// UDIF (koly trailer, mish block tables) parsing and partition extraction.
+use std.fs
+use std.io
+use std.math
+
+pub const SECTOR: int = 512
+
+pub struct Koly {
+    pub data_fork_offset: u64
+    pub data_fork_length: u64
+    pub xml_offset: u64
+    pub xml_length: u64
+    pub sector_count: u64
+}
+
+pub struct MishRun {
+    pub kind: u32
+    pub sector: u64
+    pub count: u64
+    pub comp_off: u64
+    pub comp_len: u64
+}
+
+pub struct Partition {
+    pub index: int
+    pub name: string
+    pub id: string
+    pub first_sector: u64
+    pub sector_count: u64
+    pub data_offset: u64
+    pub runs: [..]MishRun
+}
+
+pub fn has_koly(data: []u8) -> bool {
+    if data.len < 512 {
+        return false
+    }
+    start := data.len - 512
+    t := data[start..]
+    return u8_at(t, 0) == 'k' && u8_at(t, 1) == 'o' && u8_at(t, 2) == 'l' && u8_at(t, 3) == 'y'
+}
+
+pub fn parse_koly(data: []u8) -> Result[Koly, DmgError] {
+    if data.len < 512 {
+        return Err(derr("file shorter than the 512-byte koly trailer"))
+    }
+    start := data.len - 512
+    t := data[start..]
+    if u8_at(t, 0) != 'k' || u8_at(t, 1) != 'o' || u8_at(t, 2) != 'l' || u8_at(t, 3) != 'y' {
+        return Err(derr("missing koly trailer"))
+    }
+    ver := be32(t, 4)
+    hdr := be32(t, 8)
+    if ver != u32(4) {
+        return Err(derr("unsupported koly version {ver}"))
+    }
+    if hdr != u32(512) {
+        return Err(derr("unexpected koly header size {hdr}"))
+    }
+    return Koly{
+        data_fork_offset: be64(t, 24),
+        data_fork_length: be64(t, 32),
+        xml_offset: be64(t, 216),
+        xml_length: be64(t, 224),
+        sector_count: be64(t, 492),
+    }
+}
+
+pub fn plist_bytes(data: []u8, k: Koly) -> Result[[..]u8, DmgError] {
+    start := u64_to_int(k.xml_offset)?
+    len := u64_to_int(k.xml_length)?
+    end := math.sat_add(start, len)
+    if start < 0 || len < 0 || end < start || end > data.len {
+        return Err(derr("XML plist range out of bounds"))
+    }
+    mut out := list()
+    out.reserve(len)
+    for i in start..end {
+        out.push(data[i])
+    }
+    return out
+}
+
+pub fn parse_mish(raw: []u8, index: int, name: string, id: string) -> Result[Partition, DmgError] {
+    if raw.len < 204 {
+        return Err(derr("blkx {id} shorter than the 204-byte mish header"))
+    }
+    if u8_at(raw, 0) != 'm' || u8_at(raw, 1) != 'i' || u8_at(raw, 2) != 's' || u8_at(raw, 3) != 'h' {
+        return Err(derr("blkx {id} missing mish signature"))
+    }
+    first := be64(raw, 8)
+    scount := be64(raw, 16)
+    data_off := be64(raw, 24)
+    n := be32(raw, 200)
+    cap := math.sat_sub(raw.len, 204) / 40
+    if int(n) > cap {
+        return Err(derr("blkx {id} chunk count {n} exceeds table size"))
+    }
+    mut runs := list()
+    mut i := 0
+    for _ in 0..int(n) {
+        off := math.sat_add(204, math.sat_mul(i, 40))
+        kind := be32(raw, off)
+        if kind == u32(0xFFFFFFFF) {
+            break
+        }
+        if kind != u32(0x7FFFFFFE) {
+            runs.push(MishRun{
+                kind: kind,
+                sector: be64(raw, math.sat_add(off, 8)),
+                count: be64(raw, math.sat_add(off, 16)),
+                comp_off: be64(raw, math.sat_add(off, 24)),
+                comp_len: be64(raw, math.sat_add(off, 32)),
+            })
+        }
+        i += 1
+    }
+    return Partition{
+        index: index,
+        name: name.clone(),
+        id: id.clone(),
+        first_sector: first,
+        sector_count: scount,
+        data_offset: data_off,
+        runs: own runs,
+    }
+}
+
+fn zero_chunk(n: int) -> [..]u8 {
+    mut z := list()
+    z.reserve(n)
+    for _ in 0..n {
+        z.push(0)
+    }
+    return z
+}
+
+pub fn output_len(p: Partition) -> Result[int, DmgError] {
+    sectors := u64_to_int(p.sector_count)?
+    return math.sat_mul(sectors, SECTOR)
+}
+
+fn run_bytes(data: []u8, k: Koly, p: Partition, r: MishRun) -> Result[[..]u8, DmgError] {
+    want_sectors := u64_to_int(r.count)?
+    want := math.sat_mul(want_sectors, SECTOR)
+    if r.kind == u32(0) || r.kind == u32(2) {
+        return zero_chunk(want)
+    }
+    base := u64_to_int(k.data_fork_offset)?
+    moff := u64_to_int(p.data_offset)?
+    coff := u64_to_int(r.comp_off)?
+    clen := u64_to_int(r.comp_len)?
+    start := math.sat_add(math.sat_add(base, moff), coff)
+    end := math.sat_add(start, clen)
+    if start < 0 || clen < 0 || end < start || end > data.len {
+        return Err(derr("blkx {p.id} run data out of bounds"))
+    }
+    src := data[start..end]
+    if r.kind == u32(1) {
+        if clen != want {
+            return Err(derr("blkx {p.id} raw run size {clen} != {want}"))
+        }
+        mut copy := list()
+        copy.reserve(clen)
+        copy.append(src)
+        return copy
+    }
+    if r.kind == u32(0x80000004) {
+        return adc_decode(src, want)
+    }
+    if r.kind == u32(0x80000005) {
+        out := inflate_zlib(src) or _ {
+            return Err(derr("blkx {p.id} zlib run failed to inflate"))
+        }
+        if out.len != want {
+            return Err(derr("blkx {p.id} zlib run inflated to {out.len} != {want}"))
+        }
+        return out
+    }
+    if r.kind == u32(0x80000007) {
+        out := lzfse_decode(src, want) or e {
+            switch e {
+                case .Msg(m):
+                    return Err(derr("blkx {p.id} lzfse run failed: {m}"))
+            }
+        }
+        if out.len != want {
+            return Err(derr("blkx {p.id} lzfse run decoded to {out.len} != {want}"))
+        }
+        return out
+    }
+    return Err(derr("blkx {p.id} unsupported run type {r.kind:x}"))
+}
+
+fn write_zeros(mut out: io.Stream, n: int) -> Result[void, DmgError] {
+    mut left := n
+    for _ in 0..1000000 {
+        if left <= 0 {
+            break
+        }
+        take := if left < 65536 then left else 65536
+        out.write_all(zero_chunk(take)) or _ {
+            return Err(derr("write failed"))
+        }
+        left = math.sat_sub(left, take)
+    }
+    return
+}
+
+fn sorted_run_indices(runs: []MishRun) -> [..]int {
+    mut idxs := list()
+    idxs.reserve(runs.len)
+    for i in 0..runs.len {
+        idxs.push(i)
+    }
+    for i in 1..idxs.len {
+        mut j := i
+        for _ in 0..idxs.len {
+            if j <= 0 || j >= idxs.len {
+                break
+            }
+            prev := math.sat_sub(j, 1)
+            if prev < 0 || prev >= idxs.len {
+                break
+            }
+            ia := idxs[prev]
+            ib := idxs[j]
+            if ia >= 0 && ia < runs.len && ib >= 0 && ib < runs.len {
+                if runs[ia].sector > runs[ib].sector {
+                    idxs.swap(prev, j)
+                    j = prev
+                } else {
+                    break
+                }
+            } else {
+                break
+            }
+        }
+    }
+    return idxs
+}
+
+pub fn extract_partition(data: []u8, k: Koly, p: Partition, path: string) -> Result[void, DmgError] {
+    total := output_len(p)?
+    mut out := fs.create(path) or _ {
+        return Err(derr("cannot create {path}"))
+    }
+    order := sorted_run_indices(p.runs)
+    mut pos := 0
+    for oi in 0..order.len {
+        ri := order[oi]
+        if ri < 0 || ri >= p.runs.len {
+            continue
+        }
+        r := p.runs[ri]
+        sec := u64_to_int(r.sector)?
+        start := math.sat_mul(sec, SECTOR)
+        if start < pos {
+            return Err(derr("blkx {p.id} overlapping runs"))
+        }
+        if start > total {
+            return Err(derr("blkx {p.id} run past partition end"))
+        }
+        write_zeros(mut out, math.sat_sub(start, pos)) or e {
+            return Err(e)
+        }
+        buf := run_bytes(data, k, p, r) or e {
+            return Err(e)
+        }
+        out.write_all(buf) or _ {
+            return Err(derr("write failed"))
+        }
+        pos = math.sat_add(start, buf.len)
+    }
+    if pos < total {
+        write_zeros(mut out, math.sat_sub(total, pos)) or e {
+            return Err(e)
+        }
+    }
+    out.close() or _ {
+        return Err(derr("close failed"))
+    }
+    return
+}
+
+pub fn read_sectors(data: []u8, k: Koly, parts: []Partition, first: u64, count: u64) -> Result[[..]u8, DmgError] {
+    fsec := u64_to_int(first)?
+    nsec := u64_to_int(count)?
+    total := math.sat_mul(nsec, SECTOR)
+    mut win := zero_chunk(total)
+    base := math.sat_mul(fsec, SECTOR)
+    for pi in 0..parts.len {
+        p := parts[pi]
+        for ri in 0..p.runs.len {
+            r := p.runs[ri]
+            psec := u64_to_int(p.first_sector)?
+            rsec := u64_to_int(r.sector)?
+            rcnt := u64_to_int(r.count)?
+            abs_start := math.sat_mul(math.sat_add(psec, rsec), SECTOR)
+            abs_end := math.sat_add(abs_start, math.sat_mul(rcnt, SECTOR))
+            win_end := math.sat_add(base, total)
+            lo := if abs_start > base then abs_start else base
+            hi := if abs_end < win_end then abs_end else win_end
+            if lo >= hi {
+                continue
+            }
+            buf := run_bytes(data, k, p, r) or e {
+                return Err(e)
+            }
+            src_off := math.sat_sub(lo, abs_start)
+            dst_off := math.sat_sub(lo, base)
+            n := math.sat_sub(hi, lo)
+            if src_off < 0 || dst_off < 0 || n < 0 || math.sat_add(src_off, n) > buf.len || math.sat_add(dst_off, n) > win.len {
+                continue
+            }
+            for i in 0..n {
+                di := math.sat_add(dst_off, i)
+                si := math.sat_add(src_off, i)
+                if di >= 0 && di < win.len && si >= 0 && si < buf.len {
+                    win[di] = buf[si]
+                }
+            }
+        }
+    }
+    return win
+}
