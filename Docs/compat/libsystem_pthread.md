@@ -54,6 +54,21 @@ facts.
   semaphore names and timeouts, fork (atfork traces, TSD at exit vs _exit,
   read lock across fork, pending cancel), the cancellation state machine,
   stack edges, naming/sigmask, misc SPI and the next dlsym tranche.
+- tools/tests/C315-probe.c: the breadth-14 layer - attr create-time FIFO
+  effects and the QoS set/get matrix, mutex static initializers, prioceiling
+  under lock and cross-thread, process-shared mutex/rwlock/cond handshakes
+  across fork, cond relative-timeout matrix (sub-forked: a negative tv_sec
+  blocks the host), signal-interrupted timedwait, three-waiter broadcast,
+  key exhaustion and destructor chains, 1000-deep cleanup, cleanup re-entry,
+  cancel during cleanup, QoS main class, role setters from a worker, override
+  on main/zombie and out-of-order end, semaphore 63/255-char names, double
+  close, value reuse, fork inheritance, posix_spawn/exec from threads, atfork
+  lock trace (shared memory, parent and child separately), the cancellation
+  point matrix (mutex/cond/sem/read/nanosleep) with join$NOCANCEL and
+  join contrast, stack containment intro and frame decode, custom stack,
+  getname buffer sizes, UTF-8 names, sigwait with an empty set, pthread_kill
+  on a zombie, cpu_number, self_is_exiting in a cleanup handler, concurrency,
+  cwd SPI, mach-thread mapping and dlsym tranche 9.
 
 ## Pinned facts (C262 host golden)
 - pthread_getname_np(main) is empty; setname with a >63 char name fails and
@@ -324,6 +339,78 @@ facts.
 - dlsym: of the 51 names in the dg8 tranche only __pthread_workqueue_setkill
   resolves on the host; guest-extra symbols are reported KNOWN.
 
+## Export surface survey (C315)
+- Host libsystem_pthread.dylib exports 208 C symbols (nm). The
+  CommandLineTools SDK ships no .tbd stub for this dylib, so the host dylib
+  is the reference for the export rank.
+- The guest dylib exports all 208 host names and 2 more
+  (pthread_joiner_wake, pthread_workqueue_has_workerfunction): guest-extra
+  symbols are FREEDOM, permitted.
+
+## Pinned facts (C315 host golden)
+- attr: EXPLICIT_SCHED + FIFO + priority 47 creates a thread with policy 4
+  and priority 47; setguardsize(SIZE_MAX) is EINVAL; setstackaddr(NULL) makes
+  getstack return NULL with a positive size. QoS attr with relative priority 1
+  reads back class 0 rp 0 for every class (valid or not); with -1 the class
+  round-trips and rp is -1.
+- mutex: RECURSIVE/ERRORCHECK static initializers behave like their attr
+  forms (recursive extra unlock EPERM, ERRORCHECK relock EDEADLK, extra
+  unlock EPERM); 50 recursive relocks/unlocks are fine; prioceiling can be
+  set while the mutex is locked by self or by another thread; a
+  PROCESS_SHARED mutex held by the parent is EBUSY-trylock in the child,
+  unlockable there and lockable after.
+- rwlock: a PROCESS_SHARED read lock held by the parent is EBUSY-trywrlock in
+  the child, but the child rdlock/unlock succeed; 10-deep read recursion.
+- cond: relative timedwait {0,0} and 1 ms are ETIMEDOUT, nsec 1e9 and -1 are
+  EINVAL, and a negative tv_sec blocks (killed after 1 s); a SIGALRM during an
+  absolute timedwait returns 0, not EINTR; broadcast woke all 3 waiters; a
+  PROCESS_SHARED cond timedwait in a fork child is ETIMEDOUT;
+  signal_thread_np on an exited thread is 0.
+- once/key: a once function that calls another once runs both; deleted key
+  ids are reused; exhaustion ends in EAGAIN; a destructor chain A->B->A runs
+  the destructor 4 times for each key.
+- cleanup: 1001 handlers at recursion depth 1000 run LIFO on pop(1); pop(0)
+  runs none; a handler that pushes and pops another runs 2 total; pthread_exit
+  runs the chain; a cancel delivered by testcancel inside a handler runs 3.
+- QoS: main is class 33, a worker defaults to 21, qos_class_main() equals the
+  main thread's class; an override started on main from a worker succeeds and
+  ends 0; all four role setters from a worker return 0; max_parallelism is
+  positive for every class; an UNSPECIFIED override on self is NULL;
+  out-of-order override end returns 0; set_qos_class_np on a zombie is EPERM
+  and an override on it is NULL.
+- sem: 63- and 255-char names are ENAMETOOLONG; the second sem_close is -1;
+  10 posts then 10 waits all succeed and the 11th trywait is EAGAIN; after
+  unlink the open handle still works and a reopen is ENOENT, a fresh create
+  starts at 0; O_EXCL without O_CREAT is ENOENT; mode 0 works; unlink of a
+  missing name is ENOENT.
+- fork: the parent sees atfork prepare then parent, the child sees prepare
+  then child; the child handler finds the mutex still held (trylock EBUSY) and
+  unlocks it; posix_spawn from a thread exits 7, exec from a thread exits 5;
+  __is_threaded is 0 in a fork child and 1 in the parent (same as
+  pthread_is_threaded_np).
+- cancel: mutex_lock is not a cancel point (the victim is not canceled);
+  cond_wait, sem_wait, read and nanosleep are (canceled, cleanup ran); a
+  deferred cancel of a thread with no cancel point stays pending and the
+  thread is not canceled; an async cancel of a thread looping in usleep is
+  delivered with cleanup; pthread_join$NOCANCEL returns 0 for a joiner with a
+  pending cancel (joiner not canceled, victim joined, second join ESRCH),
+  while a plain join is canceled at the join point.
+- stack: the main stack contains its top and whole range, not below it or
+  heap memory; frame decode yields non-zero next frame and return address at
+  3 depths; a custom 8-page mmap stack is used exactly; stack introspection on
+  a zombie works.
+- naming: getname with size 0 and 1 return 0, size 2 yields "a"; UTF-8
+  names round-trip; a worker's name is empty.
+- sigmask: sigwait with an empty set is EINVAL; a process-directed SIGUSR1 is
+  consumed by sigwait (30); pthread_kill on a zombie is ESRCH.
+- misc: cpu_number is in range; self_is_exiting is 0 normally and 1 inside a
+  pthread_exit cleanup handler; concurrency defaults >= 0, set 3 reads 3, -2
+  is EINVAL; chdir_np("") is -1/ENOENT, fchdir_np on a dir fd is 0; a zombie's
+  mach thread port is valid and maps back to it, its threadid is > 0;
+  cpu_number(NULL) is EINVAL.
+- dlsym tranche 9: every listed host name resolves (48 names, from
+  _pthread_atfork_prepare through __unix_conforming).
+
 ## Results
 - C166: 1012 checks, 0 diffs, no library change.
 - C262: 246 checks, 0 diffs, no library change (r1 195 checks and r2 246
@@ -348,3 +435,8 @@ facts.
   in fleet/test-results/C310.md; r1's 3 diffs were CPU-count-dependent
   parallelism counts, now pinned as > 0). Facts above are from the C310 host
   golden 40025d42.
+- C315: 438 checks, 0 diffs, no library change (warm PASS run by BULKTEST3
+  in fleet/test-results/C315.md; r1's single diff ms9.exiting_in_handler
+  was the stale baseline dylib with the pthread_self_is_exiting_np stub, not
+  a source bug - the request overlays the current dylib bbb2f2e0). Facts
+  above are from the C315 host golden 7f3d78ac.
