@@ -9,8 +9,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSObject.h>
 #import <Foundation/NSEnumerator.h>
 #import <Foundation/NSZone.h>
+#import <Foundation/NSPointerFunctions.h>
 
-@class NSArray, NSMapTable;
+@class NSArray, NSDictionary, NSMapTable;
 
 typedef struct {
     NSMapTable *table;
@@ -43,6 +44,7 @@ typedef struct {
 
 + mapTableWithStrongToStrongObjects;
 + mapTableWithStrongToWeakObjects;
++ mapTableWithKeyOptions:(NSPointerFunctionsOptions)keyOptions valueOptions:(NSPointerFunctionsOptions)valueOptions;
 + mapTableWithWeakToStrongObjects;
 + mapTableWithWeakToWeakObjects;
 
@@ -52,6 +54,8 @@ typedef struct {
 + weakToWeakObjectsMapTable;
 
 - objectForKey:key;
+- (NSUInteger)count;
+- (NSDictionary *)dictionaryRepresentation;
 - (void)removeObjectForKey:key;
 - (void)setObject:object forKey:key;
 

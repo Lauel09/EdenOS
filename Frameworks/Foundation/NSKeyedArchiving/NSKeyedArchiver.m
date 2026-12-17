@@ -133,60 +133,46 @@ static NSMapTable *_globalNameToClass=NULL;
    _outputFormat=format;
 }
 
--(void)encodeBool:(BOOL)value forKey:(NSString *)key {
-   if(_pass==0)
-    return;
+-(void)_encodePlistValue:value forKey:(NSString *)key {
+   if (_pass == 0)
+      [_plistStack addObject:_top];
+   _pass++;
+   [[_plistStack lastObject] setObject:value forKey:key];
+   _pass--;
+   if (_pass == 0)
+      [_plistStack removeLastObject];
+}
 
-   [[_plistStack lastObject] setObject:[NSNumber numberWithBool:value] forKey:key];
+-(void)encodeBool:(BOOL)value forKey:(NSString *)key {
+   [self _encodePlistValue:[NSNumber numberWithBool:value] forKey:key];
 }
 
 -(void)encodeInt:(int)value forKey:(NSString *)key {
-   if(_pass==0)
-    return;
-
-   [[_plistStack lastObject] setObject:[NSNumber numberWithInt:value] forKey:key];
+   [self _encodePlistValue:[NSNumber numberWithInt:value] forKey:key];
 }
 
 -(void)encodeInteger:(NSInteger)value forKey:(NSString *)key {
-    if(_pass==0)
-        return;
-    
-    [[_plistStack lastObject] setObject:[NSNumber numberWithInteger:value] forKey:key];
+   [self _encodePlistValue:[NSNumber numberWithInteger:value] forKey:key];
 }
 
 -(void)encodeInt32:(int32_t)value forKey:(NSString *)key {
-   if(_pass==0)
-    return;
-
-   [[_plistStack lastObject] setObject:[NSNumber numberWithInt:value] forKey:key];
+   [self _encodePlistValue:[NSNumber numberWithInt:value] forKey:key];
 }
 
 -(void)encodeInt64:(int64_t)value forKey:(NSString *)key {
-   if(_pass==0)
-    return;
-
-   [[_plistStack lastObject] setObject:[NSNumber numberWithLongLong:value] forKey:key];
+   [self _encodePlistValue:[NSNumber numberWithLongLong:value] forKey:key];
 }
 
 -(void)encodeFloat:(float)value forKey:(NSString *)key {
-   if(_pass==0)
-    return;
-
-   [[_plistStack lastObject] setObject:[NSNumber numberWithFloat:value] forKey:key];
+   [self _encodePlistValue:[NSNumber numberWithFloat:value] forKey:key];
 }
 
 -(void)encodeDouble:(double)value forKey:(NSString *)key {
-   if(_pass==0)
-    return;
-
-   [[_plistStack lastObject] setObject:[NSNumber numberWithDouble:value] forKey:key];
+   [self _encodePlistValue:[NSNumber numberWithDouble:value] forKey:key];
 }
 
 -(void)encodeBytes:(const uint8_t *)ptr length:(NSUInteger)length forKey:(NSString *)key {
-   if(_pass==0)
-    return;
-   
-   [[_plistStack lastObject] setObject:[NSData dataWithBytes:ptr length:length] forKey:key];
+   [self _encodePlistValue:[NSData dataWithBytes:ptr length:length] forKey:key];
 }
 
 

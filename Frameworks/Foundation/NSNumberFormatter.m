@@ -611,6 +611,8 @@ static void extractFormat(NSString *format,
 }
 
 -(NSString *)decimalSeparator {
+   if(_numberStyle==NSNumberFormatterSpellOutStyle)
+    return nil;
    return _decimalSeparator;
 }
 
@@ -639,6 +641,8 @@ static void extractFormat(NSString *format,
 }
 
 -(NSString *)groupingSeparator {
+   if(_numberStyle==NSNumberFormatterSpellOutStyle)
+    return nil;
    if(_groupingSeparator==nil){
     NSString *check=[_locale objectForKey:NSLocaleGroupingSeparator];
 
@@ -847,6 +851,10 @@ static void extractFormat(NSString *format,
 -(void)setMaximumFractionDigits:(NSUInteger)value {
    _customMaximumFractionDigits=YES;
    _maximumFractionDigits=value;
+   if(_minimumFractionDigits>value){
+    _minimumFractionDigits=value;
+    _customMinimumFractionDigits=YES;
+   }
 }
 
 -(void)setMaximumIntegerDigits:(NSUInteger)value {
@@ -873,6 +881,10 @@ static void extractFormat(NSString *format,
 -(void)setMinimumFractionDigits:(NSUInteger)value {
    _customMinimumFractionDigits=YES;
    _minimumFractionDigits=value;
+   if(_maximumFractionDigits<value){
+    _maximumFractionDigits=value;
+    _customMaximumFractionDigits=YES;
+   }
 }
 
 -(void)setMinimumIntegerDigits:(NSUInteger)value {

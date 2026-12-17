@@ -124,12 +124,26 @@ static int32_t A8ICUOptions(NSRegularExpressionOptions options) {
     if (chars == NULL) return result;
     UErrorCode status = U_ZERO_ERROR;
     uregex_setText((URegularExpression *)_internal, chars, (int32_t)length, &status);
-    int32_t start = (int32_t)range.location;
+    int32_t regionStart = (int32_t)range.location;
+    int32_t start = regionStart;
     int32_t end = start + (int32_t)range.length;
-    while (!U_FAILURE(status) && uregex_find((URegularExpression *)_internal, start, &status)) {
+    uregex_setRegion((URegularExpression *)_internal, start, end, &status);
+    uregex_useTransparentBounds((URegularExpression *)_internal, (options & NSMatchingWithTransparentBounds) ? true : false, &status);
+    uregex_useAnchoringBounds((URegularExpression *)_internal, (options & NSMatchingWithoutAnchoringBounds) ? false : true, &status);
+    BOOL anchored = (options & NSMatchingAnchored) != 0;
+    /* uregex_find(re, pos) restarts at pos and drops the region settings,
+       so position the matcher with reset (which keeps the region) and
+       iterate with findNext, which honours it. ICU: uregex.h. */
+    uregex_reset((URegularExpression *)_internal, start, &status);
+    while (!U_FAILURE(status) &&
+           uregex_findNext((URegularExpression *)_internal, &status)) {
         int32_t ms = uregex_start((URegularExpression *)_internal, 0, &status);
         int32_t me = uregex_end((URegularExpression *)_internal, 0, &status);
-        if (U_FAILURE(status) || me > end) break;
+        if (U_FAILURE(status) || ms >= end) break;
+        /* A match that runs past the region end is clipped to it, not
+           dropped (host: [0-9]+ over "a12b345" region {1,4}). */
+        if (me > end) me = end;
+        if (anchored && ms != regionStart) break;
         int32_t groups = uregex_groupCount((URegularExpression *)_internal, &status);
         NSUInteger rangeCount = (groups > 0) ? (NSUInteger)groups + 1 : 1;
         NSRange *ranges = (NSRange *)malloc(sizeof(NSRange) * rangeCount);

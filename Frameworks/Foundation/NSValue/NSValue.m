@@ -102,6 +102,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return NSBytesEqual(selfData,otherData,size);
 }
 
+-(NSUInteger)hash {
+   const char *type=[self objCType];
+   NSUInteger    size,alignment,i;
+   unsigned char *data;
+   NSUInteger    result=0;
+
+   NSGetSizeAndAlignment(type,&size,&alignment);
+   data=__builtin_alloca(size);
+   [self getValue:data];
+   for(i=0;i<size;i++)
+    result=result*31+data[i];
+   return result;
+}
+
 -(void)getValue:(void *)value {
    NSInvalidAbstractInvocation();
 }

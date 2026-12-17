@@ -443,7 +443,7 @@ NSString *const NSUndefinedKeyException = @"NSUnknownKeyException";
 
 - (id)valueForKeyPath:(NSString*)keyPath {
 
-   NSString* firstPart, *rest;
+   NSString* firstPart=nil, *rest=nil;
    [keyPath _KVC_partBeforeDot:&firstPart afterDot:&rest];
 
 	if(rest) {
@@ -456,7 +456,7 @@ NSString *const NSUndefinedKeyException = @"NSUnknownKeyException";
 
 -(void)setValue:(id)value forKeyPath:(NSString *)keyPath {
 
-   NSString* firstPart, *rest;
+   NSString* firstPart=nil, *rest=nil;
    [keyPath _KVC_partBeforeDot:&firstPart afterDot:&rest];
 
 	if(rest) {
@@ -527,7 +527,7 @@ NSString *const NSUndefinedKeyException = @"NSUnknownKeyException";
 
 -(id)mutableArrayValueForKeyPath:(id)keyPath
 {
-	NSString* firstPart, *rest;
+	NSString* firstPart=nil, *rest=nil;
 	[keyPath _KVC_partBeforeDot:&firstPart afterDot:&rest];
 	if(rest)
 		return [[self valueForKeyPath:firstPart] valueForKeyPath:rest];
@@ -542,7 +542,7 @@ NSString *const NSUndefinedKeyException = @"NSUnknownKeyException";
 
 -(id)mutableSetValueForKeyPath:(id)keyPath
 {
-	NSString* firstPart, *rest;
+	NSString* firstPart=nil, *rest=nil;
 	[keyPath _KVC_partBeforeDot:&firstPart afterDot:&rest];
 	if(rest)
 		return [[self valueForKeyPath:firstPart] mutableSetValueForKeyPath:rest];
@@ -560,7 +560,7 @@ NSString *const NSUndefinedKeyException = @"NSUnknownKeyException";
 
 -(id)mutableOrderedSetValueForKeyPath:(id)keyPath
 {
-	NSString* firstPart, *rest;
+	NSString* firstPart=nil, *rest=nil;
 	[keyPath _KVC_partBeforeDot:&firstPart afterDot:&rest];
 	if(rest)
 		return [[self valueForKeyPath:firstPart] mutableOrderedSetValueForKeyPath:rest];

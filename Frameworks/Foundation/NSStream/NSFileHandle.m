@@ -105,6 +105,18 @@ NSString * const NSFileHandleOperationException = @"NSFileHandleOperationExcepti
    return [[self concreteSubclass] fileHandleForUpdatingAtPath:path];
 }
 
++fileHandleForReadingFromURL:(NSURL *)url error:(NSError **)error {
+   return [[self concreteSubclass] fileHandleForReadingFromURL:url error:error];
+}
+
++fileHandleForWritingToURL:(NSURL *)url error:(NSError **)error {
+   return [[self concreteSubclass] fileHandleForWritingToURL:url error:error];
+}
+
++fileHandleForUpdatingURL:(NSURL *)url error:(NSError **)error {
+   return [[self concreteSubclass] fileHandleForUpdatingURL:url error:error];
+}
+
 +fileHandleWithNullDevice {
    return [[self concreteSubclass] fileHandleWithNullDevice];
 }

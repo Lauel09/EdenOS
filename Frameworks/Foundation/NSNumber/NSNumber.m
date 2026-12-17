@@ -378,15 +378,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 +(NSNumber *)numberWithUnsignedChar:(unsigned char)value {
-   return [self numberWithShort:(short)value];
+   return [[[self allocWithZone:NULL] initWithUnsignedChar:value] autorelease];
 }
 
 +(NSNumber *)numberWithUnsignedShort:(unsigned short)value {
-   return [self numberWithInt:(int)value];
+   return [[[self allocWithZone:NULL] initWithUnsignedShort:value] autorelease];
 }
 
 +(NSNumber *)numberWithUnsignedInt:(unsigned int)value {
-   return [self numberWithLongLong:(long long)value];
+   return [[[self allocWithZone:NULL] initWithUnsignedInt:value] autorelease];
 }
 
 +(NSNumber *)numberWithUnsignedLong:(unsigned long)value {

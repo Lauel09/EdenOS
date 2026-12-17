@@ -18,6 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <locale.h>
 #include <unicode/uloc.h>
 #include <unicode/ucurr.h>
+#include <unicode/uenum.h>
 #include <unicode/unum.h>
 #include <unicode/ustring.h>
 #include <string.h>
@@ -216,15 +217,13 @@ static NSLocale *_sharedCurrentLocale = nil;
 }
 
 +(NSArray *)availableLocaleIdentifiers {
-   /* Identifiers this build can construct locale data for (via the host
-      libc localeconv path in -initWithLocaleIdentifier:). */
-   return [NSArray arrayWithObjects:
-      @"en_US", @"en_GB", @"en_IN", @"en_CA", @"en_AU", @"de_DE", @"fr_FR",
-      @"ja_JP", @"es_ES", @"it_IT", @"pt_BR", @"nl_NL", @"sv_SE", @"ko_KR",
-      @"zh_CN", @"zh_TW", @"ru_RU", @"pl_PL", @"da_DK", @"fi_FI", @"nb_NO",
-      @"tr_TR", @"cs_CZ", @"hu_HU", @"el_GR", @"he_IL", @"ar_SA", @"hi_IN",
-      @"th_TH", @"id_ID", @"ms_MY", @"vi_VN", @"uk_UA", @"ro_RO", @"bg_BG",
-      @"hr_HR", @"sk_SK", @"sl_SI", @"et_EE", @"lv_LV", @"lt_LT", nil];
+   /* Every locale this build's ICU data can construct (host: 1034 ids). */
+   NSMutableArray *result=[NSMutableArray array];
+   int32_t i=0;
+   const char *ident;
+   while((ident=uloc_getAvailable(i++)) != NULL)
+      [result addObject:[NSString stringWithUTF8String:ident]];
+   return result;
 }
 
 +(NSString *)canonicalLocaleIdentifierFromString:(NSString *)string {
@@ -308,6 +307,10 @@ static NSDictionary *EdenLocaleSuffixPairs(NSString *suffix) {
       if ([key isEqual:NSLocaleCalendar]) {
          if ([value isKindOfClass:[NSCalendar class]])
             value=[value calendarIdentifier];
+         /* Gregorian is the default calendar: Apple omits it (host
+            probe out/F167/qprobe fromComps=[fr_CA]). */
+         if ([value isEqualToString:@"gregorian"])
+            continue;
          [result appendFormat:@"@calendar=%@", value];
       } else {
          [result appendFormat:@"@%@=%@", [key lowercaseString], value];
@@ -335,8 +338,17 @@ static NSDictionary *EdenLocaleSuffixPairs(NSString *suffix) {
 }
 
 +(NSArray *)ISOCurrencyCodes {
-   NSUnimplementedMethod();
-   return 0;
+   UErrorCode status=U_ZERO_ERROR;
+   UEnumeration *all=ucurr_openISOCurrencies(UCURR_ALL,&status);
+   NSMutableArray *result=[NSMutableArray array];
+   const char *code;
+   int32_t length;
+   if(U_SUCCESS(status) && all != NULL) {
+      while((code=uenum_next(all,&length,&status)) != NULL)
+         [result addObject:[NSString stringWithUTF8String:code]];
+      uenum_close(all);
+   }
+   return result;
 }
 
 +(NSArray *)commonISOCurrencyCodes {
@@ -369,6 +381,8 @@ static NSDictionary *EdenLocaleSuffixPairs(NSString *suffix) {
 		[localeInfo setObject:parsed.country forKey:NSLocaleCountryCode];
 	if (parsed.script != nil)
 		[localeInfo setObject:parsed.script forKey:NSLocaleScriptCode];
+	if ([parsed.variants count] > 0)
+		[localeInfo setObject:[parsed.variants componentsJoinedByString:@"_"] forKey:NSLocaleVariantCode];
 	
 	if([[self class] respondsToSelector:@selector(_platformLocaleAdditionalDescriptionForIdentifier:)]) {
 		// Use any platform specific method to fill the locale info if one is defined
@@ -465,6 +479,12 @@ static NSDictionary *EdenLocaleSuffixPairs(NSString *suffix) {
 	}
 	if ([localeInfo objectForKey:NSLocaleCollationIdentifier] == nil)
 		[localeInfo setObject:@"standard" forKey:NSLocaleCollationIdentifier];
+	/* Apple's data uses the narrow yen sign where ICU has the fullwidth one
+	   (host probe out/F167/locprobe2: ja_JP and zh_CN both U+00A5). */
+	if ([[localeInfo objectForKey:NSLocaleCurrencySymbol] isEqualToString:@"\uffe5"])
+		[localeInfo setObject:@"\u00a5" forKey:NSLocaleCurrencySymbol];
+	if ([localeInfo objectForKey:NSLocaleCurrencySymbol] == nil)
+		[localeInfo setObject:@"\u00a4" forKey:NSLocaleCurrencySymbol];
 	if ([localeInfo objectForKey:NSLocaleMeasurementSystem] == nil &&
 	    parsed.country != nil) {
 		/* host probe: US -> U.S., GB -> U.K., metric countries -> Metric */
@@ -498,6 +518,16 @@ static NSDictionary *EdenLocaleSuffixPairs(NSString *suffix) {
    return [self retain];
 }
 
+-(BOOL)isEqual:other {
+   if (self == other) return YES;
+   if (![other isKindOfClass:[NSLocale class]]) return NO;
+   return [[self localeIdentifier] isEqual:[other localeIdentifier]];
+}
+
+-(NSUInteger)hash {
+   return [[self localeIdentifier] hash];
+}
+
 -(NSString *)localeIdentifier {
    return [_locale objectForKey:NSLocaleIdentifier];
 }
@@ -507,20 +537,31 @@ static NSDictionary *EdenLocaleSuffixPairs(NSString *suffix) {
 }
 
 -(NSString *)displayNameForKey:key value:value {
-   /* Host-pinned (F155 locale3) en_US display names. */
    if ([value isKindOfClass:[NSString class]]) {
+      NSString *lang = [_locale objectForKey:NSLocaleLanguageCode];
+      if (lang == nil) lang = @"en";
+      UErrorCode status = U_ZERO_ERROR;
+      UChar buf[256];
+      int32_t n = 0;
+      if ([key isEqualToString:NSLocaleIdentifier]) {
+         n = uloc_getDisplayName([value UTF8String], [lang UTF8String], buf, 256, &status);
+         if (U_SUCCESS(status) && n > 0) return [NSString stringWithCharacters:buf length:n];
+         return nil;
+      }
       if ([key isEqualToString:NSLocaleLanguageCode]) {
-         if ([value isEqualToString:@"en"]) return @"English";
-         if ([value isEqualToString:@"de"]) return @"German";
+         n = uloc_getDisplayLanguage([value UTF8String], [lang UTF8String], buf, 256, &status);
+         if (U_SUCCESS(status) && n > 0) return [NSString stringWithCharacters:buf length:n];
          return nil;
       }
       if ([key isEqualToString:NSLocaleScriptCode]) {
-         if ([value isEqualToString:@"Hans"]) return @"Simplified Han";
-         if ([value isEqualToString:@"Latn"]) return @"Latin";
+         n = uloc_getDisplayScript([value UTF8String], [lang UTF8String], buf, 256, &status);
+         if (U_SUCCESS(status) && n > 0) return [NSString stringWithCharacters:buf length:n];
          return nil;
       }
       if ([key isEqualToString:NSLocaleCalendar]) {
          if ([value isEqualToString:@"gregorian"]) return @"Gregorian Calendar";
+         n = uloc_getDisplayKeywordValue([lang UTF8String], "calendar", [lang UTF8String], buf, 256, &status);
+         if (U_SUCCESS(status) && n > 0) return [NSString stringWithCharacters:buf length:n];
          return nil;
       }
       if ([key isEqualToString:NSLocaleCurrencyCode]) {

@@ -284,12 +284,15 @@ static NSKeyObserver *addKeyPathObserverToObject(id object,NSString *path,NSKeyP
    addKeyPathObserverToObject(self,keyPath,keyPathObserver);
 
    if(options&NSKeyValueObservingOptionInitial){
-    NSUnimplementedMethod();
-#if 0
-// this is wrong, should generate a clean notification
-    [self willChangeValueForKey:key];
-    [self didChangeValueForKey:key];
-#endif
+    // Apple sends one notification with the current value right after
+    // registration (host-pinned F167 kvo1 initialLog).
+    NSMutableDictionary *change=[NSMutableDictionary dictionary];
+    [change setObject:[NSNumber numberWithInt:NSKeyValueChangeSetting] forKey:NSKeyValueChangeKindKey];
+    if(options&NSKeyValueObservingOptionNew){
+     id value=[self valueForKeyPath:keyPath];
+     [change setObject:(value!=nil?value:[NSNull null]) forKey:NSKeyValueChangeNewKey];
+    }
+    [observer observeValueForKeyPath:keyPath ofObject:self change:change context:context];
    }
 	NSKeyValueDebugLog(kNSKeyValueDebugLevel2, @"self: %@ added keyPathObserver: %@ for observer: %@ keyPath: %@", self, keyPathObserver, observer, keyPath);
 }
@@ -319,6 +322,9 @@ static void pruneKeyObserver(NSKeyObserver *keyObserver){
 
 -(void)removeObserver:observer forKeyPath:(NSString *)keyPath {
    NSKeyObserver *keyObserver=keyObserverForObserverAndKeyPath(self,observer,keyPath);
+
+   if(keyObserver==nil)
+    [NSException raise:NSRangeException format:@"Cannot remove an observer %@ for the key path \"%@\" from %@ because it is not registered as an observer.",observer,keyPath,self];
 
    pruneKeyObserver(keyObserver);
 }

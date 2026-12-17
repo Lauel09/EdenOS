@@ -1,3 +1,4 @@
+## 2026-12-17 - F167 gate PASS: Foundation breadth 34 (15-family survey host-pinned; Foundation fixes in file handles, KVO/KVC, locale/timezone/calendar, plist writer, scanner/regexp, archiver; FREEDOM: NSFileCoordinator succeeds where the host sandbox refuses; cold PASS r1 1/1, BULKTEST3)
 ## 2026-12-17 - C315 gate PASS: libsystem_pthread breadth 14 (438 host-pinned checks, 0 diffs; export survey 208 host symbols all present, 2 guest-extra FREEDOM; no library change; warm PASS r1)
 ## 2026-12-17 - D18 gate PASS: macho-tools parity 2 (size in strict Denim, 93/93 checks proved; 47-case differential probe + host golden from two identical runs; warm PASS r1 1/1; Docs/compat/denim-tools.md updated)
 ## 2026-12-17 - C304 gate PASS: libsystem_malloc breadth 33 (C294 corpus + 12 groups; 13 host goldens each from two identical runs; host --check-e against the Eden dylib PASS, no library change; warm PASS r1 12/12 after the baseline refresh)

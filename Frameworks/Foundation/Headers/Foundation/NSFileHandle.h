@@ -8,7 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSObject.h>
 
-@class NSData, NSArray, NSError;
+@class NSData, NSArray, NSError, NSURL;
 
 FOUNDATION_EXPORT NSString *const NSFileHandleConnectionAcceptedNotification;
 FOUNDATION_EXPORT NSString *const NSFileHandleDataAvailableNotification;
@@ -33,6 +33,9 @@ FOUNDATION_EXPORT NSString *const NSFileHandleOperationException;
 + fileHandleForReadingAtPath:(NSString *)path;
 + fileHandleForWritingAtPath:(NSString *)path;
 + fileHandleForUpdatingAtPath:(NSString *)path;
++ fileHandleForReadingFromURL:(NSURL *)url error:(NSError **)error;
++ fileHandleForWritingToURL:(NSURL *)url error:(NSError **)error;
++ fileHandleForUpdatingURL:(NSURL *)url error:(NSError **)error;
 
 + fileHandleWithNullDevice;
 + fileHandleWithStandardInput;

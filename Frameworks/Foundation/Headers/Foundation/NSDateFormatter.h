@@ -34,6 +34,8 @@ typedef enum {
     BOOL _lenient;
     NSDictionary *_locale;
     NSTimeZone *_tz;
+    NSDate *_defaultDate;
+    NSDate *_twoDigitStartDate;
 }
 
 - initWithDateFormat:(NSString *)format allowNaturalLanguage:(BOOL)flag; // shouldn't this be "allows" ?
@@ -60,6 +62,14 @@ typedef enum {
 - (void)setFormatterBehavior:(NSDateFormatterBehavior)value;
 - (void)setTimeZone:(NSTimeZone *)tz;
 - (NSTimeZone *)timeZone;
+
+- (NSDate *)defaultDate;
+- (void)setDefaultDate:(NSDate *)date;
+- (NSDate *)twoDigitStartDate;
+- (void)setTwoDigitStartDate:(NSDate *)date;
+
++ (NSString *)localizedStringFromDate:(NSDate *)date dateStyle:(NSDateFormatterStyle)dstyle timeStyle:(NSDateFormatterStyle)tstyle;
++ (NSString *)dateFormatFromTemplate:(NSString *)tmplate options:(NSUInteger)opts locale:(NSLocale *)locale;
 
 /* Standard (ICU) date/time styles.  Setting a style clears a custom format,
  * matching Apple's NSDateFormatter. */

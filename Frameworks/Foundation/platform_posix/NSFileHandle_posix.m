@@ -123,6 +123,50 @@ static int descriptorForPath(NSString *path,int modes){
     return [[[self allocWithZone:NULL] initWithFileDescriptor:fd] autorelease];
 }
 
+static NSError *fileHandleErrorForDescriptor(NSString *path,int err) {
+    if (err == ENOENT)
+        return [NSError errorWithDomain:NSCocoaErrorDomain code:4 userInfo:
+            [NSDictionary dictionaryWithObject:path forKey:NSFilePathErrorKey]];
+    return [NSError errorWithDomain:NSPOSIXErrorDomain code:err userInfo:
+        [NSDictionary dictionaryWithObject:path forKey:NSFilePathErrorKey]];
+}
+
++fileHandleForReadingFromURL:(NSURL *)url error:(NSError **)error {
+    NSString *path=[url path];
+    int fd=[url isFileURL] ? descriptorForPath(path,O_RDONLY) : -1;
+
+    if (fd == -1) {
+        if (error != NULL)
+            *error = [url isFileURL] ? fileHandleErrorForDescriptor(path,errno) : fileHandleErrorForDescriptor(path,EINVAL);
+        return nil;
+    }
+    return [[[self allocWithZone:NULL] initWithFileDescriptor:fd] autorelease];
+}
+
++fileHandleForWritingToURL:(NSURL *)url error:(NSError **)error {
+    NSString *path=[url path];
+    int fd=[url isFileURL] ? descriptorForPath(path,O_WRONLY) : -1;
+
+    if (fd == -1) {
+        if (error != NULL)
+            *error = [url isFileURL] ? fileHandleErrorForDescriptor(path,errno) : fileHandleErrorForDescriptor(path,EINVAL);
+        return nil;
+    }
+    return [[[self allocWithZone:NULL] initWithFileDescriptor:fd] autorelease];
+}
+
++fileHandleForUpdatingURL:(NSURL *)url error:(NSError **)error {
+    NSString *path=[url path];
+    int fd=[url isFileURL] ? descriptorForPath(path,O_RDWR) : -1;
+
+    if (fd == -1) {
+        if (error != NULL)
+            *error = [url isFileURL] ? fileHandleErrorForDescriptor(path,errno) : fileHandleErrorForDescriptor(path,EINVAL);
+        return nil;
+    }
+    return [[[self allocWithZone:NULL] initWithFileDescriptor:fd] autorelease];
+}
+
 +fileHandleWithNullDevice {
     return [self fileHandleForUpdatingAtPath:@"/dev/null"];
 }

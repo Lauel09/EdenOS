@@ -11,6 +11,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSLocale.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSDateFormatter.h>
+#include <unicode/ucal.h>
+#include <unicode/ustring.h>
 
 NSString * const NSGregorianCalendar=@"gregorian";
 NSString * const NSCalendarIdentifierGregorian=@"gregorian";
@@ -63,6 +65,30 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
    if (month < 1) month = 1;
    if (month > 12) month = 12;
    return monthDays[EdenCalLeap(year) ? 1 : 0][month - 1];
+}
+
+/* Japanese and Hebrew field arithmetic comes from ICU's calendar engine,
+   the same source Apple's NSCalendar uses (host-pinned: japanese era 236
+   year 6 and hebrew 5784/12/18 for 2024-08-22). */
+static UCalendar *EdenCalOpen(NSString *identifier, NSTimeZone *timeZone, NSLocale *locale) {
+   const char *type = NULL;
+   if ([identifier isEqualToString:@"japanese"]) type = "japanese";
+   else if ([identifier isEqualToString:@"hebrew"]) type = "hebrew";
+   if (type == NULL) return NULL;
+   NSString *loc = [locale localeIdentifier];
+   if (loc == nil) loc = @"en_US";
+   NSRange at = [loc rangeOfString:@"@"];
+   if (at.location != NSNotFound) loc = [loc substringToIndex:at.location];
+   char locBuf[160];
+   snprintf(locBuf, sizeof locBuf, "%s@calendar=%s", [loc UTF8String], type);
+   NSString *tzName = [(timeZone ? timeZone : [NSTimeZone localTimeZone]) name];
+   UChar tzid[128];
+   int32_t tzlen = 0;
+   UErrorCode status = U_ZERO_ERROR;
+   u_strFromUTF8(tzid, 128, &tzlen, tzName ? [tzName UTF8String] : "GMT", -1, &status);
+   if (!U_SUCCESS(status)) return NULL;
+   UCalendar *cal = ucal_open(tzid, tzlen, locBuf, UCAL_TRADITIONAL, &status);
+   return U_SUCCESS(status) ? cal : NULL;
 }
 
 @implementation NSCalendar 
@@ -380,6 +406,30 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
     [result setDayOfYear:ordinal];
    }
 
+   if ([_identifier isEqualToString:@"japanese"] || [_identifier isEqualToString:@"hebrew"]) {
+      UCalendar *cal = EdenCalOpen(_identifier, _timeZone, _locale);
+      if (cal != NULL) {
+         UErrorCode status = U_ZERO_ERROR;
+         ucal_setMillis(cal, (UDate)(([date timeIntervalSinceReferenceDate] + 978307200.0) * 1000.0), &status);
+         if (U_SUCCESS(status)) {
+            if ([_identifier isEqualToString:@"japanese"]) {
+               if (flags & NSCalendarUnitEra)
+                  [result setEra:ucal_get(cal, UCAL_ERA, &status)];
+               if (flags & NSCalendarUnitYear)
+                  [result setYear:ucal_get(cal, UCAL_YEAR, &status)];
+            } else {
+               if (flags & NSCalendarUnitYear)
+                  [result setYear:ucal_get(cal, UCAL_YEAR, &status)];
+               if (flags & NSCalendarUnitMonth)
+                  [result setMonth:ucal_get(cal, UCAL_MONTH, &status) + 1];
+               if (flags & NSCalendarUnitDay)
+                  [result setDay:ucal_get(cal, UCAL_DATE, &status)];
+            }
+         }
+         ucal_close(cal);
+      }
+   }
+
    return result;
 }
 
@@ -469,11 +519,17 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
    NSDateComponents *base=[self components:units fromDate:date];
    NSDateComponents *sum=[[[NSDateComponents alloc] init] autorelease];
    NSInteger c;
+   /* Days (and weeks/quarters) are applied after the month clamp, not folded
+      into the day-of-month that gets clamped: host 2024-08-22 + {1 month,
+      10 days} = 2024-10-02, while day-first gives 2024-10-01. */
+   NSInteger dayDelta = 0;
 #define A8ADD(field, setter) do { c=[components field]; \
     [sum setter c==NSUndefinedDateComponent ? [base field] : [base field]+c]; } while(0)
    A8ADD(year, setYear:);
    A8ADD(month, setMonth:);
-   A8ADD(day, setDay:);
+   c=[components day];
+   if (c != NSUndefinedDateComponent) dayDelta += c;
+   [sum setDay:[base day]];
    A8ADD(hour, setHour:);
    A8ADD(minute, setMinute:);
    A8ADD(second, setSecond:);
@@ -484,7 +540,7 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
     NSInteger extraMonths = 0;
     if ([components weekOfYear] != NSUndefinedDateComponent) extraDays += [components weekOfYear] * 7;
     if ([components quarter] != NSUndefinedDateComponent) extraMonths += [components quarter] * 3;
-    if (extraDays != 0) [sum setDay:[sum day] + extraDays];
+    dayDelta += extraDays;
     if (extraMonths != 0) [sum setMonth:[sum month] + extraMonths];
     if (options & NSCalendarWrapComponents) {
        NSInteger v, d;
@@ -513,6 +569,7 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
        [sum setYear:ny];
        [sum setMonth:nm];
     }
+    if (dayDelta != 0) [sum setDay:[sum day] + dayDelta];
    }
    return [self dateFromComponents:sum];
 }
@@ -533,6 +590,39 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
 }
 
 -(NSDate *)dateFromComponents:(NSDateComponents *)components {
+   BOOL icuCal = NO;
+   if ([_identifier isEqualToString:@"hebrew"])
+      icuCal = [components year] != NSUndefinedDateComponent;
+   else if ([_identifier isEqualToString:@"japanese"])
+      icuCal = ([components era] != NSUndefinedDateComponent &&
+                [components year] != NSUndefinedDateComponent);
+   if (icuCal) {
+      UCalendar *cal = EdenCalOpen(_identifier, _timeZone, _locale);
+      if (cal != NULL) {
+         UErrorCode status = U_ZERO_ERROR;
+         ucal_clear(cal);
+         if ([_identifier isEqualToString:@"japanese"]) {
+            ucal_set(cal, UCAL_ERA, [components era]);
+            ucal_set(cal, UCAL_YEAR, [components year]);
+         } else {
+            ucal_set(cal, UCAL_YEAR, [components year]);
+            if ([components month] != NSUndefinedDateComponent)
+               ucal_set(cal, UCAL_MONTH, [components month] - 1);
+            if ([components day] != NSUndefinedDateComponent)
+               ucal_set(cal, UCAL_DATE, [components day]);
+         }
+         if ([components hour] != NSUndefinedDateComponent)
+            ucal_set(cal, UCAL_HOUR_OF_DAY, [components hour]);
+         if ([components minute] != NSUndefinedDateComponent)
+            ucal_set(cal, UCAL_MINUTE, [components minute]);
+         if ([components second] != NSUndefinedDateComponent)
+            ucal_set(cal, UCAL_SECOND, [components second]);
+         UDate ms = ucal_getMillis(cal, &status);
+         ucal_close(cal);
+         if (U_SUCCESS(status))
+            return [NSDate dateWithTimeIntervalSinceReferenceDate:ms / 1000.0 - 978307200.0];
+      }
+   }
    NSInteger year=0;
    NSInteger month=0;
    NSInteger day=0;
@@ -613,6 +703,67 @@ static NSInteger EdenCalDaysInMonth(NSInteger year, NSInteger month) {
    [sod setMonth:[c month]];
    [sod setDay:[c day]];
    return [self dateFromComponents:sod];
+}
+
+-(BOOL)rangeOfUnit:(NSCalendarUnit)unit startDate:(NSDate **)startDatep interval:(NSTimeInterval *)intervalp forDate:(NSDate *)date {
+   NSDate *start=nil;
+
+   switch(unit){
+    case NSCalendarUnitSecond:
+    case NSCalendarUnitMinute:
+    case NSCalendarUnitHour: {
+     NSDateComponents *c=[self components:NSCalendarUnitEra|NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay|
+                                          NSCalendarUnitHour|NSCalendarUnitMinute|NSCalendarUnitSecond fromDate:date];
+     if(unit==NSCalendarUnitSecond)
+      [c setNanosecond:0];
+     else {
+      [c setSecond:0];
+      if(unit==NSCalendarUnitHour)
+       [c setMinute:0];
+     }
+     start=[self dateFromComponents:c];
+     break;
+    }
+    case NSCalendarUnitDay:
+     start=[self startOfDayForDate:date];
+     break;
+    case NSCalendarUnitWeekOfYear:
+    case NSCalendarUnitWeekOfMonth: {
+     NSDateComponents *c=[self components:NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay|NSCalendarUnitWeekday fromDate:date];
+     NSInteger firstWeekday=_firstWeekday ? _firstWeekday : 1;
+     NSInteger back=([c weekday]-firstWeekday+7)%7;
+     NSDateComponents *d=[[[NSDateComponents alloc] init] autorelease];
+     [d setYear:[c year]]; [d setMonth:[c month]]; [d setDay:[c day]-back];
+     start=[self startOfDayForDate:[self dateFromComponents:d]];
+     break;
+    }
+    case NSCalendarUnitMonth:
+    case NSCalendarUnitYear:
+    case NSCalendarUnitEra: {
+     NSDateComponents *c=[self components:NSCalendarUnitEra|NSCalendarUnitYear|NSCalendarUnitMonth fromDate:date];
+     NSDateComponents *d=[[[NSDateComponents alloc] init] autorelease];
+     [d setEra:[c era]];
+     [d setMonth:1]; [d setDay:1];
+     if(unit!=NSCalendarUnitEra)
+      [d setYear:[c year]];
+     if(unit==NSCalendarUnitMonth)
+      [d setMonth:[c month]];
+     start=[self dateFromComponents:d];
+     break;
+    }
+    default:
+     return NO;
+   }
+   if(start==nil)
+    return NO;
+   NSDate *next=[self dateByAddingUnit:unit value:1 toDate:start options:0];
+   if(next==nil)
+    return NO;
+   if(startDatep!=NULL)
+    *startDatep=start;
+   if(intervalp!=NULL)
+    *intervalp=[next timeIntervalSinceDate:start];
+   return YES;
 }
 
 -(NSDate *)dateBySettingUnit:(NSCalendarUnit)unit value:(NSInteger)value ofDate:(NSDate *)date options:(NSUInteger)options {

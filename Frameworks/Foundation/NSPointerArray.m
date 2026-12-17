@@ -18,6 +18,7 @@
     NSUInteger _count;
     NSUInteger _capacity;
     BOOL _weak;
+    NSUInteger _numSlots;
 }
 
 - (instancetype)initWithOptions:(NSPointerFunctionsOptions)options {
@@ -120,6 +121,8 @@
     [self f37_reserve:_count + 1];
     [self f37_store:pointer at:_count];
     _count++;
+    if (_numSlots < _count)
+        _numSlots = _count;
 }
 
 - (void)removePointerAtIndex:(NSUInteger)index {
@@ -139,6 +142,8 @@
         _items[_count - 1] = NULL;
     }
     _count--;
+    if (index < _numSlots)
+        _numSlots--;
 }
 
 - (void)insertPointer:(void *)item atIndex:(NSUInteger)index {
@@ -158,6 +163,8 @@
         _items[index] = NULL;
     }
     _count++;
+    if (_numSlots < _count)
+        _numSlots++;
     [self f37_store:item at:index];
 }
 
@@ -171,7 +178,9 @@
 }
 
 - (void)compact {
-    for (NSUInteger i = 0; i < _count; i++) {
+    /* Host: only slots materialized by add/insert/remove compact; nulls that
+       are padding from -setCount: stay (host probe: tools/tests/F167-probe). */
+    for (NSUInteger i = 0; i < _numSlots; i++) {
         if ([self f37_load:i] == NULL) {
             [self removePointerAtIndex:i];
             i--;
@@ -191,6 +200,8 @@
     } else {
         for (NSUInteger i = count; i < _count; i++)
             [self f37_clear:i];
+        if (_numSlots > count)
+            _numSlots = count;
     }
     _count = count;
 }

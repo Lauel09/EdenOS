@@ -307,11 +307,11 @@ static inline void appendFloat(NSStringBuffer *buffer,double value,
      NSString *seperatorString;
      unichar   decimalSeperator;
      
-     if(locale)
+     if([locale isKindOfClass:[NSLocale class]])
       seperatorString = [locale objectForKey:NSLocaleDecimalSeparator];
      else
       seperatorString = [[NSLocale systemLocale] objectForKey:NSLocaleDecimalSeparator];
-     if(seperatorString==nil && locale!=nil)
+     if(seperatorString==nil && [locale isKindOfClass:[NSLocale class]])
       seperatorString = [locale objectForKey:@"NSDecimalSeparator"];
       
      decimalSeperator=([seperatorString length]>0)?[seperatorString characterAtIndex:0]:'.';
@@ -765,7 +765,7 @@ unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *loc
          if (altForm) fmt[flen++]='#';
          flen+=snprintf(fmt+flen,sizeof(fmt)-flen,".%d%c",precision,unicode);
          snprintf(buf,sizeof(buf),fmt,value);
-         if (locale != nil) {
+         if ([locale isKindOfClass:[NSLocale class]]) {
              /* snprintf always emits '.', but the locale may name another
                 decimal separator (host: NSNumber descriptionWithLocale). */
              NSString *sep = [locale objectForKey:NSLocaleDecimalSeparator];

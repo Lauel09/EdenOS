@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSMapTable.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSDictionary.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSZone.h>
 #import <Foundation/NSEnumerator_dictionaryKeys.h>
@@ -424,6 +425,13 @@ NSString *NSStringFromMapTable(NSMapTable *table){
     return [NSCreateMapTable(NSObjectMapKeyCallBacks,NSObjectMapValueCallBacks,0) autorelease];
 }
 
++mapTableWithKeyOptions:(NSPointerFunctionsOptions)keyOptions valueOptions:(NSPointerFunctionsOptions)valueOptions {
+    NSMapTableKeyCallBacks keyCallBacks=(keyOptions&NSPointerFunctionsWeakMemory) ? NSNonOwnedPointerMapKeyCallBacks : NSObjectMapKeyCallBacks;
+    NSMapTableValueCallBacks valueCallBacks=(valueOptions&NSPointerFunctionsWeakMemory) ? NSNonOwnedPointerMapValueCallBacks : NSObjectMapValueCallBacks;
+
+    return [NSCreateMapTable(keyCallBacks,valueCallBacks,0) autorelease];
+}
+
 +mapTableWithStrongToWeakObjects {
     return [NSCreateMapTable(NSObjectMapKeyCallBacks,NSNonRetainedObjectMapValueCallBacks,0) autorelease];
 }
@@ -462,6 +470,10 @@ NSString *NSStringFromMapTable(NSMapTable *table){
    return NSMapGet(self,key);
 }
 
+-(NSUInteger)count {
+   return count;
+}
+
 -(void)removeObjectForKey:key {
    NSMapRemove(self,key);
 }
@@ -476,6 +488,22 @@ NSString *NSStringFromMapTable(NSMapTable *table){
 
 -(NSEnumerator *)keyEnumerator {
    return [NSEnumerator_dictionaryKeysNew(self) autorelease];
+}
+
+-(NSDictionary *)dictionaryRepresentation {
+   NSMutableDictionary *result=[NSMutableDictionary dictionaryWithCapacity:count];
+   NSUInteger i;
+   NSMapNode *j;
+
+   for(i=0;i<nBuckets;i++){
+    for(j=buckets[i];j!=NULL;j=j->next){
+     id key=(id)j->key;
+     id value=(id)j->value;
+     if(key!=nil && value!=nil)
+      [result setObject:value forKey:key];
+    }
+   }
+   return result;
 }
 
 @end

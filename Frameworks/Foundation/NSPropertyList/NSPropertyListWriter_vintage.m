@@ -186,6 +186,25 @@ static BOOL _NSPropertyListIsCollection(id object) {
     [self encodeArray:plist indent:indent];
    else if([plist isKindOfClass:objc_lookUpClass("NSDictionary")])
     [self encodeDictionary:plist indent:indent];
+   else if([plist isKindOfClass:objc_lookUpClass("NSNumber")] ||
+           [plist isKindOfClass:objc_lookUpClass("NSData")]) {
+    /* Host: numbers and data print their description unquoted in a
+       collection's -description (array/dict vintage format), except
+       floating-point numbers, whose description is quoted. */
+    const char *type=[plist isKindOfClass:objc_lookUpClass("NSNumber")] ? [plist objCType] : NULL;
+    if(type != NULL && (type[0]=='f' || type[0]=='d')) {
+     [self encodeString:[plist description] escape:escape];
+     return;
+    }
+    NSString *desc=[plist description];
+    NSUInteger length=[desc length];
+    unichar buffer[length];
+    char ascii[length];
+    NSUInteger i;
+    [desc getCharacters:buffer];
+    for(i=0;i<length;i++) ascii[i]=(buffer[i]<128)?(char)buffer[i]:'?';
+    [_data appendBytes:ascii length:length];
+   }
    else
     [self encodeString:[plist description] escape:escape];
 }

@@ -14,6 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSLocale.h>
 #import <Foundation/NSAutoreleasePool.h>
+#import <Foundation/NSDecimalNumber.h>
 #import <Foundation/NSZone.h>
 #include <limits.h>
 #include <stdlib.h>
@@ -94,6 +95,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setScanLocation:(NSUInteger)pos {
+   if(pos>[_string length])
+    [NSException raise:NSRangeException format:@"setScanLocation: %lu is beyond the end of the string (length %lu)", (unsigned long)pos, (unsigned long)[_string length]];
    _location=pos;
 }
 
@@ -198,7 +201,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     BOOL r;
 
     r = [self scanDouble:&d];
-	if (NULL != valuep)
+	if (r && NULL != valuep)
 		*valuep = (float)d;
     return r;
 }
@@ -250,10 +253,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
     p[i] = '\0';
 	value = strtod(p+firstUsedIndex, &q);
-	if (NULL != valuep)
-		*valuep = value;
-    _location += (q - p);
-    return (q > p);
+	if (q > p + firstUsedIndex) {
+		if (NULL != valuep)
+			*valuep = value;
+		_location += (q - p);
+		return YES;
+	}
+	return NO;
 /*
     enum {
         STATE_SPACE,
@@ -336,8 +342,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(BOOL)scanDecimal:(NSDecimal *)valuep {
-    NSUnimplementedMethod();
-    return NO;
+    NSUInteger length=[_string length];
+    NSUInteger start=_location;
+
+    while(start<length && [_skipSet characterIsMember:[_string characterAtIndex:start]])
+        start++;
+    NSDecimalNumber *parsed=nil;
+    NSUInteger end=length;
+    while(end>start){
+        NSString *candidate=[_string substringWithRange:NSMakeRange(start,end-start)];
+        NSDecimalNumber *number=[NSDecimalNumber decimalNumberWithString:candidate];
+        if(number!=[NSDecimalNumber notANumber]){
+            parsed=number;
+            break;
+        }
+        end--;
+    }
+    if(parsed==nil)
+        return NO;
+    _location=end;
+    if(valuep!=NULL)
+        *valuep=[parsed decimalValue];
+    return YES;
 }
 
 // The documentation appears to be wrong, it returns -1 on overflow.
@@ -491,7 +517,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 			case STATE_HEX:
 				if(unicode>='0' && unicode<='9'){
 					if(!overflow){
-						unsigned check=value*16+(unicode-'0');
+						unsigned long long check=value*16+(unicode-'0');
 						if(check>=value)
 							value=check;
 						else {
@@ -502,7 +528,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 				}
 				else if(unicode>='a' && unicode<='f'){
 					if(!overflow){
-						unsigned check=value*16+(unicode-'a')+10;
+						unsigned long long check=value*16+(unicode-'a')+10;
 						if(check>=value)
 							value=check;
 						else {
@@ -513,7 +539,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 				}
 				else if(unicode>='A' && unicode<='F'){
 					if(!overflow){
-						unsigned check=value*16+(unicode-'A')+10;
+						unsigned long long check=value*16+(unicode-'A')+10;
 
 						if(check>=value)
 							value=check;

@@ -134,6 +134,10 @@ static NSTimeZone *_localTimeZone=nil;
 }
 
 +(NSTimeZone *)timeZoneWithName:(NSString *)name {
+    // Apple canonicalises these aliases to the GMT zone (host probe:
+    // UTC and GMT+0 both report name GMT, Etc/UTC keeps its name).
+    if ([name isEqualToString:@"UTC"] || [name isEqualToString:@"GMT+0"])
+        name = @"GMT";
     NSTimeZone *tz = [[[self allocWithZone:NULL] initWithName:name] autorelease];
     // Apple always resolves UTC/GMT, even without an on-disk zoneinfo
     // database (it uses CFTimeZone).  A minimal ravyn sysroot has no tzdata,

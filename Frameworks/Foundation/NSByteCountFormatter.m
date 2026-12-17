@@ -133,13 +133,17 @@ static NSString *formatDouble(double d, int digits, BOOL zeroPad) {
     const char *unitName = kUnitNames[unit];
     if (unit == 0 && v == 1) unitName = "byte";
 
+    /* The host includes count and unit when both are switched off. */
+    BOOL incCount = _includesCount, incUnit = _includesUnit;
+    if (!incCount && !incUnit) { incCount = YES; incUnit = YES; }
+
     NSMutableString *result = [NSMutableString string];
-    if (_includesCount) [result appendString:count];
-    if (_includesUnit) {
+    if (incCount) [result appendString:count];
+    if (incUnit) {
         if ([result length] > 0) [result appendString:@" "];
         [result appendString:[NSString stringWithUTF8String:unitName]];
     }
-    if (_includesActualByteCount && _includesUnit && _includesCount && unit != 0) {
+    if (_includesActualByteCount && incUnit && incCount && unit != 0) {
         [result appendFormat:@" (%@ %s)", groupedIntegerString(v), v == 1 ? "byte" : "bytes"];
     }
     return result;

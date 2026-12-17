@@ -72,8 +72,21 @@ NSString * const NSRecoveryAttempterErrorKey=@"NSRecoveryAttempterErrorKey";
 }
 
 /* Apple's NSError presentation strings (public API / host probe only).
- * -description always quotes the short domain description, and only appends
- * UserInfo when the dictionary is non-empty. */
+ * -description quotes the system description (nil prints as (null)) and
+ * appends a compact UserInfo listing; localizedDescription adds the
+ * "(Domain error N.)" fallback when the system has no description. */
+static NSString *_compactUserInfo(NSDictionary *userInfo) {
+   NSMutableString *result = [NSMutableString stringWithString:@"{"];
+   BOOL first = YES;
+   for (NSString *key in userInfo) {
+      if (!first) [result appendString:@", "];
+      first = NO;
+      [result appendFormat:@"%@=%@", key, [userInfo objectForKey:key]];
+   }
+   [result appendString:@"}"];
+   return result;
+}
+
 -(NSString *)_shortDescription {
    if ([_domain isEqualToString:NSPOSIXErrorDomain]) {
       const char *s = strerror((int)_code);
@@ -81,7 +94,6 @@ NSString * const NSRecoveryAttempterErrorKey=@"NSRecoveryAttempterErrorKey";
    }
    if ([_domain isEqualToString:NSCocoaErrorDomain]) {
       switch (_code) {
-         case 1: return @"The operation couldn’t be completed. (Cocoa error 1.)";
          case 4: return @"The file doesn’t exist.";
          case 5: return @"The file couldn’t be saved.";
          case 2048: {
@@ -94,9 +106,7 @@ NSString * const NSRecoveryAttempterErrorKey=@"NSRecoveryAttempterErrorKey";
          default: break;
       }
    }
-   NSString *localizedDescription = [_userInfo objectForKey:NSLocalizedDescriptionKey];
-   if (localizedDescription != nil) return localizedDescription;
-   return [NSString stringWithFormat:@"(%@ error %ld)", _domain, (long)_code];
+   return [_userInfo objectForKey:NSLocalizedDescriptionKey];
 }
 
 -(NSString *)localizedDescription {
@@ -105,9 +115,8 @@ NSString * const NSRecoveryAttempterErrorKey=@"NSRecoveryAttempterErrorKey";
       return localizedDescription;
 
    NSString *shortDesc = [self _shortDescription];
-   if ([shortDesc hasPrefix:@"("]) {
-      return [NSString stringWithFormat:@"The operation couldn’t be completed. %@", shortDesc];
-   }
+   if (shortDesc == nil)
+      return [NSString stringWithFormat:@"The operation couldn’t be completed. (%@ error %ld.)", _domain, (long)_code];
    if ([_domain isEqualToString:NSPOSIXErrorDomain])
       return [NSString stringWithFormat:@"The operation couldn’t be completed. %@", shortDesc];
    return shortDesc;
@@ -133,7 +142,7 @@ NSString * const NSRecoveryAttempterErrorKey=@"NSRecoveryAttempterErrorKey";
    NSString *result = [NSString stringWithFormat:@"Error Domain=%@ Code=%ld \"%@\"",
                        _domain, (long)_code, [self _shortDescription]];
    if ([_userInfo count] > 0)
-      result = [result stringByAppendingFormat:@" UserInfo=%@", _userInfo];
+      result = [result stringByAppendingFormat:@" UserInfo=%@", _compactUserInfo(_userInfo)];
    return result;
 }
 

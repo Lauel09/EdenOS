@@ -277,6 +277,46 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return NSAutorelease(NSData_concreteNewNoCopy(NULL,buffer,range.length));
 }
 
+- (NSRange)rangeOfData:(NSData *)dataToFind options:(NSUInteger)mask range:(NSRange)searchRange {
+   NSUInteger    length=[self length];
+   const unsigned char *bytes=[self bytes];
+   NSUInteger    findLength=[dataToFind length];
+   const unsigned char *find=[dataToFind bytes];
+
+   if(NSMaxRange(searchRange)>length)
+    NSRaiseException(NSRangeException,self,_cmd,@"range %@ beyond length %d",
+     NSStringFromRange(searchRange),[self length]);
+
+   if(findLength==0 || findLength>searchRange.length)
+    return NSMakeRange(NSNotFound,0);
+
+   if(mask&NSDataSearchAnchored){
+    NSUInteger at=(mask&NSDataSearchBackwards) ? NSMaxRange(searchRange)-findLength : searchRange.location;
+    if(memcmp(bytes+at,find,findLength)==0)
+     return NSMakeRange(at,findLength);
+    return NSMakeRange(NSNotFound,0);
+   }
+
+   if(mask&NSDataSearchBackwards){
+    NSUInteger at=NSMaxRange(searchRange)-findLength;
+    for(;;){
+     if(memcmp(bytes+at,find,findLength)==0)
+      return NSMakeRange(at,findLength);
+     if(at==searchRange.location)
+      break;
+     at--;
+    }
+   }
+   else {
+    NSUInteger at=searchRange.location,limit=NSMaxRange(searchRange)-findLength;
+    for(;at<=limit;at++){
+     if(memcmp(bytes+at,find,findLength)==0)
+      return NSMakeRange(at,findLength);
+    }
+   }
+   return NSMakeRange(NSNotFound,0);
+}
+
 -(BOOL)writeToFile:(NSString *)path atomically:(BOOL)atomically {
    NSUInteger options=0;
    if (atomically) options=NSAtomicWrite;

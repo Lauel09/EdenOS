@@ -66,6 +66,8 @@ static void EdenApplyAppleAMPMSymbols(CFDateFormatterRef fmt, NSString *ident) {
     [_dateFormat release];
     [_locale release];
     [_tz release];
+    [_defaultDate release];
+    [_twoDigitStartDate release];
 
     [super dealloc];
 }
@@ -262,6 +264,20 @@ static void EdenApplyAppleAMPMSymbols(CFDateFormatterRef fmt, NSString *ident) {
     EdenApplyAppleAMPMSymbols(fmt, ident);
     CFDateFormatterSetProperty(fmt, kCFDateFormatterIsLenient,
         _lenient ? kCFBooleanTrue : kCFBooleanFalse);
+    if (_twoDigitStartDate != nil) {
+        CFDateRef value = CFDateCreate(NULL, (CFAbsoluteTime)[_twoDigitStartDate timeIntervalSinceReferenceDate]);
+        if (value != NULL) {
+            CFDateFormatterSetProperty(fmt, kCFDateFormatterTwoDigitStartDate, value);
+            CFRelease(value);
+        }
+    }
+    if (_defaultDate != nil) {
+        CFDateRef value = CFDateCreate(NULL, (CFAbsoluteTime)[_defaultDate timeIntervalSinceReferenceDate]);
+        if (value != NULL) {
+            CFDateFormatterSetProperty(fmt, kCFDateFormatterDefaultDate, value);
+            CFRelease(value);
+        }
+    }
 
     NSString *tzName = nil;
     if ([_tz respondsToSelector:@selector(name)])
@@ -302,6 +318,48 @@ NSWeekDayNameArray];
 
 -(void)setLenient:(BOOL)value {
    _lenient=value;
+}
+
+-(NSDate *)defaultDate {
+   return _defaultDate;
+}
+
+-(void)setDefaultDate:(NSDate *)date {
+   date=[date retain];
+   [_defaultDate release];
+   _defaultDate=date;
+}
+
+-(NSDate *)twoDigitStartDate {
+   return _twoDigitStartDate;
+}
+
+-(void)setTwoDigitStartDate:(NSDate *)date {
+   date=[date retain];
+   [_twoDigitStartDate release];
+   _twoDigitStartDate=date;
+}
+
++(NSString *)localizedStringFromDate:(NSDate *)date dateStyle:(NSDateFormatterStyle)dstyle timeStyle:(NSDateFormatterStyle)tstyle {
+   if (date == nil)
+      return nil;
+   NSDateFormatter *formatter=[[[self alloc] init] autorelease];
+   [formatter setLocale:[NSLocale currentLocale]];
+   [formatter setDateStyle:dstyle];
+   [formatter setTimeStyle:tstyle];
+   return [formatter stringFromDate:date];
+}
+
++(NSString *)dateFormatFromTemplate:(NSString *)tmplate options:(NSUInteger)opts locale:(NSLocale *)locale {
+   if (tmplate == nil)
+      return nil;
+   CFLocaleRef loc = (locale != nil) ? CFLocaleCreate(NULL, (CFStringRef)[locale localeIdentifier]) : NULL;
+   CFStringRef format = CFDateFormatterCreateDateFormatFromTemplate(NULL, (CFStringRef)tmplate, opts,
+                                                                    loc ? loc : CFLocaleGetSystem());
+   NSString *result = format ? [[(NSString *)format retain] autorelease] : nil;
+   if (format) CFRelease(format);
+   if (loc) CFRelease(loc);
+   return result;
 }
 
 -(void)setFormatterBehavior:(NSDateFormatterBehavior)value {

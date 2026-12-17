@@ -26,6 +26,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import "NSTimeZone_posix.h"
 
+#include <unicode/udat.h>
+#include <unicode/ustring.h>
+
 // structures in tzfiles are big-endian
 // for definition of file format see
 // http://www.kernel.org/doc/man-pages/online/pages/man5/tzfile.5.html
@@ -238,6 +241,32 @@ NSInteger sortTransitions(id trans1, id trans2, void *context) {
 }
 
 -(NSString *)abbreviationForDate:(NSDate *)date {
+    /* Apple returns the locale's short time-zone name (ICU "z"), not the
+       tzdata abbreviation: en_US gives EST/EDT for New York but GMT+5:30
+       for Kolkata, en_IN gives IST (host probe out/F167/tzprobe). */
+    NSString *name = [self name];
+    NSString *localeId = [[NSLocale currentLocale] localeIdentifier];
+    if (name != nil && localeId != nil) {
+        UErrorCode status = U_ZERO_ERROR;
+        UChar tzid[128];
+        int32_t tzlen = 0;
+        u_strFromUTF8(tzid, 128, &tzlen, [name UTF8String], -1, &status);
+        if (U_SUCCESS(status)) {
+            UChar pattern[2] = {'z', 0};
+            /* ICU only honours the pattern when timeStyle is UDAT_PATTERN
+               (host-pinned with the sysroot ICU: other styles ignore it). */
+            UDateFormat *fmt = udat_open(UDAT_PATTERN, UDAT_NONE, [localeId UTF8String],
+                                        tzid, tzlen, pattern, 1, &status);
+            if (U_SUCCESS(status) && fmt != NULL) {
+                UChar out[128];
+                UDate at = ([date timeIntervalSinceReferenceDate] + 978307200.0) * 1000.0;
+                int32_t n = udat_format(fmt, at, out, 128, NULL, &status);
+                udat_close(fmt);
+                if (U_SUCCESS(status) && n > 0)
+                    return [NSString stringWithCharacters:out length:(NSUInteger)n];
+            }
+        }
+    }
     return [[self timeZoneTypeForDate:date] abbreviation];
 }
 

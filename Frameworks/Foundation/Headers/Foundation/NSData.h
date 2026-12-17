@@ -70,6 +70,8 @@ typedef NSUInteger NSDataSearchOptions;
 
 - (NSData *)subdataWithRange:(NSRange)range;
 
+- (NSRange)rangeOfData:(NSData *)dataToFind options:(NSDataSearchOptions)mask range:(NSRange)searchRange;
+
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)atomically;
 - (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically;
 - (BOOL)writeToFile:(NSString *)path options:(NSUInteger)options error:(NSError **)errorp;

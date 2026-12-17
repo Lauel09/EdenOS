@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSObject.h>
 #import <Foundation/NSRange.h>
+#import <Foundation/NSDate.h>
 #import <CoreFoundation/CFCalendar.h>
 
 @class NSDateComponents, NSTimeZone, NSLocale, NSDate;
@@ -88,6 +89,7 @@ enum {
 - (NSRange)minimumRangeOfUnit:(NSCalendarUnit)unit;
 - (NSRange)maximumRangeOfUnit:(NSCalendarUnit)unit;
 - (NSRange)rangeOfUnit:(NSCalendarUnit)unit inUnit:(NSCalendarUnit)inUnit forDate:(NSDate *)date;
+- (BOOL)rangeOfUnit:(NSCalendarUnit)unit startDate:(NSDate **)datep interval:(NSTimeInterval *)intervalp forDate:(NSDate *)date;
 - (NSUInteger)ordinalityOfUnit:(NSCalendarUnit)unit inUnit:(NSCalendarUnit)inUnit forDate:(NSDate *)date;
 
 - (NSDateComponents *)components:(NSUInteger)flags fromDate:(NSDate *)date;

@@ -6,7 +6,7 @@ FRAMEWORK = Foundation
 FMWK_VERSION = C
 INFO_PLIST = Info.plist
 RESOURCES_DIRS = English.lproj
-RESOURCES_FILES != cd ${.CURDIR}; echo NSCharacterSet/*.bitmap
+RESOURCES_FILES != cd ${.CURDIR}; echo NSCharacterSet/*.bitmap NSTimeZone/NSTimeZoneAbbreviations.plist
 HEADERS != cd ${.CURDIR}; echo Headers/Foundation/* Headers/*.h \
 	platform_posix/NSSocket_bsd.h
 SLF = /System/Library/Frameworks
