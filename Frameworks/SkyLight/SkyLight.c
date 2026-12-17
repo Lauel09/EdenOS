@@ -26,6 +26,7 @@
 #include <errno.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <dlfcn.h>
 #include <sys/ioctl.h>
 #include <sys/fbio.h>
 #include <pthread.h>
@@ -503,6 +504,55 @@ static int sls_win_rpc(struct sls_conn *c, void *req, mach_msg_size_t req_size,
     return rbuf.rep.status;
 }
 
+static struct sls_conn *sls_any_conn(CGSConnectionID cid)
+{
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c != NULL && c->port[0] != MACH_PORT_NULL)
+        return c;
+    if (sls_main_id != 0) {
+        c = sls_conn_find(sls_main_id);
+        if (c != NULL && c->port[0] != MACH_PORT_NULL)
+            return c;
+    }
+    for (int i = 0; i < SLS_MAX_CONN; i++) {
+        if (sls_conns[i].used && sls_conns[i].port[0] != MACH_PORT_NULL)
+            return &sls_conns[i];
+    }
+    return NULL;
+}
+
+static int sls_raw_rpc(mach_port_t target, void *req, mach_msg_size_t req_size,
+                       int32_t msg_id, void *rep_buf, mach_msg_size_t rep_size)
+{
+    if (target == MACH_PORT_NULL || rep_buf == NULL || rep_size < sizeof(mach_msg_header_t))
+        return kSLSErrorFailure;
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return kSLSErrorFailure;
+    mach_msg_header_t *h = (mach_msg_header_t *)req;
+    h->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND,
+                                      MACH_MSG_TYPE_MAKE_SEND_ONCE, 0, 0);
+    h->msgh_size = req_size;
+    h->msgh_remote_port = target;
+    h->msgh_local_port = reply;
+    h->msgh_reserved = 0;
+    h->msgh_id = msg_id;
+    memset(rep_buf, 0, rep_size);
+    kern_return_t kr = mach_msg(h, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                                req_size, 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+    if (kr == KERN_SUCCESS) {
+        kr = mach_msg((mach_msg_header_t *)rep_buf, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                      0, rep_size, reply, 2000, MACH_PORT_NULL);
+    }
+    mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
+    if (kr != KERN_SUCCESS)
+        return kSLSErrorFailure;
+    mach_msg_header_t *rh = (mach_msg_header_t *)rep_buf;
+    if (rh->msgh_id != msg_id + 100)
+        return kSLSErrorFailure;
+    return kSLSErrorSuccess;
+}
+
 static void sls_sync_win_attrs(CGSConnectionID cid, struct sls_window *w,
                                uint32_t mask)
 {
@@ -755,6 +805,22 @@ int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds)
         return kSLSErrorFailure;      /* host: wid 0 -> 1000, no message */
     struct sls_window *w = sls_find(wid);
     if (w != NULL) {
+        struct sls_conn *sc = sls_conn_find(cid);
+        if (sc == NULL) sc = sls_conn_find(w->owner);
+        if (sc != NULL && sc->port[0] != MACH_PORT_NULL) {
+            ca_msg_win_get_state_req_t sreq;
+            struct { ca_msg_win_state_rep_t rep; mach_msg_trailer_t trailer; } srep;
+            memset(&sreq, 0, sizeof(sreq));
+            sreq.wid = wid;
+            if (sls_raw_rpc(sc->port[0], &sreq, sizeof(sreq), CA_MSG_WIN_GET_STATE,
+                            &srep, sizeof(srep)) == kSLSErrorSuccess &&
+                srep.rep.status == 0 && srep.rep.w > 0 && srep.rep.h > 0) {
+                w->x = (double)srep.rep.x;
+                w->y = (double)srep.rep.y;
+                w->w = (double)srep.rep.w;
+                w->h = (double)srep.rep.h;
+            }
+        }
         double *d = (double *)bounds; /* CGRect is 4 doubles */
         d[0] = w->x; d[1] = w->y; d[2] = w->w; d[3] = w->h;
         return kSLSErrorSuccess;
@@ -931,7 +997,6 @@ static struct sls_property *sls_property_slot(CGSWindowID wid, CFStringRef key, 
 
 int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const void *title)
 {
-    (void)cid;
     /* host probe: window 0 is kCGErrorFailure(1000); a NULL title is accepted
      * and clears the stored title.  Apple's signature is CFStringRef. */
     if (wid == 0) return kSLSErrorFailure;
@@ -940,6 +1005,48 @@ int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const void *title)
     CFTypeRef old = p->value;
     p->value = title == NULL ? NULL : CFRetain(title);
     if (old != NULL) CFRelease(old);
+
+    struct sls_window *w = sls_find(wid);
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL && w != NULL) c = sls_conn_find(w->owner);
+    if (c == NULL) c = sls_any_conn(cid);
+    if (c != NULL && c->port[0] != MACH_PORT_NULL) {
+        ca_msg_win_set_title_req_t req;
+        memset(&req, 0, sizeof(req));
+        req.wid = wid;
+        if (title != NULL) {
+            typedef void *(*obj_get_cls_fn)(const void *);
+            typedef int (*cls_resp_fn)(void *, void *);
+            typedef void *(*sel_reg_fn)(const char *);
+            typedef const char *(*msg_send_utf8_fn)(const void *, void *);
+            void *objc_h = dlopen("/usr/lib/libobjc.A.dylib", RTLD_LAZY | RTLD_NOLOAD);
+            if (objc_h == NULL) objc_h = RTLD_DEFAULT;
+            obj_get_cls_fn get_cls = (obj_get_cls_fn)dlsym(objc_h, "object_getClass");
+            cls_resp_fn cls_resp = (cls_resp_fn)dlsym(objc_h, "class_respondsToSelector");
+            sel_reg_fn sreg = (sel_reg_fn)dlsym(objc_h, "sel_registerName");
+            msg_send_utf8_fn msend = (msg_send_utf8_fn)dlsym(objc_h, "objc_msgSend");
+            int got_utf8 = 0;
+            if (get_cls != NULL && cls_resp != NULL && sreg != NULL && msend != NULL) {
+                void *cls = get_cls(title);
+                void *sel = sreg("UTF8String");
+                if (cls != NULL && sel != NULL && cls_resp(cls, sel)) {
+                    const char *u = msend(title, sel);
+                    if (u != NULL && u[0] != '\0') {
+                        strncpy(req.title, u, sizeof(req.title) - 1);
+                        got_utf8 = 1;
+                    }
+                }
+            }
+            if (!got_utf8) {
+                CFStringGetCString((CFStringRef)title, req.title,
+                                   sizeof(req.title), kCFStringEncodingUTF8);
+            }
+        }
+        req.title[sizeof(req.title) - 1] = '\0';
+        int level = w != NULL ? w->level : 0;
+        req.titled = (req.title[0] != '\0' && level < 20) ? 1u : 0u;
+        sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_SET_TITLE, 0, NULL);
+    }
     return kSLSErrorSuccess;
 }
 
@@ -1287,19 +1394,52 @@ int SLSGetZoomParameters(CGSConnectionID cid, double outXY[2], double *outScale,
 struct sls_display_geom {
     int valid;
     int width, height, depth, stride;
+    double backing_scale;
 };
-static struct sls_display_geom sls_geom;
-static int sls_geom_queried;
+static struct sls_display_geom sls_geom = { 0, 1280, 800, 32, 1280 * 4, 1.0 };
+static int sls_fb_warned;
+
+static mach_port_t sls_display_rpc_port(void)
+{
+    struct sls_conn *c = sls_any_conn(0);
+    if (c != NULL && c->port[0] != MACH_PORT_NULL)
+        return c->port[0];
+    if (sls_service_lookup())
+        return sls_service_port;
+    return MACH_PORT_NULL;
+}
 
 static void sls_display_query(void)
 {
-    if (sls_geom_queried)
-        return;
-    sls_geom_queried = 1;
+    /* First query live display properties from SkyLightServer so dynamic
+     * modesets (e.g. 1280x800 via IOVirtIOGPU) and 1x/2x backingScaleFactor
+     * updates propagate immediately to clients. */
+    mach_port_t target = sls_display_rpc_port();
+    if (target != MACH_PORT_NULL) {
+        ca_msg_disp_props_req_t req;
+        struct { ca_msg_disp_props_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
+        memset(&req, 0, sizeof(req));
+        req.action = CA_DISP_PROP_GET;
+        if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_DISPLAY_PROPERTIES,
+                        &rbuf, sizeof(rbuf)) == kSLSErrorSuccess &&
+            rbuf.rep.status == 0 && rbuf.rep.pixel_width > 0 && rbuf.rep.pixel_height > 0) {
+            sls_geom.width = (int)rbuf.rep.pixel_width;
+            sls_geom.height = (int)rbuf.rep.pixel_height;
+            sls_geom.depth = rbuf.rep.disp_bpp ? (int)rbuf.rep.disp_bpp : 32;
+            sls_geom.stride = rbuf.rep.disp_stride ? (int)rbuf.rep.disp_stride : (int)(rbuf.rep.pixel_width * 4u);
+            sls_geom.backing_scale = (rbuf.rep.backing_scale >= 1.5f) ? 2.0 : 1.0;
+            sls_geom.valid = 1;
+            return;
+        }
+    }
+    /* Fallback to /dev/fb if SkyLightServer is not yet reachable. */
     int fd = open("/dev/fb", O_RDONLY);
     if (fd < 0) {
-        fprintf(stderr, "SkyLight: /dev/fb unavailable (errno %d), no display\n",
-                errno);
+        if (!sls_fb_warned) {
+            sls_fb_warned = 1;
+            fprintf(stderr, "SkyLight: /dev/fb unavailable (errno %d), no display\n",
+                    errno);
+        }
         return;
     }
     struct fbtype fb;
@@ -1311,8 +1451,11 @@ static void sls_display_query(void)
         sls_geom.height = fb.fb_height;
         sls_geom.depth = fb.fb_depth;
         sls_geom.stride = stride;
+        if (sls_geom.backing_scale < 1.0)
+            sls_geom.backing_scale = 1.0;
         sls_geom.valid = 1;
-    } else {
+    } else if (!sls_fb_warned) {
+        sls_fb_warned = 1;
         fprintf(stderr, "SkyLight: /dev/fb geometry query failed (errno %d)\n",
                 errno);
     }
@@ -2274,3 +2417,133 @@ void SLConfigureDisplayMode(CGSConfigData *config, unsigned long long mode,
 
 void SLConfigureDisplayOrigin(CGSConfigData *config, int displayID, int x, int y)
 { (void)config; (void)displayID; (void)x; (void)y; }     /* row 25 */
+
+int SLSGetDisplayBackingScaleFactor(unsigned int display, double *outScale)
+{
+    (void)display;
+    if (outScale == NULL)
+        return kSLSErrorIllegalArgument;
+    sls_display_query();
+    *outScale = (sls_geom.backing_scale >= 1.5) ? 2.0 : 1.0;
+    return kSLSErrorSuccess;
+}
+
+int SLSSetDisplayBackingScaleFactor(unsigned int display, double scale)
+{
+    (void)display;
+    float clamped = (scale >= 1.5) ? 2.0f : 1.0f;
+    mach_port_t target = sls_display_rpc_port();
+    if (target == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    ca_msg_disp_props_req_t req;
+    struct { ca_msg_disp_props_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
+    memset(&req, 0, sizeof(req));
+    req.action = CA_DISP_PROP_SET_SCALE;
+    req.requested_scale = clamped;
+    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_DISPLAY_PROPERTIES,
+                    &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
+        return kSLSErrorFailure;
+    sls_geom.backing_scale = (rbuf.rep.backing_scale >= 1.5f) ? 2.0 : 1.0;
+    return kSLSErrorSuccess;
+}
+
+int SLSSetDisplayMode(unsigned int display, unsigned int width, unsigned int height)
+{
+    (void)display;
+    if (width < 320 || height < 200 || width > 7680 || height > 4320)
+        return kSLSErrorIllegalArgument;
+    mach_port_t target = sls_display_rpc_port();
+    if (target == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    ca_msg_disp_modeset_req_t req;
+    struct { ca_msg_disp_props_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
+    memset(&req, 0, sizeof(req));
+    req.width = width;
+    req.height = height;
+    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_DISPLAY_MODESET,
+                    &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
+        return kSLSErrorFailure;
+    sls_geom.width = (int)rbuf.rep.pixel_width;
+    sls_geom.height = (int)rbuf.rep.pixel_height;
+    sls_geom.stride = rbuf.rep.disp_stride ? (int)rbuf.rep.disp_stride : (int)(rbuf.rep.pixel_width * 4u);
+    sls_geom.valid = 1;
+    return kSLSErrorSuccess;
+}
+
+int SLSGetDisplayProperties(unsigned int display, unsigned int *outWidth,
+                            unsigned int *outHeight, float *outBackingScale,
+                            uint32_t *outPresentSeq, uint32_t *outDirtyFrames)
+{
+    (void)display;
+    mach_port_t target = sls_display_rpc_port();
+    if (target == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    ca_msg_disp_props_req_t req;
+    struct { ca_msg_disp_props_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
+    memset(&req, 0, sizeof(req));
+    req.action = CA_DISP_PROP_GET;
+    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_DISPLAY_PROPERTIES,
+                    &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
+        return kSLSErrorFailure;
+    if (outWidth) *outWidth = rbuf.rep.pixel_width;
+    if (outHeight) *outHeight = rbuf.rep.pixel_height;
+    if (outBackingScale) *outBackingScale = rbuf.rep.backing_scale;
+    if (outPresentSeq) *outPresentSeq = rbuf.rep.present_seq;
+    if (outDirtyFrames) *outDirtyFrames = rbuf.rep.active_windows;
+    return kSLSErrorSuccess;
+}
+
+int SLSWindowPerformWMAction(CGSConnectionID cid, CGSWindowID wid,
+                             uint32_t action, int32_t arg1, int32_t arg2,
+                             const char *text)
+{
+    struct sls_conn *c = sls_any_conn(cid);
+    if (c == NULL || c->port[0] == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    ca_msg_wm_action_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.wid = wid;
+    req.action = action;
+    req.w = arg1;
+    req.h = arg2;
+    if (text != NULL) {
+        strncpy(req.text, text, sizeof(req.text) - 1);
+        req.text[sizeof(req.text) - 1] = '\0';
+    }
+    return sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_WM_ACTION, 0, NULL);
+}
+
+int SLSQueryWMState(CGSConnectionID cid, uint32_t *outFocusedWid,
+                    uint32_t *outWindowCount, uint32_t *outVisibleCount,
+                    uint32_t *outSwitcherActive, char *outActiveApp,
+                    size_t activeAppLen, char *outActiveMenu,
+                    size_t activeMenuLen)
+{
+    mach_port_t target = MACH_PORT_NULL;
+    struct sls_conn *c = sls_any_conn(cid);
+    if (c != NULL)
+        target = c->port[0];
+    else if (sls_service_lookup())
+        target = sls_service_port;
+    if (target == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    ca_msg_wm_query_req_t req;
+    struct { ca_msg_wm_query_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
+    memset(&req, 0, sizeof(req));
+    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_WM_QUERY,
+                    &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
+        return kSLSErrorFailure;
+    if (outFocusedWid) *outFocusedWid = rbuf.rep.focused_wid;
+    if (outWindowCount) *outWindowCount = rbuf.rep.active_windows;
+    if (outVisibleCount) *outVisibleCount = rbuf.rep.active_surfaces;
+    if (outSwitcherActive) *outSwitcherActive = rbuf.rep.switcher_active;
+    if (outActiveApp && activeAppLen > 0) {
+        strncpy(outActiveApp, rbuf.rep.active_app, activeAppLen - 1);
+        outActiveApp[activeAppLen - 1] = '\0';
+    }
+    if (outActiveMenu && activeMenuLen > 0) {
+        strncpy(outActiveMenu, rbuf.rep.active_menu, activeMenuLen - 1);
+        outActiveMenu[activeMenuLen - 1] = '\0';
+    }
+    return kSLSErrorSuccess;
+}

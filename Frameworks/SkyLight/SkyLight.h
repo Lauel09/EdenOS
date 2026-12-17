@@ -367,3 +367,19 @@ void SLConfigureDisplayMirrorOfDisplay(CGSConfigData *config, int displayID,
 void SLConfigureDisplayMode(CGSConfigData *config, unsigned long long mode,
                             int displayID);
 void SLConfigureDisplayOrigin(CGSConfigData *config, int displayID, int x, int y);
+
+/* Display modeset, HiDPI backing scale, and WM state/action helpers. */
+int SLSGetDisplayBackingScaleFactor(unsigned int display, double *outScale);
+int SLSSetDisplayBackingScaleFactor(unsigned int display, double scale);
+int SLSSetDisplayMode(unsigned int display, unsigned int width, unsigned int height);
+int SLSGetDisplayProperties(unsigned int display, unsigned int *outWidth,
+                            unsigned int *outHeight, float *outBackingScale,
+                            uint32_t *outPresentSeq, uint32_t *outDirtyFrames);
+int SLSWindowPerformWMAction(CGSConnectionID cid, CGSWindowID wid,
+                             uint32_t action, int32_t arg1, int32_t arg2,
+                             const char *text);
+int SLSQueryWMState(CGSConnectionID cid, uint32_t *outFocusedWid,
+                    uint32_t *outWindowCount, uint32_t *outVisibleCount,
+                    uint32_t *outSwitcherActive, char *outActiveApp,
+                    size_t activeAppLen, char *outActiveMenu,
+                    size_t activeMenuLen);
