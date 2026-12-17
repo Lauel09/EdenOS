@@ -28,14 +28,16 @@ PARENT=$(dirname "$REPO")
 if [ -d "$PARENT/build/Developer" ]; then BUILD=$PARENT/build
 else BUILD=$PARENT/../build; fi
 
-TOOLCHAIN=$BUILD/Developer/Toolchains/Default.xctoolchain
-SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+ARCH=arm64
+TOOLCHAIN=
+SDK=
 HOST_SDK=${HOST_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk}
 GMAKE=
 INSTALL=
 NO_DENIM=0
 while [ $# -gt 0 ]; do
 	case $1 in
+	--arch) ARCH=$2; shift 2 ;;
 	--toolchain) TOOLCHAIN=$2; shift 2 ;;
 	--sdk) SDK=$2; shift 2 ;;
 	--host-sdk) HOST_SDK=$2; shift 2 ;;
@@ -45,13 +47,27 @@ while [ $# -gt 0 ]; do
 	*) die "unknown option $1" ;;
 	esac
 done
+[ "$ARCH" = amd64 ] && ARCH=x86_64
+[ "$ARCH" = arm64 ] || [ "$ARCH" = x86_64 ] || die "unsupported --arch $ARCH"
+
+if [ -z "$TOOLCHAIN" ]; then
+	if [ "$ARCH" = x86_64 ]; then
+		TOOLCHAIN=$BUILD/Developer/Toolchains/Default-x86_64.xctoolchain
+	else
+		TOOLCHAIN=$BUILD/Developer/Toolchains/Default.xctoolchain
+	fi
+fi
+if [ -z "$SDK" ]; then
+	if [ "$ARCH" = x86_64 ]; then
+		SDK=$REPO/out/amd64-sdk
+	else
+		SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+	fi
+fi
 
 TCBIN=$TOOLCHAIN/usr/bin
 [ -d "$TCBIN" ] || die "no toolchain bin at $TCBIN"
 [ -d "$SDK/usr/include" ] || die "no SDK include at $SDK/usr/include"
-[ -f "$HOST_SDK/usr/lib/crt1.o" ] || die "no host SDK crt1.o in $HOST_SDK"
-
-[ "$(uname -m)" = arm64 ] || die "developer tools payload is arm64-only (host $(uname -m))"
 
 CLT=$ROOT/Library/Developer/CommandLineTools
 rm -rf "$CLT"
@@ -61,33 +77,39 @@ mkdir -p "$CBIN" "$CLT/usr/lib/clang/17" "$SDKDIR/usr/include" "$SDKDIR/usr/lib"
 chmod 755 "$ROOT/Library" "$ROOT/Library/Developer" "$CLT" "$CLT/usr" \
 	"$CLT/usr/bin" "$CLT/SDKs" "$SDKDIR" "$SDKDIR/usr" "$SDKDIR/usr/lib" 2>/dev/null || true
 
-log "clang and friends from $TCBIN"
+log "clang and friends ($ARCH) from $TCBIN"
 cp -f "$TCBIN/clang-17" "$CBIN/clang-17"
-cp -f "$TCBIN/ld64" "$CBIN/ld64"
-ln -sf ld64 "$CBIN/ld"
+if [ -e "$TCBIN/ld64" ]; then
+	cp -f "$TCBIN/ld64" "$CBIN/ld64"
+	ln -sf ld64 "$CBIN/ld"
+elif [ -e "$TCBIN/ld64.lld" ]; then
+	cp -f "$TCBIN/ld64.lld" "$CBIN/ld64"
+	cat > "$CBIN/ld" <<'LDWRAP'
+#!/bin/sh
+case "$0" in
+*/*) exec "${0%/*}/ld64" "$@" ;;
+*) exec /Library/Developer/CommandLineTools/usr/bin/ld64 "$@" ;;
+esac
+LDWRAP
+	chmod 755 "$CBIN/ld"
+else
+	die "no ld64 or ld64.lld in $TCBIN"
+fi
 for t in ar ranlib nm strip dsymutil; do cp -f "$TCBIN/$t" "$CBIN/$t"; done
 rm -rf "$CLT/usr/lib/clang/17/include"
 cp -R "$TOOLCHAIN/usr/lib/clang/17/include" "$CLT/usr/lib/clang/17/include"
-cp -f "$TOOLCHAIN/usr/lib/libtapi.dylib" "$CLT/usr/lib/libtapi.dylib"
-# The in-tree LLVM tools were built against Homebrew's zstd/openssl with
-# absolute install names that do not exist in the guest.  Their load commands
-# have no spare header space, so the replacement path must be short:
-# /usr/local/lib/<name>, where the ports tree already keeps such libraries.
-mkdir -p "$ROOT/usr/local/lib"
-for lib in /opt/homebrew/opt/zstd/lib/libzstd.1.dylib \
-    /opt/homebrew/opt/openssl@3/lib/libssl.3.dylib \
-    /opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib; do
-	[ -e "$lib" ] || die "missing toolchain dependency $lib"
-	cp -f "$lib" "$ROOT/usr/local/lib/${lib##*/}"
-done
-
-log "rewrite Homebrew load commands"
+if [ -e "$TOOLCHAIN/usr/lib/libtapi.dylib" ]; then
+	cp -f "$TOOLCHAIN/usr/lib/libtapi.dylib" "$CLT/usr/lib/libtapi.dylib"
+fi
+# Rewrite any Homebrew load commands (arm64 toolchain may link Homebrew zstd/openssl)
 fix_deps() {
 	for m in "$@"; do
 		[ -e "$m" ] || continue
 		for dep in $(otool -L "$m" 2>/dev/null | awk 'NR>1 {print $1}'); do
 			case $dep in
 			/opt/homebrew/*)
+				mkdir -p "$ROOT/usr/local/lib"
+				[ -e "$ROOT/usr/local/lib/${dep##*/}" ] || cp -f "$dep" "$ROOT/usr/local/lib/${dep##*/}"
 				install_name_tool -change "$dep" "/usr/local/lib/${dep##*/}" "$m" \
 				    || die "cannot rewrite $dep in $m" ;;
 			esac
@@ -95,9 +117,9 @@ fix_deps() {
 	done
 }
 fix_deps "$CBIN/clang-17" "$CBIN/ld64" "$CBIN/ar" "$CBIN/ranlib" \
-	"$CBIN/nm" "$CBIN/strip" "$CBIN/dsymutil" "$CLT/usr/lib/libtapi.dylib" \
-	"$ROOT/usr/local/lib/libzstd.1.dylib" "$ROOT/usr/local/lib/libssl.3.dylib" \
-	"$ROOT/usr/local/lib/libcrypto.3.dylib"
+	"$CBIN/nm" "$CBIN/strip" "$CBIN/dsymutil" "$CLT/usr/lib/libtapi.dylib"
+[ -d "$ROOT/usr/local/lib" ] && fix_deps "$ROOT/usr/local/lib/libzstd.1.dylib" \
+	"$ROOT/usr/local/lib/libssl.3.dylib" "$ROOT/usr/local/lib/libcrypto.3.dylib" || true
 
 log "clang wrapper"
 cat > "$CBIN/clang" <<'WRAP'
@@ -107,15 +129,10 @@ cat > "$CBIN/clang" <<'WRAP'
 # valid default, and the Darwin driver reads MACOSX_DEPLOYMENT_TARGET twice
 # (MacOS + ravynOS platforms), which errors when the variable is set.
 prog=${0##*/}
-self=$0
-while [ -L "$self" ]; do
-	link=$(readlink "$self")
-	case $link in
-	/*) self=$link ;;
-	*) self=$(dirname "$self")/$link ;;
-	esac
-done
-d=$(dirname "$self")
+case "$0" in
+*/*) d=$(CDPATH= cd -- "${0%/*}" && pwd -P) ;;
+*) d=/Library/Developer/CommandLineTools/usr/bin ;;
+esac
 _mode=
 case "$prog" in
 clang++|c++) _mode="--driver-mode=g++" ;;
@@ -135,7 +152,14 @@ for a in "$@"; do
 	esac
 done
 _extra="$_mode"
-[ -n "$_arch" ] || _extra="$_extra -arch $(uname -m)"
+if [ -z "$_arch" ]; then
+	_unm=$(uname -m)
+	case "$_unm" in
+	x86|i386|amd64|x86_64) _unm=x86_64 ;;
+	arm64|aarch64) _unm=arm64 ;;
+	esac
+	_extra="$_extra -arch $_unm"
+fi
 if [ -z "$_min" ]; then
 	_extra="$_extra -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET:-11.0}"
 fi
@@ -148,14 +172,15 @@ ln -sfn clang "$CBIN/cc"
 ln -sfn clang "$CBIN/clang++"
 ln -sfn clang "$CBIN/c++"
 
-log "SDK"
+log "SDK ($ARCH)"
 python3 "$SELF_DIR/gen-guest-sdk.py" \
 	--sysroot "$ROOT" \
 	--dev-sdk "$SDK" \
 	--repo "$REPO" \
+	--arch "$ARCH" \
 	--host-sdk "$HOST_SDK" || die "gen-guest-sdk.py failed"
 
-log "xcrun, xcode-select and the /usr/bin proxies"
+log "xcrun, xcode-select and the /usr/bin proxies ($ARCH)"
 DENIM=${DENIM:-$HOME/denim/lang/target/release/denim}
 [ -x "$DENIM" ] || DENIM=$HOME/.local/bin/denim
 DENIM_TMP=
@@ -164,7 +189,7 @@ trap cleanup_denim EXIT
 denim_tool() {
 	[ "$NO_DENIM" = 0 ] && [ -x "$DENIM" ] || return 1
 	[ -n "$DENIM_TMP" ] || DENIM_TMP=$(mktemp -d "${TMPDIR:-/tmp}/clt-denim.XXXXXX") || return 1
-	DENIM=$DENIM sh "$SELF_DIR/denim-$1.sh" "$DENIM_TMP/$1" >"$DENIM_TMP/$1.log" 2>&1 || {
+	DENIM=$DENIM DENIM_ARCH=$ARCH sh "$SELF_DIR/denim-$1.sh" "$DENIM_TMP/$1" >"$DENIM_TMP/$1.log" 2>&1 || {
 		tail -3 "$DENIM_TMP/$1.log" >&2
 		return 1
 	}
