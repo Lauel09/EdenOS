@@ -12,5 +12,6 @@ Read Docs/fleet/STATE.md first, then these. Protocol: [notes-protocol](notes-pro
 - [License](eden-license.md) — MPL-2.0 for Eden-original files; SPDX headers
 - [xnu-12377](xnu-12377-move.md) — kernel move via patch stack; no KDK
 - [Denim](denim.md) — ~/denim; emit-C or host build; strict checks; xcode-select CLI
+- [Unified logging](logging.md) — all new daemons/frameworks/apps log via Denim logd (`os_log`/`elog`)
 - [Docs minimal](docs-minimal.md) — no code in md, CHANGELOG per commit
 - [Clean when not needed](clean-when-not-needed.md) — delete stale outputs; keep baselines
