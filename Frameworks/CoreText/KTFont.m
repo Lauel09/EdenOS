@@ -199,30 +199,14 @@ static CGFloat KTScaleMetric(CGFloat units, NSUInteger upem, CGFloat size) {
    glyph name lookup.  Previously _twoLevel was never built, so every glyph
    resolved to 0 (.notdef). */
 -(void)getGlyphs:(CGGlyph *)glyphs forCharacters:(const unichar *)characters length:(unsigned)length {
-   if(_twoLevel==NULL){
-    _twoLevel=(CGGlyph **)NSZoneMalloc(NULL,sizeof(CGGlyph *)*256);
-    memset(_twoLevel,0,sizeof(CGGlyph *)*256);
-   }
-   O2Encoding *enc=[(O2Font *)_font createEncodingForTextEncoding:kO2EncodingMacRoman];
-   if(enc==NULL){
-    for(unsigned i=0;i<length;i++) glyphs[i]=0;
-    return;
-   }
-   O2Glyph encGlyphs[256]; unichar encUnicode[256];
-   [enc getGlyphs:encGlyphs];
-   [enc getUnicode:encUnicode];
-   [enc release];
    for(unsigned i=0;i<length;i++){
     unichar code=characters[i];
-    CGGlyph g=0;
-    for(int j=0;j<256;j++) if(encUnicode[j]==code){ g=encGlyphs[j]; break; }
+    CGGlyph g=[(O2Font *)_font glyphForUnicode:code];
     if(g==0 && code<256){
      /* direct unicode codepoint via glyph name for ASCII letters/digits */
      NSString *name=[NSString stringWithCharacters:&code length:1];
      g=[(O2Font *)_font glyphWithGlyphName:name];
     }
-    if(g==0)
-     g=[(O2Font *)_font glyphForUnicode:code];
     if(g==0 && code=='\t')
      g=[(O2Font *)_font glyphForUnicode:' '];
     glyphs[i]=(CGGlyph)g;

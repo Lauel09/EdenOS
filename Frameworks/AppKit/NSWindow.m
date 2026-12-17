@@ -1936,6 +1936,31 @@ const float WSWindowEdgePad = 2;
     }
 }
 
+extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w, int dst_h, int dst_stride_px);
+
+-(void)_edenBlitGLContext:(void *)glContext {
+    if (glContext == NULL)
+        return;
+    [self createCGContextIfNeeded];
+    if (_ioSurface == NULL)
+        return;
+    IOSurfaceRef surf = (IOSurfaceRef)_ioSurface;
+    if (IOSurfaceLock(surf, 0, NULL) == KERN_SUCCESS) {
+        uint32_t *base = (uint32_t *)IOSurfaceGetBaseAddress(surf);
+        int sw = (int)IOSurfaceGetWidth(surf);
+        int sh = (int)IOSurfaceGetHeight(surf);
+        int stride_px = (int)(IOSurfaceGetBytesPerRow(surf) / 4);
+        if (base != NULL && sw > 0 && sh > 0 && stride_px >= sw) {
+            CGLCopyContextFramebufferBGRA(glContext, base, sw, sh, stride_px);
+        }
+        IOSurfaceUnlock(surf, 0, NULL);
+    }
+    if (_slsConnection != 0 && _slsWindowID != 0 && _isVisible) {
+        SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
+                       CGRectMake(0, 0, _frame.size.width, _frame.size.height));
+    }
+}
+
 -(void)flushWindowIfNeeded {
    if(_flushNeeded)
     [self flushWindow];

@@ -70,6 +70,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 
+-(id)copyWithZone:(NSZone *)zone {
+   return [self retain];
+}
+
 -(NSEventType)type {
    return _type;
 }
@@ -140,6 +144,42 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(unsigned short)keyCode {
    return 0xFFFF;
+}
+
+-(BOOL)isARepeat {
+   return NO;
+}
+
+-(NSString *)charactersByApplyingModifiers:(NSUInteger)modifiers {
+   return (modifiers == 0) ? [self charactersIgnoringModifiers] : [self characters];
+}
+
+-(NSInteger)buttonNumber {
+   if(_type == NSRightMouseDown || _type == NSRightMouseUp || _type == NSRightMouseDragged)
+      return 1;
+   if((int)_type == 25 || (int)_type == 26 || (int)_type == 27)
+      return 2;
+   return 0;
+}
+
+-(NSInteger)eventNumber {
+   return 0;
+}
+
+-(float)pressure {
+   return (_type == NSLeftMouseDown || _type == NSRightMouseDown || (int)_type == 25) ? 1.0f : 0.0f;
+}
+
+-(NSInteger)stage {
+   return 0;
+}
+
+-(NSUInteger)associatedEventsMask {
+   return 0;
+}
+
++(NSUInteger)pressedMouseButtons {
+   return 0;
 }
 
 -(NSString *)description {

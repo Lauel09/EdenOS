@@ -32,7 +32,9 @@ O2FontRef O2FontCreateWithDataProvider_platform(O2DataProviderRef provider) {
 @implementation O2Font(FreeType)
 
 +allocWithZone:(NSZone *)zone {
-   return NSAllocateObject([O2Font_FT class],0,NULL);
+   if(self==[O2Font class])
+    return NSAllocateObject([O2Font_FT class],0,NULL);
+   return NSAllocateObject(self,0,zone);
 }
 
 @end

@@ -11,6 +11,7 @@
 #import <AppKit/KTFont.h>
 #import <AppKit/NSRaise.h>
 #import "O2Font_FT.h"
+#import <Onyx2D/O2Font_freetype.h>
 #import <AppKit/NSFontTypeface.h>
 //#import <AppKit/NSGraphicsContext.h>
 
@@ -57,28 +58,46 @@ extern O2FontRef O2FontCreateWithFontName_platform(NSString *name);
    return self;
 }
 
--(void)getGlyphs:(CGGlyph *)glyphs forCharacters:(const unichar *)characters length:(unsigned)length {
-   O2Font_FT *o2Font=(O2Font_FT *)_font;
-   FT_Face    face=[o2Font face];
+static FT_Face _ktFontFace(O2Font *font) {
+   if ([font isKindOfClass:[O2Font_freetype class]])
+      return O2FontFreeTypeFace((O2Font_freetype *)font);
+   if ([font respondsToSelector:@selector(face)])
+      return [(O2Font_FT *)font face];
+   return NULL;
+}
 
-   int i;
-   for(i=0; i<length; i++)
-   {
-      glyphs[i]=FT_Get_Char_Index(face, characters[i]);
+-(void)getGlyphs:(CGGlyph *)glyphs forCharacters:(const unichar *)characters length:(unsigned)length {
+   FT_Face face = _ktFontFace(_font);
+   if (face == NULL) {
+      [super getGlyphs:glyphs forCharacters:characters length:length];
+      return;
+   }
+
+   for (unsigned i = 0; i < length; i++) {
+      glyphs[i] = FT_Get_Char_Index(face, characters[i]);
    }
 }
 
 -(void)getAdvancements:(CGSize *)advancements forGlyphs:(const CGGlyph *)glyphs count:(unsigned)count {
-   O2Font_FT *o2Font=(O2Font_FT *)_font;
-   FT_Face    face=[o2Font face];
+   FT_Face face = _ktFontFace(_font);
+   if (face == NULL) {
+      [super getAdvancements:advancements forGlyphs:glyphs count:count];
+      return;
+   }
 
-   int i;
-   FT_Set_Pixel_Sizes(face, _size, _size);
+   FT_Set_Char_Size(face, 0, (FT_F26Dot6)(_size * 64.0f), 72, 72);
 
-   for(i=0;i<count;i++){
-    FT_Load_Glyph(face, glyphs[i], FT_LOAD_DEFAULT);
-      advancements[i]= CGSizeMake(face->glyph->bitmap_left,
-                                  0);
+   for (unsigned i = 0; i < count; i++) {
+      if (glyphs[i] == 0xFFFF) {
+         advancements[i] = CGSizeZero;
+         continue;
+      }
+      if (FT_Load_Glyph(face, glyphs[i], FT_LOAD_DEFAULT) == 0) {
+         advancements[i] = CGSizeMake(face->glyph->advance.x / 64.0f,
+                                      face->glyph->advance.y / 64.0f);
+      } else {
+         advancements[i] = CGSizeZero;
+      }
    }
 }
 
@@ -89,18 +108,18 @@ extern O2FontRef O2FontCreateWithFontName_platform(NSString *name);
 }
 
 -(CGPoint)positionOfGlyph:(CGGlyph)current precededByGlyph:(CGGlyph)previous isNominal:(BOOL *)isNominalp {
-   O2Font_FT *o2Font=(O2Font_FT *)_font;
-   FT_Face    face=[o2Font face];
+   FT_Face face = _ktFontFace(_font);
 
-   *isNominalp=YES;
+   *isNominalp = YES;
 
-   if(!current)
+   if (!current || face == NULL)
       return NSZeroPoint;
 
-   FT_Set_Pixel_Sizes(face, _size, _size);
+   FT_Set_Char_Size(face, 0, (FT_F26Dot6)(_size * 64.0f), 72, 72);
 
-   FT_Load_Glyph(face, current, FT_LOAD_DEFAULT);
-   return NSMakePoint(face->glyph->advance.x/(float)(2<<5),face->glyph->advance.y/(float)(2<<5));
+   if (FT_Load_Glyph(face, current, FT_LOAD_DEFAULT) != 0)
+      return NSZeroPoint;
+   return NSMakePoint(face->glyph->advance.x / 64.0f, face->glyph->advance.y / 64.0f);
 }
 
 -(NSString *)description {

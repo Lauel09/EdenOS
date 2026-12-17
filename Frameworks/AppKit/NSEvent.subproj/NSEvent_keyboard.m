@@ -38,4 +38,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _keyCode;
 }
 
+-(BOOL)isARepeat {
+   return _isARepeat;
+}
+
+-(NSString *)charactersByApplyingModifiers:(NSUInteger)modifiers {
+   if(modifiers == 0)
+      return _charactersIgnoringModifiers;
+   return _characters;
+}
+
 @end

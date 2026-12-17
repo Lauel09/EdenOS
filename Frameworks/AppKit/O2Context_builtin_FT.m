@@ -1,6 +1,7 @@
 #import "O2Context_builtin_FT.h"
 #import <Onyx2D/O2GraphicsState.h>
 #import "O2Font_FT.h"
+#import <Onyx2D/O2Font_freetype.h>
 #import <Onyx2D/O2Paint_color.h>
 
 @implementation O2Context_builtin_FT
@@ -51,55 +52,70 @@ static void applyCoverageToSpan_lRGBA8888_PRE(O2argb8u *dst,unsigned char *cover
 
 
 static void drawFreeTypeBitmap(O2Context_builtin_FT *self,O2Surface *surface,FT_Bitmap *bitmap,int x,int y,O2Paint *paint){
-// FIXME: clipping
    int            width=bitmap->width;
-   int            row,height=bitmap->rows;
-   O2argb8u      *dstBuffer=__builtin_alloca(width*sizeof(O2argb8u));
-   O2argb8u      *srcBuffer=__builtin_alloca(width*sizeof(O2argb8u));
-   unsigned char *coverage=bitmap->buffer;
-   
-   for(row=0;row<height;row++,y++){
-   int        length=width;
-    O2argb8u *dst=dstBuffer;
-    O2argb8u *src=srcBuffer;
-    
-    O2argb8u *direct=surface->_read_argb8u(surface,x,y,dst,length);
+   int            height=bitmap->rows;
+   int            pitch=bitmap->pitch;
+   int            surfW=(int)O2ImageGetWidth(surface);
+   int            surfH=(int)O2ImageGetHeight(surface);
+
+   if(width<=0 || height<=0 || bitmap->buffer==NULL || surfW<=0 || surfH<=0)
+    return;
+
+   int startX = x < 0 ? -x : 0;
+   int endX = (x + width > surfW) ? (surfW - x) : width;
+   int startY = y < 0 ? -y : 0;
+   int endY = (y + height > surfH) ? (surfH - y) : height;
+   int clippedW = endX - startX;
+
+   if(clippedW <= 0 || startY >= endY)
+    return;
+
+   O2argb8u      *dstBuffer=__builtin_alloca(clippedW*sizeof(O2argb8u));
+   O2argb8u      *srcBuffer=__builtin_alloca(clippedW*sizeof(O2argb8u));
+
+   for(int row=startY;row<endY;row++){
+    int        dstY=y+row;
+    int        dstX=x+startX;
+    int        length=clippedW;
+    O2argb8u  *dst=dstBuffer;
+    O2argb8u  *src=srcBuffer;
+    unsigned char *coverage = (pitch >= 0)
+        ? (bitmap->buffer + row * pitch + startX)
+        : (bitmap->buffer + (height - 1 - row) * (-pitch) + startX);
+
+    O2argb8u *direct=surface->_read_argb8u(surface,dstX,dstY,dst,length);
 
     if(direct!=NULL)
      dst=direct;
 
-    while(YES){
-     int chunk=O2PaintReadSpan_argb8u_PRE(paint,x,y,src,length);
+    int curX=dstX;
+    while(length>0){
+     int chunk=O2PaintReadSpan_argb8u_PRE(paint,curX,dstY,src,length);
       
      if(chunk<0)
       chunk=-chunk;
      else {
-
-      self->_blend_argb8u_PRE(src,dst,chunk);
+      if(self->_blend_argb8u_PRE!=NULL)
+       self->_blend_argb8u_PRE(src,dst,chunk);
       
       applyCoverageToSpan_lRGBA8888_PRE(dst,coverage,src,chunk);
 
       if(direct==NULL)
-       O2SurfaceWriteSpan_argb8u_PRE(surface,x,y,dst,chunk);
+       O2SurfaceWriteSpan_argb8u_PRE(surface,curX,dstY,dst,chunk);
      }
      coverage+=chunk;
-
      length-=chunk;     
-     x+=chunk;
+     curX+=chunk;
      src+=chunk;
      dst+=chunk;
-
-     if(length==0)
-      break;
-
     }
-    x-=width;
    }
-    
 }
 
 -(void)showGlyphs:(const O2Glyph *)glyphs advances:(const O2Size *)advances count:(unsigned)count {
 // FIXME: use advances if not NULL
+   if(count==0 || glyphs==NULL)
+    return;
 
    O2AffineTransform transform=O2ContextGetUserSpaceToDeviceSpaceTransform(self);
    O2GState         *gState=O2ContextCurrentGState(self);
@@ -111,13 +127,18 @@ static void drawFreeTypeBitmap(O2Context_builtin_FT *self,O2Surface *surface,FT_
 
    [self establishFontStateInDeviceIfDirty];
 
-   O2Font_FT *font=(O2Font_FT *)gState->_font;
-   FT_Face    face=[font face];
+   O2Font    *font=gState->_font;
+   FT_Face    face=NULL;
+   if([font isKindOfClass:[O2Font_freetype class]])
+    face=O2FontFreeTypeFace((O2Font_freetype *)font);
+   else if([font respondsToSelector:@selector(face)])
+    face=[(O2Font_FT *)font face];
 
-   int        i;
+   unsigned   i;
    FT_Error   ftError;
    
    if(face==NULL){
+    O2PaintRelease(paint);
     NSLog(@"face is NULL");
     return;
    }
@@ -125,6 +146,7 @@ static void drawFreeTypeBitmap(O2Context_builtin_FT *self,O2Surface *surface,FT_
    FT_GlyphSlot slot=face->glyph;
 
    if ((ftError = FT_Set_Char_Size(face,0,gState->_pointSize*64,72.0,72.0))) {
+    O2PaintRelease(paint);
     NSLog(@"FT_Set_Char_Size returned %d",ftError);
     return;
    }
@@ -139,7 +161,7 @@ static void drawFreeTypeBitmap(O2Context_builtin_FT *self,O2Surface *surface,FT_
     if(ftError)
      continue;
       
-    drawFreeTypeBitmap(self,_surface,&slot->bitmap,point.x+slot->bitmap_left,point.y-slot->bitmap_top,paint);
+    drawFreeTypeBitmap(self,_surface,&slot->bitmap,(int)(point.x+slot->bitmap_left),(int)(point.y-slot->bitmap_top),paint);
 
     point.x += slot->advance.x >> 6;
    }
@@ -156,7 +178,10 @@ static void drawFreeTypeBitmap(O2Context_builtin_FT *self,O2Surface *surface,FT_
    for(i=0;i<count;i++)
     total+=glyphAdvances[i];
     
-   total=(total/O2FontGetUnitsPerEm(font))*gState->_pointSize;
+   if(unitsPerEm>0)
+    total=(total/unitsPerEm)*gState->_pointSize;
+   else
+    total=0;
    
    //FIXME: _textTransform no longer exists--are these lines still needed?
    //O2ContextCurrentGState(self)->_textTransform.tx+=total;

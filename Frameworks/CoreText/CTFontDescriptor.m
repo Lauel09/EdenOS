@@ -277,16 +277,29 @@ CFTypeRef CTFontDescriptorCopyAttribute(CTFontDescriptorRef descriptor, CFString
         CFEqual(attribute, kCTFontCharacterSetAttribute) || CFEqual(attribute, kCTFontLanguagesAttribute);
     if (!fontDerived) return NULL;
     CTFontRef font = CTFontCreateWithFontDescriptor(descriptor, 12, NULL);
-    if (font == NULL) return NULL;
     CFTypeRef result = NULL;
-    if (CFEqual(attribute, kCTFontFamilyNameAttribute)) result = CTFontCopyFamilyName(font);
-    else if (CFEqual(attribute, kCTFontDisplayNameAttribute)) result = CTFontCopyDisplayName(font);
-    else if (CFEqual(attribute, kCTFontStyleNameAttribute)) result = CTFontCopyName(font, kCTFontStyleNameKey);
-    else if (CFEqual(attribute, kCTFontTraitsAttribute)) result = CTFontCopyTraits(font);
-    else if (CFEqual(attribute, kCTFontVariationAxesAttribute)) result = CTFontCopyVariationAxes(font);
-    else if (CFEqual(attribute, kCTFontCharacterSetAttribute)) result = CTFontCopyCharacterSet(font);
-    else if (CFEqual(attribute, kCTFontLanguagesAttribute)) result = CTFontCopySupportedLanguages(font);
-    CFRelease(font);
+    if (font != NULL) {
+        if (CFEqual(attribute, kCTFontFamilyNameAttribute)) result = CTFontCopyFamilyName(font);
+        else if (CFEqual(attribute, kCTFontDisplayNameAttribute)) result = CTFontCopyDisplayName(font);
+        else if (CFEqual(attribute, kCTFontStyleNameAttribute)) result = CTFontCopyName(font, kCTFontStyleNameKey);
+        else if (CFEqual(attribute, kCTFontTraitsAttribute)) result = CTFontCopyTraits(font);
+        else if (CFEqual(attribute, kCTFontVariationAxesAttribute)) result = CTFontCopyVariationAxes(font);
+        else if (CFEqual(attribute, kCTFontCharacterSetAttribute)) result = CTFontCopyCharacterSet(font);
+        else if (CFEqual(attribute, kCTFontLanguagesAttribute)) result = CTFontCopySupportedLanguages(font);
+        CFRelease(font);
+    }
+    if (result == NULL && CFEqual(attribute, kCTFontStyleNameAttribute)) {
+        NSString *ps = (NSString *)[desc attributeForKey:kCTFontNameAttribute];
+        NSString *low = ps ? [ps lowercaseString] : @"";
+        BOOL isBold = [low rangeOfString:@"bold"].location != NSNotFound;
+        BOOL isItalic = ([low rangeOfString:@"italic"].location != NSNotFound ||
+                         [low rangeOfString:@"oblique"].location != NSNotFound);
+        NSString *fallback = (isBold && isItalic) ? @"Bold Italic"
+                           : isBold ? @"Bold"
+                           : isItalic ? @"Italic"
+                           : @"Regular";
+        result = (CFTypeRef)[fallback retain];
+    }
     return result;
 }
 

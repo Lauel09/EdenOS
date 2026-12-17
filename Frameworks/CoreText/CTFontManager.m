@@ -313,10 +313,10 @@ NSArray *_EdenCopyInstalledFontPaths(void) {
 /* Names of every face in every font file under the standard directories. */
 static void collectInstalled(bool wantFamilies, bool wantURLs, NSMutableArray *names, NSMutableArray *urls) {
     for (NSString *path in _EdenCopyInstalledFontPaths()) {
-        NSData *data = [NSData dataWithContentsOfFile:path];
+        NSData *data = [[NSData alloc] initWithContentsOfFile:path];
         if (data == nil) continue;
         if (wantURLs && urls) [urls addObject:[NSURL fileURLWithPath:path]];
-        if (!wantFamilies && names == NULL) continue;
+        if (!wantFamilies && names == NULL) { [data release]; continue; }
         unsigned *offsets = NULL;
         int count = faceOffsets((CFDataRef)data, &offsets);
         for (int i = 0; i < count; i++) {
@@ -327,6 +327,7 @@ static void collectInstalled(bool wantFamilies, bool wantURLs, NSMutableArray *n
             }
         }
         free(offsets);
+        [data release];
     }
 }
 
@@ -413,7 +414,7 @@ CFArrayRef _EdenCTFontManagerCreateMatchingDescriptors(CFDictionaryRef query) {
     NSMutableArray *paths = [NSMutableArray arrayWithArray:_EdenCopyInstalledFontPaths()];
     [paths addObjectsFromArray:sRegisteredURLs];
     for (NSString *path in paths) {
-        NSData *data = [NSData dataWithContentsOfFile:path];
+        NSData *data = [[NSData alloc] initWithContentsOfFile:path];
         if (data == nil) continue;
         CFURLRef url = CFURLCreateWithFileSystemPath(NULL, (CFStringRef)path, kCFURLPOSIXPathStyle, false);
         unsigned *offsets = NULL;
@@ -439,6 +440,7 @@ CFArrayRef _EdenCTFontManagerCreateMatchingDescriptors(CFDictionaryRef query) {
         }
         free(offsets);
         if (url) CFRelease(url);
+        [data release];
     }
     if (!all && CFArrayGetCount(result) == 0) { CFRelease(result); return NULL; }
     return result;
@@ -794,7 +796,7 @@ CGFontRef _EdenCTFontManagerCopyFontForFamilyAndTraits(CFStringRef family, CTFon
     double bestDistance = 0;
     CFStringRef bestName = NULL;
     for (NSString *path in paths) {
-        NSData *data = [NSData dataWithContentsOfFile:path];
+        NSData *data = [[NSData alloc] initWithContentsOfFile:path];
         if (data == nil) continue;
         unsigned *offsets = NULL;
         int count = faceOffsets((CFDataRef)data, &offsets);
@@ -826,6 +828,7 @@ CGFontRef _EdenCTFontManagerCopyFontForFamilyAndTraits(CFStringRef family, CTFon
             if (name) CFRelease(name);
         }
         free(offsets);
+        [data release];
     }
     CGFontRef result = bestData ? createCGFont((CFDataRef)bestData, bestFace) : NULL;
     if (bestName) CFRelease(bestName);

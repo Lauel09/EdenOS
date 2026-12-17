@@ -1158,8 +1158,21 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 }
 
 -(NSTextInputContext *)inputContext {
-   NSUnimplementedMethod();
-   return nil;
+   static void *s_views[64];
+   static id s_ctxs[64];
+   static int s_count = 0;
+   for (int i = 0; i < s_count; i++) {
+      if (s_views[i] == (void *)self)
+         return (NSTextInputContext *)s_ctxs[i];
+   }
+   Class cls = NSClassFromString(@"NSTextInputContext");
+   id ctx = [(id)[cls alloc] performSelector:@selector(initWithClient:) withObject:self];
+   if (s_count < 64 && ctx) {
+      s_views[s_count] = (void *)self;
+      s_ctxs[s_count] = ctx;
+      s_count++;
+   }
+   return (NSTextInputContext *)ctx;
 }
 
 -(void)registerForDraggedTypes:(NSArray *)types {
@@ -2414,4 +2427,54 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
     return [NSString stringWithFormat:@"<%@[0x%lx] frame: %@>", [self class], self, NSStringFromRect(_frame)];
 }
 
+@end
+
+@interface NSTextInputContext : NSObject {
+   id _client;
+   BOOL _acceptsGlyphInfo;
+}
++(NSTextInputContext *)currentInputContext;
+-(instancetype)initWithClient:(id)client;
+-(id)client;
+-(void)activate;
+-(void)deactivate;
+-(void)invalidateCharacterCoordinates;
+-(void)discardMarkedText;
+-(BOOL)handleEvent:(NSEvent *)event;
+-(BOOL)acceptsGlyphInfo;
+-(void)setAcceptsGlyphInfo:(BOOL)flag;
+-(NSString *)selectedKeyboardInputSource;
+-(NSArray *)keyboardInputSources;
+@end
+
+static NSTextInputContext *s_currentInputContext = nil;
+
+@implementation NSTextInputContext
++(NSTextInputContext *)currentInputContext { return s_currentInputContext; }
+-(instancetype)initWithClient:(id)client {
+   if ((self = [super init])) {
+      _client = client;
+      if (!s_currentInputContext) s_currentInputContext = self;
+   }
+   return self;
+}
+-(id)client { return _client; }
+-(void)activate { s_currentInputContext = self; }
+-(void)deactivate { if (s_currentInputContext == self) s_currentInputContext = nil; }
+-(void)invalidateCharacterCoordinates {}
+-(void)discardMarkedText {}
+-(BOOL)acceptsGlyphInfo { return _acceptsGlyphInfo; }
+-(void)setAcceptsGlyphInfo:(BOOL)flag { _acceptsGlyphInfo = flag; }
+-(NSString *)selectedKeyboardInputSource { return @"com.apple.keylayout.US"; }
+-(NSArray *)keyboardInputSources { return [NSArray arrayWithObject:@"com.apple.keylayout.US"]; }
+-(BOOL)handleEvent:(NSEvent *)event {
+   if (!_client || !event) return NO;
+   if ([event type] == NSKeyDown) {
+      if ([_client respondsToSelector:@selector(interpretKeyEvents:)]) {
+         [_client interpretKeyEvents:[NSArray arrayWithObject:event]];
+         return YES;
+      }
+   }
+   return NO;
+}
 @end

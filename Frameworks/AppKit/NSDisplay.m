@@ -137,8 +137,7 @@ static pthread_mutex_t _eventQueueLock = PTHREAD_MUTEX_INITIALIZER;
 -(uint32_t)depth { return _depth; }
 
 -(NSPasteboard *)pasteboardWithName:(NSString *)name {
-   NSUnimplementedMethod();
-   return nil;
+   return [NSPasteboard _edenPasteboardWithName:name];
 }
 
 -(NSDraggingManager *)draggingManager {

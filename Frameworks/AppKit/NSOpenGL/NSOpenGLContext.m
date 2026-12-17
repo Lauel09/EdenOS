@@ -223,7 +223,10 @@ static inline void _clearCurrentContext(){
 
 -(void)flushBuffer {
    CGLFlushDrawable(_glContext);
-   
+   NSWindow *win = [_view window];
+   if (win != nil && [win respondsToSelector:@selector(_edenBlitGLContext:)]) {
+      [win performSelector:@selector(_edenBlitGLContext:) withObject:(id)_glContext];
+   }
 }
 
 @end

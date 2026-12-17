@@ -81,28 +81,48 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       [self doCommandBySelector:NSSelectorFromString([selectorNames objectAtIndex:j])];
      }
     }
-    else if([self respondsToSelector:@selector(insertText:)]){
+    else if([self respondsToSelector:@selector(insertText:replacementRange:)] ||
+            [self respondsToSelector:@selector(insertText:)]){
      string=[event characters];
- 
-     if([string length]>0){ // FIX THIS IN APPKIT shouldnt get 0 length 
 
+     if([string length]>0){
       unsigned j,length=[string length];
       unichar  buffer[length];
-		
       [string getCharacters:buffer];
-      for(j=0;j<length;j++){
-       unichar check=buffer[j];
-
-        // Filter non char codes - Apple functions keys and ctrl chars
-       if(check>=NSUpArrowFunctionKey && check<=NSModeSwitchFunctionKey)
-        check=' ';
-       else if(check<' ')
-        check=' ';
-
-       buffer[j]=check;
+      if([self respondsToSelector:@selector(insertText:replacementRange:)]){
+       /* Preserve printable text and pass control/function keys as commands when appropriate. */
+       if(length==1 && (buffer[0]=='\r' || buffer[0]=='\n')){
+        if([self respondsToSelector:@selector(doCommandBySelector:)])
+         [self doCommandBySelector:@selector(insertNewline:)];
+        else
+         [(id)self insertText:string replacementRange:NSMakeRange(NSNotFound, 0)];
+       } else if(length==1 && buffer[0]=='\t'){
+        if([self respondsToSelector:@selector(doCommandBySelector:)])
+         [self doCommandBySelector:@selector(insertTab:)];
+        else
+         [(id)self insertText:string replacementRange:NSMakeRange(NSNotFound, 0)];
+       } else if(length==1 && (buffer[0]==0x7f || buffer[0]==0x08)){
+        if([self respondsToSelector:@selector(doCommandBySelector:)])
+         [self doCommandBySelector:@selector(deleteBackward:)];
+        else
+         [(id)self insertText:string replacementRange:NSMakeRange(NSNotFound, 0)];
+       } else if(length==1 && buffer[0]>=0x20 && !(buffer[0]>=NSUpArrowFunctionKey && buffer[0]<=NSModeSwitchFunctionKey)){
+        [(id)self insertText:string replacementRange:NSMakeRange(NSNotFound, 0)];
+       } else if(length>1){
+        [(id)self insertText:string replacementRange:NSMakeRange(NSNotFound, 0)];
+       }
+      } else {
+       for(j=0;j<length;j++){
+        unichar check=buffer[j];
+        if(check>=NSUpArrowFunctionKey && check<=NSModeSwitchFunctionKey)
+         check=' ';
+        else if(check<' ')
+         check=' ';
+        buffer[j]=check;
+       }
+       string=[NSString stringWithCharacters:buffer length:length];
+       [self insertText:string];
       }
-      string=[NSString stringWithCharacters:buffer length:length];
-      [self insertText:string];
      }
     }
    }

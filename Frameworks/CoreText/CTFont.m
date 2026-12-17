@@ -993,7 +993,7 @@ CGRect CTFontGetBoundingRectsForGlyphs(CTFontRef font, CTFontOrientation orienta
         if (boundingRects) boundingRects[i] = r;
         if (!CGRectIsEmpty(r)) unionRect = CGRectIsNull(unionRect) ? r : CGRectUnion(unionRect, r);
     }
-    return unionRect;
+    return CGRectIsNull(unionRect) ? CGRectZero : unionRect;
 }
 
 /* Host: optical bounds are the layout box of each glyph (full advance, the

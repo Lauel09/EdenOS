@@ -83,3 +83,31 @@ CFStringRef kColorSyncSigViewingConditionsTag = CFSTR("view");
 CFStringRef kColorSyncSigViewingCondDescTag = CFSTR("vued");
 CFStringRef kColorSyncSigMediaWhitePointTag = CFSTR("wtpt");
 CFStringRef kColorSyncSigMediaBlackPointTag = CFSTR("bkpt");
+
+/* Deterministic CGDirectDisplayID <-> CFUUIDRef bridge (exported by ColorSync
+ * and re-exported by ApplicationServices on macOS). */
+CFUUIDRef CGDisplayCreateUUIDFromDisplayID(uint32_t display)
+{
+    CFUUIDBytes b = {
+        0xED, 0xE0, 0x5D, 0x15, 0x44, 0x10, 0x40, 0x00,
+        0x80, 0x00, 0x00, 0x00,
+        (uint8_t)((display >> 24) & 0xFF),
+        (uint8_t)((display >> 16) & 0xFF),
+        (uint8_t)((display >> 8) & 0xFF),
+        (uint8_t)(display & 0xFF)
+    };
+    return CFUUIDCreateFromUUIDBytes(kCFAllocatorDefault, b);
+}
+
+uint32_t CGDisplayGetDisplayIDFromUUID(CFUUIDRef uuid)
+{
+    if (uuid == NULL)
+        return 0;
+    CFUUIDBytes b = CFUUIDGetUUIDBytes(uuid);
+    uint32_t display = ((uint32_t)b.byte12 << 24) |
+                       ((uint32_t)b.byte13 << 16) |
+                       ((uint32_t)b.byte14 << 8)  |
+                       (uint32_t)b.byte15;
+    return display ? display : 1;
+}
+

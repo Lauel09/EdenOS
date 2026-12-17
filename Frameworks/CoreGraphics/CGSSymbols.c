@@ -294,3 +294,7 @@ void *CGSGetWindowLayerContext(CGSConnectionID c, CGSWindowID w)
 int CGSGetWindowShadowAndRimParameters(CGSConnectionID c, CGSWindowID w,
         int *s, int *d, int *x, int *y, int *f)
 { return SLSGetWindowShadowAndRimParameters(c, w, s, d, x, y, f); }
+
+int CGSSetWindowBackgroundBlurRadius(CGSConnectionID c, CGSWindowID w, int radius)
+{ (void)c; (void)w; (void)radius; return 0; }
+

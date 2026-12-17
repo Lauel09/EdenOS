@@ -75,6 +75,29 @@ CVDisplayLinkRef CVDisplayLinkRetain(CVDisplayLinkRef self) {
     return [self retain];
 }
 
+CVReturn CVDisplayLinkCreateWithCGDisplay(uint32_t displayID, CVDisplayLinkRef *result) {
+    (void)displayID;
+    if (!result)
+        return kCVReturnInvalidArgument;
+    *result = [[CVDisplayLink alloc] init];
+    return kCVReturnSuccess;
+}
+
+typedef struct {
+    int64_t timeValue;
+    int32_t timeScale;
+    int32_t flags;
+} EdenCVTime;
+
+EdenCVTime CVDisplayLinkGetNominalOutputVideoRefreshPeriod(CVDisplayLinkRef self) {
+    (void)self;
+    EdenCVTime t;
+    t.timeValue = 1;
+    t.timeScale = 60;
+    t.flags = 0;
+    return t;
+}
+
 void CVDisplayLinkRelease(CVDisplayLinkRef self) {
     [self release];
 }

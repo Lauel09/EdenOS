@@ -48,6 +48,193 @@ extern void _objc_autoreleasePoolPrint(void);
 #include <stdlib.h>
 #include <unistd.h>
 
+const double NSAppKitVersionNumber = 2575.60;
+NSString *const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
+NSString *const NSAppearanceNameDarkAqua = @"NSAppearanceNameDarkAqua";
+NSString *const NSAppearanceNameVibrantDark = @"NSAppearanceNameVibrantDark";
+NSString *const NSAppearanceNameVibrantLight = @"NSAppearanceNameVibrantLight";
+
+@interface NSAppearance : NSObject {
+    NSString *_name;
+}
++ (NSAppearance *)appearanceNamed:(NSString *)name;
++ (NSAppearance *)currentAppearance;
++ (void)setCurrentAppearance:(NSAppearance *)appearance;
+- (NSString *)name;
+- (NSString *)bestMatchFromAppearancesWithNames:(NSArray *)appearances;
+@end
+
+@implementation NSAppearance
+static NSAppearance *sCurrentAppearance = nil;
+- (instancetype)initWithName:(NSString *)name {
+    self = [super init];
+    if (self) {
+        _name = [name copy];
+    }
+    return self;
+}
+- (void)dealloc {
+    [_name release];
+    [super dealloc];
+}
++ (NSAppearance *)appearanceNamed:(NSString *)name {
+    return [[[self alloc] initWithName:(name ? name : NSAppearanceNameAqua)] autorelease];
+}
++ (NSAppearance *)currentAppearance {
+    if (!sCurrentAppearance)
+        sCurrentAppearance = [[self alloc] initWithName:NSAppearanceNameAqua];
+    return sCurrentAppearance;
+}
++ (void)setCurrentAppearance:(NSAppearance *)appearance {
+    if (sCurrentAppearance != appearance) {
+        [sCurrentAppearance release];
+        sCurrentAppearance = [appearance retain];
+    }
+}
+- (NSString *)name {
+    return _name ? _name : NSAppearanceNameAqua;
+}
+- (NSString *)bestMatchFromAppearancesWithNames:(NSArray *)appearances {
+    if ([appearances containsObject:[self name]])
+        return [self name];
+    return [appearances count] > 0 ? [appearances objectAtIndex:0] : [self name];
+}
+@end
+
+@interface NSRunningApplication : NSObject {
+    pid_t _pid;
+    BOOL _active;
+    BOOL _hidden;
+}
++ (NSRunningApplication *)currentApplication;
++ (NSRunningApplication *)runningApplicationWithProcessIdentifier:(pid_t)pid;
+- (BOOL)activateWithOptions:(NSUInteger)options;
+- (BOOL)isActive;
+- (BOOL)isHidden;
+- (BOOL)isFinishedLaunching;
+- (BOOL)isTerminated;
+- (pid_t)processIdentifier;
+- (NSInteger)activationPolicy;
+- (NSString *)localizedName;
+- (NSString *)bundleIdentifier;
+- (NSURL *)bundleURL;
+- (NSURL *)executableURL;
+- (BOOL)unhide;
+- (BOOL)hide;
+- (BOOL)terminate;
+- (BOOL)forceTerminate;
+@end
+
+@implementation NSRunningApplication
+static NSRunningApplication *sCurrentRunningApp = nil;
+- (instancetype)initWithPID:(pid_t)pid {
+    self = [super init];
+    if (self) {
+        _pid = pid;
+        _active = YES;
+        _hidden = NO;
+    }
+    return self;
+}
++ (NSRunningApplication *)currentApplication {
+    if (!sCurrentRunningApp)
+        sCurrentRunningApp = [[self alloc] initWithPID:getpid()];
+    return sCurrentRunningApp;
+}
++ (NSRunningApplication *)runningApplicationWithProcessIdentifier:(pid_t)pid {
+    if (pid == getpid())
+        return [self currentApplication];
+    return [[[self alloc] initWithPID:pid] autorelease];
+}
+- (BOOL)activateWithOptions:(NSUInteger)options { (void)options; _active = YES; _hidden = NO; return YES; }
+- (BOOL)isActive { return _active; }
+- (BOOL)isHidden { return _hidden; }
+- (BOOL)isFinishedLaunching { return YES; }
+- (BOOL)isTerminated { return NO; }
+- (pid_t)processIdentifier { return _pid; }
+- (NSInteger)activationPolicy { return 0; }
+- (NSString *)localizedName { return [[NSProcessInfo processInfo] processName]; }
+- (NSString *)bundleIdentifier { return [[NSBundle mainBundle] bundleIdentifier]; }
+- (NSURL *)bundleURL { return [[NSBundle mainBundle] bundleURL]; }
+- (NSURL *)executableURL {
+    NSString *p = [[NSBundle mainBundle] executablePath];
+    return p ? [NSURL fileURLWithPath:p] : nil;
+}
+- (BOOL)unhide { _hidden = NO; return YES; }
+- (BOOL)hide { _hidden = YES; return YES; }
+- (BOOL)terminate { return YES; }
+- (BOOL)forceTerminate { return YES; }
+@end
+
+@implementation NSApplication (EdenWinitCompat)
+- (BOOL)setActivationPolicy:(NSInteger)policy { (void)policy; return YES; }
+- (NSInteger)activationPolicy { return 0; }
+- (NSAppearance *)appearance { return [NSAppearance currentAppearance]; }
+- (void)setAppearance:(NSAppearance *)appearance { [NSAppearance setCurrentAppearance:appearance]; }
+- (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
+- (void)setPresentationOptions:(NSUInteger)options { (void)options; }
+- (NSUInteger)presentationOptions { return 0; }
+@end
+
+@implementation NSWindow (EdenWinitCompat)
+- (CGFloat)backingScaleFactor { return 1.0; }
+- (NSRect)convertRectToBacking:(NSRect)rect { return rect; }
+- (NSRect)convertRectFromBacking:(NSRect)rect { return rect; }
+- (NSPoint)convertPointToBacking:(NSPoint)point { return point; }
+- (NSPoint)convertPointFromBacking:(NSPoint)point { return point; }
+- (NSPoint)convertPointToScreen:(NSPoint)point {
+    NSRect f = [self frame];
+    return NSMakePoint(f.origin.x + point.x, f.origin.y + point.y);
+}
+- (NSPoint)convertPointFromScreen:(NSPoint)point {
+    NSRect f = [self frame];
+    return NSMakePoint(point.x - f.origin.x, point.y - f.origin.y);
+}
+- (NSRect)convertRectToScreen:(NSRect)rect {
+    NSRect f = [self frame];
+    return NSMakeRect(f.origin.x + rect.origin.x, f.origin.y + rect.origin.y, rect.size.width, rect.size.height);
+}
+- (NSRect)convertRectFromScreen:(NSRect)rect {
+    NSRect f = [self frame];
+    return NSMakeRect(rect.origin.x - f.origin.x, rect.origin.y - f.origin.y, rect.size.width, rect.size.height);
+}
+- (NSAppearance *)appearance { return [NSAppearance currentAppearance]; }
+- (void)setAppearance:(NSAppearance *)appearance { (void)appearance; }
+- (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
+- (void)setTabbingMode:(NSInteger)mode { (void)mode; }
+- (NSInteger)tabbingMode { return 0; }
+- (void)setTabbingIdentifier:(NSString *)ident { (void)ident; }
+- (NSString *)tabbingIdentifier { return @""; }
+- (NSArray *)tabbedWindows { return nil; }
+- (void)setTitlebarAppearsTransparent:(BOOL)flag { (void)flag; }
+- (BOOL)titlebarAppearsTransparent { return NO; }
+- (void)setTitleVisibility:(NSInteger)vis { (void)vis; }
+- (NSInteger)titleVisibility { return 0; }
+- (void)setStyleMask:(NSUInteger)styleMask { (void)styleMask; }
+- (void)setMovableByWindowBackground:(BOOL)flag { (void)flag; }
+- (BOOL)isMovableByWindowBackground { return NO; }
+- (void)setRestorable:(BOOL)flag { (void)flag; }
+- (BOOL)isRestorable { return NO; }
+- (void)toggleFullScreen:(id)sender { (void)sender; }
+- (NSUInteger)occlusionState { return 2; /* NSWindowOcclusionStateVisible */ }
+- (id)standardWindowButton:(NSUInteger)b { (void)b; return nil; }
+@end
+
+@implementation NSView (EdenWinitCompat)
+- (void)setWantsBestResolutionOpenGLSurface:(BOOL)flag { (void)flag; }
+- (BOOL)wantsBestResolutionOpenGLSurface { return NO; }
+- (NSRect)convertRectToBacking:(NSRect)rect { return rect; }
+- (NSRect)convertRectFromBacking:(NSRect)rect { return rect; }
+- (NSSize)convertSizeToBacking:(NSSize)size { return size; }
+- (NSSize)convertSizeFromBacking:(NSSize)size { return size; }
+- (NSPoint)convertPointToBacking:(NSPoint)point { return point; }
+- (NSPoint)convertPointFromBacking:(NSPoint)point { return point; }
+- (NSAppearance *)appearance { return [NSAppearance currentAppearance]; }
+- (void)setAppearance:(NSAppearance *)appearance { (void)appearance; }
+- (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
+@end
+
+
 #include <signal.h>
 #include <time.h>
 
@@ -1156,6 +1343,10 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 }
 
 -(void)_checkForTerminate {
+   if(_delegate == nil ||
+      ![_delegate respondsToSelector:@selector(applicationShouldTerminateAfterLastWindowClosed:)])
+       return;
+
    int  count=[_windows count];
 
    while(--count>=0){
@@ -1166,7 +1357,8 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     }
    }
 
-   [self terminate:self];
+   if([_delegate applicationShouldTerminateAfterLastWindowClosed:self])
+       [self terminate:self];
 }
 
 -(void)_checkForAppActivation {
@@ -1188,24 +1380,25 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     [self finishLaunching];
   }
 
-   do {
+   while(_isRunning) {
     // There is another pool inside nextEventMatchingMask. Do we really need this one?
     pool = [NSAutoreleasePool new];
     NSEvent           *event;
 
     event=[self nextEventMatchingMask:NSAnyEventMask untilDate:[NSDate distantFuture] inMode:NSDefaultRunLoopMode dequeue:YES];
 
-    NS_DURING
+    @try {
      [self sendEvent:event];
-
-    NS_HANDLER
-     [self reportException:localException];
-    NS_ENDHANDLER
+    } @catch (NSException *ex) {
+     fprintf(stderr, "[AppKit] uncaught NSException in sendEvent: %s: %s\n",
+             [[ex name] UTF8String], [[ex reason] UTF8String]);
+     [self reportException:ex];
+    }
 
     [self _checkForReleasedWindows];
     [self _checkForTerminate];
     [pool release];
-   }while(_isRunning);
+   }
 }
 
 -(BOOL)_performKeyEquivalent:(NSEvent *)event {
@@ -1298,7 +1491,19 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     [self _checkForAppActivation];
      [self _displayAllWindowsIfNeeded];
 
-     nextEvent=[_display nextEventMatchingMask:mask untilDate:untilDate inMode:mode dequeue:dequeue];
+     /* Pump CFRunLoopGetMain() observers & sources (needed by winit/Alacritty for
+      * kCFRunLoopBeforeWaiting -> AboutToWait/RedrawRequested/Exit and EventLoopProxy). */
+     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.001, true);
+     if(!_isRunning) {
+      [pool release];
+      return nil;
+     }
+
+     NSDate *sliceDate = untilDate;
+     if(untilDate != nil && [untilDate timeIntervalSinceNow] > 0.016)
+      sliceDate = [NSDate dateWithTimeIntervalSinceNow:0.016];
+
+     nextEvent=[_display nextEventMatchingMask:mask untilDate:sliceDate inMode:mode dequeue:dequeue];
 
      /* Y1 cross-lane fix (keys never reached keyDown:): the event comes back
       * autoreleased into this local pool.  Retain it BEFORE the pool drains,
@@ -1317,7 +1522,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    NS_ENDHANDLER
 
    [pool release];
-   }while(nextEvent==nil && [untilDate timeIntervalSinceNow]>0);
+   }while(nextEvent==nil && _isRunning && [untilDate timeIntervalSinceNow]>0);
 
    if(nextEvent!=nil){
     pthread_mutex_lock(_lock);
