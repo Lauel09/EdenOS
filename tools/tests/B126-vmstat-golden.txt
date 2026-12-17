@@ -1,0 +1,69 @@
+## vmstat-shape
+rc=0
+[out]
+Mach Virtual Memory Statistics: (page size of # bytes)
+Pages free: #.
+Pages active: #.
+Pages inactive: #.
+Pages speculative: #.
+Pages throttled: #.
+Pages wired down: #.
+Pages purgeable: #.
+"Translation faults": #.
+Pages copy-on-write: #.
+Pages zero filled: #.
+Pages reactivated: #.
+Pages purged: #.
+File-backed pages: #.
+Anonymous pages: #.
+Pages stored in compressor: #.
+Pages occupied by compressor: #.
+Decompressions: #.
+Compressions: #.
+Pageins: #.
+Pageouts: #.
+Swapins: #.
+Swapouts: #.
+[err]
+## vmstat-width
+rc=0
+[out]
+48
+[err]
+## vmstat-labels
+rc=0
+[out]
+"Translation faults"
+Anonymous pages
+Compressions
+Decompressions
+File-backed pages
+Mach Virtual Memory Statistics
+Pageins
+Pageouts
+Pages active
+Pages copy-on-write
+Pages free
+Pages inactive
+Pages occupied by compressor
+Pages purgeable
+Pages purged
+Pages reactivated
+Pages speculative
+Pages stored in compressor
+Pages throttled
+Pages wired down
+Pages zero filled
+Swapins
+Swapouts
+[err]
+## vmstat-rc
+rc=0
+[out]
+rc=0
+[err]
+## vmstat-pages-free
+rc=0
+[out]
+1
+[err]

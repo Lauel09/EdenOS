@@ -1,0 +1,99 @@
+## tar-list
+rc=0
+[out]
+./
+./a.txt
+./link
+./sub/
+./sub/b.txt
+[err]
+## tar-extract
+rc=0
+[out]
+[err]
+## tar-extracted
+d . 755
+f ./a.txt 644 815791956
+l ./link -> a.txt
+d ./sub 755
+f ./sub/b.txt 640 4132719841
+## tar-read-fixture
+rc=0
+[out]
+hello.txt
+[err]
+## gzip-roundtrip
+rc=0
+[out]
+b126 gzip payload
+[err]
+## gzip-test
+rc=0
+[out]
+[err]
+## bzip2-roundtrip
+rc=0
+[out]
+b126 bzip2 payload
+[err]
+## bzip2-test
+rc=0
+[out]
+[err]
+## xz-roundtrip
+rc=0
+[out]
+b126 xz payload
+[err]
+## xz-test
+rc=0
+[out]
+[err]
+## xz-list
+rc=0
+[out]
+Strms Blocks Compressed Uncompressed Ratio Check Filename
+ 1 1 68 B 12 B 5.667 CRC64 @FIX@/data.xz
+[err]
+## unzip-list
+rc=0
+[out]
+Archive:  @FIX@/data.zip
+  Length      Date    Time    Name
+---------  ---------- -----   ----
+       12  01-02-2020 03:04   hello.txt
+---------                     -------
+       12                     1 file
+[err]
+## unzip-stream
+rc=0
+[out]
+hello world
+[err]
+## unzip-extract
+rc=0
+[out]
+[err]
+## unzip-extracted
+d . 755
+f ./hello.txt 644 3733384285
+## ditto-copy
+rc=0
+[out]
+[err]
+## ditto-copied
+d . 755
+f ./f.txt 750 628871642
+l ./l -> f.txt
+## ditto-create
+rc=0
+[out]
+[err]
+## ditto-extract
+rc=0
+[out]
+[err]
+## ditto-extracted
+d . 755
+f ./f.txt 750 628871642
+l ./l -> f.txt
