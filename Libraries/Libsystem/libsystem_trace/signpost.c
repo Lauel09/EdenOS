@@ -108,12 +108,8 @@ signpost_emit(os_log_t log, os_signpost_type_t type, os_signpost_id_t spid,
     if (!format)
         format = "";
     _libtrace_expand(format, buf, size, errno, true, msg, sizeof(msg));
-    if (_libtrace_dt_mode())
-        return;
     snprintf(line, sizeof(line), "%s: %s", name ? name : "", msg);
-    /* Host DT mode does not print signposts to stderr; they go to the trace
-     * stream, which the guest text log stands in for. */
-    _libtrace_emit((struct os_log_s *)log, OS_LOG_TYPE_INFO, line);
+    _libtrace_emit_signpost((struct os_log_s *)log, (uint64_t)spid, line);
 }
 
 void

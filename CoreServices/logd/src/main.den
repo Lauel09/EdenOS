@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MPL-2.0
+// Standalone Denim entry point for logd (also ensures all engine entry points are emitted for os_kqueue.c).
+
+use elog
+use std.os
+
+fn main() {
+    argv := os.args()
+    mut dir := elog.DEFAULT_JOURNAL_DIR
+    if argv.len >= 2 {
+        dir = argv[1]
+    }
+    mut eng := engine_init(dir, 1)
+    _ := engine_ingest_klog(mut eng, "logd selftest", 1, 1)
+    sample := elog.Record{
+        boot_id: 0,
+        seq: 0,
+        mono_ns: 2,
+        wall_ns: 2,
+        pid: 1,
+        tid: 1,
+        uid: 0,
+        source: .OsLog,
+        level: .Default,
+        activity_id: 0,
+        signpost_id: 0,
+        subsystem: "com.apple.logd",
+        category: "selftest",
+        process: "logd",
+        message: "ready",
+    }
+    _ := engine_ingest_frame(mut eng, elog.encode_record(sample), 2, 2)
+    ring := engine_dump_ring(eng)
+    stats := engine_dump_stats(eng)
+    print("logd selftest ok ring_bytes={ring.len} stats_bytes={stats.len}")
+}

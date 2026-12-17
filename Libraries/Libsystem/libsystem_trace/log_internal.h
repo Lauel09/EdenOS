@@ -86,6 +86,10 @@ extern bool os_log_type_enabled(os_log_t oslog, os_log_type_t type);
 extern bool os_signpost_enabled(os_log_t log);
 
 void _libtrace_emit(struct os_log_s* log, os_log_type_t type, const char* msg);
+void _libtrace_emit_signpost(struct os_log_s* log, uint64_t spid, const char* msg);
+bool _libtrace_logd_send(uint8_t source, uint8_t level, uint64_t activity_id,
+    uint64_t signpost_id, const char* subsystem, const char* category,
+    const char* msg);
 bool _libtrace_dt_mode(void);
 long os_trace_get_mode(void);
 void os_trace_set_mode(long mode);

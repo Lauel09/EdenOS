@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: MPL-2.0
+// Crash-safe append-only binary journal segment store for EdenOS logd.
+
+use std.fs
+use std.path
+use std.strings
+
+pub const SEG_HEADER_SIZE: int = 16
+pub const DEFAULT_SEG_MAX_BYTES: int = 4 * 1024 * 1024
+pub const DEFAULT_MAX_SEGMENTS: int = 16
+pub const DEFAULT_JOURNAL_DIR: string = "/var/db/diagnostics"
+
+pub struct SegmentInfo {
+    pub path: string
+    pub boot_id: u64
+    pub seg_index: u32
+    pub size_bytes: int >= 0
+}
+
+pub struct ScanResult {
+    pub records: [..]Record
+    pub valid_end_offset: int >= 0
+    pub last_seq: u64
+    pub corrupt_count: u64
+    pub had_torn_tail: bool
+}
+
+pub fn encode_seg_header(boot_id: u64) -> [..]u8 {
+    mut out := list()
+    out.reserve(SEG_HEADER_SIZE)
+    // Magic "ELJS"
+    out.push(0x45)
+    out.push(0x4C)
+    out.push(0x4A)
+    out.push(0x53)
+    push_u32_le(mut out, 1)
+    push_u64_le(mut out, boot_id)
+    return out
+}
+
+pub fn encode_journal_entry(frame: []u8) -> [..]u8 {
+    assert(frame.len >= MIN_FRAME_SIZE && frame.len <= MAX_FRAME_SIZE)
+    mut out := list()
+    out.reserve(4 + frame.len)
+    push_u32_le(mut out, u32(frame.len))
+    out.append(frame)
+    return out
+}
+
+pub fn format_seg_name(boot_id: u64, seg_index: u32) -> string {
+    return "boot-{boot_id:016x}-{seg_index:04}.elog"
+}
+
+fn parse_hex_u64(s: string) -> Option[u64] {
+    if s.len == 0 || s.len > 16 {
+        return None
+    }
+    mut acc := w64(0)
+    for b in []u8(s) {
+        d := switch b {
+            case '0'..='9': u64(b - '0')
+            case 'a'..='f': u64(b - 'a') + 10
+            case 'A'..='F': u64(b - 'A') + 10
+            default: 16
+        }
+        if d >= 16 {
+            return None
+        }
+        acc = (acc << 4) | w64(d)
+    }
+    return u64(acc)
+}
+
+pub fn parse_seg_name(name: string) -> Option[SegmentInfo] {
+    if !name.starts_with("boot-") || !name.ends_with(".elog") {
+        return None
+    }
+    inner := name.trim_prefix("boot-").trim_suffix(".elog")
+    parts := inner.split_once("-") or {
+        return None
+    }
+    boot_id := parse_hex_u64(parts.before) or {
+        return None
+    }
+    seg_i := strings.parse_int(parts.after) or _ {
+        return None
+    }
+    if seg_i < 0 || seg_i > 999_999 {
+        return None
+    }
+    return SegmentInfo{
+        path: name.clone(),
+        boot_id: boot_id,
+        seg_index: u32(seg_i),
+        size_bytes: 0,
+    }
+}
+
+pub fn scan_segment_bytes(data: []u8) -> ScanResult {
+    mut records := list()
+    if data.len < SEG_HEADER_SIZE {
+        return ScanResult{
+            records: own records,
+            valid_end_offset: 0,
+            last_seq: 0,
+            corrupt_count: 0,
+            had_torn_tail: data.len > 0,
+        }
+    }
+    if data[0] != 0x45 || data[1] != 0x4C || data[2] != 0x4A || data[3] != 0x53 {
+        return ScanResult{
+            records: own records,
+            valid_end_offset: 0,
+            last_seq: 0,
+            corrupt_count: 1,
+            had_torn_tail: false,
+        }
+    }
+    ver := read_u32_le(data, 4)
+    if ver != 1 {
+        return ScanResult{
+            records: own records,
+            valid_end_offset: 0,
+            last_seq: 0,
+            corrupt_count: 1,
+            had_torn_tail: false,
+        }
+    }
+
+    mut off := SEG_HEADER_SIZE
+    mut valid_end := SEG_HEADER_SIZE
+    mut last_seq := 0
+    mut corrupt := 0
+    mut torn := false
+
+    for off < data.len {
+        if data.len - off < 4 {
+            torn = true
+            break
+        }
+        flen := int(read_u32_le(data, off))
+        if flen < MIN_FRAME_SIZE || flen > MAX_FRAME_SIZE {
+            corrupt += 1
+            break
+        }
+        frame_start := off + 4
+        if data.len - frame_start < flen {
+            torn = true
+            break
+        }
+        frame_end := frame_start + flen
+        decoded := decode_record(data[frame_start..frame_end])
+        switch decoded {
+            case Ok(rec):
+                if rec.seq > last_seq {
+                    last_seq = rec.seq
+                }
+                records.push(rec.clone())
+                off = frame_end
+                valid_end = frame_end
+            case Err(_):
+                // If this is the final record in the file, treat as torn tail;
+                // otherwise record corruption and stop scanning this segment.
+                if frame_end == data.len {
+                    torn = true
+                } else {
+                    corrupt += 1
+                }
+                break
+        }
+    }
+
+    return ScanResult{
+        records: own records,
+        valid_end_offset: valid_end,
+        last_seq: last_seq,
+        corrupt_count: corrupt,
+        had_torn_tail: torn,
+    }
+}
+
+fn seg_less(a: SegmentInfo, b: SegmentInfo) -> bool {
+    if a.boot_id != b.boot_id {
+        return a.boot_id < b.boot_id
+    }
+    return a.seg_index < b.seg_index
+}
+
+pub fn list_segments(dir: string) -> [..]SegmentInfo {
+    mut segs := list()
+    entries := fs.list(dir) or _ {
+        return segs
+    }
+    for e in entries {
+        if e.is_dir {
+            continue
+        }
+        if info := parse_seg_name(e.name) {
+            full := path.join(dir, e.name)
+            sz := switch fs.stat(full) {
+                case Ok(st): if st.size >= 0 then int(st.size) else 0
+                case Err(_): 0
+            }
+            segs.push(SegmentInfo{
+                path: own full,
+                boot_id: info.boot_id,
+                seg_index: info.seg_index,
+                size_bytes: sz,
+            })
+        }
+    }
+    sort_by(mut segs, seg_less)
+    return segs
+}
+
+pub fn recover_segment_file(file_path: string) -> ScanResult {
+    raw := fs.read(file_path) or _ {
+        return ScanResult{
+            records: list(),
+            valid_end_offset: 0,
+            last_seq: 0,
+            corrupt_count: 0,
+            had_torn_tail: false,
+        }
+    }
+    res := scan_segment_bytes(raw)
+    if res.had_torn_tail && res.valid_end_offset >= SEG_HEADER_SIZE {
+        _ := fs.set_len(file_path, i64(res.valid_end_offset))
+    }
+    return res
+}
+
+pub fn prune_old_segments(dir: string, max_segments: int >= 1) {
+    segs := list_segments(dir)
+    if segs.len <= max_segments {
+        return
+    }
+    to_remove := segs.len - max_segments
+    for i in 0..to_remove {
+        _ := fs.remove(segs[i].path)
+    }
+}
+
+pub fn append_frame_to_segment(file_path: string, boot_id: u64, frame: []u8) -> Result[int >= 0, fs.Error] {
+    assert(frame.len >= MIN_FRAME_SIZE && frame.len <= MAX_FRAME_SIZE)
+    if !fs.exists(file_path) {
+        hdr := encode_seg_header(boot_id)
+        f := fs.create(file_path)?
+        _ := f.write_all(hdr)
+        _ := f.close()
+    }
+    entry := encode_journal_entry(frame)
+    f := fs.open_append(file_path)?
+    _ := f.write_all(entry)
+    _ := f.close()
+    return entry.len
+}
+
+test "segment scan and torn tail recovery" {
+    boot := u64(0xCAFE_BABE_0000_0001)
+    mut seg := encode_seg_header(boot)
+
+    r1 := Record{
+        boot_id: boot,
+        seq: 1,
+        mono_ns: 1000,
+        wall_ns: 2000,
+        pid: 1,
+        tid: 1,
+        uid: 0,
+        source: .Kernel,
+        level: .Default,
+        activity_id: 0,
+        signpost_id: 0,
+        subsystem: "com.apple.xnu",
+        category: "klog",
+        process: "kernel",
+        message: "Darwin Kernel Version",
+    }
+    f1 := encode_record(r1)
+    if f1.len >= MIN_FRAME_SIZE && f1.len <= MAX_FRAME_SIZE {
+        seg.append(encode_journal_entry(f1))
+    }
+    valid_after_r1 := seg.len
+
+    // Append a torn second record (length header + half payload)
+    push_u32_le(mut seg, 120)
+    seg.push(0x45)
+    seg.push(0x4C)
+    seg.push(0x4F)
+
+    res := scan_segment_bytes(seg)
+    test assert(res.records.len == 1)
+    test assert(res.last_seq == 1)
+    test assert(res.corrupt_count == 0)
+    test assert(res.had_torn_tail)
+    test assert(res.valid_end_offset == valid_after_r1)
+}

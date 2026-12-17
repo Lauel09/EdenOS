@@ -838,9 +838,25 @@ emit_guard_init(void)
     (void)pthread_key_create(&emit_guard_key, NULL);
 }
 
-__attribute__((visibility("hidden")))
-void
-_libtrace_emit(struct os_log_s* log, os_log_type_t type, const char* msg)
+static uint8_t
+_typeToElogLevel(os_log_type_t type)
+{
+    switch (type) {
+        case OS_LOG_TYPE_DEBUG:   return 0;
+        case OS_LOG_TYPE_INFO:    return 1;
+        case OS_LOG_TYPE_DEFAULT: return 2;
+        case OS_LOG_TYPE_ERROR:   return 3;
+        case OS_LOG_TYPE_FAULT:   return 4;
+        default:                  return 2;
+    }
+}
+
+extern uint64_t os_activity_get_identifier(void *activity, uint64_t *parent_id);
+extern struct os_activity_s _os_activity_current;
+
+static void
+_libtrace_emit_common(struct os_log_s* log, os_log_type_t type,
+    uint8_t source, uint64_t spid, const char* msg)
 {
     const char* subsystem = (log && log->subsystem && *log->subsystem)
         ? log->subsystem : getprogname();
@@ -856,9 +872,17 @@ _libtrace_emit(struct os_log_s* log, os_log_type_t type, const char* msg)
         return;
     pthread_setspecific(emit_guard_key, (void*)1);
 
+    bool disabled = (os_trace_get_mode() & 256) != 0;
+    bool sent_to_logd = false;
+    if (!disabled) {
+        uint64_t aid = os_activity_get_identifier(&_os_activity_current, NULL);
+        sent_to_logd = _libtrace_logd_send(source, _typeToElogLevel(type),
+            aid, spid, subsystem, category, msg);
+    }
+
     if (_libtrace_dt_mode()) {
         /* Host probe: OS_ACTIVITY_MODE=disable suppresses DT output too. */
-        if (!(os_trace_get_mode() & 256)) {
+        if (!disabled && source != 2) {
             struct timespec now;
             struct tm tm;
             clock_gettime(CLOCK_REALTIME, &now);
@@ -877,11 +901,25 @@ _libtrace_emit(struct os_log_s* log, os_log_type_t type, const char* msg)
                     (unsigned long long)(uintptr_t)pthread_self(), msg);
             fflush(stderr);
         }
-    } else {
-        ravyn_syslog_legacy(LOG_USER | _typeToPriority(type),
-            "[%s] %s/%s: %s", _typeToStr(type), subsystem, category, msg);
+    } else if (!disabled && !sent_to_logd) {
+        /* Early-boot fallback when logd is not yet up: write compact line to stderr. */
+        fprintf(stderr, "[%s] %s/%s: %s\n", _typeToStr(type), subsystem, category, msg);
     }
     pthread_setspecific(emit_guard_key, NULL);
+}
+
+__attribute__((visibility("hidden")))
+void
+_libtrace_emit(struct os_log_s* log, os_log_type_t type, const char* msg)
+{
+    _libtrace_emit_common(log, type, 1 /* os_log */, 0, msg);
+}
+
+__attribute__((visibility("hidden")))
+void
+_libtrace_emit_signpost(struct os_log_s* log, uint64_t spid, const char* msg)
+{
+    _libtrace_emit_common(log, OS_LOG_TYPE_INFO, 2 /* signpost */, spid, msg);
 }
 
 static void

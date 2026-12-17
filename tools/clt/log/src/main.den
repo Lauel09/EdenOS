@@ -1,0 +1,409 @@
+// SPDX-License-Identifier: MPL-2.0
+// EdenOS /usr/bin/log CLI in strict Denim: show, stream, and stats.
+
+use elog
+use std.fs
+use std.os
+use std.strings
+
+pub struct CliOpts {
+    pub subcmd: string
+    pub journal_dir: string
+    pub sock_path: string
+    pub filter: elog.Filter
+    pub ok: bool
+    pub err_msg: string
+}
+
+fn default_opts() -> CliOpts {
+    return CliOpts{
+        subcmd: "",
+        journal_dir: elog.DEFAULT_JOURNAL_DIR,
+        sock_path: "/var/run/logd.stream.sock",
+        filter: elog.empty_filter(),
+        ok: true,
+        err_msg: "",
+    }
+}
+
+pub fn parse_cli(argv: []string, now_wall_ns: u64) -> CliOpts {
+    mut o := default_opts()
+    o.filter.now_wall_ns = now_wall_ns
+    if argv.len < 2 {
+        o.ok = false
+        o.err_msg = "usage: log <show|stream|stats> [options]"
+        return o
+    }
+    sub := argv[1]
+    if sub != "show" && sub != "stream" && sub != "stats" && sub != "-h" && sub != "--help" {
+        o.ok = false
+        o.err_msg = "log: unknown subcommand '{sub}' (expected show, stream, or stats)"
+        return o
+    }
+    o.subcmd = sub.clone()
+    if sub == "-h" || sub == "--help" {
+        return o
+    }
+
+    mut i := 2
+    for i < argv.len {
+        arg := argv[i]
+        if arg == "--json" {
+            o.filter.json = true
+            i += 1
+        } else if arg == "--last" {
+            if i + 1 >= argv.len {
+                o.ok = false
+                o.err_msg = "log: --last requires a duration (e.g. 30s, 5m)"
+                return o
+            }
+            raw := argv[i + 1]
+            dur := elog.parse_duration_ns(raw) or {
+                o.ok = false
+                o.err_msg = "log: invalid duration '{raw}'"
+                return o
+            }
+            o.filter.has_last = true
+            o.filter.last_ns = dur
+            i += 2
+        } else if arg == "--subsystem" {
+            if i + 1 >= argv.len {
+                o.ok = false
+                o.err_msg = "log: --subsystem requires a value"
+                return o
+            }
+            o.filter.has_subsystem = true
+            o.filter.subsystem = argv[i + 1].clone()
+            i += 2
+        } else if arg == "--category" {
+            if i + 1 >= argv.len {
+                o.ok = false
+                o.err_msg = "log: --category requires a value"
+                return o
+            }
+            o.filter.has_category = true
+            o.filter.category = argv[i + 1].clone()
+            i += 2
+        } else if arg == "--process" {
+            if i + 1 >= argv.len {
+                o.ok = false
+                o.err_msg = "log: --process requires a process name or PID"
+                return o
+            }
+            val := argv[i + 1]
+            parsed_pid := strings.parse_int(val)
+            switch parsed_pid {
+                case Ok(p):
+                    if p >= 0 && p <= int(u32.MAX) {
+                        o.filter.has_pid = true
+                        o.filter.pid = u32(p)
+                    } else {
+                        o.filter.has_process = true
+                        o.filter.process = val.clone()
+                    }
+                case Err(_):
+                    o.filter.has_process = true
+                    o.filter.process = val.clone()
+            }
+            i += 2
+        } else if arg == "--level" {
+            if i + 1 >= argv.len {
+                o.ok = false
+                o.err_msg = "log: --level requires debug|info|default|error|fault"
+                return o
+            }
+            raw := argv[i + 1]
+            lvl := elog.parse_level(raw) or {
+                o.ok = false
+                o.err_msg = "log: invalid level '{raw}'"
+                return o
+            }
+            o.filter.has_level = true
+            o.filter.min_level = lvl
+            i += 2
+        } else if arg == "--source" {
+            if i + 1 >= argv.len {
+                o.ok = false
+                o.err_msg = "log: --source requires kernel|os_log|signpost|syslog"
+                return o
+            }
+            raw := argv[i + 1]
+            src := elog.parse_source(raw) or {
+                o.ok = false
+                o.err_msg = "log: invalid source '{raw}'"
+                return o
+            }
+            o.filter.has_source = true
+            o.filter.source = src
+            i += 2
+        } else if arg == "--journal-dir" {
+            if i + 1 >= argv.len {
+                o.ok = false
+                o.err_msg = "log: --journal-dir requires a path"
+                return o
+            }
+            o.journal_dir = argv[i + 1].clone()
+            i += 2
+        } else if arg == "--socket" {
+            if i + 1 >= argv.len {
+                o.ok = false
+                o.err_msg = "log: --socket requires a path"
+                return o
+            }
+            o.sock_path = argv[i + 1].clone()
+            i += 2
+        } else {
+            o.ok = false
+            o.err_msg = "log: unknown option '{arg}'"
+            return o
+        }
+    }
+    return o
+}
+
+fn record_less(a: elog.Record, b: elog.Record) -> bool {
+    if a.boot_id != b.boot_id {
+        return a.boot_id < b.boot_id
+    }
+    return a.seq < b.seq
+}
+
+fn decode_wire_batch(wire: []u8, mut out: [..]elog.Record) {
+    mut off := 0
+    for off < wire.len {
+        if wire.len - off < 4 {
+            break
+        }
+        flen := int(elog.read_u32_le(wire, off))
+        if flen < elog.MIN_FRAME_SIZE || flen > elog.MAX_FRAME_SIZE {
+            break
+        }
+        start := off + 4
+        if wire.len - start < flen {
+            break
+        }
+        end := start + flen
+        dec := elog.decode_record(wire[start..end])
+        switch dec {
+            case Ok(rec):
+                out.push(rec.clone())
+            case Err(_):
+                break
+        }
+        off = end
+    }
+}
+
+pub fn cli_run_show(argv: []string, ring_wire: []u8, now_wall_ns: u64) -> int {
+    o := parse_cli(argv, now_wall_ns)
+    if !o.ok {
+        eprint(o.err_msg)
+        return 2
+    }
+    mut recs := list()
+    segs := elog.list_segments(o.journal_dir)
+    for seg in segs {
+        raw := fs.read(seg.path) or _ {
+            continue
+        }
+        res := elog.scan_segment_bytes(raw)
+        for rec in res.records {
+            recs.push(rec.clone())
+        }
+    }
+    decode_wire_batch(ring_wire, mut recs)
+    sort_by(mut recs, record_less)
+
+    mut has_prev := false
+    mut prev_boot := 0
+    mut prev_seq := 0
+    for rec in recs {
+        if has_prev && rec.boot_id == prev_boot && rec.seq == prev_seq {
+            continue
+        }
+        has_prev = true
+        prev_boot = rec.boot_id
+        prev_seq = rec.seq
+        if elog.matches_filter(rec, o.filter) {
+            print(elog.format_record(rec, o.filter.json))
+        }
+    }
+    return 0
+}
+
+pub fn cli_stream_frame(argv: []string, frame: []u8, now_wall_ns: u64) -> int {
+    o := parse_cli(argv, now_wall_ns)
+    if !o.ok {
+        return 2
+    }
+    dec := elog.decode_record(frame)
+    switch dec {
+        case Ok(rec):
+            if elog.matches_filter(rec, o.filter) {
+                print(elog.format_record(rec, o.filter.json))
+                return 1
+            }
+            return 0
+        case Err(_):
+            return 0
+    }
+}
+
+fn sat_add(a: u64, b: u64) -> u64 {
+    if u64.MAX - a < b {
+        return u64.MAX
+    }
+    return a + b
+}
+
+pub fn cli_run_stats(argv: []string, stats_wire: []u8, now_wall_ns: u64) -> int {
+    o := parse_cli(argv, now_wall_ns)
+    if !o.ok {
+        eprint(o.err_msg)
+        return 2
+    }
+
+    // Always verify on-disk journal segments for ground-truth CRC integrity.
+    mut disk_seg_bytes := 0
+    mut disk_seg_count := 0
+    mut disk_corrupt := 0
+    mut disk_kernel := 0
+    mut disk_os_log := 0
+    mut disk_signpost := 0
+    mut disk_syslog := 0
+    mut disk_debug := 0
+    mut disk_info := 0
+    mut disk_default := 0
+    mut disk_error := 0
+    mut disk_fault := 0
+    mut disk_boot := 0
+
+    segs := elog.list_segments(o.journal_dir)
+    for seg in segs {
+        disk_seg_count = sat_add(disk_seg_count, 1)
+        disk_boot = seg.boot_id
+        raw := fs.read(seg.path) or _ {
+            continue
+        }
+        res := elog.scan_segment_bytes(raw)
+        disk_seg_bytes = sat_add(disk_seg_bytes, u64(res.valid_end_offset))
+        disk_corrupt = sat_add(disk_corrupt, res.corrupt_count)
+        for rec in res.records {
+            switch rec.source {
+                case .Kernel:
+                    disk_kernel = sat_add(disk_kernel, 1)
+                case .OsLog:
+                    disk_os_log = sat_add(disk_os_log, 1)
+                case .Signpost:
+                    disk_signpost = sat_add(disk_signpost, 1)
+                case .Syslog:
+                    disk_syslog = sat_add(disk_syslog, 1)
+            }
+            switch rec.level {
+                case .Debug:
+                    disk_debug = sat_add(disk_debug, 1)
+                case .Info:
+                    disk_info = sat_add(disk_info, 1)
+                case .Default:
+                    disk_default = sat_add(disk_default, 1)
+                case .Error:
+                    disk_error = sat_add(disk_error, 1)
+                case .Fault:
+                    disk_fault = sat_add(disk_fault, 1)
+            }
+        }
+    }
+
+    mut st := elog.Stats{
+        boot_id: disk_boot,
+        src_kernel: disk_kernel,
+        src_os_log: disk_os_log,
+        src_signpost: disk_signpost,
+        src_syslog: disk_syslog,
+        lvl_debug: disk_debug,
+        lvl_info: disk_info,
+        lvl_default: disk_default,
+        lvl_error: disk_error,
+        lvl_fault: disk_fault,
+        ring_bytes: 0,
+        ring_count: 0,
+        dropped_count: 0,
+        segment_bytes: disk_seg_bytes,
+        segment_count: disk_seg_count,
+        corrupt_count: disk_corrupt,
+    }
+
+    live := elog.decode_stats(stats_wire)
+    switch live {
+        case Ok(ls):
+            st = ls
+            st.segment_bytes = disk_seg_bytes
+            st.segment_count = disk_seg_count
+            if disk_corrupt > st.corrupt_count {
+                st.corrupt_count = disk_corrupt
+            }
+        case Err(_):
+            // Offline fallback: use disk-scanned stats.
+            st.segment_bytes = disk_seg_bytes
+    }
+
+    if o.filter.json {
+        print("\{\"boot_id\":\"{st.boot_id:016x}\",\"sources\":\{\"kernel\":{st.src_kernel},\"os_log\":{st.src_os_log},\"signpost\":{st.src_signpost},\"syslog\":{st.src_syslog}\},\"levels\":\{\"debug\":{st.lvl_debug},\"info\":{st.lvl_info},\"default\":{st.lvl_default},\"error\":{st.lvl_error},\"fault\":{st.lvl_fault}\},\"ring_bytes\":{st.ring_bytes},\"ring_count\":{st.ring_count},\"dropped_count\":{st.dropped_count},\"segment_bytes\":{st.segment_bytes},\"segment_count\":{st.segment_count},\"corrupt_records\":{st.corrupt_count}\}")
+    } else {
+        print("boot_id: {st.boot_id:016x}")
+        print("sources: kernel={st.src_kernel} os_log={st.src_os_log} signpost={st.src_signpost} syslog={st.src_syslog}")
+        print("levels: debug={st.lvl_debug} info={st.lvl_info} default={st.lvl_default} error={st.lvl_error} fault={st.lvl_fault}")
+        print("ring: count={st.ring_count} bytes={st.ring_bytes} dropped={st.dropped_count}")
+        print("segments: count={st.segment_count} bytes={st.segment_bytes} corrupt_records={st.corrupt_count}")
+    }
+    return 0
+}
+
+fn print_usage() {
+    print(`usage: log <command> [options]
+  show   [--last <Ns|Nm>] [--subsystem <S>] [--category <C>] [--process <P|PID>] [--level <L>] [--source kernel|os_log|signpost|syslog] [--json]
+  stream [--subsystem <S>] [--category <C>] [--process <P|PID>] [--level <L>] [--source kernel|os_log|signpost|syslog] [--json]
+  stats  [--json]`)
+}
+
+fn main() {
+    argv := os.args()
+    o := parse_cli(argv, 0)
+    if !o.ok {
+        eprint(o.err_msg)
+        os.exit(2)
+    }
+    if o.subcmd == "-h" || o.subcmd == "--help" {
+        print_usage()
+        return
+    }
+    empty := list()
+    if o.subcmd == "show" {
+        rc := cli_run_show(argv, empty, 0)
+        if rc != 0 {
+            os.exit(1)
+        }
+    } else if o.subcmd == "stats" {
+        rc := cli_run_stats(argv, empty, 0)
+        if rc != 0 {
+            os.exit(1)
+        }
+    } else {
+        _ := cli_stream_frame(argv, empty, 0)
+        eprint("log stream requires live socket transport")
+        os.exit(1)
+    }
+}
+
+test "cli argument parsing" {
+    argv := ["log", "show", "--last", "5m", "--subsystem", "com.eden.test", "--category", "net", "--process", "42", "--level", "error", "--source", "os_log", "--json"]
+    o := parse_cli(argv, 1_000_000_000_000)
+    test assert(o.ok)
+    test assert(o.subcmd == "show")
+    test assert(o.filter.has_last)
+    test assert(o.filter.subsystem == "com.eden.test")
+    test assert(o.filter.category == "net")
+    test assert(o.filter.has_pid)
+    test assert(o.filter.pid == 42)
+    test assert(o.filter.json)
+}

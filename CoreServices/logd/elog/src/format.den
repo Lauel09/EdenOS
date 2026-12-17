@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: MPL-2.0
+// Query filtering, duration parsing, and text/JSON formatting for EdenOS log records.
+
+use std.math
+use std.strings
+
+pub struct Filter {
+    pub has_last: bool
+    pub last_ns: u64
+    pub now_wall_ns: u64
+    pub has_subsystem: bool
+    pub subsystem: string
+    pub has_category: bool
+    pub category: string
+    pub has_process: bool
+    pub process: string
+    pub has_pid: bool
+    pub pid: u32
+    pub has_level: bool
+    pub min_level: Level
+    pub has_source: bool
+    pub source: Source
+    pub json: bool
+}
+
+pub fn empty_filter() -> Filter {
+    return Filter{
+        has_last: false,
+        last_ns: 0,
+        now_wall_ns: 0,
+        has_subsystem: false,
+        subsystem: "",
+        has_category: false,
+        category: "",
+        has_process: false,
+        process: "",
+        has_pid: false,
+        pid: 0,
+        has_level: false,
+        min_level: .Debug,
+        has_source: false,
+        source: .Kernel,
+        json: false,
+    }
+}
+
+pub fn parse_duration_ns(raw: string) -> Option[u64] {
+    s := raw.trim()
+    if s.len < 2 {
+        return None
+    }
+    unit := []u8(s)[s.len - 1]
+    num_str := s[0..s.len - 1]
+    val := strings.parse_int(num_str) or _ {
+        return None
+    }
+    if val < 0 {
+        return None
+    }
+    mult := switch unit {
+        case 's', 'S': u64(1_000_000_000)
+        case 'm', 'M': 60_000_000_000
+        case 'h', 'H': 3_600_000_000_000
+        case 'd', 'D': 86_400_000_000_000
+        default: 0
+    }
+    if mult == 0 {
+        return None
+    }
+    return math.checked_mul(u64(val), mult)
+}
+
+pub fn matches_filter(rec: Record, flt: Filter) -> bool {
+    if flt.has_last && flt.now_wall_ns > 0 && rec.wall_ns > 0 {
+        cutoff := if flt.now_wall_ns > flt.last_ns then flt.now_wall_ns - flt.last_ns else 0
+        if rec.wall_ns < cutoff {
+            return false
+        }
+    }
+    if flt.has_subsystem && rec.subsystem != flt.subsystem {
+        return false
+    }
+    if flt.has_category && rec.category != flt.category {
+        return false
+    }
+    if flt.has_pid && rec.pid != flt.pid {
+        return false
+    }
+    if flt.has_process && !flt.has_pid && rec.process != flt.process {
+        return false
+    }
+    if flt.has_level && rec.level.to_u8() < flt.min_level.to_u8() {
+        return false
+    }
+    if flt.has_source && rec.source.to_u8() != flt.source.to_u8() {
+        return false
+    }
+    return true
+}
+
+fn append_json_escaped(mut b: strings.Builder, s: string) {
+    b.write("\"")
+    for c in []u8(s) {
+        if c == '"' {
+            b.write("\\\"")
+        } else if c == '\\' {
+            b.write("\\\\")
+        } else if c == '\n' {
+            b.write("\\n")
+        } else if c == '\r' {
+            b.write("\\r")
+        } else if c == '\t' {
+            b.write("\\t")
+        } else if c < 32 {
+            n := int(c)
+            hex := "\\u00{n:02x}"
+            b.write(hex)
+        } else {
+            b.buf.push(c)
+        }
+    }
+    b.write("\"")
+}
+
+pub fn format_record_json(rec: Record) -> string {
+    mut b := strings.Builder.with_cap(256)
+    b.write("\{\"boot_id\":\"{rec.boot_id:016x}\",\"seq\":{rec.seq},\"mono_ns\":{rec.mono_ns},\"wall_ns\":{rec.wall_ns},\"pid\":{rec.pid},\"tid\":{rec.tid},\"uid\":{rec.uid},\"source\":\"{rec.source}\",\"level\":\"{rec.level}\",\"activity_id\":{rec.activity_id},\"signpost_id\":{rec.signpost_id},\"subsystem\":")
+    append_json_escaped(mut b, rec.subsystem)
+    b.write(",\"category\":")
+    append_json_escaped(mut b, rec.category)
+    b.write(",\"process\":")
+    append_json_escaped(mut b, rec.process)
+    b.write(",\"message\":")
+    append_json_escaped(mut b, rec.message)
+    b.write("\}")
+    return b.finish()
+}
+
+pub fn format_record_text(rec: Record) -> string {
+    sec := rec.wall_ns / u64(1_000_000_000)
+    usec := (rec.wall_ns % u64(1_000_000_000)) / u64(1000)
+    proc_name := if rec.process.is_empty() then "unknown" else rec.process
+    if rec.signpost_id != 0 {
+        return "{sec}.{usec:06} [{rec.source}/{rec.level}] {proc_name}[{rec.pid}:{rec.tid}] ({rec.subsystem}:{rec.category}) [spid={rec.signpost_id}] {rec.message}"
+    }
+    return "{sec}.{usec:06} [{rec.source}/{rec.level}] {proc_name}[{rec.pid}:{rec.tid}] ({rec.subsystem}:{rec.category}) {rec.message}"
+}
+
+pub fn format_record(rec: Record, json: bool) -> string {
+    if json {
+        return format_record_json(rec)
+    }
+    return format_record_text(rec)
+}
+
+test "duration parsing and json formatting" {
+    d1 := parse_duration_ns("30s") or 0
+    test assert(d1 == u64(30_000_000_000))
+    d2 := parse_duration_ns("5m") or 0
+    test assert(d2 == u64(300_000_000_000))
+
+    rec := Record{
+        boot_id: 1,
+        seq: 2,
+        mono_ns: 100,
+        wall_ns: 1_700_000_000_123_456_000,
+        pid: 42,
+        tid: 9,
+        uid: 0,
+        source: .OsLog,
+        level: .Error,
+        activity_id: 0,
+        signpost_id: 0,
+        subsystem: "com.eden.test",
+        category: "net",
+        process: "demo",
+        message: "err \"quoted\"\nline2",
+    }
+    js := format_record_json(rec)
+    test assert(js.contains("\"subsystem\":\"com.eden.test\""))
+    test assert(js.contains("\\\"quoted\\\"\\nline2"))
+}

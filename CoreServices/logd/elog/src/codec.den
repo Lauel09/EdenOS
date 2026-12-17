@@ -1,0 +1,510 @@
+// SPDX-License-Identifier: MPL-2.0
+// Shared binary wire & journal record codec for EdenOS unified logging (elog).
+
+use std.fmt
+use std.strings
+
+pub const WIRE_VERSION: u8 = 1
+pub const HEADER_SIZE: int = 80
+pub const TRAILER_SIZE: int = 4
+pub const MIN_FRAME_SIZE: int = 84
+pub const MAX_FRAME_SIZE: int = 8192
+pub const MAX_SUB_LEN: int = 255
+pub const MAX_CAT_LEN: int = 255
+pub const MAX_PROC_LEN: int = 255
+pub const MAX_MSG_LEN: int = 4096
+
+pub const STATS_FRAME_SIZE: int = 120
+
+pub enum Source {
+    Kernel
+    OsLog
+    Signpost
+    Syslog
+}
+
+pub enum Level {
+    Debug
+    Info
+    Default
+    Error
+    Fault
+}
+
+pub enum DecodeError {
+    Truncated
+    BadMagic
+    BadVersion(v: u8)
+    BadSource(s: u8)
+    BadLevel(l: u8)
+    LengthMismatch
+    BadCrc(expected: u32, actual: u32)
+}
+
+pub struct Record {
+    pub boot_id: u64
+    pub seq: u64
+    pub mono_ns: u64
+    pub wall_ns: u64
+    pub pid: u32
+    pub tid: u64
+    pub uid: u32
+    pub source: Source
+    pub level: Level
+    pub activity_id: u64
+    pub signpost_id: u64
+    pub subsystem: string
+    pub category: string
+    pub process: string
+    pub message: string
+}
+
+pub struct Stats {
+    pub boot_id: u64
+    pub src_kernel: u64
+    pub src_os_log: u64
+    pub src_signpost: u64
+    pub src_syslog: u64
+    pub lvl_debug: u64
+    pub lvl_info: u64
+    pub lvl_default: u64
+    pub lvl_error: u64
+    pub lvl_fault: u64
+    pub ring_bytes: u64
+    pub ring_count: u64
+    pub dropped_count: u64
+    pub segment_bytes: u64
+    pub segment_count: u64
+    pub corrupt_count: u64
+}
+
+impl Source {
+    pub fn to_u8(self) -> u8 {
+        return switch self {
+            case .Kernel: 0
+            case .OsLog: 1
+            case .Signpost: 2
+            case .Syslog: 3
+        }
+    }
+
+    pub fn name(self) -> string {
+        return switch self {
+            case .Kernel: "kernel"
+            case .OsLog: "os_log"
+            case .Signpost: "signpost"
+            case .Syslog: "syslog"
+        }
+    }
+
+    pub fn format(self, mut w: fmt.Writer) {
+        w.write(self.name())
+    }
+}
+
+pub fn source_from_u8(v: u8) -> Result[Source, DecodeError] {
+    return switch v {
+        case 0: .Kernel
+        case 1: .OsLog
+        case 2: .Signpost
+        case 3: .Syslog
+        default: Err(.BadSource(v))
+    }
+}
+
+pub fn parse_source(s: string) -> Option[Source] {
+    low := strings.to_lower(s)
+    if low == "kernel" || low == "klog" {
+        return .Kernel
+    }
+    if low == "os_log" || low == "oslog" || low == "user" {
+        return .OsLog
+    }
+    if low == "signpost" {
+        return .Signpost
+    }
+    if low == "syslog" {
+        return .Syslog
+    }
+    return None
+}
+
+impl Level {
+    pub fn to_u8(self) -> u8 {
+        return switch self {
+            case .Debug: 0
+            case .Info: 1
+            case .Default: 2
+            case .Error: 3
+            case .Fault: 4
+        }
+    }
+
+    pub fn name(self) -> string {
+        return switch self {
+            case .Debug: "debug"
+            case .Info: "info"
+            case .Default: "default"
+            case .Error: "error"
+            case .Fault: "fault"
+        }
+    }
+
+    pub fn format(self, mut w: fmt.Writer) {
+        w.write(self.name())
+    }
+}
+
+pub fn level_from_u8(v: u8) -> Result[Level, DecodeError] {
+    return switch v {
+        case 0: .Debug
+        case 1: .Info
+        case 2: .Default
+        case 3: .Error
+        case 4: .Fault
+        default: Err(.BadLevel(v))
+    }
+}
+
+pub fn parse_level(s: string) -> Option[Level] {
+    low := strings.to_lower(s)
+    if low == "debug" {
+        return .Debug
+    }
+    if low == "info" {
+        return .Info
+    }
+    if low == "default" || low == "normal" || low == "notice" {
+        return .Default
+    }
+    if low == "error" || low == "err" {
+        return .Error
+    }
+    if low == "fault" || low == "crit" || low == "fatal" {
+        return .Fault
+    }
+    return None
+}
+
+impl DecodeError {
+    pub fn format(self, mut w: fmt.Writer) {
+        switch self {
+            case .Truncated:
+                w.write("truncated frame")
+            case .BadMagic:
+                w.write("bad magic")
+            case .BadVersion(v):
+                w.write("unsupported version {v}")
+            case .BadSource(s):
+                w.write("invalid source {s}")
+            case .BadLevel(l):
+                w.write("invalid level {l}")
+            case .LengthMismatch:
+                w.write("frame length mismatch")
+            case .BadCrc(expected, actual):
+                w.write("crc32 mismatch: expected 0x{expected:08x}, got 0x{actual:08x}")
+        }
+    }
+}
+
+pub fn crc32(data: []u8) -> u32 {
+    mut crc := 0xFFFF_FFFF
+    for b in data {
+        crc = crc ^ w32(b)
+        for _ in 0..8 {
+            mask := w32(0) - (crc & w32(1))
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask)
+        }
+    }
+    return u32(crc ^ w32(0xFFFF_FFFF))
+}
+
+pub fn push_u16_le(mut out: [..]u8, v: u16) {
+    out.push(u8(v & 0xFF))
+    out.push(u8((v >> 8) & 0xFF))
+}
+
+pub fn push_u32_le(mut out: [..]u8, v: u32) {
+    out.push(u8(v & 0xFF))
+    out.push(u8((v >> 8) & 0xFF))
+    out.push(u8((v >> 16) & 0xFF))
+    out.push(u8((v >> 24) & 0xFF))
+}
+
+pub fn push_u64_le(mut out: [..]u8, v: u64) {
+    out.push(u8(v & 0xFF))
+    out.push(u8((v >> 8) & 0xFF))
+    out.push(u8((v >> 16) & 0xFF))
+    out.push(u8((v >> 24) & 0xFF))
+    out.push(u8((v >> 32) & 0xFF))
+    out.push(u8((v >> 40) & 0xFF))
+    out.push(u8((v >> 48) & 0xFF))
+    out.push(u8((v >> 56) & 0xFF))
+}
+
+pub fn read_u16_le(b: []u8, off: int >= 0) -> u16 {
+    assert(b.len >= 2 && off <= b.len - 2)
+    b0 := u16(b[off])
+    b1 := u16(b[off + 1]) << 8
+    return b0 | b1
+}
+
+pub fn read_u32_le(b: []u8, off: int >= 0) -> u32 {
+    assert(b.len >= 4 && off <= b.len - 4)
+    b0 := u32(b[off])
+    b1 := u32(b[off + 1]) << 8
+    b2 := u32(b[off + 2]) << 16
+    b3 := u32(b[off + 3]) << 24
+    return (b0 | b1) | (b2 | b3)
+}
+
+pub fn read_u64_le(b: []u8, off: int >= 0) -> u64 {
+    assert(b.len >= 8 && off <= b.len - 8)
+    lo := u64(read_u32_le(b, off))
+    hi := u64(read_u32_le(b, off + 4)) << 32
+    return lo | hi
+}
+
+fn clamp_str(s: string, max_len: int in 0..=4096) -> string {
+    if s.len <= max_len {
+        return s
+    }
+    return s[0..max_len]
+}
+
+pub fn encode_record(rec: Record) -> [..]u8 {
+    sub := clamp_str(rec.subsystem, MAX_SUB_LEN)
+    cat := clamp_str(rec.category, MAX_CAT_LEN)
+    proc := clamp_str(rec.process, MAX_PROC_LEN)
+    msg := clamp_str(rec.message, MAX_MSG_LEN)
+
+    mut out := list()
+    out.reserve(HEADER_SIZE + sub.len + cat.len + proc.len + msg.len + TRAILER_SIZE)
+
+    // 0..8: magic "ELOG", version, flags, source, level
+    out.push(0x45)
+    out.push(0x4C)
+    out.push(0x4F)
+    out.push(0x47)
+    out.push(WIRE_VERSION)
+    out.push(0)
+    out.push(rec.source.to_u8())
+    out.push(rec.level.to_u8())
+
+    // 8..72: fixed numeric header
+    push_u64_le(mut out, rec.boot_id)
+    push_u64_le(mut out, rec.seq)
+    push_u64_le(mut out, rec.mono_ns)
+    push_u64_le(mut out, rec.wall_ns)
+    push_u32_le(mut out, rec.pid)
+    push_u64_le(mut out, rec.tid)
+    push_u32_le(mut out, rec.uid)
+    push_u64_le(mut out, rec.activity_id)
+    push_u64_le(mut out, rec.signpost_id)
+
+    // 72..80: string lengths
+    push_u16_le(mut out, u16(sub.len))
+    push_u16_le(mut out, u16(cat.len))
+    push_u16_le(mut out, u16(proc.len))
+    push_u16_le(mut out, u16(msg.len))
+
+    // Payload bytes
+    out.append(sub)
+    out.append(cat)
+    out.append(proc)
+    out.append(msg)
+
+    // Trailer: CRC32 over header + payload
+    c := crc32(out)
+    push_u32_le(mut out, c)
+    return out
+}
+
+pub fn decode_record(frame: []u8) -> Result[Record, DecodeError] {
+    if frame.len < MIN_FRAME_SIZE || frame.len > MAX_FRAME_SIZE {
+        return Err(.Truncated)
+    }
+    if frame[0] != 0x45 || frame[1] != 0x4C || frame[2] != 0x4F || frame[3] != 0x47 {
+        return Err(.BadMagic)
+    }
+    ver := frame[4]
+    if ver != WIRE_VERSION {
+        return Err(.BadVersion(ver))
+    }
+    src := source_from_u8(frame[6])?
+    lvl := level_from_u8(frame[7])?
+
+    boot_id := read_u64_le(frame, 8)
+    seq := read_u64_le(frame, 16)
+    mono_ns := read_u64_le(frame, 24)
+    wall_ns := read_u64_le(frame, 32)
+    pid := read_u32_le(frame, 40)
+    tid := read_u64_le(frame, 44)
+    uid := read_u32_le(frame, 52)
+    activity_id := read_u64_le(frame, 56)
+    signpost_id := read_u64_le(frame, 64)
+
+    sub_len := int(read_u16_le(frame, 72))
+    cat_len := int(read_u16_le(frame, 74))
+    proc_len := int(read_u16_le(frame, 76))
+    msg_len := int(read_u16_le(frame, 78))
+
+    if sub_len > MAX_SUB_LEN || cat_len > MAX_CAT_LEN || proc_len > MAX_PROC_LEN || msg_len > MAX_MSG_LEN {
+        return Err(.LengthMismatch)
+    }
+    sub_end := HEADER_SIZE + sub_len
+    cat_end := sub_end + cat_len
+    proc_end := cat_end + proc_len
+    payload_end := proc_end + msg_len
+    if payload_end + TRAILER_SIZE != frame.len {
+        return Err(.LengthMismatch)
+    }
+
+    expected_crc := read_u32_le(frame, payload_end)
+    actual_crc := crc32(frame[0..payload_end])
+    if expected_crc != actual_crc {
+        return Err(.BadCrc(expected_crc, actual_crc))
+    }
+
+    sub := frame[HEADER_SIZE..sub_end].raw_str().clone()
+    cat := frame[sub_end..cat_end].raw_str().clone()
+    proc := frame[cat_end..proc_end].raw_str().clone()
+    msg := frame[proc_end..payload_end].raw_str().clone()
+
+    return Record{
+        boot_id: boot_id,
+        seq: seq,
+        mono_ns: mono_ns,
+        wall_ns: wall_ns,
+        pid: pid,
+        tid: tid,
+        uid: uid,
+        source: src,
+        level: lvl,
+        activity_id: activity_id,
+        signpost_id: signpost_id,
+        subsystem: own sub,
+        category: own cat,
+        process: own proc,
+        message: own msg,
+    }
+}
+
+pub fn encode_stats(st: Stats) -> [..]u8 {
+    mut out := list()
+    out.reserve(STATS_FRAME_SIZE + 8)
+    // Magic "ELST"
+    out.push(0x45)
+    out.push(0x4C)
+    out.push(0x53)
+    out.push(0x54)
+    push_u32_le(mut out, 1)
+    push_u64_le(mut out, st.boot_id)
+    push_u64_le(mut out, st.src_kernel)
+    push_u64_le(mut out, st.src_os_log)
+    push_u64_le(mut out, st.src_signpost)
+    push_u64_le(mut out, st.src_syslog)
+    push_u64_le(mut out, st.lvl_debug)
+    push_u64_le(mut out, st.lvl_info)
+    push_u64_le(mut out, st.lvl_default)
+    push_u64_le(mut out, st.lvl_error)
+    push_u64_le(mut out, st.lvl_fault)
+    push_u64_le(mut out, st.ring_bytes)
+    push_u64_le(mut out, st.ring_count)
+    push_u64_le(mut out, st.dropped_count)
+    push_u64_le(mut out, st.segment_bytes)
+    push_u64_le(mut out, st.segment_count)
+    push_u64_le(mut out, st.corrupt_count)
+    c := crc32(out)
+    push_u32_le(mut out, c)
+    return out
+}
+
+pub fn decode_stats(buf: []u8) -> Result[Stats, DecodeError] {
+    if buf.len != 140 {
+        return Err(.Truncated)
+    }
+    if buf[0] != 0x45 || buf[1] != 0x4C || buf[2] != 0x53 || buf[3] != 0x54 {
+        return Err(.BadMagic)
+    }
+    ver := read_u32_le(buf, 4)
+    if ver != 1 {
+        return Err(.BadVersion(u8(ver & 0xFF)))
+    }
+    expected := read_u32_le(buf, 136)
+    actual := crc32(buf[0..136])
+    if expected != actual {
+        return Err(.BadCrc(expected, actual))
+    }
+    return Stats{
+        boot_id: read_u64_le(buf, 8),
+        src_kernel: read_u64_le(buf, 16),
+        src_os_log: read_u64_le(buf, 24),
+        src_signpost: read_u64_le(buf, 32),
+        src_syslog: read_u64_le(buf, 40),
+        lvl_debug: read_u64_le(buf, 48),
+        lvl_info: read_u64_le(buf, 56),
+        lvl_default: read_u64_le(buf, 64),
+        lvl_error: read_u64_le(buf, 72),
+        lvl_fault: read_u64_le(buf, 80),
+        ring_bytes: read_u64_le(buf, 88),
+        ring_count: read_u64_le(buf, 96),
+        dropped_count: read_u64_le(buf, 104),
+        segment_bytes: read_u64_le(buf, 112),
+        segment_count: read_u64_le(buf, 120),
+        corrupt_count: read_u64_le(buf, 128),
+    }
+}
+
+pub fn should_persist(src: Source, lvl: Level) -> bool {
+    switch src {
+        case .Kernel:
+            return true
+        default:
+            return switch lvl {
+                case .Default, .Error, .Fault: true
+                case .Debug, .Info: false
+            }
+    }
+}
+
+test "crc32 known vector" {
+    got := crc32("123456789")
+    test assert(got == 0xCBF4_3926)
+}
+
+test "record encode decode roundtrip and crc detection" {
+    rec := Record{
+        boot_id: 0x1122_3344_5566_7788,
+        seq: 42,
+        mono_ns: 123_456_789,
+        wall_ns: 1_700_000_000_000_000_000,
+        pid: 1234,
+        tid: 5678,
+        uid: 501,
+        source: .OsLog,
+        level: .Error,
+        activity_id: 99,
+        signpost_id: 7,
+        subsystem: "com.eden.test",
+        category: "net",
+        process: "probe",
+        message: "hello structured journal",
+    }
+    mut frame := encode_record(rec)
+    dec := decode_record(frame)?
+    test assert(dec.boot_id == rec.boot_id)
+    test assert(dec.seq == 42)
+    test assert(dec.pid == 1234)
+    test assert(dec.subsystem == "com.eden.test")
+    test assert(dec.category == "net")
+    test assert(dec.process == "probe")
+    test assert(dec.message == "hello structured journal")
+
+    // Flip a byte and verify CRC error
+    if frame.len > 85 {
+        frame[85] = frame[85] ^ 0x01
+    }
+    bad := decode_record(frame)
+    test assert(bad.is_err())
+}

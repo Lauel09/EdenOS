@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+[package]
+name = "log_cli"
+version = "0.1.0"
+targets = ["64-bit"]
+
+[deps]
+elog = { path = "../../../CoreServices/logd/elog", allow = ["fs"] }
+
+[checks]
+unproved = "error"
