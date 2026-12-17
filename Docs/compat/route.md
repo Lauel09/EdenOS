@@ -23,10 +23,22 @@ Tool: BSD/sbin/route. macOS host is the reference.
   metrics block and -v routing-socket report normalized). Probe:
   tools/tests/B121-route-probe.sh, golden B121-route-golden.txt (two
   identical host runs). Nothing here alters the routing table.
-
+- B122: monitor shapes. Argument errors are text-pinned (`monitor foo`
+  = `route: unsuported parameter "oo"`, `monitor -inet`, `-n monitor
+  -inet6` = the same with the full parameter, all rc 64). A bare `route
+  monitor` never exits, so it is pinned structurally: still blocked on
+  the routing socket with empty output after 1s, then killed. Probe:
+  tools/tests/B122-route-probe.sh, golden B122-route-golden.txt (two
+  identical host runs). Nothing here alters the routing table.
 
 ## Known gaps (documented, not gated)
 
-- `route monitor` (blocks on the routing socket) and `route flush`
-  (alters the table) are not pinned; destructive or live commands stay
-  out of the probes.
+- `route flush` alters the table, so it stays out of the probes. The
+  monitor output after a routing-table change is not pinned for the
+  same reason (producing one would alter the table).
+
+## Guest status
+
+- B122: BULKTEST warm run r1 PASS (B122-ROUTE-GATE PASS,
+  fleet/test-results/B122.md); artifacts promoted into
+  ../build/sysroot-arm64.

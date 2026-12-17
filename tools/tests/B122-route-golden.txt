@@ -1,0 +1,19 @@
+## route monitor foo
+rc=64
+[stdout]
+[stderr]
+route: unsuported parameter "oo"
+## route monitor -inet
+rc=64
+[stdout]
+[stderr]
+route: unsuported parameter "-inet"
+## route -n monitor -inet6
+rc=64
+[stdout]
+[stderr]
+route: unsuported parameter "-inet6"
+## route monitor (blocking shape)
+blocked after 1s
+[stdout]
+[stderr]

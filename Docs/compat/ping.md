@@ -63,6 +63,8 @@ Tool: BSD/sbin/ping (ping.c, ping6.c). macOS host is the reference.
 - Not pinned (B121): ping6 -m and -l, because the guest probe runs as
   root while the host golden is a user run, so their privilege messages
   differ by design.
+- B122: ping6 -m/-l stay unpinned for that same privilege split; the
+  host has no sudo for a root golden.
 
 ## Related
 

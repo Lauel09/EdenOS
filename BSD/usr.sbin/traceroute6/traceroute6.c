@@ -531,6 +531,7 @@ main(int argc, char *argv[])
 				memset(&ghints, 0, sizeof(ghints));
 				ghints.ai_family = AF_INET6;
 				ghints.ai_socktype = SOCK_DGRAM;
+				ghints.ai_flags = AI_ADDRCONFIG;
 				ge = getaddrinfo(optarg, NULL, &ghints,
 				    &gres);
 				if (ge != 0)
@@ -736,7 +737,7 @@ main(int argc, char *argv[])
 		shints.ai_flags = AI_NUMERICHOST;
 		error = getaddrinfo(source, "0", &shints, &sres);
 		if (error) {
-			fprintf(stderr, "traceroute6: %s: %s\n", source,
+			printf("traceroute6: %s: %s\n", source,
 			    gai_strerror(error));
 			exit(1);
 		}

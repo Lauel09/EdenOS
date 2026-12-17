@@ -61,3 +61,8 @@ Tool: BSD/usr.bin/nc/nc.c (BSD-2-Clause clean-room). macOS host is the reference
   implemented.
 - UDP data transfer and -U -z are not gated (both ends block without a
   peer reply); -p source-port edge cases are not gated.
+- B122: the option-error paths of options the shipped nc does not
+  implement (-X/-x proxy, -i, -w, -b, -s, --apple-*) are not pinned: the
+  host prints its own errors (`nc: unsupported proxy protocol`, `nc:
+  interval cannot be negative`, ...) while ours reach the shorter usage
+  text. Port-range and -u -z shapes already match the host.
