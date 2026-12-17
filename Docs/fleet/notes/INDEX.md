@@ -14,5 +14,6 @@ Read Docs/fleet/STATE.md first, then these. Protocol: [notes-protocol](notes-pro
 - [Denim](denim.md) — ~/denim; emit-C or host build; strict checks; xcode-select CLI
 - [Unified logging](logging.md) — all new daemons/frameworks/apps log via Denim logd (`os_log`/`elog`)
 - [OS scope (no custom apps)](os-scope-no-custom-apps.md) — solid macOS-compatible OS + real hardware drivers (Ethernet, Wi-Fi, GPU, NVMe, USB, Audio); never build custom GUI apps
+- [Hardware drivers](drivers.md) — port/adapt proven BSD/ISC/IOKit drivers (IntelMausi, OpenBSD net80211/iwm/iwx/re) instead of reinventing bare-metal NIC quirks
 - [Docs minimal](docs-minimal.md) — no code in md, CHANGELOG per commit
 - [Clean when not needed](clean-when-not-needed.md) — delete stale outputs; keep baselines
