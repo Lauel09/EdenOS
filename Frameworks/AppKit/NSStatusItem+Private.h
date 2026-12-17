@@ -24,4 +24,6 @@ HWND _eventhWnd;
 NOTIFYICONDATA niData;
 #endif
 - (void)_showContextMenu;
+- (uint32_t)_handle;
+- (void)_setHandle:(uint32_t)h;
 @end

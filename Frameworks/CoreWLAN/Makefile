@@ -13,7 +13,7 @@ SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
 CFLAGS += --sysroot=${EDEN_SDKROOT} -fobjc-arc -fblocks \
-	-I${.CURDIR} \
+	-I${.CURDIR} -I${.CURDIR:H} \
 	-I${.CURDIR}/../../CoreServices/airportd \
 	-I${.CURDIR}/../../Kernel/Extensions/IO80211Family \
 	-F${EDEN_SDKROOT}/System/Library/Frameworks \

@@ -1,45 +1,30 @@
-APP=	Dock
-SRCS=	main.m Dock.m DockItem.m DesktopWindow.m DockTileData.m
-RESOURCES=	${.CURDIR}/Dock.png ${.CURDIR}/running.png \
-		${.CURDIR}/window.png Trash.app \
-		Downloads.app
+PROG = Dock
+MAN =
+MK_WERROR = no
+MK_PIE = no
+SRCS = main.m
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	-I${.CURDIR} -I${.CURDIR}/../SkyLightServer -I${ROOT_SOURCE_DIR}/Frameworks \
+	-iframework ${EDEN_SDKROOT}/System/Library/Frameworks \
+	-iframework ${SYSROOT_DIR}/System/Library/Frameworks \
+	-iframework ${SYSROOT_DIR}/System/Library/PrivateFrameworks \
+	-Wno-nullability-completeness
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	-fuse-ld=${LD} -L${EDEN_SDKROOT}/usr/lib/system -L${SYSROOT_DIR}/usr/lib \
+	-F${SYSROOT_DIR}/System/Library/Frameworks \
+	-F${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks \
+	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks
+LDADD = -lSystem -lobjc -lpthread -framework Foundation -framework CoreFoundation \
+	-framework IOSurface -framework IOKit -framework SkyLight -framework CoreServices \
+	-framework LaunchServices
 
-Dock.o: Dock.m Dock.h 
-DockItem.o: DockItem.m DockItem.h
+all: to-sysroot
 
-MK_WERROR=	no
-MK_PIE=		no
-WARNS=		1
-CFLAGS+=	-g -O0 -fobjc-arc --sysroot=${OBJTOP}/tmp -D__MACH__ -fPIC \
-		-B${OBJTOP}/tmp/usr/bin -D__RAVYNOS__ \
-		-Wno-missing-method-return-type -I${SRCTOP}/CoreServices \
-		-Wno-macro-redefined -I${SRCTOP}/Frameworks \
-		-I${SRCTOP}/Frameworks/AppKit/Headers -I${SRCTOP}/gnu/lib/libobjc2 \
-		-I${OBJTOP}/Frameworks/Foundation/Headers \
-		-I${MAKEOBJDIR}/../WindowServer/SystemUIServer
+to-sysroot: ${PROG}
+	mkdir -p ${SYSROOT_DIR}/System/Library/CoreServices/Dock.app/Contents/MacOS
+	mkdir -p ${SYSROOT_DIR}/System/Library/LaunchAgents
+	cp -f ${PROG} ${SYSROOT_DIR}/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock
+	cp -f ${.CURDIR}/Info.plist ${SYSROOT_DIR}/System/Library/CoreServices/Dock.app/Contents/Info.plist
+	cp -f ${.CURDIR}/com.apple.Dock.agent.plist ${SYSROOT_DIR}/System/Library/LaunchAgents/
 
-LDFLAGS+=	-L${OBJTOP}/Frameworks/Foundation/Foundation.framework \
-		-L${OBJTOP}/Frameworks/LaunchServices/LaunchServices.framework \
-		-L${OBJTOP}/Frameworks/CoreGraphics/CoreGraphics.framework \
-		-L${OBJTOP}/Frameworks/AppKit/AppKit.framework \
-		-L${OBJTOP}/tmp/usr/lib \
-		-Wl,-R/System/Library/Frameworks/Foundation.framework/Versions/A \
-		-Wl,-R/System/Library/Frameworks/AppKit.framework/Versions/A \
-		-Wl,-R/System/Library/Frameworks/CoreGraphics.framework/Versions/A \
-		-Wl,-R/System/Library/Frameworks/LaunchServices.framework/Versions/A \
-                -lAppKit -lCoreGraphics -lLaunchServices -lFoundation -lobjc -lSystem
-
-Trash.app::
-	rm -rf ${.TARGET}
-	${MAKE} -C ${.CURDIR}/Trash
-	mv Trash/Trash.app .
-
-Downloads.app::
-	rm -rf ${.TARGET}
-	${MAKE} -C ${.CURDIR}/Downloads
-	mv Downloads/Downloads.app .
-
-.include <rvn.app.mk>
-
-all: Trash.app Downloads.app
-	cp -fv ${.CURDIR}/Info.plist ${APP_DIR}/Contents/
+.include <bsd.prog.mk>

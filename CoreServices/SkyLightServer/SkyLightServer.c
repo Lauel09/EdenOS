@@ -11,6 +11,11 @@
 #include <math.h>
 #include <signal.h>
 #include <pthread.h>
+#if __has_include(<libproc.h>)
+#include <libproc.h>
+#else
+extern int proc_name(int pid, void *buffer, uint32_t buffersize);
+#endif
 #include <mach/mach.h>
 #include <mach/message.h>
 #include <mach/mig_errors.h>
@@ -115,12 +120,33 @@ static uint32_t g_seq;
 #define MAX_WIN 64
 struct sconn;
 
+/* Window hit-test parts */
+#define WM_PART_CONTENT   0
+#define WM_PART_TITLEBAR  1
+#define WM_PART_CLOSE     2
+#define WM_PART_MINIMIZE  3
+#define WM_PART_ZOOM      4
+#define WM_PART_RESIZE_L  10
+#define WM_PART_RESIZE_R  11
+#define WM_PART_RESIZE_T  12
+#define WM_PART_RESIZE_B  13
+#define WM_PART_RESIZE_TL 14
+#define WM_PART_RESIZE_TR 15
+#define WM_PART_RESIZE_BL 16
+#define WM_PART_RESIZE_BR 17
+
+#define WM_MIN_WIN_W      160
+#define WM_MIN_WIN_H      100
+#define WM_RESIZE_EDGE    6
+#define WM_RESIZE_CORNER  12
+
 struct swin {
     int used;
     uint32_t wid;
     mach_port_t port;          /* server receive right, send right moved out */
     struct sconn *conn;
     int x, y, w, h;
+    int saved_x, saved_y, saved_w, saved_h;
     int onscreen;
     int level;
     uint64_t z_order;
@@ -128,6 +154,11 @@ struct swin {
     int opaque;
     int titled;
     int closed_by_wm;
+    int minimized;
+    int zoomed;
+    int live_resizing;
+    uint32_t resize_seq;
+    int menubar_extra;
     char title[CA_TITLE_MAX];
     IOSurfaceRef surface;      /* client IOSurface backing store (retained) */
 };
@@ -136,6 +167,9 @@ struct sconn {
     mach_port_t port[2];
     mach_port_t client[2];     /* send rights to the client's 40202 ports */
     struct sconn *next;        /* live connection list (event delivery) */
+    pid_t pid;
+    char app_name[CA_TITLE_MAX];
+    char menu_items[CA_MENU_ITEMS_MAX];
     int dead;
     int refcnt;                /* protected by g_wlock */
 };
@@ -163,10 +197,203 @@ static uint32_t g_focused_wid = 0;
 static uint32_t g_drag_wid = 0;
 static int32_t g_drag_off_x = 0;
 static int32_t g_drag_off_y = 0;
+static uint32_t g_resize_wid = 0;
+static int g_resize_part = 0;
+static int32_t g_resize_start_mx = 0;
+static int32_t g_resize_start_my = 0;
+static int g_resize_orig_x = 0;
+static int g_resize_orig_y = 0;
+static int g_resize_orig_w = 0;
+static int g_resize_orig_h = 0;
 static int g_session_ready = 0;
+static int g_login_mode = 0;
 static char g_active_title_override[CA_TITLE_MAX];
 
+/* Cmd+Tab application switcher state (protected by g_wlock) */
+static int g_kbd_cmd_left = 0;
+static int g_kbd_cmd_right = 0;
+static int g_kbd_shift_left = 0;
+static int g_kbd_shift_right = 0;
+static int g_switcher_active = 0;
+static int g_switcher_count = 0;
+static int g_switcher_selected = 0;
+static struct sconn *g_switcher_conns[CA_SWITCHER_MAX_APPS];
+static char g_switcher_apps[CA_SWITCHER_MAX_APPS][CA_TITLE_MAX];
+
+static void mark_win_dirty_locked(const struct swin *s);
+static void mark_focus_transition_locked(uint32_t old_fwid, uint32_t new_fwid);
+
+static pid_t extract_sender_pid(const mach_msg_header_t *h)
+{
+    size_t off = (h->msgh_size + 3u) & ~3u;
+    if (off + sizeof(mach_msg_audit_trailer_t) > RECV_BUFSZ)
+        return 0;
+    const mach_msg_audit_trailer_t *tr =
+        (const mach_msg_audit_trailer_t *)((const unsigned char *)h + off);
+    if (tr->msgh_trailer_type == MACH_MSG_TRAILER_FORMAT_0 &&
+        tr->msgh_trailer_size >= sizeof(mach_msg_audit_trailer_t)) {
+        return (pid_t)tr->msgh_audit.val[5];
+    }
+    return 0;
+}
+
+static void resolve_conn_identity_locked(struct sconn *c, pid_t pid)
+{
+    if (c == NULL || pid <= 0)
+        return;
+    c->pid = pid;
+    if (c->app_name[0] == '\0') {
+        char name[CA_TITLE_MAX];
+        memset(name, 0, sizeof(name));
+        if (proc_name(pid, name, (uint32_t)sizeof(name)) > 0 && name[0] != '\0') {
+            strncpy(c->app_name, name, CA_TITLE_MAX - 1);
+            c->app_name[CA_TITLE_MAX - 1] = '\0';
+        }
+    }
+}
+
+static void wm_mark_switcher_dirty_locked(void)
+{
+    uint32_t dw = 0, dh = 0;
+    ca_render_server_get_display_size(&dw, &dh);
+    if (dw == 0) dw = CA_DEFAULT_DISP_WIDTH;
+    if (dh == 0) dh = CA_DEFAULT_DISP_HEIGHT;
+    int py = ((int)dh - 120) / 2;
+    if (py < CA_MENUBAR_HEIGHT) py = CA_MENUBAR_HEIGHT;
+    ca_damage_mark_rect(0, py, (int)dw, py + 120);
+}
+
+static void wm_collect_switcher_apps_locked(void)
+{
+    struct sconn *conns[CA_SWITCHER_MAX_APPS];
+    uint64_t best_z[CA_SWITCHER_MAX_APPS];
+    char names[CA_SWITCHER_MAX_APPS][CA_TITLE_MAX];
+    int count = 0;
+
+    for (int i = 0; i < MAX_WIN; i++) {
+        struct swin *w = &g_wins[i];
+        if (!w->used || w->closed_by_wm || w->menubar_extra || w->level >= 20)
+            continue;
+        if (w->conn == NULL || w->conn->dead)
+            continue;
+        if (!w->onscreen && !w->minimized)
+            continue;
+        int idx = -1;
+        for (int j = 0; j < count; j++) {
+            if (conns[j] == w->conn) { idx = j; break; }
+        }
+        if (idx >= 0) {
+            if (w->z_order > best_z[idx]) {
+                best_z[idx] = w->z_order;
+                if (names[idx][0] == '\0' && w->title[0] != '\0')
+                    strncpy(names[idx], w->title, CA_TITLE_MAX - 1);
+            }
+        } else if (count < CA_SWITCHER_MAX_APPS) {
+            conns[count] = w->conn;
+            best_z[count] = w->z_order;
+            memset(names[count], 0, CA_TITLE_MAX);
+            if (w->conn->app_name[0] != '\0')
+                strncpy(names[count], w->conn->app_name, CA_TITLE_MAX - 1);
+            else if (w->title[0] != '\0')
+                strncpy(names[count], w->title, CA_TITLE_MAX - 1);
+            else
+                snprintf(names[count], CA_TITLE_MAX, "App %u", w->wid);
+            count++;
+        }
+    }
+    for (int i = 1; i < count; i++) {
+        struct sconn *kc = conns[i];
+        uint64_t kz = best_z[i];
+        char kn[CA_TITLE_MAX];
+        memcpy(kn, names[i], CA_TITLE_MAX);
+        int j = i;
+        while (j > 0 && best_z[j - 1] < kz) {
+            conns[j] = conns[j - 1];
+            best_z[j] = best_z[j - 1];
+            memcpy(names[j], names[j - 1], CA_TITLE_MAX);
+            j--;
+        }
+        conns[j] = kc;
+        best_z[j] = kz;
+        memcpy(names[j], kn, CA_TITLE_MAX);
+    }
+    g_switcher_count = count;
+    for (int i = 0; i < count; i++) {
+        g_switcher_conns[i] = conns[i];
+        memcpy(g_switcher_apps[i], names[i], CA_TITLE_MAX);
+    }
+}
+
+static struct sconn *wm_commit_switcher_locked(void)
+{
+    if (!g_switcher_active)
+        return NULL;
+    g_switcher_active = 0;
+    wm_mark_switcher_dirty_locked();
+    if (g_switcher_count <= 0 || g_switcher_selected < 0 ||
+        g_switcher_selected >= g_switcher_count)
+        return NULL;
+    struct sconn *target_conn = g_switcher_conns[g_switcher_selected];
+    struct swin *best = NULL;
+    for (int i = 0; i < MAX_WIN; i++) {
+        struct swin *w = &g_wins[i];
+        if (!w->used || w->closed_by_wm || w->menubar_extra || w->level >= 20 || w->conn != target_conn)
+            continue;
+        if (!w->titled && w->y <= 0 && w->h > 0 && w->h <= CA_MENUBAR_HEIGHT + 4)
+            continue;
+        if (best == NULL || (w->titled && !best->titled) ||
+            (w->titled == best->titled && w->z_order > best->z_order))
+            best = w;
+    }
+    if (best == NULL)
+        return NULL;
+    uint32_t old_fwid = g_focused_wid;
+    best->minimized = 0;
+    best->onscreen = 1;
+    best->z_order = ++g_next_z;
+    g_focused_wid = best->wid;
+    mark_win_dirty_locked(best);
+    mark_focus_transition_locked(old_fwid, g_focused_wid);
+    fprintf(stderr, "W7SKY wm cmd-tab commit wid=%u app=%s\n",
+            best->wid, g_switcher_apps[g_switcher_selected]);
+    return best->conn;
+}
+
+static void wm_toggle_zoom_locked(struct swin *w, uint32_t disp_w, uint32_t disp_h)
+{
+    if (w == NULL)
+        return;
+    if (disp_w == 0) disp_w = CA_DEFAULT_DISP_WIDTH;
+    if (disp_h == 0) disp_h = CA_DEFAULT_DISP_HEIGHT;
+    mark_win_dirty_locked(w);
+    if (!w->zoomed) {
+        w->saved_x = w->x;
+        w->saved_y = w->y;
+        w->saved_w = w->w;
+        w->saved_h = w->h;
+        int top_y = CA_MENUBAR_HEIGHT + (w->titled ? CA_TITLEBAR_HEIGHT : 0);
+        w->x = 0;
+        w->y = top_y;
+        w->w = (int)disp_w;
+        w->h = ((int)disp_h > top_y + WM_MIN_WIN_H) ? ((int)disp_h - top_y) : WM_MIN_WIN_H;
+        w->zoomed = 1;
+    } else {
+        w->x = w->saved_x;
+        w->y = w->saved_y;
+        w->w = (w->saved_w >= WM_MIN_WIN_W) ? w->saved_w : WM_MIN_WIN_W;
+        w->h = (w->saved_h >= WM_MIN_WIN_H) ? w->saved_h : WM_MIN_WIN_H;
+        w->zoomed = 0;
+    }
+    w->resize_seq++;
+    w->z_order = ++g_next_z;
+    g_focused_wid = w->wid;
+    mark_win_dirty_locked(w);
+    fprintf(stderr, "W7SKY wm zoom wid=%u zoomed=%d rect=(%d,%d,%d,%d)\n",
+            w->wid, w->zoomed, w->x, w->y, w->w, w->h);
+}
+
 static struct swin *swin_find(uint32_t wid);
+static void deliver_event_target(struct sconn *target);
 
 static void sconn_retain(struct sconn *c)
 {
@@ -221,6 +448,10 @@ static void wm_recompute_focus_locked(void)
     struct swin *best = NULL;
     for (int i = 0; i < MAX_WIN; i++) {
         if (!g_wins[i].used || !g_wins[i].onscreen || g_wins[i].surface == NULL)
+            continue;
+        if (g_wins[i].menubar_extra || g_wins[i].level >= 20)
+            continue;
+        if (!g_wins[i].titled && g_wins[i].y <= 0 && g_wins[i].h > 0 && g_wins[i].h <= CA_MENUBAR_HEIGHT + 4)
             continue;
         if (best == NULL || g_wins[i].level > best->level ||
             (g_wins[i].level == best->level && g_wins[i].z_order > best->z_order)) {
@@ -387,10 +618,12 @@ static void handle_40202(mach_port_t reply_port, unsigned int req_bits,
     /* The request carries the client's two receive ports (W5/W6: the first is
      * the port SLSGetEventPort returns).  Keep a send right past the
      * post-dispatch descriptor cleanup so input events can be delivered. */
+    pid_t sender_pid = extract_sender_pid(req);
     uint32_t *mw = (uint32_t *)req;
     if (conn != NULL && (req->msgh_bits & MACH_MSGH_BITS_COMPLEX) && mw[6] >= 2) {
         mach_port_t c0 = mw[7], c1 = mw[10];
         pthread_mutex_lock(&g_wlock);
+        resolve_conn_identity_locked(conn, sender_pid);
         if (c0 != MACH_PORT_NULL &&
             mach_port_mod_refs(mach_task_self(), c0, MACH_PORT_RIGHT_SEND, 1)
                 == KERN_SUCCESS)
@@ -653,6 +886,9 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count)
             out[n].opaque = g_wins[i].opaque;
             out[n].titled = g_wins[i].titled;
             out[n].focused = (g_wins[i].wid == g_focused_wid);
+            out[n].zoomed = g_wins[i].zoomed;
+            out[n].resizing = g_wins[i].live_resizing;
+            out[n].menubar_extra = g_wins[i].menubar_extra;
             memcpy(out[n].title, g_wins[i].title, CA_TITLE_MAX);
             out[n].title[CA_TITLE_MAX - 1] = '\0';
             out[n].surface = (IOSurfaceRef)CFRetain(g_wins[i].surface);
@@ -683,19 +919,44 @@ void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out)
     memset(out, 0, sizeof(*out));
     pthread_mutex_lock(&g_wlock);
     out->session_ready = g_session_ready;
+    out->login_mode = g_login_mode;
+    for (int i = 0; i < MAX_WIN; i++) {
+        if (g_wins[i].used && g_wins[i].onscreen && g_wins[i].menubar_extra && g_wins[i].surface != NULL) {
+            out->has_status_bar = 1;
+            break;
+        }
+    }
     out->cursor_visible = 1;
     out->cursor_x = g_cursor_x;
     out->cursor_y = g_cursor_y;
     out->focused_wid = g_focused_wid;
     struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
-    if (fw != NULL && fw->onscreen && fw->title[0] != '\0') {
-        strncpy(out->active_title, fw->title, CA_TITLE_MAX - 1);
+    if (fw != NULL && fw->onscreen) {
+        if (fw->title[0] != '\0')
+            strncpy(out->active_title, fw->title, CA_TITLE_MAX - 1);
+        if (fw->conn != NULL && fw->conn->app_name[0] != '\0')
+            strncpy(out->active_app, fw->conn->app_name, CA_TITLE_MAX - 1);
+        else if (fw->title[0] != '\0')
+            strncpy(out->active_app, fw->title, CA_TITLE_MAX - 1);
+        if (fw->conn != NULL && fw->conn->menu_items[0] != '\0')
+            strncpy(out->active_menu, fw->conn->menu_items, CA_MENU_ITEMS_MAX - 1);
     } else if (g_active_title_override[0] != '\0') {
         strncpy(out->active_title, g_active_title_override, CA_TITLE_MAX - 1);
+        strncpy(out->active_app, g_active_title_override, CA_TITLE_MAX - 1);
     } else {
         strncpy(out->active_title, "Desktop", CA_TITLE_MAX - 1);
+        strncpy(out->active_app, "EdenOS", CA_TITLE_MAX - 1);
     }
     out->active_title[CA_TITLE_MAX - 1] = '\0';
+    out->active_app[CA_TITLE_MAX - 1] = '\0';
+    out->active_menu[CA_MENU_ITEMS_MAX - 1] = '\0';
+    out->switcher_active = g_switcher_active;
+    out->switcher_count = g_switcher_count;
+    out->switcher_selected = g_switcher_selected;
+    for (int i = 0; i < g_switcher_count && i < CA_SWITCHER_MAX_APPS; i++) {
+        strncpy(out->switcher_apps[i], g_switcher_apps[i], CA_TITLE_MAX - 1);
+        out->switcher_apps[i][CA_TITLE_MAX - 1] = '\0';
+    }
     pthread_mutex_unlock(&g_wlock);
 }
 
@@ -1011,8 +1272,18 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h)
         }
         if ((req->mask & CA_WIN_ATTR_LEVEL) && s->level != req->level) {
             s->level = req->level;
+            if (s->level >= 25 && s->y < CA_MENUBAR_HEIGHT)
+                s->menubar_extra = 1;
             changed = 1;
             level_changed = 1;
+        }
+        if (req->mask & CA_WIN_ATTR_MENUBAR_EXTRA) {
+            int me = req->opaque ? 1 : 0;
+            if (s->menubar_extra != me) {
+                s->menubar_extra = me;
+                changed = 1;
+                level_changed = 1;
+            }
         }
         if (req->mask & CA_WIN_ATTR_OPAQUE) {
             int op = req->opaque ? 1 : 0;
@@ -1198,9 +1469,16 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
 
     int check_dirty = 0;
     pthread_mutex_lock(&g_wlock);
-    if (req->action == CA_DESKTOP_ACT_SESSION_READY) {
+    if (req->action == CA_DESKTOP_ACT_LOGIN_SCREEN) {
+        g_login_mode = 1;
+        g_session_ready = 0;
+        ca_damage_mark_full();
+        check_dirty = 1;
+        SKY_LOG_INFO("login screen active cursor=%d,%d", g_cursor_x, g_cursor_y);
+    } else if (req->action == CA_DESKTOP_ACT_SESSION_READY) {
         int was_ready = g_session_ready;
         int label_changed = 0;
+        g_login_mode = 0;
         g_session_ready = 1;
         if (req->label[0] != '\0') {
             char nl[CA_TITLE_MAX];
@@ -1245,6 +1523,318 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
              MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
 }
 
+static void handle_win_list(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    (void)h;
+    ca_msg_win_list_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    rep.header.msgh_size = sizeof(rep);
+    rep.header.msgh_remote_port = reply_port;
+    rep.header.msgh_id = CA_MSG_WIN_LIST + 100;
+
+    pthread_mutex_lock(&g_wlock);
+    rep.focused_wid = g_focused_wid;
+    uint32_t n = 0;
+    for (int i = 0; i < MAX_WIN && n < CA_WIN_LIST_MAX; i++) {
+        struct swin *s = &g_wins[i];
+        if (!s->used || s->surface == NULL || s->closed_by_wm)
+            continue;
+        if (s->menubar_extra || s->level >= 20)
+            continue;
+        ca_win_info_t *wi = &rep.wins[n++];
+        wi->wid = s->wid;
+        wi->x = s->x;
+        wi->y = s->y;
+        wi->w = s->w;
+        wi->h = s->h;
+        wi->level = s->level;
+        wi->onscreen = (uint32_t)s->onscreen;
+        wi->minimized = (uint32_t)s->minimized;
+        wi->focused = (s->wid == g_focused_wid) ? 1u : 0u;
+        wi->titled = (uint32_t)s->titled;
+        memcpy(wi->title, s->title, CA_TITLE_MAX);
+        wi->title[CA_TITLE_MAX - 1] = '\0';
+    }
+    rep.count = n;
+    rep.status = 0;
+    pthread_mutex_unlock(&g_wlock);
+
+    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
+             MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+}
+
+static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_win_activate_req_t *req = (ca_msg_win_activate_req_t *)h;
+    ca_msg_win_activate_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    rep.header.msgh_size = sizeof(rep);
+    rep.header.msgh_remote_port = reply_port;
+    rep.header.msgh_id = CA_MSG_WIN_ACTIVATE + 100;
+
+    int dirty = 0;
+    struct sconn *target_conn = NULL;
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = (req->wid != 0) ? swin_find(req->wid) : NULL;
+    if (s == NULL && req->title[0] != '\0') {
+        for (int i = 0; i < MAX_WIN; i++) {
+            if (!g_wins[i].used || g_wins[i].surface == NULL || g_wins[i].closed_by_wm)
+                continue;
+            if (g_wins[i].menubar_extra || g_wins[i].level >= 20)
+                continue;
+            if (strncasecmp(g_wins[i].title, req->title, strlen(req->title)) == 0) {
+                s = &g_wins[i];
+                break;
+            }
+        }
+    }
+    if (s != NULL) {
+        uint32_t old_fwid = g_focused_wid;
+        if (req->unminimize && s->minimized) {
+            s->minimized = 0;
+            s->onscreen = 1;
+        }
+        s->onscreen = 1;
+        s->z_order = ++g_next_z;
+        g_focused_wid = s->wid;
+        mark_win_dirty_locked(s);
+        mark_focus_transition_locked(old_fwid, g_focused_wid);
+        dirty = 1;
+        target_conn = s->conn;
+        rep.status = 0;
+        rep.wid = s->wid;
+        rep.focused_wid = g_focused_wid;
+    } else {
+        rep.status = 1000;
+        rep.focused_wid = g_focused_wid;
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    if (dirty) {
+        ca_damage_notify();
+        if (target_conn != NULL)
+            deliver_event_target(target_conn);
+    }
+    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
+             MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+}
+
+static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_wm_action_req_t *req = (ca_msg_wm_action_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    int dirty = 0;
+    struct sconn *wake_conn = NULL;
+
+    uint32_t disp_w = 0, disp_h = 0;
+    ca_render_server_get_display_size(&disp_w, &disp_h);
+    if (disp_w == 0) disp_w = CA_DEFAULT_DISP_WIDTH;
+    if (disp_h == 0) disp_h = CA_DEFAULT_DISP_HEIGHT;
+
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = req->wid ? swin_find(req->wid) : NULL;
+    uint32_t old_fwid = g_focused_wid;
+    rep.status = 0;
+
+    switch (req->action) {
+    case CA_WM_ACT_MINIMIZE:
+        if (s == NULL) { rep.status = 1000; break; }
+        if (s->onscreen) mark_win_dirty_locked(s);
+        s->onscreen = 0;
+        s->minimized = 1;
+        if (g_drag_wid == s->wid) g_drag_wid = 0;
+        if (g_resize_wid == s->wid) { g_resize_wid = 0; s->live_resizing = 0; }
+        wm_recompute_focus_locked();
+        dirty = 1;
+        break;
+    case CA_WM_ACT_DEMINIATURIZE:
+        if (s == NULL) { rep.status = 1000; break; }
+        s->minimized = 0;
+        s->closed_by_wm = 0;
+        s->onscreen = 1;
+        s->z_order = ++g_next_z;
+        g_focused_wid = s->wid;
+        mark_win_dirty_locked(s);
+        dirty = 1;
+        wake_conn = s->conn;
+        break;
+    case CA_WM_ACT_ZOOM:
+        if (s == NULL) { rep.status = 1000; break; }
+        wm_toggle_zoom_locked(s, disp_w, disp_h);
+        dirty = 1;
+        wake_conn = s->conn;
+        break;
+    case CA_WM_ACT_FOCUS:
+        if (s == NULL) { rep.status = 1000; break; }
+        s->minimized = 0;
+        s->onscreen = 1;
+        s->z_order = ++g_next_z;
+        g_focused_wid = s->wid;
+        mark_win_dirty_locked(s);
+        dirty = 1;
+        wake_conn = s->conn;
+        break;
+    case CA_WM_ACT_SET_APP_MENU:
+        if (s != NULL && s->conn != NULL) {
+            const char *sep = strchr(req->text, '|');
+            if (sep != NULL) {
+                size_t alen = (size_t)(sep - req->text);
+                if (alen >= CA_TITLE_MAX) alen = CA_TITLE_MAX - 1;
+                memcpy(s->conn->app_name, req->text, alen);
+                s->conn->app_name[alen] = '\0';
+                strncpy(s->conn->menu_items, sep + 1, CA_MENU_ITEMS_MAX - 1);
+                s->conn->menu_items[CA_MENU_ITEMS_MAX - 1] = '\0';
+            } else if (req->text[0] != '\0') {
+                strncpy(s->conn->app_name, req->text, CA_TITLE_MAX - 1);
+                s->conn->app_name[CA_TITLE_MAX - 1] = '\0';
+            }
+            if (s->wid == g_focused_wid) {
+                ca_damage_mark_rect(0, 0, 8192, CA_MENUBAR_HEIGHT);
+                dirty = 1;
+            }
+        } else {
+            rep.status = 1000;
+        }
+        break;
+    case CA_WM_ACT_RESIZE:
+        if (s == NULL) { rep.status = 1000; break; }
+        if (req->w >= WM_MIN_WIN_W && req->h >= WM_MIN_WIN_H) {
+            mark_win_dirty_locked(s);
+            s->x = req->x;
+            s->y = req->y;
+            s->w = req->w;
+            s->h = req->h;
+            s->zoomed = 0;
+            s->resize_seq++;
+            mark_win_dirty_locked(s);
+            dirty = 1;
+            wake_conn = s->conn;
+        } else {
+            rep.status = -1;
+        }
+        break;
+    case CA_WM_ACT_SWITCHER_OPEN:
+        wm_collect_switcher_apps_locked();
+        if (g_switcher_count > 0) {
+            if (!g_switcher_active) {
+                g_switcher_active = 1;
+                g_switcher_selected = (g_switcher_count > 1) ? 1 : 0;
+            } else {
+                g_switcher_selected = (g_switcher_selected + 1) % g_switcher_count;
+            }
+            wm_mark_switcher_dirty_locked();
+            dirty = 1;
+        }
+        break;
+    case CA_WM_ACT_SWITCHER_COMMIT:
+        wake_conn = wm_commit_switcher_locked();
+        dirty = 1;
+        break;
+    case CA_WM_ACT_SWITCHER_CANCEL:
+        if (g_switcher_active) {
+            g_switcher_active = 0;
+            wm_mark_switcher_dirty_locked();
+            dirty = 1;
+        }
+        break;
+    default:
+        rep.status = -1;
+        break;
+    }
+    if (old_fwid != g_focused_wid) {
+        mark_focus_transition_locked(old_fwid, g_focused_wid);
+        dirty = 1;
+    }
+    if (s != NULL) {
+        rep.width = (uint32_t)s->w;
+        rep.height = (uint32_t)s->h;
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    if (dirty)
+        ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, NULL, NULL);
+    if (wake_conn != NULL)
+        deliver_event_target(wake_conn);
+    send_win_reply(reply_port, CA_MSG_WIN_WM_ACTION, &rep);
+}
+
+static void handle_wm_query(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_wm_query_req_t *req = (ca_msg_wm_query_req_t *)h;
+    ca_msg_wm_query_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    rep.header.msgh_size = sizeof(rep);
+    rep.header.msgh_remote_port = reply_port;
+    rep.header.msgh_id = CA_MSG_WM_QUERY + 100;
+
+    ca_render_server_get_display_metrics(&rep.present_seq, &rep.disp_width,
+                                         &rep.disp_height, &rep.backing_scale);
+
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = req->wid ? swin_find(req->wid) : NULL;
+    if (req->wid != 0 && s == NULL) {
+        rep.status = 1000;
+    } else {
+        rep.status = 0;
+        if (s != NULL) {
+            rep.wid = s->wid;
+            rep.x = s->x;
+            rep.y = s->y;
+            rep.w = s->w;
+            rep.h = s->h;
+            rep.onscreen = (uint32_t)s->onscreen;
+            rep.titled = (uint32_t)s->titled;
+            rep.focused = (s->wid == g_focused_wid) ? 1u : 0u;
+            rep.minimized = (uint32_t)s->minimized;
+            rep.zoomed = (uint32_t)s->zoomed;
+            rep.closed_by_wm = (uint32_t)s->closed_by_wm;
+            rep.live_resizing = (uint32_t)s->live_resizing;
+            rep.resize_seq = s->resize_seq;
+            rep.z_order = s->z_order;
+        }
+        rep.focused_wid = g_focused_wid;
+        rep.switcher_active = (uint32_t)g_switcher_active;
+        rep.switcher_count = (uint32_t)g_switcher_count;
+        rep.switcher_selected = (uint32_t)g_switcher_selected;
+        if (g_switcher_active && g_switcher_selected >= 0 &&
+            g_switcher_selected < g_switcher_count) {
+            strncpy(rep.switcher_selected_app, g_switcher_apps[g_switcher_selected],
+                    CA_TITLE_MAX - 1);
+        }
+        struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
+        if (fw != NULL && fw->onscreen) {
+            if (fw->title[0] != '\0')
+                strncpy(rep.active_title, fw->title, CA_TITLE_MAX - 1);
+            if (fw->conn != NULL) {
+                rep.active_pid = (int32_t)fw->conn->pid;
+                if (fw->conn->app_name[0] != '\0')
+                    strncpy(rep.active_app, fw->conn->app_name, CA_TITLE_MAX - 1);
+                else if (fw->title[0] != '\0')
+                    strncpy(rep.active_app, fw->title, CA_TITLE_MAX - 1);
+                if (fw->conn->menu_items[0] != '\0')
+                    strncpy(rep.active_menu, fw->conn->menu_items, CA_MENU_ITEMS_MAX - 1);
+            }
+        } else {
+            strncpy(rep.active_app, "EdenOS", CA_TITLE_MAX - 1);
+            strncpy(rep.active_title, "Desktop", CA_TITLE_MAX - 1);
+        }
+        for (int i = 0; i < MAX_WIN; i++) {
+            if (g_wins[i].used) {
+                rep.active_windows++;
+                if (g_wins[i].surface != NULL) rep.active_surfaces++;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
+             MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+}
+
 static void *cleanup_thread_main(void *arg)
 {
     struct cleanup_arg *a = arg;
@@ -1278,12 +1868,19 @@ static void *cleanup_thread_main(void *arg)
                                    MACH_PORT_RIGHT_RECEIVE, -1);
             if (g_drag_wid == g_wins[i].wid)
                 g_drag_wid = 0;
+            if (g_resize_wid == g_wins[i].wid)
+                g_resize_wid = 0;
             if (g_focused_wid == g_wins[i].wid)
                 g_focused_wid = 0;
             g_wins[i].port = MACH_PORT_NULL;
             g_wins[i].used = 0;
             freed++;
         }
+    }
+    if (g_switcher_active) {
+        g_switcher_active = 0;
+        wm_mark_switcher_dirty_locked();
+        dirty = 1;
     }
     wm_recompute_focus_locked();
     if (old_fwid != g_focused_wid) {
@@ -1463,33 +2060,61 @@ static void deliver_event_target(struct sconn *target)
 /* Hit-test (px, py) against visible windows front-to-back. Returns topmost match. */
 static struct swin *wm_hit_test_locked(int px, int py, int *out_part)
 {
-    /* out_part: 0=content, 1=titlebar, 2=close, 3=minimize */
     struct swin *best = NULL;
-    int best_part = 0;
+    int best_part = WM_PART_CONTENT;
     for (int i = 0; i < MAX_WIN; i++) {
         struct swin *w = &g_wins[i];
         if (!w->used || !w->onscreen || w->surface == NULL)
             continue;
         int hit = 0;
-        int part = 0;
+        int part = WM_PART_CONTENT;
         if (w->titled) {
             int tb_y = w->y - CA_TITLEBAR_HEIGHT;
-            if (px >= w->x && px < w->x + w->w && py >= tb_y && py < w->y) {
+            int x0 = w->x - WM_RESIZE_EDGE;
+            int x1 = w->x + w->w + WM_RESIZE_EDGE;
+            int y0 = tb_y - WM_RESIZE_EDGE;
+            int y1 = w->y + w->h + WM_RESIZE_EDGE;
+            if (px >= x0 && px < x1 && py >= y0 && py < y1) {
                 hit = 1;
+                int on_l = (px < w->x + WM_RESIZE_EDGE);
+                int on_r = (px >= w->x + w->w - WM_RESIZE_EDGE);
+                int on_t = (py < tb_y + WM_RESIZE_EDGE);
+                int on_b = (py >= w->y + w->h - WM_RESIZE_EDGE);
+                int corner_l = (px < w->x + WM_RESIZE_CORNER);
+                int corner_r = (px >= w->x + w->w - WM_RESIZE_CORNER);
+                int corner_t = (py < tb_y + WM_RESIZE_CORNER);
+                int corner_b = (py >= w->y + w->h - WM_RESIZE_CORNER);
                 if (px >= w->x + 6 && px <= w->x + 22 && py >= tb_y + 4 && py <= w->y - 4)
-                    part = 2; /* close button */
+                    part = WM_PART_CLOSE;
                 else if (px >= w->x + 26 && px <= w->x + 42 && py >= tb_y + 4 && py <= w->y - 4)
-                    part = 3; /* minimize button */
+                    part = WM_PART_MINIMIZE;
+                else if (px >= w->x + 46 && px <= w->x + 62 && py >= tb_y + 4 && py <= w->y - 4)
+                    part = WM_PART_ZOOM;
+                else if ((on_l && corner_t) || (on_t && corner_l))
+                    part = WM_PART_RESIZE_TL;
+                else if ((on_r && corner_t) || (on_t && corner_r))
+                    part = WM_PART_RESIZE_TR;
+                else if ((on_l && corner_b) || (on_b && corner_l))
+                    part = WM_PART_RESIZE_BL;
+                else if ((on_r && corner_b) || (on_b && corner_r))
+                    part = WM_PART_RESIZE_BR;
+                else if (on_l)
+                    part = WM_PART_RESIZE_L;
+                else if (on_r)
+                    part = WM_PART_RESIZE_R;
+                else if (on_t)
+                    part = WM_PART_RESIZE_T;
+                else if (on_b)
+                    part = WM_PART_RESIZE_B;
+                else if (py >= tb_y && py < w->y)
+                    part = WM_PART_TITLEBAR;
                 else
-                    part = 1; /* titlebar */
-            } else if (px >= w->x && px < w->x + w->w && py >= w->y && py < w->y + w->h) {
-                hit = 1;
-                part = 0; /* content */
+                    part = WM_PART_CONTENT;
             }
         } else {
             if (px >= w->x && px < w->x + w->w && py >= w->y && py < w->y + w->h) {
                 hit = 1;
-                part = 0;
+                part = WM_PART_CONTENT;
             }
         }
         if (hit) {
@@ -1584,30 +2209,56 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                 struct swin *hit = wm_hit_test_locked(nx, ny, &part);
                 if (hit != NULL) {
                     focus_conn = hit->conn;
-                    if (part == 2) {
-                        /* Close button clicked: order window out cleanly */
+                    if (part == WM_PART_CLOSE) {
                         mark_win_dirty_locked(hit);
                         hit->onscreen = 0;
+                        hit->minimized = 0;
                         hit->closed_by_wm = 1;
                         g_drag_wid = 0;
+                        g_resize_wid = 0;
                         wm_recompute_focus_locked();
                         dirty = 1;
                         fprintf(stderr, "W7SKY wm close wid=%u at (%d,%d) focus=%u\n",
                                 hit->wid, nx, ny, g_focused_wid);
-                    } else if (part == 3) {
-                        /* Minimize button clicked: order window out */
+                    } else if (part == WM_PART_MINIMIZE) {
                         mark_win_dirty_locked(hit);
                         hit->onscreen = 0;
+                        hit->minimized = 1;
                         g_drag_wid = 0;
+                        g_resize_wid = 0;
                         wm_recompute_focus_locked();
                         dirty = 1;
                         fprintf(stderr, "W7SKY wm minimize wid=%u at (%d,%d) focus=%u\n",
                                 hit->wid, nx, ny, g_focused_wid);
-                    } else if (part == 1) {
-                        /* Titlebar drag start + focus/raise */
+                    } else if (part == WM_PART_ZOOM) {
+                        g_drag_wid = 0;
+                        g_resize_wid = 0;
+                        wm_toggle_zoom_locked(hit, disp_w, disp_h);
+                        dirty = 1;
+                    } else if (part >= WM_PART_RESIZE_L) {
                         hit->z_order = ++g_next_z;
-                        g_focused_wid = hit->wid;
+                        if (!hit->menubar_extra && hit->level < 20)
+                            g_focused_wid = hit->wid;
+                        g_drag_wid = 0;
+                        g_resize_wid = hit->wid;
+                        g_resize_part = part;
+                        g_resize_start_mx = nx;
+                        g_resize_start_my = ny;
+                        g_resize_orig_x = hit->x;
+                        g_resize_orig_y = hit->y;
+                        g_resize_orig_w = hit->w;
+                        g_resize_orig_h = hit->h;
+                        hit->live_resizing = 1;
+                        mark_win_dirty_locked(hit);
+                        dirty = 1;
+                        fprintf(stderr, "W7SKY wm resize-start wid=%u part=%d rect=(%d,%d,%d,%d)\n",
+                                hit->wid, part, hit->x, hit->y, hit->w, hit->h);
+                    } else if (part == WM_PART_TITLEBAR) {
+                        hit->z_order = ++g_next_z;
+                        if (!hit->menubar_extra && hit->level < 20)
+                            g_focused_wid = hit->wid;
                         g_drag_wid = hit->wid;
+                        g_resize_wid = 0;
                         g_drag_off_x = nx - hit->x;
                         g_drag_off_y = ny - hit->y;
                         mark_win_dirty_locked(hit);
@@ -1615,20 +2266,78 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                         fprintf(stderr, "W7SKY wm drag-start wid=%u at (%d,%d) origin=(%d,%d)\n",
                                 hit->wid, nx, ny, hit->x, hit->y);
                     } else {
-                        /* Content click: focus & raise */
-                        hit->z_order = ++g_next_z;
-                        g_focused_wid = hit->wid;
+                        if (!hit->menubar_extra && hit->level < 20) {
+                            hit->z_order = ++g_next_z;
+                            g_focused_wid = hit->wid;
+                            mark_win_dirty_locked(hit);
+                            dirty = 1;
+                            fprintf(stderr, "W7SKY wm focus-raise wid=%u at (%d,%d)\n",
+                                    hit->wid, nx, ny);
+                        }
                         g_drag_wid = 0;
-                        mark_win_dirty_locked(hit);
-                        dirty = 1;
-                        fprintf(stderr, "W7SKY wm focus-raise wid=%u at (%d,%d)\n",
-                                hit->wid, nx, ny);
+                        g_resize_wid = 0;
                     }
                 } else {
                     g_drag_wid = 0;
+                    g_resize_wid = 0;
                 }
             } else {
+                /* Click in 26px top menu bar: wake SystemUIServer menubar_extra if hit */
                 g_drag_wid = 0;
+                g_resize_wid = 0;
+                for (int i = 0; i < MAX_WIN; i++) {
+                    struct swin *mw = &g_wins[i];
+                    if (mw->used && mw->onscreen && mw->menubar_extra &&
+                        nx >= mw->x && nx < mw->x + mw->w &&
+                        ny >= mw->y && ny < mw->y + mw->h) {
+                        focus_conn = mw->conn;
+                        break;
+                    }
+                }
+            }
+        } else if (left_now && g_resize_wid != 0) {
+            struct swin *rw = swin_find(g_resize_wid);
+            if (rw != NULL && rw->onscreen) {
+                int dx = nx - g_resize_start_mx;
+                int dy = ny - g_resize_start_my;
+                int rx = g_resize_orig_x;
+                int ry = g_resize_orig_y;
+                int r_w = g_resize_orig_w;
+                int r_h = g_resize_orig_h;
+                int min_y = rw->titled ? (CA_MENUBAR_HEIGHT + CA_TITLEBAR_HEIGHT) : CA_MENUBAR_HEIGHT;
+                if (g_resize_part == WM_PART_RESIZE_R || g_resize_part == WM_PART_RESIZE_TR || g_resize_part == WM_PART_RESIZE_BR) {
+                    r_w = g_resize_orig_w + dx;
+                    if (r_w < WM_MIN_WIN_W) r_w = WM_MIN_WIN_W;
+                }
+                if (g_resize_part == WM_PART_RESIZE_B || g_resize_part == WM_PART_RESIZE_BL || g_resize_part == WM_PART_RESIZE_BR) {
+                    r_h = g_resize_orig_h + dy;
+                    if (r_h < WM_MIN_WIN_H) r_h = WM_MIN_WIN_H;
+                }
+                if (g_resize_part == WM_PART_RESIZE_L || g_resize_part == WM_PART_RESIZE_TL || g_resize_part == WM_PART_RESIZE_BL) {
+                    int right_edge = g_resize_orig_x + g_resize_orig_w;
+                    rx = g_resize_orig_x + dx;
+                    r_w = right_edge - rx;
+                    if (r_w < WM_MIN_WIN_W) { r_w = WM_MIN_WIN_W; rx = right_edge - WM_MIN_WIN_W; }
+                }
+                if (g_resize_part == WM_PART_RESIZE_T || g_resize_part == WM_PART_RESIZE_TL || g_resize_part == WM_PART_RESIZE_TR) {
+                    int bot_edge = g_resize_orig_y + g_resize_orig_h;
+                    ry = g_resize_orig_y + dy;
+                    if (ry < min_y) ry = min_y;
+                    r_h = bot_edge - ry;
+                    if (r_h < WM_MIN_WIN_H) { r_h = WM_MIN_WIN_H; ry = bot_edge - WM_MIN_WIN_H; }
+                }
+                if (rx != rw->x || ry != rw->y || r_w != rw->w || r_h != rw->h) {
+                    mark_win_dirty_locked(rw);
+                    rw->x = rx;
+                    rw->y = ry;
+                    rw->w = r_w;
+                    rw->h = r_h;
+                    rw->zoomed = 0;
+                    rw->resize_seq++;
+                    mark_win_dirty_locked(rw);
+                    dirty = 1;
+                }
+                focus_conn = rw->conn;
             }
         } else if (left_now && g_drag_wid != 0) {
             struct swin *dw = swin_find(g_drag_wid);
@@ -1650,6 +2359,18 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                 focus_conn = dw->conn;
             }
         } else if (left_up) {
+            if (g_resize_wid != 0) {
+                struct swin *rw = swin_find(g_resize_wid);
+                if (rw != NULL) {
+                    rw->live_resizing = 0;
+                    mark_win_dirty_locked(rw);
+                    dirty = 1;
+                    fprintf(stderr, "W7SKY wm resize-end wid=%u rect=(%d,%d,%d,%d) seq=%u\n",
+                            rw->wid, rw->x, rw->y, rw->w, rw->h, rw->resize_seq);
+                    focus_conn = rw->conn;
+                }
+                g_resize_wid = 0;
+            }
             if (g_drag_wid != 0) {
                 struct swin *dw = swin_find(g_drag_wid);
                 if (dw != NULL) {
@@ -1682,16 +2403,63 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
         CFIndex down = IOHIDEventGetIntegerValue(ev, kIOHIDEventFieldKeyboardDown);
         struct sconn *focus_conn = NULL;
         uint32_t fwid = 0;
+        int dirty = 0;
+        int consumed = 0;
         pthread_mutex_lock(&g_wlock);
+        if (usage == 0xE3) g_kbd_cmd_left = (down != 0);
+        else if (usage == 0xE7) g_kbd_cmd_right = (down != 0);
+        else if (usage == 0xE1) g_kbd_shift_left = (down != 0);
+        else if (usage == 0xE5) g_kbd_shift_right = (down != 0);
+
+        int cmd_held = g_kbd_cmd_left || g_kbd_cmd_right;
+        int shift_held = g_kbd_shift_left || g_kbd_shift_right;
+
+        if (cmd_held && usage == 0x2B && down != 0) {
+            /* Cmd+Tab: open or cycle application switcher overlay */
+            wm_collect_switcher_apps_locked();
+            if (g_switcher_count > 0) {
+                if (!g_switcher_active) {
+                    g_switcher_active = 1;
+                    g_switcher_selected = (g_switcher_count > 1) ? 1 : 0;
+                } else if (shift_held) {
+                    g_switcher_selected = (g_switcher_selected - 1 + g_switcher_count) % g_switcher_count;
+                } else {
+                    g_switcher_selected = (g_switcher_selected + 1) % g_switcher_count;
+                }
+                wm_mark_switcher_dirty_locked();
+                dirty = 1;
+                consumed = 1;
+                fprintf(stderr, "W7SKY wm cmd-tab open idx=%d/%d app=%s\n",
+                        g_switcher_selected, g_switcher_count,
+                        g_switcher_apps[g_switcher_selected]);
+            }
+        } else if (!cmd_held && (usage == 0xE3 || usage == 0xE7) && g_switcher_active) {
+            /* Cmd released: commit application switch */
+            focus_conn = wm_commit_switcher_locked();
+            dirty = 1;
+            consumed = 1;
+        } else if (usage == 0x29 && down != 0 && g_switcher_active) {
+            /* Escape: cancel switcher overlay */
+            g_switcher_active = 0;
+            wm_mark_switcher_dirty_locked();
+            dirty = 1;
+            consumed = 1;
+        }
+
         fwid = g_focused_wid;
-        struct swin *fw = fwid ? swin_find(fwid) : NULL;
-        if (fw != NULL)
-            focus_conn = fw->conn;
+        if (focus_conn == NULL && fwid != 0) {
+            struct swin *fw = swin_find(fwid);
+            if (fw != NULL)
+                focus_conn = fw->conn;
+        }
         pthread_mutex_unlock(&g_wlock);
-        fprintf(stderr, "W7SKY key focus_wid=%u usage=0x%lx down=%ld\n",
-                fwid, (unsigned long)usage, (long)down);
+        if (dirty)
+            ca_damage_notify();
+        fprintf(stderr, "W7SKY key focus_wid=%u usage=0x%lx down=%ld consumed=%d\n",
+                fwid, (unsigned long)usage, (long)down, consumed);
         fflush(stderr);
-        deliver_event_target(focus_conn);
+        if (!consumed || focus_conn != NULL)
+            deliver_event_target(focus_conn);
         return;
     }
 
@@ -1814,6 +2582,18 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn)
     case CA_MSG_DESKTOP_CONTROL:
         handle_desktop_control(reply_port, h);
         break;
+    case CA_MSG_WIN_WM_ACTION:
+        handle_win_wm_action(reply_port, h);
+        break;
+    case CA_MSG_WM_QUERY:
+        handle_wm_query(reply_port, h);
+        break;
+    case CA_MSG_WIN_LIST:
+        handle_win_list(reply_port, h);
+        break;
+    case CA_MSG_WIN_ACTIVATE:
+        handle_win_activate(reply_port, h);
+        break;
     default:
         if (ca_render_server_dispatch(h))
             break;
@@ -1841,7 +2621,10 @@ static void *serve_thread(void *arg)
     for (;;) {
         mach_msg_header_t *h = (mach_msg_header_t *)buf;
         memset(buf, 0, RECV_BUFSZ);
-        kern_return_t kr = mach_msg(h, MACH_RCV_MSG, 0, RECV_BUFSZ, port,
+        mach_msg_option_t rcv_opts = MACH_RCV_MSG |
+            MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
+            MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT);
+        kern_return_t kr = mach_msg(h, rcv_opts, 0, RECV_BUFSZ, port,
                                     MACH_PORT_NULL, MACH_PORT_NULL);
         if (kr != KERN_SUCCESS) {
             fprintf(stderr, "W4SKY recv port=%u kr=%d stop\n", port, (int)kr);

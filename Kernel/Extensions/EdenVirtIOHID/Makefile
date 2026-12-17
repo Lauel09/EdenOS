@@ -28,13 +28,14 @@ CFLAGS = -Wno-implicit-int-conversion \
 	-I${.CURDIR}/../../xnu/osfmk \
 	-I${.CURDIR}/../../xnu/bsd \
 	-I${.CURDIR}/../../xnu/libkern \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk
+	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
+	-DRAVYN_W2_MODERN_HID=1
 
 # arm64 (TARGET_ARCH=arm64): cross-compile for aarch64 against the arm64
 # SDK; board macro matches the A1 kernel config, CONFIG_EMBEDDED matches the
 # embedded BCM2837 OSMetaClass vtable padding (same as IOStorageFamily).
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED -DRAVYN_W2_MODERN_HID=1 \
+CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED \
 	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/eden-arm64-embedded.h \
 	-include IOKit/IOInterrupts.h
 LDFLAGS += --target=aarch64-apple-darwin19

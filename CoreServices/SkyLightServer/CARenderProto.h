@@ -36,16 +36,37 @@
 #define CA_MSG_WIN_GET_STATE     50115
 #define CA_MSG_DESKTOP_CONTROL   50116
 #define CA_MSG_DISPLAY_PROPERTIES 50117
+#define CA_MSG_WIN_WM_ACTION     50118
+#define CA_MSG_WM_QUERY          50119
+#define CA_MSG_DISPLAY_MODESET   50120
+#define CA_MSG_WIN_LIST          50121
+#define CA_MSG_WIN_ACTIVATE      50122
 
 #define CA_WIN_ATTR_ALPHA        (1u << 0)
 #define CA_WIN_ATTR_LEVEL        (1u << 1)
 #define CA_WIN_ATTR_OPAQUE       (1u << 2)
 #define CA_WIN_ATTR_TITLED       (1u << 3)
+#define CA_WIN_ATTR_MENUBAR_EXTRA (1u << 4)
+
+/* Window manager actions (CA_MSG_WIN_WM_ACTION) */
+#define CA_WM_ACT_MINIMIZE       1u
+#define CA_WM_ACT_DEMINIATURIZE  2u
+#define CA_WM_ACT_ZOOM           3u
+#define CA_WM_ACT_FOCUS          4u
+#define CA_WM_ACT_SET_APP_MENU   5u
+#define CA_WM_ACT_RESIZE         6u
+#define CA_WM_ACT_SWITCHER_OPEN  7u
+#define CA_WM_ACT_SWITCHER_COMMIT 8u
+#define CA_WM_ACT_SWITCHER_CANCEL 9u
+
+#define CA_MENU_ITEMS_MAX        128
+#define CA_SWITCHER_MAX_APPS     16
 
 /* Desktop control actions */
 #define CA_DESKTOP_ACT_SESSION_READY 1u
 #define CA_DESKTOP_ACT_TICK          2u
 #define CA_DESKTOP_ACT_QUERY         3u
+#define CA_DESKTOP_ACT_LOGIN_SCREEN  4u
 
 /* Display properties actions (CA_MSG_DISPLAY_PROPERTIES) */
 #define CA_DISP_PROP_GET             0u
@@ -299,5 +320,106 @@ typedef struct ca_msg_disp_props_rep {
     uint32_t          active_connections;
     uint32_t          active_contexts;
 } ca_msg_disp_props_rep_t;
+
+typedef struct ca_msg_wm_action_req {
+    mach_msg_header_t header;
+    uint32_t          wid;
+    uint32_t          action;          /* CA_WM_ACT_* */
+    int32_t           x;
+    int32_t           y;
+    int32_t           w;
+    int32_t           h;
+    char              text[CA_MENU_ITEMS_MAX];
+} ca_msg_wm_action_req_t;
+
+typedef struct ca_msg_wm_query_req {
+    mach_msg_header_t header;
+    uint32_t          wid;             /* 0 = query focused/desktop only */
+} ca_msg_wm_query_req_t;
+
+typedef struct ca_msg_wm_query_rep {
+    mach_msg_header_t header;
+    int32_t           status;
+    uint32_t          wid;
+    int32_t           x;
+    int32_t           y;
+    int32_t           w;
+    int32_t           h;
+    uint32_t          onscreen;
+    uint32_t          titled;
+    uint32_t          focused;
+    uint32_t          minimized;
+    uint32_t          zoomed;
+    uint32_t          closed_by_wm;
+    uint32_t          live_resizing;
+    uint32_t          resize_seq;
+    uint64_t          z_order;
+    uint32_t          focused_wid;
+    int32_t           active_pid;
+    uint32_t          switcher_active;
+    uint32_t          switcher_count;
+    uint32_t          switcher_selected;
+    uint32_t          present_seq;
+    uint32_t          disp_width;
+    uint32_t          disp_height;
+    float             backing_scale;
+    uint32_t          active_windows;
+    uint32_t          active_surfaces;
+    char              active_app[CA_TITLE_MAX];
+    char              active_title[CA_TITLE_MAX];
+    char              active_menu[CA_MENU_ITEMS_MAX];
+    char              switcher_selected_app[CA_TITLE_MAX];
+} ca_msg_wm_query_rep_t;
+
+typedef struct ca_msg_disp_modeset_req {
+    mach_msg_header_t header;
+    uint32_t          display_id;
+    uint32_t          width;
+    uint32_t          height;
+    uint32_t          flags;
+} ca_msg_disp_modeset_req_t;
+
+#define CA_WIN_LIST_MAX 24
+
+typedef struct ca_win_info {
+    uint32_t wid;
+    int32_t  x;
+    int32_t  y;
+    int32_t  w;
+    int32_t  h;
+    int32_t  level;
+    uint32_t onscreen;
+    uint32_t minimized;
+    uint32_t focused;
+    uint32_t titled;
+    char     title[CA_TITLE_MAX];
+} ca_win_info_t;
+
+typedef struct ca_msg_win_list_req {
+    mach_msg_header_t header;
+    uint32_t          flags;
+} ca_msg_win_list_req_t;
+
+typedef struct ca_msg_win_list_rep {
+    mach_msg_header_t header;
+    int32_t           status;
+    uint32_t          count;
+    uint32_t          focused_wid;
+    ca_win_info_t     wins[CA_WIN_LIST_MAX];
+} ca_msg_win_list_rep_t;
+
+typedef struct ca_msg_win_activate_req {
+    mach_msg_header_t header;
+    uint32_t          wid;             /* 0 = match by title prefix */
+    uint32_t          unminimize;      /* 1 = restore if minimized */
+    char              title[CA_TITLE_MAX];
+} ca_msg_win_activate_req_t;
+
+typedef struct ca_msg_win_activate_rep {
+    mach_msg_header_t header;
+    int32_t           status;
+    uint32_t          wid;
+    uint32_t          focused_wid;
+} ca_msg_win_activate_rep_t;
 
 #endif /* _CA_RENDER_PROTO_H_ */

@@ -234,6 +234,46 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 #endif
+@end
+
+#include <string.h>
+#include <mach/mach.h>
+#include <servers/bootstrap.h>
+#include "../../CoreServices/SystemUIServer/StatusBarIPC.h"
+
+@interface NSStatusBarButton : NSButton {
+    NSStatusItem *_statusItem;
+}
+- (id)initWithStatusItem:(NSStatusItem *)item;
+@end
+
+@implementation NSStatusBarButton
+- (id)initWithStatusItem:(NSStatusItem *)item {
+    self = [super initWithFrame:NSMakeRect(0, 0, 26, 26)];
+    if (self) {
+        _statusItem = item;
+    }
+    return self;
+}
+- (void)setTitle:(NSString *)title {
+    [super setTitle:title];
+    [_statusItem setTitle:title];
+}
+- (void)setImage:(NSImage *)image {
+    [super setImage:image];
+    [_statusItem setImage:image];
+}
+- (void)setTarget:(id)target {
+    [super setTarget:target];
+    [_statusItem setTarget:target];
+}
+- (void)setAction:(SEL)action {
+    [super setAction:action];
+    [_statusItem setAction:action];
+}
+@end
+
+@implementation NSStatusItem (EdenPublic)
 
 #pragma mark Public Methods
 
@@ -245,9 +285,74 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         _trayIconID = -1;
         _win32Menu = NULL;
 #endif
-    _handle = 0xf00fbabe; // ZMK FIXME: mach msg
+        _handle = 0;
+        _visible = YES;
+        _enabled = YES;
+        _button = [[NSStatusBarButton alloc] initWithStatusItem:self];
     }
     return self;
+}
+
+- (uint32_t)_handle {
+    return _handle;
+}
+
+- (void)_setHandle:(uint32_t)h {
+    _handle = h;
+}
+
+- (NSStatusBarButton *)button {
+    return _button;
+}
+
+- (void)_syncToSystemUIServer {
+    if (_handle == 0)
+        return;
+    mach_port_t srv = MACH_PORT_NULL;
+    if (bootstrap_look_up(bootstrap_port, EDEN_SUI_SERVICE_NAME, &srv) != KERN_SUCCESS ||
+        srv == MACH_PORT_NULL)
+        return;
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) {
+        mach_port_deallocate(mach_task_self(), srv);
+        return;
+    }
+    sui_msg_update_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
+                                          MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.header.msgh_size = sizeof(req);
+    req.header.msgh_remote_port = srv;
+    req.header.msgh_local_port = reply;
+    req.header.msgh_id = SUI_MSG_UPDATE_ITEM;
+    req.item_id = _handle;
+    req.length = (float)_length;
+    req.visible = _visible ? 1u : 0u;
+    if (_title != nil) {
+        const char *s = [_title UTF8String];
+        if (s) strncpy(req.title, s, SUI_TITLE_MAX - 1);
+    }
+    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                 sizeof(req), 0, MACH_PORT_NULL, 500, MACH_PORT_NULL) == KERN_SUCCESS) {
+        union {
+            sui_msg_update_rep_t rep;
+            unsigned char raw[128];
+        } rbuf;
+        (void)mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                       0, sizeof(rbuf), reply, 500, MACH_PORT_NULL);
+    }
+    mach_port_destroy(mach_task_self(), reply);
+    mach_port_deallocate(mach_task_self(), srv);
+}
+
+- (void)_handleStatusItemClick {
+    if (_action != NULL && _target != nil) {
+        [_target performSelector:_action withObject:self];
+    } else if (_button != nil && [_button action] != NULL && [_button target] != nil) {
+        [[_button target] performSelector:[_button action] withObject:_button];
+    } else if (_menu != nil) {
+        [self popUpStatusItemMenu:_menu];
+    }
 }
 
 - (NSStatusBar *)statusBar{
@@ -308,6 +413,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [_title release];
     _title = nil;
     _title = [title copy];
+    [self _syncToSystemUIServer];
 #endif
 }
 - (NSAttributedString *)attributedTitle{

@@ -29,6 +29,10 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOSurface/IOSurfaceRef.h>
+#include <IOKit/IOKitLib.h>
+
+#define kVirtIOGPUSelectorSetMode 1u
+#define kVirtIOGPUSelectorFlush   2u
 
 /* Shared SkyLight compositor os_log handle defined in SkyLightServer.c */
 typedef struct os_log_s *eden_os_log_t;
@@ -55,6 +59,8 @@ struct ca_display_state {
     int probed;
     int available;
     int fbfd;
+    io_connect_t gpu_conn;
+    int gpu_probed;
     uint32_t width;
     uint32_t height;
     uint32_t depth;      /* bits per pixel */
@@ -79,6 +85,8 @@ static struct ca_context g_contexts[CA_MAX_CONTEXTS];
 static uint32_t g_next_ctx_id = 1;
 static struct ca_display_state g_disp = {
     .fbfd = -1,
+    .gpu_conn = MACH_PORT_NULL,
+    .gpu_probed = 0,
     .backing_scale = 1.0f,
     .default_scale = 1.0f,
     .last_clock_hour = -1,
@@ -249,10 +257,60 @@ static float compute_default_scale(uint32_t w, uint32_t h)
     return 1.0f;
 }
 
+static io_connect_t virtiogpu_ensure_conn_locked(void)
+{
+    if (g_disp.gpu_conn != MACH_PORT_NULL)
+        return g_disp.gpu_conn;
+    if (g_disp.gpu_probed)
+        return MACH_PORT_NULL;
+    g_disp.gpu_probed = 1;
+    CFMutableDictionaryRef match = IOServiceMatching("IOVirtIOGPU");
+    if (match == NULL)
+        return MACH_PORT_NULL;
+    io_service_t svc = IOServiceGetMatchingService(kIOMasterPortDefault, match);
+    if (svc == MACH_PORT_NULL)
+        return MACH_PORT_NULL;
+    io_connect_t conn = MACH_PORT_NULL;
+    kern_return_t kr = IOServiceOpen(svc, mach_task_self(), 2, &conn);
+    IOObjectRelease(svc);
+    if (kr == KERN_SUCCESS && conn != MACH_PORT_NULL) {
+        g_disp.gpu_conn = conn;
+    }
+    return g_disp.gpu_conn;
+}
+
+static int virtiogpu_set_mode_locked(uint32_t w, uint32_t h)
+{
+    io_connect_t conn = virtiogpu_ensure_conn_locked();
+    if (conn == MACH_PORT_NULL)
+        return -1;
+    uint64_t in[2] = { (uint64_t)w, (uint64_t)h };
+    uint64_t out[3] = { 0, 0, 0 };
+    uint32_t out_cnt = 3;
+    kern_return_t kr = IOConnectCallScalarMethod(
+        conn, kVirtIOGPUSelectorSetMode, in, 2, out, &out_cnt);
+    return (kr == KERN_SUCCESS) ? 0 : -1;
+}
+
+static void virtiogpu_flush_rect_locked(int x, int y, int w, int h)
+{
+    if (g_disp.gpu_conn == MACH_PORT_NULL || w <= 0 || h <= 0)
+        return;
+    uint64_t in[4] = {
+        (uint64_t)(x < 0 ? 0 : x),
+        (uint64_t)(y < 0 ? 0 : y),
+        (uint64_t)w,
+        (uint64_t)h
+    };
+    (void)IOConnectCallScalarMethod(
+        g_disp.gpu_conn, kVirtIOGPUSelectorFlush, in, 4, NULL, NULL);
+}
+
 static void ca_display_probe_internal_locked(int force_reprobe)
 {
     if (g_disp.probed && !force_reprobe)
         return;
+    int first_probe = !g_disp.probed;
     g_disp.probed = 1;
 
     int fd = g_disp.fbfd;
@@ -286,6 +344,23 @@ static void ca_display_probe_internal_locked(int force_reprobe)
         if (opened_new)
             close(fd);
         return;
+    }
+
+    /* On initial boot with IOVirtIOGPU, ensure default 1280x800 mode */
+    if (first_probe && (fb.fb_width != (int)CA_DEFAULT_DISP_WIDTH ||
+                        fb.fb_height != (int)CA_DEFAULT_DISP_HEIGHT)) {
+        if (virtiogpu_set_mode_locked(CA_DEFAULT_DISP_WIDTH, CA_DEFAULT_DISP_HEIGHT) == 0) {
+            memset(&fb, 0, sizeof(fb));
+            stride = 0;
+            if (ioctl(fd, FBIOGTYPE, &fb) < 0 ||
+                ioctl(fd, FBIO_GETLINEWIDTH, &stride) < 0) {
+                if (opened_new)
+                    close(fd);
+                return;
+            }
+        }
+    } else if (first_probe) {
+        (void)virtiogpu_ensure_conn_locked();
     }
 
     if (fb.fb_width <= 0 || fb.fb_height <= 0 ||
@@ -391,6 +466,42 @@ void ca_render_server_get_display_size(uint32_t *out_w, uint32_t *out_h)
     if (out_h != NULL)
         *out_h = g_disp.available ? g_disp.height : 0;
     pthread_mutex_unlock(&g_ca_lock);
+}
+
+void ca_render_server_get_display_metrics(uint32_t *out_present_seq,
+                                          uint32_t *out_w,
+                                          uint32_t *out_h,
+                                          float *out_scale)
+{
+    pthread_mutex_lock(&g_ca_lock);
+    ca_display_probe_locked();
+    if (out_present_seq != NULL)
+        *out_present_seq = g_disp.present_seq;
+    if (out_w != NULL)
+        *out_w = g_disp.available ? g_disp.width : CA_DEFAULT_DISP_WIDTH;
+    if (out_h != NULL)
+        *out_h = g_disp.available ? g_disp.height : CA_DEFAULT_DISP_HEIGHT;
+    if (out_scale != NULL)
+        *out_scale = (g_disp.backing_scale >= 1.0f) ? g_disp.backing_scale : 1.0f;
+    pthread_mutex_unlock(&g_ca_lock);
+}
+
+int ca_render_server_set_display_mode(uint32_t width, uint32_t height)
+{
+    if (width < 640u || height < 480u || width > 7680u || height > 4320u)
+        return -1;
+    int rc = -1;
+    pthread_mutex_lock(&g_ca_lock);
+    if (virtiogpu_set_mode_locked(width, height) == 0) {
+        ca_display_probe_internal_locked(1);
+        rc = 0;
+    } else if (g_disp.available && g_disp.width == width && g_disp.height == height) {
+        rc = 0;
+    }
+    pthread_mutex_unlock(&g_ca_lock);
+    if (rc == 0 && ca_damage_has_pending())
+        ca_damage_notify();
+    return rc;
 }
 
 /* ---- Software BGRA SrcOver compositor ---- */
@@ -690,6 +801,8 @@ static int present_iosurface_rect_to_fb_locked(IOSurfaceRef surf,
         IOSurfaceUnlock(surf, kIOSurfaceLockReadOnly, NULL);
         return 0;
     }
+
+    virtiogpu_flush_rect_locked(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
 
     uint32_t crc = fb_checksum(g_disp.fb_map, g_disp.width, g_disp.height,
                                g_disp.depth, g_disp.stride);
@@ -1248,17 +1361,21 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
     /* Bottom titlebar separator */
     fill_solid_bgra(base, stride, full, x, y - 1, w, 1, 178, 188, 204, 255);
 
-    /* Traffic-light close & minimize buttons */
+    /* macOS traffic-light controls: Close (red), Minimize (amber), Zoom (green) */
     int btn_cy = tb_y + CA_TITLEBAR_HEIGHT / 2;
     if (win->focused) {
         fill_circle_bgra(base, stride, tb_clip, x + 14, btn_cy, 6,
                          255, 95, 86, 224, 68, 62);   /* Close (red) */
         fill_circle_bgra(base, stride, tb_clip, x + 34, btn_cy, 6,
                          255, 189, 46, 222, 161, 35); /* Minimize (amber) */
+        fill_circle_bgra(base, stride, tb_clip, x + 54, btn_cy, 6,
+                         39, 201, 63, 26, 171, 41);   /* Zoom (green) */
     } else {
         fill_circle_bgra(base, stride, tb_clip, x + 14, btn_cy, 6,
                          176, 184, 196, 148, 156, 168);
         fill_circle_bgra(base, stride, tb_clip, x + 34, btn_cy, 6,
+                         176, 184, 196, 148, 156, 168);
+        fill_circle_bgra(base, stride, tb_clip, x + 54, btn_cy, 6,
                          176, 184, 196, 148, 156, 168);
     }
 
@@ -1267,14 +1384,20 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
     int tlen = (int)strlen(title);
     int tw = tlen * 6;
     int tx = x + (w - tw) / 2;
-    if (tx < x + 50)
-        tx = x + 50;
+    if (tx < x + 70)
+        tx = x + 70;
     int ty = tb_y + (CA_TITLEBAR_HEIGHT - 7) / 2;
-    struct ca_clip text_clip = clip_intersect(tb_clip, (struct ca_clip){ x + 48, tb_y, x + w - 8, y });
+    struct ca_clip text_clip = clip_intersect(tb_clip, (struct ca_clip){ x + 68, tb_y, x + w - 8, y });
     if (win->focused)
         draw_text_5x7(base, stride, text_clip, tx, ty, title, 1, 24, 32, 44, 1);
     else
         draw_text_5x7(base, stride, text_clip, tx, ty, title, 1, 88, 99, 116, 0);
+
+    /* Subtle live-resize highlight border when actively resizing */
+    if (win->resizing) {
+        fill_solid_bgra(base, stride, full, x - 1, tb_y - 1, w + 2, 2, 38, 126, 232, 255);
+        fill_solid_bgra(base, stride, full, x - 1, y + h - 1, w + 2, 2, 38, 126, 232, 255);
+    }
 }
 
 static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
@@ -1303,7 +1426,7 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
     if (mb_h >= 1)
         fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 184, 196, 214, 255);
 
-    /* Small geometric EdenOS diamond accent mark (non-botanical, vibrant coral-azure) */
+    /* Small geometric EdenOS diamond accent mark */
     int ecx = 14, ecy = mb_h / 2;
     for (int dy = -5; dy <= 5; dy++) {
         int span = 5 - (dy < 0 ? -dy : dy);
@@ -1316,33 +1439,109 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
     }
 
     int text_y = (mb_h - 7) / 2;
-    draw_text_5x7(base, stride, bar, 26, text_y, "EdenOS", 1, 20, 28, 42, 1);
+    int right_limit = (int)w - 64;
+    if (right_limit < 120) right_limit = (int)w;
+    struct ca_clip menu_clip = clip_intersect(bar, (struct ca_clip){ 26, 0, right_limit, mb_h });
 
-    /* Subtle vertical divider */
-    fill_solid_bgra(base, stride, bar, 72, 6, 1, mb_h - 12, 190, 198, 212, 255);
+    /* Active-application left-side menu bar: Bold App Name + App Menus */
+    const char *app_name = "EdenOS";
+    if (desk != NULL && desk->active_app[0] != '\0')
+        app_name = desk->active_app;
+    else if (desk != NULL && desk->active_title[0] != '\0')
+        app_name = desk->active_title;
+    int cur_x = 28;
+    draw_text_5x7(base, stride, menu_clip, cur_x, text_y, app_name, 1, 18, 26, 40, 1);
+    cur_x += (int)strlen(app_name) * 6 + 14;
 
-    /* Active window / app title */
-    const char *active = (desk && desk->active_title[0] != '\0') ? desk->active_title : "Desktop";
-    struct ca_clip title_clip = clip_intersect(bar, (struct ca_clip){ 82, 0, (int)w - 64, mb_h });
-    draw_text_5x7(base, stride, title_clip, 82, text_y, active, 1, 38, 48, 66, 0);
+    const char *menus = (desk != NULL && desk->active_menu[0] != '\0')
+        ? desk->active_menu : "File  Edit  View  Window  Help";
+    if (cur_x < right_limit - 20)
+        draw_text_5x7(base, stride, menu_clip, cur_x, text_y, menus, 1, 44, 54, 72, 0);
 
-    /* Right-aligned live HH:MM clock */
-    char clock_buf[16];
-    time_t now = time(NULL);
-    struct tm tm_now;
-    if (localtime_r(&now, &tm_now) != NULL) {
-        snprintf(clock_buf, sizeof(clock_buf), "%02d:%02d",
-                 tm_now.tm_hour, tm_now.tm_min);
-        g_disp.last_clock_hour = tm_now.tm_hour;
-        g_disp.last_clock_min = tm_now.tm_min;
-        g_disp.clock_drawn = 1;
-    } else {
-        snprintf(clock_buf, sizeof(clock_buf), "00:00");
+    /* Right-aligned live HH:MM fallback clock (skipped when SystemUIServer owns right strip) */
+    if (desk == NULL || !desk->has_status_bar) {
+        char clock_buf[16];
+        time_t now = time(NULL);
+        struct tm tm_now;
+        if (localtime_r(&now, &tm_now) != NULL) {
+            snprintf(clock_buf, sizeof(clock_buf), "%02d:%02d",
+                     tm_now.tm_hour, tm_now.tm_min);
+            g_disp.last_clock_hour = tm_now.tm_hour;
+            g_disp.last_clock_min = tm_now.tm_min;
+            g_disp.clock_drawn = 1;
+        } else {
+            snprintf(clock_buf, sizeof(clock_buf), "00:00");
+        }
+        int cw = (int)strlen(clock_buf) * 6;
+        int cx = (int)w - cw - 14;
+        if (cx > 120)
+            draw_text_5x7(base, stride, bar, cx, text_y, clock_buf, 1, 24, 32, 46, 1);
     }
-    int cw = (int)strlen(clock_buf) * 6;
-    int cx = (int)w - cw - 14;
-    if (cx > 120)
-        draw_text_5x7(base, stride, bar, cx, text_y, clock_buf, 1, 24, 32, 46, 1);
+}
+
+static void draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h,
+                                   uint32_t stride, struct ca_clip clip,
+                                   const ca_desktop_snapshot_t *desk)
+{
+    if (desk == NULL || !desk->switcher_active || desk->switcher_count <= 0)
+        return;
+    int count = desk->switcher_count;
+    if (count > CA_SWITCHER_MAX_APPS) count = CA_SWITCHER_MAX_APPS;
+    int tile_w = 104;
+    int gap = 12;
+    int pad = 18;
+    int panel_w = pad * 2 + count * tile_w + (count - 1) * gap;
+    int panel_h = 98;
+    if (panel_w > (int)w - 40) panel_w = (int)w - 40;
+    int px = ((int)w - panel_w) / 2;
+    int py = ((int)h - panel_h) / 2;
+    struct ca_clip panel = clip_intersect(clip, (struct ca_clip){ px, py, px + panel_w, py + panel_h });
+    if (panel.x0 >= panel.x1 || panel.y0 >= panel.y1)
+        return;
+
+    /* Translucent dark-frosted HUD backdrop + crisp light border */
+    fill_solid_bgra(base, stride, panel, px, py, panel_w, panel_h, 22, 28, 40, 224);
+    fill_solid_bgra(base, stride, panel, px, py, panel_w, 1, 120, 140, 175, 220);
+    fill_solid_bgra(base, stride, panel, px, py + panel_h - 1, panel_w, 1, 120, 140, 175, 220);
+    fill_solid_bgra(base, stride, panel, px, py, 1, panel_h, 120, 140, 175, 220);
+    fill_solid_bgra(base, stride, panel, px + panel_w - 1, py, 1, panel_h, 120, 140, 175, 220);
+
+    static const uint8_t kBadgeColors[6][3] = {
+        { 46, 134, 238 }, { 236, 94, 78 }, { 46, 184, 114 },
+        { 168, 98, 236 }, { 236, 162, 46 }, { 56, 178, 196 }
+    };
+    for (int i = 0; i < count; i++) {
+        int tx = px + pad + i * (tile_w + gap);
+        int ty = py + 12;
+        int th = panel_h - 24;
+        int sel = (i == desk->switcher_selected);
+        if (sel) {
+            fill_solid_bgra(base, stride, panel, tx, ty, tile_w, th, 60, 82, 116, 235);
+            fill_solid_bgra(base, stride, panel, tx, ty, tile_w, 2, 110, 180, 255, 255);
+            fill_solid_bgra(base, stride, panel, tx, ty + th - 2, tile_w, 2, 110, 180, 255, 255);
+            fill_solid_bgra(base, stride, panel, tx, ty, 2, th, 110, 180, 255, 255);
+            fill_solid_bgra(base, stride, panel, tx + tile_w - 2, ty, 2, th, 110, 180, 255, 255);
+        } else {
+            fill_solid_bgra(base, stride, panel, tx, ty, tile_w, th, 36, 44, 60, 180);
+        }
+        /* Colored app icon square with 2-char initials */
+        int ix = tx + (tile_w - 38) / 2;
+        int iy = ty + 8;
+        const uint8_t *col = kBadgeColors[i % 6];
+        fill_solid_bgra(base, stride, panel, ix, iy, 38, 38, col[0], col[1], col[2], 255);
+        const char *name = desk->switcher_apps[i][0] ? desk->switcher_apps[i] : "App";
+        char init[3] = { name[0], name[1] ? name[1] : ' ', '\0' };
+        draw_text_5x7(base, stride, panel, ix + 13, iy + 15, init, 1, 255, 255, 255, 1);
+        /* Label */
+        char short_name[15];
+        strncpy(short_name, name, sizeof(short_name) - 1);
+        short_name[sizeof(short_name) - 1] = '\0';
+        int lw = (int)strlen(short_name) * 6;
+        int lx = tx + (tile_w - lw) / 2;
+        if (lx < tx + 4) lx = tx + 4;
+        struct ca_clip lclip = clip_intersect(panel, (struct ca_clip){ tx + 3, ty + 52, tx + tile_w - 3, ty + th - 2 });
+        draw_text_5x7(base, stride, lclip, lx, ty + 56, short_name, 1, 240, 245, 255, sel ? 1 : 0);
+    }
 }
 
 /* 14x20 crisp macOS-style arrow cursor (hotspot at 0,0): '#' = border, '@' = white fill */
@@ -1498,8 +1697,10 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
                     draw_desktop_wallpaper_bgra(base, g_disp.width, g_disp.height,
                                                 (uint32_t)bpr, dirty);
 
-                    /* 2. Z-ordered windows intersecting dirty rect */
+                    /* 2. Z-ordered windows intersecting dirty rect (excluding menubar extras) */
                     for (size_t i = 0; i < nwins; i++) {
+                        if (wins[i].menubar_extra)
+                            continue;
                         ca_dirty_rect_t wb;
                         ca_window_visual_bounds(wins[i].x, wins[i].y,
                                                 wins[i].w, wins[i].h,
@@ -1530,10 +1731,35 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
                         }
                     }
 
-                    /* 4. 26px top menu bar if dirty rect touches it */
-                    if (dirty.y0 < CA_MENUBAR_HEIGHT) {
+                    /* 4. 26px top menu bar (hidden on login screen until session ready) */
+                    if (!(desk.login_mode && !desk.session_ready) && dirty.y0 < CA_MENUBAR_HEIGHT) {
                         draw_menubar_bgra(base, g_disp.width, g_disp.height,
                                           (uint32_t)bpr, dirty, &desk);
+                    }
+
+                    /* 4b. SystemUIServer top-right menu bar extras composited over menu bar */
+                    if (!(desk.login_mode && !desk.session_ready)) {
+                        for (size_t i = 0; i < nwins; i++) {
+                            if (!wins[i].menubar_extra)
+                                continue;
+                            struct ca_clip wr = {
+                                wins[i].x, wins[i].y,
+                                wins[i].x + wins[i].w, wins[i].y + wins[i].h
+                            };
+                            struct ca_clip clip = clip_intersect(dirty, wr);
+                            if (clip.x0 >= clip.x1 || clip.y0 >= clip.y1)
+                                continue;
+                            blit_iosurface_ref_bgra(base, (uint32_t)bpr, clip,
+                                                    wins[i].x, wins[i].y,
+                                                    wins[i].w, wins[i].h,
+                                                    wins[i].surface, wins[i].alpha);
+                        }
+                    }
+
+                    /* 4c. Cmd+Tab application switcher HUD overlay if active */
+                    if (desk.switcher_active && desk.switcher_count > 0) {
+                        draw_app_switcher_bgra(base, g_disp.width, g_disp.height,
+                                               (uint32_t)bpr, dirty, &desk);
                     }
 
                     /* 5. Crisp alpha-blended arrow cursor if it intersects dirty rect */
@@ -1742,6 +1968,46 @@ static void handle_display_properties(mach_msg_header_t *h)
                sizeof(rep));
 }
 
+static void handle_display_modeset(mach_msg_header_t *h)
+{
+    ca_msg_disp_modeset_req_t *req = (ca_msg_disp_modeset_req_t *)h;
+    ca_msg_disp_props_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+
+    int rc = ca_render_server_set_display_mode(req->width, req->height);
+
+    uint32_t active_ctx = 0;
+    pthread_mutex_lock(&g_ca_lock);
+    for (int i = 0; i < CA_MAX_CONTEXTS; i++)
+        if (g_contexts[i].used) active_ctx++;
+    uint32_t pw = g_disp.available ? g_disp.width : CA_DEFAULT_DISP_WIDTH;
+    uint32_t ph = g_disp.available ? g_disp.height : CA_DEFAULT_DISP_HEIGHT;
+    float bs = (g_disp.backing_scale >= 1.0f) ? g_disp.backing_scale : 1.0f;
+    rep.status = rc;
+    rep.fb_available = (uint32_t)g_disp.available;
+    rep.pixel_width = pw;
+    rep.pixel_height = ph;
+    rep.logical_width = (uint32_t)llround((double)pw / (double)bs);
+    rep.logical_height = (uint32_t)llround((double)ph / (double)bs);
+    rep.disp_bpp = g_disp.depth;
+    rep.disp_stride = g_disp.stride;
+    rep.backing_scale = bs;
+    rep.default_scale = (g_disp.default_scale >= 1.0f) ? g_disp.default_scale : 1.0f;
+    rep.present_seq = g_disp.present_seq;
+    rep.last_frame_crc = g_disp.last_frame_crc;
+    rep.active_contexts = active_ctx;
+    pthread_mutex_unlock(&g_ca_lock);
+
+    ca_server_stats_t st;
+    sls_get_server_stats(&st);
+    rep.active_windows = st.active_windows;
+    rep.active_surfaces = st.active_surfaces;
+    rep.active_connections = st.active_connections;
+
+    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_DISPLAY_MODESET,
+               sizeof(rep));
+}
+
 int ca_render_server_dispatch(mach_msg_header_t *h)
 {
     switch (h->msgh_id) {
@@ -1768,6 +2034,9 @@ int ca_render_server_dispatch(mach_msg_header_t *h)
         return 1;
     case CA_MSG_DISPLAY_PROPERTIES:
         handle_display_properties(h);
+        return 1;
+    case CA_MSG_DISPLAY_MODESET:
+        handle_display_modeset(h);
         return 1;
     default:
         return 0;

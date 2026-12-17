@@ -21,17 +21,28 @@ typedef struct ca_window_snapshot {
     int opaque;
     int titled;
     int focused;
+    int zoomed;
+    int resizing;
+    int menubar_extra;
     char title[CA_TITLE_MAX];
     IOSurfaceRef surface; /* retained by collector, released by compositor */
 } ca_window_snapshot_t;
 
 typedef struct ca_desktop_snapshot {
     int session_ready;
+    int login_mode;
+    int has_status_bar;
     int cursor_visible;
     int32_t cursor_x;
     int32_t cursor_y;
     uint32_t focused_wid;
+    char active_app[CA_TITLE_MAX];
     char active_title[CA_TITLE_MAX];
+    char active_menu[CA_MENU_ITEMS_MAX];
+    int switcher_active;
+    int switcher_count;
+    int switcher_selected;
+    char switcher_apps[CA_SWITCHER_MAX_APPS][CA_TITLE_MAX];
 } ca_desktop_snapshot_t;
 
 typedef struct ca_dirty_rect {
@@ -55,6 +66,15 @@ void sls_get_server_stats(ca_server_stats_t *out);
 
 /* Query runtime-discovered display size (returns 0,0 if display unavailable). */
 void ca_render_server_get_display_size(uint32_t *out_w, uint32_t *out_h);
+
+/* Query runtime display telemetry (present_seq, width, height, backing_scale). */
+void ca_render_server_get_display_metrics(uint32_t *out_present_seq,
+                                          uint32_t *out_w,
+                                          uint32_t *out_h,
+                                          float *out_scale);
+
+/* Attempt dynamic modeset via IOVirtIOGPU / framebuffer and reprobe /dev/fb. */
+int ca_render_server_set_display_mode(uint32_t width, uint32_t height);
 
 /* Damage tracking & event-paced kqueue compositor wakeup */
 void ca_damage_init(void);

@@ -19,13 +19,14 @@ typedef enum NSStatusItemBehavior : NSUInteger {
     NSStatusItemBehaviorTerminationOnRemoval = (1 << 2)
 } NSStatusItemBehavior;
 
-@class NSStatusBar, NSImage, NSAttributedString, NSMenu, NSView, NSWindow;
+@class NSStatusBar, NSStatusBarButton, NSImage, NSAttributedString, NSMenu, NSView, NSWindow;
 @interface NSStatusItem : NSObject <NSCopying> {
     CGFloat _length;
     NSMenu *_menu;
 
-    // ravynOS internal: reference to this item in our global status bar 
-    uint32_t _handle; 
+    // EdenOS internal: reference to this item in SystemUIServer
+    uint32_t _handle;
+    NSStatusBarButton *_button; 
 
     // These were deprecated in macOS 10.15
     SEL _action;
@@ -54,6 +55,7 @@ typedef enum NSStatusItemBehavior : NSUInteger {
 @property(copy) NSStatusItemAutosaveName autosaveName;
 @property(assign) enum NSStatusItemBehavior behavior;
 @property(copy) NSString *toolTip;
+@property(readonly, retain) NSStatusBarButton *button;
 
 - (NSStatusBar *)statusBar;
 
@@ -93,5 +95,9 @@ typedef enum NSStatusItemBehavior : NSUInteger {
 - (NSInteger)sendActionOn:(NSInteger)mask;
 
 - (void)drawStatusBarBackgroundInRect:(NSRect)rect withHighlight:(BOOL)highlight;
+- (void)_handleStatusItemClick;
+- (void)_syncToSystemUIServer;
+- (uint32_t)_handle;
+- (void)_setHandle:(uint32_t)h;
 
 @end
