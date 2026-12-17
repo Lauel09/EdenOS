@@ -395,6 +395,10 @@ proc_signal_with_audittoken(struct c62_audit_token *token, int sig)
 		errno = EINVAL;
 		return EINVAL;
 	}
+	if (sig <= 0 || sig >= NSIG) {
+		errno = EINVAL;
+		return EINVAL;
+	}
 	if (kill(pid, sig) < 0)
 		return errno;
 	return 0;

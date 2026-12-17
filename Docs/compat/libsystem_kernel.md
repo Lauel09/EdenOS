@@ -1,4 +1,34 @@
-# libsystem_kernel - rolling compat notes (latest: C317 breadth 30, CANON Phase 1)
+# libsystem_kernel - rolling compat notes (latest: C322 breadth 31, CANON Phase 1)
+
+- Probe tools/tests/C322-probe.c (MPL-2.0): C317's set unchanged plus 15
+  breadth-31 groups (rlimit, thr_policy, workq, sem, shm, mq, sendmsg,
+  spawnfa, kq_timer, machvm, guarded2, clock_np, osreason, ulock2,
+  kdebug_audit), 3486 lines: rlimit corners, thread policy get/set/count,
+  workq entry points, named and anonymous semaphores, POSIX shm, mq
+  presence, sendmsg cmsg edges (SCM_RIGHTS, truncation, bad lengths,
+  EPIPE), posix_spawn file actions, kevent timer filters, mach_vm
+  map/write/region/protect/msync/page-query/dealloc, guarded fd matrix,
+  clock_gettime_nsec_np ids, os_reason entry points, __ulock wait/wake
+  corners, kdebug timestamps and audit-token path/signal shapes. Host
+  golden two identical host runs sha256 e4161e8b, --check-host
+  C317-CHECK PASS n=3486.
+- Guest (../fleet/test-results/C322.md): r3 PASS (warm, 4 artifacts,
+  C317-CHECK PASS n=3486 diffs=90 known_outoflane=90 inlane=0). The 90
+  known diffs are the C309 set; every c322 line matched the host.
+- Host-pinned library fixes: proc_signal_with_audittoken (c62_kernel.c)
+  now returns EINVAL for sig <= 0 or sig >= NSIG (it was kill(pid, sig),
+  so sig 0 returned 0; host pins EINVAL for 0 and 99999);
+  syscall-arm64.map regained _select$NOCANCEL and _pselect$NOCANCEL
+  (host exports both and sysroot libsystem_c.dylib has an undefined
+  _select$NOCANCEL). Rebuilt dylib 00cfa9ed, exports identical to the
+  C309-PASS 1106e0b8 (1599 symbols), promoted to ../build/sysroot-arm64.
+- Probe-only fixes (not OS bugs): the sendmsg case ignores SIGPIPE
+  (MSG_NOSIGNAL is not honoured by the guest kernel), au.pidpath
+  compares the audittoken path basename to getprogname() (host and guest
+  install names differ), sem_getvalue lines print gv plus a fixed marker
+  (the host can return 0 without writing the value).
+- x86_64 paths untouched: the c62_kernel.c change is arch-neutral and
+  the map is arm64-only.
 
 - Probe tools/tests/C317-probe.c (MPL-2.0): C309's set unchanged plus 6
   breadth-30 groups (openx, guarded, fileport, spawnnp, kq_ext, sel_ext),
