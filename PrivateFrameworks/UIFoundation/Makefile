@@ -1,33 +1,28 @@
-# SPDX-License-Identifier: BSD-2-Clause
-# Clean-room UIFoundation NIBArchive codec Makefile for EdenOS.
+# SPDX-License-Identifier: MPL-2.0
+# UIFoundation.framework -- Clean-room NIBArchive + TextKit PrivateFramework
 
-CC ?= cc
-AR ?= ar
-BUILD_DIR ?= /tmp/eden-nibarchive-build
+FRAMEWORK = UIFoundation
+FMWK_VERSION = A
+SLF = /System/Library/PrivateFrameworks
+INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
+SUBDIR =
+MK_WERROR = no
+MK_INSTALLLIB = no
 
-CFLAGS ?= -O2 -std=c11 -Wall -Wextra -Werror -MMD -MP
-ifdef ARCH
-CFLAGS += -arch $(ARCH)
-endif
+SRCS = nibarchive.c UIFoundation.m
+HEADERS = UIFoundation.h nibarchive.h
+RESOURCES = Info.plist
 
-LIB := $(BUILD_DIR)/libUIFoundation_nib.a
-OBJ := $(BUILD_DIR)/nibarchive.o
-DEP := $(BUILD_DIR)/nibarchive.d
+CFLAGS += -I${.CURDIR} -fobjc-arc -fblocks -Wall -Wextra -Wno-unused-parameter
+LDFLAGS += -F${SYSROOT_DIR}/System/Library/Frameworks \
+	-framework Foundation -framework CoreFoundation -lobjc -lSystem \
+	-Wl,-current_version,908.0 -Wl,-compatibility_version,1.0
 
-.PHONY: all clean
+fmwk-install-hook:
+.for dir in ${RAVYN_SDKROOT}/System/Library/PrivateFrameworks/ ${SYSROOT_DIR}/System/Library/PrivateFrameworks/
+	mkdir -p ${dir}
+	rm -rf ${dir}${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+.endfor
 
-all: $(LIB)
-
-$(BUILD_DIR):
-	@mkdir -p $(BUILD_DIR)
-
-$(OBJ): nibarchive.c | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(LIB): $(OBJ)
-	$(AR) rcs $@ $<
-
-clean:
-	rm -rf $(BUILD_DIR)
-
--include $(DEP)
+.include <rvn.framework.mk>

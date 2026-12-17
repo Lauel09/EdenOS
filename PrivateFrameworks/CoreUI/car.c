@@ -225,27 +225,23 @@ static void parse_csi_tlvs(const uint8_t *tlv, uint32_t tlv_len,
             if (slen <= vlen - 4u) {
                 copy_cstr(r->uti, sizeof(r->uti), v + 4u, slen);
             }
-        } else if (type == TLV_INTERNAL_LINK && vlen >= 24u) {
-            /* Internal link TLV:
-             *   0..3:   is_internal_link / flags (uint32)
-             *   4..19:  frame rect x, y, w, h (4 x uint32)
-             *   20..21: layout (uint16)
-             *   22..23: reference key token count (uint16) -- or reference key tokens
-             * Wait: CoreUI csibitmaplist internal link layout:
-             *   0..3:   uint32 version/flags
-             *   4..19:  4 x uint32 (x, y, w, h)
-             *   20..21: uint16 layout
-             *   22..:   reference rendition key tokens as (uint16 attr, uint16 val) pairs
+        } else if (type == TLV_INTERNAL_LINK && vlen >= 30u) {
+            /* Apple CoreUI TLV 1010 (INTERNAL_LINK):
+             *   0..7:   header / flags (2 x uint32)
+             *   8..23:  frame rect x, y, w, h (4 x uint32)
+             *   24..25: layout (uint16)
+             *   26..29: reference key byte length (uint32)
+             *   30..:   reference rendition key tokens as (uint16 attr, uint16 val) pairs
              */
             r->has_internal_link = true;
-            r->internal_link_frame.x = rd_le32(v + 4u);
-            r->internal_link_frame.y = rd_le32(v + 8u);
-            r->internal_link_frame.w = rd_le32(v + 12u);
-            r->internal_link_frame.h = rd_le32(v + 16u);
-            r->internal_link_layout = rd_le16(v + 20u);
+            r->internal_link_frame.x = rd_le32(v + 8u);
+            r->internal_link_frame.y = rd_le32(v + 12u);
+            r->internal_link_frame.w = rd_le32(v + 16u);
+            r->internal_link_frame.h = rd_le32(v + 20u);
+            r->internal_link_layout = rd_le16(v + 24u);
 
             uint32_t ntok = 0u;
-            size_t tpos = 22u;
+            size_t tpos = 30u;
             while (tpos + 4u <= vlen && ntok < 24u) {
                 uint16_t aid = rd_le16(v + tpos);
                 uint16_t aval = rd_le16(v + tpos + 2u);

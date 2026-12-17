@@ -349,6 +349,42 @@ CAL_EXTERN
 
 @end
 
+/* ---- Intrinsic Content Size (Hugging & Compression Resistance) ---- */
+
+CAL_EXTERN
+@interface NSContentSizeLayoutConstraint : NSLayoutConstraint
+
+@property (nonatomic, readonly) double huggingPriority;
+@property (nonatomic, readonly) double compressionResistancePriority;
+
+- (instancetype)initWithLayoutItem:(id)item
+                             value:(double)value
+                   huggingPriority:(double)huggingPriority
+     compressionResistancePriority:(double)compressionResistancePriority
+                       orientation:(NSLayoutConstraintOrientation)orientation;
+
+@end
+
+@interface NSISEngine (IntrinsicContentSize)
+
+- (NSArray *)constraintsForIntrinsicContentSize:(NSSize)size
+                                         ofItem:(id)item
+                      horizontalHuggingPriority:(NSLayoutPriority)hHug
+                        verticalHuggingPriority:(NSLayoutPriority)vHug
+          horizontalCompressionResistancePriority:(NSLayoutPriority)hComp
+            verticalCompressionResistancePriority:(NSLayoutPriority)vComp;
+
+- (BOOL)addIntrinsicContentSize:(NSSize)size
+                        forItem:(id)item
+      horizontalHuggingPriority:(NSLayoutPriority)hHug
+        verticalHuggingPriority:(NSLayoutPriority)vHug
+horizontalCompressionResistancePriority:(NSLayoutPriority)hComp
+  verticalCompressionResistancePriority:(NSLayoutPriority)vComp;
+
+- (void)removeIntrinsicContentSizeForItem:(id)item;
+
+@end
+
 NS_ASSUME_NONNULL_END
 
 #endif /* EDEN_COREAUTOLAYOUT_H */

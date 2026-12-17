@@ -1,32 +1,29 @@
-# SPDX-License-Identifier: BSD-2-Clause
-# Clean-room CoreUI Assets.car runtime library Makefile for EdenOS.
+# SPDX-License-Identifier: MPL-2.0
+# CoreUI.framework -- Clean-room BOM-backed Assets.car PrivateFramework
 
-CC ?= cc
-AR ?= ar
-BUILD_DIR ?= /tmp/eden-coreui-build
+FRAMEWORK = CoreUI
+FMWK_VERSION = A
+SLF = /System/Library/PrivateFrameworks
+INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
+SUBDIR =
+MK_WERROR = no
+MK_INSTALLLIB = no
 
-CFLAGS ?= -O2 -std=c11 -Wall -Wextra -Werror -MMD -MP
-LDFLAGS ?= -lz
+SRCS = bom.c lzfse.c deepmap2.c car.c CoreUI.m
+HEADERS = CoreUI.h car.h bom.h deepmap2.h lzfse.h
+RESOURCES = Info.plist
 
-SRCS := bom.c lzfse.c deepmap2.c car.c
-OBJS := $(patsubst %.c,$(BUILD_DIR)/%.o,$(SRCS))
-DEPS := $(OBJS:.o=.d)
-LIB  := $(BUILD_DIR)/libCoreUI_car.a
+CFLAGS += -I${.CURDIR} -I${ROOT_SOURCE_DIR}/Libraries/zlib -fobjc-arc -fblocks -Wall -Wextra -Wno-unused-parameter
+LDFLAGS += -F${SYSROOT_DIR}/System/Library/Frameworks \
+	-framework Foundation -framework CoreFoundation \
+	-lobjc -lz -lSystem \
+	-Wl,-current_version,809.0 -Wl,-compatibility_version,1.0
 
-.PHONY: all clean
+fmwk-install-hook:
+.for dir in ${RAVYN_SDKROOT}/System/Library/PrivateFrameworks/ ${SYSROOT_DIR}/System/Library/PrivateFrameworks/
+	mkdir -p ${dir}
+	rm -rf ${dir}${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+.endfor
 
-all: $(LIB)
-
-$(BUILD_DIR):
-	@mkdir -p $(BUILD_DIR)
-
-$(BUILD_DIR)/%.o: %.c | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(LIB): $(OBJS)
-	$(AR) rcs $@ $(OBJS)
-
-clean:
-	rm -rf $(BUILD_DIR)
-
--include $(DEPS)
+.include <rvn.framework.mk>

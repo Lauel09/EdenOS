@@ -475,6 +475,32 @@ static uint32_t gNextVarID = 1;
 
 - (BOOL)addLayoutConstraint:(NSLayoutConstraint *)constraint {
     if (!constraint) return NO;
+    if ([constraint isKindOfClass:[NSContentSizeLayoutConstraint class]]) {
+        NSContentSizeLayoutConstraint *csc = (NSContentSizeLayoutConstraint *)constraint;
+        NSISLinearExpression *expr = [csc nsis_linearExpressionInEngine:self];
+        if (!expr) return NO;
+        BOOL ok = YES;
+        NSString *hugKey = [NSString stringWithFormat:@"csc-hug-%p", csc];
+        NSString *compKey = [NSString stringWithFormat:@"csc-comp-%p", csc];
+        if (csc.huggingPriority > 0.0) {
+            ok = [self tryToAddConstraintWithMarker:hugKey
+                                         expression:expr
+                                           relation:NSLayoutRelationLessThanOrEqual
+                                           priority:(NSLayoutPriority)csc.huggingPriority
+                       mutuallyExclusiveConstraints:NULL] && ok;
+        }
+        if (csc.compressionResistancePriority > 0.0) {
+            ok = [self tryToAddConstraintWithMarker:compKey
+                                         expression:expr
+                                           relation:NSLayoutRelationGreaterThanOrEqual
+                                           priority:(NSLayoutPriority)csc.compressionResistancePriority
+                       mutuallyExclusiveConstraints:NULL] && ok;
+        }
+        if (ok) {
+            csc.engine = self;
+        }
+        return ok;
+    }
     NSISLinearExpression *expr = [constraint nsis_linearExpressionInEngine:self];
     if (!expr) return NO;
     BOOL ok = [self tryToAddConstraintWithMarker:constraint
@@ -490,6 +516,16 @@ static uint32_t gNextVarID = 1;
 
 - (BOOL)removeLayoutConstraint:(NSLayoutConstraint *)constraint {
     if (!constraint) return NO;
+    if ([constraint isKindOfClass:[NSContentSizeLayoutConstraint class]]) {
+        NSString *hugKey = [NSString stringWithFormat:@"csc-hug-%p", constraint];
+        NSString *compKey = [NSString stringWithFormat:@"csc-comp-%p", constraint];
+        BOOL ok1 = [self removeConstraintWithMarker:hugKey];
+        BOOL ok2 = [self removeConstraintWithMarker:compKey];
+        if (constraint.engine == self) {
+            constraint.engine = nil;
+        }
+        return ok1 || ok2;
+    }
     BOOL ok = [self removeConstraintWithMarker:constraint];
     if (constraint.engine == self) {
         constraint.engine = nil;
@@ -499,6 +535,13 @@ static uint32_t gNextVarID = 1;
 
 - (BOOL)updateConstantForLayoutConstraint:(NSLayoutConstraint *)constraint {
     if (!constraint) return NO;
+    if ([constraint isKindOfClass:[NSContentSizeLayoutConstraint class]]) {
+        NSString *hugKey = [NSString stringWithFormat:@"csc-hug-%p", constraint];
+        NSString *compKey = [NSString stringWithFormat:@"csc-comp-%p", constraint];
+        BOOL ok1 = [self updateConstant:-(double)constraint.constant forConstraintWithMarker:hugKey];
+        BOOL ok2 = [self updateConstant:-(double)constraint.constant forConstraintWithMarker:compKey];
+        return ok1 || ok2;
+    }
     /* Normalized expression is: first - multiplier * second - constant {==,<=,>=} 0 */
     return [self updateConstant:-(double)constraint.constant forConstraintWithMarker:constraint];
 }
@@ -853,6 +896,26 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
 @synthesize identifier       = _identifier;
 @synthesize engine           = _engine;
 
+- (instancetype)_initWithItem:(id)view1
+                    attribute:(NSLayoutAttribute)attr1
+                    relatedBy:(NSLayoutRelation)relation
+                       toItem:(nullable id)view2
+                    attribute:(NSLayoutAttribute)attr2
+                   multiplier:(CGFloat)multiplier
+                     constant:(CGFloat)c {
+    self = [super init];
+    if (!self) return nil;
+    _firstItem       = view1;
+    _firstAttribute  = attr1;
+    _relation        = relation;
+    _secondItem      = view2;
+    _secondAttribute = attr2;
+    _multiplier      = multiplier;
+    _constant        = c;
+    _priority        = NSLayoutPriorityRequired;
+    return self;
+}
+
 + (instancetype)constraintWithItem:(id)view1
                          attribute:(NSLayoutAttribute)attr1
                          relatedBy:(NSLayoutRelation)relation
@@ -860,16 +923,13 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
                          attribute:(NSLayoutAttribute)attr2
                         multiplier:(CGFloat)multiplier
                           constant:(CGFloat)c {
-    NSLayoutConstraint *lc = [[self alloc] init];
-    lc->_firstItem       = view1;
-    lc->_firstAttribute  = attr1;
-    lc->_relation        = relation;
-    lc->_secondItem      = view2;
-    lc->_secondAttribute = attr2;
-    lc->_multiplier      = multiplier;
-    lc->_constant        = c;
-    lc->_priority        = NSLayoutPriorityRequired;
-    return lc;
+    return [[self alloc] _initWithItem:view1
+                             attribute:attr1
+                             relatedBy:relation
+                                toItem:view2
+                             attribute:attr2
+                            multiplier:multiplier
+                              constant:c];
 }
 
 - (instancetype)initWithCoder:(NSCoder *)coder {
@@ -1205,6 +1265,135 @@ static double vfl_parse_number(const char **pp, NSDictionary *metrics, BOOL *ok)
             _secondItem, (long)_secondAttribute, (double)_multiplier, (double)_constant,
             (double)_priority,
             _identifier ? [NSString stringWithFormat:@" '%@'", _identifier] : @""];
+}
+
+@end
+
+/* ========================================================================= */
+/* NSContentSizeLayoutConstraint & Intrinsic Content Size                    */
+/* ========================================================================= */
+
+@implementation NSContentSizeLayoutConstraint {
+    double _huggingPriority;
+    double _compressionResistancePriority;
+}
+
+@synthesize huggingPriority = _huggingPriority;
+@synthesize compressionResistancePriority = _compressionResistancePriority;
+
+- (instancetype)initWithLayoutItem:(id)item
+                             value:(double)value
+                   huggingPriority:(double)huggingPriority
+     compressionResistancePriority:(double)compressionResistancePriority
+                       orientation:(NSLayoutConstraintOrientation)orientation {
+    NSLayoutAttribute attr = (orientation == NSLayoutConstraintOrientationHorizontal)
+        ? NSLayoutAttributeWidth : NSLayoutAttributeHeight;
+    self = [super _initWithItem:item
+                      attribute:attr
+                      relatedBy:NSLayoutRelationEqual
+                         toItem:nil
+                      attribute:NSLayoutAttributeNotAnAttribute
+                     multiplier:1.0
+                       constant:(CGFloat)value];
+    if (!self) return nil;
+    _huggingPriority = huggingPriority;
+    _compressionResistancePriority = compressionResistancePriority;
+    return self;
+}
+
+@end
+
+@implementation NSISEngine (IntrinsicContentSize)
+
+- (NSArray *)constraintsForIntrinsicContentSize:(NSSize)size
+                                         ofItem:(id)item
+                      horizontalHuggingPriority:(NSLayoutPriority)hHug
+                        verticalHuggingPriority:(NSLayoutPriority)vHug
+          horizontalCompressionResistancePriority:(NSLayoutPriority)hComp
+            verticalCompressionResistancePriority:(NSLayoutPriority)vComp {
+    if (!item) return @[];
+    NSMutableArray *list = [NSMutableArray arrayWithCapacity:2];
+    if (size.width != NSViewNoIntrinsicMetric && size.width >= 0.0) {
+        NSContentSizeLayoutConstraint *hc =
+            [[NSContentSizeLayoutConstraint alloc] initWithLayoutItem:item
+                                                                value:(double)size.width
+                                                      huggingPriority:(double)hHug
+                                        compressionResistancePriority:(double)hComp
+                                                          orientation:NSLayoutConstraintOrientationHorizontal];
+        [list addObject:hc];
+    }
+    if (size.height != NSViewNoIntrinsicMetric && size.height >= 0.0) {
+        NSContentSizeLayoutConstraint *vc =
+            [[NSContentSizeLayoutConstraint alloc] initWithLayoutItem:item
+                                                                value:(double)size.height
+                                                      huggingPriority:(double)vHug
+                                        compressionResistancePriority:(double)vComp
+                                                          orientation:NSLayoutConstraintOrientationVertical];
+        [list addObject:vc];
+    }
+    return [list copy];
+}
+
+- (BOOL)addIntrinsicContentSize:(NSSize)size
+                        forItem:(id)item
+      horizontalHuggingPriority:(NSLayoutPriority)hHug
+        verticalHuggingPriority:(NSLayoutPriority)vHug
+horizontalCompressionResistancePriority:(NSLayoutPriority)hComp
+  verticalCompressionResistancePriority:(NSLayoutPriority)vComp {
+    if (!item) return NO;
+    [self removeIntrinsicContentSizeForItem:item];
+    BOOL ok = YES;
+    NSString *tag = [NSString stringWithFormat:@"intrinsic-%p", item];
+    if (size.width != NSViewNoIntrinsicMetric && size.width >= 0.0) {
+        NSISVariable *wVar = [self widthVariableForItem:item];
+        NSISLinearExpression *expr = [NSISLinearExpression expressionWithVariable:wVar
+                                                                      coefficient:1.0
+                                                                         constant:-(double)size.width];
+        if (hHug > 0.0f) {
+            ok = [self tryToAddConstraintWithMarker:[tag stringByAppendingString:@"-whug"]
+                                         expression:expr
+                                           relation:NSLayoutRelationLessThanOrEqual
+                                           priority:hHug
+                       mutuallyExclusiveConstraints:NULL] && ok;
+        }
+        if (hComp > 0.0f) {
+            ok = [self tryToAddConstraintWithMarker:[tag stringByAppendingString:@"-wcomp"]
+                                         expression:expr
+                                           relation:NSLayoutRelationGreaterThanOrEqual
+                                           priority:hComp
+                       mutuallyExclusiveConstraints:NULL] && ok;
+        }
+    }
+    if (size.height != NSViewNoIntrinsicMetric && size.height >= 0.0) {
+        NSISVariable *hVar = [self heightVariableForItem:item];
+        NSISLinearExpression *expr = [NSISLinearExpression expressionWithVariable:hVar
+                                                                      coefficient:1.0
+                                                                         constant:-(double)size.height];
+        if (vHug > 0.0f) {
+            ok = [self tryToAddConstraintWithMarker:[tag stringByAppendingString:@"-hhug"]
+                                         expression:expr
+                                           relation:NSLayoutRelationLessThanOrEqual
+                                           priority:vHug
+                       mutuallyExclusiveConstraints:NULL] && ok;
+        }
+        if (vComp > 0.0f) {
+            ok = [self tryToAddConstraintWithMarker:[tag stringByAppendingString:@"-hcomp"]
+                                         expression:expr
+                                           relation:NSLayoutRelationGreaterThanOrEqual
+                                           priority:vComp
+                       mutuallyExclusiveConstraints:NULL] && ok;
+        }
+    }
+    return ok;
+}
+
+- (void)removeIntrinsicContentSizeForItem:(id)item {
+    if (!item) return;
+    NSString *tag = [NSString stringWithFormat:@"intrinsic-%p", item];
+    [self removeConstraintWithMarker:[tag stringByAppendingString:@"-whug"]];
+    [self removeConstraintWithMarker:[tag stringByAppendingString:@"-wcomp"]];
+    [self removeConstraintWithMarker:[tag stringByAppendingString:@"-hhug"]];
+    [self removeConstraintWithMarker:[tag stringByAppendingString:@"-hcomp"]];
 }
 
 @end
