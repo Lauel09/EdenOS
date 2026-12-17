@@ -1,6 +1,74 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # libsystem_malloc breadth (rolling)
 
+## C304 breadth 33 (successor of C294)
+- Probe tools/tests/C304-probe.c, goldens C304-probe{,.scribble,.guard-scribble,
+  .nano-scribble,.guard-nano-scribble,.align-env-scribble-guard,
+  .align-env-scribble-nano,.align-env-scribble-guard-nano,.align-env-nano0,
+  .align-env-guard-all,.checkheap,.nano-v1}.host.txt: C294 corpus + 12 groups
+  (type_handles12, pressure_masks12, error_text12, zone_spi12,
+  reallocf_more12, goodsize_edges12, page_align12, claimed_corners12,
+  stats_deltas12, nano_transitions12, purgeable_fsm12, guard_env_matrix12);
+  7201 pinned keys base and 7271 under MallocScribble=1 (369 new, none lost),
+  97 guard-scribble, 77 nano-scribble, 110 guard-nano-scribble, 212 align-env
+  under each of 5 envs, 7 checkheap, 69 nano-v1; two identical host runs each
+  (542ccbf3 / b03f0d53 / 1449dcdc / d5ed4cdf / 2e73c2b9 / 7841b769 /
+  e5dd383d / 2f052dcd / 76ab6ccd / 3021e624 / 23aa8952 / 432b44b5).
+- No library change: the C276 dylib f96a209e already matches the host on the
+  whole corpus. Host --check-e PASS 7201/7201 base, 7271/7271 scribble,
+  97/97 guard-scribble, 77/77 nano-scribble, 110/110 guard-nano-scribble,
+  212/212 in each of the 5 align envs, 7/7 checkheap, 69/69 nano-v1.
+- New pinned facts: typed handles accept ids 0/1/garbage/~0 (allocate,
+  16-aligned, >= request; realloc keeps 100 bytes; calloc zero; a created
+  zone's typed malloc moves blocks 1 -> 0; typed malloc_with_options honours
+  align/size); 14 memory-event masks 0..~0 keep a live 64K block intact, a
+  purgeable 100000-byte block survives an event with rc 0/1 and size kept,
+  relief goals 0/1/SIZE_MAX are >= 0 and keep live blocks, both pressure
+  masks are nonzero; an invalid free aborts with signal 6, and
+  malloc_zone_print_ptr_info writes "ptr 0x@ in registered zone 0x@" for a
+  live block and "not in heap" for a freed block, 0x1000 and NULL (hash
+  pinned); malloc_with_options at page scale (align=size=page OK, page+16
+  NULL, align 1 OK, 0/0 non-NULL), batch 1..8 returns <= n owned blocks of
+  size >= 32, purgeable statistics have blocks>0 and allocated >= size and
+  drop after free, NULL statistics allocated >= size, zone_check(NULL)
+  true, relief(NULL) >= 0, memalign(page,100) page-aligned, align 3 NULL,
+  created-zone valloc page-aligned and owned; reallocf(NULL,0/77)
+  non-NULL, same-size keeps 64 bytes, calloc grow keeps zeros and shrink
+  keeps them, reallocarrayf grow keeps the prefix, a failure frees a
+  created-zone block; good_size over 18 values to SIZE_MAX is >= request,
+  16-aligned, idempotent and monotone, malloc_size(malloc(n)) ==
+  good_size(n) around the page, malloc(SIZE_MAX) and malloc(2^63) NULL;
+  valloc 0..4096 and page+-1 are page-aligned with a page-multiple size >=
+  request, pvalloc rounds to pages, posix_memalign(page,100) and
+  aligned_alloc(page,page) are page-aligned, aligned_alloc(page,100) NULL;
+  claimed is false for NULL/0x1000/stack/static, true for the zone struct,
+  the first/last/middle byte of a live block and both ends of valloc and
+  1 MiB blocks, false for a created-zone block; a 100000-byte malloc raises
+  mstats bytes_used by >= 100000 and chunks, free lowers them, realloc
+  grow raises and shrink lowers, calloc/valloc included, a created zone
+  gains 1 block and >= 4096 bytes with max 0, relief keeps live bytes;
+  realloc 100 -> 300 -> 4096 -> 50 keeps the prefix, 16 mixed nano/large
+  blocks work, fresh content is 0xaa under MallocScribble; the purgeable
+  state machine returns 0/1 for every round trip (twice made purgeable then
+  two nonpurgeables included), size stays >= 65536 while volatile, after a
+  memory event rc is 0/1 and size is kept, statistics do not grow after
+  free, a valloc block goes through it, zone_check is true with a live
+  block; 5 sizes 17..65536 under guard/scribble envs are 16-aligned, >=
+  request and readable/writable at both ends, fresh blocks are 0xaa at
+  both ends under MallocScribble, calloc is zero, realloc keeps the
+  prefix, and a 1 MiB block under MallocGuardEdges is writable on every
+  page.
+- Observations, not pinned: invalid-free stderr text length is
+  environment dependent (0 normally, 200 under lldb); exact valloc, pvalloc
+  and good_size values are page-size dependent (arm64 host, 16K);
+  malloc_zone_statistics(NULL).max_size_in_use is >= size_in_use on the host
+  but Eden's szone statistics report max 0.
+- Guest proof (BULKTEST3, warm, req ../fleet/test-requests/C304.md): PASS
+  2026-12-17, 12/12 probes matched, libsystem_malloc f96a209e overlaid on the
+  baseline-good (which still carries b92fc1c0; the first run against it failed
+  15 C294-corpus keys). msl2 SIGSEGV is the known obs-only case, host and guest
+  alike.
+
 ## C294 breadth 32 (successor of C288)
 - Probe tools/tests/C294-probe.c, goldens C294-probe{,.scribble,.guard-scribble,
   .nano-scribble,.guard-nano-scribble,.align-env-scribble-guard,

@@ -1,4 +1,5 @@
 ## 2026-12-17 - D18 gate PASS: macho-tools parity 2 (size in strict Denim, 93/93 checks proved; 47-case differential probe + host golden from two identical runs; warm PASS r1 1/1; Docs/compat/denim-tools.md updated)
+## 2026-12-17 - C304 gate PASS: libsystem_malloc breadth 33 (C294 corpus + 12 groups; 13 host goldens each from two identical runs; host --check-e against the Eden dylib PASS, no library change; warm PASS r1 12/12 after the baseline refresh)
 ## 2026-12-17 - C317 gate PASS: libsystem_kernel breadth 30 (3366 lines, 6 new groups; golden d22c4e69 from two identical host runs; probe-only, no library change; cold PASS r1 1/1)
 ## 2026-12-17 - C316 gate PASS: libsystem_info breadth 23 (82 checks; golden f04e68e0 from two identical host runs; probe-only, no library change; warm PASS r1 1/1)
 ## 2026-12-17 - C314 gate PASS: libxpc breadth 39 (409 cases, 91 new lines; xpc_connection now drops queued messages after cancel like the host; golden from two identical host runs; warm PASS r1 1/1)
