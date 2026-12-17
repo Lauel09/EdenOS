@@ -38,6 +38,15 @@ facts.
   QoS override on other threads, semaphore wait/timeout matrix, fork/exec
   inheritance, cancellation state machine and cancel points, thread stack
   sizes, naming/signal masks, misc SPI, remaining dlsym surface.
+- tools/tests/C303-probe.c: what C299 left unpinned - attr set/get matrices
+  and create-time effects, mutex protocol corners and cross-thread ownership,
+  rwlock recursion/fork/unlock edges, cond invalid timespecs and foreign-mutex
+  errors, once/key guard corners, 200-deep cleanup on pop and exit, nested
+  QoS overrides and role setters, semaphore O_EXCL/getvalue/EOVERFLOW/EINTR/
+  fork, fork children (rwlock held, pthread_exit, new thread, atfork,
+  POSIX_SPAWN_SETEXEC, pending cancel), cancellation state machine (self,
+  disabled, async, suspended, exit), stack size/guard/join edges, naming and
+  signal masks, misc SPI and the next dlsym tranche.
 
 ## Pinned facts (C262 host golden)
 - pthread_getname_np(main) is empty; setname with a >63 char name fails and
@@ -205,6 +214,48 @@ facts.
   locks; __pthread_self is not exported; __is_threaded and __unix_conforming
   are.
 
+## Pinned facts (C303 host golden)
+- attr: setdetachstate(2) is accepted and reads back 2; setscope(PROCESS) is
+  45 (ENOTSUP, scope stays 1); guardsize 0 round-trips; setcpupercent_np(10,0)
+  and (-1,0) are EINVAL; workinterval on a send right returns 0,
+  MACH_PORT_NULL is EINVAL. QoS attr class + positive relative priority reads
+  back 0/0, a negative one keeps class 17 with rp -3.
+- mutex: getprioceiling on a plain mutex is 0, on PRIO_PROTECT 20;
+  setprioceiling on a plain mutex returns old 0; worker trylock of a held
+  NORMAL and of an ERRORCHECK mutex is 16 (EBUSY); setpshared(0) is EINVAL
+  (stays 2); recursive mutex relocks and destroys fine.
+- rwlock: pshared 1 round-trips and locks read/write; after fork with the
+  parent holding the write lock the child's tryrdlock is EBUSY and its unlock
+  is 0; unlock by a non-owner thread is 22 (EINVAL).
+- cond: timedwait with a zero timespec and the mutex not held returns 60
+  (ETIMEDOUT); tv_nsec -1 and relative 1e9 are EINVAL; signal/broadcast with
+  no waiters are 0.
+- once/key: once under three threads runs once; key_create with a NULL
+  destructor is accepted (get returns NULL); setspecific on an invalid key is
+  EINVAL; key delete twice is EINVAL.
+- cleanup: 200 handlers run LIFO on pop(1) and on worker pthread_exit; a
+  cancel arriving during that cleanup runs 2 more (202 total).
+- sem: O_EXCL on an existing name is EEXIST; sem_getvalue is -1 here; a wait
+  interrupted by alarm is -1/EINTR; a fork child can post and wait on an
+  inherited semaphore; reopen after unlink is ENOENT.
+- fork: a write lock held by the parent is EBUSY-tryrdlock in the child and
+  unlockable there; a fork child can create and join a thread; atfork(NULL,
+  NULL, NULL) in a fork child is 0; posix_spawn with POSIX_SPAWN_SETEXEC
+  replaces the child.
+- cancel: async cancel while waiting on a semaphore runs the cleanup handler
+  and reports canceled; a suspended thread's cancel completes after resume
+  and is not reported canceled; a disabled thread's pending cancel is not
+  delivered by re-enable; settype(99)/setstate(99) are EINVAL and leave the
+  old value as -1.
+- stack: setstacksize(20000) is EINVAL yet create still succeeds and
+  get_stacksize_np reports 536576; a 2-page guard with a 2-page stack is
+  accepted; a custom stack is used with addr+size as its top.
+- QoS: nested overrides on self report the base class while active; the role
+  setters (fixedpriority, timeshare, alternate cluster/amx) return 0;
+  pthread_override_qos_class_end_np(NULL) crashes (pinned as
+  case.qos_endnull6.status=139).
+- dlsym: 39 names resolve on the host, 2 do not.
+
 ## Results
 - C166: 1012 checks, 0 diffs, no library change.
 - C262: 246 checks, 0 diffs, no library change (r1 195 checks and r2 246
@@ -221,3 +272,7 @@ facts.
   fleet/test-results/C299.md; r1 had one sem_open("") diff outside this
   library, probe changed). Facts above are from the C299 host golden
   7e049fc14e0d.
+- C303: 511 checks, 0 diffs, no library change (two warm PASS runs by
+  BULKTEST2 and BULKTEST in fleet/test-results/C303.md; r1's 7 diffs were
+  probe flaws - a qo6 worker print race and an ms6 cwd assumption). Facts
+  above are from the C303 host golden dbb51c41.
