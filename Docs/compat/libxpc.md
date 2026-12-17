@@ -1,6 +1,34 @@
 # libxpc - rolling breadth notes (CANON Phase 1)
 
-- Latest: C302, libxpc breadth 37 (2026-12-17). Probe
+- Latest: C308, libxpc breadth 38 (2026-12-17). Probe
+  tools/tests/C308-probe.c = C302 probe + 10 groups, 398 cases; golden
+  tools/tests/C308-probe.host.txt from two identical host runs; host-diff
+  PASS 776 case lines identical known=12; guest gate req-run PASS warm 776
+  known=12 (../fleet/test-results/C308.md; r1 first FAIL on a racy
+  audit-token read, fixed in the probe). No libxpc fix this round: the
+  dylib is the same source as C302's promoted 4047fad7.
+- New C308 groups pinned: RTLD_DEFAULT public (172 names) and SPI (34)
+  symbol sets (the only export difference is Eden's extra
+  xpc_mach_send_extract_right); dictionary mutation (overwrite under
+  another type, null object value, embedded-NUL key, fd object ownership);
+  array mutation (set_value at 0/3 on an empty array traps on the host;
+  append/set/null/pointer; per-getter trap matrix); data/shmem ownership (a
+  mapping survives the shmem object's release and stays writable;
+  dispatch_data ownership; xpc_data_get_bytes offset/len edges); connection
+  state after cancel (resume traps on the host, suspend/activate/
+  set-target-queue/set-event-handler/endpoint-create do not; send and a
+  sync reply give CONNECTION_INVALID; getters zero); reply ordering (5
+  pipelined replies in order, nested reply, a pending reply becomes
+  CONNECTION_INVALID on cancel); endpoint array/dictionary wire round trip
+  (compare 0, equal); embedded-NUL format/string/key corners; audit token
+  and entitlement queries after a handshake; error descriptions (copy is
+  equal-hash but not equal).
+- Known-line set 12: the 10 still-differing C302-era known lines (the
+  launchd-context lookup code, the C282/C290/C297 unsafe-input trap
+  families, the C302 sentinel-hash, wire-strnul, send-err2 and copy-sent
+  corners) plus the C308 export-set line and the host's
+  resume-after-cancel trap.
+- Earlier: C302, libxpc breadth 37 (2026-12-17). Probe
   tools/tests/C302-probe.c = C297 probe + 9 groups, 388 cases, 776 lines;
   golden tools/tests/C302-probe.host.txt from two identical host runs;
   host-diff PASS 776 case lines identical known=11; guest gate req-run
