@@ -1,0 +1,27 @@
+F173-CHECK reach-name-localhost-create PASS
+F173-INFO reach-name-localhost-flags 0x00030002
+F173-CHECK reach-name-localhost-flags PASS flags=0x00030002
+F173-CHECK reach-name-bogus-create PASS
+F173-INFO reach-name-bogus-flags 0x00000002
+F173-CHECK reach-name-bogus-flags PASS flags=0x00000002
+F173-CHECK reach-addr-127-create PASS
+F173-INFO reach-addr-127-flags 0x00030002
+F173-CHECK reach-addr-127-flags PASS flags=0x00030002
+F173-CHECK reach-name-null PASS
+F173-CHECK reach-addr-null PASS
+F173-CHECK reach-getflags-null PASS
+F173-CHECK store-create SKIP SCDynamicStoreCreate returned NULL, SCError=268435459
+F173-CHECK store-value-dns SKIP no store session
+F173-CHECK store-value-ipv4 SKIP no store session
+F173-CHECK store-value-unknown PASS
+F173-CHECK store-value-unknown-null-store PASS
+F173-INFO computer-name Siddharth’s Mac mini
+F173-CHECK computer-name PASS
+F173-CHECK computer-name-encoding PASS encoding=0
+F173-CHECK computer-name-null-store PASS
+F173-INFO local-host-name Siddharths-Mac-mini
+F173-CHECK local-host-name PASS
+F173-CHECK local-host-name-null-store PASS
+F173-INFO elapsed-ms 7
+F173-CHECK elapsed-under-2s PASS elapsed=7ms
+F173-RESULT PASS

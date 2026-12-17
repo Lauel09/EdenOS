@@ -1,0 +1,13 @@
+# SystemConfiguration
+
+- Staged: `SystemConfiguration.framework` in the arm64 sysroot, built from `Frameworks/SystemConfiguration/EdenSC.c` (self-contained subset) with the Apple-imported public headers.
+- Implemented: `SCError`/`SCErrorString`; `SCNetworkReachabilityCreateWithName`/`WithAddress`/`GetFlags`; `SCDynamicStoreCreate`; `SCDynamicStoreCopyValue` for `State:/Network/Global/DNS` and `State:/Network/Global/IPv4`; `SCDynamicStoreCopyComputerName`; `SCDynamicStoreCopyLocalHostName`.
+- Data sources: `getaddrinfo`, `getifaddrs`, `sysctl(PF_ROUTE NET_RT_DUMP)` routing table, `/etc/resolv.conf`, `gethostname`, and `/Library/Preferences/SystemConfiguration/preferences.plist` when present. `SysApps/configd` computes the same `State:/Network/Global/*` values from the same sources.
+- Difference (documented): values are computed in-process instead of asking configd, so `SCDynamicStoreCreate` succeeds even when configd is not running (macOS returns NULL with `kSCStatusNoStoreServer` then). `SCDynamicStoreCopyValue` still returns NULL with `kSCStatusNoStoreSession` for a NULL store.
+- Difference (documented): with no SystemConfiguration preferences, ComputerName and LocalHostName fall back to `gethostname` (LocalHostName is its first label).
+- Name reachability resolves via `getaddrinfo` in a helper thread capped at 250ms, so a slow/unreachable resolver cannot block `SCNetworkReachabilityGetFlags`; on timeout it uses Apple's optimistic rule (reachable iff an IPv4 default route exists).
+- Observed guest state (2026-12-17): net-mode guest has no IPv4 configuration - `ravyn-ipconfigd` logs `DHCP TX msg=1 failed errno=51 Network is unreachable`, `netstat -rn` shows loopback only. There, a bogus name reports flags 0x0 (correct: no route); the probe records this as SKIP with the reason, and a host golden PASS vs guest SKIP is reported as a documented environment difference, not a failure.
+- Portability: EdenSC.c is arch-neutral (BSD sockets, ifaddrs, sysctl); the Makefile picks the `aarch64-` or `x86_64-apple-darwin` triple from `TARGET_ARCH`.
+- Link identity: install name `/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration`, compatibility version 1.0.0, current 1385.0.7. Consumers linked against the SDK record compat 1.0.0 as a minimum and dyld enforces it (`Libraries/dyld/src/ImageLoader.cpp:747`), so the framework must not declare less.
+- Probe: `tools/tests/F173-scprobe.c`, host golden `tools/tests/F173-scprobe.host.txt`, build/stage `tools/tests/F173-build.sh`.
+- Gate: req-run F173 r1 PASS 2026-12-17 17:11 IST (4/4 probes, net-mode arm64 guest; framework 1179fe1a, probe 869778bf, golden fae489df), promoted into the arm64 sysroot.
