@@ -56,7 +56,8 @@ typedef enum : uint32_t {
  * buffer, so os_retain() dereferenced a NULL isa and faulted at CR2=0x20. */
 struct os_log_s {
     void* isa;                        /* offset 0: ObjC class (os_object isa) */
-    volatile uintptr_t os_obj_refcnt; /* offset 8: os_object refcount slot */
+    int volatile os_obj_ref_cnt;      /* offset 8: libdispatch OS_object refcount */
+    int volatile os_obj_xref_cnt;     /* offset 12: libdispatch OS_object external refcount */
     const char* subsystem;            /* reverse-DNS subsystem C string */
     const char* category;             /* category C string */
     uintptr_t sink_dest;              /* either int val or pointer */

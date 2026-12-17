@@ -36,6 +36,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <unistd.h>
 #include <string.h>
 #include <ctype.h>
@@ -70,9 +71,9 @@ extern void ravyn_syslog_legacy(int, const char*, ...) __asm__("_syslog");
 #include "init.h"
 
 
-struct os_log_s _os_log_default;
-struct os_log_s _os_log_disabled;
-struct os_log_s _os_log_null;
+struct os_log_s _os_log_default = { .os_obj_ref_cnt = INT_MAX, .os_obj_xref_cnt = INT_MAX };
+struct os_log_s _os_log_disabled = { .os_obj_ref_cnt = INT_MAX, .os_obj_xref_cnt = INT_MAX };
+struct os_log_s _os_log_null = { .os_obj_ref_cnt = INT_MAX, .os_obj_xref_cnt = INT_MAX };
 
 /* Apple models os_log_t as an Objective-C os_object (SDK: os/log.h
  * OS_OBJECT_DECL_SWIFT(os_log); os/object.h OS_OBJECT_USE_OBJC).  libdispatch
@@ -98,8 +99,14 @@ _os_log_create_class(void)
      * valid isa so os_retain()/os_release() are safe on them.  This runs the
      * first time a log is created, i.e. after the ObjC runtime is up. */
     _os_log_default.isa = os_log_cls;
+    _os_log_default.os_obj_ref_cnt = INT_MAX;
+    _os_log_default.os_obj_xref_cnt = INT_MAX;
     _os_log_disabled.isa = os_log_cls;
+    _os_log_disabled.os_obj_ref_cnt = INT_MAX;
+    _os_log_disabled.os_obj_xref_cnt = INT_MAX;
     _os_log_null.isa = os_log_cls;
+    _os_log_null.os_obj_ref_cnt = INT_MAX;
+    _os_log_null.os_obj_xref_cnt = INT_MAX;
 }
 
 static Class os_log_class(void)
@@ -138,9 +145,12 @@ os_log_create(const char* subsystem, const char* category)
         return (os_log_t)NULL;
     }
 
-    /* Real os_object: isa at offset 0, so os_retain() below (objc_retain)
-     * sees a valid class and does not fault on a NULL vtable. */
+    /* Real os_object: isa at offset 0, immortal refcounts (INT_MAX =
+     * _OS_OBJECT_GLOBAL_REFCNT) because log is permanently cached in
+     * registry and must never be freed by ARC/os_release(). */
     log->isa = cls;
+    log->os_obj_ref_cnt = INT_MAX;
+    log->os_obj_xref_cnt = INT_MAX;
 
     /* Keep the subsystem/category as C strings.  The previous code stored
      * CFStringRefs here but __os_log_impl printed them with %s, and the
@@ -154,7 +164,6 @@ os_log_create(const char* subsystem, const char* category)
 
     log->next = registry;
     registry = log;
-    os_retain(log);
     pthread_mutex_unlock(&registry_lock);
     return (os_log_t)log;
 }

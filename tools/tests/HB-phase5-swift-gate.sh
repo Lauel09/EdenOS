@@ -208,6 +208,7 @@ logged_in = False
 sent_cmds = False
 start = time.monotonic()
 done = False
+end_re = re.compile(r"SWIFT6_GATE_END_RC=(\d+)")
 
 try:
     while time.monotonic() - start < timeout:
@@ -223,13 +224,13 @@ try:
                 proc.stdin.write(b"root\n")
                 proc.stdin.flush()
                 time.sleep(0.5)
-            elif logged_in and not sent_cmds and ("# " in text[-200:] or "root@" in text[-200:] or "~#" in text[-200:]):
+            elif logged_in and not sent_cmds and ("root@localhost" in text[-200:] or "~ #" in text[-200:] or "~#" in text[-200:]):
                 sent_cmds = True
                 for c in guest_cmds:
                     proc.stdin.write((c + "\n").encode("utf-8"))
                     proc.stdin.flush()
                     time.sleep(0.3)
-            if "SWIFT6_GATE_END_RC=" in text:
+            if sent_cmds and end_re.search(text):
                 time.sleep(0.3)
                 done = True
                 break
