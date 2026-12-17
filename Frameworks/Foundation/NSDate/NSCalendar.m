@@ -185,6 +185,7 @@ static UCalendar *EdenCalOpen(NSString *identifier, NSTimeZone *timeZone, NSLoca
       case NSCalendarUnitWeekday: return NSMakeRange(1,7);
       case NSCalendarUnitQuarter: return NSMakeRange(1,4);
       case NSCalendarUnitWeekdayOrdinal: return NSMakeRange(1,4);
+      case NSCalendarUnitNanosecond: return NSMakeRange(0,1000000000);
       default: return NSMakeRange(0,0);
    }
 }
@@ -224,6 +225,8 @@ static UCalendar *EdenCalOpen(NSString *identifier, NSTimeZone *timeZone, NSLoca
     return NSMakeRange(1,leap?366:365);
    if(unit==NSCalendarUnitMonth && inUnit==NSCalendarUnitYear)
     return NSMakeRange(1,12);
+   if(unit==NSCalendarUnitYear && inUnit==NSCalendarUnitEra)
+    return NSMakeRange(1,144683); /* host-pinned, F168 survey ryEra */
    if(unit==NSCalendarUnitHour && inUnit==NSCalendarUnitDay)
     return NSMakeRange(0,24);
    if(unit==NSCalendarUnitMinute && inUnit==NSCalendarUnitHour)

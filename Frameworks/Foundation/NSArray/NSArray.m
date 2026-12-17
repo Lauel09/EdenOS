@@ -251,6 +251,10 @@ static void F134Diff(id *old, NSUInteger n, id *new, NSUInteger m,
    return objc_lookUpClass("NSArray");
 }
 
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
 -initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;

@@ -574,13 +574,13 @@ static void didChangeValueForKey(id object,NSString *key)  {
 
 static SEL selectorForKeyPathsForValuesAffecting(NSString *key){
    const char *prefix="keyPathsForValuesAffecting";
-   char keyCString[[key length]+1];
-   char buffer[strlen(prefix)+strlen(keyCString)+1];
+   const char *keyCString=[key UTF8String];
+   size_t prefixLength=strlen(prefix), keyLength=strlen(keyCString);
+   char buffer[prefixLength+keyLength+1];
 
-   [key getCString:keyCString];
-   keyCString[0]=toupper(keyCString[0]);
-   strcpy(buffer,prefix);
-   strcat(buffer,keyCString);
+   memcpy(buffer,prefix,prefixLength);
+   memcpy(buffer+prefixLength,keyCString,keyLength+1);
+   buffer[prefixLength]=toupper(buffer[prefixLength]);
 
    SEL       result=sel_getUid(buffer);
 

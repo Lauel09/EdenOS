@@ -15,7 +15,7 @@ typedef double NSTimeInterval;
 
 FOUNDATION_EXPORT const NSTimeInterval NSTimeIntervalSince1970;
 
-@interface NSDate : NSObject <NSCopying, NSCoding>
+@interface NSDate : NSObject <NSCopying, NSSecureCoding>
 
 + (NSTimeInterval)timeIntervalSinceReferenceDate;
 

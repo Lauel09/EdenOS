@@ -37,7 +37,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(NSAttributedString *)attributedStringForObjectValue:(id)object
    withDefaultAttributes:(NSDictionary *)attributes {
-   NSInvalidAbstractInvocation();
+   /* Host: returns nil instead of raising (F168 survey baseAttr). */
    return nil;
 }
 

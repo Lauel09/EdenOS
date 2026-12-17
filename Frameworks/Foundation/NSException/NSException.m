@@ -20,6 +20,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <objc/runtime.h>
 #include <objc/objc-exception.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 NSString * const NSGenericException=@"NSGenericException";
 NSString * const NSRangeException=@"NSRangeException";
@@ -178,6 +179,19 @@ id _NSRaiseException(id exception) {
 
 -(NSArray *)callStackReturnAddresses {
    return _callStack;
+}
+
+-(NSArray *)callStackSymbols {
+   /* Host: an exception that was never raised returns an empty array.
+      Addresses are formatted as hex; the guest libSystem has no
+      backtrace_symbols to symbolicate them. */
+   if(_callStack==nil)
+    return [NSArray array];
+   NSUInteger i,count=[_callStack count];
+   NSMutableArray *result=[NSMutableArray arrayWithCapacity:count];
+   for(i=0;i<count;i++)
+    [result addObject:[NSString stringWithFormat:@"0x%p", [[_callStack objectAtIndex:i] pointerValue]]];
+   return result;
 }
 
 @end

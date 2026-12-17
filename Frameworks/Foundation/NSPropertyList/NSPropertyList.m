@@ -88,9 +88,10 @@ static id W5CFToFoundation(CFTypeRef cf, BOOL mutableContainers, BOOL mutableLea
         CFIndex length = CFStringGetLength(string);
         UniChar *buffer = (UniChar *)calloc(length > 0 ? length : 1, sizeof(UniChar));
         CFStringGetCharacters(string, CFRangeMake(0, length), buffer);
-        /* Host probe: XML reads make strings mutable as soon as containers are
-           mutable; data only with MutableContainersAndLeaves. */
-        NSString *result = (mutableLeaves || mutableContainers)
+        /* Host-pinned (F168 survey mutLeaf/mut2Leaf): MutableContainers leaves
+           strings immutable; only MutableContainersAndLeaves makes them
+           mutable (same as data). */
+        NSString *result = mutableLeaves
             ? (NSString *)[NSMutableString stringWithCharacters:buffer length:length]
             : [NSString stringWithCharacters:buffer length:length];
         free(buffer);
@@ -279,9 +280,9 @@ static BOOL W5ValidOpenStepValue(id v);
       dictionary; XML and binary also accept number and date, never null. */
    if (format == NSPropertyListOpenStepFormat)
       return W5ValidOpenStepValue(propertyList);
-   if (format == NSPropertyListXMLFormat_v1_0 || format == NSPropertyListBinaryFormat_v1_0)
-      return W5ValidPlistValue(propertyList);
-   return NO;
+   /* Host-pinned (F168 survey validBadFmt): every other format value,
+      including unknown ones, validates with the XML/binary rules. */
+   return W5ValidPlistValue(propertyList);
 }
 
 +(NSData *)dataFromPropertyList:plist format:(NSPropertyListFormat)format errorDescription:(NSString **)errorDescriptionp {

@@ -81,6 +81,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 		// find operator selector (e.g. _kvo_operator_avg: for @avg)
 		SEL operatorSelector=NSSelectorFromString([NSString stringWithFormat:@"_kvo_operator_%@:", operator]);
 		if([operator isEqualToString:@"self"]) return self;
+		/* Host-pinned (F167 @sum golden): a bare @op without a dot parameter
+		   behaves like valueForKey:op for every operator but @count. */
+		if(parameter==nil && ![operator isEqualToString:@"count"])
+			return [self valueForKey:operator];
 		if(![self respondsToSelector:operatorSelector])
 			[NSException raise:NSInvalidArgumentException
 						format:@"[<%s %p> valueForKeyPath:]: this class does not implement the %@ operation.", class_getName([self class]), self, operator];

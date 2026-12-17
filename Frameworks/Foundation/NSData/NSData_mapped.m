@@ -16,6 +16,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
+-initWithMappedBytes:(void *)bytes length:(NSUInteger)length {
+   _bytes=bytes;
+   _length=length;
+   return self;
+}
+
 -(void)dealloc {
    if(_bytes!=NULL)
     [[NSPlatform currentPlatform] unmapAddress:_bytes length:_length];

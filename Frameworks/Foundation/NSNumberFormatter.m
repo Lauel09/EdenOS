@@ -1578,12 +1578,13 @@ static CFNumberRef _NFCreateCFNumber(NSNumber *number) {
    }
    if (_isLenient)
       _NFSetBoolProp(fmt, kCFNumberFormatterIsLenient, YES);
+   BOOL groupingOn = NO;
    {
       /* ICU 78 disables grouping in parsing when the pattern carries no
          grouping size; macOS accepts it (host probe: en_US_POSIX parse
          "1,234" is 1234). Formatting keeps the size unchanged. */
       CFTypeRef gused = CFNumberFormatterCopyProperty(fmt, kCFNumberFormatterUseGroupingSeparator);
-      BOOL groupingOn = gused != NULL && CFGetTypeID(gused) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)gused);
+      groupingOn = gused != NULL && CFGetTypeID(gused) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)gused);
       if (gused) CFRelease(gused);
       if (groupingOn) {
          CFTypeRef gsz = CFNumberFormatterCopyProperty(fmt, kCFNumberFormatterGroupingSize);
@@ -1597,27 +1598,55 @@ static CFNumberRef _NFCreateCFNumber(NSNumber *number) {
             _NFSetIntProp(fmt, kCFNumberFormatterGroupingSize, 3);
       }
    }
+   NSMutableCharacterSet *trimSet = [[NSCharacterSet whitespaceAndNewlineCharacterSet] mutableCopy];
+   [trimSet addCharactersInString:@"\u00a0\u2009\u202f"];
    CFRange range;
    range.location = 0;
    range.length = [string length];
    CFNumberRef cfNumber = CFNumberFormatterCreateNumberFromString(NULL, fmt, (CFStringRef)string, &range, 0);
-   CFRelease(fmt);
-   if (cfNumber == NULL) {
-      if (error != NULL) *error = invalidError;
-      return nil;
-   }
    NSUInteger consumed = (NSUInteger)(range.location + range.length);
+   BOOL leftover = NO;
    if (consumed <= [string length]) {
       NSString *rest = [string substringFromIndex:consumed];
-      NSMutableCharacterSet *trimSet = [[NSCharacterSet whitespaceAndNewlineCharacterSet] mutableCopy];
-      [trimSet addCharactersInString:@"\u00a0\u2009\u202f"];
       rest = [rest stringByTrimmingCharactersInSet:trimSet];
-      [trimSet release];
-      if ([rest length] > 0) {
-         CFRelease(cfNumber);
-         if (error != NULL) *error = invalidError;
-         return nil;
+      leftover = [rest length] > 0;
+   }
+   if (!_isLenient && groupingOn && (cfNumber == NULL || leftover)) {
+      /* ICU 78 accepts only the formatter's grouping separator when
+         parsing; macOS also accepts the locale's (host probe: grouping
+         "_" parses both "1,234.5" and "1_234.5", grouping off neither). */
+      CFTypeRef gsep = CFNumberFormatterCopyProperty(fmt, kCFNumberFormatterGroupingSeparator);
+      id lsep = [_locale objectForKey:NSLocaleGroupingSeparator];
+      if (gsep != NULL && lsep != nil && ![(NSString *)gsep isEqual:lsep]) {
+         _NFSetStrProp(fmt, kCFNumberFormatterGroupingSeparator, (NSString *)lsep);
+         CFRange range2;
+         range2.location = 0;
+         range2.length = [string length];
+         CFNumberRef cf2 = CFNumberFormatterCreateNumberFromString(NULL, fmt, (CFStringRef)string, &range2, 0);
+         NSUInteger consumed2 = (NSUInteger)(range2.location + range2.length);
+         BOOL leftover2 = YES;
+         if (cf2 != NULL && consumed2 <= [string length]) {
+            NSString *rest2 = [string substringFromIndex:consumed2];
+            rest2 = [rest2 stringByTrimmingCharactersInSet:trimSet];
+            leftover2 = [rest2 length] > 0;
+         }
+         if (cf2 != NULL && !leftover2) {
+            if (cfNumber != NULL) CFRelease(cfNumber);
+            cfNumber = cf2;
+            range = range2;
+            leftover = NO;
+         } else if (cf2 != NULL) {
+            CFRelease(cf2);
+         }
       }
+      if (gsep != NULL) CFRelease(gsep);
+   }
+   [trimSet release];
+   CFRelease(fmt);
+   if (cfNumber == NULL || leftover) {
+      if (cfNumber != NULL) CFRelease(cfNumber);
+      if (error != NULL) *error = invalidError;
+      return nil;
    }
    NSNumber *result = nil;
    CFNumberType type = CFNumberGetType(cfNumber);

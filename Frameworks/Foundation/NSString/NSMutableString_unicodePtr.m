@@ -74,7 +74,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSUInteger i,loc=range.location;
 
    if(NSMaxRange(range)>_length){
-    NSRaiseException(NSRangeException,self,_cmd,@"range %@ beyond length %d",
+    /* Host-pinned (F168 survey mutStrRange): NSInvalidArgumentException. */
+    NSRaiseException(NSInvalidArgumentException,self,_cmd,@"range %@ beyond length %d",
      NSStringFromRange(range),[self length]);
    }
 

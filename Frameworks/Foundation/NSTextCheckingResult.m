@@ -47,9 +47,11 @@
 -(NSRange)rangeAtIndex:(NSUInteger)idx {
    if(idx==0)
       return _range;
-   if(idx<_rangeCount)
-      return _ranges[idx];
-   return NSMakeRange(NSNotFound,0);
+   if(idx>=_rangeCount)
+      [NSException raise:NSInvalidArgumentException format:
+          @"*** -[%@ rangeAtIndex:]: index %lu out of bounds (%lu)",
+          [self class], (unsigned long)idx, (unsigned long)(_rangeCount>0?_rangeCount:1)];
+   return _ranges[idx];
 }
 
 +(NSTextCheckingResult *)addressCheckingResultWithRange:(NSRange)range components:(NSDictionary *)components {

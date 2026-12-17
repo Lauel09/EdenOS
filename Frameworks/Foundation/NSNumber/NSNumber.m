@@ -128,6 +128,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return objc_lookUpClass("NSNumber");
 }
 
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
 -initWithCoder:(NSCoder *)coder {
    char *type;
 

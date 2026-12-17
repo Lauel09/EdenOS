@@ -11,7 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSArray, NSDictionary, NSString, NSPredicate;
 
-@interface NSSet : NSObject <NSCoding, NSCopying, NSMutableCopying, NSFastEnumeration>
+@interface NSSet : NSObject <NSSecureCoding, NSCopying, NSMutableCopying, NSFastEnumeration>
 
 - initWithObjects:(id *)objects count:(NSUInteger)count;
 - initWithArray:(NSArray *)array;

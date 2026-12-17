@@ -92,7 +92,19 @@ static int descriptorForPath(NSString *path,int modes){
         }
         return fd;
     } else {
-        return open([path fileSystemRepresentation], modes, FOUNDATION_FILE_MODE);
+        int fd = open([path fileSystemRepresentation], modes, FOUNDATION_FILE_MODE);
+
+        if (fd != -1) {
+            struct stat st;
+
+            /* Host: a directory is not a file handle. */
+            if (fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) {
+                close(fd);
+                errno = EISDIR;
+                return -1;
+            }
+        }
+        return fd;
     }
 }
 
@@ -239,6 +251,9 @@ CONFORMING TO
 
 // private method for NSTask... this method is actually exposed in OSX 10.2.
 - (int)fileDescriptor {
+    if (_fileDescriptor == -1)
+        NSRaiseException(NSFileHandleOperationException, self, _cmd,
+                         @"file descriptor is closed");
     return _fileDescriptor;
 }
 

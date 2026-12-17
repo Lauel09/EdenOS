@@ -46,6 +46,7 @@ FOUNDATION_EXPORT NSString *const NSInconsistentArchiveException;
 - (NSDictionary *)userInfo;
 
 - (NSArray *)callStackReturnAddresses;
+- (NSArray *)callStackSymbols;
 
 @end
 

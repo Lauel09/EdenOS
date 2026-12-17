@@ -477,6 +477,10 @@ extern unichar *NSBytesToUnicode(const char *, NSUInteger, NSStringEncoding,
    return objc_lookUpClass("NSString");
 }
 
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
 -initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;

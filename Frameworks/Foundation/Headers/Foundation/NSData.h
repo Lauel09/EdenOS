@@ -36,7 +36,7 @@ enum {
 };
 typedef NSUInteger NSDataSearchOptions;
 
-@interface NSData : NSObject <NSCopying, NSMutableCopying, NSCoding>
+@interface NSData : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>
 
 - initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length freeWhenDone:(BOOL)freeWhenDone;
 - initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length;

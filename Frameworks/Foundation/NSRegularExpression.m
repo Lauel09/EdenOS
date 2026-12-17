@@ -105,9 +105,10 @@ static int32_t A8ICUOptions(NSRegularExpressionOptions options) {
     NSUInteger i, length = [string length];
     for (i = 0; i < length; i++) {
         unichar c = [string characterAtIndex:i];
+        /* Host-pinned set: ] is not escaped (F168 survey escaped). */
         if (c == '\\' || c == '.' || c == '^' || c == '$' || c == '|' ||
             c == '?' || c == '*' || c == '+' || c == '(' || c == ')' ||
-            c == '[' || c == ']' || c == '{' || c == '}')
+            c == '[' || c == '{' || c == '}')
             [result appendString:@"\\"];
         [result appendFormat:@"%C", c];
     }

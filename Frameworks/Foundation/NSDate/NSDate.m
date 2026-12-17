@@ -118,6 +118,10 @@ const NSTimeInterval NSTimeIntervalSince1970 = (NSTimeInterval)978307200.0;
     [coder encodeValueOfObjCType:@encode(NSTimeInterval) at:&interval];
 }
 
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
 -initWithCoder:(NSCoder *)coder {
    NSTimeInterval interval=0;
    

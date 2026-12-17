@@ -444,6 +444,9 @@ NSString *const NSUndefinedKeyException = @"NSUnknownKeyException";
 - (id)valueForKeyPath:(NSString*)keyPath {
 
    NSString* firstPart=nil, *rest=nil;
+   /* Host-pinned (F168 survey kvcNilPath): nil key path is an invalid argument. */
+   if(keyPath==nil)
+    [NSException raise:NSInvalidArgumentException format:@"[<%s %p> valueForKeyPath:]: nil key path", class_getName(object_getClass(self)), self];
    [keyPath _KVC_partBeforeDot:&firstPart afterDot:&rest];
 
 	if(rest) {
@@ -457,6 +460,9 @@ NSString *const NSUndefinedKeyException = @"NSUnknownKeyException";
 -(void)setValue:(id)value forKeyPath:(NSString *)keyPath {
 
    NSString* firstPart=nil, *rest=nil;
+   /* Host-pinned (F168 nilpath probe): nil key path is an invalid argument. */
+   if(keyPath==nil)
+    [NSException raise:NSInvalidArgumentException format:@"[<%s %p> setValue:forKeyPath:]: nil key path", class_getName(object_getClass(self)), self];
    [keyPath _KVC_partBeforeDot:&firstPart afterDot:&rest];
 
 	if(rest) {

@@ -637,6 +637,10 @@ static BOOL scanURL(urlScanner *scanner,NSURL *url){
    return [self retain];
 }
 
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
 -initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;

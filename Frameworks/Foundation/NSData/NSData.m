@@ -28,6 +28,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import "NSString_cString.h"
 #import "NSData_concrete.h"
+#import "NSData_mapped.h"
+#include <errno.h>
 
 @implementation NSData
 
@@ -74,17 +76,30 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    if (options&NSUncachedRead)
     NSLog(@"-[%@ %s] option NSUncachedRead currently ignored.",[self class],sel_getName(_cmd));
 
-   if (options&NSMappedRead)
+   if (options&NSMappedRead) {
     bytes=[[NSPlatform currentPlatform] mapContentsOfFile:path length:&length];
-   else
-    bytes=NSPlatformContentsOfFile(path,&length);
+    if (bytes!=NULL) {
+     /* NSData_mapped munmaps on dealloc; NSData_concrete would free() it. */
+     NSData_mapped *result=[[NSData_mapped alloc] initWithMappedBytes:bytes length:length];
+     [self dealloc];
+     return result;
+    }
+    /* Mapping failed (or empty file): fall back to a plain read. */
+   }
+   bytes=NSPlatformContentsOfFile(path,&length);
 
    if(bytes==NULL){
 
     if(errorp!=NULL){
-     NSDictionary *userInfo=[NSDictionary dictionaryWithObject:[NSString stringWithFormat:@"Could not open file %@", path] forKey:NSLocalizedDescriptionKey];
+     int err=errno;
+     /* Host-pinned (F168 survey): missing file 260, directory/other 256,
+        unreadable 257, all in NSCocoaErrorDomain. */
+     NSInteger code=(err==ENOENT) ? 260 : ((err==EACCES || err==EPERM) ? 257 : 256);
+     NSDictionary *userInfo=[NSDictionary dictionaryWithObjectsAndKeys:
+        [NSString stringWithFormat:@"Could not open file %@", path], NSLocalizedDescriptionKey,
+        path, NSFilePathErrorKey, nil];
 
-     *errorp=[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCannotOpenFile userInfo:userInfo];
+     *errorp=[NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:userInfo];
     }
 
     [self dealloc];
@@ -136,6 +151,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(Class)classForCoder {
    return [NSData class];
+}
+
++ (BOOL)supportsSecureCoding {
+   return YES;
 }
 
 -initWithCoder:(NSCoder *)coder {
@@ -330,7 +349,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(BOOL)writeToFile:(NSString *)path options:(NSUInteger)options error:(NSError **)errorp {
-   return [[NSPlatform currentPlatform] writeContentsOfFile:path bytes:[self bytes] length:[self length] options:options error:errorp];
+   BOOL result=[[NSPlatform currentPlatform] writeContentsOfFile:path bytes:[self bytes] length:[self length] options:options error:errorp];
+
+   /* Host-pinned (F168 survey): a missing parent directory reports
+      NSCocoaErrorDomain/NSFileNoSuchFileError, not the POSIX error. */
+   if (!result && errorp!=NULL && *errorp!=NULL &&
+       [[*errorp domain] isEqualToString:NSPOSIXErrorDomain] && [*errorp code]==ENOENT)
+    *errorp=[NSError errorWithDomain:NSCocoaErrorDomain code:4 userInfo:[*errorp userInfo]];
+   return result;
 }
 
 -(BOOL)writeToURL:(NSURL *)url options:(NSUInteger)options error:(NSError **)errorp {

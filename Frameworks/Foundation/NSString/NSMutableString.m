@@ -125,7 +125,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)deleteCharactersInRange:(NSRange)range {
    if(NSMaxRange(range)>[self length]){
-    NSRaiseException(NSRangeException,self,_cmd,@"range %@ beyond length %d",
+    /* Host-pinned (F168 survey mutStrDelete): NSInvalidArgumentException. */
+    NSRaiseException(NSInvalidArgumentException,self,_cmd,@"range %@ beyond length %d",
      NSStringFromRange(range),[self length]);
    }
     
@@ -136,7 +137,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSRange range={index,0};
 
    if(index>[self length]){
-    NSRaiseException(NSRangeException,self,_cmd,@"index %d beyond length %d",
+    /* Host-pinned (F168 survey mutStrInsert): NSInvalidArgumentException. */
+    NSRaiseException(NSInvalidArgumentException,self,_cmd,@"index %d beyond length %d",
      index,[self length]);
    }
 

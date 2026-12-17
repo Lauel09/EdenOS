@@ -460,6 +460,10 @@ NSString *NSStringFromMapTable(NSMapTable *table){
     return [self mapTableWithWeakToWeakObjects];
 }
 
+-(id)copyWithZone:(NSZone *)zone {
+   return NSCopyMapTableWithZone(self,zone);
+}
+
 -(void)dealloc {
    NSFreeMapTable(self);
    return;

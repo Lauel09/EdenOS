@@ -13,7 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSString, NSDictionary, NSPredicate, NSIndexSet, NSURL, HIDEvent, NSData, NSError;
 
-@interface NSArray <HIDEvent> : NSObject <NSCopying, NSMutableCopying, NSCoding, NSFastEnumeration>
+@interface NSArray <HIDEvent> : NSObject <NSCopying, NSMutableCopying, NSSecureCoding, NSFastEnumeration>
 
 - initWithArray:(NSArray *)array;
 - initWithArray:(NSArray *)array copyItems:(BOOL)copyItems;

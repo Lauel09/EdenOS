@@ -176,6 +176,13 @@ static inline int integerFromCFUID(id object){
 static BOOL NSObjectGraphInClasses(id object, NSSet *classes) {
    if (object == nil)
       return YES;
+   /* Host-pinned (F168 survey secBack): secure-only decoding refuses classes
+      that do not conform to NSSecureCoding or do not support it. */
+   Class cls = [object class];
+   if (![cls conformsToProtocol:@protocol(NSSecureCoding)] ||
+       ![cls respondsToSelector:@selector(supportsSecureCoding)] ||
+       ![cls supportsSecureCoding])
+      return NO;
    BOOL allowed = NO;
    for (Class cls in classes)
       if ([object isKindOfClass:cls]) { allowed = YES; break; }
