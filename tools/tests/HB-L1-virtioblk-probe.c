@@ -181,12 +181,12 @@ struct worker_arg {
 };
 
 #define NUM_THREADS   4
-#define SEQ_MB_PER_TH 16
-#define RND_MB_PER_TH 12
 #define SEQ_CHUNK     (256 * 1024)
 #define RND_BLOCK     (16 * 1024)
 #define DURABLE_COUNT 8
-#define DURABLE_MB    2
+static int g_seq_mb = 16;
+static int g_rnd_mb = 12;
+static int g_durable_mb = 4;
 
 static void *stress_worker(void *vp) {
     struct worker_arg *a = (struct worker_arg *)vp;
@@ -199,8 +199,8 @@ static void *stress_worker(void *vp) {
     uint8_t *rbuf = malloc(SEQ_CHUNK);
     if (!wbuf || !rbuf) { close(fd); a->err = ENOMEM; return NULL; }
 
-    /* Sequential write: SEQ_MB_PER_TH MB */
-    size_t seq_chunks = (SEQ_MB_PER_TH * 1024 * 1024) / SEQ_CHUNK;
+    /* Sequential write: g_seq_mb MB */
+    size_t seq_chunks = ((size_t)g_seq_mb * 1024 * 1024) / SEQ_CHUNK;
     double t0 = now_sec();
     for (size_t c = 0; c < seq_chunks; c++) {
         fill_pattern(wbuf, SEQ_CHUNK, ((uint64_t)a->id << 32) | c);
@@ -218,9 +218,9 @@ static void *stress_worker(void *vp) {
     }
     a->seq_read_s = now_sec() - t0;
 
-    /* Random R/W across file: RND_MB_PER_TH MB in 16KB blocks */
-    size_t total_blocks = (SEQ_MB_PER_TH * 1024 * 1024) / RND_BLOCK;
-    size_t rnd_ops = (RND_MB_PER_TH * 1024 * 1024) / RND_BLOCK;
+    /* Random R/W across file: g_rnd_mb MB in 16KB blocks */
+    size_t total_blocks = ((size_t)g_seq_mb * 1024 * 1024) / RND_BLOCK;
+    size_t rnd_ops = ((size_t)g_rnd_mb * 1024 * 1024) / RND_BLOCK;
     uint64_t rng = 0x123456789abcdef0ULL ^ ((uint64_t)a->id * 0x9e3779b9ULL);
     t0 = now_sec();
     for (size_t op = 0; op < rnd_ops; op++) {
@@ -235,7 +235,7 @@ static void *stress_worker(void *vp) {
     }
     if (fcntl(fd, F_FULLFSYNC) != 0) { a->err = errno; goto out; }
     a->rand_rw_s = now_sec() - t0;
-    a->total_bytes = (uint64_t)(SEQ_MB_PER_TH + RND_MB_PER_TH) * 1024ULL * 1024ULL;
+    a->total_bytes = (uint64_t)(g_seq_mb + g_rnd_mb) * 1024ULL * 1024ULL;
 
 out:
     free(wbuf);
@@ -370,8 +370,8 @@ static int run_stress(void) {
         total_b += args[i].total_bytes;
     }
     double wall = now_sec() - wall0;
-    double seq_mb = (double)(NUM_THREADS * SEQ_MB_PER_TH);
-    double rnd_mb = (double)(NUM_THREADS * RND_MB_PER_TH);
+    double seq_mb = (double)(NUM_THREADS * g_seq_mb);
+    double rnd_mb = (double)(NUM_THREADS * g_rnd_mb);
     printf("VBLK-THROUGHPUT seq_write_MBs=%.2f seq_read_MBs=%.2f rand_rw_MBs=%.2f total_MB=%.1f wall_s=%.2f\n",
            seq_mb / (max_sw > 0.001 ? max_sw : 0.001),
            seq_mb / (max_sr > 0.001 ? max_sr : 0.001),
@@ -390,7 +390,7 @@ static int run_stress(void) {
         snprintf(path, sizeof(path), "/var/tmp/vblk_durable_%d.bin", i);
         int fd = open(path, O_CREAT | O_RDWR | O_TRUNC, 0644);
         if (fd < 0) { printf("VBLK-FAIL durable open %d\n", errno); return 1; }
-        size_t chunks = (DURABLE_MB * 1024 * 1024) / SEQ_CHUNK;
+        size_t chunks = ((size_t)g_durable_mb * 1024 * 1024) / SEQ_CHUNK;
         for (size_t c = 0; c < chunks; c++) {
             fill_pattern(buf, SEQ_CHUNK, 0xCAFE0000ULL | ((uint64_t)i << 16) | c);
             if (write_all(fd, buf, SEQ_CHUNK) != 0) { printf("VBLK-FAIL durable write %d\n", errno); return 1; }
@@ -417,8 +417,9 @@ static int run_stress(void) {
         (void)fcntl(dfd, F_FULLFSYNC);
         close(dfd);
     }
-    printf("VBLK-STRESS-PASS total_committed_MB=%d\n",
-           NUM_THREADS * (SEQ_MB_PER_TH + RND_MB_PER_TH) + DURABLE_COUNT * DURABLE_MB);
+    printf("VBLK-STRESS-PASS total_committed_MB=%d durable_MB=%d\n",
+           NUM_THREADS * (g_seq_mb + g_rnd_mb) + DURABLE_COUNT * g_durable_mb,
+           DURABLE_COUNT * g_durable_mb);
     printf("VBLK-READY-FOR-HARD-RESET\n");
     fflush(stdout);
 
@@ -472,8 +473,18 @@ static int run_verify(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 2) { fprintf(stderr, "usage: %s stress|verify\n", argv[0]); return 2; }
-    if (strcmp(argv[1], "stress") == 0) return run_stress();
+    if (argc < 2) { fprintf(stderr, "usage: %s stress [seq_mb rnd_mb durable_mb]|verify\n", argv[0]); return 2; }
+    if (strcmp(argv[1], "stress") == 0) {
+        if (argc >= 5) {
+            g_seq_mb = atoi(argv[2]);
+            g_rnd_mb = atoi(argv[3]);
+            g_durable_mb = atoi(argv[4]);
+            if (g_seq_mb < 1) g_seq_mb = 1;
+            if (g_rnd_mb < 1) g_rnd_mb = 1;
+            if (g_durable_mb < 1) g_durable_mb = 4;
+        }
+        return run_stress();
+    }
     if (strcmp(argv[1], "verify") == 0) return run_verify();
     fprintf(stderr, "unknown mode: %s\n", argv[1]);
     return 2;

@@ -112,7 +112,7 @@ private:
         IOReturn            status;
     };
 
-    int      allocSlotLocked();
+    int      allocSlotLocked(bool forFlush = false);
     unsigned buildDataEntries(IOMemoryDescriptor *buffer, UInt64 offset, UInt64 length,
                               bool deviceWrites, VirtIOChainEntry *entries,
                               unsigned maxData, bool *outTooMany);
@@ -138,6 +138,7 @@ private:
     thread_t                fPollThread;
     bool                    fPollThreadRunning;
     bool                    fUseInterrupts;
+    bool                    fUseMsix;
     bool                    fStopping;
 
     IOBufferMemoryDescriptor *fReqBuf;
@@ -149,10 +150,12 @@ private:
     ReqSlot             fSlots[kMaxSlots];
     int16_t             fDescToSlot[kMaxQueueSize];
     unsigned            fNumSlots;
+    int                 fFlushSlotIdx;
     unsigned            fNextSlotHint;
     uint32_t            fInFlightCount;
     uint32_t            fFlushWaiters;
     bool                fFlushPending;
+    bool                fFlushActive;
 
     IOVirtIOBlockDisk  *fDisk;
     UInt64              fBlockCount;   // in fBlockSize units

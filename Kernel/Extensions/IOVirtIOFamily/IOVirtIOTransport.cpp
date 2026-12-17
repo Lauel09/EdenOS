@@ -124,7 +124,7 @@ static IOMemoryMap *mapBar(IOPCIDevice *pci, uint8_t bar)
                 (IOPhysicalAddress)base, (IOByteCount)size,
                 kIODirectionNone | kIOMemoryMapperNone);
             if (desc) {
-                map = desc->map(kIOMapAnywhere);
+                map = desc->map(kIOMapAnywhere | kIOMapInhibitCache);
                 desc->release();
             }
         }
@@ -188,20 +188,30 @@ IOVirtIOTransport::attach(IOPCIDevice *pci)
             IOLog("IOVirtIOTransport: failed to map BAR%u for cap type=%u\n", bar, cfgType);
             continue;
         }
+        if (off >= map->getLength()) {
+            IOLog("IOVirtIOTransport: cap type=%u offset 0x%x exceeds BAR%u length 0x%llx\n",
+                  cfgType, off, bar, (unsigned long long)map->getLength());
+            map->release();
+            continue;
+        }
         volatile uint8_t *base_va = (volatile uint8_t *)map->getVirtualAddress() + off;
 
         switch (cfgType) {
         case VIRTIO_PCI_CAP_COMMON_CFG:
+            if (fCommonCfgMap) { map->release(); break; }
             fCommonCfgMap = map; fCommonCfg = base_va;
             break;
         case VIRTIO_PCI_CAP_NOTIFY_CFG:
+            if (fNotifyCfgMap) { map->release(); break; }
             fNotifyCfgMap = map; fNotifyCfg = base_va;
             fNotifyOffMultiplier = pci->configRead32((UInt8)(base + kCapNotifyMult));
             break;
         case VIRTIO_PCI_CAP_ISR_CFG:
+            if (fIsrCfgMap) { map->release(); break; }
             fIsrCfgMap = map; fIsrCfg = base_va;
             break;
         case VIRTIO_PCI_CAP_DEVICE_CFG:
+            if (fDeviceCfgMap) { map->release(); break; }
             fDeviceCfgMap = map; fDeviceCfg = base_va;
             break;
         default:
@@ -306,6 +316,7 @@ IOVirtIOTransport::setDriverOk()
 {
     uint8_t status = r8(fCommonCfg + kCommonDeviceStatus);
     w8(fCommonCfg + kCommonDeviceStatus, status | VIRTIO_STATUS_DRIVER_OK);
+    OSSynchronizeIO();
 }
 
 bool
@@ -387,11 +398,13 @@ IOVirtIOTransport::initQueue(VirtQueue *vq, uint16_t index, uint16_t size)
     bzero(vq->used, usedBytes);
     __sync_synchronize();
 
-    IOByteCount segLen = 0;
-    uint64_t descPhys  = vq->descMem->getPhysicalSegment(0, &segLen, 0);
-    uint64_t availPhys = vq->availMem->getPhysicalSegment(0, &segLen, 0);
-    uint64_t usedPhys  = vq->usedMem->getPhysicalSegment(0, &segLen, 0);
-    if (!descPhys || !availPhys || !usedPhys) {
+    IOByteCount descSegLen = 0, availSegLen = 0, usedSegLen = 0;
+    uint64_t descPhys  = vq->descMem->getPhysicalSegment(0, &descSegLen, 0);
+    uint64_t availPhys = vq->availMem->getPhysicalSegment(0, &availSegLen, 0);
+    uint64_t usedPhys  = vq->usedMem->getPhysicalSegment(0, &usedSegLen, 0);
+    if (!descPhys || descSegLen < descBytes ||
+        !availPhys || availSegLen < availBytes ||
+        !usedPhys || usedSegLen < usedBytes) {
         freeQueue(vq);
         return false;
     }
@@ -540,8 +553,8 @@ IOVirtIOTransport::pollForCompletion(VirtQueue *vq, unsigned timeoutMs, uint32_t
         // milliseconds per request. Sleep in 100 us slices on the precise timer instead
         uint64_t waitedUs = 0;
         while (uh->idx == vq->lastUsedIdx) {
-            delay_for_interval(100, kMicrosecondScale);
-            waitedUs += 100;
+            IOSleep(1);
+            waitedUs += 1000;
             if (waitedUs >= (uint64_t)timeoutMs * 1000) {
                 vq->stalled = true; // resynced by the next addDescChain
                 return false;
@@ -627,7 +640,10 @@ IOVirtIOTransport::freeDescChain(VirtQueue *vq, uint16_t head)
     desc[d].flags = 0;
     desc[d].next = vq->freeHead;
     vq->freeHead = head;
-    vq->numFree = (uint16_t)(vq->numFree + n);
+    if ((unsigned)vq->numFree + n <= vq->queueSize)
+        vq->numFree = (uint16_t)(vq->numFree + n);
+    else
+        vq->numFree = vq->queueSize;
 }
 
 bool

@@ -148,6 +148,7 @@ IOVirtIOBlock::start(IOService *provider)
     fNumSlots = fQueue.queueSize / 3;
     if (fNumSlots == 0) fNumSlots = 1;
     if (fNumSlots > kMaxSlots) fNumSlots = kMaxSlots;
+    fFlushSlotIdx = (fNumSlots >= 2) ? (int)(fNumSlots - 1) : -1;
 
     bzero(fSlots, sizeof(fSlots));
     for (unsigned i = 0; i < kMaxQueueSize; i++)
@@ -156,6 +157,8 @@ IOVirtIOBlock::start(IOService *provider)
     fInFlightCount = 0;
     fFlushWaiters  = 0;
     fFlushPending  = false;
+    fFlushActive   = false;
+    fUseMsix       = false;
     fStopping      = false;
 
     // Contiguous cacheline-isolated request header/status pool for all in-flight slots.
@@ -260,6 +263,7 @@ IOVirtIOBlock::stop(IOService *provider)
         fStopping = true;
         IOLockWakeup(fLock, &fSlots, false);
         IOLockWakeup(fLock, &fInFlightCount, false);
+        IOLockWakeup(fLock, &fFlushActive, false);
         uint64_t deadline;
         clock_interval_to_deadline(2000, kMillisecondScale, &deadline);
         while (fInFlightCount > 0 || fPollThreadRunning) {
@@ -322,33 +326,60 @@ IOVirtIOBlock::free()
 bool
 IOVirtIOBlock::setupInterrupt()
 {
-    int type = 0;
+    int chosenIdx = -1;
+    bool chosenMsix = false;
 
-    if (fPCIDevice->getInterruptType(0, &type) != kIOReturnSuccess)
+    // Scan PCI interrupt indices: prefer legacy INTx when available; fall back
+    // to MSI-X with explicit VirtIO queue vector routing.
+    for (int idx = 0; idx < 8; idx++) {
+        int type = 0;
+        if (fPCIDevice->getInterruptType(idx, &type) != kIOReturnSuccess)
+            continue;
+        if (!(type & kIOInterruptTypePCIMessaged)) {
+            chosenIdx = idx;
+            chosenMsix = false;
+            break;
+        }
+        if (chosenIdx < 0) {
+            chosenIdx = idx;
+            chosenMsix = true;
+        }
+    }
+    if (chosenIdx < 0)
         return false;
+
+    if (chosenMsix) {
+        if (!fTransport.setMsixVectors(&fQueue, 0, IOVirtIOTransport::kNoVector))
+            return false;
+    }
 
     fWorkLoop = IOWorkLoop::workLoop();
     if (!fWorkLoop)
         return false;
     fInterruptSource = IOInterruptEventSource::interruptEventSource(this,
         OSMemberFunctionCast(IOInterruptEventAction, this, &IOVirtIOBlock::interruptOccurred),
-        fPCIDevice, 0);
+        fPCIDevice, chosenIdx);
     if (!fInterruptSource || fWorkLoop->addEventSource(fInterruptSource) != kIOReturnSuccess) {
         OSSafeReleaseNULL(fInterruptSource);
         return false;
     }
     fInterruptSource->enable();
     fUseInterrupts = true;
+    fUseMsix = chosenMsix;
     return true;
 }
 
 void
 IOVirtIOBlock::interruptOccurred(IOInterruptEventSource *, int)
 {
-    // Reading ISR acknowledges and deasserts the level-triggered INTx line.
-    uint8_t isr = fTransport.readIsr();
-    if (!(isr & 1) && !fTransport.hasCompleted(&fQueue))
+    if (!fUseMsix) {
+        // Reading ISR acknowledges and deasserts the level-triggered INTx line.
+        uint8_t isr = fTransport.readIsr();
+        if (!(isr & 1) && !fTransport.hasCompleted(&fQueue))
+            return;
+    } else if (!fTransport.hasCompleted(&fQueue)) {
         return;
+    }
     drainCompletions();
 }
 
@@ -380,7 +411,7 @@ IOVirtIOBlock::pollLoop()
             }
         } else {
             IOLockUnlock(fLock);
-            delay_for_interval(20, kMicrosecondScale);
+            IODelay(20);
             IOLockLock(fLock);
         }
     }
@@ -390,10 +421,10 @@ IOVirtIOBlock::pollLoop()
 }
 
 int
-IOVirtIOBlock::allocSlotLocked()
+IOVirtIOBlock::allocSlotLocked(bool forFlush)
 {
-    for (unsigned n = 0; n < fNumSlots; n++) {
-        unsigned idx = (fNextSlotHint + n) % fNumSlots;
+    if (forFlush && fFlushSlotIdx >= 0) {
+        unsigned idx = (unsigned)fFlushSlotIdx;
         if (!fSlots[idx].inUse) {
             fSlots[idx].inUse    = true;
             fSlots[idx].done     = false;
@@ -401,7 +432,24 @@ IOVirtIOBlock::allocSlotLocked()
             fSlots[idx].timedOut = false;
             fSlots[idx].result   = kIOReturnIOError;
             fSlots[idx].buffer   = NULL;
-            fNextSlotHint = (idx + 1) % fNumSlots;
+            return (int)idx;
+        }
+        return -1;
+    }
+
+    unsigned ioSlots = (fFlushSlotIdx >= 0) ? (unsigned)fFlushSlotIdx : fNumSlots;
+    if (ioSlots == 0)
+        return -1;
+    for (unsigned n = 0; n < ioSlots; n++) {
+        unsigned idx = (fNextSlotHint + n) % ioSlots;
+        if (!fSlots[idx].inUse) {
+            fSlots[idx].inUse    = true;
+            fSlots[idx].done     = false;
+            fSlots[idx].async    = false;
+            fSlots[idx].timedOut = false;
+            fSlots[idx].result   = kIOReturnIOError;
+            fSlots[idx].buffer   = NULL;
+            fNextSlotHint = (idx + 1) % ioSlots;
             return (int)idx;
         }
     }
@@ -489,15 +537,17 @@ IOVirtIOBlock::drainCompletions()
 {
     CompletedAsync batch[kCompleteBatch];
     unsigned doneCount;
+    bool more;
 
     do {
         doneCount = 0;
         IOLockLock(fLock);
         drainCompletionsLocked(batch, kCompleteBatch, &doneCount);
+        more = fTransport.hasCompleted(&fQueue);
         IOLockUnlock(fLock);
         if (doneCount > 0)
             finishAsyncList(batch, doneCount);
-    } while (doneCount == kCompleteBatch);
+    } while (doneCount == kCompleteBatch || more);
 }
 
 // Populates entries[1..1+nData-1] with physical scatter-gather segments for
@@ -675,7 +725,7 @@ IOVirtIOBlock::submitSyncLocked(uint32_t type, uint64_t sector,
     int slotIdx = -1;
     while (!fStopping) {
         if (isFlush || !fFlushPending) {
-            slotIdx = allocSlotLocked();
+            slotIdx = allocSlotLocked(isFlush);
             if (slotIdx >= 0)
                 break;
         }
@@ -752,12 +802,23 @@ IOVirtIOBlock::submitSyncLocked(uint32_t type, uint64_t sector,
     while (!slot->done) {
         if (fUseInterrupts || fPollThreadRunning) {
             uint64_t slice;
-            clock_interval_to_deadline(500, kMillisecondScale, &slice);
+            clock_interval_to_deadline(50, kMillisecondScale, &slice);
             if (slice > deadline)
                 slice = deadline;
             IOLockSleepDeadline(fLock, slot, slice, THREAD_UNINT);
             if (slot->done)
                 break;
+            if (fTransport.hasCompleted(&fQueue)) {
+                unsigned doneCount = 0;
+                drainCompletionsLocked(batch, kCompleteBatch, &doneCount);
+                if (doneCount > 0) {
+                    IOLockUnlock(fLock);
+                    finishAsyncList(batch, doneCount);
+                    IOLockLock(fLock);
+                }
+                if (slot->done)
+                    break;
+            }
         } else {
             if (fTransport.hasCompleted(&fQueue)) {
                 unsigned doneCount = 0;
@@ -771,7 +832,7 @@ IOVirtIOBlock::submitSyncLocked(uint32_t type, uint64_t sector,
                     break;
             } else {
                 IOLockUnlock(fLock);
-                delay_for_interval(100, kMicrosecondScale);
+                IODelay(100);
                 IOLockLock(fLock);
             }
         }
@@ -845,10 +906,24 @@ IOVirtIOBlock::flush()
         return kIOReturnNoDevice;
     }
 
-    // Hold new submissions behind this barrier and drain all in-flight I/Os
-    // before issuing VIRTIO_BLK_T_FLUSH (VIRTIO 1.1 sec 5.2.6.1).
+    // Hold new submissions behind this barrier and serialize concurrent
+    // F_FULLFSYNC callers so each barrier drains in-flight I/Os and completes
+    // VIRTIO_BLK_T_FLUSH in strict order (VIRTIO 1.1 sec 5.2.6.1).
     fFlushWaiters++;
     fFlushPending = true;
+    while (!fStopping && fFlushActive)
+        IOLockSleep(fLock, &fFlushActive, THREAD_UNINT);
+    if (fStopping) {
+        if (fFlushWaiters > 0)
+            fFlushWaiters--;
+        if (fFlushWaiters == 0) {
+            fFlushPending = false;
+            IOLockWakeup(fLock, &fSlots, false);
+        }
+        IOLockUnlock(fLock);
+        return kIOReturnNoDevice;
+    }
+    fFlushActive = true;
 
     IOReturn ret = kIOReturnSuccess;
     uint64_t deadline, now;
@@ -858,16 +933,16 @@ IOVirtIOBlock::flush()
     while (fInFlightCount > 0) {
         if (fUseInterrupts || fPollThreadRunning) {
             uint64_t slice;
-            clock_interval_to_deadline(500, kMillisecondScale, &slice);
+            clock_interval_to_deadline(50, kMillisecondScale, &slice);
             if (slice > deadline)
                 slice = deadline;
             IOLockSleepDeadline(fLock, &fInFlightCount, slice, THREAD_UNINT);
         } else {
             IOLockUnlock(fLock);
-            delay_for_interval(100, kMicrosecondScale);
+            IODelay(100);
             IOLockLock(fLock);
         }
-        if (fInFlightCount > 0 && !fPollThreadRunning && fTransport.hasCompleted(&fQueue)) {
+        if (fInFlightCount > 0 && fTransport.hasCompleted(&fQueue)) {
             unsigned doneCount = 0;
             drainCompletionsLocked(batch, kCompleteBatch, &doneCount);
             if (doneCount > 0) {
@@ -891,6 +966,8 @@ IOVirtIOBlock::flush()
         ret = submitSyncLocked(kVirtIOBlkTypeFlush, 0, NULL, 0, 0, false, true);
     }
 
+    fFlushActive = false;
+    IOLockWakeup(fLock, &fFlushActive, true);
     if (fFlushWaiters > 0)
         fFlushWaiters--;
     if (fFlushWaiters == 0) {

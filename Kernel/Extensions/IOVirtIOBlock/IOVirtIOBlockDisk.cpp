@@ -29,14 +29,26 @@ IOVirtIOBlockDisk::initWithController(IOVirtIOBlock *controller)
 
     // libodaccesstoken walks the storage parents looking for this dictionary
     // before creating a password verifier. Match the reference VirtIO disk.
-    OSDictionary *protocol = OSDictionary::withCapacity(1);
+    OSDictionary *protocol = OSDictionary::withCapacity(2);
+    OSString *interconnect = OSString::withCString("Virtual Interface");
     OSString *location = OSString::withCString(kIOPropertyInternalKey);
-    bool configured = protocol != NULL && location != NULL &&
+    bool configured = protocol != NULL && interconnect != NULL && location != NULL &&
+        protocol->setObject(kIOPropertyPhysicalInterconnectTypeKey, interconnect) &&
         protocol->setObject(kIOPropertyPhysicalInterconnectLocationKey, location) &&
         setProperty(kIOPropertyProtocolCharacteristicsKey, protocol);
+    OSSafeReleaseNULL(interconnect);
     OSSafeReleaseNULL(location);
     OSSafeReleaseNULL(protocol);
     if (!configured) return false;
+
+    if (OSDictionary *devChars = OSDictionary::withCapacity(1)) {
+        if (OSString *med = OSString::withCString(kIOPropertyMediumTypeSolidStateKey)) {
+            devChars->setObject(kIOPropertyMediumTypeKey, med);
+            med->release();
+        }
+        setProperty(kIOPropertyDeviceCharacteristicsKey, devChars);
+        devChars->release();
+    }
 
     fController = controller;
     setProperty(kIOBlockStorageDeviceTypeKey, kIOBlockStorageDeviceTypeGeneric);
@@ -55,14 +67,19 @@ IOVirtIOBlockDisk::initWithController(IOVirtIOBlock *controller)
     UInt64 maxSegs = controller->maxDataDesc();
     UInt64 maxSegBytes = controller->maxSegBytes();
     UInt64 maxXferBytes = maxSegs * 4096ULL;
-    if (maxXferBytes < 262144ULL)
-        maxXferBytes = 262144ULL;
+    if (maxXferBytes == 0)
+        maxXferBytes = 4096ULL;
+    UInt64 maxBlocks = (controller->blockSize() > 0) ? (maxXferBytes / controller->blockSize()) : 1;
+    if (maxBlocks == 0)
+        maxBlocks = 1;
     setProperty(kIOMaximumSegmentCountReadKey, maxSegs, 64);
     setProperty(kIOMaximumSegmentCountWriteKey, maxSegs, 64);
     setProperty(kIOMaximumSegmentByteCountReadKey, maxSegBytes, 64);
     setProperty(kIOMaximumSegmentByteCountWriteKey, maxSegBytes, 64);
     setProperty(kIOMaximumByteCountReadKey, maxXferBytes, 64);
     setProperty(kIOMaximumByteCountWriteKey, maxXferBytes, 64);
+    setProperty(kIOMaximumBlockCountReadKey, maxBlocks, 64);
+    setProperty(kIOMaximumBlockCountWriteKey, maxBlocks, 64);
 
     SInt32 unit = OSIncrementAtomic(&gVirtIOBlockUnit);
     char nameBuf[32];
