@@ -1,0 +1,56 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+PROBE=${PROBE:-/usr/local/bin/f176-probe}
+GOLDEN=${GOLDEN:-/usr/local/share/F176/f176-golden.txt}
+[ -x "$PROBE" ] || { echo "F176-GATE FAIL: no probe at $PROBE"; exit 1; }
+[ -r "$GOLDEN" ] || { echo "F176-GATE FAIL: no golden at $GOLDEN"; exit 1; }
+T=$(mktemp "${TMPDIR:-/tmp}/f176gate.XXXXXX") || exit 1
+trap 'rm -f "$T"' EXIT
+if ! "$PROBE" > "$T" 2>&1; then
+    echo "F176-GATE FAIL: probe exited nonzero"
+    exit 1
+fi
+RC=0
+awk -v tolT=1e-4 -v tolS=8 '
+FNR == NR { g[FNR] = $0; gn = FNR; next }
+{ q[FNR] = $0; qn = FNR }
+END {
+    bad = 0; checked = 0; skipped = 0
+    n = gn > qn ? gn : qn
+    for (i = 1; i <= n; i++) {
+        if (i > gn) { print "F176-GATE FAIL: extra guest line " i ": " q[i]; bad++; continue }
+        if (i > qn) { print "F176-GATE FAIL: missing guest line " i ": " g[i]; bad++; continue }
+        split(g[i], a, " "); split(q[i], b, " ")
+        if (a[3] ~ /^dl\./) { skipped++; continue }
+        if (a[2] == "T" || a[2] == "S") {
+            m = length(a) > length(b) ? length(a) : length(b)
+            for (j = 1; j <= m; j++) {
+                if (j <= 3) {
+                    if (a[j] != b[j]) { print "F176-GATE FAIL line " i ": " b[j] " != " a[j]; bad++; break }
+                    continue
+                }
+                d = b[j] - a[j]; if (d < 0) d = -d
+                v = a[j] < 0 ? -a[j] : a[j]
+                lim = a[2] == "S" ? tolS : tolT * (v > 1 ? v : 1)
+                if (d > lim) { print "F176-GATE FAIL line " i ": " b[j] " vs " a[j]; bad++; break }
+            }
+        } else if (g[i] != q[i]) {
+            print "F176-GATE FAIL line " i ": " q[i] " != " g[i]
+            bad++
+        }
+        checked++
+    }
+    printf "F176-GATE lines checked=%d skipped_dl=%d bad=%d\n", checked, skipped, bad
+    exit bad ? 1 : 0
+}' "$GOLDEN" "$T" || RC=1
+if [ $RC -ne 0 ]; then
+    echo "F176-GATE FAIL"
+    exit 1
+fi
+DL=$("$PROBE" dl 2>&1)
+if ! printf '%s\n' "$DL" | grep -q '^F176 X dl.result PASS$'; then
+    echo "F176-GATE FAIL: display link guest check"
+    printf '%s\n' "$DL" | grep 'dl\.' | head -5
+    exit 1
+fi
+echo "F176-GATE PASS"

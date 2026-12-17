@@ -1,0 +1,14 @@
+#import <CoreVideo/CVBuffer.h>
+#import <CoreGraphics/CGGeometry.h>
+
+COREVIDEO_EXPORT const CFStringRef kCVImageBufferCGColorSpaceKey;
+COREVIDEO_EXPORT const CFStringRef kCVImageBufferYCbCrMatrixKey;
+COREVIDEO_EXPORT const CFStringRef kCVImageBufferColorPrimariesKey;
+COREVIDEO_EXPORT const CFStringRef kCVImageBufferTransferFunctionKey;
+COREVIDEO_EXPORT const CFStringRef kCVImageBufferChromaLocationTopFieldKey;
+COREVIDEO_EXPORT const CFStringRef kCVImageBufferChromaSubsamplingKey;
+
+COREVIDEO_EXPORT CGSize CVImageBufferGetEncodedSize(CVImageBufferRef imageBuffer);
+COREVIDEO_EXPORT CGSize CVImageBufferGetDisplaySize(CVImageBufferRef imageBuffer);
+COREVIDEO_EXPORT CGRect CVImageBufferGetCleanRect(CVImageBufferRef imageBuffer);
+COREVIDEO_EXPORT Boolean CVImageBufferIsFlipped(CVImageBufferRef imageBuffer);

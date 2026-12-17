@@ -1,105 +1,271 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* CVDisplayLink: a 60 Hz dispatch timer that drives the output callback with
+   CoreVideo timestamps.  A display link is a CF object; starting it creates a
+   dispatch source timer on a private serial queue, so callbacks do not need a
+   run loop and are serialized.  There is no display hardware dependency:
+   creation always succeeds and the link ticks at the nominal 60 Hz rate. */
 #import <CoreVideo/CVDisplayLink.h>
-#import <Foundation/NSRaise.h>
+#import <CoreFoundation/CFRuntime.h>
+#include <dispatch/dispatch.h>
+#include <pthread.h>
+#include <mach/mach_time.h>
+#include <string.h>
 
-// FIXME: use only one timer for all the display links, this will reduce run loop overhead
+typedef struct __CVDisplayLink {
+    CFRuntimeBase base;
+    pthread_mutex_t lock;
+    dispatch_queue_t queue;
+    dispatch_source_t timer;
+    CVDisplayLinkOutputCallback callback;
+    void *userInfo;
+    CGDirectDisplayID display;
+    int running;
+    uint64_t frames;
+    uint64_t firstHost;
+    uint64_t lastHost;
+    double measuredPeriod;
+    mach_timebase_info_data_t timebase;
+} CVDisplayLink;
 
-@interface CVDisplayLink : NSObject {
-    NSTimer *_timer;
-    CVDisplayLinkOutputCallback _callback;
-    void  *_userInfo;
+static pthread_once_t dlOnce = PTHREAD_ONCE_INIT;
+static CFTypeID dlTypeID = _kCFRuntimeNotATypeID;
+
+static void dlNoop(void *ctx) { (void)ctx; }
+
+static void dlFinalize(CFTypeRef cf) {
+    CVDisplayLink *dl = (CVDisplayLink *)(uintptr_t)cf;
+    pthread_mutex_lock(&dl->lock);
+    dispatch_source_t t = dl->timer;
+    dl->timer = NULL;
+    dl->running = 0;
+    pthread_mutex_unlock(&dl->lock);
+    if (t) {
+        dispatch_source_cancel(t);
+        dispatch_sync_f(dl->queue, NULL, dlNoop);
+        dispatch_release(t);
+    }
+    dispatch_release(dl->queue);
+    pthread_mutex_destroy(&dl->lock);
 }
 
-@end
+static const CFRuntimeClass dlClass = {
+    0, "CVDisplayLink", NULL, NULL, dlFinalize, NULL, NULL, NULL, NULL
+};
 
-@implementation CVDisplayLink
-
--init {
-    return self;
+static void dlInitType(void) {
+    dlTypeID = _CFRuntimeRegisterClass(&dlClass);
 }
 
--(void)dealloc {
-    [_timer invalidate];
-    [_timer release];
-    [super dealloc];
+CFTypeID CVDisplayLinkGetTypeID(void) {
+    pthread_once(&dlOnce, dlInitType);
+    return dlTypeID;
 }
 
--(void)displayLinkTimer:(NSTimer *)timer {
-    if(_callback!=NULL)
-        _callback(self,NULL,NULL,0,NULL,_userInfo);
+static CVDisplayLink *dlCreate(CGDirectDisplayID display) {
+    CVDisplayLink *dl = (CVDisplayLink *)(uintptr_t)_CFRuntimeCreateInstance(kCFAllocatorDefault,
+        CVDisplayLinkGetTypeID(), sizeof(CVDisplayLink) - sizeof(CFRuntimeBase), NULL);
+    if (!dl) return NULL;
+    pthread_mutex_init(&dl->lock, NULL);
+    dl->queue = dispatch_queue_create("org.edenos.CVDisplayLink", DISPATCH_QUEUE_SERIAL);
+    if (!dl->queue) {
+        pthread_mutex_destroy(&dl->lock);
+        CFRelease(dl);
+        return NULL;
+    }
+    mach_timebase_info(&dl->timebase);
+    dl->display = display;
+    return dl;
 }
 
--(void)start {
-    _timer=[[NSTimer scheduledTimerWithTimeInterval:1.0/60.0 target:self selector:@selector(displayLinkTimer:) userInfo:nil repeats:YES] retain];
+static void dlTick(void *ctx) {
+    CVDisplayLink *dl = (CVDisplayLink *)ctx;
+    pthread_mutex_lock(&dl->lock);
+    uint64_t frame = dl->frames++;
+    uint64_t host = mach_absolute_time();
+    if (dl->firstHost == 0) dl->firstHost = host;
+    dl->lastHost = host;
+    if (frame > 0 && host > dl->firstHost) {
+        uint64_t delta = host - dl->firstHost;
+        double ns = (double)delta * (double)dl->timebase.numer / (double)dl->timebase.denom;
+        dl->measuredPeriod = ns / 1e9 / (double)frame;
+    }
+    CVDisplayLinkOutputCallback cb = dl->callback;
+    void *info = dl->userInfo;
+    int32_t scale = 600;
+    int64_t period = 10;
+    pthread_mutex_unlock(&dl->lock);
+
+    if (cb) {
+        CVTimeStamp now = {0}, out = {0};
+        now.version = 0;
+        now.videoTimeScale = scale;
+        now.videoTime = (int64_t)frame * period;
+        now.hostTime = host;
+        now.rateScalar = 1.0;
+        now.videoRefreshPeriod = period;
+        now.flags = kCVTimeStampVideoHostTimeValid | kCVTimeStampVideoRefreshPeriodValid |
+                    kCVTimeStampRateScalarValid;
+        out = now;
+        out.videoTime = (int64_t)(frame + 1) * period;
+        CVOptionFlags flagsOut = 0;
+        cb((CVDisplayLinkRef)dl, &now, &out, 0, &flagsOut, info);
+    }
 }
 
--(void)stop {
-    [_timer invalidate];
-    [_timer release];
-    _timer = nil;
-}
-
-CVReturn CVDisplayLinkCreateWithActiveCGDisplays(CVDisplayLinkRef *result) {
-    *result=[[CVDisplayLink alloc] init];
-    return kCVReturnSuccess;
-}
-
-CVReturn CVDisplayLinkSetOutputCallback(CVDisplayLinkRef self,CVDisplayLinkOutputCallback callback,void *userInfo) {
-    self->_callback=callback;
-    self->_userInfo=userInfo;
-    return kCVReturnSuccess;
-}
-
-CVReturn CVDisplayLinkSetCurrentCGDisplayFromOpenGLContext(CVDisplayLinkRef self,CGLContextObj cglContext,CGLPixelFormatObj cglPixelFormat) {
-    return kCVReturnSuccess;
-}
-
-CVReturn CVDisplayLinkStart(CVDisplayLinkRef self) {
-    if (CVDisplayLinkIsRunning(self))
+static CVReturn dlStart(CVDisplayLinkRef link) {
+    if (!link) return kCVReturnInvalidArgument;
+    CVDisplayLink *dl = (CVDisplayLink *)link;
+    pthread_mutex_lock(&dl->lock);
+    if (dl->running) {
+        pthread_mutex_unlock(&dl->lock);
         return kCVReturnDisplayLinkAlreadyRunning;
-    [self start];
+    }
+    if (!dl->callback) {
+        pthread_mutex_unlock(&dl->lock);
+        return kCVReturnDisplayLinkCallbacksNotSet;
+    }
+    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dl->queue);
+    if (!t) {
+        pthread_mutex_unlock(&dl->lock);
+        return kCVReturnError;
+    }
+    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 0), 1000000000ull / 60, 1000000ull);
+    dispatch_set_context(t, dl);
+    dispatch_source_set_event_handler_f(t, dlTick);
+    dl->timer = t;
+    dl->running = 1;
+    dl->frames = 0;
+    dl->firstHost = 0;
+    dl->lastHost = 0;
+    dl->measuredPeriod = 0;
+    dispatch_resume(t);
+    pthread_mutex_unlock(&dl->lock);
     return kCVReturnSuccess;
 }
 
-CVReturn CVDisplayLinkStop(CVDisplayLinkRef self) {
-    if (!CVDisplayLinkIsRunning(self))
+static CVReturn dlStop(CVDisplayLinkRef link) {
+    if (!link) return kCVReturnInvalidArgument;
+    CVDisplayLink *dl = (CVDisplayLink *)link;
+    pthread_mutex_lock(&dl->lock);
+    if (!dl->running) {
+        pthread_mutex_unlock(&dl->lock);
         return kCVReturnDisplayLinkNotRunning;
-    [self stop];
+    }
+    dispatch_source_t t = dl->timer;
+    dl->timer = NULL;
+    dl->running = 0;
+    pthread_mutex_unlock(&dl->lock);
+    if (t) {
+        dispatch_source_cancel(t);
+        dispatch_sync_f(dl->queue, NULL, dlNoop);
+        dispatch_release(t);
+    }
     return kCVReturnSuccess;
 }
 
-Boolean CVDisplayLinkIsRunning (CVDisplayLinkRef self) {
-    return (self->_timer != nil);
+CVReturn CVDisplayLinkCreateWithActiveCGDisplays(CVDisplayLinkRef *displayLinkOut) {
+    if (!displayLinkOut) return kCVReturnInvalidArgument;
+    *displayLinkOut = (CVDisplayLinkRef)dlCreate(CGMainDisplayID());
+    return *displayLinkOut ? kCVReturnSuccess : kCVReturnAllocationFailed;
 }
 
-CVDisplayLinkRef CVDisplayLinkRetain(CVDisplayLinkRef self) {
-    return [self retain];
+CVReturn CVDisplayLinkCreateWithCGDisplay(CGDirectDisplayID displayID, CVDisplayLinkRef *displayLinkOut) {
+    if (!displayLinkOut) return kCVReturnInvalidArgument;
+    *displayLinkOut = NULL;
+    if (displayID == 0) return kCVReturnInvalidDisplay;
+    *displayLinkOut = (CVDisplayLinkRef)dlCreate(displayID);
+    return *displayLinkOut ? kCVReturnSuccess : kCVReturnAllocationFailed;
 }
 
-CVReturn CVDisplayLinkCreateWithCGDisplay(uint32_t displayID, CVDisplayLinkRef *result) {
-    (void)displayID;
-    if (!result)
-        return kCVReturnInvalidArgument;
-    *result = [[CVDisplayLink alloc] init];
+CVReturn CVDisplayLinkSetOutputCallback(CVDisplayLinkRef displayLink,
+                                        CVDisplayLinkOutputCallback callback, void *userInfo) {
+    if (!displayLink) return kCVReturnInvalidArgument;
+    CVDisplayLink *dl = (CVDisplayLink *)displayLink;
+    pthread_mutex_lock(&dl->lock);
+    dl->callback = callback;
+    dl->userInfo = userInfo;
+    pthread_mutex_unlock(&dl->lock);
     return kCVReturnSuccess;
 }
 
-typedef struct {
-    int64_t timeValue;
-    int32_t timeScale;
-    int32_t flags;
-} EdenCVTime;
+CVReturn CVDisplayLinkSetCurrentCGDisplay(CVDisplayLinkRef displayLink, CGDirectDisplayID displayID) {
+    if (!displayLink) return kCVReturnInvalidArgument;
+    ((CVDisplayLink *)displayLink)->display = displayID;
+    return kCVReturnSuccess;
+}
 
-EdenCVTime CVDisplayLinkGetNominalOutputVideoRefreshPeriod(CVDisplayLinkRef self) {
-    (void)self;
-    EdenCVTime t;
-    t.timeValue = 1;
-    t.timeScale = 60;
-    t.flags = 0;
+CGDirectDisplayID CVDisplayLinkGetCurrentCGDisplay(CVDisplayLinkRef displayLink) {
+    return displayLink ? ((CVDisplayLink *)displayLink)->display : 0;
+}
+
+CVReturn CVDisplayLinkSetCurrentCGDisplayFromOpenGLContext(CVDisplayLinkRef displayLink,
+                                                           CGLContextObj cglContext,
+                                                           CGLPixelFormatObj cglPixelFormat) {
+    (void)cglContext; (void)cglPixelFormat;
+    return displayLink ? kCVReturnSuccess : kCVReturnInvalidArgument;
+}
+
+CVReturn CVDisplayLinkStart(CVDisplayLinkRef displayLink) {
+    return dlStart(displayLink);
+}
+
+CVReturn CVDisplayLinkStop(CVDisplayLinkRef displayLink) {
+    return dlStop(displayLink);
+}
+
+Boolean CVDisplayLinkIsRunning(CVDisplayLinkRef displayLink) {
+    return displayLink ? (Boolean)(((CVDisplayLink *)displayLink)->running != 0) : false;
+}
+
+CVTime CVDisplayLinkGetNominalOutputVideoRefreshPeriod(CVDisplayLinkRef displayLink) {
+    CVTime t = {10, 600, 0};
+    (void)displayLink;
     return t;
 }
 
-void CVDisplayLinkRelease(CVDisplayLinkRef self) {
-    [self release];
+CVTime CVDisplayLinkGetOutputVideoLatency(CVDisplayLinkRef displayLink) {
+    (void)displayLink;
+    return kCVZeroTime;
 }
 
-@end
+double CVDisplayLinkGetActualOutputVideoRefreshPeriod(CVDisplayLinkRef displayLink) {
+    if (!displayLink) return 0.0;
+    CVDisplayLink *dl = (CVDisplayLink *)displayLink;
+    double p;
+    pthread_mutex_lock(&dl->lock);
+    p = dl->measuredPeriod;
+    pthread_mutex_unlock(&dl->lock);
+    return p > 0.0 ? p : 1.0 / 60.0;
+}
+
+CVReturn CVDisplayLinkGetCurrentTime(CVDisplayLinkRef displayLink, CVTimeStamp *outTime) {
+    if (!displayLink || !outTime) return kCVReturnInvalidArgument;
+    CVDisplayLink *dl = (CVDisplayLink *)displayLink;
+    memset(outTime, 0, sizeof(*outTime));
+    outTime->version = 0;
+    outTime->videoTimeScale = 600;
+    outTime->videoTime = (int64_t)dl->frames * 10;
+    outTime->hostTime = mach_absolute_time();
+    outTime->rateScalar = 1.0;
+    outTime->videoRefreshPeriod = 10;
+    outTime->flags = kCVTimeStampVideoHostTimeValid | kCVTimeStampVideoRefreshPeriodValid |
+                     kCVTimeStampRateScalarValid;
+    return kCVReturnSuccess;
+}
+
+CVReturn CVDisplayLinkTranslateTime(CVDisplayLinkRef displayLink, const CVTimeStamp *inTime,
+                                   CVTimeStamp *outTime) {
+    if (!displayLink || !inTime || !outTime) return kCVReturnInvalidArgument;
+    *outTime = *inTime;
+    return kCVReturnSuccess;
+}
+
+CVDisplayLinkRef CVDisplayLinkRetain(CVDisplayLinkRef displayLink) {
+    if (!displayLink) return NULL;
+    CFRetain(displayLink);
+    return displayLink;
+}
+
+void CVDisplayLinkRelease(CVDisplayLinkRef displayLink) {
+    if (displayLink) CFRelease(displayLink);
+}

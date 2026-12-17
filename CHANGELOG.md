@@ -1,3 +1,4 @@
+## 2026-12-18 - F176 gate PASS: F-corevideo-accelerate (CoreVideo CVPixelBuffer/CVDisplayLink + Accelerate vDSP/vImage/cblas C subset; warm PASS r1 1/1, host golden 47 lines 0 bad)
 ## 2026-12-17 - D23 gate PASS: D-dmg-pkg-installer (strict-Denim dmg UDIF/blkx/GPT/HFS extraction + pkgutil xar/BOM/pbzx/cpio; 13-case host differential; warm PASS r2 1/1)
 ## 2026-12-17 - D22 gate PASS: D-cctools-finish (otool -hv/strings/strip/ar/ranlib strict-Denim; all 9 Mach-O tools staged in sysroot /usr/bin; warm PASS r1 1/1, host-golden 72/72 differential)
 ## 2026-12-17 - B126 gate PASS: B-macos-userland-clis (pbcopy/pbpaste/defaults/ditto/file/unzip/vm_stat/xz built from BSD sources, host-pinned column widths/option parsing/error shapes; warm PASS r1 5/5 probes: pboard, defaults, archive, file, vmstat)
