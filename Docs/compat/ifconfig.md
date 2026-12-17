@@ -10,6 +10,10 @@ Tool: BSD/usr.sbin/ifconfig. macOS host is the reference.
   bogus address family. Display shapes are B105/B107. Probe:
   tools/tests/B119-ifconfig-probe.sh, golden B119-ifconfig-golden.txt
   (two identical host runs); no interface state is changed.
+- B120: option/usage errors: -h (bare and after lo0), --help, -n lo0,
+  -g bogus, -a -g bogus. Probe: tools/tests/B120-ifconfig-probe.sh,
+  golden B120-ifconfig-golden.txt (two identical host runs); no
+  interface state is changed.
 
 ## Related
 

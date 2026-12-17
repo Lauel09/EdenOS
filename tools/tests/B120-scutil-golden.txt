@@ -1,0 +1,344 @@
+## scutil --error 0
+rc=0
+[stdout]
+Error: 0xN 0 Success!
+[stderr]
+## scutil --error 1
+rc=0
+[stdout]
+Error: 0xN 1 Operation not permitted
+[stderr]
+## scutil --error abc
+rc=0
+[stdout]
+Error: 0xN 0 Success!
+[stderr]
+## scutil --error
+rc=64
+[stdout]
+[stderr]
+scutil: option `--error' requires an argument
+usage: /usr/sbin/scutil
+	interactive access to the dynamic store.
+
+   or: /usr/sbin/scutil --prefs [preference-file]
+	interactive access to the [raw] stored preferences.
+
+   or: /usr/sbin/scutil [-W] -r nodename
+   or: /usr/sbin/scutil [-W] -r address
+   or: /usr/sbin/scutil [-W] -r local-address remote-address
+	check reachability of node, address, or address pair (-W to "watch").
+
+   or: /usr/sbin/scutil -w dynamic-store-key [ -t timeout ]
+	-w	wait for presense of dynamic store key
+	-t	time to wait for key
+
+   or: /usr/sbin/scutil --get pref
+   or: /usr/sbin/scutil --set pref [newval]
+   or: /usr/sbin/scutil --get filename path key
+	pref	display (or set) the specified preference.  Valid preferences
+		include:
+			ComputerName, LocalHostName, HostName
+	newval	New preference value to be set.  If not specified,
+		the new value will be read from standard input.
+
+   or: /usr/sbin/scutil --dns
+	show DNS configuration.
+
+   or: /usr/sbin/scutil --proxy
+	show "proxy" configuration.
+
+   or: /usr/sbin/scutil --nwi
+	show network information
+
+   or: /usr/sbin/scutil --nc
+	show VPN network configuration information. Use --nc help for full command list
+
+   or: /usr/sbin/scutil --renew [interface-name]
+	re-evaluate network configuration on the interface.
+
+   or: /usr/sbin/scutil --allow-new-interfaces [off|on]
+	manage new interface creation with screen locked.
+
+   or: /usr/sbin/scutil --error err#
+	display a descriptive message for the given error code
+## scutil --set NoSuchPrefXYZ value
+rc=64
+[stdout]
+[stderr]
+usage: /usr/sbin/scutil
+	interactive access to the dynamic store.
+
+   or: /usr/sbin/scutil --prefs [preference-file]
+	interactive access to the [raw] stored preferences.
+
+   or: /usr/sbin/scutil [-W] -r nodename
+   or: /usr/sbin/scutil [-W] -r address
+   or: /usr/sbin/scutil [-W] -r local-address remote-address
+	check reachability of node, address, or address pair (-W to "watch").
+
+   or: /usr/sbin/scutil -w dynamic-store-key [ -t timeout ]
+	-w	wait for presense of dynamic store key
+	-t	time to wait for key
+
+   or: /usr/sbin/scutil --get pref
+   or: /usr/sbin/scutil --set pref [newval]
+   or: /usr/sbin/scutil --get filename path key
+	pref	display (or set) the specified preference.  Valid preferences
+		include:
+			ComputerName, LocalHostName, HostName
+	newval	New preference value to be set.  If not specified,
+		the new value will be read from standard input.
+
+   or: /usr/sbin/scutil --dns
+	show DNS configuration.
+
+   or: /usr/sbin/scutil --proxy
+	show "proxy" configuration.
+
+   or: /usr/sbin/scutil --nwi
+	show network information
+
+   or: /usr/sbin/scutil --nc
+	show VPN network configuration information. Use --nc help for full command list
+
+   or: /usr/sbin/scutil --renew [interface-name]
+	re-evaluate network configuration on the interface.
+
+   or: /usr/sbin/scutil --allow-new-interfaces [off|on]
+	manage new interface creation with screen locked.
+
+   or: /usr/sbin/scutil --error err#
+	display a descriptive message for the given error code
+## scutil --get missing file
+rc=1
+[stdout]
+[stderr]
+Configuration file not found
+## scutil --allow-new-interfaces
+rc=0
+[stdout]
+AllowNewInterfaces is V
+[stderr]
+## scutil --nc help
+rc=0
+[stdout]
+[stderr]
+Valid commands for scutil --nc
+Usage: scutil --nc [command]
+
+	list
+		List available network connection services in the current set
+
+	status <service>
+		Indicate whether a given service is connected, as well as extended status information for the service
+
+	show <service>
+		Display configuration information for a given service
+
+	statistics <service>
+		Provide statistics on bytes, packets, and errors for a given service
+
+	select <service>
+		Make the given service active in the current set. This allows it to be started
+
+	start <service> [--user user] [--password password] [--secret secret]
+		Start a given service. Can take optional arguments for user, password, and secret
+
+	stop <service>
+		Stop a given service
+
+	suspend <service>
+		Suspend a given service
+
+	resume <service>
+		Resume a given service
+
+	ondemand [-W] [hostname]
+	ondemand -- --refresh
+		Display VPN on-demand information
+
+	trigger <hostname> [background] [port]
+		Trigger VPN on-demand with specified hostname, and optional port and background flag
+
+	enablevpn <service or vpn type> [path]
+		Enables the given VPN application type. Takes either a service or VPN type. Pass a path to set ApplicationURL
+
+	disablevpn <service or vpn type>
+		Disables the given VPN application type. Takes either a service or VPN type
+
+	help
+		Display available commands for --nc
+
+## scutil -r 127.0.0.1
+rc=0
+[stdout]
+Reachable,Local Address,Directly Reachable Address
+[stderr]
+## scutil -r 127.0.0.1 127.0.0.1
+rc=0
+[stdout]
+Reachable,Local Address,Directly Reachable Address
+[stderr]
+## scutil --dns (labels)
+DNS configuration
+
+resolver #N
+  nameserver[0] :
+  nameserver[1] :
+  flags :
+  reach :
+
+resolver #N
+  domain :
+  options :
+  timeout :
+  flags :
+  reach :
+  order :
+
+resolver #N
+  domain :
+  options :
+  timeout :
+  flags :
+  reach :
+  order :
+
+resolver #N
+  domain :
+  options :
+  timeout :
+  flags :
+  reach :
+  order :
+
+resolver #N
+  domain :
+  options :
+  timeout :
+  flags :
+  reach :
+  order :
+
+resolver #N
+  domain :
+  options :
+  timeout :
+  flags :
+  reach :
+  order :
+
+resolver #N
+  domain :
+  options :
+  timeout :
+  flags :
+  reach :
+  order :
+
+DNS configuration
+
+resolver #N
+  nameserver[0] :
+  nameserver[1] :
+  if_index :
+  flags :
+  reach :
+## scutil --proxy (labels)
+<dictionary> {
+  ExceptionsList :
+    0 :
+    1 :
+  }
+  FTPPassive :
+}
+## scutil --nwi (labels)
+Network information
+
+IPv4 network interface information
+     IF :
+           address :
+           reach :
+
+   REACH :
+
+IPv6 network interface information
+     IF :
+           address :
+           reach :
+
+   REACH :
+
+Network interfaces :
+## scutil interactive d.*
+rc=0
+[stdout]
+
+Available commands:
+
+ help                          : list available commands
+ f.read file                   : process commands from file
+ quit                          : quit
+
+ d.init                        : initialize (empty) dictionary
+ d.show                        : show dictionary contents
+ d.add key [*#?%] val [v2 ...]  : add information to dictionary
+      
+ d.remove key                  : remove key from dictionary
+
+ list [pattern]                : list keys in data store
+ add key ["temporary"]         : add key in data store w/current dict
+ get key                       : get dict from data store w/key
+ set key                       : set key in data store w/current dict
+ show key ["pattern"]          : show values in data store w/key
+ remove key                    : remove key from data store
+ notify key                    : notify key in data store
+
+ n.list ["pattern"]            : list notification keys
+ n.add key ["pattern"]         : add notification key
+ n.remove key ["pattern"]      : remove notification key
+ n.changes                     : list changed keys
+ n.watch                       : watch for changes
+ n.cancel                      : cancel notification requests
+
+<dictionary> {
+}
+<dictionary> {
+}
+<dictionary> {
+  k1 : v1
+  k2 : <array> {
+    0 : a
+    1 : b
+  }
+  k3 : 42
+  k4 : TRUE
+  k5 : <data> 0xN
+}
+<dictionary> {
+  k2 : <array> {
+    0 : a
+    1 : b
+  }
+  k3 : 42
+  k4 : TRUE
+  k5 : <data> 0xN
+}
+[stderr]
+## scutil interactive store errors
+rc=0
+[stdout]
+show: too few arguments
+get: too few arguments
+  No such key
+  No such key
+  no keys.
+  no notifier patterns.
+notify: too few arguments
+n.add: too few arguments
+n.remove: too few arguments
+add: too few arguments
+remove: too few arguments
+set: too few arguments
+[stderr]

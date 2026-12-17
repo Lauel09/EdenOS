@@ -11,3 +11,9 @@ Tool: BSD/sbin/route. macOS host is the reference.
   machine state and normalized; route/destination/interface/flags lines
   are pinned. Probe: tools/tests/B119-route-probe.sh, golden
   B119-route-golden.txt (two identical host runs).
+- B120: read-only get paths and keyword errors: -n get localhost,
+  -n get -inet6 ::1, -n get -ifscope lo0 127.0.0.1, an extra argument,
+  no arguments, -prefixlen abc / -1 / 129, -n show -inet, -n. Kernel
+  metrics normalized. Probe: tools/tests/B120-route-probe.sh, golden
+  B120-route-golden.txt (two identical host runs). Nothing here alters
+  the routing table.

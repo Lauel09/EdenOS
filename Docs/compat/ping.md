@@ -24,6 +24,23 @@ Tool: BSD/sbin/ping (ping.c, ping6.c). macOS host is the reference.
   line uses getprogname() ("ping6: wrote ...", was hardcoded "ping:"),
   and no-reply exit is 2 (was EX_OSERR 71), like the host.
 
+- B120: output/option shapes beyond B118/B119, timings and the audible
+  bell normalized: ping -n, -v, -p ff, -S, -i 0.5, -D, -M 1, -k, -G,
+  -g 0.0.0.0, -T 1, -I lo0, -b, -s 65507; ping6 -n, -p ff, -S, -I lo0,
+  -i 0.5, -r, -R, -Q 1, -T 1, -s 65508. Probe: tools/tests/B120-ping-probe.sh,
+  golden B120-ping-golden.txt (two identical host runs).
+- Fix (B120, host-pinned in BSD/sbin/ping/ping.c): -D set F_HDRINCL, so
+  the unprivileged ICMP datagram socket got a hand-built IP header and
+  sendto failed EINVAL. Under __APPLE__ -D now only sets df and the
+  socket gets IP_DONTFRAG (28 via a local fallback like traceroute.c;
+  ENOPROTOOPT and EINVAL tolerated = the K5 guest gap). The FreeBSD
+  path keeps F_HDRINCL. ping6 -r/-R now map to F_AUDIBLE/F_MISSED as the
+  host does.
+- Guest r1 (BULKTEST3, fleet/test-results/B120.md): -D matches. One
+  case is kernel-side and not pinned: `ping -s 65507 -c 1 127.0.0.1`
+  is rejected by the host (sendto Message too long, rc 2) but delivered
+  by the guest loopback (rc 0). ping6 -s 65508 stays pinned.
+
 ## Related
 
 - B99: loopback edge cases (-c/-t/-i/-W minimums, exit codes,

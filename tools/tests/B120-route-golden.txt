@@ -1,0 +1,66 @@
+## route -n get localhost
+rc=0
+[stdout]
+   route to: 127.0.0.1
+destination: 127.0.0.1
+  interface: lo0
+      flags: <UP,HOST,DONE,LOCAL>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+ METRICS
+[stderr]
+## route -n get -inet6 ::1
+rc=0
+[stdout]
+   route to: ::1
+destination: ::1
+  interface: lo0
+      flags: <UP,HOST,DONE,LLINFO,LOCAL>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+ METRICS
+[stderr]
+## route -n get -ifscope lo0 127.0.0.1
+rc=0
+[stdout]
+   route to: 127.0.0.1
+destination: 127.0.0.1
+  interface: lo0
+      flags: <UP,HOST,DONE,LOCAL>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+ METRICS
+[stderr]
+## route -n get 127.0.0.1 extra
+rc=68
+[stdout]
+[stderr]
+route: bad address: extra
+## route -n get
+rc=0
+[stdout]
+[stderr]
+route: writing to routing socket: Invalid argument
+## route -n get -prefixlen abc 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+prefixlen not supported in this af
+## route -n get -prefixlen -1 127.0.0.1
+rc=1
+[stdout]
+[stderr]
+prefixlen not supported in this af
+## route -n get ::1 -prefixlen 129
+rc=68
+[stdout]
+[stderr]
+route: bad address: ::1
+## route -n show -inet
+rc=64
+[stdout]
+[stderr]
+route: bad keyword: show
+usage: route [-dnqtv] command [[modifiers] args]
+## route -n
+rc=64
+[stdout]
+[stderr]
+usage: route [-dnqtv] command [[modifiers] args]

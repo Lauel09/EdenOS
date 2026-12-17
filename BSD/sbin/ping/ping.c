@@ -98,6 +98,9 @@ static char sccsid[] = "@(#)ping.c	8.1 (Berkeley) 6/5/93";
 #include <unistd.h>
 #ifdef __APPLE__
 #include <net/if.h>
+#ifndef IP_DONTFRAG
+#define IP_DONTFRAG	28	/* macOS SDK netinet/in.h; not in this SDK */
+#endif
 #endif
 
 #include "main.h"
@@ -403,8 +406,12 @@ ping(int argc, char *const *argv)
 			npackets = (long)ltmp;
 			break;
 		case 'D':
+#ifdef __APPLE__
+			df = 1;
+#else
 			options |= F_HDRINCL;
 			df = 1;
+#endif
 			break;
 		case 'd':
 			options |= F_SO_DEBUG;
@@ -810,6 +817,15 @@ ping(int argc, char *const *argv)
 	}
 #endif /*IPSEC_POLICY_IPSEC*/
 #endif /*IPSEC*/
+
+#ifdef __APPLE__
+	/* Guest kernel has no IP_DONTFRAG (K5, B15-probe); the host
+	 * accepts it. Tolerate ENOPROTOOPT/EINVAL so -D matches host
+	 * output on loopback-sized probes; other failures stay fatal. */
+	if (df && setsockopt(ssend, IPPROTO_IP, IP_DONTFRAG, &df,
+	    sizeof(df)) < 0 && errno != ENOPROTOOPT && errno != EINVAL)
+		err(1, "setsockopt IP_DONTFRAG");
+#endif
 
 	if (options & F_HDRINCL) {
 		struct ip ip;

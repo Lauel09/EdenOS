@@ -12,6 +12,16 @@ Tool: BSD/usr.bin/host/host.c (MPL-2.0 reimplementation of BIND host
   -N` arguments and illegal `-Y`, each followed by the full usage.
   Probe: tools/tests/B117-host-probe.sh, golden
   B117-host-golden.txt (two identical host runs).
+- B120: the empty hostname (`host: '' is not a legal name (unexpected
+  end of input)`), an empty label (`'a..b'`, `'.a'` = `... (empty
+  label)`), rc 1, and the no-hostname usage path after each remaining
+  option letter (-v -a -r -C -d -i -l -s -T -w -W 0 -R 0 -N 0 -c IN and
+  -t A -c IN). Probe: tools/tests/B120-host-probe.sh, golden
+  B120-host-golden.txt (two identical host runs).
+- Fixes (B120, host-pinned in BSD/usr.bin/host/host.c): -C and -l now
+  defer their "not implemented" error until after the hostname/usage
+  checks (the host prints usage when no name is given), and malformed
+  names are rejected before any query with the host's messages.
 
 ## Known gaps (documented, not gated)
 

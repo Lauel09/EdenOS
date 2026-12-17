@@ -68,6 +68,14 @@ Tool: BSD/usr.sbin/netstat/netstat.c (MPL-2.0). macOS host is the reference.
   tools/tests/B119-netstat-probe.sh, golden B119-netstat-golden.txt
   (two identical host runs).
 
+- B120: -i -b -n -I lo0 (all digits collapsed to N and column padding
+  collapsed: field order and address text pinned, counters and their
+  widths free - widths depend on live traffic, so the host's are wider
+  than a fresh guest's), -q lo0, -M, -I lo0 -w (missing argument).
+  Probe: tools/tests/B120-netstat-probe.sh, golden
+  B120-netstat-golden.txt (two identical host runs). Socket listings
+  and live tables are not pinned.
+
 ## Probe modes (B109, B112)
 
 - `gen`: normalized host output (builds the golden).

@@ -548,6 +548,12 @@ ping6(int argc, char *argv[])
 		case 'q':
 			options |= F_QUIET;
 			break;
+		case 'r':
+			options |= F_AUDIBLE;
+			break;
+		case 'R':
+			options |= F_MISSED;
+			break;
 		case 'a':
 			options |= F_AUDIBLE;
 			break;

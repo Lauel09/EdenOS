@@ -659,6 +659,7 @@ main(int argc, char **argv)
 	int ch, type = 0, class_ = ns_c_in, family = AF_UNSPEC;
 	int ip6_int = 0, recurse = 1, tcp = 0, ndots = -1, retries = -1;
 	int wait = -1, rc = 0, n, i;
+	int do_compare = 0, do_list = 0;
 	int default_types[3] = { ns_t_a, ns_t_aaaa, ns_t_mx };
 	union res_sockaddr_union srv[1];
 	struct addrinfo hints, *ai;
@@ -667,7 +668,7 @@ main(int argc, char **argv)
 	verbose = 0;
 
 	/* host's -W and -R take a decimal number; -w waits forever. */
-	while ((ch = getopt(argc, argv, "ac:Cdil:m:nN:rR:st:TvVwW:46")) != -1) {
+	while ((ch = getopt(argc, argv, "ac:Cdilm:nN:rR:st:TvVwW:46")) != -1) {
 		switch (ch) {
 		case 'a':
 			verbose = 1;
@@ -682,8 +683,8 @@ main(int argc, char **argv)
 			}
 			break;
 		case 'C':
-			fprintf(stderr, "%s: -C not implemented\n", progname);
-			exit(1);
+			do_compare = 1;
+			break;
 		case 'd':
 			verbose = 1;
 			break;
@@ -691,8 +692,8 @@ main(int argc, char **argv)
 			ip6_int = 1;
 			break;
 		case 'l':
-			fprintf(stderr, "%s: -l not implemented\n", progname);
-			exit(1);
+			do_list = 1;
+			break;
 		case 'm':
 			/* Apple's release host has no memory debugging. */
 			usage();
@@ -756,6 +757,26 @@ main(int argc, char **argv)
 	name = argv[0];
 	if (argc > 1)
 		server = argv[1];
+
+	if (*name == '\0') {
+		fprintf(stderr,
+		    "%s: '' is not a legal name (unexpected end of input)\n",
+		    progname);
+		exit(1);
+	}
+	if (name[0] == '.' || strstr(name, "..") != NULL) {
+		fprintf(stderr, "%s: '%s' is not a legal name (empty label)\n",
+		    progname, name);
+		exit(1);
+	}
+	if (do_compare) {
+		fprintf(stderr, "%s: -C not implemented\n", progname);
+		exit(1);
+	}
+	if (do_list) {
+		fprintf(stderr, "%s: -l not implemented\n", progname);
+		exit(1);
+	}
 
 	if (res_ninit(&state) != 0) {
 		fprintf(stderr, "%s: can't initialize resolver\n", progname);
