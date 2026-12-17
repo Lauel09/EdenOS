@@ -118,9 +118,10 @@ gic_icc_ack(void)
 static void
 gic_icc_eoi(uint32_t intid)
 {
+	/* ICC_CTLR_EL1.EOImode == 0: EOIR1 drops priority and deactivates
+	 * the interrupt atomically. Writing ICC_DIR_EL1 with EOImode=0 is
+	 * architecturally UNPREDICTABLE and adds an extra trap per IRQ. */
 	__asm__ volatile ("msr ICC_EOIR1_EL1, %0" :: "r"((uint64_t)intid) : "memory");
-	__asm__ volatile ("isb" ::: "memory");
-	__asm__ volatile ("msr ICC_DIR_EL1, %0" :: "r"((uint64_t)intid) : "memory");
 	__asm__ volatile ("isb" ::: "memory");
 }
 
@@ -191,6 +192,9 @@ pe_gicv3_sgi_count_total(void)
 void
 pe_gicv3_send_sgi_raw(uint64_t sgi1r)
 {
+	/* Ensure prior normal-memory stores (e.g. cpu_signal mask) are
+	 * globally visible before the SGI is generated (GICv3 spec). */
+	__builtin_arm_dsb(DSB_ISHST);
 	MSR("ICC_SGI1R_EL1", sgi1r);
 	__builtin_arm_isb(ISB_SY);
 }
@@ -236,6 +240,10 @@ mpidr_affinity(uint64_t mpidr)
  * distributor uses), so no assumption about Aff3 is baked in. */
 static boolean_t gGicAffinityQuirk;
 static boolean_t gGicAffinityQuirkLogged;
+/* Cached GICR_TYPER affinities populated during pe_gicv3_cpu_init so
+ * pe_gicv3_send_sgi never traps to MMIO or races on GICR_WAKER. */
+static uint32_t  gGicrFrameAff[GIC_SGI_COUNT_MAX];
+static vm_size_t gGicrCachedFrames;
 
 static void
 pe_gicv3_irq_handler(__unused void *target, __unused void *refCon,
@@ -247,20 +255,20 @@ pe_gicv3_irq_handler(__unused void *target, __unused void *refCon,
 		if (intid == GIC_SPURIOUS) {
 			break;
 		}
-		gGicIrqCount++;
+		__atomic_add_fetch(&gGicIrqCount, 1, __ATOMIC_RELAXED);
 		if (intid == gGicTimerPpi) {
-			gGicTimerCount++;
+			__atomic_add_fetch(&gGicTimerCount, 1, __ATOMIC_RELAXED);
 			gGicTimerCountPerCpu[gic_sgi_self_index()]++;
 			/* timer_intr resyncs via setPop/ml_set_decrementer
 			 * (CNTP_TVAL_EL0 reload clears ISTATUS), so the
 			 * EOI+deactivate below cannot re-fire this PPI. */
 			rtclock_intr(TRUE);
 		} else if (intid <= GIC_SGI_MAX) {
-			gGicSgiCount++;
+			__atomic_add_fetch(&gGicSgiCount, 1, __ATOMIC_RELAXED);
 			gGicSgiCountPerCpu[gic_sgi_self_index()]++;
 			cpu_signal_handler();
 		} else {
-			gGicSpiCount++;
+			__atomic_add_fetch(&gGicSpiCount, 1, __ATOMIC_RELAXED);
 		}
 		gic_icc_eoi(intid);
 	}
@@ -434,14 +442,19 @@ pe_gicv3_cpu_init(void)
 	if (frames == 0) {
 		frames = 1;
 	}
+	if (frames > GIC_SGI_COUNT_MAX) {
+		frames = GIC_SGI_COUNT_MAX;
+	}
 	for (f = 0; f < frames; f++) {
 		vm_offset_t fr = gGicrBase + f * GICR_FRAME_SIZE;
 
 		gicr_wake(fr);
+		gGicrFrameAff[f] = gicr_typer_affinity(gic_rd64(fr, GICR_TYPER));
 		/* IGROUPR bit=1 selects Group1 (0=Group0): SGIs 0-15 + timer PPI. */
 		gic_wr32(fr, GICR_IGROUPR0, 0xffffu | (1u << gGicTimerPpi));
 		gic_wr32(fr, GICR_ISENABLER0, (1u << gGicTimerPpi) | 0xffffu);
 	}
+	__atomic_store_n(&gGicrCachedFrames, frames, __ATOMIC_RELEASE);
 	kprintf("pe_gicv3: cpu_init frames=%lu self_frame_offset=%lu "
 	    "isenabler0_self=0x%x\n",
 	    (unsigned long)frames,
@@ -479,20 +492,12 @@ pe_gicv3_send_sgi(uint32_t cpu_mpidr, uint32_t intid)
 	 * GIC model routes plain-Aff0 shapes only. The old code zeroed Aff3
 	 * unconditionally, which was wrong for genuine multi-group hardware. */
 	uint32_t aff = cpu_mpidr;
-	vm_size_t frames = gGicrRegionSize / GICR_FRAME_SIZE;
+	vm_size_t frames = __atomic_load_n(&gGicrCachedFrames, __ATOMIC_ACQUIRE);
 	vm_size_t f;
 	int matched = 0;
 
-	if (frames > 16) {
-		frames = 16;
-	}
 	for (f = 0; f < frames; f++) {
-		vm_offset_t frame = gGicrBase + f * GICR_FRAME_SIZE;
-		uint64_t typer;
-
-		gicr_wake(frame); /* TYPER is 0 while ProcessorSleep=1 */
-		typer = gic_rd64(frame, GICR_TYPER);
-		if (gicr_typer_affinity(typer) == cpu_mpidr) {
+		if (gGicrFrameAff[f] == cpu_mpidr) {
 			aff = cpu_mpidr;
 			matched = 1;
 			break;
@@ -500,14 +505,9 @@ pe_gicv3_send_sgi(uint32_t cpu_mpidr, uint32_t intid)
 	}
 	if (!matched) {
 		for (f = 0; f < frames; f++) {
-			vm_offset_t frame = gGicrBase + f * GICR_FRAME_SIZE;
-			uint64_t typer;
-
-			gicr_wake(frame);
-			typer = gic_rd64(frame, GICR_TYPER);
-			if ((gicr_typer_affinity(typer) & 0x00ffffffu) ==
+			if ((gGicrFrameAff[f] & 0x00ffffffu) ==
 			    (cpu_mpidr & 0x00ffffffu)) {
-				aff = gicr_typer_affinity(typer);
+				aff = gGicrFrameAff[f];
 				matched = 1;
 				break;
 			}
@@ -515,10 +515,7 @@ pe_gicv3_send_sgi(uint32_t cpu_mpidr, uint32_t intid)
 	}
 	if (!matched && (cpu_mpidr & 0xff) < frames) {
 		/* Frame order follows affinity order: last-resort Aff0 index. */
-		vm_offset_t frame = gGicrBase + (cpu_mpidr & 0xff) * GICR_FRAME_SIZE;
-
-		gicr_wake(frame);
-		aff = gicr_typer_affinity(gic_rd64(frame, GICR_TYPER));
+		aff = gGicrFrameAff[cpu_mpidr & 0xff];
 	}
 	if (gGicAffinityQuirk) {
 		/* Detected HVF GIC model: its topology has no Aff3 (the
@@ -534,6 +531,8 @@ pe_gicv3_send_sgi(uint32_t cpu_mpidr, uint32_t intid)
 	    ((uint64_t)((aff >> 16) & 0xff) << 32) |
 	    ((uint64_t)((aff >> 24) & 0xff) << 48);
 
+	/* Order prior memory writes (cpu_signal bitmask / xcall args) before SGI. */
+	__builtin_arm_dsb(DSB_ISHST);
 	MSR("ICC_SGI1R_EL1", sgi);
 	__builtin_arm_isb(ISB_SY);
 }
