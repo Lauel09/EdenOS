@@ -1,6 +1,29 @@
 # libxpc - rolling breadth notes (CANON Phase 1)
 
-- Latest: C308, libxpc breadth 38 (2026-12-17). Probe
+- Latest: C314, libxpc breadth 39 (2026-12-17). Probe
+  tools/tests/C314-probe.c = C308 probe + 11 groups, 409 cases (91 C314
+  lines); golden tools/tests/C314-probe.host.txt from two identical host
+  runs; host-diff PASS 895 lines identical known=17; guest gate req-run
+  r1 PASS warm 776 known=17 (../fleet/test-results/C314.md); libxpc fix
+  (tq-order 7): a cancel drops queued non-error messages, error events
+  still deliver; libxpc 28bf9d5c promoted to build/sysroot-arm64 under
+  coord/buildlock.
+- New C314 groups pinned: connection peer lookups (pid/euid/egid/name/
+  asid/audit token/invalidation reason, dead-connection getters); target
+  queue and event-handler ordering under cancel/resume; low/high water
+  marks and send/receive limits (1 and 8 MiB data, 5000 entries, fds,
+  inline edges); scalar wire serialization (int64/uint64 min-max, double
+  bit patterns incl. -0/NaN/Inf, bool, date, uuid, data edges); the
+  xpc_copy/xpc_equal identity matrix over all types; plist XML and binary
+  roundtrips (NaN/Inf, int overflow, bad data, CDATA, fd/shmem/endpoint,
+  cache); pipe and message edges (xpc_pipe_routine_reply, mach-send
+  receivers); activity (state, criteria copy/set, percentage, defer,
+  completion, unregister); xpc_strerror 0..200; receive-with-reply
+  edges; xpc_bundle/xpc_service/xpc_session corners.
+- Known-line set 17: C308's 12 plus C314 bundle-service 2/3 (lookup
+  code), bundle-service 4 (host SIGSEGV on a NULL mach name) and
+  copy-equal 1b (primitives: the host interns, Eden allocates).
+- Earlier: C308, libxpc breadth 38 (2026-12-17). Probe
   tools/tests/C308-probe.c = C302 probe + 10 groups, 398 cases; golden
   tools/tests/C308-probe.host.txt from two identical host runs; host-diff
   PASS 776 case lines identical known=12; guest gate req-run PASS warm 776

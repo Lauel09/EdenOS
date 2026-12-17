@@ -1493,7 +1493,13 @@ xpc_connection_deliver_callback(struct xpc_connection *conn,
 		dispatch_async(conn->xc_target_queue, ^{
 		    debugf("calling handler=%p", conn->xc_handler);
 		    xpc_handler_t handler = conn->xc_handler;
-		    if (handler != NULL)
+
+		    /* The host drops messages already queued when the
+		     * connection is cancelled (probe C314 tq-order 7);
+		     * error events still go through. */
+		    if (handler != NULL &&
+		        (xpc_get_type(result) == XPC_TYPE_ERROR ||
+		         (conn->xc_flags & XPC_CONNECTION_CANCELLED) == 0))
 			    handler(result);
 		    xpc_release(result);
 		    xpc_release((xpc_object_t)conn);
