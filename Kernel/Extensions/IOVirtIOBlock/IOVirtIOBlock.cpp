@@ -1,6 +1,6 @@
 /*
- * IOVirtIOBlock.cpp - virtio-blk block storage over IOVirtIOTransport (VIRTIO
- * 1.1, section 5.2).
+ * IOVirtIOBlock.cpp - interrupt-driven multi-request virtio-blk block storage
+ * over IOVirtIOTransport (VIRTIO 1.1, section 5.2).
  *
  * Copyright (c) 2026 The PureDarwin Project
  *
@@ -11,6 +11,7 @@
 
 #include <IOKit/IOLib.h>
 #include <kern/clock.h>
+#include <kern/thread.h>
 
 #define super IOService
 OSDefineMetaClassAndStructors(IOVirtIOBlock, IOService);
@@ -37,6 +38,16 @@ cfgRead64(volatile uint8_t *cfg, unsigned off)
            ((uint64_t)cfgRead32(cfg, off + 4) << 32);
 }
 
+static IOReturn
+statusToIOReturn(uint8_t status)
+{
+    if (status == kVirtIOBlkStatusOK)
+        return kIOReturnSuccess;
+    if (status == kVirtIOBlkStatusUnsupp)
+        return kIOReturnUnsupported;
+    return kIOReturnIOError;
+}
+
 bool
 IOVirtIOBlock::start(IOService *provider)
 {
@@ -55,18 +66,19 @@ IOVirtIOBlock::start(IOService *provider)
 
     if (!fTransport.attach(fPCIDevice)) {
         IOLog("IOVirtIOBlock: failed to find/map virtio-pci capabilities\n");
+        fPCIDevice->close(this);
         return false;
     }
 
-    // Ack only the features we actually implement, and only where the device
-    // offers them. Acking a feature we do not honour changes the wire format
-    // or the config layout and corrupts every request.
+    // Negotiate only features we implement, plus VIRTIO_F_VERSION_1 (enforced by transport).
     uint32_t offered = fTransport.deviceFeaturesLow();
     uint32_t wanted  = offered & (kVirtIOBlkFBlkSize | kVirtIOBlkFFlush |
                                   kVirtIOBlkFRO | kVirtIOBlkFSegMax |
                                   kVirtIOBlkFSizeMax | kVirtIOBlkFGeometry);
     if (!fTransport.negotiateFeatures(wanted)) {
         IOLog("IOVirtIOBlock: device rejected feature negotiation\n");
+        fTransport.detach();
+        fPCIDevice->close(this);
         return false;
     }
     fReadOnly = (wanted & kVirtIOBlkFRO) != 0;
@@ -75,17 +87,17 @@ IOVirtIOBlock::start(IOService *provider)
     volatile uint8_t *cfg = fTransport.deviceConfig();
     if (!cfg) {
         IOLog("IOVirtIOBlock: no device config region\n");
+        fTransport.detach();
+        fPCIDevice->close(this);
         return false;
     }
 
-    // capacity is in 512-byte sectors no matter what blk_size says.
+    // capacity is always in 512-byte sectors regardless of blk_size.
     uint64_t sectors = cfgRead64(cfg, kBlkCfgCapacity);
 
     fBlockSize = 512;
     if (wanted & kVirtIOBlkFBlkSize) {
         uint32_t bs = cfgRead32(cfg, kBlkCfgBlkSize);
-        // Only honour a sane value; anything else and we stay at 512, which
-        // is always a valid view of the device.
         if (bs >= 512 && (bs % 512) == 0 && (bs & (bs - 1)) == 0)
             fBlockSize = bs;
     }
@@ -93,60 +105,140 @@ IOVirtIOBlock::start(IOService *provider)
 
     if (fBlockCount == 0) {
         IOLog("IOVirtIOBlock: device reports zero capacity\n");
+        fTransport.detach();
+        fPCIDevice->close(this);
         return false;
     }
 
     if (!fTransport.initQueue(&fQueue, 0, kQueueSize)) {
         IOLog("IOVirtIOBlock: failed to init request virtqueue\n");
+        fTransport.detach();
+        fPCIDevice->close(this);
+        return false;
+    }
+    if (fQueue.queueSize < 3 || fQueue.queueSize > kMaxQueueSize) {
+        IOLog("IOVirtIOBlock: unsupported queue size %u\n", (unsigned)fQueue.queueSize);
+        fTransport.freeQueue(&fQueue);
+        fTransport.detach();
+        fPCIDevice->close(this);
         return false;
     }
 
-    // Header and status in one contiguous page-safe allocation.
+    // Enable free-list descriptor management for concurrent out-of-order completions.
+    fTransport.enableFreeList(&fQueue);
+
+    // Honour device seg_max and size_max when offered.
+    UInt32 maxData = kMaxDataDesc;
+    if (fQueue.queueSize > 2 && maxData > (UInt32)(fQueue.queueSize - 2))
+        maxData = (UInt32)(fQueue.queueSize - 2);
+    if (wanted & kVirtIOBlkFSegMax) {
+        uint32_t devSegMax = cfgRead32(cfg, kBlkCfgSegMax);
+        if (devSegMax >= 1 && devSegMax < maxData)
+            maxData = devSegMax;
+    }
+    fMaxDataDesc = maxData;
+
+    fMaxSegBytes = 0xFFFFFFFFU;
+    if (wanted & kVirtIOBlkFSizeMax) {
+        uint32_t devSizeMax = cfgRead32(cfg, kBlkCfgSizeMax);
+        if (devSizeMax >= 4096)
+            fMaxSegBytes = devSizeMax;
+    }
+
+    fNumSlots = fQueue.queueSize / 3;
+    if (fNumSlots == 0) fNumSlots = 1;
+    if (fNumSlots > kMaxSlots) fNumSlots = kMaxSlots;
+
+    bzero(fSlots, sizeof(fSlots));
+    for (unsigned i = 0; i < kMaxQueueSize; i++)
+        fDescToSlot[i] = -1;
+    fNextSlotHint  = 0;
+    fInFlightCount = 0;
+    fFlushWaiters  = 0;
+    fFlushPending  = false;
+    fStopping      = false;
+
+    // Contiguous cacheline-isolated request header/status pool for all in-flight slots.
+    size_t reqBytes = sizeof(VirtIOBlkSlotDMA) * fNumSlots;
     fReqBuf = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
         kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous,
-        sizeof(VirtIOBlkReqHdr) + 1, 0xFFFFFFFFULL);
+        reqBytes, 0xFFFFFFFFULL);
     if (!fReqBuf) {
-        IOLog("IOVirtIOBlock: failed to allocate request buffer\n");
+        fReqBuf = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous,
+            reqBytes, 0ULL);
+    }
+    if (!fReqBuf) {
+        IOLog("IOVirtIOBlock: failed to allocate request buffer (%zu bytes)\n", reqBytes);
+        fTransport.freeQueue(&fQueue);
+        fTransport.detach();
+        fPCIDevice->close(this);
         return false;
     }
     fReqBuf->prepare();
-    fReqHdr    = (VirtIOBlkReqHdr *)fReqBuf->getBytesNoCopy();
-    fReqStatus = (volatile uint8_t *)(fReqHdr + 1);
+    fReqDMA = (VirtIOBlkSlotDMA *)fReqBuf->getBytesNoCopy();
+    bzero(fReqDMA, reqBytes);
     IOByteCount seglen = 0;
-    fReqHdrPhys    = fReqBuf->getPhysicalSegment(0, &seglen, 0);
-    fReqStatusPhys = fReqHdrPhys + sizeof(VirtIOBlkReqHdr);
-    if (!fReqHdrPhys) {
-        IOLog("IOVirtIOBlock: request buffer has no physical address\n");
+    fReqBufPhys = fReqBuf->getPhysicalSegment(0, &seglen, 0);
+    if (!fReqBufPhys || seglen < reqBytes) {
+        IOLog("IOVirtIOBlock: request buffer not physically contiguous\n");
+        fTransport.freeQueue(&fQueue);
+        fTransport.detach();
+        fPCIDevice->close(this);
+        return false;
+    }
+
+    fEntriesPoolBytes = sizeof(VirtIOChainEntry) * fNumSlots * (kMaxDataDesc + 2);
+    fEntriesPool = (VirtIOChainEntry *)IOMalloc(fEntriesPoolBytes);
+    if (!fEntriesPool) {
+        IOLog("IOVirtIOBlock: failed to allocate entries pool (%zu bytes)\n", fEntriesPoolBytes);
+        fTransport.freeQueue(&fQueue);
+        fTransport.detach();
+        fPCIDevice->close(this);
         return false;
     }
 
     fLock = IOLockAlloc();
-    if (!fLock)
+    if (!fLock) {
+        fTransport.freeQueue(&fQueue);
+        fTransport.detach();
+        fPCIDevice->close(this);
         return false;
+    }
 
-    // without a usable interrupt every request is polled as before
-    if (!setupInterrupt())
-        IOLog("IOVirtIOBlock: no interrupt, polling for completions\n");
+    if (!setupInterrupt()) {
+        IOLog("IOVirtIOBlock: no PCI interrupt route, starting async completion thread\n");
+        fPollThreadRunning = true;
+        if (kernel_thread_start(pollThreadEntry, this, &fPollThread) != KERN_SUCCESS) {
+            fPollThreadRunning = false;
+            fPollThread = NULL;
+            IOLog("IOVirtIOBlock: failed to start completion thread, falling back to sync poll\n");
+        }
+    }
 
+    fTransport.setInterruptsEnabled(&fQueue, fUseInterrupts);
     fTransport.setDriverOk();
 
-    IOLog("IOVirtIOBlock: %llu blocks of %u bytes (%llu MB)%s%s%s\n",
+    IOLog("IOVirtIOBlock: %llu blocks of %u bytes (%llu MB)%s%s%s, queue=%u slots=%u maxSegs=%u\n",
           fBlockCount, (unsigned)fBlockSize,
           (fBlockCount * fBlockSize) >> 20,
           fReadOnly ? ", read-only" : "",
           fHasFlush ? ", flush" : "",
-          fUseInterrupts ? ", interrupt driven" : "");
+          fUseInterrupts ? ", interrupt driven" : (fPollThreadRunning ? ", async-polled" : ", polling"),
+          (unsigned)fQueue.queueSize, fNumSlots, (unsigned)fMaxDataDesc);
 
     fDisk = new IOVirtIOBlockDisk;
     if (!fDisk || !fDisk->initWithController(this)) {
         IOLog("IOVirtIOBlock: failed to create disk nub\n");
         if (fDisk) { fDisk->release(); fDisk = NULL; }
+        stop(provider);
         return false;
     }
     if (!fDisk->attach(this) || !fDisk->start(this)) {
         IOLog("IOVirtIOBlock: failed to attach/start disk nub\n");
         fDisk->release();
         fDisk = NULL;
+        stop(provider);
         return false;
     }
     fDisk->registerService();
@@ -162,6 +254,23 @@ IOVirtIOBlock::stop(IOService *provider)
         fDisk->terminate();
         fDisk->release();
         fDisk = NULL;
+    }
+    if (fLock) {
+        IOLockLock(fLock);
+        fStopping = true;
+        IOLockWakeup(fLock, &fSlots, false);
+        IOLockWakeup(fLock, &fInFlightCount, false);
+        uint64_t deadline;
+        clock_interval_to_deadline(2000, kMillisecondScale, &deadline);
+        while (fInFlightCount > 0 || fPollThreadRunning) {
+            if (IOLockSleepDeadline(fLock, &fInFlightCount, deadline, THREAD_UNINT) == THREAD_TIMED_OUT)
+                break;
+        }
+        IOLockUnlock(fLock);
+    }
+    if (fPollThread) {
+        thread_deallocate(fPollThread);
+        fPollThread = NULL;
     }
     if (fInterruptSource) {
         fInterruptSource->disable();
@@ -193,6 +302,11 @@ IOVirtIOBlock::free()
         IOLockFree(fLock);
         fLock = NULL;
     }
+    if (fEntriesPool) {
+        IOFree(fEntriesPool, fEntriesPoolBytes);
+        fEntriesPool = NULL;
+        fEntriesPoolBytes = 0;
+    }
     if (fReqBuf) {
         fReqBuf->complete();
         fReqBuf->release();
@@ -205,7 +319,6 @@ IOVirtIOBlock::free()
     super::free();
 }
 
-// the pci nub's first interrupt is the legacy intx line, the only one without msi
 bool
 IOVirtIOBlock::setupInterrupt()
 {
@@ -229,143 +342,454 @@ IOVirtIOBlock::setupInterrupt()
     return true;
 }
 
-// runs on the work loop, a level triggered line stays masked until this returns
 void
 IOVirtIOBlock::interruptOccurred(IOInterruptEventSource *, int)
 {
-    // reading the isr acknowledges it and drops the line
+    // Reading ISR acknowledges and deasserts the level-triggered INTx line.
     uint8_t isr = fTransport.readIsr();
-
-    if (!(isr & 1))
+    if (!(isr & 1) && !fTransport.hasCompleted(&fQueue))
         return;
+    drainCompletions();
+}
+
+void
+IOVirtIOBlock::pollThreadEntry(void *param, wait_result_t)
+{
+    IOVirtIOBlock *self = (IOVirtIOBlock *)param;
+    self->pollLoop();
+    thread_terminate(current_thread());
+}
+
+void
+IOVirtIOBlock::pollLoop()
+{
+    CompletedAsync batch[kCompleteBatch];
     IOLockLock(fLock);
-    IOLockWakeup(fLock, &fQueue, false);
+    while (!fStopping) {
+        if (fInFlightCount == 0) {
+            IOLockSleep(fLock, &fInFlightCount, THREAD_UNINT);
+            continue;
+        }
+        if (fTransport.hasCompleted(&fQueue)) {
+            unsigned doneCount = 0;
+            drainCompletionsLocked(batch, kCompleteBatch, &doneCount);
+            if (doneCount > 0) {
+                IOLockUnlock(fLock);
+                finishAsyncList(batch, doneCount);
+                IOLockLock(fLock);
+            }
+        } else {
+            IOLockUnlock(fLock);
+            delay_for_interval(20, kMicrosecondScale);
+            IOLockLock(fLock);
+        }
+    }
+    fPollThreadRunning = false;
+    IOLockWakeup(fLock, &fInFlightCount, false);
     IOLockUnlock(fLock);
 }
 
-// caller holds fLock, the interrupt action takes it to wake the sleeper so no wakeup is lost
-bool
-IOVirtIOBlock::waitForCompletion()
+int
+IOVirtIOBlock::allocSlotLocked()
 {
-    // a completion the interrupt never reported within this long means the line is dead
-    static const unsigned kLostInterruptMs = 2000;
-    static const unsigned kSpinUs = 50;
-    static const uint16_t VRING_AVAIL_F_NO_INTERRUPT = 1;
-    volatile VRingUsedHdr *uh = (volatile VRingUsedHdr *)fQueue.used;
-    uint64_t deadline, now;
-
-    if (!fUseInterrupts)
-        return fTransport.pollForCompletion(&fQueue, kIOTimeoutMs);
-
-    // a fast completion lands within microseconds, cheaper to catch than an interrupt's two wakeups,
-    // so the device is asked not to raise one meanwhile. re-armed before the idx check below sleeps
-    volatile VRingAvailHdr *ah = (volatile VRingAvailHdr *)fQueue.avail;
-    ah->flags = VRING_AVAIL_F_NO_INTERRUPT;
-    for (unsigned spin = 0; spin < kSpinUs && uh->idx == fQueue.lastUsedIdx; spin++)
-        IODelay(1);
-    ah->flags = 0;
-    __sync_synchronize();
-
-    clock_interval_to_deadline(kIOTimeoutMs, kMillisecondScale, &deadline);
-    while (uh->idx == fQueue.lastUsedIdx) {
-        uint64_t slice;
-
-        clock_interval_to_deadline(kLostInterruptMs, kMillisecondScale, &slice);
-        if (slice > deadline)
-            slice = deadline;
-        if (IOLockSleepDeadline(fLock, &fQueue, slice, THREAD_UNINT) != THREAD_TIMED_OUT)
-            continue;
-        if (uh->idx != fQueue.lastUsedIdx) {
-            IOLog("IOVirtIOBlock: request completed without an interrupt, polling from now on\n");
-            fUseInterrupts = false;
-            break;
-        }
-        clock_get_uptime(&now);
-        if (now >= deadline) {
-            fQueue.stalled = true;
-            return false;
+    for (unsigned n = 0; n < fNumSlots; n++) {
+        unsigned idx = (fNextSlotHint + n) % fNumSlots;
+        if (!fSlots[idx].inUse) {
+            fSlots[idx].inUse    = true;
+            fSlots[idx].done     = false;
+            fSlots[idx].async    = false;
+            fSlots[idx].timedOut = false;
+            fSlots[idx].result   = kIOReturnIOError;
+            fSlots[idx].buffer   = NULL;
+            fNextSlotHint = (idx + 1) % fNumSlots;
+            return (int)idx;
         }
     }
-    OSSynchronizeIO();
-    return fTransport.pollForCompletion(&fQueue, 0);
+    return -1;
 }
 
-// the interrupt wait drops fLock while it sleeps. one request at a time keeps other callers off the shared
-// header and status byte until this one has read its result, caller holds fLock
-IOReturn
-IOVirtIOBlock::submit(uint32_t type, uint64_t sector,
-                      IOMemoryDescriptor *buffer, UInt64 offset, UInt64 length,
-                      bool deviceWrites)
+// Caller holds fLock. Collects async completions into doneList so they can be
+// invoked after fLock is released (preventing lock inversion / reentrancy deadlocks).
+void
+IOVirtIOBlock::drainCompletionsLocked(CompletedAsync *doneList, unsigned maxDone,
+                                      unsigned *doneCount)
 {
-    while (fInFlight)
-        IOLockSleep(fLock, &fInFlight, THREAD_UNINT);
-    fInFlight = true;
-    IOReturn ret = submitOne(type, sector, buffer, offset, length, deviceWrites);
-    fInFlight = false;
-    IOLockWakeup(fLock, &fInFlight, false);
-    return ret;
+    uint16_t descId = 0;
+    uint32_t usedLen = 0;
+    bool wokeSlots = false;
+
+    while (*doneCount < maxDone && fTransport.popUsed(&fQueue, &descId, &usedLen)) {
+        (void)usedLen;
+        fTransport.freeDescChain(&fQueue, descId);
+
+        if (descId >= kMaxQueueSize) {
+            IOLog("IOVirtIOBlock: ignoring out-of-range used desc %u\n", (unsigned)descId);
+            continue;
+        }
+        int16_t slotIdx = fDescToSlot[descId];
+        fDescToSlot[descId] = -1;
+        if (slotIdx < 0 || (unsigned)slotIdx >= fNumSlots) {
+            IOLog("IOVirtIOBlock: completion for untracked desc %u\n", (unsigned)descId);
+            continue;
+        }
+
+        ReqSlot *slot = &fSlots[slotIdx];
+        uint8_t status = fReqDMA[slotIdx].status;
+        IOReturn ret = statusToIOReturn(status);
+        if (ret != kIOReturnSuccess) {
+            IOLog("IOVirtIOBlock: request type %u sector %llu status %u\n",
+                  slot->reqType, slot->sector, (unsigned)status);
+        }
+
+        if (fInFlightCount > 0)
+            fInFlightCount--;
+
+        if (slot->timedOut) {
+            // Late completion of a timed-out synchronous request: reclaim slot safely.
+            slot->inUse    = false;
+            slot->timedOut = false;
+            wokeSlots      = true;
+        } else if (slot->async) {
+            CompletedAsync *c = &doneList[(*doneCount)++];
+            c->buffer     = slot->buffer;
+            c->completion = slot->completion;
+            c->byteCount  = slot->byteCount;
+            c->status     = ret;
+            slot->buffer = NULL;
+            slot->async  = false;
+            slot->inUse  = false;
+            wokeSlots    = true;
+        } else {
+            slot->result = ret;
+            slot->done   = true;
+            IOLockWakeup(fLock, slot, false);
+        }
+    }
+
+    if (wokeSlots)
+        IOLockWakeup(fLock, &fSlots, false);
+    if (fInFlightCount == 0 && (fFlushPending || fStopping))
+        IOLockWakeup(fLock, &fInFlightCount, false);
 }
 
-// Build and run one request chain covering [offset, offset+length) of `buffer`.
-// Caller holds fLock.
-IOReturn
-IOVirtIOBlock::submitOne(uint32_t type, uint64_t sector,
-                      IOMemoryDescriptor *buffer, UInt64 offset, UInt64 length,
-                      bool deviceWrites)
+void
+IOVirtIOBlock::finishAsyncList(CompletedAsync *doneList, unsigned doneCount)
 {
-    VirtIOChainEntry entries[kMaxDataDesc + 2] = {};
+    for (unsigned i = 0; i < doneCount; i++) {
+        CompletedAsync *c = &doneList[i];
+        if (c->buffer)
+            c->buffer->complete();
+        IOStorage::complete(&c->completion, c->status,
+            c->status == kIOReturnSuccess ? c->byteCount : 0);
+    }
+}
+
+void
+IOVirtIOBlock::drainCompletions()
+{
+    CompletedAsync batch[kCompleteBatch];
+    unsigned doneCount;
+
+    do {
+        doneCount = 0;
+        IOLockLock(fLock);
+        drainCompletionsLocked(batch, kCompleteBatch, &doneCount);
+        IOLockUnlock(fLock);
+        if (doneCount > 0)
+            finishAsyncList(batch, doneCount);
+    } while (doneCount == kCompleteBatch);
+}
+
+// Populates entries[1..1+nData-1] with physical scatter-gather segments for
+// [offset, offset+length) of buffer. Returns number of data segments, or 0 on error.
+unsigned
+IOVirtIOBlock::buildDataEntries(IOMemoryDescriptor *buffer, UInt64 offset, UInt64 length,
+                                bool deviceWrites, VirtIOChainEntry *entries,
+                                unsigned maxData, bool *outTooMany)
+{
+    *outTooMany = false;
+    if (length == 0)
+        return 0;
+
     unsigned count = 0;
-
-    fReqHdr->type     = OSSwapHostToLittleInt32(type);
-    fReqHdr->reserved = 0;
-    fReqHdr->sector   = OSSwapHostToLittleInt64(sector);
-    *fReqStatus       = 0xff;   // so a device that writes nothing is not "OK"
-
-    entries[count].addr  = fReqHdrPhys;
-    entries[count].len   = sizeof(VirtIOBlkReqHdr);
-    entries[count].write = false;
-    count++;
-
     UInt64 done = 0;
     while (done < length) {
         IOByteCount seglen = 0;
         addr64_t phys = buffer->getPhysicalSegment(offset + done, &seglen, 0);
         if (!phys || seglen == 0)
-            return kIOReturnVMError;
+            return 0;
         if (seglen > length - done)
             seglen = length - done;
-        if (count >= kMaxDataDesc + 1)
-            return kIOReturnNoResources;   // caller splits; see readWrite
 
-        entries[count].addr  = phys;
-        entries[count].len   = (uint32_t)seglen;
-        entries[count].write = deviceWrites;
-        count++;
+        UInt64 segDone = 0;
+        while (segDone < seglen) {
+            if (count >= maxData) {
+                *outTooMany = true;
+                return 0;
+            }
+            UInt64 piece = seglen - segDone;
+            if (piece > fMaxSegBytes)
+                piece = fMaxSegBytes;
+
+            entries[1 + count].addr     = phys + segDone;
+            entries[1 + count].len      = (uint32_t)piece;
+            entries[1 + count].write    = deviceWrites;
+            entries[1 + count].indirect = false;
+            count++;
+            segDone += piece;
+        }
         done += seglen;
     }
+    return count;
+}
 
-    entries[count].addr  = fReqStatusPhys;
-    entries[count].len   = 1;
-    entries[count].write = true;
-    count++;
+IOReturn
+IOVirtIOBlock::asyncReadWrite(bool write, UInt64 block, UInt64 nblks,
+                              IOMemoryDescriptor *buffer,
+                              IOStorageCompletion *completion)
+{
+    if (!buffer || nblks == 0)
+        return kIOReturnBadArgument;
+    if (block > fBlockCount || nblks > fBlockCount - block)
+        return kIOReturnBadArgument;
+    if (write && fReadOnly)
+        return kIOReturnNotWritable;
 
-    fTransport.addDescChain(&fQueue, entries, count);
+    const UInt64 sectorsPerBlock = fBlockSize / 512;
+    const UInt64 length = nblks * fBlockSize;
+
+    // Fast path: non-blocking multi-request async DMA (interrupt-driven or
+    // dedicated completion thread), with zero stack-allocated descriptor arrays.
+    if (fUseInterrupts || fPollThreadRunning) {
+        IOLockLock(fLock);
+        int slotIdx = -1;
+        while (!fStopping) {
+            if (!fFlushPending) {
+                slotIdx = allocSlotLocked();
+                if (slotIdx >= 0)
+                    break;
+            }
+            IOLockSleep(fLock, &fSlots, THREAD_UNINT);
+        }
+        if (fStopping || slotIdx < 0) {
+            IOLockUnlock(fLock);
+            buffer->complete();
+            IOStorage::complete(completion, kIOReturnNoDevice, 0);
+            return kIOReturnSuccess;
+        }
+        IOLockUnlock(fLock);
+
+        VirtIOChainEntry *entries = &fEntriesPool[(size_t)slotIdx * (kMaxDataDesc + 2)];
+        bool tooMany = false;
+        unsigned nData = buildDataEntries(buffer, 0, length, !write, entries,
+                                          fMaxDataDesc, &tooMany);
+        if (nData > 0) {
+            unsigned totalDesc = nData + 2;
+            uint32_t type = write ? kVirtIOBlkTypeOut : kVirtIOBlkTypeIn;
+            uint64_t sector = block * sectorsPerBlock;
+
+            IOLockLock(fLock);
+            while (!fStopping && (fFlushPending || fQueue.numFree < totalDesc))
+                IOLockSleep(fLock, &fSlots, THREAD_UNINT);
+            if (fStopping) {
+                fSlots[slotIdx].inUse = false;
+                IOLockWakeup(fLock, &fSlots, false);
+                IOLockUnlock(fLock);
+                buffer->complete();
+                IOStorage::complete(completion, kIOReturnNoDevice, 0);
+                return kIOReturnSuccess;
+            }
+
+            VirtIOBlkSlotDMA *dma = &fReqDMA[slotIdx];
+            uint64_t hdrPhys    = fReqBufPhys + (uint64_t)slotIdx * sizeof(VirtIOBlkSlotDMA);
+            uint64_t statusPhys = hdrPhys + sizeof(VirtIOBlkReqHdr);
+
+            dma->hdr.type     = OSSwapHostToLittleInt32(type);
+            dma->hdr.reserved = 0;
+            dma->hdr.sector   = OSSwapHostToLittleInt64(sector);
+            dma->status       = 0xff;
+
+            entries[0].addr     = hdrPhys;
+            entries[0].len      = sizeof(VirtIOBlkReqHdr);
+            entries[0].write    = false;
+            entries[0].indirect = false;
+
+            entries[totalDesc - 1].addr     = statusPhys;
+            entries[totalDesc - 1].len      = 1;
+            entries[totalDesc - 1].write    = true;
+            entries[totalDesc - 1].indirect = false;
+
+            int head = fTransport.addDescChainFree(&fQueue, entries, totalDesc);
+            if (head < 0 || head >= (int)kMaxQueueSize) {
+                fSlots[slotIdx].inUse = false;
+                IOLockWakeup(fLock, &fSlots, false);
+                IOLockUnlock(fLock);
+                buffer->complete();
+                IOStorage::complete(completion, kIOReturnNoResources, 0);
+                return kIOReturnSuccess;
+            }
+
+            ReqSlot *slot = &fSlots[slotIdx];
+            slot->headDesc   = (uint16_t)head;
+            slot->reqType    = type;
+            slot->sector     = sector;
+            slot->async      = true;
+            slot->buffer     = buffer;
+            slot->completion = *completion;
+            slot->byteCount  = length;
+            fDescToSlot[head] = (int16_t)slotIdx;
+            fInFlightCount++;
+            if (!fUseInterrupts && fInFlightCount == 1)
+                IOLockWakeup(fLock, &fInFlightCount, false);
+
+            fTransport.notify(&fQueue);
+            IOLockUnlock(fLock);
+            return kIOReturnSuccess;
+        }
+
+        IOLockLock(fLock);
+        fSlots[slotIdx].inUse = false;
+        IOLockWakeup(fLock, &fSlots, false);
+        IOLockUnlock(fLock);
+        if (!tooMany) {
+            buffer->complete();
+            IOStorage::complete(completion, kIOReturnVMError, 0);
+            return kIOReturnSuccess;
+        }
+    }
+
+    // Fallback: fragmented multi-chunk request (>64 scatter-gather segments).
+    IOReturn ret = readWrite(write, block, nblks, buffer);
+    buffer->complete();
+    IOStorage::complete(completion, ret,
+        ret == kIOReturnSuccess ? length : 0);
+    return kIOReturnSuccess;
+}
+
+// Caller holds fLock. Submits one request synchronously and waits for completion.
+IOReturn
+IOVirtIOBlock::submitSyncLocked(uint32_t type, uint64_t sector,
+                                IOMemoryDescriptor *buffer, UInt64 offset, UInt64 length,
+                                bool deviceWrites, bool isFlush)
+{
+    int slotIdx = -1;
+    while (!fStopping) {
+        if (isFlush || !fFlushPending) {
+            slotIdx = allocSlotLocked();
+            if (slotIdx >= 0)
+                break;
+        }
+        IOLockSleep(fLock, &fSlots, THREAD_UNINT);
+    }
+    if (fStopping || slotIdx < 0)
+        return kIOReturnNoDevice;
+
+    VirtIOChainEntry *entries = &fEntriesPool[(size_t)slotIdx * (kMaxDataDesc + 2)];
+    unsigned nData = 0;
+    if (length > 0) {
+        bool tooMany = false;
+        nData = buildDataEntries(buffer, offset, length, deviceWrites, entries,
+                                 fMaxDataDesc, &tooMany);
+        if (tooMany || nData == 0) {
+            fSlots[slotIdx].inUse = false;
+            IOLockWakeup(fLock, &fSlots, false);
+            return tooMany ? kIOReturnNoResources : kIOReturnVMError;
+        }
+    }
+
+    unsigned totalDesc = nData + 2;
+    while (!fStopping && fQueue.numFree < totalDesc)
+        IOLockSleep(fLock, &fSlots, THREAD_UNINT);
+    if (fStopping) {
+        fSlots[slotIdx].inUse = false;
+        IOLockWakeup(fLock, &fSlots, false);
+        return kIOReturnNoDevice;
+    }
+
+    VirtIOBlkSlotDMA *dma = &fReqDMA[slotIdx];
+    uint64_t hdrPhys    = fReqBufPhys + (uint64_t)slotIdx * sizeof(VirtIOBlkSlotDMA);
+    uint64_t statusPhys = hdrPhys + sizeof(VirtIOBlkReqHdr);
+
+    dma->hdr.type     = OSSwapHostToLittleInt32(type);
+    dma->hdr.reserved = 0;
+    dma->hdr.sector   = OSSwapHostToLittleInt64(sector);
+    dma->status       = 0xff;
+
+    entries[0].addr     = hdrPhys;
+    entries[0].len      = sizeof(VirtIOBlkReqHdr);
+    entries[0].write    = false;
+    entries[0].indirect = false;
+
+    entries[totalDesc - 1].addr     = statusPhys;
+    entries[totalDesc - 1].len      = 1;
+    entries[totalDesc - 1].write    = true;
+    entries[totalDesc - 1].indirect = false;
+
+    int head = fTransport.addDescChainFree(&fQueue, entries, totalDesc);
+    if (head < 0 || head >= (int)kMaxQueueSize) {
+        fSlots[slotIdx].inUse = false;
+        IOLockWakeup(fLock, &fSlots, false);
+        return kIOReturnNoResources;
+    }
+
+    ReqSlot *slot = &fSlots[slotIdx];
+    slot->headDesc = (uint16_t)head;
+    slot->reqType  = type;
+    slot->sector   = sector;
+    slot->async    = false;
+    slot->done     = false;
+    fDescToSlot[head] = (int16_t)slotIdx;
+    fInFlightCount++;
+    if (!fUseInterrupts && fInFlightCount == 1)
+        IOLockWakeup(fLock, &fInFlightCount, false);
+
     fTransport.notify(&fQueue);
 
-    if (!waitForCompletion()) {
-        IOLog("IOVirtIOBlock: request type %u sector %llu timed out\n",
-              type, sector);
-        return kIOReturnTimeout;
+    uint64_t deadline, now;
+    clock_interval_to_deadline(kIOTimeoutMs, kMillisecondScale, &deadline);
+    CompletedAsync batch[kCompleteBatch];
+
+    while (!slot->done) {
+        if (fUseInterrupts || fPollThreadRunning) {
+            uint64_t slice;
+            clock_interval_to_deadline(500, kMillisecondScale, &slice);
+            if (slice > deadline)
+                slice = deadline;
+            IOLockSleepDeadline(fLock, slot, slice, THREAD_UNINT);
+            if (slot->done)
+                break;
+        } else {
+            if (fTransport.hasCompleted(&fQueue)) {
+                unsigned doneCount = 0;
+                drainCompletionsLocked(batch, kCompleteBatch, &doneCount);
+                if (doneCount > 0) {
+                    IOLockUnlock(fLock);
+                    finishAsyncList(batch, doneCount);
+                    IOLockLock(fLock);
+                }
+                if (slot->done)
+                    break;
+            } else {
+                IOLockUnlock(fLock);
+                delay_for_interval(100, kMicrosecondScale);
+                IOLockLock(fLock);
+            }
+        }
+
+        clock_get_uptime(&now);
+        if (now >= deadline) {
+            IOLog("IOVirtIOBlock: request type %u sector %llu timed out\n", type, sector);
+            slot->timedOut = true;
+            return kIOReturnTimeout;
+        }
     }
 
-    uint8_t status = *fReqStatus;
-    if (status != kVirtIOBlkStatusOK) {
-        IOLog("IOVirtIOBlock: request type %u sector %llu status %u\n",
-              type, sector, status);
-        return status == kVirtIOBlkStatusUnsupp ? kIOReturnUnsupported
-                                                : kIOReturnIOError;
-    }
-    return kIOReturnSuccess;
+    IOReturn ret = slot->result;
+    slot->inUse = false;
+    IOLockWakeup(fLock, &fSlots, false);
+    if (fInFlightCount == 0 && (fFlushPending || fStopping))
+        IOLockWakeup(fLock, &fInFlightCount, false);
+    return ret;
 }
 
 IOReturn
@@ -374,7 +798,7 @@ IOVirtIOBlock::readWrite(bool write, UInt64 block, UInt64 nblks,
 {
     if (!buffer || nblks == 0)
         return kIOReturnBadArgument;
-    if (block + nblks > fBlockCount)
+    if (block > fBlockCount || nblks > fBlockCount - block)
         return kIOReturnBadArgument;
     if (write && fReadOnly)
         return kIOReturnNotWritable;
@@ -394,9 +818,9 @@ IOVirtIOBlock::readWrite(bool write, UInt64 block, UInt64 nblks,
         UInt64 offset = blockDone * fBlockSize;
         UInt64 length = chunkBlocks * fBlockSize;
 
-        ret = submit(write ? kVirtIOBlkTypeOut : kVirtIOBlkTypeIn,
-                     (block + blockDone) * sectorsPerBlock,
-                     buffer, offset, length, !write);
+        ret = submitSyncLocked(write ? kVirtIOBlkTypeOut : kVirtIOBlkTypeIn,
+                               (block + blockDone) * sectorsPerBlock,
+                               buffer, offset, length, !write, false);
 
         if (ret == kIOReturnNoResources && chunkBlocks > 1) {
             chunkBlocks /= 2;   // too fragmented; try a smaller piece
@@ -415,11 +839,64 @@ IOVirtIOBlock::readWrite(bool write, UInt64 block, UInt64 nblks,
 IOReturn
 IOVirtIOBlock::flush()
 {
-    if (!fHasFlush)
-        return kIOReturnSuccess;   // device has no volatile write cache
-
     IOLockLock(fLock);
-    IOReturn ret = submit(kVirtIOBlkTypeFlush, 0, NULL, 0, 0, false);
+    if (fStopping) {
+        IOLockUnlock(fLock);
+        return kIOReturnNoDevice;
+    }
+
+    // Hold new submissions behind this barrier and drain all in-flight I/Os
+    // before issuing VIRTIO_BLK_T_FLUSH (VIRTIO 1.1 sec 5.2.6.1).
+    fFlushWaiters++;
+    fFlushPending = true;
+
+    IOReturn ret = kIOReturnSuccess;
+    uint64_t deadline, now;
+    clock_interval_to_deadline(kIOTimeoutMs, kMillisecondScale, &deadline);
+
+    CompletedAsync batch[kCompleteBatch];
+    while (fInFlightCount > 0) {
+        if (fUseInterrupts || fPollThreadRunning) {
+            uint64_t slice;
+            clock_interval_to_deadline(500, kMillisecondScale, &slice);
+            if (slice > deadline)
+                slice = deadline;
+            IOLockSleepDeadline(fLock, &fInFlightCount, slice, THREAD_UNINT);
+        } else {
+            IOLockUnlock(fLock);
+            delay_for_interval(100, kMicrosecondScale);
+            IOLockLock(fLock);
+        }
+        if (fInFlightCount > 0 && !fPollThreadRunning && fTransport.hasCompleted(&fQueue)) {
+            unsigned doneCount = 0;
+            drainCompletionsLocked(batch, kCompleteBatch, &doneCount);
+            if (doneCount > 0) {
+                IOLockUnlock(fLock);
+                finishAsyncList(batch, doneCount);
+                IOLockLock(fLock);
+            }
+        }
+        if (fInFlightCount == 0)
+            break;
+        clock_get_uptime(&now);
+        if (now >= deadline) {
+            IOLog("IOVirtIOBlock: flush timed out waiting for %u in-flight requests\n",
+                  fInFlightCount);
+            ret = kIOReturnTimeout;
+            break;
+        }
+    }
+
+    if (ret == kIOReturnSuccess && fHasFlush) {
+        ret = submitSyncLocked(kVirtIOBlkTypeFlush, 0, NULL, 0, 0, false, true);
+    }
+
+    if (fFlushWaiters > 0)
+        fFlushWaiters--;
+    if (fFlushWaiters == 0) {
+        fFlushPending = false;
+        IOLockWakeup(fLock, &fSlots, false);
+    }
     IOLockUnlock(fLock);
     return ret;
 }

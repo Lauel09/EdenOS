@@ -15,6 +15,7 @@
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOInterruptEventSource.h>
 #include <IOKit/pci/IOPCIDevice.h>
+#include <IOKit/storage/IOStorage.h>
 
 #include "IOVirtIOTransport.h"
 
@@ -51,6 +52,14 @@ struct VirtIOBlkReqHdr {
     uint64_t sector;    // ALWAYS in 512-byte units, independent of blk_size
 } __attribute__((packed));
 
+// Cacheline-isolated per-slot DMA header + status byte so concurrent
+// completions never false-share across CPU/device cachelines.
+struct VirtIOBlkSlotDMA {
+    VirtIOBlkReqHdr  hdr;
+    volatile uint8_t status;
+    uint8_t          pad[64 - sizeof(VirtIOBlkReqHdr) - 1];
+};
+
 class IOVirtIOBlock : public IOService
 {
     OSDeclareDefaultStructors(IOVirtIOBlock);
@@ -60,51 +69,96 @@ public:
     void stop(IOService *provider) override;
     void free() override;
 
+    IOReturn asyncReadWrite(bool write, UInt64 block, UInt64 nblks,
+                            IOMemoryDescriptor *buffer,
+                            IOStorageCompletion *completion);
     IOReturn readWrite(bool write, UInt64 block, UInt64 nblks,
                        IOMemoryDescriptor *buffer);
     IOReturn flush();
 
-    UInt64 blockCount() const { return fBlockCount; }
-    UInt32 blockSize()  const { return fBlockSize; }
-    bool   isReadOnly() const { return fReadOnly; }
+    UInt64 blockCount()   const { return fBlockCount; }
+    UInt32 blockSize()    const { return fBlockSize; }
+    UInt32 maxDataDesc()  const { return fMaxDataDesc; }
+    UInt32 maxSegBytes()  const { return fMaxSegBytes; }
+    bool   isReadOnly()   const { return fReadOnly; }
+    bool   hasFlush()     const { return fHasFlush; }
 
 private:
-    static const unsigned kMaxDataDesc = 32;
-    static const unsigned kQueueSize   = 128;
-    static const unsigned kIOTimeoutMs = 30000;
+    static const unsigned kMaxDataDesc   = 64;
+    static const unsigned kQueueSize     = 256;
+    static const unsigned kMaxQueueSize  = 512;
+    static const unsigned kMaxSlots      = 64;
+    static const unsigned kCompleteBatch = 8;
+    static const unsigned kIOTimeoutMs   = 30000;
 
-    IOReturn submitOne(uint32_t type, uint64_t sector,
-                       IOMemoryDescriptor *buffer, UInt64 offset, UInt64 length,
-                       bool deviceWrites);
-    IOReturn submit(uint32_t type, uint64_t sector,
-                    IOMemoryDescriptor *buffer, UInt64 offset, UInt64 length,
-                    bool deviceWrites);
-    bool setupInterrupt();
-    bool waitForCompletion();
-    void interruptOccurred(IOInterruptEventSource *source, int count);
+    struct ReqSlot {
+        bool                inUse;
+        bool                done;
+        bool                async;
+        bool                timedOut;
+        uint16_t            headDesc;
+        uint32_t            reqType;
+        uint64_t            sector;
+        IOReturn            result;
+        IOMemoryDescriptor *buffer;
+        IOStorageCompletion completion;
+        UInt64              byteCount;
+    };
+
+    struct CompletedAsync {
+        IOMemoryDescriptor *buffer;
+        IOStorageCompletion completion;
+        UInt64              byteCount;
+        IOReturn            status;
+    };
+
+    int      allocSlotLocked();
+    unsigned buildDataEntries(IOMemoryDescriptor *buffer, UInt64 offset, UInt64 length,
+                              bool deviceWrites, VirtIOChainEntry *entries,
+                              unsigned maxData, bool *outTooMany);
+    IOReturn submitSyncLocked(uint32_t type, uint64_t sector,
+                              IOMemoryDescriptor *buffer, UInt64 offset, UInt64 length,
+                              bool deviceWrites, bool isFlush);
+    void     drainCompletionsLocked(CompletedAsync *doneList, unsigned maxDone,
+                                    unsigned *doneCount);
+    void     finishAsyncList(CompletedAsync *doneList, unsigned doneCount);
+    void     drainCompletions();
+    bool     setupInterrupt();
+    void     interruptOccurred(IOInterruptEventSource *source, int count);
+    static void pollThreadEntry(void *param, wait_result_t wr);
+    void     pollLoop();
 
     IOPCIDevice        *fPCIDevice;
     IOVirtIOTransport   fTransport;
     VirtQueue           fQueue;
     IOLock             *fLock;
 
-    // the queue interrupt wakes a request waiting on fLock, polling covers a device without one
     IOWorkLoop             *fWorkLoop;
     IOInterruptEventSource *fInterruptSource;
+    thread_t                fPollThread;
+    bool                    fPollThreadRunning;
     bool                    fUseInterrupts;
-    bool                    fInFlight;      // a request owns the shared header and status byte
+    bool                    fStopping;
 
-    // Header and status live in one small contiguous allocation so a request
-    // costs no per-I/O allocation.
     IOBufferMemoryDescriptor *fReqBuf;
-    VirtIOBlkReqHdr    *fReqHdr;
-    volatile uint8_t   *fReqStatus;
-    uint64_t            fReqHdrPhys;
-    uint64_t            fReqStatusPhys;
+    VirtIOBlkSlotDMA         *fReqDMA;
+    uint64_t                  fReqBufPhys;
+    VirtIOChainEntry         *fEntriesPool;
+    size_t                    fEntriesPoolBytes;
+
+    ReqSlot             fSlots[kMaxSlots];
+    int16_t             fDescToSlot[kMaxQueueSize];
+    unsigned            fNumSlots;
+    unsigned            fNextSlotHint;
+    uint32_t            fInFlightCount;
+    uint32_t            fFlushWaiters;
+    bool                fFlushPending;
 
     IOVirtIOBlockDisk  *fDisk;
     UInt64              fBlockCount;   // in fBlockSize units
     UInt32              fBlockSize;
+    UInt32              fMaxDataDesc;
+    UInt32              fMaxSegBytes;
     bool                fReadOnly;
     bool                fHasFlush;
 };

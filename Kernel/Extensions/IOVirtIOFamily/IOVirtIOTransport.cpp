@@ -53,7 +53,11 @@ enum {
 static inline void w8(volatile uint8_t *p, uint8_t v)   { *p = v; }
 static inline void w16(volatile uint8_t *p, uint16_t v) { *(volatile uint16_t *)p = v; }
 static inline void w32(volatile uint8_t *p, uint32_t v) { *(volatile uint32_t *)p = v; }
-static inline void w64(volatile uint8_t *p, uint64_t v) { *(volatile uint64_t *)p = v; }
+// VIRTIO 1.1 sec 4.1.3.1: 64-bit common_cfg fields written as two 32-bit LE writes (lo then hi).
+static inline void w64(volatile uint8_t *p, uint64_t v) {
+    *(volatile uint32_t *)p = (uint32_t)(v & 0xffffffffULL);
+    *(volatile uint32_t *)(p + 4) = (uint32_t)(v >> 32);
+}
 static inline uint8_t  r8(volatile uint8_t *p)  { return *p; }
 static inline uint16_t r16(volatile uint8_t *p) { return *(volatile uint16_t *)p; }
 static inline uint32_t r32(volatile uint8_t *p) { return *(volatile uint32_t *)p; }
@@ -215,18 +219,28 @@ IOVirtIOTransport::attach(IOPCIDevice *pci)
         return false;
     }
 
-    // VIRTIO 1.1 sec 3.1.1 device initialization handshake.
-    w8(fCommonCfg + kCommonDeviceStatus, 0); // reset
+    // VIRTIO 1.1 sec 3.1.1 & 4.1.4.3.2: reset and wait for status to read 0.
+    w8(fCommonCfg + kCommonDeviceStatus, 0);
+    OSSynchronizeIO();
+    for (unsigned i = 0; i < 1000 && r8(fCommonCfg + kCommonDeviceStatus) != 0; i++)
+        IODelay(100);
+
     w8(fCommonCfg + kCommonDeviceStatus, VIRTIO_STATUS_ACKNOWLEDGE);
+    OSSynchronizeIO();
     w8(fCommonCfg + kCommonDeviceStatus, VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER);
+    OSSynchronizeIO();
     return true;
 }
 
 void
 IOVirtIOTransport::detach()
 {
-    if (fCommonCfg)
+    if (fCommonCfg) {
         w8(fCommonCfg + kCommonDeviceStatus, 0); // reset the device
+        OSSynchronizeIO();
+        for (unsigned i = 0; i < 100 && r8(fCommonCfg + kCommonDeviceStatus) != 0; i++)
+            IODelay(100);
+    }
 
     if (fCommonCfgMap) { fCommonCfgMap->release(); fCommonCfgMap = 0; }
     if (fNotifyCfgMap) { fNotifyCfgMap->release(); fNotifyCfgMap = 0; }
@@ -240,25 +254,51 @@ uint32_t
 IOVirtIOTransport::deviceFeaturesLow()
 {
     w32(fCommonCfg + kCommonDeviceFeatureSelect, 0);
+    OSSynchronizeIO();
+    return r32(fCommonCfg + kCommonDeviceFeature);
+}
+
+uint32_t
+IOVirtIOTransport::deviceFeaturesHigh()
+{
+    w32(fCommonCfg + kCommonDeviceFeatureSelect, 1);
+    OSSynchronizeIO();
     return r32(fCommonCfg + kCommonDeviceFeature);
 }
 
 bool
 IOVirtIOTransport::negotiateFeatures(uint32_t driverFeatureBitsLow)
 {
+    return negotiateFeatures(driverFeatureBitsLow, 0);
+}
+
+bool
+IOVirtIOTransport::negotiateFeatures(uint32_t driverFeatureBitsLow, uint32_t driverFeatureBitsHigh)
+{
+    // Modern VirtIO 1.0+ PCI transport requires VIRTIO_F_VERSION_1 (bit 32).
+    uint32_t devHi = deviceFeaturesHigh();
+    if (!(devHi & VIRTIO_F_VERSION_1_HI)) {
+        IOLog("IOVirtIOTransport: device does not offer VIRTIO_F_VERSION_1 (hi=0x%x)\n", devHi);
+        w8(fCommonCfg + kCommonDeviceStatus, VIRTIO_STATUS_FAILED);
+        OSSynchronizeIO();
+        return false;
+    }
+
     w32(fCommonCfg + kCommonDriverFeatureSelect, 0);
     w32(fCommonCfg + kCommonDriverFeature, driverFeatureBitsLow);
-    // Word 1 (features 32-63): always ack VIRTIO_F_VERSION_1 (bit 32,
-    // i.e. bit 0 of this word) - any driver using this modern-PCI-
-    // capability transport is implicitly a 1.0 driver, and un-acked
-    // devices may refuse FEATURES_OK or fall back to legacy framing
-    // (e.g. virtio-net's 10 vs 12-byte header) that we don't implement.
     w32(fCommonCfg + kCommonDriverFeatureSelect, 1);
-    w32(fCommonCfg + kCommonDriverFeature, 0x1);
+    w32(fCommonCfg + kCommonDriverFeature, (driverFeatureBitsHigh & devHi) | VIRTIO_F_VERSION_1_HI);
+    OSSynchronizeIO();
 
     w8(fCommonCfg + kCommonDeviceStatus,
        VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER | VIRTIO_STATUS_FEATURES_OK);
-    return (r8(fCommonCfg + kCommonDeviceStatus) & VIRTIO_STATUS_FEATURES_OK) != 0;
+    OSSynchronizeIO();
+    if ((r8(fCommonCfg + kCommonDeviceStatus) & VIRTIO_STATUS_FEATURES_OK) == 0) {
+        w8(fCommonCfg + kCommonDeviceStatus, VIRTIO_STATUS_FAILED);
+        OSSynchronizeIO();
+        return false;
+    }
+    return true;
 }
 
 void
@@ -296,6 +336,18 @@ IOVirtIOTransport::setMsixVectors(VirtQueue *vq, uint16_t queueVector, uint16_t 
     return r16(fCommonCfg + kCommonQueueMsixVector) == queueVector;
 }
 
+static IOBufferMemoryDescriptor *allocQueueRing(size_t bytes)
+{
+    IOBufferMemoryDescriptor *m = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, bytes, 0xFFFFFFFFULL);
+    if (!m) {
+        // VirtIO 1.0 natively supports 64-bit physical addresses.
+        m = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, bytes, 0ULL);
+    }
+    return m;
+}
+
 bool
 IOVirtIOTransport::initQueue(VirtQueue *vq, uint16_t index, uint16_t size)
 {
@@ -303,24 +355,29 @@ IOVirtIOTransport::initQueue(VirtQueue *vq, uint16_t index, uint16_t size)
     vq->queueIndex = index;
 
     w16(fCommonCfg + kCommonQueueSelect, index);
+    OSSynchronizeIO();
     uint16_t maxSize = r16(fCommonCfg + kCommonQueueSize);
     if (maxSize == 0)
         return false;
     if (size > maxSize) size = maxSize;
     vq->queueSize = size;
 
+    // Include trailing used_event / avail_event slot per VIRTIO 1.1 sec 2.6.
     size_t descBytes  = sizeof(VRingDesc) * size;
-    size_t availBytes = sizeof(VRingAvailHdr) + sizeof(uint16_t) * size;
-    size_t usedBytes  = sizeof(VRingUsedHdr) + sizeof(VRingUsedElem) * size;
+    size_t availBytes = sizeof(VRingAvailHdr) + sizeof(uint16_t) * size + sizeof(uint16_t);
+    size_t usedBytes  = sizeof(VRingUsedHdr) + sizeof(VRingUsedElem) * size + sizeof(uint16_t);
 
-    vq->descMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, descBytes, 0xFFFFFFFFULL);
-    vq->availMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, availBytes, 0xFFFFFFFFULL);
-    vq->usedMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, usedBytes, 0xFFFFFFFFULL);
-    if (!vq->descMem || !vq->availMem || !vq->usedMem)
+    vq->descMem  = allocQueueRing(descBytes);
+    vq->availMem = allocQueueRing(availBytes);
+    vq->usedMem  = allocQueueRing(usedBytes);
+    if (!vq->descMem || !vq->availMem || !vq->usedMem) {
+        freeQueue(vq);
         return false;
+    }
+
+    vq->descMem->prepare();
+    vq->availMem->prepare();
+    vq->usedMem->prepare();
 
     vq->desc  = vq->descMem->getBytesNoCopy();
     vq->avail = vq->availMem->getBytesNoCopy();
@@ -328,12 +385,24 @@ IOVirtIOTransport::initQueue(VirtQueue *vq, uint16_t index, uint16_t size)
     bzero(vq->desc, descBytes);
     bzero(vq->avail, availBytes);
     bzero(vq->used, usedBytes);
+    __sync_synchronize();
 
-    w64(fCommonCfg + kCommonQueueDesc, vq->descMem->getPhysicalAddress());
-    w64(fCommonCfg + kCommonQueueDriver, vq->availMem->getPhysicalAddress());
-    w64(fCommonCfg + kCommonQueueDevice, vq->usedMem->getPhysicalAddress());
+    IOByteCount segLen = 0;
+    uint64_t descPhys  = vq->descMem->getPhysicalSegment(0, &segLen, 0);
+    uint64_t availPhys = vq->availMem->getPhysicalSegment(0, &segLen, 0);
+    uint64_t usedPhys  = vq->usedMem->getPhysicalSegment(0, &segLen, 0);
+    if (!descPhys || !availPhys || !usedPhys) {
+        freeQueue(vq);
+        return false;
+    }
+
+    w64(fCommonCfg + kCommonQueueDesc, descPhys);
+    w64(fCommonCfg + kCommonQueueDriver, availPhys);
+    w64(fCommonCfg + kCommonQueueDevice, usedPhys);
     w16(fCommonCfg + kCommonQueueSize, vq->queueSize);
+    OSSynchronizeIO();
     w16(fCommonCfg + kCommonQueueEnable, 1);
+    OSSynchronizeIO();
 
     vq->notifyAddr = fNotifyCfg +
         (size_t)r16(fCommonCfg + kCommonQueueNotifyOff) * fNotifyOffMultiplier;
@@ -343,9 +412,16 @@ IOVirtIOTransport::initQueue(VirtQueue *vq, uint16_t index, uint16_t size)
 void
 IOVirtIOTransport::freeQueue(VirtQueue *vq)
 {
-    if (vq->descMem)  { vq->descMem->release();  vq->descMem = 0; }
-    if (vq->availMem) { vq->availMem->release(); vq->availMem = 0; }
-    if (vq->usedMem)  { vq->usedMem->release();  vq->usedMem = 0; }
+    if (fCommonCfg && vq->queueSize) {
+        w16(fCommonCfg + kCommonQueueSelect, vq->queueIndex);
+        w16(fCommonCfg + kCommonQueueEnable, 0);
+        OSSynchronizeIO();
+    }
+    if (vq->descMem)  { vq->descMem->complete();  vq->descMem->release();  vq->descMem = 0; }
+    if (vq->availMem) { vq->availMem->complete(); vq->availMem->release(); vq->availMem = 0; }
+    if (vq->usedMem)  { vq->usedMem->complete();  vq->usedMem->release();  vq->usedMem = 0; }
+    vq->desc = vq->avail = vq->used = 0;
+    vq->queueSize = 0;
 }
 
 uint16_t
@@ -381,12 +457,12 @@ IOVirtIOTransport::addDescChain(VirtQueue *vq, const VirtIOChainEntry *entries, 
     (void)prev;
     vq->nextFreeDesc = (uint16_t)(vq->nextFreeDesc + count);
 
-    VRingAvailHdr *ah = (VRingAvailHdr *)vq->avail;
-    uint16_t *ring = (uint16_t *)((uint8_t *)vq->avail + sizeof(VRingAvailHdr));
+    volatile VRingAvailHdr *ah = (volatile VRingAvailHdr *)vq->avail;
+    volatile uint16_t *ring = (volatile uint16_t *)((uint8_t *)vq->avail + sizeof(VRingAvailHdr));
     ring[ah->idx % vq->queueSize] = head;
-    OSSynchronizeIO();
+    __sync_synchronize();
     ah->idx = (uint16_t)(ah->idx + 1);
-    OSSynchronizeIO();
+    __sync_synchronize();
 
     return head;
 }
@@ -394,7 +470,49 @@ IOVirtIOTransport::addDescChain(VirtQueue *vq, const VirtIOChainEntry *entries, 
 void
 IOVirtIOTransport::notify(VirtQueue *vq)
 {
+    __sync_synchronize();
+    OSSynchronizeIO();
     w16(vq->notifyAddr, vq->queueIndex);
+    OSSynchronizeIO();
+}
+
+bool
+IOVirtIOTransport::hasCompleted(const VirtQueue *vq) const
+{
+    if (!vq || !vq->used)
+        return false;
+    volatile VRingUsedHdr *uh = (volatile VRingUsedHdr *)vq->used;
+    return uh->idx != vq->lastUsedIdx;
+}
+
+bool
+IOVirtIOTransport::popUsed(VirtQueue *vq, uint16_t *outId, uint32_t *outLen)
+{
+    if (!vq || !vq->used)
+        return false;
+    volatile VRingUsedHdr *uh = (volatile VRingUsedHdr *)vq->used;
+    if (uh->idx == vq->lastUsedIdx)
+        return false;
+    __sync_synchronize();
+    volatile VRingUsedElem *ring = (volatile VRingUsedElem *)((uint8_t *)vq->used + sizeof(VRingUsedHdr));
+    volatile VRingUsedElem *elem = &ring[vq->lastUsedIdx % vq->queueSize];
+    uint32_t id  = elem->id;
+    uint32_t len = elem->len;
+    __sync_synchronize();
+    vq->lastUsedIdx = (uint16_t)(vq->lastUsedIdx + 1);
+    if (outId)  *outId  = (uint16_t)id;
+    if (outLen) *outLen = len;
+    return true;
+}
+
+void
+IOVirtIOTransport::setInterruptsEnabled(VirtQueue *vq, bool enabled)
+{
+    if (!vq || !vq->avail)
+        return;
+    volatile VRingAvailHdr *ah = (volatile VRingAvailHdr *)vq->avail;
+    ah->flags = enabled ? 0 : VRING_AVAIL_F_NO_INTERRUPT;
+    __sync_synchronize();
 }
 
 static const unsigned kSpinPollUsecs = 1000;
@@ -481,12 +599,12 @@ IOVirtIOTransport::addDescChainFree(VirtQueue *vq, const VirtIOChainEntry *entri
     }
     vq->numFree = (uint16_t)(vq->numFree - count);
 
-    VRingAvailHdr *ah = (VRingAvailHdr *)vq->avail;
-    uint16_t *ring = (uint16_t *)((uint8_t *)vq->avail + sizeof(VRingAvailHdr));
+    volatile VRingAvailHdr *ah = (volatile VRingAvailHdr *)vq->avail;
+    volatile uint16_t *ring = (volatile uint16_t *)((uint8_t *)vq->avail + sizeof(VRingAvailHdr));
     ring[ah->idx % vq->queueSize] = head;
-    OSSynchronizeIO();
+    __sync_synchronize();
     ah->idx = (uint16_t)(ah->idx + 1);
-    OSSynchronizeIO();
+    __sync_synchronize();
 
     return head;
 }
@@ -494,11 +612,16 @@ IOVirtIOTransport::addDescChainFree(VirtQueue *vq, const VirtIOChainEntry *entri
 void
 IOVirtIOTransport::freeDescChain(VirtQueue *vq, uint16_t head)
 {
+    if (!vq || !vq->desc || head >= vq->queueSize)
+        return;
     VRingDesc *desc = (VRingDesc *)vq->desc;
     uint16_t d = head, n = 1;
 
-    while (desc[d].flags & VRING_DESC_F_NEXT) {
-        d = desc[d].next;
+    while ((desc[d].flags & VRING_DESC_F_NEXT) && n < vq->queueSize) {
+        uint16_t next = desc[d].next;
+        if (next >= vq->queueSize)
+            break;
+        d = next;
         n++;
     }
     desc[d].flags = 0;

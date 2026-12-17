@@ -45,7 +45,9 @@ struct VRingDesc {
     uint16_t next;
 };
 enum { VRING_DESC_F_NEXT = 1, VRING_DESC_F_WRITE = 2, VRING_DESC_F_INDIRECT = 4 };
+enum { VRING_AVAIL_F_NO_INTERRUPT = 1, VRING_USED_F_NO_NOTIFY = 1 };
 enum { VIRTIO_RING_F_INDIRECT_DESC = 1u << 28 };
+enum { VIRTIO_F_VERSION_1_HI = 1u << 0 }; // bit 32 (word 1 bit 0): VIRTIO_F_VERSION_1
 
 struct VRingAvailHdr { uint16_t flags; uint16_t idx; };
 struct VRingUsedHdr  { uint16_t flags; uint16_t idx; };
@@ -81,11 +83,14 @@ public:
     bool attach(IOPCIDevice *pci);
     void detach();
 
-    // Writes the low 32 driver-feature bits (features 0-31), virtio-gpu/
-    // blk/net/input/snd all fit their needed feature bits in the low
-    // word for our purposes, so a single 32-bit call is enough here.
-    bool negotiateFeatures(uint32_t driverFeatureBitsLow);
+    // Reads device feature bits word 0 (0-31) and word 1 (32-63).
     uint32_t deviceFeaturesLow();
+    uint32_t deviceFeaturesHigh();
+
+    // Negotiates low (0-31) and optional high (32-63) feature bits, always
+    // verifying and acking VIRTIO_F_VERSION_1 (bit 32) per VIRTIO 1.0+.
+    bool negotiateFeatures(uint32_t driverFeatureBitsLow);
+    bool negotiateFeatures(uint32_t driverFeatureBitsLow, uint32_t driverFeatureBitsHigh);
     void setDriverOk();
     bool isDeviceOk(); // DRIVER_OK still set, DEVICE_NEEDS_RESET not set
 
@@ -100,13 +105,13 @@ public:
 
     // Polls the used ring for the next completion. Returns false on
     // timeout. Non-blocking variant (timeoutMs == 0) checks once and
-    // returns immediately - useful for drivers that want to poll several
-    // queues in one loop iteration instead of blocking on each. outId is
-    // the head descriptor index of the completed chain (as returned by
-    // addDescChain) - needed by drivers like net's RX ring that keep
-    // multiple buffers outstanding at once and must know which one the
-    // device just filled.
+    // returns immediately.
     bool pollForCompletion(VirtQueue *vq, unsigned timeoutMs, uint32_t *outLen = 0, uint16_t *outId = 0);
+
+    // Non-blocking interrupt-driven used-ring helpers.
+    bool hasCompleted(const VirtQueue *vq) const;
+    bool popUsed(VirtQueue *vq, uint16_t *outId, uint32_t *outLen = 0);
+    void setInterruptsEnabled(VirtQueue *vq, bool enabled);
 
     // free-list allocation: chains stay owned by the device until freeDescChain, so requests may
     // complete in any order. addDescChainFree returns -1 when too few descriptors are free

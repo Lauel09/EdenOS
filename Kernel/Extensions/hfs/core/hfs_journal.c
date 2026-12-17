@@ -4704,7 +4704,7 @@ journal_flush(journal *jnl, journal_flush_options_t options)
 
 	KDBG(DBG_JOURNAL_FLUSH | DBG_FUNC_END, jnl);
 
-	return 0;
+	return error;
 }
 
 int

@@ -3236,15 +3236,20 @@ metasync:
 		 * changes get to stable storage.
 		 */
 		if (!fsync_default) {
+			errno_t flush_err = 0;
 			if (hfsmp->jnl) {
 				if (fsyncmode == HFS_FSYNC_FULL)
-					hfs_flush(hfsmp, HFS_FLUSH_FULL);
+					flush_err = hfs_flush(hfsmp, HFS_FLUSH_FULL);
 				else
-					hfs_flush(hfsmp, HFS_FLUSH_JOURNAL_BARRIER);
+					flush_err = hfs_flush(hfsmp, HFS_FLUSH_JOURNAL_BARRIER);
 			} else {
 				retval = hfs_metasync_all(hfsmp);
 				/* XXX need to pass context! */
-				hfs_flush(hfsmp, HFS_FLUSH_CACHE);
+				flush_err = hfs_flush(hfsmp, HFS_FLUSH_CACHE);
+			}
+			if (retval == 0 && flush_err != 0 &&
+			    flush_err != ENOTSUP && flush_err != ENOTTY) {
+				retval = flush_err;
 			}
 		}
 	}

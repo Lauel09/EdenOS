@@ -30,6 +30,7 @@ public:
     IOReturn doSynchronize(UInt64 block,
                            UInt64 nblks,
                            IOStorageSynchronizeOptions options = 0) override;
+    IOReturn doSynchronizeCache(void) override;
     IOReturn doEjectMedia(void) override;
     IOReturn doFormatMedia(UInt64 byteCapacity) override;
     UInt32 doGetFormatCapacities(UInt64 *capacities,

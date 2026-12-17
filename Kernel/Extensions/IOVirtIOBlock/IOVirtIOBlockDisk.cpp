@@ -9,11 +9,17 @@
 #include "IOVirtIOBlockDisk.h"
 
 #include <IOKit/IOLib.h>
+#include <IOKit/IOKitKeys.h>
 #include <IOKit/storage/IOStorage.h>
+#include <IOKit/storage/IOBlockStorageDriver.h>
 #include <IOKit/storage/IOStorageProtocolCharacteristics.h>
+#include <IOKit/storage/IOStorageDeviceCharacteristics.h>
+#include <libkern/OSAtomic.h>
 
 #define super IOBlockStorageDevice
 OSDefineMetaClassAndStructors(IOVirtIOBlockDisk, IOBlockStorageDevice);
+
+static SInt32 gVirtIOBlockUnit = 0;
 
 bool
 IOVirtIOBlockDisk::initWithController(IOVirtIOBlock *controller)
@@ -34,8 +40,37 @@ IOVirtIOBlockDisk::initWithController(IOVirtIOBlock *controller)
 
     fController = controller;
     setProperty(kIOBlockStorageDeviceTypeKey, kIOBlockStorageDeviceTypeGeneric);
-    setName("virtio-blk0");
-    setLocation("0");
+
+    // Advertise barrier support when VIRTIO_BLK_F_FLUSH was negotiated.
+    if (controller->hasFlush()) {
+        OSDictionary *features = OSDictionary::withCapacity(1);
+        if (features) {
+            features->setObject(kIOStorageFeatureBarrier, kOSBooleanTrue);
+            setProperty(kIOStorageFeaturesKey, features);
+            features->release();
+        }
+    }
+
+    // Advertise scatter-gather and DMA transfer limits to IOBlockStorageDriver / HFS+.
+    UInt64 maxSegs = controller->maxDataDesc();
+    UInt64 maxSegBytes = controller->maxSegBytes();
+    UInt64 maxXferBytes = maxSegs * 4096ULL;
+    if (maxXferBytes < 262144ULL)
+        maxXferBytes = 262144ULL;
+    setProperty(kIOMaximumSegmentCountReadKey, maxSegs, 64);
+    setProperty(kIOMaximumSegmentCountWriteKey, maxSegs, 64);
+    setProperty(kIOMaximumSegmentByteCountReadKey, maxSegBytes, 64);
+    setProperty(kIOMaximumSegmentByteCountWriteKey, maxSegBytes, 64);
+    setProperty(kIOMaximumByteCountReadKey, maxXferBytes, 64);
+    setProperty(kIOMaximumByteCountWriteKey, maxXferBytes, 64);
+
+    SInt32 unit = OSIncrementAtomic(&gVirtIOBlockUnit);
+    char nameBuf[32];
+    char locBuf[16];
+    snprintf(nameBuf, sizeof(nameBuf), "virtio-blk%d", (int)unit);
+    snprintf(locBuf, sizeof(locBuf), "%d", (int)unit);
+    setName(nameBuf);
+    setLocation(locBuf);
     return true;
 }
 
@@ -63,22 +98,23 @@ IOVirtIOBlockDisk::doAsyncReadWrite(IOMemoryDescriptor *buffer,
                                     IOStorageCompletion *completion)
 {
     (void)attributes;
-    // an error return means not started and IOBlockStorageDriver completes the request itself:
-    // completing here as well ran its completion twice, the second time on a freed context
-    if (!fController || !buffer)
+    // An error return means not started and IOBlockStorageDriver completes the request itself.
+    if (!fController || !buffer || nblks == 0)
         return kIOReturnBadArgument;
 
     bool write = (buffer->getDirection() & kIODirectionOut) != 0;
+    if (write && fController->isReadOnly())
+        return kIOReturnNotWritable;
+
     IOReturn prep = buffer->prepare();
     if (prep != kIOReturnSuccess)
         return prep;
 
-    // the request ran, so its outcome (a device timeout included) goes through the completion
-    IOReturn ret = fController->readWrite(write, block, nblks, buffer);
-    buffer->complete();
-    IOStorage::complete(completion, ret,
-        ret == kIOReturnSuccess ? nblks * fController->blockSize() : 0);
-    return kIOReturnSuccess;
+    // asyncReadWrite takes ownership of buffer->complete() + IOStorage::complete().
+    IOReturn ret = fController->asyncReadWrite(write, block, nblks, buffer, completion);
+    if (ret != kIOReturnSuccess)
+        buffer->complete();
+    return ret;
 }
 
 IOReturn
@@ -90,6 +126,12 @@ IOVirtIOBlockDisk::doSynchronize(UInt64 block,
     (void)nblks;
     (void)options;
     return fController ? fController->flush() : kIOReturnNoDevice;
+}
+
+IOReturn
+IOVirtIOBlockDisk::doSynchronizeCache(void)
+{
+    return doSynchronize(0, 0, 0);
 }
 
 IOReturn IOVirtIOBlockDisk::doEjectMedia(void) { return kIOReturnUnsupported; }
@@ -150,6 +192,7 @@ IOReturn IOVirtIOBlockDisk::reportRemovability(bool *isRemovable)
 
 IOReturn IOVirtIOBlockDisk::reportWriteProtection(bool *isWriteProtected)
 {
-    if (isWriteProtected) *isWriteProtected = fController && fController->isReadOnly();
+    if (!isWriteProtected || !fController) return kIOReturnBadArgument;
+    *isWriteProtected = fController->isReadOnly();
     return kIOReturnSuccess;
 }
