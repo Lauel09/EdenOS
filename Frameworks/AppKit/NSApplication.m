@@ -507,6 +507,8 @@ static void appkit_hid_map_usage(uint32_t usage, BOOL shift, unsigned short *out
     }
 }
 
+static int g_trace_pointer = 0;
+
 -(NSWindow *)_windowForScreenPoint:(NSPoint)screenPt {
     if(_menuBarWindow != nil && [_menuBarWindow isVisible] &&
        NSPointInRect(screenPt, [_menuBarWindow frame])) {
@@ -514,6 +516,8 @@ static void appkit_hid_map_usage(uint32_t usage, BOOL shift, unsigned short *out
     }
     NSWindow *best = nil;
     NSInteger bestLevel = NSIntegerMin;
+    unsigned bestSeq = 0;
+    BOOL trace = g_trace_pointer;
     NSArray *wins = [NSArray arrayWithArray:_windows];
     for(NSInteger i = (NSInteger)[wins count] - 1; i >= 0; i--) {
         NSWindow *w = [wins objectAtIndex:i];
@@ -521,9 +525,16 @@ static void appkit_hid_map_usage(uint32_t usage, BOOL shift, unsigned short *out
             continue;
         if(NSPointInRect(screenPt, [w frame])) {
             NSInteger lvl = [w level];
-            if(best == nil || lvl >= bestLevel) {
+            unsigned seq = [w _orderSeq];
+            if(trace)
+                NSLog(@"W10TRACE cand win=%d level=%d seq=%u frame=%d,%d,%d,%d",
+                      [w windowNumber], (int)lvl, seq,
+                      (int)[w frame].origin.x, (int)[w frame].origin.y,
+                      (int)[w frame].size.width, (int)[w frame].size.height);
+            if(best == nil || lvl > bestLevel || (lvl == bestLevel && seq > bestSeq)) {
                 best = w;
                 bestLevel = lvl;
+                bestSeq = seq;
             }
         }
     }
@@ -593,14 +604,22 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         NSPoint screenPt = NSMakePoint(st->curX, dispH - st->curY);
         [disp _setMouseLocation:screenPt];
 
+        uint32_t prev = st->prevBtnMask;
+        int btnTransition = (((prev ^ btnMask) & 3) != 0);
+        g_trace_pointer = btnTransition && (getenv("W10_TRACE") != NULL);
         NSWindow *win = [app _windowForScreenPoint:screenPt];
+        if(g_trace_pointer)
+            NSLog(@"W10TRACE hit screen=%d,%d win=%d key=%d main=%d",
+                  (int)screenPt.x, (int)screenPt.y, win ? [win windowNumber] : -1,
+                  [app keyWindow] ? [[app keyWindow] windowNumber] : -1,
+                  [app mainWindow] ? [[app mainWindow] windowNumber] : -1);
+        g_trace_pointer = 0;
         if(win == nil) win = [app keyWindow];
         if(win == nil) win = [app mainWindow];
         NSPoint loc = (win != nil)
             ? NSMakePoint(screenPt.x - [win frame].origin.x, screenPt.y - [win frame].origin.y)
             : screenPt;
 
-        uint32_t prev = st->prevBtnMask;
         st->prevBtnMask = btnMask;
 
         struct timespec ts;
@@ -1716,7 +1735,6 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 
    [_modalStack addObject:session];
 
-   [window _hideMenuViewIfNeeded];
    if(![window isVisible]){
     [window center];
    }
@@ -1728,7 +1746,12 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 -(int)runModalSession:(NSModalSession)session {
     while([session stopCode]==NSRunContinuesResponse) {
         NSAutoreleasePool *pool=[NSAutoreleasePool new];
-        NSEvent           *event=[self nextEventMatchingMask:NSAnyEventMask untilDate:[NSDate date] inMode:NSModalPanelRunLoopMode dequeue:YES];
+        /* A past untilDate makes nextEventMatchingMask: return nil at once, and the
+         * caller's runMode: then sleeps with no HID input source registered, so the
+         * click that should end the panel is only seen after the watchdog timer.
+         * A short future window keeps the source registered while still letting the
+         * loop re-check stopCode and run timers. */
+        NSEvent           *event=[self nextEventMatchingMask:NSAnyEventMask untilDate:[NSDate dateWithTimeIntervalSinceNow:0.1] inMode:NSModalPanelRunLoopMode dequeue:YES];
 
         if(event==nil){
             [pool release];
@@ -1737,6 +1760,9 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 
         NSWindow          *window=[event window];
 
+        if(getenv("W10_TRACE")!=NULL && ([event type]==NSLeftMouseDown || [event type]==NSLeftMouseUp))
+            NSLog(@"W10TRACE modal-loop type=%d win=%d modal=%d", (int)[event type],
+                  window ? (int)[window windowNumber] : -1, (int)[[session modalWindow] windowNumber]);
 
         // in theory this could get weird, but all we want is the ESC-cancel keybinding, afaik NSApp doesn't respond to any other doCommandBySelectors...
         if([event type]==NSKeyDown && window == [session modalWindow])
@@ -1782,7 +1808,6 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
         [self postEvent:requeue atStart:YES];
     }
 
-    [[session modalWindow] _showMenuViewIfNeeded];
     [_modalStack removeLastObject];
 }
 
@@ -1799,7 +1824,10 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 
    while((result=[NSApp runModalSession:session])==NSRunContinuesResponse){
     //NSDate *date = [NSDate dateWithTimeIntervalSinceNow:0.1];
-    [[NSRunLoop currentRunLoop] runMode:NSModalPanelRunLoopMode beforeDate:[NSDate distantFuture]];
+    /* Bounded wait: the HID input source is only registered inside
+     * nextEventMatchingMask:, so a distantFuture wait here would not wake
+     * for a click until some timer fired. */
+    [[NSRunLoop currentRunLoop] runMode:NSModalPanelRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
    }
 
    [self endModalSession:session];
@@ -1851,7 +1879,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
         NSModalSession session = [self beginModalSessionForWindow: sheet];
         [context setModalSession: session];
         while([NSApp runModalSession:session] == NSRunContinuesResponse){
-            [[NSRunLoop currentRunLoop] runMode:NSModalPanelRunLoopMode beforeDate:[NSDate distantFuture]];
+            [[NSRunLoop currentRunLoop] runMode:NSModalPanelRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
         }
         [self endModalSession:session];
     } else {

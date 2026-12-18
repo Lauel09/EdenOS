@@ -95,9 +95,11 @@ NSString * const NSScreenColorSpaceDidChangeNotification = @"NSScreenColorSpaceD
 +(NSScreen *)mainScreen {
    NSScreen *result=[[NSApp keyWindow] screen];
 
-   if(result==nil)
-    result=[[self screens] objectAtIndex:0];
-
+   if(result==nil){
+    NSArray *screens=[self screens];
+    if([screens count]>0)
+     result=[screens objectAtIndex:0];
+   }
    return result;
 }
 

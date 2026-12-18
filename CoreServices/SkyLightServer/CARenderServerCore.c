@@ -1695,8 +1695,8 @@ static const char *kCursorArrow[20] = {
     "..............",
 };
 
-static void draw_cursor_bgra(uint8_t *base, uint32_t stride, struct ca_clip full,
-                             int cx, int cy)
+static void draw_cursor_arrow_bgra(uint8_t *base, uint32_t stride,
+                                   struct ca_clip full, int cx, int cy)
 {
     /* Pass 1: soft alpha-blended drop shadow (+1, +2) */
     for (int y = 0; y < 20; y++) {
@@ -1716,6 +1716,33 @@ static void draw_cursor_bgra(uint8_t *base, uint32_t stride, struct ca_clip full
                 put_pixel_bgra(base, stride, full, cx + x, cy + y, 255, 255, 255, 255);
         }
     }
+}
+
+static void draw_cursor_bgra(uint8_t *base, uint32_t stride, struct ca_clip full,
+                             int cx, int cy, const ca_desktop_snapshot_t *desk)
+{
+    int w = desk->cursor_w, h = desk->cursor_h;
+    int ox = cx - desk->cursor_hx, oy = cy - desk->cursor_hy;
+    int x, y;
+    if (w <= 0 || h <= 0 || w > CA_CURSOR_MAX || h > CA_CURSOR_MAX) {
+        draw_cursor_arrow_bgra(base, stride, full, cx, cy);
+        return;
+    }
+    /* Soft drop shadow (+1, +2), then the premultiplied RGBA bitmap. */
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            const uint8_t *p = desk->cursor_bitmap + ((size_t)y * w + x) * 4;
+            if (p[3] != 0)
+                put_pixel_bgra(base, stride, full, ox + x + 1, oy + y + 2,
+                               0, 0, 0, (uint32_t)p[3] / 2);
+        }
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            const uint8_t *p = desk->cursor_bitmap + ((size_t)y * w + x) * 4;
+            if (p[3] != 0)
+                put_pixel_bgra(base, stride, full, ox + x, oy + y,
+                               p[0], p[1], p[2], p[3]);
+        }
 }
 
 int ca_render_server_check_clock_dirty(void)
@@ -1894,18 +1921,18 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
                                                (uint32_t)bpr, dirty, &desk);
                     }
 
-                    /* 5. Crisp alpha-blended arrow cursor if it intersects dirty rect */
+                    /* 5. Crisp alpha-blended cursor if it intersects dirty rect */
                     if (desk.cursor_visible) {
                         int cx = desk.cursor_x;
                         int cy = desk.cursor_y;
-                        if (cx < 0) cx = 0;
-                        if (cy < 0) cy = 0;
-                        if (cx >= (int)g_disp.width) cx = (int)g_disp.width - 1;
-                        if (cy >= (int)g_disp.height) cy = (int)g_disp.height - 1;
-                        struct ca_clip cb = { cx, cy, cx + 16, cy + 23 };
+                        int w = desk.cursor_w > 0 ? desk.cursor_w : 14;
+                        int h = desk.cursor_h > 0 ? desk.cursor_h : 20;
+                        int x0 = cx - desk.cursor_hx;
+                        int y0 = cy - desk.cursor_hy;
+                        struct ca_clip cb = { x0, y0, x0 + w + 1, y0 + h + 2 };
                         struct ca_clip ci = clip_intersect(dirty, cb);
                         if (ci.x0 < ci.x1 && ci.y0 < ci.y1)
-                            draw_cursor_bgra(base, (uint32_t)bpr, dirty, cx, cy);
+                            draw_cursor_bgra(base, (uint32_t)bpr, dirty, cx, cy, &desk);
                     }
                 }
                 IOSurfaceUnlock(g_disp.comp_surface, 0, NULL);

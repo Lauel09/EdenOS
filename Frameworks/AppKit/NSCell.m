@@ -814,6 +814,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     currentPoint=[view convertPoint:[event locationInWindow] fromView:nil];
     isWithinCellFrame=NSMouseInRect(currentPoint,frame,[view isFlipped]);
 
+    if(getenv("W10_TRACE")!=NULL)
+     NSLog(@"W10TRACE cell-track type=%d loc=%d,%d pt=%d,%d in=%d until=%d",
+      [event type],(int)lastPoint.x,(int)lastPoint.y,
+      (int)currentPoint.x,(int)currentPoint.y,isWithinCellFrame,untilMouseUp);
+
     if(untilMouseUp){
      if([event type]==NSLeftMouseUp){
       [self stopTracking:lastPoint at:[event locationInWindow] inView:view mouseIsUp:YES];

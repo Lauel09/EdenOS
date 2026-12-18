@@ -1,0 +1,11 @@
+# AppKit compat (CANON Phase 4C, arm64)
+
+- Framework `Frameworks/AppKit`; probes `tools/tests/W10-*` (stock-SDK Cocoa apps run in the guest, driven over QMP with screenshot CRC + serial state assertions).
+- Input: each app synthesizes NSEvents from raw IOHID pointer/keyboard events (`appkit_iohid_callback` in NSApplication.m); the WindowServer does its own hit-testing for the WM. `-[NSApplication _windowForScreenPoint:]` mirrors the WindowServer by picking the highest (window level, front-order sequence) window under the pointer; front order comes from `-[NSWindow orderWindow:relativeTo:]` (`_orderSeq`). Ties no longer go to the oldest window.
+- Cursor: `-[NSDisplay cursorWithName:]` maps the standard arrows/IBeam/resize/crosshair to `SLSSetCursorBitmap` shapes (commit 403617d62).
+- Tables: NSTableView/NSOutlineView data source, mouse-wheel scrolling and row selection pass the stock-SDK probe (commit 450e89c48).
+- Pasteboard: NSTextView Cmd+C/A/X/V via menu key equivalents works (`W10-P-COPY/SELECTALL/CUT/PASTE`).
+- Modal panels: NSAlert, NSOpenPanel, NSSavePanel and open-panel-as-sheet pass W10-panelprobe (REQ-RUN W10 r11 PASS): alert returns 1000, open returns beta.txt, open navigates sub/ then returns sub/inner.txt, save writes out.txt, sheet ends with code 1 and beta.txt. `-[NSApplication runModalSession:]` waits with a short future untilDate and the modal runMode: wait is bounded, because a past untilDate returned nil at once and the following runMode: (no HID input source registered) slept until the watchdog timer. `-[NSWindow _hideMenuViewIfNeeded]`/`_showMenuViewIfNeeded` (declared in NSWindow-Private.h, implemented nowhere) crashed `-[NSApplication beginModalSessionForWindow:]` and the calls are gone.
+- File panels: `-[W10FilePanel loadDirectory:]` deselects the entry table after reloadData; the stale selected row index suppressed the selection change that fills the name field after navigating into a directory, so OK did nothing until the watchdog.
+- Sheets: `_attachSheetContextOrderFrontAndAnimate:` orders the sheet above its parent like a panel (SkyLight has no sheet ordering) and makes it key; detach returns key to the parent.
+- Remaining gaps: panels tested only on the 800x600 ramfb guest; no keyboard navigation inside panels (driver clicks widget geometry).

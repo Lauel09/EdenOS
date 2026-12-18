@@ -2160,6 +2160,8 @@ extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w
 }
 
 -(void)orderWindow:(NSWindowOrderingMode)place relativeTo:(int)relativeTo {
+   static unsigned g_orderSeq=0;
+
    [self postNotificationName:NSWindowWillMoveNotification];
 
    switch(place){
@@ -2167,6 +2169,7 @@ extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w
      [self update];
 
      _isVisible=YES;
+     _orderSeq=++g_orderSeq;
      [self _updateWSState];
      [self displayIfNeeded];
      if(_slsConnection != 0 && _slsWindowID != 0) {
@@ -2207,10 +2210,18 @@ extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w
    }
 
    [self postNotificationName:NSWindowDidMoveNotification];
+
+   if(getenv("W10_TRACE")!=NULL)
+    NSLog(@"W10TRACE order win=%d place=%d rel=%d seq=%u visible=%d",
+          [self windowNumber],(int)place,relativeTo,_orderSeq,(int)_isVisible);
 }
 
 -(void)orderFrontRegardless {
    [self orderWindow:NSWindowAbove relativeTo:0];
+}
+
+-(unsigned)_orderSeq {
+   return _orderSeq;
 }
 
 -(NSPoint)mouseLocationOutsideOfEventStream {
@@ -2293,6 +2304,9 @@ extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w
     case NSLeftMouseDown:{
         NSView *view=[_backgroundView hitTest:[event locationInWindow]];
 
+        if(getenv("W10_TRACE")!=NULL)
+         NSLog(@"W10TRACE win-down win=%d loc=%d,%d hit=%@",[self windowNumber],
+          (int)[event locationInWindow].x,(int)[event locationInWindow].y,[view class]);
         if([view acceptsFirstResponder]){
             if([view needsPanelToBecomeKey]) {
                 [self makeFirstResponder:view];
@@ -2306,6 +2320,10 @@ extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w
      break;
 
     case NSLeftMouseUp:
+     if(getenv("W10_TRACE")!=NULL)
+      NSLog(@"W10TRACE win-up win=%d loc=%d,%d down=%d,%d",[self windowNumber],
+       (int)[event locationInWindow].x,(int)[event locationInWindow].y,
+       (int)_mouseDownLocationInWindow.x,(int)_mouseDownLocationInWindow.y);
      [[_backgroundView hitTest:_mouseDownLocationInWindow] mouseUp:event];
      _mouseDownLocationInWindow=NSMakePoint(NAN,NAN);
      break;
@@ -2760,7 +2778,6 @@ extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w
 
 -(void)_attachSheetContextOrderFrontAndAnimate:(NSSheetContext *)sheetContext {
    NSWindow *sheet = [sheetContext sheet];
-   NSRect    sheetFrame;
 
    if ([sheet styleMask] != NSDocModalWindowMask)
     [sheet setStyleMask:NSDocModalWindowMask];
@@ -2771,12 +2788,16 @@ extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w
    [(NSThemeFrame *)[sheet _backgroundView] setWindowBorderType:NSWindowSheetBorderType];
 
    [self _setSheetOrigin];
-   sheetFrame = [sheet frame];
 
    sheet->_isVisible=YES;
    [sheet display];
-   [[sheet platformWindow] sheetOrderFrontFromFrame:NSMakeRect(sheetFrame.origin.x,NSMaxY(sheetFrame),sheetFrame.size.width,0) aboveWindow:[self platformWindow]];
-   [self makeKeyWindow];
+   /* Apple attaches the sheet to its parent; this port's SkyLight has no
+    * sheet ordering, so order it above the parent window like a panel. */
+   [sheet orderWindow:NSWindowAbove relativeTo:[self windowNumber]];
+   /* Apple: the sheet takes keyboard input while it is up; the parent stays
+    * main.  -makeKeyAndOrderFront: would refuse a doc-modal sheet (no title
+    * bar in its style mask), so run the full transition directly. */
+   [sheet becomeKeyWindow];
 }
 
 - (void)_setSheetContext:(NSSheetContext *)sheetContext
@@ -2792,10 +2813,13 @@ extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w
 
 -(void)_detachSheetContextAnimateAndOrderOut {
     NSWindow *sheet = [_sheetContext sheet];
-    NSRect sheetFrame = [sheet frame];
 
     sheet->_isVisible=NO;
-    [[sheet platformWindow] sheetOrderOutToFrame:NSMakeRect(sheetFrame.origin.x,NSMaxY(sheetFrame),sheetFrame.size.width,0)];
+    [sheet orderWindow:NSWindowOut relativeTo:0];
+
+    /* Apple: focus returns to the parent window when the sheet closes. */
+    if([sheet isKeyWindow])
+        [self becomeKeyWindow];
 
     [_sheetContext release];
     _sheetContext=nil;

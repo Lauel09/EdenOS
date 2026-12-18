@@ -194,6 +194,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 
     BOOL _isInLiveResize;
     BOOL _preservesContentDuringLiveResize;
+    unsigned _orderSeq;
     NSSize _resizeIncrements;
     NSSize _contentResizeIncrements;
 

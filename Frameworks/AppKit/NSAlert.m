@@ -430,6 +430,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 }
 
+/* Gate driver (W10-panel-qmp.py) clicks this; logged once the window is
+ * where it will stay (after -center / sheet attach), never from -layout,
+ * which runs before the modal loop repositions the window. */
+-(void)_logGeometry {
+  if([_buttons count]==0)
+   return;
+  NSRect ok=[[_buttons objectAtIndex:0] frame];
+  NSPoint p=[[_window contentView] convertPoint:NSMakePoint(NSMidX(ok),NSMidY(ok)) toView:nil];
+  NSSize disp=[[NSScreen mainScreen] frame].size;
+
+  p=[_window convertBaseToScreen:p];
+  NSLog(@"W10PANEL kind=alert ok=%d,%d",(int)p.x,(int)(disp.height-p.y));
+}
+
 -(void)sheetDidEnd:(NSWindow *)sheet returnCode:(int)returnCode contextInfo:(void *)contextInfo {
    typedef void (*alertDidEnd)(id,SEL,NSAlert *,int,void *);
    if (_sheetDidEnd) {
@@ -449,6 +463,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
    [self retain];
    [NSApp beginSheet:_window modalForWindow:window modalDelegate:self didEndSelector:@selector(sheetDidEnd:returnCode:contextInfo:) contextInfo:info];
+   [self _logGeometry];
 }
 
 -(NSInteger)runModal {
@@ -456,6 +471,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [_window setStyleMask:NSTitledWindowMask];
    [self layoutIfNeeded];
    [_window setDefaultButtonCell:[[_buttons objectAtIndex:0] cell]];
+   [_window center];
+   [self _logGeometry];
    return [NSApp runModalForWindow:_window];
 }
 

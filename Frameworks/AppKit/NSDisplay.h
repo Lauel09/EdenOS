@@ -22,7 +22,7 @@ SOFTWARE. */
 #import <Foundation/Foundation.h>
 #import <AppKit/NSFont.h>
 
-@class NSEvent, NSColor, NSPasteboard, NSDraggingManager, NSPrintInfo, NSView, NSSavePanel, NSOpenPanel, CGWindow;
+@class NSEvent, NSColor, NSPasteboard, NSDraggingManager, NSPrintInfo, NSView, NSWindow, NSSavePanel, NSOpenPanel, CGWindow;
 
 @interface NSDisplay : NSObject {
     NSMutableArray *_eventQueue;
@@ -87,6 +87,9 @@ SOFTWARE. */
 
 - (int)savePanel:(NSSavePanel *)savePanel runModalForDirectory:(NSString *)directory file:(NSString *)file;
 - (int)openPanel:(NSOpenPanel *)openPanel runModalForDirectory:(NSString *)directory file:(NSString *)file types:(NSArray *)types;
+
+- (void)beginSheetForSavePanel:(NSSavePanel *)savePanel modalForWindow:(NSWindow *)window modalDelegate:(id)delegate didEndSelector:(SEL)selector contextInfo:(void *)info;
+- (void)beginSheetForOpenPanel:(NSOpenPanel *)openPanel modalForWindow:(NSWindow *)window modalDelegate:(id)delegate didEndSelector:(SEL)selector contextInfo:(void *)info;
 
 - (NSPoint)mouseLocation;
 - (NSUInteger)currentModifierFlags;

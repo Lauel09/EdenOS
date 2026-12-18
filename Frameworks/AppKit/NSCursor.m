@@ -374,10 +374,14 @@ static NSMutableArray *_cursorStack=nil;
 }
 
 -(NSImage *)image {
+   if(_image==nil && [_platformCursor respondsToSelector:@selector(image)])
+    return [_platformCursor image];
    return _image;
 }
 
 -(NSPoint)hotSpot {
+   if(_hotSpot.x==0 && _hotSpot.y==0 && [_platformCursor respondsToSelector:@selector(hotSpot)])
+    return [_platformCursor hotSpot];
    return _hotSpot;
 }
 

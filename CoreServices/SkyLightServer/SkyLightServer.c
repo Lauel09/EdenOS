@@ -193,6 +193,12 @@ static int32_t g_cursor_x = (int32_t)(CA_DEFAULT_DISP_WIDTH / 2);
 static int32_t g_cursor_y = (int32_t)(CA_DEFAULT_DISP_HEIGHT / 2);
 static int g_cursor_initialized = 0;
 static uint32_t g_cursor_btn = 0;
+static int g_cursor_visible = 1;
+static uint8_t g_cursor_bitmap[CA_CURSOR_MAX * CA_CURSOR_MAX * 4];
+static int g_cursor_bw = 0;
+static int g_cursor_bh = 0;
+static int g_cursor_hx = 0;
+static int g_cursor_hy = 0;
 static uint32_t g_focused_wid = 0;
 static uint32_t g_drag_wid = 0;
 static int32_t g_drag_off_x = 0;
@@ -426,7 +432,10 @@ static void mark_win_dirty_locked(const struct swin *s)
 
 static void mark_cursor_dirty(int32_t cx, int32_t cy)
 {
-    ca_damage_mark_rect(cx, cy, cx + 16, cy + 23);
+    int w = g_cursor_bw > 0 ? g_cursor_bw : 16;
+    int h = g_cursor_bh > 0 ? g_cursor_bh : 23;
+    ca_damage_mark_rect(cx - g_cursor_hx, cy - g_cursor_hy,
+                        cx - g_cursor_hx + w, cy - g_cursor_hy + h);
 }
 
 static void mark_focus_transition_locked(uint32_t old_fwid, uint32_t new_fwid)
@@ -926,9 +935,14 @@ void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out)
             break;
         }
     }
-    out->cursor_visible = 1;
+    out->cursor_visible = g_cursor_visible;
     out->cursor_x = g_cursor_x;
     out->cursor_y = g_cursor_y;
+    out->cursor_w = g_cursor_bw;
+    out->cursor_h = g_cursor_bh;
+    out->cursor_hx = g_cursor_hx;
+    out->cursor_hy = g_cursor_hy;
+    memcpy(out->cursor_bitmap, g_cursor_bitmap, sizeof(out->cursor_bitmap));
     out->focused_wid = g_focused_wid;
     struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
     if (fw != NULL && fw->onscreen) {
@@ -1411,6 +1425,29 @@ static void handle_win_set_title(mach_port_t reply_port, mach_msg_header_t *h)
 }
 
 static int g_event_seq;
+
+static void handle_cursor_set(mach_msg_header_t *h)
+{
+    ca_msg_cursor_set_req_t *req = (ca_msg_cursor_set_req_t *)h;
+    if (h->msgh_size < sizeof(*req))
+        return;
+    pthread_mutex_lock(&g_wlock);
+    mark_cursor_dirty(g_cursor_x, g_cursor_y);
+    if (req->width > 0 && req->height > 0 &&
+        req->width <= CA_CURSOR_MAX && req->height <= CA_CURSOR_MAX) {
+        g_cursor_bw = (int)req->width;
+        g_cursor_bh = (int)req->height;
+        g_cursor_hx = req->hot_x;
+        g_cursor_hy = req->hot_y;
+        memcpy(g_cursor_bitmap, req->pixels,
+               (size_t)g_cursor_bw * (size_t)g_cursor_bh * 4);
+    }
+    if (req->visible != 0xffffffffu)
+        g_cursor_visible = req->visible ? 1 : 0;
+    mark_cursor_dirty(g_cursor_x, g_cursor_y);
+    pthread_mutex_unlock(&g_wlock);
+    ca_render_server_composite_dirty(NULL, NULL, NULL, NULL);
+}
 
 static void handle_win_get_state(mach_port_t reply_port, mach_msg_header_t *h)
 {
@@ -2545,6 +2582,9 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn)
             break;
         case 30005:
             handle_30005(h);
+            break;
+        case CA_MSG_CURSOR_SET:
+            handle_cursor_set(h);
             break;
         default:
             fprintf(stderr,

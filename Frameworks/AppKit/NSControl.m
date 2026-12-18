@@ -540,16 +540,28 @@ static NSMutableDictionary *cellClassDictionary = nil;
    do {
     NSPoint point=[self convertPoint:[event locationInWindow] fromView:nil];
 
+    if(getenv("W10_TRACE")!=NULL)
+     NSLog(@"W10TRACE ctl-down %@ type=%d loc=%d,%d pt=%d,%d bounds=%d,%d,%d,%d in=%d",
+      [self class],[event type],
+      (int)[event locationInWindow].x,(int)[event locationInWindow].y,
+      (int)point.x,(int)point.y,(int)_bounds.origin.x,(int)_bounds.origin.y,
+      (int)_bounds.size.width,(int)_bounds.size.height,
+      NSMouseInRect(point,[self bounds],[self isFlipped]));
+
     if(NSMouseInRect(point,[self bounds],[self isFlipped])){
      [_cell highlight:YES withFrame:[self bounds] inView:self];
      [self setNeedsDisplay:YES];
 
      if([_cell trackMouse:event inRect:[self bounds] ofView:self untilMouseUp: [[_cell class] prefersTrackingUntilMouseUp]]){
+      if(getenv("W10_TRACE")!=NULL)
+       NSLog(@"W10TRACE ctl-track YES %@",[self class]);
       [_cell setState:![_cell state]];
       [self setNeedsDisplay:YES];
       sendAction=YES;
       break;
      }
+     if(getenv("W10_TRACE")!=NULL)
+      NSLog(@"W10TRACE ctl-track NO %@",[self class]);
 
      [_cell highlight:NO withFrame:[self bounds] inView:self];
      [self setNeedsDisplay:YES];

@@ -249,6 +249,12 @@ int SLSGetBackgroundEventMask(CGSConnectionID cid, int *outMask);
 double SLSGetEventTapTimeout(void);   /* spec 6.1: value returned, no out-param */
 int SLSShowCursor(CGSConnectionID cid);
 int SLSHideCursor(CGSConnectionID cid);
+/* Eden extension (Eden-private CARenderServer message, not Apple ABI): set
+ * the cursor bitmap the compositor draws, premultiplied RGBA, and its
+ * visibility.  Shape artwork lives in AppKit. */
+int SLSSetCursorBitmap(CGSConnectionID cid, const void *rgba, int width,
+                       int height, int hotX, int hotY);
+int SLSSetCursorVisible(CGSConnectionID cid, int visible);
 /* spec 2: x and y are single-precision; the leading cid and CGError return
  * follow the public headers. */
 int SLSWarpCursorPosition(CGSConnectionID cid, float x, float y);

@@ -24,13 +24,36 @@ SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSColorList.h>
 #import <AppKit/NSFontTypeface.h>
+#import <AppKit/NSImage.h>
+#import <AppKit/NSBitmapImageRep.h>
+#import <AppKit/NSGraphics.h>
+#import <AppKit/NSCursor.h>
+#import <AppKit/NSPanel.h>
+#import <AppKit/NSButton.h>
+#import <AppKit/NSTextField.h>
+#import <AppKit/NSTableView.h>
+#import <AppKit/NSScrollView.h>
+#import <AppKit/NSTableColumn.h>
+#import <AppKit/NSOpenPanel.h>
+#import <AppKit/NSSavePanel.h>
+#import <AppKit/NSScreen.h>
+#import <Foundation/NSFileManager.h>
+#import <Foundation/NSPathUtilities.h>
 #import <Onyx2D/O2Font.h>
 #import <AppKit/O2Font_FT.h>
 #import <SkyLight/SkyLight.h>
 #import <fontconfig.h>
 #include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
 
 static NSUInteger _displayModifierFlags = 0;
+
+/* Cursor state: hide count and the last shape handed to SkyLightServer, so
+ * repeated -setCursor: from cursor-rect updates do not resend the bitmap. */
+static int _cursorHideCount = 0;
+static int _lastCursorShape = -1;
+static int _lastCursorSent = 0;
 
 #define MENU_BAR_HEIGHT 24  // exclude from visibleFrame height
 
@@ -52,6 +75,526 @@ static pthread_mutex_t _eventQueueLock = PTHREAD_MUTEX_INITIALIZER;
 + (NSTimeInterval)doubleClickInterval {
     return 0.5;
 }
+@end
+
+/* Cursor bitmaps: -[NSDisplay cursorWithName:] builds a small RGBA bitmap and
+ * -setCursor: sends it to SkyLightServer, which composites it at the pointer.
+ * The artwork is Eden's own; the arrow keeps the 14x20 shape and tip hotspot
+ * the compositor has always drawn. */
+
+#define W10CursorMax 32
+
+typedef struct {
+    uint8_t m[W10CursorMax][W10CursorMax];
+    int w, h, hx, hy;
+} W10Mask;
+
+static void W10MaskSet(W10Mask *k, int x, int y) {
+    if (x >= 0 && x < k->w && y >= 0 && y < k->h)
+        k->m[y][x] = 1;
+}
+
+static void W10MaskLine(W10Mask *k, int x0, int y0, int x1, int y1) {
+    int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+    for (;;) {
+        W10MaskSet(k, x0, y0);
+        if (x0 == x1 && y0 == y1)
+            break;
+        {
+            int e2 = 2 * err;
+            if (e2 >= dy) { err += dy; x0 += sx; }
+            if (e2 <= dx) { err += dx; y0 += sy; }
+        }
+    }
+}
+
+static void W10MaskThickLine(W10Mask *k, int x0, int y0, int x1, int y1, int radius) {
+    int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+    for (;;) {
+        int ox, oy;
+        for (oy = -radius; oy <= radius; oy++)
+            for (ox = -radius; ox <= radius; ox++)
+                W10MaskSet(k, x0 + ox, y0 + oy);
+        if (x0 == x1 && y0 == y1)
+            break;
+        {
+            int e2 = 2 * err;
+            if (e2 >= dy) { err += dy; x0 += sx; }
+            if (e2 <= dx) { err += dx; y0 += sy; }
+        }
+    }
+}
+
+static void W10MaskRect(W10Mask *k, int x0, int y0, int x1, int y1) {
+    int x, y;
+    for (y = y0; y <= y1; y++)
+        for (x = x0; x <= x1; x++)
+            W10MaskSet(k, x, y);
+}
+
+static void W10MaskTri(W10Mask *k, int ax, int ay, int bx, int by, int cx, int cy) {
+    int minx = ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx);
+    int maxx = ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx);
+    int miny = ay < by ? (ay < cy ? ay : cy) : (by < cy ? by : cy);
+    int maxy = ay > by ? (ay > cy ? ay : cy) : (by > cy ? by : cy);
+    int x, y;
+    for (y = miny; y <= maxy; y++)
+        for (x = minx; x <= maxx; x++) {
+            int d1 = (x - bx) * (ay - by) - (ax - bx) * (y - by);
+            int d2 = (x - cx) * (by - cy) - (bx - cx) * (y - cy);
+            int d3 = (x - ax) * (cy - ay) - (cx - ax) * (y - ay);
+            int neg = (d1 < 0) || (d2 < 0) || (d3 < 0);
+            int pos = (d1 > 0) || (d2 > 0) || (d3 > 0);
+            if (!(neg && pos))
+                W10MaskSet(k, x, y);
+        }
+}
+
+static const char *const W10ArrowArt[20] = {
+    "#.............",
+    "##............",
+    "#@#...........",
+    "#@@#..........",
+    "#@@@#.........",
+    "#@@@@#........",
+    "#@@@@@#.......",
+    "#@@@@@@#......",
+    "#@@@@@@@#.....",
+    "#@@@@@@@@#....",
+    "#@@@@@@@@@#...",
+    "#@@@@@#####...",
+    "#@@#@@#.......",
+    "#@##@@#.......",
+    "##..#@@#......",
+    "....#@@#......",
+    ".....#@@#.....",
+    ".....#@@#.....",
+    "......##......",
+    "..............",
+};
+
+static void W10MaskShape(W10Mask *k, int shape) {
+    memset(k, 0, sizeof(*k));
+    k->hx = 0;
+    k->hy = 0;
+    switch (shape) {
+    case 1: /* I-beam */
+        k->w = 24; k->h = 24; k->hx = 12; k->hy = 12;
+        W10MaskRect(k, 7, 4, 17, 5);
+        W10MaskRect(k, 7, 18, 17, 19);
+        W10MaskRect(k, 11, 4, 13, 19);
+        break;
+    case 2: /* resize left-right */
+        k->w = 24; k->h = 24; k->hx = 12; k->hy = 12;
+        W10MaskThickLine(k, 4, 12, 19, 12, 1);
+        W10MaskTri(k, 1, 12, 9, 5, 9, 19);
+        W10MaskTri(k, 22, 12, 14, 5, 14, 19);
+        break;
+    case 3: /* resize up-down */
+        k->w = 24; k->h = 24; k->hx = 12; k->hy = 12;
+        W10MaskThickLine(k, 12, 4, 12, 19, 1);
+        W10MaskTri(k, 12, 1, 5, 9, 19, 9);
+        W10MaskTri(k, 12, 22, 5, 14, 19, 14);
+        break;
+    case 4: /* crosshair */
+        k->w = 24; k->h = 24; k->hx = 12; k->hy = 12;
+        W10MaskThickLine(k, 12, 2, 12, 21, 1);
+        W10MaskThickLine(k, 2, 12, 21, 12, 1);
+        break;
+    default: { /* arrow */
+        int x, y;
+        k->w = 14; k->h = 20;
+        for (y = 0; y < 20; y++)
+            for (x = 0; x < 14; x++)
+                if (W10ArrowArt[y][x] != '.')
+                    k->m[y][x] = 1;
+        break;
+    }
+    }
+}
+
+static void W10RenderMask(const W10Mask *k, uint8_t *rgba) {
+    int x, y;
+    memset(rgba, 0, W10CursorMax * W10CursorMax * 4);
+    for (y = 0; y < k->h; y++)
+        for (x = 0; x < k->w; x++) {
+            uint8_t *p;
+            int edge;
+            if (!k->m[y][x])
+                continue;
+            edge = (x == 0 || !k->m[y][x - 1]) || (x + 1 == k->w || !k->m[y][x + 1]) ||
+                   (y == 0 || !k->m[y - 1][x]) || (y + 1 == k->h || !k->m[y + 1][x]);
+            p = rgba + ((size_t)y * k->w + x) * 4;
+            if (edge) {
+                p[0] = 16; p[1] = 20; p[2] = 28; p[3] = 255;
+            } else {
+                p[0] = 255; p[1] = 255; p[2] = 255; p[3] = 255;
+            }
+        }
+}
+
+static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
+        initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
+        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+        colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:w * 4 bitsPerPixel:32];
+    NSImage *image;
+    if (rep == nil)
+        return nil;
+    memcpy([rep bitmapData], rgba, (size_t)w * h * 4);
+    image = [[NSImage alloc] initWithSize:NSMakeSize(w, h)];
+    [image addRepresentation:rep];
+    [rep release];
+    return image;
+}
+
+@interface W10Cursor : NSCursor {
+@public
+    int _shape;
+    int _width, _height, _hotX, _hotY;
+    uint8_t _rgba[W10CursorMax * W10CursorMax * 4];
+}
+- (id)initWithShape:(int)shape;
+@end
+
+@implementation W10Cursor
+- (id)initWithShape:(int)shape {
+    self = [super init];
+    if (self != nil) {
+        W10Mask k;
+        _shape = shape;
+        W10MaskShape(&k, shape);
+        _width = k.w;
+        _height = k.h;
+        _hotX = k.hx;
+        _hotY = k.hy;
+        _hotSpot = NSMakePoint(k.hx, k.hy);
+        W10RenderMask(&k, _rgba);
+        _image = W10CursorImage(_rgba, _width, _height);
+    }
+    return self;
+}
+@end
+
+
+/* File panels: the directory browser behind -[NSDisplay openPanel:...] and
+ * -[NSDisplay savePanel:...].  One reusable panel: path field, entry table,
+ * name field, Open/Save and Cancel.  It runs modally for the runModalFor...
+ * API and as a real sheet (NSApp beginSheet:) for the beginSheetFor...
+ * API, so the client's didEndSelector runs on the main thread. */
+
+@interface NSSavePanel (W10PanelPrivate)
+- (void)_setFilename:(NSString *)filename;
+@end
+
+@interface NSOpenPanel (W10PanelPrivate)
+- (void)_setFilenames:(NSArray *)filenames;
+@end
+
+/* NSTableView's data source/delegate are informal protocols here. */
+@interface W10FilePanel : NSPanel {
+@public
+    NSSavePanel *_client;
+    BOOL _saveMode;
+    BOOL _isSheet;
+    NSString *_directory;
+    NSMutableArray *_entries;
+    NSTextField *_pathField;
+    NSTextField *_nameField;
+    NSTableView *_table;
+    NSButton *_okButton;
+    NSButton *_cancelButton;
+    BOOL _readyToLog;
+    int _result;
+    id _sheetDelegate;
+    SEL _sheetSelector;
+    void *_sheetInfo;
+}
+- (id)initWithClient:(NSSavePanel *)client saveMode:(BOOL)save
+           directory:(NSString *)directory file:(NSString *)file;
+- (int)runModal;
+- (void)beginSheetForWindow:(NSWindow *)window modalDelegate:(id)delegate
+            didEndSelector:(SEL)selector contextInfo:(void *)info;
+- (void)accept:(id)sender;
+- (void)cancel:(id)sender;
+- (void)loadDirectory:(NSString *)directory;
+@end
+
+@implementation W10FilePanel
+
+- (id)initWithClient:(NSSavePanel *)client saveMode:(BOOL)save
+           directory:(NSString *)directory file:(NSString *)file {
+    [super initWithContentRect:NSMakeRect(100, 100, 560, 360)
+                     styleMask:NSTitledWindowMask | NSResizableWindowMask
+                       backing:NSBackingStoreBuffered
+                         defer:NO];
+    NSView *content = [self contentView];
+    NSScrollView *scroll;
+    NSTableColumn *column;
+
+    _client = [client retain];
+    _saveMode = save;
+    _directory = [@"." copy];
+    _entries = [[NSMutableArray alloc] init];
+    _result = NSCancelButton;
+
+    [self setTitle:save ? @"Save" : @"Open"];
+
+    _pathField = [[NSTextField alloc] initWithFrame:NSMakeRect(12, 324, 536, 24)];
+    [_pathField setEditable:NO];
+    [_pathField setBezeled:YES];
+    [content addSubview:_pathField];
+
+    scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(12, 64, 536, 252)];
+    [scroll setHasVerticalScroller:YES];
+    [scroll setBorderType:NSBezelBorder];
+    _table = [[NSTableView alloc] initWithFrame:[[scroll contentView] bounds]];
+    column = [[NSTableColumn alloc] initWithIdentifier:@"name"];
+    [column setWidth:500];
+    [_table addTableColumn:column];
+    [column release];
+    [_table setDataSource:self];
+    [_table setDelegate:self];
+    [_table setTarget:self];
+    [_table setDoubleAction:@selector(tableDoubleClick:)];
+    [scroll setDocumentView:_table];
+    [content addSubview:scroll];
+    [scroll release];
+
+    _nameField = [[NSTextField alloc] initWithFrame:NSMakeRect(12, 20, 380, 24)];
+    [_nameField setEditable:YES];
+    [_nameField setBezeled:YES];
+    [_nameField setTarget:self];
+    [_nameField setAction:@selector(accept:)];
+    [content addSubview:_nameField];
+
+    _okButton = [[NSButton alloc] initWithFrame:NSMakeRect(410, 16, 68, 28)];
+    [_okButton setTitle:save ? @"Save" : @"Open"];
+    [_okButton setTarget:self];
+    [_okButton setAction:@selector(accept:)];
+    [_okButton setBezelStyle:NSRoundedBezelStyle];
+    [content addSubview:_okButton];
+
+    _cancelButton = [[NSButton alloc] initWithFrame:NSMakeRect(482, 16, 66, 28)];
+    [_cancelButton setTitle:@"Cancel"];
+    [_cancelButton setTarget:self];
+    [_cancelButton setAction:@selector(cancel:)];
+    [_cancelButton setBezelStyle:NSRoundedBezelStyle];
+    [content addSubview:_cancelButton];
+
+    [self setDefaultButtonCell:[_okButton cell]];
+    [self loadDirectory:([directory length] > 0) ? directory : NSHomeDirectory()];
+    if ([file length] > 0)
+        [_nameField setStringValue:file];
+    [self makeFirstResponder:_nameField];
+    _readyToLog = YES;
+    return self;
+}
+
+- (NSPoint)_qmpPointInWindow:(NSPoint)p {
+    NSSize disp = [[NSScreen mainScreen] frame].size;
+
+    p = [self convertBaseToScreen:p];
+    return NSMakePoint(p.x, disp.height - p.y);
+}
+
+- (NSPoint)_qmpCenterOf:(NSView *)view {
+    NSPoint p = [view convertPoint:NSMakePoint(NSMidX([view bounds]), NSMidY([view bounds]))
+                            toView:nil];
+
+    return [self _qmpPointInWindow:p];
+}
+
+/* Gate driver (W10-panel-qmp.py) clicks these; one line per shown panel. */
+- (void)_logGeometry {
+    NSMutableString *rows = [NSMutableString string];
+    NSPoint ok = [self _qmpCenterOf:_okButton];
+    NSPoint name = [self _qmpCenterOf:_nameField];
+    NSUInteger i, count = [_entries count];
+
+    for (i = 0; i < count && i < 50; i++) {
+        NSRect r = [_table rectOfRow:(NSInteger)i];
+        NSPoint p = [_table convertPoint:NSMakePoint(NSMidX(r), NSMidY(r)) toView:nil];
+
+        p = [self _qmpPointInWindow:p];
+        [rows appendFormat:@" row%lu=%@:%d,%d", (unsigned long)i,
+            [[_entries objectAtIndex:i] stringByReplacingOccurrencesOfString:@" " withString:@"_"],
+            (int)p.x, (int)p.y];
+    }
+    NSLog(@"W10PANEL kind=%@ dir=%@ ok=%d,%d name=%d,%d rows=%lu%@",
+          _saveMode ? @"save" : @"open", _directory,
+          (int)ok.x, (int)ok.y, (int)name.x, (int)name.y,
+          (unsigned long)count, rows);
+}
+
+- (void)orderWindow:(NSWindowOrderingMode)place relativeTo:(int)relativeTo {
+    [super orderWindow:place relativeTo:relativeTo];
+    if (place != NSWindowOut && _readyToLog)
+        [self _logGeometry];
+}
+
+- (void)dealloc {
+    [_client release];
+    [_directory release];
+    [_entries release];
+    [_pathField release];
+    [_nameField release];
+    [_table release];
+    [_okButton release];
+    [_cancelButton release];
+    [super dealloc];
+}
+
+- (void)loadDirectory:(NSString *)directory {
+    NSMutableArray *dirs = [NSMutableArray array];
+    NSMutableArray *files = [NSMutableArray array];
+    NSArray *names;
+    NSUInteger i, count;
+
+    directory = [directory stringByStandardizingPath];
+    [directory retain];
+    [_directory release];
+    _directory = directory;
+    [_pathField setStringValue:_directory];
+
+    names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:_directory
+                                                               error:NULL];
+    count = [names count];
+    for (i = 0; i < count; i++) {
+        NSString *name = [names objectAtIndex:i];
+        NSString *full;
+        BOOL isDir = NO;
+
+        if ([name hasPrefix:@"."])
+            continue;
+        full = [_directory stringByAppendingPathComponent:name];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:full isDirectory:&isDir] && isDir)
+            [dirs addObject:name];
+        else
+            [files addObject:name];
+    }
+    [_entries removeAllObjects];
+    if (![_directory isEqualToString:@"/"])
+        [_entries addObject:@".."];
+    [_entries addObjectsFromArray:[dirs sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)]];
+    [_entries addObjectsFromArray:[files sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)]];
+    [_table reloadData];
+    /* The rows changed meaning: keep no stale selection, or a click on the
+     * same row index fires no selection change and the name field stays empty. */
+    [_table deselectAll:nil];
+    if (_readyToLog)
+        [self _logGeometry];
+}
+
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
+    return (NSInteger)[_entries count];
+}
+
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    return [_entries objectAtIndex:(NSUInteger)row];
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification *)note {
+    NSInteger row = [_table selectedRow];
+    if (row < 0 || row >= (NSInteger)[_entries count])
+        return;
+    [_nameField setStringValue:[_entries objectAtIndex:(NSUInteger)row]];
+}
+
+- (void)tableDoubleClick:(id)sender {
+    NSInteger row=[_table clickedRow];
+    NSString *name, *path;
+    BOOL isDir=NO;
+
+    if(row<0 || row>=(NSInteger)[_entries count])
+        return;
+    name=[_entries objectAtIndex:(NSUInteger)row];
+    path=[[_directory stringByAppendingPathComponent:name] stringByStandardizingPath];
+    if([[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir] && isDir){
+        [self loadDirectory:path];
+        [_nameField setStringValue:@""];
+    } else {
+        [_nameField setStringValue:name];
+        [self accept:nil];
+    }
+}
+
+- (void)accept:(id)sender {
+    NSString *name = [_nameField stringValue];
+    NSString *path;
+    BOOL isDir = NO;
+    BOOL exists;
+
+    if ([name length] == 0)
+        return;
+    if ([name isAbsolutePath])
+        path = name;
+    else
+        path = [_directory stringByAppendingPathComponent:name];
+    path = [path stringByStandardizingPath];
+    exists = [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir];
+
+    if (exists && isDir) {
+        [self loadDirectory:path];
+        [_nameField setStringValue:@""];
+        return;
+    }
+    if (!_saveMode && !exists)
+        return;
+
+    [_client _setFilename:path];
+    if (!_saveMode)
+        [(NSOpenPanel *)_client _setFilenames:[NSArray arrayWithObject:path]];
+
+    _result = NSOKButton;
+    if (_isSheet)
+        [NSApp endSheet:self returnCode:NSOKButton];
+    else
+        [NSApp stopModalWithCode:NSOKButton];
+}
+
+- (void)cancel:(id)sender {
+    _result = NSCancelButton;
+    if (_isSheet)
+        [NSApp endSheet:self returnCode:NSCancelButton];
+    else
+        [NSApp stopModalWithCode:NSCancelButton];
+}
+
+- (int)runModal {
+    _isSheet = NO;
+    [self center];
+    [NSApp runModalForWindow:self];
+    return _result;
+}
+
+- (void)beginSheetForWindow:(NSWindow *)window modalDelegate:(id)delegate
+            didEndSelector:(SEL)selector contextInfo:(void *)info {
+    _isSheet = YES;
+    _sheetDelegate = delegate;
+    _sheetSelector = selector;
+    _sheetInfo = info;
+    [self setStyleMask:NSDocModalWindowMask];
+    [NSApp beginSheet:self modalForWindow:window modalDelegate:self
+       didEndSelector:@selector(_sheetDidEnd:returnCode:contextInfo:) contextInfo:NULL];
+    [self _logGeometry];
+}
+
+- (void)_sheetDidEnd:(NSWindow *)sheet returnCode:(int)code contextInfo:(void *)info {
+    typedef void (*endfn)(id, SEL, NSSavePanel *, int, void *);
+    endfn function;
+
+    _result = code;
+    function = (endfn)[_sheetDelegate methodForSelector:_sheetSelector];
+    if (function != NULL)
+        function(_sheetDelegate, _sheetSelector, _client, code, _sheetInfo);
+    [self autorelease];
+}
+
 @end
 
 @implementation NSDisplay
@@ -196,21 +739,49 @@ static pthread_mutex_t _eventQueueLock = PTHREAD_MUTEX_INITIALIZER;
 }
 
 -(void)hideCursor {
-   NSUnimplementedMethod();
+   _cursorHideCount++;
+   SLSSetCursorVisible(SLSMainConnectionID(), 0);
 }
 
 -(void)unhideCursor {
-   NSUnimplementedMethod();
+   if(_cursorHideCount>0)
+    _cursorHideCount--;
+   if(_cursorHideCount==0)
+    SLSSetCursorVisible(SLSMainConnectionID(), 1);
 }
 
-// Arrow, IBeam, HorizontalResize, VerticalResize
+// Arrow, IBeam, HorizontalResize, VerticalResize (shape ids shared with the
+// SkyLightServer cursor message; other names fall back to the arrow).
 -(id)cursorWithName:(NSString *)name {
-   NSUnimplementedMethod();
-   return nil;
+   int shape=0;
+   if([name isEqualToString:@"IBeamCursor"])
+    shape=1;
+   else if([name isEqualToString:@"resizeLeftRightCursor"] ||
+           [name isEqualToString:@"resizeLeftCursor"] ||
+           [name isEqualToString:@"resizeRightCursor"])
+    shape=2;
+   else if([name isEqualToString:@"resizeUpDownCursor"] ||
+           [name isEqualToString:@"resizeUpCursor"] ||
+           [name isEqualToString:@"resizeDownCursor"])
+    shape=3;
+   else if([name isEqualToString:@"crosshairCursor"])
+    shape=4;
+   return [[[W10Cursor alloc] initWithShape:shape] autorelease];
 }
 
 -(void)setCursor:(id)cursor {
-   NSUnimplementedMethod();
+   W10Cursor *c;
+   CGSConnectionID cid;
+   if(![cursor isKindOfClass:[W10Cursor class]])
+    return;
+   c=(W10Cursor *)cursor;
+   if(_lastCursorSent && _lastCursorShape==c->_shape)
+    return;
+   cid=SLSMainConnectionID();
+   if(SLSSetCursorBitmap(cid, c->_rgba, c->_width, c->_height, c->_hotX, c->_hotY)==kSLSErrorSuccess) {
+    _lastCursorShape=c->_shape;
+    _lastCursorSent=1;
+   }
 }
 
 -(NSEvent *)nextEventMatchingMask:(unsigned)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue {
@@ -456,13 +1027,33 @@ static pthread_mutex_t _eventQueueLock = PTHREAD_MUTEX_INITIALIZER;
 }
 
 -(int)savePanel:(NSSavePanel *)savePanel runModalForDirectory:(NSString *)directory file:(NSString *)file {
-   NSUnimplementedMethod();
-   return 0;
+   W10FilePanel *panel=[[W10FilePanel alloc] initWithClient:savePanel saveMode:YES directory:directory file:file];
+   int result=[panel runModal];
+
+   [panel release];
+   return result;
 }
 
 -(int)openPanel:(NSOpenPanel *)openPanel runModalForDirectory:(NSString *)directory file:(NSString *)file types:(NSArray *)types {
-   NSUnimplementedMethod();
-   return 0;
+   W10FilePanel *panel=[[W10FilePanel alloc] initWithClient:openPanel saveMode:NO directory:directory file:file];
+   int result;
+
+   (void)types;
+   result=[panel runModal];
+   [panel release];
+   return result;
+}
+
+-(void)beginSheetForSavePanel:(NSSavePanel *)savePanel modalForWindow:(NSWindow *)window modalDelegate:(id)delegate didEndSelector:(SEL)selector contextInfo:(void *)info {
+   W10FilePanel *panel=[[W10FilePanel alloc] initWithClient:savePanel saveMode:YES directory:[savePanel directory] file:[savePanel filename]];
+
+   [panel beginSheetForWindow:window modalDelegate:delegate didEndSelector:selector contextInfo:info];
+}
+
+-(void)beginSheetForOpenPanel:(NSOpenPanel *)openPanel modalForWindow:(NSWindow *)window modalDelegate:(id)delegate didEndSelector:(SEL)selector contextInfo:(void *)info {
+   W10FilePanel *panel=[[W10FilePanel alloc] initWithClient:openPanel saveMode:NO directory:[openPanel directory] file:[openPanel filename]];
+
+   [panel beginSheetForWindow:window modalDelegate:delegate didEndSelector:selector contextInfo:info];
 }
 
 -(NSPoint)mouseLocation {

@@ -35,6 +35,8 @@ typedef struct ca_desktop_snapshot {
     int cursor_visible;
     int32_t cursor_x;
     int32_t cursor_y;
+    int cursor_w, cursor_h, cursor_hx, cursor_hy;
+    uint8_t cursor_bitmap[CA_CURSOR_MAX * CA_CURSOR_MAX * 4];
     uint32_t focused_wid;
     char active_app[CA_TITLE_MAX];
     char active_title[CA_TITLE_MAX];

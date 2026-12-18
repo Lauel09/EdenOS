@@ -2104,16 +2104,17 @@ static double sls_cursor_x = 0.0, sls_cursor_y = 0.0;
 
 int SLSHideCursor(CGSConnectionID cid)
 {
-    (void)cid;
     sls_cursor_hidden++;
+    SLSSetCursorVisible(cid, 0);
     return kSLSErrorSuccess;
 }
 
 int SLSShowCursor(CGSConnectionID cid)
 {
-    (void)cid;
     if (sls_cursor_hidden > 0)
         sls_cursor_hidden--;
+    if (sls_cursor_hidden == 0)
+        SLSSetCursorVisible(cid, 1);
     return kSLSErrorSuccess;
 }
 
@@ -2131,6 +2132,43 @@ int SLSGetCurrentCursorLocation(CGSConnectionID cid, CGPoint *point)
     if (point == NULL) return kSLSErrorIllegalArgument;
     point->x = sls_cursor_x;
     point->y = sls_cursor_y;
+    return kSLSErrorSuccess;
+}
+
+int SLSSetCursorBitmap(CGSConnectionID cid, const void *rgba, int width,
+                       int height, int hotX, int hotY)
+{
+    struct sls_conn *c = sls_any_conn(cid);
+    ca_msg_cursor_set_req_t req;
+    if (rgba == NULL || width <= 0 || height <= 0 ||
+        width > CA_CURSOR_MAX || height > CA_CURSOR_MAX)
+        return kSLSErrorIllegalArgument;
+    if (c == NULL || c->port[0] == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+    req.header.msgh_id = CA_MSG_CURSOR_SET;
+    req.visible = 0xffffffffu;
+    req.hot_x = hotX;
+    req.hot_y = hotY;
+    req.width = (uint32_t)width;
+    req.height = (uint32_t)height;
+    memcpy(req.pixels, rgba, (size_t)width * (size_t)height * 4);
+    sls_win_send(c, (uint32_t *)&req, sizeof(req));
+    return kSLSErrorSuccess;
+}
+
+int SLSSetCursorVisible(CGSConnectionID cid, int visible)
+{
+    struct sls_conn *c = sls_any_conn(cid);
+    ca_msg_cursor_set_req_t req;
+    if (c == NULL || c->port[0] == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+    req.header.msgh_id = CA_MSG_CURSOR_SET;
+    req.visible = visible ? 1u : 0u;
+    sls_win_send(c, (uint32_t *)&req, sizeof(req));
     return kSLSErrorSuccess;
 }
 /* spec 6.1: (int ignored, uint32_t *outState), exactly 4 bytes written. */

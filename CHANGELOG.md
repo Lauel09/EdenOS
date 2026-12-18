@@ -1,3 +1,4 @@
+## 2026-12-18 - W10 gate PASS: W-appkit-widgets (NSCursor shapes, NSTableView/NSOutlineView data source+wheel+selection, NSAlert/file panels/sheet, NSTextView pasteboard; cold GUI boot PASS r11 1/1, qmp driver ALL CHECKS PASS)
 ## 2026-12-18 - B129 gate PASS: B-corpus-cli-100 (100 unmodified arm64 CLIs, one non-trivial case each; warm PASS 1/1, SUMMARY pass=100 diff=0 missing=0; CORPUS-CLI-100-PASS marker)
 ## 2026-12-18 - F176 gate PASS: F-corevideo-accelerate (CoreVideo CVPixelBuffer/CVDisplayLink + Accelerate vDSP/vImage/cblas C subset; warm PASS r1 1/1, host golden 47 lines 0 bad)
 ## 2026-12-17 - D23 gate PASS: D-dmg-pkg-installer (strict-Denim dmg UDIF/blkx/GPT/HFS extraction + pkgutil xar/BOM/pbzx/cpio; 13-case host differential; warm PASS r2 1/1)

@@ -41,6 +41,7 @@
 #define CA_MSG_DISPLAY_MODESET   50120
 #define CA_MSG_WIN_LIST          50121
 #define CA_MSG_WIN_ACTIVATE      50122
+#define CA_MSG_CURSOR_SET        50123
 
 #define CA_WIN_ATTR_ALPHA        (1u << 0)
 #define CA_WIN_ATTR_LEVEL        (1u << 1)
@@ -292,6 +293,21 @@ typedef struct ca_msg_desktop_ctrl_rep {
     uint32_t          present_seq;
     uint32_t          frame_crc;
 } ca_msg_desktop_ctrl_rep_t;
+
+/* Cursor bitmap (CA_MSG_CURSOR_SET, one-way): premultiplied RGBA rows,
+ * top-left origin, drawn with (hot_x,hot_y) at the pointer.  visible
+ * 0xffffffff leaves the current visibility unchanged. */
+#define CA_CURSOR_MAX 32
+
+typedef struct ca_msg_cursor_set_req {
+    mach_msg_header_t header;
+    uint32_t          visible;
+    int32_t           hot_x;
+    int32_t           hot_y;
+    uint32_t          width;
+    uint32_t          height;
+    uint8_t           pixels[CA_CURSOR_MAX * CA_CURSOR_MAX * 4];
+} ca_msg_cursor_set_req_t;
 
 typedef struct ca_msg_disp_props_req {
     mach_msg_header_t header;

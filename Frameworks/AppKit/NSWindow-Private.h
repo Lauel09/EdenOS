@@ -15,6 +15,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @interface NSWindow (NSWindow_private)
 - (CGWindow *)platformWindow;
+- (unsigned)_orderSeq;
 - (CGContextRef)cgContext;
 - (BOOL)_isActive;
 - (void)_setVisible:(BOOL)visible;
@@ -33,8 +34,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)_attachDrawer:(NSDrawer *)drawer;
 - (void)_detachDrawer:(NSDrawer *)drawer;
 - (NSView *)_backgroundView;
-- (void)_hideMenuViewIfNeeded;
-- (void)_showMenuViewIfNeeded;
 - (void)_updateTrackingAreas;
 - (void)_invalidateTrackingAreas;
 - (void)_setFrameAutosaveNameNoIO:(NSString *)name;
