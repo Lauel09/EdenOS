@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MPL-2.0
+# AVFoundation.framework -- Clean-room AVAudio*, AVAsset*, AVPlayer*,
+# and AVCaptureDevice wired onto EdenOS CoreAudio, AudioToolbox,
+# CoreVideo, and CoreMedia.
+
+FRAMEWORK = AVFoundation
+FMWK_VERSION = A
+SLF = /System/Library/Frameworks
+INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
+SUBDIR =
+MK_WERROR = no
+MK_INSTALLLIB = no
+
+SRCS = AVAudio.m AVAssetPlayer.m
+HEADERS = AVFoundation.h AVMediaFormat.h AVAudioFormat.h AVAudioBuffer.h \
+	AVAudioFile.h AVAudioPlayer.h AVAudioEngine.h AVAsset.h AVPlayer.h AVCaptureDevice.h
+RESOURCES = Info.plist
+
+CFLAGS += --sysroot=${EDEN_SDKROOT} -fobjc-arc -fblocks \
+	-I${.CURDIR} -I${.CURDIR}/.. \
+	-F${SYSROOT_DIR}/System/Library/Frameworks \
+	-F${EDEN_SDKROOT}/System/Library/Frameworks \
+	-Wall -Wextra -Wno-four-char-constants -Wno-nullability-completeness
+LDFLAGS += --sysroot=${EDEN_SDKROOT} \
+	-F${SYSROOT_DIR}/System/Library/Frameworks \
+	-F${EDEN_SDKROOT}/System/Library/Frameworks \
+	-framework Foundation -framework CoreFoundation -framework CoreMedia \
+	-framework CoreAudio -framework AudioToolbox -framework CoreVideo \
+	-lobjc -lm -lSystem \
+	-Wl,-current_version,2.0.0 -Wl,-compatibility_version,1.0.0
+
+fmwk-install-hook:
+.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
+	mkdir -p ${dir}
+	rm -rf ${dir}${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+.endfor
+
+.include <rvn.framework.mk>
