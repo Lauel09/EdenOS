@@ -16,7 +16,7 @@ pub struct GptPart {
 }
 
 fn utf16le_name(e: []u8, off: int, max_bytes: int) -> string {
-    mut out := list()
+    mut out := [..]u8{}
     mut i := 0
     for _ in 0..(max_bytes / 2) {
         pos := math.sat_add(off, math.sat_mul(i, 2))
@@ -59,7 +59,7 @@ pub fn parse_gpt(disk: []u8) -> Result[[..]GptPart, DmgError] {
     if table_off < 0 || table_end < table_off || table_end > disk.len {
         return Err(derr("GPT entry table out of bounds"))
     }
-    mut parts := list()
+    mut parts := [..]GptPart{}
     for i in 0..count {
         off := math.sat_add(table_off, math.sat_mul(i, size))
         end := math.sat_add(off, size)

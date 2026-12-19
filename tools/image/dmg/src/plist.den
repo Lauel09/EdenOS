@@ -16,7 +16,7 @@ struct XmlCursor {
 
 impl XmlCursor {
     fn new(src: []u8) -> XmlCursor {
-        mut copy := list()
+        mut copy := [..]u8{}
         copy.reserve(src.len)
         for i in 0..src.len {
             copy.push(src[i])
@@ -90,7 +90,7 @@ fn b64_value(c: u8) -> int {
 }
 
 fn decode_base64(src: []u8) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(math.sat_add(math.sat_mul(src.len / 4, 3), 3))
     mut acc := 0
     mut sextets := 0
@@ -180,8 +180,8 @@ pub fn parse_blkx(xml: []u8) -> Result[[..]BlkxEntry, DmgError] {
     mut seen_blkx_key := false
     mut in_array := false
     mut pending_key := ""
-    mut entry := BlkxEntry{name: "", id: "", data: list()}
-    mut entries := list()
+    mut entry := BlkxEntry{name: "", id: "", data: [..]u8{}}
+    mut entries := [..]BlkxEntry{}
     for _ in 0..1000000 {
         if cur.eof() {
             break
@@ -198,7 +198,7 @@ pub fn parse_blkx(xml: []u8) -> Result[[..]BlkxEntry, DmgError] {
                 seen_blkx_key = false
             } else if tname == "dict" && in_array {
                 entries.push(BlkxEntry{name: own entry.name, id: own entry.id, data: own entry.data})
-                entry = BlkxEntry{name: "", id: "", data: list()}
+                entry = BlkxEntry{name: "", id: "", data: [..]u8{}}
             }
             continue
         }
@@ -226,11 +226,11 @@ pub fn parse_blkx(xml: []u8) -> Result[[..]BlkxEntry, DmgError] {
             pending_key = ""
         } else if tname == "data" {
             if in_array && pending_key == "Data" {
-                mut raw64 := list()
+                mut raw64 := [..]u8{}
                 read_data_elem(mut cur, mut raw64)
                 entry.data = decode_base64(raw64)
             } else {
-                mut sink := list()
+                mut sink := [..]u8{}
                 read_data_elem(mut cur, mut sink)
             }
             pending_key = ""
