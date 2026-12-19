@@ -98,7 +98,7 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes -keyout "$CERTS/untrusted.key"
 openssl x509 -in "$CERTS/ca.pem" -outform DER -out "$CERTS/ca.der"
 
 # Ephemeral host-only SecKey test keys (used ONLY when host macOS Seatbelt blocks CDSA keygen)
-openssl genrsa 2048 2>/dev/null | openssl rsa -outform DER -out "$CERTS/rsa2048.der" 2>/dev/null
+/usr/bin/openssl genrsa 2048 2>/dev/null | /usr/bin/openssl rsa -outform DER -out "$CERTS/rsa2048.der" 2>/dev/null
 python3 - "$CERTS" <<'PY'
 import re, subprocess, sys
 certs = sys.argv[1]
@@ -299,6 +299,10 @@ def check_fw(name, install_line, tbd_rel, req_syms=None):
         ok(f"{name}.framework install_name + versions match")
     else:
         bad(f"{name}.framework wrong install_name/versions: {ot.splitlines()[1:2]}")
+    if "/opt/homebrew" in ot or "/usr/local" in ot:
+        bad(f"{name}.framework has forbidden host dylib reference in otool -L")
+    else:
+        ok(f"{name}.framework zero /opt/homebrew or /usr/local dylib refs")
     got = nm_exports(bin_path)
     if tbd_rel:
         tbd = parse_tbd_syms(os.path.join(sdk, tbd_rel))
@@ -323,6 +327,11 @@ check_fw(
     "GSS",
     "/System/Library/Frameworks/GSS.framework/Versions/A/GSS (compatibility version 1.0.0, current version 1.0.0)",
     "System/Library/Frameworks/GSS.framework/GSS.tbd",
+)
+check_fw(
+    "LDAP",
+    "/System/Library/Frameworks/LDAP.framework/Versions/A/LDAP (compatibility version 1.0.0, current version 2.4.0)",
+    "System/Library/Frameworks/LDAP.framework/LDAP.tbd",
 )
 check_fw(
     "Security",
@@ -458,10 +467,15 @@ check_probe_log() {
     else
         pass "[$arch] Zero kernel panics"
     fi
+    if grep -q "^REPORTCRASH_CORPSES=0$" "$clean_log"; then
+        pass "[$arch] Zero ReportCrash corpses"
+    else
+        fail "[$arch] ReportCrash corpses detected or unchecked"
+    fi
     for tok in \
         KRB_OIDS KRB_INDICATE_MECHS KRB_NAME_IMPORT_DISPLAY KRB_NAME_DUP_CMP \
         KRB_NAME_EXPORT_RT KRB_DISPLAY_STATUS KRB_INIT_SEC_CTX_NO_TICKET KRB5_PRINC_ROUNDTRIP \
-        GSS_OIDS_CFSTR GSS_APPLE_HELPERS \
+        GSS_OIDS_CFSTR GSS_APPLE_HELPERS LDAP_OPENLDAP_BER_URL \
         SECKEY_ECDSA_P256 SECKEY_ECDSA_P384 SECKEY_RSA2048_PKCS1 SECKEY_RSA2048_PSS \
         TLS12_VALID_ACCEPT TLS13_VALID_ACCEPT TLS_WRONG_HOST_REJECT TLS_UNTRUSTED_CERT_REJECT; do
         if grep -q "^PROBE_PASS $tok " "$clean_log"; then
@@ -547,6 +561,7 @@ route add default 10.0.2.2 2>/dev/null || true
 /opt/homebrew/opt/curl/bin/curl --version 2>&1 && echo "CURL_VERSION_RC=0"
 /opt/homebrew/opt/curl/bin/curl -fsS "${s_http}://10.0.2.2:${PORT_HTTP}/" 2>&1 && echo "CURL_HTTP_RC=0"
 /opt/homebrew/opt/curl/bin/curl -fsS --cacert /usr/local/share/hb-l3/ca.pem --resolve localhost:${PORT13}:10.0.2.2 "${s_https}://localhost:${PORT13}/" 2>&1 && echo "CURL_HTTPS_RC=0"
+echo "REPORTCRASH_CORPSES=\$(ls /Library/Logs/DiagnosticReports/*.crash 2>/dev/null | wc -l | tr -d ' ')"
 echo "HB_L3_ARM64_GATE_DONE"
 EOF
 
@@ -637,7 +652,8 @@ root
 uname -a
 i=0; while [ \$i -lt 30 ]; do /usr/sbin/ifconfig en0 2>/dev/null | grep -q "inet 10\\.0\\.2\\.15" && break; sleep 1; i=\$((i+1)); done
 /usr/sbin/ifconfig en0 2>&1 || true
-/usr/local/bin/HB-L3-kerberos-sec-probe --tls-host 10.0.2.2 --port12 $PORT12 --port13 $PORT13 --port-untrusted $PORT_UNTRUSTED --ca-der /usr/local/share/hb-l3/ca.der
+/usr/local/bin/HB-L3-kerberos-sec-probe --tls-host 10.0.2.2 --port12 $PORT12 --port13 $PORT13 --port-untrusted $PORT_UNTRUSTED --ca-der /usr/local/share/hb-l3/ca.der || /bin/sh -c 'sleep 2; head -n 60 /Library/Logs/DiagnosticReports/HB-L3-*.crash 2>/dev/null || ls -la /Library/Logs/DiagnosticReports/'
+echo "REPORTCRASH_CORPSES=\$(ls /Library/Logs/DiagnosticReports/*.crash 2>/dev/null | wc -l | tr -d ' ')"
 echo "HB_L3_AMD64_GATE_DONE"
 EOF
 
@@ -659,7 +675,11 @@ raw = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", raw)
 open(sys.argv[2], "w", encoding="utf-8").write(raw)
 PY
 
-    grep -E "^(PROBE_|HB_L3_|Darwin )" "$clean_log" | sed 's/^/  [amd64-guest] /' || true
+    grep -E "^(PROBE_|HB_L3_|Darwin |dyld:|Library not loaded:|  Reason:|  tried:)|Segmentation|segmentation fault|Bus error|Abort|Illegal|Killed|Trace/BPT|Error|ReportCrash:" "$clean_log" | head -n 80 | sed 's/^/  [amd64-guest] /' || true
+    if ! grep -q "^HB_L3_KERBEROS_SEC_PROBE_DONE fails=0$" "$clean_log"; then
+        echo "  [amd64-guest-crash] --- crash report excerpt ---"
+        grep -A 60 "Process:" "$clean_log" | head -n 65 | sed 's/^/  [amd64-guest-crash] /' || true
+    fi
     check_probe_log amd64 "$clean_log"
 }
 

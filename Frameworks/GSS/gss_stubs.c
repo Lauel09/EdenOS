@@ -77,71 +77,7 @@ uint32_t gss_aapl_initial_cred(uint32_t *minor_status, ...) {
     if (minor_status) *minor_status = 0;
     return EDEN_GSS_UNAVAILABLE;
 }
-uint32_t gss_acquire_cred_with_password(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_add_buffer_set_member(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_create_empty_buffer_set(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_decapsulate_token(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
 uint32_t gss_destroy_cred(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_display_mech_attr(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_duplicate_oid(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_encapsulate_token(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_export_cred(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_import_cred(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_indicate_mechs_by_attrs(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_inquire_attrs_for_mech(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_inquire_cred_by_oid(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_inquire_mech_for_saslname(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_inquire_name(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_inquire_saslname_for_mech(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_inquire_sec_context_by_oid(uint32_t *minor_status, ...) {
     if (minor_status) *minor_status = 0;
     return EDEN_GSS_UNAVAILABLE;
 }
@@ -153,56 +89,7 @@ uint32_t gss_iter_creds_f(uint32_t *minor_status, ...) {
     if (minor_status) *minor_status = 0;
     return EDEN_GSS_UNAVAILABLE;
 }
-uint32_t gss_krb5_ccache_name(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_krb5_copy_ccache(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_krb5_export_lucid_sec_context(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_krb5_free_lucid_sec_context(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_krb5_set_allowable_enctypes(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_pseudo_random(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_release_buffer_set(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_set_cred_option(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
 uint32_t gss_set_log_function(uint32_t *minor_status, ...) {
     if (minor_status) *minor_status = 0;
     return EDEN_GSS_UNAVAILABLE;
 }
-uint32_t gss_set_sec_context_option(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gss_userok(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gsskrb5_extract_authz_data_from_sec_context(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-uint32_t gsskrb5_register_acceptor_identity(uint32_t *minor_status, ...) {
-    if (minor_status) *minor_status = 0;
-    return EDEN_GSS_UNAVAILABLE;
-}
-int32_t krb5_gss_register_acceptor_identity(void) { return -1; }

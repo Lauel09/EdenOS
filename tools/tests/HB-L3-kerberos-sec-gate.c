@@ -190,6 +190,84 @@ static void test_gss_framework(void) {
     dlclose(h);
 }
 
+/* ---------------- 2b. LDAP.framework (via dlopen RTLD_LOCAL) ---------------- */
+typedef struct eden_ldap_url_desc {
+    struct eden_ldap_url_desc *lud_next;
+    char *lud_scheme;
+    char *lud_host;
+    int lud_port;
+    char *lud_dn;
+    char **lud_attrs;
+    int lud_scope;
+    char *lud_filter;
+    char **lud_exts;
+    int lud_crit_exts;
+} eden_ldap_url_desc_t;
+
+typedef struct eden_berval {
+    unsigned long bv_len;
+    char *bv_val;
+} eden_berval_t;
+
+static void test_ldap_framework(void) {
+    char detail[256];
+    void *h = dlopen("/System/Library/Frameworks/LDAP.framework/Versions/A/LDAP", RTLD_NOW | RTLD_LOCAL);
+    if (!h) {
+        snprintf(detail, sizeof(detail), "dlopen_err=%s", dlerror());
+        check(false, "LDAP_OPENLDAP_BER_URL", detail);
+        return;
+    }
+    typedef char *(*err2str_fn)(int);
+    typedef int (*url_parse_fn)(const char *, eden_ldap_url_desc_t **);
+    typedef void (*url_free_fn)(eden_ldap_url_desc_t *);
+    typedef void *(*ber_alloc_fn)(int);
+    typedef int (*ber_printf_fn)(void *, const char *, ...);
+    typedef int (*ber_flatten_fn)(void *, eden_berval_t **);
+    typedef void (*ber_bvfree_fn)(eden_berval_t *);
+    typedef void (*ber_free_fn)(void *, int);
+
+    err2str_fn fn_err = (err2str_fn)dlsym(h, "ldap_err2string");
+    url_parse_fn fn_parse = (url_parse_fn)dlsym(h, "ldap_url_parse");
+    url_free_fn fn_ufree = (url_free_fn)dlsym(h, "ldap_free_urldesc");
+    ber_alloc_fn fn_balloc = (ber_alloc_fn)dlsym(h, "ber_alloc_t");
+    ber_printf_fn fn_bprintf = (ber_printf_fn)dlsym(h, "ber_printf");
+    ber_flatten_fn fn_bflat = (ber_flatten_fn)dlsym(h, "ber_flatten");
+    ber_bvfree_fn fn_bvfree = (ber_bvfree_fn)dlsym(h, "ber_bvfree");
+    ber_free_fn fn_bfree = (ber_free_fn)dlsym(h, "ber_free");
+
+    bool ok = false;
+    if (fn_err && fn_parse && fn_ufree && fn_balloc && fn_bprintf && fn_bflat && fn_bvfree && fn_bfree) {
+        const char *estr = fn_err(0);
+        char url[128];
+        snprintf(url, sizeof(url), "%s:%s%s:%d/%s", "ldaps", "//", "localhost", 636, "dc=eden,dc=local?cn?sub?(objectClass=person)");
+        eden_ldap_url_desc_t *lud = NULL;
+        int urc = fn_parse(url, &lud);
+        bool url_ok = (urc == 0 && lud != NULL &&
+                       lud->lud_scheme && strcmp(lud->lud_scheme, "ldaps") == 0 &&
+                       lud->lud_host && strcmp(lud->lud_host, "localhost") == 0 &&
+                       lud->lud_port == 636 &&
+                       lud->lud_dn && strcmp(lud->lud_dn, "dc=eden,dc=local") == 0);
+        if (lud) fn_ufree(lud);
+
+        void *ber = fn_balloc(1);
+        eden_berval_t *bv = NULL;
+        int prc = ber ? fn_bprintf(ber, "{is}", 42, "eden") : -1;
+        int frc = (prc >= 0) ? fn_bflat(ber, &bv) : -1;
+        bool ber_ok = (frc == 0 && bv != NULL && bv->bv_val != NULL && bv->bv_len >= 8 &&
+                       (uint8_t)bv->bv_val[0] == 0x30);
+        unsigned long blen = bv ? bv->bv_len : 0;
+        if (bv) fn_bvfree(bv);
+        if (ber) fn_bfree(ber, 1);
+
+        ok = (estr && strcmp(estr, "Success") == 0 && url_ok && ber_ok);
+        snprintf(detail, sizeof(detail), "err='%s' url=%d ber_len=%lu", estr ? estr : "", url_ok ? 1 : 0, blen);
+    } else {
+        snprintf(detail, sizeof(detail), "missing_syms");
+    }
+    check(ok, "LDAP_OPENLDAP_BER_URL", detail);
+    dlclose(h);
+}
+
 /* ---------------- 3. Security.framework SecKey ---------------- */
 static bool g_host_mode = false;
 static const char *g_key_dir = NULL;
@@ -559,6 +637,7 @@ int main(int argc, char **argv) {
 
     test_kerberos();
     test_gss_framework();
+    test_ldap_framework();
     test_seckey();
 
     if (tls_host && port12 > 0 && port13 > 0 && port_untrusted > 0 && ca_der) {

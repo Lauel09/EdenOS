@@ -5,6 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#if defined(__APPLE__) && (defined(__ppc__) || defined(__ppc64__) || defined(__i386__) || defined(__x86_64__))
+#pragma pack(push, 2)
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -195,6 +199,10 @@ const char *gss_oid_to_name(gss_const_OID oid);
 
 #ifdef __cplusplus
 }
+#endif
+
+#if defined(__APPLE__) && (defined(__ppc__) || defined(__ppc64__) || defined(__i386__) || defined(__x86_64__))
+#pragma pack(pop)
 #endif
 
 #endif /* _EDEN_GSS_GSSAPI_H_ */

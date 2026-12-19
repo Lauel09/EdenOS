@@ -5,6 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#if defined(__APPLE__) && (defined(__ppc__) || defined(__ppc64__) || defined(__i386__) || defined(__x86_64__))
+#pragma pack(push, 2)
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -166,6 +170,10 @@ OM_uint32 gss_unseal(OM_uint32 *, gss_ctx_id_t, gss_buffer_t, gss_buffer_t, int 
 
 #ifdef __cplusplus
 }
+#endif
+
+#if defined(__APPLE__) && (defined(__ppc__) || defined(__ppc64__) || defined(__i386__) || defined(__x86_64__))
+#pragma pack(pop)
 #endif
 
 #endif /* _EDEN_KERBEROS_GSSAPI_H_ */
