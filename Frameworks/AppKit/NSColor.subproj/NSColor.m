@@ -296,7 +296,7 @@ NSColorSpaceName NSCustomColorSpace = @"NSCustomColorSpace";
 }
 
 +(NSColor *)controlTextColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"controlTextColor"];
+   return D2SystemColor(@"controlTextColor", 0, 0, 0, 216);
 }
 
 +(NSColor *)selectedControlTextColor {
@@ -308,7 +308,7 @@ NSColorSpaceName NSCustomColorSpace = @"NSCustomColorSpace";
 }
 
 +(NSColor *)controlBackgroundColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"controlBackgroundColor"];
+   return D2SystemColor(@"controlBackgroundColor", 255, 255, 255, 255);
 }
 
 +(NSColor *)controlDarkShadowColor {
@@ -337,11 +337,11 @@ NSColorSpaceName NSCustomColorSpace = @"NSCustomColorSpace";
 }
 
 +(NSColor *)textColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"textColor"];
+   return D2SystemColor(@"textColor", 0, 0, 0, 255);
 }
 
 +(NSColor *)textBackgroundColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"textBackgroundColor"];
+   return D2SystemColor(@"textBackgroundColor", 255, 255, 255, 255);
 }
 
 +(NSColor *)selectedTextColor {
@@ -373,7 +373,7 @@ NSColorSpaceName NSCustomColorSpace = @"NSCustomColorSpace";
 }
 
 +(NSColor *)windowBackgroundColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"windowBackgroundColor"];
+   return D2SystemColor(@"windowBackgroundColor", 236, 236, 236, 255);
 }
 
 +(NSColor *)windowFrameColor {
@@ -416,6 +416,10 @@ NSColorSpaceName NSCustomColorSpace = @"NSCustomColorSpace";
 +(NSColor *)systemCyanColor { return D2SystemColor(@"systemCyanColor", 0, 192, 232, 255); }
 +(NSColor *)labelColor { return D2SystemColor(@"labelColor", 0, 0, 0, 216); }
 +(NSColor *)secondaryLabelColor { return D2SystemColor(@"secondaryLabelColor", 0, 0, 0, 127); }
++(NSColor *)tertiaryLabelColor { return D2SystemColor(@"tertiaryLabelColor", 0, 0, 0, 64); }
++(NSColor *)quaternaryLabelColor { return D2SystemColor(@"quaternaryLabelColor", 0, 0, 0, 26); }
++(NSColor *)separatorColor { return D2SystemColor(@"separatorColor", 0, 0, 0, 26); }
++(NSColor *)underPageBackgroundColor { return D2SystemColor(@"underPageBackgroundColor", 236, 236, 236, 255); }
 +(NSColor *)controlAccentColor { return D2SystemColor(@"controlAccentColor", 0, 122, 255, 255); }
 
 /* Apple's standard colors: SDK NSColor.h lines 176-192 give fixed components

@@ -289,6 +289,7 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
 
 @interface NSSavePanel (W10PanelPrivate)
 - (void)_setFilename:(NSString *)filename;
+- (void)_setActiveW10Panel:(id)panel;
 @end
 
 @interface NSOpenPanel (W10PanelPrivate)
@@ -361,6 +362,9 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     [_table setDelegate:self];
     [_table setTarget:self];
     [_table setDoubleAction:@selector(tableDoubleClick:)];
+    if (!save && [client isKindOfClass:[NSOpenPanel class]]) {
+        [_table setAllowsMultipleSelection:[(NSOpenPanel *)client allowsMultipleSelection]];
+    }
     [scroll setDocumentView:_table];
     [content addSubview:scroll];
     [scroll release];
@@ -387,6 +391,7 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     [content addSubview:_cancelButton];
 
     [self setDefaultButtonCell:[_okButton cell]];
+    [_client _setActiveW10Panel:self];
     [self loadDirectory:([directory length] > 0) ? directory : NSHomeDirectory()];
     if ([file length] > 0)
         [_nameField setStringValue:file];
@@ -438,6 +443,7 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
 }
 
 - (void)dealloc {
+    [_client _setActiveW10Panel:nil];
     [_client release];
     [_directory release];
     [_entries release];
@@ -449,11 +455,27 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     [super dealloc];
 }
 
+- (BOOL)_fileMatchesAllowedTypes:(NSString *)filename {
+    NSArray *allowed = [_client allowedFileTypes];
+    if (allowed == nil || [allowed count] == 0)
+        return YES;
+    NSString *ext = [[filename pathExtension] lowercaseString];
+    for (NSString *t in allowed) {
+        NSString *lt = [t lowercaseString];
+        if ([lt isEqualToString:ext])
+            return YES;
+        if ([lt hasPrefix:@"."] && [[lt substringFromIndex:1] isEqualToString:ext])
+            return YES;
+    }
+    return NO;
+}
+
 - (void)loadDirectory:(NSString *)directory {
     NSMutableArray *dirs = [NSMutableArray array];
     NSMutableArray *files = [NSMutableArray array];
     NSArray *names;
     NSUInteger i, count;
+    BOOL allowFiles = _saveMode || ![_client isKindOfClass:[NSOpenPanel class]] || [(NSOpenPanel *)_client canChooseFiles];
 
     directory = [directory stringByStandardizingPath];
     [directory retain];
@@ -474,7 +496,7 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
         full = [_directory stringByAppendingPathComponent:name];
         if ([[NSFileManager defaultManager] fileExistsAtPath:full isDirectory:&isDir] && isDir)
             [dirs addObject:name];
-        else
+        else if (allowFiles && [self _fileMatchesAllowedTypes:name])
             [files addObject:name];
     }
     [_entries removeAllObjects];
@@ -528,9 +550,56 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     NSString *path;
     BOOL isDir = NO;
     BOOL exists;
+    BOOL canChooseDirs = (!_saveMode && [_client isKindOfClass:[NSOpenPanel class]] && [(NSOpenPanel *)_client canChooseDirectories]);
+    BOOL canChooseFiles = (_saveMode || ![_client isKindOfClass:[NSOpenPanel class]] || [(NSOpenPanel *)_client canChooseFiles]);
 
-    if ([name length] == 0)
+    if (!_saveMode && [_client isKindOfClass:[NSOpenPanel class]] && [(NSOpenPanel *)_client allowsMultipleSelection]) {
+        NSIndexSet *sel = [_table selectedRowIndexes];
+        if ([sel count] > 1) {
+            NSMutableArray *picked = [NSMutableArray array];
+            NSUInteger idx = [sel firstIndex];
+            while (idx != NSNotFound) {
+                if (idx < [_entries count]) {
+                    NSString *entry = [_entries objectAtIndex:idx];
+                    if (![entry isEqualToString:@".."]) {
+                        NSString *full = [[_directory stringByAppendingPathComponent:entry] stringByStandardizingPath];
+                        BOOL d = NO;
+                        if ([[NSFileManager defaultManager] fileExistsAtPath:full isDirectory:&d]) {
+                            if ((d && canChooseDirs) || (!d && canChooseFiles))
+                                [picked addObject:full];
+                        }
+                    }
+                }
+                idx = [sel indexGreaterThanIndex:idx];
+            }
+            if ([picked count] > 0) {
+                [_client _setFilename:[picked objectAtIndex:0]];
+                [(NSOpenPanel *)_client _setFilenames:picked];
+                _result = NSOKButton;
+                [_client _setActiveW10Panel:nil];
+                if (_isSheet)
+                    [NSApp endSheet:self returnCode:NSOKButton];
+                else
+                    [NSApp stopModalWithCode:NSOKButton];
+                return;
+            }
+        }
+    }
+
+    if ([name length] == 0) {
+        if (canChooseDirs) {
+            path = [_directory stringByStandardizingPath];
+            [_client _setFilename:path];
+            [(NSOpenPanel *)_client _setFilenames:[NSArray arrayWithObject:path]];
+            _result = NSOKButton;
+            [_client _setActiveW10Panel:nil];
+            if (_isSheet)
+                [NSApp endSheet:self returnCode:NSOKButton];
+            else
+                [NSApp stopModalWithCode:NSOKButton];
+        }
         return;
+    }
     if ([name isAbsolutePath])
         path = name;
     else
@@ -539,11 +608,22 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     exists = [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir];
 
     if (exists && isDir) {
+        if (canChooseDirs && (!canChooseFiles || sender == _okButton || sender == nil)) {
+            [_client _setFilename:path];
+            [(NSOpenPanel *)_client _setFilenames:[NSArray arrayWithObject:path]];
+            _result = NSOKButton;
+            [_client _setActiveW10Panel:nil];
+            if (_isSheet)
+                [NSApp endSheet:self returnCode:NSOKButton];
+            else
+                [NSApp stopModalWithCode:NSOKButton];
+            return;
+        }
         [self loadDirectory:path];
         [_nameField setStringValue:@""];
         return;
     }
-    if (!_saveMode && !exists)
+    if (!_saveMode && (!exists || !canChooseFiles))
         return;
 
     [_client _setFilename:path];
@@ -551,6 +631,7 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
         [(NSOpenPanel *)_client _setFilenames:[NSArray arrayWithObject:path]];
 
     _result = NSOKButton;
+    [_client _setActiveW10Panel:nil];
     if (_isSheet)
         [NSApp endSheet:self returnCode:NSOKButton];
     else
@@ -559,6 +640,7 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
 
 - (void)cancel:(id)sender {
     _result = NSCancelButton;
+    [_client _setActiveW10Panel:nil];
     if (_isSheet)
         [NSApp endSheet:self returnCode:NSCancelButton];
     else

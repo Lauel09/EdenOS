@@ -10,6 +10,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSRaise.h>
+#import <objc/runtime.h>
+#include <Block.h>
+
+static char kSavePanelAllowedTypesKey;
+static char kSavePanelAllowsOtherKey;
+static char kSavePanelCanCreateDirsKey;
+static char kSavePanelNameFieldKey;
+static char kSavePanelActiveW10Key;
 
 @implementation NSSavePanel
 
@@ -51,7 +59,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSURL *)URL {
-   return [NSURL fileURLWithPath:[self filename]];
+   NSString *path = [self filename];
+   if ([path length] == 0)
+      return nil;
+   return [NSURL fileURLWithPath:path];
 }
 
 -(NSString *)filename {
@@ -63,14 +74,47 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return ret;
 }
 
+-(NSURL *)directoryURL {
+   NSString *dir = [self directory];
+   if ([dir length] == 0)
+      return nil;
+   return [NSURL fileURLWithPath:dir isDirectory:YES];
+}
+
+-(void)setDirectoryURL:(NSURL *)url {
+   if (url != nil && [url isFileURL]) {
+      [self setDirectory:[url path]];
+   }
+}
+
+-(NSString *)nameFieldStringValue {
+   NSString *v = objc_getAssociatedObject(self, &kSavePanelNameFieldKey);
+   if (v != nil) return v;
+   return [[self filename] lastPathComponent];
+}
+
+-(void)setNameFieldStringValue:(NSString *)value {
+   objc_setAssociatedObject(self, &kSavePanelNameFieldKey, [value copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(void)_setActiveW10Panel:(id)panel {
+   objc_setAssociatedObject(self, &kSavePanelActiveW10Key, panel, OBJC_ASSOCIATION_ASSIGN);
+}
+
+-(id)_activeW10Panel {
+   return objc_getAssociatedObject(self, &kSavePanelActiveW10Key);
+}
+
 -(int)runModalForDirectory:(NSString *)directory file:(NSString *)file {
    [self _setFilename:file];
-   [self setDirectory:directory];
-   return [[NSDisplay currentDisplay] savePanel:self runModalForDirectory:directory file:file];
+   if (directory != nil)
+      [self setDirectory:directory];
+   return [[NSDisplay currentDisplay] savePanel:self runModalForDirectory:[self directory] file:file];
 }
 
 -(int)runModal {
-   return [[NSDisplay currentDisplay] savePanel:self runModalForDirectory:[self directory] file:@""];
+   NSString *initialFile = [self nameFieldStringValue];
+   return [[NSDisplay currentDisplay] savePanel:self runModalForDirectory:[self directory] file:(initialFile ? initialFile : @"")];
 }
 
 -(NSString *)directory {
@@ -172,15 +216,69 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setCanCreateDirectories:(BOOL)value {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self, &kSavePanelCanCreateDirsKey, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(BOOL)canCreateDirectories {
+   NSNumber *n = objc_getAssociatedObject(self, &kSavePanelCanCreateDirsKey);
+   return n ? [n boolValue] : NO;
 }
 
 -(void)setAllowedFileTypes:(NSArray *)value {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self, &kSavePanelAllowedTypesKey, value, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+-(NSArray *)allowedFileTypes {
+   return objc_getAssociatedObject(self, &kSavePanelAllowedTypesKey);
 }
 
 -(void)setAllowsOtherFileTypes:(BOOL)value {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self, &kSavePanelAllowsOtherKey, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(BOOL)allowsOtherFileTypes {
+   NSNumber *n = objc_getAssociatedObject(self, &kSavePanelAllowsOtherKey);
+   return n ? [n boolValue] : NO;
+}
+
+-(void)ok:(id)sender {
+   id active = [self _activeW10Panel];
+   if (active != nil && [active respondsToSelector:@selector(accept:)]) {
+      [active performSelector:@selector(accept:) withObject:sender];
+   } else {
+      [NSApp stopModalWithCode:NSFileHandlingPanelOKButton];
+   }
+}
+
+-(void)cancel:(id)sender {
+   id active = [self _activeW10Panel];
+   if (active != nil && [active respondsToSelector:@selector(cancel:)]) {
+      [active performSelector:@selector(cancel:) withObject:sender];
+   } else {
+      [NSApp stopModalWithCode:NSFileHandlingPanelCancelButton];
+   }
+}
+
+-(void)_edenSheetDidEnd:(NSSavePanel *)panel returnCode:(NSInteger)returnCode contextInfo:(void *)contextInfo {
+   (void)panel;
+   if (contextInfo != NULL) {
+      void (^handler)(NSInteger) = (void (^)(NSInteger))contextInfo;
+      handler(returnCode);
+      Block_release(handler);
+   }
+}
+
+-(void)beginSheetModalForWindow:(NSWindow *)window
+              completionHandler:(void (^)(NSInteger result))handler {
+   void *ctx = handler ? (void *)Block_copy(handler) : NULL;
+   NSString *dir = [self directory];
+   NSString *name = [self nameFieldStringValue];
+   [self beginSheetForDirectory:dir
+                           file:(name ? name : @"")
+                 modalForWindow:window
+                  modalDelegate:self
+                 didEndSelector:@selector(_edenSheetDidEnd:returnCode:contextInfo:)
+                    contextInfo:ctx];
 }
 
 - (void)beginSheetForDirectory:(NSString *)path
@@ -191,7 +289,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 				   contextInfo:(void *)contextInfo
 {
 	[self _setFilename:name];
-	[self setDirectory:path];
+	if (path != nil)
+		[self setDirectory:path];
 	[[NSDisplay currentDisplay] beginSheetForSavePanel:self modalForWindow:docWindow modalDelegate:modalDelegate didEndSelector:didEndSelector contextInfo:contextInfo];
 }
 

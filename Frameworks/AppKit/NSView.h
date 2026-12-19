@@ -382,6 +382,14 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (NSRect)convertRectFromBase:(NSRect)aRect;
 - (NSRect)convertRectToBase:(NSRect)aRect;
 
+- (NSPoint)convertPointToBacking:(NSPoint)aPoint;
+- (NSPoint)convertPointFromBacking:(NSPoint)aPoint;
+- (NSSize)convertSizeToBacking:(NSSize)aSize;
+- (NSSize)convertSizeFromBacking:(NSSize)aSize;
+- (NSRect)convertRectToBacking:(NSRect)aRect;
+- (NSRect)convertRectFromBacking:(NSRect)aRect;
+- (void)viewDidChangeEffectiveAppearance;
+
 - (void)showDefinitionForAttributedString:(NSAttributedString *)string atPoint:(NSPoint)origin;
 // Blocks aren't supported by the compiler yet.
 //-(void)showDefinitionForAttributedString:(NSAttributedString *)string range:(NSRange)range options:(NSDictionary *)options baselineOriginProvider:(NSPoint (^)(NSRange adjustedRange))originProvider;

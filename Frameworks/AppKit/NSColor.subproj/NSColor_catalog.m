@@ -57,7 +57,57 @@ NSColor *NSColorGetCatalogColor(NSString *catalogName,NSString *colorName);
    return [[[self alloc] initWithCatalogName:catalogName colorName:colorName color:color] autorelease];
 }
 
--(NSColor *)color { return _color; }
+static BOOL _edenCurrentAppearanceIsDark(void) {
+   Class cls = NSClassFromString(@"NSAppearance");
+   if (cls != Nil && [cls respondsToSelector:@selector(currentAppearance)]) {
+      id app = [cls performSelector:@selector(currentAppearance)];
+      if (app != nil && [app respondsToSelector:@selector(name)]) {
+         NSString *name = [app performSelector:@selector(name)];
+         if (name != nil && [name rangeOfString:@"Dark"].location != NSNotFound)
+            return YES;
+      }
+   }
+   return NO;
+}
+
+-(NSColor *)_resolvedColor {
+   if ([_catalogName isEqualToString:@"System"] && _colorName != nil) {
+      BOOL dark = _edenCurrentAppearanceIsDark();
+      if ([_colorName isEqualToString:@"windowBackgroundColor"])
+         return dark ? [NSColor colorWithSRGBRed:50.0/255.0 green:50.0/255.0 blue:50.0/255.0 alpha:1.0]
+                     : [NSColor colorWithSRGBRed:236.0/255.0 green:236.0/255.0 blue:236.0/255.0 alpha:1.0];
+      if ([_colorName isEqualToString:@"controlBackgroundColor"] ||
+          [_colorName isEqualToString:@"textBackgroundColor"])
+         return dark ? [NSColor colorWithSRGBRed:30.0/255.0 green:30.0/255.0 blue:30.0/255.0 alpha:1.0]
+                     : [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:1.0];
+      if ([_colorName isEqualToString:@"underPageBackgroundColor"])
+         return dark ? [NSColor colorWithSRGBRed:40.0/255.0 green:40.0/255.0 blue:40.0/255.0 alpha:1.0]
+                     : [NSColor colorWithSRGBRed:236.0/255.0 green:236.0/255.0 blue:236.0/255.0 alpha:1.0];
+      if ([_colorName isEqualToString:@"labelColor"] ||
+          [_colorName isEqualToString:@"controlTextColor"])
+         return dark ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:216.0/255.0]
+                     : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:216.0/255.0];
+      if ([_colorName isEqualToString:@"secondaryLabelColor"])
+         return dark ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:140.0/255.0]
+                     : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:127.0/255.0];
+      if ([_colorName isEqualToString:@"tertiaryLabelColor"])
+         return dark ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:64.0/255.0]
+                     : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:64.0/255.0];
+      if ([_colorName isEqualToString:@"quaternaryLabelColor"] ||
+          [_colorName isEqualToString:@"separatorColor"])
+         return dark ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:26.0/255.0]
+                     : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:26.0/255.0];
+      if ([_colorName isEqualToString:@"textColor"])
+         return dark ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:1.0]
+                     : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:1.0];
+      if ([_colorName isEqualToString:@"gridColor"])
+         return dark ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:26.0/255.0]
+                     : [NSColor colorWithSRGBRed:230.0/255.0 green:230.0/255.0 blue:230.0/255.0 alpha:1.0];
+   }
+   return _color;
+}
+
+-(NSColor *)color { return [self _resolvedColor]; }
 
 -(NSString *)colorSpaceName {
    return NSNamedColorSpace;
@@ -74,20 +124,22 @@ NSColor *NSColorGetCatalogColor(NSString *catalogName,NSString *colorName);
 - (NSColor *)colorUsingColorSpace:(NSColorSpace *)space {
    /* SDK NSColor.h: catalog colors resolve their underlying component color
     * lazily before any color-space operation. */
-   if(_color==nil)
+   NSColor *resolved = [self _resolvedColor];
+   if(resolved==nil)
       return nil;
-   return [_color colorUsingColorSpace:space];
+   return [resolved colorUsingColorSpace:space];
 }
 
 -(NSColor *)colorUsingColorSpaceName:(NSString *)colorSpace device:(NSDictionary *)device {
+   NSColor *resolved = [self _resolvedColor];
    NSColor *result;
 
    if ([colorSpace isEqualToString:[self colorSpaceName]])
     return self;
-   if([colorSpace isEqualToString:[_color colorSpaceName]])
-    return _color;
+   if([colorSpace isEqualToString:[resolved colorSpaceName]])
+    return resolved;
 
-   result=[_color colorUsingColorSpaceName:colorSpace device:device];
+   result=[resolved colorUsingColorSpaceName:colorSpace device:device];
    
    if(result==nil)
     NSLog(@"result ==nil %@ %@",_colorName,colorSpace);
@@ -96,52 +148,79 @@ NSColor *NSColorGetCatalogColor(NSString *catalogName,NSString *colorName);
 }
 
 -(CGColorRef)CGColorRef {
-   return [_color CGColorRef];
+   return [[self _resolvedColor] CGColorRef];
+}
+
+-(CGColorRef)CGColor {
+   return [[self _resolvedColor] CGColorRef];
 }
 
 -(void)setFill {
-   if(_color==nil)
+   NSColor *resolved = [self _resolvedColor];
+   if(resolved==nil)
     [NSException raise:@"NSUnknownColor" format:@"Unknown color %@ in catalog %@",_colorName,_catalogName];
     
-   [_color setFill];
+   [resolved setFill];
 }
 
 -(void)setStroke {
-   if(_color==nil)
+   NSColor *resolved = [self _resolvedColor];
+   if(resolved==nil)
     [NSException raise:@"NSUnknownColor" format:@"Unknown color %@ in catalog %@",_colorName,_catalogName];
     
-   [_color setStroke];
+   [resolved setStroke];
 }
 
 -(NSInteger)numberOfComponents {
+   NSColor *resolved = [self _resolvedColor];
+   if (resolved != nil) return [resolved numberOfComponents];
    [NSException raise:NSInvalidArgumentException format:@"-numberOfComponents not valid for the NSColor Catalog color: %@ %@; need to first convert colorspace.",_catalogName,_colorName];
+   return 0;
 }
 
 -(void)getComponents:(CGFloat *)components {
+   NSColor *resolved = [self _resolvedColor];
+   if (resolved != nil) { [resolved getComponents:components]; return; }
    [NSException raise:NSInvalidArgumentException format:@"-getComponents not valid for the NSColor Catalog color: %@ %@; need to first convert colorspace.",_catalogName,_colorName];
 }
 
 -(CGFloat)alphaComponent {
-   [NSException raise:NSInvalidArgumentException format:@"-alphaComponent not valid for the NSColor Catalog color: %@ %@; need to first convert colorspace.",_catalogName,_colorName];
+   NSColor *resolved = [self _resolvedColor];
+   if (resolved != nil) return [resolved alphaComponent];
+   return 1.0;
 }
 
 -(NSColor *)colorWithAlphaComponent:(CGFloat)alpha {
-   [NSException raise:NSInvalidArgumentException format:@"-colorWithAlphaComponent not valid for the NSColor Catalog color: %@ %@; need to first convert colorspace.",_catalogName,_colorName];
+   NSColor *resolved = [self _resolvedColor];
+   if (resolved != nil) return [resolved colorWithAlphaComponent:alpha];
+   return self;
 }
 
 -(void)getWhite:(CGFloat *)white alpha:(CGFloat *)alpha {
+   NSColor *resolved = [[self _resolvedColor] colorUsingColorSpaceName:NSCalibratedWhiteColorSpace];
+   if (resolved != nil) { [resolved getWhite:white alpha:alpha]; return; }
    [NSException raise:NSInvalidArgumentException format:@"getWhite not valid for the NSColor Catalog color: %@ %@; need to first convert colorspace.",_catalogName,_colorName];
 }
 
 -(void)getRed:(CGFloat *)red green:(CGFloat *)green blue:(CGFloat *)blue alpha:(CGFloat *)alpha {
+   NSColor *resolved = [self _resolvedColor];
+   if (resolved != nil) {
+      NSColor *rgb = [resolved colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+      if (rgb == nil) rgb = [resolved colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+      if (rgb != nil) { [rgb getRed:red green:green blue:blue alpha:alpha]; return; }
+   }
    [NSException raise:NSInvalidArgumentException format:@"-getRed not valid for the NSColor Catalog color: %@ %@; need to first convert colorspace.",_catalogName,_colorName];
 }
 
 -(void)getHue:(CGFloat *)huep saturation:(CGFloat *)saturationp brightness:(CGFloat *)brightnessp alpha:(CGFloat *)alphap {
+   NSColor *resolved = [[self _resolvedColor] colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+   if (resolved != nil) { [resolved getHue:huep saturation:saturationp brightness:brightnessp alpha:alphap]; return; }
    [NSException raise:NSInvalidArgumentException format:@"-getHue not valid for the NSColor Catalog color: %@ %@; need to first convert colorspace.",_catalogName,_colorName];
 }
 
 -(void)getCyan:(CGFloat *)cyan magenta:(CGFloat *)magenta yellow:(CGFloat *)yellow black:(CGFloat *)black alpha:(CGFloat *)alpha {
+   NSColor *resolved = [[self _resolvedColor] colorUsingColorSpaceName:NSDeviceCMYKColorSpace];
+   if (resolved != nil) { [resolved getCyan:cyan magenta:magenta yellow:yellow black:black alpha:alpha]; return; }
    [NSException raise:NSInvalidArgumentException format:@"-getCyan not valid for the NSColor Catalog color: %@ %@; need to first convert colorspace.",_catalogName,_colorName];
 }
 

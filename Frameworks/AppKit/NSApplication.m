@@ -43,6 +43,8 @@ extern void _objc_autoreleasePoolPrint(void);
 #import <AppKit/NSStatusItem.h>
 #import "NSMenu.subproj/NSMenuBarView.h"
 #import <objc/message.h>
+#import <objc/runtime.h>
+#import <CoreFoundation/CoreFoundation.h>
 #import <pthread.h>
 
 #include <sys/types.h>
@@ -62,13 +64,52 @@ NSString *const NSAppearanceNameVibrantLight = @"NSAppearanceNameVibrantLight";
 }
 + (NSAppearance *)appearanceNamed:(NSString *)name;
 + (NSAppearance *)currentAppearance;
++ (NSAppearance *)currentDrawingAppearance;
 + (void)setCurrentAppearance:(NSAppearance *)appearance;
++ (NSAppearance *)_systemAppearance;
++ (void)_refreshSystemAppearance;
 - (NSString *)name;
 - (NSString *)bestMatchFromAppearancesWithNames:(NSArray *)appearances;
+- (void)performAsCurrentDrawingAppearance:(void (^)(void))block;
 @end
 
 @implementation NSAppearance
 static NSAppearance *sCurrentAppearance = nil;
+static BOOL sHasExplicitCurrentAppearance = NO;
+static BOOL sSystemAppearanceInitialized = NO;
+static BOOL sSystemAppearanceIsDark = NO;
+static NSAppearance *sCachedAqua = nil;
+static NSAppearance *sCachedDarkAqua = nil;
+
++ (void)_refreshSystemAppearance {
+    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
+    CFPropertyListRef style = CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication);
+    BOOL isDark = NO;
+    if (style != NULL) {
+        if (CFGetTypeID(style) == CFStringGetTypeID()) {
+            isDark = (CFStringCompare((CFStringRef)style, CFSTR("Dark"), kCFCompareCaseInsensitive) == kCFCompareEqualTo);
+        }
+        CFRelease(style);
+    }
+    sSystemAppearanceIsDark = isDark;
+    sSystemAppearanceInitialized = YES;
+}
+
++ (NSAppearance *)_systemAppearance {
+    if (!sSystemAppearanceInitialized) {
+        [self _refreshSystemAppearance];
+    }
+    if (sSystemAppearanceIsDark) {
+        if (sCachedDarkAqua == nil)
+            sCachedDarkAqua = [[self alloc] initWithName:NSAppearanceNameDarkAqua];
+        return sCachedDarkAqua;
+    } else {
+        if (sCachedAqua == nil)
+            sCachedAqua = [[self alloc] initWithName:NSAppearanceNameAqua];
+        return sCachedAqua;
+    }
+}
+
 - (instancetype)initWithName:(NSString *)name {
     self = [super init];
     if (self) {
@@ -84,23 +125,66 @@ static NSAppearance *sCurrentAppearance = nil;
     return [[[self alloc] initWithName:(name ? name : NSAppearanceNameAqua)] autorelease];
 }
 + (NSAppearance *)currentAppearance {
-    if (!sCurrentAppearance)
-        sCurrentAppearance = [[self alloc] initWithName:NSAppearanceNameAqua];
-    return sCurrentAppearance;
+    if (sHasExplicitCurrentAppearance && sCurrentAppearance != nil)
+        return sCurrentAppearance;
+    return [self _systemAppearance];
+}
++ (NSAppearance *)currentDrawingAppearance {
+    return [self currentAppearance];
 }
 + (void)setCurrentAppearance:(NSAppearance *)appearance {
+    if (appearance == nil) {
+        [sCurrentAppearance release];
+        sCurrentAppearance = nil;
+        sHasExplicitCurrentAppearance = NO;
+        return;
+    }
     if (sCurrentAppearance != appearance) {
         [sCurrentAppearance release];
         sCurrentAppearance = [appearance retain];
     }
+    sHasExplicitCurrentAppearance = YES;
 }
 - (NSString *)name {
     return _name ? _name : NSAppearanceNameAqua;
 }
+- (BOOL)isEqual:(id)other {
+    if (other == self) return YES;
+    if (![other isKindOfClass:[NSAppearance class]]) return NO;
+    return [[self name] isEqualToString:[(NSAppearance *)other name]];
+}
+- (NSUInteger)hash {
+    return [[self name] hash];
+}
 - (NSString *)bestMatchFromAppearancesWithNames:(NSArray *)appearances {
-    if ([appearances containsObject:[self name]])
-        return [self name];
-    return [appearances count] > 0 ? [appearances objectAtIndex:0] : [self name];
+    NSString *myName = [self name];
+    if ([appearances containsObject:myName])
+        return myName;
+    BOOL isDark = ([myName rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location != NSNotFound);
+    if (isDark) {
+        if ([appearances containsObject:NSAppearanceNameDarkAqua]) return NSAppearanceNameDarkAqua;
+        if ([appearances containsObject:NSAppearanceNameVibrantDark]) return NSAppearanceNameVibrantDark;
+    } else {
+        if ([appearances containsObject:NSAppearanceNameAqua]) return NSAppearanceNameAqua;
+        if ([appearances containsObject:NSAppearanceNameVibrantLight]) return NSAppearanceNameVibrantLight;
+    }
+    return [appearances count] > 0 ? [appearances objectAtIndex:0] : myName;
+}
+- (void)performAsCurrentDrawingAppearance:(void (^)(void))block {
+    if (!block) return;
+    NSAppearance *prev = sCurrentAppearance ? [sCurrentAppearance retain] : nil;
+    BOOL prevExplicit = sHasExplicitCurrentAppearance;
+    [NSAppearance setCurrentAppearance:self];
+    @try {
+        block();
+    } @finally {
+        if (prevExplicit && prev != nil) {
+            [NSAppearance setCurrentAppearance:prev];
+        } else {
+            [NSAppearance setCurrentAppearance:nil];
+        }
+        [prev release];
+    }
 }
 @end
 
@@ -169,22 +253,68 @@ static NSRunningApplication *sCurrentRunningApp = nil;
 - (BOOL)forceTerminate { return YES; }
 @end
 
+static char kEdenAppAppearanceKey;
+static char kEdenWindowAppearanceKey;
+static char kEdenViewAppearanceKey;
+
+@interface NSView (EdenAppearancePropagation)
+- (void)viewDidChangeEffectiveAppearance;
+- (void)_propagateEffectiveAppearanceChange;
+@end
+
+@interface NSApplication (EdenAppearancePropagation)
+- (void)_notifyEffectiveAppearanceChanged;
+@end
+
+static void _edenAppearanceChangedCallback(CFNotificationCenterRef center,
+                                           void *observer,
+                                           CFNotificationName name,
+                                           const void *object,
+                                           CFDictionaryRef userInfo) {
+    (void)center; (void)name; (void)object; (void)userInfo;
+    NSApplication *app = (NSApplication *)observer;
+    if (app == nil) return;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    [NSAppearance _refreshSystemAppearance];
+    if ([app appearance] == nil) {
+        [NSAppearance setCurrentAppearance:nil];
+    }
+    [app _notifyEffectiveAppearanceChanged];
+    [app _wakeUp];
+    [pool release];
+}
+
 @implementation NSApplication (EdenWinitCompat)
 - (BOOL)setActivationPolicy:(NSInteger)policy { (void)policy; return YES; }
 - (NSInteger)activationPolicy { return 0; }
-- (NSAppearance *)appearance { return [NSAppearance currentAppearance]; }
-- (void)setAppearance:(NSAppearance *)appearance { [NSAppearance setCurrentAppearance:appearance]; }
-- (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
+- (NSAppearance *)appearance {
+    return objc_getAssociatedObject(self, &kEdenAppAppearanceKey);
+}
+- (void)setAppearance:(NSAppearance *)appearance {
+    objc_setAssociatedObject(self, &kEdenAppAppearanceKey, appearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [NSAppearance setCurrentAppearance:appearance];
+    [self _notifyEffectiveAppearanceChanged];
+}
+- (NSAppearance *)effectiveAppearance {
+    NSAppearance *app = [self appearance];
+    return app ? app : [NSAppearance _systemAppearance];
+}
+- (void)_notifyEffectiveAppearanceChanged {
+    NSArray *wins = [NSArray arrayWithArray:[self windows]];
+    for (NSWindow *w in wins) {
+        [[w _backgroundView] _propagateEffectiveAppearanceChange];
+        [w setViewsNeedDisplay:YES];
+    }
+    if (_menuBarWindow != nil) {
+        [[_menuBarWindow _backgroundView] _propagateEffectiveAppearanceChange];
+        [_menuBarWindow setViewsNeedDisplay:YES];
+    }
+}
 - (void)setPresentationOptions:(NSUInteger)options { (void)options; }
 - (NSUInteger)presentationOptions { return 0; }
 @end
 
 @implementation NSWindow (EdenWinitCompat)
-- (CGFloat)backingScaleFactor { return 1.0; }
-- (NSRect)convertRectToBacking:(NSRect)rect { return rect; }
-- (NSRect)convertRectFromBacking:(NSRect)rect { return rect; }
-- (NSPoint)convertPointToBacking:(NSPoint)point { return point; }
-- (NSPoint)convertPointFromBacking:(NSPoint)point { return point; }
 - (NSPoint)convertPointToScreen:(NSPoint)point {
     NSRect f = [self frame];
     return NSMakePoint(f.origin.x + point.x, f.origin.y + point.y);
@@ -201,9 +331,19 @@ static NSRunningApplication *sCurrentRunningApp = nil;
     NSRect f = [self frame];
     return NSMakeRect(rect.origin.x - f.origin.x, rect.origin.y - f.origin.y, rect.size.width, rect.size.height);
 }
-- (NSAppearance *)appearance { return [NSAppearance currentAppearance]; }
-- (void)setAppearance:(NSAppearance *)appearance { (void)appearance; }
-- (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
+- (NSAppearance *)appearance {
+    return objc_getAssociatedObject(self, &kEdenWindowAppearanceKey);
+}
+- (void)setAppearance:(NSAppearance *)appearance {
+    objc_setAssociatedObject(self, &kEdenWindowAppearanceKey, appearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [[self _backgroundView] _propagateEffectiveAppearanceChange];
+    [self setViewsNeedDisplay:YES];
+}
+- (NSAppearance *)effectiveAppearance {
+    NSAppearance *own = [self appearance];
+    if (own != nil) return own;
+    return NSApp ? [NSApp effectiveAppearance] : [NSAppearance _systemAppearance];
+}
 - (void)setTabbingMode:(NSInteger)mode { (void)mode; }
 - (NSInteger)tabbingMode { return 0; }
 - (void)setTabbingIdentifier:(NSString *)ident { (void)ident; }
@@ -226,15 +366,35 @@ static NSRunningApplication *sCurrentRunningApp = nil;
 @implementation NSView (EdenWinitCompat)
 - (void)setWantsBestResolutionOpenGLSurface:(BOOL)flag { (void)flag; }
 - (BOOL)wantsBestResolutionOpenGLSurface { return NO; }
-- (NSRect)convertRectToBacking:(NSRect)rect { return rect; }
-- (NSRect)convertRectFromBacking:(NSRect)rect { return rect; }
-- (NSSize)convertSizeToBacking:(NSSize)size { return size; }
-- (NSSize)convertSizeFromBacking:(NSSize)size { return size; }
-- (NSPoint)convertPointToBacking:(NSPoint)point { return point; }
-- (NSPoint)convertPointFromBacking:(NSPoint)point { return point; }
-- (NSAppearance *)appearance { return [NSAppearance currentAppearance]; }
-- (void)setAppearance:(NSAppearance *)appearance { (void)appearance; }
-- (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
+- (NSAppearance *)appearance {
+    return objc_getAssociatedObject(self, &kEdenViewAppearanceKey);
+}
+- (void)setAppearance:(NSAppearance *)appearance {
+    objc_setAssociatedObject(self, &kEdenViewAppearanceKey, appearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _propagateEffectiveAppearanceChange];
+}
+- (NSAppearance *)effectiveAppearance {
+    NSAppearance *own = [self appearance];
+    if (own != nil) return own;
+    if ([self superview] != nil) return [[self superview] effectiveAppearance];
+    if ([self window] != nil) return [[self window] effectiveAppearance];
+    return NSApp ? [NSApp effectiveAppearance] : [NSAppearance _systemAppearance];
+}
+- (void)viewDidChangeEffectiveAppearance {
+    /* Subclasses override to react to Light/Dark appearance changes. */
+}
+- (void)_propagateEffectiveAppearanceChange {
+    NSAppearance *eff = [self effectiveAppearance];
+    [eff performAsCurrentDrawingAppearance:^{
+        [self viewDidChangeEffectiveAppearance];
+    }];
+    [self setNeedsDisplay:YES];
+    NSArray *subs = [[self subviews] copy];
+    for (NSView *sub in subs) {
+        [sub _propagateEffectiveAppearanceChange];
+    }
+    [subs release];
+}
 @end
 
 
@@ -843,6 +1003,13 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
     pthread_mutex_init(_lock,NULL);
 
     _isActive = YES;
+    CFNotificationCenterAddObserver(
+        CFNotificationCenterGetDistributedCenter(),
+        self,
+        _edenAppearanceChangedCallback,
+        CFSTR("AppleInterfaceThemeChangedNotification"),
+        NULL,
+        CFNotificationSuspensionBehaviorDeliverImmediately);
     [self _showSplashImage];
     return NSApp;
 }
@@ -1424,7 +1591,8 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 }
 
 -(BOOL)_performKeyEquivalent:(NSEvent *)event {
-    if (event.charactersIgnoringModifiers.length > 0) {
+    NSString *chars = [event charactersIgnoringModifiers];
+    if ([chars length] > 0) {
     /* order is important here, views may want to handle the event before menu*/
 
         if([[self keyWindow] performKeyEquivalent:event])
@@ -1433,6 +1601,40 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
             return YES;
         if([[self mainMenu] performKeyEquivalent:event])
             return YES;
+
+        /* Standard macOS Command-key shortcuts fallback for unmodified Cocoa apps */
+        NSUInteger mods = [event modifierFlags];
+        if ((mods & NSCommandKeyMask) && !(mods & (NSControlKeyMask | NSAlternateKeyMask))) {
+            NSString *lower = [chars lowercaseString];
+            BOOL shift = (mods & NSShiftKeyMask) != 0;
+            SEL action = NULL;
+            id target = nil;
+            if ([lower isEqualToString:@"q"] && !shift) {
+                action = @selector(terminate:);
+                target = self;
+            } else if ([lower isEqualToString:@"h"] && !shift) {
+                action = @selector(hide:);
+                target = self;
+            } else if ([lower isEqualToString:@"w"] && !shift) {
+                action = @selector(performClose:);
+            } else if ([lower isEqualToString:@"m"] && !shift) {
+                action = @selector(performMiniaturize:);
+            } else if ([lower isEqualToString:@"c"] && !shift) {
+                action = @selector(copy:);
+            } else if ([lower isEqualToString:@"v"] && !shift) {
+                action = @selector(paste:);
+            } else if ([lower isEqualToString:@"x"] && !shift) {
+                action = @selector(cut:);
+            } else if ([lower isEqualToString:@"a"] && !shift) {
+                action = @selector(selectAll:);
+            } else if ([lower isEqualToString:@"z"]) {
+                action = shift ? @selector(redo:) : @selector(undo:);
+            }
+            if (action != NULL) {
+                if ([self sendAction:action to:target from:self])
+                    return YES;
+            }
+        }
     }
 // documentation says to send it to all windows
    return NO;

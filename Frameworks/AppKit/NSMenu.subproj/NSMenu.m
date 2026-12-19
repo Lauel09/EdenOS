@@ -66,7 +66,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -initApplicationMenu:(NSString*)appName {
    [self init];
-   NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:[@"Quit " stringByAppendingString:appName] action:@selector(terminate:) keyEquivalent:@"q"];
+   NSMenuItem *hideItem = [[[NSMenuItem alloc] initWithTitle:[@"Hide " stringByAppendingString:appName] action:@selector(hide:) keyEquivalent:@"h"] autorelease];
+   [self addItem: hideItem];
+   [self addItem: [NSMenuItem separatorItem]];
+   NSMenuItem *quitItem = [[[NSMenuItem alloc] initWithTitle:[@"Quit " stringByAppendingString:appName] action:@selector(terminate:) keyEquivalent:@"q"] autorelease];
    [self addItem: quitItem];
    [self setValue:@"NSAppleMenu" forKey:@"name"];
    return self;
@@ -330,12 +333,12 @@ BOOL itemIsEnabled(NSMenuItem *item) {
     
     for(i=0;i<count;i++){
         NSMenuItem *item=[_itemArray objectAtIndex:i];
-        unsigned    itemModifiers=[item keyEquivalentModifierMask]&(NSCommandKeyMask|NSAlternateKeyMask);
+        unsigned    itemModifiers=[item keyEquivalentModifierMask]&(NSCommandKeyMask|NSAlternateKeyMask|NSControlKeyMask);
         NSString *key=[item keyEquivalent];
         
-        if((modifiers&(NSCommandKeyMask|NSAlternateKeyMask))==itemModifiers){
+        if([key length] > 0 && (modifiers&(NSCommandKeyMask|NSAlternateKeyMask|NSControlKeyMask))==itemModifiers){
             
-            if([key isEqualToString:characters]){
+            if([key caseInsensitiveCompare:characters] == NSOrderedSame){
                 /* This *must* accurately reflect menu validation when ignoring or processing
                     key equivalents. Relying on update to keep isEnabled in the proper state is
                     unfortunately too tenuous.

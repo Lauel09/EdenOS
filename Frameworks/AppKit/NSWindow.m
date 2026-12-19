@@ -450,11 +450,71 @@ static char kWindowContentViewControllerKey;
     return surf;
 }
 
+static char kEdenWindowBackingScaleKey;
+
+-(CGFloat)backingScaleFactor {
+    NSNumber *override = objc_getAssociatedObject(self, &kEdenWindowBackingScaleKey);
+    if (override != nil) {
+        CGFloat s = (CGFloat)[override doubleValue];
+        if (s >= 1.0) return s;
+    }
+    NSScreen *scr = [self screen];
+    if (scr == nil) scr = [NSScreen mainScreen];
+    CGFloat s = (scr != nil) ? [scr backingScaleFactor] : 1.0;
+    return (s >= 1.0) ? s : 1.0;
+}
+
+-(void)_setBackingScaleFactor:(CGFloat)scale {
+    if (scale <= 0.0) {
+        objc_setAssociatedObject(self, &kEdenWindowBackingScaleKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else {
+        if (scale < 1.0) scale = 1.0;
+        if (scale > 4.0) scale = 4.0;
+        objc_setAssociatedObject(self, &kEdenWindowBackingScaleKey, [NSNumber numberWithDouble:(double)scale], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [self invalidateContextsWithNewSize:_frame.size forceRebuild:YES];
+    [_backgroundView setNeedsDisplay:YES];
+}
+
+-(NSRect)convertRectToBacking:(NSRect)rect {
+    CGFloat s = [self backingScaleFactor];
+    return NSMakeRect(rect.origin.x * s, rect.origin.y * s,
+                      rect.size.width * s, rect.size.height * s);
+}
+
+-(NSRect)convertRectFromBacking:(NSRect)rect {
+    CGFloat s = [self backingScaleFactor];
+    return NSMakeRect(rect.origin.x / s, rect.origin.y / s,
+                      rect.size.width / s, rect.size.height / s);
+}
+
+-(NSPoint)convertPointToBacking:(NSPoint)point {
+    CGFloat s = [self backingScaleFactor];
+    return NSMakePoint(point.x * s, point.y * s);
+}
+
+-(NSPoint)convertPointFromBacking:(NSPoint)point {
+    CGFloat s = [self backingScaleFactor];
+    return NSMakePoint(point.x / s, point.y / s);
+}
+
+-(NSSize)convertSizeToBacking:(NSSize)size {
+    CGFloat s = [self backingScaleFactor];
+    return NSMakeSize(size.width * s, size.height * s);
+}
+
+-(NSSize)convertSizeFromBacking:(NSSize)size {
+    CGFloat s = [self backingScaleFactor];
+    return NSMakeSize(size.width / s, size.height / s);
+}
+
 -(O2Context *) createCGContextIfNeeded
 {
     if(_context == nil) {
-        int w = (int)ceil(_frame.size.width);
-        int h = (int)ceil(_frame.size.height);
+        CGFloat scale = [self backingScaleFactor];
+        if (scale < 1.0) scale = 1.0;
+        int w = (int)ceil(_frame.size.width * scale);
+        int h = (int)ceil(_frame.size.height * scale);
         if(w < 1) w = 1;
         if(h < 1) h = 1;
 

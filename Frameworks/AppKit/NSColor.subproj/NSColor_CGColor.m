@@ -121,7 +121,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #define REC601_LUMINANCE_B   0.114f
 
 static inline CGFloat calibratedWhiteFromRGB(CGFloat r, CGFloat g, CGFloat b) {
-   return (REC601_LUMINANCE_R*r, REC601_LUMINANCE_G*g, REC601_LUMINANCE_B*b);
+   return (REC601_LUMINANCE_R*r + REC601_LUMINANCE_G*g + REC601_LUMINANCE_B*b);
 }
 
 
@@ -221,6 +221,49 @@ static inline CGFloat calibratedWhiteFromRGB(CGFloat r, CGFloat g, CGFloat b) {
 
     if([otherSpaceName isEqualToString:NSDeviceRGBColorSpace])
      return [NSColor colorWithDeviceRed:red green:green blue:blue alpha:alpha];
+   }
+   else if([_colorSpaceName isEqualToString:NSCustomColorSpace]){
+    CGColorSpaceModel model=CGColorSpaceGetModel(colorSpace);
+    if(model==kCGColorSpaceModelRGB){
+     CGFloat red=components[0];
+     CGFloat green=components[1];
+     CGFloat blue=components[2];
+     CGFloat alpha=components[3];
+
+     if([otherSpaceName isEqualToString:NSCalibratedRGBColorSpace])
+      return [NSColor colorWithCalibratedRed:red green:green blue:blue alpha:alpha];
+
+     if([otherSpaceName isEqualToString:NSDeviceRGBColorSpace])
+      return [NSColor colorWithDeviceRed:red green:green blue:blue alpha:alpha];
+
+     if([otherSpaceName isEqualToString:NSCalibratedWhiteColorSpace])
+      return [NSColor colorWithCalibratedWhite:calibratedWhiteFromRGB(red, green, blue) alpha:alpha];
+
+     if([otherSpaceName isEqualToString:NSDeviceWhiteColorSpace])
+      return [NSColor colorWithDeviceWhite:calibratedWhiteFromRGB(red, green, blue) alpha:alpha];
+
+     if([otherSpaceName isEqualToString:NSDeviceCMYKColorSpace])
+      return [NSColor colorWithDeviceCyan:1.0-red magenta:1.0-green yellow:1.0-blue black:0.0 alpha:alpha];
+    }
+    else if(model==kCGColorSpaceModelMonochrome){
+     CGFloat white=components[0];
+     CGFloat alpha=components[1];
+
+     if([otherSpaceName isEqualToString:NSCalibratedWhiteColorSpace])
+      return [NSColor colorWithCalibratedWhite:white alpha:alpha];
+
+     if([otherSpaceName isEqualToString:NSDeviceWhiteColorSpace])
+      return [NSColor colorWithDeviceWhite:white alpha:alpha];
+
+     if([otherSpaceName isEqualToString:NSCalibratedRGBColorSpace])
+      return [NSColor colorWithCalibratedRed:white green:white blue:white alpha:alpha];
+
+     if([otherSpaceName isEqualToString:NSDeviceRGBColorSpace])
+      return [NSColor colorWithDeviceRed:white green:white blue:white alpha:alpha];
+
+     if([otherSpaceName isEqualToString:NSDeviceCMYKColorSpace])
+      return [NSColor colorWithDeviceCyan:0 magenta:0 yellow:0 black:1.0-white alpha:alpha];
+    }
    }
 
    //if(NSDebugEnabled)

@@ -45,11 +45,16 @@ NSString * const NSViewFocusDidChangeNotification=@"NSViewFocusDidChangeNotifica
 - (void)_renderSublayer:(CALayer *)sublayer inContext:(CGContextRef)ctx;
 @end
 
+@interface NSAppearance : NSObject
+- (void)performAsCurrentDrawingAppearance:(void (^)(void))block;
+@end
+
 @interface NSView(NSView_forward)
 -(CGAffineTransform)transformFromWindow;
 -(CGAffineTransform)transformToWindow;
 -(CGAffineTransform)transformToLayer;
 -(void)_trackingAreasChanged;
+-(NSAppearance *)effectiveAppearance;
 @end
 
 @implementation NSView
@@ -1798,6 +1803,43 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
    return [[view window] graphicsContext];
 }
 
+-(CGFloat)_backingScaleFactor {
+    CGFloat scale = (_window != nil) ? [_window backingScaleFactor] : 1.0;
+    return (scale >= 1.0) ? scale : 1.0;
+}
+
+-(NSRect)convertRectToBacking:(NSRect)rect {
+    CGFloat s = [self _backingScaleFactor];
+    return NSMakeRect(rect.origin.x * s, rect.origin.y * s,
+                      rect.size.width * s, rect.size.height * s);
+}
+
+-(NSRect)convertRectFromBacking:(NSRect)rect {
+    CGFloat s = [self _backingScaleFactor];
+    return NSMakeRect(rect.origin.x / s, rect.origin.y / s,
+                      rect.size.width / s, rect.size.height / s);
+}
+
+-(NSSize)convertSizeToBacking:(NSSize)size {
+    CGFloat s = [self _backingScaleFactor];
+    return NSMakeSize(size.width * s, size.height * s);
+}
+
+-(NSSize)convertSizeFromBacking:(NSSize)size {
+    CGFloat s = [self _backingScaleFactor];
+    return NSMakeSize(size.width / s, size.height / s);
+}
+
+-(NSPoint)convertPointToBacking:(NSPoint)point {
+    CGFloat s = [self _backingScaleFactor];
+    return NSMakePoint(point.x * s, point.y * s);
+}
+
+-(NSPoint)convertPointFromBacking:(NSPoint)point {
+    CGFloat s = [self _backingScaleFactor];
+    return NSMakePoint(point.x / s, point.y / s);
+}
+
 -(void)_lockFocusInContext:(NSGraphicsContext *)context {
     CGContextRef graphicsPort=[context graphicsPort];
 
@@ -1808,7 +1850,12 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
 
     CGContextSaveGState(graphicsPort);
     CGContextResetClip(graphicsPort);
-    CGContextSetCTM(graphicsPort,[self transformToWindow]);
+    CGAffineTransform ctm = [self transformToWindow];
+    CGFloat scale = [self _backingScaleFactor];
+    if (scale != 1.0) {
+        ctm = CGAffineTransformConcat(ctm, CGAffineTransformMakeScale(scale, scale));
+    }
+    CGContextSetCTM(graphicsPort, ctm);
     CGContextClipToRect(graphicsPort,[self visibleRect]);
 
     [self setUpGState];
@@ -2068,8 +2115,16 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
            [[NSColor yellowColor] set];
            NSRectFill(rect);
        }
-      else
-           [self drawRect:rect];
+      else {
+           NSAppearance *eff = [self effectiveAppearance];
+           if (eff != nil) {
+               [eff performAsCurrentDrawingAppearance:^{
+                   [self drawRect:rect];
+               }];
+           } else {
+               [self drawRect:rect];
+           }
+       }
 
       [self unlockFocus];
 

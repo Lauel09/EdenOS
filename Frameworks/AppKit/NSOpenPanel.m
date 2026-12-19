@@ -67,9 +67,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(int)runModalForDirectory:(NSString *)directory file:(NSString *)file types:(NSArray *)types {
-   [self _setFilename:file];
-   [self setDirectory:directory];
-   return [[NSDisplay currentDisplay] openPanel:self runModalForDirectory:directory file:file types:types];
+   if (file != nil)
+      [self _setFilename:file];
+   if (directory != nil)
+      [self setDirectory:directory];
+   if (types != nil)
+      [self setAllowedFileTypes:types];
+   return [[NSDisplay currentDisplay] openPanel:self runModalForDirectory:[self directory] file:file types:[self allowedFileTypes]];
 }
 
 -(int)runModalForTypes:(NSArray *)types {
@@ -77,11 +81,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(int)runModalForDirectory:(NSString *)directory file:(NSString *)file {
-   return [self runModalForDirectory:directory file:file types:nil];
+   return [self runModalForDirectory:directory file:file types:[self allowedFileTypes]];
 }
 
 -(int)runModal {
-   return [self runModalForDirectory:nil file:nil types:nil];
+   return [self runModalForDirectory:[self directory] file:[self nameFieldStringValue] types:[self allowedFileTypes]];
 }
 
 -(BOOL)allowsMultipleSelection {
@@ -119,6 +123,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #pragma mark -
 #pragma mark Sheet methods
 - (void)beginSheetForDirectory:(NSString *)path
+                          file:(NSString *)name
+                modalForWindow:(NSWindow *)docWindow
+                 modalDelegate:(id)modalDelegate
+                didEndSelector:(SEL)didEndSelector
+                   contextInfo:(void *)contextInfo
+{
+	[self beginSheetForDirectory:path file:name types:[self allowedFileTypes] modalForWindow:docWindow modalDelegate:modalDelegate didEndSelector:didEndSelector contextInfo:contextInfo];
+}
+
+- (void)beginSheetForDirectory:(NSString *)path
                           file:(NSString *)name 
                          types:(NSArray *)fileTypes
                 modalForWindow:(NSWindow *)docWindow
@@ -126,9 +140,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                 didEndSelector:(SEL)didEndSelector 
                    contextInfo:(void *)contextInfo
 {
-	(void)fileTypes;
-	[self _setFilename:name];
-	[self setDirectory:path];
+	if (fileTypes != nil)
+		[self setAllowedFileTypes:fileTypes];
+	if (name != nil)
+		[self _setFilename:name];
+	if (path != nil)
+		[self setDirectory:path];
 	[[NSDisplay currentDisplay] beginSheetForOpenPanel:self modalForWindow:docWindow modalDelegate:modalDelegate didEndSelector:didEndSelector contextInfo:contextInfo];
 }
 

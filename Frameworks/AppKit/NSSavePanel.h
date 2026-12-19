@@ -49,14 +49,28 @@ enum {
 
 - (void)setAccessoryView:(NSView *)view;
 - (void)setCanCreateDirectories:(BOOL)value;
+- (BOOL)canCreateDirectories;
 - (void)setAllowedFileTypes:(NSArray *)value;
+- (NSArray *)allowedFileTypes;
 - (void)setAllowsOtherFileTypes:(BOOL)value;
+- (BOOL)allowsOtherFileTypes;
+
+- (NSURL *)directoryURL;
+- (void)setDirectoryURL:(NSURL *)url;
+- (NSString *)nameFieldStringValue;
+- (void)setNameFieldStringValue:(NSString *)value;
 
 - (void)setMessage:(NSString *)message;
 - (NSString *)message;
 
 - (void)setPrompt:(NSString *)message;
 - (NSString *)prompt;
+
+- (void)ok:(id)sender;
+- (void)cancel:(id)sender;
+
+- (void)beginSheetModalForWindow:(NSWindow *)window
+               completionHandler:(void (^)(NSInteger result))handler;
 
 - (void)beginSheetForDirectory:(NSString *)path
                           file:(NSString *)name

@@ -27,15 +27,29 @@
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSWindow.h>
 #import <Onyx2D/O2ColorSpace.h>
+#include <stdlib.h>
+#include <math.h>
 
 NSString * const NSScreenColorSpaceDidChangeNotification = @"NSScreenColorSpaceDidChangeNotification";
+
+static CGFloat _edenEnvBackingScale(void) {
+    const char *env = getenv("EDEN_BACKING_SCALE");
+    if (!env || !*env)
+        env = getenv("EDEN_HIDPI_SCALE");
+    if (env && *env) {
+        double v = atof(env);
+        if (v >= 1.0 && v <= 4.0)
+            return (CGFloat)v;
+    }
+    return 1.0;
+}
 
 @implementation NSScreen
 
 -initWithFrame:(NSRect)frame visibleFrame:(NSRect)visibleFrame {
     _frame=frame;
     _visibleFrame=visibleFrame;
-    _backingScaleFactor = 1.0;
+    _backingScaleFactor = _edenEnvBackingScale();
     _maximumPotentialExtendedDynamicRangeColorComponentsValue = 1.0;
     _maximumExtendedDynamicRangeColorComponentValue = 1.0;
     _maximumReferenceExtendedDynamicRangeColorComponentValue = 0;
@@ -144,16 +158,32 @@ NSString * const NSScreenColorSpaceDidChangeNotification = @"NSScreenColorSpaceD
    return YES; // FIXME
 }
 
+-(void)_setBackingScaleFactor:(CGFloat)scale {
+    if (scale < 1.0) scale = 1.0;
+    if (scale > 4.0) scale = 4.0;
+    _backingScaleFactor = scale;
+}
+
 -(NSRect)backingAlignedRect:(NSRect)rect options:(NSAlignmentOptions)options {
-    return rect; // FIXME
+    (void)options;
+    CGFloat s = (_backingScaleFactor >= 1.0) ? _backingScaleFactor : 1.0;
+    CGFloat minX = floor(NSMinX(rect) * s) / s;
+    CGFloat minY = floor(NSMinY(rect) * s) / s;
+    CGFloat maxX = ceil(NSMaxX(rect) * s) / s;
+    CGFloat maxY = ceil(NSMaxY(rect) * s) / s;
+    return NSMakeRect(minX, minY, maxX - minX, maxY - minY);
 }
 
 -(NSRect)convertRectFromBacking:(NSRect)rect {
-    return rect; // FIXME
+    CGFloat s = (_backingScaleFactor >= 1.0) ? _backingScaleFactor : 1.0;
+    return NSMakeRect(rect.origin.x / s, rect.origin.y / s,
+                      rect.size.width / s, rect.size.height / s);
 }
 
 -(NSRect)convertRectToBacking:(NSRect)rect {
-    return rect; // FIXME
+    CGFloat s = (_backingScaleFactor >= 1.0) ? _backingScaleFactor : 1.0;
+    return NSMakeRect(rect.origin.x * s, rect.origin.y * s,
+                      rect.size.width * s, rect.size.height * s);
 }
 
 -(id)description {
