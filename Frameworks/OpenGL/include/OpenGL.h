@@ -1,12 +1,21 @@
-#import <OpenGL/egl.h>
-#import <OpenGL/eglext.h>
-#import <OpenGL/gl.h>
-#import <OpenGL/glext.h>
-#import <OpenGL/glplatform.h>
+/* SPDX-License-Identifier: MPL-2.0 */
+#ifndef _EDEN_OPENGL_H
+#define _EDEN_OPENGL_H
 
-#import <OpenGL/CGLCurrent.h>
-#import <OpenGL/CGLTypes.h>
+#ifndef GL_GLEXT_PROTOTYPES
+#define GL_GLEXT_PROTOTYPES 1
+#endif
 
+#include <OpenGL/egl.h>
+#include <OpenGL/eglext.h>
+#include <OpenGL/gl.h>
+#include <OpenGL/glext.h>
+#include <OpenGL/glplatform.h>
+
+#include <OpenGL/CGLCurrent.h>
+#include <OpenGL/CGLTypes.h>
+
+CGL_EXPORT const char *CGLErrorString(CGLError error);
 
 CGL_EXPORT CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share, CGLContextObj *result);
 
@@ -39,3 +48,9 @@ CGL_EXPORT CGLError CGLDestroyPBuffer(CGLPBufferObj pbuffer);
 CGL_EXPORT CGLError CGLGetPBuffer(CGLContextObj context, CGLPBufferObj *pbuffer, GLenum *face, GLint *level, GLint *screen);
 CGL_EXPORT CGLError CGLSetPBuffer(CGLContextObj context, CGLPBufferObj pbuffer, GLenum face, GLint level, GLint screen);
 CGL_EXPORT CGLError CGLTexImagePBuffer(CGLContextObj context, CGLPBufferObj pbuffer, GLenum sourceBuffer);
+
+CGL_EXPORT CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, GLenum target, GLenum internal_format,
+                                           GLsizei width, GLsizei height, GLenum format, GLenum type,
+                                           void *ioSurface, GLuint plane);
+
+#endif /* _EDEN_OPENGL_H */

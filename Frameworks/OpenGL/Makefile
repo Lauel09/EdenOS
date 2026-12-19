@@ -4,11 +4,12 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 SUBDIR =
 MK_INSTALLLIB = no
 MK_WERROR = no
-SRCS =	OpenGL.c glstubs.c
+SRCS =	OpenGL.c gl_dispatch.c
 HEADERS = \
 	include/CGLCurrent.h \
 	include/CGLTypes.h \
 	include/gl.h \
+	include/gl3.h \
 	include/glext.h \
 	include/glplatform.h \
 	include/OpenGL.h \
@@ -25,14 +26,17 @@ RESOURCES = Info.plist
 CFLAGS = -I${ROOT_SOURCE_DIR}/Frameworks -I${.CURDIR}/include \
 	-I${ROOT_SOURCE_DIR}/Frameworks/Foundation/Headers -F${.OBJDIR}
 
-glstubs.o: ${FRAMEWORK_DIR} _copy_headers
+LDFLAGS += -L${SYSROOT_DIR}/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries -lEGL.1
+
+gl_dispatch.o: ${FRAMEWORK_DIR} _copy_headers
 
 fmwk-install-hook:
 	cp -f ${.CURDIR}/Info.plist ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/Info.plist
 .for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
-	mkdir -p ${dir}
-	rm -rf ${dir}${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+	mkdir -p ${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/OpenGL ${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/OpenGL
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Headers ${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources ${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/
 .endfor
 
 .include <rvn.framework.mk>
