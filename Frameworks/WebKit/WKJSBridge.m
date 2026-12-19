@@ -196,6 +196,22 @@ static NSString *const kWKDOMBootstrapJS =
 "  Element.prototype.querySelectorAll = function(sel) { return _wrapList(__edenDOM('qsa', this.__id, String(sel))); };\n"
 "  Element.prototype.getElementsByTagName = function(t) { return _wrapList(__edenDOM('byTag', this.__id, String(t))); };\n"
 "  Element.prototype.getElementsByClassName = function(c) { return _wrapList(__edenDOM('byClass', this.__id, String(c))); };\n"
+"  Element.prototype.getBoundingClientRect = function() {\n"
+"    return __edenDOM('getRect', this.__id) || { x: 0, y: 0, left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };\n"
+"  };\n"
+"\n"
+"  function getComputedStyle(el) {\n"
+"    var eid = (el && el.__id) ? el.__id : 0;\n"
+"    return new Proxy({}, {\n"
+"      get: function(t, prop) {\n"
+"        if (prop === 'getPropertyValue') {\n"
+"          return function(p) { return __edenDOM('getComputedStyle', eid, String(p)) || ''; };\n"
+"        }\n"
+"        if (typeof prop !== 'string') return undefined;\n"
+"        return __edenDOM('getComputedStyle', eid, prop) || '';\n"
+"      }\n"
+"    });\n"
+"  }\n"
 "\n"
 "  var documentObj = {\n"
 "    __id: 0,\n"
@@ -239,6 +255,7 @@ static NSString *const kWKDOMBootstrapJS =
 "  globalThis.self = globalThis;\n"
 "  globalThis.document = documentObj;\n"
 "  globalThis.location = locationObj;\n"
+"  globalThis.getComputedStyle = getComputedStyle;\n"
 "  globalThis.Node = Node;\n"
 "  globalThis.Element = Element;\n"
 "  globalThis.HTMLElement = Element;\n"
@@ -257,7 +274,7 @@ static NSString *const kWKDOMBootstrapJS =
 @implementation WKJSPageContext
 
 - (instancetype)initWithWebView:(WKWebView *)webView
-                       document:(WKDOMDocument *)document
+                       document:(WKLiteHTMLDocument *)document
           userContentController:(WKUserContentController *)ucc {
     self = [super init];
     if (self) {
@@ -275,7 +292,8 @@ static NSString *const kWKDOMBootstrapJS =
     [_jsContext.globalObject setValue:^id(NSString *op, NSInteger nodeId, id arg1, id arg2) {
         WKJSPageContext *strongSelf = weakSelf;
         if (!strongSelf) return nil;
-        WKDOMDocument *doc = strongSelf.document;
+        WKLiteHTMLDocument *doc = strongSelf.document;
+        if (!doc) return nil;
 
         if ([op isEqualToString:@"getTitle"]) return doc.title ?: @"";
         if ([op isEqualToString:@"setTitle"]) {
@@ -284,149 +302,97 @@ static NSString *const kWKDOMBootstrapJS =
         }
         if ([op isEqualToString:@"getURL"]) return doc.urlString ?: @"about:blank";
         if ([op isEqualToString:@"getReadyState"]) return doc.readyState ?: @"complete";
-        if ([op isEqualToString:@"htmlId"]) return @(doc.htmlNode.nodeId);
-        if ([op isEqualToString:@"headId"]) return @(doc.headNode.nodeId);
-        if ([op isEqualToString:@"bodyId"]) return @(doc.bodyNode.nodeId);
+        if ([op isEqualToString:@"htmlId"]) return @([doc htmlNodeId]);
+        if ([op isEqualToString:@"headId"]) return @([doc headNodeId]);
+        if ([op isEqualToString:@"bodyId"]) return @([doc bodyNodeId]);
 
         if ([op isEqualToString:@"byId"]) {
-            WKDOMNode *n = [doc getElementById:[arg1 isKindOfClass:[NSString class]] ? arg1 : @""];
-            return n ? @(n.nodeId) : @(0);
+            return @([doc elementIdById:[arg1 isKindOfClass:[NSString class]] ? arg1 : @""]);
         }
         if ([op isEqualToString:@"createElem"]) {
-            WKDOMNode *n = [doc createElement:[arg1 isKindOfClass:[NSString class]] ? arg1 : @"div"];
-            return @(n.nodeId);
+            return @([doc createElement:[arg1 isKindOfClass:[NSString class]] ? arg1 : @"div"]);
         }
         if ([op isEqualToString:@"createText"]) {
-            WKDOMNode *n = [doc createTextNode:[arg1 isKindOfClass:[NSString class]] ? arg1 : @""];
-            return @(n.nodeId);
+            return @([doc createTextNode:[arg1 isKindOfClass:[NSString class]] ? arg1 : @""]);
         }
-
-        WKDOMNode *rootNode = (nodeId == 0) ? doc.rootNode : [doc nodeForId:nodeId];
         if ([op isEqualToString:@"byTag"]) {
-            NSArray *list = [doc getElementsByTagName:[arg1 isKindOfClass:[NSString class]] ? arg1 : @"" root:rootNode];
-            NSMutableArray *ids = [NSMutableArray arrayWithCapacity:list.count];
-            for (WKDOMNode *n in list) [ids addObject:@(n.nodeId)];
-            return ids;
+            return [doc elementIdsByTagName:[arg1 isKindOfClass:[NSString class]] ? arg1 : @"" rootId:nodeId];
         }
         if ([op isEqualToString:@"byClass"]) {
-            NSArray *list = [doc getElementsByClassName:[arg1 isKindOfClass:[NSString class]] ? arg1 : @"" root:rootNode];
-            NSMutableArray *ids = [NSMutableArray arrayWithCapacity:list.count];
-            for (WKDOMNode *n in list) [ids addObject:@(n.nodeId)];
-            return ids;
+            return [doc elementIdsByClassName:[arg1 isKindOfClass:[NSString class]] ? arg1 : @"" rootId:nodeId];
         }
         if ([op isEqualToString:@"qs"]) {
-            WKDOMNode *n = [doc querySelector:[arg1 isKindOfClass:[NSString class]] ? arg1 : @"" root:rootNode];
-            return n ? @(n.nodeId) : @(0);
+            return @([doc querySelector:[arg1 isKindOfClass:[NSString class]] ? arg1 : @"" rootId:nodeId]);
         }
         if ([op isEqualToString:@"qsa"]) {
-            NSArray *list = [doc querySelectorAll:[arg1 isKindOfClass:[NSString class]] ? arg1 : @"" root:rootNode];
-            NSMutableArray *ids = [NSMutableArray arrayWithCapacity:list.count];
-            for (WKDOMNode *n in list) [ids addObject:@(n.nodeId)];
-            return ids;
+            return [doc querySelectorAll:[arg1 isKindOfClass:[NSString class]] ? arg1 : @"" rootId:nodeId];
         }
 
-        WKDOMNode *node = [doc nodeForId:nodeId];
-        if (!node) return nil;
+        if (![doc hasNodeForId:nodeId]) return nil;
 
         if ([op isEqualToString:@"nodeInfo"]) {
-            return @{ @"nodeType": @(node.nodeType), @"tagName": [node.tagName uppercaseString] };
+            return @{ @"nodeType": @([doc nodeTypeForId:nodeId]), @"tagName": [doc tagNameForId:nodeId] };
         }
-        if ([op isEqualToString:@"nodeType"]) return @(node.nodeType);
-        if ([op isEqualToString:@"tagName"]) {
-            return (node.nodeType == WKDOMNodeTypeElement) ? [node.tagName uppercaseString] : node.tagName;
-        }
-        if ([op isEqualToString:@"parentId"]) {
-            return (node.parent && node.parent.nodeType != WKDOMNodeTypeDocument) ? @(node.parent.nodeId) : @(0);
-        }
-        if ([op isEqualToString:@"childIds"]) {
-            NSMutableArray *ids = [NSMutableArray arrayWithCapacity:node.children.count];
-            for (WKDOMNode *ch in node.children) {
-                [doc registerNode:ch];
-                [ids addObject:@(ch.nodeId)];
-            }
-            return ids;
-        }
-        if ([op isEqualToString:@"elemChildIds"]) {
-            NSArray *kids = [node elementChildren];
-            NSMutableArray *ids = [NSMutableArray arrayWithCapacity:kids.count];
-            for (WKDOMNode *ch in kids) {
-                [doc registerNode:ch];
-                [ids addObject:@(ch.nodeId)];
-            }
-            return ids;
-        }
-        if ([op isEqualToString:@"getText"]) return [node textContent];
+        if ([op isEqualToString:@"nodeType"]) return @([doc nodeTypeForId:nodeId]);
+        if ([op isEqualToString:@"tagName"]) return [doc tagNameForId:nodeId];
+        if ([op isEqualToString:@"parentId"]) return @([doc parentIdForId:nodeId]);
+        if ([op isEqualToString:@"childIds"]) return [doc childIdsForId:nodeId];
+        if ([op isEqualToString:@"elemChildIds"]) return [doc elementChildIdsForId:nodeId];
+
+        if ([op isEqualToString:@"getText"]) return [doc textContentForId:nodeId];
         if ([op isEqualToString:@"setText"]) {
-            [node setTextContent:[arg1 isKindOfClass:[NSString class]] ? arg1 : @""];
-            for (WKDOMNode *ch in node.children) [doc registerNode:ch];
-            doc.layoutDirty = YES;
+            [doc setTextContent:[arg1 isKindOfClass:[NSString class]] ? arg1 : @"" forId:nodeId];
             return nil;
         }
-        if ([op isEqualToString:@"getInnerHTML"]) return [node innerHTML];
+        if ([op isEqualToString:@"getInnerHTML"]) return [doc innerHTMLForId:nodeId];
         if ([op isEqualToString:@"setInnerHTML"]) {
-            [node setInnerHTML:[arg1 isKindOfClass:[NSString class]] ? arg1 : @""];
-            /* Register any newly parsed children */
-            NSMutableArray *q = [NSMutableArray arrayWithArray:node.children];
-            while (q.count > 0) {
-                WKDOMNode *cur = q.firstObject;
-                [q removeObjectAtIndex:0];
-                [doc registerNode:cur];
-                [q addObjectsFromArray:cur.children];
-            }
-            [doc rebuildStyleRules];
-            [doc resolveStyles];
-            doc.layoutDirty = YES;
+            [doc setInnerHTML:[arg1 isKindOfClass:[NSString class]] ? arg1 : @"" forId:nodeId];
             return nil;
         }
         if ([op isEqualToString:@"getAttr"]) {
-            NSString *val = [node attributeForName:[arg1 isKindOfClass:[NSString class]] ? arg1 : @""];
+            NSString *val = [doc attributeNamed:[arg1 isKindOfClass:[NSString class]] ? arg1 : @"" forId:nodeId];
             return val ?: [NSNull null];
         }
         if ([op isEqualToString:@"setAttr"]) {
             NSString *k = [arg1 isKindOfClass:[NSString class]] ? arg1 : @"";
             NSString *v = [arg2 isKindOfClass:[NSString class]] ? arg2 : @"";
-            [node setAttribute:k value:v];
-            [doc resolveStyles];
-            doc.layoutDirty = YES;
+            [doc setAttributeNamed:k value:v forId:nodeId];
             return nil;
         }
         if ([op isEqualToString:@"removeAttr"]) {
-            [node removeAttribute:[arg1 isKindOfClass:[NSString class]] ? arg1 : @""];
-            [doc resolveStyles];
-            doc.layoutDirty = YES;
+            [doc removeAttributeNamed:[arg1 isKindOfClass:[NSString class]] ? arg1 : @"" forId:nodeId];
             return nil;
         }
         if ([op isEqualToString:@"appendChild"]) {
             NSInteger childId = [arg1 respondsToSelector:@selector(integerValue)] ? [arg1 integerValue] : 0;
-            WKDOMNode *child = [doc nodeForId:childId];
-            if (child) {
-                [node appendChild:child];
-                [doc resolveStyles];
-                doc.layoutDirty = YES;
+            if (childId > 0) {
+                [doc appendChildId:childId toParentId:nodeId];
             }
             return nil;
         }
         if ([op isEqualToString:@"removeChild"]) {
             NSInteger childId = [arg1 respondsToSelector:@selector(integerValue)] ? [arg1 integerValue] : 0;
-            WKDOMNode *child = [doc nodeForId:childId];
-            if (child) {
-                [node removeChild:child];
-                doc.layoutDirty = YES;
+            if (childId > 0) {
+                [doc removeChildId:childId fromParentId:nodeId];
             }
             return nil;
         }
         if ([op isEqualToString:@"getStyle"]) {
             NSString *k = WKCamelToKebab([arg1 isKindOfClass:[NSString class]] ? arg1 : @"");
-            return node.inlineStyles[k] ?: @"";
+            return [doc inlineStyleNamed:k forId:nodeId];
         }
         if ([op isEqualToString:@"setStyle"]) {
             NSString *k = WKCamelToKebab([arg1 isKindOfClass:[NSString class]] ? arg1 : @"");
             NSString *v = [arg2 isKindOfClass:[NSString class]] ? arg2 : @"";
-            if (v.length > 0) node.inlineStyles[k] = v;
-            else [node.inlineStyles removeObjectForKey:k];
-            [doc resolveStyles];
-            doc.layoutDirty = YES;
+            [doc setInlineStyleNamed:k value:v forId:nodeId];
             return nil;
+        }
+        if ([op isEqualToString:@"getRect"]) {
+            return [doc boundingClientRectForId:nodeId];
+        }
+        if ([op isEqualToString:@"getComputedStyle"]) {
+            NSString *k = WKCamelToKebab([arg1 isKindOfClass:[NSString class]] ? arg1 : @"");
+            return [doc computedStyleProperty:k forId:nodeId];
         }
         return nil;
     } forProperty:@"__edenDOM"];

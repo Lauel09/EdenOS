@@ -31,6 +31,19 @@ void WKDispatchMain(void (^block)(void)) {
     }
 }
 
+CGGradientRef WKLHGradientCreateWithColorComponents(CGColorSpaceRef space,
+                                                    const CGFloat *components,
+                                                    const CGFloat *locations,
+                                                    size_t count) {
+    return CGGradientCreateWithColorComponents(space, components, locations, count);
+}
+
+void WKLHGradientRelease(CGGradientRef gradient) {
+    if (gradient) {
+        CGGradientRelease(gradient);
+    }
+}
+
 NSString * const WKErrorDomain = @"WKErrorDomain";
 
 NSString * const WKWebsiteDataTypeDiskCache = @"WKWebsiteDataTypeDiskCache";

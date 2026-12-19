@@ -69,7 +69,7 @@ else
     HOST_OUT=$("$HOST_BIN" 2>"$WORK/host.stderr" || true)
     echo "$HOST_OUT" | sed 's/^/  [host] /'
     if echo "$HOST_OUT" | grep -q "^HB_L4_WEBKIT_PROBE_DONE fails=0$"; then
-        pass "Host macOS baseline probe (6/6 checks, fails=0)"
+        pass "Host macOS baseline probe (8/8 checks, fails=0)"
     elif grep -q "launchservicesd" "$WORK/host.stderr" 2>/dev/null; then
         echo "  [host] WARN: outer Seatbelt sandbox blocked com.apple.WebKit.WebContent XPC (launchservicesd denied)"
         fail "Host macOS baseline probe blocked by outer Seatbelt sandbox (run outside sandbox to verify host XPC)"
@@ -232,7 +232,9 @@ check_probe_log() {
         USERSCRIPT_AND_MESSAGE_HANDLER \
         CUSTOM_SCHEME_HANDLER \
         HTTP_LOOPBACK_AND_POLICY \
-        SNAPSHOT_RENDER; do
+        SNAPSHOT_RENDER \
+        HTML5_GUMBO_RECOVERY \
+        CSS3_SPECIFICITY_AND_LAYOUT; do
         if grep -q "^PROBE_PASS $tok " "$clean_log"; then
             pass "[$arch] $tok"
         else
@@ -260,7 +262,7 @@ run_guest_arm64() {
 
     local clone="$WORK/sysroot-arm64-clone"
     cp -cR "$base" "$clone" 2>/dev/null || cp -R "$base" "$clone"
-    for fw in AppKit CoreText CoreGraphics JavaScriptCore WebKit; do
+    for fw in AppKit CoreText CoreGraphics Onyx2D ImageIO JavaScriptCore WebKit; do
         if [ -d "$sysroot/System/Library/Frameworks/${fw}.framework" ]; then
             rm -rf "$clone/System/Library/Frameworks/${fw}.framework"
             cp -R "$sysroot/System/Library/Frameworks/${fw}.framework" "$clone/System/Library/Frameworks/${fw}.framework"

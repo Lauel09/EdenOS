@@ -5,6 +5,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreText/CoreText.h>
+#import <ImageIO/ImageIO.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSBitmapImageRep.h>
@@ -15,7 +16,18 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 void WKDispatchMain(void (^block)(void));
+CGGradientRef _Nullable WKLHGradientCreateWithColorComponents(CGColorSpaceRef space,
+                                                              const CGFloat *components,
+                                                              const CGFloat *locations,
+                                                              size_t count);
+void WKLHGradientRelease(CGGradientRef _Nullable gradient);
+#ifdef __cplusplus
+}
+#endif
 
 /* ---- Internal class initializers & helpers ---- */
 
@@ -94,7 +106,7 @@ void WKDispatchMain(void (^block)(void));
 - (instancetype)initWithRequest:(NSURLRequest *)request;
 @end
 
-/* ---- DOM & CSS Structures ---- */
+/* ---- Upstream litehtml + gumbo-parser Document Adapter ---- */
 
 typedef NS_ENUM(NSInteger, WKDOMNodeType) {
     WKDOMNodeTypeElement = 1,
@@ -103,123 +115,76 @@ typedef NS_ENUM(NSInteger, WKDOMNodeType) {
     WKDOMNodeTypeDocument = 9,
 };
 
-typedef struct {
-    CGFloat r, g, b, a;
-    BOOL valid;
-} WKCSSColor;
-
-typedef NS_ENUM(NSInteger, WKCSSDisplay) {
-    WKCSSDisplayBlock = 0,
-    WKCSSDisplayInline,
-    WKCSSDisplayNone,
-    WKCSSDisplayFlex,
-};
-
-typedef NS_ENUM(NSInteger, WKCSSTextAlign) {
-    WKCSSTextAlignLeft = 0,
-    WKCSSTextAlignCenter,
-    WKCSSTextAlignRight,
-};
-
-@interface WKComputedStyle : NSObject
-@property (nonatomic, assign) WKCSSDisplay display;
-@property (nonatomic, assign) WKCSSColor color;
-@property (nonatomic, assign) WKCSSColor backgroundColor;
-@property (nonatomic, assign) CGFloat fontSize;
-@property (nonatomic, assign) BOOL fontBold;
-@property (nonatomic, assign) CGFloat width;   /* -1 = auto */
-@property (nonatomic, assign) CGFloat height;  /* -1 = auto */
-@property (nonatomic, assign) CGFloat marginTop;
-@property (nonatomic, assign) CGFloat marginRight;
-@property (nonatomic, assign) CGFloat marginBottom;
-@property (nonatomic, assign) CGFloat marginLeft;
-@property (nonatomic, assign) CGFloat paddingTop;
-@property (nonatomic, assign) CGFloat paddingRight;
-@property (nonatomic, assign) CGFloat paddingBottom;
-@property (nonatomic, assign) CGFloat paddingLeft;
-@property (nonatomic, assign) CGFloat borderWidth;
-@property (nonatomic, assign) WKCSSColor borderColor;
-@property (nonatomic, assign) WKCSSTextAlign textAlign;
-@property (nonatomic, assign) BOOL flexColumn;
-@end
-
-@interface WKDOMNode : NSObject
-@property (nonatomic, assign) NSInteger nodeId;
-@property (nonatomic, assign) WKDOMNodeType nodeType;
-@property (nonatomic, copy) NSString *tagName; /* lowercase for elements, @"#text" for text, @"#document" for doc */
-@property (nonatomic, copy) NSString *textValue; /* used for text nodes */
-@property (nonatomic, strong) NSMutableDictionary *attributes;
-@property (nonatomic, strong) NSMutableDictionary *inlineStyles;
-@property (nonatomic, strong) NSMutableArray *children;
-@property (nonatomic, weak, nullable) WKDOMNode *parent;
-@property (nonatomic, strong, nullable) WKComputedStyle *computedStyle;
-@property (nonatomic, assign) CGRect layoutRect;
-
-- (instancetype)initWithType:(WKDOMNodeType)type tagName:(NSString *)tagName;
-- (void)appendChild:(WKDOMNode *)child;
-- (void)removeChild:(WKDOMNode *)child;
-- (NSString *)textContent;
-- (void)setTextContent:(NSString *)text;
-- (NSString *)innerHTML;
-- (void)setInnerHTML:(NSString *)html;
-- (nullable NSString *)attributeForName:(NSString *)name;
-- (void)setAttribute:(NSString *)name value:(NSString *)value;
-- (void)removeAttribute:(NSString *)name;
-- (NSArray *)elementChildren;
-@end
-
-@interface WKCSSRule : NSObject
-@property (nonatomic, copy) NSString *selector;
-@property (nonatomic, strong) NSDictionary *declarations;
-@property (nonatomic, assign) NSInteger specificity;
-@property (nonatomic, assign) NSInteger order;
-@end
-
-@interface WKDOMDocument : NSObject
-@property (nonatomic, strong) WKDOMNode *rootNode;
-@property (nonatomic, strong, nullable) WKDOMNode *htmlNode;
-@property (nonatomic, strong, nullable) WKDOMNode *headNode;
-@property (nonatomic, strong, nullable) WKDOMNode *bodyNode;
+@interface WKLiteHTMLDocument : NSObject
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *urlString;
 @property (nonatomic, copy) NSString *readyState;
-@property (nonatomic, strong) NSMutableArray *styleRules;
-@property (nonatomic, strong) NSMutableDictionary *nodeRegistry;
-@property (nonatomic, assign) NSInteger nextNodeId;
 @property (nonatomic, assign) BOOL layoutDirty;
+@property (nonatomic, assign) CGSize lastViewportSize;
 
-+ (instancetype)parseHTML:(NSString *)html urlString:(NSString *)urlString;
-- (WKDOMNode *)registerNode:(WKDOMNode *)node;
-- (nullable WKDOMNode *)nodeForId:(NSInteger)nodeId;
-- (WKDOMNode *)createElement:(NSString *)tagName;
-- (WKDOMNode *)createTextNode:(NSString *)text;
-- (nullable WKDOMNode *)getElementById:(NSString *)elementId;
-- (NSArray *)getElementsByTagName:(NSString *)tagName root:(nullable WKDOMNode *)root;
-- (NSArray *)getElementsByClassName:(NSString *)className root:(nullable WKDOMNode *)root;
-- (nullable WKDOMNode *)querySelector:(NSString *)selector root:(nullable WKDOMNode *)root;
-- (NSArray *)querySelectorAll:(NSString *)selector root:(nullable WKDOMNode *)root;
++ (instancetype)documentWithHTML:(NSString *)html
+                       urlString:(NSString *)urlString
+                   configuration:(nullable WKWebViewConfiguration *)configuration
+                         webView:(nullable WKWebView *)webView;
+
+- (NSInteger)htmlNodeId;
+- (NSInteger)headNodeId;
+- (NSInteger)bodyNodeId;
+
 - (NSArray *)collectScriptSources;
-- (void)rebuildStyleRules;
-- (void)resolveStyles;
+
+/* Node inspection & traversal */
+- (BOOL)hasNodeForId:(NSInteger)nodeId;
+- (WKDOMNodeType)nodeTypeForId:(NSInteger)nodeId;
+- (NSString *)tagNameForId:(NSInteger)nodeId;
+- (NSInteger)parentIdForId:(NSInteger)nodeId;
+- (NSArray *)childIdsForId:(NSInteger)nodeId;
+- (NSArray *)elementChildIdsForId:(NSInteger)nodeId;
+
+/* DOM Queries (backed by litehtml CSS3 selector engine & Gumbo tree) */
+- (NSInteger)elementIdById:(NSString *)elementId;
+- (NSArray *)elementIdsByTagName:(NSString *)tagName rootId:(NSInteger)rootId;
+- (NSArray *)elementIdsByClassName:(NSString *)className rootId:(NSInteger)rootId;
+- (NSInteger)querySelector:(NSString *)selector rootId:(NSInteger)rootId;
+- (NSArray *)querySelectorAll:(NSString *)selector rootId:(NSInteger)rootId;
+
+/* DOM Mutations */
+- (NSInteger)createElement:(NSString *)tagName;
+- (NSInteger)createTextNode:(NSString *)text;
+- (void)appendChildId:(NSInteger)childId toParentId:(NSInteger)parentId;
+- (void)removeChildId:(NSInteger)childId fromParentId:(NSInteger)parentId;
+
+- (NSString *)textContentForId:(NSInteger)nodeId;
+- (void)setTextContent:(NSString *)text forId:(NSInteger)nodeId;
+- (NSString *)innerHTMLForId:(NSInteger)nodeId;
+- (void)setInnerHTML:(NSString *)html forId:(NSInteger)nodeId;
+
+- (nullable NSString *)attributeNamed:(NSString *)name forId:(NSInteger)nodeId;
+- (void)setAttributeNamed:(NSString *)name value:(NSString *)value forId:(NSInteger)nodeId;
+- (void)removeAttributeNamed:(NSString *)name forId:(NSInteger)nodeId;
+
+- (NSString *)inlineStyleNamed:(NSString *)kebabProperty forId:(NSInteger)nodeId;
+- (void)setInlineStyleNamed:(NSString *)kebabProperty value:(NSString *)value forId:(NSInteger)nodeId;
+
+/* Layout geometry & computed styles (from litehtml) */
+- (NSDictionary *)boundingClientRectForId:(NSInteger)nodeId;
+- (NSString *)computedStyleProperty:(NSString *)kebabProperty forId:(NSInteger)nodeId;
+
+/* Layout & CoreGraphics/CoreText Rendering */
+- (void)layoutForViewportSize:(CGSize)viewportSize;
+- (void)renderInContext:(CGContextRef)ctx viewportSize:(CGSize)viewportSize clipRect:(CGRect)clipRect;
 @end
-
-/* ---- CSS & Layout / Render helpers ---- */
-
-WKCSSColor WKParseCSSColor(NSString *value);
-NSDictionary *WKParseCSSDeclarations(NSString *cssText);
-void WKComputeLayout(WKDOMDocument *doc, CGSize viewportSize);
-void WKRenderDocumentInContext(WKDOMDocument *doc, CGContextRef ctx, CGSize viewportSize, CGRect clipRect);
 
 /* ---- JS Bridge ---- */
 
 @interface WKJSPageContext : NSObject
 @property (nonatomic, strong) JSContext *jsContext;
 @property (nonatomic, weak, nullable) WKWebView *webView;
-@property (nonatomic, strong) WKDOMDocument *document;
+@property (nonatomic, strong) WKLiteHTMLDocument *document;
 @property (nonatomic, strong) WKUserContentController *userContentController;
 
 - (instancetype)initWithWebView:(WKWebView *)webView
-                       document:(WKDOMDocument *)document
+                       document:(WKLiteHTMLDocument *)document
           userContentController:(WKUserContentController *)ucc;
 - (void)installDOMAndMessageHandlers;
 - (void)runUserScriptsForInjectionTime:(WKUserScriptInjectionTime)injectionTime;

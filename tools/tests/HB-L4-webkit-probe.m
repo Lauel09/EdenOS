@@ -278,6 +278,7 @@ int main(int argc, const char *argv[]) {
     (void)argc;
     (void)argv;
     @autoreleasepool {
+        @try {
         /* ----------------------------------------------------------------
          * Check 1: LOAD_HTML_TITLE_DOM
          * ---------------------------------------------------------------- */
@@ -608,8 +609,114 @@ int main(int argc, const char *argv[]) {
             }
         }
 
+        /* ----------------------------------------------------------------
+         * Check 7: HTML5_GUMBO_RECOVERY
+         * ---------------------------------------------------------------- */
+        {
+            WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
+            cfg.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
+            WKWebView *wv = [[WKWebView alloc] initWithFrame:CGRectMake(0, 0, 400, 300) configuration:cfg];
+            ProbeNavDelegate *nav = [[ProbeNavDelegate alloc] init];
+            wv.navigationDelegate = nav;
+
+            NSString *html =
+                @"<!doctype html><html><head><title>GumboSpec</title></head><body>"
+                @"<div id='g'><p>First<p>Second</div>"
+                @"<div id='fmt'><b><i>Both</b>OnlyI</i></div>"
+                @"<div id='ent'>A&mdash;B&copy;</div>"
+                @"</body></html>";
+
+            [wv loadHTMLString:html baseURL:make_url(@"http", @"localhost", 0, @"/gumbo.html")];
+            BOOL okLoad = pump_until(^BOOL{ return nav.finished; }, 10.0);
+
+            NSError *jsErr = nil;
+            NSString *res = eval_js_sync(wv,
+                @"(function(){"
+                @"  var ps = document.querySelectorAll('#g p');"
+                @"  var p0 = ps.length > 0 ? ps[0].textContent : '';"
+                @"  var p1 = ps.length > 1 ? ps[1].textContent : '';"
+                @"  var fmtText = document.getElementById('fmt').textContent;"
+                @"  var iCount = document.querySelectorAll('#fmt i').length;"
+                @"  var ent = document.getElementById('ent').textContent;"
+                @"  var entOK = (ent === 'A\\u2014B\\u00A9') ? '1' : '0';"
+                @"  return ps.length + '|' + p0 + '|' + p1 + '|' + fmtText + '|' + (iCount >= 1 ? '1' : '0') + '|' + entOK;"
+                @"})()", &jsErr);
+
+            if (okLoad && !jsErr && [res isEqualToString:@"2|First|Second|BothOnlyI|1|1"]) {
+                check_pass("HTML5_GUMBO_RECOVERY",
+                           [NSString stringWithFormat:@"res=%@", res]);
+            } else {
+                check_fail("HTML5_GUMBO_RECOVERY",
+                           [NSString stringWithFormat:@"okLoad=%d res=%@ err=%@", okLoad, res, jsErr]);
+            }
+        }
+
+        /* ----------------------------------------------------------------
+         * Check 8: CSS3_SPECIFICITY_AND_LAYOUT
+         * ---------------------------------------------------------------- */
+        {
+            WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
+            cfg.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
+            WKWebView *wv = [[WKWebView alloc] initWithFrame:CGRectMake(0, 0, 400, 300) configuration:cfg];
+            ProbeNavDelegate *nav = [[ProbeNavDelegate alloc] init];
+            wv.navigationDelegate = nav;
+
+            NSString *html =
+                @"<!doctype html><html><head><style>"
+                @"body { margin: 0; padding: 0; }"
+                @"#spec.hi { color: rgb(220, 20, 60); }"
+                @".hi { color: rgb(0, 128, 0); }"
+                @"p { color: rgb(0, 0, 255); }"
+                @"#flex { display: flex; flex-direction: row; width: 300px; }"
+                @".fx { width: 100px; height: 40px; }"
+                @"table { border-collapse: collapse; }"
+                @"td { width: 80px; height: 30px; }"
+                @"</style></head><body>"
+                @"<p id='spec' class='hi'>Spec</p>"
+                @"<div id='flex'><div id='fx1' class='fx'>One</div><div id='fx2' class='fx'>Two</div></div>"
+                @"<table><tr><td id='td1'>R1C1</td><td id='td2'>R1C2</td></tr>"
+                @"<tr><td id='td3'>R2C1</td><td id='td4'>R2C2</td></tr></table>"
+                @"</body></html>";
+
+            [wv loadHTMLString:html baseURL:make_url(@"http", @"localhost", 0, @"/layout.html")];
+            BOOL okLoad = pump_until(^BOOL{ return nav.finished; }, 10.0);
+
+            NSError *jsErr = nil;
+            NSString *res = eval_js_sync(wv,
+                @"(function(){"
+                @"  var col = getComputedStyle(document.getElementById('spec')).color;"
+                @"  var f1 = document.getElementById('fx1').getBoundingClientRect();"
+                @"  var f2 = document.getElementById('fx2').getBoundingClientRect();"
+                @"  var t1 = document.getElementById('td1').getBoundingClientRect();"
+                @"  var t2 = document.getElementById('td2').getBoundingClientRect();"
+                @"  var t3 = document.getElementById('td3').getBoundingClientRect();"
+                @"  var flexOK = (f2.left >= f1.left + 80 && Math.abs(f2.top - f1.top) < 5) ? 1 : 0;"
+                @"  var tblOK  = (t2.left >= t1.left + 60 && Math.abs(t2.top - t1.top) < 5 && t3.top >= t1.top + 20) ? 1 : 0;"
+                @"  return col + '|flex=' + flexOK + '(' + Math.round(f1.left) + ',' + Math.round(f2.left) + ')' + '|tbl=' + tblOK + '(' + Math.round(t1.left) + ',' + Math.round(t2.left) + ',' + Math.round(t3.top) + ')';"
+                @"})()", &jsErr);
+
+            BOOL specOK = (!jsErr && [res hasPrefix:@"rgb(220, 20, 60)|flex=1("] &&
+                           [res rangeOfString:@"|tbl=1("].location != NSNotFound);
+            if (okLoad && specOK) {
+                check_pass("CSS3_SPECIFICITY_AND_LAYOUT",
+                           [NSString stringWithFormat:@"res=%@", res]);
+            } else {
+                check_fail("CSS3_SPECIFICITY_AND_LAYOUT",
+                           [NSString stringWithFormat:@"okLoad=%d res=%@ err=%@", okLoad, res, jsErr]);
+            }
+        }
+
         printf("HB_L4_WEBKIT_PROBE_DONE fails=%d\n", gFails);
         fflush(stdout);
         return (gFails == 0) ? 0 : 1;
+        } @catch (NSException *ex) {
+            printf("PROBE_FAIL UNCAUGHT_EXCEPTION name=%s reason=%s\n",
+                   [[ex name] UTF8String] ?: "(null)",
+                   [[ex reason] UTF8String] ?: "(null)");
+            fflush(stdout);
+            printf("HB_L4_WEBKIT_PROBE_DONE fails=%d\n", gFails + 1);
+            fflush(stdout);
+            return 1;
+        }
     }
 }

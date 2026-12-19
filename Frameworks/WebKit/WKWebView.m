@@ -4,7 +4,7 @@
 @implementation WKWebView {
     WKWebViewConfiguration *_configuration;
     WKBackForwardList *_backForwardList;
-    WKDOMDocument *_document;
+    WKLiteHTMLDocument *_document;
     WKJSPageContext *_jsPage;
     WKNavigation *_activeNavigation;
     NSURLSessionDataTask *_activeDataTask;
@@ -23,7 +23,10 @@
     if (self) {
         _configuration = configuration ? [configuration copy] : [[WKWebViewConfiguration alloc] init];
         _backForwardList = [[WKBackForwardList alloc] init];
-        _document = [WKDOMDocument parseHTML:@"<html><head></head><body></body></html>" urlString:@"about:blank"];
+        _document = [WKLiteHTMLDocument documentWithHTML:@"<html><head></head><body></body></html>"
+                                               urlString:@"about:blank"
+                                           configuration:_configuration
+                                                 webView:self];
         _jsPage = [[WKJSPageContext alloc] initWithWebView:self
                                                   document:_document
                                      userContentController:_configuration.userContentController];
@@ -49,7 +52,10 @@
     if (self) {
         _configuration = [[WKWebViewConfiguration alloc] init];
         _backForwardList = [[WKBackForwardList alloc] init];
-        _document = [WKDOMDocument parseHTML:@"<html><head></head><body></body></html>" urlString:@"about:blank"];
+        _document = [WKLiteHTMLDocument documentWithHTML:@"<html><head></head><body></body></html>"
+                                               urlString:@"about:blank"
+                                           configuration:_configuration
+                                                 webView:self];
         _jsPage = [[WKJSPageContext alloc] initWithWebView:self
                                                   document:_document
                                      userContentController:_configuration.userContentController];
@@ -150,8 +156,14 @@
     }
     if (nav._cancelled) return;
 
-    /* Parse HTML into live DOM */
-    _document = [WKDOMDocument parseHTML:html ?: @"" urlString:effectiveURL.absoluteString ?: @"about:blank"];
+    /* Parse HTML into live upstream litehtml + gumbo-parser document */
+    _document = [WKLiteHTMLDocument documentWithHTML:html ?: @""
+                                           urlString:effectiveURL.absoluteString ?: @"about:blank"
+                                       configuration:_configuration
+                                             webView:self];
+    CGSize vp = self.bounds.size;
+    if (vp.width <= 0 || vp.height <= 0) vp = CGSizeMake(320.0, 240.0);
+    _document.lastViewportSize = vp;
     _document.readyState = @"loading";
 
     /* Create fresh JSContext and bind DOM + message handlers */
@@ -184,12 +196,8 @@
     _title = [_document.title copy] ?: @"";
     [_backForwardList _updateCurrentTitle:_title];
 
-    /* Rebuild styles & compute layout */
-    [_document rebuildStyleRules];
-    [_document resolveStyles];
-    CGSize vp = self.bounds.size;
-    if (vp.width <= 0 || vp.height <= 0) vp = CGSizeMake(320.0, 240.0);
-    WKComputeLayout(_document, vp);
+    /* Compute initial upstream litehtml layout */
+    [_document layoutForViewportSize:vp];
 
     _loading = NO;
     _estimatedProgress = 1.0;
@@ -535,10 +543,10 @@
     if (vp.width <= 0 || vp.height <= 0) return;
 
     CGContextSaveGState(ctx);
-    /* Since isFlipped == YES, flip back to standard CG bottom-up coordinates for WKRenderDocumentInContext */
+    /* Since isFlipped == YES, flip back to standard CG bottom-up coordinates for WKLiteHTMLDocument */
     CGContextTranslateCTM(ctx, 0.0, vp.height);
     CGContextScaleCTM(ctx, 1.0, -1.0);
-    WKRenderDocumentInContext(_document, ctx, vp, dirtyRect);
+    [_document renderInContext:ctx viewportSize:vp clipRect:dirtyRect];
     CGContextRestoreGState(ctx);
 }
 
@@ -567,9 +575,9 @@
         size_t pxW = (size_t)fmax(1.0, ceil(outW));
         size_t pxH = (size_t)fmax(1.0, ceil(outH));
 
-        /* Recompute layout for viewport */
+        /* Recompute upstream litehtml layout for viewport */
         self->_document.layoutDirty = YES;
-        WKComputeLayout(self->_document, vp);
+        [self->_document layoutForViewportSize:vp];
 
         CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
         CGBitmapInfo info = (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big;
@@ -593,7 +601,7 @@
             CGContextTranslateCTM(bmp, -snapRect.origin.x, -(vp.height - snapRect.origin.y - snapRect.size.height));
         }
 
-        WKRenderDocumentInContext(self->_document, bmp, vp, snapRect);
+        [self->_document renderInContext:bmp viewportSize:vp clipRect:snapRect];
 
         CGImageRef cgImg = CGBitmapContextCreateImage(bmp);
         CGContextRelease(bmp);
