@@ -184,6 +184,16 @@ if /usr/bin/otool -L "$WORK/accel-probe-arm64" | grep -q 'Accelerate.framework';
 else
     fail "Host otool -L baseline failed"
 fi
+if [ -f "$ROOT/tools/tests/HB-L2-inode64-abi-probe.c" ]; then
+    clang -O2 -arch x86_64 -mmacosx-version-min=10.15 \
+        -o "$WORK/inode64-abi-probe-amd64" "$ROOT/tools/tests/HB-L2-inode64-abi-probe.c"
+    if "$WORK/inode64-abi-probe-amd64" > "$WORK/inode64-host.txt" 2>&1 \
+       && grep -q '^INODE64_ABI_PROBE_DONE fails=0$' "$WORK/inode64-host.txt"; then
+        pass "Host x86_64 INODE64 ABI probe OK (fails=0)"
+    else
+        fail "Host x86_64 INODE64 ABI probe failed"
+    fi
+fi
 
 echo "=== [2/4] Static Sysroot Isolation Check (lipo -archs) ==="
 verify_lipo_arch() {
@@ -202,6 +212,8 @@ verify_lipo_arch() {
         "usr/bin/pkgutil"
         "usr/bin/install_name_tool"
         "usr/bin/size"
+        "usr/lib/libpcre.0.dylib"
+        "usr/lib/libcurl.4.dylib"
     )
     local bad=0
     for rel in "${items[@]}"; do
@@ -346,6 +358,16 @@ else
     bad "CLI_pkgutil" "$(cat /tmp/w23-pkg.err 2>/dev/null | tr '\n' ' ')"
 fi
 
+# 10. x86_64 $INODE64 ABI probe (amd64 only)
+if [ "$ARCH" = "amd64" ] && [ -x /usr/local/bin/inode64-abi-probe ]; then
+    /usr/local/bin/inode64-abi-probe > /tmp/w23-inode64.out 2>&1
+    if grep -q '^INODE64_ABI_PROBE_DONE fails=0$' /tmp/w23-inode64.out; then
+        ok "INODE64_ABI_Probe"
+    else
+        bad "INODE64_ABI_Probe" "$(grep -E 'FAIL|DONE' /tmp/w23-inode64.out | tr '\n' ' ')"
+    fi
+fi
+
 echo "W23_CLI_DONE fails=$FAILS"
 EOF
 
@@ -464,6 +486,10 @@ stage_common_guest_files() {
     cp -f "$WORK/f174-probe-$arch" "$clone/usr/local/bin/wave23-f174-probe"
     cp -f "$ROOT/tools/tests/F176-corevideo-accelerate/F176-gate" "$clone/usr/local/bin/F176-gate"
     cp -f "$GUEST_CLI_SCRIPT" "$clone/usr/local/bin/wave23-guest-checks.sh"
+    if [ "$arch" = "amd64" ] && [ -f "$WORK/inode64-abi-probe-amd64" ]; then
+        cp -f "$WORK/inode64-abi-probe-amd64" "$clone/usr/local/bin/inode64-abi-probe"
+        chmod 755 "$clone/usr/local/bin/inode64-abi-probe"
+    fi
     chmod 755 "$clone/usr/local/bin/accel-probe" "$clone/usr/local/bin/f176-probe" \
               "$clone/usr/local/bin/wave23-f174-probe" "$clone/usr/local/bin/F176-gate" \
               "$clone/usr/local/bin/wave23-guest-checks.sh"
@@ -512,8 +538,12 @@ PY
 
     grep -E "^(W23_|Darwin |CORPUS-EXIT|SUMMARY )" "$clean_log" | sed "s/^/  [$arch-guest] /" || true
 
-    for chk in Accelerate F176_CoreVideo_Accelerate F174_UniformTypeIdentifiers \
-               CLI_pbcopy_pbpaste CLI_defaults CLI_ditto CLI_vm_stat CLI_otool CLI_pkgutil; do
+    local checks=(Accelerate F176_CoreVideo_Accelerate F174_UniformTypeIdentifiers
+                  CLI_pbcopy_pbpaste CLI_defaults CLI_ditto CLI_vm_stat CLI_otool CLI_pkgutil)
+    if [ "$arch" = "amd64" ] && [ -f "$WORK/inode64-abi-probe-amd64" ]; then
+        checks+=(INODE64_ABI_Probe)
+    fi
+    for chk in "${checks[@]}"; do
         if grep -q "^W23_PASS $chk$" "$clean_log"; then
             pass "[$arch] guest $chk"
         else
@@ -525,7 +555,11 @@ PY
     local guest_txt="$WORK/corpus.guest.$arch.txt"
     if python3 "$ROOT/tools/tests/corpus-cli-100/extract.py" "$clean_log" "$guest_txt" 2>"$WORK/extract-$arch.err"; then
         local host_gold="$ROOT/tools/tests/corpus-cli-100/corpus.host.txt"
-        [ "$arch" = "amd64" ] && host_gold="$ROOT/tools/tests/corpus-cli-100/corpus.host.amd64.txt"
+        if [ "$arch" = "amd64" ]; then
+            # Strip host-only macOS SIP com.apple.provenance xattr lines from Rosetta host golden
+            grep -v '^| com\.apple\.provenance$' "$ROOT/tools/tests/corpus-cli-100/corpus.host.amd64.txt" > "$WORK/corpus.host.amd64.norm.txt"
+            host_gold="$WORK/corpus.host.amd64.norm.txt"
+        fi
         local cmp_out
         cmp_out=$(python3 "$ROOT/tools/tests/corpus-cli-100/compare.py" "$host_gold" "$guest_txt" || true)
         printf '%s\n' "$cmp_out" | grep -E '^(DIFF|MISSING|SUMMARY)' | sed "s/^/  [$arch-corpus] /"
