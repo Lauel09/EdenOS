@@ -373,13 +373,29 @@ b14_print_disabled(char *buf, size_t cap)
 	return off;
 }
 
+static jobmgr_t
+b14_resolve_domain(uint64_t type, uint64_t handle, bool create)
+{
+	if (type == 8) {
+		return jobmgr_b14_find_gui_domain((uid_t)handle, create);
+	}
+	return root_jobmgr;
+}
+
 static int
 b14_bootstrap(xpc_object_t request)
 {
+	uint64_t type = xpc_dictionary_get_uint64(request, "type");
+	uint64_t handle = xpc_dictionary_get_uint64(request, "handle");
 	xpc_object_t paths = xpc_dictionary_get_value(request, "paths");
 	bool enable = xpc_dictionary_get_bool(request, "enable");
+	jobmgr_t jm = b14_resolve_domain(type, handle, true);
+	uid_t target_uid = (type == 8) ? (uid_t)handle : 0;
 	char labelbuf[512];
 	int err = 0;
+
+	if (jm == NULL)
+		return ENOMEM;
 
 	if (b14_trace_enabled()) {
 		char *desc = xpc_copy_description(request);
@@ -434,7 +450,7 @@ b14_bootstrap(xpc_object_t request)
 		strlcpy(labelbuf, label, sizeof(labelbuf));
 		if (enable)
 			b14_set_disabled(labelbuf, false);
-		if (job_find(root_jobmgr, labelbuf) != NULL) {
+		if (job_find(jm, labelbuf) != NULL) {
 			xpc_release(plist);
 			if (b14_trace_enabled())
 				b14_console_log("B14BOOT exists: %s\n", labelbuf);
@@ -451,7 +467,7 @@ b14_bootstrap(xpc_object_t request)
 		}
 		b14_set_path(labelbuf, path);
 		{
-			job_t nj = job_import(ld);
+			job_t nj = job_import_in_domain(jm, ld, target_uid);
 
 			b14_diag("B14BOOT imported j=%p jm=%p root=%p pid=%d\n",
 			    nj, job_b14_mgr(nj), root_jobmgr, getpid());
@@ -471,18 +487,32 @@ b14_bootstrap(xpc_object_t request)
 static int
 b14_bootout(xpc_object_t request)
 {
+	uint64_t type = xpc_dictionary_get_uint64(request, "type");
+	uint64_t handle = xpc_dictionary_get_uint64(request, "handle");
 	const char *name = xpc_dictionary_get_string(request, "name");
 	xpc_object_t paths = xpc_dictionary_get_value(request, "paths");
 	xpc_object_t disablev = xpc_dictionary_get_value(request, "disable");
+	bool has_paths = (paths != NULL && xpc_get_type(paths) == XPC_TYPE_ARRAY &&
+	    xpc_array_get_count(paths) > 0);
 	char labelbuf[512];
 	const char *label = name;
+	jobmgr_t jm;
 	job_t j = NULL;
+
+	/* Whole-domain teardown for gui/<uid> when neither name nor paths is given. */
+	if (type == 8 && name == NULL && !has_paths) {
+		return jobmgr_b14_bootout_gui_domain((uid_t)handle);
+	}
+
+	jm = b14_resolve_domain(type, handle, false);
+	if (jm == NULL) {
+		return 113;
+	}
 
 	labelbuf[0] = '\0';
 	if (name != NULL) {
-		j = job_find(root_jobmgr, name);
-	} else if (paths != NULL && xpc_get_type(paths) == XPC_TYPE_ARRAY &&
-	    xpc_array_get_count(paths) > 0) {
+		j = job_find(jm, name);
+	} else if (has_paths) {
 		const char *path = xpc_array_get_string(paths, 0);
 		xpc_object_t plist = path ? b14_plist_load(path) : NULL;
 
@@ -492,7 +522,7 @@ b14_bootout(xpc_object_t request)
 			if (plabel != NULL) {
 				strlcpy(labelbuf, plabel, sizeof(labelbuf));
 				label = labelbuf;
-				j = job_find(root_jobmgr, label);
+				j = job_find(jm, label);
 			}
 			xpc_release(plist);
 		}
@@ -501,16 +531,18 @@ b14_bootout(xpc_object_t request)
 		return 113;
 	if (disablev != NULL && xpc_bool_get_value(disablev) && label != NULL)
 		b14_set_disabled(label, true);
-	job_remove(j);
-	return 0;
+	return jobmgr_b14_bootout_job(jm, j);
 }
 
 static int
 b14_kickstart(xpc_object_t request)
 {
+	uint64_t type = xpc_dictionary_get_uint64(request, "type");
+	uint64_t handle = xpc_dictionary_get_uint64(request, "handle");
 	const char *name = xpc_dictionary_get_string(request, "name");
 	bool kill = xpc_dictionary_get_bool(request, "kill");
-	job_t j = name ? job_find(root_jobmgr, name) : NULL;
+	jobmgr_t jm = b14_resolve_domain(type, handle, false);
+	job_t j = (jm && name) ? job_find(jm, name) : NULL;
 
 	if (j == NULL)
 		return 113;
@@ -549,8 +581,14 @@ b14_handle_routine(uint64_t routine, xpc_object_t request, xpc_object_t reply)
 	switch (routine) {
 	case B14_ROUTINE_PRINT_DOMAIN: {
 		bool disabled = xpc_dictionary_get_bool(request, "disabled");
-		char *text = calloc(1, 1 << 20);
+		jobmgr_t jm = disabled ? root_jobmgr : b14_resolve_domain(type, handle, false);
+		char *text;
 
+		if (!disabled && type == 8 && jm == NULL) {
+			xpc_dictionary_set_int64(reply, "error", 113);
+			return true;
+		}
+		text = calloc(1, 1 << 20);
 		if (text == NULL) {
 			xpc_dictionary_set_int64(reply, "error", ENOMEM);
 			return true;
@@ -558,16 +596,21 @@ b14_handle_routine(uint64_t routine, xpc_object_t request, xpc_object_t reply)
 		if (disabled)
 			len = b14_print_disabled(text, 1 << 20);
 		else
-			len = jobmgr_b14_print_domain(root_jobmgr, dom, type, handle, text, 1 << 20);
-		len = b14_write_shmem(request, text, len);
+			len = jobmgr_b14_print_domain(jm, dom, type, handle, text, 1 << 20);
+		if (xpc_dictionary_get_value(request, "shmem") != NULL) {
+			len = b14_write_shmem(request, text, len);
+		} else {
+			xpc_dictionary_set_string(reply, "output", text);
+		}
 		free(text);
 		xpc_dictionary_set_int64(reply, "error", 0);
 		xpc_dictionary_set_uint64(reply, "bytes-written", (uint64_t)len);
 		return true;
 	}
 	case B14_ROUTINE_PRINT_SERVICE: {
+		jobmgr_t jm = b14_resolve_domain(type, handle, false);
 		char *text = calloc(1, 1 << 20);
-		job_t j = name ? job_find(root_jobmgr, name) : NULL;
+		job_t j = (jm && name) ? job_find(jm, name) : NULL;
 
 		if (j == NULL) {
 			free(text);
@@ -580,16 +623,22 @@ b14_handle_routine(uint64_t routine, xpc_object_t request, xpc_object_t reply)
 		}
 		len = job_b14_print(j, dom, b14_label_path(name),
 		    type == 1 ? "LaunchDaemon" : "LaunchAgent", text, 1 << 20);
-		len = b14_write_shmem(request, text, len);
+		if (xpc_dictionary_get_value(request, "shmem") != NULL) {
+			len = b14_write_shmem(request, text, len);
+		} else {
+			xpc_dictionary_set_string(reply, "output", text);
+		}
 		free(text);
 		xpc_dictionary_set_int64(reply, "error", 0);
 		xpc_dictionary_set_uint64(reply, "bytes-written", (uint64_t)len);
 		return true;
 	}
-	case B14_ROUTINE_LIST:
-		jobmgr_b14_check(root_jobmgr, name);
-		jobmgr_b14_list(root_jobmgr, name, reply);
+	case B14_ROUTINE_LIST: {
+		jobmgr_t jm = b14_resolve_domain(type, handle, false);
+		jobmgr_b14_check(jm ? jm : root_jobmgr, name);
+		jobmgr_b14_list(jm ? jm : root_jobmgr, name, reply);
 		return true;
+	}
 	case B14_ROUTINE_KICKSTART:
 		xpc_dictionary_set_int64(reply, "error", b14_kickstart(request));
 		return true;

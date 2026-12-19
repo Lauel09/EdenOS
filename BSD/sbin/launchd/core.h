@@ -53,6 +53,10 @@ size_t jobmgr_b14_print_domain(jobmgr_t jm, const char *name, uint64_t type,
 size_t job_b14_print(job_t j, const char *domname, const char *path, const char *type,
     char *buf, size_t cap);
 void jobmgr_b14_list(jobmgr_t jm, const char *name, xpc_object_t reply);
+jobmgr_t jobmgr_b14_find_gui_domain(uid_t uid, bool create);
+int jobmgr_b14_bootout_gui_domain(uid_t uid);
+int jobmgr_b14_bootout_job(jobmgr_t jm, job_t j);
+job_t job_import_in_domain(jobmgr_t jm, launch_data_t pload, uid_t uid);
 job_t job_dispatch(job_t j, bool kickstart); /* returns j on success, NULL on job removal */
 job_t job_find(jobmgr_t jm, const char *label);
 void job_b14_kickstart(job_t j, bool kill);

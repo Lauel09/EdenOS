@@ -27,6 +27,14 @@
 #include "vproc_internal.h"
 #include "bootstrap_priv.h"
 #include "launch_internal.h"
+#include <xpc/xpc.h>
+#include <xpc/private.h>
+
+extern xpc_pipe_t xpc_pipe_create_from_port(mach_port_t port, uint64_t flags);
+
+#ifndef HOST_LAUNCHCTL_PORT
+#define HOST_LAUNCHCTL_PORT 22
+#endif
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreFoundation/CFPriv.h>
@@ -202,6 +210,8 @@ static int load_and_unload_cmd(int argc, char *const argv[]);
 static int start_stop_remove_cmd(int argc, char *const argv[]);
 static int submit_cmd(int argc, char *const argv[]);
 static int list_cmd(int argc, char *const argv[]);
+static int bootout_cmd(int argc, char *const argv[]);
+static int print_cmd(int argc, char *const argv[]);
 
 static int setenv_cmd(int argc, char *const argv[]);
 static int unsetenv_cmd(int argc, char *const argv[]);
@@ -238,7 +248,9 @@ static const struct {
 	{ "stop",			start_stop_remove_cmd,	"Stop specified job" },
 	{ "submit",			submit_cmd,				"Submit a job from the command line" },
 	{ "remove",			start_stop_remove_cmd,	"Remove specified job" },
-	{ "bootstrap",		bootstrap_cmd,			"Bootstrap launchd" },
+	{ "bootstrap",		bootstrap_cmd,			"Bootstrap launchd or a domain service" },
+	{ "bootout",		bootout_cmd,			"Tear down a domain or remove a service" },
+	{ "print",			print_cmd,				"Print information about a domain or service" },
 	{ "list",			list_cmd,				"List jobs and information about jobs" },
 	{ "setenv",			setenv_cmd,				"Set an environmental variable in launchd" },
 	{ "unsetenv",		unsetenv_cmd,			"Unset an environmental variable in launchd" },
@@ -2531,9 +2543,225 @@ do_BootCache_magic(BootCache_action_t what)
 	fwexec(bcc_tool, NULL);
 }
 
+#define B14_ROUTINE_PRINT_DOMAIN   0x33c
+#define B14_ROUTINE_PRINT_SERVICE  0x2c4
+#define B14_ROUTINE_BOOTSTRAP      0x320
+#define B14_ROUTINE_BOOTOUT        0x321
+
+static bool
+b14_parse_domain_target(const char *target, uint64_t *type_out, uint64_t *handle_out, const char **svc_out)
+{
+	const char *slash;
+	char *endp = NULL;
+	unsigned long long uid;
+
+	if (target == NULL) {
+		return false;
+	}
+	*svc_out = NULL;
+	if (strcmp(target, "system") == 0) {
+		*type_out = 1;
+		*handle_out = 0;
+		return true;
+	}
+	if (strncmp(target, "system/", 7) == 0 && target[7] != '\0') {
+		*type_out = 1;
+		*handle_out = 0;
+		*svc_out = target + 7;
+		return true;
+	}
+	if (strncmp(target, "gui/", 4) == 0) {
+		uid = strtoull(target + 4, &endp, 10);
+		if (endp == target + 4 || (*endp != '\0' && *endp != '/')) {
+			return false;
+		}
+		*type_out = 8;
+		*handle_out = (uint64_t)uid;
+		if (*endp == '/' && endp[1] != '\0') {
+			*svc_out = endp + 1;
+		}
+		return true;
+	}
+	if (strncmp(target, "user/", 5) == 0) {
+		uid = strtoull(target + 5, &endp, 10);
+		if (endp == target + 5 || (*endp != '\0' && *endp != '/')) {
+			return false;
+		}
+		*type_out = 2;
+		*handle_out = (uint64_t)uid;
+		if (*endp == '/' && endp[1] != '\0') {
+			*svc_out = endp + 1;
+		}
+		return true;
+	}
+	(void)slash;
+	return false;
+}
+
+static int
+b14_send_xpc(uint64_t routine, xpc_object_t req, xpc_object_t *reply_out)
+{
+	mach_port_t port = bootstrap_port;
+	bool dealloc_port = false;
+	xpc_pipe_t pipe;
+	int r;
+
+	if (!MACH_PORT_VALID(port)) {
+		mach_port_t mhp = mach_host_self();
+		if (MACH_PORT_VALID(mhp)) {
+			if (host_get_special_port(mhp, HOST_LOCAL_NODE, HOST_LAUNCHCTL_PORT, &port) == KERN_SUCCESS) {
+				dealloc_port = true;
+			}
+			mach_port_deallocate(mach_task_self(), mhp);
+		}
+	}
+	if (!MACH_PORT_VALID(port)) {
+		return ENOTCONN;
+	}
+	xpc_dictionary_set_uint64(req, "subsystem", 3);
+	xpc_dictionary_set_uint64(req, "routine", routine);
+	pipe = xpc_pipe_create_from_port(port, 0);
+	if (pipe == NULL) {
+		if (dealloc_port) {
+			mach_port_deallocate(mach_task_self(), port);
+		}
+		return ENOMEM;
+	}
+	r = xpc_pipe_routine(pipe, req, reply_out);
+	xpc_release(pipe);
+	if (dealloc_port) {
+		mach_port_deallocate(mach_task_self(), port);
+	}
+	return r;
+}
+
+static int
+b14_bootstrap_domain(uint64_t type, uint64_t handle, int npaths, char *const paths_argv[])
+{
+	xpc_object_t req = xpc_dictionary_create(NULL, NULL, 0);
+	xpc_object_t paths = xpc_array_create(NULL, 0);
+	xpc_object_t reply = NULL;
+	char resolved[PATH_MAX];
+	int i, r;
+
+	xpc_dictionary_set_uint64(req, "type", type);
+	xpc_dictionary_set_uint64(req, "handle", handle);
+	for (i = 0; i < npaths; i++) {
+		const char *p = realpath(paths_argv[i], resolved);
+		xpc_array_set_string(paths, XPC_ARRAY_APPEND, p ? p : paths_argv[i]);
+	}
+	xpc_dictionary_set_value(req, "paths", paths);
+	xpc_release(paths);
+
+	r = b14_send_xpc(B14_ROUTINE_BOOTSTRAP, req, &reply);
+	xpc_release(req);
+	if (r != 0 || reply == NULL) {
+		fprintf(stderr, "Bootstrap failed: %d: %s\n", r, strerror(r));
+		return 1;
+	}
+	int64_t err = xpc_dictionary_get_int64(reply, "error");
+	xpc_release(reply);
+	if (err != 0) {
+		fprintf(stderr, "Bootstrap failed: %lld: %s\n", (long long)err, strerror((int)err));
+		return 1;
+	}
+	return 0;
+}
+
+static int
+bootout_cmd(int argc, char *const argv[])
+{
+	uint64_t type = 0, handle = 0;
+	const char *svc = NULL;
+	xpc_object_t req, reply = NULL;
+	int r;
+
+	if (argc < 2 || !b14_parse_domain_target(argv[1], &type, &handle, &svc)) {
+		fprintf(stderr, "usage: %s bootout <domain-target>[/<service-name>] [<service-path>]\n", getprogname());
+		return 1;
+	}
+	req = xpc_dictionary_create(NULL, NULL, 0);
+	xpc_dictionary_set_uint64(req, "type", type);
+	xpc_dictionary_set_uint64(req, "handle", handle);
+	if (svc != NULL) {
+		xpc_dictionary_set_string(req, "name", svc);
+	} else if (argc >= 3) {
+		xpc_object_t paths = xpc_array_create(NULL, 0);
+		char resolved[PATH_MAX];
+		for (int i = 2; i < argc; i++) {
+			const char *p = realpath(argv[i], resolved);
+			xpc_array_set_string(paths, XPC_ARRAY_APPEND, p ? p : argv[i]);
+		}
+		xpc_dictionary_set_value(req, "paths", paths);
+		xpc_release(paths);
+	}
+	r = b14_send_xpc(B14_ROUTINE_BOOTOUT, req, &reply);
+	xpc_release(req);
+	if (r != 0 || reply == NULL) {
+		fprintf(stderr, "Boot-out failed: %d: %s\n", r, strerror(r));
+		return 1;
+	}
+	int64_t err = xpc_dictionary_get_int64(reply, "error");
+	xpc_release(reply);
+	if (err != 0) {
+		fprintf(stderr, "Boot-out failed: %lld: %s\n", (long long)err, strerror((int)err));
+		return 1;
+	}
+	return 0;
+}
+
+static int
+print_cmd(int argc, char *const argv[])
+{
+	uint64_t type = 0, handle = 0;
+	const char *svc = NULL;
+	xpc_object_t req, reply = NULL;
+	uint64_t routine;
+	int r;
+
+	if (argc < 2 || !b14_parse_domain_target(argv[1], &type, &handle, &svc)) {
+		fprintf(stderr, "usage: %s print <domain-target>[/<service-name>]\n", getprogname());
+		return 1;
+	}
+	req = xpc_dictionary_create(NULL, NULL, 0);
+	xpc_dictionary_set_uint64(req, "type", type);
+	xpc_dictionary_set_uint64(req, "handle", handle);
+	if (svc != NULL) {
+		xpc_dictionary_set_string(req, "name", svc);
+		routine = B14_ROUTINE_PRINT_SERVICE;
+	} else {
+		routine = B14_ROUTINE_PRINT_DOMAIN;
+	}
+	r = b14_send_xpc(routine, req, &reply);
+	xpc_release(req);
+	if (r != 0 || reply == NULL) {
+		fprintf(stderr, "Print failed: %d: %s\n", r, strerror(r));
+		return 1;
+	}
+	int64_t err = xpc_dictionary_get_int64(reply, "error");
+	if (err != 0) {
+		xpc_release(reply);
+		fprintf(stderr, "Could not find %s \"%s\"\n", svc ? "service" : "domain", argv[1]);
+		return (int)err;
+	}
+	const char *out = xpc_dictionary_get_string(reply, "output");
+	if (out != NULL) {
+		fputs(out, stdout);
+	}
+	xpc_release(reply);
+	return 0;
+}
+
 int
 bootstrap_cmd(int argc, char *const argv[])
 {
+	if (argc >= 3 && argv[1][0] != '-') {
+		uint64_t type = 0, handle = 0;
+		const char *svc = NULL;
+		if (b14_parse_domain_target(argv[1], &type, &handle, &svc) && svc == NULL) {
+			return b14_bootstrap_domain(type, handle, argc - 2, argv + 2);
+		}
+	}
 	char *session = NULL;
 	bool sflag = false;
 	int ch;

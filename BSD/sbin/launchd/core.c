@@ -4147,9 +4147,14 @@ job_dispatch_curious_jobs(job_t j)
 	}
 }
 
+static bool launchd_quiesced = false;
+
 job_t
 job_dispatch(job_t j, bool kickstart)
 {
+	if (launchd_quiesced) {
+		return j;
+	}
 	// Don't dispatch a job if it has no audit session set.
 	syslog(LOG_DEBUG, "dispatching job j=%p kickstart=%d", j, kickstart);
 	#ifdef notyet
@@ -4501,6 +4506,10 @@ jobmgr_callback(void *obj, struct kevent *kev)
 		break;
 	case EVFILT_SIGNAL:
 		switch (kev->ident) {
+		case SIGTSTP:
+			/* Classic BSD reboot(8) quiesce signal: stop spawning new jobs without hijacking reboot(). */
+			launchd_quiesced = true;
+			break;
 		case SIGTERM:			
 			jobmgr_log(jm, LOG_DEBUG, "Got SIGTERM. Shutting down.");
 			return launchd_shutdown();
@@ -5316,6 +5325,7 @@ job_postfork_become_user(job_t j)
 		j->username = strdup("root");
 	}
 
+	bool pw_fallback = false;
 	if (j->username) {
 		if ((pwe = job_getpwnam(j, j->username)) == NULL) {
 			job_log(j, LOG_ERR, "getpwnam(\"%s\") failed", j->username);
@@ -5323,9 +5333,13 @@ job_postfork_become_user(job_t j)
 		}
 	} else if (j->mach_uid) {
 		if ((pwe = getpwuid(j->mach_uid)) == NULL) {
-			job_log(j, LOG_ERR, "getpwuid(\"%u\") failed", j->mach_uid);
-			job_log_pids_with_weird_uids(j);
-			DEBUG_EXIT(ESRCH);
+			/* EdenOS gui/<uid> fallback when /etc/passwd lacks an entry for uid. */
+			pw_fallback = true;
+			desired_uid = j->mach_uid;
+			desired_gid = 20; /* staff */
+			strlcpy(shellpath, "/bin/sh", sizeof(shellpath));
+			snprintf(loginname, sizeof(loginname), "uid%u", (unsigned)j->mach_uid);
+			strlcpy(homedir, "/var/root", sizeof(homedir));
 		}
 	} else {
 		return;
@@ -5338,19 +5352,19 @@ job_postfork_become_user(job_t j)
 	 * their implementation. Since getpw*() returns a [now thread scoped]
 	 * global, we must therefore cache the results before continuing.
 	 */
+	if (!pw_fallback) {
+		desired_uid = pwe->pw_uid;
+		desired_gid = pwe->pw_gid;
 
-	desired_uid = pwe->pw_uid;
-	desired_gid = pwe->pw_gid;
+		strlcpy(shellpath, pwe->pw_shell, sizeof(shellpath));
+		strlcpy(loginname, pwe->pw_name, sizeof(loginname));
+		strlcpy(homedir, pwe->pw_dir, sizeof(homedir));
 
-	strlcpy(shellpath, pwe->pw_shell, sizeof(shellpath));
-	strlcpy(loginname, pwe->pw_name, sizeof(loginname));
-	strlcpy(homedir, pwe->pw_dir, sizeof(homedir));
-
-	if (unlikely(pwe->pw_expire && time(NULL) >= pwe->pw_expire)) {
-		job_log(j, LOG_ERR, "Expired account");
-		DEBUG_EXIT(EXIT_FAILURE);
+		if (unlikely(pwe->pw_expire && time(NULL) >= pwe->pw_expire)) {
+			job_log(j, LOG_ERR, "Expired account");
+			DEBUG_EXIT(EXIT_FAILURE);
+		}
 	}
-
 
 	if (unlikely(j->username && strcmp(j->username, loginname) != 0)) {
 		job_log(j, LOG_WARNING, "Suspicious setup: User \"%s\" maps to user: %s", j->username, loginname);
@@ -5369,8 +5383,10 @@ job_postfork_become_user(job_t j)
 		desired_gid = gre->gr_gid;
 	}
 
-	if (job_assumes_zero_p(j, setlogin(loginname)) == -1) {
-		DEBUG_EXIT(EXIT_FAILURE);
+	if (!pw_fallback) {
+		if (job_assumes_zero_p(j, setlogin(loginname)) == -1) {
+			DEBUG_EXIT(EXIT_FAILURE);
+		}
 	}
 
 	if (job_assumes_zero_p(j, setgid(desired_gid)) == -1) {
@@ -5382,7 +5398,7 @@ job_postfork_become_user(job_t j)
 	 * called after setgid(). See 4616864 for more information.
 	 */
 
-	if (likely(!j->no_init_groups)) {
+	if (likely(!j->no_init_groups && !pw_fallback)) {
 #if 1
 		if (job_assumes_zero_p(j, initgroups(loginname, desired_gid)) == -1) {
 			DEBUG_EXIT(EXIT_FAILURE);
@@ -7213,6 +7229,7 @@ jobmgr_new(jobmgr_t jm, mach_port_t requestorport, mach_port_t transfer_port, bo
 
 	if (!jm) {
 		syslog(LOG_ERR, "kevent_modding");
+		(void)jobmgr_assumes_zero_p(jmr, kevent_mod(SIGTSTP, EVFILT_SIGNAL, EV_ADD, 0, 0, jmr));
 		(void)jobmgr_assumes_zero_p(jmr, kevent_mod(SIGTERM, EVFILT_SIGNAL, EV_ADD, 0, 0, jmr));
 		(void)jobmgr_assumes_zero_p(jmr, kevent_mod(SIGUSR1, EVFILT_SIGNAL, EV_ADD, 0, 0, jmr));
 		(void)jobmgr_assumes_zero_p(jmr, kevent_mod(SIGUSR2, EVFILT_SIGNAL, EV_ADD, 0, 0, jmr));
@@ -12448,6 +12465,17 @@ jobmgr_b14_print_domain(jobmgr_t jm, const char *name, uint64_t type,
 	off = b14_text_append(buf, cap, off, "\thandle = %llu\n", (unsigned long long)handle);
 	off = b14_text_append(buf, cap, off, "\tactive count = %u\n", active);
 	off = b14_text_append(buf, cap, off, "\tservice count = %u\n", services);
+	if (jm != NULL && services > 0) {
+		off = b14_text_append(buf, cap, off, "\tservices = {\n");
+		LIST_FOREACH(j, &jm->jobs, sle) {
+			if (j->p > 0) {
+				off = b14_text_append(buf, cap, off, "\t\t%d\t%s\n", (int)j->p, j->label);
+			} else {
+				off = b14_text_append(buf, cap, off, "\t\t-\t%s\n", j->label);
+			}
+		}
+		off = b14_text_append(buf, cap, off, "\t}\n");
+	}
 	off = b14_text_append(buf, cap, off, "}\n");
 	return off;
 }
@@ -12551,4 +12579,204 @@ jobmgr_b14_list(jobmgr_t jm, const char *name, xpc_object_t reply)
 		xpc_release(services);
 	}
 	xpc_dictionary_set_int64(reply, "error", 0);
+}
+
+/* P7-T6: Per-user gui/<uid> domain lifecycle (bootstrap / print / bootout). */
+static uint64_t
+b14_monotonic_ms(void)
+{
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+		return 0;
+	}
+	return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
+jobmgr_t
+jobmgr_b14_find_gui_domain(uid_t uid, bool create)
+{
+	char domname[64];
+	jobmgr_t jmi;
+
+	if (root_jobmgr == NULL) {
+		return NULL;
+	}
+	snprintf(domname, sizeof(domname), "gui/%u", (unsigned)uid);
+	SLIST_FOREACH(jmi, &root_jobmgr->submgrs, sle) {
+		if (jmi->shortdesc != NULL && strcmp(jmi->shortdesc, "gui") == 0 && jmi->req_euid == uid) {
+			return jmi;
+		}
+		if (strcmp(jmi->name_init, domname) == 0) {
+			return jmi;
+		}
+	}
+	if (!create) {
+		return NULL;
+	}
+	mach_port_t req_port = root_jobmgr->jm_port;
+	if (launchd_mport_make_send(req_port) != KERN_SUCCESS) {
+		return NULL;
+	}
+	jmi = jobmgr_new(root_jobmgr, req_port, MACH_PORT_NULL, false, domname, true, MACH_PORT_NULL);
+	if (jmi != NULL) {
+		jmi->shortdesc = "gui";
+		jmi->req_euid = uid;
+		jmi->req_egid = (gid_t)-1;
+	}
+	return jmi;
+}
+
+job_t
+job_import_in_domain(jobmgr_t jm, launch_data_t pload, uid_t uid)
+{
+	job_t j = jobmgr_import2(jm ? jm : root_jobmgr, pload);
+	if (unlikely(j == NULL)) {
+		return NULL;
+	}
+	if (uid != 0 && j->username == NULL && j->mach_uid == 0) {
+		j->mach_uid = uid;
+	}
+	job_dispatch_curious_jobs(j);
+	return job_dispatch(j, false);
+}
+
+static void
+b14_reap_job_pid(job_t j, int status)
+{
+	if (j == NULL || j->p <= 0) {
+		return;
+	}
+	(void)kevent_mod(j->p, EVFILT_PROC, EV_DELETE, 0, 0, NULL);
+	(void)kevent_mod((uintptr_t)&j->exit_timeout, EVFILT_TIMER, EV_DELETE, 0, 0, NULL);
+	j->last_exit_status = status;
+	j->p = 0;
+	j->sent_sigkill = false;
+	j->stopped = true;
+}
+
+static void
+b14_teardown_jobs_sync(job_t *jobs, size_t count)
+{
+	uint64_t deadline;
+	size_t i, remaining;
+
+	if (count == 0) {
+		return;
+	}
+
+	/* Phase 1: send SIGTERM to every running job and its process group. */
+	remaining = 0;
+	for (i = 0; i < count; i++) {
+		job_t j = jobs[i];
+		if (j == NULL) {
+			continue;
+		}
+		j->removal_pending = true;
+		j->stopped = true;
+		(void)kevent_mod((uintptr_t)&j->exit_timeout, EVFILT_TIMER, EV_DELETE, 0, 0, NULL);
+		if (j->p > 1) {
+			(void)kill(-j->p, SIGTERM);
+			(void)kill(j->p, SIGTERM);
+			remaining++;
+		}
+	}
+
+	/* Phase 2: poll/wait up to a bounded grace window (350 ms <= 500 ms), reaping cleanly. */
+	deadline = b14_monotonic_ms() + 350ULL;
+	while (remaining > 0) {
+		remaining = 0;
+		for (i = 0; i < count; i++) {
+			job_t j = jobs[i];
+			int status = 0;
+			pid_t wp;
+			if (j == NULL || j->p <= 1) {
+				continue;
+			}
+			wp = waitpid(j->p, &status, WNOHANG);
+			if (wp == j->p || (wp == -1 && errno == ECHILD)) {
+				b14_reap_job_pid(j, wp == j->p ? status : 0);
+			} else {
+				remaining++;
+			}
+		}
+		if (remaining == 0 || b14_monotonic_ms() >= deadline) {
+			break;
+		}
+		usleep(15000); /* 15 ms */
+	}
+
+	/* Phase 3: SIGKILL any stubborn stragglers and reap until 0 zombies remain. */
+	if (remaining > 0) {
+		for (i = 0; i < count; i++) {
+			job_t j = jobs[i];
+			if (j != NULL && j->p > 1) {
+				(void)kill(-j->p, SIGKILL);
+				(void)kill(j->p, SIGKILL);
+			}
+		}
+		uint64_t kill_deadline = b14_monotonic_ms() + 500ULL;
+		while (remaining > 0) {
+			remaining = 0;
+			for (i = 0; i < count; i++) {
+				job_t j = jobs[i];
+				int status = 0;
+				pid_t wp;
+				if (j == NULL || j->p <= 1) {
+					continue;
+				}
+				wp = waitpid(j->p, &status, WNOHANG);
+				if (wp == j->p || (wp == -1 && errno == ECHILD)) {
+					b14_reap_job_pid(j, wp == j->p ? status : 0);
+				} else {
+					remaining++;
+				}
+			}
+			if (remaining == 0 || b14_monotonic_ms() >= kill_deadline) {
+				break;
+			}
+			usleep(5000); /* 5 ms */
+		}
+	}
+}
+
+int
+jobmgr_b14_bootout_job(jobmgr_t jm, job_t j)
+{
+	(void)jm;
+	if (j == NULL) {
+		return 113;
+	}
+	job_t arr[1] = { j };
+	b14_teardown_jobs_sync(arr, 1);
+	job_remove(j);
+	return 0;
+}
+
+int
+jobmgr_b14_bootout_gui_domain(uid_t uid)
+{
+	jobmgr_t jm = jobmgr_b14_find_gui_domain(uid, false);
+	job_t j;
+	size_t count = 0, idx = 0;
+	job_t *jobs = NULL;
+
+	if (jm == NULL) {
+		return ESRCH;
+	}
+	LIST_FOREACH(j, &jm->jobs, sle) {
+		count++;
+	}
+	if (count > 0) {
+		jobs = calloc(count, sizeof(job_t));
+		if (jobs != NULL) {
+			LIST_FOREACH(j, &jm->jobs, sle) {
+				jobs[idx++] = j;
+			}
+			b14_teardown_jobs_sync(jobs, idx);
+			free(jobs);
+		}
+	}
+	/* Removes all remaining job records, closes jm->jm_port, releases req_port, frees jm. */
+	jobmgr_remove(jm);
+	return 0;
 }
