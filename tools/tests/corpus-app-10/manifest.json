@@ -1,0 +1,106 @@
+{
+  "corpus": "CORPUS-APP-10",
+  "gate": "W-real-app-corpus",
+  "apps": [
+    {
+      "id": "01-alacritty",
+      "app_name": "Alacritty.app",
+      "executable": "alacritty",
+      "bundle_id": "org.alacritty",
+      "taxonomy": "Upstream universal Rust/winit/OpenGL macOS GUI .app (v0.17.0)",
+      "source_kind": "upstream_universal",
+      "args": ["--version"],
+      "parity_mode": "exact"
+    },
+    {
+      "id": "02-nib-autolayout",
+      "app_name": "CorpusNibApp.app",
+      "executable": "CorpusNibApp",
+      "bundle_id": "org.edenos.CorpusNibApp",
+      "taxonomy": "ObjC AppKit + .storyboardc/.nib + Auto Layout + Menu Bar + NSPasteboard",
+      "source_kind": "stock_sdk_objc",
+      "args": [],
+      "parity_mode": "exact"
+    },
+    {
+      "id": "03-doc-calayer",
+      "app_name": "CorpusDocLayerApp.app",
+      "executable": "CorpusDocLayerApp",
+      "bundle_id": "org.edenos.CorpusDocLayerApp",
+      "taxonomy": "ObjC NSDocument-style multi-window + CALayer + CABasicAnimation",
+      "source_kind": "stock_sdk_objc",
+      "args": [],
+      "parity_mode": "exact"
+    },
+    {
+      "id": "04-swift6-cocoa",
+      "app_name": "CorpusSwiftApp.app",
+      "executable": "CorpusSwiftApp",
+      "bundle_id": "org.edenos.CorpusSwiftApp",
+      "taxonomy": "Swift 6.2 Cocoa GUI .app (AppKit + Foundation + Codable + Actor)",
+      "source_kind": "stock_sdk_swift",
+      "args": [],
+      "parity_mode": "exact"
+    },
+    {
+      "id": "05-metal-compute",
+      "app_name": "CorpusMetalApp.app",
+      "executable": "CorpusMetalApp",
+      "bundle_id": "org.edenos.CorpusMetalApp",
+      "taxonomy": "C/ObjC Metal 3D render + MSL compute kernel + CRC parity",
+      "source_kind": "stock_sdk_objc",
+      "args": [],
+      "parity_mode": "exact"
+    },
+    {
+      "id": "06-opengl-fbo",
+      "app_name": "CorpusOpenGLApp.app",
+      "executable": "CorpusOpenGLApp",
+      "bundle_id": "org.edenos.CorpusOpenGLApp",
+      "taxonomy": "C/ObjC OpenGL 3.3 Core Profile CGL FBO depth-test + CRC parity",
+      "source_kind": "stock_sdk_objc",
+      "args": [],
+      "parity_mode": "exact"
+    },
+    {
+      "id": "07-graphics-imageio",
+      "app_name": "CorpusGraphicsApp.app",
+      "executable": "CorpusGraphicsApp",
+      "bundle_id": "org.edenos.CorpusGraphicsApp",
+      "taxonomy": "CoreText + ImageIO PNG encode/decode + CoreGraphics",
+      "source_kind": "stock_sdk_objc",
+      "args": [],
+      "parity_mode": "exact"
+    },
+    {
+      "id": "08-audio-media",
+      "app_name": "CorpusMediaApp.app",
+      "executable": "CorpusMediaApp",
+      "bundle_id": "org.edenos.CorpusMediaApp",
+      "taxonomy": "CoreAudio + AudioToolbox AudioQueue + CoreMedia CMBlockBuffer",
+      "source_kind": "stock_sdk_c",
+      "args": [],
+      "parity_mode": "exact"
+    },
+    {
+      "id": "09-dmg-netsec",
+      "app_name": "CorpusNetSecApp.app",
+      "executable": "CorpusNetSecApp",
+      "bundle_id": "org.edenos.CorpusNetSecApp",
+      "taxonomy": "Networking/Security/CFNetwork/CFPreferences unpacked from UDZO .dmg via /usr/bin/dmg",
+      "source_kind": "stock_sdk_dmg",
+      "args": [],
+      "parity_mode": "exact"
+    },
+    {
+      "id": "10-pkg-cocoa",
+      "app_name": "CorpusPkgApp.app",
+      "executable": "CorpusPkgApp",
+      "bundle_id": "org.edenos.CorpusPkgApp",
+      "taxonomy": "Cocoa + LaunchServices unpacked from Apple .pkg via /usr/bin/pkgutil",
+      "source_kind": "stock_sdk_pkg",
+      "args": [],
+      "parity_mode": "exact"
+    }
+  ]
+}

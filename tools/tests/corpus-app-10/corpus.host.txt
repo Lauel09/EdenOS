@@ -1,0 +1,10 @@
+CORPUS-APP10 01-alacritty PASS ls=1 output=alacritty 0.17.0 (94e7c88)
+CORPUS-APP10 02-nib-autolayout PASS ls=1 APP_RESULT 02-nib-autolayout sb=1 al=1 btn=1 menu=1 pb=1
+CORPUS-APP10 03-doc-calayer PASS ls=1 APP_RESULT 03-doc-calayer wins=2 titles=1 layers=1 anim=1
+CORPUS-APP10 04-swift6-cocoa PASS ls=1 APP_RESULT 04-swift6-cocoa appkit=1 codable=1 actor=1 bundle=1 sum=31
+CORPUS-APP10 05-metal-compute PASS ls=1 APP_RESULT 05-metal-compute render=1 match=256/256 compute_crc=0x52c4af8a
+CORPUS-APP10 06-opengl-fbo PASS ls=1 APP_RESULT 06-opengl-fbo depth=1 fbo_crc=0x84323b42
+CORPUS-APP10 07-graphics-imageio PASS ls=1 APP_RESULT 07-graphics-imageio font=1 png=1 dec=1 rt=1 px=1
+CORPUS-APP10 08-audio-media PASS ls=1 APP_RESULT 08-audio-media ca=1 aq=1 cm=1 cm_crc=0xe54b6a9b
+CORPUS-APP10 09-dmg-netsec PASS ls=1 APP_RESULT 09-dmg-netsec sec=1 pref=1 http=1 url=1 bundle=1 http_crc=0xc4b40f42
+CORPUS-APP10 10-pkg-cocoa PASS ls=1 APP_RESULT 10-pkg-cocoa bundle=1 res=1 ls=1 win=1
