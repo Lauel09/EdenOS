@@ -16,8 +16,13 @@ LDADD = -lSystem -lpthread -framework CoreFoundation -framework IOSurface \
 all: to-sysroot
 
 to-sysroot: ${PROG}
-	mkdir -p ${SYSROOT_DIR}/usr/local/bin ${SYSROOT_DIR}/System/Library/LaunchDaemons
-	cp -f ${PROG} ${SYSROOT_DIR}/usr/local/bin/
+	mkdir -p ${SYSROOT_DIR}/System/Library/CoreServices \
+		${SYSROOT_DIR}/usr/local/bin \
+		${SYSROOT_DIR}/System/Library/LaunchDaemons
+	cp -f ${PROG} ${SYSROOT_DIR}/System/Library/CoreServices/loginwindow
+	chmod 0755 ${SYSROOT_DIR}/System/Library/CoreServices/loginwindow
+	cp -f ${PROG} ${SYSROOT_DIR}/usr/local/bin/loginwindow
+	chmod 0755 ${SYSROOT_DIR}/usr/local/bin/loginwindow
 	cp -f ${.CURDIR}/com.apple.loginwindow.plist ${SYSROOT_DIR}/System/Library/LaunchDaemons/
 
 .include <bsd.prog.mk>

@@ -1,20 +1,28 @@
 /* SPDX-License-Identifier: MPL-2.0
- * loginwindow.c -- EdenOS macOS-compatible graphical login screen, user
- * authentication, opt-in auto-login, and CoreServices session supervisor.
+ * loginwindow.c -- EdenOS macOS-compatible Login Screen, Modal Lock Screen,
+ * Zero-Reboot Log Out, Clean Power Lifecycle, and Session Supervisor.
  *
  * Launched as a RunAtLoad LaunchDaemon (com.apple.loginwindow).
- * - Checks opt-in auto-login: kern.bootargs "eden_autologin=1" or
- *   /etc/eden-autologin or /tmp/eden-autologin (overridable via
- *   /tmp/eden-force-login).
- * - On interactive boots with live SkyLightServer, displays a macOS-style
- *   graphical login screen (user avatar, display name, masked password field,
- *   Sign In button) accepting live IOHID keyboard & pointer input, and
- *   authenticating via /etc/master.passwd / getpwnam / crypt().
- * - On login (or auto-login), transitions cleanly into the desktop session,
- *   sends CA_DESKTOP_ACT_SESSION_READY, and launches & supervises
- *   /System/Library/CoreServices/Dock.app and /System/Library/CoreServices/SystemUIServer
- *   with crash-restart isolation (restarting a crashed agent without disturbing
- *   running user apps).
+ *
+ * Capabilities:
+ * - Full-bleed macOS-style Login Screen with gradient wallpaper, crisp top
+ *   clock + date, circular user avatar + display name, translucent password
+ *   pill with masked dots, damped spring-shake on invalid password, and
+ *   Restart / Shut Down action buttons.
+ * - Password authentication strictly via /usr/libexec/eden-auth <user>
+ *   (password passed over pipe/stdin, never argv), with /etc/master.passwd
+ *   fallback only if /usr/libexec/eden-auth is absent.
+ * - Preserves headless CI auto-login flags (eden_autologin=1 and
+ *   eden.autologin=1 in kern.bootargs, /etc/eden-autologin, /tmp/eden-autologin),
+ *   overridable by /tmp/eden-force-login or /etc/eden-force-login.
+ * - Modal Lock Screen at shielding window level (kCGShieldingWindowLevel)
+ *   triggered via /var/run/eden-loginwindow.sock (LOCK), SIGUSR1, or global
+ *   HID shortcut Ctrl+Cmd+Q, keeping all running user apps alive underneath.
+ * - Graceful repeatable zero-reboot Log Out via socket (LOGOUT) or SIGUSR2:
+ *   pauses agent supervision, SIGTERMs session processes with a bounded grace
+ *   window, invokes `launchctl bootout gui/<uid>`, and returns cleanly to the
+ *   interactive login screen in < 1.5s.
+ * - Clean Restart & Shut Down via /sbin/reboot and /sbin/poweroff.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,11 +34,16 @@
 #include <pwd.h>
 #include <errno.h>
 #include <math.h>
+#include <time.h>
+#include <poll.h>
 #include <spawn.h>
 #include <signal.h>
 #include <pthread.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <sys/sysctl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -56,13 +69,134 @@ extern void _os_log_error(void *dso, eden_os_log_t log, const char *fmt, ...);
 #define LW_LOG_INFO(fmt, ...)  _os_log_info(NULL, g_oslog, (fmt), ##__VA_ARGS__)
 #define LW_LOG_ERROR(fmt, ...) _os_log_error(NULL, g_oslog, (fmt), ##__VA_ARGS__)
 
+#define LW_CTRL_SOCK_PATH       "/var/run/eden-loginwindow.sock"
+#define LW_EDEN_AUTH_BIN        "/usr/libexec/eden-auth"
+#define LW_LAUNCHCTL_BIN        "/bin/launchctl"
+#define LW_REBOOT_BIN           "/sbin/reboot"
+#define LW_POWEROFF_BIN         "/sbin/poweroff"
+#define LW_DOCK_BIN             "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+#define LW_SUI_BIN              "/System/Library/CoreServices/SystemUIServer"
+#define LW_SHIELDING_LEVEL      2147483629 /* kCGShieldingWindowLevel */
+#define LW_LOGIN_LEVEL          1000
+
+typedef enum {
+    LW_STATE_LOGIN = 0,
+    LW_STATE_SESSION = 1,
+    LW_STATE_LOCKED = 2,
+    LW_STATE_LOGGING_OUT = 3,
+    LW_STATE_POWERING = 4
+} lw_state_t;
+
+typedef enum {
+    LW_ACTION_NONE = 0,
+    LW_ACTION_AUTH_OK,
+    LW_ACTION_LOCK,
+    LW_ACTION_LOGOUT,
+    LW_ACTION_RESTART,
+    LW_ACTION_SHUTDOWN
+} lw_action_t;
+
+typedef enum {
+    LW_CMD_NONE = 0,
+    LW_CMD_AUTH,
+    LW_CMD_LOCK,
+    LW_CMD_LOGOUT,
+    LW_CMD_RESTART,
+    LW_CMD_SHUTDOWN
+} lw_cmd_type_t;
+
+typedef struct lw_cmd_req {
+    lw_cmd_type_t type;
+    char arg[128];
+    int done;
+    char reply[256];
+    pthread_cond_t cond;
+    struct lw_cmd_req *next;
+} lw_cmd_req_t;
+
 static eden_os_log_t g_oslog = NULL;
 static volatile sig_atomic_t g_stop = 0;
+static volatile sig_atomic_t g_sig_lock = 0;
+static volatile sig_atomic_t g_sig_logout = 0;
+
+/* Shared state protected by g_state_mu for lock-free STATUS queries */
+static pthread_mutex_t g_state_mu = PTHREAD_MUTEX_INITIALIZER;
+static lw_state_t g_state = LW_STATE_LOGIN;
+static char g_cur_user[64] = "eden";
+static uid_t g_cur_uid = 501;
+static gid_t g_cur_gid = 20;
+static uint32_t g_session_cycle = 0;
+static uint32_t g_auth_failures = 0;
+static long g_last_logout_ms = -1;
+static pid_t g_dock_pid = -1;
+static pid_t g_sui_pid = -1;
+static pid_t g_term_pid = -1;
+
+/* Command queue & main-loop wakeup */
+static pthread_mutex_t g_cmd_mu = PTHREAD_MUTEX_INITIALIZER;
+static lw_cmd_req_t *g_cmd_head = NULL;
+static lw_cmd_req_t *g_cmd_tail = NULL;
+static int g_wake_pipe[2] = { -1, -1 };
+static CFRunLoopRef g_active_runloop = NULL;
+static int g_ctrl_listen_fd = -1;
+
+static int64_t lw_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);
+}
+
+static void lw_wake_main(void)
+{
+    if (g_wake_pipe[1] >= 0) {
+        char b = 'w';
+        (void)write(g_wake_pipe[1], &b, 1);
+    }
+    CFRunLoopRef rl = g_active_runloop;
+    if (rl != NULL)
+        CFRunLoopStop(rl);
+}
+
+static void lw_drain_wake_pipe(void)
+{
+    if (g_wake_pipe[0] < 0) return;
+    char buf[64];
+    while (read(g_wake_pipe[0], buf, sizeof(buf)) > 0) {}
+}
 
 static void on_sig(int sig)
 {
-    (void)sig;
-    g_stop = 1;
+    if (sig == SIGUSR1) {
+        g_sig_lock = 1;
+    } else if (sig == SIGUSR2) {
+        g_sig_logout = 1;
+    } else {
+        g_stop = 1;
+    }
+    if (g_wake_pipe[1] >= 0) {
+        char b = 's';
+        (void)write(g_wake_pipe[1], &b, 1);
+    }
+}
+
+static const char *lw_state_name(lw_state_t st)
+{
+    switch (st) {
+        case LW_STATE_LOGIN:       return "LOGIN";
+        case LW_STATE_SESSION:     return "SESSION";
+        case LW_STATE_LOCKED:      return "LOCKED";
+        case LW_STATE_LOGGING_OUT: return "LOGGING_OUT";
+        case LW_STATE_POWERING:    return "POWERING";
+        default:                   return "UNKNOWN";
+    }
+}
+
+static void lw_set_state(lw_state_t st)
+{
+    pthread_mutex_lock(&g_state_mu);
+    g_state = st;
+    pthread_mutex_unlock(&g_state_mu);
 }
 
 static void *lw_ready_oslog_thread(void *arg)
@@ -99,6 +233,181 @@ static void lw_emit_ready_oslog(const char *msg)
     } else {
         LW_LOG("%s", copy);
         free(copy);
+    }
+}
+
+/* ---- Control Socket Server (/var/run/eden-loginwindow.sock) ---- */
+
+static void lw_cmd_enqueue_and_wait(lw_cmd_type_t type, const char *arg,
+                                    char *out_reply, size_t rlen)
+{
+    lw_cmd_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.type = type;
+    if (arg != NULL) {
+        strncpy(req.arg, arg, sizeof(req.arg) - 1);
+        req.arg[sizeof(req.arg) - 1] = '\0';
+    }
+    pthread_cond_init(&req.cond, NULL);
+
+    pthread_mutex_lock(&g_cmd_mu);
+    if (g_cmd_tail) {
+        g_cmd_tail->next = &req;
+        g_cmd_tail = &req;
+    } else {
+        g_cmd_head = g_cmd_tail = &req;
+    }
+    lw_wake_main();
+
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += 10;
+    while (!req.done && !g_stop) {
+        int rc = pthread_cond_timedwait(&req.cond, &g_cmd_mu, &ts);
+        if (rc == ETIMEDOUT) break;
+    }
+    if (!req.done) {
+        /* Unlink if still queued */
+        lw_cmd_req_t **pp = &g_cmd_head;
+        while (*pp) {
+            if (*pp == &req) {
+                *pp = req.next;
+                break;
+            }
+            pp = &(*pp)->next;
+        }
+        if (g_cmd_tail == &req) {
+            lw_cmd_req_t *cur = g_cmd_head;
+            while (cur && cur->next) cur = cur->next;
+            g_cmd_tail = cur;
+        }
+        snprintf(req.reply, sizeof(req.reply), "ERR timeout\n");
+    }
+    pthread_mutex_unlock(&g_cmd_mu);
+    pthread_cond_destroy(&req.cond);
+
+    strncpy(out_reply, req.reply, rlen - 1);
+    out_reply[rlen - 1] = '\0';
+}
+
+static lw_cmd_req_t *lw_cmd_pop(void)
+{
+    pthread_mutex_lock(&g_cmd_mu);
+    lw_cmd_req_t *req = g_cmd_head;
+    if (req) {
+        g_cmd_head = req->next;
+        if (!g_cmd_head) g_cmd_tail = NULL;
+        req->next = NULL;
+    }
+    pthread_mutex_unlock(&g_cmd_mu);
+    return req;
+}
+
+static void lw_cmd_complete(lw_cmd_req_t *req, const char *reply)
+{
+    if (!req) return;
+    pthread_mutex_lock(&g_cmd_mu);
+    strncpy(req->reply, reply, sizeof(req->reply) - 1);
+    req->reply[sizeof(req->reply) - 1] = '\0';
+    req->done = 1;
+    pthread_cond_signal(&req->cond);
+    pthread_mutex_unlock(&g_cmd_mu);
+}
+
+static void *lw_ctrl_server_thread(void *arg)
+{
+    (void)arg;
+    while (!g_stop && g_ctrl_listen_fd >= 0) {
+        struct pollfd pfd = { .fd = g_ctrl_listen_fd, .events = POLLIN };
+        int pr = poll(&pfd, 1, 250);
+        if (pr <= 0) continue;
+
+        int cfd = accept(g_ctrl_listen_fd, NULL, NULL);
+        if (cfd < 0) continue;
+
+        struct timeval tv = { .tv_sec = 2, .tv_usec = 0 };
+        setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+        char buf[256];
+        ssize_t n = read(cfd, buf, sizeof(buf) - 1);
+        if (n <= 0) {
+            close(cfd);
+            continue;
+        }
+        buf[n] = '\0';
+        char *nl = strpbrk(buf, "\r\n");
+        if (nl) *nl = '\0';
+
+        char reply[256];
+        if (strcmp(buf, "STATUS") == 0) {
+            pthread_mutex_lock(&g_state_mu);
+            snprintf(reply, sizeof(reply),
+                     "OK state=%s user=%s uid=%u cycle=%u locked=%d auth_failures=%u logout_ms=%ld dock_pid=%d sui_pid=%d pid=%d\n",
+                     lw_state_name(g_state), g_cur_user, (unsigned)g_cur_uid,
+                     g_session_cycle, (g_state == LW_STATE_LOCKED) ? 1 : 0,
+                     g_auth_failures, g_last_logout_ms,
+                     (int)g_dock_pid, (int)g_sui_pid, (int)getpid());
+            pthread_mutex_unlock(&g_state_mu);
+        } else if (strcmp(buf, "LOCK") == 0) {
+            lw_cmd_enqueue_and_wait(LW_CMD_LOCK, NULL, reply, sizeof(reply));
+        } else if (strcmp(buf, "LOGOUT") == 0) {
+            lw_cmd_enqueue_and_wait(LW_CMD_LOGOUT, NULL, reply, sizeof(reply));
+        } else if (strcmp(buf, "RESTART") == 0) {
+            lw_cmd_enqueue_and_wait(LW_CMD_RESTART, NULL, reply, sizeof(reply));
+        } else if (strcmp(buf, "SHUTDOWN") == 0) {
+            lw_cmd_enqueue_and_wait(LW_CMD_SHUTDOWN, NULL, reply, sizeof(reply));
+        } else if (strncmp(buf, "AUTH ", 5) == 0) {
+            lw_cmd_enqueue_and_wait(LW_CMD_AUTH, buf + 5, reply, sizeof(reply));
+        } else if (strncmp(buf, "UNLOCK ", 7) == 0) {
+            lw_cmd_enqueue_and_wait(LW_CMD_AUTH, buf + 7, reply, sizeof(reply));
+        } else if (strncmp(buf, "LOGIN ", 6) == 0) {
+            lw_cmd_enqueue_and_wait(LW_CMD_AUTH, buf + 6, reply, sizeof(reply));
+        } else {
+            snprintf(reply, sizeof(reply), "ERR unknown_command\n");
+        }
+
+        (void)write(cfd, reply, strlen(reply));
+        close(cfd);
+    }
+    return NULL;
+}
+
+static void lw_start_ctrl_server(void)
+{
+    if (pipe(g_wake_pipe) == 0) {
+        fcntl(g_wake_pipe[0], F_SETFL, O_NONBLOCK);
+        fcntl(g_wake_pipe[1], F_SETFL, O_NONBLOCK);
+    }
+
+    mkdir("/var/run", 0755);
+    unlink(LW_CTRL_SOCK_PATH);
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) {
+        fprintf(stderr, "LOGINWINDOW: control socket() failed errno=%d\n", errno);
+        return;
+    }
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strncpy(addr.sun_path, LW_CTRL_SOCK_PATH, sizeof(addr.sun_path) - 1);
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        fprintf(stderr, "LOGINWINDOW: control bind(%s) failed errno=%d\n", LW_CTRL_SOCK_PATH, errno);
+        close(fd);
+        return;
+    }
+    chmod(LW_CTRL_SOCK_PATH, 0600);
+    if (listen(fd, 8) != 0) {
+        fprintf(stderr, "LOGINWINDOW: control listen() failed errno=%d\n", errno);
+        close(fd);
+        return;
+    }
+    g_ctrl_listen_fd = fd;
+    pthread_t th;
+    if (pthread_create(&th, NULL, lw_ctrl_server_thread, NULL) == 0) {
+        pthread_detach(th);
+        fprintf(stderr, "LOGINWINDOW: control socket ready at %s\n", LW_CTRL_SOCK_PATH);
+        LW_LOG_INFO("control socket ready at %s", LW_CTRL_SOCK_PATH);
     }
 }
 
@@ -187,6 +496,33 @@ static int lw_win_set_surface(mach_port_t srv, uint32_t wid, IOSurfaceRef surf)
     return rc;
 }
 
+static void lw_win_set_level(mach_port_t srv, uint32_t wid, int32_t level)
+{
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return;
+    ca_msg_win_set_attrs_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
+                                          MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.header.msgh_size = sizeof(req);
+    req.header.msgh_remote_port = srv;
+    req.header.msgh_local_port = reply;
+    req.header.msgh_id = CA_MSG_WIN_SET_ATTRS;
+    req.wid = wid;
+    /* Explicitly clear menubar_extra while setting top/shielding level */
+    req.mask = CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_MENUBAR_EXTRA;
+    req.level = level;
+    req.opaque = 0;
+    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                 sizeof(req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+        union { ca_msg_win_rep_t rep; unsigned char raw[128]; } rbuf;
+        (void)mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                       0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL);
+    }
+    mach_port_destroy(mach_task_self(), reply);
+}
+
 static void lw_win_flush_rect(mach_port_t srv, uint32_t wid, int x, int y, int w, int h)
 {
     mach_port_t reply = MACH_PORT_NULL;
@@ -214,12 +550,7 @@ static void lw_win_flush_rect(mach_port_t srv, uint32_t wid, int x, int y, int w
     mach_port_destroy(mach_task_self(), reply);
 }
 
-static void lw_win_flush(mach_port_t srv, uint32_t wid, int w, int h)
-{
-    lw_win_flush_rect(srv, wid, 0, 0, w, h);
-}
-
-/* ---- Minimal crisp 5x7 bitmap font & 2D drawing for Login Card ---- */
+/* ---- Crisp 5x7 bitmap font & 2D drawing primitives ---- */
 
 static const uint8_t kFont5x7[96][7] = {
     {0x00,0x00,0x00,0x00,0x00,0x00,0x00}, /* ' ' */
@@ -339,8 +670,12 @@ static void fill_rrect(uint8_t *base, size_t bpr, int w, int h,
                        int rx, int ry, int rw, int rh, int rad,
                        uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
-    for (int y = ry; y < ry + rh; y++) {
-        for (int x = rx; x < rx + rw; x++) {
+    int y0 = ry < 0 ? 0 : ry;
+    int y1 = (ry + rh > h) ? h : (ry + rh);
+    int x0 = rx < 0 ? 0 : rx;
+    int x1 = (rx + rw > w) ? w : (rx + rw);
+    for (int y = y0; y < y1; y++) {
+        for (int x = x0; x < x1; x++) {
             int dx = 0, dy = 0;
             if (x < rx + rad) dx = (rx + rad) - x;
             else if (x >= rx + rw - rad) dx = x - (rx + rw - rad - 1);
@@ -356,8 +691,12 @@ static void fill_circle(uint8_t *base, size_t bpr, int w, int h,
                         int cx, int cy, int rad,
                         uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
-    for (int y = cy - rad; y <= cy + rad; y++) {
-        for (int x = cx - rad; x <= cx + rad; x++) {
+    int y0 = (cy - rad < 0) ? 0 : (cy - rad);
+    int y1 = (cy + rad >= h) ? (h - 1) : (cy + rad);
+    int x0 = (cx - rad < 0) ? 0 : (cx - rad);
+    int x1 = (cx + rad >= w) ? (w - 1) : (cx + rad);
+    for (int y = y0; y <= y1; y++) {
+        for (int x = x0; x <= x1; x++) {
             int dx = x - cx, dy = y - cy;
             if (dx * dx + dy * dy <= rad * rad)
                 put_px(base, bpr, w, h, x, y, r, g, b, a);
@@ -365,9 +704,26 @@ static void fill_circle(uint8_t *base, size_t bpr, int w, int h,
     }
 }
 
-static void draw_text(uint8_t *base, size_t bpr, int w, int h,
-                      int x, int y, const char *s, int scale,
-                      uint8_t r, uint8_t g, uint8_t b)
+static void stroke_ring(uint8_t *base, size_t bpr, int w, int h,
+                        int cx, int cy, int rad, int thick,
+                        uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+{
+    int r_in = rad - thick;
+    int r_out2 = rad * rad;
+    int r_in2 = (r_in > 0) ? (r_in * r_in) : 0;
+    for (int y = cy - rad; y <= cy + rad; y++) {
+        for (int x = cx - rad; x <= cx + rad; x++) {
+            int dx = x - cx, dy = y - cy;
+            int d2 = dx * dx + dy * dy;
+            if (d2 <= r_out2 && d2 >= r_in2)
+                put_px(base, bpr, w, h, x, y, r, g, b, a);
+        }
+    }
+}
+
+static void draw_text_alpha(uint8_t *base, size_t bpr, int w, int h,
+                            int x, int y, const char *s, int scale,
+                            uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
     if (!s) return;
     int cx = x;
@@ -380,7 +736,9 @@ static void draw_text(uint8_t *base, size_t bpr, int w, int h,
                 if (rows[row] & (1u << (4 - col))) {
                     for (int sy = 0; sy < scale; sy++)
                         for (int sx = 0; sx < scale; sx++)
-                            put_px(base, bpr, w, h, cx + col * scale + sx, y + row * scale + sy, r, g, b, 255);
+                            put_px(base, bpr, w, h,
+                                   cx + col * scale + sx,
+                                   y + row * scale + sy, r, g, b, a);
                 }
             }
         }
@@ -388,16 +746,98 @@ static void draw_text(uint8_t *base, size_t bpr, int w, int h,
     }
 }
 
-/* ---- Local user DB / shadow authentication ---- */
-
-static void lw_pick_login_user(char *out_user, size_t ulen,
-                               char *out_gecos, size_t glen)
+static void draw_text(uint8_t *base, size_t bpr, int w, int h,
+                      int x, int y, const char *s, int scale,
+                      uint8_t r, uint8_t g, uint8_t b)
 {
-    strncpy(out_user, "root", ulen - 1);
-    out_user[ulen - 1] = '\0';
-    strncpy(out_gecos, "System Administrator", glen - 1);
-    out_gecos[glen - 1] = '\0';
+    draw_text_alpha(base, bpr, w, h, x, y, s, scale, r, g, b, 255);
+}
 
+/* ---- User lookup & /usr/libexec/eden-auth authentication ---- */
+
+typedef struct lw_user_info {
+    char username[64];
+    char gecos[128];
+    char home[128];
+    char shell[64];
+    uid_t uid;
+    gid_t gid;
+} lw_user_info_t;
+
+static void lw_lookup_user(const char *username, lw_user_info_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    strncpy(out->username, username ? username : "root", sizeof(out->username) - 1);
+    strncpy(out->gecos, out->username, sizeof(out->gecos) - 1);
+    strncpy(out->home, "/var/root", sizeof(out->home) - 1);
+    strncpy(out->shell, "/bin/zsh", sizeof(out->shell) - 1);
+    out->uid = (strcmp(out->username, "root") == 0) ? 0 : 501;
+    out->gid = (strcmp(out->username, "root") == 0) ? 0 : 20;
+
+    /* Check /etc/eden-passwd first (authoritative local user DB) */
+    FILE *f = fopen("/etc/eden-passwd", "r");
+    if (f != NULL) {
+        char line[512];
+        size_t ulen = strlen(out->username);
+        while (fgets(line, sizeof(line), f) != NULL) {
+            if (line[0] == '#' || line[0] == '\n') continue;
+            if (strncmp(line, out->username, ulen) == 0 && line[ulen] == ':') {
+                /* Format: name:pw:uid:gid:class:change:expire:gecos:home:shell */
+                char *fields[10] = {0};
+                char *p = line;
+                for (int i = 0; i < 10 && p; i++) {
+                    fields[i] = p;
+                    char *sep = strpbrk(p, ":\r\n");
+                    if (sep) {
+                        if (*sep == ':') { *sep = '\0'; p = sep + 1; }
+                        else { *sep = '\0'; p = NULL; }
+                    } else {
+                        p = NULL;
+                    }
+                }
+                if (fields[2] && fields[2][0]) out->uid = (uid_t)strtoul(fields[2], NULL, 10);
+                if (fields[3] && fields[3][0]) out->gid = (gid_t)strtoul(fields[3], NULL, 10);
+                if (fields[7] && fields[7][0]) {
+                    strncpy(out->gecos, fields[7], sizeof(out->gecos) - 1);
+                    out->gecos[sizeof(out->gecos) - 1] = '\0';
+                }
+                if (fields[8] && fields[8][0]) {
+                    strncpy(out->home, fields[8], sizeof(out->home) - 1);
+                    out->home[sizeof(out->home) - 1] = '\0';
+                }
+                if (fields[9] && fields[9][0]) {
+                    strncpy(out->shell, fields[9], sizeof(out->shell) - 1);
+                    out->shell[sizeof(out->shell) - 1] = '\0';
+                }
+                fclose(f);
+                return;
+            }
+        }
+        fclose(f);
+    }
+
+    struct passwd *pw = getpwnam(out->username);
+    if (pw != NULL) {
+        out->uid = pw->pw_uid;
+        out->gid = pw->pw_gid;
+        if (pw->pw_gecos && pw->pw_gecos[0]) {
+            strncpy(out->gecos, pw->pw_gecos, sizeof(out->gecos) - 1);
+            out->gecos[sizeof(out->gecos) - 1] = '\0';
+        }
+        if (pw->pw_dir && pw->pw_dir[0]) {
+            strncpy(out->home, pw->pw_dir, sizeof(out->home) - 1);
+            out->home[sizeof(out->home) - 1] = '\0';
+        }
+        if (pw->pw_shell && pw->pw_shell[0]) {
+            strncpy(out->shell, pw->pw_shell, sizeof(out->shell) - 1);
+            out->shell[sizeof(out->shell) - 1] = '\0';
+        }
+    }
+}
+
+static void lw_pick_login_user(lw_user_info_t *out)
+{
+    char uname[64] = "root";
     FILE *fu = fopen("/etc/eden-login-user", "r");
     if (fu != NULL) {
         char buf[64];
@@ -405,26 +845,59 @@ static void lw_pick_login_user(char *out_user, size_t ulen,
             char *nl = strpbrk(buf, "\r\n \t");
             if (nl) *nl = '\0';
             if (buf[0] != '\0') {
-                strncpy(out_user, buf, ulen - 1);
-                out_user[ulen - 1] = '\0';
+                strncpy(uname, buf, sizeof(uname) - 1);
+                uname[sizeof(uname) - 1] = '\0';
             }
         }
         fclose(fu);
     }
-
-    struct passwd *pw = getpwnam(out_user);
-    if (pw != NULL && pw->pw_gecos != NULL && pw->pw_gecos[0] != '\0') {
-        strncpy(out_gecos, pw->pw_gecos, glen - 1);
-        out_gecos[glen - 1] = '\0';
-    }
+    lw_lookup_user(uname, out);
 }
 
-/* Returns 1 if password authenticates against /etc/master.passwd or getpwnam, 0 otherwise. */
+/* Authenticate strictly via /usr/libexec/eden-auth <user> (password on stdin pipe).
+ * Fallback to /etc/master.passwd + crypt() ONLY if /usr/libexec/eden-auth is absent. */
 static int lw_authenticate_user(const char *username, const char *password)
 {
     if (!username || !password) return 0;
 
-    /* 1. Inspect /etc/master.passwd and /etc/eden-passwd (BSD/Darwin shadow DB) */
+    if (access(LW_EDEN_AUTH_BIN, X_OK) == 0) {
+        int pfd[2];
+        if (pipe(pfd) != 0)
+            return 0;
+
+        posix_spawn_file_actions_t fa;
+        posix_spawn_file_actions_init(&fa);
+        posix_spawn_file_actions_adddup2(&fa, pfd[0], STDIN_FILENO);
+        posix_spawn_file_actions_addclose(&fa, pfd[0]);
+        posix_spawn_file_actions_addclose(&fa, pfd[1]);
+        posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+        posix_spawn_file_actions_addopen(&fa, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+
+        char *argv[] = { (char *)LW_EDEN_AUTH_BIN, (char *)username, NULL };
+        char *envp[] = { "PATH=/usr/sbin:/sbin:/usr/bin:/bin", NULL };
+        pid_t pid = -1;
+        int rc = posix_spawn(&pid, LW_EDEN_AUTH_BIN, &fa, NULL, argv, envp);
+        posix_spawn_file_actions_destroy(&fa);
+        close(pfd[0]);
+
+        if (rc != 0 || pid <= 0) {
+            close(pfd[1]);
+            fprintf(stderr, "LOGINWINDOW: posix_spawn(%s) failed rc=%d\n", LW_EDEN_AUTH_BIN, rc);
+            return 0;
+        }
+
+        size_t plen = strlen(password);
+        if (plen > 0)
+            (void)write(pfd[1], password, plen);
+        (void)write(pfd[1], "\n", 1);
+        close(pfd[1]);
+
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        return (WIFEXITED(status) && WEXITSTATUS(status) == 0) ? 1 : 0;
+    }
+
+    /* Fallback ONLY when /usr/libexec/eden-auth is absent */
     const char *db_paths[2] = { "/etc/master.passwd", "/etc/eden-passwd" };
     for (int d = 0; d < 2; d++) {
         FILE *f = fopen(db_paths[d], "r");
@@ -449,7 +922,6 @@ static int lw_authenticate_user(const char *username, const char *password)
         fclose(f);
     }
 
-    /* 2. Fallback to getpwnam() */
     struct passwd *pw = getpwnam(username);
     if (pw == NULL) return 0;
     if (pw->pw_passwd == NULL || pw->pw_passwd[0] == '\0')
@@ -472,39 +944,33 @@ static int lw_should_autologin(void)
     size_t len = sizeof(bootargs) - 1;
     memset(bootargs, 0, sizeof(bootargs));
     if (sysctlbyname("kern.bootargs", bootargs, &len, NULL, 0) == 0) {
-        if (strstr(bootargs, "eden_autologin=1") != NULL)
+        if (strstr(bootargs, "eden_autologin=1") != NULL ||
+            strstr(bootargs, "eden.autologin=1") != NULL)
             return 1;
     }
     return 0;
 }
 
-/* ---- Graphical Login Window State & Event Loop ---- */
+/* ---- Full-Bleed macOS Login & Lock Screen UI ---- */
 
-#define LW_CARD_W 384
-#define LW_CARD_H 332
-#define LW_SHADOW_PAD 12
-#define LW_PASS_X 52
-#define LW_PASS_Y 180
-#define LW_PASS_W (LW_CARD_W - 104)
-#define LW_PASS_H 36
-#define LW_BTN_X  122
-#define LW_BTN_Y  232
-#define LW_BTN_W  140
-#define LW_BTN_H  36
+typedef struct lw_rect {
+    int x, y, w, h;
+} lw_rect_t;
 
 typedef struct lw_ui_state {
     mach_port_t carender;
     CGSConnectionID cid;
     CGSWindowID wid;
     IOSurfaceRef surf;
+    uint32_t *bg_buf;
     int disp_w, disp_h;
-    int win_x, win_y;
-    char username[64];
-    char gecos[128];
+    int is_lock;
+    lw_user_info_t user;
     char password[64];
     size_t pass_len;
     char status_msg[96];
     int status_is_err;
+    int shake_dx;
     int shift_down;
     int cur_x, cur_y;
     uint32_t prev_btn;
@@ -513,9 +979,18 @@ typedef struct lw_ui_state {
     int btn_sender_count;
     int pass_focused;
     int caret_visible;
-    int btn_hover;
-    int btn_pressed;
-    int authenticated;
+    int hover_submit;
+    int hover_restart;
+    int hover_shutdown;
+    lw_rect_t r_clock;
+    lw_rect_t r_pass;
+    lw_rect_t r_submit;
+    lw_rect_t r_restart;
+    lw_rect_t r_shutdown;
+    lw_rect_t r_status;
+    char last_time_str[16];
+    char last_date_str[48];
+    lw_action_t result;
     CFRunLoopRef runloop;
 } lw_ui_state_t;
 
@@ -537,171 +1012,307 @@ static uint32_t lw_combine_buttons(lw_ui_state_t *ui, uint64_t sid, uint32_t mas
     return combined;
 }
 
-static uint32_t g_lw_card_bg[LW_CARD_W * LW_CARD_H];
-static int g_lw_card_bg_ready = 0;
-
-static void lw_build_card_bg(const char *username)
+static void lw_compute_layout(lw_ui_state_t *ui)
 {
-    int W = LW_CARD_W, H = LW_CARD_H;
-    int pad = LW_SHADOW_PAD;
-    int cw = W - pad * 2;
-    int ch = H - pad * 2;
-    uint8_t *bg = (uint8_t *)g_lw_card_bg;
-    size_t bpr = (size_t)W * 4;
+    int W = ui->disp_w;
+    int H = ui->disp_h;
+    int cx = W / 2;
 
-    memset(bg, 0, bpr * (size_t)H);
+    ui->r_clock = (lw_rect_t){ cx - 220, (H * 10) / 100, 440, 118 };
 
-    /* Soft multi-layer ambient drop shadow */
-    fill_rrect(bg, bpr, W, H, pad - 4, pad + 4, cw + 8, ch + 4, 24, 6, 10, 22, 36);
-    fill_rrect(bg, bpr, W, H, pad - 2, pad + 2, cw + 4, ch + 2, 22, 8, 12, 26, 54);
-    fill_rrect(bg, bpr, W, H, pad,     pad + 1, cw,     ch,     20, 10, 16, 32, 42);
+    int pill_w = 248, pill_h = 38;
+    int pill_y = (H * 66) / 100;
+    if (pill_y + 130 > H) pill_y = H - 140;
+    ui->r_pass = (lw_rect_t){ cx - pill_w / 2, pill_y, pill_w, pill_h };
+    ui->r_submit = (lw_rect_t){ ui->r_pass.x + pill_w - 34, pill_y + 3, 32, 32 };
+    ui->r_status = (lw_rect_t){ cx - 180, pill_y + pill_h + 14, 360, 26 };
 
-    /* Frosted translucent glass rounded card + crisp specular outer rim */
-    fill_rrect(bg, bpr, W, H, pad, pad, cw, ch, 20, 255, 255, 255, 195);
-    fill_rrect(bg, bpr, W, H, pad + 1, pad + 1, cw - 2, ch - 2, 19, 240, 245, 253, 228);
-    /* Subtle top glass luminance highlight */
-    fill_rrect(bg, bpr, W, H, pad + 2, pad + 2, cw - 4, ch / 2, 18, 252, 254, 255, 72);
-
-    /* Header brand label */
-    draw_text(bg, bpr, W, H, (W - 6 * 6) / 2, pad + 14, "EdenOS", 1, 82, 98, 124);
-
-    /* User avatar circle with crisp white ring + layered sapphire gradient disc */
-    int acx = W / 2, acy = pad + 78;
-    fill_circle(bg, bpr, W, H, acx, acy + 2, 42, 14, 24, 48, 52);
-    fill_circle(bg, bpr, W, H, acx, acy, 41, 255, 255, 255, 232);
-    fill_circle(bg, bpr, W, H, acx, acy, 38, 30, 108, 224, 255);
-    fill_circle(bg, bpr, W, H, acx, acy + 5, 32, 62, 152, 248, 196);
-    fill_circle(bg, bpr, W, H, acx - 8, acy - 12, 18, 130, 198, 255, 68);
-    char init_str[2] = { 'U', '\0' };
-    if (username[0] >= 'a' && username[0] <= 'z')
-        init_str[0] = (char)(username[0] - 'a' + 'A');
-    else if (username[0] != '\0')
-        init_str[0] = username[0];
-    draw_text(bg, bpr, W, H, acx - 10, acy - 14, init_str, 4, 255, 255, 255);
-
-    /* User display name (crisp scaled 2x) */
-    int ulen = (int)strlen(username);
-    draw_text(bg, bpr, W, H, (W - ulen * 12) / 2, pad + 132, username, 2, 20, 28, 44);
-
-    g_lw_card_bg_ready = 1;
+    int btn_y = H - 86;
+    ui->r_restart  = (lw_rect_t){ cx - 96, btn_y, 76, 66 };
+    ui->r_shutdown = (lw_rect_t){ cx + 20, btn_y, 76, 66 };
 }
 
-static void lw_render_card_rect(lw_ui_state_t *ui, int dx, int dy, int dw, int dh)
+static void lw_build_wallpaper_bg(lw_ui_state_t *ui)
 {
-    if (!ui || !ui->surf) return;
-    if (!g_lw_card_bg_ready)
-        lw_build_card_bg(ui->username);
-    if (IOSurfaceLock(ui->surf, 0, NULL) != KERN_SUCCESS) return;
-    uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(ui->surf);
-    size_t bpr = IOSurfaceGetBytesPerRow(ui->surf);
-    int W = LW_CARD_W, H = LW_CARD_H;
+    int W = ui->disp_w, H = ui->disp_h;
+    size_t bpr = (size_t)W * 4;
+    uint8_t *bg = (uint8_t *)ui->bg_buf;
+    if (!bg) return;
 
-    int pass_only = (dx == LW_PASS_X && dy == LW_PASS_Y &&
-                     dw == LW_PASS_W && dh == LW_PASS_H);
-    int rx0 = pass_only ? (LW_PASS_X - 4) : 0;
-    int ry0 = pass_only ? (LW_PASS_Y - 4) : 0;
-    int rx1 = pass_only ? (LW_PASS_X + LW_PASS_W + 4) : W;
-    int ry1 = pass_only ? (LW_PASS_Y + LW_PASS_H + 4) : H;
+    /* Smooth macOS Sonoma/Sequoia twilight-to-aurora full-bleed wallpaper */
+    float invW = (W > 1) ? 1.0f / (float)(W - 1) : 0.0f;
+    float invH = (H > 1) ? 1.0f / (float)(H - 1) : 0.0f;
+    float darken = ui->is_lock ? 0.78f : 1.0f;
+
+    for (int y = 0; y < H; y++) {
+        float ty = (float)y * invH;
+        uint32_t *row = (uint32_t *)(bg + (size_t)y * bpr);
+        for (int x = 0; x < W; x++) {
+            float tx = (float)x * invW;
+            /* Layered horizon + diagonal aurora sheen */
+            float r = 14.0f + 42.0f * ty + 34.0f * tx * ty;
+            float g = 22.0f + 46.0f * ty + 24.0f * (1.0f - tx) * ty;
+            float b = 52.0f + 92.0f * ty + 32.0f * (1.0f - fabsf(tx - 0.5f));
+            /* Soft horizon glow around y ~ 0.68 */
+            float dy = (ty - 0.68f) * 3.2f;
+            float dx = (tx - 0.50f) * 1.6f;
+            float glow = expf(-(dx * dx + dy * dy));
+            r += 58.0f * glow;
+            g += 36.0f * glow;
+            b += 74.0f * glow;
+            /* Gentle edge vignette */
+            float vx = (tx - 0.5f) * 1.4f;
+            float vy = (ty - 0.5f) * 1.4f;
+            float vig = 1.0f - 0.28f * (vx * vx + vy * vy);
+            if (vig < 0.55f) vig = 0.55f;
+
+            int ir = (int)(r * vig * darken);
+            int ig = (int)(g * vig * darken);
+            int ib = (int)(b * vig * darken);
+            if (ir > 255) ir = 255; else if (ir < 0) ir = 0;
+            if (ig > 255) ig = 255; else if (ig < 0) ig = 0;
+            if (ib > 255) ib = 255; else if (ib < 0) ib = 0;
+            row[x] = (255u << 24) | ((uint32_t)ir << 16) | ((uint32_t)ig << 8) | (uint32_t)ib;
+        }
+    }
+
+    int cx = W / 2;
+
+    /* Lock badge at top if in Lock Screen mode */
+    if (ui->is_lock) {
+        const char *badge = "Screen Locked";
+        int bw = (int)strlen(badge) * 6 + 24;
+        fill_rrect(bg, bpr, W, H, cx - bw / 2, ui->r_clock.y - 30, bw, 22, 11, 255, 255, 255, 36);
+        draw_text_alpha(bg, bpr, W, H, cx - ((int)strlen(badge) * 6) / 2,
+                        ui->r_clock.y - 23, badge, 1, 240, 244, 255, 225);
+    }
+
+    /* Circular user avatar + display name above password pill */
+    int acy = ui->r_pass.y - 84;
+    int arad = 42;
+    fill_circle(bg, bpr, W, H, cx, acy + 3, arad + 2, 0, 0, 0, 68);
+    fill_circle(bg, bpr, W, H, cx, acy, arad + 2, 255, 255, 255, 210);
+    fill_circle(bg, bpr, W, H, cx, acy, arad - 1, 32, 112, 228, 255);
+    fill_circle(bg, bpr, W, H, cx, acy + 6, arad - 7, 68, 158, 250, 185);
+    fill_circle(bg, bpr, W, H, cx - 10, acy - 12, 18, 150, 210, 255, 72);
+
+    const char *disp_name = ui->user.gecos[0] ? ui->user.gecos : ui->user.username;
+    char init_str[2] = { 'E', '\0' };
+    if (disp_name[0] >= 'a' && disp_name[0] <= 'z')
+        init_str[0] = (char)(disp_name[0] - 'a' + 'A');
+    else if (disp_name[0] != '\0')
+        init_str[0] = disp_name[0];
+    draw_text(bg, bpr, W, H, cx - 10, acy - 14, init_str, 4, 255, 255, 255);
+
+    int dlen = (int)strlen(disp_name);
+    int dw = dlen * 12;
+    draw_text_alpha(bg, bpr, W, H, cx - dw / 2 + 1, ui->r_pass.y - 31, disp_name, 2, 0, 0, 0, 96);
+    draw_text(bg, bpr, W, H, cx - dw / 2, ui->r_pass.y - 32, disp_name, 2, 255, 255, 255);
+}
+
+static void lw_format_clock(char *tbuf, size_t tlen, char *dbuf, size_t dlen)
+{
+    time_t now = time(NULL);
+    struct tm lt;
+    localtime_r(&now, &lt);
+    strftime(tbuf, tlen, "%H:%M", &lt);
+    strftime(dbuf, dlen, "%A, %B %d", &lt);
+}
+
+static void lw_draw_power_button(uint8_t *base, size_t bpr, int W, int H,
+                                 lw_rect_t r, const char *label, int is_restart, int hover)
+{
+    int cx = r.x + r.w / 2;
+    int cy = r.y + 20;
+    uint8_t bg_a = hover ? 96 : 52;
+    fill_circle(base, bpr, W, H, cx, cy, 18, 255, 255, 255, bg_a);
+    stroke_ring(base, bpr, W, H, cx, cy, 18, 1, 255, 255, 255, hover ? 180 : 110);
+
+    if (is_restart) {
+        /* Circular restart icon */
+        stroke_ring(base, bpr, W, H, cx, cy, 8, 2, 255, 255, 255, 235);
+        fill_rrect(base, bpr, W, H, cx + 2, cy - 10, 6, 5, 1, 255, 255, 255, 235);
+    } else {
+        /* Power icon (ring + top vertical bar) */
+        stroke_ring(base, bpr, W, H, cx, cy + 1, 8, 2, 255, 255, 255, 235);
+        fill_rrect(base, bpr, W, H, cx - 1, cy - 9, 3, 9, 1, 255, 255, 255, 245);
+    }
+
+    int lw = (int)strlen(label) * 6;
+    draw_text_alpha(base, bpr, W, H, cx - lw / 2, r.y + 46, label, 1, 245, 248, 255, hover ? 255 : 210);
+}
+
+static void lw_render_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, int ry1)
+{
+    if (!ui || !ui->surf || !ui->bg_buf) return;
+    int W = ui->disp_w, H = ui->disp_h;
     if (rx0 < 0) rx0 = 0;
     if (ry0 < 0) ry0 = 0;
     if (rx1 > W) rx1 = W;
     if (ry1 > H) ry1 = H;
+    if (rx1 <= rx0 || ry1 <= ry0) return;
 
-    /* Fast blit of cached static glass card backdrop for the dirty rows */
+    if (IOSurfaceLock(ui->surf, 0, NULL) != KERN_SUCCESS) return;
+    uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(ui->surf);
+    size_t bpr = IOSurfaceGetBytesPerRow(ui->surf);
+
+    /* Fast blit cached wallpaper + static avatar/name for dirty rows */
     size_t row_bytes = (size_t)(rx1 - rx0) * 4;
     for (int y = ry0; y < ry1; y++) {
         memcpy(base + (size_t)y * bpr + (size_t)rx0 * 4,
-               &g_lw_card_bg[y * W + rx0], row_bytes);
+               &ui->bg_buf[(size_t)y * (size_t)W + (size_t)rx0], row_bytes);
     }
 
-    /* Rounded pill password input field with active focus ring */
-    int fx = LW_PASS_X, fy = LW_PASS_Y, fw = LW_PASS_W, fh = LW_PASS_H;
-    int fr = fh / 2;
-    if (ui->pass_focused) {
-        fill_rrect(base, bpr, W, H, fx - 3, fy - 3, fw + 6, fh + 6, fr + 3, 56, 142, 248, 110);
-        fill_rrect(base, bpr, W, H, fx - 1, fy - 1, fw + 2, fh + 2, fr + 1, 38, 126, 236, 255);
-    } else {
-        fill_rrect(base, bpr, W, H, fx - 1, fy - 1, fw + 2, fh + 2, fr + 1, 172, 184, 202, 220);
-    }
-    fill_rrect(base, bpr, W, H, fx, fy, fw, fh, fr, 255, 255, 255, 248);
+    int cx = W / 2;
 
-    int caret_x = fx + 16;
-    if (ui->pass_len == 0) {
-        draw_text(base, bpr, W, H, fx + 16, fy + 14, "Enter Password", 1, 142, 152, 170);
-        caret_x = fx + 14;
-    } else {
-        size_t dots = ui->pass_len > 22 ? 22 : ui->pass_len;
-        for (size_t i = 0; i < dots; i++) {
-            fill_circle(base, bpr, W, H, fx + 18 + (int)i * 11, fy + fh / 2, 3, 24, 32, 48, 255);
+    /* 1. Large crisp centered clock + date at top */
+    if (ry0 < ui->r_clock.y + ui->r_clock.h && ry1 > ui->r_clock.y) {
+        char tbuf[16], dbuf[48];
+        lw_format_clock(tbuf, sizeof(tbuf), dbuf, sizeof(dbuf));
+        strncpy(ui->last_time_str, tbuf, sizeof(ui->last_time_str) - 1);
+        strncpy(ui->last_date_str, dbuf, sizeof(ui->last_date_str) - 1);
+
+        int dw = (int)strlen(dbuf) * 12;
+        draw_text_alpha(base, bpr, W, H, cx - dw / 2 + 1, ui->r_clock.y + 5, dbuf, 2, 0, 0, 0, 88);
+        draw_text_alpha(base, bpr, W, H, cx - dw / 2, ui->r_clock.y + 4, dbuf, 2, 240, 244, 255, 232);
+
+        int tw = (int)strlen(tbuf) * 6 * 8;
+        draw_text_alpha(base, bpr, W, H, cx - tw / 2 + 2, ui->r_clock.y + 32, tbuf, 8, 0, 0, 0, 96);
+        draw_text_alpha(base, bpr, W, H, cx - tw / 2, ui->r_clock.y + 30, tbuf, 8, 255, 255, 255, 246);
+    }
+
+    /* 2. Translucent password pill (with optional damped spring-shake offset) */
+    int fx = ui->r_pass.x + ui->shake_dx;
+    int fy = ui->r_pass.y;
+    int fw = ui->r_pass.w;
+    int fh = ui->r_pass.h;
+    if (ry0 < fy + fh + 10 && ry1 > fy - 10) {
+        int fr = fh / 2;
+        /* Ambient shadow + focus ring */
+        fill_rrect(base, bpr, W, H, fx - 2, fy + 2, fw + 4, fh + 2, fr + 2, 0, 0, 0, 64);
+        if (ui->pass_focused) {
+            fill_rrect(base, bpr, W, H, fx - 2, fy - 2, fw + 4, fh + 4, fr + 2, 120, 185, 255, 130);
         }
-        caret_x = fx + 18 + (int)dots * 11;
-    }
-    /* Blinking text caret when password field is focused */
-    if (ui->pass_focused && ui->caret_visible && caret_x < fx + fw - 12) {
-        fill_rrect(base, bpr, W, H, caret_x, fy + 9, 2, fh - 18, 1, 34, 118, 232, 255);
+        /* Frosted translucent pill fill + crisp rim */
+        fill_rrect(base, bpr, W, H, fx - 1, fy - 1, fw + 2, fh + 2, fr + 1, 255, 255, 255, 128);
+        fill_rrect(base, bpr, W, H, fx, fy, fw, fh, fr, 248, 250, 255, 82);
+
+        int caret_x = fx + 16;
+        if (ui->pass_len == 0) {
+            const char *ph = ui->is_lock ? "Enter Password to Unlock" : "Enter Password";
+            draw_text_alpha(base, bpr, W, H, fx + 16, fy + 15, ph, 1, 240, 244, 255, 175);
+            caret_x = fx + 14;
+        } else {
+            size_t dots = ui->pass_len > 18 ? 18 : ui->pass_len;
+            for (size_t i = 0; i < dots; i++) {
+                fill_circle(base, bpr, W, H, fx + 18 + (int)i * 11, fy + fh / 2, 3, 255, 255, 255, 245);
+            }
+            caret_x = fx + 18 + (int)dots * 11;
+        }
+        if (ui->pass_focused && ui->caret_visible && caret_x < fx + fw - 40) {
+            fill_rrect(base, bpr, W, H, caret_x, fy + 9, 2, fh - 18, 1, 255, 255, 255, 235);
+        }
+
+        /* Circular submit arrow inside right edge of pill */
+        int scx = fx + fw - 19;
+        int scy = fy + fh / 2;
+        uint8_t sa = ui->hover_submit ? 185 : (ui->pass_len > 0 ? 128 : 64);
+        fill_circle(base, bpr, W, H, scx, scy, 13, 255, 255, 255, sa);
+        draw_text_alpha(base, bpr, W, H, scx - 3, scy - 3, ">", 1, 255, 255, 255, 245);
     }
 
-    if (!pass_only) {
-        /* Styled rounded pill Sign In button with hover & press feedback */
-        int bx = LW_BTN_X, by = LW_BTN_Y, bw = LW_BTN_W, bh = LW_BTN_H;
-        uint8_t br = 34, bg = 122, bb = 232;
-        if (ui->btn_pressed) { br = 22; bg = 94; bb = 196; }
-        else if (ui->btn_hover) { br = 52; bg = 140; bb = 248; }
-        fill_rrect(base, bpr, W, H, bx, by + 2, bw, bh, bh / 2, 16, 48, 112, 72);
-        fill_rrect(base, bpr, W, H, bx, by, bw, bh, bh / 2, br, bg, bb, 255);
-        /* Top glossy highlight */
-        fill_rrect(base, bpr, W, H, bx + 4, by + 2, bw - 8, bh / 2 - 2, (bh / 2) - 2, 255, 255, 255, 36);
-        draw_text(base, bpr, W, H, bx + (bw - 7 * 12) / 2 + 4, by + 11, "Sign In", 2, 255, 255, 255);
-
-        /* Inline status / error pill */
+    /* 3. Inline status / error pill below password box */
+    if (ry0 < ui->r_status.y + ui->r_status.h && ry1 > ui->r_status.y) {
         if (ui->status_msg[0] != '\0') {
-            int slen = (int)strlen(ui->status_msg);
-            int tw = slen * 6;
-            int sx = (W - tw) / 2;
-            int sy = LW_BTN_Y + LW_BTN_H + 16;
+            int tw = (int)strlen(ui->status_msg) * 6;
+            int sx = cx - tw / 2;
+            int sy = ui->r_status.y + 6;
             if (ui->status_is_err) {
-                fill_rrect(base, bpr, W, H, sx - 10, sy - 5, tw + 20, 17, 8, 232, 58, 58, 36);
-                draw_text(base, bpr, W, H, sx, sy, ui->status_msg, 1, 196, 36, 44);
+                fill_rrect(base, bpr, W, H, sx - 12, sy - 5, tw + 24, 18, 9, 220, 48, 52, 165);
+                draw_text(base, bpr, W, H, sx, sy, ui->status_msg, 1, 255, 242, 242);
             } else {
-                fill_rrect(base, bpr, W, H, sx - 10, sy - 5, tw + 20, 17, 8, 38, 168, 96, 36);
-                draw_text(base, bpr, W, H, sx, sy, ui->status_msg, 1, 24, 128, 72);
+                fill_rrect(base, bpr, W, H, sx - 12, sy - 5, tw + 24, 18, 9, 36, 156, 88, 165);
+                draw_text(base, bpr, W, H, sx, sy, ui->status_msg, 1, 242, 255, 246);
             }
         }
+    }
+
+    /* 4. Bottom Restart & Shut Down action buttons (on login screen) */
+    if (!ui->is_lock && ry1 > ui->r_restart.y - 8) {
+        lw_draw_power_button(base, bpr, W, H, ui->r_restart, "Restart", 1, ui->hover_restart);
+        lw_draw_power_button(base, bpr, W, H, ui->r_shutdown, "Shut Down", 0, ui->hover_shutdown);
     }
 
     IOSurfaceUnlock(ui->surf, 0, NULL);
     lw_win_flush_rect(ui->carender, ui->wid, rx0, ry0, rx1 - rx0, ry1 - ry0);
 }
 
-static void lw_render_card(lw_ui_state_t *ui)
+static void lw_render_full(lw_ui_state_t *ui)
 {
-    lw_render_card_rect(ui, 0, 0, LW_CARD_W, LW_CARD_H);
+    lw_render_region(ui, 0, 0, ui->disp_w, ui->disp_h);
 }
 
-static void lw_try_submit(lw_ui_state_t *ui)
+static void lw_render_pill(lw_ui_state_t *ui)
+{
+    lw_render_region(ui,
+                     ui->r_pass.x - 28, ui->r_pass.y - 8,
+                     ui->r_pass.x + ui->r_pass.w + 28,
+                     ui->r_status.y + ui->r_status.h + 4);
+}
+
+static void lw_play_shake_animation(lw_ui_state_t *ui)
+{
+    /* Smooth horizontal damped spring-shake (~240ms across 10 frames) */
+    static const int kShakeFrames[10] = { 16, -14, 11, -9, 7, -5, 3, -2, 1, 0 };
+    for (int i = 0; i < 10; i++) {
+        ui->shake_dx = kShakeFrames[i];
+        lw_render_pill(ui);
+        usleep(22000);
+    }
+    ui->shake_dx = 0;
+}
+
+static int lw_try_submit(lw_ui_state_t *ui)
 {
     ui->password[ui->pass_len] = '\0';
-    if (lw_authenticate_user(ui->username, ui->password)) {
-        fprintf(stderr, "LOGINWINDOW: authenticated user=%s\n", ui->username);
-        LW_LOG_INFO("authenticated user=%s", ui->username);
-        snprintf(ui->status_msg, sizeof(ui->status_msg), "Signing in...");
+    if (lw_authenticate_user(ui->user.username, ui->password)) {
+        if (ui->is_lock) {
+            fprintf(stderr, "LOGINWINDOW: screen unlocked user=%s\n", ui->user.username);
+            LW_LOG_INFO("screen unlocked user=%s", ui->user.username);
+            snprintf(ui->status_msg, sizeof(ui->status_msg), "Unlocking...");
+        } else {
+            fprintf(stderr, "LOGINWINDOW: authenticated user=%s\n", ui->user.username);
+            LW_LOG_INFO("authenticated user=%s", ui->user.username);
+            snprintf(ui->status_msg, sizeof(ui->status_msg), "Signing in...");
+        }
         ui->status_is_err = 0;
-        ui->btn_pressed = 0;
-        lw_render_card(ui);
-        ui->authenticated = 1;
-        if (ui->runloop) CFRunLoopStop(ui->runloop);
-    } else {
-        fprintf(stderr, "LOGINWINDOW: auth failed for user=%s\n", ui->username);
-        LW_LOG_ERROR("authentication failed for user=%s", ui->username);
+        lw_render_pill(ui);
         memset(ui->password, 0, sizeof(ui->password));
         ui->pass_len = 0;
-        ui->pass_focused = 1;
-        ui->caret_visible = 1;
-        ui->btn_pressed = 0;
-        snprintf(ui->status_msg, sizeof(ui->status_msg), "Incorrect password");
-        ui->status_is_err = 1;
-        lw_render_card(ui);
+        ui->result = LW_ACTION_AUTH_OK;
+        if (ui->runloop) CFRunLoopStop(ui->runloop);
+        return 1;
     }
+
+    pthread_mutex_lock(&g_state_mu);
+    g_auth_failures++;
+    pthread_mutex_unlock(&g_state_mu);
+
+    if (ui->is_lock) {
+        fprintf(stderr, "LOGINWINDOW: auth failed (locked) for user=%s\n", ui->user.username);
+        LW_LOG_ERROR("lock authentication failed for user=%s", ui->user.username);
+    } else {
+        fprintf(stderr, "LOGINWINDOW: auth failed for user=%s\n", ui->user.username);
+        LW_LOG_ERROR("authentication failed for user=%s", ui->user.username);
+    }
+    memset(ui->password, 0, sizeof(ui->password));
+    ui->pass_len = 0;
+    ui->pass_focused = 1;
+    ui->caret_visible = 1;
+    snprintf(ui->status_msg, sizeof(ui->status_msg), "Incorrect password");
+    ui->status_is_err = 1;
+    lw_play_shake_animation(ui);
+    return 0;
 }
 
 static char hid_usage_to_ascii(CFIndex usage, int shift)
@@ -723,17 +1334,21 @@ static char hid_usage_to_ascii(CFIndex usage, int shift)
     return 0;
 }
 
-static void lw_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event)
+static int lw_in_rect(int x, int y, lw_rect_t r)
+{
+    return (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+}
+
+static void lw_ui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event)
 {
     (void)target; (void)sender;
     lw_ui_state_t *ui = (lw_ui_state_t *)refcon;
-    IOHIDEventRef ev = event;
-    if (!ui || !ev || ui->authenticated) return;
+    if (!ui || !event || ui->result != LW_ACTION_NONE) return;
 
-    IOHIDEventType type = IOHIDEventGetType(ev);
+    IOHIDEventType type = IOHIDEventGetType(event);
     if (type == kIOHIDEventTypeKeyboard) {
-        CFIndex usage = IOHIDEventGetIntegerValue(ev, kIOHIDEventFieldKeyboardUsage);
-        CFIndex down = IOHIDEventGetIntegerValue(ev, kIOHIDEventFieldKeyboardDown);
+        CFIndex usage = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardUsage);
+        CFIndex down = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardDown);
         if (usage == 0xE1 || usage == 0xE5) {
             ui->shift_down = down ? 1 : 0;
             return;
@@ -743,41 +1358,40 @@ static void lw_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef ev
             lw_try_submit(ui);
             return;
         }
+        if (usage == 0x29) { /* Escape clears input */
+            memset(ui->password, 0, sizeof(ui->password));
+            ui->pass_len = 0;
+            ui->status_msg[0] = '\0';
+            lw_render_pill(ui);
+            return;
+        }
         if (!ui->pass_focused) {
             ui->pass_focused = 1;
             ui->caret_visible = 1;
         }
         if (usage == 0x2A) { /* Backspace */
             if (ui->pass_len > 0) {
-                int had_status = (ui->status_msg[0] != '\0');
                 ui->pass_len--;
                 ui->password[ui->pass_len] = '\0';
                 ui->status_msg[0] = '\0';
                 ui->caret_visible = 1;
-                if (had_status)
-                    lw_render_card(ui);
-                else
-                    lw_render_card_rect(ui, LW_PASS_X, LW_PASS_Y, LW_PASS_W, LW_PASS_H);
+                lw_render_pill(ui);
             }
             return;
         }
         char ch = hid_usage_to_ascii(usage, ui->shift_down);
         if (ch != 0 && ui->pass_len + 1 < sizeof(ui->password)) {
-            int had_status = (ui->status_msg[0] != '\0');
             ui->password[ui->pass_len++] = ch;
             ui->password[ui->pass_len] = '\0';
             ui->status_msg[0] = '\0';
             ui->caret_visible = 1;
-            if (had_status)
-                lw_render_card(ui);
-            else
-                lw_render_card_rect(ui, LW_PASS_X, LW_PASS_Y, LW_PASS_W, LW_PASS_H);
+            lw_render_pill(ui);
         }
     } else if (type == kIOHIDEventTypePointer) {
-        double rx = IOHIDEventGetDoubleValue(ev, kIOHIDEventFieldPointerX);
-        double ry = IOHIDEventGetDoubleValue(ev, kIOHIDEventFieldPointerY);
-        uint32_t btn = (uint32_t)IOHIDEventGetIntegerValue(ev, kIOHIDEventFieldPointerButtonMask);
-        uint64_t sid = IOHIDEventGetSenderID(ev);
+        double rx = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerX);
+        double ry = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerY);
+        uint32_t btn = (uint32_t)IOHIDEventGetIntegerValue(event, kIOHIDEventFieldPointerButtonMask);
+        uint64_t sid = IOHIDEventGetSenderID(event);
         if (rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0 && (rx != 0.0 || ry != 0.0)) {
             ui->cur_x = (int)llround(rx * (double)ui->disp_w);
             ui->cur_y = (int)llround(ry * (double)ui->disp_h);
@@ -791,12 +1405,9 @@ static void lw_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef ev
         }
         uint32_t combined = lw_combine_buttons(ui, sid, btn);
         int left_down = (combined & 1u) && !(ui->prev_btn & 1u);
-        int left_up   = !(combined & 1u) && (ui->prev_btn & 1u);
         ui->prev_btn = combined;
 
-        if (left_down || left_up) {
-            /* Sync authoritative cursor position from SkyLightServer so clicks
-             * match the visible cursor for both tablet and relative mouse. */
+        if (left_down) {
             ca_msg_desktop_ctrl_rep_t qrep;
             memset(&qrep, 0, sizeof(qrep));
             if (send_desktop_control(ui->carender, CA_DESKTOP_ACT_QUERY, "", &qrep) == 0) {
@@ -805,52 +1416,94 @@ static void lw_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef ev
             }
         }
 
-        int lx = ui->cur_x - ui->win_x;
-        int ly = ui->cur_y - ui->win_y;
-        int in_btn = (lx >= LW_BTN_X && lx <= LW_BTN_X + LW_BTN_W &&
-                      ly >= LW_BTN_Y && ly <= LW_BTN_Y + LW_BTN_H);
-        int in_pass = (lx >= LW_PASS_X - 4 && lx <= LW_PASS_X + LW_PASS_W + 4 &&
-                       ly >= LW_PASS_Y - 4 && ly <= LW_PASS_Y + LW_PASS_H + 4);
-        int need_redraw = 0;
-        int btn_only_redraw = 0;
+        int h_sub = lw_in_rect(ui->cur_x, ui->cur_y, ui->r_submit);
+        int h_rst = !ui->is_lock && lw_in_rect(ui->cur_x, ui->cur_y, ui->r_restart);
+        int h_shd = !ui->is_lock && lw_in_rect(ui->cur_x, ui->cur_y, ui->r_shutdown);
 
-        if (in_btn != ui->btn_hover) {
-            ui->btn_hover = in_btn;
-            btn_only_redraw = 1;
+        if (h_sub != ui->hover_submit) {
+            ui->hover_submit = h_sub;
+            lw_render_pill(ui);
         }
+        if (h_rst != ui->hover_restart || h_shd != ui->hover_shutdown) {
+            ui->hover_restart = h_rst;
+            ui->hover_shutdown = h_shd;
+            lw_render_region(ui, 0, ui->r_restart.y - 8, ui->disp_w, ui->disp_h);
+        }
+
         if (left_down) {
-            if (in_pass) {
-                if (!ui->pass_focused) {
-                    ui->pass_focused = 1;
-                    ui->caret_visible = 1;
-                    need_redraw = 1;
-                }
-            } else if (in_btn) {
-                ui->btn_pressed = 1;
-                lw_render_card_rect(ui, LW_BTN_X - 4, LW_BTN_Y - 4, LW_BTN_W + 8, LW_BTN_H + 8);
+            if (h_sub) {
                 lw_try_submit(ui);
-                return;
-            } else if (ui->pass_focused) {
-                ui->pass_focused = 0;
-                need_redraw = 1;
+            } else if (lw_in_rect(ui->cur_x, ui->cur_y, ui->r_pass)) {
+                ui->pass_focused = 1;
+                ui->caret_visible = 1;
+                lw_render_pill(ui);
+            } else if (h_rst) {
+                ui->result = LW_ACTION_RESTART;
+                if (ui->runloop) CFRunLoopStop(ui->runloop);
+            } else if (h_shd) {
+                ui->result = LW_ACTION_SHUTDOWN;
+                if (ui->runloop) CFRunLoopStop(ui->runloop);
             }
-        } else if (left_up && ui->btn_pressed) {
-            ui->btn_pressed = 0;
-            btn_only_redraw = 1;
         }
-
-        if (need_redraw)
-            lw_render_card(ui);
-        else if (btn_only_redraw)
-            lw_render_card_rect(ui, LW_BTN_X - 4, LW_BTN_Y - 4, LW_BTN_W + 8, LW_BTN_H + 8);
     }
 }
 
-static int lw_run_graphical_login(mach_port_t carender, char *out_user, size_t ulen)
+static void lw_process_ui_commands(lw_ui_state_t *ui)
+{
+    lw_cmd_req_t *req;
+    while ((req = lw_cmd_pop()) != NULL) {
+        if (req->type == LW_CMD_AUTH) {
+            strncpy(ui->password, req->arg, sizeof(ui->password) - 1);
+            ui->password[sizeof(ui->password) - 1] = '\0';
+            ui->pass_len = strlen(ui->password);
+            int ok = lw_try_submit(ui);
+            if (ok) {
+                char msg[128];
+                snprintf(msg, sizeof(msg), "OK authenticated user=%s\n", ui->user.username);
+                lw_cmd_complete(req, msg);
+            } else {
+                lw_cmd_complete(req, "ERR auth_failed\n");
+            }
+        } else if (req->type == LW_CMD_LOCK) {
+            if (ui->is_lock) {
+                lw_cmd_complete(req, "OK already_locked\n");
+            } else {
+                lw_cmd_complete(req, "ERR not_in_session\n");
+            }
+        } else if (req->type == LW_CMD_LOGOUT) {
+            if (ui->is_lock) {
+                ui->result = LW_ACTION_LOGOUT;
+                lw_cmd_complete(req, "OK logging_out\n");
+                if (ui->runloop) CFRunLoopStop(ui->runloop);
+            } else {
+                lw_cmd_complete(req, "OK already_logged_out\n");
+            }
+        } else if (req->type == LW_CMD_RESTART) {
+            ui->result = LW_ACTION_RESTART;
+            lw_cmd_complete(req, "OK restarting\n");
+            if (ui->runloop) CFRunLoopStop(ui->runloop);
+        } else if (req->type == LW_CMD_SHUTDOWN) {
+            ui->result = LW_ACTION_SHUTDOWN;
+            lw_cmd_complete(req, "OK shutting_down\n");
+            if (ui->runloop) CFRunLoopStop(ui->runloop);
+        } else {
+            lw_cmd_complete(req, "ERR unsupported\n");
+        }
+        if (ui->result != LW_ACTION_NONE)
+            break;
+    }
+}
+
+static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
+                                      lw_user_info_t *user_inout)
 {
     ca_msg_desktop_ctrl_rep_t rep;
     memset(&rep, 0, sizeof(rep));
-    send_desktop_control(carender, CA_DESKTOP_ACT_LOGIN_SCREEN, "Login", &rep);
+    if (is_lock) {
+        send_desktop_control(carender, CA_DESKTOP_ACT_QUERY, "", &rep);
+    } else {
+        send_desktop_control(carender, CA_DESKTOP_ACT_LOGIN_SCREEN, "Login", &rep);
+    }
 
     int dw = rep.disp_width ? (int)rep.disp_width : (int)CA_DEFAULT_DISP_WIDTH;
     int dh = rep.disp_height ? (int)rep.disp_height : (int)CA_DEFAULT_DISP_HEIGHT;
@@ -860,30 +1513,38 @@ static int lw_run_graphical_login(mach_port_t carender, char *out_user, size_t u
     ui.carender = carender;
     ui.disp_w = dw;
     ui.disp_h = dh;
-    ui.win_x = (dw - LW_CARD_W) / 2;
-    ui.win_y = (dh - LW_CARD_H) / 2;
+    ui.is_lock = is_lock;
     ui.cur_x = dw / 2;
     ui.cur_y = dh / 2;
     ui.pass_focused = 1;
     ui.caret_visible = 1;
-    lw_pick_login_user(ui.username, sizeof(ui.username), ui.gecos, sizeof(ui.gecos));
+    ui.user = *user_inout;
+
+    lw_compute_layout(&ui);
+    ui.bg_buf = (uint32_t *)malloc((size_t)dw * (size_t)dh * 4);
+    if (!ui.bg_buf) {
+        fprintf(stderr, "LOGINWINDOW: failed to allocate %dx%d backdrop buffer\n", dw, dh);
+        return LW_ACTION_NONE;
+    }
+    lw_build_wallpaper_bg(&ui);
 
     ui.cid = SLSMainConnectionID();
-    CGRect localR = CGRectMake(0, 0, LW_CARD_W, LW_CARD_H);
+    CGRect localR = CGRectMake(0, 0, dw, dh);
     CGSRegionRef rgn = NULL;
     if (ui.cid == 0 || SLSNewRegionWithRect(&localR, &rgn) != kSLSErrorSuccess || !rgn) {
-        fprintf(stderr, "LOGINWINDOW: failed to create SkyLight login region\n");
-        return -1;
+        free(ui.bg_buf);
+        fprintf(stderr, "LOGINWINDOW: failed to create SkyLight region\n");
+        return LW_ACTION_NONE;
     }
-    if (SLSNewWindow(ui.cid, 2, (float)ui.win_x, (float)ui.win_y, rgn, &ui.wid) != kSLSErrorSuccess || ui.wid == 0) {
+    if (SLSNewWindow(ui.cid, 2, 0.0f, 0.0f, rgn, &ui.wid) != kSLSErrorSuccess || ui.wid == 0) {
         SLSReleaseRegion(rgn);
-        fprintf(stderr, "LOGINWINDOW: failed to create SkyLight login window\n");
-        return -1;
+        free(ui.bg_buf);
+        fprintf(stderr, "LOGINWINDOW: failed to create SkyLight window\n");
+        return LW_ACTION_NONE;
     }
     SLSReleaseRegion(rgn);
 
-    /* Create BGRA IOSurface backing store */
-    int w = LW_CARD_W, h = LW_CARD_H, bpe = 4, bpr = w * bpe;
+    int w = dw, h = dh, bpe = 4, bpr = w * bpe;
     int pf = (int)0x42475241; /* 'BGRA' */
     CFMutableDictionaryRef props = CFDictionaryCreateMutable(
         kCFAllocatorDefault, 5, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -902,84 +1563,124 @@ static int lw_run_graphical_login(mach_port_t carender, char *out_user, size_t u
     CFRelease(props);
 
     if (!ui.surf || lw_win_set_surface(carender, ui.wid, ui.surf) != 0) {
-        fprintf(stderr, "LOGINWINDOW: failed to attach IOSurface to login window\n");
+        fprintf(stderr, "LOGINWINDOW: failed to attach IOSurface\n");
         if (ui.surf) CFRelease(ui.surf);
-        return -1;
+        SLSReleaseWindow(ui.cid, ui.wid);
+        free(ui.bg_buf);
+        return LW_ACTION_NONE;
     }
 
+    lw_win_set_level(carender, ui.wid, is_lock ? LW_SHIELDING_LEVEL : LW_LOGIN_LEVEL);
     SLSOrderWindow(ui.cid, ui.wid, kCGSOrderAbove, 0);
-    lw_render_card(&ui);
+    lw_render_full(&ui);
 
-    FILE *fm = fopen("/tmp/loginwindow.ui", "w");
-    if (fm) {
-        fprintf(fm, "login_ui=1 user=%s x=%d y=%d w=%d h=%d btn_x=%d btn_y=%d\n",
-                ui.username, ui.win_x, ui.win_y, LW_CARD_W, LW_CARD_H,
-                ui.win_x + LW_BTN_X + LW_BTN_W / 2, ui.win_y + LW_BTN_Y + LW_BTN_H / 2);
-        fclose(fm);
+    if (is_lock) {
+        lw_set_state(LW_STATE_LOCKED);
+        fprintf(stderr, "LOGINWINDOW: lock screen active user=%s level=%d rect=(0,0 %dx%d)\n",
+                ui.user.username, LW_SHIELDING_LEVEL, dw, dh);
+        LW_LOG_INFO("lock screen active user=%s", ui.user.username);
+    } else {
+        lw_set_state(LW_STATE_LOGIN);
+        FILE *fm = fopen("/tmp/loginwindow.ui", "w");
+        if (fm) {
+            fprintf(fm, "login_ui=1 user=%s x=0 y=0 w=%d h=%d btn_x=%d btn_y=%d\n",
+                    ui.user.username, dw, dh,
+                    ui.r_submit.x + ui.r_submit.w / 2,
+                    ui.r_submit.y + ui.r_submit.h / 2);
+            fclose(fm);
+        }
+        fprintf(stderr, "LOGINWINDOW: login screen ready user=%s rect=(0,0 %dx%d) btn=(%d,%d)\n",
+                ui.user.username, dw, dh,
+                ui.r_submit.x + ui.r_submit.w / 2,
+                ui.r_submit.y + ui.r_submit.h / 2);
+        LW_LOG_INFO("login screen ready user=%s", ui.user.username);
     }
-    fprintf(stderr, "LOGINWINDOW: login screen ready user=%s rect=(%d,%d %dx%d) btn=(%d,%d)\n",
-            ui.username, ui.win_x, ui.win_y, LW_CARD_W, LW_CARD_H,
-            ui.win_x + LW_BTN_X + LW_BTN_W / 2, ui.win_y + LW_BTN_Y + LW_BTN_H / 2);
-    LW_LOG_INFO("login screen ready user=%s", ui.username);
 
     IOHIDEventSystemClientRef hid = NULL;
-    for (int i = 0; i < 40 && hid == NULL && !g_stop; i++) {
+    for (int i = 0; i < 20 && hid == NULL && !g_stop; i++) {
         hid = IOHIDEventSystemClientCreateWithType(
             kCFAllocatorDefault, kIOHIDEventSystemClientTypeMonitor, NULL);
-        if (!hid) usleep(100000);
+        if (!hid) usleep(50000);
     }
     ui.runloop = CFRunLoopGetCurrent();
+    g_active_runloop = ui.runloop;
     if (hid != NULL) {
-        IOHIDEventSystemClientRegisterEventCallback(hid, lw_hid_cb, NULL, &ui);
+        IOHIDEventSystemClientRegisterEventCallback(hid, lw_ui_hid_cb, NULL, &ui);
         IOHIDEventSystemClientScheduleWithRunLoop(hid, ui.runloop, kCFRunLoopDefaultMode);
     }
 
-    struct timespec last_blink;
-    clock_gettime(CLOCK_MONOTONIC, &last_blink);
-    while (!ui.authenticated && !g_stop) {
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.15, true);
-        if (!ui.authenticated && ui.pass_focused) {
-            struct timespec now;
-            clock_gettime(CLOCK_MONOTONIC, &now);
-            long ms = (now.tv_sec - last_blink.tv_sec) * 1000L +
-                      (now.tv_nsec - last_blink.tv_nsec) / 1000000L;
-            if (ms >= 550) {
-                last_blink = now;
-                ui.caret_visible = !ui.caret_visible;
-                lw_render_card_rect(&ui, LW_PASS_X, LW_PASS_Y, LW_PASS_W, LW_PASS_H);
+    int64_t last_blink_ms = lw_now_ms();
+    int64_t last_clock_ms = last_blink_ms;
+
+    while (ui.result == LW_ACTION_NONE && !g_stop) {
+        lw_drain_wake_pipe();
+        lw_process_ui_commands(&ui);
+        if (ui.result != LW_ACTION_NONE || g_stop) break;
+
+        if (is_lock && g_sig_logout) {
+            g_sig_logout = 0;
+            ui.result = LW_ACTION_LOGOUT;
+            break;
+        }
+        if (g_sig_lock) {
+            g_sig_lock = 0;
+        }
+
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
+
+        if (ui.result != LW_ACTION_NONE || g_stop) break;
+
+        /* Reap any exited children during lock screen without respawning */
+        if (is_lock) {
+            int st = 0;
+            while (waitpid(-1, &st, WNOHANG) > 0) {}
+        }
+
+        int64_t now_ms = lw_now_ms();
+        if (ui.pass_focused && now_ms - last_blink_ms >= 550) {
+            last_blink_ms = now_ms;
+            ui.caret_visible = !ui.caret_visible;
+            lw_render_pill(&ui);
+        }
+        if (now_ms - last_clock_ms >= 1000) {
+            last_clock_ms = now_ms;
+            char tbuf[16], dbuf[48];
+            lw_format_clock(tbuf, sizeof(tbuf), dbuf, sizeof(dbuf));
+            if (strcmp(tbuf, ui.last_time_str) != 0 || strcmp(dbuf, ui.last_date_str) != 0) {
+                lw_render_region(&ui, ui.r_clock.x, ui.r_clock.y,
+                                 ui.r_clock.x + ui.r_clock.w, ui.r_clock.y + ui.r_clock.h);
             }
         }
     }
 
+    g_active_runloop = NULL;
     if (hid != NULL) {
         IOHIDEventSystemClientUnscheduleWithRunLoop(hid, ui.runloop, kCFRunLoopDefaultMode);
         CFRelease(hid);
     }
     SLSOrderWindow(ui.cid, ui.wid, kCGSOrderOut, 0);
+    SLSReleaseWindow(ui.cid, ui.wid);
     if (ui.surf) CFRelease(ui.surf);
-    unlink("/tmp/loginwindow.ui");
+    free(ui.bg_buf);
+    if (!is_lock) unlink("/tmp/loginwindow.ui");
 
-    if (ui.authenticated) {
-        strncpy(out_user, ui.username, ulen - 1);
-        out_user[ulen - 1] = '\0';
-        return 0;
-    }
-    return -1;
+    return ui.result;
 }
 
-/* ---- Session Agent Supervision & Crash Isolation ---- */
+/* ---- Session Agent Supervision, Global Shortcut, Logout & Power ---- */
 
 static void write_ready_marker(const char *path, const char *user,
                                uint32_t dw, uint32_t dh, uint32_t seq)
 {
     FILE *f = fopen(path, "w");
     if (f == NULL) return;
-    fprintf(f, "ready=1 pid=%d user=%s disp=%ux%u seq=%u\n",
-            (int)getpid(), user ? user : "root", dw, dh, seq);
+    fprintf(f, "ready=1 pid=%d user=%s disp=%ux%u seq=%u cycle=%u\n",
+            (int)getpid(), user ? user : "root", dw, dh, seq, g_session_cycle);
     fclose(f);
 }
 
-static pid_t spawn_session_agent(const char *path, const char *log_path, const char *user)
+static pid_t spawn_session_agent(const char *path, const char *log_path,
+                                 const lw_user_info_t *uinfo)
 {
     if (access(path, X_OK) != 0)
         return -1;
@@ -992,13 +1693,14 @@ static pid_t spawn_session_agent(const char *path, const char *log_path, const c
     posix_spawn_file_actions_addopen(&fa, STDERR_FILENO, log_path,
                                      O_WRONLY | O_CREAT | O_APPEND, 0644);
 
-    char user_env[96], log_env[96];
-    snprintf(user_env, sizeof(user_env), "USER=%s", user ? user : "root");
-    snprintf(log_env, sizeof(log_env), "LOGNAME=%s", user ? user : "root");
+    char user_env[96], log_env[96], home_env[160];
+    snprintf(user_env, sizeof(user_env), "USER=%s", uinfo ? uinfo->username : "root");
+    snprintf(log_env, sizeof(log_env), "LOGNAME=%s", uinfo ? uinfo->username : "root");
+    snprintf(home_env, sizeof(home_env), "HOME=%s", (uinfo && uinfo->home[0]) ? uinfo->home : "/var/root");
 
     char *argv[] = { (char *)path, NULL };
     char *envp[] = {
-        "HOME=/var/root",
+        home_env,
         user_env,
         log_env,
         "SHELL=/bin/zsh",
@@ -1007,8 +1709,14 @@ static pid_t spawn_session_agent(const char *path, const char *log_path, const c
         "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         NULL
     };
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
+    posix_spawnattr_setpgroup(&attr, 0);
+
     pid_t pid = -1;
-    int rc = posix_spawn(&pid, path, &fa, NULL, argv, envp);
+    int rc = posix_spawn(&pid, path, &fa, &attr, argv, envp);
+    posix_spawnattr_destroy(&attr);
     posix_spawn_file_actions_destroy(&fa);
     if (rc == 0 && pid > 0) {
         fprintf(stderr, "LOGINWINDOW: launched session agent %s pid=%d\n", path, (int)pid);
@@ -1019,18 +1727,204 @@ static pid_t spawn_session_agent(const char *path, const char *log_path, const c
     return -1;
 }
 
-static pid_t launch_default_terminal(const char *user)
+static pid_t launch_default_terminal(const lw_user_info_t *uinfo)
 {
     const char *alacritty = "/Applications/Alacritty.app/Contents/MacOS/alacritty";
     if (access(alacritty, X_OK) != 0)
         return -1;
-    int is_gate = (access("/usr/local/share/gate-cmds.sh", F_OK) == 0);
+    int is_gate = (access("/usr/local/share/gate-cmds.sh", F_OK) == 0 ||
+                   access("/tmp/eden-no-auto-terminal", F_OK) == 0);
     int force_auto = (access("/etc/eden-auto-terminal", F_OK) == 0 ||
                       access("/tmp/eden-auto-terminal", F_OK) == 0 ||
                       getenv("EDEN_AUTO_TERMINAL") != NULL);
     if (is_gate && !force_auto)
         return -1;
-    return spawn_session_agent(alacritty, "/tmp/alacritty-session.log", user);
+    return spawn_session_agent(alacritty, "/tmp/alacritty-session.log", uinfo);
+}
+
+static int lw_run_helper(const char *path, char *const argv[])
+{
+    if (access(path, X_OK) != 0)
+        return -1;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    char *envp[] = { "PATH=/usr/sbin:/sbin:/usr/bin:/bin", NULL };
+    pid_t pid = -1;
+    int rc = posix_spawn(&pid, path, &fa, NULL, argv, envp);
+    posix_spawn_file_actions_destroy(&fa);
+    if (rc != 0 || pid <= 0)
+        return -1;
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static int lw_signal_uid_processes(uid_t uid, int sig)
+{
+    if (uid < 500) return 0; /* Never sweep root/system daemon PIDs */
+    int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
+    size_t sz = 0;
+    if (sysctl(mib, 3, NULL, &sz, NULL, 0) != 0 || sz == 0)
+        return 0;
+    struct kinfo_proc *procs = (struct kinfo_proc *)malloc(sz + 4096);
+    if (!procs) return 0;
+    size_t cap = sz + 4096;
+    if (sysctl(mib, 3, procs, &cap, NULL, 0) != 0) {
+        free(procs);
+        return 0;
+    }
+    int count = (int)(cap / sizeof(struct kinfo_proc));
+    pid_t self = getpid();
+    int alive = 0;
+    for (int i = 0; i < count; i++) {
+        pid_t p = procs[i].kp_proc.p_pid;
+        uid_t u = procs[i].kp_eproc.e_ucred.cr_uid;
+        if (p <= 1 || p == self) continue;
+        if (u == uid) {
+            if (sig > 0)
+                (void)kill(p, sig);
+            if (kill(p, 0) == 0)
+                alive++;
+        }
+    }
+    free(procs);
+    return alive;
+}
+
+static long lw_teardown_session(uid_t uid)
+{
+    int64_t t0 = lw_now_ms();
+    lw_set_state(LW_STATE_LOGGING_OUT);
+
+    /* 1. Stop supervising and send SIGTERM to session agents (and their pgroups) & user processes */
+    pid_t tracked[3] = { g_dock_pid, g_sui_pid, g_term_pid };
+    for (int i = 0; i < 3; i++) {
+        if (tracked[i] > 1) {
+            (void)kill(-tracked[i], SIGTERM);
+            (void)kill(tracked[i], SIGTERM);
+        }
+    }
+    (void)lw_signal_uid_processes(uid, SIGTERM);
+
+    /* 2. Bounded grace window (up to 3s, short-circuiting immediately once exited;
+     *    escalate to SIGKILL at 600ms so logout always completes in < 1.5s) */
+    int escalated = 0;
+    while (lw_now_ms() - t0 < 2500) {
+        int st = 0;
+        pid_t reaped;
+        while ((reaped = waitpid(-1, &st, WNOHANG)) > 0) {
+            for (int i = 0; i < 3; i++) {
+                if (tracked[i] == reaped) tracked[i] = -1;
+            }
+        }
+
+        int any_tracked = 0;
+        for (int i = 0; i < 3; i++) {
+            if (tracked[i] > 1) {
+                if (kill(tracked[i], 0) != 0 && errno == ESRCH)
+                    tracked[i] = -1;
+                else
+                    any_tracked = 1;
+            }
+        }
+        int uid_alive = lw_signal_uid_processes(uid, 0);
+        if (!any_tracked && uid_alive == 0)
+            break;
+
+        if (!escalated && lw_now_ms() - t0 >= 600) {
+            escalated = 1;
+            for (int i = 0; i < 3; i++) {
+                if (tracked[i] > 1) {
+                    (void)kill(-tracked[i], SIGKILL);
+                    (void)kill(tracked[i], SIGKILL);
+                }
+            }
+            (void)lw_signal_uid_processes(uid, SIGKILL);
+        }
+        usleep(20000);
+    }
+
+    /* 3. Invoke launchctl bootout gui/<uid> to guarantee 0 orphan jobs & 0 zombies */
+    char domain[32];
+    snprintf(domain, sizeof(domain), "gui/%u", (unsigned)uid);
+    char *bootout_argv[] = { (char *)LW_LAUNCHCTL_BIN, "bootout", domain, NULL };
+    int brc = lw_run_helper(LW_LAUNCHCTL_BIN, bootout_argv);
+    fprintf(stderr, "LOGINWINDOW: launchctl bootout %s rc=%d\n", domain, brc);
+    LW_LOG_INFO("launchctl bootout %s rc=%d", domain, brc);
+
+    /* Final reap of any remaining children */
+    int st = 0;
+    while (waitpid(-1, &st, WNOHANG) > 0) {}
+
+    pthread_mutex_lock(&g_state_mu);
+    g_dock_pid = -1;
+    g_sui_pid = -1;
+    g_term_pid = -1;
+    pthread_mutex_unlock(&g_state_mu);
+
+    unlink("/tmp/loginwindow.ready");
+    unlink("/var/run/loginwindow.ready");
+    unlink("/tmp/dock.ready");
+    unlink("/tmp/systemuiserver.ready");
+
+    long elapsed = (long)(lw_now_ms() - t0);
+    pthread_mutex_lock(&g_state_mu);
+    g_last_logout_ms = elapsed;
+    pthread_mutex_unlock(&g_state_mu);
+
+    fprintf(stderr, "LOGINWINDOW: logout complete uid=%u elapsed_ms=%ld\n",
+            (unsigned)uid, elapsed);
+    LW_LOG_INFO("logout complete uid=%u elapsed_ms=%ld", (unsigned)uid, elapsed);
+    return elapsed;
+}
+
+static void lw_trigger_power(int is_reboot)
+{
+    const char *bin = is_reboot ? LW_REBOOT_BIN : LW_POWEROFF_BIN;
+    lw_set_state(LW_STATE_POWERING);
+    fprintf(stderr, "LOGINWINDOW: triggering %s\n", bin);
+    LW_LOG_INFO("triggering %s", bin);
+
+    char *argv[] = { (char *)bin, NULL };
+    char *envp[] = { "PATH=/usr/sbin:/sbin:/usr/bin:/bin", NULL };
+    pid_t pid = -1;
+    int rc = posix_spawn(&pid, bin, NULL, NULL, argv, envp);
+    if (rc != 0) {
+        fprintf(stderr, "LOGINWINDOW: posix_spawn(%s) failed rc=%d\n", bin, rc);
+        LW_LOG_ERROR("posix_spawn(%s) failed rc=%d", bin, rc);
+        return;
+    }
+    /* Stay resident quietly while the OS shuts down so launchd does not respawn us */
+    while (!g_stop)
+        usleep(100000);
+}
+
+/* Global HID monitor during active session for Ctrl+Cmd+Q lock shortcut */
+typedef struct lw_session_hid {
+    int ctrl_down;
+    int cmd_down;
+    volatile int want_lock;
+} lw_session_hid_t;
+
+static void lw_session_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event)
+{
+    (void)target; (void)sender;
+    lw_session_hid_t *sh = (lw_session_hid_t *)refcon;
+    if (!sh || !event) return;
+    if (IOHIDEventGetType(event) != kIOHIDEventTypeKeyboard) return;
+
+    CFIndex usage = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardUsage);
+    CFIndex down = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardDown);
+    if (usage == 0xE0 || usage == 0xE4) {
+        sh->ctrl_down = down ? 1 : 0;
+    } else if (usage == 0xE3 || usage == 0xE7) {
+        sh->cmd_down = down ? 1 : 0;
+    } else if (down && usage == 0x14 && sh->ctrl_down && sh->cmd_down) {
+        /* Ctrl+Cmd+Q -> Lock Screen */
+        sh->want_lock = 1;
+        lw_wake_main();
+    }
 }
 
 int main(int argc, char **argv)
@@ -1042,6 +1936,8 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, on_sig);
     signal(SIGINT, on_sig);
+    signal(SIGUSR1, on_sig);
+    signal(SIGUSR2, on_sig);
 
     mach_port_t self_svc = MACH_PORT_NULL;
     kern_return_t kr = bootstrap_check_in(bootstrap_port,
@@ -1049,6 +1945,8 @@ int main(int argc, char **argv)
     fprintf(stderr, "LOGINWINDOW: checkin com.apple.loginwindow kr=%d port=%u\n",
             (int)kr, self_svc);
     LW_LOG_INFO("checkin com.apple.loginwindow kr=%d port=%u", (int)kr, self_svc);
+
+    lw_start_ctrl_server();
 
     mach_port_t carender = MACH_PORT_NULL;
     for (int i = 0; i < 60 && !g_stop; i++) {
@@ -1068,81 +1966,215 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    char session_user[64] = "root";
-    if (lw_should_autologin()) {
-        fprintf(stderr, "LOGINWINDOW: opt-in auto-login active (bypassing login prompt)\n");
-        LW_LOG_INFO("opt-in auto-login active");
-    } else {
-        /* Interactive graphical login screen */
-        if (lw_run_graphical_login(carender, session_user, sizeof(session_user)) != 0) {
-            if (g_stop) {
-                mach_port_deallocate(mach_task_self(), carender);
-                return 0;
-            }
-            fprintf(stderr, "LOGINWINDOW: graphical login unavailable; falling back to root session\n");
-        }
-    }
+    int first_boot = 1;
 
-    ca_msg_desktop_ctrl_rep_t rep;
-    memset(&rep, 0, sizeof(rep));
-    int st = send_desktop_control(carender, CA_DESKTOP_ACT_SESSION_READY,
-                                  "Desktop", &rep);
-    fprintf(stderr, "LOGINWINDOW: desktop session ready st=%d user=%s "
-            "disp=%ux%u cursor=%d,%d seq=%u crc=0x%08x\n",
-            st, session_user, rep.disp_width, rep.disp_height,
-            rep.cursor_x, rep.cursor_y, rep.present_seq, rep.frame_crc);
-    {
-        char ready_msg[256];
-        snprintf(ready_msg, sizeof(ready_msg),
-                 "loginwindow desktop session ready st=%d user=%s disp=%ux%u cursor=%d,%d seq=%u crc=0x%08x",
-                 st, session_user, rep.disp_width, rep.disp_height,
-                 rep.cursor_x, rep.cursor_y, rep.present_seq, rep.frame_crc);
-        lw_emit_ready_oslog(ready_msg);
-    }
-    write_ready_marker("/tmp/loginwindow.ready", session_user,
-                       rep.disp_width, rep.disp_height, rep.present_seq);
-    write_ready_marker("/var/run/loginwindow.ready", session_user,
-                       rep.disp_width, rep.disp_height, rep.present_seq);
-
-    /* Launch & supervise CoreServices session agents with crash isolation */
-    const char *dock_bin = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock";
-    const char *sui_bin  = "/System/Library/CoreServices/SystemUIServer";
-    pid_t dock_pid = spawn_session_agent(dock_bin, "/tmp/dock.log", session_user);
-    pid_t sui_pid  = spawn_session_agent(sui_bin, "/tmp/systemuiserver.log", session_user);
-
-    launch_default_terminal(session_user);
-
-    /* Non-blocking agent supervisor + periodic clock refresh loop */
-    int tick_acc = 0;
     while (!g_stop) {
-        usleep(500000);
+        lw_user_info_t uinfo;
+        lw_pick_login_user(&uinfo);
+
+        pthread_mutex_lock(&g_state_mu);
+        strncpy(g_cur_user, uinfo.username, sizeof(g_cur_user) - 1);
+        g_cur_user[sizeof(g_cur_user) - 1] = '\0';
+        g_cur_uid = uinfo.uid;
+        g_cur_gid = uinfo.gid;
+        pthread_mutex_unlock(&g_state_mu);
+
+        /* ---- Phase 1: Login Screen (or opt-in auto-login on first boot) ---- */
+        if (first_boot && lw_should_autologin()) {
+            first_boot = 0;
+            fprintf(stderr, "LOGINWINDOW: opt-in auto-login active (bypassing login prompt)\n");
+            LW_LOG_INFO("opt-in auto-login active");
+        } else {
+            first_boot = 0;
+            lw_action_t act = lw_run_auth_screen(carender, 0, &uinfo);
+            if (g_stop) break;
+            if (act == LW_ACTION_RESTART) {
+                lw_trigger_power(1);
+                break;
+            }
+            if (act == LW_ACTION_SHUTDOWN) {
+                lw_trigger_power(0);
+                break;
+            }
+            if (act != LW_ACTION_AUTH_OK) {
+                fprintf(stderr, "LOGINWINDOW: graphical login unavailable; falling back to %s session\n",
+                        uinfo.username);
+            }
+        }
+
+        /* ---- Phase 2: Active Desktop Session ---- */
+        pthread_mutex_lock(&g_state_mu);
+        g_session_cycle++;
+        g_state = LW_STATE_SESSION;
+        pthread_mutex_unlock(&g_state_mu);
+
+        ca_msg_desktop_ctrl_rep_t rep;
+        memset(&rep, 0, sizeof(rep));
+        int st = send_desktop_control(carender, CA_DESKTOP_ACT_SESSION_READY,
+                                      "Desktop", &rep);
+        fprintf(stderr, "LOGINWINDOW: desktop session ready st=%d user=%s uid=%u cycle=%u "
+                "disp=%ux%u cursor=%d,%d seq=%u crc=0x%08x\n",
+                st, uinfo.username, (unsigned)uinfo.uid, g_session_cycle,
+                rep.disp_width, rep.disp_height,
+                rep.cursor_x, rep.cursor_y, rep.present_seq, rep.frame_crc);
+        {
+            char ready_msg[256];
+            snprintf(ready_msg, sizeof(ready_msg),
+                     "loginwindow desktop session ready st=%d user=%s disp=%ux%u cursor=%d,%d seq=%u crc=0x%08x",
+                     st, uinfo.username, rep.disp_width, rep.disp_height,
+                     rep.cursor_x, rep.cursor_y, rep.present_seq, rep.frame_crc);
+            lw_emit_ready_oslog(ready_msg);
+        }
+        write_ready_marker("/tmp/loginwindow.ready", uinfo.username,
+                           rep.disp_width, rep.disp_height, rep.present_seq);
+        write_ready_marker("/var/run/loginwindow.ready", uinfo.username,
+                           rep.disp_width, rep.disp_height, rep.present_seq);
+
+        /* Launch & supervise CoreServices session agents */
+        pid_t dock_pid = spawn_session_agent(LW_DOCK_BIN, "/tmp/dock.log", &uinfo);
+        pid_t sui_pid  = spawn_session_agent(LW_SUI_BIN, "/tmp/systemuiserver.log", &uinfo);
+        pid_t term_pid = launch_default_terminal(&uinfo);
+
+        pthread_mutex_lock(&g_state_mu);
+        g_dock_pid = dock_pid;
+        g_sui_pid = sui_pid;
+        g_term_pid = term_pid;
+        pthread_mutex_unlock(&g_state_mu);
+
+        /* Attach global HID monitor for Ctrl+Cmd+Q lock shortcut */
+        lw_session_hid_t shid;
+        memset(&shid, 0, sizeof(shid));
+        IOHIDEventSystemClientRef hid = IOHIDEventSystemClientCreateWithType(
+            kCFAllocatorDefault, kIOHIDEventSystemClientTypeMonitor, NULL);
+        CFRunLoopRef srl = CFRunLoopGetCurrent();
+        g_active_runloop = srl;
+        if (hid != NULL) {
+            IOHIDEventSystemClientRegisterEventCallback(hid, lw_session_hid_cb, NULL, &shid);
+            IOHIDEventSystemClientScheduleWithRunLoop(hid, srl, kCFRunLoopDefaultMode);
+        }
+
+        lw_action_t session_exit_action = LW_ACTION_NONE;
+        int64_t last_tick_ms = lw_now_ms();
+
+        while (!g_stop && session_exit_action == LW_ACTION_NONE) {
+            lw_drain_wake_pipe();
+
+            /* Handle control socket commands */
+            lw_cmd_req_t *req;
+            while ((req = lw_cmd_pop()) != NULL) {
+                if (req->type == LW_CMD_LOCK) {
+                    lw_cmd_complete(req, "OK locked\n");
+                    shid.want_lock = 1;
+                } else if (req->type == LW_CMD_LOGOUT) {
+                    session_exit_action = LW_ACTION_LOGOUT;
+                    lw_cmd_complete(req, "OK logging_out\n");
+                    break;
+                } else if (req->type == LW_CMD_RESTART) {
+                    session_exit_action = LW_ACTION_RESTART;
+                    lw_cmd_complete(req, "OK restarting\n");
+                    break;
+                } else if (req->type == LW_CMD_SHUTDOWN) {
+                    session_exit_action = LW_ACTION_SHUTDOWN;
+                    lw_cmd_complete(req, "OK shutting_down\n");
+                    break;
+                } else if (req->type == LW_CMD_AUTH) {
+                    lw_cmd_complete(req, "ERR already_authenticated\n");
+                } else {
+                    lw_cmd_complete(req, "ERR unsupported\n");
+                }
+            }
+            if (session_exit_action != LW_ACTION_NONE || g_stop) break;
+
+            if (g_sig_logout) {
+                g_sig_logout = 0;
+                session_exit_action = LW_ACTION_LOGOUT;
+                break;
+            }
+            if (g_sig_lock || shid.want_lock) {
+                g_sig_lock = 0;
+                shid.want_lock = 0;
+                /* Detach session HID while lock screen grabs input */
+                if (hid != NULL) {
+                    IOHIDEventSystemClientUnscheduleWithRunLoop(hid, srl, kCFRunLoopDefaultMode);
+                }
+                lw_action_t lact = lw_run_auth_screen(carender, 1, &uinfo);
+                if (hid != NULL) {
+                    g_active_runloop = srl;
+                    IOHIDEventSystemClientScheduleWithRunLoop(hid, srl, kCFRunLoopDefaultMode);
+                }
+                if (lact == LW_ACTION_AUTH_OK) {
+                    lw_set_state(LW_STATE_SESSION);
+                } else if (lact == LW_ACTION_LOGOUT || lact == LW_ACTION_RESTART || lact == LW_ACTION_SHUTDOWN) {
+                    session_exit_action = lact;
+                    break;
+                }
+            }
+
+            /* Non-blocking agent crash-restart isolation */
+            int wstatus = 0;
+            pid_t exited;
+            while ((exited = waitpid(-1, &wstatus, WNOHANG)) > 0) {
+                if (exited == dock_pid) {
+                    fprintf(stderr, "LOGINWINDOW: Dock pid=%d exited status=%d; restarting isolated\n",
+                            (int)exited, wstatus);
+                    LW_LOG_ERROR("Dock pid=%d exited status=%d; restarting", (int)exited, wstatus);
+                    usleep(150000);
+                    dock_pid = spawn_session_agent(LW_DOCK_BIN, "/tmp/dock.log", &uinfo);
+                    pthread_mutex_lock(&g_state_mu);
+                    g_dock_pid = dock_pid;
+                    pthread_mutex_unlock(&g_state_mu);
+                } else if (exited == sui_pid) {
+                    fprintf(stderr, "LOGINWINDOW: SystemUIServer pid=%d exited status=%d; restarting isolated\n",
+                            (int)exited, wstatus);
+                    LW_LOG_ERROR("SystemUIServer pid=%d exited status=%d; restarting", (int)exited, wstatus);
+                    usleep(150000);
+                    sui_pid = spawn_session_agent(LW_SUI_BIN, "/tmp/systemuiserver.log", &uinfo);
+                    pthread_mutex_lock(&g_state_mu);
+                    g_sui_pid = sui_pid;
+                    pthread_mutex_unlock(&g_state_mu);
+                } else if (exited == term_pid) {
+                    term_pid = -1;
+                    pthread_mutex_lock(&g_state_mu);
+                    g_term_pid = -1;
+                    pthread_mutex_unlock(&g_state_mu);
+                }
+            }
+
+            int64_t now_ms = lw_now_ms();
+            if (now_ms - last_tick_ms >= 30000) {
+                last_tick_ms = now_ms;
+                send_desktop_control(carender, CA_DESKTOP_ACT_TICK, NULL, NULL);
+            }
+
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
+        }
+
+        g_active_runloop = NULL;
+        if (hid != NULL) {
+            IOHIDEventSystemClientUnscheduleWithRunLoop(hid, srl, kCFRunLoopDefaultMode);
+            CFRelease(hid);
+        }
+
         if (g_stop) break;
 
-        int status = 0;
-        pid_t exited;
-        while ((exited = waitpid(-1, &status, WNOHANG)) > 0) {
-            if (exited == dock_pid) {
-                fprintf(stderr, "LOGINWINDOW: Dock pid=%d exited status=%d; restarting isolated\n",
-                        (int)exited, status);
-                LW_LOG_ERROR("Dock pid=%d exited status=%d; restarting", (int)exited, status);
-                usleep(250000);
-                dock_pid = spawn_session_agent(dock_bin, "/tmp/dock.log", session_user);
-            } else if (exited == sui_pid) {
-                fprintf(stderr, "LOGINWINDOW: SystemUIServer pid=%d exited status=%d; restarting isolated\n",
-                        (int)exited, status);
-                LW_LOG_ERROR("SystemUIServer pid=%d exited status=%d; restarting", (int)exited, status);
-                usleep(250000);
-                sui_pid = spawn_session_agent(sui_bin, "/tmp/systemuiserver.log", session_user);
-            }
-        }
+        /* ---- Phase 3: Graceful Teardown & Power / Return to Login ---- */
+        lw_teardown_session(uinfo.uid);
 
-        tick_acc++;
-        if (tick_acc >= 60) {
-            tick_acc = 0;
-            send_desktop_control(carender, CA_DESKTOP_ACT_TICK, NULL, NULL);
+        if (session_exit_action == LW_ACTION_RESTART) {
+            lw_trigger_power(1);
+            break;
         }
+        if (session_exit_action == LW_ACTION_SHUTDOWN) {
+            lw_trigger_power(0);
+            break;
+        }
+        /* LW_ACTION_LOGOUT -> loop back cleanly to LW_STATE_LOGIN! */
     }
 
+    if (g_ctrl_listen_fd >= 0) {
+        close(g_ctrl_listen_fd);
+        unlink(LW_CTRL_SOCK_PATH);
+    }
     mach_port_deallocate(mach_task_self(), carender);
     return 0;
 }

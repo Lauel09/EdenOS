@@ -6,7 +6,7 @@
 	<string>com.apple.loginwindow</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/usr/local/bin/loginwindow</string>
+		<string>/System/Library/CoreServices/loginwindow</string>
 	</array>
 	<key>POSIXSpawnType</key>
 	<string>Interactive</string>
