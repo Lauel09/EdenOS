@@ -1,0 +1,13 @@
+# id	name	host_path	category
+01-vim	vim	/usr/bin/vim	editor-ncurses
+02-less	less	/usr/bin/less	pager-ncurses
+03-mg	mg	/usr/bin/mg	editor-emacs-ncurses
+04-bash-winch	bash	/bin/bash	shell-ncurses-sigwinch
+05-tput	tput	/usr/bin/tput	terminfo-query-ncurses60
+06-sqlite3	sqlite3	/usr/bin/sqlite3	repl-libedit-ncurses
+07-bc	bc	/usr/bin/bc	repl-libedit-sigwinch
+08-infocmp-clear	infocmp	/usr/bin/infocmp	terminfo-decompile-ncurses
+08-infocmp-clear	clear	/usr/bin/clear	term-control-ncurses
+09-more-ul	more	/usr/bin/more	pager-overstrike-ncurses
+09-more-ul	ul	/usr/bin/ul	filter-overstrike-ncurses
+10-ncurses-probe	ncurses-pty-probe	built-from-sdk	probe-ncurses-utf8-sigwinch

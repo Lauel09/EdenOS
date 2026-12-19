@@ -338,7 +338,8 @@ extern NCURSES_EXPORT_VAR(const struct tinfo_fkeys) _nc_tinfo_fkeys[];
 
 extern NCURSES_EXPORT_VAR(int) _nc_tparm_err;
 
-extern NCURSES_EXPORT(int) _nc_tparm_analyze(TERMINAL *, const char *, char **, int *);
+/* macOS libncurses.5.4.dylib ABI: 3-argument _nc_tparm_analyze (ncurses 6.0) */
+extern NCURSES_EXPORT(int) _nc_tparm_analyze(const char *, char **, int *);
 extern NCURSES_EXPORT(void) _nc_reset_tparm(TERMINAL *);
 
 /* lib_trace.c */

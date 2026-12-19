@@ -463,8 +463,8 @@ parse_format(const char *s, char *format, int *len)
  * to simply use the latter count, but if we are reading termcap strings, there
  * may be cases that we cannot see the explicit parameter numbers.
  */
-NCURSES_EXPORT(int)
-_nc_tparm_analyze(TERMINAL *term, const char *string, char **p_is_s, int *popcount)
+static int
+_nc_tparm_analyze_term(TERMINAL *term, const char *string, char **p_is_s, int *popcount)
 {
     TPARM_STATE *tps = get_tparm_state(term);
     size_t len2;
@@ -593,6 +593,17 @@ _nc_tparm_analyze(TERMINAL *term, const char *string, char **p_is_s, int *popcou
 }
 
 /*
+ * macOS libncurses.5.4.dylib (ncurses 6.0 ABI) exports 3-arg
+ * _nc_tparm_analyze(string, p_is_s, popcount); unmodified macOS /usr/bin/tput
+ * calls it directly without a TERMINAL * parameter.
+ */
+NCURSES_EXPORT(int)
+_nc_tparm_analyze(const char *string, char **p_is_s, int *popcount)
+{
+    return _nc_tparm_analyze_term(cur_term, string, p_is_s, popcount);
+}
+
+/*
  * Analyze the capability string, finding the number of parameters and their
  * types.
  *
@@ -634,9 +645,9 @@ tparm_setup(TERMINAL *term, const char *string, TPARM_DATA *result)
 	     * string.  Use this value to limit the number of arguments copied
 	     * from the variable-length argument list.
 	     */
-	    result->num_parsed = _nc_tparm_analyze(term, string,
-						   result->p_is_s,
-						   &(result->num_popped));
+	    result->num_parsed = _nc_tparm_analyze_term(term, string,
+							result->p_is_s,
+							&(result->num_popped));
 	    if (TPS(fmt_buff) == NULL) {
 		TR(TRACE_CALLS, ("%s: error in analysis", TPS(tname)));
 		rc = ERR;

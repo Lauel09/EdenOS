@@ -1,0 +1,11 @@
+TUI10 01-vim PASS rc=0 ansi=1 bytes=11
+TUI10 02-less PASS rc=0 found=1
+TUI10 03-mg PASS rc=0 ansi=1 bytes=11
+TUI10 04-bash-winch PASS rc=0 ps1=1 init=1 after=1
+TUI10 05-tput PASS colors=3235360a cols=38300a lines=32340a cup=1b5b333b3448 sgr0=1b28421b5b6d smcup=1b5b3f3130343968 rmcup=1b5b3f313034396c vt100_cols=38300a
+TUI10 06-sqlite3 PASS rc=0 prompt=1 hdr=1 r1=1 r2=1
+TUI10 07-bc PASS rc=0 got42=1 got1024=1 ws=120x40
+TUI10 08-infocmp-clear PASS ic_rc=0 col256=1 smcup=1 cl_rc=0 clr=1
+TUI10 09-more-ul PASS rc=0 seen=1 sgr=1 txt=1
+TUI10 10-ncurses-probe PASS rc=0 ready=1 resized=1 summary=1
+TUI10-SUMMARY pass=10 fail=0 total=10

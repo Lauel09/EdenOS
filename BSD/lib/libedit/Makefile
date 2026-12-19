@@ -35,7 +35,6 @@ SRCS =  chared.c \
         vi.c \
         vis.c \
         wcsdup.c \
-        termcap_stub.c \
         vi.h \
         emacs.h \
         common.h \
@@ -49,14 +48,14 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -fuse-ld=${LD}
 LDFLAGS += -L${SYSROOT_DIR}/usr/lib/system -L${SYSROOT_DIR}/usr/lib -Wl,-search_paths_first
 
-AHDR = vi.h emacs.h common.h 
+AHDR = vi.h emacs.h common.h
 ASRC = $(.CURDIR)/src/vi.c $(.CURDIR)/src/emacs.c $(.CURDIR)/src/common.c
 
-all: lib${LIB}.dylib lib${LIB}.3.dylib
+all: lib${LIB}.3.dylib
 
 .for f in emacs vi common
 ${f}.h: ${.CURDIR}/src/${f}.c
-	AWK=awk sh ${.CURDIR}/src/makelist -h ${.ALLSRC} > ${.TARGET} 
+	AWK=awk sh ${.CURDIR}/src/makelist -h ${.ALLSRC} > ${.TARGET}
 .endfor
 
 fcns.h: ${AHDR}
@@ -68,21 +67,15 @@ func.h: ${AHDR}
 help.h: ${ASRC}
 	AWK=awk sh ${.CURDIR}/src/makelist -bh ${.ALLSRC} > ${.TARGET}
 
-lib${LIB}.dylib: lib${LIB}.a
-	${CC} ${LDFLAGS} -shared -o ${.TARGET} \
-	  -Wl,-install_name,/usr/lib/libedit.dylib \
-	  -Wl,-current_version,3.1 -Wl,-compatibility_version,1.0 \
-	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a 
-	cp -f ${.OBJDIR}/lib${LIB}.dylib ${EDEN_SDKROOT}/usr/lib/
-	cp -f ${.OBJDIR}/lib${LIB}.dylib ${SYSROOT_DIR}/usr/lib/
-
 lib${LIB}.3.dylib: lib${LIB}.a
 	${CC} ${LDFLAGS} -shared -o ${.TARGET} \
 	  -Wl,-install_name,/usr/lib/libedit.3.dylib \
 	  -Wl,-current_version,3.0 -Wl,-compatibility_version,2.0 \
-	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a
+	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a -lncurses
+	codesign -f -s - ${.OBJDIR}/lib${LIB}.3.dylib
 	cp -f ${.OBJDIR}/lib${LIB}.3.dylib ${EDEN_SDKROOT}/usr/lib/
 	cp -f ${.OBJDIR}/lib${LIB}.3.dylib ${SYSROOT_DIR}/usr/lib/
+	ln -sfn libedit.3.dylib ${EDEN_SDKROOT}/usr/lib/libedit.dylib
+	ln -sfn libedit.3.dylib ${SYSROOT_DIR}/usr/lib/libedit.dylib
 
 .include <bsd.lib.mk>
-
