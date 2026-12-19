@@ -108,13 +108,29 @@ static void mul_mod(const limb *a, const limb *b, const limb *mod, int n, limb *
     for (int i = 0; i < n; i++) out[i] = rem[i];
 }
 
+static uint32_t mont_nprime(const limb *mod);
+static void mont_r2(const limb *mod, int n, limb *out);
+static void mont_powmod(const limb *base, int nb, const limb *expo, int ne, const limb *mod, int n, const limb *r2, uint32_t nprime, limb *out);
+
 int sec_rsa_public_op(const uint8_t *n, CFIndex nlen, const uint8_t *e, CFIndex elen, const uint8_t *in, CFIndex inlen, uint8_t *out, CFIndex outlen) {
-    limb mod[MAXLIMBS], acc[MAXLIMBS], base[MAXLIMBS], tmp[2*MAXLIMBS];
+    limb mod[MAXLIMBS], inb[MAXLIMBS], exp[MAXLIMBS], acc[MAXLIMBS];
     int nn = bytes_to_limbs(n, nlen, mod);
     if (nn <= 0) return 0;
-    limb inb[MAXLIMBS];
-    if (bytes_to_limbs(in, inlen, inb) <= 0) return 0;
+    int ni = bytes_to_limbs(in, inlen, inb);
+    if (ni <= 0) return 0;
+    for (int i = ni; i < nn; i++) inb[i] = 0;
     if (cmp_limbs(inb, mod, nn) >= 0) return 0;
+    int ne = bytes_to_limbs(e, elen, exp);
+    if (ne <= 0) return 0;
+    if (mod[0] & 1) {
+        limb r2[MAXLIMBS];
+        mont_r2(mod, nn, r2);
+        uint32_t np = mont_nprime(mod);
+        mont_powmod(inb, nn, exp, ne, mod, nn, r2, np, acc);
+        limbs_to_bytes(acc, nn, out, outlen);
+        return 1;
+    }
+    limb base[MAXLIMBS], tmp[2*MAXLIMBS];
     for (int i = 0; i < nn; i++) { acc[i] = 0; base[i] = inb[i]; }
     acc[0] = 1;
     for (CFIndex ei = 0; ei < elen; ei++) {
@@ -363,20 +379,25 @@ static void limbs_shr1(limb *a, int n) {
     }
 }
 static void limbs_add_raw(limb *a, const limb *b, int n) {
-    __uint128_t carry = 0;
-    for (int i = 0; i < n; i++) { __uint128_t cur = (__uint128_t)a[i] + b[i] + carry; a[i] = (limb)cur; carry = cur >> 32; }
+    uint64_t carry = 0;
+    for (int i = 0; i < n; i++) { uint64_t cur = (uint64_t)a[i] + b[i] + carry; a[i] = (limb)cur; carry = cur >> 32; }
+}
+static void limbs_add_u32(limb *a, int n, uint32_t v) {
+    uint64_t carry = v;
+    for (int i = 0; i < n && carry; i++) { uint64_t cur = (uint64_t)a[i] + carry; a[i] = (limb)cur; carry = cur >> 32; }
 }
 static void limbs_mul_raw(const limb *a, int na, const limb *b, int nb, limb *out) {
     int no = na + nb;
     limbs_zero(out, no);
     for (int i = 0; i < na; i++) {
-        __uint128_t carry = 0;
+        uint64_t carry = 0;
+        uint64_t ai = a[i];
         for (int j = 0; j < nb; j++) {
-            __uint128_t cur = (__uint128_t)out[i+j] + (__uint128_t)a[i] * b[j] + carry;
+            uint64_t cur = (uint64_t)out[i+j] + ai * b[j] + carry;
             out[i+j] = (limb)cur; carry = cur >> 32;
         }
         int k = i + nb;
-        while (carry && k < no) { __uint128_t cur = (__uint128_t)out[k] + carry; out[k] = (limb)cur; carry = cur >> 32; k++; }
+        while (carry && k < no) { uint64_t cur = (uint64_t)out[k] + carry; out[k] = (limb)cur; carry = cur >> 32; k++; }
     }
 }
 static uint32_t limbs_mod_small(const limb *a, int n, uint32_t p) {
@@ -394,19 +415,20 @@ static void mont_mul(const limb *a, const limb *b, const limb *mod, int n, uint3
     limb t[MAXLIMBS + 2];
     limbs_zero(t, n + 2);
     for (int i = 0; i < n; i++) {
-        __uint128_t carry = 0;
+        uint64_t carry = 0;
+        uint64_t ai = a[i];
         for (int j = 0; j < n; j++) {
-            __uint128_t cur = (__uint128_t)t[j] + (__uint128_t)a[i] * b[j] + carry;
+            uint64_t cur = (uint64_t)t[j] + ai * b[j] + carry;
             t[j] = (limb)cur; carry = cur >> 32;
         }
-        __uint128_t cur = (__uint128_t)t[n] + carry; t[n] = (limb)cur; t[n+1] += (limb)(cur >> 32);
-        uint32_t m = t[0] * nprime;
+        uint64_t cur = (uint64_t)t[n] + carry; t[n] = (limb)cur; t[n+1] += (limb)(cur >> 32);
+        uint64_t m = (uint32_t)(t[0] * nprime);
         carry = 0;
         for (int j = 0; j < n; j++) {
-            __uint128_t cur2 = (__uint128_t)t[j] + (__uint128_t)m * mod[j] + carry;
+            uint64_t cur2 = (uint64_t)t[j] + m * mod[j] + carry;
             t[j] = (limb)cur2; carry = cur2 >> 32;
         }
-        cur = (__uint128_t)t[n] + carry; t[n] = (limb)cur; t[n+1] += (limb)(cur >> 32);
+        cur = (uint64_t)t[n] + carry; t[n] = (limb)cur; t[n+1] += (limb)(cur >> 32);
         for (int j = 0; j <= n; j++) t[j] = t[j+1];
         t[n+1] = 0;
     }
@@ -436,7 +458,8 @@ static void mont_powmod(const limb *base, int nb, const limb *expo, int ne, cons
     limbs_zero(bmont, n);
     for (int i = 0; i < nb && i < n; i++) bmont[i] = base[i];
     mont_mul(bmont, r2, mod, n, nprime, bmont);
-    int topbit = highest_bit(expo, ne);
+    int topbit = highest_bit(expo, ne) - 1;
+    if (topbit < 0) topbit = 0;
     for (int bit = topbit; bit >= 0; bit--) {
         mont_mul(result, result, mod, n, nprime, tmp);
         for (int i = 0; i < n; i++) result[i] = tmp[i];
@@ -447,14 +470,27 @@ static void mont_powmod(const limb *base, int nb, const limb *expo, int ne, cons
     }
     mont_mul(result, one, mod, n, nprime, out);
 }
-static const uint32_t SMALL_PRIMES[] = {2,3,5,7,11,13,17,19,23,29,31,37,41,43,47,53,59,61,67,71,73,79,83,89,97,101,103,107,109,113,127,131,137,139,149,151,157,163,167,173,179,181,191,193,197,199,211,223,227,229,233,239,241,251,257,263,269,271,277,281,283,293,307,311,313,317,331,337,347,349,353,359,367,373,379,383,389,397,401,409,419,421,431,433,439,443,449,457,461,463,467,479,487,491,499,503,509,521,523,541};
+static uint16_t g_sieve_primes[320];
+static unsigned g_sieve_nprimes = 0;
+static void init_sieve_primes(void) {
+    if (g_sieve_nprimes) return;
+    uint8_t comp[2050];
+    memset(comp, 0, sizeof(comp));
+    unsigned cnt = 0;
+    for (unsigned p = 3; p < 2048 && cnt < 320; p += 2) {
+        if (comp[p]) continue;
+        g_sieve_primes[cnt++] = (uint16_t)p;
+        for (unsigned m = p * p; m < 2048; m += 2 * p) comp[m] = 1;
+    }
+    g_sieve_nprimes = cnt;
+}
 static int is_prime_mr(const limb *cand, int n, const limb *r2, uint32_t nprime) {
     limb nm1[MAXLIMBS], d[MAXLIMBS], x[MAXLIMBS], acc[MAXLIMBS], tmp[MAXLIMBS];
     for (int i = 0; i < n; i++) { nm1[i] = cand[i]; d[i] = cand[i]; }
     nm1[0] -= 1; d[0] -= 1;
     int s = 0;
     while (s < n * 32 && limbs_is_even(d)) { limbs_shr1(d, n); s++; }
-    static const uint32_t bases[] = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37};
+    static const uint32_t bases[] = {2, 3, 5, 7, 11, 13, 17, 19};
     for (unsigned bi = 0; bi < sizeof(bases) / sizeof(bases[0]); bi++) {
         limbs_zero(x, n); x[0] = bases[bi];
         mont_powmod(x, n, d, n, cand, n, r2, nprime, acc);
@@ -475,7 +511,10 @@ static int gen_prime(int pbits, limb *out, int nlimbs) {
     int pbytes = (pbits + 7) / 8;
     uint8_t buf[512];
     if (pbytes > (int)sizeof buf) return 0;
-    for (int attempt = 0; attempt < 20000; attempt++) {
+    init_sieve_primes();
+    enum { SIEVE_WIN = 512 };
+    uint8_t marked[SIEVE_WIN];
+    for (int round = 0; round < 64; round++) {
         if (SecRandomCopyBytes(NULL, (size_t)pbytes, buf) != 0) return 0;
         int excess = pbytes * 8 - pbits;
         if (excess > 0) buf[0] &= (uint8_t)(0xff >> excess);
@@ -485,19 +524,31 @@ static int gen_prime(int pbits, limb *out, int nlimbs) {
             buf[(pbits - 1 - bit1pos) / 8] |= (uint8_t)(1u << (7 - ((pbits - 1 - bit1pos) % 8)));
         }
         buf[pbytes - 1] |= 1;
-        int nn = bytes_to_limbs(buf, pbytes, out);
+        limb base[MAXLIMBS];
+        int nn = bytes_to_limbs(buf, pbytes, base);
         if (nn <= 0) continue;
-        int divisible = 0;
-        for (unsigned pi = 0; pi < sizeof(SMALL_PRIMES) / sizeof(SMALL_PRIMES[0]); pi++) {
-            if (limbs_mod_small(out, nn, SMALL_PRIMES[pi]) == 0) { divisible = 1; break; }
+        memset(marked, 0, sizeof(marked));
+        for (unsigned pi = 0; pi < g_sieve_nprimes; pi++) {
+            uint32_t p = g_sieve_primes[pi];
+            uint32_t rem = limbs_mod_small(base, nn, p);
+            /* Mark all k in [0, SIEVE_WIN) where (rem + 2*k) % p == 0 */
+            uint32_t k0 = (rem == 0) ? 0 : (((p - rem) & 1) ? ((p - rem + p) >> 1) : ((p - rem) >> 1));
+            for (uint32_t k = k0; k < SIEVE_WIN; k += p) marked[k] = 1;
         }
-        if (divisible) continue;
-        limb r2[MAXLIMBS];
-        mont_r2(out, nn, r2);
-        uint32_t np = mont_nprime(out);
-        if (is_prime_mr(out, nn, r2, np)) {
-            limbs_copy(out, out, nlimbs);
-            return 1;
+        uint32_t rem_e = limbs_mod_small(base, nn, 65537u);
+        for (uint32_t k = 0; k < SIEVE_WIN; k++) {
+            if (marked[k]) continue;
+            if (((rem_e + 2u * k) % 65537u) == 1u) continue; /* ensure gcd(p-1, 65537) == 1 */
+            limbs_zero(out, nlimbs);
+            limbs_copy(out, base, nn);
+            limbs_add_u32(out, nn, 2u * k);
+            if (highest_bit(out, nn) > pbits) break;
+            limb r2[MAXLIMBS];
+            mont_r2(out, nn, r2);
+            uint32_t np = mont_nprime(out);
+            if (is_prime_mr(out, nn, r2, np)) {
+                return 1;
+            }
         }
     }
     return 0;

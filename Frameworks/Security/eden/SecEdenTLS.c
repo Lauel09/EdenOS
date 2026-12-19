@@ -703,7 +703,9 @@ static void hs_hash(struct SSLContext *c, int hashAlg, uint8_t *out) {
 
 static OSStatus verify_trust(struct SSLContext *c) {
     if (!c->certVerify) return 0;
-    SecPolicyRef pol = SecPolicyCreateSSL(true, c->peerDomain ? CFStringCreateWithCString(kCFAllocatorDefault, c->peerDomain, kCFStringEncodingUTF8) : NULL);
+    CFStringRef host = c->peerDomain ? CFStringCreateWithCString(kCFAllocatorDefault, c->peerDomain, kCFStringEncodingUTF8) : NULL;
+    SecPolicyRef pol = SecPolicyCreateSSL(true, host);
+    if (host) CFRelease(host);
     if (!pol) return errSSLInternal;
     CFArrayRef pols = CFArrayCreate(kCFAllocatorDefault, (const void *[]){pol}, 1, &kCFTypeArrayCallBacks);
     SecTrustRef trust = NULL;
@@ -774,10 +776,19 @@ static OSStatus verify_ske(struct SSLContext *c) {
         }
     } else if (sa == 0x0401 || sa == 0x0501 || sa == 0x0601 || sa == 0x0201) {
         int hg = sa == 0x0501 ? SEC_HASH_SHA384 : (sa == 0x0601 ? SEC_HASH_SHA512 : (sa == 0x0201 ? SEC_HASH_SHA1 : SEC_HASH_SHA256));
+        int hIdx = hg == SEC_HASH_SHA384 ? 3 : (hg == SEC_HASH_SHA512 ? 4 : (hg == SEC_HASH_SHA1 ? 1 : 2));
         uint8_t hash[64];
-        hash_oneshot(hg == SEC_HASH_SHA384 ? 3 : (hg == SEC_HASH_SHA512 ? 4 : (hg == SEC_HASH_SHA1 ? 1 : 2)), input, inputLen, hash);
+        hash_oneshot(hIdx, input, inputLen, hash);
         if (leaf->spkiType == 1 &&
-            sec_rsa_pkcs1_verify(leaf->rsaN, leaf->rsaNLen, leaf->rsaE, leaf->rsaELen, hg, hash, hash_len(hg), c->skeSig, c->skeSigLen))
+            sec_rsa_pkcs1_verify(leaf->rsaN, leaf->rsaNLen, leaf->rsaE, leaf->rsaELen, hg, hash, hash_len(hIdx), c->skeSig, c->skeSigLen))
+            result = 0;
+    } else if (sa == 0x0804 || sa == 0x0805 || sa == 0x0806) {
+        int hIdx = sa == 0x0805 ? 3 : (sa == 0x0806 ? 4 : 2);
+        int secHg = sa == 0x0805 ? SEC_HASH_SHA384 : (sa == 0x0806 ? SEC_HASH_SHA512 : SEC_HASH_SHA256);
+        uint8_t hash[64];
+        hash_oneshot(hIdx, input, inputLen, hash);
+        if (leaf->spkiType == 1 &&
+            sec_rsa_pss_verify(leaf->rsaN, leaf->rsaNLen, leaf->rsaE, leaf->rsaELen, secHg, hash, hash_len(hIdx), c->skeSig, c->skeSigLen))
             result = 0;
     }
     free(input);
@@ -1808,7 +1819,9 @@ OSStatus SSLCopyPeerTrust(SSLContextRef context, SecTrustRef *peerTrust) {
     if (!is_ssl_ctx(context) || !peerTrust) return ERR_PARAM2;
     *peerTrust = NULL;
     if (!context->peerCertsArr) return errSSLInternal;
-    SecPolicyRef pol = SecPolicyCreateSSL(true, context->peerDomain ? CFStringCreateWithCString(kCFAllocatorDefault, context->peerDomain, kCFStringEncodingUTF8) : NULL);
+    CFStringRef host = context->peerDomain ? CFStringCreateWithCString(kCFAllocatorDefault, context->peerDomain, kCFStringEncodingUTF8) : NULL;
+    SecPolicyRef pol = SecPolicyCreateSSL(true, host);
+    if (host) CFRelease(host);
     CFArrayRef pols = CFArrayCreate(kCFAllocatorDefault, (const void *[]){pol}, 1, &kCFTypeArrayCallBacks);
     OSStatus st = SecTrustCreateWithCertificates(context->peerCertsArr, pols, peerTrust);
     CFRelease(pol);

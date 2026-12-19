@@ -818,3 +818,20 @@ SCDynamicStoreCopyLocalHostName(SCDynamicStoreRef store)
 	errorSet((name != NULL) ? kSCStatusOK : kSCStatusNoKey);
 	return name;
 }
+
+CFDictionaryRef
+SCDynamicStoreCopyProxies(SCDynamicStoreRef store)
+{
+	CFMutableDictionaryRef	dict;
+
+	(void)store;
+	dict = CFDictionaryCreateMutable(NULL, 0,
+					 &kCFTypeDictionaryKeyCallBacks,
+					 &kCFTypeDictionaryValueCallBacks);
+	if (dict == NULL) {
+		errorSet(kSCStatusFailed);
+		return NULL;
+	}
+	errorSet(kSCStatusOK);
+	return dict;
+}
