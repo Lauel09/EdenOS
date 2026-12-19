@@ -1,254 +1,252 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
-# EdenOS Bottom-Up Fleet Roadmap (2026-12-17)
+# EdenOS Bottom-Up Fleet Roadmap (Updated 2026-12-19)
 
-Supersedes breadth-driven lane scheduling under `Docs/CANON.md`. Every layer is hardened bottom-up under **real unmodified macOS binaries and real workloads** — never synthetic probe line-count targets.
+Supersedes breadth-driven lane scheduling under `Docs/CANON.md`. Every layer is hardened bottom-up under **real unmodified macOS binaries and real workloads** across **both `arm64` and `amd64`** — never synthetic probe line-count targets and never custom end-user GUI apps (`Docs/fleet/notes/os-scope-no-custom-apps.md`).
 
-## 0. Fleet Audit, Concurrency & Anti-Churn Charter
-
-### Candid Fleet Diagnosis
-- **Metric gaming in `../fleet/phase-status.py`:** Phase 1 (`95%`), Phase 2 (`100%`), and Phase 3 (`90%`) award up to `55%` of a phase's score from `count_done("C"|"B"|"F")`. Combined with `KEEP THE FLEET FULL` at `../fleet/max = 17` (13 concurrent worker slots), COORD kept slots full by spawning self-replicating `"<subsystem> breadth N"` chains (`C1..C332`, `F1..F169`, `B1..B124`).
-- **Synthetic test bloat:** `tools/tests/` has grown to **80 MB / 4,325 files**. Recent commits added 18k–28k lines of copy-pasted probe C and golden text for 2–5 lines of library edits (`C322`: +28,510/-2; `C320`: +19,675/-2; 10 consecutive `B115..B124` commits churning on `nc`/net-CLI goldens). Dozens of stale per-lane `Docs/compat/{B,C,F}*.md` files remain in `Docs/compat/`.
-- **Dirty shared-tree hazard:** The main checkout currently holds uncommitted edits across 10 `Frameworks/AppKit/*` files (+819/-746 lines) and `Libraries/dyld/src/ImageLoaderMachOCompressed.cpp` (+26 lines), plus untracked `HB-phase4-cocoa-*`, `HB-phase5-swift-*`, and `usr/` artifacts. **Prerequisite 0:** audit, verify, and either commit or revert shared-tree `AppKit` and `dyld` changes before queueing any lane touching `Frameworks/AppKit` or `Libraries/dyld`.
-
-### Non-Negotiable Anti-Churn Rules
-1. **Ban synthetic breadth passes permanently:** `C<n>` lanes, `"Foundation breadth N"`, `"ImageIO breadth N"`, `"CoreText shaping N"` open-ended surveys, and `"networking CLI N"` flag-golden loops are **BANNED**. Drain currently running `C325`, `C327–C332`, `F168`, `F169` without killing mid-step; commit **only** if a lane fixes a real product-code bug, and queue **zero** breadth successors.
-2. **Product-code & probe-size gate:** COORD MUST reject any lane diff that (a) makes zero behavioral fixes in product directories (`Kernel/`, `Libraries/`, `BSD/`, `Frameworks/`, `PrivateFrameworks/`, `CoreServices/`, `SysApps/`, `tools/{clt,image,symaudit}`), or (b) adds `>600` LoC of probe source in `tools/tests/` without testing a real unmodified macOS binary.
-3. **Hard track budgets & stop conditions:** Every free-model track below has a fixed **max commit budget (1–3 commits)** and an **explicit stop condition**. Once met, COORD marks the track `[DONE]` in `Docs/fleet/STATE.md` and never spawns `N+1`. Any lane failing 2 `BULKTEST` rounds on a cross-component or kernel/ABI obstacle is parked and escalated in 3 bullets to `Docs/fleet/HARD-BLOCKERS.md`.
-4. **Right-sized concurrency (`../fleet/max = 8`, idle slots required):**
-   - Set `../fleet/max` to **`8`** (`1 COORD` + `2 BULKTEST` + **at most `5` concurrent free-model worker lanes**; use `9` only when keeping `BULKTEST3` dedicated to smarter-model cold-boot `HB-*` gates, keeping worker lanes capped at `<= 5`).
-   - Why `<= 5` workers: at any bottom-up phase there are only 4–5 genuinely disjoint single-directory tracks suitable for free models (`subq-savant-1.4-free` / `muse-ember-1.1-free`), and `>5` workers contend on `../coord/buildlock` and starve `BULKTEST` QEMU HVF slots.
-   - **Idle-slot rule:** When fewer than 5 unblocked tracks remain in the active layer, **leave excess slots idle**. Never invent filler work to keep slots occupied.
+> **Snapshot (2026-12-19, `main` @ `eee8c59a3`):** **91% overall** in `../fleet/phase-status.py`.
+> Layers 1, 2, and 4 are **100% DONE**. Only **5 binary gates** remain across Layers 3, 5, and 6 (2 actively running in the 5-slot Neon pool + 3 queued), followed immediately by **Phase 7 — macOS-Grade Polished Desktop Experience**.
 
 ---
 
-## Layer 1 — Solid Kernel & Boot
-*Scope: XNU ARM64/amd64 (`xnu-6153.141.1` base), VM, VFS/HFS+, Mach IPC, kexts, virtio drivers, SMP stability under load, crash/panic hygiene.*
-
-### Candid State Today
-- **Solid:** Single-vCPU ARM64 HVF boot (`RELEASE_ARM64_QEMU_VIRT`), `iig` kext C++ ABI symbolsets without export filters (`K11`–`K13`), `HB-kern1/2/3` routing-socket/loopback/rlimit/fd parity, `launchd` `bootstrap_check_in` hardening, `RavynVirtIOConsole`, `RavynVirtIOHID`, `RavynVirtIONet`, and `IOSurfaceRoot.kext`.
-- **Weak / Fragile / Missing:**
-  - **Uniprocessor-only (`-smp 1`):** `tools/warmvm/run` (`-smp 1 -m 2G`) and `BULKTEST` never test `-smp 4`. SMP IPIs, pmap TLB shootdowns, Mach turnstile/voucher locking, and parallel `fork`/`posix_spawn`/`mmap` under multi-core contention are unverified.
-  - **Emulated AHCI root I/O & HFS+ durability:** Root HFS+ mounts over synchronous emulated IDE/AHCI (`RavynAHCIPort.kext` + `ide-hd`) instead of `IOVirtIOBlock.kext`, making cold `BREW-GATE` runs take ~1,900–2,300s. No `virtio-9p`/`virtio-fs` host share exists (warmvm copies overlays over `virtio-console`). Dirty-journal HFS+ recovery (`fsck_hfs`) after hard power-off under write load is unverified.
-  - **Crash, PTY & kqueue gaps:** Every guest fatal signal logs `Failed to send exception EXC_CORPSE_NOTIFY. error code: 5` (seen in `HB-phase4-cocoa-gate`). `libsystem_kernel/c62_kernel.c` still holds 311 `EDEN_UNIMPL` shims (`GAPS.md` lists 342 missing host `libsystem_kernel` exports across `proc_pidfdinfo`, workloop/kevent_qos, `mach_vm_*`), and PTY controlling-terminal / `SIGWINCH` / job-control edge cases have not been stressed under real TUI multiplexers (`tmux`, `nvim`).
-  - **amd64 drift & `xnu-12377` limbo:** `../build/ninja-x86_64` has not been built since 2026-12-13; `xnu-12377.121.6` (`K1`–`K6`) sits half-ported in `../build/` and must stay frozen so kernel effort does not split.
-
-### Smarter-Model Hard Blockers (`Docs/fleet/HARD-BLOCKERS.md`)
-- **`HB-L1-smp4-stress`:** Boot ARM64 HVF with `-smp 4 -m 4G`; pass a 60s concurrent stress gate (16-way `posix_spawn`/`fork` + `mmap`/`munmap` + Mach port/XPC churn + `kqueue` + parallel HFS+ file writes) with 0 panics, 0 stuck `U`-state tasks, and clean `fsck_hfs -n` post-sync; promote `-smp 2` or `-smp 4` as default in `warmvm` and `BULKTEST`.
-- **`HB-L1-virtioblk-root`:** Boot root HFS+ directly over `IOVirtIOBlock.kext` (keeping `RavynAHCIPort` tested on a secondary image), cutting cold disk I/O latency and verifying barrier/flush semantics + dirty-reboot journal replay.
-- **`HB-L1-corpse-pty-procinfo`:** Fix or cleanly silence `EXC_CORPSE_NOTIFY` (`kr=5`) with symbolicated crash reports in `/Library/Logs/DiagnosticReports`, close `proc_pidinfo`/`proc_pidfdinfo` gaps needed by `lsof`/activity monitors, and verify PTY session-leader/`TIOCSCTTY`/`TIOCGWINSZ`/`SIGWINCH` delivery under nested PTYs.
-- **`HB-L1-amd64-milestone`:** Full `x86_64` world + kernel compile and single `x86-boot-allowed` login smoke boot at Phase 4 and Phase 5 exit milestones.
-
-### Free-Model Fleet Lanes
-- *Kernel/libsystem_kernel C-lanes remain permanently banned.*
-- **`B-fs-recovery` (Owner: `BSD/sbin/{fsck_hfs,newfs_hfs,mount,mount_hfs}`, `BSD/bin/df` | Max budget: 2 commits):**
-  - **Goal:** Verify and fix `newfs_hfs` → populate → simulated dirty header/journal → `fsck_hfs -fy` → `mount_hfs` + `df`/`statfs` block-accounting parity against macOS `hdiutil`/`fsck_hfs` fixtures.
-  - **Gate:** `<2s` warm guest image roundtrip + corruption-repair probe (`0` unrecovered catalog errors, `fsck_hfs -n` exit `0`).
-  - **Stop condition:** Clean journal/catalog repair probe passes once in guest; track closes permanently.
+## 0. Non-Negotiable Anti-Churn & Execution Rules
+1. **No synthetic breadth passes:** Open-ended `C<n>`, `Foundation/ImageIO/CoreText breadth N`, and net-CLI golden loops remain permanently banned.
+2. **Product-code & real-binary gate:** Every landing must make real behavioral fixes in product directories (`Kernel/`, `Libraries/`, `BSD/`, `Frameworks/`, `PrivateFrameworks/`, `CoreServices/`, `tools/{clt,image,symaudit}`) and pass a real-binary or dual-arch (`arm64` + `amd64`) guest gate.
+3. **No custom end-user GUI apps:** Core OS shell surfaces (`loginwindow`, `Dock.app`, `SystemUIServer`, `System Settings.app`, `DiskImageMounter.app`, `Installer.app`) are in scope; end-user apps (terminal, editor, browser, etc.) must be **unmodified upstream macOS binaries** (`Docs/fleet/notes/os-scope-no-custom-apps.md`).
+4. **Disjoint ownership & bounded budgets:** Parallel slots must own strictly disjoint paths, stage clean dual-arch sysroots (`../build/sysroot-arm64` and `../build/sysroot-amd64`), and close permanently once their gate passes.
+5. **Upstream-first (NEVER reinvent commodity subsystems):** Never write from-scratch reimplementations of complex protocols, engines, codecs, math/DSP libraries, or graphics stacks (HTML/CSS/WebKit, OpenGL rasterizers, Kerberos/GSS/LDAP/BER, BLAS/FFT, audio/video codecs, etc.) when a battle-tested, permissively licensed upstream library exists (Apple OSS, Heimdal, OpenLDAP, Mesa/Zink/ANGLE, WebKit, OpenBLAS, FFmpeg, `quickjs-ng`, SwiftShader, etc.). Always port/wrap upstream for both `arm64` and `amd64` instead of writing toy subsets to pass synthetic gates, and never vendor duplicate copies of libraries already in `Libraries/` or `contrib/`. Existing shortcuts (`WebKit`, `OpenGL/glstubs.c`, `Kerberos`/`GSS`/`LDAP`, `Accelerate`/`ALACDecoder.c`, duplicate `CoreText/{libxml2,libiconv}`) are tracked in `ROADMAP.md` for upstream replacement.
 
 ---
 
-## Layer 2 — Solid Userland & Runtime
-*Scope: `dyld`, `libSystem`, `launchd`, core system daemons, POSIX/BSD CLI corpus, shells/dev tools, Swift/ObjC/C++ runtimes.*
+## Layer 1 — Kernel & Boot `[DONE — 100%]`
+*Scope: XNU ARM64/amd64 (`xnu-6153.141.1`), VM, VFS/HFS+, Mach IPC, kexts, virtio drivers, SMP stability, crash/PTY hygiene.*
 
-### Candid State Today
-- **Solid:** `libSystem` C/POSIX/malloc/pthread/dispatch/xpc core, `libc++`, `libobjc.A.dylib`, 6 prebuilt Homebrew arm64 bottles (`ripgrep`, `jq`, `git`, `neovim`, `python@3.15`, `node`), 12/12 strict-Denim image tools, and strict-Denim `xcrun`, `xcode-select`, `lipo`, `install_name_tool`, `codesign`, `size`, `nm`, `plutil`, `lsbom`, `xar`.
-- **Weak / Fragile / Missing:**
-  - **Swift 6.2 runtime cold-boot FAILURE (`HB-phase5-swift` r1 FAIL):** `sysroot-arm64/usr/lib/swift/` has 9 `libswift*.dylib` libraries built, *but* `HB-phase5-swift` failed cold boot (`gate rc=1`, `<no output>`) overlaying `usr/lib/dyld` + `libdyld.dylib` (with uncommitted `ImageLoaderMachOCompressed.cpp` in the shared tree). Until this passes, **zero** Swift CLI or Cocoa apps run.
-  - **Unstaged CoreServices daemons & early-boot `notifyd` race:** `CoreServices/cfprefsd` (2,000 LoC), `CoreServices/distnoted` (900 LoC), and `CoreServices/lsd` (2,300 LoC) exist in source, **but none has a binary in `sysroot-arm64/usr/libexec` or a `.plist` in `sysroot-arm64/System/Library/LaunchDaemons`!** Boot serial logs `[EDEN-UNIMPL] pid=1 libsystem_notify::notifyd_unreachable`, and dead `org.ravyn.d16ws-app.plist` is still installed in `LaunchDaemons`.
-  - **`libSystem` umbrella & `os_log` gaps (`GAPS.md`):** 6 `libsystem_*.dylib` entries (`oslog`, `sysctl`, `telemetry`, `trust`, `util`, `voucher`) report `ABSENT` in `compat_audit.py` install-name checks, and `libsystem_trace` (`_os_log_impl`, `os_signpost_*`) misses 166 exports heavily imported by modern Apple/Swift binaries.
-  - **`CORPUS-CLI-100` never executed & missing everyday macOS CLIs:** Phase 1's canonical `100 unmodified macOS arm64 CLI binaries` gate was never assembled. `sysroot-arm64/usr/bin` lacks standard macOS utilities expected by scripts and developers: `pbcopy`/`pbpaste`, `defaults`, `plutil`/`otool`/`strip`/`strings`/`ar` promoted to `/usr/bin`, `tar`/`gzip`/`bzip2`/`xz`/`unzip`/`ditto`, `file`, `less`, `vm_stat`, `lsof`.
-  - **In-guest native SDK compilation unverified:** `clang-17` and `ld64` sit in `Library/Developer/CommandLineTools/usr/bin`, but in-guest compilation (`xcrun clang hello.c` / `xcrun clang -framework Foundation`) against an installed guest `MacOSX.sdk` has no gate.
-
-### Smarter-Model Hard Blockers (`Docs/fleet/HARD-BLOCKERS.md`)
-- **`HB-L2-swift6-dyld`:** Clean up shared-tree `dyld` edits, root-cause `HB-phase5-swift` cold-boot failure (`dyld` Swift metadata sections / `_dyld_register_for_bulk_image_loads` / protocol conformance descriptors), and pass `HB-phase5-swift` cold `BULKTEST` (generics, witnesses, `Codable`, `TaskGroup`/`actor` concurrency, `Regex`, `Foundation` bridging) with R1–R9 ladder green.
-- **`HB-L2-core-daemons-umbrella`:** Build and stage `cfprefsd`, `distnoted`, and `lsd` into `sysroot-arm64/usr/libexec` + `System/Library/LaunchDaemons`, remove `org.ravyn.d16ws-app.plist`, fix PID 1/2 `notifyd_unreachable` bootstrap ordering, and resolve the 6 `ABSENT` `libsystem_*` install-name re-exports + `libsystem_trace` (`os_log`) ABI entrypoints.
-- **`HB-L2-guest-sdk-selfhost`:** Stage a complete `/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk` (headers + `.tbd` stubs matching sysroot dylibs/frameworks) so native in-guest `xcrun clang` (C11), `xcrun clang++` (C++20), and `xcrun clang -fobjc-arc -framework Foundation -framework CoreGraphics` compile, link, and run inside EdenOS.
-
-### Free-Model Fleet Lanes
-- **`D-cctools-finish` (Owner: `tools/clt/macho-tools/{otool,strip,strings,ar}` | Max budget: 2 commits after `D20`):**
-  - **Goal:** Finish strict-Denim (`unproved = "error"`) `otool` (`-hv`, `-L`, `-l`, `-tV`/section dumps), `strip`, `strings`, and `ar`/`ranlib`; stage all 9 Denim Mach-O/plist/bom/xar tools into `/usr/bin` and `/Library/Developer/CommandLineTools/usr/bin`.
-  - **Gate:** `<2s` differential output + exit-code parity vs `/usr/bin/{otool,strip,strings,ar}` on real fat + arm64 Mach-O dylibs/executables.
-  - **Stop condition:** All 9 cctools binaries staged in sysroot `/usr/bin` and passing guest differential gate; **freeze `D-cctools` permanently**.
-- **`B-macos-userland-clis` (Owner: `BSD/usr.bin/` new subdirs only | Max budget: 3 commits):**
-  - **Goal:** Commit 1: `pbcopy`/`pbpaste` (wired to `/usr/libexec/pboard`) + `defaults` CLI (`read`/`write`/`delete`/`domains` wired to `CFPreferences`/`NSUserDefaults`). Commit 2: archive utilities (`tar` → `bsdtar`, `gzip`/`gunzip`, `bzip2`, `xz`, `unzip`, `ditto` preserving permissions/symlinks/rsrc). Commit 3: `file` (magic detection for Mach-O/fat/scripts/archives/images) + `vm_stat` (Mach `host_statistics64`).
-  - **Gate:** `<2s` real shell-pipeline and binary roundtrip probe per commit in warm guest.
-  - **Stop condition:** All listed utilities exist in `sysroot-arm64/usr/bin` and pass roundtrip gates (`<= 3` commits total).
-- **`B-corpus-cli-100` (Owner: `tools/tests/corpus-cli-100/` | Max budget: 2 commits):**
-  - **Goal:** Assemble and run an automated `<30s` warm-guest harness executing **100 real, unmodified macOS/Homebrew arm64 CLI binaries** (core `/bin` & `/usr/bin` host copies + Homebrew `rg`, `jq`, `git`, `python3`, `node`, `sqlite3`, `zstd`, `fd`, `bat`, `curl`, `openssl`) on non-trivial workloads (pipes, regex, JSON, SQLite transactions, subshells, signal handling). Do not fake fixes with stubs: fix simple userland env/path issues in-lane and file kernel/dyld symbol failures to `HARD-BLOCKERS.md`.
-  - **Gate:** `100/100` unmodified arm64 CLI binaries exit `0` with exact expected stdout/file outputs, writing `tools/tests/CORPUS-CLI-100-PASS`.
-  - **Stop condition:** `100/100` PASS achieved and wired into `phase-status.py`.
+- `[DONE]` ARM64 cold boot R1–R9 baseline + `HB-kern1/2/3` XNU & `launchd` `bootstrap_check_in` parity.
+- `[DONE]` `HB-L1-smp4-stress` (`50ee8b789`): cold `-smp 4` dual-arch stress gate PASS.
+- `[DONE]` `HB-L1-virtioblk-root` (`7acf3389f`): `IOVirtIOBlock` root HFS+ + barrier/flush + journal replay dual-arch PASS.
+- `[DONE]` `HB-L1-corpse-pty-procinfo` (`e0f762b74`): `ReportCrash` `EXC_CORPSE_NOTIFY` + PTY/procinfo dual-arch PASS.
+- `[DONE]` `B-fs-recovery` + `HB-L1-amd64-milestone`: HFS+ dirty-journal replay & `amd64` q35 parity PASS.
 
 ---
 
-## Layer 3 — Solid Network & Security Layer
-*Scope: BSD sockets, routing/DNS/DHCP, `SystemConfiguration`, `Network.framework`, `CFNetwork`/`NSURLSession` TLS, network daemons/clients (`sshd`/`ssh`), clean `Security`/Keychain boundaries.*
+## Layer 2 — Userland & Runtime `[DONE — 100%]`
+*Scope: `dyld`, `libSystem`, `launchd`, core daemons, POSIX/BSD CLI corpus, CLT, Swift/ObjC/C++ runtimes.*
 
-### Candid State Today
-- **Solid:** `virtio-net` + DHCP (`ravyn-ipconfigd`) + `mDNSResponder` unicast DNS + `/etc/ssl/cert.pem` + `curl`/`git` HTTPS (`BREW-GATE` 0-warning PASS) + isolated `Security.framework` keychain-db, CMS, and `security verify-cert` (`HB-security-final`).
-- **Weak / Fragile / Missing:**
-  - **Zero `Network.framework` & 0-export `libsystem_network.dylib` (`GAPS.md` row 59):** Modern macOS binaries (macOS 10.14–26 CLIs, daemons, Swift packages, Cocoa apps) use `nw_connection_*` / `nw_path_monitor_*` instead of raw BSD sockets. Both `Network.framework` and `libnetwork`/`libsystem_network` exports are completely absent.
-  - **`SystemConfiguration.framework` missing from `sysroot-arm64/System/Library/Frameworks`:** Source exists in `Frameworks/SystemConfiguration/`, and `configd`/`scutil` run, *but* the framework bundle is not staged in `sysroot-arm64/System/Library/Frameworks`, breaking unmodified binaries linking `SCNetworkReachability` or `SCDynamicStore`.
-  - **`CFNetwork` & `Foundation` `NSURLSession` native TLS unverified:** `curl` in `BREW-GATE` uses its own bundled TLS library, masking Apple-stack TLS! `Foundation/NSURLSession.m` (2,403 LoC over `NSURLConnection`) and `CFNetwork` `CFSocketStream` have not been gated against real TLS 1.2/1.3 handshakes + `SecTrustEvaluateWithError` X.509 validation (valid chain vs expired/wrong-SAN/untrusted CA).
-  - **Missing guest `sshd` & multicast `.local` verification:** `BSD/usr.sbin/sshd` exists in source but is absent from `sysroot-arm64/usr/sbin/`.
-  - **Crypto/Security boundary:** `libcorecrypto` still logs ~1,038 `EDEN_UNIMPL` entrypoints; `Security.framework` lacks `SecKey` ECDSA/Ed25519 generation/signing and `SecureTransport` (`SSLContext`) used by older macOS frameworks (while host Keychain probes remain banned for free lanes to prevent host popup regressions).
-
-### Smarter-Model Hard Blockers (`Docs/fleet/HARD-BLOCKERS.md`)
-- **`HB-L3-network-framework`:** Implement and stage `Network.framework` + `libsystem_network.dylib` (`nw_endpoint`, `nw_parameters`, `nw_connection` TCP/UDP/TLS over `libdispatch` + `kqueue` + LibreSSL/BoringSSL + `SecTrust`, `nw_listener`, `nw_path_monitor`), gated by an unmodified macOS arm64 binary compiled with `-framework Network` performing live TCP + TLS 1.3 requests.
-- **`HB-L3-urlsession-tls-sectrust`:** Wire real TLS 1.2/1.3 + `SecTrustEvaluateWithError` (backed by `/etc/ssl/cert.pem` — FREEDOM policy bypasses code-signing/Gatekeeper only, **never** X.509 TLS validation!) + `SecKey` ECDSA/RSA verification into `CFNetwork` and `NSURLSession`, verified against an in-guest local HTTPS test server (valid cert `200 OK`; wrong-host, expired, and untrusted-root certs rejected with exact `NSURLErrorServerCertificate*` codes).
-
-### Free-Model Fleet Lanes
-- *`B115..B124`-style net-CLI flag/golden breadth lanes (`nc`, `ping`, `arp`, `ndp`, `netstat`) are frozen permanently.*
-- **`F-sysconfig-framework` (Owner: `Frameworks/SystemConfiguration/`, `SysApps/configd/` | Max budget: 1 commit):**
-  - **Goal:** Build and stage `SystemConfiguration.framework` into `sysroot-arm64/System/Library/Frameworks/` with working `SCNetworkReachabilityCreateWithName`/`Address`, `SCNetworkReachabilityGetFlags`, `SCDynamicStoreCopyValue` (`State:/Network/Global/DNS`, `IPv4`), and `SCDynamicStoreCopyComputerName`/`LocalHostName`.
-  - **Gate:** Unmodified host-compiled arm64 binary linking `-framework SystemConfiguration` passes `<2s` reachability + DNS/interface store probe in guest.
-  - **Stop condition:** 1 PASS commit staged in sysroot.
-- **`B-openssh-loopback` (Owner: `BSD/usr.sbin/sshd/`, `BSD/usr.bin/{ssh,scp,sftp,ssh-keygen,ssh-agent}` | Max budget: 1 commit):**
-  - **Goal:** Build and stage `sshd` + OpenSSH client tools into `sysroot-arm64`, add host-key generation + localhost test harness, and verify Ed25519 keypair auth (`ssh`, `scp`, `sftp`, `-L` local port forward) in guest.
-  - **Gate:** `<5s` guest loopback `ssh-keygen` → `sshd` → `ssh`/`scp`/`sftp` roundtrip binary transfer with SHA-256 match.
-  - **Stop condition:** 1 PASS commit staged in sysroot.
+- `[DONE]` `libSystem`, `libc++`, `libobjc`, `libxpc`, `libdispatch`, `tzdata`, 12/12 strict-Denim image tools, `xcrun`/`xcode-select`.
+- `[DONE]` `D-cctools-finish` (`869cd006a`): `otool`, `strip`, `strings`, `ar` staged in `/usr/bin`.
+- `[DONE]` `B-macos-userland-clis` (`bf568762a`): `pbcopy`/`pbpaste`, `defaults`, `ditto`/archives, `file`, `vm_stat`.
+- `[DONE]` `B-corpus-cli-100` (`446d6b212`): 100/100 unmodified macOS/Homebrew CLI binaries PASS (`CORPUS-CLI-100-PASS`).
+- `[DONE]` `HB-L2-swift6-dyld` (`1808604c5`, `0c86193c6`): Swift 6.2 runtime + `dyld` Foundation overlay dual-arch PASS.
+- `[DONE]` `HB-L2-sdk-selfhost` (`f28fb96dd`): `cfprefsd`/`distnoted`/`lsd` + dual-arch guest `MacOSX.sdk` C11/C++20/ObjC-ARC selfhost PASS.
+- `[DONE]` `HB-L2` macOS 26 ABI (`654e8803a`): `LDAP.framework`, `liblzma 5.8.3`, `libsystem_voucher`/`libsystem_oslog` dual-arch PASS.
 
 ---
 
-## Layer 4 — Solid Core Frameworks
-*Scope: `CoreFoundation`, `Foundation`, `CoreGraphics`/`Onyx2D`, `CoreText`, `ImageIO`, `ColorSync`, `UniformTypeIdentifiers`, `CoreUI`/`UIFoundation`/`CoreAutoLayout`, `CoreAudio`/`AudioToolbox`, `CoreVideo`/`Accelerate`, `LaunchServices`, `pboard`, `FSEvents`.*
+## Layer 3 — Network & Security `[75% — 2 Gates Open]`
+*Scope: BSD sockets, DHCP/DNS, `SystemConfiguration`, `Network.framework`, `CFNetwork`/`NSURLSession` TLS, OpenSSH, `Security`/Kerberos/GSS.*
 
-### Candid State Today
-- **Solid:** `CoreFoundation`, `Foundation` value/collection/archiving core, `ImageIO` PNG/JPEG/TIFF/GIF/BMP codecs, `IOSurface` Mach ports, `LaunchServices` registry, and `/usr/libexec/pboard` Mach daemon.
-- **Weak / Fragile / Missing:**
-  - **Almost zero fonts in guest (`sysroot-arm64/System/Library/Fonts/` has ONLY `SFHebrew.ttf`!):** There are **no Latin Sans/Serif/Mono fonts** installed in the guest sysroot! This directly caused `F147` to skip CoreGraphics text parity and caused `HBPhase4Cocoa` to log `convertFont:toHaveTrait: failed, Inter Regular 2`.
-  - **`ColorSync.framework` is a 3-line empty stub (`Frameworks/ColorSync/ColorSync.c`):** Blocks CMYK/DisplayP3/ICC profile transforms in `CoreGraphics` (`F147` `csCmykOnRgb`) and `ImageIO`.
-  - **`CoreUI`, `UIFoundation`, and `CoreAutoLayout` (~7,300 LoC in `PrivateFrameworks/`) are NOT staged in `sysroot-arm64/System/Library/PrivateFrameworks/`:** Only `SkyLight.framework` is staged in `PrivateFrameworks`. Stock macOS binaries linking `UIFoundation` (TextKit / `NIBArchive`), `CoreAutoLayout` (`NSLayoutConstraint`), or `CoreUI` (`Assets.car`) fail dynamic linking or miss core layout/asset classes.
-  - **Missing `UniformTypeIdentifiers.framework`, unstaged `CoreAudio`/`AudioToolbox`, no `Accelerate`:** Almost all macOS 11+ apps link `UniformTypeIdentifiers` (`UTType`); `Frameworks/CoreAudio` and `Frameworks/AudioToolbox` exist in tree but are absent from `sysroot-arm64/System/Library/Frameworks/` with no null/clocked HAL output device; `Accelerate.framework` (`vImage`/`vDSP`/`BLAS`) is absent.
-  - **Disconnected framework IPC:** `Foundation` still has 329 `NSUnimplementedMethod()` traps; `NSUserDefaults` is not wired live to `cfprefsd`, `NSDistributedNotificationCenter` is not wired to `distnoted`, and `FSEvents` lacks verified multi-process `kqueue`/vnode stream delivery.
-
-### Smarter-Model Hard Blockers (`Docs/fleet/HARD-BLOCKERS.md`)
-- **`HB-L4-privateframeworks-wiring`:** Build and stage `CoreUI.framework`, `UIFoundation.framework`, and `CoreAutoLayout.framework` into `/System/Library/PrivateFrameworks` with exact macOS install names and umbrella re-exports from `AppKit`/`Foundation`, wiring `Assets.car` (`CUICatalog`), `NIBArchive`, and Cassowary `NSLayoutConstraint` solving into `AppKit`.
-- **`HB-L4-ipc-defaults-distnoted-fsevents`:** Connect `CFPreferences`/`NSUserDefaults` ↔ `cfprefsd`, `CFNotificationCenterGetDistributedCenter`/`NSDistributedNotificationCenter` ↔ `distnoted`, and `FSEventStream` ↔ XNU `EVFILT_VNODE`/directory watcher across separate guest processes.
-
-### Free-Model Fleet Lanes
-- *Drain `F147` (CoreGraphics 1x stroke math), `F164` (CoreText), `F168` (Foundation), and `F169` (ImageIO); spawn **zero** further breadth/shaping survey lanes.*
-- **`F-system-fonts` (Owner: `SystemLibrary/Fonts/` or font staging in `Makefile`, `Frameworks/CoreText/`, `Frameworks/Onyx2D/` | Max budget: 1 commit):**
-  - **Goal:** Stage permissive Latin UI Sans (`Inter`), Monospace (`JetBrains Mono` / `Liberation Mono`), and Serif (`Liberation Serif`) TTF families (Regular, Bold, Italic, BoldItalic) into `sysroot-arm64/System/Library/Fonts/`, map macOS system font aliases (`.AppleSystemUIFont`, `SF Pro`, `Helvetica`, `Helvetica Neue`, `Menlo`, `Monaco`, `Times`, `Courier`) in `CoreText`/`Onyx2D`/`AppKit`, and make `CTFontCreateCopyWithSymbolicTraits` / `-[NSFontManager convertFont:toHaveTrait:]` resolve Bold/Italic cleanly.
-  - **Gate:** Unmodified host-compiled `CoreText`/`CoreGraphics` binary renders multi-weight Latin + UTF-8 text offscreen to non-blank anti-aliased PNGs in guest with 0 font-lookup warnings.
-  - **Stop condition:** 1 PASS commit staged in sysroot.
-- **`F-colorsync` (Owner: `Frameworks/ColorSync/`, `Frameworks/CoreGraphics/CGColorSpace.m` | Max budget: 1 commit):**
-  - **Goal:** Replace 3-line `ColorSync.c` with real ICC v2/v4 header/tag parser + built-in sRGB, Display P3, Generic Gray, and Generic CMYK profiles + `ColorSyncTransformCreate`/`ColorSyncTransformConvert`, wiring `CGColorSpace` CMYK→RGB conversions.
-  - **Gate:** `<2s` host-vs-guest pixel transform probe (`sRGB ↔ DisplayP3`, `GenericCMYK → sRGB`) within `±1` LSB.
-  - **Stop condition:** 1 PASS commit staged in sysroot.
-- **`F-uniformtypeidentifiers` (Owner: `Frameworks/UniformTypeIdentifiers/` | Max budget: 1 commit):**
-  - **Goal:** Implement and stage `UniformTypeIdentifiers.framework` (`UTType` ObjC class + standard `UTType*` constants backed by `LaunchServices` UTI table: `typeWithIdentifier:`, `typeWithFilenameExtension:`, `typeWithMIMEType:`, `conformsToType:`, `preferredFilenameExtension`, `preferredMIMEType`).
-  - **Gate:** Unmodified host-compiled arm64 binary linking `-framework UniformTypeIdentifiers` passes `<2s` differential probe vs macOS host.
-  - **Stop condition:** 1 PASS commit staged in sysroot.
-- **`F-audio-stack` (Owner: `Frameworks/CoreAudio/`, `Frameworks/AudioToolbox/` | Max budget: 2 commits):**
-  - **Goal:** Stage `CoreAudio.framework` and `AudioToolbox.framework` into `sysroot-arm64/System/Library/Frameworks/`; provide a clock-paced Null/Loopback default `AudioDeviceID` in `HALEngine.c` so `AudioObjectGetPropertyData(kAudioHardwarePropertyDefaultOutputDevice)` and `AudioQueue`/`AudioUnit` render callbacks run deterministically without hanging; verify WAV/AIFF/ALAC `AudioFile` + `ExtAudioFile` + `AudioConverter` PCM decode.
-  - **Gate:** Unmodified host-compiled binary linking `-framework CoreAudio -framework AudioToolbox` decodes WAV/ALAC and renders 100ms of clocked audio callbacks in `<2s`.
-  - **Stop condition:** 2 commits max; both frameworks staged and passing guest binary gate.
-- **`F-corevideo-accelerate` (Owner: `Frameworks/CoreVideo/`, `Frameworks/Accelerate/` | Max budget: 2 commits):**
-  - **Goal:** Commit 1: complete `CoreVideo.framework` `CVPixelBuffer` (`IOSurface`-backed + planar/BGRA lock/baseAddress) and `CVDisplayLink` 60 Hz dispatch timer. Commit 2: build and stage `Accelerate.framework` (`vDSP`, `vImage` BGRA/lanczos/unpremultiply, and `cblas_sgemm`/`dgemm` clean C/NEON subset).
-  - **Gate:** Unmodified host-compiled binary linking `-framework CoreVideo -framework Accelerate` passes `<2s` host-vs-guest numerical & `IOSurface` pixel-buffer probe.
-  - **Stop condition:** 2 commits max; staged in sysroot.
+- `[DONE]` `BREW-GATE` 0-warning PASS (`virtio-net`, DHCP, `curl`/`git` HTTPS, 6 Homebrew bottles).
+- `[DONE]` `SystemConfiguration.framework` staged; `Network.framework` + `NSURLSession` TLS 1.3 + `SecTrust` dual-arch PASS (`a0cbcd551`).
+- `[OPEN]` **`B-openssh-loopback`**: stage `sshd` + `ssh`/`scp`/`sftp`/`ssh-keygen` and pass dual-arch loopback Ed25519 + transfer gate.
+- `[IN PROGRESS — Slot 4]` **`HB-L3-kerberos-gss-sec-crypto`**: `Kerberos.framework` (14 GSS-API symbols unblocking unmodified Homebrew `curl`), `GSS.framework`, `SecKey` ECDSA/RSA, and `SecureTransport` (`SSLContext`) dual-arch PASS.
 
 ---
 
-## Layer 5 — Solid Display & Cocoa Layer
-*Scope: `SkyLightServer`, `CARenderServer`, `IOHID`/`hidd`, `IOSurface`, `QuartzCore`, `AppKit`, `Metal` fallback, unmodified stock-SDK Cocoa `.app` parity.*
+## Layer 4 — Core Frameworks `[DONE — 100%]`
+*Scope: `CoreFoundation`, `Foundation`, `CoreGraphics`/`Onyx2D`, `CoreText`, `ImageIO`, `ColorSync`, `UniformTypeIdentifiers`, `CoreAudio`/`AudioToolbox`, `CoreVideo`/`Accelerate`, `CoreMedia`/`AVFoundation`, `FSEvents`/`IOVirtIOFS`, `LaunchServices`/`pboard`.*
 
-### Candid State Today
-- **Solid:** `RavynVirtIOHID` → `hidd` (`com.apple.iohideventsystem`), cross-process `IOSurface` Mach ports, `SkyLightServer` + `CARenderServerCore` NEON multi-window alpha compositor, live cursor, window titlebar drag/close, top menu bar, `loginwindow`, and initial stock-SDK window rendering + first button click receipt (`COCOA-BUTTON-CLICKED count=1`).
-- **Weak / Fragile / Missing:**
-  - **Post-click `SIGSEGV` in `AppKit` (`HB-phase4-cocoa-gate` FAIL) + dirty shared tree:** Immediately after `COCOA-BUTTON-CLICKED count=1`, `HBPhase4Cocoa` dies with `SIGSEGV` (`libobjc.A.dylib+0x93b0` ← `AppKit+0xcac4` ← `AppKit+0xc328`), leaving `menu=0 txt=0`, while 10 `Frameworks/AppKit/*` files sit uncommitted in the main checkout. `-[NSDisplay cursorWithName:]` is also unimplemented (`NSDisplay.m:209`).
-  - **Real Xcode `.app` bundle gap (440 `NSUnimplementedMethod` sites in `AppKit`, 2,389 missing ObjC classes in `GAPS.md`):** Real macOS apps load compiled `.nib`/`.storyboardc` archives, `Assets.car` icons, Auto Layout constraints (`NSLayoutConstraint`/`NSStackView`), layer-backed views (`wantsLayer = YES` committing `CALayer` trees to `CARenderServer`), `NSViewController`/`NSWindowController`, and `NSPasteboard` (`Cmd+C`/`Cmd+V`).
-  - **Compositor & display limits:** `SkyLightServer` continuously blits full `800x600@32bpp` frames even when idle (`seq=54..59` with unchanged CRC), lacks dirty-rect event-paced sleeping, lacks `1280x800`+ / 2x HiDPI `backingScaleFactor`, and has no `Metal.framework` dylib (causing dyld load failure on any stock Cocoa/Swift app linking `-framework Metal`).
-
-### Smarter-Model Hard Blockers (`Docs/fleet/HARD-BLOCKERS.md`)
-- **`HB-L5-unmodified-cocoa-gate`:** Reconcile and commit/clean the shared-tree `Frameworks/AppKit` diff, symbolize and fix the post-click `AppKit+0xcac4` `SIGSEGV`, complete top-menu click dispatch (`menu=1`) and `NSTextField` key-window first-responder typing (`txt=1`), and pass `UNMODIFIED-COCOA-GATE` cold `BULKTEST` (`ready=1 btn=1 menu=1 txt=1`, 0 crashes).
-- **`HB-L5-storyboard-autolayout-calayer`:** Wire compiled `.nib`/`.storyboardc` (`UIFoundation` `nibarchive.c` + `NSNib`/`NSStoryboard`), `NSViewController`/`NSWindowController`, Auto Layout (`CoreAutoLayout` layout pass before display), layer-backed `NSView` (`CALayer` → `CARenderServer`), and `NSPasteboard` ↔ `/usr/libexec/pboard` so standard Xcode template Cocoa apps (Objective-C and Swift, once `HB-L2-swift6-dyld` passes) run unmodified.
-- **`HB-L5-skylight-damage-modeset`:** Make `SkyLightServer` damage-driven (0 frame blits when no surface or cursor moved), support `1280x800` default desktop resolution + 2x Retina backing-scale negotiation, and harden multi-process window z-order, active-app menu bar switching, and clean client-crash teardown.
-
-### Free-Model Fleet Lanes
-- *Do NOT touch `Frameworks/AppKit` until `HB-L5-unmodified-cocoa-gate` lands and clears the shared-tree `AppKit` diff.*
-- **`W-metal-shim` (Owner: `Frameworks/Metal/`, `Frameworks/MetalKit/` | Max budget: 1 commit, can run immediately):**
-  - **Goal:** Build and stage `Metal.framework` and `MetalKit.framework` into `sysroot-arm64/System/Library/Frameworks/` exporting standard public C functions (`MTLCreateSystemDefaultDevice()`, `MTLCopyAllDevices()` returning `nil` / empty `NSArray` cleanly, matching headless/VM macOS without Metal GPU) and stub ObjC class symbols (`MTKView`, `MTLRenderPassDescriptor`, `MTLCompileOptions`) with `EDEN_UNIMPL_LOG` so stock apps linking Metal load via `dyld` and take their CoreGraphics/software fallback path.
-  - **Gate:** Unmodified host-compiled Cocoa/CLI binary linking `-framework Metal -framework MetalKit` launches in guest without dyld missing-library/symbol errors and matches macOS headless no-GPU return semantics.
-  - **Stop condition:** 1 PASS commit staged in sysroot.
-- **`W-appkit-widgets` (Owner: scoped `Frameworks/AppKit/` subdirs, **UNLOCKED ONLY AFTER `HB-L5-unmodified-cocoa-gate`** | Max budget: 3 sequential commits):**
-  - **Goal:** Commit 1: `NSCursor` / `-[NSDisplay cursorWithName:]` + standard arrow/IBeam/resize cursor bitmaps sent to `SkyLightServer`. Commit 2: `NSScrollView` + `NSTableView` / `NSOutlineView` data-source rendering, mouse wheel scrolling, and row selection. Commit 3: `NSAlert` + `NSOpenPanel` / `NSSavePanel` directory browser sheet + `NSTextView` selection & `Cmd+X/C/V/A` pasteboard actions.
-  - **Gate:** Unmodified host-compiled stock-SDK Cocoa test `.app` per commit driven via QMP mouse/keyboard events with screenshot pixel/CRC + serial state assertions.
-  - **Stop condition:** 3 commits max; all 3 stock-SDK control `.app` gates pass on cold/warm GUI guest.
+- `[DONE]` `F-system-fonts`, `F-colorsync`, `F-uniformtypeidentifiers` (`30c3b7b7d`), `F-audio-stack` (`2e3ad87db`), `F-corevideo-accelerate` (`8d240a31f`).
+- `[DONE]` `HB-L6-audio` (`9ff83f697`): `IOAudioFamily` + `EdenIntelHDA` + `CoreAudio` HAL + `AudioQueue` dual-arch PASS.
+- `[DONE]` `HB-L4` FSEvents + `IOVirtIOFS` (`c8dc0ab9a`): live multi-process FSEvents + dual-protocol host-guest shared fs dual-arch PASS.
+- `[DONE]` `HB-L4` `CoreMedia.framework` + `AVFoundation.framework` (`ba8a4f6c4`): dual-arch PASS.
+- `[DONE]` `CoreUI`, `UIFoundation`, `CoreAutoLayout` PrivateFrameworks staged.
 
 ---
 
-## Layer 6 — Solid Desktop & Real App Ecosystem
-*Scope: `loginwindow` desktop session, `Dock`/Launcher, `Terminal.app`, `Filer.app`, `.dmg`/`.pkg` app installation, real macOS CLI/TUI/GUI app corpus.*
+## Layer 5 — Display & Cocoa `[85% — 1 Gate Open]`
+*Scope: `SkyLightServer`, `CARenderServer`, `IOHID`/`hidd`, `IOSurface`, `QuartzCore`, `AppKit`, `Metal` (Vulkan/SwiftShader), stock-SDK Cocoa parity.*
 
-### Candid State Today
-- **Solid:** `LaunchServices` `.app` discovery + `LSOpen`, `pboard` daemon, basic 142-line `loginwindow` + `SkyLightServer` menu bar.
-- **Weak / Fragile / Missing:**
-  - **Legacy desktop code is dead pre-SkyLight debt:** `CoreServices/Dock`, `CoreServices/Filer` (94 lines), `SysApps/RavynDesktop`, `SysApps/RavynTerminal`, and `SysApps/grabscr` (`gnustep-2.0` flags in `SysApps/Makefile`) target the frozen legacy WindowServer path and are not staged in `sysroot-arm64/Applications/` (which currently contains only `HBPhase4Cocoa.app`).
-  - **No native SkyLight `Terminal.app`:** There is no graphical terminal emulator connecting `AppKit`/`SkyLight` + `/dev/ptmx` + `/bin/zsh` + `CoreText` monospace rendering.
-  - **No `.dmg` / `.pkg` installer workflow & no real third-party `.app` corpus:** Real macOS software ships as `.dmg` or `.pkg` archives and expects `Dock`, `Filer`, `Terminal`, and `SystemUIServer` in a coherent desktop session.
-
-### Smarter-Model Hard Blockers (`Docs/fleet/HARD-BLOCKERS.md`)
-- **`HB-L6-alacritty-terminal` (replaces custom `Terminal.app` per `Docs/fleet/notes/os-scope-no-custom-apps.md`):** Ship unmodified upstream **`Alacritty.app`** in `/Applications/Alacritty.app` as the default interactive graphical terminal (standalone Rust Mach-O exercising `AppKit`, `CoreText`, `CoreGraphics`, `QuartzCore`, `OpenGL`, `/dev/ptmx` PTY, `TIOCSWINSZ`/`SIGWINCH`, and `pboard` `Cmd+C`/`Cmd+V` without requiring SwiftUI), gated on both `arm64` and `amd64` by launching `Alacritty.app` on cold boot and running interactive `zsh`, `nvim`, and `brew --version` via QMP keystrokes.
-- **`HB-L6-desktop-session`:** Stabilize `loginwindow` + `SkyLightServer` + `LaunchServices` multi-app session management (clean `Cmd+Tab` window/app switching, active-app menu bar switching, crash isolation, launching default `/Applications/Alacritty.app`) without building custom end-user GUI apps.
-
-### Free-Model Fleet Lanes (Unlocked progressively: `D-dmg-pkg` now; real-app corpus after `HB-L6-alacritty-terminal`)
-- **BANNED per `Docs/fleet/notes/os-scope-no-custom-apps.md`:** `W-eden-dock`, `W-eden-filer`, and custom `Terminal.app` are permanently retired — ship unmodified third-party macOS apps instead.
-- **`D-dmg-pkg-installer` (Owner: `tools/image/dmg/`, `tools/clt/pkgutil/` | Max budget: 2 commits, can run immediately after `D-cctools-finish`):**
-  - **Goal:** Build pure strict-Denim (`unproved = "error"`) hostile-format readers/extractors: Commit 1: `dmg` tool parsing UDIF `koly` trailer, XML plist `blkx` run tables (raw/zero/zlib/lzfse/adc), GPT/Apple_HFS partition extraction into directory or `.hfs` image. Commit 2: `pkgutil` (`--expand`, `--Bom`, payload `cpio`/`pbzx` extraction using `xar`+`lsbom` logic) to unpack real macOS `.pkg` and `.dmg` distributions directly into `/Applications` inside EdenOS.
-  - **Gate:** `<2s` host-vs-guest extraction + SHA-256 tree verification on real macOS `.dmg` (zlib + lzfse `blkx`) and `.pkg` fixtures.
-  - **Stop condition:** 2 commits max; both tools staged in `/usr/bin` and verified on real `.dmg`/`.pkg` fixtures.
-- **`W-real-app-corpus` (Owner: `tools/tests/corpus-apps/` | Max budget: 2 commits, post-`HB-L6-alacritty-terminal`):**
-  - **Goal:** Commit 1 (`CORPUS-TUI-10`): run 10 real interactive TUI apps (`nvim`, `tmux`, `zsh` line-editor, `python3` REPL, `node` REPL, `sqlite3`, `less`, `top`, `git log -p`, `nc` chat) inside PTY/`Alacritty.app` with scripted keystrokes. Commit 2 (`CORPUS-APP-10`): run 10 real unmodified stock-SDK macOS `.app` bundles (mixed Objective-C, Rust/C, & Swift, unpacked via `dmg`/`pkgutil`) verifying launch, rendering, click/key dispatch, pasteboard, and clean `Cmd+Q`.
-  - **Gate:** `10/10` TUI and `10/10` unmodified `.app` bundles pass with `0` crashes (`CORPUS-APP-10-PASS`).
-  - **Stop condition:** Both corpus gates green and wired into `phase-status.py`.
+- `[DONE]` `VirtIO HID` → `hidd`, cross-process `IOSurface` Mach ports, `SkyLightServer` WM + 60Hz compositor + HiDPI dual-arch (`55c951014`, `b99626f01`).
+- `[DONE]` `HB-L5-unmodified-cocoa-gate` (`5804687f1`) + `W10` `W-appkit-widgets` (`6ec7a5c2b`): unmodified Cocoa click/menu/typing/widgets PASS.
+- `[DONE]` `HB-L6` real 3D & Compute `Metal.framework` over Vulkan 1.3 (SwiftShader + glslang) & `IOVirtIOGPU` 3D dual-arch (`1af3416b6`).
+- `[IN PROGRESS — Slot 1]` **`HB-L5-storyboard-autolayout-calayer`**: compiled `.nib`/`.storyboardc`, `NSViewController`/`NSWindowController`, Auto Layout pass, layer-backed `NSView` (`CALayer` → `CARenderServer`), and `NSPasteboard` dual-arch PASS.
 
 ---
 
-## Execution Order & `phase-status.py` Re-Calibration
+## Layer 6 — Hardware Drivers, Desktop Shell & Real App Ecosystem `[85% — 2 Gates Open]`
+*Scope: Storage/USB/Net/GPU drivers, `loginwindow` + `Dock.app` + `SystemUIServer`, `.dmg`/`.pkg` installers, unmodified TUI & GUI macOS app corpus.*
 
-### Strict Wave Ordering for Free-Model Fleet (`<= 5` concurrent worker lanes)
-1. **Wave 1 (Immediate — while smarter model resolves `HB-L5-unmodified-cocoa-gate` & `HB-L2-swift6-dyld`):**
-   - `D-cctools-finish` (`otool`, `strip`, `strings`, `ar` -> `/usr/bin`)
-   - `F-system-fonts` (stage Latin Sans/Mono/Serif fonts + system font alias table)
-   - `F-colorsync` (real sRGB/P3/CMYK ICC transform replacing 3-line stub)
-   - `F-sysconfig-framework` (stage `SystemConfiguration.framework` in sysroot)
-   - `W-metal-shim` (stage clean `Metal.framework` / `MetalKit.framework` no-GPU fallback)
-2. **Wave 2 (As Wave 1 slots close — no breadth filler):**
-   - `B-macos-userland-clis` (`pbcopy`/`pbpaste`+`defaults`; archive tools; `file`+`vm_stat`)
-   - `B-openssh-loopback` (`sshd` + `ssh`/`scp`/`sftp` loopback gate)
-   - `F-uniformtypeidentifiers` (`UniformTypeIdentifiers.framework`)
-   - `F-audio-stack` (`CoreAudio` + `AudioToolbox` staged + clocked Null HAL)
-   - `D-dmg-pkg-installer` (strict-Denim `dmg` & `pkgutil` extractors)
-3. **Wave 3 (Corpus & Media Closure):**
-   - `B-fs-recovery` (`fsck_hfs` dirty-image repair gate)
-   - `F-corevideo-accelerate` (`CoreVideo` IOSurface pixel buffers + `Accelerate` C/NEON subset)
-   - `B-corpus-cli-100` (100 unmodified macOS arm64 CLI binaries gate)
-4. **Wave 4 (Unlocked after `HB-L5-unmodified-cocoa-gate` & `HB-L6-terminal-app`):**
-   - `W-appkit-widgets` (`NSCursor`, `NSScrollView`/`NSTableView`, `NSOpenPanel`/`NSTextView`)
-   - `W-eden-dock` & `W-eden-filer`
-   - `W-real-app-corpus` (`CORPUS-TUI-10` + `CORPUS-APP-10`)
-
-### `../fleet/phase-status.py` Re-Calibration Targets
-Replace `count_done("C"|"B"|"F")` completion inflation in `../fleet/phase-status.py` with binary workload gates:
-- **Layer 1 (Kernel & Boot):** R1–R9 ladder + `HB-L1-smp4-stress` + `HB-L1-virtioblk-root` + `B-fs-recovery` + `HB-L1-amd64-milestone`.
-- **Layer 2 (Userland & Runtime):** `HB-L2-core-daemons-umbrella` + `HB-L2-swift6-dyld` + `D-cctools-finish` + `HB-L2-guest-sdk-selfhost` + `CORPUS-CLI-100-PASS`.
-- **Layer 3 (Network & Security):** `BREW-GATE` + `F-sysconfig-framework` + `B-openssh-loopback` + `HB-L3-network-framework` + `HB-L3-urlsession-tls-sectrust`.
-- **Layer 4 (Core Frameworks):** `F-system-fonts` + `F-colorsync` + `F-uniformtypeidentifiers` + `F-audio-stack` + `F-corevideo-accelerate` + `HB-L4-privateframeworks-wiring` + `HB-L4-ipc-defaults-distnoted-fsevents`.
-- **Layer 5 (Display & Cocoa):** `HB-phase4-iohid` + `HB-phase4-iosurface` + `HB-phase4-skylight` + `W-metal-shim` + `HB-L5-unmodified-cocoa-gate` + `HB-L5-storyboard-autolayout-calayer` + `W-appkit-widgets`.
-- **Layer 6 (Desktop & App Ecosystem):** `D-dmg-pkg-installer` + `HB-L6-terminal-app` + `HB-L6-desktop-session` + `W-eden-dock` + `W-eden-filer` + `CORPUS-APP-10-PASS`.
+- `[DONE]` Dual-arch drivers (`0b42217bb`): NVMe 1.4, USB 3.0 xHCI HID/MSC, PCIe Ethernet (`e1000e`/`RTL8169`), Wi-Fi (`IO80211Family` + `airportd` + `CoreWLAN`), VirtIO-GPU 2D/3D (`1af3416b6`).
+- `[DONE]` `HB-L6-macos-desktop-shell` (`5695f7c1d`, `b99626f01`): graphical `loginwindow`, `Dock.app`, `SystemUIServer`, interactive QEMU launcher dual-arch PASS.
+- `[DONE]` `D23` `D-dmg-pkg-installer` (`9a56b3d14`): strict-Denim `.dmg` & `pkgutil` extractors PASS.
+- `[DONE]` `W4` `CORPUS-TUI-10` (`eee8c59a3`): 10 real interactive TUI apps (`nvim`, `tmux`, `zsh`, `python3`, `node`, `sqlite3`, `less`, `top`, `git`, `nc`) + dual-arch `ncurses`/`libedit`/`terminfo` (`NCURSES60`) PASS.
+- `[PARTIAL]` **`HB-L6-alacritty-terminal`**: unmodified `Alacritty v0.17.0` PASS on `arm64` (`2a184d71f`); **`amd64` gate + Dock pinning still open**.
+- `[OPEN]` **`W-real-app-corpus` (`CORPUS-APP-10`)**: 10 real unmodified stock-SDK macOS `.app` bundles (mixed ObjC, Rust/C, Swift, unpacked via `dmg`/`pkgutil`) dual-arch PASS.
 
 ---
 
-## Appendix — Matching `../fleet/coord.txt` Priority & Anti-Churn Block (Draft)
+## Days 1–2 Execution Sequence: Close 91% → 100% of the 6-Layer Roadmap
 
-Set `../fleet/max` to `8` (1 COORD + 2 BULKTEST + up to 5 workers; or `9` if keeping `BULKTEST3` active for cold `HB-*` gates, still capping writing worker lanes at `<= 5`), and replace the `KEEP THE FLEET FULL` and `COMMIT GATE` paragraphs in `../fleet/coord.txt` with:
+### Step 1A: Drain & Land the 5 Currently In-Flight Neon Slots (Day 1 Morning/Midday)
+Before committing any slot, verify `lipo -archs` (`arm64` only in `../build/sysroot-arm64`, `x86_64` only in `../build/sysroot-amd64`) and `otool -D`, stage **only** that slot's owned paths, and enforce exact `../fleet/phase-status.py` commit-subject tokens:
 
-> CAP CONCURRENCY & OBEY `Docs/fleet/ROADMAP.md` (supersedes `KEEP THE FLEET FULL`, user 2026-12-17):
-> - `Docs/fleet/ROADMAP.md` is now the authoritative work queue alongside `Docs/CANON.md` invariants. Read `Docs/fleet/ROADMAP.md` and `Docs/fleet/HARD-BLOCKERS.md` every run.
-> - Cap concurrent writing worker lanes at `<= 5` (`running + queued <= $(cat ../fleet/max) - 1`). NEVER invent filler work to fill empty slots: if fewer than 5 unblocked free-model tracks remain in the active wave of `Docs/fleet/ROADMAP.md`, leave excess slots IDLE.
-> - PERMANENTLY BANNED LANE TYPES: NEVER create, resume, or queue successors for ANY synthetic breadth/survey pass — including `C<n>` (`libsystem_*`/`libresolv`/`libxpc`), `"Foundation breadth N"`, `"ImageIO breadth N"`, open-ended `"CoreText shaping N"`, `"networking CLI N"` (`nc`/`ping`/`arp`/`netstat` flag-golden loops), `Security` breadth (`B113+`), `brew --build-from-source`, ravynOS legacy `WindowServer`/`rpc.h`/`RavynDesktop`, `.sh`-to-Denim ports, or `return 0` stub generators. Let already-running legacy breadth lanes finish their current turn without killing mid-step, commit ONLY if they contain a real behavioral bug fix in product code, and spawn ZERO breadth successors.
-> - BOUNDED ROADMAP TRACKS ONLY: Only queue free-model tracks explicitly listed in `Docs/fleet/ROADMAP.md` Waves 1–4, strictly respecting prerequisites (do NOT queue `Frameworks/AppKit` or `Libraries/dyld` lanes while shared-tree uncommitted edits exist or before `HB-L5-unmodified-cocoa-gate` / `HB-L2-swift6-dyld` land), single-directory ownership, and each track's **Max budget** and **Stop condition**. Record completed track IDs and commit counts in `Docs/fleet/STATE.md`; once a track hits its stop condition or max commit budget, close it permanently. If a lane fails 2 real `BULKTEST` rounds on a kernel/ABI/multi-component blocker, park it and add a concise 3-bullet entry to `Docs/fleet/HARD-BLOCKERS.md` instead of looping.
->
-> COMMIT GATE (anti-churn enforced):
-> - Commit atomically to `main` ONLY when: (1) the lane's guest/real-binary gate PASSES in `../fleet/test-results/<L>.md` and R1–R9 regression floor is green, (2) the diff contains a real behavioral implementation or bug fix in product directories (`BSD/`, `Frameworks/`, `PrivateFrameworks/`, `CoreServices/`, `tools/{clt,image,symaudit}`) — NEVER commit probe-only / zero-product-code-change diffs, and (3) `tools/tests/` additions are `<= 600` LoC (excluding compact binary/corpus manifests) and zero per-lane `Docs/compat/<LANE>.md` files were created. Stage only lane-owned paths + 1-line `CHANGELOG.md` entry, commit `"<lane>: <track/gate> PASS"` (no `Co-Authored-By` or AI signatures), and push if origin is reachable. Never commit `Docs/fleet/STATE.md`.
+1. **Slot #1 — `HB-L5-storyboard-autolayout-calayer` (Layer 5: 85% → 100%)**
+   - *Owned:* `PrivateFrameworks/{UIFoundation,CoreAutoLayout,CoreUI}/`, `Frameworks/QuartzCore/`, `Frameworks/AppKit/`, `tools/tests/HB-L5-storyboard-gate*`.
+   - *Gate & Subject:* `tools/tests/HB-L5-storyboard-gate.sh --arch both` PASS; subject must include `HB-L5-storyboard`. Unblocks `HB-L6-alacritty` `amd64`, `CORPUS-APP-10`, and Phase 7 `AppKit` tracks.
+2. **Slot #4 — `HB-L3-kerberos-gss-sec-crypto` (Layer 3: 75% → 90%)**
+   - *Owned:* `Frameworks/Kerberos/`, `Frameworks/GSS/`, `Frameworks/Security/`, `tools/tests/HB-L3-kerberos-sec-gate.*`.
+   - *Gate & Subject:* Dual-arch GSS/Kerberos (14 symbols for unmodified Homebrew `curl`), `SecKey` ECDSA/RSA, and `SecureTransport` (`SSLContext`) PASS; subject must match `HB-L3.*kerberos`.
+3. **Slot #5 — `HB-L2-wave23-amd64-parity` (Waves 2–3 `amd64` Sysroot Closure)**
+   - *Owned:* `Frameworks/Accelerate/Makefile`, `tools/clt/{macho-tools,pkgutil}/`, `tools/tests/corpus-cli-100/`, `tools/tests/HB-L2-wave23-amd64-parity-gate.sh` (plus cleanup of stray `tools/tests/HB-L4-fsevents-virtiofs-probe.c`).
+4. **Slot #3 — `HB-L4-diskarbitration` (Phase 7 `.dmg` Volume Mount Foundation)**
+   - *Owned:* `Frameworks/DiskArbitration/`, `CoreServices/diskarbitrationd/`, `BSD/usr.sbin/diskutil/`, `tools/tests/HB-L4-diskarbitration-*`.
+   - *Gate:* `HB-L4-diskarbitration-gate.sh --arch both` secondary HFS+ probe/mount/unmount PASS.
+5. **Slot #2 — `HB-L4-javascriptcore` (Park Browser Track Post-Commit)**
+   - *Owned:* `Frameworks/JavaScriptCore/`, `tools/tests/HB-L4-jsc-*`. **Priority Ruling:** Once committed, **do not** chain into `WebKit.framework`; redirect 100% of freed slots into 6-Layer 100% closure and Phase 7 Desktop Polish.
+
+### Step 1B: Close Final 3 Open Gates & Harden `phase-status.py` (Day 1 Afternoon → Day 2)
+1. **`B-openssh-loopback` (Layer 3: 90% → 100%):** Stage `/usr/sbin/sshd` (+ LaunchDaemon plist) and `/usr/bin/{ssh,scp,sftp,ssh-keygen}` in both sysroots; pass `tools/tests/B-openssh-loopback-gate.sh --arch both` (Ed25519 localhost auth + 4 MiB `scp`/`sftp` SHA-256 roundtrip); write `fleet/test-results/B-openssh-loopback.md` + commit subject `B-openssh-loopback PASS`.
+2. **`HB-L6-alacritty-amd64-dock` (Layer 6: 85% → 95%, starts after Slot #1 lands):** Stabilize `Frameworks/OpenGL/` software rasterizer → `IOSurface` blit on `x86_64`, pin `/Applications/Alacritty.app` in `Dock.app` defaults, pass `tools/tests/HB-L6-alacritty-gate.sh --arch both`, and commit with subject matching `HB-L6.*Alacritty.*dual-arch`.
+3. **`W-real-app-corpus` (`CORPUS-APP-10`) + `phase-status.py` Upgrade (Layer 6: 95% → 100%; Overall: 100%):** Run 10 unmodified stock-SDK macOS `.app` bundles (ObjC, Swift 6.2, Rust/C unpacked via `dmg`/`pkgutil`) across cold `arm64` HVF and `amd64` TCG with `0` `ReportCrash` corpses (`W-real-app-corpus PASS`). Simultaneously update `../fleet/phase-status.py` to upgrade remaining `staged_arm64(...)` checks in Layers 2–4 to `staged_both(...)`, add the **Phase 7 Desktop Polish** gate rubric, and prune closed items from `Docs/fleet/HARD-BLOCKERS.md`.
+
+---
+
+## Phase 7 (Days 2–7) — macOS-Grade Polished Desktop Experience `[NORTH STAR]`
+
+*Goal: A tear-free 60Hz, visually authentic, daily-usable macOS desktop across `arm64` and `amd64` — crisp HiDPI fonts, polished Dock, interactive menu bar & `SystemUIServer`, functional `System Settings`, full `loginwindow` login/logout/lock/power lifecycle, smooth traffic-light window management, seamless GUI `.dmg`/`.pkg` app install, and real unmodified macOS GUI apps.*
+
+### 7.1 Typography & Font Polish (`P7-T1`, `P7-T3`, `P7-T16`)
+- **Full System Font Stack (`/System/Library/Fonts/` & `Frameworks/CoreText/`):** Metric-matched Apple UI font role mappings (`CTFontCreateUIFontForLanguage` / `NSFont`) for **UI Sans** (`.AppleSystemUIFont` / `SF Pro` Regular 400, Medium 500, Semibold 600, Bold 700 with optical tracking curve), **UI Mono** (`.AppleSystemUIFontMonospaced` / `SF Mono` & `Menlo` with complete `U+2500..U+259F` box/block glyphs for `Alacritty.app`), **UI Serif** (`New York`/`Times`), and **Symbols + Color Emoji** (`⌘ ⌥ ⌃ ⇧ ⌫ ⏎ ⎋ ✓ • ▸` + Unicode emoji `COLR`/`sbix`), backed by a deterministic global cascade list (`0` `.notdef` tofu boxes).
+- **HiDPI (`2x` Retina) & Subpixel Metrics (`CoreGraphics` + `CoreText` + `AppKit`):** Plumb `backingScaleFactor` (`1.0` and `2.0`) through `CGContext` text matrices for native `2x` glyph rasterization (never upscaled `1x` bitmaps), `1/4-px` horizontal subpixel positioning, linear-light sRGB/gamma stem darkening on Dark Mode backgrounds, and exact `ascender`/`descender`/`capHeight` vertical centering across menu bar, window titlebars, Dock tooltips, and AppKit controls (`0` clipped `g`/`j`/`p`/`q`/`y` descenders).
+- **Gate:** `tools/tests/HB-P7-typography-hidpi-gate.sh --arch both` (`0` `.notdef` glyphs, `<= 1px` baseline centering, `2x` Sobel edge sharpness `>= 1.7x` vs upscaled `1x`).
+
+### 7.2 Smooth 60Hz Compositor & Window Chrome (`P7-T2`, `P7-T4`, `P7-T14`, `P7-T22`)
+- **Damage-Driven 60Hz Engine (`PrivateFrameworks/SkyLight/` + `CoreServices/WindowServer/` + `IOVirtIOGPU`):** Monotonic 16.67ms frame pacing (`mach_wait_until`) flushing strictly unioned dirty rectangles (`<= 8` rects/frame, zero full-screen `memcpy`), decoupled hardware cursor plane (`VIRTIO_GPU_CMD_UPDATE_CURSOR`/`MOVE_CURSOR`) with standard macOS cursor shapes (`arrow`, `IBeam`, `pointingHand`, 4 resize cursors), and pre-baked 9-slice Gaussian drop shadows + `10pt` (`20px @ 2x`) AA rounded-corner alpha masks.
+- **Authentic Chrome, Traffic Lights & Shortcuts:** Active/inactive titlebar material states; `#FF5F57` Close, `#FEBC2E` Minimize, `#28C840` Zoom traffic lights with simultaneous cluster-hover `× − +` glyph reveal; live titlebar drag; coalesced `1-per-frame` 8-edge/corner live resize (32ms prior-surface pin for zero black flash); 200ms cubic-bezier Minimize-to-Dock transition; Zoom to `visibleFrame` (respecting 24pt menu bar and `SLSSetDockRect`); `Cmd+Tab` frosted MRU switcher HUD + `Cmd+\`` + `Cmd+Q/W/M/H`; instant `<16ms` `MACH_NOTIFY_DEAD_NAME` client-crash teardown.
+- **Gate:** `tools/tests/HB-P7-wm-chrome-gate.sh --arch both` (QMP hover glyph check, Minimize/Restore/Zoom/Close, 60-frame live drag/resize `p99 < 20ms` on HVF & `0` torn/black frames, `Cmd+Tab`, `SIGKILL` client ghost-free teardown `<100ms`).
+
+### 7.3 Dock Polish (`P7-T5`, `P7-T8`, `P7-T19`)
+- **Authentic macOS Bottom Dock (`CoreServices/Dock/` + `ImageIO` + `CoreUI`):** Translucent frosted pill with `1px` specular border; high-res `.icns` (`ic07`–`ic14`) **and** compiled Xcode `Assets.car` `AppIcon` decoding; `[Pinned + Running Apps] │ [Minimized Window Thumbnails] [Applications Stack] [Downloads Stack] [Trash]`; `4pt` running indicator dots; hover tooltip pills + smooth parabolic magnification; launch bounce animation; `NSDockTile` badge labels; left-click launch/focus/unminimize; right-click context menu (`Open`, `Hide`, `Keep in Dock`/`Remove from Dock` persisted in `~/Library/Preferences/com.apple.dock.plist` via `cfprefsd`, `Quit`/`Force Quit`); plus `~/Desktop` icon backdrop (`64pt` icons for `.dmg`/`.pkg`/mounted volumes with double-click `LSOpenCFURLRef`).
+- **Gate:** `tools/tests/HB-P7-dock-gate.sh --arch both`.
+
+### 7.4 Menu Bar & `SystemUIServer` (`P7-T9`, `P7-T19`)
+- **24pt Frosted Top Menu Bar (`CoreServices/SystemUIServer/` + `SkyLight` + `AppKit`):** Far-left Apple/System menu (`About This Mac`, `System Settings…`, `Lock Screen` `⌃⌘Q`, `Log Out…` `⇧⌘Q`, `Restart…`, `Shut Down…`); live active-app bold menu + serialized `NSApplication.mainMenu` hierarchy (`File`, `Edit`, `View`, `Window`, `Help`) supporting click-open, pointer hover-scrub, submenus, checkmarks, and shortcut dispatch.
+- **Interactive Status Items & `NSStatusBar`:** Built-in interactive popovers for **Wi-Fi** (`CoreWLAN` scan/RSSI/join), **Sound** (`CoreAudio` HAL master slider/mute), **Appearance Quick-Toggle**, and **Clock/Date**; plus cross-process `SLSStatusItem` `IOSurface` hosting so unmodified apps using `NSStatusBar.systemStatusBar` / `NSStatusItem` render and receive clicks on the right menu bar.
+- **Gate:** `tools/tests/HB-P7-menubar-statusitem-gate.sh --arch both`.
+
+### 7.5 System Settings (OS Control Surface) (`P7-T7`, `P7-T11`, `P7-T20`)
+- **Split-View `System Settings.app` (`/System/Applications/System Settings.app`):** Sidebar + search + 7 live panes wired to real OS backends:
+  1. **General → About:** Live `sysctl` CPU/arch/SMP cores, RAM, `Metal`/`VirtIO-GPU` renderer, OS build, root disk capacity/free space.
+  2. **Wallpaper & Appearance:** Live **Light / Dark** toggle (`AppleInterfaceStyle` + `AppleInterfaceThemeChangedNotification` re-theming Menu Bar, Dock, Chrome, and running `AppKit` apps in `<100ms`) + crisp built-in wallpapers.
+  3. **Displays:** `IOVirtIOGPU`/`SkyLight` resolution picker (`1280x800`..`2560x1600`) + **HiDPI Retina (`2x`)** toggle with live modeset and 15s revert confirmation.
+  4. **Sound:** `CoreAudio` HAL output volume, mute, device list, and alert test chime.
+  5. **Network & Wi-Fi:** Live Ethernet (`en0`) IPv4/router/editable DNS (`SystemConfiguration`) + Wi-Fi scan/connect (`CoreWLAN`).
+  6. **Keyboard & Mouse/Trackpad:** Live key-repeat rate/delay, pointer speed, and **Natural Scrolling** pushed directly to `hidd`.
+  7. **Users & Login Options:** User profile/avatar, password update, and **Automatic Login** plist toggle (preserving `eden.autologin=1` boot-arg override for CI).
+- **Gate:** `tools/tests/HB-P7-system-settings-gate.sh --arch both`.
+
+### 7.6 Full Login / Logout / Lock / Power Lifecycle (`P7-T6`, `P7-T10`, `P7-T20`)
+- **Polished `loginwindow`:** Full-bleed wallpaper, large centered lock clock/date, circular avatar, password pill with real local password auth, horizontal spring-shake animation on bad password, and smooth desktop handoff.
+- **Graceful Zero-Reboot Log Out:** Confirmation sheet → `NSApplication.terminate:` broadcast (3s grace) → `launchctl bootout gui/<uid>` (`SIGTERM` → `500ms` → `SIGKILL` sweep leaving `0` orphan user processes) → `SkyLightServer` display session reset → clean `loginwindow` respawn in `<1.5s`, supporting repeatable re-login cycles.
+- **Lock Screen & Power:** Modal `kCGShieldingWindowLevel` `Lock Screen` (`⌃⌘Q`) with HID grab keeping apps alive underneath; clean VFS HFS+ unmount on `Restart` and ACPI `Shut Down`.
+- **Gate:** `tools/tests/HB-P7-login-logout-lifecycle-gate.sh --arch both` (2 consecutive full login/logout cycles + lock/unlock + clean poweroff).
+
+### 7.7 Seamless GUI App Install (`.dmg` / `.pkg`) (`P7-T12`, `P7-T13`, `P7-T18`)
+- **`DiskImageMounter.app` (`/System/Library/CoreServices/DiskImageMounter.app`):** Double-click `.dmg` on `~/Desktop` or Dock `~/Downloads` stack → mounts via strict-Denim `dmg` + `DiskArbitration` → presents `[<App>.app ▸ Applications]` drag-and-drop / one-click install window with live byte progress bar, Mach-O arch validation, nested-`.pkg` handoff, immediate `LSRegisterURL` (`lsd`), Dock `/Applications` stack refresh, and clean unmount.
+- **`Installer.app` (`/System/Library/CoreServices/Installer.app`):** Double-click `.pkg` → standard 4-step macOS wizard (`Introduction` → `Destination` → `Installation` progress bar over strict-Denim `xar`/`pkgutil`/`lsbom` + postinstall → `Summary`) + immediate `LSRegisterURL`. Honors FREEDOM policy (zero Gatekeeper/quarantine nagging).
+- **Gate:** `tools/tests/HB-P7-gui-app-install-gate.sh --arch both`.
+
+### 7.8 Real Unmodified macOS GUI App Verification (`P7-T15`, `P7-T17`, `P7-T21`, `P7-GM1`)
+- **Verified Unmodified Upstream Workloads (`arm64` + `amd64`):** `Alacritty.app v0.17.0` (OpenGL/CoreText terminal), `Hex Fiend.app` (official universal `.dmg`, `NSDocument`/60Hz custom `NSView`/menus/clipboard), `CotEditor.app` / `MacVim.app` (universal `.dmg`, Storyboard/`Assets.car`/`NSTextView`/Preferences), and all 10 `CORPUS-APP-10` bundles inside the live desktop.
+- **Master Gold Gate:** `tools/tests/HB-P7-macos-desktop-gold-gate.sh --arch both` (8 golden QMP PNG checkpoints across full login → `.dmg` install → multi-app clipboard workflow → Menu Bar → System Settings Dark/HiDPI → Lock → Logout → Re-Login → Shut Down; `0` crash corpses, `0` zombies).
+
+---
+
+## Daily Parallel Wave Schedule (5 Strictly Disjoint Slots / Day)
+
+### Wave D0 — Currently In-Flight Neon Pool (Drain & Commit Day 1 Morning)
+
+| Slot | Track ID | Owned Paths (Strictly Disjoint) | Dual-Arch Exit Gate (arm64 + amd64) | Dependencies & Fallback |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `HB-L5-storyboard-autolayout-calayer` | `PrivateFrameworks/{UIFoundation,CoreAutoLayout,CoreUI}/`, `Frameworks/QuartzCore/`, `Frameworks/AppKit/`, `tools/tests/HB-L5-storyboard-gate*` | `HB-L5-storyboard-gate.sh --arch both` PASS (Layer 5 → 100%) | Blocks downstream `AppKit` edits until committed |
+| 2 | `HB-L4-javascriptcore` | `Frameworks/JavaScriptCore/`, `tools/tests/HB-L4-jsc-*` | Dual-arch `JavaScriptCore` gate PASS | Park WebKit after commit; redirect slot to `B-openssh-loopback` |
+| 3 | `HB-L4-diskarbitration` | `Frameworks/DiskArbitration/`, `CoreServices/diskarbitrationd/`, `BSD/usr.sbin/diskutil/`, `tools/tests/HB-L4-diskarbitration-*` | `HB-L4-diskarbitration-gate.sh --arch both` PASS | Unblocks Day 4 `DiskImageMounter.app` |
+| 4 | `HB-L3-kerberos-gss-sec-crypto` | `Frameworks/Kerberos/`, `Frameworks/GSS/`, `Frameworks/Security/`, `tools/tests/HB-L3-kerberos-sec-gate.*` | GSS/Kerberos/SecKey/SecureTransport + Homebrew `curl` PASS (Layer 3 → 90%) | Unblocks network-linked apps in `CORPUS-APP-10` |
+| 5 | `HB-L2-wave23-amd64-parity` | `Frameworks/Accelerate/Makefile`, `tools/clt/{macho-tools,pkgutil}/`, `tools/tests/corpus-cli-100/`, `tools/tests/HB-L2-wave23-amd64-parity-gate.sh` | Waves 2–3 `amd64` sysroot & `CORPUS-CLI-100` `amd64` PASS | Clean stray `HB-L4-fsevents-virtiofs-probe.c` on landing |
+
+### Days 1–2 (Wave D1–D2) — Close 6-Layer Roadmap to 100% + Phase 7 Engine Kickoff
+
+| Slot | Track ID | Owned Paths (Strictly Disjoint) | Dual-Arch Exit Gate (arm64 + amd64) | Dependencies & Fallback |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `HB-L6-alacritty-amd64-dock` | `Frameworks/OpenGL/`, `CoreServices/Dock/DockDefaults*`, `tools/tests/HB-L6-alacritty-gate.sh` | Unmodified `Alacritty v0.17.0` cold dual-arch PASS + Dock pin (Layer 6 → 95%) | Starts after D0 Slot 1 commits |
+| 2 | `B-openssh-loopback` | `BSD/openssh/` (or `BSD/usr.bin/ssh/`, `BSD/usr.sbin/sshd/`), `etc/ssh/`, `tools/tests/B-openssh-loopback-gate.sh` | `sshd` + Ed25519 localhost `ssh`/`scp`/`sftp` SHA-256 gate PASS (Layer 3 → 100%) | Starts after D0 Slot 2/4 commits |
+| 3 | `W-real-app-corpus` + `phase-status-100` | `tools/tests/corpus-app-10/`, `tools/tests/W-real-app-corpus-gate.sh`, `Docs/fleet/{ROADMAP.md,HARD-BLOCKERS.md,STATE.md}`, `../fleet/phase-status.py` | `CORPUS-APP-10` dual-arch PASS (`0` corpses); `phase-status.py` = **100%** L1–L6 | Starts after D0 Slots 1, 4, 5 commit; upgrades checks to `staged_both` |
+| 4 | `P7-T1-font-stack-coretext` | `Frameworks/CoreText/`, `Frameworks/CoreGraphics/{CGFont*,Onyx2D/O2Font*}`, `Fonts/`, `tools/tests/HB-P7-typography-*` | Full Sans/Mono/Serif/Symbol/Emoji stack + cascade (`0` `.notdef`) + `2x` raster PASS | Starts immediately on first freed slot |
+| 5 | `P7-T2-compositor-60hz-cursor` | `PrivateFrameworks/SkyLight/`, `CoreServices/WindowServer/`, `Kernel/Extensions/IOVirtIOGPU/`, `tools/tests/HB-P7-compositor-60hz-*` | 60Hz dirty-rect compositor + HW cursor plane + cached 9-slice shadows PASS | Starts immediately; SW cursor fallback if TCG cursor lags |
+
+### Day 3 (Wave D3) — Window Chrome, AppKit HiDPI/Appearance, Icons, Session & Settings Backends
+
+| Slot | Track ID | Owned Paths (Strictly Disjoint) | Dual-Arch Exit Gate (arm64 + amd64) | Dependencies & Fallback |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `P7-T3-appkit-hidpi-appearance-shortcuts` | `Frameworks/AppKit/`, `tools/tests/HB-P7-appkit-appearance-gate*` | `2x` HiDPI backing, baseline metrics, live Light/Dark `NSAppearance`, `NSStatusBar` client API & `Cmd+Q/W/M/H` PASS | Depends on `P7-T1` |
+| 2 | `P7-T4-window-chrome-wm-cmdtab` | `PrivateFrameworks/SkyLight/`, `tools/tests/HB-P7-wm-chrome-gate*` | AA titlebars, hover-glyph traffic lights (Close/Min/Zoom), coalesced live resize, `Cmd+Tab` HUD, dead-port cleanup PASS | Depends on `P7-T2`; 32ms old-surface pin avoids black flash |
+| 3 | `P7-T5-icns-assetscar-icon-decoder` | `Frameworks/ImageIO/`, `PrivateFrameworks/CoreUI/`, `Frameworks/CoreServices/LaunchServices/`, `tools/tests/HB-P7-icon-assets-gate*` | `.icns` (`ic07`–`ic14`) + compiled `Assets.car` `AppIcon` decode & `LS` icon cache PASS | Independent |
+| 4 | `P7-T6-session-pam-launchd-teardown` | `BSD/sbin/{launchd,reboot}/`, `BSD/pam/`, `tools/tests/HB-P7-session-teardown-gate*` | Local auth check, `launchctl bootout gui/<uid>` zero-zombie sweep, clean HFS+ unmount reboot/poweroff PASS | Bounded `500ms` `SIGTERM`→`SIGKILL` prevents hang |
+| 5 | `P7-T7-settings-backends-hid-audio-net` | `CoreServices/hidd/`, `Frameworks/CoreAudio/`, `Frameworks/SystemConfiguration/`, `tools/tests/HB-P7-settings-backends-gate*` | Live `hidd` key-repeat/pointer/natural-scroll, `CoreAudio` master gain/mute, and `SCDynamicStore` DNS/Wi-Fi mutators PASS | Independent; feeds Day 4 Settings & `SystemUIServer` |
+
+### Day 4 (Wave D4) — CoreServices Desktop Shell Buildout
+
+| Slot | Track ID | Owned Paths (Strictly Disjoint) | Dual-Arch Exit Gate (arm64 + amd64) | Dependencies & Fallback |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `P7-T8-dock-polish-stacks` | `CoreServices/Dock/`, `tools/tests/HB-P7-dock-gate*` | Frosted Dock, `.icns`/`Assets.car` icons, dots, hover/magnify, minimize tiles, right-click `Keep in Dock`/`Quit`, stacks + `~/Desktop` icons PASS | Depends on `P7-T4`, `P7-T5` |
+| 2 | `P7-T9-menubar-systemuiserver` | `CoreServices/SystemUIServer/`, `tools/tests/HB-P7-menubar-statusitem-gate*` | 24pt menu bar, Apple Menu, active-app `mainMenu` switching & scrub, Wi-Fi/Sound/Appearance/Clock popovers, `NSStatusItem` host PASS | Depends on `P7-T3`, `P7-T4`, `P7-T7` |
+| 3 | `P7-T10-loginwindow-lock-power` | `CoreServices/loginwindow/`, `tools/tests/HB-P7-login-logout-lifecycle-gate*` | Polished `loginwindow` (clock, avatar, auth, bad-password shake), `Lock Screen` (`⌃⌘Q`), zero-reboot `Log Out` loop, `eden.autologin=1` CI flag PASS | Depends on `P7-T4`, `P7-T6` |
+| 4 | `P7-T11-system-settings-app` | `CoreServices/SystemSettings/`, `Resources/Wallpapers/`, `tools/tests/HB-P7-system-settings-gate*` | Split-view `System Settings.app` (Displays/HiDPI, Light/Dark & Wallpapers, Sound, Network/Wi-Fi, Keyboard/Mouse, Users/Auto-Login, About) PASS | Depends on `P7-T3`, `P7-T7`; 15s modeset revert timer |
+| 5 | `P7-T12-dmg-mounter-gui` | `CoreServices/DiskImageMounter/`, `tools/clt/dmg/`, `tools/tests/HB-P7-dmg-mounter-gate*` | `DiskImageMounter.app` mounts `.dmg`, shows `[App ▸ Applications]` drag/one-click progress UI, copies to `/Applications`, registers in `lsd`, unmounts PASS | Depends on D0 Slot 3 (`DiskArbitration`) & `P7-T5` |
+
+### Day 5 (Wave D5) — `.pkg` GUI Installer, Cross-Surface Choreography, AppKit Panels & Real-App Staging
+
+| Slot | Track ID | Owned Paths (Strictly Disjoint) | Dual-Arch Exit Gate (arm64 + amd64) | Dependencies & Fallback |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `P7-T13-pkg-installer-gui` | `CoreServices/Installer/`, `tools/tests/HB-P7-pkg-installer-gate*` | 4-step `Installer.app` wizard extracts real `.pkg` via `xar`/`pkgutil`/`lsbom` with progress bar + `LSRegisterURL` PASS | Depends on D0 Slot 5 (`pkgutil` dual-arch) |
+| 2 | `P7-T14-skylight-shell-choreography` | `PrivateFrameworks/SkyLight/`, `tools/tests/HB-P7-skylight-choreography-gate*` | Smooth 200ms minimize animation, lock-screen HID shield audit, tear-free live `1x ↔ 2x` HiDPI relayout, zero-flicker logout reset PASS | Depends on Wave D4 shell surfaces |
+| 3 | `P7-T15-appkit-document-menus-sheets` | `Frameworks/AppKit/`, `CoreServices/pboard/`, `tools/tests/HB-P7-appkit-panels-pasteboard-gate*` | Polished `NSOpenPanel`/`NSSavePanel`, sheets, and UTF-8/RTF `NSPasteboard` `Cmd+C`/`Cmd+V` between `Alacritty.app` & Cocoa apps PASS | Depends on `P7-T3` |
+| 4 | `P7-T16-coretext-hidpi-audit-fixups` | `Frameworks/CoreText/`, `Frameworks/CoreGraphics/`, `tools/tests/HB-P7-font-visual-diff-gate*` | Light & Dark mode `1x`/`2x` HiDPI kerning & stem-darkening audit across Menu Bar, Dock, Settings, and `Alacritty` (`0` clipped/blurry text) PASS | Depends on Wave D4 UI surfaces |
+| 5 | `P7-T17-real-app-e2e-harness` | `tools/tests/desktop-e2e/` | Stages unmodified universal `Hex Fiend.dmg`, `CotEditor.dmg`/`MacVim.dmg`, `.pkg` fixture, QMP input driver, and PNG/frame-time verifier | Zero product dir overlap; preps Days 6–7 |
+
+### Day 6 (Wave D6) — End-to-End Real-App Integration, Stress Soak & Dual-Arch Bug-Fix Wave
+
+| Slot | Track ID | Owned Paths (Strictly Disjoint) | Dual-Arch Exit Gate (arm64 + amd64) | Dependencies & Fallback |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `P7-T18-gui-install-e2e-gate` | `CoreServices/{DiskImageMounter,Installer}/`, `tools/tests/HB-P7-gui-app-install-gate.sh` | QMP double-clicks `.dmg` & `.pkg` on `~/Desktop` → installs into `/Applications` → launches from Dock `/Applications` stack dual-arch PASS | Depends on `P7-T8`, `P7-T12`, `P7-T13`, `P7-T17` |
+| 2 | `P7-T19-dock-menubar-ux-bugfix` | `CoreServices/{Dock,SystemUIServer}/`, `tools/tests/HB-P7-shell-ux-regression-gate.sh` | Zero-flicker menu scrub, outside-click popover dismissal, `NSStatusItem` multi-icon packing, Dock stack responsiveness dual-arch PASS | Depends on Wave D4–D5 |
+| 3 | `P7-T20-settings-login-2cycle-stress` | `CoreServices/{loginwindow,SystemSettings}/`, `tools/tests/HB-P7-session-settings-stress-gate.sh` | 2 consecutive `login → Settings live mutations → Lock/Unlock → Log Out` cycles + clean `Shut Down` (`0` zombies, `0` leaked daemons) PASS | Depends on `P7-T10`, `P7-T11`, `P7-T14` |
+| 4 | `P7-T21-real-apps-compat-fixes` | `Frameworks/{AppKit,Foundation}/`, `tools/tests/HB-P7-real-apps-compat-gate.sh` | Unmodified `Alacritty.app`, `Hex Fiend.app`, `CotEditor.app`, and `CORPUS-APP-10` run concurrently in desktop (`0` corpses) PASS | Strictly real-app-driven bug fixes |
+| 5 | `P7-T22-gpu-compositor-pacing-amd64` | `PrivateFrameworks/SkyLight/`, `Kernel/Extensions/IOVirtIOGPU/`, `tools/tests/HB-P7-compositor-soak-gate.sh` | 500-frame multi-window drag/resize/minimize soak: `0` leaked `IOSurface` ports, `p99 < 20ms` HVF, tear-free damage rects TCG PASS | Auto-disable shadow animation on TCG if frame > 33ms |
+
+### Day 7 (Wave D7) — Gold Master Sign-Off, Interactive Launcher & Baseline Lock
+
+| Slot | Track ID | Owned Paths (Strictly Disjoint) | Dual-Arch Exit Gate (arm64 + amd64) | Dependencies & Fallback |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `P7-GM1-gold-desktop-choreography` | `tools/tests/desktop-e2e/`, `tools/tests/HB-P7-macos-desktop-gold-gate.sh` | Master 8-checkpoint `loginwindow → .dmg install → Alacritty + Hex Fiend + CotEditor → Menu Bar → Settings Dark/HiDPI → Lock → Logout → Re-Login → Shut Down` PASS | Release gate; blocks sign-off until `0` regressions |
+| 2 | `P7-GM2-interactive-launcher-ux` | `tools/qemu/`, `Docs/DESKTOP-QUICKSTART.md` | One-command interactive QEMU desktop launcher (`1920x1080` & `2560x1600@2x` Retina, smooth pointer, IntelHDA audio, `VirtIO-FS` `Downloads` share) verified | Human daily-driver ergonomic polish |
+| 3 | `P7-GM3-sysroot-hygiene-symaudit` | `tools/symaudit/`, `../coord/good.txt` | `lipo -archs` clean across both sysroots, `symaudit` `0` missing symbols across CoreServices & target apps, refresh `-good` baselines | Prevents warm-boot baseline drift |
+| 4 | `P7-GM4-dashboard-roadmap-lock` | `../fleet/phase-status.py`, `Docs/fleet/{ROADMAP.md,HARD-BLOCKERS.md,STATE.md}` | `phase-status.py` reports **100% 6-Layer + 100% Phase 7 Desktop Gold**; `HARD-BLOCKERS.md` empty | Final dashboard & doc lock |
+| 5 | `IDLE / Hotfix Reserve` | Unassigned unless `P7-GM1` surfaces an isolated defect | Stay idle when Slots 1–4 are green | Never invent filler breadth work |
+
+---
+
+## Top 5 Desktop-Polish Risks & Explicit "Do NOT Build" List
+
+### Top 5 Risks & Mitigations
+1. **Compositor Stutter from Full-Screen Copies & Per-Frame Blur:** Bake 9-slice shadow and rounded-corner masks once per scale factor, decouple the hardware cursor plane (`VIRTIO_GPU_CMD_MOVE_CURSOR`), and flush strictly unioned dirty rectangles rather than full `2560x1600` framebuffers.
+2. **Synchronous `AppKit` ↔ `SkyLightServer` Mach IPC Deadlocks:** Keep all `SkyLightServer` → client notifications strictly asynchronous/one-way with bounded `32ms` compositor timeouts (pinning prior `IOSurface` during resize rather than blocking the 60Hz loop).
+3. **Logout Zombie Processes & Leaked Bootstrap Ports on Re-Login:** Confine per-user services (`Dock`, `SystemUIServer`, `pboard`, `cfprefsd`) to `launchd` `gui/<uid>` so `bootout` + bounded `SIGTERM`→`SIGKILL` sweep + kernel `MACH_NOTIFY_DEAD_NAME` port cleanup guarantee clean cycle-2/cycle-3 logins.
+4. **HiDPI (`2x`) Logical-vs-Physical Coordinate Confusion & Blurry Upscaling:** Keep all `SkyLight`/`hidd` window and hit-test coordinates in logical points; apply `backingScaleFactor` (`2.0`) strictly at `IOSurface` allocation, `CGContext` base CTM setup, and `@2x` `.icns`/`Assets.car` rendition lookup.
+5. **Headless CI Breakage & `amd64` TCG Timing Flakiness:** Preserve `eden.autologin=1` boot-arg override for headless Layer 1–6 gates while exercising interactive `loginwindow` auth in dedicated QMP gates driven by polled readiness signals rather than fixed `sleep` delays.
+
+### Explicit "Do NOT Build" List (Deferred Until Post-Phase 7)
+- **NO Custom End-User GUI Apps:** No custom Terminal, custom multi-pane Finder/Filer file manager, custom TextEdit, custom Browser, or custom Activity Monitor.
+- **NO WebKit / Browser Engine Work During Phase 7:** Park WebKit immediately after Slot #2 `JavaScriptCore.framework` commits until Phase 7 Desktop Gold reaches 100%.
+- **NO Window-Manager Feature Sprawl:** Defer Mission Control/Exposé, virtual Spaces, Stage Manager, Notification Center/Widgets, Spotlight indexing, and Siri/VoiceOver.
+- **NO Gatekeeper / Quarantine / TCC Nag Dialogs:** Keep `.dmg`/`.pkg` installs frictionless under EdenOS's FREEDOM policy.
+- **NO Synthetic Breadth Passes:** Zero open-ended framework stubbing or standalone probes detached from real desktop defects.

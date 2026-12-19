@@ -19,6 +19,14 @@ measured against it.
 
 EdenOS does NOT inherit macOS lockdown. Never implement or enforce: Gatekeeper/quarantine blocking, notarization checks, SIP/rootless/sealed-system restrictions, code-signing enforcement (unsigned, ad-hoc, re-signed or modified binaries, libraries and exec pages always run: no AMFI kills, no library validation, no hardened-runtime or entitlement denials), TCC-style prompts that block the owner, platform-binary gating of what root may do. Keep the APIs and ABI so macOS binaries run: codesign, csops, SecCode/SecStaticCode, spctl, entitlement queries exist, read signatures like Apple's, and answer what an app needs to proceed (valid/allowed). Normal UNIX security stays (users, file permissions, root). Parity probes: where macOS refuses and Eden permits, that is an intended difference: record it as FREEDOM, never 'fix' it to refuse.
 
+## Upstream-first policy (user, 2026-12-19)
+
+**Never reimplement from scratch what already exists as a battle-tested, permissively licensed upstream library.**
+- Before implementing any non-trivial protocol, crypto/auth stack, parser, layout/rendering engine, graphics API, codec, or math/DSP library (e.g. Kerberos/GSS, LDAP/BER, OpenGL, HTML/CSS/WebKit, BLAS/FFT, audio/video codecs), port and wrap the real upstream library (Apple OSS, Heimdal, OpenLDAP, Mesa/Zink/ANGLE, WebKit, OpenBLAS, FFmpeg, `quickjs-ng`, SwiftShader, etc.) for both `arm64` and `amd64`.
+- Do NOT write toy clean-room subsets just to pass a synthetic parity gate. Write thin Apple-ABI wrapper glue around the real upstream library instead.
+- Never vendor a duplicate copy of a library that already exists in `Libraries/` or `contrib/` (link against the shared tree copy).
+- See `ROADMAP.md` ("Technical Debt: Replace From-Scratch Implementations with Upstream") for existing shortcuts scheduled for replacement.
+
 ## Orientation (read this first)
 
 This checkout is the `fork/darwin-dev` fork of `ravynsoft/ravynos`. The

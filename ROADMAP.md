@@ -14,6 +14,12 @@ need-driven reverse engineering (smallest subject first).
 - RE answers a concrete gap and ends in a code change or a documented "no change";
   open-source layers (XNU, dyld, launchd, CF, libdispatch) are read, not decompiled.
 - Apple's observable behavior is the spec (see policies in `Docs/DarwinBoot.md`).
+- **Upstream-first (NEVER reinvent commodity subsystems):** Before writing any non-trivial
+  protocol, engine, codec, math/DSP library, or graphics stack from scratch, check for a
+  permissively licensed upstream implementation (Apple OSS / BSD / MIT / Apache-2.0 / LGPL)
+  and wrap or port it for dual-arch (`arm64` + `amd64`). Never ship toy clean-room
+  implementations just to pass a synthetic gate. Also never vendor a duplicate copy of a
+  library already present in `Libraries/` or `contrib/`.
 
 ## Phases
 | Phase | Goal | Status (2026-12-10) |
@@ -62,6 +68,18 @@ From `PROGRESS.md` sprint-12 steps + open defects; exits are committed gates.
 | M4 | RE loop live | one gap → probe → note → merged fix |
 | M5 | Parity demo | a real Mac app runs on ravynOS |
 Boot milestones D1–D16 (kernel → shell → launchd → XPC → Foundation → graphics): `Docs/DarwinBoot.md`.
+
+## Technical Debt: Replace From-Scratch Implementations with Upstream
+These were hand-rolled during fast parity pushes and must be replaced with real upstream
+backends (and no new subsystem may repeat this pattern):
+
+| Current From-Scratch Code | Replace With (Upstream) |
+|---|---|
+| `Frameworks/WebKit/` (`WKHTMLDOM.m`, `WKLayoutRender.m`, `WKJSBridge.m`) | Real WebKit / WPE / WebKitGTK (or real HTML/CSS engine + existing `JavaScriptCore`), never a hand-rolled DOM/layout engine |
+| `Frameworks/OpenGL/glstubs.c` (custom GL 3.3 software rasterizer) | Mesa (`zink` over our existing Vulkan 1.3 + SwiftShader stack, or `llvmpipe`) or ANGLE |
+| `Frameworks/Kerberos/`, `Frameworks/GSS/`, `Frameworks/LDAP/` (`kerberos_krb5.c`, `gss_core.c`, `ber.c`, `ldap.c`) | Upstream **Heimdal** (what macOS ships) for Kerberos/GSS and **OpenLDAP** for LDAP/BER |
+| `Frameworks/Accelerate/` (`cblas.c`, `vDSP.c`, `vImage.c`) & `Frameworks/AudioToolbox/ALACDecoder.c` | **OpenBLAS** + **PocketFFT/KissFFT** for Accelerate; Apple's Apache-2.0 `macosforge/alac` + **FFmpeg** (`libavcodec`/`libavformat`) for AudioToolbox/CoreMedia/AVFoundation codecs |
+| `Frameworks/CoreText/{libxml2,libiconv}` | Link against the existing `Libraries/libxml2` and `Libraries/libiconv` — no duplicate vendoring |
 
 ## Risks
 | Risk | Mitigation |
