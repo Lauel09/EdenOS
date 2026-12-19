@@ -1,0 +1,1047 @@
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * DiskArbitration shared disk probing, on-disk header inspection,
+ * IOKit IOMedia metadata extraction, and mount/unmount execution.
+ */
+
+#include "DADiskProbe.h"
+#include "DADisk.h"
+#include "DADissenter.h"
+#include "DiskArbitration.h"
+
+#include <IOKit/IOKitLib.h>
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <spawn.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/disk.h>
+#include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/param.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char **environ;
+
+/* Wire tag keys for non-plist CF types (CFURL / CFUUID) */
+static CFStringRef const kDAWireVolumePathURL  = CFSTR("__DA_URL_DAVolumePath");
+static CFStringRef const kDAWireVolumeUUID     = CFSTR("__DA_UUID_DAVolumeUUID");
+static CFStringRef const kDAWireMediaUUID      = CFSTR("__DA_UUID_DAMediaUUID");
+
+bool da_normalize_bsd_name(const char *input, char *out, size_t out_size) {
+    if (!input || !out || out_size < 8) return false;
+    const char *p = input;
+    if (strncmp(p, "/dev/r", 6) == 0) {
+        p += 6;
+    } else if (strncmp(p, "/dev/", 5) == 0) {
+        p += 5;
+    } else if (p[0] == 'r' && strncmp(p + 1, "disk", 4) == 0) {
+        p += 1;
+    }
+    if (strncmp(p, "disk", 4) != 0 || !isdigit((unsigned char)p[4])) {
+        return false;
+    }
+    /* Validate pattern: disk[0-9]+(s[0-9]+)* */
+    const char *q = p + 4;
+    while (isdigit((unsigned char)*q)) q++;
+    while (*q == 's') {
+        q++;
+        if (!isdigit((unsigned char)*q)) return false;
+        while (isdigit((unsigned char)*q)) q++;
+    }
+    if (*q != '\0') return false;
+    size_t len = (size_t)(q - p);
+    if (len + 1 > out_size) return false;
+    memcpy(out, p, len + 1);
+    return true;
+}
+
+static void add_unique_bsd(char **names, size_t *count, size_t max_names, const char *cand) {
+    char norm[64];
+    if (*count >= max_names || !da_normalize_bsd_name(cand, norm, sizeof(norm))) return;
+    for (size_t i = 0; i < *count; i++) {
+        if (strcmp(names[i], norm) == 0) return;
+    }
+    names[(*count)++] = strdup(norm);
+}
+
+static size_t da_collect_bsd_names(char **names, size_t max_names) {
+    size_t count = 0;
+
+    /* 1. Primary Apple-faithful source: IOKit IOMedia registry entries */
+    io_iterator_t iter = IO_OBJECT_NULL;
+    CFMutableDictionaryRef match = IOServiceMatching("IOMedia");
+    if (match && IOServiceGetMatchingServices(kIOMasterPortDefault, match, &iter) == KERN_SUCCESS) {
+        io_service_t svc;
+        while ((svc = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
+            CFTypeRef prop = IORegistryEntryCreateCFProperty(svc, CFSTR("BSD Name"), kCFAllocatorDefault, 0);
+            if (prop) {
+                if (CFGetTypeID(prop) == CFStringGetTypeID()) {
+                    char bsd[64];
+                    if (CFStringGetCString((CFStringRef)prop, bsd, sizeof(bsd), kCFStringEncodingUTF8)) {
+                        add_unique_bsd(names, &count, max_names, bsd);
+                    }
+                }
+                CFRelease(prop);
+            }
+            IOObjectRelease(svc);
+        }
+        IOObjectRelease(iter);
+    }
+
+    /* 2. Supplement with /dev/disk* directory scan */
+    DIR *d = opendir("/dev");
+    if (d) {
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL && count < max_names) {
+            if (strncmp(ent->d_name, "disk", 4) == 0) {
+                add_unique_bsd(names, &count, max_names, ent->d_name);
+            }
+        }
+        closedir(d);
+    }
+
+    /* 3. Direct stat fallback if both IOKit and devfs readdir returned empty */
+    if (count == 0) {
+        for (int u = 0; u < 8 && count < max_names; u++) {
+            char dev[64], bsd[32];
+            snprintf(bsd, sizeof(bsd), "disk%d", u);
+            snprintf(dev, sizeof(dev), "/dev/%s", bsd);
+            struct stat st;
+            if (stat(dev, &st) == 0) {
+                add_unique_bsd(names, &count, max_names, bsd);
+                for (int s = 1; s <= 8 && count < max_names; s++) {
+                    snprintf(bsd, sizeof(bsd), "disk%ds%d", u, s);
+                    snprintf(dev, sizeof(dev), "/dev/%s", bsd);
+                    if (stat(dev, &st) == 0) {
+                        add_unique_bsd(names, &count, max_names, bsd);
+                    }
+                }
+            }
+        }
+    }
+    return count;
+}
+
+bool da_resolve_mount_bsd_name(const char *mntfromname, const char *mntonname,
+                               char *out, size_t out_size) {
+    if (mntfromname && da_normalize_bsd_name(mntfromname, out, out_size)) {
+        return true;
+    }
+    if (!mntonname || !mntonname[0]) return false;
+    struct stat ms;
+    if (stat(mntonname, &ms) != 0) return false;
+    char *names[256];
+    size_t count = da_collect_bsd_names(names, 256);
+    bool found = false;
+    for (size_t i = 0; i < count; i++) {
+        if (!found) {
+            char dev_path[128];
+            snprintf(dev_path, sizeof(dev_path), "/dev/%s", names[i]);
+            struct stat ds;
+            if (stat(dev_path, &ds) == 0 && S_ISBLK(ds.st_mode) && ds.st_rdev == ms.st_dev) {
+                if (strlen(names[i]) + 1 <= out_size) {
+                    strcpy(out, names[i]);
+                    found = true;
+                }
+            }
+        }
+        free(names[i]);
+    }
+    return found;
+}
+
+bool da_whole_disk_name(const char *bsd_name, char *out, size_t out_size) {
+    char norm[64];
+    if (!da_normalize_bsd_name(bsd_name, norm, sizeof(norm))) return false;
+    const char *s = strchr(norm + 4, 's');
+    size_t len = s ? (size_t)(s - norm) : strlen(norm);
+    if (len + 1 > out_size) return false;
+    memcpy(out, norm, len);
+    out[len] = '\0';
+    return true;
+}
+
+bool da_is_whole_disk_name(const char *bsd_name) {
+    char norm[64];
+    if (!da_normalize_bsd_name(bsd_name, norm, sizeof(norm))) return false;
+    return strchr(norm + 4, 's') == NULL;
+}
+
+static int parse_disk_unit(const char *bsd_name) {
+    if (!bsd_name || strncmp(bsd_name, "disk", 4) != 0) return -1;
+    return atoi(bsd_name + 4);
+}
+
+static uint16_t read_be16(const uint8_t *p) {
+    return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
+}
+
+static uint32_t read_be32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8)  | (uint32_t)p[3];
+}
+
+static void dict_set_int64(CFMutableDictionaryRef dict, CFStringRef key, int64_t val) {
+    CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &val);
+    if (num) {
+        CFDictionarySetValue(dict, key, num);
+        CFRelease(num);
+    }
+}
+
+static void dict_set_int32(CFMutableDictionaryRef dict, CFStringRef key, int32_t val) {
+    CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &val);
+    if (num) {
+        CFDictionarySetValue(dict, key, num);
+        CFRelease(num);
+    }
+}
+
+static void dict_set_cstr(CFMutableDictionaryRef dict, CFStringRef key, const char *s) {
+    if (!s || !s[0]) return;
+    CFStringRef str = CFStringCreateWithCString(kCFAllocatorDefault, s, kCFStringEncodingUTF8);
+    if (str) {
+        CFDictionarySetValue(dict, key, str);
+        CFRelease(str);
+    }
+}
+
+/* Probe on-disk filesystem / partition table headers for volume kind, label, and content */
+static void probe_ondisk_headers(int fd, bool is_whole, CFMutableDictionaryRef dict) {
+    uint8_t buf[4096];
+    memset(buf, 0, sizeof(buf));
+    ssize_t n = pread(fd, buf, sizeof(buf), 0);
+    if (n < 512) return;
+
+    /* Check GPT signature at offset 512 ("EFI PART") */
+    if (n >= 1024 && memcmp(buf + 512, "EFI PART", 8) == 0) {
+        if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaContentKey)) {
+            dict_set_cstr(dict, kDADiskDescriptionMediaContentKey, "GUID_partition_scheme");
+        }
+        return;
+    }
+
+    /* Check HFS+ / HFSX volume header at offset 1024 */
+    if (n >= 1536) {
+        uint16_t sig = read_be16(buf + 1024);
+        if (sig == 0x482B || sig == 0x4858) { /* 'H+' or 'HX' */
+            dict_set_cstr(dict, kDADiskDescriptionVolumeKindKey, "hfs");
+            dict_set_cstr(dict, kDADiskDescriptionVolumeTypeKey,
+                          (sig == 0x4858) ? "Mac OS Extended (Case-sensitive)" : "Mac OS Extended");
+            CFDictionarySetValue(dict, kDADiskDescriptionVolumeMountableKey, kCFBooleanTrue);
+            if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaContentKey)) {
+                dict_set_cstr(dict, kDADiskDescriptionMediaContentKey, "Apple_HFS");
+            }
+            /* Extract HFS+ volume UUID from finderInfo[6..7] (offset 1024 + 80 + 24 = 1128) */
+            const uint8_t *fi_uuid = buf + 1024 + 80 + 24;
+            uint32_t u0 = read_be32(fi_uuid);
+            uint32_t u1 = read_be32(fi_uuid + 4);
+            if ((u0 != 0 || u1 != 0) && !CFDictionaryContainsKey(dict, kDADiskDescriptionVolumeUUIDKey)) {
+                CFUUIDBytes ub;
+                memset(&ub, 0, sizeof(ub));
+                memcpy(&ub.byte0, fi_uuid, 8);
+                ub.byte8 = 0x80;
+                ub.byte9 = 0x00;
+                CFUUIDRef uuid = CFUUIDCreateFromUUIDBytes(kCFAllocatorDefault, ub);
+                if (uuid) {
+                    CFDictionarySetValue(dict, kDADiskDescriptionVolumeUUIDKey, uuid);
+                    CFRelease(uuid);
+                }
+            }
+            return;
+        }
+    }
+
+    /* Check FAT12/16/32 boot sector */
+    if (buf[510] == 0x55 && buf[511] == 0xAA) {
+        bool is_fat32 = (memcmp(buf + 82, "FAT32", 5) == 0);
+        bool is_fat16 = (memcmp(buf + 54, "FAT", 3) == 0);
+        if (is_fat32 || is_fat16) {
+            dict_set_cstr(dict, kDADiskDescriptionVolumeKindKey, "msdos");
+            dict_set_cstr(dict, kDADiskDescriptionVolumeTypeKey,
+                          is_fat32 ? "MS-DOS (FAT32)" : "MS-DOS (FAT16)");
+            CFDictionarySetValue(dict, kDADiskDescriptionVolumeMountableKey, kCFBooleanTrue);
+            if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaContentKey)) {
+                dict_set_cstr(dict, kDADiskDescriptionMediaContentKey,
+                              is_fat32 ? "DOS_FAT_32" : "DOS_FAT_16");
+            }
+            const uint8_t *lbl = is_fat32 ? (buf + 71) : (buf + 43);
+            char vname[12];
+            memcpy(vname, lbl, 11);
+            vname[11] = '\0';
+            for (int i = 10; i >= 0 && vname[i] == ' '; i--) vname[i] = '\0';
+            if (vname[0] != '\0' && strcmp(vname, "NO NAME") != 0 &&
+                !CFDictionaryContainsKey(dict, kDADiskDescriptionVolumeNameKey)) {
+                dict_set_cstr(dict, kDADiskDescriptionVolumeNameKey, vname);
+            }
+            return;
+        }
+        /* Otherwise on a whole disk, it's an MBR partition scheme */
+        if (is_whole && !CFDictionaryContainsKey(dict, kDADiskDescriptionMediaContentKey)) {
+            dict_set_cstr(dict, kDADiskDescriptionMediaContentKey, "FDisk_partition_scheme");
+        }
+    }
+}
+
+/* Populate IOKit IOMedia and ancestor IOBlockStorageDevice properties */
+static void probe_iokit_properties(const char *bsd_name, CFMutableDictionaryRef dict) {
+    CFMutableDictionaryRef matching = IOBSDNameMatching(kIOMasterPortDefault, 0, bsd_name);
+    if (!matching) return;
+
+    io_service_t service = IOServiceGetMatchingService(kIOMasterPortDefault, matching);
+    if (service == IO_OBJECT_NULL) return;
+
+    /* Media path in IOService plane */
+    io_string_t path_buf;
+    if (IORegistryEntryGetPath(service, kIOServicePlane, path_buf) == KERN_SUCCESS) {
+        dict_set_cstr(dict, kDADiskDescriptionMediaPathKey, path_buf);
+    }
+
+    CFMutableDictionaryRef props = NULL;
+    if (IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS && props) {
+        CFTypeRef val;
+        if ((val = CFDictionaryGetValue(props, CFSTR("Size"))) != NULL)
+            CFDictionarySetValue(dict, kDADiskDescriptionMediaSizeKey, val);
+        if ((val = CFDictionaryGetValue(props, CFSTR("Preferred Block Size"))) != NULL)
+            CFDictionarySetValue(dict, kDADiskDescriptionMediaBlockSizeKey, val);
+        if ((val = CFDictionaryGetValue(props, CFSTR("Content"))) != NULL)
+            CFDictionarySetValue(dict, kDADiskDescriptionMediaContentKey, val);
+        if ((val = CFDictionaryGetValue(props, CFSTR("Whole"))) != NULL)
+            CFDictionarySetValue(dict, kDADiskDescriptionMediaWholeKey, val);
+        if ((val = CFDictionaryGetValue(props, CFSTR("Leaf"))) != NULL)
+            CFDictionarySetValue(dict, kDADiskDescriptionMediaLeafKey, val);
+        if ((val = CFDictionaryGetValue(props, CFSTR("Writable"))) != NULL)
+            CFDictionarySetValue(dict, kDADiskDescriptionMediaWritableKey, val);
+        if ((val = CFDictionaryGetValue(props, CFSTR("Ejectable"))) != NULL)
+            CFDictionarySetValue(dict, kDADiskDescriptionMediaEjectableKey, val);
+        if ((val = CFDictionaryGetValue(props, CFSTR("Removable"))) != NULL)
+            CFDictionarySetValue(dict, kDADiskDescriptionMediaRemovableKey, val);
+        if ((val = CFDictionaryGetValue(props, CFSTR("BSD Major"))) != NULL)
+            CFDictionarySetValue(dict, kDADiskDescriptionMediaBSDMajorKey, val);
+        if ((val = CFDictionaryGetValue(props, CFSTR("BSD Minor"))) != NULL)
+            CFDictionarySetValue(dict, kDADiskDescriptionMediaBSDMinorKey, val);
+        if ((val = CFDictionaryGetValue(props, CFSTR("BSD Unit"))) != NULL)
+            CFDictionarySetValue(dict, kDADiskDescriptionMediaBSDUnitKey, val);
+        if ((val = CFDictionaryGetValue(props, CFSTR("UUID"))) != NULL &&
+            CFGetTypeID(val) == CFStringGetTypeID()) {
+            CFUUIDRef uuid = CFUUIDCreateFromString(kCFAllocatorDefault, (CFStringRef)val);
+            if (uuid) {
+                CFDictionarySetValue(dict, kDADiskDescriptionMediaUUIDKey, uuid);
+                CFRelease(uuid);
+            }
+        }
+        CFRelease(props);
+    }
+
+    /* Walk parents to find device model/vendor/protocol/internal characteristics */
+    io_registry_entry_t cur = service;
+    IOObjectRetain(cur);
+    for (int depth = 0; depth < 8; depth++) {
+        io_registry_entry_t parent = IO_OBJECT_NULL;
+        if (IORegistryEntryGetParentEntry(cur, kIOServicePlane, &parent) != KERN_SUCCESS ||
+            parent == IO_OBJECT_NULL) {
+            break;
+        }
+        CFMutableDictionaryRef pprops = NULL;
+        if (IORegistryEntryCreateCFProperties(parent, &pprops, kCFAllocatorDefault, 0) == KERN_SUCCESS && pprops) {
+            CFDictionaryRef dev_chars = (CFDictionaryRef)CFDictionaryGetValue(pprops, CFSTR("Device Characteristics"));
+            if (dev_chars && CFGetTypeID(dev_chars) == CFDictionaryGetTypeID()) {
+                CFTypeRef v;
+                if (!CFDictionaryContainsKey(dict, kDADiskDescriptionDeviceModelKey) &&
+                    (v = CFDictionaryGetValue(dev_chars, CFSTR("Product Name"))) != NULL) {
+                    CFDictionarySetValue(dict, kDADiskDescriptionDeviceModelKey, v);
+                }
+                if (!CFDictionaryContainsKey(dict, kDADiskDescriptionDeviceVendorKey) &&
+                    (v = CFDictionaryGetValue(dev_chars, CFSTR("Vendor Name"))) != NULL) {
+                    CFDictionarySetValue(dict, kDADiskDescriptionDeviceVendorKey, v);
+                }
+                if (!CFDictionaryContainsKey(dict, kDADiskDescriptionDeviceRevisionKey) &&
+                    (v = CFDictionaryGetValue(dev_chars, CFSTR("Product Revision Level"))) != NULL) {
+                    CFDictionarySetValue(dict, kDADiskDescriptionDeviceRevisionKey, v);
+                }
+            }
+            CFDictionaryRef proto_chars = (CFDictionaryRef)CFDictionaryGetValue(pprops, CFSTR("Protocol Characteristics"));
+            if (proto_chars && CFGetTypeID(proto_chars) == CFDictionaryGetTypeID()) {
+                CFTypeRef v;
+                if (!CFDictionaryContainsKey(dict, kDADiskDescriptionDeviceProtocolKey) &&
+                    (v = CFDictionaryGetValue(proto_chars, CFSTR("Physical Interconnect"))) != NULL) {
+                    CFDictionarySetValue(dict, kDADiskDescriptionDeviceProtocolKey, v);
+                }
+                if (!CFDictionaryContainsKey(dict, kDADiskDescriptionDeviceInternalKey) &&
+                    (v = CFDictionaryGetValue(proto_chars, CFSTR("Physical Interconnect Location"))) != NULL &&
+                    CFGetTypeID(v) == CFStringGetTypeID()) {
+                    Boolean internal = (CFStringCompare((CFStringRef)v, CFSTR("Internal"), 0) == kCFCompareEqualTo);
+                    CFDictionarySetValue(dict, kDADiskDescriptionDeviceInternalKey,
+                                         internal ? kCFBooleanTrue : kCFBooleanFalse);
+                }
+            }
+            if (!CFDictionaryContainsKey(dict, kDADiskDescriptionDevicePathKey)) {
+                io_string_t dpath;
+                if (IORegistryEntryGetPath(parent, kIOServicePlane, dpath) == KERN_SUCCESS) {
+                    dict_set_cstr(dict, kDADiskDescriptionDevicePathKey, dpath);
+                }
+            }
+            CFRelease(pprops);
+        }
+        IOObjectRelease(cur);
+        cur = parent;
+    }
+    IOObjectRelease(cur);
+    IOObjectRelease(service);
+}
+
+/* Check if whole disk has child partitions (to set DAMediaLeaf accurately) */
+static bool whole_disk_has_partitions(const char *whole_name) {
+    char *names[256];
+    size_t count = da_collect_bsd_names(names, 256);
+    size_t wlen = strlen(whole_name);
+    bool found = false;
+    for (size_t i = 0; i < count; i++) {
+        if (!found &&
+            strncmp(names[i], whole_name, wlen) == 0 &&
+            names[i][wlen] == 's' &&
+            isdigit((unsigned char)names[i][wlen + 1])) {
+            found = true;
+        }
+        free(names[i]);
+    }
+    return found;
+}
+
+CFDictionaryRef da_probe_disk_description(const char *bsd_name_in) {
+    char bsd_name[64];
+    if (!da_normalize_bsd_name(bsd_name_in, bsd_name, sizeof(bsd_name))) {
+        return NULL;
+    }
+
+    char dev_path[128], rdev_path[128];
+    snprintf(dev_path, sizeof(dev_path), "/dev/%s", bsd_name);
+    snprintf(rdev_path, sizeof(rdev_path), "/dev/r%s", bsd_name);
+
+    struct stat st;
+    if (stat(dev_path, &st) != 0) {
+        return NULL;
+    }
+
+    CFMutableDictionaryRef dict = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 32,
+        &kCFTypeDictionaryKeyCallBacks,
+        &kCFTypeDictionaryValueCallBacks);
+    if (!dict) return NULL;
+
+    bool is_whole = da_is_whole_disk_name(bsd_name);
+    int unit = parse_disk_unit(bsd_name);
+
+    /* Core BSD identity */
+    dict_set_cstr(dict, kDADiskDescriptionMediaBSDNameKey, bsd_name);
+    dict_set_int32(dict, kDADiskDescriptionMediaBSDMajorKey, (int32_t)major(st.st_rdev));
+    dict_set_int32(dict, kDADiskDescriptionMediaBSDMinorKey, (int32_t)minor(st.st_rdev));
+    if (unit >= 0) {
+        dict_set_int32(dict, kDADiskDescriptionMediaBSDUnitKey, (int32_t)unit);
+        dict_set_int32(dict, kDADiskDescriptionDeviceUnitKey, (int32_t)unit);
+    }
+    CFDictionarySetValue(dict, kDADiskDescriptionMediaWholeKey,
+                         is_whole ? kCFBooleanTrue : kCFBooleanFalse);
+    dict_set_cstr(dict, kDADiskDescriptionMediaKindKey, "IOMedia");
+    dict_set_cstr(dict, kDADiskDescriptionMediaNameKey, bsd_name);
+
+    /* 1. Query IOKit IOMedia & ancestor device properties */
+    probe_iokit_properties(bsd_name, dict);
+
+    /* 2. Query block size, block count, and on-disk headers via device ioctls */
+    int fd = open(rdev_path, O_RDONLY | O_NONBLOCK);
+    if (fd < 0) fd = open(dev_path, O_RDONLY | O_NONBLOCK);
+    if (fd >= 0) {
+        uint32_t blk_size = 0;
+        uint64_t blk_count = 0;
+        if (ioctl(fd, DKIOCGETBLOCKSIZE, &blk_size) == 0 && blk_size > 0) {
+            if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaBlockSizeKey)) {
+                dict_set_int32(dict, kDADiskDescriptionMediaBlockSizeKey, (int32_t)blk_size);
+            }
+        }
+        if (ioctl(fd, DKIOCGETBLOCKCOUNT, &blk_count) == 0 && blk_count > 0 && blk_size > 0) {
+            int64_t total_bytes = (int64_t)(blk_count * (uint64_t)blk_size);
+            if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaSizeKey)) {
+                dict_set_int64(dict, kDADiskDescriptionMediaSizeKey, total_bytes);
+            }
+        }
+        uint32_t is_writable = 1;
+        if (ioctl(fd, DKIOCISWRITABLE, &is_writable) == 0) {
+            if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaWritableKey)) {
+                CFDictionarySetValue(dict, kDADiskDescriptionMediaWritableKey,
+                                     is_writable ? kCFBooleanTrue : kCFBooleanFalse);
+            }
+        }
+        probe_ondisk_headers(fd, is_whole, dict);
+        close(fd);
+    }
+
+    /* 3. Cross-check mounted filesystems via getfsstat(2) */
+    int n_fs = getfsstat(NULL, 0, MNT_NOWAIT);
+    if (n_fs > 0) {
+        struct statfs *fs_list = (struct statfs *)calloc((size_t)n_fs, sizeof(struct statfs));
+        if (fs_list) {
+            int got = getfsstat(fs_list, n_fs * (int)sizeof(struct statfs), MNT_NOWAIT);
+            for (int i = 0; i < got; i++) {
+                char mnt_bsd[64];
+                if (da_resolve_mount_bsd_name(fs_list[i].f_mntfromname, fs_list[i].f_mntonname,
+                                              mnt_bsd, sizeof(mnt_bsd)) &&
+                    strcmp(mnt_bsd, bsd_name) == 0) {
+                    /* Found active mount! */
+                    dict_set_cstr(dict, kDADiskDescriptionVolumeKindKey, fs_list[i].f_fstypename);
+                    CFDictionarySetValue(dict, kDADiskDescriptionVolumeMountableKey, kCFBooleanTrue);
+                    CFDictionarySetValue(dict, kDADiskDescriptionVolumeNetworkKey,
+                                         (fs_list[i].f_flags & MNT_LOCAL) ? kCFBooleanFalse : kCFBooleanTrue);
+
+                    CFStringRef mnt_str = CFStringCreateWithCString(
+                        kCFAllocatorDefault, fs_list[i].f_mntonname, kCFStringEncodingUTF8);
+                    if (mnt_str) {
+                        CFURLRef url = CFURLCreateWithFileSystemPath(
+                            kCFAllocatorDefault, mnt_str, kCFURLPOSIXPathStyle, true);
+                        if (url) {
+                            CFDictionarySetValue(dict, kDADiskDescriptionVolumePathKey, url);
+                            CFRelease(url);
+                        }
+                        CFRelease(mnt_str);
+                    }
+
+                    /* Derive volume name from mount point if not already set */
+                    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionVolumeNameKey)) {
+                        if (strcmp(fs_list[i].f_mntonname, "/") == 0) {
+                            dict_set_cstr(dict, kDADiskDescriptionVolumeNameKey, "EdenOS");
+                        } else {
+                            const char *base = strrchr(fs_list[i].f_mntonname, '/');
+                            dict_set_cstr(dict, kDADiskDescriptionVolumeNameKey,
+                                          (base && base[1]) ? (base + 1) : bsd_name);
+                        }
+                    }
+
+                    /* Fallback size from statfs if ioctl/IOKit did not provide it */
+                    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaSizeKey) &&
+                        fs_list[i].f_blocks > 0 && fs_list[i].f_bsize > 0) {
+                        dict_set_int64(dict, kDADiskDescriptionMediaSizeKey,
+                                       (int64_t)((uint64_t)fs_list[i].f_blocks * (uint64_t)fs_list[i].f_bsize));
+                    }
+                    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaBlockSizeKey) &&
+                        fs_list[i].f_bsize > 0) {
+                        dict_set_int32(dict, kDADiskDescriptionMediaBlockSizeKey, (int32_t)fs_list[i].f_bsize);
+                    }
+                    break;
+                }
+            }
+            free(fs_list);
+        }
+    }
+
+    /* 4. Fill sensible defaults for standard macOS keys when absent */
+    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaLeafKey)) {
+        bool is_leaf = !is_whole || !whole_disk_has_partitions(bsd_name);
+        CFDictionarySetValue(dict, kDADiskDescriptionMediaLeafKey,
+                             is_leaf ? kCFBooleanTrue : kCFBooleanFalse);
+    }
+    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionVolumeMountableKey)) {
+        CFDictionarySetValue(dict, kDADiskDescriptionVolumeMountableKey, kCFBooleanFalse);
+    }
+    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionVolumeNetworkKey)) {
+        CFDictionarySetValue(dict, kDADiskDescriptionVolumeNetworkKey, kCFBooleanFalse);
+    }
+    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaWritableKey)) {
+        CFDictionarySetValue(dict, kDADiskDescriptionMediaWritableKey, kCFBooleanTrue);
+    }
+    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaEjectableKey)) {
+        CFDictionarySetValue(dict, kDADiskDescriptionMediaEjectableKey, kCFBooleanFalse);
+    }
+    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaRemovableKey)) {
+        CFDictionarySetValue(dict, kDADiskDescriptionMediaRemovableKey, kCFBooleanFalse);
+    }
+    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionDeviceInternalKey)) {
+        CFDictionarySetValue(dict, kDADiskDescriptionDeviceInternalKey, kCFBooleanTrue);
+    }
+    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionDeviceProtocolKey)) {
+        dict_set_cstr(dict, kDADiskDescriptionDeviceProtocolKey, "VirtIO");
+    }
+    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionDeviceModelKey)) {
+        dict_set_cstr(dict, kDADiskDescriptionDeviceModelKey, "Virtual Disk");
+    }
+    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaBlockSizeKey)) {
+        dict_set_int32(dict, kDADiskDescriptionMediaBlockSizeKey, 512);
+    }
+    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaSizeKey)) {
+        dict_set_int64(dict, kDADiskDescriptionMediaSizeKey, 0);
+    }
+    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionBusNameKey)) {
+        dict_set_cstr(dict, kDADiskDescriptionBusNameKey, "PCI");
+    }
+    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionBusPathKey)) {
+        dict_set_cstr(dict, kDADiskDescriptionBusPathKey, "IODeviceTree:/");
+    }
+    /* If mountable without a VolumeName, give it a deterministic fallback name */
+    if (CFDictionaryGetValue(dict, kDADiskDescriptionVolumeMountableKey) == kCFBooleanTrue &&
+        !CFDictionaryContainsKey(dict, kDADiskDescriptionVolumeNameKey)) {
+        dict_set_cstr(dict, kDADiskDescriptionVolumeNameKey, bsd_name);
+    }
+
+    return dict;
+}
+
+static int cmp_bsd_name(const void *a, const void *b) {
+    const char *sa = *(const char * const *)a;
+    const char *sb = *(const char * const *)b;
+    int ua = parse_disk_unit(sa);
+    int ub = parse_disk_unit(sb);
+    if (ua != ub) return (ua < ub) ? -1 : 1;
+    return strcmp(sa, sb);
+}
+
+CFDictionaryRef da_probe_all_disks(void) {
+    CFMutableDictionaryRef result = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 16,
+        &kCFTypeDictionaryKeyCallBacks,
+        &kCFTypeDictionaryValueCallBacks);
+    if (!result) return NULL;
+
+    char *names[256];
+    size_t count = da_collect_bsd_names(names, 256);
+
+    qsort(names, count, sizeof(names[0]), cmp_bsd_name);
+
+    for (size_t i = 0; i < count; i++) {
+        CFDictionaryRef desc = da_probe_disk_description(names[i]);
+        if (desc) {
+            CFStringRef k = CFStringCreateWithCString(kCFAllocatorDefault, names[i], kCFStringEncodingUTF8);
+            if (k) {
+                CFDictionarySetValue(result, k, desc);
+                CFRelease(k);
+            }
+            CFRelease(desc);
+        }
+        free(names[i]);
+    }
+    return result;
+}
+
+CFDataRef da_serialize_plist(CFPropertyListRef plist) {
+    if (!plist) return NULL;
+    return CFPropertyListCreateData(kCFAllocatorDefault, plist,
+                                    kCFPropertyListXMLFormat_v1_0, 0, NULL);
+}
+
+CFPropertyListRef da_deserialize_plist(const void *bytes, size_t len) {
+    if (!bytes || len == 0) return NULL;
+    CFDataRef data = CFDataCreateWithBytesNoCopy(
+        kCFAllocatorDefault, (const UInt8 *)bytes, (CFIndex)len, kCFAllocatorNull);
+    if (!data) return NULL;
+    CFPropertyListRef plist = CFPropertyListCreateWithData(
+        kCFAllocatorDefault, data, kCFPropertyListImmutable, NULL, NULL);
+    CFRelease(data);
+    return plist;
+}
+
+CFDictionaryRef da_desc_to_wire(CFDictionaryRef desc) {
+    if (!desc) return NULL;
+    CFMutableDictionaryRef wire = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, desc);
+    if (!wire) return NULL;
+
+    CFTypeRef url = CFDictionaryGetValue(wire, kDADiskDescriptionVolumePathKey);
+    if (url && CFGetTypeID(url) == CFURLGetTypeID()) {
+        CFStringRef s = CFURLCopyFileSystemPath((CFURLRef)url, kCFURLPOSIXPathStyle);
+        CFDictionaryRemoveValue(wire, kDADiskDescriptionVolumePathKey);
+        if (s) {
+            CFDictionarySetValue(wire, kDAWireVolumePathURL, s);
+            CFRelease(s);
+        }
+    }
+
+    CFTypeRef vuuid = CFDictionaryGetValue(wire, kDADiskDescriptionVolumeUUIDKey);
+    if (vuuid && CFGetTypeID(vuuid) == CFUUIDGetTypeID()) {
+        CFStringRef s = CFUUIDCreateString(kCFAllocatorDefault, (CFUUIDRef)vuuid);
+        CFDictionaryRemoveValue(wire, kDADiskDescriptionVolumeUUIDKey);
+        if (s) {
+            CFDictionarySetValue(wire, kDAWireVolumeUUID, s);
+            CFRelease(s);
+        }
+    }
+
+    CFTypeRef muuid = CFDictionaryGetValue(wire, kDADiskDescriptionMediaUUIDKey);
+    if (muuid && CFGetTypeID(muuid) == CFUUIDGetTypeID()) {
+        CFStringRef s = CFUUIDCreateString(kCFAllocatorDefault, (CFUUIDRef)muuid);
+        CFDictionaryRemoveValue(wire, kDADiskDescriptionMediaUUIDKey);
+        if (s) {
+            CFDictionarySetValue(wire, kDAWireMediaUUID, s);
+            CFRelease(s);
+        }
+    }
+
+    return wire;
+}
+
+CFDictionaryRef da_desc_from_wire(CFDictionaryRef wire) {
+    if (!wire) return NULL;
+    CFMutableDictionaryRef desc = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, wire);
+    if (!desc) return NULL;
+
+    CFTypeRef p = CFDictionaryGetValue(desc, kDAWireVolumePathURL);
+    if (p && CFGetTypeID(p) == CFStringGetTypeID()) {
+        CFURLRef url = CFURLCreateWithFileSystemPath(
+            kCFAllocatorDefault, (CFStringRef)p, kCFURLPOSIXPathStyle, true);
+        if (url) {
+            CFDictionarySetValue(desc, kDADiskDescriptionVolumePathKey, url);
+            CFRelease(url);
+        }
+        CFDictionaryRemoveValue(desc, kDAWireVolumePathURL);
+    }
+
+    CFTypeRef vu = CFDictionaryGetValue(desc, kDAWireVolumeUUID);
+    if (vu && CFGetTypeID(vu) == CFStringGetTypeID()) {
+        CFUUIDRef uuid = CFUUIDCreateFromString(kCFAllocatorDefault, (CFStringRef)vu);
+        if (uuid) {
+            CFDictionarySetValue(desc, kDADiskDescriptionVolumeUUIDKey, uuid);
+            CFRelease(uuid);
+        }
+        CFDictionaryRemoveValue(desc, kDAWireVolumeUUID);
+    }
+
+    CFTypeRef mu = CFDictionaryGetValue(desc, kDAWireMediaUUID);
+    if (mu && CFGetTypeID(mu) == CFStringGetTypeID()) {
+        CFUUIDRef uuid = CFUUIDCreateFromString(kCFAllocatorDefault, (CFStringRef)mu);
+        if (uuid) {
+            CFDictionarySetValue(desc, kDADiskDescriptionMediaUUIDKey, uuid);
+            CFRelease(uuid);
+        }
+        CFDictionaryRemoveValue(desc, kDAWireMediaUUID);
+    }
+
+    return desc;
+}
+
+CFArrayRef da_diff_descriptions(CFDictionaryRef old_desc, CFDictionaryRef new_desc) {
+    if (!old_desc || !new_desc) return NULL;
+    CFMutableArrayRef changed = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!changed) return NULL;
+
+    /* Check keys in new_desc */
+    CFIndex n_new = CFDictionaryGetCount(new_desc);
+    if (n_new > 0) {
+        const void **keys = (const void **)malloc((size_t)n_new * sizeof(void *));
+        const void **vals = (const void **)malloc((size_t)n_new * sizeof(void *));
+        if (keys && vals) {
+            CFDictionaryGetKeysAndValues(new_desc, keys, vals);
+            for (CFIndex i = 0; i < n_new; i++) {
+                CFTypeRef old_v = CFDictionaryGetValue(old_desc, keys[i]);
+                if (!old_v || !CFEqual(old_v, vals[i])) {
+                    CFArrayAppendValue(changed, keys[i]);
+                }
+            }
+        }
+        free(keys);
+        free(vals);
+    }
+
+    /* Check keys removed from old_desc */
+    CFIndex n_old = CFDictionaryGetCount(old_desc);
+    if (n_old > 0) {
+        const void **keys = (const void **)malloc((size_t)n_old * sizeof(void *));
+        if (keys) {
+            CFDictionaryGetKeysAndValues(old_desc, keys, NULL);
+            for (CFIndex i = 0; i < n_old; i++) {
+                if (!CFDictionaryContainsKey(new_desc, keys[i])) {
+                    CFArrayAppendValue(changed, keys[i]);
+                }
+            }
+        }
+        free(keys);
+    }
+
+    if (CFArrayGetCount(changed) == 0) {
+        CFRelease(changed);
+        return NULL;
+    }
+    return changed;
+}
+
+static int run_spawn_wait(const char *path, char *const argv[]) {
+    pid_t pid = -1;
+    int rc = posix_spawn(&pid, path, NULL, NULL, argv, environ);
+    if (rc != 0) return -rc;
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno == EINTR) continue;
+        return -errno;
+    }
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    return 1;
+}
+
+static void mkdir_p(const char *path) {
+    char tmp[PATH_MAX];
+    snprintf(tmp, sizeof(tmp), "%s", path);
+    for (char *p = tmp + 1; *p; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            mkdir(tmp, 0755);
+            *p = '/';
+        }
+    }
+    mkdir(tmp, 0755);
+}
+
+static int32_t mount_single_partition(const char *bsd_name,
+                                      const char *mount_path,
+                                      const char * const *args,
+                                      size_t num_args,
+                                      char *status_msg,
+                                      size_t status_msg_size) {
+    CFDictionaryRef desc = da_probe_disk_description(bsd_name);
+    if (!desc) {
+        if (status_msg) snprintf(status_msg, status_msg_size, "Disk %s not found", bsd_name);
+        return kDAReturnNotFound;
+    }
+
+    /* Already mounted? */
+    CFURLRef cur_url = (CFURLRef)CFDictionaryGetValue(desc, kDADiskDescriptionVolumePathKey);
+    if (cur_url) {
+        CFRelease(desc);
+        return kDAReturnSuccess;
+    }
+
+    /* Determine filesystem type */
+    char fstype[32] = "hfs";
+    CFStringRef kind = (CFStringRef)CFDictionaryGetValue(desc, kDADiskDescriptionVolumeKindKey);
+    if (kind && CFGetTypeID(kind) == CFStringGetTypeID()) {
+        CFStringGetCString(kind, fstype, sizeof(fstype), kCFStringEncodingUTF8);
+    }
+
+    /* Determine mount point */
+    char mnt[PATH_MAX];
+    if (mount_path && mount_path[0] == '/') {
+        snprintf(mnt, sizeof(mnt), "%s", mount_path);
+    } else {
+        char vname[128] = "";
+        CFStringRef vn = (CFStringRef)CFDictionaryGetValue(desc, kDADiskDescriptionVolumeNameKey);
+        if (vn && CFGetTypeID(vn) == CFStringGetTypeID()) {
+            CFStringGetCString(vn, vname, sizeof(vname), kCFStringEncodingUTF8);
+        }
+        if (vname[0] == '\0' || strcmp(vname, "/") == 0) {
+            snprintf(vname, sizeof(vname), "%s", bsd_name);
+        }
+        /* Sanitize slashes in volume name */
+        for (char *p = vname; *p; p++) {
+            if (*p == '/') *p = '_';
+        }
+        snprintf(mnt, sizeof(mnt), "/Volumes/%s", vname);
+    }
+    CFRelease(desc);
+
+    mkdir_p(mnt);
+
+    char dev[128];
+    snprintf(dev, sizeof(dev), "/dev/%s", bsd_name);
+
+    /* Choose mount helper */
+    const char *helper = "/sbin/mount";
+    char helper_buf[64];
+    snprintf(helper_buf, sizeof(helper_buf), "/sbin/mount_%s", fstype);
+    bool have_specific = (access(helper_buf, X_OK) == 0);
+    if (have_specific) helper = helper_buf;
+
+    char *argv[64];
+    int argc = 0;
+    argv[argc++] = (char *)helper;
+    if (!have_specific) {
+        argv[argc++] = "-t";
+        argv[argc++] = fstype;
+    }
+    for (size_t i = 0; i < num_args && argc < 58; i++) {
+        if (args[i] && args[i][0]) {
+            argv[argc++] = "-o";
+            argv[argc++] = (char *)args[i];
+        }
+    }
+    argv[argc++] = dev;
+    argv[argc++] = mnt;
+    argv[argc] = NULL;
+
+    int rc = run_spawn_wait(helper, argv);
+    if (rc != 0) {
+        if (status_msg) {
+            snprintf(status_msg, status_msg_size,
+                     "Mount of %s (%s) on %s failed (rc=%d)", dev, fstype, mnt, rc);
+        }
+        return kDAReturnError;
+    }
+    return kDAReturnSuccess;
+}
+
+int32_t da_perform_mount(const char *bsd_name_in,
+                         const char *mount_path,
+                         uint32_t options,
+                         const char * const *args,
+                         size_t num_args,
+                         char *status_msg,
+                         size_t status_msg_size) {
+    char bsd_name[64];
+    if (!da_normalize_bsd_name(bsd_name_in, bsd_name, sizeof(bsd_name))) {
+        if (status_msg) snprintf(status_msg, status_msg_size, "Invalid disk name");
+        return kDAReturnBadArgument;
+    }
+
+    if ((options & kDADiskMountOptionWhole) || da_is_whole_disk_name(bsd_name)) {
+        char whole[64];
+        da_whole_disk_name(bsd_name, whole, sizeof(whole));
+        if (whole_disk_has_partitions(whole)) {
+            CFDictionaryRef all = da_probe_all_disks();
+            int mounted_any = 0;
+            int32_t last_err = kDAReturnNotFound;
+            if (all) {
+                CFIndex n = CFDictionaryGetCount(all);
+                const void **keys = (const void **)malloc((size_t)n * sizeof(void *));
+                const void **vals = (const void **)malloc((size_t)n * sizeof(void *));
+                if (keys && vals) {
+                    CFDictionaryGetKeysAndValues(all, keys, vals);
+                    for (CFIndex i = 0; i < n; i++) {
+                        char kbuf[64], kw[64];
+                        CFStringGetCString((CFStringRef)keys[i], kbuf, sizeof(kbuf), kCFStringEncodingUTF8);
+                        if (!da_is_whole_disk_name(kbuf) &&
+                            da_whole_disk_name(kbuf, kw, sizeof(kw)) &&
+                            strcmp(kw, whole) == 0) {
+                            CFDictionaryRef pd = (CFDictionaryRef)vals[i];
+                            if (CFDictionaryGetValue(pd, kDADiskDescriptionVolumeMountableKey) == kCFBooleanTrue) {
+                                int32_t r = mount_single_partition(kbuf, mount_path, args, num_args, status_msg, status_msg_size);
+                                if (r == kDAReturnSuccess) mounted_any = 1;
+                                else last_err = r;
+                            }
+                        }
+                    }
+                }
+                free(keys);
+                free(vals);
+                CFRelease(all);
+            }
+            return mounted_any ? kDAReturnSuccess : last_err;
+        }
+    }
+
+    return mount_single_partition(bsd_name, mount_path, args, num_args, status_msg, status_msg_size);
+}
+
+static int32_t unmount_single_partition(const char *bsd_name,
+                                        uint32_t options,
+                                        char *status_msg,
+                                        size_t status_msg_size) {
+    int n_fs = getfsstat(NULL, 0, MNT_NOWAIT);
+    if (n_fs <= 0) {
+        if (status_msg) snprintf(status_msg, status_msg_size, "Disk %s is not mounted", bsd_name);
+        return kDAReturnNotMounted;
+    }
+
+    struct statfs *fs_list = (struct statfs *)calloc((size_t)n_fs, sizeof(struct statfs));
+    if (!fs_list) return kDAReturnNoResources;
+
+    int got = getfsstat(fs_list, n_fs * (int)sizeof(struct statfs), MNT_NOWAIT);
+    char mnt_path[PATH_MAX] = "";
+    for (int i = 0; i < got; i++) {
+        char mnt_bsd[64];
+        if (da_resolve_mount_bsd_name(fs_list[i].f_mntfromname, fs_list[i].f_mntonname,
+                                      mnt_bsd, sizeof(mnt_bsd)) &&
+            strcmp(mnt_bsd, bsd_name) == 0) {
+            snprintf(mnt_path, sizeof(mnt_path), "%s", fs_list[i].f_mntonname);
+            break;
+        }
+    }
+    free(fs_list);
+
+    if (mnt_path[0] == '\0') {
+        if (status_msg) snprintf(status_msg, status_msg_size, "Disk %s is not mounted", bsd_name);
+        return kDAReturnNotMounted;
+    }
+
+    int flags = (options & kDADiskUnmountOptionForce) ? MNT_FORCE : 0;
+    if (unmount(mnt_path, flags) != 0) {
+        int err = errno;
+        if (status_msg) {
+            snprintf(status_msg, status_msg_size,
+                     "Unmount of %s (%s) failed: %s", bsd_name, mnt_path, strerror(err));
+        }
+        return (err == EBUSY) ? kDAReturnBusy : kDAReturnError;
+    }
+
+    /* Clean up auto-created mountpoint under /Volumes if empty */
+    if (strncmp(mnt_path, "/Volumes/", 9) == 0) {
+        rmdir(mnt_path);
+    }
+    return kDAReturnSuccess;
+}
+
+int32_t da_perform_unmount(const char *bsd_name_in,
+                           uint32_t options,
+                           char *status_msg,
+                           size_t status_msg_size) {
+    char bsd_name[64];
+    if (!da_normalize_bsd_name(bsd_name_in, bsd_name, sizeof(bsd_name))) {
+        if (status_msg) snprintf(status_msg, status_msg_size, "Invalid disk name");
+        return kDAReturnBadArgument;
+    }
+
+    if ((options & kDADiskUnmountOptionWhole) || da_is_whole_disk_name(bsd_name)) {
+        char whole[64];
+        da_whole_disk_name(bsd_name, whole, sizeof(whole));
+        int n_fs = getfsstat(NULL, 0, MNT_NOWAIT);
+        if (n_fs > 0) {
+            struct statfs *fs_list = (struct statfs *)calloc((size_t)n_fs, sizeof(struct statfs));
+            if (fs_list) {
+                int got = getfsstat(fs_list, n_fs * (int)sizeof(struct statfs), MNT_NOWAIT);
+                for (int i = 0; i < got; i++) {
+                    char mnt_bsd[64], mw[64];
+                    if (da_resolve_mount_bsd_name(fs_list[i].f_mntfromname, fs_list[i].f_mntonname,
+                                                  mnt_bsd, sizeof(mnt_bsd)) &&
+                        da_whole_disk_name(mnt_bsd, mw, sizeof(mw)) &&
+                        strcmp(mw, whole) == 0) {
+                        int32_t r = unmount_single_partition(mnt_bsd, options, status_msg, status_msg_size);
+                        if (r != kDAReturnSuccess && r != kDAReturnNotMounted) {
+                            free(fs_list);
+                            return r;
+                        }
+                    }
+                }
+                free(fs_list);
+            }
+        }
+        return kDAReturnSuccess;
+    }
+
+    return unmount_single_partition(bsd_name, options, status_msg, status_msg_size);
+}
+
+int32_t da_perform_eject(const char *bsd_name_in,
+                         uint32_t options,
+                         char *status_msg,
+                         size_t status_msg_size) {
+    char whole[64];
+    if (!da_whole_disk_name(bsd_name_in, whole, sizeof(whole))) {
+        if (status_msg) snprintf(status_msg, status_msg_size, "Invalid disk name");
+        return kDAReturnBadArgument;
+    }
+
+    int32_t rc = da_perform_unmount(whole, kDADiskUnmountOptionWhole, status_msg, status_msg_size);
+    if (rc != kDAReturnSuccess && rc != kDAReturnNotMounted) {
+        return rc;
+    }
+
+    char rdev[128];
+    snprintf(rdev, sizeof(rdev), "/dev/r%s", whole);
+    int fd = open(rdev, O_RDONLY | O_NONBLOCK);
+    if (fd >= 0) {
+        (void)ioctl(fd, DKIOCEJECT, 0);
+        close(fd);
+    }
+    (void)options;
+    return kDAReturnSuccess;
+}
