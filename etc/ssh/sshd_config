@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MPL-2.0
+# Default OpenSSH daemon configuration for EdenOS.
+
+Port 22
+AddressFamily any
+ListenAddress 0.0.0.0
+
+HostKey /etc/ssh/ssh_host_ed25519_key
+
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+
+AllowTcpForwarding yes
+X11Forwarding no
+PrintMotd no
+
+Subsystem sftp /usr/libexec/sftp-server
