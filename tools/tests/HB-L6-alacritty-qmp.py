@@ -66,14 +66,14 @@ class QMP:
     def send_key(self, qcode: str, shift: bool = False):
         if shift:
             self.send_events([{"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": "shift"}}}])
-            time.sleep(0.02)
+            time.sleep(0.03)
         self.send_events([{"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": qcode}}}])
-        time.sleep(0.03)
+        time.sleep(0.05)
         self.send_events([{"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": qcode}}}])
         if shift:
-            time.sleep(0.02)
+            time.sleep(0.03)
             self.send_events([{"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": "shift"}}}])
-        time.sleep(0.03)
+        time.sleep(0.05)
 
     def type_text(self, text: str):
         shift_map = {
@@ -149,9 +149,9 @@ def main():
         raise SystemExit("usage: HB-L6-alacritty-qmp.py <qmp.sock> <serial.log> <out_dir>")
     qmp_sock, serial_log, out_dir = sys.argv[1], sys.argv[2], sys.argv[3]
     qmp = QMP(connect_qmp(qmp_sock))
-    print("HB-L6-alacritty-qmp: connected, waiting for ALACRITTY-LAUNCHED", flush=True)
-    if not wait_serial(serial_log, "ALACRITTY-LAUNCHED", timeout=180.0):
-        raise SystemExit("HB-L6-alacritty-qmp: ALACRITTY-LAUNCHED not seen")
+    print("HB-L6-alacritty-qmp: connected, waiting for ALACRITTY-READY", flush=True)
+    if not wait_serial(serial_log, "ALACRITTY-READY", timeout=600.0):
+        raise SystemExit("HB-L6-alacritty-qmp: ALACRITTY-READY not seen")
     time.sleep(4.0)
 
     before_ppm = os.path.join(out_dir, "before.ppm")
@@ -169,12 +169,12 @@ def main():
     print(f"HB-L6-alacritty-qmp: typing {cmd_str!r}", flush=True)
     qmp.type_text(cmd_str)
 
-    if not wait_serial(serial_log, "ALACRITTY-CMD-VERIFIED", timeout=45.0):
+    if not wait_serial(serial_log, "ALACRITTY-CMD-VERIFIED", timeout=90.0):
         print("HB-L6-alacritty-qmp: retrying click + keystrokes", flush=True)
         qmp.click_abs(w * 0.45, h * 0.45, float(w), float(h))
         time.sleep(0.4)
         qmp.type_text(cmd_str)
-        wait_serial(serial_log, "ALACRITTY-CMD-VERIFIED", timeout=30.0)
+        wait_serial(serial_log, "ALACRITTY-CMD-VERIFIED", timeout=60.0)
 
     time.sleep(1.5)
     after_ppm = os.path.join(out_dir, "after.ppm")

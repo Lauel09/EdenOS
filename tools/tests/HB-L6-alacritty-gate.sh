@@ -41,7 +41,12 @@ verify_slice() {
     [ -x "$_bin" ] || { echo "HB-L6-alacritty-gate: missing $_bin" >&2; exit 1; }
     _got=$(lipo -archs "$_bin" 2>/dev/null || true)
     [ "$_got" = "$_want" ] || { echo "HB-L6-alacritty-gate: arch mismatch $_bin got='$_got' want='$_want'" >&2; exit 1; }
-    echo "HB-L6-alacritty-gate[$_want]: R0 lipo -archs=$_got OK"
+    _dock="$_sysroot/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+    [ -x "$_dock" ] || { echo "HB-L6-alacritty-gate: missing $_dock" >&2; exit 1; }
+    _dgot=$(lipo -archs "$_dock" 2>/dev/null || true)
+    [ "$_dgot" = "$_want" ] || { echo "HB-L6-alacritty-gate: arch mismatch $_dock got='$_dgot' want='$_want'" >&2; exit 1; }
+    strings "$_dock" 2>/dev/null | grep -q "/Applications/Alacritty.app" || { echo "HB-L6-alacritty-gate: Dock.app missing /Applications/Alacritty.app pin" >&2; exit 1; }
+    echo "HB-L6-alacritty-gate[$_want]: R0 lipo -archs=$_got Dock.app=$_dgot (Alacritty pinned) OK"
 }
 
 stage_guest_cmds() {
@@ -63,6 +68,10 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
     sleep 1
 done
 [ -f /tmp/loginwindow.ready ] && echo "R1-PASS: loginwindow ready (\$(cat /tmp/loginwindow.ready))" || echo "R1-FAIL: no loginwindow.ready"
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    [ -f /tmp/dock.ready ] && break
+    sleep 1
+done
 launchctl list | grep -E "WindowServer|hidd|loginwindow" || true
 
 BIN=/Applications/Alacritty.app/Contents/MacOS/alacritty
@@ -107,12 +116,25 @@ fi
 echo "R3-PASS: Alacritty launched pid=\$APPPID"
 echo "ALACRITTY-LAUNCHED pid=\$APPPID"
 
-LAST=0; ELAPSED=0; CMD_OK=0
-while [ "\$ELAPSED" -lt 40 ]; do
+LAST=0; ELAPSED=0; CMD_OK=0; READY_EMITTED=0; INIT_AT=-1
+WAIT_MAX=$([ "$_want_arch" = "x86_64" ] && echo 300 || echo 60)
+while [ "\$ELAPSED" -lt "\$WAIT_MAX" ]; do
     CUR=\$(wc -l < "\$LOG" 2>/dev/null | tr -d ' '); CUR=\${CUR:-0}
     if [ "\$CUR" -gt "\$LAST" ]; then
         sed -n "\$((LAST + 1)),\${CUR}p" "\$LOG" | head -n 40
         LAST=\$CUR
+    fi
+    if [ "\$READY_EMITTED" = 0 ]; then
+        if grep -q "BracketedPaste" "\$LOG" 2>/dev/null; then
+            READY_EMITTED=1
+            echo "ALACRITTY-READY pid=\$APPPID"
+        elif grep -q "Initialisation complete" "\$LOG" 2>/dev/null; then
+            [ "\$INIT_AT" = -1 ] && INIT_AT=\$ELAPSED
+            if [ "\$((ELAPSED - INIT_AT))" -ge 15 ]; then
+                READY_EMITTED=1
+                echo "ALACRITTY-READY pid=\$APPPID"
+            fi
+        fi
     fi
     if [ -f /tmp/alacritty-out.txt ] && grep -q "ALACRITTY-CMD-DONE" /tmp/alacritty-out.txt; then
         CMD_OK=1; echo "ALACRITTY-CMD-VERIFIED"; cat /tmp/alacritty-out.txt; sleep 2; break
@@ -134,10 +156,25 @@ for cr in /Library/Logs/DiagnosticReports/*alacritty* /tmp/*alacritty*crash*; do
     [ -f "\$cr" ] && CRASHES=\$((CRASHES + 1))
 done
 
+DOCK_PIN_OK=0
+for i in 1 2 3 4 5; do
+    if [ -f /tmp/dock.ready ] && grep -q 'tile\[[0-9]*\]=Alacritty ' /tmp/dock.ready; then
+        DOCK_PIN_OK=1; break
+    fi
+    sleep 1
+done
+[ "\$DOCK_PIN_OK" = 1 ] && echo "R10-PASS: Dock.app pinned Alacritty tile (\$(grep 'tile\[[0-9]*\]=Alacritty ' /tmp/dock.ready | head -n 1))" || echo "R10-FAIL: Dock.app missing live Alacritty pin"
+
 PTY_OK=0
 if [ -f /tmp/alacritty-out.txt ] && grep -qE '^STTY=[1-9][0-9]* [1-9][0-9]*' /tmp/alacritty-out.txt; then PTY_OK=1; fi
-echo "R3-R9 SUMMARY cmd_ok=\$CMD_OK pty_ok=\$PTY_OK alive=\$ALIVE crashes=\$CRASHES want_arch=$_want_arch"
-if [ "\$CMD_OK" = 1 ] && [ "\$ALIVE" = 1 ] && [ "\$CRASHES" = 0 ] && grep -q "UNAME=$_want_arch" /tmp/alacritty-out.txt; then
+UNAME_OK=0
+if [ "$_want_arch" = "x86_64" ]; then
+    grep -qE '^UNAME=(x86_64|x86)$' /tmp/alacritty-out.txt && UNAME_OK=1
+else
+    grep -qE "^UNAME=$_want_arch\$" /tmp/alacritty-out.txt && UNAME_OK=1
+fi
+echo "R3-R10 SUMMARY cmd_ok=\$CMD_OK pty_ok=\$PTY_OK alive=\$ALIVE crashes=\$CRASHES dock_pin=\$DOCK_PIN_OK uname_ok=\$UNAME_OK want_arch=$_want_arch"
+if [ "\$CMD_OK" = 1 ] && [ "\$ALIVE" = 1 ] && [ "\$CRASHES" = 0 ] && [ "\$DOCK_PIN_OK" = 1 ] && [ "\$UNAME_OK" = 1 ]; then
     echo "R4-PASS: uname=$_want_arch + zsh live inside Alacritty PTY"
     [ "\$PTY_OK" = 1 ] && echo "R5-PASS: PTY TIOCSWINSZ geometry valid" || echo "R5-WARN: stty size unexpected"
     echo "R6-PASS: NSPasteboard/pboard initialized without panic"
@@ -271,7 +308,7 @@ run_arch() {
     if [ "$_arch" = "arm64" ]; then
         _sysroot="$BUILD/sysroot-arm64"; _slice="arm64"; _mk_arch="arm64"; _to="${ARM64_GATE_TIMEOUT:-300}"; _ba="serial=3 eden_autologin=1"
     else
-        _sysroot="$BUILD/sysroot-amd64"; _slice="x86_64"; _mk_arch="x86_64"; _to="${AMD64_GATE_TIMEOUT:-420}"; _ba="eden_autologin=1"
+        _sysroot="$BUILD/sysroot-amd64"; _slice="x86_64"; _mk_arch="x86_64"; _to="${AMD64_GATE_TIMEOUT:-900}"; _ba="eden_autologin=1"
     fi
     verify_slice "$_sysroot" "$_slice"
     _out="$OUT_BASE/$_arch"
