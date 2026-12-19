@@ -667,8 +667,14 @@ static int da_unmount_bsd_device(const char *bsd_path) {
     NSString *_pendingOpenPath;
     BOOL _installing;
     BOOL _installed;
+    double _smokeExitSeconds;
+    BOOL _autoInstall;
+    int _guiExitCode;
 }
 - (void)setInitialDMGPath:(NSString *)path;
+- (void)setSmokeExitSeconds:(double)secs;
+- (void)setAutoInstall:(BOOL)autoInstall;
+- (int)guiExitCode;
 - (void)startInstall:(id)sender;
 - (void)openInstalledApp:(id)sender;
 - (void)openNestedPackage:(id)sender;
@@ -776,6 +782,18 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
     _pendingOpenPath = [path copy];
 }
 
+- (void)setSmokeExitSeconds:(double)secs {
+    _smokeExitSeconds = secs;
+}
+
+- (void)setAutoInstall:(BOOL)autoInstall {
+    _autoInstall = autoInstall;
+}
+
+- (int)guiExitCode {
+    return _guiExitCode;
+}
+
 - (void)updateProgressNumber:(NSNumber *)num {
     [_progressBar setDoubleValue:[num doubleValue]];
 }
@@ -811,20 +829,21 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
     [_subtitleLabel setTextColor:[NSColor secondaryLabelColor]];
     [root addSubview:_subtitleLabel];
 
-    /* Left Card: Source .app */
+    /* Left Card: Source .app or nested .pkg */
+    BOOL pkgOnly = (_session && !_session->_appBundlePath && _session->_pkgPath != nil);
     NSView *appCard = [[[NSView alloc] initWithFrame:NSMakeRect(24, 152, 210, 120)] autorelease];
-    NSTextField *appIconText = make_label(NSMakeRect(0, 68, 210, 36), @"[ APP ]", 20.0, YES, NSTextAlignmentCenter);
+    NSTextField *appIconText = make_label(NSMakeRect(0, 68, 210, 36), pkgOnly ? @"[ PKG ]" : @"[ APP ]", 20.0, YES, NSTextAlignmentCenter);
     [appCard addSubview:appIconText];
 
     NSString *appDisplay = (_session && _session->_appBundlePath)
         ? [_session->_appBundlePath lastPathComponent]
-        : @"No .app found";
+        : (pkgOnly ? [_session->_pkgPath lastPathComponent] : @"No .app found");
     _appNameLabel = make_label(NSMakeRect(8, 38, 194, 22), appDisplay, 14.0, YES, NSTextAlignmentCenter);
     [appCard addSubview:_appNameLabel];
 
     NSString *metaDisplay = (_session && _session->_appBundlePath)
         ? [NSString stringWithFormat:@"v%@ • %@", _session->_appVersion ?: @"1.0", format_bytes(_session->_appSizeBytes)]
-        : @"";
+        : (pkgOnly ? @"Installer Package" : @"");
     _appMetaLabel = make_label(NSMakeRect(8, 16, 194, 18), metaDisplay, 11.0, NO, NSTextAlignmentCenter);
     [_appMetaLabel setTextColor:[NSColor secondaryLabelColor]];
     [appCard addSubview:_appMetaLabel];
@@ -838,9 +857,9 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
     _dropTarget = [[[ApplicationsDropView alloc] initWithFrame:NSMakeRect(306, 152, 210, 120)] autorelease];
     [_dropTarget setController:self];
     [_dropTarget registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
-    NSTextField *appsIcon = make_label(NSMakeRect(0, 68, 210, 36), @"[ /Applications ]", 16.0, YES, NSTextAlignmentCenter);
-    NSTextField *appsTitle = make_label(NSMakeRect(8, 38, 194, 22), @"Applications", 14.0, YES, NSTextAlignmentCenter);
-    NSTextField *appsHint = make_label(NSMakeRect(8, 16, 194, 18), @"Drop app here or click Install", 11.0, NO, NSTextAlignmentCenter);
+    NSTextField *appsIcon = make_label(NSMakeRect(0, 68, 210, 36), pkgOnly ? @"[ Installer.app ]" : @"[ /Applications ]", 16.0, YES, NSTextAlignmentCenter);
+    NSTextField *appsTitle = make_label(NSMakeRect(8, 38, 194, 22), pkgOnly ? @"Package Installer" : @"Applications", 14.0, YES, NSTextAlignmentCenter);
+    NSTextField *appsHint = make_label(NSMakeRect(8, 16, 194, 18), pkgOnly ? @"Hands off to Installer.app" : @"Drop app here or click Install", 11.0, NO, NSTextAlignmentCenter);
     [appsHint setTextColor:[NSColor secondaryLabelColor]];
     [_dropTarget addSubview:appsIcon];
     [_dropTarget addSubview:appsTitle];
@@ -860,6 +879,9 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
                        _session->_archResult.warning[0] ? _session->_archResult.warning : "Architecture mismatch"];
             archColor = [NSColor colorWithCalibratedRed:0.80 green:0.42 blue:0.05 alpha:1.0];
         }
+    } else if (pkgOnly) {
+        archMsg = @"Nested installer package detected — ready to hand off to Installer.app";
+        archColor = [NSColor colorWithCalibratedRed:0.10 green:0.45 blue:0.88 alpha:1.0];
     }
     _archBadgeLabel = make_label(NSMakeRect(24, 120, 492, 20), archMsg, 12.0, YES, NSTextAlignmentLeft);
     [_archBadgeLabel setTextColor:archColor];
@@ -873,7 +895,9 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
     [_progressBar setDoubleValue:0.0];
     [root addSubview:_progressBar];
 
-    _statusLabel = make_label(NSMakeRect(24, 68, 492, 18), @"Ready to install into /Applications.", 11.5, NO, NSTextAlignmentLeft);
+    _statusLabel = make_label(NSMakeRect(24, 68, 492, 18),
+                              pkgOnly ? @"Ready to launch Installer.app." : @"Ready to install into /Applications.",
+                              11.5, NO, NSTextAlignmentLeft);
     [_statusLabel setTextColor:[NSColor secondaryLabelColor]];
     [root addSubview:_statusLabel];
 
@@ -908,7 +932,8 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
     [_installButton setKeyEquivalent:@"\r"];
     [_installButton setTarget:self];
     [_installButton setAction:@selector(startInstall:)];
-    [_installButton setEnabled:(_session && _session->_appBundlePath != nil)];
+    BOOL canInstallApp = (_session && _session->_appBundlePath != nil && _session->_archResult.matches_host);
+    [_installButton setEnabled:canInstallApp];
     [root addSubview:_installButton];
 
     [_window makeKeyAndOrderFront:nil];
@@ -933,12 +958,82 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
     [self buildWindow];
 }
 
+- (void)smokeExitTimerFired:(NSTimer *)timer {
+    (void)timer;
+    NSRect f = (_window && [_window contentView]) ? [[_window contentView] bounds] : NSZeroRect;
+    printf("DMG_GUI_SMOKE_OK volume=%s window=%dx%d app=%s pkg=%s arch_match=%d\n",
+           (_session && _session->_volumeName) ? [_session->_volumeName UTF8String] : "none",
+           (int)f.size.width, (int)f.size.height,
+           (_session && _session->_appName) ? [_session->_appName UTF8String] : "none",
+           (_session && _session->_pkgPath) ? [[_session->_pkgPath lastPathComponent] UTF8String] : "none",
+           (_session && _session->_appBundlePath && _session->_archResult.matches_host) ? 1 : 0);
+    fflush(stdout);
+    if (_session && _session->_isMounted) {
+        [_session ejectWithError:nil];
+    }
+    [NSApp terminate:nil];
+}
+
+- (void)autoInstallTimerFired:(NSTimer *)timer {
+    (void)timer;
+    NSRect f = (_window && [_window contentView]) ? [[_window contentView] bounds] : NSZeroRect;
+    printf("DMG_GUI_WINDOW_READY volume=%s window=%dx%d\n",
+           (_session && _session->_volumeName) ? [_session->_volumeName UTF8String] : "none",
+           (int)f.size.width, (int)f.size.height);
+    fflush(stdout);
+    if (!_session || !_session->_isMounted) {
+        _guiExitCode = 1;
+        fflush(stdout); fflush(stderr);
+        exit(_guiExitCode);
+    }
+    if (_session->_appBundlePath) {
+        if (!_session->_archResult.matches_host) {
+            printf("DMG_ARCH_CHECK expected=%s found=%s match=0 warning=%s\n",
+                   _session->_archResult.expected_arch,
+                   _session->_archResult.found_archs,
+                   _session->_archResult.warning[0] ? _session->_archResult.warning : "mismatch");
+            printf("DMG_ARCH_MISMATCH_BLOCKED expected=%s found=%s\n",
+                   _session->_archResult.expected_arch,
+                   _session->_archResult.found_archs);
+            fflush(stdout);
+            [_session ejectWithError:nil];
+            printf("DMG_UNMOUNTED mount_point=%s ok=1\n", [_session->_mountPoint UTF8String]);
+            fflush(stdout); fflush(stderr);
+            _guiExitCode = 3;
+            exit(_guiExitCode);
+        }
+        [self startInstall:nil];
+    } else if (_session->_pkgPath) {
+        [self openNestedPackage:nil];
+    } else {
+        fprintf(stderr, "DMG_GUI_INSTALL_ERROR: no .app or .pkg found on %s\n",
+                [_session->_mountPoint UTF8String]);
+        [_session ejectWithError:nil];
+        _guiExitCode = 1;
+        fflush(stdout); fflush(stderr);
+        exit(_guiExitCode);
+    }
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
     if (_pendingOpenPath) {
         [self openDMGPath:_pendingOpenPath];
     } else if (!_window) {
         [self buildWindow];
+    }
+    if (_autoInstall) {
+        [NSTimer scheduledTimerWithTimeInterval:0.25
+                                         target:self
+                                       selector:@selector(autoInstallTimerFired:)
+                                       userInfo:nil
+                                        repeats:NO];
+    } else if (_smokeExitSeconds > 0.0) {
+        [NSTimer scheduledTimerWithTimeInterval:_smokeExitSeconds
+                                         target:self
+                                       selector:@selector(smokeExitTimerFired:)
+                                       userInfo:nil
+                                        repeats:NO];
     }
 }
 
@@ -968,6 +1063,10 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
 - (void)startInstall:(id)sender {
     (void)sender;
     if (_installing || !_session || !_session->_appBundlePath) return;
+    if (!_session->_archResult.matches_host) {
+        [_statusLabel setStringValue:@"Blocked: architecture mismatch."];
+        return;
+    }
     _installing = YES;
     [_installButton setEnabled:NO];
     [_statusLabel setStringValue:@"Installing into /Applications..."];
@@ -1002,9 +1101,27 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
                                               [_session->_installedAppPath lastPathComponent], (int)ls_rc]];
                 [_openButton setEnabled:YES];
                 [_installButton setTitle:@"Installed"];
+                if (_autoInstall) {
+                    printf("DMG_INSTALLED path=%s\n", [destStr UTF8String]);
+                    printf("DMG_LS_REGISTER path=%s status=%d\n", [destStr UTF8String], (int)ls_rc);
+                    printf("DMG_GUI_INSTALL_OK path=%s ls_rc=%d\n", [destStr UTF8String], (int)ls_rc);
+                    BOOL ej = [_session ejectWithError:nil];
+                    printf("DMG_UNMOUNTED mount_point=%s ok=%d\n", [_session->_mountPoint UTF8String], ej ? 1 : 0);
+                    fflush(stdout);
+                    _guiExitCode = (ls_rc == 0 && ej) ? 0 : 1;
+                    fflush(stdout); fflush(stderr);
+                    exit(_guiExitCode);
+                }
             } else {
                 [_statusLabel setStringValue:errStr ?: @"Install failed"];
                 [_installButton setEnabled:YES];
+                if (_autoInstall) {
+                    fprintf(stderr, "DMG_GUI_INSTALL_ERROR: %s\n", [errStr UTF8String] ?: "unknown");
+                    [_session ejectWithError:nil];
+                    _guiExitCode = 1;
+                    fflush(stdout); fflush(stderr);
+                    exit(_guiExitCode);
+                }
             }
             [destStr release];
             [errStr release];
@@ -1028,22 +1145,56 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
 
 - (void)openNestedPackage:(id)sender {
     (void)sender;
-    if (!_session || !_session->_pkgPath) return;
-    const char *pkg = [_session->_pkgPath UTF8String];
-    if (access("/System/Library/CoreServices/Installer.app/Contents/MacOS/Installer", X_OK) == 0) {
-        char *argv[] = { (char *)"/System/Library/CoreServices/Installer.app/Contents/MacOS/Installer",
-                         (char *)pkg, NULL };
-        run_tool_wait(argv[0], argv);
-    } else if (access("/usr/sbin/installer", X_OK) == 0) {
-        char *argv[] = { (char *)"/usr/sbin/installer", (char *)"-pkg", (char *)pkg,
-                         (char *)"-target", (char *)"/", NULL };
-        run_tool_wait(argv[0], argv);
-    } else if (access("/usr/bin/pkgutil", X_OK) == 0) {
-        char tmp_dir[256];
-        snprintf(tmp_dir, sizeof(tmp_dir), "/tmp/pkg-expand.%d", (int)getpid());
-        char *argv[] = { (char *)"/usr/bin/pkgutil", (char *)"--expand", (char *)pkg, tmp_dir, NULL };
-        run_tool_wait(argv[0], argv);
-    }
+    if (_installing || !_session || !_session->_pkgPath) return;
+    _installing = YES;
+    [_pkgButton setEnabled:NO];
+    [_statusLabel setStringValue:@"Handing off package to Installer.app..."];
+
+    NSString *pkgCopy = [_session->_pkgPath copy];
+    BOOL isAuto = _autoInstall;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        const char *pkg = [pkgCopy UTF8String];
+        int rc = -1;
+        const char *instBin = "/System/Library/CoreServices/Installer.app/Contents/MacOS/Installer";
+        if (access(instBin, X_OK) == 0) {
+            printf("DMG_PKG_HANDOFF path=%s installer=%s\n", pkg, instBin);
+            fflush(stdout);
+            if (isAuto) {
+                setenv("INSTALLER_GUI_AUTO_INSTALL", "1", 1);
+            }
+            char *argv[] = { (char *)instBin, (char *)pkg, NULL };
+            rc = run_tool_wait(instBin, argv);
+        } else if (access("/usr/sbin/installer", X_OK) == 0) {
+            char *argv[] = { (char *)"/usr/sbin/installer", (char *)"-pkg", (char *)pkg,
+                             (char *)"-target", (char *)"/", NULL };
+            rc = run_tool_wait(argv[0], argv);
+        } else if (access("/usr/bin/pkgutil", X_OK) == 0) {
+            char tmp_dir[256];
+            snprintf(tmp_dir, sizeof(tmp_dir), "/tmp/pkg-expand.%d", (int)getpid());
+            char *argv[] = { (char *)"/usr/bin/pkgutil", (char *)"--expand", (char *)pkg, tmp_dir, NULL };
+            rc = run_tool_wait(argv[0], argv);
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            _installing = NO;
+            [_pkgButton setEnabled:YES];
+            if (rc == 0) {
+                [_progressBar setDoubleValue:100.0];
+                [_statusLabel setStringValue:@"Package installation completed."];
+            } else {
+                [_statusLabel setStringValue:[NSString stringWithFormat:@"Installer exited with code %d.", rc]];
+            }
+            if (isAuto) {
+                printf("DMG_PKG_HANDOFF_DONE path=%s rc=%d\n", [pkgCopy UTF8String], rc);
+                BOOL ej = [_session ejectWithError:nil];
+                printf("DMG_UNMOUNTED mount_point=%s ok=%d\n", [_session->_mountPoint UTF8String], ej ? 1 : 0);
+                fflush(stdout);
+                _guiExitCode = (rc == 0 && ej) ? 0 : 1;
+                fflush(stdout); fflush(stderr);
+                exit(_guiExitCode);
+            }
+        });
+        [pkgCopy release];
+    });
 }
 
 - (void)ejectVolume:(id)sender {
@@ -1136,8 +1287,23 @@ static int run_headless_mode(const char *dmg_path,
 
     int rc = 0;
     if (do_install) {
-        if (!sess->_appBundlePath) {
-            fprintf(stderr, "DMG_INSTALL_ERROR: no .app bundle found on %s\n", [sess->_mountPoint UTF8String]);
+        if (!sess->_appBundlePath && sess->_pkgPath) {
+            const char *inst_bin = "/System/Library/CoreServices/Installer.app/Contents/MacOS/Installer";
+            const char *pkg_p = [sess->_pkgPath UTF8String];
+            if (access(inst_bin, X_OK) != 0) {
+                fprintf(stderr, "DMG_INSTALL_ERROR: Installer.app not found at %s\n", inst_bin);
+                rc = 1;
+            } else {
+                printf("DMG_PKG_HANDOFF path=%s installer=%s\n", pkg_p, inst_bin);
+                fflush(stdout);
+                char *argv[] = { (char *)inst_bin, (char *)"--install", (char *)pkg_p, NULL };
+                int prc = run_tool_wait(inst_bin, argv);
+                printf("DMG_PKG_HANDOFF_DONE path=%s rc=%d\n", pkg_p, prc);
+                fflush(stdout);
+                rc = (prc == 0) ? 0 : 1;
+            }
+        } else if (!sess->_appBundlePath) {
+            fprintf(stderr, "DMG_INSTALL_ERROR: no .app or .pkg found on %s\n", [sess->_mountPoint UTF8String]);
             rc = 1;
         } else if (!sess->_archResult.matches_host && !allow_wrong_arch) {
             printf("DMG_ARCH_MISMATCH_BLOCKED expected=%s found=%s\n",
@@ -1245,10 +1411,20 @@ int main(int argc, const char *argv[]) {
     if (target) {
         [ctrl setInitialDMGPath:[NSString stringWithUTF8String:target]];
     }
+    const char *smoke_env = getenv("DMG_MOUNTER_GUI_SMOKE_SECS");
+    if (smoke_env && smoke_env[0]) {
+        double secs = atof(smoke_env);
+        if (secs > 0.0) [ctrl setSmokeExitSeconds:secs];
+    }
+    const char *auto_env = getenv("DMG_MOUNTER_GUI_AUTO_INSTALL");
+    if (auto_env && strcmp(auto_env, "1") == 0) {
+        [ctrl setAutoInstall:YES];
+    }
     [app setDelegate:ctrl];
     [app run];
 
+    int exit_rc = [ctrl guiExitCode];
     [ctrl release];
     [pool release];
-    return 0;
+    return exit_rc;
 }

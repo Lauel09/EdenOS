@@ -93,6 +93,8 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
     WizardStep _step;
     BOOL _installing;
     double _smokeExitSeconds;
+    BOOL _autoInstall;
+    int _guiExitCode;
 
     NSWindow *_window;
     InstallerSidebarView *_sidebar;
@@ -131,6 +133,8 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
 }
 - (void)setInitialPackagePath:(NSString *)path;
 - (void)setSmokeExitSeconds:(double)secs;
+- (void)setAutoInstall:(BOOL)autoInstall;
+- (int)guiExitCode;
 @end
 
 @implementation InstallerController
@@ -162,6 +166,14 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
 
 - (void)setSmokeExitSeconds:(double)secs {
     _smokeExitSeconds = secs;
+}
+
+- (void)setAutoInstall:(BOOL)autoInstall {
+    _autoInstall = autoInstall;
+}
+
+- (int)guiExitCode {
+    return _guiExitCode;
 }
 
 - (NSString *)selectedVolumePath {
@@ -505,6 +517,29 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
             /* Reposition Close button to bottom-right on Summary step */
             [_closeButton setFrame:NSMakeRect(500, 12, 102, 32)];
             [self refreshButtonsAndStepView];
+            if (_autoInstall) {
+                for (NSUInteger i = 0; i < [res->_receiptPaths count]; i++) {
+                    printf("PKG_RECEIPT path=%s\n", [[res->_receiptPaths objectAtIndex:i] UTF8String]);
+                }
+                for (NSUInteger i = 0; i < [res->_installedAppPaths count]; i++) {
+                    NSString *ap = [res->_installedAppPaths objectAtIndex:i];
+                    int st = (i < [res->_lsRegisterStatuses count])
+                        ? [[res->_lsRegisterStatuses objectAtIndex:i] intValue]
+                        : -1;
+                    printf("PKG_LS_REGISTER path=%s status=%d\n", [ap UTF8String], st);
+                }
+                printf("PKG_GUI_INSTALL_OK title=%s id=%s files=%lu apps=%lu receipts=%lu success=%d\n",
+                       _pkg && _pkg->_title ? [_pkg->_title UTF8String] : "none",
+                       _pkg ? [[_pkg primaryIdentifier] UTF8String] : "none",
+                       (unsigned long)res->_installedFileCount,
+                       (unsigned long)[res->_installedAppPaths count],
+                       (unsigned long)[res->_receiptPaths count],
+                       res->_success ? 1 : 0);
+                fflush(stdout); fflush(stderr);
+                _guiExitCode = res->_success ? 0 : 1;
+                if (_pkg) [_pkg cleanupStaging];
+                exit(_guiExitCode);
+            }
         });
         [pkgRef release];
         [vol release];
@@ -554,6 +589,27 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
     [NSApp terminate:nil];
 }
 
+- (void)autoStepDestFired:(NSTimer *)timer {
+    (void)timer;
+    if (!_pkg) {
+        fprintf(stderr, "PKG_GUI_INSTALL_ERROR: package failed to load\n");
+        _guiExitCode = 1;
+        fflush(stdout); fflush(stderr);
+        exit(_guiExitCode);
+    }
+    [self primaryAction:nil]; /* INTRO -> DEST */
+    [NSTimer scheduledTimerWithTimeInterval:0.15
+                                     target:self
+                                   selector:@selector(autoStepInstallFired:)
+                                   userInfo:nil
+                                    repeats:NO];
+}
+
+- (void)autoStepInstallFired:(NSTimer *)timer {
+    (void)timer;
+    [self primaryAction:nil]; /* DEST -> INST */
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
     if (_pendingPkgPath) {
@@ -561,7 +617,19 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
     } else if (!_window) {
         [self buildWindow];
     }
-    if (_smokeExitSeconds > 0.0) {
+    if (_autoInstall) {
+        NSRect f = (_window && [_window contentView]) ? [[_window contentView] bounds] : NSZeroRect;
+        printf("PKG_GUI_WINDOW_READY title=%s id=%s window=%dx%d\n",
+               _pkg && _pkg->_title ? [_pkg->_title UTF8String] : "none",
+               _pkg ? [[_pkg primaryIdentifier] UTF8String] : "none",
+               (int)f.size.width, (int)f.size.height);
+        fflush(stdout);
+        [NSTimer scheduledTimerWithTimeInterval:0.20
+                                         target:self
+                                       selector:@selector(autoStepDestFired:)
+                                       userInfo:nil
+                                        repeats:NO];
+    } else if (_smokeExitSeconds > 0.0) {
         [NSTimer scheduledTimerWithTimeInterval:_smokeExitSeconds
                                          target:self
                                        selector:@selector(smokeExitTimerFired:)
@@ -739,10 +807,15 @@ int main(int argc, const char *argv[]) {
         double secs = atof(smoke_env);
         if (secs > 0.0) [ctrl setSmokeExitSeconds:secs];
     }
+    const char *auto_env = getenv("INSTALLER_GUI_AUTO_INSTALL");
+    if (auto_env && strcmp(auto_env, "1") == 0) {
+        [ctrl setAutoInstall:YES];
+    }
     [app setDelegate:ctrl];
     [app run];
 
+    int exit_rc = [ctrl guiExitCode];
     [ctrl release];
     [pool release];
-    return 0;
+    return exit_rc;
 }
