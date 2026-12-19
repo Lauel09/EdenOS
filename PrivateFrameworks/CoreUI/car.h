@@ -237,6 +237,17 @@ cui_status_t cui_catalog_lookup(const cui_catalog_t *cat,
                                 const cui_rendition_t **out_rend);
 
 /*
+ * Find the best matching decodable bitmap rendition for a multi-size icon set
+ * (e.g. AppIcon) given a requested point size (`desired_point_size`, or 0 for
+ * largest available) and `query` (scale 1/2, appearance, gamut).
+ */
+cui_status_t cui_catalog_lookup_icon(const cui_catalog_t *cat,
+                                     const char *asset_name,
+                                     const cui_lookup_query_t *query,
+                                     uint32_t desired_point_size,
+                                     const cui_rendition_t **out_rend);
+
+/*
  * Decode a bitmap rendition (handles both direct CELM bitmaps and layout 1003
  * internal links into layout 1004 packed image atlases).
  */

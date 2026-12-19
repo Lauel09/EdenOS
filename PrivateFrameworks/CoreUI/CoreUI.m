@@ -26,6 +26,12 @@ static BOOL cui_is_vector_layout(uint16_t layout) {
     return layout == CUI_LAYOUT_VECTOR || layout == CUI_LAYOUT_VECTOR_RAWD;
 }
 
+static void cui_free_rgba_cb(void *info, const void *data, size_t size) {
+    (void)info;
+    (void)size;
+    free((void *)data);
+}
+
 /* ========================================================================= */
 /* CUIThemeRendition                                                         */
 /* ========================================================================= */
@@ -195,14 +201,14 @@ static BOOL cui_is_vector_layout(uint16_t layout) {
         return NULL;
     }
     void *cs = fnCS();
-    void *dp = fnDP(NULL, rgba, outLen, NULL);
+    void *dp = fnDP(NULL, rgba, outLen, (void *)&cui_free_rgba_cb);
     CGImageRef img = NULL;
     if (cs && dp) {
         img = fnImg(w, h, 8, 32, outBpr, cs, 1 /* kCGImageAlphaPremultipliedLast */, dp, NULL, false, 0);
     }
     if (dp && fnRelDP) fnRelDP(dp);
+    else if (!dp) free(rgba);
     if (cs && fnRelCS) fnRelCS(cs);
-    if (!img) free(rgba);
     return img;
 }
 
@@ -483,6 +489,41 @@ static BOOL cui_is_vector_layout(uint16_t layout) {
                            appearanceName:(nullable NSString *)appearanceName {
     (void)idiom;
     return [self imageWithName:name scaleFactor:scale appearanceName:appearanceName];
+}
+
+- (nullable CUINamedImage *)iconImageWithName:(NSString *)name
+                                  scaleFactor:(CGFloat)scale
+                                    pointSize:(CGFloat)pointSize {
+    if (!_cat || [name length] == 0) return nil;
+    cui_lookup_query_t q;
+    memset(&q, 0, sizeof(q));
+    q.scale = (scale > 0.0) ? (uint16_t)llround((double)scale) : 1;
+    q.display_gamut = (uint16_t)CUIDisplayGamutSRGB;
+    uint32_t pt = (pointSize > 0.0) ? (uint32_t)llround((double)pointSize) : 0u;
+    const cui_rendition_t *rend = NULL;
+    if (cui_catalog_lookup_icon(_cat, [name UTF8String], &q, pt, &rend) != CUI_OK || !rend) {
+        return nil;
+    }
+    CUIThemeRendition *tr = [[CUIThemeRendition alloc] _initWithCatalog:_cat rendition:rend requestedName:name];
+    if (!tr) return nil;
+    return [[CUINamedImage alloc] _initWithRendition:tr];
+}
+
+- (nullable CUINamedImage *)imageWithName:(NSString *)name
+                              scaleFactor:(CGFloat)scale
+                              desiredSize:(CGSize)desiredSize {
+    CGFloat pt = (desiredSize.width >= desiredSize.height) ? desiredSize.width : desiredSize.height;
+    CUINamedImage *icon = [self iconImageWithName:name scaleFactor:scale pointSize:pt];
+    if (icon) return icon;
+    return [self imageWithName:name scaleFactor:scale];
+}
+
+- (nullable CGImageRef)createIconImageWithName:(NSString *)name
+                                   scaleFactor:(CGFloat)scale
+                                     pointSize:(CGFloat)pointSize {
+    CUINamedImage *img = [self iconImageWithName:name scaleFactor:scale pointSize:pointSize];
+    if (!img) return NULL;
+    return [img createCGImage];
 }
 
 - (nullable CUINamedColor *)colorWithName:(NSString *)name

@@ -27,6 +27,7 @@
 #import <ImageIO/CGImageMetadata.h>
 #include "../../Libraries/Libsystem/eden_unimpl.h"
 #include "F151AdobePNGProfile.h"
+#include "CGImageSourceICNS.h"
 #include <zlib.h>
 #include <string.h>
 #include <stdlib.h>
@@ -1455,6 +1456,7 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     else if (len >= 4 && ((p[0] == 'I' && p[1] == 'I' && p[2] == 42 && p[3] == 0) ||
                      (p[0] == 'M' && p[1] == 'M' && p[2] == 0 && p[3] == 42))) t = CFSTR("public.tiff");
     else if (len >= 2 && p[0] == 'B' && p[1] == 'M') t = CFSTR("com.microsoft.bmp");
+    else if (_eden_icns_sniff(p, len)) t = CFSTR("com.apple.icns");
     return t;
 }
 
@@ -1496,6 +1498,7 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     _dirty = NO;
     [_src release]; _src = nil;
     if (!_data || CFDataGetLength(_data) == 0) return;
+    if (_sigType && CFEqual(_sigType, CFSTR("com.apple.icns"))) return;
     CFMutableDataRef buf = CFDataCreateMutable(NULL, 0);
     CFDataAppendBytes(buf, CFDataGetBytePtr(_data), CFDataGetLength(_data));
     append_synthetic_iend_if_png(buf);
@@ -1513,6 +1516,8 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     [self rebuild];
     if (_jpegWedge) return 0;
     if (f96_type_blocked(_data)) return 0;
+    if (_sigType && CFEqual(_sigType, CFSTR("com.apple.icns")) && _data)
+        return _eden_icns_count(CFDataGetBytePtr(_data), CFDataGetLength(_data));
     if (_incremental && !_final && f96_is_gif_type(_sigType)) return (unsigned)f96_gif_avail_frames(_data);
     if (_incremental && !_sigType) return 0;
     if (_data) {
@@ -1540,6 +1545,8 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
 - (BOOL)canDecodeAtIndex:(unsigned)index
 {
     if (_jpegWedge) return NO;
+    if (_sigType && CFEqual(_sigType, CFSTR("com.apple.icns")) && _data)
+        return index < _eden_icns_count(CFDataGetBytePtr(_data), CFDataGetLength(_data));
     if (_incremental && !_final && f96_is_gif_type(_sigType) && index >= (unsigned)f96_gif_avail_frames(_data)) return NO;
     if (_decodedTried && _decodedIndex == index) return _decodedOK;
     _decodedTried = YES; _decodedIndex = index; _decodedOK = NO;
@@ -1617,6 +1624,9 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
 - (CFDictionaryRef)copyPropertiesAtIndex:(unsigned)index options:(CFDictionaryRef)options
 {
     [self rebuild];
+    if (_sigType && CFEqual(_sigType, CFSTR("com.apple.icns")) && _data) {
+        return _eden_icns_copy_properties(CFDataGetBytePtr(_data), CFDataGetLength(_data), index);
+    }
     apnginfo ai; BOOL isApng = NO;
     if (_data) {
         parse_apng(CFDataGetBytePtr(_data), CFDataGetLength(_data), &ai);
@@ -1779,6 +1789,9 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
 - (CGImageRef)createImageAtIndex:(unsigned)index options:(CFDictionaryRef)options normalize:(BOOL)normalize
 {
     if (_jpegWedge) return nil;
+    if (_sigType && CFEqual(_sigType, CFSTR("com.apple.icns")) && _data) {
+        return _eden_icns_create_image(CFDataGetBytePtr(_data), CFDataGetLength(_data), index);
+    }
     if (_incremental && !_final && f96_is_gif_type(_sigType) && index >= (unsigned)f96_gif_avail_frames(_data)) return nil;
     /* Truncated streams the host reports as undecodable: never hand
        them to the decoder (a JPEG with no SOS has no decodable frame). */

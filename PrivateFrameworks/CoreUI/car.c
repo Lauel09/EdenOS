@@ -674,6 +674,151 @@ cui_status_t cui_catalog_lookup(const cui_catalog_t *cat,
         if (rendition_get_attr(r, CUI_ATTR_DIRECTION, &v) && v == 0u) score += 10;
         if (rendition_get_attr(r, CUI_ATTR_SIZE, &v) && v == 0u) score += 10;
 
+        /* Prefer decodable renditions over non-bitmap container records
+           (MultiSized Image / IconStack / IconGroup) when both match a facet */
+        if (r->layout == CUI_LAYOUT_MULTISIZE_IMAGE ||
+            r->layout == CUI_LAYOUT_ICON_STACK ||
+            r->layout == CUI_LAYOUT_ICON_GROUP) {
+            score -= 8000;
+        }
+
+        if (score > best_score) {
+            best_score = score;
+            best = r;
+        }
+    }
+
+    if (!best) {
+        return CUI_ERR_NOT_FOUND;
+    }
+    *out_rend = best;
+    return CUI_OK;
+}
+
+cui_status_t cui_catalog_lookup_icon(const cui_catalog_t *cat,
+                                     const char *asset_name,
+                                     const cui_lookup_query_t *query,
+                                     uint32_t desired_point_size,
+                                     const cui_rendition_t **out_rend) {
+    if (!cat || !asset_name || !out_rend) return CUI_ERR_INVALID_ARG;
+    *out_rend = NULL;
+
+    /* 1. Locate facet by exact name */
+    const cui_facet_entry_t *facet = NULL;
+    for (uint32_t i = 0; i < cat->facet_count; i++) {
+        if (strcmp(cat->facets[i].name, asset_name) == 0) {
+            facet = &cat->facets[i];
+            break;
+        }
+    }
+    if (!facet) {
+        return CUI_ERR_NOT_FOUND;
+    }
+
+    /* 2. Resolve requested appearance ID with macOS Aqua -> System fallback */
+    bool have_target_app = false;
+    uint16_t target_app = 0u;
+    if (query && query->appearance_name && query->appearance_name[0] != '\0') {
+        if (cui_catalog_find_appearance_id(cat, query->appearance_name,
+                                           &target_app)) {
+            have_target_app = true;
+        } else if (strcmp(query->appearance_name, "NSAppearanceNameAqua") == 0) {
+            if (cui_catalog_find_appearance_id(cat, "NSAppearanceNameSystem",
+                                               &target_app)) {
+                have_target_app = true;
+            }
+        }
+    }
+
+    uint16_t target_scale = (query && query->scale > 0u) ? query->scale : 1u;
+    uint16_t target_gamut = query ? query->display_gamut : 0u;
+    uint32_t target_px = desired_point_size * (uint32_t)target_scale;
+
+    const cui_rendition_t *best = NULL;
+    int best_score = INT_MIN;
+
+    for (uint32_t i = 0; i < cat->rendition_count; i++) {
+        const cui_rendition_t *r = &cat->renditions[i];
+
+        /* Require a decodable bitmap rendition with non-zero dimensions */
+        bool decodable = (r->payload_kind == CUI_PAYLOAD_CELM) ||
+                         (r->layout == CUI_LAYOUT_INTERNAL_LINK && r->has_internal_link);
+        if (!decodable || r->width == 0u || r->height == 0u) {
+            continue;
+        }
+        if (r->layout == CUI_LAYOUT_MULTISIZE_IMAGE ||
+            r->layout == CUI_LAYOUT_ICON_STACK ||
+            r->layout == CUI_LAYOUT_ICON_GROUP ||
+            r->layout == CUI_LAYOUT_PACKED_IMAGE) {
+            continue;
+        }
+
+        /* Every attribute specified in the facet must match the rendition key */
+        bool facet_match = true;
+        for (uint16_t t = 0; t < facet->token_count; t++) {
+            uint16_t rval = 0u;
+            if (!rendition_get_attr(r, facet->tokens[t].attr_id, &rval) ||
+                rval != facet->tokens[t].value) {
+                facet_match = false;
+                break;
+            }
+        }
+        if (!facet_match) {
+            continue;
+        }
+
+        int score = 0;
+
+        /* Appearance scoring */
+        uint16_t rapp = 0u;
+        if (rendition_get_attr(r, CUI_ATTR_APPEARANCE, &rapp)) {
+            if (have_target_app) {
+                if (rapp == target_app) score += 10000;
+                else if (rapp == 0u)    score += 2000;
+                else                    score -= 5000;
+            } else {
+                if (rapp == 0u) score += 5000;
+            }
+        }
+
+        /* Scale scoring */
+        uint16_t rscale = 0u;
+        if (!rendition_get_attr(r, CUI_ATTR_SCALE, &rscale) || rscale == 0u) {
+            rscale = (r->scale_factor >= 100u) ? (uint16_t)(r->scale_factor / 100u) : 1u;
+        }
+        if (rscale == target_scale) {
+            score += 4000;
+        } else if (rscale > target_scale) {
+            score += 1200 - (int)(rscale - target_scale) * 100;
+        } else {
+            score += 600 - (int)(target_scale - rscale) * 100;
+        }
+
+        /* Point-size & pixel-size scoring */
+        uint32_t pt_size = (rscale > 0u) ? (r->width / (uint32_t)rscale) : r->width;
+        if (desired_point_size > 0u) {
+            if (pt_size == desired_point_size && rscale == target_scale) {
+                score += 8000;
+            } else if (r->width == target_px) {
+                score += 6000;
+            } else if (r->width > target_px) {
+                uint32_t diff = r->width - target_px;
+                score += 3000 - (int)(diff > 2000u ? 2000u : diff);
+            } else {
+                uint32_t diff = target_px - r->width;
+                score += 1500 - (int)(diff > 1000u ? 1000u : diff) * 2;
+            }
+        } else {
+            score += (int)(r->width > 2048u ? 2048u : r->width);
+        }
+
+        /* Display gamut scoring */
+        uint16_t rgamut = 0u;
+        if (rendition_get_attr(r, CUI_ATTR_DISPLAY_GAMUT, &rgamut)) {
+            if (rgamut == target_gamut) score += 200;
+            else if (rgamut == 0u)      score += 100;
+        }
+
         if (score > best_score) {
             best_score = score;
             best = r;
@@ -759,9 +904,11 @@ cui_status_t cui_catalog_decode_bitmap(const cui_catalog_t *cat,
             cui_bitmap_free(&atlas);
             return CUI_ERR_NO_MEM;
         }
+        /* Apple CoreUI TLV_INTERNAL_LINK frame.y is measured from the bottom of the atlas. */
+        uint32_t src_y0 = atlas.height - fr.y - fr.h;
         for (uint32_t y = 0; y < fr.h; y++) {
             const uint8_t *src_row =
-                atlas.pixels + ((size_t)(fr.y + y) * (size_t)atlas.bytes_per_row) +
+                atlas.pixels + ((size_t)(src_y0 + y) * (size_t)atlas.bytes_per_row) +
                 (size_t)fr.x * (size_t)atlas.bytes_per_pixel;
             memcpy(sub_px + (size_t)y * sub_row, src_row, sub_row);
         }

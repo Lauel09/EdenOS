@@ -189,6 +189,15 @@ CUI_EXTERN
                               scaleFactor:(CGFloat)scale
                               deviceIdiom:(CUIDeviceIdiom)idiom
                            appearanceName:(nullable NSString *)appearanceName;
+- (nullable CUINamedImage *)imageWithName:(NSString *)name
+                              scaleFactor:(CGFloat)scale
+                              desiredSize:(CGSize)desiredSize;
+- (nullable CUINamedImage *)iconImageWithName:(NSString *)name
+                                  scaleFactor:(CGFloat)scale
+                                    pointSize:(CGFloat)pointSize;
+- (nullable CGImageRef)createIconImageWithName:(NSString *)name
+                                   scaleFactor:(CGFloat)scale
+                                     pointSize:(CGFloat)pointSize;
 
 - (nullable CUINamedColor *)colorWithName:(NSString *)name
                              displayGamut:(CUIDisplayGamut)gamut;

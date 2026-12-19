@@ -174,6 +174,34 @@ CFStringRef _Nullable UTTypeCopyPreferredTagWithClass(
 Boolean UTTypeEqual(CFStringRef inUTI1, CFStringRef inUTI2);
 Boolean UTTypeConformsTo(CFStringRef inUTI, CFStringRef inConformsToUTI);
 
+/* Bundle icon resolution & bounded in-memory LRU cache */
+struct CGImage;
+
+typedef enum LSIconSourceKind {
+    kLSIconSourceNone = 0,
+    kLSIconSourceAssetsCar = 1,
+    kLSIconSourceIconFile = 2,
+    kLSIconSourceFallbackICNS = 3,
+    kLSIconSourceGeneric = 4
+} LSIconSourceKind;
+
+typedef struct LSIconResolveInfo {
+    LSIconSourceKind sourceKind;
+    Boolean cacheHit;
+    uint32_t pixelWidth;
+    uint32_t pixelHeight;
+} LSIconResolveInfo;
+
+struct CGImage *_Nullable LSCopyIconForBundleURL(CFURLRef inBundleURL,
+                                                 double inPointSize,
+                                                 double inScale);
+struct CGImage *_Nullable LSCopyIconForBundleURLWithInfo(
+    CFURLRef inBundleURL,
+    double inPointSize,
+    double inScale,
+    LSIconResolveInfo *_Nullable outInfo);
+void LSClearIconCache(void);
+
 #ifdef __cplusplus
 }
 #endif

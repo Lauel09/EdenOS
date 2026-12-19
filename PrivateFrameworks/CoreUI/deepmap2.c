@@ -206,7 +206,7 @@ static cui_img_status_t dmp2_decode_default_segment(const uint8_t *seg,
                                   (size_t)res_comps];
                         int32_t du = u0 > ul0 ? (u0 - ul0) : (ul0 - u0);
                         int32_t dl = l0 > ul0 ? (l0 - ul0) : (ul0 - l0);
-                        pval = (du > dl) ? left : up;
+                        pval = (du > dl) ? up : left;
                     }
                     break;
                 case 2u:
@@ -256,10 +256,10 @@ static cui_img_status_t dmp2_decode_default_segment(const uint8_t *seg,
                 int32_t Y = recon[base + 0];
                 int32_t Co = recon[base + 1];
                 int32_t Cg = recon[base + 2];
-                int32_t t = Y - (Cg / 2);
-                int32_t g = t + Cg;
-                int32_t b = t - (Co / 2);
-                int32_t r = b + Co;
+                int32_t t = Y - Cg;
+                int32_t g = Y + Cg;
+                int32_t b = t + Co;
+                int32_t r = t - Co;
                 *out++ = clamp_u8(b);
                 *out++ = clamp_u8(g);
                 *out++ = clamp_u8(r);
@@ -270,10 +270,10 @@ static cui_img_status_t dmp2_decode_default_segment(const uint8_t *seg,
                 int32_t Y = recon[base + 0];
                 int32_t Co = recon[base + 1];
                 int32_t Cg = recon[base + 2];
-                int32_t t = Y - (Cg / 2);
-                int32_t g = t + Cg;
-                int32_t b = t - (Co / 2);
-                int32_t r = b + Co;
+                int32_t t = Y - Cg;
+                int32_t g = Y + Cg;
+                int32_t b = t + Co;
+                int32_t r = t - Co;
                 wr_le16(out + 0, wide_sample_to_u16(b));
                 wr_le16(out + 2, wide_sample_to_u16(g));
                 wr_le16(out + 4, wide_sample_to_u16(r));
