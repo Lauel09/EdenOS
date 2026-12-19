@@ -1,5 +1,5 @@
 /*
- * Metal.h - Umbrella header for EdenOS Metal.framework
+ * Metal.h - EdenOS Metal.framework umbrella header
  *
  * SPDX-License-Identifier: MPL-2.0
  */
@@ -8,10 +8,8 @@
 #import <Metal/MTLTypes.h>
 #import <Metal/MTLPixelFormat.h>
 #import <Metal/MTLResource.h>
-#import <Metal/MTLBuffer.h>
 #import <Metal/MTLTexture.h>
-#import <Metal/MTLBlitCommandEncoder.h>
 #import <Metal/MTLRenderPass.h>
 #import <Metal/MTLCommandBuffer.h>
-#import <Metal/MTLCommandQueue.h>
 #import <Metal/MTLDevice.h>
+#import <Metal/CAMetalLayer.h>

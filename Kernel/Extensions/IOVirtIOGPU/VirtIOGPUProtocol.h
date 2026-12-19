@@ -190,6 +190,43 @@ struct __attribute__((packed)) virtio_gpu_update_cursor {
     uint32_t padding;
 };
 
+/* 3D / Virgl / Venus protocol structs (VirtIO 1.1 §5.7.6.7) */
+#define VIRTIO_GPU_CAPSET_VIRGL        1
+#define VIRTIO_GPU_CAPSET_VIRGL2       2
+#define VIRTIO_GPU_CAPSET_GFXSTREAM    3
+#define VIRTIO_GPU_CAPSET_VENUS        4
+
+struct __attribute__((packed)) virtio_gpu_get_capset_info {
+    struct virtio_gpu_ctrl_hdr hdr;
+    uint32_t capset_index;
+    uint32_t padding;
+};
+
+struct __attribute__((packed)) virtio_gpu_resp_capset_info {
+    struct virtio_gpu_ctrl_hdr hdr;
+    uint32_t capset_id;
+    uint32_t capset_max_version;
+    uint32_t capset_max_size;
+    uint32_t padding;
+};
+
+struct __attribute__((packed)) virtio_gpu_ctx_create {
+    struct virtio_gpu_ctrl_hdr hdr;
+    uint32_t nlen;
+    uint32_t context_init;
+    char     debug_name[64];
+};
+
+struct __attribute__((packed)) virtio_gpu_ctx_destroy {
+    struct virtio_gpu_ctrl_hdr hdr;
+};
+
+struct __attribute__((packed)) virtio_gpu_cmd_submit {
+    struct virtio_gpu_ctrl_hdr hdr;
+    uint32_t size;
+    uint32_t padding;
+};
+
 /* User-client externalMethod selectors (IOVirtIOGPUUserClient / AccelUserClient) */
 enum {
     kVirtIOGPUSelectorGetDisplayInfo = 0, /* out[7]: w, h, stride, fmt, virgl, edid_len, modes */
@@ -198,5 +235,9 @@ enum {
     kVirtIOGPUSelectorUpdateCursor   = 3, /* in[5]: x, y, hot_x, hot_y, visible -> out[0] */
     kVirtIOGPUSelectorMoveCursor     = 4, /* in[2]: x, y -> out[0] */
     kVirtIOGPUSelectorAccelInfo      = 5, /* out[4]: virgl3d, num_capsets, vram_bytes, scanouts */
-    kVirtIOGPUSelectorCount          = 6
+    kVirtIOGPUSelectorGetCapsetInfo  = 6, /* in[1]: index -> out[3]: id, max_ver, max_size */
+    kVirtIOGPUSelectorCtxCreate3D    = 7, /* in[2]: ctx_id, context_init -> out[1]: ctx_id */
+    kVirtIOGPUSelectorCtxDestroy3D   = 8, /* in[1]: ctx_id -> out[0] */
+    kVirtIOGPUSelectorSubmit3D       = 9, /* in[1]: ctx_id, structIn: cmds -> out[0] */
+    kVirtIOGPUSelectorCount          = 10
 };

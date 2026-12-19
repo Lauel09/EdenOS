@@ -1,12 +1,11 @@
 /*
- * MTLTypes.h - Core Metal geometry and origin/size/region types
+ * MTLTypes.h - Metal geometry, region, viewport, and clear color types
  *
  * SPDX-License-Identifier: MPL-2.0
  */
 #pragma once
 
 #import <Foundation/Foundation.h>
-#include <stdint.h>
 
 typedef struct {
     NSUInteger x, y, z;
@@ -28,30 +27,26 @@ typedef struct {
     double alpha;
 } MTLClearColor;
 
+typedef struct {
+    double originX, originY, width, height, znear, zfar;
+} MTLViewport;
+
+typedef struct {
+    NSUInteger x, y, width, height;
+} MTLScissorRect;
+
 static inline MTLOrigin MTLOriginMake(NSUInteger x, NSUInteger y, NSUInteger z) {
     MTLOrigin o = { x, y, z };
     return o;
 }
 
-static inline MTLSize MTLSizeMake(NSUInteger width, NSUInteger height, NSUInteger depth) {
-    MTLSize s = { width, height, depth };
+static inline MTLSize MTLSizeMake(NSUInteger w, NSUInteger h, NSUInteger d) {
+    MTLSize s = { w, h, d };
     return s;
 }
 
-static inline MTLRegion MTLRegionMake1D(NSUInteger x, NSUInteger width) {
-    MTLRegion r = { { x, 0, 0 }, { width, 1, 1 } };
-    return r;
-}
-
-static inline MTLRegion MTLRegionMake2D(NSUInteger x, NSUInteger y,
-                                        NSUInteger width, NSUInteger height) {
-    MTLRegion r = { { x, y, 0 }, { width, height, 1 } };
-    return r;
-}
-
-static inline MTLRegion MTLRegionMake3D(NSUInteger x, NSUInteger y, NSUInteger z,
-                                        NSUInteger width, NSUInteger height, NSUInteger depth) {
-    MTLRegion r = { { x, y, z }, { width, height, depth } };
+static inline MTLRegion MTLRegionMake2D(NSUInteger x, NSUInteger y, NSUInteger w, NSUInteger h) {
+    MTLRegion r = { { x, y, 0 }, { w, h, 1 } };
     return r;
 }
 

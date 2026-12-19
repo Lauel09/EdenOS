@@ -93,7 +93,9 @@ IOVirtIOGPU::start(IOService *provider)
     fCurrentModeId    = 1;
     fModeCount        = 0;
     fHasVirgl         = false;
+    fHasContextInit   = false;
     fHasEdid          = false;
+    fNextCtxId        = 1;
     fNumScanouts      = 1;
     fNumCapsets       = 0;
     fEdidLen          = 0;
@@ -124,9 +126,9 @@ IOVirtIOGPU::start(IOService *provider)
         return false;
     }
 
-    // Negotiate VirtIO-GPU features: probe VIRGL (bit 0) and EDID (bit 1)
+    // Negotiate VirtIO-GPU features: probe VIRGL (bit 0), EDID (bit 1), CONTEXT_INIT (bit 4)
     uint32_t offered = fTransport.deviceFeaturesLow();
-    uint32_t wanted  = offered & (VIRTIO_GPU_F_VIRGL | VIRTIO_GPU_F_EDID);
+    uint32_t wanted  = offered & (VIRTIO_GPU_F_VIRGL | VIRTIO_GPU_F_EDID | VIRTIO_GPU_F_CONTEXT_INIT);
     if (!fTransport.negotiateFeatures(wanted)) {
         IOLog("IOVirtIOGPU: feature negotiation failed (offered=0x%x)\n", offered);
         fTransport.detach();
@@ -135,8 +137,9 @@ IOVirtIOGPU::start(IOService *provider)
         fPCIDevice = NULL;
         return false;
     }
-    fHasVirgl = (wanted & VIRTIO_GPU_F_VIRGL) != 0;
-    fHasEdid  = (wanted & VIRTIO_GPU_F_EDID)  != 0;
+    fHasVirgl       = (wanted & VIRTIO_GPU_F_VIRGL) != 0;
+    fHasEdid        = (wanted & VIRTIO_GPU_F_EDID)  != 0;
+    fHasContextInit = (wanted & VIRTIO_GPU_F_CONTEXT_INIT) != 0;
 
     volatile uint8_t *cfg = fTransport.deviceConfig();
     if (cfg) {
@@ -910,6 +913,101 @@ IOVirtIOGPU::moveHardwareCursor(uint32_t x, uint32_t y)
     return ok ? kIOReturnSuccess : kIOReturnIOError;
 }
 
+IOReturn
+IOVirtIOGPU::getCapsetInfo(uint32_t capsetIndex, uint32_t *outId,
+                           uint32_t *outMaxVersion, uint32_t *outMaxSize)
+{
+    if (!fHasVirgl || !fCmdLock || capsetIndex >= fNumCapsets)
+        return kIOReturnUnsupported;
+
+    struct virtio_gpu_get_capset_info req;
+    struct virtio_gpu_resp_capset_info resp;
+    bzero(&req, sizeof(req));
+    bzero(&resp, sizeof(resp));
+    req.hdr.type     = VIRTIO_GPU_CMD_GET_CAPSET_INFO;
+    req.capset_index = capsetIndex;
+
+    IOLockLock(fCmdLock);
+    bool ok = sendControlCmdLocked(&req, sizeof(req), &resp, sizeof(resp));
+    IOLockUnlock(fCmdLock);
+    if (!ok || resp.hdr.type != VIRTIO_GPU_RESP_OK_CAPSET_INFO)
+        return kIOReturnIOError;
+
+    if (outId)         *outId         = resp.capset_id;
+    if (outMaxVersion) *outMaxVersion = resp.capset_max_version;
+    if (outMaxSize)    *outMaxSize    = resp.capset_max_size;
+    return kIOReturnSuccess;
+}
+
+IOReturn
+IOVirtIOGPU::ctxCreate3D(uint32_t ctxId, uint32_t contextInit, uint32_t *outCtxId)
+{
+    if (!fHasVirgl || !fCmdLock)
+        return kIOReturnUnsupported;
+
+    IOLockLock(fCmdLock);
+    uint32_t id = (ctxId != 0) ? ctxId : fNextCtxId++;
+    struct virtio_gpu_ctx_create req;
+    struct virtio_gpu_ctrl_hdr resp;
+    bzero(&req, sizeof(req));
+    bzero(&resp, sizeof(resp));
+    req.hdr.type     = VIRTIO_GPU_CMD_CTX_CREATE;
+    req.hdr.ctx_id   = id;
+    req.context_init = fHasContextInit ? contextInit : 0;
+    strlcpy(req.debug_name, "eden-metal", sizeof(req.debug_name));
+    req.nlen         = (uint32_t)strlen(req.debug_name);
+    bool ok = sendControlCmdLocked(&req, sizeof(req), &resp, sizeof(resp));
+    IOLockUnlock(fCmdLock);
+
+    if (!ok || resp.type != VIRTIO_GPU_RESP_OK_NODATA)
+        return kIOReturnIOError;
+    if (outCtxId) *outCtxId = id;
+    return kIOReturnSuccess;
+}
+
+IOReturn
+IOVirtIOGPU::ctxDestroy3D(uint32_t ctxId)
+{
+    if (!fHasVirgl || !fCmdLock || ctxId == 0)
+        return kIOReturnUnsupported;
+
+    struct virtio_gpu_ctx_destroy req;
+    struct virtio_gpu_ctrl_hdr resp;
+    bzero(&req, sizeof(req));
+    bzero(&resp, sizeof(resp));
+    req.hdr.type   = VIRTIO_GPU_CMD_CTX_DESTROY;
+    req.hdr.ctx_id = ctxId;
+
+    IOLockLock(fCmdLock);
+    bool ok = sendControlCmdLocked(&req, sizeof(req), &resp, sizeof(resp));
+    IOLockUnlock(fCmdLock);
+    return (ok && resp.type == VIRTIO_GPU_RESP_OK_NODATA) ? kIOReturnSuccess : kIOReturnIOError;
+}
+
+IOReturn
+IOVirtIOGPU::submit3D(uint32_t ctxId, const void *cmdData, uint32_t cmdSize)
+{
+    if (!fHasVirgl || !fCmdLock || ctxId == 0 || !cmdData || cmdSize == 0)
+        return kIOReturnUnsupported;
+    if (sizeof(struct virtio_gpu_cmd_submit) + cmdSize + 64 + sizeof(struct virtio_gpu_ctrl_hdr) > 4096)
+        return kIOReturnBadArgument;
+
+    uint8_t packet[3968];
+    struct virtio_gpu_cmd_submit *hdr = (struct virtio_gpu_cmd_submit *)packet;
+    bzero(hdr, sizeof(*hdr));
+    hdr->hdr.type   = VIRTIO_GPU_CMD_SUBMIT_3D;
+    hdr->hdr.ctx_id = ctxId;
+    hdr->size       = cmdSize;
+    memcpy(packet + sizeof(*hdr), cmdData, cmdSize);
+
+    struct virtio_gpu_ctrl_hdr resp;
+    bzero(&resp, sizeof(resp));
+    IOLockLock(fCmdLock);
+    bool ok = sendControlCmdLocked(packet, (uint32_t)(sizeof(*hdr) + cmdSize), &resp, sizeof(resp));
+    IOLockUnlock(fCmdLock);
+    return (ok && resp.type == VIRTIO_GPU_RESP_OK_NODATA) ? kIOReturnSuccess : kIOReturnIOError;
+}
+
 // ============================================================================
 // IOFramebuffer overrides
 // ============================================================================
@@ -1135,6 +1233,42 @@ dispatchGPUSelector(IOVirtIOGPU *gpu, uint32_t selector,
         args->scalarOutput[3] = gpu->numScanouts();
         args->scalarOutputCount = 4;
         return kIOReturnSuccess;
+    }
+    case kVirtIOGPUSelectorGetCapsetInfo: {
+        if (args->scalarInputCount < 1 || args->scalarOutputCount < 3)
+            return kIOReturnBadArgument;
+        uint32_t cid = 0, maxVer = 0, maxSz = 0;
+        IOReturn kr = gpu->getCapsetInfo((uint32_t)args->scalarInput[0], &cid, &maxVer, &maxSz);
+        if (kr == kIOReturnSuccess) {
+            args->scalarOutput[0] = cid;
+            args->scalarOutput[1] = maxVer;
+            args->scalarOutput[2] = maxSz;
+            args->scalarOutputCount = 3;
+        }
+        return kr;
+    }
+    case kVirtIOGPUSelectorCtxCreate3D: {
+        uint32_t reqId   = (args->scalarInputCount >= 1) ? (uint32_t)args->scalarInput[0] : 0;
+        uint32_t ctxInit = (args->scalarInputCount >= 2) ? (uint32_t)args->scalarInput[1] : 0;
+        uint32_t outId   = 0;
+        IOReturn kr = gpu->ctxCreate3D(reqId, ctxInit, &outId);
+        if (kr == kIOReturnSuccess && args->scalarOutputCount >= 1) {
+            args->scalarOutput[0] = outId;
+            args->scalarOutputCount = 1;
+        }
+        return kr;
+    }
+    case kVirtIOGPUSelectorCtxDestroy3D: {
+        if (args->scalarInputCount < 1)
+            return kIOReturnBadArgument;
+        return gpu->ctxDestroy3D((uint32_t)args->scalarInput[0]);
+    }
+    case kVirtIOGPUSelectorSubmit3D: {
+        if (args->scalarInputCount < 1 || !args->structureInput || args->structureInputSize == 0)
+            return kIOReturnBadArgument;
+        return gpu->submit3D((uint32_t)args->scalarInput[0],
+                             args->structureInput,
+                             (uint32_t)args->structureInputSize);
     }
     default:
         return kIOReturnUnsupported;

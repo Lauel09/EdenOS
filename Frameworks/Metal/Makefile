@@ -18,13 +18,15 @@ HEADERS = \
 	MTLRenderPass.h \
 	MTLCommandBuffer.h \
 	MTLCommandQueue.h \
-	MTLDevice.h
+	MTLDevice.h \
+	CAMetalLayer.h
 
 RESOURCES = Info.plist
 
-CFLAGS += -I${.CURDIR:H} -F${.OBJDIR} -fblocks -Wno-deprecated-declarations
-LDFLAGS += -F${SYSROOT_DIR}/System/Library/Frameworks \
-	-framework Foundation -framework CoreFoundation -framework IOKit -lobjc -lSystem
+CFLAGS += -I${.CURDIR:H} -I${SYSROOT_DIR}/usr/include -F${.OBJDIR} -fblocks -Wno-deprecated-declarations
+LDFLAGS += -F${SYSROOT_DIR}/System/Library/Frameworks -L${SYSROOT_DIR}/usr/lib \
+	-leden_vkmetal -framework Foundation -framework CoreFoundation \
+	-framework IOSurface -framework QuartzCore -framework IOKit -lobjc -lSystem
 
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 CFLAGS += --target=aarch64-apple-darwin19

@@ -1,5 +1,5 @@
 /*
- * MetalKit.m - EdenOS MetalKit.framework implementation
+ * MetalKit.m - EdenOS MetalKit.framework backed by CAMetalLayer + IOSurface
  *
  * SPDX-License-Identifier: MPL-2.0
  */
@@ -9,25 +9,6 @@
 MTKTextureLoaderOption const MTKTextureLoaderOptionAllocateMipmaps = @"MTKTextureLoaderOptionAllocateMipmaps";
 MTKTextureLoaderOption const MTKTextureLoaderOptionGenerateMipmaps = @"MTKTextureLoaderOptionGenerateMipmaps";
 MTKTextureLoaderOption const MTKTextureLoaderOptionSRGB            = @"MTKTextureLoaderOptionSRGB";
-
-@interface EDNMTKDrawable : NSObject <MTLDrawable> {
-    id<MTLTexture> _texture;
-}
-@property (readonly) id<MTLTexture> texture;
-- (instancetype)initWithTexture:(id<MTLTexture>)texture;
-@end
-
-@implementation EDNMTKDrawable
-@synthesize texture = _texture;
-- (instancetype)initWithTexture:(id<MTLTexture>)texture {
-    self = [super init];
-    if (self) _texture = [texture retain];
-    return self;
-}
-- (void)dealloc { [_texture release]; [super dealloc]; }
-- (void)present {}
-- (void)presentAtTime:(CFTimeInterval)t { (void)t; }
-@end
 
 @implementation MTKView {
     id<MTKViewDelegate> _delegate;
@@ -42,8 +23,8 @@ MTKTextureLoaderOption const MTKTextureLoaderOptionSRGB            = @"MTKTextur
     BOOL                _paused;
     BOOL                _enableSetNeedsDisplay;
     BOOL                _framebufferOnly;
-    id<MTLTexture>      _colorTexture;
-    EDNMTKDrawable     *_drawable;
+    CAMetalLayer       *_metalLayer;
+    id<CAMetalDrawable> _currentDrawable;
 }
 
 @synthesize delegate = _delegate, device = _device, frame = _frame,
@@ -67,7 +48,12 @@ MTKTextureLoaderOption const MTKTextureLoaderOptionSRGB            = @"MTKTextur
     _preferredFramesPerSecond = 60;
     _paused                   = NO;
     _enableSetNeedsDisplay    = NO;
-    _framebufferOnly          = YES;
+    _framebufferOnly          = NO;
+    _metalLayer               = [[CAMetalLayer alloc] init];
+    _metalLayer.device        = _device;
+    _metalLayer.pixelFormat   = _colorPixelFormat;
+    _metalLayer.drawableSize  = _drawableSize;
+    _metalLayer.framebufferOnly = NO;
     return self;
 }
 
@@ -76,45 +62,43 @@ MTKTextureLoaderOption const MTKTextureLoaderOptionSRGB            = @"MTKTextur
 }
 
 - (void)dealloc {
-    [_drawable release];
-    [_colorTexture release];
+    [_currentDrawable release];
+    [_metalLayer release];
     [_device release];
     [super dealloc];
+}
+
+- (CAMetalLayer *)metalLayer {
+    return _metalLayer;
 }
 
 - (void)_ensureDrawable {
     NSUInteger w = _drawableSize.width  > 0 ? (NSUInteger)_drawableSize.width  : 1;
     NSUInteger h = _drawableSize.height > 0 ? (NSUInteger)_drawableSize.height : 1;
-    if (!_colorTexture || _colorTexture.width != w || _colorTexture.height != h ||
-        _colorTexture.pixelFormat != _colorPixelFormat) {
-        [_drawable release];
-        [_colorTexture release];
-        _drawable = nil;
-        _colorTexture = nil;
-        if (_device) {
-            MTLTextureDescriptor *desc =
-                [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_colorPixelFormat
-                                                                   width:w
-                                                                  height:h
-                                                               mipmapped:NO];
-            desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-            _colorTexture = [_device newTextureWithDescriptor:desc];
-            if (_colorTexture)
-                _drawable = [[EDNMTKDrawable alloc] initWithTexture:_colorTexture];
-        }
+    _metalLayer.device = _device;
+    _metalLayer.pixelFormat = _colorPixelFormat;
+    _metalLayer.drawableSize = CGSizeMake((CGFloat)w, (CGFloat)h);
+    _metalLayer.framebufferOnly = _framebufferOnly;
+
+    if (!_currentDrawable ||
+        _currentDrawable.texture.width != w ||
+        _currentDrawable.texture.height != h ||
+        _currentDrawable.texture.pixelFormat != _colorPixelFormat) {
+        [_currentDrawable release];
+        _currentDrawable = [[_metalLayer nextDrawable] retain];
     }
 }
 
 - (id<MTLDrawable>)currentDrawable {
     [self _ensureDrawable];
-    return _drawable;
+    return _currentDrawable;
 }
 
 - (MTLRenderPassDescriptor *)currentRenderPassDescriptor {
     [self _ensureDrawable];
-    if (!_colorTexture) return nil;
+    if (!_currentDrawable || !_currentDrawable.texture) return nil;
     MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
-    rpd.colorAttachments[0].texture     = _colorTexture;
+    rpd.colorAttachments[0].texture     = _currentDrawable.texture;
     rpd.colorAttachments[0].loadAction  = MTLLoadActionClear;
     rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
     rpd.colorAttachments[0].clearColor  = _clearColor;
@@ -128,10 +112,8 @@ MTKTextureLoaderOption const MTKTextureLoaderOptionSRGB            = @"MTKTextur
 }
 
 - (void)releaseDrawables {
-    [_drawable release];
-    [_colorTexture release];
-    _drawable = nil;
-    _colorTexture = nil;
+    [_currentDrawable release];
+    _currentDrawable = nil;
 }
 @end
 

@@ -1,23 +1,25 @@
 /*
- * MTLTexture.h - Metal texture descriptor and texture protocol
+ * MTLTexture.h - Metal Texture protocol & descriptor (with IOSurface backing)
  *
  * SPDX-License-Identifier: MPL-2.0
  */
 #pragma once
 
-#import <Metal/MTLResource.h>
+#import <Foundation/Foundation.h>
+#import <IOSurface/IOSurfaceRef.h>
 #import <Metal/MTLPixelFormat.h>
+#import <Metal/MTLResource.h>
 #import <Metal/MTLTypes.h>
 
 typedef NS_ENUM(NSUInteger, MTLTextureType) {
-    MTLTextureType1D                 = 0,
-    MTLTextureType1DArray            = 1,
-    MTLTextureType2D                 = 2,
-    MTLTextureType2DArray            = 3,
-    MTLTextureType2DMultisample      = 4,
-    MTLTextureTypeCube               = 5,
-    MTLTextureTypeCubeArray          = 6,
-    MTLTextureType3D                 = 7,
+    MTLTextureType1D = 0,
+    MTLTextureType1DArray = 1,
+    MTLTextureType2D = 2,
+    MTLTextureType2DArray = 3,
+    MTLTextureType2DMultisample = 4,
+    MTLTextureTypeCube = 5,
+    MTLTextureTypeCubeArray = 6,
+    MTLTextureType3D = 7,
 };
 
 typedef NS_OPTIONS(NSUInteger, MTLTextureUsage) {
@@ -29,17 +31,16 @@ typedef NS_OPTIONS(NSUInteger, MTLTextureUsage) {
 };
 
 @interface MTLTextureDescriptor : NSObject <NSCopying>
-@property (nonatomic) MTLTextureType  textureType;
-@property (nonatomic) MTLPixelFormat  pixelFormat;
-@property (nonatomic) NSUInteger      width;
-@property (nonatomic) NSUInteger      height;
-@property (nonatomic) NSUInteger      depth;
-@property (nonatomic) NSUInteger      mipmapLevelCount;
-@property (nonatomic) NSUInteger      sampleCount;
-@property (nonatomic) NSUInteger      arrayLength;
+@property (nonatomic) MTLTextureType textureType;
+@property (nonatomic) MTLPixelFormat pixelFormat;
+@property (nonatomic) NSUInteger width;
+@property (nonatomic) NSUInteger height;
+@property (nonatomic) NSUInteger depth;
+@property (nonatomic) NSUInteger mipmapLevelCount;
+@property (nonatomic) NSUInteger sampleCount;
+@property (nonatomic) NSUInteger arrayLength;
 @property (nonatomic) MTLResourceOptions resourceOptions;
-@property (nonatomic) MTLCPUCacheMode cpuCacheMode;
-@property (nonatomic) MTLStorageMode  storageMode;
+@property (nonatomic) MTLStorageMode storageMode;
 @property (nonatomic) MTLTextureUsage usage;
 
 + (MTLTextureDescriptor *)texture2DDescriptorWithPixelFormat:(MTLPixelFormat)pixelFormat
@@ -55,28 +56,15 @@ typedef NS_OPTIONS(NSUInteger, MTLTextureUsage) {
 @property (readonly) NSUInteger height;
 @property (readonly) NSUInteger depth;
 @property (readonly) NSUInteger mipmapLevelCount;
-@property (readonly) NSUInteger sampleCount;
 @property (readonly) NSUInteger arrayLength;
 @property (readonly) MTLTextureUsage usage;
-
-- (void)getBytes:(void *)pixelBytes
-     bytesPerRow:(NSUInteger)bytesPerRow
-   bytesPerImage:(NSUInteger)bytesPerImage
-      fromRegion:(MTLRegion)region
-     mipmapLevel:(NSUInteger)level
-           slice:(NSUInteger)slice;
+@property (readonly, nullable) IOSurfaceRef iosurface;
+@property (readonly) NSUInteger iosurfacePlane;
 
 - (void)getBytes:(void *)pixelBytes
      bytesPerRow:(NSUInteger)bytesPerRow
       fromRegion:(MTLRegion)region
      mipmapLevel:(NSUInteger)level;
-
-- (void)replaceRegion:(MTLRegion)region
-          mipmapLevel:(NSUInteger)level
-                slice:(NSUInteger)slice
-            withBytes:(const void *)pixelBytes
-          bytesPerRow:(NSUInteger)bytesPerRow
-        bytesPerImage:(NSUInteger)bytesPerImage;
 
 - (void)replaceRegion:(MTLRegion)region
           mipmapLevel:(NSUInteger)level

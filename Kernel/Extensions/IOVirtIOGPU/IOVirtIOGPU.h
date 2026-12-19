@@ -67,6 +67,11 @@ public:
     IOReturn updateHardwareCursor(uint32_t x, uint32_t y,
                                   uint32_t hotX, uint32_t hotY, bool visible);
     IOReturn moveHardwareCursor(uint32_t x, uint32_t y);
+    IOReturn getCapsetInfo(uint32_t capsetIndex, uint32_t *outId,
+                           uint32_t *outMaxVersion, uint32_t *outMaxSize);
+    IOReturn ctxCreate3D(uint32_t ctxId, uint32_t contextInit, uint32_t *outCtxId);
+    IOReturn ctxDestroy3D(uint32_t ctxId);
+    IOReturn submit3D(uint32_t ctxId, const void *cmdData, uint32_t cmdSize);
 
     uint32_t currentWidth() const { return fWidth; }
     uint32_t currentHeight() const { return fHeight; }
@@ -124,7 +129,9 @@ private:
     uint32_t                  fModeCount;
 
     bool                      fHasVirgl;
+    bool                      fHasContextInit;
     bool                      fHasEdid;
+    uint32_t                  fNextCtxId;
     uint32_t                  fNumScanouts;
     uint32_t                  fNumCapsets;
     uint32_t                  fEdidLen;
