@@ -211,4 +211,6 @@ CUI_EXTERN
 
 NS_ASSUME_NONNULL_END
 
+#import "CoreUISymbols.h"
+
 #endif /* EDEN_COREUI_H */
