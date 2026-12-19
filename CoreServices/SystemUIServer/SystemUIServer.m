@@ -1,19 +1,23 @@
 /* SPDX-License-Identifier: MPL-2.0
  * CoreServices/SystemUIServer/SystemUIServer.m -- EdenOS /System/Library/CoreServices/SystemUIServer
  *
- * Hosts the right-side 26px top menu bar extras:
- *  - Live HH:MM clock
- *  - Network / Wi-Fi status indicator (SystemConfiguration + CoreWLAN)
- *  - Audio volume & mute indicator (CoreAudio)
- *  - NSStatusBar / NSStatusItem Mach IPC host (com.apple.systemuiserver)
- *    so unmodified third-party macOS Cocoa apps can add, update, remove,
- *    and receive clicks on menu bar status items.
+ * Polished 24pt top menu bar & SystemUIServer host:
+ *  - Live Light / Dark theme awareness (AppleInterfaceStyle + AppleInterfaceThemeChangedNotification)
+ *  - Crisp antialiased typography with zero clipped descenders & 1px specular separator
+ *  - Interactive right-side status items & floating popovers wired to live P7-T7 backends:
+ *      * Sound (CoreAudio HAL volume/mute + AudioObjectAddPropertyListener live sync)
+ *      * Network / Wi-Fi (getifaddrs + SystemConfiguration DNS + CoreWLAN)
+ *      * Appearance Quick-Toggle (Light <-> Dark + NSGlobalDomain + SkyLightServer sync)
+ *      * Clock & Date (DDD HH:MM minute-boundary updates + Date/TZ popover)
+ *  - Cross-process NSStatusBar / NSStatusItem Mach IPC host (com.apple.systemuiserver)
+ *    with optional IOSurfaceID icon blitting and MACH_NOTIFY_DEAD_NAME auto-reaping.
  */
 #import <Foundation/Foundation.h>
 #import <CoreWLAN/CoreWLAN.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdint.h>
 #include <unistd.h>
 #include <time.h>
@@ -22,7 +26,10 @@
 #include <pthread.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <mach/mach.h>
+#include <mach/notify.h>
 #include <servers/bootstrap.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOSurface/IOSurface.h>
@@ -32,13 +39,24 @@
 #include <IOKit/hid/IOHIDEventSystemClientPrivate.h>
 #include <IOKit/hidsystem/IOHIDEventSystemClient.h>
 #include <SystemConfiguration/SCNetworkReachability.h>
+#include <SystemConfiguration/SCDynamicStore.h>
 #include <CoreAudio/CoreAudio.h>
 #include "SkyLight/SkyLight.h"
 #include "../SkyLightServer/CARenderProto.h"
 #include "StatusBarIPC.h"
 
-#define SUI_STRIP_W 420
-#define SUI_STRIP_H CA_MENUBAR_HEIGHT
+extern int SLSSetAppearanceMode(CGSConnectionID cid, int darkMode);
+
+#define SUI_STRIP_W  540
+#define SUI_STRIP_H  CA_MENUBAR_HEIGHT
+#define SUI_POP_W    268
+#define SUI_POP_H    196
+#define SUI_MAX_SCAN 4
+
+typedef struct sui_wifi_scan_entry {
+    char ssid[48];
+    int  rssi;
+} sui_wifi_scan_entry_t;
 
 typedef struct sui_client_item {
     int         used;
@@ -47,6 +65,7 @@ typedef struct sui_client_item {
     mach_port_t callback_port;
     float       length;
     uint32_t    visible;
+    uint32_t    icon_surface_id;
     char        title[SUI_TITLE_MAX];
     int32_t     local_x; /* left edge inside strip */
     int32_t     local_w;
@@ -58,30 +77,66 @@ static uint32_t g_next_item_id = 1;
 static volatile sig_atomic_t g_stop = 0;
 
 static mach_port_t g_carender = MACH_PORT_NULL;
+static mach_port_t g_dead_port = MACH_PORT_NULL;
 static CGSConnectionID g_cid = 0;
 static CGSWindowID g_wid = 0;
 static IOSurfaceRef g_surf = NULL;
+
+static CGSWindowID g_pop_wid = 0;
+static IOSurfaceRef g_pop_surf = NULL;
+static uint32_t g_active_popover = SUI_POPOVER_NONE;
+static int g_pop_x = 0, g_pop_y = SUI_STRIP_H + 4;
+
 static int g_disp_w = (int)CA_DEFAULT_DISP_WIDTH;
 static int g_disp_h = (int)CA_DEFAULT_DISP_HEIGHT;
 static int g_strip_x = (int)CA_DEFAULT_DISP_WIDTH - SUI_STRIP_W;
+
 static int g_cur_x = 0, g_cur_y = 0;
 static uint32_t g_prev_btn = 0;
 static uint64_t g_btn_senders[4];
 static uint32_t g_btn_masks[4];
 static int g_btn_sender_count = 0;
-static int g_vol_x = 0, g_vol_w = 0;
-static int g_wifi_x = 0, g_wifi_w = 0;
-static int g_hover_item_id = 0;
 
-static char g_clock_str[16] = "00:00";
+/* Built-in item hit rects (local to strip) */
+static int g_clock_x = 0, g_clock_w = 0;
+static int g_theme_x = 0, g_theme_w = 0;
+static int g_wifi_x  = 0, g_wifi_w  = 0;
+static int g_vol_x   = 0, g_vol_w   = 0;
+static int g_hover_item_id = 0;
+static int g_hover_builtin = 0; /* 0=none, 1..4 = SUI_POPOVER_* */
+
+/* Live system state */
+static int g_dark_mode = 0;
+static char g_clock_str[24] = "Sat 00:00";
+static char g_date_str[48]  = "Saturday, January 1, 2026";
+static char g_tz_str[32]    = "UTC";
 static int g_wifi_up = 0;
 static int g_net_up = 0;
+static int g_wifi_rssi = 0;
+static char g_wifi_ssid[48] = "";
+static char g_ipv4_str[32]  = "Not Connected";
+static char g_if_name[16]   = "en0";
+static char g_dns_str[64]   = "None";
+static sui_wifi_scan_entry_t g_wifi_scans[SUI_MAX_SCAN];
+static int g_wifi_scan_count = 0;
+
+static AudioDeviceID g_audio_dev = kAudioObjectUnknown;
 static int g_audio_muted = 0;
 static float g_audio_vol = 0.75f;
 
+static uint32_t g_dead_reap_count = 0;
+static uint32_t g_theme_change_count = 0;
+static uint32_t g_audio_callback_count = 0;
+
 static void on_sig(int sig) { (void)sig; g_stop = 1; }
 
-/* ---- Minimal 5x7 font & drawing ---- */
+/* Forward declarations */
+static void sui_render_locked(void);
+static void sui_render_popover_locked(void);
+static void sui_close_popover_locked(void);
+static void sui_open_popover_locked(uint32_t kind);
+
+/* ---- Clean 5x7 glyph bitmap with descender awareness + AA rendering ---- */
 static const uint8_t kFont[96][7] = {
     {0x00,0x00,0x00,0x00,0x00,0x00,0x00},{0x04,0x04,0x04,0x04,0x04,0x00,0x04},
     {0x0A,0x0A,0x00,0x00,0x00,0x00,0x00},{0x0A,0x1F,0x0A,0x0A,0x1F,0x0A,0x00},
@@ -131,19 +186,26 @@ static const uint8_t kFont[96][7] = {
     {0x00,0x00,0x1F,0x02,0x04,0x08,0x1F},
 };
 
-static inline void put_px(uint8_t *base, size_t bpr, int w, int h,
-                          int x, int y, uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+static inline void sui_put_px(uint8_t *base, size_t bpr, int W, int H,
+                              int x, int y, uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
-    if (x < 0 || y < 0 || x >= w || y >= h) return;
-    uint32_t *row = (uint32_t *)(base + (size_t)y * bpr);
+    if (x < 0 || y < 0 || x >= W || y >= H || a == 0) return;
+    uint32_t *dst = (uint32_t *)(base + (size_t)y * bpr) + x;
     if (a == 255) {
-        row[x] = (255u << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
-    } else if (a > 0) {
-        uint32_t dst = row[x];
-        uint32_t dr = (dst >> 16) & 0xFF, dg = (dst >> 8) & 0xFF, db = dst & 0xFF, da = (dst >> 24) & 0xFF;
-        uint32_t ia = 255u - a;
-        row[x] = ((a + (da * ia) / 255u) << 24) | (((r * a + dr * ia) / 255u) << 16) |
-                 (((g * a + dg * ia) / 255u) << 8) | ((b * a + db * ia) / 255u);
+        *dst = (255u << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
+    } else {
+        uint32_t d = *dst;
+        uint32_t da = (d >> 24) & 0xffu;
+        if (da == 0) {
+            *dst = ((uint32_t)a << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
+        } else {
+            uint32_t inv = 255u - a;
+            uint32_t or_ = ((uint32_t)r * a + ((d >> 16) & 0xffu) * inv) / 255u;
+            uint32_t og  = ((uint32_t)g * a + ((d >> 8) & 0xffu) * inv) / 255u;
+            uint32_t ob  = ((uint32_t)b * a + (d & 0xffu) * inv) / 255u;
+            uint32_t oa  = a + (da * inv) / 255u;
+            *dst = (oa << 24) | (or_ << 16) | (og << 8) | ob;
+        }
     }
 }
 
@@ -153,12 +215,65 @@ static void fill_rect(uint8_t *base, size_t bpr, int w, int h,
 {
     for (int y = ry; y < ry + rh; y++)
         for (int x = rx; x < rx + rw; x++)
-            put_px(base, bpr, w, h, x, y, r, g, b, a);
+            sui_put_px(base, bpr, w, h, x, y, r, g, b, a);
 }
 
-static void draw_text(uint8_t *base, size_t bpr, int w, int h,
-                      int x, int y, const char *s,
-                      uint8_t r, uint8_t g, uint8_t b)
+static void fill_rounded_rect(uint8_t *base, size_t bpr, int w, int h,
+                              int rx, int ry, int rw, int rh, int rad,
+                              uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+{
+    if (rw <= 0 || rh <= 0) return;
+    if (rad < 0) rad = 0;
+    if (rad * 2 > rw) rad = rw / 2;
+    if (rad * 2 > rh) rad = rh / 2;
+    for (int y = 0; y < rh; y++) {
+        for (int x = 0; x < rw; x++) {
+            float dx = 0.0f, dy = 0.0f;
+            if (x < rad) dx = (float)(rad - x);
+            else if (x >= rw - rad) dx = (float)(x - (rw - rad - 1));
+            if (y < rad) dy = (float)(rad - y);
+            else if (y >= rh - rad) dy = (float)(y - (rh - rad - 1));
+            if (dx > 0.0f && dy > 0.0f) {
+                float d = sqrtf(dx * dx + dy * dy);
+                if (d > (float)rad + 0.5f) continue;
+                uint8_t pa = a;
+                if (d > (float)rad - 0.5f) {
+                    float f = ((float)rad + 0.5f - d);
+                    if (f < 0.0f) f = 0.0f;
+                    if (f > 1.0f) f = 1.0f;
+                    pa = (uint8_t)((float)a * f);
+                }
+                sui_put_px(base, bpr, w, h, rx + x, ry + y, r, g, b, pa);
+            } else {
+                sui_put_px(base, bpr, w, h, rx + x, ry + y, r, g, b, a);
+            }
+        }
+    }
+}
+
+static void stroke_rounded_rect(uint8_t *base, size_t bpr, int w, int h,
+                                int rx, int ry, int rw, int rh, int rad,
+                                uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+{
+    for (int x = rx + rad; x < rx + rw - rad; x++) {
+        sui_put_px(base, bpr, w, h, x, ry, r, g, b, a);
+        sui_put_px(base, bpr, w, h, x, ry + rh - 1, r, g, b, a);
+    }
+    for (int y = ry + rad; y < ry + rh - rad; y++) {
+        sui_put_px(base, bpr, w, h, rx, y, r, g, b, a);
+        sui_put_px(base, bpr, w, h, rx + rw - 1, y, r, g, b, a);
+    }
+}
+
+static int sui_has_descender(unsigned char ch)
+{
+    return (ch == 'g' || ch == 'j' || ch == 'p' || ch == 'q' || ch == 'y' || ch == ',');
+}
+
+/* Antialiased text renderer with clean descender offset (zero clipping in 26px bar) */
+static void draw_text_aa(uint8_t *base, size_t bpr, int w, int h,
+                         int x, int y, const char *s,
+                         uint8_t r, uint8_t g, uint8_t b, int bold)
 {
     if (!s) return;
     int cx = x;
@@ -166,60 +281,242 @@ static void draw_text(uint8_t *base, size_t bpr, int w, int h,
         unsigned char ch = *p;
         if (ch < 32 || ch > 122) ch = '?';
         const uint8_t *rows = kFont[ch - 32];
+        int dy_off = sui_has_descender(ch) ? 2 : 0;
         for (int row = 0; row < 7; row++) {
             for (int col = 0; col < 5; col++) {
-                if (rows[row] & (1u << (4 - col)))
-                    put_px(base, bpr, w, h, cx + col, y + row, r, g, b, 255);
+                if (rows[row] & (1u << (4 - col))) {
+                    int px = cx + col;
+                    int py = y + row + dy_off;
+                    sui_put_px(base, bpr, w, h, px, py, r, g, b, 255);
+                    if (bold)
+                        sui_put_px(base, bpr, w, h, px + 1, py, r, g, b, 196);
+                    /* Soft subpixel edge AA on empty neighbors */
+                    if (col + 1 < 5 && !(rows[row] & (1u << (4 - (col + 1)))))
+                        sui_put_px(base, bpr, w, h, px + 1, py, r, g, b, bold ? 68 : 42);
+                    if (row + 1 < 7 && !(rows[row + 1] & (1u << (4 - col))))
+                        sui_put_px(base, bpr, w, h, px, py + 1, r, g, b, 36);
+                }
             }
         }
         cx += 6;
     }
 }
 
-/* ---- System Status Readers (Clock, CoreWLAN/SystemConfiguration, CoreAudio) ---- */
-
-static void sui_refresh_system_status(void)
+static int text_width_px(const char *s)
 {
-    /* 1. Clock */
-    time_t now = time(NULL);
-    struct tm tm_now;
-    char cbuf[16];
-    if (localtime_r(&now, &tm_now) != NULL)
-        snprintf(cbuf, sizeof(cbuf), "%02d:%02d", tm_now.tm_hour, tm_now.tm_min);
-    else
-        snprintf(cbuf, sizeof(cbuf), "00:00");
+    return s ? (int)strlen(s) * 6 : 0;
+}
 
-    /* 2. Network / Wi-Fi (CoreWLAN + SystemConfiguration + ifaddrs) */
-    int wifi = 0, net = 0;
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    CWWiFiClient *wc = [CWWiFiClient sharedWiFiClient];
-    CWInterface *iface = wc ? [wc interface] : nil;
-    if (iface != nil && [iface powerOn])
-        wifi = 1;
-    [pool release];
+/* ---- Appearance / Theme (AppleInterfaceStyle + Distributed Notification) ---- */
 
-    SCNetworkReachabilityRef reach = SCNetworkReachabilityCreateWithName(NULL, "localhost");
-    if (reach != NULL) {
-        SCNetworkReachabilityFlags flags = 0;
-        if (SCNetworkReachabilityGetFlags(reach, &flags) && (flags & kSCNetworkReachabilityFlagsReachable))
-            net = 1;
-        CFRelease(reach);
+static int sui_read_dark_mode_pref(void)
+{
+    int dark = 0;
+    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
+    CFPropertyListRef val = CFPreferencesCopyAppValue(
+        CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication);
+    if (!val) {
+        CFPreferencesAppSynchronize(CFSTR("NSGlobalDomain"));
+        val = CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"), CFSTR("NSGlobalDomain"));
     }
-    struct ifaddrs *ifap = NULL;
-    if (getifaddrs(&ifap) == 0 && ifap != NULL) {
-        for (struct ifaddrs *ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
-            if (ifa->ifa_name && strncmp(ifa->ifa_name, "en", 2) == 0 &&
-                (ifa->ifa_flags & IFF_UP) && (ifa->ifa_flags & IFF_RUNNING)) {
-                net = 1;
-                break;
+    if (val) {
+        if (CFGetTypeID(val) == CFStringGetTypeID()) {
+            char buf[32] = "";
+            if (CFStringGetCString((CFStringRef)val, buf, sizeof(buf), kCFStringEncodingUTF8)) {
+                if (strcasecmp(buf, "Dark") == 0)
+                    dark = 1;
             }
         }
-        freeifaddrs(ifap);
+        CFRelease(val);
     }
+    return dark;
+}
 
-    /* 3. Audio Volume (CoreAudio) */
-    int muted = 0;
+static void sui_apply_appearance_toggle(int new_dark)
+{
+    new_dark = new_dark ? 1 : 0;
+    CFTypeRef val = new_dark ? (CFTypeRef)CFSTR("Dark") : NULL;
+    CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), val,
+                          kCFPreferencesAnyApplication,
+                          kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication,
+                             kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+
+    pthread_mutex_lock(&g_lock);
+    int changed = (g_dark_mode != new_dark);
+    g_dark_mode = new_dark;
+    if (changed) g_theme_change_count++;
+    sui_render_locked();
+    if (g_active_popover != SUI_POPOVER_NONE)
+        sui_render_popover_locked();
+    pthread_mutex_unlock(&g_lock);
+
+    if (g_cid != 0)
+        (void)SLSSetAppearanceMode(g_cid, new_dark);
+
+    CFNotificationCenterRef dist = CFNotificationCenterGetDistributedCenter();
+    if (dist != NULL) {
+        CFNotificationCenterPostNotification(
+            dist, CFSTR("AppleInterfaceThemeChangedNotification"),
+            NULL, NULL, true);
+    }
+    fprintf(stderr, "SYSTEMUISERVER: appearance switched to %s\n",
+            new_dark ? "Dark" : "Light");
+}
+
+static void sui_theme_changed_cb(CFNotificationCenterRef center,
+                                 void *observer,
+                                 CFNotificationName name,
+                                 const void *object,
+                                 CFDictionaryRef userInfo)
+{
+    (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
+    int dark = sui_read_dark_mode_pref();
+    pthread_mutex_lock(&g_lock);
+    int changed = (g_dark_mode != dark);
+    g_dark_mode = dark;
+    g_theme_change_count++;
+    sui_render_locked();
+    if (g_active_popover != SUI_POPOVER_NONE)
+        sui_render_popover_locked();
+    pthread_mutex_unlock(&g_lock);
+    if (changed && g_cid != 0)
+        (void)SLSSetAppearanceMode(g_cid, dark);
+    fprintf(stderr, "SYSTEMUISERVER: observed AppleInterfaceThemeChangedNotification dark=%d\n", dark);
+}
+
+/* ---- CoreAudio HAL Live Mixer & Property Listener ---- */
+
+static void sui_read_audio_state(AudioDeviceID dev, float *out_vol, int *out_muted)
+{
     float vol = 0.75f;
+    int muted = 0;
+    if (dev == kAudioObjectUnknown) {
+        UInt32 sz = sizeof(dev);
+        AudioObjectPropertyAddress addr = {
+            kAudioHardwarePropertyDefaultOutputDevice,
+            kAudioObjectPropertyScopeGlobal,
+            kAudioObjectPropertyElementMain
+        };
+        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev) != noErr)
+            dev = kAudioObjectUnknown;
+    }
+    if (dev != kAudioObjectUnknown) {
+        Float32 v = 0.75f;
+        UInt32 sz = sizeof(v);
+        AudioObjectPropertyAddress vaddr = {
+            kAudioDevicePropertyVolumeScalar,
+            kAudioObjectPropertyScopeOutput,
+            kAudioObjectPropertyElementMain
+        };
+        if (AudioObjectGetPropertyData(dev, &vaddr, 0, NULL, &sz, &v) == noErr)
+            vol = v;
+        UInt32 m = 0;
+        sz = sizeof(m);
+        AudioObjectPropertyAddress maddr = {
+            kAudioDevicePropertyMute,
+            kAudioObjectPropertyScopeOutput,
+            kAudioObjectPropertyElementMain
+        };
+        if (AudioObjectGetPropertyData(dev, &maddr, 0, NULL, &sz, &m) == noErr)
+            muted = (m != 0) ? 1 : 0;
+    }
+    if (out_vol) *out_vol = vol;
+    if (out_muted) *out_muted = muted;
+}
+
+static int sui_set_hal_volume(float vol)
+{
+    if (vol < 0.0f) vol = 0.0f;
+    if (vol > 1.0f) vol = 1.0f;
+    AudioDeviceID dev = g_audio_dev;
+    if (dev == kAudioObjectUnknown) {
+        UInt32 sz = sizeof(dev);
+        AudioObjectPropertyAddress addr = {
+            kAudioHardwarePropertyDefaultOutputDevice,
+            kAudioObjectPropertyScopeGlobal,
+            kAudioObjectPropertyElementMain
+        };
+        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev) != noErr)
+            return -1;
+        g_audio_dev = dev;
+    }
+    Float32 v = vol;
+    AudioObjectPropertyAddress vaddr = {
+        kAudioDevicePropertyVolumeScalar,
+        kAudioObjectPropertyScopeOutput,
+        kAudioObjectPropertyElementMain
+    };
+    OSStatus st = AudioObjectSetPropertyData(dev, &vaddr, 0, NULL, sizeof(v), &v);
+    if (st == noErr) {
+        pthread_mutex_lock(&g_lock);
+        g_audio_vol = v;
+        sui_render_locked();
+        if (g_active_popover == SUI_POPOVER_SOUND)
+            sui_render_popover_locked();
+        pthread_mutex_unlock(&g_lock);
+        return 0;
+    }
+    return -1;
+}
+
+static int sui_set_hal_mute(int muted)
+{
+    AudioDeviceID dev = g_audio_dev;
+    if (dev == kAudioObjectUnknown) {
+        UInt32 sz = sizeof(dev);
+        AudioObjectPropertyAddress addr = {
+            kAudioHardwarePropertyDefaultOutputDevice,
+            kAudioObjectPropertyScopeGlobal,
+            kAudioObjectPropertyElementMain
+        };
+        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev) != noErr)
+            return -1;
+        g_audio_dev = dev;
+    }
+    UInt32 m = muted ? 1u : 0u;
+    AudioObjectPropertyAddress maddr = {
+        kAudioDevicePropertyMute,
+        kAudioObjectPropertyScopeOutput,
+        kAudioObjectPropertyElementMain
+    };
+    OSStatus st = AudioObjectSetPropertyData(dev, &maddr, 0, NULL, sizeof(m), &m);
+    if (st == noErr) {
+        pthread_mutex_lock(&g_lock);
+        g_audio_muted = (m != 0) ? 1 : 0;
+        sui_render_locked();
+        if (g_active_popover == SUI_POPOVER_SOUND)
+            sui_render_popover_locked();
+        pthread_mutex_unlock(&g_lock);
+        return 0;
+    }
+    return -1;
+}
+
+static OSStatus sui_audio_prop_listener(AudioObjectID inObjectID,
+                                        UInt32 inNumberAddresses,
+                                        const AudioObjectPropertyAddress inAddresses[],
+                                        void *inClientData)
+{
+    (void)inNumberAddresses; (void)inAddresses; (void)inClientData;
+    float vol = 0.75f;
+    int muted = 0;
+    sui_read_audio_state(inObjectID, &vol, &muted);
+    pthread_mutex_lock(&g_lock);
+    g_audio_vol = vol;
+    g_audio_muted = muted;
+    g_audio_callback_count++;
+    sui_render_locked();
+    if (g_active_popover == SUI_POPOVER_SOUND)
+        sui_render_popover_locked();
+    pthread_mutex_unlock(&g_lock);
+    return noErr;
+}
+
+static void sui_init_audio_listeners(void)
+{
     AudioDeviceID dev = kAudioObjectUnknown;
     UInt32 sz = sizeof(dev);
     AudioObjectPropertyAddress addr = {
@@ -229,36 +526,235 @@ static void sui_refresh_system_status(void)
     };
     if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev) == noErr &&
         dev != kAudioObjectUnknown) {
-        Float32 v = 0.75f;
-        sz = sizeof(v);
+        g_audio_dev = dev;
         AudioObjectPropertyAddress vaddr = {
-            (AudioObjectPropertySelector)'volm',
+            kAudioDevicePropertyVolumeScalar,
             kAudioObjectPropertyScopeOutput,
             kAudioObjectPropertyElementMain
         };
-        if (AudioObjectGetPropertyData(dev, &vaddr, 0, NULL, &sz, &v) == noErr)
-            vol = v;
-        UInt32 m = 0;
-        sz = sizeof(m);
         AudioObjectPropertyAddress maddr = {
-            (AudioObjectPropertySelector)'mute',
+            kAudioDevicePropertyMute,
             kAudioObjectPropertyScopeOutput,
             kAudioObjectPropertyElementMain
         };
-        if (AudioObjectGetPropertyData(dev, &maddr, 0, NULL, &sz, &m) == noErr)
-            muted = (m != 0) ? 1 : 0;
+        (void)AudioObjectAddPropertyListener(dev, &vaddr, sui_audio_prop_listener, NULL);
+        (void)AudioObjectAddPropertyListener(dev, &maddr, sui_audio_prop_listener, NULL);
     }
+}
 
+/* ---- System Status Readers (Clock, CoreWLAN/SystemConfiguration/DNS, CoreAudio, Theme) ---- */
+
+static void sui_read_dns_servers(char *out, size_t out_sz)
+{
+    out[0] = '\0';
+    SCDynamicStoreRef store = SCDynamicStoreCreate(NULL, CFSTR("SystemUIServer"), NULL, NULL);
+    if (store != NULL) {
+        CFStringRef keys[2] = {
+            CFSTR("State:/Network/Global/DNS"),
+            CFSTR("Setup:/Network/Global/DNS")
+        };
+        for (int k = 0; k < 2 && out[0] == '\0'; k++) {
+            CFPropertyListRef pl = SCDynamicStoreCopyValue(store, keys[k]);
+            if (pl != NULL) {
+                if (CFGetTypeID(pl) == CFDictionaryGetTypeID()) {
+                    CFArrayRef addrs = (CFArrayRef)CFDictionaryGetValue(
+                        (CFDictionaryRef)pl, CFSTR("ServerAddresses"));
+                    if (addrs != NULL && CFGetTypeID(addrs) == CFArrayGetTypeID()) {
+                        CFIndex cnt = CFArrayGetCount(addrs);
+                        for (CFIndex i = 0; i < cnt && i < 3; i++) {
+                            CFStringRef s = (CFStringRef)CFArrayGetValueAtIndex(addrs, i);
+                            char tmp[32] = "";
+                            if (s && CFGetTypeID(s) == CFStringGetTypeID() &&
+                                CFStringGetCString(s, tmp, sizeof(tmp), kCFStringEncodingUTF8)) {
+                                if (out[0] != '\0')
+                                    strncat(out, ", ", out_sz - strlen(out) - 1);
+                                strncat(out, tmp, out_sz - strlen(out) - 1);
+                            }
+                        }
+                    }
+                }
+                CFRelease(pl);
+            }
+        }
+        CFRelease(store);
+    }
+    if (out[0] == '\0') {
+        FILE *f = fopen("/etc/resolv.conf", "r");
+        if (f != NULL) {
+            char line[128];
+            while (fgets(line, sizeof(line), f)) {
+                char ns[64];
+                if (sscanf(line, "nameserver %63s", ns) == 1) {
+                    if (out[0] != '\0')
+                        strncat(out, ", ", out_sz - strlen(out) - 1);
+                    strncat(out, ns, out_sz - strlen(out) - 1);
+                    if (strlen(out) > 42) break;
+                }
+            }
+            fclose(f);
+        }
+    }
+    if (out[0] == '\0')
+        snprintf(out, out_sz, "None");
+}
+
+static void sui_refresh_clock_only(void)
+{
+    time_t now = time(NULL);
+    struct tm tm_now;
+    char cbuf[24], dbuf[48], tzbuf[32];
+    if (localtime_r(&now, &tm_now) != NULL) {
+        strftime(cbuf, sizeof(cbuf), "%a %H:%M", &tm_now);
+        strftime(dbuf, sizeof(dbuf), "%A, %B %d, %Y", &tm_now);
+        const char *tzn = (tm_now.tm_zone && tm_now.tm_zone[0]) ? tm_now.tm_zone : "UTC";
+        snprintf(tzbuf, sizeof(tzbuf), "%s", tzn);
+    } else {
+        snprintf(cbuf, sizeof(cbuf), "Sat 00:00");
+        snprintf(dbuf, sizeof(dbuf), "Saturday, January 1, 2026");
+        snprintf(tzbuf, sizeof(tzbuf), "UTC");
+    }
     pthread_mutex_lock(&g_lock);
     strncpy(g_clock_str, cbuf, sizeof(g_clock_str) - 1);
+    g_clock_str[sizeof(g_clock_str) - 1] = '\0';
+    strncpy(g_date_str, dbuf, sizeof(g_date_str) - 1);
+    g_date_str[sizeof(g_date_str) - 1] = '\0';
+    strncpy(g_tz_str, tzbuf, sizeof(g_tz_str) - 1);
+    g_tz_str[sizeof(g_tz_str) - 1] = '\0';
+    pthread_mutex_unlock(&g_lock);
+}
+
+static void sui_refresh_system_status(int include_wifi_scan)
+{
+    sui_refresh_clock_only();
+
+    /* 1. Theme */
+    int dark = sui_read_dark_mode_pref();
+
+    /* 2. Network / Wi-Fi (CoreWLAN + SystemConfiguration + getifaddrs) */
+    int wifi = 0, net = 0, rssi = 0;
+    char ssid[48] = "";
+    char ipv4[32] = "Not Connected";
+    char ifname[16] = "en0";
+    char dns[64] = "";
+    sui_wifi_scan_entry_t scans[SUI_MAX_SCAN];
+    int scan_cnt = 0;
+
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    CWWiFiClient *wc = [CWWiFiClient sharedWiFiClient];
+    CWInterface *iface = wc ? [wc interface] : nil;
+    if (iface != nil && [iface powerOn]) {
+        wifi = 1;
+        NSString *nsSsid = [iface ssid];
+        if (nsSsid != nil && [nsSsid length] > 0)
+            strncpy(ssid, [nsSsid UTF8String], sizeof(ssid) - 1);
+        rssi = (int)[iface rssiValue];
+        if (include_wifi_scan) {
+            NSError *err = nil;
+            NSSet *nets = [iface scanForNetworksWithSSID:nil error:&err];
+            if (nets != nil) {
+                for (CWNetwork *n in nets) {
+                    if (scan_cnt >= SUI_MAX_SCAN) break;
+                    NSString *s = [n ssid];
+                    if (s != nil && [s length] > 0) {
+                        strncpy(scans[scan_cnt].ssid, [s UTF8String], sizeof(scans[scan_cnt].ssid) - 1);
+                        scans[scan_cnt].ssid[sizeof(scans[scan_cnt].ssid) - 1] = '\0';
+                        scans[scan_cnt].rssi = (int)[n rssiValue];
+                        scan_cnt++;
+                    }
+                }
+            }
+        }
+    }
+    [pool release];
+
+    SCNetworkReachabilityRef reach = SCNetworkReachabilityCreateWithName(NULL, "localhost");
+    if (reach != NULL) {
+        SCNetworkReachabilityFlags flags = 0;
+        if (SCNetworkReachabilityGetFlags(reach, &flags) && (flags & kSCNetworkReachabilityFlagsReachable))
+            net = 1;
+        CFRelease(reach);
+    }
+
+    struct ifaddrs *ifap = NULL;
+    if (getifaddrs(&ifap) == 0 && ifap != NULL) {
+        int found_en_ip = 0;
+        for (struct ifaddrs *ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
+            if (!ifa->ifa_name) continue;
+            int is_en = (strncmp(ifa->ifa_name, "en", 2) == 0);
+            if (is_en && (ifa->ifa_flags & IFF_UP) && (ifa->ifa_flags & IFF_RUNNING)) {
+                net = 1;
+                if (!found_en_ip)
+                    strncpy(ifname, ifa->ifa_name, sizeof(ifname) - 1);
+            }
+            if (ifa->ifa_addr && ifa->ifa_addr->sa_family == AF_INET) {
+                struct sockaddr_in *sin = (struct sockaddr_in *)ifa->ifa_addr;
+                char abuf[INET_ADDRSTRLEN] = "";
+                if (inet_ntop(AF_INET, &sin->sin_addr, abuf, sizeof(abuf)) != NULL) {
+                    if (is_en && strcmp(abuf, "0.0.0.0") != 0) {
+                        strncpy(ipv4, abuf, sizeof(ipv4) - 1);
+                        strncpy(ifname, ifa->ifa_name, sizeof(ifname) - 1);
+                        found_en_ip = 1;
+                        net = 1;
+                    } else if (!found_en_ip && strcmp(ipv4, "Not Connected") == 0 &&
+                               strcmp(abuf, "0.0.0.0") != 0) {
+                        strncpy(ipv4, abuf, sizeof(ipv4) - 1);
+                    }
+                }
+            }
+        }
+        freeifaddrs(ifap);
+    }
+    sui_read_dns_servers(dns, sizeof(dns));
+
+    /* 3. Audio Volume (CoreAudio HAL) */
+    float vol = 0.75f;
+    int muted = 0;
+    sui_read_audio_state(g_audio_dev, &vol, &muted);
+
+    pthread_mutex_lock(&g_lock);
+    g_dark_mode = dark;
     g_wifi_up = wifi;
     g_net_up = net;
+    g_wifi_rssi = rssi;
+    strncpy(g_wifi_ssid, ssid, sizeof(g_wifi_ssid) - 1);
+    g_wifi_ssid[sizeof(g_wifi_ssid) - 1] = '\0';
+    strncpy(g_ipv4_str, ipv4, sizeof(g_ipv4_str) - 1);
+    g_ipv4_str[sizeof(g_ipv4_str) - 1] = '\0';
+    strncpy(g_if_name, ifname, sizeof(g_if_name) - 1);
+    g_if_name[sizeof(g_if_name) - 1] = '\0';
+    strncpy(g_dns_str, dns, sizeof(g_dns_str) - 1);
+    g_dns_str[sizeof(g_dns_str) - 1] = '\0';
+    if (include_wifi_scan) {
+        g_wifi_scan_count = scan_cnt;
+        for (int i = 0; i < scan_cnt; i++) g_wifi_scans[i] = scans[i];
+    }
     g_audio_muted = muted;
     g_audio_vol = vol;
     pthread_mutex_unlock(&g_lock);
 }
 
 /* ---- SkyLightServer IPC helpers ---- */
+
+static IOSurfaceRef sui_create_surface(int w, int h)
+{
+    int bpe = 4, bpr = w * bpe, pf = (int)0x42475241;
+    CFMutableDictionaryRef props = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 5, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFNumberRef nW = CFNumberCreate(NULL, kCFNumberIntType, &w);
+    CFNumberRef nH = CFNumberCreate(NULL, kCFNumberIntType, &h);
+    CFNumberRef nBPE = CFNumberCreate(NULL, kCFNumberIntType, &bpe);
+    CFNumberRef nBPR = CFNumberCreate(NULL, kCFNumberIntType, &bpr);
+    CFNumberRef nPF = CFNumberCreate(NULL, kCFNumberIntType, &pf);
+    CFDictionarySetValue(props, kIOSurfaceWidth, nW);
+    CFDictionarySetValue(props, kIOSurfaceHeight, nH);
+    CFDictionarySetValue(props, kIOSurfaceBytesPerElement, nBPE);
+    CFDictionarySetValue(props, kIOSurfaceBytesPerRow, nBPR);
+    CFDictionarySetValue(props, kIOSurfacePixelFormat, nPF);
+    IOSurfaceRef s = IOSurfaceCreate(props);
+    CFRelease(nW); CFRelease(nH); CFRelease(nBPE); CFRelease(nBPR); CFRelease(nPF);
+    CFRelease(props);
+    return s;
+}
 
 static int sui_sls_set_surface(uint32_t wid, IOSurfaceRef surf)
 {
@@ -295,7 +791,7 @@ static int sui_sls_set_surface(uint32_t wid, IOSurfaceRef surf)
     return rc;
 }
 
-static void sui_sls_mark_menubar_extra(uint32_t wid)
+static void sui_sls_set_attrs(uint32_t wid, uint32_t mask, int32_t level, uint32_t opaque)
 {
     mach_port_t reply = MACH_PORT_NULL;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) return;
@@ -307,9 +803,9 @@ static void sui_sls_mark_menubar_extra(uint32_t wid)
     req.header.msgh_local_port = reply;
     req.header.msgh_id = CA_MSG_WIN_SET_ATTRS;
     req.wid = wid;
-    req.mask = CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_MENUBAR_EXTRA;
-    req.level = 25;
-    req.opaque = 1;
+    req.mask = mask;
+    req.level = level;
+    req.opaque = opaque;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
                  sizeof(req), 0, MACH_PORT_NULL, 1000, MACH_PORT_NULL) == KERN_SUCCESS) {
         union { ca_msg_win_rep_t rep; unsigned char raw[128]; } rbuf;
@@ -342,63 +838,18 @@ static void sui_sls_flush(uint32_t wid, int w, int h)
     mach_port_destroy(mach_task_self(), reply);
 }
 
-/* ---- Rendering top-right menu bar strip ---- */
+/* ---- Icon Drawing Helpers ---- */
 
-static void sui_write_ready_locked(void)
-{
-    FILE *f = fopen("/tmp/systemuiserver.ready", "w");
-    if (!f) return;
-    fprintf(f, "ready=1 pid=%d x=%d y=0 w=%d h=%d clock=%s net=%d wifi=%d vol=%.2f muted=%d\n",
-            (int)getpid(), g_strip_x, SUI_STRIP_W, SUI_STRIP_H,
-            g_clock_str, g_net_up, g_wifi_up, g_audio_vol, g_audio_muted);
-    for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
-        if (g_items[i].used && g_items[i].visible) {
-            fprintf(f, "item[%u]=%s cx=%d cy=%d w=%d\n",
-                    g_items[i].item_id, g_items[i].title,
-                    g_strip_x + g_items[i].local_x + g_items[i].local_w / 2,
-                    SUI_STRIP_H / 2, g_items[i].local_w);
-        }
-    }
-    fclose(f);
-}
-
-static void sui_put_px(uint8_t *base, size_t bpr, int W, int H,
-                       int x, int y, uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
-    if (x < 0 || y < 0 || x >= W || y >= H) return;
-    uint32_t *dst = (uint32_t *)(base + (size_t)y * bpr) + x;
-    if (a == 255) {
-        *dst = (255u << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
-    } else if (a > 0) {
-        uint32_t d = *dst;
-        uint32_t da = (d >> 24) & 0xffu;
-        if (da == 0) {
-            *dst = ((uint32_t)a << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
-        } else {
-            uint32_t inv = 255u - a;
-            uint32_t or_ = ((uint32_t)r * a + ((d >> 16) & 0xffu) * inv) / 255u;
-            uint32_t og  = ((uint32_t)g * a + ((d >> 8) & 0xffu) * inv) / 255u;
-            uint32_t ob  = ((uint32_t)b * a + (d & 0xffu) * inv) / 255u;
-            uint32_t oa  = a + (da * inv) / 255u;
-            *dst = (oa << 24) | (or_ << 16) | (og << 8) | ob;
-        }
-    }
-}
-
-/* Clean drawn Wi-Fi concentric arcs icon (16px wide, centered at cx, bottom dot at cy) */
 static void sui_draw_wifi_arcs(uint8_t *base, size_t bpr, int W, int H,
                                int cx, int cy, uint8_t r, uint8_t g, uint8_t b)
 {
-    /* Bottom signal dot */
     for (int dy = -1; dy <= 1; dy++)
         for (int dx = -1; dx <= 1; dx++)
             if (dx * dx + dy * dy <= 2)
                 sui_put_px(base, bpr, W, H, cx + dx, cy + dy, r, g, b, 255);
-    /* 3 concentric upper-quadrant arcs (radii 4.5, 7.5, 10.5) */
     static const float kRadii[3] = { 4.3f, 7.3f, 10.3f };
     for (int dy = -12; dy <= -2; dy++) {
         for (int dx = -10; dx <= 10; dx++) {
-            /* Keep within ~48-degree cone upward: |dx| <= -dy * 1.15 */
             if ((dx < 0 ? -dx : dx) * 10 > (-dy) * 11)
                 continue;
             float dist = sqrtf((float)(dx * dx + dy * dy));
@@ -413,29 +864,25 @@ static void sui_draw_wifi_arcs(uint8_t *base, size_t bpr, int W, int H,
     }
 }
 
-/* Clean drawn speaker + curved sound-wave arcs (or mute slash) */
 static void sui_draw_volume_icon(uint8_t *base, size_t bpr, int W, int H,
                                  int x0, int cy, int muted, float vol,
                                  uint8_t r, uint8_t g, uint8_t b)
 {
-    /* Speaker base rectangle + flaring cone */
     fill_rect(base, bpr, W, H, x0 + 1, cy - 2, 3, 5, r, g, b, 255);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 4; i++)
         fill_rect(base, bpr, W, H, x0 + 4 + i, cy - 2 - i, 1, 5 + 2 * i, r, g, b, 255);
-    }
+
     if (muted) {
-        /* Diagonal mute slash */
         for (int i = 0; i < 11; i++) {
-            sui_put_px(base, bpr, W, H, x0 + 2 + i, cy - 5 + i, 206, 48, 52, 255);
-            sui_put_px(base, bpr, W, H, x0 + 3 + i, cy - 5 + i, 206, 48, 52, 200);
+            sui_put_px(base, bpr, W, H, x0 + 2 + i, cy - 5 + i, 224, 62, 66, 255);
+            sui_put_px(base, bpr, W, H, x0 + 3 + i, cy - 5 + i, 224, 62, 66, 200);
         }
-    } else if (vol > 0.05f) {
-        /* Curved sound waves to the right of cone */
+    } else if (vol > 0.02f) {
         int wcx = x0 + 7;
-        int waves = (vol > 0.45f) ? 2 : 1;
-        static const float kWR[2] = { 3.5f, 6.3f };
-        for (int dy = -6; dy <= 6; dy++) {
-            for (int dx = 2; dx <= 8; dx++) {
+        int waves = (vol > 0.66f) ? 3 : (vol > 0.33f ? 2 : 1);
+        static const float kWR[3] = { 3.0f, 5.5f, 8.0f };
+        for (int dy = -7; dy <= 7; dy++) {
+            for (int dx = 2; dx <= 9; dx++) {
                 if ((dy < 0 ? -dy : dy) * 10 > dx * 11) continue;
                 float dist = sqrtf((float)(dx * dx + dy * dy));
                 for (int k = 0; k < waves; k++) {
@@ -450,6 +897,83 @@ static void sui_draw_volume_icon(uint8_t *base, size_t bpr, int W, int H,
     }
 }
 
+/* Half-filled contrast circle icon for Light / Dark appearance toggle */
+static void sui_draw_appearance_icon(uint8_t *base, size_t bpr, int W, int H,
+                                     int cx, int cy, int dark,
+                                     uint8_t r, uint8_t g, uint8_t b)
+{
+    const float rad = 5.5f;
+    for (int dy = -7; dy <= 7; dy++) {
+        for (int dx = -7; dx <= 7; dx++) {
+            float d = sqrtf((float)(dx * dx + dy * dy));
+            float ring = fabsf(d - rad);
+            if (ring < 0.95f) {
+                uint8_t a = (ring < 0.45f) ? 255 : (uint8_t)((0.95f - ring) * 510.0f);
+                sui_put_px(base, bpr, W, H, cx + dx, cy + dy, r, g, b, a);
+            } else if (d < rad) {
+                int fill_side = dark ? (dx >= 0) : (dx <= 0);
+                if (fill_side)
+                    sui_put_px(base, bpr, W, H, cx + dx, cy + dy, r, g, b, 230);
+            }
+        }
+    }
+}
+
+/* Blit an optional client-provided IOSurfaceID icon scaled to 16x16 */
+static void sui_blit_surface_icon(uint8_t *base, size_t bpr, int W, int H,
+                                  int dx0, int dy0, uint32_t sid)
+{
+    if (sid == 0) return;
+    IOSurfaceRef icon = IOSurfaceLookup(sid);
+    if (!icon) return;
+    if (IOSurfaceLock(icon, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS) {
+        size_t iw = IOSurfaceGetWidth(icon);
+        size_t ih = IOSurfaceGetHeight(icon);
+        size_t ibpr = IOSurfaceGetBytesPerRow(icon);
+        const uint8_t *ibase = (const uint8_t *)IOSurfaceGetBaseAddress(icon);
+        if (ibase && iw > 0 && ih > 0) {
+            const int tw = 16, th = 16;
+            for (int y = 0; y < th; y++) {
+                size_t sy = ((size_t)y * ih) / (size_t)th;
+                const uint32_t *srow = (const uint32_t *)(ibase + sy * ibpr);
+                for (int x = 0; x < tw; x++) {
+                    size_t sx = ((size_t)x * iw) / (size_t)tw;
+                    uint32_t px = srow[sx];
+                    uint8_t a = (uint8_t)((px >> 24) & 0xFF);
+                    uint8_t r = (uint8_t)((px >> 16) & 0xFF);
+                    uint8_t g = (uint8_t)((px >> 8) & 0xFF);
+                    uint8_t b = (uint8_t)(px & 0xFF);
+                    if (a > 0)
+                        sui_put_px(base, bpr, W, H, dx0 + x, dy0 + y, r, g, b, a);
+                }
+            }
+        }
+        IOSurfaceUnlock(icon, kIOSurfaceLockReadOnly, NULL);
+    }
+    CFRelease(icon);
+}
+
+/* ---- Rendering: Menu Bar Strip & Popovers ---- */
+
+static void sui_write_ready_locked(void)
+{
+    FILE *f = fopen("/tmp/systemuiserver.ready", "w");
+    if (!f) return;
+    fprintf(f, "ready=1 pid=%d x=%d y=0 w=%d h=%d dark=%d popover=%u clock=\"%s\" net=%d wifi=%d vol=%.2f muted=%d\n",
+            (int)getpid(), g_strip_x, SUI_STRIP_W, SUI_STRIP_H,
+            g_dark_mode, g_active_popover, g_clock_str,
+            g_net_up, g_wifi_up, g_audio_vol, g_audio_muted);
+    for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
+        if (g_items[i].used && g_items[i].visible) {
+            fprintf(f, "item[%u]=%s cx=%d cy=%d w=%d sid=%u\n",
+                    g_items[i].item_id, g_items[i].title,
+                    g_strip_x + g_items[i].local_x + g_items[i].local_w / 2,
+                    SUI_STRIP_H / 2, g_items[i].local_w, g_items[i].icon_surface_id);
+        }
+    }
+    fclose(f);
+}
+
 static void sui_render_locked(void)
 {
     if (!g_surf) return;
@@ -462,33 +986,82 @@ static void sui_render_locked(void)
      * shows seamlessly beneath all status icons and clock. */
     memset(base, 0, bpr * (size_t)H);
 
-    int text_y = (H - 7) / 2;
-    int rx = W - 12;
+    /* Theme-adaptive ink and highlight colors */
+    uint8_t fg_r = g_dark_mode ? 242 : 20;
+    uint8_t fg_g = g_dark_mode ? 245 : 24;
+    uint8_t fg_b = g_dark_mode ? 250 : 34;
+    uint8_t dim_r = g_dark_mode ? 136 : 128;
+    uint8_t dim_g = g_dark_mode ? 142 : 138;
+    uint8_t dim_b = g_dark_mode ? 156 : 156;
+    uint8_t hl_r = g_dark_mode ? 255 : 0;
+    uint8_t hl_g = g_dark_mode ? 255 : 0;
+    uint8_t hl_b = g_dark_mode ? 255 : 0;
+    uint8_t hl_a = g_dark_mode ? 38  : 26;
+    uint8_t act_a = g_dark_mode ? 58 : 42;
 
-    /* 1. Crisp bold-styled Live HH:MM Clock (rightmost) */
-    int cw = (int)strlen(g_clock_str) * 6;
+    /* 1px specular bottom separator along the strip edge */
+    if (g_dark_mode)
+        fill_rect(base, bpr, W, H, 0, H - 1, W, 1, 255, 255, 255, 34);
+    else
+        fill_rect(base, bpr, W, H, 0, H - 1, W, 1, 0, 0, 0, 28);
+
+    /* Vertically centered 9px text box (7px ascent + 2px descender -> 0 clipping) */
+    int text_y = (H - 9) / 2;
+    int rx = W - 10;
+
+    /* 1. Clock (DDD HH:MM, rightmost) */
+    int cw = text_width_px(g_clock_str) + 12;
     rx -= cw;
-    draw_text(base, bpr, W, H, rx, text_y, g_clock_str, 18, 26, 40);
-    draw_text(base, bpr, W, H, rx + 1, text_y, g_clock_str, 18, 26, 40);
-    rx -= 16;
+    g_clock_x = rx; g_clock_w = cw;
+    if (g_active_popover == SUI_POPOVER_CLOCK || g_hover_builtin == SUI_POPOVER_CLOCK) {
+        fill_rounded_rect(base, bpr, W, H, rx, 3, cw, H - 6, 4,
+                          hl_r, hl_g, hl_b,
+                          g_active_popover == SUI_POPOVER_CLOCK ? act_a : hl_a);
+    }
+    draw_text_aa(base, bpr, W, H, rx + 6, text_y, g_clock_str, fg_r, fg_g, fg_b, 1);
+    rx -= 6;
 
-    /* 2. Clean drawn Wi-Fi arcs indicator */
-    rx -= 18;
-    g_wifi_x = rx; g_wifi_w = 18;
-    uint8_t nr = (g_wifi_up || g_net_up) ? 22 : 128;
-    uint8_t ng = (g_wifi_up || g_net_up) ? 30 : 138;
-    uint8_t nb = (g_wifi_up || g_net_up) ? 46 : 156;
-    sui_draw_wifi_arcs(base, bpr, W, H, rx + 9, H - 7, nr, ng, nb);
-    rx -= 12;
+    /* 2. Appearance Quick-Toggle (Light <-> Dark) */
+    int aw = 24;
+    rx -= aw;
+    g_theme_x = rx; g_theme_w = aw;
+    if (g_active_popover == SUI_POPOVER_APPEARANCE || g_hover_builtin == SUI_POPOVER_APPEARANCE) {
+        fill_rounded_rect(base, bpr, W, H, rx, 3, aw, H - 6, 4,
+                          hl_r, hl_g, hl_b,
+                          g_active_popover == SUI_POPOVER_APPEARANCE ? act_a : hl_a);
+    }
+    sui_draw_appearance_icon(base, bpr, W, H, rx + aw / 2, H / 2, g_dark_mode, fg_r, fg_g, fg_b);
+    rx -= 4;
 
-    /* 3. Clean drawn Speaker / Volume indicator (click to toggle mute) */
-    rx -= 18;
-    g_vol_x = rx; g_vol_w = 18;
-    uint8_t ar = g_audio_muted ? 164 : 22;
-    uint8_t ag = g_audio_muted ? 54  : 30;
-    uint8_t ab = g_audio_muted ? 58  : 46;
-    sui_draw_volume_icon(base, bpr, W, H, rx + 1, H / 2, g_audio_muted, g_audio_vol, ar, ag, ab);
-    rx -= 10;
+    /* 3. Network / Wi-Fi Indicator */
+    int nw = 24;
+    rx -= nw;
+    g_wifi_x = rx; g_wifi_w = nw;
+    if (g_active_popover == SUI_POPOVER_NETWORK || g_hover_builtin == SUI_POPOVER_NETWORK) {
+        fill_rounded_rect(base, bpr, W, H, rx, 3, nw, H - 6, 4,
+                          hl_r, hl_g, hl_b,
+                          g_active_popover == SUI_POPOVER_NETWORK ? act_a : hl_a);
+    }
+    uint8_t nr = (g_wifi_up || g_net_up) ? fg_r : dim_r;
+    uint8_t ng = (g_wifi_up || g_net_up) ? fg_g : dim_g;
+    uint8_t nb = (g_wifi_up || g_net_up) ? fg_b : dim_b;
+    sui_draw_wifi_arcs(base, bpr, W, H, rx + nw / 2, H - 7, nr, ng, nb);
+    rx -= 4;
+
+    /* 4. Sound / Volume Indicator */
+    int vw = 24;
+    rx -= vw;
+    g_vol_x = rx; g_vol_w = vw;
+    if (g_active_popover == SUI_POPOVER_SOUND || g_hover_builtin == SUI_POPOVER_SOUND) {
+        fill_rounded_rect(base, bpr, W, H, rx, 3, vw, H - 6, 4,
+                          hl_r, hl_g, hl_b,
+                          g_active_popover == SUI_POPOVER_SOUND ? act_a : hl_a);
+    }
+    uint8_t ar = g_audio_muted ? (g_dark_mode ? 240 : 186) : fg_r;
+    uint8_t ag = g_audio_muted ? (g_dark_mode ? 96  : 54)  : fg_g;
+    uint8_t ab = g_audio_muted ? (g_dark_mode ? 98  : 58)  : fg_b;
+    sui_draw_volume_icon(base, bpr, W, H, rx + 3, H / 2, g_audio_muted, g_audio_vol, ar, ag, ab);
+    rx -= 8;
 
     /* Subtle translucent divider before third-party NSStatusItems */
     int has_client = 0;
@@ -497,17 +1070,19 @@ static void sui_render_locked(void)
     }
     if (has_client) {
         rx -= 1;
-        fill_rect(base, bpr, W, H, rx, 6, 1, H - 12, 80, 96, 124, 96);
+        fill_rect(base, bpr, W, H, rx, 6, 1, H - 12,
+                  g_dark_mode ? 255 : 40, g_dark_mode ? 255 : 52, g_dark_mode ? 255 : 74, 72);
         rx -= 8;
     }
 
-    /* 4. Third-party NSStatusItem tiles (right-to-left) */
+    /* 5. Third-party NSStatusItem tiles (right-to-left, strictly non-overlapping) */
     for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
         sui_client_item_t *it = &g_items[i];
         if (!it->used || !it->visible) continue;
-        const char *lbl = it->title[0] ? it->title : "*";
-        int tw = (int)strlen(lbl) * 6;
-        int iw = tw + 16;
+        int has_icon = (it->icon_surface_id != 0);
+        const char *lbl = it->title[0] ? it->title : (has_icon ? "" : "*");
+        int tw = text_width_px(lbl);
+        int iw = (has_icon ? 20 : 0) + tw + 14;
         if (it->length > 0.0f && (int)it->length > iw)
             iw = (int)it->length;
         if (iw < 26) iw = 26;
@@ -516,10 +1091,16 @@ static void sui_render_locked(void)
         it->local_x = rx;
         it->local_w = iw;
         int hovered = ((int)it->item_id == g_hover_item_id);
-        fill_rect(base, bpr, W, H, rx, 3, iw, H - 6,
-                  hovered ? 38 : 24, hovered ? 126 : 36, hovered ? 232 : 58,
-                  hovered ? 58 : 26);
-        draw_text(base, bpr, W, H, rx + (iw - tw) / 2, text_y, lbl, 18, 26, 40);
+        fill_rounded_rect(base, bpr, W, H, rx, 3, iw, H - 6, 4,
+                          hovered ? 48 : hl_r, hovered ? 132 : hl_g, hovered ? 242 : hl_b,
+                          hovered ? 76 : (g_dark_mode ? 24 : 18));
+        int content_x = rx + (iw - ((has_icon ? 20 : 0) + tw)) / 2;
+        if (has_icon) {
+            sui_blit_surface_icon(base, bpr, W, H, content_x, (H - 16) / 2, it->icon_surface_id);
+            content_x += 20;
+        }
+        if (lbl[0])
+            draw_text_aa(base, bpr, W, H, content_x, text_y, lbl, fg_r, fg_g, fg_b, 0);
         rx -= 6;
     }
 
@@ -528,65 +1109,357 @@ static void sui_render_locked(void)
     sui_write_ready_locked();
 }
 
-/* ---- com.apple.systemuiserver Mach IPC Server ---- */
+static void sui_render_popover_locked(void)
+{
+    if (!g_pop_surf || g_pop_wid == 0 || g_active_popover == SUI_POPOVER_NONE) return;
+    if (IOSurfaceLock(g_pop_surf, 0, NULL) != KERN_SUCCESS) return;
+    uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_pop_surf);
+    size_t bpr = IOSurfaceGetBytesPerRow(g_pop_surf);
+    int W = SUI_POP_W, H = SUI_POP_H;
+    memset(base, 0, bpr * (size_t)H);
+
+    /* Frosted popover panel colors */
+    uint8_t bg_r = g_dark_mode ? 36  : 246;
+    uint8_t bg_g = g_dark_mode ? 39  : 248;
+    uint8_t bg_b = g_dark_mode ? 46  : 252;
+    uint8_t bd_r = g_dark_mode ? 78  : 192;
+    uint8_t bd_g = g_dark_mode ? 84  : 200;
+    uint8_t bd_b = g_dark_mode ? 98  : 214;
+    uint8_t fg_r = g_dark_mode ? 242 : 20;
+    uint8_t fg_g = g_dark_mode ? 245 : 24;
+    uint8_t fg_b = g_dark_mode ? 250 : 34;
+    uint8_t sub_r = g_dark_mode ? 168 : 96;
+    uint8_t sub_g = g_dark_mode ? 174 : 104;
+    uint8_t sub_b = g_dark_mode ? 188 : 120;
+    uint8_t card_r = g_dark_mode ? 52  : 232;
+    uint8_t card_g = g_dark_mode ? 56  : 236;
+    uint8_t card_b = g_dark_mode ? 66  : 244;
+
+    fill_rounded_rect(base, bpr, W, H, 0, 0, W, H, 10, bg_r, bg_g, bg_b, 246);
+    stroke_rounded_rect(base, bpr, W, H, 0, 0, W, H, 10, bd_r, bd_g, bd_b, 220);
+    /* Header divider */
+    fill_rect(base, bpr, W, H, 14, 34, W - 28, 1, bd_r, bd_g, bd_b, 140);
+
+    if (g_active_popover == SUI_POPOVER_SOUND) {
+        draw_text_aa(base, bpr, W, H, 16, 13, "Sound", fg_r, fg_g, fg_b, 1);
+        char pct[24];
+        snprintf(pct, sizeof(pct), "%d%%", g_audio_muted ? 0 : (int)llroundf(g_audio_vol * 100.0f));
+        draw_text_aa(base, bpr, W, H, W - 16 - text_width_px(pct), 13, pct, sub_r, sub_g, sub_b, 0);
+
+        draw_text_aa(base, bpr, W, H, 16, 48, "Output Volume", sub_r, sub_g, sub_b, 0);
+        /* Interactive slider track: x=18..250, y=68..80 */
+        int sx = 18, sw = W - 36, sy = 70, sh = 8;
+        fill_rounded_rect(base, bpr, W, H, sx, sy, sw, sh, 4, card_r, card_g, card_b, 255);
+        float eff = g_audio_muted ? 0.0f : g_audio_vol;
+        if (eff < 0.0f) eff = 0.0f;
+        if (eff > 1.0f) eff = 1.0f;
+        int fw = (int)llroundf((float)sw * eff);
+        if (fw > 4)
+            fill_rounded_rect(base, bpr, W, H, sx, sy, fw, sh, 4, 42, 132, 244, 255);
+        int kx = sx + fw;
+        if (kx < sx + 7) kx = sx + 7;
+        if (kx > sx + sw - 7) kx = sx + sw - 7;
+        fill_rounded_rect(base, bpr, W, H, kx - 7, sy - 4, 14, 16, 7, 252, 252, 254, 255);
+
+        /* Interactive Mute button: x=18..250, y=104..134 */
+        fill_rounded_rect(base, bpr, W, H, 18, 104, W - 36, 30, 6,
+                          g_audio_muted ? 210 : card_r,
+                          g_audio_muted ? 64  : card_g,
+                          g_audio_muted ? 68  : card_b, 255);
+        const char *mlbl = g_audio_muted ? "Muted (Click to Unmute)" : "Mute Output";
+        draw_text_aa(base, bpr, W, H, (W - text_width_px(mlbl)) / 2, 114, mlbl,
+                     g_audio_muted ? 255 : fg_r,
+                     g_audio_muted ? 255 : fg_g,
+                     g_audio_muted ? 255 : fg_b, 1);
+
+        draw_text_aa(base, bpr, W, H, 16, 154, "Device: CoreAudio HAL", sub_r, sub_g, sub_b, 0);
+        draw_text_aa(base, bpr, W, H, 16, 170, "Esc or click outside to close", sub_r, sub_g, sub_b, 0);
+    } else if (g_active_popover == SUI_POPOVER_NETWORK) {
+        draw_text_aa(base, bpr, W, H, 16, 13, "Network", fg_r, fg_g, fg_b, 1);
+        const char *st = (g_wifi_up || g_net_up) ? "Connected" : "Offline";
+        draw_text_aa(base, bpr, W, H, W - 16 - text_width_px(st), 13, st,
+                     (g_wifi_up || g_net_up) ? 46 : sub_r,
+                     (g_wifi_up || g_net_up) ? 182 : sub_g,
+                     (g_wifi_up || g_net_up) ? 104 : sub_b, 1);
+
+        char line[64];
+        if (g_wifi_up && g_wifi_ssid[0]) {
+            snprintf(line, sizeof(line), "Wi-Fi: %.24s (%ddBm)", g_wifi_ssid, g_wifi_rssi);
+        } else if (g_net_up) {
+            snprintf(line, sizeof(line), "Ethernet (%s): Active", g_if_name);
+        } else {
+            snprintf(line, sizeof(line), "No Wi-Fi / Ethernet active");
+        }
+        draw_text_aa(base, bpr, W, H, 16, 46, line, fg_r, fg_g, fg_b, 1);
+
+        snprintf(line, sizeof(line), "IPv4: %.28s", g_ipv4_str);
+        draw_text_aa(base, bpr, W, H, 16, 68, line, sub_r, sub_g, sub_b, 0);
+
+        snprintf(line, sizeof(line), "DNS: %.30s", g_dns_str);
+        draw_text_aa(base, bpr, W, H, 16, 86, line, sub_r, sub_g, sub_b, 0);
+
+        fill_rect(base, bpr, W, H, 14, 108, W - 28, 1, bd_r, bd_g, bd_b, 110);
+        if (g_wifi_scan_count > 0) {
+            draw_text_aa(base, bpr, W, H, 16, 118, "Nearby Wi-Fi:", sub_r, sub_g, sub_b, 0);
+            for (int i = 0; i < g_wifi_scan_count && i < 3; i++) {
+                snprintf(line, sizeof(line), "%.22s (%ddBm)", g_wifi_scans[i].ssid, g_wifi_scans[i].rssi);
+                draw_text_aa(base, bpr, W, H, 18, 134 + i * 16, line, fg_r, fg_g, fg_b, 0);
+            }
+        } else {
+            draw_text_aa(base, bpr, W, H, 16, 122, "Wi-Fi: No adapter attached", sub_r, sub_g, sub_b, 0);
+            draw_text_aa(base, bpr, W, H, 16, 140, "Using wired Ethernet status", sub_r, sub_g, sub_b, 0);
+        }
+    } else if (g_active_popover == SUI_POPOVER_APPEARANCE) {
+        draw_text_aa(base, bpr, W, H, 16, 13, "Appearance", fg_r, fg_g, fg_b, 1);
+        const char *mode = g_dark_mode ? "Dark" : "Light";
+        draw_text_aa(base, bpr, W, H, W - 16 - text_width_px(mode), 13, mode, sub_r, sub_g, sub_b, 0);
+
+        /* Light card: x=18..126, y=54..120 */
+        fill_rounded_rect(base, bpr, W, H, 18, 54, 108, 66, 8,
+                          !g_dark_mode ? 42 : card_r,
+                          !g_dark_mode ? 132 : card_g,
+                          !g_dark_mode ? 244 : card_b, 255);
+        draw_text_aa(base, bpr, W, H, 56, 82, "Light",
+                     !g_dark_mode ? 255 : fg_r, !g_dark_mode ? 255 : fg_g, !g_dark_mode ? 255 : fg_b, 1);
+
+        /* Dark card: x=142..250, y=54..120 */
+        fill_rounded_rect(base, bpr, W, H, 142, 54, 108, 66, 8,
+                          g_dark_mode ? 42 : card_r,
+                          g_dark_mode ? 132 : card_g,
+                          g_dark_mode ? 244 : card_b, 255);
+        draw_text_aa(base, bpr, W, H, 182, 82, "Dark",
+                     g_dark_mode ? 255 : fg_r, g_dark_mode ? 255 : fg_g, g_dark_mode ? 255 : fg_b, 1);
+
+        draw_text_aa(base, bpr, W, H, 16, 142, "Updates NSGlobalDomain &", sub_r, sub_g, sub_b, 0);
+        draw_text_aa(base, bpr, W, H, 16, 158, "AppleInterfaceStyle live", sub_r, sub_g, sub_b, 0);
+    } else if (g_active_popover == SUI_POPOVER_CLOCK) {
+        draw_text_aa(base, bpr, W, H, 16, 13, "Date & Time", fg_r, fg_g, fg_b, 1);
+        draw_text_aa(base, bpr, W, H, 16, 52, g_clock_str, fg_r, fg_g, fg_b, 1);
+        draw_text_aa(base, bpr, W, H, 16, 78, g_date_str, fg_r, fg_g, fg_b, 0);
+        char tzline[48];
+        snprintf(tzline, sizeof(tzline), "Timezone: %.28s", g_tz_str);
+        draw_text_aa(base, bpr, W, H, 16, 102, tzline, sub_r, sub_g, sub_b, 0);
+        draw_text_aa(base, bpr, W, H, 16, 162, "Esc or click outside to close", sub_r, sub_g, sub_b, 0);
+    }
+
+    IOSurfaceUnlock(g_pop_surf, 0, NULL);
+    sui_sls_flush(g_pop_wid, W, H);
+}
+
+static void sui_close_popover_locked(void)
+{
+    if (g_active_popover == SUI_POPOVER_NONE) return;
+    g_active_popover = SUI_POPOVER_NONE;
+    if (g_pop_wid != 0)
+        SLSOrderWindow(g_cid, g_pop_wid, kCGSOrderOut, 0);
+    sui_render_locked();
+}
+
+static void sui_open_popover_locked(uint32_t kind)
+{
+    if (kind == SUI_POPOVER_NONE) {
+        sui_close_popover_locked();
+        return;
+    }
+    if (g_pop_wid == 0 || !g_pop_surf) return;
+
+    int anchor_x = g_strip_x + g_clock_x + g_clock_w / 2;
+    if (kind == SUI_POPOVER_SOUND) anchor_x = g_strip_x + g_vol_x + g_vol_w / 2;
+    else if (kind == SUI_POPOVER_NETWORK) anchor_x = g_strip_x + g_wifi_x + g_wifi_w / 2;
+    else if (kind == SUI_POPOVER_APPEARANCE) anchor_x = g_strip_x + g_theme_x + g_theme_w / 2;
+
+    int px = anchor_x - SUI_POP_W / 2;
+    if (px + SUI_POP_W > g_disp_w - 8) px = g_disp_w - SUI_POP_W - 8;
+    if (px < 8) px = 8;
+    g_pop_x = px;
+    g_pop_y = SUI_STRIP_H + 4;
+    g_active_popover = kind;
+
+    CGPoint pt = CGPointMake((CGFloat)g_pop_x, (CGFloat)g_pop_y);
+    SLSMoveWindow(g_cid, g_pop_wid, &pt);
+    sui_render_popover_locked();
+    SLSOrderWindow(g_cid, g_pop_wid, kCGSOrderAbove, 0);
+    sui_render_locked();
+}
+
+/* ---- Click Delivery Worker ---- */
+
+typedef struct sui_click_job {
+    uint32_t item_id;
+    mach_port_t cb_port;
+    int sx, sy;
+    char title[SUI_TITLE_MAX];
+} sui_click_job_t;
+
+static void *sui_click_worker(void *arg)
+{
+    sui_click_job_t *job = (sui_click_job_t *)arg;
+    if (!job) return NULL;
+    sui_msg_clicked_t msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+    msg.header.msgh_size = sizeof(msg);
+    msg.header.msgh_remote_port = job->cb_port;
+    msg.header.msgh_id = SUI_MSG_ITEM_CLICKED;
+    msg.item_id = job->item_id;
+    msg.screen_x = job->sx;
+    msg.screen_y = job->sy;
+    msg.click_count = 1;
+    kern_return_t kr = mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                                sizeof(msg), 0, MACH_PORT_NULL, 100, MACH_PORT_NULL);
+    fprintf(stderr, "SYSTEMUISERVER: clicked NSStatusItem id=%u title='%s' at (%d,%d) kr=%d\n",
+            job->item_id, job->title, job->sx, job->sy, (int)kr);
+    free(job);
+    return NULL;
+}
+
+static void sui_dispatch_item_click(uint32_t item_id, mach_port_t cb_port,
+                                    const char *title, int sx, int sy)
+{
+    if (item_id == 0 || cb_port == MACH_PORT_NULL) return;
+    sui_click_job_t *job = (sui_click_job_t *)calloc(1, sizeof(sui_click_job_t));
+    if (!job) return;
+    job->item_id = item_id;
+    job->cb_port = cb_port;
+    job->sx = sx;
+    job->sy = sy;
+    if (title) strncpy(job->title, title, SUI_TITLE_MAX - 1);
+    pthread_t th;
+    if (pthread_create(&th, NULL, sui_click_worker, job) == 0)
+        pthread_detach(th);
+    else
+        sui_click_worker(job);
+}
+
+/* ---- com.apple.systemuiserver Mach IPC Server + MACH_NOTIFY_DEAD_NAME ---- */
+
+static int sui_add_item_locked(mach_port_t cb_port, int32_t pid, float length,
+                               uint32_t visible, const char *title,
+                               uint32_t icon_surface_id,
+                               uint32_t *out_id, int32_t *out_x, int32_t *out_w)
+{
+    int slot = -1;
+    for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
+        if (!g_items[i].used) { slot = i; break; }
+    }
+    if (slot < 0) {
+        if (cb_port != MACH_PORT_NULL)
+            mach_port_deallocate(mach_task_self(), cb_port);
+        return -1;
+    }
+
+    /* Register MACH_NOTIFY_DEAD_NAME on callback_port so SIGKILL'd clients
+     * are reaped automatically within <100ms with zero leaked Mach ports. */
+    if (cb_port != MACH_PORT_NULL && g_dead_port != MACH_PORT_NULL) {
+        mach_port_t prev = MACH_PORT_NULL;
+        kern_return_t nkr = mach_port_request_notification(
+            mach_task_self(), cb_port, MACH_NOTIFY_DEAD_NAME, 0,
+            g_dead_port, MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
+        if (prev != MACH_PORT_NULL)
+            mach_port_deallocate(mach_task_self(), prev);
+        if (nkr == KERN_INVALID_ARGUMENT) {
+            /* Port is already dead on arrival; drop cleanly. */
+            mach_port_deallocate(mach_task_self(), cb_port);
+            return -1;
+        }
+    }
+
+    sui_client_item_t *it = &g_items[slot];
+    memset(it, 0, sizeof(*it));
+    it->used = 1;
+    it->item_id = g_next_item_id++;
+    it->pid = pid;
+    it->callback_port = cb_port;
+    it->length = length;
+    it->visible = visible ? 1u : 0u;
+    it->icon_surface_id = icon_surface_id;
+    if (title) strncpy(it->title, title, SUI_TITLE_MAX - 1);
+    sui_render_locked();
+
+    *out_id = it->item_id;
+    *out_x = g_strip_x + it->local_x;
+    *out_w = it->local_w;
+    fprintf(stderr, "SYSTEMUISERVER: added NSStatusItem id=%u pid=%d title='%s' sid=%u x=%d w=%d\n",
+            it->item_id, it->pid, it->title, it->icon_surface_id, *out_x, *out_w);
+    return 0;
+}
+
+static void sui_reap_dead_port_locked(mach_port_t dead_port)
+{
+    int reaped = 0;
+    for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
+        if (g_items[i].used && g_items[i].callback_port == dead_port) {
+            fprintf(stderr, "SYSTEMUISERVER: reaped dead NSStatusItem id=%u pid=%d title='%s'\n",
+                    g_items[i].item_id, g_items[i].pid, g_items[i].title);
+            mach_port_deallocate(mach_task_self(), g_items[i].callback_port);
+            memset(&g_items[i], 0, sizeof(g_items[i]));
+            g_dead_reap_count++;
+            reaped++;
+        }
+    }
+    /* Release the extra dead-name reference granted by MACH_NOTIFY_DEAD_NAME. */
+    mach_port_deallocate(mach_task_self(), dead_port);
+    if (reaped > 0)
+        sui_render_locked();
+}
 
 static void *sui_ipc_thread(void *arg)
 {
     mach_port_t svc = *(mach_port_t *)arg;
-    unsigned char buf[2048];
+    mach_port_t pset = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_PORT_SET, &pset) != KERN_SUCCESS)
+        return NULL;
+    (void)mach_port_move_member(mach_task_self(), svc, pset);
+    if (g_dead_port != MACH_PORT_NULL)
+        (void)mach_port_move_member(mach_task_self(), g_dead_port, pset);
+
+    unsigned char buf[4096];
     while (!g_stop) {
         mach_msg_header_t *h = (mach_msg_header_t *)buf;
         memset(buf, 0, sizeof(buf));
         kern_return_t kr = mach_msg(h, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                                    0, sizeof(buf), svc, 500, MACH_PORT_NULL);
+                                    0, sizeof(buf), pset, 200, MACH_PORT_NULL);
         if (kr == MACH_RCV_TIMED_OUT) continue;
         if (kr != KERN_SUCCESS) break;
 
-        if (h->msgh_id == SUI_MSG_ADD_ITEM) {
-            sui_msg_add_req_t *req = (sui_msg_add_req_t *)h;
+        if (h->msgh_id == MACH_NOTIFY_DEAD_NAME) {
+            mach_dead_name_notification_t *dn = (mach_dead_name_notification_t *)h;
+            pthread_mutex_lock(&g_lock);
+            sui_reap_dead_port_locked(dn->not_port);
+            pthread_mutex_unlock(&g_lock);
+        } else if (h->msgh_id == SUI_MSG_ADD_ITEM || h->msgh_id == SUI_MSG_ADD_ITEM_EX) {
             sui_msg_add_rep_t rep;
             memset(&rep, 0, sizeof(rep));
             rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
             rep.header.msgh_size = sizeof(rep);
             rep.header.msgh_remote_port = h->msgh_remote_port;
-            rep.header.msgh_id = SUI_MSG_ADD_ITEM + 100;
+            rep.header.msgh_id = h->msgh_id + 100;
+
+            uint32_t sid = 0;
+            sui_msg_add_req_t *req = (sui_msg_add_req_t *)h;
+            if (h->msgh_id == SUI_MSG_ADD_ITEM_EX && h->msgh_size >= sizeof(sui_msg_add_ex_req_t))
+                sid = ((sui_msg_add_ex_req_t *)h)->icon_surface_id;
 
             pthread_mutex_lock(&g_lock);
-            int slot = -1;
-            for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
-                if (!g_items[i].used) { slot = i; break; }
-            }
-            if (slot >= 0) {
-                sui_client_item_t *it = &g_items[slot];
-                memset(it, 0, sizeof(*it));
-                it->used = 1;
-                it->item_id = g_next_item_id++;
-                it->pid = req->pid;
-                it->callback_port = req->callback_port.name;
-                it->length = req->length;
-                it->visible = req->visible ? 1u : 0u;
-                strncpy(it->title, req->title, SUI_TITLE_MAX - 1);
-                sui_render_locked();
-                rep.status = 0;
-                rep.item_id = it->item_id;
-                rep.screen_x = g_strip_x + it->local_x;
-                rep.screen_w = it->local_w;
-                fprintf(stderr, "SYSTEMUISERVER: added NSStatusItem id=%u pid=%d title='%s' x=%d w=%d\n",
-                        it->item_id, it->pid, it->title, rep.screen_x, rep.screen_w);
-            } else {
-                rep.status = -1;
-            }
+            rep.status = sui_add_item_locked(
+                req->callback_port.name, req->pid, req->length,
+                req->visible, req->title, sid,
+                &rep.item_id, &rep.screen_x, &rep.screen_w);
             pthread_mutex_unlock(&g_lock);
             mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
-        } else if (h->msgh_id == SUI_MSG_UPDATE_ITEM) {
+        } else if (h->msgh_id == SUI_MSG_UPDATE_ITEM || h->msgh_id == SUI_MSG_UPDATE_ITEM_EX) {
             sui_msg_update_req_t *req = (sui_msg_update_req_t *)h;
             sui_msg_update_rep_t rep;
             memset(&rep, 0, sizeof(rep));
             rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
             rep.header.msgh_size = sizeof(rep);
             rep.header.msgh_remote_port = h->msgh_remote_port;
-            rep.header.msgh_id = SUI_MSG_UPDATE_ITEM + 100;
+            rep.header.msgh_id = h->msgh_id + 100;
             rep.status = -1;
+
+            int has_ex = (h->msgh_id == SUI_MSG_UPDATE_ITEM_EX &&
+                          h->msgh_size >= sizeof(sui_msg_update_ex_req_t));
+            uint32_t sid = has_ex ? ((sui_msg_update_ex_req_t *)h)->icon_surface_id : 0;
 
             pthread_mutex_lock(&g_lock);
             for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
@@ -594,6 +1467,8 @@ static void *sui_ipc_thread(void *arg)
                     g_items[i].length = req->length;
                     g_items[i].visible = req->visible ? 1u : 0u;
                     strncpy(g_items[i].title, req->title, SUI_TITLE_MAX - 1);
+                    g_items[i].title[SUI_TITLE_MAX - 1] = '\0';
+                    if (has_ex) g_items[i].icon_surface_id = sid;
                     sui_render_locked();
                     rep.status = 0;
                     rep.screen_x = g_strip_x + g_items[i].local_x;
@@ -618,8 +1493,16 @@ static void *sui_ipc_thread(void *arg)
             pthread_mutex_lock(&g_lock);
             for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
                 if (g_items[i].used && g_items[i].item_id == req->item_id) {
-                    if (g_items[i].callback_port != MACH_PORT_NULL)
+                    if (g_items[i].callback_port != MACH_PORT_NULL) {
+                        mach_port_t prev = MACH_PORT_NULL;
+                        (void)mach_port_request_notification(
+                            mach_task_self(), g_items[i].callback_port,
+                            MACH_NOTIFY_DEAD_NAME, 0, MACH_PORT_NULL,
+                            MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
+                        if (prev != MACH_PORT_NULL)
+                            mach_port_deallocate(mach_task_self(), prev);
                         mach_port_deallocate(mach_task_self(), g_items[i].callback_port);
+                    }
                     memset(&g_items[i], 0, sizeof(g_items[i]));
                     sui_render_locked();
                     rep.status = 0;
@@ -629,6 +1512,7 @@ static void *sui_ipc_thread(void *arg)
             pthread_mutex_unlock(&g_lock);
             mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         } else if (h->msgh_id == SUI_MSG_QUERY) {
+            sui_refresh_system_status(0);
             sui_msg_query_rep_t rep;
             memset(&rep, 0, sizeof(rep));
             rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
@@ -656,12 +1540,123 @@ static void *sui_ipc_thread(void *arg)
             rep.item_count = n;
             pthread_mutex_unlock(&g_lock);
             mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+        } else if (h->msgh_id == SUI_MSG_QUERY_EX) {
+            sui_refresh_system_status(0);
+            sui_msg_query_ex_rep_t rep;
+            memset(&rep, 0, sizeof(rep));
+            rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+            rep.header.msgh_size = sizeof(rep);
+            rep.header.msgh_remote_port = h->msgh_remote_port;
+            rep.header.msgh_id = SUI_MSG_QUERY_EX + 100;
+
+            pthread_mutex_lock(&g_lock);
+            rep.strip_x = g_strip_x;
+            rep.strip_w = SUI_STRIP_W;
+            rep.dark_mode = g_dark_mode;
+            rep.active_popover = g_active_popover;
+            rep.wifi_up = g_wifi_up;
+            rep.net_up = g_net_up;
+            rep.wifi_rssi = g_wifi_rssi;
+            rep.audio_muted = g_audio_muted;
+            rep.audio_volume = g_audio_vol;
+            rep.dead_reap_count = g_dead_reap_count;
+            rep.theme_change_count = g_theme_change_count;
+            rep.audio_callback_count = g_audio_callback_count;
+            strncpy(rep.clock_str, g_clock_str, sizeof(rep.clock_str) - 1);
+            strncpy(rep.date_str, g_date_str, sizeof(rep.date_str) - 1);
+            strncpy(rep.tz_str, g_tz_str, sizeof(rep.tz_str) - 1);
+            strncpy(rep.ipv4_str, g_ipv4_str, sizeof(rep.ipv4_str) - 1);
+            strncpy(rep.dns_str, g_dns_str, sizeof(rep.dns_str) - 1);
+            strncpy(rep.wifi_ssid, g_wifi_ssid, sizeof(rep.wifi_ssid) - 1);
+            uint32_t n = 0;
+            for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
+                if (g_items[i].used && g_items[i].visible) {
+                    rep.item_ids[n] = g_items[i].item_id;
+                    rep.item_x[n] = g_strip_x + g_items[i].local_x;
+                    rep.item_w[n] = g_items[i].local_w;
+                    rep.item_surface_ids[n] = g_items[i].icon_surface_id;
+                    strncpy(rep.item_titles[n], g_items[i].title, SUI_TITLE_MAX - 1);
+                    n++;
+                }
+            }
+            rep.item_count = n;
+            pthread_mutex_unlock(&g_lock);
+            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+        } else if (h->msgh_id == SUI_MSG_DISPATCH_ACTION) {
+            sui_msg_action_req_t *req = (sui_msg_action_req_t *)h;
+            sui_msg_action_rep_t rep;
+            memset(&rep, 0, sizeof(rep));
+            rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+            rep.header.msgh_size = sizeof(rep);
+            rep.header.msgh_remote_port = h->msgh_remote_port;
+            rep.header.msgh_id = SUI_MSG_DISPATCH_ACTION + 100;
+            rep.status = 0;
+
+            if (req->action == SUI_ACT_CLICK_ITEM) {
+                uint32_t hit_id = 0;
+                mach_port_t cb = MACH_PORT_NULL;
+                char title[SUI_TITLE_MAX] = "";
+                int sx = 0, sy = SUI_STRIP_H / 2;
+                pthread_mutex_lock(&g_lock);
+                sui_close_popover_locked();
+                for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
+                    if (g_items[i].used && g_items[i].item_id == req->arg1) {
+                        hit_id = g_items[i].item_id;
+                        cb = g_items[i].callback_port;
+                        strncpy(title, g_items[i].title, SUI_TITLE_MAX - 1);
+                        sx = g_strip_x + g_items[i].local_x + g_items[i].local_w / 2;
+                        break;
+                    }
+                }
+                pthread_mutex_unlock(&g_lock);
+                if (hit_id != 0)
+                    sui_dispatch_item_click(hit_id, cb, title, sx, sy);
+                else
+                    rep.status = -1;
+            } else if (req->action == SUI_ACT_OPEN_POPOVER) {
+                if (req->arg1 == SUI_POPOVER_NETWORK)
+                    sui_refresh_system_status(1);
+                else
+                    sui_refresh_system_status(0);
+                pthread_mutex_lock(&g_lock);
+                sui_open_popover_locked(req->arg1);
+                pthread_mutex_unlock(&g_lock);
+            } else if (req->action == SUI_ACT_CLOSE_POPOVER) {
+                pthread_mutex_lock(&g_lock);
+                sui_close_popover_locked();
+                pthread_mutex_unlock(&g_lock);
+            } else if (req->action == SUI_ACT_TOGGLE_APPEARANCE) {
+                int cur = sui_read_dark_mode_pref();
+                sui_apply_appearance_toggle(!cur);
+            } else if (req->action == SUI_ACT_SET_VOLUME) {
+                rep.status = sui_set_hal_volume(req->fval);
+            } else if (req->action == SUI_ACT_SET_MUTE) {
+                rep.status = sui_set_hal_mute(req->arg1 ? 1 : 0);
+            } else if (req->action == SUI_ACT_REFRESH_NOW) {
+                sui_refresh_system_status(0);
+                pthread_mutex_lock(&g_lock);
+                sui_render_locked();
+                if (g_active_popover != SUI_POPOVER_NONE)
+                    sui_render_popover_locked();
+                pthread_mutex_unlock(&g_lock);
+            } else {
+                rep.status = -1;
+            }
+
+            pthread_mutex_lock(&g_lock);
+            rep.active_popover = g_active_popover;
+            rep.dark_mode = g_dark_mode;
+            rep.audio_muted = g_audio_muted;
+            rep.audio_volume = g_audio_vol;
+            pthread_mutex_unlock(&g_lock);
+            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         }
     }
+    mach_port_destroy(mach_task_self(), pset);
     return NULL;
 }
 
-/* ---- Pointer click routing for NSStatusItems ---- */
+/* ---- Pointer & Keyboard HID Routing ---- */
 
 static uint32_t sui_combine_buttons(uint64_t sid, uint32_t mask)
 {
@@ -711,45 +1706,59 @@ static int sui_query_cursor(int *out_x, int *out_y)
     return rc;
 }
 
-typedef struct sui_click_job {
-    uint32_t item_id;
-    mach_port_t cb_port;
-    int sx, sy;
-    char title[SUI_TITLE_MAX];
-} sui_click_job_t;
-
-static void *sui_click_worker(void *arg)
+static void sui_handle_popover_click(int px, int py)
 {
-    sui_click_job_t *job = (sui_click_job_t *)arg;
-    if (!job) return NULL;
-    sui_msg_clicked_t msg;
-    memset(&msg, 0, sizeof(msg));
-    msg.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
-    msg.header.msgh_size = sizeof(msg);
-    msg.header.msgh_remote_port = job->cb_port;
-    msg.header.msgh_id = SUI_MSG_ITEM_CLICKED;
-    msg.item_id = job->item_id;
-    msg.screen_x = job->sx;
-    msg.screen_y = job->sy;
-    msg.click_count = 1;
-    kern_return_t kr = mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                                sizeof(msg), 0, MACH_PORT_NULL, 100, MACH_PORT_NULL);
-    fprintf(stderr, "SYSTEMUISERVER: clicked NSStatusItem id=%u title='%s' at (%d,%d) kr=%d\n",
-            job->item_id, job->title, job->sx, job->sy, (int)kr);
-    free(job);
-    return NULL;
+    uint32_t pop = g_active_popover;
+    if (pop == SUI_POPOVER_SOUND) {
+        /* Volume slider hit box: x=14..254, y=62..90 */
+        if (px >= 14 && px <= SUI_POP_W - 14 && py >= 62 && py <= 90) {
+            float frac = (float)(px - 18) / (float)(SUI_POP_W - 36);
+            if (frac < 0.0f) frac = 0.0f;
+            if (frac > 1.0f) frac = 1.0f;
+            if (g_audio_muted && frac > 0.01f)
+                sui_set_hal_mute(0);
+            sui_set_hal_volume(frac);
+            return;
+        }
+        /* Mute toggle button: x=18..250, y=104..134 */
+        if (px >= 18 && px <= SUI_POP_W - 18 && py >= 104 && py <= 134) {
+            sui_set_hal_mute(!g_audio_muted);
+            return;
+        }
+    } else if (pop == SUI_POPOVER_APPEARANCE) {
+        if (py >= 54 && py <= 120) {
+            if (px >= 18 && px <= 126)
+                sui_apply_appearance_toggle(0);
+            else if (px >= 142 && px <= 250)
+                sui_apply_appearance_toggle(1);
+        }
+    }
 }
 
 static void sui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event)
 {
     (void)target; (void)refcon; (void)sender;
-    IOHIDEventRef ev = event;
-    if (!ev || IOHIDEventGetType(ev) != kIOHIDEventTypePointer) return;
+    if (!event) return;
 
-    double rx = IOHIDEventGetDoubleValue(ev, kIOHIDEventFieldPointerX);
-    double ry = IOHIDEventGetDoubleValue(ev, kIOHIDEventFieldPointerY);
-    uint32_t btn = (uint32_t)IOHIDEventGetIntegerValue(ev, kIOHIDEventFieldPointerButtonMask);
-    uint64_t sid = IOHIDEventGetSenderID(ev);
+    uint32_t etype = (uint32_t)IOHIDEventGetType(event);
+    if (etype == kIOHIDEventTypeKeyboard) {
+        int64_t usage = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardUsage);
+        int64_t down  = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardDown);
+        /* Escape key (HID Usage 0x29) dismisses any open popover cleanly */
+        if (usage == 0x29 && down != 0) {
+            pthread_mutex_lock(&g_lock);
+            sui_close_popover_locked();
+            pthread_mutex_unlock(&g_lock);
+        }
+        return;
+    }
+
+    if (etype != kIOHIDEventTypePointer) return;
+
+    double rx = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerX);
+    double ry = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerY);
+    uint32_t btn = (uint32_t)IOHIDEventGetIntegerValue(event, kIOHIDEventFieldPointerButtonMask);
+    uint64_t sid = IOHIDEventGetSenderID(event);
     if (rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0 && (rx != 0.0 || ry != 0.0)) {
         g_cur_x = (int)llround(rx * (double)g_disp_w);
         g_cur_y = (int)llround(ry * (double)g_disp_h);
@@ -763,28 +1772,50 @@ static void sui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef e
     }
     uint32_t combined = sui_combine_buttons(sid, btn);
     int left_down = (combined & 1u) && !(g_prev_btn & 1u);
+    int left_drag = (combined & 1u) && (g_prev_btn & 1u);
     g_prev_btn = combined;
 
+    /* Live slider drag inside open Sound popover */
+    if (left_drag && g_active_popover == SUI_POPOVER_SOUND) {
+        int px = g_cur_x - g_pop_x;
+        int py = g_cur_y - g_pop_y;
+        if (px >= 14 && px <= SUI_POP_W - 14 && py >= 56 && py <= 96) {
+            float frac = (float)(px - 18) / (float)(SUI_POP_W - 36);
+            if (frac < 0.0f) frac = 0.0f;
+            if (frac > 1.0f) frac = 1.0f;
+            sui_set_hal_volume(frac);
+        }
+        return;
+    }
+
     if (!left_down) {
-        int new_hover = 0;
+        int new_hover = 0, new_builtin = 0;
         if (g_cur_y < SUI_STRIP_H && g_cur_x >= g_strip_x) {
             int lx = g_cur_x - g_strip_x;
             pthread_mutex_lock(&g_lock);
-            for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
-                sui_client_item_t *it = &g_items[i];
-                if (it->used && it->visible && lx >= it->local_x && lx < it->local_x + it->local_w) {
-                    new_hover = (int)it->item_id;
-                    break;
+            if (lx >= g_clock_x && lx < g_clock_x + g_clock_w) new_builtin = SUI_POPOVER_CLOCK;
+            else if (lx >= g_theme_x && lx < g_theme_x + g_theme_w) new_builtin = SUI_POPOVER_APPEARANCE;
+            else if (lx >= g_wifi_x && lx < g_wifi_x + g_wifi_w) new_builtin = SUI_POPOVER_NETWORK;
+            else if (lx >= g_vol_x && lx < g_vol_x + g_vol_w) new_builtin = SUI_POPOVER_SOUND;
+            else {
+                for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
+                    sui_client_item_t *it = &g_items[i];
+                    if (it->used && it->visible && lx >= it->local_x && lx < it->local_x + it->local_w) {
+                        new_hover = (int)it->item_id;
+                        break;
+                    }
                 }
             }
-            if (new_hover != g_hover_item_id) {
+            if (new_hover != g_hover_item_id || new_builtin != g_hover_builtin) {
                 g_hover_item_id = new_hover;
+                g_hover_builtin = new_builtin;
                 sui_render_locked();
             }
             pthread_mutex_unlock(&g_lock);
-        } else if (g_hover_item_id != 0) {
+        } else if (g_hover_item_id != 0 || g_hover_builtin != 0) {
             pthread_mutex_lock(&g_lock);
             g_hover_item_id = 0;
+            g_hover_builtin = 0;
             sui_render_locked();
             pthread_mutex_unlock(&g_lock);
         }
@@ -796,6 +1827,23 @@ static void sui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef e
         g_cur_x = qx;
         g_cur_y = qy;
     }
+
+    /* Check click inside currently open popover */
+    if (g_active_popover != SUI_POPOVER_NONE) {
+        if (g_cur_x >= g_pop_x && g_cur_x < g_pop_x + SUI_POP_W &&
+            g_cur_y >= g_pop_y && g_cur_y < g_pop_y + SUI_POP_H) {
+            sui_handle_popover_click(g_cur_x - g_pop_x, g_cur_y - g_pop_y);
+            return;
+        }
+        /* Click outside popover and outside menu bar strip -> dismiss cleanly */
+        if (g_cur_y >= SUI_STRIP_H || g_cur_x < g_strip_x) {
+            pthread_mutex_lock(&g_lock);
+            sui_close_popover_locked();
+            pthread_mutex_unlock(&g_lock);
+            return;
+        }
+    }
+
     if (g_cur_y >= SUI_STRIP_H || g_cur_x < g_strip_x)
         return;
 
@@ -803,14 +1851,26 @@ static void sui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef e
     uint32_t hit_id = 0;
     mach_port_t cb_port = MACH_PORT_NULL;
     char hit_title[SUI_TITLE_MAX] = "";
-    int toggled_vol = 0;
+    int do_toggle_theme = 0;
+    uint32_t target_pop = SUI_POPOVER_NONE;
+    int close_only = 0;
 
     pthread_mutex_lock(&g_lock);
     if (lx >= g_vol_x && lx < g_vol_x + g_vol_w) {
-        g_audio_muted = !g_audio_muted;
-        toggled_vol = 1;
-        sui_render_locked();
+        if (g_active_popover == SUI_POPOVER_SOUND) close_only = 1;
+        else target_pop = SUI_POPOVER_SOUND;
+    } else if (lx >= g_wifi_x && lx < g_wifi_x + g_wifi_w) {
+        if (g_active_popover == SUI_POPOVER_NETWORK) close_only = 1;
+        else target_pop = SUI_POPOVER_NETWORK;
+    } else if (lx >= g_theme_x && lx < g_theme_x + g_theme_w) {
+        /* One-click Light <-> Dark toggle */
+        sui_close_popover_locked();
+        do_toggle_theme = 1;
+    } else if (lx >= g_clock_x && lx < g_clock_x + g_clock_w) {
+        if (g_active_popover == SUI_POPOVER_CLOCK) close_only = 1;
+        else target_pop = SUI_POPOVER_CLOCK;
     } else {
+        sui_close_popover_locked();
         for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
             sui_client_item_t *it = &g_items[i];
             if (!it->used || !it->visible) continue;
@@ -822,29 +1882,23 @@ static void sui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef e
             }
         }
     }
+    if (close_only)
+        sui_close_popover_locked();
     pthread_mutex_unlock(&g_lock);
 
-    if (toggled_vol) {
-        fprintf(stderr, "SYSTEMUISERVER: toggled volume mute=%d at (%d,%d)\n",
-                g_audio_muted, g_cur_x, g_cur_y);
+    if (do_toggle_theme) {
+        sui_apply_appearance_toggle(!g_dark_mode);
         return;
     }
-
-    if (hit_id != 0 && cb_port != MACH_PORT_NULL) {
-        sui_click_job_t *job = (sui_click_job_t *)calloc(1, sizeof(sui_click_job_t));
-        if (job) {
-            job->item_id = hit_id;
-            job->cb_port = cb_port;
-            job->sx = g_cur_x;
-            job->sy = g_cur_y;
-            strncpy(job->title, hit_title, SUI_TITLE_MAX - 1);
-            pthread_t th;
-            if (pthread_create(&th, NULL, sui_click_worker, job) == 0)
-                pthread_detach(th);
-            else
-                sui_click_worker(job);
-        }
+    if (target_pop != SUI_POPOVER_NONE) {
+        sui_refresh_system_status(target_pop == SUI_POPOVER_NETWORK ? 1 : 0);
+        pthread_mutex_lock(&g_lock);
+        sui_open_popover_locked(target_pop);
+        pthread_mutex_unlock(&g_lock);
+        return;
     }
+    if (hit_id != 0 && cb_port != MACH_PORT_NULL)
+        sui_dispatch_item_click(hit_id, cb_port, hit_title, g_cur_x, g_cur_y);
 }
 
 int main(int argc, char **argv)
@@ -877,6 +1931,9 @@ int main(int argc, char **argv)
         fprintf(stderr, "SYSTEMUISERVER: checked in %s port=%u\n", EDEN_SUI_SERVICE_NAME, svc);
     }
 
+    /* Dedicated receive port for MACH_NOTIFY_DEAD_NAME notifications */
+    (void)mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &g_dead_port);
+
     /* Query live display dimensions from SkyLightServer */
     {
         union {
@@ -903,6 +1960,8 @@ int main(int argc, char **argv)
     g_strip_x = g_disp_w - SUI_STRIP_W;
     if (g_strip_x < 0) g_strip_x = 0;
     g_cid = SLSMainConnectionID();
+
+    /* Create menu bar strip window */
     CGRect localR = CGRectMake(0, 0, SUI_STRIP_W, SUI_STRIP_H);
     CGSRegionRef rgn = NULL;
     if (g_cid == 0 || SLSNewRegionWithRect(&localR, &rgn) != kSLSErrorSuccess || !rgn) return 1;
@@ -912,35 +1971,44 @@ int main(int argc, char **argv)
     }
     SLSReleaseRegion(rgn);
 
-    int w = SUI_STRIP_W, h = SUI_STRIP_H, bpe = 4, bpr = w * bpe, pf = (int)0x42475241;
-    CFMutableDictionaryRef props = CFDictionaryCreateMutable(
-        kCFAllocatorDefault, 5, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    CFNumberRef nW = CFNumberCreate(NULL, kCFNumberIntType, &w);
-    CFNumberRef nH = CFNumberCreate(NULL, kCFNumberIntType, &h);
-    CFNumberRef nBPE = CFNumberCreate(NULL, kCFNumberIntType, &bpe);
-    CFNumberRef nBPR = CFNumberCreate(NULL, kCFNumberIntType, &bpr);
-    CFNumberRef nPF = CFNumberCreate(NULL, kCFNumberIntType, &pf);
-    CFDictionarySetValue(props, kIOSurfaceWidth, nW);
-    CFDictionarySetValue(props, kIOSurfaceHeight, nH);
-    CFDictionarySetValue(props, kIOSurfaceBytesPerElement, nBPE);
-    CFDictionarySetValue(props, kIOSurfaceBytesPerRow, nBPR);
-    CFDictionarySetValue(props, kIOSurfacePixelFormat, nPF);
-    g_surf = IOSurfaceCreate(props);
-    CFRelease(nW); CFRelease(nH); CFRelease(nBPE); CFRelease(nBPR); CFRelease(nPF);
-    CFRelease(props);
-
+    g_surf = sui_create_surface(SUI_STRIP_W, SUI_STRIP_H);
     if (!g_surf || sui_sls_set_surface(g_wid, g_surf) != 0) return 1;
-    sui_sls_mark_menubar_extra(g_wid);
+    sui_sls_set_attrs(g_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_MENUBAR_EXTRA, 25, 1);
     SLSOrderWindow(g_cid, g_wid, kCGSOrderAbove, 0);
 
-    sui_refresh_system_status();
+    /* Create reusable floating popover window (ordered out until clicked) */
+    CGRect popR = CGRectMake(0, 0, SUI_POP_W, SUI_POP_H);
+    CGSRegionRef prgn = NULL;
+    if (SLSNewRegionWithRect(&popR, &prgn) == kSLSErrorSuccess && prgn) {
+        if (SLSNewWindow(g_cid, 2, (float)(g_disp_w - SUI_POP_W - 8), (float)(SUI_STRIP_H + 4),
+                         prgn, &g_pop_wid) == kSLSErrorSuccess && g_pop_wid != 0) {
+            g_pop_surf = sui_create_surface(SUI_POP_W, SUI_POP_H);
+            if (g_pop_surf && sui_sls_set_surface(g_pop_wid, g_pop_surf) == 0) {
+                sui_sls_set_attrs(g_pop_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 26, 0);
+                SLSOrderWindow(g_cid, g_pop_wid, kCGSOrderOut, 0);
+            }
+        }
+        SLSReleaseRegion(prgn);
+    }
+
+    /* Wire live CoreAudio property listeners + distributed theme observer */
+    sui_init_audio_listeners();
+    CFNotificationCenterRef dist = CFNotificationCenterGetDistributedCenter();
+    if (dist != NULL) {
+        CFNotificationCenterAddObserver(
+            dist, NULL, sui_theme_changed_cb,
+            CFSTR("AppleInterfaceThemeChangedNotification"),
+            NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    }
+
+    sui_refresh_system_status(0);
     pthread_mutex_lock(&g_lock);
     sui_render_locked();
     pthread_mutex_unlock(&g_lock);
 
-    fprintf(stderr, "SYSTEMUISERVER: ready pid=%d strip=(%d,0 %dx%d) clock=%s net=%d wifi=%d vol=%.2f\n",
+    fprintf(stderr, "SYSTEMUISERVER: ready pid=%d strip=(%d,0 %dx%d) dark=%d clock=\"%s\" net=%d wifi=%d vol=%.2f\n",
             (int)getpid(), g_strip_x, SUI_STRIP_W, SUI_STRIP_H,
-            g_clock_str, g_net_up, g_wifi_up, g_audio_vol);
+            g_dark_mode, g_clock_str, g_net_up, g_wifi_up, g_audio_vol);
 
     pthread_t ipc_th;
     if (svc != MACH_PORT_NULL) {
@@ -955,27 +2023,57 @@ int main(int argc, char **argv)
         IOHIDEventSystemClientScheduleWithRunLoop(hid, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode);
     }
 
-    int ticks = 0;
+    /* Minute-boundary clock update loop (no busy-polling) */
+    time_t last_net_poll = time(NULL);
     while (!g_stop) {
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, false);
+        time_t now = time(NULL);
+        int secs_to_min = 60 - (int)(now % 60);
+        if (secs_to_min <= 0 || secs_to_min > 60) secs_to_min = 60;
+        /* Sleep up to 2s per runloop slice so CFNotification / HID / SIGTERM stay responsive
+         * without busy-polling, and only re-render clock on actual minute boundary. */
+        double wait_s = (secs_to_min < 2) ? (double)secs_to_min : 2.0;
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, wait_s, false);
         if (g_stop) break;
-        if (++ticks >= 4) {
-            ticks = 0;
-            char prev_clock[16];
-            int prev_net = g_net_up, prev_wifi = g_wifi_up, prev_mut = g_audio_muted;
-            strncpy(prev_clock, g_clock_str, sizeof(prev_clock));
-            sui_refresh_system_status();
-            if (strcmp(prev_clock, g_clock_str) != 0 ||
-                prev_net != g_net_up || prev_wifi != g_wifi_up || prev_mut != g_audio_muted) {
-                pthread_mutex_lock(&g_lock);
-                sui_render_locked();
-                pthread_mutex_unlock(&g_lock);
-            }
+
+        char prev_clock[24];
+        int prev_dark = g_dark_mode;
+        pthread_mutex_lock(&g_lock);
+        strncpy(prev_clock, g_clock_str, sizeof(prev_clock));
+        pthread_mutex_unlock(&g_lock);
+
+        sui_refresh_clock_only();
+        int cur_dark = sui_read_dark_mode_pref();
+        int need_render = (strcmp(prev_clock, g_clock_str) != 0);
+        if (cur_dark != prev_dark) {
+            pthread_mutex_lock(&g_lock);
+            g_dark_mode = cur_dark;
+            pthread_mutex_unlock(&g_lock);
+            need_render = 1;
+        }
+
+        time_t now2 = time(NULL);
+        if (now2 - last_net_poll >= 10) {
+            last_net_poll = now2;
+            int prev_net = g_net_up, prev_wifi = g_wifi_up;
+            sui_refresh_system_status(0);
+            if (prev_net != g_net_up || prev_wifi != g_wifi_up)
+                need_render = 1;
+        }
+
+        if (need_render) {
+            pthread_mutex_lock(&g_lock);
+            sui_render_locked();
+            if (g_active_popover != SUI_POPOVER_NONE)
+                sui_render_popover_locked();
+            pthread_mutex_unlock(&g_lock);
         }
     }
 
     if (hid != NULL) CFRelease(hid);
+    if (g_pop_wid != 0) SLSOrderWindow(g_cid, g_pop_wid, kCGSOrderOut, 0);
+    if (g_pop_surf) CFRelease(g_pop_surf);
     SLSOrderWindow(g_cid, g_wid, kCGSOrderOut, 0);
     if (g_surf) CFRelease(g_surf);
+    if (g_dead_port != MACH_PORT_NULL) mach_port_destroy(mach_task_self(), g_dead_port);
     return 0;
 }
