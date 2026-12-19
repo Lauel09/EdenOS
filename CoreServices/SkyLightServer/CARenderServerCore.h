@@ -24,6 +24,7 @@ typedef struct ca_window_snapshot {
     int zoomed;
     int resizing;
     int menubar_extra;
+    int traffic_hover;
     char title[CA_TITLE_MAX];
     IOSurfaceRef surface; /* retained by collector, released by compositor */
 } ca_window_snapshot_t;
@@ -32,9 +33,11 @@ typedef struct ca_desktop_snapshot {
     int session_ready;
     int login_mode;
     int has_status_bar;
+    int dark_mode;
     int cursor_visible;
     int32_t cursor_x;
     int32_t cursor_y;
+    uint32_t cursor_shape;
     int cursor_w, cursor_h, cursor_hx, cursor_hy;
     uint8_t cursor_bitmap[CA_CURSOR_MAX * CA_CURSOR_MAX * 4];
     uint32_t focused_wid;
@@ -45,6 +48,10 @@ typedef struct ca_desktop_snapshot {
     int switcher_count;
     int switcher_selected;
     char switcher_apps[CA_SWITCHER_MAX_APPS][CA_TITLE_MAX];
+    int min_anim_active;
+    int32_t min_src_x, min_src_y, min_src_w, min_src_h;
+    int32_t min_dst_x, min_dst_y, min_dst_w, min_dst_h;
+    float min_progress;
 } ca_desktop_snapshot_t;
 
 typedef struct ca_dirty_rect {
@@ -110,6 +117,12 @@ uint32_t ca_render_server_reap_dead_contexts(void);
 
 /* Run event-paced kqueue compositor loop (sleeps at ~0% CPU when idle). */
 void ca_render_server_run_compositor_loop(void);
+
+/* Record dead-client teardown latency in microseconds for diagnostics. */
+void ca_render_server_record_teardown_us(uint64_t us);
+
+/* Snapshot compositor pacing and dirty-rect statistics. */
+void ca_render_server_get_comp_stats(ca_msg_comp_stats_rep_t *out);
 
 /* Returns 1 if msg->msgh_id was handled by CARenderServerCore, 0 otherwise. */
 int ca_render_server_dispatch(mach_msg_header_t *h);

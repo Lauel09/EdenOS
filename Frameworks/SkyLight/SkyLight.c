@@ -2585,3 +2585,51 @@ int SLSQueryWMState(CGSConnectionID cid, uint32_t *outFocusedWid,
     }
     return kSLSErrorSuccess;
 }
+
+int SLSSetDockRect(CGSConnectionID cid, CGRect dockRect)
+{
+    struct sls_conn *c = sls_any_conn(cid);
+    if (c == NULL || c->port[0] == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    ca_msg_wm_action_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.action = CA_WM_ACT_SET_DOCK_RECT;
+    req.x = (int32_t)dockRect.origin.x;
+    req.y = (int32_t)dockRect.origin.y;
+    req.w = (int32_t)dockRect.size.width;
+    req.h = (int32_t)dockRect.size.height;
+    return sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_WM_ACTION, 0, NULL);
+}
+
+int SLSSetAppearanceMode(CGSConnectionID cid, int darkMode)
+{
+    return SLSWindowPerformWMAction(cid, 0, CA_WM_ACT_SET_APPEARANCE,
+                                    darkMode ? 1 : 0, 0, NULL);
+}
+
+int SLSGetCompositorStats(CGSConnectionID cid, uint64_t *outFrames,
+                          uint64_t *outP99Us, uint32_t *outLastDirtyRects,
+                          uint32_t *outMaxDirtyRects,
+                          uint64_t *outLastTeardownUs)
+{
+    mach_port_t target = MACH_PORT_NULL;
+    struct sls_conn *c = sls_any_conn(cid);
+    if (c != NULL)
+        target = c->port[0];
+    else if (sls_service_lookup())
+        target = sls_service_port;
+    if (target == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    ca_msg_comp_stats_req_t req;
+    struct { ca_msg_comp_stats_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
+    memset(&req, 0, sizeof(req));
+    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_COMP_STATS,
+                    &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
+        return kSLSErrorFailure;
+    if (outFrames) *outFrames = rbuf.rep.frames_total;
+    if (outP99Us) *outP99Us = rbuf.rep.p99_us;
+    if (outLastDirtyRects) *outLastDirtyRects = rbuf.rep.last_dirty_rects;
+    if (outMaxDirtyRects) *outMaxDirtyRects = rbuf.rep.max_dirty_rects;
+    if (outLastTeardownUs) *outLastTeardownUs = rbuf.rep.last_teardown_us;
+    return kSLSErrorSuccess;
+}

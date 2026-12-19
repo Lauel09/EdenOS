@@ -42,6 +42,7 @@
 #define CA_MSG_WIN_LIST          50121
 #define CA_MSG_WIN_ACTIVATE      50122
 #define CA_MSG_CURSOR_SET        50123
+#define CA_MSG_COMP_STATS        50124
 
 #define CA_WIN_ATTR_ALPHA        (1u << 0)
 #define CA_WIN_ATTR_LEVEL        (1u << 1)
@@ -56,9 +57,21 @@
 #define CA_WM_ACT_FOCUS          4u
 #define CA_WM_ACT_SET_APP_MENU   5u
 #define CA_WM_ACT_RESIZE         6u
-#define CA_WM_ACT_SWITCHER_OPEN  7u
+#define CA_WM_ACT_SWITCHER_OPEN   7u
 #define CA_WM_ACT_SWITCHER_COMMIT 8u
 #define CA_WM_ACT_SWITCHER_CANCEL 9u
+#define CA_WM_ACT_SET_DOCK_RECT   10u
+#define CA_WM_ACT_SET_APPEARANCE  11u
+#define CA_WM_ACT_SET_CURSOR_SHAPE 12u
+
+/* Built-in macOS cursor shapes (CA_WM_ACT_SET_CURSOR_SHAPE) */
+#define CA_CURSOR_ARROW         0u
+#define CA_CURSOR_IBEAM         1u
+#define CA_CURSOR_POINTING_HAND 2u
+#define CA_CURSOR_RESIZE_EW     3u
+#define CA_CURSOR_RESIZE_NS     4u
+#define CA_CURSOR_RESIZE_NWSE   5u
+#define CA_CURSOR_RESIZE_NESW   6u
 
 #define CA_MENU_ITEMS_MAX        128
 #define CA_SWITCHER_MAX_APPS     16
@@ -437,5 +450,25 @@ typedef struct ca_msg_win_activate_rep {
     uint32_t          wid;
     uint32_t          focused_wid;
 } ca_msg_win_activate_rep_t;
+
+typedef struct ca_msg_comp_stats_req {
+    mach_msg_header_t header;
+    uint32_t          flags;
+} ca_msg_comp_stats_req_t;
+
+typedef struct ca_msg_comp_stats_rep {
+    mach_msg_header_t header;
+    int32_t           status;
+    uint64_t          frames_total;
+    uint64_t          p99_us;
+    uint64_t          last_frame_us;
+    uint32_t          last_dirty_rects;
+    uint32_t          max_dirty_rects;
+    uint64_t          total_dirty_rects;
+    uint64_t          full_flushes;
+    uint64_t          last_teardown_us;
+    uint32_t          dead_cleanups;
+    uint32_t          dark_mode;
+} ca_msg_comp_stats_rep_t;
 
 #endif /* _CA_RENDER_PROTO_H_ */

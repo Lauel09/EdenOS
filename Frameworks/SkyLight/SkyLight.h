@@ -389,3 +389,9 @@ int SLSQueryWMState(CGSConnectionID cid, uint32_t *outFocusedWid,
                     uint32_t *outSwitcherActive, char *outActiveApp,
                     size_t activeAppLen, char *outActiveMenu,
                     size_t activeMenuLen);
+int SLSSetDockRect(CGSConnectionID cid, CGRect dockRect);
+int SLSSetAppearanceMode(CGSConnectionID cid, int darkMode);
+int SLSGetCompositorStats(CGSConnectionID cid, uint64_t *outFrames,
+                          uint64_t *outP99Us, uint32_t *outLastDirtyRects,
+                          uint32_t *outMaxDirtyRects,
+                          uint64_t *outLastTeardownUs);

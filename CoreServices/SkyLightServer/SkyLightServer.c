@@ -11,6 +11,7 @@
 #include <math.h>
 #include <signal.h>
 #include <pthread.h>
+#include <time.h>
 #if __has_include(<libproc.h>)
 #include <libproc.h>
 #else
@@ -158,6 +159,7 @@ struct swin {
     int zoomed;
     int live_resizing;
     uint32_t resize_seq;
+    int64_t resize_pin_until_ns;
     int menubar_extra;
     char title[CA_TITLE_MAX];
     IOSurfaceRef surface;      /* client IOSurface backing store (retained) */
@@ -214,6 +216,92 @@ static int g_resize_orig_h = 0;
 static int g_session_ready = 0;
 static int g_login_mode = 0;
 static char g_active_title_override[CA_TITLE_MAX];
+static uint32_t g_hover_traffic_wid = 0;
+static uint32_t g_cursor_shape = CA_CURSOR_ARROW;
+static int g_dark_mode = 0;
+static int g_dock_x = 0, g_dock_y = 0, g_dock_w = 0, g_dock_h = 0;
+static int64_t g_last_resize_wake_ns = 0;
+static int g_min_anim_active = 0;
+static int g_min_src_x = 0, g_min_src_y = 0, g_min_src_w = 0, g_min_src_h = 0;
+static int g_min_dst_x = 0, g_min_dst_y = 0, g_min_dst_w = 0, g_min_dst_h = 0;
+static float g_min_progress = 0.0f;
+static int g_min_anim_running = 0;
+
+static int64_t sky_mono_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+}
+
+static void *min_anim_thread_main(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        usleep(16667);
+        pthread_mutex_lock(&g_wlock);
+        if (!g_min_anim_active) {
+            g_min_anim_running = 0;
+            pthread_mutex_unlock(&g_wlock);
+            break;
+        }
+        float t = g_min_progress;
+        int x0 = g_min_src_x + (int)((g_min_dst_x - g_min_src_x) * t);
+        int y0 = g_min_src_y + (int)((g_min_dst_y - g_min_src_y) * t);
+        int w0 = g_min_src_w + (int)((g_min_dst_w - g_min_src_w) * t);
+        int h0 = g_min_src_h + (int)((g_min_dst_h - g_min_src_h) * t);
+        ca_damage_mark_rect(x0 - 4, y0 - 4, x0 + w0 + 4, y0 + h0 + 4);
+        g_min_progress += 0.22f;
+        if (g_min_progress >= 1.0f) {
+            g_min_anim_active = 0;
+            g_min_anim_running = 0;
+            pthread_mutex_unlock(&g_wlock);
+            ca_damage_notify();
+            break;
+        }
+        t = g_min_progress;
+        int x1 = g_min_src_x + (int)((g_min_dst_x - g_min_src_x) * t);
+        int y1 = g_min_src_y + (int)((g_min_dst_y - g_min_src_y) * t);
+        int w1 = g_min_src_w + (int)((g_min_dst_w - g_min_src_w) * t);
+        int h1 = g_min_src_h + (int)((g_min_dst_h - g_min_src_h) * t);
+        ca_damage_mark_rect(x1 - 4, y1 - 4, x1 + w1 + 4, y1 + h1 + 4);
+        pthread_mutex_unlock(&g_wlock);
+        ca_damage_notify();
+    }
+    return NULL;
+}
+
+static void start_minimize_anim_locked(const struct swin *w, uint32_t disp_w, uint32_t disp_h)
+{
+    if (w == NULL) return;
+    if (disp_w == 0) disp_w = CA_DEFAULT_DISP_WIDTH;
+    if (disp_h == 0) disp_h = CA_DEFAULT_DISP_HEIGHT;
+    g_min_src_x = w->x;
+    g_min_src_y = w->titled ? (w->y - CA_TITLEBAR_HEIGHT) : w->y;
+    g_min_src_w = w->w;
+    g_min_src_h = w->h + (w->titled ? CA_TITLEBAR_HEIGHT : 0);
+    if (g_dock_w > 0 && g_dock_h > 0) {
+        g_min_dst_x = g_dock_x + g_dock_w / 2 - 24;
+        g_min_dst_y = g_dock_y + g_dock_h / 2 - 16;
+        g_min_dst_w = 48;
+        g_min_dst_h = 32;
+    } else {
+        g_min_dst_x = (int)disp_w / 2 - 24;
+        g_min_dst_y = (int)disp_h - 48;
+        g_min_dst_w = 48;
+        g_min_dst_h = 32;
+    }
+    g_min_progress = 0.15f;
+    g_min_anim_active = 1;
+    if (!g_min_anim_running) {
+        pthread_t th;
+        g_min_anim_running = 1;
+        if (pthread_create(&th, NULL, min_anim_thread_main, NULL) == 0)
+            pthread_detach(th);
+        else
+            g_min_anim_running = 0;
+    }
+}
 
 /* Cmd+Tab application switcher state (protected by g_wlock) */
 static int g_kbd_cmd_left = 0;
@@ -377,11 +465,24 @@ static void wm_toggle_zoom_locked(struct swin *w, uint32_t disp_w, uint32_t disp
         w->saved_y = w->y;
         w->saved_w = w->w;
         w->saved_h = w->h;
-        int top_y = CA_MENUBAR_HEIGHT + (w->titled ? CA_TITLEBAR_HEIGHT : 0);
-        w->x = 0;
+        int vis_x = 0;
+        int vis_y = CA_MENUBAR_HEIGHT;
+        int vis_r = (int)disp_w;
+        int vis_b = (int)disp_h;
+        if (g_dock_w > 0 && g_dock_h > 0) {
+            if (g_dock_y > (int)disp_h / 2) {
+                if (g_dock_y < vis_b) vis_b = g_dock_y;
+            } else if (g_dock_x <= 4 && g_dock_w < (int)disp_w / 2) {
+                if (g_dock_x + g_dock_w > vis_x) vis_x = g_dock_x + g_dock_w;
+            } else if (g_dock_x > (int)disp_w / 2) {
+                if (g_dock_x < vis_r) vis_r = g_dock_x;
+            }
+        }
+        int top_y = vis_y + (w->titled ? CA_TITLEBAR_HEIGHT : 0);
+        w->x = vis_x;
         w->y = top_y;
-        w->w = (int)disp_w;
-        w->h = ((int)disp_h > top_y + WM_MIN_WIN_H) ? ((int)disp_h - top_y) : WM_MIN_WIN_H;
+        w->w = (vis_r - vis_x >= WM_MIN_WIN_W) ? (vis_r - vis_x) : WM_MIN_WIN_W;
+        w->h = (vis_b - top_y >= WM_MIN_WIN_H) ? (vis_b - top_y) : WM_MIN_WIN_H;
         w->zoomed = 1;
     } else {
         w->x = w->saved_x;
@@ -669,6 +770,14 @@ static void handle_40202(mach_port_t reply_port, unsigned int req_bits,
             && mach_port_request_notification(mach_task_self(), p0,
                     MACH_NOTIFY_NO_SENDERS, 1, notify,
                     MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev) == KERN_SUCCESS) {
+            if (conn->client[0] != MACH_PORT_NULL) {
+                mach_port_t prev_dn = MACH_PORT_NULL;
+                (void)mach_port_request_notification(mach_task_self(), conn->client[0],
+                        MACH_NOTIFY_DEAD_NAME, 0, notify,
+                        MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev_dn);
+                if (prev_dn != MACH_PORT_NULL)
+                    mach_port_deallocate(mach_task_self(), prev_dn);
+            }
             pthread_t th;
             struct cleanup_arg *ca = malloc(sizeof(*ca));
             if (ca != NULL) {
@@ -898,6 +1007,7 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count)
             out[n].zoomed = g_wins[i].zoomed;
             out[n].resizing = g_wins[i].live_resizing;
             out[n].menubar_extra = g_wins[i].menubar_extra;
+            out[n].traffic_hover = (g_wins[i].wid == g_hover_traffic_wid) ? 1 : 0;
             memcpy(out[n].title, g_wins[i].title, CA_TITLE_MAX);
             out[n].title[CA_TITLE_MAX - 1] = '\0';
             out[n].surface = (IOSurfaceRef)CFRetain(g_wins[i].surface);
@@ -935,6 +1045,7 @@ void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out)
             break;
         }
     }
+    out->dark_mode = g_dark_mode;
     out->cursor_visible = g_cursor_visible;
     out->cursor_x = g_cursor_x;
     out->cursor_y = g_cursor_y;
@@ -942,7 +1053,18 @@ void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out)
     out->cursor_h = g_cursor_bh;
     out->cursor_hx = g_cursor_hx;
     out->cursor_hy = g_cursor_hy;
+    out->cursor_shape = g_cursor_shape;
     memcpy(out->cursor_bitmap, g_cursor_bitmap, sizeof(out->cursor_bitmap));
+    out->min_anim_active = g_min_anim_active;
+    out->min_src_x = g_min_src_x;
+    out->min_src_y = g_min_src_y;
+    out->min_src_w = g_min_src_w;
+    out->min_src_h = g_min_src_h;
+    out->min_dst_x = g_min_dst_x;
+    out->min_dst_y = g_min_dst_y;
+    out->min_dst_w = g_min_dst_w;
+    out->min_dst_h = g_min_dst_h;
+    out->min_progress = g_min_progress;
     out->focused_wid = g_focused_wid;
     struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
     if (fw != NULL && fw->onscreen) {
@@ -1076,6 +1198,7 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h)
             if (old_fwid != g_focused_wid) dirty = 1;
         } else if (place == 1) {
             /* kCGSOrderAbove / orderFront */
+            s->minimized = 0;
             s->onscreen = 1;
             s->closed_by_wm = 0;
             struct swin *other = other_wid ? swin_find(other_wid) : NULL;
@@ -1242,10 +1365,21 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
         send_win_reply(reply_port, CA_MSG_WIN_SET_SURFACE, &rep);
         return;
     }
+    int64_t now_ns = sky_mono_ns();
+    if (surf == NULL && (s->live_resizing || now_ns < s->resize_pin_until_ns) && s->surface != NULL) {
+        rep.surface_id = (uint32_t)IOSurfaceGetID(s->surface);
+        rep.width = (uint32_t)IOSurfaceGetWidth(s->surface);
+        rep.height = (uint32_t)IOSurfaceGetHeight(s->surface);
+        pthread_mutex_unlock(&g_wlock);
+        rep.status = 0;
+        send_win_reply(reply_port, CA_MSG_WIN_SET_SURFACE, &rep);
+        return;
+    }
     uint32_t old_fwid = g_focused_wid;
     old_surf = s->surface;
     s->surface = surf;
     if (surf != NULL) {
+        s->resize_pin_until_ns = 0;
         rep.surface_id = (uint32_t)IOSurfaceGetID(surf);
         rep.width = (uint32_t)IOSurfaceGetWidth(surf);
         rep.height = (uint32_t)IOSurfaceGetHeight(surf);
@@ -1682,9 +1816,13 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h)
     switch (req->action) {
     case CA_WM_ACT_MINIMIZE:
         if (s == NULL) { rep.status = 1000; break; }
-        if (s->onscreen) mark_win_dirty_locked(s);
+        if (s->onscreen) {
+            start_minimize_anim_locked(s, disp_w, disp_h);
+            mark_win_dirty_locked(s);
+        }
         s->onscreen = 0;
         s->minimized = 1;
+        if (g_hover_traffic_wid == s->wid) g_hover_traffic_wid = 0;
         if (g_drag_wid == s->wid) g_drag_wid = 0;
         if (g_resize_wid == s->wid) { g_resize_wid = 0; s->live_resizing = 0; }
         wm_recompute_focus_locked();
@@ -1779,6 +1917,25 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h)
             wm_mark_switcher_dirty_locked();
             dirty = 1;
         }
+        break;
+    case CA_WM_ACT_SET_DOCK_RECT:
+        g_dock_x = req->x;
+        g_dock_y = req->y;
+        g_dock_w = req->w;
+        g_dock_h = req->h;
+        break;
+    case CA_WM_ACT_SET_APPEARANCE:
+        g_dark_mode = req->x ? 1 : 0;
+        ca_damage_mark_full();
+        dirty = 1;
+        break;
+    case CA_WM_ACT_SET_CURSOR_SHAPE:
+        mark_cursor_dirty(g_cursor_x, g_cursor_y);
+        g_cursor_shape = (uint32_t)req->x;
+        if (g_cursor_shape > CA_CURSOR_RESIZE_NESW)
+            g_cursor_shape = CA_CURSOR_ARROW;
+        mark_cursor_dirty(g_cursor_x, g_cursor_y);
+        dirty = 1;
         break;
     default:
         rep.status = -1;
@@ -1886,6 +2043,7 @@ static void *cleanup_thread_main(void *arg)
                  MACH_PORT_NULL);
         free(buf);
     }
+    int64_t t0_ns = sky_mono_ns();
     IOSurfaceRef to_release[MAX_WIN];
     int nrel = 0;
     int dirty = 0;
@@ -1906,6 +2064,8 @@ static void *cleanup_thread_main(void *arg)
             if (g_wins[i].port != MACH_PORT_NULL)
                 mach_port_mod_refs(mach_task_self(), g_wins[i].port,
                                    MACH_PORT_RIGHT_RECEIVE, -1);
+            if (g_hover_traffic_wid == g_wins[i].wid)
+                g_hover_traffic_wid = 0;
             if (g_drag_wid == g_wins[i].wid)
                 g_drag_wid = 0;
             if (g_resize_wid == g_wins[i].wid)
@@ -1960,8 +2120,10 @@ static void *cleanup_thread_main(void *arg)
     uint32_t reaped_ctx = ca_render_server_reap_dead_contexts();
     if (dirty || reaped_ctx > 0)
         ca_render_server_composite_dirty(NULL, NULL, NULL, NULL);
-    fprintf(stderr, "W6SKY connection cleanup windows=%d surfaces=%d contexts=%u remaining_wins=%u remaining_surfs=%u\n",
-            freed, nrel, reaped_ctx, rem_wins, rem_surfs);
+    uint64_t teardown_us = (uint64_t)((sky_mono_ns() - t0_ns) / 1000LL);
+    ca_render_server_record_teardown_us(teardown_us);
+    fprintf(stderr, "W6SKY connection cleanup windows=%d surfaces=%d contexts=%u remaining_wins=%u remaining_surfs=%u teardown_us=%llu\n",
+            freed, nrel, reaped_ctx, rem_wins, rem_surfs, (unsigned long long)teardown_us);
     fflush(stderr);
     mach_port_mod_refs(mach_task_self(), a->notify, MACH_PORT_RIGHT_SEND, -1);
     mach_port_mod_refs(mach_task_self(), a->notify, MACH_PORT_RIGHT_RECEIVE,
@@ -2279,6 +2441,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                         hit->onscreen = 0;
                         hit->minimized = 0;
                         hit->closed_by_wm = 1;
+                        if (g_hover_traffic_wid == hit->wid) g_hover_traffic_wid = 0;
                         g_drag_wid = 0;
                         g_resize_wid = 0;
                         wm_recompute_focus_locked();
@@ -2286,9 +2449,11 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                         fprintf(stderr, "W7SKY wm close wid=%u at (%d,%d) focus=%u\n",
                                 hit->wid, nx, ny, g_focused_wid);
                     } else if (part == WM_PART_MINIMIZE) {
+                        start_minimize_anim_locked(hit, disp_w, disp_h);
                         mark_win_dirty_locked(hit);
                         hit->onscreen = 0;
                         hit->minimized = 1;
+                        if (g_hover_traffic_wid == hit->wid) g_hover_traffic_wid = 0;
                         g_drag_wid = 0;
                         g_resize_wid = 0;
                         wm_recompute_focus_locked();
@@ -2399,6 +2564,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                     rw->h = r_h;
                     rw->zoomed = 0;
                     rw->resize_seq++;
+                    rw->resize_pin_until_ns = sky_mono_ns() + 32000000LL;
                     mark_win_dirty_locked(rw);
                     dirty = 1;
                 }
@@ -2428,6 +2594,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                 struct swin *rw = swin_find(g_resize_wid);
                 if (rw != NULL) {
                     rw->live_resizing = 0;
+                    rw->resize_pin_until_ns = sky_mono_ns() + 32000000LL;
                     mark_win_dirty_locked(rw);
                     dirty = 1;
                     fprintf(stderr, "W7SKY wm resize-end wid=%u rect=(%d,%d,%d,%d) seq=%u\n",
@@ -2445,6 +2612,37 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                 }
                 g_drag_wid = 0;
             }
+        } else if (!left_now) {
+            int hpart = 0;
+            struct swin *hhit = (ny >= CA_MENUBAR_HEIGHT) ? wm_hit_test_locked(nx, ny, &hpart) : NULL;
+            uint32_t new_hover = (hhit != NULL && (hpart == WM_PART_CLOSE ||
+                                  hpart == WM_PART_MINIMIZE || hpart == WM_PART_ZOOM))
+                                  ? hhit->wid : 0;
+            if (new_hover != g_hover_traffic_wid) {
+                struct swin *oh = g_hover_traffic_wid ? swin_find(g_hover_traffic_wid) : NULL;
+                if (oh != NULL && oh->onscreen && oh->titled)
+                    ca_damage_mark_rect(oh->x, oh->y - CA_TITLEBAR_HEIGHT, oh->x + 76, oh->y);
+                g_hover_traffic_wid = new_hover;
+                if (hhit != NULL && hhit->onscreen && hhit->titled && new_hover != 0)
+                    ca_damage_mark_rect(hhit->x, hhit->y - CA_TITLEBAR_HEIGHT, hhit->x + 76, hhit->y);
+                dirty = 1;
+            }
+            uint32_t new_shape = CA_CURSOR_ARROW;
+            if (hhit != NULL) {
+                if (hpart == WM_PART_RESIZE_L || hpart == WM_PART_RESIZE_R)
+                    new_shape = CA_CURSOR_RESIZE_EW;
+                else if (hpart == WM_PART_RESIZE_T || hpart == WM_PART_RESIZE_B)
+                    new_shape = CA_CURSOR_RESIZE_NS;
+                else if (hpart == WM_PART_RESIZE_TL || hpart == WM_PART_RESIZE_BR)
+                    new_shape = CA_CURSOR_RESIZE_NWSE;
+                else if (hpart == WM_PART_RESIZE_TR || hpart == WM_PART_RESIZE_BL)
+                    new_shape = CA_CURSOR_RESIZE_NESW;
+            }
+            if (new_shape != g_cursor_shape) {
+                mark_cursor_dirty(nx, ny);
+                g_cursor_shape = new_shape;
+                dirty = 1;
+            }
         }
         if (old_fwid != g_focused_wid) {
             mark_focus_transition_locked(old_fwid, g_focused_wid);
@@ -2456,7 +2654,16 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                 focus_conn = fw->conn;
         }
         int seq = 0;
-        int delivered = deliver_event_target_locked(focus_conn, &seq);
+        int delivered = 0;
+        if (left_now && !left_down && (g_resize_wid != 0 || g_drag_wid != 0)) {
+            int64_t now_ns = sky_mono_ns();
+            if (now_ns - g_last_resize_wake_ns >= 16666667LL) {
+                g_last_resize_wake_ns = now_ns;
+                delivered = deliver_event_target_locked(focus_conn, &seq);
+            }
+        } else {
+            delivered = deliver_event_target_locked(focus_conn, &seq);
+        }
         pthread_mutex_unlock(&g_wlock);
 
         if (dirty)
@@ -2513,6 +2720,83 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
             wm_mark_switcher_dirty_locked();
             dirty = 1;
             consumed = 1;
+        } else if (cmd_held && usage == 0x35 && down != 0 && !g_switcher_active) {
+            /* Cmd+`: cycle windows of the same app */
+            struct swin *cur = g_focused_wid ? swin_find(g_focused_wid) : NULL;
+            if (cur != NULL && cur->conn != NULL) {
+                struct swin *next_w = NULL;
+                for (int i = 0; i < MAX_WIN; i++) {
+                    struct swin *cand = &g_wins[i];
+                    if (!cand->used || !cand->onscreen || cand->closed_by_wm ||
+                        cand->menubar_extra || cand->level >= 20 ||
+                        cand->conn != cur->conn || cand == cur)
+                        continue;
+                    if (next_w == NULL || cand->z_order < next_w->z_order)
+                        next_w = cand;
+                }
+                if (next_w != NULL) {
+                    uint32_t old_fw = g_focused_wid;
+                    next_w->z_order = ++g_next_z;
+                    g_focused_wid = next_w->wid;
+                    mark_win_dirty_locked(next_w);
+                    mark_focus_transition_locked(old_fw, g_focused_wid);
+                    focus_conn = next_w->conn;
+                    dirty = 1;
+                    consumed = 1;
+                }
+            }
+        } else if (cmd_held && usage == 0x1A && down != 0 && !g_switcher_active) {
+            /* Cmd+W: close focused window */
+            struct swin *cur = g_focused_wid ? swin_find(g_focused_wid) : NULL;
+            if (cur != NULL && cur->onscreen && !cur->menubar_extra && cur->level < 20) {
+                uint32_t old_fw = g_focused_wid;
+                mark_win_dirty_locked(cur);
+                cur->onscreen = 0;
+                cur->minimized = 0;
+                cur->closed_by_wm = 1;
+                if (g_hover_traffic_wid == cur->wid) g_hover_traffic_wid = 0;
+                focus_conn = cur->conn;
+                wm_recompute_focus_locked();
+                mark_focus_transition_locked(old_fw, g_focused_wid);
+                dirty = 1;
+                consumed = 1;
+            }
+        } else if (cmd_held && usage == 0x10 && down != 0 && !g_switcher_active) {
+            /* Cmd+M: minimize focused window */
+            struct swin *cur = g_focused_wid ? swin_find(g_focused_wid) : NULL;
+            if (cur != NULL && cur->onscreen && !cur->menubar_extra && cur->level < 20) {
+                uint32_t old_fw = g_focused_wid;
+                uint32_t dw = 0, dh = 0;
+                ca_render_server_get_display_size(&dw, &dh);
+                start_minimize_anim_locked(cur, dw, dh);
+                mark_win_dirty_locked(cur);
+                cur->onscreen = 0;
+                cur->minimized = 1;
+                if (g_hover_traffic_wid == cur->wid) g_hover_traffic_wid = 0;
+                wm_recompute_focus_locked();
+                mark_focus_transition_locked(old_fw, g_focused_wid);
+                dirty = 1;
+                consumed = 1;
+            }
+        } else if (cmd_held && usage == 0x0B && down != 0 && !g_switcher_active) {
+            /* Cmd+H: hide all windows of focused app */
+            struct swin *cur = g_focused_wid ? swin_find(g_focused_wid) : NULL;
+            if (cur != NULL && cur->conn != NULL) {
+                uint32_t old_fw = g_focused_wid;
+                struct sconn *hc = cur->conn;
+                for (int i = 0; i < MAX_WIN; i++) {
+                    if (g_wins[i].used && g_wins[i].onscreen && g_wins[i].conn == hc &&
+                        !g_wins[i].menubar_extra && g_wins[i].level < 20) {
+                        mark_win_dirty_locked(&g_wins[i]);
+                        g_wins[i].onscreen = 0;
+                        if (g_hover_traffic_wid == g_wins[i].wid) g_hover_traffic_wid = 0;
+                    }
+                }
+                wm_recompute_focus_locked();
+                mark_focus_transition_locked(old_fw, g_focused_wid);
+                dirty = 1;
+                consumed = 1;
+            }
         }
 
         fwid = g_focused_wid;
