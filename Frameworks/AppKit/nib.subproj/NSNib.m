@@ -18,6 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSNibHelpConnector.h"
 #import "NSCustomObject.h"
 #import "NSNibArchiveDecoder.h"
+#import <UIFoundation/UIFoundation.h>
 
 NSString * const NSNibOwner=@"NSOwner";
 NSString * const NSNibTopLevelObjects=@"NSNibTopLevelObjects";
@@ -115,7 +116,8 @@ NSString * const NSNibTopLevelObjects=@"NSNibTopLevelObjects";
 -(void)unarchiver:(NSKeyedUnarchiver *)unarchiver willReplaceObject:object withObject:replacement {
    if(object!=nil && replacement!=nil){
     NSUInteger index=[_allObjects indexOfObjectIdenticalTo:object];
-    [_allObjects replaceObjectAtIndex:index withObject:replacement];
+    if(index!=NSNotFound)
+     [_allObjects replaceObjectAtIndex:index withObject:replacement];
    }
 }
 
@@ -135,7 +137,10 @@ NSString * const NSNibTopLevelObjects=@"NSNibTopLevelObjects";
     NSMenu            *menu;
     NSArray           *topLevelObjects;
     
-    if([NSNibArchiveDecoder isNibArchiveData:_data]){
+    if([UINibDecoder isNibArchiveData:_data]){
+       unarchiver=[[[UINibDecoder alloc] initForReadingWithData:_data] autorelease];
+       [unarchiver setDelegate:self];
+    } else if([NSNibArchiveDecoder isNibArchiveData:_data]){
        unarchiver=[[[NSNibArchiveDecoder alloc] initWithData:_data] autorelease];
        [unarchiver setDelegate:self];
     } else {
@@ -214,6 +219,10 @@ NSString * const NSNibTopLevelObjects=@"NSNibTopLevelObjects";
    }
    
    return result;
+}
+
+-(BOOL)instantiateWithOwner:owner topLevelObjects:(NSArray **)objects {
+   return [self instantiateNibWithOwner:owner topLevelObjects:objects];
 }
 
 @end

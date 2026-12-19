@@ -57,10 +57,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSLog(@"Unable to locate NSWindow class %@, using NSWindow",_windowClass);
     class=[NSWindow class];
    }
+   if(_windowRect.size.width<=0.0 || _windowRect.size.height<=0.0)
+    _windowRect=NSMakeRect(120.0, 120.0, 480.0, 320.0);
    defer=(_wtFlags&0x20000000)?YES:NO;
    result=[[class alloc] initWithContentRect:_windowRect styleMask:_windowStyleMask backing:_windowBacking defer:defer];
-   [result setMinSize:_minSize];
-   [result setMaxSize:_maxSize];
+   if(_minSize.width>0.0 || _minSize.height>0.0)
+    [result setMinSize:_minSize];
+   if(_maxSize.width>0.0 && _maxSize.height>0.0)
+    [result setMaxSize:_maxSize];
    [result setOneShot:(_wtFlags&0x10000000)?YES:NO];
    [result setReleasedWhenClosed:(_wtFlags&0x40000000)?NO:YES];
    [result setHidesOnDeactivate:(_wtFlags&0x80000000)?YES:NO];

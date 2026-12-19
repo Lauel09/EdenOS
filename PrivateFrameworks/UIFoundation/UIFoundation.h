@@ -114,7 +114,9 @@ UIF_EXTERN
 @property (nonatomic, readonly) uint32_t keyCount;
 @property (nonatomic, readonly) uint32_t valueCount;
 @property (nonatomic, readonly) BOOL hasLNETrailer;
+@property (nonatomic, assign, nullable) id delegate;
 
++ (BOOL)isNibArchiveData:(NSData *)data;
 + (nullable instancetype)unarchiveObjectWithFile:(NSString *)path;
 + (nullable instancetype)unarchiveObjectWithData:(NSData *)data;
 
@@ -124,6 +126,7 @@ UIF_EXTERN
 - (nullable id)decodeRootObject;
 - (nullable id)decodeObjectAtIndex:(uint32_t)objectIndex;
 - (nullable NSString *)classNameForObjectAtIndex:(uint32_t)objectIndex;
+- (void)replaceObject:(id)object withObject:(id)newObject;
 - (void)finishDecoding;
 
 /* Register custom class mapping override (className -> Class) */

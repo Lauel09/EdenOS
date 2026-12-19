@@ -118,6 +118,9 @@ typedef NS_ENUM(NSInteger, NSColorType) {
 + (NSColor *)colorWithDisplayP3Red:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
 
 + (NSColor *)colorWithCatalogName:(NSString *)catalogName colorName:(NSString *)colorName;
++ (NSColor *)colorNamed:(NSString *)name;
++ (NSColor *)colorNamed:(NSString *)name bundle:(NSBundle *)bundle;
++ (NSColor *)colorWithCGColor:(CGColorRef)cgColor;
 
 + (NSColor *)colorFromPasteboard:(NSPasteboard *)pasteboard;
 

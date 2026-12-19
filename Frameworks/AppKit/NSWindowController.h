@@ -8,7 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSResponder.h>
 
-@class NSWindow, NSDocument;
+@class NSWindow, NSDocument, NSViewController, NSStoryboard;
 
 @interface NSWindowController : NSResponder {
     NSWindow *_window;
@@ -29,6 +29,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (NSWindow *)window;
 - (void)setWindow:(NSWindow *)window;
+- (NSViewController *)contentViewController;
+- (void)setContentViewController:(NSViewController *)viewController;
+- (NSStoryboard *)storyboard;
+- (void)_setStoryboard:(NSStoryboard *)storyboard;
 
 - (BOOL)isWindowLoaded;
 - (void)loadWindow;

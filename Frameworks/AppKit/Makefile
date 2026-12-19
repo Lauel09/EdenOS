@@ -188,10 +188,12 @@ SRCS = \
     NSSpellCheckerTagData.m \
     NSSpellingViewController.m \
     NSSplitView.m \
+    NSStackView.m \
     NSStatusBar.m \
     NSStatusItem.m \
     NSStepper.m \
     NSStepperCell.m \
+    NSStoryboard.m \
     NSStringDrawer.m \
     NSStringDrawing.m \
     NSSystemInfoPanel/NSSystemInfoPanel.m \
@@ -241,6 +243,7 @@ SRCS = \
     NSTrackingArea.m \
     NSTreeNode.m \
     NSView.m \
+    NSView+AutoLayout.m \
     NSViewBackingLayer.m \
     NSViewController.m \
     NSWindow-Drag.m \
@@ -456,11 +459,13 @@ HEADERS = \
     NSSpellProtocol.h \
     NSSpellingViewController.h \
     NSSplitView.h \
+    NSStackView.h \
     NSStatusBar.h \
     NSStatusItem.h \
     NSStatusItem+Private.h \
     NSStepper.h \
     NSStepperCell.h \
+    NSStoryboard.h \
     NSStringDrawer.h \
     NSStringDrawing.h \
     NSSystemInfoPanel/NSSystemInfoPanel.h \
@@ -512,6 +517,7 @@ HEADERS = \
     NSTreeNode.h \
     NSUserInterfaceValidation.h \
     NSView.h \
+    NSView+AutoLayout.h \
     NSViewBackingLayer.h \
     NSViewController.h \
     NSWindow-Drag.h \
@@ -590,19 +596,22 @@ CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${ROOT_SOURCE_DIR}/Kernel/IOKitUser/hid.subproj \
 	-I${ROOT_SOURCE_DIR}/Kernel/IOKitUser/hidsystem.subproj \
 	-I${ROOT_SOURCE_DIR}/Libraries/zlib \
+	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-D_BuildingFramework -DFREETYPE_PRESENT -pthread
 
 # LC versions per SDK AppKit.tbd: cur 2685.10.108 compat 45.  Re-exports
-# Foundation and ApplicationServices as the host AppKit does (dyld_info).
+# Foundation, ApplicationServices, UIFoundation, and CoreAutoLayout.
 LDFLAGS = -pthread -F${SYSROOT_DIR}/System/Library/Frameworks \
     -F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
     -Wl,-reexport_framework,Foundation -framework CoreFoundation \
     -framework CoreGraphics -framework CoreText -framework CoreData \
     -framework QuartzCore -framework SkyLight -framework IOSurface -framework IOKit \
-    -framework OpenGL -framework Onyx2D \
+    -framework OpenGL -framework Onyx2D -framework CoreUI \
 	-lfontconfig -lxml2 ${SYSROOT_DIR}/usr/lib/libiconv.2.dylib ${SYSROOT_DIR}/usr/lib/liblzma.5.dylib -lz -lobjc -lSystem \
 	-Wl,-current_version,2685.10.108 -Wl,-compatibility_version,45 \
-	-Wl,-reexport_framework,ApplicationServices
+	-Wl,-reexport_framework,ApplicationServices \
+	-Wl,-reexport_framework,UIFoundation \
+	-Wl,-reexport_framework,CoreAutoLayout
 
 # fontconfig is linked statically (libfontconfig.a, built by
 # Frameworks/CoreText/fontconfig).  Not available yet: an OpenGL implementation, and CGSOrderedWindowNumbers (declared extern in

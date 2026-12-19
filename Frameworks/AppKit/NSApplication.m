@@ -22,6 +22,9 @@ extern void _objc_autoreleasePoolPrint(void);
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSModalSessionX.h>
 #import <AppKit/NSNibLoading.h>
+#import <AppKit/NSStoryboard.h>
+#import <AppKit/NSWindowController.h>
+#import <AppKit/NSViewController.h>
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSColorPanel.h>
 #import <AppKit/NSDisplay.h>
@@ -2242,7 +2245,9 @@ int NSApplicationMain(int argc, const char *argv[]) {
     NSAutoreleasePool *pool=[NSAutoreleasePool new];
     NSBundle *bundle=[[NSBundle mainBundle] retain];
     Class     class=[bundle principalClass];
-    NSString *nibFile=[[bundle infoDictionary] objectForKey:@"NSMainNibFile"];
+    NSDictionary *info=[bundle infoDictionary];
+    NSString *storyboardFile=[info objectForKey:@"NSMainStoryboardFile"];
+    NSString *nibFile=[info objectForKey:@"NSMainNibFile"];
 
     if (argc > 1) {
         NSMutableArray *arguments = [NSMutableArray arrayWithCapacity:argc-1];
@@ -2266,10 +2271,25 @@ int NSApplicationMain(int argc, const char *argv[]) {
 
     [[class sharedApplication] retain];
 
-    nibFile=[nibFile stringByDeletingPathExtension];
-
-    if(![NSBundle loadNibNamed:nibFile owner:NSApp])
-        NSLog(@"Unable to load main nib file %@",nibFile);
+    if([storyboardFile length] > 0) {
+        NSStoryboard *sb=[NSStoryboard storyboardWithName:storyboardFile bundle:bundle];
+        if(sb != nil) {
+            [sb _instantiateMainMenuWithOwner:NSApp];
+            id initial=[[sb instantiateInitialController] retain];
+            if([initial isKindOfClass:[NSWindowController class]]) {
+                [(NSWindowController *)initial showWindow:nil];
+            } else if([initial isKindOfClass:[NSViewController class]]) {
+                NSWindow *win=[[NSWindow windowWithContentViewController:(NSViewController *)initial] retain];
+                [win makeKeyAndOrderFront:nil];
+            }
+        } else {
+            NSLog(@"Unable to load main storyboard %@", storyboardFile);
+        }
+    } else if([nibFile length] > 0) {
+        nibFile=[nibFile stringByDeletingPathExtension];
+        if(![NSBundle loadNibNamed:nibFile owner:NSApp])
+            NSLog(@"Unable to load main nib file %@",nibFile);
+    }
 
     [pool release];
 

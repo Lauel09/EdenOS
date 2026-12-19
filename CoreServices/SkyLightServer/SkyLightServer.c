@@ -1406,8 +1406,10 @@ static void handle_win_set_title(mach_port_t reply_port, mach_msg_header_t *h)
         }
         s->titled = new_titled;
         memcpy(s->title, new_title, CA_TITLE_MAX);
-        fprintf(stderr, "W7SKY set_title wid=%u titled=%d title=%s\n",
-                s->wid, s->titled, s->title);
+        if (changed) {
+            fprintf(stderr, "W7SKY set_title wid=%u titled=%d title=%s\n",
+                    s->wid, s->titled, s->title);
+        }
         rep.status = 0;
         rep.width = (uint32_t)s->w;
         rep.height = (uint32_t)s->h;
@@ -2066,8 +2068,12 @@ static void send_wakeup_locked(struct sconn *c, int *delivered)
     h.msgh_size = sizeof(h);
     h.msgh_remote_port = c->client[0];
     h.msgh_id = 0;
+    /* Non-blocking wakeup (0 ms timeout): if the client's wakeup port queue is
+     * already full, unread wakeups are already queued. Never stall hid_thread
+     * or hold g_wlock waiting on a full client port (e.g. Dock/SystemUIServer/
+     * loginwindow), which otherwise adds N*10ms of lag to every mouse move. */
     kern_return_t kr = mach_msg(&h, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                                sizeof(h), 0, MACH_PORT_NULL, 10,
+                                sizeof(h), 0, MACH_PORT_NULL, 0,
                                 MACH_PORT_NULL);
     if (kr == KERN_SUCCESS) {
         (*delivered)++;

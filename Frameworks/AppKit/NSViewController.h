@@ -1,6 +1,6 @@
 #import <AppKit/NSResponder.h>
 
-@class NSView;
+@class NSView, NSStoryboard;
 
 @interface NSViewController : NSResponder {
     NSString *_nibName;
@@ -14,8 +14,11 @@
 
 - (NSString *)nibName;
 - (NSBundle *)nibBundle;
+- (NSStoryboard *)storyboard;
+- (void)_setStoryboard:(NSStoryboard *)storyboard;
 
 - (NSView *)view;
+- (BOOL)isViewLoaded;
 - (NSString *)title;
 - representedObject;
 
@@ -26,6 +29,11 @@
 - (void)setView:(NSView *)value;
 
 - (void)loadView;
+- (void)viewDidLoad;
+- (void)viewWillAppear;
+- (void)viewDidAppear;
+- (void)viewWillDisappear;
+- (void)viewDidDisappear;
 
 - (void)discardEditing;
 

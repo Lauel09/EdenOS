@@ -40,6 +40,11 @@ NSString * const NSViewFrameDidChangeNotification=@"NSViewFrameDidChangeNotifica
 NSString * const NSViewBoundsDidChangeNotification=@"NSViewBoundsDidChangeNotification";
 NSString * const NSViewFocusDidChangeNotification=@"NSViewFocusDidChangeNotification";
 
+@interface CALayer (EdenAppKitRender)
+- (void)_renderSelfInContext:(CGContextRef)ctx;
+- (void)_renderSublayer:(CALayer *)sublayer inContext:(CGContextRef)ctx;
+@end
+
 @interface NSView(NSView_forward)
 -(CGAffineTransform)transformFromWindow;
 -(CGAffineTransform)transformToWindow;
@@ -49,16 +54,18 @@ NSString * const NSViewFocusDidChangeNotification=@"NSViewFocusDidChangeNotifica
 
 @implementation NSView
 
-static BOOL NSViewLayersEnabled=NO;
+static BOOL NSViewLayersEnabled=YES;
 
 +(void)initialize {
    if(self!=[NSView class])
     return;
 
-   /* Debug switch only; NSUserDefaults is not safe to require at class
-    * initialisation (it also runs before Foundation is fully up). */
+   /* Enabled by default on EdenOS; set NSViewLayersEnabled=0 to disable. */
    const char *value=getenv("NSViewLayersEnabled");
-   NSViewLayersEnabled=(value!=NULL && *value!='\0' && strcmp(value,"0")!=0);
+   if(value!=NULL && *value!='\0' && strcmp(value,"0")==0)
+    NSViewLayersEnabled=NO;
+   else
+    NSViewLayersEnabled=YES;
 }
 
 +(NSView *)focusView {
@@ -398,7 +405,20 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 }
 
 -(NSView *)ancestorSharedWithView:(NSView *)view {
-   NSUnimplementedMethod();
+   if(view==nil)
+    return nil;
+   if(view==self)
+    return self;
+   NSView *a=self;
+   while(a!=nil){
+    NSView *b=view;
+    while(b!=nil){
+     if(a==b)
+      return a;
+     b=[b superview];
+    }
+    a=[a superview];
+   }
    return nil;
 }
 
@@ -1479,10 +1499,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 }
 
 -(void)_createLayerContextIfNeeded {
-   if([_superview layer]==nil){
-    _layerContext=[[CALayerContext alloc] initWithFrame:[self frame]];
-    [_layerContext setLayer:_layer];
-   }
+   /* Layer trees composite directly into the window CGContext and commit
+    * via CATransaction/CARenderServer without requiring a legacy CGL context. */
 }
 
 -(void)_addLayerToSuperlayer {
@@ -1777,20 +1795,6 @@ static void clearNeedsDisplay(NSView *self){
 }
 
 static NSGraphicsContext *graphicsContextForView(NSView *view){
-   if(view->_layer!=nil){
-    NSRect             frame=[view frame];
-    size_t             width=frame.size.width;
-    size_t             height=frame.size.height;
-    CGColorSpaceRef    colorSpace=CGColorSpaceCreateDeviceRGB();
-    CGContextRef       context=CGBitmapContextCreate(NULL,width,height,8,0,colorSpace,kCGImageAlphaPremultipliedFirst|kCGBitmapByteOrder32Host);
-    NSGraphicsContext *result=[NSGraphicsContext graphicsContextWithGraphicsPort:context flipped:NO];
-
-    CGColorSpaceRelease(colorSpace);
-    CGContextRelease(context);
-
-    return result;
-   }
-
    return [[view window] graphicsContext];
 }
 
@@ -1804,12 +1808,7 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
 
     CGContextSaveGState(graphicsPort);
     CGContextResetClip(graphicsPort);
-
-    if(_layer!=nil)
-     CGContextSetCTM(graphicsPort,[self transformToLayer]);
-    else
-     CGContextSetCTM(graphicsPort,[self transformToWindow]);
-
+    CGContextSetCTM(graphicsPort,[self transformToWindow]);
     CGContextClipToRect(graphicsPort,[self visibleRect]);
 
     [self setUpGState];
@@ -1839,12 +1838,6 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
 -(void)unlockFocus {
    NSGraphicsContext *graphicsContext=[NSGraphicsContext currentContext];
    CGContextRef       context=[graphicsContext graphicsPort];
-
-   if(_layer!=nil){
-    CGImageRef image=CGBitmapContextCreateImage(context);
-
-    [_layer setContents:image];
-   }
 
    CGContextRestoreGState(context);
 
@@ -2066,6 +2059,11 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
            CGContextClipToRects(graphicsPort, rects, rectsCount);
 
       // [_window dirtyRect:[self convertRect:rect toView:nil]];
+       if (_layer != nil) {
+           configureLayerGeometry(self);
+           [_layer _renderSelfInContext:graphicsPort];
+       }
+
        if ([NSGraphicsContext inQuartzDebugMode]) {
            [[NSColor yellowColor] set];
            NSRectFill(rect);
@@ -2086,9 +2084,33 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
            if(!NSIsEmptyRect(check))
                [child displayRectIgnoringOpacity:check];
        }
+
+       if (_layer != nil) {
+           NSArray *sublayers = [_layer sublayers];
+           if ([sublayers count] > 0) {
+               [self lockFocus];
+               CGContextRef layerPort = [[NSGraphicsContext currentContext] graphicsPort];
+               CGContextClipToRect(layerPort, rect);
+               for (CALayer *sublayer in sublayers) {
+                   BOOL isSubviewLayer = NO;
+                   for (NSView *sv in _subviews) {
+                       if ([sv layer] == sublayer) {
+                           isSubviewLayer = YES;
+                           break;
+                       }
+                   }
+                   if (!isSubviewLayer) {
+                       [_layer _renderSublayer:sublayer inContext:layerPort];
+                   }
+               }
+               [self unlockFocus];
+           }
+       }
    }
 
-   [_layerContext render];
+   if (_layer != nil && [_superview layer] == nil) {
+       [CATransaction flush];
+   }
 
     // Don't do anything to interfere with what will be drawn in non-debug mode
     if ([NSGraphicsContext inQuartzDebugMode] == NO) {

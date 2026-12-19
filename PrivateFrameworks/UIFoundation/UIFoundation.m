@@ -10,9 +10,23 @@
  */
 
 #import "UIFoundation.h"
+#import <objc/message.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+
+/* Cocoa awakeAfterUsingCoder: consumes self ([self release]) and returns +1.
+ * Calling it via performSelector: under ARC causes a double-release of self. */
+static id uif_awake_after_using_coder(id obj, NSCoder *coder) {
+    if (!obj) return nil;
+    SEL sel = @selector(awakeAfterUsingCoder:);
+    if (![obj respondsToSelector:sel]) return obj;
+    typedef void *(*AwakeFn)(void *, SEL, id);
+    AwakeFn fn = (AwakeFn)objc_msgSend;
+    void *consumed = (__bridge_retained void *)obj;
+    void *res = fn(consumed, sel, coder);
+    return res ? (__bridge_transfer id)res : nil;
+}
 
 #ifndef UIF_MIN
 #define UIF_MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -88,7 +102,15 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
     NSMutableDictionary *_decodedObjects; /* @(obj_index) -> id */
     NSMutableSet *_inProgressIndices;     /* cycle guard */
     NSMutableDictionary *_classMap;       /* codedName -> Class */
+    __unsafe_unretained id _delegate;
     BOOL _finished;
+}
+
+@synthesize delegate = _delegate;
+
++ (BOOL)isNibArchiveData:(NSData *)data {
+    if (!data || [data length] < 10) return NO;
+    return memcmp([data bytes], "NIBArchive", 10) == 0;
 }
 
 + (nullable id)unarchiveObjectWithFile:(NSString *)path {
@@ -260,6 +282,21 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
     return Nil;
 }
 
+- (void)replaceObject:(id)object withObject:(id)newObject {
+    if (!object || object == newObject) return;
+    if (_delegate && [_delegate respondsToSelector:@selector(unarchiver:willReplaceObject:withObject:)]) {
+        void (*fn)(id, SEL, id, id, id) =
+            (void (*)(id, SEL, id, id, id))[_delegate methodForSelector:@selector(unarchiver:willReplaceObject:withObject:)];
+        if (fn) fn(_delegate, @selector(unarchiver:willReplaceObject:withObject:), self, object, newObject);
+    }
+    NSArray *allKeys = [_decodedObjects allKeys];
+    for (id k in allKeys) {
+        if ([_decodedObjects objectForKey:k] == object) {
+            [_decodedObjects setObject:(newObject ?: [NSNull null]) forKey:k];
+        }
+    }
+}
+
 - (nullable id)decodeObjectAtIndex:(uint32_t)objectIndex {
     if (!_archive || _finished) return nil;
     const nib_object_t *obj = nib_archive_object_at(_archive, objectIndex);
@@ -303,6 +340,12 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
         }
         result = [className isEqualToString:@"NSMutableString"]
             ? [NSMutableString stringWithString:str] : str;
+    } else if ([className isEqualToString:@"NSLocalizableString"]) {
+        id dev = [self decodeObjectForKey:@"NSDev"];
+        id str = [self decodeObjectForKey:@"NSStr"];
+        if ([str isKindOfClass:[NSString class]]) result = str;
+        else if ([dev isKindOfClass:[NSString class]]) result = dev;
+        else result = @"";
     } else if ([className isEqualToString:@"NSData"] ||
                [className isEqualToString:@"NSMutableData"]) {
         const nib_value_t *bv = nib_archive_object_get(_archive, objectIndex, "NS.bytes");
@@ -320,7 +363,10 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
         for (uint32_t i = 0; i < obj->value_count; i++) {
             const nib_value_t *v = nib_archive_value_at(_archive, obj->first_value + i);
             if (!v) continue;
-            if (v->key_len == 0 || (v->key && strncmp(v->key, "NS.object.", 10) == 0)) {
+            BOOL isElem = (v->key_len == 0) ||
+                          (v->key && strcmp(v->key, "UINibEncoderEmptyKey") == 0) ||
+                          (v->key && strncmp(v->key, "NS.object.", 10) == 0);
+            if (isElem) {
                 id elem = [self _decodeRawValue:v];
                 if (elem) [items addObject:elem];
             }
@@ -341,7 +387,7 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
         for (uint32_t i = 0; i < obj->value_count; i++) {
             const nib_value_t *v = nib_archive_value_at(_archive, obj->first_value + i);
             if (!v) continue;
-            if (v->key_len == 0) {
+            if (v->key_len == 0 || (v->key && strcmp(v->key, "UINibEncoderEmptyKey") == 0)) {
                 id elem = [self _decodeRawValue:v];
                 [inlined addObject:elem ?: [NSNull null]];
             }
@@ -375,19 +421,27 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
         if (!v) v = nib_archive_object_get(_archive, objectIndex, "NS.fltval");
         if (!v) v = nib_archive_object_get(_archive, objectIndex, "NS.boolval");
         result = v ? [self _decodeRawValue:v] : @(0);
+    } else if ([className isEqualToString:@"NSClassSwapper"]) {
+        NSString *swapName = [self decodeObjectForKey:@"NSClassName"];
+        NSString *origName = [self decodeObjectForKey:@"NSOriginalClassName"];
+        Class swapCls = swapName ? ([_classMap objectForKey:swapName] ?: NSClassFromString(swapName)) : Nil;
+        if (!swapCls && origName) {
+            swapCls = [_classMap objectForKey:origName] ?: NSClassFromString(origName);
+        }
+        if (swapCls && [swapCls instancesRespondToSelector:@selector(initWithCoder:)]) {
+            id inst = [[swapCls alloc] initWithCoder:self];
+            inst = uif_awake_after_using_coder(inst, self);
+            result = inst;
+        } else if (swapCls) {
+            result = [[swapCls alloc] init];
+        }
     } else {
         /* Try mapped / runtime NSCoding class first (skip bare NSObject which loses nib attributes) */
         Class runtimeCls = [self _resolveRuntimeClass:cls];
         if (runtimeCls && runtimeCls != [NSObject class] &&
             [runtimeCls instancesRespondToSelector:@selector(initWithCoder:)]) {
             id inst = [[runtimeCls alloc] initWithCoder:self];
-            SEL awakeSel = NSSelectorFromString(@"awakeAfterUsingCoder:");
-            if (inst && [inst respondsToSelector:awakeSel]) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-                inst = [inst performSelector:awakeSel withObject:self];
-#pragma clang diagnostic pop
-            }
+            inst = uif_awake_after_using_coder(inst, self);
             result = inst;
         }
         if (!result) {
@@ -397,7 +451,7 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
                 const nib_value_t *v = nib_archive_value_at(_archive, obj->first_value + i);
                 if (!v) continue;
                 id dv = [self _decodeRawValue:v];
-                if (v->key_len == 0) {
+                if (v->key_len == 0 || (v->key && strcmp(v->key, "UINibEncoderEmptyKey") == 0)) {
                     if (dv) [inlined addObject:dv];
                 } else if (v->key) {
                     NSString *ks = [[NSString alloc] initWithBytes:v->key
@@ -426,6 +480,19 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
 
     [_objectIndexStack removeLastObject];
     [_inProgressIndices removeObject:key];
+
+    if (result && _delegate && [_delegate respondsToSelector:@selector(unarchiver:didDecodeObject:)]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        id replaced = [_delegate performSelector:@selector(unarchiver:didDecodeObject:)
+                                      withObject:self
+                                      withObject:result];
+#pragma clang diagnostic pop
+        if (replaced != nil) {
+            result = replaced;
+        }
+    }
+
     [_decodedObjects setObject:(result ?: [NSNull null]) forKey:key];
     return result;
 }

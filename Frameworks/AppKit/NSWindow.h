@@ -16,7 +16,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSDisplay.h>
 #import <ApplicationServices/ApplicationServices.h>
 
-@class NSView, NSEvent, NSColor, NSColorSpace, NSCursor, NSImage, NSScreen, NSText, NSTextView, CGWindow, NSPasteboard, NSSheetContext, NSUndoManager, NSButton, NSButtonCell, NSDrawer, NSDockTile, NSToolbar, NSWindowAnimationContext, NSTrackingArea, NSThemeFrame, NSWindowController, NSMenuItem, CARenderer;
+@class NSView, NSViewController, NSEvent, NSColor, NSColorSpace, NSCursor, NSImage, NSScreen, NSText, NSTextView, CGWindow, NSPasteboard, NSSheetContext, NSUndoManager, NSButton, NSButtonCell, NSDrawer, NSDockTile, NSToolbar, NSWindowAnimationContext, NSTrackingArea, NSThemeFrame, NSWindowController, NSMenuItem, CARenderer;
 
 enum {
     NSBorderlessWindowMask = 0x00,
@@ -229,6 +229,8 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 + (NSButton *)standardWindowButton:(NSWindowButton)button forStyleMask:(unsigned)styleMask;
 + (void)menuChanged:(NSMenu *)menu;
 
++ (instancetype)windowWithContentViewController:(NSViewController *)contentViewController;
+
 - initWithContentRect:(NSRect)contentRect styleMask:(unsigned)styleMask backing:(unsigned)backing defer:(BOOL)defer;
 - initWithContentRect:(NSRect)contentRect styleMask:(unsigned)styleMask backing:(unsigned)backing defer:(BOOL)defer screen:(NSScreen *)screen;
 - (NSWindow *)initWithWindowRef:(void *)carbonRef;
@@ -240,6 +242,8 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (void)setAllowsConcurrentViewDrawing:(BOOL)allows;
 
 - (NSView *)contentView;
+- (NSViewController *)contentViewController;
+- (void)setContentViewController:(NSViewController *)contentViewController;
 - (id)delegate;
 
 - (NSString *)title;
@@ -446,6 +450,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (void)enableFlushWindow;
 - (void)flushWindow;
 - (void)flushWindowIfNeeded;
+- (void)layoutIfNeeded;
 - (void)displayIfNeeded;
 - (void)display;
 

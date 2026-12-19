@@ -48,7 +48,10 @@
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSPanel.h>
 #import <AppKit/NSView.h>
+#import <AppKit/NSViewController.h>
+#import <AppKit/NSView+AutoLayout.h>
 #import <AppKit/NSImage.h>
+#import <objc/runtime.h>
 #import <AppKit/NSDraggingManager.h>
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSTextView.h>
@@ -166,7 +169,24 @@ const float WSWindowEdgePad = 2;
 
 @end
 
+static char kWindowContentViewControllerKey;
+
 @implementation NSWindow
+
++(instancetype)windowWithContentViewController:(NSViewController *)contentViewController {
+   NSRect rect = NSMakeRect(120, 120, 480, 320);
+   NSView *v = [contentViewController view];
+   if(v != nil && [v frame].size.width > 0 && [v frame].size.height > 0)
+    rect.size = [v frame].size;
+   NSWindow *win = [[[self alloc] initWithContentRect:rect
+                                            styleMask:(NSTitledWindowMask|NSClosableWindowMask|NSMiniaturizableWindowMask|NSResizableWindowMask)
+                                              backing:NSBackingStoreBuffered
+                                                defer:NO] autorelease];
+   [win setContentViewController:contentViewController];
+   if([contentViewController title] != nil)
+    [win setTitle:[contentViewController title]];
+   return win;
+}
 
 +(NSWindowDepth)defaultDepthLimit {
    return 0;
@@ -536,6 +556,31 @@ const float WSWindowEdgePad = 2;
 
 -(NSView *)contentView {
    return _contentView;
+}
+
+-(NSViewController *)contentViewController {
+   return objc_getAssociatedObject(self, &kWindowContentViewControllerKey);
+}
+
+-(void)setContentViewController:(NSViewController *)contentViewController {
+   NSViewController *prev = objc_getAssociatedObject(self, &kWindowContentViewControllerKey);
+   if(prev == contentViewController)
+    return;
+   if(prev != nil){
+    [prev viewWillDisappear];
+    [prev viewDidDisappear];
+   }
+   objc_setAssociatedObject(self, &kWindowContentViewControllerKey, contentViewController, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   if(contentViewController != nil){
+    NSView *view = [contentViewController view];
+    if(view != nil){
+     [contentViewController viewWillAppear];
+     [self setContentView:view];
+     [contentViewController viewDidAppear];
+    }
+    if([contentViewController title] != nil && ([_title length] == 0))
+     [self setTitle:[contentViewController title]];
+   }
 }
 
 -(id)delegate {
@@ -1966,7 +2011,13 @@ extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w
     [self flushWindow];
 }
 
+-(void)layoutIfNeeded {
+   if(_backgroundView != nil)
+    [_backgroundView layoutSubtreeIfNeeded];
+}
+
 -(void)displayIfNeeded {
+   [self layoutIfNeeded];
    if([self isVisible] && ![self isMiniaturized] && [self viewsNeedDisplay]){
     NSAutoreleasePool *pool=[NSAutoreleasePool new];
 
@@ -1992,6 +2043,7 @@ extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w
 }
 
 -(void)display {
+   [self layoutIfNeeded];
 /* FIXME: See Issue #405, display when the window is not visible causes layout problems (maybe the underlying Win32 window doesnt exist and we're not getting resize feedback messages?), so there is a problem. The fix is to not display when we aren't visible, displayIfNeeded does this already so it makes sense. The underlying problem should be fixed too though.
  */
    if([self isVisible]){

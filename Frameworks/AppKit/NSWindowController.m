@@ -7,10 +7,16 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindowController.h>
 #import <AppKit/NSWindow.h>
+#import <AppKit/NSViewController.h>
+#import <AppKit/NSStoryboard.h>
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSDocument.h>
 #import <AppKit/NSNib.h>
 #import <AppKit/NSApplication.h>
+#import <objc/runtime.h>
+
+static char kWCContentViewControllerKey;
+static char kWCStoryboardKey;
 
 @implementation NSWindowController
 
@@ -54,6 +60,24 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -init {
    return [self initWithWindow:nil];
+}
+
+-initWithCoder:(NSCoder *)coder {
+   self=[self initWithWindow:nil];
+   if(self!=nil && [coder allowsKeyedCoding]){
+    NSWindow *codedWindow=[coder decodeObjectForKey:@"NSWindow"];
+    if(codedWindow==nil)
+     codedWindow=[coder decodeObjectForKey:@"IBWindowTemplate"];
+    if(codedWindow!=nil)
+     [self setWindow:codedWindow];
+    NSViewController *contentVC=[coder decodeObjectForKey:@"IBWindowTemplateContentViewController"];
+    if(contentVC!=nil)
+     [self setContentViewController:contentVC];
+    NSString *nibName=[coder decodeObjectForKey:@"NSWindowNibName"];
+    if(nibName!=nil)
+     _nibName=[nibName copy];
+   }
+   return self;
 }
 
 -(void)dealloc {
@@ -102,6 +126,37 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    
    if (_window)
     [center addObserver:self selector:@selector(_windowWillClose:) name:NSWindowWillCloseNotification object:_window];
+}
+
+-(NSViewController *)contentViewController {
+   NSViewController *vc=objc_getAssociatedObject(self, &kWCContentViewControllerKey);
+   if(vc==nil && _window!=nil)
+    vc=[_window contentViewController];
+   return vc;
+}
+
+-(void)setContentViewController:(NSViewController *)viewController {
+   objc_setAssociatedObject(self, &kWCContentViewControllerKey, viewController, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   if(viewController!=nil){
+    NSWindow *w=[self window];
+    if(w==nil){
+     w=[[NSWindow alloc] initWithContentRect:NSMakeRect(120, 120, 480, 320)
+                                   styleMask:(NSTitledWindowMask|NSClosableWindowMask|NSMiniaturizableWindowMask|NSResizableWindowMask)
+                                     backing:NSBackingStoreBuffered
+                                       defer:NO];
+     [self setWindow:w];
+     [w release];
+    }
+    [w setContentViewController:viewController];
+   }
+}
+
+-(NSStoryboard *)storyboard {
+   return objc_getAssociatedObject(self, &kWCStoryboardKey);
+}
+
+-(void)_setStoryboard:(NSStoryboard *)storyboard {
+   objc_setAssociatedObject(self, &kWCStoryboardKey, storyboard, OBJC_ASSOCIATION_ASSIGN);
 }
 
 -(void)_windowWillClose:(NSNotification *)note {

@@ -720,7 +720,9 @@ static cas_cinfo_t *alloc_cinfo(cas_solver_t *s) {
         s->cons = nc;
         s->cons_cap = ncap;
     }
-    return &s->cons[s->cons_len++];
+    cas_cinfo_t *slot = &s->cons[s->cons_len++];
+    memset(slot, 0, sizeof(*slot));
+    return slot;
 }
 
 /* ---- Public API ---- */

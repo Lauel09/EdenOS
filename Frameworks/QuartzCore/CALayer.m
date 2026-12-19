@@ -264,6 +264,26 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    _cornerRadius = value;
 }
 
+-(CGFloat)borderWidth {
+   return _borderWidth;
+}
+
+-(void)setBorderWidth:(CGFloat)value {
+   _borderWidth = value;
+}
+
+-(CGColorRef)borderColor {
+   return _borderColor;
+}
+
+-(void)setBorderColor:(CGColorRef)color {
+   if (_borderColor != color) {
+      if (color != NULL) CGColorRetain(color);
+      if (_borderColor != NULL) CGColorRelease(_borderColor);
+      _borderColor = color;
+   }
+}
+
 -(BOOL)masksToBounds {
    return _masksToBounds;
 }
@@ -381,6 +401,8 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    _backgroundColor=NULL;
    _hidden=NO;
    _cornerRadius=0.0;
+   _borderWidth=0.0;
+   _borderColor=NULL;
    _masksToBounds=NO;
    _zPosition=0.0;
    _contentsScale=1.0;
@@ -406,6 +428,8 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
 -(void)dealloc {
    if (_backgroundColor != NULL)
       CGColorRelease(_backgroundColor);
+   if (_borderColor != NULL)
+      CGColorRelease(_borderColor);
    [_contents release];
    [_name release];
    [_sublayers release];
@@ -562,26 +586,29 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    CGContextRelease(offscreen);
 }
 
--(void)_renderInContext:(CGContextRef)context {
+-(CGPathRef)_createRoundedPathForRect:(CGRect)r radius:(CGFloat)radius {
+   if (radius <= 0.0) return NULL;
+   CGFloat maxR = fmin(r.size.width, r.size.height) * 0.5;
+   if (radius > maxR) radius = maxR;
+   if (radius <= 0.0) return NULL;
+   CGMutablePathRef path = CGPathCreateMutable();
+   CGPathMoveToPoint(path,NULL,CGRectGetMinX(r)+radius,CGRectGetMinY(r));
+   CGPathAddArc(path,NULL,CGRectGetMaxX(r)-radius,CGRectGetMinY(r)+radius,radius,-M_PI_2,0,false);
+   CGPathAddArc(path,NULL,CGRectGetMaxX(r)-radius,CGRectGetMaxY(r)-radius,radius,0,M_PI_2,false);
+   CGPathAddArc(path,NULL,CGRectGetMinX(r)+radius,CGRectGetMaxY(r)-radius,radius,M_PI_2,M_PI,false);
+   CGPathAddArc(path,NULL,CGRectGetMinX(r)+radius,CGRectGetMinY(r)+radius,radius,M_PI,M_PI*1.5,false);
+   CGPathCloseSubpath(path);
+   return path;
+}
+
+-(void)_renderSelfInContext:(CGContextRef)context {
+   if (context == NULL || _hidden || _opacity <= 0.0f) return;
    CGContextSaveGState(context);
 
-   CGPathRef cornerPath=NULL;
-   if (_cornerRadius > 0.0) {
-      CGMutablePathRef path=CGPathCreateMutable();
-      CGRect r=_bounds;
-      CGFloat radius=_cornerRadius;
-
-      CGPathMoveToPoint(path,NULL,CGRectGetMinX(r)+radius,CGRectGetMinY(r));
-      CGPathAddArc(path,NULL,CGRectGetMaxX(r)-radius,CGRectGetMinY(r)+radius,radius,-M_PI_2,0,false);
-      CGPathAddArc(path,NULL,CGRectGetMaxX(r)-radius,CGRectGetMaxY(r)-radius,radius,0,M_PI_2,false);
-      CGPathAddArc(path,NULL,CGRectGetMinX(r)+radius,CGRectGetMaxY(r)-radius,radius,M_PI_2,M_PI,false);
-      CGPathAddArc(path,NULL,CGRectGetMinX(r)+radius,CGRectGetMinY(r)+radius,radius,M_PI,M_PI*1.5,false);
-      CGPathCloseSubpath(path);
-      cornerPath=path;
-   }
+   CGPathRef cornerPath = [self _createRoundedPathForRect:_bounds radius:_cornerRadius];
    if (_masksToBounds) {
       if (cornerPath != NULL) {
-         CGContextAddPath(context,cornerPath);
+         CGContextAddPath(context, cornerPath);
          CGContextClip(context);
       } else
          CGContextClipToRect(context, _bounds);
@@ -595,8 +622,6 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
       } else
          CGContextFillRect(context, _bounds);
    }
-   if (cornerPath != NULL)
-      CGPathRelease(cornerPath);
 
    if (_contents != nil) {
       Class o2ImgCls = NSClassFromString(@"O2Image");
@@ -641,8 +666,61 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
 
    [self _renderContentInContext:context];
 
-   [self _renderSublayersInContext:context];
+   if (_borderWidth > 0.0 && _borderColor != NULL) {
+      CGRect inset = CGRectInset(_bounds, _borderWidth * 0.5, _borderWidth * 0.5);
+      CGContextSetStrokeColorWithColor(context, _borderColor);
+      CGContextSetLineWidth(context, _borderWidth);
+      CGPathRef borderPath = [self _createRoundedPathForRect:inset radius:fmax(0.0, _cornerRadius - _borderWidth * 0.5)];
+      if (borderPath != NULL) {
+         CGContextAddPath(context, borderPath);
+         CGContextStrokePath(context);
+         CGPathRelease(borderPath);
+      } else {
+         CGContextStrokeRect(context, inset);
+      }
+   }
 
+   if (cornerPath != NULL)
+      CGPathRelease(cornerPath);
+
+   CGContextRestoreGState(context);
+}
+
+-(void)_renderSublayer:(CALayer *)child inContext:(CGContextRef)context {
+   if (child == nil || context == NULL) return;
+   CGContextSaveGState(context);
+   if (!CATransform3DIsIdentity(_sublayerTransform)) {
+      CGFloat ax=_anchorPoint.x*_bounds.size.width;
+      CGFloat ay=_anchorPoint.y*_bounds.size.height;
+      CGContextTranslateCTM(context, ax, ay);
+      CGContextConcatCTM(context, CATransform3DGetAffineTransform(_sublayerTransform));
+      CGContextTranslateCTM(context, -ax, -ay);
+   }
+   CGContextTranslateCTM(context, child->_position.x, child->_position.y);
+   if (!CATransform3DIsIdentity(child->_transform))
+      CGContextConcatCTM(context, CATransform3DGetAffineTransform(child->_transform));
+   CGContextTranslateCTM(context, -child->_anchorPoint.x * child->_bounds.size.width - child->_bounds.origin.x,
+                                -child->_anchorPoint.y * child->_bounds.size.height - child->_bounds.origin.y);
+   [child renderInContext:context];
+   CGContextRestoreGState(context);
+}
+
+-(void)_renderInContext:(CGContextRef)context {
+   CGContextSaveGState(context);
+   CGPathRef clipPath = NULL;
+   if (_masksToBounds) {
+      clipPath = [self _createRoundedPathForRect:_bounds radius:_cornerRadius];
+      if (clipPath != NULL) {
+         CGContextAddPath(context, clipPath);
+         CGContextClip(context);
+      } else {
+         CGContextClipToRect(context, _bounds);
+      }
+   }
+   [self _renderSelfInContext:context];
+   [self _renderSublayersInContext:context];
+   if (clipPath != NULL)
+      CGPathRelease(clipPath);
    CGContextRestoreGState(context);
 }
 
@@ -650,21 +728,7 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    NSUInteger childCount=[_sublayers count];
    for (NSUInteger i=0;i<childCount;i++) {
       CALayer *child=[_sublayers objectAtIndex:i];
-      CGContextSaveGState(context);
-      if (!CATransform3DIsIdentity(_sublayerTransform)) {
-         CGFloat ax=_anchorPoint.x*_bounds.size.width;
-         CGFloat ay=_anchorPoint.y*_bounds.size.height;
-         CGContextTranslateCTM(context, ax, ay);
-         CGContextConcatCTM(context, CATransform3DGetAffineTransform(_sublayerTransform));
-         CGContextTranslateCTM(context, -ax, -ay);
-      }
-      CGContextTranslateCTM(context, child->_position.x, child->_position.y);
-      if (!CATransform3DIsIdentity(child->_transform))
-         CGContextConcatCTM(context, CATransform3DGetAffineTransform(child->_transform));
-      CGContextTranslateCTM(context, -child->_anchorPoint.x * child->_bounds.size.width - child->_bounds.origin.x,
-                                   -child->_anchorPoint.y * child->_bounds.size.height - child->_bounds.origin.y);
-      [child renderInContext:context];
-      CGContextRestoreGState(context);
+      [self _renderSublayer:child inContext:context];
    }
 }
 

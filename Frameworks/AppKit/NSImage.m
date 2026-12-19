@@ -11,6 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSImageRep.h>
 #import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSAssetCatalog.h>
+#import <CoreUI/CoreUI.h>
 #import <AppKit/NSCachedImageRep.h>
 #import <AppKit/NSPDFImageRep.h>
 #import <AppKit/NSEPSImageRep.h>
@@ -159,9 +160,27 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
          NSString *catalogPath=[bundle resourcePath];
          if(catalogPath!=nil){
           catalogPath=[catalogPath stringByAppendingPathComponent:@"Assets.car"];
-          NSAssetCatalog *catalog=[NSAssetCatalog catalogWithContentsOfFile:catalogPath];
-          if(catalog!=nil)
-           image=[self _imageFromAssetCatalog:catalog name:name];
+          if([[NSFileManager defaultManager] fileExistsAtPath:catalogPath]){
+           CUICatalog *cui=[[[CUICatalog alloc] initWithURL:[NSURL fileURLWithPath:catalogPath] error:NULL] autorelease];
+           if(cui!=nil){
+            CUINamedImage *named=[cui imageWithName:name scaleFactor:1.0];
+            if(named!=nil){
+             CGImageRef cgImg=[named createCGImage];
+             if(cgImg!=NULL){
+              NSSize ptSize=[named size];
+              if(ptSize.width<=0 || ptSize.height<=0)
+               ptSize=NSMakeSize(CGImageGetWidth(cgImg), CGImageGetHeight(cgImg));
+              image=[[[NSImage alloc] initWithCGImage:cgImg size:ptSize] autorelease];
+              CGImageRelease(cgImg);
+             }
+            }
+           }
+           if(image==nil){
+            NSAssetCatalog *catalog=[NSAssetCatalog catalogWithContentsOfFile:catalogPath];
+            if(catalog!=nil)
+             image=[self _imageFromAssetCatalog:catalog name:name];
+           }
+          }
          }
      }
      if(image!=nil){

@@ -1,26 +1,48 @@
 #import <AppKit/NSViewController.h>
+#import <AppKit/NSView.h>
+#import <AppKit/NSStoryboard.h>
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSNib.h>
 #import <AppKit/NSRaise.h>
+#import <objc/runtime.h>
+
+static char kVCStoryboardKey;
+static char kVCViewLoadedKey;
 
 @implementation NSViewController
 
 -initWithNibName:(NSString *)name bundle:(NSBundle *)bundle {
-   _nibName=[name copy];
-   _nibBundle=[bundle retain];
+   if((self=[super init])!=nil){
+    _nibName=[name copy];
+    _nibBundle=[bundle retain];
+   }
    return self;
 }
 
 -initWithCoder:(NSCoder *)coder {
-   if([coder allowsKeyedCoding]){
-    _nibName=[[coder decodeObjectForKey:@"NSNibName"] copy];
-    _title=[[coder decodeObjectForKey:@"NSTitle"] copy];
-    NSString *bundleIdentifier=[coder decodeObjectForKey:@"NSNibBundleIdentifier"];
-    if(bundleIdentifier!=nil)
-     _nibBundle=[NSBundle bundleWithIdentifier:bundleIdentifier];
+   if((self=[super initWithCoder:coder])!=nil){
+    if([coder allowsKeyedCoding]){
+     _nibName=[[coder decodeObjectForKey:@"NSNibName"] copy];
+     _title=[[coder decodeObjectForKey:@"NSTitle"] copy];
+     NSString *bundleIdentifier=[coder decodeObjectForKey:@"NSNibBundleIdentifier"];
+     if(bundleIdentifier!=nil)
+      _nibBundle=[[NSBundle bundleWithIdentifier:bundleIdentifier] retain];
+     NSView *codedView=[coder decodeObjectForKey:@"NSView"];
+     if(codedView!=nil)
+      [self setView:codedView];
+    }
    }
 
    return self;
+}
+
+-(void)dealloc {
+   [_nibName release];
+   [_nibBundle release];
+   [_representedObject release];
+   [_title release];
+   [_view release];
+   [super dealloc];
 }
 
 -(NSString *)nibName {
@@ -31,9 +53,26 @@
    return _nibBundle;
 }
 
+-(NSStoryboard *)storyboard {
+   return objc_getAssociatedObject(self, &kVCStoryboardKey);
+}
+
+-(void)_setStoryboard:(NSStoryboard *)storyboard {
+   objc_setAssociatedObject(self, &kVCStoryboardKey, storyboard, OBJC_ASSOCIATION_ASSIGN);
+}
+
+-(BOOL)isViewLoaded {
+   return _view!=nil || [objc_getAssociatedObject(self, &kVCViewLoadedKey) boolValue];
+}
+
 -(NSView *)view {
-   if(_view==nil)
+   if(_view==nil){
     [self loadView];
+    if(![objc_getAssociatedObject(self, &kVCViewLoadedKey) boolValue]){
+     objc_setAssociatedObject(self, &kVCViewLoadedKey, [NSNumber numberWithBool:YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+     [self viewDidLoad];
+    }
+   }
 
    return _view;
 }
@@ -65,25 +104,45 @@
 }
 
 -(void)loadView {
+   if(_view!=nil)
+    return;
+
    NSString *name=[self nibName];
    NSBundle *bundle=[self nibBundle];
 
-   if(name==nil){
-   // should pathForResource assert name for non-nil?
-    [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] nibName is nil",[self class],_cmd];
-    return;
+   if(name!=nil){
+    if(bundle==nil)
+     bundle=[NSBundle mainBundle];
+
+    NSString     *path=[bundle pathForResource:name ofType:@"nib"];
+    NSDictionary *nameTable=[NSDictionary dictionaryWithObject:self forKey:NSNibOwner];
+
+    if(path!=nil){
+     [bundle loadNibFile:path externalNameTable:nameTable withZone:NULL];
+    } else {
+     NSLog(@"NSViewController unable to find nib named %@, bundle=%@",name,bundle);
+    }
    }
 
-   if(bundle==nil)
-    bundle=[NSBundle mainBundle];
+   if(_view==nil){
+    NSView *defaultView=[[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 480, 320)] autorelease];
+    [self setView:defaultView];
+   }
+}
 
-   NSString     *path=[bundle pathForResource:name ofType:@"nib"];
-   NSDictionary *nameTable=[NSDictionary dictionaryWithObject:self forKey:NSNibOwner];
+-(void)viewDidLoad {
+}
 
-   if(path==nil)
-    NSLog(@"NSViewController unable to find nib named %@, bundle=%@",name,bundle);
+-(void)viewWillAppear {
+}
 
-   [bundle loadNibFile:path externalNameTable:nameTable withZone:NULL];
+-(void)viewDidAppear {
+}
+
+-(void)viewWillDisappear {
+}
+
+-(void)viewDidDisappear {
 }
 
 -(void)discardEditing {

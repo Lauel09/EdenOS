@@ -28,12 +28,8 @@
 #include "deepmap2.h"
 #include "car.h"
 
-#ifndef CGIMAGE_H_
-typedef struct CGImage *CGImageRef;
-#endif
-#ifndef CGCOLOR_H_
-typedef struct CGColor *CGColorRef;
-#endif
+#import <CoreGraphics/CGImage.h>
+#import <CoreGraphics/CGColor.h>
 
 #ifndef NS_ASSUME_NONNULL_BEGIN
 #define NS_ASSUME_NONNULL_BEGIN _Pragma("clang assume_nonnull begin")

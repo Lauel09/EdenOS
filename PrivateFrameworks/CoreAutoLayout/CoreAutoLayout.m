@@ -1012,6 +1012,20 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
             [_engine removeLayoutConstraint:self];
         }
     }
+    SEL hookSel = active ? NSSelectorFromString(@"_edenInstallConstraint:")
+                         : NSSelectorFromString(@"_edenUninstallConstraint:");
+    id target = nil;
+    if (_firstItem && [_firstItem respondsToSelector:hookSel]) {
+        target = _firstItem;
+    } else if (_secondItem && [_secondItem respondsToSelector:hookSel]) {
+        target = _secondItem;
+    }
+    if (target) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [target performSelector:hookSel withObject:self];
+#pragma clang diagnostic pop
+    }
 }
 
 + (void)activateConstraints:(NSArray *)constraints {

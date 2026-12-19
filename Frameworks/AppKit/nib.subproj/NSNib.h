@@ -30,5 +30,6 @@ APPKIT_EXPORT NSString *const NSNibTopLevelObjects;
 
 - (BOOL)instantiateNibWithExternalNameTable:(NSDictionary *)nameTable;
 - (BOOL)instantiateNibWithOwner:owner topLevelObjects:(NSArray **)objects;
+- (BOOL)instantiateWithOwner:owner topLevelObjects:(NSArray **)objects;
 
 @end

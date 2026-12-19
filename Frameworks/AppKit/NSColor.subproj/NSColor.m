@@ -20,6 +20,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSColorSpace.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <CoreUI/CoreUI.h>
 #import <math.h>
 
 /* Apple's ICC transform sRGB -> Generic Gamma 2.2 Gray (host probe:
@@ -579,6 +580,40 @@ NSColorSpaceName NSCustomColorSpace = @"NSCustomColorSpace";
     }
 
     return color;
+}
+
++(NSColor *)colorWithCGColor:(CGColorRef)cgColor {
+    if (cgColor == NULL)
+        return nil;
+    return [NSColor_CGColor colorWithColorRef:cgColor spaceName:NSCustomColorSpace];
+}
+
++(NSColor *)colorNamed:(NSString *)name {
+    return [self colorNamed:name bundle:nil];
+}
+
++(NSColor *)colorNamed:(NSString *)name bundle:(NSBundle *)bundle {
+    if (name == nil || [name length] == 0)
+        return nil;
+    NSBundle *targetBundle = (bundle != nil) ? bundle : [NSBundle mainBundle];
+    NSString *resPath = [targetBundle resourcePath];
+    if (resPath != nil) {
+        NSString *carPath = [resPath stringByAppendingPathComponent:@"Assets.car"];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:carPath]) {
+            CUICatalog *cui = [[[CUICatalog alloc] initWithURL:[NSURL fileURLWithPath:carPath] error:NULL] autorelease];
+            CUINamedColor *named = [cui colorWithName:name displayGamut:CUIDisplayGamutSRGB];
+            if (named != nil) {
+                CGColorRef cg = [named cgColor];
+                if (cg != NULL)
+                    return [NSColor colorWithCGColor:cg];
+                return [NSColor colorWithSRGBRed:[named redComponent]
+                                           green:[named greenComponent]
+                                            blue:[named blueComponent]
+                                           alpha:[named alphaComponent]];
+            }
+        }
+    }
+    return nil;
 }
 
 +(NSColor *)colorFromPasteboard:(NSPasteboard *)pasteboard {
