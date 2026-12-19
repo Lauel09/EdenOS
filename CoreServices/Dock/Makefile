@@ -15,8 +15,8 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-F${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks
 LDADD = -lSystem -lobjc -lpthread -framework Foundation -framework CoreFoundation \
-	-framework IOSurface -framework IOKit -framework SkyLight -framework CoreServices \
-	-framework LaunchServices
+	-framework CoreGraphics -framework IOSurface -framework IOKit -framework SkyLight \
+	-framework CoreServices -framework LaunchServices
 
 all: to-sysroot
 
