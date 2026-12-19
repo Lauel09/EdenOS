@@ -166,6 +166,16 @@ static double avp_monotonic_seconds(void) {
             if (obj) fmtDescs = @[obj];
         }
         float bitRate = (float)(asbd->mSampleRate * asbd->mBitsPerChannel * asbd->mChannelsPerFrame);
+        if (bitRate <= 0.0f && URL.path.length > 0) {
+            double durSec = CMTimeGetSeconds(_duration);
+            if (durSec > 0.0) {
+                NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:URL.path error:nil];
+                unsigned long long fsz = [attrs fileSize];
+                if (fsz > 0) {
+                    bitRate = (float)(((double)fsz * 8.0) / durSec);
+                }
+            }
+        }
         AVAssetTrack *track = [[AVAssetTrack alloc] initWithAsset:self
                                                           trackID:1
                                                         mediaType:AVMediaTypeAudio

@@ -608,7 +608,7 @@ static OSStatus av_player_render_cb(
         return nil;
     }
     NSString *tmpPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                         [NSString stringWithFormat:@"avplayer-%u-%p.wav", getpid(), (__bridge void *)data]];
+                         [NSString stringWithFormat:@"avplayer-%u-%p.dat", getpid(), (__bridge void *)data]];
     NSURL *tmpURL = [NSURL fileURLWithPath:tmpPath];
     if (![data writeToURL:tmpURL atomically:YES]) {
         if (outError) *outError = av_make_error(-36, @"Failed to stage audio data");

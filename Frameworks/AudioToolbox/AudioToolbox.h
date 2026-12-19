@@ -37,7 +37,13 @@ typedef uint32_t OSType;
 /* ---- Additional CoreAudio Base Types ---- */
 
 enum {
-    kAudioFormatAppleLossless = 'alac'
+    kAudioFormatMPEG4AAC      = 'aac ',
+    kAudioFormatMPEGLayer1    = '.mp1',
+    kAudioFormatMPEGLayer2    = '.mp2',
+    kAudioFormatMPEGLayer3    = '.mp3',
+    kAudioFormatAppleLossless = 'alac',
+    kAudioFormatFLAC          = 'flac',
+    kAudioFormatOpus          = 'opus'
 };
 
 enum {
@@ -64,10 +70,17 @@ typedef SInt8  AudioFilePermissions;
 typedef UInt32 AudioFileFlags;
 
 enum {
-    kAudioFileAIFFType = 'AIFF',
-    kAudioFileAIFCType = 'AIFC',
-    kAudioFileWAVEType = 'WAVE',
-    kAudioFileCAFType  = 'caff'
+    kAudioFileAIFFType     = 'AIFF',
+    kAudioFileAIFCType     = 'AIFC',
+    kAudioFileWAVEType     = 'WAVE',
+    kAudioFileCAFType      = 'caff',
+    kAudioFileMP3Type      = 'MPG3',
+    kAudioFileMP2Type      = 'MPG2',
+    kAudioFileMP1Type      = 'MPG1',
+    kAudioFileM4AType      = 'm4af',
+    kAudioFileMPEG4Type    = 'mp4f',
+    kAudioFileAAC_ADTSType = 'adts',
+    kAudioFileFLACType     = 'flac'
 };
 
 enum {
@@ -247,6 +260,7 @@ enum {
     kAudioConverterPropertyCalculateInputBufferSize   = 'cibs',
     kAudioConverterPropertyCalculateOutputBufferSize  = 'cobs',
     kAudioConverterDecompressionMagicCookie           = 'dmgc',
+    kAudioConverterCompressionMagicCookie             = 'cmgc',
     kAudioConverterChannelMap                         = 'chmp',
     kAudioConverterSampleRateConverterQuality         = 'srcq',
     kAudioConverterPrimeInfo                          = 'prim',
