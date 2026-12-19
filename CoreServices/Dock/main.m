@@ -57,7 +57,7 @@
 #include "../SkyLightServer/CARenderProto.h"
 #include "DockIPC.h"
 
-#define DOCK_MAX_TILES      16
+#define DOCK_MAX_TILES      24
 #define DOCK_MAX_PINNED     16
 #define DOCK_MAX_STACK_APPS 16
 #define DOCK_ICON_CACHE_SZ  32
@@ -90,7 +90,8 @@ typedef enum dock_tile_kind {
     DOCK_TILE_PINNED = 0,
     DOCK_TILE_TRANSIENT = 1,
     DOCK_TILE_MINIMIZED = 2,
-    DOCK_TILE_STACK_APPS = 3
+    DOCK_TILE_STACK_APPS = 3,
+    DOCK_TILE_STACK_DOWNLOADS = 4
 } dock_tile_kind_t;
 
 typedef struct dock_tile {
@@ -175,10 +176,11 @@ static dock_ctx_item_t g_ctx_items[CTX_MAX_ITEMS];
 static int g_ctx_item_count = 0;
 static int g_ctx_hover_row = -1;
 
-/* Floating /Applications Stack Popup window */
+/* Floating Stack Popup window (/Applications or ~/Downloads) */
 static CGSWindowID g_stack_wid = 0;
 static IOSurfaceRef g_stack_surf = NULL;
 static int g_stack_open = 0;
+static dock_tile_kind_t g_stack_kind = DOCK_TILE_STACK_APPS;
 static int g_stack_x = 0, g_stack_y = 0, g_stack_w = STACK_MAX_W, g_stack_h = STACK_MAX_H;
 static dock_stack_app_t g_stack_apps[DOCK_MAX_STACK_APPS];
 static int g_stack_app_count = 0;
@@ -845,13 +847,31 @@ static void dock_save_prefs_locked(void)
     [pool release];
 }
 
+static void dock_normalize_path(const char *in, char *out, size_t out_sz) {
+    if (!out || out_sz == 0) return;
+    out[0] = '\0';
+    if (!in || !in[0]) return;
+    char resolved[PATH_MAX];
+    const char *src = in;
+    if (realpath(in, resolved) != NULL)
+        src = resolved;
+    strncpy(out, src, out_sz - 1);
+    out[out_sz - 1] = '\0';
+    size_t len = strlen(out);
+    while (len > 1 && out[len - 1] == '/')
+        out[--len] = '\0';
+}
+
 static void dock_add_pin_path_locked(const char *path)
 {
     if (!path || !path[0] || g_pinned_count >= DOCK_MAX_PINNED) return;
+    char norm[256];
+    dock_normalize_path(path, norm, sizeof(norm));
+    if (!norm[0]) return;
     for (int i = 0; i < g_pinned_count; i++) {
-        if (strcmp(g_pinned_paths[i], path) == 0) return;
+        if (strcmp(g_pinned_paths[i], norm) == 0) return;
     }
-    strncpy(g_pinned_paths[g_pinned_count], path, sizeof(g_pinned_paths[0]) - 1);
+    strncpy(g_pinned_paths[g_pinned_count], norm, sizeof(g_pinned_paths[0]) - 1);
     g_pinned_paths[g_pinned_count][sizeof(g_pinned_paths[0]) - 1] = '\0';
     g_pinned_count++;
 }
@@ -859,15 +879,20 @@ static void dock_add_pin_path_locked(const char *path)
 static int dock_remove_pin_path_locked(const char *path)
 {
     if (!path || !path[0]) return 0;
-    for (int i = 0; i < g_pinned_count; i++) {
-        if (strcmp(g_pinned_paths[i], path) == 0) {
+    char norm[256];
+    dock_normalize_path(path, norm, sizeof(norm));
+    int removed = 0;
+    for (int i = 0; i < g_pinned_count; ) {
+        if (strcmp(g_pinned_paths[i], norm) == 0 || strcmp(g_pinned_paths[i], path) == 0) {
             for (int j = i; j + 1 < g_pinned_count; j++)
                 memcpy(g_pinned_paths[j], g_pinned_paths[j + 1], sizeof(g_pinned_paths[0]));
             g_pinned_count--;
-            return 1;
+            removed = 1;
+        } else {
+            i++;
         }
     }
-    return 0;
+    return removed;
 }
 
 static int cmp_cstr(const void *a, const void *b)
@@ -1119,7 +1144,7 @@ static void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl)
 
     /* 3. Minimized window tiles (right of divider) */
     if (wl != NULL) {
-        for (uint32_t i = 0; i < wl->count && g_tile_count < DOCK_MAX_TILES - 1; i++) {
+        for (uint32_t i = 0; i < wl->count && g_tile_count < DOCK_MAX_TILES - 2; i++) {
             const ca_win_info_t *wi = &wl->wins[i];
             if (!wi->minimized) continue;
             dock_tile_t *t = &g_tiles[g_tile_count++];
@@ -1134,8 +1159,8 @@ static void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl)
         }
     }
 
-    /* 4. /Applications Stack tile on the right side of the Dock */
-    if (g_tile_count < DOCK_MAX_TILES) {
+    /* 4. /Applications & ~/Downloads Stack tiles on the right side of the Dock */
+    if (g_tile_count < DOCK_MAX_TILES - 1) {
         dock_tile_t *st = &g_tiles[g_tile_count++];
         memset(st, 0, sizeof(*st));
         st->used = 1;
@@ -1144,6 +1169,18 @@ static void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl)
         strncpy(st->name, "Applications", sizeof(st->name) - 1);
         strncpy(st->app_path, "/Applications", sizeof(st->app_path) - 1);
         st->cr = 52; st->cg = 148; st->cb = 242;
+    }
+    if (g_tile_count < DOCK_MAX_TILES) {
+        const char *home = getenv("HOME");
+        if (!home || !home[0]) home = "/var/root";
+        dock_tile_t *dl = &g_tiles[g_tile_count++];
+        memset(dl, 0, sizeof(*dl));
+        dl->used = 1;
+        dl->kind = DOCK_TILE_STACK_DOWNLOADS;
+        dl->is_pinned = 1;
+        strncpy(dl->name, "Downloads", sizeof(dl->name) - 1);
+        snprintf(dl->app_path, sizeof(dl->app_path), "%s/Downloads", home);
+        dl->cr = 62; dl->cg = 166; dl->cb = 244;
     }
 
     /* 5. Stop launch bounce cleanly once the launched app is running */
@@ -1160,9 +1197,33 @@ static void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl)
         }
     }
 
-    /* 6. Apply NSDockTile badges & compute layout */
+    /* 6. Clamp/reset stale hover, press, and context-menu state when tile set changes */
+    if (!g_hover_active || g_hover_idx >= g_tile_count) {
+        g_hover_idx = -1;
+        if (!g_hover_active) g_hover_local_x = -1;
+    }
+    if (g_press_idx >= g_tile_count)
+        g_press_idx = -1;
+    if (g_ctx_open && (g_ctx_target.kind == DOCK_TILE_TRANSIENT || g_ctx_target.kind == DOCK_TILE_MINIMIZED)) {
+        int still_exists = 0;
+        for (int i = 0; i < g_tile_count; i++) {
+            if (g_tiles[i].wid == g_ctx_target.wid && g_ctx_target.wid != 0) {
+                still_exists = 1;
+                break;
+            }
+        }
+        if (!still_exists) {
+            g_ctx_open = 0;
+            g_ctx_tile_idx = -1;
+            g_ctx_hover_row = -1;
+            if (g_ctx_wid != 0)
+                SLSOrderWindow(g_cid, g_ctx_wid, kCGSOrderOut, 0);
+        }
+    }
+
+    /* 7. Apply NSDockTile badges & compute layout */
     for (int i = 0; i < g_tile_count; i++) {
-        if (g_tiles[i].kind != DOCK_TILE_STACK_APPS) {
+        if (g_tiles[i].kind != DOCK_TILE_STACK_APPS && g_tiles[i].kind != DOCK_TILE_STACK_DOWNLOADS) {
             const char *b = lookup_badge_locked(g_tiles[i].bundle_id, g_tiles[i].name);
             strncpy(g_tiles[i].badge, b, DOCK_BADGE_MAX - 1);
         }
@@ -1176,8 +1237,10 @@ static void dock_write_ready_file_locked(void)
     if (!f) return;
     int app_tile_count = 0;
     int stack_idx = -1;
+    int downloads_idx = -1;
     for (int i = 0; i < g_tile_count; i++) {
         if (g_tiles[i].kind == DOCK_TILE_STACK_APPS) stack_idx = i;
+        else if (g_tiles[i].kind == DOCK_TILE_STACK_DOWNLOADS) downloads_idx = i;
         else app_tile_count++;
     }
     fprintf(f, "ready=1 pid=%d x=%d y=%d w=%d h=%d tiles=%d dark=%d hover=%d bounce=%d ctx=%d stack=%d\n",
@@ -1185,7 +1248,7 @@ static void dock_write_ready_file_locked(void)
             g_dark_mode, g_hover_idx, g_bounce_active, g_ctx_open, g_stack_open);
     int ti = 0;
     for (int i = 0; i < g_tile_count; i++) {
-        if (g_tiles[i].kind == DOCK_TILE_STACK_APPS) continue;
+        if (g_tiles[i].kind == DOCK_TILE_STACK_APPS || g_tiles[i].kind == DOCK_TILE_STACK_DOWNLOADS) continue;
         fprintf(f, "tile[%d]=%s cx=%d cy=%d running=%d min=%d badge=%s pinned=%d scale=%.2f icon_src=%d pid=%d\n",
                 ti++, g_tiles[i].name, g_dock_x + g_tiles[i].local_x,
                 g_dock_y + DOCK_PILL_Y + DOCK_PILL_H / 2 - 2, g_tiles[i].is_running,
@@ -1193,10 +1256,19 @@ static void dock_write_ready_file_locked(void)
                 g_tiles[i].scale, g_tiles[i].icon_src, (int)g_tiles[i].pid);
     }
     if (stack_idx >= 0) {
+        int apps_open = (g_stack_open && g_stack_kind == DOCK_TILE_STACK_APPS) ? 1 : 0;
         fprintf(f, "stack=Applications cx=%d cy=%d open=%d items=%d popup_x=%d popup_y=%d popup_w=%d popup_h=%d\n",
                 g_dock_x + g_tiles[stack_idx].local_x,
                 g_dock_y + DOCK_PILL_Y + DOCK_PILL_H / 2 - 2,
-                g_stack_open, g_stack_app_count,
+                apps_open, apps_open ? g_stack_app_count : 0,
+                g_stack_x, g_stack_y, g_stack_w, g_stack_h);
+    }
+    if (downloads_idx >= 0) {
+        int dl_open = (g_stack_open && g_stack_kind == DOCK_TILE_STACK_DOWNLOADS) ? 1 : 0;
+        fprintf(f, "stack_downloads=Downloads cx=%d cy=%d open=%d items=%d popup_x=%d popup_y=%d popup_w=%d popup_h=%d\n",
+                g_dock_x + g_tiles[downloads_idx].local_x,
+                g_dock_y + DOCK_PILL_Y + DOCK_PILL_H / 2 - 2,
+                dl_open, dl_open ? g_stack_app_count : 0,
                 g_stack_x, g_stack_y, g_stack_w, g_stack_h);
     }
     if (g_hover_idx >= 0 && g_hover_idx < g_tile_count) {
@@ -1221,7 +1293,8 @@ static void dock_write_ready_file_locked(void)
 /* ---- Icon Rendering ---- */
 
 static void dock_draw_stack_folder_icon(uint8_t *base, size_t bpr, int W, int H,
-                                        int tx, int ty, int sz, int pressed)
+                                        int tx, int ty, int sz, int pressed,
+                                        const char *emblem)
 {
     int rad = sz / 5;
     /* Drop shadow */
@@ -1236,11 +1309,12 @@ static void dock_draw_stack_folder_icon(uint8_t *base, size_t bpr, int W, int H,
     fill_rrect(base, bpr, W, H, tx + 1, ty + 15, sz - 2, sz - 16, rad - 1, 92, 180, 252, 255);
     /* Subtle top specular sheen on front flap */
     fill_rrect(base, bpr, W, H, tx + 3, ty + 16, sz - 6, 5, 2, 255, 255, 255, 72);
-    /* Crisp 'A' Applications emblem */
+    /* Crisp stack emblem ('A' for Applications, 'D' for Downloads) */
+    const char *lbl = (emblem && emblem[0]) ? emblem : "A";
     int sc = (sz >= 54) ? 2 : 1;
-    int tw = text_width_px("A", sc);
+    int tw = text_width_px(lbl, sc);
     int th = 7 * sc;
-    draw_text(base, bpr, W, H, tx + (sz - tw) / 2, ty + 16 + (sz - 17 - th) / 2, "A", sc, 255, 255, 255);
+    draw_text(base, bpr, W, H, tx + (sz - tw) / 2, ty + 16 + (sz - 17 - th) / 2, lbl, sc, 255, 255, 255);
     if (pressed)
         fill_rrect(base, bpr, W, H, tx, ty + 3, sz, sz - 3, rad, 10, 16, 28, 72);
 }
@@ -1248,8 +1322,9 @@ static void dock_draw_stack_folder_icon(uint8_t *base, size_t bpr, int W, int H,
 static void dock_draw_tile_icon_locked(uint8_t *base, size_t bpr, int W, int H,
                                        const dock_tile_t *t, int tx, int ty, int sz, int pressed)
 {
-    if (t->kind == DOCK_TILE_STACK_APPS) {
-        dock_draw_stack_folder_icon(base, bpr, W, H, tx, ty, sz, pressed);
+    if (t->kind == DOCK_TILE_STACK_APPS || t->kind == DOCK_TILE_STACK_DOWNLOADS) {
+        dock_draw_stack_folder_icon(base, bpr, W, H, tx, ty, sz, pressed,
+                                    t->kind == DOCK_TILE_STACK_DOWNLOADS ? "D" : "A");
         return;
     }
 
@@ -1482,7 +1557,8 @@ static void dock_close_ctx_locked(void)
 static void dock_open_ctx_locked(int tile_idx)
 {
     if (tile_idx < 0 || tile_idx >= g_tile_count || g_ctx_wid == 0 || !g_ctx_surf) return;
-    if (g_tiles[tile_idx].kind == DOCK_TILE_STACK_APPS) return;
+    if (g_tiles[tile_idx].kind == DOCK_TILE_STACK_APPS ||
+        g_tiles[tile_idx].kind == DOCK_TILE_STACK_DOWNLOADS) return;
     dock_close_stack_locked();
 
     g_ctx_tile_idx = tile_idx;
@@ -1597,6 +1673,44 @@ static void dock_scan_applications_stack_locked(void)
     [pool release];
 }
 
+static void dock_scan_downloads_stack_locked(void)
+{
+    g_stack_app_count = 0;
+    const char *home = getenv("HOME");
+    if (!home || !home[0]) home = "/var/root";
+    char dl_dir[256];
+    snprintf(dl_dir, sizeof(dl_dir), "%s/Downloads", home);
+
+    char names[DOCK_MAX_STACK_APPS][128];
+    int n = 0;
+    DIR *d = opendir(dl_dir);
+    if (d != NULL) {
+        struct dirent *de;
+        while ((de = readdir(d)) != NULL && n < DOCK_MAX_STACK_APPS) {
+            if (de->d_name[0] == '.') continue;
+            strncpy(names[n], de->d_name, sizeof(names[0]) - 1);
+            names[n][sizeof(names[0]) - 1] = '\0';
+            n++;
+        }
+        closedir(d);
+    }
+    if (n > 1)
+        qsort(names, (size_t)n, sizeof(names[0]), cmp_cstr);
+
+    for (int i = 0; i < n && g_stack_app_count < 12; i++) {
+        dock_stack_app_t *sa = &g_stack_apps[g_stack_app_count++];
+        memset(sa, 0, sizeof(*sa));
+        strncpy(sa->name, names[i], sizeof(sa->name) - 1);
+        snprintf(sa->app_path, sizeof(sa->app_path), "%s/%s", dl_dir, names[i]);
+        dock_color_for_name(sa->name, &sa->cr, &sa->cg, &sa->cb);
+        size_t nl = strlen(names[i]);
+        if (nl > 4 && strcmp(names[i] + nl - 4, ".app") == 0) {
+            dock_icon_entry_t *ic = dock_load_icon_locked(sa->app_path);
+            sa->icon_src = ic ? ic->source_kind : 0;
+        }
+    }
+}
+
 static void dock_render_stack_locked(void)
 {
     if (!g_stack_surf || g_stack_wid == 0 || !g_stack_open) return;
@@ -1631,9 +1745,17 @@ static void dock_render_stack_locked(void)
 
     /* Header */
     char hdr[64];
-    snprintf(hdr, sizeof(hdr), "Applications (%d)", g_stack_app_count);
+    const char *sname = (g_stack_kind == DOCK_TILE_STACK_DOWNLOADS) ? "Downloads" : "Applications";
+    snprintf(hdr, sizeof(hdr), "%s (%d)", sname, g_stack_app_count);
     draw_text(base, bpr, W, H, STACK_PAD_X, box_y + 11, hdr, 1, fg_r, fg_g, fg_b);
     fill_rrect(base, bpr, W, H, STACK_PAD_X, box_y + STACK_HEADER_H - 2, W - STACK_PAD_X * 2, 1, 0, bd_r, bd_g, bd_b, 140);
+
+    if (g_stack_app_count == 0) {
+        const char *empty_msg = "Folder is empty";
+        int ew = text_width_px(empty_msg, 1);
+        draw_text(base, bpr, W, H, (W - ew) / 2, box_y + STACK_HEADER_H + STACK_PAD_Y + 26,
+                  empty_msg, 1, sub_r, sub_g, sub_b);
+    }
 
     for (int i = 0; i < g_stack_app_count; i++) {
         int col = i % STACK_COLS;
@@ -1649,7 +1771,8 @@ static void dock_render_stack_locked(void)
         int isz = 44;
         int ix = cx0 + (STACK_CELL_W - isz) / 2;
         int iy = cy0 + 6;
-        dock_icon_entry_t *ic = dock_load_icon_locked(g_stack_apps[i].app_path);
+        dock_icon_entry_t *ic = (g_stack_kind == DOCK_TILE_STACK_APPS || g_stack_apps[i].icon_src != 0)
+            ? dock_load_icon_locked(g_stack_apps[i].app_path) : NULL;
         if (ic) {
             dock_blit_icon_scaled(base, bpr, W, H, ic->pixels, DOCK_ICON_TEX_DIM, DOCK_ICON_TEX_DIM,
                                   ix, iy, isz, isz);
@@ -1685,19 +1808,24 @@ static void dock_close_stack_locked(void)
     if (g_stack_wid != 0)
         SLSOrderWindow(g_cid, g_stack_wid, kCGSOrderOut, 0);
     dock_render_locked();
-    fprintf(stderr, "DOCK: Applications stack popup closed\n");
+    fprintf(stderr, "DOCK: %s stack popup closed\n",
+            g_stack_kind == DOCK_TILE_STACK_DOWNLOADS ? "Downloads" : "Applications");
 }
 
-static void dock_open_stack_locked(void)
+static void dock_open_stack_locked(dock_tile_kind_t kind)
 {
     if (g_stack_wid == 0 || !g_stack_surf) return;
     dock_close_ctx_locked();
-    dock_scan_applications_stack_locked();
+    g_stack_kind = kind;
+    if (kind == DOCK_TILE_STACK_DOWNLOADS)
+        dock_scan_downloads_stack_locked();
+    else
+        dock_scan_applications_stack_locked();
 
     /* Find stack tile center */
     int anchor_x = g_dock_x + g_dock_w - 40;
     for (int i = 0; i < g_tile_count; i++) {
-        if (g_tiles[i].kind == DOCK_TILE_STACK_APPS) {
+        if (g_tiles[i].kind == kind) {
             anchor_x = g_dock_x + g_tiles[i].local_x;
             break;
         }
@@ -1720,7 +1848,8 @@ static void dock_open_stack_locked(void)
     dock_render_stack_locked();
     SLSOrderWindow(g_cid, g_stack_wid, kCGSOrderAbove, 0);
     dock_render_locked();
-    fprintf(stderr, "DOCK: Applications stack popup opened count=%d rect=(%d,%d %dx%d)\n",
+    fprintf(stderr, "DOCK: %s stack popup opened count=%d rect=(%d,%d %dx%d)\n",
+            kind == DOCK_TILE_STACK_DOWNLOADS ? "Downloads" : "Applications",
             g_stack_app_count, g_stack_x, g_stack_y, g_stack_w, g_stack_h);
 }
 
@@ -1773,6 +1902,9 @@ static void *dock_ipc_thread(void *arg)
             rep.tile_count = tc;
             mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         } else if (h->msgh_id == DOCK_MSG_QUERY) {
+            ca_msg_win_list_rep_t wl;
+            memset(&wl, 0, sizeof(wl));
+            int wl_ok = (dock_sls_win_list(&wl) == 0);
             dock_msg_query_rep_t rep;
             memset(&rep, 0, sizeof(rep));
             rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
@@ -1780,11 +1912,16 @@ static void *dock_ipc_thread(void *arg)
             rep.header.msgh_remote_port = h->msgh_remote_port;
             rep.header.msgh_id = DOCK_MSG_QUERY + 100;
             pthread_mutex_lock(&g_lock);
+            if (wl_ok) {
+                dock_rebuild_tiles_locked(&wl);
+                dock_render_locked();
+            }
             rep.dock_x = g_dock_x; rep.dock_y = g_dock_y;
             rep.dock_w = g_dock_w; rep.dock_h = g_dock_h;
             uint32_t out_n = 0;
             for (int i = 0; i < g_tile_count && out_n < 16; i++) {
-                if (g_tiles[i].kind == DOCK_TILE_STACK_APPS) continue;
+                if (g_tiles[i].kind == DOCK_TILE_STACK_APPS ||
+                    g_tiles[i].kind == DOCK_TILE_STACK_DOWNLOADS) continue;
                 if (g_tiles[i].is_running) rep.running_count++;
                 if (g_tiles[i].is_minimized) rep.minimized_count++;
                 rep.tile_centers_x[out_n] = g_dock_x + g_tiles[i].local_x;
@@ -1868,13 +2005,17 @@ static void *dock_action_worker(void *arg)
 {
     dock_tile_t *chosen = (dock_tile_t *)arg;
     if (!chosen) return NULL;
+    int did_activate = 0;
     if ((chosen->is_running || chosen->is_minimized) && chosen->wid != 0) {
         int rc = dock_sls_activate(chosen->wid, chosen->name);
         fprintf(stderr, "DOCK: click tile=%s activate wid=%u rc=%d\n", chosen->name, chosen->wid, rc);
+        did_activate = 1;
     } else if (chosen->app_path[0] != '\0') {
+        struct stat sb;
+        Boolean is_dir = (stat(chosen->app_path, &sb) == 0 && S_ISDIR(sb.st_mode)) ? true : false;
         CFURLRef url = CFURLCreateFromFileSystemRepresentation(
             kCFAllocatorDefault, (const UInt8 *)chosen->app_path,
-            (CFIndex)strlen(chosen->app_path), true);
+            (CFIndex)strlen(chosen->app_path), is_dir);
         OSStatus st = -1;
         if (url != NULL) {
             st = LSOpenCFURLRef(url, NULL);
@@ -1884,8 +2025,13 @@ static void *dock_action_worker(void *arg)
                 chosen->name, chosen->app_path, (int)st);
     }
     free(chosen);
+    ca_msg_win_list_rep_t wl;
+    memset(&wl, 0, sizeof(wl));
+    int wl_ok = did_activate ? (dock_sls_win_list(&wl) == 0) : 0;
     pthread_mutex_lock(&g_lock);
-    if (g_press_idx != -1) {
+    if (wl_ok)
+        dock_rebuild_tiles_locked(&wl);
+    if (g_press_idx != -1 || wl_ok) {
         g_press_idx = -1;
         dock_render_locked();
     }
@@ -2033,8 +2179,9 @@ static void dock_handle_left_click(int sx, int sy)
     pthread_mutex_lock(&g_lock);
     int idx = dock_hit_tile_locked(sx, sy);
     if (idx >= 0) {
-        if (g_tiles[idx].kind == DOCK_TILE_STACK_APPS) {
-            dock_open_stack_locked();
+        if (g_tiles[idx].kind == DOCK_TILE_STACK_APPS ||
+            g_tiles[idx].kind == DOCK_TILE_STACK_DOWNLOADS) {
+            dock_open_stack_locked(g_tiles[idx].kind);
         } else {
             chosen = g_tiles[idx];
             g_press_idx = idx;
@@ -2042,6 +2189,12 @@ static void dock_handle_left_click(int sx, int sy)
             dock_render_locked();
             launch = 1;
         }
+    } else if (g_hover_active || g_hover_idx != -1 || g_press_idx != -1) {
+        g_hover_active = 0;
+        g_hover_local_x = -1;
+        g_hover_idx = -1;
+        g_press_idx = -1;
+        dock_render_locked();
     }
     pthread_mutex_unlock(&g_lock);
 
@@ -2053,7 +2206,8 @@ static void dock_handle_right_click(int sx, int sy)
 {
     pthread_mutex_lock(&g_lock);
     int idx = dock_hit_tile_locked(sx, sy);
-    if (idx >= 0 && g_tiles[idx].kind != DOCK_TILE_STACK_APPS) {
+    if (idx >= 0 && g_tiles[idx].kind != DOCK_TILE_STACK_APPS &&
+        g_tiles[idx].kind != DOCK_TILE_STACK_DOWNLOADS) {
         dock_open_ctx_locked(idx);
     } else {
         dock_close_ctx_locked();
@@ -2393,18 +2547,36 @@ int main(int argc, char **argv)
             }
         }
 
-        /* Poll SkyLight window list & AppleInterfaceStyle every ~250ms */
+        /* Poll SkyLight window list, cursor-hover sanity & AppleInterfaceStyle every ~220ms */
         if (now_ms - last_poll_ms >= 220) {
             last_poll_ms = now_ms;
             int cur_dark = dock_read_dark_mode_pref();
             int theme_changed = (cur_dark != g_dark_mode);
+
+            /* Guard against stuck magnification or stale tooltip after rapid pointer sweeps */
+            int hover_cleared = 0;
+            if (g_hover_active && !g_ctx_open && !g_stack_open) {
+                int qx = g_cur_x, qy = g_cur_y;
+                if (dock_query_cursor(&qx, &qy) == 0) {
+                    int in_band = (qy >= g_dock_y + DOCK_PILL_Y - 18 && qy < g_dock_y + g_dock_h &&
+                                   qx >= g_dock_x && qx < g_dock_x + g_dock_w);
+                    if (!in_band) {
+                        pthread_mutex_lock(&g_lock);
+                        g_hover_active = 0;
+                        g_hover_local_x = -1;
+                        g_hover_idx = -1;
+                        hover_cleared = 1;
+                        pthread_mutex_unlock(&g_lock);
+                    }
+                }
+            }
 
             ca_msg_win_list_rep_t cur;
             memset(&cur, 0, sizeof(cur));
             int wl_ok = (dock_sls_win_list(&cur) == 0);
             uint32_t cur_hash = wl_ok ? hash_win_list(&cur) : last_wl_hash;
 
-            if (theme_changed || (wl_ok && cur_hash != last_wl_hash)) {
+            if (theme_changed || hover_cleared || (wl_ok && cur_hash != last_wl_hash)) {
                 last_wl_hash = cur_hash;
                 pthread_mutex_lock(&g_lock);
                 g_dark_mode = cur_dark;

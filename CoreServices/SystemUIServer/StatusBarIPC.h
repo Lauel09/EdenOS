@@ -183,4 +183,39 @@ typedef struct sui_msg_query_ex_rep {
     char              item_titles[SUI_MAX_CLIENT_ITEMS][SUI_TITLE_MAX];
 } sui_msg_query_ex_rep_t;
 
+/* Extended P7-T19 shell UX menu bar & mutual-exclusion opcodes (ABI-additive) */
+#define SUI_MSG_QUERY_UX          62009
+
+#define SUI_ACT_OPEN_MENU         8u   /* arg1 = top-level menu index (0=Apple, 1=App, 2..=File/Edit/...) */
+#define SUI_ACT_SCRUB_MENU        9u   /* arg1 = top-level menu index (atomic hover-scrub switch) */
+#define SUI_ACT_OPEN_SUBMENU      10u  /* arg1 = row index inside active menu */
+#define SUI_ACT_DISMISS_ALL       11u  /* dismiss any open menu, submenu, and popover */
+
+#define SUI_MAX_MENUBAR_TITLES    10
+
+typedef struct sui_msg_query_ux_rep {
+    mach_msg_header_t header;
+    int32_t           status;
+    int32_t           active_menu_idx;         /* -1 if closed */
+    int32_t           active_submenu_row;      /* -1 if closed */
+    uint32_t          active_popover;          /* SUI_POPOVER_* */
+    uint32_t          open_surface_count;      /* strictly 0 or 1 */
+    uint32_t          menu_switch_count;
+    uint32_t          menu_flicker_order_outs; /* must remain 0 during scrub */
+    uint32_t          dismiss_count;
+    uint32_t          menubar_title_count;
+    int32_t           menu_popup_x;
+    int32_t           menu_popup_y;
+    int32_t           menu_popup_w;
+    int32_t           menu_popup_h;
+    int32_t           submenu_popup_x;
+    int32_t           submenu_popup_y;
+    int32_t           submenu_popup_w;
+    int32_t           submenu_popup_h;
+    int32_t           menubar_x[SUI_MAX_MENUBAR_TITLES];
+    int32_t           menubar_w[SUI_MAX_MENUBAR_TITLES];
+    char              menubar_titles[SUI_MAX_MENUBAR_TITLES][32];
+    char              active_menu_title[32];
+} sui_msg_query_ux_rep_t;
+
 #endif /* _EDEN_STATUSBAR_IPC_H_ */
