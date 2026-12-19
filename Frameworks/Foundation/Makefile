@@ -64,6 +64,9 @@ SRCS = 	NSFormatter.m \
 	NSIndexPath.m \
 	NSJSONSerialization.m \
 	NSRegularExpression.m \
+	NSDataDetector.m \
+	NSXPCConnection.m \
+	NSAppleScript.m \
 	NSScript/NSScriptWhoseTests.m \
 	NSEnumerator.m \
 	NSException/debugHelpers.m \
@@ -269,6 +272,7 @@ SRCS = 	NSFormatter.m \
 	NSValue/NSValue_concrete.m \
 	NSValue/NSValue_pointer.m \
 	NSPortNameServer/NSMessagePortNameServer.m \
+	NSPortNameServer/NSMachBootstrapServer.m \
 	NSPortNameServer/NSPortNameServer.m \
 	NSPortNameServer/NSSocketPortNameServer.m \
 	NSDecimal/NSDecimal.m \

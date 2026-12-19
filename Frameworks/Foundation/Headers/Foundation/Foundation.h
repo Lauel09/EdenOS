@@ -71,6 +71,7 @@
 #import <Foundation/NSAffineTransform.h>
 #import <Foundation/NSAppleEventDescriptor.h>
 #import <Foundation/NSAppleEventManager.h>
+#import <Foundation/NSAppleScript.h>
 #import <Foundation/NSArchiver.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSAssertionHandler.h>
@@ -158,6 +159,7 @@
 #import <Foundation/NSProxy.h>
 #import <Foundation/NSRange.h>
 #import <Foundation/NSRegularExpression.h>
+#import <Foundation/NSDataDetector.h>
 #import <Foundation/NSRunLoop.h>
 #import <Foundation/NSScanner.h>
 #import <Foundation/NSSet.h>
@@ -212,6 +214,7 @@
 #import <Foundation/NSXMLElement.h>
 #import <Foundation/NSXMLNode.h>
 #import <Foundation/NSXMLParser.h>
+#import <Foundation/NSXPCConnection.h>
 #import <Foundation/NSZone.h>
 
 #import <Foundation/NSScriptWhoseTests.h>

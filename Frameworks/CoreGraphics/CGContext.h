@@ -227,6 +227,8 @@ COREGRAPHICS_EXPORT CGFloat CGContextGetFontSize(CGContextRef context);
 COREGRAPHICS_EXPORT bool CGContextGetShouldSmoothFonts(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextSetAllowsFontSmoothing(CGContextRef context, bool yesOrNo);
 COREGRAPHICS_EXPORT bool CGContextGetAllowsFontSmoothing(CGContextRef context);
+COREGRAPHICS_EXPORT void CGContextSetFontSmoothingStyle(CGContextRef context, int style);
+COREGRAPHICS_EXPORT int CGContextGetFontSmoothingStyle(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextSetAllowsFontSubpixelPositioning(CGContextRef context, bool yesOrNo);
 COREGRAPHICS_EXPORT bool CGContextGetAllowsFontSubpixelPositioning(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextSetAllowsFontSubpixelQuantization(CGContextRef context, bool yesOrNo);
@@ -262,6 +264,7 @@ COREGRAPHICS_EXPORT void CGContextClearRect(CGContextRef context, CGRect rect);
 
 COREGRAPHICS_EXPORT void CGContextShowGlyphs(CGContextRef context, const CGGlyph *glyphs, size_t count);
 COREGRAPHICS_EXPORT void CGContextShowGlyphsAtPoint(CGContextRef context, CGFloat x, CGFloat y, const CGGlyph *glyphs, size_t count);
+COREGRAPHICS_EXPORT void CGContextShowGlyphsAtPositions(CGContextRef context, const CGGlyph *glyphs, const CGPoint *Lpositions, size_t count);
 COREGRAPHICS_EXPORT void CGContextShowGlyphsWithAdvances(CGContextRef context, const CGGlyph *glyphs, const CGSize *advances, size_t count);
 
 COREGRAPHICS_EXPORT void CGContextShowText(CGContextRef context, const char *text, size_t count);

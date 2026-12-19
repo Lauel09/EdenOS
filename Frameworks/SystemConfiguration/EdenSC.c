@@ -24,7 +24,9 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <pwd.h>
 #include <regex.h>
+#include <utmpx.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -1850,4 +1852,122 @@ SCDynamicStoreCopyProxies(SCDynamicStoreRef store)
 	}
 	errorSet(kSCStatusOK);
 	return dict;
+}
+
+CFStringRef
+SCDynamicStoreCopyConsoleUser(SCDynamicStoreRef store, uid_t *uid, gid_t *gid)
+{
+	/* 1. Check dynamic store State:/Users/ConsoleUser if present */
+	int lfd = scLockAcquire(FALSE);
+	CFMutableDictionaryRef stored = scLoadStoreLocked();
+	scLockRelease(lfd);
+	if (stored != NULL) {
+		CFTypeRef val = CFDictionaryGetValue(stored, CFSTR("State:/Users/ConsoleUser"));
+		if ((val != NULL) && (CFGetTypeID(val) == CFDictionaryGetTypeID())) {
+			CFDictionaryRef dict = (CFDictionaryRef)val;
+			CFTypeRef nameObj = CFDictionaryGetValue(dict, CFSTR("Name"));
+			if ((nameObj != NULL) && (CFGetTypeID(nameObj) == CFStringGetTypeID())) {
+				CFStringRef res = (CFStringRef)CFRetain(nameObj);
+				if (uid != NULL) {
+					CFTypeRef u = CFDictionaryGetValue(dict, CFSTR("UID"));
+					int32_t u32 = 0;
+					if ((u != NULL) && (CFGetTypeID(u) == CFNumberGetTypeID()) &&
+					    CFNumberGetValue((CFNumberRef)u, kCFNumberSInt32Type, &u32)) {
+						*uid = (uid_t)u32;
+					}
+				}
+				if (gid != NULL) {
+					CFTypeRef g = CFDictionaryGetValue(dict, CFSTR("GID"));
+					int32_t g32 = 0;
+					if ((g != NULL) && (CFGetTypeID(g) == CFNumberGetTypeID()) &&
+					    CFNumberGetValue((CFNumberRef)g, kCFNumberSInt32Type, &g32)) {
+						*gid = (gid_t)g32;
+					}
+				}
+				CFRelease(stored);
+				errorSet(kSCStatusOK);
+				return res;
+			}
+		}
+		CFRelease(stored);
+	}
+	(void)store;
+
+	uid_t resolvedUid = getuid();
+	gid_t resolvedGid = getgid();
+	char resolvedName[256] = "";
+
+	/* 2. Check /tmp/loginwindow.ready (may contain username or be owned by active console user) */
+	struct stat lwSt;
+	if (stat("/tmp/loginwindow.ready", &lwSt) == 0) {
+		FILE *fp = fopen("/tmp/loginwindow.ready", "r");
+		if (fp != NULL) {
+			char line[256];
+			if (fgets(line, sizeof(line), fp) != NULL) {
+				char *nl = strpbrk(line, "\r\n \t");
+				if (nl != NULL) *nl = '\0';
+				if (line[0] != '\0') {
+					struct passwd pw, *pwp = NULL;
+					char pwbuf[1024];
+					if (getpwnam_r(line, &pw, pwbuf, sizeof(pwbuf), &pwp) == 0 && pwp != NULL) {
+						strlcpy(resolvedName, pwp->pw_name, sizeof(resolvedName));
+						resolvedUid = pwp->pw_uid;
+						resolvedGid = pwp->pw_gid;
+					}
+				}
+			}
+			fclose(fp);
+		}
+		if (resolvedName[0] == '\0' && lwSt.st_uid != 0) {
+			resolvedUid = lwSt.st_uid;
+		}
+	}
+
+	/* 3. Check utmpx for an active console USER_PROCESS */
+	if (resolvedName[0] == '\0') {
+		setutxent();
+		struct utmpx *ut;
+		while ((ut = getutxent()) != NULL) {
+			if (ut->ut_type == USER_PROCESS && ut->ut_user[0] != '\0' &&
+			    (strcmp(ut->ut_line, "console") == 0 || strncmp(ut->ut_line, "tty", 3) == 0)) {
+				struct passwd pw, *pwp = NULL;
+				char pwbuf[1024];
+				if (getpwnam_r(ut->ut_user, &pw, pwbuf, sizeof(pwbuf), &pwp) == 0 && pwp != NULL) {
+					strlcpy(resolvedName, pwp->pw_name, sizeof(resolvedName));
+					resolvedUid = pwp->pw_uid;
+					resolvedGid = pwp->pw_gid;
+					break;
+				}
+			}
+		}
+		endutxent();
+	}
+
+	/* 4. Check /dev/console owner if non-root, otherwise fall back to current uid */
+	if (resolvedName[0] == '\0') {
+		struct stat conSt;
+		if (stat("/dev/console", &conSt) == 0 && conSt.st_uid != 0) {
+			resolvedUid = conSt.st_uid;
+		}
+		struct passwd pw, *pwp = NULL;
+		char pwbuf[1024];
+		if (getpwuid_r(resolvedUid, &pw, pwbuf, sizeof(pwbuf), &pwp) == 0 && pwp != NULL) {
+			strlcpy(resolvedName, pwp->pw_name, sizeof(resolvedName));
+			resolvedUid = pwp->pw_uid;
+			resolvedGid = pwp->pw_gid;
+		} else {
+			const char *envUser = getenv("USER");
+			if (envUser != NULL && envUser[0] != '\0') {
+				strlcpy(resolvedName, envUser, sizeof(resolvedName));
+			} else {
+				strlcpy(resolvedName, (resolvedUid == 0) ? "root" : "loginwindow", sizeof(resolvedName));
+			}
+		}
+	}
+
+	if (uid != NULL) *uid = resolvedUid;
+	if (gid != NULL) *gid = resolvedGid;
+	CFStringRef name = CFStringCreateWithCString(NULL, resolvedName, kCFStringEncodingUTF8);
+	errorSet((name != NULL) ? kSCStatusOK : kSCStatusFailed);
+	return name;
 }

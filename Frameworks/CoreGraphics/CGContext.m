@@ -13,7 +13,22 @@ THE SOFTWARE IS PROVIDED "AS IS",WITHOUT WARRANTY OF ANY KIND,EXPRESS OR IMPLIED
 #import <Onyx2D/O2ColorSpace.h>
 #import <Onyx2D/O2MutablePath.h>
 #import "CGConversions.h"
+#import <Foundation/NSArray.h>
+#import <Foundation/NSValue.h>
+#include <objc/runtime.h>
 #include <stdlib.h>
+
+static char kCGFontSmoothingStackKey;
+
+static NSMutableArray *Z2FontSmoothingStack(CGContextRef context, bool create) {
+   if (context == NULL) return nil;
+   NSMutableArray *stack = (NSMutableArray *)objc_getAssociatedObject((id)context, &kCGFontSmoothingStackKey);
+   if (stack == nil && create) {
+      stack = [NSMutableArray arrayWithObject:[NSNumber numberWithInt:16]];
+      objc_setAssociatedObject((id)context, &kCGFontSmoothingStackKey, stack, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   return stack;
+}
 
 /* Apple: CGContext.h uses CGFloat (double on LP64) for every geometry and
    color-component argument; Onyx2D's O2Float is float.  Scalar arguments
@@ -144,10 +159,18 @@ CGPathRef CGContextCopyPath(CGContextRef context)
 }
 
 void CGContextSaveGState(CGContextRef context){
+   NSMutableArray *stack = Z2FontSmoothingStack(context, false);
+   if (stack != nil && [stack count] > 0) {
+      [stack addObject:[stack lastObject]];
+   }
    O2ContextSaveGState(context);
 }
 
 void CGContextRestoreGState(CGContextRef context){
+   NSMutableArray *stack = Z2FontSmoothingStack(context, false);
+   if (stack != nil && [stack count] > 1) {
+      [stack removeLastObject];
+   }
    O2ContextRestoreGState(context);
 }
 
@@ -490,6 +513,17 @@ void CGContextShowGlyphsAtPoint(CGContextRef context,CGFloat x,CGFloat y,const C
    O2ContextShowGlyphsAtPoint(context,x,y,glyphs,count);
 }
 
+void CGContextShowGlyphsAtPositions(CGContextRef context,const CGGlyph *glyphs,const CGPoint *Lpositions,size_t count) {
+   if (context == NULL || glyphs == NULL || Lpositions == NULL || count == 0)
+      return;
+   CGAffineTransform tm = CGContextGetTextMatrix(context);
+   for (size_t i = 0; i < count; i++) {
+      CGFloat ux = tm.a * Lpositions[i].x + tm.c * Lpositions[i].y + tm.tx;
+      CGFloat uy = tm.b * Lpositions[i].x + tm.d * Lpositions[i].y + tm.ty;
+      O2ContextShowGlyphsAtPoint(context, (O2Float)ux, (O2Float)uy, &glyphs[i], 1);
+   }
+}
+
 void CGContextShowGlyphsWithAdvances(CGContextRef context,const CGGlyph *glyphs,const CGSize *advances,size_t count) {
    O2ContextShowGlyphsWithAdvances(context,glyphs,advances,count);
 }
@@ -639,6 +673,21 @@ void CGContextSetAllowsFontSmoothing(CGContextRef context, bool yesOrNo) {
 
 bool CGContextGetAllowsFontSmoothing(CGContextRef context) {
     return O2ContextAllowsFontSmoothing(context) ? true : false;
+}
+
+void CGContextSetFontSmoothingStyle(CGContextRef context, int style) {
+    NSMutableArray *stack = Z2FontSmoothingStack(context, true);
+    if (stack != nil && [stack count] > 0) {
+        [stack replaceObjectAtIndex:[stack count] - 1 withObject:[NSNumber numberWithInt:style]];
+    }
+}
+
+int CGContextGetFontSmoothingStyle(CGContextRef context) {
+    NSMutableArray *stack = Z2FontSmoothingStack(context, false);
+    if (stack != nil && [stack count] > 0) {
+        return [[stack lastObject] intValue];
+    }
+    return 16;
 }
 
 void CGContextSetAllowsFontSubpixelPositioning(CGContextRef context, bool yesOrNo) {

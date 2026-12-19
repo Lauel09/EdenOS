@@ -22,3 +22,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (BOOL)removePortForName:(NSString *)name;
 
 @end
+
+@interface NSMachBootstrapServer : NSPortNameServer
+
++ (id)sharedInstance;
+
+- (NSPort *)portForName:(NSString *)name;
+- (NSPort *)portForName:(NSString *)name host:(NSString *)host;
+- (BOOL)registerPort:(NSPort *)port name:(NSString *)name;
+- (NSPort *)servicePortWithName:(NSString *)name;
+
+@end

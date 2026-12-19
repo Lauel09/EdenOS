@@ -11,13 +11,15 @@ SUBDIR =
 MK_WERROR = no
 MK_INSTALLLIB = no
 
-SRCS = WKTypes.m WKLiteHTMLContainer.mm WKLiteHTMLDocument.mm WKJSBridge.m WKWebView.m
+SRCS = WKTypes.m WKLiteHTMLContainer.mm WKLiteHTMLDocument.mm WKJSBridge.m WKWebView.m \
+	WKContentRuleListStore.m WebPreferences.m WebView.m
 HEADERS = \
 	WebKit.h \
 	WKFoundation.h \
 	WKError.h \
 	WKBackForwardList.h \
 	WKBackForwardListItem.h \
+	WKContentRuleListStore.h \
 	WKContentWorld.h \
 	WKFrameInfo.h \
 	WKHTTPCookieStore.h \
@@ -37,7 +39,9 @@ HEADERS = \
 	WKWebView.h \
 	WKWebViewConfiguration.h \
 	WKWebpagePreferences.h \
-	WKWebsiteDataStore.h
+	WKWebsiteDataStore.h \
+	WebPreferences.h \
+	WebView.h
 RESOURCES_FILES = Info.plist
 
 .if "${MACHINE_ARCH}" == "x86_64" || "${MACHINE_ARCH}" == "amd64" || "${TARGET_ARCH}" == "x86_64" || "${TARGET_ARCH}" == "amd64"

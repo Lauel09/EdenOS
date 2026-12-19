@@ -6,6 +6,7 @@
 #import <WebKit/WKError.h>
 #import <WebKit/WKBackForwardList.h>
 #import <WebKit/WKBackForwardListItem.h>
+#import <WebKit/WKContentRuleListStore.h>
 #import <WebKit/WKContentWorld.h>
 #import <WebKit/WKFrameInfo.h>
 #import <WebKit/WKHTTPCookieStore.h>
@@ -26,5 +27,7 @@
 #import <WebKit/WKWebViewConfiguration.h>
 #import <WebKit/WKWebpagePreferences.h>
 #import <WebKit/WKWebsiteDataStore.h>
+#import <WebKit/WebPreferences.h>
+#import <WebKit/WebView.h>
 
 #endif /* WebKit_h */

@@ -1,9 +1,33 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 #include "CoreServices.h"
-#include <stdint.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <libgen.h>
+#include <limits.h>
+#include <pthread.h>
 #include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+_Static_assert(sizeof(FSRef) == 80, "FSRef must be 80 bytes");
+_Static_assert(sizeof(FSCatalogInfo) == 148, "FSCatalogInfo must be 148 bytes");
+_Static_assert(offsetof(FSCatalogInfo, createDate) == 16, "createDate offset mismatch");
+_Static_assert(offsetof(FSCatalogInfo, dataLogicalSize) == 108, "dataLogicalSize offset mismatch");
+_Static_assert(sizeof(HFSUniStr255) == 512, "HFSUniStr255 must be 512 bytes");
 
 double CoreServicesVersionNumber = 1226.0;
 char CoreServicesVersionString[] = "@(#)PROGRAM:CoreServices  PROJECT:CoreServices-1226\n";
+
+/* LaunchServices UTType constants */
+const CFStringRef kUTTypeApplication = CFSTR("com.apple.application");
+const CFStringRef kUTTypeBundle      = CFSTR("com.apple.bundle");
 
 /* US-QWERTY virtual keycode -> ASCII translation for UCKeyTranslate (CarbonCore). */
 static const uint8_t s_vk_lower[128] = {
@@ -77,3 +101,456 @@ int32_t UCKeyTranslate(const void *keyLayoutPtr,
     return 0;
 }
 
+/* =========================================================================
+ * UTCUtils: UCConvertSecondsToCFAbsoluteTime
+ * Converts Mac HFS local seconds (epoch 1904-01-01 00:00:00 local) to
+ * CFAbsoluteTime (seconds since 2001-01-01 00:00:00 UTC).
+ * 1904-01-01 to 2001-01-01 = 35430 days = 3061152000.0 seconds.
+ * ========================================================================= */
+OSStatus UCConvertSecondsToCFAbsoluteTime(UInt32 seconds, CFAbsoluteTime *outAbsoluteTime)
+{
+    if (outAbsoluteTime == NULL) {
+        return -50; /* paramErr */
+    }
+    static const double kMacEpochToCFAbsolute = 3061152000.0;
+    double approx = (double)seconds - kMacEpochToCFAbsolute;
+    double tzOff = 0.0;
+    CFTimeZoneRef tz = CFTimeZoneCopyDefault();
+    if (tz != NULL) {
+        tzOff = CFTimeZoneGetSecondsFromGMT(tz, approx);
+        CFRelease(tz);
+    }
+    *outAbsoluteTime = approx - tzOff;
+    return 0; /* noErr */
+}
+
+/* =========================================================================
+ * CarbonCore File Manager: FSRef intern table + FSPathMakeRefWithOptions +
+ * FSGetCatalogInfo + FSCopyObjectSync
+ * ========================================================================= */
+#define EDEN_FSREF_MAGIC 0x45444652U /* 'EDFR' */
+#define EDEN_FSREF_FLAG_NOFOLLOW 0x01U
+
+typedef struct {
+    uint32_t magic;
+    uint32_t slot;
+    uint64_t ino;
+    uint32_t dev;
+    uint32_t flags;
+    char     inline_path[56];
+} eden_fsref_t;
+
+_Static_assert(sizeof(eden_fsref_t) == 80, "eden_fsref_t must fit exactly in FSRef");
+
+static pthread_mutex_t s_fsref_lock = PTHREAD_MUTEX_INITIALIZER;
+static char **s_fsref_paths = NULL;
+static uint32_t s_fsref_count = 0;
+static uint32_t s_fsref_cap = 0;
+
+static uint32_t fsref_intern_path(const char *path)
+{
+    pthread_mutex_lock(&s_fsref_lock);
+    for (uint32_t i = 0; i < s_fsref_count; i++) {
+        if (s_fsref_paths[i] != NULL && strcmp(s_fsref_paths[i], path) == 0) {
+            pthread_mutex_unlock(&s_fsref_lock);
+            return i + 1; /* 1-based slot */
+        }
+    }
+    if (s_fsref_count >= s_fsref_cap) {
+        uint32_t newCap = s_fsref_cap ? s_fsref_cap * 2 : 64;
+        char **grown = (char **)realloc(s_fsref_paths, (size_t)newCap * sizeof(char *));
+        if (grown == NULL) {
+            pthread_mutex_unlock(&s_fsref_lock);
+            return 0;
+        }
+        s_fsref_paths = grown;
+        s_fsref_cap = newCap;
+    }
+    char *dup = strdup(path);
+    if (dup == NULL) {
+        pthread_mutex_unlock(&s_fsref_lock);
+        return 0;
+    }
+    uint32_t idx = s_fsref_count++;
+    s_fsref_paths[idx] = dup;
+    pthread_mutex_unlock(&s_fsref_lock);
+    return idx + 1;
+}
+
+static int fsref_extract_path(const FSRef *ref, char *outBuf, size_t outLen, uint32_t *outFlags)
+{
+    if (ref == NULL || outBuf == NULL || outLen == 0) {
+        return -50;
+    }
+    eden_fsref_t internal;
+    memcpy(&internal, ref->hidden, sizeof(internal));
+    if (internal.magic != EDEN_FSREF_MAGIC) {
+        return -43; /* fnfErr */
+    }
+    if (outFlags != NULL) {
+        *outFlags = internal.flags;
+    }
+    if (internal.slot > 0) {
+        pthread_mutex_lock(&s_fsref_lock);
+        if (internal.slot <= s_fsref_count && s_fsref_paths[internal.slot - 1] != NULL) {
+            strlcpy(outBuf, s_fsref_paths[internal.slot - 1], outLen);
+            pthread_mutex_unlock(&s_fsref_lock);
+            return 0;
+        }
+        pthread_mutex_unlock(&s_fsref_lock);
+    }
+    if (internal.inline_path[0] != '\0') {
+        strlcpy(outBuf, internal.inline_path, outLen);
+        return 0;
+    }
+    return -43;
+}
+
+static OSStatus errno_to_osstatus(int e)
+{
+    switch (e) {
+    case 0:       return 0;
+    case ENOENT:
+    case ENOTDIR: return -43; /* fnfErr */
+    case EACCES:
+    case EPERM:   return -54; /* permErr */
+    case EEXIST:  return -48; /* dupFNErr */
+    case EINVAL:  return -50; /* paramErr */
+    case ENOSPC:  return -34; /* dskFulErr */
+    default:      return -36; /* ioErr */
+    }
+}
+
+static UTCDateTime unix_time_to_utcdatetime(time_t sec)
+{
+    /* Mac HFS epoch is 1904-01-01; Unix epoch is 1970-01-01 (+2082844800s). */
+    UTCDateTime dt;
+    memset(&dt, 0, sizeof(dt));
+    int64_t macSec = (int64_t)sec + 2082844800LL;
+    if (macSec < 0) macSec = 0;
+    dt.highSeconds = (UInt16)((uint64_t)macSec >> 32);
+    dt.lowSeconds  = (UInt32)((uint64_t)macSec & 0xFFFFFFFFULL);
+    dt.fraction    = 0;
+    return dt;
+}
+
+OSStatus FSPathMakeRefWithOptions(const UInt8 *path, OptionBits options, FSRef *ref, Boolean *isDirectory)
+{
+    if (path == NULL || path[0] == '\0' || ref == NULL) {
+        return -50; /* paramErr */
+    }
+    const char *cpath = (const char *)path;
+    int noFollow = (options & kFSPathMakeRefDoNotFollowLeafSymlink) != 0;
+    struct stat st;
+    if ((noFollow ? lstat(cpath, &st) : stat(cpath, &st)) != 0) {
+        return errno_to_osstatus(errno);
+    }
+
+    char canonical[PATH_MAX];
+    if (!noFollow) {
+        if (realpath(cpath, canonical) == NULL) {
+            strlcpy(canonical, cpath, sizeof(canonical));
+        }
+    } else {
+        /* Canonicalize parent directory while preserving leaf symlink name. */
+        char tmpDir[PATH_MAX];
+        char tmpBase[PATH_MAX];
+        strlcpy(tmpDir, cpath, sizeof(tmpDir));
+        strlcpy(tmpBase, cpath, sizeof(tmpBase));
+        const char *dir = dirname(tmpDir);
+        const char *base = basename(tmpBase);
+        char realParent[PATH_MAX];
+        if (dir != NULL && realpath(dir, realParent) != NULL && base != NULL && strcmp(base, "/") != 0) {
+            if (strcmp(realParent, "/") == 0) {
+                snprintf(canonical, sizeof(canonical), "/%s", base);
+            } else {
+                snprintf(canonical, sizeof(canonical), "%s/%s", realParent, base);
+            }
+        } else {
+            strlcpy(canonical, cpath, sizeof(canonical));
+        }
+    }
+
+    eden_fsref_t internal;
+    memset(&internal, 0, sizeof(internal));
+    internal.magic = EDEN_FSREF_MAGIC;
+    internal.slot  = fsref_intern_path(canonical);
+    internal.ino   = (uint64_t)st.st_ino;
+    internal.dev   = (uint32_t)st.st_dev;
+    internal.flags = noFollow ? EDEN_FSREF_FLAG_NOFOLLOW : 0;
+    if (strlen(canonical) < sizeof(internal.inline_path)) {
+        strlcpy(internal.inline_path, canonical, sizeof(internal.inline_path));
+    }
+    memcpy(ref->hidden, &internal, sizeof(internal));
+
+    if (isDirectory != NULL) {
+        *isDirectory = S_ISDIR(st.st_mode) ? 1 : 0;
+    }
+    return 0;
+}
+
+OSErr FSGetCatalogInfo(const FSRef *ref,
+                       FSCatalogInfoBitmap whichInfo,
+                       FSCatalogInfo *catalogInfo,
+                       HFSUniStr255 *outName,
+                       void *fsSpec,
+                       FSRef *parentRef)
+{
+    (void)fsSpec;
+    if (ref == NULL) {
+        return -50;
+    }
+    char path[PATH_MAX];
+    uint32_t flags = 0;
+    int rc = fsref_extract_path(ref, path, sizeof(path), &flags);
+    if (rc != 0) {
+        return (OSErr)rc;
+    }
+
+    struct stat st;
+    int noFollow = (flags & EDEN_FSREF_FLAG_NOFOLLOW) != 0;
+    if ((noFollow ? lstat(path, &st) : stat(path, &st)) != 0) {
+        return (OSErr)errno_to_osstatus(errno);
+    }
+
+    char parentBuf[PATH_MAX];
+    strlcpy(parentBuf, path, sizeof(parentBuf));
+    const char *parentPath = dirname(parentBuf);
+
+    if (catalogInfo != NULL) {
+        memset(catalogInfo, 0, sizeof(*catalogInfo));
+        if (whichInfo & kFSCatInfoNodeFlags) {
+            UInt16 nf = 0;
+            if (S_ISDIR(st.st_mode)) nf |= kFSNodeIsDirectoryMask;
+            if (st.st_flags & UF_IMMUTABLE) nf |= kFSNodeLockedMask;
+            catalogInfo->nodeFlags = nf;
+        }
+        if (whichInfo & kFSCatInfoVolume) {
+            catalogInfo->volume = (FSVolumeRefNum)-100;
+        }
+        if (whichInfo & kFSCatInfoNodeID) {
+            catalogInfo->nodeID = (UInt32)st.st_ino;
+        }
+        if (whichInfo & kFSCatInfoParentDirID) {
+            struct stat pst;
+            if (parentPath != NULL && stat(parentPath, &pst) == 0) {
+                catalogInfo->parentDirID = (UInt32)pst.st_ino;
+            }
+        }
+        if (whichInfo & kFSCatInfoCreateDate) {
+            catalogInfo->createDate = unix_time_to_utcdatetime(st.st_birthtimespec.tv_sec ? st.st_birthtimespec.tv_sec : st.st_mtime);
+        }
+        if (whichInfo & kFSCatInfoContentMod) {
+            catalogInfo->contentModDate = unix_time_to_utcdatetime(st.st_mtime);
+        }
+        if (whichInfo & kFSCatInfoAttrMod) {
+            catalogInfo->attributeModDate = unix_time_to_utcdatetime(st.st_ctime);
+        }
+        if (whichInfo & kFSCatInfoAccessDate) {
+            catalogInfo->accessDate = unix_time_to_utcdatetime(st.st_atime);
+        }
+        if (whichInfo & kFSCatInfoPermissions) {
+            FSPermissionInfo perm;
+            memset(&perm, 0, sizeof(perm));
+            perm.userID  = (UInt32)st.st_uid;
+            perm.groupID = (UInt32)st.st_gid;
+            perm.mode    = (UInt16)(st.st_mode & 0xFFFF);
+            memcpy(catalogInfo->permissions, &perm, sizeof(catalogInfo->permissions));
+        }
+        if (whichInfo & kFSCatInfoDataSizes) {
+            catalogInfo->dataLogicalSize  = S_ISDIR(st.st_mode) ? 0ULL : (UInt64)st.st_size;
+            catalogInfo->dataPhysicalSize = (UInt64)st.st_blocks * 512ULL;
+        }
+        if (whichInfo & kFSCatInfoValence) {
+            if (S_ISDIR(st.st_mode)) {
+                UInt32 count = 0;
+                DIR *d = opendir(path);
+                if (d != NULL) {
+                    struct dirent *de;
+                    while ((de = readdir(d)) != NULL) {
+                        if (strcmp(de->d_name, ".") != 0 && strcmp(de->d_name, "..") != 0) {
+                            count++;
+                        }
+                    }
+                    closedir(d);
+                }
+                catalogInfo->valence = count;
+            }
+        }
+    }
+
+    if (outName != NULL) {
+        memset(outName, 0, sizeof(*outName));
+        char baseBuf[PATH_MAX];
+        strlcpy(baseBuf, path, sizeof(baseBuf));
+        const char *base = basename(baseBuf);
+        if (base != NULL) {
+            CFStringRef cfName = CFStringCreateWithCString(kCFAllocatorDefault, base, kCFStringEncodingUTF8);
+            if (cfName != NULL) {
+                CFIndex len = CFStringGetLength(cfName);
+                if (len > 255) len = 255;
+                outName->length = (UInt16)len;
+                if (len > 0) {
+                    CFStringGetCharacters(cfName, CFRangeMake(0, len), outName->unicode);
+                }
+                CFRelease(cfName);
+            }
+        }
+    }
+
+    if (parentRef != NULL) {
+        if (parentPath != NULL) {
+            OSStatus ps = FSPathMakeRefWithOptions((const UInt8 *)parentPath, 0, parentRef, NULL);
+            if (ps != 0) {
+                return (OSErr)ps;
+            }
+        }
+    }
+
+    return 0;
+}
+
+static OSStatus copy_entry_recursive(const char *src, const char *dst, OptionBits options)
+{
+    struct stat st;
+    if (lstat(src, &st) != 0) {
+        return errno_to_osstatus(errno);
+    }
+
+    struct stat dstSt;
+    if (lstat(dst, &dstSt) == 0) {
+        if ((options & kFSFileOperationOverwrite) == 0) {
+            return -48; /* dupFNErr */
+        }
+        if (!S_ISDIR(dstSt.st_mode)) {
+            unlink(dst);
+        }
+    }
+
+    if (S_ISLNK(st.st_mode)) {
+        char linkTarget[PATH_MAX];
+        ssize_t n = readlink(src, linkTarget, sizeof(linkTarget) - 1);
+        if (n < 0) return errno_to_osstatus(errno);
+        linkTarget[n] = '\0';
+        if (symlink(linkTarget, dst) != 0) {
+            return errno_to_osstatus(errno);
+        }
+        return 0;
+    }
+
+    if (S_ISDIR(st.st_mode)) {
+        if (mkdir(dst, st.st_mode & 07777) != 0 && errno != EEXIST) {
+            return errno_to_osstatus(errno);
+        }
+        DIR *d = opendir(src);
+        if (d == NULL) {
+            return errno_to_osstatus(errno);
+        }
+        OSStatus status = 0;
+        struct dirent *de;
+        while ((de = readdir(d)) != NULL) {
+            if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) {
+                continue;
+            }
+            char childSrc[PATH_MAX];
+            char childDst[PATH_MAX];
+            snprintf(childSrc, sizeof(childSrc), "%s/%s", src, de->d_name);
+            snprintf(childDst, sizeof(childDst), "%s/%s", dst, de->d_name);
+            status = copy_entry_recursive(childSrc, childDst, options);
+            if (status != 0) {
+                break;
+            }
+        }
+        closedir(d);
+        (void)chmod(dst, st.st_mode & 07777);
+        return status;
+    }
+
+    if (S_ISREG(st.st_mode)) {
+        int inFd = open(src, O_RDONLY);
+        if (inFd < 0) return errno_to_osstatus(errno);
+        int outFd = open(dst, O_WRONLY | O_CREAT | O_TRUNC, st.st_mode & 07777);
+        if (outFd < 0) {
+            int e = errno;
+            close(inFd);
+            return errno_to_osstatus(e);
+        }
+        uint8_t buf[65536];
+        OSStatus status = 0;
+        for (;;) {
+            ssize_t r = read(inFd, buf, sizeof(buf));
+            if (r == 0) break;
+            if (r < 0) {
+                status = errno_to_osstatus(errno);
+                break;
+            }
+            ssize_t off = 0;
+            while (off < r) {
+                ssize_t w = write(outFd, buf + off, (size_t)(r - off));
+                if (w <= 0) {
+                    status = errno_to_osstatus(errno);
+                    break;
+                }
+                off += w;
+            }
+            if (status != 0) break;
+        }
+        (void)fchmod(outFd, st.st_mode & 07777);
+        close(inFd);
+        close(outFd);
+        return status;
+    }
+
+    return -50;
+}
+
+OSStatus FSCopyObjectSync(const FSRef *source,
+                          const FSRef *destDir,
+                          CFStringRef destName,
+                          FSRef *target,
+                          OptionBits options)
+{
+    if (source == NULL || destDir == NULL) {
+        return -50;
+    }
+    char srcPath[PATH_MAX];
+    char dstDirPath[PATH_MAX];
+    int rc = fsref_extract_path(source, srcPath, sizeof(srcPath), NULL);
+    if (rc != 0) return rc;
+    rc = fsref_extract_path(destDir, dstDirPath, sizeof(dstDirPath), NULL);
+    if (rc != 0) return rc;
+
+    struct stat dstDirSt;
+    if (stat(dstDirPath, &dstDirSt) != 0 || !S_ISDIR(dstDirSt.st_mode)) {
+        return -120; /* dirNFErr */
+    }
+
+    char nameBuf[NAME_MAX + 1];
+    if (destName != NULL) {
+        if (!CFStringGetCString(destName, nameBuf, sizeof(nameBuf), kCFStringEncodingUTF8) || nameBuf[0] == '\0') {
+            return -50;
+        }
+    } else {
+        char tmpSrc[PATH_MAX];
+        strlcpy(tmpSrc, srcPath, sizeof(tmpSrc));
+        const char *base = basename(tmpSrc);
+        if (base == NULL || base[0] == '\0') return -50;
+        strlcpy(nameBuf, base, sizeof(nameBuf));
+    }
+
+    char dstPath[PATH_MAX];
+    if (strcmp(dstDirPath, "/") == 0) {
+        snprintf(dstPath, sizeof(dstPath), "/%s", nameBuf);
+    } else {
+        snprintf(dstPath, sizeof(dstPath), "%s/%s", dstDirPath, nameBuf);
+    }
+
+    OSStatus st = copy_entry_recursive(srcPath, dstPath, options);
+    if (st != 0) {
+        return st;
+    }
+    if (target != NULL) {
+        (void)FSPathMakeRefWithOptions((const UInt8 *)dstPath, kFSPathMakeRefDoNotFollowLeafSymlink, target, NULL);
+    }
+    return 0;
+}

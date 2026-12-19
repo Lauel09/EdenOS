@@ -14,6 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSRaise.h>
 
 NSString * const NSConnectionReplyMode=@"NSConnectionReplyMode";
+NSString * const NSConnectionDidDieNotification=@"NSConnectionDidDieNotification";
 
 @implementation NSConnection
 

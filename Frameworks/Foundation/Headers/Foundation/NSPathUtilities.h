@@ -61,6 +61,7 @@ typedef NSUInteger NSSearchPathDomainMask;
 FOUNDATION_EXPORT NSArray *NSSearchPathForDirectoriesInDomains(NSSearchPathDirectory d, NSSearchPathDomainMask mask, BOOL expand);
 
 FOUNDATION_EXPORT NSString *NSHomeDirectory(void);
+FOUNDATION_EXPORT NSString *NSHomeDirectoryForUser(NSString *userName);
 
 FOUNDATION_EXPORT NSString *NSTemporaryDirectory(void);
 

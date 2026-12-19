@@ -17,6 +17,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <pwd.h>
+#include <unistd.h>
 
 
 /*  The rule of slash is to always use / for slash. All calls to platform API's must convert between
@@ -229,8 +231,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    if(i==1)
     homedir=NSHomeDirectory();
    else{
-    //NSString *user=[NSString stringWithCharacters:buffer+1 length:i-1];
-    homedir=nil; //NSHomeDirectoryForUser(user);
+    NSString *user=[NSString stringWithCharacters:buffer+1 length:i-1];
+    homedir=NSHomeDirectoryForUser(user);
    }
 
    if(homedir==nil)
@@ -495,6 +497,25 @@ NSString *NSHomeDirectory(void) {
    if (home != NULL && home[0] != '\0')
       return [NSString stringWithUTF8String:home];
    return [[NSPlatform currentPlatform] homeDirectory];
+}
+
+NSString *NSHomeDirectoryForUser(NSString *userName) {
+   struct passwd pw;
+   struct passwd *result = NULL;
+   char buf[4096];
+   if (userName == nil) {
+      if (getpwuid_r(getuid(), &pw, buf, sizeof(buf), &result) != 0 || result == NULL)
+         return nil;
+   } else {
+      const char *cname = [userName UTF8String];
+      if (cname == NULL || cname[0] == '\0')
+         return nil;
+      if (getpwnam_r(cname, &pw, buf, sizeof(buf), &result) != 0 || result == NULL)
+         return nil;
+   }
+   if (result->pw_dir == NULL || result->pw_dir[0] == '\0')
+      return nil;
+   return [NSString stringWithUTF8String:result->pw_dir];
 }
 
 NSString *NSTemporaryDirectory(void) {

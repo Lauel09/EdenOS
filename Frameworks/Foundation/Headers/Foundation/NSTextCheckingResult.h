@@ -26,6 +26,8 @@ enum {
     NSTextCheckingTypeReplacement = 1ULL << 8,
     NSTextCheckingTypeCorrection = 1ULL << 9,
     NSTextCheckingTypeRegularExpression = 1ULL << 10,
+    NSTextCheckingTypePhoneNumber = 1ULL << 11,
+    NSTextCheckingTypeTransitInformation = 1ULL << 12,
 };
 typedef uint64_t NSTextCheckingType;
 
@@ -55,6 +57,7 @@ typedef uint64_t NSTextCheckingTypes;
 + (NSTextCheckingResult *)quoteCheckingResultWithRange:(NSRange)range replacementString:(NSString *)replacement;
 + (NSTextCheckingResult *)replacementCheckingResultWithRange:(NSRange)range replacementString:(NSString *)replacement;
 + (NSTextCheckingResult *)spellCheckingResultWithRange:(NSRange)range;
++ (NSTextCheckingResult *)phoneNumberCheckingResultWithRange:(NSRange)range phoneNumber:(NSString *)phoneNumber;
 
 @property(readonly) NSUInteger numberOfRanges;
 - (NSRange)rangeAtIndex:(NSUInteger)idx;
@@ -64,6 +67,7 @@ typedef uint64_t NSTextCheckingTypes;
 @property(readonly) NSTimeInterval duration;
 @property(readonly) NSArray *grammarDetails;
 @property(readonly) NSOrthography *orthography;
+@property(readonly) NSString *phoneNumber;
 @property(readonly) NSRange range;
 @property(readonly) NSString *replacementString;
 @property(readonly) NSTextCheckingType resultType;

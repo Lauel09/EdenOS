@@ -1,6 +1,8 @@
 #import <Foundation/NSTextCheckingResult.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSDictionary.h>
+#import <Foundation/NSException.h>
+#import <Foundation/NSNumber.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -55,82 +57,90 @@
 }
 
 +(NSTextCheckingResult *)addressCheckingResultWithRange:(NSRange)range components:(NSDictionary *)components {
-    NSUnimplementedMethod();
-    return nil;
+   NSDictionary *props = components ? [NSDictionary dictionaryWithObject:components forKey:@"addressComponents"] : nil;
+   return [[[self alloc] initWithResultType:NSTextCheckingTypeAddress range:range properties:props] autorelease];
 }
 
 +(NSTextCheckingResult *)correctionCheckingResultWithRange:(NSRange)range replacementString:(NSString *)replacement {
-    NSUnimplementedMethod();
-    return nil;
+   NSDictionary *props = replacement ? [NSDictionary dictionaryWithObject:replacement forKey:@"replacementString"] : nil;
+   return [[[self alloc] initWithResultType:NSTextCheckingTypeCorrection range:range properties:props] autorelease];
 }
 
 +(NSTextCheckingResult *)dashCheckingResultWithRange:(NSRange)range replacementString:(NSString *)replacement {
-    NSUnimplementedMethod();
-    return nil;
+   NSDictionary *props = replacement ? [NSDictionary dictionaryWithObject:replacement forKey:@"replacementString"] : nil;
+   return [[[self alloc] initWithResultType:NSTextCheckingTypeDash range:range properties:props] autorelease];
 }
 
 +(NSTextCheckingResult *)dateCheckingResultWithRange:(NSRange)range date:(NSDate *)date {
-    NSUnimplementedMethod();
-    return nil;
+   NSDictionary *props = date ? [NSDictionary dictionaryWithObject:date forKey:@"date"] : nil;
+   return [[[self alloc] initWithResultType:NSTextCheckingTypeDate range:range properties:props] autorelease];
 }
 
 +(NSTextCheckingResult *)dateCheckingResultWithRange:(NSRange)range date:(NSDate *)date timeZone:(NSTimeZone *)timeZone duration:(NSTimeInterval)duration {
-    NSUnimplementedMethod();
-    return nil;
+   NSMutableDictionary *props = [NSMutableDictionary dictionary];
+   if (date) [props setObject:date forKey:@"date"];
+   if (timeZone) [props setObject:timeZone forKey:@"timeZone"];
+   [props setObject:[NSNumber numberWithDouble:duration] forKey:@"duration"];
+   return [[[self alloc] initWithResultType:NSTextCheckingTypeDate range:range properties:props] autorelease];
 }
 
 +(NSTextCheckingResult *)grammarCheckingResultWithRange:(NSRange)range details:(NSArray *)details {
-    NSUnimplementedMethod();
-    return nil;
+   NSDictionary *props = details ? [NSDictionary dictionaryWithObject:details forKey:@"grammarDetails"] : nil;
+   return [[[self alloc] initWithResultType:NSTextCheckingTypeGrammar range:range properties:props] autorelease];
 }
 
 +(NSTextCheckingResult *)linkCheckingResultWithRange:(NSRange)range URL:(NSURL *)url {
-    NSUnimplementedMethod();
-    return nil;
+   NSDictionary *props = url ? [NSDictionary dictionaryWithObject:url forKey:@"URL"] : nil;
+   return [[[self alloc] initWithResultType:NSTextCheckingTypeLink range:range properties:props] autorelease];
 }
 
 +(NSTextCheckingResult *)orthographyCheckingResultWithRange:(NSRange)range orthography:(NSOrthography *)orthography {
-    NSUnimplementedMethod();
-    return nil;
+   NSDictionary *props = orthography ? [NSDictionary dictionaryWithObject:orthography forKey:@"orthography"] : nil;
+   return [[[self alloc] initWithResultType:NSTextCheckingTypeOrthography range:range properties:props] autorelease];
 }
 
 +(NSTextCheckingResult *)quoteCheckingResultWithRange:(NSRange)range replacementString:(NSString *)replacement {
-    NSUnimplementedMethod();
-    return nil;
+   NSDictionary *props = replacement ? [NSDictionary dictionaryWithObject:replacement forKey:@"replacementString"] : nil;
+   return [[[self alloc] initWithResultType:NSTextCheckingTypeQuote range:range properties:props] autorelease];
 }
 
 +(NSTextCheckingResult *)replacementCheckingResultWithRange:(NSRange)range replacementString:(NSString *)replacement {
-    NSUnimplementedMethod();
-    return nil;
+   NSDictionary *props = replacement ? [NSDictionary dictionaryWithObject:replacement forKey:@"replacementString"] : nil;
+   return [[[self alloc] initWithResultType:NSTextCheckingTypeReplacement range:range properties:props] autorelease];
 }
 
 +(NSTextCheckingResult *)spellCheckingResultWithRange:(NSRange)range {
    return [[[self alloc] initWithResultType:NSTextCheckingTypeSpelling range:range properties:nil] autorelease];
 }
 
++(NSTextCheckingResult *)phoneNumberCheckingResultWithRange:(NSRange)range phoneNumber:(NSString *)phoneNumber {
+   NSDictionary *props = phoneNumber ? [NSDictionary dictionaryWithObject:phoneNumber forKey:@"phoneNumber"] : nil;
+   return [[[self alloc] initWithResultType:NSTextCheckingTypePhoneNumber range:range properties:props] autorelease];
+}
+
 -(NSDictionary *)addressComponents {
-    NSUnimplementedMethod();
-    return nil;
+   return [_properties objectForKey:@"addressComponents"];
 }
 
 -(NSDate *)date {
-    NSUnimplementedMethod();
-    return nil;
+   return [_properties objectForKey:@"date"];
 }
 
 -(NSTimeInterval)duration {
-    NSUnimplementedMethod();
-    return 0;
+   NSNumber *n = [_properties objectForKey:@"duration"];
+   return n ? [n doubleValue] : 0.0;
 }
 
 -(NSArray *)grammarDetails {
-    NSUnimplementedMethod();
-    return nil;
+   return [_properties objectForKey:@"grammarDetails"];
 }
 
 -(NSOrthography *)orthography {
-    NSUnimplementedMethod();
-    return nil;
+   return [_properties objectForKey:@"orthography"];
+}
+
+-(NSString *)phoneNumber {
+   return [_properties objectForKey:@"phoneNumber"];
 }
 
 -(NSRange)range {
@@ -138,8 +148,7 @@
 }
 
 -(NSString *)replacementString {
-    NSUnimplementedMethod();
-    return nil;
+   return [_properties objectForKey:@"replacementString"];
 }
 
 -(NSTextCheckingType)resultType {
@@ -147,13 +156,11 @@
 }
 
 -(NSTimeZone *)timeZone {
-    NSUnimplementedMethod();
-    return nil;
+   return [_properties objectForKey:@"timeZone"];
 }
 
 -(NSURL *)URL {
-    NSUnimplementedMethod();
-    return nil;
+   return [_properties objectForKey:@"URL"];
 }
 
 @end

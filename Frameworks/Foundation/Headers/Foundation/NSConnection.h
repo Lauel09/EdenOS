@@ -12,6 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @class NSPortNameServer, NSPort, NSRunLoop, NSDistantObject, NSMutableArray, NSMutableDictionary;
 
 FOUNDATION_EXPORT NSString *const NSConnectionReplyMode;
+FOUNDATION_EXPORT NSString *const NSConnectionDidDieNotification;
 
 @interface NSConnection : NSObject {
     NSPort *_receivePort;
