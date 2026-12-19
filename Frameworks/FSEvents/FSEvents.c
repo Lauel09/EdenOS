@@ -48,9 +48,12 @@ typedef struct fs_dir {
     char *path;
     int fd;
     int is_file;
+    uint64_t ino;
     CFMutableDictionaryRef snapshot;
     struct fs_dir *next;
 } fs_dir;
+
+#define FS_RENAME_TRACK_MAX 64
 
 struct __FSEventStream {
     CFAllocatorRef allocator;
@@ -65,12 +68,15 @@ struct __FSEventStream {
 
     int kq;
     dispatch_source_t kqSource;
+    dispatch_semaphore_t kqCancelSem;
     dispatch_queue_t queue;
     dispatch_queue_t privateQueue;
     CFRunLoopRef runloop;
     CFStringRef runloopMode;
 
     fs_dir *dirs;
+    uint64_t renamedInos[FS_RENAME_TRACK_MAX];
+    int renamedCount;
 
     pthread_mutex_t lock;
     pthread_mutex_t dlock;
@@ -92,6 +98,7 @@ next_event_id(void)
 }
 
 static void deliver(dispatch_queue_t q, void *ctx);
+static void queue_delivery(FSEventStreamRef s);
 
 /* ------------------------------------------------------------------ */
 /* directory tree                                                      */
@@ -172,7 +179,44 @@ dirs_contains(FSEventStreamRef s, fs_dir *target)
 }
 
 static void remove_dir_tree(FSEventStreamRef s, const char *path);
-static void add_dir(FSEventStreamRef s, const char *path);
+static void add_dir(FSEventStreamRef s, const char *path, int emit_existing);
+
+static void
+normalize_path(const char *in, char *out, size_t sz)
+{
+    size_t len = strlen(in);
+    while (len > 1 && in[len - 1] == '/')
+        len--;
+    if (len >= sz)
+        len = sz - 1;
+    memcpy(out, in, len);
+    out[len] = '\0';
+}
+
+static void
+record_renamed_ino(FSEventStreamRef s, uint64_t ino)
+{
+    if (ino == 0)
+        return;
+    for (int i = 0; i < s->renamedCount; i++) {
+        if (s->renamedInos[i] == ino)
+            return;
+    }
+    if (s->renamedCount < FS_RENAME_TRACK_MAX)
+        s->renamedInos[s->renamedCount++] = ino;
+}
+
+static int
+is_renamed_ino(FSEventStreamRef s, uint64_t ino)
+{
+    if (ino == 0)
+        return 0;
+    for (int i = 0; i < s->renamedCount; i++) {
+        if (s->renamedInos[i] == ino)
+            return 1;
+    }
+    return 0;
+}
 
 static uint32_t
 type_flags(uint32_t mode)
@@ -189,10 +233,35 @@ type_flags(uint32_t mode)
 static void
 pending_add(FSEventStreamRef s, const char *path, uint32_t flags);
 
+static int
+snap_has_ino(CFDictionaryRef snap, uint64_t ino)
+{
+    if (!snap || ino == 0)
+        return 0;
+    CFIndex n = CFDictionaryGetCount(snap);
+    if (n <= 0)
+        return 0;
+    const void **vals = malloc(sizeof(void *) * (size_t)n);
+    if (!vals)
+        return 0;
+    CFDictionaryGetKeysAndValues(snap, NULL, vals);
+    int found = 0;
+    for (CFIndex i = 0; i < n; i++) {
+        const fs_entry_info *e = (const fs_entry_info *)(const void *)CFDataGetBytePtr(vals[i]);
+        if (e && e->ino == ino) {
+            found = 1;
+            break;
+        }
+    }
+    free(vals);
+    return found;
+}
+
 static void
 scan_dir(FSEventStreamRef s, fs_dir *d)
 {
     CFMutableDictionaryRef snap = snapshot_dir(d->path);
+    const char *sep = (strcmp(d->path, "/") == 0) ? "" : "/";
 
     if (d->snapshot && (s->flags & kFSEventStreamCreateFlagFileEvents)) {
         CFIndex i, n = CFDictionaryGetCount(d->snapshot);
@@ -208,14 +277,25 @@ scan_dir(FSEventStreamRef s, fs_dir *d)
             char nbuf[PATH_MAX];
             if (!CFStringGetFileSystemRepresentation(name, nbuf, sizeof(nbuf)))
                 continue;
-            if (snprintf(full, sizeof(full), "%s/%s", d->path, nbuf) >= (int)sizeof(full))
+            if (snprintf(full, sizeof(full), "%s%s%s", d->path, sep, nbuf) >= (int)sizeof(full))
                 continue;
             if (!cur) {
-                pending_add(s, full,
-                    kFSEventStreamEventFlagItemRemoved | type_flags(old->mode));
+                int renamed = is_renamed_ino(s, old->ino) || snap_has_ino(snap, old->ino);
+                if (renamed) {
+                    record_renamed_ino(s, old->ino);
+                    pending_add(s, full,
+                        kFSEventStreamEventFlagItemRenamed | type_flags(old->mode));
+                } else {
+                    pending_add(s, full,
+                        kFSEventStreamEventFlagItemRemoved | type_flags(old->mode));
+                }
+                remove_dir_tree(s, full);
             } else if (cur->ino != old->ino) {
                 pending_add(s, full,
-                    kFSEventStreamEventFlagItemRenamed | type_flags(old->mode));
+                    kFSEventStreamEventFlagItemRenamed | type_flags(cur->mode));
+                remove_dir_tree(s, full);
+                if (!path_is_excluded(s, full))
+                    add_dir(s, full, 0);
             } else if (cur->mode != old->mode || (cur->mtime != old->mtime &&
                 S_ISDIR(cur->mode))) {
                 pending_add(s, full,
@@ -241,23 +321,12 @@ scan_dir(FSEventStreamRef s, fs_dir *d)
             char nbuf[PATH_MAX];
             if (!CFStringGetFileSystemRepresentation(name, nbuf, sizeof(nbuf)))
                 continue;
-            if (snprintf(full, sizeof(full), "%s/%s", d->path, nbuf) >= (int)sizeof(full))
+            if (snprintf(full, sizeof(full), "%s%s%s", d->path, sep, nbuf) >= (int)sizeof(full))
                 continue;
-            /* Same inode under a new name: a rename, not a creation. */
+            /* Same inode under a new name (same-dir or cross-dir): rename, not create. */
             uint32_t flag = kFSEventStreamEventFlagItemCreated;
-            CFIndex j, on = CFDictionaryGetCount(d->snapshot);
-            const void **okeys = malloc(sizeof(void *) * (size_t)(on ? on : 1));
-            const void **ovals = malloc(sizeof(void *) * (size_t)(on ? on : 1));
-            CFDictionaryGetKeysAndValues(d->snapshot, okeys, ovals);
-            for (j = 0; j < on; j++) {
-                const fs_entry_info *old = (const fs_entry_info *)(const void *)CFDataGetBytePtr(ovals[j]);
-                if (old->ino == cur->ino) {
-                    flag = kFSEventStreamEventFlagItemRenamed;
-                    break;
-                }
-            }
-            free(okeys);
-            free(ovals);
+            if (is_renamed_ino(s, cur->ino) || snap_has_ino(d->snapshot, cur->ino))
+                flag = kFSEventStreamEventFlagItemRenamed;
             pending_add(s, full, flag | type_flags(cur->mode));
         }
         free(keys);
@@ -270,7 +339,8 @@ scan_dir(FSEventStreamRef s, fs_dir *d)
         CFRelease(d->snapshot);
     d->snapshot = snap;
 
-    /* Watch new subdirectories, forget vanished ones. */
+    /* Watch new subdirectories and files, emitting events for any children
+     * already created inside newly discovered subdirectories. */
     CFIndex i, n = CFDictionaryGetCount(snap);
     const void **keys = malloc(sizeof(void *) * (size_t)(n ? n : 1));
     const void **vals = malloc(sizeof(void *) * (size_t)(n ? n : 1));
@@ -280,12 +350,12 @@ scan_dir(FSEventStreamRef s, fs_dir *d)
         (void)vals;
         if (!CFStringGetFileSystemRepresentation(keys[i], nbuf, sizeof(nbuf)))
             continue;
-        if (snprintf(full, sizeof(full), "%s/%s", d->path, nbuf) >= (int)sizeof(full))
+        if (snprintf(full, sizeof(full), "%s%s%s", d->path, sep, nbuf) >= (int)sizeof(full))
             continue;
         if (path_is_excluded(s, full))
             continue;
         if (!find_dir(s, full))
-            add_dir(s, full);
+            add_dir(s, full, 1);
     }
     free(keys);
     free(vals);
@@ -295,8 +365,11 @@ scan_dir(FSEventStreamRef s, fs_dir *d)
  * exist because a directory's kqueue notes do not fire when a file's contents
  * change in place. */
 static void
-add_dir(FSEventStreamRef s, const char *path)
+add_dir(FSEventStreamRef s, const char *raw_path, int emit_existing)
 {
+    char path[PATH_MAX];
+    normalize_path(raw_path, path, sizeof(path));
+
     struct stat st;
     if (lstat(path, &st) != 0)
         return;
@@ -304,7 +377,18 @@ add_dir(FSEventStreamRef s, const char *path)
     if (is_file && !S_ISREG(st.st_mode))
         return;
 
-    int fd = is_file ? open(path, O_RDONLY | O_CLOEXEC) : open(path, FS_OPEN_FLAGS);
+    int fd = -1;
+    if (is_file) {
+#if defined(O_EVTONOTE)
+        fd = open(path, O_EVTONOTE | O_CLOEXEC);
+#endif
+        if (fd < 0)
+            fd = open(path, O_RDONLY | O_CLOEXEC);
+    } else {
+        fd = open(path, FS_OPEN_FLAGS);
+        if (fd < 0)
+            fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    }
     if (fd < 0)
         return;
 
@@ -316,6 +400,7 @@ add_dir(FSEventStreamRef s, const char *path)
     d->path = strdup(path);
     d->fd = fd;
     d->is_file = is_file;
+    d->ino = (uint64_t)st.st_ino;
 
     struct kevent kev;
     EV_SET(&kev, (uintptr_t)fd, EVFILT_VNODE, EV_ADD | EV_CLEAR, FS_KQ_FLAGS,
@@ -339,17 +424,31 @@ add_dir(FSEventStreamRef s, const char *path)
     DIR *dir = opendir(path);
     if (!dir)
         return;
+    const char *sep = (strcmp(path, "/") == 0) ? "" : "/";
     struct dirent *de;
     while ((de = readdir(dir)) != NULL) {
         if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
             continue;
         char full[PATH_MAX];
-        if (snprintf(full, sizeof(full), "%s/%s", path, de->d_name) >= (int)sizeof(full))
+        if (snprintf(full, sizeof(full), "%s%s%s", path, sep, de->d_name) >= (int)sizeof(full))
             continue;
         if (path_is_excluded(s, full))
             continue;
+        if (emit_existing) {
+            struct stat cst;
+            if (lstat(full, &cst) == 0) {
+                if (s->flags & kFSEventStreamCreateFlagFileEvents) {
+                    uint32_t fl = is_renamed_ino(s, (uint64_t)cst.st_ino)
+                        ? kFSEventStreamEventFlagItemRenamed
+                        : kFSEventStreamEventFlagItemCreated;
+                    pending_add(s, full, fl | type_flags((uint32_t)cst.st_mode));
+                } else {
+                    pending_add(s, path, kFSEventStreamEventFlagNone);
+                }
+            }
+        }
         if (!find_dir(s, full))
-            add_dir(s, full);
+            add_dir(s, full, emit_existing);
     }
     closedir(dir);
 }
@@ -421,11 +520,16 @@ pending_add(FSEventStreamRef s, const char *path, uint32_t flags)
     if (!schedule)
         return;
 
+    if ((s->flags & kFSEventStreamCreateFlagNoDefer) || s->latency <= 0.0) {
+        queue_delivery(s);
+        return;
+    }
+
     FSEventStreamRetain(s);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
         (int64_t)(s->latency * NSEC_PER_SEC)),
         s->privateQueue, ^{
-        deliver(s->queue ? s->queue : s->privateQueue, s);
+        queue_delivery(s);
         FSEventStreamRelease(s);
     });
 }
@@ -545,21 +649,28 @@ drain_kqueue(FSEventStreamRef s)
     struct kevent events[64];
 
     pthread_mutex_lock(&s->dlock);
+    s->renamedCount = 0;
     while (s->kq >= 0) {
         struct timespec zero = { 0, 0 };
         int n = kevent(s->kq, NULL, 0, events, 64, &zero);
         if (n <= 0)
             break;
+        /* Pre-scan NOTE_RENAME so parent scan_dir sees renamed inodes first. */
+        for (int i = 0; i < n; i++) {
+            fs_dir *d = events[i].udata;
+            if (d && dirs_contains(s, d) && (events[i].fflags & NOTE_RENAME))
+                record_renamed_ino(s, d->ino);
+        }
         for (int i = 0; i < n; i++) {
             fs_dir *d = events[i].udata;
             if (!d || !dirs_contains(s, d))
                 continue;
             if (d->is_file) {
                 uint32_t fl = kFSEventStreamEventFlagItemIsFile;
-                if (events[i].fflags & NOTE_DELETE)
-                    fl |= kFSEventStreamEventFlagItemRemoved;
                 if (events[i].fflags & NOTE_RENAME)
                     fl |= kFSEventStreamEventFlagItemRenamed;
+                else if (events[i].fflags & NOTE_DELETE)
+                    fl |= kFSEventStreamEventFlagItemRemoved;
                 if (events[i].fflags & (NOTE_WRITE | NOTE_EXTEND))
                     fl |= kFSEventStreamEventFlagItemModified;
                 if (events[i].fflags & (NOTE_ATTRIB | NOTE_LINK))
@@ -573,7 +684,7 @@ drain_kqueue(FSEventStreamRef s)
                     slash = strrchr(parent, '/');
                     if (slash)
                         *slash = '\0';
-                    pending_add(s, parent, kFSEventStreamEventFlagNone);
+                    pending_add(s, parent[0] ? parent : "/", kFSEventStreamEventFlagNone);
                 }
                 if (events[i].fflags & (NOTE_DELETE | NOTE_RENAME))
                     remove_dir_tree(s, d->path);
@@ -583,12 +694,14 @@ drain_kqueue(FSEventStreamRef s)
                 int isroot = 0;
                 CFIndex j, np = CFArrayGetCount(s->paths);
                 for (j = 0; j < np; j++) {
-                    char buf[PATH_MAX];
+                    char raw[PATH_MAX], buf[PATH_MAX];
                     CFStringRef str = CFArrayGetValueAtIndex(s->paths, j);
-                    if (CFStringGetFileSystemRepresentation(str, buf, sizeof(buf)) &&
-                        strcmp(buf, d->path) == 0) {
-                        isroot = 1;
-                        break;
+                    if (CFStringGetFileSystemRepresentation(str, raw, sizeof(raw))) {
+                        normalize_path(raw, buf, sizeof(buf));
+                        if (strcmp(buf, d->path) == 0) {
+                            isroot = 1;
+                            break;
+                        }
                     }
                 }
                 if (isroot && (s->flags & kFSEventStreamCreateFlagWatchRoot))
@@ -811,7 +924,7 @@ FSEventStreamStart(FSEventStreamRef s)
             continue;
         if (path_is_excluded(s, buf))
             continue;
-        add_dir(s, buf);
+        add_dir(s, buf, 0);
     }
     int have_dirs = s->dirs != NULL;
     if (!have_dirs) {
@@ -822,9 +935,14 @@ FSEventStreamStart(FSEventStreamRef s)
     if (!have_dirs)
         return false;
 
+    s->kqCancelSem = dispatch_semaphore_create(0);
     s->kqSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ,
         (uintptr_t)s->kq, 0, s->privateQueue);
     if (!s->kqSource) {
+        if (s->kqCancelSem) {
+            dispatch_release(s->kqCancelSem);
+            s->kqCancelSem = NULL;
+        }
         pthread_mutex_lock(&s->dlock);
         free_dirs(s);
         close(s->kq);
@@ -832,9 +950,20 @@ FSEventStreamStart(FSEventStreamRef s)
         pthread_mutex_unlock(&s->dlock);
         return false;
     }
+    int kq_fd = s->kq;
+    dispatch_semaphore_t cancel_sem = s->kqCancelSem;
+    if (cancel_sem)
+        dispatch_retain(cancel_sem);
     FSEventStreamRetain(s);
     dispatch_source_set_event_handler(s->kqSource, ^{ drain_kqueue(s); });
-    dispatch_source_set_cancel_handler(s->kqSource, ^{ FSEventStreamRelease(s); });
+    dispatch_source_set_cancel_handler(s->kqSource, ^{
+        close(kq_fd);
+        if (cancel_sem) {
+            dispatch_semaphore_signal(cancel_sem);
+            dispatch_release(cancel_sem);
+        }
+        FSEventStreamRelease(s);
+    });
     dispatch_resume(s->kqSource);
 
     s->started = 1;
@@ -854,19 +983,22 @@ FSEventStreamStop(FSEventStreamRef s)
 {
     if (!s || !s->started)
         return;
+    s->started = 0;
+    pthread_mutex_lock(&s->dlock);
+    free_dirs(s);
+    s->kq = -1;
+    pthread_mutex_unlock(&s->dlock);
     if (s->kqSource) {
         dispatch_source_cancel(s->kqSource);
         dispatch_release(s->kqSource);
         s->kqSource = NULL;
     }
-    pthread_mutex_lock(&s->dlock);
-    free_dirs(s);
-    if (s->kq >= 0) {
-        close(s->kq);
-        s->kq = -1;
+    if (s->kqCancelSem) {
+        dispatch_semaphore_wait(s->kqCancelSem,
+            dispatch_time(DISPATCH_TIME_NOW, 2LL * NSEC_PER_SEC));
+        dispatch_release(s->kqCancelSem);
+        s->kqCancelSem = NULL;
     }
-    pthread_mutex_unlock(&s->dlock);
-    s->started = 0;
 }
 
 void
@@ -895,7 +1027,10 @@ FSEventStreamFlushAsync(FSEventStreamRef s)
 {
     if (!s || !s->started)
         return;
-    queue_delivery(s);
+    dispatch_async(s->privateQueue, ^{
+        drain_kqueue(s);
+        queue_delivery(s);
+    });
 }
 
 void
@@ -903,6 +1038,7 @@ FSEventStreamFlushSync(FSEventStreamRef s)
 {
     if (!s || !s->started)
         return;
+    dispatch_sync(s->privateQueue, ^{ drain_kqueue(s); });
     if (s->queue)
         dispatch_sync(s->queue, ^{ deliver(s->queue, s); });
     else
