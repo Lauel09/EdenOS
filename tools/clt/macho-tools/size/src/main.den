@@ -161,7 +161,7 @@ fn read_file(path: string) -> Result[[..]u8, SizeError] {
         return Err(.Msg("can't open file: {path} ({fs_err_text(e)})"))
     }
     b := []u8(raw)
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(b.len)
     for i in 0..b.len {
         out.push(b[i])
@@ -249,7 +249,7 @@ fn is_archive(b: []u8) -> bool {
 }
 
 fn parse_fat(b: []u8) -> [..]FatSlice {
-    mut out := list()
+    mut out := [..]FatSlice{}
     le := fat_le(b)
     is64 := fat_is_64(b)
     n := int(read_u32(b, 4, le))
@@ -301,7 +301,7 @@ fn parse_macho(b: []u8) -> Result[MachO, ParseErr] {
     if off > b.len {
         return Err(.NotObject)
     }
-    mut segments := list()
+    mut segments := [..]Segment{}
     for _ in 0..ncmds {
         if math.sat_add(off, 8) > b.len {
             return Err(.Malformed("load commands extend past the end of the file"))
@@ -316,10 +316,10 @@ fn parse_macho(b: []u8) -> Result[MachO, ParseErr] {
         }
         if cmd == LC_SEGMENT_64 || cmd == LC_SEGMENT {
             segname := fixed_str(b, math.sat_add(off, 8), 16)
-            mut vmaddr := u64(0)
-            mut vmsize := u64(0)
-            mut fileoff := u64(0)
-            mut filesize := u64(0)
+            mut vmaddr := 0
+            mut vmsize := 0
+            mut fileoff := 0
+            mut filesize := 0
             mut nsects := 0
             mut sec_off := 0
             mut sec_size := 0
@@ -340,7 +340,7 @@ fn parse_macho(b: []u8) -> Result[MachO, ParseErr] {
                 sec_off = math.sat_add(off, 56)
                 sec_size = 68
             }
-            mut sections := list()
+            mut sections := [..]Section{}
             for j in 0..nsects {
                 so := math.sat_add(sec_off, math.sat_mul(j, sec_size))
                 if so >= b.len {
@@ -348,9 +348,9 @@ fn parse_macho(b: []u8) -> Result[MachO, ParseErr] {
                 }
                 sname := fixed_str(b, so, 16)
                 sgname := fixed_str(b, math.sat_add(so, 16), 16)
-                mut saddr := u64(0)
-                mut ssize := u64(0)
-                mut soff := u32(0)
+                mut saddr := 0
+                mut ssize := 0
+                mut soff := 0
                 if cmd == LC_SEGMENT_64 {
                     saddr = read_u64(b, math.sat_add(so, 32), le)
                     ssize = read_u64(b, math.sat_add(so, 40), le)
@@ -384,7 +384,7 @@ fn parse_macho(b: []u8) -> Result[MachO, ParseErr] {
 }
 
 fn parse_archive(b: []u8) -> [..]ArMember {
-    mut out := list()
+    mut out := [..]ArMember{}
     if b.len <= 8 {
         return out
     }
@@ -434,7 +434,7 @@ fn fmt_num(v: u64, hex: bool) -> string {
 }
 
 fn print_darwin(m: MachO, long_fmt: bool, hex: bool) {
-    mut total := u64(0)
+    mut total := 0
     for seg in m.segments {
         mut line := "Segment {seg.segname}: {fmt_num(seg.vmsize, hex)}"
         if seg.filesize == u64(0) {
@@ -445,7 +445,7 @@ fn print_darwin(m: MachO, long_fmt: bool, hex: bool) {
         }
         print(line)
         total = math.sat_add(total, seg.vmsize)
-        mut sec_total := u64(0)
+        mut sec_total := 0
         for s in seg.sections {
             mut sline := ""
             if m.filetype == MH_OBJECT {
@@ -603,7 +603,7 @@ fn process_file(path: string, o: Options, exe: string) -> bool {
     }
     if is_archive(data) {
         members := parse_archive(data)
-        mut member_archs := list()
+        mut member_archs := [..]string{}
         for m in members {
             start := m.off
             if start < 0 || start >= data.len {
@@ -698,8 +698,8 @@ fn parse_args(argv: []string) -> Result[Options, SizeError] {
         long_fmt: false,
         hex: false,
         arch_all: false,
-        archs: list(),
-        files: list(),
+        archs: [..]string{},
+        files: [..]string{},
     }
     mut skip := false
     for idx in 1..argv.len {

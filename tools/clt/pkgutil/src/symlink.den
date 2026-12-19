@@ -4,7 +4,7 @@
 use std.proc
 
 pub fn make_symlink(target: string, at: string) -> Result[void, XarError] {
-    mut args := list()
+    mut args := [..]string{}
     args.push("-s" .clone())
     args.push(target.clone())
     args.push(at.clone())

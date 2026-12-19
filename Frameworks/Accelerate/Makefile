@@ -8,9 +8,14 @@ HEADERS= Accelerate.h vDSP.h vImage.h cblas.h
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
-CFLAGS+= ${FMWK_CFLAGS} -I${.CURDIR} -I${.CURDIR:H} -Wno-error=strict-prototypes \
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+TARGET_TRIPLE = aarch64-apple-darwin
+.else
+TARGET_TRIPLE = x86_64-apple-darwin
+.endif
+CFLAGS+= ${FMWK_CFLAGS} --target=${TARGET_TRIPLE} -I${.CURDIR} -I${.CURDIR:H} -Wno-error=strict-prototypes \
 	-Wno-error=expansion-to-defined
-LDFLAGS+= -lSystem
+LDFLAGS+= --target=${TARGET_TRIPLE} -lSystem
 
 fmwk-install-hook:
 	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks

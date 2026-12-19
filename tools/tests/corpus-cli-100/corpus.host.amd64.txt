@@ -1,0 +1,363 @@
+CORPUS-BEGIN
+CASE-BEGIN zsh
+| hello-zsh
+| 10
+| a
+| b
+CASE-END zsh rc=0
+CASE-BEGIN env
+| CORPUS=1
+CASE-END env rc=0
+CASE-BEGIN uname
+| Darwin
+CASE-END uname rc=0
+CASE-BEGIN tar
+| f.txt
+| sub/g.txt
+CASE-END tar rc=0
+CASE-BEGIN gzip
+| hello
+CASE-END gzip rc=0
+CASE-BEGIN bzip2
+| hello
+CASE-END bzip2 rc=0
+CASE-BEGIN sed
+| aX
+| bX
+CASE-END sed rc=0
+CASE-BEGIN awk
+| y
+CASE-END awk rc=0
+CASE-BEGIN grep
+| 1
+CASE-END grep rc=0
+CASE-BEGIN find
+| sub/g.txt
+| sub/h.txt
+CASE-END find rc=0
+CASE-BEGIN sqlite3
+| 42
+CASE-END sqlite3 rc=0
+CASE-BEGIN file
+| f.txt:    ASCII text
+| in.plist: XML 1.0 document text, ASCII text
+CASE-END file rc=0
+CASE-BEGIN cat
+| alpha
+| beta one
+| gamma two
+CASE-END cat rc=0
+CASE-BEGIN ls
+| g.txt
+| h.txt
+CASE-END ls rc=0
+CASE-BEGIN echo
+| hello-echo
+CASE-END echo rc=0
+CASE-BEGIN cp
+| alpha
+| beta one
+| gamma two
+CASE-END cp rc=0
+CASE-BEGIN mkdir
+| newdir
+CASE-END mkdir rc=0
+CASE-BEGIN rmdir
+| gone
+CASE-END rmdir rc=0
+CASE-BEGIN rm
+| gone
+CASE-END rm rc=0
+CASE-BEGIN mv
+| alpha
+| beta one
+| gamma two
+CASE-END mv rc=0
+CASE-BEGIN chmod
+| -r--------
+CASE-END chmod rc=0
+CASE-BEGIN ln
+| f.txt
+| alpha
+| beta one
+| gamma two
+CASE-END ln rc=0
+CASE-BEGIN readlink
+| f.txt
+CASE-END readlink rc=0
+CASE-BEGIN sort
+| a
+| b
+| c
+CASE-END sort rc=0
+CASE-BEGIN uniq
+|    2 a
+|    1 b
+CASE-END uniq rc=0
+CASE-BEGIN head
+| 1
+| 2
+CASE-END head rc=0
+CASE-BEGIN tail
+| beta one
+| gamma two
+CASE-END tail rc=0
+CASE-BEGIN wc
+|        3 f.txt
+CASE-END wc rc=0
+CASE-BEGIN tr
+| ABC
+CASE-END tr rc=0
+CASE-BEGIN basename
+| c
+CASE-END basename rc=0
+CASE-BEGIN dirname
+| /a/b
+CASE-END dirname rc=0
+CASE-BEGIN printf
+| x-42
+CASE-END printf rc=0
+CASE-BEGIN true
+CASE-END true rc=0
+CASE-BEGIN false
+| rc=1
+CASE-END false rc=0
+CASE-BEGIN cut
+| b
+CASE-END cut rc=0
+CASE-BEGIN tee
+| hi
+| hi
+CASE-END tee rc=0
+CASE-BEGIN yes
+| hi
+| hi
+| hi
+CASE-END yes rc=0
+CASE-BEGIN date
+| 2009-02-13T23:31:30Z
+CASE-END date rc=0
+CASE-BEGIN pwd
+| /tmp/corpus-work/sub
+CASE-END pwd rc=0
+CASE-BEGIN expr
+| 5
+| 1
+CASE-END expr rc=0
+CASE-BEGIN seq
+| 08
+| 09
+| 10
+| 11
+CASE-END seq rc=0
+CASE-BEGIN od
+|            a   l   p   h   a  \n   b   e   t   a       o   n   e  \n   g
+|            a   m   m   a       t   w   o  \n                            
+| 
+CASE-END od rc=0
+CASE-BEGIN xxd
+| 616c7068610a62657461206f6e650a67616d6d612074776f0a
+CASE-END xxd rc=0
+CASE-BEGIN hexdump
+| 00000000  61 6c 70 68 61 0a 62 65  74 61 20 6f 6e 65 0a 67  |alpha.beta one.g|
+| 00000010  61 6d 6d 61 20 74 77 6f  0a                       |amma two.|
+| 00000019
+CASE-END hexdump rc=0
+CASE-BEGIN base64
+| alpha
+| beta one
+| gamma two
+CASE-END base64 rc=0
+CASE-BEGIN cksum
+| 3151740332 25 f.txt
+| 1473646532 6 sub/g.txt
+CASE-END cksum rc=0
+CASE-BEGIN paste
+| alpha:x y z
+| beta one:
+| gamma two:
+CASE-END paste rc=0
+CASE-BEGIN expand
+| a   b   c
+CASE-END expand rc=0
+CASE-BEGIN unexpand
+| a	 b	  c
+CASE-END unexpand rc=0
+CASE-BEGIN fold
+| alpha
+| beta one
+| gamma two
+CASE-END fold rc=0
+CASE-BEGIN nl
+|      1	alpha
+|      2	beta one
+|      3	gamma two
+CASE-END nl rc=0
+CASE-BEGIN split
+| alpha
+| beta one
+| gamma two
+CASE-END split rc=0
+CASE-BEGIN cmp
+| same=0
+| f.txt sub/g.txt differ: char 1, line 1
+| diff=1
+CASE-END cmp rc=0
+CASE-BEGIN diff
+| 1,3c1
+| < alpha
+| < beta one
+| < gamma two
+| ---
+| > x y z
+| rc=1
+CASE-END diff rc=0
+CASE-BEGIN iconv
+|            61  00  6c  00  70  00  68  00  61  00  0a  00  62  00  65  00
+|            74  00  61  00  20  00  6f  00  6e  00  65  00  0a  00  67  00
+|            61  00  6d  00  6d  00  61  00  20  00  74  00  77  00  6f  00
+|            0a  00                                                        
+| 
+CASE-END iconv rc=0
+CASE-BEGIN pr
+| alpha				    gamma two
+| beta one
+CASE-END pr rc=0
+CASE-BEGIN stat
+| 25
+| sub/g.txt
+CASE-END stat rc=0
+CASE-BEGIN touch
+| created
+CASE-END touch rc=0
+CASE-BEGIN xargs
+| a b c
+CASE-END xargs rc=0
+CASE-BEGIN fmt
+| alpha beta one gamma two
+CASE-END fmt rc=0
+CASE-BEGIN join
+| a 1 x
+| c 3 z
+CASE-END join rc=0
+CASE-BEGIN comm
+| a 1
+| 	a x
+| b 2
+| c 3
+| 	c z
+CASE-END comm rc=0
+CASE-BEGIN colrm
+| aef
+CASE-END colrm rc=0
+CASE-BEGIN mkfifo
+| Fifo File
+CASE-END mkfifo rc=0
+CASE-BEGIN unlink
+| gone
+CASE-END unlink rc=0
+CASE-BEGIN tsort
+| a
+| b
+| c
+CASE-END tsort rc=0
+CASE-BEGIN uudecode
+| x y z
+CASE-END uudecode rc=0
+CASE-BEGIN uuencode
+| begin 644 g.txt
+| &>"!Y('H*
+| `
+| end
+CASE-END uuencode rc=0
+CASE-BEGIN dd
+| alpha
+| be
+CASE-END dd rc=0
+CASE-BEGIN bash
+| trapped
+| after-trap
+| subshell
+| sub-rc=3
+| pipe-rc=1
+CASE-END bash rc=0
+CASE-BEGIN getopt
+|  -a -b val -- x
+CASE-END getopt rc=0
+CASE-BEGIN zip
+| alpha
+| beta one
+| gamma two
+CASE-END zip rc=0
+CASE-BEGIN unzip
+| ---------                     -------
+|        25                     1 file
+CASE-END unzip rc=0
+CASE-BEGIN gunzip
+| alpha
+| beta one
+| gamma two
+CASE-END gunzip rc=0
+CASE-BEGIN bunzip2
+| alpha
+| beta one
+| gamma two
+CASE-END bunzip2 rc=0
+CASE-BEGIN csplit
+| 6
+| 19
+| alpha
+| beta one
+| gamma two
+CASE-END csplit rc=0
+CASE-BEGIN xattr
+| com.apple.provenance
+| user.corpus
+| hello
+| com.apple.provenance
+| rc=0
+CASE-END xattr rc=0
+CASE-BEGIN getconf
+| 4096
+| 256
+CASE-END getconf rc=0
+CASE-BEGIN which
+| /bin/sh
+| /bin/cat
+| rc=1
+CASE-END which rc=0
+CASE-BEGIN mktemp
+| created
+CASE-END mktemp rc=0
+CASE-BEGIN ksh
+| hello-ksh
+| 10
+| sub-inner
+CASE-END ksh rc=0
+CASE-BEGIN md5
+| MD5 (f.txt) = 3bb88835fe9336c3fcf7dd2167052030
+CASE-END md5 rc=0
+CASE-BEGIN du
+| 4	f.txt
+CASE-END du rc=0
+CASE-BEGIN test
+| rc=0
+| rc=1
+CASE-END test rc=0
+CASE-BEGIN link
+| alpha
+| beta one
+| gamma two
+CASE-END link rc=0
+CASE-BEGIN arch
+| i386|4
+CASE-END arch rc=0
+CASE-BEGIN curl
+| alpha
+| beta one
+| gamma two
+CASE-END curl rc=0
+CASE-BEGIN jq
+| ["bob:35","carol:41"]
+CASE-END jq rc=0
+CORPUS-END

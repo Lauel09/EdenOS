@@ -86,14 +86,29 @@ cat > "$WORK/in.plist" <<'EOF'
 </plist>
 EOF
 cd "$WORK"
+CASES=":$(awk -F'\t' '{printf "%s:", $1}' "$HERE/manifest.tsv")"
+has_case() {
+	case "$CASES" in *":$1:"*) return 0 ;; *) return 1 ;; esac
+}
 run() {
 	name=$1
 	shift
+	has_case "$name" || return 0
+	[ -n "${CORPUS_TRACE_DEV:-}" ] && echo "CORPUS_TRACE $name" > "$CORPUS_TRACE_DEV"
 	echo "CASE-BEGIN $name"
 	"$@" < /dev/null > "$WORK/.out" 2> "$WORK/.err"
 	rc=$?
-	sed 's/^/| /' "$WORK/.out"
-	grep -v '^\[EDEN-UNIMPL\]' "$WORK/.err" | sed 's/^/|ERR| /'
+	if [ -s "$WORK/.out" ]; then
+		while IFS= read -r _l || [ -n "$_l" ]; do
+			printf '| %s\n' "$_l"
+		done < "$WORK/.out"
+	fi
+	if [ -s "$WORK/.err" ]; then
+		while IFS= read -r _l || [ -n "$_l" ]; do
+			case "$_l" in '[EDEN-UNIMPL]'*) continue ;; esac
+			printf '|ERR| %s\n' "$_l"
+		done < "$WORK/.err"
+	fi
 	echo "CASE-END $name rc=$rc"
 }
 echo CORPUS-BEGIN

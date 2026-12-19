@@ -2,7 +2,6 @@
 // cpio archive reader (newc 070701/070702 and odc 070707) for pkg payloads.
 use std.fs
 use std.math
-use std.strings
 
 pub struct CpioEntry {
     pub name: string
@@ -41,7 +40,7 @@ fn parse_hex_field(b: []u8, off: int, width: int) -> u32 {
     for i in 0..width {
         d := hex_val(cbyte(b, math.sat_add(off, i)))
         if d < 0 {
-            return u32(0)
+            return 0
         }
         v = (v << 4) | w32(d)
     }
@@ -53,7 +52,7 @@ fn parse_oct_field(b: []u8, off: int, width: int) -> u32 {
     for i in 0..width {
         c := cbyte(b, math.sat_add(off, i))
         if c < '0' || c > '7' {
-            return u32(0)
+            return 0
         }
         v = (v << 3) | w32(int(c - '0'))
     }
@@ -78,7 +77,7 @@ pub fn cpio_newc(data: []u8) -> bool {
 }
 
 pub fn parse_cpio(data: []u8) -> [..]CpioEntry {
-    mut entries := list()
+    mut entries := [..]CpioEntry{}
     if cpio_newc(data) {
         mut pos := 0
         for _ in 0..1000000 {
@@ -146,8 +145,8 @@ pub fn parse_cpio(data: []u8) -> [..]CpioEntry {
 
 pub fn cpio_extract(data: []u8, out_dir: string) -> Result[void, XarError] {
     entries := parse_cpio(data)
-    mut linked := list()
-    mut linked_names := list()
+    mut linked := [..]u32{}
+    mut linked_names := [..]string{}
     for i in 0..entries.len {
         e := entries[i]
         rel := e.name
