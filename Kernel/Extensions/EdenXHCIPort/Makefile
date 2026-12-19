@@ -13,7 +13,7 @@ BUNDLE_VERSION = 1.0.0
 SRCS = EdenXHCIPort.cpp EdenXHCIMassStorageDisk.cpp EdenXHCIUSBBus.cpp EdenXHCIHID.cpp
 
 SLF = /System/Library/Frameworks
-CFLAGS = -Wno-implicit-int-conversion -Wno-sign-conversion \
+CFLAGS = -Wno-implicit-int-conversion -Wno-sign-conversion -DRAVYN_W2_MODERN_HID=1 \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/iokit \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
@@ -34,7 +34,7 @@ CFLAGS = -Wno-implicit-int-conversion -Wno-sign-conversion \
 # IOKit/IOInterrupts.h, which not every TU includes first; force it.
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 # XNU_KERNEL_PRIVATE + CONFIG_EMBEDDED + eden-arm64-embedded.h match the embedded kernel build (OSMetaClass.h): vtable padding 0.
-CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED -DXNU_KERNEL_PRIVATE -DRAVYN_W2_MODERN_HID=1 \
+CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED -DXNU_KERNEL_PRIVATE \
 	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/eden-arm64-embedded.h \
 	-include IOKit/IOInterrupts.h
 LDFLAGS += --target=aarch64-apple-darwin19

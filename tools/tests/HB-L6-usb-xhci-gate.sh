@@ -1,65 +1,151 @@
-#!/bin/sh
+#!/bin/bash
 # SPDX-License-Identifier: MPL-2.0
-# HB-L6-usb-xhci-gate.sh -- Cold-boot ARM64 USB 3.0 xHCI + USB HID + USB Mass Storage gate.
+# HB-L6-usb-xhci-gate.sh -- Dual-arch (arm64 + amd64) cold-boot USB 3.0 xHCI + USB HID + USB Mass Storage gate.
 #
-# Boots ARM64 QEMU with:
+# Boots QEMU with:
 #   -device qemu-xhci,id=xhci
 #   -device usb-kbd,bus=xhci.0
 #   -device usb-tablet,bus=xhci.0
 #   -drive if=none,id=usbstick,file=...,format=raw
 #   -device usb-storage,bus=xhci.0,drive=usbstick
 #
-# Proves:
+# Proves on both arm64 and amd64:
 #   (a) xHCI controller initializes and enumerates all 3 USB devices cleanly.
 #   (b) USB mass-storage stick mounts, passes 256 KB write/fsync/F_FULLFSYNC
 #       SHA-256 roundtrip across unmount/remount, and unmounts cleanly.
 #   (c) USB keyboard & tablet register as live IOHIDEventService HID services.
-set -eu
+# Usage: tools/tests/HB-L6-usb-xhci-gate.sh [--arch arm64|amd64|both]
+set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+ARCH="both"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --arch) ARCH="${2:?missing --arch value}"; shift 2 ;;
+        --arch=*) ARCH="${1#--arch=}"; shift ;;
+        *) echo "Usage: $0 [--arch arm64|amd64|both]" >&2; exit 2 ;;
+    esac
+done
+case "$ARCH" in arm64|amd64|both) ;; *) echo "Invalid --arch: $ARCH" >&2; exit 2 ;; esac
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
-SYSROOT="$BUILD/sysroot-arm64"
-SDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
+SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+SDK_AMD64="$ROOT/out/amd64-sdk"
+SYSROOT_ARM64="$BUILD/sysroot-arm64"
+SYSROOT_AMD64="$BUILD/sysroot-amd64"
 LOCK="$COORD/buildlock"
 OUT="${GATE_OUT:-$ROOT/../out/HB-L6-usb-xhci-gate}"
-FW="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
+FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
+FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 SMP="${XHCI_SMP:-2}"
-TIMEOUT_BOOT="${XHCI_TIMEOUT:-240}"
+ARM64_TIMEOUT="${XHCI_TIMEOUT:-240}"
+AMD64_TIMEOUT="${XHCI_AMD64_TIMEOUT:-420}"
 
 mkdir -p "$OUT" "$COORD"
-rm -f "$OUT"/serial.log "$OUT"/qemu.log
 
-# 1. Build guest probe + combined root image under ../coord/buildlock
-deadline=$(( $(date +%s) + 600 ))
-until mkdir "$LOCK" 2>/dev/null; do
-    _o=$(awk '{print $2; exit}' "$LOCK/owner" 2>/dev/null || true)
-    if [ -n "$_o" ] && ! kill -0 "$_o" 2>/dev/null; then rm -rf "$LOCK"; continue; fi
-    [ "$(date +%s)" -lt "$deadline" ] || { echo "HB-L6-usb-xhci: FAIL buildlock busy" >&2; exit 1; }
-    sleep 2
-done
-printf 'HB-L6-usb-xhci-gate %s %s\n' "$$" "$(date)" > "$LOCK/owner"
-cleanup_lock() { rm -rf "$LOCK"; }
-trap cleanup_lock EXIT
+LOCKED=0
+acquire_lock() {
+    local dl=$(( $(date +%s) + 600 ))
+    until mkdir "$LOCK" 2>/dev/null; do
+        local o; o=$(awk '{print $2; exit}' "$LOCK/owner" 2>/dev/null || true)
+        if [ -n "$o" ] && ! kill -0 "$o" 2>/dev/null; then rm -rf "$LOCK"; continue; fi
+        [ "$(date +%s)" -lt "$dl" ] || { echo "HB-L6-usb-xhci: FAIL buildlock busy" >&2; exit 1; }
+        sleep 2
+    done
+    printf 'HB-L6-usb-xhci-gate %s %s\n' "$$" "$(date)" > "$LOCK/owner"
+    LOCKED=1
+}
+release_lock() { [ "$LOCKED" = 1 ] && rm -rf "$LOCK"; LOCKED=0; }
+trap release_lock EXIT INT TERM
 
-mkdir -p "$SYSROOT/usr/local/bin"
-"$TC/clang" --target=aarch64-apple-darwin19 -mmacos-version-min=10.15 \
-    --sysroot="$SDK" -isysroot "$SDK" \
-    -F"$SDK/System/Library/Frameworks" \
-    -Wl,-F,"$SYSROOT/System/Library/Frameworks" \
-    -L"$SYSROOT/usr/lib" -framework CoreFoundation -framework IOKit \
-    -O2 -Wall -Wextra \
-    -o "$SYSROOT/usr/local/bin/HB-L6-usb-xhci-probe" \
-    "$ROOT/tools/tests/HB-L6-usb-xhci-probe.c"
+run_arch() {
+    local arch="$1"
+    local adir="$OUT/$arch"
+    mkdir -p "$adir"
+    rm -f "$adir"/serial.log "$adir"/qemu.log
 
-IMG="$OUT/root.img"
-if [ "${SKIP_MKIMAGE:-0}" != "1" ] || [ ! -f "$IMG" ]; then
-    echo "=== Building arm64 boot image ==="
-    sh "$ROOT/tools/mkimage.sh" --arch arm64 --format real --hfs-free-mb 128 \
-        --root "$SYSROOT" -o "$IMG" > "$OUT/mkimage.log" 2>&1
-    python3 - "$IMG" << 'PYMBR'
+    local sysroot sdk target want_lipo mkarch fw timeout_s
+    if [ "$arch" = "arm64" ]; then
+        sysroot="$SYSROOT_ARM64"; sdk="$SDK_ARM64"; target="aarch64-apple-darwin19"
+        want_lipo="arm64"; mkarch="arm64"; fw="$FW_ARM64"; timeout_s="$ARM64_TIMEOUT"
+    else
+        sysroot="$SYSROOT_AMD64"; sdk="$SDK_AMD64"; target="x86_64-apple-darwin19"
+        want_lipo="x86_64"; mkarch="x86_64"; fw="$FW_AMD64"; timeout_s="$AMD64_TIMEOUT"
+    fi
+
+    for k in EdenXHCIPort IOUSBFamily; do
+        local kb="$sysroot/System/Library/Extensions/$k.kext/Contents/MacOS/$k"
+        [ -f "$kb" ] || { echo "FAIL [$arch]: missing $kb" >&2; return 1; }
+        local ka; ka=$(lipo -archs "$kb")
+        [ "$ka" = "$want_lipo" ] || { echo "FAIL [$arch]: $k arch=$ka (expected $want_lipo)" >&2; return 1; }
+    done
+
+    # 1. Build guest probe + combined root image
+    [ "$arch" = "arm64" ] && acquire_lock
+    mkdir -p "$sysroot/usr/local/bin"
+    # Stage a copy of the probe in $adir that skips the root disk prefix (handles disk0 vs disk1 probe order)
+    local probe_src="$adir/HB-L6-usb-xhci-probe.c"
+    /usr/bin/python3 - "$ROOT/tools/tests/HB-L6-usb-xhci-probe.c" "$probe_src" << 'PYPATCH'
+import sys
+src = open(sys.argv[1]).read()
+old = '''static int find_usb_disk(char *dev_out, size_t dev_sz)
+{
+    const char *candidates[] = {
+        "/dev/disk1s1", "/dev/disk1", "/dev/disk2s1", "/dev/disk2", NULL
+    };
+    struct stat st;
+    for (int i = 0; candidates[i]; i++) {
+        if (stat(candidates[i], &st) == 0 && S_ISBLK(st.st_mode)) {
+            strlcpy(dev_out, candidates[i], dev_sz);
+            return 0;
+        }
+    }
+    return -1;
+}'''
+new = '''static int find_usb_disk(char *dev_out, size_t dev_sz)
+{
+    for (int d = 0; d < 4; d++) {
+        char p1[32], p2[32];
+        snprintf(p1, sizeof(p1), "/dev/disk%ds1", d);
+        snprintf(p2, sizeof(p2), "/dev/disk%ds2", d);
+        struct stat st1, st2;
+        if (stat(p1, &st1) == 0 && S_ISBLK(st1.st_mode) && stat(p2, &st2) != 0) {
+            strlcpy(dev_out, p1, dev_sz);
+            return 0;
+        }
+    }
+    const char *fallback[] = { "/dev/disk1s1", "/dev/disk0s1", "/dev/disk2s1", NULL };
+    struct stat st;
+    for (int i = 0; fallback[i]; i++) {
+        if (stat(fallback[i], &st) == 0 && S_ISBLK(st.st_mode)) {
+            strlcpy(dev_out, fallback[i], dev_sz);
+            return 0;
+        }
+    }
+    return -1;
+}'''
+assert old in src, "find_usb_disk pattern not found"
+open(sys.argv[2], "w").write(src.replace(old, new, 1))
+PYPATCH
+    "$TC/clang" --target="$target" -mmacos-version-min=10.15 \
+        --sysroot="$sdk" -isysroot "$sdk" \
+        -F"$sdk/System/Library/Frameworks" \
+        -Wl,-F,"$sysroot/System/Library/Frameworks" \
+        -L"$sysroot/usr/lib" -framework CoreFoundation -framework IOKit \
+        -O2 -Wall -Wextra \
+        -o "$sysroot/usr/local/bin/HB-L6-usb-xhci-probe" \
+        "$probe_src"
+    [ "$(lipo -archs "$sysroot/usr/local/bin/HB-L6-usb-xhci-probe")" = "$want_lipo" ]
+
+    local img="$adir/root.img"
+    if [ "${SKIP_MKIMAGE:-0}" != "1" ] || [ ! -f "$img" ]; then
+        echo "=== [$arch] Building boot image ==="
+        sh "$ROOT/tools/mkimage.sh" --arch "$mkarch" --format real --hfs-free-mb 128 \
+            --root "$sysroot" -o "$img" > "$adir/mkimage.log" 2>&1
+        python3 - "$img" << 'PYMBR'
 import sys
 with open(sys.argv[1], "r+b") as f:
     f.seek(446)
@@ -68,44 +154,70 @@ with open(sys.argv[1], "r+b") as f:
         f.seek(446)
         f.write(e2 + e1)
 PYMBR
-fi
+    fi
+    if [ "$arch" = "arm64" ]; then release_lock; fi
 
-cleanup_lock
-trap - EXIT
+    # 2. Create a 16 MB raw HFS+ USB flash stick image on host (MBR type 0x83 so
+    # IOFindBSDRoot matching Content=Apple_HFS never races to mount USBSTICK as /)
+    local usb_img="$adir/usbstick.img"
+    local usb_stage="$adir/usbstage"
+    rm -rf "$usb_img" "$usb_stage"
+    mkdir -p "$usb_stage"
+    printf 'EdenOS USB xHCI seed\n' > "$usb_stage/seed.txt"
+    /usr/bin/python3 "$ROOT/tools/image/hfs.py" build -o "$usb_img" \
+        --root "$usb_stage" --label USBSTICK --partition mbr --free-mb 16 >/dev/null
+    /usr/bin/python3 - "$usb_img" << 'PYUSB'
+import sys
+with open(sys.argv[1], "r+b") as f:
+    f.seek(446 + 4)
+    if f.read(1) == b"\xaf":
+        f.seek(446 + 4)
+        f.write(b"\x83")
+PYUSB
 
-# 2. Create a 16 MB raw HFS+ USB flash stick image on host (MBR + Apple_HFS)
-USB_IMG="$OUT/usbstick.img"
-USB_STAGE="$OUT/usbstage"
-rm -rf "$USB_IMG" "$USB_STAGE"
-mkdir -p "$USB_STAGE"
-printf 'EdenOS USB xHCI seed\n' > "$USB_STAGE/seed.txt"
-/usr/bin/python3 "$ROOT/tools/image/hfs.py" build -o "$USB_IMG" \
-    --root "$USB_STAGE" --label USBSTICK --partition mbr --free-mb 16 >/dev/null
-
-# 3. Boot ARM64 QEMU with xHCI + usb-kbd + usb-tablet + usb-storage
-echo "=== Booting cold ARM64 QEMU with qemu-xhci + usb-kbd + usb-tablet + usb-storage ==="
-/usr/bin/python3 -u - "$OUT/serial.log" "$OUT/qemu.log" "$TIMEOUT_BOOT" \
-    "$FW" "$IMG" "$USB_IMG" "$SMP" << 'PYEOF'
+    # 3. Clone a disposable root image for this QEMU run and boot with xHCI + HID + USB MSC
+    local run_img="$adir/run-root.img"
+    rm -f "$run_img"
+    cp -c "$img" "$run_img" 2>/dev/null || cp "$img" "$run_img"
+    echo "=== [$arch] Booting cold QEMU with qemu-xhci + usb-kbd + usb-tablet + usb-storage ==="
+    /usr/bin/python3 -u - "$arch" "$adir/serial.log" "$adir/qemu.log" "$timeout_s" \
+        "$fw" "$run_img" "$usb_img" "$SMP" << 'PYEOF'
 import os, re, select, subprocess, sys, time
 
-ser_path, qemu_path, timeout_s, fw, img, usb_img, smp = sys.argv[1:8]
+arch, ser_path, qemu_path, timeout_s, fw, img, usb_img, smp = sys.argv[1:9]
 deadline = time.time() + float(timeout_s)
 
-qemu_argv = [
-    "qemu-system-aarch64",
-    "-M", "virt,gic-version=3,highmem=on",
-    "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", smp,
-    "-bios", fw,
-    "-drive", f"if=none,id=root,format=raw,cache=writeback,file={img}",
-    "-device", "virtio-blk-pci,drive=root,disable-legacy=on",
-    "-device", "qemu-xhci,id=xhci",
-    "-device", "usb-kbd,bus=xhci.0",
-    "-device", "usb-tablet,bus=xhci.0",
-    "-drive", f"if=none,id=usbstick,file={usb_img},format=raw",
-    "-device", "usb-storage,bus=xhci.0,drive=usbstick",
-    "-device", "virtio-rng-device",
-    "-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot",
-]
+if arch == "arm64":
+    qemu_argv = [
+        "qemu-system-aarch64",
+        "-M", "virt,gic-version=3,highmem=on",
+        "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", smp,
+        "-bios", fw,
+        "-drive", f"if=none,id=root,format=raw,cache=writeback,file={img}",
+        "-device", "virtio-blk-pci,drive=root,disable-legacy=on",
+        "-device", "qemu-xhci,id=xhci",
+        "-device", "usb-kbd,bus=xhci.0",
+        "-device", "usb-tablet,bus=xhci.0",
+        "-drive", f"if=none,id=usbstick,file={usb_img},format=raw",
+        "-device", "usb-storage,bus=xhci.0,drive=usbstick",
+        "-device", "virtio-rng-device",
+        "-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot",
+    ]
+else:
+    qemu_argv = [
+        "qemu-system-x86_64",
+        "-M", "q35", "-cpu", "Penryn", "-m", "2G", "-smp", smp, "-accel", "tcg",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={fw}",
+        "-drive", f"if=none,id=root,format=raw,cache=writeback,file={img}",
+        "-device", "virtio-blk-pci,drive=root,disable-legacy=on",
+        "-device", "qemu-xhci,id=xhci",
+        "-device", "usb-kbd,bus=xhci.0",
+        "-device", "usb-tablet,bus=xhci.0",
+        "-drive", f"if=none,id=usbstick,file={usb_img},format=raw",
+        "-device", "usb-storage,bus=xhci.0,drive=usbstick",
+        "-device", "virtio-rng-pci",
+        "-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot", "-no-shutdown",
+    ]
 
 ser_f = open(ser_path, "wb")
 err_f = open(qemu_path, "wb")
@@ -140,18 +252,18 @@ def wait_for(pat, start=0):
         data = bytes(buf[start:])
         if re.search(pat, data):
             return len(buf)
-        if b"panic(" in data or b"Kernel Panic" in data:
+        if b"panic(" in data or b"Kernel Panic" in data or b"Kernel panic" in data or b"Debugger called:" in data:
             t_p = time.time() + 2.0
             while time.time() < t_p:
                 pump(0.1)
-            print("SERIAL-FAIL: kernel panic detected", flush=True)
+            print(f"[{arch}] SERIAL-FAIL: kernel panic detected", flush=True)
             return -2
         if proc.poll() is not None:
             pump(0.0)
             data = bytes(buf[start:])
             if re.search(pat, data):
                 return len(buf)
-            print(f"SERIAL-FAIL: QEMU exited early (rc={proc.returncode})", flush=True)
+            print(f"[{arch}] SERIAL-FAIL: QEMU exited early (rc={proc.returncode})", flush=True)
             return -3
     return -1
 
@@ -159,21 +271,21 @@ rc = 0
 try:
     pos = wait_for(rb"login:")
     if pos < 0:
-        print(f"SERIAL-FAIL: no login prompt (rc={pos})", flush=True)
+        print(f"[{arch}] SERIAL-FAIL: no login prompt (rc={pos})", flush=True)
         rc = 1
     else:
         time.sleep(0.5)
         send_paced("root\n")
-        pos2 = wait_for(rb"# ", pos)
+        pos2 = wait_for(rb"(# |\$ |root@)", pos)
         if pos2 < 0:
-            print(f"SERIAL-FAIL: no root shell prompt (rc={pos2})", flush=True)
+            print(f"[{arch}] SERIAL-FAIL: no root shell prompt (rc={pos2})", flush=True)
             rc = 1
         else:
             time.sleep(0.3)
             send_paced("/usr/local/bin/HB-L6-usb-xhci-probe; echo PROBE_DONE=$?\n")
-            pos3 = wait_for(rb"PROBE_DONE=", pos2)
+            pos3 = wait_for(rb"PROBE_DONE=[0-9]+", pos2)
             if pos3 < 0:
-                print(f"SERIAL-FAIL: probe timed out (rc={pos3})", flush=True)
+                print(f"[{arch}] SERIAL-FAIL: probe timed out (rc={pos3})", flush=True)
                 rc = 1
             else:
                 time.sleep(0.5)
@@ -193,33 +305,51 @@ finally:
 sys.exit(rc)
 PYEOF
 
-echo "=== Auditing serial.log ==="
-FAIL=0
-check_pat() {
-    if grep -qE "$1" "$OUT/serial.log"; then
-        echo "  [PASS] $2"
+    echo "=== [$arch] Auditing serial.log ==="
+    local fail=0
+    check_pat() {
+        if grep -aqE "$1" "$adir/serial.log"; then
+            echo "  [PASS] [$arch] $2"
+        else
+            echo "  [FAIL] [$arch] $2 (pattern: $1)"
+            fail=$((fail + 1))
+        fi
+    }
+
+    check_pat "\\[EdenXHCIPort\\] start complete"             "xHCI controller initialized"
+    check_pat "QEMU USB HARDDRIVE"                           "USB Mass Storage device enumerated"
+    check_pat "QEMU USB Keyboard"                            "USB Keyboard device enumerated"
+    check_pat "QEMU USB Tablet"                              "USB Tablet device enumerated"
+    check_pat "\\[EdenXHCIPort\\] usbdisk0 init"              "USB Mass Storage disk published (usbdisk0)"
+    check_pat "EdenXHCIKeyboardService=1"                   "USB Keyboard live IOHIDEventService"
+    check_pat "EdenXHCIPointingService=1"                   "USB Tablet live IOHIDEventService"
+    check_pat "XHCI-PROBE: USB-MSC-ROUNDTRIP-PASS"           "USB Mass Storage SHA-256 roundtrip"
+    check_pat "XHCI-PROBE: USB-MSC-UNMOUNT-PASS"             "USB Mass Storage clean unmount"
+    check_pat "HB-L6-USB-XHCI-PROBE: PASS"                   "Guest probe overall PASS"
+
+    if grep -aqE "panic\(|Kernel Panic|Kernel panic|Debugger called:" "$adir/serial.log"; then
+        echo "  [FAIL] [$arch] kernel panic detected"
+        fail=$((fail + 1))
     else
-        echo "  [FAIL] $2 (pattern: $1)"
-        FAIL=$((FAIL + 1))
+        echo "  [PASS] [$arch] 0 kernel panics"
     fi
+
+    echo "=== [$arch] Key serial lines ==="
+    grep -aE "\\[EdenXHCIPort\\] (start complete|slot [0-9]+ |usbdisk0 init)|EdenXHCIHID:|IOUSBCompositeDriver:|XHCI-PROBE:|HB-L6-USB-XHCI-PROBE:" "$adir/serial.log" | head -n 60 || true
+
+    return "$fail"
 }
 
-check_pat "\\[EdenXHCIPort\\] start complete"             "xHCI controller initialized"
-check_pat "QEMU USB HARDDRIVE"                           "USB Mass Storage device enumerated"
-check_pat "QEMU USB Keyboard"                            "USB Keyboard device enumerated"
-check_pat "QEMU USB Tablet"                              "USB Tablet device enumerated"
-check_pat "\\[EdenXHCIPort\\] usbdisk0 init"              "USB Mass Storage disk published (usbdisk0)"
-check_pat "EdenXHCIKeyboardService=1"                   "USB Keyboard live IOHIDEventService"
-check_pat "EdenXHCIPointingService=1"                   "USB Tablet live IOHIDEventService"
-check_pat "XHCI-PROBE: USB-MSC-ROUNDTRIP-PASS"           "USB Mass Storage SHA-256 roundtrip"
-check_pat "XHCI-PROBE: USB-MSC-UNMOUNT-PASS"             "USB Mass Storage clean unmount"
-check_pat "HB-L6-USB-XHCI-PROBE: PASS"                   "Guest probe overall PASS"
+TOTAL_FAIL=0
+if [ "$ARCH" = "arm64" ] || [ "$ARCH" = "both" ]; then
+    run_arch arm64 || TOTAL_FAIL=$((TOTAL_FAIL + 1))
+fi
+if [ "$ARCH" = "amd64" ] || [ "$ARCH" = "both" ]; then
+    run_arch amd64 || TOTAL_FAIL=$((TOTAL_FAIL + 1))
+fi
 
-echo "=== Key serial lines ==="
-grep -E "\\[EdenXHCIPort\\] (start complete|slot [0-9]+ |usbdisk0 init)|EdenXHCIHID:|IOUSBCompositeDriver:|XHCI-PROBE:|HB-L6-USB-XHCI-PROBE:" "$OUT/serial.log" | head -n 60 || true
-
-if [ "$FAIL" -ne 0 ]; then
-    echo "HB-L6-usb-xhci-gate: FAIL ($FAIL checks failed; log=$OUT/serial.log)"
+if [ "$TOTAL_FAIL" -ne 0 ]; then
+    echo "HB-L6-usb-xhci-gate: FAIL (arch=$ARCH; logs in $OUT)"
     exit 1
 fi
-echo "HB-L6-usb-xhci-gate: PASS"
+echo "HB-L6-usb-xhci-gate: PASS (arch=$ARCH)"

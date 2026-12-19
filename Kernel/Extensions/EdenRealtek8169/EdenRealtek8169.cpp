@@ -257,7 +257,7 @@ IOMemoryMap *EdenRealtek8169::mapBarIndex(IOPCIDevice *pci, UInt8 bar)
         return map;
 
     UInt32 hi = 0, loMask = 0, hiMask = 0;
-    UInt64 addr = 0, mask = 0;
+    UInt64 addr = 0, barSize = 0;
     if (((lo >> 1) & 3) == 2) {
         hi = pci->configRead32(reg + 4);
         pci->configWrite32(reg, 0xffffffffU);
@@ -267,20 +267,22 @@ IOMemoryMap *EdenRealtek8169::mapBarIndex(IOPCIDevice *pci, UInt8 bar)
         pci->configWrite32(reg, lo);
         pci->configWrite32(reg + 4, hi);
         addr = ((UInt64)hi << 32) | (lo & ~0xfULL);
-        mask = ((UInt64)hiMask << 32) | (loMask & ~0xfULL);
+        UInt64 mask64 = ((UInt64)hiMask << 32) | (loMask & ~0xfULL);
+        barSize = mask64 ? (~mask64 + 1ULL) : 0;
     } else {
         pci->configWrite32(reg, 0xffffffffU);
         loMask = pci->configRead32(reg);
         pci->configWrite32(reg, lo);
         addr = lo & ~0xfULL;
-        mask = loMask & ~0xfULL;
+        UInt32 mask32 = loMask & ~0xfU;
+        barSize = mask32 ? (UInt64)(~mask32 + 1U) : 0;
     }
 
-    if (addr == 0 || mask == 0)
+    if (addr == 0 || barSize == 0 || barSize > 0x10000000ULL)
         return 0;
 
     IODeviceMemory *mem = IODeviceMemory::withRange(
-        (IOPhysicalAddress)addr, (IOPhysicalLength)(~mask + 1));
+        (IOPhysicalAddress)addr, (IOPhysicalLength)barSize);
     if (!mem)
         return 0;
     map = mem->map();

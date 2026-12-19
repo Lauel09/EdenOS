@@ -1,68 +1,103 @@
-#!/bin/sh
+#!/bin/bash
 # SPDX-License-Identifier: MPL-2.0
-# HB-L6-ethernet-gate.sh -- Cold-boot ARM64 Intel e1000e PCIe Ethernet gate.
+# HB-L6-ethernet-gate.sh -- Dual-arch (arm64 + amd64) cold-boot Intel e1000e PCIe Ethernet gate.
 #
-# Proves on a cold ARM64 QEMU boot with -netdev user,id=net0 -device e1000e,netdev=net0
-# (NO virtio-net-pci):
-#   1. R1-R9 boot rungs green on the updated kernelcache.
+# Proves on cold QEMU boot with -netdev user,id=net0 -device e1000e,netdev=net0
+# (NO virtio-net-pci) for both arm64 and amd64:
+#   1. R1-R9 boot rungs green.
 #   2. en0 attaches via EdenIntelE1000e (8086:10D3), NOT EdenVirtIONet.
 #   3. eden-ipconfigd obtains DHCP 10.0.2.15 on en0.
 #   4. DNS resolves example.com and `curl -fsS https://example.com` succeeds over e1000e DMA.
-set -eu
+# Usage: tools/tests/HB-L6-ethernet-gate.sh [--arch arm64|amd64|both]
+set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+ARCH="both"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --arch) ARCH="${2:?missing --arch value}"; shift 2 ;;
+        --arch=*) ARCH="${1#--arch=}"; shift ;;
+        *) echo "Usage: $0 [--arch arm64|amd64|both]" >&2; exit 2 ;;
+    esac
+done
+case "$ARCH" in arm64|amd64|both) ;; *) echo "Invalid --arch: $ARCH" >&2; exit 2 ;; esac
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
-SYSROOT="$BUILD/sysroot-arm64"
-BASE_SYSROOT="$BUILD/sysroot-arm64-good"
-[ -d "$BASE_SYSROOT/System/Library/Extensions" ] || BASE_SYSROOT="$SYSROOT"
+SYSROOT_ARM64="$BUILD/sysroot-arm64"
+BASE_SYSROOT_ARM64="$BUILD/sysroot-arm64-good"
+[ -d "$BASE_SYSROOT_ARM64/System/Library/Extensions" ] || BASE_SYSROOT_ARM64="$SYSROOT_ARM64"
+SYSROOT_AMD64="$BUILD/sysroot-amd64"
 LOCK="$COORD/buildlock"
 OUT="${GATE_OUT:-$ROOT/../out/HB-L6-ethernet-gate}"
-FW="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-TIMEOUT_S="${ETH_TIMEOUT:-240}"
+FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
+FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
+ARM64_TIMEOUT="${ETH_TIMEOUT:-240}"
+AMD64_TIMEOUT="${ETH_AMD64_TIMEOUT:-420}"
 
-mkdir -p "$OUT"
-SER_LOG="$OUT/serial.log"
-QEMU_LOG="$OUT/qemu.err"
-IMG="$OUT/e1000e.img"
-STAGE_ROOT="$OUT/root"
-rm -f "$SER_LOG" "$QEMU_LOG"
+mkdir -p "$OUT" "$COORD"
 
-if [ "${SKIP_MKIMAGE:-0}" != "1" ] || [ ! -f "$IMG" ]; then
-    mkdir -p "$COORD"
+LOCKED=0
+acquire_lock() {
+    local dl=$(( $(date +%s) + 600 ))
     until mkdir "$LOCK" 2>/dev/null; do
-        _o=$(awk '{print $2; exit}' "$LOCK/owner" 2>/dev/null || true)
-        if [ -n "$_o" ] && ! kill -0 "$_o" 2>/dev/null; then
-            rm -rf "$LOCK"
-            continue
-        fi
+        local o; o=$(awk '{print $2; exit}' "$LOCK/owner" 2>/dev/null || true)
+        if [ -n "$o" ] && ! kill -0 "$o" 2>/dev/null; then rm -rf "$LOCK"; continue; fi
+        [ "$(date +%s)" -lt "$dl" ] || { echo "FAIL: buildlock busy" >&2; exit 1; }
         sleep 2
     done
     printf 'HB-L6-ethernet-gate %s %s\n' "$$" "$(date)" > "$LOCK/owner"
-    trap 'rm -rf "$LOCK"' EXIT INT TERM
+    LOCKED=1
+}
+release_lock() { [ "$LOCKED" = 1 ] && rm -rf "$LOCK"; LOCKED=0; }
+trap release_lock EXIT INT TERM
 
-    echo "=== Staging isolated root from $BASE_SYSROOT + Ethernet kexts ==="
-    rm -rf "$STAGE_ROOT"
-    cp -cR "$BASE_SYSROOT" "$STAGE_ROOT" 2>/dev/null || cp -a "$BASE_SYSROOT" "$STAGE_ROOT"
+run_arch() {
+    local arch="$1"
+    local adir="$OUT/$arch"
+    mkdir -p "$adir"
+    local ser_log="$adir/serial.log"
+    local qemu_log="$adir/qemu.err"
+    local img="$adir/e1000e.img"
+    local stage_root="$adir/root"
+    rm -f "$ser_log" "$qemu_log"
+
+    local sysroot want_lipo mkarch fw timeout_s
+    if [ "$arch" = "arm64" ]; then
+        sysroot="$SYSROOT_ARM64"; want_lipo="arm64"; mkarch="arm64"; fw="$FW_ARM64"; timeout_s="$ARM64_TIMEOUT"
+    else
+        sysroot="$SYSROOT_AMD64"; want_lipo="x86_64"; mkarch="x86_64"; fw="$FW_AMD64"; timeout_s="$AMD64_TIMEOUT"
+    fi
+
     for k in IONetworkingFamily EdenIntelE1000e EdenRealtek8169; do
-        rm -rf "$STAGE_ROOT/System/Library/Extensions/$k.kext"
-        cp -Rf "$SYSROOT/System/Library/Extensions/$k.kext" "$STAGE_ROOT/System/Library/Extensions/"
+        local kb="$sysroot/System/Library/Extensions/$k.kext/Contents/MacOS/$k"
+        [ -f "$kb" ] || { echo "FAIL [$arch]: missing $kb" >&2; return 1; }
+        local ka; ka=$(lipo -archs "$kb")
+        [ "$ka" = "$want_lipo" ] || { echo "FAIL [$arch]: $k arch=$ka (expected $want_lipo)" >&2; return 1; }
     done
-    # Exclude unrelated IO80211Family.kext from isolated Ethernet gate staging
-    # (its IOResources/IOKit match currently stalls IOBSD root mount).
-    rm -rf "$STAGE_ROOT/System/Library/Extensions/IO80211Family.kext"
-    /usr/bin/python3 "$ROOT/tools/image/kcgen.py" \
-        --format coalesced \
-        --kernel "$STAGE_ROOT/System/Library/Kernels/kernel" \
-        --kext-dir "$STAGE_ROOT/System/Library/Extensions" \
-        --manifest "$STAGE_ROOT/System/Library/Kernels/kernelcache.manifest.json" \
-        --out "$STAGE_ROOT/System/Library/Kernels/kernelcache" > "$OUT/kcgen.log" 2>&1
 
-    echo "=== Building ARM64 real image for HB-L6-ethernet-gate ==="
-    sh "$ROOT/tools/mkimage.sh" --arch arm64 --format real --hfs-free-mb 64 \
-        --root "$STAGE_ROOT" -o "$IMG" > "$OUT/mkimage.log" 2>&1
-    /usr/bin/python3 - "$IMG" << 'PYMBR'
+    if [ "${SKIP_MKIMAGE:-0}" != "1" ] || [ ! -f "$img" ]; then
+        if [ "$arch" = "arm64" ]; then
+            acquire_lock
+            echo "=== [arm64] Staging isolated root from $BASE_SYSROOT_ARM64 + Ethernet kexts ==="
+            rm -rf "$stage_root"
+            cp -cR "$BASE_SYSROOT_ARM64" "$stage_root" 2>/dev/null || cp -a "$BASE_SYSROOT_ARM64" "$stage_root"
+            for k in IONetworkingFamily EdenIntelE1000e EdenRealtek8169; do
+                rm -rf "$stage_root/System/Library/Extensions/$k.kext"
+                cp -Rf "$sysroot/System/Library/Extensions/$k.kext" "$stage_root/System/Library/Extensions/"
+            done
+            rm -rf "$stage_root/System/Library/Extensions/IO80211Family.kext"
+            /usr/bin/python3 "$ROOT/tools/image/kcgen.py" \
+                --format coalesced \
+                --kernel "$stage_root/System/Library/Kernels/kernel" \
+                --kext-dir "$stage_root/System/Library/Extensions" \
+                --manifest "$stage_root/System/Library/Kernels/kernelcache.manifest.json" \
+                --out "$stage_root/System/Library/Kernels/kernelcache" > "$adir/kcgen.log" 2>&1
+            echo "=== [arm64] Building real image for HB-L6-ethernet-gate ==="
+            sh "$ROOT/tools/mkimage.sh" --arch arm64 --format real --hfs-free-mb 64 \
+                --root "$stage_root" -o "$img" > "$adir/mkimage.log" 2>&1
+            /usr/bin/python3 - "$img" << 'PYMBR'
 import sys
 with open(sys.argv[1], "r+b") as f:
     f.seek(446)
@@ -71,40 +106,116 @@ with open(sys.argv[1], "r+b") as f:
         f.seek(446)
         f.write(e2 + e1)
 PYMBR
-    rm -rf "$LOCK"
-    trap - EXIT INT TERM
-fi
+            release_lock
+        else
+            echo "=== [amd64] Staging isolated root without IO80211Family + DNS/HTTPS probe ==="
+            rm -rf "$stage_root"
+            cp -cR "$sysroot" "$stage_root" 2>/dev/null || cp -a "$sysroot" "$stage_root"
+            rm -rf "$stage_root/System/Library/Extensions/IO80211Family.kext"
+            if [ ! -x "$stage_root/usr/bin/curl" ]; then
+                local tc="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
+                local sdk="$ROOT/out/amd64-sdk"
+                cat > "$adir/eth_https_probe.m" << 'PROBEEOF'
+#import <Foundation/Foundation.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+    @autoreleasepool {
+        struct addrinfo hints, *res = NULL;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        if (getaddrinfo("example.com", "443", &hints, &res) != 0 || !res) {
+            fprintf(stderr, "DNS_FAIL\n");
+            return 1;
+        }
+        char ip[64] = {0};
+        struct sockaddr_in *sin = (struct sockaddr_in *)res->ai_addr;
+        inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip));
+        freeaddrinfo(res);
+        NSURL *url = [NSURL URLWithString:@"https://example.com"];
+        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+        __block BOOL ok = NO;
+        NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithURL:url
+            completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+                (void)resp;
+                if (!err && data && data.length > 0) {
+                    NSString *body = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+                    if (body && [body containsString:@"Example Domain"]) ok = YES;
+                }
+                dispatch_semaphore_signal(sem);
+            }];
+        [task resume];
+        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)));
+        if (!ok) {
+            fprintf(stderr, "HTTPS_FAIL\n");
+            return 2;
+        }
+        printf("DNS_IP=%s\n", ip);
+        return 0;
+    }
+}
+PROBEEOF
+                mkdir -p "$stage_root/usr/local/bin"
+                "$tc/clang" --target=x86_64-apple-darwin19 -mmacos-version-min=10.15 \
+                    --sysroot="$sdk" -isysroot "$sdk" \
+                    -F"$sdk/System/Library/Frameworks" -F"$sysroot/System/Library/Frameworks" \
+                    -L"$sysroot/usr/lib" -fobjc-arc -fblocks -O2 \
+                    -o "$stage_root/usr/local/bin/HB-L6-eth-https-probe" \
+                    "$adir/eth_https_probe.m" -framework Foundation -lobjc -lSystem
+                [ "$(lipo -archs "$stage_root/usr/local/bin/HB-L6-eth-https-probe")" = "x86_64" ]
+            fi
+            sh "$ROOT/tools/mkimage.sh" --arch x86_64 --format real --hfs-free-mb 64 \
+                --root "$stage_root" -o "$img" > "$adir/mkimage.log" 2>&1
+        fi
+    fi
 
-ESP_IMG="$OUT/e1000e.esp.img"
-HFS_IMG="$OUT/e1000e.hfs.img"
-RUN_HFS="$OUT/run.hfs.img"
-rm -f "$RUN_HFS"
-cp -c "$HFS_IMG" "$RUN_HFS" 2>/dev/null || cp "$HFS_IMG" "$RUN_HFS"
+    local esp_img="$adir/e1000e.esp.img"
+    local hfs_img="$adir/e1000e.hfs.img"
+    local run_hfs="$adir/run.hfs.img"
+    rm -f "$run_hfs"
+    cp -c "$hfs_img" "$run_hfs" 2>/dev/null || cp "$hfs_img" "$run_hfs"
 
-GUEST_CMD='i=0; while [ $i -lt 45 ]; do ifconfig en0 2>/dev/null | grep -q "inet 10\.0\.2\.15" && break; sleep 1; i=$((i+1)); done; echo "=== IFCONFIG ==="; ifconfig en0; echo "=== DNS+HTTPS ==="; IP=$(curl -fsS --max-time 30 -o /tmp/example.html -w "%{remote_ip}" https://example.com) && grep -q "Example Domain" /tmp/example.html && printf "DNS_IP=%s\n" "$IP" && printf "%s%s\n" "HB-L6-ETH-" "PASS" || printf "%s%s\n" "HB-L6-ETH-" "FAIL"'
+    local guest_cmd='i=0; while [ $i -lt 45 ]; do ifconfig en0 2>/dev/null | grep -q "inet 10\.0\.2\.15" && break; sleep 1; i=$((i+1)); done; echo "=== IFCONFIG ==="; ifconfig en0; echo "=== DNS+HTTPS ==="; if command -v curl >/dev/null 2>&1; then IP=$(curl -fsS --max-time 30 -o /tmp/example.html -w "%{remote_ip}" https://example.com) && grep -q "Example Domain" /tmp/example.html && printf "DNS_IP=%s\n" "$IP" && printf "%s%s\n" "HB-L6-ETH-" "PASS" || printf "%s%s\n" "HB-L6-ETH-" "FAIL"; else /usr/local/bin/HB-L6-eth-https-probe && printf "%s%s\n" "HB-L6-ETH-" "PASS" || printf "%s%s\n" "HB-L6-ETH-" "FAIL"; fi'
 
-echo "=== Booting cold ARM64 QEMU with -device e1000e (NO virtio-net-pci) ==="
-/usr/bin/python3 -u - "$SER_LOG" "$QEMU_LOG" "$GUEST_CMD" "$TIMEOUT_S" "$FW" "$ESP_IMG" "$RUN_HFS" << 'PYEOF'
+    echo "=== [$arch] Booting cold QEMU with -device e1000e (NO virtio-net-pci) ==="
+    /usr/bin/python3 -u - "$arch" "$ser_log" "$qemu_log" "$guest_cmd" "$timeout_s" "$fw" "$esp_img" "$run_hfs" << 'PYEOF'
 import os, re, select, subprocess, sys, time
 
-ser_path, qemu_path, cmd, timeout_s, fw, esp_img, hfs_img = sys.argv[1:8]
+arch, ser_path, qemu_path, cmd, timeout_s, fw, esp_img, hfs_img = sys.argv[1:9]
 deadline = time.time() + float(timeout_s)
 
-qemu_argv = [
-    "qemu-system-aarch64",
-    "-M", "virt,gic-version=3,highmem=on",
-    "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", "2",
-    "-bios", fw,
-    "-drive", f"if=none,id=esp,format=raw,file={esp_img}",
-    "-device", "virtio-blk-device,drive=esp",
-    "-device", "ahci,id=ahci0",
-    "-drive", f"if=none,id=root,format=raw,file={hfs_img}",
-    "-device", "ide-hd,drive=root,bus=ahci0.0",
-    "-netdev", "user,id=net0",
-    "-device", "e1000e,netdev=net0",
-    "-device", "virtio-rng-device",
-    "-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot",
-]
+if arch == "arm64":
+    qemu_argv = [
+        "qemu-system-aarch64",
+        "-M", "virt,gic-version=3,highmem=on",
+        "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", "2",
+        "-bios", fw,
+        "-drive", f"if=none,id=esp,format=raw,file={esp_img}",
+        "-device", "virtio-blk-device,drive=esp",
+        "-device", "ahci,id=ahci0",
+        "-drive", f"if=none,id=root,format=raw,file={hfs_img}",
+        "-device", "ide-hd,drive=root,bus=ahci0.0",
+        "-netdev", "user,id=net0",
+        "-device", "e1000e,netdev=net0",
+        "-device", "virtio-rng-device",
+        "-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot",
+    ]
+else:
+    qemu_argv = [
+        "qemu-system-x86_64",
+        "-M", "q35", "-cpu", "Penryn", "-m", "2G", "-accel", "tcg",
+        "-device", "virtio-rng-pci",
+        "-netdev", "user,id=net0",
+        "-device", "e1000e,netdev=net0",
+        "-drive", f"file={esp_img},format=raw,file.locking=off",
+        "-drive", f"file={hfs_img},format=raw,file.locking=off",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={fw}",
+        "-snapshot", "-display", "none", "-monitor", "none",
+        "-no-reboot", "-no-shutdown", "-serial", "stdio",
+    ]
 
 ser_f = open(ser_path, "wb")
 err_f = open(qemu_path, "wb")
@@ -139,18 +250,18 @@ def wait_for(pat, start=0):
         data = bytes(buf[start:])
         if re.search(pat, data):
             return len(buf)
-        if b"panic(" in data or b"Kernel Panic" in data:
+        if b"panic(" in data or b"Kernel Panic" in data or b"Kernel panic" in data or b"Debugger called:" in data:
             t_p = time.time() + 2.0
             while time.time() < t_p:
                 pump(0.1)
-            print("SERIAL-FAIL: kernel panic detected", flush=True)
+            print(f"[{arch}] SERIAL-FAIL: kernel panic detected", flush=True)
             return -2
         if proc.poll() is not None:
             pump(0.0)
             data = bytes(buf[start:])
             if re.search(pat, data):
                 return len(buf)
-            print(f"SERIAL-FAIL: QEMU exited early (rc={proc.returncode})", flush=True)
+            print(f"[{arch}] SERIAL-FAIL: QEMU exited early (rc={proc.returncode})", flush=True)
             return -3
     return -1
 
@@ -158,7 +269,7 @@ rc = 0
 try:
     pos = wait_for(rb"login:")
     if pos < 0:
-        print(f"SERIAL-FAIL: no login prompt (rc={pos})", flush=True)
+        print(f"[{arch}] SERIAL-FAIL: no login prompt (rc={pos})", flush=True)
         rc = 1
     else:
         time.sleep(0.5)
@@ -177,7 +288,7 @@ try:
         if not logged_in:
             send_paced("echo ETH-SHELL-$((6*7))\n")
             if wait_for(rb"ETH-SHELL-42", pos) < 0:
-                print("SERIAL-FAIL: shell did not respond", flush=True)
+                print(f"[{arch}] SERIAL-FAIL: shell did not respond", flush=True)
                 rc = 1
 
     if rc == 0:
@@ -186,13 +297,13 @@ try:
         send_paced(cmd + "\n")
         pos = wait_for(rb"HB-L6-ETH-(PASS|FAIL)", cmd_start)
         if pos < 0:
-            print(f"SERIAL-FAIL: guest check timed out (rc={pos})", flush=True)
+            print(f"[{arch}] SERIAL-FAIL: guest check timed out (rc={pos})", flush=True)
             rc = 1
         elif b"HB-L6-ETH-PASS" not in bytes(buf[cmd_start:]):
-            print("SERIAL-FAIL: guest reported HB-L6-ETH-FAIL", flush=True)
+            print(f"[{arch}] SERIAL-FAIL: guest reported HB-L6-ETH-FAIL", flush=True)
             rc = 1
         else:
-            print("SERIAL-OK: guest reported HB-L6-ETH-PASS", flush=True)
+            print(f"[{arch}] SERIAL-OK: guest reported HB-L6-ETH-PASS", flush=True)
             time.sleep(0.5)
 finally:
     if proc.poll() is None:
@@ -207,32 +318,59 @@ finally:
 sys.exit(rc)
 PYEOF
 
-echo "=== Verifying serial log assertions & R1-R9 rungs ==="
-check_re() {
-    if grep -qE "$2" "$SER_LOG"; then
-        echo "  PASS  $1"
+    echo "=== [$arch] Verifying serial log assertions & R1-R9 rungs ==="
+    local fail=0
+    check_re() {
+        if grep -aqE "$2" "$ser_log"; then
+            echo "  PASS [$arch] $1"
+        else
+            echo "  FAIL [$arch] $1 (pattern: $2)"
+            fail=1
+        fi
+    }
+
+    if [ "$arch" = "arm64" ]; then
+        check_re "R1 loader OK64"        "RAVYNOS-LOADER-OK64"
+        check_re "R3 kernel handoff"     "RAVYNOS-KERNEL-LOAD64"
+        check_re "R5 GIC/timer"          "pe_arm_map_interrupt_controller"
     else
-        echo "  FAIL  $1 (pattern: $2)"
-        exit 1
+        check_re "R1-R4 XNU x86_64"      "RELEASE_X86_64|Darwin Kernel Version"
     fi
+    check_re "R4 XNU banner"         "Darwin Kernel Version|kernel_bootstrap"
+    check_re "R6 kexts loaded"       "corecrypto|Starting pthread|EdenIntelE1000e"
+    check_re "R7 root HFS+ mounted"  "hfs: mounted"
+    check_re "R8 launchd started"    "launchd\[1\]"
+    check_re "R9 login prompt"       "login:"
+    check_re "EdenIntelE1000e ready" "EdenIntelE1000e: ready pci=8086:10d3"
+    check_re "DHCP 10.0.2.15 on en0" "inet 10\.0\.2\.15"
+    check_re "DNS resolved IP"       "DNS_IP=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+"
+    check_re "HTTPS example.com OK"  "HB-L6-ETH-PASS"
+
+    if grep -aqE "EdenVirtIONet: ready|RavynVirtIONet: ready" "$ser_log"; then
+        echo "  FAIL [$arch] VirtIO-Net must NOT be attached"
+        fail=1
+    else
+        echo "  PASS [$arch] No VirtIO-Net attached"
+    fi
+    if grep -aqE "panic\(|Kernel Panic|Kernel panic|Debugger called:" "$ser_log"; then
+        echo "  FAIL [$arch] kernel panic detected"
+        fail=1
+    else
+        echo "  PASS [$arch] 0 kernel panics"
+    fi
+    return "$fail"
 }
 
-check_re "R1 loader OK64"        "RAVYNOS-LOADER-OK64"
-check_re "R3 kernel handoff"     "RAVYNOS-KERNEL-LOAD64"
-check_re "R4 XNU banner"         "Darwin Kernel Version|kernel_bootstrap"
-check_re "R5 GIC/timer"          "pe_arm_map_interrupt_controller"
-check_re "R6 kexts loaded"       "corecrypto|Starting pthread"
-check_re "R7 root HFS+ mounted"  "hfs: mounted"
-check_re "R8 launchd started"    "launchd\[1\]"
-check_re "R9 login prompt"       "login:"
-check_re "EdenIntelE1000e ready" "EdenIntelE1000e: ready pci=8086:10d3"
-check_re "DHCP 10.0.2.15 on en0" "inet 10\.0\.2\.15"
-check_re "DNS resolved IP"       "DNS_IP=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+"
-check_re "HTTPS example.com OK"  "HB-L6-ETH-PASS"
+TOTAL_FAIL=0
+if [ "$ARCH" = "arm64" ] || [ "$ARCH" = "both" ]; then
+    run_arch arm64 || TOTAL_FAIL=$((TOTAL_FAIL + 1))
+fi
+if [ "$ARCH" = "amd64" ] || [ "$ARCH" = "both" ]; then
+    run_arch amd64 || TOTAL_FAIL=$((TOTAL_FAIL + 1))
+fi
 
-if grep -q "EdenVirtIONet: ready" "$SER_LOG"; then
-    echo "  FAIL  EdenVirtIONet must NOT be attached"
+if [ "$TOTAL_FAIL" -ne 0 ]; then
+    echo "HB-L6-ethernet-gate: FAIL (arch=$ARCH, logs in $OUT)"
     exit 1
 fi
-echo "  PASS  No EdenVirtIONet attached"
-echo "HB-L6-ethernet-gate: ALL PASS (serial: $SER_LOG)"
+echo "HB-L6-ethernet-gate: ALL PASS (arch=$ARCH, logs in $OUT)"

@@ -837,7 +837,7 @@ IONVMEController::submitAdmin(NVMeCommand *cmd, UInt32 timeoutMs, UInt32 *result
             NVMELog("admin opcode=0x%x status=0x%x", cmd->opc, status);
             return kIOReturnError;
         }
-        delay_for_interval(50, kMicrosecondScale);
+        IODelay(50);
     }
 
     IOLockUnlock(fAdminLock);
@@ -879,7 +879,7 @@ IONVMEController::pollLoop(void)
             }
         } else {
             IOLockUnlock(fIOLock);
-            delay_for_interval(15, kMicrosecondScale);
+            IODelay(15);
             IOLockLock(fIOLock);
         }
     }
@@ -1165,7 +1165,7 @@ IONVMEController::submitIOSync(NVMeCommand *cmd, UInt32 timeoutMs)
                 }
             } else {
                 IOLockUnlock(fIOLock);
-                delay_for_interval(50, kMicrosecondScale);
+                IODelay(50);
                 IOLockLock(fIOLock);
             }
         }
@@ -1270,7 +1270,7 @@ IONVMEController::readWriteBounce(bool write, UInt64 block, UInt64 nblks,
                     }
                 } else {
                     IOLockUnlock(fIOLock);
-                    delay_for_interval(50, kMicrosecondScale);
+                    IODelay(50);
                     IOLockLock(fIOLock);
                 }
             }
@@ -1401,7 +1401,7 @@ IONVMEController::flush(void)
             drainCompletionsLocked(batch, kCompleteBatch, &dc);
             IOLockUnlock(fIOLock);
             if (dc > 0) finishAsyncList(batch, dc);
-            else delay_for_interval(50, kMicrosecondScale);
+            else IODelay(50);
             IOLockLock(fIOLock);
         }
     }
