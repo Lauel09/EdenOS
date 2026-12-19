@@ -14,6 +14,10 @@ Supersedes breadth-driven lane scheduling under `Docs/CANON.md`. Every layer is 
 3. **No custom end-user GUI apps:** Core OS shell surfaces (`loginwindow`, `Dock.app`, `SystemUIServer`, `System Settings.app`, `DiskImageMounter.app`, `Installer.app`) are in scope; end-user apps (terminal, editor, browser, etc.) must be **unmodified upstream macOS binaries** (`Docs/fleet/notes/os-scope-no-custom-apps.md`).
 4. **Disjoint ownership & bounded budgets:** Parallel slots must own strictly disjoint paths, stage clean dual-arch sysroots (`../build/sysroot-arm64` and `../build/sysroot-amd64`), and close permanently once their gate passes.
 5. **Upstream-first (NEVER reinvent commodity subsystems):** Never write from-scratch reimplementations of complex protocols, engines, codecs, math/DSP libraries, or graphics stacks (HTML/CSS/WebKit, OpenGL rasterizers, Kerberos/GSS/LDAP/BER, BLAS/FFT, audio/video codecs, etc.) when a battle-tested, permissively licensed upstream library exists (Apple OSS, Heimdal, OpenLDAP, Mesa/Zink/ANGLE, WebKit, OpenBLAS, FFmpeg, `quickjs-ng`, SwiftShader, etc.). Always port/wrap upstream for both `arm64` and `amd64` instead of writing toy subsets to pass synthetic gates, and never vendor duplicate copies of libraries already in `Libraries/` or `contrib/`. Existing shortcuts (`WebKit`, `OpenGL/glstubs.c`, `Kerberos`/`GSS`/`LDAP`, `Accelerate`/`ALACDecoder.c`, duplicate `CoreText/{libxml2,libiconv}`) are tracked in `ROADMAP.md` for upstream replacement.
+6. **Visual craft & mandatory Vision-Critique Loop (all GUI / shell work):**
+   - **Split plumbing from polish:** Never combine OS backend plumbing and flagship visual UI in the same task. Land the backend + functional gate first, then run a dedicated UI-only polish pass.
+   - **Zero blind UI landings:** Exit-code / non-black-pixel bash gates are necessary for regressions, but **never sufficient** for visual quality. Every GUI polish task MUST boot QEMU, capture `2x` Retina QMP PNG screenshots (Light + Dark mode), inspect those PNGs with vision alongside `/Users/ariya/eden-os/desktop-mockup.jpeg` (and macOS visual standards), list the top concrete visual flaws (alignment, padding, contrast, blur, shadows, typography, icons), and run at least **2 critique-and-fix passes** before reporting DONE.
+   - **One shared Design System:** All OS apps must use shared `AppKit` + `SkyLight` materials (`NSVisualEffectView`), semantic `NSColor`/`NSAppearance` tokens, upgraded stock controls, and system symbols — never ad-hoc per-app flat opaque `drawRect:` themes.
 
 ---
 
@@ -113,6 +117,28 @@ Before committing any slot, verify `lipo -archs` (`arm64` only in `../build/sysr
 ## Phase 7 (Days 2–7) — macOS-Grade Polished Desktop Experience `[NORTH STAR]`
 
 *Goal: A tear-free 60Hz, visually authentic, daily-usable macOS desktop across `arm64` and `amd64` — crisp HiDPI fonts, polished Dock, interactive menu bar & `SystemUIServer`, functional `System Settings`, full `loginwindow` login/logout/lock/power lifecycle, smooth traffic-light window management, seamless GUI `.dmg`/`.pkg` app install, and real unmodified macOS GUI apps.*
+
+### 7.0 Visual Foundation & Unified macOS Design System (`P7-VF1` .. `P7-VF6`) `[REQUIRED FOR NON-TOY UI]`
+*Why this comes first: 80% of macOS's visual quality comes from `SkyLight` + `AppKit` materials, controls, typography, and icons — not per-app hacks. Break visual craft into small, single-concern tasks so models focus 100% on visual fidelity, verified via mandatory QMP PNG vision-critique rounds against `/Users/ariya/eden-os/desktop-mockup.jpeg`.*
+
+- **`P7-VF1` — Compositor Backdrop Blur, Multi-Layer Shadows & Specular Rims (`PrivateFrameworks/SkyLight/` + `CoreServices/SkyLightServer/`):**
+  - Implement real separable Gaussian/Kawase backdrop blur behind translucent surfaces (`SLSWindowSetBackdropMaterial` for Menu Bar, Dock, sidebars, popovers, HUDs, Lock Screen), two-layer soft window drop shadows (wide ambient + tight contact), crisp `1px` specular inner rim highlight (`rgba(255,255,255,0.12)` Dark / `rgba(0,0,0,0.08)` Light), and anti-aliased rounded corners (`10–12pt` windows, `16pt` Dock/popovers).
+- **`P7-VF2` — Real `NSVisualEffectView` & Canonical `NSAppearance` Design Tokens (`Frameworks/AppKit/`):**
+  - Implement `NSVisualEffectView` (`NSVisualEffectMaterialSidebar`, `Menu`, `Popover`, `HUDWindow`, `Titlebar`, `HeaderView`) wired to `P7-VF1` backdrop blur, plus one unified Light/Dark semantic token table (`windowBackgroundColor`, `controlBackgroundColor`, `underPageBackgroundColor`, `selectedContentBackgroundColor`, `separatorColor`, `labelColor`, `secondaryLabelColor`, `controlAccentColor`, standard spacing/corner-radius constants).
+- **`P7-VF3` — Built-In System Symbol Pack (`NSImage +imageWithSystemSymbolName:`):**
+  - Bundle a clean permissive icon set (MIT **Lucide** / **Phosphor**, `@1x`/`@2x`, template-tintable) and wire `[NSImage imageWithSystemSymbolName:accessibilityDescription:]` so every CoreServices app gets crisp macOS-grade monochrome & multicolor icons automatically (zero crude hand-drawn shapes or text-only buttons).
+- **`P7-VF4` — Modern macOS `AppKit` Stock Controls (`Frameworks/AppKit/`):**
+  - Upgrade legacy Cocotron flat beveled controls to modern macOS visuals: pill `NSSwitch`, primary/secondary/borderless `NSButtonCell` with hover/pressed states, thin-track `NSSliderCell` with shadowed knob, `NSSegmentedControl`, clean `NSTextField`/search pills with rounded accent focus rings, and inset rounded `NSTableView`/`NSOutlineView` sidebar selection pills.
+- **`P7-VF5` — Typography Hierarchy & Visual Showcase Verification (`CoreText` + `AppKit`):**
+  - Lock down consistent type hierarchy (`11pt` caption, `13pt` body/control, `15pt` section, `20pt` semibold header; weights 400/500/600/700, `2x` Retina crispness, Dark-mode stem darkening) and build a small `VisualShowcase.app` gallery rendering every control, blur material, shadow, font weight, and symbol in Light + Dark mode; iterate via QMP PNG vision critique until indistinguishable from native macOS controls.
+- **`P7-VF6` — Dedicated Per-Surface UI-Only Polish Passes (1 Surface / Task, Mandatory Vision Critique Loop):**
+  - After `P7-VF1..VF5` land, run focused UI-only passes (zero backend churn; each pass captures Light + Dark `2x` QMP PNGs, compares against `/Users/ariya/eden-os/desktop-mockup.jpeg`, and performs >= 2 critique-and-fix rounds):
+    - `P7-VF6a`: Wallpaper + Top Menu Bar + Popovers (`SystemUIServer`)
+    - `P7-VF6b`: Frosted Dock + Magnification + Stacks + Desktop Icons (`Dock.app`)
+    - `P7-VF6c`: Window Chrome + Traffic Lights + `Cmd+Tab` HUD (`SkyLightServer`)
+    - `P7-VF6d`: `loginwindow` + Lock Screen (`loginwindow`)
+    - `P7-VF6e`: `System Settings.app` (replace ad-hoc flat `SSTheme` fills with `NSVisualEffectView` sidebar + `P7-VF3` symbols + `P7-VF4` controls)
+    - `P7-VF6f`: `DiskImageMounter.app` + `Installer.app`
 
 ### 7.1 Typography & Font Polish (`P7-T1`, `P7-T3`, `P7-T16`)
 - **Full System Font Stack (`/System/Library/Fonts/` & `Frameworks/CoreText/`):** Metric-matched Apple UI font role mappings (`CTFontCreateUIFontForLanguage` / `NSFont`) for **UI Sans** (`.AppleSystemUIFont` / `SF Pro` Regular 400, Medium 500, Semibold 600, Bold 700 with optical tracking curve), **UI Mono** (`.AppleSystemUIFontMonospaced` / `SF Mono` & `Menlo` with complete `U+2500..U+259F` box/block glyphs for `Alacritty.app`), **UI Serif** (`New York`/`Times`), and **Symbols + Color Emoji** (`⌘ ⌥ ⌃ ⇧ ⌫ ⏎ ⎋ ✓ • ▸` + Unicode emoji `COLR`/`sbix`), backed by a deterministic global cascade list (`0` `.notdef` tofu boxes).
@@ -250,3 +276,24 @@ Before committing any slot, verify `lipo -archs` (`arm64` only in `../build/sysr
 - **NO Window-Manager Feature Sprawl:** Defer Mission Control/Exposé, virtual Spaces, Stage Manager, Notification Center/Widgets, Spotlight indexing, and Siri/VoiceOver.
 - **NO Gatekeeper / Quarantine / TCC Nag Dialogs:** Keep `.dmg`/`.pkg` installs frictionless under EdenOS's FREEDOM policy.
 - **NO Synthetic Breadth Passes:** Zero open-ended framework stubbing or standalone probes detached from real desktop defects.
+
+---
+
+## Post-Phase 7 (Phase 8) — Swift Toolchain, Swift+AppKit Essential Apps & SwiftUI Track
+*Queued for fleet / smarter-model execution after Phase 7 Desktop Gold reaches 100% (dual-arch `arm64` + `amd64`). Note: `HB-L2-swift6-dyld` (Swift 6.2 runtime + `dyld` Foundation overlay) is already DONE.*
+
+1. **Stage 1 — Swift 6.x Compiler & Stdlib (`swiftc` + `libswiftCore` / `libswift_Concurrency`):**
+   - Build host/target `swiftc` atop our vendored `swiftlang/llvm-project` and stage full Swift runtime/stdlib + `swift-foundation` in `../build/sysroot-arm64` and `../build/sysroot-amd64`.
+   - **Exit gate:** Swift CLI + `async/await` Concurrency binary compiles and runs cleanly on both `arm64` and `amd64`.
+2. **Stage 2 — Darwin / ObjC / Foundation / AppKit SDK Overlays:**
+   - Complete Clang `module.modulemap` coverage across `EdenOS.sdk` and stage Swift overlays (`Darwin`, `ObjectiveC`, `Dispatch`, `Foundation`, `CoreGraphics`, `QuartzCore`, `AppKit`).
+   - **Exit gate:** Swift + AppKit GUI app compiles against `EdenOS.sdk` and renders cleanly on both `arm64` and `amd64`.
+3. **Stage 3 — Essential Native OS Apps (Objective-C / Swift + AppKit, No SwiftUI Required):**
+   - Once Stages 1–2 and Phase 7 basics are green, build/modernize **only** the core macOS-grade OS apps where no permissive pure-AppKit upstream exists (dual-arch `arm64` + `amd64`), while staying **upstream-first** everywhere a real upstream app exists (Terminal → `Alacritty.app`, Text/Code Editor → `CotEditor.app`/`MacVim.app`, Hex Editor → `Hex Fiend.app`, PDF Viewer → BSD ObjC/AppKit `Skim.app`, Archive Extraction → evaluate upstream `The Unarchiver`/`XADMaster`, plus upstream media/browser engines):
+     - **`Filer.app` (`/System/Library/CoreServices/Filer.app` — macOS Finder equivalent):** Expand the 94-line `CoreServices/Filer/FilerMain.m` stub into a full native AppKit file manager (`NSSplitView` Favorites/Volumes sidebar, List `NSTableView` + Icon grid + Column `NSBrowser` views, back/forward/path bar, live search filter, `NSFileManager` copy/move/rename/Trash, `NSWorkspace` launch/"Open With", `NSPasteboard` drag-and-drop, `.dmg`/`.pkg` handoff, Get Info). *(Built natively because MIT Swift file managers require SwiftUI, `GWorkspace`/`Nimble Commander` are GPL, and `ravynOS Filer` is Qt/C++.)*
+     - **`Activity Monitor.app` (`/System/Applications/Utilities/Activity Monitor.app`):** Live CPU/Memory/Disk/Network process inspector (`NSTableView` sortable by PID/User/%CPU/RSS, sparkline graphs, `SIGTERM`/`SIGKILL` quit & force-quit, process inspect) backed by EdenOS `libproc`/`sysctl`/`mach_task_info`.
+     - **`Disk Utility.app` (`/System/Applications/Utilities/Disk Utility.app`):** Physical disks, partitions, and mounted volumes/DMGs sidebar; mount/unmount/eject, format/erase, First Aid (`fsck`), and disk image creation — thin AppKit shell over `DiskArbitration.framework` + `diskutil` + strict-Denim `dmg`.
+     - **`Console.app` (`/System/Applications/Utilities/Console.app`):** Live streaming log & crash-report viewer (`NSTableView` with subsystem/level/process filters + `DiagnosticReports` browser) backed directly by EdenOS `logd` (`libsystem_oslog`) and `ReportCrash`.
+     - **Modernize Phase 7 shell utilities** (`System Settings.app`, `DiskImageMounter.app`, `Installer.app`) and run unmodified MIT/Apache/BSD AppKit macOS apps (`CotEditor.app`, `Skim.app`, etc.).
+4. **Stage 4 — SwiftUI Layer (After Basics Are Done):**
+   - Only after Stages 1–3 are solid, evaluate and integrate an open-source SwiftUI stack (e.g., `OpenSwiftUI` + `OpenAttributeGraph`) to unlock SwiftUI-based macOS apps and modern declarative UI.
