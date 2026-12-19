@@ -1797,7 +1797,9 @@ static long lw_teardown_session(uid_t uid)
     int64_t t0 = lw_now_ms();
     lw_set_state(LW_STATE_LOGGING_OUT);
 
-    /* 1. Stop supervising and send SIGTERM to session agents (and their pgroups) & user processes */
+    /* 1. Stop supervising and send SIGTERM to session agents (and their pgroups)
+     *    as well as all gui/<uid> user processes so non-KeepAlive apps exit and
+     *    are reaped by launchd before bootout removes the domain records. */
     pid_t tracked[3] = { g_dock_pid, g_sui_pid, g_term_pid };
     for (int i = 0; i < 3; i++) {
         if (tracked[i] > 1) {
@@ -1807,10 +1809,41 @@ static long lw_teardown_session(uid_t uid)
     }
     (void)lw_signal_uid_processes(uid, SIGTERM);
 
-    /* 2. Bounded grace window (up to 3s, short-circuiting immediately once exited;
-     *    escalate to SIGKILL at 600ms so logout always completes in < 1.5s) */
+#if defined(__x86_64__)
+    const int64_t pre_bootout_ms = 2000;
+#else
+    const int64_t pre_bootout_ms = 350;
+#endif
+    while (lw_now_ms() - t0 < pre_bootout_ms) {
+        int st = 0;
+        pid_t reaped;
+        while ((reaped = waitpid(-1, &st, WNOHANG)) > 0) {
+            for (int i = 0; i < 3; i++) {
+                if (tracked[i] == reaped) tracked[i] = -1;
+            }
+        }
+        if (lw_signal_uid_processes(uid, 0) == 0)
+            break;
+        usleep(20000);
+    }
+
+    /* 2. Invoke launchctl bootout gui/<uid> so launchd stops respawning any
+     *    KeepAlive jobs and tears down the gui/<uid> domain cleanly. */
+    char domain[32];
+    snprintf(domain, sizeof(domain), "gui/%u", (unsigned)uid);
+    char *bootout_argv[] = { (char *)LW_LAUNCHCTL_BIN, "bootout", domain, NULL };
+    int brc = lw_run_helper(LW_LAUNCHCTL_BIN, bootout_argv);
+    fprintf(stderr, "LOGINWINDOW: launchctl bootout %s rc=%d\n", domain, brc);
+    LW_LOG_INFO("launchctl bootout %s rc=%d", domain, brc);
+
+    /* 3. Signal any remaining uid processes and wait in a bounded post-bootout
+     *    grace window so both live processes and exiting (Z) zombies are fully
+     *    reaped by launchd/loginwindow even on slower TCG hosts. */
+    (void)lw_signal_uid_processes(uid, SIGTERM);
+
+    int64_t t_post = lw_now_ms();
     int escalated = 0;
-    while (lw_now_ms() - t0 < 2500) {
+    while (lw_now_ms() - t_post < 2500) {
         int st = 0;
         pid_t reaped;
         while ((reaped = waitpid(-1, &st, WNOHANG)) > 0) {
@@ -1832,7 +1865,7 @@ static long lw_teardown_session(uid_t uid)
         if (!any_tracked && uid_alive == 0)
             break;
 
-        if (!escalated && lw_now_ms() - t0 >= 600) {
+        if (!escalated && lw_now_ms() - t_post >= 500) {
             escalated = 1;
             for (int i = 0; i < 3; i++) {
                 if (tracked[i] > 1) {
@@ -1845,13 +1878,13 @@ static long lw_teardown_session(uid_t uid)
         usleep(20000);
     }
 
-    /* 3. Invoke launchctl bootout gui/<uid> to guarantee 0 orphan jobs & 0 zombies */
-    char domain[32];
-    snprintf(domain, sizeof(domain), "gui/%u", (unsigned)uid);
-    char *bootout_argv[] = { (char *)LW_LAUNCHCTL_BIN, "bootout", domain, NULL };
-    int brc = lw_run_helper(LW_LAUNCHCTL_BIN, bootout_argv);
-    fprintf(stderr, "LOGINWINDOW: launchctl bootout %s rc=%d\n", domain, brc);
-    LW_LOG_INFO("launchctl bootout %s rc=%d", domain, brc);
+    /* 4. Reset SkyLightServer session state to guarantee 0 leaked windows/IOSurfaces */
+    CGSConnectionID cid = SLSMainConnectionID();
+    if (cid != 0) {
+        int srr = SLSSessionReset(cid, 0);
+        fprintf(stderr, "LOGINWINDOW: SLSSessionReset cid=%d rc=%d\n", cid, srr);
+        LW_LOG_INFO("SLSSessionReset cid=%d rc=%d", cid, srr);
+    }
 
     /* Final reap of any remaining children */
     int st = 0;
@@ -1885,6 +1918,9 @@ static void lw_trigger_power(int is_reboot)
     lw_set_state(LW_STATE_POWERING);
     fprintf(stderr, "LOGINWINDOW: triggering %s\n", bin);
     LW_LOG_INFO("triggering %s", bin);
+    /* Flush dirty buffers and let the control-socket client exit cleanly before halt */
+    sync();
+    usleep(500000);
 
     char *argv[] = { (char *)bin, NULL };
     char *envp[] = { "PATH=/usr/sbin:/sbin:/usr/bin:/bin", NULL };

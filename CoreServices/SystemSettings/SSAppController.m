@@ -552,6 +552,17 @@
     exit(rc);
 }
 
+- (void)applicationWillTerminate:(NSNotification *)notification {
+    (void)notification;
+    [[SSBackend sharedBackend] stopAudioPropertyListener];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
+    CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication,
+                             kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+}
+
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
     (void)sender;
     return YES;

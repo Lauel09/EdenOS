@@ -1,6 +1,13 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import <Cocoa/Cocoa.h>
+#import <signal.h>
+#import <unistd.h>
 #import "SSAppController.h"
+
+static void ss_on_sigterm(int sig) {
+    (void)sig;
+    _exit(0);
+}
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
@@ -31,6 +38,9 @@ int main(int argc, const char *argv[]) {
             [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
             return [controller runSmokeTestSync];
         }
+
+        /* Handle SIGTERM cleanly & immediately during session logout (exit 0, zero zombies/corpses). */
+        signal(SIGTERM, ss_on_sigterm);
 
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];
         [app setDelegate:controller];

@@ -40,6 +40,22 @@ typedef CFTypeRef (*SS_IOHIDCreateSimpleFn)(CFAllocatorRef);
 typedef Boolean   (*SS_IOHIDSetPropFn)(CFTypeRef, CFStringRef, CFTypeRef);
 typedef CFTypeRef (*SS_IOHIDCopyPropFn)(CFTypeRef, CFStringRef);
 
+/* Dynamic SkyLight compositor bindings (exported by EdenOS SkyLight.framework). */
+typedef int (*SS_SLSMainConnectionIDFn)(void);
+typedef int (*SS_SLSSetAppearanceModeFn)(int, int);
+typedef int (*SS_SLSSetDisplayBackingScaleFactorFn)(unsigned int, double);
+
+static void *SSResolveSkyLightSymbol(const char *name) {
+    void *sym = dlsym(RTLD_DEFAULT, name);
+    if (sym) return sym;
+    static void *sSLHandle = NULL;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        sSLHandle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY | RTLD_LOCAL);
+    });
+    return sSLHandle ? dlsym(sSLHandle, name) : NULL;
+}
+
 static const int kSSIOHIDClientTypePassive = 2;
 
 static NSString *const kSSLoginwindowPlistPath = @"/Library/Preferences/com.apple.loginwindow.plist";
@@ -350,6 +366,14 @@ static NSString *SSSysctlString(const char *name) {
     Boolean synced = CFPreferencesSynchronize(kCFPreferencesAnyApplication,
                                               kCFPreferencesCurrentUser,
                                               kCFPreferencesAnyHost);
+    SS_SLSMainConnectionIDFn slsMain = (SS_SLSMainConnectionIDFn)SSResolveSkyLightSymbol("SLSMainConnectionID");
+    SS_SLSSetAppearanceModeFn slsSetApp = (SS_SLSSetAppearanceModeFn)SSResolveSkyLightSymbol("SLSSetAppearanceMode");
+    if (slsMain && slsSetApp) {
+        int cid = slsMain();
+        if (cid != 0) {
+            (void)slsSetApp(cid, dark ? 1 : 0);
+        }
+    }
     [[NSDistributedNotificationCenter defaultCenter]
         postNotificationName:SSAppleInterfaceThemeChangedNotification
                       object:nil
@@ -695,6 +719,11 @@ static NSString *SSSysctlString(const char *name) {
     CFPreferencesSynchronize(CFSTR("com.apple.windowserver"),
                              kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
+    SS_SLSSetDisplayBackingScaleFactorFn slsSetScale =
+        (SS_SLSSetDisplayBackingScaleFactorFn)SSResolveSkyLightSymbol("SLSSetDisplayBackingScaleFactor");
+    if (slsSetScale) {
+        (void)slsSetScale((unsigned int)[self mainDisplayID], clamped);
+    }
     return YES;
 }
 
@@ -1451,7 +1480,36 @@ static NSString *SSSysctlString(const char *name) {
 
 - (NSMutableDictionary *)_readLoginwindowPlist {
     NSString *path = [self _loginwindowPlistPath];
-    NSData *data = [NSData dataWithContentsOfFile:path];
+    const char *cpath = [path fileSystemRepresentation];
+    if (!cpath || access(cpath, R_OK) != 0) {
+        return [NSMutableDictionary dictionary];
+    }
+    FILE *fp = fopen(cpath, "rb");
+    if (!fp) {
+        return [NSMutableDictionary dictionary];
+    }
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        fclose(fp);
+        return [NSMutableDictionary dictionary];
+    }
+    long sz = ftell(fp);
+    if (sz <= 0 || sz > 1024 * 1024) {
+        fclose(fp);
+        return [NSMutableDictionary dictionary];
+    }
+    rewind(fp);
+    void *buf = malloc((size_t)sz);
+    if (!buf) {
+        fclose(fp);
+        return [NSMutableDictionary dictionary];
+    }
+    size_t nr = fread(buf, 1, (size_t)sz, fp);
+    fclose(fp);
+    if (nr == 0) {
+        free(buf);
+        return [NSMutableDictionary dictionary];
+    }
+    NSData *data = [NSData dataWithBytesNoCopy:buf length:nr freeWhenDone:YES];
     if (data && data.length > 0) {
         id plist = [NSPropertyListSerialization propertyListWithData:data
                                                              options:NSPropertyListMutableContainersAndLeaves
@@ -1484,8 +1542,9 @@ static NSString *SSSysctlString(const char *name) {
 - (BOOL)setAutoLoginUser:(NSString *)usernameOrNil error:(NSString **)outError {
     NSString *path = [self _loginwindowPlistPath];
     NSString *dir = [path stringByDeletingLastPathComponent];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    if (![fm fileExistsAtPath:dir]) {
+    const char *cdir = [dir fileSystemRepresentation];
+    if (cdir && access(cdir, F_OK) != 0) {
+        NSFileManager *fm = [NSFileManager defaultManager];
         NSError *mkErr = nil;
         if (![fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:&mkErr]) {
             if (outError) *outError = mkErr ? [mkErr localizedDescription] : @"Failed to create Preferences directory.";
@@ -1509,12 +1568,30 @@ static NSString *SSSysctlString(const char *name) {
         if (outError) *outError = serErr ? [serErr localizedDescription] : @"Failed to serialize loginwindow plist.";
         return NO;
     }
-    NSError *wrErr = nil;
-    BOOL ok = [xmlData writeToFile:path options:NSDataWritingAtomic error:&wrErr];
-    if (!ok && outError) {
-        *outError = wrErr ? [wrErr localizedDescription] : @"Failed to write com.apple.loginwindow.plist (requires root).";
+    const char *cpath = [path fileSystemRepresentation];
+    if (!cpath) {
+        if (outError) *outError = @"Invalid loginwindow plist path.";
+        return NO;
     }
-    return ok;
+    char tmpPath[1024];
+    snprintf(tmpPath, sizeof(tmpPath), "%s.tmp.%d", cpath, (int)getpid());
+    FILE *fp = fopen(tmpPath, "wb");
+    if (!fp) {
+        if (outError) *outError = @"Failed to open temporary loginwindow plist (requires root).";
+        return NO;
+    }
+    size_t nw = fwrite(xmlData.bytes, 1, xmlData.length, fp);
+    int ferr = ferror(fp);
+    fflush(fp);
+    fsync(fileno(fp));
+    fclose(fp);
+    if (nw != xmlData.length || ferr != 0 || rename(tmpPath, cpath) != 0) {
+        unlink(tmpPath);
+        if (outError) *outError = @"Failed to write com.apple.loginwindow.plist (requires root).";
+        return NO;
+    }
+    chmod(cpath, 0644);
+    return YES;
 }
 
 static int SSRunEdenAuth(NSArray<NSString *> *args, NSString *stdinPassword, NSString **outErr) {
