@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: MPL-2.0
+// Dual-arch Foundation ObjC-bridging overlay extensions for EdenOS (P7-T17c).
+// Compiled with -module-name Foundation -enable-library-evolution -import-underlying-module.
+
+@_exported import Foundation
+
+@_silgen_name("eden_nsstring_from_utf8")
+private func _eden_nsstring_from_utf8(_ utf8: UnsafePointer<UInt8>, _ len: Int) -> AnyObject
+
+@_silgen_name("eden_nsstring_utf8_bytes")
+private func _eden_nsstring_utf8_bytes(_ str: AnyObject, _ outLen: UnsafeMutablePointer<Int>) -> UnsafePointer<CChar>
+
+@_silgen_name("eden_nsnotification_create")
+private func _eden_nsnotification_create(_ name: Notification.Name, _ object: AnyObject?, _ userInfo: AnyObject?) -> NSNotification
+
+@_silgen_name("eden_nsnotification_name")
+private func _eden_nsnotification_name(_ notif: AnyObject?) -> Notification.Name
+
+@_silgen_name("eden_nsnotification_object")
+private func _eden_nsnotification_object(_ notif: AnyObject) -> AnyObject?
+
+@_silgen_name("eden_nsnotification_user_info")
+private func _eden_nsnotification_user_info(_ notif: AnyObject) -> AnyObject?
+
+@_silgen_name("eden_nsarray_count")
+private func _eden_nsarray_count(_ arr: AnyObject) -> Int
+
+@_silgen_name("eden_nsarray_object_at")
+private func _eden_nsarray_object_at(_ arr: AnyObject, _ idx: Int) -> AnyObject?
+
+@_silgen_name("eden_nsarray_create")
+private func _eden_nsarray_create(_ objects: UnsafePointer<AnyObject>?, _ count: Int) -> NSArray
+
+@_silgen_name("eden_nsdict_all_keys")
+private func _eden_nsdict_all_keys(_ dict: AnyObject) -> AnyObject?
+
+@_silgen_name("eden_nsdict_object_for_key")
+private func _eden_nsdict_object_for_key(_ dict: AnyObject, _ key: AnyObject) -> AnyObject?
+
+@_silgen_name("eden_nsdict_create")
+private func _eden_nsdict_create(_ keys: UnsafePointer<AnyObject>?, _ values: UnsafePointer<AnyObject>?, _ count: Int) -> NSDictionary
+
+@_silgen_name("eden_nsnumber_from_long_long")
+private func _eden_nsnumber_from_long_long(_ v: Int64) -> NSNumber
+
+@_silgen_name("eden_nsnumber_from_unsigned_long_long")
+private func _eden_nsnumber_from_unsigned_long_long(_ v: UInt64) -> NSNumber
+
+@_silgen_name("eden_nsnumber_from_double")
+private func _eden_nsnumber_from_double(_ v: Double) -> NSNumber
+
+@_silgen_name("eden_nsnumber_from_float")
+private func _eden_nsnumber_from_float(_ v: Float) -> NSNumber
+
+@_silgen_name("eden_nsnumber_from_bool")
+private func _eden_nsnumber_from_bool(_ v: Int32) -> NSNumber
+
+@_silgen_name("eden_nsnull")
+private func _eden_nsnull() -> AnyObject
+
+@_silgen_name("eden_nspredicate_with_format_valist")
+private func _eden_nspredicate_with_format_valist(_ fmt: AnyObject, _ args: CVaListPointer) -> NSPredicate
+
+@_silgen_name("eden_objc_autorelease_borrowed")
+private func _eden_objc_autorelease_borrowed(_ obj: AnyObject)
+
+private func _eden_make_nsstring(_ s: String) -> AnyObject {
+  let bytes = Array(s.utf8)
+  if bytes.isEmpty {
+    var zero: UInt8 = 0
+    return _eden_nsstring_from_utf8(&zero, 0)
+  }
+  return bytes.withUnsafeBufferPointer { buf in
+    _eden_nsstring_from_utf8(buf.baseAddress!, buf.count)
+  }
+}
+
+private func _eden_read_nsstring(_ obj: AnyObject) -> String {
+  var len = 0
+  let cstr = _eden_nsstring_utf8_bytes(obj, &len)
+  return String(cString: cstr)
+}
+
+private func _eden_bridge_any_to_objc(_ value: Any) -> AnyObject {
+  if let s = value as? String {
+    return _eden_make_nsstring(s)
+  }
+  if let i = value as? Int {
+    return _eden_nsnumber_from_long_long(Int64(i))
+  }
+  if let u = value as? UInt {
+    return _eden_nsnumber_from_unsigned_long_long(UInt64(u))
+  }
+  if let b = value as? Bool {
+    return _eden_nsnumber_from_bool(b ? 1 : 0)
+  }
+  if let d = value as? Double {
+    return _eden_nsnumber_from_double(d)
+  }
+  if let f = value as? Float {
+    return _eden_nsnumber_from_float(f)
+  }
+  if let i64 = value as? Int64 {
+    return _eden_nsnumber_from_long_long(i64)
+  }
+  if let u64 = value as? UInt64 {
+    return _eden_nsnumber_from_unsigned_long_long(u64)
+  }
+  if let i32 = value as? Int32 {
+    return _eden_nsnumber_from_long_long(Int64(i32))
+  }
+  if let u32 = value as? UInt32 {
+    return _eden_nsnumber_from_unsigned_long_long(UInt64(u32))
+  }
+  if let arr = value as? [Any] {
+    return arr._bridgeToObjectiveC()
+  }
+  if let dict = value as? [AnyHashable: Any] {
+    return dict._bridgeToObjectiveC()
+  }
+  return value as AnyObject
+}
+
+// MARK: - Notification <-> NSNotification
+
+public struct Notification : Equatable, Hashable, CustomStringConvertible, CustomDebugStringConvertible {
+  public typealias ReferenceType = NSNotification
+  public typealias Name = NSNotification.Name
+
+  public var name: Notification.Name
+  public var object: Any?
+  public var userInfo: [AnyHashable : Any]?
+
+  public init(name: Notification.Name, object: Any? = nil, userInfo: [AnyHashable : Any]? = nil) {
+    self.name = name
+    self.object = object
+    self.userInfo = userInfo
+  }
+
+  public static func == (lhs: Notification, rhs: Notification) -> Bool {
+    if lhs.name.rawValue != rhs.name.rawValue { return false }
+    if (lhs.object == nil) != (rhs.object == nil) { return false }
+    if let lo = lhs.object as? NSObject, let ro = rhs.object as? NSObject {
+      if !lo.isEqual(ro) { return false }
+    }
+    if (lhs.userInfo == nil) != (rhs.userInfo == nil) { return false }
+    if let lu = lhs.userInfo, let ru = rhs.userInfo {
+      if lu.count != ru.count { return false }
+    }
+    return true
+  }
+
+  public func hash(into hasher: inout Hasher) {
+    hasher.combine(name.rawValue)
+  }
+
+  public var description: String {
+    return "name = \(name.rawValue), object = \(String(describing: object)), userInfo = \(String(describing: userInfo))"
+  }
+
+  public var debugDescription: String {
+    return description
+  }
+}
+
+extension Notification : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSNotification.self
+  }
+
+  public func _bridgeToObjectiveC() -> NSNotification {
+    let nsObj: AnyObject? = object.map { _eden_bridge_any_to_objc($0) }
+    let nsUserInfo: AnyObject? = userInfo.map { $0._bridgeToObjectiveC() }
+    return _eden_nsnotification_create(name, nsObj, nsUserInfo)
+  }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSNotification, result: inout Notification?) {
+    result = _unconditionallyBridgeFromObjectiveC(x)
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSNotification, result: inout Notification?) -> Bool {
+    result = _unconditionallyBridgeFromObjectiveC(x)
+    return true
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNotification?) -> Notification {
+    guard let n = source else {
+      return Notification(name: _eden_nsnotification_name(nil))
+    }
+    let notifName = _eden_nsnotification_name(n)
+    let obj: Any? = _eden_nsnotification_object(n)
+    var info: [AnyHashable: Any]? = nil
+    if let ui = _eden_nsnotification_user_info(n), let keysArr = _eden_nsdict_all_keys(ui) {
+      let count = _eden_nsarray_count(keysArr)
+      var dict: [AnyHashable: Any] = [:]
+      dict.reserveCapacity(count)
+      for i in 0..<count {
+        guard let kObj = _eden_nsarray_object_at(keysArr, i),
+              let vObj = _eden_nsdict_object_for_key(ui, kObj) else { continue }
+        if let nsStr = kObj as? NSString {
+          let k = _eden_read_nsstring(nsStr)
+          dict[AnyHashable(k)] = vObj
+        } else if let kObjNS = kObj as? NSObject {
+          dict[AnyHashable(kObjNS)] = vObj
+        }
+      }
+      info = dict
+    }
+    return Notification(name: notifName, object: obj, userInfo: info)
+  }
+}
+
+// MARK: - Array / Dictionary / Numeric -> Objective-C Bridging
+
+extension Array {
+  public func _bridgeToObjectiveC() -> NSArray {
+    if self.isEmpty {
+      return _eden_nsarray_create(nil, 0)
+    }
+    var objs: [AnyObject] = []
+    objs.reserveCapacity(self.count)
+    for elem in self {
+      objs.append(_eden_bridge_any_to_objc(elem))
+    }
+    return objs.withUnsafeBufferPointer { buf in
+      _eden_nsarray_create(buf.baseAddress, buf.count)
+    }
+  }
+}
+
+extension Dictionary {
+  public func _bridgeToObjectiveC() -> NSDictionary {
+    if self.isEmpty {
+      return _eden_nsdict_create(nil, nil, 0)
+    }
+    var keys: [AnyObject] = []
+    var vals: [AnyObject] = []
+    keys.reserveCapacity(self.count)
+    vals.reserveCapacity(self.count)
+    for (k, v) in self {
+      keys.append(_eden_bridge_any_to_objc(k))
+      vals.append(_eden_bridge_any_to_objc(v))
+    }
+    return keys.withUnsafeBufferPointer { kbuf in
+      vals.withUnsafeBufferPointer { vbuf in
+        _eden_nsdict_create(kbuf.baseAddress, vbuf.baseAddress, kbuf.count)
+      }
+    }
+  }
+}
+
+extension Int {
+  public func _bridgeToObjectiveC() -> NSNumber {
+    return _eden_nsnumber_from_long_long(Int64(self))
+  }
+}
+
+extension UInt {
+  public func _bridgeToObjectiveC() -> NSNumber {
+    return _eden_nsnumber_from_unsigned_long_long(UInt64(self))
+  }
+}
+
+extension Bool {
+  public func _bridgeToObjectiveC() -> NSNumber {
+    return _eden_nsnumber_from_bool(self ? 1 : 0)
+  }
+}
+
+extension Double {
+  public func _bridgeToObjectiveC() -> NSNumber {
+    return _eden_nsnumber_from_double(self)
+  }
+}
+
+extension Float {
+  public func _bridgeToObjectiveC() -> NSNumber {
+    return _eden_nsnumber_from_float(self)
+  }
+}
+
+extension Int64 {
+  public func _bridgeToObjectiveC() -> NSNumber {
+    return _eden_nsnumber_from_long_long(self)
+  }
+}
+
+extension UInt64 {
+  public func _bridgeToObjectiveC() -> NSNumber {
+    return _eden_nsnumber_from_unsigned_long_long(self)
+  }
+}
+
+extension Int32 {
+  public func _bridgeToObjectiveC() -> NSNumber {
+    return _eden_nsnumber_from_long_long(Int64(self))
+  }
+}
+
+extension UInt32 {
+  public func _bridgeToObjectiveC() -> NSNumber {
+    return _eden_nsnumber_from_unsigned_long_long(UInt64(self))
+  }
+}
+
+// MARK: - String: CVarArg + StringProtocol.localizedCaseInsensitiveContains
+
+extension String : CVarArg {
+  public var _cVarArgEncoding: [Int] {
+    let ns = _eden_make_nsstring(self)
+    _eden_objc_autorelease_borrowed(ns)
+    return _encodeBitsAsWords(ns)
+  }
+}
+
+extension StringProtocol {
+  public func localizedCaseInsensitiveContains<T : StringProtocol>(_ other: T) -> Bool {
+    if other.isEmpty { return false }
+    let hay = self.lowercased()
+    let needle = other.lowercased()
+    return hay.contains(needle)
+  }
+}
+
+// MARK: - NSPredicate(format:_:)
+
+extension NSPredicate {
+  @_silgen_name("$sSo11NSPredicateC10FoundationE6format_ABSSh_s7CVarArg_pdtcfC")
+  public static func _eden_init_format(_ predicateFormat: __shared String, _ args: CVarArg...) -> NSPredicate {
+    let nsFmt = _eden_make_nsstring(predicateFormat)
+    return withVaList(args) { va in
+      _eden_nspredicate_with_format_valist(nsFmt, va)
+    }
+  }
+}
