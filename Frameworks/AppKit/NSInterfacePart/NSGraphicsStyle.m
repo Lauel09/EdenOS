@@ -5,9 +5,11 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#import <sys/param.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSInterfacePartAttributedString.h>
 #import <AppKit/NSInterfacePartDisabledAttributedString.h>
+#import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSImage.h>
@@ -15,37 +17,77 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import "NSInterfaceGraphics.h"
 
+static BOOL _edenStyleIsDark(void) {
+    Class cls = NSClassFromString(@"NSAppearance");
+    if (cls != Nil) {
+        id app = nil;
+        if ([cls respondsToSelector:@selector(currentDrawingAppearance)])
+            app = [cls performSelector:@selector(currentDrawingAppearance)];
+        if (app == nil && [cls respondsToSelector:@selector(currentAppearance)])
+            app = [cls performSelector:@selector(currentAppearance)];
+        if (app != nil && [app respondsToSelector:@selector(name)]) {
+            NSString *name = [app performSelector:@selector(name)];
+            if (name != nil && [name rangeOfString:@"Dark"].location != NSNotFound)
+                return YES;
+        }
+    }
+    return NO;
+}
+
+static void _edenDrawSoftContactShadow(NSRect rect, CGFloat radius, BOOL dark, BOOL flipped) {
+    CGFloat dy = flipped ? 1.0 : -1.0;
+    NSRect s1 = NSOffsetRect(rect, 0.0, dy);
+    NSBezierPath *p1 = [NSBezierPath bezierPathWithRoundedRect:s1 xRadius:radius yRadius:radius];
+    [[NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:dark ? 0.34 : 0.14] setFill];
+    [p1 fill];
+
+    NSRect s2 = NSInsetRect(NSOffsetRect(rect, 0.0, dy * 1.5), -0.5, -0.5);
+    NSBezierPath *p2 = [NSBezierPath bezierPathWithRoundedRect:s2 xRadius:radius + 0.5 yRadius:radius + 0.5];
+    [[NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:dark ? 0.16 : 0.06] setFill];
+    [p2 fill];
+}
+
+static void _edenDrawTopSpecularHighlight(NSRect rect, CGFloat radius, CGFloat alpha, BOOL flipped) {
+    if (rect.size.width < 6.0 || rect.size.height < 4.0)
+        return;
+    NSRect inner = NSInsetRect(rect, 0.75, 0.75);
+    CGFloat r = MAX(0.5, radius - 0.75);
+    CGFloat xInset = MIN(r * 0.7, inner.size.width * 0.25);
+    NSRect rim = NSMakeRect(inner.origin.x + xInset,
+                            flipped ? inner.origin.y : (NSMaxY(inner) - 1.0),
+                            MAX(0.0, inner.size.width - xInset * 2.0),
+                            1.0);
+    if (rim.size.width <= 0.0)
+        return;
+    [[NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:alpha] setFill];
+    NSRectFillUsingOperation(rim, NSCompositeSourceOver);
+}
+
 @implementation NSGraphicsStyle
 
-static NSDictionary *sNormalMenuTextAttributes = nil;
-static NSDictionary *sSelectedMenuTextAttributes = nil;
-static NSDictionary *sDimmedMenuTextAttributes = nil;
-static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
+static NSFont *sMenuFont = nil;
 
 + (void)initialize
 {
-	if (sNormalMenuTextAttributes == nil)
+	if (sMenuFont == nil)
 	{
-		NSFont *menuFont = [NSFont menuFontOfSize:15.0];
-		sNormalMenuTextAttributes = [[NSDictionary dictionaryWithObjectsAndKeys:
-									  menuFont,NSFontAttributeName,
-									  [NSColor menuItemTextColor],NSForegroundColorAttributeName,
-									  nil] retain];
-		sSelectedMenuTextAttributes = [[NSDictionary dictionaryWithObjectsAndKeys:
-									   menuFont,NSFontAttributeName,
-									   [NSColor selectedMenuItemTextColor],NSForegroundColorAttributeName,
-										nil] retain];
-		
-		sDimmedMenuTextAttributes = [[NSDictionary dictionaryWithObjectsAndKeys:
-									  menuFont,NSFontAttributeName,
-									  [NSColor grayColor],NSForegroundColorAttributeName,
-									  nil] retain];
-
-		sDimmedMenuTextShadowAttributes = [[NSDictionary dictionaryWithObjectsAndKeys:
-											menuFont,NSFontAttributeName,
-											[NSColor whiteColor],NSForegroundColorAttributeName,
-											nil] retain];
+		sMenuFont = [[NSFont menuFontOfSize:14.0] retain];
 	}
+}
+
+- (NSDictionary *)_menuTextAttributesEnabled:(BOOL)enabled selected:(BOOL)selected
+{
+	NSColor *fg;
+	if (!enabled)
+		fg = [NSColor disabledControlTextColor];
+	else if (selected)
+		fg = [NSColor selectedMenuItemTextColor];
+	else
+		fg = [NSColor menuItemTextColor];
+	return [NSDictionary dictionaryWithObjectsAndKeys:
+		sMenuFont, NSFontAttributeName,
+		fg, NSForegroundColorAttributeName,
+		nil];
 }
 
 -initWithView:(NSView *)view {
@@ -87,7 +129,7 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 }
 
 -(NSSize)menuItemSeparatorSize {
-	return NSMakeSize(0,7 /*9*/);
+	return NSMakeSize(0,9);
 }
 
 -(Margins)menuItemBranchArrowMargins {
@@ -100,7 +142,7 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 }
 
 -(NSSize)menuItemBranchArrowSize {
-   return NSMakeSize(5,22 /*9*/);
+   return NSMakeSize(5,22);
 }
 
 -(NSSize)menuItemCheckMarkSize {
@@ -132,9 +174,6 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 	return result;
 }
 
-/* Delegate this back to view class because horizontal menu bar is different than
- * vertical drop downs
- */
 -(Margins)menuItemTextMargins {
     return [_view menuItemTextMargins];
 }
@@ -143,7 +182,7 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 	NSSize result = NSZeroSize;
 	Margins margins = [self menuItemTextMargins];
 	
-	result = [title sizeWithAttributes:sNormalMenuTextAttributes];
+	result = [title sizeWithAttributes:[self _menuTextAttributesEnabled:YES selected:NO]];
 	
 	result.height += (margins.top + margins.bottom);
 	result.width += (margins.left + margins.right);
@@ -163,7 +202,6 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 	return result;
 }
 
-// this is the in-window bar which we dropped
 -(float)menuBarHeight
 {
     return 0.0;
@@ -176,13 +214,9 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 
 -(void)drawMenuSeparatorInRect:(NSRect)rect 
 {
-	NSPoint point = NSMakePoint(rect.origin.x + 6, rect.origin.y + 3);
-	float   width = rect.size.width - 6;
-	
-	[[NSColor grayColor] setFill];
-	NSRectFill(NSMakeRect(point.x,point.y,width,1));
-	//[[NSColor whiteColor] setFill];
-	//NSRectFill(NSMakeRect(point.x,point.y+1,width,1));
+	CGFloat y = floor(NSMidY(rect)) + 0.5;
+	[[NSColor separatorColor] setFill];
+	NSRectFillUsingOperation(NSMakeRect(rect.origin.x + 10.0, y, MAX(0.0, rect.size.width - 20.0), 1.0), NSCompositeSourceOver);
 }
 
 -(void)drawMenuGutterInRect:(NSRect)rect
@@ -192,7 +226,6 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 
 -(void)drawMenuItemText:(NSString *)string inRect:(NSRect)rect enabled:(BOOL)enabled selected:(BOOL)selected
 {
-    // Ensure we have enough width - fractional widths give float comparison trouble
     rect.size.width = ceilf(rect.size.width);
     
 	Margins margins=[self menuItemTextMargins];
@@ -202,38 +235,14 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 	rect.size.width -= (margins.left + margins.right);
 	rect.size.height -= (margins.top + margins.bottom);
 	
-	if (enabled)
-	{
-		if (selected)
-		{
-			[string drawInRect:rect withAttributes:sSelectedMenuTextAttributes];
-		}
-		else
-		{
-			[string drawInRect:rect withAttributes:sNormalMenuTextAttributes];
-		}
-	}
-	else
-	{
-#if 0
-		if (!selected)
-		{
-			NSRect offsetRect = rect;
-			offsetRect.origin.x += 1;
-			offsetRect.origin.y += 1;
-			[string drawInRect:offsetRect withAttributes:sDimmedMenuTextShadowAttributes];
-		}
-#endif
-		[string drawInRect:rect withAttributes:sDimmedMenuTextAttributes];
-	}
+	[string drawInRect:rect withAttributes:[self _menuTextAttributesEnabled:enabled selected:selected]];
 }
 
 -(void)drawAttributedMenuItemText:(NSAttributedString *)string inRect:(NSRect)rect enabled:(BOOL)enabled selected:(BOOL)selected
 {
-    // Ensure we have enough width - fractional widths give float comparison trouble
     rect.size.width = ceilf(rect.size.width);
 
-	NSMutableAttributedString* mutableString = [string mutableCopy];
+	NSMutableAttributedString* mutableString = [[string mutableCopy] autorelease];
 	
 	Margins margins=[self menuItemTextMargins];
 	
@@ -246,25 +255,17 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 	
 	if (enabled)
 	{
-		if (!selected) {
-			[mutableString addAttributes: [NSDictionary dictionaryWithObject: [NSColor menuItemTextColor] forKey: NSForegroundColorAttributeName] range: range];
+		if (selected) {
+			[mutableString addAttribute:NSForegroundColorAttributeName value:[NSColor selectedMenuItemTextColor] range:range];
+		} else {
+			[mutableString addAttribute:NSForegroundColorAttributeName value:[NSColor menuItemTextColor] range:range];
 		}
 		[mutableString drawInRect:rect];
 	}
 	else
 	{
-#if 0
-		if (!selected)
-		{
-			[mutableString addAttributes: [NSDictionary dictionaryWithObject: [NSColor grayColor] forKey: NSForegroundColorAttributeName] range: range];
-			NSRect offsetRect = rect;
-			offsetRect.origin.x += 1;
-			offsetRect.origin.y += 1;
-			[mutableString drawInRect:offsetRect];
-		} 
-#endif
-                    [mutableString addAttributes: [NSDictionary dictionaryWithObject: [NSColor grayColor] forKey: NSForegroundColorAttributeName] range: range];
-                    [mutableString drawInRect:rect];
+		[mutableString addAttribute:NSForegroundColorAttributeName value:[NSColor disabledControlTextColor] range:range];
+		[mutableString drawInRect:rect];
 	}
 }
 
@@ -274,14 +275,14 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 	Margins                         margins=[self menuItemTextMargins];
 	
 	if (enabled)
-		color = selected ? [NSColor selectedControlTextColor] : [NSColor menuItemTextColor];
+		color = selected ? [NSColor selectedMenuItemTextColor] : [NSColor menuItemTextColor];
 	else
 		color = [NSColor disabledControlTextColor];
 	
-	checkMark = [[NSInterfacePartAttributedString alloc] initWithCharacter:0xF00C
+	checkMark = [[[NSInterfacePartAttributedString alloc] initWithCharacter:0xF00C
 																  fontName:@"Font Awesome 5 Free-Solid"
 																 pointSize:10
-																	 color:color];
+																	 color:color] autorelease];
 	rect.origin.x += margins.left;
 	rect.origin.y += margins.top;
 
@@ -296,7 +297,7 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 	NSRect       themeRect = rect;
 	
 	if (enabled)
-		color = selected ? [NSColor selectedControlTextColor] : [NSColor menuItemTextColor];
+		color = selected ? [NSColor selectedMenuItemTextColor] : [NSColor menuItemTextColor];
 	else
 		color = [NSColor disabledControlTextColor];
 	
@@ -319,15 +320,17 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 {
 	if (enabled)
 	{
-		[[NSColor selectedMenuItemColor] setFill];
-		NSRectFill(rect);
+		NSRect pill = NSInsetRect(rect, 5.0, 1.0);
+		NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:5.0 yRadius:5.0];
+		[[NSColor selectedContentBackgroundColor] setFill];
+		[path fill];
 	}
 }
 
 -(void)drawMenuWindowBackgroundInRect:(NSRect)rect {
     [[NSColor menuBackgroundColor] setFill];
 	NSRectFill(rect);
-	[[NSColor windowFrameColor] set];
+	[[NSColor separatorColor] setStroke];
 	NSFrameRect(rect);
 }
 
@@ -335,8 +338,10 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 {
 	if (selected || hovering)
 	{
-		[[NSColor selectedMenuItemColor] setFill];
-		NSRectFill(rect);
+		NSRect pill = NSInsetRect(rect, 2.0, 2.0);
+		NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:4.0 yRadius:4.0];
+		[[NSColor selectedContentBackgroundColor] setFill];
+		[path fill];
 	}
 }
 
@@ -351,27 +356,105 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 
 -(void)drawUnborderedButtonInRect:(NSRect)rect defaulted:(BOOL)defaulted {
    if(defaulted){
-    [[NSColor blackColor] setFill];
-    NSRectFill(rect);
+    BOOL dark = _edenStyleIsDark();
+    NSRect pill = NSInsetRect(rect, 1.0, 1.0);
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:6.0 yRadius:6.0];
+    [[NSColor colorWithSRGBRed:dark ? 1.0 : 0.0 green:dark ? 1.0 : 0.0 blue:dark ? 1.0 : 0.0 alpha:dark ? 0.10 : 0.06] setFill];
+    [path fill];
    }
 }
 
 -(void)drawPushButtonNormalInRect:(NSRect)rect defaulted:(BOOL)defaulted {
-   if(defaulted){
-    [[NSColor blackColor] setFill];
-    NSRectFill(rect);
-    rect = NSInsetRect(rect,1,1);
-   }
+   BOOL dark = _edenStyleIsDark();
+   BOOL flipped = (_view != nil) ? [_view isFlipped] : NO;
+   NSRect r = NSInsetRect(rect, 1.0, 1.5);
+   r.origin.x = floor(r.origin.x) + 0.5;
+   r.origin.y = floor(r.origin.y) + 0.5;
+   r.size.width = floor(r.size.width);
+   r.size.height = floor(r.size.height);
+   if (r.size.width <= 2.0 || r.size.height <= 2.0)
+      return;
 
-   NSDrawButton(rect,rect);
+   CGFloat radius = MIN(6.0, r.size.height * 0.28);
+   _edenDrawSoftContactShadow(r, radius, dark, flipped);
+
+   NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
+   if (defaulted) {
+      [[NSColor controlAccentColor] setFill];
+      [path fill];
+      _edenDrawTopSpecularHighlight(r, radius, dark ? 0.15 : 0.18, flipped);
+      [[NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:dark ? 0.25 : 0.14] setStroke];
+      [path setLineWidth:0.75];
+      [path stroke];
+   } else {
+      [[NSColor controlColor] setFill];
+      [path fill];
+      _edenDrawTopSpecularHighlight(r, radius, dark ? 0.08 : 0.50, flipped);
+      NSColor *border = dark
+          ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.15]
+          : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.16];
+      [border setStroke];
+      [path setLineWidth:0.75];
+      [path stroke];
+   }
 }
 
 -(void)drawPushButtonPressedInRect:(NSRect)rect {
-   NSInterfaceDrawDepressedButton(rect,rect);
+   BOOL dark = _edenStyleIsDark();
+   NSRect r = NSInsetRect(rect, 1.0, 1.5);
+   r.origin.x = floor(r.origin.x) + 0.5;
+   r.origin.y = floor(r.origin.y) + 0.5;
+   r.size.width = floor(r.size.width);
+   r.size.height = floor(r.size.height);
+   if (r.size.width <= 2.0 || r.size.height <= 2.0)
+      return;
+
+   CGFloat radius = MIN(6.0, r.size.height * 0.28);
+   NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
+   [[NSColor controlColor] setFill];
+   [path fill];
+
+   NSColor *tint = dark
+       ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.10]
+       : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.08];
+   [tint setFill];
+   [path fill];
+
+   NSColor *border = dark
+       ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.20]
+       : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.22];
+   [border setStroke];
+   [path setLineWidth:0.75];
+   [path stroke];
 }
 
 -(void)drawPushButtonHighlightedInRect:(NSRect)rect {
-   NSInterfaceDrawHighlightedButton(rect,rect);
+   BOOL dark = _edenStyleIsDark();
+   NSRect r = NSInsetRect(rect, 1.0, 1.5);
+   r.origin.x = floor(r.origin.x) + 0.5;
+   r.origin.y = floor(r.origin.y) + 0.5;
+   r.size.width = floor(r.size.width);
+   r.size.height = floor(r.size.height);
+   if (r.size.width <= 2.0 || r.size.height <= 2.0)
+      return;
+
+   CGFloat radius = MIN(6.0, r.size.height * 0.28);
+   NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
+   [[NSColor controlColor] setFill];
+   [path fill];
+
+   NSColor *tint = dark
+       ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.07]
+       : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.05];
+   [tint setFill];
+   [path fill];
+
+   NSColor *border = dark
+       ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.18]
+       : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.18];
+   [border setStroke];
+   [path setLineWidth:0.75];
+   [path stroke];
 }
 
 -(NSSize)sizeOfButtonImage:(NSImage *)image enabled:(BOOL)enabled mixed:(BOOL)mixed {
@@ -389,11 +472,15 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 @implementation NSGraphicsStyle (NSBrowser)
 
 -(void)drawBrowserTitleBackgroundInRect:(NSRect)rect {
-   NSInterfaceDrawBrowserHeader(rect,rect);
+   [[NSColor windowBackgroundColor] setFill];
+   NSRectFill(rect);
+   [[NSColor separatorColor] setFill];
+   NSRectFillUsingOperation(NSMakeRect(rect.origin.x, rect.origin.y, rect.size.width, 1.0), NSCompositeSourceOver);
 }
 
 -(void)drawBrowserHorizontalScrollerWellInRect:(NSRect)rect clipRect:(NSRect)clipRect {
-   NSDrawGrayBezel(rect,clipRect);
+   [[NSColor controlBackgroundColor] setFill];
+   NSRectFill(rect);
 }
 
 @end
@@ -403,22 +490,14 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 -(NSRect)drawColorWellBorderInRect:(NSRect)rect enabled:(BOOL)enabled bordered:(BOOL)bordered active:(BOOL)active {
    if(bordered){
     if(active)
-     NSInterfaceDrawHighlightedButton(rect,rect);
+     [self drawPushButtonHighlightedInRect:rect];
     else
-     NSInterfaceDrawButton(rect,rect);
+     [self drawPushButtonNormalInRect:rect defaulted:NO];
     
-    rect=NSInsetRect(rect,6,6);
-     
-    if(enabled)
-     NSDrawGrayBezel(rect,rect);
-   }
-   else {
-    if(enabled){
-     NSDrawGrayBezel(rect,rect);
-    }
+    rect=NSInsetRect(rect,4,4);
    }
    
-   return NSInsetRect(rect,2,2);
+   return NSInsetRect(rect,1,1);
 }
 
 @end
@@ -428,7 +507,7 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 -(void)drawPopUpButtonWindowBackgroundInRect:(NSRect)rect {
 	[[NSColor menuBackgroundColor] setFill];
 	NSRectFill(rect);
-	[[NSColor blackColor] setStroke];
+	[[NSColor separatorColor] setStroke];
 	NSFrameRect(rect);
 }
 
@@ -437,86 +516,79 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 @implementation NSGraphicsStyle (NSOutlineView)
 
 -(void)drawOutlineViewGridInRect:(NSRect)rect {
-   NSInterfaceDrawOutlineGrid(rect,NSCurrentGraphicsPort());
+   [[NSColor separatorColor] setFill];
+   NSRectFillUsingOperation(rect, NSCompositeSourceOver);
 }
 
 @end
 
 @implementation NSGraphicsStyle (NSProgressIndicator)
 
+static NSRect _edenProgressTrackRect(NSRect rect) {
+   CGFloat trackH = MIN(6.0, MAX(4.0, rect.size.height - 2.0));
+   NSRect track = NSMakeRect(
+      floor(rect.origin.x) + 0.5,
+      floor(rect.origin.y + (rect.size.height - trackH) * 0.5) + 0.5,
+      MAX(0.0, floor(rect.size.width) - 1.0),
+      floor(trackH)
+   );
+   return track;
+}
+
 -(NSRect)drawProgressIndicatorBackground:(NSRect)rect clipRect:(NSRect)clipRect bezeled:(BOOL)bezeled {
-   if(bezeled){
-    NSInterfaceDrawProgressIndicatorBezel(rect,clipRect);
-    return NSInsetRect(rect,2,2);
-   }
-   else {
-    [[[_view window] backgroundColor] setFill];
-    NSRectFill(rect);
-    return rect;
-   }
+   BOOL dark = _edenStyleIsDark();
+   NSRect track = _edenProgressTrackRect(rect);
+   if (track.size.width <= 0.0 || track.size.height <= 0.0)
+      return track;
+   CGFloat r = track.size.height * 0.5;
+   NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:track xRadius:r yRadius:r];
+   NSColor *bg = dark
+       ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.14]
+       : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.10];
+   [bg setFill];
+   [path fill];
+
+   NSColor *border = dark
+       ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.10]
+       : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.10];
+   [border setStroke];
+   [path setLineWidth:0.5];
+   [path stroke];
+   return track;
 }
 
 -(void)drawProgressIndicatorChunk:(NSRect)rect {
-   [[NSColor selectedControlColor] setFill];
-   NSRectFill(rect);
+   CGFloat r = rect.size.height * 0.5;
+   NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:r yRadius:r];
+   [[NSColor controlAccentColor] setFill];
+   [path fill];
 }
 
-// rough estimates
-#define BLOCK_WIDTH	8.0
-#define BLOCK_SPACING	2.0
-
 -(void)drawProgressIndicatorIndeterminate:(NSRect)rect clipRect:(NSRect)clipRect bezeled:(BOOL)bezeled animation:(double)animation {
-   if(bezeled)
-    rect=[self drawProgressIndicatorBackground:rect clipRect:clipRect bezeled:bezeled];
-
-    NSRect progressRect = rect;
-    NSRect blockRect = progressRect;
-    int numBlocks;
-
-    numBlocks = (animation * progressRect.size.width)/(BLOCK_WIDTH + BLOCK_SPACING);
-
-    if (numBlocks > 0)
-        numBlocks++;
-
-    while (numBlocks-->=0) {
-        blockRect.size.width = BLOCK_WIDTH;
-
-        if (NSMaxX(blockRect) > NSMaxX(progressRect))
-            blockRect.size.width -= (NSMaxX(blockRect) - NSMaxX(progressRect));
-
-        if (blockRect.size.width > 0) {
-            if (numBlocks < 2) {
-               [self drawProgressIndicatorChunk:blockRect];
-            }
-            blockRect.origin.x += BLOCK_WIDTH + BLOCK_SPACING;
-        }
-    }
+   NSRect track = [self drawProgressIndicatorBackground:rect clipRect:clipRect bezeled:bezeled];
+   if (track.size.width <= 4.0)
+      return;
+   CGFloat barW = MAX(track.size.height * 2.0, track.size.width * 0.30);
+   CGFloat travel = MAX(0.0, track.size.width - barW);
+   double t = animation - floor(animation);
+   NSRect bar = NSMakeRect(track.origin.x + t * travel, track.origin.y, barW, track.size.height);
+   [self drawProgressIndicatorChunk:bar];
 }
 
 -(void)drawProgressIndicatorDeterminate:(NSRect)rect clipRect:(NSRect)clipRect bezeled:(BOOL)bezeled value:(double)value {
-   if(bezeled)
-    rect=[self drawProgressIndicatorBackground:rect clipRect:clipRect bezeled:bezeled];
-
-    NSRect progressRect = rect;
-    NSRect blockRect = progressRect;
-    int numBlocks;
-                
-    numBlocks = (value * progressRect.size.width)/(BLOCK_WIDTH + BLOCK_SPACING);
-    
-    if (numBlocks > 0)
-        numBlocks++;
-
-    while (numBlocks-->=0) {
-        blockRect.size.width = BLOCK_WIDTH;
-
-        if (NSMaxX(blockRect) > NSMaxX(progressRect))
-            blockRect.size.width -= (NSMaxX(blockRect) - NSMaxX(progressRect));
-
-        if (blockRect.size.width > 0) {
-            [self drawProgressIndicatorChunk:blockRect];
-            blockRect.origin.x += BLOCK_WIDTH + BLOCK_SPACING;
-        }
-    }
+   NSRect track = [self drawProgressIndicatorBackground:rect clipRect:clipRect bezeled:bezeled];
+   if (track.size.width <= 2.0)
+      return;
+   double clamped = value;
+   if (clamped < 0.0) clamped = 0.0;
+   if (clamped > 1.0) clamped = 1.0;
+   if (clamped <= 0.001)
+      return;
+   CGFloat fillW = MAX(track.size.height, track.size.width * clamped);
+   if (fillW > track.size.width) fillW = track.size.width;
+   NSRect fillRect = NSMakeRect(track.origin.x, track.origin.y, fillW, track.size.height);
+   [self drawProgressIndicatorChunk:fillRect];
+   _edenDrawTopSpecularHighlight(fillRect, fillRect.size.height * 0.5, 0.16, (_view != nil) ? [_view isFlipped] : YES);
 }
 
 @end
@@ -524,42 +596,31 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 @implementation NSGraphicsStyle (NSScroller)
 
 -(void)drawScrollerButtonInRect:(NSRect)rect enabled:(BOOL)enabled pressed:(BOOL)pressed vertical:(BOOL)vertical upOrLeft:(BOOL)upOrLeft {
-   unichar code=vertical?(upOrLeft?0xF0D8:0xF0D7):(upOrLeft?0xF0D9:0xF0DA);
-   Class   class;
-   NSInterfacePart *arrow;
-   
-   if(enabled)
-    class=[NSInterfacePartAttributedString class];
-   else
-    class=[NSInterfacePartDisabledAttributedString class];
-
-   arrow=[[[class alloc] initWithFACharacter:code] autorelease];
-   
-   if(!NSIsEmptyRect(rect)){
-    NSSize arrowSize=[arrow size];
-
-    if(pressed)
-     NSInterfaceDrawDepressedScrollerButton(rect,rect);
-    else
-     NSInterfaceDrawScrollerButton(rect,rect);
-
-    if(rect.size.height>8 && rect.size.width>8){
-     NSPoint point=rect.origin;
-
-     point.x+=floor((rect.size.width-arrowSize.width)/2);
-     point.y+=floor((rect.size.height-arrowSize.height)/2);
-     [arrow drawAtPoint:point];
-    }
-   }
+   /* Modern overlay-style scrollers have no arrow buttons */
 }
 
 -(void)drawScrollerKnobInRect:(NSRect)rect vertical:(BOOL)vertical highlight:(BOOL)highlight {
-   NSDrawButton(rect,rect);
+   BOOL dark = _edenStyleIsDark();
+   NSRect knob = vertical ? NSInsetRect(rect, 3.0, 2.0) : NSInsetRect(rect, 2.0, 3.0);
+   if (knob.size.width <= 1.0 || knob.size.height <= 1.0)
+      return;
+   CGFloat r = MIN(knob.size.width, knob.size.height) * 0.5;
+   NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:knob xRadius:r yRadius:r];
+   CGFloat a = highlight ? 0.55 : 0.35;
+   NSColor *c = dark
+       ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:a]
+       : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:a];
+   [c setFill];
+   [path fill];
 }
 
 -(void)drawScrollerTrackInRect:(NSRect)rect vertical:(BOOL)vertical upOrLeft:(BOOL)upOrLeft {
-   [[NSColor colorWithCalibratedWhite:0.9 alpha:1] setFill];
-   NSRectFill(rect);
+   BOOL dark = _edenStyleIsDark();
+   NSColor *c = dark
+       ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.04]
+       : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.03];
+   [c setFill];
+   NSRectFillUsingOperation(rect, NSCompositeSourceOver);
 }
 
 -(void)drawScrollerTrackInRect:(NSRect)rect vertical:(BOOL)vertical {
@@ -571,48 +632,100 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 @implementation NSGraphicsStyle (NSSlider)
 
 -(NSSize)sliderKnobSizeForControlSize:(NSControlSize)controlSize {
-
    switch(controlSize){
     default:
-    case NSRegularControlSize: // aqua is 17x19
-      return NSMakeSize(12,15); // this is Windows specific, uxtheme part size request was failing, hardcoded, sigh
-     
-    case NSSmallControlSize: // aqua is 13x15
-      return NSMakeSize(9,13);
-     
-    case NSMiniControlSize: // aqua is 11x11
-      return NSMakeSize(11,11);
+    case NSRegularControlSize:
+      return NSMakeSize(20, 20);
+    case NSSmallControlSize:
+      return NSMakeSize(16, 16);
+    case NSMiniControlSize:
+      return NSMakeSize(12, 12);
    }
-   
 }
 
 -(void)drawSliderKnobInRect:(NSRect)rect vertical:(BOOL)vertical highlighted:(BOOL)highlighted hasTickMarks:(BOOL)hasTickMarks tickMarkPosition:(NSTickMarkPosition)tickMarkPosition {
-   NSDrawButton(rect,rect);
+   BOOL dark = _edenStyleIsDark();
+   BOOL flipped = (_view != nil) ? [_view isFlipped] : NO;
+   CGFloat d = floor(MIN(rect.size.width, rect.size.height) - 2.0);
+   if (d < 8.0) d = MIN(rect.size.width, rect.size.height);
+   NSRect circle = NSMakeRect(
+      floor(rect.origin.x + (rect.size.width - d) * 0.5) + 0.5,
+      floor(rect.origin.y + (rect.size.height - d) * 0.5) + 0.5,
+      d, d
+   );
+   CGFloat r = d * 0.5;
 
-   if(highlighted) {
-    [[NSColor whiteColor] setFill];
-    NSRectFill(NSInsetRect(rect,1,1));
-   }
+   /* Soft 2-layer contact shadow */
+   _edenDrawSoftContactShadow(circle, r, dark, flipped);
+
+   NSBezierPath *path = [NSBezierPath bezierPathWithOvalInRect:circle];
+   NSColor *fill = highlighted
+       ? [NSColor colorWithSRGBRed:0.93 green:0.93 blue:0.95 alpha:1.0]
+       : [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:1.0];
+   [fill setFill];
+   [path fill];
+
+   NSColor *rim = dark
+       ? [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.30]
+       : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.16];
+   [rim setStroke];
+   [path setLineWidth:0.6];
+   [path stroke];
 }
 
 -(void)drawSliderTrackInRect:(NSRect)rect vertical:(BOOL)vertical hasTickMarks:(BOOL)hasTickMarks {
-   NSRect groove=rect;
+   [self drawSliderTrackInRect:rect vertical:vertical hasTickMarks:hasTickMarks fraction:0.0];
+}
 
-   if(vertical){
-    groove.size.width=4;
-    groove.origin.x=floor(rect.origin.x+(rect.size.width-4)/2);
-   }
-   else {
-    groove.size.height=4;
-    groove.origin.y=floor(rect.origin.y+(rect.size.height-4)/2);
+-(void)drawSliderTrackInRect:(NSRect)rect vertical:(BOOL)vertical hasTickMarks:(BOOL)hasTickMarks fraction:(double)fraction {
+   BOOL dark = _edenStyleIsDark();
+   NSRect groove = rect;
+   CGFloat inset = 9.0;
+
+   if (vertical) {
+      groove.size.width = 4.0;
+      groove.origin.x = floor(rect.origin.x + (rect.size.width - 4.0) * 0.5) + 0.5;
+      groove.origin.y = floor(rect.origin.y + inset) + 0.5;
+      groove.size.height = MAX(4.0, floor(rect.size.height - inset * 2.0));
+   } else {
+      groove.size.height = 4.0;
+      groove.origin.y = floor(rect.origin.y + (rect.size.height - 4.0) * 0.5) + 0.5;
+      groove.origin.x = floor(rect.origin.x + inset) + 0.5;
+      groove.size.width = MAX(4.0, floor(rect.size.width - inset * 2.0));
    }
 
-   NSDrawGrayBezel(groove, rect);
+   CGFloat r = 2.0;
+   NSBezierPath *trackPath = [NSBezierPath bezierPathWithRoundedRect:groove xRadius:r yRadius:r];
+   NSColor *inactiveFill = dark
+       ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.18]
+       : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.12];
+   [inactiveFill setFill];
+   [trackPath fill];
+
+   NSColor *trackBorder = dark
+       ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.10]
+       : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.10];
+   [trackBorder setStroke];
+   [trackPath setLineWidth:0.5];
+   [trackPath stroke];
+
+   if (fraction > 0.001) {
+      double f = (fraction > 1.0) ? 1.0 : fraction;
+      NSRect active = groove;
+      if (vertical) {
+         active.size.height = MAX(4.0, groove.size.height * f);
+      } else {
+         active.size.width = MAX(4.0, groove.size.width * f);
+      }
+      NSBezierPath *activePath = [NSBezierPath bezierPathWithRoundedRect:active xRadius:r yRadius:r];
+      [[NSColor controlAccentColor] setFill];
+      [activePath fill];
+   }
 }
 
 -(void)drawSliderTickInRect:(NSRect)rect {
-   [[NSColor blackColor] setFill];
-   NSRectFill(rect);
+   [[NSColor tertiaryLabelColor] setFill];
+   NSRectFillUsingOperation(rect, NSCompositeSourceOver);
 }
 
 @end
@@ -629,9 +742,9 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
     arrow=[[[NSInterfacePartDisabledAttributedString alloc] initWithFACharacter:code] autorelease];
       
    if(highlighted)
-    NSDrawWhiteBezel(rect,clipRect);
+    [self drawPushButtonPressedInRect:rect];
    else
-    NSDrawButton(rect,clipRect);
+    [self drawPushButtonNormalInRect:rect defaulted:NO];
       
    rect.origin.x += rect.size.width/2;
    rect.origin.x -= [arrow size].width/2;
@@ -645,16 +758,23 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 @implementation NSGraphicsStyle (NSTableView)
 
 -(void)drawTableViewHeaderInRect:(NSRect)rect highlighted:(BOOL)highlighted {
-   NSDrawButton(rect, rect);
-    
-   if(highlighted){
-    [[NSColor darkGrayColor] setFill];
-    NSRectFill(NSInsetRect(rect,2,2));
+   [[NSColor controlBackgroundColor] setFill];
+   NSRectFill(rect);
+   if (highlighted) {
+      BOOL dark = _edenStyleIsDark();
+      [[NSColor colorWithSRGBRed:dark ? 1.0 : 0.0 green:dark ? 1.0 : 0.0 blue:dark ? 1.0 : 0.0 alpha:0.06] setFill];
+      NSRectFillUsingOperation(rect, NSCompositeSourceOver);
    }
+   [[NSColor separatorColor] setFill];
+   NSRectFillUsingOperation(NSMakeRect(rect.origin.x, NSMaxY(rect) - 1.0, rect.size.width, 1.0), NSCompositeSourceOver);
+   NSRectFillUsingOperation(NSMakeRect(NSMaxX(rect) - 1.0, rect.origin.y + 4.0, 1.0, MAX(0.0, rect.size.height - 8.0)), NSCompositeSourceOver);
 }
 
 -(void)drawTableViewCornerInRect:(NSRect)rect {
-   NSDrawButton(rect,rect);
+   [[NSColor controlBackgroundColor] setFill];
+   NSRectFill(rect);
+   [[NSColor separatorColor] setFill];
+   NSRectFillUsingOperation(NSMakeRect(rect.origin.x, NSMaxY(rect) - 1.0, rect.size.width, 1.0), NSCompositeSourceOver);
 }
 
 @end
@@ -662,16 +782,19 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 @implementation NSGraphicsStyle (NSBox)
 
 -(void)drawBoxWithLineInRect:(NSRect)rect {
-   [[NSColor blackColor] setStroke];
-   NSFrameRect(rect);
+   NSRect r = NSInsetRect(rect, 0.5, 0.5);
+   NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:8.0 yRadius:8.0];
+   [[NSColor separatorColor] setStroke];
+   [path setLineWidth:1.0];
+   [path stroke];
 }
 
 -(void)drawBoxWithBezelInRect:(NSRect)rect clipRect:(NSRect)clipRect {
-   NSDrawGrayBezel(rect,clipRect);
+   [self drawBoxWithLineInRect:rect];
 }
 
 -(void)drawBoxWithGrooveInRect:(NSRect)rect clipRect:(NSRect)clipRect {
-   NSDrawGroove(rect,clipRect);
+   [self drawBoxWithLineInRect:rect];
 }
 
 @end
@@ -684,12 +807,12 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
    NSRect   imageRect;
    
    if(pressed)
-    NSInterfaceDrawDepressedButton(rect,rect);
+    [self drawPushButtonPressedInRect:rect];
    else
-    NSDrawButton(rect,rect);
+    [self drawPushButtonNormalInRect:rect defaulted:NO];
     
-   imageRect.origin.x=rect.origin.x+(rect.size.width-imageSize.width)/2+(pressed?1:0);
-   imageRect.origin.y=rect.origin.y+(rect.size.height-imageSize.height)/2+(pressed?-1:0);
+   imageRect.origin.x=rect.origin.x+(rect.size.width-imageSize.width)/2;
+   imageRect.origin.y=rect.origin.y+(rect.size.height-imageSize.height)/2;
    imageRect.size=imageSize;
    
    [self drawButtonImage:image inRect:imageRect enabled:enabled mixed:NO];
@@ -700,81 +823,25 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 @implementation NSGraphicsStyle (NSTabView)
 
 -(void)drawTabInRect:(NSRect)rect clipRect:(NSRect)clipRect color:(NSColor *)color selected:(BOOL)selected {
-    NSRect originalRect=rect;
-    NSRect rects[8];
-    NSColor *colors[8];
-    int i;
-
-    if(selected){
-       rect.origin.x-=2;
-       rect.size.width+=3;
-    }
-    else {
-     rect.size.height-=2;
-    }
-
-    for(i=0; i<8; i++)
-        rects[i]=rect;
-
-    colors[0]=[NSColor controlColor];
-    if(selected){
-     rects[0].origin.y-=1;
-     rects[0].size.height+=1;
-    }
-    colors[1]=color;
-    rects[1]=NSInsetRect(rect,1,1);
-    colors[2]=[NSColor whiteColor];
-    rects[2].size.width=1;
-    rects[2].size.height-=2;
-    if(selected){
-     rects[2].origin.y-=1;
-     rects[2].size.height+=1;
-    }
-    colors[3]=[NSColor whiteColor];
-    rects[3].origin.x+=1;
-    rects[3].origin.y+=rect.size.height-2;
-    rects[3].size.width=1;
-    rects[3].size.height=1;
-    colors[4]=[NSColor whiteColor];
-    rects[4].origin.x+=2;
-    rects[4].origin.y+=rect.size.height-1;
-    rects[4].size.width=rect.size.width-4;
-    rects[4].size.height=1;
-    colors[5]=[NSColor blackColor];
-    rects[5].origin.x+=rect.size.width-2;
-    rects[5].origin.y+=rect.size.height-2;
-    rects[5].size.width=1;
-    rects[5].size.height=1;
-    colors[6]=[NSColor controlShadowColor];
-    rects[6].origin.x+=rect.size.width-2;
-    rects[6].size.width=1;
-    rects[6].size.height-=2;
-    colors[7]=[NSColor blackColor];
-    rects[7].origin.x+=rect.size.width-1;
-    rects[7].size.width=1;
-    rects[7].size.height-=2;
-    if(selected){
-     rects[7].origin.y-=1;
-     rects[7].size.height+=1;
-    }
-
-    for(i=0; i<8; i++) {
-        [colors[i] setFill];
-        NSRectFill(rects[i]);
-    }
-    
-    if(selected){ // cleanup
-     NSRect erase=originalRect;
-     
-     [[NSColor controlColor] setFill];
-     erase.size.height=2;
-     erase=NSInsetRect(erase,1,0);
-     NSRectFill(erase);
+    NSRect pill = NSInsetRect(rect, 1.5, 1.5);
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:5.0 yRadius:5.0];
+    if (selected) {
+        [[NSColor controlColor] setFill];
+        [path fill];
+        [[NSColor separatorColor] setStroke];
+        [path setLineWidth:0.75];
+        [path stroke];
     }
 }
 
 -(void)drawTabPaneInRect:(NSRect)rect {
-   NSDrawButton(rect,rect);
+   NSRect r = NSInsetRect(rect, 0.5, 0.5);
+   NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:8.0 yRadius:8.0];
+   [[NSColor controlBackgroundColor] setFill];
+   [path fill];
+   [[NSColor separatorColor] setStroke];
+   [path setLineWidth:0.75];
+   [path stroke];
 }
 
 -(void)drawTabViewBackgroundInRect:(NSRect)rect {
@@ -786,12 +853,26 @@ static NSDictionary *sDimmedMenuTextShadowAttributes = nil;
 @implementation NSGraphicsStyle (NSTextField)
 
 -(void)drawTextFieldBorderInRect:(NSRect)rect bezeledNotLine:(BOOL)bezeledNotLine {
-   if(bezeledNotLine)
-    NSDrawWhiteBezel(rect,rect);
-   else {
-    [[NSColor blackColor] setStroke];
-    NSFrameRect(rect);
-   }
+   BOOL dark = _edenStyleIsDark();
+   NSRect r = NSInsetRect(rect, 0.5, 0.5);
+   r.origin.x = floor(r.origin.x) + 0.5;
+   r.origin.y = floor(r.origin.y) + 0.5;
+   r.size.width = floor(r.size.width);
+   r.size.height = floor(r.size.height);
+   if (r.size.width <= 2.0 || r.size.height <= 2.0)
+      return;
+
+   CGFloat radius = bezeledNotLine ? 5.0 : 3.0;
+   NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
+   [[NSColor textBackgroundColor] setFill];
+   [path fill];
+
+   NSColor *border = dark
+       ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.18]
+       : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.20];
+   [border setStroke];
+   [path setLineWidth:0.75];
+   [path stroke];
 }
 
 -(void)drawTextViewInsertionPointInRect:(NSRect)rect color:(NSColor *)color {

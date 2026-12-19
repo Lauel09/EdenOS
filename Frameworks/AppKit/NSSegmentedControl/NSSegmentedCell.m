@@ -12,6 +12,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSSegmentItem.h"
 #import <AppKit/NSButtonCell.h>
 #import <AppKit/NSPopUpWindow.h>
+#import <AppKit/NSBezierPath.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSApplication.h>
+#import <AppKit/NSFont.h>
+#import <AppKit/NSParagraphStyle.h>
+#import <AppKit/NSStringDrawer.h>
 
 @interface NSSegmentedCell (Private)
 - (void)_recomputeSegmentWidths;
@@ -279,33 +285,156 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 }
 
--(void)drawSegment:(NSInteger)idx inFrame:(NSRect)frame withView:(NSView *)view {
-   NSButtonCell *cell=[self _cellForSegment:idx];
+static BOOL _edenSegmentedCellIsDark(void) {
+   Class cls = NSClassFromString(@"NSAppearance");
+   if (cls == Nil)
+    return NO;
+   id app = nil;
+   if ([cls respondsToSelector:@selector(currentDrawingAppearance)])
+    app = [cls performSelector:@selector(currentDrawingAppearance)];
+   if (app == nil && [cls respondsToSelector:@selector(currentAppearance)])
+    app = [cls performSelector:@selector(currentAppearance)];
+   NSString *name = [app respondsToSelector:@selector(name)] ? [app performSelector:@selector(name)] : nil;
+   return (name != nil && [name rangeOfString:@"Dark"].location != NSNotFound);
+}
 
-   [cell setControlView:view];
-   [cell drawWithFrame:frame inView:view];
+-(CGFloat)_resolvedWidthForSegment:(NSInteger)idx inTotalWidth:(CGFloat)totalWidth {
+   NSInteger count = [self segmentCount];
+   if (count <= 0)
+    return 0.0;
+   if ([_segmentComputedWidths count] != count)
+    [self _recomputeSegmentWidths];
+   CGFloat explicitSum = 0.0;
+   NSInteger autoCount = 0;
+   for (NSInteger i = 0; i < count; i++) {
+    CGFloat w = [[_segments objectAtIndex:i] width];
+    if (w > 0.0)
+     explicitSum += w;
+    else
+     autoCount++;
+   }
+   CGFloat segExplicit = [[_segments objectAtIndex:idx] width];
+   if (segExplicit > 0.0)
+    return segExplicit;
+   if (autoCount > 0 && totalWidth > explicitSum)
+    return (totalWidth - explicitSum) / (CGFloat)autoCount;
+   return [[_segmentComputedWidths objectAtIndex:idx] doubleValue];
+}
+
+-(void)drawSegment:(NSInteger)idx inFrame:(NSRect)frame withView:(NSView *)view {
+   NSSegmentItem *segment = [_segments objectAtIndex:idx];
+   BOOL selected = [segment isSelected];
+   BOOL enabled = [self isEnabled] && [segment isEnabled];
+   BOOL dark = _edenSegmentedCellIsDark();
+
+   if (selected) {
+    NSRect pill = NSInsetRect(frame, 2.0, 2.0);
+    CGFloat r = MIN(5.0, pill.size.height * 0.5);
+
+    NSRect shadowRect = NSOffsetRect(pill, 0.0, [view isFlipped] ? 0.75 : -0.75);
+    [[NSColor colorWithCalibratedWhite:0.0 alpha:(dark ? 0.36 : 0.14)] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:shadowRect xRadius:r yRadius:r] fill];
+
+    NSBezierPath *pillPath = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:r yRadius:r];
+    NSColor *pillFill = dark ? [NSColor colorWithCalibratedWhite:0.38 alpha:0.96]
+                             : [NSColor colorWithCalibratedWhite:1.0 alpha:0.98];
+    [pillFill setFill];
+    [pillPath fill];
+
+    NSBezierPath *innerEdge = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(pill, 0.5, 0.5) xRadius:MAX(1.0, r - 0.5) yRadius:MAX(1.0, r - 0.5)];
+    [[NSColor colorWithCalibratedWhite:1.0 alpha:(dark ? 0.14 : 0.65)] setStroke];
+    [innerEdge setLineWidth:0.5];
+    [innerEdge stroke];
+
+    NSColor *pillBorder = dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:0.14]
+                               : [NSColor colorWithCalibratedWhite:0.0 alpha:0.10];
+    [pillBorder setStroke];
+    [pillPath setLineWidth:0.5];
+    [pillPath stroke];
+   }
+
+   NSString *label = [segment label];
+   if (label != nil && [label length] > 0) {
+    NSMutableParagraphStyle *para = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
+    [para setAlignment:NSCenterTextAlignment];
+    [para setLineBreakMode:NSLineBreakByTruncatingTail];
+
+    NSFont *font = [self font] ?: [NSFont systemFontOfSize:13.0];
+    if (selected && font != nil) {
+     NSFont *bold = [NSFont boldSystemFontOfSize:[font pointSize]];
+     if (bold != nil)
+      font = bold;
+    }
+    NSColor *fg = enabled ? (selected ? [NSColor labelColor] : [NSColor secondaryLabelColor])
+                          : [NSColor disabledControlTextColor];
+    NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
+        font, NSFontAttributeName,
+        fg, NSForegroundColorAttributeName,
+        para, NSParagraphStyleAttributeName,
+        nil];
+    NSAttributedString *attrStr = [[[NSAttributedString alloc] initWithString:label attributes:attrs] autorelease];
+    NSSize textSize = [attrStr size];
+    NSRect textRect = NSMakeRect(frame.origin.x + 4.0,
+                                 floor(frame.origin.y + (frame.size.height - textSize.height) * 0.5),
+                                 MAX(0.0, frame.size.width - 8.0),
+                                 textSize.height);
+    [attrStr _clipAndDrawInRect:textRect];
+   } else if ([segment image] != nil) {
+    NSButtonCell *cell = [self _cellForSegment:idx];
+    [cell setBordered:NO];
+    [cell setControlView:view];
+    [cell drawWithFrame:frame inView:view];
+   }
 }
 
 - (void)drawWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
-
-   int i=0, count=[self segmentCount];
-   NSRect segmentFrame=cellFrame;
-
-   if ([_segmentComputedWidths count]!=count)
-    [self _recomputeSegmentWidths];
-
-   for(i=0; i<count; i++) {
-      segmentFrame.size.width=[[_segmentComputedWidths objectAtIndex:i] doubleValue];
-      [NSGraphicsContext saveGraphicsState];
-      // Make sure that segment drawing is not allowed to spill out into other segments
-      NSBezierPath* clipPath = [NSBezierPath bezierPathWithRect: segmentFrame];
-      [clipPath addClip];
-      [self drawSegment:i inFrame:segmentFrame withView:controlView];
-      [NSGraphicsContext restoreGraphicsState];
-      segmentFrame.origin.x+=segmentFrame.size.width;
+   NSInteger i = 0, count = [self segmentCount];
+   if (count <= 0) {
+    _lastDrawRect = cellFrame;
+    return;
    }
 
-   _lastDrawRect=cellFrame;
+   if ([_segmentComputedWidths count] != count)
+    [self _recomputeSegmentWidths];
+
+   BOOL dark = _edenSegmentedCellIsDark();
+   NSRect trackRect = NSInsetRect(cellFrame, 0.5, 0.5);
+   CGFloat radius = MIN(6.5, trackRect.size.height * 0.5);
+   NSBezierPath *trackPath = [NSBezierPath bezierPathWithRoundedRect:trackRect xRadius:radius yRadius:radius];
+
+   NSColor *trackFill = dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:0.09]
+                             : [NSColor colorWithCalibratedWhite:0.0 alpha:0.065];
+   [trackFill setFill];
+   [trackPath fill];
+
+   NSColor *trackBorder = dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:0.12]
+                               : [NSColor colorWithCalibratedWhite:0.0 alpha:0.09];
+   [trackBorder setStroke];
+   [trackPath setLineWidth:0.5];
+   [trackPath stroke];
+
+   NSRect segmentFrame = cellFrame;
+   for (i = 0; i < count; i++) {
+      segmentFrame.size.width = [self _resolvedWidthForSegment:i inTotalWidth:cellFrame.size.width];
+      [NSGraphicsContext saveGraphicsState];
+      NSRectClip(segmentFrame);
+      [self drawSegment:i inFrame:segmentFrame withView:controlView];
+      [NSGraphicsContext restoreGraphicsState];
+
+      if (i + 1 < count) {
+       BOOL curSel = [[_segments objectAtIndex:i] isSelected];
+       BOOL nextSel = [[_segments objectAtIndex:i + 1] isSelected];
+       if (!curSel && !nextSel) {
+        CGFloat divX = floor(NSMaxX(segmentFrame)) + 0.5;
+        NSRect divRect = NSMakeRect(divX, cellFrame.origin.y + 5.0, 0.75, MAX(0.0, cellFrame.size.height - 10.0));
+        [[NSColor separatorColor] setFill];
+        NSRectFillUsingOperation(divRect, NSCompositeSourceOver);
+       }
+      }
+      segmentFrame.origin.x += segmentFrame.size.width;
+   }
+
+   _lastDrawRect = cellFrame;
 }
 
 -(NSSize)cellSize
@@ -320,30 +449,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return cellSize;
 }
 
-
-// updating this value in -drawWithFrame is not enough, because a subclass might have replaced it entirely.
-// hence NSSegmentedControl will call this private method as well.
 - (void)_wasDrawnWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
    _lastDrawRect=cellFrame;
 }
 
 -(NSInteger)_segmentForPoint:(NSPoint)point {
-   int i=0, count=[self segmentCount];
-   NSRect segmentFrame=_lastDrawRect;
+   NSInteger i = 0, count = [self segmentCount];
+   NSRect segmentFrame = _lastDrawRect;
    if (segmentFrame.size.height <= 0.0)
     segmentFrame.size.height = 100;
 
-   if ([_segmentComputedWidths count]!=count)
+   if ([_segmentComputedWidths count] != count)
     [self _recomputeSegmentWidths];
 
-   for(i=0; i<count; i++) {
-      NSSegmentItem *item=[_segments objectAtIndex:i];
-
-      segmentFrame.size.width=[[_segmentComputedWidths objectAtIndex:i] doubleValue];
-      if(NSPointInRect(point, segmentFrame)) {
+   for (i = 0; i < count; i++) {
+      segmentFrame.size.width = [self _resolvedWidthForSegment:i inTotalWidth:_lastDrawRect.size.width];
+      if (NSPointInRect(point, segmentFrame)) {
          return i;
       }
-      segmentFrame.origin.x+=segmentFrame.size.width;
+      segmentFrame.origin.x += segmentFrame.size.width;
    }
    return NSNotFound;
 }

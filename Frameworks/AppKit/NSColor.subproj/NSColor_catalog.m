@@ -59,8 +59,12 @@ NSColor *NSColorGetCatalogColor(NSString *catalogName,NSString *colorName);
 
 static BOOL _edenCurrentAppearanceIsDark(void) {
    Class cls = NSClassFromString(@"NSAppearance");
-   if (cls != Nil && [cls respondsToSelector:@selector(currentAppearance)]) {
-      id app = [cls performSelector:@selector(currentAppearance)];
+   if (cls != Nil) {
+      id app = nil;
+      if ([cls respondsToSelector:@selector(currentDrawingAppearance)])
+         app = [cls performSelector:@selector(currentDrawingAppearance)];
+      if (app == nil && [cls respondsToSelector:@selector(currentAppearance)])
+         app = [cls performSelector:@selector(currentAppearance)];
       if (app != nil && [app respondsToSelector:@selector(name)]) {
          NSString *name = [app performSelector:@selector(name)];
          if (name != nil && [name rangeOfString:@"Dark"].location != NSNotFound)
@@ -70,39 +74,111 @@ static BOOL _edenCurrentAppearanceIsDark(void) {
    return NO;
 }
 
+static inline NSColor *_edenRGBA(int r, int g, int b, int a) {
+   return [NSColor colorWithSRGBRed:r/255.0 green:g/255.0 blue:b/255.0 alpha:a/255.0];
+}
+
 -(NSColor *)_resolvedColor {
    if ([_catalogName isEqualToString:@"System"] && _colorName != nil) {
       BOOL dark = _edenCurrentAppearanceIsDark();
-      if ([_colorName isEqualToString:@"windowBackgroundColor"])
-         return dark ? [NSColor colorWithSRGBRed:50.0/255.0 green:50.0/255.0 blue:50.0/255.0 alpha:1.0]
-                     : [NSColor colorWithSRGBRed:236.0/255.0 green:236.0/255.0 blue:236.0/255.0 alpha:1.0];
-      if ([_colorName isEqualToString:@"controlBackgroundColor"] ||
-          [_colorName isEqualToString:@"textBackgroundColor"])
-         return dark ? [NSColor colorWithSRGBRed:30.0/255.0 green:30.0/255.0 blue:30.0/255.0 alpha:1.0]
-                     : [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:1.0];
-      if ([_colorName isEqualToString:@"underPageBackgroundColor"])
-         return dark ? [NSColor colorWithSRGBRed:40.0/255.0 green:40.0/255.0 blue:40.0/255.0 alpha:1.0]
-                     : [NSColor colorWithSRGBRed:236.0/255.0 green:236.0/255.0 blue:236.0/255.0 alpha:1.0];
+
+      /* ---- Labels ---- */
       if ([_colorName isEqualToString:@"labelColor"] ||
-          [_colorName isEqualToString:@"controlTextColor"])
-         return dark ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:216.0/255.0]
-                     : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:216.0/255.0];
+          [_colorName isEqualToString:@"controlTextColor"] ||
+          [_colorName isEqualToString:@"headerTextColor"] ||
+          [_colorName isEqualToString:@"menuItemTextColor"])
+         return dark ? _edenRGBA(242, 242, 247, 255) : _edenRGBA(28, 28, 30, 255);
       if ([_colorName isEqualToString:@"secondaryLabelColor"])
-         return dark ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:140.0/255.0]
-                     : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:127.0/255.0];
-      if ([_colorName isEqualToString:@"tertiaryLabelColor"])
-         return dark ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:64.0/255.0]
-                     : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:64.0/255.0];
-      if ([_colorName isEqualToString:@"quaternaryLabelColor"] ||
-          [_colorName isEqualToString:@"separatorColor"])
-         return dark ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:26.0/255.0]
-                     : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:26.0/255.0];
+         return dark ? _edenRGBA(162, 162, 168, 255) : _edenRGBA(110, 110, 115, 255);
+      if ([_colorName isEqualToString:@"tertiaryLabelColor"] ||
+          [_colorName isEqualToString:@"disabledControlTextColor"])
+         return dark ? _edenRGBA(114, 114, 120, 255) : _edenRGBA(158, 158, 164, 255);
+      if ([_colorName isEqualToString:@"quaternaryLabelColor"])
+         return dark ? _edenRGBA(78, 78, 82, 255)    : _edenRGBA(196, 196, 200, 255);
+      if ([_colorName isEqualToString:@"placeholderTextColor"])
+         return dark ? _edenRGBA(118, 118, 124, 255) : _edenRGBA(142, 142, 147, 255);
       if ([_colorName isEqualToString:@"textColor"])
-         return dark ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:1.0]
-                     : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:1.0];
+         return dark ? _edenRGBA(255, 255, 255, 255) : _edenRGBA(0, 0, 0, 255);
+      if ([_colorName isEqualToString:@"selectedTextColor"] ||
+          [_colorName isEqualToString:@"selectedControlTextColor"])
+         return dark ? _edenRGBA(255, 255, 255, 255) : _edenRGBA(28, 28, 30, 255);
+      if ([_colorName isEqualToString:@"alternateSelectedControlTextColor"] ||
+          [_colorName isEqualToString:@"selectedMenuItemTextColor"])
+         return _edenRGBA(255, 255, 255, 255);
+
+      /* ---- Backgrounds ---- */
+      if ([_colorName isEqualToString:@"windowBackgroundColor"])
+         return dark ? _edenRGBA(42, 42, 44, 255)    : _edenRGBA(236, 236, 236, 255);
+      if ([_colorName isEqualToString:@"underPageBackgroundColor"])
+         return dark ? _edenRGBA(30, 30, 32, 255)    : _edenRGBA(226, 226, 228, 255);
+      if ([_colorName isEqualToString:@"controlBackgroundColor"] ||
+          [_colorName isEqualToString:@"textBackgroundColor"] ||
+          [_colorName isEqualToString:@"headerColor"])
+         return dark ? _edenRGBA(30, 30, 32, 255)    : _edenRGBA(255, 255, 255, 255);
+      if ([_colorName isEqualToString:@"controlAlternatingRowColor"])
+         return dark ? _edenRGBA(40, 40, 43, 255)    : _edenRGBA(244, 245, 245, 255);
+      if ([_colorName isEqualToString:@"selectedContentBackgroundColor"] ||
+          [_colorName isEqualToString:@"alternateSelectedControlColor"] ||
+          [_colorName isEqualToString:@"selectedMenuItemColor"])
+         return dark ? _edenRGBA(0, 88, 208, 255)    : _edenRGBA(0, 99, 225, 255);
+      if ([_colorName isEqualToString:@"unemphasizedSelectedContentBackgroundColor"] ||
+          [_colorName isEqualToString:@"secondarySelectedControlColor"])
+         return dark ? _edenRGBA(70, 70, 72, 255)    : _edenRGBA(220, 220, 220, 255);
+      if ([_colorName isEqualToString:@"selectedControlColor"] ||
+          [_colorName isEqualToString:@"selectedTextBackgroundColor"])
+         return dark ? _edenRGBA(63, 99, 139, 255)   : _edenRGBA(179, 215, 255, 255);
+      if ([_colorName isEqualToString:@"menuBackgroundColor"])
+         return dark ? _edenRGBA(44, 44, 46, 245)    : _edenRGBA(246, 246, 246, 245);
+
+      /* ---- Controls & Chrome ---- */
+      if ([_colorName isEqualToString:@"controlColor"])
+         return dark ? _edenRGBA(66, 66, 70, 255)    : _edenRGBA(255, 255, 255, 255);
+      if ([_colorName isEqualToString:@"controlAccentColor"])
+         return dark ? _edenRGBA(10, 132, 255, 255)  : _edenRGBA(0, 122, 255, 255);
+      if ([_colorName isEqualToString:@"separatorColor"])
+         return dark ? _edenRGBA(64, 64, 68, 255)    : _edenRGBA(209, 209, 214, 255);
       if ([_colorName isEqualToString:@"gridColor"])
-         return dark ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:26.0/255.0]
-                     : [NSColor colorWithSRGBRed:230.0/255.0 green:230.0/255.0 blue:230.0/255.0 alpha:1.0];
+         return dark ? _edenRGBA(58, 58, 62, 255)    : _edenRGBA(224, 224, 228, 255);
+      if ([_colorName isEqualToString:@"keyboardFocusIndicatorColor"])
+         return dark ? _edenRGBA(10, 132, 255, 140)  : _edenRGBA(0, 122, 255, 128);
+      if ([_colorName isEqualToString:@"windowFrameColor"])
+         return dark ? _edenRGBA(90, 90, 94, 255)    : _edenRGBA(170, 170, 170, 255);
+      if ([_colorName isEqualToString:@"controlShadowColor"])
+         return dark ? _edenRGBA(0, 0, 0, 90)        : _edenRGBA(0, 0, 0, 40);
+      if ([_colorName isEqualToString:@"controlDarkShadowColor"])
+         return dark ? _edenRGBA(0, 0, 0, 130)       : _edenRGBA(0, 0, 0, 64);
+      if ([_colorName isEqualToString:@"controlHighlightColor"])
+         return dark ? _edenRGBA(255, 255, 255, 38)  : _edenRGBA(255, 255, 255, 180);
+      if ([_colorName isEqualToString:@"controlLightHighlightColor"])
+         return dark ? _edenRGBA(255, 255, 255, 64)  : _edenRGBA(255, 255, 255, 255);
+
+      /* ---- System Palette (macOS Sequoia/Sonoma Light & Dark) ---- */
+      if ([_colorName isEqualToString:@"systemBlueColor"])
+         return dark ? _edenRGBA(10, 132, 255, 255)  : _edenRGBA(0, 122, 255, 255);
+      if ([_colorName isEqualToString:@"systemGreenColor"])
+         return dark ? _edenRGBA(50, 215, 75, 255)   : _edenRGBA(40, 205, 65, 255);
+      if ([_colorName isEqualToString:@"systemRedColor"])
+         return dark ? _edenRGBA(255, 69, 58, 255)   : _edenRGBA(255, 59, 48, 255);
+      if ([_colorName isEqualToString:@"systemOrangeColor"])
+         return dark ? _edenRGBA(255, 159, 10, 255)  : _edenRGBA(255, 149, 0, 255);
+      if ([_colorName isEqualToString:@"systemYellowColor"])
+         return dark ? _edenRGBA(255, 214, 10, 255)  : _edenRGBA(255, 204, 0, 255);
+      if ([_colorName isEqualToString:@"systemPurpleColor"])
+         return dark ? _edenRGBA(191, 90, 242, 255)  : _edenRGBA(175, 82, 222, 255);
+      if ([_colorName isEqualToString:@"systemPinkColor"])
+         return dark ? _edenRGBA(255, 55, 95, 255)   : _edenRGBA(255, 45, 85, 255);
+      if ([_colorName isEqualToString:@"systemTealColor"])
+         return dark ? _edenRGBA(106, 196, 220, 255) : _edenRGBA(89, 173, 196, 255);
+      if ([_colorName isEqualToString:@"systemIndigoColor"])
+         return dark ? _edenRGBA(94, 92, 230, 255)   : _edenRGBA(88, 86, 214, 255);
+      if ([_colorName isEqualToString:@"systemGrayColor"])
+         return dark ? _edenRGBA(152, 152, 157, 255) : _edenRGBA(142, 142, 147, 255);
+      if ([_colorName isEqualToString:@"systemBrownColor"])
+         return dark ? _edenRGBA(172, 142, 104, 255) : _edenRGBA(162, 132, 94, 255);
+      if ([_colorName isEqualToString:@"systemMintColor"])
+         return dark ? _edenRGBA(102, 212, 207, 255) : _edenRGBA(0, 199, 190, 255);
+      if ([_colorName isEqualToString:@"systemCyanColor"])
+         return dark ? _edenRGBA(100, 210, 255, 255) : _edenRGBA(50, 173, 230, 255);
    }
    return _color;
 }

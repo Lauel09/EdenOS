@@ -196,6 +196,7 @@ SRCS = \
     NSStoryboard.m \
     NSStringDrawer.m \
     NSStringDrawing.m \
+    NSSwitch.m \
     NSSystemInfoPanel/NSSystemInfoPanel.m \
     NSTabView.m \
     NSTabViewItem.m \
@@ -468,6 +469,7 @@ HEADERS = \
     NSStoryboard.h \
     NSStringDrawer.h \
     NSStringDrawing.h \
+    NSSwitch.h \
     NSSystemInfoPanel/NSSystemInfoPanel.h \
     NSTabView.h \
     NSTabViewItem.h \

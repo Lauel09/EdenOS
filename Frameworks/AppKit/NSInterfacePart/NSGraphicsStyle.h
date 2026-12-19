@@ -96,6 +96,7 @@ typedef struct _Margins {
 - (NSSize)sliderKnobSizeForControlSize:(NSControlSize)controlSize;
 - (void)drawSliderKnobInRect:(NSRect)rect vertical:(BOOL)vertical highlighted:(BOOL)highlighted hasTickMarks:(BOOL)hasTickMarks tickMarkPosition:(NSTickMarkPosition)tickMarkPosition;
 - (void)drawSliderTrackInRect:(NSRect)rect vertical:(BOOL)vertical hasTickMarks:(BOOL)hasTickMarks;
+- (void)drawSliderTrackInRect:(NSRect)rect vertical:(BOOL)vertical hasTickMarks:(BOOL)hasTickMarks fraction:(double)fraction;
 - (void)drawSliderTickInRect:(NSRect)rect;
 @end
 

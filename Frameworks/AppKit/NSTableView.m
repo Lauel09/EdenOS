@@ -8,6 +8,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <sys/param.h>
+#import <objc/runtime.h>
 #import <AppKit/AppKit.h>
 #import <AppKit/NSTableCornerView.h>
 #import <Foundation/NSKeyedArchiver.h>
@@ -199,8 +200,8 @@ const float NSTableViewDefaultRowHeight=16.0f;
     return [[_cornerView retain] autorelease];
 }
 
--(float)rowHeight {
-    return _standardRowHeight;
+-(CGFloat)rowHeight {
+    return (CGFloat)_standardRowHeight;
 }
 
 -(NSSize)intercellSpacing {
@@ -226,8 +227,31 @@ const float NSTableViewDefaultRowHeight=16.0f;
     return _gridStyleMask != NSTableViewGridNone;
 }
 
+static char _edenTableViewStyleAssocKey;
+
 -(NSTableViewSelectionHighlightStyle)selectionHighlightStyle {
    return _selectionHighlightStyle;
+}
+
+-(NSTableViewStyle)style {
+   NSNumber *num = objc_getAssociatedObject(self, &_edenTableViewStyleAssocKey);
+   return num ? (NSTableViewStyle)[num integerValue] : NSTableViewStyleAutomatic;
+}
+
+-(void)setStyle:(NSTableViewStyle)style {
+   objc_setAssociatedObject(self, &_edenTableViewStyleAssocKey,
+                            [NSNumber numberWithInteger:style],
+                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [self setNeedsDisplay:YES];
+}
+
+-(NSTableViewStyle)effectiveStyle {
+   NSTableViewStyle s = [self style];
+   if (s != NSTableViewStyleAutomatic)
+    return s;
+   if (_selectionHighlightStyle == NSTableViewSelectionHighlightStyleSourceList)
+    return NSTableViewStyleSourceList;
+   return NSTableViewStyleInset;
 }
 
 -(BOOL)allowsColumnReordering {
@@ -547,12 +571,11 @@ static float rowHeightAtIndex(NSTableView *self,int index){
     [[self enclosingScrollView] tile];
 }
 
--(void)setRowHeight:(float)height {
-    NSInteger numberOfRows=[self numberOfRows];
+-(void)setRowHeight:(CGFloat)height {
     NSInteger i;
 
     if (height > 0.)
-        _standardRowHeight = height;
+        _standardRowHeight = (float)height;
     else
         // Cocoa doesn't even NSLog() here, instead the table isn't drawn.
         _standardRowHeight = 0.;
@@ -1117,21 +1140,73 @@ _dataSource);
     }
 }
 
+-(BOOL)_isSelectionEmphasized {
+   NSWindow *win = [self window];
+   if (win == nil)
+    return YES;
+   return ([win isKeyWindow] || [win isMainWindow]);
+}
+
+-(BOOL)_usesInsetPillSelection {
+   NSTableViewStyle eff = [self effectiveStyle];
+   return (eff == NSTableViewStyleInset || eff == NSTableViewStyleSourceList);
+}
+
 -(void)drawHighlightedSelectionForColumn:(int)column row:(int)row inRect:(NSRect)rect
 {
-    [[NSColor selectedControlColor] setFill];
+    NSColor *selColor = [self _isSelectionEmphasized]
+        ? [NSColor selectedContentBackgroundColor]
+        : [NSColor unemphasizedSelectedContentBackgroundColor];
+    [selColor setFill];
     NSRectFill(rect);
 }
 
 -(void)highlightSelectionInClipRect:(NSRect)rect {
-    NSInteger row, column;
-    NSInteger numberOfRows=[self numberOfRows];
+    if (_selectionHighlightStyle == NSTableViewSelectionHighlightStyleNone)
+        return;
 
-    for (column = 0; column < [_tableColumns count]; ++column)
-        for (row = 0; row < numberOfRows; ++row)
-            if ([self isColumnSelected:column] || [self isRowSelected:row])
-               if (!(row == _editedRow && column == _editedColumn))
-                  [self drawHighlightedSelectionForColumn:column row:row inRect:[self frameOfCellAtColumn:column row:row]];
+    NSInteger numberOfRows = [self numberOfRows];
+    BOOL emphasized = [self _isSelectionEmphasized];
+    NSColor *selColor = emphasized
+        ? [NSColor selectedContentBackgroundColor]
+        : [NSColor unemphasizedSelectedContentBackgroundColor];
+    BOOL insetPill = [self _usesInsetPillSelection];
+
+    if ([_selectedRowIndexes count] > 0) {
+        NSRange visibleRows = [self rowsInRect:rect];
+        NSInteger endRow = MIN(numberOfRows, (NSInteger)NSMaxRange(visibleRows));
+        for (NSInteger row = visibleRows.location; row < endRow; ++row) {
+            if (![self isRowSelected:(int)row])
+                continue;
+            if (row == _editedRow && _editedColumn >= 0)
+                continue;
+            NSRect rowRect = [self rectOfRow:row];
+            if (rowRect.size.width < [self bounds].size.width)
+                rowRect.size.width = [self bounds].size.width;
+            if (insetPill) {
+                NSRect pill = NSInsetRect(rowRect, 8.0, 1.5);
+                if (pill.size.width > 4.0 && pill.size.height > 4.0) {
+                    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:6.0 yRadius:6.0];
+                    [selColor setFill];
+                    [path fill];
+                }
+            } else {
+                [selColor setFill];
+                NSRectFill(rowRect);
+            }
+        }
+    }
+
+    if ([_selectedColumns count] > 0) {
+        for (NSInteger column = 0; column < (NSInteger)[_tableColumns count]; ++column) {
+            if (![self isColumnSelected:(int)column])
+                continue;
+            for (NSInteger row = 0; row < numberOfRows; ++row) {
+                if (!(row == _editedRow && column == _editedColumn))
+                    [self drawHighlightedSelectionForColumn:(int)column row:(int)row inRect:[self frameOfCellAtColumn:(int)column row:(int)row]];
+            }
+        }
+    }
 }
 
 - (NSCell *)preparedCellAtColumn:(NSInteger)columnNumber row:(NSInteger)row {
@@ -1148,11 +1223,12 @@ _dataSource);
 
    if ([dataCell respondsToSelector:@selector(setTextColor:)]) {
       if ([self isRowSelected:row] || [self isColumnSelected:columnNumber]){
-       [(NSTextFieldCell *)dataCell setDrawsBackground:NO]; // so the selection shows properly, dont just set the color so custom background works
-         [(NSTextFieldCell *)dataCell setTextColor:[NSColor selectedTextColor]];
+       [(NSTextFieldCell *)dataCell setDrawsBackground:NO];
+       NSColor *selFg = [self _isSelectionEmphasized] ? [NSColor whiteColor] : [NSColor labelColor];
+       [(NSTextFieldCell *)dataCell setTextColor:selFg];
       }
       else
-         [(NSTextFieldCell *)dataCell setTextColor:[NSColor textColor]];
+         [(NSTextFieldCell *)dataCell setTextColor:[NSColor labelColor]];
    }
 
    [column prepareCell:dataCell inRow:row];
@@ -1164,10 +1240,11 @@ _dataSource);
 }
 
 - (void)drawRow:(int)row clipRect:(NSRect)clipRect {
-    // draw only visible columns.
     NSRange visibleColumns = [self columnsInRect:clipRect];
     int drawThisColumn = visibleColumns.location;
     NSInteger numberOfRows=[self numberOfRows];
+    BOOL insetPill = [self _usesInsetPillSelection];
+    NSInteger colCount = (NSInteger)[_tableColumns count];
 
     if (row < 0 || row >= numberOfRows)
         [NSException raise:NSInvalidArgumentException format:@"invalid row in drawRow:clipRect:"];
@@ -1187,6 +1264,22 @@ _dataSource);
     else {
           NSCell *dataCell=[self preparedCellAtColumn:drawThisColumn row:row];
           NSRect cellRect = [self _adjustedFrame:[self frameOfCellAtColumn:drawThisColumn row:row] forCell:dataCell];
+          if (insetPill) {
+           if (drawThisColumn == 0) {
+            cellRect.origin.x += 12.0;
+            cellRect.size.width = MAX(0.0, cellRect.size.width - 12.0);
+           }
+           if (drawThisColumn == colCount - 1) {
+            cellRect.size.width = MAX(0.0, cellRect.size.width - 12.0);
+           }
+          }
+          if ([dataCell isKindOfClass:[NSTextFieldCell class]]) {
+           NSSize textSz = [[dataCell attributedStringValue] size];
+           if (textSz.height > 0 && textSz.height < cellRect.size.height) {
+            cellRect.origin.y += floor((cellRect.size.height - textSz.height) * 0.5);
+            cellRect.size.height = textSz.height;
+           }
+          }
 
           [dataCell drawWithFrame:cellRect inView:self];
        }
@@ -1198,8 +1291,11 @@ _dataSource);
    int      colorCount  = [rowColors count];
 
    if (colorCount == 0 || !_alternatingRowBackground) {
-      [_backgroundColor setFill];
-      NSRectFill(clipRect);
+      NSColor *bg = (_backgroundColor != nil) ? _backgroundColor : [NSColor controlBackgroundColor];
+      if ([bg alphaComponent] > 0.001) {
+         [bg setFill];
+         NSRectFillUsingOperation(clipRect, NSCompositeSourceOver);
+      }
    }
    else if (colorCount == 1) {
       [(NSColor *)[rowColors objectAtIndex:0] setFill];
@@ -1216,7 +1312,7 @@ _dataSource);
 
             [(NSColor *)[rowColors objectAtIndex:i%colorCount] setFill];
             NSRectFill(rectToFill);
-            rectToFill.origin.y += rectToFill.size.height; // This is for beyond the loop.
+            rectToFill.origin.y += rectToFill.size.height;
             heightFilled = rectToFill.origin.y;
         }
         if (_standardRowHeight > 0.) {
@@ -1232,15 +1328,15 @@ _dataSource);
     }
 }
 
-// That is, draw a line one pixel wide in color gridColor at the
-// bottom/right of each row/column, including the last row/column.
-// Verified by comparing screen shots on Mac OS X 10.4.10.
 - (void)drawGridInClipRect:(NSRect)clipRect {
     NSBezierPath *line = [NSBezierPath bezierPath];
+    [line setLineWidth:0.5];
     NSInteger i, n;
     float     x, y;
+    BOOL insetPill = [self _usesInsetPillSelection];
+    CGFloat horizInset = insetPill ? 10.0 : 0.0;
 
-    [_gridColor setStroke];
+    [[NSColor separatorColor] setStroke];
 
     if ((_gridStyleMask & NSTableViewSolidVerticalGridLineMask) == NSTableViewSolidVerticalGridLineMask)
     {
@@ -1260,24 +1356,13 @@ _dataSource);
     {
         NSRange rangeOfRows = [self rowsInRect:clipRect];
         n = rangeOfRows.location + rangeOfRows.length;
-        y = -0.5;
         for (i = rangeOfRows.location; i < n; i++)
         {
             NSRect rowRect = [self rectOfRow:i];
-            x = clipRect.origin.x;
+            x = clipRect.origin.x + horizInset;
             y = rowRect.origin.y + rowRect.size.height - 0.5;
             [line moveToPoint:NSMakePoint(x, y)];
-            [line lineToPoint:NSMakePoint(x + clipRect.size.width, y)];
-        }
-
-        if (_standardRowHeight > 0.0)
-        {
-            while (y < clipRect.size.height)
-            {
-                y += _standardRowHeight + _intercellSpacing.height;
-                [line moveToPoint:NSMakePoint(clipRect.origin.x, y)];
-                [line lineToPoint:NSMakePoint(clipRect.origin.x + clipRect.size.width, y)];
-            }
+            [line lineToPoint:NSMakePoint(clipRect.origin.x + clipRect.size.width - horizInset, y)];
         }
     }
 
@@ -1293,6 +1378,14 @@ _dataSource);
         result += [[_tableColumns objectAtIndex:i] width] + _intercellSpacing.width;
 
     return result;
+}
+
+-(void)viewDidMoveToSuperview {
+    [super viewDidMoveToSuperview];
+    if ([self superview] != nil) {
+        [self sizeLastColumnToFit];
+        [self tile];
+    }
 }
 
 -(void)resizeWithOldSuperviewSize:(NSSize)oldSize {

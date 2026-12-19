@@ -87,9 +87,13 @@ typedef NS_ENUM(NSInteger, NSColorType) {
 + (NSColor *)secondaryLabelColor;
 + (NSColor *)tertiaryLabelColor;
 + (NSColor *)quaternaryLabelColor;
++ (NSColor *)placeholderTextColor;
 + (NSColor *)separatorColor;
 + (NSColor *)underPageBackgroundColor;
 + (NSColor *)controlAccentColor;
++ (NSColor *)selectedContentBackgroundColor;
++ (NSColor *)unemphasizedSelectedContentBackgroundColor;
++ (NSArray *)alternatingContentBackgroundColors;
 
 + (NSColor *)blackColor;
 + (NSColor *)blueColor;

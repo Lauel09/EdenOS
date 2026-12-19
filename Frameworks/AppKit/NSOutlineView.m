@@ -610,73 +610,14 @@ static void loadItemIntoMapTables(NSOutlineView *self,id item,unsigned *rowCount
 
 -(void)drawHighlightedSelectionForColumn:(int)column row:(int)row inRect:(NSRect)rect
 {
-    if ([_tableColumns objectAtIndex:column] == _outlineTableColumn) {
-        NSRect newRect = NSInsetRect(rect,1,0);
-        // NSDottedFrameRect is kinda weird
-        newRect.origin.y++;
-        newRect.size.height--;
-        [super drawHighlightedSelectionForColumn:column row:row inRect:newRect];
-        NSDottedFrameRect(rect);
-    }
-    else
-        [super drawHighlightedSelectionForColumn:column row:row inRect:rect];
+    [super drawHighlightedSelectionForColumn:column row:row inRect:rect];
 }
 
 -(void)_drawGridForItem:(id)item style:(NSGraphicsStyle *)style level:(int)level {
-    int column = [_tableColumns indexOfObject:_outlineTableColumn];
-    int row = [self rowForItem:item];
-    NSRect myFrame = [self frameOfCellAtColumn:column row:row];
-
-    if (level > 0) {
-        NSRect rect = myFrame;
-
-        // it is safe to assume that all marker cells are the same size.
-        rect.origin.x -= rect.size.width/2;
-        rect.size.width += rect.size.width/2;
-        rect.origin.y += (rect.size.height/2)-1;
-        rect.size.height = 1;
-
-        [style drawOutlineViewGridInRect:rect];
-    }
-
-   if (isItemExpanded(self,item)) {
-    int i,numberOfChildren=numberOfChildrenOfItemAndReload(self,item,NO);
-    id  lastChild=nil;
-
-    for(i=0;i<numberOfChildren;i++){
-     lastChild=childOfItemAtIndex(self,item,i);
-     [self _drawGridForItem:lastChild style:style level:level+1];
-    }
-
-    if(lastChild!=nil){
-     NSRect rect=myFrame;
-     NSRect lastChildRect=[self frameOfCellAtColumn:column row:[self rowForItem:lastChild]];
-     float  delta=lastChildRect.origin.y - myFrame.origin.y;
-
-         // it is safe to assume that all rows are the same height.
-     rect.origin.x += (rect.size.width/2)-1;
-     rect.size.width = 1;
-     rect.origin.y += rect.size.height/2;
-     rect.size.height = delta;
-
-     [style drawOutlineViewGridInRect:rect];
-    }
-   }
+    /* Modern macOS outline views use vector disclosure chevrons without 1999 tree connector lines. */
 }
 
 -(void)drawGridInClipRect:(NSRect)clipRect {
-    // this doesn't look right at all when the indentation marker isn't set to follow the cell
-    NSGraphicsStyle *style=[self graphicsStyle];
-    BOOL temp = _indentationMarkerFollowsCell;
-    int  i,count=numberOfChildrenOfItemAndReload(self,nil,NO);
-
-    [[NSColor grayColor] setStroke];
-
-    [self setIndentationMarkerFollowsCell:YES];
-    for(i=0;i<count;i++)
-     [self _drawGridForItem:childOfItemAtIndex(self,nil,i) style:style level:0];
-    [self setIndentationMarkerFollowsCell:temp];
-
     [super drawGridInClipRect:clipRect];
 }
 

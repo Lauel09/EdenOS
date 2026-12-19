@@ -114,36 +114,68 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    int     offset=roundf(_animationValue*(numberOfRays-1));
    NSRect bounds=[self bounds];
    CGPoint center=CGPointMake(bounds.origin.x+bounds.size.width/2,bounds.origin.y+bounds.size.height/2);
-   CGFloat angle=0;//MI_PI*2.0/4.0;
    CGFloat arc=M_PI*2.0/numberOfRays;
    CGFloat minAxis=MIN(bounds.size.width,bounds.size.height);
-   CGFloat lineWidth=minAxis/numberOfRays/2;
+   CGFloat lineWidth=MAX(1.5, minAxis * 0.085);
 
-   lineWidth+=lineWidth*0.50;
+   NSColor *baseColor = [[NSColor labelColor] colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+   CGFloat r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+   if (baseColor != nil)
+    [baseColor getRed:&r green:&g blue:&b alpha:&a];
+
    CGContextSaveGState(context);
    CGContextSetLineWidth(context,lineWidth);
    CGContextSetLineCap(context,kCGLineCapRound);
    for(i=0;i<numberOfRays;i++){
-    CGFloat startGray=0;
-    CGFloat endGray=0.90;
     int     place=(i-offset<0)?numberOfRays+(i-offset):i-offset;
-    CGFloat gray=startGray+((endGray-startGray)/numberOfRays)*place;
-    CGAffineTransform rotate=CGAffineTransformMakeRotation(angle+arc*i);
+    CGFloat rayAlpha = 0.85 - (0.70 / numberOfRays) * place;
+    CGAffineTransform rotate=CGAffineTransformMakeRotation(arc*i);
     CGPoint ray;
 
-    CGContextSetGrayStrokeColor(context,gray,1.0);
+    CGContextSetRGBStrokeColor(context, r, g, b, rayAlpha);
     ray.x=0;
-    ray.y=minAxis/2-lineWidth;
+    ray.y=minAxis*0.5 - lineWidth;
     ray=CGPointApplyAffineTransform(ray,rotate);
     CGContextMoveToPoint(context,center.x+ray.x,center.y+ray.y);
 
     ray.x=0;
-    ray.y=minAxis/4;
+    ray.y=minAxis*0.24;
     ray=CGPointApplyAffineTransform(ray,rotate);
     CGContextAddLineToPoint(context,center.x+ray.x,center.y+ray.y);
     CGContextStrokePath(context);
    }
    CGContextRestoreGState(context);
+}
+
+-(void)drawDeterminateCircular:(double)fraction {
+   if (fraction < 0.0) fraction = 0.0;
+   if (fraction > 1.0) fraction = 1.0;
+   NSRect bounds = [self bounds];
+   CGFloat minAxis = MIN(bounds.size.width, bounds.size.height);
+   CGFloat lw = MAX(2.0, minAxis * 0.12);
+   CGFloat radius = (minAxis - lw) * 0.5 - 0.5;
+   if (radius <= 1.0) return;
+   CGPoint center = CGPointMake(NSMidX(bounds), NSMidY(bounds));
+
+   CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+   CGContextSaveGState(ctx);
+   CGContextSetLineWidth(ctx, lw);
+   CGContextSetLineCap(ctx, kCGLineCapRound);
+
+   [[NSColor separatorColor] setStroke];
+   CGContextBeginPath(ctx);
+   CGContextAddArc(ctx, center.x, center.y, radius, 0, M_PI * 2.0, 0);
+   CGContextStrokePath(ctx);
+
+   if (fraction > 0.001) {
+    [[NSColor controlAccentColor] setStroke];
+    CGFloat startAngle = -M_PI_2;
+    CGFloat endAngle = startAngle + (CGFloat)(fraction * M_PI * 2.0);
+    CGContextBeginPath(ctx);
+    CGContextAddArc(ctx, center.x, center.y, radius, startAngle, endAngle, 0);
+    CGContextStrokePath(ctx);
+   }
+   CGContextRestoreGState(ctx);
 }
 
 -(void)drawRect:(NSRect)clipRect {
@@ -154,7 +186,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      }
     }
     else {
-     double value=(_value-_minValue)/(_maxValue-_minValue);
+     double value=(_maxValue!=_minValue)?((_value-_minValue)/(_maxValue-_minValue)):0.0;
 
      [[self graphicsStyle] drawProgressIndicatorDeterminate:_bounds clipRect:clipRect bezeled:_isBezeled value:value];
     }
@@ -166,9 +198,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      }
     }
     else {
-     // FIXME
-     [[NSColor redColor] set];
-     NSRectFill([self bounds]);
+     double value=(_maxValue!=_minValue)?((_value-_minValue)/(_maxValue-_minValue)):0.0;
+     [self drawDeterminateCircular:value];
     }
    }
 }

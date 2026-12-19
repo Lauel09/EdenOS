@@ -6,28 +6,40 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <sys/param.h>
 #import <AppKit/NSSearchFieldCell.h>
+#import <AppKit/NSSearchField.h>
 #import <AppKit/NSButtonCell.h>
+#import <AppKit/NSBezierPath.h>
+#import <AppKit/NSColor.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSControl.h>
-#import <AppKit/NSTextField.h>
 #import <AppKit/NSRaise.h>
 
 @implementation NSSearchFieldCell
 
 -initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
+   [self setBezeled:YES];
+   [self setBezelStyle:NSTextFieldRoundedBezel];
+   [self setDrawsBackground:YES];
    _searchButtonCell=[[NSButtonCell alloc] initImageCell:[NSImage imageNamed:@"NSSearchGlass"]];
    [_searchButtonCell setImageScaling:NSImageScaleProportionallyUpOrDown];
    _cancelButtonCell=[[NSButtonCell alloc] initImageCell:[NSImage imageNamed:@"NSStopProgressFreestandingTemplate"]];
    [_cancelButtonCell setImageScaling:NSImageScaleProportionallyUpOrDown];
-   return self;  
+   return self;
 }
 
 -initTextCell:(NSString *)string {
    [super initTextCell:string];
+   [self setEditable:YES];
+   [self setSelectable:YES];
+   [self setScrollable:YES];
+   [self setBezeled:YES];
+   [self setBezelStyle:NSTextFieldRoundedBezel];
+   [self setDrawsBackground:YES];
    _searchButtonCell=[[NSButtonCell alloc] initImageCell:[NSImage imageNamed:@"NSSearchGlass"]];
    [_searchButtonCell setImageScaling:NSImageScaleProportionallyUpOrDown];
    _cancelButtonCell=[[NSButtonCell alloc] initImageCell:[NSImage imageNamed:@"NSStopProgressFreestandingTemplate"]];
@@ -120,44 +132,39 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSRect)searchButtonRectForBounds:(NSRect)rect {
-   NSRect result=[self titleRectForBounds:rect];
-   
-   result.size.width=result.size.height;
-   result.origin.x-=result.size.width;
-   
-   return result;
+   CGFloat side = MIN(16.0, MAX(12.0, rect.size.height - 8.0));
+   return NSMakeRect(rect.origin.x + 8.0,
+                     floor(rect.origin.y + (rect.size.height - side) * 0.5),
+                     side, side);
 }
 
 -(NSRect)cancelButtonRectForBounds:(NSRect)rect {
-   NSRect result=[self titleRectForBounds:rect];
-   
-   result.origin.x+=result.size.width;
-   result.size.width=result.size.height;
-   
-   return result;
+   CGFloat side = MIN(15.0, MAX(12.0, rect.size.height - 9.0));
+   return NSMakeRect(NSMaxX(rect) - side - 7.0,
+                     floor(rect.origin.y + (rect.size.height - side) * 0.5),
+                     side, side);
 }
 
 -(void)resetCancelButtonCell {
-   NSUnimplementedMethod();
 }
 
 -(void)resetSearchButtonCell {
-   NSUnimplementedMethod();
 }
 
 -(NSRect)titleRectForBounds:(NSRect)rect {
-   CGFloat radius=rect.size.height/2;
-   NSRect  result=[super titleRectForBounds:rect];
-   
-   result=NSInsetRect(result,radius,0);
-  
-   return result;
+   CGFloat leftPad = 26.0;
+   CGFloat rightPad = 24.0;
+   return NSMakeRect(rect.origin.x + leftPad,
+                     rect.origin.y + 3.0,
+                     MAX(0.0, rect.size.width - leftPad - rightPad),
+                     MAX(0.0, rect.size.height - 6.0));
 }
 
 -(BOOL)trackMouse:(NSEvent *)event inRect:(NSRect)frame ofView:(NSView *)view untilMouseUp:(BOOL)untilMouseUp {
-   if([_cancelButtonCell trackMouse:event inRect:[self cancelButtonRectForBounds:frame] ofView:view untilMouseUp:YES]){
+   NSPoint pt = [view convertPoint:[event locationInWindow] fromView:nil];
+   if([[self stringValue] length] > 0 && NSPointInRect(pt, [self cancelButtonRectForBounds:frame])){
     [(NSControl *)view setStringValue:@""];
-
+    [view setNeedsDisplay:YES];
     if ([view respondsToSelector:@selector(selectText:)])
       [(NSTextField *)view selectText:nil];
     return YES;
@@ -166,12 +173,58 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [super trackMouse:event inRect:frame ofView:view untilMouseUp:untilMouseUp];
 }
 
--(void)drawWithFrame:(NSRect)frame inView:(NSView *)control {
-   [super drawWithFrame:frame inView:control];
-   
-   [_searchButtonCell drawWithFrame:[self searchButtonRectForBounds:frame] inView:control];
-   if([[self attributedStringValue] length]>0)
-    [_cancelButtonCell drawWithFrame:[self cancelButtonRectForBounds:frame] inView:control];
+-(void)_drawVectorSearchGlyphInRect:(NSRect)r flipped:(BOOL)flipped {
+   CGFloat lensD = r.size.width * 0.58;
+   CGFloat lensX = r.origin.x + r.size.width * 0.14;
+   CGFloat lensY = flipped ? (r.origin.y + r.size.height * 0.14) : (r.origin.y + r.size.height * 0.28);
+   NSRect lens = NSMakeRect(lensX, lensY, lensD, lensD);
+
+   NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:lens];
+   [circle setLineWidth:1.35];
+   [[NSColor secondaryLabelColor] setStroke];
+   [circle stroke];
+
+   CGFloat cx = NSMidX(lens), cy = NSMidY(lens), rad = lensD * 0.5;
+   CGFloat dx = rad * 0.7071;
+   CGFloat dy = flipped ? (rad * 0.7071) : (-rad * 0.7071);
+   NSBezierPath *handle = [NSBezierPath bezierPath];
+   [handle setLineWidth:1.5];
+   [handle setLineCapStyle:NSRoundLineCapStyle];
+   [handle moveToPoint:NSMakePoint(cx + dx, cy + dy)];
+   [handle lineToPoint:NSMakePoint(cx + dx + 3.2, cy + dy + (flipped ? 3.2 : -3.2))];
+   [handle stroke];
 }
 
+-(void)_drawVectorCancelGlyphInRect:(NSRect)r {
+   NSRect disc = NSInsetRect(r, 1.0, 1.0);
+   NSBezierPath *bg = [NSBezierPath bezierPathWithOvalInRect:disc];
+   [[NSColor tertiaryLabelColor] setFill];
+   [bg fill];
+
+   CGFloat cx = NSMidX(disc), cy = NSMidY(disc), d = disc.size.width * 0.22;
+   NSBezierPath *cross = [NSBezierPath bezierPath];
+   [cross setLineWidth:1.35];
+   [cross setLineCapStyle:NSRoundLineCapStyle];
+   [cross moveToPoint:NSMakePoint(cx - d, cy - d)];
+   [cross lineToPoint:NSMakePoint(cx + d, cy + d)];
+   [cross moveToPoint:NSMakePoint(cx + d, cy - d)];
+   [cross lineToPoint:NSMakePoint(cx - d, cy + d)];
+   [[NSColor textBackgroundColor] setStroke];
+   [cross stroke];
+}
+
+-(void)drawWithFrame:(NSRect)frame inView:(NSView *)control {
+   [super drawWithFrame:frame inView:control];
+
+   [self _drawVectorSearchGlyphInRect:[self searchButtonRectForBounds:frame] flipped:[control isFlipped]];
+   if([[self stringValue] length] > 0)
+    [self _drawVectorCancelGlyphInRect:[self cancelButtonRectForBounds:frame]];
+}
+
+@end
+
+@implementation NSSearchField (EdenModernCellClass)
++(Class)cellClass {
+   return [NSSearchFieldCell class];
+}
 @end

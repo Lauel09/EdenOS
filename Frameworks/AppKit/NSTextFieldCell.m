@@ -6,6 +6,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <sys/param.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
@@ -13,6 +14,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsStyle.h>
+#import <AppKit/NSBezierPath.h>
+#import <AppKit/NSWindow.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSParagraphStyle.h>
@@ -145,17 +148,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     switch([self bezelStyle]){
      default:
      case NSTextFieldSquareBezel:
-    rect=NSInsetRect(rect,3,3);
+      rect=NSInsetRect(rect,7,3);
       break;
 
      case NSTextFieldRoundedBezel:;
-      CGFloat radius=rect.size.height/2;
-      rect=NSInsetRect(rect,radius,3);
+      CGFloat insetX=MAX(10.0, rect.size.height * 0.45);
+      rect=NSInsetRect(rect,insetX,3);
       break;
     }
    }
    else if([self isBordered])
-    rect=NSInsetRect(rect,2,2);
+    rect=NSInsetRect(rect,5,2);
    else
     rect=NSInsetRect(rect,2,0);
 
@@ -191,9 +194,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      [attributes setObject:font forKey:NSFontAttributeName];
 
     if([self isEnabled]){
-     if(_textColor!=nil)
-      [attributes setObject:_textColor
-                     forKey:NSForegroundColorAttributeName];
+     NSColor *fg = (_textColor != nil) ? _textColor : [NSColor labelColor];
+     [attributes setObject:fg forKey:NSForegroundColorAttributeName];
     }
     else {
      [attributes setObject:[NSColor disabledControlTextColor]
@@ -237,14 +239,52 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return size;
 }
 
+-(NSText *)setUpFieldEditorAttributes:(NSText *)editor {
+   editor = [super setUpFieldEditorAttributes:editor];
+   NSColor *bg = (_backgroundColor != nil) ? _backgroundColor : [NSColor textBackgroundColor];
+   NSColor *fg = (_textColor != nil) ? _textColor : [NSColor labelColor];
+   [editor setDrawsBackground:([self drawsBackground] || [self isBezeled])];
+   [editor setBackgroundColor:bg];
+   [editor setTextColor:fg];
+   if ([editor respondsToSelector:@selector(setInsertionPointColor:)])
+      [(id)editor setInsertionPointColor:[NSColor controlAccentColor]];
+   return editor;
+}
+
+-(NSRect)_editorRectForBounds:(NSRect)frame {
+   NSRect r = [self titleRectForBounds:frame];
+   if ([self isBezeled] || [self isBordered]) {
+      CGFloat lineH = ceil([[self font] pointSize] * 1.28);
+      if (lineH > 0.0 && lineH < r.size.height) {
+         CGFloat pad = floor((r.size.height - lineH) * 0.5);
+         r.origin.y += pad;
+         r.size.height -= pad;
+      }
+   }
+   return r;
+}
+
 -(void)editWithFrame:(NSRect)frame inView:(NSView *)view editor:(NSText *)editor delegate:(id)delegate event:(NSEvent *)event {
-   frame=[self titleRectForBounds:frame];
+   frame=[self _editorRectForBounds:frame];
    [super editWithFrame:frame inView:view editor:editor delegate:delegate event:event];
 }
 
 -(void)selectWithFrame:(NSRect)frame inView:(NSView *)view editor:(NSText *)editor delegate:(id)delegate start:(int)location length:(int)length {
-   frame=[self titleRectForBounds:frame];
+   frame=[self _editorRectForBounds:frame];
    [super selectWithFrame:frame inView:view editor:editor delegate:delegate start:location length:length];
+}
+
+static BOOL _edenTextFieldAppearanceIsDark(void) {
+   Class cls = NSClassFromString(@"NSAppearance");
+   if (cls == Nil)
+    return NO;
+   id app = nil;
+   if ([cls respondsToSelector:@selector(currentDrawingAppearance)])
+    app = [cls performSelector:@selector(currentDrawingAppearance)];
+   if (app == nil && [cls respondsToSelector:@selector(currentAppearance)])
+    app = [cls performSelector:@selector(currentAppearance)];
+   NSString *name = [app respondsToSelector:@selector(name)] ? [app performSelector:@selector(name)] : nil;
+   return (name != nil && [name rangeOfString:@"Dark"].location != NSNotFound);
 }
 
 -(void)drawInteriorWithFrame:(NSRect)frame inView:(NSView *)control {
@@ -258,69 +298,78 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     else if([_placeholder isKindOfClass:[NSString class]]){
      NSMutableAttributedString *placeString=[[drawValue mutableCopy] autorelease];
      [[placeString mutableString] setString:_placeholder];
-     [placeString addAttribute:NSForegroundColorAttributeName value:[NSColor disabledControlTextColor] range:NSMakeRange(0,[placeString length])];
+     [placeString addAttribute:NSForegroundColorAttributeName value:[NSColor placeholderTextColor] range:NSMakeRange(0,[placeString length])];
      drawValue=placeString;
-}
+    }
    }
-    [drawValue _clipAndDrawInRect:titleRect truncatingTail: _lineBreakMode > NSLineBreakByClipping];
+   if (([self isBezeled] || [self isBordered]) && [drawValue length] > 0) {
+    NSSize textSize = [drawValue size];
+    if (textSize.height > 0 && textSize.height < titleRect.size.height) {
+     titleRect.origin.y += floor((titleRect.size.height - textSize.height) * 0.5);
+     titleRect.size.height = textSize.height;
+    }
+   }
+   [drawValue _clipAndDrawInRect:titleRect truncatingTail: _lineBreakMode > NSLineBreakByClipping];
 }
 
-static void drawRoundedBezel(CGContextRef context,CGRect frame){
-   CGFloat radius=frame.size.height/2;
-
-   CGContextBeginPath(context);
-   CGContextAddArc(context,CGRectGetMaxX(frame)-radius,CGRectGetMinY(frame)+radius,radius,M_PI_2,M_PI_2*3,YES);
-   CGContextAddArc(context,CGRectGetMinX(frame)+radius,CGRectGetMinY(frame)+radius,radius,M_PI_2*3,M_PI_2,YES);
-   CGContextClosePath(context);
-   CGContextFillPath(context);
+-(BOOL)_isFocusedInView:(NSView *)control {
+   if ([self showsFirstResponder])
+    return YES;
+   if (control == nil)
+    return NO;
+   NSWindow *win = [control window];
+   if (win == nil)
+    return NO;
+   id fr = [win firstResponder];
+   if (fr == control)
+    return YES;
+   if ([fr isKindOfClass:[NSView class]] && [(NSView *)fr isDescendantOf:control])
+    return YES;
+   return NO;
 }
 
 -(void)drawWithFrame:(NSRect)frame inView:(NSView *)control {
-   NSRect backRect=[self drawingRectForBounds:frame];
-
    _controlView=control;
 
-   if([self isBezeled]){
-    switch([self bezelStyle]){
-     default:
-     case NSTextFieldSquareBezel:
-    [[control graphicsStyle] drawTextFieldBorderInRect:frame bezeledNotLine:YES];
-    backRect=NSInsetRect(backRect,-1,-1);
-      break;
+   BOOL bezeled = [self isBezeled];
+   BOOL bordered = [self isBordered];
+   BOOL dark = _edenTextFieldAppearanceIsDark();
 
-     case NSTextFieldRoundedBezel:;
-      CGContextRef context=[[NSGraphicsContext currentContext] graphicsPort];
-      NSRect roundedFrame=frame;
+   if (bezeled || bordered) {
+    BOOL roundedPill = (bezeled && [self bezelStyle] == NSTextFieldRoundedBezel);
+    NSRect fieldRect = NSInsetRect(frame, 1.5, 1.5);
+    CGFloat radius = roundedPill ? (fieldRect.size.height * 0.5) : 5.0;
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:fieldRect xRadius:radius yRadius:radius];
 
-      roundedFrame.size.height--;
-      [[NSColor darkGrayColor] setFill];
-      drawRoundedBezel(context,roundedFrame);
-
-      roundedFrame.origin.y+=1;
-      [[NSColor lightGrayColor] setFill];
-      drawRoundedBezel(context,roundedFrame);
-
-      roundedFrame=NSInsetRect(roundedFrame,1,1);
-      [[NSColor whiteColor] setFill];
-      drawRoundedBezel(context,roundedFrame);
-      break;
-   }
-
-   }
-   else {
-    if([self isBordered]){
-     [[control graphicsStyle] drawTextFieldBorderInRect:frame bezeledNotLine:NO];
-     backRect=NSInsetRect(backRect,-1,-1);
+    NSColor *bg = nil;
+    if ([self drawsBackground] || bezeled) {
+     bg = (_backgroundColor != nil) ? _backgroundColor : [NSColor textBackgroundColor];
     }
-   }
+    if (bg != nil) {
+     [bg setFill];
+     [path fill];
+    }
 
-   if([self drawsBackground]){
-    if(!([self isBezeled] && [self bezelStyle]==NSTextFieldRoundedBezel)){
-    NSColor *color=(_backgroundColor==nil)?[NSColor controlColor]:_backgroundColor;
+    NSColor *border = dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:0.18]
+                           : [NSColor colorWithCalibratedWhite:0.0 alpha:0.18];
+    [border setStroke];
+    [path setLineWidth:0.75];
+    [path stroke];
 
+    if ([self _isFocusedInView:control] && [self isEnabled]) {
+     NSBezierPath *outerRing = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(fieldRect, -0.75, -0.75) xRadius:radius + 0.75 yRadius:radius + 0.75];
+     [outerRing setLineWidth:3.0];
+     [[[NSColor controlAccentColor] colorWithAlphaComponent:0.32] setStroke];
+     [outerRing stroke];
+
+     [path setLineWidth:1.0];
+     [[[NSColor controlAccentColor] colorWithAlphaComponent:0.85] setStroke];
+     [path stroke];
+    }
+   } else if ([self drawsBackground]) {
+    NSColor *color = (_backgroundColor == nil) ? [NSColor controlBackgroundColor] : _backgroundColor;
     [color setFill];
-    NSRectFill(backRect);
-   }
+    NSRectFill(frame);
    }
 
    [self drawInteriorWithFrame:frame inView:control];

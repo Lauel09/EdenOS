@@ -17,7 +17,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSRaise.h>
 
-#define PIXELINSET      8
+#define PIXELINSET      10
 #define TICKHEIGHT      8
 
 #define ABS(x) ((x)>=0 ? (x) : -(x))
@@ -225,7 +225,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 -(void)drawBarInside:(NSRect)frame flipped:(BOOL)isFlipped {
-   [[_controlView graphicsStyle] drawSliderTrackInRect:frame vertical:[self isVertical] hasTickMarks:(_numberOfTickMarks>0)?YES:NO];
+   double fraction = 0.0;
+   if (_maxValue != _minValue) {
+    fraction = ([self doubleValue] - _minValue) / (_maxValue - _minValue);
+   }
+   if (fraction < 0.0) fraction = 0.0;
+   if (fraction > 1.0) fraction = 1.0;
+   [[_controlView graphicsStyle] drawSliderTrackInRect:frame
+                                              vertical:[self isVertical]
+                                          hasTickMarks:(_numberOfTickMarks>0)?YES:NO
+                                              fraction:(CGFloat)fraction];
 }
 
 
@@ -408,24 +417,30 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                         break;
         }
 
-    BOOL drawDottedRect=NO;
+    BOOL drawFocusRing=NO;
 
-    // would be nice to put this code in some superclass
     if([[controlView window] firstResponder]==controlView){
         if([controlView isKindOfClass:[NSMatrix class]]){
             NSMatrix *matrix=(NSMatrix *)controlView;
 
-            drawDottedRect=([matrix keyCell]==self)?YES:NO;
+            drawFocusRing=([matrix keyCell]==self)?YES:NO;
         }
         else if([controlView isKindOfClass:[NSControl class]]){
             NSControl *control=(NSControl *)controlView;
 
-            drawDottedRect=([control selectedCell]==self)?YES:NO;
+            drawFocusRing=([control selectedCell]==self)?YES:NO;
         }
     }
 
-    if(drawDottedRect)
-        NSDottedFrameRect(NSInsetRect(frame,1,1)); // fugly
+    if(drawFocusRing) {
+        NSRect focusRect = ([self sliderType] == NSLinearSlider)
+            ? NSInsetRect([self knobRectFlipped:[controlView isFlipped]], -1.5, -1.5)
+            : NSInsetRect(frame, 1.5, 1.5);
+        NSBezierPath *ring = [NSBezierPath bezierPathWithOvalInRect:focusRect];
+        [ring setLineWidth:2.5];
+        [[[NSColor controlAccentColor] colorWithAlphaComponent:0.45] setStroke];
+        [ring stroke];
+    }
 }
 
 -(void)setClosestDoubleValue:(double)value {

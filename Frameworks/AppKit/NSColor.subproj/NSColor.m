@@ -260,39 +260,39 @@ NSColorSpaceName NSCustomColorSpace = @"NSCustomColorSpace";
 }
 
 +(NSColor *)alternateSelectedControlColor {
-    return [NSColor colorWithCatalogName:@"System" colorName:@"alternateSelectedControlColor"];
+    return D2SystemColor(@"selectedContentBackgroundColor", 0, 99, 225, 255);
 }
 
 +(NSColor *)alternateSelectedControlTextColor {
-    return [NSColor colorWithCatalogName:@"System" colorName:@"alternateSelectedControlTextColor"];
+    return D2SystemColor(@"alternateSelectedControlTextColor", 255, 255, 255, 255);
 }
 
 + (NSColor *)keyboardFocusIndicatorColor {
-    return [NSColor colorWithCatalogName:@"System" colorName:@"keyboardFocusIndicatorColor"];
+    return D2SystemColor(@"keyboardFocusIndicatorColor", 0, 122, 255, 128);
 }
 
 +(NSColor *)highlightColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"highlightColor"];
+   return D2SystemColor(@"highlightColor", 255, 255, 255, 255);
 }
 
 +(NSColor *)shadowColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"shadowColor"];
+   return D2SystemColor(@"shadowColor", 0, 0, 0, 255);
 }
 
 +(NSColor *)gridColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"gridColor"];
+   return D2SystemColor(@"gridColor", 230, 230, 230, 255);
 }
 
 +(NSColor *)controlColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"controlColor"];
+   return D2SystemColor(@"controlColor", 255, 255, 255, 255);
 }
 
 +(NSColor *)selectedControlColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"selectedControlColor"];
+   return D2SystemColor(@"selectedControlColor", 179, 215, 255, 255);
 }
 
 +(NSColor *)secondarySelectedControlColor {
-    return [NSColor colorWithCatalogName:@"System" colorName:@"secondarySelectedControlColor"];
+    return D2SystemColor(@"unemphasizedSelectedContentBackgroundColor", 220, 220, 220, 255);
 }
 
 +(NSColor *)controlTextColor {
@@ -300,11 +300,11 @@ NSColorSpaceName NSCustomColorSpace = @"NSCustomColorSpace";
 }
 
 +(NSColor *)selectedControlTextColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"selectedControlTextColor"];
+   return D2SystemColor(@"selectedControlTextColor", 0, 0, 0, 216);
 }
 
 +(NSColor *)disabledControlTextColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"disabledControlTextColor"];
+   return D2SystemColor(@"disabledControlTextColor", 0, 0, 0, 66);
 }
 
 +(NSColor *)controlBackgroundColor {
@@ -312,19 +312,19 @@ NSColorSpaceName NSCustomColorSpace = @"NSCustomColorSpace";
 }
 
 +(NSColor *)controlDarkShadowColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"controlDarkShadowColor"];
+   return D2SystemColor(@"controlDarkShadowColor", 0, 0, 0, 64);
 }
 
 +(NSColor *)controlHighlightColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"controlHighlightColor"];
+   return D2SystemColor(@"controlHighlightColor", 255, 255, 255, 180);
 }
 
 +(NSColor *)controlLightHighlightColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"controlLightHighlightColor"];
+   return D2SystemColor(@"controlLightHighlightColor", 255, 255, 255, 255);
 }
 
 +(NSColor *)controlShadowColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"controlShadowColor"];
+   return D2SystemColor(@"controlShadowColor", 0, 0, 0, 40);
 }
 
 // overwrite this, if you need a different set of alternating background colors
@@ -332,8 +332,12 @@ NSColorSpaceName NSCustomColorSpace = @"NSCustomColorSpace";
 +(NSArray *)controlAlternatingRowBackgroundColors {
    return [NSArray arrayWithObjects:
     [NSColor controlBackgroundColor],
-    [NSColor colorWithCatalogName:@"System" colorName:@"controlAlternatingRowColor"],
+    D2SystemColor(@"controlAlternatingRowColor", 244, 245, 245, 255),
     nil];
+}
+
++(NSArray *)alternatingContentBackgroundColors {
+   return [self controlAlternatingRowBackgroundColors];
 }
 
 +(NSColor *)textColor {
@@ -345,19 +349,19 @@ NSColorSpaceName NSCustomColorSpace = @"NSCustomColorSpace";
 }
 
 +(NSColor *)selectedTextColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"selectedTextColor"];
+   return D2SystemColor(@"selectedTextColor", 0, 0, 0, 255);
 }
 
 +(NSColor *)selectedTextBackgroundColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"selectedTextBackgroundColor"];
+   return D2SystemColor(@"selectedTextBackgroundColor", 179, 215, 255, 255);
 }
 
 +(NSColor *)headerColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"headerColor"];
+   return D2SystemColor(@"headerColor", 255, 255, 255, 255);
 }
 
 +(NSColor *)headerTextColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"headerTextColor"];
+   return D2SystemColor(@"headerTextColor", 0, 0, 0, 216);
 }
 
 +(NSColor *)scrollBarColor {
@@ -377,50 +381,52 @@ NSColorSpaceName NSCustomColorSpace = @"NSCustomColorSpace";
 }
 
 +(NSColor *)windowFrameColor {
-    return [NSColor colorWithCatalogName:@"System" colorName:@"windowFrameColor"];
+    return D2SystemColor(@"windowFrameColor", 170, 170, 170, 255);
 }
 
 + (NSColor *)selectedMenuItemColor {
-    return [NSColor colorWithCatalogName:@"System" colorName:@"selectedMenuItemColor"];
+    return D2SystemColor(@"selectedContentBackgroundColor", 0, 99, 225, 255);
 }
 
 + (NSColor *)selectedMenuItemTextColor {
-    return [NSColor colorWithCatalogName:@"System" colorName:@"selectedMenuItemTextColor"];
+    return D2SystemColor(@"selectedMenuItemTextColor", 255, 255, 255, 255);
 }
 
 +(NSColor *)menuBackgroundColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"menuBackgroundColor"];
+   return D2SystemColor(@"menuBackgroundColor", 246, 246, 246, 245);
 }
 
 +(NSColor *)mainMenuBarColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"windowBackgroundColor"];
-   //return [NSColor colorWithCatalogName:@"System" colorName:@"mainMenuBarColor"];
+   return [NSColor windowBackgroundColor];
 }
 
 +(NSColor *)menuItemTextColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"menuItemTextColor"];
+   return D2SystemColor(@"menuItemTextColor", 0, 0, 0, 216);
 }
 
-+(NSColor *)systemRedColor { return D2SystemColor(@"systemRedColor", 255, 56, 60, 255); }
-+(NSColor *)systemGreenColor { return D2SystemColor(@"systemGreenColor", 52, 199, 89, 255); }
-+(NSColor *)systemBlueColor { return D2SystemColor(@"systemBlueColor", 0, 136, 255, 255); }
-+(NSColor *)systemOrangeColor { return D2SystemColor(@"systemOrangeColor", 255, 141, 40, 255); }
++(NSColor *)systemRedColor { return D2SystemColor(@"systemRedColor", 255, 59, 48, 255); }
++(NSColor *)systemGreenColor { return D2SystemColor(@"systemGreenColor", 40, 205, 65, 255); }
++(NSColor *)systemBlueColor { return D2SystemColor(@"systemBlueColor", 0, 122, 255, 255); }
++(NSColor *)systemOrangeColor { return D2SystemColor(@"systemOrangeColor", 255, 149, 0, 255); }
 +(NSColor *)systemYellowColor { return D2SystemColor(@"systemYellowColor", 255, 204, 0, 255); }
-+(NSColor *)systemBrownColor { return D2SystemColor(@"systemBrownColor", 172, 127, 94, 255); }
++(NSColor *)systemBrownColor { return D2SystemColor(@"systemBrownColor", 162, 132, 94, 255); }
 +(NSColor *)systemPinkColor { return D2SystemColor(@"systemPinkColor", 255, 45, 85, 255); }
-+(NSColor *)systemPurpleColor { return D2SystemColor(@"systemPurpleColor", 203, 48, 224, 255); }
++(NSColor *)systemPurpleColor { return D2SystemColor(@"systemPurpleColor", 175, 82, 222, 255); }
 +(NSColor *)systemGrayColor { return D2SystemColor(@"systemGrayColor", 142, 142, 147, 255); }
-+(NSColor *)systemTealColor { return D2SystemColor(@"systemTealColor", 0, 195, 208, 255); }
-+(NSColor *)systemIndigoColor { return D2SystemColor(@"systemIndigoColor", 97, 85, 245, 255); }
-+(NSColor *)systemMintColor { return D2SystemColor(@"systemMintColor", 0, 200, 179, 255); }
-+(NSColor *)systemCyanColor { return D2SystemColor(@"systemCyanColor", 0, 192, 232, 255); }
++(NSColor *)systemTealColor { return D2SystemColor(@"systemTealColor", 89, 173, 196, 255); }
++(NSColor *)systemIndigoColor { return D2SystemColor(@"systemIndigoColor", 88, 86, 214, 255); }
++(NSColor *)systemMintColor { return D2SystemColor(@"systemMintColor", 0, 199, 190, 255); }
++(NSColor *)systemCyanColor { return D2SystemColor(@"systemCyanColor", 50, 173, 230, 255); }
 +(NSColor *)labelColor { return D2SystemColor(@"labelColor", 0, 0, 0, 216); }
 +(NSColor *)secondaryLabelColor { return D2SystemColor(@"secondaryLabelColor", 0, 0, 0, 127); }
-+(NSColor *)tertiaryLabelColor { return D2SystemColor(@"tertiaryLabelColor", 0, 0, 0, 64); }
++(NSColor *)tertiaryLabelColor { return D2SystemColor(@"tertiaryLabelColor", 0, 0, 0, 66); }
 +(NSColor *)quaternaryLabelColor { return D2SystemColor(@"quaternaryLabelColor", 0, 0, 0, 26); }
++(NSColor *)placeholderTextColor { return D2SystemColor(@"placeholderTextColor", 0, 0, 0, 64); }
 +(NSColor *)separatorColor { return D2SystemColor(@"separatorColor", 0, 0, 0, 26); }
-+(NSColor *)underPageBackgroundColor { return D2SystemColor(@"underPageBackgroundColor", 236, 236, 236, 255); }
++(NSColor *)underPageBackgroundColor { return D2SystemColor(@"underPageBackgroundColor", 226, 226, 228, 255); }
 +(NSColor *)controlAccentColor { return D2SystemColor(@"controlAccentColor", 0, 122, 255, 255); }
++(NSColor *)selectedContentBackgroundColor { return D2SystemColor(@"selectedContentBackgroundColor", 0, 99, 225, 255); }
++(NSColor *)unemphasizedSelectedContentBackgroundColor { return D2SystemColor(@"unemphasizedSelectedContentBackgroundColor", 220, 220, 220, 255); }
 
 /* Apple's standard colors: SDK NSColor.h lines 176-192 give fixed components
  * and, for apps built against the 10.13+ SDK, sRGB / genericGamma22Gray

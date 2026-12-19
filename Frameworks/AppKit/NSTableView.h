@@ -55,6 +55,15 @@ enum {
 };
 typedef NSInteger NSTableViewSelectionHighlightStyle;
 
+enum {
+    NSTableViewStyleAutomatic = 0,
+    NSTableViewStyleFullWidth = 1,
+    NSTableViewStyleInset = 2,
+    NSTableViewStyleSourceList = 3,
+    NSTableViewStylePlain = 4,
+};
+typedef NSInteger NSTableViewStyle;
+
 typedef enum {
     NSTableViewDropOn,
     NSTableViewDropAbove
@@ -110,7 +119,7 @@ typedef enum {
 - (NSView *)headerView;
 - (NSView *)cornerView;
 
-- (float)rowHeight;
+- (CGFloat)rowHeight;
 - (NSSize)intercellSpacing;
 - (NSColor *)backgroundColor;
 - (NSColor *)gridColor;
@@ -128,6 +137,9 @@ typedef enum {
 - (BOOL)usesAlternatingRowBackgroundColors;
 - (unsigned int)gridStyleMask;
 - (NSTableViewSelectionHighlightStyle)selectionHighlightStyle;
+- (NSTableViewStyle)style;
+- (NSTableViewStyle)effectiveStyle;
+- (void)setStyle:(NSTableViewStyle)style;
 
 - (NSInteger)numberOfRows;
 - (NSUInteger)numberOfColumns;
@@ -151,7 +163,7 @@ typedef enum {
 - (void)setHeaderView:(NSTableHeaderView *)headerView;
 - (void)setCornerView:(NSView *)view;
 
-- (void)setRowHeight:(float)height;
+- (void)setRowHeight:(CGFloat)height;
 - (void)setIntercellSpacing:(NSSize)size;
 - (void)setBackgroundColor:(NSColor *)color;
 - (void)setGridColor:(NSColor *)color;
