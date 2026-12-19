@@ -4,7 +4,9 @@ MK_WERROR = no
 # Plain ObjC on libobjc: bsd.sys.mk must not add Foundation.
 MK_OBJC_RUNTIME = no
 LIB = system_oslog
-SRCS = stubs.c os_log_class.m
+# OS_os_log is already defined in libsystem_trace.dylib on both arm64 and x86_64
+# and re-exported via -reexport-lsystem_trace below; avoid duplicating the class.
+SRCS = stubs.c
 
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-nullability-completeness

@@ -9,7 +9,10 @@ CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-current_version,1.0 -Wl,-compatibility_version,1.0.0 \
 	-umbrella System \
-	-Wl,-install_name,/usr/lib/system/libsystem_voucher.dylib
+	-Wl,-install_name,/usr/lib/system/libsystem_voucher.dylib \
+	-L${EDEN_SDKROOT}/usr/lib/system \
+	-Wl,-reexported_symbols_list,${.CURDIR}/reexports.txt \
+	-ldispatch -lsystem_kernel
 
 all: ${.OBJDIR}/lib${LIB}.dylib
 
