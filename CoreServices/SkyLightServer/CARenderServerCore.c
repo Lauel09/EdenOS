@@ -97,6 +97,8 @@ struct ca_display_state {
     uint64_t perf_full_flushes;
     uint64_t perf_last_teardown_us;
     uint32_t perf_dead_cleanups;
+    uint64_t perf_anim_frames;
+    uint32_t scale_changes;
     int      last_dark_mode;
 };
 
@@ -2120,14 +2122,53 @@ static void draw_minimize_anim_bgra(uint8_t *base, uint32_t stride, struct ca_cl
     float t = desk->min_progress;
     if (t < 0.0f) t = 0.0f;
     if (t > 1.0f) t = 1.0f;
-    int x = (int)((float)desk->min_src_x + t * (float)(desk->min_dst_x - desk->min_src_x));
-    int y = (int)((float)desk->min_src_y + t * (float)(desk->min_dst_y - desk->min_src_y));
-    int w = (int)((float)desk->min_src_w + t * (float)(desk->min_dst_w - desk->min_src_w));
-    int h = (int)((float)desk->min_src_h + t * (float)(desk->min_dst_h - desk->min_src_h));
+    /* Cubic smoothstep ease-in-out */
+    float ease = t * t * (3.0f - 2.0f * t);
+    int x = (int)((float)desk->min_src_x + ease * (float)(desk->min_dst_x - desk->min_src_x));
+    int y = (int)((float)desk->min_src_y + ease * (float)(desk->min_dst_y - desk->min_src_y));
+    int w = (int)((float)desk->min_src_w + ease * (float)(desk->min_dst_w - desk->min_src_w));
+    int h = (int)((float)desk->min_src_h + ease * (float)(desk->min_dst_h - desk->min_src_h));
     if (w < 8) w = 8;
     if (h < 8) h = 8;
-    uint8_t a = (uint8_t)(180.0f * (1.0f - 0.65f * t));
-    fill_solid_bgra(base, stride, clip, x, y, w, h, 210, 224, 246, a);
+    float alpha_f = desk->min_anim_reverse ? (0.35f + 0.60f * ease) : (0.95f - 0.60f * ease);
+    uint8_t a = (uint8_t)(255.0f * alpha_f);
+
+    int blitted = 0;
+    if (desk->min_anim_surface != NULL &&
+        IOSurfaceLock(desk->min_anim_surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS) {
+        const uint8_t *sbase = (const uint8_t *)IOSurfaceGetBaseAddress(desk->min_anim_surface);
+        size_t sbpr = IOSurfaceGetBytesPerRow(desk->min_anim_surface);
+        size_t sw = IOSurfaceGetWidth(desk->min_anim_surface);
+        size_t sh = IOSurfaceGetHeight(desk->min_anim_surface);
+        if (sbase != NULL && sw > 0 && sh > 0) {
+            int x0 = (x > clip.x0) ? x : clip.x0;
+            int y0 = (y > clip.y0) ? y : clip.y0;
+            int x1 = (x + w < clip.x1) ? (x + w) : clip.x1;
+            int y1 = (y + h < clip.y1) ? (y + h) : clip.y1;
+            uint32_t inv_a = 255u - (uint32_t)a;
+            for (int py = y0; py < y1; py++) {
+                size_t sy = (size_t)((int64_t)(py - y) * (int64_t)sh / (int64_t)h);
+                if (sy >= sh) sy = sh - 1;
+                const uint8_t *srow = sbase + sy * sbpr;
+                uint8_t *drow = base + (size_t)py * (size_t)stride;
+                for (int px = x0; px < x1; px++) {
+                    size_t sx = (size_t)((int64_t)(px - x) * (int64_t)sw / (int64_t)w);
+                    if (sx >= sw) sx = sw - 1;
+                    const uint8_t *sp = srow + sx * 4;
+                    uint8_t *dp = drow + (size_t)px * 4;
+                    dp[0] = (uint8_t)(((uint32_t)sp[0] * a + (uint32_t)dp[0] * inv_a) / 255u);
+                    dp[1] = (uint8_t)(((uint32_t)sp[1] * a + (uint32_t)dp[1] * inv_a) / 255u);
+                    dp[2] = (uint8_t)(((uint32_t)sp[2] * a + (uint32_t)dp[2] * inv_a) / 255u);
+                    dp[3] = 0xFF;
+                }
+            }
+            blitted = 1;
+        }
+        IOSurfaceUnlock(desk->min_anim_surface, kIOSurfaceLockReadOnly, NULL);
+    }
+    if (!blitted) {
+        fill_solid_bgra(base, stride, clip, x, y, w, h, 210, 224, 246, a);
+    }
     fill_solid_bgra(base, stride, clip, x, y, w, 2, 110, 170, 255, 220);
     fill_solid_bgra(base, stride, clip, x, y + h - 2, w, 2, 110, 170, 255, 220);
     fill_solid_bgra(base, stride, clip, x, y, 2, h, 110, 170, 255, 220);
@@ -2431,7 +2472,22 @@ void ca_render_server_get_comp_stats(ca_msg_comp_stats_rep_t *out)
     out->last_teardown_us = g_disp.perf_last_teardown_us;
     out->dead_cleanups = g_disp.perf_dead_cleanups;
     out->dark_mode = (uint32_t)g_disp.last_dark_mode;
+    out->backing_scale = (g_disp.backing_scale >= 1.0f) ? g_disp.backing_scale : 1.0f;
+    out->scale_changes = g_disp.scale_changes;
+    out->anim_frames = g_disp.perf_anim_frames;
     pthread_mutex_unlock(&g_ca_lock);
+
+    ca_choreography_stats_t cs;
+    sls_get_choreography_stats(&cs);
+    out->anim_active = cs.anim_active;
+    out->shield_active = cs.shield_active;
+    out->shield_blocked_events = cs.shield_blocked_events;
+    out->session_resets = cs.session_resets;
+
+    ca_server_stats_t ss;
+    sls_get_server_stats(&ss);
+    out->active_windows = ss.active_windows;
+    out->active_surfaces = ss.active_surfaces;
 }
 
 static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_clip dirty,
@@ -2631,6 +2687,8 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
         uint64_t dt_us = (uint64_t)((t_end.tv_sec - t_start.tv_sec) * 1000000LL +
                                     (t_end.tv_nsec - t_start.tv_nsec) / 1000LL);
         g_disp.perf_frames++;
+        if (desk.min_anim_active)
+            g_disp.perf_anim_frames++;
         g_disp.perf_last_us = dt_us;
         g_disp.perf_total_us += dt_us;
         if (dt_us > g_disp.perf_max_us) g_disp.perf_max_us = dt_us;
@@ -2676,6 +2734,8 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
         if (wins[i].surface != NULL)
             CFRelease(wins[i].surface);
     }
+    if (desk.min_anim_surface != NULL)
+        CFRelease(desk.min_anim_surface);
     return presented;
 }
 
@@ -2807,6 +2867,8 @@ static void handle_display_properties(mach_msg_header_t *h)
 
     int status = 0;
     int need_notify = 0;
+    int scale_changed = 0;
+    uint32_t scale_changes_now = 0;
     uint32_t active_ctx = 0;
 
     pthread_mutex_lock(&g_ca_lock);
@@ -2824,6 +2886,9 @@ static void handle_display_properties(mach_msg_header_t *h)
             if (fabsf(g_disp.backing_scale - 1.0f) >= 0.01f) {
                 g_disp.backing_scale = 1.0f;
                 g_disp.scale_user_set = 1;
+                g_disp.scale_changes++;
+                scale_changed = 1;
+                scale_changes_now = g_disp.scale_changes;
                 ca_damage_mark_full();
                 need_notify = 1;
             } else {
@@ -2833,6 +2898,9 @@ static void handle_display_properties(mach_msg_header_t *h)
             if (fabsf(g_disp.backing_scale - 2.0f) >= 0.01f) {
                 g_disp.backing_scale = 2.0f;
                 g_disp.scale_user_set = 1;
+                g_disp.scale_changes++;
+                scale_changed = 1;
+                scale_changes_now = g_disp.scale_changes;
                 ca_damage_mark_full();
                 need_notify = 1;
             } else {
@@ -2865,14 +2933,22 @@ static void handle_display_properties(mach_msg_header_t *h)
     rep.active_contexts = active_ctx;
     pthread_mutex_unlock(&g_ca_lock);
 
+    if (scale_changed) {
+        /* Atomic frame relayout before replying: 0 black/torn intermediate frames */
+        ca_render_server_composite_dirty(&rep.present_seq, &rep.last_frame_crc,
+                                         NULL, NULL);
+        sls_broadcast_scale_change(bs, scale_changes_now);
+        fprintf(stderr, "NEON-CA scale-relayout scale=%.1f changes=%u seq=%u crc=0x%08x\n",
+                bs, scale_changes_now, rep.present_seq, rep.last_frame_crc);
+    } else if (need_notify) {
+        ca_damage_notify();
+    }
+
     ca_server_stats_t st;
     sls_get_server_stats(&st);
     rep.active_windows = st.active_windows;
     rep.active_surfaces = st.active_surfaces;
     rep.active_connections = st.active_connections;
-
-    if (need_notify)
-        ca_damage_notify();
 
     send_reply(&rep.header, h->msgh_remote_port, CA_MSG_DISPLAY_PROPERTIES,
                sizeof(rep));

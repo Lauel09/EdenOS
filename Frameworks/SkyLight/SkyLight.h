@@ -395,3 +395,24 @@ int SLSGetCompositorStats(CGSConnectionID cid, uint64_t *outFrames,
                           uint64_t *outP99Us, uint32_t *outLastDirtyRects,
                           uint32_t *outMaxDirtyRects,
                           uint64_t *outLastTeardownUs);
+
+typedef struct SLSChoreographyStats {
+    uint64_t frames_total;
+    uint64_t p99_us;
+    uint32_t last_dirty_rects;
+    uint32_t max_dirty_rects;
+    uint64_t last_teardown_us;
+    uint32_t dark_mode;
+    float    backing_scale;
+    uint32_t scale_changes;
+    uint64_t anim_frames;
+    uint32_t anim_active;
+    uint32_t shield_active;
+    uint32_t shield_blocked_events;
+    uint32_t session_resets;
+    uint32_t active_windows;
+    uint32_t active_surfaces;
+} SLSChoreographyStats;
+
+int SLSGetChoreographyStats(CGSConnectionID cid, SLSChoreographyStats *outStats);
+int SLSSessionReset(CGSConnectionID cid, uint32_t flags);

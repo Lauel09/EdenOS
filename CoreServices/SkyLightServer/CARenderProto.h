@@ -63,6 +63,13 @@
 #define CA_WM_ACT_SET_DOCK_RECT   10u
 #define CA_WM_ACT_SET_APPEARANCE  11u
 #define CA_WM_ACT_SET_CURSOR_SHAPE 12u
+#define CA_WM_ACT_SESSION_RESET   13u
+
+/* Lock-screen / shielding window level (matches kCGShieldingWindowLevel) */
+#define CA_SHIELDING_WINDOW_LEVEL 2147483629
+
+/* One-way server->client Mach notification sent to client event port */
+#define CA_NOTIFY_SCALE_CHANGED   50301
 
 /* Built-in macOS cursor shapes (CA_WM_ACT_SET_CURSOR_SHAPE) */
 #define CA_CURSOR_ARROW         0u
@@ -469,6 +476,21 @@ typedef struct ca_msg_comp_stats_rep {
     uint64_t          last_teardown_us;
     uint32_t          dead_cleanups;
     uint32_t          dark_mode;
+    float             backing_scale;
+    uint32_t          scale_changes;
+    uint64_t          anim_frames;
+    uint32_t          anim_active;
+    uint32_t          shield_active;
+    uint32_t          shield_blocked_events;
+    uint32_t          session_resets;
+    uint32_t          active_windows;
+    uint32_t          active_surfaces;
 } ca_msg_comp_stats_rep_t;
+
+typedef struct ca_msg_scale_notify {
+    mach_msg_header_t header;
+    float             backing_scale;
+    uint32_t          scale_changes;
+} ca_msg_scale_notify_t;
 
 #endif /* _CA_RENDER_PROTO_H_ */

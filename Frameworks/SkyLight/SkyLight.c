@@ -2633,3 +2633,46 @@ int SLSGetCompositorStats(CGSConnectionID cid, uint64_t *outFrames,
     if (outLastTeardownUs) *outLastTeardownUs = rbuf.rep.last_teardown_us;
     return kSLSErrorSuccess;
 }
+
+int SLSGetChoreographyStats(CGSConnectionID cid, SLSChoreographyStats *outStats)
+{
+    if (outStats == NULL)
+        return kSLSErrorIllegalArgument;
+    mach_port_t target = MACH_PORT_NULL;
+    struct sls_conn *c = sls_any_conn(cid);
+    if (c != NULL)
+        target = c->port[0];
+    else if (sls_service_lookup())
+        target = sls_service_port;
+    if (target == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    ca_msg_comp_stats_req_t req;
+    struct { ca_msg_comp_stats_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
+    memset(&req, 0, sizeof(req));
+    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_COMP_STATS,
+                    &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
+        return kSLSErrorFailure;
+    memset(outStats, 0, sizeof(*outStats));
+    outStats->frames_total = rbuf.rep.frames_total;
+    outStats->p99_us = rbuf.rep.p99_us;
+    outStats->last_dirty_rects = rbuf.rep.last_dirty_rects;
+    outStats->max_dirty_rects = rbuf.rep.max_dirty_rects;
+    outStats->last_teardown_us = rbuf.rep.last_teardown_us;
+    outStats->dark_mode = rbuf.rep.dark_mode;
+    outStats->backing_scale = rbuf.rep.backing_scale;
+    outStats->scale_changes = rbuf.rep.scale_changes;
+    outStats->anim_frames = rbuf.rep.anim_frames;
+    outStats->anim_active = rbuf.rep.anim_active;
+    outStats->shield_active = rbuf.rep.shield_active;
+    outStats->shield_blocked_events = rbuf.rep.shield_blocked_events;
+    outStats->session_resets = rbuf.rep.session_resets;
+    outStats->active_windows = rbuf.rep.active_windows;
+    outStats->active_surfaces = rbuf.rep.active_surfaces;
+    return kSLSErrorSuccess;
+}
+
+int SLSSessionReset(CGSConnectionID cid, uint32_t flags)
+{
+    return SLSWindowPerformWMAction(cid, 0, CA_WM_ACT_SESSION_RESET,
+                                    (int32_t)flags, 0, NULL);
+}

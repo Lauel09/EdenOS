@@ -49,9 +49,12 @@ typedef struct ca_desktop_snapshot {
     int switcher_selected;
     char switcher_apps[CA_SWITCHER_MAX_APPS][CA_TITLE_MAX];
     int min_anim_active;
+    int min_anim_reverse;
     int32_t min_src_x, min_src_y, min_src_w, min_src_h;
     int32_t min_dst_x, min_dst_y, min_dst_w, min_dst_h;
     float min_progress;
+    IOSurfaceRef min_anim_surface; /* retained by snapshot, released by compositor */
+    int shield_active;
 } ca_desktop_snapshot_t;
 
 typedef struct ca_dirty_rect {
@@ -64,6 +67,13 @@ typedef struct ca_server_stats {
     uint32_t active_connections;
 } ca_server_stats_t;
 
+typedef struct ca_choreography_stats {
+    uint32_t anim_active;
+    uint32_t shield_active;
+    uint32_t shield_blocked_events;
+    uint32_t session_resets;
+} ca_choreography_stats_t;
+
 /* Implemented by SkyLightServer.c: snapshots visible windows sorted back-to-front. */
 size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count);
 
@@ -72,6 +82,12 @@ void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out);
 
 /* Implemented by SkyLightServer.c: returns live window/surface/connection counts. */
 void sls_get_server_stats(ca_server_stats_t *out);
+
+/* Implemented by SkyLightServer.c: returns choreography state counters. */
+void sls_get_choreography_stats(ca_choreography_stats_t *out);
+
+/* Implemented by SkyLightServer.c: broadcasts live backing scale change to clients. */
+void sls_broadcast_scale_change(float scale, uint32_t scale_changes);
 
 /* Query runtime-discovered display size (returns 0,0 if display unavailable). */
 void ca_render_server_get_display_size(uint32_t *out_w, uint32_t *out_h);
