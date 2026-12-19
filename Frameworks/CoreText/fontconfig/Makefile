@@ -1,13 +1,14 @@
 # fontconfig, built statically (libfontconfig.a) and staged into the SDK
 # sysroot so AppKit can link it.  FreeType symbols come from Onyx2D.framework
-# (which embeds FreeType); libxml2.a is built by ../libxml2 into the SDK.
+# (which embeds FreeType); libxml2 is the shared /usr/lib/libxml2.2.dylib
+# built by Libraries/libxml2.
 #
 # The Makefile.freebsd-old file is the previous (FreeBSD-era) build recipe.
 
 SUBDIR =
 
 FT_INC = ${ROOT_SOURCE_DIR}/Frameworks/Onyx2D/freetype/include
-FT_LIB = ${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Frameworks/Onyx2D/freetype
+FT_LIB = ${.OBJDIR:H:H}/Onyx2D/freetype
 
 all: ${.OBJDIR}/Makefile build
 
@@ -24,7 +25,7 @@ ${.OBJDIR}/Makefile: ${.CURDIR}/configure
 	FREETYPE_CFLAGS="-I${FT_INC}" \
 	FREETYPE_LIBS="-L${FT_LIB} -lfreetype" \
 	LIBXML2_CFLAGS="-I${EDEN_SDKROOT}/usr/include/libxml2" \
-	LIBXML2_LIBS="-L${EDEN_SDKROOT}/usr/lib -lxml2" \
+	LIBXML2_LIBS="-L${SYSROOT_DIR}/usr/lib -lxml2" \
 	PYTHON=python3 \
 	${.CURDIR}/configure --prefix=/usr --sysconfdir=/etc \
 	    --localstatedir=/var --host=${CpuArch}-apple-darwin \

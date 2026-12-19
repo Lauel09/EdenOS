@@ -16,16 +16,16 @@ RESOURCES = Info.plist
 # LC versions per SDK CoreText.tbd (MacOSX26.2.sdk): cur 877.2, compat absent (=1).
 LDFLAGS = -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework Onyx2D -framework CoreGraphics -framework Foundation \
-	-framework CoreFoundation -L${.OBJDIR}/libxml2 -lxml2 -lintl -lobjc \
+	-framework CoreFoundation -L${SYSROOT_DIR}/usr/lib -lxml2 -lobjc \
 	-Wl,-current_version,877.2 -Wl,-compatibility_version,1.0.0
 
 # fontconfig is built as a static library (libfontconfig.a, staged into the SDK
 # sysroot) and linked into AppKit; gperf is run from the host.
-SUBDIR = xz libiconv libxml2 fontconfig
+# Shared libxml2, libiconv, and liblzma are provided by Libraries/libxml2,
+# Libraries/libiconv, and BSD/lib/liblzma in ${SYSROOT_DIR}/usr/lib.
+SUBDIR = fontconfig
 
-${FRAMEWORK}: xz libiconv libxml2 fontconfig
-libxml2: xz libiconv
-fontconfig: libxml2
+${FRAMEWORK}: fontconfig
 
 clean:
 	rm -f ${.OBJDIR}/*.o ${.OBJDIR}/*.pico
@@ -89,18 +89,17 @@ fontstest: fontdata
 	  -framework Onyx2D -lfontconfig -lxml2 ${SYSROOT_DIR}/usr/lib/libiconv.2.dylib \
 	  ${SYSROOT_DIR}/usr/lib/liblzma.5.dylib -lz
 
-# xz and libiconv build before the bundle skeleton exists, so they leave their
-# dylibs in ${.OBJDIR}/stage; copy them into Resources here.
+# Stage CoreText.framework into both EDEN_SDKROOT and SYSROOT_DIR.
+# Shared /usr/lib/lib{xml2.2,iconv.2,lzma.5}.dylib are provided by
+# Libraries/libxml2, Libraries/libiconv, and BSD/lib/liblzma; never stage
+# private duplicate dylibs into CoreText.framework/Versions/A/Resources/.
 fmwk-install-hook:
 	mkdir -p ${RESOURCES_DIR}
-	cp -f ${.OBJDIR}/stage/* ${RESOURCES_DIR}/
-	# Never install these private GNU libiconv / xz 5.8 builds into /usr/lib:
-	# /usr/lib/lib{iconv.2,charset.1,lzma.5}.dylib are Apple's Citrus libiconv
-	# (Libraries/libiconv, current 7) and liblzma 5.4.3 (BSD/lib/liblzma,
-	# current 6.3), per SDK usr/lib/lib{iconv,lzma}.tbd.  CoreText itself links
-	# neither; overwriting them broke libarchive and the i18n modules (s8 merge).
+	rm -f ${RESOURCES_DIR}/libcharset*.dylib ${RESOURCES_DIR}/libiconv*.dylib \
+	    ${RESOURCES_DIR}/liblzma*.dylib ${RESOURCES_DIR}/libxml2*.dylib
 .for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
+	rm -rf ${dir}${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
 .endfor
 

@@ -104,6 +104,12 @@ static NSArray *_preferredFontNames = nil;
    return 0;
 }
 
+-(O2Glyph)glyphForCodePoint:(uint32_t)code {
+   if(code<=0xFFFF)
+    return [self glyphForUnicode:(uint16_t)code];
+   return 0;
+}
+
 -(CGRect)inkBoundsForGlyph:(O2Glyph)glyph {
    return CGRectMake(0,0,0,0);
 }

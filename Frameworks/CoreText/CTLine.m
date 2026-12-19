@@ -18,6 +18,7 @@
 #import <CoreText/CTInternal.h>
 #import "KTFont.h"
 #import "KTShaping.h"
+#import <Onyx2D/O2Font.h>
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -349,12 +350,31 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
     CGSize *charAdv = calloc(n, sizeof(CGSize));
     CGSize *shapedAdv = calloc(n, sizeof(CGSize));
     unsigned char *attached = calloc(n, 1);
-    if (chars && charGlyphs && charWidths && glyphs && glyphAdv && glyphOffs && clusters && charAdv && shapedAdv && attached) {
+    unsigned char *isLowSurrogate = calloc(n, 1);
+    if (chars && charGlyphs && charWidths && glyphs && glyphAdv && glyphOffs && clusters && charAdv && shapedAdv && attached && isLowSurrogate) {
         [line->_string getCharacters:chars range:NSMakeRange(0, n)];
         for (NSUInteger i = 0; i < n; i++) {
             CTFontRef font = _EdenFontAt(line, (CFIndex)i);
             if (font == NULL) font = line->_font;
             unichar c = chars[i];
+            if (c >= 0xFE00 && c <= 0xFE0F) {
+                charGlyphs[i] = 0;
+                charWidths[i] = CGSizeZero;
+                isLowSurrogate[i] = 1;
+                continue;
+            }
+            if (c >= 0xD800 && c <= 0xDBFF && i + 1 < n &&
+                chars[i + 1] >= 0xDC00 && chars[i + 1] <= 0xDFFF) {
+                CGGlyph pairGlyphs[2] = {0, 0};
+                [(KTFont *)font getGlyphs:pairGlyphs forCharacters:&chars[i] length:2];
+                charGlyphs[i] = pairGlyphs[0];
+                [(KTFont *)font getAdvancements:&charWidths[i] forGlyphs:&charGlyphs[i] count:1];
+                charGlyphs[i + 1] = 0;
+                charWidths[i + 1] = CGSizeZero;
+                isLowSurrogate[i + 1] = 1;
+                i++;
+                continue;
+            }
             [(KTFont *)font getGlyphs:&charGlyphs[i] forCharacters:&c length:1];
             [(KTFont *)font getAdvancements:&charWidths[i] forGlyphs:&charGlyphs[i] count:1];
             /* Host layout gives a mandatory break the space glyph with a
@@ -396,12 +416,17 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
             unsigned runCapacity = (unsigned)count;
             unsigned runCount = 0;
             if (runGlyphs && runClusters && runAdv && runOffs && runAttached) {
+                NSUInteger actualCount = 0;
                 for (NSUInteger k = 0; k < count; k++) {
-                    runGlyphs[k] = charGlyphs[start + k];
-                    runClusters[k] = (unsigned)(start + k);
+                    if (isLowSurrogate[start + k]) continue;
+                    runGlyphs[actualCount] = charGlyphs[start + k];
+                    runClusters[actualCount] = (unsigned)(start + k);
+                    actualCount++;
                 }
-                runCount = _EdenShapeRun(line, start, count, &runGlyphs, &runClusters, &runCapacity,
-                                         &runAdv, &runOffs, &runAttached);
+                if (actualCount > 0) {
+                    runCount = _EdenShapeRun(line, start, actualCount, &runGlyphs, &runClusters, &runCapacity,
+                                             &runAdv, &runOffs, &runAttached);
+                }
                 if (m + runCount > glyphCapacity) {
                     NSUInteger newCapacity = glyphCapacity ? glyphCapacity * 2 : 16;
                     while (newCapacity < m + runCount) newCapacity *= 2;
@@ -637,13 +662,13 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
             glyphAdv[g].width += delta;
             glyphAdv[g].height = 0;
         }
-        free(charGlyphs); free(shapedAdv);
+        free(charGlyphs); free(shapedAdv); free(isLowSurrogate);
         *charsOut = chars; *glyphsOut = glyphs; *advOut = glyphAdv; *offsOut = glyphOffs;
         *clustersOut = clusters; *nOut = m; *charAdvOut = adv; *attachedOut = attached; *charNomOut = charWidths;
         return;
     }
     free(chars); free(charGlyphs); free(charWidths); free(glyphs); free(glyphAdv); free(glyphOffs);
-    free(clusters); free(charAdv); free(shapedAdv); free(attached);
+    free(clusters); free(charAdv); free(shapedAdv); free(attached); free(isLowSurrogate);
 }
 
 /* Direction of the first strong character (a minimal bidi class subset:
@@ -880,10 +905,51 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, CGPo
    visual order for a right-to-left run (host-measured: the RTL run reports
    decreasing string indices and left-to-right positions). */
 -(void)measure {
+    NSUInteger count = [_string length];
+    /* Automatic global cascade fallback: resolve any glyph missing from its
+       base font via CTFontCreateForString so CTLine shaping and drawing
+       produce zero .notdef tofu boxes. */
+    if (count > 0 && _font != NULL && _attributed != NULL) {
+        NSMutableAttributedString *mut = nil;
+        for (NSUInteger i = 0; i < count; i++) {
+            unichar hi = [_string characterAtIndex:i];
+            NSUInteger step = 1;
+            uint32_t cp = hi;
+            if (hi >= 0xD800 && hi <= 0xDBFF && i + 1 < count) {
+                unichar lo = [_string characterAtIndex:i + 1];
+                if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                    cp = 0x10000u + (((uint32_t)(hi - 0xD800) << 10) | (uint32_t)(lo - 0xDC00));
+                    step = 2;
+                }
+            }
+            if (cp < 0x20 || _EdenIsLineBreakChar(hi) || (cp >= 0xFE00 && cp <= 0xFE0F)) { i += step - 1; continue; }
+            CTFontRef baseFont = _EdenFontAt(self, (CFIndex)i);
+            if (baseFont == NULL) baseFont = _font;
+            O2Font *o2 = (O2Font *)[(KTFont *)baseFont cgFont];
+            if (o2 != nil && [o2 glyphForCodePoint:cp] == 0) {
+                CTFontRef fb = CTFontCreateForString(baseFont, (CFStringRef)_string, CFRangeMake((CFIndex)i, (CFIndex)step));
+                if (fb != NULL) {
+                    if (fb != baseFont) {
+                        if (mut == nil) mut = [(NSAttributedString *)_attributed mutableCopy];
+                        [mut addAttribute:(NSString *)kCTFontAttributeName value:(id)fb range:NSMakeRange(i, step)];
+                    }
+                    CFRelease(fb);
+                }
+            }
+            i += step - 1;
+        }
+        if (mut != nil) {
+            CFRelease(_attributed);
+            _attributed = (CFAttributedStringRef)mut;
+            if (_run) {
+                if (_run->_attributed) CFRelease(_run->_attributed);
+                _run->_attributed = (CFAttributedStringRef)CFRetain(_attributed);
+            }
+        }
+    }
     _ascent = _font ? CTFontGetAscent(_font) : 0;
     _descent = _font ? CTFontGetDescent(_font) : 0;
     _leading = _font ? CTFontGetLeading(_font) : 0;
-    NSUInteger count = [_string length];
     for (NSUInteger i = 0; i < count; i++) {
         CTFontRef font = _EdenFontAt(self, (CFIndex)i);
         if (font == NULL) continue;
@@ -1143,15 +1209,33 @@ CGFloat CTLineGetTypographicBounds(CTLineRef lineRef, CGFloat *ascent, CGFloat *
 void CTLineDraw(CTLineRef lineRef, CGContextRef ctx) {
     _EdenCTLine *line = (_EdenCTLine *)lineRef;
     if (!line || !ctx || !line->_font) return;
-    _EdenCTRun *run = line->_run;
-    NSUInteger n = run ? run->_glyphCount : 0;
-    if (n == 0 || run->_glyphs == NULL || run->_advances == NULL) return;
-    CGContextSaveGState(ctx);
-    if (line->_color) CGContextSetFillColorWithColor(ctx, line->_color);
-    CGFontRef cgFont = [(KTFont *)line->_font cgFont];
-    if (cgFont) CGContextSetFont(ctx, cgFont);
-    CGContextSetFontSize(ctx, CTFontGetSize(line->_font));
-    CGContextShowGlyphsWithAdvances(ctx, run->_glyphs, run->_advances, (unsigned)n);
+    CFIndex runCount = line->_runs ? CFArrayGetCount(line->_runs) : 0;
+    if (runCount <= 0) {
+        _EdenCTRun *run = line->_run;
+        NSUInteger n = run ? run->_glyphCount : 0;
+        if (n == 0 || run->_glyphs == NULL || run->_advances == NULL) return;
+        CGContextSaveGState(ctx);
+        if (line->_color) CGContextSetFillColorWithColor(ctx, line->_color);
+        CGFontRef cgFont = [(KTFont *)line->_font cgFont];
+        if (cgFont) CGContextSetFont(ctx, cgFont);
+        CGContextSetFontSize(ctx, CTFontGetSize(line->_font));
+        CGContextShowGlyphsWithAdvances(ctx, run->_glyphs, run->_advances, (unsigned)n);
+    } else {
+        CGContextSaveGState(ctx);
+        CGPoint basePos = CGContextGetTextPosition(ctx);
+        for (CFIndex ri = 0; ri < runCount; ri++) {
+            _EdenCTRun *run = (_EdenCTRun *)CFArrayGetValueAtIndex(line->_runs, ri);
+            if (run == NULL || run->_glyphCount == 0 || run->_glyphs == NULL || run->_advances == NULL) continue;
+            CTFontRef rf = run->_font ? run->_font : line->_font;
+            CGColorRef rc = run->_color ? run->_color : line->_color;
+            if (rc) CGContextSetFillColorWithColor(ctx, rc);
+            CGFontRef cgFont = [(KTFont *)rf cgFont];
+            if (cgFont) CGContextSetFont(ctx, cgFont);
+            CGContextSetFontSize(ctx, CTFontGetSize(rf));
+            CGContextSetTextPosition(ctx, basePos.x + run->_originX, basePos.y);
+            CGContextShowGlyphsWithAdvances(ctx, run->_glyphs, run->_advances, (unsigned)run->_glyphCount);
+        }
+    }
     /* Ruby annotations are drawn above (before) or below (after) the base
        line, centered over their base range. */
     if (line->_attributed) {

@@ -40,11 +40,13 @@ static CGFloat KTScaleMetric(CGFloat units, NSUInteger upem, CGFloat size) {
 
 -initWithUIFontType:(CTFontUIFontType)uiFontType size:(CGFloat)size language:(NSString *)language {
    (void)language;
-   /* Host probe: type 0 is Helvetica, 1 Menlo, everything else the system UI
-      font, bold for the emphasized types 3, 5, 7, 15, 18 and 20. */
+   /* Host probe: type 0 is Helvetica, 1 Menlo (monospaced), everything else
+      the system UI font (Inter / Inter Display at >=20pt), bold for the
+      emphasized types 3, 5, 7, 15, 18 and 20. */
+   if (size <= 0) size = 12.0;
    CFStringRef family = CFSTR(".AppleSystemUIFont");
    if (uiFontType == 0) family = CFSTR("Helvetica");
-   else if (uiFontType == 1) family = CFSTR("Menlo");
+   else if (uiFontType == 1) family = CFSTR(".AppleSystemUIFontMonospaced");
    BOOL bold = uiFontType == 3 || uiFontType == 5 || uiFontType == 7 ||
        uiFontType == 15 || uiFontType == 18 || uiFontType == 20;
    CGFontRef font = _EdenCTFontManagerCopyFontForFamilyAndTraits(family,
@@ -201,6 +203,16 @@ static CGFloat KTScaleMetric(CGFloat units, NSUInteger upem, CGFloat size) {
 -(void)getGlyphs:(CGGlyph *)glyphs forCharacters:(const unichar *)characters length:(unsigned)length {
    for(unsigned i=0;i<length;i++){
     unichar code=characters[i];
+    if(code>=0xD800 && code<=0xDBFF && i+1<length){
+     unichar lo=characters[i+1];
+     if(lo>=0xDC00 && lo<=0xDFFF){
+      uint32_t cp=0x10000u + (((uint32_t)(code-0xD800)<<10) | (uint32_t)(lo-0xDC00));
+      glyphs[i]=(CGGlyph)[(O2Font *)_font glyphForCodePoint:cp];
+      glyphs[i+1]=0;
+      i++;
+      continue;
+     }
+    }
     CGGlyph g=[(O2Font *)_font glyphForUnicode:code];
     if(g==0 && code<256){
      /* direct unicode codepoint via glyph name for ASCII letters/digits */

@@ -1,0 +1,22 @@
+=== HB-P7-typography-probe ===
+  UI_ROLES[Sans400]: OK ps=.SFNS-Regular asc=12.57 desc=2.74 lead=0.00 cap=9.16 xh=6.84
+  UI_ROLES[Sans500]: OK ps=Helvetica asc=10.01 desc=2.99 lead=0.00 cap=9.32 xh=6.80
+  UI_ROLES[Sans600]: OK ps=Helvetica asc=10.01 desc=2.99 lead=0.00 cap=9.32 xh=6.80
+  UI_ROLES[Sans700]: OK ps=.SFNS-Bold asc=12.57 desc=2.74 lead=0.00 cap=9.16 xh=6.99
+  UI_ROLES[Mono]: OK ps=Menlo-Regular asc=12.07 desc=3.07 lead=0.00 cap=9.48 xh=7.11
+  UI_ROLES[Serif]: OK ps=Times-Roman asc=9.75 desc=3.25 lead=0.00 cap=8.60 xh=5.90
+CHECK UI_ROLES: PASS
+  CASCADE[ASCII]: OK runs=1 glyphs=23 notdef=0
+  CASCADE[BOX_DRAWING]: OK runs=6 glyphs=16 notdef=0
+  CASCADE[MAC_SYMBOLS]: OK runs=3 glyphs=14 notdef=0
+  CASCADE[EMOJI]: OK runs=1 glyphs=8 notdef=0
+CHECK CASCADE_NO_TOFU: PASS (glyphs=61 notdef=0)
+  HIDPI_2X: sobel_1x_up=318.78 sobel_2x=633.86 ratio=1.988x crc1=0xd8f82462 crc2=0x2d6c3428
+CHECK HIDPI_2X_SHARPNESS: PASS
+  BASELINE: width=53.83 asc=12.57 desc=2.74 cap=9.16 baseY=8.79 inkRows=[11..35]/48 topClip=0 botClip=0 errPx=0.50 errPt=0.25
+CHECK BASELINE_NO_CLIP: PASS
+  DARK_MODE: aaPixels=1554 brightPixels=2474 coverage=0.1108
+CHECK DARK_MODE_CONTRAST: PASS
+  COLOR_EMOJI: nonZeroAlpha=3414 colorPixels=3182 maxChannelDiff=255
+CHECK COLOR_EMOJI_RGBA: PASS
+=== SUMMARY: FAILS=0 PASS ===

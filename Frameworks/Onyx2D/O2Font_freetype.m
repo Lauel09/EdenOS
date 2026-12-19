@@ -125,21 +125,27 @@ FT_Library freeTypeLibrary;
    _numberOfGlyphs=_face->num_glyphs;
    _advances=NULL;
    /* Covered character set (CTFontCopyCharacterSet reads this): walk
-      the face charmap once at load. */
+      the face charmap once at load, clamped to BMP (< 0x10000) because
+      NSMutableCharacterSet uses a BMP bitmap; SMP glyphs are queried
+      directly via glyphForCodePoint:. */
    {
     NSMutableCharacterSet *covered=[[NSMutableCharacterSet alloc] init];
     FT_UInt glyphIndex=0;
     FT_ULong codePoint=FT_Get_First_Char(_face,&glyphIndex);
-    FT_ULong runStart=codePoint;
-    FT_ULong previous=codePoint;
-    while(codePoint!=0){
-     FT_ULong next=FT_Get_Next_Char(_face,codePoint,&glyphIndex);
-     if(next!=previous+1){
+    FT_ULong runStart=0;
+    FT_ULong previous=0;
+    while(codePoint!=0 && codePoint<0x10000){
+     if(runStart==0){
+      runStart=codePoint;
+      previous=codePoint;
+     } else if(codePoint==previous+1){
+      previous=codePoint;
+     } else {
       [covered addCharactersInRange:NSMakeRange((NSUInteger)runStart,(NSUInteger)(previous-runStart+1))];
-      runStart=next;
+      runStart=codePoint;
+      previous=codePoint;
      }
-     previous=codePoint;
-     codePoint=next;
+     codePoint=FT_Get_Next_Char(_face,codePoint,&glyphIndex);
     }
     if(runStart!=0)
      [covered addCharactersInRange:NSMakeRange((NSUInteger)runStart,(NSUInteger)(previous-runStart+1))];
@@ -148,8 +154,13 @@ FT_Library freeTypeLibrary;
    return self;
 }
 
+extern void O2GlyphCacheInvalidateFace(FT_Face face);
+
 -(void)dealloc {
-   FT_Done_Face(_face);
+   if(_face!=NULL){
+    O2GlyphCacheInvalidateFace(_face);
+    FT_Done_Face(_face);
+   }
    [_macRomanEncoding release];
    [_macExpertEncoding release];
    [_winAnsiEncoding release];
@@ -500,6 +511,10 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
    return FT_Get_Char_Index(_face,code);
 }
 
+-(O2Glyph)glyphForCodePoint:(uint32_t)code {
+   return FT_Get_Char_Index(_face,code);
+}
+
 -(CGRect)inkBoundsForGlyph:(O2Glyph)glyph {
    FT_Glyph_Metrics *metrics;
 
@@ -632,27 +647,50 @@ static NSString *O2FontNormalizedName(NSString *name) {
 static NSString *O2FontFamilyAlias(NSString *normalized) {
    if([normalized hasPrefix:@"helvetica"] || [normalized hasPrefix:@"arial"])
     return @"nimbussans";
-   if([normalized hasPrefix:@"times"])
+   if([normalized hasPrefix:@"times"] || [normalized hasPrefix:@"newyork"] ||
+      [normalized hasPrefix:@"georgia"] || [normalized hasPrefix:@"uiserif"] ||
+      [normalized isEqualToString:@"serif"])
     return @"liberationserif";
    if([normalized hasPrefix:@"courier"])
     return @"liberationmono";
-   if([normalized hasPrefix:@"menlo"] || [normalized hasPrefix:@"monaco"] ||
-      [normalized hasPrefix:@"sfmono"] || [normalized hasPrefix:@"andalemono"])
+   if([normalized hasPrefix:@".applesystemuifontmonospaced"] ||
+      [normalized hasPrefix:@"menlo"] || [normalized hasPrefix:@"monaco"] ||
+      [normalized hasPrefix:@"sfmono"] || [normalized hasPrefix:@"andalemono"] ||
+      [normalized hasPrefix:@"uimonospace"] || [normalized isEqualToString:@"monospace"])
     return @"jetbrainsmono";
+   if([normalized hasPrefix:@"applecoloremoji"] || [normalized hasPrefix:@"edencoloremoji"] ||
+      [normalized hasPrefix:@"notocoloremoji"] || [normalized isEqualToString:@"emoji"])
+    return @"edencoloremoji";
+   if([normalized hasPrefix:@"dejavusans"])
+    return @"dejavusans";
    if([normalized hasPrefix:@".applesystemuifont"] || [normalized hasPrefix:@".sfns"] ||
       [normalized hasPrefix:@".sfui"] || [normalized hasPrefix:@"sfpro"] ||
       [normalized hasPrefix:@"sanfrancisco"] || [normalized hasPrefix:@"lucidagrande"] ||
-      [normalized hasPrefix:@"geneva"])
+      [normalized hasPrefix:@"geneva"] || [normalized hasPrefix:@"systemui"] ||
+      [normalized hasPrefix:@"uisansserif"] || [normalized isEqualToString:@"sansserif"])
     return @"inter";
    return normalized;
+}
+
+static int O2FontWeightRank(NSString *normalized) {
+   if([normalized rangeOfString:@"thin"].location!=NSNotFound) return 100;
+   if([normalized rangeOfString:@"extralight"].location!=NSNotFound || [normalized rangeOfString:@"ultralight"].location!=NSNotFound) return 200;
+   if([normalized rangeOfString:@"light"].location!=NSNotFound) return 300;
+   if([normalized rangeOfString:@"medium"].location!=NSNotFound) return 500;
+   if([normalized rangeOfString:@"semibold"].location!=NSNotFound || [normalized rangeOfString:@"demibold"].location!=NSNotFound) return 600;
+   if([normalized rangeOfString:@"extrabold"].location!=NSNotFound || [normalized rangeOfString:@"ultrabold"].location!=NSNotFound) return 800;
+   if([normalized rangeOfString:@"black"].location!=NSNotFound || [normalized rangeOfString:@"heavy"].location!=NSNotFound) return 900;
+   if([normalized rangeOfString:@"bold"].location!=NSNotFound) return 700;
+   return 400;
 }
 
 static NSString *O2FontPathForName(NSString *name) {
    NSArray *candidates=O2FontCandidatePaths();
    NSString *wanted=O2FontNormalizedName(name);
    NSString *alias=O2FontFamilyAlias(wanted);
-   BOOL wantedBold=[wanted rangeOfString:@"bold"].location!=NSNotFound;
+   int wantedWeight=O2FontWeightRank(wanted);
    BOOL wantedItalic=[wanted rangeOfString:@"italic"].location!=NSNotFound || [wanted rangeOfString:@"oblique"].location!=NSNotFound;
+   BOOL wantedDisplay=[wanted rangeOfString:@"display"].location!=NSNotFound;
    NSString *best=nil;
    int bestScore=-1;
    NSUInteger i,count=[candidates count];
@@ -660,24 +698,30 @@ static NSString *O2FontPathForName(NSString *name) {
    for(i=0;i<count;i++){
     NSString *path=[candidates objectAtIndex:i];
     NSString *base=O2FontNormalizedName([[path lastPathComponent] stringByDeletingPathExtension]);
-    BOOL bold=[base rangeOfString:@"bold"].location!=NSNotFound;
+    int baseWeight=O2FontWeightRank(base);
     BOOL italic=[base rangeOfString:@"italic"].location!=NSNotFound || [base rangeOfString:@"oblique"].location!=NSNotFound;
+    BOOL display=[base rangeOfString:@"display"].location!=NSNotFound;
     int score=-1;
 
     if([base isEqualToString:wanted])
-     score=100;
+     score=200;
     else if([base hasPrefix:alias])
-     score=50;
+     score=100;
     else if([alias hasPrefix:base] && [base length]>3)
-     score=40;
+     score=80;
 
     if(score>=0){
-     if(bold==wantedBold)
-      score+=4;
+     int diff=abs(baseWeight-wantedWeight);
+     if(diff==0)
+      score+=30;
+     else
+      score+=MAX(0,20-(diff/50));
      if(italic==wantedItalic)
+      score+=10;
+     if(display==wantedDisplay)
+      score+=8;
+     if(wantedWeight==400 && [base rangeOfString:@"regular"].location!=NSNotFound)
       score+=2;
-     if([base rangeOfString:@"regular"].location!=NSNotFound)
-      score+=1;
     }
     if(score>bestScore){
      bestScore=score;

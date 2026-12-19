@@ -606,7 +606,13 @@ unsigned CTFontGetUnitsPerEm(CTFontRef font) { return (unsigned)CGFontGetUnitsPe
 size_t CTFontGetGlyphCount(CTFontRef self) { return [self numberOfGlyphs]; }
 bool CTFontGetGlyphsForCharacters(CTFontRef self, const unichar *characters, CGGlyph *glyphs, size_t count) {
     [self getGlyphs:glyphs forCharacters:characters length:(unsigned)count];
-    for (size_t i = 0; i < count; i++) if (glyphs[i] == 0) return false;
+    for (size_t i = 0; i < count; i++) {
+        if (glyphs[i] == 0) return false;
+        if (characters[i] >= 0xD800 && characters[i] <= 0xDBFF && i + 1 < count &&
+            characters[i + 1] >= 0xDC00 && characters[i + 1] <= 0xDFFF) {
+            i++; /* low surrogate slot is 0 by CoreText convention */
+        }
+    }
     return true;
 }
 CGRect CTFontGetBoundingBox(CTFontRef self) { return [self boundingRect]; }
@@ -709,6 +715,23 @@ CFCharacterSetRef CTFontCopyCharacterSet(CTFontRef font) {
         }
     }
     if (inRange) CFCharacterSetAddCharactersInRange(result, CFRangeMake(start, 0x10000 - start));
+    /* Also include SMP emoji/symbol coverage (U+1F000..U+1FAFF). */
+    O2Font *o2 = (O2Font *)[kt cgFont];
+    if (o2 != nil) {
+        uint32_t smpStart = 0;
+        bool smpIn = false;
+        for (uint32_t cp = 0x1F000u; cp <= 0x1FAFFu; cp++) {
+            bool member = [o2 glyphForCodePoint:cp] != 0;
+            if (member && !smpIn) { smpStart = cp; smpIn = true; }
+            else if (!member && smpIn) {
+                CFCharacterSetAddCharactersInRange(result, CFRangeMake((CFIndex)smpStart, (CFIndex)(cp - smpStart)));
+                smpIn = false;
+            }
+        }
+        if (smpIn) {
+            CFCharacterSetAddCharactersInRange(result, CFRangeMake((CFIndex)smpStart, (CFIndex)(0x1FB00u - smpStart)));
+        }
+    }
     return (CFCharacterSetRef)result;
 }
 
@@ -755,11 +778,34 @@ CFArrayRef CTFontCopySupportedLanguages(CTFontRef font) {
 
 CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef languagePrefList) {
     (void)languagePrefList;
-    CTFontDescriptorRef desc = CTFontCopyFontDescriptor(font);
+    CTFontDescriptorRef desc = font ? CTFontCopyFontDescriptor(font) : NULL;
     CFArrayRef cascade = desc ? (CFArrayRef)CTFontDescriptorCopyAttribute(desc, kCTFontCascadeListAttribute) : NULL;
     if (desc) CFRelease(desc);
     if (cascade) return cascade;
-    return CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
+    /* Deterministic global fallback cascade shared identically on arm64 and amd64. */
+    static const char *const kDefaultCascade[] = {
+        "Inter-Regular",
+        "JetBrainsMono-Regular",
+        "LiberationSerif-Regular",
+        "DejaVuSans",
+        "EdenColorEmoji",
+    };
+    CFStringRef selfPS = font ? CTFontCopyPostScriptName(font) : NULL;
+    CGFloat sz = font ? CTFontGetSize(font) : 12.0;
+    CFMutableArrayRef list = CFArrayCreateMutable(NULL, 5, &kCFTypeArrayCallBacks);
+    for (size_t i = 0; i < sizeof(kDefaultCascade) / sizeof(kDefaultCascade[0]); i++) {
+        CFStringRef ps = CFStringCreateWithCString(NULL, kDefaultCascade[i], kCFStringEncodingUTF8);
+        if (ps == NULL) continue;
+        if (selfPS != NULL && CFEqual(selfPS, ps)) { CFRelease(ps); continue; }
+        CTFontDescriptorRef d = CTFontDescriptorCreateWithNameAndSize(ps, sz);
+        CFRelease(ps);
+        if (d != NULL) {
+            CFArrayAppendValue(list, d);
+            CFRelease(d);
+        }
+    }
+    if (selfPS) CFRelease(selfPS);
+    return list;
 }
 
 CGGlyph CTFontGetGlyphWithName(CTFontRef font, CFStringRef glyphName) {
@@ -849,22 +895,28 @@ CFIndex CTFontGetLigatureCaretPositions(CTFontRef font, CGGlyph glyph, CGFloat *
 }
 
 static BOOL _EdenFontCoversChars(CTFontRef font, const unichar *chars, CFIndex count) {
-    if (font == NULL) return NO;
-    CFCharacterSetRef set = CTFontCopyCharacterSet(font);
-    if (set == NULL) return NO;
-    BOOL ok = YES;
+    if (font == NULL || chars == NULL || count <= 0) return NO;
+    O2Font *o2 = (O2Font *)[(KTFont *)font cgFont];
+    if (o2 == nil) return NO;
     for (CFIndex i = 0; i < count; i++) {
-        if (!CFCharacterSetIsCharacterMember(set, chars[i])) { ok = NO; break; }
+        uint32_t cp = chars[i];
+        if (cp >= 0xFE00u && cp <= 0xFE0Fu) continue;
+        if (cp >= 0xD800u && cp <= 0xDBFFu && i + 1 < count) {
+            uint32_t lo = chars[i + 1];
+            if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+                i++;
+            }
+        }
+        if ([o2 glyphForCodePoint:cp] == 0) return NO;
     }
-    CFRelease(set);
-    return ok;
+    return YES;
 }
 
 /* Host probe: a range the current font covers (including empty) returns
    the current font itself; an out-of-bounds range returns NULL; otherwise
-   the first installed/registered font covering the whole range wins (the
-   host's cascade preference among several covering fonts is internal and
-   INFO_NEEDED, Docs/compat/F90.md). */
+   walk the deterministic global cascade list first, then installed/registered
+   fonts, returning the first font covering the whole range (or first cluster). */
 static CTFontRef _EdenCreateForString(CTFontRef currentFont, CFStringRef string, CFRange range) {
     if (currentFont == NULL || string == NULL) return NULL;
     CFIndex total = CFStringGetLength(string);
@@ -873,31 +925,52 @@ static CTFontRef _EdenCreateForString(CTFontRef currentFont, CFStringRef string,
     unichar *chars = malloc((size_t)range.length * sizeof(unichar));
     if (chars == NULL) return NULL;
     CFStringGetCharacters(string, range, chars);
+    CFIndex firstClusterLen = 1;
+    if (range.length >= 2 && chars[0] >= 0xD800 && chars[0] <= 0xDBFF &&
+        chars[1] >= 0xDC00 && chars[1] <= 0xDFFF) {
+        firstClusterLen = 2;
+    }
     CTFontRef result = NULL;
     if (_EdenFontCoversChars(currentFont, chars, range.length)) {
         result = (CTFontRef)[(id)currentFont retain];
     } else {
         CGFloat size = CTFontGetSize(currentFont);
-        CFArrayRef urls = CTFontManagerCopyAvailableFontURLs();
         CTFontRef firstCharFont = NULL;
-        if (urls != NULL) {
-            for (CFIndex i = 0; i < CFArrayGetCount(urls) && result == NULL; i++) {
-                CFURLRef url = (CFURLRef)CFArrayGetValueAtIndex(urls, i);
-                CFArrayRef descs = CTFontManagerCreateFontDescriptorsFromURL(url);
-                if (descs == NULL) continue;
-                for (CFIndex d = 0; d < CFArrayGetCount(descs) && result == NULL; d++) {
-                    CTFontDescriptorRef desc = (CTFontDescriptorRef)CFArrayGetValueAtIndex(descs, d);
-                    CTFontRef cand = CTFontCreateWithFontDescriptor(desc, size, NULL);
-                    if (cand == NULL) continue;
-                    if (_EdenFontCoversChars(cand, chars, range.length)) result = cand;
-                    else {
-                        if (firstCharFont == NULL && _EdenFontCoversChars(cand, chars, 1)) firstCharFont = cand;
-                        else CFRelease(cand);
-                    }
-                }
-                CFRelease(descs);
+        /* 1. Walk deterministic default cascade list first. */
+        CFArrayRef cascade = CTFontCopyDefaultCascadeListForLanguages(currentFont, NULL);
+        if (cascade != NULL) {
+            for (CFIndex i = 0; i < CFArrayGetCount(cascade) && result == NULL; i++) {
+                CTFontDescriptorRef desc = (CTFontDescriptorRef)CFArrayGetValueAtIndex(cascade, i);
+                CTFontRef cand = CTFontCreateWithFontDescriptor(desc, size, NULL);
+                if (cand == NULL) continue;
+                if (_EdenFontCoversChars(cand, chars, range.length)) result = cand;
+                else if (firstCharFont == NULL && _EdenFontCoversChars(cand, chars, firstClusterLen)) firstCharFont = cand;
+                else CFRelease(cand);
             }
-            CFRelease(urls);
+            CFRelease(cascade);
+        }
+        /* 2. Fall back to scanning installed/registered font URLs. */
+        if (result == NULL) {
+            CFArrayRef urls = CTFontManagerCopyAvailableFontURLs();
+            if (urls != NULL) {
+                for (CFIndex i = 0; i < CFArrayGetCount(urls) && result == NULL; i++) {
+                    CFURLRef url = (CFURLRef)CFArrayGetValueAtIndex(urls, i);
+                    CFArrayRef descs = CTFontManagerCreateFontDescriptorsFromURL(url);
+                    if (descs == NULL) continue;
+                    for (CFIndex d = 0; d < CFArrayGetCount(descs) && result == NULL; d++) {
+                        CTFontDescriptorRef desc = (CTFontDescriptorRef)CFArrayGetValueAtIndex(descs, d);
+                        CTFontRef cand = CTFontCreateWithFontDescriptor(desc, size, NULL);
+                        if (cand == NULL) continue;
+                        if (_EdenFontCoversChars(cand, chars, range.length)) result = cand;
+                        else {
+                            if (firstCharFont == NULL && _EdenFontCoversChars(cand, chars, firstClusterLen)) firstCharFont = cand;
+                            else CFRelease(cand);
+                        }
+                    }
+                    CFRelease(descs);
+                }
+                CFRelease(urls);
+            }
         }
         if (result == NULL) result = firstCharFont;
         else if (firstCharFont != NULL) CFRelease(firstCharFont);

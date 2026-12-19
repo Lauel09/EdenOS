@@ -31,6 +31,10 @@
 #import <Onyx2D/O2Font.h>
 #import <Onyx2D/O2Font_freetype.h>
 #ifdef FREETYPE_PRESENT
+#include <pthread.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
 #include FT_OUTLINE_H
 #endif
 #import "VGPath.h"
@@ -633,6 +637,272 @@ static const FT_Outline_Funcs O2GlyphOutlineFuncs={
    O2GlyphOutlineCubicTo,
    0,0
 };
+/* Native HiDPI FreeType glyph cache (4-phase 1/4-px horizontal subpixel
+   positioning), linear-light sRGB gamma blending, Dark Mode stem darkening,
+   and BGRA color emoji blitting. */
+#define O2_GLYPH_CACHE_SIZE 512
+
+typedef struct {
+   FT_Face  face;
+   O2Glyph  glyph;
+   int32_t  sizeX26_6;
+   int32_t  sizeY26_6;
+   uint8_t  phase;
+   uint8_t  pixelMode;
+   uint8_t  inUse;
+   int      width;
+   int      rows;
+   int      pitch;
+   int      left;
+   int      top;
+   uint8_t *buffer;
+   size_t   bufferCap;
+   uint64_t lru;
+} O2CachedGlyph;
+
+static pthread_mutex_t gO2GlyphCacheLock = PTHREAD_MUTEX_INITIALIZER;
+static O2CachedGlyph   gO2GlyphCache[O2_GLYPH_CACHE_SIZE];
+static uint64_t        gO2GlyphCacheClock = 1;
+
+static pthread_once_t  gO2GammaOnce = PTHREAD_ONCE_INIT;
+static float           gO2SrgbToLin[256];
+static uint8_t         gO2LinToSrgb[4096];
+
+static void O2InitGammaTables(void) {
+   int i;
+   for(i=0;i<256;i++){
+    float c=i/255.0f;
+    gO2SrgbToLin[i]=(c<=0.04045f)?(c/12.92f):powf((c+0.055f)/1.055f,2.4f);
+   }
+   for(i=0;i<4096;i++){
+    float v=i/4095.0f;
+    float s=(v<=0.0031308f)?(v*12.92f):(1.055f*powf(v,1.0f/2.4f)-0.055f);
+    int q=(int)lrintf(s*255.0f);
+    if(q<0) q=0;
+    if(q>255) q=255;
+    gO2LinToSrgb[i]=(uint8_t)q;
+   }
+}
+
+static inline uint8_t O2LinearToSrgb8(float v) {
+   if(v<=0.0f) return 0;
+   if(v>=1.0f) return 255;
+   int idx=(int)(v*4095.0f+0.5f);
+   if(idx<0) idx=0;
+   if(idx>4095) idx=4095;
+   return gO2LinToSrgb[idx];
+}
+
+void O2GlyphCacheInvalidateFace(FT_Face face) {
+   int i;
+   pthread_mutex_lock(&gO2GlyphCacheLock);
+   for(i=0;i<O2_GLYPH_CACHE_SIZE;i++){
+    if(gO2GlyphCache[i].inUse && gO2GlyphCache[i].face==face)
+     gO2GlyphCache[i].inUse=0;
+   }
+   pthread_mutex_unlock(&gO2GlyphCacheLock);
+}
+
+static O2CachedGlyph *O2GlyphCacheLookupOrRender(FT_Face face,O2Glyph glyph,int32_t sizeX26_6,int32_t sizeY26_6,uint8_t phase) {
+   int i,victim=0;
+   uint64_t oldest=UINT64_MAX;
+   O2CachedGlyph *entry;
+   FT_Error err;
+   FT_Vector delta;
+
+   for(i=0;i<O2_GLYPH_CACHE_SIZE;i++){
+    entry=&gO2GlyphCache[i];
+    if(entry->inUse && entry->face==face && entry->glyph==glyph &&
+       entry->sizeX26_6==sizeX26_6 && entry->sizeY26_6==sizeY26_6 && entry->phase==phase){
+     entry->lru=++gO2GlyphCacheClock;
+     return entry;
+    }
+    if(!entry->inUse){
+     victim=i;
+     oldest=0;
+    } else if(entry->lru<oldest){
+     oldest=entry->lru;
+     victim=i;
+    }
+   }
+
+   err=FT_Set_Char_Size(face,(FT_F26Dot6)sizeX26_6,(FT_F26Dot6)sizeY26_6,72,72);
+   if(err!=0 && face->num_fixed_sizes>0){
+    int targetPx=(int)(sizeY26_6>>6);
+    int bestIdx=0,bestDiff=INT_MAX;
+    for(i=0;i<face->num_fixed_sizes;i++){
+     int d=abs(face->available_sizes[i].height-targetPx);
+     if(d<bestDiff){ bestDiff=d; bestIdx=i; }
+    }
+    err=FT_Select_Size(face,bestIdx);
+   }
+   if(err!=0)
+    return NULL;
+
+   delta.x=(FT_Pos)(phase*16);
+   delta.y=0;
+   FT_Set_Transform(face,NULL,&delta);
+   err=FT_Load_Glyph(face,glyph,FT_LOAD_COLOR|FT_LOAD_RENDER|FT_LOAD_TARGET_NORMAL);
+   FT_Set_Transform(face,NULL,NULL);
+   if(err!=0)
+    return NULL;
+
+   FT_GlyphSlot slot=face->glyph;
+   FT_Bitmap *bm=&slot->bitmap;
+   int pitch=bm->pitch;
+   if(pitch<0) pitch=-pitch;
+   size_t need=(size_t)pitch*(size_t)bm->rows;
+
+   entry=&gO2GlyphCache[victim];
+   if(need>entry->bufferCap){
+    uint8_t *nb=(uint8_t *)realloc(entry->buffer,need);
+    if(nb==NULL)
+     return NULL;
+    entry->buffer=nb;
+    entry->bufferCap=need;
+   }
+   if(need>0 && bm->buffer!=NULL){
+    if(bm->pitch>=0){
+     memcpy(entry->buffer,bm->buffer,need);
+    } else {
+     int r;
+     for(r=0;r<(int)bm->rows;r++)
+      memcpy(entry->buffer+(size_t)r*pitch,bm->buffer+(size_t)(bm->rows-1-r)*pitch,pitch);
+    }
+   }
+   entry->face=face;
+   entry->glyph=glyph;
+   entry->sizeX26_6=sizeX26_6;
+   entry->sizeY26_6=sizeY26_6;
+   entry->phase=phase;
+   entry->pixelMode=bm->pixel_mode;
+   entry->width=(int)bm->width;
+   entry->rows=(int)bm->rows;
+   entry->pitch=pitch;
+   entry->left=slot->bitmap_left;
+   entry->top=slot->bitmap_top;
+   entry->inUse=1;
+   entry->lru=++gO2GlyphCacheClock;
+   return entry;
+}
+
+static void O2BlitCachedGlyph(O2Surface *surface,O2Image *mask,int vpx,int vpy,int vpw,int vph,
+                              const O2CachedGlyph *g,int dstX0,int dstY0,
+                              float fgR,float fgG,float fgB,float fgA,float globalAlpha) {
+   if(g->width<=0 || g->rows<=0 || g->buffer==NULL)
+    return;
+   int xMin=MAX(vpx,dstX0);
+   int yMin=MAX(vpy,dstY0);
+   int xMax=MIN(vpx+vpw,dstX0+g->width);
+   int yMax=MIN(vpy+vph,dstY0+g->rows);
+   if(xMin>=xMax || yMin>=yMax)
+    return;
+
+   int spanLen=xMax-xMin;
+   O2argb8u *tmpRow=__builtin_alloca((size_t)spanLen*sizeof(O2argb8u));
+   uint8_t  *maskRow=(mask!=NULL)?__builtin_alloca((size_t)spanLen):NULL;
+
+   pthread_once(&gO2GammaOnce,O2InitGammaTables);
+   float fgLinR=gO2SrgbToLin[(int)lrintf(RI_CLAMP(fgR,0.0f,1.0f)*255.0f)];
+   float fgLinG=gO2SrgbToLin[(int)lrintf(RI_CLAMP(fgG,0.0f,1.0f)*255.0f)];
+   float fgLinB=gO2SrgbToLin[(int)lrintf(RI_CLAMP(fgB,0.0f,1.0f)*255.0f)];
+   float lumFg=0.2126f*fgLinR+0.7152f*fgLinG+0.0722f*fgLinB;
+   unsigned globalAlpha255=(unsigned)lrintf(RI_CLAMP(globalAlpha,0.0f,1.0f)*255.0f);
+
+   int y;
+   for(y=yMin;y<yMax;y++){
+    int srcY=y-dstY0;
+    const uint8_t *srcLine=g->buffer+(size_t)srcY*(size_t)g->pitch;
+    O2argb8u *direct=surface->_read_argb8u(surface,xMin,y,tmpRow,spanLen);
+    O2argb8u *dst=(direct!=NULL)?direct:tmpRow;
+
+    if(mask!=NULL)
+     O2Image_read_a8u(mask,xMin,y,maskRow,spanLen);
+
+    if(g->pixelMode==FT_PIXEL_MODE_BGRA){
+     int c;
+     for(c=0;c<spanLen;c++){
+      int srcX=(xMin-dstX0)+c;
+      const uint8_t *px=srcLine+srcX*4;
+      unsigned sB=px[0],sG=px[1],sR=px[2],sA=px[3];
+      if(sA==0) continue;
+      unsigned scaleA=globalAlpha255;
+      if(maskRow!=NULL) scaleA=(scaleA*maskRow[c]+127)/255;
+      if(scaleA<255){
+       sB=(sB*scaleA+127)/255;
+       sG=(sG*scaleA+127)/255;
+       sR=(sR*scaleA+127)/255;
+       sA=(sA*scaleA+127)/255;
+      }
+      unsigned invA=255-sA;
+      dst[c].a=(uint8_t)(sA+(dst[c].a*invA+127)/255);
+      dst[c].r=(uint8_t)(sR+(dst[c].r*invA+127)/255);
+      dst[c].g=(uint8_t)(sG+(dst[c].g*invA+127)/255);
+      dst[c].b=(uint8_t)(sB+(dst[c].b*invA+127)/255);
+     }
+    } else if(g->pixelMode==FT_PIXEL_MODE_GRAY || g->pixelMode==FT_PIXEL_MODE_MONO){
+     int c;
+     for(c=0;c<spanLen;c++){
+      int srcX=(xMin-dstX0)+c;
+      uint8_t rawCov;
+      if(g->pixelMode==FT_PIXEL_MODE_GRAY)
+       rawCov=srcLine[srcX];
+      else
+       rawCov=((srcLine[srcX>>3]>>(7-(srcX&7)))&1)?255:0;
+      if(rawCov==0) continue;
+      float cov=(rawCov/255.0f)*fgA;
+      if(maskRow!=NULL) cov*=(maskRow[c]/255.0f);
+      if(cov<=0.0f) continue;
+      if(cov>1.0f) cov=1.0f;
+
+      O2argb8u d=dst[c];
+      if(d.a==0){
+       uint8_t outA=(uint8_t)lrintf(cov*255.0f);
+       dst[c].a=outA;
+       dst[c].r=(uint8_t)lrintf(fgR*outA);
+       dst[c].g=(uint8_t)lrintf(fgG*outA);
+       dst[c].b=(uint8_t)lrintf(fgB*outA);
+      } else if(d.a==255){
+       float bgLinR=gO2SrgbToLin[d.r];
+       float bgLinG=gO2SrgbToLin[d.g];
+       float bgLinB=gO2SrgbToLin[d.b];
+       float lumBg=0.2126f*bgLinR+0.7152f*bgLinG+0.0722f*bgLinB;
+       if(lumFg>lumBg+0.15f)
+        cov=powf(cov,0.84f);
+       float invCov=1.0f-cov;
+       dst[c].a=255;
+       dst[c].r=O2LinearToSrgb8(fgLinR*cov+bgLinR*invCov);
+       dst[c].g=O2LinearToSrgb8(fgLinG*cov+bgLinG*invCov);
+       dst[c].b=O2LinearToSrgb8(fgLinB*cov+bgLinB*invCov);
+      } else {
+       float dA=d.a/255.0f;
+       int ur=(int)lrintf((d.r/dA)); if(ur>255) ur=255;
+       int ug=(int)lrintf((d.g/dA)); if(ug>255) ug=255;
+       int ub=(int)lrintf((d.b/dA)); if(ub>255) ub=255;
+       float bgLinR=gO2SrgbToLin[ur];
+       float bgLinG=gO2SrgbToLin[ug];
+       float bgLinB=gO2SrgbToLin[ub];
+       if(d.a>=128){
+        float lumBg=0.2126f*bgLinR+0.7152f*bgLinG+0.0722f*bgLinB;
+        if(lumFg>lumBg+0.15f)
+         cov=powf(cov,0.84f);
+       }
+       float outA=cov+dA*(1.0f-cov);
+       float wBg=dA*(1.0f-cov);
+       float oR=O2LinearToSrgb8((fgLinR*cov+bgLinR*wBg)/outA)/255.0f;
+       float oG=O2LinearToSrgb8((fgLinG*cov+bgLinG*wBg)/outA)/255.0f;
+       float oB=O2LinearToSrgb8((fgLinB*cov+bgLinB*wBg)/outA)/255.0f;
+       dst[c].a=(uint8_t)lrintf(outA*255.0f);
+       dst[c].r=(uint8_t)lrintf(oR*outA*255.0f);
+       dst[c].g=(uint8_t)lrintf(oG*outA*255.0f);
+       dst[c].b=(uint8_t)lrintf(oB*outA*255.0f);
+      }
+     }
+    }
+    if(direct==NULL)
+     O2SurfaceWriteSpan_argb8u_PRE(surface,xMin,y,dst,spanLen);
+   }
+}
 #endif
 
 -(void)showGlyphs:(const O2Glyph *)glyphs advances:(const O2Size *)advances count:(unsigned)count {
@@ -680,39 +950,95 @@ static const FT_Outline_Funcs O2GlyphOutlineFuncs={
      } break;
     }
 
-    for(i=0;i<count;i++){
-     O2AffineTransform textMatrix=O2ContextGetTextMatrix(self);
-     O2AffineTransform transform=O2AffineTransformMakeScale(pointSize/unitsPerEm,pointSize/unitsPerEm);
+    O2Surface *targetSurface=([self->_layerStack count]>0)?O2LayerGetSurface([self->_layerStack lastObject]):self->_surface;
+    O2AffineTransform initialTM=O2ContextGetTextMatrix(self);
+    O2AffineTransform glyphToSurface=O2AffineTransformConcat(initialTM,gState->_deviceSpaceTransform);
+    double scaleX=glyphToSurface.a;
+    double scaleY=-glyphToSurface.d;
+    double physH=pointSize*scaleY;
+    BOOL canFastRaster=(textDrawingMode==kO2TextFill && !clips &&
+                        gState->_blendMode==kO2BlendModeNormal &&
+                        gState->_fillColor!=nil &&
+                        O2ColorGetPattern(gState->_fillColor)==NULL &&
+                        targetSurface!=nil &&
+                        O2ImageGetBitsPerComponent(targetSurface)==8 &&
+                        fabs(glyphToSurface.b)<1e-4 && fabs(glyphToSurface.c)<1e-4 &&
+                        scaleX>1e-4 && scaleY>1e-4 &&
+                        physH>=4.0 && physH<=256.0);
 
-     transform=O2AffineTransformConcat(transform,textMatrix);
-
-     FT_Set_Char_Size(face,0,(FT_F26Dot6)(unitsPerEm*64),72,72);
-     if(FT_Load_Glyph(face,glyphs[i],FT_LOAD_NO_HINTING|FT_LOAD_NO_BITMAP)==0){
-      O2GlyphOutline outline;
-
-      outline.context=self;
-      outline.transform=transform;
-      outline.current=O2PointMake(0,0);
-      FT_Outline_Decompose(&face->glyph->outline,&O2GlyphOutlineFuncs,&outline);
+    if(canFastRaster){
+     O2Image *mask=(self->_clipContext!=nil)?self->_clipContext->_surface:nil;
+     size_t compCount=O2ColorGetNumberOfComponents(gState->_fillColor);
+     const float *comps=O2ColorGetComponents(gState->_fillColor);
+     O2ColorSpaceRef surfaceSpace=O2ImageGetColorSpace(targetSurface);
+     O2Float converted[8];
+     if(O2ColorSpaceConvertComponents(O2ColorGetColorSpace(gState->_fillColor),comps,compCount,surfaceSpace,converted,8)){
+      BOOL hasAlpha=compCount>O2ColorSpaceGetNumberOfComponents(O2ColorGetColorSpace(gState->_fillColor));
+      comps=converted;
+      compCount=O2ColorSpaceGetNumberOfComponents(surfaceSpace)+(hasAlpha?1:0);
      }
-     O2ContextConcatAdvancesToTextMatrix(self,advances+i,1);
-    }
+     float fgR=0.0f,fgG=0.0f,fgB=0.0f,fgA=1.0f;
+     if(compCount==2){ fgR=fgG=fgB=comps[0]; fgA=comps[1]; }
+     else if(compCount==4){ fgR=comps[0]; fgG=comps[1]; fgB=comps[2]; fgA=comps[3]; }
+     else if(compCount==5){ fgR=(1.0f-comps[0])*(1.0f-comps[3]); fgG=(1.0f-comps[1])*(1.0f-comps[3]); fgB=(1.0f-comps[2])*(1.0f-comps[3]); fgA=comps[4]; }
+     float globalAlpha=O2GStateAlpha(gState);
+     fgA*=globalAlpha;
+     int32_t sizeX26_6=(int32_t)llround(pointSize*scaleX*64.0);
+     int32_t sizeY26_6=(int32_t)llround(pointSize*scaleY*64.0);
 
-    if(clips && !O2PathIsEmpty(_path)){
-     O2MutablePathRef savedPath=O2PathCreateMutableCopy(_path);
+     pthread_mutex_lock(&gO2GlyphCacheLock);
+     for(i=0;i<count;i++){
+      O2AffineTransform tm=O2ContextGetTextMatrix(self);
+      O2AffineTransform g2s=O2AffineTransformConcat(tm,gState->_deviceSpaceTransform);
+      double fx=g2s.tx;
+      double fy=g2s.ty;
+      int ix=(int)floor(fx);
+      uint8_t phase=(uint8_t)(((int)floor((fx-(double)ix)*4.0))&3);
+      O2CachedGlyph *cached=O2GlyphCacheLookupOrRender(face,glyphs[i],sizeX26_6,sizeY26_6,phase);
+      if(cached!=NULL && cached->width>0 && cached->rows>0){
+       int dstX0=ix+cached->left;
+       int dstY0=(int)llround(fy)-cached->top;
+       O2BlitCachedGlyph(targetSurface,mask,self->_vpx,self->_vpy,self->_vpwidth,self->_vpheight,
+                         cached,dstX0,dstY0,fgR,fgG,fgB,fgA,globalAlpha);
+      }
+      O2ContextConcatAdvancesToTextMatrix(self,advances+i,1);
+     }
+     pthread_mutex_unlock(&gO2GlyphCacheLock);
+    } else {
+     for(i=0;i<count;i++){
+      O2AffineTransform textMatrix=O2ContextGetTextMatrix(self);
+      O2AffineTransform transform=O2AffineTransformMakeScale(pointSize/unitsPerEm,pointSize/unitsPerEm);
 
-     if(draws)
+      transform=O2AffineTransformConcat(transform,textMatrix);
+
+      FT_Set_Char_Size(face,0,(FT_F26Dot6)(unitsPerEm*64),72,72);
+      if(FT_Load_Glyph(face,glyphs[i],FT_LOAD_NO_HINTING|FT_LOAD_NO_BITMAP)==0){
+       O2GlyphOutline outline;
+
+       outline.context=self;
+       outline.transform=transform;
+       outline.current=O2PointMake(0,0);
+       FT_Outline_Decompose(&face->glyph->outline,&O2GlyphOutlineFuncs,&outline);
+      }
+      O2ContextConcatAdvancesToTextMatrix(self,advances+i,1);
+     }
+
+     if(clips && !O2PathIsEmpty(_path)){
+      O2MutablePathRef savedPath=O2PathCreateMutableCopy(_path);
+
+      if(draws)
+       [self drawPath:pathMode];
+      else
+       O2PathReset(_path);
+      [_path release];
+      _path=savedPath;
+      O2ContextClip(self);
+     }
+     else if(draws && !O2PathIsEmpty(_path))
       [self drawPath:pathMode];
      else
       O2PathReset(_path);
-     [_path release];
-     _path=savedPath;
-     O2ContextClip(self);
     }
-    else if(draws && !O2PathIsEmpty(_path))
-     [self drawPath:pathMode];
-    else
-     O2PathReset(_path);
    }
    else
 #endif

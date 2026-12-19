@@ -81,6 +81,7 @@ typedef enum {
 
 - (O2Glyph)glyphWithGlyphName:(NSString *)name;
 - (O2Glyph)glyphForUnicode:(uint16_t)code;
+- (O2Glyph)glyphForCodePoint:(uint32_t)code;
 - (CGRect)inkBoundsForGlyph:(O2Glyph)glyph;
 - (NSString *)copyGlyphNameForGlyph:(O2Glyph)glyph;
 
