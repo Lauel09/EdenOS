@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#ifndef WKUserContentController_h
+#define WKUserContentController_h
+
+#import <WebKit/WKFoundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+@class WKContentWorld;
+@class WKUserScript;
+@protocol WKScriptMessageHandler;
+
+WK_EXTERN
+@interface WKUserContentController : NSObject <NSSecureCoding>
+
+@property (nonatomic, readonly, copy) NSArray *userScripts;
+
+- (void)addUserScript:(WKUserScript *)userScript;
+- (void)removeAllUserScripts;
+
+- (void)addScriptMessageHandler:(id<WKScriptMessageHandler>)scriptMessageHandler
+                   contentWorld:(WKContentWorld *)world
+                           name:(NSString *)name;
+
+- (void)addScriptMessageHandler:(id<WKScriptMessageHandler>)scriptMessageHandler
+                           name:(NSString *)name;
+
+- (void)removeScriptMessageHandlerForName:(NSString *)name
+                             contentWorld:(WKContentWorld *)contentWorld;
+
+- (void)removeScriptMessageHandlerForName:(NSString *)name;
+
+- (void)removeAllScriptMessageHandlersFromContentWorld:(WKContentWorld *)contentWorld;
+- (void)removeAllScriptMessageHandlers;
+
+@end
+
+NS_ASSUME_NONNULL_END
+
+#endif /* WKUserContentController_h */
