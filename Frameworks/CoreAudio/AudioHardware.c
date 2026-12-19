@@ -16,11 +16,15 @@
 
 #include <fcntl.h>
 #include <mach/mach_time.h>
+#include <math.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static bool ca_hal_probe_hw(eden_audio_info_t *out) {
@@ -62,6 +66,22 @@ typedef struct {
     bool                            in_use;
 } ca_listener_t;
 
+#define CA_MIXER_MAGIC       0x45444D58U /* 'EDMX' */
+#define CA_MIXER_VERSION     1U
+#define CA_MIXER_SHM_PATH    "/var/run/eden_audio_mixer.bin"
+#define CA_MIXER_SHM_FALLBACK "/tmp/eden_audio_mixer.bin"
+#define CA_VOLUME_MIN_DB     (-96.0f)
+#define CA_VOLUME_MAX_DB     (0.0f)
+
+typedef struct {
+    uint32_t         magic;
+    uint32_t         version;
+    _Atomic uint32_t generation;
+    _Atomic uint32_t mute;        /* 0 or 1 */
+    _Atomic uint32_t volume_bits; /* Float32 bit pattern in [0.0f..1.0f] */
+    uint32_t         reserved[3];
+} ca_mixer_shm_t;
+
 typedef struct {
     pthread_mutex_t lock;
     Float64         sample_rate;
@@ -69,6 +89,10 @@ typedef struct {
     UInt32          is_running;
     ca_workgroup_t  workgroup;
     ca_listener_t   listeners[CA_MAX_LISTENERS];
+    bool            watcher_started;
+    uint32_t        last_seen_gen;
+    uint32_t        last_seen_vol_bits;
+    uint32_t        last_seen_mute;
 } ca_hal_state_t;
 
 ca_hal_state_t g_ca_hal = {
@@ -78,6 +102,160 @@ ca_hal_state_t g_ca_hal = {
     .is_running    = 0,
     .workgroup     = NULL,
 };
+
+static ca_mixer_shm_t  g_local_mixer_fallback;
+static ca_mixer_shm_t *g_mixer_shm = NULL;
+static pthread_once_t  g_mixer_once = PTHREAD_ONCE_INIT;
+
+static uint32_t ca_float_to_bits(float f) {
+    uint32_t b = 0;
+    memcpy(&b, &f, sizeof(b));
+    return b;
+}
+
+static float ca_bits_to_float(uint32_t b) {
+    float f = 1.0f;
+    memcpy(&f, &b, sizeof(f));
+    return f;
+}
+
+static float ca_clamp_scalar(float s) {
+    if (isnan(s) || s < 0.0f) return 0.0f;
+    if (s > 1.0f) return 1.0f;
+    return s;
+}
+
+static float ca_scalar_to_db(float s) {
+    s = ca_clamp_scalar(s);
+    if (s <= 1.5848932e-5f) return CA_VOLUME_MIN_DB; /* 10^(-96/20) */
+    float db = 20.0f * log10f(s);
+    if (db < CA_VOLUME_MIN_DB) db = CA_VOLUME_MIN_DB;
+    if (db > CA_VOLUME_MAX_DB) db = CA_VOLUME_MAX_DB;
+    return db;
+}
+
+static float ca_db_to_scalar(float db) {
+    if (isnan(db) || db <= CA_VOLUME_MIN_DB) return 0.0f;
+    if (db >= CA_VOLUME_MAX_DB) return 1.0f;
+    return ca_clamp_scalar(powf(10.0f, db / 20.0f));
+}
+
+static void ca_mixer_init(void) {
+    const char *env_path = getenv("EDEN_AUDIO_MIXER_PATH");
+    const char *candidates[3] = {
+        (env_path && env_path[0]) ? env_path : NULL,
+        CA_MIXER_SHM_PATH,
+        CA_MIXER_SHM_FALLBACK
+    };
+    int fd = -1;
+    for (int i = 0; i < 3; i++) {
+        if (!candidates[i]) continue;
+        fd = open(candidates[i], O_RDWR | O_CREAT, 0666);
+        if (fd >= 0) {
+            (void)fchmod(fd, 0666);
+            break;
+        }
+    }
+    ca_mixer_shm_t *shm = NULL;
+    if (fd >= 0) {
+        struct stat st;
+        if (fstat(fd, &st) == 0 && st.st_size < 4096) {
+            (void)ftruncate(fd, 4096);
+        }
+        void *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        close(fd);
+        if (p != MAP_FAILED) {
+            shm = (ca_mixer_shm_t *)p;
+        }
+    }
+    if (!shm) {
+        shm = &g_local_mixer_fallback;
+    }
+    if (shm->magic != CA_MIXER_MAGIC || shm->version != CA_MIXER_VERSION) {
+        atomic_store_explicit(&shm->mute, 0U, memory_order_relaxed);
+        atomic_store_explicit(&shm->volume_bits, ca_float_to_bits(1.0f), memory_order_relaxed);
+        shm->version = CA_MIXER_VERSION;
+        shm->magic = CA_MIXER_MAGIC;
+        atomic_store_explicit(&shm->generation, 1U, memory_order_release);
+    }
+    g_mixer_shm = shm;
+}
+
+static ca_mixer_shm_t *ca_mixer_get(void) {
+    pthread_once(&g_mixer_once, ca_mixer_init);
+    return g_mixer_shm;
+}
+
+static float ca_mixer_read_volume(void) {
+    ca_mixer_shm_t *shm = ca_mixer_get();
+    return ca_clamp_scalar(ca_bits_to_float(atomic_load_explicit(&shm->volume_bits, memory_order_acquire)));
+}
+
+static UInt32 ca_mixer_read_mute(void) {
+    ca_mixer_shm_t *shm = ca_mixer_get();
+    return atomic_load_explicit(&shm->mute, memory_order_acquire) ? 1U : 0U;
+}
+
+float ca_hal_get_effective_gain(void) {
+    ca_mixer_shm_t *shm = ca_mixer_get();
+    if (atomic_load_explicit(&shm->mute, memory_order_acquire) != 0U) {
+        return 0.0f;
+    }
+    return ca_clamp_scalar(ca_bits_to_float(atomic_load_explicit(&shm->volume_bits, memory_order_acquire)));
+}
+
+void ca_hal_notify_property(AudioObjectID obj_id,
+                            AudioObjectPropertySelector sel,
+                            AudioObjectPropertyScope scope,
+                            AudioObjectPropertyElement elem);
+
+static void *ca_mixer_watcher_main(void *arg) {
+    (void)arg;
+    ca_mixer_shm_t *shm = ca_mixer_get();
+    for (;;) {
+        usleep(20000);
+        uint32_t gen = atomic_load_explicit(&shm->generation, memory_order_acquire);
+        bool vol_changed = false;
+        bool mute_changed = false;
+        pthread_mutex_lock(&g_ca_hal.lock);
+        if (gen != g_ca_hal.last_seen_gen) {
+            uint32_t vb = atomic_load_explicit(&shm->volume_bits, memory_order_acquire);
+            uint32_t mt = atomic_load_explicit(&shm->mute, memory_order_acquire) ? 1U : 0U;
+            vol_changed  = (vb != g_ca_hal.last_seen_vol_bits);
+            mute_changed = (mt != g_ca_hal.last_seen_mute);
+            g_ca_hal.last_seen_gen      = gen;
+            g_ca_hal.last_seen_vol_bits = vb;
+            g_ca_hal.last_seen_mute     = mt;
+        }
+        pthread_mutex_unlock(&g_ca_hal.lock);
+        if (vol_changed) {
+            ca_hal_notify_property(CA_DEV_OUTPUT_ID, kAudioDevicePropertyVolumeScalar,
+                                   kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain);
+            ca_hal_notify_property(CA_DEV_OUTPUT_ID, kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+                                   kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain);
+            ca_hal_notify_property(CA_DEV_OUTPUT_ID, kAudioDevicePropertyVolumeDecibels,
+                                   kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain);
+        }
+        if (mute_changed) {
+            ca_hal_notify_property(CA_DEV_OUTPUT_ID, kAudioDevicePropertyMute,
+                                   kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain);
+        }
+    }
+    return NULL;
+}
+
+static void ca_mixer_ensure_watcher_locked(void) {
+    if (g_ca_hal.watcher_started) return;
+    ca_mixer_shm_t *shm = ca_mixer_get();
+    g_ca_hal.last_seen_gen      = atomic_load_explicit(&shm->generation, memory_order_acquire);
+    g_ca_hal.last_seen_vol_bits = atomic_load_explicit(&shm->volume_bits, memory_order_acquire);
+    g_ca_hal.last_seen_mute     = atomic_load_explicit(&shm->mute, memory_order_acquire) ? 1U : 0U;
+    pthread_t th;
+    if (pthread_create(&th, NULL, ca_mixer_watcher_main, NULL) == 0) {
+        pthread_detach(th);
+        g_ca_hal.watcher_started = true;
+    }
+}
 
 /* Internal helpers exported to HALEngine.c */
 void ca_hal_get_config(Float64 *out_rate, UInt32 *out_frames) {
@@ -467,6 +645,73 @@ static OSStatus hal_get_property(AudioObjectID oid,
                 }
                 return write_prop_bytes(&wg, sizeof(wg), ioSize, outData);
             }
+            case kAudioDevicePropertyVolumeScalar:
+            case kAudioHardwareServiceDeviceProperty_VirtualMainVolume: {
+                AudioObjectPropertyElement elem = addr->mElement;
+                if (!is_out_dev || !scope_matches_dir || (elem != 0U && elem != 1U && elem != 2U)) {
+                    return kAudioHardwareUnknownPropertyError;
+                }
+                Float32 v = ca_mixer_read_volume();
+                return write_prop_bytes(&v, sizeof(v), ioSize, outData);
+            }
+            case kAudioDevicePropertyVolumeDecibels: {
+                AudioObjectPropertyElement elem = addr->mElement;
+                if (!is_out_dev || !scope_matches_dir || (elem != 0U && elem != 1U && elem != 2U)) {
+                    return kAudioHardwareUnknownPropertyError;
+                }
+                Float32 db = ca_scalar_to_db(ca_mixer_read_volume());
+                return write_prop_bytes(&db, sizeof(db), ioSize, outData);
+            }
+            case kAudioDevicePropertyVolumeRangeDecibels: {
+                AudioObjectPropertyElement elem = addr->mElement;
+                if (!is_out_dev || !scope_matches_dir || (elem != 0U && elem != 1U && elem != 2U)) {
+                    return kAudioHardwareUnknownPropertyError;
+                }
+                AudioValueRange rng = { (Float64)CA_VOLUME_MIN_DB, (Float64)CA_VOLUME_MAX_DB };
+                return write_prop_bytes(&rng, sizeof(rng), ioSize, outData);
+            }
+            case kAudioDevicePropertyVolumeScalarToDecibels: {
+                AudioObjectPropertyElement elem = addr->mElement;
+                if (!is_out_dev || !scope_matches_dir || (elem != 0U && elem != 1U && elem != 2U)) {
+                    return kAudioHardwareUnknownPropertyError;
+                }
+                if (!outData) {
+                    *ioSize = (UInt32)sizeof(Float32);
+                    return kAudioHardwareNoError;
+                }
+                if (*ioSize < sizeof(Float32)) return kAudioHardwareBadPropertySizeError;
+                Float32 s = 0.0f;
+                memcpy(&s, outData, sizeof(s));
+                Float32 db = ca_scalar_to_db(s);
+                memcpy(outData, &db, sizeof(db));
+                *ioSize = (UInt32)sizeof(Float32);
+                return kAudioHardwareNoError;
+            }
+            case kAudioDevicePropertyVolumeDecibelsToScalar: {
+                AudioObjectPropertyElement elem = addr->mElement;
+                if (!is_out_dev || !scope_matches_dir || (elem != 0U && elem != 1U && elem != 2U)) {
+                    return kAudioHardwareUnknownPropertyError;
+                }
+                if (!outData) {
+                    *ioSize = (UInt32)sizeof(Float32);
+                    return kAudioHardwareNoError;
+                }
+                if (*ioSize < sizeof(Float32)) return kAudioHardwareBadPropertySizeError;
+                Float32 db = 0.0f;
+                memcpy(&db, outData, sizeof(db));
+                Float32 s = ca_db_to_scalar(db);
+                memcpy(outData, &s, sizeof(s));
+                *ioSize = (UInt32)sizeof(Float32);
+                return kAudioHardwareNoError;
+            }
+            case kAudioDevicePropertyMute: {
+                AudioObjectPropertyElement elem = addr->mElement;
+                if (!is_out_dev || !scope_matches_dir || (elem != 0U && elem != 1U && elem != 2U)) {
+                    return kAudioHardwareUnknownPropertyError;
+                }
+                UInt32 m = ca_mixer_read_mute();
+                return write_prop_bytes(&m, sizeof(m), ioSize, outData);
+            }
             default:
                 return kAudioHardwareUnknownPropertyError;
         }
@@ -536,6 +781,13 @@ OSStatus AudioObjectIsPropertySettable(AudioObjectID inObjectID,
             inAddress->mSelector == kAudioDevicePropertyBufferFrameSize) {
             settable = 1;
         }
+        if (inObjectID == CA_DEV_OUTPUT_ID &&
+            (inAddress->mSelector == kAudioDevicePropertyVolumeScalar ||
+             inAddress->mSelector == kAudioDevicePropertyVolumeDecibels ||
+             inAddress->mSelector == kAudioHardwareServiceDeviceProperty_VirtualMainVolume ||
+             inAddress->mSelector == kAudioDevicePropertyMute)) {
+            settable = 1;
+        }
     }
     *outIsSettable = settable;
     return kAudioHardwareNoError;
@@ -594,6 +846,48 @@ OSStatus AudioObjectSetPropertyData(AudioObjectID inObjectID,
                                    inAddress->mScope, inAddress->mElement);
             return kAudioHardwareNoError;
         }
+        if (inObjectID == CA_DEV_OUTPUT_ID &&
+            (inAddress->mSelector == kAudioDevicePropertyVolumeScalar ||
+             inAddress->mSelector == kAudioHardwareServiceDeviceProperty_VirtualMainVolume ||
+             inAddress->mSelector == kAudioDevicePropertyVolumeDecibels)) {
+            if (inDataSize < sizeof(Float32)) return kAudioHardwareBadPropertySizeError;
+            Float32 raw = 0.0f;
+            memcpy(&raw, inData, sizeof(raw));
+            Float32 scalar = (inAddress->mSelector == kAudioDevicePropertyVolumeDecibels)
+                                 ? ca_db_to_scalar(raw)
+                                 : ca_clamp_scalar(raw);
+            uint32_t vb = ca_float_to_bits(scalar);
+            ca_mixer_shm_t *shm = ca_mixer_get();
+            pthread_mutex_lock(&g_ca_hal.lock);
+            atomic_store_explicit(&shm->volume_bits, vb, memory_order_release);
+            uint32_t gen = atomic_fetch_add_explicit(&shm->generation, 1U, memory_order_acq_rel) + 1U;
+            g_ca_hal.last_seen_gen      = gen;
+            g_ca_hal.last_seen_vol_bits = vb;
+            pthread_mutex_unlock(&g_ca_hal.lock);
+            if (shm != &g_local_mixer_fallback) (void)msync(shm, 4096, MS_ASYNC);
+            ca_hal_notify_property(CA_DEV_OUTPUT_ID, kAudioDevicePropertyVolumeScalar,
+                                   kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain);
+            ca_hal_notify_property(CA_DEV_OUTPUT_ID, kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+                                   kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain);
+            ca_hal_notify_property(CA_DEV_OUTPUT_ID, kAudioDevicePropertyVolumeDecibels,
+                                   kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain);
+            return kAudioHardwareNoError;
+        }
+        if (inObjectID == CA_DEV_OUTPUT_ID && inAddress->mSelector == kAudioDevicePropertyMute) {
+            if (inDataSize < sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+            UInt32 m = (*(const UInt32 *)inData) ? 1U : 0U;
+            ca_mixer_shm_t *shm = ca_mixer_get();
+            pthread_mutex_lock(&g_ca_hal.lock);
+            atomic_store_explicit(&shm->mute, m, memory_order_release);
+            uint32_t gen = atomic_fetch_add_explicit(&shm->generation, 1U, memory_order_acq_rel) + 1U;
+            g_ca_hal.last_seen_gen  = gen;
+            g_ca_hal.last_seen_mute = m;
+            pthread_mutex_unlock(&g_ca_hal.lock);
+            if (shm != &g_local_mixer_fallback) (void)msync(shm, 4096, MS_ASYNC);
+            ca_hal_notify_property(CA_DEV_OUTPUT_ID, kAudioDevicePropertyMute,
+                                   kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain);
+            return kAudioHardwareNoError;
+        }
     }
     return kAudioHardwareUnsupportedOperationError;
 }
@@ -613,6 +907,7 @@ OSStatus AudioObjectAddPropertyListener(AudioObjectID inObjectID,
             g_ca_hal.listeners[i].proc        = inListener;
             g_ca_hal.listeners[i].client_data = inClientData;
             g_ca_hal.listeners[i].in_use      = true;
+            ca_mixer_ensure_watcher_locked();
             pthread_mutex_unlock(&g_ca_hal.lock);
             return kAudioHardwareNoError;
         }

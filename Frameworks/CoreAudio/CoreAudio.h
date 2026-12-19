@@ -246,6 +246,14 @@ enum {
     kAudioDevicePropertySafetyOffset                = 'saft',
     kAudioDevicePropertyClockDomain                 = 'clkd',
     kAudioDevicePropertyIOThreadOSWorkgroup         = 'oswg',
+    kAudioDevicePropertyVolumeScalar                = 'volm',
+    kAudioDevicePropertyVolumeDecibels              = 'vold',
+    kAudioDevicePropertyVolumeRangeDecibels         = 'vdb#',
+    kAudioDevicePropertyVolumeScalarToDecibels      = 'v2db',
+    kAudioDevicePropertyVolumeDecibelsToScalar      = 'db2v',
+    kAudioDevicePropertyMute                        = 'mute',
+    kAudioHardwareServiceDeviceProperty_VirtualMainVolume   = 'vmvc',
+    kAudioHardwareServiceDeviceProperty_VirtualMasterVolume = 'vmvc',
 
     /* AudioStream */
     kAudioStreamPropertyDirection                   = 'sdir',

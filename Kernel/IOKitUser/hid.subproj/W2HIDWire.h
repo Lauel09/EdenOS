@@ -17,6 +17,10 @@
 #define W2_HID_SERVICE_NAME "com.apple.iohideventsystem"
 #define W2_HID_MAX_EVENT_BYTES 1024
 #define W2_HID_MAX_SERVICES 64
+#define W2_HID_MAX_PROP_KEY 128
+#define W2_HID_MAX_PROP_DATA 512
+
+#define W2_HID_PREFS_PATH "/Library/Preferences/com.apple.iohideventsystem.plist"
 
 enum {
     kW2MsgRegister = 1,
@@ -24,7 +28,20 @@ enum {
     kW2MsgDispatch = 3,
     kW2MsgCopyServices = 4,
     kW2MsgServicesReply = 5,
-    kW2MsgRegisterReply = 6
+    kW2MsgRegisterReply = 6,
+    kW2MsgSetProperty = 7,
+    kW2MsgSetPropertyReply = 8,
+    kW2MsgCopyProperty = 9,
+    kW2MsgCopyPropertyReply = 10
+};
+
+enum {
+    kW2PropTypeNone   = 0,
+    kW2PropTypeBool   = 1,
+    kW2PropTypeInt64  = 2,
+    kW2PropTypeDouble = 3,
+    kW2PropTypeString = 4,
+    kW2PropTypePlist  = 5
 };
 
 /* Layout mirrors kernel IOHIDSystemQueueElement (IOHIDEventData.h). */
@@ -48,6 +65,17 @@ typedef struct {
 } W2ServiceEntry;
 
 typedef struct {
+    uint32_t status;      /* 0 = OK, nonzero = error/not found */
+    uint32_t valueType;   /* kW2PropType* */
+    int64_t  intVal;      /* boolean (0/1) or SInt64 */
+    double   doubleVal;   /* Float64 */
+    uint32_t dataLen;     /* optional UTF-8 string or XML plist bytes */
+    uint32_t reserved;
+    char     key[W2_HID_MAX_PROP_KEY];
+    uint8_t  data[W2_HID_MAX_PROP_DATA];
+} W2PropPayload;
+
+typedef struct {
     mach_msg_header_t header;
     uint32_t kind;
     uint32_t clientType;
@@ -61,5 +89,15 @@ typedef struct {
     mach_msg_body_t body;
     mach_msg_port_descriptor_t ports[1];
 } W2MsgPorts;
+
+typedef struct {
+    W2MsgPorts base;
+    W2PropPayload prop;
+} W2MsgPropReq;
+
+typedef struct {
+    mach_msg_header_t header;
+    W2PropPayload prop;
+} W2MsgPropReply;
 
 #endif

@@ -378,6 +378,97 @@ IOHIDEventSystemClientCreateSimpleClient(CFAllocatorRef allocator)
     return IOHIDEventSystemClientCreateWithType(allocator, kIOHIDEventSystemClientTypePassive, NULL);
 }
 
+static bool __encodePropPayload(CFStringRef key, CFTypeRef property, W2PropPayload *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!CFStringGetCString(key, out->key, sizeof(out->key), kCFStringEncodingUTF8))
+        return false;
+    if (!property) {
+        out->valueType = kW2PropTypeNone;
+        return true;
+    }
+    CFTypeID tid = CFGetTypeID(property);
+    if (tid == CFBooleanGetTypeID()) {
+        out->valueType = kW2PropTypeBool;
+        out->intVal = CFBooleanGetValue((CFBooleanRef)property) ? 1 : 0;
+        return true;
+    }
+    if (tid == CFNumberGetTypeID()) {
+        if (CFNumberIsFloatType((CFNumberRef)property)) {
+            double d = 0.0;
+            CFNumberGetValue((CFNumberRef)property, kCFNumberDoubleType, &d);
+            out->valueType = kW2PropTypeDouble;
+            out->doubleVal = d;
+        } else {
+            int64_t v = 0;
+            CFNumberGetValue((CFNumberRef)property, kCFNumberSInt64Type, &v);
+            out->valueType = kW2PropTypeInt64;
+            out->intVal = v;
+        }
+        return true;
+    }
+    if (tid == CFStringGetTypeID()) {
+        char sbuf[W2_HID_MAX_PROP_DATA];
+        if (CFStringGetCString((CFStringRef)property, sbuf, sizeof(sbuf), kCFStringEncodingUTF8)) {
+            size_t slen = strlen(sbuf);
+            if (slen > W2_HID_MAX_PROP_DATA) slen = W2_HID_MAX_PROP_DATA;
+            out->valueType = kW2PropTypeString;
+            out->dataLen = (uint32_t)slen;
+            memcpy(out->data, sbuf, slen);
+            return true;
+        }
+    }
+    CFDataRef xml = CFPropertyListCreateData(kCFAllocatorDefault, property,
+                                             kCFPropertyListXMLFormat_v1_0, 0, NULL);
+    if (xml) {
+        CFIndex n = CFDataGetLength(xml);
+        if (n > 0 && (size_t)n <= W2_HID_MAX_PROP_DATA) {
+            out->valueType = kW2PropTypePlist;
+            out->dataLen = (uint32_t)n;
+            memcpy(out->data, CFDataGetBytePtr(xml), (size_t)n);
+            CFRelease(xml);
+            return true;
+        }
+        CFRelease(xml);
+    }
+    return false;
+}
+
+static CFTypeRef __decodePropPayload(const W2PropPayload *in)
+{
+    if (!in || in->status != 0) return NULL;
+    switch (in->valueType) {
+    case kW2PropTypeBool:
+        return in->intVal ? kCFBooleanTrue : kCFBooleanFalse;
+    case kW2PropTypeInt64: {
+        int64_t v = in->intVal;
+        return CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &v);
+    }
+    case kW2PropTypeDouble: {
+        double d = in->doubleVal;
+        return CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &d);
+    }
+    case kW2PropTypeString: {
+        uint32_t n = in->dataLen;
+        if (n > W2_HID_MAX_PROP_DATA) n = W2_HID_MAX_PROP_DATA;
+        return CFStringCreateWithBytes(kCFAllocatorDefault, in->data, (CFIndex)n,
+                                       kCFStringEncodingUTF8, false);
+    }
+    case kW2PropTypePlist: {
+        uint32_t n = in->dataLen;
+        if (n == 0 || n > W2_HID_MAX_PROP_DATA) return NULL;
+        CFDataRef d = CFDataCreate(kCFAllocatorDefault, in->data, (CFIndex)n);
+        if (!d) return NULL;
+        CFPropertyListRef pl = CFPropertyListCreateWithData(kCFAllocatorDefault, d,
+                                                            kCFPropertyListImmutable, NULL, NULL);
+        CFRelease(d);
+        return pl;
+    }
+    default:
+        return NULL;
+    }
+}
+
 Boolean IOHIDEventSystemClientSetProperty(IOHIDEventSystemClientRef client, CFStringRef key, CFTypeRef property)
 {
     struct __IOHIDEventSystemClient *c = __asClient(client);
@@ -385,6 +476,43 @@ Boolean IOHIDEventSystemClientSetProperty(IOHIDEventSystemClientRef client, CFSt
     if (!c->props)
         c->props = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFDictionarySetValue(c->props, key, property);
+
+    if (c->serverPort == MACH_PORT_NULL)
+        c->serverPort = __lookupService();
+    if (c->serverPort != MACH_PORT_NULL) {
+        W2MsgPropReq req;
+        memset(&req, 0, sizeof(req));
+        if (!__encodePropPayload(key, property, &req.prop))
+            return true;
+        mach_port_t replyPort = MACH_PORT_NULL;
+        if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &replyPort) == KERN_SUCCESS) {
+            mach_port_insert_right(mach_task_self(), replyPort, replyPort, MACH_MSG_TYPE_MAKE_SEND);
+            req.base.header.msgh_bits = MACH_MSGH_BITS_REMOTE(MACH_MSG_TYPE_COPY_SEND) | MACH_MSGH_BITS_COMPLEX;
+            req.base.header.msgh_remote_port = c->serverPort;
+            req.base.header.msgh_local_port = MACH_PORT_NULL;
+            req.base.header.msgh_size = sizeof(req);
+            req.base.header.msgh_id = kW2MsgSetProperty;
+            req.base.body.msgh_descriptor_count = 1;
+            req.base.ports[0].name = replyPort;
+            req.base.ports[0].disposition = MACH_MSG_TYPE_COPY_SEND;
+            req.base.ports[0].type = MACH_MSG_PORT_DESCRIPTOR;
+            kern_return_t skr = mach_msg(&req.base.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                                         sizeof(req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+            bool ok = false;
+            if (skr == KERN_SUCCESS) {
+                struct { W2MsgPropReply msg; mach_msg_trailer_t trailer; char pad[64]; } rep;
+                memset(&rep, 0, sizeof(rep));
+                rep.msg.header.msgh_local_port = replyPort;
+                rep.msg.header.msgh_size = sizeof(rep);
+                kern_return_t rkr = mach_msg(&rep.msg.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                                             0, sizeof(rep), replyPort, 2000, MACH_PORT_NULL);
+                if (rkr == KERN_SUCCESS && rep.msg.header.msgh_id == kW2MsgSetPropertyReply && rep.msg.prop.status == 0)
+                    ok = true;
+            }
+            mach_port_destroy(mach_task_self(), replyPort);
+            return ok;
+        }
+    }
     return true;
 }
 
@@ -392,14 +520,49 @@ CFTypeRef IOHIDEventSystemClientCopyProperty(IOHIDEventSystemClientRef client, C
 {
     struct __IOHIDEventSystemClient *c = __asClient(client);
     if (!c || !key) return NULL;
+    char kbuf[W2_HID_MAX_PROP_KEY];
+    if (CFStringGetCString(key, kbuf, sizeof(kbuf), kCFStringEncodingUTF8)) {
+        if (!strcmp(kbuf, "IOHIDEventSystemClientIsUnresponsive"))
+            return (CFTypeRef)kCFBooleanFalse;
+        if (c->serverPort == MACH_PORT_NULL)
+            c->serverPort = __lookupService();
+        if (c->serverPort != MACH_PORT_NULL) {
+            mach_port_t replyPort = MACH_PORT_NULL;
+            if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &replyPort) == KERN_SUCCESS) {
+                mach_port_insert_right(mach_task_self(), replyPort, replyPort, MACH_MSG_TYPE_MAKE_SEND);
+                W2MsgPropReq req;
+                memset(&req, 0, sizeof(req));
+                req.base.header.msgh_bits = MACH_MSGH_BITS_REMOTE(MACH_MSG_TYPE_COPY_SEND) | MACH_MSGH_BITS_COMPLEX;
+                req.base.header.msgh_remote_port = c->serverPort;
+                req.base.header.msgh_local_port = MACH_PORT_NULL;
+                req.base.header.msgh_size = sizeof(req);
+                req.base.header.msgh_id = kW2MsgCopyProperty;
+                req.base.body.msgh_descriptor_count = 1;
+                req.base.ports[0].name = replyPort;
+                req.base.ports[0].disposition = MACH_MSG_TYPE_COPY_SEND;
+                req.base.ports[0].type = MACH_MSG_PORT_DESCRIPTOR;
+                strlcpy(req.prop.key, kbuf, sizeof(req.prop.key));
+                CFTypeRef result = NULL;
+                kern_return_t skr = mach_msg(&req.base.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                                             sizeof(req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+                if (skr == KERN_SUCCESS) {
+                    struct { W2MsgPropReply msg; mach_msg_trailer_t trailer; char pad[64]; } rep;
+                    memset(&rep, 0, sizeof(rep));
+                    rep.msg.header.msgh_local_port = replyPort;
+                    rep.msg.header.msgh_size = sizeof(rep);
+                    kern_return_t rkr = mach_msg(&rep.msg.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                                                 0, sizeof(rep), replyPort, 2000, MACH_PORT_NULL);
+                    if (rkr == KERN_SUCCESS && rep.msg.header.msgh_id == kW2MsgCopyPropertyReply)
+                        result = __decodePropPayload(&rep.msg.prop);
+                }
+                mach_port_destroy(mach_task_self(), replyPort);
+                if (result) return result;
+            }
+        }
+    }
     if (c->props) {
         CFTypeRef v = CFDictionaryGetValue(c->props, key);
         if (v) { CFRetain(v); return v; }
-    }
-    char buf[96];
-    if (CFStringGetCString(key, buf, sizeof(buf), kCFStringEncodingUTF8) &&
-        !strcmp(buf, "IOHIDEventSystemClientIsUnresponsive")) {
-        return (CFTypeRef)kCFBooleanFalse;
     }
     return NULL;
 }

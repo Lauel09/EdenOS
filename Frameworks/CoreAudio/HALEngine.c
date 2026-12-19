@@ -43,6 +43,7 @@ extern int  os_workgroup_interval_finish(ca_workgroup_t wg, ca_wg_interval_data_
 
 extern void           ca_hal_get_config(Float64 *out_rate, UInt32 *out_frames);
 extern void           ca_hal_set_running(UInt32 running);
+extern float          ca_hal_get_effective_gain(void);
 extern ca_workgroup_t ca_hal_get_workgroup(void);
 extern ca_workgroup_t ca_hal_peek_workgroup(void);
 
@@ -315,6 +316,18 @@ static void *io_thread_main(void *arg) {
             size_t nfloats = (size_t)frames * CA_CHANNELS;
             for (size_t k = 0; k < nfloats; k++) {
                 mix_buf[k] += proc_buf[k];
+            }
+        }
+
+        {
+            float gain = ca_hal_get_effective_gain();
+            size_t total_floats = (size_t)frames * CA_CHANNELS;
+            if (gain == 0.0f) {
+                memset(mix_buf, 0, total_floats * sizeof(float));
+            } else if (gain != 1.0f) {
+                for (size_t k = 0; k < total_floats; k++) {
+                    mix_buf[k] *= gain;
+                }
             }
         }
 

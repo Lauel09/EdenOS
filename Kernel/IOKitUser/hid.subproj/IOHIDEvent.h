@@ -97,6 +97,13 @@ IOHIDEventRef IOHIDEventCreateMouseEvent(CFAllocatorRef allocator,
     uint32_t buttonMask,
     IOOptionBits options);
 
+IOHIDEventRef IOHIDEventCreateScrollEvent(CFAllocatorRef allocator,
+    uint64_t timeStamp,
+    IOHIDFloat x,
+    IOHIDFloat y,
+    IOHIDFloat z,
+    IOOptionBits options);
+
 IOHIDEventRef IOHIDEventCreateVendorDefinedEvent(CFAllocatorRef allocator,
     AbsoluteTime timeStamp,
     uint16_t usagePage,

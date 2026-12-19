@@ -240,6 +240,16 @@ IOHIDEventGetIntegerValue(IOHIDEventRef event, IOHIDEventField key)
         }
         break;
     }
+    case kIOHIDEventTypeScroll: {
+        IOHIDScrollEventData *sc = (IOHIDScrollEventData *)d;
+        switch (off) {
+        case 0: return (int32_t)(sc->position.x >> 16);
+        case 1: return (int32_t)(sc->position.y >> 16);
+        case 2: return (int32_t)(sc->position.z >> 16);
+        case 3: return sc->options.pixelUnits ? 1 : 0;
+        }
+        break;
+    }
     case kIOHIDEventTypeButton: {
         switch (off) {
         case 0: return *(uint32_t *)((uint8_t *)d + 16);
@@ -278,6 +288,12 @@ IOHIDEventGetDoubleValue(IOHIDEventRef event, IOHIDEventField key)
         if (off == 0) return p->position.x / 65536.0;
         if (off == 1) return p->position.y / 65536.0;
         if (off == 2) return p->position.z / 65536.0;
+    }
+    if (s->type == kIOHIDEventTypeScroll) {
+        IOHIDScrollEventData *sc = (IOHIDScrollEventData *)s->data;
+        if (off == 0) return sc->position.x / 65536.0;
+        if (off == 1) return sc->position.y / 65536.0;
+        if (off == 2) return sc->position.z / 65536.0;
     }
     if (s->type == kIOHIDEventTypeTranslation) {
         IOHIDAxisEventData *a = (IOHIDAxisEventData *)s->data;
@@ -320,6 +336,16 @@ IOHIDEventSetIntegerValue(IOHIDEventRef event, IOHIDEventField key, CFIndex valu
         }
         break;
     }
+    case kIOHIDEventTypeScroll: {
+        IOHIDScrollEventData *sc = (IOHIDScrollEventData *)d;
+        switch (off) {
+        case 0: sc->position.x = (IOFixed)((int32_t)value << 16); return;
+        case 1: sc->position.y = (IOFixed)((int32_t)value << 16); return;
+        case 2: sc->position.z = (IOFixed)((int32_t)value << 16); return;
+        case 3: sc->options.pixelUnits = value ? 1 : 0; return;
+        }
+        break;
+    }
     default:
         break;
     }
@@ -338,6 +364,12 @@ IOHIDEventSetDoubleValue(IOHIDEventRef event, IOHIDEventField key, double value)
         if (off == 0) { p->position.x = (IOFixed)(value * 65536.0); return; }
         if (off == 1) { p->position.y = (IOFixed)(value * 65536.0); return; }
         if (off == 2) { p->position.z = (IOFixed)(value * 65536.0); return; }
+    }
+    if (s->type == kIOHIDEventTypeScroll) {
+        IOHIDScrollEventData *sc = (IOHIDScrollEventData *)s->data;
+        if (off == 0) { sc->position.x = (IOFixed)(value * 65536.0); return; }
+        if (off == 1) { sc->position.y = (IOFixed)(value * 65536.0); return; }
+        if (off == 2) { sc->position.z = (IOFixed)(value * 65536.0); return; }
     }
     IOHIDEventSetIntegerValue(event, key, (CFIndex)value);
 }
@@ -430,6 +462,21 @@ IOHIDEventCreateMouseEvent(CFAllocatorRef allocator, uint64_t timeStamp,
     IOHIDFloat x, IOHIDFloat y, IOHIDFloat z, uint32_t buttonMask, IOOptionBits options)
 {
     return IOHIDEventCreateRelativePointerEvent(allocator, timeStamp, x, y, z, buttonMask, options);
+}
+
+extern "C" IOHIDEventRef
+IOHIDEventCreateScrollEvent(CFAllocatorRef allocator, uint64_t timeStamp,
+    IOHIDFloat x, IOHIDFloat y, IOHIDFloat z, IOOptionBits options)
+{
+    IOHIDEventRef event = __W2EventCreate(allocator, sizeof(IOHIDScrollEventData),
+        kIOHIDEventTypeScroll, timeStamp, options);
+    if (!event) return NULL;
+    IOHIDScrollEventData *sc = (IOHIDScrollEventData *)((struct IOHIDEvent *)event)->data;
+    sc->position.x = (IOFixed)(x * 65536.0);
+    sc->position.y = (IOFixed)(y * 65536.0);
+    sc->position.z = (IOFixed)(z * 65536.0);
+    sc->options.pixelUnits = (options & 1u) ? 1u : 0u;
+    return event;
 }
 
 extern "C" CFStringRef

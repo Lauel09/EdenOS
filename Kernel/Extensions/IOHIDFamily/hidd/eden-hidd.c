@@ -25,6 +25,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <sys/codesign.h>
 #include "W2HIDWire.h"
@@ -107,6 +109,134 @@ static mach_port_t gServerPort = MACH_PORT_NULL;
 static CFMachPortRef gServerMachPort = NULL;
 static IONotificationPortRef gNotifyPort = NULL;
 static int gEventLogCount = 0;
+
+/* Live runtime HID settings (persisted to W2_HID_PREFS_PATH) */
+typedef struct {
+    int64_t keyRepeatNs;         /* HIDKeyRepeat (ns, default ~33.3ms) */
+    int64_t initialKeyRepeatNs;  /* HIDInitialKeyRepeat (ns, default ~416.7ms) */
+    double  mouseAccel;          /* HIDMouseAcceleration (clamped [0.125..8.0]) */
+    double  pointerResolution;   /* HIDPointerResolution */
+    bool    naturalScroll;       /* com.apple.swipescrolldirection */
+    CFMutableDictionaryRef extra;
+} W2HidSettings;
+
+static W2HidSettings gHidSettings = {
+    .keyRepeatNs        = 33333333LL,
+    .initialKeyRepeatNs = 416666666LL,
+    .mouseAccel         = 1.0,
+    .pointerResolution  = 1.0,
+    .naturalScroll      = true,
+    .extra              = NULL,
+};
+
+static double __clampPointerScale(double v)
+{
+    if (v < 0.125) return 0.125;
+    if (v > 8.0)   return 8.0;
+    return v;
+}
+
+static void __saveHidSettings(void)
+{
+    const char *path = getenv("EDEN_HID_PREFS_PATH");
+    if (!path || !path[0]) path = W2_HID_PREFS_PATH;
+    CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!dict) return;
+    if (gHidSettings.extra) {
+        CFIndex n = CFDictionaryGetCount(gHidSettings.extra);
+        if (n > 0) {
+            const void **keys = (const void **)malloc((size_t)n * sizeof(void *));
+            const void **vals = (const void **)malloc((size_t)n * sizeof(void *));
+            if (keys && vals) {
+                CFDictionaryGetKeysAndValues(gHidSettings.extra, keys, vals);
+                for (CFIndex i = 0; i < n; i++)
+                    CFDictionarySetValue(dict, keys[i], vals[i]);
+            }
+            free(keys); free(vals);
+        }
+    }
+    CFNumberRef nRep = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &gHidSettings.keyRepeatNs);
+    CFNumberRef nInit = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &gHidSettings.initialKeyRepeatNs);
+    CFNumberRef nAcc = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &gHidSettings.mouseAccel);
+    CFNumberRef nRes = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &gHidSettings.pointerResolution);
+    if (nRep)  { CFDictionarySetValue(dict, CFSTR("HIDKeyRepeat"), nRep); CFRelease(nRep); }
+    if (nInit) { CFDictionarySetValue(dict, CFSTR("HIDInitialKeyRepeat"), nInit); CFRelease(nInit); }
+    if (nAcc)  { CFDictionarySetValue(dict, CFSTR("HIDMouseAcceleration"), nAcc); CFRelease(nAcc); }
+    if (nRes)  { CFDictionarySetValue(dict, CFSTR("HIDPointerResolution"), nRes); CFRelease(nRes); }
+    CFDictionarySetValue(dict, CFSTR("com.apple.swipescrolldirection"),
+                         gHidSettings.naturalScroll ? kCFBooleanTrue : kCFBooleanFalse);
+
+    CFDataRef xml = CFPropertyListCreateData(kCFAllocatorDefault, dict,
+                                             kCFPropertyListXMLFormat_v1_0, 0, NULL);
+    CFRelease(dict);
+    if (!xml) return;
+
+    mkdir("/Library", 0755);
+    mkdir("/Library/Preferences", 0755);
+    char tmp[512];
+    snprintf(tmp, sizeof(tmp), "%s.tmp.%d", path, (int)getpid());
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        const UInt8 *p = CFDataGetBytePtr(xml);
+        CFIndex rem = CFDataGetLength(xml);
+        bool ok = true;
+        while (rem > 0) {
+            ssize_t w = write(fd, p, (size_t)rem);
+            if (w <= 0) { ok = false; break; }
+            p += w; rem -= w;
+        }
+        if (ok) (void)fsync(fd);
+        close(fd);
+        if (ok) (void)rename(tmp, path);
+        else (void)unlink(tmp);
+    }
+    CFRelease(xml);
+}
+
+static void __loadHidSettings(void)
+{
+    const char *path = getenv("EDEN_HID_PREFS_PATH");
+    if (!path || !path[0]) path = W2_HID_PREFS_PATH;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size <= 0 || st.st_size > 1048576) { close(fd); return; }
+    uint8_t *buf = (uint8_t *)malloc((size_t)st.st_size);
+    if (!buf) { close(fd); return; }
+    ssize_t n = read(fd, buf, (size_t)st.st_size);
+    close(fd);
+    if (n != st.st_size) { free(buf); return; }
+    CFDataRef data = CFDataCreate(kCFAllocatorDefault, buf, (CFIndex)n);
+    free(buf);
+    if (!data) return;
+    CFPropertyListRef pl = CFPropertyListCreateWithData(kCFAllocatorDefault, data,
+                                                        kCFPropertyListImmutable, NULL, NULL);
+    CFRelease(data);
+    if (!pl || CFGetTypeID(pl) != CFDictionaryGetTypeID()) {
+        if (pl) CFRelease(pl);
+        return;
+    }
+    CFDictionaryRef dict = (CFDictionaryRef)pl;
+    CFTypeRef v;
+    if ((v = CFDictionaryGetValue(dict, CFSTR("HIDKeyRepeat"))) && CFGetTypeID(v) == CFNumberGetTypeID())
+        CFNumberGetValue((CFNumberRef)v, kCFNumberSInt64Type, &gHidSettings.keyRepeatNs);
+    if ((v = CFDictionaryGetValue(dict, CFSTR("HIDInitialKeyRepeat"))) && CFGetTypeID(v) == CFNumberGetTypeID())
+        CFNumberGetValue((CFNumberRef)v, kCFNumberSInt64Type, &gHidSettings.initialKeyRepeatNs);
+    if ((v = CFDictionaryGetValue(dict, CFSTR("HIDMouseAcceleration"))) && CFGetTypeID(v) == CFNumberGetTypeID()) {
+        double d = 1.0;
+        CFNumberGetValue((CFNumberRef)v, kCFNumberDoubleType, &d);
+        gHidSettings.mouseAccel = __clampPointerScale(d);
+    }
+    if ((v = CFDictionaryGetValue(dict, CFSTR("HIDPointerResolution"))) && CFGetTypeID(v) == CFNumberGetTypeID()) {
+        double d = 1.0;
+        CFNumberGetValue((CFNumberRef)v, kCFNumberDoubleType, &d);
+        gHidSettings.pointerResolution = d;
+    }
+    if ((v = CFDictionaryGetValue(dict, CFSTR("com.apple.swipescrolldirection"))) && CFGetTypeID(v) == CFBooleanGetTypeID())
+        gHidSettings.naturalScroll = CFBooleanGetValue((CFBooleanRef)v);
+    CFRelease(pl);
+}
 
 static uint32_t __propNumber(io_service_t svc, const char *key, const char *fallback)
 {
@@ -194,9 +324,58 @@ static kern_return_t __sendEventToClient(mach_port_t dest, const uint8_t *bytes,
                     MACH_PORT_NULL, timeout_ms, MACH_PORT_NULL);
 }
 
+#define W2_HID_EVENT_TYPE_SCROLL       6u
+#define W2_HID_EVENT_TYPE_POINTER_REAL 17u
+
+static void __applySettingsToEvent(uint8_t *buf, uint32_t len)
+{
+    if (len < sizeof(W2QueueElement) + 16) return;
+    W2QueueElement *qe = (W2QueueElement *)buf;
+    uint32_t off = (uint32_t)sizeof(W2QueueElement) + qe->attributeLength;
+    uint32_t count = qe->eventCount;
+    for (uint32_t idx = 0; idx < count && off + 16 <= len; idx++) {
+        uint32_t evSize = 0, evType = 0, evOpts = 0;
+        memcpy(&evSize, buf + off + 0, 4);
+        memcpy(&evType, buf + off + 4, 4);
+        memcpy(&evOpts, buf + off + 8, 4);
+        if (evSize < 16 || off + evSize > len) break;
+        if (evType == W2_HID_EVENT_TYPE_SCROLL && evSize >= 28) {
+            if (gHidSettings.naturalScroll) {
+                int32_t x = 0, y = 0;
+                memcpy(&x, buf + off + 16, 4);
+                memcpy(&y, buf + off + 20, 4);
+                x = -x;
+                y = -y;
+                memcpy(buf + off + 16, &x, 4);
+                memcpy(buf + off + 20, &y, 4);
+            }
+        } else if ((evType == W2_HID_EVENT_TYPE_POINTER_REAL || evType == W2_HID_EVENT_TYPE_POINTER) &&
+                   evSize >= 32 && !(evOpts & 1u) && gHidSettings.mouseAccel != 1.0) {
+            int32_t x = 0, y = 0;
+            memcpy(&x, buf + off + 16, 4);
+            memcpy(&y, buf + off + 20, 4);
+            double sx = (double)x * gHidSettings.mouseAccel;
+            double sy = (double)y * gHidSettings.mouseAccel;
+            if (sx > 2147483647.0) sx = 2147483647.0;
+            if (sx < -2147483648.0) sx = -2147483648.0;
+            if (sy > 2147483647.0) sy = 2147483647.0;
+            if (sy < -2147483648.0) sy = -2147483648.0;
+            int32_t nx = (int32_t)sx;
+            int32_t ny = (int32_t)sy;
+            memcpy(buf + off + 16, &nx, 4);
+            memcpy(buf + off + 20, &ny, 4);
+        }
+        off += evSize;
+    }
+}
+
 static void __forwardEvent(const uint8_t *bytes, uint32_t len, int isPureMotion)
 {
     int i;
+    if (len == 0 || len > W2_HID_MAX_EVENT_BYTES) return;
+    uint8_t xform[W2_HID_MAX_EVENT_BYTES];
+    memcpy(xform, bytes, len);
+    __applySettingsToEvent(xform, len);
     if (!isPureMotion && gEventLogCount < 20) {
         printf("W2HIDD-EVENT len=%u\n", len);
         fflush(stdout);
@@ -209,7 +388,7 @@ static void __forwardEvent(const uint8_t *bytes, uint32_t len, int isPureMotion)
     mach_msg_timeout_t timeout_ms = isPureMotion ? 0 : 250;
     for (i = 0; i < gClientCount; i++) {
         if (gClients[i].eventPort != MACH_PORT_NULL) {
-            kern_return_t kr = __sendEventToClient(gClients[i].eventPort, bytes, len, timeout_ms);
+            kern_return_t kr = __sendEventToClient(gClients[i].eventPort, xform, len, timeout_ms);
             if (kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_INVALID_RIGHT) {
                 mach_port_deallocate(mach_task_self(), gClients[i].eventPort);
                 gClients[i].eventPort = MACH_PORT_NULL;
@@ -507,6 +686,125 @@ static void __handleServerMessage(void *msgBytes, mach_msg_size_t msgSize)
             fflush(stdout);
             __forwardEvent((uint8_t *)msgBytes + sizeof(mach_msg_header_t) + 8, len, 0);
         }
+    } else if (h->msgh_id == kW2MsgSetProperty && h->msgh_size >= sizeof(W2MsgPropReq)) {
+        W2MsgPropReq *req = (W2MsgPropReq *)msgBytes;
+        mach_port_t replyPort = (req->base.body.msgh_descriptor_count >= 1) ? req->base.ports[0].name : MACH_PORT_NULL;
+        W2PropPayload *p = &req->prop;
+        p->key[W2_HID_MAX_PROP_KEY - 1] = '\0';
+        uint32_t status = 0;
+        if (strcmp(p->key, "HIDKeyRepeat") == 0) {
+            int64_t val = (p->valueType == kW2PropTypeDouble) ? (int64_t)p->doubleVal : p->intVal;
+            if (val < 0) val = 0;
+            gHidSettings.keyRepeatNs = val;
+        } else if (strcmp(p->key, "HIDInitialKeyRepeat") == 0) {
+            int64_t val = (p->valueType == kW2PropTypeDouble) ? (int64_t)p->doubleVal : p->intVal;
+            if (val < 0) val = 0;
+            gHidSettings.initialKeyRepeatNs = val;
+        } else if (strcmp(p->key, "HIDMouseAcceleration") == 0) {
+            double d = (p->valueType == kW2PropTypeDouble) ? p->doubleVal : (double)p->intVal;
+            gHidSettings.mouseAccel = __clampPointerScale(d);
+        } else if (strcmp(p->key, "HIDPointerResolution") == 0) {
+            double d = (p->valueType == kW2PropTypeDouble) ? p->doubleVal : (double)p->intVal;
+            gHidSettings.pointerResolution = d;
+            if (d > 0.0 && d <= 8.0) gHidSettings.mouseAccel = __clampPointerScale(d);
+        } else if (strcmp(p->key, "com.apple.swipescrolldirection") == 0) {
+            gHidSettings.naturalScroll = (p->valueType == kW2PropTypeDouble) ? (p->doubleVal != 0.0) : (p->intVal != 0);
+        } else {
+            if (!gHidSettings.extra)
+                gHidSettings.extra = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+                    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            CFStringRef k = CFStringCreateWithCString(kCFAllocatorDefault, p->key, kCFStringEncodingUTF8);
+            CFTypeRef val = NULL;
+            if (p->valueType == kW2PropTypeBool) val = p->intVal ? kCFBooleanTrue : kCFBooleanFalse;
+            else if (p->valueType == kW2PropTypeInt64) val = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &p->intVal);
+            else if (p->valueType == kW2PropTypeDouble) val = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &p->doubleVal);
+            else if (p->valueType == kW2PropTypeString) val = CFStringCreateWithBytes(kCFAllocatorDefault, p->data, p->dataLen <= W2_HID_MAX_PROP_DATA ? p->dataLen : W2_HID_MAX_PROP_DATA, kCFStringEncodingUTF8, false);
+            if (k && val) {
+                CFDictionarySetValue(gHidSettings.extra, k, val);
+            }
+            if (k) CFRelease(k);
+            if (val && p->valueType != kW2PropTypeBool) CFRelease(val);
+        }
+        __saveHidSettings();
+        if (replyPort != MACH_PORT_NULL) {
+            W2MsgPropReply rep;
+            memset(&rep, 0, sizeof(rep));
+            rep.header.msgh_bits = MACH_MSGH_BITS_REMOTE(MACH_MSG_TYPE_COPY_SEND);
+            rep.header.msgh_remote_port = replyPort;
+            rep.header.msgh_local_port = MACH_PORT_NULL;
+            rep.header.msgh_size = sizeof(rep);
+            rep.header.msgh_id = kW2MsgSetPropertyReply;
+            rep.prop.status = status;
+            (void)mach_msg(&rep.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(rep), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+            mach_port_deallocate(mach_task_self(), replyPort);
+        }
+    } else if (h->msgh_id == kW2MsgCopyProperty && h->msgh_size >= sizeof(W2MsgPropReq)) {
+        W2MsgPropReq *req = (W2MsgPropReq *)msgBytes;
+        mach_port_t replyPort = (req->base.body.msgh_descriptor_count >= 1) ? req->base.ports[0].name : MACH_PORT_NULL;
+        req->prop.key[W2_HID_MAX_PROP_KEY - 1] = '\0';
+        if (replyPort != MACH_PORT_NULL) {
+            W2MsgPropReply rep;
+            memset(&rep, 0, sizeof(rep));
+            rep.header.msgh_bits = MACH_MSGH_BITS_REMOTE(MACH_MSG_TYPE_COPY_SEND);
+            rep.header.msgh_remote_port = replyPort;
+            rep.header.msgh_local_port = MACH_PORT_NULL;
+            rep.header.msgh_size = sizeof(rep);
+            rep.header.msgh_id = kW2MsgCopyPropertyReply;
+            strlcpy(rep.prop.key, req->prop.key, sizeof(rep.prop.key));
+            if (strcmp(req->prop.key, "HIDKeyRepeat") == 0) {
+                rep.prop.status = 0;
+                rep.prop.valueType = kW2PropTypeInt64;
+                rep.prop.intVal = gHidSettings.keyRepeatNs;
+            } else if (strcmp(req->prop.key, "HIDInitialKeyRepeat") == 0) {
+                rep.prop.status = 0;
+                rep.prop.valueType = kW2PropTypeInt64;
+                rep.prop.intVal = gHidSettings.initialKeyRepeatNs;
+            } else if (strcmp(req->prop.key, "HIDMouseAcceleration") == 0) {
+                rep.prop.status = 0;
+                rep.prop.valueType = kW2PropTypeDouble;
+                rep.prop.doubleVal = gHidSettings.mouseAccel;
+            } else if (strcmp(req->prop.key, "HIDPointerResolution") == 0) {
+                rep.prop.status = 0;
+                rep.prop.valueType = kW2PropTypeDouble;
+                rep.prop.doubleVal = gHidSettings.pointerResolution;
+            } else if (strcmp(req->prop.key, "com.apple.swipescrolldirection") == 0) {
+                rep.prop.status = 0;
+                rep.prop.valueType = kW2PropTypeBool;
+                rep.prop.intVal = gHidSettings.naturalScroll ? 1 : 0;
+            } else {
+                rep.prop.status = 1;
+                if (gHidSettings.extra) {
+                    CFStringRef k = CFStringCreateWithCString(kCFAllocatorDefault, req->prop.key, kCFStringEncodingUTF8);
+                    CFTypeRef v = k ? CFDictionaryGetValue(gHidSettings.extra, k) : NULL;
+                    if (k) CFRelease(k);
+                    if (v) {
+                        CFTypeID tid = CFGetTypeID(v);
+                        if (tid == CFBooleanGetTypeID()) {
+                            rep.prop.status = 0; rep.prop.valueType = kW2PropTypeBool;
+                            rep.prop.intVal = CFBooleanGetValue((CFBooleanRef)v) ? 1 : 0;
+                        } else if (tid == CFNumberGetTypeID()) {
+                            rep.prop.status = 0;
+                            if (CFNumberIsFloatType((CFNumberRef)v)) {
+                                rep.prop.valueType = kW2PropTypeDouble;
+                                CFNumberGetValue((CFNumberRef)v, kCFNumberDoubleType, &rep.prop.doubleVal);
+                            } else {
+                                rep.prop.valueType = kW2PropTypeInt64;
+                                CFNumberGetValue((CFNumberRef)v, kCFNumberSInt64Type, &rep.prop.intVal);
+                            }
+                        } else if (tid == CFStringGetTypeID()) {
+                            char sb[W2_HID_MAX_PROP_DATA];
+                            if (CFStringGetCString((CFStringRef)v, sb, sizeof(sb), kCFStringEncodingUTF8)) {
+                                rep.prop.status = 0; rep.prop.valueType = kW2PropTypeString;
+                                rep.prop.dataLen = (uint32_t)strlen(sb);
+                                memcpy(rep.prop.data, sb, rep.prop.dataLen);
+                            }
+                        }
+                    }
+                }
+            }
+            (void)mach_msg(&rep.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(rep), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+            mach_port_deallocate(mach_task_self(), replyPort);
+        }
     }
 }
 
@@ -521,6 +819,7 @@ int main(int argc, char *argv[])
     g_oslog = os_log_create("com.apple.iohideventsystem", "hidd");
     (void)argc; (void)argv;
     setvbuf(stdout, NULL, _IOLBF, 0);
+    __loadHidSettings();
 
     {
         uint32_t csflags = 0;
