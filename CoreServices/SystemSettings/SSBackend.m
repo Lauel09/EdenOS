@@ -1,0 +1,1609 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#import "SSBackend.h"
+#import "SSTheme.h"
+
+#import <CoreFoundation/CoreFoundation.h>
+#import <CoreWLAN/CoreWLAN.h>
+#import <ImageIO/ImageIO.h>
+#import <Security/Security.h>
+
+#import <arpa/inet.h>
+#import <dlfcn.h>
+#import <errno.h>
+#import <ifaddrs.h>
+#import <math.h>
+#import <net/if.h>
+#import <netinet/in.h>
+#import <pwd.h>
+#import <signal.h>
+#import <stdatomic.h>
+#import <stdlib.h>
+#import <string.h>
+#import <sys/stat.h>
+#import <sys/statvfs.h>
+#import <sys/sysctl.h>
+#import <sys/types.h>
+#import <sys/wait.h>
+#import <unistd.h>
+
+#ifndef kAudioHardwareServiceDeviceProperty_VirtualMainVolume
+#define kAudioHardwareServiceDeviceProperty_VirtualMainVolume 'vmvc'
+#endif
+
+#ifndef kAudioObjectPropertyElementMain
+#define kAudioObjectPropertyElementMain 0
+#endif
+
+/* Dynamic IOKit HID client bindings (exported by EdenOS IOKit.framework). */
+typedef CFTypeRef (*SS_IOHIDCreateWithTypeFn)(CFAllocatorRef, int, CFDictionaryRef);
+typedef CFTypeRef (*SS_IOHIDCreateSimpleFn)(CFAllocatorRef);
+typedef Boolean   (*SS_IOHIDSetPropFn)(CFTypeRef, CFStringRef, CFTypeRef);
+typedef CFTypeRef (*SS_IOHIDCopyPropFn)(CFTypeRef, CFStringRef);
+
+static const int kSSIOHIDClientTypePassive = 2;
+
+static NSString *const kSSLoginwindowPlistPath = @"/Library/Preferences/com.apple.loginwindow.plist";
+static NSString *const kSSDesktopPicturesDir   = @"/System/Library/Desktop Pictures";
+static NSString *const kSSEdenAuthPath         = @"/usr/libexec/eden-auth";
+
+/* Pure CoreFoundation <-> Foundation helpers (no toll-free bridging assumptions). */
+static CFStringRef SSCFStringCreateFromNS(NSString *str) {
+    if (!str) return NULL;
+    const char *utf8 = [str UTF8String];
+    if (!utf8) return NULL;
+    return CFStringCreateWithCString(kCFAllocatorDefault, utf8, kCFStringEncodingUTF8);
+}
+
+static NSString *SSNSStringFromCF(CFStringRef cfStr) {
+    if (!cfStr || CFGetTypeID(cfStr) != CFStringGetTypeID()) return nil;
+    CFIndex len = CFStringGetLength(cfStr);
+    CFIndex maxSize = CFStringGetMaximumSizeForEncoding(len, kCFStringEncodingUTF8) + 1;
+    if (maxSize <= 1) return @"";
+    char *buf = (char *)calloc(1, (size_t)maxSize);
+    if (!buf) return nil;
+    NSString *out = nil;
+    if (CFStringGetCString(cfStr, buf, maxSize, kCFStringEncodingUTF8)) {
+        out = [NSString stringWithUTF8String:buf];
+    }
+    free(buf);
+    return out;
+}
+
+static CFArrayRef SSCFStringArrayCreateFromNS(NSArray<NSString *> *arr) {
+    CFMutableArrayRef cfArr = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    for (NSString *s in arr) {
+        CFStringRef cfs = SSCFStringCreateFromNS(s);
+        if (cfs) {
+            CFArrayAppendValue(cfArr, cfs);
+            CFRelease(cfs);
+        }
+    }
+    return cfArr;
+}
+
+static NSArray<NSString *> *SSNSStringArrayFromCF(CFArrayRef cfArr) {
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    if (!cfArr || CFGetTypeID(cfArr) != CFArrayGetTypeID()) return out;
+    CFIndex n = CFArrayGetCount(cfArr);
+    for (CFIndex i = 0; i < n; i++) {
+        CFTypeRef elem = CFArrayGetValueAtIndex(cfArr, i);
+        if (elem && CFGetTypeID(elem) == CFStringGetTypeID()) {
+            NSString *s = SSNSStringFromCF((CFStringRef)elem);
+            if (s.length > 0) [out addObject:s];
+        }
+    }
+    return out;
+}
+
+/* ---- Model implementations ---- */
+
+@implementation SSAboutInfo
+@end
+
+@implementation SSDisplayModeInfo
+
+- (void)dealloc {
+    if (_nativeMode != NULL) {
+        CGDisplayModeRelease(_nativeMode);
+        _nativeMode = NULL;
+    }
+}
+
+- (NSString *)label {
+    if (self.refreshRate >= 1.0) {
+        return [NSString stringWithFormat:@"%lu x %lu (%.0f Hz)%@",
+                (unsigned long)self.width,
+                (unsigned long)self.height,
+                self.refreshRate,
+                self.hiDPI ? @" HiDPI" : @""];
+    }
+    return [NSString stringWithFormat:@"%lu x %lu%@",
+            (unsigned long)self.width,
+            (unsigned long)self.height,
+            self.hiDPI ? @" HiDPI" : @""];
+}
+
+@end
+
+@implementation SSAudioDeviceInfo
+@end
+
+@implementation SSNetInterfaceInfo
+@end
+
+@implementation SSWiFiStatus
+@end
+
+@implementation SSUserInfo
+@end
+
+/* ---- CoreAudio chime & listener state ---- */
+
+typedef struct {
+    double phase1;
+    double phase2;
+    uint32_t sampleIndex;
+    uint32_t totalSamples;
+    double sampleRate;
+} SSChimeState;
+
+static OSStatus SSChimeIOProc(AudioObjectID inDevice,
+                              const AudioTimeStamp *inNow,
+                              const AudioBufferList *inInputData,
+                              const AudioTimeStamp *inInputTime,
+                              AudioBufferList *outOutputData,
+                              const AudioTimeStamp *inOutputTime,
+                              void *inClientData) {
+    (void)inDevice; (void)inNow; (void)inInputData; (void)inInputTime; (void)inOutputTime;
+    SSChimeState *st = (SSChimeState *)inClientData;
+    if (!st || !outOutputData || outOutputData->mNumberBuffers < 1) {
+        return kAudioHardwareNoError;
+    }
+    float *buf = (float *)outOutputData->mBuffers[0].mData;
+    UInt32 nbytes = outOutputData->mBuffers[0].mDataByteSize;
+    UInt32 nch = outOutputData->mBuffers[0].mNumberChannels;
+    if (!buf || nch == 0) {
+        return kAudioHardwareNoError;
+    }
+    UInt32 frames = nbytes / (nch * sizeof(float));
+    double step1 = 2.0 * M_PI * 880.0 / st->sampleRate;
+    double step2 = 2.0 * M_PI * 1318.5 / st->sampleRate;
+
+    for (UInt32 f = 0; f < frames; f++) {
+        float s = 0.0f;
+        if (st->sampleIndex < st->totalSamples) {
+            double progress = (double)st->sampleIndex / (double)st->totalSamples;
+            double env = sin(M_PI * progress);
+            double wave = 0.65 * sin(st->phase1) + 0.35 * sin(st->phase2);
+            s = (float)(0.28 * env * wave);
+            st->phase1 += step1;
+            st->phase2 += step2;
+            st->sampleIndex++;
+        }
+        for (UInt32 c = 0; c < nch; c++) {
+            buf[f * nch + c] = s;
+        }
+    }
+    return kAudioHardwareNoError;
+}
+
+static OSStatus SSAudioListenerProc(AudioObjectID obj,
+                                    UInt32 nAddr,
+                                    const AudioObjectPropertyAddress *addrs,
+                                    void *clientData) {
+    (void)obj; (void)nAddr; (void)addrs;
+    SSBackend *backend = (__bridge SSBackend *)clientData;
+    if (!backend) return kAudioHardwareNoError;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [backend performSelector:@selector(_fireAudioListenerCallback)];
+    });
+    return kAudioHardwareNoError;
+}
+
+/* ---- SSBackend ---- */
+
+@interface SSBackend () {
+    AudioDeviceID _listenedDevice;
+    BOOL _audioListenerInstalled;
+    void (^_audioCallback)(void);
+
+    SS_IOHIDCreateWithTypeFn _hidCreateWithType;
+    SS_IOHIDCreateSimpleFn   _hidCreateSimple;
+    SS_IOHIDSetPropFn        _hidSetProp;
+    SS_IOHIDCopyPropFn       _hidCopyProp;
+    BOOL                     _hidSymbolsResolved;
+}
+@end
+
+@implementation SSBackend
+
++ (instancetype)sharedBackend {
+    static SSBackend *sShared = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        sShared = [[SSBackend alloc] init];
+    });
+    return sShared;
+}
+
+- (void)dealloc {
+    [self stopAudioPropertyListener];
+}
+
+- (void)_fireAudioListenerCallback {
+    if (_audioCallback) {
+        _audioCallback();
+    }
+}
+
+/* ========================================================================= */
+/* 1. General -> About                                                       */
+/* ========================================================================= */
+
+static NSString *SSSysctlString(const char *name) {
+    size_t len = 0;
+    if (sysctlbyname(name, NULL, &len, NULL, 0) != 0 || len == 0 || len > 1024) {
+        return nil;
+    }
+    char *buf = (char *)calloc(1, len + 1);
+    if (!buf) return nil;
+    NSString *result = nil;
+    if (sysctlbyname(name, buf, &len, NULL, 0) == 0 && buf[0] != '\0') {
+        result = [NSString stringWithUTF8String:buf];
+    }
+    free(buf);
+    return result;
+}
+
++ (NSString *)formatBytes:(uint64_t)bytes {
+    double val = (double)bytes;
+    const char *units[] = { "B", "KB", "MB", "GB", "TB" };
+    int u = 0;
+    while (val >= 1024.0 && u < 4) {
+        val /= 1024.0;
+        u++;
+    }
+    if (u == 0) {
+        return [NSString stringWithFormat:@"%llu B", (unsigned long long)bytes];
+    }
+    return [NSString stringWithFormat:@"%.2f %s", val, units[u]];
+}
+
+- (SSAboutInfo *)readAboutInfo {
+    SSAboutInfo *info = [[SSAboutInfo alloc] init];
+    info.osName = @"EdenOS";
+    info.osRelease = SSSysctlString("kern.osrelease") ?: @"Unknown";
+    info.osVersion = SSSysctlString("kern.osversion") ?: @"EdenOS";
+    info.hostname  = SSSysctlString("kern.hostname") ?: @"eden-host";
+    info.hwModel   = SSSysctlString("hw.model") ?: @"EdenOS Machine";
+
+#if defined(__arm64__) || defined(__aarch64__)
+    info.architecture = @"arm64";
+#elif defined(__x86_64__)
+    info.architecture = @"x86_64";
+#else
+    info.architecture = SSSysctlString("hw.machine") ?: @"unknown";
+#endif
+
+    int32_t ncpu = 0;
+    size_t ncpuLen = sizeof(ncpu);
+    if (sysctlbyname("hw.ncpu", &ncpu, &ncpuLen, NULL, 0) != 0 || ncpu <= 0) {
+        ncpu = (int32_t)sysconf(_SC_NPROCESSORS_ONLN);
+        if (ncpu <= 0) ncpu = 1;
+    }
+    info.cpuCount = ncpu;
+
+    NSString *brand = SSSysctlString("machdep.cpu.brand_string");
+    if (!brand || brand.length == 0) {
+        brand = [NSString stringWithFormat:@"%@ Processor (%d-Core)", info.architecture, ncpu];
+    }
+    info.cpuBrand = brand;
+
+    uint64_t mem = 0;
+    size_t memLen = sizeof(mem);
+    if (sysctlbyname("hw.memsize", &mem, &memLen, NULL, 0) != 0) {
+        mem = 0;
+    }
+    info.memoryBytes = mem;
+
+    struct statvfs vfs;
+    memset(&vfs, 0, sizeof(vfs));
+    if (statvfs("/", &vfs) == 0) {
+        uint64_t bsz = (uint64_t)(vfs.f_frsize ? vfs.f_frsize : vfs.f_bsize);
+        info.diskTotalBytes = (uint64_t)vfs.f_blocks * bsz;
+        info.diskFreeBytes  = (uint64_t)vfs.f_bavail * bsz;
+    }
+
+    CGDirectDisplayID disp = CGMainDisplayID();
+    CGRect bounds = CGDisplayBounds(disp);
+    size_t pw = CGDisplayPixelsWide(disp);
+    size_t ph = CGDisplayPixelsHigh(disp);
+    if (pw == 0 || ph == 0) {
+        pw = (size_t)bounds.size.width;
+        ph = (size_t)bounds.size.height;
+    }
+    if (pw > 0 && ph > 0) {
+        info.displaySummary = [NSString stringWithFormat:@"Display #%u (%lu x %lu)",
+                               (unsigned)disp, (unsigned long)pw, (unsigned long)ph];
+    } else {
+        info.displaySummary = @"VirtIO / Framebuffer Display";
+    }
+
+    return info;
+}
+
+/* ========================================================================= */
+/* 2. Wallpaper & Appearance                                                 */
+/* ========================================================================= */
+
+- (BOOL)isDarkMode {
+    return [SSTheme isDarkMode];
+}
+
+- (BOOL)setDarkMode:(BOOL)dark {
+    CFStringRef val = dark ? CFSTR("Dark") : NULL;
+    CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"),
+                          val,
+                          kCFPreferencesAnyApplication,
+                          kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    Boolean synced = CFPreferencesSynchronize(kCFPreferencesAnyApplication,
+                                              kCFPreferencesCurrentUser,
+                                              kCFPreferencesAnyHost);
+    [[NSDistributedNotificationCenter defaultCenter]
+        postNotificationName:SSAppleInterfaceThemeChangedNotification
+                      object:nil
+                    userInfo:@{ @"AppleInterfaceStyle": dark ? @"Dark" : @"Light" }
+          deliverImmediately:YES];
+    [SSTheme refreshFromSystem];
+    return synced ? YES : YES;
+}
+
+- (NSArray<NSString *> *)availableWallpaperPaths {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+    [dirs addObject:kSSDesktopPicturesDir];
+
+    /* Also check bundle Resources/Wallpapers or repo fallback when running on host */
+    NSString *bundleRes = [[NSBundle mainBundle] resourcePath];
+    if (bundleRes) {
+        [dirs addObject:[bundleRes stringByAppendingPathComponent:@"Wallpapers"]];
+    }
+    const char *envDir = getenv("EDEN_WALLPAPERS_DIR");
+    if (envDir && envDir[0] != '\0') {
+        [dirs addObject:[NSString stringWithUTF8String:envDir]];
+    }
+
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    NSMutableSet<NSString *> *seenNames = [NSMutableSet set];
+    for (NSString *dir in dirs) {
+        BOOL isDir = NO;
+        if (![fm fileExistsAtPath:dir isDirectory:&isDir] || !isDir) continue;
+        NSArray<NSString *> *entries = [[fm contentsOfDirectoryAtPath:dir error:nil]
+                                        sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+        for (NSString *file in entries) {
+            NSString *ext = [[file pathExtension] lowercaseString];
+            if (!([ext isEqualToString:@"png"] || [ext isEqualToString:@"jpg"] || [ext isEqualToString:@"jpeg"])) {
+                continue;
+            }
+            if ([seenNames containsObject:file]) continue;
+            [seenNames addObject:file];
+            [paths addObject:[dir stringByAppendingPathComponent:file]];
+        }
+        if (paths.count > 0) break;
+    }
+    return paths;
+}
+
+- (NSString *)selectedWallpaperPath {
+    CFPreferencesSynchronize(CFSTR("com.apple.desktop"),
+                             kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFPropertyListRef val = CFPreferencesCopyValue(CFSTR("EdenDesktopPicture"),
+                                                   CFSTR("com.apple.desktop"),
+                                                   kCFPreferencesCurrentUser,
+                                                   kCFPreferencesAnyHost);
+    NSString *result = nil;
+    if (val) {
+        if (CFGetTypeID(val) == CFStringGetTypeID()) {
+            result = SSNSStringFromCF((CFStringRef)val);
+        }
+        CFRelease(val);
+    }
+    if (!result) {
+        CFPropertyListRef bg = CFPreferencesCopyValue(CFSTR("Background"),
+                                                      CFSTR("com.apple.desktop"),
+                                                      kCFPreferencesCurrentUser,
+                                                      kCFPreferencesAnyHost);
+        if (bg && CFGetTypeID(bg) == CFDictionaryGetTypeID()) {
+            CFTypeRef defVal = CFDictionaryGetValue((CFDictionaryRef)bg, CFSTR("default"));
+            if (defVal && CFGetTypeID(defVal) == CFDictionaryGetTypeID()) {
+                CFTypeRef imgVal = CFDictionaryGetValue((CFDictionaryRef)defVal, CFSTR("ImageFilePath"));
+                if (imgVal && CFGetTypeID(imgVal) == CFStringGetTypeID()) {
+                    result = SSNSStringFromCF((CFStringRef)imgVal);
+                }
+            }
+        }
+        if (bg) CFRelease(bg);
+    }
+    if (!result) {
+        NSArray<NSString *> *avail = [self availableWallpaperPaths];
+        if (avail.count > 0) result = avail[0];
+    }
+    return result;
+}
+
+- (BOOL)setSelectedWallpaperPath:(NSString *)path {
+    if (!path || path.length == 0) return NO;
+    CFStringRef cfPath = SSCFStringCreateFromNS(path);
+    if (!cfPath) return NO;
+
+    CFMutableDictionaryRef defDict = CFDictionaryCreateMutable(kCFAllocatorDefault, 3,
+                                                               &kCFTypeDictionaryKeyCallBacks,
+                                                               &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(defDict, CFSTR("ImageFilePath"), cfPath);
+    CFDictionarySetValue(defDict, CFSTR("NewImageFilePath"), cfPath);
+    CFDictionarySetValue(defDict, CFSTR("Placement"), CFSTR("Crop"));
+
+    CFMutableDictionaryRef bgDict = CFDictionaryCreateMutable(kCFAllocatorDefault, 1,
+                                                              &kCFTypeDictionaryKeyCallBacks,
+                                                              &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(bgDict, CFSTR("default"), defDict);
+
+    CFPreferencesSetValue(CFSTR("EdenDesktopPicture"),
+                          cfPath,
+                          CFSTR("com.apple.desktop"),
+                          kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSetValue(CFSTR("Background"),
+                          bgDict,
+                          CFSTR("com.apple.desktop"),
+                          kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    Boolean synced = CFPreferencesSynchronize(CFSTR("com.apple.desktop"),
+                                              kCFPreferencesCurrentUser,
+                                              kCFPreferencesAnyHost);
+    CFRelease(bgDict);
+    CFRelease(defDict);
+    CFRelease(cfPath);
+
+    [[NSDistributedNotificationCenter defaultCenter]
+        postNotificationName:SSDesktopPictureChangedNotification
+                      object:nil
+                    userInfo:@{ @"ImageFilePath": path }
+          deliverImmediately:YES];
+    return synced ? YES : YES;
+}
+
+- (NSImage *)thumbnailForWallpaperPath:(NSString *)path maxPixelSize:(NSUInteger)maxPx {
+    if (!path || path.length == 0) return nil;
+    const char *fsPath = [path fileSystemRepresentation];
+    if (!fsPath || fsPath[0] == '\0') return nil;
+    CFURLRef cfURL = CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault,
+                                                             (const UInt8 *)fsPath,
+                                                             (CFIndex)strlen(fsPath),
+                                                             false);
+    if (!cfURL) {
+        return [[NSImage alloc] initWithContentsOfFile:path];
+    }
+    CGImageSourceRef src = CGImageSourceCreateWithURL(cfURL, NULL);
+    CFRelease(cfURL);
+    if (!src) {
+        return [[NSImage alloc] initWithContentsOfFile:path];
+    }
+    int32_t maxVal = (int32_t)(maxPx > 0 ? maxPx : 320);
+    CFNumberRef cfMax = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &maxVal);
+    CFMutableDictionaryRef opts = CFDictionaryCreateMutable(kCFAllocatorDefault, 3,
+                                                            &kCFTypeDictionaryKeyCallBacks,
+                                                            &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(opts, kCGImageSourceCreateThumbnailFromImageAlways, kCFBooleanTrue);
+    CFDictionarySetValue(opts, kCGImageSourceThumbnailMaxPixelSize, cfMax);
+    CFDictionarySetValue(opts, kCGImageSourceCreateThumbnailWithTransform, kCFBooleanTrue);
+
+    CGImageRef cgImg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts);
+    CFRelease(opts);
+    CFRelease(cfMax);
+    if (!cgImg) {
+        cgImg = CGImageSourceCreateImageAtIndex(src, 0, NULL);
+    }
+    CFRelease(src);
+    if (!cgImg) {
+        return [[NSImage alloc] initWithContentsOfFile:path];
+    }
+    NSSize sz = NSMakeSize((CGFloat)CGImageGetWidth(cgImg), (CGFloat)CGImageGetHeight(cgImg));
+    NSImage *img = [[NSImage alloc] initWithCGImage:cgImg size:sz];
+    CGImageRelease(cgImg);
+    return img;
+}
+
+/* ========================================================================= */
+/* 3. Displays (CoreGraphics + HiDPI Scale Factor)                           */
+/* ========================================================================= */
+
+- (CGDirectDisplayID)mainDisplayID {
+    return CGMainDisplayID();
+}
+
+- (NSArray<SSDisplayModeInfo *> *)availableDisplayModes {
+    CGDirectDisplayID disp = [self mainDisplayID];
+    NSMutableArray<SSDisplayModeInfo *> *modes = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+
+    CFArrayRef cfModes = CGDisplayCopyAllDisplayModes(disp, NULL);
+    if (cfModes) {
+        CFIndex count = CFArrayGetCount(cfModes);
+        for (CFIndex i = 0; i < count; i++) {
+            CGDisplayModeRef m = (CGDisplayModeRef)CFArrayGetValueAtIndex(cfModes, i);
+            if (!m) continue;
+            size_t w = CGDisplayModeGetWidth(m);
+            size_t h = CGDisplayModeGetHeight(m);
+            if (w < 800 || h < 600) continue;
+            double hz = CGDisplayModeGetRefreshRate(m);
+            if (hz < 1.0) hz = 60.0;
+            NSString *key = [NSString stringWithFormat:@"%zux%zu", w, h];
+            if ([seen containsObject:key]) continue;
+            [seen addObject:key];
+
+            SSDisplayModeInfo *info = [[SSDisplayModeInfo alloc] init];
+            info.width = w;
+            info.height = h;
+            info.refreshRate = hz;
+            info.hiDPI = ([self displayScaleFactor] >= 1.5);
+            info.hasNativeMode = YES;
+            info.nativeMode = CGDisplayModeRetain(m);
+            [modes addObject:info];
+        }
+        CFRelease(cfModes);
+    }
+
+    /* Ensure standard EdenOS resolution choices (1280x800 .. 2560x1600) are selectable
+       even when WindowServer only reports a single VirtIO-GPU framebuffer mode. */
+    static const struct { NSUInteger w; NSUInteger h; } kStdModes[] = {
+        { 1280, 800 },
+        { 1440, 900 },
+        { 1680, 1050 },
+        { 1920, 1080 },
+        { 2560, 1600 },
+    };
+    for (size_t i = 0; i < sizeof(kStdModes) / sizeof(kStdModes[0]); i++) {
+        NSString *key = [NSString stringWithFormat:@"%lux%lu",
+                         (unsigned long)kStdModes[i].w, (unsigned long)kStdModes[i].h];
+        if ([seen containsObject:key]) continue;
+        [seen addObject:key];
+        SSDisplayModeInfo *info = [[SSDisplayModeInfo alloc] init];
+        info.width = kStdModes[i].w;
+        info.height = kStdModes[i].h;
+        info.refreshRate = 60.0;
+        info.hiDPI = ([self displayScaleFactor] >= 1.5);
+        info.hasNativeMode = NO;
+        info.nativeMode = NULL;
+        [modes addObject:info];
+    }
+
+    [modes sortUsingComparator:^NSComparisonResult(SSDisplayModeInfo *a, SSDisplayModeInfo *b) {
+        if (a.width != b.width) return (a.width < b.width) ? NSOrderedAscending : NSOrderedDescending;
+        if (a.height != b.height) return (a.height < b.height) ? NSOrderedAscending : NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+    return modes;
+}
+
+- (SSDisplayModeInfo *)currentDisplayMode {
+    CGDirectDisplayID disp = [self mainDisplayID];
+    SSDisplayModeInfo *info = [[SSDisplayModeInfo alloc] init];
+    CGDisplayModeRef cur = CGDisplayCopyDisplayMode(disp);
+    if (cur) {
+        info.width = CGDisplayModeGetWidth(cur);
+        info.height = CGDisplayModeGetHeight(cur);
+        info.refreshRate = CGDisplayModeGetRefreshRate(cur);
+        if (info.refreshRate < 1.0) info.refreshRate = 60.0;
+        info.hasNativeMode = YES;
+        info.nativeMode = cur; /* already owned */
+    } else {
+        CGRect b = CGDisplayBounds(disp);
+        info.width = (NSUInteger)(b.size.width > 0 ? b.size.width : 1280);
+        info.height = (NSUInteger)(b.size.height > 0 ? b.size.height : 800);
+        info.refreshRate = 60.0;
+        info.hasNativeMode = NO;
+        info.nativeMode = NULL;
+    }
+    info.hiDPI = ([self displayScaleFactor] >= 1.5);
+    return info;
+}
+
+- (BOOL)applyDisplayMode:(SSDisplayModeInfo *)mode error:(NSString **)outError {
+    if (!mode) {
+        if (outError) *outError = @"Invalid display mode.";
+        return NO;
+    }
+    CGDirectDisplayID disp = [self mainDisplayID];
+    BOOL applied = YES;
+    if (mode.hasNativeMode && mode.nativeMode != NULL) {
+        CGError err = CGDisplaySetDisplayMode(disp, mode.nativeMode, NULL);
+        if (err != kCGErrorSuccess) {
+            applied = NO;
+            if (outError) {
+                *outError = [NSString stringWithFormat:@"CGDisplaySetDisplayMode returned error %d", (int)err];
+            }
+        }
+    }
+    int64_t wVal = (int64_t)mode.width;
+    int64_t hVal = (int64_t)mode.height;
+    double hzVal = mode.refreshRate;
+    CFNumberRef cfW = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &wVal);
+    CFNumberRef cfH = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &hVal);
+    CFNumberRef cfHz = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &hzVal);
+    CFMutableDictionaryRef modePref = CFDictionaryCreateMutable(kCFAllocatorDefault, 3,
+                                                                &kCFTypeDictionaryKeyCallBacks,
+                                                                &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(modePref, CFSTR("Width"), cfW);
+    CFDictionarySetValue(modePref, CFSTR("Height"), cfH);
+    CFDictionarySetValue(modePref, CFSTR("RefreshRate"), cfHz);
+    CFPreferencesSetValue(CFSTR("EdenPreferredDisplayMode"),
+                          modePref,
+                          CFSTR("com.apple.windowserver"),
+                          kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("com.apple.windowserver"),
+                             kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFRelease(modePref);
+    CFRelease(cfW);
+    CFRelease(cfH);
+    CFRelease(cfHz);
+    return applied;
+}
+
+- (double)displayScaleFactor {
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication,
+                             kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFPropertyListRef val = CFPreferencesCopyValue(CFSTR("AppleDisplayScaleFactor"),
+                                                   kCFPreferencesAnyApplication,
+                                                   kCFPreferencesCurrentUser,
+                                                   kCFPreferencesAnyHost);
+    double scale = 1.0;
+    if (val) {
+        if (CFGetTypeID(val) == CFNumberGetTypeID()) {
+            CFNumberGetValue((CFNumberRef)val, kCFNumberDoubleType, &scale);
+        } else if (CFGetTypeID(val) == CFStringGetTypeID()) {
+            NSString *s = SSNSStringFromCF((CFStringRef)val);
+            scale = [s doubleValue];
+        }
+        CFRelease(val);
+    }
+    return (scale >= 1.5) ? 2.0 : 1.0;
+}
+
+- (BOOL)setDisplayScaleFactor:(double)scale {
+    double clamped = (scale >= 1.5) ? 2.0 : 1.0;
+    CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &clamped);
+    CFPreferencesSetValue(CFSTR("AppleDisplayScaleFactor"),
+                          num,
+                          kCFPreferencesAnyApplication,
+                          kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSetValue(CFSTR("DisplayScaleFactor"),
+                          num,
+                          CFSTR("com.apple.windowserver"),
+                          kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFRelease(num);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication,
+                             kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("com.apple.windowserver"),
+                             kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    return YES;
+}
+
+/* ========================================================================= */
+/* 4. Sound (CoreAudio HAL)                                                  */
+/* ========================================================================= */
+
+- (AudioDeviceID)defaultOutputAudioDevice {
+    AudioDeviceID dev = kAudioObjectUnknown;
+    UInt32 sz = sizeof(dev);
+    AudioObjectPropertyAddress addr = {
+        kAudioHardwarePropertyDefaultOutputDevice,
+        kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain
+    };
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev) != kAudioHardwareNoError) {
+        return kAudioObjectUnknown;
+    }
+    return dev;
+}
+
+- (NSArray<SSAudioDeviceInfo *> *)outputAudioDevices {
+    NSMutableArray<SSAudioDeviceInfo *> *list = [NSMutableArray array];
+    AudioDeviceID defaultOut = [self defaultOutputAudioDevice];
+
+    AudioObjectPropertyAddress devsAddr = {
+        kAudioHardwarePropertyDevices,
+        kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain
+    };
+    UInt32 sz = 0;
+    if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &devsAddr, 0, NULL, &sz) == kAudioHardwareNoError && sz >= sizeof(AudioDeviceID)) {
+        UInt32 count = sz / sizeof(AudioDeviceID);
+        AudioDeviceID *ids = (AudioDeviceID *)calloc(count, sizeof(AudioDeviceID));
+        if (ids) {
+            if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &devsAddr, 0, NULL, &sz, ids) == kAudioHardwareNoError) {
+                for (UInt32 i = 0; i < count; i++) {
+                    AudioDeviceID d = ids[i];
+                    AudioObjectPropertyAddress streamAddr = {
+                        kAudioDevicePropertyStreams,
+                        kAudioObjectPropertyScopeOutput,
+                        kAudioObjectPropertyElementMain
+                    };
+                    UInt32 streamSz = 0;
+                    OSStatus sst = AudioObjectGetPropertyDataSize(d, &streamAddr, 0, NULL, &streamSz);
+                    if (sst == kAudioHardwareNoError && streamSz == 0 && d != defaultOut) {
+                        continue;
+                    }
+                    CFStringRef cfName = NULL;
+                    UInt32 nameSz = sizeof(cfName);
+                    AudioObjectPropertyAddress nameAddr = {
+                        kAudioObjectPropertyName,
+                        kAudioObjectPropertyScopeGlobal,
+                        kAudioObjectPropertyElementMain
+                    };
+                    NSString *name = nil;
+                    if (AudioObjectGetPropertyData(d, &nameAddr, 0, NULL, &nameSz, &cfName) == kAudioHardwareNoError && cfName) {
+                        name = SSNSStringFromCF(cfName);
+                        CFRelease(cfName);
+                    }
+                    if (!name || name.length == 0) {
+                        name = [NSString stringWithFormat:@"Audio Output #%u", (unsigned)d];
+                    }
+                    SSAudioDeviceInfo *info = [[SSAudioDeviceInfo alloc] init];
+                    info.deviceID = d;
+                    info.name = name;
+                    info.isDefaultOutput = (d == defaultOut);
+                    [list addObject:info];
+                }
+            }
+            free(ids);
+        }
+    }
+
+    if (list.count == 0 && defaultOut != kAudioObjectUnknown) {
+        SSAudioDeviceInfo *info = [[SSAudioDeviceInfo alloc] init];
+        info.deviceID = defaultOut;
+        info.name = @"Built-in Output";
+        info.isDefaultOutput = YES;
+        [list addObject:info];
+    }
+    return list;
+}
+
+- (float)masterVolumeScalar {
+    AudioDeviceID dev = [self defaultOutputAudioDevice];
+    if (dev == kAudioObjectUnknown) return 0.5f;
+
+    Float32 vol = 0.5f;
+    UInt32 sz = sizeof(vol);
+    AudioObjectPropertyAddress addr = {
+        kAudioDevicePropertyVolumeScalar,
+        kAudioObjectPropertyScopeOutput,
+        kAudioObjectPropertyElementMain
+    };
+    if (AudioObjectGetPropertyData(dev, &addr, 0, NULL, &sz, &vol) == kAudioHardwareNoError) {
+        return vol;
+    }
+    AudioObjectPropertyAddress vaddr = {
+        kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+        kAudioObjectPropertyScopeOutput,
+        kAudioObjectPropertyElementMain
+    };
+    sz = sizeof(vol);
+    if (AudioObjectGetPropertyData(dev, &vaddr, 0, NULL, &sz, &vol) == kAudioHardwareNoError) {
+        return vol;
+    }
+    return 0.5f;
+}
+
+- (float)masterVolumeDecibels {
+    AudioDeviceID dev = [self defaultOutputAudioDevice];
+    if (dev == kAudioObjectUnknown) return -6.0f;
+
+    Float32 db = 0.0f;
+    UInt32 sz = sizeof(db);
+    AudioObjectPropertyAddress dbAddr = {
+        kAudioDevicePropertyVolumeDecibels,
+        kAudioObjectPropertyScopeOutput,
+        kAudioObjectPropertyElementMain
+    };
+    if (AudioObjectGetPropertyData(dev, &dbAddr, 0, NULL, &sz, &db) == kAudioHardwareNoError) {
+        return db;
+    }
+    Float32 val = [self masterVolumeScalar];
+    AudioObjectPropertyAddress s2db = {
+        kAudioDevicePropertyVolumeScalarToDecibels,
+        kAudioObjectPropertyScopeOutput,
+        kAudioObjectPropertyElementMain
+    };
+    sz = sizeof(val);
+    if (AudioObjectGetPropertyData(dev, &s2db, 0, NULL, &sz, &val) == kAudioHardwareNoError) {
+        return val;
+    }
+    return (val > 0.0001f) ? (20.0f * log10f(val)) : -96.0f;
+}
+
+- (BOOL)setMasterVolumeScalar:(float)scalar {
+    AudioDeviceID dev = [self defaultOutputAudioDevice];
+    if (dev == kAudioObjectUnknown) return NO;
+    if (scalar < 0.0f) scalar = 0.0f;
+    if (scalar > 1.0f) scalar = 1.0f;
+
+    Float32 v = scalar;
+    AudioObjectPropertyAddress addr = {
+        kAudioDevicePropertyVolumeScalar,
+        kAudioObjectPropertyScopeOutput,
+        kAudioObjectPropertyElementMain
+    };
+    if (AudioObjectSetPropertyData(dev, &addr, 0, NULL, sizeof(v), &v) == kAudioHardwareNoError) {
+        return YES;
+    }
+    AudioObjectPropertyAddress vaddr = {
+        kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+        kAudioObjectPropertyScopeOutput,
+        kAudioObjectPropertyElementMain
+    };
+    return (AudioObjectSetPropertyData(dev, &vaddr, 0, NULL, sizeof(v), &v) == kAudioHardwareNoError);
+}
+
+- (BOOL)isMuted {
+    AudioDeviceID dev = [self defaultOutputAudioDevice];
+    if (dev == kAudioObjectUnknown) return NO;
+    UInt32 muted = 0;
+    UInt32 sz = sizeof(muted);
+    AudioObjectPropertyAddress addr = {
+        kAudioDevicePropertyMute,
+        kAudioObjectPropertyScopeOutput,
+        kAudioObjectPropertyElementMain
+    };
+    if (AudioObjectGetPropertyData(dev, &addr, 0, NULL, &sz, &muted) == kAudioHardwareNoError) {
+        return muted != 0;
+    }
+    return NO;
+}
+
+- (BOOL)setMuted:(BOOL)muted {
+    AudioDeviceID dev = [self defaultOutputAudioDevice];
+    if (dev == kAudioObjectUnknown) return NO;
+    UInt32 m = muted ? 1 : 0;
+    AudioObjectPropertyAddress addr = {
+        kAudioDevicePropertyMute,
+        kAudioObjectPropertyScopeOutput,
+        kAudioObjectPropertyElementMain
+    };
+    return (AudioObjectSetPropertyData(dev, &addr, 0, NULL, sizeof(m), &m) == kAudioHardwareNoError);
+}
+
+- (BOOL)playTestAlertSound {
+    AudioDeviceID dev = [self defaultOutputAudioDevice];
+    if (dev == kAudioObjectUnknown) return NO;
+
+    SSChimeState *state = (SSChimeState *)calloc(1, sizeof(SSChimeState));
+    if (!state) return NO;
+    state->sampleRate = 48000.0;
+    state->totalSamples = (uint32_t)(state->sampleRate * 0.25);
+
+    AudioDeviceIOProcID procID = NULL;
+    if (AudioDeviceCreateIOProcID(dev, SSChimeIOProc, state, &procID) != kAudioHardwareNoError || !procID) {
+        free(state);
+        return NO;
+    }
+    if (AudioDeviceStart(dev, procID) != kAudioHardwareNoError) {
+        AudioDeviceDestroyIOProcID(dev, procID);
+        free(state);
+        return NO;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(280 * NSEC_PER_MSEC)),
+                   dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        AudioDeviceStop(dev, procID);
+        AudioDeviceDestroyIOProcID(dev, procID);
+        free(state);
+    });
+    return YES;
+}
+
+- (void)startAudioPropertyListenerWithCallback:(void (^)(void))callback {
+    [self stopAudioPropertyListener];
+    AudioDeviceID dev = [self defaultOutputAudioDevice];
+    if (dev == kAudioObjectUnknown) return;
+    _audioCallback = [callback copy];
+    _listenedDevice = dev;
+
+    AudioObjectPropertyAddress volAddr = {
+        kAudioDevicePropertyVolumeScalar,
+        kAudioObjectPropertyScopeOutput,
+        kAudioObjectPropertyElementMain
+    };
+    AudioObjectPropertyAddress muteAddr = {
+        kAudioDevicePropertyMute,
+        kAudioObjectPropertyScopeOutput,
+        kAudioObjectPropertyElementMain
+    };
+    AudioObjectAddPropertyListener(dev, &volAddr, SSAudioListenerProc, (__bridge void *)self);
+    AudioObjectAddPropertyListener(dev, &muteAddr, SSAudioListenerProc, (__bridge void *)self);
+    _audioListenerInstalled = YES;
+}
+
+- (void)stopAudioPropertyListener {
+    if (_audioListenerInstalled && _listenedDevice != kAudioObjectUnknown) {
+        AudioObjectPropertyAddress volAddr = {
+            kAudioDevicePropertyVolumeScalar,
+            kAudioObjectPropertyScopeOutput,
+            kAudioObjectPropertyElementMain
+        };
+        AudioObjectPropertyAddress muteAddr = {
+            kAudioDevicePropertyMute,
+            kAudioObjectPropertyScopeOutput,
+            kAudioObjectPropertyElementMain
+        };
+        AudioObjectRemovePropertyListener(_listenedDevice, &volAddr, SSAudioListenerProc, (__bridge void *)self);
+        AudioObjectRemovePropertyListener(_listenedDevice, &muteAddr, SSAudioListenerProc, (__bridge void *)self);
+    }
+    _audioListenerInstalled = NO;
+    _listenedDevice = kAudioObjectUnknown;
+    _audioCallback = nil;
+}
+
+/* ========================================================================= */
+/* 5. Network & Wi-Fi (SystemConfiguration + getifaddrs + CoreWLAN)          */
+/* ========================================================================= */
+
+- (NSString *)globalRouterAddress {
+    SCDynamicStoreRef store = SCDynamicStoreCreate(kCFAllocatorDefault, CFSTR("SystemSettings"), NULL, NULL);
+    if (!store) return @"—";
+    NSString *router = @"—";
+    CFPropertyListRef ipv4 = SCDynamicStoreCopyValue(store, CFSTR("State:/Network/Global/IPv4"));
+    if (ipv4) {
+        if (CFGetTypeID(ipv4) == CFDictionaryGetTypeID()) {
+            CFTypeRef rVal = CFDictionaryGetValue((CFDictionaryRef)ipv4, CFSTR("Router"));
+            if (rVal && CFGetTypeID(rVal) == CFStringGetTypeID()) {
+                NSString *r = SSNSStringFromCF((CFStringRef)rVal);
+                if (r.length > 0) router = r;
+            }
+        }
+        CFRelease(ipv4);
+    }
+    CFRelease(store);
+    return router;
+}
+
+- (NSArray<SSNetInterfaceInfo *> *)activeNetworkInterfaces {
+    NSMutableArray<SSNetInterfaceInfo *> *result = [NSMutableArray array];
+    NSString *router = [self globalRouterAddress];
+
+    struct ifaddrs *ifap = NULL;
+    if (getifaddrs(&ifap) == 0 && ifap != NULL) {
+        for (struct ifaddrs *ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
+            if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) continue;
+            if (!ifa->ifa_name) continue;
+            char ipBuf[INET_ADDRSTRLEN] = {0};
+            char maskBuf[INET_ADDRSTRLEN] = {0};
+            struct sockaddr_in *sin = (struct sockaddr_in *)ifa->ifa_addr;
+            inet_ntop(AF_INET, &sin->sin_addr, ipBuf, sizeof(ipBuf));
+            if (ifa->ifa_netmask && ifa->ifa_netmask->sa_family == AF_INET) {
+                struct sockaddr_in *smask = (struct sockaddr_in *)ifa->ifa_netmask;
+                inet_ntop(AF_INET, &smask->sin_addr, maskBuf, sizeof(maskBuf));
+            }
+            SSNetInterfaceInfo *info = [[SSNetInterfaceInfo alloc] init];
+            info.name = [NSString stringWithUTF8String:ifa->ifa_name];
+            info.ipv4Address = [NSString stringWithUTF8String:ipBuf];
+            info.netmask = maskBuf[0] ? [NSString stringWithUTF8String:maskBuf] : @"255.255.255.0";
+            info.router = [info.name hasPrefix:@"lo"] ? @"—" : router;
+            info.active = ((ifa->ifa_flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING));
+            [result addObject:info];
+        }
+        freeifaddrs(ifap);
+    }
+    return result;
+}
+
+- (NSDictionary *)_readDNSDictionary {
+    SCDynamicStoreRef store = SCDynamicStoreCreate(kCFAllocatorDefault, CFSTR("SystemSettings"), NULL, NULL);
+    NSDictionary *dict = nil;
+    if (store) {
+        CFPropertyListRef val = SCDynamicStoreCopyValue(store, CFSTR("Setup:/Network/Global/DNS"));
+        if (!val) {
+            val = SCDynamicStoreCopyValue(store, CFSTR("State:/Network/Global/DNS"));
+        }
+        if (val) {
+            if (CFGetTypeID(val) == CFDictionaryGetTypeID()) {
+                CFTypeRef cfServers = CFDictionaryGetValue((CFDictionaryRef)val, CFSTR("ServerAddresses"));
+                CFTypeRef cfDomains = CFDictionaryGetValue((CFDictionaryRef)val, CFSTR("SearchDomains"));
+                NSArray<NSString *> *servers = (cfServers && CFGetTypeID(cfServers) == CFArrayGetTypeID())
+                    ? SSNSStringArrayFromCF((CFArrayRef)cfServers) : @[];
+                NSArray<NSString *> *domains = (cfDomains && CFGetTypeID(cfDomains) == CFArrayGetTypeID())
+                    ? SSNSStringArrayFromCF((CFArrayRef)cfDomains) : @[];
+                dict = @{ @"ServerAddresses": servers, @"SearchDomains": domains };
+            }
+            CFRelease(val);
+        }
+        CFRelease(store);
+    }
+    if (!dict) {
+        /* Fallback: parse /etc/resolv.conf */
+        NSMutableArray *servers = [NSMutableArray array];
+        NSMutableArray *domains = [NSMutableArray array];
+        NSString *contents = [NSString stringWithContentsOfFile:@"/etc/resolv.conf"
+                                                       encoding:NSUTF8StringEncoding
+                                                          error:nil];
+        for (NSString *line in [contents componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+            NSString *trimmed = [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+            if ([trimmed hasPrefix:@"nameserver "]) {
+                NSString *ns = [[trimmed substringFromIndex:11] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                if (ns.length > 0) [servers addObject:ns];
+            } else if ([trimmed hasPrefix:@"search "]) {
+                NSString *rest = [[trimmed substringFromIndex:7] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                for (NSString *tok in [rest componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]) {
+                    if (tok.length > 0) [domains addObject:tok];
+                }
+            }
+        }
+        dict = @{ @"ServerAddresses": servers, @"SearchDomains": domains };
+    }
+    return dict;
+}
+
+- (NSArray<NSString *> *)dnsServers {
+    NSDictionary *d = [self _readDNSDictionary];
+    NSArray *s = d[@"ServerAddresses"];
+    return [s isKindOfClass:[NSArray class]] ? s : @[];
+}
+
+- (NSArray<NSString *> *)dnsSearchDomains {
+    NSDictionary *d = [self _readDNSDictionary];
+    NSArray *doms = d[@"SearchDomains"];
+    return [doms isKindOfClass:[NSArray class]] ? doms : @[];
+}
+
+- (BOOL)setDNSServers:(NSArray<NSString *> *)servers
+        searchDomains:(NSArray<NSString *> *)domains
+                error:(NSString **)outError {
+    SCDynamicStoreRef store = SCDynamicStoreCreate(kCFAllocatorDefault, CFSTR("SystemSettings"), NULL, NULL);
+    if (!store) {
+        if (outError) *outError = [NSString stringWithUTF8String:SCErrorString(SCError())];
+        return NO;
+    }
+    CFMutableDictionaryRef cfDict = CFDictionaryCreateMutable(kCFAllocatorDefault, 2,
+                                                              &kCFTypeDictionaryKeyCallBacks,
+                                                              &kCFTypeDictionaryValueCallBacks);
+    if (servers.count > 0) {
+        CFArrayRef cfServers = SSCFStringArrayCreateFromNS(servers);
+        CFDictionarySetValue(cfDict, CFSTR("ServerAddresses"), cfServers);
+        CFRelease(cfServers);
+    }
+    if (domains.count > 0) {
+        CFArrayRef cfDomains = SSCFStringArrayCreateFromNS(domains);
+        CFDictionarySetValue(cfDict, CFSTR("SearchDomains"), cfDomains);
+        CFRelease(cfDomains);
+    }
+    Boolean ok = SCDynamicStoreSetValue(store, CFSTR("Setup:/Network/Global/DNS"), cfDict);
+    if (!ok && outError) {
+        *outError = [NSString stringWithUTF8String:SCErrorString(SCError())];
+    }
+    CFRelease(cfDict);
+    CFRelease(store);
+    return ok ? YES : NO;
+}
+
+- (BOOL)resetDNSToAutomaticWithError:(NSString **)outError {
+    SCDynamicStoreRef store = SCDynamicStoreCreate(kCFAllocatorDefault, CFSTR("SystemSettings"), NULL, NULL);
+    if (!store) {
+        if (outError) *outError = [NSString stringWithUTF8String:SCErrorString(SCError())];
+        return NO;
+    }
+    Boolean ok = SCDynamicStoreRemoveValue(store, CFSTR("Setup:/Network/Global/DNS"));
+    if (!ok && outError) {
+        *outError = [NSString stringWithUTF8String:SCErrorString(SCError())];
+    }
+    CFRelease(store);
+    return ok ? YES : NO;
+}
+
+- (SSWiFiStatus *)readWiFiStatus {
+    SSWiFiStatus *st = [[SSWiFiStatus alloc] init];
+    st.available = NO;
+    st.interfaceName = @"—";
+    st.ssid = @"Not Connected";
+    st.statusText = @"No Wi-Fi hardware detected";
+
+    CWWiFiClient *client = [CWWiFiClient sharedWiFiClient];
+    CWInterface *iface = client ? [client interface] : nil;
+    if (iface && iface.interfaceName.length > 0) {
+        st.available = YES;
+        st.interfaceName = iface.interfaceName;
+        st.powerOn = [iface powerOn];
+        NSString *ssid = [iface ssid];
+        st.ssid = (ssid && ssid.length > 0) ? ssid : @"Not Connected";
+        st.rssi = [iface rssiValue];
+        CWChannel *ch = [iface wlanChannel];
+        st.channel = ch ? [ch channelNumber] : 0;
+        if (!st.powerOn) {
+            st.statusText = [NSString stringWithFormat:@"%@ — Off", st.interfaceName];
+        } else if (ssid && ssid.length > 0) {
+            st.statusText = [NSString stringWithFormat:@"%@ — Connected to %@ (RSSI %ld dBm)",
+                             st.interfaceName, ssid, (long)st.rssi];
+        } else {
+            st.statusText = [NSString stringWithFormat:@"%@ — On (Not Associated)", st.interfaceName];
+        }
+    }
+    return st;
+}
+
+- (NSArray<NSString *> *)scanWiFiSSIDs:(NSString **)outError {
+    NSMutableArray<NSString *> *ssids = [NSMutableArray array];
+    CWInterface *iface = [[CWWiFiClient sharedWiFiClient] interface];
+    if (!iface || iface.interfaceName.length == 0) {
+        if (outError) *outError = @"No Wi-Fi hardware detected.";
+        return ssids;
+    }
+    NSError *err = nil;
+    NSSet *nets = [iface scanForNetworksWithName:nil error:&err];
+    if (err && outError) {
+        *outError = [err localizedDescription];
+    }
+    NSMutableSet *seen = [NSMutableSet set];
+    for (CWNetwork *net in nets) {
+        if (net.ssid.length > 0 && ![seen containsObject:net.ssid]) {
+            [seen addObject:net.ssid];
+            [ssids addObject:net.ssid];
+        }
+    }
+    return ssids;
+}
+
+- (BOOL)joinWiFiSSID:(NSString *)ssid password:(NSString *)password error:(NSString **)outError {
+    if (!ssid || ssid.length == 0) {
+        if (outError) *outError = @"Network name (SSID) is required.";
+        return NO;
+    }
+    CWInterface *iface = [[CWWiFiClient sharedWiFiClient] interface];
+    if (!iface || iface.interfaceName.length == 0) {
+        if (outError) *outError = @"No Wi-Fi hardware detected.";
+        return NO;
+    }
+    NSError *err = nil;
+    NSSet *nets = [iface scanForNetworksWithName:ssid error:&err];
+    CWNetwork *target = [nets anyObject];
+    if (!target) {
+        if (outError) *outError = err ? [err localizedDescription] : @"Network not found.";
+        return NO;
+    }
+    BOOL ok = [iface associateToNetwork:target password:(password.length ? password : nil) error:&err];
+    if (!ok && outError) {
+        *outError = err ? [err localizedDescription] : @"Failed to join Wi-Fi network.";
+    }
+    return ok;
+}
+
+/* ========================================================================= */
+/* 6. Keyboard & Mouse/Trackpad (IOKit HID + NSGlobalDomain)                 */
+/* ========================================================================= */
+
+- (void)_resolveHIDSymbols {
+    if (_hidSymbolsResolved) return;
+    _hidSymbolsResolved = YES;
+    _hidCreateWithType = (SS_IOHIDCreateWithTypeFn)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCreateWithType");
+    _hidCreateSimple   = (SS_IOHIDCreateSimpleFn)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCreateSimpleClient");
+    _hidSetProp        = (SS_IOHIDSetPropFn)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientSetProperty");
+    _hidCopyProp       = (SS_IOHIDCopyPropFn)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCopyProperty");
+}
+
+- (CFTypeRef)_createHIDClient {
+    [self _resolveHIDSymbols];
+    if (_hidCreateWithType) {
+        CFTypeRef c = _hidCreateWithType(kCFAllocatorDefault, kSSIOHIDClientTypePassive, NULL);
+        if (c) return c;
+    }
+    if (_hidCreateSimple) {
+        return _hidCreateSimple(kCFAllocatorDefault);
+    }
+    return NULL;
+}
+
+- (BOOL)_setHIDProperty:(CFStringRef)key value:(CFTypeRef)val {
+    CFTypeRef cli = [self _createHIDClient];
+    if (!cli || !_hidSetProp) {
+        if (cli) CFRelease(cli);
+        return NO;
+    }
+    Boolean ok = _hidSetProp(cli, key, val);
+    CFRelease(cli);
+    return ok ? YES : NO;
+}
+
+- (CFTypeRef)_copyHIDProperty:(CFStringRef)key {
+    CFTypeRef cli = [self _createHIDClient];
+    if (!cli || !_hidCopyProp) {
+        if (cli) CFRelease(cli);
+        return NULL;
+    }
+    CFTypeRef val = _hidCopyProp(cli, key);
+    CFRelease(cli);
+    return val;
+}
+
+- (BOOL)isNaturalScrollingEnabled {
+    CFTypeRef v = [self _copyHIDProperty:CFSTR("com.apple.swipescrolldirection")];
+    if (v) {
+        BOOL enabled = YES;
+        if (CFGetTypeID(v) == CFBooleanGetTypeID()) {
+            enabled = CFBooleanGetValue((CFBooleanRef)v) ? YES : NO;
+        }
+        CFRelease(v);
+        return enabled;
+    }
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPropertyListRef pv = CFPreferencesCopyValue(CFSTR("com.apple.swipescrolldirection"),
+                                                  kCFPreferencesAnyApplication,
+                                                  kCFPreferencesCurrentUser,
+                                                  kCFPreferencesAnyHost);
+    BOOL enabled = YES;
+    if (pv) {
+        if (CFGetTypeID(pv) == CFBooleanGetTypeID()) {
+            enabled = CFBooleanGetValue((CFBooleanRef)pv) ? YES : NO;
+        }
+        CFRelease(pv);
+    }
+    return enabled;
+}
+
+- (BOOL)setNaturalScrollingEnabled:(BOOL)enabled {
+    CFBooleanRef b = enabled ? kCFBooleanTrue : kCFBooleanFalse;
+    BOOL hidOk = [self _setHIDProperty:CFSTR("com.apple.swipescrolldirection") value:b];
+    CFPreferencesSetValue(CFSTR("com.apple.swipescrolldirection"),
+                          b,
+                          kCFPreferencesAnyApplication,
+                          kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    return hidOk || YES;
+}
+
+- (double)pointerTrackingSpeed {
+    CFTypeRef v = [self _copyHIDProperty:CFSTR("HIDMouseAcceleration")];
+    if (v) {
+        double acc = 1.0;
+        if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+            CFNumberGetValue((CFNumberRef)v, kCFNumberDoubleType, &acc);
+        }
+        CFRelease(v);
+        if (acc < 0.25) acc = 0.25;
+        if (acc > 3.0) acc = 3.0;
+        return acc;
+    }
+    CFPropertyListRef pv = CFPreferencesCopyValue(CFSTR("com.apple.mouse.scaling"),
+                                                  kCFPreferencesAnyApplication,
+                                                  kCFPreferencesCurrentUser,
+                                                  kCFPreferencesAnyHost);
+    double acc = 1.0;
+    if (pv) {
+        if (CFGetTypeID(pv) == CFNumberGetTypeID()) {
+            CFNumberGetValue((CFNumberRef)pv, kCFNumberDoubleType, &acc);
+        }
+        CFRelease(pv);
+    }
+    return acc;
+}
+
+- (BOOL)setPointerTrackingSpeed:(double)speed {
+    if (speed < 0.25) speed = 0.25;
+    if (speed > 3.0) speed = 3.0;
+    CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &speed);
+    BOOL hidOk = [self _setHIDProperty:CFSTR("HIDMouseAcceleration") value:num];
+    [self _setHIDProperty:CFSTR("HIDPointerResolution") value:num];
+    CFPreferencesSetValue(CFSTR("com.apple.mouse.scaling"),
+                          num,
+                          kCFPreferencesAnyApplication,
+                          kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFRelease(num);
+    return hidOk || YES;
+}
+
+- (int64_t)keyRepeatNanoseconds {
+    CFTypeRef v = [self _copyHIDProperty:CFSTR("HIDKeyRepeat")];
+    if (v) {
+        int64_t ns = 33000000LL;
+        if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+            CFNumberGetValue((CFNumberRef)v, kCFNumberSInt64Type, &ns);
+        }
+        CFRelease(v);
+        if (ns > 0) return ns;
+    }
+    CFPropertyListRef pv = CFPreferencesCopyValue(CFSTR("KeyRepeat"),
+                                                  kCFPreferencesAnyApplication,
+                                                  kCFPreferencesCurrentUser,
+                                                  kCFPreferencesAnyHost);
+    int64_t ticks = 2;
+    if (pv) {
+        if (CFGetTypeID(pv) == CFNumberGetTypeID()) {
+            CFNumberGetValue((CFNumberRef)pv, kCFNumberSInt64Type, &ticks);
+        }
+        CFRelease(pv);
+    }
+    if (ticks < 1) ticks = 2;
+    return ticks * 15000000LL;
+}
+
+- (BOOL)setKeyRepeatNanoseconds:(int64_t)ns {
+    if (ns < 15000000LL) ns = 15000000LL;
+    if (ns > 150000000LL) ns = 150000000LL;
+    CFNumberRef numNs = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &ns);
+    BOOL hidOk = [self _setHIDProperty:CFSTR("HIDKeyRepeat") value:numNs];
+    CFRelease(numNs);
+
+    int64_t ticks = ns / 15000000LL;
+    if (ticks < 1) ticks = 1;
+    CFNumberRef numTicks = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &ticks);
+    CFPreferencesSetValue(CFSTR("KeyRepeat"),
+                          numTicks,
+                          kCFPreferencesAnyApplication,
+                          kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFRelease(numTicks);
+    return hidOk || YES;
+}
+
+- (int64_t)initialKeyRepeatNanoseconds {
+    CFTypeRef v = [self _copyHIDProperty:CFSTR("HIDInitialKeyRepeat")];
+    if (v) {
+        int64_t ns = 300000000LL;
+        if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+            CFNumberGetValue((CFNumberRef)v, kCFNumberSInt64Type, &ns);
+        }
+        CFRelease(v);
+        if (ns > 0) return ns;
+    }
+    CFPropertyListRef pv = CFPreferencesCopyValue(CFSTR("InitialKeyRepeat"),
+                                                  kCFPreferencesAnyApplication,
+                                                  kCFPreferencesCurrentUser,
+                                                  kCFPreferencesAnyHost);
+    int64_t ticks = 25;
+    if (pv) {
+        if (CFGetTypeID(pv) == CFNumberGetTypeID()) {
+            CFNumberGetValue((CFNumberRef)pv, kCFNumberSInt64Type, &ticks);
+        }
+        CFRelease(pv);
+    }
+    if (ticks < 10) ticks = 25;
+    return ticks * 15000000LL;
+}
+
+- (BOOL)setInitialKeyRepeatNanoseconds:(int64_t)ns {
+    if (ns < 150000000LL) ns = 150000000LL;
+    if (ns > 1200000000LL) ns = 1200000000LL;
+    CFNumberRef numNs = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &ns);
+    BOOL hidOk = [self _setHIDProperty:CFSTR("HIDInitialKeyRepeat") value:numNs];
+    CFRelease(numNs);
+
+    int64_t ticks = ns / 15000000LL;
+    if (ticks < 10) ticks = 10;
+    CFNumberRef numTicks = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &ticks);
+    CFPreferencesSetValue(CFSTR("InitialKeyRepeat"),
+                          numTicks,
+                          kCFPreferencesAnyApplication,
+                          kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFRelease(numTicks);
+    return hidOk || YES;
+}
+
+/* ========================================================================= */
+/* 7. Users & Login Options (getpwuid + eden-auth + loginwindow.plist)       */
+/* ========================================================================= */
+
+- (SSUserInfo *)currentUserInfo {
+    SSUserInfo *info = [[SSUserInfo alloc] init];
+    uid_t uid = getuid();
+    struct passwd *pw = getpwuid(uid);
+    if (pw) {
+        info.username = pw->pw_name ? [NSString stringWithUTF8String:pw->pw_name] : @"user";
+        NSString *gecos = (pw->pw_gecos && pw->pw_gecos[0]) ? [NSString stringWithUTF8String:pw->pw_gecos] : info.username;
+        NSRange comma = [gecos rangeOfString:@","];
+        if (comma.location != NSNotFound) {
+            gecos = [gecos substringToIndex:comma.location];
+        }
+        info.fullName = gecos.length ? gecos : info.username;
+        info.uid = pw->pw_uid;
+        info.gid = pw->pw_gid;
+        info.homeDirectory = pw->pw_dir ? [NSString stringWithUTF8String:pw->pw_dir] : @"/";
+        info.loginShell = pw->pw_shell ? [NSString stringWithUTF8String:pw->pw_shell] : @"/bin/zsh";
+    } else {
+        info.username = NSUserName() ?: @"user";
+        info.fullName = NSFullUserName() ?: info.username;
+        info.uid = uid;
+        info.gid = getgid();
+        info.homeDirectory = NSHomeDirectory() ?: @"/";
+        info.loginShell = @"/bin/zsh";
+    }
+
+    NSArray<NSString *> *parts = [info.fullName componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    NSMutableString *init = [NSMutableString string];
+    for (NSString *p in parts) {
+        if (p.length > 0 && init.length < 2) {
+            [init appendString:[[p substringToIndex:1] uppercaseString]];
+        }
+    }
+    if (init.length == 0) [init appendString:@"U"];
+    info.initials = init;
+    return info;
+}
+
+- (NSString *)_loginwindowPlistPath {
+    const char *overridePath = getenv("EDEN_LOGINWINDOW_PLIST");
+    if (overridePath && overridePath[0] != '\0') {
+        return [NSString stringWithUTF8String:overridePath];
+    }
+    return kSSLoginwindowPlistPath;
+}
+
+- (NSMutableDictionary *)_readLoginwindowPlist {
+    NSString *path = [self _loginwindowPlistPath];
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (data && data.length > 0) {
+        id plist = [NSPropertyListSerialization propertyListWithData:data
+                                                             options:NSPropertyListMutableContainersAndLeaves
+                                                              format:NULL
+                                                               error:nil];
+        if ([plist isKindOfClass:[NSMutableDictionary class]]) {
+            return (NSMutableDictionary *)plist;
+        }
+        if ([plist isKindOfClass:[NSDictionary class]]) {
+            return [plist mutableCopy];
+        }
+    }
+    return [NSMutableDictionary dictionary];
+}
+
+- (NSString *)autoLoginUser {
+    NSDictionary *dict = [self _readLoginwindowPlist];
+    id val = dict[@"autoLoginUser"];
+    if ([val isKindOfClass:[NSString class]] && ((NSString *)val).length > 0) {
+        return (NSString *)val;
+    }
+    return nil;
+}
+
+- (BOOL)isAutoLoginEnabledForUser:(NSString *)username {
+    NSString *cur = [self autoLoginUser];
+    return (cur != nil && username != nil && [cur isEqualToString:username]);
+}
+
+- (BOOL)setAutoLoginUser:(NSString *)usernameOrNil error:(NSString **)outError {
+    NSString *path = [self _loginwindowPlistPath];
+    NSString *dir = [path stringByDeletingLastPathComponent];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:dir]) {
+        NSError *mkErr = nil;
+        if (![fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:&mkErr]) {
+            if (outError) *outError = mkErr ? [mkErr localizedDescription] : @"Failed to create Preferences directory.";
+            return NO;
+        }
+    }
+
+    NSMutableDictionary *dict = [self _readLoginwindowPlist];
+    if (usernameOrNil && usernameOrNil.length > 0) {
+        dict[@"autoLoginUser"] = usernameOrNil;
+    } else {
+        [dict removeObjectForKey:@"autoLoginUser"];
+    }
+
+    NSError *serErr = nil;
+    NSData *xmlData = [NSPropertyListSerialization dataWithPropertyList:dict
+                                                                 format:NSPropertyListXMLFormat_v1_0
+                                                                options:0
+                                                                  error:&serErr];
+    if (!xmlData) {
+        if (outError) *outError = serErr ? [serErr localizedDescription] : @"Failed to serialize loginwindow plist.";
+        return NO;
+    }
+    NSError *wrErr = nil;
+    BOOL ok = [xmlData writeToFile:path options:NSDataWritingAtomic error:&wrErr];
+    if (!ok && outError) {
+        *outError = wrErr ? [wrErr localizedDescription] : @"Failed to write com.apple.loginwindow.plist (requires root).";
+    }
+    return ok;
+}
+
+static int SSRunEdenAuth(NSArray<NSString *> *args, NSString *stdinPassword, NSString **outErr) {
+    NSString *authPath = kSSEdenAuthPath;
+    if (access([authPath UTF8String], X_OK) != 0) {
+        if (outErr) *outErr = @"/usr/libexec/eden-auth is not installed on this system.";
+        return ENOENT;
+    }
+
+    int pfd[2];
+    if (pipe(pfd) != 0) {
+        if (outErr) *outErr = @"Failed to create pipe for eden-auth.";
+        return errno;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]); close(pfd[1]);
+        if (outErr) *outErr = @"Failed to fork eden-auth.";
+        return errno;
+    }
+    if (pid == 0) {
+        close(pfd[1]);
+        dup2(pfd[0], STDIN_FILENO);
+        close(pfd[0]);
+        NSUInteger argc = args.count + 1;
+        char **argv = (char **)calloc(argc + 1, sizeof(char *));
+        argv[0] = (char *)[authPath UTF8String];
+        for (NSUInteger i = 0; i < args.count; i++) {
+            argv[i + 1] = (char *)[args[i] UTF8String];
+        }
+        argv[argc] = NULL;
+        execv([authPath UTF8String], argv);
+        _exit(127);
+    }
+
+    close(pfd[0]);
+    if (stdinPassword) {
+        NSString *line = [stdinPassword stringByAppendingString:@"\n"];
+        NSData *d = [line dataUsingEncoding:NSUTF8StringEncoding];
+        if (d.length > 0) {
+            (void)write(pfd[1], d.bytes, d.length);
+        }
+    }
+    close(pfd[1]);
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) break;
+    }
+    if (WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+    if (outErr) *outErr = @"eden-auth terminated abnormally.";
+    return -1;
+}
+
+- (BOOL)changePasswordForUser:(NSString *)username
+              currentPassword:(NSString *)currentPassword
+                  newPassword:(NSString *)newPassword
+                        error:(NSString **)outError {
+    if (!username || username.length == 0) {
+        if (outError) *outError = @"Username is required.";
+        return NO;
+    }
+    if (!newPassword || newPassword.length == 0) {
+        if (outError) *outError = @"New password cannot be empty.";
+        return NO;
+    }
+
+    /* If a current password was provided, verify it first via eden-auth --verify. */
+    if (currentPassword && currentPassword.length > 0) {
+        NSString *vErr = nil;
+        int vrc = SSRunEdenAuth(@[ @"--verify", username ], currentPassword, &vErr);
+        if (vrc != 0) {
+            if (outError) *outError = vErr ?: @"Current password verification failed.";
+            return NO;
+        }
+    }
+
+    NSString *sErr = nil;
+    int rc = SSRunEdenAuth(@[ @"--set-password", username ], newPassword, &sErr);
+    if (rc != 0) {
+        if (outError) {
+            *outError = sErr ?: [NSString stringWithFormat:@"eden-auth --set-password failed (exit %d).", rc];
+        }
+        return NO;
+    }
+    return YES;
+}
+
+@end
