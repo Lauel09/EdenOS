@@ -569,6 +569,8 @@ def main():
         guest.run(
             "touch /etc/eden-autologin; "
             "rm -f /tmp/dock.ready /var/root/Library/Preferences/com.apple.dock.plist /var/root/Library/Preferences/.GlobalPreferences.plist; "
+            "mkdir -p /Applications/FallbackProbe.app/Contents; "
+            "printf '<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleName</key><string>FallbackProbe</string><key>CFBundleIdentifier</key><string>org.edenos.fallbackprobe</string></dict></plist>\n' > /Applications/FallbackProbe.app/Contents/Info.plist; "
             "killall loginwindow Dock 2>/dev/null || true; "
             "sleep 5; "
             "ps -axo comm | grep -q '[h]idd' || (/usr/libexec/hidd >/tmp/hidd.log 2>&1 & sleep 1); "
@@ -729,6 +731,49 @@ def main():
             ok_icons_tip,
             f"colors={min_cc}..{max_cc} scale={l_scale:.2f}/{d_scale:.2f} hov_diff={l_hov_diff}/{d_hov_diff} tip={l_tip}/{d_tip}",
         )
+
+        # Check 3b: Refined macOS generic fallback app icon (no legacy red-star fallback pixels)
+        def fallback_tile_metrics(rgb, t):
+            x0, y0 = max(0, t["cx"] - 18), max(0, t["cy"] - 18)
+            x1, y1 = min(w, t["cx"] + 18), min(h, t["cy"] + 18)
+            red_px = 0
+            ch_sum = 0.0
+            luma_sum = 0.0
+            cnt = 0
+            cols = set()
+            for yy in range(y0, y1):
+                off = yy * w * 3
+                for xx in range(x0, x1):
+                    r = rgb[off + xx * 3]
+                    g = rgb[off + xx * 3 + 1]
+                    b = rgb[off + xx * 3 + 2]
+                    if r > 185 and (r - g) > 55 and (r - b) > 55:
+                        red_px += 1
+                    ch_sum += max(r, g, b) - min(r, g, b)
+                    luma_sum += 0.299 * r + 0.587 * g + 0.114 * b
+                    cols.add((r >> 3, g >> 3, b >> 3))
+                    cnt += 1
+            n = max(1, cnt)
+            return red_px, luma_sum / n, ch_sum / n, len(cols)
+
+        fb_l_tile = next((t for t in L["tiles"] if "FallbackProbe" in t.get("name", "")), None)
+        fb_d_tile = next((t for t in D["tiles"] if "FallbackProbe" in t.get("name", "")), None)
+        if fb_l_tile and fb_d_tile:
+            l_red, l_fb_luma, l_fb_ch, l_fb_cc = fallback_tile_metrics(L["idle"], fb_l_tile)
+            d_red, d_fb_luma, d_fb_ch, d_fb_cc = fallback_tile_metrics(D["idle"], fb_d_tile)
+            ok_fb = (
+                l_red <= 5 and d_red <= 5
+                and l_fb_ch <= 32.0 and d_fb_ch <= 32.0
+                and (l_fb_luma - d_fb_luma) >= 25.0
+                and l_fb_cc >= 10 and d_fb_cc >= 10
+            )
+            report(
+                "GENERIC_FALLBACK_ICON_MACOS_STYLE",
+                ok_fb,
+                f"red={l_red}/{d_red} luma={l_fb_luma:.1f}/{d_fb_luma:.1f} chroma={l_fb_ch:.1f}/{d_fb_ch:.1f} colors={l_fb_cc}/{d_fb_cc}",
+            )
+        else:
+            report("GENERIC_FALLBACK_ICON_MACOS_STYLE", False, "FallbackProbe tile not found in Dock")
 
         # Check 4: Context Menu & /Applications Stack Popover (Light & Dark glass delta)
         l_ctx = L["ctx_info"]

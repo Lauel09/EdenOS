@@ -577,7 +577,9 @@ try:
     w_lp, h_lp, rgb_lp, png_lp = screendump_png("light-popover")
 
     # 3. Dark mode + open Edit dropdown menu
-    run_cmd("/usr/local/bin/vf6a-ctl theme dark && /usr/local/bin/vf6a-ctl open-menu 3 || /usr/local/bin/vf6a-ctl open-menu 2", "dark_dd", cmd_tmo)
+    run_cmd("/usr/local/bin/vf6a-ctl dismiss; /usr/local/bin/vf6a-ctl theme dark", "dark_theme", cmd_tmo)
+    pump(settle)
+    run_cmd("/usr/local/bin/vf6a-ctl open-menu 3 || /usr/local/bin/vf6a-ctl open-menu 2", "dark_dd", cmd_tmo)
     pump(settle)
     w_dd, h_dd, rgb_dd, png_dd = screendump_png("dark-dropdown")
 
@@ -602,15 +604,22 @@ try:
           mb_l_ch >= 5.0 or mb_l_std >= 1.5,
           f"light_chroma={mb_l_ch:.1f} light_std={mb_l_std:.2f} dark_chroma={mb_d_ch:.1f}")
 
-    # 2. Right-side status icons + clock legibility in Dark mode (no black-on-dark icons!) and Light mode
+    # 2. Right-side status icons AND clock legibility independently in Dark & Light modes
     sx0 = max(0, strip_x + strip_w - 230)
+    clock_x0 = max(sx0 + 60, strip_x + strip_w - 115)
     sx1 = min(w_dd, strip_x + strip_w - 6)
-    _, _, _, d_bright, _, _ = region_stats(rgb_dd, w_dd, h_dd, sx0, 3, sx1, 23)
-    _, _, _, _, l_dark, _   = region_stats(rgb_ld, w_ld, h_ld, sx0, 3, sx1, 23)
-    check("DARK_STATUS_ICONS_LEGIBLE", d_bright >= 120,
-          f"bright_px(luma>=170)={d_bright} in [{sx0}..{sx1}, 3..23]")
-    check("LIGHT_STATUS_ICONS_LEGIBLE", l_dark >= 120,
-          f"dark_px(luma<=95)={l_dark} in [{sx0}..{sx1}, 3..23]")
+    _, _, _, d_bright, _, _       = region_stats(rgb_dd, w_dd, h_dd, sx0, 3, sx1, 23)
+    _, _, _, _, l_dark, _         = region_stats(rgb_ld, w_ld, h_ld, sx0, 3, sx1, 23)
+    _, _, _, d_icon_bright, _, _  = region_stats(rgb_dd, w_dd, h_dd, sx0, 3, clock_x0, 23)
+    _, _, _, d_clock_bright, _, _ = region_stats(rgb_dd, w_dd, h_dd, clock_x0, 3, sx1, 23)
+    _, _, _, _, l_icon_dark, _    = region_stats(rgb_ld, w_ld, h_ld, sx0, 3, clock_x0, 23)
+    _, _, _, _, l_clock_dark, _   = region_stats(rgb_ld, w_ld, h_ld, clock_x0, 3, sx1, 23)
+    check("DARK_STATUS_ICONS_LEGIBLE", d_bright >= 120 and d_icon_bright >= 45,
+          f"total_bright={d_bright} icons_bright={d_icon_bright} in [{sx0}..{clock_x0}, 3..23]")
+    check("DARK_CLOCK_TEXT_LEGIBLE", d_clock_bright >= 45,
+          f"clock_bright(luma>=170)={d_clock_bright} in [{clock_x0}..{sx1}, 3..23]")
+    check("LIGHT_STATUS_ICONS_LEGIBLE", l_dark >= 120 and l_icon_dark >= 45 and l_clock_dark >= 45,
+          f"total_dark={l_dark} icons_dark={l_icon_dark} clock_dark={l_clock_dark}")
 
     # 3. Dropdown menu Light vs Dark frosted glass delta, vibrancy, and macOS blue highlight pill
     dd_l_luma, dd_l_std, dd_l_ch, _, _, dd_l_blue = region_stats(rgb_ld, w_ld, h_ld, mx + 12, my + 8, mx + mw - 12, my + mh - 8)

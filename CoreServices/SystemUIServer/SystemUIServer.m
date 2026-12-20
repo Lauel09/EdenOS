@@ -164,6 +164,8 @@ static int g_hover_builtin = 0; /* 0=none, 1..4 = SUI_POPOVER_* */
 
 /* Live system state */
 static int g_dark_mode = 0;
+static int g_last_pref_dark = -1;
+static int g_last_sls_dark = -1;
 static char g_clock_str[24] = "Sat 12:00 AM";
 static char g_date_str[48]  = "Saturday, January 1, 2026";
 static char g_tz_str[32]    = "UTC";
@@ -659,6 +661,18 @@ typedef struct sui_sym_cache_entry {
 static sui_sym_cache_entry_t g_sym_cache[64];
 static int g_sym_cache_next = 0;
 
+static void sui_invalidate_sym_cache_locked(void)
+{
+    for (int i = 0; i < 64; i++) {
+        if (g_sym_cache[i].rgba) {
+            free(g_sym_cache[i].rgba);
+            g_sym_cache[i].rgba = NULL;
+        }
+        g_sym_cache[i].used = 0;
+    }
+    g_sym_cache_next = 0;
+}
+
 static void sui_blit_rgba_premul(uint8_t *base, size_t bpr, int W_px, int H_px,
                                  int cx_pt, int cy_pt,
                                  const uint8_t *src, size_t iw, size_t ih, size_t ibpr)
@@ -813,7 +827,26 @@ static void sui_ensure_menu_surface_locked(CGSWindowID wid, IOSurfaceRef *io_sur
 
 static int sui_read_dark_mode_pref(void)
 {
-    int dark = 0;
+    int dark = -1;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    const char *home = getenv("HOME");
+    if (!home || !home[0]) home = "/var/root";
+    char gpath[512];
+    snprintf(gpath, sizeof(gpath), "%s/Library/Preferences/.GlobalPreferences.plist", home);
+    NSDictionary *gp = [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithUTF8String:gpath]];
+    if (gp && [gp isKindOfClass:[NSDictionary class]]) {
+        id style = [gp objectForKey:@"AppleInterfaceStyle"];
+        if (style && [style isKindOfClass:[NSString class]]) {
+            const char *s = [(NSString *)style UTF8String];
+            dark = (s && strcasecmp(s, "Dark") == 0) ? 1 : 0;
+        } else {
+            dark = 0;
+        }
+    }
+    [pool release];
+    if (dark >= 0) return dark;
+
+    dark = 0;
     CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
     CFPropertyListRef val = CFPreferencesCopyAppValue(
         CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication);
@@ -834,6 +867,55 @@ static int sui_read_dark_mode_pref(void)
     return dark;
 }
 
+static int sui_query_sls_dark_mode(void)
+{
+    if (g_carender == MACH_PORT_NULL) return -1;
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return -1;
+    ca_msg_comp_stats_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.header.msgh_size = sizeof(req);
+    req.header.msgh_remote_port = g_carender;
+    req.header.msgh_local_port = reply;
+    req.header.msgh_id = CA_MSG_COMP_STATS;
+    int dark = -1;
+    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                 sizeof(req), 0, MACH_PORT_NULL, 500, MACH_PORT_NULL) == KERN_SUCCESS) {
+        union { ca_msg_comp_stats_rep_t rep; unsigned char raw[256]; } rbuf;
+        if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                     0, sizeof(rbuf), reply, 500, MACH_PORT_NULL) == KERN_SUCCESS &&
+            rbuf.rep.status == 0) {
+            dark = rbuf.rep.dark_mode ? 1 : 0;
+        }
+    }
+    mach_port_destroy(mach_task_self(), reply);
+    return dark;
+}
+
+static int sui_resolve_dark_mode(int *out_push_sls)
+{
+    if (out_push_sls) *out_push_sls = 0;
+    int pref_dark = sui_read_dark_mode_pref();
+    int sls_dark = sui_query_sls_dark_mode();
+    if (g_last_pref_dark < 0) {
+        g_last_pref_dark = pref_dark;
+        g_last_sls_dark = sls_dark;
+        return (sls_dark >= 0) ? sls_dark : pref_dark;
+    }
+    if (pref_dark != g_last_pref_dark) {
+        g_last_pref_dark = pref_dark;
+        if (out_push_sls) *out_push_sls = 1;
+        return pref_dark;
+    }
+    if (sls_dark >= 0 && sls_dark != g_last_sls_dark) {
+        g_last_sls_dark = sls_dark;
+        return sls_dark;
+    }
+    return g_dark_mode;
+}
+
 static void sui_apply_appearance_toggle(int new_dark)
 {
     new_dark = new_dark ? 1 : 0;
@@ -849,10 +931,16 @@ static void sui_apply_appearance_toggle(int new_dark)
     if (g_cid != 0)
         (void)SLSSetAppearanceMode(g_cid, new_dark);
 
+    g_last_pref_dark = new_dark;
+    g_last_sls_dark = new_dark;
+
     pthread_mutex_lock(&g_lock);
     int changed = (g_dark_mode != new_dark);
     g_dark_mode = new_dark;
-    if (changed) g_theme_change_count++;
+    if (changed) {
+        g_theme_change_count++;
+        sui_invalidate_sym_cache_locked();
+    }
     sui_apply_window_materials_locked();
     sui_render_locked();
     if (g_active_popover != SUI_POPOVER_NONE)
@@ -883,9 +971,12 @@ static void sui_theme_changed_cb(CFNotificationCenterRef center,
     int dark = sui_read_dark_mode_pref();
     if (g_cid != 0)
         (void)SLSSetAppearanceMode(g_cid, dark);
+    g_last_pref_dark = dark;
+    g_last_sls_dark = dark;
     pthread_mutex_lock(&g_lock);
     g_dark_mode = dark;
     g_theme_change_count++;
+    sui_invalidate_sym_cache_locked();
     sui_apply_window_materials_locked();
     sui_render_locked();
     if (g_active_popover != SUI_POPOVER_NONE)
@@ -1143,8 +1234,13 @@ static void sui_refresh_system_status(int include_wifi_scan)
 {
     sui_refresh_clock_only();
 
-    /* 1. Theme */
-    int dark = sui_read_dark_mode_pref();
+    /* 1. Theme (reconcile .GlobalPreferences + live SkyLightServer dark_mode) */
+    int push_sls = 0;
+    int dark = sui_resolve_dark_mode(&push_sls);
+    if (push_sls && g_cid != 0) {
+        (void)SLSSetAppearanceMode(g_cid, dark);
+        g_last_sls_dark = dark;
+    }
 
     /* 2. Network / Wi-Fi (CoreWLAN + SystemConfiguration + getifaddrs) */
     int wifi = 0, net = 0, rssi = 0;
@@ -1247,8 +1343,10 @@ static void sui_refresh_system_status(int include_wifi_scan)
     }
     g_audio_muted = muted;
     g_audio_vol = vol;
-    if (dark_changed)
+    if (dark_changed) {
+        sui_invalidate_sym_cache_locked();
         sui_apply_window_materials_locked();
+    }
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -1519,13 +1617,16 @@ static void sui_render_locked(void)
         memset(base, 0, bpr * (size_t)H_px);
     }
 
-    /* High-contrast macOS Light / Dark ink & hover pill tokens */
-    uint8_t fg_r = g_dark_mode ? 245 : 20;
-    uint8_t fg_g = g_dark_mode ? 247 : 24;
-    uint8_t fg_b = g_dark_mode ? 250 : 32;
-    uint8_t dim_r = g_dark_mode ? 156 : 118;
-    uint8_t dim_g = g_dark_mode ? 162 : 126;
-    uint8_t dim_b = g_dark_mode ? 174 : 140;
+    /* High-contrast macOS Light / Dark ink & hover pill tokens
+     * Dark Mode: crisp white rgba(255,255,255,0.95) over dark frosted bar
+     * Light Mode: crisp dark charcoal rgba(0,0,0,0.89) over light frosted bar */
+    uint8_t fg_r = g_dark_mode ? 255 : 0;
+    uint8_t fg_g = g_dark_mode ? 255 : 0;
+    uint8_t fg_b = g_dark_mode ? 255 : 0;
+    uint8_t fg_a = g_dark_mode ? 245 : 230;
+    uint8_t dim_r = g_dark_mode ? 172 : 96;
+    uint8_t dim_g = g_dark_mode ? 178 : 102;
+    uint8_t dim_b = g_dark_mode ? 190 : 114;
     uint8_t hl_r = g_dark_mode ? 255 : 0;
     uint8_t hl_g = g_dark_mode ? 255 : 0;
     uint8_t hl_b = g_dark_mode ? 255 : 0;
@@ -1548,7 +1649,7 @@ static void sui_render_locked(void)
                                  g_active_popover == SUI_POPOVER_CLOCK ? act_a : hl_a);
         }
         sui_draw_text_pt(base, bpr, W_px, H_px, rx + (cw - clock_tw) / 2, 0, H,
-                         g_clock_str, 13.0f, 0, fg_r, fg_g, fg_b, 255);
+                         g_clock_str, 13.0f, 0, fg_r, fg_g, fg_b, fg_a);
     }
     rx -= 4;
 
@@ -1562,8 +1663,8 @@ static void sui_render_locked(void)
                                  hl_r, hl_g, hl_b,
                                  g_active_popover == SUI_POPOVER_APPEARANCE ? act_a : hl_a);
         }
-        sui_draw_appearance_icon_pt(base, bpr, W_px, H_px, rx + aw / 2, H / 2, 15.5,
-                                    g_dark_mode, fg_r, fg_g, fg_b, 255);
+        sui_draw_appearance_icon_pt(base, bpr, W_px, H_px, rx + aw / 2, H / 2, 16.0,
+                                    g_dark_mode, fg_r, fg_g, fg_b, fg_a);
     }
     rx -= 4;
 
@@ -1581,7 +1682,7 @@ static void sui_render_locked(void)
         sui_draw_wifi_icon_pt(base, bpr, W_px, H_px, rx + nw / 2, H / 2, 16.5, net_active,
                               net_active ? fg_r : dim_r,
                               net_active ? fg_g : dim_g,
-                              net_active ? fg_b : dim_b, 255);
+                              net_active ? fg_b : dim_b, net_active ? fg_a : 210);
     }
     rx -= 4;
 
@@ -1599,7 +1700,7 @@ static void sui_render_locked(void)
         uint8_t ag = g_audio_muted ? (g_dark_mode ? 105 : 58)  : fg_g;
         uint8_t ab = g_audio_muted ? (g_dark_mode ? 97  : 58)  : fg_b;
         sui_draw_volume_icon_pt(base, bpr, W_px, H_px, rx + vw / 2, H / 2, 16.5,
-                                g_audio_muted, g_audio_vol, ar, ag, ab, 255);
+                                g_audio_muted, g_audio_vol, ar, ag, ab, fg_a);
     }
     rx -= 6;
 
@@ -1652,7 +1753,7 @@ static void sui_render_locked(void)
             }
             if (lbl[0])
                 sui_draw_text_pt(base, bpr, W_px, H_px, content_x, 0, H,
-                                 lbl, 12.0f, 0, fg_r, fg_g, fg_b, 255);
+                                 lbl, 12.0f, 0, fg_r, fg_g, fg_b, fg_a);
         }
         rx -= 6;
     }
@@ -1679,12 +1780,12 @@ static void sui_render_popover_locked(void)
     memset(base, 0, bpr * (size_t)H_px);
 
     /* Semantic macOS Light / Dark tokens over frosted popover glass */
-    uint8_t fg_r  = g_dark_mode ? 245 : 20;
-    uint8_t fg_g  = g_dark_mode ? 247 : 24;
-    uint8_t fg_b  = g_dark_mode ? 250 : 32;
-    uint8_t sub_r = g_dark_mode ? 182 : 84;
-    uint8_t sub_g = g_dark_mode ? 188 : 92;
-    uint8_t sub_b = g_dark_mode ? 202 : 108;
+    uint8_t fg_r  = g_dark_mode ? 255 : 18;
+    uint8_t fg_g  = g_dark_mode ? 255 : 22;
+    uint8_t fg_b  = g_dark_mode ? 255 : 30;
+    uint8_t sub_r = g_dark_mode ? 198 : 74;
+    uint8_t sub_g = g_dark_mode ? 204 : 82;
+    uint8_t sub_b = g_dark_mode ? 216 : 96;
     uint8_t sep_r = g_dark_mode ? 255 : 0;
     uint8_t sep_g = g_dark_mode ? 255 : 0;
     uint8_t sep_b = g_dark_mode ? 255 : 0;
@@ -2143,15 +2244,15 @@ static void sui_render_menu_rows_surface(IOSurfaceRef surf, CGSWindowID wid,
     /* Transparent surface over SkyLight SLBackdropMaterialMenu frosted glass */
     memset(base, 0, bpr * (size_t)H_px);
 
-    uint8_t fg_r  = g_dark_mode ? 245 : 20;
-    uint8_t fg_g  = g_dark_mode ? 247 : 24;
-    uint8_t fg_b  = g_dark_mode ? 250 : 32;
-    uint8_t dim_r = g_dark_mode ? 160 : 118;
-    uint8_t dim_g = g_dark_mode ? 166 : 124;
-    uint8_t dim_b = g_dark_mode ? 178 : 136;
-    uint8_t key_r = g_dark_mode ? 176 : 104;
-    uint8_t key_g = g_dark_mode ? 182 : 112;
-    uint8_t key_b = g_dark_mode ? 196 : 126;
+    uint8_t fg_r  = g_dark_mode ? 255 : 18;
+    uint8_t fg_g  = g_dark_mode ? 255 : 22;
+    uint8_t fg_b  = g_dark_mode ? 255 : 30;
+    uint8_t dim_r = g_dark_mode ? 172 : 92;
+    uint8_t dim_g = g_dark_mode ? 178 : 98;
+    uint8_t dim_b = g_dark_mode ? 190 : 110;
+    uint8_t key_r = g_dark_mode ? 186 : 82;
+    uint8_t key_g = g_dark_mode ? 192 : 90;
+    uint8_t key_b = g_dark_mode ? 206 : 104;
     uint8_t sep_r = g_dark_mode ? 255 : 0;
     uint8_t sep_g = g_dark_mode ? 255 : 0;
     uint8_t sep_b = g_dark_mode ? 255 : 0;
@@ -2805,7 +2906,7 @@ static void *sui_ipc_thread(void *arg)
                 sui_close_popover_locked();
                 pthread_mutex_unlock(&g_lock);
             } else if (req->action == SUI_ACT_TOGGLE_APPEARANCE) {
-                int cur = sui_read_dark_mode_pref();
+                int cur = g_dark_mode;
                 sui_apply_appearance_toggle(!cur);
             } else if (req->action == SUI_ACT_SET_VOLUME) {
                 rep.status = sui_set_hal_volume(req->fval);
@@ -3430,7 +3531,7 @@ int main(int argc, char **argv)
         time_t now = time(NULL);
         int secs_to_min = 60 - (int)(now % 60);
         if (secs_to_min <= 0 || secs_to_min > 60) secs_to_min = 60;
-        double wait_s = (secs_to_min < 2) ? (double)secs_to_min : 2.0;
+        double wait_s = (secs_to_min < 1) ? (double)secs_to_min : 0.25;
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, wait_s, false);
         if (g_stop) break;
 
@@ -3441,13 +3542,27 @@ int main(int argc, char **argv)
         pthread_mutex_unlock(&g_lock);
 
         sui_refresh_clock_only();
-        int cur_dark = sui_read_dark_mode_pref();
+        int push_sls = 0;
+        int cur_dark = sui_resolve_dark_mode(&push_sls);
+        if (push_sls && g_cid != 0) {
+            (void)SLSSetAppearanceMode(g_cid, cur_dark);
+            g_last_sls_dark = cur_dark;
+        }
         int need_render = (strcmp(prev_clock, g_clock_str) != 0);
         if (cur_dark != prev_dark) {
             pthread_mutex_lock(&g_lock);
             g_dark_mode = cur_dark;
+            g_theme_change_count++;
+            sui_invalidate_sym_cache_locked();
             sui_apply_window_materials_locked();
+            if (g_active_popover != SUI_POPOVER_NONE)
+                sui_render_popover_locked();
+            if (g_active_menu_idx >= 0)
+                sui_render_menu_locked();
+            if (g_active_submenu_row >= 0)
+                sui_render_submenu_locked();
             pthread_mutex_unlock(&g_lock);
+            fprintf(stderr, "SYSTEMUISERVER: synced live appearance dark=%d\n", cur_dark);
             need_render = 1;
         }
 

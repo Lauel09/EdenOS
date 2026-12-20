@@ -322,6 +322,8 @@ static int g_hover_active = 0;
 static int g_hover_local_x = -1;
 static int g_press_idx = -1;
 static int g_dark_mode = 0;
+static int g_last_pref_dark = -1;
+static int g_last_sls_dark = -1;
 
 /* Launch bounce animation state */
 static int g_bounce_active = 0;
@@ -770,6 +772,53 @@ static int dock_read_dark_mode_pref(void)
     return dark;
 }
 
+static int dock_query_sls_dark_mode(void)
+{
+    if (g_carender == MACH_PORT_NULL) return -1;
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return -1;
+    ca_msg_comp_stats_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.header.msgh_size = sizeof(req);
+    req.header.msgh_remote_port = g_carender;
+    req.header.msgh_local_port = reply;
+    req.header.msgh_id = CA_MSG_COMP_STATS;
+    int dark = -1;
+    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                 sizeof(req), 0, MACH_PORT_NULL, 500, MACH_PORT_NULL) == KERN_SUCCESS) {
+        union { ca_msg_comp_stats_rep_t rep; unsigned char raw[256]; } rbuf;
+        if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                     0, sizeof(rbuf), reply, 500, MACH_PORT_NULL) == KERN_SUCCESS &&
+            rbuf.rep.status == 0) {
+            dark = rbuf.rep.dark_mode ? 1 : 0;
+        }
+    }
+    mach_port_destroy(mach_task_self(), reply);
+    return dark;
+}
+
+static int dock_resolve_dark_mode(void)
+{
+    int pref_dark = dock_read_dark_mode_pref();
+    int sls_dark = dock_query_sls_dark_mode();
+    if (g_last_pref_dark < 0) {
+        g_last_pref_dark = pref_dark;
+        g_last_sls_dark = sls_dark;
+        return (sls_dark >= 0) ? sls_dark : pref_dark;
+    }
+    if (pref_dark != g_last_pref_dark) {
+        g_last_pref_dark = pref_dark;
+        return pref_dark;
+    }
+    if (sls_dark >= 0 && sls_dark != g_last_sls_dark) {
+        g_last_sls_dark = sls_dark;
+        return sls_dark;
+    }
+    return g_dark_mode;
+}
+
 static void dock_theme_changed_cb(CFNotificationCenterRef center,
                                   void *observer,
                                   CFNotificationName name,
@@ -778,6 +827,8 @@ static void dock_theme_changed_cb(CFNotificationCenterRef center,
 {
     (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
     int dark = dock_read_dark_mode_pref();
+    g_last_pref_dark = dark;
+    g_last_sls_dark = dark;
     pthread_mutex_lock(&g_lock);
     g_dark_mode = dark;
     dock_render_locked();
@@ -1647,6 +1698,7 @@ typedef struct squircle_style {
     uint8_t bot_r, bot_g, bot_b;
     uint8_t sym_r, sym_g, sym_b;
     const char *symbol;
+    int is_generic_app;
 } squircle_style_t;
 
 static squircle_style_t dock_style_for_app(const char *name, const char *bundle_id,
@@ -1654,15 +1706,15 @@ static squircle_style_t dock_style_for_app(const char *name, const char *bundle_
 {
     squircle_style_t st;
     if (kind == DOCK_TILE_STACK_APPS) {
-        st = (squircle_style_t){ 72, 166, 255,  14, 102, 232,  255, 255, 255, "square.grid.2x2" };
+        st = (squircle_style_t){ 72, 166, 255,  14, 102, 232,  255, 255, 255, "square.grid.2x2", 0 };
         return st;
     }
     if (kind == DOCK_TILE_STACK_DOWNLOADS) {
-        st = (squircle_style_t){ 66, 206, 238,  12, 128, 214,  255, 255, 255, "arrow.down.circle.fill" };
+        st = (squircle_style_t){ 66, 206, 238,  12, 128, 214,  255, 255, 255, "arrow.down.circle.fill", 0 };
         return st;
     }
     if (kind == DOCK_TILE_MINIMIZED) {
-        st = (squircle_style_t){ 126, 138, 158,  72, 82, 100,  255, 255, 255, "display" };
+        st = (squircle_style_t){ 126, 138, 158,  72, 82, 100,  255, 255, 255, "display", 0 };
         return st;
     }
 
@@ -1670,46 +1722,39 @@ static squircle_style_t dock_style_for_app(const char *name, const char *bundle_
     const char *b = bundle_id ? bundle_id : "";
 
     if (strcasestr(n, "Filer") || strcasestr(n, "Finder") || strcasestr(b, "finder")) {
-        st = (squircle_style_t){ 78, 184, 255,  16, 112, 240,  255, 255, 255, "folder.fill" };
+        st = (squircle_style_t){ 78, 184, 255,  16, 112, 240,  255, 255, 255, "folder.fill", 0 };
         return st;
     }
     if (strcasestr(n, "Terminal") || strcasestr(n, "Alacritty") || strcasestr(b, "terminal")) {
-        st = (squircle_style_t){ 54, 60, 74,  22, 25, 32,  238, 242, 248, "terminal" };
+        st = (squircle_style_t){ 54, 60, 74,  22, 25, 32,  238, 242, 248, "terminal", 0 };
         return st;
     }
     if (strcasestr(n, "Settings") || strcasestr(n, "Preferences") || strcasestr(b, "preferences")) {
-        st = (squircle_style_t){ 214, 220, 228,  142, 150, 164,  40, 46, 56, "gearshape.fill" };
+        st = (squircle_style_t){ 214, 220, 228,  142, 150, 164,  40, 46, 56, "gearshape.fill", 0 };
         return st;
     }
     if (strcasestr(n, "Trash")) {
-        st = (squircle_style_t){ 176, 184, 198,  112, 120, 134,  255, 255, 255, "trash.fill" };
+        st = (squircle_style_t){ 176, 184, 198,  112, 120, 134,  255, 255, 255, "trash.fill", 0 };
         return st;
     }
     if (strcasestr(n, "Status") || strcasestr(n, "Monitor")) {
-        st = (squircle_style_t){ 62, 208, 134,  22, 148, 86,  255, 255, 255, "slider.horizontal.3" };
+        st = (squircle_style_t){ 62, 208, 134,  22, 148, 86,  255, 255, 255, "slider.horizontal.3", 0 };
         return st;
     }
     if (strcasestr(n, "Storyboard") || strcasestr(n, "Design")) {
-        st = (squircle_style_t){ 166, 114, 252,  98, 56, 212,  255, 255, 255, "paintbrush" };
-        return st;
-    }
-    if (strcasestr(n, "Cocoa") || strcasestr(n, "Phase")) {
-        st = (squircle_style_t){ 255, 128, 92,  224, 62, 58,  255, 255, 255, "shippingbox.fill" };
+        st = (squircle_style_t){ 166, 114, 252,  98, 56, 212,  255, 255, 255, "paintbrush", 0 };
         return st;
     }
 
-    /* Curated macOS gradient palette + distinct vector symbols */
-    static const squircle_style_t curated[] = {
-        { 74, 168, 255,  20, 108, 236,  255, 255, 255, "app.badge" },
-        { 252, 118, 86,  218, 56, 54,   255, 255, 255, "star.fill" },
-        { 64, 212, 142,  24, 152, 92,   255, 255, 255, "shippingbox.fill" },
-        { 162, 110, 250, 96, 54, 212,   255, 255, 255, "paintbrush" },
-        { 254, 184, 66,  226, 124, 22,  255, 255, 255, "doc.text" },
-        { 62, 202, 228,  18, 134, 182,  255, 255, 255, "hammer" },
-    };
-    unsigned h = 0;
-    for (const char *p = n; *p; p++) h = h * 31u + (unsigned char)*p;
-    return curated[h % (sizeof(curated) / sizeof(curated[0]))];
+    /* Authentic modern macOS generic application fallback icon:
+     * neutral frosted-silver-to-cool-slate metallic squircle + crisp vector app window glyph.
+     * Adapts cleanly to both Light and Dark Mode (never a flat box or red-star tile). */
+    if (g_dark_mode) {
+        st = (squircle_style_t){ 126, 136, 154,  64, 72, 86,  246, 250, 255, "app.badge", 1 };
+    } else {
+        st = (squircle_style_t){ 244, 248, 253,  192, 201, 218,  38, 48, 66, "app.badge", 1 };
+    }
+    return st;
 }
 
 /* Smooth Apple superellipse squircle SDF (n = 4.6) with vertical gradient,
@@ -1782,17 +1827,31 @@ static void dock_draw_squircle_icon_locked(uint8_t *base, size_t bpr, int W, int
                 bb2 = bb2 + (255.0f - bb2) * sheen;
             }
             /* Crisp 1px inner rim: bright top specular, subtle dark bottom bevel */
-            if (dist_px > -1.4f && dist_px <= 0.1f) {
+            if (dist_px > -1.5f && dist_px <= 0.1f) {
                 if (dy < 0.0f) {
-                    float rim = (-dy) * 0.32f;
+                    float rim_k = st->is_generic_app ? (g_dark_mode ? 0.44f : 0.65f) : 0.32f;
+                    float rim = (-dy) * rim_k;
                     rr  = rr  + (255.0f - rr)  * rim;
                     gg  = gg  + (255.0f - gg)  * rim;
                     bb2 = bb2 + (255.0f - bb2) * rim;
                 } else {
-                    float shade = dy * 0.18f;
+                    float shade_k = st->is_generic_app ? 0.24f : 0.18f;
+                    float shade = dy * shade_k;
                     rr  *= (1.0f - shade);
                     gg  *= (1.0f - shade);
                     bb2 *= (1.0f - shade);
+                }
+            }
+            /* Subtle 1px outer hairline border on metallic generic app icon for crisp glass edge */
+            if (st->is_generic_app && dist_px > -0.65f && dist_px <= 0.35f) {
+                if (g_dark_mode) {
+                    rr  = rr  + (255.0f - rr)  * 0.22f;
+                    gg  = gg  + (255.0f - gg)  * 0.22f;
+                    bb2 = bb2 + (255.0f - bb2) * 0.22f;
+                } else {
+                    rr  *= 0.84f;
+                    gg  *= 0.84f;
+                    bb2 *= 0.84f;
                 }
             }
             if (pressed) {
@@ -1806,11 +1865,52 @@ static void dock_draw_squircle_icon_locked(uint8_t *base, size_t bpr, int W, int
         }
     }
 
-    /* 3. Centered CoreUI Vector Symbol with subtle glyph drop shadow */
-    int sym_draw = (int)llroundf((float)sz * 0.52f);
+    /* 3. Centered CoreUI Vector Symbol with crisp metallic emboss / drop shadow */
+    int sym_draw = (int)llroundf((float)sz * (st->is_generic_app ? 0.58f : 0.52f));
     if (sym_draw < 18) sym_draw = 18;
     int sx = tx + (sz - sym_draw) / 2;
     int sy = ty + (sz - sym_draw) / 2;
+
+    /* For generic macOS app fallback icon, render a dimensional frosted miniature window
+     * backdrop + titlebar + subtle drafting lines aligned inside the app-window-mac glyph. */
+    if (st->is_generic_app) {
+        int wx = sx + (int)llroundf((float)sym_draw * (2.5f / 24.0f));
+        int wy = sy + (int)llroundf((float)sym_draw * (4.5f / 24.0f));
+        int ww = (int)llroundf((float)sym_draw * (19.0f / 24.0f));
+        int wh = (int)llroundf((float)sym_draw * (15.0f / 24.0f));
+        int wr = (sym_draw >= 32) ? 3 : 2;
+        int tbh = (int)llroundf((float)wh * 0.30f);
+        if (tbh < 4) tbh = 4;
+
+        /* Soft drop shadow under inner window card */
+        fill_rrect(base, bpr, W, H, wx, wy + 2, ww, wh, wr,
+                   0, 0, 0, g_dark_mode ? 88 : 34);
+        /* Frosted inner window body */
+        fill_rrect(base, bpr, W, H, wx, wy, ww, wh, wr,
+                   g_dark_mode ? 38 : 255, g_dark_mode ? 44 : 255, g_dark_mode ? 56 : 255,
+                   g_dark_mode ? 205 : 190);
+        /* Subtle miniature titlebar strip */
+        fill_rrect(base, bpr, W, H, wx, wy, ww, tbh, wr,
+                   g_dark_mode ? 78 : 214, g_dark_mode ? 88 : 222, g_dark_mode ? 106 : 236,
+                   g_dark_mode ? 215 : 205);
+        /* Titlebar bottom hairline */
+        fill_rrect(base, bpr, W, H, wx + 1, wy + tbh, ww - 2, 1, 0,
+                  g_dark_mode ? 255 : 42, g_dark_mode ? 255 : 52, g_dark_mode ? 255 : 70,
+                  g_dark_mode ? 42 : 48);
+        /* Subtle cool-blue drafting content bars inside window body */
+        int lx = wx + (int)llroundf((float)ww * 0.16f);
+        int lw1 = (int)llroundf((float)ww * 0.68f);
+        int lw2 = (int)llroundf((float)ww * 0.46f);
+        int ly1 = wy + tbh + (int)llroundf((float)(wh - tbh) * 0.30f);
+        int ly2 = wy + tbh + (int)llroundf((float)(wh - tbh) * 0.62f);
+        int lh = (sym_draw >= 36) ? 2 : 1;
+        fill_rrect(base, bpr, W, H, lx, ly1, lw1, lh, 1,
+                   g_dark_mode ? 116 : 52, g_dark_mode ? 178 : 114, g_dark_mode ? 255 : 210,
+                   g_dark_mode ? 150 : 125);
+        fill_rrect(base, bpr, W, H, lx, ly2, lw2, lh, 1,
+                   g_dark_mode ? 186 : 92, g_dark_mode ? 196 : 104, g_dark_mode ? 214 : 124,
+                   g_dark_mode ? 120 : 105);
+    }
 
     const char *sym_name = st->symbol ? st->symbol : "app.badge";
     dock_sym_entry_t *sym = dock_load_symbol_locked(sym_name, 32, st->sym_r, st->sym_g, st->sym_b, 250);
@@ -1818,9 +1918,13 @@ static void dock_draw_squircle_icon_locked(uint8_t *base, size_t bpr, int W, int
         sym = dock_load_symbol_locked("app.badge", 32, st->sym_r, st->sym_g, st->sym_b, 250);
 
     if (sym && sym->pixels) {
-        dock_sym_entry_t *shd = dock_load_symbol_locked(sym_name, 32, 0, 0, 0, 56);
+        uint8_t sh_r = (st->is_generic_app && !g_dark_mode) ? 255 : 0;
+        uint8_t sh_g = (st->is_generic_app && !g_dark_mode) ? 255 : 0;
+        uint8_t sh_b = (st->is_generic_app && !g_dark_mode) ? 255 : 0;
+        uint8_t sh_a = (st->is_generic_app && !g_dark_mode) ? 140 : 64;
+        dock_sym_entry_t *shd = dock_load_symbol_locked(sym_name, 32, sh_r, sh_g, sh_b, sh_a);
         if (!shd && strcmp(sym_name, "app.badge") != 0)
-            shd = dock_load_symbol_locked("app.badge", 32, 0, 0, 0, 56);
+            shd = dock_load_symbol_locked("app.badge", 32, sh_r, sh_g, sh_b, sh_a);
         if (shd && shd->pixels) {
             dock_blit_premul_scaled(base, bpr, W, H, shd->pixels, shd->dim, shd->dim,
                                     sx, sy + 1, sym_draw, sym_draw);
@@ -3206,7 +3310,7 @@ int main(int argc, char **argv)
         /* Poll SkyLight window list, cursor-hover sanity & AppleInterfaceStyle every ~220ms */
         if (now_ms - last_poll_ms >= 220) {
             last_poll_ms = now_ms;
-            int cur_dark = dock_read_dark_mode_pref();
+            int cur_dark = dock_resolve_dark_mode();
             int theme_changed = (cur_dark != g_dark_mode);
 
             /* Guard against stuck magnification or stale tooltip after rapid pointer sweeps */
