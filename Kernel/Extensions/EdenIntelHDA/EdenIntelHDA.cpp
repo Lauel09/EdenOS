@@ -4,35 +4,53 @@
  * (arm64 and x86_64 QEMU `-device intel-hda -device hda-duplex`).
  *
  * Subclasses IOAudioDevice + IOAudioEngine from IOAudioFamily.kext.
- * Features:
+ * Features (P8-MEDIA-1):
  *   - PCIe BAR0 MMIO mapping + bus mastering
  *   - CORB/RIRB codec command transport (with Immediate Command fallback)
- *   - Automatic AFG / DAC / ADC / Pin Complex discovery & D0 power-on
- *   - Physically contiguous BDL DMA ring buffers for playback (OSS 0) &
- *     capture (ISS 0) with interrupt-driven & LPIB-tracked progression
- *   - os_log + IOLog diagnostics
+ *   - Full GET_CONN_LIST widget graph traversal (Pin -> Mix/Sel -> DAC/ADC)
+ *     with automatic SET_CONN_SEL & intermediate amp unmuting
+ *   - Lock-clean stream start/stop (no 30ms IRQ-off spin; sleepable fStreamLock)
+ *   - 256-frame period BDL DMA rings (16/24/32-bit PCM) inside 64 KiB
+ *     ARM64-page-aligned DMA allocations for zero-copy EDEN_AUDIO_IOC_MAP_RING
+ *   - LPIB backpressure & xrun accounting
+ *   - ISR mach_absolute_time() timestamps & kqueue period wakeups
  *
  * Copyright (C) 2026 Siddharth Upadhyay.
  */
 
 #include <IOKit/IOLib.h>
+#include <IOKit/IOLocks.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOInterruptEventSource.h>
+#include <IOKit/IOTimerEventSource.h>
 #include <IOKit/pci/IOPCIDevice.h>
 #include <libkern/OSByteOrder.h>
 #include <os/log.h>
+
+extern "C" uint64_t mach_absolute_time(void);
 
 #include "IOAudioDevice.h"
 #include "IOAudioEngine.h"
 #include "EdenIntelHDA_regs.h"
 
-#define HDA_BDL_ENTRIES      16U
-#define HDA_PERIOD_BYTES     4096U
-#define HDA_RING_BYTES       (HDA_BDL_ENTRIES * HDA_PERIOD_BYTES) /* 64 KiB */
-#define HDA_CORB_ENTRIES     256U
-#define HDA_RIRB_ENTRIES     256U
-#define HDA_PLAY_STREAM_TAG  1U
-#define HDA_CAP_STREAM_TAG   2U
+#define HDA_MAX_BDL_ENTRIES   16U
+#define HDA_PERIOD_FRAMES     256U
+#define HDA_RING_ALLOC_BYTES  65536U /* 64 KiB: 4 x 16 KiB ARM64 pages */
+#define HDA_CORB_ENTRIES      256U
+#define HDA_RIRB_ENTRIES      256U
+#define HDA_PLAY_STREAM_TAG   1U
+#define HDA_CAP_STREAM_TAG    2U
+
+#define HDA_MAX_WIDGETS       64U
+#define HDA_MAX_CONNS         16U
+
+struct hda_widget_node {
+    uint8_t  nid;
+    uint8_t  wtype;
+    uint32_t wcap;
+    uint8_t  connCount;
+    uint8_t  conns[HDA_MAX_CONNS];
+};
 
 static os_log_t gHdaLog = NULL;
 
@@ -62,10 +80,16 @@ public:
     virtual IOReturn performAudioEngineStart(uint32_t dirs) override;
     virtual IOReturn performAudioEngineStop(uint32_t dirs) override;
     virtual IOReturn performFormatChange(uint32_t sampleRate, uint32_t channels, uint32_t bitsPerSample) override;
+    virtual IOReturn performFormatChangeEx(uint32_t sampleRate, uint32_t channels,
+                                           uint32_t bitsPerSample, uint32_t sampleFormat) override;
     virtual IOReturn getHardwareInfo(eden_audio_info_t *outInfo) override;
     virtual IOReturn getHardwareStatus(eden_audio_status_t *outStatus) override;
     virtual IOReturn writePlaybackPCM(const void *data, size_t bytes, size_t *bytesWritten) override;
     virtual IOReturn readCapturePCM(void *data, size_t bytes, size_t *bytesRead) override;
+    virtual IOMemoryDescriptor *getRingMemoryDescriptor(uint32_t dir,
+                                                        uint32_t *outRingBytes,
+                                                        uint32_t *outPeriodBytes) override;
+    virtual IOReturn commitRingIO(uint32_t dir, uint32_t bytes, eden_audio_commit_t *outCommit) override;
     virtual IOReturn resetEngine(void) override;
 };
 
@@ -81,7 +105,11 @@ private:
     IOMemoryMap              *fBar0Map;
     volatile uint8_t         *fMmio;
     IOInterruptEventSource   *fIrqSource;
+    IOTimerEventSource       *fPollTimer;
+    bool                      fPollingMode;
     IOSimpleLock             *fHwLock;
+    IOLock                   *fStreamLock;
+    EdenIntelHDAEngine       *fEngine;
 
     uint16_t                  fVendorId;
     uint16_t                  fDeviceId;
@@ -99,7 +127,7 @@ private:
     uint16_t                  fRirbRp;
     bool                      fUseCorb;
 
-    /* Codec topology */
+    /* Codec topology & widget graph */
     uint8_t                   fCodecAddr;
     uint32_t                  fCodecVendorId;
     uint8_t                   fAfgNid;
@@ -107,6 +135,13 @@ private:
     uint8_t                   fAdcNid;
     uint8_t                   fOutPinNid;
     uint8_t                   fInPinNid;
+    hda_widget_node           fWidgets[HDA_MAX_WIDGETS];
+    uint32_t                  fWidgetCount;
+
+    /* Dynamic period/ring geometry (256-frame periods inside 64 KiB DMA alloc) */
+    uint32_t                  fBdlEntries;
+    uint32_t                  fPeriodBytes;
+    uint32_t                  fRingBytes;
 
     /* Playback DMA ring */
     IOBufferMemoryDescriptor *fPlayRingMem;
@@ -115,9 +150,13 @@ private:
     hda_bdl_entry_t          *fPlayBdl;
     uint32_t                  fPlayWritePos;
     uint32_t                  fPlayLastLpib;
+    uint32_t                  fPlayBufferedBytes;
     uint64_t                  fPlayTotalBytes;
     uint64_t                  fPlayWrittenBytes;
     uint64_t                  fPlayIrqCount;
+    uint64_t                  fPlayLastPeriodIdx;
+    uint64_t                  fPlayTimestampMach;
+    uint32_t                  fPlayXrunCount;
     bool                      fPlayRunning;
 
     /* Capture DMA ring */
@@ -127,8 +166,12 @@ private:
     hda_bdl_entry_t          *fCapBdl;
     uint32_t                  fCapReadPos;
     uint32_t                  fCapLastLpib;
+    uint32_t                  fCapBufferedBytes;
     uint64_t                  fCapTotalBytes;
     uint64_t                  fCapIrqCount;
+    uint64_t                  fCapLastPeriodIdx;
+    uint64_t                  fCapTimestampMach;
+    uint32_t                  fCapXrunCount;
     bool                      fCapRunning;
 
     uint32_t                  fSampleRate;
@@ -143,18 +186,28 @@ private:
     inline void     wr16(uint32_t off, uint16_t v) { OSWriteLittleInt16(fMmio, off, v); OSSynchronizeIO(); }
     inline void     wr32(uint32_t off, uint32_t v) { OSWriteLittleInt32(fMmio, off, v); OSSynchronizeIO(); }
 
+    uint32_t                  frameBytes(void) const;
+    void                      recomputeGeometry(void);
+    void                      populateBdl(void);
+
     IOMemoryMap              *mapBar0(IOPCIDevice *pci);
     IOBufferMemoryDescriptor *allocDma(size_t bytes);
     bool                      resetController(void);
     bool                      setupCorbRirb(void);
     bool                      sendVerb(uint32_t verb, uint32_t *respOut);
+    uint8_t                   readConnList(uint8_t nid, uint8_t *outConns, uint8_t maxConns);
+    const hda_widget_node    *findWidget(uint8_t nid) const;
+    bool                      findWidgetPath(uint8_t startNid, uint8_t targetType, uint8_t targetNid,
+                                             uint8_t *pathOut, uint32_t maxDepth, uint32_t *lenOut);
+    void                      configureWidgetPath(const uint8_t *path, uint32_t len, bool isOutput);
     bool                      probeAndConfigCodec(void);
     bool                      allocStreams(void);
-    void                      programStream(uint8_t sdIdx, uint8_t tag,
-                                            IOBufferMemoryDescriptor *bdlMem, uint16_t fmt);
+    void                      programStreamPrepare(uint8_t sdIdx, uint8_t tag,
+                                                   IOBufferMemoryDescriptor *bdlMem, uint16_t fmt);
     void                      updateLpibLocked(void);
 
     static void interruptOccurred(OSObject *owner, IOInterruptEventSource *sender, int count);
+    static void pollTimerFired(OSObject *owner, IOTimerEventSource *sender);
     void        handleInterrupt(void);
 
 public:
@@ -165,12 +218,18 @@ public:
 
     IOReturn startStreams(uint32_t dirs);
     IOReturn stopStreams(uint32_t dirs);
-    IOReturn setFormat(uint32_t rate, uint32_t channels, uint32_t bits);
+    IOReturn setFormat(uint32_t rate, uint32_t channels, uint32_t bits, uint32_t sampleFormat);
     IOReturn fillInfo(eden_audio_info_t *out);
     IOReturn fillStatus(eden_audio_status_t *out);
     IOReturn writePlayback(const void *data, size_t bytes, size_t *written);
     IOReturn readCapture(void *data, size_t bytes, size_t *got);
+    IOMemoryDescriptor *getRingDescriptor(uint32_t dir,
+                                          uint32_t *outRingBytes, uint32_t *outPeriodBytes);
+    IOReturn commitRing(uint32_t dir, uint32_t bytes, eden_audio_commit_t *outCommit);
     IOReturn resetStreams(void);
+
+    uint32_t currentRingBytes(void) const   { return fRingBytes; }
+    uint32_t currentPeriodBytes(void) const { return fPeriodBytes; }
 };
 
 /* ========================================================================
@@ -191,8 +250,12 @@ bool EdenIntelHDAEngine::initHardware(IOService *provider)
 {
     (void)provider;
     setDescription("Intel HD Audio Duplex Engine");
-    setFormatParams(48000, 2, 16, HDA_RING_BYTES, HDA_PERIOD_BYTES,
-                    EDEN_AUDIO_CAP_PLAYBACK | EDEN_AUDIO_CAP_CAPTURE);
+    uint32_t ringBytes = fHdaDev ? fHdaDev->currentRingBytes() : (HDA_MAX_BDL_ENTRIES * HDA_PERIOD_FRAMES * 4U);
+    uint32_t perBytes  = fHdaDev ? fHdaDev->currentPeriodBytes() : (HDA_PERIOD_FRAMES * 4U);
+    setFormatParams(48000, 2, 16, ringBytes, perBytes,
+                    EDEN_AUDIO_CAP_PLAYBACK | EDEN_AUDIO_CAP_CAPTURE |
+                    EDEN_AUDIO_CAP_MMAP | EDEN_AUDIO_CAP_KQUEUE |
+                    EDEN_AUDIO_CAP_PCM24 | EDEN_AUDIO_CAP_HDA);
     return true;
 }
 
@@ -208,10 +271,30 @@ IOReturn EdenIntelHDAEngine::performAudioEngineStop(uint32_t dirs)
 
 IOReturn EdenIntelHDAEngine::performFormatChange(uint32_t sampleRate, uint32_t channels, uint32_t bitsPerSample)
 {
-    IOReturn kr = IOAudioEngine::performFormatChange(sampleRate, channels, bitsPerSample);
+    return performFormatChangeEx(sampleRate, channels, bitsPerSample, EDEN_AUDIO_FMT_PCM_INT);
+}
+
+IOReturn EdenIntelHDAEngine::performFormatChangeEx(uint32_t sampleRate, uint32_t channels,
+                                                   uint32_t bitsPerSample, uint32_t sampleFormat)
+{
+    if (sampleFormat != EDEN_AUDIO_FMT_PCM_INT)
+        return kIOReturnUnsupported;
+    if (!fHdaDev)
+        return kIOReturnNotReady;
+
+    IOReturn kr = IOAudioEngine::performFormatChangeEx(sampleRate, channels, bitsPerSample, sampleFormat);
     if (kr != kIOReturnSuccess)
         return kr;
-    return fHdaDev ? fHdaDev->setFormat(sampleRate, channels, bitsPerSample) : kIOReturnNotReady;
+
+    kr = fHdaDev->setFormat(sampleRate, channels, bitsPerSample, sampleFormat);
+    if (kr == kIOReturnSuccess) {
+        setFormatParams(sampleRate, channels, bitsPerSample,
+                        fHdaDev->currentRingBytes(), fHdaDev->currentPeriodBytes(),
+                        EDEN_AUDIO_CAP_PLAYBACK | EDEN_AUDIO_CAP_CAPTURE |
+                        EDEN_AUDIO_CAP_MMAP | EDEN_AUDIO_CAP_KQUEUE |
+                        EDEN_AUDIO_CAP_PCM24 | EDEN_AUDIO_CAP_HDA);
+    }
+    return kr;
 }
 
 IOReturn EdenIntelHDAEngine::getHardwareInfo(eden_audio_info_t *outInfo)
@@ -237,6 +320,19 @@ IOReturn EdenIntelHDAEngine::readCapturePCM(void *data, size_t bytes, size_t *by
     return fHdaDev ? fHdaDev->readCapture(data, bytes, bytesRead) : kIOReturnNotReady;
 }
 
+IOMemoryDescriptor *EdenIntelHDAEngine::getRingMemoryDescriptor(uint32_t dir,
+                                                                uint32_t *outRingBytes,
+                                                                uint32_t *outPeriodBytes)
+{
+    return fHdaDev ? fHdaDev->getRingDescriptor(dir, outRingBytes, outPeriodBytes)
+                   : NULL;
+}
+
+IOReturn EdenIntelHDAEngine::commitRingIO(uint32_t dir, uint32_t bytes, eden_audio_commit_t *outCommit)
+{
+    return fHdaDev ? fHdaDev->commitRing(dir, bytes, outCommit) : kIOReturnNotReady;
+}
+
 IOReturn EdenIntelHDAEngine::resetEngine(void)
 {
     IOAudioEngine::resetEngine();
@@ -254,59 +350,84 @@ bool EdenIntelHDADevice::init(OSDictionary *properties)
     if (!IOAudioDevice::init(properties))
         return false;
 
-    fPci              = NULL;
-    fBar0Map          = NULL;
-    fMmio             = NULL;
-    fIrqSource        = NULL;
-    fHwLock           = IOSimpleLockAlloc();
-    fVendorId         = 0;
-    fDeviceId         = 0;
-    fNumIss           = 0;
-    fNumOss           = 0;
-    fPlaySdIdx        = 0;
-    fCapSdIdx         = 0;
-    fCorbMem          = NULL;
-    fRirbMem          = NULL;
-    fCorb             = NULL;
-    fRirb             = NULL;
-    fCorbWp           = 0;
-    fRirbRp           = 0;
-    fUseCorb          = false;
-    fCodecAddr        = 0;
-    fCodecVendorId    = 0;
-    fAfgNid           = 1;
-    fDacNid           = 0;
-    fAdcNid           = 0;
-    fOutPinNid        = 0;
-    fInPinNid         = 0;
-    fPlayRingMem      = NULL;
-    fPlayBdlMem       = NULL;
-    fPlayRing         = NULL;
-    fPlayBdl          = NULL;
-    fPlayWritePos     = 0;
-    fPlayLastLpib     = 0;
-    fPlayTotalBytes   = 0;
-    fPlayWrittenBytes = 0;
-    fPlayIrqCount     = 0;
-    fPlayRunning      = false;
-    fCapRingMem       = NULL;
-    fCapBdlMem        = NULL;
-    fCapRing          = NULL;
-    fCapBdl           = NULL;
-    fCapReadPos       = 0;
-    fCapLastLpib      = 0;
-    fCapTotalBytes    = 0;
-    fCapIrqCount      = 0;
-    fCapRunning       = false;
-    fSampleRate       = 48000;
-    fChannels         = 2;
-    fBitsPerSample    = 16;
+    fPci               = NULL;
+    fBar0Map           = NULL;
+    fMmio              = NULL;
+    fIrqSource         = NULL;
+    fPollTimer         = NULL;
+    fPollingMode       = false;
+    fHwLock            = IOSimpleLockAlloc();
+    fStreamLock        = IOLockAlloc();
+    fEngine            = NULL;
+    fVendorId          = 0;
+    fDeviceId          = 0;
+    fNumIss            = 0;
+    fNumOss            = 0;
+    fPlaySdIdx         = 0;
+    fCapSdIdx          = 0;
+    fCorbMem           = NULL;
+    fRirbMem           = NULL;
+    fCorb              = NULL;
+    fRirb              = NULL;
+    fCorbWp            = 0;
+    fRirbRp            = 0;
+    fUseCorb           = false;
+    fCodecAddr         = 0;
+    fCodecVendorId     = 0;
+    fAfgNid            = 1;
+    fDacNid            = 0;
+    fAdcNid            = 0;
+    fOutPinNid         = 0;
+    fInPinNid          = 0;
+    fWidgetCount       = 0;
+    bzero(fWidgets, sizeof(fWidgets));
 
-    return (fHwLock != NULL);
+    fSampleRate        = 48000;
+    fChannels          = 2;
+    fBitsPerSample     = 16;
+    recomputeGeometry();
+
+    fPlayRingMem       = NULL;
+    fPlayBdlMem        = NULL;
+    fPlayRing          = NULL;
+    fPlayBdl           = NULL;
+    fPlayWritePos      = 0;
+    fPlayLastLpib      = 0;
+    fPlayBufferedBytes = 0;
+    fPlayTotalBytes    = 0;
+    fPlayWrittenBytes  = 0;
+    fPlayIrqCount      = 0;
+    fPlayLastPeriodIdx = 0;
+    fPlayTimestampMach = 0;
+    fPlayXrunCount     = 0;
+    fPlayRunning       = false;
+
+    fCapRingMem        = NULL;
+    fCapBdlMem         = NULL;
+    fCapRing           = NULL;
+    fCapBdl            = NULL;
+    fCapReadPos        = 0;
+    fCapLastLpib       = 0;
+    fCapBufferedBytes  = 0;
+    fCapTotalBytes     = 0;
+    fCapIrqCount       = 0;
+    fCapLastPeriodIdx  = 0;
+    fCapTimestampMach  = 0;
+    fCapXrunCount      = 0;
+    fCapRunning        = false;
+
+    return (fHwLock != NULL && fStreamLock != NULL);
 }
 
 void EdenIntelHDADevice::free(void)
 {
+    if (fPollTimer) {
+        fPollTimer->cancelTimeout();
+        if (fWorkLoop)
+            fWorkLoop->removeEventSource(fPollTimer);
+        fPollTimer->release();
+        fPollTimer = NULL;
+    }
     if (fIrqSource) {
         if (fWorkLoop)
             fWorkLoop->removeEventSource(fIrqSource);
@@ -320,8 +441,58 @@ void EdenIntelHDADevice::free(void)
     if (fCorbMem)     { fCorbMem->release();     fCorbMem     = NULL; }
     if (fRirbMem)     { fRirbMem->release();     fRirbMem     = NULL; }
     if (fBar0Map)     { fBar0Map->release();     fBar0Map     = NULL; }
+    if (fStreamLock)  { IOLockFree(fStreamLock); fStreamLock  = NULL; }
     if (fHwLock)      { IOSimpleLockFree(fHwLock); fHwLock    = NULL; }
+    fEngine = NULL;
     IOAudioDevice::free();
+}
+
+uint32_t EdenIntelHDADevice::frameBytes(void) const
+{
+    /* Intel HDA 1.0a §4.5.2: 24-bit PCM is transported in 32-bit containers */
+    uint32_t containerBytes = (fBitsPerSample <= 16U) ? 2U : 4U;
+    uint32_t ch = (fChannels > 0) ? fChannels : 2U;
+    return ch * containerBytes;
+}
+
+void EdenIntelHDADevice::recomputeGeometry(void)
+{
+    uint32_t fb = frameBytes();
+    uint32_t period = HDA_PERIOD_FRAMES * fb;
+    if (period == 0)
+        period = 1024U;
+    uint32_t entries = HDA_MAX_BDL_ENTRIES;
+    while (entries > 2U && (entries * period) > HDA_RING_ALLOC_BYTES) {
+        entries >>= 1;
+    }
+    if (entries * period > HDA_RING_ALLOC_BYTES) {
+        entries = HDA_RING_ALLOC_BYTES / period;
+        if (entries < 2U)
+            entries = 2U;
+    }
+    fBdlEntries  = entries;
+    fPeriodBytes = period;
+    fRingBytes   = entries * period;
+}
+
+void EdenIntelHDADevice::populateBdl(void)
+{
+    if (!fPlayRingMem || !fPlayBdl || !fCapRingMem || !fCapBdl)
+        return;
+
+    IOPhysicalAddress playBase = fPlayRingMem->getPhysicalAddress();
+    IOPhysicalAddress capBase  = fCapRingMem->getPhysicalAddress();
+
+    for (uint32_t i = 0; i < fBdlEntries; i++) {
+        fPlayBdl[i].addr   = OSSwapHostToLittleInt64((uint64_t)playBase + (uint64_t)i * fPeriodBytes);
+        fPlayBdl[i].length = OSSwapHostToLittleInt32(fPeriodBytes);
+        fPlayBdl[i].ioc    = OSSwapHostToLittleInt32(1U);
+
+        fCapBdl[i].addr    = OSSwapHostToLittleInt64((uint64_t)capBase + (uint64_t)i * fPeriodBytes);
+        fCapBdl[i].length  = OSSwapHostToLittleInt32(fPeriodBytes);
+        fCapBdl[i].ioc     = OSSwapHostToLittleInt32(1U);
+    }
+    OSSynchronizeIO();
 }
 
 IOMemoryMap *EdenIntelHDADevice::mapBar0(IOPCIDevice *pci)
@@ -393,11 +564,9 @@ IOBufferMemoryDescriptor *EdenIntelHDADevice::allocDma(size_t bytes)
 
 bool EdenIntelHDADevice::resetController(void)
 {
-    /* Stop any running CORB/RIRB first */
     wr8(HDA_REG_CORBCTL, 0);
     wr8(HDA_REG_RIRBCTL, 0);
 
-    /* Assert controller reset (CRST = 0) */
     wr32(HDA_REG_GCTL, rd32(HDA_REG_GCTL) & ~HDA_GCTL_CRST);
     for (int i = 0; i < 1000; i++) {
         if ((rd32(HDA_REG_GCTL) & HDA_GCTL_CRST) == 0)
@@ -405,7 +574,6 @@ bool EdenIntelHDADevice::resetController(void)
         IODelay(100);
     }
 
-    /* Deassert reset (CRST = 1) */
     wr32(HDA_REG_GCTL, HDA_GCTL_CRST);
     bool awake = false;
     for (int i = 0; i < 1000; i++) {
@@ -420,7 +588,6 @@ bool EdenIntelHDADevice::resetController(void)
         return false;
     }
 
-    /* Wait up to 20ms for codec enumeration in STATESTS */
     for (int i = 0; i < 200; i++) {
         if (rd16(HDA_REG_STATESTS) != 0)
             break;
@@ -459,12 +626,10 @@ bool EdenIntelHDADevice::setupCorbRirb(void)
     IOPhysicalAddress corbPhys = fCorbMem->getPhysicalAddress();
     IOPhysicalAddress rirbPhys = fRirbMem->getPhysicalAddress();
 
-    /* Stop CORB/RIRB */
     wr8(HDA_REG_CORBCTL, 0);
     wr8(HDA_REG_RIRBCTL, 0);
     IODelay(100);
 
-    /* Configure CORB: 256 entries (size code 0x02) */
     wr8(HDA_REG_CORBSIZE, 0x02);
     wr32(HDA_REG_CORBLBASE, (uint32_t)(corbPhys & 0xFFFFFFFFULL));
     wr32(HDA_REG_CORBUBASE, (uint32_t)(corbPhys >> 32));
@@ -481,7 +646,6 @@ bool EdenIntelHDADevice::setupCorbRirb(void)
     }
     fCorbWp = 0;
 
-    /* Configure RIRB: 256 entries (size code 0x02) */
     wr8(HDA_REG_RIRBSIZE, 0x02);
     wr32(HDA_REG_RIRBLBASE, (uint32_t)(rirbPhys & 0xFFFFFFFFULL));
     wr32(HDA_REG_RIRBUBASE, (uint32_t)(rirbPhys >> 32));
@@ -489,7 +653,6 @@ bool EdenIntelHDADevice::setupCorbRirb(void)
     wr16(HDA_REG_RINTCNT, 1);
     fRirbRp = 0;
 
-    /* Start CORB and RIRB DMA */
     wr8(HDA_REG_CORBCTL, HDA_CORBCTL_RUN);
     wr8(HDA_REG_RIRBCTL, HDA_RIRBCTL_DMAEN | HDA_RIRBCTL_INTCTL);
     IODelay(100);
@@ -521,7 +684,6 @@ bool EdenIntelHDADevice::sendVerb(uint32_t verb, uint32_t *respOut)
         }
     }
 
-    /* Fallback: Immediate Command Interface */
     for (int i = 0; i < 500; i++) {
         if ((rd16(HDA_REG_ICS) & HDA_ICS_ICB) == 0)
             break;
@@ -543,6 +705,166 @@ bool EdenIntelHDADevice::sendVerb(uint32_t verb, uint32_t *respOut)
     return false;
 }
 
+uint8_t EdenIntelHDADevice::readConnList(uint8_t nid, uint8_t *outConns, uint8_t maxConns)
+{
+    uint32_t clenResp = 0;
+    if (!sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_GET_PARAM, HDA_PARAM_CONN_LIST_LEN), &clenResp))
+        return 0;
+
+    bool longForm = (clenResp & 0x80U) != 0;
+    uint32_t len = clenResp & 0x7FU;
+    if (len == 0)
+        return 0;
+
+    uint8_t count = 0;
+    uint8_t prevNid = 0;
+    uint32_t step = longForm ? 2U : 4U;
+
+    for (uint32_t idx = 0; idx < len && count < maxConns; idx += step) {
+        uint32_t entryWord = 0;
+        if (!sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_GET_CONN_LIST, idx), &entryWord))
+            break;
+
+        for (uint32_t s = 0; s < step && (idx + s) < len && count < maxConns; s++) {
+            uint32_t raw = longForm ? ((entryWord >> (s * 16U)) & 0xFFFFU)
+                                    : ((entryWord >> (s * 8U)) & 0xFFU);
+            bool isRange = longForm ? ((raw & 0x8000U) != 0) : ((raw & 0x80U) != 0);
+            uint8_t val = (uint8_t)(longForm ? (raw & 0x7FFFU) : (raw & 0x7FU));
+            if (val == 0)
+                continue;
+
+            if (isRange && prevNid != 0 && val > prevNid) {
+                for (uint8_t r = (uint8_t)(prevNid + 1U); r <= val && count < maxConns; r++) {
+                    outConns[count++] = r;
+                }
+            } else {
+                outConns[count++] = val;
+            }
+            prevNid = val;
+        }
+    }
+    return count;
+}
+
+const hda_widget_node *EdenIntelHDADevice::findWidget(uint8_t nid) const
+{
+    for (uint32_t i = 0; i < fWidgetCount; i++) {
+        if (fWidgets[i].nid == nid)
+            return &fWidgets[i];
+    }
+    return NULL;
+}
+
+bool EdenIntelHDADevice::findWidgetPath(uint8_t startNid, uint8_t targetType, uint8_t targetNid,
+                                        uint8_t *pathOut, uint32_t maxDepth, uint32_t *lenOut)
+{
+    if (startNid == 0 || maxDepth < 2 || !pathOut || !lenOut)
+        return false;
+
+    /* Bounded BFS over fWidgets (max 64 nodes) */
+    uint8_t queue[HDA_MAX_WIDGETS];
+    uint8_t parent[HDA_MAX_WIDGETS];
+    bool visited[HDA_MAX_WIDGETS];
+    bzero(visited, sizeof(visited));
+
+    auto indexOf = [&](uint8_t nid) -> int {
+        for (uint32_t i = 0; i < fWidgetCount; i++) {
+            if (fWidgets[i].nid == nid)
+                return (int)i;
+        }
+        return -1;
+    };
+
+    int startIdx = indexOf(startNid);
+    if (startIdx < 0)
+        return false;
+
+    uint32_t qHead = 0, qTail = 0;
+    queue[qTail++] = (uint8_t)startIdx;
+    parent[startIdx] = 0xFF;
+    visited[startIdx] = true;
+
+    int foundIdx = -1;
+    while (qHead < qTail) {
+        int curIdx = queue[qHead++];
+        const hda_widget_node *cur = &fWidgets[curIdx];
+
+        if (curIdx != startIdx) {
+            bool match = (targetNid != 0) ? (cur->nid == targetNid) : (cur->wtype == targetType);
+            if (match) {
+                foundIdx = curIdx;
+                break;
+            }
+        }
+
+        for (uint8_t c = 0; c < cur->connCount; c++) {
+            int nxtIdx = indexOf(cur->conns[c]);
+            if (nxtIdx >= 0 && !visited[nxtIdx] && qTail < HDA_MAX_WIDGETS) {
+                visited[nxtIdx] = true;
+                parent[nxtIdx] = (uint8_t)curIdx;
+                queue[qTail++] = (uint8_t)nxtIdx;
+            }
+        }
+    }
+
+    if (foundIdx < 0)
+        return false;
+
+    /* Reconstruct path from startNid -> ... -> foundIdx */
+    uint8_t rev[HDA_MAX_WIDGETS];
+    uint32_t revLen = 0;
+    int walk = foundIdx;
+    while (walk != 0xFF && revLen < HDA_MAX_WIDGETS) {
+        rev[revLen++] = fWidgets[walk].nid;
+        if (walk == startIdx)
+            break;
+        walk = (parent[walk] == 0xFF) ? 0xFF : (int)parent[walk];
+    }
+
+    if (revLen > maxDepth)
+        return false;
+
+    for (uint32_t i = 0; i < revLen; i++) {
+        pathOut[i] = rev[revLen - 1U - i];
+    }
+    *lenOut = revLen;
+    return true;
+}
+
+void EdenIntelHDADevice::configureWidgetPath(const uint8_t *path, uint32_t len, bool isOutput)
+{
+    for (uint32_t i = 0; i < len; i++) {
+        uint8_t nid = path[i];
+        const hda_widget_node *w = findWidget(nid);
+        if (!w)
+            continue;
+
+        sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_POWER_STATE, 0x00), NULL);
+
+        /* Program connection select if this node has >1 inputs and a next hop */
+        if (i + 1 < len && w->connCount > 1) {
+            uint8_t nextNid = path[i + 1];
+            for (uint8_t c = 0; c < w->connCount; c++) {
+                if (w->conns[c] == nextNid) {
+                    sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_CONN_SEL, c), NULL);
+                    break;
+                }
+            }
+        }
+
+        /* Unmute intermediate MIX / SEL widgets */
+        if (w->wtype == HDA_WIDGET_AUDIO_MIX || w->wtype == HDA_WIDGET_AUDIO_SEL) {
+            if (isOutput) {
+                sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_AMP_GAIN_MUTE, 0xB07FU), NULL);
+                sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_AMP_GAIN_MUTE, 0x7000U), NULL);
+            } else {
+                sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_AMP_GAIN_MUTE, 0x707FU), NULL);
+                sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_AMP_GAIN_MUTE, 0xB000U), NULL);
+            }
+        }
+    }
+}
+
 bool EdenIntelHDADevice::probeAndConfigCodec(void)
 {
     uint16_t ssts = rd16(HDA_REG_STATESTS);
@@ -561,7 +883,6 @@ bool EdenIntelHDADevice::probeAndConfigCodec(void)
     }
     fCodecVendorId = vid;
 
-    /* Discover root function groups */
     uint32_t rootNodes = 0;
     sendVerb(hda_make_verb(fCodecAddr, 0, HDA_VERB_GET_PARAM, HDA_PARAM_SUB_NODE_COUNT), &rootNodes);
     uint8_t fgStart = (uint8_t)((rootNodes >> 16) & 0xFFU);
@@ -572,29 +893,39 @@ bool EdenIntelHDADevice::probeAndConfigCodec(void)
         uint8_t nid = (uint8_t)(fgStart + i);
         uint32_t fgt = 0;
         if (sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_GET_PARAM, HDA_PARAM_FUNC_GROUP_TYPE), &fgt)) {
-            if ((fgt & 0xFFU) == 0x01U) { /* Audio Function Group */
+            if ((fgt & 0xFFU) == 0x01U) {
                 fAfgNid = nid;
                 break;
             }
         }
     }
 
-    /* Power AFG to D0 */
     sendVerb(hda_make_verb(fCodecAddr, fAfgNid, HDA_VERB_SET_POWER_STATE, 0x00), NULL);
 
-    /* Walk AFG widgets */
     uint32_t afgNodes = 0;
     sendVerb(hda_make_verb(fCodecAddr, fAfgNid, HDA_VERB_GET_PARAM, HDA_PARAM_SUB_NODE_COUNT), &afgNodes);
     uint8_t wStart = (uint8_t)((afgNodes >> 16) & 0xFFU);
     uint8_t wCount = (uint8_t)(afgNodes & 0xFFU);
 
-    for (uint8_t i = 0; i < wCount; i++) {
+    fWidgetCount = 0;
+    for (uint8_t i = 0; i < wCount && fWidgetCount < HDA_MAX_WIDGETS; i++) {
         uint8_t nid = (uint8_t)(wStart + i);
         uint32_t wcap = 0;
         if (!sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_GET_PARAM, HDA_PARAM_AUDIO_WIDGET_CAP), &wcap))
             continue;
         uint8_t wtype = (uint8_t)((wcap >> 20) & 0x0FU);
         sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_POWER_STATE, 0x00), NULL);
+
+        hda_widget_node *wn = &fWidgets[fWidgetCount++];
+        wn->nid   = nid;
+        wn->wtype = wtype;
+        wn->wcap  = wcap;
+        /* Bit 8 of AUDIO_WIDGET_CAP indicates connection list presence */
+        if (wcap & (1U << 8)) {
+            wn->connCount = readConnList(nid, wn->conns, HDA_MAX_CONNS);
+        } else {
+            wn->connCount = 0;
+        }
 
         if (wtype == HDA_WIDGET_AUDIO_OUT && fDacNid == 0) {
             fDacNid = nid;
@@ -604,24 +935,40 @@ bool EdenIntelHDADevice::probeAndConfigCodec(void)
             uint32_t cfg = 0;
             sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_GET_CONFIG_DEFAULT, 0), &cfg);
             uint8_t defDev = (uint8_t)((cfg >> 20) & 0x0FU);
-            /* Line-out (0), Speaker (1), HP-out (2) */
             if (defDev <= 2 && fOutPinNid == 0) {
                 fOutPinNid = nid;
             } else if ((defDev == 8 || defDev == 10) && fInPinNid == 0) {
-                /* Line-in (8), Mic-in (10) */
                 fInPinNid = nid;
             }
         }
     }
 
+    /* Traverse GET_CONN_LIST graph for output path (OutPin -> ... -> DAC) */
+    uint8_t outPath[16];
+    uint32_t outPathLen = 0;
+    if (fOutPinNid != 0 && findWidgetPath(fOutPinNid, HDA_WIDGET_AUDIO_OUT, 0, outPath, 16, &outPathLen)) {
+        fDacNid = outPath[outPathLen - 1U];
+        configureWidgetPath(outPath, outPathLen, true);
+        IOLog("EdenIntelHDA: output widget graph depth=%u (Pin=%u -> DAC=%u)\n",
+              outPathLen, fOutPinNid, fDacNid);
+    }
+
+    /* Traverse GET_CONN_LIST graph for input path (ADC -> ... -> InPin) */
+    uint8_t inPath[16];
+    uint32_t inPathLen = 0;
+    if (fAdcNid != 0 && fInPinNid != 0 &&
+        findWidgetPath(fAdcNid, HDA_WIDGET_PIN_COMPLEX, fInPinNid, inPath, 16, &inPathLen)) {
+        configureWidgetPath(inPath, inPathLen, false);
+        IOLog("EdenIntelHDA: input widget graph depth=%u (ADC=%u -> Pin=%u)\n",
+              inPathLen, fAdcNid, fInPinNid);
+    }
+
     uint16_t fmt = hda_encode_format(fSampleRate, fChannels, fBitsPerSample);
 
-    /* Configure DAC + Output Pin */
     if (fDacNid != 0) {
         sendVerb(hda_make_verb(fCodecAddr, fDacNid, HDA_VERB_SET_CHANNEL_STREAMID,
                                (HDA_PLAY_STREAM_TAG << 4) | 0x0U), NULL);
         sendVerb(hda_make_verb(fCodecAddr, fDacNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
-        /* Unmute output amp, L+R, gain 0x7F */
         sendVerb(hda_make_verb(fCodecAddr, fDacNid, HDA_VERB_SET_AMP_GAIN_MUTE, 0xB07FU), NULL);
     }
     if (fOutPinNid != 0) {
@@ -631,7 +978,6 @@ bool EdenIntelHDADevice::probeAndConfigCodec(void)
         sendVerb(hda_make_verb(fCodecAddr, fOutPinNid, HDA_VERB_SET_EAPD_BTLENABLE, 0x02U), NULL);
     }
 
-    /* Configure ADC + Input Pin */
     if (fAdcNid != 0) {
         sendVerb(hda_make_verb(fCodecAddr, fAdcNid, HDA_VERB_SET_CHANNEL_STREAMID,
                                (HDA_CAP_STREAM_TAG << 4) | 0x0U), NULL);
@@ -643,18 +989,18 @@ bool EdenIntelHDADevice::probeAndConfigCodec(void)
                                HDA_PIN_IN_EN), NULL);
     }
 
-    os_log(hdaLog(), "HDA codec cad=%u vid=0x%08x AFG=%u DAC=%u OutPin=%u ADC=%u InPin=%u",
-           fCodecAddr, fCodecVendorId, fAfgNid, fDacNid, fOutPinNid, fAdcNid, fInPinNid);
-    IOLog("EdenIntelHDA: codec cad=%u vid=0x%08x AFG=%u DAC=%u OutPin=%u ADC=%u InPin=%u\n",
-          fCodecAddr, fCodecVendorId, fAfgNid, fDacNid, fOutPinNid, fAdcNid, fInPinNid);
+    os_log(hdaLog(), "HDA codec cad=%u vid=0x%08x AFG=%u widgets=%u DAC=%u OutPin=%u ADC=%u InPin=%u",
+           fCodecAddr, fCodecVendorId, fAfgNid, fWidgetCount, fDacNid, fOutPinNid, fAdcNid, fInPinNid);
+    IOLog("EdenIntelHDA: codec cad=%u vid=0x%08x AFG=%u widgets=%u DAC=%u OutPin=%u ADC=%u InPin=%u\n",
+          fCodecAddr, fCodecVendorId, fAfgNid, fWidgetCount, fDacNid, fOutPinNid, fAdcNid, fInPinNid);
     return true;
 }
 
 bool EdenIntelHDADevice::allocStreams(void)
 {
-    fPlayRingMem = allocDma(HDA_RING_BYTES);
+    fPlayRingMem = allocDma(HDA_RING_ALLOC_BYTES);
     fPlayBdlMem  = allocDma(4096);
-    fCapRingMem  = allocDma(HDA_RING_BYTES);
+    fCapRingMem  = allocDma(HDA_RING_ALLOC_BYTES);
     fCapBdlMem   = allocDma(4096);
     if (!fPlayRingMem || !fPlayBdlMem || !fCapRingMem || !fCapBdlMem)
         return false;
@@ -664,85 +1010,92 @@ bool EdenIntelHDADevice::allocStreams(void)
     fCapRing  = (uint8_t *)fCapRingMem->getBytesNoCopy();
     fCapBdl   = (hda_bdl_entry_t *)fCapBdlMem->getBytesNoCopy();
 
-    IOPhysicalAddress playBase = fPlayRingMem->getPhysicalAddress();
-    IOPhysicalAddress capBase  = fCapRingMem->getPhysicalAddress();
-
-    for (uint32_t i = 0; i < HDA_BDL_ENTRIES; i++) {
-        fPlayBdl[i].addr   = OSSwapHostToLittleInt64((uint64_t)playBase + (uint64_t)i * HDA_PERIOD_BYTES);
-        fPlayBdl[i].length = OSSwapHostToLittleInt32(HDA_PERIOD_BYTES);
-        fPlayBdl[i].ioc    = OSSwapHostToLittleInt32(1U);
-
-        fCapBdl[i].addr    = OSSwapHostToLittleInt64((uint64_t)capBase + (uint64_t)i * HDA_PERIOD_BYTES);
-        fCapBdl[i].length  = OSSwapHostToLittleInt32(HDA_PERIOD_BYTES);
-        fCapBdl[i].ioc     = OSSwapHostToLittleInt32(1U);
-    }
-    OSSynchronizeIO();
+    populateBdl();
     return true;
 }
 
-void EdenIntelHDADevice::programStream(uint8_t sdIdx, uint8_t tag,
-                                       IOBufferMemoryDescriptor *bdlMem, uint16_t fmt)
+/*
+ * Called with fStreamLock held and interrupts ENABLED (never under fHwLock).
+ * Performs stream halt, SRST toggle, and BDL/CBL/LVI/FMT setup without
+ * blocking interrupts, then returns ready for the atomic RUN bit write.
+ */
+void EdenIntelHDADevice::programStreamPrepare(uint8_t sdIdx, uint8_t tag,
+                                              IOBufferMemoryDescriptor *bdlMem, uint16_t fmt)
 {
+    (void)tag;
     uint32_t base = HDA_SD_BASE(sdIdx);
 
-    /* Halt & reset stream */
+    /* Halt stream with IRQs enabled */
     wr32(base + HDA_SD_CTL, 0);
     for (int i = 0; i < 200; i++) {
-        if ((rd32(base + HDA_SD_CTL) & HDA_SD_CTL_RUN) == 0) break;
-        IODelay(50);
+        if ((rd32(base + HDA_SD_CTL) & HDA_SD_CTL_RUN) == 0)
+            break;
+        IODelay(20);
     }
 
+    /* Stream reset pulse with IRQs enabled */
     wr32(base + HDA_SD_CTL, HDA_SD_CTL_SRST);
     for (int i = 0; i < 200; i++) {
-        if (rd32(base + HDA_SD_CTL) & HDA_SD_CTL_SRST) break;
-        IODelay(50);
+        if (rd32(base + HDA_SD_CTL) & HDA_SD_CTL_SRST)
+            break;
+        IODelay(20);
     }
     wr32(base + HDA_SD_CTL, 0);
     for (int i = 0; i < 200; i++) {
-        if ((rd32(base + HDA_SD_CTL) & HDA_SD_CTL_SRST) == 0) break;
-        IODelay(50);
+        if ((rd32(base + HDA_SD_CTL) & HDA_SD_CTL_SRST) == 0)
+            break;
+        IODelay(20);
     }
 
-    /* Clear status bits */
     wr8(base + HDA_SD_STS, HDA_SD_STS_CLEAR);
 
-    /* Program CBL, LVI, FMT, BDL */
     IOPhysicalAddress bdlPhys = bdlMem->getPhysicalAddress();
-    wr32(base + HDA_SD_CBL, HDA_RING_BYTES);
-    wr16(base + HDA_SD_LVI, (uint16_t)(HDA_BDL_ENTRIES - 1U));
+    wr32(base + HDA_SD_CBL, fRingBytes);
+    wr16(base + HDA_SD_LVI, (uint16_t)(fBdlEntries - 1U));
     wr16(base + HDA_SD_FMT, fmt);
     wr32(base + HDA_SD_BDPL, (uint32_t)(bdlPhys & 0xFFFFFFFFULL));
     wr32(base + HDA_SD_BDPU, (uint32_t)(bdlPhys >> 32));
-
-    /* Set stream tag + IOCE + RUN */
-    uint32_t ctl = ((uint32_t)tag << HDA_SD_CTL_STRM_SHIFT) |
-                   HDA_SD_CTL_IOCE | HDA_SD_CTL_FEIE | HDA_SD_CTL_DEIE | HDA_SD_CTL_RUN;
-    wr32(base + HDA_SD_CTL, ctl);
 }
 
 void EdenIntelHDADevice::updateLpibLocked(void)
 {
-    if (!fMmio)
+    if (!fMmio || fRingBytes == 0)
         return;
 
     if (fPlayRunning) {
         uint32_t lpib = rd32(HDA_SD_BASE(fPlaySdIdx) + HDA_SD_LPIB);
-        if (lpib < HDA_RING_BYTES) {
+        if (lpib < fRingBytes) {
             uint32_t delta = (lpib >= fPlayLastLpib)
                 ? (lpib - fPlayLastLpib)
-                : ((HDA_RING_BYTES - fPlayLastLpib) + lpib);
+                : ((fRingBytes - fPlayLastLpib) + lpib);
             fPlayTotalBytes += delta;
             fPlayLastLpib = lpib;
+            if (delta > 0) {
+                if (delta > fPlayBufferedBytes) {
+                    fPlayXrunCount++;
+                    fPlayBufferedBytes = 0;
+                } else {
+                    fPlayBufferedBytes -= delta;
+                }
+            }
         }
     }
     if (fCapRunning && fNumIss > 0) {
         uint32_t lpib = rd32(HDA_SD_BASE(fCapSdIdx) + HDA_SD_LPIB);
-        if (lpib < HDA_RING_BYTES) {
+        if (lpib < fRingBytes) {
             uint32_t delta = (lpib >= fCapLastLpib)
                 ? (lpib - fCapLastLpib)
-                : ((HDA_RING_BYTES - fCapLastLpib) + lpib);
+                : ((fRingBytes - fCapLastLpib) + lpib);
             fCapTotalBytes += delta;
             fCapLastLpib = lpib;
+            if (delta > 0) {
+                fCapBufferedBytes += delta;
+                if (fCapBufferedBytes > fRingBytes) {
+                    fCapXrunCount++;
+                    fCapBufferedBytes = fRingBytes;
+                    fCapReadPos = lpib;
+                }
+            }
         }
     }
 }
@@ -755,30 +1108,56 @@ void EdenIntelHDADevice::interruptOccurred(OSObject *owner, IOInterruptEventSour
         self->handleInterrupt();
 }
 
+void EdenIntelHDADevice::pollTimerFired(OSObject *owner, IOTimerEventSource *sender)
+{
+    EdenIntelHDADevice *self = OSDynamicCast(EdenIntelHDADevice, owner);
+    if (!self)
+        return;
+    self->handleInterrupt();
+    if (self->fPlayRunning || self->fCapRunning) {
+        sender->setTimeoutMS(5);
+    }
+}
+
 void EdenIntelHDADevice::handleInterrupt(void)
 {
     if (!fMmio)
         return;
 
+    uint64_t now = mach_absolute_time();
+    uint32_t wokenDirs = 0;
+
     IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
     uint32_t intsts = rd32(HDA_REG_INTSTS);
 
-    if (intsts & (1U << fPlaySdIdx)) {
+    if ((intsts & (1U << fPlaySdIdx)) || (fPollingMode && fPlayRunning)) {
         uint32_t base = HDA_SD_BASE(fPlaySdIdx);
         uint8_t sts = rd8(base + HDA_SD_STS);
         if (sts & HDA_SD_STS_CLEAR) {
             wr8(base + HDA_SD_STS, sts & HDA_SD_STS_CLEAR);
-            if (sts & HDA_SD_STS_BCIS)
+            if (sts & HDA_SD_STS_BCIS) {
                 fPlayIrqCount++;
+                fPlayTimestampMach = now;
+                wokenDirs |= EDEN_AUDIO_DIR_PLAYBACK;
+            }
+            if (sts & (HDA_SD_STS_FIFOE | HDA_SD_STS_DESE)) {
+                fPlayXrunCount++;
+            }
         }
     }
-    if (fNumIss > 0 && (intsts & (1U << fCapSdIdx))) {
+    if (fNumIss > 0 && ((intsts & (1U << fCapSdIdx)) || (fPollingMode && fCapRunning))) {
         uint32_t base = HDA_SD_BASE(fCapSdIdx);
         uint8_t sts = rd8(base + HDA_SD_STS);
         if (sts & HDA_SD_STS_CLEAR) {
             wr8(base + HDA_SD_STS, sts & HDA_SD_STS_CLEAR);
-            if (sts & HDA_SD_STS_BCIS)
+            if (sts & HDA_SD_STS_BCIS) {
                 fCapIrqCount++;
+                fCapTimestampMach = now;
+                wokenDirs |= EDEN_AUDIO_DIR_CAPTURE;
+            }
+            if (sts & (HDA_SD_STS_FIFOE | HDA_SD_STS_DESE)) {
+                fCapXrunCount++;
+            }
         }
     }
     if (intsts & (1U << 30)) {
@@ -788,7 +1167,37 @@ void EdenIntelHDADevice::handleInterrupt(void)
     }
 
     updateLpibLocked();
+
+    if (fPollingMode && fPeriodBytes > 0) {
+        if (fPlayRunning) {
+            uint64_t pIdx = fPlayTotalBytes / fPeriodBytes;
+            if (pIdx > fPlayLastPeriodIdx) {
+                fPlayLastPeriodIdx = pIdx;
+                if (!(wokenDirs & EDEN_AUDIO_DIR_PLAYBACK)) {
+                    fPlayIrqCount++;
+                    fPlayTimestampMach = now;
+                    wokenDirs |= EDEN_AUDIO_DIR_PLAYBACK;
+                }
+            }
+        }
+        if (fCapRunning) {
+            uint64_t cIdx = fCapTotalBytes / fPeriodBytes;
+            if (cIdx > fCapLastPeriodIdx) {
+                fCapLastPeriodIdx = cIdx;
+                if (!(wokenDirs & EDEN_AUDIO_DIR_CAPTURE)) {
+                    fCapIrqCount++;
+                    fCapTimestampMach = now;
+                    wokenDirs |= EDEN_AUDIO_DIR_CAPTURE;
+                }
+            }
+        }
+    }
+
     IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
+
+    if (wokenDirs != 0 && fEngine != NULL) {
+        fEngine->notifyPeriodWakeup(wokenDirs, now);
+    }
 }
 
 bool EdenIntelHDADevice::initHardware(IOService *provider)
@@ -831,15 +1240,33 @@ bool EdenIntelHDADevice::initHardware(IOService *provider)
         return false;
     }
 
-    fIrqSource = IOInterruptEventSource::interruptEventSource(
-        this, &EdenIntelHDADevice::interruptOccurred, fPci, 0);
-    if (fIrqSource && fWorkLoop) {
-        if (fWorkLoop->addEventSource(fIrqSource) == kIOReturnSuccess) {
-            fIrqSource->enable();
+    int irqType = 0;
+    bool irqWired = false;
+    if (fPci->getInterruptType(0, &irqType) == kIOReturnSuccess) {
+        fIrqSource = IOInterruptEventSource::interruptEventSource(
+            this, &EdenIntelHDADevice::interruptOccurred, fPci, 0);
+        if (fIrqSource && fWorkLoop) {
+            if (fWorkLoop->addEventSource(fIrqSource) == kIOReturnSuccess) {
+                fIrqSource->enable();
+                irqWired = true;
+            } else {
+                fIrqSource->release();
+                fIrqSource = NULL;
+            }
+        }
+    }
+    if (!irqWired && fWorkLoop) {
+        fPollTimer = IOTimerEventSource::timerEventSource(
+            this, &EdenIntelHDADevice::pollTimerFired);
+        if (fPollTimer && fWorkLoop->addEventSource(fPollTimer) == kIOReturnSuccess) {
+            fPollingMode = true;
+            IOLog("EdenIntelHDA: no PCI IRQ route; using 5ms IOTimerEventSource polling\n");
+        } else if (fPollTimer) {
+            fPollTimer->release();
+            fPollTimer = NULL;
         }
     }
 
-    /* Enable Global + Controller + Playback/Capture stream interrupts */
     uint32_t intMask = HDA_INTCTL_GIE | HDA_INTCTL_CIE | (1U << fPlaySdIdx);
     if (fNumIss > 0)
         intMask |= (1U << fCapSdIdx);
@@ -851,28 +1278,33 @@ bool EdenIntelHDADevice::initHardware(IOService *provider)
         return false;
     }
 
+    fEngine = engine;
     IOReturn kr = activateAudioEngine(engine);
     engine->release();
     if (kr != kIOReturnSuccess) {
+        fEngine = NULL;
         IOLog("EdenIntelHDA: activateAudioEngine failed (0x%x)\n", kr);
         return false;
     }
 
-    os_log(hdaLog(), "EdenIntelHDA ready: pci=%04x:%04x codec=0x%08x playSD=%u capSD=%u",
-           fVendorId, fDeviceId, fCodecVendorId, fPlaySdIdx, fCapSdIdx);
-    IOLog("EdenIntelHDA: ready pci=%04x:%04x codec=0x%08x playSD=%u capSD=%u ring=%uB\n",
-          fVendorId, fDeviceId, fCodecVendorId, fPlaySdIdx, fCapSdIdx, HDA_RING_BYTES);
+    os_log(hdaLog(), "EdenIntelHDA ready: pci=%04x:%04x codec=0x%08x playSD=%u capSD=%u period=%uB ring=%uB",
+           fVendorId, fDeviceId, fCodecVendorId, fPlaySdIdx, fCapSdIdx, fPeriodBytes, fRingBytes);
+    IOLog("EdenIntelHDA: ready pci=%04x:%04x codec=0x%08x playSD=%u capSD=%u period=%uB ring=%uB\n",
+          fVendorId, fDeviceId, fCodecVendorId, fPlaySdIdx, fCapSdIdx, fPeriodBytes, fRingBytes);
     return true;
 }
 
 void EdenIntelHDADevice::stop(IOService *provider)
 {
+    fEngine = NULL;
     stopStreams(EDEN_AUDIO_DIR_PLAYBACK | EDEN_AUDIO_DIR_CAPTURE);
     if (fMmio) {
         wr32(HDA_REG_INTCTL, 0);
         wr8(HDA_REG_CORBCTL, 0);
         wr8(HDA_REG_RIRBCTL, 0);
     }
+    if (fPollTimer)
+        fPollTimer->cancelTimeout();
     if (fIrqSource)
         fIrqSource->disable();
     IOAudioDevice::stop(provider);
@@ -880,35 +1312,68 @@ void EdenIntelHDADevice::stop(IOService *provider)
 
 IOReturn EdenIntelHDADevice::startStreams(uint32_t dirs)
 {
+    IOLockLock(fStreamLock);
+
     uint16_t fmt = hda_encode_format(fSampleRate, fChannels, fBitsPerSample);
 
     if ((dirs & EDEN_AUDIO_DIR_PLAYBACK) && !fPlayRunning) {
         if (fDacNid != 0)
             sendVerb(hda_make_verb(fCodecAddr, fDacNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
+
+        /* Prepare stream with IRQs ENABLED (no 30ms IRQ-off spin) */
+        populateBdl();
+        programStreamPrepare(fPlaySdIdx, HDA_PLAY_STREAM_TAG, fPlayBdlMem, fmt);
+
+        uint32_t base = HDA_SD_BASE(fPlaySdIdx);
+        uint32_t ctl  = ((uint32_t)HDA_PLAY_STREAM_TAG << HDA_SD_CTL_STRM_SHIFT) |
+                        HDA_SD_CTL_IOCE | HDA_SD_CTL_FEIE | HDA_SD_CTL_DEIE | HDA_SD_CTL_RUN;
+
         IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
         fPlayLastLpib = 0;
-        programStream(fPlaySdIdx, HDA_PLAY_STREAM_TAG, fPlayBdlMem, fmt);
+        fPlayLastPeriodIdx = (fPeriodBytes > 0) ? (fPlayTotalBytes / fPeriodBytes) : 0;
+        wr32(base + HDA_SD_CTL, ctl);
         fPlayRunning = true;
         IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
-        os_log(hdaLog(), "EdenIntelHDA: playback DMA started (SD%u fmt=0x%04x)", fPlaySdIdx, fmt);
+
+        os_log(hdaLog(), "EdenIntelHDA: playback DMA started (SD%u fmt=0x%04x period=%uB)",
+               fPlaySdIdx, fmt, fPeriodBytes);
     }
 
     if ((dirs & EDEN_AUDIO_DIR_CAPTURE) && fNumIss > 0 && !fCapRunning) {
         if (fAdcNid != 0)
             sendVerb(hda_make_verb(fCodecAddr, fAdcNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
+
+        populateBdl();
+        programStreamPrepare(fCapSdIdx, HDA_CAP_STREAM_TAG, fCapBdlMem, fmt);
+
+        uint32_t base = HDA_SD_BASE(fCapSdIdx);
+        uint32_t ctl  = ((uint32_t)HDA_CAP_STREAM_TAG << HDA_SD_CTL_STRM_SHIFT) |
+                        HDA_SD_CTL_IOCE | HDA_SD_CTL_FEIE | HDA_SD_CTL_DEIE | HDA_SD_CTL_RUN;
+
         IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
         fCapLastLpib = 0;
-        programStream(fCapSdIdx, HDA_CAP_STREAM_TAG, fCapBdlMem, fmt);
+        fCapLastPeriodIdx = (fPeriodBytes > 0) ? (fCapTotalBytes / fPeriodBytes) : 0;
+        fCapBufferedBytes = 0;
+        wr32(base + HDA_SD_CTL, ctl);
         fCapRunning = true;
         IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
-        os_log(hdaLog(), "EdenIntelHDA: capture DMA started (SD%u fmt=0x%04x)", fCapSdIdx, fmt);
+
+        os_log(hdaLog(), "EdenIntelHDA: capture DMA started (SD%u fmt=0x%04x period=%uB)",
+               fCapSdIdx, fmt, fPeriodBytes);
     }
 
+    if (fPollingMode && fPollTimer && (fPlayRunning || fCapRunning)) {
+        fPollTimer->setTimeoutMS(5);
+    }
+
+    IOLockUnlock(fStreamLock);
     return kIOReturnSuccess;
 }
 
 IOReturn EdenIntelHDADevice::stopStreams(uint32_t dirs)
 {
+    IOLockLock(fStreamLock);
+
     IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
     updateLpibLocked();
 
@@ -926,21 +1391,39 @@ IOReturn EdenIntelHDADevice::stopStreams(uint32_t dirs)
     }
 
     IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
-    os_log(hdaLog(), "EdenIntelHDA: streams stopped (dirs=0x%x playTotal=%llu irqs=%llu)",
-           dirs, (unsigned long long)fPlayTotalBytes, (unsigned long long)fPlayIrqCount);
+
+    if (fPollingMode && fPollTimer && !fPlayRunning && !fCapRunning) {
+        fPollTimer->cancelTimeout();
+    }
+
+    os_log(hdaLog(), "EdenIntelHDA: streams stopped (dirs=0x%x playTotal=%llu irqs=%llu xruns=%u)",
+           dirs, (unsigned long long)fPlayTotalBytes, (unsigned long long)fPlayIrqCount, fPlayXrunCount);
+
+    IOLockUnlock(fStreamLock);
     return kIOReturnSuccess;
 }
 
-IOReturn EdenIntelHDADevice::setFormat(uint32_t rate, uint32_t channels, uint32_t bits)
+IOReturn EdenIntelHDADevice::setFormat(uint32_t rate, uint32_t channels, uint32_t bits, uint32_t sampleFormat)
 {
+    if (sampleFormat != EDEN_AUDIO_FMT_PCM_INT)
+        return kIOReturnUnsupported;
+    if (bits != 16U && bits != 24U && bits != 32U)
+        return kIOReturnBadArgument;
+
+    IOLockLock(fStreamLock);
     fSampleRate    = rate;
     fChannels      = channels;
     fBitsPerSample = bits;
+    recomputeGeometry();
+    populateBdl();
+
     uint16_t fmt = hda_encode_format(rate, channels, bits);
     if (fDacNid != 0)
         sendVerb(hda_make_verb(fCodecAddr, fDacNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
     if (fAdcNid != 0)
         sendVerb(hda_make_verb(fCodecAddr, fAdcNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
+
+    IOLockUnlock(fStreamLock);
     return kIOReturnSuccess;
 }
 
@@ -951,6 +1434,8 @@ IOReturn EdenIntelHDADevice::fillInfo(eden_audio_info_t *out)
     out->pci_vendor_id   = fVendorId;
     out->pci_device_id   = fDeviceId;
     out->codec_vendor_id = fCodecVendorId;
+    out->buffer_bytes    = fRingBytes;
+    out->period_bytes    = fPeriodBytes;
     out->active_dirs     = (fPlayRunning ? EDEN_AUDIO_DIR_PLAYBACK : 0U) |
                            (fCapRunning  ? EDEN_AUDIO_DIR_CAPTURE  : 0U);
     return kIOReturnSuccess;
@@ -961,53 +1446,91 @@ IOReturn EdenIntelHDADevice::fillStatus(eden_audio_status_t *out)
     if (!out)
         return kIOReturnBadArgument;
 
+    uint32_t fb = frameBytes();
+    if (fb == 0) fb = 4U;
+
     IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
     updateLpibLocked();
-    out->play_lpib          = fPlayLastLpib;
-    out->play_write_pos     = fPlayWritePos;
-    out->play_total_bytes   = fPlayTotalBytes;
-    out->play_written_bytes = fPlayWrittenBytes;
-    out->play_irq_count     = fPlayIrqCount;
-    out->cap_lpib           = fCapLastLpib;
-    out->cap_read_pos       = fCapReadPos;
-    out->cap_total_bytes    = fCapTotalBytes;
-    out->cap_irq_count      = fCapIrqCount;
-    out->running_dirs       = (fPlayRunning ? EDEN_AUDIO_DIR_PLAYBACK : 0U) |
-                              (fCapRunning  ? EDEN_AUDIO_DIR_CAPTURE  : 0U);
-    out->reserved           = 0;
+    out->play_lpib           = fPlayLastLpib;
+    out->play_write_pos      = fPlayWritePos;
+    out->play_total_bytes    = fPlayTotalBytes;
+    out->play_written_bytes  = fPlayWrittenBytes;
+    out->play_irq_count      = fPlayIrqCount;
+    out->cap_lpib            = fCapLastLpib;
+    out->cap_read_pos        = fCapReadPos;
+    out->cap_total_bytes     = fCapTotalBytes;
+    out->cap_irq_count       = fCapIrqCount;
+    out->running_dirs        = (fPlayRunning ? EDEN_AUDIO_DIR_PLAYBACK : 0U) |
+                               (fCapRunning  ? EDEN_AUDIO_DIR_CAPTURE  : 0U);
+    out->sample_format       = EDEN_AUDIO_FMT_PCM_INT;
+    out->play_timestamp_mach = fPlayTimestampMach;
+    out->cap_timestamp_mach  = fCapTimestampMach;
+    out->play_frame_pos      = fPlayTotalBytes / fb;
+    out->cap_frame_pos       = fCapTotalBytes / fb;
+    out->play_xrun_count     = fPlayXrunCount;
+    out->cap_xrun_count      = fCapXrunCount;
+    out->period_seq          = fEngine ? fEngine->getPeriodSeq() : 0;
     IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
     return kIOReturnSuccess;
 }
 
 IOReturn EdenIntelHDADevice::writePlayback(const void *data, size_t bytes, size_t *written)
 {
-    if (!fPlayRing || !data)
+    if (!fPlayRing || !data || fRingBytes == 0)
         return kIOReturnBadArgument;
 
     const uint8_t *src = (const uint8_t *)data;
     size_t rem = bytes;
-    IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
+    size_t totalWritten = 0;
+    int spinBudgetMs = 50;
+
     while (rem > 0) {
-        uint32_t space = HDA_RING_BYTES - fPlayWritePos;
-        size_t chunk = (rem < (size_t)space) ? rem : (size_t)space;
-        bcopy(src, fPlayRing + fPlayWritePos, chunk);
-        fPlayWritePos = (fPlayWritePos + (uint32_t)chunk) % HDA_RING_BYTES;
-        fPlayWrittenBytes += chunk;
-        src += chunk;
-        rem -= chunk;
+        IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
+        updateLpibLocked();
+
+        /* LPIB backpressure: never overwrite unplayed DMA frames while running */
+        uint32_t freeBytes = fRingBytes;
+        if (fPlayRunning) {
+            freeBytes = (fPlayBufferedBytes < fRingBytes) ? (fRingBytes - fPlayBufferedBytes) : 0U;
+        }
+
+        if (freeBytes == 0) {
+            IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
+            if (spinBudgetMs <= 0)
+                break;
+            IOSleep(1);
+            spinBudgetMs--;
+            continue;
+        }
+
+        size_t toCopy = (rem < (size_t)freeBytes) ? rem : (size_t)freeBytes;
+        while (toCopy > 0) {
+            uint32_t contig = fRingBytes - fPlayWritePos;
+            size_t chunk = (toCopy < (size_t)contig) ? toCopy : (size_t)contig;
+            bcopy(src, fPlayRing + fPlayWritePos, chunk);
+            fPlayWritePos = (fPlayWritePos + (uint32_t)chunk) % fRingBytes;
+            fPlayWrittenBytes += chunk;
+            if (fPlayBufferedBytes + (uint32_t)chunk <= fRingBytes)
+                fPlayBufferedBytes += (uint32_t)chunk;
+            else
+                fPlayBufferedBytes = fRingBytes;
+            src += chunk;
+            rem -= chunk;
+            toCopy -= chunk;
+            totalWritten += chunk;
+        }
+        OSSynchronizeIO();
+        IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
     }
-    OSSynchronizeIO();
-    updateLpibLocked();
-    IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
 
     if (written)
-        *written = bytes;
+        *written = totalWritten;
     return kIOReturnSuccess;
 }
 
 IOReturn EdenIntelHDADevice::readCapture(void *data, size_t bytes, size_t *got)
 {
-    if (!fCapRing || !data)
+    if (!fCapRing || !data || fRingBytes == 0)
         return kIOReturnBadArgument;
 
     uint8_t *dst = (uint8_t *)data;
@@ -1015,10 +1538,14 @@ IOReturn EdenIntelHDADevice::readCapture(void *data, size_t bytes, size_t *got)
     IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
     updateLpibLocked();
     while (rem > 0) {
-        uint32_t avail = HDA_RING_BYTES - fCapReadPos;
+        uint32_t avail = fRingBytes - fCapReadPos;
         size_t chunk = (rem < (size_t)avail) ? rem : (size_t)avail;
         bcopy(fCapRing + fCapReadPos, dst, chunk);
-        fCapReadPos = (fCapReadPos + (uint32_t)chunk) % HDA_RING_BYTES;
+        fCapReadPos = (fCapReadPos + (uint32_t)chunk) % fRingBytes;
+        if (fCapBufferedBytes >= (uint32_t)chunk)
+            fCapBufferedBytes -= (uint32_t)chunk;
+        else
+            fCapBufferedBytes = 0;
         dst += chunk;
         rem -= chunk;
     }
@@ -1029,16 +1556,73 @@ IOReturn EdenIntelHDADevice::readCapture(void *data, size_t bytes, size_t *got)
     return kIOReturnSuccess;
 }
 
+IOMemoryDescriptor *EdenIntelHDADevice::getRingDescriptor(uint32_t dir,
+                                                          uint32_t *outRingBytes,
+                                                          uint32_t *outPeriodBytes)
+{
+    IOBufferMemoryDescriptor *mem = (dir == EDEN_AUDIO_DIR_CAPTURE) ? fCapRingMem : fPlayRingMem;
+    if (!mem)
+        return NULL;
+
+    if (outRingBytes)   *outRingBytes   = fRingBytes;
+    if (outPeriodBytes) *outPeriodBytes = fPeriodBytes;
+    return mem;
+}
+
+IOReturn EdenIntelHDADevice::commitRing(uint32_t dir, uint32_t bytes, eden_audio_commit_t *outCommit)
+{
+    if (fRingBytes == 0)
+        return kIOReturnNotReady;
+
+    IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
+    updateLpibLocked();
+    if (dir == EDEN_AUDIO_DIR_PLAYBACK) {
+        fPlayWritePos = (fPlayWritePos + bytes) % fRingBytes;
+        fPlayWrittenBytes += bytes;
+        if (fPlayBufferedBytes + bytes <= fRingBytes)
+            fPlayBufferedBytes += bytes;
+        else
+            fPlayBufferedBytes = fRingBytes;
+        if (outCommit) {
+            outCommit->hw_pos         = fPlayLastLpib;
+            outCommit->sw_pos         = fPlayWritePos;
+            outCommit->timestamp_mach = fPlayTimestampMach;
+            outCommit->period_seq     = fEngine ? fEngine->getPeriodSeq() : 0;
+        }
+    } else if (dir == EDEN_AUDIO_DIR_CAPTURE) {
+        fCapReadPos = (fCapReadPos + bytes) % fRingBytes;
+        if (fCapBufferedBytes >= bytes)
+            fCapBufferedBytes -= bytes;
+        else
+            fCapBufferedBytes = 0;
+        if (outCommit) {
+            outCommit->hw_pos         = fCapLastLpib;
+            outCommit->sw_pos         = fCapReadPos;
+            outCommit->timestamp_mach = fCapTimestampMach;
+            outCommit->period_seq     = fEngine ? fEngine->getPeriodSeq() : 0;
+        }
+    }
+    OSSynchronizeIO();
+    IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
+    return kIOReturnSuccess;
+}
+
 IOReturn EdenIntelHDADevice::resetStreams(void)
 {
     stopStreams(EDEN_AUDIO_DIR_PLAYBACK | EDEN_AUDIO_DIR_CAPTURE);
     IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
-    if (fPlayRing) bzero(fPlayRing, HDA_RING_BYTES);
-    if (fCapRing)  bzero(fCapRing, HDA_RING_BYTES);
-    fPlayWritePos = 0;
-    fPlayLastLpib = 0;
-    fCapReadPos   = 0;
-    fCapLastLpib  = 0;
+    if (fPlayRing) bzero(fPlayRing, HDA_RING_ALLOC_BYTES);
+    if (fCapRing)  bzero(fCapRing, HDA_RING_ALLOC_BYTES);
+    fPlayWritePos      = 0;
+    fPlayLastLpib      = 0;
+    fPlayBufferedBytes = 0;
+    fPlayXrunCount     = 0;
+    fPlayTimestampMach = 0;
+    fCapReadPos        = 0;
+    fCapLastLpib       = 0;
+    fCapBufferedBytes  = 0;
+    fCapXrunCount      = 0;
+    fCapTimestampMach  = 0;
     IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
     return kIOReturnSuccess;
 }

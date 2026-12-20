@@ -101,8 +101,11 @@ typedef struct __attribute__((packed)) hda_bdl_entry {
 
 /* ---- HDA Codec Verbs ---- */
 #define HDA_VERB_GET_PARAM              0xF00U
+#define HDA_VERB_GET_CONN_SEL           0xF01U
+#define HDA_VERB_GET_CONN_LIST          0xF02U
 #define HDA_VERB_SET_STREAM_FORMAT      0x200U
 #define HDA_VERB_SET_AMP_GAIN_MUTE      0x300U
+#define HDA_VERB_SET_CONN_SEL           0x701U
 #define HDA_VERB_SET_POWER_STATE        0x705U
 #define HDA_VERB_SET_CHANNEL_STREAMID   0x706U
 #define HDA_VERB_SET_PIN_WIDGET_CTRL    0x707U
@@ -114,6 +117,9 @@ typedef struct __attribute__((packed)) hda_bdl_entry {
 #define HDA_PARAM_SUB_NODE_COUNT        0x04U
 #define HDA_PARAM_FUNC_GROUP_TYPE       0x05U
 #define HDA_PARAM_AUDIO_WIDGET_CAP      0x09U
+#define HDA_PARAM_IN_AMP_CAP            0x0DU
+#define HDA_PARAM_CONN_LIST_LEN         0x0EU
+#define HDA_PARAM_OUT_AMP_CAP           0x12U
 
 /* Widget Types (bits 23:20 of AUDIO_WIDGET_CAP) */
 #define HDA_WIDGET_AUDIO_OUT            0x0U
@@ -146,13 +152,22 @@ static inline uint32_t hda_make_verb(uint8_t cad, uint8_t nid, uint32_t verb, ui
 static inline uint16_t hda_encode_format(uint32_t sample_rate, uint32_t channels, uint32_t bits)
 {
     uint16_t fmt = 0;
-    /* Base rate: 0 = 48kHz, 1 = 44.1kHz */
-    if (sample_rate == 44100U) {
-        fmt |= (1U << 14);
-    } else if (sample_rate == 96000U) {
-        fmt |= (1U << 11); /* mult x2 */
+    /* Base rate (bit 14): 0 = 48kHz, 1 = 44.1kHz; Mult (13:11); Div (10:8) */
+    switch (sample_rate) {
+    case 8000U:   fmt |= (5U << 8); break;                 /* 48k / 6 */
+    case 11025U:  fmt |= (1U << 14) | (3U << 8); break;    /* 44.1k / 4 */
+    case 16000U:  fmt |= (2U << 8); break;                 /* 48k / 3 */
+    case 22050U:  fmt |= (1U << 14) | (1U << 8); break;    /* 44.1k / 2 */
+    case 32000U:  fmt |= (1U << 11) | (2U << 8); break;    /* 48k * 2 / 3 */
+    case 44100U:  fmt |= (1U << 14); break;                /* 44.1k */
+    case 88200U:  fmt |= (1U << 14) | (1U << 11); break;   /* 44.1k * 2 */
+    case 96000U:  fmt |= (1U << 11); break;                /* 48k * 2 */
+    case 176400U: fmt |= (1U << 14) | (3U << 11); break;   /* 44.1k * 4 */
+    case 192000U: fmt |= (3U << 11); break;                /* 48k * 4 */
+    case 48000U:
+    default:      break;                                   /* 48k */
     }
-    /* Bits per sample: 001 = 16-bit */
+    /* Bits per sample (bits 6:4): 001=16, 011=24, 100=32 */
     if (bits == 24U)
         fmt |= (3U << 4);
     else if (bits == 32U)
