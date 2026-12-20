@@ -293,6 +293,7 @@ typedef struct Z2Shared {
     uint32_t cseed, cread, cwrite;
     int32_t ccat[2];
     int mat;
+    W8SurfaceVirtIOInfo virtio;
 } Z2Shared;
 /* Per-allocation state shared by a surface, its wrappers and its children
    (the host global use-count token behind IOSurfaceIsInUse). */
@@ -3132,3 +3133,101 @@ static id Z2Autoreleased(CFTypeRef v) {
 }
 @end
 #endif
+
+/* ---- P8-GPU-1: VirtIO-GPU zero-copy blob bridge metadata APIs ---- */
+kern_return_t IOSurfaceSetVirtIOBlobInfo(IOSurfaceRef buffer, const IOSurfaceVirtIOBlobInfo *info) {
+    if (!Z2Valid(buffer) || !info) return Z2_ERR_INVALID;
+    __IOSurface *s = (__IOSurface *)buffer;
+    W8SurfaceVirtIOInfo w;
+    w.virtio_res_id   = info->virtio_res_id;
+    w.flags           = info->flags;
+    w.blob_id         = info->blob_id;
+    w.host_shm_offset = info->host_shm_offset;
+    w.last_fence_seq  = info->last_fence_seq;
+    if (s->_kernel) {
+        io_connect_t c = Z2Conn();
+        if (!c) return KERN_FAILURE;
+        uint64_t inID = s->_kid;
+        kern_return_t kr = IOConnectCallMethod(c, kW8SelSetVirtIOInfo, &inID, 1, &w, sizeof(w), NULL, NULL, NULL, NULL);
+        if (kr != KERN_SUCCESS) return kr;
+    }
+    if (!s->_shared) s->_shared = Z2SharedNew();
+    if (s->_shared) s->_shared->virtio = w;
+    return KERN_SUCCESS;
+}
+
+kern_return_t IOSurfaceGetVirtIOBlobInfo(IOSurfaceRef buffer, IOSurfaceVirtIOBlobInfo *outInfo) {
+    if (!Z2Valid(buffer) || !outInfo) return Z2_ERR_INVALID;
+    __IOSurface *s = (__IOSurface *)buffer;
+    W8SurfaceVirtIOInfo w;
+    memset(&w, 0, sizeof(w));
+    if (s->_kernel) {
+        io_connect_t c = Z2Conn();
+        if (!c) return KERN_FAILURE;
+        uint64_t inID = s->_kid;
+        size_t osz = sizeof(w);
+        kern_return_t kr = IOConnectCallMethod(c, kW8SelGetVirtIOInfo, &inID, 1, NULL, 0, NULL, NULL, &w, &osz);
+        if (kr != KERN_SUCCESS) return kr;
+    } else if (s->_shared) {
+        w = s->_shared->virtio;
+    }
+    outInfo->virtio_res_id   = w.virtio_res_id;
+    outInfo->flags           = w.flags;
+    outInfo->blob_id         = w.blob_id;
+    outInfo->host_shm_offset = w.host_shm_offset;
+    outInfo->last_fence_seq  = w.last_fence_seq;
+    return KERN_SUCCESS;
+}
+
+uint32_t IOSurfaceGetVirtIOResourceID(IOSurfaceRef buffer) {
+    IOSurfaceVirtIOBlobInfo info;
+    memset(&info, 0, sizeof(info));
+    return (IOSurfaceGetVirtIOBlobInfo(buffer, &info) == KERN_SUCCESS) ? info.virtio_res_id : 0;
+}
+
+uint64_t IOSurfaceGetVirtIOBlobID(IOSurfaceRef buffer) {
+    IOSurfaceVirtIOBlobInfo info;
+    memset(&info, 0, sizeof(info));
+    return (IOSurfaceGetVirtIOBlobInfo(buffer, &info) == KERN_SUCCESS) ? info.blob_id : 0;
+}
+
+uint64_t IOSurfaceGetVirtIOHostShmOffset(IOSurfaceRef buffer) {
+    IOSurfaceVirtIOBlobInfo info;
+    memset(&info, 0, sizeof(info));
+    return (IOSurfaceGetVirtIOBlobInfo(buffer, &info) == KERN_SUCCESS) ? info.host_shm_offset : 0;
+}
+
+uint64_t IOSurfaceGetVirtIOFenceSeq(IOSurfaceRef buffer) {
+    IOSurfaceVirtIOBlobInfo info;
+    memset(&info, 0, sizeof(info));
+    return (IOSurfaceGetVirtIOBlobInfo(buffer, &info) == KERN_SUCCESS) ? info.last_fence_seq : 0;
+}
+
+kern_return_t IOSurfaceSetVirtIOFenceSeq(IOSurfaceRef buffer, uint64_t fenceSeq) {
+    if (!Z2Valid(buffer)) return Z2_ERR_INVALID;
+    __IOSurface *s = (__IOSurface *)buffer;
+    if (s->_kernel) {
+        io_connect_t c = Z2Conn();
+        if (!c) return KERN_FAILURE;
+        uint64_t in[2] = { s->_kid, fenceSeq };
+        uint64_t prev = 0; uint32_t oc = 1;
+        kern_return_t kr = IOConnectCallScalarMethod(c, kW8SelSetVirtIOFence, in, 2, &prev, &oc);
+        if (kr != KERN_SUCCESS) return kr;
+    }
+    if (!s->_shared) s->_shared = Z2SharedNew();
+    if (s->_shared) s->_shared->virtio.last_fence_seq = fenceSeq;
+    return KERN_SUCCESS;
+}
+
+kern_return_t IOSurfaceGetKernelStats(uint64_t *outLiveSurfaces, uint64_t *outCreated, uint64_t *outDestroyed) {
+    io_connect_t c = Z2Conn();
+    if (!c) return KERN_FAILURE;
+    uint64_t out[3] = {0, 0, 0};
+    uint32_t oc = 3;
+    kern_return_t kr = IOConnectCallScalarMethod(c, kW8SelGetStats, NULL, 0, out, &oc);
+    if (kr != KERN_SUCCESS) return kr;
+    if (outLiveSurfaces) *outLiveSurfaces = out[0];
+    if (outCreated)      *outCreated      = out[1];
+    if (outDestroyed)    *outDestroyed    = out[2];
+    return KERN_SUCCESS;
+}

@@ -1,17 +1,22 @@
 /*
- * IOVirtIOGPU.cpp - VirtIO-GPU 1.0 PCI framebuffer & accelerator driver
+ * IOVirtIOGPU.cpp - VirtIO-GPU 1.1/1.2 PCI framebuffer & 3D blob accelerator driver
  *
- * Implements VirtIO 1.1 Section 5.7 (GPU Device) over IOVirtIOTransport:
- *   - controlq (queue 0) + cursorq (queue 1)
- *   - GET_DISPLAY_INFO, GET_EDID (when VIRTIO_GPU_F_EDID offered)
- *   - RESOURCE_CREATE_2D, RESOURCE_ATTACH_BACKING, RESOURCE_DETACH_BACKING,
- *     RESOURCE_UNREF, SET_SCANOUT, TRANSFER_TO_HOST_2D, RESOURCE_FLUSH
- *   - Hardware cursor via UPDATE_CURSOR / MOVE_CURSOR on cursorq
- *   - Dynamic resolution switching (1280x800, 1920x1080, 1024x768, 800x600)
- *     updating both VirtIO scanout and PE_Video (/dev/fb ioctl + mmap)
- *   - Periodic dirty-hash refresh timer so direct /dev/fb mmap writes render
- *     to the VirtIO-GPU display automatically
- *   - VIRTIO_GPU_F_VIRGL probing + IOVirtIOGPUAccelerator / IOUserClient
+ * Implements VirtIO 1.1/1.2 Section 5.7 (GPU Device) over IOVirtIOTransport:
+ *   - controlq (queue 0) + cursorq (queue 1) with independent locks
+ *   - Feature negotiation: VIRGL, EDID, RESOURCE_UUID, RESOURCE_BLOB, CONTEXT_INIT
+ *     (gracefully tolerates 2D-only QEMU virtio-gpu-pci & amd64 TCG)
+ *   - PCI Shared Memory Region discovery (VIRTIO_PCI_CAP_SHARED_MEMORY_CFG, shmid=0)
+ *   - Interrupt-driven controlq completion & monotonic 64-bit fence tracking
+ *     (INTx / MSI-X via IOInterruptEventSource with bounded timeout fallback)
+ *   - Dynamic 2x Retina scanout backing buffer (up to 3840x2160@32, 33.18 MB)
+ *     with scatter-gather RESOURCE_ATTACH_BACKING fallback & PE_Video updates
+ *   - Compositor refresh timer suppression (disables 20 Hz dirty-hash polling
+ *     when SkyLightServer owns presentation; preserves fallback for console)
+ *   - Hardware cursor plane on cursorq (never contends on controlq)
+ *   - 3D / Venus / Blob commands: GET_CAPSET, RESOURCE_CREATE_BLOB (16 KiB aligned),
+ *     RESOURCE_MAP_BLOB / UNMAP_BLOB, CTX_ATTACH / DETACH_RESOURCE, SET_SCANOUT_BLOB,
+ *     scatter-gather SUBMIT_3D (>= 1 MiB via IOMemoryDescriptor), WAIT_FENCE
+ *   - Per-client resource & context tracking with zero-leak cleanup on clientClose
  *
  * SPDX-License-Identifier: MPL-2.0
  */
@@ -19,6 +24,8 @@
 #include "IOVirtIOGPU.h"
 #include <IOKit/IOLib.h>
 #include <IOKit/IODeviceMemory.h>
+#include <kern/clock.h>
+#include <kern/thread.h>
 #include <string.h>
 
 #define super IOFramebuffer
@@ -29,6 +36,8 @@ OSDefineMetaClassAndStructors(IOVirtIOGPUAccelUserClient, IOUserClient);
 
 namespace {
 
+static const uint32_t kCmdBufBytes = 16384; // 16 KiB control DMA scratch buffer
+
 static inline uint32_t cfgRead32(volatile uint8_t *base, uint32_t off)
 {
     volatile uint32_t *p = (volatile uint32_t *)(base + off);
@@ -37,8 +46,62 @@ static inline uint32_t cfgRead32(volatile uint8_t *base, uint32_t off)
 
 static inline uint64_t roundUpPage(uint64_t sz)
 {
-    const uint64_t pg = 16384; // ARM64 page granularity (safe multiple of 4096 too)
+    const uint64_t pg = 16384; // ARM64 16 KiB granularity (also 4 KiB-aligned on amd64)
     return (sz + pg - 1) & ~(pg - 1);
+}
+
+static uint32_t countMemSegments(IOMemoryDescriptor *mem, uint64_t totalLen)
+{
+    uint32_t count = 0;
+    uint64_t off = 0;
+    uint64_t prevEnd = 0;
+    while (off < totalLen) {
+        IOByteCount segLen = 0;
+        IOPhysicalAddress phys = mem->getPhysicalSegment((IOByteCount)off, &segLen);
+        if (phys == 0 || segLen == 0)
+            return 0;
+        uint64_t take = (uint64_t)segLen;
+        if (take > totalLen - off)
+            take = totalLen - off;
+        if (count == 0 || (uint64_t)phys != prevEnd) {
+            count++;
+        }
+        prevEnd = (uint64_t)phys + take;
+        off += take;
+    }
+    return count;
+}
+
+static uint32_t fillMemEntries(IOMemoryDescriptor *mem, uint64_t totalLen,
+                               struct virtio_gpu_mem_entry *entries, uint32_t maxEntries)
+{
+    uint32_t count = 0;
+    uint64_t off = 0;
+    while (off < totalLen) {
+        IOByteCount segLen = 0;
+        IOPhysicalAddress phys = mem->getPhysicalSegment((IOByteCount)off, &segLen);
+        if (phys == 0 || segLen == 0)
+            return 0;
+        uint64_t take = (uint64_t)segLen;
+        if (take > totalLen - off)
+            take = totalLen - off;
+
+        // Coalesce physically contiguous segments (keep each entry <= 1 GiB)
+        if (count > 0 &&
+            entries[count - 1].addr + entries[count - 1].length == (uint64_t)phys &&
+            (uint64_t)entries[count - 1].length + take <= 0x40000000ULL) {
+            entries[count - 1].length += (uint32_t)take;
+        } else {
+            if (count >= maxEntries)
+                return 0;
+            entries[count].addr    = (uint64_t)phys;
+            entries[count].length  = (uint32_t)take;
+            entries[count].padding = 0;
+            count++;
+        }
+        off += take;
+    }
+    return count;
 }
 
 } // namespace
@@ -67,43 +130,66 @@ IOVirtIOGPU::probe(IOService *provider, SInt32 *score)
 bool
 IOVirtIOGPU::start(IOService *provider)
 {
-    fPCIDevice        = OSDynamicCast(IOPCIDevice, provider);
-    fControlQReady    = false;
-    fCursorQReady     = false;
-    fCmdLock          = NULL;
-    fCmdMem           = NULL;
-    fCmdBuf           = NULL;
-    fCmdPhys          = 0;
-    fCursorCmdMem     = NULL;
-    fCursorCmdBuf     = NULL;
-    fCursorCmdPhys    = 0;
-    fBackingMem       = NULL;
-    fBackingPtr       = NULL;
-    fBackingPhys      = 0;
-    fBackingSize      = 0;
-    fCursorPixelsMem  = NULL;
-    fCursorPixelsPtr  = NULL;
-    fCursorPixelsPhys = 0;
-    fCursorResId      = 0;
-    fScanoutResId     = 0;
-    fNextResourceId   = 1;
-    fWidth            = 1280;
-    fHeight           = 800;
-    fPitch            = 1280 * 4;
-    fCurrentModeId    = 1;
-    fModeCount        = 0;
-    fHasVirgl         = false;
-    fHasContextInit   = false;
-    fHasEdid          = false;
-    fNextCtxId        = 1;
-    fNumScanouts      = 1;
-    fNumCapsets       = 0;
-    fEdidLen          = 0;
-    fRefreshLoop      = NULL;
-    fRefreshTimer     = NULL;
-    fLastFrameHash    = 0;
-    fStopping         = false;
-    fAccelerator      = NULL;
+    fPCIDevice          = OSDynamicCast(IOPCIDevice, provider);
+    fControlQReady      = false;
+    fCursorQReady       = false;
+    fCmdLock            = NULL;
+    fCursorLock         = NULL;
+    fFenceLock          = NULL;
+    fCmdMem             = NULL;
+    fCmdBuf             = NULL;
+    fCmdPhys            = 0;
+    fCursorCmdMem       = NULL;
+    fCursorCmdBuf       = NULL;
+    fCursorCmdPhys      = 0;
+    fBackingMem         = NULL;
+    fBackingPtr         = NULL;
+    fBackingPhys        = 0;
+    fBackingSize        = 0;
+    fBackingContiguous  = false;
+    bzero(fRetiredBackings, sizeof(fRetiredBackings));
+    fRetiredBackingCount = 0;
+    fCursorPixelsMem    = NULL;
+    fCursorPixelsPtr    = NULL;
+    fCursorPixelsPhys   = 0;
+    fCursorResId        = 0;
+    fScanoutResId       = 0;
+    fNextResourceId     = 1;
+    fWidth              = 1280;
+    fHeight             = 800;
+    fPitch              = 1280 * 4;
+    fCurrentModeId      = 1;
+    fModeCount          = 0;
+    fOfferedFeatures    = 0;
+    fNegotiatedFeatures = 0;
+    fHasVirgl           = false;
+    fHasContextInit     = false;
+    fHasEdid            = false;
+    fHasResourceUuid    = false;
+    fHasResourceBlob    = false;
+    fHasShm             = false;
+    fShmPhys            = 0;
+    fShmSize            = 0;
+    fNextCtxId          = 1;
+    fNumScanouts        = 1;
+    fNumCapsets         = 0;
+    fEdidLen            = 0;
+    fIntWorkLoop        = NULL;
+    fIntSource          = NULL;
+    fUseInterrupts      = false;
+    fUseMsix            = false;
+    fControlQDone       = false;
+    fNextFenceId        = 1;
+    fCompletedFenceId   = 0;
+    fResources          = NULL;
+    fContexts           = NULL;
+    fActiveResources    = 0;
+    fRefreshLoop        = NULL;
+    fRefreshTimer       = NULL;
+    fLastFrameHash      = 0;
+    fRefreshSuppressed  = false;
+    fStopping           = false;
+    fAccelerator        = NULL;
 
     if (!fPCIDevice) {
         IOLog("IOVirtIOGPU: provider is not IOPCIDevice\n");
@@ -126,20 +212,37 @@ IOVirtIOGPU::start(IOService *provider)
         return false;
     }
 
-    // Negotiate VirtIO-GPU features: probe VIRGL (bit 0), EDID (bit 1), CONTEXT_INIT (bit 4)
-    uint32_t offered = fTransport.deviceFeaturesLow();
-    uint32_t wanted  = offered & (VIRTIO_GPU_F_VIRGL | VIRTIO_GPU_F_EDID | VIRTIO_GPU_F_CONTEXT_INIT);
-    if (!fTransport.negotiateFeatures(wanted)) {
-        IOLog("IOVirtIOGPU: feature negotiation failed (offered=0x%x)\n", offered);
+    // Negotiate VirtIO-GPU features cleanly (graceful fallback on 2D-only QEMU / TCG)
+    const uint32_t kSupportedMask = VIRTIO_GPU_F_VIRGL |
+                                    VIRTIO_GPU_F_EDID |
+                                    VIRTIO_GPU_F_RESOURCE_UUID |
+                                    VIRTIO_GPU_F_RESOURCE_BLOB |
+                                    VIRTIO_GPU_F_CONTEXT_INIT;
+    fOfferedFeatures    = fTransport.deviceFeaturesLow();
+    fNegotiatedFeatures = fOfferedFeatures & kSupportedMask;
+    if (!fTransport.negotiateFeatures(fNegotiatedFeatures)) {
+        IOLog("IOVirtIOGPU: feature negotiation failed (offered=0x%x wanted=0x%x)\n",
+              fOfferedFeatures, fNegotiatedFeatures);
         fTransport.detach();
         fPCIDevice->close(this);
         fPCIDevice->release();
         fPCIDevice = NULL;
         return false;
     }
-    fHasVirgl       = (wanted & VIRTIO_GPU_F_VIRGL) != 0;
-    fHasEdid        = (wanted & VIRTIO_GPU_F_EDID)  != 0;
-    fHasContextInit = (wanted & VIRTIO_GPU_F_CONTEXT_INIT) != 0;
+    fHasVirgl        = (fNegotiatedFeatures & VIRTIO_GPU_F_VIRGL) != 0;
+    fHasEdid         = (fNegotiatedFeatures & VIRTIO_GPU_F_EDID) != 0;
+    fHasResourceUuid = (fNegotiatedFeatures & VIRTIO_GPU_F_RESOURCE_UUID) != 0;
+    fHasResourceBlob = (fNegotiatedFeatures & VIRTIO_GPU_F_RESOURCE_BLOB) != 0;
+    fHasContextInit  = (fNegotiatedFeatures & VIRTIO_GPU_F_CONTEXT_INIT) != 0;
+
+    // Discover optional VirtIO PCI Shared Memory Region (shmid=0, hostmem BAR)
+    fHasShm = fTransport.sharedMemoryRegion(VIRTIO_GPU_SHM_ID_HOST_VISIBLE,
+                                            &fShmPhys, &fShmSize);
+    if (!fHasShm || fShmSize == 0) {
+        fHasShm  = false;
+        fShmPhys = 0;
+        fShmSize = 0;
+    }
 
     volatile uint8_t *cfg = fTransport.deviceConfig();
     if (cfg) {
@@ -150,7 +253,7 @@ IOVirtIOGPU::start(IOService *provider)
     }
 
     // Initialize controlq (0) and cursorq (1)
-    if (!fTransport.initQueue(&fControlQ, 0, 64)) {
+    if (!fTransport.initQueue(&fControlQ, 0, 256)) {
         IOLog("IOVirtIOGPU: failed to init controlq\n");
         goto fail;
     }
@@ -162,15 +265,26 @@ IOVirtIOGPU::start(IOService *provider)
     }
     fCursorQReady = true;
 
-    fTransport.setDriverOk();
-
-    fCmdLock = IOLockAlloc();
-    if (!fCmdLock)
+    fCmdLock    = IOLockAlloc();
+    fCursorLock = IOLockAlloc();
+    fFenceLock  = IOLockAlloc();
+    if (!fCmdLock || !fCursorLock || !fFenceLock)
         goto fail;
 
-    // Allocate DMA command/response buffers (4KB each, physically contiguous)
+    fResources = new VirtIOGPUResourceEntry[kMaxTrackedResources];
+    fContexts  = new VirtIOGPUCtxEntry[kMaxTrackedContexts];
+    if (!fResources || !fContexts)
+        goto fail;
+    bzero(fResources, sizeof(VirtIOGPUResourceEntry) * kMaxTrackedResources);
+    bzero(fContexts, sizeof(VirtIOGPUCtxEntry) * kMaxTrackedContexts);
+
+    // Wire interrupt-driven completions (INTx preferred, MSI-X fallback, poll fallback)
+    setupInterrupt();
+    fTransport.setDriverOk();
+
+    // Allocate DMA command/response buffers (16 KiB controlq, 4 KiB cursorq)
     fCmdMem = IOBufferMemoryDescriptor::withOptions(
-        kIODirectionInOut | kIOMemoryPhysicallyContiguous, 4096, 4096);
+        kIODirectionInOut | kIOMemoryPhysicallyContiguous, kCmdBufBytes, 4096);
     if (!fCmdMem || fCmdMem->prepare() != kIOReturnSuccess) {
         IOLog("IOVirtIOGPU: failed to alloc control cmd DMA buffer\n");
         goto fail;
@@ -187,29 +301,19 @@ IOVirtIOGPU::start(IOService *provider)
     fCursorCmdBuf  = fCursorCmdMem->getBytesNoCopy();
     fCursorCmdPhys = (uint64_t)fCursorCmdMem->getPhysicalAddress();
 
-    // Pre-allocate physically contiguous backing store for up to 1920x1080x4 (~8.3 MB)
-    fBackingSize = roundUpPage((uint64_t)kMaxWidth * kMaxHeight * 4ULL);
-    fBackingMem = IOBufferMemoryDescriptor::withOptions(
-        kIODirectionInOut | kIOMemoryPhysicallyContiguous,
-        (vm_size_t)fBackingSize, 16384);
-    if (!fBackingMem || fBackingMem->prepare() != kIOReturnSuccess) {
-        IOLog("IOVirtIOGPU: failed to alloc %llu-byte contiguous backing store\n",
-              (unsigned long long)fBackingSize);
-        goto fail;
-    }
-    {
-        IOByteCount segLen = 0;
-        fBackingPhys = (uint64_t)fBackingMem->getPhysicalSegment(0, &segLen);
-        if (fBackingPhys == 0 || segLen < fBackingSize) {
-            IOLog("IOVirtIOGPU: backing store not contiguous (phys=0x%llx seg=%llu need=%llu)\n",
-                  (unsigned long long)fBackingPhys,
-                  (unsigned long long)segLen,
+    // Allocate initial scanout backing buffer (2560x1600x4 = 16.38 MB for zero-realloc 2x Retina,
+    // falling back to 1920x1080x4 if low-RAM; dynamically grows up to 3840x2160x4 on demand)
+    fBackingSize = roundUpPage((uint64_t)kDefaultAllocWidth * kDefaultAllocHeight * 4ULL);
+    if (!allocateBackingBuffer(fBackingSize, &fBackingMem, &fBackingPtr,
+                               &fBackingPhys, &fBackingContiguous)) {
+        fBackingSize = roundUpPage(1920ULL * 1080ULL * 4ULL);
+        if (!allocateBackingBuffer(fBackingSize, &fBackingMem, &fBackingPtr,
+                                   &fBackingPhys, &fBackingContiguous)) {
+            IOLog("IOVirtIOGPU: failed to alloc initial %llu-byte backing store\n",
                   (unsigned long long)fBackingSize);
             goto fail;
         }
     }
-    fBackingPtr = fBackingMem->getBytesNoCopy();
-    bzero(fBackingPtr, (size_t)fBackingSize);
 
     // Query display info & optional EDID, then configure initial 2D scanout
     IOLockLock(fCmdLock);
@@ -220,10 +324,28 @@ IOVirtIOGPU::start(IOService *provider)
         } else {
             IOLog("IOVirtIOGPU: GET_DISPLAY_INFO fallback to %ux%u\n", dispW, dispH);
         }
-        if (dispW == 0 || dispH == 0 ||
-            (uint64_t)dispW * dispH * 4ULL > fBackingSize) {
+        if (dispW < 320 || dispH < 200 || dispW > kMaxWidth || dispH > kMaxHeight) {
             dispW = 1280;
             dispH = 800;
+        }
+        uint64_t needed = roundUpPage((uint64_t)dispW * (uint64_t)dispH * 4ULL);
+        if (needed > fBackingSize) {
+            IOBufferMemoryDescriptor *newMem = NULL;
+            void *newPtr = NULL;
+            uint64_t newPhys = 0;
+            bool newContig = false;
+            if (allocateBackingBuffer(needed, &newMem, &newPtr, &newPhys, &newContig)) {
+                fBackingMem->complete();
+                fBackingMem->release();
+                fBackingMem        = newMem;
+                fBackingPtr        = newPtr;
+                fBackingPhys       = newPhys;
+                fBackingSize       = needed;
+                fBackingContiguous = newContig;
+            } else {
+                dispW = 1280;
+                dispH = 800;
+            }
         }
 
         if (fHasEdid) {
@@ -257,11 +379,19 @@ IOVirtIOGPU::start(IOService *provider)
     }
 
     setProperty("IOUserClientClass", "IOVirtIOGPUUserClient");
+    setProperty("VirtIOGPUFeatures", (uint64_t)fNegotiatedFeatures, 32);
+    setProperty("VirtIOGPUOfferedFeatures", (uint64_t)fOfferedFeatures, 32);
     setProperty("VirtIOGPUVirgl", fHasVirgl);
     setProperty("VirtIOGPUEdid", fHasEdid);
+    setProperty("VirtIOGPUResourceBlob", fHasResourceBlob);
+    setProperty("VirtIOGPUContextInit", fHasContextInit);
+    setProperty("VirtIOGPUShmSize", fShmSize, 64);
+    setProperty("VirtIOGPUShmPhys", fShmPhys, 64);
+    setProperty("VirtIOGPUInterrupts", fUseInterrupts);
     setProperty("VirtIOGPUWidth", (uint64_t)fWidth, 32);
     setProperty("VirtIOGPUHeight", (uint64_t)fHeight, 32);
     setProperty("VirtIOGPUStride", (uint64_t)fPitch, 32);
+    setProperty("VirtIOGPUBackingSize", fBackingSize, 64);
     setProperty("VirtIOGPUScanouts", (uint64_t)fNumScanouts, 32);
     setProperty("VirtIOGPUCapsets", (uint64_t)fNumCapsets, 32);
     setProperty("VirtIOGPUModeCount", (uint64_t)fModeCount, 32);
@@ -276,7 +406,7 @@ IOVirtIOGPU::start(IOService *provider)
     setupForCurrentConfig();
     registerService();
 
-    // Attach and register IOAccelerator child service (Virgl 3D / Metal discovery)
+    // Attach and register IOAccelerator child service (Virgl/Venus 3D / Metal discovery)
     fAccelerator = new IOVirtIOGPUAccelerator;
     if (fAccelerator && fAccelerator->initWithGPU(this)) {
         if (fAccelerator->attach(this)) {
@@ -302,10 +432,16 @@ IOVirtIOGPU::start(IOService *provider)
         }
     }
 
-    IOLog("IOVirtIOGPU: started %ux%u@32 stride=%u phys=0x%llx virgl=%d edid=%d scanouts=%u capsets=%u\n",
+    IOLog("IOVirtIOGPU: started %ux%u@32 stride=%u phys=0x%llx features=0x%x(offered=0x%x) "
+          "virgl=%d blob=%d ctx_init=%d edid=%d shm=%lluMB irq=%d(%s) scanouts=%u capsets=%u\n",
           fWidth, fHeight, fPitch,
           (unsigned long long)fBackingPhys,
-          fHasVirgl ? 1 : 0, fHasEdid ? 1 : 0, fNumScanouts, fNumCapsets);
+          fNegotiatedFeatures, fOfferedFeatures,
+          fHasVirgl ? 1 : 0, fHasResourceBlob ? 1 : 0,
+          fHasContextInit ? 1 : 0, fHasEdid ? 1 : 0,
+          (unsigned long long)(fShmSize >> 20),
+          fUseInterrupts ? 1 : 0, fUseMsix ? "msix" : "intx",
+          fNumScanouts, fNumCapsets);
     return true;
 
 fail:
@@ -337,6 +473,18 @@ IOVirtIOGPU::stop(IOService *provider)
         fAccelerator = NULL;
     }
 
+    // Clean up any remaining tracked resources
+    if (fCmdLock && fResources) {
+        IOLockLock(fCmdLock);
+        for (uint32_t i = 0; i < kMaxTrackedResources; i++) {
+            if (fResources[i].inUse)
+                destroyResourceEntryLocked(&fResources[i]);
+        }
+        IOLockUnlock(fCmdLock);
+    }
+
+    teardownInterrupt();
+
     if (fControlQReady) {
         fTransport.freeQueue(&fControlQ);
         fControlQReady = false;
@@ -360,11 +508,34 @@ IOVirtIOGPU::stop(IOService *provider)
 void
 IOVirtIOGPU::free()
 {
+    if (fResources) {
+        for (uint32_t i = 0; i < kMaxTrackedResources; i++) {
+            if (fResources[i].backingMem) {
+                fResources[i].backingMem->complete();
+                fResources[i].backingMem->release();
+                fResources[i].backingMem = NULL;
+            }
+        }
+        delete[] fResources;
+        fResources = NULL;
+    }
+    if (fContexts) {
+        delete[] fContexts;
+        fContexts = NULL;
+    }
     if (fCursorPixelsMem) {
         fCursorPixelsMem->complete();
         fCursorPixelsMem->release();
         fCursorPixelsMem = NULL;
     }
+    for (uint32_t i = 0; i < fRetiredBackingCount && i < kMaxRetiredBackings; i++) {
+        if (fRetiredBackings[i]) {
+            fRetiredBackings[i]->complete();
+            fRetiredBackings[i]->release();
+            fRetiredBackings[i] = NULL;
+        }
+    }
+    fRetiredBackingCount = 0;
     if (fBackingMem) {
         fBackingMem->complete();
         fBackingMem->release();
@@ -380,6 +551,14 @@ IOVirtIOGPU::free()
         fCmdMem->release();
         fCmdMem = NULL;
     }
+    if (fFenceLock) {
+        IOLockFree(fFenceLock);
+        fFenceLock = NULL;
+    }
+    if (fCursorLock) {
+        IOLockFree(fCursorLock);
+        fCursorLock = NULL;
+    }
     if (fCmdLock) {
         IOLockFree(fCmdLock);
         fCmdLock = NULL;
@@ -388,22 +567,242 @@ IOVirtIOGPU::free()
 }
 
 // ============================================================================
-// VirtIO-GPU 1.0 protocol helpers (caller holds fCmdLock)
+// Interrupt setup & fence wakeups
 // ============================================================================
 
 bool
-IOVirtIOGPU::sendControlCmdLocked(const void *req, uint32_t reqLen,
-                                  void *resp, uint32_t respLen)
+IOVirtIOGPU::setupInterrupt()
 {
-    if (!fControlQReady || !fCmdBuf || reqLen + respLen > 4096)
+    if (!fPCIDevice)
+        return false;
+
+    int chosenIdx = -1;
+    bool chosenMsix = false;
+    for (int idx = 0; idx < 8; idx++) {
+        int type = 0;
+        if (fPCIDevice->getInterruptType(idx, &type) != kIOReturnSuccess)
+            continue;
+        if (!(type & kIOInterruptTypePCIMessaged)) {
+            chosenIdx = idx;
+            chosenMsix = false;
+            break;
+        }
+        if (chosenIdx < 0) {
+            chosenIdx = idx;
+            chosenMsix = true;
+        }
+    }
+    if (chosenIdx < 0) {
+        fTransport.setInterruptsEnabled(&fControlQ, false);
+        return false;
+    }
+
+    if (chosenMsix) {
+        if (!fTransport.setMsixVectors(&fControlQ, 0, IOVirtIOTransport::kNoVector)) {
+            fTransport.setInterruptsEnabled(&fControlQ, false);
+            return false;
+        }
+    }
+
+    fIntWorkLoop = IOWorkLoop::workLoop();
+    if (!fIntWorkLoop)
+        return false;
+
+    fIntSource = IOInterruptEventSource::interruptEventSource(
+        this,
+        OSMemberFunctionCast(IOInterruptEventSource::Action,
+                             this, &IOVirtIOGPU::handleInterrupt),
+        fPCIDevice, chosenIdx);
+    if (!fIntSource) {
+        fIntWorkLoop->release();
+        fIntWorkLoop = NULL;
+        return false;
+    }
+
+    if (fIntWorkLoop->addEventSource(fIntSource) != kIOReturnSuccess) {
+        fIntSource->release();
+        fIntSource = NULL;
+        fIntWorkLoop->release();
+        fIntWorkLoop = NULL;
+        return false;
+    }
+
+    fUseMsix       = chosenMsix;
+    fUseInterrupts = true;
+    fTransport.setInterruptsEnabled(&fControlQ, true);
+    fIntSource->enable();
+    return true;
+}
+
+void
+IOVirtIOGPU::teardownInterrupt()
+{
+    fUseInterrupts = false;
+    if (fControlQReady)
+        fTransport.setInterruptsEnabled(&fControlQ, false);
+    if (fIntSource) {
+        fIntSource->disable();
+        if (fIntWorkLoop)
+            fIntWorkLoop->removeEventSource(fIntSource);
+        fIntSource->release();
+        fIntSource = NULL;
+    }
+    if (fIntWorkLoop) {
+        fIntWorkLoop->release();
+        fIntWorkLoop = NULL;
+    }
+    if (fFenceLock) {
+        IOLockLock(fFenceLock);
+        fControlQDone = true;
+        IOLockWakeup(fFenceLock, (void *)&fControlQDone, false);
+        IOLockWakeup(fFenceLock, (void *)&fCompletedFenceId, false);
+        IOLockUnlock(fFenceLock);
+    }
+}
+
+void
+IOVirtIOGPU::interruptHandler(OSObject *owner, IOInterruptEventSource *src, int count)
+{
+    (void)src;
+    (void)count;
+    IOVirtIOGPU *self = OSDynamicCast(IOVirtIOGPU, owner);
+    if (self)
+        self->handleInterrupt();
+}
+
+void
+IOVirtIOGPU::handleInterrupt()
+{
+    if (!fUseMsix) {
+        uint8_t isr = fTransport.readIsr();
+        if (isr == 0)
+            return;
+    }
+    if (fControlQReady && fTransport.hasCompleted(&fControlQ) && fFenceLock) {
+        IOLockLock(fFenceLock);
+        fControlQDone = true;
+        IOLockWakeup(fFenceLock, (void *)&fControlQDone, false);
+        IOLockUnlock(fFenceLock);
+    }
+}
+
+uint64_t
+IOVirtIOGPU::completedFenceId() const
+{
+    if (!fFenceLock)
+        return fCompletedFenceId;
+    IOLockLock(fFenceLock);
+    uint64_t v = fCompletedFenceId;
+    IOLockUnlock(fFenceLock);
+    return v;
+}
+
+uint32_t
+IOVirtIOGPU::activeResourceCount() const
+{
+    if (!fCmdLock)
+        return fActiveResources;
+    IOLockLock(fCmdLock);
+    uint32_t v = fActiveResources;
+    IOLockUnlock(fCmdLock);
+    return v;
+}
+
+// ============================================================================
+// VirtIO-GPU 1.1/1.2 protocol helpers (caller holds fCmdLock unless noted)
+// ============================================================================
+
+bool
+IOVirtIOGPU::waitControlQCompletionLocked(uint32_t timeoutMs)
+{
+    if (!fControlQReady)
+        return false;
+
+    if (!fUseInterrupts || !fFenceLock)
+        return fTransport.pollForCompletion(&fControlQ, timeoutMs);
+
+    uint64_t deadline = 0;
+    clock_interval_to_deadline(timeoutMs, kMillisecondScale, &deadline);
+
+    while (true) {
+        if (fTransport.hasCompleted(&fControlQ)) {
+            uint16_t usedId = 0;
+            uint32_t usedLen = 0;
+            fTransport.popUsed(&fControlQ, &usedId, &usedLen);
+            return true;
+        }
+        if (fStopping || mach_absolute_time() >= deadline)
+            break;
+
+        IOLockLock(fFenceLock);
+        if (!fTransport.hasCompleted(&fControlQ)) {
+            fControlQDone = false;
+            uint64_t slice = 0;
+            clock_interval_to_deadline(20, kMillisecondScale, &slice);
+            if (slice > deadline)
+                slice = deadline;
+            IOLockSleepDeadline(fFenceLock, (void *)&fControlQDone, slice, THREAD_UNINT);
+        }
+        IOLockUnlock(fFenceLock);
+    }
+
+    if (fTransport.hasCompleted(&fControlQ)) {
+        uint16_t usedId = 0;
+        uint32_t usedLen = 0;
+        fTransport.popUsed(&fControlQ, &usedId, &usedLen);
+        return true;
+    }
+    return false;
+}
+
+bool
+IOVirtIOGPU::submitControlChainLocked(const VirtIOChainEntry *chain, unsigned count,
+                                      uint64_t fenceId, uint32_t timeoutMs)
+{
+    if (!fControlQReady || !chain || count == 0 || count > fControlQ.queueSize)
+        return false;
+
+    fTransport.addDescChain(&fControlQ, chain, count);
+    fTransport.notify(&fControlQ);
+
+    if (!waitControlQCompletionLocked(timeoutMs)) {
+        IOLog("IOVirtIOGPU: controlq timeout (count=%u fence=%llu)\n",
+              count, (unsigned long long)fenceId);
+        return false;
+    }
+
+    if (fenceId != 0 && fFenceLock) {
+        IOLockLock(fFenceLock);
+        if (fenceId > fCompletedFenceId)
+            fCompletedFenceId = fenceId;
+        IOLockWakeup(fFenceLock, (void *)&fCompletedFenceId, false);
+        IOLockUnlock(fFenceLock);
+    }
+    return true;
+}
+
+bool
+IOVirtIOGPU::sendControlCmdLocked(const void *req, uint32_t reqLen,
+                                  void *resp, uint32_t respLen,
+                                  uint64_t *outFenceId)
+{
+    if (!fControlQReady || !fCmdBuf || reqLen < sizeof(struct virtio_gpu_ctrl_hdr))
         return false;
 
     uint32_t respOff = (reqLen + 63u) & ~63u;
-    if (respOff + respLen > 4096)
+    if (respOff + respLen > kCmdBufBytes)
         return false;
 
     memcpy(fCmdBuf, req, reqLen);
     bzero((uint8_t *)fCmdBuf + respOff, respLen);
+
+    uint64_t fenceId = 0;
+    struct virtio_gpu_ctrl_hdr *hdr = (struct virtio_gpu_ctrl_hdr *)fCmdBuf;
+    if (outFenceId || (hdr->flags & VIRTIO_GPU_FLAG_FENCE)) {
+        fenceId = fNextFenceId++;
+        hdr->flags   |= VIRTIO_GPU_FLAG_FENCE;
+        hdr->fence_id = fenceId;
+    }
 
     VirtIOChainEntry chain[2];
     chain[0].addr     = fCmdPhys;
@@ -416,17 +815,15 @@ IOVirtIOGPU::sendControlCmdLocked(const void *req, uint32_t reqLen,
     chain[1].write    = true;
     chain[1].indirect = false;
 
-    fTransport.addDescChain(&fControlQ, chain, 2);
-    fTransport.notify(&fControlQ);
-
-    if (!fTransport.pollForCompletion(&fControlQ, 2000)) {
-        IOLog("IOVirtIOGPU: controlq timeout (cmd=0x%x)\n",
-              ((const struct virtio_gpu_ctrl_hdr *)req)->type);
+    if (!submitControlChainLocked(chain, 2, fenceId, 2000)) {
+        IOLog("IOVirtIOGPU: controlq cmd failed (cmd=0x%x)\n", hdr->type);
         return false;
     }
 
     if (resp && respLen > 0)
         memcpy(resp, (uint8_t *)fCmdBuf + respOff, respLen);
+    if (outFenceId)
+        *outFenceId = fenceId;
     return true;
 }
 
@@ -525,6 +922,7 @@ IOVirtIOGPU::cmdResourceUnrefLocked(uint32_t resId)
     struct virtio_gpu_ctrl_hdr resp;
     bzero(&req, sizeof(req));
     req.hdr.type    = VIRTIO_GPU_CMD_RESOURCE_UNREF;
+    req.hdr.flags   = VIRTIO_GPU_FLAG_FENCE;
     req.resource_id = resId;
 
     if (!sendControlCmdLocked(&req, sizeof(req), &resp, sizeof(resp)))
@@ -547,6 +945,108 @@ IOVirtIOGPU::cmdResourceAttachBackingLocked(uint32_t resId, uint64_t physAddr, u
     if (!sendControlCmdLocked(&req, sizeof(req), &resp, sizeof(resp)))
         return false;
     return resp.type == VIRTIO_GPU_RESP_OK_NODATA;
+}
+
+bool
+IOVirtIOGPU::cmdResourceAttachBackingMemLocked(uint32_t resId, IOMemoryDescriptor *mem, uint64_t len)
+{
+    if (!mem || len == 0)
+        return false;
+
+    uint32_t segCount = countMemSegments(mem, len);
+    if (segCount == 0)
+        return false;
+
+    if (segCount == 1) {
+        IOByteCount segLen = 0;
+        IOPhysicalAddress phys = mem->getPhysicalSegment(0, &segLen);
+        if (phys == 0 || (uint64_t)segLen < len)
+            return false;
+        return cmdResourceAttachBackingLocked(resId, (uint64_t)phys, (uint32_t)len);
+    }
+
+    uint32_t entriesBytes = segCount * (uint32_t)sizeof(struct virtio_gpu_mem_entry);
+    uint32_t reqLen = (uint32_t)sizeof(struct virtio_gpu_resource_attach_backing_hdr) + entriesBytes;
+
+    // Fast path: fits in pre-allocated 16 KiB fCmdBuf
+    uint32_t respOff = (reqLen + 63u) & ~63u;
+    if (respOff + sizeof(struct virtio_gpu_ctrl_hdr) <= kCmdBufBytes) {
+        struct virtio_gpu_resource_attach_backing_hdr *hdr =
+            (struct virtio_gpu_resource_attach_backing_hdr *)fCmdBuf;
+        bzero(hdr, sizeof(*hdr));
+        hdr->hdr.type    = VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING;
+        hdr->resource_id = resId;
+        struct virtio_gpu_mem_entry *entries =
+            (struct virtio_gpu_mem_entry *)((uint8_t *)fCmdBuf + sizeof(*hdr));
+        uint32_t filled = fillMemEntries(mem, len, entries, segCount);
+        if (filled == 0)
+            return false;
+        hdr->nr_entries = filled;
+        uint32_t actualReqLen = (uint32_t)sizeof(*hdr) + filled * (uint32_t)sizeof(*entries);
+        bzero((uint8_t *)fCmdBuf + respOff, sizeof(struct virtio_gpu_ctrl_hdr));
+
+        VirtIOChainEntry chain[2];
+        chain[0].addr     = fCmdPhys;
+        chain[0].len      = actualReqLen;
+        chain[0].write    = false;
+        chain[0].indirect = false;
+        chain[1].addr     = fCmdPhys + respOff;
+        chain[1].len      = sizeof(struct virtio_gpu_ctrl_hdr);
+        chain[1].write    = true;
+        chain[1].indirect = false;
+
+        if (!submitControlChainLocked(chain, 2, 0, 2000))
+            return false;
+        struct virtio_gpu_ctrl_hdr *resp = (struct virtio_gpu_ctrl_hdr *)((uint8_t *)fCmdBuf + respOff);
+        return resp->type == VIRTIO_GPU_RESP_OK_NODATA;
+    }
+
+    // Large scatter-gather list: allocate temporary contiguous DMA buffer for mem entries
+    uint64_t tmpBytes = roundUpPage((uint64_t)entriesBytes);
+    IOBufferMemoryDescriptor *tmpMem = IOBufferMemoryDescriptor::withOptions(
+        kIODirectionOut | kIOMemoryPhysicallyContiguous, (vm_size_t)tmpBytes, 4096);
+    if (!tmpMem || tmpMem->prepare() != kIOReturnSuccess) {
+        if (tmpMem) tmpMem->release();
+        return false;
+    }
+
+    struct virtio_gpu_mem_entry *entries = (struct virtio_gpu_mem_entry *)tmpMem->getBytesNoCopy();
+    uint32_t filled = fillMemEntries(mem, len, entries, segCount);
+    if (filled == 0) {
+        tmpMem->complete();
+        tmpMem->release();
+        return false;
+    }
+
+    struct virtio_gpu_resource_attach_backing_hdr *hdr =
+        (struct virtio_gpu_resource_attach_backing_hdr *)fCmdBuf;
+    bzero(hdr, sizeof(*hdr));
+    hdr->hdr.type    = VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING;
+    hdr->resource_id = resId;
+    hdr->nr_entries  = filled;
+    bzero((uint8_t *)fCmdBuf + 64, sizeof(struct virtio_gpu_ctrl_hdr));
+
+    VirtIOChainEntry chain[3];
+    chain[0].addr     = fCmdPhys;
+    chain[0].len      = sizeof(*hdr);
+    chain[0].write    = false;
+    chain[0].indirect = false;
+    chain[1].addr     = (uint64_t)tmpMem->getPhysicalAddress();
+    chain[1].len      = filled * (uint32_t)sizeof(struct virtio_gpu_mem_entry);
+    chain[1].write    = false;
+    chain[1].indirect = false;
+    chain[2].addr     = fCmdPhys + 64;
+    chain[2].len      = sizeof(struct virtio_gpu_ctrl_hdr);
+    chain[2].write    = true;
+    chain[2].indirect = false;
+
+    bool ok = submitControlChainLocked(chain, 3, 0, 2000);
+    struct virtio_gpu_ctrl_hdr *resp = (struct virtio_gpu_ctrl_hdr *)((uint8_t *)fCmdBuf + 64);
+    bool respOk = ok && (resp->type == VIRTIO_GPU_RESP_OK_NODATA);
+
+    tmpMem->complete();
+    tmpMem->release();
+    return respOk;
 }
 
 bool
@@ -610,6 +1110,7 @@ IOVirtIOGPU::cmdResourceFlushLocked(uint32_t resId, uint32_t x, uint32_t y,
     struct virtio_gpu_ctrl_hdr resp;
     bzero(&req, sizeof(req));
     req.hdr.type    = VIRTIO_GPU_CMD_RESOURCE_FLUSH;
+    req.hdr.flags   = VIRTIO_GPU_FLAG_FENCE;
     req.r.x         = x;
     req.r.y         = y;
     req.r.width     = w;
@@ -622,17 +1123,80 @@ IOVirtIOGPU::cmdResourceFlushLocked(uint32_t resId, uint32_t x, uint32_t y,
 }
 
 bool
+IOVirtIOGPU::allocateBackingBuffer(uint64_t sizeBytes,
+                                   IOBufferMemoryDescriptor **outMem,
+                                   void **outPtr, uint64_t *outPhys,
+                                   bool *outContiguous)
+{
+    uint64_t aligned = roundUpPage(sizeBytes);
+    IOBufferMemoryDescriptor *mem = IOBufferMemoryDescriptor::withOptions(
+        kIODirectionInOut | kIOMemoryPhysicallyContiguous,
+        (vm_size_t)aligned, 16384);
+    bool contig = false;
+    uint64_t phys = 0;
+
+    if (mem && mem->prepare() == kIOReturnSuccess) {
+        IOByteCount segLen = 0;
+        phys = (uint64_t)mem->getPhysicalSegment(0, &segLen);
+        if (phys != 0 && (uint64_t)segLen >= aligned) {
+            contig = true;
+        } else {
+            mem->complete();
+            mem->release();
+            mem = NULL;
+        }
+    } else if (mem) {
+        mem->release();
+        mem = NULL;
+    }
+
+    if (!mem) {
+        // Fallback to non-contiguous kernel-user-shared buffer (attached via SG mem_entries)
+        mem = IOBufferMemoryDescriptor::inTaskWithOptions(
+            kernel_task, kIOMemoryKernelUserShared | kIODirectionOutIn,
+            (vm_size_t)aligned);
+        if (!mem || mem->prepare() != kIOReturnSuccess) {
+            if (mem) mem->release();
+            return false;
+        }
+        IOByteCount segLen = 0;
+        phys = (uint64_t)mem->getPhysicalSegment(0, &segLen);
+        contig = (phys != 0 && (uint64_t)segLen >= aligned);
+    }
+
+    void *ptr = mem->getBytesNoCopy();
+    if (!ptr) {
+        mem->complete();
+        mem->release();
+        return false;
+    }
+    bzero(ptr, (size_t)aligned);
+
+    *outMem        = mem;
+    *outPtr        = ptr;
+    *outPhys       = phys;
+    *outContiguous = contig;
+    return true;
+}
+
+bool
 IOVirtIOGPU::setupScanoutLocked(uint32_t w, uint32_t h)
 {
     uint64_t bytes = (uint64_t)w * (uint64_t)h * 4ULL;
-    if (w < 320 || h < 200 || bytes > fBackingSize)
+    if (w < 320 || h < 200 || w > kMaxWidth || h > kMaxHeight || bytes > fBackingSize || !fBackingMem)
         return false;
 
     uint32_t newId = fNextResourceId++;
     if (!cmdResourceCreate2DLocked(newId, VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM, w, h))
         return false;
 
-    if (!cmdResourceAttachBackingLocked(newId, fBackingPhys, (uint32_t)bytes)) {
+    bool attached = false;
+    if (fBackingContiguous && fBackingPhys != 0) {
+        attached = cmdResourceAttachBackingLocked(newId, fBackingPhys, (uint32_t)bytes);
+    } else {
+        attached = cmdResourceAttachBackingMemLocked(newId, fBackingMem, bytes);
+    }
+    if (!attached) {
         cmdResourceUnrefLocked(newId);
         return false;
     }
@@ -703,7 +1267,7 @@ void
 IOVirtIOGPU::publishConsoleGeometry(uint32_t w, uint32_t h)
 {
     IOPlatformExpert *pe = getPlatform();
-    if (!pe)
+    if (!pe || fBackingPhys == 0)
         return;
 
     PE_Video consoleInfo;
@@ -717,7 +1281,7 @@ IOVirtIOGPU::publishConsoleGeometry(uint32_t w, uint32_t h)
     consoleInfo.v_offset   = 0;
     consoleInfo.v_length   = 0;
     consoleInfo.v_rotate   = 0;
-    consoleInfo.v_scale    = kPEScaleFactor1x;
+    consoleInfo.v_scale    = (w >= 2560 && h >= 1600) ? kPEScaleFactor2x : kPEScaleFactor1x;
 
     pe->setConsoleInfo(&consoleInfo, kPEAcquireScreen);
     pe->setConsoleInfo(&consoleInfo, kPEGraphicsMode);
@@ -730,6 +1294,8 @@ IOVirtIOGPU::populateModeTable(uint32_t nativeW, uint32_t nativeH)
     static const VirtIOGPUMode kStandardModes[] = {
         { 1280,  800 },
         { 1920, 1080 },
+        { 2560, 1600 },
+        { 3840, 2160 },
         { 1024,  768 },
         {  800,  600 },
     };
@@ -790,7 +1356,7 @@ IOVirtIOGPU::refreshTimerFired(OSObject *owner, IOTimerEventSource *sender)
 void
 IOVirtIOGPU::onRefreshTick()
 {
-    if (fStopping)
+    if (fStopping || fRefreshSuppressed)
         return;
 
     uint64_t h = computeFrameHash();
@@ -799,26 +1365,147 @@ IOVirtIOGPU::onRefreshTick()
         flushRect(0, 0, fWidth, fHeight);
     }
 
-    if (fRefreshTimer && !fStopping)
+    if (fRefreshTimer && !fStopping && !fRefreshSuppressed)
         fRefreshTimer->setTimeoutMS(kFlushPeriodMs);
 }
 
 // ============================================================================
-// Public driver operations (mode switch, flush, cursor)
+// Resource tracking helpers (caller holds fCmdLock)
+// ============================================================================
+
+VirtIOGPUResourceEntry *
+IOVirtIOGPU::findResourceLocked(uint32_t resId)
+{
+    if (!fResources || resId == 0)
+        return NULL;
+    for (uint32_t i = 0; i < kMaxTrackedResources; i++) {
+        if (fResources[i].inUse && fResources[i].resId == resId)
+            return &fResources[i];
+    }
+    return NULL;
+}
+
+VirtIOGPUResourceEntry *
+IOVirtIOGPU::allocResourceSlotLocked()
+{
+    if (!fResources)
+        return NULL;
+    for (uint32_t i = 0; i < kMaxTrackedResources; i++) {
+        if (!fResources[i].inUse)
+            return &fResources[i];
+    }
+    return NULL;
+}
+
+void
+IOVirtIOGPU::destroyResourceEntryLocked(VirtIOGPUResourceEntry *entry)
+{
+    if (!entry || !entry->inUse)
+        return;
+
+    if (entry->mapped && fHasResourceBlob && fHasShm) {
+        struct virtio_gpu_resource_unmap_blob req;
+        struct virtio_gpu_ctrl_hdr resp;
+        bzero(&req, sizeof(req));
+        req.hdr.type    = VIRTIO_GPU_CMD_RESOURCE_UNMAP_BLOB;
+        req.hdr.flags   = VIRTIO_GPU_FLAG_FENCE;
+        req.resource_id = entry->resId;
+        sendControlCmdLocked(&req, sizeof(req), &resp, sizeof(resp));
+        entry->mapped = false;
+    }
+
+    if (entry->attachedCtxId != 0 && fHasVirgl) {
+        struct virtio_gpu_ctx_resource req;
+        struct virtio_gpu_ctrl_hdr resp;
+        bzero(&req, sizeof(req));
+        req.hdr.type    = VIRTIO_GPU_CMD_CTX_DETACH_RESOURCE;
+        req.hdr.ctx_id  = entry->attachedCtxId;
+        req.resource_id = entry->resId;
+        sendControlCmdLocked(&req, sizeof(req), &resp, sizeof(resp));
+        entry->attachedCtxId = 0;
+    }
+
+    cmdResourceUnrefLocked(entry->resId);
+
+    if (entry->backingMem) {
+        entry->backingMem->complete();
+        entry->backingMem->release();
+        entry->backingMem = NULL;
+    }
+
+    bzero(entry, sizeof(*entry));
+    if (fActiveResources > 0)
+        fActiveResources--;
+}
+
+// ============================================================================
+// Public driver operations (mode switch, flush, cursor, 3D/blob/fence)
 // ============================================================================
 
 IOReturn
 IOVirtIOGPU::switchResolution(uint32_t width, uint32_t height)
 {
-    if (!fCmdLock || width < 320 || height < 200 ||
-        (uint64_t)width * (uint64_t)height * 4ULL > fBackingSize)
+    if (!fCmdLock || width < 320 || height < 200 || width > kMaxWidth || height > kMaxHeight)
         return kIOReturnBadArgument;
 
+    uint64_t needed = roundUpPage((uint64_t)width * (uint64_t)height * 4ULL);
+    IOBufferMemoryDescriptor *oldMemToRelease = NULL;
+
     IOLockLock(fCmdLock);
-    bool ok = setupScanoutLocked(width, height);
+    if (needed > fBackingSize) {
+        IOBufferMemoryDescriptor *newMem = NULL;
+        void *newPtr = NULL;
+        uint64_t newPhys = 0;
+        bool newContig = false;
+        if (!allocateBackingBuffer(needed, &newMem, &newPtr, &newPhys, &newContig)) {
+            IOLockUnlock(fCmdLock);
+            IOLog("IOVirtIOGPU: dynamic backing alloc failed for %ux%u (%llu bytes)\n",
+                  width, height, (unsigned long long)needed);
+            return kIOReturnNoMemory;
+        }
+
+        // Preserve old backing until setupScanoutLocked succeeds
+        IOBufferMemoryDescriptor *savedMem = fBackingMem;
+        void     *savedPtr    = fBackingPtr;
+        uint64_t  savedPhys   = fBackingPhys;
+        uint64_t  savedSize   = fBackingSize;
+        bool      savedContig = fBackingContiguous;
+
+        fBackingMem        = newMem;
+        fBackingPtr        = newPtr;
+        fBackingPhys       = newPhys;
+        fBackingSize       = needed;
+        fBackingContiguous = newContig;
+
+        if (!setupScanoutLocked(width, height)) {
+            fBackingMem        = savedMem;
+            fBackingPtr        = savedPtr;
+            fBackingPhys       = savedPhys;
+            fBackingSize       = savedSize;
+            fBackingContiguous = savedContig;
+            IOLockUnlock(fCmdLock);
+            newMem->complete();
+            newMem->release();
+            return kIOReturnIOError;
+        }
+        oldMemToRelease = savedMem;
+    } else {
+        if (!setupScanoutLocked(width, height)) {
+            IOLockUnlock(fCmdLock);
+            return kIOReturnIOError;
+        }
+    }
     IOLockUnlock(fCmdLock);
-    if (!ok)
-        return kIOReturnIOError;
+
+    if (oldMemToRelease) {
+        // Retain retired backing buffers until driver free() so existing /dev/fb
+        // userspace mappings (e.g. SkyLightServer) never hit freed physical pages.
+        IOLockLock(fCmdLock);
+        if (fRetiredBackingCount < kMaxRetiredBackings) {
+            fRetiredBackings[fRetiredBackingCount++] = oldMemToRelease;
+        }
+        IOLockUnlock(fCmdLock);
+    }
 
     // Update current mode ID if it matches a table entry
     for (uint32_t i = 0; i < fModeCount; i++) {
@@ -832,10 +1519,12 @@ IOVirtIOGPU::switchResolution(uint32_t width, uint32_t height)
     setProperty("VirtIOGPUWidth", (uint64_t)fWidth, 32);
     setProperty("VirtIOGPUHeight", (uint64_t)fHeight, 32);
     setProperty("VirtIOGPUStride", (uint64_t)fPitch, 32);
+    setProperty("VirtIOGPUBackingSize", fBackingSize, 64);
     fLastFrameHash = computeFrameHash();
 
-    IOLog("IOVirtIOGPU: switched resolution to %ux%u@32 (res=%u)\n",
-          fWidth, fHeight, fScanoutResId);
+    IOLog("IOVirtIOGPU: switched resolution to %ux%u@32 (res=%u backing=%lluB contig=%d)\n",
+          fWidth, fHeight, fScanoutResId,
+          (unsigned long long)fBackingSize, fBackingContiguous ? 1 : 0);
     return kIOReturnSuccess;
 }
 
@@ -865,7 +1554,7 @@ IOVirtIOGPU::flushRect(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
               cmdResourceFlushLocked(fScanoutResId, x, y, width, height);
     IOLockUnlock(fCmdLock);
 
-    if (ok)
+    if (ok && !fRefreshSuppressed)
         fLastFrameHash = computeFrameHash();
     return ok ? kIOReturnSuccess : kIOReturnIOError;
 }
@@ -874,7 +1563,7 @@ IOReturn
 IOVirtIOGPU::updateHardwareCursor(uint32_t x, uint32_t y,
                                   uint32_t hotX, uint32_t hotY, bool visible)
 {
-    if (!fCmdLock || !fCursorQReady)
+    if (!fCursorLock || !fCursorQReady)
         return kIOReturnNotReady;
 
     struct virtio_gpu_update_cursor cmd;
@@ -887,16 +1576,17 @@ IOVirtIOGPU::updateHardwareCursor(uint32_t x, uint32_t y,
     cmd.hot_x          = hotX;
     cmd.hot_y          = hotY;
 
-    IOLockLock(fCmdLock);
+    // Uses dedicated fCursorLock & fCursorQ: never touches controlq or triggers 2D flushes
+    IOLockLock(fCursorLock);
     bool ok = sendCursorCmdLocked(&cmd);
-    IOLockUnlock(fCmdLock);
+    IOLockUnlock(fCursorLock);
     return ok ? kIOReturnSuccess : kIOReturnIOError;
 }
 
 IOReturn
 IOVirtIOGPU::moveHardwareCursor(uint32_t x, uint32_t y)
 {
-    if (!fCmdLock || !fCursorQReady)
+    if (!fCursorLock || !fCursorQReady)
         return kIOReturnNotReady;
 
     struct virtio_gpu_update_cursor cmd;
@@ -907,9 +1597,9 @@ IOVirtIOGPU::moveHardwareCursor(uint32_t x, uint32_t y)
     cmd.pos.y          = y;
     cmd.resource_id    = fCursorResId;
 
-    IOLockLock(fCmdLock);
+    IOLockLock(fCursorLock);
     bool ok = sendCursorCmdLocked(&cmd);
-    IOLockUnlock(fCmdLock);
+    IOLockUnlock(fCursorLock);
     return ok ? kIOReturnSuccess : kIOReturnIOError;
 }
 
@@ -940,23 +1630,97 @@ IOVirtIOGPU::getCapsetInfo(uint32_t capsetIndex, uint32_t *outId,
 }
 
 IOReturn
-IOVirtIOGPU::ctxCreate3D(uint32_t ctxId, uint32_t contextInit, uint32_t *outCtxId)
+IOVirtIOGPU::getCapset(uint32_t capsetId, uint32_t capsetVersion,
+                       void *outBuf, uint32_t *inOutSize)
+{
+    if (!fHasVirgl || !fCmdLock || fNumCapsets == 0)
+        return kIOReturnUnsupported;
+    if (!outBuf || !inOutSize || *inOutSize == 0)
+        return kIOReturnBadArgument;
+
+    uint32_t payloadCap = *inOutSize;
+    if (payloadCap > 8192)
+        payloadCap = 8192;
+    uint32_t respTotal = (uint32_t)sizeof(struct virtio_gpu_resp_capset) + payloadCap;
+
+    struct virtio_gpu_get_capset req;
+    bzero(&req, sizeof(req));
+    req.hdr.type       = VIRTIO_GPU_CMD_GET_CAPSET;
+    req.capset_id      = capsetId;
+    req.capset_version = capsetVersion;
+
+    IOLockLock(fCmdLock);
+    uint32_t respOff = 64;
+    if (respOff + respTotal > kCmdBufBytes) {
+        IOLockUnlock(fCmdLock);
+        return kIOReturnBadArgument;
+    }
+
+    memcpy(fCmdBuf, &req, sizeof(req));
+    bzero((uint8_t *)fCmdBuf + respOff, respTotal);
+
+    VirtIOChainEntry chain[2];
+    chain[0].addr     = fCmdPhys;
+    chain[0].len      = sizeof(req);
+    chain[0].write    = false;
+    chain[0].indirect = false;
+    chain[1].addr     = fCmdPhys + respOff;
+    chain[1].len      = respTotal;
+    chain[1].write    = true;
+    chain[1].indirect = false;
+
+    bool ok = submitControlChainLocked(chain, 2, 0, 2000);
+    struct virtio_gpu_resp_capset *resp =
+        (struct virtio_gpu_resp_capset *)((uint8_t *)fCmdBuf + respOff);
+    bool respOk = ok && (resp->hdr.type == VIRTIO_GPU_RESP_OK_CAPSET);
+    if (respOk) {
+        memcpy(outBuf, (uint8_t *)resp + sizeof(*resp), payloadCap);
+        *inOutSize = payloadCap;
+    }
+    IOLockUnlock(fCmdLock);
+
+    return respOk ? kIOReturnSuccess : kIOReturnIOError;
+}
+
+IOReturn
+IOVirtIOGPU::ctxCreate3D(void *ownerClient, uint32_t ctxId,
+                         uint32_t contextInit, uint32_t *outCtxId)
 {
     if (!fHasVirgl || !fCmdLock)
         return kIOReturnUnsupported;
 
     IOLockLock(fCmdLock);
+    VirtIOGPUCtxEntry *slot = NULL;
+    if (fContexts) {
+        for (uint32_t i = 0; i < kMaxTrackedContexts; i++) {
+            if (!fContexts[i].inUse) {
+                slot = &fContexts[i];
+                break;
+            }
+        }
+    }
+    if (!slot) {
+        IOLockUnlock(fCmdLock);
+        return kIOReturnNoResources;
+    }
+
     uint32_t id = (ctxId != 0) ? ctxId : fNextCtxId++;
     struct virtio_gpu_ctx_create req;
     struct virtio_gpu_ctrl_hdr resp;
     bzero(&req, sizeof(req));
     bzero(&resp, sizeof(resp));
     req.hdr.type     = VIRTIO_GPU_CMD_CTX_CREATE;
+    req.hdr.flags    = VIRTIO_GPU_FLAG_FENCE;
     req.hdr.ctx_id   = id;
     req.context_init = fHasContextInit ? contextInit : 0;
-    strlcpy(req.debug_name, "eden-metal", sizeof(req.debug_name));
+    strlcpy(req.debug_name, "eden-venus", sizeof(req.debug_name));
     req.nlen         = (uint32_t)strlen(req.debug_name);
     bool ok = sendControlCmdLocked(&req, sizeof(req), &resp, sizeof(resp));
+    if (ok && resp.type == VIRTIO_GPU_RESP_OK_NODATA) {
+        slot->inUse       = true;
+        slot->ctxId       = id;
+        slot->ownerClient = ownerClient;
+    }
     IOLockUnlock(fCmdLock);
 
     if (!ok || resp.type != VIRTIO_GPU_RESP_OK_NODATA)
@@ -966,8 +1730,9 @@ IOVirtIOGPU::ctxCreate3D(uint32_t ctxId, uint32_t contextInit, uint32_t *outCtxI
 }
 
 IOReturn
-IOVirtIOGPU::ctxDestroy3D(uint32_t ctxId)
+IOVirtIOGPU::ctxDestroy3D(void *ownerClient, uint32_t ctxId)
 {
+    (void)ownerClient;
     if (!fHasVirgl || !fCmdLock || ctxId == 0)
         return kIOReturnUnsupported;
 
@@ -976,7 +1741,587 @@ IOVirtIOGPU::ctxDestroy3D(uint32_t ctxId)
     bzero(&req, sizeof(req));
     bzero(&resp, sizeof(resp));
     req.hdr.type   = VIRTIO_GPU_CMD_CTX_DESTROY;
+    req.hdr.flags  = VIRTIO_GPU_FLAG_FENCE;
     req.hdr.ctx_id = ctxId;
+
+    IOLockLock(fCmdLock);
+    bool ok = sendControlCmdLocked(&req, sizeof(req), &resp, sizeof(resp));
+    if (fContexts) {
+        for (uint32_t i = 0; i < kMaxTrackedContexts; i++) {
+            if (fContexts[i].inUse && fContexts[i].ctxId == ctxId) {
+                fContexts[i].inUse       = false;
+                fContexts[i].ctxId       = 0;
+                fContexts[i].ownerClient = NULL;
+                break;
+            }
+        }
+    }
+    IOLockUnlock(fCmdLock);
+    return (ok && resp.type == VIRTIO_GPU_RESP_OK_NODATA) ? kIOReturnSuccess : kIOReturnIOError;
+}
+
+IOReturn
+IOVirtIOGPU::submit3D(uint32_t ctxId, const void *cmdData, uint32_t cmdSize,
+                      uint64_t *outFenceId)
+{
+    if (!fHasVirgl || !fCmdLock)
+        return kIOReturnUnsupported;
+    if (ctxId == 0 || !cmdData || cmdSize == 0 || cmdSize > VIRTIO_GPU_MAX_SUBMIT_3D_SIZE)
+        return kIOReturnBadArgument;
+
+    // Fast path for small command streams that fit in fCmdBuf
+    uint32_t totalReq = (uint32_t)sizeof(struct virtio_gpu_cmd_submit) + cmdSize;
+    uint32_t respOff  = (totalReq + 63u) & ~63u;
+    if (respOff + sizeof(struct virtio_gpu_ctrl_hdr) <= kCmdBufBytes) {
+        IOLockLock(fCmdLock);
+        struct virtio_gpu_cmd_submit *hdr = (struct virtio_gpu_cmd_submit *)fCmdBuf;
+        bzero(hdr, sizeof(*hdr));
+        uint64_t fenceId = fNextFenceId++;
+        hdr->hdr.type     = VIRTIO_GPU_CMD_SUBMIT_3D;
+        hdr->hdr.flags    = VIRTIO_GPU_FLAG_FENCE;
+        hdr->hdr.fence_id = fenceId;
+        hdr->hdr.ctx_id   = ctxId;
+        hdr->size         = cmdSize;
+        memcpy((uint8_t *)fCmdBuf + sizeof(*hdr), cmdData, cmdSize);
+        bzero((uint8_t *)fCmdBuf + respOff, sizeof(struct virtio_gpu_ctrl_hdr));
+
+        VirtIOChainEntry chain[2];
+        chain[0].addr     = fCmdPhys;
+        chain[0].len      = totalReq;
+        chain[0].write    = false;
+        chain[0].indirect = false;
+        chain[1].addr     = fCmdPhys + respOff;
+        chain[1].len      = sizeof(struct virtio_gpu_ctrl_hdr);
+        chain[1].write    = true;
+        chain[1].indirect = false;
+
+        bool ok = submitControlChainLocked(chain, 2, fenceId, 5000);
+        struct virtio_gpu_ctrl_hdr *resp =
+            (struct virtio_gpu_ctrl_hdr *)((uint8_t *)fCmdBuf + respOff);
+        bool respOk = ok && (resp->type == VIRTIO_GPU_RESP_OK_NODATA);
+        IOLockUnlock(fCmdLock);
+
+        if (respOk && outFenceId)
+            *outFenceId = fenceId;
+        return respOk ? kIOReturnSuccess : kIOReturnIOError;
+    }
+
+    // Large command stream (>= 16 KiB, up to 4 MiB): wrap in IOMemoryDescriptor & SG submit
+    IOBufferMemoryDescriptor *tmp = IOBufferMemoryDescriptor::withOptions(
+        kIODirectionOut, (vm_size_t)roundUpPage(cmdSize), 4096);
+    if (!tmp)
+        return kIOReturnNoMemory;
+    memcpy(tmp->getBytesNoCopy(), cmdData, cmdSize);
+    IOReturn kr = submit3DDescriptor(ctxId, tmp, outFenceId);
+    tmp->release();
+    return kr;
+}
+
+IOReturn
+IOVirtIOGPU::submit3DDescriptor(uint32_t ctxId, IOMemoryDescriptor *cmdDesc,
+                                uint64_t *outFenceId)
+{
+    if (!fHasVirgl || !fCmdLock)
+        return kIOReturnUnsupported;
+    if (ctxId == 0 || !cmdDesc)
+        return kIOReturnBadArgument;
+
+    uint64_t cmdSize = (uint64_t)cmdDesc->getLength();
+    if (cmdSize == 0 || cmdSize > VIRTIO_GPU_MAX_SUBMIT_3D_SIZE)
+        return kIOReturnBadArgument;
+
+    if (cmdDesc->prepare(kIODirectionOut) != kIOReturnSuccess)
+        return kIOReturnVMError;
+
+    uint32_t segCount = countMemSegments(cmdDesc, cmdSize);
+    if (segCount == 0) {
+        cmdDesc->complete(kIODirectionOut);
+        return kIOReturnVMError;
+    }
+
+    // If segments exceed VirtQueue capacity (e.g. fragmented 4 KiB pages on amd64),
+    // bounce-copy into a contiguous DMA buffer so the chain always fits in controlq.
+    IOBufferMemoryDescriptor *bounce = NULL;
+    IOMemoryDescriptor *activeDesc = cmdDesc;
+    if (segCount + 2 > fControlQ.queueSize) {
+        bounce = IOBufferMemoryDescriptor::withOptions(
+            kIODirectionOut | kIOMemoryPhysicallyContiguous,
+            (vm_size_t)roundUpPage(cmdSize), 4096);
+        if (!bounce || bounce->prepare(kIODirectionOut) != kIOReturnSuccess) {
+            if (bounce) bounce->release();
+            cmdDesc->complete(kIODirectionOut);
+            return kIOReturnNoMemory;
+        }
+        cmdDesc->readBytes(0, bounce->getBytesNoCopy(), (IOByteCount)cmdSize);
+        activeDesc = bounce;
+        segCount = countMemSegments(activeDesc, cmdSize);
+        if (segCount == 0 || segCount + 2 > fControlQ.queueSize) {
+            bounce->complete(kIODirectionOut);
+            bounce->release();
+            cmdDesc->complete(kIODirectionOut);
+            return kIOReturnNoMemory;
+        }
+    }
+
+    VirtIOChainEntry *chain = new VirtIOChainEntry[segCount + 2];
+    if (!chain) {
+        if (bounce) { bounce->complete(kIODirectionOut); bounce->release(); }
+        cmdDesc->complete(kIODirectionOut);
+        return kIOReturnNoMemory;
+    }
+
+    IOLockLock(fCmdLock);
+    uint64_t fenceId = fNextFenceId++;
+    struct virtio_gpu_cmd_submit *hdr = (struct virtio_gpu_cmd_submit *)fCmdBuf;
+    bzero(hdr, sizeof(*hdr));
+    hdr->hdr.type     = VIRTIO_GPU_CMD_SUBMIT_3D;
+    hdr->hdr.flags    = VIRTIO_GPU_FLAG_FENCE;
+    hdr->hdr.fence_id = fenceId;
+    hdr->hdr.ctx_id   = ctxId;
+    hdr->size         = (uint32_t)cmdSize;
+    bzero((uint8_t *)fCmdBuf + 64, sizeof(struct virtio_gpu_ctrl_hdr));
+
+    chain[0].addr     = fCmdPhys;
+    chain[0].len      = sizeof(*hdr);
+    chain[0].write    = false;
+    chain[0].indirect = false;
+
+    uint32_t idx = 1;
+    uint64_t off = 0;
+    while (off < cmdSize && idx <= segCount) {
+        IOByteCount segLen = 0;
+        IOPhysicalAddress phys = activeDesc->getPhysicalSegment((IOByteCount)off, &segLen);
+        if (phys == 0 || segLen == 0)
+            break;
+        uint64_t take = (uint64_t)segLen;
+        if (take > cmdSize - off)
+            take = cmdSize - off;
+        if (idx > 1 &&
+            chain[idx - 1].addr + chain[idx - 1].len == (uint64_t)phys &&
+            (uint64_t)chain[idx - 1].len + take <= 0x40000000ULL) {
+            chain[idx - 1].len += (uint32_t)take;
+        } else {
+            chain[idx].addr     = (uint64_t)phys;
+            chain[idx].len      = (uint32_t)take;
+            chain[idx].write    = false;
+            chain[idx].indirect = false;
+            idx++;
+        }
+        off += take;
+    }
+
+    chain[idx].addr     = fCmdPhys + 64;
+    chain[idx].len      = sizeof(struct virtio_gpu_ctrl_hdr);
+    chain[idx].write    = true;
+    chain[idx].indirect = false;
+    idx++;
+
+    bool ok = (off == cmdSize) && submitControlChainLocked(chain, idx, fenceId, 5000);
+    struct virtio_gpu_ctrl_hdr *resp = (struct virtio_gpu_ctrl_hdr *)((uint8_t *)fCmdBuf + 64);
+    bool respOk = ok && (resp->type == VIRTIO_GPU_RESP_OK_NODATA);
+    IOLockUnlock(fCmdLock);
+
+    delete[] chain;
+    if (bounce) {
+        bounce->complete(kIODirectionOut);
+        bounce->release();
+    }
+    cmdDesc->complete(kIODirectionOut);
+
+    if (respOk && outFenceId)
+        *outFenceId = fenceId;
+    return respOk ? kIOReturnSuccess : kIOReturnIOError;
+}
+
+IOReturn
+IOVirtIOGPU::createBlob(void *ownerClient, uint32_t blobMem, uint32_t blobFlags,
+                        uint64_t blobId, uint64_t size,
+                        uint32_t *outResId, uint64_t *outAlignedSize)
+{
+    if (!fHasResourceBlob || !fCmdLock)
+        return kIOReturnUnsupported;
+    if (size == 0 || size > kMaxBlobSize)
+        return kIOReturnBadArgument;
+    if (blobMem != VIRTIO_GPU_BLOB_MEM_GUEST &&
+        blobMem != VIRTIO_GPU_BLOB_MEM_HOST3D &&
+        blobMem != VIRTIO_GPU_BLOB_MEM_HOST3D_GUEST)
+        return kIOReturnBadArgument;
+    if ((blobMem == VIRTIO_GPU_BLOB_MEM_HOST3D ||
+         blobMem == VIRTIO_GPU_BLOB_MEM_HOST3D_GUEST) && !fHasVirgl)
+        return kIOReturnUnsupported;
+
+    uint64_t alignedSize = roundUpPage(size);
+    bool needGuestBacking = (blobMem == VIRTIO_GPU_BLOB_MEM_GUEST ||
+                             blobMem == VIRTIO_GPU_BLOB_MEM_HOST3D_GUEST);
+
+    IOBufferMemoryDescriptor *backing = NULL;
+    uint32_t segCount = 0;
+    if (needGuestBacking) {
+        backing = IOBufferMemoryDescriptor::inTaskWithOptions(
+            kernel_task, kIOMemoryKernelUserShared | kIODirectionOutIn,
+            (vm_size_t)alignedSize);
+        if (!backing || backing->prepare() != kIOReturnSuccess) {
+            if (backing) backing->release();
+            return kIOReturnNoMemory;
+        }
+        void *va = backing->getBytesNoCopy();
+        if (va) bzero(va, (size_t)alignedSize);
+        segCount = countMemSegments(backing, alignedSize);
+        if (segCount == 0) {
+            backing->complete();
+            backing->release();
+            return kIOReturnVMError;
+        }
+    }
+
+    IOLockLock(fCmdLock);
+    VirtIOGPUResourceEntry *slot = allocResourceSlotLocked();
+    if (!slot) {
+        IOLockUnlock(fCmdLock);
+        if (backing) { backing->complete(); backing->release(); }
+        return kIOReturnNoResources;
+    }
+
+    uint32_t resId = fNextResourceId++;
+    uint64_t fenceId = fNextFenceId++;
+    bool ok = false;
+
+    uint32_t entriesBytes = segCount * (uint32_t)sizeof(struct virtio_gpu_mem_entry);
+    uint32_t reqLen = (uint32_t)sizeof(struct virtio_gpu_resource_create_blob) + entriesBytes;
+    uint32_t respOff = (reqLen + 63u) & ~63u;
+
+    if (respOff + sizeof(struct virtio_gpu_ctrl_hdr) <= kCmdBufBytes) {
+        struct virtio_gpu_resource_create_blob *req =
+            (struct virtio_gpu_resource_create_blob *)fCmdBuf;
+        bzero(req, sizeof(*req));
+        req->hdr.type     = VIRTIO_GPU_CMD_RESOURCE_CREATE_BLOB;
+        req->hdr.flags    = VIRTIO_GPU_FLAG_FENCE;
+        req->hdr.fence_id = fenceId;
+        req->resource_id  = resId;
+        req->blob_mem     = blobMem;
+        req->blob_flags   = blobFlags;
+        req->blob_id      = blobId;
+        req->size         = alignedSize;
+
+        uint32_t filled = 0;
+        if (needGuestBacking) {
+            struct virtio_gpu_mem_entry *entries =
+                (struct virtio_gpu_mem_entry *)((uint8_t *)fCmdBuf + sizeof(*req));
+            filled = fillMemEntries(backing, alignedSize, entries, segCount);
+            if (filled == 0) {
+                IOLockUnlock(fCmdLock);
+                backing->complete();
+                backing->release();
+                return kIOReturnVMError;
+            }
+        }
+        req->nr_entries = filled;
+        uint32_t actualReqLen = (uint32_t)sizeof(*req) +
+                                filled * (uint32_t)sizeof(struct virtio_gpu_mem_entry);
+        bzero((uint8_t *)fCmdBuf + respOff, sizeof(struct virtio_gpu_ctrl_hdr));
+
+        VirtIOChainEntry chain[2];
+        chain[0].addr     = fCmdPhys;
+        chain[0].len      = actualReqLen;
+        chain[0].write    = false;
+        chain[0].indirect = false;
+        chain[1].addr     = fCmdPhys + respOff;
+        chain[1].len      = sizeof(struct virtio_gpu_ctrl_hdr);
+        chain[1].write    = true;
+        chain[1].indirect = false;
+
+        if (submitControlChainLocked(chain, 2, fenceId, 2000)) {
+            struct virtio_gpu_ctrl_hdr *resp =
+                (struct virtio_gpu_ctrl_hdr *)((uint8_t *)fCmdBuf + respOff);
+            ok = (resp->type == VIRTIO_GPU_RESP_OK_NODATA);
+        }
+    } else {
+        // Large guest blob SG table: stage mem_entries in a temporary contiguous DMA buffer
+        uint64_t tmpBytes = roundUpPage((uint64_t)entriesBytes);
+        IOBufferMemoryDescriptor *tmpMem = IOBufferMemoryDescriptor::withOptions(
+            kIODirectionOut | kIOMemoryPhysicallyContiguous, (vm_size_t)tmpBytes, 4096);
+        if (tmpMem && tmpMem->prepare() == kIOReturnSuccess) {
+            struct virtio_gpu_mem_entry *entries =
+                (struct virtio_gpu_mem_entry *)tmpMem->getBytesNoCopy();
+            uint32_t filled = fillMemEntries(backing, alignedSize, entries, segCount);
+            if (filled > 0) {
+                struct virtio_gpu_resource_create_blob *req =
+                    (struct virtio_gpu_resource_create_blob *)fCmdBuf;
+                bzero(req, sizeof(*req));
+                req->hdr.type     = VIRTIO_GPU_CMD_RESOURCE_CREATE_BLOB;
+                req->hdr.flags    = VIRTIO_GPU_FLAG_FENCE;
+                req->hdr.fence_id = fenceId;
+                req->resource_id  = resId;
+                req->blob_mem     = blobMem;
+                req->blob_flags   = blobFlags;
+                req->nr_entries   = filled;
+                req->blob_id      = blobId;
+                req->size         = alignedSize;
+                bzero((uint8_t *)fCmdBuf + 64, sizeof(struct virtio_gpu_ctrl_hdr));
+
+                VirtIOChainEntry chain[3];
+                chain[0].addr     = fCmdPhys;
+                chain[0].len      = sizeof(*req);
+                chain[0].write    = false;
+                chain[0].indirect = false;
+                chain[1].addr     = (uint64_t)tmpMem->getPhysicalAddress();
+                chain[1].len      = filled * (uint32_t)sizeof(struct virtio_gpu_mem_entry);
+                chain[1].write    = false;
+                chain[1].indirect = false;
+                chain[2].addr     = fCmdPhys + 64;
+                chain[2].len      = sizeof(struct virtio_gpu_ctrl_hdr);
+                chain[2].write    = true;
+                chain[2].indirect = false;
+
+                if (submitControlChainLocked(chain, 3, fenceId, 2000)) {
+                    struct virtio_gpu_ctrl_hdr *resp =
+                        (struct virtio_gpu_ctrl_hdr *)((uint8_t *)fCmdBuf + 64);
+                    ok = (resp->type == VIRTIO_GPU_RESP_OK_NODATA);
+                }
+            }
+            tmpMem->complete();
+            tmpMem->release();
+        } else if (tmpMem) {
+            tmpMem->release();
+        }
+    }
+
+    if (ok) {
+        slot->inUse         = true;
+        slot->resId         = resId;
+        slot->blobMem       = blobMem;
+        slot->blobFlags     = blobFlags;
+        slot->blobId        = blobId;
+        slot->size          = alignedSize;
+        slot->shmOffset     = 0;
+        slot->mapped        = false;
+        slot->attachedCtxId = 0;
+        slot->backingMem    = backing;
+        slot->ownerClient   = ownerClient;
+        fActiveResources++;
+    }
+    IOLockUnlock(fCmdLock);
+
+    if (!ok) {
+        if (backing) { backing->complete(); backing->release(); }
+        return kIOReturnIOError;
+    }
+
+    if (outResId)       *outResId       = resId;
+    if (outAlignedSize) *outAlignedSize = alignedSize;
+    return kIOReturnSuccess;
+}
+
+IOReturn
+IOVirtIOGPU::destroyResource(void *ownerClient, uint32_t resId)
+{
+    (void)ownerClient;
+    if (!fCmdLock || resId == 0)
+        return kIOReturnBadArgument;
+
+    IOLockLock(fCmdLock);
+    VirtIOGPUResourceEntry *entry = findResourceLocked(resId);
+    if (entry) {
+        destroyResourceEntryLocked(entry);
+        IOLockUnlock(fCmdLock);
+        return kIOReturnSuccess;
+    }
+    IOLockUnlock(fCmdLock);
+    return kIOReturnNotFound;
+}
+
+IOReturn
+IOVirtIOGPU::mapBlob(uint32_t resId, uint64_t shmOffset, uint32_t *outMapInfo)
+{
+    if (!fHasResourceBlob || !fHasShm || fShmSize == 0 || !fCmdLock)
+        return kIOReturnUnsupported;
+    if (resId == 0 || (shmOffset & 4095ULL) != 0 || shmOffset >= fShmSize)
+        return kIOReturnBadArgument;
+
+    IOLockLock(fCmdLock);
+    VirtIOGPUResourceEntry *entry = findResourceLocked(resId);
+    if (!entry) {
+        IOLockUnlock(fCmdLock);
+        return kIOReturnNotFound;
+    }
+    if (shmOffset + entry->size > fShmSize) {
+        IOLockUnlock(fCmdLock);
+        return kIOReturnBadArgument;
+    }
+
+    struct virtio_gpu_resource_map_blob req;
+    struct virtio_gpu_resp_map_info resp;
+    bzero(&req, sizeof(req));
+    bzero(&resp, sizeof(resp));
+    req.hdr.type    = VIRTIO_GPU_CMD_RESOURCE_MAP_BLOB;
+    req.hdr.flags   = VIRTIO_GPU_FLAG_FENCE;
+    req.resource_id = resId;
+    req.offset      = shmOffset;
+
+    bool ok = sendControlCmdLocked(&req, sizeof(req), &resp, sizeof(resp));
+    bool respOk = ok && (resp.hdr.type == VIRTIO_GPU_RESP_OK_MAP_INFO);
+    if (respOk) {
+        entry->mapped    = true;
+        entry->shmOffset = shmOffset;
+    }
+    IOLockUnlock(fCmdLock);
+
+    if (!respOk)
+        return kIOReturnIOError;
+    if (outMapInfo) *outMapInfo = resp.map_info;
+    return kIOReturnSuccess;
+}
+
+IOReturn
+IOVirtIOGPU::unmapBlob(uint32_t resId)
+{
+    if (!fHasResourceBlob || !fHasShm || fShmSize == 0 || !fCmdLock)
+        return kIOReturnUnsupported;
+    if (resId == 0)
+        return kIOReturnBadArgument;
+
+    IOLockLock(fCmdLock);
+    VirtIOGPUResourceEntry *entry = findResourceLocked(resId);
+    if (!entry) {
+        IOLockUnlock(fCmdLock);
+        return kIOReturnNotFound;
+    }
+
+    struct virtio_gpu_resource_unmap_blob req;
+    struct virtio_gpu_ctrl_hdr resp;
+    bzero(&req, sizeof(req));
+    bzero(&resp, sizeof(resp));
+    req.hdr.type    = VIRTIO_GPU_CMD_RESOURCE_UNMAP_BLOB;
+    req.hdr.flags   = VIRTIO_GPU_FLAG_FENCE;
+    req.resource_id = resId;
+
+    bool ok = sendControlCmdLocked(&req, sizeof(req), &resp, sizeof(resp));
+    bool respOk = ok && (resp.type == VIRTIO_GPU_RESP_OK_NODATA);
+    if (respOk) {
+        entry->mapped    = false;
+        entry->shmOffset = 0;
+    }
+    IOLockUnlock(fCmdLock);
+    return respOk ? kIOReturnSuccess : kIOReturnIOError;
+}
+
+IOReturn
+IOVirtIOGPU::attachResource(uint32_t ctxId, uint32_t resId)
+{
+    if (!fHasVirgl || !fCmdLock)
+        return kIOReturnUnsupported;
+    if (ctxId == 0 || resId == 0)
+        return kIOReturnBadArgument;
+
+    struct virtio_gpu_ctx_resource req;
+    struct virtio_gpu_ctrl_hdr resp;
+    bzero(&req, sizeof(req));
+    bzero(&resp, sizeof(resp));
+    req.hdr.type    = VIRTIO_GPU_CMD_CTX_ATTACH_RESOURCE;
+    req.hdr.flags   = VIRTIO_GPU_FLAG_FENCE;
+    req.hdr.ctx_id  = ctxId;
+    req.resource_id = resId;
+
+    IOLockLock(fCmdLock);
+    bool ok = sendControlCmdLocked(&req, sizeof(req), &resp, sizeof(resp));
+    bool respOk = ok && (resp.type == VIRTIO_GPU_RESP_OK_NODATA);
+    if (respOk) {
+        VirtIOGPUResourceEntry *entry = findResourceLocked(resId);
+        if (entry)
+            entry->attachedCtxId = ctxId;
+    }
+    IOLockUnlock(fCmdLock);
+    return respOk ? kIOReturnSuccess : kIOReturnIOError;
+}
+
+IOReturn
+IOVirtIOGPU::detachResource(uint32_t ctxId, uint32_t resId)
+{
+    if (!fHasVirgl || !fCmdLock)
+        return kIOReturnUnsupported;
+    if (ctxId == 0 || resId == 0)
+        return kIOReturnBadArgument;
+
+    struct virtio_gpu_ctx_resource req;
+    struct virtio_gpu_ctrl_hdr resp;
+    bzero(&req, sizeof(req));
+    bzero(&resp, sizeof(resp));
+    req.hdr.type    = VIRTIO_GPU_CMD_CTX_DETACH_RESOURCE;
+    req.hdr.flags   = VIRTIO_GPU_FLAG_FENCE;
+    req.hdr.ctx_id  = ctxId;
+    req.resource_id = resId;
+
+    IOLockLock(fCmdLock);
+    bool ok = sendControlCmdLocked(&req, sizeof(req), &resp, sizeof(resp));
+    bool respOk = ok && (resp.type == VIRTIO_GPU_RESP_OK_NODATA);
+    if (respOk) {
+        VirtIOGPUResourceEntry *entry = findResourceLocked(resId);
+        if (entry && entry->attachedCtxId == ctxId)
+            entry->attachedCtxId = 0;
+    }
+    IOLockUnlock(fCmdLock);
+    return respOk ? kIOReturnSuccess : kIOReturnIOError;
+}
+
+IOReturn
+IOVirtIOGPU::waitFence(uint64_t fenceId, uint32_t timeoutMs, uint64_t *outCompleted)
+{
+    if (!fFenceLock)
+        return kIOReturnNotReady;
+
+    if (timeoutMs == 0)
+        timeoutMs = 1000;
+    if (timeoutMs > 10000)
+        timeoutMs = 10000;
+
+    uint64_t deadline = 0;
+    clock_interval_to_deadline(timeoutMs, kMillisecondScale, &deadline);
+
+    IOLockLock(fFenceLock);
+    while (fenceId != 0 && fCompletedFenceId < fenceId && !fStopping) {
+        if (mach_absolute_time() >= deadline)
+            break;
+        if (IOLockSleepDeadline(fFenceLock, (void *)&fCompletedFenceId,
+                                deadline, THREAD_UNINT) == THREAD_TIMED_OUT)
+            break;
+    }
+    uint64_t completed = fCompletedFenceId;
+    IOLockUnlock(fFenceLock);
+
+    if (outCompleted)
+        *outCompleted = completed;
+    if (fenceId != 0 && completed < fenceId)
+        return kIOReturnTimeout;
+    return kIOReturnSuccess;
+}
+
+IOReturn
+IOVirtIOGPU::setScanoutBlob(uint32_t scanoutId, uint32_t resId,
+                            uint32_t width, uint32_t height,
+                            uint32_t format, uint32_t stride)
+{
+    if (!fHasResourceBlob || !fCmdLock)
+        return kIOReturnUnsupported;
+    if (scanoutId >= fNumScanouts || width == 0 || height == 0 || stride == 0)
+        return kIOReturnBadArgument;
+
+    struct virtio_gpu_set_scanout_blob req;
+    struct virtio_gpu_ctrl_hdr resp;
+    bzero(&req, sizeof(req));
+    bzero(&resp, sizeof(resp));
+    req.hdr.type    = VIRTIO_GPU_CMD_SET_SCANOUT_BLOB;
+    req.hdr.flags   = VIRTIO_GPU_FLAG_FENCE;
+    req.r.x         = 0;
+    req.r.y         = 0;
+    req.r.width     = width;
+    req.r.height    = height;
+    req.scanout_id  = scanoutId;
+    req.resource_id = resId;
+    req.width       = width;
+    req.height      = height;
+    req.format      = format ? format : VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM;
+    req.strides[0]  = stride;
+    req.offsets[0]  = 0;
 
     IOLockLock(fCmdLock);
     bool ok = sendControlCmdLocked(&req, sizeof(req), &resp, sizeof(resp));
@@ -985,27 +2330,73 @@ IOVirtIOGPU::ctxDestroy3D(uint32_t ctxId)
 }
 
 IOReturn
-IOVirtIOGPU::submit3D(uint32_t ctxId, const void *cmdData, uint32_t cmdSize)
+IOVirtIOGPU::setRefreshSuppressed(bool suppress, bool *outPrev)
 {
-    if (!fHasVirgl || !fCmdLock || ctxId == 0 || !cmdData || cmdSize == 0)
-        return kIOReturnUnsupported;
-    if (sizeof(struct virtio_gpu_cmd_submit) + cmdSize + 64 + sizeof(struct virtio_gpu_ctrl_hdr) > 4096)
+    bool prev = fRefreshSuppressed;
+    fRefreshSuppressed = suppress;
+    if (outPrev)
+        *outPrev = prev;
+
+    if (fRefreshTimer && !fStopping) {
+        if (suppress) {
+            fRefreshTimer->cancelTimeout();
+        } else if (prev) {
+            fLastFrameHash = computeFrameHash();
+            fRefreshTimer->setTimeoutMS(kFlushPeriodMs);
+        }
+    }
+    return kIOReturnSuccess;
+}
+
+IOReturn
+IOVirtIOGPU::copyResourceMemory(uint32_t resId, IOMemoryDescriptor **outMemory)
+{
+    if (!fCmdLock || !outMemory || resId == 0)
         return kIOReturnBadArgument;
 
-    uint8_t packet[3968];
-    struct virtio_gpu_cmd_submit *hdr = (struct virtio_gpu_cmd_submit *)packet;
-    bzero(hdr, sizeof(*hdr));
-    hdr->hdr.type   = VIRTIO_GPU_CMD_SUBMIT_3D;
-    hdr->hdr.ctx_id = ctxId;
-    hdr->size       = cmdSize;
-    memcpy(packet + sizeof(*hdr), cmdData, cmdSize);
-
-    struct virtio_gpu_ctrl_hdr resp;
-    bzero(&resp, sizeof(resp));
     IOLockLock(fCmdLock);
-    bool ok = sendControlCmdLocked(packet, (uint32_t)(sizeof(*hdr) + cmdSize), &resp, sizeof(resp));
+    VirtIOGPUResourceEntry *entry = findResourceLocked(resId);
+    IOBufferMemoryDescriptor *mem = (entry && entry->backingMem) ? entry->backingMem : NULL;
+    if (mem)
+        mem->retain();
     IOLockUnlock(fCmdLock);
-    return (ok && resp.type == VIRTIO_GPU_RESP_OK_NODATA) ? kIOReturnSuccess : kIOReturnIOError;
+
+    if (!mem)
+        return kIOReturnNotFound;
+    *outMemory = mem;
+    return kIOReturnSuccess;
+}
+
+void
+IOVirtIOGPU::cleanupClient(void *ownerClient)
+{
+    if (!ownerClient || !fCmdLock)
+        return;
+
+    IOLockLock(fCmdLock);
+    if (fResources) {
+        for (uint32_t i = 0; i < kMaxTrackedResources; i++) {
+            if (fResources[i].inUse && fResources[i].ownerClient == ownerClient)
+                destroyResourceEntryLocked(&fResources[i]);
+        }
+    }
+    if (fContexts && fHasVirgl) {
+        for (uint32_t i = 0; i < kMaxTrackedContexts; i++) {
+            if (fContexts[i].inUse && fContexts[i].ownerClient == ownerClient) {
+                struct virtio_gpu_ctx_destroy req;
+                struct virtio_gpu_ctrl_hdr resp;
+                bzero(&req, sizeof(req));
+                req.hdr.type   = VIRTIO_GPU_CMD_CTX_DESTROY;
+                req.hdr.flags  = VIRTIO_GPU_FLAG_FENCE;
+                req.hdr.ctx_id = fContexts[i].ctxId;
+                sendControlCmdLocked(&req, sizeof(req), &resp, sizeof(resp));
+                fContexts[i].inUse       = false;
+                fContexts[i].ctxId       = 0;
+                fContexts[i].ownerClient = NULL;
+            }
+        }
+    }
+    IOLockUnlock(fCmdLock);
 }
 
 // ============================================================================
@@ -1124,7 +2515,7 @@ IOVirtIOGPU::isConsoleDevice()
 }
 
 // ============================================================================
-// IOVirtIOGPUAccelerator (IOAccelerator registration for Virgl 3D / Metal)
+// IOVirtIOGPUAccelerator (IOAccelerator registration for Virgl/Venus 3D / Metal)
 // ============================================================================
 
 bool
@@ -1145,13 +2536,19 @@ IOVirtIOGPUAccelerator::start(IOService *provider)
     setProperty("IOUserClientClass", "IOVirtIOGPUAccelUserClient");
     setProperty("MetalPluginName", "EdenOSVirtIOGPU");
     setProperty("Virgl3D", fGPU ? fGPU->hasVirgl3D() : false);
+    setProperty("ResourceBlob", fGPU ? fGPU->hasResourceBlob() : false);
+    setProperty("ContextInit", fGPU ? fGPU->hasContextInit() : false);
+    setProperty("VirtIOGPUFeatures", (uint64_t)(fGPU ? fGPU->negotiatedFeatures() : 0), 32);
+    setProperty("ShmSize", (uint64_t)(fGPU ? fGPU->shmSize() : 0), 64);
     setProperty("NumCapsets", (uint64_t)(fGPU ? fGPU->numCapsets() : 0), 32);
     setProperty("VRAMBytes", (uint64_t)(fGPU ? fGPU->backingSize() : 0), 64);
     registerService();
 
-    IOLog("IOVirtIOGPUAccelerator: registered (virgl3d=%d capsets=%u)\n",
+    IOLog("IOVirtIOGPUAccelerator: registered (virgl3d=%d blob=%d capsets=%u shm=%lluMB)\n",
           (fGPU && fGPU->hasVirgl3D()) ? 1 : 0,
-          fGPU ? fGPU->numCapsets() : 0);
+          (fGPU && fGPU->hasResourceBlob()) ? 1 : 0,
+          fGPU ? fGPU->numCapsets() : 0,
+          (unsigned long long)(fGPU ? (fGPU->shmSize() >> 20) : 0));
     return true;
 }
 
@@ -1166,7 +2563,7 @@ IOVirtIOGPUAccelerator::stop(IOService *provider)
 // ============================================================================
 
 static IOReturn
-dispatchGPUSelector(IOVirtIOGPU *gpu, uint32_t selector,
+dispatchGPUSelector(IOVirtIOGPU *gpu, void *ownerClient, uint32_t selector,
                     IOExternalMethodArguments *args)
 {
     if (!gpu || !args)
@@ -1251,7 +2648,7 @@ dispatchGPUSelector(IOVirtIOGPU *gpu, uint32_t selector,
         uint32_t reqId   = (args->scalarInputCount >= 1) ? (uint32_t)args->scalarInput[0] : 0;
         uint32_t ctxInit = (args->scalarInputCount >= 2) ? (uint32_t)args->scalarInput[1] : 0;
         uint32_t outId   = 0;
-        IOReturn kr = gpu->ctxCreate3D(reqId, ctxInit, &outId);
+        IOReturn kr = gpu->ctxCreate3D(ownerClient, reqId, ctxInit, &outId);
         if (kr == kIOReturnSuccess && args->scalarOutputCount >= 1) {
             args->scalarOutput[0] = outId;
             args->scalarOutputCount = 1;
@@ -1261,14 +2658,134 @@ dispatchGPUSelector(IOVirtIOGPU *gpu, uint32_t selector,
     case kVirtIOGPUSelectorCtxDestroy3D: {
         if (args->scalarInputCount < 1)
             return kIOReturnBadArgument;
-        return gpu->ctxDestroy3D((uint32_t)args->scalarInput[0]);
+        return gpu->ctxDestroy3D(ownerClient, (uint32_t)args->scalarInput[0]);
     }
-    case kVirtIOGPUSelectorSubmit3D: {
-        if (args->scalarInputCount < 1 || !args->structureInput || args->structureInputSize == 0)
+    case kVirtIOGPUSelectorSubmit3D:
+    case kVirtIOGPUSelectorSubmit3DEx: {
+        if (args->scalarInputCount < 1)
             return kIOReturnBadArgument;
-        return gpu->submit3D((uint32_t)args->scalarInput[0],
-                             args->structureInput,
-                             (uint32_t)args->structureInputSize);
+        uint32_t ctxId = (uint32_t)args->scalarInput[0];
+        uint64_t fenceId = 0;
+        IOReturn kr = kIOReturnBadArgument;
+        if (args->structureInputDescriptor) {
+            kr = gpu->submit3DDescriptor(ctxId, args->structureInputDescriptor, &fenceId);
+        } else if (args->structureInput && args->structureInputSize > 0) {
+            kr = gpu->submit3D(ctxId, args->structureInput,
+                               (uint32_t)args->structureInputSize, &fenceId);
+        }
+        if (kr == kIOReturnSuccess && args->scalarOutputCount >= 1) {
+            args->scalarOutput[0] = fenceId;
+            args->scalarOutputCount = 1;
+        }
+        return kr;
+    }
+    case kVirtIOGPUSelectorGetFeatures: {
+        if (args->scalarOutputCount < 6)
+            return kIOReturnBadArgument;
+        args->scalarOutput[0] = gpu->negotiatedFeatures();
+        args->scalarOutput[1] = gpu->offeredFeatures();
+        args->scalarOutput[2] = gpu->shmSize();
+        args->scalarOutput[3] = gpu->completedFenceId();
+        args->scalarOutput[4] = gpu->activeResourceCount();
+        args->scalarOutput[5] = kVirtIOGPUProtocolVersion;
+        args->scalarOutputCount = 6;
+        return kIOReturnSuccess;
+    }
+    case kVirtIOGPUSelectorGetCapset: {
+        if (args->scalarInputCount < 2 || !args->structureOutput || args->structureOutputSize == 0)
+            return kIOReturnBadArgument;
+        uint32_t sz = (uint32_t)args->structureOutputSize;
+        IOReturn kr = gpu->getCapset((uint32_t)args->scalarInput[0],
+                                     (uint32_t)args->scalarInput[1],
+                                     args->structureOutput, &sz);
+        if (kr == kIOReturnSuccess)
+            args->structureOutputSize = sz;
+        return kr;
+    }
+    case kVirtIOGPUSelectorCreateBlob: {
+        if (args->scalarInputCount < 4 || args->scalarOutputCount < 2)
+            return kIOReturnBadArgument;
+        uint32_t resId = 0;
+        uint64_t alignedSize = 0;
+        IOReturn kr = gpu->createBlob(ownerClient,
+                                      (uint32_t)args->scalarInput[0],
+                                      (uint32_t)args->scalarInput[1],
+                                      args->scalarInput[2],
+                                      args->scalarInput[3],
+                                      &resId, &alignedSize);
+        if (kr == kIOReturnSuccess) {
+            args->scalarOutput[0] = resId;
+            args->scalarOutput[1] = alignedSize;
+            args->scalarOutputCount = 2;
+        }
+        return kr;
+    }
+    case kVirtIOGPUSelectorDestroyResource: {
+        if (args->scalarInputCount < 1)
+            return kIOReturnBadArgument;
+        return gpu->destroyResource(ownerClient, (uint32_t)args->scalarInput[0]);
+    }
+    case kVirtIOGPUSelectorMapBlob: {
+        if (args->scalarInputCount < 2 || args->scalarOutputCount < 2)
+            return kIOReturnBadArgument;
+        uint32_t mapInfo = 0;
+        uint64_t off = args->scalarInput[1];
+        IOReturn kr = gpu->mapBlob((uint32_t)args->scalarInput[0], off, &mapInfo);
+        if (kr == kIOReturnSuccess) {
+            args->scalarOutput[0] = mapInfo;
+            args->scalarOutput[1] = off;
+            args->scalarOutputCount = 2;
+        }
+        return kr;
+    }
+    case kVirtIOGPUSelectorUnmapBlob: {
+        if (args->scalarInputCount < 1)
+            return kIOReturnBadArgument;
+        return gpu->unmapBlob((uint32_t)args->scalarInput[0]);
+    }
+    case kVirtIOGPUSelectorAttachResource: {
+        if (args->scalarInputCount < 2)
+            return kIOReturnBadArgument;
+        return gpu->attachResource((uint32_t)args->scalarInput[0],
+                                   (uint32_t)args->scalarInput[1]);
+    }
+    case kVirtIOGPUSelectorDetachResource: {
+        if (args->scalarInputCount < 2)
+            return kIOReturnBadArgument;
+        return gpu->detachResource((uint32_t)args->scalarInput[0],
+                                   (uint32_t)args->scalarInput[1]);
+    }
+    case kVirtIOGPUSelectorWaitFence: {
+        if (args->scalarInputCount < 1 || args->scalarOutputCount < 1)
+            return kIOReturnBadArgument;
+        uint64_t fenceId = args->scalarInput[0];
+        uint32_t timeoutMs = (args->scalarInputCount >= 2) ? (uint32_t)args->scalarInput[1] : 1000;
+        uint64_t completed = 0;
+        IOReturn kr = gpu->waitFence(fenceId, timeoutMs, &completed);
+        args->scalarOutput[0] = completed;
+        args->scalarOutputCount = 1;
+        return kr;
+    }
+    case kVirtIOGPUSelectorSetScanoutBlob: {
+        if (args->scalarInputCount < 6)
+            return kIOReturnBadArgument;
+        return gpu->setScanoutBlob((uint32_t)args->scalarInput[0],
+                                   (uint32_t)args->scalarInput[1],
+                                   (uint32_t)args->scalarInput[2],
+                                   (uint32_t)args->scalarInput[3],
+                                   (uint32_t)args->scalarInput[4],
+                                   (uint32_t)args->scalarInput[5]);
+    }
+    case kVirtIOGPUSelectorSetRefreshSuppression: {
+        if (args->scalarInputCount < 1)
+            return kIOReturnBadArgument;
+        bool prev = false;
+        IOReturn kr = gpu->setRefreshSuppressed(args->scalarInput[0] != 0, &prev);
+        if (kr == kIOReturnSuccess && args->scalarOutputCount >= 1) {
+            args->scalarOutput[0] = prev ? 1 : 0;
+            args->scalarOutputCount = 1;
+        }
+        return kr;
     }
     default:
         return kIOReturnUnsupported;
@@ -1330,8 +2847,20 @@ IOVirtIOGPUUserClient::start(IOService *provider)
 IOReturn
 IOVirtIOGPUUserClient::clientClose()
 {
+    if (fGPU)
+        fGPU->cleanupClient(this);
     terminate();
     return kIOReturnSuccess;
+}
+
+IOReturn
+IOVirtIOGPUUserClient::clientMemoryForType(UInt32 type, IOOptionBits *options,
+                                           IOMemoryDescriptor **memory)
+{
+    (void)options;
+    if (!fGPU || type == 0)
+        return kIOReturnNotFound;
+    return fGPU->copyResourceMemory(type, memory);
 }
 
 IOReturn
@@ -1344,7 +2873,7 @@ IOVirtIOGPUUserClient::externalMethod(uint32_t selector,
     (void)dispatch;
     (void)target;
     (void)reference;
-    return dispatchGPUSelector(fGPU, selector, args);
+    return dispatchGPUSelector(fGPU, this, selector, args);
 }
 
 bool
@@ -1367,8 +2896,21 @@ IOVirtIOGPUAccelUserClient::start(IOService *provider)
 IOReturn
 IOVirtIOGPUAccelUserClient::clientClose()
 {
+    if (fAccel && fAccel->gpu())
+        fAccel->gpu()->cleanupClient(this);
     terminate();
     return kIOReturnSuccess;
+}
+
+IOReturn
+IOVirtIOGPUAccelUserClient::clientMemoryForType(UInt32 type, IOOptionBits *options,
+                                                IOMemoryDescriptor **memory)
+{
+    (void)options;
+    IOVirtIOGPU *gpu = fAccel ? fAccel->gpu() : NULL;
+    if (!gpu || type == 0)
+        return kIOReturnNotFound;
+    return gpu->copyResourceMemory(type, memory);
 }
 
 IOReturn
@@ -1381,5 +2923,5 @@ IOVirtIOGPUAccelUserClient::externalMethod(uint32_t selector,
     (void)dispatch;
     (void)target;
     (void)reference;
-    return dispatchGPUSelector(fAccel ? fAccel->gpu() : NULL, selector, args);
+    return dispatchGPUSelector(fAccel ? fAccel->gpu() : NULL, this, selector, args);
 }

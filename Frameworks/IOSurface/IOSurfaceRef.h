@@ -360,4 +360,22 @@ kern_return_t IOSurfaceSetYCbCrMatrix(IOSurfaceRef buffer, uint64_t matrix);
 CFTypeID IOSurfaceNotifierGetTypeID(void);
 CFTypeID IOSurfaceSharedEventGetTypeID(void);
 CFTypeID IOSurfaceWiringAssertionGetTypeID(void);
+
+/* P8-GPU-1: VirtIO-GPU zero-copy blob bridge metadata APIs */
+typedef struct IOSurfaceVirtIOBlobInfo {
+    uint32_t virtio_res_id;
+    uint32_t flags;
+    uint64_t blob_id;
+    uint64_t host_shm_offset;
+    uint64_t last_fence_seq;
+} IOSurfaceVirtIOBlobInfo;
+
+kern_return_t IOSurfaceSetVirtIOBlobInfo(IOSurfaceRef buffer, const IOSurfaceVirtIOBlobInfo *info);
+kern_return_t IOSurfaceGetVirtIOBlobInfo(IOSurfaceRef buffer, IOSurfaceVirtIOBlobInfo *outInfo);
+uint32_t      IOSurfaceGetVirtIOResourceID(IOSurfaceRef buffer);
+uint64_t      IOSurfaceGetVirtIOBlobID(IOSurfaceRef buffer);
+uint64_t      IOSurfaceGetVirtIOHostShmOffset(IOSurfaceRef buffer);
+uint64_t      IOSurfaceGetVirtIOFenceSeq(IOSurfaceRef buffer);
+kern_return_t IOSurfaceSetVirtIOFenceSeq(IOSurfaceRef buffer, uint64_t fenceSeq);
+kern_return_t IOSurfaceGetKernelStats(uint64_t *outLiveSurfaces, uint64_t *outCreated, uint64_t *outDestroyed);
 #endif

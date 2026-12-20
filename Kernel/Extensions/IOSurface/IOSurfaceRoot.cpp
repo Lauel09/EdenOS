@@ -1,17 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * IOSurfaceRoot (W8, CANON Phase 4B): kernel registry + shared memory for
- * cross-process IOSurface. Eden-original; user-client selector layout is
- * Eden-private (Frameworks/IOSurface/W8IOSurfaceABI.h), shared only with
- * the Eden IOSurface framework. No hardware assumptions: surfaces are
- * IOBufferMemoryDescriptors mapped into client tasks on request.
- * Semantics measured on the macOS host (tools/tests/W8-iosurface.c +
- * W8-iosurface.host.txt): seed 0 at create, write lock increments;
- * per-process use count 0->1 increments the global (in-use) count;
- * a live mach-port reference also holds the global count; lookup by ID
- * from another process requires a global surface (or an existing
- * reference on the same connection); surface freed when refs and the
- * global count both reach zero.
+ * IOSurfaceRoot (W8, CANON Phase 4B + P8-GPU-1 VirtIO-GPU blob bridge):
+ * kernel registry + shared memory for cross-process IOSurface, extended with
+ * VirtIO-GPU blob metadata (resource_id, blob_id, host_shm_offset, last_fence_seq)
+ * and strict zero-leak lifecycle accounting.
  */
 #include <IOKit/IOLib.h>
 #include <IOKit/IOService.h>
@@ -27,15 +19,23 @@ class IOSurfaceKernelSurface : public OSObject
 {
     OSDeclareDefaultStructors(IOSurfaceKernelSurface);
 public:
-    uint64_t              id;
-    W8SurfaceInfo         info;
+    uint64_t                  id;
+    W8SurfaceInfo             info;
     IOBufferMemoryDescriptor *mem;
-    uint32_t              refs;
-    uint32_t              globalUse;
-    bool                  initWithInfo(uint64_t theID, const W8SurfaceInfo *theInfo);
-    void                  free() APPLE_KEXT_OVERRIDE;
+    uint32_t                  refs;
+    uint32_t                  globalUse;
+    /* P8-GPU-1: VirtIO-GPU zero-copy blob bridge metadata */
+    uint32_t                  virtio_res_id;
+    uint32_t                  virtio_flags;
+    uint64_t                  blob_id;
+    uint64_t                  host_shm_offset;
+    uint64_t                  last_fence_seq;
+
+    bool                      initWithInfo(uint64_t theID, const W8SurfaceInfo *theInfo);
+    void                      free() APPLE_KEXT_OVERRIDE;
 private:
     void fillInfo(W8SurfaceInfo *out);
+    void fillVirtIOInfo(W8SurfaceVirtIOInfo *out);
     friend class IOSurfaceRoot;
     friend class IOSurfacePortToken;
     friend class IOSurfaceUserClient;
@@ -53,6 +53,11 @@ bool IOSurfaceKernelSurface::initWithInfo(uint64_t theID, const W8SurfaceInfo *t
     info.seed = 0;
     refs = 0;
     globalUse = 0;
+    virtio_res_id = 0;
+    virtio_flags = 0;
+    blob_id = 0;
+    host_shm_offset = 0;
+    last_fence_seq = 0;
     vm_size_t cap = info.allocSize ? (vm_size_t)info.allocSize : 1;
     mem = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
         kIOMemoryKernelUserShared | kIODirectionOutIn, cap);
@@ -64,8 +69,22 @@ bool IOSurfaceKernelSurface::initWithInfo(uint64_t theID, const W8SurfaceInfo *t
 
 void IOSurfaceKernelSurface::fillInfo(W8SurfaceInfo *out) { *out = info; }
 
+void IOSurfaceKernelSurface::fillVirtIOInfo(W8SurfaceVirtIOInfo *out)
+{
+    out->virtio_res_id   = virtio_res_id;
+    out->flags           = virtio_flags;
+    out->blob_id         = blob_id;
+    out->host_shm_offset = host_shm_offset;
+    out->last_fence_seq  = last_fence_seq;
+}
+
 void IOSurfaceKernelSurface::free(void)
 {
+    virtio_res_id = 0;
+    virtio_flags = 0;
+    blob_id = 0;
+    host_shm_offset = 0;
+    last_fence_seq = 0;
     if (mem) { mem->release(); mem = 0; }
     super::free();
 }
@@ -77,6 +96,8 @@ public:
     IOLock   *lock;
     OSArray  *surfaces;
     uint64_t  nextID;
+    uint64_t  totalCreated;
+    uint64_t  totalDestroyed;
     virtual bool init(OSDictionary *dict = 0) APPLE_KEXT_OVERRIDE;
     virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
     virtual void stop(IOService *provider) APPLE_KEXT_OVERRIDE;
@@ -97,6 +118,8 @@ bool IOSurfaceRoot::init(OSDictionary *dict)
     lock = IOLockAlloc();
     surfaces = OSArray::withCapacity(16);
     nextID = 1;
+    totalCreated = 0;
+    totalDestroyed = 0;
     return lock && surfaces;
 }
 
@@ -104,7 +127,7 @@ bool IOSurfaceRoot::start(IOService *provider)
 {
     if (!super::start(provider)) return false;
     registerService();
-    IOLog("IOSurfaceRoot: registered (W8)\n");
+    IOLog("IOSurfaceRoot: registered (W8 + P8-GPU-1 blob bridge)\n");
     return true;
 }
 
@@ -137,6 +160,7 @@ void IOSurfaceRoot::maybeDestroyLocked(IOSurfaceKernelSurface *s)
         for (unsigned i = 0; i < surfaces->getCount(); i++) {
             if (surfaces->getObject(i) == (OSObject *)s) {
                 surfaces->removeObject(i);
+                totalDestroyed++;
                 break;
             }
         }
@@ -218,6 +242,7 @@ public:
         IOExternalMethodDispatch *dispatch, OSObject *target, void *reference) APPLE_KEXT_OVERRIDE;
     Rec *findRec(uint64_t theID);
     Rec *addRec(IOSurfaceKernelSurface *s);
+    IOSurfaceKernelSurface *pruneRecLocked(uint64_t theID);
     void dropAllRecords(void);
     static IOReturn mCreate(OSObject *target, void *ref, IOExternalMethodArguments *args);
     static IOReturn mLookup(OSObject *target, void *ref, IOExternalMethodArguments *args);
@@ -232,6 +257,10 @@ public:
     static IOReturn mGetGlobalUse(OSObject *target, void *ref, IOExternalMethodArguments *args);
     static IOReturn mCreateMachPort(OSObject *target, void *ref, IOExternalMethodArguments *args);
     static IOReturn mLookupMachPort(OSObject *target, void *ref, IOExternalMethodArguments *args);
+    static IOReturn mSetVirtIOInfo(OSObject *target, void *ref, IOExternalMethodArguments *args);
+    static IOReturn mGetVirtIOInfo(OSObject *target, void *ref, IOExternalMethodArguments *args);
+    static IOReturn mSetVirtIOFence(OSObject *target, void *ref, IOExternalMethodArguments *args);
+    static IOReturn mGetStats(OSObject *target, void *ref, IOExternalMethodArguments *args);
 };
 
 #undef super
@@ -252,6 +281,10 @@ static const IOExternalMethodDispatch kW8Methods[kW8SelNum] = {
     { (IOExternalMethodAction)&IOSurfaceUserClient::mGetGlobalUse,   1, 0, 1, 0 },
     { (IOExternalMethodAction)&IOSurfaceUserClient::mCreateMachPort, 1, 0, 1, 0 },
     { (IOExternalMethodAction)&IOSurfaceUserClient::mLookupMachPort, 1, 0, 1, kIOUCVariableStructureSize },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mSetVirtIOInfo,  1, kIOUCVariableStructureSize, 0, 0 },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mGetVirtIOInfo,  1, 0, 0, kIOUCVariableStructureSize },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mSetVirtIOFence, 2, 0, 1, 0 },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mGetStats,       0, 0, 3, 0 },
 };
 
 IOReturn IOSurfaceRoot::newUserClient(task_t owningTask, void *securityToken,
@@ -326,6 +359,23 @@ IOSurfaceUserClient::Rec *IOSurfaceUserClient::addRec(IOSurfaceKernelSurface *s)
     r->surf = s; s->retain();
     r->refs = 0; r->machRefs = 0; r->useHeld = false;
     return r;
+}
+
+/* Remove a per-client record once all its local refs/use are zero; returns
+ * the detached surface pointer for the caller to release outside uc->lock. */
+IOSurfaceKernelSurface *IOSurfaceUserClient::pruneRecLocked(uint64_t theID)
+{
+    for (unsigned i = 0; i < nRecs; i++) {
+        if (recs[i].surf && recs[i].surf->id == theID) {
+            if (recs[i].refs == 0 && recs[i].machRefs == 0 && !recs[i].useHeld) {
+                IOSurfaceKernelSurface *s = recs[i].surf;
+                recs[i] = recs[--nRecs];
+                return s;
+            }
+            return 0;
+        }
+    }
+    return 0;
 }
 
 void IOSurfaceUserClient::dropAllRecords(void)
@@ -435,7 +485,10 @@ IOReturn IOSurfaceUserClient::mCreate(OSObject *target, void *ref, IOExternalMet
     IOLockLock(root->lock);
     s->refs = 1;
     root->surfaces->setObject(s);
+    root->totalCreated++;
     IOLockUnlock(root->lock);
+    /* Drop creator's initial ref; ownership now lives in root->surfaces + uc->recs */
+    s->release();
     args->scalarOutput[0] = theID;
     return kIOReturnSuccess;
 }
@@ -489,11 +542,13 @@ IOReturn IOSurfaceUserClient::mRelease(OSObject *target, void *ref, IOExternalMe
     IOLockLock(uc->lock);
     Rec *r = uc->findRec(theID);
     if (r && r->refs > 0) r->refs--;
+    IOSurfaceKernelSurface *pruned = uc->pruneRecLocked(theID);
     IOLockUnlock(uc->lock);
     IOLockLock(root->lock);
     if (s->refs > 0) s->refs--;
     root->maybeDestroyLocked(s);
     IOLockUnlock(root->lock);
+    if (pruned) pruned->release();
     s->release();
     return kIOReturnSuccess;
 }
@@ -578,15 +633,18 @@ IOReturn IOSurfaceUserClient::mDecUse(OSObject *target, void *ref, IOExternalMet
     Rec *r = uc->findRec(theID);
     bool was = r && r->useHeld;
     if (r) r->useHeld = false;
+    IOSurfaceKernelSurface *pruned = uc->pruneRecLocked(theID);
     IOLockUnlock(uc->lock);
-    if (!was) return kIOReturnSuccess;
-    IOLockLock(root->lock);
-    IOSurfaceKernelSurface *s = root->findSurface(theID);
-    if (s) {
-        if (s->globalUse > 0) s->globalUse--;
-        root->maybeDestroyLocked(s);
+    if (was) {
+        IOLockLock(root->lock);
+        IOSurfaceKernelSurface *s = root->findSurface(theID);
+        if (s) {
+            if (s->globalUse > 0) s->globalUse--;
+            root->maybeDestroyLocked(s);
+        }
+        IOLockUnlock(root->lock);
     }
-    IOLockUnlock(root->lock);
+    if (pruned) pruned->release();
     return kIOReturnSuccess;
 }
 
@@ -697,8 +755,84 @@ IOReturn IOSurfaceUserClient::mLookupMachPort(OSObject *target, void *ref, IOExt
         IOLockLock(uc->lock);
         Rec *r2 = uc->findRec(s->id);
         if (r2 && r2->refs > 0) r2->refs--;
+        IOSurfaceKernelSurface *pruned = uc->pruneRecLocked(s->id);
         IOLockUnlock(uc->lock);
+        if (pruned) pruned->release();
     }
     s->release();
     return kr;
+}
+
+IOReturn IOSurfaceUserClient::mSetVirtIOInfo(OSObject *target, void *ref, IOExternalMethodArguments *args)
+{
+    (void)ref;
+    IOSurfaceUserClient *uc = OSDynamicCast(IOSurfaceUserClient, target);
+    if (!uc || !uc->root || !args->structureInput ||
+        args->structureInputSize < sizeof(W8SurfaceVirtIOInfo))
+        return kIOReturnBadArgument;
+    uint64_t theID = args->scalarInput[0];
+    const W8SurfaceVirtIOInfo *in = (const W8SurfaceVirtIOInfo *)args->structureInput;
+    IOSurfaceRoot *root = uc->root;
+    IOLockLock(root->lock);
+    IOSurfaceKernelSurface *s = root->findSurface(theID);
+    if (!s) { IOLockUnlock(root->lock); return kIOReturnNotFound; }
+    s->virtio_res_id   = in->virtio_res_id;
+    s->virtio_flags    = in->flags;
+    s->blob_id         = in->blob_id;
+    s->host_shm_offset = in->host_shm_offset;
+    s->last_fence_seq  = in->last_fence_seq;
+    IOLockUnlock(root->lock);
+    return kIOReturnSuccess;
+}
+
+IOReturn IOSurfaceUserClient::mGetVirtIOInfo(OSObject *target, void *ref, IOExternalMethodArguments *args)
+{
+    (void)ref;
+    IOSurfaceUserClient *uc = OSDynamicCast(IOSurfaceUserClient, target);
+    if (!uc || !uc->root) return kIOReturnBadArgument;
+    vm_size_t need = sizeof(W8SurfaceVirtIOInfo);
+    if (args->structureOutputSize < need || !args->structureOutput) {
+        args->structureOutputSize = need;
+        return kIOReturnBadArgument;
+    }
+    uint64_t theID = args->scalarInput[0];
+    IOSurfaceRoot *root = uc->root;
+    IOLockLock(root->lock);
+    IOSurfaceKernelSurface *s = root->findSurface(theID);
+    if (!s) { IOLockUnlock(root->lock); return kIOReturnNotFound; }
+    s->fillVirtIOInfo((W8SurfaceVirtIOInfo *)args->structureOutput);
+    args->structureOutputSize = need;
+    IOLockUnlock(root->lock);
+    return kIOReturnSuccess;
+}
+
+IOReturn IOSurfaceUserClient::mSetVirtIOFence(OSObject *target, void *ref, IOExternalMethodArguments *args)
+{
+    (void)ref;
+    IOSurfaceUserClient *uc = OSDynamicCast(IOSurfaceUserClient, target);
+    if (!uc || !uc->root) return kIOReturnBadArgument;
+    uint64_t theID = args->scalarInput[0];
+    uint64_t newSeq = args->scalarInput[1];
+    IOSurfaceRoot *root = uc->root;
+    IOLockLock(root->lock);
+    IOSurfaceKernelSurface *s = root->findSurface(theID);
+    if (!s) { IOLockUnlock(root->lock); return kIOReturnNotFound; }
+    args->scalarOutput[0] = s->last_fence_seq;
+    s->last_fence_seq = newSeq;
+    IOLockUnlock(root->lock);
+    return kIOReturnSuccess;
+}
+
+IOReturn IOSurfaceUserClient::mGetStats(OSObject *target, void *ref, IOExternalMethodArguments *args)
+{
+    (void)ref;
+    IOSurfaceUserClient *uc = OSDynamicCast(IOSurfaceUserClient, target);
+    if (!uc || !uc->root) return kIOReturnBadArgument;
+    IOSurfaceRoot *root = uc->root;
+    IOLockLock(root->lock);
+    args->scalarOutput[0] = root->surfaces ? (uint64_t)root->surfaces->getCount() : 0;
+    args->scalarOutput[1] = root->totalCreated;
+    args->scalarOutput[2] = root->totalDestroyed;
+    IOLockUnlock(root->lock);
+    return kIOReturnSuccess;
 }
