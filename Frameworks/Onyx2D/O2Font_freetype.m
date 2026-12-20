@@ -14,6 +14,8 @@
 #include FT_TRUETYPE_TABLES_H
 #include FT_MULTIPLE_MASTERS_H
 #include FT_SFNT_NAMES_H
+#include FT_MODULE_H
+#include FT_DRIVER_H
 
 @implementation O2Font_freetype
 
@@ -25,6 +27,15 @@ FT_Library freeTypeLibrary;
   
    if ( error ) {
      NSLog(@"error initializing FreeType %d",error);
+   } else {
+     /* Enable upstream FreeType CFF stem darkening (Adobe engine) without
+        enabling autofitter vertical emboldening that shifts TTF cap-height
+        centering; TrueType Dark-Mode stem darkening is handled in linear-light
+        compositing via O2BlitCachedGlyph respecting CGContextSetFontSmoothingStyle. */
+     FT_Bool noDarkening = 0;
+     FT_Int darkeningParams[8] = { 500, 325, 1000, 225, 1667, 150, 2333, 0 };
+     FT_Property_Set(freeTypeLibrary, "cff", "no-stem-darkening", &noDarkening);
+     FT_Property_Set(freeTypeLibrary, "cff", "darkening-parameters", darkeningParams);
    }
   }
 }
@@ -72,12 +83,11 @@ FT_Library freeTypeLibrary;
    else if(hasMacRoman){
     _ftEncoding=FT_ENCODING_APPLE_ROMAN;
    }
-   else {
-    NSLog(@"encoding=%c %c %c %c",_face->charmaps[i]->encoding>>24,_face->charmaps[i]->encoding>>16,_face->charmaps[i]->encoding>>8,_face->charmaps[i]->encoding);
+   else if(numberOfCharMaps>0 && _face->charmaps!=NULL && _face->charmaps[0]!=NULL){
     _ftEncoding=_face->charmaps[0]->encoding;
    }
    
-   if(FT_Select_Charmap(_face,_ftEncoding)!=0)
+   if(numberOfCharMaps>0 && FT_Select_Charmap(_face,_ftEncoding)!=0)
     NSLog(@"FT_Select_Charmap(%d) failed",_ftEncoding);
    
    if(!(_face->face_flags&FT_FACE_FLAG_SCALABLE))
@@ -482,6 +492,7 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
 
 -(void)fetchAdvances {
    O2Glyph glyph;
+   BOOL isColor=FT_HAS_COLOR(_face)!=0;
 
    FT_Set_Char_Size(_face,0,_unitsPerEm*64,72,72);
 
@@ -489,8 +500,12 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
 
    for(glyph=0;glyph<_numberOfGlyphs;glyph++){
     FT_Load_Glyph(_face, glyph, FT_LOAD_DEFAULT);
-    
-    _advances[glyph]=_face->glyph->advance.x/(float)(2<<5);
+    int adv=(int)(_face->glyph->advance.x/(float)(2<<5));
+    /* Color emoji fonts with hhea.numHMetrics==0 (e.g. EdenColorEmoji) report
+       0 advance from FreeType despite 1.0em square glyphs; fall back to upem. */
+    if(isColor && adv<=0 && _unitsPerEm>0)
+     adv=(int)_unitsPerEm;
+    _advances[glyph]=adv;
    }
 }
 

@@ -788,7 +788,8 @@ static O2CachedGlyph *O2GlyphCacheLookupOrRender(FT_Face face,O2Glyph glyph,int3
 
 static void O2BlitCachedGlyph(O2Surface *surface,O2Image *mask,int vpx,int vpy,int vpw,int vph,
                               const O2CachedGlyph *g,int dstX0,int dstY0,
-                              float fgR,float fgG,float fgB,float fgA,float globalAlpha) {
+                              float fgR,float fgG,float fgB,float fgA,float globalAlpha,
+                              BOOL smoothFonts,int smoothingStyle,float physH) {
    if(g->width<=0 || g->rows<=0 || g->buffer==NULL)
     return;
    int xMin=MAX(vpx,dstX0);
@@ -808,6 +809,25 @@ static void O2BlitCachedGlyph(O2Surface *surface,O2Image *mask,int vpx,int vpy,i
    float fgLinB=gO2SrgbToLin[(int)lrintf(RI_CLAMP(fgB,0.0f,1.0f)*255.0f)];
    float lumFg=0.2126f*fgLinR+0.7152f*fgLinG+0.0722f*fgLinB;
    unsigned globalAlpha255=(unsigned)lrintf(RI_CLAMP(globalAlpha,0.0f,1.0f)*255.0f);
+
+   /* Polarity-calibrated linear-light gamma exponents matching macOS Retina:
+      - Light Mode (dark text on bright bg): pure sRGB 2.4 linear blending thins
+        dark strokes; lightExp < 1.0 restores crisp, balanced dark-on-light weight.
+      - Dark Mode (light text on dark bg): pure sRGB 2.4 linear blending blooms
+        bright edges while naive sRGB thins them; darkExp > 1.0 calibrates
+        linear-light stem darkening so 11-13pt UI text has authentic macOS
+        weight without haloing or spindly collapse.
+      - Respects CGContextSetShouldSmoothFonts / CGContextSetFontSmoothingStyle
+        and smoothly tapers toward neutral at display sizes (>= 28..64px). */
+   float lightBase=0.90f, darkBase=1.82f;
+   if(smoothFonts && smoothingStyle!=0){
+    if(smoothingStyle==1)      { lightBase=0.80f; darkBase=1.70f; }
+    else if(smoothingStyle==3) { lightBase=0.60f; darkBase=1.38f; }
+    else                       { lightBase=0.72f; darkBase=1.56f; } /* style 2 / 16 default */
+   }
+   float sizeT=RI_CLAMP((physH-28.0f)/36.0f,0.0f,1.0f);
+   float lightExp=lightBase+(0.90f-lightBase)*sizeT;
+   float darkExp=darkBase+(1.82f-darkBase)*sizeT;
 
    int y;
    for(y=yMin;y<yMax;y++){
@@ -867,8 +887,10 @@ static void O2BlitCachedGlyph(O2Surface *surface,O2Image *mask,int vpx,int vpy,i
        float bgLinG=gO2SrgbToLin[d.g];
        float bgLinB=gO2SrgbToLin[d.b];
        float lumBg=0.2126f*bgLinR+0.7152f*bgLinG+0.0722f*bgLinB;
-       if(lumFg>lumBg+0.15f)
-        cov=powf(cov,0.84f);
+       if(lumFg>lumBg+0.12f)
+        cov=powf(cov,darkExp);
+       else if(lumBg>lumFg+0.12f)
+        cov=powf(cov,lightExp);
        float invCov=1.0f-cov;
        dst[c].a=255;
        dst[c].r=O2LinearToSrgb8(fgLinR*cov+bgLinR*invCov);
@@ -884,8 +906,10 @@ static void O2BlitCachedGlyph(O2Surface *surface,O2Image *mask,int vpx,int vpy,i
        float bgLinB=gO2SrgbToLin[ub];
        if(d.a>=128){
         float lumBg=0.2126f*bgLinR+0.7152f*bgLinG+0.0722f*bgLinB;
-        if(lumFg>lumBg+0.15f)
-         cov=powf(cov,0.84f);
+        if(lumFg>lumBg+0.12f)
+         cov=powf(cov,darkExp);
+        else if(lumBg>lumFg+0.12f)
+         cov=powf(cov,lightExp);
        }
        float outA=cov+dA*(1.0f-cov);
        float wBg=dA*(1.0f-cov);
@@ -986,6 +1010,8 @@ static void O2BlitCachedGlyph(O2Surface *surface,O2Image *mask,int vpx,int vpy,i
      int32_t sizeX26_6=(int32_t)llround(pointSize*scaleX*64.0);
      int32_t sizeY26_6=(int32_t)llround(pointSize*scaleY*64.0);
 
+     BOOL smoothFonts=gState->_shouldSmoothFonts && O2ContextAllowsFontSmoothing(self);
+     int smoothingStyle=gState->_fontSmoothingStyle;
      pthread_mutex_lock(&gO2GlyphCacheLock);
      for(i=0;i<count;i++){
       O2AffineTransform tm=O2ContextGetTextMatrix(self);
@@ -999,7 +1025,8 @@ static void O2BlitCachedGlyph(O2Surface *surface,O2Image *mask,int vpx,int vpy,i
        int dstX0=ix+cached->left;
        int dstY0=(int)llround(fy)-cached->top;
        O2BlitCachedGlyph(targetSurface,mask,self->_vpx,self->_vpy,self->_vpwidth,self->_vpheight,
-                         cached,dstX0,dstY0,fgR,fgG,fgB,fgA,globalAlpha);
+                         cached,dstX0,dstY0,fgR,fgG,fgB,fgA,globalAlpha,
+                         smoothFonts,smoothingStyle,(float)physH);
       }
       O2ContextConcatAdvancesToTextMatrix(self,advances+i,1);
      }

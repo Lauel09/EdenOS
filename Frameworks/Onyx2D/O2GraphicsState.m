@@ -44,6 +44,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _shouldSubpixelPositionFonts=YES;
    _shouldSubpixelQuantizeFonts=YES;
    _shouldSmoothFonts=YES;
+   _fontSmoothingStyle=16;
    _renderingIntent=kO2RenderingIntentRelativeColorimetric;
    _antialiasingQuality=64;
 	_alpha = 1.;
@@ -108,6 +109,7 @@ O2GState *O2GStateCopyWithZone(O2GState *self,NSZone *zone) {
 	copy->_alpha = self->_alpha;
 	copy->_shouldSubpixelPositionFonts = self->_shouldSubpixelPositionFonts;
 	copy->_shouldSubpixelQuantizeFonts = self->_shouldSubpixelQuantizeFonts;
+	copy->_fontSmoothingStyle = self->_fontSmoothingStyle;
 	
    return copy;
 }
@@ -436,6 +438,15 @@ void O2GStateSetTextHorizontalScaling(O2GState *self,CGFloat value) {
 -(void)setShouldSmoothFonts:(BOOL)yesOrNo {
    _shouldSmoothFonts=yesOrNo;
    _fontIsDirty=YES;
+}
+
+-(void)setFontSmoothingStyle:(int)style {
+   _fontSmoothingStyle=style;
+   _fontIsDirty=YES;
+}
+
+-(int)fontSmoothingStyle {
+   return _fontSmoothingStyle;
 }
 
 void O2GStateSetLineWidth(O2GState *self,float width){

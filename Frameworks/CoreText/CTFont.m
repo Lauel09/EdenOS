@@ -419,11 +419,29 @@ static void _EdenDescriptorTraits(CTFontDescriptorRef descriptor, CTFontSymbolic
     if (![traits isKindOfClass:[NSDictionary class]]) return;
     NSDictionary *t = (NSDictionary *)traits;
     id sym = [t objectForKey:(id)kCTFontSymbolicTrait];
-    if ([sym isKindOfClass:[NSNumber class]] && symbolic) *symbolic = (CTFontSymbolicTraits)[sym unsignedIntValue];
+    if (sym != nil && symbolic) {
+        if (CFGetTypeID((CFTypeRef)sym) == CFNumberGetTypeID()) {
+            uint32_t s32 = 0;
+            if (CFNumberGetValue((CFNumberRef)sym, kCFNumberSInt32Type, &s32))
+                *symbolic = (CTFontSymbolicTraits)s32;
+        } else if ([sym isKindOfClass:[NSNumber class]]) {
+            *symbolic = (CTFontSymbolicTraits)[sym unsignedIntValue];
+        }
+    }
     id w = [t objectForKey:(id)kCTFontWeightTrait];
-    if ([w isKindOfClass:[NSNumber class]]) {
-        if (weight) *weight = [w doubleValue];
-        if (hasWeight) *hasWeight = true;
+    if (w != nil) {
+        double dv = 0.0;
+        BOOL got = NO;
+        if (CFGetTypeID((CFTypeRef)w) == CFNumberGetTypeID()) {
+            got = CFNumberGetValue((CFNumberRef)w, kCFNumberDoubleType, &dv) ? YES : NO;
+        } else if ([w isKindOfClass:[NSNumber class]]) {
+            dv = [w doubleValue];
+            got = YES;
+        }
+        if (got) {
+            if (weight) *weight = dv;
+            if (hasWeight) *hasWeight = true;
+        }
     }
 }
 
@@ -499,6 +517,33 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size, CGAffineT
     _EdenCTFontDescriptor *attrDesc = (_EdenCTFontDescriptor *)attributes;
     id overrideName = attrDesc ? [attrDesc attributeForKey:kCTFontNameAttribute] : nil;
     id overrideFamily = attrDesc ? [attrDesc attributeForKey:kCTFontFamilyNameAttribute] : nil;
+    id overrideTraits = attrDesc ? [attrDesc attributeForKey:kCTFontTraitsAttribute] : nil;
+    if (overrideName == nil && overrideFamily == nil && overrideTraits != nil) {
+        CTFontSymbolicTraits symbolic = 0;
+        double weight = 0.0;
+        bool hasWeight = false;
+        _EdenDescriptorTraits(attributes, &symbolic, &weight, &hasWeight);
+        if (!hasWeight) weight = (symbolic & kCTFontTraitBold) ? 0.4 : CTFontGetWeight(font);
+        CFStringRef family = CTFontCopyFamilyName(font);
+        CTFontRef resolved = family ? _EdenCreateFontForFamily(family, symbolic, weight, useSize) : NULL;
+        if (family) CFRelease(family);
+        if (resolved != NULL) {
+            [(KTFont *)resolved setMatrix:m];
+            NSDictionary *variation = [kt variation];
+            id add = [attrDesc attributeForKey:kCTFontVariationAttribute];
+            if ([add isKindOfClass:[NSDictionary class]]) {
+                NSMutableDictionary *merged = [NSMutableDictionary dictionary];
+                if ([variation isKindOfClass:[NSDictionary class]]) [merged addEntriesFromDictionary:variation];
+                [merged addEntriesFromDictionary:add];
+                variation = merged;
+            }
+            if ([variation isKindOfClass:[NSDictionary class]]) [(KTFont *)resolved setVariation:variation];
+            NSString *usage = [attrDesc attributeForKey:kCTFontDescriptorTextStyleAttribute];
+            if (usage == nil) usage = [kt uiUsage];
+            if ([usage isKindOfClass:[NSString class]]) [(KTFont *)resolved setUIUsage:usage];
+            return resolved;
+        }
+    }
     if (overrideName == nil && overrideFamily == nil) {
         CGFontRef cg = [kt cgFont];
         if (cg != NULL) {

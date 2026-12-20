@@ -302,6 +302,8 @@ void O2ContextSetFont(O2ContextRef self, O2FontRef font);
 void O2ContextSetFontSize(O2ContextRef self, O2Float size);
 void O2ContextSelectFont(O2ContextRef self, const char *name, O2Float size, O2TextEncoding encoding);
 void O2ContextSetShouldSmoothFonts(O2ContextRef self, BOOL yesOrNo);
+void O2ContextSetFontSmoothingStyle(O2ContextRef self, int style);
+int O2ContextGetFontSmoothingStyle(O2ContextRef self);
 
 void O2ContextSetLineWidth(O2ContextRef self, O2Float width);
 void O2ContextSetLineCap(O2ContextRef self, O2LineCap lineCap);

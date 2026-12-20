@@ -276,6 +276,9 @@ static NSString *canonicalFamilyName(NSString *family) {
         { "monaco", "JetBrains Mono" },
         { "sfmono", "JetBrains Mono" },
         { "andalemono", "JetBrains Mono" },
+        { "interdisplay", "Inter Display" },
+        { ".sfnsdisplay", "Inter Display" },
+        { ".sfuidisplay", "Inter Display" },
         { ".applesystemuifont", "Inter" },
         { ".sfns", "Inter" },
         { ".sfui", "Inter" },
@@ -810,7 +813,12 @@ CGFontRef _EdenCTFontManagerCopyFontForFamilyAndTraits(CFStringRef family, CTFon
     unsigned bestFace = 0;
     int bestExtra = 0;
     double bestDistance = 0;
+    bool bestIsVar = true;
     CFStringRef bestName = NULL;
+    /* When caller requests Semibold (0.30) or heavier via kCTFontWeightTrait
+       without also setting kCTFontTraitBold, do not penalize the bold bit so
+       Inter-SemiBold/Inter-Bold can beat Inter-Medium. */
+    unsigned extraMask = (target >= 0.28) ? kCTFontTraitItalic : (kCTFontTraitBold | kCTFontTraitItalic);
     for (NSString *path in paths) {
         NSData *data = [[NSData alloc] initWithContentsOfFile:path];
         if (data == nil) continue;
@@ -825,12 +833,15 @@ CGFontRef _EdenCTFontManagerCopyFontForFamilyAndTraits(CFStringRef family, CTFon
             _EdenFaceTraits((CFDataRef)data, offsets[i], &weight, &bits);
             bits &= (kCTFontTraitBold | kCTFontTraitItalic);
             if ((bits & want) != want) continue;
-            int extra = __builtin_popcount(bits & ~want);
+            int extra = __builtin_popcount((bits & extraMask) & ~want);
             double distance = fabs(_EdenWeightTrait(weight) - target);
+            bool isVar = faceTable((CFDataRef)data, offsets[i], "fvar", NULL, NULL);
             CFStringRef name = copyPostScriptName((CFDataRef)data, offsets[i]);
             bool better = bestName == NULL || extra < bestExtra ||
-                (extra == bestExtra && (distance < bestDistance ||
-                 (distance == bestDistance && name != NULL && CFStringCompare(name, bestName, 0) == kCFCompareLessThan)));
+                (extra == bestExtra && (distance + 1e-6 < bestDistance ||
+                 (fabs(distance - bestDistance) <= 1e-6 &&
+                  ((!isVar && bestIsVar) ||
+                   (isVar == bestIsVar && name != NULL && CFStringCompare(name, bestName, 0) == kCFCompareLessThan)))));
             if (better) {
                 if (bestName) CFRelease(bestName);
                 bestName = name;
@@ -840,6 +851,7 @@ CGFontRef _EdenCTFontManagerCopyFontForFamilyAndTraits(CFStringRef family, CTFon
                 bestFace = offsets[i];
                 bestExtra = extra;
                 bestDistance = distance;
+                bestIsVar = isVar;
             }
             if (name) CFRelease(name);
         }

@@ -18,17 +18,6 @@ THE SOFTWARE IS PROVIDED "AS IS",WITHOUT WARRANTY OF ANY KIND,EXPRESS OR IMPLIED
 #include <objc/runtime.h>
 #include <stdlib.h>
 
-static char kCGFontSmoothingStackKey;
-
-static NSMutableArray *Z2FontSmoothingStack(CGContextRef context, bool create) {
-   if (context == NULL) return nil;
-   NSMutableArray *stack = (NSMutableArray *)objc_getAssociatedObject((id)context, &kCGFontSmoothingStackKey);
-   if (stack == nil && create) {
-      stack = [NSMutableArray arrayWithObject:[NSNumber numberWithInt:16]];
-      objc_setAssociatedObject((id)context, &kCGFontSmoothingStackKey, stack, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-   }
-   return stack;
-}
 
 /* Apple: CGContext.h uses CGFloat (double on LP64) for every geometry and
    color-component argument; Onyx2D's O2Float is float.  Scalar arguments
@@ -159,18 +148,10 @@ CGPathRef CGContextCopyPath(CGContextRef context)
 }
 
 void CGContextSaveGState(CGContextRef context){
-   NSMutableArray *stack = Z2FontSmoothingStack(context, false);
-   if (stack != nil && [stack count] > 0) {
-      [stack addObject:[stack lastObject]];
-   }
    O2ContextSaveGState(context);
 }
 
 void CGContextRestoreGState(CGContextRef context){
-   NSMutableArray *stack = Z2FontSmoothingStack(context, false);
-   if (stack != nil && [stack count] > 1) {
-      [stack removeLastObject];
-   }
    O2ContextRestoreGState(context);
 }
 
@@ -676,18 +657,11 @@ bool CGContextGetAllowsFontSmoothing(CGContextRef context) {
 }
 
 void CGContextSetFontSmoothingStyle(CGContextRef context, int style) {
-    NSMutableArray *stack = Z2FontSmoothingStack(context, true);
-    if (stack != nil && [stack count] > 0) {
-        [stack replaceObjectAtIndex:[stack count] - 1 withObject:[NSNumber numberWithInt:style]];
-    }
+    O2ContextSetFontSmoothingStyle(context, style);
 }
 
 int CGContextGetFontSmoothingStyle(CGContextRef context) {
-    NSMutableArray *stack = Z2FontSmoothingStack(context, false);
-    if (stack != nil && [stack count] > 0) {
-        return [[stack lastObject] intValue];
-    }
-    return 16;
+    return O2ContextGetFontSmoothingStyle(context);
 }
 
 void CGContextSetAllowsFontSubpixelPositioning(CGContextRef context, bool yesOrNo) {

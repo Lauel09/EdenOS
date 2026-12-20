@@ -910,7 +910,9 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, CGPo
        base font via CTFontCreateForString so CTLine shaping and drawing
        produce zero .notdef tofu boxes. */
     if (count > 0 && _font != NULL && _attributed != NULL) {
-        NSMutableAttributedString *mut = nil;
+        BOOL isNSAttr = (CFGetTypeID(_attributed) != CFAttributedStringGetTypeID());
+        NSMutableAttributedString *nsMut = nil;
+        CFMutableAttributedStringRef cfMut = NULL;
         for (NSUInteger i = 0; i < count; i++) {
             unichar hi = [_string characterAtIndex:i];
             NSUInteger step = 1;
@@ -930,17 +932,23 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, CGPo
                 CTFontRef fb = CTFontCreateForString(baseFont, (CFStringRef)_string, CFRangeMake((CFIndex)i, (CFIndex)step));
                 if (fb != NULL) {
                     if (fb != baseFont) {
-                        if (mut == nil) mut = [(NSAttributedString *)_attributed mutableCopy];
-                        [mut addAttribute:(NSString *)kCTFontAttributeName value:(id)fb range:NSMakeRange(i, step)];
+                        if (isNSAttr) {
+                            if (nsMut == nil) nsMut = [(NSAttributedString *)_attributed mutableCopy];
+                            [nsMut addAttribute:(NSString *)kCTFontAttributeName value:(id)fb range:NSMakeRange(i, step)];
+                        } else {
+                            if (cfMut == NULL) cfMut = CFAttributedStringCreateMutableCopy(kCFAllocatorDefault, 0, _attributed);
+                            if (cfMut != NULL)
+                                CFAttributedStringSetAttribute(cfMut, CFRangeMake((CFIndex)i, (CFIndex)step), kCTFontAttributeName, fb);
+                        }
                     }
                     CFRelease(fb);
                 }
             }
             i += step - 1;
         }
-        if (mut != nil) {
+        if (nsMut != nil || cfMut != NULL) {
             CFRelease(_attributed);
-            _attributed = (CFAttributedStringRef)mut;
+            _attributed = nsMut != nil ? (CFAttributedStringRef)nsMut : cfMut;
             if (_run) {
                 if (_run->_attributed) CFRelease(_run->_attributed);
                 _run->_attributed = (CFAttributedStringRef)CFRetain(_attributed);

@@ -47,10 +47,14 @@ static CGFloat KTScaleMetric(CGFloat units, NSUInteger upem, CGFloat size) {
    CFStringRef family = CFSTR(".AppleSystemUIFont");
    if (uiFontType == 0) family = CFSTR("Helvetica");
    else if (uiFontType == 1) family = CFSTR(".AppleSystemUIFontMonospaced");
+   else if (size >= 20.0) family = CFSTR("Inter Display");
    BOOL bold = uiFontType == 3 || uiFontType == 5 || uiFontType == 7 ||
        uiFontType == 15 || uiFontType == 18 || uiFontType == 20;
    CGFontRef font = _EdenCTFontManagerCopyFontForFamilyAndTraits(family,
        bold ? kCTFontTraitBold : 0, bold ? 0.4 : 0.0);
+   if (font == NULL && uiFontType != 0 && uiFontType != 1)
+       font = _EdenCTFontManagerCopyFontForFamilyAndTraits(CFSTR(".AppleSystemUIFont"),
+           bold ? kCTFontTraitBold : 0, bold ? 0.4 : 0.0);
    if (font == NULL) font = CGFontCreateWithFontName(family);
    if (font == NULL) return nil;
    self = [self initWithFont:font size:size];

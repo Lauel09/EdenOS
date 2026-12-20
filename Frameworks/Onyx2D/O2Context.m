@@ -1057,6 +1057,20 @@ void O2ContextSetShouldSmoothFonts(O2ContextRef self,BOOL yesOrNo) {
    [O2ContextCurrentGState(self) setShouldSmoothFonts:yesOrNo];
 }
 
+void O2ContextSetFontSmoothingStyle(O2ContextRef self,int style) {
+   if(self==nil)
+    return;
+
+   [O2ContextCurrentGState(self) setFontSmoothingStyle:style];
+}
+
+int O2ContextGetFontSmoothingStyle(O2ContextRef self) {
+   if(self==nil)
+    return 16;
+
+   return [O2ContextCurrentGState(self) fontSmoothingStyle];
+}
+
 void O2ContextSetLineWidth(O2ContextRef self,O2Float width) {
    if(self==nil)
     return;
