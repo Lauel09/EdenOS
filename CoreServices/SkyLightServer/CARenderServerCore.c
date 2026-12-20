@@ -671,6 +671,31 @@ void ca_render_server_evict_surface(uint32_t iosurface_id)
     pthread_mutex_unlock(&g_ca_lock);
 }
 
+void ca_render_server_sync_blur_policy(int enabled, uint32_t theme_family,
+                                       uint32_t high_contrast)
+{
+    pthread_mutex_lock(&g_ca_lock);
+    sl_backdrop_set_blur_enabled(enabled ? 1 : 0);
+    sl_backdrop_set_harmony_style((int)theme_family, high_contrast ? 1 : 0);
+    if (!enabled && sl_vk_comp_is_active()) {
+        sl_vk_comp_drop_blur_targets();
+    }
+    pthread_mutex_unlock(&g_ca_lock);
+}
+
+size_t ca_render_server_get_blur_cache_bytes(void)
+{
+    size_t bytes = 0;
+    pthread_mutex_lock(&g_ca_lock);
+    if (sl_vk_comp_is_active()) {
+        bytes = sl_vk_comp_blur_buffer_bytes();
+    } else {
+        bytes = sl_backdrop_blur_buffer_bytes();
+    }
+    pthread_mutex_unlock(&g_ca_lock);
+    return bytes;
+}
+
 static void ca_display_probe_locked(void)
 {
     ca_display_probe_internal_locked(0);
@@ -1657,6 +1682,7 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
                                     struct ca_clip full,
                                     const ca_window_snapshot_t *win,
                                     int dark_mode,
+                                    const ca_desktop_snapshot_t *desk,
                                     const struct ca_chrome_lut *lut)
 {
     int x = win->x;
@@ -1665,15 +1691,20 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
     int h = win->h;
     int tb_y = y - CA_TITLEBAR_HEIGHT;
     int total_h = h + CA_TITLEBAR_HEIGHT;
-    int r = lut->corner_r;
+    uint32_t theme_family = desk ? desk->theme_family : SL_HARMONY_THEME_MODERN;
+    uint32_t accent_color = desk ? desk->accent_color : SL_HARMONY_ACCENT_TEAL;
+    int high_contrast = (desk && desk->increase_contrast) ? 1 : 0;
+    int classic = (theme_family == SL_HARMONY_THEME_CLASSIC) ? 1 : 0;
+    int r = classic ? 6 : lut->corner_r;
+    if (r > lut->corner_r) r = lut->corner_r;
     if (r > w / 2) r = w / 2;
     if (r > CA_TITLEBAR_HEIGHT) r = CA_TITLEBAR_HEIGHT;
 
     (void)total_h;
-    /* Note: two-layer drop shadow & 1px specular rim are rendered around the
-     * full window frame in composite_single_rect_locked (P7-VF1). */
+    /* Note: two-layer drop shadow & 1px hairline rim are rendered around the
+     * full window frame in composite_single_rect_locked. */
 
-    /* 2. 26px titlebar vertical gradient (opaque) or subtle vibrancy sheen (frosted) */
+    /* 2. 26px Harmony titlebar (warm Modern flat/elevated or Classic beveled) */
     struct ca_clip tb_clip = clip_intersect(full, (struct ca_clip){ x, tb_y, x + w, y });
     int has_backdrop = (win->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
                         win->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
@@ -1683,24 +1714,52 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
             float t = (float)ty_rel / (float)(CA_TITLEBAR_HEIGHT - 1);
             uint8_t tr, tg, tb;
             if (dark_mode) {
-                if (win->focused) {
-                    tr = (uint8_t)(60.0f - t * 14.0f + 0.5f);
-                    tg = (uint8_t)(62.0f - t * 14.0f + 0.5f);
-                    tb = (uint8_t)(67.0f - t * 14.0f + 0.5f);
+                if (classic) {
+                    if (win->focused) {
+                        /* Classic Dark beveled: #2B2824 -> #24211E */
+                        tr = (uint8_t)(43.0f - t * 7.0f + 0.5f);
+                        tg = (uint8_t)(40.0f - t * 7.0f + 0.5f);
+                        tb = (uint8_t)(36.0f - t * 6.0f + 0.5f);
+                    } else {
+                        tr = (uint8_t)(35.0f - t * 4.0f + 0.5f);
+                        tg = (uint8_t)(33.0f - t * 4.0f + 0.5f);
+                        tb = (uint8_t)(30.0f - t * 3.0f + 0.5f);
+                    }
                 } else {
-                    tr = (uint8_t)(44.0f - t * 6.0f + 0.5f);
-                    tg = (uint8_t)(45.0f - t * 6.0f + 0.5f);
-                    tb = (uint8_t)(49.0f - t * 6.0f + 0.5f);
+                    if (win->focused) {
+                        /* Modern Dark warm obsidian: #24221F -> #211F1C */
+                        tr = (uint8_t)(36.0f - t * 3.0f + 0.5f);
+                        tg = (uint8_t)(34.0f - t * 3.0f + 0.5f);
+                        tb = (uint8_t)(31.0f - t * 3.0f + 0.5f);
+                    } else {
+                        tr = (uint8_t)(30.0f - t * 2.0f + 0.5f);
+                        tg = (uint8_t)(28.0f - t * 2.0f + 0.5f);
+                        tb = (uint8_t)(26.0f - t * 2.0f + 0.5f);
+                    }
                 }
             } else {
-                if (win->focused) {
-                    tr = (uint8_t)(248.0f - t * 15.0f + 0.5f);
-                    tg = (uint8_t)(249.0f - t * 14.0f + 0.5f);
-                    tb = (uint8_t)(251.0f - t * 12.0f + 0.5f);
+                if (classic) {
+                    if (win->focused) {
+                        /* Classic Light beveled parchment: #DCD7CC -> #D3CEC2 */
+                        tr = (uint8_t)(220.0f - t * 9.0f + 0.5f);
+                        tg = (uint8_t)(215.0f - t * 9.0f + 0.5f);
+                        tb = (uint8_t)(204.0f - t * 10.0f + 0.5f);
+                    } else {
+                        tr = (uint8_t)(214.0f - t * 6.0f + 0.5f);
+                        tg = (uint8_t)(210.0f - t * 6.0f + 0.5f);
+                        tb = (uint8_t)(202.0f - t * 6.0f + 0.5f);
+                    }
                 } else {
-                    tr = (uint8_t)(229.0f - t * 9.0f + 0.5f);
-                    tg = (uint8_t)(231.0f - t * 9.0f + 0.5f);
-                    tb = (uint8_t)(235.0f - t * 8.0f + 0.5f);
+                    if (win->focused) {
+                        /* Modern Light warm parchment: #F2EFE9 -> #EFECE5 */
+                        tr = (uint8_t)(242.0f - t * 3.0f + 0.5f);
+                        tg = (uint8_t)(239.0f - t * 3.0f + 0.5f);
+                        tb = (uint8_t)(233.0f - t * 4.0f + 0.5f);
+                    } else {
+                        tr = (uint8_t)(234.0f - t * 3.0f + 0.5f);
+                        tg = (uint8_t)(231.0f - t * 3.0f + 0.5f);
+                        tb = (uint8_t)(224.0f - t * 3.0f + 0.5f);
+                    }
                 }
             }
             uint32_t solid_px = (255u << 24) | ((uint32_t)tr << 16) | ((uint32_t)tg << 8) | (uint32_t)tb;
@@ -1732,29 +1791,36 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
 
     /* Subtle top inner specular highlight across the straight titlebar crown */
     if (w > 2 * r) {
-        uint8_t hi_a = dark_mode ? (win->focused ? 32 : 16) : (win->focused ? 168 : 96);
-        fill_solid_bgra(base, stride, tb_clip, x + r, tb_y + 1, w - 2 * r, 1, 255, 255, 255, hi_a);
+        uint8_t hi_a = dark_mode ? (win->focused ? 26 : 14) : (win->focused ? 148 : 84);
+        fill_solid_bgra(base, stride, tb_clip, x + r, tb_y + 1, w - 2 * r, 1, 255, 252, 246, hi_a);
     }
 
     /* Hairline bottom titlebar separator */
     if (dark_mode) {
-        fill_solid_bgra(base, stride, full, x, y - 1, w, 1, 0, 0, 0, has_backdrop ? 72 : 112);
-        fill_solid_bgra(base, stride, full, x, y - 2, w, 1, 255, 255, 255, has_backdrop ? 20 : 12);
+        fill_solid_bgra(base, stride, full, x, y - 1, w, 1, 0, 0, 0,
+                        high_contrast ? 168 : (has_backdrop ? 72 : 112));
+        fill_solid_bgra(base, stride, full, x, y - 2, w, 1, 255, 250, 242, has_backdrop ? 18 : 12);
     } else {
-        fill_solid_bgra(base, stride, full, x, y - 1, w, 1, 0, 0, 0, has_backdrop ? 24 : 34);
+        fill_solid_bgra(base, stride, full, x, y - 1, w, 1, 28, 25, 23,
+                        high_contrast ? 96 : (has_backdrop ? 26 : 36));
     }
 
-    /* 3. Modern macOS 12pt AA traffic-light orbs with 1px outer stroke, inner
-     *    top specular highlight, and crisp SDF vector hover glyphs (P7-VF6c) */
+    /* 3. EdenOS Harmony 16x16pt geometric window controls (x, -, zoom)
+     *    with always-visible idle glyphs and semantic per-button hover tinting. */
     int btn_cy = tb_y + CA_TITLEBAR_HEIGHT / 2;
-    int show_colors = (win->focused || win->traffic_hover);
     sl_clip_rect_t sl_tb_clip = { tb_clip.x0, tb_clip.y0, tb_clip.x1, tb_clip.y1 };
-    sl_chrome_draw_traffic_light_bgra(base, stride, sl_tb_clip,
-                                      x + 14, btn_cy, show_colors, dark_mode, 1, win->traffic_hover);
-    sl_chrome_draw_traffic_light_bgra(base, stride, sl_tb_clip,
-                                      x + 34, btn_cy, show_colors, dark_mode, 2, win->traffic_hover);
-    sl_chrome_draw_traffic_light_bgra(base, stride, sl_tb_clip,
-                                      x + 54, btn_cy, show_colors, dark_mode, 3, win->traffic_hover);
+    sl_chrome_draw_harmony_control_bgra(base, stride, sl_tb_clip,
+                                        x + 14, btn_cy, 1, win->focused,
+                                        (win->hover_button == 1), dark_mode,
+                                        theme_family, accent_color, high_contrast);
+    sl_chrome_draw_harmony_control_bgra(base, stride, sl_tb_clip,
+                                        x + 34, btn_cy, 2, win->focused,
+                                        (win->hover_button == 2), dark_mode,
+                                        theme_family, accent_color, high_contrast);
+    sl_chrome_draw_harmony_control_bgra(base, stride, sl_tb_clip,
+                                        x + 54, btn_cy, 3, win->focused,
+                                        (win->hover_button == 3), dark_mode,
+                                        theme_family, accent_color, high_contrast);
 
     /* 4. Crisp cached Retina CoreText centered title with ellipsis truncation */
     const char *title = (win->title[0] != '\0') ? win->title : "Window";
@@ -1767,11 +1833,11 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
         sl_clip_rect_t sl_tclip = { tclip.x0, tclip.y0, tclip.x1, tclip.y1 };
         uint8_t tr, tg, tb_c, ta;
         if (dark_mode) {
-            if (win->focused) { tr = 244; tg = 246; tb_c = 250; ta = 245; }
-            else              { tr = 160; tg = 166; tb_c = 176; ta = 200; }
+            if (win->focused) { tr = 0xF5; tg = 0xF2; tb_c = 0xEC; ta = 248; }
+            else              { tr = 0xB8; tg = 0xB2; tb_c = 0xA6; ta = 196; }
         } else {
-            if (win->focused) { tr = 24; tg = 28; tb_c = 36; ta = 240; }
-            else              { tr = 114; tg = 120; tb_c = 130; ta = 196; }
+            if (win->focused) { tr = 0x1C; tg = 0x19; tb_c = 0x17; ta = 245; }
+            else              { tr = 0x57; tg = 0x53; tb_c = 0x4E; ta = 196; }
         }
         sl_chrome_draw_text_bgra(base, stride, sl_tclip,
                                  title,
@@ -1782,10 +1848,10 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
                                  tr, tg, tb_c, ta, g_disp.backing_scale);
     }
 
-    /* Subtle live-resize highlight border when actively resizing */
+    /* Subtle live-resize highlight border when actively resizing (Eden Teal) */
     if (win->resizing) {
-        fill_solid_bgra(base, stride, full, x + r, tb_y, w - 2 * r, 2, 38, 126, 232, 255);
-        fill_solid_bgra(base, stride, full, x + r, y + h - 1, w - 2 * r, 2, 38, 126, 232, 255);
+        fill_solid_bgra(base, stride, full, x + r, tb_y, w - 2 * r, 2, 15, 118, 110, 255);
+        fill_solid_bgra(base, stride, full, x + r, y + h - 1, w - 2 * r, 2, 15, 118, 110, 255);
     }
 }
 
@@ -1815,15 +1881,15 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
             fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 0, 0, 0, 26);
     }
 
-    /* Small geometric EdenOS diamond accent mark */
+    /* Small geometric EdenOS diamond accent mark (Eden Teal + Terracotta) */
     int ecx = 14, ecy = mb_h / 2;
     for (int dy = -5; dy <= 5; dy++) {
         int span = 5 - (dy < 0 ? -dy : dy);
         for (int dx = -span; dx <= span; dx++) {
             if (dy <= 0)
-                put_pixel_bgra(base, stride, bar, ecx + dx, ecy + dy, 38, 126, 232, 255);
+                put_pixel_bgra(base, stride, bar, ecx + dx, ecy + dy, 15, 118, 110, 255);
             else
-                put_pixel_bgra(base, stride, bar, ecx + dx, ecy + dy, 240, 92, 74, 255);
+                put_pixel_bgra(base, stride, bar, ecx + dx, ecy + dy, 184, 74, 57, 255);
         }
     }
 
@@ -2327,10 +2393,10 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
                 struct ca_clip bclip = clip_intersect(
                     dirty, (struct ca_clip){ fx, fy, fx + fw, fy + fh });
                 if (bclip.x0 < bclip.x1 && bclip.y0 < bclip.y1) {
-                    uint8_t tr = eff_dark ? 34 : 244;
-                    uint8_t tg = eff_dark ? 36 : 246;
-                    uint8_t tb = eff_dark ? 44 : 250;
-                    uint32_t ta = (uint32_t)(0.82f * wins[i].alpha * 255.0f);
+                    uint8_t tr = eff_dark ? 0x1F : 0xF3;
+                    uint8_t tg = eff_dark ? 0x1D : 0xEF;
+                    uint8_t tb = eff_dark ? 0x1A : 0xE6;
+                    uint32_t ta = (uint32_t)(0.92f * wins[i].alpha * 255.0f);
                     if (ta > 255u) ta = 255u;
                     uint32_t ia = 255u - ta;
                     for (int y = bclip.y0; y < bclip.y1; y++) {
@@ -2377,7 +2443,7 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
 
         /* C. Window titlebar chrome (for titled windows) */
         if (wins[i].titled)
-            draw_window_chrome_bgra(base, (uint32_t)bpr, dirty, &wins[i], eff_dark, lut);
+            draw_window_chrome_bgra(base, (uint32_t)bpr, dirty, &wins[i], eff_dark, desk, lut);
 
         /* D. Window backing IOSurface with smooth AA SDF rounded corner clipping */
         struct ca_clip wr = {
@@ -2578,7 +2644,7 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
                                 int eff_dark = (wins[wi].backdrop_appearance == SL_BACKDROP_APPEARANCE_LIGHT) ? 0 :
                                                (wins[wi].backdrop_appearance == SL_BACKDROP_APPEARANCE_DARK)  ? 1 :
                                                desk.dark_mode;
-                                draw_window_chrome_bgra(base, (uint32_t)bpr, dirty, &wins[wi], eff_dark, lut);
+                                draw_window_chrome_bgra(base, (uint32_t)bpr, dirty, &wins[wi], eff_dark, &desk, lut);
                             }
                             for (int ci = 0; ci < CA_MAX_CONTEXTS; ci++) {
                                 if (g_contexts[ci].used && g_contexts[ci].node_count > 0) {

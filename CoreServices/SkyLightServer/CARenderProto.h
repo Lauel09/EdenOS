@@ -47,6 +47,27 @@
 #define CA_MSG_WIN_GET_BACKDROP  50126
 #define CA_MSG_WIN_SET_SHADOW_RIM 50127
 #define CA_MSG_WIN_GET_SHADOW_RIM 50128
+#define CA_MSG_SET_HARMONY_PREFS  50129
+#define CA_MSG_GET_HARMONY_PREFS  50130
+
+/* EdenOS Harmony Design System preference enums (P8-HARM-3) */
+#define SL_HARMONY_THEME_MODERN       0u
+#define SL_HARMONY_THEME_CLASSIC      1u
+
+#define SL_HARMONY_ACCENT_TEAL        0u
+#define SL_HARMONY_ACCENT_SAGE        1u
+#define SL_HARMONY_ACCENT_AMBER       2u
+#define SL_HARMONY_ACCENT_TERRACOTTA  3u
+#define SL_HARMONY_ACCENT_INDIGO      4u
+#define SL_HARMONY_ACCENT_GRAPHITE    5u
+
+#define SL_HARMONY_PREF_THEME_FAMILY      (1u << 0)
+#define SL_HARMONY_PREF_ACCENT_COLOR      (1u << 1)
+#define SL_HARMONY_PREF_BACKDROP_BLUR     (1u << 2)
+#define SL_HARMONY_PREF_REDUCE_MOTION     (1u << 3)
+#define SL_HARMONY_PREF_INCREASE_CONTRAST (1u << 4)
+#define SL_HARMONY_PREF_DARK_MODE         (1u << 5)
+#define SL_HARMONY_PREF_ALL               0x1Fu
 
 /* Backdrop vibrancy material presets (matching NSVisualEffectMaterial) */
 #define SL_BACKDROP_MATERIAL_NONE          0
@@ -561,5 +582,30 @@ typedef struct ca_msg_win_get_shadow_rim_rep {
     int32_t           offset_y;
     int32_t           flags;
 } ca_msg_win_get_shadow_rim_rep_t;
+
+typedef struct ca_msg_harmony_prefs_req {
+    mach_msg_header_t header;
+    uint32_t          mask;              /* 0 = apply all Harmony pref fields */
+    uint32_t          theme_family;      /* SL_HARMONY_THEME_* */
+    uint32_t          accent_color;      /* SL_HARMONY_ACCENT_* */
+    uint32_t          backdrop_blur;     /* 0 = OFF (default), 1 = ON */
+    uint32_t          reduce_motion;     /* 0 = OFF, 1 = ON */
+    uint32_t          increase_contrast; /* 0 = OFF, 1 = ON */
+    uint32_t          dark_mode;         /* applied only when mask & SL_HARMONY_PREF_DARK_MODE */
+} ca_msg_harmony_prefs_req_t;
+
+typedef struct ca_msg_harmony_prefs_rep {
+    mach_msg_header_t header;
+    int32_t           status;
+    uint32_t          theme_family;
+    uint32_t          accent_color;
+    uint32_t          backdrop_blur;
+    uint32_t          reduce_motion;
+    uint32_t          increase_contrast;
+    uint32_t          dark_mode;
+    uint64_t          blur_cache_bytes;
+    uint32_t          blur_cache_cap_bytes;
+    uint32_t          prefs_seq;
+} ca_msg_harmony_prefs_rep_t;
 
 #endif /* _CA_RENDER_PROTO_H_ */

@@ -57,6 +57,7 @@ int         sl_vk_comp_is_active(void);
 const char *sl_vk_comp_backend_name(void);
 const char *sl_vk_comp_scanout_mode_name(void);
 size_t      sl_vk_comp_blur_buffer_bytes(void);
+void        sl_vk_comp_drop_blur_targets(void);
 void        sl_vk_comp_get_stats(sl_vk_comp_stats_t *out);
 void        sl_vk_comp_destroy(void);
 

@@ -30,6 +30,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #include <IOSurface/IOSurfaceRef.h>
 #include "CARenderProto.h"
 #include "CARenderServerCore.h"
+#include "SLBackdropBlur.h"
 
 /* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
 typedef struct os_log_s *eden_os_log_t;
@@ -228,6 +229,13 @@ static int g_session_ready = 0;
 static int g_login_mode = 0;
 static char g_active_title_override[CA_TITLE_MAX];
 static uint32_t g_hover_traffic_wid = 0;
+static int g_hover_traffic_part = 0; /* 0=none, 1=close, 2=min, 3=zoom */
+static uint32_t g_harmony_theme_family = SL_HARMONY_THEME_MODERN;
+static uint32_t g_harmony_accent_color = SL_HARMONY_ACCENT_TEAL;
+static uint32_t g_harmony_backdrop_blur = 0; /* OFF by default (P8-HARM-3) */
+static uint32_t g_harmony_reduce_motion = 0;
+static uint32_t g_harmony_increase_contrast = 0;
+static uint32_t g_harmony_prefs_seq = 0;
 static uint32_t g_cursor_shape = CA_CURSOR_ARROW;
 static int g_dark_mode = 0;
 static int g_dock_x = 0, g_dock_y = 0, g_dock_w = 0, g_dock_h = 0;
@@ -1171,6 +1179,7 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count)
             out[n].dragging = (g_wins[i].wid == g_drag_wid) ? 1 : 0;
             out[n].menubar_extra = g_wins[i].menubar_extra;
             out[n].traffic_hover = (g_wins[i].wid == g_hover_traffic_wid) ? 1 : 0;
+            out[n].hover_button = (g_wins[i].wid == g_hover_traffic_wid) ? g_hover_traffic_part : 0;
             out[n].backdrop_material = g_wins[i].backdrop_material;
             out[n].backdrop_appearance = g_wins[i].backdrop_appearance;
             out[n].backdrop_blur_radius = g_wins[i].backdrop_blur_radius;
@@ -1243,6 +1252,10 @@ void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out)
     out->min_anim_surface = (g_min_anim_active && g_min_anim_surface != NULL)
         ? (IOSurfaceRef)CFRetain(g_min_anim_surface) : NULL;
     out->shield_active = (wm_active_shield_locked() != NULL) ? 1 : 0;
+    out->theme_family = g_harmony_theme_family;
+    out->accent_color = g_harmony_accent_color;
+    out->reduce_motion = g_harmony_reduce_motion;
+    out->increase_contrast = g_harmony_increase_contrast;
     out->focused_wid = g_focused_wid;
     struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
     if (fw != NULL && fw->onscreen) {
@@ -1707,6 +1720,201 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h)
                                          &rep.frame_crc, NULL, NULL);
     }
     send_win_reply(reply_port, CA_MSG_WIN_SET_ATTRS, &rep);
+}
+
+static void sls_load_harmony_prefs_startup(void)
+{
+    CFStringRef domain = CFSTR("org.edenos.Harmony");
+    uint32_t theme = SL_HARMONY_THEME_MODERN;
+    uint32_t accent = SL_HARMONY_ACCENT_TEAL;
+    uint32_t blur = 0; /* Default OFF: 0 blur cache bytes */
+    uint32_t reduce_motion = 0;
+    uint32_t high_contrast = 0;
+
+    CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("ThemeFamily"), domain);
+    if (v != NULL) {
+        if (CFGetTypeID(v) == CFStringGetTypeID()) {
+            if (CFStringCompare((CFStringRef)v, CFSTR("Classic"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+                theme = SL_HARMONY_THEME_CLASSIC;
+        }
+        CFRelease(v);
+    }
+
+    v = CFPreferencesCopyAppValue(CFSTR("AccentColor"), domain);
+    if (v != NULL) {
+        if (CFGetTypeID(v) == CFStringGetTypeID()) {
+            CFStringRef s = (CFStringRef)v;
+            if (CFStringCompare(s, CFSTR("Sage"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+                accent = SL_HARMONY_ACCENT_SAGE;
+            else if (CFStringCompare(s, CFSTR("Amber"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+                accent = SL_HARMONY_ACCENT_AMBER;
+            else if (CFStringCompare(s, CFSTR("Terracotta"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+                accent = SL_HARMONY_ACCENT_TERRACOTTA;
+            else if (CFStringCompare(s, CFSTR("Indigo"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+                accent = SL_HARMONY_ACCENT_INDIGO;
+            else if (CFStringCompare(s, CFSTR("Graphite"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+                accent = SL_HARMONY_ACCENT_GRAPHITE;
+            else
+                accent = SL_HARMONY_ACCENT_TEAL;
+        }
+        CFRelease(v);
+    }
+
+    v = CFPreferencesCopyAppValue(CFSTR("EnableBackdropBlur"), domain);
+    if (v != NULL) {
+        if (CFGetTypeID(v) == CFBooleanGetTypeID())
+            blur = CFBooleanGetValue((CFBooleanRef)v) ? 1u : 0u;
+        CFRelease(v);
+    }
+    /* Optional env override for debugging/testing */
+    const char *env_blur = getenv("EDEN_BACKDROP_BLUR");
+    if (env_blur != NULL) {
+        if (strcmp(env_blur, "1") == 0 || strcmp(env_blur, "true") == 0)
+            blur = 1u;
+        else if (strcmp(env_blur, "0") == 0 || strcmp(env_blur, "false") == 0)
+            blur = 0u;
+    }
+
+    v = CFPreferencesCopyAppValue(CFSTR("ReduceMotion"), domain);
+    if (v != NULL) {
+        if (CFGetTypeID(v) == CFBooleanGetTypeID())
+            reduce_motion = CFBooleanGetValue((CFBooleanRef)v) ? 1u : 0u;
+        CFRelease(v);
+    }
+
+    v = CFPreferencesCopyAppValue(CFSTR("IncreaseContrast"), domain);
+    if (v != NULL) {
+        if (CFGetTypeID(v) == CFBooleanGetTypeID())
+            high_contrast = CFBooleanGetValue((CFBooleanRef)v) ? 1u : 0u;
+        CFRelease(v);
+    }
+
+    pthread_mutex_lock(&g_wlock);
+    g_harmony_theme_family = theme;
+    g_harmony_accent_color = accent;
+    g_harmony_backdrop_blur = blur;
+    g_harmony_reduce_motion = reduce_motion;
+    g_harmony_increase_contrast = high_contrast;
+    pthread_mutex_unlock(&g_wlock);
+
+    ca_render_server_sync_blur_policy((int)blur, theme, high_contrast);
+}
+
+static void sls_persist_harmony_prefs(uint32_t theme, uint32_t accent,
+                                      uint32_t blur, uint32_t reduce_motion,
+                                      uint32_t high_contrast)
+{
+    CFStringRef domain = CFSTR("org.edenos.Harmony");
+    CFStringRef theme_str = (theme == SL_HARMONY_THEME_CLASSIC) ? CFSTR("Classic") : CFSTR("Modern");
+    CFStringRef accent_str = CFSTR("Teal");
+    switch (accent) {
+    case SL_HARMONY_ACCENT_SAGE:       accent_str = CFSTR("Sage"); break;
+    case SL_HARMONY_ACCENT_AMBER:      accent_str = CFSTR("Amber"); break;
+    case SL_HARMONY_ACCENT_TERRACOTTA: accent_str = CFSTR("Terracotta"); break;
+    case SL_HARMONY_ACCENT_INDIGO:     accent_str = CFSTR("Indigo"); break;
+    case SL_HARMONY_ACCENT_GRAPHITE:   accent_str = CFSTR("Graphite"); break;
+    case SL_HARMONY_ACCENT_TEAL:
+    default:                           accent_str = CFSTR("Teal"); break;
+    }
+    CFPreferencesSetAppValue(CFSTR("ThemeFamily"), theme_str, domain);
+    CFPreferencesSetAppValue(CFSTR("AccentColor"), accent_str, domain);
+    CFPreferencesSetAppValue(CFSTR("EnableBackdropBlur"),
+                             blur ? kCFBooleanTrue : kCFBooleanFalse, domain);
+    CFPreferencesSetAppValue(CFSTR("ReduceMotion"),
+                             reduce_motion ? kCFBooleanTrue : kCFBooleanFalse, domain);
+    CFPreferencesSetAppValue(CFSTR("IncreaseContrast"),
+                             high_contrast ? kCFBooleanTrue : kCFBooleanFalse, domain);
+    (void)CFPreferencesAppSynchronize(domain);
+}
+
+static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_harmony_prefs_req_t *req = (ca_msg_harmony_prefs_req_t *)h;
+    ca_msg_harmony_prefs_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+
+    uint32_t mask = req->mask ? req->mask : SL_HARMONY_PREF_ALL;
+    uint32_t theme, accent, blur, reduce_motion, high_contrast, seq;
+
+    pthread_mutex_lock(&g_wlock);
+    if (mask & SL_HARMONY_PREF_THEME_FAMILY) {
+        g_harmony_theme_family = (req->theme_family == SL_HARMONY_THEME_CLASSIC)
+            ? SL_HARMONY_THEME_CLASSIC : SL_HARMONY_THEME_MODERN;
+    }
+    if (mask & SL_HARMONY_PREF_ACCENT_COLOR) {
+        g_harmony_accent_color = (req->accent_color <= SL_HARMONY_ACCENT_GRAPHITE)
+            ? req->accent_color : SL_HARMONY_ACCENT_TEAL;
+    }
+    if (mask & SL_HARMONY_PREF_BACKDROP_BLUR) {
+        g_harmony_backdrop_blur = req->backdrop_blur ? 1u : 0u;
+    }
+    if (mask & SL_HARMONY_PREF_REDUCE_MOTION) {
+        g_harmony_reduce_motion = req->reduce_motion ? 1u : 0u;
+    }
+    if (mask & SL_HARMONY_PREF_INCREASE_CONTRAST) {
+        g_harmony_increase_contrast = req->increase_contrast ? 1u : 0u;
+    }
+    g_harmony_prefs_seq++;
+
+    theme = g_harmony_theme_family;
+    accent = g_harmony_accent_color;
+    blur = g_harmony_backdrop_blur;
+    reduce_motion = g_harmony_reduce_motion;
+    high_contrast = g_harmony_increase_contrast;
+    seq = g_harmony_prefs_seq;
+    pthread_mutex_unlock(&g_wlock);
+
+    ca_render_server_sync_blur_policy((int)blur, theme, high_contrast);
+    sls_persist_harmony_prefs(theme, accent, blur, reduce_motion, high_contrast);
+
+    ca_damage_mark_full();
+    ca_render_server_composite_dirty(NULL, NULL, NULL, NULL);
+
+    rep.status = 0;
+    rep.theme_family = theme;
+    rep.accent_color = accent;
+    rep.backdrop_blur = blur;
+    rep.reduce_motion = reduce_motion;
+    rep.increase_contrast = high_contrast;
+    rep.blur_cache_bytes = (uint64_t)ca_render_server_get_blur_cache_bytes();
+    rep.blur_cache_cap_bytes = (uint64_t)SL_BACKDROP_CACHE_MAX_BYTES;
+    rep.prefs_seq = seq;
+
+    rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    rep.header.msgh_size = sizeof(rep);
+    rep.header.msgh_remote_port = reply_port;
+    rep.header.msgh_local_port = MACH_PORT_NULL;
+    rep.header.msgh_id = CA_MSG_SET_HARMONY_PREFS + 100;
+    (void)mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
+                   MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
+}
+
+static void handle_get_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    (void)h;
+    ca_msg_harmony_prefs_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+
+    pthread_mutex_lock(&g_wlock);
+    rep.theme_family = g_harmony_theme_family;
+    rep.accent_color = g_harmony_accent_color;
+    rep.backdrop_blur = g_harmony_backdrop_blur;
+    rep.reduce_motion = g_harmony_reduce_motion;
+    rep.increase_contrast = g_harmony_increase_contrast;
+    rep.prefs_seq = g_harmony_prefs_seq;
+    pthread_mutex_unlock(&g_wlock);
+
+    rep.status = 0;
+    rep.blur_cache_bytes = (uint64_t)ca_render_server_get_blur_cache_bytes();
+    rep.blur_cache_cap_bytes = (uint64_t)SL_BACKDROP_CACHE_MAX_BYTES;
+
+    rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    rep.header.msgh_size = sizeof(rep);
+    rep.header.msgh_remote_port = reply_port;
+    rep.header.msgh_local_port = MACH_PORT_NULL;
+    rep.header.msgh_id = CA_MSG_GET_HARMONY_PREFS + 100;
+    (void)mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
+                   MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
 }
 
 static void handle_win_set_backdrop(mach_port_t reply_port, mach_msg_header_t *h)
@@ -3163,11 +3371,18 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
             uint32_t new_hover = (hhit != NULL && (hpart == WM_PART_CLOSE ||
                                   hpart == WM_PART_MINIMIZE || hpart == WM_PART_ZOOM))
                                   ? hhit->wid : 0;
-            if (new_hover != g_hover_traffic_wid) {
+            int new_part = 0;
+            if (new_hover != 0) {
+                if (hpart == WM_PART_CLOSE) new_part = 1;
+                else if (hpart == WM_PART_MINIMIZE) new_part = 2;
+                else if (hpart == WM_PART_ZOOM) new_part = 3;
+            }
+            if (new_hover != g_hover_traffic_wid || new_part != g_hover_traffic_part) {
                 struct swin *oh = g_hover_traffic_wid ? swin_find(g_hover_traffic_wid) : NULL;
                 if (oh != NULL && oh->onscreen && oh->titled)
                     ca_damage_mark_rect(oh->x, oh->y - CA_TITLEBAR_HEIGHT, oh->x + 76, oh->y);
                 g_hover_traffic_wid = new_hover;
+                g_hover_traffic_part = new_part;
                 if (hhit != NULL && hhit->onscreen && hhit->titled && new_hover != 0)
                     ca_damage_mark_rect(hhit->x, hhit->y - CA_TITLEBAR_HEIGHT, hhit->x + 76, hhit->y);
                 dirty = 1;
@@ -3529,6 +3744,12 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn)
     case CA_MSG_WIN_ACTIVATE:
         handle_win_activate(reply_port, h);
         break;
+    case CA_MSG_SET_HARMONY_PREFS:
+        handle_set_harmony_prefs(reply_port, h);
+        break;
+    case CA_MSG_GET_HARMONY_PREFS:
+        handle_get_harmony_prefs(reply_port, h);
+        break;
     default:
         if (ca_render_server_dispatch(h))
             break;
@@ -3615,6 +3836,7 @@ int main(int argc, char **argv)
         SKY_LOG_ERROR("no Mach services checked in");
         return 1;
     }
+    sls_load_harmony_prefs_startup();
     ca_render_server_init();
     {
         uint32_t dw = 0, dh = 0;

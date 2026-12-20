@@ -443,3 +443,51 @@ int SLSWindowGetBackdropMaterial(CGSConnectionID cid, CGSWindowID wid,
                                  int32_t *outMaterial, int32_t *outAppearance,
                                  float *outBlurRadius, float *outCornerRadius,
                                  float *outTintOpacity);
+
+/* Phase 8 P8-HARM-3: Harmony Preferences & Opt-In Compositor Blur IPC */
+typedef enum SLHarmonyThemeFamily {
+    SLHarmonyThemeModern  = 0,
+    SLHarmonyThemeClassic = 1
+} SLHarmonyThemeFamily;
+
+typedef enum SLHarmonyAccentColor {
+    SLHarmonyAccentTeal       = 0,
+    SLHarmonyAccentSage       = 1,
+    SLHarmonyAccentAmber      = 2,
+    SLHarmonyAccentTerracotta = 3,
+    SLHarmonyAccentIndigo     = 4,
+    SLHarmonyAccentGraphite   = 5
+} SLHarmonyAccentColor;
+
+enum {
+    SLHarmonyPrefThemeFamily      = (1u << 0),
+    SLHarmonyPrefAccentColor      = (1u << 1),
+    SLHarmonyPrefBackdropBlur     = (1u << 2),
+    SLHarmonyPrefReduceMotion     = (1u << 3),
+    SLHarmonyPrefIncreaseContrast = (1u << 4),
+    SLHarmonyPrefAll              = 0x1Fu
+};
+
+typedef struct SLHarmonyPreferences {
+    uint32_t mask;                 /* bitmask of SLHarmonyPref* (0 == All) */
+    uint32_t theme_family;         /* SLHarmonyThemeModern / Classic */
+    uint32_t accent_color;         /* SLHarmonyAccent* */
+    uint32_t enable_backdrop_blur; /* 0 = OFF (default, 0 blur cache bytes), 1 = ON */
+    uint32_t reduce_motion;        /* 0 / 1 */
+    uint32_t increase_contrast;    /* 0 / 1 */
+} SLHarmonyPreferences;
+
+typedef struct SLHarmonyCompositorState {
+    uint32_t theme_family;
+    uint32_t accent_color;
+    uint32_t enable_backdrop_blur;
+    uint32_t reduce_motion;
+    uint32_t increase_contrast;
+    uint64_t blur_cache_bytes;
+    uint64_t blur_cache_cap_bytes;
+    uint32_t prefs_seq;
+} SLHarmonyCompositorState;
+
+int SLSSetHarmonyPreferences(CGSConnectionID cid, const SLHarmonyPreferences *prefs);
+int SLSGetHarmonyPreferences(CGSConnectionID cid, SLHarmonyPreferences *outPrefs);
+int SLSGetHarmonyCompositorState(CGSConnectionID cid, SLHarmonyCompositorState *outState);

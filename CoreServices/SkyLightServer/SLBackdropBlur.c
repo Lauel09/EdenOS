@@ -10,77 +10,124 @@
 #include <string.h>
 
 /* -------------------------------------------------------------------------
- * Canonical NSVisualEffectMaterial presets
+ * Canonical EdenOS Harmony NSVisualEffectMaterial presets
+ * Warm parchment/stone (Light) & warm obsidian charcoal (Dark), calibrated
+ * for Harmony Modern (default) and Harmony Classic (opt-in).
  * ------------------------------------------------------------------------- */
+
+static int g_harmony_theme_family = SL_HARMONY_THEME_MODERN;
+static int g_harmony_high_contrast = 0;
+
+void sl_backdrop_set_harmony_style(int theme_family, int high_contrast)
+{
+    g_harmony_theme_family = (theme_family == SL_HARMONY_THEME_CLASSIC)
+        ? SL_HARMONY_THEME_CLASSIC : SL_HARMONY_THEME_MODERN;
+    g_harmony_high_contrast = high_contrast ? 1 : 0;
+}
+
+int sl_backdrop_get_harmony_theme_family(void)
+{
+    return g_harmony_theme_family;
+}
+
+int sl_backdrop_get_harmony_high_contrast(void)
+{
+    return g_harmony_high_contrast;
+}
 
 void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out)
 {
     if (out == NULL)
         return;
     memset(out, 0, sizeof(*out));
+    int classic = (g_harmony_theme_family == SL_HARMONY_THEME_CLASSIC);
     switch (material) {
     case SL_BACKDROP_MATERIAL_TITLEBAR:
         out->blur_radius      = 14.0f;
-        out->saturation       = 1.18f;
-        out->corner_radius    = 12.0f;
-        out->light_r = 246; out->light_g = 248; out->light_b = 252;
-        out->light_tint_alpha = 0.72f;
-        out->dark_r  = 36;  out->dark_g  = 38;  out->dark_b  = 46;
-        out->dark_tint_alpha  = 0.68f;
+        out->saturation       = 1.16f;
+        out->corner_radius    = classic ? 6.0f : 10.0f;
+        out->light_r = classic ? 220 : 239;
+        out->light_g = classic ? 215 : 236;
+        out->light_b = classic ? 204 : 229;
+        out->light_tint_alpha = classic ? 0.80f : 0.72f;
+        out->dark_r  = classic ? 43 : 33;
+        out->dark_g  = classic ? 40 : 31;
+        out->dark_b  = classic ? 36 : 28;
+        out->dark_tint_alpha  = classic ? 0.78f : 0.70f;
         break;
     case SL_BACKDROP_MATERIAL_MENU:
         out->blur_radius      = 22.0f;
-        out->saturation       = 1.30f;
-        out->corner_radius    = 10.0f;
-        out->light_r = 248; out->light_g = 250; out->light_b = 255;
-        out->light_tint_alpha = 0.50f;
-        out->dark_r  = 24;  out->dark_g  = 27;  out->dark_b  = 36;
-        out->dark_tint_alpha  = 0.54f;
+        out->saturation       = 1.24f;
+        out->corner_radius    = classic ? 5.0f : 9.0f;
+        out->light_r = classic ? 244 : 250;
+        out->light_g = classic ? 241 : 247;
+        out->light_b = classic ? 234 : 242;
+        out->light_tint_alpha = classic ? 0.68f : 0.56f;
+        out->dark_r  = classic ? 40 : 35;
+        out->dark_g  = classic ? 37 : 33;
+        out->dark_b  = classic ? 33 : 30;
+        out->dark_tint_alpha  = classic ? 0.68f : 0.58f;
         break;
     case SL_BACKDROP_MATERIAL_POPOVER:
         out->blur_radius      = 24.0f;
-        out->saturation       = 1.32f;
-        out->corner_radius    = 16.0f;
-        out->light_r = 246; out->light_g = 249; out->light_b = 255;
-        out->light_tint_alpha = 0.48f;
-        out->dark_r  = 28;  out->dark_g  = 31;  out->dark_b  = 40;
-        out->dark_tint_alpha  = 0.50f;
+        out->saturation       = 1.24f;
+        out->corner_radius    = classic ? 6.0f : 10.0f;
+        out->light_r = classic ? 244 : 250;
+        out->light_g = classic ? 241 : 247;
+        out->light_b = classic ? 234 : 242;
+        out->light_tint_alpha = classic ? 0.66f : 0.54f;
+        out->dark_r  = classic ? 40 : 35;
+        out->dark_g  = classic ? 37 : 33;
+        out->dark_b  = classic ? 33 : 30;
+        out->dark_tint_alpha  = classic ? 0.66f : 0.56f;
         break;
     case SL_BACKDROP_MATERIAL_SIDEBAR:
         out->blur_radius      = 20.0f;
-        out->saturation       = 1.28f;
-        out->corner_radius    = 12.0f;
-        out->light_r = 242; out->light_g = 246; out->light_b = 254;
-        out->light_tint_alpha = 0.52f;
-        out->dark_r  = 24;  out->dark_g  = 27;  out->dark_b  = 36;
-        out->dark_tint_alpha  = 0.52f;
+        out->saturation       = 1.20f;
+        out->corner_radius    = classic ? 6.0f : 10.0f;
+        out->light_r = classic ? 221 : 235;
+        out->light_g = classic ? 216 : 230;
+        out->light_b = classic ? 205 : 220;
+        out->light_tint_alpha = classic ? 0.72f : 0.62f;
+        out->dark_r  = classic ? 24 : 21;
+        out->dark_g  = classic ? 22 : 20;
+        out->dark_b  = classic ? 20 : 18;
+        out->dark_tint_alpha  = classic ? 0.72f : 0.64f;
         break;
     case SL_BACKDROP_MATERIAL_HUD_WINDOW:
         out->blur_radius      = 26.0f;
-        out->saturation       = 1.35f;
-        out->corner_radius    = 16.0f;
-        out->light_r = 244; out->light_g = 248; out->light_b = 255;
-        out->light_tint_alpha = 0.46f;
-        out->dark_r  = 22;  out->dark_g  = 25;  out->dark_b  = 34;
-        out->dark_tint_alpha  = 0.48f;
+        out->saturation       = 1.26f;
+        out->corner_radius    = classic ? 8.0f : 14.0f;
+        out->light_r = classic ? 244 : 250;
+        out->light_g = classic ? 241 : 247;
+        out->light_b = classic ? 234 : 242;
+        out->light_tint_alpha = classic ? 0.62f : 0.52f;
+        out->dark_r  = classic ? 40 : 35;
+        out->dark_g  = classic ? 37 : 33;
+        out->dark_b  = classic ? 33 : 30;
+        out->dark_tint_alpha  = classic ? 0.62f : 0.54f;
         break;
     case SL_BACKDROP_MATERIAL_DOCK:
         out->blur_radius      = 26.0f;
-        out->saturation       = 1.38f;
-        out->corner_radius    = 16.0f;
-        out->light_r = 244; out->light_g = 248; out->light_b = 255;
-        out->light_tint_alpha = 0.38f;
-        out->dark_r  = 26;  out->dark_g  = 30;  out->dark_b  = 40;
-        out->dark_tint_alpha  = 0.42f;
+        out->saturation       = 1.28f;
+        out->corner_radius    = classic ? 6.0f : 16.0f;
+        out->light_r = classic ? 233 : 245;
+        out->light_g = classic ? 229 : 242;
+        out->light_b = classic ? 220 : 236;
+        out->light_tint_alpha = classic ? 0.62f : 0.48f;
+        out->dark_r  = classic ? 34 : 28;
+        out->dark_g  = classic ? 32 : 27;
+        out->dark_b  = classic ? 29 : 25;
+        out->dark_tint_alpha  = classic ? 0.62f : 0.52f;
         break;
     case SL_BACKDROP_MATERIAL_FULLSCREEN_UI:
         out->blur_radius      = 28.0f;
-        out->saturation       = 1.25f;
+        out->saturation       = 1.20f;
         out->corner_radius    = 0.0f;
-        out->light_r = 236; out->light_g = 240; out->light_b = 248;
-        out->light_tint_alpha = 0.52f;
-        out->dark_r  = 18;  out->dark_g  = 20;  out->dark_b  = 28;
-        out->dark_tint_alpha  = 0.60f;
+        out->light_r = 245; out->light_g = 242; out->light_b = 236;
+        out->light_tint_alpha = 0.54f;
+        out->dark_r  = 16;  out->dark_g  = 18;  out->dark_b  = 26;
+        out->dark_tint_alpha  = 0.58f;
         break;
     case SL_BACKDROP_MATERIAL_NONE:
     default:
@@ -99,8 +146,10 @@ float sl_backdrop_resolve_corner_radius(int32_t material, float corner_override,
         sl_backdrop_get_preset(material, &p);
         return p.corner_radius * scale;
     }
-    if (titled)
-        return 10.0f * scale;
+    if (titled) {
+        float base_r = (g_harmony_theme_family == SL_HARMONY_THEME_CLASSIC) ? 6.0f : 10.0f;
+        return base_r * scale;
+    }
     return 0.0f;
 }
 
@@ -267,6 +316,11 @@ size_t sl_backdrop_blur_buffer_bytes(void)
 
 static sl_backdrop_cache_entry_t *bd_cache_acquire(uint32_t key, size_t need_bytes)
 {
+    /* Never allow a single slot (2 buffers) to breach the 16 MB global cap. */
+    size_t want_alloc = need_bytes + (need_bytes / 8) + 4096;
+    if (want_alloc * 2u > SL_BACKDROP_CACHE_MAX_BYTES)
+        return NULL;
+
     sl_backdrop_cache_entry_t *hit = NULL;
     sl_backdrop_cache_entry_t *victim = &g_bd_cache[0];
     for (int i = 0; i < SL_BACKDROP_CACHE_SLOTS; i++) {
@@ -286,9 +340,29 @@ static sl_backdrop_cache_entry_t *bd_cache_acquire(uint32_t key, size_t need_byt
     }
     e->lru_tick = ++g_bd_lru_clock;
     if (e->cap < need_bytes) {
-        size_t alloc_sz = need_bytes + (need_bytes / 4) + 4096;
-        uint8_t *na = (uint8_t *)realloc(e->buf_a, alloc_sz);
-        uint8_t *nb = (uint8_t *)realloc(e->buf_b, alloc_sz);
+        /* Enforce hard <= 16 MB global cache budget by evicting oldest LRU slots. */
+        size_t new_slot_bytes = want_alloc * 2u;
+        size_t cur_slot_bytes = (e->buf_a ? e->cap : 0) + (e->buf_b ? e->cap : 0);
+        while (sl_backdrop_blur_buffer_bytes() - cur_slot_bytes + new_slot_bytes >
+               SL_BACKDROP_CACHE_MAX_BYTES) {
+            sl_backdrop_cache_entry_t *evict = NULL;
+            for (int i = 0; i < SL_BACKDROP_CACHE_SLOTS; i++) {
+                if (&g_bd_cache[i] == e)
+                    continue;
+                if (g_bd_cache[i].buf_a == NULL && g_bd_cache[i].buf_b == NULL)
+                    continue;
+                if (evict == NULL || g_bd_cache[i].lru_tick < evict->lru_tick)
+                    evict = &g_bd_cache[i];
+            }
+            if (evict == NULL)
+                break;
+            free(evict->buf_a);
+            free(evict->buf_b);
+            memset(evict, 0, sizeof(*evict));
+        }
+
+        uint8_t *na = (uint8_t *)realloc(e->buf_a, want_alloc);
+        uint8_t *nb = (uint8_t *)realloc(e->buf_b, want_alloc);
         if (na == NULL || nb == NULL) {
             if (na != NULL) e->buf_a = na;
             if (nb != NULL) e->buf_b = nb;
@@ -296,7 +370,7 @@ static sl_backdrop_cache_entry_t *bd_cache_acquire(uint32_t key, size_t need_byt
         }
         e->buf_a = na;
         e->buf_b = nb;
-        e->cap = alloc_sz;
+        e->cap = want_alloc;
         e->src_hash = 0;
     }
     return e;
@@ -326,33 +400,46 @@ static uint64_t hash_fb_roi(const uint8_t *base, uint32_t stride,
     return h ? h : 1ULL;
 }
 
-/* 2x box downsample from BGRA framebuffer ROI into tightly packed RGB buf. */
-static void downsample_2x_rgb(const uint8_t *base, uint32_t stride,
+/* 4x box downsample from BGRA framebuffer ROI into tightly packed RGB buf.
+ * Reduces CPU blur memory & bandwidth by ~4x vs 2x downsample while keeping
+ * smooth Gaussian falloff when paired with 2-pass separable box blur. */
+static void downsample_4x_rgb(const uint8_t *base, uint32_t stride,
                               int32_t rx0, int32_t ry0, int32_t rx1, int32_t ry1,
                               uint8_t *dst, int32_t dw, int32_t dh)
 {
     int32_t max_x = rx1 - 1;
     int32_t max_y = ry1 - 1;
     for (int32_t dy = 0; dy < dh; dy++) {
-        int32_t sy0 = ry0 + dy * 2;
+        int32_t sy0 = ry0 + dy * 4;
         int32_t sy1 = sy0 + 1 <= max_y ? sy0 + 1 : max_y;
-        const uint32_t *r0 = (const uint32_t *)(base + (size_t)sy0 * stride);
-        const uint32_t *r1 = (const uint32_t *)(base + (size_t)sy1 * stride);
+        int32_t sy2 = sy0 + 2 <= max_y ? sy0 + 2 : max_y;
+        int32_t sy3 = sy0 + 3 <= max_y ? sy0 + 3 : max_y;
+        const uint32_t *rows[4] = {
+            (const uint32_t *)(base + (size_t)sy0 * stride),
+            (const uint32_t *)(base + (size_t)sy1 * stride),
+            (const uint32_t *)(base + (size_t)sy2 * stride),
+            (const uint32_t *)(base + (size_t)sy3 * stride)
+        };
         uint8_t *out = dst + (size_t)dy * (size_t)dw * 3;
         for (int32_t dx = 0; dx < dw; dx++) {
-            int32_t sx0 = rx0 + dx * 2;
+            int32_t sx0 = rx0 + dx * 4;
             int32_t sx1 = sx0 + 1 <= max_x ? sx0 + 1 : max_x;
-            uint32_t p00 = r0[sx0], p10 = r0[sx1];
-            uint32_t p01 = r1[sx0], p11 = r1[sx1];
-            uint32_t r = ((p00 >> 16) & 0xffu) + ((p10 >> 16) & 0xffu) +
-                         ((p01 >> 16) & 0xffu) + ((p11 >> 16) & 0xffu);
-            uint32_t g = ((p00 >>  8) & 0xffu) + ((p10 >>  8) & 0xffu) +
-                         ((p01 >>  8) & 0xffu) + ((p11 >>  8) & 0xffu);
-            uint32_t b = ( p00        & 0xffu) + ( p10        & 0xffu) +
-                         ( p01        & 0xffu) + ( p11        & 0xffu);
-            out[0] = (uint8_t)((r + 2u) >> 2);
-            out[1] = (uint8_t)((g + 2u) >> 2);
-            out[2] = (uint8_t)((b + 2u) >> 2);
+            int32_t sx2 = sx0 + 2 <= max_x ? sx0 + 2 : max_x;
+            int32_t sx3 = sx0 + 3 <= max_x ? sx0 + 3 : max_x;
+            uint32_t r = 0, g = 0, b = 0;
+            for (int k = 0; k < 4; k++) {
+                uint32_t p0 = rows[k][sx0], p1 = rows[k][sx1];
+                uint32_t p2 = rows[k][sx2], p3 = rows[k][sx3];
+                r += ((p0 >> 16) & 0xffu) + ((p1 >> 16) & 0xffu) +
+                     ((p2 >> 16) & 0xffu) + ((p3 >> 16) & 0xffu);
+                g += ((p0 >>  8) & 0xffu) + ((p1 >>  8) & 0xffu) +
+                     ((p2 >>  8) & 0xffu) + ((p3 >>  8) & 0xffu);
+                b += ( p0        & 0xffu) + ( p1        & 0xffu) +
+                     ( p2        & 0xffu) + ( p3        & 0xffu);
+            }
+            out[0] = (uint8_t)((r + 8u) >> 4);
+            out[1] = (uint8_t)((g + 8u) >> 4);
+            out[2] = (uint8_t)((b + 8u) >> 4);
             out += 3;
         }
     }
@@ -464,13 +551,25 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
     if (scale < 1.0f) scale = 1.0f;
 
     /* Fast path (DEFAULT): backdrop blur is OFF -> allocate 0 blur bytes and
-     * render a crisp, lightweight tinted surface with AA SDF rounded corners. */
+     * render crisp warm elevated Harmony materials with AA SDF rounded corners. */
     if (!sl_backdrop_blur_is_enabled()) {
-        float tint_a = (tint_opacity_override >= 0.0f)
-            ? sl_clampf(tint_opacity_override, 0.0f, 1.0f)
-            : (dark_mode ? preset.dark_tint_alpha : preset.light_tint_alpha);
-        /* Slightly denser crisp surface when blur is off so text contrast stays high */
-        float eff_a = sl_clampf(tint_a + 0.24f, 0.72f, 0.94f) * sl_clampf(window_alpha, 0.0f, 1.0f);
+        float tint_a;
+        if (tint_opacity_override >= 0.0f) {
+            tint_a = sl_clampf(tint_opacity_override, 0.0f, 1.0f);
+        } else if (material == SL_BACKDROP_MATERIAL_SIDEBAR ||
+                   material == SL_BACKDROP_MATERIAL_TITLEBAR) {
+            /* Harmony Tier 1: opaque warm elevated surfaces for high WCAG legibility */
+            tint_a = 1.0f;
+        } else if (material == SL_BACKDROP_MATERIAL_FULLSCREEN_UI) {
+            tint_a = dark_mode ? 0.58f : 0.62f;
+        } else {
+            /* Menu / Popover / HUD / Dock: crisp 95-98% elevated surface */
+            tint_a = (g_harmony_theme_family == SL_HARMONY_THEME_CLASSIC)
+                ? 0.98f : (dark_mode ? 0.95f : 0.96f);
+        }
+        if (g_harmony_high_contrast && material != SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
+            tint_a = 1.0f;
+        float eff_a = sl_clampf(tint_a, 0.0f, 1.0f) * sl_clampf(window_alpha, 0.0f, 1.0f);
         uint32_t tr = (uint32_t)(dark_mode ? preset.dark_r : preset.light_r);
         uint32_t tg = (uint32_t)(dark_mode ? preset.dark_g : preset.light_g);
         uint32_t tb = (uint32_t)(dark_mode ? preset.dark_b : preset.light_b);
@@ -513,9 +612,10 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
 
     float blur_r = (blur_radius_override > 0.0f) ? blur_radius_override : preset.blur_radius;
     blur_r = sl_clampf(blur_r * scale, 2.0f, 64.0f);
-    int32_t rad_half = (int32_t)lroundf(blur_r * 0.35f);
-    if (rad_half < 1) rad_half = 1;
-    if (rad_half > 32) rad_half = 32;
+    /* Quarter-resolution (4x downsampled) separable box blur radius */
+    int32_t rad_qtr = (int32_t)lroundf(blur_r * 0.22f);
+    if (rad_qtr < 1) rad_qtr = 1;
+    if (rad_qtr > 20) rad_qtr = 20;
 
     int32_t pad = (int32_t)ceilf(blur_r * 1.5f);
     if (pad < 8) pad = 8;
@@ -531,39 +631,38 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
     if (rw <= 0 || rh <= 0)
         return;
 
-    int32_t dw = (rw + 1) / 2;
-    int32_t dh = (rh + 1) / 2;
+    int32_t dw = (rw + 3) / 4;
+    int32_t dh = (rh + 3) / 4;
+    if (dw < 1) dw = 1;
+    if (dh < 1) dh = 1;
     size_t need = (size_t)dw * (size_t)dh * 3;
     sl_backdrop_cache_entry_t *ce = bd_cache_acquire(cache_key, need);
     if (ce == NULL)
         return;
 
-    uint64_t h = hash_fb_roi(base, stride, rx0, ry0, rx1, ry1, rad_half);
+    uint64_t h = hash_fb_roi(base, stride, rx0, ry0, rx1, ry1, rad_qtr);
     int cache_hit = (cache_key != 0 &&
                      ce->src_hash == h &&
                      ce->rx0 == rx0 && ce->ry0 == ry0 &&
                      ce->rw == rw && ce->rh == rh &&
                      ce->dw == dw && ce->dh == dh &&
-                     ce->rad_half == rad_half);
+                     ce->rad_half == rad_qtr);
 
     if (!cache_hit) {
-        downsample_2x_rgb(base, stride, rx0, ry0, rx1, ry1, ce->buf_a, dw, dh);
-        /* 3-pass separable box blur converges smoothly to true Gaussian. */
-        int32_t r1 = rad_half;
-        int32_t r2 = rad_half > 1 ? rad_half : 1;
-        int32_t r3 = rad_half > 2 ? (rad_half - 1) : rad_half;
+        downsample_4x_rgb(base, stride, rx0, ry0, rx1, ry1, ce->buf_a, dw, dh);
+        /* 2-pass separable box blur at 4x downsample (fast & smooth Gaussian approx). */
+        int32_t r1 = rad_qtr;
+        int32_t r2 = rad_qtr > 1 ? rad_qtr : 1;
         box_blur_h_rgb(ce->buf_a, ce->buf_b, dw, dh, r1);
         box_blur_v_rgb(ce->buf_b, ce->buf_a, dw, dh, r1);
         box_blur_h_rgb(ce->buf_a, ce->buf_b, dw, dh, r2);
         box_blur_v_rgb(ce->buf_b, ce->buf_a, dw, dh, r2);
-        box_blur_h_rgb(ce->buf_a, ce->buf_b, dw, dh, r3);
-        box_blur_v_rgb(ce->buf_b, ce->buf_a, dw, dh, r3);
 
         ce->src_hash = h;
         ce->rx0 = rx0; ce->ry0 = ry0;
         ce->rw = rw; ce->rh = rh;
         ce->dw = dw; ce->dh = dh;
-        ce->rad_half = rad_half;
+        ce->rad_half = rad_qtr;
     }
 
     const uint8_t *blurred = ce->buf_a;
@@ -589,9 +688,9 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
     float win_a = sl_clampf(window_alpha, 0.0f, 1.0f);
     int32_t win_a_u8 = (int32_t)lroundf(win_a * 255.0f);
 
-    /* Bilinear upsample + vibrancy saturation + Light/Dark tint + AA SDF clip. */
+    /* Bilinear upsample (4x) + vibrancy saturation + warm Harmony tint + AA SDF clip. */
     for (int32_t py = vis.y0; py < vis.y1; py++) {
-        float fy = (float)(py - ry0) * 0.5f - 0.25f;
+        float fy = (float)(py - ry0) * 0.25f - 0.375f;
         if (fy < 0.0f) fy = 0.0f;
         if (fy > (float)(dh - 1)) fy = (float)(dh - 1);
         int32_t iy0 = (int32_t)fy;
@@ -621,7 +720,7 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
                     continue;
             }
 
-            float fx = (float)(px - rx0) * 0.5f - 0.25f;
+            float fx = (float)(px - rx0) * 0.25f - 0.375f;
             if (fx < 0.0f) fx = 0.0f;
             if (fx > (float)(dw - 1)) fx = (float)(dw - 1);
             int32_t ix0 = (int32_t)fx;
@@ -981,12 +1080,13 @@ void sl_draw_specular_rim_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
     float cr = sl_clampf(corner_radius, 0.0f, hw < hh ? hw : hh);
     float win_a = sl_clampf(window_alpha, 0.0f, 1.0f);
 
-    /* Rim alphas calibrated to macOS Sequoia/Sonoma glass spec:
-     * Dark:  rgba(255,255,255,0.20..0.38) inner + rgba(0,0,0,0.48) outer
-     * Light: rgba(255,255,255,0.48..0.78) inner + rgba(0,0,0,0.15) outer */
-    float inner_top_a  = dark_mode ? (focused ? 0.38f : 0.22f) : (focused ? 0.78f : 0.52f);
-    float inner_side_a = dark_mode ? (focused ? 0.20f : 0.13f) : (focused ? 0.48f : 0.34f);
-    float outer_a      = dark_mode ? (focused ? 0.48f : 0.32f) : (focused ? 0.15f : 0.10f);
+    /* Rim alphas calibrated to EdenOS Harmony hairline spec (0.5pt/1px):
+     * Warm subtle outer hairline + specular inner top rim; crisper in Classic/HighContrast. */
+    int classic = (g_harmony_theme_family == SL_HARMONY_THEME_CLASSIC);
+    float hc_boost = (g_harmony_high_contrast || classic) ? 1.35f : 1.0f;
+    float inner_top_a  = sl_clampf((dark_mode ? (focused ? 0.34f : 0.20f) : (focused ? 0.72f : 0.48f)) * hc_boost, 0.0f, 0.92f);
+    float inner_side_a = sl_clampf((dark_mode ? (focused ? 0.18f : 0.11f) : (focused ? 0.42f : 0.28f)) * hc_boost, 0.0f, 0.75f);
+    float outer_a      = sl_clampf((dark_mode ? (focused ? 0.46f : 0.30f) : (focused ? 0.18f : 0.12f)) * hc_boost, 0.0f, 0.80f);
 
     int32_t cr_i = (int32_t)ceilf(cr) + rpad + 2;
     int32_t skip_x0 = wx + cr_i;

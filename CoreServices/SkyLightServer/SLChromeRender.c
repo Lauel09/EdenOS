@@ -2,10 +2,11 @@
  * SLChromeRender.c -- SkyLightServer UI-only visual polish renderer:
  *   1. Atmospheric twilight mountain horizon wallpaper (dithered, zero banding)
  *   2. Cached Retina CoreText/CoreGraphics typography (64-entry LRU BGRA cache)
- *   3. Modern macOS 12pt AA traffic lights + crisp SDF vector hover glyphs
- *   4. Frosted Cmd+Tab app switcher HUD with CoreUI vector symbols
+ *   3. EdenOS Harmony 16x16pt geometric window controls + semantic hover tinting
+ *   4. Elevated Cmd+Tab app switcher HUD with CoreUI vector symbols
  */
 #include "SLChromeRender.h"
+#include "CARenderProto.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,7 +25,6 @@
 
 /* ---- CoreGraphics C ABI declarations (avoiding ObjC-only CGLayer/CGWindow headers) ---- */
 typedef void *CGContextRef;
-typedef void *CGColorRef;
 enum { SL_CG_BLEND_MODE_COPY = 17 };
 
 extern CGColorRef CGColorCreate(CGColorSpaceRef space, const CGFloat *components);
@@ -657,7 +657,11 @@ int sl_chrome_draw_text_bgra(uint8_t *base, uint32_t stride, sl_clip_rect_t clip
 }
 
 /* ============================================================================
- * 3. Modern macOS 12pt AA Traffic Light Orbs + Crisp SDF Vector Hover Glyphs
+ * 3. EdenOS Harmony 16x16pt Geometric Window Controls
+ *    Original rounded-square controls with always-visible crisp geometric
+ *    glyphs ('x' Close, '-' Minimize, diagonal/box Maximize/Zoom), warm
+ *    neutral idle chrome, hairline border, and semantic per-button hover
+ *    tinting. Zero Apple traffic-light colors.
  * ============================================================================ */
 
 static float dist_to_segment(float px, float py, float ax, float ay, float bx, float by)
@@ -671,115 +675,239 @@ static float dist_to_segment(float px, float py, float ax, float ay, float bx, f
     return sqrtf(dx * dx + dy * dy);
 }
 
-void sl_chrome_draw_traffic_light_bgra(uint8_t *base, uint32_t stride,
-                                       sl_clip_rect_t clip,
-                                       int cx, int cy,
-                                       int active_color, int dark_mode,
-                                       int button_kind, int show_glyph)
+static float sdf_rounded_box(float px, float py, float half_w, float half_h, float rad)
 {
-    /* Active macOS colors:
-     * 1 = Close (#FF5F56 / stroke #E0443E / glyph #4D0000)
-     * 2 = Minimize (#FFBD2E / stroke #DEA123 / glyph #995700)
-     * 3 = Zoom (#27C93F / stroke #1AAB29 / glyph #006500) */
-    uint8_t fr, fg, fb, sr, sg, sb, gr = 0, gg = 0, gb = 0;
-    uint8_t fill_alpha = 255;
-    uint8_t stroke_alpha = 255;
+    float qx = fabsf(px) - (half_w - rad);
+    float qy = fabsf(py) - (half_h - rad);
+    float ox = (qx > 0.0f) ? qx : 0.0f;
+    float oy = (qy > 0.0f) ? qy : 0.0f;
+    float inside = (qx > qy) ? qx : qy;
+    if (inside > 0.0f) inside = 0.0f;
+    return sqrtf(ox * ox + oy * oy) + inside - rad;
+}
 
-    if (active_color) {
+static void harmony_accent_rgb(uint32_t accent_color, int dark_mode,
+                               uint8_t *out_r, uint8_t *out_g, uint8_t *out_b)
+{
+    /* EdenOS Harmony accent tokens (Light / Dark) */
+    switch (accent_color) {
+    case SL_HARMONY_ACCENT_SAGE:
+        *out_r = dark_mode ? 0x6E : 0x2E;
+        *out_g = dark_mode ? 0xE7 : 0x6F;
+        *out_b = dark_mode ? 0xB7 : 0x40;
+        break;
+    case SL_HARMONY_ACCENT_AMBER:
+        *out_r = dark_mode ? 0xF5 : 0xB4;
+        *out_g = dark_mode ? 0x9E : 0x53;
+        *out_b = dark_mode ? 0x0B : 0x09;
+        break;
+    case SL_HARMONY_ACCENT_TERRACOTTA:
+        *out_r = dark_mode ? 0xF8 : 0xB8;
+        *out_g = dark_mode ? 0x71 : 0x4A;
+        *out_b = dark_mode ? 0x71 : 0x39;
+        break;
+    case SL_HARMONY_ACCENT_INDIGO:
+        *out_r = dark_mode ? 0x81 : 0x43;
+        *out_g = dark_mode ? 0x8C : 0x38;
+        *out_b = dark_mode ? 0xF8 : 0xCA;
+        break;
+    case SL_HARMONY_ACCENT_GRAPHITE:
+        *out_r = dark_mode ? 0x9C : 0x4B;
+        *out_g = dark_mode ? 0xA3 : 0x55;
+        *out_b = dark_mode ? 0xAF : 0x63;
+        break;
+    case SL_HARMONY_ACCENT_TEAL:
+    default:
+        *out_r = dark_mode ? 0x2D : 0x0F;
+        *out_g = dark_mode ? 0xD4 : 0x76;
+        *out_b = dark_mode ? 0xBF : 0x6E;
+        break;
+    }
+}
+
+void sl_chrome_draw_harmony_control_bgra(uint8_t *base, uint32_t stride,
+                                         sl_clip_rect_t clip,
+                                         int cx, int cy,
+                                         int button_kind, int focused,
+                                         int hovered, int dark_mode,
+                                         uint32_t theme_family,
+                                         uint32_t accent_color,
+                                         int high_contrast)
+{
+    if (!base)
+        return;
+
+    int classic = (theme_family == SL_HARMONY_THEME_CLASSIC) ? 1 : 0;
+    const float half_sz = 8.0f; /* 16x16pt geometric control */
+    const float radius  = classic ? 3.0f : 4.5f;
+
+    uint8_t fr, fg, fb, fa;
+    uint8_t br, bg, bb, ba;
+    uint8_t gr, gg, gb, ga;
+
+    if (hovered) {
         if (button_kind == 1) {
-            fr = 0xFF; fg = 0x5F; fb = 0x56;
-            sr = 0xDF; sg = 0x45; sb = 0x3D;
-            gr = 77;   gg = 0;    gb = 0;
+            /* Close: warm terracotta-crimson fill + crisp white 'x' */
+            if (dark_mode) {
+                fr = 0xDC; fg = 0x26; fb = 0x26; fa = 248;
+                br = 0xF8; bg = 0x71; bb = 0x71; ba = high_contrast ? 220 : 140;
+            } else {
+                fr = 0xB9; fg = 0x1C; fb = 0x1C; fa = 245;
+                br = 0x99; bg = 0x1B; bb = 0x1B; ba = high_contrast ? 230 : 165;
+            }
+            gr = 0xFF; gg = 0xFF; gb = 0xFF; ga = 255;
         } else if (button_kind == 2) {
-            fr = 0xFF; fg = 0xBD; fb = 0x2E;
-            sr = 0xDF; sg = 0x9F; sb = 0x20;
-            gr = 153;  gg = 87;   gb = 0;
+            /* Minimize: warm amber-ochre surface + deep amber glyph */
+            if (dark_mode) {
+                fr = 0x4A; fg = 0x33; fb = 0x16; fa = 236;
+                br = 0xF5; bg = 0x9E; bb = 0x0B; ba = high_contrast ? 220 : 145;
+                gr = 0xFC; gg = 0xD3; gb = 0x4D; ga = 255;
+            } else {
+                fr = 0xF6; fg = 0xDF; fb = 0xB5; fa = 242;
+                br = 0xB4; bg = 0x53; bb = 0x09; ba = high_contrast ? 220 : 150;
+                gr = 0x9A; gg = 0x46; gb = 0x07; ga = 255;
+            }
         } else {
-            fr = 0x27; fg = 0xC9; fb = 0x3F;
-            sr = 0x1A; sg = 0xA9; sb = 0x2B;
-            gr = 0;    gg = 101;  gb = 0;
+            /* Maximize/Zoom: active Eden accent tint + accent glyph */
+            uint8_t ar, ag, ab;
+            harmony_accent_rgb(accent_color, dark_mode, &ar, &ag, &ab);
+            if (dark_mode) {
+                fr = (uint8_t)(24 + ((int)ar * 62) / 255);
+                fg = (uint8_t)(24 + ((int)ag * 62) / 255);
+                fb = (uint8_t)(22 + ((int)ab * 62) / 255);
+                fa = 236;
+                br = ar; bg = ag; bb = ab; ba = high_contrast ? 230 : 165;
+                gr = ar; gg = ag; gb = ab; ga = 255;
+            } else {
+                fr = (uint8_t)(246 - ((255 - (int)ar) * 44) / 255);
+                fg = (uint8_t)(244 - ((255 - (int)ag) * 44) / 255);
+                fb = (uint8_t)(239 - ((255 - (int)ab) * 44) / 255);
+                fa = 244;
+                br = ar; bg = ag; bb = ab; ba = high_contrast ? 230 : 155;
+                gr = ar; gg = ag; gb = ab; ga = 255;
+            }
+        }
+    } else if (focused) {
+        /* Idle focused: clean warm stone surface + hairline border + always-visible glyph */
+        if (dark_mode) {
+            fr = classic ? 0x2F : 0x2B;
+            fg = classic ? 0x2C : 0x28;
+            fb = classic ? 0x28 : 0x24;
+            fa = classic ? 225 : 190;
+            br = 0xF5; bg = 0xF0; bb = 0xE6;
+            ba = high_contrast ? 128 : (classic ? 76 : 46);
+            gr = 0xB8; gg = 0xB2; gb = 0xA6;
+            ga = high_contrast ? 250 : 228;
+        } else {
+            fr = classic ? 0xE2 : 0xE8;
+            fg = classic ? 0xDD : 0xE3;
+            fb = classic ? 0xD3 : 0xDA;
+            fa = classic ? 235 : 205;
+            br = 0x1C; bg = 0x19; bb = 0x17;
+            ba = high_contrast ? 132 : (classic ? 74 : 44);
+            gr = 0x57; gg = 0x53; gb = 0x4E;
+            ga = high_contrast ? 250 : 232;
         }
     } else {
-        /* Subtle muted translucent grey when window is inactive */
+        /* Unfocused & not hovered: quiet recessed surface + dimmed glyph (~38% alpha) */
         if (dark_mode) {
-            fr = 94;  fg = 98;  fb = 106;
-            sr = 124; sg = 128; sb = 138;
-            fill_alpha = 185;
-            stroke_alpha = 150;
+            fr = 0x26; fg = 0x24; fb = 0x21; fa = 120;
+            br = 0xF5; bg = 0xF0; bb = 0xE6; ba = high_contrast ? 72 : 28;
+            gr = 0xB8; gg = 0xB2; gb = 0xA6; ga = high_contrast ? 148 : 98;
         } else {
-            fr = 192; fg = 195; fb = 200;
-            sr = 154; sg = 158; sb = 166;
-            fill_alpha = 215;
-            stroke_alpha = 185;
+            fr = 0xE4; fg = 0xDF; fb = 0xD6; fa = 130;
+            br = 0x1C; bg = 0x19; bb = 0x17; ba = high_contrast ? 72 : 28;
+            gr = 0x57; gg = 0x53; gb = 0x4E; ga = high_contrast ? 148 : 98;
         }
     }
 
-    const float outer_r = 6.0f;
-    const float inner_r = 5.05f;
-
-    for (int dy = -7; dy <= 7; dy++) {
+    for (int dy = -9; dy <= 9; dy++) {
         int py = cy + dy;
         if (py < clip.y0 || py >= clip.y1)
             continue;
-        for (int dx = -7; dx <= 7; dx++) {
+        float fdy = (float)dy;
+        for (int dx = -9; dx <= 9; dx++) {
             int px = cx + dx;
             if (px < clip.x0 || px >= clip.x1)
                 continue;
             float fdx = (float)dx;
-            float fdy = (float)dy;
-            float d = sqrtf(fdx * fdx + fdy * fdy);
-            float outer_cov = sl_clampf(outer_r - d + 0.5f, 0.0f, 1.0f);
-            if (outer_cov <= 0.0f)
+            float sdf = sdf_rounded_box(fdx, fdy, half_sz, half_sz, radius);
+            if (sdf > 0.75f)
                 continue;
-            float inner_cov = sl_clampf(inner_r - d + 0.5f, 0.0f, 1.0f);
-            float ring_cov  = sl_clampf(outer_cov - inner_cov, 0.0f, 1.0f);
 
-            /* Outer 1px darker stroke */
-            if (ring_cov > 0.0f) {
-                uint8_t sa = (uint8_t)(ring_cov * (float)stroke_alpha + 0.5f);
-                sl_put_px(base, stride, clip, px, py, sr, sg, sb, sa);
-            }
-
-            /* Interior fill with subtle top inner highlight (keeping exact
-             * center (0,0) pure canonical orb color for pixel-accurate gates) */
-            if (inner_cov > 0.0f) {
+            float fill_cov = sl_clampf(0.5f - sdf, 0.0f, 1.0f);
+            if (fill_cov > 0.0f && fa > 0) {
                 float cr = (float)fr, cg = (float)fg, cb = (float)fb;
-                if (active_color && fdy < -1.2f) {
-                    float hi = sl_clampf((-fdy - 1.2f) / 3.8f, 0.0f, 1.0f);
-                    float sheen = hi * 0.14f;
-                    cr += (255.0f - cr) * sheen;
-                    cg += (255.0f - cg) * sheen;
-                    cb += (255.0f - cb) * sheen;
+                if (classic && !hovered && focused) {
+                    /* Subtle tactile top highlight / bottom shade in Harmony Classic */
+                    float grad = sl_clampf(-fdy / half_sz, -1.0f, 1.0f) * 0.06f;
+                    if (grad > 0.0f) {
+                        cr += (255.0f - cr) * grad;
+                        cg += (255.0f - cg) * grad;
+                        cb += (255.0f - cb) * grad;
+                    } else {
+                        cr *= (1.0f + grad);
+                        cg *= (1.0f + grad);
+                        cb *= (1.0f + grad);
+                    }
                 }
-                uint8_t fa = (uint8_t)(inner_cov * (float)fill_alpha + 0.5f);
                 sl_put_px(base, stride, clip, px, py,
                           (uint8_t)sl_clampf(cr + 0.5f, 0.0f, 255.0f),
                           (uint8_t)sl_clampf(cg + 0.5f, 0.0f, 255.0f),
                           (uint8_t)sl_clampf(cb + 0.5f, 0.0f, 255.0f),
-                          fa);
+                          (uint8_t)(fill_cov * (float)fa + 0.5f));
             }
 
-            /* Crisp anti-aliased SDF vector hover glyphs ('x', '-', '+') */
-            if (show_glyph && active_color && d < 4.5f) {
+            /* 1px hairline border around the rounded square */
+            if (ba > 0 && sdf > -1.6f) {
+                float border_cov = sl_clampf(0.5f - sdf, 0.0f, 1.0f) -
+                                   sl_clampf(-0.55f - sdf, 0.0f, 1.0f);
+                if (border_cov > 0.0f) {
+                    sl_put_px(base, stride, clip, px, py, br, bg, bb,
+                              (uint8_t)(border_cov * (float)ba + 0.5f));
+                }
+            }
+
+            /* Crisp always-visible geometric SDF glyphs inside the 16x16pt button */
+            if (fabsf(fdx) <= 5.5f && fabsf(fdy) <= 5.5f) {
                 float gd = 100.0f;
                 if (button_kind == 1) {
-                    /* Close 'x' centered cleanly at (0,0) */
-                    float d1 = dist_to_segment(fdx, fdy, -2.35f, -2.35f,  2.35f,  2.35f);
-                    float d2 = dist_to_segment(fdx, fdy, -2.35f,  2.35f,  2.35f, -2.35f);
+                    /* Close 'x' (2 diagonal strokes) */
+                    float d1 = dist_to_segment(fdx, fdy, -3.0f, -3.0f,  3.0f,  3.0f);
+                    float d2 = dist_to_segment(fdx, fdy, -3.0f,  3.0f,  3.0f, -3.0f);
                     gd = (d1 < d2) ? d1 : d2;
                 } else if (button_kind == 2) {
-                    /* Minimize '-' centered cleanly at (0,0) */
-                    gd = dist_to_segment(fdx, fdy, -2.9f, 0.0f, 2.9f, 0.0f);
+                    /* Minimize '-' (clean horizontal bar) */
+                    gd = dist_to_segment(fdx, fdy, -3.4f, 0.0f, 3.4f, 0.0f);
+                } else if (classic) {
+                    /* Classic Maximize: crisp hollow geometric square */
+                    float top = dist_to_segment(fdx, fdy, -3.0f, -2.8f,  3.0f, -2.8f);
+                    float bot = dist_to_segment(fdx, fdy, -3.0f,  2.8f,  3.0f,  2.8f);
+                    float lft = dist_to_segment(fdx, fdy, -3.0f, -2.8f, -3.0f,  2.8f);
+                    float rgt = dist_to_segment(fdx, fdy,  3.0f, -2.8f,  3.0f,  2.8f);
+                    gd = top;
+                    if (bot < gd) gd = bot;
+                    if (lft < gd) gd = lft;
+                    if (rgt < gd) gd = rgt;
                 } else {
-                    /* Zoom '+' centered cleanly at (0,0) */
-                    float d1 = dist_to_segment(fdx, fdy, -2.65f, 0.0f, 2.65f, 0.0f);
-                    float d2 = dist_to_segment(fdx, fdy, 0.0f, -2.65f, 0.0f, 2.65f);
-                    gd = (d1 < d2) ? d1 : d2;
+                    /* Modern Maximize/Zoom: diagonal expand arrows (NE/SW corners) */
+                    float diag = dist_to_segment(fdx, fdy, -2.9f,  2.9f,  2.9f, -2.9f);
+                    float ne_h = dist_to_segment(fdx, fdy,  0.4f, -3.0f,  3.0f, -3.0f);
+                    float ne_v = dist_to_segment(fdx, fdy,  3.0f, -3.0f,  3.0f, -0.4f);
+                    float sw_h = dist_to_segment(fdx, fdy, -3.0f,  3.0f, -0.4f,  3.0f);
+                    float sw_v = dist_to_segment(fdx, fdy, -3.0f,  0.4f, -3.0f,  3.0f);
+                    gd = diag;
+                    if (ne_h < gd) gd = ne_h;
+                    if (ne_v < gd) gd = ne_v;
+                    if (sw_h < gd) gd = sw_h;
+                    if (sw_v < gd) gd = sw_v;
                 }
-                float gcov = sl_clampf(0.72f - gd + 0.45f, 0.0f, 1.0f);
+
+                float half_stroke = high_contrast ? 0.72f : 0.62f;
+                float gcov = sl_clampf(half_stroke - gd + 0.5f, 0.0f, 1.0f);
                 if (gcov > 0.0f) {
-                    uint8_t ga = (uint8_t)(gcov * 255.0f + 0.5f);
-                    sl_put_px(base, stride, clip, px, py, gr, gg, gb, ga);
+                    uint8_t out_a = (uint8_t)(gcov * (float)ga + 0.5f);
+                    sl_put_px(base, stride, clip, px, py, gr, gg, gb, out_a);
                 }
             }
         }
@@ -1150,8 +1278,9 @@ void sl_chrome_draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h,
     if (outer.x0 >= outer.x1 || outer.y0 >= outer.y1)
         return;
 
-    /* 1. SLBackdropMaterialHUDWindow frosted glass (19pt AA rounded corners) */
-    float hud_cr = 19.0f * sc;
+    /* 1. SLBackdropMaterialHUDWindow elevated Harmony surface */
+    int classic = (sl_backdrop_get_harmony_theme_family() == SL_HARMONY_THEME_CLASSIC) ? 1 : 0;
+    float hud_cr = (classic ? 8.0f : 16.0f) * sc;
     sl_backdrop_apply_bgra(base, w, h, stride, clip, 0xFFFF0002u,
                            px, py, panel_w, panel_h,
                            SL_BACKDROP_MATERIAL_HUD_WINDOW, dark,
@@ -1202,10 +1331,10 @@ void sl_chrome_draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h,
         int iy = ty + 8;
         draw_hud_squircle_icon(base, stride, panel, ix, iy, icon_sz, dark, &st);
 
-        /* Crisp centered CoreText app label below the icon */
-        uint8_t lr = dark ? 244 : 24;
-        uint8_t lg = dark ? 247 : 28;
-        uint8_t lb = dark ? 252 : 36;
+        /* Crisp centered CoreText app label below the icon (warm Harmony ink) */
+        uint8_t lr = dark ? 0xF5 : 0x1C;
+        uint8_t lg = dark ? 0xF2 : 0x19;
+        uint8_t lb = dark ? 0xEC : 0x17;
         uint8_t la = sel ? 255 : (dark ? 210 : 210);
         sl_chrome_draw_text_bgra(base, stride, panel,
                                  name,

@@ -35,13 +35,21 @@ typedef struct sl_shadow_params {
     int   flags;
 } sl_shadow_params_t;
 
-/* Query canonical material preset parameters. */
+/* Hard upper bound on CPU backdrop blur cache memory (16 MB). */
+#define SL_BACKDROP_CACHE_MAX_BYTES (16u * 1024u * 1024u)
+
+/* Query canonical material preset parameters (Harmony Modern or Classic). */
 void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out);
 
-/* Opt-in backdrop blur policy (OFF by default: EDEN_BACKDROP_BLUR=0). */
+/* Opt-in backdrop blur policy (OFF by default: EnableBackdropBlur=false). */
 int    sl_backdrop_blur_is_enabled(void);
 void   sl_backdrop_set_blur_enabled(int enabled);
 size_t sl_backdrop_blur_buffer_bytes(void);
+
+/* Configure Harmony theme family (0=Modern, 1=Classic) and high-contrast flag. */
+void   sl_backdrop_set_harmony_style(int theme_family, int high_contrast);
+int    sl_backdrop_get_harmony_theme_family(void);
+int    sl_backdrop_get_harmony_high_contrast(void);
 
 /* Resolve effective corner radius for a window given material & override. */
 float sl_backdrop_resolve_corner_radius(int32_t material, float corner_override,

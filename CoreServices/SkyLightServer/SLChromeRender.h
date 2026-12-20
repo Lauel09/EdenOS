@@ -2,8 +2,8 @@
  * SLChromeRender.h -- SkyLightServer UI-only visual polish helpers:
  *   - Procedural atmospheric twilight mountain wallpaper (cached per resolution)
  *   - Cached Retina CoreText/CoreGraphics typography (zero per-frame shaping)
- *   - Modern macOS AA traffic-light orbs + SDF vector hover glyphs
- *   - Frosted Cmd+Tab app switcher HUD with CoreUI vector symbols
+ *   - EdenOS Harmony 16x16pt geometric window controls (x, -, zoom)
+ *   - Elevated Cmd+Tab app switcher HUD with CoreUI vector symbols
  */
 #ifndef _SL_CHROME_RENDER_H_
 #define _SL_CHROME_RENDER_H_
@@ -47,18 +47,22 @@ int sl_chrome_draw_text_bgra(uint8_t *base, uint32_t stride, sl_clip_rect_t clip
                              uint8_t r, uint8_t g, uint8_t b, uint8_t a,
                              float backing_scale);
 
-/* Draw an anti-aliased 12pt macOS traffic-light orb with 1px darker outer
- * stroke, subtle inner top specular highlight, and optional crisp SDF vector
- * hover glyph (glyph_kind: 0=none, 1=close 'x', 2=minimize '-', 3=zoom '+'). */
-void sl_chrome_draw_traffic_light_bgra(uint8_t *base, uint32_t stride,
-                                       sl_clip_rect_t clip,
-                                       int cx, int cy,
-                                       int active_color, int dark_mode,
-                                       int button_kind, int show_glyph);
+/* Draw an original EdenOS Harmony 16x16pt geometric window control
+ * (button_kind: 1=Close 'x', 2=Minimize '-', 3=Maximize/Zoom) with clean
+ * always-visible idle glyphs, hairline rim, and semantic hover tinting.
+ * Zero Apple traffic-light colors. */
+void sl_chrome_draw_harmony_control_bgra(uint8_t *base, uint32_t stride,
+                                         sl_clip_rect_t clip,
+                                         int cx, int cy,
+                                         int button_kind, int focused,
+                                         int hovered, int dark_mode,
+                                         uint32_t theme_family,
+                                         uint32_t accent_color,
+                                         int high_contrast);
 
-/* Draw the frosted Cmd+Tab app switcher HUD with SLBackdropMaterialHUDWindow,
- * 19pt AA rounded corners, 1px specular rim, two-layer drop shadow, rounded
- * squircle app tiles with CoreUI vector symbols, macOS selection pill, and
+/* Draw the Cmd+Tab app switcher HUD with SLBackdropMaterialHUDWindow,
+ * Harmony rounded corners, hairline specular rim, two-layer drop shadow,
+ * squircle app tiles with CoreUI vector symbols, selection pill, and
  * cached CoreText app labels. */
 void sl_chrome_draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h,
                                       uint32_t stride, sl_clip_rect_t clip,

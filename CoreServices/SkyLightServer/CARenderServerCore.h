@@ -26,6 +26,7 @@ typedef struct ca_window_snapshot {
     int dragging;
     int menubar_extra;
     int traffic_hover;
+    int hover_button; /* 0=none, 1=close, 2=minimize, 3=zoom */
     int32_t backdrop_material;
     int32_t backdrop_appearance;
     float backdrop_blur_radius;
@@ -67,6 +68,10 @@ typedef struct ca_desktop_snapshot {
     float min_progress;
     IOSurfaceRef min_anim_surface; /* retained by snapshot, released by compositor */
     int shield_active;
+    uint32_t theme_family;      /* SL_HARMONY_THEME_MODERN / CLASSIC */
+    uint32_t accent_color;      /* SL_HARMONY_ACCENT_* */
+    uint32_t reduce_motion;     /* 0/1 */
+    uint32_t increase_contrast; /* 0/1 */
 } ca_desktop_snapshot_t;
 
 typedef struct ca_dirty_rect {
@@ -171,6 +176,13 @@ void ca_render_server_hw_cursor_update(int32_t x, int32_t y,
 
 /* Evict a destroyed/closed IOSurfaceID from the Vulkan compositor LRU cache. */
 void ca_render_server_evict_surface(uint32_t iosurface_id);
+
+/* Synchronize Harmony opt-in backdrop blur and theme style under g_ca_lock. */
+void ca_render_server_sync_blur_policy(int enabled, uint32_t theme_family,
+                                       uint32_t high_contrast);
+
+/* Query total bytes currently allocated in the active backend's blur cache. */
+size_t ca_render_server_get_blur_cache_bytes(void);
 
 /* Shared present-completion VBlank page for CoreVideo CVDisplayLink pacing. */
 #define EDEN_DISPLAY_VBLANK_PATH  "/tmp/.eden_display_vblank"

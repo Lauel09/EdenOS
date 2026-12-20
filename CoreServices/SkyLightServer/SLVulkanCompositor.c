@@ -1371,6 +1371,14 @@ const char *sl_vk_comp_backend_name(void) { return g_vk.backend_name; }
 const char *sl_vk_comp_scanout_mode_name(void) { return g_vk.scanout_mode; }
 size_t sl_vk_comp_blur_buffer_bytes(void) { return g_vk.stats.blur_buffer_bytes; }
 
+void sl_vk_comp_drop_blur_targets(void)
+{
+    if (g_vk.active && g_vk.device != VK_NULL_HANDLE && g_vk.blur_targets_ready) {
+        vkDeviceWaitIdle(g_vk.device);
+        destroy_blur_targets();
+    }
+}
+
 void sl_vk_comp_get_stats(sl_vk_comp_stats_t *out)
 {
     if (out != NULL)
