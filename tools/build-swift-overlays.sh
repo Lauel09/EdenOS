@@ -2,10 +2,19 @@
 # SPDX-License-Identifier: MPL-2.0
 # build-swift-overlays.sh: Reproducible dual-arch (arm64 + amd64) builder/stager for
 # EdenOS Swift Darwin overlays:
+#   P7-T17c:
 #   - /usr/lib/swift/libswiftObjectiveC.dylib
 #   - /usr/lib/swift/libswiftCoreGraphics.dylib
 #   - /usr/lib/swift/libswiftDispatch.dylib
 #   - /usr/lib/swift/libswiftFoundation.dylib (relinked with P7 ObjC bridging overlay)
+#   P7-T17d (Desktop & GUI overlays):
+#   - /usr/lib/swift/libswiftCoreFoundation.dylib
+#   - /usr/lib/swift/libswiftIOKit.dylib
+#   - /usr/lib/swift/libswiftQuartzCore.dylib
+#   - /usr/lib/swift/libswiftXPC.dylib
+#   - /usr/lib/swift/libswiftUniformTypeIdentifiers.dylib
+#   - /usr/lib/swift/libswiftMetal.dylib
+#   - /usr/lib/swift/libswiftAppKit.dylib
 #
 # Usage:
 #   tools/build-swift-overlays.sh [--arch arm64|amd64|both]
@@ -72,7 +81,14 @@ rewrite_swift_deps() {
         libswiftDispatch.dylib \
         libswiftObjectiveC.dylib \
         libswiftCoreGraphics.dylib \
+        libswiftCoreFoundation.dylib \
         libswiftFoundation.dylib \
+        libswiftIOKit.dylib \
+        libswiftQuartzCore.dylib \
+        libswiftXPC.dylib \
+        libswiftUniformTypeIdentifiers.dylib \
+        libswiftMetal.dylib \
+        libswiftAppKit.dylib \
         libswift_Concurrency.dylib \
         libswift_StringProcessing.dylib \
         libswift_errno.dylib \
@@ -93,7 +109,7 @@ verify_dylib() {
     [ "$got_arch" = "$expected_arch" ] || { echo "FAIL: $dylib arch=$got_arch != $expected_arch" >&2; exit 1; }
     got_id=$(otool -D "$dylib" | tail -n +2 | head -n 1)
     [ "$got_id" = "$expected_id" ] || { echo "FAIL: $dylib id=$got_id != $expected_id" >&2; exit 1; }
-    if otool -L "$dylib" | grep -qE "/opt/homebrew|/usr/local|@rpath"; then
+    if otool -L "$dylib" | tail -n +2 | grep -qE "/opt/homebrew|/usr/local|@rpath|/Users/|/Library/Developer|/Applications/Xcode"; then
         echo "FAIL: $dylib has forbidden linkage:" >&2
         otool -L "$dylib" >&2
         exit 1
@@ -256,16 +272,236 @@ build_arch() {
     rewrite_swift_deps "$objdir/libswiftFoundation.dylib"
     verify_dylib "$objdir/libswiftFoundation.dylib" "$slice_arch" "/usr/lib/swift/libswiftFoundation.dylib"
 
-    # Stage into target sysroot (arm64 under buildlock)
-    echo "==> [build-swift-overlays][$arch] Staging 4 overlay dylibs into $swift_sys"
+    # ------------------------------------------------------------------
+    # 5. libswiftCoreFoundation.dylib (_CFObject + CGFloat + CoreFoundation re-export)
+    # ------------------------------------------------------------------
+    local cf_fw="$sysroot/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
+    [ -f "$cf_fw" ] || { echo "FAIL: missing $cf_fw" >&2; exit 1; }
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/CoreFoundation/cf_force_load.c" -o "$objdir/cf_force_load.o"
+
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name CoreFoundation -import-underlying-module \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/CoreFoundation/CoreFoundation.swift" -o "$objdir/CoreFoundation.o"
+
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name CoreGraphics \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/CoreFoundation/CGFloat.swift" -o "$objdir/CGFloat.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswiftCoreFoundation.dylib \
+        -current_version 120.100.0 -compatibility_version 1.0.0 \
+        -Wl,-adhoc_codesign \
+        -Wl,-reexport_library,"$cf_fw" \
+        "$objdir/CoreFoundation.o" "$objdir/CGFloat.o" "$objdir/cf_force_load.o" \
+        "$swift_sys/libswiftCore.dylib" \
+        "$objdir/libswiftObjectiveC.dylib" \
+        -lobjc -lSystem \
+        -o "$objdir/libswiftCoreFoundation.dylib"
+    rewrite_swift_deps "$objdir/libswiftCoreFoundation.dylib"
+    verify_dylib "$objdir/libswiftCoreFoundation.dylib" "$slice_arch" "/usr/lib/swift/libswiftCoreFoundation.dylib"
+
+    # ------------------------------------------------------------------
+    # 6. libswiftIOKit.dylib (kIOReturn* constants + IOKit re-export)
+    # ------------------------------------------------------------------
+    local iokit_fw="$sysroot/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit"
+    [ -f "$iokit_fw" ] || { echo "FAIL: missing $iokit_fw" >&2; exit 1; }
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/IOKit/iokit_force_load.c" -o "$objdir/iokit_force_load.o"
+
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name IOKit -import-underlying-module \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/IOKit/IOKit.swift" -o "$objdir/IOKit.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswiftIOKit.dylib \
+        -current_version 1.0.0 -compatibility_version 1.0.0 \
+        -Wl,-adhoc_codesign \
+        -Wl,-reexport_library,"$iokit_fw" \
+        "$objdir/IOKit.o" "$objdir/iokit_force_load.o" \
+        "$swift_sys/libswiftCore.dylib" \
+        "$objdir/libswiftCoreFoundation.dylib" \
+        -lSystem \
+        -o "$objdir/libswiftIOKit.dylib"
+    rewrite_swift_deps "$objdir/libswiftIOKit.dylib"
+    verify_dylib "$objdir/libswiftIOKit.dylib" "$slice_arch" "/usr/lib/swift/libswiftIOKit.dylib"
+
+    # ------------------------------------------------------------------
+    # 7. libswiftQuartzCore.dylib (CATransform3D / CACornerRadii / CAFrameRateRange + QuartzCore re-export)
+    # ------------------------------------------------------------------
+    local qc_fw="$sysroot/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore"
+    [ -f "$qc_fw" ] || { echo "FAIL: missing $qc_fw" >&2; exit 1; }
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/QuartzCore/qc_force_load.c" -o "$objdir/qc_force_load.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -fno-objc-arc -c "$SRC_DIR/QuartzCore/qc_nsvalue.m" -o "$objdir/qc_nsvalue.o"
+
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name QuartzCore -import-underlying-module \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/QuartzCore/QuartzCore.swift" -o "$objdir/QuartzCore.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswiftQuartzCore.dylib \
+        -current_version 5.0.0 -compatibility_version 1.0.0 \
+        -Wl,-adhoc_codesign \
+        -Wl,-reexport_library,"$qc_fw" \
+        "$objdir/QuartzCore.o" "$objdir/qc_force_load.o" "$objdir/qc_nsvalue.o" \
+        "$swift_sys/libswiftCore.dylib" \
+        "$objdir/libswiftObjectiveC.dylib" \
+        "$objdir/libswiftCoreFoundation.dylib" \
+        "$objdir/libswiftCoreGraphics.dylib" \
+        "$objdir/libswiftFoundation.dylib" \
+        "$eden_fdn_fw" \
+        -lobjc -lSystem \
+        -o "$objdir/libswiftQuartzCore.dylib"
+    rewrite_swift_deps "$objdir/libswiftQuartzCore.dylib"
+    verify_dylib "$objdir/libswiftQuartzCore.dylib" "$slice_arch" "/usr/lib/swift/libswiftQuartzCore.dylib"
+
+    # ------------------------------------------------------------------
+    # 8. libswiftXPC.dylib (XPC_TYPE_* / XPC_BOOL_* / XPC_ERROR_* + libSystem.B.dylib)
+    # ------------------------------------------------------------------
+    local sys_lib="$sysroot/usr/lib/libSystem.B.dylib"
+    [ -f "$sys_lib" ] || { echo "FAIL: missing $sys_lib" >&2; exit 1; }
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/XPC/xpc_shims.c" -o "$objdir/xpc_shims.o"
+
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name XPC -import-underlying-module \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/XPC/XPC.swift" -o "$objdir/XPC.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswiftXPC.dylib \
+        -current_version 105.0.14 -compatibility_version 1.0.0 \
+        -Wl,-adhoc_codesign \
+        "$objdir/XPC.o" "$objdir/xpc_shims.o" \
+        "$swift_sys/libswiftCore.dylib" \
+        "$objdir/libswiftObjectiveC.dylib" \
+        "$objdir/libswiftDispatch.dylib" \
+        "$sys_lib" -lobjc \
+        -o "$objdir/libswiftXPC.dylib"
+    rewrite_swift_deps "$objdir/libswiftXPC.dylib"
+    verify_dylib "$objdir/libswiftXPC.dylib" "$slice_arch" "/usr/lib/swift/libswiftXPC.dylib"
+
+    # ------------------------------------------------------------------
+    # 9. libswiftUniformTypeIdentifiers.dylib (UTType / UTTagClass + UniformTypeIdentifiers re-export)
+    # ------------------------------------------------------------------
+    local ut_fw="$sysroot/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers"
+    [ -f "$ut_fw" ] || { echo "FAIL: missing $ut_fw" >&2; exit 1; }
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/UniformTypeIdentifiers/ut_force_load.c" -o "$objdir/ut_force_load.o"
+
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name UniformTypeIdentifiers -import-underlying-module \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/UniformTypeIdentifiers/UniformTypeIdentifiers.swift" -o "$objdir/UniformTypeIdentifiers.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswiftUniformTypeIdentifiers.dylib \
+        -current_version 876.2.200 -compatibility_version 1.0.0 \
+        -Wl,-adhoc_codesign \
+        -Wl,-reexport_library,"$ut_fw" \
+        "$objdir/UniformTypeIdentifiers.o" "$objdir/ut_force_load.o" \
+        "$swift_sys/libswiftCore.dylib" \
+        "$objdir/libswiftObjectiveC.dylib" \
+        "$objdir/libswiftFoundation.dylib" \
+        "$eden_fdn_fw" \
+        -lobjc -lSystem \
+        -o "$objdir/libswiftUniformTypeIdentifiers.dylib"
+    rewrite_swift_deps "$objdir/libswiftUniformTypeIdentifiers.dylib"
+    verify_dylib "$objdir/libswiftUniformTypeIdentifiers.dylib" "$slice_arch" "/usr/lib/swift/libswiftUniformTypeIdentifiers.dylib"
+
+    # ------------------------------------------------------------------
+    # 10. libswiftMetal.dylib (Metal Swift overlay extensions + Metal re-export)
+    # ------------------------------------------------------------------
+    local metal_fw="$sysroot/System/Library/Frameworks/Metal.framework/Versions/A/Metal"
+    [ -f "$metal_fw" ] || { echo "FAIL: missing $metal_fw" >&2; exit 1; }
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/Metal/metal_force_load.c" -o "$objdir/metal_force_load.o"
+
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name Metal -import-underlying-module \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/Metal/Metal.swift" -o "$objdir/Metal.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswiftMetal.dylib \
+        -current_version 370.63.1 -compatibility_version 1.0.0 \
+        -Wl,-adhoc_codesign \
+        -Wl,-reexport_library,"$metal_fw" \
+        "$objdir/Metal.o" "$objdir/metal_force_load.o" \
+        "$swift_sys/libswiftCore.dylib" \
+        "$objdir/libswiftObjectiveC.dylib" \
+        "$objdir/libswiftFoundation.dylib" \
+        "$eden_fdn_fw" \
+        -lobjc -lSystem \
+        -o "$objdir/libswiftMetal.dylib"
+    rewrite_swift_deps "$objdir/libswiftMetal.dylib"
+    verify_dylib "$objdir/libswiftMetal.dylib" "$slice_arch" "/usr/lib/swift/libswiftMetal.dylib"
+
+    # ------------------------------------------------------------------
+    # 11. libswiftAppKit.dylib (AppKit Swift overlay + AppKit.framework re-export)
+    # ------------------------------------------------------------------
+    local appkit_fw="$sysroot/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"
+    [ -f "$appkit_fw" ] || { echo "FAIL: missing $appkit_fw" >&2; exit 1; }
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/AppKit/appkit_force_load.c" -o "$objdir/appkit_force_load.o"
+
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name AppKit -import-underlying-module \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/AppKit/AppKit.swift" -o "$objdir/AppKit.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswiftAppKit.dylib \
+        -current_version 2685.10.108 -compatibility_version 1.0.0 \
+        -Wl,-adhoc_codesign \
+        -Wl,-reexport_library,"$appkit_fw" \
+        "$objdir/AppKit.o" "$objdir/appkit_force_load.o" \
+        "$swift_sys/libswiftCore.dylib" \
+        "$objdir/libswiftObjectiveC.dylib" \
+        "$objdir/libswiftCoreFoundation.dylib" \
+        "$objdir/libswiftCoreGraphics.dylib" \
+        "$objdir/libswiftFoundation.dylib" \
+        "$eden_fdn_fw" \
+        -lobjc -lSystem \
+        -o "$objdir/libswiftAppKit.dylib"
+    rewrite_swift_deps "$objdir/libswiftAppKit.dylib"
+    verify_dylib "$objdir/libswiftAppKit.dylib" "$slice_arch" "/usr/lib/swift/libswiftAppKit.dylib"
+
+    # Stage all 11 overlays into target sysroot (arm64 under buildlock)
+    echo "==> [build-swift-overlays][$arch] Staging 11 overlay dylibs into $swift_sys"
     if [ "$arch" = "arm64" ]; then
         acquire_lock
         trap release_lock EXIT
     fi
-    cp -f "$objdir/libswiftObjectiveC.dylib" "$swift_sys/libswiftObjectiveC.dylib"
-    cp -f "$objdir/libswiftCoreGraphics.dylib" "$swift_sys/libswiftCoreGraphics.dylib"
-    cp -f "$objdir/libswiftDispatch.dylib" "$swift_sys/libswiftDispatch.dylib"
-    cp -f "$objdir/libswiftFoundation.dylib" "$swift_sys/libswiftFoundation.dylib"
+    for dylib_name in \
+        libswiftObjectiveC.dylib \
+        libswiftCoreGraphics.dylib \
+        libswiftDispatch.dylib \
+        libswiftFoundation.dylib \
+        libswiftCoreFoundation.dylib \
+        libswiftIOKit.dylib \
+        libswiftQuartzCore.dylib \
+        libswiftXPC.dylib \
+        libswiftUniformTypeIdentifiers.dylib \
+        libswiftMetal.dylib \
+        libswiftAppKit.dylib
+    do
+        cp -f "$objdir/$dylib_name" "$swift_sys/$dylib_name"
+    done
     if [ "$arch" = "arm64" ]; then
         release_lock
         trap - EXIT
@@ -313,6 +549,96 @@ build_arch() {
     do
         if ! nm -gU "$swift_sys/libswiftFoundation.dylib" | grep -qF " $sym"; then
             echo "FAIL: [$arch] libswiftFoundation.dylib missing $sym" >&2
+            missing=1
+        fi
+    done
+
+    for sym in \
+        '_$s14CoreFoundation9_CFObjectMp' \
+        '_$s14CoreFoundation9_CFObjectPAAE2eeoiySbx_xtFZ' \
+        '_$s12CoreGraphics7CGFloatVMn' \
+        '_$s12CoreGraphics7CGFloatVMa' \
+        '__swift_FORCE_LOAD_$_swiftCoreFoundation'
+    do
+        if ! nm -gU "$swift_sys/libswiftCoreFoundation.dylib" | grep -qF " $sym"; then
+            echo "FAIL: [$arch] libswiftCoreFoundation.dylib missing $sym" >&2
+            missing=1
+        fi
+    done
+
+    for sym in \
+        '_$s5IOKit13kIOReturnBusys5Int32Vvg' \
+        '_$s5IOKit14kIOReturnErrors5Int32Vvg' \
+        '_$s5IOKit17kIOReturnNotFounds5Int32Vvg' \
+        '__swift_FORCE_LOAD_$_swiftIOKit'
+    do
+        if ! nm -gU "$swift_sys/libswiftIOKit.dylib" | grep -qF " $sym"; then
+            echo "FAIL: [$arch] libswiftIOKit.dylib missing $sym" >&2
+            missing=1
+        fi
+    done
+
+    for sym in \
+        '_$sSo13CATransform3DV10QuartzCoreE19_bridgeToObjectiveCSo7NSValueCyF' \
+        '_$sSo16CAFrameRateRangeV10QuartzCoreE2eeoiySbAB_ABtFZ' \
+        '_$sSo16CAFrameRateRangeV10QuartzCoreE7minimum7maximum9preferredABSf_S2fSgtcfC' \
+        '__swift_FORCE_LOAD_$_swiftQuartzCore'
+    do
+        if ! nm -gU "$swift_sys/libswiftQuartzCore.dylib" | grep -qF " $sym"; then
+            echo "FAIL: [$arch] libswiftQuartzCore.dylib missing $sym" >&2
+            missing=1
+        fi
+    done
+
+    for sym in \
+        '_$s3XPC0A16_TYPE_DICTIONARYs13OpaquePointerVvg' \
+        '_$s3XPC0A10_TYPE_BOOLs13OpaquePointerVvg' \
+        '_$s3XPC0A10_BOOL_TRUESo13OS_xpc_object_pvg' \
+        '_$s3XPC0A11_BOOL_FALSESo13OS_xpc_object_pvg' \
+        '__swift_FORCE_LOAD_$_swiftXPC'
+    do
+        if ! nm -gU "$swift_sys/libswiftXPC.dylib" | grep -qF " $sym"; then
+            echo "FAIL: [$arch] libswiftXPC.dylib missing $sym" >&2
+            missing=1
+        fi
+    done
+
+    for sym in \
+        '_$s22UniformTypeIdentifiers6UTTypeVMa' \
+        '_$s22UniformTypeIdentifiers6UTTypeVMn' \
+        '_$s22UniformTypeIdentifiers6UTTypeV9plainTextACvgZ' \
+        '_$s22UniformTypeIdentifiers6UTTypeV10identifierSSvg' \
+        '_$s22UniformTypeIdentifiers6UTTypeV8conforms2toSbAC_tF' \
+        '_$s22UniformTypeIdentifiers6UTTypeV17filenameExtension12conformingToACSgSS_ACtcfC' \
+        '_$s22UniformTypeIdentifiers6UTTypeV04mimeB012conformingToACSgSS_ACtcfC' \
+        '__swift_FORCE_LOAD_$_swiftUniformTypeIdentifiers'
+    do
+        if ! nm -gU "$swift_sys/libswiftUniformTypeIdentifiers.dylib" | grep -qF " $sym"; then
+            echo "FAIL: [$arch] libswiftUniformTypeIdentifiers.dylib missing $sym" >&2
+            missing=1
+        fi
+    done
+
+    for sym in \
+        '_$s5Metal15MTLLogContainerVMa' \
+        '_$sSo23MTLRenderCommandEncoderP5MetalE12setViewportsyySaySo11MTLViewportaGF' \
+        '_$sSo21MTLBlitCommandEncoderP5MetalE4fill6buffer5range5valueySo9MTLBuffer_p_SnySiGs5UInt8VtF' \
+        '__swift_FORCE_LOAD_$_swiftMetal'
+    do
+        if ! nm -gU "$swift_sys/libswiftMetal.dylib" | grep -qF " $sym"; then
+            echo "FAIL: [$arch] libswiftMetal.dylib missing $sym" >&2
+            missing=1
+        fi
+    done
+
+    for sym in \
+        '_$s6AppKit17NSApplicationMainys5Int32VAD_SpySpys4Int8VGSgGtF' \
+        '_$sSo7NSColorC6AppKitE16_colorLiteralRed5green4blue5alphaABSf_S3ftcfC' \
+        '_$sSo7NSImageC6AppKitE24imageLiteralResourceNameABSS_tcfC' \
+        '__swift_FORCE_LOAD_$_swiftAppKit'
+    do
+        if ! nm -gU "$swift_sys/libswiftAppKit.dylib" | grep -qF " $sym"; then
+            echo "FAIL: [$arch] libswiftAppKit.dylib missing $sym" >&2
             missing=1
         fi
     done
