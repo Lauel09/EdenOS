@@ -173,9 +173,25 @@ ColorSyncMD5 ColorSyncProfileGetMD5(ColorSyncProfileRef prof) {
     const __ColorSyncProfile *p = (const __ColorSyncProfile *)prof;
     const uint8_t *bytes = (const uint8_t *)CFDataGetBytePtr(p->data);
     CFIndex length = CFDataGetLength(p->data);
+    if (bytes == NULL || length <= 0)
+        return result;
+    /* ICC.1-2022 §7.2.18: Profile ID is MD5 over the entire profile with
+       bytes 44..47 (profile flags), 64..67 (rendering intent), and
+       84..99 (profile ID field) set to zero. */
     CSMD5 ctx;
     md5Init(&ctx);
-    md5Update(&ctx, bytes, (size_t)length);
+    if (length >= 128) {
+        uint8_t header[128];
+        memcpy(header, bytes, 128);
+        memset(header + 44, 0, 4);
+        memset(header + 64, 0, 4);
+        memset(header + 84, 0, 16);
+        md5Update(&ctx, header, 128);
+        if (length > 128)
+            md5Update(&ctx, bytes + 128, (size_t)(length - 128));
+    } else {
+        md5Update(&ctx, bytes, (size_t)length);
+    }
     md5Final(&ctx, result.digest);
     return result;
 }
@@ -189,6 +205,23 @@ ColorSyncProfileRef ColorSyncProfileCreate(CFDataRef data, CFErrorRef *error) {
     if (!CSICCParse(data, &icc))
         return NULL;
     CSICCRelease(&icc);
+
+    /* Validate the profile with LittleCMS 2 to reject malformed/truncated tags. */
+    cmsContext ctx = CSCreateLCMSContext();
+    if (ctx == NULL)
+        return NULL;
+    cmsHPROFILE h = cmsOpenProfileFromMemTHR(ctx, CFDataGetBytePtr(data),
+                                             (cmsUInt32Number)CFDataGetLength(data));
+    if (h == NULL) {
+        cmsDeleteContext(ctx);
+        return NULL;
+    }
+    bool valid = CSValidateLcmsProfile(h);
+    cmsCloseProfile(h);
+    cmsDeleteContext(ctx);
+    if (!valid)
+        return NULL;
+
     __ColorSyncProfile *prof = profileAlloc();
     if (prof == NULL)
         return NULL;
@@ -407,5 +440,118 @@ bool ColorSyncProfileVerify(ColorSyncProfileRef prof, CFErrorRef *errors, CFErro
         return false;
     bool ok = CSICCComponentCount(icc.dataSpace) != 0;
     CSICCRelease(&icc);
-    return ok;
+    if (!ok)
+        return false;
+
+    cmsContext ctx = CSCreateLCMSContext();
+    if (ctx == NULL)
+        return false;
+    cmsHPROFILE h = CSProfileOpenLCMS(ctx, prof);
+    if (h == NULL) {
+        cmsDeleteContext(ctx);
+        return false;
+    }
+    bool valid = (cmsGetColorSpace(h) != 0) &&
+                 (cmsIsMatrixShaper(h) || cmsIsCLUT(h, INTENT_PERCEPTUAL, LCMS_USED_AS_INPUT) ||
+                  cmsIsCLUT(h, INTENT_RELATIVE_COLORIMETRIC, LCMS_USED_AS_INPUT) ||
+                  cmsIsCLUT(h, INTENT_PERCEPTUAL, LCMS_USED_AS_OUTPUT) ||
+                  cmsGetDeviceClass(h) == cmsSigLinkClass ||
+                  cmsGetDeviceClass(h) == cmsSigAbstractClass);
+    cmsCloseProfile(h);
+    cmsDeleteContext(ctx);
+    return valid;
+}
+
+ColorSyncProfileRef ColorSyncProfileCreateFromEDIDPrimaries(
+    double redX, double redY,
+    double greenX, double greenY,
+    double blueX, double blueY,
+    double whiteX, double whiteY,
+    double gamma,
+    CFStringRef description) {
+    if (redY <= 0.0 || greenY <= 0.0 || blueY <= 0.0 || whiteY <= 0.0)
+        return NULL;
+    cmsContext ctx = CSCreateLCMSContext();
+    if (ctx == NULL)
+        return NULL;
+
+    cmsCIExyY whitePoint = { whiteX, whiteY, 1.0 };
+    cmsCIExyYTRIPLE primaries = {
+        { redX,   redY,   1.0 },
+        { greenX, greenY, 1.0 },
+        { blueX,  blueY,  1.0 }
+    };
+
+    cmsToneCurve *curve = NULL;
+    if (gamma <= 0.0) {
+        /* sRGB parametric transfer curve (ICC parametricCurveType function 3) */
+        const cmsFloat64Number srgbParams[5] = { 2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045 };
+        curve = cmsBuildParametricToneCurve(ctx, 4, srgbParams);
+    } else {
+        curve = cmsBuildGamma(ctx, gamma);
+    }
+    if (curve == NULL) {
+        cmsDeleteContext(ctx);
+        return NULL;
+    }
+
+    cmsToneCurve *trc[3] = { curve, curve, curve };
+    cmsHPROFILE hProf = cmsCreateRGBProfileTHR(ctx, &whitePoint, &primaries, trc);
+    cmsFreeToneCurve(curve);
+    if (hProf == NULL) {
+        cmsDeleteContext(ctx);
+        return NULL;
+    }
+
+    cmsSetProfileVersion(hProf, 4.3);
+    cmsSetDeviceClass(hProf, cmsSigDisplayClass);
+
+    char descBuf[128] = "EdenOS EDID Display Profile";
+    if (description != NULL) {
+        if (!CFStringGetCString(description, descBuf, sizeof descBuf, kCFStringEncodingASCII))
+            snprintf(descBuf, sizeof descBuf, "EdenOS EDID Display Profile");
+    }
+    cmsMLU *descMLU = cmsMLUalloc(ctx, 1);
+    if (descMLU != NULL) {
+        cmsMLUsetASCII(descMLU, "en", "US", descBuf);
+        cmsWriteTag(hProf, cmsSigProfileDescriptionTag, descMLU);
+        cmsMLUfree(descMLU);
+    }
+    cmsMLU *cprtMLU = cmsMLUalloc(ctx, 1);
+    if (cprtMLU != NULL) {
+        cmsMLUsetASCII(cprtMLU, "en", "US", "EdenOS ColorSync");
+        cmsWriteTag(hProf, cmsSigCopyrightTag, cprtMLU);
+        cmsMLUfree(cprtMLU);
+    }
+    cmsMD5computeID(hProf);
+
+    cmsUInt32Number bytesNeeded = 0;
+    ColorSyncProfileRef result = NULL;
+    if (cmsSaveProfileToMem(hProf, NULL, &bytesNeeded) && bytesNeeded >= 128) {
+        uint8_t *buf = (uint8_t *)malloc(bytesNeeded);
+        if (buf != NULL) {
+            if (cmsSaveProfileToMem(hProf, buf, &bytesNeeded)) {
+                CFDataRef data = CFDataCreate(kCFAllocatorDefault, buf, (CFIndex)bytesNeeded);
+                if (data != NULL) {
+                    result = ColorSyncProfileCreate(data, NULL);
+                    CFRelease(data);
+                }
+            }
+            free(buf);
+        }
+    }
+
+    cmsCloseProfile(hProf);
+    cmsDeleteContext(ctx);
+    return result;
+}
+
+ColorSyncProfileRef ColorSyncProfileCreateWithDisplayID(uint32_t displayID) {
+    (void)displayID;
+    /* Default display profile for virtual/uncalibrated displays: Display P3
+       with sRGB fallback if unavailable. */
+    ColorSyncProfileRef prof = ColorSyncProfileCreateWithName(kColorSyncDisplayP3Profile);
+    if (prof == NULL)
+        prof = ColorSyncProfileCreateWithName(kColorSyncSRGBProfile);
+    return prof;
 }

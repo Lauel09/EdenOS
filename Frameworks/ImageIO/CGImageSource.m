@@ -385,6 +385,7 @@ typedef struct {
     const unsigned char *exif; uint32_t exifLen;
     const unsigned char *xmp; uint32_t xmpLen;
     BOOL hasICCP; const unsigned char *iccp; uint32_t iccpLen;
+    BOOL hasCICP; uint8_t cicp[4];
 } pnginfo;
 
 /* Uncompressed profile from an iCCP payload (name NUL, method, zlib data). */
@@ -426,10 +427,41 @@ static CGColorSpaceRef iccpColorSpace(const unsigned char *data, uint32_t len)
     return cs;
 }
 
-/* The iCCP space only when its model fits the decoded samples; a profile
-   with the wrong model would describe the bitmap wrongly. */
+/* Resolve PNG cICP (Coding-Independent Code Points, ISO/IEC 23091-4 / PNG 3rd Ed.)
+   chunk to a named CGColorSpaceRef.  Per spec, cICP takes precedence over iCCP,
+   sRGB, gAMA, and cHRM when present. */
+static CGColorSpaceRef png_cicp_space(const uint8_t cicp[4], BOOL gray)
+{
+    if (gray) return NULL;
+    uint8_t primaries = cicp[0];
+    uint8_t transfer = cicp[1];
+    uint8_t matrix = cicp[2];
+    uint8_t fullRange = cicp[3];
+    if (matrix != 0 || fullRange != 1) return NULL;
+
+    CFStringRef name = NULL;
+    if (primaries == 12 && transfer == 13) name = kCGColorSpaceDisplayP3;
+    else if (primaries == 1 && transfer == 13) name = kCGColorSpaceSRGB;
+    else if (primaries == 9 && transfer == 16) name = kCGColorSpaceITUR_2100_PQ;
+    else if (primaries == 9 && transfer == 18) name = kCGColorSpaceITUR_2100_HLG;
+    else if (primaries == 9 && (transfer == 14 || transfer == 15)) name = kCGColorSpaceITUR_2020;
+    else if (primaries == 12 && transfer == 16) name = kCGColorSpaceDisplayP3_PQ;
+    else if (primaries == 12 && transfer == 18) name = kCGColorSpaceDisplayP3_HLG;
+    else if (primaries == 1 && transfer == 1) name = kCGColorSpaceITUR_709;
+    else if (primaries == 1 && transfer == 8) name = kCGColorSpaceLinearSRGB;
+    else if (primaries == 12 && transfer == 8) name = kCGColorSpaceLinearDisplayP3;
+
+    return name != NULL ? CGColorSpaceCreateWithName(name) : NULL;
+}
+
+/* The cICP or iCCP space only when its model fits the decoded samples; a
+   profile with the wrong model would describe the bitmap wrongly. */
 static CGColorSpaceRef png_icc_space(const pnginfo *info, BOOL gray)
 {
+    if (info->hasCICP) {
+        CGColorSpaceRef cicpCS = png_cicp_space(info->cicp, gray);
+        if (cicpCS != NULL) return cicpCS;
+    }
     if (!info->hasICCP || info->iccp == NULL) return NULL;
     CGColorSpaceRef cs = iccpColorSpace(info->iccp, info->iccpLen);
     if (cs == NULL) return NULL;
@@ -466,6 +498,7 @@ static void parse_png(const unsigned char *p, CFIndex len, pnginfo *out)
         else if (!memcmp(type, "iTXt", 4) && clen > 22 && !memcmp(data, "XML:com.adobe.xmp", 17) && data[17] == 0 && data[18] == 0)
             { out->xmp = data + 22; out->xmpLen = clen - 22; }
         else if (!memcmp(type, "iCCP", 4) && clen > 3) { out->hasICCP = YES; out->iccp = data; out->iccpLen = clen; }
+        else if (!memcmp(type, "cICP", 4) && clen == 4) { out->hasCICP = YES; memcpy(out->cicp, data, 4); }
         else if (!memcmp(type, "IEND", 4)) break;
         pos += 12 + clen;
     }
@@ -2007,7 +2040,8 @@ static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
     }
     const unsigned char *bytes = CFDataGetBytePtr(_data);
     CFIndex len = CFDataGetLength(_data);
-    CFStringRef type = _src ? [_src type] : nil;
+    CFStringRef type = _src ? [_src type] : _sigType;
+    if (!type) type = _sigType;
     NSMutableDictionary *m = props ? [(NSDictionary *)props mutableCopy] : [NSMutableDictionary dictionary];
     /* Host omits HasAlpha when false (probe-verified for PNG/JPEG/GIF). */
     NSNumber *ha = [m objectForKey:@"HasAlpha"];
@@ -2376,7 +2410,8 @@ static CGImageRef tiff_native_image(const unsigned char *p, uint32_t len, const 
     if (!_data || CFDataGetLength(_data) == 0) return img;
     const unsigned char *bytes = CFDataGetBytePtr(_data);
     CFIndex len = CFDataGetLength(_data);
-    CFStringRef type = _src ? [_src type] : nil;
+    CFStringRef type = _src ? [_src type] : _sigType;
+    if (!type) type = _sigType;
     size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
     if (type && [(NSString *)type isEqualToString:@"public.png"]) {
         if (index != 0) return img;

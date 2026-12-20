@@ -11,16 +11,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreFoundation/CFBase.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdlib.h>
 
 /* Profile side table: O2ColorSpace's layout is shared with prebuilt clients
-   (CoreGraphics, CoreText), so no ivar may be added to it. */
+   (CoreGraphics, CoreText), so no ivar may be added to it.  Use a dynamically
+   growing heap array so arbitrary numbers of live color spaces retain their
+   profiles without silently dropping entries past 256. */
 typedef struct {
    O2ColorSpaceRef space;
    O2ColorSpaceProfile profile;
 } O2ColorSpaceProfileEntry;
 
-static O2ColorSpaceProfileEntry sProfileEntries[256];
+static O2ColorSpaceProfileEntry *sProfileEntries = NULL;
 static size_t sProfileCount = 0;
+static size_t sProfileCapacity = 0;
 static pthread_mutex_t sProfileLock = PTHREAD_MUTEX_INITIALIZER;
 
 @implementation O2ColorSpace
@@ -175,12 +179,22 @@ void O2ColorSpaceSetProfile(O2ColorSpaceRef self, O2ColorSpaceProfile profile) {
    for (i = 0; i < sProfileCount; i++)
     if (sProfileEntries[i].space == self)
      break;
-   if (i == sProfileCount && sProfileCount < sizeof sProfileEntries / sizeof sProfileEntries[0])
+   if (i == sProfileCount) {
+    if (sProfileCount == sProfileCapacity) {
+     size_t newCap = sProfileCapacity == 0 ? 256 : sProfileCapacity * 2;
+     O2ColorSpaceProfileEntry *newEntries = (O2ColorSpaceProfileEntry *)realloc(
+         sProfileEntries, newCap * sizeof(O2ColorSpaceProfileEntry));
+     if (newEntries == NULL) {
+      pthread_mutex_unlock(&sProfileLock);
+      return;
+     }
+     sProfileEntries = newEntries;
+     sProfileCapacity = newCap;
+    }
     sProfileCount++;
-   if (i < sizeof sProfileEntries / sizeof sProfileEntries[0]) {
-    sProfileEntries[i].space = self;
-    sProfileEntries[i].profile = profile;
    }
+   sProfileEntries[i].space = self;
+   sProfileEntries[i].profile = profile;
    pthread_mutex_unlock(&sProfileLock);
 }
 

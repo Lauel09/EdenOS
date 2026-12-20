@@ -27,11 +27,13 @@
 #import <sys/mman.h>
 #import <CoreGraphics/CGDirectDisplay.h>
 #import <CoreGraphics/CGError.h>
+#import <ColorSync/ColorSync.h>
 #import <Onyx2D/O2Context_builtin.h>
 #import <CoreFoundation/CFMachPort.h>
 #import <CoreFoundation/CFBundle.h>
 #import <WindowServer/message.h>
 #import <WindowServer/rpc.h>
+#include <pthread.h>
 
 const CFStringRef kCGDisplayStreamSourceRect = CFSTR("kCGDisplayStreamSourceRect");
 const CFStringRef kCGDisplayStreamDestinationRect = CFSTR("kCGDisplayStreamDestinationRect");
@@ -526,8 +528,17 @@ CGError CGConfigureDisplayWithDisplayMode(CGDisplayConfigRef config, CGDirectDis
 
 // Getting the Display Configuration
 CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID display) {
-    // FIXME: implement this properly, then use it in drawing ctx/image for rect
-    return CGColorSpaceRetain(CGColorSpaceCreateDeviceRGB());
+    ColorSyncProfileRef prof = ColorSyncProfileCreateWithDisplayID((uint32_t)display);
+    if (prof != NULL) {
+        CGColorSpaceRef cs = CGColorSpaceCreateWithColorSyncProfile(prof, NULL);
+        CFRelease(prof);
+        if (cs != NULL)
+            return cs;
+    }
+    CGColorSpaceRef p3 = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
+    if (p3 != NULL)
+        return p3;
+    return CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 }
 
 boolean_t CGDisplayIsActive(CGDirectDisplayID display) {
@@ -888,126 +899,248 @@ CGError CGGetDisplayTransferByFormula(CGDirectDisplayID display,
     return kCGErrorFailure;
 }
 
+/* Per-display gamma table store (thread-safe, bounds-checked).  Used alongside
+   WindowServer RPC so transfer table set/get/restore is safe and deterministic
+   both with and without a live WindowServer session. */
+#define CG_MAX_GAMMA_DISPLAYS 16
+#define CG_DEFAULT_GAMMA_CAPACITY 256
+#define CG_MAX_GAMMA_CAPACITY 4096
+
+typedef struct {
+    bool inUse;
+    CGDirectDisplayID display;
+    uint32_t tableSize;
+    CGGammaValue *red;
+    CGGammaValue *green;
+    CGGammaValue *blue;
+} CGDisplayGammaEntry;
+
+static pthread_mutex_t sGammaLock = PTHREAD_MUTEX_INITIALIZER;
+static CGDisplayGammaEntry sGammaEntries[CG_MAX_GAMMA_DISPLAYS];
+
+static CGError storeDisplayGammaTable(CGDirectDisplayID display, uint32_t tableSize,
+        const CGGammaValue *redTable, const CGGammaValue *greenTable, const CGGammaValue *blueTable) {
+    CGGammaValue *r = (CGGammaValue *)malloc(tableSize * sizeof(CGGammaValue));
+    CGGammaValue *g = (CGGammaValue *)malloc(tableSize * sizeof(CGGammaValue));
+    CGGammaValue *b = (CGGammaValue *)malloc(tableSize * sizeof(CGGammaValue));
+    if (!r || !g || !b) {
+        free(r);
+        free(g);
+        free(b);
+        return kCGErrorFailure;
+    }
+    memcpy(r, redTable, tableSize * sizeof(CGGammaValue));
+    memcpy(g, greenTable, tableSize * sizeof(CGGammaValue));
+    memcpy(b, blueTable, tableSize * sizeof(CGGammaValue));
+
+    pthread_mutex_lock(&sGammaLock);
+    int slot = -1;
+    for (int i = 0; i < CG_MAX_GAMMA_DISPLAYS; i++) {
+        if (sGammaEntries[i].inUse && sGammaEntries[i].display == display) {
+            slot = i;
+            break;
+        }
+        if (!sGammaEntries[i].inUse && slot < 0)
+            slot = i;
+    }
+    if (slot < 0)
+        slot = 0;
+    free(sGammaEntries[slot].red);
+    free(sGammaEntries[slot].green);
+    free(sGammaEntries[slot].blue);
+    sGammaEntries[slot].inUse = true;
+    sGammaEntries[slot].display = display;
+    sGammaEntries[slot].tableSize = tableSize;
+    sGammaEntries[slot].red = r;
+    sGammaEntries[slot].green = g;
+    sGammaEntries[slot].blue = b;
+    pthread_mutex_unlock(&sGammaLock);
+    return kCGErrorSuccess;
+}
+
 CGError CGSetDisplayTransferByTable(CGDirectDisplayID display, uint32_t tableSize,
         const CGGammaValue *redTable, const CGGammaValue *greenTable, const CGGammaValue *blueTable) {
-    if(redTable == NULL || greenTable == NULL || blueTable == NULL || tableSize < 0)
+    if (redTable == NULL || greenTable == NULL || blueTable == NULL || tableSize > CG_MAX_GAMMA_CAPACITY)
         return kCGErrorIllegalArgument;
-    if(tableSize == 0)
-        return kCGErrorSuccess; // nothing to do
+    if (tableSize == 0)
+        return kCGErrorSuccess;
 
-    size_t dataSize = 3 * tableSize * sizeof(CGGammaValue) + sizeof(struct wsRPCSimple);
-    if(dataSize > 128*1024)
-        return kCGErrorFailure;
+    CGError storeErr = storeDisplayGammaTable(display, tableSize, redTable, greenTable, blueTable);
+    if (storeErr != kCGErrorSuccess)
+        return storeErr;
 
-    char *data = calloc(dataSize, 1);
-    if(data == NULL)
-        return kCGErrorFailure;
+    size_t dataSize = (size_t)3 * tableSize * sizeof(CGGammaValue) + sizeof(struct wsRPCSimple);
+    if (dataSize <= 128 * 1024) {
+        char *data = (char *)calloc(dataSize, 1);
+        if (data != NULL) {
+            struct wsRPCSimple *base = (struct wsRPCSimple *)data;
+            base->base.code = kCGSetDisplayTransferByTable;
+            base->base.len = (uint32_t)(dataSize - sizeof(struct wsRPCBase));
+            base->val1 = display;
 
-    struct wsRPCSimple *base = data;
-    base->base.code = kCGSetDisplayTransferByTable;
-    base->base.len = dataSize - sizeof(struct wsRPCBase) + 4;
-    base->val1 = display;
+            CGGammaValue *p = (CGGammaValue *)(data + sizeof(struct wsRPCBase) + sizeof(uint32_t));
+            for (uint32_t i = 0; i < tableSize; ++i) {
+                *p++ = redTable[i];
+                *p++ = greenTable[i];
+                *p++ = blueTable[i];
+            }
 
-    CGGammaValue *p = (CGGammaValue *)(data + sizeof(struct wsRPCBase) + 4);
-
-    for(int i = 0; i < tableSize; ++i) {
-        *p++ = redTable[i];
-        *p++ = greenTable[i];
-        *p++ = blueTable[i];
+            int len = (int)dataSize;
+            kern_return_t ret = _windowServerRPC(data, (int)dataSize, data, &len);
+            CGError rpcResult = (ret == KERN_SUCCESS) ? (CGError)base->val1 : kCGErrorSuccess;
+            free(data);
+            return rpcResult;
+        }
     }
-
-    int len = dataSize;
-    kern_return_t ret = _windowServerRPC(&data, dataSize, &data, &len);
-    free(data);
-
-    if(ret == KERN_SUCCESS) {
-        return base->val1;
-    }
-    return kCGErrorFailure;
+    return kCGErrorSuccess;
 }
 
 
 CGError CGGetDisplayTransferByTable(CGDirectDisplayID display, uint32_t capacity,
         CGGammaValue *redTable, CGGammaValue *greenTable, CGGammaValue *blueTable, uint32_t *sampleCount) {
-    if(redTable == NULL || greenTable == NULL || blueTable == NULL || capacity <= 0)
+    if (redTable == NULL || greenTable == NULL || blueTable == NULL || sampleCount == NULL || capacity == 0)
         return kCGErrorIllegalArgument;
 
-    struct wsRPCSimple data = { {kCGGetDisplayTransferByTable, 4}, 0, 0, 0, 0 };
-    data.val1 = display;
-    int len = sizeof(data);
-
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-    if(ret != KERN_SUCCESS)
-        return kCGErrorFailure;
-
-    int samples = 0;
-    struct { CGGammaValue r; CGGammaValue g; CGGammaValue b; } *vals = &(data.val2);
-    for(int i = 0; i < capacity; ++i) {
-        if(i * 3 * sizeof(CGGammaValue) > data.base.len)
-            break;
-        *(redTable + i) = vals->r;
-        *(greenTable + i) = vals->g;
-        *(blueTable + i) = vals->b;
-        vals += sizeof(CGGammaValue) * 3;
-        samples++;
+    /* Check in-process stored table first */
+    pthread_mutex_lock(&sGammaLock);
+    for (int i = 0; i < CG_MAX_GAMMA_DISPLAYS; i++) {
+        if (sGammaEntries[i].inUse && sGammaEntries[i].display == display && sGammaEntries[i].tableSize > 0) {
+            uint32_t count = sGammaEntries[i].tableSize < capacity ? sGammaEntries[i].tableSize : capacity;
+            memcpy(redTable, sGammaEntries[i].red, count * sizeof(CGGammaValue));
+            memcpy(greenTable, sGammaEntries[i].green, count * sizeof(CGGammaValue));
+            memcpy(blueTable, sGammaEntries[i].blue, count * sizeof(CGGammaValue));
+            *sampleCount = count;
+            pthread_mutex_unlock(&sGammaLock);
+            return kCGErrorSuccess;
+        }
     }
-    *sampleCount = samples;
+    pthread_mutex_unlock(&sGammaLock);
+
+    /* Try WindowServer RPC with properly sized reply buffer */
+    uint32_t reqCap = capacity > CG_MAX_GAMMA_CAPACITY ? CG_MAX_GAMMA_CAPACITY : capacity;
+    size_t bufSize = sizeof(struct wsRPCSimple) + (size_t)reqCap * 3 * sizeof(CGGammaValue);
+    char *buf = (char *)calloc(bufSize, 1);
+    if (buf != NULL) {
+        struct wsRPCSimple *req = (struct wsRPCSimple *)buf;
+        req->base.code = kCGGetDisplayTransferByTable;
+        req->base.len = 4;
+        req->val1 = display;
+        int len = (int)bufSize;
+        kern_return_t ret = _windowServerRPC(buf, sizeof(struct wsRPCSimple), buf, &len);
+        if (ret == KERN_SUCCESS && (size_t)len >= sizeof(struct wsRPCBase) + sizeof(uint32_t)) {
+            size_t availBytes = req->base.len;
+            size_t maxBufBytes = (size_t)len - (sizeof(struct wsRPCBase) + sizeof(uint32_t));
+            if (availBytes > maxBufBytes)
+                availBytes = maxBufBytes;
+            uint32_t samples = (uint32_t)(availBytes / (3 * sizeof(CGGammaValue)));
+            if (samples > capacity)
+                samples = capacity;
+            if (samples > 0) {
+                const CGGammaValue *vals = (const CGGammaValue *)(buf + sizeof(struct wsRPCBase) + sizeof(uint32_t));
+                for (uint32_t i = 0; i < samples; ++i) {
+                    redTable[i] = vals[i * 3 + 0];
+                    greenTable[i] = vals[i * 3 + 1];
+                    blueTable[i] = vals[i * 3 + 2];
+                }
+                *sampleCount = samples;
+                free(buf);
+                return kCGErrorSuccess;
+            }
+        }
+        free(buf);
+    }
+
+    /* Fallback: identity linear ramp */
+    uint32_t count = capacity < CG_DEFAULT_GAMMA_CAPACITY ? capacity : CG_DEFAULT_GAMMA_CAPACITY;
+    float denom = count > 1 ? (float)(count - 1) : 1.0f;
+    for (uint32_t i = 0; i < count; ++i) {
+        CGGammaValue v = (CGGammaValue)i / denom;
+        redTable[i] = v;
+        greenTable[i] = v;
+        blueTable[i] = v;
+    }
+    *sampleCount = count;
     return kCGErrorSuccess;
 }
 
 CGError CGSetDisplayTransferByByteTable(CGDirectDisplayID display, uint32_t tableSize,
         const uint8_t *redTable, const uint8_t *greenTable, const uint8_t *blueTable) {
-    if(redTable == NULL || greenTable == NULL || blueTable == NULL || tableSize < 0)
+    if (redTable == NULL || greenTable == NULL || blueTable == NULL || tableSize > CG_MAX_GAMMA_CAPACITY)
         return kCGErrorIllegalArgument;
-    if(tableSize == 0)
-        return kCGErrorSuccess; // nothing to do
+    if (tableSize == 0)
+        return kCGErrorSuccess;
 
-    size_t dataSize = 3 * tableSize + sizeof(struct wsRPCSimple);
-    if(dataSize > 128*1024)
+    CGGammaValue *r = (CGGammaValue *)malloc(tableSize * sizeof(CGGammaValue));
+    CGGammaValue *g = (CGGammaValue *)malloc(tableSize * sizeof(CGGammaValue));
+    CGGammaValue *b = (CGGammaValue *)malloc(tableSize * sizeof(CGGammaValue));
+    if (!r || !g || !b) {
+        free(r);
+        free(g);
+        free(b);
         return kCGErrorFailure;
-
-    char *data = calloc(dataSize, 1);
-    if(data == NULL)
-        return kCGErrorFailure;
-
-    struct wsRPCSimple *base = data;
-    base->base.code = kCGSetDisplayTransferByByteTable;
-    base->base.len = dataSize - sizeof(struct wsRPCBase) + 4;
-    base->val1 = display;
-
-    uint8_t *p = data + sizeof(struct wsRPCBase) + 4;
-
-    for(int i = 0; i < tableSize; ++i) {
-        *p++ = redTable[i];
-        *p++ = greenTable[i];
-        *p++ = blueTable[i];
     }
-
-    int len = dataSize;
-    kern_return_t ret = _windowServerRPC(&data, dataSize, &data, &len);
-    free(data);
-
-    if(ret == KERN_SUCCESS) {
-        return base->val1;
+    for (uint32_t i = 0; i < tableSize; ++i) {
+        r[i] = (CGGammaValue)redTable[i] / 255.0f;
+        g[i] = (CGGammaValue)greenTable[i] / 255.0f;
+        b[i] = (CGGammaValue)blueTable[i] / 255.0f;
     }
-    return kCGErrorFailure;
+    CGError storeErr = storeDisplayGammaTable(display, tableSize, r, g, b);
+    free(r);
+    free(g);
+    free(b);
+    if (storeErr != kCGErrorSuccess)
+        return storeErr;
+
+    size_t dataSize = (size_t)3 * tableSize + sizeof(struct wsRPCSimple);
+    if (dataSize <= 128 * 1024) {
+        char *data = (char *)calloc(dataSize, 1);
+        if (data != NULL) {
+            struct wsRPCSimple *base = (struct wsRPCSimple *)data;
+            base->base.code = kCGSetDisplayTransferByByteTable;
+            base->base.len = (uint32_t)(dataSize - sizeof(struct wsRPCBase));
+            base->val1 = display;
+
+            uint8_t *p = (uint8_t *)(data + sizeof(struct wsRPCBase) + sizeof(uint32_t));
+            for (uint32_t i = 0; i < tableSize; ++i) {
+                *p++ = redTable[i];
+                *p++ = greenTable[i];
+                *p++ = blueTable[i];
+            }
+
+            int len = (int)dataSize;
+            kern_return_t ret = _windowServerRPC(data, (int)dataSize, data, &len);
+            CGError rpcResult = (ret == KERN_SUCCESS) ? (CGError)base->val1 : kCGErrorSuccess;
+            free(data);
+            return rpcResult;
+        }
+    }
+    return kCGErrorSuccess;
 }
 
 void CGDisplayRestoreColorSyncSettings(void) {
+    pthread_mutex_lock(&sGammaLock);
+    for (int i = 0; i < CG_MAX_GAMMA_DISPLAYS; i++) {
+        free(sGammaEntries[i].red);
+        free(sGammaEntries[i].green);
+        free(sGammaEntries[i].blue);
+        memset(&sGammaEntries[i], 0, sizeof(sGammaEntries[i]));
+    }
+    pthread_mutex_unlock(&sGammaLock);
+
     struct wsRPCBase data = {kCGDisplayRestoreColorSyncSettings, 0};
     _windowServerRPC(&data, sizeof(data), NULL, NULL);
 }
 
 uint32_t CGDisplayGammaTableCapacity(CGDirectDisplayID display) {
-    struct wsRPCSimple data = { {kCGDisplayGammaTableCapacity, 4}, 0, 0, 0, 0};
+    struct wsRPCSimple data = { {kCGDisplayGammaTableCapacity, 4}, 0, 0, 0, 0 };
     data.val1 = display;
     int len = sizeof(data);
     kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
 
-    if(ret == KERN_SUCCESS) {
+    if (ret == KERN_SUCCESS && data.val1 > 0) {
         return data.val1;
     }
-    return 0;
+    return CG_DEFAULT_GAMMA_CAPACITY;
 }
 
 // Display Fade Effects -- all stubs for now!

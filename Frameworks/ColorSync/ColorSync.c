@@ -25,6 +25,7 @@ CFStringRef kColorSyncTransformPCSToPCS = CFSTR("ColorSyncTransformPCSToPCS");
 CFStringRef kColorSyncTransformGamutCheck = CFSTR("ColorSyncTransformGamutCheck");
 CFStringRef kColorSyncBlackPointCompensation = CFSTR("ColorSyncBlackPointCompensation");
 CFStringRef kColorSyncExtendedRange = CFSTR("ColorSyncExtendedRange");
+CFStringRef kColorSyncConvertUseExtendedRange = CFSTR("ColorSyncConvertUseExtendedRange");
 CFStringRef kColorSyncConvertQuality = CFSTR("ColorSyncConvertQuality");
 CFStringRef kColorSyncBestQuality = CFSTR("ColorSyncBestQuality");
 CFStringRef kColorSyncNormalQuality = CFSTR("ColorSyncNormalQuality");

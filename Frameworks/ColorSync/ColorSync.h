@@ -101,10 +101,45 @@ extern CFStringRef kColorSyncTransformPCSToPCS;
 extern CFStringRef kColorSyncTransformGamutCheck;
 extern CFStringRef kColorSyncBlackPointCompensation;
 extern CFStringRef kColorSyncExtendedRange;
+extern CFStringRef kColorSyncConvertUseExtendedRange;
 extern CFStringRef kColorSyncConvertQuality;
 extern CFStringRef kColorSyncBestQuality;
 extern CFStringRef kColorSyncNormalQuality;
 extern CFStringRef kColorSyncDraftQuality;
+
+/* Display & EDID profile synthesis (for P8-UX-2 multi-monitor integration) */
+extern ColorSyncProfileRef ColorSyncProfileCreateWithDisplayID(uint32_t displayID);
+extern ColorSyncProfileRef ColorSyncProfileCreateFromEDIDPrimaries(
+    double redX, double redY,
+    double greenX, double greenY,
+    double blueX, double blueY,
+    double whiteX, double whiteY,
+    double gamma,
+    CFStringRef description);
+
+/* GPU compositor export API (3x3 linear matrix + 33^3 FP16 3D LUT) */
+typedef enum {
+    kColorSyncEOTFUnknown = 0,
+    kColorSyncEOTFLinear  = 1,
+    kColorSyncEOTFSRGB    = 2,
+    kColorSyncEOTFGamma   = 3,
+    kColorSyncEOTFPQ      = 4,
+    kColorSyncEOTFHLG     = 5,
+} ColorSyncEOTF;
+
+typedef struct {
+    ColorSyncEOTF srcEOTF;
+    float srcGamma;
+    ColorSyncEOTF dstEOTF;
+    float dstGamma;
+    float matrix3x3[9]; /* row-major: dstLinear = matrix3x3 * srcLinear */
+} ColorSyncLinearMatrix3x3;
+
+extern bool ColorSyncTransformGetLinearMatrix3x3(ColorSyncTransformRef transform,
+                                                 ColorSyncLinearMatrix3x3 *outMatrix);
+extern CFDataRef ColorSyncTransformCopyGPULUT(ColorSyncTransformRef transform,
+                                              size_t gridSize,
+                                              CFDictionaryRef options);
 
 /* Profile info keys */
 extern CFStringRef kColorSyncProfileHeader;

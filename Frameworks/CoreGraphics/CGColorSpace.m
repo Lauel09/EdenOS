@@ -186,10 +186,13 @@ const CFStringRef kCGColorSpaceAttachment_CICP_data = CFSTR("kCGColorSpaceAttach
     size_t _ncomp;
     CGFloat *_range;
     O2ColorSpaceRef _alt;
+    BOOL _extended;
 }
 - (id)initWithData:(CFDataRef)data model:(O2ColorSpaceModel)model components:(size_t)n
              range:(const CGFloat *)range alternate:(O2ColorSpaceRef)alt;
 - (CFDataRef)iccData;
+- (BOOL)isExtended;
+- (void)setExtended:(BOOL)extended;
 @end
 
 @implementation CGColorSpace_icc
@@ -200,6 +203,7 @@ const CFStringRef kCGColorSpaceAttachment_CICP_data = CFSTR("kCGColorSpaceAttach
         _type = model;
         _data = (CFDataRef)CFRetain(data);
         _ncomp = n;
+        _extended = NO;
         if (range != NULL && n > 0) {
             _range = (CGFloat *)malloc(sizeof(CGFloat) * 2 * n);
             if (_range != NULL)
@@ -218,6 +222,8 @@ const CFStringRef kCGColorSpaceAttachment_CICP_data = CFSTR("kCGColorSpaceAttach
     [super dealloc];
 }
 - (CFDataRef)iccData { return _data; }
+- (BOOL)isExtended { return _extended; }
+- (void)setExtended:(BOOL)extended { _extended = extended; }
 @end
 
 /* ICC.1 header facts: profile size at offset 0, 'acsp' at 36, color space
@@ -616,6 +622,8 @@ size_t CGColorSpaceGetNumberOfComponents(CGColorSpaceRef self) {
 bool CGColorSpaceUsesExtendedRange(CGColorSpaceRef self) {
     if (self != NULL && [self isKindOfClass:[CGColorSpace_variant class]])
         return [(CGColorSpace_variant *)self isExtended];
+    if (self != NULL && [self isKindOfClass:[CGColorSpace_icc class]])
+        return [(CGColorSpace_icc *)self isExtended];
     CGNamedSpace *entry = namedEntry(self);
     return entry != NULL ? entry->extended : false;
 }
@@ -752,6 +760,12 @@ CGColorSpaceRef CGColorSpaceCreateWithICCData(CFTypeRef data) {
     }
     if (model < 0)
         return NULL;
+    /* Validate profile structure via ColorSync (LittleCMS 2) so malformed or
+       truncated ICC payloads are rejected cleanly instead of crashing later. */
+    ColorSyncProfileRef csProf = ColorSyncProfileCreate((CFDataRef)data, NULL);
+    if (csProf == NULL)
+        return NULL;
+    CFRelease(csProf);
     return [[CGColorSpace_icc alloc] initWithData:(CFDataRef)data model:(O2ColorSpaceModel)model
                                       components:components range:NULL alternate:NULL];
 }
@@ -787,8 +801,6 @@ CGColorSpaceRef CGColorSpaceCreateICCBased(size_t nComponents, const CGFloat *ra
 }
 
 CGColorSpaceRef CGColorSpaceCreateWithColorSyncProfile(ColorSyncProfileRef profile, CFDictionaryRef options) {
-    /* The profile's ICC data carries the colorimetry; options
-       (kCGColorSpaceExtendedRange) is not applied yet. */
     if (profile == NULL)
         return NULL;
     CFDataRef data = ColorSyncProfileCopyData(profile, NULL);
@@ -796,6 +808,13 @@ CGColorSpaceRef CGColorSpaceCreateWithColorSyncProfile(ColorSyncProfileRef profi
         return NULL;
     CGColorSpaceRef space = CGColorSpaceCreateWithICCData(data);
     CFRelease(data);
+    if (space != NULL && options != NULL && [space isKindOfClass:[CGColorSpace_icc class]]) {
+        CFTypeRef ext = CFDictionaryGetValue(options, kCGColorSpaceExtendedRange);
+        if (ext != NULL && CFGetTypeID(ext) == CFBooleanGetTypeID() &&
+            CFBooleanGetValue((CFBooleanRef)ext)) {
+            [(CGColorSpace_icc *)space setExtended:YES];
+        }
+    }
     return space;
 }
 

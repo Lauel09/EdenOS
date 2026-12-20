@@ -6,7 +6,8 @@ HEADERS = ColorSync.h
 RESOURCES = Info.plist
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
-LDFLAGS = -lSystem -framework CoreFoundation -Wl,-compatibility_version,1.0.0 -Wl,-current_version,3813.2.2
+CFLAGS += -I${ROOT_SOURCE_DIR}/contrib/lcms2/include
+LDFLAGS = ${SYSROOT_DIR}/usr/lib/liblcms2.a -lSystem -framework CoreFoundation -Wl,-compatibility_version,1.0.0 -Wl,-current_version,3813.2.2
 
 fmwk-install-hook:
 	mkdir -p ${EDEN_SDKROOT}/System/Library/Frameworks \
