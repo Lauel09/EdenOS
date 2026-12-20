@@ -218,6 +218,14 @@ static void getCachePath(const SharedCacheOptions& options, size_t pathBufferSiz
 
 int openSharedCacheFile(const SharedCacheOptions& options, SharedCacheLoadInfo* results)
 {
+    if ( options.cacheDirOverride == nullptr ) {
+        SharedCacheOptions edenOpts = options;
+        edenOpts.cacheDirOverride = "/System/Library/dyld/";
+        getCachePath(edenOpts, sizeof(results->path), results->path);
+        int fd = dyld::my_open(results->path, O_RDONLY, 0);
+        if ( fd != -1 )
+            return fd;
+    }
     getCachePath(options, sizeof(results->path), results->path);
     return dyld::my_open(results->path, O_RDONLY, 0);
 }
@@ -318,7 +326,7 @@ static bool preflightCacheFile(const SharedCacheOptions& options, SharedCacheLoa
       || ((fileMappings[1].address + fileMappings[1].size) > fileMappings[2].address)
       || ((fileMappings[0].fileOffset + fileMappings[0].size) != fileMappings[1].fileOffset)
       || ((fileMappings[1].fileOffset + fileMappings[1].size) != fileMappings[2].fileOffset)
-      || ((cache->header.codeSignatureOffset + cache->header.codeSignatureSize) != cacheFileLength)
+      || (cache->header.codeSignatureSize > 0 && ((cache->header.codeSignatureOffset + cache->header.codeSignatureSize) != cacheFileLength))
       || (fileMappings[0].maxProt != (VM_PROT_READ|VM_PROT_EXECUTE))
       || (fileMappings[1].maxProt != (VM_PROT_READ|VM_PROT_WRITE))
       || (fileMappings[2].maxProt != VM_PROT_READ) ) {
@@ -342,24 +350,13 @@ static bool preflightCacheFile(const SharedCacheOptions& options, SharedCacheLoa
         }
     }
 
-    // register code signature of cache file
-    fsignatures_t siginfo;
-    siginfo.fs_file_start = 0;  // cache always starts at beginning of file
-    siginfo.fs_blob_start = (void*)cache->header.codeSignatureOffset;
-    siginfo.fs_blob_size  = (size_t)(cache->header.codeSignatureSize);
-    int result = fcntl(fd, F_ADDFILESIGS_RETURN, &siginfo);
-    if ( result == -1 ) {
-        results->errorMessage = "code signature registration for shared cache failed";
-        ::close(fd);
-        return false;
-    }
-
-    // <rdar://problem/23188073> validate code signature covers entire shared cache
-    uint64_t codeSignedLength = siginfo.fs_file_start;
-    if ( codeSignedLength < cache->header.codeSignatureOffset ) {
-        results->errorMessage = "code signature does not cover entire shared cache file";
-        ::close(fd);
-        return false;
+    // EdenOS FREEDOM: shared cache code signature registration is best-effort and non-fatal.
+    if ( cache->header.codeSignatureSize > 0 ) {
+        fsignatures_t siginfo;
+        siginfo.fs_file_start = 0;  // cache always starts at beginning of file
+        siginfo.fs_blob_start = (void*)cache->header.codeSignatureOffset;
+        siginfo.fs_blob_size  = (size_t)(cache->header.codeSignatureSize);
+        (void)fcntl(fd, F_ADDFILESIGS_RETURN, &siginfo);
     }
     void* mappedData = ::mmap(NULL, sizeof(firstPage), PROT_READ|PROT_EXEC, MAP_PRIVATE, fd, 0);
     if ( mappedData == MAP_FAILED ) {
@@ -553,8 +550,8 @@ static bool reuseExistingCache(const SharedCacheOptions& options, SharedCacheLoa
 static long pickCacheASLR(CacheInfo& info)
 {
     // choose new random slide
-#if __IPHONE_OS_VERSION_MIN_REQUIRED
-    // <rdar://problem/20848977> change shared cache slide for 32-bit arm to always be 16k aligned
+#if __IPHONE_OS_VERSION_MIN_REQUIRED || __arm64__
+    // <rdar://problem/20848977> shared cache slide must be 16k aligned on arm64/32-bit arm
     long slide = ((arc4random() % info.maxSlide) & (-16384));
 #else
     long slide = ((arc4random() % info.maxSlide) & (-4096));
@@ -705,9 +702,7 @@ bool loadDyldCache(const SharedCacheOptions& options, SharedCacheLoadInfo* resul
 
 bool findInSharedCacheImage(const SharedCacheLoadInfo& loadInfo, const char* dylibPathToFind, SharedCacheFindDylibResults* results)
 {
-#ifndef __RAVYNOS__
     if ( loadInfo.loadAddress == nullptr )
-#endif
         return false;
 
     if ( loadInfo.loadAddress->header.formatVersion != dyld3::closure::kFormatVersion ) {
@@ -746,7 +741,7 @@ bool findInSharedCacheImage(const SharedCacheLoadInfo& loadInfo, const char* dyl
  #if __MAC_OS_X_VERSION_MIN_REQUIRED
     else {
         // <rdar://problem/32740215> handle symlink to cached dylib
-        if ( loadInfo.loadAddress->header.dylibsExpectedOnDisk ) {
+        if ( loadInfo.loadAddress->header.dylibsExpectedOnDisk && loadInfo.loadAddress->header.locallyBuiltCache ) {
             struct stat statBuf;
             if ( dyld::my_stat(dylibPathToFind, &statBuf) == 0 ) {
                 // on macOS we store the inode and mtime of each dylib in the cache in the dyld_cache_image_info array

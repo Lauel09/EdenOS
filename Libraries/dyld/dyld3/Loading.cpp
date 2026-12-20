@@ -433,52 +433,11 @@ void Loader::mapImage(Diagnostics& diag, LoadedImage& info, bool fromOFI)
         }
     }
 
-    // register code signature
-    uint64_t coveredCodeLength  = UINT64_MAX;
-    if ( isCodeSigned ) {
-        auto sigTimer = ScopedTimer(DBG_DYLD_TIMING_ATTACH_CODESIGNATURE, 0, 0, 0);
-        fsignatures_t siginfo;
-        siginfo.fs_file_start  = sliceOffset;                           // start of mach-o slice in fat file
-        siginfo.fs_blob_start  = (void*)(long)(codeSignFileOffset);     // start of CD in mach-o file
-        siginfo.fs_blob_size   = codeSignFileSize;                      // size of CD
-        int result = fcntl(fd, F_ADDFILESIGS_RETURN, &siginfo);
-        if ( result == -1 ) {
-            int errnoCopy = errno;
-            if ( (errnoCopy == EPERM) || (errnoCopy == EBADEXEC) ) {
-                diag.error("code signature invalid (errno=%d) sliceOffset=0x%08llX, codeBlobOffset=0x%08X, codeBlobSize=0x%08X for '%s'",
-                            errnoCopy, sliceOffset, codeSignFileOffset, codeSignFileSize, image->path());
-            }
-            else {
-                diag.error("fcntl(fd, F_ADDFILESIGS_RETURN) failed with errno=%d, sliceOffset=0x%08llX, codeBlobOffset=0x%08X, codeBlobSize=0x%08X for '%s'",
-                            errnoCopy, sliceOffset, codeSignFileOffset, codeSignFileSize, image->path());
-            }
-            close(fd);
-            return;
-        }
-        coveredCodeLength = siginfo.fs_file_start;
-        if ( coveredCodeLength < codeSignFileOffset ) {
-            diag.error("code signature does not cover entire file up to signature");
-            close(fd);
-            return;
-        }
-    }
-
-    // <rdar://problem/41015217> dyld should use F_CHECK_LV even on unsigned binaries
-    {
-        // <rdar://problem/32684903> always call F_CHECK_LV to preflight
-        fchecklv checkInfo;
-        char  messageBuffer[512];
-        messageBuffer[0] = '\0';
-        checkInfo.lv_file_start = sliceOffset;
-        checkInfo.lv_error_message_size = sizeof(messageBuffer);
-        checkInfo.lv_error_message = messageBuffer;
-        int res = fcntl(fd, F_CHECK_LV, &checkInfo);
-        if ( res == -1 ) {
-             diag.error("code signature in (%s) not valid for use in process: %s", image->path(), messageBuffer);
-             close(fd);
-             return;
-        }
-    }
+    // EdenOS FREEDOM: do not enforce code signatures or library validation.
+    uint64_t coveredCodeLength = UINT64_MAX;
+    (void)isCodeSigned;
+    (void)codeSignFileOffset;
+    (void)codeSignFileSize;
 
     // reserve address range
     vm_address_t loadAddress = 0;

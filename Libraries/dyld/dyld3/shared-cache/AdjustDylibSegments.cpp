@@ -696,14 +696,15 @@ void Adjustor<P>::adjustReference(uint32_t kind, uint8_t* mappedAddr, uint64_t f
                         }
                         break;
                     case DYLD_CHAINED_PTR_64:
+                    case DYLD_CHAINED_PTR_64_OFFSET:
                         // ignore binds and adjust rebases to new segment locations
                         if ( chainPtr->generic64.rebase.bind == 0 ) {
-                            convertGeneric64RebaseToIntermediate(chainPtr, aslrTracker, targetSlide);
+                            uint64_t baseOffset = (_chainedFixupsFormat == DYLD_CHAINED_PTR_64_OFFSET) ? _segOrigStartAddresses[0] : 0;
+                            convertGeneric64RebaseToIntermediate(chainPtr, aslrTracker, targetSlide + baseOffset);
                             // Note, the pointer remains a chain with just the target of the rebase adjusted to the new target location
                             aslrTracker.add(chainPtr);
                         }
                         break;
-                    case DYLD_CHAINED_PTR_64_OFFSET:
                     case DYLD_CHAINED_PTR_ARM64E_OFFSET:
                         _diagnostics.error("unhandled 64-bit chained fixup format %d in %s", _chainedFixupsFormat, _installName);
                         break;
@@ -1104,16 +1105,15 @@ void Adjustor<P>::adjustRebaseChains(CacheBuilder::ASLR_Tracker& aslrTracker)
         ^(dyld3::MachOLoaded::ChainedFixupPointerOnDisk* fixupLoc, const dyld_chained_starts_in_segment* segInfo, bool& stop) {
             switch ( segInfo->pointer_format ) {
                 case DYLD_CHAINED_PTR_64:
+                case DYLD_CHAINED_PTR_64_OFFSET:
                     // only look at rebases
                     if ( fixupLoc->generic64.rebase.bind == 0 ) {
-                        uint64_t rebaseTargetInDylib = fixupLoc->generic64.rebase.target;
-                        uint64_t rebaseTargetInDyldcache = fixupLoc->generic64.rebase.target + slideForOrigAddress(rebaseTargetInDylib);
-                        convertGeneric64RebaseToIntermediate(fixupLoc, aslrTracker, rebaseTargetInDyldcache);
+                        uint64_t baseOffset = (segInfo->pointer_format == DYLD_CHAINED_PTR_64_OFFSET) ? _segOrigStartAddresses[0] : 0;
+                        uint64_t rebaseTargetInDylib = baseOffset + fixupLoc->generic64.rebase.target;
+                        uint64_t targetSlide = baseOffset + slideForOrigAddress(rebaseTargetInDylib);
+                        convertGeneric64RebaseToIntermediate(fixupLoc, aslrTracker, targetSlide);
                         aslrTracker.add(fixupLoc);
                     }
-                    break;
-                case DYLD_CHAINED_PTR_64_OFFSET:
-                    _diagnostics.error("unhandled 64-bit chained fixup format %d in %s", _chainedFixupsFormat, _installName);
                     break;
                 default:
                     _diagnostics.error("unsupported chained fixup format %d", segInfo->pointer_format);

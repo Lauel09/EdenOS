@@ -1,7 +1,7 @@
 SUBDIR =
 MK_WERROR = no
 LIB = compiler_rt
-SRCS = builtins.c
+SRCS = builtins.c os_version_check.c
 
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-nullability-completeness

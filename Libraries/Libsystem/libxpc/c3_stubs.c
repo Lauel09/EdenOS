@@ -1,9 +1,116 @@
 #include "../eden_unimpl.h"
+#include <fcntl.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/sysctl.h>
+#include <unistd.h>
 /* C3: generic stubs for libxpc exports with no public specification in ravynOS
  * yet (see Docs/compat/C3.md INFO_NEEDED list). Return 0/NULL. */
 
 long __xpc_connection_set_logging(void) { EDEN_UNIMPL_LOG("libxpc", __xpc_connection_set_logging); return 0; }
-long _availability_version_check(void) { EDEN_UNIMPL_LOG("libxpc", _availability_version_check); return 0; }
+
+typedef struct {
+    uint32_t platform;
+    uint32_t version;
+} eden_availability_version_t;
+
+static uint32_t g_eden_avail_cached_ver = 0;
+
+static int eden_avail_parse_triplet(const char *s, uint32_t *maj, uint32_t *min, uint32_t *sub) {
+    uint32_t parts[3] = {0, 0, 0};
+    int idx = 0, saw = 0;
+    if (!s) return 0;
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+    while (*s && idx < 3) {
+        if (*s >= '0' && *s <= '9') {
+            saw = 1;
+            parts[idx] = parts[idx] * 10U + (uint32_t)(*s - '0');
+            if (parts[idx] > 0xFFFFU) parts[idx] = 0xFFFFU;
+        } else if (*s == '.') {
+            idx++;
+        } else {
+            break;
+        }
+        s++;
+    }
+    if (!saw) return 0;
+    *maj = parts[0];
+    *min = parts[1] > 0xFFU ? 0xFFU : parts[1];
+    *sub = parts[2] > 0xFFU ? 0xFFU : parts[2];
+    return 1;
+}
+
+static const char *eden_avail_find(const char *haystack, const char *needle) {
+    if (!haystack || !needle || !*needle) return haystack;
+    for (const char *p = haystack; *p; p++) {
+        const char *h = p, *n = needle;
+        while (*h && *n && *h == *n) { h++; n++; }
+        if (!*n) return p;
+    }
+    return NULL;
+}
+
+static uint32_t eden_avail_current_version(void) {
+    uint32_t cached = __atomic_load_n(&g_eden_avail_cached_ver, __ATOMIC_ACQUIRE);
+    if (cached != 0)
+        return cached & 0x7FFFFFFFU;
+
+    uint32_t maj = 0, min = 0, sub = 0;
+    int ok = 0;
+    char ver_str[64];
+    size_t len = sizeof(ver_str) - 1;
+    if (sysctlbyname("kern.osproductversion", ver_str, &len, NULL, 0) == 0 && len > 0) {
+        ver_str[len < sizeof(ver_str) ? len : sizeof(ver_str) - 1] = '\0';
+        ok = eden_avail_parse_triplet(ver_str, &maj, &min, &sub);
+    }
+    if (!ok) {
+        int fd = open("/System/Library/CoreServices/SystemVersion.plist", O_RDONLY);
+        if (fd >= 0) {
+            char buf[4096];
+            ssize_t n = read(fd, buf, sizeof(buf) - 1);
+            close(fd);
+            if (n > 0) {
+                buf[n] = '\0';
+                const char *k = eden_avail_find(buf, "<key>ProductVersion</key>");
+                const char *v = k ? eden_avail_find(k, "<string>") : NULL;
+                if (v) ok = eden_avail_parse_triplet(v + 8, &maj, &min, &sub);
+            }
+        }
+    }
+    if (!ok) {
+        maj = 15; min = 0; sub = 0;
+    }
+    uint32_t packed = ((maj & 0x7FFFU) << 16) | ((min & 0xFFU) << 8) | (sub & 0xFFU);
+    __atomic_store_n(&g_eden_avail_cached_ver, packed | 0x80000000U, __ATOMIC_RELEASE);
+    return packed;
+}
+
+bool _availability_version_check(uint32_t count, const eden_availability_version_t versions[]) {
+    if (count == 0)
+        return true;
+    if (!versions)
+        return false;
+    uint32_t cur = eden_avail_current_version();
+    uint32_t cur_maj = (cur >> 16) & 0x7FFFU;
+    uint32_t cur_min = (cur >> 8) & 0xFFU;
+    uint32_t cur_sub = cur & 0xFFU;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t plat = versions[i].platform;
+        if (plat != 1U && plat != 6U) /* PLATFORM_MACOS, PLATFORM_MACCATALYST */
+            continue;
+        uint32_t v = versions[i].version;
+        uint32_t req_maj = (v >> 16) & 0xFFFFU;
+        uint32_t req_min = (v >> 8) & 0xFFU;
+        uint32_t req_sub = v & 0xFFU;
+        if (cur_maj > req_maj ||
+            (cur_maj == req_maj && (cur_min > req_min ||
+                                    (cur_min == req_min && cur_sub >= req_sub)))) {
+            return true;
+        }
+    }
+    return false;
+}
 long _launch_job_query_routine(void) { EDEN_UNIMPL_LOG("libxpc", _launch_job_query_routine); return 0; }
 long _launch_job_routine(void) { EDEN_UNIMPL_LOG("libxpc", _launch_job_routine); return 0; }
 long _launch_job_routine_async(void) { EDEN_UNIMPL_LOG("libxpc", _launch_job_routine_async); return 0; }

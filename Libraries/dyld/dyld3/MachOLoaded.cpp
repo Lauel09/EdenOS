@@ -1161,8 +1161,9 @@ void MachOLoaded::fixupAllChainedFixups(Diagnostics& diag, const dyld_chained_st
                             break;
                         }
                         else {
-                            // plain bind
-                            newValue = (void*)((long)bindTargets[fixupLoc->arm64e.bind.ordinal] + fixupLoc->arm64e.signExtendedAddend());
+                            // plain bind (preserve NULL for missing weak imports)
+                            const void* target = bindTargets[fixupLoc->arm64e.bind.ordinal];
+                            newValue = (target != nullptr) ? (void*)((long)target + fixupLoc->arm64e.signExtendedAddend()) : nullptr;
                         }
                     }
                     else {
@@ -1206,8 +1207,9 @@ void MachOLoaded::fixupAllChainedFixups(Diagnostics& diag, const dyld_chained_st
                              break;
                          }
                          else {
-                             // plain bind
-                             newValue = (void*)((long)bindTargets[bindOrdinal] + fixupLoc->arm64e.signExtendedAddend());
+                             // plain bind (preserve NULL for missing weak imports)
+                             const void* target = bindTargets[bindOrdinal];
+                             newValue = (target != nullptr) ? (void*)((long)target + fixupLoc->arm64e.signExtendedAddend()) : nullptr;
                          }
                      }
                      else {
@@ -1228,7 +1230,8 @@ void MachOLoaded::fixupAllChainedFixups(Diagnostics& diag, const dyld_chained_st
                         break;
                     }
                     else {
-                        newValue = (void*)((long)bindTargets[fixupLoc->generic64.bind.ordinal] + fixupLoc->generic64.signExtendedAddend());
+                        const void* target = bindTargets[fixupLoc->generic64.bind.ordinal];
+                        newValue = (target != nullptr) ? (void*)((long)target + fixupLoc->generic64.signExtendedAddend()) : nullptr;
                     }
                 }
                 else {
@@ -1246,7 +1249,8 @@ void MachOLoaded::fixupAllChainedFixups(Diagnostics& diag, const dyld_chained_st
                         break;
                     }
                     else {
-                        newValue = (void*)((long)bindTargets[fixupLoc->generic64.bind.ordinal] + fixupLoc->generic64.signExtendedAddend());
+                        const void* target = bindTargets[fixupLoc->generic64.bind.ordinal];
+                        newValue = (target != nullptr) ? (void*)((long)target + fixupLoc->generic64.signExtendedAddend()) : nullptr;
                     }
                 }
                 else {

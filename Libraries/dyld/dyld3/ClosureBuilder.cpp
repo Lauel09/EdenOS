@@ -854,8 +854,9 @@ void ClosureBuilder::buildImage(ImageWriter& writer, BuilderLoadedImage& forImag
     }
 #else
     if ( _platform == Platform::macOS || MachOFile::isSimulatorPlatform(_platform) ) {
-        if ( macho->inDyldCache() && !_dyldCache->header.dylibsExpectedOnDisk ) {
+        if ( macho->inDyldCache() && (!_dyldCache->header.dylibsExpectedOnDisk || !_dyldCache->header.locallyBuiltCache) ) {
             // don't add file info for shared cache files mastered out of final file system
+            // or cross-built caches where host inodes will not match target runtime inodes
         }
         else {
             // file is either not in cache or is in cache but not mastered out
@@ -2097,6 +2098,7 @@ bool ClosureBuilder::optimizeObjC(Array<ImageWriter>& writers) {
                 case DYLD_CHAINED_PTR_64_OFFSET:
                 case DYLD_CHAINED_PTR_ARM64E_OFFSET:
                 case DYLD_CHAINED_PTR_ARM64E_USERLAND:
+                case DYLD_CHAINED_PTR_ARM64E_USERLAND24:
                     // FIXME: Test 64-bit offset chained fixups then enable this.
                     continue;
                 case DYLD_CHAINED_PTR_32:

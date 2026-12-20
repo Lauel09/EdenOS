@@ -3045,11 +3045,7 @@ static bool findInSharedCacheImage(const char* path, bool searchByPath, const st
 
 bool inSharedCache(const char* path)
 {
-#ifdef __RAVYNOS__
-	return false;
-#else
 	return dyld3::pathIsInSharedCacheImage(sSharedCacheLoadInfo, path);
-#endif
 }
 
 
@@ -3452,6 +3448,11 @@ static ImageLoader* loadPhase5load(const char* path, const char* orgPath, const 
 					if ( shareCacheResults.image->hasFileModTimeAndInode(expectedINode, expectedMtime) ) {
 						if ( (expectedMtime == statBuf.st_mtime) && (expectedINode == statBuf.st_ino) )
 							useCache = true;
+					}
+					else {
+						// Cross-built shared cache (inodesAreSameAsRuntime == false):
+						// no runtime inode/mtime recorded; trust the cached dylib.
+						useCache = true;
 					}
 				}
 				else {
@@ -4749,7 +4750,7 @@ static void setContext(const macho_header* mainExecutableMH, int argc, const cha
 	gLinkContext.dynamicInterposeArray	= NULL;
 	gLinkContext.dynamicInterposeCount	= 0;
 	gLinkContext.prebindUsage			= ImageLoader::kUseAllPrebinding;
-	gLinkContext.sharedRegionMode		= ImageLoader::kDontUseSharedRegion;
+	gLinkContext.sharedRegionMode		= ImageLoader::kUseSharedRegion;
 }
 
 

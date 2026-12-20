@@ -123,3 +123,6 @@ _atomic_flag_test_and_set
 _atomic_flag_test_and_set_explicit
 _atomic_signal_fence
 _atomic_thread_fence
+___isOSVersionAtLeast
+___isPlatformOrVariantPlatformVersionAtLeast
+___isPlatformVersionAtLeast

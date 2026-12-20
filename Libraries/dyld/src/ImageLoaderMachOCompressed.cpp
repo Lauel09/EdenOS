@@ -1036,7 +1036,10 @@ void ImageLoaderMachOCompressed::doApplyFixups(const LinkContext& context, const
 		uint8_t symbolFlags = weakImport ? BIND_SYMBOL_FLAGS_WEAK_IMPORT : 0;
 		try {
 			uintptr_t symbolAddress = this->resolve(context, symbolName, symbolFlags, libOrdinal, &targetImage, NULL, true);
-			targetAddrs.push_back((void*)(symbolAddress + addend));
+			if ( weakImport && (symbolAddress == 0) )
+				targetAddrs.push_back(nullptr);
+			else
+				targetAddrs.push_back((void*)(symbolAddress + addend));
 		}
 		catch (const char* msg) {
 			stop = true;

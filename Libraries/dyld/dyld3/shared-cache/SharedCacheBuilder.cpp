@@ -1979,6 +1979,7 @@ void SharedCacheBuilder::buildImageArray(std::vector<DyldSharedCache::FileAlias>
                     }
                     break;
                 case DYLD_CHAINED_PTR_64:
+                case DYLD_CHAINED_PTR_64_OFFSET:
                     if ( fixupLoc->generic64.bind.bind ) {
                         target     = targets[fixupLoc->generic64.bind.ordinal];
                         targetInfo = &targetInfos[fixupLoc->generic64.bind.ordinal];
@@ -2081,7 +2082,6 @@ void SharedCacheBuilder::buildImageArray(std::vector<DyldSharedCache::FileAlias>
                         assert(fixupLoc->raw32 < _readOnlyRegion.unslidLoadAddress+_readOnlyRegion.sizeInUse);
                     }
                     break;
-                case DYLD_CHAINED_PTR_64_OFFSET:
                 case DYLD_CHAINED_PTR_ARM64E_OFFSET:
                     assert(0 && "unsupported chained bind type");
                     break;
@@ -2456,6 +2456,11 @@ void SharedCacheBuilder::addClosures(const std::vector<LoadedMachO>& osExecutabl
     for (const auto& entry : closures) {
         closuresSpace += entry.second->size();
     }
+    size_t maxRoBufferSize = ((uint8_t*)_fullAllocatedBuffer + _allocatedBufferSize) - _readOnlyRegion.buffer;
+    size_t maxRoVmSize     = (_readExecuteRegion.unslidLoadAddress + _archLayout->sharedMemorySize) - _readOnlyRegion.unslidLoadAddress;
+    size_t maxRoSize       = std::min(maxRoBufferSize, maxRoVmSize);
+    if ( _readOnlyRegion.bufferSize < maxRoSize )
+        _readOnlyRegion.bufferSize = maxRoSize;
     size_t freeSpace = _readOnlyRegion.bufferSize - _readOnlyRegion.sizeInUse;
     if ( closuresSpace > freeSpace ) {
         _diagnostics.error("cache buffer too small to hold all closures (buffer size=%lldMB, closures size=%ldMB, free space=%ldMB)",
@@ -2620,15 +2625,22 @@ std::string SharedCacheBuilder::getMapFileBuffer(const std::string& cacheDisposi
 
 void SharedCacheBuilder::markPaddingInaccessible()
 {
+    // On 16KB-page hosts (e.g. Apple Silicon) building 4KB-aligned caches (e.g. x86_64),
+    // vm_protect rounds start addresses down to vm_page_size, which would unmap live tail
+    // pages of RX/RW. Round start up and end down to host vm_page_size.
+    const uintptr_t pageMask = vm_page_size - 1;
+
     // region between RX and RW
-    uint8_t* startPad1 = _readExecuteRegion.buffer+_readExecuteRegion.sizeInUse;
-    uint8_t* endPad1   = _readWriteRegion.buffer;
-    ::vm_protect(mach_task_self(), (vm_address_t)startPad1, endPad1-startPad1, false, 0);
+    uintptr_t startPad1 = ((uintptr_t)(_readExecuteRegion.buffer + _readExecuteRegion.sizeInUse) + pageMask) & ~pageMask;
+    uintptr_t endPad1   = (uintptr_t)(_readWriteRegion.buffer) & ~pageMask;
+    if ( endPad1 > startPad1 )
+        ::vm_protect(mach_task_self(), (vm_address_t)startPad1, endPad1 - startPad1, false, 0);
 
     // region between RW and RO
-    uint8_t* startPad2 = _readWriteRegion.buffer+_readWriteRegion.sizeInUse;
-    uint8_t* endPad2   = _readOnlyRegion.buffer;
-    ::vm_protect(mach_task_self(), (vm_address_t)startPad2, endPad2-startPad2, false, 0);
+    uintptr_t startPad2 = ((uintptr_t)(_readWriteRegion.buffer + _readWriteRegion.sizeInUse) + pageMask) & ~pageMask;
+    uintptr_t endPad2   = (uintptr_t)(_readOnlyRegion.buffer) & ~pageMask;
+    if ( endPad2 > startPad2 )
+        ::vm_protect(mach_task_self(), (vm_address_t)startPad2, endPad2 - startPad2, false, 0);
 }
 
 

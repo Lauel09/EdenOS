@@ -653,16 +653,8 @@ ImageLoader* ImageLoaderMachO::instantiateFromMemory(const char* moduleName, con
 
 int ImageLoaderMachO::crashIfInvalidCodeSignature()
 {
-	// Now that segments are mapped in, try reading from first executable segment.
-	// If code signing is enabled the kernel will validate the code signature
-	// when paging in, and kill the process if invalid.
-	for(unsigned int i=0; i < fSegmentsCount; ++i) {
-		if ( (segFileOffset(i) == 0) && (segFileSize(i) != 0) ) {
-			// return read value to ensure compiler does not optimize away load
-			int* p = (int*)segActualLoadAddress(i);
-			return *p;
-		}
-	}
+	// EdenOS FREEDOM: unsigned and ad-hoc Mach-O binaries are first-class citizens.
+	// Never fault or abort on code signature validation.
 	return 0;
 }
 
@@ -1134,88 +1126,23 @@ void ImageLoaderMachO::setSlide(intptr_t slide)
 
 void ImageLoaderMachO::loadCodeSignature(const struct linkedit_data_command* codeSigCmd, int fd,  uint64_t offsetInFatFile, const LinkContext& context)
 {
-	dyld3::ScopedTimer(DBG_DYLD_TIMING_ATTACH_CODESIGNATURE, 0, 0, 0);
-	// if dylib being loaded has no code signature load command
-	if ( codeSigCmd == NULL) {
-		disableCoverageCheck();
-	}
-	else {
-#if __MAC_OS_X_VERSION_MIN_REQUIRED
-		// <rdar://problem/13622786> ignore code signatures in binaries built with pre-10.9 tools
-		if ( this->sdkVersion() < DYLD_PACKED_VERSION(10,9,0) ) {
-			disableCoverageCheck();
-			return;
-		}
-#endif
-
-		fsignatures_t siginfo;
-		siginfo.fs_file_start=offsetInFatFile;				// start of mach-o slice in fat file
-		siginfo.fs_blob_start=(void*)(long)(codeSigCmd->dataoff);	// start of CD in mach-o file
-		siginfo.fs_blob_size=codeSigCmd->datasize;			// size of CD
-		int result = fcntl(fd, F_ADDFILESIGS_RETURN, &siginfo);
-
-#if TARGET_OS_SIMULATOR
-		// rdar://problem/18759224> check range covered by the code directory after loading
-		// Attempt to fallback only if we are in the simulator
-
-		if ( result == -1 ) {
-			result = fcntl(fd, F_ADDFILESIGS, &siginfo);
-			siginfo.fs_file_start = codeSigCmd->dataoff;
-		}
-#endif
-
-		if ( result == -1 ) {
-			if ( (errno == EPERM) || (errno == EBADEXEC) )
-				dyld::throwf("code signature invalid for '%s'\n", this->getPath());
-			if ( context.verboseCodeSignatures )
-				dyld::log("dyld: Failed registering code signature for %s, errno=%d\n", this->getPath(), errno);
-			siginfo.fs_file_start = UINT64_MAX;
-		} else if ( context.verboseCodeSignatures )  {
-			dyld::log("dyld: Registered code signature for %s\n", this->getPath());
-		}
-		fCoveredCodeLength = siginfo.fs_file_start;
-	}
-
-	{
-		fchecklv checkInfo;
-		char  messageBuffer[512];
-		messageBuffer[0] = '\0';
-		checkInfo.lv_file_start = offsetInFatFile;
-		checkInfo.lv_error_message_size = sizeof(messageBuffer);
-		checkInfo.lv_error_message = messageBuffer;
-		int res = fcntl(fd, F_CHECK_LV, &checkInfo);
-		if ( res == -1 ) {
-			dyld::throwf("code signature in (%s) not valid for use in process using Library Validation: %s", this->getPath(), messageBuffer);
-		}
-	}
+	// EdenOS FREEDOM: do not enforce code signatures or library validation.
+	(void)codeSigCmd;
+	(void)fd;
+	(void)offsetInFatFile;
+	(void)context;
+	disableCoverageCheck();
 }
 
 void ImageLoaderMachO::validateFirstPages(const struct linkedit_data_command* codeSigCmd, int fd, const uint8_t *fileData, size_t lenFileData, off_t offsetInFat, const LinkContext& context)
 {
-#if __MAC_OS_X_VERSION_MIN_REQUIRED
-	// rdar://problem/21839703> 15A226d: dyld crashes in mageLoaderMachO::validateFirstPages during dlopen() after encountering an mmap failure
-	// We need to ignore older code signatures because they will be bad.
-	if ( this->sdkVersion() < DYLD_PACKED_VERSION(10,9,0) ) {
-		return;
-	}
-#endif
-	if (codeSigCmd != NULL) {
-		void *fdata = xmmap(NULL, lenFileData, PROT_READ, MAP_SHARED, fd, offsetInFat);
-		if ( fdata == MAP_FAILED ) {
-			int errnoCopy = errno;
-			if ( errnoCopy == EPERM ) {
-				if ( dyld::sandboxBlockedMmap(getPath()) )
-					dyld::throwf("file system sandbox blocked mmap() of '%s'", getPath());
-				else
-					dyld::throwf("code signing blocked mmap() of '%s'", getPath());
-			}
-			else
-				dyld::throwf("mmap() errno=%d validating first page of '%s'", errnoCopy, getPath());
-		}
-		if ( memcmp(fdata, fileData, lenFileData) != 0 )
-			dyld::throwf("mmap() page compare failed for '%s'", getPath());
-		munmap(fdata, lenFileData);
-	}
+	// EdenOS FREEDOM: skip code-signature first-page validation.
+	(void)codeSigCmd;
+	(void)fd;
+	(void)fileData;
+	(void)lenFileData;
+	(void)offsetInFat;
+	(void)context;
 }
 
 

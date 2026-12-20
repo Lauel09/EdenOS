@@ -48,7 +48,9 @@
 #include <dscsym.h>
 #include <dispatch/dispatch.h>
 #include <pthread/pthread.h>
+#ifndef EDEN_NO_BOM
 #include <Bom/Bom.h>
+#endif
 #include <CoreFoundation/CoreFoundation.h>
 
 #include <algorithm>
@@ -244,7 +246,10 @@ static void findAllFiles(const dyld3::closure::FileSystem& fileSystem, const std
     for (const std::string& prefix : pathPrefixes) {
         // get all files from overlay for this search dir
         for (const char* searchDir : sAllowedPrefixes ) {
-            iterateDirectoryTree(prefix, searchDir, ^(const std::string& dirPath) { return (skipDirs.count(dirPath) != 0); }, ^(const std::string& path, const struct stat& statBuf) {
+            std::string cleanSearchDir(searchDir);
+            while ( cleanSearchDir.size() > 1 && cleanSearchDir.back() == '/' )
+                cleanSearchDir.pop_back();
+            iterateDirectoryTree(prefix, cleanSearchDir, ^(const std::string& dirPath) { return (skipDirs.count(dirPath) != 0); }, ^(const std::string& path, const struct stat& statBuf) {
                 // ignore files that don't have 'x' bit set (all runnable mach-o files do)
                 const bool hasXBit = ((statBuf.st_mode & S_IXOTH) == S_IXOTH);
                 if ( !hasXBit && !endsWith(path, ".dylib") )
@@ -273,6 +278,7 @@ static const char* sReceiptLocations[] = {
     "/Library/Apple/System/Library/Receipts"
 };
 
+#ifndef EDEN_NO_BOM
 static void findOSFilesViaBOMS(const dyld3::closure::FileSystem& fileSystem, const std::vector<std::string>& pathPrefixes,
                                bool requireSIP, dev_t rootFS, std::vector<MappedMachOsByCategory>& files)
 {
@@ -354,6 +360,13 @@ static void findOSFilesViaBOMS(const dyld3::closure::FileSystem& fileSystem, con
     if (!foundUsableBom)
         fprintf(stderr, "update_dyld_shared_cache: warning: No usable BOM files were found in '/System/Library/Receipts'\n");
 }
+#else
+static void findOSFilesViaBOMS(const dyld3::closure::FileSystem& fileSystem, const std::vector<std::string>& pathPrefixes,
+                               bool requireSIP, dev_t rootFS, std::vector<MappedMachOsByCategory>& files)
+{
+    findAllFiles(fileSystem, pathPrefixes, requireSIP, rootFS, files);
+}
+#endif
 
 
 static bool dontCache(const std::string& volumePrefix, const std::string& archName,
@@ -860,6 +873,8 @@ int main(int argc, const char* argv[], const char* envp[])
 
     // find all mach-o files for requested architectures
     __block std::vector<MappedMachOsByCategory> allFileSets;
+    if ( archStrs.count("arm64") )
+        allFileSets.push_back({dyld3::GradedArchs::arm64});
     if ( archStrs.count("x86_64") )
         allFileSets.push_back({dyld3::GradedArchs::x86_64});
     if ( archStrs.count("x86_64h") )
@@ -988,13 +1003,17 @@ int main(int argc, const char* argv[], const char* envp[])
         options.platform                     = dyld3::Platform::macOS;
         options.excludeLocalSymbols          = false;
         options.optimizeStubs                = false;
+#ifdef EDEN_NO_BOM
+        options.optimizeObjC                 = false;
+#else
         options.optimizeObjC                 = true;
+#endif
         options.codeSigningDigestMode        = DyldSharedCache::SHA256only;
         options.dylibsRemovedDuringMastering = dylibsRemoved;
-        options.inodesAreSameAsRuntime       = true;
+        options.inodesAreSameAsRuntime       = rootPath.empty();
         options.cacheSupportsASLR            = (&fileSet.archs != &dyld3::GradedArchs::i386);
         options.forSimulator                 = false;
-        options.isLocallyBuiltCache          = true;
+        options.isLocallyBuiltCache          = rootPath.empty();
         options.verbose                      = verbose;
         options.evictLeafDylibsOnOverflow    = true;
         DyldSharedCache::CreateResults results = DyldSharedCache::create(options, fileSystem, fileSet.dylibsForCache, fileSet.otherDylibsAndBundles, fileSet.mainExecutables);
