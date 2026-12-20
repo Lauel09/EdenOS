@@ -8,7 +8,7 @@ INFO_PLIST = Info.plist
 RESOURCES_DIRS = English.lproj
 RESOURCES_FILES != cd ${.CURDIR}; echo NSCharacterSet/*.bitmap NSTimeZone/NSTimeZoneAbbreviations.plist
 HEADERS != cd ${.CURDIR}; echo Headers/Foundation/* Headers/*.h \
-	platform_posix/NSSocket_bsd.h
+	platform_posix/NSSocket_bsd.h NSUserNotification.h
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
@@ -22,6 +22,7 @@ MSGSENDV_SRC = NSObject/msgSendv-Darwin_x86_64.s
 .endif
 
 SRCS = 	NSFormatter.m \
+	NSUserNotification.m \
 	${MSGSENDV_SRC} \
 	NSDictionary/NSEnumerator_dictionaryObjects.m \
 	NSDictionary/NSMutableDictionary.m \

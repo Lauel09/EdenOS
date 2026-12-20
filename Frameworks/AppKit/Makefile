@@ -14,6 +14,7 @@ SRCS = \
     CoreData_/NSPersistentDocument.m \
     CoreData_/_NSManagedProxy.m \
     NSAccessibility.m \
+    NSAccessibilityServer.m \
     NSActionCell.m \
     NSAffineTransform.m \
     NSAlert.m \
@@ -290,6 +291,7 @@ HEADERS = \
     CoreData_/NSPersistentDocument.h \
     CoreData_/_NSManagedProxy.h \
     NSAccessibility.h \
+    NSAccessibilityServer.h \
     NSActionCell.h \
     NSAffineTransform.h \
     NSAlert.h \

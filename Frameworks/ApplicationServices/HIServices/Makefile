@@ -2,11 +2,12 @@ MK_WERROR = no
 FRAMEWORK = HIServices
 FMWK_VERSION = A
 SRCS = HIServices.c
-HEADERS = HIServices.h
+HEADERS = HIServices.h AXError.h AXValue.h AXUIElement.h
 RESOURCES = Info.plist
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A
-LDFLAGS = -lSystem -Wl,-compatibility_version,1.0.0 -Wl,-current_version,817.0.0
+CFLAGS += -I${.CURDIR}/.. -I${.OBJDIR}/hdr -pthread
+LDFLAGS = -framework CoreFoundation -lSystem -pthread -Wl,-compatibility_version,1.0.0 -Wl,-current_version,817.0.0
 
 fmwk-install-hook:
 .for dir in ${EDEN_SDKROOT} ${SYSROOT_DIR}

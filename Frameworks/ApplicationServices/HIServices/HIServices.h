@@ -1,8 +1,9 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 #ifndef HISERVICES_H
 #define HISERVICES_H
 
-extern unsigned char AXAPIEnabled(void);
-extern unsigned char AXIsProcessTrusted(void);
-extern unsigned char AXIsProcessTrustedWithOptions(const void *options);
+#include <HIServices/AXError.h>
+#include <HIServices/AXValue.h>
+#include <HIServices/AXUIElement.h>
 
-#endif
+#endif /* HISERVICES_H */
