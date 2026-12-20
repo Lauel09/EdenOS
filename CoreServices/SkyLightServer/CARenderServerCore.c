@@ -9,6 +9,7 @@
 #include "CARenderServerCore.h"
 #include "CARenderProto.h"
 #include "SLBackdropBlur.h"
+#include "SLChromeRender.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -526,10 +527,11 @@ static void ca_display_probe_internal_locked(int force_reprobe)
                        g_disp.width, g_disp.height);
     }
 
-    /* Pre-bake wallpaper cache and 1x/2x AA corner + 9-slice shadow LUTs once at init */
+    /* Pre-bake wallpaper cache, 1x/2x AA corner LUTs, and CoreText/CoreUI caches once at init */
     ensure_wallpaper_cache_locked(g_disp.width, g_disp.height);
     (void)get_chrome_lut(1.0f);
     (void)get_chrome_lut(2.0f);
+    sl_chrome_warmup();
 
     ca_damage_mark_full();
     fprintf(stderr, "NEON-CA display ready fb=%ux%u@%ubpp stride=%u scale=%.1f comp_surf=%u\n",
@@ -1192,105 +1194,7 @@ static void handle_present_surf(mach_msg_header_t *h)
                sizeof(rep));
 }
 
-/* ---- Desktop GUI chrome: 5x7 font, wallpaper, titlebars, menu bar, cursor ---- */
-
-static const uint8_t kFont5x7[95][7] = {
-    {0x00,0x00,0x00,0x00,0x00,0x00,0x00}, /* ' ' */
-    {0x04,0x04,0x04,0x04,0x04,0x00,0x04}, /* '!' */
-    {0x0A,0x0A,0x00,0x00,0x00,0x00,0x00}, /* '"' */
-    {0x0A,0x1F,0x0A,0x0A,0x1F,0x0A,0x00}, /* '#' */
-    {0x04,0x0F,0x14,0x0E,0x05,0x1E,0x04}, /* '$' */
-    {0x18,0x19,0x02,0x04,0x08,0x13,0x03}, /* '%' */
-    {0x0C,0x12,0x14,0x08,0x15,0x12,0x0D}, /* '&' */
-    {0x04,0x04,0x00,0x00,0x00,0x00,0x00}, /* ''' */
-    {0x02,0x04,0x08,0x08,0x08,0x04,0x02}, /* '(' */
-    {0x08,0x04,0x02,0x02,0x02,0x04,0x08}, /* ')' */
-    {0x00,0x04,0x15,0x0E,0x15,0x04,0x00}, /* '*' */
-    {0x00,0x04,0x04,0x1F,0x04,0x04,0x00}, /* '+' */
-    {0x00,0x00,0x00,0x00,0x04,0x04,0x08}, /* ',' */
-    {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}, /* '-' */
-    {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}, /* '.' */
-    {0x01,0x01,0x02,0x04,0x08,0x10,0x10}, /* '/' */
-    {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, /* '0' */
-    {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}, /* '1' */
-    {0x0E,0x11,0x01,0x06,0x08,0x10,0x1F}, /* '2' */
-    {0x1F,0x02,0x04,0x06,0x01,0x11,0x0E}, /* '3' */
-    {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}, /* '4' */
-    {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}, /* '5' */
-    {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}, /* '6' */
-    {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}, /* '7' */
-    {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}, /* '8' */
-    {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}, /* '9' */
-    {0x00,0x0C,0x0C,0x00,0x0C,0x0C,0x00}, /* ':' */
-    {0x00,0x0C,0x0C,0x00,0x0C,0x04,0x08}, /* ';' */
-    {0x02,0x04,0x08,0x10,0x08,0x04,0x02}, /* '<' */
-    {0x00,0x00,0x1F,0x00,0x1F,0x00,0x00}, /* '=' */
-    {0x08,0x04,0x02,0x01,0x02,0x04,0x08}, /* '>' */
-    {0x0E,0x11,0x01,0x02,0x04,0x00,0x04}, /* '?' */
-    {0x0E,0x11,0x17,0x15,0x17,0x10,0x0E}, /* '@' */
-    {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, /* 'A' */
-    {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}, /* 'B' */
-    {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, /* 'C' */
-    {0x1C,0x12,0x11,0x11,0x11,0x12,0x1C}, /* 'D' */
-    {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}, /* 'E' */
-    {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}, /* 'F' */
-    {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}, /* 'G' */
-    {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}, /* 'H' */
-    {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}, /* 'I' */
-    {0x07,0x02,0x02,0x02,0x02,0x12,0x0C}, /* 'J' */
-    {0x11,0x12,0x14,0x18,0x14,0x12,0x11}, /* 'K' */
-    {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}, /* 'L' */
-    {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}, /* 'M' */
-    {0x11,0x11,0x19,0x15,0x13,0x11,0x11}, /* 'N' */
-    {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}, /* 'O' */
-    {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}, /* 'P' */
-    {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}, /* 'Q' */
-    {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}, /* 'R' */
-    {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}, /* 'S' */
-    {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}, /* 'T' */
-    {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}, /* 'U' */
-    {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}, /* 'V' */
-    {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}, /* 'W' */
-    {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}, /* 'X' */
-    {0x11,0x11,0x0A,0x04,0x04,0x04,0x04}, /* 'Y' */
-    {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}, /* 'Z' */
-    {0x0E,0x08,0x08,0x08,0x08,0x08,0x0E}, /* '[' */
-    {0x10,0x10,0x08,0x04,0x02,0x01,0x01}, /* '\\' */
-    {0x0E,0x02,0x02,0x02,0x02,0x02,0x0E}, /* ']' */
-    {0x04,0x0A,0x11,0x00,0x00,0x00,0x00}, /* '^' */
-    {0x00,0x00,0x00,0x00,0x00,0x00,0x1F}, /* '_' */
-    {0x08,0x04,0x00,0x00,0x00,0x00,0x00}, /* '`' */
-    {0x00,0x00,0x0E,0x01,0x0F,0x11,0x0F}, /* 'a' */
-    {0x10,0x10,0x1E,0x11,0x11,0x11,0x1E}, /* 'b' */
-    {0x00,0x00,0x0E,0x11,0x10,0x11,0x0E}, /* 'c' */
-    {0x01,0x01,0x0F,0x11,0x11,0x11,0x0F}, /* 'd' */
-    {0x00,0x00,0x0E,0x11,0x1F,0x10,0x0E}, /* 'e' */
-    {0x06,0x09,0x08,0x1E,0x08,0x08,0x08}, /* 'f' */
-    {0x00,0x00,0x0F,0x11,0x0F,0x01,0x0E}, /* 'g' */
-    {0x10,0x10,0x1E,0x11,0x11,0x11,0x11}, /* 'h' */
-    {0x04,0x00,0x0C,0x04,0x04,0x04,0x0E}, /* 'i' */
-    {0x02,0x00,0x06,0x02,0x02,0x12,0x0C}, /* 'j' */
-    {0x10,0x10,0x12,0x14,0x18,0x14,0x12}, /* 'k' */
-    {0x0C,0x04,0x04,0x04,0x04,0x04,0x0E}, /* 'l' */
-    {0x00,0x00,0x1A,0x15,0x15,0x15,0x11}, /* 'm' */
-    {0x00,0x00,0x1E,0x11,0x11,0x11,0x11}, /* 'n' */
-    {0x00,0x00,0x0E,0x11,0x11,0x11,0x0E}, /* 'o' */
-    {0x00,0x00,0x1E,0x11,0x1E,0x10,0x10}, /* 'p' */
-    {0x00,0x00,0x0F,0x11,0x0F,0x01,0x01}, /* 'q' */
-    {0x00,0x00,0x16,0x19,0x10,0x10,0x10}, /* 'r' */
-    {0x00,0x00,0x0F,0x10,0x0E,0x01,0x1E}, /* 's' */
-    {0x08,0x08,0x1E,0x08,0x08,0x09,0x06}, /* 't' */
-    {0x00,0x00,0x11,0x11,0x11,0x11,0x0F}, /* 'u' */
-    {0x00,0x00,0x11,0x11,0x11,0x0A,0x04}, /* 'v' */
-    {0x00,0x00,0x11,0x11,0x15,0x15,0x0A}, /* 'w' */
-    {0x00,0x00,0x11,0x0A,0x04,0x0A,0x11}, /* 'x' */
-    {0x00,0x00,0x11,0x11,0x0F,0x01,0x0E}, /* 'y' */
-    {0x00,0x00,0x1F,0x02,0x04,0x08,0x1F}, /* 'z' */
-    {0x02,0x04,0x04,0x08,0x04,0x04,0x02}, /* '{' */
-    {0x04,0x04,0x04,0x04,0x04,0x04,0x04}, /* '|' */
-    {0x08,0x04,0x04,0x02,0x04,0x04,0x08}, /* '}' */
-    {0x00,0x08,0x15,0x02,0x00,0x00,0x00}, /* '~' */
-};
+/* ---- Desktop GUI chrome: wallpaper, titlebars, menu bar, cursor ---- */
 
 static inline void put_pixel_bgra(uint8_t *base, uint32_t stride,
                                   struct ca_clip clip, int x, int y,
@@ -1336,38 +1240,7 @@ static void fill_solid_bgra(uint8_t *base, uint32_t stride, struct ca_clip clip,
 }
 
 
-static void draw_text_5x7(uint8_t *base, uint32_t stride, struct ca_clip clip,
-                          int x, int y, const char *text, int scale,
-                          uint8_t r, uint8_t g, uint8_t b, int bold)
-{
-    if (text == NULL || scale < 1)
-        return;
-    int adv = 6 * scale;
-    for (size_t i = 0; text[i] != '\0'; i++) {
-        unsigned char ch = (unsigned char)text[i];
-        if (ch < 32 || ch > 126)
-            ch = '?';
-        const uint8_t *glyph = kFont5x7[ch - 32];
-        for (int gy = 0; gy < 7; gy++) {
-            uint8_t bits = glyph[gy];
-            for (int gx = 0; gx < 5; gx++) {
-                if (bits & (1u << (4 - gx))) {
-                    int px = x + (int)i * adv + gx * scale;
-                    int py = y + gy * scale;
-                    for (int sy = 0; sy < scale; sy++) {
-                        for (int sx = 0; sx < scale; sx++) {
-                            put_pixel_bgra(base, stride, clip, px + sx, py + sy, r, g, b, 255);
-                            if (bold)
-                                put_pixel_bgra(base, stride, clip, px + sx + 1, py + sy, r, g, b, 255);
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/* Rich multi-stop macOS-style layered aurora/horizon wallpaper, cached once per
+/* Atmospheric twilight mountain horizon wallpaper (P7-VF6c), cached once per
  * display resolution so dirty-rect wallpaper redraws are a pure memcpy. */
 static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h)
 {
@@ -1384,100 +1257,7 @@ static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h)
     }
     g_disp.wallpaper_w = w;
     g_disp.wallpaper_h = h;
-
-    /* Precompute 1D column curves (O(w) transcendentals instead of O(w*h)) */
-    float *w1_c = (float *)malloc((size_t)w * sizeof(float));
-    float *w1_w = (float *)malloc((size_t)w * sizeof(float));
-    float *w2_c = (float *)malloc((size_t)w * sizeof(float));
-    float *w2_w = (float *)malloc((size_t)w * sizeof(float));
-    float *rdg  = (float *)malloc((size_t)w * sizeof(float));
-    float *gxx  = (float *)malloc((size_t)w * sizeof(float));
-    float *vxx  = (float *)malloc((size_t)w * sizeof(float));
-    if (!w1_c || !w1_w || !w2_c || !w2_w || !rdg || !gxx || !vxx) {
-        free(w1_c); free(w1_w); free(w2_c); free(w2_w); free(rdg); free(gxx); free(vxx);
-        free(g_disp.wallpaper_cache); g_disp.wallpaper_cache = NULL;
-        return;
-    }
-    float inv_w = (w > 1) ? (1.0f / (float)(w - 1)) : 0.0f;
-    float inv_h = (h > 1) ? (1.0f / (float)(h - 1)) : 0.0f;
-    for (uint32_t x = 0; x < w; x++) {
-        float tx = (float)x * inv_w;
-        w1_c[x] = 0.38f + 0.14f * sinf(tx * 4.2f - 0.6f) + 0.05f * cosf(tx * 7.5f);
-        w1_w[x] = 0.55f + 0.45f * tx;
-        w2_c[x] = 0.60f + 0.12f * cosf(tx * 3.6f + 0.9f) - 0.04f * sinf(tx * 6.0f);
-        w2_w[x] = 0.45f + 0.55f * (1.0f - tx);
-        rdg[x]  = 0.80f + 0.055f * sinf(tx * 5.2f + 1.1f) + 0.025f * sinf(tx * 11.0f);
-        float gx = tx - 0.78f;
-        gxx[x]  = gx * gx * 2.4f;
-        float vx = (tx - 0.5f) * 2.0f;
-        vxx[x]  = vx * vx;
-    }
-
-    for (uint32_t y = 0; y < h; y++) {
-        float ty = (float)y * inv_h;
-        float br0, bg0, bb0;
-        if (ty < 0.34f) {
-            float k = ty * (1.0f / 0.34f);
-            br0 = 14.0f + k * 10.0f;
-            bg0 = 24.0f + k * 44.0f;
-            bb0 = 64.0f + k * 78.0f;
-        } else if (ty < 0.68f) {
-            float k = (ty - 0.34f) * (1.0f / 0.34f);
-            br0 = 24.0f + k * 40.0f;
-            bg0 = 68.0f + k * 36.0f;
-            bb0 = 142.0f + k * 44.0f;
-        } else {
-            float k = (ty - 0.68f) * (1.0f / 0.32f);
-            br0 = 64.0f + k * 54.0f;
-            bg0 = 104.0f - k * 38.0f;
-            bb0 = 186.0f - k * 28.0f;
-        }
-        float gy = ty - 0.24f;
-        float gyy = gy * gy * 3.2f;
-        float vy = (ty - 0.5f) * 2.0f;
-        float vyy = vy * vy;
-        uint32_t *row = g_disp.wallpaper_cache + (size_t)y * w;
-
-        for (uint32_t x = 0; x < w; x++) {
-            float r_ = br0, g_ = bg0, b_ = bb0;
-            /* Fast smooth rational aurora ribbons (zero per-pixel expf) */
-            float d1 = ty - w1_c[x];
-            float b1 = w1_w[x] / (1.0f + d1 * d1 * 48.0f);
-            r_ += b1 * 28.0f;
-            g_ += b1 * 116.0f;
-            b_ += b1 * 124.0f;
-
-            float d2 = ty - w2_c[x];
-            float b2 = w2_w[x] / (1.0f + d2 * d2 * 34.0f);
-            r_ += b2 * 136.0f;
-            g_ += b2 * 48.0f;
-            b_ += b2 * 118.0f;
-
-            float glow = 1.0f / (1.0f + gxx[x] + gyy);
-            r_ += glow * 34.0f;
-            g_ += glow * 72.0f;
-            b_ += glow * 104.0f;
-
-            float ridge = rdg[x];
-            if (ty > ridge) {
-                float rk = (ty - ridge) * 4.545f;
-                if (rk > 1.0f) rk = 1.0f;
-                float a = 0.38f * rk;
-                r_ = r_ * (1.0f - a) + 26.0f * a;
-                g_ = g_ * (1.0f - a) + 24.0f * a;
-                b_ = b_ * (1.0f - a) + 58.0f * a;
-            }
-
-            float vig = 1.0f - 0.07f * (vxx[x] + vyy);
-            r_ *= vig; g_ *= vig; b_ *= vig;
-            if (r_ < 0.0f) r_ = 0.0f; else if (r_ > 255.0f) r_ = 255.0f;
-            if (g_ < 0.0f) g_ = 0.0f; else if (g_ > 255.0f) g_ = 255.0f;
-            if (b_ < 0.0f) b_ = 0.0f; else if (b_ > 255.0f) b_ = 255.0f;
-            row[x] = (255u << 24) | ((uint32_t)(uint8_t)(r_ + 0.5f) << 16) |
-                     ((uint32_t)(uint8_t)(g_ + 0.5f) << 8) | (uint32_t)(uint8_t)(b_ + 0.5f);
-        }
-    }
-    free(w1_c); free(w1_w); free(w2_c); free(w2_w); free(rdg); free(gxx); free(vxx);
+    sl_chrome_bake_twilight_wallpaper(g_disp.wallpaper_cache, w, h);
 }
 
 static void draw_desktop_wallpaper_bgra(uint8_t *base, uint32_t w, uint32_t h,
@@ -1668,33 +1448,7 @@ static void draw_9slice_shadow_bgra(uint8_t *base, uint32_t stride, struct ca_cl
     }
 }
 
-static void draw_traffic_button_aa(uint8_t *base, uint32_t stride, struct ca_clip clip,
-                                   int cx, int cy,
-                                   uint8_t r, uint8_t g, uint8_t b,
-                                   uint8_t br, uint8_t bg, uint8_t bb,
-                                   const struct ca_chrome_lut *lut)
-{
-    for (int dy = -6; dy <= 6; dy++) {
-        int py = cy + dy;
-        if (py < clip.y0 || py >= clip.y1)
-            continue;
-        for (int dx = -6; dx <= 6; dx++) {
-            int px = cx + dx;
-            if (px < clip.x0 || px >= clip.x1)
-                continue;
-            uint8_t fa = lut->tl_fill[dy + 6][dx + 6];
-            uint8_t ba = lut->tl_border[dy + 6][dx + 6];
-            if (fa == 255) {
-                put_pixel_bgra(base, stride, clip, px, py, r, g, b, 255);
-            } else {
-                if (ba > 0)
-                    put_pixel_bgra(base, stride, clip, px, py, br, bg, bb, ba);
-                if (fa > 0)
-                    put_pixel_bgra(base, stride, clip, px, py, r, g, b, fa);
-            }
-        }
-    }
-}
+
 
 static void blit_iosurface_ref_bgra_rounded(uint8_t *dst_base, uint32_t dst_stride,
                                             struct ca_clip clip,
@@ -1801,23 +1555,23 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
             uint8_t tr, tg, tb;
             if (dark_mode) {
                 if (win->focused) {
-                    tr = (uint8_t)(60.0f - t * 14.0f);
-                    tg = (uint8_t)(62.0f - t * 14.0f);
-                    tb = (uint8_t)(68.0f - t * 14.0f);
+                    tr = (uint8_t)(60.0f - t * 14.0f + 0.5f);
+                    tg = (uint8_t)(62.0f - t * 14.0f + 0.5f);
+                    tb = (uint8_t)(67.0f - t * 14.0f + 0.5f);
                 } else {
-                    tr = (uint8_t)(46.0f - t * 6.0f);
-                    tg = (uint8_t)(48.0f - t * 6.0f);
-                    tb = (uint8_t)(52.0f - t * 6.0f);
+                    tr = (uint8_t)(44.0f - t * 6.0f + 0.5f);
+                    tg = (uint8_t)(45.0f - t * 6.0f + 0.5f);
+                    tb = (uint8_t)(49.0f - t * 6.0f + 0.5f);
                 }
             } else {
                 if (win->focused) {
-                    tr = (uint8_t)(246.0f - t * 18.0f);
-                    tg = (uint8_t)(248.0f - t * 17.0f);
-                    tb = (uint8_t)(251.0f - t * 14.0f);
+                    tr = (uint8_t)(248.0f - t * 15.0f + 0.5f);
+                    tg = (uint8_t)(249.0f - t * 14.0f + 0.5f);
+                    tb = (uint8_t)(251.0f - t * 12.0f + 0.5f);
                 } else {
-                    tr = (uint8_t)(232.0f - t * 10.0f);
-                    tg = (uint8_t)(234.0f - t * 10.0f);
-                    tb = (uint8_t)(238.0f - t * 10.0f);
+                    tr = (uint8_t)(229.0f - t * 9.0f + 0.5f);
+                    tg = (uint8_t)(231.0f - t * 9.0f + 0.5f);
+                    tb = (uint8_t)(235.0f - t * 8.0f + 0.5f);
                 }
             }
             uint32_t solid_px = (255u << 24) | ((uint32_t)tr << 16) | ((uint32_t)tg << 8) | (uint32_t)tb;
@@ -1847,69 +1601,56 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
         }
     }
 
-    /* Bottom titlebar separator */
-    if (dark_mode)
-        fill_solid_bgra(base, stride, full, x, y - 1, w, 1, 255, 255, 255, has_backdrop ? 26 : 18);
-    else
-        fill_solid_bgra(base, stride, full, x, y - 1, w, 1, 0, 0, 0, has_backdrop ? 22 : 34);
+    /* Subtle top inner specular highlight across the straight titlebar crown */
+    if (w > 2 * r) {
+        uint8_t hi_a = dark_mode ? (win->focused ? 32 : 16) : (win->focused ? 168 : 96);
+        fill_solid_bgra(base, stride, tb_clip, x + r, tb_y + 1, w - 2 * r, 1, 255, 255, 255, hi_a);
+    }
 
-    /* 3. Authentic macOS traffic-light buttons:
-     *    #FF5F57 Close, #FEBC2E Minimize, #28C840 Zoom (neutral gray when unfocused)
-     *    with simultaneous cluster-hover x - + glyph reveal */
+    /* Hairline bottom titlebar separator */
+    if (dark_mode) {
+        fill_solid_bgra(base, stride, full, x, y - 1, w, 1, 0, 0, 0, has_backdrop ? 72 : 112);
+        fill_solid_bgra(base, stride, full, x, y - 2, w, 1, 255, 255, 255, has_backdrop ? 20 : 12);
+    } else {
+        fill_solid_bgra(base, stride, full, x, y - 1, w, 1, 0, 0, 0, has_backdrop ? 24 : 34);
+    }
+
+    /* 3. Modern macOS 12pt AA traffic-light orbs with 1px outer stroke, inner
+     *    top specular highlight, and crisp SDF vector hover glyphs (P7-VF6c) */
     int btn_cy = tb_y + CA_TITLEBAR_HEIGHT / 2;
     int show_colors = (win->focused || win->traffic_hover);
-    if (show_colors) {
-        draw_traffic_button_aa(base, stride, tb_clip, x + 14, btn_cy,
-                               0xFF, 0x5F, 0x57, 0xE0, 0x44, 0x3E, lut); /* #FF5F57 Close */
-        draw_traffic_button_aa(base, stride, tb_clip, x + 34, btn_cy,
-                               0xFE, 0xBC, 0x2E, 0xDE, 0xA1, 0x23, lut); /* #FEBC2E Minimize */
-        draw_traffic_button_aa(base, stride, tb_clip, x + 54, btn_cy,
-                               0x28, 0xC8, 0x40, 0x1A, 0xAB, 0x29, lut); /* #28C840 Zoom */
-    } else {
-        uint8_t gr = dark_mode ? 90 : 186;
-        uint8_t gbr = dark_mode ? 70 : 158;
-        draw_traffic_button_aa(base, stride, tb_clip, x + 14, btn_cy,
-                               gr, gr, gr, gbr, gbr, gbr, lut);
-        draw_traffic_button_aa(base, stride, tb_clip, x + 34, btn_cy,
-                               gr, gr, gr, gbr, gbr, gbr, lut);
-        draw_traffic_button_aa(base, stride, tb_clip, x + 54, btn_cy,
-                               gr, gr, gr, gbr, gbr, gbr, lut);
-    }
-    if (win->traffic_hover) {
-        /* Simultaneous cluster-hover glyphs: 'x' on Close, '-' on Minimize, '+' on Zoom */
-        int cx0 = x + 14, cx1 = x + 34, cx2 = x + 54;
-        for (int d = -2; d <= 2; d++) {
-            put_pixel_bgra(base, stride, tb_clip, cx0 + d, btn_cy + d, 77, 0, 0, 255);
-            put_pixel_bgra(base, stride, tb_clip, cx0 + d, btn_cy - d, 77, 0, 0, 255);
-        }
-        for (int d = -3; d <= 3; d++) {
-            put_pixel_bgra(base, stride, tb_clip, cx1 + d, btn_cy, 153, 87, 0, 255);
-        }
-        for (int d = -2; d <= 2; d++) {
-            put_pixel_bgra(base, stride, tb_clip, cx2 + d, btn_cy, 0, 101, 0, 255);
-            put_pixel_bgra(base, stride, tb_clip, cx2, btn_cy + d, 0, 101, 0, 255);
-        }
-    }
+    sl_clip_rect_t sl_tb_clip = { tb_clip.x0, tb_clip.y0, tb_clip.x1, tb_clip.y1 };
+    sl_chrome_draw_traffic_light_bgra(base, stride, sl_tb_clip,
+                                      x + 14, btn_cy, show_colors, dark_mode, 1, win->traffic_hover);
+    sl_chrome_draw_traffic_light_bgra(base, stride, sl_tb_clip,
+                                      x + 34, btn_cy, show_colors, dark_mode, 2, win->traffic_hover);
+    sl_chrome_draw_traffic_light_bgra(base, stride, sl_tb_clip,
+                                      x + 54, btn_cy, show_colors, dark_mode, 3, win->traffic_hover);
 
-    /* 4. Centered title string */
+    /* 4. Crisp cached Retina CoreText centered title with ellipsis truncation */
     const char *title = (win->title[0] != '\0') ? win->title : "Window";
-    int tlen = (int)strlen(title);
-    int tw = tlen * 6;
-    int tx = x + (w - tw) / 2;
-    if (tx < x + 70)
-        tx = x + 70;
-    int ty = tb_y + (CA_TITLEBAR_HEIGHT - 7) / 2;
-    struct ca_clip text_clip = clip_intersect(tb_clip, (struct ca_clip){ x + 68, tb_y, x + w - 8, y });
-    if (dark_mode) {
-        if (win->focused)
-            draw_text_5x7(base, stride, text_clip, tx, ty, title, 1, 240, 244, 250, 1);
-        else
-            draw_text_5x7(base, stride, text_clip, tx, ty, title, 1, 188, 194, 206, 0);
-    } else {
-        if (win->focused)
-            draw_text_5x7(base, stride, text_clip, tx, ty, title, 1, 24, 30, 40, 1);
-        else
-            draw_text_5x7(base, stride, text_clip, tx, ty, title, 1, 90, 98, 112, 0);
+    int title_left = x + 70;
+    int title_right = x + w - 70;
+    if (title_right - title_left < 84)
+        title_right = x + w - 12;
+    if (title_right > title_left + 8) {
+        struct ca_clip tclip = clip_intersect(tb_clip, (struct ca_clip){ x + 68, tb_y, x + w - 8, y });
+        sl_clip_rect_t sl_tclip = { tclip.x0, tclip.y0, tclip.x1, tclip.y1 };
+        uint8_t tr, tg, tb_c, ta;
+        if (dark_mode) {
+            if (win->focused) { tr = 244; tg = 246; tb_c = 250; ta = 245; }
+            else              { tr = 160; tg = 166; tb_c = 176; ta = 200; }
+        } else {
+            if (win->focused) { tr = 24; tg = 28; tb_c = 36; ta = 240; }
+            else              { tr = 114; tg = 120; tb_c = 130; ta = 196; }
+        }
+        sl_chrome_draw_text_bgra(base, stride, sl_tclip,
+                                 title,
+                                 win->focused ? SL_TEXT_STYLE_TITLEBAR_FOCUSED
+                                              : SL_TEXT_STYLE_TITLEBAR_UNFOCUSED,
+                                 title_left, tb_y, title_right - title_left, CA_TITLEBAR_HEIGHT,
+                                 SL_TEXT_ALIGN_CENTER,
+                                 tr, tg, tb_c, ta, g_disp.backing_scale);
     }
 
     /* Subtle live-resize highlight border when actively resizing */
@@ -1957,27 +1698,36 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
         }
     }
 
-    int text_y = (mb_h - 7) / 2;
     int right_limit = (int)w - 64;
     if (right_limit < 120) right_limit = (int)w;
     struct ca_clip menu_clip = clip_intersect(bar, (struct ca_clip){ 26, 0, right_limit, mb_h });
+    sl_clip_rect_t sl_menu_clip = { menu_clip.x0, menu_clip.y0, menu_clip.x1, menu_clip.y1 };
 
-    /* Active-application left-side menu bar: Bold App Name + App Menus */
+    /* Active-application left-side menu bar: SemiBold App Name + Medium App Menus */
     const char *app_name = "EdenOS";
     if (desk != NULL && desk->active_app[0] != '\0')
         app_name = desk->active_app;
     else if (desk != NULL && desk->active_title[0] != '\0')
         app_name = desk->active_title;
     int cur_x = 28;
-    uint8_t tr = dark ? 240 : 18, tg = dark ? 244 : 26, tb = dark ? 252 : 40;
-    uint8_t mr = dark ? 204 : 44, mg = dark ? 212 : 54, mb_ = dark ? 226 : 72;
-    draw_text_5x7(base, stride, menu_clip, cur_x, text_y, app_name, 1, tr, tg, tb, 1);
-    cur_x += (int)strlen(app_name) * 6 + 14;
+    uint8_t tr = dark ? 244 : 18, tg = dark ? 246 : 24, tb = dark ? 252 : 34;
+    uint8_t mr = dark ? 214 : 38, mg = dark ? 220 : 46, mb_ = dark ? 232 : 58;
+    int app_w = sl_chrome_draw_text_bgra(base, stride, sl_menu_clip,
+                                         app_name, SL_TEXT_STYLE_MENUBAR_BOLD,
+                                         cur_x, 0, right_limit - cur_x, mb_h,
+                                         SL_TEXT_ALIGN_LEFT,
+                                         tr, tg, tb, 244, g_disp.backing_scale);
+    cur_x += (app_w > 0 ? app_w : (int)strlen(app_name) * 7) + 16;
 
     const char *menus = (desk != NULL && desk->active_menu[0] != '\0')
-        ? desk->active_menu : "File  Edit  View  Window  Help";
-    if (cur_x < right_limit - 20)
-        draw_text_5x7(base, stride, menu_clip, cur_x, text_y, menus, 1, mr, mg, mb_, 0);
+        ? desk->active_menu : "File   Edit   View   Window   Help";
+    if (cur_x < right_limit - 20) {
+        (void)sl_chrome_draw_text_bgra(base, stride, sl_menu_clip,
+                                       menus, SL_TEXT_STYLE_MENUBAR_REGULAR,
+                                       cur_x, 0, right_limit - cur_x, mb_h,
+                                       SL_TEXT_ALIGN_LEFT,
+                                       mr, mg, mb_, 232, g_disp.backing_scale);
+    }
 
     /* Right-aligned live HH:MM fallback clock (skipped when SystemUIServer owns right strip) */
     if (desk == NULL || !desk->has_status_bar) {
@@ -1993,10 +1743,14 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
         } else {
             snprintf(clock_buf, sizeof(clock_buf), "00:00");
         }
-        int cw = (int)strlen(clock_buf) * 6;
-        int cx = (int)w - cw - 14;
-        if (cx > 120)
-            draw_text_5x7(base, stride, bar, cx, text_y, clock_buf, 1, tr, tg, tb, 1);
+        if ((int)w > 160) {
+            sl_clip_rect_t sl_bar = { bar.x0, bar.y0, bar.x1, bar.y1 };
+            (void)sl_chrome_draw_text_bgra(base, stride, sl_bar,
+                                           clock_buf, SL_TEXT_STYLE_MENUBAR_BOLD,
+                                           120, 0, (int)w - 134, mb_h,
+                                           SL_TEXT_ALIGN_RIGHT,
+                                           tr, tg, tb, 242, g_disp.backing_scale);
+        }
     }
 }
 
@@ -2005,75 +1759,9 @@ static void draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h,
                                    const ca_desktop_snapshot_t *desk,
                                    const struct ca_chrome_lut *lut)
 {
-    if (desk == NULL || !desk->switcher_active || desk->switcher_count <= 0)
-        return;
-    int count = desk->switcher_count;
-    if (count > CA_SWITCHER_MAX_APPS) count = CA_SWITCHER_MAX_APPS;
-    int tile_w = 104;
-    int gap = 12;
-    int pad = 18;
-    int panel_w = pad * 2 + count * tile_w + (count - 1) * gap;
-    int panel_h = 98;
-    if (panel_w > (int)w - 40) panel_w = (int)w - 40;
-    int px = ((int)w - panel_w) / 2;
-    int py = ((int)h - panel_h) / 2;
     (void)lut;
-    struct ca_clip panel_outer = clip_intersect(clip, (struct ca_clip){ px - 46, py - 28, px + panel_w + 46, py + panel_h + 58 });
-    if (panel_outer.x0 >= panel_outer.x1 || panel_outer.y0 >= panel_outer.y1)
-        return;
-
-    sl_clip_rect_t hud_dirty = { clip.x0, clip.y0, clip.x1, clip.y1 };
-    float hud_cr = 16.0f * (g_disp.backing_scale >= 1.0f ? g_disp.backing_scale : 1.0f);
-    sl_backdrop_apply_bgra(base, w, h, stride, hud_dirty, 0xFFFF0002u,
-                           px, py, panel_w, panel_h,
-                           SL_BACKDROP_MATERIAL_HUD_WINDOW, 1,
-                           0.0f, hud_cr, -1.0f, 1.0f, g_disp.backing_scale);
-    sl_shadow_params_t hud_sh = { 1, 0, 0.0f, 0.0f, 0, 0, 0 };
-    sl_draw_two_layer_shadow_bgra(base, w, h, stride, hud_dirty,
-                                  px, py, panel_w, panel_h, hud_cr, &hud_sh, 1.0f,
-                                  g_disp.backing_scale);
-    sl_draw_specular_rim_bgra(base, w, h, stride, hud_dirty,
-                              px, py, panel_w, panel_h, hud_cr, 1, 1, 1.0f,
-                              g_disp.backing_scale);
-
-    struct ca_clip panel = clip_intersect(clip, (struct ca_clip){ px, py, px + panel_w, py + panel_h });
-    if (panel.x0 >= panel.x1 || panel.y0 >= panel.y1)
-        return;
-
-    static const uint8_t kBadgeColors[6][3] = {
-        { 46, 134, 238 }, { 236, 94, 78 }, { 46, 184, 114 },
-        { 168, 98, 236 }, { 236, 162, 46 }, { 56, 178, 196 }
-    };
-    for (int i = 0; i < count; i++) {
-        int tx = px + pad + i * (tile_w + gap);
-        int ty = py + 12;
-        int th = panel_h - 24;
-        int sel = (i == desk->switcher_selected);
-        if (sel) {
-            fill_solid_bgra(base, stride, panel, tx, ty, tile_w, th, 68, 96, 138, 238);
-            fill_solid_bgra(base, stride, panel, tx, ty, tile_w, 2, 110, 184, 255, 255);
-            fill_solid_bgra(base, stride, panel, tx, ty + th - 2, tile_w, 2, 110, 184, 255, 255);
-            fill_solid_bgra(base, stride, panel, tx, ty, 2, th, 110, 184, 255, 255);
-            fill_solid_bgra(base, stride, panel, tx + tile_w - 2, ty, 2, th, 110, 184, 255, 255);
-        } else {
-            fill_solid_bgra(base, stride, panel, tx, ty, tile_w, th, 40, 48, 66, 180);
-        }
-        int ix = tx + (tile_w - 38) / 2;
-        int iy = ty + 8;
-        const uint8_t *col = kBadgeColors[i % 6];
-        fill_solid_bgra(base, stride, panel, ix, iy, 38, 38, col[0], col[1], col[2], 255);
-        const char *name = desk->switcher_apps[i][0] ? desk->switcher_apps[i] : "App";
-        char init[3] = { name[0], name[1] ? name[1] : ' ', '\0' };
-        draw_text_5x7(base, stride, panel, ix + 13, iy + 15, init, 1, 255, 255, 255, 1);
-        char short_name[15];
-        strncpy(short_name, name, sizeof(short_name) - 1);
-        short_name[sizeof(short_name) - 1] = '\0';
-        int lw = (int)strlen(short_name) * 6;
-        int lx = tx + (tile_w - lw) / 2;
-        if (lx < tx + 4) lx = tx + 4;
-        struct ca_clip lclip = clip_intersect(panel, (struct ca_clip){ tx + 3, ty + 52, tx + tile_w - 3, ty + th - 2 });
-        draw_text_5x7(base, stride, lclip, lx, ty + 56, short_name, 1, 240, 245, 255, sel ? 1 : 0);
-    }
+    sl_clip_rect_t hud_clip = { clip.x0, clip.y0, clip.x1, clip.y1 };
+    sl_chrome_draw_app_switcher_bgra(base, w, h, stride, hud_clip, desk, g_disp.backing_scale);
 }
 
 static void draw_minimize_anim_bgra(uint8_t *base, uint32_t stride, struct ca_clip clip,
@@ -2656,16 +2344,20 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
     uint32_t flushed_rects = 0;
     int total_dirty_w = 0, total_dirty_h = 0;
 
-    struct timespec t_start, t_end;
-    clock_gettime(CLOCK_MONOTONIC, &t_start);
-
     pthread_mutex_lock(&g_ca_lock);
     g_disp.last_dark_mode = desk.dark_mode;
     if (!g_disp.available || g_disp.comp_surface == NULL)
         ca_display_probe_locked();
+
+    struct timespec t_start, t_end;
+    clock_gettime(CLOCK_MONOTONIC, &t_start);
     if (g_disp.available && g_disp.comp_surface != NULL) {
         const struct ca_chrome_lut *lut = get_chrome_lut(g_disp.backing_scale);
         struct ca_clip full = { 0, 0, (int)g_disp.width, (int)g_disp.height };
+        static int s_prev_switcher_active = 0;
+        int switcher_edge = (desk.switcher_active != s_prev_switcher_active);
+        s_prev_switcher_active = desk.switcher_active;
+
         struct ca_clip clips[CA_MAX_DIRTY_RECTS];
         int nclips = 0;
         if (full_dmg || nrects <= 0) {
@@ -2677,6 +2369,16 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
                 struct ca_clip c = clip_intersect(full, (struct ca_clip){
                     rects[i].x0, rects[i].y0, rects[i].x1, rects[i].y1
                 });
+                /* Expand Cmd+Tab HUD dirty band vertically so two-layer drop shadow
+                 * never clips at the 120px switcher band on open or dismiss */
+                if ((desk.switcher_active || switcher_edge) && c.x0 == 0 && c.x1 == (int)g_disp.width) {
+                    int hy0 = ((int)g_disp.height - 118) / 2 - 40;
+                    int hy1 = ((int)g_disp.height + 118) / 2 + 68;
+                    if (hy0 < CA_MENUBAR_HEIGHT) hy0 = CA_MENUBAR_HEIGHT;
+                    if (hy1 > (int)g_disp.height) hy1 = (int)g_disp.height;
+                    if (c.y0 > hy0) c.y0 = hy0;
+                    if (c.y1 < hy1) c.y1 = hy1;
+                }
                 if (c.x0 < c.x1 && c.y0 < c.y1)
                     clips[nclips++] = c;
             }
