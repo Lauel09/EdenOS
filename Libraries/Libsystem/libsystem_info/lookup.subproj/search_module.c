@@ -27,6 +27,7 @@
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <errno.h>
 #include <netdb.h>
 #include <pthread.h>
@@ -455,6 +456,29 @@ search_alias_all(si_mod_t *si)
 	return search_list(si, CATEGORY_ALIAS, si_alias_all);
 }
 
+static int
+search_is_dot_local(const char *name)
+{
+	size_t len;
+	if (name == NULL) return 0;
+	len = strlen(name);
+	while (len > 0 && name[len - 1] == '.') len--;
+	if (len < 6) return 0;
+	return (strncasecmp(name + len - 6, ".local", 6) == 0);
+}
+
+static si_mod_t *
+search_find_module(search_si_private_t *pp, int cat, const char *modname)
+{
+	int i = 0;
+	si_mod_t *src;
+	while (NULL != (src = search_get_module(pp, cat, &i)))
+	{
+		if ((src->name != NULL) && string_equal(src->name, modname)) return src;
+	}
+	return NULL;
+}
+
 static si_item_t *
 search_host_byname(si_mod_t *si, const char *name, int af, const char *interface, uint32_t *err)
 {
@@ -480,6 +504,25 @@ search_host_byname(si_mod_t *si, const char *name, int af, const char *interface
 
 	cat = CATEGORY_HOST_IPV4;
 	if (af == AF_INET6) cat = CATEGORY_HOST_IPV6;
+
+	/* Route .local directly to file -> mdns ahead of edenresolv */
+	if (search_is_dot_local(name))
+	{
+		const char *order[] = { "cache", "file", "mdns" };
+		for (int k = 0; k < 3; k++)
+		{
+			src = search_find_module(pp, cat, order[k]);
+			if (src == NULL) continue;
+			item = si_host_byname(src, name, af, interface, err);
+			if (item != NULL)
+			{
+				si_cache_add_item(search_cat_cache(pp, cat), src, item);
+				return item;
+			}
+		}
+		if (err != NULL) *err = SI_STATUS_H_ERRNO_HOST_NOT_FOUND;
+		return NULL;
+	}
 
 	i = 0;
 
@@ -737,6 +780,19 @@ search_srv_byname(si_mod_t *si, const char* qname, const char *interface, uint32
 	if (pp == NULL) return NULL;
 
 	cat = CATEGORY_SRV;
+
+	if (search_is_dot_local(qname))
+	{
+		src = search_find_module(pp, cat, "mdns");
+		if (src != NULL && src->vtable->sim_srv_byname != NULL)
+		{
+			list = src->vtable->sim_srv_byname(src, qname, interface, err);
+			if (list != NULL) return list;
+		}
+		if (err != NULL) *err = SI_STATUS_EAI_NONAME;
+		return NULL;
+	}
+
 	i = 0;
 
 	while (NULL != (src = search_get_module(pp, cat, &i)))
@@ -794,6 +850,24 @@ search_addrinfo(si_mod_t *si, const void *node, const void *serv, uint32_t famil
 	if (pp == NULL) return NULL;
 
 	cat = CATEGORY_ADDRINFO;
+
+	/* Route .local directly to file -> mdns ahead of edenresolv */
+	if (node != NULL && search_is_dot_local((const char *)node))
+	{
+		const char *order[] = { "file", "mdns" };
+		for (int k = 0; k < 2; k++)
+		{
+			src = search_find_module(pp, cat, order[k]);
+			if (src != NULL && src->vtable->sim_addrinfo != NULL)
+			{
+				list = src->vtable->sim_addrinfo(src, node, serv, family, socktype, protocol, flags, interface, err);
+				if (list != NULL) return list;
+			}
+		}
+		if (err != NULL) *err = SI_STATUS_EAI_NONAME;
+		return NULL;
+	}
+
 	i = 0;
 
 	while (NULL != (src = search_get_module(pp, cat, &i)))

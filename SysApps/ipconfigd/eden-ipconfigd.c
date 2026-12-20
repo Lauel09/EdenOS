@@ -18,6 +18,8 @@
  *
  * Eden-original.
  */
+#include <CoreFoundation/CoreFoundation.h>
+#include <SystemConfiguration/SystemConfiguration.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -684,18 +686,15 @@ static int notify_mdnsresponder(void)
     return ok;
 }
 
-/* The daemon may still be starting when the lease arrives; retry so a
- * lo0-only startup is refreshed once en0 is configured. */
 static void notify_mdnsresponder_retry(void)
 {
     int i;
 
-    for (i = 0; i < 30; i++) {
+    for (i = 0; i < 3; i++) {
         if (notify_mdnsresponder())
             return;
-        sleep(1);
+        usleep(200000);
     }
-    logmsg("eden-ipconfigd: mDNSResponder did not take the reload");
 }
 
 static void write_resolv(const struct dhcp_lease *lease)
@@ -798,42 +797,341 @@ static void log_lease(const struct dhcp_lease *lease)
            srv, lease->lease_s);
 }
 
+#define MAX_NICS 16
+
+struct nic_state {
+    char name[IFNAMSIZ];
+    unsigned char mac[6];
+    unsigned ifindex;
+    int active;
+    int has_lease;
+    struct dhcp_lease lease;
+    time_t next_renew;
+};
+
+static struct nic_state g_nics[MAX_NICS];
+static int g_nic_count = 0;
+static SCDynamicStoreRef g_sc_store = NULL;
+
+static SCDynamicStoreRef ensure_sc_store(void)
+{
+    if (g_sc_store == NULL) {
+        g_sc_store = SCDynamicStoreCreate(NULL, CFSTR("eden-ipconfigd"), NULL, NULL);
+    }
+    return g_sc_store;
+}
+
+static int ipv6_prefix_bits(const struct sockaddr *mask)
+{
+    const struct sockaddr_in6 *m6;
+    int bits = 0, i;
+
+    if (!mask || mask->sa_family != AF_INET6)
+        return 64;
+    m6 = (const struct sockaddr_in6 *)(const void *)mask;
+    for (i = 0; i < 16; i++) {
+        uint8_t b = m6->sin6_addr.s6_addr[i];
+        while (b & 0x80) {
+            bits++;
+            b <<= 1;
+        }
+        if (b != 0)
+            break;
+    }
+    return bits;
+}
+
+static void publish_nic_ipv6(SCDynamicStoreRef ds, const char *ifname)
+{
+    struct ifaddrs *list = NULL, *cur;
+    CFMutableArrayRef addrs, prefixes;
+    CFMutableDictionaryRef dict;
+    char key[128];
+    CFStringRef ks;
+
+    if (!ds || getifaddrs(&list) != 0)
+        return;
+    addrs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    prefixes = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    for (cur = list; cur; cur = cur->ifa_next) {
+        struct in6_addr a6;
+        char buf[INET6_ADDRSTRLEN];
+        CFStringRef as;
+        int plen;
+        CFNumberRef pnum;
+
+        if (!cur->ifa_addr || cur->ifa_addr->sa_family != AF_INET6)
+            continue;
+        if (strcmp(cur->ifa_name, ifname) != 0)
+            continue;
+        if ((cur->ifa_flags & IFF_UP) == 0)
+            continue;
+        a6 = ((struct sockaddr_in6 *)(void *)cur->ifa_addr)->sin6_addr;
+        if (IN6_IS_ADDR_LINKLOCAL(&a6)) {
+            a6.s6_addr[2] = 0;
+            a6.s6_addr[3] = 0;
+        }
+        if (!inet_ntop(AF_INET6, &a6, buf, sizeof(buf)))
+            continue;
+        as = CFStringCreateWithCString(NULL, buf, kCFStringEncodingUTF8);
+        if (as) {
+            CFArrayAppendValue(addrs, as);
+            CFRelease(as);
+        }
+        plen = ipv6_prefix_bits(cur->ifa_netmask);
+        pnum = CFNumberCreate(NULL, kCFNumberIntType, &plen);
+        if (pnum) {
+            CFArrayAppendValue(prefixes, pnum);
+            CFRelease(pnum);
+        }
+    }
+    freeifaddrs(list);
+
+    snprintf(key, sizeof(key), "State:/Network/Interface/%s/IPv6", ifname);
+    ks = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+    if (ks) {
+        if (CFArrayGetCount(addrs) > 0) {
+            dict = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                                             &kCFTypeDictionaryValueCallBacks);
+            CFDictionarySetValue(dict, CFSTR("Addresses"), addrs);
+            CFDictionarySetValue(dict, CFSTR("PrefixLength"), prefixes);
+            (void)SCDynamicStoreSetValue(ds, ks, dict);
+            CFRelease(dict);
+        }
+        CFRelease(ks);
+    }
+    CFRelease(addrs);
+    CFRelease(prefixes);
+}
+
+static void publish_lease_to_configd(const struct nic_state *nic, int is_primary)
+{
+    SCDynamicStoreRef ds = ensure_sc_store();
+    char ip[INET_ADDRSTRLEN], mask[INET_ADDRSTRLEN], gw[INET_ADDRSTRLEN];
+    char key[128];
+    CFMutableDictionaryRef v4, gv4, dns;
+    CFMutableArrayRef addrs, masks, servers, domains;
+    CFStringRef ks, s;
+    int i;
+
+    if (!ds)
+        return;
+
+    inet_ntop(AF_INET, &nic->lease.ip, ip, sizeof(ip));
+    inet_ntop(AF_INET, &nic->lease.mask, mask, sizeof(mask));
+    inet_ntop(AF_INET, &nic->lease.gw, gw, sizeof(gw));
+
+    v4 = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                                   &kCFTypeDictionaryValueCallBacks);
+    addrs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    masks = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    s = CFStringCreateWithCString(NULL, ip, kCFStringEncodingUTF8);
+    if (s) { CFArrayAppendValue(addrs, s); CFRelease(s); }
+    s = CFStringCreateWithCString(NULL, mask, kCFStringEncodingUTF8);
+    if (s) { CFArrayAppendValue(masks, s); CFRelease(s); }
+    CFDictionarySetValue(v4, CFSTR("Addresses"), addrs);
+    CFDictionarySetValue(v4, CFSTR("SubnetMasks"), masks);
+    if (nic->lease.gw.s_addr != 0) {
+        s = CFStringCreateWithCString(NULL, gw, kCFStringEncodingUTF8);
+        if (s) { CFDictionarySetValue(v4, CFSTR("Router"), s); CFRelease(s); }
+    }
+    snprintf(key, sizeof(key), "State:/Network/Interface/%s/IPv4", nic->name);
+    ks = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+    if (ks) {
+        (void)SCDynamicStoreSetValue(ds, ks, v4);
+        CFRelease(ks);
+    }
+    CFRelease(addrs);
+    CFRelease(masks);
+    CFRelease(v4);
+
+    publish_nic_ipv6(ds, nic->name);
+
+    if (is_primary) {
+        gv4 = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                                        &kCFTypeDictionaryValueCallBacks);
+        s = CFStringCreateWithCString(NULL, nic->name, kCFStringEncodingUTF8);
+        if (s) { CFDictionarySetValue(gv4, CFSTR("PrimaryInterface"), s); CFRelease(s); }
+        CFDictionarySetValue(gv4, CFSTR("PrimaryService"), CFSTR("eden-primary"));
+        if (nic->lease.gw.s_addr != 0) {
+            s = CFStringCreateWithCString(NULL, gw, kCFStringEncodingUTF8);
+            if (s) { CFDictionarySetValue(gv4, CFSTR("Router"), s); CFRelease(s); }
+        }
+        (void)SCDynamicStoreSetValue(ds, CFSTR("State:/Network/Global/IPv4"), gv4);
+        CFRelease(gv4);
+
+        if (nic->lease.ndns > 0 || nic->lease.domain[0] != '\0') {
+            dns = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                                            &kCFTypeDictionaryValueCallBacks);
+            servers = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+            for (i = 0; i < nic->lease.ndns; i++) {
+                char dstr[INET_ADDRSTRLEN];
+                if (inet_ntop(AF_INET, &nic->lease.dns[i], dstr, sizeof(dstr))) {
+                    s = CFStringCreateWithCString(NULL, dstr, kCFStringEncodingUTF8);
+                    if (s) { CFArrayAppendValue(servers, s); CFRelease(s); }
+                }
+            }
+            if (CFArrayGetCount(servers) > 0)
+                CFDictionarySetValue(dns, CFSTR("ServerAddresses"), servers);
+            CFRelease(servers);
+
+            if (nic->lease.domain[0] != '\0') {
+                domains = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+                s = CFStringCreateWithCString(NULL, nic->lease.domain, kCFStringEncodingUTF8);
+                if (s) { CFArrayAppendValue(domains, s); CFRelease(s); }
+                CFDictionarySetValue(dns, CFSTR("SearchDomains"), domains);
+                CFRelease(domains);
+            }
+            (void)SCDynamicStoreSetValue(ds, CFSTR("State:/Network/Global/DNS"), dns);
+            CFRelease(dns);
+        }
+    }
+}
+
+static int scan_nics(void)
+{
+    struct ifaddrs *list = NULL, *cur;
+    int i, found = 0;
+
+    for (i = 0; i < g_nic_count; i++)
+        g_nics[i].active = 0;
+
+    if (getifaddrs(&list) != 0)
+        return 0;
+
+    for (cur = list; cur; cur = cur->ifa_next) {
+        unsigned char mac[6];
+        unsigned idx = 0;
+        int match = -1;
+
+        if (!cur->ifa_addr || cur->ifa_addr->sa_family != AF_LINK)
+            continue;
+        if (strncmp(cur->ifa_name, "en", 2) != 0)
+            continue;
+        if (get_mac(cur->ifa_name, mac, &idx) != 0)
+            continue;
+
+        for (i = 0; i < g_nic_count; i++) {
+            if (strcmp(g_nics[i].name, cur->ifa_name) == 0) {
+                match = i;
+                break;
+            }
+        }
+        if (match < 0 && g_nic_count < MAX_NICS) {
+            match = g_nic_count++;
+            memset(&g_nics[match], 0, sizeof(g_nics[match]));
+            strlcpy(g_nics[match].name, cur->ifa_name, sizeof(g_nics[match].name));
+            logmsg("eden-ipconfigd: discovered iface=%s mac=%02x:%02x:%02x:%02x:%02x:%02x",
+                   g_nics[match].name, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+        }
+        if (match >= 0) {
+            memcpy(g_nics[match].mac, mac, 6);
+            g_nics[match].ifindex = idx;
+            g_nics[match].active = 1;
+            found++;
+        }
+    }
+    freeifaddrs(list);
+    return found;
+}
+
 int main(void)
 {
-    int waited = 0;
-    unsigned sleep_s;
+    int rt_fd, waited = 0, i;
 
     signal(SIGPIPE, SIG_IGN);
-    while (!find_iface()) {
+    rt_fd = socket(PF_ROUTE, SOCK_RAW, 0);
+    if (rt_fd >= 0) {
+        int fl = fcntl(rt_fd, F_GETFL, 0);
+        if (fl >= 0)
+            (void)fcntl(rt_fd, F_SETFL, fl | O_NONBLOCK);
+    }
+
+    while (scan_nics() == 0) {
         if (waited == 0)
-            logmsg("eden-ipconfigd: waiting for an en* interface");
+            logmsg("eden-ipconfigd: waiting for en* interfaces");
         if (waited >= IFACE_WAIT_S) {
-            logmsg("eden-ipconfigd: no en* interface after %ds, retrying",
-                   waited);
+            logmsg("eden-ipconfigd: no en* interface after %ds, retrying", waited);
             waited = 0;
         }
         sleep(2);
         waited += 2;
     }
-    logmsg("eden-ipconfigd: iface=%s mac=%02x:%02x:%02x:%02x:%02x:%02x",
-           g_ifname, g_mac[0], g_mac[1], g_mac[2], g_mac[3], g_mac[4], g_mac[5]);
-    iface_up();
-    for (;;) {
-        struct dhcp_lease lease;
 
-        if (run_dhcp(&lease) == 0) {
-            log_lease(&lease);
-            configure_addr(&lease);
-            write_resolv(&lease);
-            sleep_s = lease.lease_s ? lease.lease_s / 2 : 1800;
-            if (sleep_s < LEASE_MIN_S)
-                sleep_s = LEASE_MIN_S;
-        } else {
-            sleep_s = iface_has_inet(g_ifname) ? 10 : 2;
+    for (;;) {
+        time_t now = time(NULL);
+        time_t earliest = now + 30;
+        int primary_idx = -1;
+
+        scan_nics();
+        for (i = 0; i < g_nic_count; i++) {
+            if (!g_nics[i].active)
+                continue;
+            if (primary_idx < 0 || strcmp(g_nics[i].name, "en0") == 0)
+                primary_idx = i;
         }
-        sleep(sleep_s);
-        if (find_iface())
+
+        for (i = 0; i < g_nic_count; i++) {
+            struct nic_state *nic = &g_nics[i];
+            int need_dhcp;
+
+            if (!nic->active)
+                continue;
+
+            strlcpy(g_ifname, nic->name, sizeof(g_ifname));
+            memcpy(g_mac, nic->mac, 6);
+            g_ifindex = nic->ifindex;
             iface_up();
+
+            need_dhcp = (!nic->has_lease || !iface_has_inet(nic->name) || now >= nic->next_renew);
+            if (need_dhcp) {
+                struct dhcp_lease lease;
+                unsigned renew_s;
+
+                if (run_dhcp(&lease) == 0) {
+                    nic->lease = lease;
+                    nic->has_lease = 1;
+                    log_lease(&lease);
+                    configure_addr(&lease);
+                    if (i == primary_idx)
+                        write_resolv(&lease);
+                    publish_lease_to_configd(nic, i == primary_idx);
+                    renew_s = lease.lease_s ? lease.lease_s / 2 : 1800;
+                    if (renew_s < LEASE_MIN_S)
+                        renew_s = LEASE_MIN_S;
+                    nic->next_renew = time(NULL) + (time_t)renew_s;
+                } else {
+                    publish_nic_ipv6(ensure_sc_store(), nic->name);
+                    nic->next_renew = time(NULL) + (iface_has_inet(nic->name) ? 15 : 3);
+                }
+            } else {
+                publish_nic_ipv6(ensure_sc_store(), nic->name);
+            }
+            if (nic->next_renew < earliest)
+                earliest = nic->next_renew;
+        }
+
+        now = time(NULL);
+        int wait_ms = (earliest > now) ? (int)((earliest - now) * 1000) : 1000;
+        if (wait_ms > 30000)
+            wait_ms = 30000;
+        if (wait_ms < 500)
+            wait_ms = 500;
+
+        if (rt_fd >= 0) {
+            struct pollfd pfd;
+            pfd.fd = rt_fd;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            if (poll(&pfd, 1, wait_ms) > 0 && (pfd.revents & POLLIN)) {
+                char rbuf[2048];
+                while (read(rt_fd, rbuf, sizeof(rbuf)) > 0) {
+                    /* drain PF_ROUTE notifications */
+                }
+            }
+        } else {
+            sleep((unsigned)(wait_ms / 1000));
+        }
     }
     return 0;
 }

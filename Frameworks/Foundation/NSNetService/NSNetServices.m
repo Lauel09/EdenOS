@@ -30,6 +30,7 @@
 #include <winsock2.h> // for ntohs
 #else
 #include <arpa/inet.h>
+#include <netinet/in.h>
 #endif
 #include <string.h>
 
@@ -37,6 +38,23 @@
 
 NSString * const NSNetServicesErrorCode = @"NSNetServicesErrorCode";
 NSString * const NSNetServicesErrorDomain = @"NSNetServicesErrorDomain";
+
+@interface NSSocket (EdenNetServiceDetach)
+-(void)setDescriptor:(int)descriptor;
+@end
+
+static void detachAndInvalidateInputSource(NSSelectInputSource **slot) {
+   NSSelectInputSource *src = *slot;
+   if (src == nil)
+      return;
+   *slot = nil;
+   [[NSRunLoop currentRunLoop] removeInputSource:src forMode:NSDefaultRunLoopMode];
+   NSSocket *sock = [src socket];
+   if ([sock respondsToSelector:@selector(setDescriptor:)])
+      [sock setDescriptor:-1];
+   [src invalidate];
+   [src release];
+}
 
 @implementation NSNetService
 
@@ -93,9 +111,7 @@ NSString * const NSNetServicesErrorDomain = @"NSNetServicesErrorDomain";
 }
 
 -(void)_invalidateNetService {
-   [_inputSource invalidate];
-   [_inputSource release];
-   _inputSource=nil;
+   detachAndInvalidateInputSource(&_inputSource);
 
    if( _netService!=NULL ){
     bonjour_DNSServiceRefDeallocate(_netService);
@@ -119,12 +135,33 @@ NSString * const NSNetServicesErrorDomain = @"NSNetServicesErrorDomain";
    switch(rrtype){
 
     case bonjour_kDNSServiceType_A:		// ipv4
-     data=NSSocketAddressDataForNetworkOrderAddressBytesAndPort(rdata,4,htons(_port),interface);
+     if (rdata != NULL && rdlen == 4) {
+      struct sockaddr_in sin;
+      memset(&sin, 0, sizeof(sin));
+#ifndef WIN32
+      sin.sin_len = sizeof(sin);
+#endif
+      sin.sin_family = AF_INET;
+      sin.sin_port = htons(_port);
+      memcpy(&sin.sin_addr, rdata, 4);
+      data = [NSData dataWithBytes:&sin length:sizeof(sin)];
+     }
      break;
 
     case bonjour_kDNSServiceType_AAAA:	// ipv6
     case bonjour_kDNSServiceType_A6:  // deprecates AAAA
-     data=NSSocketAddressDataForNetworkOrderAddressBytesAndPort(rdata,16,htons(_port),interface);
+     if (rdata != NULL && rdlen == 16) {
+      struct sockaddr_in6 sin6;
+      memset(&sin6, 0, sizeof(sin6));
+#ifndef WIN32
+      sin6.sin6_len = sizeof(sin6);
+#endif
+      sin6.sin6_family = AF_INET6;
+      sin6.sin6_port = htons(_port);
+      sin6.sin6_scope_id = interface;
+      memcpy(&sin6.sin6_addr, rdata, 16);
+      data = [NSData dataWithBytes:&sin6 length:sizeof(sin6)];
+     }
      break;
    }
 
@@ -290,15 +327,13 @@ static BONJOUR_CALL void QueryCallback(bonjour_DNSServiceRef sdRef,bonjour_DNSSe
       // Add the interface so all subsequent queries are on the same interface
    _interfaceIndex = interfaceIndex;
 
-   [_inputSource invalidate];
-   [_inputSource release];
-   _inputSource=nil;
+   detachAndInvalidateInputSource(&_inputSource);
 
    bonjour_DNSServiceRefDeallocate(_netService);
    _netService = NULL;
 
-   // Prepare query for A and/or AAAA record
-   errorCode = bonjour_DNSServiceQueryRecord(&_netService,0,_interfaceIndex,[_host UTF8String],bonjour_kDNSServiceType_ANY,bonjour_kDNSServiceClass_IN,QueryCallback,self);
+   // Prepare query for A record (IPv4 address)
+   errorCode = bonjour_DNSServiceQueryRecord(&_netService,0,_interfaceIndex,[_host UTF8String],bonjour_kDNSServiceType_A,bonjour_kDNSServiceClass_IN,QueryCallback,self);
 
    if( bonjour_kDNSServiceErr_NoError != errorCode){
     [self _invalidateNetService];
@@ -553,6 +588,7 @@ static BONJOUR_CALL void RegistrationCallback(bonjour_DNSServiceRef sdRef,bonjou
    [_type release];
    [_name release];
    [_host release];
+   [_txtRecord release];
    [_addresses release];
 
     [_inputStream release];
@@ -575,11 +611,8 @@ static BONJOUR_CALL void RegistrationCallback(bonjour_DNSServiceRef sdRef,bonjou
    bonjour_DNSServiceErrorType err = bonjour_kDNSServiceErr_NoError;
    bonjour_DNSServiceFlags flags = 0;
 
-// FIXME:these checks seem contrived, check real behavior
    if( NO == _isPublishing )
     err = NSNetServicesBadArgumentError;
-   else if( ! _delegate )
-    err = NSNetServicesInvalidError;
    else if( _inputSource!=nil )
     err = NSNetServicesActivityInProgress;
    else {
@@ -589,7 +622,11 @@ static BONJOUR_CALL void RegistrationCallback(bonjour_DNSServiceRef sdRef,bonjou
      _resolverTimeout = nil;
     }
 
-    err = bonjour_DNSServiceRegister(&_netService,flags, _interfaceIndex,[_name UTF8String],[_type UTF8String],[_domain UTF8String],NULL, htons(_port), 0, NULL,RegistrationCallback,self);
+    uint16_t txtLen = (_txtRecord != nil) ? (uint16_t)[_txtRecord length] : 0;
+    const void *txtBytes = (_txtRecord != nil) ? [_txtRecord bytes] : NULL;
+    const char *domainCStr = (_domain != nil && [_domain length] > 0) ? [_domain UTF8String] : NULL;
+
+    err = bonjour_DNSServiceRegister(&_netService,flags, _interfaceIndex,[_name UTF8String],[_type UTF8String],domainCStr,NULL, htons(_port), txtLen, txtBytes,RegistrationCallback,self);
    }
 
    if( err!=bonjour_kDNSServiceErr_NoError ) {
@@ -814,16 +851,19 @@ static BONJOUR_CALL void RegistrationCallback(bonjour_DNSServiceRef sdRef,bonjou
       // Assume it worked
       result = YES;
 
-      // Now update the record so others can pick it up
-      err = bonjour_DNSServiceUpdateRecord(_netService,
-                                   NULL,
-                                   0,
-                                   recordData ? [recordData length] :0,
-                                   recordData ? [recordData bytes] :NULL,
-                                   0);
-      if( err )
+      // Now update the record if already published
+      if( _netService != NULL )
       {
-        result = NO;
+        err = bonjour_DNSServiceUpdateRecord(_netService,
+                                     NULL,
+                                     0,
+                                     recordData ? [recordData length] :0,
+                                     recordData ? [recordData bytes] :NULL,
+                                     0);
+        if( err )
+        {
+          result = NO;
+        }
       }
     }
 
@@ -888,9 +928,7 @@ static BONJOUR_CALL void BrowserCallback(bonjour_DNSServiceRef sdRef,bonjour_DNS
 }
 
 - (void) invalidate {
-   [_inputSource invalidate];
-   [_inputSource release];
-   _inputSource=nil;
+   detachAndInvalidateInputSource(&_inputSource);
 
    if( _netServiceBrowser ){
     bonjour_DNSServiceRefDeallocate(_netServiceBrowser);

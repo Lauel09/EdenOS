@@ -38,10 +38,30 @@ static FARPROC bonjour_function(const char *name) {
    }
 }
 #else
+#include <dlfcn.h>
+
+static void *gDNSSDHandle = NULL;
+static BOOL gDNSSDChecked = NO;
 
 static void *bonjour_function(const char *name) {
-   NSLog(@"bonjour_%s",name);
-   return NULL;
+   void *sym = dlsym(RTLD_DEFAULT, name);
+   if (sym != NULL)
+      return sym;
+
+   if (!gDNSSDChecked) {
+      gDNSSDChecked = YES;
+      gDNSSDHandle = dlopen("/usr/lib/system/libsystem_dnssd.dylib", RTLD_LAZY | RTLD_GLOBAL);
+      if (gDNSSDHandle == NULL)
+         gDNSSDHandle = dlopen("/usr/lib/libSystem.B.dylib", RTLD_LAZY | RTLD_GLOBAL);
+   }
+
+   if (gDNSSDHandle != NULL)
+      sym = dlsym(gDNSSDHandle, name);
+
+   if (sym == NULL)
+      NSLog(@"bonjour_%s not found", name);
+
+   return sym;
 }
 
 #endif

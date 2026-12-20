@@ -190,7 +190,7 @@ mDNSlocal mStatus MainLoop(mDNS *m) // Loop until we quit.
         timeout.tv_usec = (ticks % mDNSPlatformOneSecond) * 1000000 / mDNSPlatformOneSecond;
 #if defined(__RAVYNOS__)
         {
-            long max_wait = (m->DNSServers == mDNSNULL || !resolv_seen) ? 1 : 5;
+            long max_wait = !resolv_seen ? 1 : 5;
             if (timeout.tv_sec > max_wait)
             {
                 timeout.tv_sec = max_wait;
@@ -209,8 +209,7 @@ mDNSlocal mStatus MainLoop(mDNS *m) // Loop until we quit.
                 if (!resolv_seen ||
                     resolv_st.st_mtime != last_resolv_mtime ||
                     resolv_st.st_size != last_resolv_size ||
-                    resolv_st.st_ino != last_resolv_ino ||
-                    m->DNSServers == mDNSNULL)
+                    resolv_st.st_ino != last_resolv_ino)
                 {
                     resolv_seen = 1;
                     last_resolv_mtime = resolv_st.st_mtime;
@@ -276,7 +275,37 @@ int main(int argc, char **argv)
 
     Reconfigure(&mDNSStorage);
 
-#if !defined(__RAVYNOS__)
+#if defined(__RAVYNOS__)
+    // Ensure all local clients can connect to the UDS socket, then drop root privileges
+    if (mStatus_NoError == err)
+    {
+        uid_t target_uid = 65; // _mdnsresponder default UID on Darwin
+        gid_t target_gid = 65; // _mdnsresponder default GID on Darwin
+        const struct passwd *pw = getpwnam("_mdnsresponder");
+        if (pw == NULL) pw = getpwnam("nobody");
+        if (pw != NULL)
+        {
+            target_uid = pw->pw_uid;
+            target_gid = pw->pw_gid;
+        }
+        (void)chmod(MDNS_UDS_SERVERPATH, 0666);
+        if (setgid(target_gid) < 0)
+        {
+            LogMsg("WARNING: mdnsd continuing as group root because setgid(%u) failed: %s",
+                   (unsigned)target_gid, strerror(errno));
+        }
+        if (setuid(target_uid) < 0)
+        {
+            LogMsg("WARNING: mdnsd continuing as root because setuid(%u) failed: %s",
+                   (unsigned)target_uid, strerror(errno));
+        }
+        else
+        {
+            LogMsg("mDNSResponder dropped privileges to uid=%u gid=%u",
+                   (unsigned)getuid(), (unsigned)getgid());
+        }
+    }
+#else
     // Now that we're finished with anything privileged, switch over to running as "nobody"
     if (mStatus_NoError == err)
     {

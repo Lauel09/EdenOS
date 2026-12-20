@@ -7,22 +7,31 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <ifaddrs.h>
 #include <mach/mach.h>
 #include <mach/notify.h>
 #include <net/if.h>
+#include <net/route.h>
 #include <netinet/in.h>
+#include <pthread.h>
 #include <regex.h>
 #include <servers/bootstrap.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/event.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "configServer.h"
+
+#define CONFIGD_INTERNAL_REFRESH_MSGID 0x45445246 /* 'EDRF' */
+#define CONFIGD_ROUNDUP(a) ((a) > 0 ? (1 + (((a) - 1) | (sizeof(uint32_t) - 1))) : sizeof(uint32_t))
 
 #define kSCStatusOK              0
 #define kSCStatusFailed          1001
@@ -46,8 +55,10 @@ typedef struct sc_session {
 
 static mach_port_t		g_portset = MACH_PORT_NULL;
 static mach_port_t		g_server_port = MACH_PORT_NULL;
+static mach_port_t		g_refresh_port = MACH_PORT_NULL;
 static CFMutableDictionaryRef	g_store = NULL;
 static CFMutableSetRef		g_client_keys = NULL;
+static CFMutableSetRef		g_system_keys = NULL;
 static sc_session_t		*g_sessions = NULL;
 static time_t			g_last_refresh = 0;
 static time_t			g_resolv_mtime = 0;
@@ -57,10 +68,26 @@ static int			g_resolv_seen = 0;
 static volatile sig_atomic_t	g_running = 1;
 
 static void
+send_internal_wakeup(void)
+{
+	mach_msg_header_t	msg;
+
+	if (g_refresh_port == MACH_PORT_NULL) return;
+	memset(&msg, 0, sizeof(msg));
+	msg.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+	msg.msgh_size = sizeof(msg);
+	msg.msgh_remote_port = g_refresh_port;
+	msg.msgh_id = CONFIGD_INTERNAL_REFRESH_MSGID;
+	(void)mach_msg(&msg, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+		       sizeof(msg), 0, MACH_PORT_NULL, 0, MACH_PORT_NULL);
+}
+
+static void
 on_signal(int sig)
 {
 	(void)sig;
 	g_running = 0;
+	send_internal_wakeup();
 }
 
 static void
@@ -256,15 +283,138 @@ session_destroy(mach_port_t port)
 }
 
 static void
-store_set_system_plist(CFStringRef key, CFPropertyListRef val)
+store_set_system_plist(CFStringRef key, CFPropertyListRef val, CFMutableSetRef seen)
 {
-	CFDataRef	data;
+	CFDataRef	data, existing;
 
+	if (seen != NULL) CFSetAddValue(seen, key);
 	if (CFSetContainsValue(g_client_keys, key)) return;
 	data = serialize_plist(val);
 	if (data == NULL) return;
+	existing = (CFDataRef)CFDictionaryGetValue(g_store, key);
+	if (existing != NULL && CFEqual(existing, data)) {
+		CFSetAddValue(g_system_keys, key);
+		CFRelease(data);
+		return;
+	}
 	CFDictionarySetValue(g_store, key, data);
+	CFSetAddValue(g_system_keys, key);
 	CFRelease(data);
+	notify_key_changed(key);
+}
+
+static void
+store_prune_stale_system_keys(CFSetRef seen)
+{
+	CFIndex		n = CFSetGetCount(g_system_keys);
+	const void	**vals;
+	CFIndex		i;
+
+	if (n <= 0) return;
+	vals = malloc((size_t)n * sizeof(void *));
+	if (vals == NULL) return;
+	CFSetGetValues(g_system_keys, vals);
+	for (i = 0; i < n; i++) {
+		CFStringRef	k = (CFStringRef)vals[i];
+
+		if (seen != NULL && CFSetContainsValue(seen, k)) continue;
+		if (CFSetContainsValue(g_client_keys, k)) continue;
+		CFRetain(k);
+		CFSetRemoveValue(g_system_keys, k);
+		if (CFDictionaryContainsKey(g_store, k)) {
+			CFDictionaryRemoveValue(g_store, k);
+			notify_key_changed(k);
+		}
+		CFRelease(k);
+	}
+	free(vals);
+}
+
+static int
+query_default_route(int family, char *ifname, size_t ifname_sz, char *router, size_t router_sz)
+{
+	int	mib[6] = { CTL_NET, PF_ROUTE, 0, family, NET_RT_DUMP, 0 };
+	size_t	needed = 0;
+	char	*buf, *p;
+	int	found = 0;
+
+	if (ifname != NULL && ifname_sz > 0) ifname[0] = '\0';
+	if (router != NULL && router_sz > 0) router[0] = '\0';
+	if (sysctl(mib, 6, NULL, &needed, NULL, 0) < 0 || needed == 0) return 0;
+	buf = malloc(needed);
+	if (buf == NULL) return 0;
+	if (sysctl(mib, 6, buf, &needed, NULL, 0) < 0) {
+		free(buf);
+		return 0;
+	}
+	for (p = buf; (p + sizeof(struct rt_msghdr)) <= (buf + needed); ) {
+		struct rt_msghdr	*rtm = (struct rt_msghdr *)(void *)p;
+		struct sockaddr		*dst = NULL, *gw = NULL, *sa;
+		int			i;
+
+		if (rtm->rtm_msglen == 0) break;
+		if ((rtm->rtm_flags & RTF_UP) != 0 &&
+		    rtm->rtm_type != RTM_DELETE &&
+		    (rtm->rtm_flags & RTF_HOST) == 0) {
+			sa = (struct sockaddr *)(void *)(rtm + 1);
+			for (i = 0; i < RTAX_MAX; i++) {
+				if ((rtm->rtm_addrs & (1 << i)) == 0) continue;
+				if (i == RTAX_DST) dst = sa;
+				if (i == RTAX_GATEWAY) gw = sa;
+				sa = (struct sockaddr *)(void *)((char *)sa + CONFIGD_ROUNDUP(sa->sa_len));
+			}
+			if (dst != NULL && dst->sa_family == family) {
+				int	is_def = 0;
+
+				if (family == AF_INET) {
+					is_def = (((struct sockaddr_in *)(void *)dst)->sin_addr.s_addr == 0);
+				} else if (family == AF_INET6) {
+					is_def = IN6_IS_ADDR_UNSPECIFIED(&((struct sockaddr_in6 *)(void *)dst)->sin6_addr);
+				}
+				if (is_def && ((rtm->rtm_flags & RTF_GATEWAY) || rtm->rtm_index != 0)) {
+					found = 1;
+					if (ifname != NULL && ifname_sz >= IFNAMSIZ && rtm->rtm_index != 0) {
+						(void)if_indextoname(rtm->rtm_index, ifname);
+					}
+					if (router != NULL && router_sz > 0 && gw != NULL && gw->sa_family == family) {
+						if (family == AF_INET) {
+							(void)inet_ntop(AF_INET,
+									&((struct sockaddr_in *)(void *)gw)->sin_addr,
+									router, (socklen_t)router_sz);
+						} else if (family == AF_INET6) {
+							(void)inet_ntop(AF_INET6,
+									&((struct sockaddr_in6 *)(void *)gw)->sin6_addr,
+									router, (socklen_t)router_sz);
+						}
+					}
+					break;
+				}
+			}
+		}
+		p += rtm->rtm_msglen;
+	}
+	free(buf);
+	return found;
+}
+
+static int
+ipv6_prefix_len(const struct sockaddr *netmask)
+{
+	const struct sockaddr_in6	*m6;
+	int				bits = 0, i;
+
+	if (netmask == NULL || netmask->sa_family != AF_INET6) return 64;
+	m6 = (const struct sockaddr_in6 *)(const void *)netmask;
+	for (i = 0; i < 16; i++) {
+		uint8_t	b = m6->sin6_addr.s6_addr[i];
+
+		while (b & 0x80) {
+			bits++;
+			b <<= 1;
+		}
+		if (b != 0) break;
+	}
+	return bits;
 }
 
 static void
@@ -273,10 +423,13 @@ refresh_system_keys(int force)
 	struct stat		st;
 	time_t			now = time(NULL);
 	int			resolv_changed = 0;
+	CFMutableSetRef		seen;
 	CFMutableArrayRef	servers, domains;
-	CFMutableDictionaryRef	dns_dict, global_v4, host_dict, sys_dict;
+	CFMutableDictionaryRef	dns_dict, global_v4, global_v6, proxies_dict, host_dict, sys_dict;
 	struct ifaddrs		*ifs = NULL, *ifa;
-	char			primary_if[IFNAMSIZ];
+	char			primary_if4[IFNAMSIZ], router4[INET_ADDRSTRLEN];
+	char			primary_if6[IFNAMSIZ], router6[INET6_ADDRSTRLEN];
+	char			route_if4[IFNAMSIZ], route_if6[IFNAMSIZ];
 	char			hostname[256];
 	FILE			*fp;
 
@@ -291,11 +444,14 @@ refresh_system_keys(int force)
 		}
 	}
 	if (!force && !resolv_changed && (now - g_last_refresh) < 1 &&
-	    CFDictionaryContainsKey(g_store, CFSTR("State:/Network/Global/IPv4"))) {
+	    CFDictionaryContainsKey(g_store, CFSTR("State:/Network/Global/Proxies"))) {
 		return;
 	}
 	g_last_refresh = now;
 
+	seen = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
+
+	/* 1. DNS from /etc/resolv.conf */
 	servers = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
 	domains = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
 	fp = fopen(RESOLV_PATH, "r");
@@ -334,68 +490,229 @@ refresh_system_keys(int force)
 		CFDictionarySetValue(dns_dict, CFSTR("SearchDomains"), domains);
 	}
 	if (CFDictionaryGetCount(dns_dict) > 0) {
-		store_set_system_plist(CFSTR("State:/Network/Global/DNS"), dns_dict);
-		store_set_system_plist(CFSTR("State:/Network/Service/eden-primary/DNS"), dns_dict);
+		store_set_system_plist(CFSTR("State:/Network/Global/DNS"), dns_dict, seen);
+		store_set_system_plist(CFSTR("State:/Network/Service/eden-primary/DNS"), dns_dict, seen);
 	}
 	CFRelease(servers);
 	CFRelease(domains);
 	CFRelease(dns_dict);
 
-	primary_if[0] = '\0';
+	/* 2. Interfaces: IPv4, IPv6, and Link state */
+	primary_if4[0] = '\0';
+	primary_if6[0] = '\0';
+	(void)query_default_route(AF_INET, route_if4, sizeof(route_if4), router4, sizeof(router4));
+	(void)query_default_route(AF_INET6, route_if6, sizeof(route_if6), router6, sizeof(router6));
+
 	if (getifaddrs(&ifs) == 0) {
+		CFMutableDictionaryRef	v4_by_if = CFDictionaryCreateMutable(NULL, 0,
+						&kCFTypeDictionaryKeyCallBacks,
+						&kCFTypeDictionaryValueCallBacks);
+		CFMutableDictionaryRef	v6_by_if = CFDictionaryCreateMutable(NULL, 0,
+						&kCFTypeDictionaryKeyCallBacks,
+						&kCFTypeDictionaryValueCallBacks);
+
 		for (ifa = ifs; ifa != NULL; ifa = ifa->ifa_next) {
-			char			addr_s[INET_ADDRSTRLEN];
-			char			mask_s[INET_ADDRSTRLEN];
-			char			key_s[128];
-			CFMutableDictionaryRef	ifd;
-			CFMutableArrayRef	addrs, masks;
-			CFStringRef		ks, as, ms;
+			CFStringRef	ifk;
 
-			if (ifa->ifa_addr == NULL || ifa->ifa_addr->sa_family != AF_INET) continue;
-			if ((ifa->ifa_flags & IFF_LOOPBACK) != 0) continue;
-			if (inet_ntop(AF_INET, &((struct sockaddr_in *)ifa->ifa_addr)->sin_addr,
-				      addr_s, sizeof(addr_s)) == NULL) continue;
-			if (primary_if[0] == '\0' || strncmp(ifa->ifa_name, "en", 2) == 0) {
-				if (primary_if[0] == '\0' || strncmp(primary_if, "en", 2) != 0) {
-					strlcpy(primary_if, ifa->ifa_name, sizeof(primary_if));
+			if (ifa->ifa_name == NULL || (ifa->ifa_flags & IFF_LOOPBACK) != 0) continue;
+
+			/* Publish link state for every non-loopback interface */
+			{
+				char			lkey[128];
+				CFStringRef		lks;
+				CFMutableDictionaryRef	ld = CFDictionaryCreateMutable(NULL, 0,
+								&kCFTypeDictionaryKeyCallBacks,
+								&kCFTypeDictionaryValueCallBacks);
+				int			active = ((ifa->ifa_flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING));
+
+				CFDictionarySetValue(ld, CFSTR("Active"), active ? kCFBooleanTrue : kCFBooleanFalse);
+				snprintf(lkey, sizeof(lkey), "State:/Network/Interface/%s/Link", ifa->ifa_name);
+				lks = CFStringCreateWithCString(NULL, lkey, kCFStringEncodingUTF8);
+				if (lks != NULL) {
+					store_set_system_plist(lks, ld, seen);
+					CFRelease(lks);
 				}
+				CFRelease(ld);
 			}
-			ifd = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+
+			if (ifa->ifa_addr == NULL || (ifa->ifa_flags & IFF_UP) == 0) continue;
+			ifk = CFStringCreateWithCString(NULL, ifa->ifa_name, kCFStringEncodingUTF8);
+			if (ifk == NULL) continue;
+
+			if (ifa->ifa_addr->sa_family == AF_INET) {
+				char			addr_s[INET_ADDRSTRLEN], mask_s[INET_ADDRSTRLEN];
+				CFMutableDictionaryRef	ifd;
+				CFMutableArrayRef	addrs, masks;
+				CFStringRef		as, ms;
+
+				if (inet_ntop(AF_INET, &((struct sockaddr_in *)(void *)ifa->ifa_addr)->sin_addr,
+					      addr_s, sizeof(addr_s)) != NULL) {
+					if (route_if4[0] != '\0' && strcmp(ifa->ifa_name, route_if4) == 0) {
+						strlcpy(primary_if4, ifa->ifa_name, sizeof(primary_if4));
+					} else if (primary_if4[0] == '\0' ||
+						   (strncmp(ifa->ifa_name, "en", 2) == 0 && strncmp(primary_if4, "en", 2) != 0)) {
+						strlcpy(primary_if4, ifa->ifa_name, sizeof(primary_if4));
+					}
+					ifd = (CFMutableDictionaryRef)CFDictionaryGetValue(v4_by_if, ifk);
+					if (ifd == NULL) {
+						ifd = CFDictionaryCreateMutable(NULL, 0,
+							&kCFTypeDictionaryKeyCallBacks,
 							&kCFTypeDictionaryValueCallBacks);
-			addrs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-			as = CFStringCreateWithCString(NULL, addr_s, kCFStringEncodingUTF8);
-			if (as != NULL) {
-				CFArrayAppendValue(addrs, as);
-				CFRelease(as);
-			}
-			CFDictionarySetValue(ifd, CFSTR("Addresses"), addrs);
-			CFRelease(addrs);
-
-			if (ifa->ifa_netmask != NULL &&
-			    inet_ntop(AF_INET, &((struct sockaddr_in *)ifa->ifa_netmask)->sin_addr,
-				      mask_s, sizeof(mask_s)) != NULL) {
-				masks = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-				ms = CFStringCreateWithCString(NULL, mask_s, kCFStringEncodingUTF8);
-				if (ms != NULL) {
-					CFArrayAppendValue(masks, ms);
-					CFRelease(ms);
+						addrs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+						masks = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+						CFDictionarySetValue(ifd, CFSTR("Addresses"), addrs);
+						CFDictionarySetValue(ifd, CFSTR("SubnetMasks"), masks);
+						CFRelease(addrs);
+						CFRelease(masks);
+						CFDictionarySetValue(v4_by_if, ifk, ifd);
+						CFRelease(ifd);
+						ifd = (CFMutableDictionaryRef)CFDictionaryGetValue(v4_by_if, ifk);
+					}
+					addrs = (CFMutableArrayRef)CFDictionaryGetValue(ifd, CFSTR("Addresses"));
+					masks = (CFMutableArrayRef)CFDictionaryGetValue(ifd, CFSTR("SubnetMasks"));
+					as = CFStringCreateWithCString(NULL, addr_s, kCFStringEncodingUTF8);
+					if (as != NULL) {
+						CFArrayAppendValue(addrs, as);
+						CFRelease(as);
+					}
+					if (ifa->ifa_netmask != NULL &&
+					    inet_ntop(AF_INET, &((struct sockaddr_in *)(void *)ifa->ifa_netmask)->sin_addr,
+						      mask_s, sizeof(mask_s)) != NULL) {
+						ms = CFStringCreateWithCString(NULL, mask_s, kCFStringEncodingUTF8);
+						if (ms != NULL) {
+							CFArrayAppendValue(masks, ms);
+							CFRelease(ms);
+						}
+					}
+					if (router4[0] != '\0' && (route_if4[0] == '\0' || strcmp(ifa->ifa_name, route_if4) == 0)) {
+						CFStringRef	rs = CFStringCreateWithCString(NULL, router4, kCFStringEncodingUTF8);
+						if (rs != NULL) {
+							CFDictionarySetValue(ifd, CFSTR("Router"), rs);
+							CFRelease(rs);
+						}
+					}
 				}
-				CFDictionarySetValue(ifd, CFSTR("SubnetMasks"), masks);
-				CFRelease(masks);
+			} else if (ifa->ifa_addr->sa_family == AF_INET6) {
+				struct in6_addr		a6 = ((struct sockaddr_in6 *)(void *)ifa->ifa_addr)->sin6_addr;
+				char			addr_s[INET6_ADDRSTRLEN];
+				CFMutableDictionaryRef	ifd;
+				CFMutableArrayRef	addrs, prefixes;
+				CFStringRef		as;
+				int			plen;
+				CFNumberRef		pnum;
+
+				if (IN6_IS_ADDR_LINKLOCAL(&a6)) {
+					a6.s6_addr[2] = 0;
+					a6.s6_addr[3] = 0;
+				}
+				if (inet_ntop(AF_INET6, &a6, addr_s, sizeof(addr_s)) != NULL) {
+					if (route_if6[0] != '\0' && strcmp(ifa->ifa_name, route_if6) == 0) {
+						strlcpy(primary_if6, ifa->ifa_name, sizeof(primary_if6));
+					} else if (primary_if6[0] == '\0' ||
+						   (!IN6_IS_ADDR_LINKLOCAL(&a6) && strncmp(ifa->ifa_name, "en", 2) == 0)) {
+						strlcpy(primary_if6, ifa->ifa_name, sizeof(primary_if6));
+					}
+					ifd = (CFMutableDictionaryRef)CFDictionaryGetValue(v6_by_if, ifk);
+					if (ifd == NULL) {
+						ifd = CFDictionaryCreateMutable(NULL, 0,
+							&kCFTypeDictionaryKeyCallBacks,
+							&kCFTypeDictionaryValueCallBacks);
+						addrs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+						prefixes = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+						CFDictionarySetValue(ifd, CFSTR("Addresses"), addrs);
+						CFDictionarySetValue(ifd, CFSTR("PrefixLength"), prefixes);
+						CFRelease(addrs);
+						CFRelease(prefixes);
+						CFDictionarySetValue(v6_by_if, ifk, ifd);
+						CFRelease(ifd);
+						ifd = (CFMutableDictionaryRef)CFDictionaryGetValue(v6_by_if, ifk);
+					}
+					addrs = (CFMutableArrayRef)CFDictionaryGetValue(ifd, CFSTR("Addresses"));
+					prefixes = (CFMutableArrayRef)CFDictionaryGetValue(ifd, CFSTR("PrefixLength"));
+					as = CFStringCreateWithCString(NULL, addr_s, kCFStringEncodingUTF8);
+					if (as != NULL) {
+						CFArrayAppendValue(addrs, as);
+						CFRelease(as);
+					}
+					plen = ipv6_prefix_len(ifa->ifa_netmask);
+					pnum = CFNumberCreate(NULL, kCFNumberIntType, &plen);
+					if (pnum != NULL) {
+						CFArrayAppendValue(prefixes, pnum);
+						CFRelease(pnum);
+					}
+					if (router6[0] != '\0' && (route_if6[0] == '\0' || strcmp(ifa->ifa_name, route_if6) == 0)) {
+						CFStringRef	rs = CFStringCreateWithCString(NULL, router6, kCFStringEncodingUTF8);
+						if (rs != NULL) {
+							CFDictionarySetValue(ifd, CFSTR("Router"), rs);
+							CFRelease(rs);
+						}
+					}
+				}
 			}
-			snprintf(key_s, sizeof(key_s), "State:/Network/Interface/%s/IPv4", ifa->ifa_name);
-			ks = CFStringCreateWithCString(NULL, key_s, kCFStringEncodingUTF8);
-			if (ks != NULL) {
-				store_set_system_plist(ks, ifd);
-				CFRelease(ks);
-			}
-			CFRelease(ifd);
+			CFRelease(ifk);
 		}
 		freeifaddrs(ifs);
+
+		/* Commit per-interface IPv4 dicts */
+		{
+			CFIndex	n = CFDictionaryGetCount(v4_by_if);
+			if (n > 0) {
+				const void	**ks = malloc((size_t)n * sizeof(void *));
+				const void	**vs = malloc((size_t)n * sizeof(void *));
+				if (ks != NULL && vs != NULL) {
+					CFIndex	i;
+					CFDictionaryGetKeysAndValues(v4_by_if, ks, vs);
+					for (i = 0; i < n; i++) {
+						char		ifname[IFNAMSIZ], key_s[128];
+						CFStringRef	ks_full;
+
+						if (!cfstring_to_cstr((CFStringRef)ks[i], ifname, sizeof(ifname))) continue;
+						snprintf(key_s, sizeof(key_s), "State:/Network/Interface/%s/IPv4", ifname);
+						ks_full = CFStringCreateWithCString(NULL, key_s, kCFStringEncodingUTF8);
+						if (ks_full != NULL) {
+							store_set_system_plist(ks_full, (CFPropertyListRef)vs[i], seen);
+							CFRelease(ks_full);
+						}
+					}
+				}
+				free(ks);
+				free(vs);
+			}
+		}
+
+		/* Commit per-interface IPv6 dicts */
+		{
+			CFIndex	n = CFDictionaryGetCount(v6_by_if);
+			if (n > 0) {
+				const void	**ks = malloc((size_t)n * sizeof(void *));
+				const void	**vs = malloc((size_t)n * sizeof(void *));
+				if (ks != NULL && vs != NULL) {
+					CFIndex	i;
+					CFDictionaryGetKeysAndValues(v6_by_if, ks, vs);
+					for (i = 0; i < n; i++) {
+						char		ifname[IFNAMSIZ], key_s[128];
+						CFStringRef	ks_full;
+
+						if (!cfstring_to_cstr((CFStringRef)ks[i], ifname, sizeof(ifname))) continue;
+						snprintf(key_s, sizeof(key_s), "State:/Network/Interface/%s/IPv6", ifname);
+						ks_full = CFStringCreateWithCString(NULL, key_s, kCFStringEncodingUTF8);
+						if (ks_full != NULL) {
+							store_set_system_plist(ks_full, (CFPropertyListRef)vs[i], seen);
+							CFRelease(ks_full);
+						}
+					}
+				}
+				free(ks);
+				free(vs);
+			}
+		}
+
+		CFRelease(v4_by_if);
+		CFRelease(v6_by_if);
 	}
 
-	if (primary_if[0] != '\0') {
-		CFStringRef	pif = CFStringCreateWithCString(NULL, primary_if, kCFStringEncodingUTF8);
+	if (primary_if4[0] != '\0') {
+		CFStringRef	pif = CFStringCreateWithCString(NULL, primary_if4, kCFStringEncodingUTF8);
 
 		global_v4 = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
 						      &kCFTypeDictionaryValueCallBacks);
@@ -404,10 +721,60 @@ refresh_system_keys(int force)
 			CFRelease(pif);
 		}
 		CFDictionarySetValue(global_v4, CFSTR("PrimaryService"), CFSTR("eden-primary"));
-		store_set_system_plist(CFSTR("State:/Network/Global/IPv4"), global_v4);
+		if (router4[0] != '\0') {
+			CFStringRef	rs = CFStringCreateWithCString(NULL, router4, kCFStringEncodingUTF8);
+			if (rs != NULL) {
+				CFDictionarySetValue(global_v4, CFSTR("Router"), rs);
+				CFRelease(rs);
+			}
+		}
+		store_set_system_plist(CFSTR("State:/Network/Global/IPv4"), global_v4, seen);
 		CFRelease(global_v4);
 	}
 
+	if (primary_if6[0] != '\0') {
+		CFStringRef	pif = CFStringCreateWithCString(NULL, primary_if6, kCFStringEncodingUTF8);
+
+		global_v6 = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+						      &kCFTypeDictionaryValueCallBacks);
+		if (pif != NULL) {
+			CFDictionarySetValue(global_v6, CFSTR("PrimaryInterface"), pif);
+			CFRelease(pif);
+		}
+		CFDictionarySetValue(global_v6, CFSTR("PrimaryService"), CFSTR("eden-primary"));
+		if (router6[0] != '\0') {
+			CFStringRef	rs = CFStringCreateWithCString(NULL, router6, kCFStringEncodingUTF8);
+			if (rs != NULL) {
+				CFDictionarySetValue(global_v6, CFSTR("Router"), rs);
+				CFRelease(rs);
+			}
+		}
+		store_set_system_plist(CFSTR("State:/Network/Global/IPv6"), global_v6, seen);
+		CFRelease(global_v6);
+	}
+
+	/* 3. Proxies */
+	proxies_dict = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+						 &kCFTypeDictionaryValueCallBacks);
+	{
+		int		zero = 0, one = 1;
+		CFNumberRef	n0 = CFNumberCreate(NULL, kCFNumberIntType, &zero);
+		CFNumberRef	n1 = CFNumberCreate(NULL, kCFNumberIntType, &one);
+
+		if (n0 != NULL) {
+			CFDictionarySetValue(proxies_dict, CFSTR("HTTPEnable"), n0);
+			CFDictionarySetValue(proxies_dict, CFSTR("HTTPSEnable"), n0);
+			CFRelease(n0);
+		}
+		if (n1 != NULL) {
+			CFDictionarySetValue(proxies_dict, CFSTR("FTPPassive"), n1);
+			CFRelease(n1);
+		}
+	}
+	store_set_system_plist(CFSTR("State:/Network/Global/Proxies"), proxies_dict, seen);
+	CFRelease(proxies_dict);
+
+	/* 4. Hostnames */
 	memset(hostname, 0, sizeof(hostname));
 	if (gethostname(hostname, sizeof(hostname) - 1) != 0 || hostname[0] == '\0') {
 		strlcpy(hostname, "EdenOS", sizeof(hostname));
@@ -426,10 +793,111 @@ refresh_system_keys(int force)
 			CFRelease(hn);
 		}
 	}
-	store_set_system_plist(CFSTR("Setup:/Network/HostNames"), host_dict);
-	store_set_system_plist(CFSTR("Setup:/System"), sys_dict);
+	store_set_system_plist(CFSTR("Setup:/Network/HostNames"), host_dict, seen);
+	store_set_system_plist(CFSTR("Setup:/System"), sys_dict, seen);
 	CFRelease(host_dict);
 	CFRelease(sys_dict);
+
+	store_prune_stale_system_keys(seen);
+	CFRelease(seen);
+}
+
+static void *
+event_monitor_thread(void *arg)
+{
+	int	kq, rt_fd, etc_fd = -1, resolv_fd = -1;
+
+	(void)arg;
+	kq = kqueue();
+	if (kq < 0) return NULL;
+
+	rt_fd = socket(PF_ROUTE, SOCK_RAW, 0);
+	if (rt_fd >= 0) {
+		int		fl = fcntl(rt_fd, F_GETFL, 0);
+		struct kevent	ev;
+
+		if (fl >= 0) (void)fcntl(rt_fd, F_SETFL, fl | O_NONBLOCK);
+		EV_SET(&ev, (uintptr_t)rt_fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
+		(void)kevent(kq, &ev, 1, NULL, 0, NULL);
+	}
+
+	etc_fd = open("/etc", O_RDONLY | O_EVTONLY);
+	if (etc_fd < 0) etc_fd = open("/etc", O_RDONLY);
+	if (etc_fd >= 0) {
+		struct kevent	ev;
+
+		EV_SET(&ev, (uintptr_t)etc_fd, EVFILT_VNODE, EV_ADD | EV_ENABLE | EV_CLEAR,
+		       NOTE_WRITE | NOTE_RENAME, 0, NULL);
+		(void)kevent(kq, &ev, 1, NULL, 0, NULL);
+	}
+
+	resolv_fd = open(RESOLV_PATH, O_RDONLY | O_EVTONLY);
+	if (resolv_fd < 0) resolv_fd = open(RESOLV_PATH, O_RDONLY);
+	if (resolv_fd >= 0) {
+		struct kevent	ev;
+
+		EV_SET(&ev, (uintptr_t)resolv_fd, EVFILT_VNODE, EV_ADD | EV_ENABLE | EV_CLEAR,
+		       NOTE_WRITE | NOTE_DELETE | NOTE_RENAME | NOTE_ATTRIB | NOTE_EXTEND, 0, NULL);
+		(void)kevent(kq, &ev, 1, NULL, 0, NULL);
+	}
+
+	while (g_running) {
+		struct kevent	evs[8];
+		int		n = kevent(kq, NULL, 0, evs, 8, NULL);
+		int		i, need_refresh = 0;
+
+		if (n <= 0) {
+			if (n < 0 && errno == EINTR) continue;
+			break;
+		}
+		for (i = 0; i < n; i++) {
+			if (rt_fd >= 0 && (int)evs[i].ident == rt_fd) {
+				char	rbuf[2048];
+				while (read(rt_fd, rbuf, sizeof(rbuf)) > 0) {
+					/* drain all routing socket events */
+				}
+				need_refresh = 1;
+			} else if (resolv_fd >= 0 && (int)evs[i].ident == resolv_fd) {
+				if (evs[i].fflags & (NOTE_DELETE | NOTE_RENAME)) {
+					close(resolv_fd);
+					resolv_fd = open(RESOLV_PATH, O_RDONLY | O_EVTONLY);
+					if (resolv_fd < 0) resolv_fd = open(RESOLV_PATH, O_RDONLY);
+					if (resolv_fd >= 0) {
+						struct kevent	ev;
+						EV_SET(&ev, (uintptr_t)resolv_fd, EVFILT_VNODE,
+						       EV_ADD | EV_ENABLE | EV_CLEAR,
+						       NOTE_WRITE | NOTE_DELETE | NOTE_RENAME | NOTE_ATTRIB | NOTE_EXTEND,
+						       0, NULL);
+						(void)kevent(kq, &ev, 1, NULL, 0, NULL);
+					}
+				}
+				need_refresh = 1;
+			} else if (etc_fd >= 0 && (int)evs[i].ident == etc_fd) {
+				if (resolv_fd < 0) {
+					resolv_fd = open(RESOLV_PATH, O_RDONLY | O_EVTONLY);
+					if (resolv_fd < 0) resolv_fd = open(RESOLV_PATH, O_RDONLY);
+					if (resolv_fd >= 0) {
+						struct kevent	ev;
+						EV_SET(&ev, (uintptr_t)resolv_fd, EVFILT_VNODE,
+						       EV_ADD | EV_ENABLE | EV_CLEAR,
+						       NOTE_WRITE | NOTE_DELETE | NOTE_RENAME | NOTE_ATTRIB | NOTE_EXTEND,
+						       0, NULL);
+						(void)kevent(kq, &ev, 1, NULL, 0, NULL);
+					}
+				}
+				need_refresh = 1;
+			}
+		}
+		if (need_refresh) {
+			send_internal_wakeup();
+		}
+	}
+
+	if (resolv_fd >= 0) close(resolv_fd);
+	if (etc_fd >= 0) close(etc_fd);
+	if (rt_fd >= 0) close(rt_fd);
+	close(kq);
+	return NULL;
 }
 
 static int
@@ -1001,6 +1469,17 @@ _notifyviaport(mach_port_t server, mach_port_t port, mach_msg_id_t msgid, int *s
 	}
 	s->notify_port = port;
 	s->notify_msgid = msgid;
+	if (s->notify_port != MACH_PORT_NULL && CFSetGetCount(s->changed_keys) > 0) {
+		mach_msg_header_t	msg;
+
+		memset(&msg, 0, sizeof(msg));
+		msg.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+		msg.msgh_size = sizeof(msg);
+		msg.msgh_remote_port = s->notify_port;
+		msg.msgh_id = s->notify_msgid;
+		(void)mach_msg(&msg, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+			       sizeof(msg), 0, MACH_PORT_NULL, 0, MACH_PORT_NULL);
+	}
 	*status = kSCStatusOK;
 	return KERN_SUCCESS;
 }
@@ -1093,6 +1572,11 @@ _snapshot(mach_port_t server, int *status, audit_token_t audit_token)
 static boolean_t
 dispatch_msg(mach_msg_header_t *in, mach_msg_header_t *out)
 {
+	if (in->msgh_id == CONFIGD_INTERNAL_REFRESH_MSGID) {
+		if (g_running) refresh_system_keys(1);
+		((mig_reply_error_t *)out)->RetCode = MIG_NO_REPLY;
+		return TRUE;
+	}
 	if (in->msgh_id == MACH_NOTIFY_NO_SENDERS) {
 		session_destroy(in->msgh_local_port);
 		((mig_reply_error_t *)out)->RetCode = MIG_NO_REPLY;
@@ -1106,6 +1590,7 @@ main(int argc, char **argv)
 {
 	const char	*svc = getenv("CONFIGD_SERVICE_NAME");
 	kern_return_t	kr;
+	pthread_t	mon_tid;
 	size_t		req_sz = sizeof(union __RequestUnion___config_subsystem) + 256;
 	size_t		rep_sz = sizeof(union __ReplyUnion___config_subsystem) + 256;
 	mach_msg_header_t	*req, *rep;
@@ -1121,6 +1606,7 @@ main(int argc, char **argv)
 	g_store = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
 					    &kCFTypeDictionaryValueCallBacks);
 	g_client_keys = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
+	g_system_keys = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
 	refresh_system_keys(1);
 
 	kr = bootstrap_check_in(bootstrap_port, svc, &g_server_port);
@@ -1141,21 +1627,28 @@ main(int argc, char **argv)
 		return 1;
 	}
 
+	kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &g_refresh_port);
+	if (kr == KERN_SUCCESS) {
+		(void)mach_port_insert_right(mach_task_self(), g_refresh_port, g_refresh_port,
+					     MACH_MSG_TYPE_MAKE_SEND);
+		(void)mach_port_move_member(mach_task_self(), g_refresh_port, g_portset);
+	}
+
+	if (pthread_create(&mon_tid, NULL, event_monitor_thread, NULL) == 0) {
+		pthread_detach(mon_tid);
+	}
+
 	req = calloc(1, req_sz);
 	rep = calloc(1, rep_sz);
 	if (req == NULL || rep == NULL) return 1;
 
-	fprintf(stderr, "configd: serving %s\n", svc);
+	fprintf(stderr, "configd: serving %s (event-driven PF_ROUTE)\n", svc);
 	while (g_running) {
 		mach_msg_option_t	opts = MACH_RCV_MSG | MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
-					       MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT) |
-					       MACH_RCV_TIMEOUT;
+					       MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT);
 
-		kr = mach_msg(req, opts, 0, (mach_msg_size_t)req_sz, g_portset, 2000, MACH_PORT_NULL);
-		if (kr == MACH_RCV_TIMED_OUT) {
-			refresh_system_keys(0);
-			continue;
-		}
+		kr = mach_msg(req, opts, 0, (mach_msg_size_t)req_sz, g_portset,
+			      MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
 		if (kr != KERN_SUCCESS) {
 			if (!g_running) break;
 			continue;

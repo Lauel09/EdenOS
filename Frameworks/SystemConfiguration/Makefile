@@ -6,7 +6,7 @@ SUBDIR =
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
-SRCS = EdenSC.c
+SRCS = EdenSC.c SCSchemaDefinitions.c configUser.c
 
 HEADERS = \
 	CaptiveNetwork.h \
@@ -28,11 +28,13 @@ HEADERS = \
 RESOURCES_FILES = Info.plist
 MODULEMAP = Modules/SystemConfiguration.modulemap
 
-CFLAGS += -I${.CURDIR:H} -I${.CURDIR} -fblocks -Wno-nullability-completeness
+CFLAGS += -I${.CURDIR:H} -I${.CURDIR} -I${.OBJDIR} -fblocks -Wno-nullability-completeness
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 TARGET_TRIPLE = aarch64-apple-darwin
+MIG_ARCH = arm64
 .else
 TARGET_TRIPLE = x86_64-apple-darwin
+MIG_ARCH = x86_64
 .endif
 CFLAGS += --target=${TARGET_TRIPLE}
 LDFLAGS += --target=${TARGET_TRIPLE} \
@@ -41,27 +43,21 @@ LDFLAGS += --target=${TARGET_TRIPLE} \
 	-Wl,-compatibility_version,1.0.0 \
 	-Wl,-current_version,1385.0.7
 
+configUser.c: ${.CURDIR}/config.defs ${.CURDIR}/config_types.h
+	grep -v "UseSpecialReplyPort" ${.CURDIR}/config.defs > ${.OBJDIR}/config.defs.mig
+	mig -arch ${MIG_ARCH} -I${.CURDIR} \
+		-header ${.OBJDIR}/config.h \
+		-user ${.OBJDIR}/configUser.c \
+		-server /dev/null \
+		${.OBJDIR}/config.defs.mig
+
+config.h: configUser.c
+
+EdenSC.o: config.h
+
 fmwk-install-hook:
 	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks
 	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks
-
-#
-# Regeneration of the SCSchemaDefinitions.[ch] files (not part of the
-# framework build; run "bmake schema" by hand).
-#
-schema: SCSchemaDefinitions.h SCSchemaDefinitionsPrivate.h SCSchemaDefinitions.c
-
-/tmp/genSCPreferences: genSCPreferences.c Makefile
-	xcrun --sdk macosx.internal cc -g -o /tmp/genSCPreferences genSCPreferences.c
-
-SCSchemaDefinitions.h: /tmp/genSCPreferences
-	/tmp/genSCPreferences header	> SCSchemaDefinitions.h
-
-SCSchemaDefinitionsPrivate.h: /tmp/genSCPreferences
-	/tmp/genSCPreferences private	> SCSchemaDefinitionsPrivate.h
-
-SCSchemaDefinitions.c: /tmp/genSCPreferences
-	/tmp/genSCPreferences cfile	> SCSchemaDefinitions.c
 
 .include <rvn.framework.mk>
