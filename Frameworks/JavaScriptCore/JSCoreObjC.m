@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import "JavaScriptCore.h"
-#import "JSCInternal.h"
 
 #import <CoreFoundation/CoreFoundation.h>
 #import <objc/message.h>
@@ -75,7 +74,7 @@ static JSContext *jsc_lookup_context(JSGlobalContextRef ref) {
 
 @interface JSVirtualMachine () {
     JSContextGroupRef _group;
-    NSMutableDictionary<NSValue *, NSMutableArray *> *_managedRefs;
+    NSMutableDictionary *_managedRefs;
     pthread_mutex_t _lock;
 }
 @property (readonly) JSContextGroupRef group;
@@ -503,6 +502,120 @@ static JSCArgSlot jsc_invoke_fn(void *fn, void *target, SEL sel, bool hasSel,
 }
 
 /* =========================================================================
+ * Upstream JSC C API Callable Object & Accessor Helpers
+ * ========================================================================= */
+
+typedef struct {
+    JSObjectCallAsFunctionCallback callback;
+    void *userData;
+    void (*finalizer)(void *);
+} JSCCallbackFnBox;
+
+static JSClassRef g_jsCallbackFnClass = NULL;
+static pthread_once_t g_jsCallbackFnOnce = PTHREAD_ONCE_INIT;
+
+static JSValueRef jsc_callback_fn_call(JSContextRef ctx, JSObjectRef function, JSObjectRef thisObject,
+                                       size_t argumentCount, const JSValueRef arguments[], JSValueRef *exception) {
+    JSCCallbackFnBox *box = (JSCCallbackFnBox *)JSObjectGetPrivate(function);
+    if (!box || !box->callback) return JSValueMakeUndefined(ctx);
+    return box->callback(ctx, function, thisObject, argumentCount, arguments, exception);
+}
+
+static void jsc_callback_fn_finalize(JSObjectRef object) {
+    JSCCallbackFnBox *box = (JSCCallbackFnBox *)JSObjectGetPrivate(object);
+    if (!box) return;
+    if (box->finalizer) box->finalizer(box->userData);
+    free(box);
+}
+
+static void jsc_init_callback_fn_class(void) {
+    JSClassDefinition def = kJSClassDefinitionEmpty;
+    def.className = "Function";
+    def.callAsFunction = jsc_callback_fn_call;
+    def.finalize = jsc_callback_fn_finalize;
+    g_jsCallbackFnClass = JSClassCreate(&def);
+}
+
+static JSClassRef jsc_get_callback_fn_class(void) {
+    pthread_once(&g_jsCallbackFnOnce, jsc_init_callback_fn_class);
+    return g_jsCallbackFnClass;
+}
+
+static JSObjectRef jsc_make_callback_function(JSContextRef ctx, const char *name,
+                                              JSObjectCallAsFunctionCallback cb,
+                                              void *userData, void (*finalizer)(void *)) {
+    JSCCallbackFnBox *box = (JSCCallbackFnBox *)calloc(1, sizeof(*box));
+    box->callback = cb;
+    box->userData = userData;
+    box->finalizer = finalizer;
+    JSObjectRef fn = JSObjectMake(ctx, jsc_get_callback_fn_class(), box);
+    JSObjectRef global = JSContextGetGlobalObject(ctx);
+    JSStringRef fnStr = JSStringCreateWithUTF8CString("Function");
+    JSValueRef fnCtor = JSObjectGetProperty(ctx, global, fnStr, NULL);
+    JSStringRelease(fnStr);
+    if (fnCtor && JSValueIsObject(ctx, fnCtor)) {
+        JSStringRef protoStr = JSStringCreateWithUTF8CString("prototype");
+        JSValueRef fnProto = JSObjectGetProperty(ctx, (JSObjectRef)(uintptr_t)fnCtor, protoStr, NULL);
+        JSStringRelease(protoStr);
+        if (fnProto && JSValueIsObject(ctx, fnProto)) {
+            JSObjectSetPrototype(ctx, fn, fnProto);
+        }
+    }
+    if (name) {
+        JSStringRef nameKey = JSStringCreateWithUTF8CString("name");
+        JSStringRef nameVal = JSStringCreateWithUTF8CString(name);
+        JSObjectSetProperty(ctx, fn, nameKey, JSValueMakeString(ctx, nameVal),
+                            kJSPropertyAttributeReadOnly | kJSPropertyAttributeDontEnum, NULL);
+        JSStringRelease(nameVal);
+        JSStringRelease(nameKey);
+    }
+    return fn;
+}
+
+static void *jsc_function_get_user_data(JSObjectRef function) {
+    JSCCallbackFnBox *box = (JSCCallbackFnBox *)JSObjectGetPrivate(function);
+    return box ? box->userData : NULL;
+}
+
+static void jsc_define_accessor_property(JSContextRef ctx, JSObjectRef obj, const char *name,
+                                         JSObjectRef getter, JSObjectRef setter) {
+    JSObjectRef global = JSContextGetGlobalObject(ctx);
+    JSStringRef objStr = JSStringCreateWithUTF8CString("Object");
+    JSValueRef objCtor = JSObjectGetProperty(ctx, global, objStr, NULL);
+    JSStringRelease(objStr);
+    if (!objCtor || !JSValueIsObject(ctx, objCtor)) return;
+
+    JSStringRef defStr = JSStringCreateWithUTF8CString("defineProperty");
+    JSValueRef defFn = JSObjectGetProperty(ctx, (JSObjectRef)(uintptr_t)objCtor, defStr, NULL);
+    JSStringRelease(defStr);
+    if (!defFn || !JSValueIsObject(ctx, defFn)) return;
+
+    JSObjectRef desc = JSObjectMake(ctx, NULL, NULL);
+    JSStringRef enumKey = JSStringCreateWithUTF8CString("enumerable");
+    JSStringRef confKey = JSStringCreateWithUTF8CString("configurable");
+    JSObjectSetProperty(ctx, desc, enumKey, JSValueMakeBoolean(ctx, true), kJSPropertyAttributeNone, NULL);
+    JSObjectSetProperty(ctx, desc, confKey, JSValueMakeBoolean(ctx, true), kJSPropertyAttributeNone, NULL);
+    JSStringRelease(enumKey);
+    JSStringRelease(confKey);
+
+    if (getter) {
+        JSStringRef getKey = JSStringCreateWithUTF8CString("get");
+        JSObjectSetProperty(ctx, desc, getKey, getter, kJSPropertyAttributeNone, NULL);
+        JSStringRelease(getKey);
+    }
+    if (setter) {
+        JSStringRef setKey = JSStringCreateWithUTF8CString("set");
+        JSObjectSetProperty(ctx, desc, setKey, setter, kJSPropertyAttributeNone, NULL);
+        JSStringRelease(setKey);
+    }
+
+    JSStringRef nameStr = JSStringCreateWithUTF8CString(name);
+    JSValueRef args[3] = { obj, JSValueMakeString(ctx, nameStr), desc };
+    JSObjectCallAsFunction(ctx, (JSObjectRef)(uintptr_t)defFn, (JSObjectRef)(uintptr_t)objCtor, 3, args, NULL);
+    JSStringRelease(nameStr);
+}
+
+/* =========================================================================
  * Block-to-JS Function Bridging
  * ========================================================================= */
 
@@ -522,13 +635,13 @@ static void jsc_block_bridge_finalize(void *userData) {
 
 static JSValueRef jsc_block_bridge_call(JSContextRef ctxRef, JSObjectRef function, JSObjectRef thisObject,
                                         size_t argumentCount, const JSValueRef arguments[], JSValueRef *exception) {
-    JSCBlockBridgeData *bd = (JSCBlockBridgeData *)_JSCFunctionGetUserData(function);
+    JSCBlockBridgeData *bd = (JSCBlockBridgeData *)jsc_function_get_user_data(function);
     if (!bd || !bd->retainedBlock) return JSValueMakeUndefined(ctxRef);
 
     JSContext *ctx = [JSContext contextWithJSGlobalContextRef:JSContextGetGlobalContext(ctxRef)];
     JSValue *calleeVal = [JSValue valueWithJSValueRef:function inContext:ctx];
     JSValue *thisVal = thisObject ? [JSValue valueWithJSValueRef:thisObject inContext:ctx] : ctx.globalObject;
-    NSMutableArray<JSValue *> *jsArgs = [NSMutableArray arrayWithCapacity:argumentCount];
+    NSMutableArray *jsArgs = [NSMutableArray arrayWithCapacity:argumentCount];
     for (size_t i = 0; i < argumentCount; i++) {
         [jsArgs addObject:[JSValue valueWithJSValueRef:arguments[i] inContext:ctx]];
     }
@@ -572,8 +685,8 @@ static JSObjectRef jsc_make_block_function(JSContext *ctx, id blockObj) {
         bd->sig.retKind = JSC_ARG_OBJ;
         bd->sig.argCount = 0;
     }
-    return _JSCMakeCallbackFunctionWithUserData(ctx.JSGlobalContextRef, "objcBlock",
-                                                jsc_block_bridge_call, bd, jsc_block_bridge_finalize);
+    return jsc_make_callback_function(ctx.JSGlobalContextRef, "objcBlock",
+                                      jsc_block_bridge_call, bd, jsc_block_bridge_finalize);
 }
 
 /* =========================================================================
@@ -629,7 +742,7 @@ static void jsc_method_bridge_finalize(void *userData) {
 
 static JSValueRef jsc_export_method_call(JSContextRef ctxRef, JSObjectRef function, JSObjectRef thisObject,
                                          size_t argumentCount, const JSValueRef arguments[], JSValueRef *exception) {
-    JSCMethodBridgeData *md = (JSCMethodBridgeData *)_JSCFunctionGetUserData(function);
+    JSCMethodBridgeData *md = (JSCMethodBridgeData *)jsc_function_get_user_data(function);
     if (!md || !thisObject) return JSValueMakeUndefined(ctxRef);
 
     void *priv = JSObjectGetPrivate(thisObject);
@@ -639,7 +752,7 @@ static JSValueRef jsc_export_method_call(JSContextRef ctxRef, JSObjectRef functi
     JSContext *ctx = [JSContext contextWithJSGlobalContextRef:JSContextGetGlobalContext(ctxRef)];
     JSValue *calleeVal = [JSValue valueWithJSValueRef:function inContext:ctx];
     JSValue *thisVal = [JSValue valueWithJSValueRef:thisObject inContext:ctx];
-    NSMutableArray<JSValue *> *jsArgs = [NSMutableArray arrayWithCapacity:argumentCount];
+    NSMutableArray *jsArgs = [NSMutableArray arrayWithCapacity:argumentCount];
     for (size_t i = 0; i < argumentCount; i++) {
         [jsArgs addObject:[JSValue valueWithJSValueRef:arguments[i] inContext:ctx]];
     }
@@ -697,8 +810,8 @@ static JSObjectRef jsc_make_export_object(JSContext *ctx, id obj) {
     JSContextRef cref = ctx.JSGlobalContextRef;
     JSObjectRef jsObj = JSObjectMake(cref, jsc_get_export_class(), (__bridge_retained void *)obj);
     Protocol *jsExportProto = @protocol(JSExport);
-    NSMutableSet<NSString *> *boundProps = [NSMutableSet set];
-    NSMutableDictionary<NSString *, NSString *> *jsExportAsMap = [NSMutableDictionary dictionary];
+    NSMutableSet *boundProps = [NSMutableSet set];
+    NSMutableDictionary *jsExportAsMap = [NSMutableDictionary dictionary];
 
     for (Class c = object_getClass(obj); c != Nil; c = class_getSuperclass(c)) {
         unsigned int pcount = 0;
@@ -739,9 +852,9 @@ static JSObjectRef jsc_make_export_object(JSContext *ctx, id obj) {
                     JSCMethodBridgeData *gmd = (JSCMethodBridgeData *)calloc(1, sizeof(*gmd));
                     gmd->sel = getterSel;
                     jsc_parse_signature(method_getTypeEncoding(gm), 2, &gmd->sig);
-                    getterFn = _JSCMakeCallbackFunctionWithUserData(cref, propNameC,
-                                                                    jsc_export_method_call, gmd,
-                                                                    jsc_method_bridge_finalize);
+                    getterFn = jsc_make_callback_function(cref, propNameC,
+                                                          jsc_export_method_call, gmd,
+                                                          jsc_method_bridge_finalize);
                     [boundProps addObject:NSStringFromSelector(getterSel)];
                 }
 
@@ -756,15 +869,15 @@ static JSObjectRef jsc_make_export_object(JSContext *ctx, id obj) {
                         JSCMethodBridgeData *smd = (JSCMethodBridgeData *)calloc(1, sizeof(*smd));
                         smd->sel = setterSel;
                         jsc_parse_signature(method_getTypeEncoding(sm), 2, &smd->sig);
-                        setterFn = _JSCMakeCallbackFunctionWithUserData(cref, setterName.UTF8String,
-                                                                        jsc_export_method_call, smd,
-                                                                        jsc_method_bridge_finalize);
+                        setterFn = jsc_make_callback_function(cref, setterName.UTF8String,
+                                                              jsc_export_method_call, smd,
+                                                              jsc_method_bridge_finalize);
                         [boundProps addObject:setterName];
                     }
                 }
 
                 if (getterFn || setterFn) {
-                    _JSCDefineAccessorProperty(cref, jsObj, propNameC, getterFn, setterFn);
+                    jsc_define_accessor_property(cref, jsObj, propNameC, getterFn, setterFn);
                 }
             }
             free(props);
@@ -784,9 +897,9 @@ static JSObjectRef jsc_make_export_object(JSContext *ctx, id obj) {
                 JSCMethodBridgeData *md = (JSCMethodBridgeData *)calloc(1, sizeof(*md));
                 md->sel = sel;
                 jsc_parse_signature(enc, 2, &md->sig);
-                JSObjectRef fn = _JSCMakeCallbackFunctionWithUserData(cref, jsName.UTF8String,
-                                                                      jsc_export_method_call, md,
-                                                                      jsc_method_bridge_finalize);
+                JSObjectRef fn = jsc_make_callback_function(cref, jsName.UTF8String,
+                                                            jsc_export_method_call, md,
+                                                            jsc_method_bridge_finalize);
                 JSStringRef nameRef = JSStringCreateWithUTF8CString(jsName.UTF8String);
                 JSObjectSetProperty(cref, jsObj, nameRef, fn, kJSPropertyAttributeNone, NULL);
                 JSStringRelease(nameRef);
@@ -1342,7 +1455,7 @@ static JSObjectRef jsc_make_export_object(JSContext *ctx, id obj) {
         case kJSTypeString:    return [self toString];
         case kJSTypeObject: {
             JSObjectRef objRef = (JSObjectRef)(uintptr_t)_value;
-            if (_JSCObjectGetClass(objRef) == jsc_get_export_class()) {
+            if (JSValueIsObjectOfClass(_context.JSGlobalContextRef, _value, jsc_get_export_class())) {
                 void *priv = JSObjectGetPrivate(objRef);
                 return priv ? (__bridge id)priv : nil;
             }
