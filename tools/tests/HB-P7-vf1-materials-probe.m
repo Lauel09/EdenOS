@@ -422,6 +422,22 @@ static int run_self_test(int n_flushes)
     uint32_t ldr = 0, mdr = 0;
     SLSGetCompositorStats(cid, &frames, &p99_us, &ldr, &mdr, &td);
 
+    /* 4. 2x Retina HiDPI scale toggle & composite verification */
+    double orig_scale = 1.0, cur_scale = 0.0;
+    SLSGetDisplayBackingScaleFactor(0, &orig_scale);
+    if (orig_scale < 1.0) orig_scale = 1.0;
+    if (SLSSetDisplayBackingScaleFactor(0, 2.0) == 0) {
+        SLSGetDisplayBackingScaleFactor(0, &cur_scale);
+        SLSFlushWindow(cid, wid, NULL, CGRectMake(0, 0, 300, 200));
+        SLSSetDisplayBackingScaleFactor(0, orig_scale);
+        if (fabs(cur_scale - 2.0) > 0.05) {
+            fprintf(stderr, "VF1_SELF_TEST:FAIL hidpi_2x cur_scale=%.2f\n", cur_scale);
+            SLSReleaseWindow(cid, wid);
+            if (s) CFRelease(s);
+            return 1;
+        }
+    }
+
     SLSReleaseWindow(cid, wid);
     if (s) CFRelease(s);
     printf("\nVF1_SELF_TEST:PASS frames=%llu p99_us=%llu\n",
@@ -480,10 +496,10 @@ static int run_scene(int dark, int hold_sec, const char *ready_file)
     SLSWindowSetBackdropMaterial(cid, wid_hud, SLBackdropMaterialHUDWindow, app_mode, 26.0f, 16.0f, -1.0f);
     SLSOrderWindow(cid, wid_hud, 1, 0);
 
-    /* 4. Floating Dock pill (16pt corners, clear of bottom system Dock) */
+    /* 4. Floating Dock pill (16pt corners, well clear of bottom system Dock & its shadow) */
     int dock_w = 480, dock_h = 68;
     int dock_x = ((int)dispW - dock_w) / 2;
-    int dock_y = (int)dispH - dock_h - 112;
+    int dock_y = (int)dispH - dock_h - 124;
     IOSurfaceRef s_dock = make_dock_content(dock_w, dock_h);
     CGSWindowID wid_dock = create_window(cid, dock_x, dock_y, dock_w, dock_h, 20, NULL, s_dock);
     SLSWindowSetBackdropMaterial(cid, wid_dock, SLBackdropMaterialDock, app_mode, 26.0f, 16.0f, -1.0f);

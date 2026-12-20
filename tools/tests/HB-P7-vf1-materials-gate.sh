@@ -466,12 +466,12 @@ try:
     check("MENUBAR_LIGHT_VS_DARK_DELTA", (mbl_l - mbl_d) >= 50.0,
           f"menubar_light={mbl_l:.1f} menubar_dark={mbl_d:.1f} delta={mbl_l - mbl_d:.1f}")
 
-    # Two-layer soft shadow check under floating Dock pill (dock_y = h - 180, dock_h = 68 -> bottom = h - 112)
+    # Two-layer soft shadow check under floating Dock pill (dock_y = h - 192, dock_h = 68 -> bottom = h - 124)
     # Linearly interpolate unshadowed wallpaper luma symmetrically outside the dock shadow
     # so the measurement works cleanly over the live diagonal aurora gradient.
     dock_x = (w_l - 480) // 2
-    dock_y = h_l - 68 - 112
-    dock_bot = h_l - 112
+    dock_y = h_l - 68 - 124
+    dock_bot = h_l - 124
     dock_cx = w_l // 2
     ref_lx = max(10, dock_x - 64)
     ref_rx = min(w_l - 11, dock_x + 480 + 64)
