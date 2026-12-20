@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0
  * OpenGL.c -- Thin Apple CGL / OpenGL.framework ABI wrapper over upstream
- * Mesa 3D (MIT) EGL surfaceless + Gallium Zink (Vulkan 1.3 SwiftShader)
- * with automatic softpipe fallback.
+ * Mesa 3D (MIT) EGL surfaceless + Gallium Zink (over EdenOS's unified
+ * Vulkan 1.3 ICD loader /usr/lib/libvulkan.1.dylib: Venus -> Lavapipe ->
+ * SwiftShader) with automatic softpipe fallback and zero-copy IOSurface
+ * VirtIO blob external-memory import.
  *
  * Zero hand-rolled rasterizer or shader parser: all GL 2.1 / 3.3 Core Profile
  * shader compilation, rasterization, depth testing, blending, FBOs, and
@@ -36,10 +38,23 @@
 #ifndef EGL_CONTEXT_OPENGL_COMPATIBILITY_PROFILE_BIT
 #define EGL_CONTEXT_OPENGL_COMPATIBILITY_PROFILE_BIT 0x00000002
 #endif
+#ifndef EGL_LINUX_DMA_BUF_EXT
+#define EGL_LINUX_DMA_BUF_EXT 0x3270
+#endif
 
 #define EDEN_GL_BGRA                      0x80E1u
 #define EDEN_GL_UNSIGNED_INT_8_8_8_8_REV  0x8367u
 #define EDEN_GL_PACK_ALIGNMENT            0x0D05u
+#define EDEN_GL_UNPACK_ROW_LENGTH         0x0CF2u
+#define EDEN_GL_UNPACK_ALIGNMENT          0x0CF5u
+
+typedef struct EdenGLIOSurfaceVirtIOInfo {
+    uint32_t virtio_res_id;
+    uint32_t flags;
+    uint64_t blob_id;
+    uint64_t host_shm_offset;
+    uint64_t last_fence_seq;
+} EdenGLIOSurfaceVirtIOInfo;
 
 typedef struct EdenGLPixelFormat {
     int refcount;
@@ -544,6 +559,26 @@ void CGLUseShaders(void *context)
     (void)context;
 }
 
+static int g_last_iosurface_zero_copy = 0;
+
+int CGLGetLastIOSurfaceImportZeroCopy(void)
+{
+    return g_last_iosurface_zero_copy;
+}
+
+static size_t eden_gl_bytes_per_pixel(unsigned int format, unsigned int type)
+{
+    if (type == EDEN_GL_UNSIGNED_INT_8_8_8_8_REV || type == 0x8035u /* GL_UNSIGNED_INT_8_8_8_8 */)
+        return 4;
+    if (format == 0x1908u /* GL_RGBA */ || format == EDEN_GL_BGRA)
+        return 4;
+    if (format == 0x1907u /* GL_RGB */)
+        return 3;
+    if (format == 0x1903u /* GL_RED */ || format == 0x1906u /* GL_ALPHA */)
+        return 1;
+    return 4;
+}
+
 CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
                                 unsigned int internal_format,
                                 int width, int height,
@@ -556,23 +591,103 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
     typedef int (*PFN_IOSurfaceLock)(void *, uint32_t, uint32_t *);
     typedef int (*PFN_IOSurfaceUnlock)(void *, uint32_t, uint32_t *);
     typedef void *(*PFN_IOSurfaceGetBaseAddressOfPlane)(void *, size_t);
+    typedef size_t (*PFN_IOSurfaceGetBytesPerRowOfPlane)(void *, size_t);
+    typedef int (*PFN_IOSurfaceGetVirtIOInfo)(void *, EdenGLIOSurfaceVirtIOInfo *);
     typedef void (*PFN_glTexImage2D)(unsigned int, int, int, int, int, int,
                                      unsigned int, unsigned int, const void *);
+    typedef void (*PFN_glPixelStorei)(unsigned int, int);
+    typedef void (*PFN_glGetIntegerv)(unsigned int, int *);
+    typedef void (*PFN_glEGLImageTargetTexture2DOES)(unsigned int, void *);
+    typedef EGLImage (*PFN_eglCreateImageKHR)(EGLDisplay, EGLContext, unsigned int,
+                                              EGLClientBuffer, const EGLint *);
+    typedef EGLBoolean (*PFN_eglDestroyImageKHR)(EGLDisplay, EGLImage);
 
     PFN_IOSurfaceLock fn_lock = (PFN_IOSurfaceLock)dlsym(RTLD_DEFAULT, "IOSurfaceLock");
     PFN_IOSurfaceUnlock fn_unlock = (PFN_IOSurfaceUnlock)dlsym(RTLD_DEFAULT, "IOSurfaceUnlock");
     PFN_IOSurfaceGetBaseAddressOfPlane fn_base =
         (PFN_IOSurfaceGetBaseAddressOfPlane)dlsym(RTLD_DEFAULT, "IOSurfaceGetBaseAddressOfPlane");
+    PFN_IOSurfaceGetBytesPerRowOfPlane fn_bpr =
+        (PFN_IOSurfaceGetBytesPerRowOfPlane)dlsym(RTLD_DEFAULT, "IOSurfaceGetBytesPerRowOfPlane");
+    PFN_IOSurfaceGetVirtIOInfo fn_vio =
+        (PFN_IOSurfaceGetVirtIOInfo)dlsym(RTLD_DEFAULT, "IOSurfaceGetVirtIOInfo");
     PFN_glTexImage2D fn_tex2d = (PFN_glTexImage2D)_eden_gl_resolve("glTexImage2D");
+    PFN_glPixelStorei fn_ps = (PFN_glPixelStorei)_eden_gl_resolve("glPixelStorei");
+    PFN_glGetIntegerv fn_getiv = (PFN_glGetIntegerv)_eden_gl_resolve("glGetIntegerv");
 
     if (!fn_tex2d)
         return kCGLBadState;
 
+    g_last_iosurface_zero_copy = 0;
+
+    /* Fast path: when IOSurface is backed by a VirtIO-GPU Venus blob resource
+     * and the active EGL/Zink stack supports EGL_LINUX_DMA_BUF_EXT image import
+     * on the Eden VirtIO handle, bind the texture directly without CPU staging. */
+    if (fn_vio) {
+        EdenGLIOSurfaceVirtIOInfo vinfo;
+        memset(&vinfo, 0, sizeof(vinfo));
+        if (fn_vio(ioSurface, &vinfo) == 0 && vinfo.virtio_res_id != 0) {
+            EdenGLContext *ectx = (EdenGLContext *)ctx;
+            PFN_eglCreateImageKHR fn_create_img =
+                (PFN_eglCreateImageKHR)_eden_gl_resolve("eglCreateImageKHR");
+            PFN_eglDestroyImageKHR fn_destroy_img =
+                (PFN_eglDestroyImageKHR)_eden_gl_resolve("eglDestroyImageKHR");
+            PFN_glEGLImageTargetTexture2DOES fn_egl_tex =
+                (PFN_glEGLImageTargetTexture2DOES)_eden_gl_resolve("glEGLImageTargetTexture2DOES");
+            const char *egl_exts = eglQueryString(ectx->egl_dpy, EGL_EXTENSIONS);
+            if (fn_create_img && fn_destroy_img && fn_egl_tex && egl_exts &&
+                strstr(egl_exts, "EGL_EXT_image_dma_buf_import")) {
+                size_t bpr = fn_bpr ? fn_bpr(ioSurface, (size_t)plane)
+                                    : (size_t)width * eden_gl_bytes_per_pixel(format, type);
+                /* DRM_FORMAT_ARGB8888 = 'A','R','2','4' = 0x34325241 */
+                const EGLint attrs[] = {
+                    EGL_WIDTH, width,
+                    EGL_HEIGHT, height,
+                    0x3271 /* EGL_LINUX_DRM_FOURCC_EXT */, 0x34325241,
+                    0x3272 /* EGL_DMA_BUF_PLANE0_FD_EXT */, (EGLint)vinfo.virtio_res_id,
+                    0x3273 /* EGL_DMA_BUF_PLANE0_OFFSET_EXT */, 0,
+                    0x3274 /* EGL_DMA_BUF_PLANE0_PITCH_EXT */, (EGLint)bpr,
+                    EGL_NONE
+                };
+                EGLImage img = fn_create_img(ectx->egl_dpy, EGL_NO_CONTEXT,
+                                             EGL_LINUX_DMA_BUF_EXT, NULL, attrs);
+                if (img != EGL_NO_IMAGE) {
+                    fn_egl_tex(target, img);
+                    fn_destroy_img(ectx->egl_dpy, img);
+                    g_last_iosurface_zero_copy = 1;
+                    return kCGLNoError;
+                }
+            }
+        }
+    }
+
+    /* Fallback path: CPU-mapped IOSurface upload (used on 2D/software Vulkan
+     * such as SwiftShader/Lavapipe, or non-blob IOSurfaces). Respects plane
+     * stride via GL_UNPACK_ROW_LENGTH so 64-byte aligned surfaces stay exact. */
     void *pixels = NULL;
     if (fn_lock && fn_base && fn_unlock) {
         fn_lock(ioSurface, 1u /* kIOSurfaceLockReadOnly */, NULL);
         pixels = fn_base(ioSurface, (size_t)plane);
+        int prev_row_len = 0;
+        int prev_align = 4;
+        int restored_row_len = 0;
+        if (fn_ps && fn_bpr) {
+            size_t bpr = fn_bpr(ioSurface, (size_t)plane);
+            size_t bpp = eden_gl_bytes_per_pixel(format, type);
+            if (bpr > 0 && bpp > 0 && (bpr % bpp) == 0) {
+                if (fn_getiv) {
+                    fn_getiv(EDEN_GL_UNPACK_ROW_LENGTH, &prev_row_len);
+                    fn_getiv(EDEN_GL_UNPACK_ALIGNMENT, &prev_align);
+                }
+                fn_ps(EDEN_GL_UNPACK_ALIGNMENT, 1);
+                fn_ps(EDEN_GL_UNPACK_ROW_LENGTH, (int)(bpr / bpp));
+                restored_row_len = 1;
+            }
+        }
         fn_tex2d(target, 0, (int)internal_format, width, height, 0, format, type, pixels);
+        if (restored_row_len && fn_ps) {
+            fn_ps(EDEN_GL_UNPACK_ROW_LENGTH, prev_row_len);
+            fn_ps(EDEN_GL_UNPACK_ALIGNMENT, prev_align);
+        }
         fn_unlock(ioSurface, 1u, NULL);
     } else {
         fn_tex2d(target, 0, (int)internal_format, width, height, 0, format, type, NULL);
@@ -638,4 +753,42 @@ int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst,
     free(tmp);
     pthread_mutex_unlock(&ctx->lock);
     return 0;
+}
+
+int CGLCopyContextFramebufferToIOSurface(void *context, void *ioSurface)
+{
+    if (!context || !ioSurface)
+        return -1;
+
+    typedef int (*PFN_IOSurfaceLock)(void *, uint32_t, uint32_t *);
+    typedef int (*PFN_IOSurfaceUnlock)(void *, uint32_t, uint32_t *);
+    typedef void *(*PFN_IOSurfaceGetBaseAddress)(void *);
+    typedef size_t (*PFN_IOSurfaceGetWidth)(void *);
+    typedef size_t (*PFN_IOSurfaceGetHeight)(void *);
+    typedef size_t (*PFN_IOSurfaceGetBytesPerRow)(void *);
+
+    PFN_IOSurfaceLock fn_lock = (PFN_IOSurfaceLock)dlsym(RTLD_DEFAULT, "IOSurfaceLock");
+    PFN_IOSurfaceUnlock fn_unlock = (PFN_IOSurfaceUnlock)dlsym(RTLD_DEFAULT, "IOSurfaceUnlock");
+    PFN_IOSurfaceGetBaseAddress fn_base =
+        (PFN_IOSurfaceGetBaseAddress)dlsym(RTLD_DEFAULT, "IOSurfaceGetBaseAddress");
+    PFN_IOSurfaceGetWidth fn_w = (PFN_IOSurfaceGetWidth)dlsym(RTLD_DEFAULT, "IOSurfaceGetWidth");
+    PFN_IOSurfaceGetHeight fn_h = (PFN_IOSurfaceGetHeight)dlsym(RTLD_DEFAULT, "IOSurfaceGetHeight");
+    PFN_IOSurfaceGetBytesPerRow fn_bpr =
+        (PFN_IOSurfaceGetBytesPerRow)dlsym(RTLD_DEFAULT, "IOSurfaceGetBytesPerRow");
+
+    if (!fn_lock || !fn_unlock || !fn_base || !fn_w || !fn_h || !fn_bpr)
+        return -1;
+
+    size_t w = fn_w(ioSurface);
+    size_t h = fn_h(ioSurface);
+    size_t bpr = fn_bpr(ioSurface);
+    if (w == 0 || h == 0 || bpr < w * 4)
+        return -1;
+
+    if (fn_lock(ioSurface, 0, NULL) != 0)
+        return -1;
+    uint32_t *dst = (uint32_t *)fn_base(ioSurface);
+    int rc = dst ? CGLCopyContextFramebufferBGRA(context, dst, (int)w, (int)h, (int)(bpr / 4)) : -1;
+    fn_unlock(ioSurface, 0, NULL);
+    return rc;
 }
