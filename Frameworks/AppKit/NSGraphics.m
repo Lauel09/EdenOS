@@ -150,6 +150,54 @@ void NSRectFillListWithColors(const NSRect *rects,NSColor **colors,int count) {
    CGContextRestoreGState(context);
 }
 
+void NSRectFillListWithColorsUsingOperation(const NSRect *rects, NSColor *const *colors, NSInteger count, NSCompositingOperation op) {
+   if (rects == NULL || colors == NULL || count <= 0)
+      return;
+   CGContextRef context = NSCurrentGraphicsPort();
+   if (context == NULL)
+      return;
+
+   CGContextSaveGState(context);
+   for (NSInteger i = 0; i < count; i++) {
+      if (colors[i] != nil)
+         [colors[i] setFill];
+      if (rects[i].size.width > 0 && rects[i].size.height > 0)
+         NSRectFillUsingOperation(rects[i], op);
+   }
+   CGContextRestoreGState(context);
+}
+
+void NSSetFocusRingStyle(NSFocusRingPlacement placement) {
+   CGContextRef context = NSCurrentGraphicsPort();
+   if (context == NULL)
+      return;
+
+   NSColor *ringColor = [NSColor keyboardFocusIndicatorColor];
+   if (ringColor == nil)
+      ringColor = [NSColor colorWithCalibratedRed:0.0 green:0.478 blue:1.0 alpha:0.65];
+
+   NSColor *rgb = [ringColor colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+   CGFloat r = 0.0, g = 0.478, b = 1.0, a = 0.65;
+   if (rgb != nil)
+      [rgb getRed:&r green:&g blue:&b alpha:&a];
+
+   CGFloat ringAlpha = (placement == NSFocusRingOnly) ? a : (a * 0.85);
+   CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+   CGFloat comps[4] = { r, g, b, ringAlpha };
+   CGColorRef cgRing = CGColorCreate(cs, comps);
+   CGColorSpaceRelease(cs);
+
+   if (cgRing != NULL) {
+      CGFloat blur = (placement == NSFocusRingAbove) ? 2.5 : 3.5;
+      CGContextSetShadowWithColor(context, CGSizeZero, blur, cgRing);
+      if (placement == NSFocusRingOnly) {
+         CGContextSetFillColorWithColor(context, cgRing);
+         CGContextSetStrokeColorWithColor(context, cgRing);
+      }
+      CGColorRelease(cgRing);
+   }
+}
+
 void NSRectFillListWithGrays(const NSRect *rects,const float *grays,int count) {
    CGContextRef context=NSCurrentGraphicsPort();
    int        i;

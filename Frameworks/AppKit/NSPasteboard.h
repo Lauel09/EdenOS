@@ -43,6 +43,14 @@ APPKIT_EXPORT NSString *const NSFontPboard;
 APPKIT_EXPORT NSString *const NSGeneralPboard;
 APPKIT_EXPORT NSString *const NSRulerPboard;
 
+typedef NSString *NSPasteboardName;
+typedef NSString *NSPasteboardReadingOptionKey;
+
+APPKIT_EXPORT NSPasteboardName const NSPasteboardNameDrag;
+APPKIT_EXPORT NSPasteboardName const NSPasteboardNameFind;
+APPKIT_EXPORT NSPasteboardName const NSPasteboardNameGeneral;
+APPKIT_EXPORT NSPasteboardReadingOptionKey const NSPasteboardURLReadingFileURLsOnlyKey;
+
 @interface NSPasteboard : NSObject
 
 + (NSPasteboard *)generalPasteboard;

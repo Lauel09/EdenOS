@@ -1,0 +1,280 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#import <AppKit/NSTouchBar.h>
+#import <AppKit/NSClickGestureRecognizer.h>
+#import <AppKit/NSImage.h>
+#import <AppKit/NSView.h>
+#import <AppKit/NSViewController.h>
+
+NSTouchBarItemIdentifier const NSTouchBarItemIdentifierCharacterPicker = @"NSTouchBarItemIdentifierCharacterPicker";
+NSTouchBarItemIdentifier const NSTouchBarItemIdentifierFixedSpaceLarge = @"NSTouchBarItemIdentifierFixedSpaceLarge";
+NSTouchBarItemIdentifier const NSTouchBarItemIdentifierFixedSpaceSmall = @"NSTouchBarItemIdentifierFixedSpaceSmall";
+NSTouchBarItemIdentifier const NSTouchBarItemIdentifierFlexibleSpace   = @"NSTouchBarItemIdentifierFlexibleSpace";
+NSTouchBarItemIdentifier const NSTouchBarItemIdentifierOtherItemsProxy = @"NSTouchBarItemIdentifierOtherItemsProxy";
+
+@implementation NSTouchBar
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _defaultItemIdentifiers = [[NSArray alloc] init];
+        _itemIdentifiers = [[NSArray alloc] init];
+        _customizationAllowedItemIdentifiers = [[NSArray alloc] init];
+        _customizationRequiredItemIdentifiers = [[NSArray alloc] init];
+        _templateItems = [[NSSet alloc] init];
+    }
+    return self;
+}
+
+- (id)initWithCoder:(NSCoder *)coder {
+    self = [self init];
+    if (self && [coder allowsKeyedCoding]) {
+        id defIds = [coder decodeObjectForKey:@"NSDefaultItemIdentifiers"];
+        if ([defIds isKindOfClass:[NSArray class]])
+            [self setDefaultItemIdentifiers:defIds];
+        id custId = [coder decodeObjectForKey:@"NSCustomizationIdentifier"];
+        if ([custId isKindOfClass:[NSString class]])
+            [self setCustomizationIdentifier:custId];
+    }
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if ([coder allowsKeyedCoding]) {
+        if (_defaultItemIdentifiers)
+            [coder encodeObject:_defaultItemIdentifiers forKey:@"NSDefaultItemIdentifiers"];
+        if (_customizationIdentifier)
+            [coder encodeObject:_customizationIdentifier forKey:@"NSCustomizationIdentifier"];
+    }
+}
+
+- (void)dealloc {
+    [_customizationIdentifier release];
+    [_customizationAllowedItemIdentifiers release];
+    [_customizationRequiredItemIdentifiers release];
+    [_defaultItemIdentifiers release];
+    [_itemIdentifiers release];
+    [_principalItemIdentifier release];
+    [_escapeKeyReplacementItemIdentifier release];
+    [_templateItems release];
+    [super dealloc];
+}
+
+- (NSTouchBarCustomizationIdentifier)customizationIdentifier { return _customizationIdentifier; }
+- (void)setCustomizationIdentifier:(NSTouchBarCustomizationIdentifier)identifier {
+    identifier = [identifier copy];
+    [_customizationIdentifier release];
+    _customizationIdentifier = identifier;
+}
+
+- (NSArray *)customizationAllowedItemIdentifiers { return _customizationAllowedItemIdentifiers; }
+- (void)setCustomizationAllowedItemIdentifiers:(NSArray *)identifiers {
+    identifiers = [identifiers copy];
+    [_customizationAllowedItemIdentifiers release];
+    _customizationAllowedItemIdentifiers = identifiers ? identifiers : [[NSArray alloc] init];
+}
+
+- (NSArray *)customizationRequiredItemIdentifiers { return _customizationRequiredItemIdentifiers; }
+- (void)setCustomizationRequiredItemIdentifiers:(NSArray *)identifiers {
+    identifiers = [identifiers copy];
+    [_customizationRequiredItemIdentifiers release];
+    _customizationRequiredItemIdentifiers = identifiers ? identifiers : [[NSArray alloc] init];
+}
+
+- (NSArray *)defaultItemIdentifiers { return _defaultItemIdentifiers; }
+- (void)setDefaultItemIdentifiers:(NSArray *)identifiers {
+    identifiers = [identifiers copy];
+    [_defaultItemIdentifiers release];
+    _defaultItemIdentifiers = identifiers ? identifiers : [[NSArray alloc] init];
+    [_itemIdentifiers release];
+    _itemIdentifiers = [_defaultItemIdentifiers copy];
+}
+
+- (NSArray *)itemIdentifiers {
+    return _itemIdentifiers ? _itemIdentifiers : _defaultItemIdentifiers;
+}
+
+- (NSTouchBarItemIdentifier)principalItemIdentifier { return _principalItemIdentifier; }
+- (void)setPrincipalItemIdentifier:(NSTouchBarItemIdentifier)identifier {
+    identifier = [identifier copy];
+    [_principalItemIdentifier release];
+    _principalItemIdentifier = identifier;
+}
+
+- (NSTouchBarItemIdentifier)escapeKeyReplacementItemIdentifier { return _escapeKeyReplacementItemIdentifier; }
+- (void)setEscapeKeyReplacementItemIdentifier:(NSTouchBarItemIdentifier)identifier {
+    identifier = [identifier copy];
+    [_escapeKeyReplacementItemIdentifier release];
+    _escapeKeyReplacementItemIdentifier = identifier;
+}
+
+- (NSSet *)templateItems { return _templateItems; }
+- (void)setTemplateItems:(NSSet *)items {
+    items = [items copy];
+    [_templateItems release];
+    _templateItems = items ? items : [[NSSet alloc] init];
+}
+
+- (id<NSTouchBarDelegate>)delegate { return _delegate; }
+- (void)setDelegate:(id<NSTouchBarDelegate>)delegate { _delegate = delegate; }
+
+- (BOOL)isVisible { return NO; }
+
+- (NSTouchBarItem *)itemForIdentifier:(NSTouchBarItemIdentifier)identifier {
+    if (identifier == nil)
+        return nil;
+    for (NSTouchBarItem *item in _templateItems) {
+        if ([[item identifier] isEqualToString:identifier])
+            return item;
+    }
+    if ([_delegate respondsToSelector:@selector(touchBar:makeItemForIdentifier:)]) {
+        return [_delegate touchBar:self makeItemForIdentifier:identifier];
+    }
+    return nil;
+}
+
+@end
+
+@implementation NSTouchBarItem
+
+- (instancetype)initWithIdentifier:(NSTouchBarItemIdentifier)identifier {
+    self = [super init];
+    if (self) {
+        _identifier = [identifier copy];
+        _visibilityPriority = 0.0f;
+    }
+    return self;
+}
+
+- (id)init {
+    return [self initWithIdentifier:@""];
+}
+
+- (id)initWithCoder:(NSCoder *)coder {
+    NSString *ident = [coder allowsKeyedCoding] ? [coder decodeObjectForKey:@"NSTouchBarItemIdentifier"] : @"";
+    self = [self initWithIdentifier:(ident ? ident : @"")];
+    if (self && [coder allowsKeyedCoding]) {
+        _visibilityPriority = [coder decodeFloatForKey:@"NSVisibilityPriority"];
+    }
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if ([coder allowsKeyedCoding]) {
+        if (_identifier)
+            [coder encodeObject:_identifier forKey:@"NSTouchBarItemIdentifier"];
+        [coder encodeFloat:_visibilityPriority forKey:@"NSVisibilityPriority"];
+    }
+}
+
+- (void)dealloc {
+    [_identifier release];
+    [_view release];
+    [_viewController release];
+    [_customizationLabel release];
+    [super dealloc];
+}
+
+- (NSTouchBarItemIdentifier)identifier { return _identifier; }
+- (NSTouchBarItemPriority)visibilityPriority { return _visibilityPriority; }
+- (void)setVisibilityPriority:(NSTouchBarItemPriority)priority { _visibilityPriority = priority; }
+- (NSView *)view { return _view ? _view : [_viewController view]; }
+- (NSViewController *)viewController { return _viewController; }
+- (NSString *)customizationLabel { return _customizationLabel; }
+- (BOOL)isVisible { return NO; }
+
+@end
+
+@implementation NSCustomTouchBarItem
+
+- (void)setView:(NSView *)view {
+    if (_view == view) return;
+    [_view release];
+    _view = [view retain];
+}
+
+- (void)setViewController:(NSViewController *)viewController {
+    if (_viewController == viewController) return;
+    [_viewController release];
+    _viewController = [viewController retain];
+}
+
+- (void)setCustomizationLabel:(NSString *)label {
+    label = [label copy];
+    [_customizationLabel release];
+    _customizationLabel = label;
+}
+
+@end
+
+@implementation NSPopoverTouchBarItem
+
+- (instancetype)initWithIdentifier:(NSTouchBarItemIdentifier)identifier {
+    self = [super initWithIdentifier:identifier];
+    if (self) {
+        _popoverTouchBar = [[NSTouchBar alloc] init];
+        _showsCloseButton = YES;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_popoverTouchBar release];
+    [_collapsedRepresentation release];
+    [_collapsedRepresentationImage release];
+    [_collapsedRepresentationLabel release];
+    [_pressAndHoldTouchBar release];
+    [super dealloc];
+}
+
+- (NSTouchBar *)popoverTouchBar { return _popoverTouchBar; }
+- (void)setPopoverTouchBar:(NSTouchBar *)touchBar {
+    if (_popoverTouchBar == touchBar) return;
+    [_popoverTouchBar release];
+    _popoverTouchBar = [touchBar retain];
+}
+
+- (void)setCustomizationLabel:(NSString *)label {
+    label = [label copy];
+    [_customizationLabel release];
+    _customizationLabel = label;
+}
+
+- (NSView *)collapsedRepresentation { return _collapsedRepresentation; }
+- (void)setCollapsedRepresentation:(NSView *)view {
+    if (_collapsedRepresentation == view) return;
+    [_collapsedRepresentation release];
+    _collapsedRepresentation = [view retain];
+}
+
+- (NSImage *)collapsedRepresentationImage { return _collapsedRepresentationImage; }
+- (void)setCollapsedRepresentationImage:(NSImage *)image {
+    if (_collapsedRepresentationImage == image) return;
+    [_collapsedRepresentationImage release];
+    _collapsedRepresentationImage = [image retain];
+}
+
+- (NSString *)collapsedRepresentationLabel { return _collapsedRepresentationLabel; }
+- (void)setCollapsedRepresentationLabel:(NSString *)label {
+    label = [label copy];
+    [_collapsedRepresentationLabel release];
+    _collapsedRepresentationLabel = label;
+}
+
+- (NSTouchBar *)pressAndHoldTouchBar { return _pressAndHoldTouchBar; }
+- (void)setPressAndHoldTouchBar:(NSTouchBar *)touchBar {
+    if (_pressAndHoldTouchBar == touchBar) return;
+    [_pressAndHoldTouchBar release];
+    _pressAndHoldTouchBar = [touchBar retain];
+}
+
+- (BOOL)showsCloseButton { return _showsCloseButton; }
+- (void)setShowsCloseButton:(BOOL)flag { _showsCloseButton = flag; }
+
+- (void)showPopover:(id)sender { (void)sender; }
+- (void)dismissPopover:(id)sender { (void)sender; }
+
+- (NSGestureRecognizer *)makeStandardActivatePopoverGestureRecognizer {
+    return [[[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(showPopover:)] autorelease];
+}
+
+@end

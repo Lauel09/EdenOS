@@ -26,6 +26,17 @@ NSString * const NSFontWeightTrait = @"NSFontWeightTrait";
 NSString * const NSFontWidthTrait = @"NSFontWidthTrait";
 NSString * const NSFontSlantTrait = @"NSFontSlantTrait";
 
+/* Exact Apple macOS AppKit NSFontWeight values (32-bit float promoted to CGFloat). */
+const NSFontWeight NSFontWeightUltraLight = (CGFloat)-0.8f;
+const NSFontWeight NSFontWeightThin       = (CGFloat)-0.6f;
+const NSFontWeight NSFontWeightLight      = (CGFloat)-0.4f;
+const NSFontWeight NSFontWeightRegular    = (CGFloat)0.0f;
+const NSFontWeight NSFontWeightMedium     = (CGFloat)0.23f;
+const NSFontWeight NSFontWeightSemibold   = (CGFloat)0.3f;
+const NSFontWeight NSFontWeightBold       = (CGFloat)0.4f;
+const NSFontWeight NSFontWeightHeavy      = (CGFloat)0.56f;
+const NSFontWeight NSFontWeightBlack      = (CGFloat)0.62f;
+
 @implementation NSFontDescriptor : NSObject
 
 -initWithFontAttributes:(NSDictionary *)attributes {

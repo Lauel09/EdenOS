@@ -12,6 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSAssetCatalog.h>
 #import <CoreUI/CoreUI.h>
+#import <CoreUI/CoreUISymbols.h>
 #import <AppKit/NSCachedImageRep.h>
 #import <AppKit/NSPDFImageRep.h>
 #import <AppKit/NSEPSImageRep.h>
@@ -44,6 +45,243 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         return _flipped;
 }
 @end
+
+NSImageName const NSImageNameStopProgressTemplate = @"NSStopProgressTemplate";
+NSImageName const NSImageNameAdvanced = @"NSAdvanced";
+NSImageName const NSImageNameApplicationIcon = @"NSApplicationIcon";
+NSImageName const NSImageNameColorPanel = @"NSColorPanel";
+NSImageName const NSImageNamePreferencesGeneral = @"NSPreferencesGeneral";
+
+@implementation NSImageSymbolConfiguration
+
++ (instancetype)configurationWithPointSize:(CGFloat)pointSize weight:(NSFontWeight)weight {
+    NSImageSymbolConfiguration *cfg = [[[self alloc] init] autorelease];
+    cfg->_pointSize = pointSize;
+    cfg->_weight = weight;
+    cfg->_hasPointSize = YES;
+    cfg->_hasWeight = YES;
+    return cfg;
+}
+
++ (instancetype)configurationWithPointSize:(CGFloat)pointSize weight:(NSFontWeight)weight scale:(NSImageSymbolScale)scale {
+    NSImageSymbolConfiguration *cfg = [[[self alloc] init] autorelease];
+    cfg->_pointSize = pointSize;
+    cfg->_weight = weight;
+    cfg->_scale = scale;
+    cfg->_hasPointSize = YES;
+    cfg->_hasWeight = YES;
+    cfg->_hasScale = YES;
+    return cfg;
+}
+
++ (instancetype)configurationWithScale:(NSImageSymbolScale)scale {
+    NSImageSymbolConfiguration *cfg = [[[self alloc] init] autorelease];
+    cfg->_scale = scale;
+    cfg->_hasScale = YES;
+    return cfg;
+}
+
++ (instancetype)configurationWithHierarchicalColor:(NSColor *)hierarchicalColor {
+    NSImageSymbolConfiguration *cfg = [[[self alloc] init] autorelease];
+    cfg->_hierarchicalColor = [hierarchicalColor copy];
+    return cfg;
+}
+
++ (instancetype)configurationWithPaletteColors:(NSArray *)paletteColors {
+    NSImageSymbolConfiguration *cfg = [[[self alloc] init] autorelease];
+    cfg->_paletteColors = [paletteColors copy];
+    return cfg;
+}
+
++ (instancetype)configurationPreferringMulticolor {
+    NSImageSymbolConfiguration *cfg = [[[self alloc] init] autorelease];
+    cfg->_prefersMulticolor = YES;
+    return cfg;
+}
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _pointSize = 0.0;
+        _weight = NSFontWeightRegular;
+        _scale = NSImageSymbolScaleMedium;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_hierarchicalColor release];
+    [_paletteColors release];
+    [super dealloc];
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    NSImageSymbolConfiguration *copy = [[[self class] allocWithZone:zone] init];
+    copy->_pointSize = _pointSize;
+    copy->_weight = _weight;
+    copy->_scale = _scale;
+    copy->_hasPointSize = _hasPointSize;
+    copy->_hasWeight = _hasWeight;
+    copy->_hasScale = _hasScale;
+    copy->_prefersMulticolor = _prefersMulticolor;
+    copy->_hierarchicalColor = [_hierarchicalColor copy];
+    copy->_paletteColors = [_paletteColors copy];
+    return copy;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeDouble:_pointSize forKey:@"NSPointSize"];
+        [coder encodeDouble:_weight forKey:@"NSWeight"];
+        [coder encodeInteger:_scale forKey:@"NSScale"];
+        [coder encodeBool:_hasPointSize forKey:@"NSHasPointSize"];
+        [coder encodeBool:_hasWeight forKey:@"NSHasWeight"];
+        [coder encodeBool:_hasScale forKey:@"NSHasScale"];
+        [coder encodeBool:_prefersMulticolor forKey:@"NSPrefersMulticolor"];
+        if (_hierarchicalColor) [coder encodeObject:_hierarchicalColor forKey:@"NSHierarchicalColor"];
+        if (_paletteColors) [coder encodeObject:_paletteColors forKey:@"NSPaletteColors"];
+    }
+}
+
+- (id)initWithCoder:(NSCoder *)coder {
+    self = [self init];
+    if (self && [coder allowsKeyedCoding]) {
+        _pointSize = (CGFloat)[coder decodeDoubleForKey:@"NSPointSize"];
+        _weight = (NSFontWeight)[coder decodeDoubleForKey:@"NSWeight"];
+        _scale = (NSImageSymbolScale)[coder decodeIntegerForKey:@"NSScale"];
+        _hasPointSize = [coder decodeBoolForKey:@"NSHasPointSize"];
+        _hasWeight = [coder decodeBoolForKey:@"NSHasWeight"];
+        _hasScale = [coder decodeBoolForKey:@"NSHasScale"];
+        _prefersMulticolor = [coder decodeBoolForKey:@"NSPrefersMulticolor"];
+        _hierarchicalColor = [[coder decodeObjectForKey:@"NSHierarchicalColor"] retain];
+        _paletteColors = [[coder decodeObjectForKey:@"NSPaletteColors"] retain];
+    }
+    return self;
+}
+
+- (NSImageSymbolConfiguration *)configurationByApplyingConfiguration:(NSImageSymbolConfiguration *)configuration {
+    NSImageSymbolConfiguration *merged = [[self copy] autorelease];
+    if (configuration == nil) return merged;
+    if (configuration->_hasPointSize) {
+        merged->_pointSize = configuration->_pointSize;
+        merged->_hasPointSize = YES;
+    }
+    if (configuration->_hasWeight) {
+        merged->_weight = configuration->_weight;
+        merged->_hasWeight = YES;
+    }
+    if (configuration->_hasScale) {
+        merged->_scale = configuration->_scale;
+        merged->_hasScale = YES;
+    }
+    if (configuration->_hierarchicalColor != nil) {
+        [merged->_hierarchicalColor release];
+        merged->_hierarchicalColor = [configuration->_hierarchicalColor copy];
+        [merged->_paletteColors release];
+        merged->_paletteColors = nil;
+    }
+    if (configuration->_paletteColors != nil) {
+        [merged->_paletteColors release];
+        merged->_paletteColors = [configuration->_paletteColors copy];
+        [merged->_hierarchicalColor release];
+        merged->_hierarchicalColor = nil;
+    }
+    if (configuration->_prefersMulticolor) {
+        merged->_prefersMulticolor = YES;
+    }
+    return merged;
+}
+
+- (CGFloat)pointSize { return _pointSize; }
+- (NSFontWeight)weight { return _weight; }
+- (NSImageSymbolScale)scale { return _scale; }
+- (NSColor *)hierarchicalColor { return _hierarchicalColor; }
+- (NSArray *)paletteColors { return _paletteColors; }
+- (BOOL)prefersMulticolor { return _prefersMulticolor; }
+
+@end
+
+static NSString *_edenResolveCoreUISymbolName(NSString *symbolName) {
+    if (symbolName == nil || [symbolName length] == 0) return nil;
+    if (CUISystemSymbolExists((CFStringRef)symbolName)) return symbolName;
+    if (![symbolName hasSuffix:@".fill"]) {
+        NSString *filled = [symbolName stringByAppendingString:@".fill"];
+        if (CUISystemSymbolExists((CFStringRef)filled)) return filled;
+    } else if ([symbolName length] > 5) {
+        NSString *base = [symbolName substringToIndex:[symbolName length] - 5];
+        if (CUISystemSymbolExists((CFStringRef)base)) return base;
+    }
+    return nil;
+}
+
+static NSString *_edenFallbackSymbolForImageName(NSString *name, BOOL *outIsTemplate) {
+    if ([name isEqualToString:NSImageNameStopProgressTemplate]) {
+        if (outIsTemplate) *outIsTemplate = YES;
+        return @"xmark";
+    }
+    if ([name isEqualToString:NSImageNamePreferencesGeneral]) {
+        if (outIsTemplate) *outIsTemplate = YES;
+        return @"gearshape";
+    }
+    if ([name isEqualToString:NSImageNameAdvanced]) {
+        if (outIsTemplate) *outIsTemplate = YES;
+        return @"slider.horizontal.3";
+    }
+    if ([name isEqualToString:NSImageNameColorPanel]) {
+        if (outIsTemplate) *outIsTemplate = YES;
+        return @"paintbrush";
+    }
+    if ([name isEqualToString:NSImageNameApplicationIcon]) {
+        if (outIsTemplate) *outIsTemplate = NO;
+        return @"app.badge";
+    }
+    return nil;
+}
+
+static CGFloat _edenEffectiveSymbolPointSize(NSImageSymbolConfiguration *cfg) {
+    CGFloat pt = (cfg && [cfg pointSize] > 0.0) ? [cfg pointSize] : 16.0;
+    NSImageSymbolScale sc = cfg ? [cfg scale] : NSImageSymbolScaleMedium;
+    if (sc == NSImageSymbolScaleSmall) pt *= 0.85;
+    else if (sc == NSImageSymbolScaleLarge) pt *= 1.25;
+    if (pt < 8.0) pt = 8.0;
+    return pt;
+}
+
+static NSColor *_edenTintColorForSymbolConfig(NSImageSymbolConfiguration *cfg) {
+    if (cfg == nil) return nil;
+    if ([cfg hierarchicalColor] != nil) return [cfg hierarchicalColor];
+    NSArray *pal = [cfg paletteColors];
+    if (pal != nil && [pal count] > 0) {
+        id first = [pal objectAtIndex:0];
+        if ([first isKindOfClass:[NSColor class]]) return (NSColor *)first;
+    }
+    return nil;
+}
+
+static void _edenPopulateSymbolReps(NSImage *image, NSString *resolvedName, CGFloat ptSize, NSColor *tintColor) {
+    NSSize sz = NSMakeSize(ptSize, ptSize);
+    [image setSize:sz];
+    const double scales[2] = { 1.0, 2.0 };
+    for (int i = 0; i < 2; i++) {
+        CGImageRef cgImg = NULL;
+        if (tintColor != nil) {
+            NSColor *rgb = [tintColor colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+            CGFloat r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+            if (rgb != nil) [rgb getRed:&r green:&g blue:&b alpha:&a];
+            cgImg = CUICopyTintedSystemSymbolImage((CFStringRef)resolvedName, (double)ptSize, scales[i], r, g, b, a);
+        } else {
+            cgImg = CUICopySystemSymbolImage((CFStringRef)resolvedName, (double)ptSize, scales[i]);
+        }
+        if (cgImg != NULL) {
+            NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithCGImage:cgImg] autorelease];
+            if (rep != nil) {
+                [rep setSize:sz];
+                [image addRepresentation:rep];
+            }
+            CGImageRelease(cgImg);
+        }
+    }
+}
 
 @implementation NSImage
 
@@ -188,10 +426,70 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
          break;
      }
     }
+    if(image==nil){
+     BOOL isTmpl = YES;
+     NSString *sym = _edenFallbackSymbolForImageName(name, &isTmpl);
+     if(sym!=nil){
+      image=[self imageWithSystemSymbolName:sym accessibilityDescription:name];
+      if(image!=nil){
+       [image setTemplate:isTmpl];
+       [image setName:name];
+      }
+     }
+    }
    }
 
   // Cocoa AppKit always returns the same shared cached image
    return image;
+}
+
++ (instancetype)imageWithSystemSymbolName:(NSString *)symbolName accessibilityDescription:(NSString *)description {
+   NSString *resolved = _edenResolveCoreUISymbolName(symbolName);
+   if (resolved == nil)
+      return nil;
+
+   NSImage *image = [[[NSImage alloc] initWithSize:NSMakeSize(16.0, 16.0)] autorelease];
+   image->_symbolName = [resolved copy];
+   image->_accessibilityDescription = [description copy];
+   image->_isTemplate = YES;
+   _edenPopulateSymbolReps(image, resolved, 16.0, nil);
+   if ([[image representations] count] == 0)
+      return nil;
+   return image;
+}
+
+- (NSImage *)imageWithSymbolConfiguration:(NSImageSymbolConfiguration *)configuration {
+   if (_symbolName == nil)
+      return [[self copy] autorelease];
+
+   NSImageSymbolConfiguration *merged = _symbolConfiguration
+       ? [_symbolConfiguration configurationByApplyingConfiguration:configuration]
+       : [[configuration copy] autorelease];
+
+   CGFloat ptSize = _edenEffectiveSymbolPointSize(merged);
+   NSColor *tintColor = _edenTintColorForSymbolConfig(merged);
+
+   NSImage *result = [[[NSImage alloc] initWithSize:NSMakeSize(ptSize, ptSize)] autorelease];
+   result->_symbolName = [_symbolName copy];
+   result->_symbolConfiguration = [merged retain];
+   result->_accessibilityDescription = [_accessibilityDescription copy];
+   result->_isTemplate = (tintColor == nil) ? YES : NO;
+   _edenPopulateSymbolReps(result, _symbolName, ptSize, tintColor);
+   return result;
+}
+
+- (NSImageSymbolConfiguration *)symbolConfiguration {
+   return _symbolConfiguration;
+}
+
+- (NSString *)accessibilityDescription {
+   return _accessibilityDescription;
+}
+
+- (void)setAccessibilityDescription:(NSString *)description {
+   description = [description copy];
+   [_accessibilityDescription release];
+   _accessibilityDescription = description;
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
@@ -338,6 +636,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [_name release];
    [_backgroundColor release];
    [_representations release];
+   [_symbolName release];
+   [_symbolConfiguration release];
+   [_accessibilityDescription release];
    [super dealloc];
 }
 
@@ -347,6 +648,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    result->_name=[_name copy];
    result->_backgroundColor=[_backgroundColor copy];
    result->_representations=[_representations mutableCopy];
+   result->_symbolName=[_symbolName copy];
+   result->_symbolConfiguration=[_symbolConfiguration copy];
+   result->_accessibilityDescription=[_accessibilityDescription copy];
 
    return result;
 }
@@ -812,7 +1116,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [self compositeToPoint:point fromRect:rect operation:operation fraction:1.0];
 }
 
--(void)compositeToPoint:(NSPoint)point fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(float)fraction {
+-(void)compositeToPoint:(NSPoint)point fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(CGFloat)fraction {
    /* Compositing is a blitting operation. We simulate it using the draw operation.
 
       Compositing does not honor all aspects of the CTM, e.g. it will keep an image upright regardless of the orientation of CTM.
@@ -839,28 +1143,56 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [self compositeToPoint:point operation:operation fraction:1.0];
 }
 
--(void)compositeToPoint:(NSPoint)point operation:(NSCompositingOperation)operation fraction:(float)fraction {
-   [self compositeToPoint:point fromRect:NSZeroRect operation:operation fraction:1.0];
+-(void)compositeToPoint:(NSPoint)point operation:(NSCompositingOperation)operation fraction:(CGFloat)fraction {
+   [self compositeToPoint:point fromRect:NSZeroRect operation:operation fraction:fraction];
 }
 
--(void)dissolveToPoint:(NSPoint)point fraction:(float)fraction {
+-(void)dissolveToPoint:(NSPoint)point fraction:(CGFloat)fraction {
    NSUnimplementedMethod();
 }
 
--(void)dissolveToPoint:(NSPoint)point fromRect:(NSRect)rect fraction:(float)fraction {
+-(void)dissolveToPoint:(NSPoint)point fromRect:(NSRect)rect fraction:(CGFloat)fraction {
    NSUnimplementedMethod();
 }
 
--(void)drawAtPoint:(NSPoint)point fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(float)fraction {
+-(void)drawAtPoint:(NSPoint)point fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(CGFloat)fraction {
    NSSize size=[self size];
 
    [self drawInRect:NSMakeRect(point.x,point.y,size.width,size.height) fromRect:source operation:operation fraction:fraction];
 }
 
--(void)drawInRect:(NSRect)rect fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(float)fraction {
+-(void)drawInRect:(NSRect)rect fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(CGFloat)fraction {
 
         // Keep a lid on any intermediate allocations while producing caches
         NSAutoreleasePool *pool=[NSAutoreleasePool new];
+
+        if (_symbolName != nil && NSIsEmptyRect(source)) {
+            CGContextRef ctx = NSCurrentGraphicsPort();
+            if (ctx != NULL && rect.size.width > 0 && rect.size.height > 0) {
+                NSColor *tint = _edenTintColorForSymbolConfig(_symbolConfiguration);
+                if (tint == nil && _isTemplate) {
+                    tint = [NSColor labelColor];
+                }
+                NSColor *rgb = tint ? [tint colorUsingColorSpaceName:NSCalibratedRGBColorSpace] : nil;
+                CGFloat r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+                if (rgb != nil) [rgb getRed:&r green:&g blue:&b alpha:&a];
+                double ptSize = (double)MAX(rect.size.width, rect.size.height);
+                CGImageRef cgImg = (tint != nil)
+                    ? CUICopyTintedSystemSymbolImage((CFStringRef)_symbolName, ptSize, 2.0, r, g, b, a)
+                    : CUICopySystemSymbolImage((CFStringRef)_symbolName, ptSize, 2.0);
+                if (cgImg != NULL) {
+                    CGContextSaveGState(ctx);
+                    if (CGContextSupportsGlobalAlpha(ctx))
+                        CGContextSetAlpha(ctx, fraction);
+                    [[NSGraphicsContext currentContext] setCompositingOperation:operation];
+                    CGContextDrawImage(ctx, rect, cgImg);
+                    CGContextRestoreGState(ctx);
+                    CGImageRelease(cgImg);
+                    [pool release];
+                    return;
+                }
+            }
+        }
    NSImageRep        *any=[[[self _bestUncachedFallbackCachedRepresentationForDevice:nil size:rect.size] retain] autorelease];
    NSImageRep        *cachedRep=nil;
    CGContextRef       context;

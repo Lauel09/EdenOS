@@ -64,6 +64,8 @@ typedef enum {
 + (NSFont *)messageFontOfSize:(float)size;
 + (NSFont *)paletteFontOfSize:(float)size;
 + (NSFont *)systemFontOfSize:(float)size;
++ (NSFont *)systemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight;
++ (NSFont *)monospacedSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight;
 + (NSFont *)titleBarFontOfSize:(float)size;
 + (NSFont *)toolTipsFontOfSize:(float)size;
 + (NSFont *)userFontOfSize:(float)size;

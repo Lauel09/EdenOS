@@ -60,6 +60,11 @@ NSString * const NSFontPboard=@"NSFontPboard";
 NSString * const NSGeneralPboard=@"NSGeneralPboard";
 NSString * const NSRulerPboard=@"NSRulerPboard";
 
+NSPasteboardName const NSPasteboardNameDrag = @"Apple CFPasteboard drag";
+NSPasteboardName const NSPasteboardNameFind = @"Apple CFPasteboard find";
+NSPasteboardName const NSPasteboardNameGeneral = @"Apple CFPasteboard general";
+NSPasteboardReadingOptionKey const NSPasteboardURLReadingFileURLsOnlyKey = @"NSPasteboardURLReadingFileURLsOnlyKey";
+
 @interface _EdenPasteboard : NSPasteboard {
     NSString *_name;
     NSString *_canonicalName;
@@ -88,7 +93,8 @@ static NSString *_edenCanonicalBoardName(NSString *name) {
         return @"com.apple.pasteboard.font";
     if ([name isEqualToString:NSRulerPboard])
         return @"com.apple.pasteboard.ruler";
-    if ([name isEqualToString:NSDragPboard])
+    if ([name isEqualToString:NSDragPboard] ||
+        [name isEqualToString:@"Apple CFPasteboard drag"])
         return @"com.apple.pasteboard.drag";
     return name;
 }
@@ -410,7 +416,7 @@ static NSString *_edenNormalizeType(NSString *type) {
 }
 
 - (NSArray *)readObjectsForClasses:(NSArray *)classArray options:(NSDictionary *)options {
-    (void)options;
+    BOOL fileURLsOnly = [[options objectForKey:NSPasteboardURLReadingFileURLsOnlyKey] boolValue];
     NSMutableArray *out = [NSMutableArray array];
     for (Class cls in classArray) {
         if (cls == [NSString class]) {
@@ -421,7 +427,7 @@ static NSString *_edenNormalizeType(NSString *type) {
             NSString *u = [self stringForType:NSPasteboardTypeFileURL];
             if (u) {
                 NSURL *url = [NSURL URLWithString:u];
-                if (url)
+                if (url && (!fileURLsOnly || [url isFileURL]))
                     [out addObject:url];
             }
         }

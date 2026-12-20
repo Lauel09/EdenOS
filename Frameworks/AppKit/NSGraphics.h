@@ -130,9 +130,12 @@ APPKIT_EXPORT void NSRectClipList(const NSRect *rects, int count);
 APPKIT_EXPORT void NSRectClip(NSRect rect);
 
 APPKIT_EXPORT void NSRectFillListWithColors(const NSRect *rects, NSColor **colors, int count);
+APPKIT_EXPORT void NSRectFillListWithColorsUsingOperation(const NSRect *rects, NSColor *const *colors, NSInteger count, NSCompositingOperation op);
 APPKIT_EXPORT void NSRectFillListWithGrays(const NSRect *rects, const float *grays, int count);
 APPKIT_EXPORT void NSRectFillList(const NSRect *rects, int count);
 APPKIT_EXPORT void NSRectFill(NSRect rect);
+
+APPKIT_EXPORT void NSSetFocusRingStyle(NSFocusRingPlacement placement);
 
 APPKIT_EXPORT void NSEraseRect(NSRect rect);
 

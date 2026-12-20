@@ -26,6 +26,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSCachedImageRep.h>
 #import <AppKit/NSCell.h>
 #import <AppKit/NSCIImageRep.h>
+#import <AppKit/NSClickGestureRecognizer.h>
 #import <AppKit/NSClipView.h>
 #import <AppKit/NSCollectionView.h>
 #import <AppKit/NSColor.h>
@@ -57,6 +58,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSFontPanel.h>
 #import <AppKit/NSForm.h>
 #import <AppKit/NSFormCell.h>
+#import <AppKit/NSGestureRecognizer.h>
 #import <AppKit/NSGlyphGenerator.h>
 #import <AppKit/NSGlyphInfo.h>
 #import <AppKit/NSGradient.h>
@@ -93,6 +95,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSPathComponentCell.h>
 #import <AppKit/NSPathControl.h>
 #import <AppKit/NSPDFImageRep.h>
+#import <AppKit/NSPopover.h>
 #import <AppKit/NSPopUpButton.h>
 #import <AppKit/NSPopUpButtonCell.h>
 #import <AppKit/NSPrinter.h>
@@ -151,6 +154,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSToolbar.h>
 #import <AppKit/NSToolbarItem.h>
 #import <AppKit/NSToolbarItemGroup.h>
+#import <AppKit/NSTouchBar.h>
+#import <AppKit/NSATSTypesetter.h>
+#import <AppKit/NSKeyBindingManager.h>
 #import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSTreeController.h>
 #import <AppKit/NSUserDefaultsController.h>

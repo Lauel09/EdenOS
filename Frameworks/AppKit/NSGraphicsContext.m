@@ -102,6 +102,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [[[self alloc] initWithGraphicsPort:context flipped:flipped] autorelease];
 }
 
++(NSGraphicsContext *)graphicsContextWithCGContext:(CGContextRef)graphicsPort flipped:(BOOL)initialFlippedState {
+   return [self graphicsContextWithGraphicsPort:graphicsPort flipped:initialFlippedState];
+}
+
 +(NSGraphicsContext *)graphicsContextWithBitmapImageRep:(NSBitmapImageRep *)imageRep {
    return [[[self alloc] initWithBitmapImageRep:imageRep] autorelease];
 }
@@ -181,6 +185,10 @@ NSMutableArray *NSCurrentFocusStack() {
 }
 
 -(CGContextRef)graphicsPort {
+   return _graphicsPort;
+}
+
+-(CGContextRef)CGContext {
    return _graphicsPort;
 }
 

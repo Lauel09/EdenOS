@@ -8,8 +8,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSBitmapImageRep.h>
+#import <AppKit/NSFontDescriptor.h>
 
-@class NSImageRep;
+@class NSImageRep, NSColor;
+
+typedef NSString *NSImageName;
+
+APPKIT_EXPORT NSImageName const NSImageNameStopProgressTemplate;
+APPKIT_EXPORT NSImageName const NSImageNameAdvanced;
+APPKIT_EXPORT NSImageName const NSImageNameApplicationIcon;
+APPKIT_EXPORT NSImageName const NSImageNameColorPanel;
+APPKIT_EXPORT NSImageName const NSImageNamePreferencesGeneral;
 
 typedef enum {
     NSImageCacheDefault,
@@ -17,6 +26,43 @@ typedef enum {
     NSImageCacheBySize,
     NSImageCacheNever,
 } NSImageCacheMode;
+
+enum {
+    NSImageSymbolScaleSmall = 1,
+    NSImageSymbolScaleMedium = 2,
+    NSImageSymbolScaleLarge = 3,
+};
+typedef NSInteger NSImageSymbolScale;
+
+@interface NSImageSymbolConfiguration : NSObject <NSCopying, NSCoding> {
+    CGFloat _pointSize;
+    NSFontWeight _weight;
+    NSImageSymbolScale _scale;
+    NSColor *_hierarchicalColor;
+    NSArray *_paletteColors;
+    BOOL _hasPointSize;
+    BOOL _hasWeight;
+    BOOL _hasScale;
+    BOOL _prefersMulticolor;
+}
+
++ (instancetype)configurationWithPointSize:(CGFloat)pointSize weight:(NSFontWeight)weight;
++ (instancetype)configurationWithPointSize:(CGFloat)pointSize weight:(NSFontWeight)weight scale:(NSImageSymbolScale)scale;
++ (instancetype)configurationWithScale:(NSImageSymbolScale)scale;
++ (instancetype)configurationWithHierarchicalColor:(NSColor *)hierarchicalColor;
++ (instancetype)configurationWithPaletteColors:(NSArray *)paletteColors;
++ (instancetype)configurationPreferringMulticolor;
+
+- (NSImageSymbolConfiguration *)configurationByApplyingConfiguration:(NSImageSymbolConfiguration *)configuration;
+
+- (CGFloat)pointSize;
+- (NSFontWeight)weight;
+- (NSImageSymbolScale)scale;
+- (NSColor *)hierarchicalColor;
+- (NSArray *)paletteColors;
+- (BOOL)prefersMulticolor;
+
+@end
 
 @interface NSImage : NSObject <NSCopying, NSCoding> {
     NSString *_name;
@@ -35,6 +81,9 @@ typedef enum {
     BOOL _isDataRetained;
     BOOL _cacheIsValid;
     NSImageCacheMode _cacheMode;
+    NSString *_symbolName;
+    NSImageSymbolConfiguration *_symbolConfiguration;
+    NSString *_accessibilityDescription;
 }
 
 + (NSArray *)imageFileTypes;
@@ -45,6 +94,12 @@ typedef enum {
 + (BOOL)canInitWithPasteboard:(NSPasteboard *)pasteboard;
 
 + imageNamed:(NSString *)name;
++ (instancetype)imageWithSystemSymbolName:(NSString *)symbolName accessibilityDescription:(NSString *)description;
+
+- (NSImage *)imageWithSymbolConfiguration:(NSImageSymbolConfiguration *)configuration;
+- (NSImageSymbolConfiguration *)symbolConfiguration;
+- (NSString *)accessibilityDescription;
+- (void)setAccessibilityDescription:(NSString *)description;
 
 - initWithSize:(NSSize)size;
 - initWithData:(NSData *)data;
@@ -107,16 +162,16 @@ typedef enum {
 - (BOOL)drawRepresentation:(NSImageRep *)representation inRect:(NSRect)rect;
 
 - (void)compositeToPoint:(NSPoint)point fromRect:(NSRect)rect operation:(NSCompositingOperation)operation;
-- (void)compositeToPoint:(NSPoint)point fromRect:(NSRect)rect operation:(NSCompositingOperation)operation fraction:(float)fraction;
+- (void)compositeToPoint:(NSPoint)point fromRect:(NSRect)rect operation:(NSCompositingOperation)operation fraction:(CGFloat)fraction;
 
 - (void)compositeToPoint:(NSPoint)point operation:(NSCompositingOperation)operation;
-- (void)compositeToPoint:(NSPoint)point operation:(NSCompositingOperation)operation fraction:(float)fraction;
+- (void)compositeToPoint:(NSPoint)point operation:(NSCompositingOperation)operation fraction:(CGFloat)fraction;
 
-- (void)dissolveToPoint:(NSPoint)point fraction:(float)fraction;
-- (void)dissolveToPoint:(NSPoint)point fromRect:(NSRect)rect fraction:(float)fraction;
+- (void)dissolveToPoint:(NSPoint)point fraction:(CGFloat)fraction;
+- (void)dissolveToPoint:(NSPoint)point fromRect:(NSRect)rect fraction:(CGFloat)fraction;
 
-- (void)drawAtPoint:(NSPoint)point fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(float)fraction;
-- (void)drawInRect:(NSRect)rect fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(float)fraction;
+- (void)drawAtPoint:(NSPoint)point fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(CGFloat)fraction;
+- (void)drawInRect:(NSRect)rect fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(CGFloat)fraction;
 
 @end
 

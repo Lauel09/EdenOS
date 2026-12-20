@@ -6,6 +6,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSObject.h>
+#import <Foundation/NSGeometry.h>
 #import <AppKit/AppKitExport.h>
 
 @class NSDictionary, NSAffineTransform, NSArray, NSSet;
@@ -21,11 +22,22 @@ APPKIT_EXPORT NSString *const NSFontFixedAdvanceAttribute;
 APPKIT_EXPORT NSString *const NSFontVisibleNameAttribute;
 
 typedef unsigned NSFontSymbolicTraits;
+typedef CGFloat NSFontWeight;
 
 APPKIT_EXPORT NSString *const NSFontSymbolicTrait;
 APPKIT_EXPORT NSString *const NSFontWeightTrait;
 APPKIT_EXPORT NSString *const NSFontWidthTrait;
 APPKIT_EXPORT NSString *const NSFontSlantTrait;
+
+APPKIT_EXPORT const NSFontWeight NSFontWeightUltraLight;
+APPKIT_EXPORT const NSFontWeight NSFontWeightThin;
+APPKIT_EXPORT const NSFontWeight NSFontWeightLight;
+APPKIT_EXPORT const NSFontWeight NSFontWeightRegular;
+APPKIT_EXPORT const NSFontWeight NSFontWeightMedium;
+APPKIT_EXPORT const NSFontWeight NSFontWeightSemibold;
+APPKIT_EXPORT const NSFontWeight NSFontWeightBold;
+APPKIT_EXPORT const NSFontWeight NSFontWeightHeavy;
+APPKIT_EXPORT const NSFontWeight NSFontWeightBlack;
 
 @interface NSFontDescriptor : NSObject <NSCopying> {
     NSDictionary *_attributes;

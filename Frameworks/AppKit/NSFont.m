@@ -255,6 +255,48 @@ static NSLock *_cacheLock=nil;
    return [self messageFontOfSize:size];
 }
 
++(NSFont *)systemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight {
+   float sz = (fontSize <= 0.0) ? 13.0f : (float)fontSize;
+   NSFont *font = nil;
+
+   if (weight >= NSFontWeightBold - 0.01) {
+      font = [NSFont fontWithName:[O2Font postscriptNameForDisplayName:@"Inter-Bold"] size:sz];
+      if (font == nil)
+         font = [self boldSystemFontOfSize:sz];
+   } else if (weight >= NSFontWeightSemibold - 0.01) {
+      font = [NSFont fontWithName:[O2Font postscriptNameForDisplayName:@"Inter-SemiBold"] size:sz];
+      if (font == nil)
+         font = [NSFont fontWithName:[O2Font postscriptNameForDisplayName:@"Inter-Bold"] size:sz];
+      if (font == nil)
+         font = [self boldSystemFontOfSize:sz];
+   } else if (weight >= NSFontWeightMedium - 0.01) {
+      font = [NSFont fontWithName:[O2Font postscriptNameForDisplayName:@"Inter-Medium"] size:sz];
+      if (font == nil)
+         font = [self systemFontOfSize:sz];
+   } else if (weight <= NSFontWeightLight + 0.01) {
+      font = [NSFont fontWithName:[O2Font postscriptNameForDisplayName:@"Inter-Light"] size:sz];
+      if (font == nil)
+         font = [self systemFontOfSize:sz];
+   } else {
+      font = [self systemFontOfSize:sz];
+   }
+
+   return font ? font : [self systemFontOfSize:sz];
+}
+
++(NSFont *)monospacedSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight {
+   float sz = (fontSize <= 0.0) ? 13.0f : (float)fontSize;
+   NSFont *font = nil;
+
+   if (weight >= NSFontWeightSemibold - 0.01) {
+      font = [NSFont fontWithName:[O2Font postscriptNameForDisplayName:@"Source Code Pro-Bold"] size:sz];
+   }
+   if (font == nil) {
+      font = [self userFixedPitchFontOfSize:sz];
+   }
+   return font ? font : [self systemFontOfSize:sz];
+}
+
 +(NSFont *)titleBarFontOfSize:(float)size {
     return [self boldSystemFontOfSize:size];
 }

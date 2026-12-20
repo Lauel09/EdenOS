@@ -12,6 +12,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @class NSImage, NSView;
 
 APPKIT_EXPORT NSString *const NSWorkspaceWillPowerOffNotification;
+APPKIT_EXPORT NSString *const NSWorkspaceDidWakeNotification;
+APPKIT_EXPORT NSString *const NSWorkspaceWillSleepNotification;
 
 APPKIT_EXPORT NSString *const NSWorkspaceRecycleOperation;
 

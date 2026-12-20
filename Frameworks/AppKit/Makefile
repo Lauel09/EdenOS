@@ -34,6 +34,7 @@ SRCS = \
     NSCachedImageRep.m \
     NSCell.m \
     NSCellUndoManager.m \
+    NSClickGestureRecognizer.m \
     NSClipView.m \
     NSCollectionView/NSCollectionView.m \
     NSCollectionView/NSCollectionViewItem.m \
@@ -96,6 +97,7 @@ SRCS = \
     NSFontTypeface.m \
     NSForm.m \
     NSFormCell.m \
+    NSGestureRecognizer.m \
     NSGlyphGenerator.m \
     NSGlyphInfo.m \
     NSGradient.m \
@@ -122,6 +124,7 @@ SRCS = \
     NSKeyValueBinding/NSTextBinder.m \
     NSKeyValueBinding/NSTextFieldBinder.m \
     NSKeyboardBinding/NSKeyboardBinding.m \
+    NSKeyboardBinding/NSKeyBindingManager.m \
     NSKeyboardBinding/NSKeyboardBindingManager.m \
     NSLevelIndicator.m \
     NSLevelIndicatorCell.m \
@@ -150,6 +153,7 @@ SRCS = \
     NSPathComponentCell.m \
     NSPathControl.m \
     NSPoofAnimation.m \
+    NSPopover.m \
     NSPopUpButton.m \
     NSPopUpButtonCell.m \
     NSPopUpView.m \
@@ -226,6 +230,7 @@ SRCS = \
     NSTextView.subproj/NSTextTab.m \
     NSTextView.subproj/NSTextView.m \
     NSTextView.subproj/NSTextViewSharedData.m \
+    NSTextView.subproj/NSATSTypesetter.m \
     NSTextView.subproj/NSTypesetter.m \
     NSTextView.subproj/NSTypesetter_concrete.m \
     NSTextView.subproj/NSUndoTextOperation.m \
@@ -234,6 +239,7 @@ SRCS = \
     NSTokenField.m \
     NSTokenFieldCell.m \
     NSToolTipWindow.m \
+    NSTouchBar.m \
     NSToolbar.subproj/NSToolbar.m \
     NSToolbar.subproj/NSToolbarCustomizationPalette.m \
     NSToolbar.subproj/NSToolbarCustomizationView.m \
@@ -304,6 +310,7 @@ HEADERS = \
     NSCachedImageRep.h \
     NSCell.h \
     NSCellUndoManager.h \
+    NSClickGestureRecognizer.h \
     NSClipView.h \
     NSCollectionView/NSCollectionView.h \
     NSCollectionView/NSCollectionViewItem.h \
@@ -369,6 +376,7 @@ HEADERS = \
     NSFontTypeface.h \
     NSForm.h \
     NSFormCell.h \
+    NSGestureRecognizer.h \
     NSGlyphGenerator.h \
     NSGlyphInfo.h \
     NSGradient.h \
@@ -394,6 +402,7 @@ HEADERS = \
     NSKeyValueBinding/NSTextBinder.h \
     NSKeyValueBinding/NSTextFieldBinder.h \
     NSKeyboardBinding/NSKeyboardBinding.h \
+    NSKeyboardBinding/NSKeyBindingManager.h \
     NSKeyboardBinding/NSKeyboardBindingManager.h \
     NSLevelIndicator.h \
     NSMatrix.h \
@@ -421,6 +430,7 @@ HEADERS = \
     NSPathComponentCell.h \
     NSPathControl.h \
     NSPoofAnimation.h \
+    NSPopover.h \
     NSPopUpButton.h \
     NSPopUpButtonCell.h \
     NSPopUpView.h \
@@ -500,6 +510,7 @@ HEADERS = \
     NSTextView.subproj/NSTextTab.h \
     NSTextView.subproj/NSTextView.h \
     NSTextView.subproj/NSTextViewSharedData.h \
+    NSTextView.subproj/NSATSTypesetter.h \
     NSTextView.subproj/NSTypesetter.h \
     NSTextView.subproj/NSTypesetter_concrete.h \
     NSTextView.subproj/NSUndoTextOperation.h \
@@ -508,6 +519,7 @@ HEADERS = \
     NSTokenField.h \
     NSTokenFieldCell.h \
     NSToolTipWindow.h \
+    NSTouchBar.h \
     NSToolbar.subproj/NSToolbar.h \
     NSToolbar.subproj/NSToolbarCustomizationPalette.h \
     NSToolbar.subproj/NSToolbarCustomizationView.h \
