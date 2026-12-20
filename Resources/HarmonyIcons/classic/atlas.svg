@@ -1,0 +1,39 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1AB8A8"/>
+      <stop offset="50%" stop-color="#0D6E66"/>
+      <stop offset="100%" stop-color="#084742"/>
+    </linearGradient>
+    <linearGradient id="bevel" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.45"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.30"/>
+    </linearGradient>
+    <linearGradient id="folio" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#D8D1C3"/>
+    </linearGradient>
+    <linearGradient id="amber" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+  </defs>
+  <!-- Tactile Classic shadow + beveled frame -->
+  <rect x="16" y="20" width="224" height="224" rx="38" fill="#042422" fill-opacity="0.35"/>
+  <rect x="16" y="14" width="224" height="224" rx="38" fill="url(#bg)"/>
+  <rect x="16" y="14" width="224" height="224" rx="38" fill="url(#bevel)"/>
+  <rect x="20" y="18" width="216" height="216" rx="34" fill="none" stroke="#FFFFFF" stroke-opacity="0.42" stroke-width="3"/>
+  <rect x="16" y="14" width="224" height="224" rx="38" fill="none" stroke="#063733" stroke-width="3"/>
+  <!-- Recessed folio with contact shadow -->
+  <path d="M58 92c0-10 8-18 18-18h36c6 0 12 3 15 8l7 10h50c10 0 18 8 18 18v74c0 10-8 18-18 18H76c-10 0-18-8-18-18V92z" fill="#052E2B" fill-opacity="0.45"/>
+  <path d="M54 84c0-10 8-18 18-18h36c6 0 12 3 15 8l7 10h54c10 0 18 8 18 18v74c0 10-8 18-18 18H72c-10 0-18-8-18-18V84z" fill="url(#folio)" stroke="#B5AD9E" stroke-width="2.5"/>
+  <!-- Dimensional compass medallion -->
+  <circle cx="128" cy="141" r="40" fill="#0B544E" fill-opacity="0.18"/>
+  <circle cx="128" cy="138" r="38" fill="#FAF7F2" stroke="#0C635D" stroke-width="5"/>
+  <circle cx="128" cy="138" r="28" fill="none" stroke="#0C635D" stroke-opacity="0.35" stroke-width="2"/>
+  <polygon points="150,116 134,144 122,132" fill="url(#amber)"/>
+  <polygon points="106,160 122,132 134,144" fill="#0C635D"/>
+  <circle cx="128" cy="138" r="6" fill="#FFFFFF" stroke="#0C635D" stroke-width="3"/>
+</svg>

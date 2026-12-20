@@ -1,0 +1,40 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4338CA"/>
+      <stop offset="55%" stop-color="#312E81"/>
+      <stop offset="100%" stop-color="#1E1B4B"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#FDE68A" stop-opacity="0.95"/>
+      <stop offset="55%" stop-color="#F59E0B" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.0"/>
+    </linearGradient>
+    <linearGradient id="beamL" x1="100%" y1="50%" x2="0%" y2="50%">
+      <stop offset="0%" stop-color="#FDE68A" stop-opacity="0.95"/>
+      <stop offset="55%" stop-color="#F59E0B" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.0"/>
+    </linearGradient>
+    <radialGradient id="core" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFFBEB"/>
+      <stop offset="45%" stop-color="#FCD34D"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </radialGradient>
+  </defs>
+  <rect x="14" y="14" width="228" height="228" rx="54" fill="url(#bg)"/>
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="none" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="2.5"/>
+  <!-- Radiant concentric rings -->
+  <circle cx="128" cy="112" r="76" fill="none" stroke="#FCD34D" stroke-opacity="0.16" stroke-width="3"/>
+  <circle cx="128" cy="112" r="54" fill="none" stroke="#FCD34D" stroke-opacity="0.30" stroke-width="3.5"/>
+  <!-- Sweeping lighthouse beams -->
+  <polygon points="128,112 222,72 222,144" fill="url(#beam)"/>
+  <polygon points="128,112 34,72 34,144" fill="url(#beamL)"/>
+  <!-- Beacon tower base -->
+  <path d="M104 198h48l-10-66h-28l-10 66z" fill="#E0E7FF"/>
+  <rect x="96" y="194" width="64" height="12" rx="6" fill="#C7D2FE"/>
+  <rect x="108" y="148" width="40" height="10" rx="3" fill="#4338CA" fill-opacity="0.35"/>
+  <!-- Radiant beacon lantern core -->
+  <circle cx="128" cy="112" r="24" fill="url(#core)"/>
+  <circle cx="128" cy="112" r="11" fill="#FFFBEB"/>
+</svg>

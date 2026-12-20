@@ -211,6 +211,7 @@ CUI_EXTERN
 
 NS_ASSUME_NONNULL_END
 
+#import "HarmonyTheme.h"
 #import "CoreUISymbols.h"
 
 #endif /* EDEN_COREUI_H */

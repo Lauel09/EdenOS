@@ -1,0 +1,32 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#3A3631"/>
+      <stop offset="50%" stop-color="#24211E"/>
+      <stop offset="100%" stop-color="#141210"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0D1917"/>
+      <stop offset="100%" stop-color="#122623"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#14B8A6"/>
+      <stop offset="50%" stop-color="#38DFC9"/>
+      <stop offset="100%" stop-color="#99F6E4"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="20" width="224" height="224" rx="38" fill="#000000" fill-opacity="0.40"/>
+  <rect x="16" y="14" width="224" height="224" rx="38" fill="url(#bg)"/>
+  <rect x="20" y="18" width="216" height="216" rx="34" fill="none" stroke="#FFFFFF" stroke-opacity="0.30" stroke-width="3"/>
+  <rect x="16" y="14" width="224" height="224" rx="38" fill="none" stroke="#0C0B0A" stroke-width="3"/>
+  <!-- Recessed oscilloscope screen -->
+  <rect x="34" y="40" width="188" height="172" rx="18" fill="url(#screen)" stroke="#4D4841" stroke-width="3.5"/>
+  <line x1="42" y1="84" x2="214" y2="84" stroke="#2DD4BF" stroke-opacity="0.16" stroke-width="2"/>
+  <line x1="42" y1="126" x2="214" y2="126" stroke="#2DD4BF" stroke-opacity="0.24" stroke-width="2"/>
+  <line x1="42" y1="168" x2="214" y2="168" stroke="#2DD4BF" stroke-opacity="0.16" stroke-width="2"/>
+  <line x1="92" y1="46" x2="92" y2="206" stroke="#2DD4BF" stroke-opacity="0.12" stroke-width="2"/>
+  <line x1="164" y1="46" x2="164" y2="206" stroke="#2DD4BF" stroke-opacity="0.12" stroke-width="2"/>
+  <path d="M44 130h32l15-28 21 64 23-92 19 72 15-16h43" fill="none" stroke="url(#wave)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="208" cy="130" r="8" fill="#99F6E4"/>
+</svg>

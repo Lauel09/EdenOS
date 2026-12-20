@@ -1,0 +1,35 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2E2B27"/>
+      <stop offset="55%" stop-color="#211F1C"/>
+      <stop offset="100%" stop-color="#141311"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#14B8A6"/>
+      <stop offset="50%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#5EEAD4"/>
+    </linearGradient>
+    <linearGradient id="fillwave" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+  <rect x="14" y="14" width="228" height="228" rx="54" fill="url(#bg)"/>
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="2.5"/>
+  <!-- Subtle telemetry grid -->
+  <line x1="42" y1="84" x2="214" y2="84" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2"/>
+  <line x1="42" y1="128" x2="214" y2="128" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="2"/>
+  <line x1="42" y1="172" x2="214" y2="172" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2"/>
+  <line x1="88" y1="48" x2="88" y2="208" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="2"/>
+  <line x1="128" y1="48" x2="128" y2="208" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="2"/>
+  <line x1="168" y1="48" x2="168" y2="208" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="2"/>
+  <!-- Soft glow under waveform -->
+  <path d="M40 132h34l16-30 22 68 24-96 20 76 16-18h44v54H40z" fill="url(#fillwave)"/>
+  <!-- Crisp heartbeat trace -->
+  <path d="M40 132h34l16-30 22 68 24-96 20 76 16-18h44" fill="none" stroke="url(#wave)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Leading live dot -->
+  <circle cx="212" cy="132" r="9" fill="#5EEAD4"/>
+  <circle cx="212" cy="132" r="16" fill="#2DD4BF" fill-opacity="0.28"/>
+</svg>

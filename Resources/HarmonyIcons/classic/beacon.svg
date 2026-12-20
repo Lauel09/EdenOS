@@ -1,0 +1,38 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="50%" stop-color="#312E81"/>
+      <stop offset="100%" stop-color="#17143A"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#FEF08A" stop-opacity="0.95"/>
+      <stop offset="60%" stop-color="#F59E0B" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.0"/>
+    </linearGradient>
+    <linearGradient id="beamL" x1="100%" y1="50%" x2="0%" y2="50%">
+      <stop offset="0%" stop-color="#FEF08A" stop-opacity="0.95"/>
+      <stop offset="60%" stop-color="#F59E0B" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.0"/>
+    </linearGradient>
+    <radialGradient id="core" cx="45%" cy="40%" r="55%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="40%" stop-color="#FDE047"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </radialGradient>
+  </defs>
+  <rect x="16" y="20" width="224" height="224" rx="38" fill="#0D0B24" fill-opacity="0.45"/>
+  <rect x="16" y="14" width="224" height="224" rx="38" fill="url(#bg)"/>
+  <rect x="20" y="18" width="216" height="216" rx="34" fill="none" stroke="#FFFFFF" stroke-opacity="0.36" stroke-width="3"/>
+  <rect x="16" y="14" width="224" height="224" rx="38" fill="none" stroke="#121030" stroke-width="3"/>
+  <circle cx="128" cy="110" r="74" fill="none" stroke="#FDE047" stroke-opacity="0.22" stroke-width="3.5"/>
+  <circle cx="128" cy="110" r="50" fill="none" stroke="#FDE047" stroke-opacity="0.38" stroke-width="4"/>
+  <polygon points="128,110 220,70 220,142" fill="url(#beam)"/>
+  <polygon points="128,110 36,70 36,142" fill="url(#beamL)"/>
+  <!-- Dimensional tower -->
+  <path d="M102 198h52l-11-68h-30l-11 68z" fill="#E0E7FF" stroke="#818CF8" stroke-width="2.5"/>
+  <rect x="92" y="192" width="72" height="14" rx="5" fill="#C7D2FE" stroke="#6366F1" stroke-width="2"/>
+  <circle cx="128" cy="110" r="25" fill="url(#core)" stroke="#B45309" stroke-width="2.5"/>
+  <circle cx="128" cy="110" r="11" fill="#FFFBEB"/>
+</svg>

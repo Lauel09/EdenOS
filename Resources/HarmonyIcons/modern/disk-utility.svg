@@ -1,0 +1,31 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#254C73"/>
+      <stop offset="55%" stop-color="#1E3A5F"/>
+      <stop offset="100%" stop-color="#13263E"/>
+    </linearGradient>
+    <linearGradient id="platter" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="50%" stop-color="#CBD5E1"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
+    </linearGradient>
+    <linearGradient id="arm" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#0F766E"/>
+    </linearGradient>
+  </defs>
+  <rect x="14" y="14" width="228" height="228" rx="54" fill="url(#bg)"/>
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="2.5"/>
+  <!-- Outer brushed metallic platter -->
+  <circle cx="122" cy="120" r="70" fill="url(#platter)"/>
+  <circle cx="122" cy="120" r="54" fill="none" stroke="#1E3A5F" stroke-opacity="0.22" stroke-width="3"/>
+  <circle cx="122" cy="120" r="38" fill="none" stroke="#1E3A5F" stroke-opacity="0.18" stroke-width="2.5"/>
+  <!-- Spindle hub -->
+  <circle cx="122" cy="120" r="20" fill="#1E3A5F"/>
+  <circle cx="122" cy="120" r="9" fill="#E2E8F0"/>
+  <!-- Precision teal caliper actuator arm -->
+  <path d="M188 188l-46-48c-5-5-13-1-10 6l26 56c3 7 12 9 18 5l12-7c5-3 6-8 0-12z" fill="url(#arm)"/>
+  <circle cx="182" cy="184" r="13" fill="#FFFDF9" stroke="#0F766E" stroke-width="4"/>
+</svg>

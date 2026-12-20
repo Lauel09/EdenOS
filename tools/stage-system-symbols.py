@@ -1,599 +1,1164 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
 """
-stage-system-symbols.py -- Upstream Lucide (ISC) -> EdenOS CoreGlyphs.bundle stager.
+stage-system-symbols.py (v2) -- EdenOS Harmony Vector Symbol Pipeline.
 
-Downloads and SHA-256 verifies a pinned upstream Lucide icon release
-(lucide-static@1.91.0, ISC license) out-of-tree under:
-    /Users/ariya/eden-os/build/third_party/lucide-icons/
+Packs ~500+ canonical SF Symbol mappings backed by:
+  - Upstream @phosphor-icons/core@2.1.1 (MIT) across all 6 native weights:
+    thin, light, regular, bold, fill, duotone
+  - Upstream lucide-static@1.91.0 (ISC) fallbacks for macOS-specific symbols
+  - Original EdenOS HarmonyIcons (MPL-2.0): Eden Leaf emblem + 7 first-party
+    app icons (Atlas, Beacon, Pulse, Settings, Console, Disk Utility, Installer)
+    in both Harmony Modern and Harmony Classic styles + Folder/Document/Volume
 
-Rasterizes 98 canonical Apple SF Symbol names at 5 crisp optical sizes
-(16, 24, 32, 48, 64 px) as pure-white (#FFFFFF) premultiplied RGBA
-alpha-template PNGs with uniform optical padding and tuned stroke weights,
-and stages CoreGlyphs.bundle into sysroot-arm64 and/or sysroot-amd64.
+Outputs a single mmap-friendly, per-entry zlib-compressed binary archive:
+  /System/Library/CoreServices/CoreGlyphs.bundle/Contents/Resources/HarmonySymbols.pack
+plus SymbolMap.plist and Info.plist into sysroot-arm64 and/or sysroot-amd64.
 
 Usage:
-    python3 tools/stage-system-symbols.py [--arch arm64|amd64|both] [--force]
+    /usr/bin/python3 tools/stage-system-symbols.py [--arch arm64|amd64|both]
 """
 
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
-import hashlib
 import os
 import plistlib
 import re
 import shutil
 import struct
-import subprocess
 import sys
 import tarfile
-import tempfile
 import zlib
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Set, Tuple
 
-LUCIDE_PKG = "lucide-static"
-LUCIDE_VERSION = "1.91.0"
-LUCIDE_TARBALL = f"{LUCIDE_PKG}-{LUCIDE_VERSION}.tgz"
-LUCIDE_SHA256 = "98e0b4bf2995f4fcf356442c6dc6e66980c4d5d45f71a2635d01be1a0b327b5d"
+HSYM_MAGIC = 0x4D595348  # 'HSYM'
+HSYM_VERSION = 1
 
-OPTICAL_SIZES = (16, 24, 32, 48, 64)
+PHOSPHOR_WEIGHTS = ("thin", "light", "regular", "bold", "fill", "duotone")
 
-# Optical stroke width normalized to 24x24 Lucide viewBox per pixel bucket.
-# Slightly heavier at 16px/24px so 13pt @1x/@2x menu bar symbols stay legible;
-# refined at 32px-64px to match macOS SF Symbols Regular/Medium weight.
-STROKE_WIDTH_BY_SIZE = {
-    16: 2.25,
-    24: 2.15,
-    32: 2.00,
-    48: 1.85,
-    64: 1.75,
+# ---------------------------------------------------------------------------
+# Curated SF Symbol -> (source, icon_name, default_weight)
+# source:
+#   "phosphor" : @phosphor-icons/core@2.1.1 (all 6 weights packed)
+#   "lucide"   : lucide-static@1.91.0 (ISC fallback)
+#   "eden"     : Resources/HarmonyIcons/<icon_name>.svg (MPL-2.0)
+# ---------------------------------------------------------------------------
+PHOSPHOR_SYMBOLS: Dict[str, Tuple[str, str]] = {
+    # --- 1. Menu Bar, System Status & Connectivity ---
+    "wifi": ("wifi-high", "regular"),
+    "wifi.slash": ("wifi-slash", "regular"),
+    "wifi.exclamationmark": ("wifi-x", "regular"),
+    "wifi.router": ("wifi-high", "regular"),
+    "antenna.radiowaves.left.and.right": ("broadcast", "regular"),
+    "dot.radiowaves.left.and.right": ("broadcast", "regular"),
+    "network": ("globe", "regular"),
+    "globe": ("globe", "regular"),
+    "globe.americas": ("globe-hemisphere-west", "regular"),
+    "globe.europe.africa": ("globe-hemisphere-east", "regular"),
+    "globe.asia.australia": ("globe-hemisphere-east", "regular"),
+    "bluetooth": ("bluetooth", "regular"),
+    "airplayaudio": ("airplay", "regular"),
+    "airplayvideo": ("airplay", "regular"),
+    "speaker": ("speaker-none", "regular"),
+    "speaker.fill": ("speaker-none", "fill"),
+    "speaker.slash": ("speaker-slash", "regular"),
+    "speaker.slash.fill": ("speaker-slash", "fill"),
+    "speaker.wave.1": ("speaker-low", "regular"),
+    "speaker.wave.1.fill": ("speaker-low", "fill"),
+    "speaker.wave.2": ("speaker-high", "regular"),
+    "speaker.wave.2.fill": ("speaker-high", "fill"),
+    "speaker.wave.3": ("speaker-high", "regular"),
+    "speaker.wave.3.fill": ("speaker-high", "fill"),
+    "battery.0": ("battery-empty", "regular"),
+    "battery.25": ("battery-low", "regular"),
+    "battery.50": ("battery-medium", "regular"),
+    "battery.75": ("battery-high", "regular"),
+    "battery.100": ("battery-full", "regular"),
+    "battery.100.bolt": ("battery-charging", "regular"),
+    "bolt": ("lightning", "regular"),
+    "bolt.fill": ("lightning", "fill"),
+    "bolt.slash": ("lightning-slash", "regular"),
+    "bolt.circle": ("lightning", "duotone"),
+    "bolt.circle.fill": ("lightning", "fill"),
+    "clock": ("clock", "regular"),
+    "clock.fill": ("clock", "fill"),
+    "clock.arrow.circlepath": ("clock-counter-clockwise", "regular"),
+    "alarm": ("alarm", "regular"),
+    "alarm.fill": ("alarm", "fill"),
+    "timer": ("timer", "regular"),
+    "stopwatch": ("timer", "regular"),
+    "hourglass": ("hourglass", "regular"),
+    "hourglass.tophalf.filled": ("hourglass-high", "regular"),
+    "hourglass.bottomhalf.filled": ("hourglass-low", "regular"),
+    "sun.max": ("sun", "regular"),
+    "sun.max.fill": ("sun", "fill"),
+    "sun.min": ("sun-dim", "regular"),
+    "sun.min.fill": ("sun-dim", "fill"),
+    "sunrise": ("sun-horizon", "regular"),
+    "sunset": ("sun-horizon", "regular"),
+    "moon": ("moon", "regular"),
+    "moon.fill": ("moon", "fill"),
+    "moon.stars": ("moon-stars", "regular"),
+    "moon.stars.fill": ("moon-stars", "fill"),
+    "zzz": ("moon-stars", "regular"),
+    "cloud": ("cloud", "regular"),
+    "cloud.fill": ("cloud", "fill"),
+    "cloud.rain": ("cloud-rain", "regular"),
+    "cloud.bolt": ("cloud-lightning", "regular"),
+    "cloud.snow": ("cloud-snow", "regular"),
+    "cloud.sun": ("cloud-sun", "regular"),
+    "cloud.moon": ("cloud-moon", "regular"),
+    "wind": ("wind", "regular"),
+    "snowflake": ("snowflake", "regular"),
+    "drop": ("drop", "regular"),
+    "drop.fill": ("drop", "fill"),
+    "flame": ("flame", "regular"),
+    "flame.fill": ("flame", "fill"),
+    "bell": ("bell", "regular"),
+    "bell.fill": ("bell", "fill"),
+    "bell.slash": ("bell-slash", "regular"),
+    "bell.slash.fill": ("bell-slash", "fill"),
+    "bell.badge": ("bell-ringing", "regular"),
+    "bell.badge.fill": ("bell-ringing", "fill"),
+    "magnifyingglass": ("magnifying-glass", "regular"),
+    "magnifyingglass.circle": ("magnifying-glass", "duotone"),
+    "magnifyingglass.circle.fill": ("magnifying-glass", "fill"),
+    "plus.magnifyingglass": ("magnifying-glass-plus", "regular"),
+    "minus.magnifyingglass": ("magnifying-glass-minus", "regular"),
+    "power": ("power", "regular"),
+    "restart": ("arrow-clockwise", "regular"),
+    "sleep": ("moon", "regular"),
+
+    # --- 2. Settings, Hardware, Security & Privacy ---
+    "gear": ("gear", "regular"),
+    "gear.fill": ("gear", "fill"),
+    "gearshape": ("gear", "regular"),
+    "gearshape.fill": ("gear", "fill"),
+    "gearshape.2": ("gear-six", "regular"),
+    "gearshape.2.fill": ("gear-six", "fill"),
+    "slider.horizontal.3": ("sliders-horizontal", "regular"),
+    "slider.vertical.3": ("sliders", "regular"),
+    "switch.2": ("toggle-right", "regular"),
+    "paintbrush": ("paint-brush", "regular"),
+    "paintbrush.fill": ("paint-brush", "fill"),
+    "paintpalette": ("palette", "regular"),
+    "paintpalette.fill": ("palette", "fill"),
+    "eyedropper": ("eyedropper", "regular"),
+    "swatchpalette": ("swatches", "regular"),
+    "sparkles": ("sparkle", "regular"),
+    "wand.and.stars": ("magic-wand", "regular"),
+    "display": ("monitor", "regular"),
+    "display.2": ("monitor", "duotone"),
+    "desktopcomputer": ("desktop", "regular"),
+    "laptopcomputer": ("laptop", "regular"),
+    "ipad": ("device-tablet", "regular"),
+    "iphone": ("device-mobile", "regular"),
+    "applewatch": ("watch", "regular"),
+    "tv": ("television", "regular"),
+    "keyboard": ("keyboard", "regular"),
+    "computermouse": ("mouse", "regular"),
+    "computermouse.fill": ("mouse", "fill"),
+    "gamecontroller": ("game-controller", "regular"),
+    "gamecontroller.fill": ("game-controller", "fill"),
+    "headphones": ("headphones", "regular"),
+    "mic": ("microphone", "regular"),
+    "mic.fill": ("microphone", "fill"),
+    "mic.slash": ("microphone-slash", "regular"),
+    "mic.slash.fill": ("microphone-slash", "fill"),
+    "camera": ("camera", "regular"),
+    "camera.fill": ("camera", "fill"),
+    "video": ("video-camera", "regular"),
+    "video.fill": ("video-camera", "fill"),
+    "video.slash": ("video-camera-slash", "regular"),
+    "printer": ("printer", "regular"),
+    "printer.fill": ("printer", "fill"),
+    "scanner": ("scan", "regular"),
+    "cpu": ("cpu", "regular"),
+    "cpu.fill": ("cpu", "fill"),
+    "memorychip": ("memory", "regular"),
+    "memorychip.fill": ("memory", "fill"),
+    "thermometer": ("thermometer", "regular"),
+    "thermometer.medium": ("thermometer-simple", "regular"),
+    "thermometer.sun": ("thermometer-hot", "regular"),
+    "thermometer.snowflake": ("thermometer-cold", "regular"),
+    "gauge": ("gauge", "regular"),
+    "gauge.medium": ("gauge", "regular"),
+    "gauge.high": ("speedometer", "regular"),
+    "speedometer": ("speedometer", "regular"),
+    "waveform.path.ecg": ("pulse", "regular"),
+    "waveform": ("waveform", "regular"),
+    "chart.bar": ("chart-bar", "regular"),
+    "chart.bar.fill": ("chart-bar", "fill"),
+    "chart.line.uptrend.xyaxis": ("chart-line-up", "regular"),
+    "chart.pie": ("chart-pie", "regular"),
+    "chart.pie.fill": ("chart-pie", "fill"),
+    "lock": ("lock", "regular"),
+    "lock.fill": ("lock", "fill"),
+    "lock.open": ("lock-open", "regular"),
+    "lock.open.fill": ("lock-open", "fill"),
+    "lock.shield": ("shield-check", "regular"),
+    "lock.shield.fill": ("shield-check", "fill"),
+    "key": ("key", "regular"),
+    "key.fill": ("key", "fill"),
+    "key.horizontal": ("key", "regular"),
+    "key.horizontal.fill": ("key", "fill"),
+    "shield": ("shield", "regular"),
+    "shield.fill": ("shield", "fill"),
+    "shield.lefthalf.filled": ("shield", "duotone"),
+    "shield.slash": ("shield-slash", "regular"),
+    "checkmark.shield": ("shield-check", "regular"),
+    "checkmark.shield.fill": ("shield-check", "fill"),
+    "exclamationmark.shield": ("shield-warning", "regular"),
+    "exclamationmark.shield.fill": ("shield-warning", "fill"),
+    "hand.raised": ("hand-palm", "regular"),
+    "hand.raised.fill": ("hand-palm", "fill"),
+    "hand.point.up.left": ("cursor", "regular"),
+    "hand.point.up.left.fill": ("cursor", "fill"),
+    "touchid": ("fingerprint", "regular"),
+    "faceid": ("smiley", "regular"),
+    "person": ("user", "regular"),
+    "person.fill": ("user", "fill"),
+    "person.circle": ("user-circle", "regular"),
+    "person.circle.fill": ("user-circle", "fill"),
+    "person.crop.circle": ("user-circle", "regular"),
+    "person.crop.circle.fill": ("user-circle", "fill"),
+    "person.crop.square": ("user-square", "regular"),
+    "person.2": ("users", "regular"),
+    "person.2.fill": ("users", "fill"),
+    "person.3": ("users-three", "regular"),
+    "person.3.fill": ("users-three", "fill"),
+    "person.badge.plus": ("user-plus", "regular"),
+    "person.badge.minus": ("user-minus", "regular"),
+    "person.badge.key": ("user-gear", "regular"),
+    "accessibility": ("wheelchair", "regular"),
+    "figure.stand": ("person", "regular"),
+
+    # --- 3. Window Chrome, Navigation, Arrows & Controls ---
+    "xmark": ("x", "regular"),
+    "xmark.circle": ("x-circle", "regular"),
+    "xmark.circle.fill": ("x-circle", "fill"),
+    "xmark.square": ("x-square", "regular"),
+    "xmark.square.fill": ("x-square", "fill"),
+    "xmark.octagon": ("prohibit", "regular"),
+    "xmark.octagon.fill": ("prohibit", "fill"),
+    "plus": ("plus", "regular"),
+    "plus.circle": ("plus-circle", "regular"),
+    "plus.circle.fill": ("plus-circle", "fill"),
+    "plus.square": ("plus-square", "regular"),
+    "plus.square.fill": ("plus-square", "fill"),
+    "minus": ("minus", "regular"),
+    "minus.circle": ("minus-circle", "regular"),
+    "minus.circle.fill": ("minus-circle", "fill"),
+    "minus.square": ("minus-square", "regular"),
+    "minus.square.fill": ("minus-square", "fill"),
+    "checkmark": ("check", "regular"),
+    "checkmark.circle": ("check-circle", "regular"),
+    "checkmark.circle.fill": ("check-circle", "fill"),
+    "checkmark.square": ("check-square", "regular"),
+    "checkmark.square.fill": ("check-square", "fill"),
+    "chevron.left": ("caret-left", "regular"),
+    "chevron.right": ("caret-right", "regular"),
+    "chevron.up": ("caret-up", "regular"),
+    "chevron.down": ("caret-down", "regular"),
+    "chevron.up.chevron.down": ("caret-up-down", "regular"),
+    "chevron.left.2": ("caret-double-left", "regular"),
+    "chevron.right.2": ("caret-double-right", "regular"),
+    "chevron.up.circle": ("caret-circle-up", "regular"),
+    "chevron.down.circle": ("caret-circle-down", "regular"),
+    "chevron.left.circle": ("caret-circle-left", "regular"),
+    "chevron.right.circle": ("caret-circle-right", "regular"),
+    "arrow.left": ("arrow-left", "regular"),
+    "arrow.right": ("arrow-right", "regular"),
+    "arrow.up": ("arrow-up", "regular"),
+    "arrow.down": ("arrow-down", "regular"),
+    "arrow.up.left": ("arrow-up-left", "regular"),
+    "arrow.up.right": ("arrow-up-right", "regular"),
+    "arrow.down.left": ("arrow-down-left", "regular"),
+    "arrow.down.right": ("arrow-down-right", "regular"),
+    "arrow.left.circle": ("arrow-circle-left", "regular"),
+    "arrow.left.circle.fill": ("arrow-circle-left", "fill"),
+    "arrow.right.circle": ("arrow-circle-right", "regular"),
+    "arrow.right.circle.fill": ("arrow-circle-right", "fill"),
+    "arrow.up.circle": ("arrow-circle-up", "regular"),
+    "arrow.up.circle.fill": ("arrow-circle-up", "fill"),
+    "arrow.down.circle": ("arrow-circle-down", "regular"),
+    "arrow.down.circle.fill": ("arrow-circle-down", "fill"),
+    "arrow.clockwise": ("arrow-clockwise", "regular"),
+    "arrow.counterclockwise": ("arrow-counter-clockwise", "regular"),
+    "arrow.2.squarepath": ("arrows-clockwise", "regular"),
+    "arrow.triangle.2.circlepath": ("arrows-clockwise", "regular"),
+    "arrow.up.arrow.down": ("arrows-down-up", "regular"),
+    "arrow.left.arrow.right": ("arrows-left-right", "regular"),
+    "arrow.uturn.left": ("arrow-u-up-left", "regular"),
+    "arrow.uturn.right": ("arrow-u-up-right", "regular"),
+    "arrow.uturn.backward": ("arrow-u-up-left", "regular"),
+    "arrow.uturn.forward": ("arrow-u-up-right", "regular"),
+    "arrow.turn.down.left": ("arrow-elbow-down-left", "regular"),
+    "arrow.turn.down.right": ("arrow-elbow-down-right", "regular"),
+    "arrow.up.right.square": ("arrow-square-out", "regular"),
+    "arrow.down.to.line": ("arrow-line-down", "regular"),
+    "arrow.up.to.line": ("arrow-line-up", "regular"),
+    "arrow.left.to.line": ("arrow-line-left", "regular"),
+    "arrow.right.to.line": ("arrow-line-right", "regular"),
+    "arrow.up.left.and.arrow.down.right": ("arrows-out-simple", "regular"),
+    "arrow.down.right.and.arrow.up.left": ("arrows-in-simple", "regular"),
+    "ellipsis": ("dots-three", "regular"),
+    "ellipsis.circle": ("dots-three-circle", "regular"),
+    "ellipsis.circle.fill": ("dots-three-circle", "fill"),
+    "ellipsis.vertical": ("dots-three-vertical", "regular"),
+    "line.3.horizontal": ("list", "regular"),
+    "line.3.horizontal.decrease": ("funnel-simple", "regular"),
+    "line.3.horizontal.decrease.circle": ("funnel", "regular"),
+    "sidebar.left": ("sidebar", "regular"),
+    "sidebar.right": ("sidebar-simple", "regular"),
+    "rectangle.split.3x1": ("columns", "regular"),
+    "rectangle.split.2x1": ("columns", "regular"),
+    "rectangle.split.1x2": ("rows", "regular"),
+    "square.split.2x1": ("columns", "regular"),
+    "square.split.1x2": ("rows", "regular"),
+    "square.grid.2x2": ("squares-four", "regular"),
+    "square.grid.2x2.fill": ("squares-four", "fill"),
+    "square.grid.3x3": ("grid-nine", "regular"),
+    "rectangle.grid.1x2": ("rows", "regular"),
+    "list.bullet": ("list-bullets", "regular"),
+    "list.number": ("list-numbers", "regular"),
+    "list.dash": ("list-dashes", "regular"),
+    "list.star": ("list-star", "regular"),
+    "checklist": ("list-checks", "regular"),
+    "info": ("info", "regular"),
+    "info.circle": ("info", "regular"),
+    "info.circle.fill": ("info", "fill"),
+    "questionmark": ("question", "regular"),
+    "questionmark.circle": ("question", "regular"),
+    "questionmark.circle.fill": ("question", "fill"),
+    "questionmark.square.dashed": ("question", "duotone"),
+    "exclamationmark": ("warning", "regular"),
+    "exclamationmark.circle": ("warning-circle", "regular"),
+    "exclamationmark.circle.fill": ("warning-circle", "fill"),
+    "exclamationmark.triangle": ("warning", "regular"),
+    "exclamationmark.triangle.fill": ("warning", "fill"),
+    "exclamationmark.octagon": ("warning-octagon", "regular"),
+    "exclamationmark.octagon.fill": ("warning-octagon", "fill"),
+    "nosign": ("prohibit", "regular"),
+
+    # --- 4. Files, Atlas, Storage, Dock & Clipboard ---
+    "house": ("house", "regular"),
+    "house.fill": ("house", "fill"),
+    "building.2": ("buildings", "regular"),
+    "folder": ("folder", "regular"),
+    "folder.fill": ("folder", "fill"),
+    "folder.badge.plus": ("folder-plus", "regular"),
+    "folder.badge.minus": ("folder-minus", "regular"),
+    "folder.badge.person.crop": ("folder-user", "regular"),
+    "folder.badge.gearshape": ("folder-simple", "regular"),
+    "folder.open": ("folder-open", "regular"),
+    "doc": ("file", "regular"),
+    "doc.fill": ("file", "fill"),
+    "doc.text": ("file-text", "regular"),
+    "doc.text.fill": ("file-text", "fill"),
+    "doc.plaintext": ("file-text", "regular"),
+    "doc.richtext": ("file-doc", "regular"),
+    "doc.badge.plus": ("file-plus", "regular"),
+    "doc.badge.minus": ("file-minus", "regular"),
+    "doc.badge.arrow.up": ("file-arrow-up", "regular"),
+    "doc.badge.gearshape": ("file-code", "regular"),
+    "doc.text.magnifyingglass": ("file-magnifying-glass", "regular"),
+    "doc.zipper": ("file-zip", "regular"),
+    "doc.on.doc": ("copy", "regular"),
+    "doc.on.doc.fill": ("copy", "fill"),
+    "doc.on.clipboard": ("clipboard-text", "regular"),
+    "clipboard": ("clipboard", "regular"),
+    "clipboard.fill": ("clipboard", "fill"),
+    "scissors": ("scissors", "regular"),
+    "trash": ("trash", "regular"),
+    "trash.fill": ("trash", "fill"),
+    "trash.slash": ("trash-simple", "regular"),
+    "archivebox": ("archive", "regular"),
+    "archivebox.fill": ("archive", "fill"),
+    "tray": ("tray", "regular"),
+    "tray.fill": ("tray", "fill"),
+    "tray.full": ("tray", "duotone"),
+    "tray.and.arrow.down": ("tray-arrow-down", "regular"),
+    "tray.and.arrow.up": ("tray-arrow-up", "regular"),
+    "externaldrive": ("hard-drive", "regular"),
+    "externaldrive.fill": ("hard-drive", "fill"),
+    "internaldrive": ("hard-drives", "regular"),
+    "internaldrive.fill": ("hard-drives", "fill"),
+    "opticaldisc": ("disc", "regular"),
+    "opticaldisc.fill": ("disc", "fill"),
+    "opticaldiscdrive": ("disc", "regular"),
+    "sdcard": ("sim-card", "regular"),
+    "cylinder": ("database", "regular"),
+    "cylinder.split.1x2": ("database", "duotone"),
+    "server.rack": ("hard-drives", "regular"),
+    "icloud": ("cloud", "regular"),
+    "icloud.fill": ("cloud", "fill"),
+    "icloud.and.arrow.down": ("cloud-arrow-down", "regular"),
+    "icloud.and.arrow.up": ("cloud-arrow-up", "regular"),
+    "icloud.slash": ("cloud-slash", "regular"),
+    "checkmark.icloud": ("cloud-check", "regular"),
+    "square.and.arrow.up": ("export", "regular"),
+    "square.and.arrow.down": ("download-simple", "regular"),
+    "arrow.down.doc": ("file-arrow-down", "regular"),
+    "arrow.up.doc": ("file-arrow-up", "regular"),
+    "shippingbox": ("package", "regular"),
+    "shippingbox.fill": ("package", "fill"),
+    "tag": ("tag", "regular"),
+    "tag.fill": ("tag", "fill"),
+    "tags": ("tag-chevron", "regular"),
+    "paperclip": ("paperclip", "regular"),
+    "link": ("link", "regular"),
+    "link.circle": ("link-simple", "regular"),
+    "pin": ("push-pin", "regular"),
+    "pin.fill": ("push-pin", "fill"),
+    "pin.slash": ("push-pin-slash", "regular"),
+    "flag": ("flag", "regular"),
+    "flag.fill": ("flag", "fill"),
+    "bookmark": ("bookmark-simple", "regular"),
+    "bookmark.fill": ("bookmark-simple", "fill"),
+    "book": ("book", "regular"),
+    "book.fill": ("book", "fill"),
+    "book.closed": ("book-bookmark", "regular"),
+    "books.vertical": ("books", "regular"),
+    "newspaper": ("newspaper", "regular"),
+    "safari": ("compass", "regular"),
+    "compass.drawing": ("compass", "regular"),
+    "map": ("map-trifold", "regular"),
+    "map.fill": ("map-trifold", "fill"),
+    "mappin": ("map-pin", "regular"),
+    "mappin.and.ellipse": ("map-pin", "duotone"),
+    "location": ("navigation-arrow", "regular"),
+    "location.fill": ("navigation-arrow", "fill"),
+    "app": ("app-window", "regular"),
+    "app.fill": ("app-window", "fill"),
+    "app.badge": ("app-window", "duotone"),
+    "macwindow": ("browser", "regular"),
+    "macwindow.badge.plus": ("browsers", "regular"),
+    "dock.rectangle": ("app-window", "regular"),
+    "menubar.rectangle": ("layout", "regular"),
+    "squares.below.rectangle": ("stack", "regular"),
+    "square.stack.3d.up": ("stack", "regular"),
+    "square.stack.3d.up.fill": ("stack", "fill"),
+
+    # --- 5. Text Editing, Code, Dev & Productivity (CotEditor/Alacritty/MacVim/Skim) ---
+    "terminal": ("terminal", "regular"),
+    "terminal.fill": ("terminal-window", "fill"),
+    "chevron.left.forwardslash.chevron.right": ("code", "regular"),
+    "curlybraces": ("brackets-curly", "regular"),
+    "curlybraces.square": ("code-block", "regular"),
+    "hammer": ("hammer", "regular"),
+    "hammer.fill": ("hammer", "fill"),
+    "wrench": ("wrench", "regular"),
+    "wrench.fill": ("wrench", "fill"),
+    "wrench.and.screwdriver": ("wrench", "duotone"),
+    "wrench.and.screwdriver.fill": ("wrench", "fill"),
+    "screwdriver": ("screwdriver", "regular"),
+    "ant": ("bug", "regular"),
+    "ant.fill": ("bug", "fill"),
+    "ladybug": ("bug-beetle", "regular"),
+    "cube": ("cube", "regular"),
+    "cube.fill": ("cube", "fill"),
+    "cube.transparent": ("cube-transparent", "regular"),
+    "puzzlepiece": ("puzzle-piece", "regular"),
+    "puzzlepiece.extension": ("puzzle-piece", "regular"),
+    "puzzlepiece.fill": ("puzzle-piece", "fill"),
+    "function": ("function", "regular"),
+    "number": ("hash", "regular"),
+    "percent": ("percent", "regular"),
+    "at": ("at", "regular"),
+    "bold": ("text-b", "regular"),
+    "italic": ("text-italic", "regular"),
+    "underline": ("text-underline", "regular"),
+    "strikethrough": ("text-strikethrough", "regular"),
+    "textformat": ("text-aa", "regular"),
+    "textformat.size": ("text-aa", "regular"),
+    "textformat.abc": ("text-t", "regular"),
+    "text.alignleft": ("text-align-left", "regular"),
+    "text.aligncenter": ("text-align-center", "regular"),
+    "text.alignright": ("text-align-right", "regular"),
+    "text.justify": ("text-align-justify", "regular"),
+    "increase.indent": ("text-indent", "regular"),
+    "decrease.indent": ("text-outdent", "regular"),
+    "character.cursor.ibeam": ("cursor-text", "regular"),
+    "pencil": ("pencil-simple", "regular"),
+    "pencil.circle": ("pencil-circle", "regular"),
+    "pencil.line": ("pencil-simple-line", "regular"),
+    "pencil.and.outline": ("note-pencil", "regular"),
+    "square.and.pencil": ("note-pencil", "regular"),
+    "highlighter": ("highlighter", "regular"),
+    "eraser": ("eraser", "regular"),
+    "note": ("note", "regular"),
+    "note.text": ("notepad", "regular"),
+    "calendar": ("calendar", "regular"),
+    "calendar.badge.plus": ("calendar-plus", "regular"),
+    "calendar.badge.clock": ("calendar-check", "regular"),
+    "envelope": ("envelope", "regular"),
+    "envelope.fill": ("envelope", "fill"),
+    "envelope.open": ("envelope-open", "regular"),
+    "paperplane": ("paper-plane-tilt", "regular"),
+    "paperplane.fill": ("paper-plane-tilt", "fill"),
+    "bubble.left": ("chat-circle", "regular"),
+    "bubble.left.fill": ("chat-circle", "fill"),
+    "bubble.left.and.bubble.right": ("chats-circle", "regular"),
+    "quote.bubble": ("quotes", "regular"),
+    "phone": ("phone", "regular"),
+    "phone.fill": ("phone", "fill"),
+    "crop": ("crop", "regular"),
+    "rotate.left": ("arrow-counter-clockwise", "regular"),
+    "rotate.right": ("arrow-clockwise", "regular"),
+    "flip.horizontal": ("flip-horizontal", "regular"),
+    "photo": ("image", "regular"),
+    "photo.fill": ("image", "fill"),
+    "photo.on.rectangle": ("images", "regular"),
+    "film": ("film-strip", "regular"),
+    "music.note": ("music-note", "regular"),
+    "music.note.list": ("playlist", "regular"),
+    "pianokeys": ("piano-keys", "regular"),
+    "qrcode": ("qr-code", "regular"),
+    "barcode": ("barcode", "regular"),
+    "ruler": ("ruler", "regular"),
+    "selection.pin.in.out": ("selection", "regular"),
+    "lasso": ("lasso", "regular"),
+    "circle.lefthalf.filled": ("circle-half", "regular"),
+    "circle.righthalf.filled": ("circle-half-tilt", "regular"),
+    "eye": ("eye", "regular"),
+    "eye.fill": ("eye", "fill"),
+    "eye.slash": ("eye-slash", "regular"),
+    "eye.slash.fill": ("eye-slash", "fill"),
+    "glasses": ("eyeglasses", "regular"),
+    "binoculars": ("binoculars", "regular"),
+
+    # --- 6. Media Controls, Ratings & Shapes ---
+    "play": ("play", "regular"),
+    "play.fill": ("play", "fill"),
+    "play.circle": ("play-circle", "regular"),
+    "play.circle.fill": ("play-circle", "fill"),
+    "pause": ("pause", "regular"),
+    "pause.fill": ("pause", "fill"),
+    "pause.circle": ("pause-circle", "regular"),
+    "pause.circle.fill": ("pause-circle", "fill"),
+    "stop": ("stop", "regular"),
+    "stop.fill": ("stop", "fill"),
+    "stop.circle": ("stop-circle", "regular"),
+    "stop.circle.fill": ("stop-circle", "fill"),
+    "record.circle": ("record", "regular"),
+    "backward": ("rewind", "regular"),
+    "backward.fill": ("rewind", "fill"),
+    "forward": ("fast-forward", "regular"),
+    "forward.fill": ("fast-forward", "fill"),
+    "backward.end": ("skip-back", "regular"),
+    "backward.end.fill": ("skip-back", "fill"),
+    "forward.end": ("skip-forward", "regular"),
+    "forward.end.fill": ("skip-forward", "fill"),
+    "shuffle": ("shuffle", "regular"),
+    "repeat": ("repeat", "regular"),
+    "repeat.1": ("repeat-once", "regular"),
+    "gobackward.15": ("rewind", "regular"),
+    "goforward.15": ("fast-forward", "regular"),
+    "captions.bubble": ("closed-captioning", "regular"),
+    "star": ("star", "regular"),
+    "star.fill": ("star", "fill"),
+    "star.leadinghalf.filled": ("star-half", "regular"),
+    "heart": ("heart", "regular"),
+    "heart.fill": ("heart", "fill"),
+    "heart.slash": ("heart-break", "regular"),
+    "hand.thumbsup": ("thumbs-up", "regular"),
+    "hand.thumbsup.fill": ("thumbs-up", "fill"),
+    "hand.thumbsdown": ("thumbs-down", "regular"),
+    "hand.thumbsdown.fill": ("thumbs-down", "fill"),
+    "crown": ("crown", "regular"),
+    "crown.fill": ("crown", "fill"),
+    "trophy": ("trophy", "regular"),
+    "medal": ("medal", "regular"),
+    "rosette": ("seal-check", "regular"),
+    "gift": ("gift", "regular"),
+    "cart": ("shopping-cart", "regular"),
+    "cart.fill": ("shopping-cart", "fill"),
+    "bag": ("shopping-bag", "regular"),
+    "bag.fill": ("shopping-bag", "fill"),
+    "creditcard": ("credit-card", "regular"),
+    "creditcard.fill": ("credit-card", "fill"),
+    "banknote": ("money", "regular"),
+    "briefcase": ("briefcase", "regular"),
+    "briefcase.fill": ("briefcase", "fill"),
+    "graduationcap": ("graduation-cap", "regular"),
+    "lightbulb": ("lightbulb", "regular"),
+    "lightbulb.fill": ("lightbulb", "fill"),
+    "leaf": ("leaf", "regular"),
+    "leaf.fill": ("leaf", "fill"),
+    "tree": ("tree", "regular"),
+    "pawprint": ("paw-print", "regular"),
+    "airplane": ("airplane", "regular"),
+    "car": ("car", "regular"),
+    "bicycle": ("bicycle", "regular"),
+    "tram": ("train", "regular"),
+    "ferry": ("boat", "regular"),
+    "fuelpump": ("gas-pump", "regular"),
+    "cup.and.saucer": ("coffee", "regular"),
+    "fork.knife": ("fork-knife", "regular"),
+    "bed.double": ("bed", "regular"),
+    "circle": ("circle", "regular"),
+    "circle.fill": ("circle", "fill"),
+    "circle.dashed": ("circle-dashed", "regular"),
+    "square": ("square", "regular"),
+    "square.fill": ("square", "fill"),
+    "square.dashed": ("selection", "regular"),
+    "triangle": ("triangle", "regular"),
+    "triangle.fill": ("triangle", "fill"),
+    "diamond": ("diamond", "regular"),
+    "diamond.fill": ("diamond", "fill"),
+    "hexagon": ("hexagon", "regular"),
+    "hexagon.fill": ("hexagon", "fill"),
+    "octagon": ("octagon", "regular"),
+    "capsule": ("pill", "regular"),
+    "oval": ("circle", "regular"),
+    "rectangle": ("rectangle", "regular"),
+    "rectangle.fill": ("rectangle", "fill"),
+    "rectangle.roundedtop": ("rectangle", "regular"),
+    "scope": ("crosshair", "regular"),
+    "target": ("target", "regular"),
+    "atom": ("atom", "regular"),
+    "infinity": ("infinity", "regular"),
+    "divide": ("divide", "regular"),
+    "multiply": ("x", "regular"),
+    "equal": ("equals", "regular"),
+    "sum": ("sigma", "regular"),
+    "angle": ("angle", "regular"),
+    "tablecells": ("table", "regular"),
+    "square.and.line.vertical.and.square": ("split-horizontal", "regular"),
+    "rectangle.on.rectangle": ("browsers", "regular"),
+    "rectangle.portrait": ("file", "regular"),
+    "doc.viewfinder": ("scan", "regular"),
+    "viewfinder": ("corners-out", "regular"),
+    "arrow.up.left.and.down.right.magnifyingglass": ("magnifying-glass-plus", "regular"),
+    "pip": ("picture-in-picture", "regular"),
+    "pip.enter": ("picture-in-picture", "regular"),
+    "pip.exit": ("picture-in-picture", "regular"),
+    "rectangle.compress.vertical": ("arrows-in-line-vertical", "regular"),
+    "rectangle.expand.vertical": ("arrows-out-line-vertical", "regular"),
+    "arrow.up.and.down.and.arrow.left.and.right": ("arrows-out-cardinal", "regular"),
+    "move.3d": ("arrows-out-cardinal", "regular"),
+    "dial.min": ("gauge", "regular"),
+    "dial.max": ("gauge", "fill"),
+    "slider.horizontal.below.rectangle": ("sliders-horizontal", "regular"),
+    "tuningfork": ("sliders", "regular"),
+    "metronome": ("metronome", "regular"),
+    "waveform.circle": ("waveform", "duotone"),
+    "hifispeaker": ("speaker-hifi", "regular"),
+    "radio": ("radio", "regular"),
+    "tv.and.hifispeaker.fill": ("television", "fill"),
+    "cable.connector": ("plug", "regular"),
+    "powerplug": ("plug", "regular"),
+    "powerplug.fill": ("plug", "fill"),
+    "batteryblock": ("battery-charging-vertical", "regular"),
+    "flashlight.on.fill": ("flashlight", "fill"),
+    "flashlight.off.fill": ("flashlight", "regular"),
+    "camera.filters": ("aperture", "regular"),
+    "aperture": ("aperture", "regular"),
+    "gyroscope": ("compass", "regular"),
+    "level": ("ruler", "regular"),
+    "barometer": ("gauge", "regular"),
+    "humidity": ("drop-half", "regular"),
+    "aqi.medium": ("wind", "regular"),
+    "umbrella": ("umbrella", "regular"),
+    "tornado": ("tornado", "regular"),
+    "rainbow": ("rainbow", "regular"),
+    "moon.haze": ("cloud-moon", "regular"),
+    "sun.haze": ("sun-horizon", "regular"),
+    "thermometer.high": ("thermometer-hot", "regular"),
+    "thermometer.low": ("thermometer-cold", "regular"),
+    "heart.text.square": ("heartbeat", "regular"),
+    "cross": ("first-aid", "regular"),
+    "cross.case": ("first-aid-kit", "regular"),
+    "pills": ("pill", "regular"),
+    "bandage": ("bandaids", "regular"),
+    "stethoscope": ("stethoscope", "regular"),
+    "syringe": ("syringe", "regular"),
+    "brain": ("brain", "regular"),
+    "ear": ("ear", "regular"),
+    "mouth": ("smiley", "regular"),
+    "lungs": ("heartbeat", "regular"),
+    "figure.walk": ("person-simple-walk", "regular"),
+    "figure.run": ("person-simple-run", "regular"),
+    "sportscourt": ("trophy", "regular"),
+    "dumbbell": ("barbell", "regular"),
+    "tennisball": ("tennis-ball", "regular"),
+    "basketball": ("basketball", "regular"),
+    "soccerball": ("soccer-ball", "regular"),
+    "football": ("football", "regular"),
+    "baseball": ("baseball", "regular"),
+    "theatermasks": ("mask-happy", "regular"),
+    "ticket": ("ticket", "regular"),
+    "die.face.5": ("dice-five", "regular"),
+    "paintbucket": ("paint-bucket", "regular"),
+    "scribble": ("scribble-loop", "regular"),
+    "lasso.and.sparkles": ("magic-wand", "regular"),
+    "flowchart": ("flow-arrow", "regular"),
+    "point.topleft.down.curvedto.point.bottomright.up": ("bezier-curve", "regular"),
+    "perspective": ("cube-focus", "regular"),
+    "skew": ("parallelogram", "regular"),
+    "mosaic": ("squares-four", "regular"),
+    "checkerboard.rectangle": ("checkerboard", "regular"),
+    "dot.squareshape.split.2x2": ("grid-four", "regular"),
+    "rectangle.3.group": ("cards", "regular"),
+    "square.on.square": ("copy-simple", "regular"),
+    "plus.square.on.square": ("copy", "regular"),
+    "rectangle.stack": ("stack-simple", "regular"),
+    "rectangle.stack.fill": ("stack-simple", "fill"),
+    "tray.2": ("tray", "regular"),
+    "externaldrive.connected.to.line.below": ("hard-drives", "regular"),
+    "network.badge.shield.half.filled": ("shield-check", "duotone"),
+    "lock.doc": ("file-lock", "regular"),
+    "doc.badge.ellipsis": ("file-dashed", "regular"),
+    "folder.badge.questionmark": ("folder-dashed", "regular"),
+    "arrow.triangle.branch": ("git-branch", "regular"),
+    "arrow.triangle.merge": ("git-merge", "regular"),
+    "arrow.triangle.pull": ("git-pull-request", "regular"),
+    "point.3.connected.trianglepath.dotted": ("git-commit", "regular"),
+    "tuningfork.circle": ("git-fork", "regular"),
+    "square.and.arrow.up.circle": ("share-network", "regular"),
+    "person.wave.2": ("broadcast", "regular"),
+    "megaphone": ("megaphone", "regular"),
+    "megaphone.fill": ("megaphone", "fill"),
+    "horn": ("megaphone-simple", "regular"),
+    "lifepreserver": ("lifebuoy", "regular"),
+    "binoculars.fill": ("binoculars", "fill"),
+    "compass": ("compass", "regular"),
+    "signpost.right": ("signpost", "regular"),
+    "globe.desk": ("globe-stand", "regular"),
+    "hourglass.circle": ("hourglass-medium", "regular"),
+    "calendar.circle": ("calendar-blank", "regular"),
+    "clock.badge.checkmark": ("clock-countdown", "regular"),
+    "stopwatch.fill": ("timer", "fill"),
+    "bell.and.waves.left.and.right": ("bell-ringing", "regular"),
+    "envelope.badge": ("envelope-simple", "regular"),
+    "tray.circle": ("tray", "duotone"),
+    "paperplane.circle": ("paper-plane-right", "regular"),
+    "bubble.right": ("chat", "regular"),
+    "bubble.right.fill": ("chat", "fill"),
+    "text.bubble": ("chat-text", "regular"),
+    "exclamationmark.bubble": ("chat-centered-dots", "regular"),
+    "checkmark.bubble": ("chat-circle-text", "regular"),
+    "phone.arrow.up.right": ("phone-outgoing", "regular"),
+    "phone.arrow.down.left": ("phone-incoming", "regular"),
+    "phone.down": ("phone-disconnect", "regular"),
+    "video.badge.plus": ("video-camera", "duotone"),
+    "music.mic": ("microphone-stage", "regular"),
+    "guitars": ("guitar", "regular"),
+    "beats.headphones": ("headphones", "fill"),
+    "airpods": ("headphones", "regular"),
+    "hifispeaker.2": ("speaker-hifi", "duotone"),
+    "photo.stack": ("images-square", "regular"),
+    "camera.viewfinder": ("camera-plus", "regular"),
+    "livephoto": ("aperture", "duotone"),
+    "slowmo": ("spinner", "regular"),
+    "timelapse": ("clock-clockwise", "regular"),
+    "burst": ("stack", "duotone"),
+    "pano": ("panorama", "regular"),
+    "aspectratio": ("frame-corners", "regular"),
+    "crop.rotate": ("crop", "duotone"),
+    "dial": ("gauge", "duotone"),
+    "wand.and.rays": ("magic-wand", "duotone"),
+    "sparkle": ("sparkle", "fill"),
+    "moon.circle": ("moon", "duotone"),
+    "sun.max.circle": ("sun", "duotone"),
+    "star.circle": ("star", "duotone"),
+    "heart.circle": ("heart", "duotone"),
+    "flag.circle": ("flag", "duotone"),
+    "bookmark.circle": ("bookmark-simple", "duotone"),
+    "tag.circle": ("tag", "duotone"),
+    "folder.circle": ("folder", "duotone"),
+    "doc.circle": ("file", "duotone"),
+    "trash.circle": ("trash", "duotone"),
+    "paperclip.circle": ("paperclip", "duotone"),
+    "pin.circle": ("push-pin", "duotone"),
+    "lock.circle": ("lock", "duotone"),
+    "gearshape.circle": ("gear", "duotone"),
+    "house.circle": ("house", "duotone"),
+    "bell.circle": ("bell", "duotone"),
+    "envelope.circle": ("envelope", "duotone"),
+    "phone.circle": ("phone", "duotone"),
+    "camera.circle": ("camera", "duotone"),
+    "mic.circle": ("microphone", "duotone"),
+    "play.square": ("play", "duotone"),
+    "pause.rectangle": ("pause", "duotone"),
+    "stop.square": ("stop", "duotone"),
+    "bolt.square": ("lightning", "duotone"),
+    "flame.circle": ("flame", "duotone"),
+    "leaf.circle": ("leaf", "duotone"),
 }
 
-# Optical inset on each side of the 24x24 Lucide canvas:
-# 2.2 / (24 + 4.4) = 7.7% outer pad + Lucide's own ~2px inner margin ~= 11-12% total optical inset.
-OPTICAL_PAD = 2.2
-
-# Curated mapping: SF Symbol Name -> (lucide_icon, fill_mode, baseline_offset)
-# fill_mode:
-#   "stroke"        : pure outline stroke (fill="none", stroke="#FFFFFF")
-#   "fill"          : solid silhouette (fill="#FFFFFF", stroke="#FFFFFF")
-#   "fill_first"    : fill first closed shape (speaker cone, lock body, sun disc) + stroke remainder
-#   "knockout_fill" : solid white outer container with anti-aliased transparent knocked-out inner glyph
-#   "stroke_bold"   : slightly bolder stroke (+0.30) for intricate .fill icons
-SYMBOL_SPECS: Dict[str, Tuple[str, str, float]] = {
-    # --- Menu Bar & System Status (20) ---
-    "wifi":                      ("wifi",               "stroke",      0.0),
-    "wifi.slash":                ("wifi-off",           "stroke",      0.0),
-    "wifi.exclamationmark":      ("wifi-high",          "stroke",      0.0),
-    "speaker.wave.3.fill":       ("volume-2",           "fill_first",  0.0),
-    "speaker.wave.2.fill":       ("volume-1",           "fill_first",  0.0),
-    "speaker.wave.1.fill":       ("volume",             "fill_first",  0.0),
-    "speaker.slash.fill":        ("volume-x",           "fill_first",  0.0),
-    "battery.100":               ("battery-full",       "stroke",      0.0),
-    "battery.50":                ("battery-medium",     "stroke",      0.0),
-    "battery.25":                ("battery-low",        "stroke",      0.0),
-    "battery.100.bolt":          ("battery-charging",   "stroke",      0.0),
-    "clock":                     ("clock",              "stroke",      0.0),
-    "moon.fill":                 ("moon",               "fill",        0.0),
-    "sun.max.fill":              ("sun",                "fill_first",  0.0),
-    "magnifyingglass":           ("search",             "stroke",      0.0),
-    "command":                   ("command",            "stroke",      0.0),
-    "apple.logo":                ("leaf",               "fill",        0.0),
-    "bell":                      ("bell",               "stroke",      0.0),
-    "bell.slash":                ("bell-off",           "stroke",      0.0),
-    "bluetooth":                 ("bluetooth",          "stroke",      0.0),
-
-    # --- System Settings Sidebar & Panes (22) ---
-    "gearshape":                 ("settings",           "stroke",      0.0),
-    "gearshape.fill":            ("settings",           "knockout_fill", 0.0),
-    "info.circle":               ("info",               "stroke",      0.0),
-    "paintbrush":                ("paintbrush",         "stroke",      0.0),
-    "display":                   ("monitor",            "stroke",      0.0),
-    "desktopcomputer":           ("laptop",             "stroke",      0.0),
-    "network":                   ("network",            "stroke",      0.0),
-    "globe":                     ("globe",              "stroke",      0.0),
-    "keyboard":                  ("keyboard",           "stroke",      0.0),
-    "computermouse":             ("mouse",              "stroke",      0.0),
-    "hand.point.up.left":        ("pointer",            "stroke",      0.0),
-    "person.circle":             ("circle-user-round",  "stroke",      0.0),
-    "person.2":                  ("users",              "stroke",      0.0),
-    "lock":                      ("lock",               "stroke",      0.0),
-    "lock.fill":                 ("lock",               "fill_first",  0.0),
-    "lock.open":                 ("lock-open",          "stroke",      0.0),
-    "key.fill":                  ("key-round",          "stroke_bold", 0.0),
-    "shield":                    ("shield",             "stroke",      0.0),
-    "shield.fill":               ("shield",             "fill",        0.0),
-    "power":                     ("power",              "stroke",      0.0),
-    "arrow.clockwise":           ("rotate-cw",          "stroke",      0.0),
-    "zzz":                       ("moon-star",          "stroke",      0.0),
-
-    # --- Window Chrome, Navigation & Controls (21) ---
-    "xmark":                     ("x",                  "stroke",      0.0),
-    "xmark.circle.fill":         ("circle-x",           "knockout_fill", 0.0),
-    "minus":                     ("minus",              "stroke",        0.0),
-    "plus":                      ("plus",               "stroke",        0.0),
-    "plus.circle":               ("circle-plus",        "stroke",        0.0),
-    "checkmark":                 ("check",              "stroke",        0.0),
-    "checkmark.circle.fill":     ("circle-check",       "knockout_fill", 0.0),
-    "chevron.left":              ("chevron-left",       "stroke",      0.0),
-    "chevron.right":             ("chevron-right",      "stroke",      0.0),
-    "chevron.up":                ("chevron-up",         "stroke",      0.0),
-    "chevron.down":              ("chevron-down",       "stroke",      0.0),
-    "arrow.left":                ("arrow-left",         "stroke",      0.0),
-    "arrow.right":               ("arrow-right",        "stroke",      0.0),
-    "arrow.up":                  ("arrow-up",           "stroke",      0.0),
-    "arrow.down":                ("arrow-down",         "stroke",      0.0),
-    "sidebar.left":              ("panel-left",         "stroke",      0.0),
-    "ellipsis":                  ("ellipsis",           "stroke",      0.0),
-    "ellipsis.circle":           ("circle-ellipsis",    "stroke",      0.0),
-    "slider.horizontal.3":       ("sliders-horizontal", "stroke",      0.0),
-    "square.grid.2x2":           ("layout-grid",        "stroke",      0.0),
-    "list.bullet":               ("list",               "stroke",      0.0),
-
-    # --- Files, Dock, Finder, Installer & Apps (25) ---
-    "folder":                    ("folder",             "stroke",      0.0),
-    "folder.fill":               ("folder",             "fill",        0.0),
-    "doc":                       ("file",               "stroke",      0.0),
-    "doc.text":                  ("file-text",          "stroke",      0.0),
-    "doc.zipper":                ("file-archive",       "stroke",      0.0),
-    "externaldrive":             ("hard-drive",         "stroke",      0.0),
-    "opticaldiscdrive":          ("disc",               "stroke",      0.0),
-    "arrow.down.circle":         ("circle-arrow-down",  "stroke",      0.0),
-    "arrow.down.circle.fill":    ("circle-arrow-down",  "knockout_fill", 0.0),
-    "tray.and.arrow.down":       ("inbox",              "stroke",      0.0),
-    "trash":                     ("trash-2",            "stroke",      0.0),
-    "trash.fill":                ("trash-2",            "stroke_bold", 0.0),
-    "terminal":                  ("terminal",           "stroke",      0.0),
-    "hammer":                    ("hammer",             "stroke",      0.0),
-    "wrench.and.screwdriver":    ("wrench",             "stroke",      0.0),
-    "safari":                    ("compass",            "stroke",      0.0),
-    "app.badge":                 ("app-window-mac",     "stroke",      0.0),
-    "shippingbox":               ("package",            "stroke",      0.0),
-    "shippingbox.fill":          ("package",            "stroke_bold", 0.0),
-    "square.and.arrow.up":       ("share",              "stroke",      0.0),
-    "square.and.arrow.down":     ("download",           "stroke",      0.0),
-    "doc.on.doc":                ("copy",               "stroke",      0.0),
-    "scissors":                  ("scissors",           "stroke",      0.0),
-    "clipboard":                 ("clipboard",          "stroke",      0.0),
-    "house":                     ("house",              "stroke",      0.0),
-
-    # --- Media & Alerts (15) ---
-    "play.fill":                 ("play",               "fill",        0.0),
-    "pause.fill":                ("pause",              "fill",        0.0),
-    "stop.fill":                 ("square",             "fill",        0.0),
-    "backward.fill":             ("rewind",             "fill",        0.0),
-    "forward.fill":              ("fast-forward",       "fill",        0.0),
-    "exclamationmark.triangle":      ("triangle-alert", "stroke",      0.0),
-    "exclamationmark.triangle.fill": ("triangle-alert", "knockout_fill", 0.0),
-    "exclamationmark.circle":    ("circle-alert",       "stroke",      0.0),
-    "questionmark.circle":       ("circle-help",        "stroke",      0.0),
-    "star":                      ("star",               "stroke",      0.0),
-    "star.fill":                 ("star",               "fill",        0.0),
-    "heart":                     ("heart",              "stroke",      0.0),
-    "heart.fill":                ("heart",              "fill",        0.0),
-    "eye":                       ("eye",                "stroke",      0.0),
-    "eye.slash":                 ("eye-off",            "stroke",      0.0),
+# ---------------------------------------------------------------------------
+# Secondary Lucide (ISC) fallbacks for macOS-specific symbols absent/distinct
+# in Phosphor (~40 curated symbols).
+# ---------------------------------------------------------------------------
+LUCIDE_FALLBACK_SYMBOLS: Dict[str, str] = {
+    "command": "command",
+    "command.circle": "command",
+    "command.square": "command",
+    "option": "option",
+    "alt": "option",
+    "control": "chevron-up",
+    "shift": "arrow-big-up",
+    "shift.fill": "arrow-big-up",
+    "capslock": "arrow-big-up-dash",
+    "delete.left": "delete",
+    "delete.left.fill": "delete",
+    "delete.right": "delete",
+    "return": "corner-down-left",
+    "escape": "circle-x",
+    "eject": "eject",
+    "eject.fill": "eject",
+    "eject.circle": "eject",
+    "sidebar.leading": "panel-left-close",
+    "sidebar.trailing": "panel-right-close",
+    "sidebar.squares.left": "panel-left-open",
+    "sidebar.squares.right": "panel-right-open",
+    "rectangle.bottomthird.inset.filled": "panel-bottom",
+    "rectangle.topthird.inset.filled": "panel-top",
+    "dock.arrow.down.rectangle": "panel-bottom-close",
+    "dock.arrow.up.rectangle": "panel-bottom-open",
+    "macwindow.on.rectangle": "app-window-mac",
+    "cursorarrow": "mouse-pointer",
+    "cursorarrow.click": "mouse-pointer-click",
+    "cursorarrow.rays": "mouse-pointer-2",
+    "usb": "usb",
+    "cable.coaxial": "cable",
+    "hdmi": "hdmi-port",
+    "ethernet": "ethernet-port",
+    "server.rack.2": "server",
+    "terminal.prompt": "square-terminal",
+    "filemenu.and.cursorarrow": "square-menu",
+    "menubar.dock.rectangle": "layout-panel-top",
+    "character.textbox": "text-cursor-input",
+    "text.redaction": "rectangle-ellipsis",
+    "line.horizontal.3.decrease.circle": "list-filter",
+    "arrow.up.down.circle": "arrow-up-down",
 }
 
-# Helpful SF Symbol aliases (e.g. legacy or alternate names -> canonical SF Symbol name)
+# ---------------------------------------------------------------------------
+# Original EdenOS Harmony Icons (MPL-2.0)
+# ---------------------------------------------------------------------------
+EDEN_SYMBOL_SPECS: Dict[str, str] = {
+    "eden.leaf": "eden-leaf",
+    "apple.logo": "eden-leaf",  # Clean EdenOS brand replacement for legacy callers
+}
+
+EDEN_APP_ICONS = (
+    "atlas",
+    "beacon",
+    "pulse",
+    "settings",
+    "console",
+    "disk-utility",
+    "installer",
+    "eden-leaf",
+)
+
+EDEN_GENERIC_ICONS = (
+    "folder",
+    "document",
+    "volume",
+)
+
 SYMBOL_ALIASES: Dict[str, str] = {
-    "gear":                       "gearshape",
-    "gear.fill":                  "gearshape.fill",
-    "magnifyingglass.circle":     "magnifyingglass",
-    "speaker.fill":               "speaker.wave.1.fill",
-    "speaker.3.fill":             "speaker.wave.3.fill",
-    "speaker.2.fill":             "speaker.wave.2.fill",
-    "speaker.1.fill":             "speaker.wave.1.fill",
-    "battery.100percent":         "battery.100",
-    "person.crop.circle":         "person.circle",
-    "house.fill":                 "house",
-    "xmark.circle":               "xmark.circle.fill",
-    "checkmark.circle":           "checkmark.circle.fill",
-    "wrench":                     "wrench.and.screwdriver",
-    "doc.plaintext":              "doc.text",
-    "folder.badge.plus":          "folder",
-    "sun.max":                    "sun.max.fill",
-    "moon":                       "moon.fill",
+    "speaker.3.fill": "speaker.wave.3.fill",
+    "speaker.2.fill": "speaker.wave.2.fill",
+    "speaker.1.fill": "speaker.wave.1.fill",
+    "battery.100percent": "battery.100",
+    "battery.50percent": "battery.50",
+    "battery.25percent": "battery.25",
+    "magnifyingglass.fill": "magnifyingglass",
+    "arrow.clockwise.circle": "arrow.clockwise",
+    "doc.text.fill.viewfinder": "doc.text",
+    "finder": "safari",
 }
 
 
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+def fnv1a64(s: str) -> int:
+    h = 0xCBF29CE484222325
+    for b in s.encode("utf-8"):
+        h ^= b
+        h = (h * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return h
 
 
-def ensure_lucide_extracted(cache_dir: Path) -> Tuple[Path, Path]:
-    """Ensure pinned Lucide tarball is present, SHA-256 verified, and extracted."""
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    tarball = cache_dir / LUCIDE_TARBALL
-    extracted = cache_dir / f"{LUCIDE_PKG}-{LUCIDE_VERSION}"
-    icons_dir = extracted / "package" / "icons"
-    license_file = extracted / "package" / "LICENSE"
-
-    if not tarball.exists():
-        npm = shutil.which("npm") or "/opt/homebrew/bin/npm"
-        if not os.path.exists(npm):
-            raise RuntimeError("npm not found; cannot download pinned lucide-static tarball")
-        print(f"Downloading {LUCIDE_PKG}@{LUCIDE_VERSION} into {cache_dir}...")
-        subprocess.run(
-            [npm, "pack", f"{LUCIDE_PKG}@{LUCIDE_VERSION}"],
-            cwd=str(cache_dir),
-            check=True,
+def minify_svg(svg: str, is_duotone: bool = False, is_lucide: bool = False) -> bytes:
+    # Remove XML comments and prolog
+    svg = re.sub(r"<!--.*?-->", "", svg, flags=re.DOTALL)
+    svg = re.sub(r"<\?xml[^>]*\?>", "", svg)
+    # Collapse whitespace between tags and trim
+    svg = re.sub(r">\s+<", "><", svg.strip())
+    svg = re.sub(r"\s{2,}", " ", svg)
+    if is_duotone:
+        # Enable native PlutoSVG CSS variable palette resolution for duotone secondary layer:
+        # replace opacity="0.2" with fill="var(--secondary, currentColor)" so runtime can tint
+        # monochrome (0.25 alpha), hierarchical (0.35 alpha), or palette (exact 2nd color)!
+        svg = re.sub(
+            r'\bopacity="0\.2"',
+            'fill="var(--secondary, currentColor)"',
+            svg,
         )
+    if is_lucide:
+        # Ensure Lucide stroked icons use currentColor cleanly with slight optical inset
+        svg = re.sub(r'viewBox="0 0 24 24"', 'viewBox="-2 -2 28 28"', svg)
+        if 'stroke="currentColor"' not in svg:
+            svg = svg.replace("<svg ", '<svg stroke="currentColor" ', 1)
+    return svg.encode("utf-8")
 
-    got_sha = sha256_file(tarball)
-    if got_sha != LUCIDE_SHA256:
+
+def ensure_phosphor_dir(build_dir: Path) -> Path:
+    dest = build_dir / "third_party" / "phosphor-core-2.1.1"
+    assets = dest / "package" / "assets"
+    if assets.is_dir():
+        return assets
+    tarball = build_dir / "third_party" / "tarballs" / "phosphor-core-2.1.1.tgz"
+    if not tarball.is_file():
+        raise FileNotFoundError(f"Missing pre-downloaded Phosphor tarball: {tarball}")
+    dest.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(tarball, "r:gz") as tf:
+        tf.extractall(path=dest)
+    return assets
+
+
+def ensure_lucide_dir(build_dir: Path) -> Path:
+    icons = build_dir / "third_party" / "lucide-icons" / "lucide-static-1.91.0" / "package" / "icons"
+    if not icons.is_dir():
+        raise FileNotFoundError(f"Missing Lucide icons dir: {icons}")
+    return icons
+
+
+def build_pack(root: Path, build_dir: Path) -> Tuple[bytes, dict, dict]:
+    phosphor_assets = ensure_phosphor_dir(build_dir)
+    lucide_icons = ensure_lucide_dir(build_dir)
+    harmony_icons = root / "Resources" / "HarmonyIcons"
+
+    # Collect unique pack entries: key -> raw minified svg bytes
+    entries: Dict[str, bytes] = {}
+    symbols_plist: Dict[str, dict] = {}
+
+    # 1. Phosphor symbols (all 6 weights packed per unique phosphor icon)
+    unique_phosphor: Set[str] = set()
+    missing_phosphor: List[str] = []
+    for sf_name, (p_icon, def_weight) in sorted(PHOSPHOR_SYMBOLS.items()):
+        reg_path = phosphor_assets / "regular" / f"{p_icon}.svg"
+        if not reg_path.is_file():
+            missing_phosphor.append(f"{sf_name} -> {p_icon}")
+            continue
+        unique_phosphor.add(p_icon)
+        symbols_plist[sf_name] = {
+            "Source": "phosphor",
+            "AssetID": p_icon,
+            "DefaultWeight": def_weight,
+        }
+
+    if missing_phosphor:
         raise RuntimeError(
-            f"SHA-256 mismatch for {tarball}: got {got_sha}, expected {LUCIDE_SHA256}"
+            f"Missing {len(missing_phosphor)} Phosphor icons: " + ", ".join(missing_phosphor[:15])
         )
 
-    if not icons_dir.is_dir() or not license_file.is_file():
-        extracted.mkdir(parents=True, exist_ok=True)
-        with tarfile.open(tarball, "r:gz") as tf:
-            tf.extractall(path=extracted)
+    for p_icon in sorted(unique_phosphor):
+        for w in PHOSPHOR_WEIGHTS:
+            fname = f"{p_icon}.svg" if w == "regular" else f"{p_icon}-{w}.svg"
+            p = phosphor_assets / w / fname
+            if not p.is_file():
+                raise FileNotFoundError(f"Missing Phosphor weight {w}: {p}")
+            key = f"p:{p_icon}:{w}"
+            entries[key] = minify_svg(p.read_text(encoding="utf-8"), is_duotone=(w == "duotone"))
 
-    return icons_dir, license_file
+    # 2. Lucide fallbacks
+    unique_lucide: Set[str] = set()
+    missing_lucide: List[str] = []
+    for sf_name, l_icon in sorted(LUCIDE_FALLBACK_SYMBOLS.items()):
+        lp = lucide_icons / f"{l_icon}.svg"
+        if not lp.is_file():
+            missing_lucide.append(f"{sf_name} -> {l_icon}")
+            continue
+        unique_lucide.add(l_icon)
+        symbols_plist[sf_name] = {
+            "Source": "lucide",
+            "AssetID": l_icon,
+            "DefaultWeight": "regular",
+        }
 
-
-def make_asset_id(lucide_icon: str, fill_mode: str) -> str:
-    if fill_mode == "stroke":
-        return lucide_icon
-    return f"{lucide_icon}--{fill_mode}"
-
-
-def transform_svg(svg_text: str, fill_mode: str, stroke_width: float) -> str:
-    """Normalize Lucide SVG for crisp pure-white template rasterization."""
-    sw = stroke_width
-    if fill_mode == "stroke_bold":
-        sw = round(stroke_width + 0.30, 2)
-    elif fill_mode == "fill":
-        sw = round(max(1.4, stroke_width - 0.15), 2)
-
-    vb_min = -OPTICAL_PAD
-    vb_span = 24.0 + 2.0 * OPTICAL_PAD
-    out = re.sub(
-        r'viewBox="0 0 24 24"',
-        f'viewBox="{vb_min:.2f} {vb_min:.2f} {vb_span:.2f} {vb_span:.2f}"',
-        svg_text,
-    )
-    out = re.sub(r'stroke="currentColor"', 'stroke="#FFFFFF"', out)
-    out = re.sub(r'stroke-width="[^"]*"', f'stroke-width="{sw:.2f}"', out)
-
-    if fill_mode == "fill":
-        out = re.sub(r'fill="none"', 'fill="#FFFFFF"', out, count=1)
-    elif fill_mode == "fill_first":
-        # Fill the primary closed body element (<rect>, <circle>, or first <path>)
-        # while keeping secondary waves/shackles/rays stroked.
-        def _add_fill(m: re.Match) -> str:
-            tag = m.group(0)
-            if 'fill=' in tag:
-                return tag
-            return tag[:-2] + ' fill="#FFFFFF" />'
-
-        if re.search(r'<rect\b[^>]*/>', out):
-            out = re.sub(r'<rect\b[^>]*/>', _add_fill, out, count=1)
-        elif re.search(r'<circle\b[^>]*/>', out):
-            out = re.sub(r'<circle\b[^>]*/>', _add_fill, out, count=1)
-        else:
-            out = re.sub(r'<path\b[^>]*/>', _add_fill, out, count=1)
-    elif fill_mode == "knockout_fill":
-        # Fill the first container shape solid #FFFFFF and paint all subsequent inner
-        # shapes/strokes in #000000 so premultiply_white_png(knockout=True) punches
-        # crisp anti-aliased transparent cutouts matching Apple SF Symbols .fill glyphs.
-        ko_sw = round(max(2.15, stroke_width + 0.25), 2)
-        elem_pat = re.compile(r'<(circle|path|rect|line|polyline|polygon)\b[^>]*/>')
-        idx = [0]
-
-        def _knockout_elem(m: re.Match) -> str:
-            tag = m.group(0)
-            kind = m.group(1)
-            i = idx[0]
-            idx[0] += 1
-            if i == 0:
-                return tag[:-2] + ' fill="#FFFFFF" stroke="#FFFFFF" />'
-            if kind == "circle":
-                return tag[:-2] + ' fill="#000000" stroke="#000000" />'
-            return tag[:-2] + f' fill="none" stroke="#000000" stroke-width="{ko_sw:.2f}" />'
-
-        out = elem_pat.sub(_knockout_elem, out)
-
-    return out
-
-
-def premultiply_white_png(png_path: Path, knockout: bool = False) -> None:
-    """Normalize RGBA PNG to pure-white (#FFFFFF) premultiplied alpha (R=G=B=A)."""
-    data = png_path.read_bytes()
-    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise RuntimeError(f"Not a valid PNG: {png_path}")
-
-    pos = 8
-    width = height = 0
-    bit_depth = color_type = 0
-    idat_parts: List[bytes] = []
-    while pos + 8 <= len(data):
-        length, ctype = struct.unpack(">I4s", data[pos:pos + 8])
-        cdata = data[pos + 8:pos + 8 + length]
-        pos += 12 + length
-        if ctype == b"IHDR":
-            width, height, bit_depth, color_type, _, _, _ = struct.unpack(">IIBBBBB", cdata)
-        elif ctype == b"IDAT":
-            idat_parts.append(cdata)
-        elif ctype == b"IEND":
-            break
-
-    if bit_depth != 8 or color_type != 6:
-        raise RuntimeError(f"Expected 8-bit RGBA PNG, got depth={bit_depth} type={color_type}")
-
-    raw = zlib.decompress(b"".join(idat_parts))
-    stride = width * 4
-    prev = bytearray(stride)
-    out_raw = bytearray()
-
-    def paeth(a: int, b: int, c: int) -> int:
-        p = a + b - c
-        pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-        if pa <= pb and pa <= pc:
-            return a
-        return b if pb <= pc else c
-
-    in_pos = 0
-    for _ in range(height):
-        ftype = raw[in_pos]
-        in_pos += 1
-        row = bytearray(raw[in_pos:in_pos + stride])
-        in_pos += stride
-        if ftype == 1:  # Sub
-            for i in range(4, stride):
-                row[i] = (row[i] + row[i - 4]) & 0xFF
-        elif ftype == 2:  # Up
-            for i in range(stride):
-                row[i] = (row[i] + prev[i]) & 0xFF
-        elif ftype == 3:  # Average
-            for i in range(stride):
-                left = row[i - 4] if i >= 4 else 0
-                row[i] = (row[i] + ((left + prev[i]) >> 1)) & 0xFF
-        elif ftype == 4:  # Paeth
-            for i in range(stride):
-                left = row[i - 4] if i >= 4 else 0
-                up = prev[i]
-                ul = prev[i - 4] if i >= 4 else 0
-                row[i] = (row[i] + paeth(left, up, ul)) & 0xFF
-        prev = row
-
-        # Emit filter=0 row with pure-white premultiplied RGBA (R=G=B=A, Alpha=A).
-        # In knockout mode, black inner strokes modulate alpha to 0 with smooth AA edges.
-        out_raw.append(0)
-        if knockout:
-            for x in range(0, stride, 4):
-                r = row[x]
-                a = (row[x + 3] * r + 127) // 255
-                out_raw.extend((a, a, a, a))
-        else:
-            for x in range(0, stride, 4):
-                a = row[x + 3]
-                out_raw.extend((a, a, a, a))
-
-    def make_chunk(tag: bytes, payload: bytes) -> bytes:
-        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(
-            ">I", zlib.crc32(tag + payload) & 0xFFFFFFFF
+    if missing_lucide:
+        raise RuntimeError(
+            f"Missing {len(missing_lucide)} Lucide icons: " + ", ".join(missing_lucide[:15])
         )
 
-    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
-    idat = zlib.compress(bytes(out_raw), 9)
-    png_bytes = (
-        b"\x89PNG\r\n\x1a\n"
-        + make_chunk(b"IHDR", ihdr)
-        + make_chunk(b"IDAT", idat)
-        + make_chunk(b"IEND", b"")
-    )
-    png_path.write_bytes(png_bytes)
+    for l_icon in sorted(unique_lucide):
+        lp = lucide_icons / f"{l_icon}.svg"
+        entries[f"l:{l_icon}"] = minify_svg(lp.read_text(encoding="utf-8"), is_lucide=True)
 
+    # 3. EdenOS symbols + Modern/Classic app icons + generic icons
+    for sf_name, e_icon in sorted(EDEN_SYMBOL_SPECS.items()):
+        ep = harmony_icons / f"{e_icon}.svg"
+        if not ep.is_file():
+            raise FileNotFoundError(f"Missing Eden symbol SVG: {ep}")
+        entries[f"e:{e_icon}"] = minify_svg(ep.read_text(encoding="utf-8"))
+        symbols_plist[sf_name] = {
+            "Source": "eden",
+            "AssetID": e_icon,
+            "DefaultWeight": "regular",
+        }
 
-def find_magick() -> str:
-    for candidate in ("/opt/homebrew/bin/magick", shutil.which("magick")):
-        if candidate and os.path.exists(candidate):
-            return candidate
-    raise RuntimeError("ImageMagick 'magick' binary not found")
+    app_icons_plist: Dict[str, dict] = {}
+    for app_id in EDEN_APP_ICONS:
+        for style in ("modern", "classic"):
+            ap = harmony_icons / style / f"{app_id}.svg"
+            if not ap.is_file():
+                raise FileNotFoundError(f"Missing Eden app icon SVG: {ap}")
+            entries[f"app:{style}:{app_id}"] = minify_svg(ap.read_text(encoding="utf-8"))
+        app_icons_plist[app_id] = {
+            "Modern": f"app:modern:{app_id}",
+            "Classic": f"app:classic:{app_id}",
+        }
 
+    for gen_id in EDEN_GENERIC_ICONS:
+        gp = harmony_icons / f"{gen_id}.svg"
+        if gp.is_file():
+            entries[f"gen:{gen_id}"] = minify_svg(gp.read_text(encoding="utf-8"))
 
-def rasterize_one(
-    magick_bin: str,
-    svg_path: Path,
-    asset_id: str,
-    fill_mode: str,
-    out_root: Path,
-    tmp_dir: Path,
-) -> Tuple[str, int]:
-    svg_text = svg_path.read_text(encoding="utf-8")
-    count = 0
-    for sz in OPTICAL_SIZES:
-        sw = STROKE_WIDTH_BY_SIZE[sz]
-        mod_svg = transform_svg(svg_text, fill_mode, sw)
-        tmp_svg = tmp_dir / f"{asset_id}-{sz}.svg"
-        tmp_svg.write_text(mod_svg, encoding="utf-8")
-        out_png = out_root / str(sz) / f"{asset_id}.png"
-        out_png.parent.mkdir(parents=True, exist_ok=True)
+    # Compress all entries and build sorted binary HSYM archive
+    # Index record (32 bytes):
+    #   uint64_t hash, uint32_t name_off, uint32_t name_len,
+    #   uint32_t data_off, uint32_t comp_size, uint32_t raw_size, uint32_t flags
+    sorted_items = sorted(entries.items(), key=lambda kv: (fnv1a64(kv[0]), kv[0]))
 
-        # Render at 4x supersampled density then Lanczos-filter down to exact sz x sz
-        # for smooth, alias-free Retina strokes.
-        density = max(288, sz * 12)
-        subprocess.run(
-            [
-                magick_bin,
-                "-background", "none",
-                "-density", str(density),
-                f"MSVG:{tmp_svg}",
-                "-filter", "Lanczos",
-                "-resize", f"{sz}x{sz}!",
-                "-depth", "8",
-                f"PNG32:{out_png}",
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
+    str_buf = bytearray()
+    data_buf = bytearray()
+    records = []
+
+    raw_total = 0
+    for key, raw_bytes in sorted_items:
+        raw_total += len(raw_bytes)
+        comp = zlib.compress(raw_bytes, level=9)
+        h = fnv1a64(key)
+        name_off = len(str_buf)
+        kb = key.encode("utf-8")
+        str_buf.extend(kb + b"\x00")
+        data_off = len(data_buf)
+        data_buf.extend(comp)
+        records.append((h, name_off, len(kb), data_off, len(comp), len(raw_bytes), 1))
+
+    header_size = 32
+    index_size = len(records) * 32
+    str_off = header_size + index_size
+    data_base = str_off + len(str_buf)
+
+    index_buf = bytearray()
+    for h, name_off, name_len, data_off, comp_size, raw_size, flags in records:
+        index_buf.extend(
+            struct.pack(
+                "<QIIIIII",
+                h,
+                name_off,
+                name_len,
+                data_base + data_off,
+                comp_size,
+                raw_size,
+                flags,
+            )
         )
-        premultiply_white_png(out_png, knockout=(fill_mode == "knockout_fill"))
-        tmp_svg.unlink(missing_ok=True)
-        count += 1
-    return asset_id, count
 
-
-def compute_config_hash() -> str:
-    h = hashlib.sha256()
-    h.update(f"{LUCIDE_PKG}:{LUCIDE_VERSION}:{LUCIDE_SHA256}\n".encode())
-    h.update(f"pad={OPTICAL_PAD};strokes={sorted(STROKE_WIDTH_BY_SIZE.items())}\n".encode())
-    for k in sorted(SYMBOL_SPECS):
-        h.update(f"{k}={SYMBOL_SPECS[k]}\n".encode())
-    return h.hexdigest()[:16]
-
-
-def build_raster_cache(
-    icons_dir: Path, cache_dir: Path, force: bool = False
-) -> Path:
-    cfg_hash = compute_config_hash()
-    raster_dir = cache_dir / f"raster-cache-{cfg_hash}"
-    stamp = raster_dir / ".complete"
-
-    if stamp.exists() and not force:
-        return raster_dir
-
-    if raster_dir.exists():
-        shutil.rmtree(raster_dir)
-    raster_dir.mkdir(parents=True, exist_ok=True)
-
-    # Deduplicate (lucide_icon, fill_mode) pairs
-    unique_assets: Dict[str, Tuple[str, str]] = {}
-    for sf_name, (lucide_icon, fill_mode, _) in SYMBOL_SPECS.items():
-        aid = make_asset_id(lucide_icon, fill_mode)
-        svg_path = icons_dir / f"{lucide_icon}.svg"
-        if not svg_path.is_file():
-            raise FileNotFoundError(f"Lucide SVG not found for {sf_name}: {svg_path}")
-        unique_assets[aid] = (lucide_icon, fill_mode)
-
-    magick_bin = find_magick()
-    print(
-        f"Rasterizing {len(unique_assets)} unique Lucide assets x {len(OPTICAL_SIZES)} optical sizes "
-        f"({len(unique_assets) * len(OPTICAL_SIZES)} PNGs)..."
+    header = struct.pack(
+        "<IIIIIIII",
+        HSYM_MAGIC,
+        HSYM_VERSION,
+        len(records),
+        header_size,
+        str_off,
+        len(str_buf),
+        data_base,
+        len(data_buf),
     )
 
-    with tempfile.TemporaryDirectory(prefix="eden-symbols-svg-") as td:
-        tmp_dir = Path(td)
-        total_pngs = 0
-        workers = min(8, os.cpu_count() or 4)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-            futs = [
-                ex.submit(
-                    rasterize_one,
-                    magick_bin,
-                    icons_dir / f"{lucide_icon}.svg",
-                    aid,
-                    fill_mode,
-                    raster_dir,
-                    tmp_dir,
-                )
-                for aid, (lucide_icon, fill_mode) in sorted(unique_assets.items())
-            ]
-            for fut in concurrent.futures.as_completed(futs):
-                _, n = fut.result()
-                total_pngs += n
+    pack_bytes = header + bytes(index_buf) + bytes(str_buf) + bytes(data_buf)
 
-    stamp.write_text(f"ok assets={len(unique_assets)} pngs={total_pngs}\n", encoding="utf-8")
-    print(f"Raster cache ready: {total_pngs} PNGs in {raster_dir}")
-    return raster_dir
+    smap = {
+        "Version": 2,
+        "Format": "HarmonySymbols.pack",
+        "Weights": list(PHOSPHOR_WEIGHTS),
+        "Symbols": symbols_plist,
+        "Aliases": SYMBOL_ALIASES,
+        "HarmonyAppIcons": app_icons_plist,
+    }
+    stats = {
+        "sf_symbols": len(symbols_plist),
+        "aliases": len(SYMBOL_ALIASES),
+        "phosphor_unique": len(unique_phosphor),
+        "lucide_unique": len(unique_lucide),
+        "eden_app_icons": len(EDEN_APP_ICONS),
+        "pack_entries": len(records),
+        "raw_bytes": raw_total,
+        "pack_bytes": len(pack_bytes),
+    }
+    return pack_bytes, smap, stats
 
 
-def stage_bundle(sysroot: Path, raster_dir: Path, license_file: Path) -> None:
-    bundle = sysroot / "System" / "Library" / "CoreServices" / "CoreGlyphs.bundle"
-    contents = bundle / "Contents"
-    resources = contents / "Resources"
-    glyphs_dst = resources / "glyphs"
+def stage_coreglyphs(sysroot: Path, pack_bytes: bytes, smap: dict, build_dir: Path) -> None:
+    bundle = sysroot / "System/Library/CoreServices/CoreGlyphs.bundle"
+    res = bundle / "Contents/Resources"
+    # Clean legacy static PNG glyphs directory so sysroot stays lean
+    legacy_glyphs = res / "glyphs"
+    if legacy_glyphs.exists():
+        shutil.rmtree(legacy_glyphs)
+    res.mkdir(parents=True, exist_ok=True)
 
-    if bundle.exists():
-        shutil.rmtree(bundle)
-    resources.mkdir(parents=True, exist_ok=True)
-
-    # 1. Contents/Info.plist
     info_plist = {
         "CFBundleDevelopmentRegion": "en",
         "CFBundleIdentifier": "com.apple.CoreGlyphs",
-        "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundleName": "CoreGlyphs",
         "CFBundlePackageType": "BNDL",
-        "CFBundleShortVersionString": "1.0",
-        "CFBundleVersion": "100",
-        "EdenSymbolPackSource": f"{LUCIDE_PKG}@{LUCIDE_VERSION}",
-        "EdenSymbolPackLicense": "ISC",
-        "EdenSymbolCount": len(SYMBOL_SPECS),
-        "EdenAliasCount": len(SYMBOL_ALIASES),
+        "CFBundleShortVersionString": "2.0",
+        "CFBundleVersion": "2",
+        "EdenHarmonySymbolPack": "HarmonySymbols.pack",
     }
-    with open(contents / "Info.plist", "wb") as f:
-        plistlib.dump(info_plist, f, fmt=plistlib.FMT_XML, sort_keys=True)
+    with open(bundle / "Contents/Info.plist", "wb") as f:
+        plistlib.dump(info_plist, f, fmt=plistlib.FMT_XML)
+    with open(res / "SymbolMap.plist", "wb") as f:
+        plistlib.dump(smap, f, fmt=plistlib.FMT_BINARY)
+    (res / "HarmonySymbols.pack").write_bytes(pack_bytes)
 
-    # 2. Contents/Resources/SymbolMap.plist
-    symbols_dict = {}
-    for sf_name, (lucide_icon, fill_mode, baseline) in sorted(SYMBOL_SPECS.items()):
-        symbols_dict[sf_name] = {
-            "AssetID": make_asset_id(lucide_icon, fill_mode),
-            "LucideIcon": lucide_icon,
-            "FillMode": fill_mode,
-            "BaselineOffset": float(baseline),
-            "OpticalScale": 1.0,
-        }
-
-    symbol_map = {
-        "FormatVersion": 1,
-        "Source": f"{LUCIDE_PKG}@{LUCIDE_VERSION}",
-        "License": "ISC",
-        "OpticalSizes": list(OPTICAL_SIZES),
-        "Symbols": symbols_dict,
-        "Aliases": dict(sorted(SYMBOL_ALIASES.items())),
-    }
-    with open(resources / "SymbolMap.plist", "wb") as f:
-        plistlib.dump(symbol_map, f, fmt=plistlib.FMT_XML, sort_keys=True)
-
-    # 3. License attribution
-    shutil.copy2(license_file, resources / "LICENSE-LUCIDE.txt")
-
-    # 4. Copy optical size PNG directories
-    for sz in OPTICAL_SIZES:
-        src_sz = raster_dir / str(sz)
-        dst_sz = glyphs_dst / str(sz)
-        shutil.copytree(src_sz, dst_sz)
-
-    png_count = sum(1 for _ in glyphs_dst.rglob("*.png"))
-    print(
-        f"Staged {bundle}: {len(SYMBOL_SPECS)} canonical symbols "
-        f"(+{len(SYMBOL_ALIASES)} aliases), {png_count} PNG glyphs"
-    )
+    # Preserve upstream MIT & ISC licenses in bundle
+    p_lic = build_dir / "third_party/phosphor-core-2.1.1/package/LICENSE"
+    l_lic = build_dir / "third_party/lucide-icons/lucide-static-1.91.0/package/LICENSE"
+    if p_lic.is_file():
+        shutil.copy2(p_lic, res / "LICENSE-Phosphor-MIT.txt")
+    if l_lic.is_file():
+        shutil.copy2(l_lic, res / "LICENSE-Lucide-ISC.txt")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Stage EdenOS CoreGlyphs.bundle from upstream Lucide")
-    parser.add_argument("--arch", choices=("arm64", "amd64", "both"), default="both")
-    parser.add_argument("--force", action="store_true", help="Force re-rasterization of all PNG glyphs")
-    args = parser.parse_args()
+    ap = argparse.ArgumentParser(description="Build & stage EdenOS HarmonySymbols.pack")
+    ap.add_argument("--arch", choices=("arm64", "amd64", "both"), default="both")
+    args = ap.parse_args()
 
-    script_dir = Path(__file__).resolve().parent
-    repo_root = script_dir.parent
-    build_root = (repo_root.parent / "build").resolve()
-    cache_dir = build_root / "third_party" / "lucide-icons"
+    root = Path(__file__).resolve().parent.parent
+    build_dir = root.parent / "build"
 
-    icons_dir, license_file = ensure_lucide_extracted(cache_dir)
-    raster_dir = build_raster_cache(icons_dir, cache_dir, force=args.force)
+    pack_bytes, smap, stats = build_pack(root, build_dir)
+    if stats["pack_bytes"] >= 1024 * 1024:
+        raise RuntimeError(
+            f"HarmonySymbols.pack exceeded 1 MB cap: {stats['pack_bytes']} bytes"
+        )
+    if stats["sf_symbols"] < 450:
+        raise RuntimeError(
+            f"Expected >= 450 mapped SF Symbols, got {stats['sf_symbols']}"
+        )
 
     arches = ("arm64", "amd64") if args.arch == "both" else (args.arch,)
     for arch in arches:
-        sysroot = build_root / f"sysroot-{arch}"
-        if not sysroot.is_dir():
-            raise FileNotFoundError(f"Sysroot not found: {sysroot}")
-        stage_bundle(sysroot, raster_dir, license_file)
-
+        sysroot = build_dir / f"sysroot-{arch}"
+        stage_coreglyphs(sysroot, pack_bytes, smap, build_dir)
+        print(
+            f"CoreGlyphs [{arch}]: staged HarmonySymbols.pack ({stats['pack_bytes']} bytes, "
+            f"{stats['sf_symbols']} SF symbols, {stats['phosphor_unique']} Phosphor x 6 weights, "
+            f"{stats['lucide_unique']} Lucide fallbacks, {stats['eden_app_icons']} Eden app icons x 2 styles, "
+            f"{stats['pack_entries']} SVG entries)"
+        )
     return 0
 
 

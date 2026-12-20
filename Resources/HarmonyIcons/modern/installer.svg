@@ -1,0 +1,33 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FAF7F2"/>
+      <stop offset="60%" stop-color="#EFECE5"/>
+      <stop offset="100%" stop-color="#DFD9CC"/>
+    </linearGradient>
+    <linearGradient id="boxL" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#EA580C"/>
+      <stop offset="100%" stop-color="#C2410C"/>
+    </linearGradient>
+    <linearGradient id="boxR" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FB923C"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+    <linearGradient id="arrow" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#14B8A6"/>
+      <stop offset="100%" stop-color="#0F766E"/>
+    </linearGradient>
+  </defs>
+  <rect x="14" y="14" width="228" height="228" rx="54" fill="url(#bg)"/>
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="none" stroke="#C8C0B0" stroke-width="2.5"/>
+  <!-- Isometric parcel base -->
+  <polygon points="128,118 62,146 62,192 128,218" fill="url(#boxL)"/>
+  <polygon points="128,118 194,146 194,192 128,218" fill="url(#boxR)"/>
+  <!-- Open parcel flaps -->
+  <polygon points="128,118 62,146 44,122 108,96" fill="#FDBA74"/>
+  <polygon points="128,118 194,146 212,122 148,96" fill="#FED7AA"/>
+  <!-- Crisp Eden Teal downward install arrow -->
+  <rect x="115" y="42" width="26" height="58" rx="8" fill="url(#arrow)"/>
+  <polygon points="90,88 166,88 128,132" fill="url(#arrow)"/>
+</svg>

@@ -1,0 +1,16 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="back" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0F766E"/>
+      <stop offset="100%" stop-color="#115E59"/>
+    </linearGradient>
+    <linearGradient id="front" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#0D9488"/>
+    </linearGradient>
+  </defs>
+  <path d="M26 62c0-13 11-24 24-24h52c8 0 15 4 20 11l10 13h74c13 0 24 11 24 24v108c0 13-11 24-24 24H50c-13 0-24-11-24-24V62z" fill="url(#back)"/>
+  <rect x="26" y="84" width="204" height="134" rx="22" fill="url(#front)"/>
+  <rect x="28" y="86" width="200" height="130" rx="20" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="2.5"/>
+</svg>
