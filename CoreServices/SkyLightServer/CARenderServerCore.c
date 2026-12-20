@@ -90,7 +90,7 @@ struct ca_display_state {
     uint64_t perf_last_us;
     uint64_t perf_cursor_frames;
     uint64_t perf_cursor_total_us;
-    uint64_t perf_ring_us[64];
+    uint64_t perf_ring_us[512];
     uint32_t perf_ring_idx;
     uint32_t perf_ring_count;
     uint32_t perf_last_dirty_rects;
@@ -2080,10 +2080,10 @@ static uint64_t compute_p99_us_locked(void)
     uint32_t n = g_disp.perf_ring_count;
     if (n == 0)
         return 0;
-    uint64_t tmp[64];
+    uint64_t tmp[512];
     for (uint32_t i = 0; i < n; i++)
         tmp[i] = g_disp.perf_ring_us[i];
-    /* Insertion sort on <= 64 samples */
+    /* Insertion sort on <= 512 samples */
     for (uint32_t i = 1; i < n; i++) {
         uint64_t k = tmp[i];
         int32_t j = (int32_t)i - 1;
@@ -2179,33 +2179,71 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
                        (wins[i].backdrop_appearance == SL_BACKDROP_APPEARANCE_DARK)  ? 1 :
                        desk->dark_mode;
 
+#if defined(__x86_64__)
+        /* TCG-only adaptive pacing during active drag/resize when frame time
+         * exceeded 33ms: simplify heavy separable blur + two-layer shadow while
+         * dragging/resizing, then repaint at 100% P7-VF1 craft at rest.
+         * Never active on arm64 HVF. */
+        int tcg_fast = ((wins[i].dragging || wins[i].resizing) &&
+                        g_disp.perf_last_us > 33000ULL);
+#else
+        int tcg_fast = 0;
+#endif
+
         /* A. Real separable backdrop blur + vibrancy + Light/Dark glass tint
          *    (applied BEFORE this window's own drop shadow so the padded blur
          *    ROI samples clean unshadowed background with zero self-shadow bleed). */
         if (has_backdrop) {
-            sl_backdrop_apply_bgra(base, g_disp.width, g_disp.height,
-                                   (uint32_t)bpr, sl_dirty, wins[i].wid,
-                                   fx, fy, fw, fh,
-                                   wins[i].backdrop_material, eff_dark,
-                                   wins[i].backdrop_blur_radius, cr,
-                                   wins[i].backdrop_tint_opacity,
-                                   wins[i].alpha, g_disp.backing_scale);
+            if (tcg_fast) {
+                struct ca_clip bclip = clip_intersect(
+                    dirty, (struct ca_clip){ fx, fy, fx + fw, fy + fh });
+                if (bclip.x0 < bclip.x1 && bclip.y0 < bclip.y1) {
+                    uint8_t tr = eff_dark ? 34 : 244;
+                    uint8_t tg = eff_dark ? 36 : 246;
+                    uint8_t tb = eff_dark ? 44 : 250;
+                    uint32_t ta = (uint32_t)(0.82f * wins[i].alpha * 255.0f);
+                    if (ta > 255u) ta = 255u;
+                    uint32_t ia = 255u - ta;
+                    for (int y = bclip.y0; y < bclip.y1; y++) {
+                        uint8_t *row = base + (size_t)y * bpr + (size_t)bclip.x0 * 4u;
+                        for (int x = bclip.x0; x < bclip.x1; x++, row += 4) {
+                            row[0] = (uint8_t)((tb * ta + row[0] * ia + 127u) / 255u);
+                            row[1] = (uint8_t)((tg * ta + row[1] * ia + 127u) / 255u);
+                            row[2] = (uint8_t)((tr * ta + row[2] * ia + 127u) / 255u);
+                            row[3] = 255u;
+                        }
+                    }
+                }
+            } else {
+                sl_backdrop_apply_bgra(base, g_disp.width, g_disp.height,
+                                       (uint32_t)bpr, sl_dirty, wins[i].wid,
+                                       fx, fy, fw, fh,
+                                       wins[i].backdrop_material, eff_dark,
+                                       wins[i].backdrop_blur_radius, cr,
+                                       wins[i].backdrop_tint_opacity,
+                                       wins[i].alpha, g_disp.backing_scale);
+            }
         }
 
         /* B. Genuine two-layer soft drop shadow (masked strictly outside contour) */
         if (has_shadow) {
-            sl_shadow_params_t sp;
-            sp.focused  = wins[i].focused;
-            sp.custom   = wins[i].shadow_custom;
-            sp.std_dev  = wins[i].shadow_std_dev;
-            sp.density  = wins[i].shadow_density;
-            sp.offset_x = wins[i].shadow_offset_x;
-            sp.offset_y = wins[i].shadow_offset_y;
-            sp.flags    = wins[i].shadow_flags;
-            sl_draw_two_layer_shadow_bgra(base, g_disp.width, g_disp.height,
-                                          (uint32_t)bpr, sl_dirty,
-                                          fx, fy, fw, fh, cr, &sp, wins[i].alpha,
-                                          g_disp.backing_scale);
+            if (tcg_fast) {
+                draw_9slice_shadow_bgra(base, (uint32_t)bpr, dirty,
+                                        fx, fy, fw, fh, wins[i].focused, lut);
+            } else {
+                sl_shadow_params_t sp;
+                sp.focused  = wins[i].focused;
+                sp.custom   = wins[i].shadow_custom;
+                sp.std_dev  = wins[i].shadow_std_dev;
+                sp.density  = wins[i].shadow_density;
+                sp.offset_x = wins[i].shadow_offset_x;
+                sp.offset_y = wins[i].shadow_offset_y;
+                sp.flags    = wins[i].shadow_flags;
+                sl_draw_two_layer_shadow_bgra(base, g_disp.width, g_disp.height,
+                                              (uint32_t)bpr, sl_dirty,
+                                              fx, fy, fw, fh, cr, &sp, wins[i].alpha,
+                                              g_disp.backing_scale);
+            }
         }
 
         /* C. Window titlebar chrome (for titled windows) */
@@ -2420,8 +2458,8 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
         g_disp.perf_total_us += dt_us;
         if (dt_us > g_disp.perf_max_us) g_disp.perf_max_us = dt_us;
         g_disp.perf_ring_us[g_disp.perf_ring_idx] = dt_us;
-        g_disp.perf_ring_idx = (g_disp.perf_ring_idx + 1u) & 63u;
-        if (g_disp.perf_ring_count < 64u) g_disp.perf_ring_count++;
+        g_disp.perf_ring_idx = (g_disp.perf_ring_idx + 1u) & 511u;
+        if (g_disp.perf_ring_count < 512u) g_disp.perf_ring_count++;
         g_disp.perf_last_dirty_rects = flushed_rects;
         if (flushed_rects > g_disp.perf_max_dirty_rects) g_disp.perf_max_dirty_rects = flushed_rects;
         g_disp.perf_total_dirty_rects += flushed_rects;

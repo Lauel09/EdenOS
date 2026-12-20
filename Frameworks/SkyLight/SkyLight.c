@@ -635,10 +635,13 @@ int SLSSetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int level)
     return kSLSErrorSuccess;
 }
 
+static void sls_purge_window_properties(CGSWindowID wid);
+
 static void sls_purge_windows(CGSConnectionID cid)
 {
     for (int i = 0; i < SLS_MAX_WINDOWS; i++) {
         if (sls_windows[i].used && sls_windows[i].owner == cid) {
+            sls_purge_window_properties(sls_windows[i].wid);
             if (sls_windows[i].winport != MACH_PORT_NULL)
                 mach_port_deallocate(mach_task_self(), sls_windows[i].winport);
             sls_windows[i].winport = MACH_PORT_NULL;
@@ -979,6 +982,21 @@ struct sls_property {
 #define SLS_MAX_PROPERTIES 512
 static struct sls_property sls_properties[SLS_MAX_PROPERTIES];
 
+static void sls_purge_window_properties(CGSWindowID wid)
+{
+    for (int i = 0; i < SLS_MAX_PROPERTIES; i++) {
+        struct sls_property *p = &sls_properties[i];
+        if (p->used && p->wid == wid) {
+            if (p->key != NULL) CFRelease(p->key);
+            if (p->value != NULL) CFRelease(p->value);
+            p->key = NULL;
+            p->value = NULL;
+            p->wid = 0;
+            p->used = 0;
+        }
+    }
+}
+
 static struct sls_property *sls_property_slot(CGSWindowID wid, CFStringRef key, int create)
 {
     struct sls_property *free = NULL;
@@ -1314,6 +1332,7 @@ int SLSReleaseWindow(CGSConnectionID cid, CGSWindowID wid)
         req[8] = wid;
         sls_win_send(c, req, 36);
     }
+    sls_purge_window_properties(wid);
     if (w != NULL) {
         if (w->winport != MACH_PORT_NULL)
             mach_port_deallocate(mach_task_self(), w->winport);

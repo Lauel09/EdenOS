@@ -23,6 +23,7 @@ typedef struct ca_window_snapshot {
     int focused;
     int zoomed;
     int resizing;
+    int dragging;
     int menubar_extra;
     int traffic_hover;
     int32_t backdrop_material;

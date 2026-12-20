@@ -455,7 +455,12 @@ static void wm_mark_switcher_dirty_locked(void)
     if (dh == 0) dh = CA_DEFAULT_DISP_HEIGHT;
     int py = ((int)dh - 120) / 2;
     if (py < CA_MENUBAR_HEIGHT) py = CA_MENUBAR_HEIGHT;
-    ca_damage_mark_rect(0, py, (int)dw, py + 120);
+    /* Include full two-layer drop shadow padding so dismiss never leaves trails */
+    int y0 = py - 44;
+    if (y0 < CA_MENUBAR_HEIGHT) y0 = CA_MENUBAR_HEIGHT;
+    int y1 = py + 120 + 72;
+    if (y1 > (int)dh) y1 = (int)dh;
+    ca_damage_mark_rect(0, y0, (int)dw, y1);
 }
 
 static void wm_collect_switcher_apps_locked(void)
@@ -977,6 +982,11 @@ static void handle_40202(mach_port_t reply_port, unsigned int req_bits,
     if (kr != KERN_SUCCESS) {
         fprintf(stderr, "W4SKY 40302 send kr=%d\n", (int)kr);
         SKY_LOG_ERROR("40302 connect reply send failed kr=%d", (int)kr);
+        /* MOVE_SEND did not transfer p0/p1 on failure; release send rights so NO_SENDERS fires. */
+        if (p0 != MACH_PORT_NULL)
+            mach_port_mod_refs(mach_task_self(), p0, MACH_PORT_RIGHT_SEND, -1);
+        if (p1 != MACH_PORT_NULL)
+            mach_port_mod_refs(mach_task_self(), p1, MACH_PORT_RIGHT_SEND, -1);
     }
     if (p0 != MACH_PORT_NULL)
         spawn_serve(p0, conn);
@@ -1072,11 +1082,12 @@ static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h,
 {
     int x, y, w, ht;
     region_from_msg(h, &x, &y, &w, &ht);
-    mach_port_t wp = new_conn_port();
+    mach_port_t wp = MACH_PORT_NULL;
     uint32_t wid = 0;
     pthread_mutex_lock(&g_wlock);
     for (int i = 0; i < MAX_WIN; i++) {
         if (!g_wins[i].used) {
+            wp = new_conn_port();
             wid = g_next_wid++;
             memset(&g_wins[i], 0, sizeof(g_wins[i]));
             g_wins[i].used = 1;
@@ -1111,7 +1122,7 @@ static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h,
     mach_msg_port_descriptor_t *d =
         (mach_msg_port_descriptor_t *)(buf + 28);
     d->name = wp;
-    d->disposition = MACH_MSG_TYPE_MOVE_SEND;
+    d->disposition = (wp != MACH_PORT_NULL) ? MACH_MSG_TYPE_MOVE_SEND : 0;
     d->type = MACH_MSG_PORT_DESCRIPTOR;
     rw[10] = 0;
     rw[11] = 1;
@@ -1122,8 +1133,11 @@ static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h,
     rw[16] = 0xdf7d28d9;
     kern_return_t kr = mach_msg(rh, MACH_SEND_MSG, 68, 0, MACH_PORT_NULL,
                                 MACH_PORT_NULL, MACH_PORT_NULL);
-    if (kr != KERN_SUCCESS)
+    if (kr != KERN_SUCCESS) {
         fprintf(stderr, "W6SKY 30363 send kr=%d\n", (int)kr);
+        if (wp != MACH_PORT_NULL)
+            mach_port_mod_refs(mach_task_self(), wp, MACH_PORT_RIGHT_SEND, -1);
+    }
 }
 
 size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count)
@@ -1145,6 +1159,7 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count)
             out[n].focused = (g_wins[i].wid == g_focused_wid);
             out[n].zoomed = g_wins[i].zoomed;
             out[n].resizing = g_wins[i].live_resizing;
+            out[n].dragging = (g_wins[i].wid == g_drag_wid) ? 1 : 0;
             out[n].menubar_extra = g_wins[i].menubar_extra;
             out[n].traffic_hover = (g_wins[i].wid == g_hover_traffic_wid) ? 1 : 0;
             out[n].backdrop_material = g_wins[i].backdrop_material;
@@ -1484,6 +1499,7 @@ static void handle_30005(mach_msg_header_t *h)
     uint32_t wid;
     memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
     IOSurfaceRef old_surf = NULL;
+    IOSurfaceRef anim_surf = NULL;
     int dirty = 0;
     pthread_mutex_lock(&g_wlock);
     struct swin *s = swin_find(wid);
@@ -1502,6 +1518,21 @@ static void handle_30005(mach_msg_header_t *h)
         s->used = 0;
         if (g_drag_wid == wid)
             g_drag_wid = 0;
+        if (g_resize_wid == wid)
+            g_resize_wid = 0;
+        if (g_hover_traffic_wid == wid)
+            g_hover_traffic_wid = 0;
+        if (g_min_anim_active && g_min_anim_wid == wid) {
+            int ax, ay, aw, ah;
+            min_anim_rect_at(g_min_progress, &ax, &ay, &aw, &ah);
+            ca_damage_mark_rect(ax - 4, ay - 4, ax + aw + 4, ay + ah + 4);
+            g_min_anim_active = 0;
+            g_min_anim_wid = 0;
+            g_min_anim_reverse = 0;
+            anim_surf = g_min_anim_surface;
+            g_min_anim_surface = NULL;
+            dirty = 1;
+        }
         if (g_focused_wid == wid) {
             wm_recompute_focus_locked();
             mark_focus_transition_locked(old_fwid, g_focused_wid);
@@ -1511,6 +1542,8 @@ static void handle_30005(mach_msg_header_t *h)
     pthread_mutex_unlock(&g_wlock);
     if (old_surf != NULL)
         CFRelease(old_surf);
+    if (anim_surf != NULL)
+        CFRelease(anim_surf);
     if (dirty)
         ca_damage_notify();
 }
@@ -2466,7 +2499,7 @@ static void *cleanup_thread_main(void *arg)
         free(buf);
     }
     int64_t t0_ns = sky_mono_ns();
-    IOSurfaceRef to_release[MAX_WIN];
+    IOSurfaceRef to_release[MAX_WIN + 1];
     int nrel = 0;
     int dirty = 0;
     uint32_t rem_wins = 0, rem_surfs = 0;
@@ -2482,6 +2515,19 @@ static void *cleanup_thread_main(void *arg)
             if (g_wins[i].surface != NULL) {
                 to_release[nrel++] = g_wins[i].surface;
                 g_wins[i].surface = NULL;
+            }
+            if (g_min_anim_active && g_min_anim_wid == g_wins[i].wid) {
+                int ax, ay, aw, ah;
+                min_anim_rect_at(g_min_progress, &ax, &ay, &aw, &ah);
+                ca_damage_mark_rect(ax - 4, ay - 4, ax + aw + 4, ay + ah + 4);
+                g_min_anim_active = 0;
+                g_min_anim_wid = 0;
+                g_min_anim_reverse = 0;
+                if (g_min_anim_surface != NULL) {
+                    to_release[nrel++] = g_min_anim_surface;
+                    g_min_anim_surface = NULL;
+                }
+                dirty = 1;
             }
             if (g_wins[i].port != MACH_PORT_NULL)
                 mach_port_mod_refs(mach_task_self(), g_wins[i].port,
@@ -3061,6 +3107,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                 if (dw != NULL) {
                     fprintf(stderr, "W7SKY wm drag-end wid=%u origin=(%d,%d)\n",
                             dw->wid, dw->x, dw->y);
+                    mark_win_dirty_locked(dw);
+                    dirty = 1;
                     focus_conn = dw->conn;
                 }
                 g_drag_wid = 0;
