@@ -72,7 +72,7 @@ static O2Image *wsZoom, *wsZoomUp, *wsZoomDown;
 }
 
 -(BOOL)isOpaque {
-   return YES;
+   return ![[self window] _hasActiveBehindWindowVisualEffectView];
 }
 
 -(NSView *)hitTest:(NSPoint)point {
@@ -126,11 +126,21 @@ static O2Image *wsZoom, *wsZoomUp, *wsZoomDown;
 
     NSWindow *window = [self window];
     O2Context *_context = [[window graphicsContext] graphicsPort];
-    CGFloat r, g, b, a;
-    [[[self window] backgroundColor] getRed:&r green:&g blue:&b alpha:&a];
-    O2ContextSetRGBStrokeColor(_context, r, g, b, a);
-    O2ContextSetRGBFillColor(_context, r, g, b, a);
-    O2ContextFillRect(_context, bounds);
+    BOOL hasBackdrop = [window _hasActiveBehindWindowVisualEffectView];
+    NSAppearance *effApp = [window effectiveAppearance];
+    BOOL isDark = (effApp != nil && [[effApp name] rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location != NSNotFound);
+
+    if (hasBackdrop) {
+        /* Preserve alpha=0 so SkyLight's real blurred backdrop shows cleanly
+         * through NSVisualEffectView regions without opaque overdraw. */
+        O2ContextClearRect(_context, [self bounds]);
+    } else {
+        CGFloat r, g, b, a;
+        [[[self window] backgroundColor] getRed:&r green:&g blue:&b alpha:&a];
+        O2ContextSetRGBStrokeColor(_context, r, g, b, a);
+        O2ContextSetRGBFillColor(_context, r, g, b, a);
+        O2ContextFillRect(_context, bounds);
+    }
 
     if([[self window] styleMask] == NSBorderlessWindowMask)
         return;
@@ -138,31 +148,56 @@ static O2Image *wsZoom, *wsZoomUp, *wsZoomDown;
     if([[self window] isSheet])
         bounds.size.height += cheatSheet;
 
-    O2ContextSetGrayStrokeColor(_context, 0.8, 1);
-    O2ContextSetGrayFillColor(_context, 0.8, 1);
+    if (hasBackdrop) {
+        /* Translucent titlebar strip for backdrop-enabled windows: let SkyLight
+         * blur show through the top bar while keeping a crisp bottom hairline. */
+        NSRect titleBarRect = NSMakeRect(0, _frame.size.height - NSWindowTitleHeight,
+                                         _frame.size.width, NSWindowTitleHeight);
+        if (isDark) {
+            O2ContextSetRGBFillColor(_context, 0.14, 0.14, 0.16, 0.22);
+        } else {
+            O2ContextSetRGBFillColor(_context, 0.96, 0.96, 0.98, 0.24);
+        }
+        O2ContextFillRect(_context, titleBarRect);
+        if (isDark) {
+            O2ContextSetRGBFillColor(_context, 1.0, 1.0, 1.0, 0.08);
+        } else {
+            O2ContextSetRGBFillColor(_context, 0.0, 0.0, 0.0, 0.08);
+        }
+        O2ContextFillRect(_context, NSMakeRect(0, _frame.size.height - NSWindowTitleHeight,
+                                               _frame.size.width, 1.0));
+    } else {
+        if (isDark) {
+            O2ContextSetRGBStrokeColor(_context, 0.22, 0.22, 0.24, 1.0);
+            O2ContextSetRGBFillColor(_context, 0.22, 0.22, 0.24, 1.0);
+        } else {
+            O2ContextSetGrayStrokeColor(_context, 0.92, 1);
+            O2ContextSetGrayFillColor(_context, 0.92, 1);
+        }
 
-    // let's round these corners
-    float radius = NSWindowCornerRadius;
-    O2ContextBeginPath(_context);
-    O2ContextMoveToPoint(_context, _frame.origin.x+radius, NSMaxY(_frame));
-    O2ContextAddArc(_context, _frame.origin.x + _frame.size.width - radius,
-        _frame.origin.y + _frame.size.height - radius, radius, 1.5708 /*radians*/,
-        0 /*radians*/, YES);
-    O2ContextAddLineToPoint(_context, _frame.origin.x + _frame.size.width,
-        _frame.origin.y);
-    O2ContextAddArc(_context, _frame.origin.x + _frame.size.width - radius,
-        _frame.origin.y + radius, radius, 6.28319 /*radians*/, 4.71239 /*radians*/,
-        YES);
-    O2ContextAddLineToPoint(_context, _frame.origin.x, _frame.origin.y);
-    O2ContextAddArc(_context, _frame.origin.x + radius, _frame.origin.y + radius,
-        radius, 4.71239, 3.14159, YES);
-    O2ContextAddLineToPoint(_context, _frame.origin.x,
-        _frame.origin.y + _frame.size.height);
-    O2ContextAddArc(_context, _frame.origin.x + radius, _frame.origin.y +
-        _frame.size.height - radius, radius, 3.14159, 1.5708, YES);
-    O2ContextAddLineToPoint(_context, _frame.origin.x, NSMaxY(_frame));
-    O2ContextClosePath(_context);
-    O2ContextFillPath(_context);
+        // let's round these corners
+        float radius = NSWindowCornerRadius;
+        O2ContextBeginPath(_context);
+        O2ContextMoveToPoint(_context, _frame.origin.x+radius, NSMaxY(_frame));
+        O2ContextAddArc(_context, _frame.origin.x + _frame.size.width - radius,
+            _frame.origin.y + _frame.size.height - radius, radius, 1.5708 /*radians*/,
+            0 /*radians*/, YES);
+        O2ContextAddLineToPoint(_context, _frame.origin.x + _frame.size.width,
+            _frame.origin.y);
+        O2ContextAddArc(_context, _frame.origin.x + _frame.size.width - radius,
+            _frame.origin.y + radius, radius, 6.28319 /*radians*/, 4.71239 /*radians*/,
+            YES);
+        O2ContextAddLineToPoint(_context, _frame.origin.x, _frame.origin.y);
+        O2ContextAddArc(_context, _frame.origin.x + radius, _frame.origin.y + radius,
+            radius, 4.71239, 3.14159, YES);
+        O2ContextAddLineToPoint(_context, _frame.origin.x,
+            _frame.origin.y + _frame.size.height);
+        O2ContextAddArc(_context, _frame.origin.x + radius, _frame.origin.y +
+            _frame.size.height - radius, radius, 3.14159, 1.5708, YES);
+        O2ContextAddLineToPoint(_context, _frame.origin.x, NSMaxY(_frame));
+        O2ContextClosePath(_context);
+        O2ContextFillPath(_context);
+    }
 
     // window controls
     CGRect button = NSMakeRect(NSWindowControlSpacing,
@@ -188,30 +223,48 @@ static O2Image *wsZoom, *wsZoomUp, *wsZoomDown;
     }
 
     /* Apple: the traffic lights of a window that is not key are drawn
-     * desaturated (gray) instead of full red/yellow/green.  The controls are
-     * still hit-tested and drawn from the same art; only their tint changes. */
+     * desaturated (gray) instead of full red/yellow/green. Draw crisp
+     * circular dots (matching macOS) rather than square overlays. */
     if(![[self window] isKeyWindow]) {
-        O2ContextSetGrayFillColor(_context, 0.55, 0.68);
-        O2ContextFillRect(_context, _closeButtonRect);
-        O2ContextFillRect(_context, _miniButtonRect);
-        O2ContextFillRect(_context, _zoomButtonRect);
+        CGRect btns[3] = { _closeButtonRect, _miniButtonRect, _zoomButtonRect };
+        if (isDark) {
+            O2ContextSetRGBFillColor(_context, 0.36, 0.36, 0.39, 1.0);
+        } else {
+            O2ContextSetRGBFillColor(_context, 0.78, 0.78, 0.80, 1.0);
+        }
+        for (int i = 0; i < 3; i++) {
+            CGFloat cx = CGRectGetMidX(btns[i]);
+            CGFloat cy = CGRectGetMidY(btns[i]);
+            CGFloat r = (NSWindowControlDiameter * 0.5) - 0.5;
+            O2ContextBeginPath(_context);
+            O2ContextAddArc(_context, cx, cy, r, 0.0, 6.2831853, NO);
+            O2ContextClosePath(_context);
+            O2ContextFillPath(_context);
+        }
     }
 
     NSString *t = [[self window] title];
     /* An empty title has no text to lay out; Apple still draws the frame and
      * controls but skips the (empty) title glyph run. */
     if(t != nil && [t length] > 0) {
+        NSColor *titleColor = isDark ? [NSColor colorWithCalibratedRed:0.93 green:0.93 blue:0.95 alpha:1.0]
+                                     : [NSColor colorWithCalibratedRed:0.15 green:0.15 blue:0.17 alpha:1.0];
+        if (![window isKeyWindow]) {
+            titleColor = isDark ? [NSColor colorWithCalibratedRed:0.60 green:0.60 blue:0.64 alpha:1.0]
+                                : [NSColor colorWithCalibratedRed:0.45 green:0.45 blue:0.48 alpha:1.0];
+        }
         NSDictionary *attrs = @{
-            NSFontAttributeName : [NSFont titleBarFontOfSize:15.0],
-            NSForegroundColorAttributeName : [NSColor blackColor]
+            NSFontAttributeName : [NSFont titleBarFontOfSize:13.0],
+            NSForegroundColorAttributeName : titleColor
         };
         NSAttributedString *title = [[NSAttributedString alloc] initWithString:t attributes:attrs];
         NSSize size = [title size];
         NSRect titleRect = NSMakeRect(
             _frame.size.width / 2 - size.width / 2,
-            _frame.size.height - NSWindowTitleHeight / 3 - size.height / 2,
+            _frame.size.height - NSWindowTitleHeight / 2 - size.height / 2,
             size.width, size.height);
         [title drawInRect:titleRect];
+        [title release];
     }
 }
 

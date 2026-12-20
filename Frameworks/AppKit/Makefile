@@ -253,6 +253,7 @@ SRCS = \
     NSView+AutoLayout.m \
     NSViewBackingLayer.m \
     NSViewController.m \
+    NSVisualEffectView.m \
     NSWindow-Drag.m \
     NSWindow.m \
     RTF.subproj/NSRichTextReader.m \
@@ -296,6 +297,7 @@ HEADERS = \
     NSAnimation/NSAnimation.h \
     NSAnimation/NSAnimationContext.h \
     NSAnimation/NSViewAnimation.h \
+    NSAppearance.h \
     NSApplication.h \
     NSAttributedString.h \
     NSBezierPath.h \
@@ -534,6 +536,7 @@ HEADERS = \
     NSView+AutoLayout.h \
     NSViewBackingLayer.h \
     NSViewController.h \
+    NSVisualEffectView.h \
     NSWindow-Drag.h \
     NSWindow-Private.h \
     NSWindow.h \

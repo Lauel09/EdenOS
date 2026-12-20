@@ -24,6 +24,7 @@
 #import <AppKit/NSResponder.h>
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSGraphics.h>
+#import <AppKit/NSAppearance.h>
 
 @class NSWindow, NSImage, NSMenu, NSPasteboard, NSDisplay, NSDockTile, DKConnection, DKMenu;
 
@@ -84,7 +85,7 @@ typedef enum {
     NSPrintingFailure,
 } NSApplicationPrintReply;
 
-@interface NSApplication : NSResponder {
+@interface NSApplication : NSResponder <NSAppearanceCustomization> {
     NSString *bundleID;
     NSDisplay *_display;
     id _delegate;

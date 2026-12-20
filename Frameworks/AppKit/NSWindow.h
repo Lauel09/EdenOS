@@ -12,6 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSResponder.h>
 #import <AppKit/AppKitExport.h>
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSDisplay.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -102,7 +103,7 @@ APPKIT_EXPORT NSString *const NSWindowWillCloseNotification;
 APPKIT_EXPORT NSString *const NSWindowWillStartLiveResizeNotification;
 APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 
-@interface NSWindow : NSResponder {
+@interface NSWindow : NSResponder <NSAppearanceCustomization> {
     int _number;
     //CGLContextObj _cglContext;
     //CAWindowOpenGLContext *_caContext;

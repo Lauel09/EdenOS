@@ -12,6 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSResponder.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSAnimation.h>
+#import <AppKit/NSAppearance.h>
 #import <AppKit/AppKitExport.h>
 #import <ApplicationServices/ApplicationServices.h>
 
@@ -66,7 +67,7 @@ APPKIT_EXPORT NSString *const NSViewFrameDidChangeNotification;
 APPKIT_EXPORT NSString *const NSViewBoundsDidChangeNotification;
 APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 
-@interface NSView : NSResponder <NSAnimatablePropertyContainer> {
+@interface NSView : NSResponder <NSAnimatablePropertyContainer, NSAppearanceCustomization> {
     NSRect _frame;
     NSRect _bounds;
     NSWindow *_window;
@@ -389,6 +390,7 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (NSRect)convertRectToBacking:(NSRect)aRect;
 - (NSRect)convertRectFromBacking:(NSRect)aRect;
 - (void)viewDidChangeEffectiveAppearance;
+- (BOOL)allowsVibrancy;
 
 - (void)showDefinitionForAttributedString:(NSAttributedString *)string atPoint:(NSPoint)origin;
 // Blocks aren't supported by the compiler yet.

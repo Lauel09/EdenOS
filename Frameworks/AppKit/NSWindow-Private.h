@@ -42,4 +42,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)redo:sender;
 - (BOOL)validateMenuItem:(NSMenuItem *)item;
 - (void)dirtyRect:(NSRect)rect;
+- (int)_slsConnection;
+- (unsigned int)_slsWindowID;
+- (BOOL)_hasActiveBehindWindowVisualEffectView;
+- (void)_updateVisualEffectBackdrop;
+- (void)_invalidateVisualEffectViews;
 @end

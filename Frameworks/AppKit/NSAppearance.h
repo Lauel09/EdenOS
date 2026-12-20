@@ -1,0 +1,54 @@
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * NSAppearance.h — Public AppKit appearance & customization protocol
+ * Copyright (C) 2026 EdenOS Contributors
+ */
+
+#import <Foundation/Foundation.h>
+#import <AppKit/AppKitExport.h>
+
+typedef NSString *NSAppearanceName;
+
+APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAqua;
+APPKIT_EXPORT NSAppearanceName const NSAppearanceNameDarkAqua;
+APPKIT_EXPORT NSAppearanceName const NSAppearanceNameVibrantLight;
+APPKIT_EXPORT NSAppearanceName const NSAppearanceNameVibrantDark;
+APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAccessibilityHighContrastAqua;
+APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAccessibilityHighContrastDarkAqua;
+APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAccessibilityHighContrastVibrantLight;
+APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAccessibilityHighContrastVibrantDark;
+
+@interface NSAppearance : NSObject {
+    NSString *_name;
+}
+
+@property (class, strong) NSAppearance *currentAppearance;
+@property (class, readonly, strong) NSAppearance *currentDrawingAppearance;
+
+@property (readonly, copy) NSAppearanceName name;
+@property (readonly) BOOL allowsVibrancy;
+
++ (NSAppearance *)appearanceNamed:(NSAppearanceName)name;
++ (NSAppearance *)currentAppearance;
++ (NSAppearance *)currentDrawingAppearance;
++ (void)setCurrentAppearance:(NSAppearance *)appearance;
+
+- (instancetype)initWithName:(NSAppearanceName)name;
+- (NSAppearanceName)name;
+- (BOOL)allowsVibrancy;
+- (NSAppearanceName)bestMatchFromAppearancesWithNames:(NSArray *)appearances;
+- (void)performAsCurrentDrawingAppearance:(void (^)(void))block;
+
+@end
+
+@protocol NSAppearanceCustomization <NSObject>
+
+@property (strong) NSAppearance *appearance;
+@property (readonly, strong) NSAppearance *effectiveAppearance;
+
+- (NSAppearance *)appearance;
+- (void)setAppearance:(NSAppearance *)appearance;
+- (NSAppearance *)effectiveAppearance;
+
+@end

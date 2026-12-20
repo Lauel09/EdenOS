@@ -64,10 +64,20 @@
 #import <AppKit/NSControl.h>
 #import <AppKit/NSOpenGLView.h>
 #import <AppKit/NSDocument.h>
+#import <AppKit/NSVisualEffectView.h>
 #import <SkyLight/SkyLight.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import "O2Context_builtin_FT.h"
 #include <math.h>
+
+@interface NSVisualEffectView (EdenWindowSync)
+- (BOOL)_isEffectivelyActive;
+- (void)_resolveSkyLightMaterial:(int32_t *)outMaterial
+                      appearance:(int32_t *)outAppearance
+                      blurRadius:(float *)outBlur
+                    cornerRadius:(float *)outCorner
+                     tintOpacity:(float *)outTint;
+@end
 
 NSString * const NSWindowDidBecomeKeyNotification=@"NSWindowDidBecomeKeyNotification";
 NSString * const NSWindowDidResignKeyNotification=@"NSWindowDidResignKeyNotification";
@@ -1855,6 +1865,8 @@ static char kEdenWindowBackingScaleKey;
 
    /* Apple: key-state changes immediately repaint the title-bar controls
     * (active -> full colour, inactive -> gray). */
+   [self _updateVisualEffectBackdrop];
+   [self _invalidateVisualEffectViews];
    [_backgroundView setNeedsDisplay:YES];
    [self postNotificationName:NSWindowDidBecomeKeyNotification];
 }
@@ -1863,6 +1875,8 @@ static char kEdenWindowBackingScaleKey;
    if(_firstResponder!=self && [_firstResponder respondsToSelector:_cmd])
     [_firstResponder performSelector:_cmd];
 
+   [self _updateVisualEffectBackdrop];
+   [self _invalidateVisualEffectViews];
    [_backgroundView setNeedsDisplay:YES];
    [self postNotificationName:NSWindowDidResignKeyNotification];
 }
@@ -1875,11 +1889,15 @@ static char kEdenWindowBackingScaleKey;
     [NSApp _setMainWindow:self];
     [mainWindow resignMainWindow];
 
+    [self _updateVisualEffectBackdrop];
+    [self _invalidateVisualEffectViews];
     [_backgroundView setNeedsDisplay:YES];
     [self postNotificationName:NSWindowDidBecomeMainNotification];
 }
 
 -(void)resignMainWindow {
+    [self _updateVisualEffectBackdrop];
+    [self _invalidateVisualEffectViews];
     [_backgroundView setNeedsDisplay:YES];
     [self postNotificationName:NSWindowDidResignMainNotification];
 }
@@ -2283,6 +2301,7 @@ extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w
      _isVisible=YES;
      _orderSeq=++g_orderSeq;
      [self _updateWSState];
+     [self _updateVisualEffectBackdrop];
      [self displayIfNeeded];
      if(_slsConnection != 0 && _slsWindowID != 0) {
          SLSOrderWindow(_slsConnection, _slsWindowID, kCGSOrderAbove, (CGSWindowID)relativeTo);
@@ -2300,6 +2319,7 @@ extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w
 
      _isVisible=YES;
      [self _updateWSState];
+     [self _updateVisualEffectBackdrop];
      [self displayIfNeeded];
      if(_slsConnection != 0 && _slsWindowID != 0) {
          SLSOrderWindow(_slsConnection, _slsWindowID, kCGSOrderBelow, (CGSWindowID)relativeTo);
@@ -3361,6 +3381,75 @@ extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w
     return frame;
 }
 
+-(int)_slsConnection {
+    return (int)_slsConnection;
+}
+
+-(unsigned int)_slsWindowID {
+    return (unsigned int)_slsWindowID;
+}
+
+static NSVisualEffectView *_findActiveBehindWindowVEV(NSView *view) {
+    if (view == nil || [view isHidden]) return nil;
+    if ([view isKindOfClass:[NSVisualEffectView class]]) {
+        NSVisualEffectView *vev = (NSVisualEffectView *)view;
+        if ([vev blendingMode] == NSVisualEffectBlendingModeBehindWindow &&
+            [vev _isEffectivelyActive]) {
+            return vev;
+        }
+    }
+    for (NSView *sub in [view subviews]) {
+        NSVisualEffectView *found = _findActiveBehindWindowVEV(sub);
+        if (found != nil) return found;
+    }
+    return nil;
+}
+
+static void _invalidateVEVSubtree(NSView *view) {
+    if (view == nil) return;
+    if ([view isKindOfClass:[NSVisualEffectView class]]) {
+        [view setNeedsDisplay:YES];
+    }
+    for (NSView *sub in [view subviews]) {
+        _invalidateVEVSubtree(sub);
+    }
+}
+
+-(BOOL)_hasActiveBehindWindowVisualEffectView {
+    return (_findActiveBehindWindowVEV(_backgroundView) != nil);
+}
+
+-(void)_invalidateVisualEffectViews {
+    _invalidateVEVSubtree(_backgroundView);
+}
+
+-(void)_updateVisualEffectBackdrop {
+    if (_slsConnection == 0 || _slsWindowID == 0)
+        return;
+    NSVisualEffectView *vev = _findActiveBehindWindowVEV(_backgroundView);
+    if (vev != nil) {
+        int32_t slMat = SLBackdropMaterialSidebar;
+        int32_t slApp = SLBackdropAppearanceAuto;
+        float blur = 24.0f;
+        float corner = 12.0f;
+        float tint = 0.56f;
+        [vev _resolveSkyLightMaterial:&slMat
+                           appearance:&slApp
+                           blurRadius:&blur
+                         cornerRadius:&corner
+                          tintOpacity:&tint];
+        SLSSetWindowOpacity(_slsConnection, _slsWindowID, false);
+        SLSWindowSetBackdropMaterial(_slsConnection, _slsWindowID,
+                                     slMat, slApp, blur, corner, tint);
+    } else {
+        SLSWindowSetBackdropMaterial(_slsConnection, _slsWindowID,
+                                     SLBackdropMaterialNone,
+                                     SLBackdropAppearanceAuto,
+                                     0.0f, 0.0f, 0.0f);
+        SLSSetWindowOpacity(_slsConnection, _slsWindowID, _isOpaque ? true : false);
+    }
+}
+
 -(BOOL)_updateWSState {
     if(_slsConnection == 0 || _slsWindowID == 0)
         return NO;
@@ -3370,9 +3459,11 @@ extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w
     SLSMoveWindow(_slsConnection, _slsWindowID, &slOrigin);
     SLSSetWindowLevel(_slsConnection, _slsWindowID, (int)_level);
     SLSSetWindowAlpha(_slsConnection, _slsWindowID, (float)_alphaValue);
-    SLSSetWindowOpacity(_slsConnection, _slsWindowID, _isOpaque ? true : false);
-    if(_title != nil)
-        SLSSetWindowTitle(_slsConnection, _slsWindowID, (CFStringRef)_title);
+    BOOL effectiveOpaque = _isOpaque && ![self _hasActiveBehindWindowVisualEffectView];
+    SLSSetWindowOpacity(_slsConnection, _slsWindowID, effectiveOpaque ? true : false);
+    /* NSThemeFrame renders AppKit's native titlebar chrome (traffic lights,
+     * dynamic Light/Dark title text, and translucent backdrop integration),
+     * so omit server-side SLSSetWindowTitle to prevent stacked double titlebars. */
     return YES;
 }
 

@@ -10,9 +10,8 @@
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSNotification.h>
 
-@interface NSAppearance : NSObject
+@interface NSAppearance (EdenPopoverPrivate)
 + (NSAppearance *)_systemAppearance;
-- (NSString *)name;
 @end
 
 @interface NSWindow (EdenAppearance)

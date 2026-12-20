@@ -45,16 +45,11 @@ NSString * const NSViewFocusDidChangeNotification=@"NSViewFocusDidChangeNotifica
 - (void)_renderSublayer:(CALayer *)sublayer inContext:(CGContextRef)ctx;
 @end
 
-@interface NSAppearance : NSObject
-- (void)performAsCurrentDrawingAppearance:(void (^)(void))block;
-@end
-
 @interface NSView(NSView_forward)
 -(CGAffineTransform)transformFromWindow;
 -(CGAffineTransform)transformToWindow;
 -(CGAffineTransform)transformToLayer;
 -(void)_trackingAreasChanged;
--(NSAppearance *)effectiveAppearance;
 @end
 
 @implementation NSView
@@ -467,6 +462,10 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 }
 
 -(BOOL)isOpaque {
+   return NO;
+}
+
+-(BOOL)allowsVibrancy {
    return NO;
 }
 
@@ -1764,7 +1763,9 @@ static void clearNeedsDisplay(NSView *self){
        // We also needs to be sure all of our superviews will properly redraw this area,
        // even if they are smart about what to redraw (using needsDisplayInRect:)
        NSView *opaqueAncestor = [self opaqueAncestor];
-       if (opaqueAncestor != self) {
+       if (opaqueAncestor == nil)
+            opaqueAncestor = [[self window] _backgroundView];
+       if (opaqueAncestor != nil && opaqueAncestor != self) {
             NSRect dirtyRect = [self convertRect:rect toView:opaqueAncestor];
             [opaqueAncestor setNeedsDisplayInRect:dirtyRect];
        }
@@ -1919,11 +1920,13 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
 
     if  (_rectsBeingRedrawn == NULL) {
         NSView *opaqueAncestor = [self opaqueAncestor];
-        if (opaqueAncestor != self) {
+        if (opaqueAncestor != nil && opaqueAncestor != self) {
             // Ask our opaque ancestor what to draw
-            const NSRect *ancestorRects;
-            [opaqueAncestor getRectsBeingDrawn:&ancestorRects count:&_rectsBeingRedrawnCount];
-            if (_rectsBeingRedrawnCount) {
+            const NSRect *ancestorRects = NULL;
+            NSInteger ancestorCount = 0;
+            [opaqueAncestor getRectsBeingDrawn:&ancestorRects count:&ancestorCount];
+            if (ancestorCount > 0 && ancestorRects != NULL) {
+                _rectsBeingRedrawnCount = ancestorCount;
                 _rectsBeingRedrawn = NSZoneCalloc(NULL, _rectsBeingRedrawnCount, sizeof(NSRect));
                 int rectsCount = 0;
                 for (int i = 0; i < _rectsBeingRedrawnCount; ++i) {
@@ -1933,25 +1936,30 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
                         _rectsBeingRedrawn[rectsCount++] = r;
                     }
                 }
+                _rectsBeingRedrawnCount = rectsCount;
                 *rects = _rectsBeingRedrawn;
                 *count = rectsCount;
             }
-        } else {
+        } else if (opaqueAncestor == self) {
             // We're opaque - concatenate our invalid rect with the one from the previous opaque view
             NSView *view = [self superview];
             if (view) {
-                NSView *opaqueAncestor = [view opaqueAncestor];
-                const NSRect *ancestorRects;
-                NSUInteger ancestorRectsCount;
-                [opaqueAncestor getRectsBeingDrawn:&ancestorRects count:&ancestorRectsCount];
-                if (ancestorRectsCount || _invalidRectCount) {
+                NSView *parentOpaque = [view opaqueAncestor];
+                const NSRect *ancestorRects = NULL;
+                NSInteger ancestorRectsCount = 0;
+                if (parentOpaque != nil) {
+                    [parentOpaque getRectsBeingDrawn:&ancestorRects count:&ancestorRectsCount];
+                }
+                if ((ancestorRectsCount > 0 && ancestorRects != NULL) || _invalidRectCount > 0) {
                     _rectsBeingRedrawn = NSZoneCalloc(NULL, _invalidRectCount + ancestorRectsCount, sizeof(NSRect));
                     int rectsCount = 0;
-                    for (int i = 0; i < ancestorRectsCount; ++i) {
-                        NSRect r = [opaqueAncestor convertRect:ancestorRects[i] toView:self];
-                        // No need for the rects that are outside of the visibleRect
-                        if (NSIntersectsRect(r, _visibleRect)) {
-                            _rectsBeingRedrawn[rectsCount++] = r;
+                    if (parentOpaque != nil && ancestorRects != NULL) {
+                        for (int i = 0; i < ancestorRectsCount; ++i) {
+                            NSRect r = [parentOpaque convertRect:ancestorRects[i] toView:self];
+                            // No need for the rects that are outside of the visibleRect
+                            if (NSIntersectsRect(r, _visibleRect)) {
+                                _rectsBeingRedrawn[rectsCount++] = r;
+                            }
                         }
                     }
                     for (int i = 0; i < _invalidRectCount; ++i) {
@@ -2075,6 +2083,8 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
 
 -(void)displayRect:(NSRect)rect {
    NSView *opaque=[self opaqueAncestor];
+   if(opaque==nil)
+    opaque=[[self window] _backgroundView] ?: self;
 
    if(opaque!=self)
     rect=[self convertRect:rect toView:opaque];

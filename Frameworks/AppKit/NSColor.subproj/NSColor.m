@@ -384,6 +384,10 @@ NSColorSpaceName NSCustomColorSpace = @"NSCustomColorSpace";
     return D2SystemColor(@"windowFrameColor", 170, 170, 170, 255);
 }
 
++(NSColor *)windowFrameTextColor {
+    return D2SystemColor(@"windowFrameTextColor", 28, 28, 30, 255);
+}
+
 + (NSColor *)selectedMenuItemColor {
     return D2SystemColor(@"selectedContentBackgroundColor", 0, 99, 225, 255);
 }

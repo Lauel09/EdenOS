@@ -58,19 +58,14 @@ NSString *const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
 NSString *const NSAppearanceNameDarkAqua = @"NSAppearanceNameDarkAqua";
 NSString *const NSAppearanceNameVibrantDark = @"NSAppearanceNameVibrantDark";
 NSString *const NSAppearanceNameVibrantLight = @"NSAppearanceNameVibrantLight";
+NSString *const NSAppearanceNameAccessibilityHighContrastAqua = @"NSAppearanceNameAccessibilityHighContrastAqua";
+NSString *const NSAppearanceNameAccessibilityHighContrastDarkAqua = @"NSAppearanceNameAccessibilityHighContrastDarkAqua";
+NSString *const NSAppearanceNameAccessibilityHighContrastVibrantLight = @"NSAppearanceNameAccessibilityHighContrastVibrantLight";
+NSString *const NSAppearanceNameAccessibilityHighContrastVibrantDark = @"NSAppearanceNameAccessibilityHighContrastVibrantDark";
 
-@interface NSAppearance : NSObject {
-    NSString *_name;
-}
-+ (NSAppearance *)appearanceNamed:(NSString *)name;
-+ (NSAppearance *)currentAppearance;
-+ (NSAppearance *)currentDrawingAppearance;
-+ (void)setCurrentAppearance:(NSAppearance *)appearance;
+@interface NSAppearance (EdenPrivate)
 + (NSAppearance *)_systemAppearance;
 + (void)_refreshSystemAppearance;
-- (NSString *)name;
-- (NSString *)bestMatchFromAppearancesWithNames:(NSArray *)appearances;
-- (void)performAsCurrentDrawingAppearance:(void (^)(void))block;
 @end
 
 @implementation NSAppearance
@@ -148,6 +143,10 @@ static NSAppearance *sCachedDarkAqua = nil;
 - (NSString *)name {
     return _name ? _name : NSAppearanceNameAqua;
 }
+- (BOOL)allowsVibrancy {
+    NSString *myName = [self name];
+    return ([myName rangeOfString:@"Vibrant" options:NSCaseInsensitiveSearch].location != NSNotFound);
+}
 - (BOOL)isEqual:(id)other {
     if (other == self) return YES;
     if (![other isKindOfClass:[NSAppearance class]]) return NO;
@@ -161,10 +160,19 @@ static NSAppearance *sCachedDarkAqua = nil;
     if ([appearances containsObject:myName])
         return myName;
     BOOL isDark = ([myName rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location != NSNotFound);
+    BOOL isHC = ([myName rangeOfString:@"HighContrast" options:NSCaseInsensitiveSearch].location != NSNotFound);
     if (isDark) {
+        if (isHC && [appearances containsObject:NSAppearanceNameAccessibilityHighContrastDarkAqua])
+            return NSAppearanceNameAccessibilityHighContrastDarkAqua;
+        if (isHC && [appearances containsObject:NSAppearanceNameAccessibilityHighContrastVibrantDark])
+            return NSAppearanceNameAccessibilityHighContrastVibrantDark;
         if ([appearances containsObject:NSAppearanceNameDarkAqua]) return NSAppearanceNameDarkAqua;
         if ([appearances containsObject:NSAppearanceNameVibrantDark]) return NSAppearanceNameVibrantDark;
     } else {
+        if (isHC && [appearances containsObject:NSAppearanceNameAccessibilityHighContrastAqua])
+            return NSAppearanceNameAccessibilityHighContrastAqua;
+        if (isHC && [appearances containsObject:NSAppearanceNameAccessibilityHighContrastVibrantLight])
+            return NSAppearanceNameAccessibilityHighContrastVibrantLight;
         if ([appearances containsObject:NSAppearanceNameAqua]) return NSAppearanceNameAqua;
         if ([appearances containsObject:NSAppearanceNameVibrantLight]) return NSAppearanceNameVibrantLight;
     }
@@ -303,10 +311,12 @@ static void _edenAppearanceChangedCallback(CFNotificationCenterRef center,
     NSArray *wins = [NSArray arrayWithArray:[self windows]];
     for (NSWindow *w in wins) {
         [[w _backgroundView] _propagateEffectiveAppearanceChange];
+        [w _updateVisualEffectBackdrop];
         [w setViewsNeedDisplay:YES];
     }
     if (_menuBarWindow != nil) {
         [[_menuBarWindow _backgroundView] _propagateEffectiveAppearanceChange];
+        [_menuBarWindow _updateVisualEffectBackdrop];
         [_menuBarWindow setViewsNeedDisplay:YES];
     }
 }
@@ -337,6 +347,7 @@ static void _edenAppearanceChangedCallback(CFNotificationCenterRef center,
 - (void)setAppearance:(NSAppearance *)appearance {
     objc_setAssociatedObject(self, &kEdenWindowAppearanceKey, appearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [[self _backgroundView] _propagateEffectiveAppearanceChange];
+    [self _updateVisualEffectBackdrop];
     [self setViewsNeedDisplay:YES];
 }
 - (NSAppearance *)effectiveAppearance {

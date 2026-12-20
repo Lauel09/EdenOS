@@ -58,6 +58,7 @@ typedef NS_ENUM(NSInteger, NSColorType) {
 
 + (NSColor *)windowBackgroundColor;
 + (NSColor *)windowFrameColor;
++ (NSColor *)windowFrameTextColor;
 
 + (NSColor *)selectedMenuItemColor;
 + (NSColor *)selectedMenuItemTextColor;

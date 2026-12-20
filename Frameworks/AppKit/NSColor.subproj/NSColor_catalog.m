@@ -86,7 +86,8 @@ static inline NSColor *_edenRGBA(int r, int g, int b, int a) {
       if ([_colorName isEqualToString:@"labelColor"] ||
           [_colorName isEqualToString:@"controlTextColor"] ||
           [_colorName isEqualToString:@"headerTextColor"] ||
-          [_colorName isEqualToString:@"menuItemTextColor"])
+          [_colorName isEqualToString:@"menuItemTextColor"] ||
+          [_colorName isEqualToString:@"windowFrameTextColor"])
          return dark ? _edenRGBA(242, 242, 247, 255) : _edenRGBA(28, 28, 30, 255);
       if ([_colorName isEqualToString:@"secondaryLabelColor"])
          return dark ? _edenRGBA(162, 162, 168, 255) : _edenRGBA(110, 110, 115, 255);
