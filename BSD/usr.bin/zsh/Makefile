@@ -63,7 +63,7 @@ all: zsh
 
 zsh:
 	mkdir -p ${ZOBJ}/lib
-	${ZCC} ${ZSYSFLAGS} -O2 -c ${.CURDIR}/ravyn/termcap.c -o ${ZOBJ}/lib/termcap.o
+	${ZCC} ${ZSYSFLAGS} -O2 -c ${.CURDIR}/eden/termcap.c -o ${ZOBJ}/lib/termcap.o
 	rm -f ${ZOBJ}/lib/libtermcap.a
 	${TOOLCHAIN}/usr/bin/ar rcs ${ZOBJ}/lib/libtermcap.a ${ZOBJ}/lib/termcap.o
 	${TOOLCHAIN}/usr/bin/ranlib ${ZOBJ}/lib/libtermcap.a

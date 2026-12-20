@@ -77,6 +77,13 @@ libicucore.A.dylib: lib${LIB}.a
 	${TOOLS}/install_name_tool -id /usr/lib/libicudata.dylib \
 	  ${.OBJDIR}/target/lib/libicudata.dylib
 	codesign -f -s - ${.OBJDIR}/target/lib/libicudata.dylib
+	for f in ${.OBJDIR}/target/lib/libicudata.*.dylib; do \
+	  if [ -f "$$f" ] && [ ! -L "$$f" ]; then \
+	    base=$$(basename "$$f"); \
+	    ${TOOLS}/install_name_tool -id "/usr/lib/$$base" "$$f"; \
+	    codesign -f -s - "$$f"; \
+	  fi; \
+	done
 	${CC} -v -o ${.TARGET} -shared -dylib -Wl,-all_load \
 	  -Wl,-install_name,/usr/lib/${.TARGET} \
 	  -Wl,-current_version,78.3 -Wl,-compatibility_version,1 \

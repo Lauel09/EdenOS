@@ -13,7 +13,7 @@ CFTypeID IOHIDDeviceGetTypeID(void)
     return (CFTypeID)[HIDDevice self];
 }
 
-IOHIDDeviceRef _IOHIDDeviceCreatePrivate(CFAllocatorRef allocator __unused)
+extern "C" IOHIDDeviceRef _IOHIDDeviceCreatePrivate(CFAllocatorRef allocator __unused)
 {
     return (__bridge IOHIDDeviceRef)[[HIDDevice alloc] init];
 }

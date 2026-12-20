@@ -44,6 +44,39 @@
 #include "powermanagement.h"
 
 #include <servers/bootstrap.h>
+#include <dlfcn.h>
+
+static void _eden_CFRunLoopSetOptionsReason(CFOptionFlags options, CFStringRef reason)
+{
+    typedef void (*fn_t)(CFOptionFlags, CFStringRef);
+    static fn_t fn = NULL;
+    static int resolved = 0;
+    if (!resolved) {
+        fn = (fn_t)dlsym(RTLD_DEFAULT, "__CFRunLoopSetOptionsReason");
+        resolved = 1;
+    }
+    if (fn) {
+        fn(options, reason);
+    }
+}
+
+static xpc_object_t _eden_CFXPCCreateXPCMessageWithCFObject(CFTypeRef obj)
+{
+    typedef xpc_object_t (*fn_t)(CFTypeRef);
+    static fn_t fn = NULL;
+    static int resolved = 0;
+    if (!resolved) {
+        fn = (fn_t)dlsym(RTLD_DEFAULT, "_CFXPCCreateXPCMessageWithCFObject");
+        resolved = 1;
+    }
+    if (fn) {
+        return fn(obj);
+    }
+    return NULL;
+}
+
+#define __CFRunLoopSetOptionsReason(opts, reason) _eden_CFRunLoopSetOptionsReason((opts), (reason))
+#define _CFXPCCreateXPCMessageWithCFObject(obj) _eden_CFXPCCreateXPCMessageWithCFObject((obj))
 
 
 #define kAssertionsArraySize        5

@@ -118,6 +118,8 @@ cp -f "$OBJ"/mod/*.dylib "$SYS/usr/lib/i18n/"
 # citrus_mapper_serial.c (it defines both getops entry points); expose it under
 # both install names so Citrus's dlopen("libmapper_parallel") succeeds.
 cp -f "$OBJ/mod/libmapper_serial.dylib" "$OBJ/mod/libmapper_parallel.dylib"
+install_name_tool -id /usr/lib/i18n/libmapper_parallel.dylib "$OBJ/mod/libmapper_parallel.dylib"
+codesign -f -s - "$OBJ/mod/libmapper_parallel.dylib"
 cp -f "$OBJ/mod/libmapper_parallel.dylib" "$SYS/usr/lib/i18n/libmapper_parallel.dylib"
 # Apple stages this data at /usr/share/i18n.  ravynOS's xnu-boot.sh only stages
 # usr/lib (not usr/share/i18n), so the in-image copy lives under the staged

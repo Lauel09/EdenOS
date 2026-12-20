@@ -54,6 +54,21 @@
 
 /* Exit code for a failed exec. */
 #define EXEC_FAILED 127
+#ifdef __APPLE__
+#ifndef st_atim
+#define st_atim st_atimespec
+#define st_mtim st_mtimespec
+#endif
+#ifndef UF_ARCHIVE
+#define UF_ARCHIVE 0
+#endif
+#ifndef _PATH_CP
+#define _PATH_CP "/bin/cp"
+#endif
+#ifndef _PATH_RM
+#define _PATH_RM "/bin/rm"
+#endif
+#endif
 
 static int	fflg, hflg, iflg, nflg, vflg;
 
@@ -436,6 +451,7 @@ static void
 preserve_fd_acls(int source_fd, int dest_fd, const char *source_path,
     const char *dest_path)
 {
+#if defined(_PC_ACL_NFS4) && defined(_PC_ACL_EXTENDED)
 	acl_t acl;
 	acl_type_t acl_type;
 	int acl_supported = 0, ret, trivial;
@@ -483,6 +499,12 @@ preserve_fd_acls(int source_fd, int dest_fd, const char *source_path,
 		return;
 	}
 	acl_free(acl);
+#else
+	(void)source_fd;
+	(void)dest_fd;
+	(void)source_path;
+	(void)dest_path;
+#endif
 }
 
 static void

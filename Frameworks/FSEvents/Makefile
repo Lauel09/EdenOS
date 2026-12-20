@@ -18,6 +18,8 @@ fmwk-install-hook:
 	mkdir -p ${dir}/System/Library/Frameworks/CoreServices.framework/Versions/${FMWK_VERSION}/Frameworks
 	rm -rf ${dir}/System/Library/Frameworks/CoreServices.framework/Versions/${FMWK_VERSION}/Frameworks/${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}/System/Library/Frameworks/CoreServices.framework/Versions/${FMWK_VERSION}/Frameworks/
+	rm -rf ${dir}/System/Library/Frameworks/${FRAMEWORK}.framework
+	ln -sfn CoreServices.framework/Versions/${FMWK_VERSION}/Frameworks/${FRAMEWORK}.framework ${dir}/System/Library/Frameworks/${FRAMEWORK}.framework
 .endfor
 
 .include <rvn.framework.mk>

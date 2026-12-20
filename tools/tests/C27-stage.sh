@@ -23,10 +23,28 @@ stage_bin() {
 	src=$1
 	dst=$2
 	[ -f "$src" ] || { echo "C27-stage: SKIP missing host $src"; return 0; }
+	# Never overwrite an already-staged pure-arch EdenOS binary with a host binary.
+	if [ -f "$DEST/$dst" ]; then
+		cur_archs=$(lipo -archs "$DEST/$dst" 2>/dev/null || true)
+		if [ "$cur_archs" = "$want_arch" ]; then
+			echo "C27-stage: KEEP existing pure-$want_arch $dst"
+			return 0
+		fi
+	fi
 	have_slice "$src" "$want_arch" || { echo "C27-stage: SKIP $src has no $want_arch slice ($(lipo -archs "$src" 2>/dev/null | tr '\n' ' '))"; return 0; }
 	mkdir -p "$DEST/$(dirname "$dst")"
-	cp -f "$src" "$DEST/$dst"
-	chmod 755 "$DEST/$dst"
+	# Only stage a pure single-arch slice (never copy fat multi-arch host binaries).
+	src_archs=$(lipo -archs "$src" 2>/dev/null || true)
+	if [ "$src_archs" = "$want_arch" ]; then
+		cp -f "$src" "$DEST/$dst.tmp.$$"
+	elif [ "$want_arch" = x86_64 ] && echo " $src_archs " | grep -q " x86_64 "; then
+		lipo -thin x86_64 "$src" -output "$DEST/$dst.tmp.$$"
+	else
+		echo "C27-stage: SKIP fat host $src ($src_archs) — build pure $want_arch from in-tree source"
+		return 0
+	fi
+	chmod 755 "$DEST/$dst.tmp.$$"
+	mv -f "$DEST/$dst.tmp.$$" "$DEST/$dst"
 	printf '%s %s\n' "$dst" "$(shasum -a 256 "$DEST/$dst" | cut -d' ' -f1)"
 }
 stage_bin /bin/bash bin/bash

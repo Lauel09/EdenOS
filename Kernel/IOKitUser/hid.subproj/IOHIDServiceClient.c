@@ -129,3 +129,12 @@ CFStringRef IOHIDServiceClientCopyDescription(IOHIDServiceClientRef service)
         CFSTR("<IOHIDServiceClient page=%u usage=%u product=%@>"),
         s->usagePage, s->usage, s->product ? s->product : CFSTR(""));
 }
+
+void _IOHIDServiceClientReleasePrivate(IOHIDServiceClientRef service)
+{
+    if (!service) return;
+    __svcRelease(service);
+    struct __IOHIDServiceClient *s = (struct __IOHIDServiceClient *)service;
+    s->product = NULL;
+    s->props = NULL;
+}
