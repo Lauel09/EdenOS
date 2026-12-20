@@ -813,7 +813,7 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
     _fontDefaultLineHeight=ceil([_font defaultLineHeightForFont]);
     _positionOfGlyph=(void *)[_font methodForSelector:@selector(positionOfGlyph:precededByGlyph:isNominal:)];
 
-    [_font getGlyphs:&spaceGlyph forCharacters:&space length:1];
+    [_font _getNSGlyphs:&spaceGlyph forCharacters:&space length:1];
     _whitespaceAdvancement=[_font advancementForGlyph:spaceGlyph].width;
    }
 

@@ -26,22 +26,45 @@ BOOL NSEqualPoints(NSPoint point0,NSPoint point1) {
    return ((point0.x==point1.x) && (point0.y==point1.y))?YES:NO;
 }
 
+static const char *_nsGeomSkipSep(const char *p) {
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r' || *p == ',' || *p == '{' || *p == '}')
+        p++;
+    return p;
+}
+
+static BOOL _nsGeomParseDoubles(NSString *string, double *out, int count) {
+    if (string == nil)
+        return NO;
+    const char *p = [string UTF8String];
+    if (p == NULL)
+        return NO;
+    for (int i = 0; i < count; i++) {
+        p = _nsGeomSkipSep(p);
+        if (*p == '\0')
+            return NO;
+        char *end = NULL;
+        double v = strtod(p, &end);
+        if (end == p)
+            return NO;
+        out[i] = v;
+        p = end;
+    }
+    return YES;
+}
+
 NSString *NSStringFromPoint(NSPoint point) {
-    struct lconv *lconv = localeconv();
-    return [NSString stringWithFormat:@"{%g%s %g}", point.x, lconv->thousands_sep, point.y];
+    return [NSString stringWithFormat:@"{%g, %g}", (double)point.x, (double)point.y];
 }
 
 
 NSPoint NSPointFromString(NSString *string)
 {
     NSPoint result = NSZeroPoint;
-    
-    if (string != nil) {
-        struct lconv *lconv = localeconv();
-        NSString *fmt = [NSString stringWithFormat:@"{%s%s %s}",
-            _NSFLOAT_SCAN, lconv->thousands_sep, _NSFLOAT_SCAN];
-        sscanf([string UTF8String], [fmt UTF8String], &result.x, &result.y);
-        [fmt release];
+    double vals[2];
+
+    if (_nsGeomParseDoubles(string, vals, 2)) {
+        result.x = (CGFloat)vals[0];
+        result.y = (CGFloat)vals[1];
     }
     return result;
 }
@@ -55,21 +78,18 @@ BOOL NSEqualSizes(NSSize size0,NSSize size1) {
 }
 
 NSString *NSStringFromSize(NSSize size) {
-    struct lconv *lconv = localeconv();
-    return [NSString stringWithFormat:@"{%g%s %g}", size.width, lconv->thousands_sep, size.height];
+    return [NSString stringWithFormat:@"{%g, %g}", (double)size.width, (double)size.height];
 }
 
 
 NSSize NSSizeFromString(NSString *string)
 {
     NSSize result = NSZeroSize;
-    
-    if (string != nil) {
-        struct lconv *lconv = localeconv();
-        NSString *fmt = [NSString stringWithFormat:@"{%s%s %s}",
-            _NSFLOAT_SCAN, lconv->thousands_sep, _NSFLOAT_SCAN];
-        sscanf([string UTF8String], [fmt UTF8String], &result.width, &result.height);
-        [fmt release];
+    double vals[2];
+
+    if (_nsGeomParseDoubles(string, vals, 2)) {
+        result.width = (CGFloat)vals[0];
+        result.height = (CGFloat)vals[1];
     }
     return result;
 }
@@ -200,22 +220,20 @@ BOOL NSIntersectsRect(NSRect rect0,NSRect rect1) {
 
 
 NSString *NSStringFromRect(NSRect rect) {
-    struct lconv *lconv = localeconv();
-    return [NSString stringWithFormat:@"{{%g%s %g}%s {%g%s %g}}", rect.origin.x, lconv->thousands_sep, rect.origin.y, lconv->thousands_sep, rect.size.width, lconv->thousands_sep, rect.size.height];
+    return [NSString stringWithFormat:@"{{%g, %g}, {%g, %g}}", (double)rect.origin.x, (double)rect.origin.y, (double)rect.size.width, (double)rect.size.height];
 }
 
 
 NSRect NSRectFromString(NSString *string)
 {
     NSRect result = NSZeroRect;
-    
-    if (string != nil) {
-        struct lconv *lconv = localeconv();
-        NSString *fmt = [NSString stringWithFormat:@"{{%s%s %s}%s {%s%s %s}}",
-            _NSFLOAT_SCAN, lconv->thousands_sep, _NSFLOAT_SCAN, lconv->thousands_sep,
-            _NSFLOAT_SCAN, lconv->thousands_sep, _NSFLOAT_SCAN];
-        sscanf([string UTF8String], [fmt UTF8String], &result.origin.x, &result.origin.y, &result.size.width, &result.size.height);
-        [fmt release];
+    double vals[4];
+
+    if (_nsGeomParseDoubles(string, vals, 4)) {
+        result.origin.x = (CGFloat)vals[0];
+        result.origin.y = (CGFloat)vals[1];
+        result.size.width = (CGFloat)vals[2];
+        result.size.height = (CGFloat)vals[3];
     }
     return result;
 }

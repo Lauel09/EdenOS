@@ -18,6 +18,8 @@
     BOOL needsLayout;
     BOOL needsUpdateConstraints;
     BOOL hasSolvedOnce;
+    BOOL inLayout;
+    BOOL inUpdateConstraints;
     NSRect lastSolvedBounds;
     NSMutableArray *constraints;
     NSLayoutPriority hHugging;
@@ -287,16 +289,27 @@ static _NSViewAutoLayoutState *al_state(NSView *view, BOOL create) {
 }
 
 - (void)updateConstraintsIfNeeded {
+    static int s_updateConstraintsDepth = 0;
+    if (s_updateConstraintsDepth > 128) return;
+    _NSViewAutoLayoutState *st = al_state(self, NO);
+    if (st && st->inUpdateConstraints) return;
+    if (st) st->inUpdateConstraints = YES;
+    s_updateConstraintsDepth++;
+
     NSArray *subs = [[self subviews] copy];
     for (NSView *sub in subs) {
-        [sub updateConstraintsIfNeeded];
+        if (sub != self) [sub updateConstraintsIfNeeded];
     }
     [subs release];
 
-    _NSViewAutoLayoutState *st = al_state(self, NO);
+    st = al_state(self, NO);
     if (st && st->needsUpdateConstraints) {
+        st->needsUpdateConstraints = NO;
         [self updateConstraints];
     }
+    s_updateConstraintsDepth--;
+    st = al_state(self, NO);
+    if (st) st->inUpdateConstraints = NO;
 }
 
 - (BOOL)_edenHasAutoLayoutWork {
@@ -417,18 +430,29 @@ static void pin_var(NSISEngine *engine, NSISVariable *var, double val, NSString 
 }
 
 - (void)layout {
-    [self _edenSolveAutoLayout];
     _NSViewAutoLayoutState *st = al_state(self, YES);
     if (st) {
         st->needsLayout = NO;
         st->hasSolvedOnce = YES;
         st->lastSolvedBounds = [self bounds];
     }
+    [self _edenSolveAutoLayout];
+    st = al_state(self, NO);
+    if (st) {
+        st->lastSolvedBounds = [self bounds];
+    }
 }
 
 - (void)layoutSubtreeIfNeeded {
-    [self updateConstraintsIfNeeded];
+    static int s_layoutDepth = 0;
+    if (s_layoutDepth > 128) return;
     _NSViewAutoLayoutState *st = al_state(self, NO);
+    if (st && st->inLayout) return;
+    if (st) st->inLayout = YES;
+    s_layoutDepth++;
+
+    [self updateConstraintsIfNeeded];
+    st = al_state(self, NO);
     NSRect curBounds = [self bounds];
     BOOL needSolve = (st && st->needsLayout);
     if (!needSolve && [self _edenNeedsLayoutCheck]) {
@@ -437,14 +461,23 @@ static void pin_var(NSISEngine *engine, NSISVariable *var, double val, NSString 
         }
     }
     if (needSolve) {
+        st = al_state(self, YES);
+        st->inLayout = YES;
+        st->needsLayout = NO;
+        st->hasSolvedOnce = YES;
+        st->lastSolvedBounds = curBounds;
         [self layout];
     }
 
     NSArray *subs = [[self subviews] copy];
     for (NSView *sub in subs) {
-        [sub layoutSubtreeIfNeeded];
+        if (sub != self) [sub layoutSubtreeIfNeeded];
     }
     [subs release];
+
+    s_layoutDepth--;
+    st = al_state(self, NO);
+    if (st) st->inLayout = NO;
 }
 
 - (NSSize)fittingSize {

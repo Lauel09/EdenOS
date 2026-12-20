@@ -292,6 +292,8 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (void)setLayer:(CALayer *)newLayer;
 - (BOOL)wantsLayer;
 - (void)setWantsLayer:(BOOL)wantsLayer;
+- (BOOL)clipsToBounds;
+- (void)setClipsToBounds:(BOOL)clipsToBounds;
 - (NSViewLayerContentsPlacement)layerContentsPlacement;
 - (void)setLayerContentsPlacement:(NSViewLayerContentsPlacement)newPlacement;
 - (NSViewLayerContentsRedrawPolicy)layerContentsRedrawPolicy;

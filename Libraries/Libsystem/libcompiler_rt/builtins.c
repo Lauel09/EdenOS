@@ -148,6 +148,46 @@ double __floattidf(i128 a) { return floattidf(a); }
 float __floattisf(i128 a) { return floattisf(a); }
 double __floatuntidf(u128 a) { return floatuntidf(a); }
 float __floatuntisf(u128 a) { return floatuntisf(a); }
+#if defined(__x86_64__)
+/* IEEE 80-bit x87 extended precision (LDBL_MANT_DIG == 64, bias 16383).
+   Upstream LLVM compiler-rt builtins/floatuntixf.c round-to-nearest-even. */
+static long double floatuntixf(u128 a) {
+    if (!a) return 0.0L;
+    const unsigned N = 128;
+    int sd = N - __clzti2(a);
+    int e = sd - 1;
+    if (sd > 64) {
+        switch (sd) {
+        case 65: a <<= 1; break;
+        case 66: break;
+        default:
+            a = (a >> (sd - 66)) | ((a & (~(u128)0 >> (N + 66 - sd))) != 0);
+        }
+        a |= (a & 4) != 0;   /* fold P into R for round-to-nearest-even */
+        ++a;
+        a >>= 2;
+        if (a & ((u128)1 << 64)) { a >>= 1; ++e; }
+    } else {
+        a <<= (64 - sd);
+    }
+    struct {
+        uint64_t mant;
+        uint16_t exp;
+        uint16_t pad[3];
+    } xf;
+    memset(&xf, 0, sizeof(xf));
+    xf.mant = (uint64_t)a;
+    xf.exp = (uint16_t)(e + 16383);
+    long double ld;
+    memcpy(&ld, &xf, sizeof(ld));
+    return ld;
+}
+long double __floatuntixf(u128 a) { return floatuntixf(a); }
+long double __floattixf(i128 a) {
+    if (a < 0) return -floatuntixf((u128)(-(a + 1)) + 1);
+    return floatuntixf((u128)a);
+}
+#endif
 
 /* ---- half conversions (IEEE binary16, round-to-nearest-even) ---- */
 static uint32_t f32_bits(float f) { uint32_t b; memcpy(&b, &f, 4); return b; }

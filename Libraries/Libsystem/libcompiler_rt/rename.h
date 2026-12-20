@@ -85,11 +85,13 @@
 #define __floatdixf rt___floatdixf
 #define __floattidf rt___floattidf
 #define __floattisf rt___floattisf
+#define __floattixf rt___floattixf
 #define __floatundidf rt___floatundidf
 #define __floatundisf rt___floatundisf
 #define __floatundixf rt___floatundixf
 #define __floatuntidf rt___floatuntidf
 #define __floatuntisf rt___floatuntisf
+#define __floatuntixf rt___floatuntixf
 #define __gcc_personality_v0 rt___gcc_personality_v0
 #define __gnu_f2h_ieee rt___gnu_f2h_ieee
 #define __gnu_h2f_ieee rt___gnu_h2f_ieee

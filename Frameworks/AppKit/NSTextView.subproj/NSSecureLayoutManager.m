@@ -27,7 +27,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    for(i=0;i<characterRange.length;i++)
     buffer[i]=_echosBullets?0x2022:' '; // unicode bullet
 
-   return [font getGlyphs:glyphs forCharacters:buffer length:characterRange.length];
+   return [font _getNSGlyphs:glyphs forCharacters:buffer length:characterRange.length];
 }
 
 @end

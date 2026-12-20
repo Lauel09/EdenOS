@@ -203,25 +203,48 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return returnValue;
 }
 
+#ifdef APPLE_RUNTIME_4
+extern id _objc_rootAutorelease(id obj);
+extern id _objc_rootRetain(id obj);
+extern void _objc_rootRelease(id obj);
+extern uintptr_t _objc_rootRetainCount(id obj);
+#endif
+
 -autorelease {
+#ifdef APPLE_RUNTIME_4
+   return _objc_rootAutorelease(self);
+#else
    return NSAutorelease(self);
+#endif
 }
 
 
 -(oneway void)release {
+#ifdef APPLE_RUNTIME_4
+   _objc_rootRelease(self);
+#else
    if(NSDecrementExtraRefCountWasZero(self))
     [self dealloc];
+#endif
 }
 
 
 -retain {
+#ifdef APPLE_RUNTIME_4
+   return _objc_rootRetain(self);
+#else
    NSIncrementExtraRefCount(self);
    return self;
+#endif
 }
 
 
 -(NSUInteger)retainCount {
+#ifdef APPLE_RUNTIME_4
+   return _objc_rootRetainCount(self);
+#else
    return NSExtraRefCount(self);
+#endif
 }
 
 

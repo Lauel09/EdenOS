@@ -17,3 +17,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 @end
+
+@interface _NSCornerView : NSTableCornerView
+@end
+
+@implementation _NSCornerView
+@end
+
+@interface NSStackViewContainer : NSView
+@end
+
+@implementation NSStackViewContainer
+@end

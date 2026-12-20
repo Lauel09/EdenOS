@@ -45,7 +45,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      chunkSize=NSMaxRange(effectiveRange)-characterIndex;
 
     [string getCharacters:characterChunk range:NSMakeRange(characterIndex,chunkSize)];
-    [font getGlyphs:glyphChunk forCharacters:characterChunk length:chunkSize];
+    [font _getNSGlyphs:glyphChunk forCharacters:characterChunk length:chunkSize];
 
     [glyphStorage insertGlyphs:glyphChunk length:chunkSize forStartingGlyphAtIndex:glyphIndex characterIndex:characterIndex];
 

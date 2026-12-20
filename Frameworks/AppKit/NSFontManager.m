@@ -168,8 +168,36 @@ static Class _fontPanelFactory;
 }
 
 -(NSArray *)availableFontNamesWithTraits:(NSFontTraitMask)traits {
-   NSUnimplementedMethod();
-   return nil;
+   NSMutableArray *result=[NSMutableArray array];
+   NSArray        *families=[NSFontFamily allFontFamilyNames];
+   NSUInteger      i,count=[families count];
+
+   NSFontTraitMask requiredTraits = traits & ~(NSUnboldFontMask | NSUnitalicFontMask);
+   NSFontTraitMask excludedTraits = 0;
+   if (traits & NSUnboldFontMask)
+    excludedTraits |= NSBoldFontMask;
+   if (traits & NSUnitalicFontMask)
+    excludedTraits |= NSItalicFontMask;
+
+   for(i=0;i<count;i++){
+    NSString     *familyName=[families objectAtIndex:i];
+    NSFontFamily *family=[NSFontFamily fontFamilyWithName:familyName];
+    NSArray      *typefaces=[family typefaces];
+    NSUInteger    t,tcount=[typefaces count];
+
+    for(t=0;t<tcount;t++){
+     NSFontTypeface *typeface=[typefaces objectAtIndex:t];
+     NSFontTraitMask checkTraits=[typeface traits];
+     if(((checkTraits & requiredTraits) == requiredTraits) &&
+        ((checkTraits & excludedTraits) == 0)) {
+      NSString *name=[typeface name];
+      if (name != nil)
+       [result addObject:name];
+     }
+    }
+   }
+
+   return result;
 }
 
 -(BOOL)fontNamed:(NSString *)name hasTraits:(NSFontTraitMask)traits {

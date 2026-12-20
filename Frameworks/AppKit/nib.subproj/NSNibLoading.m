@@ -80,5 +80,17 @@
 	return result;
 }
 
+-(BOOL)loadNibNamed:(NSString *)nibName owner:(id)owner topLevelObjects:(NSArray **)topLevelObjects {
+	if (nibName == nil)
+		return NO;
+	NSString *name = [nibName stringByDeletingPathExtension];
+	NSNib *nib = [[[NSNib alloc] initWithNibNamed:name bundle:self] autorelease];
+	if (nib == nil && self != [NSBundle mainBundle])
+		nib = [[[NSNib alloc] initWithNibNamed:name bundle:[NSBundle mainBundle]] autorelease];
+	if (nib == nil)
+		return NO;
+	return [nib instantiateWithOwner:owner topLevelObjects:topLevelObjects];
+}
+
 @end
 

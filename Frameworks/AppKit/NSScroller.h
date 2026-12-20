@@ -55,9 +55,30 @@ typedef NSUInteger NSUsableScrollerParts;
     BOOL _isHighlighted;
 }
 
+typedef NS_ENUM(NSInteger, NSScrollerStyle) {
+    NSScrollerStyleLegacy = 0,
+    NSScrollerStyleOverlay = 1,
+};
+
+typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
+    NSScrollerKnobStyleDefault = 0,
+    NSScrollerKnobStyleDark = 1,
+    NSScrollerKnobStyleLight = 2,
+};
+
 + (float)scrollerWidth;
++ (CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize;
++ (CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize scrollerStyle:(NSScrollerStyle)scrollerStyle;
++ (NSScrollerStyle)preferredScrollerStyle;
++ (BOOL)isCompatibleWithOverlayScrollers;
+
+- (NSScrollerStyle)scrollerStyle;
+- (void)setScrollerStyle:(NSScrollerStyle)newStyle;
+- (NSScrollerKnobStyle)knobStyle;
+- (void)setKnobStyle:(NSScrollerKnobStyle)newStyle;
 
 - (float)knobProportion;
+- (void)setKnobProportion:(CGFloat)proportion;
 - (NSScrollArrowPosition)arrowsPosition;
 - (NSControlSize)controlSize;
 

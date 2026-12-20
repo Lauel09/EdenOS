@@ -88,7 +88,7 @@ static FT_Face _ktFontFace(O2Font *font) {
    FT_Set_Char_Size(face, 0, (FT_F26Dot6)(_size * 64.0f), 72, 72);
 
    for (unsigned i = 0; i < count; i++) {
-      if (glyphs[i] == 0xFFFF) {
+      if (glyphs[i] == 0xFFFF || (face->num_glyphs > 0 && glyphs[i] >= (unsigned)face->num_glyphs)) {
          advancements[i] = CGSizeZero;
          continue;
       }

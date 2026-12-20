@@ -17,10 +17,65 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
 
+#import <objc/runtime.h>
+
+static char kScrollerStyleKey;
+static char kScrollerKnobStyleKey;
+
 @implementation NSScroller
 
 +(float)scrollerWidth {
    return [[NSDisplay currentDisplay] scrollerWidth];
+}
+
++(CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize {
+   return [self scrollerWidthForControlSize:controlSize scrollerStyle:[self preferredScrollerStyle]];
+}
+
++(CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize scrollerStyle:(NSScrollerStyle)scrollerStyle {
+   if(scrollerStyle == NSScrollerStyleOverlay) {
+    return (controlSize == NSSmallControlSize || controlSize == NSMiniControlSize) ? 10.0 : 12.0;
+   }
+   if(controlSize == NSSmallControlSize || controlSize == NSMiniControlSize) {
+    return 11.0;
+   }
+   CGFloat w = [self scrollerWidth];
+   return (w > 0.0) ? w : 15.0;
+}
+
++(NSScrollerStyle)preferredScrollerStyle {
+   return NSScrollerStyleLegacy;
+}
+
++(BOOL)isCompatibleWithOverlayScrollers {
+   return YES;
+}
+
+-(NSScrollerStyle)scrollerStyle {
+   NSNumber *n = objc_getAssociatedObject(self, &kScrollerStyleKey);
+   return n ? (NSScrollerStyle)[n integerValue] : [[self class] preferredScrollerStyle];
+}
+
+-(void)setScrollerStyle:(NSScrollerStyle)newStyle {
+   objc_setAssociatedObject(self, &kScrollerStyleKey, [NSNumber numberWithInteger:newStyle], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [self setNeedsDisplay:YES];
+}
+
+-(NSScrollerKnobStyle)knobStyle {
+   NSNumber *n = objc_getAssociatedObject(self, &kScrollerKnobStyleKey);
+   return n ? (NSScrollerKnobStyle)[n integerValue] : NSScrollerKnobStyleDefault;
+}
+
+-(void)setKnobStyle:(NSScrollerKnobStyle)newStyle {
+   objc_setAssociatedObject(self, &kScrollerKnobStyleKey, [NSNumber numberWithInteger:newStyle], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [self setNeedsDisplay:YES];
+}
+
+-(void)setKnobProportion:(CGFloat)proportion {
+   if(proportion < 0.0) proportion = 0.0;
+   if(proportion > 1.0) proportion = 1.0;
+   _knobProportion = (float)proportion;
+   [self setNeedsDisplay:YES];
 }
 
 /* OS X has a global default "AppleScrollBarVariant" with the values: Single, DoubleMin, DoubleMax, and DoubleBoth

@@ -407,6 +407,10 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -Wl,-current_version,1677.104.0 \
 	-Wl,-compatibility_version,300.0.0 -Xlinker -reexport-lobjc \
 	-F${EDEN_SDKROOT}/System/Library/Frameworks \
 	-Wl,-reexport_framework,CoreFoundation -Wl,-framework,Security -lSystem -licucore
+.if exists(${SYSROOT_DIR}/System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout)
+LDFLAGS += -F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
+	-Wl,-reexport_framework,CoreAutoLayout
+.endif
 
 .for file in NSProcessInfo NSStringsFileParser NSData NSNumberFormatter
 CFLAGS.${file}.o = -I${.CURDIR}/NSString

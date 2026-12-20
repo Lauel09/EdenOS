@@ -16,6 +16,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSRaise.h>
+#import <objc/runtime.h>
+
+static const char kNSScrollViewIsTilingKey = 0;
 
 @implementation NSScrollView
 
@@ -747,6 +750,10 @@ static Class _rulerViewClass = nil;
 }
 
 -(void)tile {
+   if (objc_getAssociatedObject(self, &kNSScrollViewIsTilingKey) != nil)
+    return;
+   objc_setAssociatedObject(self, &kNSScrollViewIsTilingKey, self, OBJC_ASSOCIATION_ASSIGN);
+
    NSRect frame;
 
    [self createHeaderAndCornerViewsIfNeeded];
@@ -784,6 +791,8 @@ static Class _rulerViewClass = nil;
    [_clipView discardCursorRects];
    if(_documentCursor!=nil)
     [_clipView addCursorRect:[_clipView bounds] cursor:_documentCursor];
+
+   objc_setAssociatedObject(self, &kNSScrollViewIsTilingKey, nil, OBJC_ASSOCIATION_ASSIGN);
 }
 
 -(void)reflectScrolledClipView:(NSClipView *)clipView {
@@ -954,6 +963,11 @@ static Class _rulerViewClass = nil;
    [_clipView scrollToPoint:clipRect.origin];
    [_headerClipView scrollToPoint:headerClipRect.origin];
    [[self superview] setNeedsDisplay:YES];
+}
+
+-(void)flashScrollers {
+   [_verticalScroller setNeedsDisplay:YES];
+   [_horizontalScroller setNeedsDisplay:YES];
 }
 
 -(void)resizeSubviewsWithOldSize:(NSSize)oldSize {

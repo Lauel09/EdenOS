@@ -230,6 +230,32 @@ stringByAppendingPathComponent:[files objectAtIndex:x]] paths:paths];
     return [[[NSConcreteDirectoryEnumerator alloc] initWithURL: url options: mask errorHandler: handler] autorelease];
 }
 
+-(NSArray *)URLsForDirectory:(NSSearchPathDirectory)directory inDomains:(NSSearchPathDomainMask)domainMask {
+    NSArray *paths = NSSearchPathForDirectoriesInDomains(directory, domainMask, YES);
+    NSMutableArray *urls = [NSMutableArray arrayWithCapacity:[paths count]];
+    for (NSString *path in paths) {
+        NSURL *url = [NSURL fileURLWithPath:path isDirectory:YES];
+        if (url != nil)
+            [urls addObject:url];
+    }
+    return urls;
+}
+
+-(NSURL *)URLForDirectory:(NSSearchPathDirectory)directory inDomain:(NSSearchPathDomainMask)domain appropriateForURL:(NSURL *)url create:(BOOL)shouldCreate error:(NSError **)error {
+    NSArray *urls = [self URLsForDirectory:directory inDomains:domain];
+    if ([urls count] == 0) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
+        return nil;
+    }
+    NSURL *result = [urls objectAtIndex:0];
+    if (shouldCreate) {
+        if (![self createDirectoryAtURL:result withIntermediateDirectories:YES attributes:nil error:error])
+            return nil;
+    }
+    return result;
+}
+
 -(BOOL)createDirectoryAtPath:(NSString *)path attributes:(NSDictionary *)attributes {
    //NSInvalidAbstractInvocation();
    return NO;

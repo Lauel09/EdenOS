@@ -547,4 +547,75 @@ static uint32_t D6Get32(const uint8_t *p) {
     return _kind;
 }
 
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeInteger:_kind forKey:@"NSColorSpaceKind"];
+        [coder encodeInteger:_model forKey:@"NSColorSpaceModel"];
+        [coder encodeInteger:_numberOfColorComponents forKey:@"NSColorSpaceComponents"];
+        if (_localizedName != nil)
+            [coder encodeObject:_localizedName forKey:@"NSColorSpaceName"];
+        NSData *icc = [self ICCProfileData];
+        if (icc != nil && [icc length] > 0)
+            [coder encodeObject:icc forKey:@"NSICCProfileData"];
+    } else {
+        int kind = (int)_kind;
+        int model = (int)_model;
+        [coder encodeValueOfObjCType:@encode(int) at:&kind];
+        [coder encodeValueOfObjCType:@encode(int) at:&model];
+        NSData *icc = [self ICCProfileData];
+        [coder encodeObject:(icc != nil ? icc : [NSData data])];
+    }
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    NSInteger kind = D2SpaceOther;
+    NSInteger model = NSColorSpaceModelRGB;
+    NSData *icc = nil;
+
+    if ([coder allowsKeyedCoding]) {
+        kind = [coder decodeIntegerForKey:@"NSColorSpaceKind"];
+        model = [coder decodeIntegerForKey:@"NSColorSpaceModel"];
+        icc = [coder decodeObjectOfClass:[NSData class] forKey:@"NSICCProfileData"];
+    } else {
+        int k = 0, m = 0;
+        [coder decodeValueOfObjCType:@encode(int) at:&k];
+        [coder decodeValueOfObjCType:@encode(int) at:&m];
+        kind = (NSInteger)k;
+        model = (NSInteger)m;
+        icc = [coder decodeObject];
+    }
+
+    NSColorSpace *known = nil;
+    switch (kind) {
+        case D2SpaceSRGB: known = [NSColorSpace sRGBColorSpace]; break;
+        case D2SpaceGenericGamma22Gray: known = [NSColorSpace genericGamma22GrayColorSpace]; break;
+        case D2SpaceExtendedSRGB: known = [NSColorSpace extendedSRGBColorSpace]; break;
+        case D2SpaceExtendedGenericGamma22Gray: known = [NSColorSpace extendedGenericGamma22GrayColorSpace]; break;
+        case D2SpaceDisplayP3: known = [NSColorSpace displayP3ColorSpace]; break;
+        case D2SpaceDeviceRGB: known = [NSColorSpace deviceRGBColorSpace]; break;
+        case D2SpaceDeviceGray: known = [NSColorSpace deviceGrayColorSpace]; break;
+        case D2SpaceGenericRGB: known = [NSColorSpace genericRGBColorSpace]; break;
+        case D2SpaceGenericGray: known = [NSColorSpace genericGrayColorSpace]; break;
+        case D2SpaceAdobeRGB: known = [NSColorSpace adobeRGB1998ColorSpace]; break;
+        default: break;
+    }
+    if (known != nil) {
+        [self release];
+        return [known retain];
+    }
+    if (icc != nil && [icc length] > 0) {
+        return [self initWithICCProfileData:icc];
+    }
+    [self release];
+    if (model == NSColorSpaceModelGray)
+        return [[NSColorSpace genericGamma22GrayColorSpace] retain];
+    if (model == NSColorSpaceModelCMYK)
+        return [[NSColorSpace deviceCMYKColorSpace] retain];
+    return [[NSColorSpace sRGBColorSpace] retain];
+}
+
 @end

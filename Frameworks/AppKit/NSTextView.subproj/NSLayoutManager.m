@@ -276,7 +276,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
    unichar buffer[characterRange.length];
 
    [[_textStorage string] getCharacters:buffer range:characterRange];
-   [font getGlyphs:glyphs forCharacters:buffer length:characterRange.length];
+   [font _getNSGlyphs:glyphs forCharacters:buffer length:characterRange.length];
 
 #if DEBUG_getGlyphs_range
     NSLog(@"returning %u", glyphRange.length);
@@ -324,7 +324,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
         NSBidiHelperProcessLine(baseLevel, order, buffer, bidiLevels, true, characterRange.length);
 
         NSFont *font=[self _fontForGlyphRange:glyphRange];
-        result = [font getGlyphs:glyphs forCharacters:buffer length:characterRange.length];
+        result = [font _getNSGlyphs:glyphs forCharacters:buffer length:characterRange.length];
         // Reorder the glyph
         NSBidiHelperProcessLine(baseLevel, glyphs, NULL, bidiLevels, false, characterRange.length);
     } else {
@@ -1320,11 +1320,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
         CGGlyph     *cgGlyphs=(CGGlyph *)glyphs;
         int          cgGlyphsLength=length/2;
     CGSize advances[cgGlyphsLength];
-    NSGlyph nsglyphs[cgGlyphsLength];
-    for (int i = 0; i < cgGlyphsLength; ++i) {
-        nsglyphs[i] = cgGlyphs[i];
-    }
-    [font getAdvancements:advances forGlyphs:nsglyphs count:cgGlyphsLength];
+    [font getAdvancements:advances forPackedGlyphs:cgGlyphs length:cgGlyphsLength];
 
 #if DEBUG_LM_SHOWPACKEDGLYPHS
     for (int i = 0; i < cgGlyphsLength; i++) {

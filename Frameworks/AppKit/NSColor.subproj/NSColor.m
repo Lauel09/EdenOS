@@ -73,69 +73,198 @@ static NSColor *D2SystemColor(NSString *name, int r, int g, int b, int a)
 /* SDK NSGraphics.h declares it as NSColorSpaceName (NSString *), non-const. */
 NSColorSpaceName NSCustomColorSpace = @"NSCustomColorSpace";
 
--(void)encodeWithCoder:(NSCoder *)coder {
++(BOOL)supportsSecureCoding {
+   return YES;
+}
 
-   if([coder allowsKeyedCoding]){
-    NSString *spaceName=[self colorSpaceName];
-
-    if([spaceName isEqualToString:NSCalibratedRGBColorSpace]){
-     CGFloat r,g,b,a;
-     
-     [self getRed:&r green:&g blue:&b alpha:&a];
-     [coder encodeInt:1 forKey:@"NSColorSpace"];
-     NSString *string=[NSString stringWithFormat:@"%f %f %f %f",r,g,b,a];
-     NSData   *data=[string dataUsingEncoding:NSASCIIStringEncoding];
-     [coder encodeBytes:[data bytes] length:[data length] forKey:@"NSRGB"];
-    }
-    else if([spaceName isEqualToString:NSDeviceRGBColorSpace]){
-     CGFloat r,g,b,a;
-     
-     [self getRed:&r green:&g blue:&b alpha:&a];
-     [coder encodeInt:2 forKey:@"NSColorSpace"];
-     NSString *string=[NSString stringWithFormat:@"%f %f %f %f",r,g,b,a];
-     NSData   *data=[string dataUsingEncoding:NSASCIIStringEncoding];
-     [coder encodeBytes:[data bytes] length:[data length] forKey:@"NSRGB"];
-    }
-    else if([spaceName isEqualToString:NSCalibratedWhiteColorSpace]){
-     CGFloat g,a;
-     
-     [self getWhite:&g alpha:&a];
-     [coder encodeInt:3 forKey:@"NSColorSpace"];
-     NSString *string=[NSString stringWithFormat:@"%f %f",g,a];
-     NSData   *data=[string dataUsingEncoding:NSASCIIStringEncoding];
-     [coder encodeBytes:[data bytes] length:[data length] forKey:@"NSWhite"];
-    }
-    else if([spaceName isEqualToString:NSDeviceWhiteColorSpace]){
-     CGFloat g,a;
-     
-     [self getWhite:&g alpha:&a];
-     [coder encodeInt:4 forKey:@"NSColorSpace"];
-     NSString *string=[NSString stringWithFormat:@"%f %f",g,a];
-     NSData   *data=[string dataUsingEncoding:NSASCIIStringEncoding];
-     [coder encodeBytes:[data bytes] length:[data length] forKey:@"NSWhite"];
-    }
-    else if([spaceName isEqualToString:NSDeviceCMYKColorSpace]){
-     CGFloat c,m,y,k,a;
-     
-     [self getCyan:&c magenta:&m yellow:&y black:&k alpha:&a];
-     [coder encodeInt:5 forKey:@"NSColorSpace"];
-     NSString *string=[NSString stringWithFormat:@"%f %f %f %f %f",c,m,y,k,a];
-     NSData   *data=[string dataUsingEncoding:NSASCIIStringEncoding];
-     [coder encodeBytes:[data bytes] length:[data length] forKey:@"NSCMYK"];
-    }
-    else if([spaceName isEqualToString:NSNamedColorSpace]){
-     [coder encodeInt:6 forKey:@"NSColorSpace"];
-     [coder encodeObject:[self catalogName] forKey:@"NSCatalogName"];
-     [coder encodeObject:[self colorName] forKey:@"NSColorName"];
-     [coder encodeObject:[self color] forKey:@"NSColor"];
-    } else {
-     NSLog(@"Unknown colorSpace %@",spaceName);
-    }
-
-
+static void _edenParseComponentBytes(const uint8_t *bytes, NSUInteger length, CGFloat *values, int maxCount) {
+   if (bytes == NULL || length == 0)
+      return;
+   while (length > 0 && bytes[length - 1] == 0)
+      length--;
+   if (length == 0)
+      return;
+   NSString *string = [[[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding] autorelease];
+   if (string == nil)
+      return;
+   NSArray *components = [string componentsSeparatedByString:@" "];
+   NSUInteger count = [components count];
+   for (NSUInteger i = 0; i < count && (int)i < maxCount; i++) {
+      values[i] = (CGFloat)[[components objectAtIndex:i] doubleValue];
    }
-   else {
-    [NSException raise:NSInvalidArgumentException format:@"%@ can not encodeWithCoder:%@",[self class], [coder class]];
+}
+
+-(void)encodeWithCoder:(NSCoder *)coder {
+   NSString *spaceName = [self colorSpaceName];
+
+   if ([coder allowsKeyedCoding]) {
+      if ([spaceName isEqualToString:NSCalibratedRGBColorSpace]) {
+         CGFloat r = 0, g = 0, b = 0, a = 1;
+         [self getRed:&r green:&g blue:&b alpha:&a];
+         [coder encodeInt:1 forKey:@"NSColorSpace"];
+         NSString *string = [NSString stringWithFormat:@"%g %g %g %g", (double)r, (double)g, (double)b, (double)a];
+         NSData *data = [string dataUsingEncoding:NSASCIIStringEncoding];
+         [coder encodeBytes:[data bytes] length:[data length] forKey:@"NSRGB"];
+      } else if ([spaceName isEqualToString:NSDeviceRGBColorSpace]) {
+         CGFloat r = 0, g = 0, b = 0, a = 1;
+         [self getRed:&r green:&g blue:&b alpha:&a];
+         [coder encodeInt:2 forKey:@"NSColorSpace"];
+         NSString *string = [NSString stringWithFormat:@"%g %g %g %g", (double)r, (double)g, (double)b, (double)a];
+         NSData *data = [string dataUsingEncoding:NSASCIIStringEncoding];
+         [coder encodeBytes:[data bytes] length:[data length] forKey:@"NSRGB"];
+      } else if ([spaceName isEqualToString:NSCalibratedWhiteColorSpace]) {
+         CGFloat g = 0, a = 1;
+         [self getWhite:&g alpha:&a];
+         [coder encodeInt:3 forKey:@"NSColorSpace"];
+         NSString *string = [NSString stringWithFormat:@"%g %g", (double)g, (double)a];
+         NSData *data = [string dataUsingEncoding:NSASCIIStringEncoding];
+         [coder encodeBytes:[data bytes] length:[data length] forKey:@"NSWhite"];
+      } else if ([spaceName isEqualToString:NSDeviceWhiteColorSpace]) {
+         CGFloat g = 0, a = 1;
+         [self getWhite:&g alpha:&a];
+         [coder encodeInt:4 forKey:@"NSColorSpace"];
+         NSString *string = [NSString stringWithFormat:@"%g %g", (double)g, (double)a];
+         NSData *data = [string dataUsingEncoding:NSASCIIStringEncoding];
+         [coder encodeBytes:[data bytes] length:[data length] forKey:@"NSWhite"];
+      } else if ([spaceName isEqualToString:NSDeviceCMYKColorSpace]) {
+         CGFloat c = 0, m = 0, y = 0, k = 0, a = 1;
+         [self getCyan:&c magenta:&m yellow:&y black:&k alpha:&a];
+         [coder encodeInt:5 forKey:@"NSColorSpace"];
+         NSString *string = [NSString stringWithFormat:@"%g %g %g %g %g", (double)c, (double)m, (double)y, (double)k, (double)a];
+         NSData *data = [string dataUsingEncoding:NSASCIIStringEncoding];
+         [coder encodeBytes:[data bytes] length:[data length] forKey:@"NSCMYK"];
+      } else if ([spaceName isEqualToString:NSNamedColorSpace]) {
+         [coder encodeInt:6 forKey:@"NSColorSpace"];
+         [coder encodeObject:[self catalogName] forKey:@"NSCatalogName"];
+         [coder encodeObject:[self colorName] forKey:@"NSColorName"];
+         [coder encodeObject:[self color] forKey:@"NSColor"];
+      } else if ([spaceName isEqualToString:NSCustomColorSpace]) {
+         NSColorSpace *cs = [self colorSpace];
+         NSInteger n = [self numberOfComponents];
+         if (n == 2) {
+            CGFloat g = 0, a = 1;
+            [self getWhite:&g alpha:&a];
+            [coder encodeInt:3 forKey:@"NSColorSpace"];
+            NSString *string = [NSString stringWithFormat:@"%g %g", (double)g, (double)a];
+            NSData *data = [string dataUsingEncoding:NSASCIIStringEncoding];
+            [coder encodeBytes:[data bytes] length:[data length] forKey:@"NSWhite"];
+         } else if (n == 5) {
+            CGFloat c = 0, m = 0, y = 0, k = 0, a = 1;
+            [self getCyan:&c magenta:&m yellow:&y black:&k alpha:&a];
+            [coder encodeInt:5 forKey:@"NSColorSpace"];
+            NSString *string = [NSString stringWithFormat:@"%g %g %g %g %g", (double)c, (double)m, (double)y, (double)k, (double)a];
+            NSData *data = [string dataUsingEncoding:NSASCIIStringEncoding];
+            [coder encodeBytes:[data bytes] length:[data length] forKey:@"NSCMYK"];
+         } else {
+            CGFloat r = 0, g = 0, b = 0, a = 1;
+            [self getRed:&r green:&g blue:&b alpha:&a];
+            [coder encodeInt:1 forKey:@"NSColorSpace"];
+            NSString *string = [NSString stringWithFormat:@"%g %g %g %g", (double)r, (double)g, (double)b, (double)a];
+            NSData *data = [string dataUsingEncoding:NSASCIIStringEncoding];
+            [coder encodeBytes:[data bytes] length:[data length] forKey:@"NSRGB"];
+         }
+         if (cs != nil)
+            [coder encodeObject:cs forKey:@"NSCustomColorSpace"];
+      } else {
+         CGFloat r = 0, g = 0, b = 0, a = 1;
+         NSColor *rgb = [self colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+         if (rgb != nil)
+            [rgb getRed:&r green:&g blue:&b alpha:&a];
+         [coder encodeInt:1 forKey:@"NSColorSpace"];
+         NSString *string = [NSString stringWithFormat:@"%g %g %g %g", (double)r, (double)g, (double)b, (double)a];
+         NSData *data = [string dataUsingEncoding:NSASCIIStringEncoding];
+         [coder encodeBytes:[data bytes] length:[data length] forKey:@"NSRGB"];
+      }
+   } else {
+      /* Legacy unkeyed NSArchiver encoding (scalar encodeValueOfObjCType: for full NSArchiver compatibility) */
+      int code = 1;
+      if ([spaceName isEqualToString:NSCalibratedRGBColorSpace]) {
+         CGFloat r = 0, g = 0, b = 0, a = 1;
+         [self getRed:&r green:&g blue:&b alpha:&a];
+         double dr = (double)r, dg = (double)g, db = (double)b, da = (double)a;
+         code = 1;
+         [coder encodeValueOfObjCType:@encode(int) at:&code];
+         [coder encodeValueOfObjCType:@encode(double) at:&dr];
+         [coder encodeValueOfObjCType:@encode(double) at:&dg];
+         [coder encodeValueOfObjCType:@encode(double) at:&db];
+         [coder encodeValueOfObjCType:@encode(double) at:&da];
+      } else if ([spaceName isEqualToString:NSDeviceRGBColorSpace]) {
+         CGFloat r = 0, g = 0, b = 0, a = 1;
+         [self getRed:&r green:&g blue:&b alpha:&a];
+         double dr = (double)r, dg = (double)g, db = (double)b, da = (double)a;
+         code = 2;
+         [coder encodeValueOfObjCType:@encode(int) at:&code];
+         [coder encodeValueOfObjCType:@encode(double) at:&dr];
+         [coder encodeValueOfObjCType:@encode(double) at:&dg];
+         [coder encodeValueOfObjCType:@encode(double) at:&db];
+         [coder encodeValueOfObjCType:@encode(double) at:&da];
+      } else if ([spaceName isEqualToString:NSCalibratedWhiteColorSpace]) {
+         CGFloat g = 0, a = 1;
+         [self getWhite:&g alpha:&a];
+         double dg = (double)g, da = (double)a;
+         code = 3;
+         [coder encodeValueOfObjCType:@encode(int) at:&code];
+         [coder encodeValueOfObjCType:@encode(double) at:&dg];
+         [coder encodeValueOfObjCType:@encode(double) at:&da];
+      } else if ([spaceName isEqualToString:NSDeviceWhiteColorSpace]) {
+         CGFloat g = 0, a = 1;
+         [self getWhite:&g alpha:&a];
+         double dg = (double)g, da = (double)a;
+         code = 4;
+         [coder encodeValueOfObjCType:@encode(int) at:&code];
+         [coder encodeValueOfObjCType:@encode(double) at:&dg];
+         [coder encodeValueOfObjCType:@encode(double) at:&da];
+      } else if ([spaceName isEqualToString:NSDeviceCMYKColorSpace]) {
+         CGFloat c = 0, m = 0, y = 0, k = 0, a = 1;
+         [self getCyan:&c magenta:&m yellow:&y black:&k alpha:&a];
+         double dc = (double)c, dm = (double)m, dy = (double)y, dk = (double)k, da = (double)a;
+         code = 5;
+         [coder encodeValueOfObjCType:@encode(int) at:&code];
+         [coder encodeValueOfObjCType:@encode(double) at:&dc];
+         [coder encodeValueOfObjCType:@encode(double) at:&dm];
+         [coder encodeValueOfObjCType:@encode(double) at:&dy];
+         [coder encodeValueOfObjCType:@encode(double) at:&dk];
+         [coder encodeValueOfObjCType:@encode(double) at:&da];
+      } else if ([spaceName isEqualToString:NSNamedColorSpace]) {
+         code = 6;
+         [coder encodeValueOfObjCType:@encode(int) at:&code];
+         [coder encodeObject:[self catalogName]];
+         [coder encodeObject:[self colorName]];
+         [coder encodeObject:[self color]];
+      } else if ([spaceName isEqualToString:NSCustomColorSpace]) {
+         NSInteger n = [self numberOfComponents];
+         if (n == 2) {
+            CGFloat g = 0, a = 1;
+            [self getWhite:&g alpha:&a];
+            double dg = (double)g, da = (double)a;
+            code = 7;
+            [coder encodeValueOfObjCType:@encode(int) at:&code];
+            [coder encodeValueOfObjCType:@encode(double) at:&dg];
+            [coder encodeValueOfObjCType:@encode(double) at:&da];
+         } else {
+            CGFloat r = 0, g = 0, b = 0, a = 1;
+            [self getRed:&r green:&g blue:&b alpha:&a];
+            double dr = (double)r, dg = (double)g, db = (double)b, da = (double)a;
+            code = 8;
+            [coder encodeValueOfObjCType:@encode(int) at:&code];
+            [coder encodeValueOfObjCType:@encode(double) at:&dr];
+            [coder encodeValueOfObjCType:@encode(double) at:&dg];
+            [coder encodeValueOfObjCType:@encode(double) at:&db];
+            [coder encodeValueOfObjCType:@encode(double) at:&da];
+         }
+      } else {
+         CGFloat r = 0, g = 0, b = 0, a = 1;
+         NSColor *rgb = [self colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+         if (rgb != nil)
+            [rgb getRed:&r green:&g blue:&b alpha:&a];
+         double dr = (double)r, dg = (double)g, db = (double)b, da = (double)a;
+         code = 1;
+         [coder encodeValueOfObjCType:@encode(int) at:&code];
+         [coder encodeValueOfObjCType:@encode(double) at:&dr];
+         [coder encodeValueOfObjCType:@encode(double) at:&dg];
+         [coder encodeValueOfObjCType:@encode(double) at:&db];
+         [coder encodeValueOfObjCType:@encode(double) at:&da];
+      }
    }
 }
 
@@ -144,115 +273,152 @@ NSColorSpaceName NSCustomColorSpace = @"NSCustomColorSpace";
 }
 
 -initWithCoder:(NSCoder *)coder {
-   if([coder allowsKeyedCoding]){
-    NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
-    int                colorSpace=[keyed decodeIntForKey:@"NSColorSpace"];
-    NSColor           *result;
+   NSColor *result = nil;
 
-    switch(colorSpace){
-    
-     case 1:{
-// NSComponents data
-// NSCustomColorSpace NSColorSpace
-       NSUInteger    length;
-       const uint8_t *rgb=[keyed decodeBytesForKey:@"NSRGB" returnedLength:&length];
-       NSString   *string=[[[NSString alloc] initWithBytes:rgb length:length encoding:NSUTF8StringEncoding] autorelease];
-       NSArray    *components=[string componentsSeparatedByString:@" "];
-       CGFloat       values[4]={0,0,0,1};
-       int         i,count=[components count];
-       
-       for(i=0;i<count && i<4;i++)
-        values[i]=[[components objectAtIndex:i] floatValue];
-       
-       result=[NSColor colorWithCalibratedRed:values[0] green:values[1] blue:values[2] alpha:values[3]];
+   if ([coder allowsKeyedCoding]) {
+      int colorSpace = [coder decodeIntForKey:@"NSColorSpace"];
+      NSColorSpace *customSpace = nil;
+      if ([coder containsValueForKey:@"NSCustomColorSpace"]) {
+         customSpace = [coder decodeObjectOfClass:[NSColorSpace class] forKey:@"NSCustomColorSpace"];
       }
-      break;
-      
-     case 2:{
-       NSUInteger    length;
-       const uint8_t *rgb=[keyed decodeBytesForKey:@"NSRGB" returnedLength:&length];
-       NSString   *string=[[[NSString alloc] initWithBytes:rgb length:length encoding:NSUTF8StringEncoding] autorelease];
-       NSArray    *components=[string componentsSeparatedByString:@" "];
-       CGFloat       values[4]={0,0,0,1};
-       int         i,count=[components count];
-       
-       for(i=0;i<count && i<4;i++)
-        values[i]=[[components objectAtIndex:i] floatValue];
 
-       result=[NSColor colorWithDeviceRed:values[0] green:values[1] blue:values[2] alpha:values[3]];
+      switch (colorSpace) {
+         case 1: {
+            NSUInteger length = 0;
+            const uint8_t *rgb = [coder decodeBytesForKey:@"NSRGB" returnedLength:&length];
+            CGFloat values[4] = {0, 0, 0, 1};
+            _edenParseComponentBytes(rgb, length, values, 4);
+            if (customSpace != nil)
+               result = [NSColor colorWithColorSpace:customSpace components:values count:4];
+            else
+               result = [NSColor colorWithCalibratedRed:values[0] green:values[1] blue:values[2] alpha:values[3]];
+            break;
+         }
+         case 2: {
+            NSUInteger length = 0;
+            const uint8_t *rgb = [coder decodeBytesForKey:@"NSRGB" returnedLength:&length];
+            CGFloat values[4] = {0, 0, 0, 1};
+            _edenParseComponentBytes(rgb, length, values, 4);
+            result = [NSColor colorWithDeviceRed:values[0] green:values[1] blue:values[2] alpha:values[3]];
+            break;
+         }
+         case 3: {
+            NSUInteger length = 0;
+            const uint8_t *white = [coder decodeBytesForKey:@"NSWhite" returnedLength:&length];
+            CGFloat values[2] = {0, 1};
+            _edenParseComponentBytes(white, length, values, 2);
+            if (customSpace != nil)
+               result = [NSColor colorWithColorSpace:customSpace components:values count:2];
+            else
+               result = [NSColor colorWithCalibratedWhite:values[0] alpha:values[1]];
+            break;
+         }
+         case 4: {
+            NSUInteger length = 0;
+            const uint8_t *white = [coder decodeBytesForKey:@"NSWhite" returnedLength:&length];
+            CGFloat values[2] = {0, 1};
+            _edenParseComponentBytes(white, length, values, 2);
+            result = [NSColor colorWithDeviceWhite:values[0] alpha:values[1]];
+            break;
+         }
+         case 5: {
+            NSUInteger length = 0;
+            const uint8_t *cmyk = [coder decodeBytesForKey:@"NSCMYK" returnedLength:&length];
+            CGFloat values[5] = {0, 0, 0, 0, 1};
+            _edenParseComponentBytes(cmyk, length, values, 5);
+            result = [NSColor colorWithDeviceCyan:values[0] magenta:values[1] yellow:values[2] black:values[3] alpha:values[4]];
+            break;
+         }
+         case 6: {
+            NSString *catalogName = [coder decodeObjectOfClass:[NSString class] forKey:@"NSCatalogName"];
+            NSString *colorName = [coder decodeObjectOfClass:[NSString class] forKey:@"NSColorName"];
+            NSColor *color = [coder decodeObjectOfClass:[NSColor class] forKey:@"NSColor"];
+            result = [NSColor_catalog colorWithCatalogName:catalogName colorName:colorName color:color];
+            break;
+         }
+         default:
+            NSLog(@"-[%@ %s] unknown color space %d", [self class], sel_getName(_cmd), colorSpace);
+            result = [NSColor blackColor];
+            break;
       }
-      break;
-      
-     case 3:{
-       NSUInteger    length;
-       const uint8_t *white=[keyed decodeBytesForKey:@"NSWhite" returnedLength:&length];
-       NSString   *string=[[[NSString alloc] initWithBytes:white length:length encoding:NSUTF8StringEncoding] autorelease];
-       NSArray    *components=[string componentsSeparatedByString:@" "];
-       CGFloat       values[2]={0,1};
-       int         i,count=[components count];
-              
-       for(i=0;i<count && i<2;i++)
-        values[i]=[[components objectAtIndex:i] floatValue];
-
-       result=[NSColor colorWithCalibratedWhite:values[0] alpha:values[1]];
+   } else {
+      /* Legacy unkeyed NSUnarchiver decoding */
+      int code = 0;
+      [coder decodeValueOfObjCType:@encode(int) at:&code];
+      switch (code) {
+         case 1: {
+            double dr = 0, dg = 0, db = 0, da = 1;
+            [coder decodeValueOfObjCType:@encode(double) at:&dr];
+            [coder decodeValueOfObjCType:@encode(double) at:&dg];
+            [coder decodeValueOfObjCType:@encode(double) at:&db];
+            [coder decodeValueOfObjCType:@encode(double) at:&da];
+            result = [NSColor colorWithCalibratedRed:(CGFloat)dr green:(CGFloat)dg blue:(CGFloat)db alpha:(CGFloat)da];
+            break;
+         }
+         case 2: {
+            double dr = 0, dg = 0, db = 0, da = 1;
+            [coder decodeValueOfObjCType:@encode(double) at:&dr];
+            [coder decodeValueOfObjCType:@encode(double) at:&dg];
+            [coder decodeValueOfObjCType:@encode(double) at:&db];
+            [coder decodeValueOfObjCType:@encode(double) at:&da];
+            result = [NSColor colorWithDeviceRed:(CGFloat)dr green:(CGFloat)dg blue:(CGFloat)db alpha:(CGFloat)da];
+            break;
+         }
+         case 3: {
+            double dg = 0, da = 1;
+            [coder decodeValueOfObjCType:@encode(double) at:&dg];
+            [coder decodeValueOfObjCType:@encode(double) at:&da];
+            result = [NSColor colorWithCalibratedWhite:(CGFloat)dg alpha:(CGFloat)da];
+            break;
+         }
+         case 4: {
+            double dg = 0, da = 1;
+            [coder decodeValueOfObjCType:@encode(double) at:&dg];
+            [coder decodeValueOfObjCType:@encode(double) at:&da];
+            result = [NSColor colorWithDeviceWhite:(CGFloat)dg alpha:(CGFloat)da];
+            break;
+         }
+         case 5: {
+            double dc = 0, dm = 0, dy = 0, dk = 0, da = 1;
+            [coder decodeValueOfObjCType:@encode(double) at:&dc];
+            [coder decodeValueOfObjCType:@encode(double) at:&dm];
+            [coder decodeValueOfObjCType:@encode(double) at:&dy];
+            [coder decodeValueOfObjCType:@encode(double) at:&dk];
+            [coder decodeValueOfObjCType:@encode(double) at:&da];
+            result = [NSColor colorWithDeviceCyan:(CGFloat)dc magenta:(CGFloat)dm yellow:(CGFloat)dy black:(CGFloat)dk alpha:(CGFloat)da];
+            break;
+         }
+         case 6: {
+            NSString *catalogName = [coder decodeObject];
+            NSString *colorName = [coder decodeObject];
+            NSColor *color = [coder decodeObject];
+            result = [NSColor_catalog colorWithCatalogName:catalogName colorName:colorName color:color];
+            break;
+         }
+         case 7: {
+            double dg = 0, da = 1;
+            [coder decodeValueOfObjCType:@encode(double) at:&dg];
+            [coder decodeValueOfObjCType:@encode(double) at:&da];
+            result = [NSColor colorWithGenericGamma22White:(CGFloat)dg alpha:(CGFloat)da];
+            break;
+         }
+         case 8: {
+            double dr = 0, dg = 0, db = 0, da = 1;
+            [coder decodeValueOfObjCType:@encode(double) at:&dr];
+            [coder decodeValueOfObjCType:@encode(double) at:&dg];
+            [coder decodeValueOfObjCType:@encode(double) at:&db];
+            [coder decodeValueOfObjCType:@encode(double) at:&da];
+            result = [NSColor colorWithSRGBRed:(CGFloat)dr green:(CGFloat)dg blue:(CGFloat)db alpha:(CGFloat)da];
+            break;
+         }
+         default:
+            result = [NSColor blackColor];
+            break;
       }
-      break;
-      
-     case 4:{
-       NSUInteger    length;
-       const uint8_t *white=[keyed decodeBytesForKey:@"NSWhite" returnedLength:&length];
-       NSString   *string=[[[NSString alloc] initWithBytes:white length:length encoding:NSUTF8StringEncoding] autorelease];
-       NSArray    *components=[string componentsSeparatedByString:@" "];
-       CGFloat       values[2]={0,1};
-       int         i,count=[components count];
-       
-       for(i=0;i<count && i<2;i++)
-        values[i]=[[components objectAtIndex:i] floatValue];
-
-       result=[NSColor colorWithDeviceWhite:values[0] alpha:values[1]];
-      }
-      break;
-      
-     case 5:{
-// NSComponents data
-// NSCustomColorSpace NSColorSpace
-       NSUInteger    length;
-       const uint8_t *cmyk=[keyed decodeBytesForKey:@"NSCMYK" returnedLength:&length];
-       NSString   *string=[[[NSString alloc] initWithBytes:cmyk length:length-1 encoding:NSUTF8StringEncoding] autorelease];
-       NSArray    *components=[string componentsSeparatedByString:@" "];
-       CGFloat       values[5]={0,0,0,0,1};
-       int         i,count=[components count];
-       
-       for(i=0;i<count && i<5;i++)
-        values[i]=[[components objectAtIndex:i] floatValue];
-
-       result=[NSColor colorWithDeviceCyan:values[0] magenta:values[1] yellow:values[2] black:values[3] alpha:values[4]];
-      }
-      break;
-      
-     case 6:{
-       NSString *catalogName=[keyed decodeObjectForKey:@"NSCatalogName"];
-       NSString *colorName=[keyed decodeObjectForKey:@"NSColorName"];
-       NSColor  *color=[keyed decodeObjectForKey:@"NSColor"];
-       
-       result=[NSColor_catalog colorWithCatalogName: catalogName colorName: colorName color:color];
-      }
-      break;
-
-     default:
-      NSLog(@"-[%@ %s] unknown color space %d",[self class], sel_getName(_cmd),colorSpace);
-      result=[NSColor blackColor];
-      break;
-    }
-    
-    return [result retain];
    }
 
-   
-   else {
-    [NSException raise:NSInvalidArgumentException format:@"%@ can not initWithCoder:%@",[self class], [coder class]];
-    return nil;
-   }
+   [self release];
+   return [result retain];
 }
 
 -copyWithZone:(NSZone *)zone {

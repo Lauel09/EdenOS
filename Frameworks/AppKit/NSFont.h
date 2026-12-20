@@ -123,13 +123,15 @@ typedef enum {
 
 - (NSPoint)positionOfGlyph:(NSGlyph)current precededByGlyph:(NSGlyph)previous isNominal:(BOOL *)isNominalp;
 
-- (void)getAdvancements:(NSSize *)advancements forGlyphs:(const NSGlyph *)glyphs count:(unsigned)count;
+- (void)getAdvancements:(NSSize *)advancements forGlyphs:(const CGGlyph *)glyphs count:(unsigned)count;
 - (void)getAdvancements:(NSSize *)advancements forPackedGlyphs:(const void *)packed length:(unsigned)length;
 - (void)getBoundingRects:(NSRect *)rects forGlyphs:(const NSGlyph *)glyphs count:(unsigned)count;
 
-// private
+// CoreText / KTFont toll-free bridge + internal NSGlyph helper
 
-- (unsigned)getGlyphs:(NSGlyph *)glyphs forCharacters:(unichar *)characters length:(unsigned)length;
+- (CGFontRef)cgFont;
+- (void)getGlyphs:(CGGlyph *)glyphs forCharacters:(const unichar *)characters length:(unsigned)length;
+- (unsigned)_getNSGlyphs:(NSGlyph *)glyphs forCharacters:(const unichar *)characters length:(unsigned)length;
 
 @end
 

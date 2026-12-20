@@ -21,7 +21,7 @@ typedef NS_ENUM(NSInteger, NSColorType) {
     NSColorTypeCatalog
 };
 
-@interface NSColor : NSObject <NSCopying, NSCoding>
+@interface NSColor : NSObject <NSCopying, NSSecureCoding>
 
 + (NSColor *)highlightColor;
 + (NSColor *)shadowColor;

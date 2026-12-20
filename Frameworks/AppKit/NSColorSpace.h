@@ -21,7 +21,7 @@ typedef NS_ENUM(NSInteger, NSColorSpaceModel) {
     NSColorSpaceModelPatterned
 };
 
-@interface NSColorSpace : NSObject {
+@interface NSColorSpace : NSObject <NSSecureCoding> {
     CGColorSpaceRef _cgColorSpace;
     NSColorSpaceModel _model;
     NSInteger _numberOfColorComponents;

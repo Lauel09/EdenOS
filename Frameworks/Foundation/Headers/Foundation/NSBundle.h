@@ -74,6 +74,8 @@ FOUNDATION_EXPORT NSString *const NSLoadedClasses;
 - (NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)ext;
 - (NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)ext subdirectory:(NSString *)subpath;
 - (NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)ext subdirectory:(NSString *)subpath localization:(NSString *)localizationName;
+- (NSArray *)URLsForResourcesWithExtension:(NSString *)ext subdirectory:(NSString *)subpath;
+- (NSArray *)URLsForResourcesWithExtension:(NSString *)ext subdirectory:(NSString *)subpath localization:(NSString *)localizationName;
 
 - (NSString *)pathForResource:(NSString *)name ofType:(NSString *)type;
 - (NSString *)pathForResource:(NSString *)name ofType:(NSString *)type inDirectory:(NSString *)path;

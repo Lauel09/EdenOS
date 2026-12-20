@@ -726,17 +726,53 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
    return [_ctFont positionOfGlyph:current precededByGlyph:previous isNominal:isNominalp];
 }
 
--(void)getAdvancements:(NSSize *)advancements forGlyphs:(const NSGlyph *)glyphs count:(unsigned)count {
-   CGGlyph cgGlyphs[count];
-   int     i;
+-(CGFontRef)cgFont {
+   return _cgFont;
+}
 
-   for(i=0;i<count;i++)
-    cgGlyphs[i]=glyphs[i];
+-(CGRect)boundingRect {
+   return [self boundingRectForFont];
+}
 
-   CTFontGetAdvancesForGlyphs(_ctFont,0,cgGlyphs,advancements,count);
+-(CGRect)inkBoundsForGlyph:(CGGlyph)glyph {
+   return (_ctFont != NULL && [(id)_ctFont respondsToSelector:@selector(inkBoundsForGlyph:)])
+      ? [(id)_ctFont inkBoundsForGlyph:glyph] : CGRectZero;
+}
+
+-(NSDictionary *)variation {
+   return (_ctFont != NULL && [(id)_ctFont respondsToSelector:@selector(variation)])
+      ? [(id)_ctFont variation] : nil;
+}
+
+-(NSString *)uiUsage {
+   return (_ctFont != NULL && [(id)_ctFont respondsToSelector:@selector(uiUsage)])
+      ? [(id)_ctFont uiUsage] : nil;
+}
+
+-(CGPathRef)createPathForGlyph:(CGGlyph)glyph transform:(CGAffineTransform *)xform {
+   return (_ctFont != NULL && [(id)_ctFont respondsToSelector:@selector(createPathForGlyph:transform:)])
+      ? [(id)_ctFont createPathForGlyph:glyph transform:xform] : NULL;
+}
+
+-(CFStringRef)copyName {
+   return (_ctFont != NULL && [(id)_ctFont respondsToSelector:@selector(copyName)])
+      ? [(id)_ctFont copyName] : (CFStringRef)[_name copy];
+}
+
+-(CFStringRef)copyStringForGlyph:(CGGlyph)glyph {
+   return (_ctFont != NULL && [(id)_ctFont respondsToSelector:@selector(copyStringForGlyph:)])
+      ? [(id)_ctFont copyStringForGlyph:glyph] : NULL;
+}
+
+-(void)getAdvancements:(NSSize *)advancements forGlyphs:(const CGGlyph *)glyphs count:(unsigned)count {
+   if(_ctFont == NULL || advancements == NULL || glyphs == NULL || count == 0)
+    return;
+   CTFontGetAdvancesForGlyphs(_ctFont,0,glyphs,advancements,count);
 }
 
 -(void)getAdvancements:(NSSize *)advancements forPackedGlyphs:(const void *)packed length:(unsigned)length {
+   if(_ctFont == NULL || advancements == NULL || packed == NULL || length == 0)
+    return;
    CTFontGetAdvancesForGlyphs(_ctFont,0,packed,advancements,length);
 }
 
@@ -744,9 +780,15 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
    NSUnimplementedMethod();
 }
 
--(unsigned)getGlyphs:(NSGlyph *)glyphs forCharacters:(unichar *)characters length:(unsigned)length {
+-(void)getGlyphs:(CGGlyph *)glyphs forCharacters:(const unichar *)characters length:(unsigned)length {
+   if(_ctFont == NULL || glyphs == NULL || characters == NULL || length == 0)
+    return;
+   CTFontGetGlyphsForCharacters(_ctFont,characters,glyphs,length);
+}
+
+-(unsigned)_getNSGlyphs:(NSGlyph *)glyphs forCharacters:(const unichar *)characters length:(unsigned)length {
    CGGlyph  cgGlyphs[length];
-   int      i;
+   unsigned i;
 
    CTFontGetGlyphsForCharacters(_ctFont,characters,cgGlyphs,length);
 

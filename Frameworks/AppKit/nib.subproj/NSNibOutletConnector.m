@@ -12,16 +12,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @implementation NSNibOutletConnector
 
 -(void)establishConnection {
-   NSString *methodName=[NSString stringWithFormat:@"set%@:",[_label capitalizedString]];
+   if(_source==nil || [_label length]==0)
+    return;
+
+   NSString *first=[[_label substringToIndex:1] uppercaseString];
+   NSString *rest=[_label substringFromIndex:1];
+   NSString *methodName=[NSString stringWithFormat:@"set%@%@:",first,rest];
    SEL       selector=NSSelectorFromString(methodName);
 
-   if(selector!=NULL)
-    if([_source respondsToSelector:selector]){
-     [_source performSelector:selector withObject:_destination];
-     return;
-    }
+   if(selector!=NULL && [_source respondsToSelector:selector]){
+    [_source performSelector:selector withObject:_destination];
+    return;
+   }
 
-   object_setInstanceVariable(_source,[_label UTF8String],&_destination);
+   if(object_setInstanceVariable(_source,[_label UTF8String],(void *)_destination)==NULL){
+    NSString *underscored=[@"_" stringByAppendingString:_label];
+    object_setInstanceVariable(_source,[underscored UTF8String],(void *)_destination);
+   }
 }
 
 @end

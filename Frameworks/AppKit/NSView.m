@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #include <stdlib.h>
 #include <string.h>
+#import <objc/runtime.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent.h>
@@ -118,7 +119,13 @@ static BOOL NSViewLayersEnabled=YES;
      _tag=[keyed decodeIntForKey:@"NSTag"];
 
     // Subviews come in from the nib in back to front order
-    [_subviews addObjectsFromArray:[keyed decodeObjectForKey:@"NSSubviews"]];
+    NSArray *decodedSubviews = [keyed decodeObjectForKey:@"NSSubviews"];
+    if ([decodedSubviews isKindOfClass:[NSArray class]]) {
+     for (id sub in decodedSubviews) {
+      if ([sub isKindOfClass:[NSView class]] && sub != self)
+       [_subviews addObject:sub];
+     }
+    }
     [_subviews makeObjectsPerformSelector:@selector(viewWillMoveToSuperview:) withObject:self];
     [_subviews makeObjectsPerformSelector:@selector(_setSuperview:) withObject:self];
     [_subviews makeObjectsPerformSelector:@selector(viewDidMoveToSuperview)];
@@ -127,6 +134,8 @@ static BOOL NSViewLayersEnabled=YES;
     _invalidRectCount=0;
     _invalidRects=NULL;
     _trackingAreas=[[NSMutableArray alloc] init];
+    if([keyed containsValueForKey:@"NSClipsToBounds"])
+     [self setClipsToBounds:[keyed decodeBoolForKey:@"NSClipsToBounds"]];
     [self setWantsLayer:[keyed decodeBoolForKey:@"NSViewIsLayerTreeHost"]];
 
     _layerContentsRedrawPolicy=[keyed decodeIntegerForKey:@"NSViewLayerContentsRedrawPolicy"];
@@ -217,7 +226,9 @@ static CGAffineTransform concatViewTransform(CGAffineTransform result,NSView *vi
    result=CGAffineTransformTranslate(result,frame.origin.x,frame.origin.y);
 
     // Apply bounds scaling to fit in the frame
-    CGAffineTransform scale = CGAffineTransformMakeScale(NSWidth(frame)/NSWidth(bounds), NSHeight(frame)/NSHeight(bounds));
+    CGFloat sx = (NSWidth(bounds) != 0) ? (NSWidth(frame)/NSWidth(bounds)) : 1.0;
+    CGFloat sy = (NSHeight(bounds) != 0) ? (NSHeight(frame)/NSHeight(bounds)) : 1.0;
+    CGAffineTransform scale = CGAffineTransformMakeScale(sx, sy);
     result=CGAffineTransformConcat(scale,result);
 
    if(flip){
@@ -764,8 +775,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 
    NSSize oldSize=_bounds.size;
 
-    if (_bounds.size.width == 0 || _bounds.size.height == 0) {
-        // No valid current bounds value - just update it to use the frame size
+    if (_bounds.size.width == 0 || _bounds.size.height == 0 || _frame.size.width == 0 || _frame.size.height == 0) {
+        // No valid current bounds or frame size - just update bounds size to match frame size
         _bounds.size=frame.size;
     } else {
         // Get the bounds->frame transform
@@ -888,6 +899,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 }
 
 -(void)_insertSubview:(NSView *)view atIndex:(NSUInteger)index {
+   if(view==nil || view==self || [self isDescendantOf:view])
+    return;
 
    [view retain];
    if([view superview]==self)
@@ -1487,6 +1500,23 @@ static inline void buildTransformsIfNeeded(NSView *self) {
    return _wantsLayer;
 }
 
+static const char kNSViewClipsToBoundsKey = 0;
+
+-(BOOL)clipsToBounds {
+   NSNumber *val=objc_getAssociatedObject(self,&kNSViewClipsToBoundsKey);
+   return val ? [val boolValue] : YES;
+}
+
+-(void)setClipsToBounds:(BOOL)flag {
+   flag=flag?YES:NO;
+   BOOL prev=[self clipsToBounds];
+   objc_setAssociatedObject(self,&kNSViewClipsToBoundsKey,[NSNumber numberWithBool:flag],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   if(_layer!=nil && [_layer respondsToSelector:@selector(setMasksToBounds:)])
+    [_layer setMasksToBounds:flag];
+   if(prev!=flag)
+    [self setNeedsDisplay:YES];
+}
+
 -(CALayer *)layer {
    return _layer;
 }
@@ -1539,6 +1569,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 
    if(_layer==nil){
     _layer=[[self makeBackingLayer] retain];
+    if([_layer respondsToSelector:@selector(setMasksToBounds:)])
+     [_layer setMasksToBounds:[self clipsToBounds]];
     configureLayerGeometry(self);
    }
 

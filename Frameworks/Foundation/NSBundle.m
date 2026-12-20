@@ -926,13 +926,13 @@ static NSMapTable *pathToObject=NULL;
             NSArray *lookInDirectories = nil;
             if (localeid)
                if (longlang)
-                  lookInDirectories = [NSArray arrayWithObjects:localeid, [language stringByAppendingPathExtension:@"lproj"], longlang, @"en.lproj", @"English.lproj", @"", nil];
+                  lookInDirectories = [NSArray arrayWithObjects:localeid, [language stringByAppendingPathExtension:@"lproj"], longlang, @"en.lproj", @"English.lproj", @"Base.lproj", @"", nil];
                else
-                  lookInDirectories = [NSArray arrayWithObjects:localeid, [language stringByAppendingPathExtension:@"lproj"], @"en.lproj", @"English.lproj", @"", nil];
+                  lookInDirectories = [NSArray arrayWithObjects:localeid, [language stringByAppendingPathExtension:@"lproj"], @"en.lproj", @"English.lproj", @"Base.lproj", @"", nil];
             else if ([language isEqualToString:@"English"])
-                lookInDirectories = [NSArray arrayWithObjects:@"English.lproj", @"en.lproj", @"", nil];
+                lookInDirectories = [NSArray arrayWithObjects:@"English.lproj", @"en.lproj", @"Base.lproj", @"", nil];
             else
-                lookInDirectories = [NSArray arrayWithObjects:[language stringByAppendingPathExtension:@"lproj"], @"en.lproj", @"English.lproj", @"", nil];
+                lookInDirectories = [NSArray arrayWithObjects:[language stringByAppendingPathExtension:@"lproj"], @"en.lproj", @"English.lproj", @"Base.lproj", @"", nil];
 
             for (NSString *proj in lookInDirectories) {
                 NSString *path = [_resourcePath stringByAppendingPathComponent:proj];
@@ -964,13 +964,37 @@ static NSMapTable *pathToObject=NULL;
 -(NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)ext subdirectory:(NSString *)subpath
 {
     NSString *path = [self pathForResource: name ofType: ext inDirectory: subpath];
-    return [NSURL fileURLWithPath: path];
+    return path ? [NSURL fileURLWithPath: path] : nil;
 }
 
 -(NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)ext subdirectory:(NSString *)subpath localization:(NSString *)localizationName
 {
     NSString *path = [self pathForResource: name ofType: ext inDirectory: subpath forLocalization: localizationName];
-    return [NSURL fileURLWithPath: path];
+    return path ? [NSURL fileURLWithPath: path] : nil;
+}
+
+-(NSArray *)URLsForResourcesWithExtension:(NSString *)ext subdirectory:(NSString *)subpath
+{
+    NSArray *paths = [self pathsForResourcesOfType:ext inDirectory:subpath];
+    NSMutableArray *urls = [NSMutableArray arrayWithCapacity:[paths count]];
+    for (NSString *p in paths) {
+        NSURL *u = [NSURL fileURLWithPath:p];
+        if (u)
+            [urls addObject:u];
+    }
+    return urls;
+}
+
+-(NSArray *)URLsForResourcesWithExtension:(NSString *)ext subdirectory:(NSString *)subpath localization:(NSString *)localizationName
+{
+    NSArray *paths = [self pathsForResourcesOfType:ext inDirectory:subpath forLocalization:localizationName];
+    NSMutableArray *urls = [NSMutableArray arrayWithCapacity:[paths count]];
+    for (NSString *p in paths) {
+        NSURL *u = [NSURL fileURLWithPath:p];
+        if (u)
+            [urls addObject:u];
+    }
+    return urls;
 }
 
 -(NSString *)pathForResourceFile:(NSString *)file inDirectory:(NSString *)directory {

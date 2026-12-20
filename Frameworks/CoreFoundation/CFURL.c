@@ -5006,5 +5006,42 @@ CFURLRef CFURLCreateFilePathURL(CFAllocatorRef alloc, CFURLRef url, CFErrorRef *
 #endif
 
 
-CFURLRef CFURLCreateFileReferenceURL(CFAllocatorRef alloc, CFURLRef url, CFErrorRef *error) { return NULL; }
+CFURLRef CFURLCreateFileReferenceURL(CFAllocatorRef alloc, CFURLRef url, CFErrorRef *error)
+{
+    if (error) *error = NULL;
+    if (!url) {
+        if (error) {
+            *error = CFErrorCreate(alloc ? alloc : kCFAllocatorDefault, kCFErrorDomainCocoa, kCFURLNoSuchResourceError, NULL);
+        }
+        return NULL;
+    }
+    Boolean hasScheme = false;
+    if (!_CFURLHasFileURLScheme(url, &hasScheme)) {
+        if (error) {
+            *error = CFErrorCreate(alloc ? alloc : kCFAllocatorDefault, kCFErrorDomainCocoa, kCFURLReadUnsupportedSchemeError, NULL);
+        }
+        return NULL;
+    }
+    uint8_t path[PATH_MAX];
+    struct stat sb;
+    if (!CFURLGetFileSystemRepresentation(url, true, path, sizeof(path))) {
+        if (error) {
+            *error = CFErrorCreate(alloc ? alloc : kCFAllocatorDefault, kCFErrorDomainCocoa, kCFURLNoSuchResourceError, NULL);
+        }
+        return NULL;
+    }
+    if (stat((const char *)path, &sb) != 0) {
+        if (error) {
+            *error = CFErrorCreate(alloc ? alloc : kCFAllocatorDefault, kCFErrorDomainPOSIX, errno, NULL);
+        }
+        return NULL;
+    }
+    char resolved[PATH_MAX];
+    const char *canon = realpath((const char *)path, resolved);
+    if (!canon) {
+        canon = (const char *)path;
+    }
+    Boolean isDir = S_ISDIR(sb.st_mode) ? true : false;
+    return CFURLCreateFromFileSystemRepresentation(alloc, (const UInt8 *)canon, (CFIndex)strlen(canon), isDir);
+}
 
