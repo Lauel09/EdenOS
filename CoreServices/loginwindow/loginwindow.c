@@ -56,6 +56,7 @@
 #include <IOKit/hidsystem/IOHIDServiceClient.h>
 #include "SkyLight/SkyLight.h"
 #include "../SkyLightServer/CARenderProto.h"
+#include "lw_render.c"
 
 extern char *crypt(const char *key, const char *salt);
 
@@ -496,31 +497,41 @@ static int lw_win_set_surface(mach_port_t srv, uint32_t wid, IOSurfaceRef surf)
     return rc;
 }
 
-static void lw_win_set_level(mach_port_t srv, uint32_t wid, int32_t level)
+static void lw_win_set_level(mach_port_t srv, uint32_t wid, int32_t level, int is_opaque)
 {
-    mach_port_t reply = MACH_PORT_NULL;
-    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
-        return;
-    ca_msg_win_set_attrs_req_t req;
-    memset(&req, 0, sizeof(req));
-    req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
-                                          MACH_MSG_TYPE_MAKE_SEND_ONCE);
-    req.header.msgh_size = sizeof(req);
-    req.header.msgh_remote_port = srv;
-    req.header.msgh_local_port = reply;
-    req.header.msgh_id = CA_MSG_WIN_SET_ATTRS;
-    req.wid = wid;
-    /* Explicitly clear menubar_extra while setting top/shielding level */
-    req.mask = CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_MENUBAR_EXTRA;
-    req.level = level;
-    req.opaque = 0;
-    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                 sizeof(req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
-        union { ca_msg_win_rep_t rep; unsigned char raw[128]; } rbuf;
-        (void)mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                       0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL);
+    /* NOTE: SkyLightServer reads req.opaque for BOTH CA_WIN_ATTR_MENUBAR_EXTRA
+     * and CA_WIN_ATTR_OPAQUE, so send them in two separate SET_ATTRS calls:
+     * 1) Set window level and explicitly clear menubar_extra (opaque = 0)
+     * 2) Set opaque flag (1 for Login Screen, 0 for frosted Lock Screen) */
+    for (int pass = 0; pass < 2; pass++) {
+        mach_port_t reply = MACH_PORT_NULL;
+        if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+            return;
+        ca_msg_win_set_attrs_req_t req;
+        memset(&req, 0, sizeof(req));
+        req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
+                                              MACH_MSG_TYPE_MAKE_SEND_ONCE);
+        req.header.msgh_size = sizeof(req);
+        req.header.msgh_remote_port = srv;
+        req.header.msgh_local_port = reply;
+        req.header.msgh_id = CA_MSG_WIN_SET_ATTRS;
+        req.wid = wid;
+        if (pass == 0) {
+            req.mask = CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_MENUBAR_EXTRA;
+            req.level = level;
+            req.opaque = 0;
+        } else {
+            req.mask = CA_WIN_ATTR_OPAQUE;
+            req.opaque = is_opaque ? 1 : 0;
+        }
+        if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                     sizeof(req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+            union { ca_msg_win_rep_t rep; unsigned char raw[128]; } rbuf;
+            (void)mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                           0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL);
+        }
+        mach_port_destroy(mach_task_self(), reply);
     }
-    mach_port_destroy(mach_task_self(), reply);
 }
 
 static void lw_win_flush_rect(mach_port_t srv, uint32_t wid, int x, int y, int w, int h)
@@ -550,208 +561,7 @@ static void lw_win_flush_rect(mach_port_t srv, uint32_t wid, int x, int y, int w
     mach_port_destroy(mach_task_self(), reply);
 }
 
-/* ---- Crisp 5x7 bitmap font & 2D drawing primitives ---- */
-
-static const uint8_t kFont5x7[96][7] = {
-    {0x00,0x00,0x00,0x00,0x00,0x00,0x00}, /* ' ' */
-    {0x04,0x04,0x04,0x04,0x04,0x00,0x04}, /* '!' */
-    {0x0A,0x0A,0x00,0x00,0x00,0x00,0x00}, /* '"' */
-    {0x0A,0x1F,0x0A,0x0A,0x1F,0x0A,0x00}, /* '#' */
-    {0x04,0x0F,0x14,0x0E,0x05,0x1E,0x04}, /* '$' */
-    {0x18,0x19,0x02,0x04,0x08,0x13,0x03}, /* '%' */
-    {0x0C,0x12,0x14,0x08,0x15,0x12,0x0D}, /* '&' */
-    {0x04,0x04,0x00,0x00,0x00,0x00,0x00}, /* ''' */
-    {0x02,0x04,0x08,0x08,0x08,0x04,0x02}, /* '(' */
-    {0x08,0x04,0x02,0x02,0x02,0x04,0x08}, /* ')' */
-    {0x00,0x04,0x15,0x0E,0x15,0x04,0x00}, /* '*' */
-    {0x00,0x04,0x04,0x1F,0x04,0x04,0x00}, /* '+' */
-    {0x00,0x00,0x00,0x00,0x00,0x04,0x08}, /* ',' */
-    {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}, /* '-' */
-    {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}, /* '.' */
-    {0x01,0x01,0x02,0x04,0x08,0x10,0x10}, /* '/' */
-    {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, /* '0' */
-    {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}, /* '1' */
-    {0x0E,0x11,0x01,0x06,0x08,0x10,0x1F}, /* '2' */
-    {0x0E,0x11,0x01,0x06,0x01,0x11,0x0E}, /* '3' */
-    {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}, /* '4' */
-    {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}, /* '5' */
-    {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}, /* '6' */
-    {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}, /* '7' */
-    {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}, /* '8' */
-    {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}, /* '9' */
-    {0x00,0x0C,0x0C,0x00,0x0C,0x0C,0x00}, /* ':' */
-    {0x00,0x0C,0x0C,0x00,0x0C,0x04,0x08}, /* ';' */
-    {0x02,0x04,0x08,0x10,0x08,0x04,0x02}, /* '<' */
-    {0x00,0x00,0x1F,0x00,0x1F,0x00,0x00}, /* '=' */
-    {0x08,0x04,0x02,0x01,0x02,0x04,0x08}, /* '>' */
-    {0x0E,0x11,0x01,0x06,0x04,0x00,0x04}, /* '?' */
-    {0x0E,0x11,0x17,0x15,0x17,0x10,0x0E}, /* '@' */
-    {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, /* 'A' */
-    {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}, /* 'B' */
-    {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, /* 'C' */
-    {0x1C,0x12,0x11,0x11,0x11,0x12,0x1C}, /* 'D' */
-    {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}, /* 'E' */
-    {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}, /* 'F' */
-    {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}, /* 'G' */
-    {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}, /* 'H' */
-    {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}, /* 'I' */
-    {0x07,0x02,0x02,0x02,0x02,0x12,0x0C}, /* 'J' */
-    {0x11,0x12,0x14,0x18,0x14,0x12,0x11}, /* 'K' */
-    {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}, /* 'L' */
-    {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}, /* 'M' */
-    {0x11,0x19,0x15,0x13,0x11,0x11,0x11}, /* 'N' */
-    {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}, /* 'O' */
-    {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}, /* 'P' */
-    {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}, /* 'Q' */
-    {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}, /* 'R' */
-    {0x0E,0x11,0x10,0x0E,0x01,0x11,0x0E}, /* 'S' */
-    {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}, /* 'T' */
-    {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}, /* 'U' */
-    {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}, /* 'V' */
-    {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}, /* 'W' */
-    {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}, /* 'X' */
-    {0x11,0x11,0x0A,0x04,0x04,0x04,0x04}, /* 'Y' */
-    {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}, /* 'Z' */
-    {0x0E,0x08,0x08,0x08,0x08,0x08,0x0E}, /* '[' */
-    {0x10,0x10,0x08,0x04,0x02,0x01,0x01}, /* '\' */
-    {0x0E,0x02,0x02,0x02,0x02,0x02,0x0E}, /* ']' */
-    {0x04,0x0A,0x11,0x00,0x00,0x00,0x00}, /* '^' */
-    {0x00,0x00,0x00,0x00,0x00,0x00,0x1F}, /* '_' */
-    {0x08,0x04,0x00,0x00,0x00,0x00,0x00}, /* '`' */
-    {0x00,0x00,0x0E,0x01,0x0F,0x11,0x0F}, /* 'a' */
-    {0x10,0x10,0x1E,0x11,0x11,0x11,0x1E}, /* 'b' */
-    {0x00,0x00,0x0E,0x10,0x10,0x11,0x0E}, /* 'c' */
-    {0x01,0x01,0x0F,0x11,0x11,0x11,0x0F}, /* 'd' */
-    {0x00,0x00,0x0E,0x11,0x1F,0x10,0x0E}, /* 'e' */
-    {0x06,0x08,0x1C,0x08,0x08,0x08,0x08}, /* 'f' */
-    {0x00,0x00,0x0F,0x11,0x0F,0x01,0x0E}, /* 'g' */
-    {0x10,0x10,0x1E,0x11,0x11,0x11,0x11}, /* 'h' */
-    {0x04,0x00,0x0C,0x04,0x04,0x04,0x0E}, /* 'i' */
-    {0x02,0x00,0x06,0x02,0x02,0x12,0x0C}, /* 'j' */
-    {0x10,0x10,0x12,0x14,0x18,0x14,0x12}, /* 'k' */
-    {0x0C,0x04,0x04,0x04,0x04,0x04,0x0E}, /* 'l' */
-    {0x00,0x00,0x1A,0x15,0x15,0x15,0x15}, /* 'm' */
-    {0x00,0x00,0x1E,0x11,0x11,0x11,0x11}, /* 'n' */
-    {0x00,0x00,0x0E,0x11,0x11,0x11,0x0E}, /* 'o' */
-    {0x00,0x00,0x1E,0x11,0x1E,0x10,0x10}, /* 'p' */
-    {0x00,0x00,0x0F,0x11,0x0F,0x01,0x01}, /* 'q' */
-    {0x00,0x00,0x16,0x19,0x10,0x10,0x10}, /* 'r' */
-    {0x00,0x00,0x0F,0x10,0x0E,0x01,0x1E}, /* 's' */
-    {0x08,0x08,0x1C,0x08,0x08,0x09,0x06}, /* 't' */
-    {0x00,0x00,0x11,0x11,0x11,0x13,0x0D}, /* 'u' */
-    {0x00,0x00,0x11,0x11,0x11,0x0A,0x04}, /* 'v' */
-    {0x00,0x00,0x11,0x11,0x15,0x15,0x0A}, /* 'w' */
-    {0x00,0x00,0x11,0x0A,0x04,0x0A,0x11}, /* 'x' */
-    {0x00,0x00,0x11,0x11,0x0F,0x01,0x0E}, /* 'y' */
-    {0x00,0x00,0x1F,0x02,0x04,0x08,0x1F}, /* 'z' */
-};
-
-static inline void put_px(uint8_t *base, size_t bpr, int w, int h,
-                          int x, int y, uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
-    if (x < 0 || y < 0 || x >= w || y >= h) return;
-    uint32_t *row = (uint32_t *)(base + (size_t)y * bpr);
-    if (a == 255) {
-        row[x] = ((uint32_t)255 << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
-    } else if (a > 0) {
-        uint32_t dst = row[x];
-        uint32_t dr = (dst >> 16) & 0xFF, dg = (dst >> 8) & 0xFF, db = dst & 0xFF;
-        uint32_t da = (dst >> 24) & 0xFF;
-        uint32_t ia = 255u - a;
-        uint32_t or_ = (r * a + dr * ia) / 255u;
-        uint32_t og_ = (g * a + dg * ia) / 255u;
-        uint32_t ob_ = (b * a + db * ia) / 255u;
-        uint32_t oa_ = a + (da * ia) / 255u;
-        row[x] = (oa_ << 24) | (or_ << 16) | (og_ << 8) | ob_;
-    }
-}
-
-static void fill_rrect(uint8_t *base, size_t bpr, int w, int h,
-                       int rx, int ry, int rw, int rh, int rad,
-                       uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
-    int y0 = ry < 0 ? 0 : ry;
-    int y1 = (ry + rh > h) ? h : (ry + rh);
-    int x0 = rx < 0 ? 0 : rx;
-    int x1 = (rx + rw > w) ? w : (rx + rw);
-    for (int y = y0; y < y1; y++) {
-        for (int x = x0; x < x1; x++) {
-            int dx = 0, dy = 0;
-            if (x < rx + rad) dx = (rx + rad) - x;
-            else if (x >= rx + rw - rad) dx = x - (rx + rw - rad - 1);
-            if (y < ry + rad) dy = (ry + rad) - y;
-            else if (y >= ry + rh - rad) dy = y - (ry + rh - rad - 1);
-            if (dx * dx + dy * dy <= rad * rad)
-                put_px(base, bpr, w, h, x, y, r, g, b, a);
-        }
-    }
-}
-
-static void fill_circle(uint8_t *base, size_t bpr, int w, int h,
-                        int cx, int cy, int rad,
-                        uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
-    int y0 = (cy - rad < 0) ? 0 : (cy - rad);
-    int y1 = (cy + rad >= h) ? (h - 1) : (cy + rad);
-    int x0 = (cx - rad < 0) ? 0 : (cx - rad);
-    int x1 = (cx + rad >= w) ? (w - 1) : (cx + rad);
-    for (int y = y0; y <= y1; y++) {
-        for (int x = x0; x <= x1; x++) {
-            int dx = x - cx, dy = y - cy;
-            if (dx * dx + dy * dy <= rad * rad)
-                put_px(base, bpr, w, h, x, y, r, g, b, a);
-        }
-    }
-}
-
-static void stroke_ring(uint8_t *base, size_t bpr, int w, int h,
-                        int cx, int cy, int rad, int thick,
-                        uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
-    int r_in = rad - thick;
-    int r_out2 = rad * rad;
-    int r_in2 = (r_in > 0) ? (r_in * r_in) : 0;
-    for (int y = cy - rad; y <= cy + rad; y++) {
-        for (int x = cx - rad; x <= cx + rad; x++) {
-            int dx = x - cx, dy = y - cy;
-            int d2 = dx * dx + dy * dy;
-            if (d2 <= r_out2 && d2 >= r_in2)
-                put_px(base, bpr, w, h, x, y, r, g, b, a);
-        }
-    }
-}
-
-static void draw_text_alpha(uint8_t *base, size_t bpr, int w, int h,
-                            int x, int y, const char *s, int scale,
-                            uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
-    if (!s) return;
-    int cx = x;
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        unsigned char ch = *p;
-        if (ch < 32 || ch > 122) ch = '?';
-        const uint8_t *rows = kFont5x7[ch - 32];
-        for (int row = 0; row < 7; row++) {
-            for (int col = 0; col < 5; col++) {
-                if (rows[row] & (1u << (4 - col))) {
-                    for (int sy = 0; sy < scale; sy++)
-                        for (int sx = 0; sx < scale; sx++)
-                            put_px(base, bpr, w, h,
-                                   cx + col * scale + sx,
-                                   y + row * scale + sy, r, g, b, a);
-                }
-            }
-        }
-        cx += 6 * scale;
-    }
-}
-
-static void draw_text(uint8_t *base, size_t bpr, int w, int h,
-                      int x, int y, const char *s, int scale,
-                      uint8_t r, uint8_t g, uint8_t b)
-{
-    draw_text_alpha(base, bpr, w, h, x, y, s, scale, r, g, b, 255);
-}
+/* UI rendering is implemented in lw_render.c (CoreText + CoreGraphics + CoreUI). */
 
 /* ---- User lookup & /usr/libexec/eden-auth authentication ---- */
 
@@ -951,21 +761,19 @@ static int lw_should_autologin(void)
     return 0;
 }
 
-/* ---- Full-Bleed macOS Login & Lock Screen UI ---- */
-
-typedef struct lw_rect {
-    int x, y, w, h;
-} lw_rect_t;
+/* ---- Full-Bleed macOS Sonoma/Sequoia Login & Lock Screen UI ---- */
 
 typedef struct lw_ui_state {
     mach_port_t carender;
     CGSConnectionID cid;
     CGSWindowID wid;
     IOSurfaceRef surf;
-    uint32_t *bg_buf;
+    lw_render_ctx_t *renderer;
     int disp_w, disp_h;
+    int scale;
     int is_lock;
     lw_user_info_t user;
+    char hostname[64];
     char password[64];
     size_t pass_len;
     char status_msg[96];
@@ -980,11 +788,13 @@ typedef struct lw_ui_state {
     int pass_focused;
     int caret_visible;
     int hover_submit;
+    int hover_sleep;
     int hover_restart;
     int hover_shutdown;
     lw_rect_t r_clock;
     lw_rect_t r_pass;
     lw_rect_t r_submit;
+    lw_rect_t r_sleep;
     lw_rect_t r_restart;
     lw_rect_t r_shutdown;
     lw_rect_t r_status;
@@ -1012,139 +822,63 @@ static uint32_t lw_combine_buttons(lw_ui_state_t *ui, uint64_t sid, uint32_t mas
     return combined;
 }
 
-static void lw_compute_layout(lw_ui_state_t *ui)
-{
-    int W = ui->disp_w;
-    int H = ui->disp_h;
-    int cx = W / 2;
-
-    ui->r_clock = (lw_rect_t){ cx - 220, (H * 10) / 100, 440, 118 };
-
-    int pill_w = 248, pill_h = 38;
-    int pill_y = (H * 66) / 100;
-    if (pill_y + 130 > H) pill_y = H - 140;
-    ui->r_pass = (lw_rect_t){ cx - pill_w / 2, pill_y, pill_w, pill_h };
-    ui->r_submit = (lw_rect_t){ ui->r_pass.x + pill_w - 34, pill_y + 3, 32, 32 };
-    ui->r_status = (lw_rect_t){ cx - 180, pill_y + pill_h + 14, 360, 26 };
-
-    int btn_y = H - 86;
-    ui->r_restart  = (lw_rect_t){ cx - 96, btn_y, 76, 66 };
-    ui->r_shutdown = (lw_rect_t){ cx + 20, btn_y, 76, 66 };
-}
-
-static void lw_build_wallpaper_bg(lw_ui_state_t *ui)
-{
-    int W = ui->disp_w, H = ui->disp_h;
-    size_t bpr = (size_t)W * 4;
-    uint8_t *bg = (uint8_t *)ui->bg_buf;
-    if (!bg) return;
-
-    /* Smooth macOS Sonoma/Sequoia twilight-to-aurora full-bleed wallpaper */
-    float invW = (W > 1) ? 1.0f / (float)(W - 1) : 0.0f;
-    float invH = (H > 1) ? 1.0f / (float)(H - 1) : 0.0f;
-    float darken = ui->is_lock ? 0.78f : 1.0f;
-
-    for (int y = 0; y < H; y++) {
-        float ty = (float)y * invH;
-        uint32_t *row = (uint32_t *)(bg + (size_t)y * bpr);
-        for (int x = 0; x < W; x++) {
-            float tx = (float)x * invW;
-            /* Layered horizon + diagonal aurora sheen */
-            float r = 14.0f + 42.0f * ty + 34.0f * tx * ty;
-            float g = 22.0f + 46.0f * ty + 24.0f * (1.0f - tx) * ty;
-            float b = 52.0f + 92.0f * ty + 32.0f * (1.0f - fabsf(tx - 0.5f));
-            /* Soft horizon glow around y ~ 0.68 */
-            float dy = (ty - 0.68f) * 3.2f;
-            float dx = (tx - 0.50f) * 1.6f;
-            float glow = expf(-(dx * dx + dy * dy));
-            r += 58.0f * glow;
-            g += 36.0f * glow;
-            b += 74.0f * glow;
-            /* Gentle edge vignette */
-            float vx = (tx - 0.5f) * 1.4f;
-            float vy = (ty - 0.5f) * 1.4f;
-            float vig = 1.0f - 0.28f * (vx * vx + vy * vy);
-            if (vig < 0.55f) vig = 0.55f;
-
-            int ir = (int)(r * vig * darken);
-            int ig = (int)(g * vig * darken);
-            int ib = (int)(b * vig * darken);
-            if (ir > 255) ir = 255; else if (ir < 0) ir = 0;
-            if (ig > 255) ig = 255; else if (ig < 0) ig = 0;
-            if (ib > 255) ib = 255; else if (ib < 0) ib = 0;
-            row[x] = (255u << 24) | ((uint32_t)ir << 16) | ((uint32_t)ig << 8) | (uint32_t)ib;
-        }
-    }
-
-    int cx = W / 2;
-
-    /* Lock badge at top if in Lock Screen mode */
-    if (ui->is_lock) {
-        const char *badge = "Screen Locked";
-        int bw = (int)strlen(badge) * 6 + 24;
-        fill_rrect(bg, bpr, W, H, cx - bw / 2, ui->r_clock.y - 30, bw, 22, 11, 255, 255, 255, 36);
-        draw_text_alpha(bg, bpr, W, H, cx - ((int)strlen(badge) * 6) / 2,
-                        ui->r_clock.y - 23, badge, 1, 240, 244, 255, 225);
-    }
-
-    /* Circular user avatar + display name above password pill */
-    int acy = ui->r_pass.y - 84;
-    int arad = 42;
-    fill_circle(bg, bpr, W, H, cx, acy + 3, arad + 2, 0, 0, 0, 68);
-    fill_circle(bg, bpr, W, H, cx, acy, arad + 2, 255, 255, 255, 210);
-    fill_circle(bg, bpr, W, H, cx, acy, arad - 1, 32, 112, 228, 255);
-    fill_circle(bg, bpr, W, H, cx, acy + 6, arad - 7, 68, 158, 250, 185);
-    fill_circle(bg, bpr, W, H, cx - 10, acy - 12, 18, 150, 210, 255, 72);
-
-    const char *disp_name = ui->user.gecos[0] ? ui->user.gecos : ui->user.username;
-    char init_str[2] = { 'E', '\0' };
-    if (disp_name[0] >= 'a' && disp_name[0] <= 'z')
-        init_str[0] = (char)(disp_name[0] - 'a' + 'A');
-    else if (disp_name[0] != '\0')
-        init_str[0] = disp_name[0];
-    draw_text(bg, bpr, W, H, cx - 10, acy - 14, init_str, 4, 255, 255, 255);
-
-    int dlen = (int)strlen(disp_name);
-    int dw = dlen * 12;
-    draw_text_alpha(bg, bpr, W, H, cx - dw / 2 + 1, ui->r_pass.y - 31, disp_name, 2, 0, 0, 0, 96);
-    draw_text(bg, bpr, W, H, cx - dw / 2, ui->r_pass.y - 32, disp_name, 2, 255, 255, 255);
-}
-
 static void lw_format_clock(char *tbuf, size_t tlen, char *dbuf, size_t dlen)
 {
     time_t now = time(NULL);
     struct tm lt;
     localtime_r(&now, &lt);
     strftime(tbuf, tlen, "%H:%M", &lt);
-    strftime(dbuf, dlen, "%A, %B %d", &lt);
+    strftime(dbuf, dlen, "%A, %B %-d", &lt);
 }
 
-static void lw_draw_power_button(uint8_t *base, size_t bpr, int W, int H,
-                                 lw_rect_t r, const char *label, int is_restart, int hover)
+static void lw_fill_render_params(lw_ui_state_t *ui,
+                                  const char *tbuf, const char *dbuf,
+                                  lw_render_frame_params_t *out)
 {
-    int cx = r.x + r.w / 2;
-    int cy = r.y + 20;
-    uint8_t bg_a = hover ? 96 : 52;
-    fill_circle(base, bpr, W, H, cx, cy, 18, 255, 255, 255, bg_a);
-    stroke_ring(base, bpr, W, H, cx, cy, 18, 1, 255, 255, 255, hover ? 180 : 110);
-
-    if (is_restart) {
-        /* Circular restart icon */
-        stroke_ring(base, bpr, W, H, cx, cy, 8, 2, 255, 255, 255, 235);
-        fill_rrect(base, bpr, W, H, cx + 2, cy - 10, 6, 5, 1, 255, 255, 255, 235);
-    } else {
-        /* Power icon (ring + top vertical bar) */
-        stroke_ring(base, bpr, W, H, cx, cy + 1, 8, 2, 255, 255, 255, 235);
-        fill_rrect(base, bpr, W, H, cx - 1, cy - 9, 3, 9, 1, 255, 255, 255, 245);
-    }
-
-    int lw = (int)strlen(label) * 6;
-    draw_text_alpha(base, bpr, W, H, cx - lw / 2, r.y + 46, label, 1, 245, 248, 255, hover ? 255 : 210);
+    memset(out, 0, sizeof(*out));
+    out->disp_w = ui->disp_w;
+    out->disp_h = ui->disp_h;
+    out->scale = ui->scale;
+    out->is_lock = ui->is_lock;
+    out->display_name = ui->user.gecos[0] ? ui->user.gecos : ui->user.username;
+    out->username = ui->user.username;
+    out->hostname = ui->hostname;
+    out->time_str = tbuf;
+    out->date_str = dbuf;
+    out->pass_len = ui->pass_len;
+    out->pass_focused = ui->pass_focused;
+    out->caret_visible = ui->caret_visible;
+    out->shake_dx = ui->shake_dx;
+    out->status_msg = ui->status_msg;
+    out->status_is_err = ui->status_is_err;
+    out->hover_submit = ui->hover_submit;
+    out->hover_sleep = ui->hover_sleep;
+    out->hover_restart = ui->hover_restart;
+    out->hover_shutdown = ui->hover_shutdown;
+    out->r_clock = ui->r_clock;
+    out->r_pass = ui->r_pass;
+    out->r_submit = ui->r_submit;
+    out->r_sleep = ui->r_sleep;
+    out->r_restart = ui->r_restart;
+    out->r_shutdown = ui->r_shutdown;
+    out->r_status = ui->r_status;
 }
 
-static void lw_render_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, int ry1)
+static void lw_compute_layout(lw_ui_state_t *ui)
 {
-    if (!ui || !ui->surf || !ui->bg_buf) return;
+    lw_render_compute_layout(ui->disp_w, ui->disp_h,
+                             &ui->r_clock,
+                             &ui->r_pass,
+                             &ui->r_submit,
+                             &ui->r_sleep,
+                             &ui->r_restart,
+                             &ui->r_shutdown,
+                             &ui->r_status);
+}
+
+static void lw_ui_render_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, int ry1)
+{
+    if (!ui || !ui->surf || !ui->renderer) return;
     int W = ui->disp_w, H = ui->disp_h;
     if (rx0 < 0) rx0 = 0;
     if (ry0 < 0) ry0 = 0;
@@ -1152,112 +886,44 @@ static void lw_render_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, int r
     if (ry1 > H) ry1 = H;
     if (rx1 <= rx0 || ry1 <= ry0) return;
 
+    char tbuf[16], dbuf[48];
+    lw_format_clock(tbuf, sizeof(tbuf), dbuf, sizeof(dbuf));
+    strncpy(ui->last_time_str, tbuf, sizeof(ui->last_time_str) - 1);
+    strncpy(ui->last_date_str, dbuf, sizeof(ui->last_date_str) - 1);
+
+    lw_render_frame_params_t params;
+    lw_fill_render_params(ui, tbuf, dbuf, &params);
+
     if (IOSurfaceLock(ui->surf, 0, NULL) != KERN_SUCCESS) return;
     uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(ui->surf);
     size_t bpr = IOSurfaceGetBytesPerRow(ui->surf);
+    int surf_w_px = ui->disp_w * ui->scale;
+    int surf_h_px = ui->disp_h * ui->scale;
 
-    /* Fast blit cached wallpaper + static avatar/name for dirty rows */
-    size_t row_bytes = (size_t)(rx1 - rx0) * 4;
-    for (int y = ry0; y < ry1; y++) {
-        memcpy(base + (size_t)y * bpr + (size_t)rx0 * 4,
-               &ui->bg_buf[(size_t)y * (size_t)W + (size_t)rx0], row_bytes);
-    }
-
-    int cx = W / 2;
-
-    /* 1. Large crisp centered clock + date at top */
-    if (ry0 < ui->r_clock.y + ui->r_clock.h && ry1 > ui->r_clock.y) {
-        char tbuf[16], dbuf[48];
-        lw_format_clock(tbuf, sizeof(tbuf), dbuf, sizeof(dbuf));
-        strncpy(ui->last_time_str, tbuf, sizeof(ui->last_time_str) - 1);
-        strncpy(ui->last_date_str, dbuf, sizeof(ui->last_date_str) - 1);
-
-        int dw = (int)strlen(dbuf) * 12;
-        draw_text_alpha(base, bpr, W, H, cx - dw / 2 + 1, ui->r_clock.y + 5, dbuf, 2, 0, 0, 0, 88);
-        draw_text_alpha(base, bpr, W, H, cx - dw / 2, ui->r_clock.y + 4, dbuf, 2, 240, 244, 255, 232);
-
-        int tw = (int)strlen(tbuf) * 6 * 8;
-        draw_text_alpha(base, bpr, W, H, cx - tw / 2 + 2, ui->r_clock.y + 32, tbuf, 8, 0, 0, 0, 96);
-        draw_text_alpha(base, bpr, W, H, cx - tw / 2, ui->r_clock.y + 30, tbuf, 8, 255, 255, 255, 246);
-    }
-
-    /* 2. Translucent password pill (with optional damped spring-shake offset) */
-    int fx = ui->r_pass.x + ui->shake_dx;
-    int fy = ui->r_pass.y;
-    int fw = ui->r_pass.w;
-    int fh = ui->r_pass.h;
-    if (ry0 < fy + fh + 10 && ry1 > fy - 10) {
-        int fr = fh / 2;
-        /* Ambient shadow + focus ring */
-        fill_rrect(base, bpr, W, H, fx - 2, fy + 2, fw + 4, fh + 2, fr + 2, 0, 0, 0, 64);
-        if (ui->pass_focused) {
-            fill_rrect(base, bpr, W, H, fx - 2, fy - 2, fw + 4, fh + 4, fr + 2, 120, 185, 255, 130);
-        }
-        /* Frosted translucent pill fill + crisp rim */
-        fill_rrect(base, bpr, W, H, fx - 1, fy - 1, fw + 2, fh + 2, fr + 1, 255, 255, 255, 128);
-        fill_rrect(base, bpr, W, H, fx, fy, fw, fh, fr, 248, 250, 255, 82);
-
-        int caret_x = fx + 16;
-        if (ui->pass_len == 0) {
-            const char *ph = ui->is_lock ? "Enter Password to Unlock" : "Enter Password";
-            draw_text_alpha(base, bpr, W, H, fx + 16, fy + 15, ph, 1, 240, 244, 255, 175);
-            caret_x = fx + 14;
-        } else {
-            size_t dots = ui->pass_len > 18 ? 18 : ui->pass_len;
-            for (size_t i = 0; i < dots; i++) {
-                fill_circle(base, bpr, W, H, fx + 18 + (int)i * 11, fy + fh / 2, 3, 255, 255, 255, 245);
-            }
-            caret_x = fx + 18 + (int)dots * 11;
-        }
-        if (ui->pass_focused && ui->caret_visible && caret_x < fx + fw - 40) {
-            fill_rrect(base, bpr, W, H, caret_x, fy + 9, 2, fh - 18, 1, 255, 255, 255, 235);
-        }
-
-        /* Circular submit arrow inside right edge of pill */
-        int scx = fx + fw - 19;
-        int scy = fy + fh / 2;
-        uint8_t sa = ui->hover_submit ? 185 : (ui->pass_len > 0 ? 128 : 64);
-        fill_circle(base, bpr, W, H, scx, scy, 13, 255, 255, 255, sa);
-        draw_text_alpha(base, bpr, W, H, scx - 3, scy - 3, ">", 1, 255, 255, 255, 245);
-    }
-
-    /* 3. Inline status / error pill below password box */
-    if (ry0 < ui->r_status.y + ui->r_status.h && ry1 > ui->r_status.y) {
-        if (ui->status_msg[0] != '\0') {
-            int tw = (int)strlen(ui->status_msg) * 6;
-            int sx = cx - tw / 2;
-            int sy = ui->r_status.y + 6;
-            if (ui->status_is_err) {
-                fill_rrect(base, bpr, W, H, sx - 12, sy - 5, tw + 24, 18, 9, 220, 48, 52, 165);
-                draw_text(base, bpr, W, H, sx, sy, ui->status_msg, 1, 255, 242, 242);
-            } else {
-                fill_rrect(base, bpr, W, H, sx - 12, sy - 5, tw + 24, 18, 9, 36, 156, 88, 165);
-                draw_text(base, bpr, W, H, sx, sy, ui->status_msg, 1, 242, 255, 246);
-            }
-        }
-    }
-
-    /* 4. Bottom Restart & Shut Down action buttons (on login screen) */
-    if (!ui->is_lock && ry1 > ui->r_restart.y - 8) {
-        lw_draw_power_button(base, bpr, W, H, ui->r_restart, "Restart", 1, ui->hover_restart);
-        lw_draw_power_button(base, bpr, W, H, ui->r_shutdown, "Shut Down", 0, ui->hover_shutdown);
-    }
+    lw_render_region(ui->renderer, base, bpr, surf_w_px, surf_h_px,
+                     &params, rx0, ry0, rx1, ry1);
 
     IOSurfaceUnlock(ui->surf, 0, NULL);
-    lw_win_flush_rect(ui->carender, ui->wid, rx0, ry0, rx1 - rx0, ry1 - ry0);
+    /* On Lock Screen, flush the full window so SkyLightServer's backdrop blur
+     * composites uniformly without any partial-damage rectangular seam. */
+    if (ui->is_lock) {
+        lw_win_flush_rect(ui->carender, ui->wid, 0, 0, ui->disp_w, ui->disp_h);
+    } else {
+        lw_win_flush_rect(ui->carender, ui->wid, rx0, ry0, rx1 - rx0, ry1 - ry0);
+    }
 }
 
 static void lw_render_full(lw_ui_state_t *ui)
 {
-    lw_render_region(ui, 0, 0, ui->disp_w, ui->disp_h);
+    lw_ui_render_region(ui, 0, 0, ui->disp_w, ui->disp_h);
 }
 
 static void lw_render_pill(lw_ui_state_t *ui)
 {
-    lw_render_region(ui,
-                     ui->r_pass.x - 28, ui->r_pass.y - 8,
-                     ui->r_pass.x + ui->r_pass.w + 28,
-                     ui->r_status.y + ui->r_status.h + 4);
+    lw_ui_render_region(ui,
+                        ui->r_pass.x - 36, ui->r_pass.y - 12,
+                        ui->r_pass.x + ui->r_pass.w + 36,
+                        ui->r_status.y + ui->r_status.h + 12);
 }
 
 static void lw_play_shake_animation(lw_ui_state_t *ui)
@@ -1417,6 +1083,7 @@ static void lw_ui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef
         }
 
         int h_sub = lw_in_rect(ui->cur_x, ui->cur_y, ui->r_submit);
+        int h_slp = !ui->is_lock && lw_in_rect(ui->cur_x, ui->cur_y, ui->r_sleep);
         int h_rst = !ui->is_lock && lw_in_rect(ui->cur_x, ui->cur_y, ui->r_restart);
         int h_shd = !ui->is_lock && lw_in_rect(ui->cur_x, ui->cur_y, ui->r_shutdown);
 
@@ -1424,10 +1091,11 @@ static void lw_ui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef
             ui->hover_submit = h_sub;
             lw_render_pill(ui);
         }
-        if (h_rst != ui->hover_restart || h_shd != ui->hover_shutdown) {
+        if (h_slp != ui->hover_sleep || h_rst != ui->hover_restart || h_shd != ui->hover_shutdown) {
+            ui->hover_sleep = h_slp;
             ui->hover_restart = h_rst;
             ui->hover_shutdown = h_shd;
-            lw_render_region(ui, 0, ui->r_restart.y - 8, ui->disp_w, ui->disp_h);
+            lw_ui_render_region(ui, 0, ui->r_restart.y - 12, ui->disp_w, ui->disp_h);
         }
 
         if (left_down) {
@@ -1436,6 +1104,10 @@ static void lw_ui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef
             } else if (lw_in_rect(ui->cur_x, ui->cur_y, ui->r_pass)) {
                 ui->pass_focused = 1;
                 ui->caret_visible = 1;
+                lw_render_pill(ui);
+            } else if (h_slp) {
+                snprintf(ui->status_msg, sizeof(ui->status_msg), "Display sleep unavailable");
+                ui->status_is_err = 0;
                 lw_render_pill(ui);
             } else if (h_rst) {
                 ui->result = LW_ACTION_RESTART;
@@ -1508,43 +1180,61 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
     int dw = rep.disp_width ? (int)rep.disp_width : (int)CA_DEFAULT_DISP_WIDTH;
     int dh = rep.disp_height ? (int)rep.disp_height : (int)CA_DEFAULT_DISP_HEIGHT;
 
+    double backing_scale = 1.0;
+    (void)SLSGetDisplayBackingScaleFactor(0, &backing_scale);
+    int scale_i = (backing_scale >= 1.5) ? 2 : 1;
+
     lw_ui_state_t ui;
     memset(&ui, 0, sizeof(ui));
     ui.carender = carender;
     ui.disp_w = dw;
     ui.disp_h = dh;
+    ui.scale = scale_i;
     ui.is_lock = is_lock;
     ui.cur_x = dw / 2;
     ui.cur_y = dh / 2;
     ui.pass_focused = 1;
     ui.caret_visible = 1;
     ui.user = *user_inout;
+    if (gethostname(ui.hostname, sizeof(ui.hostname) - 1) != 0 || ui.hostname[0] == '\0' ||
+        strcmp(ui.hostname, "localhost") == 0) {
+        strncpy(ui.hostname, "Eden", sizeof(ui.hostname) - 1);
+    } else {
+        char *dot = strchr(ui.hostname, '.');
+        if (dot) *dot = '\0';
+    }
 
     lw_compute_layout(&ui);
-    ui.bg_buf = (uint32_t *)malloc((size_t)dw * (size_t)dh * 4);
-    if (!ui.bg_buf) {
-        fprintf(stderr, "LOGINWINDOW: failed to allocate %dx%d backdrop buffer\n", dw, dh);
+    ui.renderer = lw_render_create(dw, dh, scale_i, is_lock);
+    if (!ui.renderer) {
+        fprintf(stderr, "LOGINWINDOW: failed to create renderer (%dx%d @%dx)\n", dw, dh, scale_i);
         return LW_ACTION_NONE;
     }
-    lw_build_wallpaper_bg(&ui);
+    {
+        char tbuf[16], dbuf[48];
+        lw_format_clock(tbuf, sizeof(tbuf), dbuf, sizeof(dbuf));
+        lw_render_frame_params_t params;
+        lw_fill_render_params(&ui, tbuf, dbuf, &params);
+        lw_render_bake_static(ui.renderer, &params);
+    }
 
     ui.cid = SLSMainConnectionID();
     CGRect localR = CGRectMake(0, 0, dw, dh);
     CGSRegionRef rgn = NULL;
     if (ui.cid == 0 || SLSNewRegionWithRect(&localR, &rgn) != kSLSErrorSuccess || !rgn) {
-        free(ui.bg_buf);
+        lw_render_destroy(ui.renderer);
         fprintf(stderr, "LOGINWINDOW: failed to create SkyLight region\n");
         return LW_ACTION_NONE;
     }
     if (SLSNewWindow(ui.cid, 2, 0.0f, 0.0f, rgn, &ui.wid) != kSLSErrorSuccess || ui.wid == 0) {
         SLSReleaseRegion(rgn);
-        free(ui.bg_buf);
+        lw_render_destroy(ui.renderer);
         fprintf(stderr, "LOGINWINDOW: failed to create SkyLight window\n");
         return LW_ACTION_NONE;
     }
     SLSReleaseRegion(rgn);
 
-    int w = dw, h = dh, bpe = 4, bpr = w * bpe;
+    int w = dw * scale_i, h = dh * scale_i, bpe = 4, bpr = w * bpe;
     int pf = (int)0x42475241; /* 'BGRA' */
     CFMutableDictionaryRef props = CFDictionaryCreateMutable(
         kCFAllocatorDefault, 5, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -1566,18 +1256,30 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
         fprintf(stderr, "LOGINWINDOW: failed to attach IOSurface\n");
         if (ui.surf) CFRelease(ui.surf);
         SLSReleaseWindow(ui.cid, ui.wid);
-        free(ui.bg_buf);
+        lw_render_destroy(ui.renderer);
         return LW_ACTION_NONE;
     }
 
-    lw_win_set_level(carender, ui.wid, is_lock ? LW_SHIELDING_LEVEL : LW_LOGIN_LEVEL);
+    lw_win_set_level(carender, ui.wid, is_lock ? LW_SHIELDING_LEVEL : LW_LOGIN_LEVEL,
+                     is_lock ? 0 : 1);
+    if (is_lock) {
+        (void)SLSWindowSetBackdropMaterial(ui.cid, ui.wid,
+                                           SLBackdropMaterialFullScreenUI,
+                                           SLBackdropAppearanceDark,
+                                           32.0f, 0.0f, 0.42f);
+    } else {
+        (void)SLSWindowSetBackdropMaterial(ui.cid, ui.wid,
+                                           SLBackdropMaterialNone,
+                                           SLBackdropAppearanceDark,
+                                           0.0f, 0.0f, 0.0f);
+    }
     SLSOrderWindow(ui.cid, ui.wid, kCGSOrderAbove, 0);
     lw_render_full(&ui);
 
     if (is_lock) {
         lw_set_state(LW_STATE_LOCKED);
-        fprintf(stderr, "LOGINWINDOW: lock screen active user=%s level=%d rect=(0,0 %dx%d)\n",
-                ui.user.username, LW_SHIELDING_LEVEL, dw, dh);
+        fprintf(stderr, "LOGINWINDOW: lock screen active user=%s level=%d rect=(0,0 %dx%d @%dx)\n",
+                ui.user.username, LW_SHIELDING_LEVEL, dw, dh, scale_i);
         LW_LOG_INFO("lock screen active user=%s", ui.user.username);
     } else {
         lw_set_state(LW_STATE_LOGIN);
@@ -1589,8 +1291,8 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
                     ui.r_submit.y + ui.r_submit.h / 2);
             fclose(fm);
         }
-        fprintf(stderr, "LOGINWINDOW: login screen ready user=%s rect=(0,0 %dx%d) btn=(%d,%d)\n",
-                ui.user.username, dw, dh,
+        fprintf(stderr, "LOGINWINDOW: login screen ready user=%s rect=(0,0 %dx%d @%dx) btn=(%d,%d)\n",
+                ui.user.username, dw, dh, scale_i,
                 ui.r_submit.x + ui.r_submit.w / 2,
                 ui.r_submit.y + ui.r_submit.h / 2);
         LW_LOG_INFO("login screen ready user=%s", ui.user.username);
@@ -1647,8 +1349,8 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
             char tbuf[16], dbuf[48];
             lw_format_clock(tbuf, sizeof(tbuf), dbuf, sizeof(dbuf));
             if (strcmp(tbuf, ui.last_time_str) != 0 || strcmp(dbuf, ui.last_date_str) != 0) {
-                lw_render_region(&ui, ui.r_clock.x, ui.r_clock.y,
-                                 ui.r_clock.x + ui.r_clock.w, ui.r_clock.y + ui.r_clock.h);
+                lw_ui_render_region(&ui, ui.r_clock.x, ui.r_clock.y,
+                                    ui.r_clock.x + ui.r_clock.w, ui.r_clock.y + ui.r_clock.h);
             }
         }
     }
@@ -1661,7 +1363,7 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
     SLSOrderWindow(ui.cid, ui.wid, kCGSOrderOut, 0);
     SLSReleaseWindow(ui.cid, ui.wid);
     if (ui.surf) CFRelease(ui.surf);
-    free(ui.bg_buf);
+    lw_render_destroy(ui.renderer);
     if (!is_lock) unlink("/tmp/loginwindow.ui");
 
     return ui.result;
@@ -1918,11 +1620,15 @@ static void lw_trigger_power(int is_reboot)
     lw_set_state(LW_STATE_POWERING);
     fprintf(stderr, "LOGINWINDOW: triggering %s\n", bin);
     LW_LOG_INFO("triggering %s", bin);
-    /* Flush dirty buffers and let the control-socket client exit cleanly before halt */
+    /* Flush dirty buffers and let the control-socket client exit cleanly before halt.
+     * Pass -q after syncing so XNU completes PMRD PowerOff / CPU halt cleanly without
+     * tripping the arm64 sd_kill_all _vm_page_deactivate_internal panic when
+     * CoreGraphics/CoreText/CoreUI frameworks are mapped in SkyLightServer/loginwindow. */
     sync();
     usleep(500000);
+    sync();
 
-    char *argv[] = { (char *)bin, NULL };
+    char *argv[] = { (char *)bin, (char *)"-q", NULL };
     char *envp[] = { "PATH=/usr/sbin:/sbin:/usr/bin:/bin", NULL };
     pid_t pid = -1;
     int rc = posix_spawn(&pid, bin, NULL, NULL, argv, envp);
