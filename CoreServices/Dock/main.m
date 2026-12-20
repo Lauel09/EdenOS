@@ -1,29 +1,22 @@
 /* SPDX-License-Identifier: MPL-2.0
  * CoreServices/Dock/main.m -- macOS-Grade EdenOS /System/Library/CoreServices/Dock.app
  *
- * Built directly on Foundation + CoreFoundation + CoreGraphics + SkyLight +
- * IOSurface + LaunchServices (LSCopyIconForBundleURLWithInfo) + IOKit HID.
+ * Built directly on Foundation + CoreFoundation + CoreGraphics + CoreText +
+ * CoreUI + SkyLight (P7-VF1 backdrop materials & specular rims) + IOSurface +
+ * LaunchServices (LSCopyIconForBundleURLWithInfo) + IOKit HID.
  *
- * Features (P7-T8):
- *  - High-resolution app icons via LaunchServices 4-tier icon cache
- *    (Assets.car -> CFBundleIconFile .icns -> fallback .icns -> generic),
- *    rendered with bilinear scaling and soft drop shadows.
- *  - Appearance-aware frosted Light/Dark glass shelf with specular top rim,
- *    synced live with AppleInterfaceStyle + AppleInterfaceThemeChangedNotification.
- *  - Vertical separators between pinned apps, transient running apps, and
- *    minimized windows / Applications stack.
- *  - Smooth parabolic hover magnification around cursor + centered floating
- *    app-name pill tooltip above hovered tile.
- *  - Live running-app indicator dots & automatic transient tiles for unpinned
- *    running apps (with immediate cleanup on quit / SIGKILL).
- *  - Animated vertical launch bounce on app launch (stops when window appears
- *    or after bounded timeout).
- *  - Interactive Right-Click / Ctrl-Click context menu (Open/Show, Options ->
- *    Keep in Dock / Remove from Dock persisted to ~/Library/Preferences/com.apple.dock.plist,
- *    and Quit via SIGTERM).
- *  - Interactive /Applications stack tile on the right side of the Dock that
- *    opens a grid popup enumerating /Applications .app bundles with high-res
- *    icons, click-to-launch, and outside-click / Esc dismissal.
+ * Features (P7-T8, P7-T19, P7-VF6b):
+ *  - Real SkyLight frosted glass backdrop materials (SLBackdropMaterialDock,
+ *    SLBackdropMaterialMenu, SLBackdropMaterialPopover) with AA SDF rounded
+ *    corners, 1px specular rims, and two-layer compositor shadows, synced live
+ *    with AppleInterfaceStyle + AppleInterfaceThemeChangedNotification.
+ *  - High-resolution bundle icons (Assets.car / .icns) + macOS rounded-squircle
+ *    icons with vertical lighting gradients, inner top specular highlight,
+ *    soft drop shadows, and CoreUI vector system symbols (P7-VF3).
+ *  - Crisp Retina CoreText typography (Inter) with ellipsis truncation in
+ *    floating frosted tooltips, right-click context menus, and stack popovers.
+ *  - Smooth parabolic hover magnification, translucent 1px vertical separators,
+ *    4px glowing running-app indicator dots, launch bounce, and pin persistence.
  *  - Preserves /Applications/Alacritty.app first-tile pin, /tmp/dock.ready
  *    telemetry contract, and com.apple.dock.server Mach IPC (DockIPC.h).
  */
@@ -61,7 +54,8 @@
 #define DOCK_MAX_PINNED     16
 #define DOCK_MAX_STACK_APPS 16
 #define DOCK_ICON_CACHE_SZ  32
-#define DOCK_ICON_TEX_DIM   64
+#define DOCK_ICON_TEX_DIM   128
+#define DOCK_SYM_CACHE_SZ   32
 
 #define DOCK_TILE_BASE      44
 #define DOCK_TILE_GAP       10
@@ -72,17 +66,21 @@
 #define DOCK_MAG_RADIUS     112.0f
 #define DOCK_MAG_BOOST      0.46f
 
-#define CTX_MENU_W          216
+#define TIP_MAX_W           280
+#define TIP_MAX_H           32
+
+#define CTX_MENU_W          224
 #define CTX_ROW_H           26
-#define CTX_PAD_Y           8
+#define CTX_PAD_Y           6
 #define CTX_MAX_ITEMS       6
+#define CTX_MAX_H           180
 
 #define STACK_COLS          4
-#define STACK_CELL_W        84
-#define STACK_CELL_H        76
-#define STACK_HEADER_H      30
+#define STACK_CELL_W        88
+#define STACK_CELL_H        84
+#define STACK_HEADER_H      34
 #define STACK_PAD_X         14
-#define STACK_PAD_Y         12
+#define STACK_PAD_Y         10
 #define STACK_MAX_W         (STACK_PAD_X * 2 + STACK_COLS * STACK_CELL_W)
 #define STACK_MAX_H         (STACK_HEADER_H + STACK_PAD_Y * 2 + 3 * STACK_CELL_H)
 
@@ -123,6 +121,13 @@ typedef struct dock_icon_entry {
     uint32_t pixels[DOCK_ICON_TEX_DIM * DOCK_ICON_TEX_DIM]; /* premul BGRA */
 } dock_icon_entry_t;
 
+typedef struct dock_sym_entry {
+    int used;
+    char key[96];
+    int dim;
+    uint32_t *pixels; /* dim * dim premul BGRA */
+} dock_sym_entry_t;
+
 typedef struct dock_ctx_item {
     int  action;
     int  enabled;
@@ -146,6 +151,103 @@ typedef struct dock_stack_app {
     uint8_t cr, cg, cb;
 } dock_stack_app_t;
 
+/* ---- Dynamic CoreUI & CoreText Bindings (works with both Makefile & direct clang gates) ---- */
+
+typedef const void *dock_CTFontRef;
+typedef const void *dock_CTLineRef;
+typedef uint32_t dock_CTLineTruncationType;
+enum { DOCK_CT_TRUNCATION_END = 1 };
+
+static int g_cui_init = 0;
+static bool (*p_CUISystemSymbolExists)(CFStringRef) = NULL;
+static CGImageRef (*p_CUICopyTintedSystemSymbolImage)(CFStringRef, double, double,
+                                                      double, double, double, double) = NULL;
+
+static int g_ct_init = 0;
+static dock_CTFontRef (*p_CTFontCreateWithName)(CFStringRef, CGFloat, const CGAffineTransform *) = NULL;
+static dock_CTLineRef (*p_CTLineCreateWithAttributedString)(CFAttributedStringRef) = NULL;
+static void (*p_CTLineDraw)(dock_CTLineRef, CGContextRef) = NULL;
+static double (*p_CTLineGetTypographicBounds)(dock_CTLineRef, CGFloat *, CGFloat *, CGFloat *) = NULL;
+static dock_CTLineRef (*p_CTLineCreateTruncatedLine)(dock_CTLineRef, double,
+                                                     dock_CTLineTruncationType, dock_CTLineRef) = NULL;
+static CFStringRef g_kCTFontAttr = NULL;
+static CFStringRef g_kCTColorAttr = NULL;
+
+static dock_CTFontRef g_font_tip = NULL;
+static dock_CTFontRef g_font_ctx = NULL;
+static dock_CTFontRef g_font_hdr = NULL;
+static dock_CTFontRef g_font_hdr_sub = NULL;
+static dock_CTFontRef g_font_stack = NULL;
+static dock_CTFontRef g_font_badge = NULL;
+
+static double g_backing_scale = 1.0;
+
+static void dock_init_coreui_once(void)
+{
+    if (g_cui_init) return;
+    g_cui_init = 1;
+    void *h = dlopen("/System/Library/PrivateFrameworks/CoreUI.framework/CoreUI",
+                     RTLD_LAZY | RTLD_LOCAL);
+    if (!h) h = RTLD_DEFAULT;
+    p_CUISystemSymbolExists = (bool (*)(CFStringRef))dlsym(h, "CUISystemSymbolExists");
+    p_CUICopyTintedSystemSymbolImage =
+        (CGImageRef (*)(CFStringRef, double, double, double, double, double, double))
+            dlsym(h, "CUICopyTintedSystemSymbolImage");
+}
+
+static dock_CTFontRef dock_make_font(const char *primary, const char *fallback, CGFloat size)
+{
+    if (!p_CTFontCreateWithName) return NULL;
+    CFStringRef n1 = CFStringCreateWithCString(kCFAllocatorDefault, primary, kCFStringEncodingUTF8);
+    dock_CTFontRef f = n1 ? p_CTFontCreateWithName(n1, size, NULL) : NULL;
+    if (n1) CFRelease(n1);
+    if (!f && fallback) {
+        CFStringRef n2 = CFStringCreateWithCString(kCFAllocatorDefault, fallback, kCFStringEncodingUTF8);
+        f = n2 ? p_CTFontCreateWithName(n2, size, NULL) : NULL;
+        if (n2) CFRelease(n2);
+    }
+    return f;
+}
+
+static void dock_init_coretext_once(void)
+{
+    if (g_ct_init) return;
+    g_ct_init = 1;
+    void *h = dlopen("/System/Library/Frameworks/CoreText.framework/CoreText",
+                     RTLD_LAZY | RTLD_LOCAL);
+    if (!h) h = RTLD_DEFAULT;
+    p_CTFontCreateWithName =
+        (dock_CTFontRef (*)(CFStringRef, CGFloat, const CGAffineTransform *))
+            dlsym(h, "CTFontCreateWithName");
+    p_CTLineCreateWithAttributedString =
+        (dock_CTLineRef (*)(CFAttributedStringRef))
+            dlsym(h, "CTLineCreateWithAttributedString");
+    p_CTLineDraw =
+        (void (*)(dock_CTLineRef, CGContextRef))dlsym(h, "CTLineDraw");
+    p_CTLineGetTypographicBounds =
+        (double (*)(dock_CTLineRef, CGFloat *, CGFloat *, CGFloat *))
+            dlsym(h, "CTLineGetTypographicBounds");
+    p_CTLineCreateTruncatedLine =
+        (dock_CTLineRef (*)(dock_CTLineRef, double, dock_CTLineTruncationType, dock_CTLineRef))
+            dlsym(h, "CTLineCreateTruncatedLine");
+
+    CFStringRef *kf = (CFStringRef *)dlsym(h, "kCTFontAttributeName");
+    CFStringRef *kc = (CFStringRef *)dlsym(h, "kCTForegroundColorAttributeName");
+    g_kCTFontAttr = (kf && *kf) ? *kf : CFSTR("NSFont");
+    g_kCTColorAttr = (kc && *kc) ? *kc : CFSTR("CTForegroundColor");
+
+    if (p_CTFontCreateWithName) {
+        g_font_tip     = dock_make_font("Inter-Medium",   "Helvetica", 12.0);
+        g_font_ctx     = dock_make_font("Inter-Regular",  "Helvetica", 13.0);
+        g_font_hdr     = dock_make_font("Inter-SemiBold", "Helvetica", 13.0);
+        g_font_hdr_sub = dock_make_font("Inter-Regular",  "Helvetica", 11.0);
+        g_font_stack   = dock_make_font("Inter-Medium",   "Helvetica", 11.0);
+        g_font_badge   = dock_make_font("Inter-SemiBold", "Helvetica", 10.0);
+    }
+}
+
+/* ---- Global State ---- */
+
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static dock_tile_t g_tiles[DOCK_MAX_TILES];
 static int g_tile_count = 0;
@@ -156,18 +258,36 @@ static char g_pinned_paths[DOCK_MAX_PINNED][256];
 static int  g_pinned_count = 0;
 static int  g_prefs_loaded = 0;
 
-/* Rasterized LaunchServices icon cache */
+/* Rasterized LaunchServices icon cache + CoreUI symbol cache */
 static dock_icon_entry_t g_icon_cache[DOCK_ICON_CACHE_SZ];
 static uint64_t g_icon_clock = 0;
+static dock_sym_entry_t g_sym_cache[DOCK_SYM_CACHE_SZ];
 
 static mach_port_t g_carender = MACH_PORT_NULL;
 static CGSConnectionID g_cid = 0;
+
+/* Frosted Dock Pill backdrop window (level 19, tight pill bounds, SLBackdropMaterialDock) */
+static CGSWindowID g_pill_wid = 0;
+static IOSurfaceRef g_pill_surf = NULL;
+static int g_pill_x = -1, g_pill_y = -1, g_pill_w = -1, g_pill_h = -1;
+static int g_pill_dark_applied = -1;
+
+/* Dock Icon/Separator/Dot transparent overlay window (level 21, NO backdrop material) */
 static CGSWindowID g_wid = 0;
 static IOSurfaceRef g_surf = NULL;
 
-/* Floating Context Menu window */
+/* Floating Frosted Tooltip window (level 22, SLBackdropMaterialPopover) */
+static CGSWindowID g_tip_wid = 0;
+static IOSurfaceRef g_tip_surf = NULL;
+static int g_tip_surf_w = TIP_MAX_W, g_tip_surf_h = TIP_MAX_H;
+static int g_tip_visible = 0;
+static int g_tip_x = -1, g_tip_y = -1, g_tip_w = -1, g_tip_h = -1;
+static int g_tip_dark_applied = -1;
+
+/* Floating Frosted Context Menu window (level 24, SLBackdropMaterialMenu) */
 static CGSWindowID g_ctx_wid = 0;
 static IOSurfaceRef g_ctx_surf = NULL;
+static int g_ctx_surf_w = CTX_MENU_W, g_ctx_surf_h = CTX_MAX_H;
 static int g_ctx_open = 0;
 static int g_ctx_x = 0, g_ctx_y = 0, g_ctx_w = CTX_MENU_W, g_ctx_h = 128;
 static int g_ctx_tile_idx = -1;
@@ -176,9 +296,10 @@ static dock_ctx_item_t g_ctx_items[CTX_MAX_ITEMS];
 static int g_ctx_item_count = 0;
 static int g_ctx_hover_row = -1;
 
-/* Floating Stack Popup window (/Applications or ~/Downloads) */
+/* Floating Frosted Stack Popup window (level 23, SLBackdropMaterialPopover) */
 static CGSWindowID g_stack_wid = 0;
 static IOSurfaceRef g_stack_surf = NULL;
+static int g_stack_surf_w = STACK_MAX_W, g_stack_surf_h = STACK_MAX_H;
 static int g_stack_open = 0;
 static dock_tile_kind_t g_stack_kind = DOCK_TILE_STACK_APPS;
 static int g_stack_x = 0, g_stack_y = 0, g_stack_w = STACK_MAX_W, g_stack_h = STACK_MAX_H;
@@ -235,7 +356,7 @@ static void dock_close_stack_locked(void);
 static void dock_render_ctx_locked(void);
 static void dock_render_stack_locked(void);
 
-/* ---- Minimal 5x7 font & 2D drawing ---- */
+/* ---- Emergency 5x7 fallback font (only used if CoreText unavailable) ---- */
 static const uint8_t kFont[96][7] = {
     {0x00,0x00,0x00,0x00,0x00,0x00,0x00},{0x04,0x04,0x04,0x04,0x04,0x00,0x04},
     {0x0A,0x0A,0x00,0x00,0x00,0x00,0x00},{0x0A,0x1F,0x0A,0x0A,0x1F,0x0A,0x00},
@@ -285,6 +406,8 @@ static const uint8_t kFont[96][7] = {
     {0x00,0x00,0x1F,0x02,0x04,0x08,0x1F},
 };
 
+/* ---- Premultiplied BGRA 2D Drawing Helpers ---- */
+
 static inline void put_px(uint8_t *base, size_t bpr, int w, int h,
                           int x, int y, uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
@@ -292,30 +415,67 @@ static inline void put_px(uint8_t *base, size_t bpr, int w, int h,
     uint32_t *row = (uint32_t *)(base + (size_t)y * bpr);
     if (a == 255) {
         row[x] = (255u << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
-    } else {
-        uint32_t dst = row[x];
-        uint32_t da = (dst >> 24) & 0xFFu;
-        if (da == 0) {
-            row[x] = ((uint32_t)a << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
-        } else {
-            uint32_t dr = (dst >> 16) & 0xFFu;
-            uint32_t dg = (dst >> 8) & 0xFFu;
-            uint32_t db = dst & 0xFFu;
-            uint32_t ia = 255u - a;
-            uint32_t oa = a + (da * ia) / 255u;
-            uint32_t or_ = (r * a + dr * ia) / 255u;
-            uint32_t og  = (g * a + dg * ia) / 255u;
-            uint32_t ob  = (b * a + db * ia) / 255u;
-            row[x] = (oa << 24) | (or_ << 16) | (og << 8) | ob;
-        }
+        return;
     }
+    uint32_t sr = ((uint32_t)r * a + 127u) / 255u;
+    uint32_t sg = ((uint32_t)g * a + 127u) / 255u;
+    uint32_t sb = ((uint32_t)b * a + 127u) / 255u;
+    uint32_t dst = row[x];
+    uint32_t da = (dst >> 24) & 0xFFu;
+    if (da == 0) {
+        row[x] = ((uint32_t)a << 24) | (sr << 16) | (sg << 8) | sb;
+        return;
+    }
+    uint32_t dr = (dst >> 16) & 0xFFu;
+    uint32_t dg = (dst >> 8)  & 0xFFu;
+    uint32_t db = dst & 0xFFu;
+    uint32_t ia = 255u - a;
+    uint32_t oa = a + (da * ia + 127u) / 255u;
+    uint32_t or_ = sr + (dr * ia + 127u) / 255u;
+    uint32_t og  = sg + (dg * ia + 127u) / 255u;
+    uint32_t ob  = sb + (db * ia + 127u) / 255u;
+    if (oa > 255u) oa = 255u;
+    if (or_ > 255u) or_ = 255u;
+    if (og > 255u) og = 255u;
+    if (ob > 255u) ob = 255u;
+    row[x] = (oa << 24) | (or_ << 16) | (og << 8) | ob;
+}
+
+static inline void blend_premul_px(uint8_t *base, size_t bpr, int w, int h,
+                                   int x, int y, uint32_t sr, uint32_t sg, uint32_t sb, uint32_t sa)
+{
+    if (x < 0 || y < 0 || x >= w || y >= h || sa == 0) return;
+    uint32_t *row = (uint32_t *)(base + (size_t)y * bpr);
+    if (sa == 255u) {
+        row[x] = (255u << 24) | (sr << 16) | (sg << 8) | sb;
+        return;
+    }
+    uint32_t dst = row[x];
+    uint32_t da = (dst >> 24) & 0xFFu;
+    if (da == 0) {
+        row[x] = (sa << 24) | (sr << 16) | (sg << 8) | sb;
+        return;
+    }
+    uint32_t dr = (dst >> 16) & 0xFFu;
+    uint32_t dg = (dst >> 8)  & 0xFFu;
+    uint32_t db = dst & 0xFFu;
+    uint32_t ia = 255u - sa;
+    uint32_t oa  = sa + (da * ia + 127u) / 255u;
+    uint32_t or_ = sr + (dr * ia + 127u) / 255u;
+    uint32_t og  = sg + (dg * ia + 127u) / 255u;
+    uint32_t ob  = sb + (db * ia + 127u) / 255u;
+    if (oa > 255u) oa = 255u;
+    if (or_ > 255u) or_ = 255u;
+    if (og > 255u) og = 255u;
+    if (ob > 255u) ob = 255u;
+    row[x] = (oa << 24) | (or_ << 16) | (og << 8) | ob;
 }
 
 static void fill_rrect(uint8_t *base, size_t bpr, int w, int h,
                        int rx, int ry, int rw, int rh, int rad,
                        uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
-    if (rw <= 0 || rh <= 0) return;
+    if (rw <= 0 || rh <= 0 || a == 0) return;
     if (rad < 0) rad = 0;
     if (rad * 2 > rw) rad = rw / 2;
     if (rad * 2 > rh) rad = rh / 2;
@@ -366,9 +526,9 @@ static void fill_circle(uint8_t *base, size_t bpr, int w, int h,
     }
 }
 
-static void draw_text(uint8_t *base, size_t bpr, int w, int h,
-                      int x, int y, const char *s, int scale,
-                      uint8_t r, uint8_t g, uint8_t b)
+static void draw_text_fallback(uint8_t *base, size_t bpr, int w, int h,
+                               int x, int y, const char *s, int scale,
+                               uint8_t r, uint8_t g, uint8_t b)
 {
     if (!s || scale <= 0) return;
     int cx = x;
@@ -389,9 +549,181 @@ static void draw_text(uint8_t *base, size_t bpr, int w, int h,
     }
 }
 
-static int text_width_px(const char *s, int scale)
+/* ---- CoreText Typography Helpers ---- */
+
+static dock_CTLineRef dock_create_ct_line(const char *utf8, dock_CTFontRef font,
+                                          uint8_t r, uint8_t g, uint8_t b, uint8_t a,
+                                          double max_width)
 {
-    return (s && scale > 0) ? (int)strlen(s) * 6 * scale : 0;
+    dock_init_coretext_once();
+    if (!utf8 || !utf8[0] || !font || !p_CTLineCreateWithAttributedString || !p_CTLineDraw)
+        return NULL;
+
+    CFStringRef cfStr = CFStringCreateWithCString(kCFAllocatorDefault, utf8, kCFStringEncodingUTF8);
+    if (!cfStr) return NULL;
+
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGFloat comps[4] = { (CGFloat)r / 255.0, (CGFloat)g / 255.0, (CGFloat)b / 255.0, (CGFloat)a / 255.0 };
+    CGColorRef color = cs ? CGColorCreate(cs, comps) : NULL;
+    if (cs) CGColorSpaceRelease(cs);
+
+    CFMutableDictionaryRef attrs = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(attrs, g_kCTFontAttr, font);
+    if (color) CFDictionarySetValue(attrs, g_kCTColorAttr, color);
+
+    CFAttributedStringRef attrStr = CFAttributedStringCreate(kCFAllocatorDefault, cfStr, attrs);
+    CFRelease(cfStr);
+    dock_CTLineRef line = attrStr ? p_CTLineCreateWithAttributedString(attrStr) : NULL;
+    if (attrStr) CFRelease(attrStr);
+
+    if (line && max_width > 0.0 && p_CTLineGetTypographicBounds && p_CTLineCreateTruncatedLine) {
+        double w = p_CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+        if (w > max_width) {
+            CFStringRef ellStr = CFStringCreateWithCString(kCFAllocatorDefault, "\xE2\x80\xA6", kCFStringEncodingUTF8);
+            CFAttributedStringRef ellAttr = ellStr ? CFAttributedStringCreate(kCFAllocatorDefault, ellStr, attrs) : NULL;
+            dock_CTLineRef ellLine = ellAttr ? p_CTLineCreateWithAttributedString(ellAttr) : NULL;
+            if (ellLine) {
+                dock_CTLineRef trunc = p_CTLineCreateTruncatedLine(line, max_width, DOCK_CT_TRUNCATION_END, ellLine);
+                if (trunc) {
+                    CFRelease(line);
+                    line = trunc;
+                }
+                CFRelease(ellLine);
+            }
+            if (ellAttr) CFRelease(ellAttr);
+            if (ellStr) CFRelease(ellStr);
+        }
+    }
+
+    CFRelease(attrs);
+    if (color) CGColorRelease(color);
+    return line;
+}
+
+static double dock_measure_text(const char *utf8, dock_CTFontRef font)
+{
+    dock_init_coretext_once();
+    if (!utf8 || !utf8[0]) return 0.0;
+    if (font && p_CTLineCreateWithAttributedString && p_CTLineGetTypographicBounds) {
+        dock_CTLineRef line = dock_create_ct_line(utf8, font, 255, 255, 255, 255, 0.0);
+        if (line) {
+            double w = p_CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+            CFRelease(line);
+            return w;
+        }
+    }
+    return (double)strlen(utf8) * 6.5;
+}
+
+/* Draws crisp CoreText string vertically centered in [box_y, box_y + box_h],
+ * aligned left (align=0), center (align=1), or right (align=2) inside [box_x, box_x + box_w]. */
+static void dock_draw_ct_text(uint8_t *base, size_t bpr, int W, int H,
+                              const char *utf8, dock_CTFontRef font,
+                              int box_x, int box_y, int box_w, int box_h,
+                              int align, double max_width,
+                              uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+{
+    if (!utf8 || !utf8[0]) return;
+    dock_CTLineRef line = dock_create_ct_line(utf8, font, r, g, b, a, max_width);
+    if (!line) {
+        int tw = (int)strlen(utf8) * 6;
+        int tx = (align == 1) ? box_x + (box_w - tw) / 2 :
+                 (align == 2) ? box_x + box_w - tw : box_x;
+        draw_text_fallback(base, bpr, W, H, tx, box_y + (box_h - 7) / 2, utf8, 1, r, g, b);
+        return;
+    }
+
+    CGFloat asc = 9.0, desc = 3.0, lead = 0.0;
+    double line_w = p_CTLineGetTypographicBounds ?
+        p_CTLineGetTypographicBounds(line, &asc, &desc, &lead) : (double)strlen(utf8) * 6.5;
+
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = cs ? CGBitmapContextCreate(
+        base, (size_t)W, (size_t)H, 8, bpr, cs,
+        (CGBitmapInfo)(kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little)) : NULL;
+    if (cs) CGColorSpaceRelease(cs);
+
+    if (ctx) {
+        double tx = (double)box_x;
+        if (align == 1) tx = (double)box_x + ((double)box_w - line_w) * 0.5;
+        else if (align == 2) tx = (double)box_x + (double)box_w - line_w;
+        /* Exact vertical centering in Quartz (bottom-left origin) coordinates */
+        double top_y = (double)box_y + ((double)box_h - (asc + desc)) * 0.5 + asc;
+        double cg_y = (double)H - top_y;
+        CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+        CGContextSetTextPosition(ctx, (CGFloat)round(tx), (CGFloat)round(cg_y));
+        p_CTLineDraw(line, ctx);
+        CGContextRelease(ctx);
+    }
+    CFRelease(line);
+}
+
+/* ---- CoreUI Vector System Symbol Cache ---- */
+
+static dock_sym_entry_t *dock_load_symbol_locked(const char *sym_name, int pt_size,
+                                                 uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+{
+    dock_init_coreui_once();
+    if (!sym_name || !sym_name[0] || !p_CUISystemSymbolExists || !p_CUICopyTintedSystemSymbolImage)
+        return NULL;
+
+    char key[96];
+    snprintf(key, sizeof(key), "%s|%d|%02x%02x%02x%02x", sym_name, pt_size, r, g, b, a);
+    int empty = -1;
+    for (int i = 0; i < DOCK_SYM_CACHE_SZ; i++) {
+        if (g_sym_cache[i].used && strcmp(g_sym_cache[i].key, key) == 0)
+            return &g_sym_cache[i];
+        if (!g_sym_cache[i].used && empty < 0) empty = i;
+    }
+
+    CFStringRef cfName = CFStringCreateWithCString(kCFAllocatorDefault, sym_name, kCFStringEncodingUTF8);
+    if (!cfName) return NULL;
+    bool exists = p_CUISystemSymbolExists(cfName);
+    if (!exists) {
+        CFRelease(cfName);
+        return NULL;
+    }
+
+    double sc = (g_backing_scale >= 1.5) ? 2.0 : 2.0; /* always rasterize at 2x for crisp downsampling */
+    CGImageRef img = p_CUICopyTintedSystemSymbolImage(
+        cfName, (double)pt_size, sc,
+        (double)r / 255.0, (double)g / 255.0, (double)b / 255.0, (double)a / 255.0);
+    CFRelease(cfName);
+    if (!img) return NULL;
+
+    int dim = (int)CGImageGetWidth(img);
+    if (dim <= 0) dim = pt_size * 2;
+    uint32_t *pix = (uint32_t *)calloc((size_t)dim * (size_t)dim, sizeof(uint32_t));
+    if (!pix) {
+        CGImageRelease(img);
+        return NULL;
+    }
+
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = cs ? CGBitmapContextCreate(
+        pix, (size_t)dim, (size_t)dim, 8, (size_t)dim * 4, cs,
+        (CGBitmapInfo)(kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little)) : NULL;
+    if (cs) CGColorSpaceRelease(cs);
+    if (!ctx) {
+        free(pix);
+        CGImageRelease(img);
+        return NULL;
+    }
+    CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)dim, (CGFloat)dim), img);
+    CGContextRelease(ctx);
+    CGImageRelease(img);
+
+    int slot = (empty >= 0) ? empty : (DOCK_SYM_CACHE_SZ - 1);
+    if (g_sym_cache[slot].used && g_sym_cache[slot].pixels)
+        free(g_sym_cache[slot].pixels);
+    g_sym_cache[slot].used = 1;
+    strncpy(g_sym_cache[slot].key, key, sizeof(g_sym_cache[slot].key) - 1);
+    g_sym_cache[slot].key[sizeof(g_sym_cache[slot].key) - 1] = '\0';
+    g_sym_cache[slot].dim = dim;
+    g_sym_cache[slot].pixels = pix;
+    return &g_sym_cache[slot];
 }
 
 /* ---- Appearance / Theme Sync (AppleInterfaceStyle) ---- */
@@ -519,9 +851,9 @@ static dock_icon_entry_t *dock_load_icon_locked(const char *app_path)
     return e;
 }
 
-static void dock_blit_icon_scaled(uint8_t *base, size_t bpr, int W, int H,
-                                  const uint32_t *src, int sw, int sh,
-                                  int dx0, int dy0, int dw, int dh)
+static void dock_blit_premul_scaled(uint8_t *base, size_t bpr, int W, int H,
+                                    const uint32_t *src, int sw, int sh,
+                                    int dx0, int dy0, int dw, int dh)
 {
     if (!src || dw <= 0 || dh <= 0) return;
     for (int y = 0; y < dh; y++) {
@@ -551,7 +883,7 @@ static void dock_blit_icon_scaled(uint8_t *base, size_t bpr, int W, int H,
 
             float fa = ((p00 >> 24) & 0xFFu) * w00 + ((p10 >> 24) & 0xFFu) * w10 +
                        ((p01 >> 24) & 0xFFu) * w01 + ((p11 >> 24) & 0xFFu) * w11;
-            if (fa < 1.0f) continue;
+            if (fa < 0.5f) continue;
 
             float fr = ((p00 >> 16) & 0xFFu) * w00 + ((p10 >> 16) & 0xFFu) * w10 +
                        ((p01 >> 16) & 0xFFu) * w01 + ((p11 >> 16) & 0xFFu) * w11;
@@ -560,17 +892,15 @@ static void dock_blit_icon_scaled(uint8_t *base, size_t bpr, int W, int H,
             float fb = (p00 & 0xFFu) * w00 + (p10 & 0xFFu) * w10 +
                        (p01 & 0xFFu) * w01 + (p11 & 0xFFu) * w11;
 
-            /* Un-premultiply for put_px straight-alpha blend */
-            float inv = 255.0f / fa;
-            int r = (int)(fr * inv + 0.5f);
-            int g = (int)(fg * inv + 0.5f);
-            int b = (int)(fb * inv + 0.5f);
-            int a = (int)(fa + 0.5f);
-            if (r > 255) r = 255;
-            if (g > 255) g = 255;
-            if (b > 255) b = 255;
-            if (a > 255) a = 255;
-            put_px(base, bpr, W, H, dx0 + x, dy0 + y, (uint8_t)r, (uint8_t)g, (uint8_t)b, (uint8_t)a);
+            uint32_t r = (uint32_t)(fr + 0.5f);
+            uint32_t g = (uint32_t)(fg + 0.5f);
+            uint32_t b = (uint32_t)(fb + 0.5f);
+            uint32_t a = (uint32_t)(fa + 0.5f);
+            if (a > 255u) a = 255u;
+            if (r > a) r = a;
+            if (g > a) g = a;
+            if (b > a) b = a;
+            blend_premul_px(base, bpr, W, H, dx0 + x, dy0 + y, r, g, b, a);
         }
     }
 }
@@ -596,6 +926,28 @@ static IOSurfaceRef dock_create_surface(int w, int h)
     CFRelease(nW); CFRelease(nH); CFRelease(nBPE); CFRelease(nBPR); CFRelease(nPF);
     CFRelease(props);
     return s;
+}
+
+static void dock_clear_surface(IOSurfaceRef surf)
+{
+    if (!surf) return;
+    if (IOSurfaceLock(surf, 0, NULL) != KERN_SUCCESS) return;
+    uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(surf);
+    size_t bpr = IOSurfaceGetBytesPerRow(surf);
+    size_t h = IOSurfaceGetHeight(surf);
+    memset(base, 0, bpr * h);
+    IOSurfaceUnlock(surf, 0, NULL);
+}
+
+static void dock_set_window_bounds(CGSWindowID wid, int x, int y, int w, int h)
+{
+    if (wid == 0 || w <= 0 || h <= 0) return;
+    CGRect localR = CGRectMake(0, 0, (CGFloat)w, (CGFloat)h);
+    CGSRegionRef rgn = NULL;
+    if (SLSNewRegionWithRect(&localR, &rgn) == kSLSErrorSuccess && rgn) {
+        (void)SLSSetWindowShape(g_cid, wid, (float)x, (float)y, rgn);
+        SLSReleaseRegion(rgn);
+    }
 }
 
 static int dock_sls_set_surface(uint32_t wid, IOSurfaceRef surf)
@@ -808,7 +1160,6 @@ static void dock_save_prefs_locked(void)
     char ppath[512];
     dock_prefs_path(ppath, sizeof(ppath));
 
-    /* Ensure ~/Library/Preferences exists */
     const char *home = getenv("HOME");
     if (!home || !home[0]) home = "/var/root";
     char dir1[512], dir2[512];
@@ -964,12 +1315,12 @@ static void dock_init_pinned_apps_locked(void)
 static void dock_color_for_name(const char *name, uint8_t *r, uint8_t *g, uint8_t *b)
 {
     static const uint8_t pal[][3] = {
-        { 38, 126, 232 },  /* Azure */
-        { 238, 92, 74 },   /* Coral */
-        { 46, 178, 114 },  /* Emerald */
-        { 142, 86, 224 },  /* Violet */
-        { 240, 156, 38 },  /* Amber */
-        { 38, 168, 198 },  /* Teal */
+        { 46, 138, 248 },  /* macOS Blue */
+        { 244, 88, 72 },   /* Coral Red */
+        { 48, 196, 122 },  /* Emerald */
+        { 138, 92, 240 },  /* Indigo Violet */
+        { 246, 162, 42 },  /* Warm Amber */
+        { 44, 182, 212 },  /* Ocean Teal */
     };
     unsigned h = 0;
     for (const char *p = name; p && *p; p++) h = h * 31u + (unsigned char)*p;
@@ -1122,7 +1473,6 @@ static void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl)
                 char bpath[256] = "";
                 t->pid = dock_find_pid_for_app(t->name, NULL, bpath, sizeof(bpath));
                 if (!bpath[0]) {
-                    /* Fallback: check /Applications/<name>.app and /usr/local/share/<name>.app */
                     char cand[256];
                     snprintf(cand, sizeof(cand), "/Applications/%s.app", t->name);
                     if (access(cand, F_OK) == 0) {
@@ -1290,80 +1640,310 @@ static void dock_write_ready_file_locked(void)
     fclose(f);
 }
 
-/* ---- Icon Rendering ---- */
+/* ---- High-Craft macOS Rounded-Squircle & CoreUI Vector Icon Rendering ---- */
 
-static void dock_draw_stack_folder_icon(uint8_t *base, size_t bpr, int W, int H,
-                                        int tx, int ty, int sz, int pressed,
-                                        const char *emblem)
+typedef struct squircle_style {
+    uint8_t top_r, top_g, top_b;
+    uint8_t bot_r, bot_g, bot_b;
+    uint8_t sym_r, sym_g, sym_b;
+    const char *symbol;
+} squircle_style_t;
+
+static squircle_style_t dock_style_for_app(const char *name, const char *bundle_id,
+                                           dock_tile_kind_t kind)
 {
-    int rad = sz / 5;
-    /* Drop shadow */
-    fill_rrect(base, bpr, W, H, tx + 1, ty + 3, sz - 2, sz - 1, rad, 6, 10, 22, 82);
-    /* Back folder tab */
-    fill_rrect(base, bpr, W, H, tx + 2, ty + 3, sz / 2, sz / 3, 5, 58, 138, 226, 255);
-    /* Back folder body */
-    fill_rrect(base, bpr, W, H, tx + 1, ty + 8, sz - 2, sz - 9, rad - 1, 64, 152, 240, 255);
-    /* Mini stacked app cards peeking out */
-    fill_rrect(base, bpr, W, H, tx + 6, ty + 11, sz - 12, 8, 3, 244, 248, 255, 220);
-    /* Front folder flap */
-    fill_rrect(base, bpr, W, H, tx + 1, ty + 15, sz - 2, sz - 16, rad - 1, 92, 180, 252, 255);
-    /* Subtle top specular sheen on front flap */
-    fill_rrect(base, bpr, W, H, tx + 3, ty + 16, sz - 6, 5, 2, 255, 255, 255, 72);
-    /* Crisp stack emblem ('A' for Applications, 'D' for Downloads) */
-    const char *lbl = (emblem && emblem[0]) ? emblem : "A";
-    int sc = (sz >= 54) ? 2 : 1;
-    int tw = text_width_px(lbl, sc);
-    int th = 7 * sc;
-    draw_text(base, bpr, W, H, tx + (sz - tw) / 2, ty + 16 + (sz - 17 - th) / 2, lbl, sc, 255, 255, 255);
-    if (pressed)
-        fill_rrect(base, bpr, W, H, tx, ty + 3, sz, sz - 3, rad, 10, 16, 28, 72);
+    squircle_style_t st;
+    if (kind == DOCK_TILE_STACK_APPS) {
+        st = (squircle_style_t){ 72, 166, 255,  14, 102, 232,  255, 255, 255, "square.grid.2x2" };
+        return st;
+    }
+    if (kind == DOCK_TILE_STACK_DOWNLOADS) {
+        st = (squircle_style_t){ 66, 206, 238,  12, 128, 214,  255, 255, 255, "arrow.down.circle.fill" };
+        return st;
+    }
+    if (kind == DOCK_TILE_MINIMIZED) {
+        st = (squircle_style_t){ 126, 138, 158,  72, 82, 100,  255, 255, 255, "display" };
+        return st;
+    }
+
+    const char *n = name ? name : "";
+    const char *b = bundle_id ? bundle_id : "";
+
+    if (strcasestr(n, "Filer") || strcasestr(n, "Finder") || strcasestr(b, "finder")) {
+        st = (squircle_style_t){ 78, 184, 255,  16, 112, 240,  255, 255, 255, "folder.fill" };
+        return st;
+    }
+    if (strcasestr(n, "Terminal") || strcasestr(n, "Alacritty") || strcasestr(b, "terminal")) {
+        st = (squircle_style_t){ 54, 60, 74,  22, 25, 32,  238, 242, 248, "terminal" };
+        return st;
+    }
+    if (strcasestr(n, "Settings") || strcasestr(n, "Preferences") || strcasestr(b, "preferences")) {
+        st = (squircle_style_t){ 214, 220, 228,  142, 150, 164,  40, 46, 56, "gearshape.fill" };
+        return st;
+    }
+    if (strcasestr(n, "Trash")) {
+        st = (squircle_style_t){ 176, 184, 198,  112, 120, 134,  255, 255, 255, "trash.fill" };
+        return st;
+    }
+    if (strcasestr(n, "Status") || strcasestr(n, "Monitor")) {
+        st = (squircle_style_t){ 62, 208, 134,  22, 148, 86,  255, 255, 255, "slider.horizontal.3" };
+        return st;
+    }
+    if (strcasestr(n, "Storyboard") || strcasestr(n, "Design")) {
+        st = (squircle_style_t){ 166, 114, 252,  98, 56, 212,  255, 255, 255, "paintbrush" };
+        return st;
+    }
+    if (strcasestr(n, "Cocoa") || strcasestr(n, "Phase")) {
+        st = (squircle_style_t){ 255, 128, 92,  224, 62, 58,  255, 255, 255, "shippingbox.fill" };
+        return st;
+    }
+
+    /* Curated macOS gradient palette + distinct vector symbols */
+    static const squircle_style_t curated[] = {
+        { 74, 168, 255,  20, 108, 236,  255, 255, 255, "app.badge" },
+        { 252, 118, 86,  218, 56, 54,   255, 255, 255, "star.fill" },
+        { 64, 212, 142,  24, 152, 92,   255, 255, 255, "shippingbox.fill" },
+        { 162, 110, 250, 96, 54, 212,   255, 255, 255, "paintbrush" },
+        { 254, 184, 66,  226, 124, 22,  255, 255, 255, "doc.text" },
+        { 62, 202, 228,  18, 134, 182,  255, 255, 255, "hammer" },
+    };
+    unsigned h = 0;
+    for (const char *p = n; *p; p++) h = h * 31u + (unsigned char)*p;
+    return curated[h % (sizeof(curated) / sizeof(curated[0]))];
+}
+
+/* Smooth Apple superellipse squircle SDF (n = 4.6) with vertical gradient,
+ * inner top specular highlight, subtle outer rim, drop shadow, and CoreUI symbol. */
+static void dock_draw_squircle_icon_locked(uint8_t *base, size_t bpr, int W, int H,
+                                           int tx, int ty, int sz, int pressed,
+                                           const squircle_style_t *st)
+{
+    if (sz < 8 || !st) return;
+    float half = (float)sz * 0.5f;
+    float cx = (float)tx + half;
+    float cy = (float)ty + half;
+    float p_exp = 4.6f;
+    float inv_p = 1.0f / p_exp;
+
+    /* 1. Soft diffused drop shadow below squircle */
+    int pad = 5;
+    for (int y = ty - 1; y < ty + sz + pad; y++) {
+        float ny = fabsf(((float)y + 0.5f - (cy + 2.5f)) / (half + 1.5f));
+        if (ny > 1.25f) continue;
+        float nyp = powf(ny, p_exp);
+        for (int x = tx - 3; x < tx + sz + 3; x++) {
+            float nx = fabsf(((float)x + 0.5f - cx) / (half + 1.0f));
+            if (nx > 1.25f) continue;
+            float r = powf(powf(nx, p_exp) + nyp, inv_p);
+            if (r >= 1.16f) continue;
+            float alpha_f = (r <= 0.88f) ? 1.0f : (1.16f - r) / 0.28f;
+            alpha_f = alpha_f * alpha_f;
+            uint8_t sa = (uint8_t)(alpha_f * (g_dark_mode ? 88.0f : 56.0f));
+            put_px(base, bpr, W, H, x, y, 6, 10, 20, sa);
+        }
+    }
+
+    /* 2. Squircle body with vertical gradient + inner top specular + crisp rim */
+    for (int y = ty - 1; y <= ty + sz; y++) {
+        float fy = ((float)y + 0.5f - (float)ty) / (float)sz; /* 0..1 top->bottom */
+        float dy = ((float)y + 0.5f - cy) / (half - 0.5f);
+        float ady = fabsf(dy);
+        if (ady > 1.15f) continue;
+        float adyp = powf(ady, p_exp);
+        float t = fy;
+        if (t < 0.0f) t = 0.0f;
+        if (t > 1.0f) t = 1.0f;
+
+        float br = (float)st->top_r + ((float)st->bot_r - (float)st->top_r) * t;
+        float bg = (float)st->top_g + ((float)st->bot_g - (float)st->top_g) * t;
+        float bb = (float)st->top_b + ((float)st->bot_b - (float)st->top_b) * t;
+
+        for (int x = tx - 1; x <= tx + sz; x++) {
+            float dx = ((float)x + 0.5f - cx) / (half - 0.5f);
+            float adx = fabsf(dx);
+            if (adx > 1.15f) continue;
+            float r = powf(powf(adx, p_exp) + adyp, inv_p);
+            float dist_px = (r - 1.0f) * (half - 0.5f);
+            if (dist_px > 0.75f) continue;
+
+            float cov = 1.0f;
+            if (dist_px > -0.75f) {
+                cov = (0.75f - dist_px) / 1.5f;
+                if (cov < 0.0f) cov = 0.0f;
+                if (cov > 1.0f) cov = 1.0f;
+            }
+
+            float rr = br, gg = bg, bb2 = bb;
+            /* Soft top glass sheen */
+            if (t < 0.48f) {
+                float sheen = (1.0f - t / 0.48f) * 0.14f;
+                rr  = rr  + (255.0f - rr)  * sheen;
+                gg  = gg  + (255.0f - gg)  * sheen;
+                bb2 = bb2 + (255.0f - bb2) * sheen;
+            }
+            /* Crisp 1px inner rim: bright top specular, subtle dark bottom bevel */
+            if (dist_px > -1.4f && dist_px <= 0.1f) {
+                if (dy < 0.0f) {
+                    float rim = (-dy) * 0.32f;
+                    rr  = rr  + (255.0f - rr)  * rim;
+                    gg  = gg  + (255.0f - gg)  * rim;
+                    bb2 = bb2 + (255.0f - bb2) * rim;
+                } else {
+                    float shade = dy * 0.18f;
+                    rr  *= (1.0f - shade);
+                    gg  *= (1.0f - shade);
+                    bb2 *= (1.0f - shade);
+                }
+            }
+            if (pressed) {
+                rr *= 0.80f; gg *= 0.80f; bb2 *= 0.80f;
+            }
+            put_px(base, bpr, W, H, x, y,
+                   (uint8_t)fminf(255.0f, rr + 0.5f),
+                   (uint8_t)fminf(255.0f, gg + 0.5f),
+                   (uint8_t)fminf(255.0f, bb2 + 0.5f),
+                   (uint8_t)(cov * 255.0f + 0.5f));
+        }
+    }
+
+    /* 3. Centered CoreUI Vector Symbol with subtle glyph drop shadow */
+    int sym_draw = (int)llroundf((float)sz * 0.52f);
+    if (sym_draw < 18) sym_draw = 18;
+    int sx = tx + (sz - sym_draw) / 2;
+    int sy = ty + (sz - sym_draw) / 2;
+
+    const char *sym_name = st->symbol ? st->symbol : "app.badge";
+    dock_sym_entry_t *sym = dock_load_symbol_locked(sym_name, 32, st->sym_r, st->sym_g, st->sym_b, 250);
+    if (!sym && strcmp(sym_name, "app.badge") != 0)
+        sym = dock_load_symbol_locked("app.badge", 32, st->sym_r, st->sym_g, st->sym_b, 250);
+
+    if (sym && sym->pixels) {
+        dock_sym_entry_t *shd = dock_load_symbol_locked(sym_name, 32, 0, 0, 0, 56);
+        if (!shd && strcmp(sym_name, "app.badge") != 0)
+            shd = dock_load_symbol_locked("app.badge", 32, 0, 0, 0, 56);
+        if (shd && shd->pixels) {
+            dock_blit_premul_scaled(base, bpr, W, H, shd->pixels, shd->dim, shd->dim,
+                                    sx, sy + 1, sym_draw, sym_draw);
+        }
+        dock_blit_premul_scaled(base, bpr, W, H, sym->pixels, sym->dim, sym->dim,
+                                sx, sy, sym_draw, sym_draw);
+    }
 }
 
 static void dock_draw_tile_icon_locked(uint8_t *base, size_t bpr, int W, int H,
                                        const dock_tile_t *t, int tx, int ty, int sz, int pressed)
 {
     if (t->kind == DOCK_TILE_STACK_APPS || t->kind == DOCK_TILE_STACK_DOWNLOADS) {
-        dock_draw_stack_folder_icon(base, bpr, W, H, tx, ty, sz, pressed,
-                                    t->kind == DOCK_TILE_STACK_DOWNLOADS ? "D" : "A");
+        squircle_style_t st = dock_style_for_app(t->name, t->bundle_id, t->kind);
+        dock_draw_squircle_icon_locked(base, bpr, W, H, tx, ty, sz, pressed, &st);
         return;
     }
 
-    int rad = sz / 4;
-    /* Subtle drop shadow under icon */
-    fill_rrect(base, bpr, W, H, tx + 1, ty + 3, sz - 2, sz - 1, rad, 6, 10, 22, 80);
-
-    /* Primary path: high-res LaunchServices cached icon (Assets.car / .icns / generic) */
+    /* Real high-res bundle icon (Assets.car / CFBundleIconFile .icns / fallback .icns) */
     dock_icon_entry_t *ic = t->app_path[0] ? dock_load_icon_locked(t->app_path) : NULL;
-    if (ic != NULL) {
-        dock_blit_icon_scaled(base, bpr, W, H, ic->pixels, DOCK_ICON_TEX_DIM, DOCK_ICON_TEX_DIM,
-                              tx, ty, sz, sz);
-    } else {
-        /* Fallback glossy squircle for non-bundle windows */
-        fill_rrect(base, bpr, W, H, tx, ty, sz, sz, rad, t->cr, t->cg, t->cb, 255);
-        fill_rrect(base, bpr, W, H, tx + 2, ty + 2, sz - 4, sz / 2 - 2, rad - 2, 255, 255, 255, 52);
-        char mono[3] = { t->name[0] ? t->name[0] : 'A', t->name[1] ? t->name[1] : '\0', '\0' };
-        int sc = (sz >= 54) ? 2 : 2;
-        int tw = text_width_px(mono, sc);
-        draw_text(base, bpr, W, H, tx + (sz - tw) / 2, ty + (sz - 7 * sc) / 2, mono, sc, 255, 255, 255);
+    if (ic != NULL && ic->source_kind >= 1 && ic->source_kind <= 3) {
+        int rad = sz / 4;
+        fill_rrect(base, bpr, W, H, tx + 1, ty + 3, sz - 2, sz - 1, rad, 6, 10, 22, g_dark_mode ? 84 : 56);
+        dock_blit_premul_scaled(base, bpr, W, H, ic->pixels, DOCK_ICON_TEX_DIM, DOCK_ICON_TEX_DIM,
+                                tx, ty, sz, sz);
+        if (pressed)
+            fill_rrect(base, bpr, W, H, tx, ty, sz, sz, rad, 10, 16, 28, 72);
+        return;
     }
 
-    if (pressed)
-        fill_rrect(base, bpr, W, H, tx, ty, sz, sz, rad, 10, 16, 28, 76);
+    /* High-craft macOS squircle + CoreUI vector symbol for built-in/generic apps */
+    squircle_style_t st = dock_style_for_app(t->name, t->bundle_id, t->kind);
+    dock_draw_squircle_icon_locked(base, bpr, W, H, tx, ty, sz, pressed, &st);
 }
+
+static int dock_ensure_surface_size(IOSurfaceRef *surf_ptr, int *cur_w, int *cur_h,
+                                    CGSWindowID wid, int w, int h)
+{
+    if (!surf_ptr || !cur_w || !cur_h || wid == 0 || w <= 0 || h <= 0) return -1;
+    if (*surf_ptr && *cur_w == w && *cur_h == h) return 0;
+    IOSurfaceRef ns = dock_create_surface(w, h);
+    if (!ns) return -1;
+    dock_clear_surface(ns);
+    if (dock_sls_set_surface(wid, ns) != 0) {
+        CFRelease(ns);
+        return -1;
+    }
+    if (*surf_ptr) CFRelease(*surf_ptr);
+    *surf_ptr = ns;
+    *cur_w = w;
+    *cur_h = h;
+    return 0;
+}
+
+/* ---- Frosted Floating Tooltip Window (g_tip_wid, SLBackdropMaterialPopover) ---- */
+
+static void dock_update_tooltip_locked(int show, const char *text, int anchor_local_x, int tile_top_y)
+{
+    if (g_tip_wid == 0 || !g_tip_surf) return;
+    if (!show || !text || !text[0] || g_ctx_open || g_stack_open) {
+        if (g_tip_visible) {
+            g_tip_visible = 0;
+            SLSOrderWindow(g_cid, g_tip_wid, kCGSOrderOut, 0);
+        }
+        return;
+    }
+
+    dock_init_coretext_once();
+    double tw = dock_measure_text(text, g_font_tip);
+    int w = (int)ceil(tw) + 24;
+    if (w < 54) w = 54;
+    if (w > TIP_MAX_W) w = TIP_MAX_W;
+    int h = 25;
+
+    int sx = g_dock_x + anchor_local_x - w / 2;
+    if (sx < 8) sx = 8;
+    if (sx + w > g_disp_w - 8) sx = g_disp_w - 8 - w;
+    int sy = g_dock_y + tile_top_y - h - 10;
+    if (sy < g_dock_y + 2) sy = g_dock_y + 2;
+
+    if (sx != g_tip_x || sy != g_tip_y || w != g_tip_w || h != g_tip_h) {
+        g_tip_x = sx; g_tip_y = sy; g_tip_w = w; g_tip_h = h;
+        dock_set_window_bounds(g_tip_wid, sx, sy, w, h);
+    }
+    if (g_tip_dark_applied != g_dark_mode) {
+        g_tip_dark_applied = g_dark_mode;
+        (void)SLSWindowSetBackdropMaterial(
+            g_cid, g_tip_wid,
+            SLBackdropMaterialPopover,
+            g_dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight,
+            20.0f, 8.0f, -1.0f);
+        (void)SLSSetWindowShadowAndRimParameters(g_cid, g_tip_wid, 10.0, 0.28, 0, 3, 1);
+    }
+
+    if (dock_ensure_surface_size(&g_tip_surf, &g_tip_surf_w, &g_tip_surf_h, g_tip_wid, w, h) != 0) return;
+    if (IOSurfaceLock(g_tip_surf, 0, NULL) == KERN_SUCCESS) {
+        uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_tip_surf);
+        size_t bpr = IOSurfaceGetBytesPerRow(g_tip_surf);
+        memset(base, 0, bpr * (size_t)h);
+        uint8_t tr = g_dark_mode ? 244 : 22;
+        uint8_t tg = g_dark_mode ? 247 : 26;
+        uint8_t tb = g_dark_mode ? 252 : 36;
+        dock_draw_ct_text(base, bpr, w, h,
+                          text, g_font_tip, 0, 0, w, h, 1, (double)(w - 16),
+                          tr, tg, tb, 255);
+        IOSurfaceUnlock(g_tip_surf, 0, NULL);
+    }
+
+    dock_sls_flush(g_tip_wid, w, h);
+    if (!g_tip_visible) {
+        g_tip_visible = 1;
+        SLSOrderWindow(g_cid, g_tip_wid, kCGSOrderAbove, 0);
+    }
+}
+
+/* ---- Main Dock Rendering (Frosted Pill Window + Transparent Icon Overlay) ---- */
 
 static void dock_render_locked(void)
 {
     if (!g_surf) return;
     dock_compute_layout_locked();
 
-    if (IOSurfaceLock(g_surf, 0, NULL) != KERN_SUCCESS) return;
-    uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_surf);
-    size_t bpr = IOSurfaceGetBytesPerRow(g_surf);
     int W = g_dock_w, H = g_dock_h;
-
-    memset(base, 0, bpr * (size_t)H);
-
-    /* Compute tight glass shelf pill around tiles */
     int pill_y = DOCK_PILL_Y;
     int pill_h = DOCK_PILL_H;
     int pill_x = 6;
@@ -1379,25 +1959,42 @@ static void dock_render_locked(void)
         }
     }
 
-    /* Soft floating drop shadow under Dock shelf */
-    fill_rrect(base, bpr, W, H, pill_x - 2, pill_y + 3, pill_w + 4, pill_h + 2, 20, 4, 8, 18, g_dark_mode ? 96 : 52);
-    fill_rrect(base, bpr, W, H, pill_x,     pill_y + 1, pill_w,     pill_h + 1, 18, 6, 10, 22, g_dark_mode ? 84 : 46);
-
-    /* Appearance-aware frosted glass shelf */
-    if (g_dark_mode) {
-        /* Dark Mode: deep obsidian glass + subtle top specular rim */
-        fill_rrect(base, bpr, W, H, pill_x,     pill_y,     pill_w,     pill_h,     18, 255, 255, 255, 68);
-        fill_rrect(base, bpr, W, H, pill_x + 1, pill_y + 1, pill_w - 2, pill_h - 2, 17, 30, 34, 44, 218);
-        fill_rrect(base, bpr, W, H, pill_x + 2, pill_y + 2, pill_w - 4, pill_h / 2 - 2, 15, 255, 255, 255, 22);
-    } else {
-        /* Light Mode: frosted pearlescent glass + crisp specular highlight */
-        fill_rrect(base, bpr, W, H, pill_x,     pill_y,     pill_w,     pill_h,     18, 255, 255, 255, 198);
-        fill_rrect(base, bpr, W, H, pill_x + 1, pill_y + 1, pill_w - 2, pill_h - 2, 17, 236, 243, 252, 204);
-        fill_rrect(base, bpr, W, H, pill_x + 2, pill_y + 2, pill_w - 4, pill_h / 2 - 2, 15, 255, 255, 255, 64);
+    /* 1. Update tight SkyLight frosted-glass Dock pill window (g_pill_wid, level 19) */
+    if (g_pill_wid != 0) {
+        int abs_px = g_dock_x + pill_x;
+        int abs_py = g_dock_y + pill_y;
+        int pill_dirty = 0;
+        if (abs_px != g_pill_x || abs_py != g_pill_y || pill_w != g_pill_w || pill_h != g_pill_h) {
+            g_pill_x = abs_px; g_pill_y = abs_py; g_pill_w = pill_w; g_pill_h = pill_h;
+            dock_set_window_bounds(g_pill_wid, abs_px, abs_py, pill_w, pill_h);
+            pill_dirty = 1;
+        }
+        if (g_pill_dark_applied != g_dark_mode) {
+            g_pill_dark_applied = g_dark_mode;
+            (void)SLSWindowSetBackdropMaterial(
+                g_cid, g_pill_wid,
+                SLBackdropMaterialDock,
+                g_dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight,
+                28.0f, 17.5f, -1.0f);
+            (void)SLSSetWindowShadowAndRimParameters(g_cid, g_pill_wid, 18.0, 0.34, 0, 6, 1);
+            pill_dirty = 1;
+        }
+        if (pill_dirty)
+            dock_sls_flush(g_pill_wid, pill_w, pill_h);
     }
+
+    /* 2. Draw transparent overlay (icons, thin separators, running dots, badges) onto g_wid */
+    if (IOSurfaceLock(g_surf, 0, NULL) != KERN_SUCCESS) return;
+    uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_surf);
+    size_t bpr = IOSurfaceGetBytesPerRow(g_surf);
+    memset(base, 0, bpr * (size_t)H);
 
     int prev_group = -1;
     int baseline_y = pill_y + pill_h - 11; /* bottom of resting icons above running dots */
+    int tip_show = 0;
+    const char *tip_text = NULL;
+    int tip_anchor_x = 0;
+    int tip_tile_top = pill_y;
 
     for (int i = 0; i < g_tile_count; i++) {
         dock_tile_t *t = &g_tiles[i];
@@ -1406,13 +2003,13 @@ static void dock_render_locked(void)
         int sz = t->draw_size;
         int tx = t->local_x - sz / 2;
 
-        /* Vertical separator between pinned, transient running, and stacks/minimized */
+        /* Crisp 1px translucent vertical separator between pinned, transient, and stacks */
         if (prev_group != -1 && grp != prev_group) {
-            int sx = tx - 8;
+            int sx = tx - 7;
             if (g_dark_mode)
-                fill_rrect(base, bpr, W, H, sx, pill_y + 11, 2, pill_h - 22, 1, 255, 255, 255, 76);
+                fill_rrect(base, bpr, W, H, sx, pill_y + 12, 1, pill_h - 24, 0, 255, 255, 255, 64);
             else
-                fill_rrect(base, bpr, W, H, sx, pill_y + 11, 2, pill_h - 22, 1, 88, 106, 134, 150);
+                fill_rrect(base, bpr, W, H, sx, pill_y + 12, 1, pill_h - 24, 0, 20, 28, 42, 56);
         }
         prev_group = grp;
 
@@ -1425,114 +2022,106 @@ static void dock_render_locked(void)
             bounce_y = g_bounce_offset_y;
         }
 
-        int ty = baseline_y - sz + (pressed ? 2 : 0) + bounce_y;
-        if (ty < 24) ty = 24;
-
-        /* Subtle hover glow halo */
-        if (hovered) {
-            fill_rrect(base, bpr, W, H, tx - 3, ty - 3, sz + 6, sz + 6, sz / 4 + 2,
-                       255, 255, 255, g_dark_mode ? 54 : 112);
-        }
+        int hover_lift = hovered ? -2 : 0;
+        int ty = baseline_y - sz + (pressed ? 2 : 0) + bounce_y + hover_lift;
+        if (ty < 28) ty = 28;
 
         dock_draw_tile_icon_locked(base, bpr, W, H, t, tx, ty, sz, pressed);
 
-        /* Crisp running-indicator dot below active apps */
-        if (t->is_running && t->kind != DOCK_TILE_STACK_APPS) {
-            if (g_dark_mode)
-                fill_circle(base, bpr, W, H, t->local_x, pill_y + pill_h - 5, 2.4f, 236, 242, 252, 245);
-            else
-                fill_circle(base, bpr, W, H, t->local_x, pill_y + pill_h - 5, 2.4f, 26, 36, 54, 240);
+        /* Crisp 4px glowing running-indicator dot centered below active apps */
+        if (t->is_running && t->kind != DOCK_TILE_STACK_APPS && t->kind != DOCK_TILE_STACK_DOWNLOADS) {
+            int dot_y = pill_y + pill_h - 5;
+            if (g_dark_mode) {
+                fill_circle(base, bpr, W, H, t->local_x, dot_y, 3.2f, 220, 232, 255, 58);
+                fill_circle(base, bpr, W, H, t->local_x, dot_y, 2.0f, 240, 246, 255, 242);
+            } else {
+                fill_circle(base, bpr, W, H, t->local_x, dot_y, 2.0f, 28, 34, 46, 218);
+            }
         }
 
         /* Red NSDockTile notification badge pill (top-right) */
         if (t->badge[0] != '\0') {
-            int blen = (int)strlen(t->badge);
-            int bw = blen * 6 + 8;
-            if (bw < 16) bw = 16;
-            int bx = tx + sz - bw + 4;
+            double bw_f = dock_measure_text(t->badge, g_font_badge);
+            int bw = (int)ceil(bw_f) + 10;
+            if (bw < 17) bw = 17;
+            int bh = 16;
+            int bx = tx + sz - bw + 5;
             int by = ty - 4;
-            fill_rrect(base, bpr, W, H, bx, by, bw, 15, 7, 236, 48, 48, 255);
-            draw_text(base, bpr, W, H, bx + 4, by + 4, t->badge, 1, 255, 255, 255);
+            fill_rrect(base, bpr, W, H, bx, by + 1, bw, bh, bh / 2, 0, 0, 0, 56);
+            fill_rrect(base, bpr, W, H, bx, by, bw, bh, bh / 2, 255, 59, 48, 255);
+            dock_draw_ct_text(base, bpr, W, H, t->badge, g_font_badge,
+                              bx, by, bw, bh, 1, (double)(bw - 4), 255, 255, 255, 255);
         }
 
-        /* Centered floating pill tooltip above hovered tile */
-        if (hovered && t->name[0] != '\0' && !g_ctx_open) {
-            int lw = text_width_px(t->name, 1) + 18;
-            int lx = t->local_x - lw / 2;
-            if (lx < 4) lx = 4;
-            if (lx + lw > W - 4) lx = W - 4 - lw;
-            int ly = ty - 25;
-            if (ly < 2) ly = 2;
-
-            if (g_dark_mode) {
-                fill_rrect(base, bpr, W, H, lx,     ly,     lw,     19, 9, 255, 255, 255, 74);
-                fill_rrect(base, bpr, W, H, lx + 1, ly + 1, lw - 2, 17, 8, 34, 38, 48, 242);
-                draw_text(base, bpr, W, H, lx + 9, ly + 6, t->name, 1, 246, 248, 252);
-            } else {
-                fill_rrect(base, bpr, W, H, lx,     ly,     lw,     19, 9, 180, 192, 210, 210);
-                fill_rrect(base, bpr, W, H, lx + 1, ly + 1, lw - 2, 17, 8, 246, 249, 254, 244);
-                draw_text(base, bpr, W, H, lx + 9, ly + 6, t->name, 1, 24, 30, 44);
-            }
-            /* Small downward pointer nib centered on tile */
-            int px = t->local_x;
-            for (int r = 0; r < 4; r++) {
-                for (int dx = -(3 - r); dx <= (3 - r); dx++) {
-                    if (g_dark_mode)
-                        put_px(base, bpr, W, H, px + dx, ly + 19 + r, 34, 38, 48, 238);
-                    else
-                        put_px(base, bpr, W, H, px + dx, ly + 19 + r, 246, 249, 254, 240);
-                }
-            }
+        if (hovered && t->name[0] != '\0' && !g_ctx_open && !g_stack_open) {
+            tip_show = 1;
+            tip_text = t->name;
+            tip_anchor_x = t->local_x;
+            tip_tile_top = ty;
         }
     }
 
     IOSurfaceUnlock(g_surf, 0, NULL);
     dock_sls_flush(g_wid, W, H);
+    dock_update_tooltip_locked(tip_show, tip_text, tip_anchor_x, tip_tile_top);
     dock_write_ready_file_locked();
 }
 
-/* ---- Right-Click Context Menu Rendering & Actions ---- */
+/* ---- Right-Click Frosted Context Menu Rendering & Actions ---- */
 
 static void dock_render_ctx_locked(void)
 {
     if (!g_ctx_surf || g_ctx_wid == 0 || !g_ctx_open) return;
+
+    /* Sync frosted glass appearance + tight bounds */
+    (void)SLSWindowSetBackdropMaterial(
+        g_cid, g_ctx_wid,
+        SLBackdropMaterialMenu,
+        g_dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight,
+        22.0f, 10.0f, -1.0f);
+    (void)SLSSetWindowShadowAndRimParameters(g_cid, g_ctx_wid, 14.0, 0.32, 0, 5, 1);
+
+    int W = g_ctx_w, H = g_ctx_h;
+    if (dock_ensure_surface_size(&g_ctx_surf, &g_ctx_surf_w, &g_ctx_surf_h, g_ctx_wid, W, H) != 0) return;
     if (IOSurfaceLock(g_ctx_surf, 0, NULL) != KERN_SUCCESS) return;
     uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_ctx_surf);
     size_t bpr = IOSurfaceGetBytesPerRow(g_ctx_surf);
-    int W = g_ctx_w, H = g_ctx_h;
+    /* Clear to fully transparent — SkyLight compositor provides the frosted glass */
     memset(base, 0, bpr * (size_t)H);
 
-    uint8_t bg_r = g_dark_mode ? 36  : 248;
-    uint8_t bg_g = g_dark_mode ? 40  : 250;
-    uint8_t bg_b = g_dark_mode ? 50  : 254;
-    uint8_t bd_r = g_dark_mode ? 88  : 186;
-    uint8_t bd_g = g_dark_mode ? 94  : 196;
-    uint8_t bd_b = g_dark_mode ? 108 : 212;
-    uint8_t fg_r = g_dark_mode ? 242 : 22;
-    uint8_t fg_g = g_dark_mode ? 245 : 28;
-    uint8_t fg_b = g_dark_mode ? 250 : 40;
-    uint8_t dim_r = g_dark_mode ? 120 : 148;
-    uint8_t dim_g = g_dark_mode ? 126 : 156;
-    uint8_t dim_b = g_dark_mode ? 138 : 170;
-
-    fill_rrect(base, bpr, W, H, 0, 0, W, H, 10, bd_r, bd_g, bd_b, 230);
-    fill_rrect(base, bpr, W, H, 1, 1, W - 2, H - 2, 9, bg_r, bg_g, bg_b, 246);
+    uint8_t fg_r  = g_dark_mode ? 242 : 24;
+    uint8_t fg_g  = g_dark_mode ? 245 : 28;
+    uint8_t fg_b  = g_dark_mode ? 250 : 38;
+    uint8_t dim_r = g_dark_mode ? 136 : 142;
+    uint8_t dim_g = g_dark_mode ? 142 : 148;
+    uint8_t dim_b = g_dark_mode ? 154 : 160;
+    uint8_t sep_r = g_dark_mode ? 255 : 0;
+    uint8_t sep_g = g_dark_mode ? 255 : 0;
+    uint8_t sep_b = g_dark_mode ? 255 : 0;
+    uint8_t sep_a = g_dark_mode ? 38  : 30;
+    uint8_t sel_r = g_dark_mode ? 10  : 0;
+    uint8_t sel_g = g_dark_mode ? 132 : 122;
+    uint8_t sel_b = 255;
 
     for (int i = 0; i < g_ctx_item_count; i++) {
         dock_ctx_item_t *it = &g_ctx_items[i];
         if (it->is_sep) {
             int sy = (it->y0 + it->y1) / 2;
-            fill_rrect(base, bpr, W, H, 10, sy, W - 20, 1, 0, bd_r, bd_g, bd_b, 160);
+            fill_rrect(base, bpr, W, H, 12, sy, W - 24, 1, 0, sep_r, sep_g, sep_b, sep_a);
             continue;
         }
         int hov = (i == g_ctx_hover_row && it->enabled);
         if (hov) {
-            fill_rrect(base, bpr, W, H, 6, it->y0 + 1, W - 12, (it->y1 - it->y0) - 2, 5, 42, 132, 244, 245);
+            fill_rrect(base, bpr, W, H, 5, it->y0 + 1, W - 10, (it->y1 - it->y0) - 2,
+                       5, sel_r, sel_g, sel_b, 255);
         }
         uint8_t tr = hov ? 255 : (it->enabled ? fg_r : dim_r);
         uint8_t tg = hov ? 255 : (it->enabled ? fg_g : dim_g);
         uint8_t tb = hov ? 255 : (it->enabled ? fg_b : dim_b);
-        draw_text(base, bpr, W, H, 14, it->y0 + (it->y1 - it->y0 - 7) / 2, it->label, 1, tr, tg, tb);
+        dock_draw_ct_text(base, bpr, W, H,
+                          it->label, g_font_ctx,
+                          14, it->y0, W - 28, it->y1 - it->y0,
+                          0, (double)(W - 28), tr, tg, tb, 255);
     }
 
     IOSurfaceUnlock(g_ctx_surf, 0, NULL);
@@ -1579,7 +2168,7 @@ static void dock_open_ctx_locked(int tile_idx)
     it = &g_ctx_items[g_ctx_item_count++];
     memset(it, 0, sizeof(*it));
     it->is_sep = 1;
-    it->y0 = y; it->y1 = y + 8; y += 8;
+    it->y0 = y; it->y1 = y + 9; y += 9;
 
     /* Options -> Keep in Dock / Remove from Dock */
     it = &g_ctx_items[g_ctx_item_count++];
@@ -1587,11 +2176,11 @@ static void dock_open_ctx_locked(int tile_idx)
     if (g_ctx_target.is_pinned) {
         it->action = CTX_ACT_REMOVE_FROM_DOCK;
         it->enabled = (g_ctx_target.app_path[0] != '\0');
-        snprintf(it->label, sizeof(it->label), "Options: Remove from Dock");
+        snprintf(it->label, sizeof(it->label), "Remove from Dock");
     } else {
         it->action = CTX_ACT_KEEP_IN_DOCK;
         it->enabled = (g_ctx_target.app_path[0] != '\0');
-        snprintf(it->label, sizeof(it->label), "Options: Keep in Dock");
+        snprintf(it->label, sizeof(it->label), "Keep in Dock");
     }
     it->y0 = y; it->y1 = y + CTX_ROW_H; y += CTX_ROW_H;
 
@@ -1600,7 +2189,7 @@ static void dock_open_ctx_locked(int tile_idx)
         it = &g_ctx_items[g_ctx_item_count++];
         memset(it, 0, sizeof(*it));
         it->is_sep = 1;
-        it->y0 = y; it->y1 = y + 8; y += 8;
+        it->y0 = y; it->y1 = y + 9; y += 9;
 
         it = &g_ctx_items[g_ctx_item_count++];
         memset(it, 0, sizeof(*it));
@@ -1611,7 +2200,7 @@ static void dock_open_ctx_locked(int tile_idx)
     }
 
     g_ctx_h = y + CTX_PAD_Y;
-    if (g_ctx_h > 160) g_ctx_h = 160;
+    if (g_ctx_h > CTX_MAX_H) g_ctx_h = CTX_MAX_H;
 
     int anchor_x = g_dock_x + g_ctx_target.local_x;
     int px = anchor_x - g_ctx_w / 2;
@@ -1623,8 +2212,7 @@ static void dock_open_ctx_locked(int tile_idx)
     g_ctx_y = py;
     g_ctx_open = 1;
 
-    CGPoint pt = CGPointMake((CGFloat)g_ctx_x, (CGFloat)g_ctx_y);
-    SLSMoveWindow(g_cid, g_ctx_wid, &pt);
+    dock_set_window_bounds(g_ctx_wid, g_ctx_x, g_ctx_y, g_ctx_w, g_ctx_h);
     dock_render_ctx_locked();
     SLSOrderWindow(g_cid, g_ctx_wid, kCGSOrderAbove, 0);
     dock_render_locked();
@@ -1632,7 +2220,7 @@ static void dock_open_ctx_locked(int tile_idx)
             g_ctx_target.name, g_ctx_x, g_ctx_y, g_ctx_w, g_ctx_h);
 }
 
-/* ---- /Applications Stack Popup Rendering & Enumeration ---- */
+/* ---- /Applications & ~/Downloads Frosted Stack Popover ---- */
 
 static void dock_scan_applications_stack_locked(void)
 {
@@ -1714,58 +2302,71 @@ static void dock_scan_downloads_stack_locked(void)
 static void dock_render_stack_locked(void)
 {
     if (!g_stack_surf || g_stack_wid == 0 || !g_stack_open) return;
+
+    /* Sync frosted glass popover backdrop material */
+    (void)SLSWindowSetBackdropMaterial(
+        g_cid, g_stack_wid,
+        SLBackdropMaterialPopover,
+        g_dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight,
+        24.0f, 14.0f, -1.0f);
+    (void)SLSSetWindowShadowAndRimParameters(g_cid, g_stack_wid, 18.0, 0.36, 0, 6, 1);
+
+    int W = g_stack_w, H = g_stack_h;
+    if (dock_ensure_surface_size(&g_stack_surf, &g_stack_surf_w, &g_stack_surf_h, g_stack_wid, W, H) != 0) return;
     if (IOSurfaceLock(g_stack_surf, 0, NULL) != KERN_SUCCESS) return;
     uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_stack_surf);
     size_t bpr = IOSurfaceGetBytesPerRow(g_stack_surf);
-    int W = STACK_MAX_W, H = STACK_MAX_H;
+    /* Clear to transparent — SkyLight compositor renders the frosted glass */
     memset(base, 0, bpr * (size_t)H);
 
-    int rows = (g_stack_app_count + STACK_COLS - 1) / STACK_COLS;
-    if (rows < 1) rows = 1;
-    if (rows > 3) rows = 3;
-    int box_h = STACK_HEADER_H + STACK_PAD_Y * 2 + rows * STACK_CELL_H;
-    if (box_h > H) box_h = H;
-    int box_y = H - box_h; /* anchor to bottom of popup window right above Dock */
+    uint8_t fg_r  = g_dark_mode ? 244 : 22;
+    uint8_t fg_g  = g_dark_mode ? 247 : 26;
+    uint8_t fg_b  = g_dark_mode ? 252 : 36;
+    uint8_t sub_r = g_dark_mode ? 186 : 74;
+    uint8_t sub_g = g_dark_mode ? 194 : 84;
+    uint8_t sub_b = g_dark_mode ? 208 : 102;
+    uint8_t sep_r = g_dark_mode ? 255 : 0;
+    uint8_t sep_g = g_dark_mode ? 255 : 0;
+    uint8_t sep_b = g_dark_mode ? 255 : 0;
+    uint8_t sep_a = g_dark_mode ? 34  : 26;
+    uint8_t sel_r = g_dark_mode ? 10  : 0;
+    uint8_t sel_g = g_dark_mode ? 132 : 122;
+    uint8_t sel_b = 255;
 
-    uint8_t bg_r = g_dark_mode ? 34  : 246;
-    uint8_t bg_g = g_dark_mode ? 38  : 249;
-    uint8_t bg_b = g_dark_mode ? 48  : 254;
-    uint8_t bd_r = g_dark_mode ? 88  : 184;
-    uint8_t bd_g = g_dark_mode ? 96  : 196;
-    uint8_t bd_b = g_dark_mode ? 112 : 212;
-    uint8_t fg_r = g_dark_mode ? 242 : 22;
-    uint8_t fg_g = g_dark_mode ? 246 : 28;
-    uint8_t fg_b = g_dark_mode ? 252 : 40;
-    uint8_t sub_r = g_dark_mode ? 164 : 96;
-    uint8_t sub_g = g_dark_mode ? 172 : 108;
-    uint8_t sub_b = g_dark_mode ? 186 : 126;
-
-    fill_rrect(base, bpr, W, H, 0, box_y, W, box_h, 14, bd_r, bd_g, bd_b, 224);
-    fill_rrect(base, bpr, W, H, 1, box_y + 1, W - 2, box_h - 2, 13, bg_r, bg_g, bg_b, 244);
-
-    /* Header */
-    char hdr[64];
+    /* Header title + subtle right-aligned item count */
     const char *sname = (g_stack_kind == DOCK_TILE_STACK_DOWNLOADS) ? "Downloads" : "Applications";
-    snprintf(hdr, sizeof(hdr), "%s (%d)", sname, g_stack_app_count);
-    draw_text(base, bpr, W, H, STACK_PAD_X, box_y + 11, hdr, 1, fg_r, fg_g, fg_b);
-    fill_rrect(base, bpr, W, H, STACK_PAD_X, box_y + STACK_HEADER_H - 2, W - STACK_PAD_X * 2, 1, 0, bd_r, bd_g, bd_b, 140);
+    char cnt_str[32];
+    snprintf(cnt_str, sizeof(cnt_str), "%d %s", g_stack_app_count,
+             g_stack_app_count == 1 ? "item" : "items");
+    dock_draw_ct_text(base, bpr, W, H,
+                      sname, g_font_hdr,
+                      STACK_PAD_X, 2, W - STACK_PAD_X * 2 - 64, STACK_HEADER_H - 4,
+                      0, (double)(W - STACK_PAD_X * 2 - 64), fg_r, fg_g, fg_b, 255);
+    dock_draw_ct_text(base, bpr, W, H,
+                      cnt_str, g_font_hdr_sub,
+                      W - STACK_PAD_X - 72, 2, 72, STACK_HEADER_H - 4,
+                      2, 72.0, sub_r, sub_g, sub_b, 255);
+    fill_rrect(base, bpr, W, H,
+               STACK_PAD_X, STACK_HEADER_H - 1, W - STACK_PAD_X * 2, 1, 0, sep_r, sep_g, sep_b, sep_a);
 
     if (g_stack_app_count == 0) {
-        const char *empty_msg = "Folder is empty";
-        int ew = text_width_px(empty_msg, 1);
-        draw_text(base, bpr, W, H, (W - ew) / 2, box_y + STACK_HEADER_H + STACK_PAD_Y + 26,
-                  empty_msg, 1, sub_r, sub_g, sub_b);
+        dock_draw_ct_text(base, bpr, W, H,
+                          "Folder is empty", g_font_ctx,
+                          0, STACK_HEADER_H + STACK_PAD_Y, W, STACK_CELL_H,
+                          1, (double)(W - 24), sub_r, sub_g, sub_b, 255);
     }
 
     for (int i = 0; i < g_stack_app_count; i++) {
         int col = i % STACK_COLS;
         int row = i / STACK_COLS;
         int cx0 = STACK_PAD_X + col * STACK_CELL_W;
-        int cy0 = box_y + STACK_HEADER_H + STACK_PAD_Y + row * STACK_CELL_H;
+        int cy0 = STACK_HEADER_H + STACK_PAD_Y + row * STACK_CELL_H;
+        int hov = (i == g_stack_hover_idx);
 
-        if (i == g_stack_hover_idx) {
-            fill_rrect(base, bpr, W, H, cx0 + 2, cy0 + 2, STACK_CELL_W - 4, STACK_CELL_H - 4, 8,
-                       42, 132, 244, g_dark_mode ? 96 : 64);
+        if (hov) {
+            fill_rrect(base, bpr, W, H,
+                       cx0 + 3, cy0 + 2, STACK_CELL_W - 6, STACK_CELL_H - 4, 9,
+                       sel_r, sel_g, sel_b, g_dark_mode ? 225 : 230);
         }
 
         int isz = 44;
@@ -1773,23 +2374,27 @@ static void dock_render_stack_locked(void)
         int iy = cy0 + 6;
         dock_icon_entry_t *ic = (g_stack_kind == DOCK_TILE_STACK_APPS || g_stack_apps[i].icon_src != 0)
             ? dock_load_icon_locked(g_stack_apps[i].app_path) : NULL;
-        if (ic) {
-            dock_blit_icon_scaled(base, bpr, W, H, ic->pixels, DOCK_ICON_TEX_DIM, DOCK_ICON_TEX_DIM,
-                                  ix, iy, isz, isz);
+        if (ic && ic->source_kind >= 1 && ic->source_kind <= 3) {
+            fill_rrect(base, bpr, W, H,
+                       ix + 1, iy + 3, isz - 2, isz - 1, isz / 4, 6, 10, 20, g_dark_mode ? 84 : 52);
+            dock_blit_premul_scaled(base, bpr, W, H,
+                                    ic->pixels, DOCK_ICON_TEX_DIM, DOCK_ICON_TEX_DIM,
+                                    ix, iy, isz, isz);
         } else {
-            fill_rrect(base, bpr, W, H, ix, iy, isz, isz, 10,
-                       g_stack_apps[i].cr, g_stack_apps[i].cg, g_stack_apps[i].cb, 255);
+            squircle_style_t st = dock_style_for_app(g_stack_apps[i].name, "", DOCK_TILE_PINNED);
+            dock_draw_squircle_icon_locked(base, bpr, W, H,
+                                           ix, iy, isz, 0, &st);
         }
 
-        /* Truncated centered label */
-        char lbl[13];
-        strncpy(lbl, g_stack_apps[i].name, 12);
-        lbl[12] = '\0';
-        int tw = text_width_px(lbl, 1);
-        draw_text(base, bpr, W, H, cx0 + (STACK_CELL_W - tw) / 2, iy + isz + 8, lbl, 1,
-                  (i == g_stack_hover_idx) ? fg_r : sub_r,
-                  (i == g_stack_hover_idx) ? fg_g : sub_g,
-                  (i == g_stack_hover_idx) ? fg_b : sub_b);
+        /* Crisp CoreText centered label with automatic ellipsis truncation */
+        dock_draw_ct_text(base, bpr, W, H,
+                          g_stack_apps[i].name, g_font_stack,
+                          cx0 + 4, iy + isz + 4, STACK_CELL_W - 8, 20,
+                          1, (double)(STACK_CELL_W - 10),
+                          hov ? 255 : fg_r,
+                          hov ? 255 : fg_g,
+                          hov ? 255 : fg_b,
+                          hov ? 255 : (g_dark_mode ? 236 : 230));
     }
 
     IOSurfaceUnlock(g_stack_surf, 0, NULL);
@@ -1822,6 +2427,12 @@ static void dock_open_stack_locked(dock_tile_kind_t kind)
     else
         dock_scan_applications_stack_locked();
 
+    int rows = (g_stack_app_count + STACK_COLS - 1) / STACK_COLS;
+    if (rows < 1) rows = 1;
+    if (rows > 3) rows = 3;
+    int box_h = STACK_HEADER_H + STACK_PAD_Y * 2 + rows * STACK_CELL_H;
+    if (box_h > STACK_MAX_H) box_h = STACK_MAX_H;
+
     /* Find stack tile center */
     int anchor_x = g_dock_x + g_dock_w - 40;
     for (int i = 0; i < g_tile_count; i++) {
@@ -1833,18 +2444,17 @@ static void dock_open_stack_locked(dock_tile_kind_t kind)
     int px = anchor_x - STACK_MAX_W / 2;
     if (px + STACK_MAX_W > g_disp_w - 8) px = g_disp_w - STACK_MAX_W - 8;
     if (px < 8) px = 8;
-    int py = g_dock_y + DOCK_PILL_Y - STACK_MAX_H - 10;
+    int py = g_dock_y + DOCK_PILL_Y - box_h - 10;
     if (py < CA_MENUBAR_HEIGHT + 8) py = CA_MENUBAR_HEIGHT + 8;
 
     g_stack_x = px;
     g_stack_y = py;
     g_stack_w = STACK_MAX_W;
-    g_stack_h = STACK_MAX_H;
+    g_stack_h = box_h;
     g_stack_hover_idx = -1;
     g_stack_open = 1;
 
-    CGPoint pt = CGPointMake((CGFloat)g_stack_x, (CGFloat)g_stack_y);
-    SLSMoveWindow(g_cid, g_stack_wid, &pt);
+    dock_set_window_bounds(g_stack_wid, g_stack_x, g_stack_y, g_stack_w, g_stack_h);
     dock_render_stack_locked();
     SLSOrderWindow(g_cid, g_stack_wid, kCGSOrderAbove, 0);
     dock_render_locked();
@@ -2135,21 +2745,16 @@ static void dock_handle_left_click(int sx, int sy)
         return;
     }
 
-    /* 2. If /Applications stack popup is open, handle app click or outside dismiss */
+    /* 2. If /Applications or ~/Downloads stack popup is open, handle app click or outside dismiss */
     dock_tile_t stack_launch;
     int do_stack_launch = 0;
     int handled_stack = 0;
     pthread_mutex_lock(&g_lock);
     if (g_stack_open) {
-        int rows = (g_stack_app_count + STACK_COLS - 1) / STACK_COLS;
-        if (rows < 1) rows = 1;
-        if (rows > 3) rows = 3;
-        int box_h = STACK_HEADER_H + STACK_PAD_Y * 2 + rows * STACK_CELL_H;
-        int box_y = STACK_MAX_H - box_h;
         if (sx >= g_stack_x && sx < g_stack_x + g_stack_w &&
-            sy >= g_stack_y + box_y && sy < g_stack_y + g_stack_h) {
+            sy >= g_stack_y && sy < g_stack_y + g_stack_h) {
             int lx = sx - g_stack_x - STACK_PAD_X;
-            int ly = sy - (g_stack_y + box_y + STACK_HEADER_H + STACK_PAD_Y);
+            int ly = sy - (g_stack_y + STACK_HEADER_H + STACK_PAD_Y);
             if (lx >= 0 && ly >= 0) {
                 int col = lx / STACK_CELL_W;
                 int row = ly / STACK_CELL_H;
@@ -2305,19 +2910,14 @@ static void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef 
         return;
     }
 
-    /* Hover tracking for /Applications Stack Popup */
+    /* Hover tracking for /Applications & ~/Downloads Stack Popup */
     if (g_stack_open) {
         pthread_mutex_lock(&g_lock);
         int ns = -1;
-        int rows = (g_stack_app_count + STACK_COLS - 1) / STACK_COLS;
-        if (rows < 1) rows = 1;
-        if (rows > 3) rows = 3;
-        int box_h = STACK_HEADER_H + STACK_PAD_Y * 2 + rows * STACK_CELL_H;
-        int box_y = STACK_MAX_H - box_h;
         if (g_cur_x >= g_stack_x && g_cur_x < g_stack_x + g_stack_w &&
-            g_cur_y >= g_stack_y + box_y && g_cur_y < g_stack_y + g_stack_h) {
+            g_cur_y >= g_stack_y && g_cur_y < g_stack_y + g_stack_h) {
             int lx = g_cur_x - g_stack_x - STACK_PAD_X;
-            int ly = g_cur_y - (g_stack_y + box_y + STACK_HEADER_H + STACK_PAD_Y);
+            int ly = g_cur_y - (g_stack_y + STACK_HEADER_H + STACK_PAD_Y);
             if (lx >= 0 && ly >= 0) {
                 int col = lx / STACK_CELL_W;
                 int row = ly / STACK_CELL_H;
@@ -2383,6 +2983,8 @@ int main(int argc, char **argv)
     signal(SIGINT, on_sig);
 
     g_proc_pidpath_fn = (int (*)(int, void *, uint32_t))dlsym(RTLD_DEFAULT, "proc_pidpath");
+    dock_init_coreui_once();
+    dock_init_coretext_once();
 
     for (int i = 0; i < 40 && !g_stop; i++) {
         if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &g_carender) == KERN_SUCCESS &&
@@ -2407,7 +3009,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "DOCK: checked in %s port=%u\n", EDEN_DOCK_SERVICE_NAME, svc);
     }
 
-    /* Query live display dimensions from SkyLightServer */
+    /* Query live display dimensions & backing scale from SkyLightServer */
     {
         union {
             ca_msg_desktop_ctrl_req_t req;
@@ -2428,56 +3030,109 @@ int main(int argc, char **argv)
             g_disp_w = (int)u.rep.disp_width;
             g_disp_h = (int)u.rep.disp_height;
         }
+        double sc = 1.0;
+        if (SLSGetDisplayBackingScaleFactor(SLMainDisplayID(), &sc) == kSLSErrorSuccess && sc >= 1.0)
+            g_backing_scale = sc;
     }
 
-    /* Generous centered Dock surface supporting magnification, bounce & tooltips */
+    /* Generous centered Dock overlay supporting magnification, bounce & dots */
     g_dock_w = (g_disp_w >= 860) ? 820 : (g_disp_w - 40);
     g_dock_h = DOCK_HEIGHT;
     g_dock_x = (g_disp_w - g_dock_w) / 2;
     g_dock_y = g_disp_h - g_dock_h - 4;
 
     g_cid = SLSMainConnectionID();
-    CGRect localR = CGRectMake(0, 0, g_dock_w, g_dock_h);
-    CGSRegionRef rgn = NULL;
-    if (g_cid == 0 || SLSNewRegionWithRect(&localR, &rgn) != kSLSErrorSuccess || !rgn) return 1;
-    if (SLSNewWindow(g_cid, 2, (float)g_dock_x, (float)g_dock_y, rgn, &g_wid) != kSLSErrorSuccess || g_wid == 0) {
-        SLSReleaseRegion(rgn);
-        return 1;
+    if (g_cid == 0) return 1;
+
+    /* 1. Frosted Dock Pill Backdrop Window (level 20, tight pill bounds; >=20 excludes from CA_MSG_WIN_LIST) */
+    {
+        CGRect pr = CGRectMake(0, 0, (CGFloat)g_dock_w, (CGFloat)DOCK_PILL_H);
+        CGSRegionRef prgn = NULL;
+        if (SLSNewRegionWithRect(&pr, &prgn) == kSLSErrorSuccess && prgn) {
+            if (SLSNewWindow(g_cid, 2, (float)g_dock_x, (float)(g_dock_y + DOCK_PILL_Y),
+                             prgn, &g_pill_wid) == kSLSErrorSuccess && g_pill_wid != 0) {
+                g_pill_surf = dock_create_surface(g_dock_w, DOCK_PILL_H);
+                if (g_pill_surf) {
+                    dock_clear_surface(g_pill_surf);
+                    if (dock_sls_set_surface(g_pill_wid, g_pill_surf) == 0) {
+                        dock_sls_set_attrs(g_pill_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 20, 0);
+                        SLSOrderWindow(g_cid, g_pill_wid, kCGSOrderAbove, 0);
+                    }
+                }
+            }
+            SLSReleaseRegion(prgn);
+        }
     }
-    SLSReleaseRegion(rgn);
+
+    /* 2. Transparent Icon/Separator Overlay Window (level 21, NO backdrop) */
+    {
+        CGRect localR = CGRectMake(0, 0, (CGFloat)g_dock_w, (CGFloat)g_dock_h);
+        CGSRegionRef rgn = NULL;
+        if (SLSNewRegionWithRect(&localR, &rgn) != kSLSErrorSuccess || !rgn) return 1;
+        if (SLSNewWindow(g_cid, 2, (float)g_dock_x, (float)g_dock_y, rgn, &g_wid) != kSLSErrorSuccess || g_wid == 0) {
+            SLSReleaseRegion(rgn);
+            return 1;
+        }
+        SLSReleaseRegion(rgn);
+    }
 
     g_surf = dock_create_surface(g_dock_w, g_dock_h);
     if (!g_surf || dock_sls_set_surface(g_wid, g_surf) != 0) return 1;
-    dock_sls_set_attrs(g_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 20, 0);
+    dock_sls_set_attrs(g_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 21, 0);
     SLSOrderWindow(g_cid, g_wid, kCGSOrderAbove, 0);
     (void)SLSSetDockRect(g_cid, CGRectMake(g_dock_x, g_dock_y + DOCK_PILL_Y, g_dock_w, DOCK_PILL_H));
 
-    /* Reusable Context Menu floating window (ordered out until right-click) */
+    /* 3. Reusable Frosted Tooltip Window (level 22 < 25, origin y>=100 so never menubar_extra) */
     {
-        CGRect cr = CGRectMake(0, 0, CTX_MENU_W, 160);
+        CGRect tr = CGRectMake(0, 0, TIP_MAX_W, TIP_MAX_H);
+        CGSRegionRef trgn = NULL;
+        if (SLSNewRegionWithRect(&tr, &trgn) == kSLSErrorSuccess && trgn) {
+            if (SLSNewWindow(g_cid, 2, 100.0f, 100.0f, trgn, &g_tip_wid) == kSLSErrorSuccess && g_tip_wid != 0) {
+                g_tip_surf = dock_create_surface(TIP_MAX_W, TIP_MAX_H);
+                if (g_tip_surf) {
+                    dock_clear_surface(g_tip_surf);
+                    if (dock_sls_set_surface(g_tip_wid, g_tip_surf) == 0) {
+                        dock_sls_set_attrs(g_tip_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 22, 0);
+                        SLSOrderWindow(g_cid, g_tip_wid, kCGSOrderOut, 0);
+                    }
+                }
+            }
+            SLSReleaseRegion(trgn);
+        }
+    }
+
+    /* 4. Reusable Frosted Context Menu Window (level 24 < 25, origin y>=100 so never menubar_extra) */
+    {
+        CGRect cr = CGRectMake(0, 0, CTX_MENU_W, CTX_MAX_H);
         CGSRegionRef crgn = NULL;
         if (SLSNewRegionWithRect(&cr, &crgn) == kSLSErrorSuccess && crgn) {
-            if (SLSNewWindow(g_cid, 2, 0.0f, 0.0f, crgn, &g_ctx_wid) == kSLSErrorSuccess && g_ctx_wid != 0) {
-                g_ctx_surf = dock_create_surface(CTX_MENU_W, 160);
-                if (g_ctx_surf && dock_sls_set_surface(g_ctx_wid, g_ctx_surf) == 0) {
-                    dock_sls_set_attrs(g_ctx_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 28, 0);
-                    SLSOrderWindow(g_cid, g_ctx_wid, kCGSOrderOut, 0);
+            if (SLSNewWindow(g_cid, 2, 100.0f, 100.0f, crgn, &g_ctx_wid) == kSLSErrorSuccess && g_ctx_wid != 0) {
+                g_ctx_surf = dock_create_surface(CTX_MENU_W, CTX_MAX_H);
+                if (g_ctx_surf) {
+                    dock_clear_surface(g_ctx_surf);
+                    if (dock_sls_set_surface(g_ctx_wid, g_ctx_surf) == 0) {
+                        dock_sls_set_attrs(g_ctx_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 24, 0);
+                        SLSOrderWindow(g_cid, g_ctx_wid, kCGSOrderOut, 0);
+                    }
                 }
             }
             SLSReleaseRegion(crgn);
         }
     }
 
-    /* Reusable /Applications Stack floating popup window (ordered out until clicked) */
+    /* 5. Reusable Frosted Stack Popover Window (level 23 < 25, origin y>=100 so never menubar_extra) */
     {
         CGRect sr = CGRectMake(0, 0, STACK_MAX_W, STACK_MAX_H);
         CGSRegionRef srgn = NULL;
         if (SLSNewRegionWithRect(&sr, &srgn) == kSLSErrorSuccess && srgn) {
-            if (SLSNewWindow(g_cid, 2, 0.0f, 0.0f, srgn, &g_stack_wid) == kSLSErrorSuccess && g_stack_wid != 0) {
+            if (SLSNewWindow(g_cid, 2, 100.0f, 100.0f, srgn, &g_stack_wid) == kSLSErrorSuccess && g_stack_wid != 0) {
                 g_stack_surf = dock_create_surface(STACK_MAX_W, STACK_MAX_H);
-                if (g_stack_surf && dock_sls_set_surface(g_stack_wid, g_stack_surf) == 0) {
-                    dock_sls_set_attrs(g_stack_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 27, 0);
-                    SLSOrderWindow(g_cid, g_stack_wid, kCGSOrderOut, 0);
+                if (g_stack_surf) {
+                    dock_clear_surface(g_stack_surf);
+                    if (dock_sls_set_surface(g_stack_wid, g_stack_surf) == 0) {
+                        dock_sls_set_attrs(g_stack_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 23, 0);
+                        SLSOrderWindow(g_cid, g_stack_wid, kCGSOrderOut, 0);
+                    }
                 }
             }
             SLSReleaseRegion(srgn);
@@ -2502,8 +3157,9 @@ int main(int argc, char **argv)
     dock_render_locked();
     pthread_mutex_unlock(&g_lock);
 
-    fprintf(stderr, "DOCK: ready pid=%d rect=(%d,%d %dx%d) tiles=%d dark=%d\n",
-            (int)getpid(), g_dock_x, g_dock_y, g_dock_w, g_dock_h, g_tile_count, g_dark_mode);
+    fprintf(stderr, "DOCK: ready pid=%d rect=(%d,%d %dx%d) tiles=%d dark=%d scale=%.1f\n",
+            (int)getpid(), g_dock_x, g_dock_y, g_dock_w, g_dock_h, g_tile_count,
+            g_dark_mode, g_backing_scale);
 
     pthread_t ipc_th;
     if (svc != MACH_PORT_NULL) {
@@ -2590,10 +3246,14 @@ int main(int argc, char **argv)
     }
 
     if (hid != NULL) CFRelease(hid);
+    if (g_tip_wid != 0) SLSOrderWindow(g_cid, g_tip_wid, kCGSOrderOut, 0);
+    if (g_tip_surf) CFRelease(g_tip_surf);
     if (g_ctx_wid != 0) SLSOrderWindow(g_cid, g_ctx_wid, kCGSOrderOut, 0);
     if (g_ctx_surf) CFRelease(g_ctx_surf);
     if (g_stack_wid != 0) SLSOrderWindow(g_cid, g_stack_wid, kCGSOrderOut, 0);
     if (g_stack_surf) CFRelease(g_stack_surf);
+    if (g_pill_wid != 0) SLSOrderWindow(g_cid, g_pill_wid, kCGSOrderOut, 0);
+    if (g_pill_surf) CFRelease(g_pill_surf);
     SLSOrderWindow(g_cid, g_wid, kCGSOrderOut, 0);
     if (g_surf) CFRelease(g_surf);
     return 0;
