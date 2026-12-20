@@ -2,15 +2,16 @@ PROG = SkyLightServer
 MAN =
 MK_WERROR = no
 MK_PIE = no
-SRCS = SkyLightServer.c CARenderServerCore.c SLBackdropBlur.c SLChromeRender.c
+SRCS = SkyLightServer.c CARenderServerCore.c SLBackdropBlur.c SLChromeRender.c SLVulkanCompositor.c
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${.CURDIR} -I${ROOT_SOURCE_DIR}/Frameworks -I${ROOT_SOURCE_DIR}/PrivateFrameworks \
+	-I${ROOT_SOURCE_DIR}/Libraries -I${SYSROOT_DIR}/usr/include \
 	-Wno-nullability-completeness
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-fuse-ld=${LD} -L${EDEN_SDKROOT}/usr/lib/system \
+	-fuse-ld=${LD} -L${EDEN_SDKROOT}/usr/lib/system -L${SYSROOT_DIR}/usr/lib \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks
-LDADD = -lSystem -lpthread -framework IOKit -framework CoreFoundation \
+LDADD = -lSystem -lpthread -lvulkan.1 -framework IOKit -framework CoreFoundation \
 	-framework IOSurface -framework CoreGraphics -framework CoreText -framework CoreUI
 
 all: to-sysroot

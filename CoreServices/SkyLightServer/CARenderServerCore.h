@@ -162,4 +162,18 @@ int ca_render_server_dispatch(mach_msg_header_t *h);
 /* Initialize display probe & kqueue damage loop (runtime /dev/fb discovery). */
 void ca_render_server_init(void);
 
+/* Decoupled VirtIO-GPU hardware cursor plane (0 compositor frames on move). */
+int  ca_render_server_hw_cursor_available(void);
+void ca_render_server_hw_cursor_move(int32_t x, int32_t y);
+void ca_render_server_hw_cursor_update(int32_t x, int32_t y,
+                                       int32_t hot_x, int32_t hot_y,
+                                       int visible);
+
+/* Evict a destroyed/closed IOSurfaceID from the Vulkan compositor LRU cache. */
+void ca_render_server_evict_surface(uint32_t iosurface_id);
+
+/* Shared present-completion VBlank page for CoreVideo CVDisplayLink pacing. */
+#define EDEN_DISPLAY_VBLANK_PATH  "/tmp/.eden_display_vblank"
+#define EDEN_DISPLAY_VBLANK_MAGIC 0x45445642564C4E4BULL /* "EDVBVLNK" */
+
 #endif /* _CA_RENDER_SERVER_CORE_H_ */

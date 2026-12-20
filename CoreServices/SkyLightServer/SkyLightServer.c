@@ -271,6 +271,15 @@ static void min_anim_rect_at(float t, int *ox, int *oy, int *ow, int *oh)
     *ox = x; *oy = y; *ow = w; *oh = h;
 }
 
+static void release_win_surface(IOSurfaceRef surf)
+{
+    if (surf == NULL) return;
+    uint32_t sid = (uint32_t)IOSurfaceGetID(surf);
+    if (sid != 0)
+        ca_render_server_evict_surface(sid);
+    CFRelease(surf);
+}
+
 static void *min_anim_thread_main(void *arg)
 {
     (void)arg;
@@ -283,7 +292,7 @@ static void *min_anim_thread_main(void *arg)
             to_rel = g_min_anim_surface;
             g_min_anim_surface = NULL;
             pthread_mutex_unlock(&g_wlock);
-            if (to_rel != NULL) CFRelease(to_rel);
+            if (to_rel != NULL) release_win_surface(to_rel);
             break;
         }
         int x0, y0, w0, h0;
@@ -321,7 +330,7 @@ static void *min_anim_thread_main(void *arg)
                 }
             }
             pthread_mutex_unlock(&g_wlock);
-            if (to_rel != NULL) CFRelease(to_rel);
+            if (to_rel != NULL) release_win_surface(to_rel);
             ca_damage_notify();
             break;
         }
@@ -353,7 +362,7 @@ static void start_window_anim_locked(const struct swin *w, uint32_t disp_w, uint
         }
     }
     if (g_min_anim_surface != NULL) {
-        CFRelease(g_min_anim_surface);
+        release_win_surface(g_min_anim_surface);
         g_min_anim_surface = NULL;
     }
     int wx = w->x;
@@ -1541,9 +1550,9 @@ static void handle_30005(mach_msg_header_t *h)
     }
     pthread_mutex_unlock(&g_wlock);
     if (old_surf != NULL)
-        CFRelease(old_surf);
+        release_win_surface(old_surf);
     if (anim_surf != NULL)
-        CFRelease(anim_surf);
+        release_win_surface(anim_surf);
     if (dirty)
         ca_damage_notify();
 }
@@ -1597,7 +1606,7 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
     if (s == NULL) {
         pthread_mutex_unlock(&g_wlock);
         if (surf != NULL)
-            CFRelease(surf);
+            release_win_surface(surf);
         rep.status = 1000;
         send_win_reply(reply_port, CA_MSG_WIN_SET_SURFACE, &rep);
         return;
@@ -1630,7 +1639,7 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
     pthread_mutex_unlock(&g_wlock);
 
     if (old_surf != NULL)
-        CFRelease(old_surf);
+        release_win_surface(old_surf);
     if (dirty) {
         ca_render_server_composite_dirty(&rep.present_seq,
                                          &rep.frame_crc, NULL, NULL);
@@ -1931,8 +1940,12 @@ static void handle_cursor_set(mach_msg_header_t *h)
     ca_msg_cursor_set_req_t *req = (ca_msg_cursor_set_req_t *)h;
     if (h->msgh_size < sizeof(*req))
         return;
+    int hw_cur = ca_render_server_hw_cursor_available();
+    int32_t cx, cy, hx, hy;
+    int vis;
     pthread_mutex_lock(&g_wlock);
-    mark_cursor_dirty(g_cursor_x, g_cursor_y);
+    if (!hw_cur)
+        mark_cursor_dirty(g_cursor_x, g_cursor_y);
     if (req->width > 0 && req->height > 0 &&
         req->width <= CA_CURSOR_MAX && req->height <= CA_CURSOR_MAX) {
         g_cursor_bw = (int)req->width;
@@ -1944,9 +1957,18 @@ static void handle_cursor_set(mach_msg_header_t *h)
     }
     if (req->visible != 0xffffffffu)
         g_cursor_visible = req->visible ? 1 : 0;
-    mark_cursor_dirty(g_cursor_x, g_cursor_y);
+    cx = g_cursor_x;
+    cy = g_cursor_y;
+    hx = g_cursor_hx;
+    hy = g_cursor_hy;
+    vis = g_cursor_visible;
+    if (!hw_cur)
+        mark_cursor_dirty(g_cursor_x, g_cursor_y);
     pthread_mutex_unlock(&g_wlock);
-    ca_render_server_composite_dirty(NULL, NULL, NULL, NULL);
+    if (hw_cur)
+        ca_render_server_hw_cursor_update(cx, cy, hx, hy, vis);
+    else
+        ca_render_server_composite_dirty(NULL, NULL, NULL, NULL);
 }
 
 static void handle_win_get_state(mach_port_t reply_port, mach_msg_header_t *h)
@@ -2322,14 +2344,26 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h)
         ca_damage_mark_full();
         dirty = 1;
         break;
-    case CA_WM_ACT_SET_CURSOR_SHAPE:
-        mark_cursor_dirty(g_cursor_x, g_cursor_y);
+    case CA_WM_ACT_SET_CURSOR_SHAPE: {
+        int hw_cur = ca_render_server_hw_cursor_available();
+        if (!hw_cur)
+            mark_cursor_dirty(g_cursor_x, g_cursor_y);
         g_cursor_shape = (uint32_t)req->x;
         if (g_cursor_shape > CA_CURSOR_RESIZE_NESW)
             g_cursor_shape = CA_CURSOR_ARROW;
+        if (hw_cur) {
+            int32_t cx = g_cursor_x, cy = g_cursor_y;
+            int32_t hx = g_cursor_hx, hy = g_cursor_hy;
+            int vis = g_cursor_visible;
+            pthread_mutex_unlock(&g_wlock);
+            ca_render_server_hw_cursor_update(cx, cy, hx, hy, vis);
+            send_win_reply(reply_port, CA_MSG_WIN_WM_ACTION, &rep);
+            return;
+        }
         mark_cursor_dirty(g_cursor_x, g_cursor_y);
         dirty = 1;
         break;
+    }
     case CA_WM_ACT_SESSION_RESET: {
         /* Atomic zero-flicker logout teardown: destroy all non-shield user windows
          * and surfaces, dirtying only their bounds (no full-screen black clear). */
@@ -2384,7 +2418,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h)
         g_session_resets++;
         pthread_mutex_unlock(&g_wlock);
         for (int i = 0; i < nrel; i++)
-            CFRelease(to_rel[i]);
+            release_win_surface(to_rel[i]);
         uint32_t reaped_ctx = ca_render_server_reap_dead_contexts();
         ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, NULL, NULL);
         fprintf(stderr, "W7SKY session-reset swept_wins=%u released_surfs=%d reaped_ctx=%u resets=%u\n",
@@ -2584,7 +2618,7 @@ static void *cleanup_thread_main(void *arg)
         }
     }
     for (int i = 0; i < nrel; i++)
-        CFRelease(to_release[i]);
+        release_win_surface(to_release[i]);
     uint32_t reaped_ctx = ca_render_server_reap_dead_contexts();
     if (dirty || reaped_ctx > 0)
         ca_render_server_composite_dirty(NULL, NULL, NULL, NULL);
@@ -2905,10 +2939,20 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
         if (ny >= (int32_t)disp_h) ny = (int32_t)disp_h - 1;
         g_cursor_x = nx;
         g_cursor_y = ny;
+        int hw_cur = ca_render_server_hw_cursor_available();
+        int hw_cur_moved = 0;
+        int hw_cur_updated = 0;
+        int32_t hw_hx = g_cursor_hx;
+        int32_t hw_hy = g_cursor_hy;
+        int hw_vis = g_cursor_visible;
         if (nx != old_cx || ny != old_cy) {
-            mark_cursor_dirty(old_cx, old_cy);
-            mark_cursor_dirty(nx, ny);
-            dirty = 1;
+            if (hw_cur) {
+                hw_cur_moved = 1;
+            } else {
+                mark_cursor_dirty(old_cx, old_cy);
+                mark_cursor_dirty(nx, ny);
+                dirty = 1;
+            }
         }
 
         uint32_t combined_btn = update_combined_buttons_locked(sid, btn);
@@ -3140,9 +3184,13 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                     new_shape = CA_CURSOR_RESIZE_NESW;
             }
             if (new_shape != g_cursor_shape) {
-                mark_cursor_dirty(nx, ny);
                 g_cursor_shape = new_shape;
-                dirty = 1;
+                if (hw_cur) {
+                    hw_cur_updated = 1;
+                } else {
+                    mark_cursor_dirty(nx, ny);
+                    dirty = 1;
+                }
             }
         }
         if (old_fwid != g_focused_wid) {
@@ -3167,6 +3215,10 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
         }
         pthread_mutex_unlock(&g_wlock);
 
+        if (hw_cur_updated)
+            ca_render_server_hw_cursor_update(nx, ny, hw_hx, hw_hy, hw_vis);
+        else if (hw_cur_moved)
+            ca_render_server_hw_cursor_move(nx, ny);
         if (dirty)
             ca_damage_notify();
         if ((left_down || left_up) && sky_log_input_events_enabled()) {

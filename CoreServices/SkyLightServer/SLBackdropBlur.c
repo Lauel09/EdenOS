@@ -226,6 +226,44 @@ typedef struct sl_backdrop_cache_entry {
 
 static sl_backdrop_cache_entry_t g_bd_cache[SL_BACKDROP_CACHE_SLOTS];
 static uint64_t g_bd_lru_clock = 1;
+static int g_bd_blur_override = -1; /* -1 = read EDEN_BACKDROP_BLUR (default OFF) */
+
+int sl_backdrop_blur_is_enabled(void)
+{
+    if (g_bd_blur_override >= 0)
+        return g_bd_blur_override != 0;
+    const char *env = getenv("EDEN_BACKDROP_BLUR");
+    if (env != NULL && (strcmp(env, "1") == 0 ||
+                        strcmp(env, "true") == 0 ||
+                        strcmp(env, "yes") == 0 ||
+                        strcmp(env, "on") == 0))
+        return 1;
+    return 0; /* OFF by default (performance-first EdenOS policy) */
+}
+
+void sl_backdrop_set_blur_enabled(int enabled)
+{
+    g_bd_blur_override = enabled ? 1 : 0;
+    if (!enabled) {
+        for (int i = 0; i < SL_BACKDROP_CACHE_SLOTS; i++) {
+            free(g_bd_cache[i].buf_a);
+            free(g_bd_cache[i].buf_b);
+            memset(&g_bd_cache[i], 0, sizeof(g_bd_cache[i]));
+        }
+    }
+}
+
+size_t sl_backdrop_blur_buffer_bytes(void)
+{
+    size_t total = 0;
+    for (int i = 0; i < SL_BACKDROP_CACHE_SLOTS; i++) {
+        if (g_bd_cache[i].buf_a != NULL)
+            total += g_bd_cache[i].cap;
+        if (g_bd_cache[i].buf_b != NULL)
+            total += g_bd_cache[i].cap;
+    }
+    return total;
+}
 
 static sl_backdrop_cache_entry_t *bd_cache_acquire(uint32_t key, size_t need_bytes)
 {
@@ -424,6 +462,54 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
     sl_backdrop_preset_t preset;
     sl_backdrop_get_preset(material, &preset);
     if (scale < 1.0f) scale = 1.0f;
+
+    /* Fast path (DEFAULT): backdrop blur is OFF -> allocate 0 blur bytes and
+     * render a crisp, lightweight tinted surface with AA SDF rounded corners. */
+    if (!sl_backdrop_blur_is_enabled()) {
+        float tint_a = (tint_opacity_override >= 0.0f)
+            ? sl_clampf(tint_opacity_override, 0.0f, 1.0f)
+            : (dark_mode ? preset.dark_tint_alpha : preset.light_tint_alpha);
+        /* Slightly denser crisp surface when blur is off so text contrast stays high */
+        float eff_a = sl_clampf(tint_a + 0.24f, 0.72f, 0.94f) * sl_clampf(window_alpha, 0.0f, 1.0f);
+        uint32_t tr = (uint32_t)(dark_mode ? preset.dark_r : preset.light_r);
+        uint32_t tg = (uint32_t)(dark_mode ? preset.dark_g : preset.light_g);
+        uint32_t tb = (uint32_t)(dark_mode ? preset.dark_b : preset.light_b);
+        uint32_t a_u8 = (uint32_t)lroundf(eff_a * 255.0f);
+
+        float cx = (float)wx + (float)ww * 0.5f;
+        float cy = (float)wy + (float)wh * 0.5f;
+        float hw = (float)ww * 0.5f;
+        float hh = (float)wh * 0.5f;
+        float cr = corner_radius;
+        if (cr < 0.0f) cr = 0.0f;
+        if (cr > hw) cr = hw;
+        if (cr > hh) cr = hh;
+        int32_t cr_band = (cr > 0.5f) ? ((int32_t)ceilf(cr) + 2) : 0;
+
+        for (int32_t py = vis.y0; py < vis.y1; py++) {
+            int in_y_corner = (cr_band > 0) &&
+                              ((py - wy) < cr_band || (wy + wh - 1 - py) < cr_band);
+            uint32_t *drow = (uint32_t *)(base + (size_t)py * stride);
+            for (int32_t px = vis.x0; px < vis.x1; px++) {
+                uint32_t pa = a_u8;
+                if (in_y_corner &&
+                    ((px - wx) < cr_band || (wx + ww - 1 - px) < cr_band)) {
+                    float d = rounded_rect_sdf((float)px + 0.5f, (float)py + 0.5f,
+                                               cx, cy, hw, hh, cr);
+                    if (d >= 0.5f)
+                        continue;
+                    if (d > -0.5f) {
+                        float cov = 0.5f - d;
+                        pa = (uint32_t)lroundf((float)pa * cov);
+                        if (pa == 0)
+                            continue;
+                    }
+                }
+                drow[px] = blend_straight_over_bgra(drow[px], tr, tg, tb, pa);
+            }
+        }
+        return;
+    }
 
     float blur_r = (blur_radius_override > 0.0f) ? blur_radius_override : preset.blur_radius;
     blur_r = sl_clampf(blur_r * scale, 2.0f, 64.0f);

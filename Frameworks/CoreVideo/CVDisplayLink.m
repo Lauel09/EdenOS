@@ -7,9 +7,51 @@
 #import <CoreVideo/CVDisplayLink.h>
 #import <CoreFoundation/CFRuntime.h>
 #include <dispatch/dispatch.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <mach/mach_time.h>
+#include <stdatomic.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#define EDEN_DISPLAY_VBLANK_PATH  "/tmp/.eden_display_vblank"
+#define EDEN_DISPLAY_VBLANK_MAGIC 0x45445642564C4E4BULL
+
+typedef struct eden_vblank_page {
+    uint64_t magic;
+    _Atomic uint64_t seq;
+    _Atomic uint64_t host_time;
+    _Atomic uint64_t refresh_ns;
+} eden_vblank_page_t;
+
+static const eden_vblank_page_t *g_vblank_page = NULL;
+static pthread_mutex_t g_vblank_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static const eden_vblank_page_t *dlMapVBlank(void) {
+    const eden_vblank_page_t *p = __atomic_load_n(&g_vblank_page, __ATOMIC_ACQUIRE);
+    if (p != NULL) return p;
+    pthread_mutex_lock(&g_vblank_lock);
+    p = g_vblank_page;
+    if (p == NULL) {
+        int fd = open(EDEN_DISPLAY_VBLANK_PATH, O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            void *m = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, 0);
+            close(fd);
+            if (m != MAP_FAILED) {
+                const eden_vblank_page_t *cand = (const eden_vblank_page_t *)m;
+                if (cand->magic == EDEN_DISPLAY_VBLANK_MAGIC) {
+                    __atomic_store_n(&g_vblank_page, cand, __ATOMIC_RELEASE);
+                    p = cand;
+                } else {
+                    munmap(m, 4096);
+                }
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_vblank_lock);
+    return p;
+}
 
 typedef struct __CVDisplayLink {
     CFRuntimeBase base;
@@ -79,12 +121,39 @@ static CVDisplayLink *dlCreate(CGDirectDisplayID display) {
 
 static void dlTick(void *ctx) {
     CVDisplayLink *dl = (CVDisplayLink *)ctx;
+    const eden_vblank_page_t *vb = dlMapVBlank();
+    uint64_t now_host = mach_absolute_time();
+    uint64_t host = now_host;
+    uint64_t vb_ref_ns = 0;
+
     pthread_mutex_lock(&dl->lock);
+    if (vb != NULL && vb->magic == EDEN_DISPLAY_VBLANK_MAGIC) {
+        uint64_t seq = atomic_load_explicit(&vb->seq, memory_order_acquire);
+        uint64_t vb_host = atomic_load_explicit(&vb->host_time, memory_order_acquire);
+        uint64_t ref_ns = atomic_load_explicit(&vb->refresh_ns, memory_order_acquire);
+        if (seq > 0 && vb_host > 0 && vb_host <= now_host) {
+            uint64_t age_ticks = now_host - vb_host;
+            uint64_t age_ns = (uint64_t)((double)age_ticks * (double)dl->timebase.numer /
+                                         (double)(dl->timebase.denom ? dl->timebase.denom : 1));
+            /* Phase-lock to SkyLightServer's present-completion VBlank timestamp
+             * when it is fresh (< 200 ms) and strictly monotonic. */
+            if (age_ns < 200000000ULL && vb_host > dl->lastHost) {
+                host = vb_host;
+            }
+            if (ref_ns >= 4000000ULL && ref_ns <= 100000000ULL) {
+                vb_ref_ns = ref_ns;
+            }
+        }
+    }
+    if (host <= dl->lastHost && dl->lastHost != 0)
+        host = dl->lastHost + 1;
+
     uint64_t frame = dl->frames++;
-    uint64_t host = mach_absolute_time();
     if (dl->firstHost == 0) dl->firstHost = host;
     dl->lastHost = host;
-    if (frame > 0 && host > dl->firstHost) {
+    if (vb_ref_ns > 0) {
+        dl->measuredPeriod = (double)vb_ref_ns / 1e9;
+    } else if (frame > 0 && host > dl->firstHost) {
         uint64_t delta = host - dl->firstHost;
         double ns = (double)delta * (double)dl->timebase.numer / (double)dl->timebase.denom;
         dl->measuredPeriod = ns / 1e9 / (double)frame;
