@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 // xcrun(1): locate or run a tool in the active developer directory.
-use json
 use std.args
 use std.fs
 use std.os
@@ -11,7 +10,7 @@ use std.strings
 const CLT = "/Library/Developer/CommandLineTools"
 const LINK = "/var/db/xcode_select_link"
 const XCODE = "/Applications/Xcode.app/Contents/Developer"
-const VERSION = 1
+const VERSION = 70
 const DEFAULT_TOOLCHAIN = "XcodeDefault"
 const DEFAULT_PLATFORM = "MacOSX"
 
@@ -172,14 +171,17 @@ fn env_flag(name: string) -> bool {
 }
 
 fn json_field(text: string, key: string) -> Option[string] {
-    raw := []u8(text)
-    doc := json.parse(raw) or _ {
+    needle := "\"{key}\""
+    idx := text.index_of(needle)?
+    after_key := text[idx..].trim_prefix(needle)
+    colon := after_key.index_of(":")?
+    after_colon := after_key[colon..].trim_prefix(":").trim()
+    if !after_colon.starts_with("\"") {
         return None
     }
-    s := doc.root(raw).field(key).as_str() or _ {
-        return None
-    }
-    return s
+    val_tail := after_colon.trim_prefix("\"")
+    end := val_tail.index_of("\"")?
+    return val_tail[0..end].clone()
 }
 
 fn sdk_setting(sdk: string, key: string) -> Option[string] {
@@ -216,15 +218,15 @@ fn plist_field(text: string, key: string) -> Option[string] {
 
 fn platform_roots(devdir: string) -> [..]string {
     base := path.join(devdir, "Platforms")
-    entries := fs.list(base) or _ { return list() }
-    mut names := list()
+    entries := fs.list(base) or _ { return [..]string{} }
+    mut names := [..]string{}
     for e in entries {
         if e.name.ends_with(".platform") && is_dir(path.join(base, e.name)) {
             names.push(e.name.clone())
         }
     }
     sort(mut names)
-    mut out := list()
+    mut out := [..]string{}
     for n in names {
         out.push(path.join(base, n))
     }
@@ -233,7 +235,7 @@ fn platform_roots(devdir: string) -> [..]string {
 
 fn collect_sdks(base: string, mut out: [..]string) {
     entries := fs.list(base) or _ { return }
-    mut names := list()
+    mut names := [..]string{}
     for e in entries {
         if e.name.ends_with(".sdk") && is_dir(path.join(base, e.name)) {
             names.push(e.name.clone())
@@ -246,7 +248,7 @@ fn collect_sdks(base: string, mut out: [..]string) {
 }
 
 fn sdk_dirs(devdir: string) -> [..]string {
-    mut out := list()
+    mut out := [..]string{}
     collect_sdks(path.join(devdir, "SDKs"), mut out)
     for p in platform_roots(devdir) {
         collect_sdks(path.join(p, "Developer/SDKs"), mut out)
@@ -439,6 +441,16 @@ fn show_platform(item: string, devdir: string, sdk: string) {
             }
         }
     }
+    if item == "PlatformVersion" {
+        if v := sdk_setting(sdk, "PlatformVersion") {
+            print(v)
+            os.exit(0)
+        }
+        if v := sdk_version(sdk) {
+            print(v)
+            os.exit(0)
+        }
+    }
     eprint("xcrun: error: unable to lookup item '{item}' from command line tools installation")
     eprint("xcrun: error: unable to lookup item '{item}' in SDK '{sdk}'")
     os.exit(1)
@@ -489,7 +501,7 @@ fn toolchain_name(cli_name: string) -> string {
 }
 
 fn toolchain_roots(devdir: string) -> [..]string {
-    return list(path.join(devdir, "Toolchains"), "/Library/Developer/Toolchains")
+    return [..]string{path.join(devdir, "Toolchains"), "/Library/Developer/Toolchains"}
 }
 
 fn toolchain_dir(devdir: string, name: string) -> string {
@@ -601,7 +613,7 @@ fn cache_store(ctx: Ctx, key: string, toolpath: string) {
 }
 
 fn search_dirs(ctx: Ctx) -> [..]string {
-    mut dirs := list()
+    mut dirs := [..]string{}
     if !ctx.toolchain.is_empty() {
         dirs.push(path.join(ctx.toolchain, "usr/bin"))
     }
@@ -611,10 +623,13 @@ fn search_dirs(ctx: Ctx) -> [..]string {
     return dirs
 }
 
-fn find_in_path(name: string) -> Option[string] {
+fn find_in_path(name: string, skip_usr_bin: bool) -> Option[string] {
     pathv := env_or_empty("PATH")
     for dir in pathv.split(":") {
         if !dir.starts_with("/") {
+            continue
+        }
+        if skip_usr_bin && path.clean(dir) == "/usr/bin" {
             continue
         }
         cand := path.join(dir, name)
@@ -625,7 +640,7 @@ fn find_in_path(name: string) -> Option[string] {
     return None
 }
 
-fn find_tool(ctx: Ctx, name: string) -> Option[string] {
+fn find_tool(ctx: Ctx, name: string, skip_usr_bin: bool) -> Option[string] {
     if name == "xcrun" {
         return None
     }
@@ -639,11 +654,22 @@ fn find_tool(ctx: Ctx, name: string) -> Option[string] {
     note(ctx, "database key is: {key}")
     if ctx.use_cache {
         if p := cache_lookup(ctx, key) {
-            note(ctx, "lookup resolved in '{ctx.cache}' : '{p}'")
-            return p
+            if !skip_usr_bin || !p.starts_with("/usr/bin/") {
+                note(ctx, "lookup resolved in '{ctx.cache}' : '{p}'")
+                return p
+            }
         }
     }
     for dir in search_dirs(ctx) {
+        if name == "ld" {
+            lld_cand := path.join(dir, "ld64.lld")
+            if is_file_exec(lld_cand) {
+                if ctx.use_cache {
+                    cache_store(ctx, key, lld_cand)
+                }
+                return lld_cand
+            }
+        }
         note(ctx, "searching '{dir}' for '{name}'")
         cand := path.join(dir, name)
         if is_file_exec(cand) {
@@ -655,7 +681,7 @@ fn find_tool(ctx: Ctx, name: string) -> Option[string] {
     }
     if name != "xcrun" {
         note(ctx, "searching PATH for '{name}'")
-        if p := find_in_path(name) {
+        if p := find_in_path(name, skip_usr_bin) {
             if ctx.use_cache {
                 cache_store(ctx, key, p)
             }
@@ -666,7 +692,7 @@ fn find_tool(ctx: Ctx, name: string) -> Option[string] {
 }
 
 fn manpath(devdir: string, sdk: string, toolchain: string) -> string {
-    mut parts := list(path.join(sdk, "usr/share/man"), path.join(devdir, "usr/share/man"))
+    mut parts := [..]string{path.join(sdk, "usr/share/man"), path.join(devdir, "usr/share/man")}
     if !toolchain.is_empty() {
         parts.push(path.join(toolchain, "usr/share/man"))
     }
@@ -674,7 +700,7 @@ fn manpath(devdir: string, sdk: string, toolchain: string) -> string {
 }
 
 fn build_cmd(toolpath: string, rest: []string, sdk: string, man: string) -> proc.Cmd {
-    mut cmd_args := list()
+    mut cmd_args := [..]string{}
     for a in rest {
         cmd_args.push(a.clone())
     }
@@ -682,13 +708,13 @@ fn build_cmd(toolpath: string, rest: []string, sdk: string, man: string) -> proc
         bin: toolpath,
         args: own cmd_args,
         dir: None,
-        env: list(os.Var{name: "SDKROOT", value: sdk}, os.Var{name: "MANPATH", value: man}),
+        env: [..]os.Var{os.Var{name: "SDKROOT", value: sdk}, os.Var{name: "MANPATH", value: man}},
         input: "",
     }
 }
 
 fn log_command(toolpath: string, rest: []string, sdk: string) {
-    mut cmd_args := list("SDKROOT={sdk}", toolpath.clone())
+    mut cmd_args := [..]string{"SDKROOT={sdk}", toolpath.clone()}
     for a in rest {
         cmd_args.push(a.clone())
     }
@@ -739,7 +765,7 @@ fn parse_cli(argv: []string) -> Result[Cli, args.Error] {
     mut no_cache := false
     mut kill_cache := false
     mut tool := ""
-    mut rest := list()
+    mut rest := [..]string{}
 
     for arg := a.next()? {
         switch arg {
@@ -814,9 +840,55 @@ fn parse_cli(argv: []string) -> Result[Cli, args.Error] {
     }
 }
 
+fn dispatch_shim(invoked: string, all: []string, devdir: string) -> never {
+    cache := cache_path()
+    verbose := env_flag("xcrun_verbose")
+    log := env_flag("xcrun_log")
+    use_cache := !env_flag("xcrun_nocache")
+    tcname := toolchain_name("")
+    tc_resolved := resolve_toolchain(devdir, tcname)
+    mut toolchain := ""
+    if tc := tc_resolved {
+        toolchain = tc.clone()
+    }
+    sdk := chosen_sdk(devdir, "")
+    platform := platform_dir(devdir, sdk)
+    tc_request := env_or_empty("TOOLCHAINS")
+    ctx := Ctx{
+        devdir: devdir.clone(),
+        sdk: sdk.clone(),
+        toolchain: toolchain.clone(),
+        tc_key: tc_request.clone(),
+        platform: platform.clone(),
+        cache: cache.clone(),
+        use_cache: use_cache,
+        verbose: verbose,
+    }
+    p := find_tool(ctx, invoked, true) or {
+        eprint("xcrun: error: unable to find utility \"{invoked}\", not a developer tool or in PATH")
+        os.exit(72)
+    }
+    mut rest := [..]string{}
+    if all.len > 1 {
+        for a in all[1..] {
+            rest.push(a.clone())
+        }
+    }
+    if log {
+        log_command(p, rest, sdk)
+    }
+    run_tool(p, rest, sdk, manpath(devdir, sdk, toolchain))
+}
+
 fn main() {
     devdir := dev_dir()
     all := os.args()
+    if all.len > 0 {
+        invoked := path.of(all[0]).name().clone()
+        if !invoked.is_empty() && invoked != "xcrun" {
+            dispatch_shim(invoked, all, devdir)
+        }
+    }
     cli := parse_cli(all) or e {
         switch e {
             case .Missing(flag):
@@ -892,7 +964,7 @@ fn main() {
         use_cache: use_cache,
         verbose: verbose,
     }
-    p := find_tool(ctx, cli.tool) or {
+    p := find_tool(ctx, cli.tool, false) or {
         eprint("xcrun: error: unable to find utility \"{cli.tool}\", not a developer tool or in PATH")
         os.exit(72)
     }

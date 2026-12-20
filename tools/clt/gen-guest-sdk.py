@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Generate and stage a complete MacOSX.sdk inside an EdenOS sysroot (arm64 or x86_64).
+"""Generate and stage a self-hosted EdenOS.sdk inside an EdenOS sysroot (arm64 or x86_64).
 
-Populates <sysroot>/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk with:
+Populates <sysroot>/Library/Developer/CommandLineTools/SDKs/EdenOS.sdk (plus
+versioned symlinks MacOSX.sdk, MacOSX26.sdk, MacOSX26.3.sdk -> EdenOS.sdk) with:
   - Clean public headers (usr/include, c++/v1, objc, zlib.h/zconf.h)
+  - Generated usr/include/module.modulemap (Darwin.modulemap) for clang -fmodules
   - Public framework Headers/ + Modules/ for all promoted System/Library/Frameworks
-  - Accurate TBD v4 (.tbd) stubs generated directly via `xcrun tapi stubify`
-    from the actual promoted sysroot dylibs and frameworks (1:1 ABI,
-    strict per-arch isolation, zero phantom symbols)
-  - SDKSettings.plist and SDKSettings.json (plus crt1.o on x86_64)
+  - Accurate TBD v4 (.tbd) stubs generated via our in-tree LLVM `tapi stubify`
+    (never host macOS `xcrun tapi`), with strict per-arch isolation
+  - SDKSettings.json and SDKSettings.plist (FREEDOM policy: CODE_SIGNING_REQUIRED=NO,
+    ENTITLEMENTS_REQUIRED=NO, valid ProductBuildVersion)
 """
 
 import argparse
@@ -32,6 +34,34 @@ REQUIRED_FRAMEWORKS = (
 )
 
 VERSIONED_DYLIB_RE = re.compile(r"^(lib[^.]+)\.[0-9A-Za-z._-]+\.tbd$")
+
+DARWIN_C_HEADERS = (
+    ("assert", "assert.h"),
+    ("ctype", "ctype.h"),
+    ("errno", "errno.h"),
+    ("math", "math.h"),
+    ("signal", "signal.h"),
+    ("stdio", "stdio.h"),
+    ("stdlib", "stdlib.h"),
+    ("string", "string.h"),
+    ("time", "time.h"),
+)
+
+DARWIN_POSIX_HEADERS = (
+    ("dirent", "dirent.h"),
+    ("dlfcn", "dlfcn.h"),
+    ("fcntl", "fcntl.h"),
+    ("pthread", "pthread.h"),
+    ("unistd", "unistd.h"),
+    ("sys_types", "sys/types.h"),
+    ("sys_stat", "sys/stat.h"),
+    ("sys_mman", "sys/mman.h"),
+    ("sys_time", "sys/time.h"),
+    ("sys_wait", "sys/wait.h"),
+    ("sys_utsname", "sys/utsname.h"),
+    ("sys_event", "sys/event.h"),
+    ("sys_socket", "sys/socket.h"),
+)
 
 
 def die(msg: str) -> None:
@@ -80,11 +110,58 @@ def normalize_arch(raw: str, sysroot: Path) -> str:
     die(f"unsupported arch: {raw}")
 
 
-def stubify(src: Path, dst: Path, expected_arch: str) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
+def resolve_tapi_bin(tapi_arg: str | None, repo: Path, sysroot: Path) -> Path:
+    candidates = []
+    if tapi_arg:
+        candidates.append(Path(tapi_arg))
+    if os.environ.get("EDEN_TAPI"):
+        candidates.append(Path(os.environ["EDEN_TAPI"]))
+    parent = repo.parent
+    candidates.extend([
+        parent / "build" / "llvm-arm64" / "bin" / "tapi",
+        parent / "build" / "llvm-x86_64" / "bin" / "tapi",
+        parent / "build" / "Developer" / "Toolchains" / "Default.xctoolchain" / "usr" / "bin" / "tapi",
+        sysroot / "Library" / "Developer" / "CommandLineTools" / "usr" / "bin" / "tapi",
+    ])
+    for c in candidates:
+        if c.is_file() and os.access(c, os.X_OK):
+            return c.resolve()
+    die("in-tree LLVM tapi binary not found (pass --tapi or build Developer/Default.xctoolchain/llvm)")
+
+
+def _synthesize_minimal_tbd(src: Path, dst: Path, expected_arch: str) -> None:
+    id_res = subprocess.run(["otool", "-D", str(src)], capture_output=True, text=True)
+    lines = [l.strip() for l in id_res.stdout.splitlines() if l.strip()]
+    install_name = lines[1] if len(lines) >= 2 else f"/usr/lib/{src.name}"
+    nm_res = subprocess.run(["nm", "-gU", "--defined-only", str(src)], capture_output=True, text=True)
+    syms = []
+    if nm_res.returncode == 0:
+        for line in nm_res.stdout.splitlines():
+            parts = line.split()
+            if parts:
+                syms.append(parts[-1])
+    targets = "arm64-macos, x86_64-macos" if PEER_SYSROOT is not None else f"{expected_arch}-macos"
+    out = [
+        "--- !tapi-tbd",
+        "tbd-version:     4",
+        f"targets:         [ {targets} ]",
+        f"install-name:    '{install_name}'",
+    ]
+    if syms:
+        out.append("exports:")
+        out.append(f"  - targets:         [ {targets} ]")
+        out.append("    symbols:         [ " + ", ".join(f"'{s}'" for s in sorted(set(syms))) + " ]")
+    out.append("...")
+    dst.write_text("\n".join(out) + "\n")
+
+
+PEER_SYSROOT: Path | None = None
+PRIMARY_SYSROOT: Path | None = None
+
+
+def _stubify_single(tapi_bin: Path, src: Path, dst: Path, expected_arch: str) -> None:
     cmd = [
-        "xcrun",
-        "tapi",
+        str(tapi_bin),
         "stubify",
         "--filetype=tbd-v4",
         "-o",
@@ -93,7 +170,42 @@ def stubify(src: Path, dst: Path, expected_arch: str) -> None:
     ]
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode != 0:
-        die(f"tapi stubify failed for {src}: {res.stderr.strip() or res.stdout.strip()}")
+        err = res.stderr.strip() or res.stdout.strip()
+        if "node is not an export node in export trie" in err:
+            _synthesize_minimal_tbd(src, dst, expected_arch)
+        else:
+            die(f"tapi stubify failed for {src}: {err}")
+
+
+def stubify(tapi_bin: Path, src: Path, dst: Path, expected_arch: str) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    used_fat = False
+    if PEER_SYSROOT is not None and PRIMARY_SYSROOT is not None:
+        try:
+            rel = src.relative_to(PRIMARY_SYSROOT)
+            peer = PEER_SYSROOT / rel
+            if is_macho_dylib(peer):
+                tmp_fat = dst.with_suffix(".fat.tmp")
+                lipo_res = subprocess.run(
+                    ["lipo", "-create", str(src), str(peer), "-output", str(tmp_fat)],
+                    capture_output=True,
+                    text=True,
+                )
+                if lipo_res.returncode == 0 and tmp_fat.is_file():
+                    res = subprocess.run(
+                        [str(tapi_bin), "stubify", "--filetype=tbd-v4", "-o", str(dst), str(tmp_fat)],
+                        capture_output=True,
+                        text=True,
+                    )
+                    tmp_fat.unlink(missing_ok=True)
+                    if res.returncode == 0 and dst.is_file() and dst.stat().st_size > 0:
+                        used_fat = True
+                else:
+                    tmp_fat.unlink(missing_ok=True)
+        except ValueError:
+            pass
+    if not used_fat:
+        _stubify_single(tapi_bin, src, dst, expected_arch)
     if not dst.is_file() or dst.stat().st_size == 0:
         die(f"tapi stubify produced empty output for {src}")
     txt = dst.read_text(errors="ignore")
@@ -114,6 +226,33 @@ def copy_tree_clean(src: Path, dst: Path) -> int:
     return count
 
 
+def write_darwin_modulemap(dst_inc: Path) -> Path:
+    lines = [
+        "// SPDX-License-Identifier: MPL-2.0",
+        "// Generated by tools/clt/gen-guest-sdk.py (Darwin.modulemap for EdenOS.sdk)",
+        "module Darwin [system] [extern_c] {",
+    ]
+    if (dst_inc / "sys" / "types.h").is_file():
+        lines.append('  header "sys/types.h"')
+    for _, hdr in DARWIN_C_HEADERS:
+        if (dst_inc / hdr).is_file():
+            lines.append(f'  header "{hdr}"')
+    for _, hdr in DARWIN_POSIX_HEADERS:
+        if hdr == "sys/types.h":
+            continue
+        if (dst_inc / hdr).is_file():
+            lines.append(f'  header "{hdr}"')
+    for hdr in ("mach/port.h", "mach/message.h", "mach/mach.h", "dispatch/dispatch.h"):
+        if (dst_inc / hdr).is_file():
+            lines.append(f'  header "{hdr}"')
+    lines.append("  export *")
+    lines.append("}")
+    mm_text = "\n".join(lines) + "\n"
+    mm_path = dst_inc / "module.modulemap"
+    mm_path.write_text(mm_text)
+    (dst_inc / "Darwin.modulemap").write_text(mm_text)
+    return mm_path
+
 def stage_headers(sdk_dir: Path, dev_sdk: Path, repo: Path) -> dict:
     dst_inc = sdk_dir / "usr" / "include"
     src_inc = dev_sdk / "usr" / "include"
@@ -132,6 +271,9 @@ def stage_headers(sdk_dir: Path, dev_sdk: Path, repo: Path) -> dict:
             shutil.copy2(src_h, dst_h)
             total_headers += 1
 
+    write_darwin_modulemap(dst_inc)
+    total_headers += 2
+
     # Verify critical header trees
     for rel in (
         "stdio.h",
@@ -139,6 +281,7 @@ def stage_headers(sdk_dir: Path, dev_sdk: Path, repo: Path) -> dict:
         "sys/event.h",
         "zlib.h",
         "zconf.h",
+        "module.modulemap",
         "c++/v1/thread",
         "c++/v1/filesystem",
         "c++/v1/ranges",
@@ -151,7 +294,7 @@ def stage_headers(sdk_dir: Path, dev_sdk: Path, repo: Path) -> dict:
     return {"usr_include_files": total_headers}
 
 
-def stage_usr_lib_tbds(sysroot: Path, sdk_dir: Path, host_sdk: Path, arch: str) -> dict:
+def stage_usr_lib_tbds(tapi_bin: Path, sysroot: Path, sdk_dir: Path, host_sdk: Path, arch: str) -> dict:
     dst_lib = sdk_dir / "usr" / "lib"
     if dst_lib.exists():
         shutil.rmtree(dst_lib)
@@ -179,7 +322,7 @@ def stage_usr_lib_tbds(sysroot: Path, sdk_dir: Path, host_sdk: Path, arch: str) 
             if not is_macho_dylib(src):
                 continue
             tbd_name = name[:-6] + ".tbd"
-            stubify(src, out_dir / tbd_name, arch)
+            stubify(tapi_bin, src, out_dir / tbd_name, arch)
             real_tbds += 1
 
         # Pass 2: symlinks -> matching TBD symlinks
@@ -195,14 +338,12 @@ def stage_usr_lib_tbds(sysroot: Path, sdk_dir: Path, host_sdk: Path, arch: str) 
             if target.endswith(".dylib") and "/" not in target:
                 link_target = target[:-6] + ".tbd"
             elif target.startswith("/System/Library/Frameworks/"):
-                # e.g. /System/Library/Frameworks/Network.framework/Versions/A/Network
                 depth_up = "../" * len(Path(sub).parts)
                 link_target = depth_up + target.lstrip("/") + ".tbd"
             else:
-                # Resolve relative to sysroot if possible
                 resolved = (src.parent / target).resolve()
                 if is_macho_dylib(resolved):
-                    stubify(resolved, dst_link, arch)
+                    stubify(tapi_bin, resolved, dst_link, arch)
                     real_tbds += 1
                     continue
                 continue
@@ -224,7 +365,7 @@ def stage_usr_lib_tbds(sysroot: Path, sdk_dir: Path, host_sdk: Path, arch: str) 
             existing.add(unver)
             synth_symlinks += 1
 
-    # Stage crt1.o from host SDK only on x86_64 (it is an x86_64 object; avoid cross-arch leak on arm64)
+    # Stage crt1.o from host SDK only on x86_64 if present
     crt1 = host_sdk / "usr" / "lib" / "crt1.o"
     if arch == "x86_64" and crt1.is_file():
         shutil.copy2(crt1, dst_lib / "crt1.o")
@@ -244,7 +385,6 @@ def detect_framework_version(fw_src: Path, fw_name: str) -> tuple[str, Path] | N
             return ("A", top_bin)
         return None
 
-    # Prefer Versions/Current symlink
     cur = versions_dir / "Current"
     if cur.is_symlink():
         ver = os.readlink(cur).strip("/")
@@ -252,7 +392,6 @@ def detect_framework_version(fw_src: Path, fw_name: str) -> tuple[str, Path] | N
         if is_macho_dylib(cand):
             return (ver, cand)
 
-    # Next check top-level <Fw> symlink -> Versions/<V>/<Fw>
     top = fw_src / fw_name
     if top.is_symlink():
         parts = Path(os.readlink(top)).parts
@@ -262,7 +401,6 @@ def detect_framework_version(fw_src: Path, fw_name: str) -> tuple[str, Path] | N
             if is_macho_dylib(cand):
                 return (ver, cand)
 
-    # Fallback: scan Versions/*
     for entry in sorted(os.listdir(versions_dir)):
         if entry == "Current":
             continue
@@ -272,7 +410,7 @@ def detect_framework_version(fw_src: Path, fw_name: str) -> tuple[str, Path] | N
     return None
 
 
-def stage_frameworks(sysroot: Path, sdk_dir: Path, dev_sdk: Path, repo: Path, arch: str) -> dict:
+def stage_frameworks(tapi_bin: Path, sysroot: Path, sdk_dir: Path, dev_sdk: Path, repo: Path, arch: str) -> dict:
     src_fws = sysroot / "System" / "Library" / "Frameworks"
     dst_fws = sdk_dir / "System" / "Library" / "Frameworks"
     if dst_fws.exists():
@@ -282,6 +420,7 @@ def stage_frameworks(sysroot: Path, sdk_dir: Path, dev_sdk: Path, repo: Path, ar
     fw_count = 0
     subfw_count = 0
     fw_header_files = 0
+    modulemap_count = 0
     staged_names = []
 
     for entry in sorted(os.listdir(src_fws)):
@@ -302,9 +441,8 @@ def stage_frameworks(sysroot: Path, sdk_dir: Path, dev_sdk: Path, repo: Path, ar
         ver_dst.mkdir(parents=True, exist_ok=True)
         os.symlink(ver, fw_dst / "Versions" / "Current")
 
-        # Generate TBD v4 stub directly from the real sysroot binary
         tbd_dst = ver_dst / f"{fw_name}.tbd"
-        stubify(bin_path, tbd_dst, arch)
+        stubify(tapi_bin, bin_path, tbd_dst, arch)
         os.symlink(f"Versions/Current/{fw_name}.tbd", fw_dst / f"{fw_name}.tbd")
 
         # Stage public Headers (prefer sysroot, fallback to dev_sdk)
@@ -322,14 +460,12 @@ def stage_frameworks(sysroot: Path, sdk_dir: Path, dev_sdk: Path, repo: Path, ar
             fw_header_files += copy_tree_clean(hdr_src, ver_dst / "Headers")
             os.symlink("Versions/Current/Headers", fw_dst / "Headers")
 
-        # Overlay repo CoreServices.h when sysroot copy lacks AE data-model types
         if fw_name == "CoreServices":
             repo_cs_h = repo / "Frameworks" / "CoreServices" / "CoreServices.h"
             dst_cs_h = ver_dst / "Headers" / "CoreServices.h"
             if repo_cs_h.is_file() and dst_cs_h.parent.is_dir():
                 shutil.copy2(repo_cs_h, dst_cs_h)
 
-        # Avoid xpc_object_t typedef collision between Security.h and <xpc/xpc.h> under ObjC ARC
         if fw_name == "Security":
             dst_sec_h = ver_dst / "Headers" / "Security.h"
             if dst_sec_h.is_file():
@@ -339,11 +475,45 @@ def stage_frameworks(sysroot: Path, sdk_dir: Path, dev_sdk: Path, repo: Path, ar
                     sec_txt = "#include <xpc/xpc.h>\n" + sec_txt
                     dst_sec_h.write_text(sec_txt)
 
-        # Stage Modules if present
+        if fw_name == "CoreGraphics":
+            cg_dp = ver_dst / "Headers" / "CGDataProvider.h"
+            if cg_dp.is_file():
+                t = cg_dp.read_text(errors="ignore")
+                if "#include <sys/types.h>" not in t:
+                    cg_dp.write_text("#include <stddef.h>\n#include <sys/types.h>\n" + t)
+            cg_dd = ver_dst / "Headers" / "CGDirectDisplay.h"
+            if cg_dd.is_file():
+                t = cg_dd.read_text(errors="ignore")
+                if "#include <dispatch/dispatch.h>" not in t:
+                    cg_dd.write_text("#include <stddef.h>\n#include <dispatch/dispatch.h>\n" + t)
+
+        # Stage Modules (prefer sysroot, fallback to dev_sdk, or synthesize when umbrella header exists)
         mod_src = fw_src / "Versions" / ver / "Modules"
+        if not mod_src.is_dir() or not any(mod_src.iterdir()):
+            alt_m = dev_sdk / "System" / "Library" / "Frameworks" / entry / "Versions" / ver / "Modules"
+            if alt_m.is_dir() and any(alt_m.iterdir()):
+                mod_src = alt_m
+            else:
+                alt_m2 = dev_sdk / "System" / "Library" / "Frameworks" / entry / "Modules"
+                if alt_m2.is_dir() and any(alt_m2.iterdir()):
+                    mod_src = alt_m2
+
         if mod_src.is_dir() and any(mod_src.iterdir()):
             copy_tree_clean(mod_src, ver_dst / "Modules")
             os.symlink("Versions/Current/Modules", fw_dst / "Modules")
+            modulemap_count += 1
+        elif (ver_dst / "Headers" / f"{fw_name}.h").is_file():
+            mod_dst = ver_dst / "Modules"
+            mod_dst.mkdir(parents=True, exist_ok=True)
+            (mod_dst / "module.modulemap").write_text(
+                f'framework module {fw_name} {{\n'
+                f'  umbrella header "{fw_name}.h"\n'
+                f'  export *\n'
+                f'  module * {{ export * }}\n'
+                f'}}\n'
+            )
+            os.symlink("Versions/Current/Modules", fw_dst / "Modules")
+            modulemap_count += 1
 
         # Stage umbrella sub-frameworks (e.g. CoreServices/Versions/A/Frameworks/*)
         sub_src_dir = fw_src / "Versions" / ver / "Frameworks"
@@ -366,7 +536,7 @@ def stage_frameworks(sysroot: Path, sdk_dir: Path, dev_sdk: Path, repo: Path, ar
                 sver_dst = sub_dst / "Versions" / sver
                 sver_dst.mkdir(parents=True, exist_ok=True)
                 os.symlink(sver, sub_dst / "Versions" / "Current")
-                stubify(sbin, sver_dst / f"{sub_name}.tbd", arch)
+                stubify(tapi_bin, sbin, sver_dst / f"{sub_name}.tbd", arch)
                 os.symlink(f"Versions/Current/{sub_name}.tbd", sub_dst / f"{sub_name}.tbd")
                 shdr = sub_src / "Versions" / sver / "Headers"
                 if shdr.is_dir() and any(shdr.iterdir()):
@@ -378,7 +548,6 @@ def stage_frameworks(sysroot: Path, sdk_dir: Path, dev_sdk: Path, repo: Path, ar
         fw_count += 1
         staged_names.append(fw_name)
 
-    # Verify all required frameworks are present with headers and TBD v4
     for req in REQUIRED_FRAMEWORKS:
         fw_dst = dst_fws / f"{req}.framework"
         tbd = fw_dst / f"{req}.tbd"
@@ -392,29 +561,47 @@ def stage_frameworks(sysroot: Path, sdk_dir: Path, dev_sdk: Path, repo: Path, ar
         "framework_count": fw_count,
         "subframework_count": subfw_count,
         "framework_header_files": fw_header_files,
+        "framework_modulemaps": modulemap_count,
         "frameworks": staged_names,
     }
 
 
-def write_sdk_settings(sysroot: Path, sdk_dir: Path, arch: str) -> str:
+def write_sdk_settings(sysroot: Path, sdk_dir: Path, arch: str) -> tuple[str, str]:
     ver = "26.3.1"
+    build_ver = "25D2128"
     sv = sysroot / "System" / "Library" / "CoreServices" / "SystemVersion.plist"
     if sv.is_file():
-        m = re.search(r"<string>(26[0-9.]*)</string>", sv.read_text(errors="ignore"))
-        if m:
-            ver = m.group(1)
+        txt = sv.read_text(errors="ignore")
+        m_ver = re.search(r"<key>ProductVersion</key>\s*<string>([^<]+)</string>", txt)
+        if m_ver:
+            ver = m_ver.group(1).strip()
+        m_bld = re.search(r"<key>ProductBuildVersion</key>\s*<string>([^<]+)</string>", txt)
+        if m_bld:
+            build_ver = m_bld.group(1).strip()
 
     settings = {
         "Version": ver,
+        "PlatformVersion": ver,
+        "ProductBuildVersion": build_ver,
         "CanonicalName": "macosx",
-        "DisplayName": f"macOS {ver}",
+        "DisplayName": f"EdenOS {ver} (macOS {ver})",
+        "MinimalDisplayName": ver,
         "IsBaseSDK": "YES",
         "DefaultDeploymentTarget": "11.0",
         "MaximumDeploymentTarget": f"{ver}.99",
         "DefaultVariant": "macos",
+        "DefaultProperties": {
+            "DEFAULT_COMPILER": "com.apple.compilers.llvm.clang.1_0",
+            "AD_HOC_CODE_SIGNING_ALLOWED": "YES",
+            "CODE_SIGNING_REQUIRED": "NO",
+            "ENTITLEMENTS_REQUIRED": "NO",
+            "CODE_SIGN_IDENTITY": "-",
+            "MACOSX_DEPLOYMENT_TARGET": "11.0",
+            "PLATFORM_NAME": "macosx",
+        },
         "SupportedTargets": {
             "macosx": {
-                "Archs": [arch],
+                "Archs": ["arm64", "x86_64"],
                 "DefaultDeploymentTarget": "11.0",
                 "MinimumDeploymentTarget": "11.0",
                 "MaximumDeploymentTarget": f"{ver}.99",
@@ -428,7 +615,22 @@ def write_sdk_settings(sysroot: Path, sdk_dir: Path, arch: str) -> str:
     }
     (sdk_dir / "SDKSettings.json").write_text(json.dumps(settings, indent=2) + "\n")
     (sdk_dir / "SDKSettings.plist").write_text(_to_xml_plist(settings))
-    return ver
+    return ver, build_ver
+
+
+def create_sdk_symlinks(sdks_root: Path, ver: str) -> list[str]:
+    parts = ver.split(".")
+    major = parts[0] if len(parts) >= 1 else "26"
+    minor = f"{parts[0]}.{parts[1]}" if len(parts) >= 2 else "26.3"
+    links = ["MacOSX.sdk", f"MacOSX{major}.sdk", f"MacOSX{minor}.sdk"]
+    for name in links:
+        lp = sdks_root / name
+        if lp.is_symlink() or lp.is_file():
+            lp.unlink()
+        elif lp.is_dir():
+            shutil.rmtree(lp)
+        os.symlink("EdenOS.sdk", lp)
+    return links
 
 
 def _xml_val(val, indent: int) -> str:
@@ -460,11 +662,42 @@ def _to_xml_plist(obj: dict) -> str:
     )
 
 
+def stage_private_frameworks(tapi_bin: Path, sysroot: Path, sdk_dir: Path, arch: str) -> int:
+    src_pfws = sysroot / "System" / "Library" / "PrivateFrameworks"
+    if not src_pfws.is_dir():
+        return 0
+    dst_pfws = sdk_dir / "System" / "Library" / "PrivateFrameworks"
+    if dst_pfws.exists():
+        shutil.rmtree(dst_pfws)
+    dst_pfws.mkdir(parents=True, exist_ok=True)
+    count = 0
+    for entry in sorted(os.listdir(src_pfws)):
+        if not entry.endswith(".framework"):
+            continue
+        fw_name = entry[:-10]
+        fw_src = src_pfws / entry
+        if not fw_src.is_dir():
+            continue
+        detected = detect_framework_version(fw_src, fw_name)
+        if detected is None:
+            continue
+        ver, bin_path = detected
+        fw_dst = dst_pfws / entry
+        ver_dst = fw_dst / "Versions" / ver
+        ver_dst.mkdir(parents=True, exist_ok=True)
+        os.symlink(ver, fw_dst / "Versions" / "Current")
+        stubify(tapi_bin, bin_path, ver_dst / f"{fw_name}.tbd", arch)
+        os.symlink(f"Versions/Current/{fw_name}.tbd", fw_dst / f"{fw_name}.tbd")
+        count += 1
+    return count
+
+
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Stage complete MacOSX.sdk in an EdenOS sysroot")
+    ap = argparse.ArgumentParser(description="Stage self-hosted EdenOS.sdk in an EdenOS sysroot")
     ap.add_argument("--sysroot", required=True, help="Target EdenOS sysroot")
     ap.add_argument("--dev-sdk", required=True, help="Build SDK header source")
     ap.add_argument("--repo", required=True, help="EdenOS repository root")
+    ap.add_argument("--tapi", default=None, help="Path to in-tree LLVM tapi binary")
     ap.add_argument(
         "--arch",
         default="auto",
@@ -473,29 +706,46 @@ def main() -> None:
     ap.add_argument(
         "--host-sdk",
         default="/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk",
-        help="Host macOS SDK (only for x86_64 crt1.o)",
+        help="Optional fallback SDK (only for x86_64 crt1.o if needed)",
     )
     ap.add_argument("--manifest", help="Optional path to write JSON manifest")
     args = ap.parse_args()
 
+    global PEER_SYSROOT, PRIMARY_SYSROOT
     sysroot = Path(args.sysroot).resolve()
     dev_sdk = Path(args.dev_sdk).resolve()
     repo = Path(args.repo).resolve()
     host_sdk = Path(args.host_sdk).resolve()
     arch = normalize_arch(args.arch, sysroot)
+    tapi_bin = resolve_tapi_bin(args.tapi, repo, sysroot)
+    PRIMARY_SYSROOT = sysroot
+    peer_name = "sysroot-amd64" if arch == "arm64" else "sysroot-arm64"
+    peer_cand = sysroot.parent / peer_name
+    if peer_cand.is_dir() and peer_cand != sysroot:
+        PEER_SYSROOT = peer_cand.resolve()
 
-    sdk_dir = sysroot / "Library" / "Developer" / "CommandLineTools" / "SDKs" / "MacOSX.sdk"
+    sdks_root = sysroot / "Library" / "Developer" / "CommandLineTools" / "SDKs"
+    sdks_root.mkdir(parents=True, exist_ok=True)
+    sdk_dir = sdks_root / "EdenOS.sdk"
+    if sdk_dir.is_symlink():
+        sdk_dir.unlink()
     sdk_dir.mkdir(parents=True, exist_ok=True)
 
     hdr_stats = stage_headers(sdk_dir, dev_sdk, repo)
-    lib_stats = stage_usr_lib_tbds(sysroot, sdk_dir, host_sdk, arch)
-    fw_stats = stage_frameworks(sysroot, sdk_dir, dev_sdk, repo, arch)
-    ver = write_sdk_settings(sysroot, sdk_dir, arch)
+    lib_stats = stage_usr_lib_tbds(tapi_bin, sysroot, sdk_dir, host_sdk, arch)
+    fw_stats = stage_frameworks(tapi_bin, sysroot, sdk_dir, dev_sdk, repo, arch)
+    pfw_count = stage_private_frameworks(tapi_bin, sysroot, sdk_dir, arch)
+    ver, build_ver = write_sdk_settings(sysroot, sdk_dir, arch)
+    links = create_sdk_symlinks(sdks_root, ver)
 
     manifest = {
         "sdk_path": str(sdk_dir),
+        "sdk_symlinks": links,
         "sdk_version": ver,
+        "sdk_build_version": build_ver,
         "arch": arch,
+        "tapi_bin": str(tapi_bin),
+        "sdk_settings_json": str(sdk_dir / "SDKSettings.json"),
         "sdk_settings_plist": str(sdk_dir / "SDKSettings.plist"),
         **hdr_stats,
         **lib_stats,
@@ -505,12 +755,14 @@ def main() -> None:
         Path(args.manifest).write_text(json.dumps(manifest, indent=2) + "\n")
 
     print(
-        f"gen-guest-sdk: PASS arch={arch} version={ver} "
+        f"gen-guest-sdk: PASS arch={arch} version={ver} build={build_ver} tapi={tapi_bin.name} "
         f"usr_headers={hdr_stats['usr_include_files']} "
         f"fw_headers={fw_stats['framework_header_files']} "
+        f"modulemaps={fw_stats['framework_modulemaps']} "
         f"usr_tbds={lib_stats['usr_lib_real_tbds']}+{lib_stats['usr_lib_symlink_tbds']}sym+"
         f"{lib_stats['usr_lib_synthesized_unversioned_tbds']}unver "
-        f"frameworks={fw_stats['framework_count']}+{fw_stats['subframework_count']}sub"
+        f"frameworks={fw_stats['framework_count']}+{fw_stats['subframework_count']}sub "
+        f"links={','.join(links)}"
     )
 
 

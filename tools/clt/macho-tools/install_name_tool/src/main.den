@@ -345,6 +345,88 @@ fn apply_new_cmds(data: []u8, new_cmds: [][..]u8, first_sec_off: int, end_cmds: 
     return out
 }
 
+fn write_u32_be(mut out: [..]u8, off: int, v: u32) {
+    set_byte(mut out, off, u8((v >> 24) & u32(0xFF)))
+    set_byte(mut out, math.sat_add(off, 1), u8((v >> 16) & u32(0xFF)))
+    set_byte(mut out, math.sat_add(off, 2), u8((v >> 8) & u32(0xFF)))
+    set_byte(mut out, math.sat_add(off, 3), u8(v & u32(0xFF)))
+}
+
+fn resign_codesig_inplace(mut out: [..]u8, off: int, size: int) {
+    if off < 0 || size < 20 || math.sat_add(off, size) > out.len {
+        return
+    }
+    if read_u32_be(out, off) != u32(0xFADE0CC0) {
+        return
+    }
+    count := int(read_u32_be(out, math.sat_add(off, 8)))
+    mut cd_off := -1
+    for i in 0..count {
+        idx := math.sat_add(off, math.sat_add(12, math.sat_mul(i, 8)))
+        if math.sat_add(idx, 8) > math.sat_add(off, size) {
+            break
+        }
+        slot_type := read_u32_be(out, idx)
+        slot_off := int(read_u32_be(out, math.sat_add(idx, 4)))
+        if slot_type == 0 {
+            cd_off = math.sat_add(off, slot_off)
+            break
+        }
+    }
+    if cd_off < 0 || math.sat_add(cd_off, 40) > out.len {
+        return
+    }
+    if read_u32_be(out, cd_off) != u32(0xFADE0C02) {
+        return
+    }
+    hash_size := int(byte_at(out, math.sat_add(cd_off, 36)))
+    hash_type := byte_at(out, math.sat_add(cd_off, 37))
+    page_log := byte_at(out, math.sat_add(cd_off, 39))
+    if hash_size != 32 || hash_type != 2 {
+        return
+    }
+    page_size := switch page_log {
+        case 9: 512
+        case 12: 4096
+        case 13: 8192
+        case 14: 16384
+        case 16: 65536
+        default: 0
+    }
+    if page_size == 0 {
+        return
+    }
+    // Mark as ad-hoc re-signed (clearing non-adhoc / linker-signed bits if needed)
+    cur_flags := read_u32_be(out, math.sat_add(cd_off, 12))
+    write_u32_be(mut out, math.sat_add(cd_off, 12), (cur_flags | u32(0x00000002)) & (~u32(0x00020000)))
+
+    hash_off := int(read_u32_be(out, math.sat_add(cd_off, 16)))
+    n_code := int(read_u32_be(out, math.sat_add(cd_off, 28)))
+    code_limit := int(read_u32_be(out, math.sat_add(cd_off, 32)))
+    if code_limit <= 0 || code_limit > out.len {
+        return
+    }
+    for p in 0..n_code {
+        start := math.sat_mul(p, page_size)
+        mut end := math.sat_add(start, page_size)
+        if end > code_limit {
+            end = code_limit
+        }
+        if start < 0 || start > end || end > out.len {
+            break
+        }
+        digest := sha256(out[start..end])
+        dst := math.sat_add(cd_off, math.sat_add(hash_off, math.sat_mul(p, 32)))
+        if math.sat_add(dst, 32) <= out.len {
+            for k in 0..32 {
+                if k < digest.len {
+                    set_byte(mut out, math.sat_add(dst, k), digest[k])
+                }
+            }
+        }
+    }
+}
+
 fn codesig_flags(data: []u8, off: int, size: int) -> u32 {
     if off < 0 || size < 20 || math.sat_add(off, size) > data.len {
         return 0
@@ -432,21 +514,14 @@ fn rewrite_thin_macho(data: []u8, opts: Options, path: string, fat: bool) -> Res
         cmds.push(own raw)
         pos = cmd_end
     }
-    if codesig_off >= 0 {
-        flags := codesig_flags(data, codesig_off, codesig_size)
-        if (flags & u32(0x20000)) == 0 {
-            if fat {
-                eprint("{opts.exe}: warning: changes being made to the file will invalidate the code signature in: {path} (for architecture {arch})")
-            } else {
-                eprint("{opts.exe}: warning: changes being made to the file will invalidate the code signature in: {path}")
-            }
-        }
-    }
     had_err := report_rpath_ops(existing_rpaths, opts, path, arch)?
     new_cmds := transform_cmds(cmds, opts)
-    updated := apply_new_cmds(data, new_cmds, first_sec_off, end_cmds, path, arch) or etext {
+    mut updated := apply_new_cmds(data, new_cmds, first_sec_off, end_cmds, path, arch) or etext {
         eprint("error: {opts.exe}: {etext}")
         return Err(.Reported)
+    }
+    if codesig_off >= 0 {
+        resign_codesig_inplace(mut updated, codesig_off, codesig_size)
     }
     return RewriteResult{data: own updated, errors: had_err}
 }

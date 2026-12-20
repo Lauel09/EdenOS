@@ -37,6 +37,7 @@ ${TOOLS}/clang ${TOOLS}/clang++: ${TOOLCHAIN}/usr/libexec/migcom ${.CURDIR}/Make
 	-DCMAKE_CXX_STANDARD=17 \
 	-DCMAKE_CXX_STANDARD_REQUIRED=ON \
 	-DCMAKE_INSTALL_PREFIX=${TOOLCHAIN}/usr \
+	-DCLANG_VENDOR="Apple" \
 	-DLLVM_BOOTSTRAP_DEFAULT_TARGET_TRIPLE=${CpuArch}-apple-darwin \
 	-DLLVM_DEFAULT_TARGET_TRIPLE=${CpuArch}-apple-darwin \
 	-DLLVM_TARGETS_TO_BUILD="X86;AArch64" \
@@ -47,6 +48,9 @@ ${TOOLS}/clang ${TOOLS}/clang++: ${TOOLCHAIN}/usr/libexec/migcom ${.CURDIR}/Make
 	-DLLVM_BOOTSTRAP_ENABLE_LIBCXX=ON \
 	-DLLVM_ENABLE_LIBCXX=OFF \
 	-DLLVM_ENABLE_ZLIB=FORCE_ON \
+	-DLLVM_ENABLE_ZSTD=OFF \
+	-DLLVM_ENABLE_LIBXML2=OFF \
+	-DLLVM_ENABLE_TERMINFO=OFF \
 	-DLLVM_BUILD_DOCS=OFF \
 	-DLLVM_BUILD_TOOLS=OFF \
 	-DLLVM_INCLUDE_TESTS=OFF \
@@ -64,9 +68,9 @@ ${TOOLS}/clang ${TOOLS}/clang++: ${TOOLCHAIN}/usr/libexec/migcom ${.CURDIR}/Make
 	-DCLANG_ENABLE_FORMAT=OFF \
 	-DCLANG_INCLUDE_TESTS=OFF \
 	-DTAPI_INCLUDE_TESTS=OFF
-	CC=${HOST_CC} CXX=${HOST_CXX} MAKEFLAGS= ${GMAKE} -j${LLVM_BUILD_JOBS} \
-	   -C${.OBJDIR}/../llvm_host all \
-	   llvm-ar llvm-nm llvm-ranlib llvm-strip dsymutil llvm-lipo \
+	CC=${HOST_CC} CXX=${HOST_CXX} MAKEFLAGS= cmake --build ${.OBJDIR}/../llvm_host -j${LLVM_BUILD_JOBS} \
+	   --target clang lld tapi dsymutil libtapi clang-resource-headers \
+	   llvm-ar llvm-nm llvm-ranlib llvm-strip llvm-lipo \
 	   llvm-libtool-darwin llvm-objdump llvm-otool
 	cp -Rf ${.OBJDIR}/../llvm_host/bin ${TOOLCHAIN}/usr/
 	cp -Rf ${.OBJDIR}/../llvm_host/lib/clang ${TOOLCHAIN}/usr/lib/
@@ -74,6 +78,8 @@ ${TOOLS}/clang ${TOOLS}/clang++: ${TOOLCHAIN}/usr/libexec/migcom ${.CURDIR}/Make
 .for tool in ar nm ranlib objdump libtool-darwin otool
 	ln -sf llvm-${tool} ${TOOLCHAIN}/usr/bin/${tool}
 .endfor
+	ln -sf lld ${TOOLCHAIN}/usr/bin/ld64.lld
+	ln -sf ld64.lld ${TOOLCHAIN}/usr/bin/ld
 	ln -sf clang ${TOOLCHAIN}/usr/bin/cc
 	ln -sf clang ${TOOLCHAIN}/usr/bin/c89
 	ln -sf clang ${TOOLCHAIN}/usr/bin/c99

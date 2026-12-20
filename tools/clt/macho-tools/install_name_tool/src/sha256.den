@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: MPL-2.0
+// Pure-Denim SHA-256 using wrapping 32-bit words (w32).
+use std.math
+
+fn rotr32(x: w32, n: u32) -> w32 {
+    if n == 0 || n >= 32 {
+        return x
+    }
+    return (x >> n) | (x << (u32(32) - n))
+}
+
+fn sha256_k(i: int) -> w32 {
+    switch i {
+        case 0: return 0x428A2F98
+        case 1: return 0x71374491
+        case 2: return 0xB5C0FBCF
+        case 3: return 0xE9B5DBA5
+        case 4: return 0x3956C25B
+        case 5: return 0x59F111F1
+        case 6: return 0x923F82A4
+        case 7: return 0xAB1C5ED5
+        case 8: return 0xD807AA98
+        case 9: return 0x12835B01
+        case 10: return 0x243185BE
+        case 11: return 0x550C7DC3
+        case 12: return 0x72BE5D74
+        case 13: return 0x80DEB1FE
+        case 14: return 0x9BDC06A7
+        case 15: return 0xC19BF174
+        case 16: return 0xE49B69C1
+        case 17: return 0xEFBE4786
+        case 18: return 0x0FC19DC6
+        case 19: return 0x240CA1CC
+        case 20: return 0x2DE92C6F
+        case 21: return 0x4A7484AA
+        case 22: return 0x5CB0A9DC
+        case 23: return 0x76F988DA
+        case 24: return 0x983E5152
+        case 25: return 0xA831C66D
+        case 26: return 0xB00327C8
+        case 27: return 0xBF597FC7
+        case 28: return 0xC6E00BF3
+        case 29: return 0xD5A79147
+        case 30: return 0x06CA6351
+        case 31: return 0x14292967
+        case 32: return 0x27B70A85
+        case 33: return 0x2E1B2138
+        case 34: return 0x4D2C6DFC
+        case 35: return 0x53380D13
+        case 36: return 0x650A7354
+        case 37: return 0x766A0ABB
+        case 38: return 0x81C2C92E
+        case 39: return 0x92722C85
+        case 40: return 0xA2BFE8A1
+        case 41: return 0xA81A664B
+        case 42: return 0xC24B8B70
+        case 43: return 0xC76C51A3
+        case 44: return 0xD192E819
+        case 45: return 0xD6990624
+        case 46: return 0xF40E3585
+        case 47: return 0x106AA070
+        case 48: return 0x19A4C116
+        case 49: return 0x1E376C08
+        case 50: return 0x2748774C
+        case 51: return 0x34B0BCB5
+        case 52: return 0x391C0CB3
+        case 53: return 0x4ED8AA4A
+        case 54: return 0x5B9CCA4F
+        case 55: return 0x682E6FF3
+        case 56: return 0x748F82EE
+        case 57: return 0x78A5636F
+        case 58: return 0x84C87814
+        case 59: return 0x8CC70208
+        case 60: return 0x90BEFFFA
+        case 61: return 0xA4506CEB
+        case 62: return 0xBEF9A3F7
+        case 63: return 0xC67178F2
+        default: return 0
+    }
+}
+
+fn sha_byte(b: []u8, idx: int) -> w32 {
+    if idx < 0 || idx >= b.len {
+        return 0
+    }
+    return w32(b[idx])
+}
+
+fn w_get(w: []w32, idx: int) -> w32 {
+    if idx < 0 || idx >= w.len {
+        return 0
+    }
+    return w[idx]
+}
+
+fn w_put(mut w: [..]w32, idx: int, v: w32) {
+    if idx >= 0 && idx < w.len {
+        w[idx] = v
+    }
+}
+
+fn compress_block(msg: []u8, blk_off: int, mut h: [..]w32) {
+    mut w := [..]w32{}
+    w.reserve(64)
+    for _ in 0..64 {
+        w.push(0)
+    }
+    for i in 0..16 {
+        off := math.sat_add(blk_off, math.sat_mul(i, 4))
+        b0 := sha_byte(msg, off)
+        b1 := sha_byte(msg, math.sat_add(off, 1))
+        b2 := sha_byte(msg, math.sat_add(off, 2))
+        b3 := sha_byte(msg, math.sat_add(off, 3))
+        w_put(mut w, i, (b0 << 24) | (b1 << 16) | (b2 << 8) | b3)
+    }
+    for t in 16..64 {
+        x15 := w_get(w, math.sat_sub(t, 15))
+        x2 := w_get(w, math.sat_sub(t, 2))
+        s0 := rotr32(x15, 7) ^ rotr32(x15, 18) ^ (x15 >> 3)
+        s1 := rotr32(x2, 17) ^ rotr32(x2, 19) ^ (x2 >> 10)
+        w_put(mut w, t, w_get(w, math.sat_sub(t, 16)) + s0 + w_get(w, math.sat_sub(t, 7)) + s1)
+    }
+    mut a := w_get(h, 0)
+    mut b := w_get(h, 1)
+    mut c := w_get(h, 2)
+    mut d := w_get(h, 3)
+    mut e := w_get(h, 4)
+    mut f := w_get(h, 5)
+    mut g := w_get(h, 6)
+    mut hh := w_get(h, 7)
+    for t in 0..64 {
+        s1 := rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)
+        ch := (e & f) ^ ((~e) & g)
+        t1 := hh + s1 + ch + sha256_k(t) + w_get(w, t)
+        s0 := rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)
+        maj := (a & b) ^ (a & c) ^ (b & c)
+        t2 := s0 + maj
+        hh = g
+        g = f
+        f = e
+        e = d + t1
+        d = c
+        c = b
+        b = a
+        a = t1 + t2
+    }
+    w_put(mut h, 0, w_get(h, 0) + a)
+    w_put(mut h, 1, w_get(h, 1) + b)
+    w_put(mut h, 2, w_get(h, 2) + c)
+    w_put(mut h, 3, w_get(h, 3) + d)
+    w_put(mut h, 4, w_get(h, 4) + e)
+    w_put(mut h, 5, w_get(h, 5) + f)
+    w_put(mut h, 6, w_get(h, 6) + g)
+    w_put(mut h, 7, w_get(h, 7) + hh)
+}
+
+pub fn sha256(data: []u8) -> [..]u8 {
+    mut msg := [..]u8{}
+    msg.reserve(math.sat_add(data.len, 72))
+    for i in 0..data.len {
+        msg.push(data[i])
+    }
+    bitlen := math.sat_mul(u64(data.len), u64(8))
+    msg.push(0x80)
+    for _ in 0..64 {
+        if msg.len % 64 == 56 {
+            break
+        }
+        msg.push(0)
+    }
+    msg.push(u8((bitlen >> 56) & u64(0xFF)))
+    msg.push(u8((bitlen >> 48) & u64(0xFF)))
+    msg.push(u8((bitlen >> 40) & u64(0xFF)))
+    msg.push(u8((bitlen >> 32) & u64(0xFF)))
+    msg.push(u8((bitlen >> 24) & u64(0xFF)))
+    msg.push(u8((bitlen >> 16) & u64(0xFF)))
+    msg.push(u8((bitlen >> 8) & u64(0xFF)))
+    msg.push(u8(bitlen & u64(0xFF)))
+
+    mut h := [..]w32{
+        w32(0x6A09E667),
+        0xBB67AE85,
+        0x3C6EF372,
+        0xA54FF53A,
+        0x510E527F,
+        0x9B05688C,
+        0x1F83D9AB,
+        0x5BE0CD19,
+    }
+    nblocks := msg.len / 64
+    for blk in 0..nblocks {
+        compress_block(msg, math.sat_mul(blk, 64), mut h)
+    }
+    mut out := [..]u8{}
+    out.reserve(32)
+    for i in 0..8 {
+        v := w_get(h, i)
+        out.push(u8(u32((v >> 24) & w32(0xFF))))
+        out.push(u8(u32((v >> 16) & w32(0xFF))))
+        out.push(u8(u32((v >> 8) & w32(0xFF))))
+        out.push(u8(u32(v & w32(0xFF))))
+    }
+    return out
+}

@@ -45,5 +45,7 @@ SUBDIR = mig unifdef cctools/libstuff cctools/libmacho xar rpcgen \
 	 dtrace_ctf/libctf dtrace_ctf/libelf dtrace_ctf/libdwarf llvm \
 	 cctools dtrace_ctf/tools plktool xcbuild lzvndecode iig
 
+# Permissive build tools (BSD-3-Clause bmake, Apache-2.0 ninja, ISC pkgconf)
+# replace GPL-3.0 gmake and are staged into the CLT by tools/clt/clt-install.sh.
 .include <bsd.subdir.mk>
 

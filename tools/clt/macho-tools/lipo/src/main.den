@@ -230,7 +230,7 @@ fn parse_macho(b: []u8, path: string) -> Result[ParsedMachO, LipoError] {
         if b.len < needed {
             return Err(err_msg("truncated fat file: {path}"))
         }
-        mut slices := list()
+        mut slices := [..]SliceInfo{}
         for i in 0..nfat_i {
             base := math.sat_add(8, math.sat_mul(i, 20))
             ct := read_u32_be(b, base)
@@ -255,7 +255,7 @@ fn parse_macho(b: []u8, path: string) -> Result[ParsedMachO, LipoError] {
         if b.len < needed {
             return Err(err_msg("truncated fat64 file: {path}"))
         }
-        mut slices := list()
+        mut slices := [..]SliceInfo{}
         for i in 0..nfat_i {
             base := math.sat_add(8, math.sat_mul(i, 32))
             ct := read_u32_be(b, base)
@@ -275,7 +275,7 @@ fn parse_macho(b: []u8, path: string) -> Result[ParsedMachO, LipoError] {
         if !guess.found {
             return Err(err_msg("can't figure out the architecture type of: {path}"))
         }
-        mut slices := list()
+        mut slices := [..]SliceInfo{}
         slices.push(SliceInfo{
             cputype: guess.cputype,
             cpusubtype: guess.cpusubtype,
@@ -293,7 +293,7 @@ fn parse_macho(b: []u8, path: string) -> Result[ParsedMachO, LipoError] {
         ct := read_u32_le(b, 4)
         cst := read_u32_le(b, 8)
         ft := read_u32_le(b, 12)
-        mut slices := list()
+        mut slices := [..]SliceInfo{}
         slices.push(SliceInfo{
             cputype: ct,
             cpusubtype: cst,
@@ -307,7 +307,7 @@ fn parse_macho(b: []u8, path: string) -> Result[ParsedMachO, LipoError] {
         ct := read_u32_be(b, 4)
         cst := read_u32_be(b, 8)
         ft := read_u32_be(b, 12)
-        mut slices := list()
+        mut slices := [..]SliceInfo{}
         slices.push(SliceInfo{
             cputype: ct,
             cpusubtype: cst,
@@ -338,7 +338,7 @@ fn read_file_bytes(path: string) -> Result[[..]u8, LipoError] {
         return Err(err_msg("can't open input file: {path} ({fs_err_text(e)})"))
     }
     b := []u8(raw)
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(b.len)
     for i in 0..b.len {
         out.push(b[i])
@@ -368,15 +368,15 @@ fn is_exec_file(path: string) -> bool {
 
 fn copy_range(src: []u8, off_u: u64, sz_u: u64) -> [..]u8 {
     if off_u > u64(src.len) || sz_u > u64(src.len) - off_u {
-        return list()
+        return [..]u8{}
     }
     off := int(off_u)
     sz := int(sz_u)
     end := math.sat_add(off, sz)
     if off < 0 || end < off || end > src.len {
-        return list()
+        return [..]u8{}
     }
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(sz)
     for i in off..end {
         out.push(src[i])
@@ -590,11 +590,11 @@ fn parse_cmd(argv: []string) -> Result[Cmd, LipoError] {
         op: "",
         multi: false,
         output_op: false,
-        archs: list(),
-        reps: list(),
-        inputs: list(),
-        create_inputs: list(),
-        segaligns: list(),
+        archs: [..]string{},
+        reps: [..]ReplaceOp{},
+        inputs: [..]string{},
+        create_inputs: [..]CreateInput{},
+        segaligns: [..]SegAlign{},
         out_path: "",
         hide_arm64: false,
     }
@@ -737,7 +737,7 @@ fn parse_cmd(argv: []string) -> Result[Cmd, LipoError] {
 // ---- operations ----
 
 fn cmd_info(inputs: []string) -> Result[void, LipoError] {
-    mut parsed_list := list()
+    mut parsed_list := [..]ParsedMachO{}
     for i in 0..inputs.len {
         data := read_file_bytes(inputs[i])?
         p := parse_macho(data, inputs[i])?
@@ -850,8 +850,8 @@ fn pow2_value(p: u32) -> int {
 }
 
 fn cmd_detailed_info(inputs: []string) -> Result[void, LipoError] {
-    mut datas := list()
-    mut parsed_list := list()
+    mut datas := [..][..]u8{}
+    mut parsed_list := [..]ParsedMachO{}
     for i in 0..inputs.len {
         data := read_file_bytes(inputs[i])?
         p := parse_macho(data, inputs[i])?
@@ -944,7 +944,7 @@ fn build_fat(mut entries: []FatEntry) -> Result[[..]u8, LipoError] {
     }
     sort_by(mut entries, (a, b) => entry_less(a, b))
     header_size := math.sat_add(8, math.sat_mul(n, 20))
-    mut offsets := list()
+    mut offsets := [..]int{}
     mut cur := header_size
     for i in 0..entries.len {
         al := entries[i].align
@@ -955,7 +955,7 @@ fn build_fat(mut entries: []FatEntry) -> Result[[..]u8, LipoError] {
     if cur < 0 || cur > 0x7FFFFFFF {
         return Err(.Msg("fat output exceeds 32-bit offset limit"))
     }
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(cur)
     push_u32_be(mut out, FAT_MAGIC)
     push_u32_be(mut out, u32(n))
@@ -1050,7 +1050,7 @@ fn macho_filetype(b: []u8) -> u32 {
 const MH_EXECUTE: u32 = 2
 
 fn cmd_create(cmd: Cmd) -> Result[void, LipoError] {
-    mut entries := list()
+    mut entries := [..]FatEntry{}
     mut out_exec := false
     for i in 0..cmd.create_inputs.len {
         ci := cmd.create_inputs[i]
@@ -1106,7 +1106,7 @@ fn cmd_extract(cmd: Cmd) -> Result[void, LipoError] {
     if !p.is_fat {
         return Err(.Msg("input file ({in_path}) must be a fat file when the -extract option is specified"))
     }
-    mut entries := list()
+    mut entries := [..]FatEntry{}
     for i in 0..cmd.archs.len {
         a := cmd.archs[i]
         mut found := false
@@ -1145,7 +1145,7 @@ fn cmd_extract_family(cmd: Cmd) -> Result[void, LipoError] {
         return Err(.Msg("input file ({in_path}) must be a fat file when the -extract_family option is specified"))
     }
     want := arch_id(family)
-    mut entries := list()
+    mut entries := [..]FatEntry{}
     for j in 0..p.slices.len {
         s := p.slices[j]
         if s.cputype == want.cputype {
@@ -1195,7 +1195,7 @@ fn cmd_remove(cmd: Cmd) -> Result[void, LipoError] {
             return Err(.Msg("-remove {a} specified but fat file: {in_path} does not contain that architecture"))
         }
     }
-    mut entries := list()
+    mut entries := [..]FatEntry{}
     for j in 0..p.slices.len {
         s := p.slices[j]
         name := arch_name(s.cputype, s.cpusubtype)
@@ -1233,7 +1233,7 @@ fn cmd_replace(cmd: Cmd) -> Result[void, LipoError] {
     if !p.is_fat {
         return Err(.Msg("input file ({in_path}) must be a fat file when the -replace option is specified"))
     }
-    mut entries := list()
+    mut entries := [..]FatEntry{}
     for j in 0..p.slices.len {
         s := p.slices[j]
         name := arch_name(s.cputype, s.cpusubtype)

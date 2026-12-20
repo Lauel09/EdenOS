@@ -15,10 +15,16 @@ const LC_UUID: u32 = 0x1B
 
 const CSMAGIC_EMBEDDED_SIGNATURE: u32 = 0xFADE0CC0
 const CSMAGIC_CODEDIRECTORY: u32 = 0xFADE0C02
+const CSMAGIC_EMBEDDED_ENTITLEMENTS: u32 = 0xFADE7171
 const CSSLOT_CODEDIRECTORY: u32 = 0
 const CSSLOT_REQUIREMENTS: u32 = 2
 const CSSLOT_ENTITLEMENTS: u32 = 5
 const CS_ADHOC: u32 = 0x00000002
+const CS_HARD: u32 = 0x00000100
+const CS_KILL: u32 = 0x00000200
+const CS_LIBRARY_VALIDATION: u32 = 0x00002000
+const CS_RUNTIME: u32 = 0x00010000
+const CS_LINKER_SIGNED: u32 = 0x00020000
 const CS_EXECSEG_MAIN_BINARY: u64 = 1
 
 const CPU_TYPE_ARM64: u32 = 0x0100000C
@@ -262,7 +268,43 @@ fn scan_macho(data: []u8) -> Result[MachoLayout, CsError] {
     }
 }
 
-fn build_superblob(body: []u8, code_limit: int, ident: string, layout: MachoLayout) -> Result[[..]u8, CsError] {
+fn parse_options_flags(spec: string) -> u32 {
+    mut flags := 0
+    for part in spec.split(",") {
+        p := part.trim()
+        if p == "runtime" {
+            flags = flags | CS_RUNTIME
+        } else if p == "hard" {
+            flags = flags | CS_HARD
+        } else if p == "kill" {
+            flags = flags | CS_KILL
+        } else if p == "library" {
+            flags = flags | CS_LIBRARY_VALIDATION
+        } else if p == "linker-signed" {
+            flags = flags | CS_LINKER_SIGNED
+        } else if p == "adhoc" {
+            flags = flags | CS_ADHOC
+        }
+    }
+    return flags
+}
+
+fn calc_superblob_len(code_limit: int, ident_len: int, cputype: u32, ent_len: int) -> int {
+    mut page_size := 4096
+    if cputype == CPU_TYPE_ARM64 {
+        page_size = 16384
+    }
+    n_code_slots := math.sat_add(code_limit, math.sat_add(page_size, -1)) / page_size
+    has_ent := ent_len > 0
+    n_special := if has_ent then 5 else 0
+    sb_hdr := if has_ent then 28 else 20
+    ent_blob_len := if has_ent then math.sat_add(8, ent_len) else 0
+    hash_off := math.sat_add(88, math.sat_add(math.sat_add(ident_len, 1), math.sat_mul(n_special, 32)))
+    cd_len := math.sat_add(hash_off, math.sat_mul(n_code_slots, 32))
+    return math.sat_add(sb_hdr, math.sat_add(cd_len, ent_blob_len))
+}
+
+fn build_superblob(body: []u8, code_limit: int, ident: string, layout: MachoLayout, extra_flags: u32, ent_bytes: []u8) -> Result[[..]u8, CsError] {
     if code_limit <= 0 || code_limit > body.len || code_limit > 0x7FFFFFFF {
         return Err(err_msg("invalid code limit"))
     }
@@ -277,31 +319,51 @@ fn build_superblob(body: []u8, code_limit: int, ident: string, layout: MachoLayo
     if n_code_slots <= 0 || n_code_slots > 1000000 {
         return Err(err_msg("invalid code slot count"))
     }
+    has_ent := ent_bytes.len > 0
+    n_blobs := if has_ent then 2 else 1
+    n_special := if has_ent then 5 else 0
+    sb_hdr := math.sat_add(12, math.sat_mul(n_blobs, 8))
+    ent_blob_len := if has_ent then math.sat_add(8, ent_bytes.len) else 0
     ident_off := 88
-    hash_off := math.sat_add(ident_off, math.sat_add(id_bytes.len, 1))
+    hash_off := math.sat_add(ident_off, math.sat_add(math.sat_add(id_bytes.len, 1), math.sat_mul(n_special, 32)))
     cd_len := math.sat_add(hash_off, math.sat_mul(n_code_slots, 32))
-    super_len := math.sat_add(20, cd_len)
-    if super_len < 0 || cd_len < 0 || hash_off < 0 || super_len > 0x7FFFFFFF || cd_len > 0x7FFFFFFF || hash_off > 0x7FFFFFFF {
+    ent_slot_off := math.sat_add(sb_hdr, cd_len)
+    super_len := math.sat_add(ent_slot_off, ent_blob_len)
+    if super_len < 0 || cd_len < 0 || hash_off < 0 || ent_blob_len < 0 || sb_hdr < 0 || ent_slot_off < 0 || super_len > 0x7FFFFFFF || cd_len > 0x7FFFFFFF || hash_off > 0x7FFFFFFF || ent_blob_len > 0x7FFFFFFF || sb_hdr > 0x7FFFFFFF || ent_slot_off > 0x7FFFFFFF {
         return Err(err_msg("signature blob overflow"))
     }
 
-    mut blob := list()
+    mut ent_blob := [..]u8{}
+    if has_ent {
+        ent_blob.reserve(ent_blob_len)
+        push_u32_be(mut ent_blob, CSMAGIC_EMBEDDED_ENTITLEMENTS)
+        push_u32_be(mut ent_blob, u32(ent_blob_len))
+        for i in 0..ent_bytes.len {
+            ent_blob.push(ent_bytes[i])
+        }
+    }
+
+    mut blob := [..]u8{}
     blob.reserve(super_len)
-    // SuperBlob header (12 bytes) + 1 BlobIndex (8 bytes) = 20 bytes
+    // SuperBlob header (12 bytes) + n_blobs BlobIndex entries (8 bytes each)
     push_u32_be(mut blob, CSMAGIC_EMBEDDED_SIGNATURE)
     push_u32_be(mut blob, u32(super_len))
-    push_u32_be(mut blob, 1)
+    push_u32_be(mut blob, u32(n_blobs))
     push_u32_be(mut blob, CSSLOT_CODEDIRECTORY)
-    push_u32_be(mut blob, 20)
+    push_u32_be(mut blob, u32(sb_hdr))
+    if has_ent {
+        push_u32_be(mut blob, CSSLOT_ENTITLEMENTS)
+        push_u32_be(mut blob, u32(ent_slot_off))
+    }
 
     // CodeDirectory v20400 (88-byte header)
     push_u32_be(mut blob, CSMAGIC_CODEDIRECTORY)
     push_u32_be(mut blob, u32(cd_len))
     push_u32_be(mut blob, 0x00020400)
-    push_u32_be(mut blob, CS_ADHOC)
+    push_u32_be(mut blob, CS_ADHOC | extra_flags)
     push_u32_be(mut blob, u32(hash_off))
     push_u32_be(mut blob, u32(ident_off))
-    push_u32_be(mut blob, 0)
+    push_u32_be(mut blob, u32(n_special))
     push_u32_be(mut blob, u32(n_code_slots))
     push_u32_be(mut blob, u32(code_limit))
     blob.push(32)
@@ -324,6 +386,23 @@ fn build_superblob(body: []u8, code_limit: int, ident: string, layout: MachoLayo
     }
     blob.push(0)
 
+    // Special slot hashes [-n_special .. -1] immediately precede code slot 0
+    if has_ent {
+        // Slot -5: CSSLOT_ENTITLEMENTS SHA-256 over full entitlement blob
+        ent_digest := sha256(ent_blob)
+        for k in 0..32 {
+            if k < ent_digest.len {
+                blob.push(ent_digest[k])
+            } else {
+                blob.push(0)
+            }
+        }
+        // Slots -4, -3, -2, -1: empty (zeroes)
+        for _ in 0..128 {
+            blob.push(0)
+        }
+    }
+
     // SHA-256 page hashes over [0..code_limit)
     for p in 0..n_code_slots {
         start := math.sat_mul(p, page_size)
@@ -338,10 +417,15 @@ fn build_superblob(body: []u8, code_limit: int, ident: string, layout: MachoLayo
             }
         }
     }
+    if has_ent {
+        for i in 0..ent_blob.len {
+            blob.push(ent_blob[i])
+        }
+    }
     return blob
 }
 
-fn sign_thin_adhoc(data: []u8, ident: string, force: bool, file_path: string) -> Result[[..]u8, CsError] {
+fn sign_thin_adhoc(data: []u8, ident: string, force: bool, file_path: string, extra_flags: u32, ent_bytes: []u8) -> Result[[..]u8, CsError] {
     layout := scan_macho(data)?
     if layout.codesig_cmd_off >= 0 && !force {
         return Err(err_msg("{file_path}: is already signed"))
@@ -353,18 +437,13 @@ fn sign_thin_adhoc(data: []u8, ident: string, force: bool, file_path: string) ->
     }
     code_limit := align_up(base_len, 16)
     id_bytes := []u8(ident)
-    mut page_size := 4096
-    if layout.cputype == CPU_TYPE_ARM64 {
-        page_size = 16384
-    }
-    n_code_slots := math.sat_add(code_limit, math.sat_add(page_size, -1)) / page_size
-    super_len := math.sat_add(20, math.sat_add(88, math.sat_add(math.sat_add(id_bytes.len, 1), math.sat_mul(n_code_slots, 32))))
+    super_len := calc_superblob_len(code_limit, id_bytes.len, layout.cputype, ent_bytes.len)
     if code_limit < 0 || super_len < 0 || code_limit > 0x7FFFFFFF || super_len > 0x7FFFFFFF {
         return Err(err_msg("binary too large to sign"))
     }
 
     // Build body up to code_limit (zero-padded to 16 bytes)
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(math.sat_add(code_limit, super_len))
     mut copy_end := base_len
     if copy_end > data.len {
@@ -412,9 +491,107 @@ fn sign_thin_adhoc(data: []u8, ident: string, force: bool, file_path: string) ->
     }
 
     // Compute SuperBlob with SHA-256 page hashes over finalized header + code
-    blob := build_superblob(out, code_limit, ident, layout)?
+    blob := build_superblob(out, code_limit, ident, layout, extra_flags, ent_bytes)?
     for i in 0..blob.len {
         out.push(blob[i])
+    }
+    return out
+}
+
+fn pow2_align(shift: u32) -> int {
+    if shift == 0 || shift > 20 {
+        return 4096
+    }
+    mut v := 1
+    for _ in 0..int(shift) {
+        v = math.sat_mul(v, 2)
+    }
+    return v
+}
+
+fn sign_fat_adhoc(data: []u8, ident_opt: Option[string], default_name: string, force: bool, file_path: string, extra_flags: u32, ent_bytes: []u8) -> Result[[..]u8, CsError] {
+    nfat := int(read_u32_be(data, 4))
+    if nfat <= 0 || nfat > 64 || math.sat_add(8, math.sat_mul(nfat, 20)) > data.len {
+        return Err(err_msg("{file_path}: invalid fat header"))
+    }
+    mut cts := [..]u32{}
+    mut csts := [..]u32{}
+    mut aligns := [..]u32{}
+    mut slices := [..][..]u8{}
+    mut warned := false
+    for i in 0..nfat {
+        base := math.sat_add(8, math.sat_mul(i, 20))
+        ct := read_u32_be(data, base)
+        cst := read_u32_be(data, math.sat_add(base, 4))
+        off := int(read_u32_be(data, math.sat_add(base, 8)))
+        sz := int(read_u32_be(data, math.sat_add(base, 12)))
+        al := read_u32_be(data, math.sat_add(base, 16))
+        end := math.sat_add(off, sz)
+        if off < 0 || sz < 0 || end < off || end > data.len {
+            return Err(err_msg("{file_path}: invalid fat slice"))
+        }
+        slice := data[off..end]
+        layout := scan_macho(slice)?
+        mut ident := ident_opt.clone() or default_name.clone()
+        if ident_opt == None && !layout.uuid_hex.is_empty() {
+            ident = "{ident}-55554944{layout.uuid_hex}"
+        }
+        mut eff_force := force
+        if !eff_force && layout.codesig_cmd_off >= 0 && ident_opt == None {
+            flags := codesig_flags(slice, layout.codesig_dataoff, layout.codesig_datasize)
+            if (flags & CS_LINKER_SIGNED) != 0 {
+                eff_force = true
+            }
+        }
+        if force && layout.codesig_cmd_off >= 0 && !warned {
+            eprint("{file_path}: replacing existing signature")
+            warned = true
+        }
+        signed := sign_thin_adhoc(slice, ident, eff_force, file_path, extra_flags, ent_bytes)?
+        cts.push(ct)
+        csts.push(cst)
+        aligns.push(al)
+        slices.push(own signed)
+    }
+    hdr_len := math.sat_add(8, math.sat_mul(nfat, 20))
+    mut cur := hdr_len
+    mut offsets := [..]int{}
+    for i in 0..nfat {
+        step := pow2_align(aligns[i])
+        if step > 0 {
+            cur = align_up(cur, step)
+        }
+        offsets.push(cur)
+        cur = math.sat_add(cur, slices[i].len)
+    }
+    mut out := [..]u8{}
+    out.reserve(cur)
+    push_u32_be(mut out, FAT_MAGIC)
+    push_u32_be(mut out, u32(nfat))
+    for i in 0..nfat {
+        off_i := offsets[i]
+        sz_i := slices[i].len
+        if off_i < 0 || sz_i < 0 || off_i > 0x7FFFFFFF || sz_i > 0x7FFFFFFF {
+            return Err(err_msg("{file_path}: fat slice overflow"))
+        }
+        push_u32_be(mut out, cts[i])
+        push_u32_be(mut out, csts[i])
+        push_u32_be(mut out, u32(off_i))
+        push_u32_be(mut out, u32(sz_i))
+        push_u32_be(mut out, aligns[i])
+    }
+    for i in 0..nfat {
+        target_off := offsets[i]
+        if target_off > out.len {
+            pad := target_off - out.len
+            for _ in 0..pad {
+                out.push(0)
+            }
+        }
+        sl := slices[i]
+        for k in 0..sl.len {
+            out.push(sl[k])
+        }
     }
     return out
 }
@@ -498,18 +675,30 @@ fn absolute_path(p: string) -> string {
 }
 
 fn flag_desc(flags: u32) -> string {
-    mut parts := list()
+    mut parts := [..]string{}
     if (flags & CS_ADHOC) != 0 {
         parts.push("adhoc")
     }
-    if (flags & u32(0x20000)) != 0 {
+    if (flags & CS_HARD) != 0 {
+        parts.push("hard")
+    }
+    if (flags & CS_KILL) != 0 {
+        parts.push("kill")
+    }
+    if (flags & CS_LIBRARY_VALIDATION) != 0 {
+        parts.push("library")
+    }
+    if (flags & CS_RUNTIME) != 0 {
+        parts.push("runtime")
+    }
+    if (flags & CS_LINKER_SIGNED) != 0 {
         parts.push("linker-signed")
     }
     return strings.join(parts, ",")
 }
 
 fn fat_archs(data: []u8) -> [..]string {
-    mut archs := list()
+    mut archs := [..]string{}
     nfat := int(read_u32_be(data, 4))
     for i in 0..nfat {
         base := math.sat_add(8, math.sat_mul(i, 20))
@@ -615,8 +804,8 @@ fn display_signature(file_path: string, data: []u8, verbose: bool, ent_path: Opt
         if ep.contains(":") {
             eprint("warning: Specifying ':' in the path is deprecated and will not work in a future release")
         }
-        if info.ent_off >= 0 && info.ent_size > 8 && math.sat_add(info.ent_off, info.ent_size) <= data.len {
-            raw := read_cstr(data, math.sat_add(info.ent_off, 8), math.sat_add(info.ent_off, info.ent_size))
+        if info.ent_off >= 0 && info.ent_size > 8 && math.sat_add(info.ent_off, info.ent_size) <= target.len {
+            raw := read_cstr(target, math.sat_add(info.ent_off, 8), math.sat_add(info.ent_off, info.ent_size))
             if raw.starts_with("<") {
                 if ep == ":-" || ep == "-" {
                     print("{raw}")
@@ -646,10 +835,31 @@ fn verify_thin(file_path: string, target: []u8, arch: string, arch_on_unsigned: 
     hash_size := int(byte_at(cd, 36))
     hash_type := byte_at(cd, 37)
     page_log := byte_at(cd, 39)
+    n_special := int(read_u32_be(cd, 24))
     n_code := int(read_u32_be(cd, 28))
     code_limit := int(read_u32_be(cd, 32))
     hash_off := int(read_u32_be(cd, 16))
     mut ok := hash_size == 32 && hash_type == 2 && page_log > 0 && page_log <= 16 && code_limit >= 0 && code_limit <= target.len
+    if ok && info.ent_off >= 0 && info.ent_size >= 8 && n_special >= 5 {
+        ent_end := math.sat_add(info.ent_off, info.ent_size)
+        need := math.sat_mul(5, hash_size)
+        if info.ent_off <= ent_end && ent_end <= target.len && need >= 0 && hash_off >= need {
+            slot_off := hash_off - need
+            if math.sat_add(slot_off, hash_size) <= cd.len {
+                edigest := sha256(target[info.ent_off..ent_end])
+                for k in 0..hash_size {
+                    if k < edigest.len && byte_at(cd, math.sat_add(slot_off, k)) != edigest[k] {
+                        ok = false
+                        break
+                    }
+                }
+            } else {
+                ok = false
+            }
+        } else {
+            ok = false
+        }
+    }
     if ok {
         page_size := switch page_log {
             case 9: 512
@@ -737,7 +947,8 @@ fn run(argv: []string) -> Result[int in 0..=255, CsError] {
     mut force := false
     mut ident_opt := None
     mut ent_opt := None
-    mut targets := list()
+    mut extra_flags := 0
+    mut targets := [..]string{}
 
     mut i := 1
     for _ in 0..argv.len {
@@ -782,7 +993,14 @@ fn run(argv: []string) -> Result[int in 0..=255, CsError] {
                 ent_opt = argv[j].clone()
             }
             i = math.sat_add(i, 2)
-        } else if tok == "-o" || tok == "--options" || tok == "-r" || tok == "--requirements" {
+        } else if tok == "-o" || tok == "--options" {
+            j := math.sat_add(i, 1)
+            if j < 0 || j >= argv.len {
+                return Err(err_msg("missing argument for -o"))
+            }
+            extra_flags = extra_flags | parse_options_flags(argv[j])
+            i = math.sat_add(i, 2)
+        } else if tok == "-r" || tok == "--requirements" {
             i = math.sat_add(i, 2)
         } else if tok.starts_with("-") && tok.len > 1 {
             // Handle combined short flags like -fs
@@ -807,31 +1025,46 @@ fn run(argv: []string) -> Result[int in 0..=255, CsError] {
         return Err(err_msg("no target file specified"))
     }
     if do_sign {
+        mut ent_bytes := [..]u8{}
+        if ep := ent_opt {
+            eraw := fs.read(ep) or _ {
+                return Err(err_msg("{ep}: cannot read entitlements file"))
+            }
+            eb := []u8(eraw)
+            for k in 0..eb.len {
+                ent_bytes.push(eb[k])
+            }
+        }
         for ti in 0..targets.len {
             tpath := targets[ti]
             raw := fs.read(tpath) or _ {
                 return Err(err_msg("{tpath}: No such file or directory"))
             }
             orig_mode := fs.stat(tpath) or fs.Info{kind: .File, size: 0, mode: 0o755, modified_ns: 0}
-            mut ident := ident_opt.clone() or path.of(tpath).name()
             data := []u8(raw)
-            layout := scan_macho(data)?
-            if ident_opt == None {
-                if !layout.uuid_hex.is_empty() {
-                    ident = "{ident}-55554944{layout.uuid_hex}"
+            mut signed := [..]u8{}
+            if data.len >= 8 && read_u32_be(data, 0) == FAT_MAGIC {
+                signed = sign_fat_adhoc(data, ident_opt, path.of(tpath).name(), force, tpath, extra_flags, ent_bytes)?
+            } else {
+                mut ident := ident_opt.clone() or path.of(tpath).name()
+                layout := scan_macho(data)?
+                if ident_opt == None {
+                    if !layout.uuid_hex.is_empty() {
+                        ident = "{ident}-55554944{layout.uuid_hex}"
+                    }
                 }
-            }
-            mut eff_force := force
-            if !eff_force && layout.codesig_cmd_off >= 0 && ident_opt == None {
-                flags := codesig_flags(data, layout.codesig_dataoff, layout.codesig_datasize)
-                if (flags & u32(0x20000)) != 0 {
-                    eff_force = true
+                mut eff_force := force
+                if !eff_force && layout.codesig_cmd_off >= 0 && ident_opt == None {
+                    flags := codesig_flags(data, layout.codesig_dataoff, layout.codesig_datasize)
+                    if (flags & CS_LINKER_SIGNED) != 0 {
+                        eff_force = true
+                    }
                 }
+                if force && layout.codesig_cmd_off >= 0 {
+                    eprint("{tpath}: replacing existing signature")
+                }
+                signed = sign_thin_adhoc(data, ident, eff_force, tpath, extra_flags, ent_bytes)?
             }
-            if force && layout.codesig_cmd_off >= 0 {
-                eprint("{tpath}: replacing existing signature")
-            }
-            signed := sign_thin_adhoc(data, ident, eff_force, tpath)?
             fs.write(tpath, signed.raw_str()) or _ {
                 return Err(err_msg("failed to write signed binary: {tpath}"))
             }
