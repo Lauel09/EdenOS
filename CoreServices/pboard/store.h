@@ -155,6 +155,15 @@ pb_status_t pb_store_get_flavor_data(pb_store_t *store, const char *name,
  */
 void pb_store_peer_disconnected(pb_store_t *store, uint64_t peer_id);
 
+/*
+ * Store or retrieve the drop destination URL associated with a pasteboard
+ * (used by NSFilePromiseReceiver / NSFilePromiseProvider during drop).
+ */
+pb_status_t pb_store_set_drop_destination(pb_store_t *store, const char *name,
+                                          const char *dest_url);
+pb_status_t pb_store_get_drop_destination(pb_store_t *store, const char *name,
+                                          char *out_buf, size_t out_cap);
+
 /* Current total payload bytes stored across all pasteboards (for diagnostics/tests). */
 size_t pb_store_total_bytes(pb_store_t *store);
 

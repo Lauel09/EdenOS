@@ -8,11 +8,21 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSObject.h>
 #import <Foundation/NSGeometry.h>
+#import <AppKit/NSDragging.h>
+#include <pthread.h>
+#include <mach/mach.h>
 
-@class NSWindow, NSImage, NSEvent, NSPasteboard, NSArray, NSMutableSet;
+@class NSWindow, NSView, NSImage, NSEvent, NSPasteboard, NSArray, NSMutableSet;
 
 @interface NSDraggingManager : NSObject {
     NSMutableSet *_registeredWindows;
+    pthread_mutex_t _lock;
+    mach_port_t _dragRecvPort;
+    BOOL _dragThreadStarted;
+    NSDraggingSession *_activeSession;
+    id _currentReceiver;
+    NSWindow *_currentReceiverWindow;
+    uint32_t _currentReceiverSessionID;
 }
 
 + (NSDraggingManager *)draggingManager;
@@ -23,5 +33,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (id)localDraggingSource;
 
 - (void)dragImage:(NSImage *)image at:(NSPoint)location offset:(NSSize)offset event:(NSEvent *)event pasteboard:(NSPasteboard *)pasteboard source:(id)source slideBack:(BOOL)slideBack;
+
+- (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray *)items event:(NSEvent *)event source:(id<NSDraggingSource>)source fromView:(NSView *)view;
+- (void)updateDraggingSession:(NSDraggingSession *)session toScreenPoint:(NSPoint)screenPoint;
+- (void)dropDraggingSession:(NSDraggingSession *)session atScreenPoint:(NSPoint)screenPoint;
+- (void)cancelDraggingSession:(NSDraggingSession *)session;
 
 @end

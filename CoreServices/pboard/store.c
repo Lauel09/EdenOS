@@ -37,6 +37,7 @@ typedef struct {
     bool is_unique;
     uint64_t change_count;
     uint64_t owner_peer_id;
+    char *drop_destination;
     pb_item_t *items;
     uint32_t item_count;
     uint32_t item_cap;
@@ -93,6 +94,12 @@ static void clear_board_items(pb_store_t *store, pb_board_t *b) {
     b->items = NULL;
     b->item_count = 0u;
     b->item_cap = 0u;
+    free(b->drop_destination);
+    b->drop_destination = NULL;
+}
+
+static inline uint64_t canonical_item_id(uint64_t item_id) {
+    return (item_id == 0u) ? 1u : item_id;
 }
 
 static void free_board(pb_store_t *store, pb_board_t *b) {
@@ -336,6 +343,7 @@ pb_status_t pb_store_put_flavor(pb_store_t *store, const char *name,
     if (!store || !name || !uti || uti[0] == '\0' || peer_id == 0u) {
         return PB_ERR_INVALID_ARG;
     }
+    item_id = canonical_item_id(item_id);
     bool is_promised = (flags & PB_FLAVOR_PROMISED) != 0u;
     if (!is_promised && data_len > 0u && !data) {
         return PB_ERR_INVALID_ARG;
@@ -457,6 +465,7 @@ pb_status_t pb_store_copy_flavors(pb_store_t *store, const char *name,
                                   uint64_t peer_id, uint64_t item_id,
                                   char ***out_utis, uint32_t *out_count) {
     if (!store || !name || !out_utis || !out_count) return PB_ERR_INVALID_ARG;
+    item_id = canonical_item_id(item_id);
     *out_utis = NULL;
     *out_count = 0u;
 
@@ -511,6 +520,7 @@ pb_status_t pb_store_get_flavor_flags(pb_store_t *store, const char *name,
                                       uint64_t peer_id, uint64_t item_id,
                                       const char *uti, uint32_t *out_flags) {
     if (!store || !name || !uti || !out_flags) return PB_ERR_INVALID_ARG;
+    item_id = canonical_item_id(item_id);
     pthread_mutex_lock(&store->mu);
     pb_board_t *b = find_board_locked(store, name);
     if (!b) {
@@ -608,6 +618,7 @@ pb_status_t pb_store_get_flavor_data(pb_store_t *store, const char *name,
     if (!store || !name || !uti || !out_data || !out_len) {
         return PB_ERR_INVALID_ARG;
     }
+    item_id = canonical_item_id(item_id);
     *out_data = NULL;
     *out_len = 0u;
     if (out_flags) *out_flags = 0u;
@@ -737,4 +748,39 @@ size_t pb_store_total_bytes(pb_store_t *store) {
     size_t t = store->total_bytes;
     pthread_mutex_unlock(&store->mu);
     return t;
+}
+
+pb_status_t pb_store_set_drop_destination(pb_store_t *store, const char *name,
+                                          const char *url_str) {
+    if (!store || !name) return PB_ERR_INVALID_ARG;
+    pthread_mutex_lock(&store->mu);
+    pb_board_t *b = find_board_locked(store, name);
+    if (!b) {
+        pthread_mutex_unlock(&store->mu);
+        return PB_ERR_NOT_FOUND;
+    }
+    char *copy = (url_str && url_str[0] != '\0') ? dup_str(url_str) : NULL;
+    if (url_str && url_str[0] != '\0' && !copy) {
+        pthread_mutex_unlock(&store->mu);
+        return PB_ERR_NO_MEM;
+    }
+    free(b->drop_destination);
+    b->drop_destination = copy;
+    pthread_mutex_unlock(&store->mu);
+    return PB_OK;
+}
+
+pb_status_t pb_store_get_drop_destination(pb_store_t *store, const char *name,
+                                          char *out_url, size_t out_cap) {
+    if (!store || !name || !out_url || out_cap == 0u) return PB_ERR_INVALID_ARG;
+    out_url[0] = '\0';
+    pthread_mutex_lock(&store->mu);
+    pb_board_t *b = find_board_locked(store, name);
+    if (!b || !b->drop_destination) {
+        pthread_mutex_unlock(&store->mu);
+        return PB_ERR_NOT_FOUND;
+    }
+    snprintf(out_url, out_cap, "%s", b->drop_destination);
+    pthread_mutex_unlock(&store->mu);
+    return PB_OK;
 }

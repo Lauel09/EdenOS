@@ -101,7 +101,7 @@ main(int argc, char *argv[])
 	if (st != PB_OK)
 		errx(1, "cannot open pasteboard %s (%d)", pboard, (int)st);
 	(void)pboard_client_clear(svc, pboard, NULL);
-	st = pboard_client_put_flavor(svc, pboard, 0, uti, data, data_len, 0);
+	st = pboard_client_put_flavor(svc, pboard, 1, uti, data, data_len, 0);
 	if (st != PB_OK)
 		errx(1, "cannot write pasteboard flavor %s (%d)", uti, (int)st);
 	free(data);

@@ -10,6 +10,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSWindow-Drag.h>
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSThemeFrame.h>
+#import <AppKit/NSDragging.h>
+#import <AppKit/NSDraggingManager.h>
 
 @interface NSView(NSView_drag)
 -(NSArray *)_dragHitTest:(NSPoint)point;
@@ -36,6 +38,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [result addObject:self];
     return result;
    }
+}
+
+-(NSDraggingSession *)beginDraggingSessionWithItems:(NSArray *)items
+                                              event:(NSEvent *)event
+                                             source:(id<NSDraggingSource>)source {
+   return [[NSDraggingManager draggingManager] beginDraggingSessionWithItems:items
+                                                                       event:event
+                                                                      source:source
+                                                                    fromView:self];
 }
 
 @end

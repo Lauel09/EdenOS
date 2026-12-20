@@ -10,9 +10,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/AppKitExport.h>
 
 // New Pasteboard Types (added in 10.6) and interchangeable with the old pasteboard types in Cocotron
+typedef NSString *NSPasteboardType;
+typedef NSUInteger NSPasteboardWritingOptions;
+typedef NSUInteger NSPasteboardReadingOptions;
+
+enum {
+    NSPasteboardWritingPromised = (1 << 9)
+};
+
+enum {
+    NSPasteboardReadingAsData = 0,
+    NSPasteboardReadingAsString = (1 << 0),
+    NSPasteboardReadingAsPropertyList = (1 << 1),
+    NSPasteboardReadingAsKeyedArchive = (1 << 2)
+};
+
 APPKIT_EXPORT NSString *const NSPasteboardTypeString;
 APPKIT_EXPORT NSString *const NSPasteboardTypePDF;
 APPKIT_EXPORT NSString *const NSPasteboardTypeTIFF;
+APPKIT_EXPORT NSString *const NSPasteboardTypePNG;
 APPKIT_EXPORT NSString *const NSPasteboardTypeRTF;
 APPKIT_EXPORT NSString *const NSPasteboardTypeRTFD;
 APPKIT_EXPORT NSString *const NSPasteboardTypeHTML;
@@ -20,6 +36,10 @@ APPKIT_EXPORT NSString *const NSPasteboardTypeTabularText;
 APPKIT_EXPORT NSString *const NSPasteboardTypeFont;
 APPKIT_EXPORT NSString *const NSPasteboardTypeRuler;
 APPKIT_EXPORT NSString *const NSPasteboardTypeColor;
+APPKIT_EXPORT NSString *const NSPasteboardTypeFileURL;
+APPKIT_EXPORT NSString *const NSPasteboardTypeURL;
+APPKIT_EXPORT NSString *const NSPasteboardTypeFilePromiseContentType;
+APPKIT_EXPORT NSString *const NSPasteboardTypeFilePromiseURL;
 
 // Old Pasteboard Types
 APPKIT_EXPORT NSString *const NSColorPboardType;
@@ -51,15 +71,65 @@ APPKIT_EXPORT NSPasteboardName const NSPasteboardNameFind;
 APPKIT_EXPORT NSPasteboardName const NSPasteboardNameGeneral;
 APPKIT_EXPORT NSPasteboardReadingOptionKey const NSPasteboardURLReadingFileURLsOnlyKey;
 
+@class NSPasteboard, NSPasteboardItem;
+
+@protocol NSPasteboardWriting <NSObject>
+- (NSArray *)writableTypesForPasteboard:(NSPasteboard *)pasteboard;
+@optional
+- (NSPasteboardWritingOptions)writingOptionsForType:(NSPasteboardType)type pasteboard:(NSPasteboard *)pasteboard;
+- (id)pasteboardPropertyListForType:(NSPasteboardType)type;
+@end
+
+@protocol NSPasteboardReading <NSObject>
++ (NSArray *)readableTypesForPasteboard:(NSPasteboard *)pasteboard;
+@optional
++ (NSPasteboardReadingOptions)readingOptionsForType:(NSPasteboardType)type pasteboard:(NSPasteboard *)pasteboard;
+- (id)initWithPasteboardPropertyList:(id)propertyList ofType:(NSPasteboardType)type;
+@end
+
+@protocol NSPasteboardItemDataProvider <NSObject>
+- (void)pasteboard:(NSPasteboard *)pasteboard item:(NSPasteboardItem *)item provideDataForType:(NSPasteboardType)type;
+@optional
+- (void)pasteboardFinishedWithDataProvider:(NSPasteboard *)pasteboard;
+@end
+
+@interface NSPasteboardItem : NSObject <NSPasteboardWriting, NSPasteboardReading> {
+    NSMutableArray *_types;
+    NSMutableDictionary *_dataByType;
+    NSMutableDictionary *_providersByType;
+    NSPasteboard *_pasteboard; /* non-retained */
+    uint64_t _itemID;
+}
+
+- (NSArray *)types;
+- (NSPasteboardType)availableTypeFromArray:(NSArray *)types;
+
+- (BOOL)setDataProvider:(id<NSPasteboardItemDataProvider>)dataProvider forTypes:(NSArray *)types;
+
+- (BOOL)setData:(NSData *)data forType:(NSPasteboardType)type;
+- (BOOL)setString:(NSString *)string forType:(NSPasteboardType)type;
+- (BOOL)setPropertyList:(id)propertyList forType:(NSPasteboardType)type;
+
+- (NSData *)dataForType:(NSPasteboardType)type;
+- (NSString *)stringForType:(NSPasteboardType)type;
+- (id)propertyListForType:(NSPasteboardType)type;
+
+@end
+
 @interface NSPasteboard : NSObject
 
 + (NSPasteboard *)generalPasteboard;
 + (NSPasteboard *)pasteboardWithName:(NSString *)name;
++ (NSPasteboard *)pasteboardWithUniqueName;
 
+- (NSString *)name;
+- (void)releaseGlobally;
 - (int)changeCount;
+- (NSInteger)clearContents;
 
 - (NSArray *)types;
 - (NSString *)availableTypeFromArray:(NSArray *)types;
+- (NSArray *)pasteboardItems;
 
 - (NSData *)dataForType:(NSString *)type;
 - (NSString *)stringForType:(NSString *)type;
@@ -71,6 +141,9 @@ APPKIT_EXPORT NSPasteboardReadingOptionKey const NSPasteboardURLReadingFileURLsO
 - (BOOL)setData:(NSData *)data forType:(NSString *)type;
 - (BOOL)setString:(NSString *)string forType:(NSString *)type;
 - (BOOL)setPropertyList:plist forType:(NSString *)type;
+
+- (BOOL)writeObjects:(NSArray *)objects;
+- (NSArray *)readObjectsForClasses:(NSArray *)classArray options:(NSDictionary *)options;
 
 @end
 

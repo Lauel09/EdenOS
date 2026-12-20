@@ -72,6 +72,13 @@ typedef struct ca_desktop_snapshot {
     uint32_t accent_color;      /* SL_HARMONY_ACCENT_* */
     uint32_t reduce_motion;     /* 0/1 */
     uint32_t increase_contrast; /* 0/1 */
+    int drag_overlay_active;
+    int32_t drag_overlay_x;
+    int32_t drag_overlay_y;
+    int32_t drag_overlay_w;
+    int32_t drag_overlay_h;
+    uint32_t drag_overlay_op;
+    IOSurfaceRef drag_overlay_surface; /* retained by snapshot, released by compositor */
 } ca_desktop_snapshot_t;
 
 typedef struct ca_dirty_rect {

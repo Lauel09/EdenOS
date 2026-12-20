@@ -7,8 +7,11 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/Foundation.h>
+#import <AppKit/NSPasteboard.h>
 
-@class NSPasteboard, NSWindow, NSImage;
+@class NSPasteboard, NSWindow, NSImage, NSEvent, NSView, NSOperationQueue;
+@class NSDraggingItem, NSDraggingSession, NSDraggingImageComponent;
+@class NSFilePromiseProvider, NSFilePromiseReceiver;
 
 typedef unsigned NSDragOperation;
 
@@ -23,6 +26,21 @@ enum {
     NSDragOperationEvery = UINT_MAX
 };
 
+typedef NSInteger NSDraggingFormation;
+enum {
+    NSDraggingFormationDefault = 0,
+    NSDraggingFormationNone = 1,
+    NSDraggingFormationPile = 2,
+    NSDraggingFormationList = 3,
+    NSDraggingFormationStack = 4
+};
+
+typedef NSInteger NSDraggingContext;
+enum {
+    NSDraggingContextOutsideApplication = 0,
+    NSDraggingContextWithinApplication = 1
+};
+
 @protocol NSDraggingInfo
 - (NSPasteboard *)draggingPasteboard;
 - (NSDragOperation)draggingSourceOperationMask;
@@ -34,6 +52,116 @@ enum {
 - (void)slideDraggedImageTo:(NSPoint)point;
 - (int)draggingSequenceNumber;
 - (NSArray *)namesOfPromisedFilesDroppedAtDestination:(NSURL *)destination;
+@end
+
+@protocol NSDraggingDestination <NSObject>
+@optional
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender;
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender;
+- (void)draggingExited:(id<NSDraggingInfo>)sender;
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender;
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender;
+- (void)concludeDragOperation:(id<NSDraggingInfo>)sender;
+- (void)draggingEnded:(id<NSDraggingInfo>)sender;
+- (BOOL)wantsPeriodicDraggingUpdates;
+@end
+
+@protocol NSDraggingSource <NSObject>
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context;
+@optional
+- (void)draggingSession:(NSDraggingSession *)session willBeginAtPoint:(NSPoint)screenPoint;
+- (void)draggingSession:(NSDraggingSession *)session movedToPoint:(NSPoint)screenPoint;
+- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)screenPoint operation:(NSDragOperation)operation;
+- (BOOL)ignoreModifierKeysForDraggingSession:(NSDraggingSession *)session;
+@end
+
+@interface NSDraggingImageComponent : NSObject {
+    NSString *_key;
+    id _contents;
+    NSRect _frame;
+}
++ (NSDraggingImageComponent *)draggingImageComponentWithKey:(NSString *)key;
+- (id)initWithKey:(NSString *)key;
+- (NSString *)key;
+- (void)setKey:(NSString *)key;
+- (id)contents;
+- (void)setContents:(id)contents;
+- (NSRect)frame;
+- (void)setFrame:(NSRect)frame;
+@end
+
+@interface NSDraggingItem : NSObject {
+    id _item;
+    NSRect _draggingFrame;
+    NSArray *_imageComponents;
+}
+- (id)initWithPasteboardWriter:(id<NSPasteboardWriting>)pasteboardWriter;
+- (id)item;
+- (NSRect)draggingFrame;
+- (void)setDraggingFrame:(NSRect)frame;
+- (void)setDraggingFrame:(NSRect)frame contents:(id)contents;
+- (NSArray *)imageComponents;
+@end
+
+@interface NSDraggingSession : NSObject {
+    NSDraggingFormation _draggingFormation;
+    BOOL _animatesToStartingPositionsOnCancelOrFail;
+    NSInteger _draggingLeaderIndex;
+    NSPasteboard *_draggingPasteboard;
+    NSInteger _draggingSequenceNumber;
+    NSPoint _draggingLocation;
+    uint32_t _slsSessionID;
+    id<NSDraggingSource> _source;
+}
+- (NSDraggingFormation)draggingFormation;
+- (void)setDraggingFormation:(NSDraggingFormation)formation;
+- (BOOL)animatesToStartingPositionsOnCancelOrFail;
+- (void)setAnimatesToStartingPositionsOnCancelOrFail:(BOOL)flag;
+- (NSInteger)draggingLeaderIndex;
+- (void)setDraggingLeaderIndex:(NSInteger)index;
+- (NSPasteboard *)draggingPasteboard;
+- (NSInteger)draggingSequenceNumber;
+- (NSPoint)draggingLocation;
+@end
+
+@protocol NSFilePromiseProviderDelegate <NSObject>
+- (NSString *)filePromiseProvider:(NSFilePromiseProvider *)filePromiseProvider fileNameForType:(NSString *)fileType;
+- (void)filePromiseProvider:(NSFilePromiseProvider *)filePromiseProvider writePromiseToURL:(NSURL *)url completionHandler:(void (^)(NSError *errorOrNil))completionHandler;
+@optional
+- (NSOperationQueue *)operationQueueForFilePromiseProvider:(NSFilePromiseProvider *)filePromiseProvider;
+@end
+
+@interface NSFilePromiseProvider : NSObject <NSPasteboardWriting> {
+    NSString *_fileType;
+    id<NSFilePromiseProviderDelegate> _delegate; /* non-retained */
+    id _userInfo;
+    NSPasteboard *_currentPasteboard; /* non-retained */
+}
+- (id)initWithFileType:(NSString *)fileType delegate:(id<NSFilePromiseProviderDelegate>)delegate;
+- (NSString *)fileType;
+- (void)setFileType:(NSString *)fileType;
+- (id<NSFilePromiseProviderDelegate>)delegate;
+- (void)setDelegate:(id<NSFilePromiseProviderDelegate>)delegate;
+- (id)userInfo;
+- (void)setUserInfo:(id)userInfo;
+@end
+
+@interface NSFilePromiseReceiver : NSObject <NSPasteboardReading> {
+    NSArray *_fileTypes;
+    NSArray *_fileNames;
+    NSPasteboard *_pasteboard;
+    uint64_t _itemID;
+}
++ (NSArray *)readableDraggedTypes;
+- (NSArray *)fileTypes;
+- (NSArray *)fileNames;
+- (void)receivePromisedFilesAtDestination:(NSURL *)destinationDir options:(NSDictionary *)options operationQueue:(NSOperationQueue *)operationQueue reader:(void (^)(NSURL *fileURL, NSError *errorOrNil))reader;
+@end
+
+#import <AppKit/NSView.h>
+
+@interface NSView (NSView_DraggingSession)
+- (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray *)items event:(NSEvent *)event source:(id<NSDraggingSource>)source;
 @end
 
 @interface NSObject (NSDragging_destination)

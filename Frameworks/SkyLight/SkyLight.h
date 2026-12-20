@@ -491,3 +491,55 @@ typedef struct SLHarmonyCompositorState {
 int SLSSetHarmonyPreferences(CGSConnectionID cid, const SLHarmonyPreferences *prefs);
 int SLSGetHarmonyPreferences(CGSConnectionID cid, SLHarmonyPreferences *outPrefs);
 int SLSGetHarmonyCompositorState(CGSConnectionID cid, SLHarmonyCompositorState *outState);
+
+/* Phase 8 P8-DSK-1: Cross-Process Drag-and-Drop IPC */
+enum {
+    SLSDragEventEnter    = 50310,
+    SLSDragEventMove     = 50311,
+    SLSDragEventLeave    = 50312,
+    SLSDragEventDrop     = 50313,
+    SLSDragEventFeedback = 50314,
+    SLSDragEventEnd      = 50315
+};
+
+typedef struct SLSDragEventMessage {
+    mach_msg_header_t header;
+    uint32_t          session_id;
+    uint32_t          wid;
+    int32_t           x;
+    int32_t           y;
+    uint32_t          allowed_ops;
+    uint32_t          operation;
+    uint32_t          accepted;
+    char              pboard_name[128];
+} SLSDragEventMessage;
+
+typedef struct SLSDragState {
+    uint32_t active;
+    uint32_t session_id;
+    uint32_t source_wid;
+    uint32_t target_wid;
+    int32_t  x;
+    int32_t  y;
+    uint32_t allowed_ops;
+    uint32_t accepted_op;
+    int32_t  overlay_w;
+    int32_t  overlay_h;
+    uint32_t events_sent;
+    char     pboard_name[128];
+} SLSDragState;
+
+int SLSDragRegisterPort(CGSConnectionID cid, mach_port_t dragRecvPort);
+int SLSWindowSetAcceptsDrag(CGSConnectionID cid, CGSWindowID wid, int accepts);
+int SLSDragBegin(CGSConnectionID cid, CGSWindowID sourceWid, const char *pboardName,
+                 uint32_t allowedOps, int32_t x, int32_t y,
+                 IOSurfaceRef dragSurface, int32_t imgW, int32_t imgH,
+                 int32_t hotX, int32_t hotY, uint32_t *outSessionID);
+int SLSDragMove(CGSConnectionID cid, uint32_t sessionID, int32_t x, int32_t y);
+int SLSDragDrop(CGSConnectionID cid, uint32_t sessionID, int32_t x, int32_t y);
+int SLSDragReply(CGSConnectionID cid, uint32_t sessionID, CGSWindowID targetWid,
+                 uint32_t acceptedOp);
+int SLSDragDropResult(CGSConnectionID cid, uint32_t sessionID, CGSWindowID targetWid,
+                      int accepted, uint32_t performedOp);
+int SLSDragCancel(CGSConnectionID cid, uint32_t sessionID);
+int SLSDragQueryState(CGSConnectionID cid, SLSDragState *outState);

@@ -1959,6 +1959,42 @@ static void draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h,
     sl_chrome_draw_app_switcher_bgra(base, w, h, stride, hud_clip, desk, g_disp.backing_scale);
 }
 
+static void draw_drag_overlay_bgra(uint8_t *base, uint32_t stride, struct ca_clip dirty,
+                                   const ca_desktop_snapshot_t *desk)
+{
+    if (desk == NULL || !desk->drag_overlay_active)
+        return;
+    int x = desk->drag_overlay_x;
+    int y = desk->drag_overlay_y;
+    int w = desk->drag_overlay_w > 0 ? desk->drag_overlay_w : 48;
+    int h = desk->drag_overlay_h > 0 ? desk->drag_overlay_h : 48;
+    struct ca_clip ob = { x, y, x + w, y + h };
+    struct ca_clip clip = clip_intersect(dirty, ob);
+    if (clip.x0 >= clip.x1 || clip.y0 >= clip.y1)
+        return;
+
+    if (desk->drag_overlay_surface != NULL) {
+        blit_iosurface_ref_bgra(base, stride, clip, x, y, w, h,
+                                desk->drag_overlay_surface, 0.78f);
+    } else {
+        /* Translucent Harmony drag badge fallback when no IOSurface is attached */
+        fill_solid_bgra(base, stride, clip, x, y, w, h, 240, 244, 248, 196);
+        fill_solid_bgra(base, stride, clip, x, y, w, 1, 130, 150, 175, 220);
+        fill_solid_bgra(base, stride, clip, x, y + h - 1, w, 1, 130, 150, 175, 220);
+        fill_solid_bgra(base, stride, clip, x, y, 1, h, 130, 150, 175, 220);
+        fill_solid_bgra(base, stride, clip, x + w - 1, y, 1, h, 130, 150, 175, 220);
+    }
+
+    /* Optional green copy '+' badge in top-right corner when NSDragOperationCopy (1) */
+    if ((desk->drag_overlay_op & 1u) != 0u && w >= 18 && h >= 18) {
+        int bx = x + w - 16;
+        int by = y + 2;
+        fill_solid_bgra(base, stride, clip, bx, by, 14, 14, 46, 176, 86, 235);
+        fill_solid_bgra(base, stride, clip, bx + 6, by + 3, 2, 8, 255, 255, 255, 255);
+        fill_solid_bgra(base, stride, clip, bx + 3, by + 6, 8, 2, 255, 255, 255, 255);
+    }
+}
+
 static void draw_minimize_anim_bgra(uint8_t *base, uint32_t stride, struct ca_clip clip,
                                     const ca_desktop_snapshot_t *desk)
 {
@@ -2520,6 +2556,11 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
                                (uint32_t)bpr, dirty, desk, lut);
     }
 
+    /* 4e. Cross-process drag-and-drop overlay surface (0.78 alpha) */
+    if (desk->drag_overlay_active) {
+        draw_drag_overlay_bgra(base, (uint32_t)bpr, dirty, desk);
+    }
+
     /* 5. Crisp alpha-blended cursor if it intersects dirty rect (software fallback only) */
     if (desk->cursor_visible && !g_disp.hw_cursor_ready) {
         int cx = desk->cursor_x;
@@ -2676,6 +2717,9 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
                                 draw_app_switcher_bgra(base, g_disp.width, g_disp.height,
                                                        (uint32_t)bpr, dirty, &desk, lut);
                             }
+                            if (desk.drag_overlay_active) {
+                                draw_drag_overlay_bgra(base, (uint32_t)bpr, dirty, &desk);
+                            }
                             if (desk.cursor_visible && !g_disp.hw_cursor_ready) {
                                 int cx = desk.cursor_x, cy = desk.cursor_y;
                                 struct ca_clip cb = { cx - 10, cy - 10, cx + 24, cy + 24 };
@@ -2766,6 +2810,8 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
     }
     if (desk.min_anim_surface != NULL)
         CFRelease(desk.min_anim_surface);
+    if (desk.drag_overlay_surface != NULL)
+        CFRelease(desk.drag_overlay_surface);
     return presented;
 }
 

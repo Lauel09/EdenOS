@@ -19,8 +19,11 @@
 
 #define PBOARD_MACH_SERVICE "com.apple.pasteboard.1"
 
-#define PBOARD_MSG_ID_REQ 0x50420001
-#define PBOARD_MSG_ID_REP 0x50420002
+#define PBOARD_MSG_ID_REQ      0x50420001
+#define PBOARD_MSG_ID_REP      0x50420002
+#define PBOARD_MSG_ID_REG_PORT 0x50420003
+#define PBOARD_MSG_ID_CB_REQ   0x50420010
+#define PBOARD_MSG_ID_CB_REP   0x50420011
 
 #define PBOARD_NAME_MAX 128
 #define PBOARD_UTI_MAX  128
@@ -36,7 +39,10 @@ typedef enum {
     PB_OP_GET_ITEM_ID = 8,
     PB_OP_COPY_FLAVORS = 9,
     PB_OP_GET_FLAVOR_FLAGS = 10,
-    PB_OP_GET_FLAVOR_DATA = 11
+    PB_OP_GET_FLAVOR_DATA = 11,
+    PB_OP_REGISTER_PROMISE_PORT = 12,
+    PB_OP_SET_DROP_DESTINATION = 13,
+    PB_OP_GET_DROP_DESTINATION = 14
 } pb_op_t;
 
 typedef struct {
@@ -71,6 +77,33 @@ typedef struct {
     pb_mach_rep_t msg;
     mach_msg_trailer_t trailer;
 } pb_mach_rep_rcv_t;
+
+typedef struct {
+    mach_msg_header_t hdr;
+    mach_msg_body_t body;
+    mach_msg_port_descriptor_t callback_port;
+    uint64_t client_peer_id;
+} pb_mach_reg_port_req_t;
+
+typedef struct {
+    mach_msg_header_t hdr;
+    uint64_t item_id;
+    char name[PBOARD_NAME_MAX];
+    char uti[PBOARD_UTI_MAX];
+} pb_mach_cb_req_t;
+
+typedef struct {
+    mach_msg_header_t hdr;
+    mach_msg_body_t body;
+    mach_msg_ool_descriptor_t ool;
+    int32_t status;
+    uint32_t data_len;
+} pb_mach_cb_rep_t;
+
+typedef struct {
+    pb_mach_cb_rep_t msg;
+    mach_msg_trailer_t trailer;
+} pb_mach_cb_rep_rcv_t;
 
 static inline kern_return_t pboard_client_connect(mach_port_t *out_port) {
     if (!out_port) return KERN_INVALID_ARGUMENT;
@@ -248,6 +281,137 @@ static inline pb_status_t pboard_client_get_flavor_data(mach_port_t svc, const c
     if (uti) snprintf(req.uti, sizeof(req.uti), "%s", uti);
     pb_status_t st = pboard_call(svc, &req, NULL, 0, &rep, out_data, out_len);
     if (st == PB_OK && out_flags) *out_flags = rep.flags;
+    return st;
+}
+
+static inline pb_status_t pboard_client_copy_flavors(mach_port_t svc, const char *name,
+                                                     uint64_t item_id,
+                                                     char ***out_utis, uint32_t *out_count) {
+    if (out_utis) *out_utis = NULL;
+    if (out_count) *out_count = 0;
+    pb_mach_req_t req;
+    pb_mach_rep_t rep;
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    memset(&req, 0, sizeof(req));
+    req.op = PB_OP_COPY_FLAVORS;
+    req.item_id = item_id;
+    if (name) snprintf(req.name, sizeof(req.name), "%s", name);
+    pb_status_t st = pboard_call(svc, &req, NULL, 0, &rep, &buf, &len);
+    if (st != PB_OK) {
+        free(buf);
+        return st;
+    }
+    uint32_t count = rep.u32_val;
+    if (count == 0 || !buf || len == 0) {
+        free(buf);
+        return PB_OK;
+    }
+    char **list = (char **)calloc(count, sizeof(char *));
+    if (!list) {
+        free(buf);
+        return PB_ERR_NO_MEM;
+    }
+    uint32_t parsed = 0;
+    size_t off = 0;
+    while (off < len && parsed < count) {
+        const char *s = (const char *)(buf + off);
+        size_t slen = strnlen(s, len - off);
+        char *dup = (char *)malloc(slen + 1);
+        if (!dup) {
+            for (uint32_t i = 0; i < parsed; i++) free(list[i]);
+            free(list);
+            free(buf);
+            return PB_ERR_NO_MEM;
+        }
+        memcpy(dup, s, slen);
+        dup[slen] = '\0';
+        list[parsed++] = dup;
+        off += slen + 1;
+    }
+    free(buf);
+    if (out_utis) *out_utis = list;
+    else {
+        for (uint32_t i = 0; i < parsed; i++) free(list[i]);
+        free(list);
+    }
+    if (out_count) *out_count = parsed;
+    return PB_OK;
+}
+
+static inline pb_status_t pboard_client_register_promise_port(mach_port_t svc,
+                                                              mach_port_t callback_recv_port) {
+    if (svc == MACH_PORT_NULL || callback_recv_port == MACH_PORT_NULL) {
+        return PB_ERR_INVALID_ARG;
+    }
+    mach_port_t reply_port = MACH_PORT_NULL;
+    kern_return_t kr = mach_port_allocate(mach_task_self(),
+                                          MACH_PORT_RIGHT_RECEIVE, &reply_port);
+    if (kr != KERN_SUCCESS) return PB_ERR_NO_MEM;
+
+    pb_mach_reg_port_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.hdr.msgh_bits = MACH_MSGH_BITS_COMPLEX |
+                        MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
+                                       MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.hdr.msgh_size = sizeof(req);
+    req.hdr.msgh_remote_port = svc;
+    req.hdr.msgh_local_port = reply_port;
+    req.hdr.msgh_id = PBOARD_MSG_ID_REG_PORT;
+    req.body.msgh_descriptor_count = 1;
+    req.callback_port.name = callback_recv_port;
+    req.callback_port.disposition = MACH_MSG_TYPE_MAKE_SEND;
+    req.callback_port.type = MACH_MSG_PORT_DESCRIPTOR;
+    req.client_peer_id = (uint64_t)getpid();
+
+    kr = mach_msg(&req.hdr, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                  sizeof(req), 0, MACH_PORT_NULL, 5000, MACH_PORT_NULL);
+    if (kr != KERN_SUCCESS) {
+        mach_port_mod_refs(mach_task_self(), reply_port, MACH_PORT_RIGHT_RECEIVE, -1);
+        return PB_ERR_PROMISE_FAILED;
+    }
+
+    pb_mach_rep_rcv_t rcv;
+    memset(&rcv, 0, sizeof(rcv));
+    kr = mach_msg(&rcv.msg.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                  0, sizeof(rcv), reply_port, 5000, MACH_PORT_NULL);
+    mach_port_mod_refs(mach_task_self(), reply_port, MACH_PORT_RIGHT_RECEIVE, -1);
+    if (kr != KERN_SUCCESS) return PB_ERR_PROMISE_FAILED;
+    return (pb_status_t)rcv.msg.status;
+}
+
+static inline pb_status_t pboard_client_set_drop_destination(mach_port_t svc,
+                                                             const char *name,
+                                                             const char *url_str) {
+    pb_mach_req_t req;
+    pb_mach_rep_t rep;
+    memset(&req, 0, sizeof(req));
+    req.op = PB_OP_SET_DROP_DESTINATION;
+    if (name) snprintf(req.name, sizeof(req.name), "%s", name);
+    size_t len = url_str ? strlen(url_str) : 0;
+    return pboard_call(svc, &req, url_str, len, &rep, NULL, NULL);
+}
+
+static inline pb_status_t pboard_client_get_drop_destination(mach_port_t svc,
+                                                             const char *name,
+                                                             char *out_url,
+                                                             size_t out_cap) {
+    if (!out_url || out_cap == 0) return PB_ERR_INVALID_ARG;
+    out_url[0] = '\0';
+    pb_mach_req_t req;
+    pb_mach_rep_t rep;
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    memset(&req, 0, sizeof(req));
+    req.op = PB_OP_GET_DROP_DESTINATION;
+    if (name) snprintf(req.name, sizeof(req.name), "%s", name);
+    pb_status_t st = pboard_call(svc, &req, NULL, 0, &rep, &buf, &len);
+    if (st == PB_OK && buf && len > 0) {
+        size_t copy_len = (len < out_cap - 1) ? len : (out_cap - 1);
+        memcpy(out_url, buf, copy_len);
+        out_url[copy_len] = '\0';
+    }
+    free(buf);
     return st;
 }
 

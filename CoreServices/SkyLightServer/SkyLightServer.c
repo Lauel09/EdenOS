@@ -173,6 +173,7 @@ struct swin {
     int32_t shadow_offset_x;
     int32_t shadow_offset_y;
     int32_t shadow_flags;
+    int accepts_drag;
     char title[CA_TITLE_MAX];
     IOSurfaceRef surface;      /* client IOSurface backing store (retained) */
 };
@@ -180,6 +181,7 @@ struct swin {
 struct sconn {
     mach_port_t port[2];
     mach_port_t client[2];     /* send rights to the client's 40202 ports */
+    mach_port_t drag_port;     /* send right to client's async drag event port (P8-DSK-1) */
     struct sconn *next;        /* live connection list (event delivery) */
     pid_t pid;
     char app_name[CA_TITLE_MAX];
@@ -251,6 +253,170 @@ static float g_min_progress = 0.0f;
 static int g_min_anim_running = 0;
 static uint32_t g_shield_blocked_events = 0;
 static uint32_t g_session_resets = 0;
+
+/* Phase 8 P8-DSK-1: Cross-process drag-and-drop session state (protected by g_wlock) */
+static struct {
+    int active;
+    uint32_t session_id;
+    uint32_t source_wid;
+    struct sconn *source_conn;
+    uint32_t target_wid;
+    struct sconn *target_conn;
+    uint32_t allowed_ops;
+    uint32_t accepted_op;
+    int32_t x;
+    int32_t y;
+    int32_t img_w;
+    int32_t img_h;
+    int32_t hot_x;
+    int32_t hot_y;
+    IOSurfaceRef overlay_surface;
+    char pboard_name[CA_DRAG_PBOARD_MAX];
+    uint32_t events_sent;
+} g_dnd;
+static uint32_t g_next_drag_session_id = 1;
+
+typedef struct dnd_pending_ev {
+    mach_port_t port;
+    ca_msg_drag_event_t msg;
+} dnd_pending_ev_t;
+
+static void dnd_queue_event_locked(dnd_pending_ev_t *list, int *count, int max_count,
+                                   struct sconn *conn, mach_msg_id_t msg_id,
+                                   uint32_t wid, int32_t x, int32_t y,
+                                   uint32_t allowed_ops, uint32_t op, uint32_t accepted)
+{
+    if (conn == NULL || conn->dead || conn->drag_port == MACH_PORT_NULL || *count >= max_count)
+        return;
+    mach_port_t port = conn->drag_port;
+    if (mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND, +1) != KERN_SUCCESS)
+        return;
+    dnd_pending_ev_t *ev = &list[(*count)++];
+    memset(ev, 0, sizeof(*ev));
+    ev->port = port;
+    ev->msg.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+    ev->msg.header.msgh_size = sizeof(ev->msg);
+    ev->msg.header.msgh_remote_port = port;
+    ev->msg.header.msgh_local_port = MACH_PORT_NULL;
+    ev->msg.header.msgh_id = msg_id;
+    ev->msg.session_id = g_dnd.session_id;
+    ev->msg.wid = wid;
+    ev->msg.x = x;
+    ev->msg.y = y;
+    ev->msg.allowed_ops = allowed_ops;
+    ev->msg.operation = op;
+    ev->msg.accepted = accepted;
+    strncpy(ev->msg.pboard_name, g_dnd.pboard_name, CA_DRAG_PBOARD_MAX - 1);
+    ev->msg.pboard_name[CA_DRAG_PBOARD_MAX - 1] = '\0';
+    g_dnd.events_sent++;
+}
+
+/* Strictly asynchronous (0ms timeout): never blocks the compositor loop. */
+static void dnd_flush_events(dnd_pending_ev_t *list, int count)
+{
+    for (int i = 0; i < count; i++) {
+        (void)mach_msg(&list[i].msg.header,
+                       MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                       sizeof(list[i].msg), 0, MACH_PORT_NULL,
+                       0, MACH_PORT_NULL);
+        mach_port_deallocate(mach_task_self(), list[i].port);
+    }
+}
+
+static void dnd_mark_overlay_dirty_locked(void)
+{
+    if (!g_dnd.active)
+        return;
+    int32_t w = g_dnd.img_w > 0 ? g_dnd.img_w : 48;
+    int32_t h = g_dnd.img_h > 0 ? g_dnd.img_h : 48;
+    int32_t ox = g_dnd.x - g_dnd.hot_x;
+    int32_t oy = g_dnd.y - g_dnd.hot_y;
+    ca_damage_mark_rect(ox - 4, oy - 4, ox + w + 4, oy + h + 4);
+}
+
+static struct swin *dnd_hit_test_locked(int32_t x, int32_t y)
+{
+    struct swin *best = NULL;
+    for (int i = 0; i < MAX_WIN; i++) {
+        struct swin *s = &g_wins[i];
+        if (!s->used || !s->onscreen || s->minimized || s->closed_by_wm)
+            continue;
+        if (s->conn == NULL || s->conn->dead || s->conn->drag_port == MACH_PORT_NULL)
+            continue;
+        if (!s->accepts_drag)
+            continue;
+        if (x < s->x || x >= s->x + s->w || y < s->y || y >= s->y + s->h)
+            continue;
+        if (best == NULL || s->level > best->level ||
+            (s->level == best->level && s->z_order > best->z_order)) {
+            best = s;
+        }
+    }
+    return best;
+}
+
+static int dnd_update_position_locked(int32_t x, int32_t y,
+                                      dnd_pending_ev_t *evs, int *nevs, int max_evs)
+{
+    dnd_mark_overlay_dirty_locked();
+    g_dnd.x = x;
+    g_dnd.y = y;
+    dnd_mark_overlay_dirty_locked();
+
+    struct swin *hit = dnd_hit_test_locked(x, y);
+    uint32_t hit_wid = hit ? hit->wid : 0;
+    struct sconn *hit_conn = hit ? hit->conn : NULL;
+
+    if (hit_wid != g_dnd.target_wid) {
+        if (g_dnd.target_wid != 0 && g_dnd.target_conn != NULL) {
+            dnd_queue_event_locked(evs, nevs, max_evs, g_dnd.target_conn,
+                                   SLS_EVT_DRAG_LEAVE, g_dnd.target_wid,
+                                   x, y, g_dnd.allowed_ops, 0, 0);
+        }
+        g_dnd.target_wid = hit_wid;
+        g_dnd.target_conn = hit_conn;
+        g_dnd.accepted_op = 0;
+        if (hit_wid != 0 && hit_conn != NULL) {
+            dnd_queue_event_locked(evs, nevs, max_evs, hit_conn,
+                                   SLS_EVT_DRAG_ENTER, hit_wid,
+                                   x, y, g_dnd.allowed_ops, 0, 0);
+        }
+    } else if (hit_wid != 0 && hit_conn != NULL) {
+        dnd_queue_event_locked(evs, nevs, max_evs, hit_conn,
+                               SLS_EVT_DRAG_MOVE, hit_wid,
+                               x, y, g_dnd.allowed_ops, g_dnd.accepted_op, 0);
+    }
+    return 1;
+}
+
+static IOSurfaceRef dnd_finish_locked(uint32_t accepted, uint32_t performed_op,
+                                      int send_leave_to_target,
+                                      dnd_pending_ev_t *evs, int *nevs, int max_evs)
+{
+    if (!g_dnd.active)
+        return NULL;
+    dnd_mark_overlay_dirty_locked();
+    if (send_leave_to_target && g_dnd.target_wid != 0 && g_dnd.target_conn != NULL) {
+        dnd_queue_event_locked(evs, nevs, max_evs, g_dnd.target_conn,
+                               SLS_EVT_DRAG_LEAVE, g_dnd.target_wid,
+                               g_dnd.x, g_dnd.y, g_dnd.allowed_ops, 0, 0);
+    }
+    if (g_dnd.source_conn != NULL) {
+        dnd_queue_event_locked(evs, nevs, max_evs, g_dnd.source_conn,
+                               SLS_EVT_DRAG_END, g_dnd.source_wid,
+                               g_dnd.x, g_dnd.y, g_dnd.allowed_ops,
+                               performed_op, accepted);
+    }
+    IOSurfaceRef rel = g_dnd.overlay_surface;
+    g_dnd.overlay_surface = NULL;
+    g_dnd.active = 0;
+    g_dnd.target_wid = 0;
+    g_dnd.target_conn = NULL;
+    g_dnd.source_wid = 0;
+    g_dnd.source_conn = NULL;
+    g_dnd.accepted_op = 0;
+    return rel;
+}
 
 static struct swin *swin_find(uint32_t wid);
 static void mark_win_dirty_locked(const struct swin *s);
@@ -1256,6 +1422,16 @@ void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out)
     out->accent_color = g_harmony_accent_color;
     out->reduce_motion = g_harmony_reduce_motion;
     out->increase_contrast = g_harmony_increase_contrast;
+    out->drag_overlay_active = g_dnd.active;
+    if (g_dnd.active) {
+        out->drag_overlay_x = g_dnd.x - g_dnd.hot_x;
+        out->drag_overlay_y = g_dnd.y - g_dnd.hot_y;
+        out->drag_overlay_w = g_dnd.img_w > 0 ? g_dnd.img_w : 48;
+        out->drag_overlay_h = g_dnd.img_h > 0 ? g_dnd.img_h : 48;
+        out->drag_overlay_op = g_dnd.accepted_op;
+        out->drag_overlay_surface = g_dnd.overlay_surface != NULL
+            ? (IOSurfaceRef)CFRetain(g_dnd.overlay_surface) : NULL;
+    }
     out->focused_wid = g_focused_wid;
     struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
     if (fw != NULL && fw->onscreen) {
@@ -2729,6 +2905,306 @@ static void handle_wm_query(mach_port_t reply_port, mach_msg_header_t *h)
              MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
 }
 
+/* Phase 8 P8-DSK-1: Cross-Process Drag-and-Drop IPC handlers */
+static void handle_drag_register_port(mach_port_t reply_port, mach_msg_header_t *h,
+                                      struct sconn *conn)
+{
+    ca_msg_drag_register_port_req_t *req = (ca_msg_drag_register_port_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+
+    if (conn == NULL || !(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
+        req->body.msgh_descriptor_count < 1 ||
+        req->drag_port.type != MACH_MSG_PORT_DESCRIPTOR ||
+        req->drag_port.name == MACH_PORT_NULL) {
+        rep.status = 1001;
+        send_win_reply(reply_port, CA_MSG_DRAG_REGISTER_PORT, &rep);
+        return;
+    }
+
+    mach_port_t new_port = req->drag_port.name;
+    /* Take our own send ref because serve_thread calls cleanup_descriptors(h)
+     * right after dispatch() returns. */
+    if (mach_port_mod_refs(mach_task_self(), new_port,
+                           MACH_PORT_RIGHT_SEND, +1) != KERN_SUCCESS) {
+        rep.status = 1001;
+        send_win_reply(reply_port, CA_MSG_DRAG_REGISTER_PORT, &rep);
+        return;
+    }
+
+    mach_port_t old_port = MACH_PORT_NULL;
+    pthread_mutex_lock(&g_wlock);
+    old_port = conn->drag_port;
+    conn->drag_port = new_port;
+    pthread_mutex_unlock(&g_wlock);
+
+    if (old_port != MACH_PORT_NULL)
+        mach_port_deallocate(mach_task_self(), old_port);
+
+    rep.status = 0;
+    send_win_reply(reply_port, CA_MSG_DRAG_REGISTER_PORT, &rep);
+}
+
+static void handle_win_set_accepts_drag(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_win_set_accepts_drag_req_t *req = (ca_msg_win_set_accepts_drag_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(req->wid);
+    if (s != NULL) {
+        s->accepts_drag = req->accepts ? 1 : 0;
+        rep.status = 0;
+    } else {
+        rep.status = 1000;
+    }
+    pthread_mutex_unlock(&g_wlock);
+    send_win_reply(reply_port, CA_MSG_WIN_SET_ACCEPTS_DRAG, &rep);
+}
+
+static void handle_drag_begin(mach_port_t reply_port, mach_msg_header_t *h,
+                              struct sconn *conn)
+{
+    ca_msg_drag_begin_req_t *req = (ca_msg_drag_begin_req_t *)h;
+    ca_msg_drag_begin_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    rep.header.msgh_size = sizeof(rep);
+    rep.header.msgh_remote_port = reply_port;
+    rep.header.msgh_id = CA_MSG_DRAG_BEGIN + 100;
+
+    if (conn == NULL) {
+        rep.status = 1001;
+        mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
+                 MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+        return;
+    }
+
+    IOSurfaceRef surf = NULL;
+    if ((h->msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
+        req->body.msgh_descriptor_count >= 1 &&
+        req->surface_port.type == MACH_MSG_PORT_DESCRIPTOR &&
+        req->surface_port.name != MACH_PORT_NULL) {
+        surf = IOSurfaceLookupFromMachPort(req->surface_port.name);
+        mach_port_deallocate(mach_task_self(), req->surface_port.name);
+    }
+
+    dnd_pending_ev_t evs[4];
+    int nevs = 0;
+    IOSurfaceRef old_surf = NULL;
+
+    pthread_mutex_lock(&g_wlock);
+    if (g_dnd.active) {
+        old_surf = dnd_finish_locked(0, 0, 1, evs, &nevs, 4);
+    }
+    g_dnd.active = 1;
+    g_dnd.session_id = g_next_drag_session_id++;
+    g_dnd.source_wid = req->source_wid;
+    g_dnd.source_conn = conn;
+    g_dnd.target_wid = 0;
+    g_dnd.target_conn = NULL;
+    g_dnd.allowed_ops = req->allowed_ops ? req->allowed_ops : 1u;
+    g_dnd.accepted_op = 0;
+    g_dnd.x = req->x;
+    g_dnd.y = req->y;
+    g_dnd.img_w = req->img_w > 0 ? req->img_w : 48;
+    g_dnd.img_h = req->img_h > 0 ? req->img_h : 48;
+    g_dnd.hot_x = req->hot_x;
+    g_dnd.hot_y = req->hot_y;
+    g_dnd.overlay_surface = surf;
+    strncpy(g_dnd.pboard_name, req->pboard_name, CA_DRAG_PBOARD_MAX - 1);
+    g_dnd.pboard_name[CA_DRAG_PBOARD_MAX - 1] = '\0';
+    dnd_update_position_locked(req->x, req->y, evs, &nevs, 4);
+    rep.status = 0;
+    rep.session_id = g_dnd.session_id;
+    pthread_mutex_unlock(&g_wlock);
+
+    if (old_surf != NULL)
+        release_win_surface(old_surf);
+    dnd_flush_events(evs, nevs);
+    ca_damage_notify();
+
+    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
+             MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+}
+
+static void handle_drag_move(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_drag_move_req_t *req = (ca_msg_drag_move_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    dnd_pending_ev_t evs[4];
+    int nevs = 0;
+    int dirty = 0;
+
+    pthread_mutex_lock(&g_wlock);
+    if (g_dnd.active && (req->session_id == 0 || req->session_id == g_dnd.session_id)) {
+        dirty = dnd_update_position_locked(req->x, req->y, evs, &nevs, 4);
+        rep.status = 0;
+    } else {
+        rep.status = 1000;
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    dnd_flush_events(evs, nevs);
+    if (dirty)
+        ca_damage_notify();
+    send_win_reply(reply_port, CA_MSG_DRAG_MOVE, &rep);
+}
+
+static void handle_drag_drop(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_drag_move_req_t *req = (ca_msg_drag_move_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    dnd_pending_ev_t evs[4];
+    int nevs = 0;
+    IOSurfaceRef rel = NULL;
+    int dirty = 0;
+
+    pthread_mutex_lock(&g_wlock);
+    if (g_dnd.active && (req->session_id == 0 || req->session_id == g_dnd.session_id)) {
+        dirty = dnd_update_position_locked(req->x, req->y, evs, &nevs, 4);
+        if (g_dnd.target_wid != 0 && g_dnd.target_conn != NULL) {
+            dnd_queue_event_locked(evs, &nevs, 4, g_dnd.target_conn,
+                                   SLS_EVT_DRAG_DROP, g_dnd.target_wid,
+                                   g_dnd.x, g_dnd.y, g_dnd.allowed_ops,
+                                   g_dnd.accepted_op, 1);
+        } else {
+            rel = dnd_finish_locked(0, 0, 0, evs, &nevs, 4);
+            dirty = 1;
+        }
+        rep.status = 0;
+    } else {
+        rep.status = 1000;
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    if (rel != NULL)
+        release_win_surface(rel);
+    dnd_flush_events(evs, nevs);
+    if (dirty)
+        ca_damage_notify();
+    send_win_reply(reply_port, CA_MSG_DRAG_DROP, &rep);
+}
+
+static void handle_drag_reply(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_drag_reply_req_t *req = (ca_msg_drag_reply_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    dnd_pending_ev_t evs[2];
+    int nevs = 0;
+    int dirty = 0;
+
+    pthread_mutex_lock(&g_wlock);
+    if (g_dnd.active && (req->session_id == 0 || req->session_id == g_dnd.session_id)) {
+        if (req->target_wid == 0 || req->target_wid == g_dnd.target_wid) {
+            g_dnd.accepted_op = req->accepted_op & g_dnd.allowed_ops;
+            dnd_mark_overlay_dirty_locked();
+            dirty = 1;
+            if (g_dnd.source_conn != NULL) {
+                dnd_queue_event_locked(evs, &nevs, 2, g_dnd.source_conn,
+                                       SLS_EVT_DRAG_FEEDBACK, g_dnd.source_wid,
+                                       g_dnd.x, g_dnd.y, g_dnd.allowed_ops,
+                                       g_dnd.accepted_op, g_dnd.accepted_op ? 1u : 0u);
+            }
+        }
+        rep.status = 0;
+    } else {
+        rep.status = 1000;
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    dnd_flush_events(evs, nevs);
+    if (dirty)
+        ca_damage_notify();
+    send_win_reply(reply_port, CA_MSG_DRAG_REPLY, &rep);
+}
+
+static void handle_drag_drop_result(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_drag_drop_result_req_t *req = (ca_msg_drag_drop_result_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    dnd_pending_ev_t evs[2];
+    int nevs = 0;
+    IOSurfaceRef rel = NULL;
+
+    pthread_mutex_lock(&g_wlock);
+    if (g_dnd.active && (req->session_id == 0 || req->session_id == g_dnd.session_id)) {
+        uint32_t op = req->accepted ? (req->performed_op ? req->performed_op : g_dnd.accepted_op) : 0u;
+        rel = dnd_finish_locked(req->accepted ? 1u : 0u, op, 0, evs, &nevs, 2);
+        rep.status = 0;
+    } else {
+        rep.status = 1000;
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    if (rel != NULL)
+        release_win_surface(rel);
+    dnd_flush_events(evs, nevs);
+    ca_damage_notify();
+    send_win_reply(reply_port, CA_MSG_DRAG_DROP_RESULT, &rep);
+}
+
+static void handle_drag_cancel(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_drag_cancel_req_t *req = (ca_msg_drag_cancel_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    dnd_pending_ev_t evs[4];
+    int nevs = 0;
+    IOSurfaceRef rel = NULL;
+
+    pthread_mutex_lock(&g_wlock);
+    if (g_dnd.active && (req->session_id == 0 || req->session_id == g_dnd.session_id)) {
+        rel = dnd_finish_locked(0, 0, 1, evs, &nevs, 4);
+        rep.status = 0;
+    } else {
+        rep.status = 0;
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    if (rel != NULL)
+        release_win_surface(rel);
+    dnd_flush_events(evs, nevs);
+    ca_damage_notify();
+    send_win_reply(reply_port, CA_MSG_DRAG_CANCEL, &rep);
+}
+
+static void handle_drag_query(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    (void)h;
+    ca_msg_drag_query_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    rep.header.msgh_size = sizeof(rep);
+    rep.header.msgh_remote_port = reply_port;
+    rep.header.msgh_id = CA_MSG_DRAG_QUERY + 100;
+
+    pthread_mutex_lock(&g_wlock);
+    rep.status = 0;
+    rep.active = (uint32_t)g_dnd.active;
+    rep.session_id = g_dnd.session_id;
+    rep.source_wid = g_dnd.source_wid;
+    rep.target_wid = g_dnd.target_wid;
+    rep.x = g_dnd.x;
+    rep.y = g_dnd.y;
+    rep.allowed_ops = g_dnd.allowed_ops;
+    rep.accepted_op = g_dnd.accepted_op;
+    rep.overlay_w = g_dnd.img_w;
+    rep.overlay_h = g_dnd.img_h;
+    rep.events_sent = g_dnd.events_sent;
+    strncpy(rep.pboard_name, g_dnd.pboard_name, CA_DRAG_PBOARD_MAX - 1);
+    rep.pboard_name[CA_DRAG_PBOARD_MAX - 1] = '\0';
+    pthread_mutex_unlock(&g_wlock);
+
+    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
+             MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+}
+
 static void *cleanup_thread_main(void *arg)
 {
     struct cleanup_arg *a = arg;
@@ -2741,7 +3217,7 @@ static void *cleanup_thread_main(void *arg)
         free(buf);
     }
     int64_t t0_ns = sky_mono_ns();
-    IOSurfaceRef to_release[MAX_WIN + 1];
+    IOSurfaceRef to_release[MAX_WIN + 2];
     int nrel = 0;
     int dirty = 0;
     uint32_t rem_wins = 0, rem_surfs = 0;
@@ -2817,7 +3293,24 @@ static void *cleanup_thread_main(void *arg)
             a->conn->client[i] = MACH_PORT_NULL;
         }
     }
+    if (a->conn->drag_port != MACH_PORT_NULL) {
+        mach_port_deallocate(mach_task_self(), a->conn->drag_port);
+        a->conn->drag_port = MACH_PORT_NULL;
+    }
+    dnd_pending_ev_t dnd_evs[2];
+    int dnd_nevs = 0;
+    if (g_dnd.active && g_dnd.source_conn == a->conn) {
+        IOSurfaceRef ds = dnd_finish_locked(0, 0, 1, dnd_evs, &dnd_nevs, 2);
+        if (ds != NULL)
+            to_release[nrel++] = ds;
+        dirty = 1;
+    } else if (g_dnd.active && g_dnd.target_conn == a->conn) {
+        g_dnd.target_wid = 0;
+        g_dnd.target_conn = NULL;
+        g_dnd.accepted_op = 0;
+    }
     pthread_mutex_unlock(&g_wlock);
+    dnd_flush_events(dnd_evs, dnd_nevs);
     for (int i = 0; i < 2; i++) {
         if (a->conn->port[i] != MACH_PORT_NULL) {
             mach_port_mod_refs(mach_task_self(), a->conn->port[i],
@@ -3428,7 +3921,30 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
         } else {
             delivered = deliver_event_target_locked(focus_conn, &seq);
         }
+        dnd_pending_ev_t dnd_evs[4];
+        int dnd_nevs = 0;
+        IOSurfaceRef dnd_rel = NULL;
+        if (g_dnd.active) {
+            if (left_up) {
+                dirty |= dnd_update_position_locked(nx, ny, dnd_evs, &dnd_nevs, 4);
+                if (g_dnd.target_wid != 0 && g_dnd.target_conn != NULL) {
+                    dnd_queue_event_locked(dnd_evs, &dnd_nevs, 4, g_dnd.target_conn,
+                                           SLS_EVT_DRAG_DROP, g_dnd.target_wid,
+                                           nx, ny, g_dnd.allowed_ops,
+                                           g_dnd.accepted_op, 1);
+                } else {
+                    dnd_rel = dnd_finish_locked(0, 0, 0, dnd_evs, &dnd_nevs, 4);
+                    dirty = 1;
+                }
+            } else {
+                dirty |= dnd_update_position_locked(nx, ny, dnd_evs, &dnd_nevs, 4);
+            }
+        }
         pthread_mutex_unlock(&g_wlock);
+
+        if (dnd_rel != NULL)
+            release_win_surface(dnd_rel);
+        dnd_flush_events(dnd_evs, dnd_nevs);
 
         if (hw_cur_updated)
             ca_render_server_hw_cursor_update(nx, ny, hw_hx, hw_hy, hw_vis);
@@ -3495,6 +4011,19 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
             focus_conn = wm_commit_switcher_locked();
             dirty = 1;
             consumed = 1;
+        } else if (usage == 0x29 && down != 0 && g_dnd.active) {
+            /* Escape: cancel active cross-process drag session */
+            dnd_pending_ev_t cevs[4];
+            int cnevs = 0;
+            IOSurfaceRef crel = dnd_finish_locked(0, 0, 1, cevs, &cnevs, 4);
+            dirty = 1;
+            consumed = 1;
+            pthread_mutex_unlock(&g_wlock);
+            if (crel != NULL)
+                release_win_surface(crel);
+            dnd_flush_events(cevs, cnevs);
+            ca_damage_notify();
+            return;
         } else if (usage == 0x29 && down != 0 && g_switcher_active) {
             /* Escape: cancel switcher overlay */
             g_switcher_active = 0;
@@ -3749,6 +4278,33 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn)
         break;
     case CA_MSG_GET_HARMONY_PREFS:
         handle_get_harmony_prefs(reply_port, h);
+        break;
+    case CA_MSG_DRAG_REGISTER_PORT:
+        handle_drag_register_port(reply_port, h, conn);
+        break;
+    case CA_MSG_WIN_SET_ACCEPTS_DRAG:
+        handle_win_set_accepts_drag(reply_port, h);
+        break;
+    case CA_MSG_DRAG_BEGIN:
+        handle_drag_begin(reply_port, h, conn);
+        break;
+    case CA_MSG_DRAG_MOVE:
+        handle_drag_move(reply_port, h);
+        break;
+    case CA_MSG_DRAG_DROP:
+        handle_drag_drop(reply_port, h);
+        break;
+    case CA_MSG_DRAG_REPLY:
+        handle_drag_reply(reply_port, h);
+        break;
+    case CA_MSG_DRAG_DROP_RESULT:
+        handle_drag_drop_result(reply_port, h);
+        break;
+    case CA_MSG_DRAG_CANCEL:
+        handle_drag_cancel(reply_port, h);
+        break;
+    case CA_MSG_DRAG_QUERY:
+        handle_drag_query(reply_port, h);
         break;
     default:
         if (ca_render_server_dispatch(h))

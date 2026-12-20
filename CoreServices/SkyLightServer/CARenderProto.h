@@ -50,6 +50,19 @@
 #define CA_MSG_SET_HARMONY_PREFS  50129
 #define CA_MSG_GET_HARMONY_PREFS  50130
 
+/* Phase 8 P8-DSK-1: Cross-Process Drag-and-Drop IPC */
+#define CA_MSG_DRAG_REGISTER_PORT   50131
+#define CA_MSG_WIN_SET_ACCEPTS_DRAG 50132
+#define CA_MSG_DRAG_BEGIN           50133
+#define CA_MSG_DRAG_MOVE            50134
+#define CA_MSG_DRAG_DROP            50135
+#define CA_MSG_DRAG_REPLY           50136
+#define CA_MSG_DRAG_DROP_RESULT     50137
+#define CA_MSG_DRAG_CANCEL          50138
+#define CA_MSG_DRAG_QUERY           50139
+
+#define CA_DRAG_PBOARD_MAX          128
+
 /* EdenOS Harmony Design System preference enums (P8-HARM-3) */
 #define SL_HARMONY_THEME_MODERN       0u
 #define SL_HARMONY_THEME_CLASSIC      1u
@@ -110,6 +123,14 @@
 
 /* One-way server->client Mach notification sent to client event port */
 #define CA_NOTIFY_SCALE_CHANGED   50301
+
+/* One-way async server->client drag notifications (0ms timeout, never blocks compositor) */
+#define SLS_EVT_DRAG_ENTER        50310
+#define SLS_EVT_DRAG_MOVE         50311
+#define SLS_EVT_DRAG_LEAVE        50312
+#define SLS_EVT_DRAG_DROP         50313
+#define SLS_EVT_DRAG_FEEDBACK     50314
+#define SLS_EVT_DRAG_END          50315
 
 /* Built-in macOS cursor shapes (CA_WM_ACT_SET_CURSOR_SHAPE) */
 #define CA_CURSOR_ARROW         0u
@@ -607,5 +628,100 @@ typedef struct ca_msg_harmony_prefs_rep {
     uint32_t          blur_cache_cap_bytes;
     uint32_t          prefs_seq;
 } ca_msg_harmony_prefs_rep_t;
+
+/* Phase 8 P8-DSK-1: Cross-Process Drag-and-Drop IPC messages */
+typedef struct ca_msg_drag_register_port_req {
+    mach_msg_header_t          header;
+    mach_msg_body_t            body;
+    mach_msg_port_descriptor_t drag_port;
+} ca_msg_drag_register_port_req_t;
+
+typedef struct ca_msg_win_set_accepts_drag_req {
+    mach_msg_header_t header;
+    uint32_t          wid;
+    uint32_t          accepts;
+} ca_msg_win_set_accepts_drag_req_t;
+
+typedef struct ca_msg_drag_begin_req {
+    mach_msg_header_t          header;
+    mach_msg_body_t            body;
+    mach_msg_port_descriptor_t surface_port; /* optional IOSurface Mach port (may be MACH_PORT_NULL) */
+    uint32_t                   source_wid;
+    uint32_t                   allowed_ops;
+    int32_t                    x;
+    int32_t                    y;
+    int32_t                    img_w;
+    int32_t                    img_h;
+    int32_t                    hot_x;
+    int32_t                    hot_y;
+    char                       pboard_name[CA_DRAG_PBOARD_MAX];
+} ca_msg_drag_begin_req_t;
+
+typedef struct ca_msg_drag_begin_rep {
+    mach_msg_header_t header;
+    int32_t           status;
+    uint32_t          session_id;
+} ca_msg_drag_begin_rep_t;
+
+typedef struct ca_msg_drag_move_req {
+    mach_msg_header_t header;
+    uint32_t          session_id;
+    int32_t           x;
+    int32_t           y;
+} ca_msg_drag_move_req_t;
+
+typedef struct ca_msg_drag_reply_req {
+    mach_msg_header_t header;
+    uint32_t          session_id;
+    uint32_t          target_wid;
+    uint32_t          accepted_op;
+} ca_msg_drag_reply_req_t;
+
+typedef struct ca_msg_drag_drop_result_req {
+    mach_msg_header_t header;
+    uint32_t          session_id;
+    uint32_t          target_wid;
+    uint32_t          accepted;
+    uint32_t          performed_op;
+} ca_msg_drag_drop_result_req_t;
+
+typedef struct ca_msg_drag_cancel_req {
+    mach_msg_header_t header;
+    uint32_t          session_id;
+} ca_msg_drag_cancel_req_t;
+
+typedef struct ca_msg_drag_query_req {
+    mach_msg_header_t header;
+    uint32_t          flags;
+} ca_msg_drag_query_req_t;
+
+typedef struct ca_msg_drag_query_rep {
+    mach_msg_header_t header;
+    int32_t           status;
+    uint32_t          active;
+    uint32_t          session_id;
+    uint32_t          source_wid;
+    uint32_t          target_wid;
+    int32_t           x;
+    int32_t           y;
+    uint32_t          allowed_ops;
+    uint32_t          accepted_op;
+    int32_t           overlay_w;
+    int32_t           overlay_h;
+    uint32_t          events_sent;
+    char              pboard_name[CA_DRAG_PBOARD_MAX];
+} ca_msg_drag_query_rep_t;
+
+typedef struct ca_msg_drag_event {
+    mach_msg_header_t header;
+    uint32_t          session_id;
+    uint32_t          wid;
+    int32_t           x;
+    int32_t           y;
+    uint32_t          allowed_ops;
+    uint32_t          operation;
+    uint32_t          accepted;
+    char              pboard_name[CA_DRAG_PBOARD_MAX];
+} ca_msg_drag_event_t;
 
 #endif /* _CA_RENDER_PROTO_H_ */

@@ -2858,3 +2858,207 @@ int SLSGetHarmonyPreferences(CGSConnectionID cid, SLHarmonyPreferences *outPrefs
     outPrefs->increase_contrast = st.increase_contrast;
     return kSLSErrorSuccess;
 }
+
+/* Phase 8 P8-DSK-1: Cross-Process Drag-and-Drop IPC client wrappers */
+int SLSDragRegisterPort(CGSConnectionID cid, mach_port_t dragRecvPort)
+{
+    if (dragRecvPort == MACH_PORT_NULL)
+        return kSLSErrorIllegalArgument;
+    struct sls_conn *c = sls_any_conn(cid);
+    if (c == NULL)
+        return kSLSErrorFailure;
+    ca_msg_drag_register_port_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.body.msgh_descriptor_count = 1;
+    req.drag_port.name = dragRecvPort;
+    req.drag_port.disposition = MACH_MSG_TYPE_MAKE_SEND;
+    req.drag_port.type = MACH_MSG_PORT_DESCRIPTOR;
+    return sls_win_rpc(c, &req, sizeof(req), CA_MSG_DRAG_REGISTER_PORT, 1, NULL);
+}
+
+int SLSWindowSetAcceptsDrag(CGSConnectionID cid, CGSWindowID wid, int accepts)
+{
+    struct sls_conn *c = sls_any_conn(cid);
+    if (c == NULL)
+        return kSLSErrorFailure;
+    ca_msg_win_set_accepts_drag_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.wid = wid;
+    req.accepts = accepts ? 1u : 0u;
+    return sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_SET_ACCEPTS_DRAG, 0, NULL);
+}
+
+int SLSDragBegin(CGSConnectionID cid, CGSWindowID sourceWid, const char *pboardName,
+                 uint32_t allowedOps, int32_t x, int32_t y,
+                 IOSurfaceRef dragSurface, int32_t imgW, int32_t imgH,
+                 int32_t hotX, int32_t hotY, uint32_t *outSessionID)
+{
+    struct sls_conn *c = sls_any_conn(cid);
+    if (c == NULL || c->port[0] == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+
+    mach_port_t surfPort = MACH_PORT_NULL;
+    if (dragSurface != NULL)
+        surfPort = IOSurfaceCreateMachPort(dragSurface);
+
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) {
+        if (surfPort != MACH_PORT_NULL)
+            mach_port_deallocate(mach_task_self(), surfPort);
+        return kSLSErrorFailure;
+    }
+
+    ca_msg_drag_begin_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS_COMPLEX |
+                           MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
+                                          MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.header.msgh_size = sizeof(req);
+    req.header.msgh_remote_port = c->port[0];
+    req.header.msgh_local_port = reply;
+    req.header.msgh_id = CA_MSG_DRAG_BEGIN;
+    req.body.msgh_descriptor_count = 1;
+    req.surface_port.name = surfPort;
+    req.surface_port.disposition = (surfPort != MACH_PORT_NULL) ? MACH_MSG_TYPE_COPY_SEND : 0;
+    req.surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
+    req.source_wid = sourceWid;
+    req.allowed_ops = allowedOps;
+    req.x = x;
+    req.y = y;
+    req.img_w = imgW;
+    req.img_h = imgH;
+    req.hot_x = hotX;
+    req.hot_y = hotY;
+    if (pboardName != NULL) {
+        strncpy(req.pboard_name, pboardName, CA_DRAG_PBOARD_MAX - 1);
+        req.pboard_name[CA_DRAG_PBOARD_MAX - 1] = '\0';
+    }
+
+    struct {
+        ca_msg_drag_begin_rep_t rep;
+        mach_msg_trailer_t trailer;
+    } rbuf;
+    memset(&rbuf, 0, sizeof(rbuf));
+
+    kern_return_t kr = mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                                sizeof(req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+    if (kr == KERN_SUCCESS) {
+        kr = mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                      0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL);
+    }
+    mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
+    if (surfPort != MACH_PORT_NULL)
+        mach_port_deallocate(mach_task_self(), surfPort);
+
+    if (kr != KERN_SUCCESS || rbuf.rep.status != 0)
+        return kSLSErrorFailure;
+    if (outSessionID != NULL)
+        *outSessionID = rbuf.rep.session_id;
+    return kSLSErrorSuccess;
+}
+
+int SLSDragMove(CGSConnectionID cid, uint32_t sessionID, int32_t x, int32_t y)
+{
+    struct sls_conn *c = sls_any_conn(cid);
+    if (c == NULL)
+        return kSLSErrorFailure;
+    ca_msg_drag_move_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.session_id = sessionID;
+    req.x = x;
+    req.y = y;
+    return sls_win_rpc(c, &req, sizeof(req), CA_MSG_DRAG_MOVE, 0, NULL);
+}
+
+int SLSDragDrop(CGSConnectionID cid, uint32_t sessionID, int32_t x, int32_t y)
+{
+    struct sls_conn *c = sls_any_conn(cid);
+    if (c == NULL)
+        return kSLSErrorFailure;
+    ca_msg_drag_move_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.session_id = sessionID;
+    req.x = x;
+    req.y = y;
+    return sls_win_rpc(c, &req, sizeof(req), CA_MSG_DRAG_DROP, 0, NULL);
+}
+
+int SLSDragReply(CGSConnectionID cid, uint32_t sessionID, CGSWindowID targetWid,
+                 uint32_t acceptedOp)
+{
+    struct sls_conn *c = sls_any_conn(cid);
+    if (c == NULL)
+        return kSLSErrorFailure;
+    ca_msg_drag_reply_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.session_id = sessionID;
+    req.target_wid = targetWid;
+    req.accepted_op = acceptedOp;
+    return sls_win_rpc(c, &req, sizeof(req), CA_MSG_DRAG_REPLY, 0, NULL);
+}
+
+int SLSDragDropResult(CGSConnectionID cid, uint32_t sessionID, CGSWindowID targetWid,
+                      int accepted, uint32_t performedOp)
+{
+    struct sls_conn *c = sls_any_conn(cid);
+    if (c == NULL)
+        return kSLSErrorFailure;
+    ca_msg_drag_drop_result_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.session_id = sessionID;
+    req.target_wid = targetWid;
+    req.accepted = accepted ? 1u : 0u;
+    req.performed_op = performedOp;
+    return sls_win_rpc(c, &req, sizeof(req), CA_MSG_DRAG_DROP_RESULT, 0, NULL);
+}
+
+int SLSDragCancel(CGSConnectionID cid, uint32_t sessionID)
+{
+    struct sls_conn *c = sls_any_conn(cid);
+    if (c == NULL)
+        return kSLSErrorFailure;
+    ca_msg_drag_cancel_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.session_id = sessionID;
+    return sls_win_rpc(c, &req, sizeof(req), CA_MSG_DRAG_CANCEL, 0, NULL);
+}
+
+int SLSDragQueryState(CGSConnectionID cid, SLSDragState *outState)
+{
+    if (outState == NULL)
+        return kSLSErrorIllegalArgument;
+    mach_port_t target = MACH_PORT_NULL;
+    struct sls_conn *c = sls_any_conn(cid);
+    if (c != NULL)
+        target = c->port[0];
+    else if (sls_service_lookup())
+        target = sls_service_port;
+    if (target == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+
+    ca_msg_drag_query_req_t req;
+    struct {
+        ca_msg_drag_query_rep_t rep;
+        mach_msg_trailer_t trailer;
+    } rbuf;
+    memset(&req, 0, sizeof(req));
+    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_DRAG_QUERY,
+                    &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
+        return kSLSErrorFailure;
+
+    memset(outState, 0, sizeof(*outState));
+    outState->active = rbuf.rep.active;
+    outState->session_id = rbuf.rep.session_id;
+    outState->source_wid = rbuf.rep.source_wid;
+    outState->target_wid = rbuf.rep.target_wid;
+    outState->x = rbuf.rep.x;
+    outState->y = rbuf.rep.y;
+    outState->allowed_ops = rbuf.rep.allowed_ops;
+    outState->accepted_op = rbuf.rep.accepted_op;
+    outState->overlay_w = rbuf.rep.overlay_w;
+    outState->overlay_h = rbuf.rep.overlay_h;
+    outState->events_sent = rbuf.rep.events_sent;
+    strncpy(outState->pboard_name, rbuf.rep.pboard_name, sizeof(outState->pboard_name) - 1);
+    outState->pboard_name[sizeof(outState->pboard_name) - 1] = '\0';
+    return kSLSErrorSuccess;
+}
