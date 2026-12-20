@@ -4,7 +4,7 @@ SUBDIR =
 KEXT = IOVirtIOFS
 KERNEL_PRIVATE = yes
 INFO_PLIST = Info.plist
-BUNDLE_IDENTIFIER = org.puredarwin.driver.IOVirtIOFS
+BUNDLE_IDENTIFIER = com.edenos.driver.IOVirtIOFS
 BUNDLE_VERSION = 1.0.0
 
 CXXSTD = gnu++11

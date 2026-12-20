@@ -6,13 +6,13 @@
 # gets PCIe ECAM ranges from the device tree instead (Docs/arm64/A5.md).
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 SUBDIR = IOPCIFamily IOStorageFamily IONVMEFamily IOVirtIOFamily \
-	 IOVirtIOBlock msdosfs hfs AppleFileSystemDriver \
+	 IOVirtIOBlock IOVirtIOFS EdenFUSE msdosfs hfs AppleFileSystemDriver \
 	 EdenAHCIPort IOGraphics corecrypto pthread IOHIDFamily \
 	 EdenVirtIOHID EdenXHCIPort IOUSBFamily \
 	 IONetworkingFamily EdenVirtIONet EdenVirtIOConsole IOSurface
 .else
 SUBDIR = AppleAPIC IOACPIFamily IOPCIFamily AppleI386PCI IOStorageFamily IONVMEFamily \
-	 IOVirtIOFamily IOVirtIOBlock IOATAFamily \
+	 IOVirtIOFamily IOVirtIOBlock IOVirtIOFS EdenFUSE IOATAFamily \
 	 AppleIntelPIIXATA msdosfs hfs AppleFileSystemDriver EdenAHCIPort \
 	 IOGraphics corecrypto pthread IOHIDFamily ApplePS2Controller \
          EdenVirtIOHID EdenXHCIPort IOUSBFamily \
@@ -68,6 +68,9 @@ kernelcache: ${SUBDIR}
 	${EXTENSIONS}/IOHIDFamily/IOHIDFamily.kext \
 	${EXTENSIONS}/IOUSBFamily/IOUSBFamily.kext \
 	${EXTENSIONS}/EdenXHCIPort/EdenXHCIPort.kext \
+	${EXTENSIONS}/IOVirtIOFamily/IOVirtIOFamily.kext \
+	${EXTENSIONS}/IOVirtIOFS/IOVirtIOFS.kext \
+	${EXTENSIONS}/EdenFUSE/EdenFUSE.kext \
 	${EXTENSIONS}/EdenVirtIOConsole/EdenVirtIOConsole.kext \
 	${EXTENSIONS}/IOSurface/IOSurfaceRoot.kext
 	chmod 0644 ${.TARGET}.tmp

@@ -33,6 +33,7 @@ struct virtiofs_attr {
     uint32_t nlink;
     uint32_t uid;
     uint32_t gid;
+    uint32_t rdev;
     uint32_t blksize;
     int64_t  atime_sec;
     int32_t  atime_nsec;
@@ -60,6 +61,13 @@ struct virtiofs_dirent {
     char     name[256];
 };
 
+struct virtiofs_direntplus {
+    struct virtiofs_dirent de;
+    uint64_t               node_id;
+    struct virtiofs_attr   attr;
+    int                    has_attr;
+};
+
 /* Setattr mask bits */
 #define VFS_SETATTR_MODE  (1u << 0)
 #define VFS_SETATTR_UID   (1u << 1)
@@ -67,6 +75,10 @@ struct virtiofs_dirent {
 #define VFS_SETATTR_SIZE  (1u << 3)
 #define VFS_SETATTR_ATIME (1u << 4)
 #define VFS_SETATTR_MTIME (1u << 5)
+
+/* Xattr flags (matching Linux XATTR_CREATE / XATTR_REPLACE) */
+#define VIRTIOFS_XATTR_CREATE  0x1u
+#define VIRTIOFS_XATTR_REPLACE 0x2u
 
 typedef void *virtiofs_dev_t;
 
@@ -111,12 +123,50 @@ int virtiofs_op_mkdir(virtiofs_dev_t dev, uint64_t parent_id,
 int virtiofs_op_rename(virtiofs_dev_t dev, uint64_t old_parent_id,
                        const char *old_name, uint64_t new_parent_id,
                        const char *new_name);
+int virtiofs_op_rename2(virtiofs_dev_t dev, uint64_t old_parent_id,
+                        const char *old_name, uint64_t new_parent_id,
+                        const char *new_name, uint32_t flags);
 int virtiofs_op_readdir(virtiofs_dev_t dev, uint64_t dir_id, uint64_t fh,
                         uint64_t offset, struct virtiofs_dirent *entries,
                         int max_entries, int *out_count);
+int virtiofs_op_readdirplus(virtiofs_dev_t dev, uint64_t dir_id, uint64_t fh,
+                            uint64_t offset, int need_attrs,
+                            struct virtiofs_direntplus *entries,
+                            int max_entries, int *out_count);
 int virtiofs_op_fsync(virtiofs_dev_t dev, uint64_t node_id, uint64_t fh);
 int virtiofs_op_statfs(virtiofs_dev_t dev, struct virtiofs_statfs *out_st);
 void virtiofs_op_forget(virtiofs_dev_t dev, uint64_t node_id);
+
+/* Extended POSIX & FUSE 7.x operations */
+int virtiofs_op_symlink(virtiofs_dev_t dev, uint64_t parent_id,
+                        const char *name, const char *target,
+                        uint64_t *out_id, struct virtiofs_attr *out_attr);
+int virtiofs_op_readlink(virtiofs_dev_t dev, uint64_t node_id,
+                         char *buf, uint32_t buf_cap, uint32_t *out_len);
+int virtiofs_op_link(virtiofs_dev_t dev, uint64_t node_id,
+                     uint64_t new_parent_id, const char *new_name,
+                     struct virtiofs_attr *out_attr);
+int virtiofs_op_mknod(virtiofs_dev_t dev, uint64_t parent_id,
+                      const char *name, uint32_t mode, uint32_t rdev,
+                      uint64_t *out_id, struct virtiofs_attr *out_attr);
+int virtiofs_op_getxattr(virtiofs_dev_t dev, uint64_t node_id,
+                         const char *name, void *buf, uint32_t buf_cap,
+                         uint32_t *out_size);
+int virtiofs_op_setxattr(virtiofs_dev_t dev, uint64_t node_id,
+                         const char *name, const void *val, uint32_t val_len,
+                         uint32_t flags);
+int virtiofs_op_listxattr(virtiofs_dev_t dev, uint64_t node_id,
+                          void *buf, uint32_t buf_cap, uint32_t *out_size);
+int virtiofs_op_removexattr(virtiofs_dev_t dev, uint64_t node_id,
+                            const char *name);
+int virtiofs_op_fallocate(virtiofs_dev_t dev, uint64_t node_id, uint64_t fh,
+                          uint64_t offset, uint64_t length, uint32_t mode);
+int virtiofs_op_lseek(virtiofs_dev_t dev, uint64_t node_id, uint64_t fh,
+                      uint64_t offset, uint32_t whence, uint64_t *out_offset);
+int virtiofs_op_copy_file_range(virtiofs_dev_t dev,
+                                uint64_t src_id, uint64_t src_fh, uint64_t src_off,
+                                uint64_t dst_id, uint64_t dst_fh, uint64_t dst_off,
+                                uint64_t len, uint64_t *out_copied);
 
 #ifdef __cplusplus
 }
@@ -157,11 +207,31 @@ public:
     int opMkdir(uint64_t parentId, const char *name, uint32_t mode,
                 uint64_t *outId, struct virtiofs_attr *outAttr);
     int opRename(uint64_t oldParentId, const char *oldName, uint64_t newParentId, const char *newName);
+    int opRename2(uint64_t oldParentId, const char *oldName, uint64_t newParentId, const char *newName, uint32_t flags);
     int opReaddir(uint64_t dirId, uint64_t fh, uint64_t offset,
                   struct virtiofs_dirent *entries, int maxEntries, int *outCount);
+    int opReaddirPlus(uint64_t dirId, uint64_t fh, uint64_t offset, bool needAttrs,
+                      struct virtiofs_direntplus *entries, int maxEntries, int *outCount);
     int opFsync(uint64_t nodeId, uint64_t fh);
     int opStatfs(struct virtiofs_statfs *outSt);
     void opForget(uint64_t nodeId);
+
+    int opSymlink(uint64_t parentId, const char *name, const char *target,
+                  uint64_t *outId, struct virtiofs_attr *outAttr);
+    int opReadlink(uint64_t nodeId, char *buf, uint32_t bufCap, uint32_t *outLen);
+    int opLink(uint64_t nodeId, uint64_t newParentId, const char *newName,
+               struct virtiofs_attr *outAttr);
+    int opMknod(uint64_t parentId, const char *name, uint32_t mode, uint32_t rdev,
+                uint64_t *outId, struct virtiofs_attr *outAttr);
+    int opGetxattr(uint64_t nodeId, const char *name, void *buf, uint32_t bufCap, uint32_t *outSize);
+    int opSetxattr(uint64_t nodeId, const char *name, const void *val, uint32_t valLen, uint32_t flags);
+    int opListxattr(uint64_t nodeId, void *buf, uint32_t bufCap, uint32_t *outSize);
+    int opRemovexattr(uint64_t nodeId, const char *name);
+    int opFallocate(uint64_t nodeId, uint64_t fh, uint64_t offset, uint64_t length, uint32_t mode);
+    int opLseek(uint64_t nodeId, uint64_t fh, uint64_t offset, uint32_t whence, uint64_t *outOffset);
+    int opCopyFileRange(uint64_t srcId, uint64_t srcFh, uint64_t srcOff,
+                        uint64_t dstId, uint64_t dstFh, uint64_t dstOff,
+                        uint64_t len, uint64_t *outCopied);
 
 private:
     bool initVirtIOFS();
@@ -201,6 +271,7 @@ private:
     char                      fTag[VIRTIOFS_TAG_MAX];
     uint64_t                  fRootId;
     uint64_t                  fFuseUnique;
+    uint32_t                  fFuseFlags;
     uint32_t                  fP9Msize;
     uint16_t                  fP9Tag;
     uint32_t                  fNextFid;

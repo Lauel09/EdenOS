@@ -28,6 +28,8 @@ static const int kMaxVirtIOFSDevs = 16;
 static IOLock      *g_regLock = NULL;
 static IOVirtIOFS  *g_devs[kMaxVirtIOFSDevs];
 static bool         g_vfsRegistered = false;
+static bool         g_vfsNotifyArmed = false;
+static IONotifier  *g_bsdNotifier = NULL;
 
 static void
 ensureRegLock()
@@ -37,6 +39,26 @@ ensureRegLock()
     }
 }
 
+static bool
+virtiofsOnBSDPublished(void *target, void *ref,
+                       IOService *newService, IONotifier *notifier)
+{
+    (void)target;
+    (void)ref;
+    (void)newService;
+    (void)notifier;
+
+    ensureRegLock();
+    IOLockLock(g_regLock);
+    if (!g_vfsRegistered) {
+        if (virtiofs_vfs_register() == 0) {
+            g_vfsRegistered = true;
+        }
+    }
+    IOLockUnlock(g_regLock);
+    return true;
+}
+
 /* ---- Linux -> Darwin errno mapping for FUSE / 9P2000.L ---- */
 static int
 linuxErrnoToDarwin(uint32_t le)
@@ -44,13 +66,14 @@ linuxErrnoToDarwin(uint32_t le)
     switch (le) {
     case 0:   return 0;
     case 11:  return EAGAIN;
+    case 34:  return ERANGE;
     case 35:  return EDEADLK;
     case 36:  return ENAMETOOLONG;
     case 37:  return ENOLCK;
     case 38:  return ENOSYS;
     case 39:  return ENOTEMPTY;
     case 40:  return ELOOP;
-    case 61:  return ENODATA;
+    case 61:  return ENOATTR;    /* Linux ENODATA -> Darwin ENOATTR */
     case 95:  return EOPNOTSUPP;
     default:  return (le <= 106) ? (int)le : EIO;
     }
@@ -93,26 +116,42 @@ static inline uint64_t getU64(const uint8_t *p, uint32_t *off) {
 
 /* ---- FUSE 7.31 protocol definitions ---- */
 enum {
-    FUSE_LOOKUP      = 1,
-    FUSE_FORGET      = 2,
-    FUSE_GETATTR     = 3,
-    FUSE_SETATTR     = 4,
-    FUSE_MKDIR       = 9,
-    FUSE_UNLINK      = 10,
-    FUSE_RMDIR       = 11,
-    FUSE_RENAME      = 12,
-    FUSE_OPEN        = 14,
-    FUSE_READ        = 15,
-    FUSE_WRITE       = 16,
-    FUSE_STATFS      = 17,
-    FUSE_RELEASE     = 18,
-    FUSE_FSYNC       = 20,
-    FUSE_INIT        = 26,
-    FUSE_OPENDIR     = 27,
-    FUSE_READDIR     = 28,
-    FUSE_RELEASEDIR  = 29,
-    FUSE_CREATE      = 35,
+    FUSE_LOOKUP          = 1,
+    FUSE_FORGET          = 2,
+    FUSE_GETATTR         = 3,
+    FUSE_SETATTR         = 4,
+    FUSE_READLINK        = 5,
+    FUSE_SYMLINK         = 6,
+    FUSE_MKNOD           = 8,
+    FUSE_MKDIR           = 9,
+    FUSE_UNLINK          = 10,
+    FUSE_RMDIR           = 11,
+    FUSE_RENAME          = 12,
+    FUSE_LINK            = 13,
+    FUSE_OPEN            = 14,
+    FUSE_READ            = 15,
+    FUSE_WRITE           = 16,
+    FUSE_STATFS          = 17,
+    FUSE_RELEASE         = 18,
+    FUSE_FSYNC           = 20,
+    FUSE_SETXATTR        = 21,
+    FUSE_GETXATTR        = 22,
+    FUSE_LISTXATTR       = 23,
+    FUSE_REMOVEXATTR     = 24,
+    FUSE_INIT            = 26,
+    FUSE_OPENDIR         = 27,
+    FUSE_READDIR         = 28,
+    FUSE_RELEASEDIR      = 29,
+    FUSE_CREATE          = 35,
+    FUSE_FALLOCATE       = 43,
+    FUSE_READDIRPLUS     = 44,
+    FUSE_RENAME2         = 45,
+    FUSE_LSEEK           = 46,
+    FUSE_COPY_FILE_RANGE = 47,
 };
+
+#define FUSE_ATOMIC_O_TRUNC  (1u << 3)
+#define FUSE_DO_READDIRPLUS  (1u << 13)
 
 #define FATTR_MODE  (1u << 0)
 #define FATTR_UID   (1u << 1)
@@ -182,10 +221,23 @@ struct fuse_read_in     { uint64_t fh; uint64_t offset; uint32_t size; uint32_t 
 struct fuse_write_in    { uint64_t fh; uint64_t offset; uint32_t size; uint32_t write_flags; uint64_t lock_owner; uint32_t flags; uint32_t padding; };
 struct fuse_write_out   { uint32_t size; uint32_t padding; };
 struct fuse_create_in   { uint32_t flags; uint32_t mode; uint32_t umask; uint32_t open_flags; };
+struct fuse_mknod_in    { uint32_t mode; uint32_t rdev; uint32_t umask; uint32_t padding; };
 struct fuse_mkdir_in    { uint32_t mode; uint32_t umask; };
 struct fuse_rename_in   { uint64_t newdir; };
+struct fuse_rename2_in  { uint64_t newdir; uint32_t flags; uint32_t padding; };
+struct fuse_link_in     { uint64_t oldnodeid; };
 struct fuse_fsync_in    { uint64_t fh; uint32_t fsync_flags; uint32_t padding; };
 struct fuse_forget_in   { uint64_t nlookup; };
+struct fuse_setxattr_in { uint32_t size; uint32_t flags; };
+struct fuse_getxattr_in { uint32_t size; uint32_t padding; };
+struct fuse_getxattr_out{ uint32_t size; uint32_t padding; };
+struct fuse_fallocate_in{ uint64_t fh; uint64_t offset; uint64_t length; uint32_t mode; uint32_t padding; };
+struct fuse_lseek_in    { uint64_t fh; uint64_t offset; uint32_t whence; uint32_t padding; };
+struct fuse_lseek_out   { uint64_t offset; };
+struct fuse_copy_file_range_in {
+    uint64_t fh_in; uint64_t off_in; uint64_t nodeid_out; uint64_t fh_out;
+    uint64_t off_out; uint64_t len; uint64_t flags;
+};
 struct fuse_init_in     { uint32_t major; uint32_t minor; uint32_t max_readahead; uint32_t flags; };
 struct fuse_init_out    {
     uint32_t major; uint32_t minor; uint32_t max_readahead; uint32_t flags;
@@ -197,6 +249,10 @@ struct fuse_kstatfs     {
     uint32_t bsize; uint32_t namelen; uint32_t frsize; uint32_t padding; uint32_t spare[6];
 };
 struct fuse_dirent_wire { uint64_t ino; uint64_t off; uint32_t namelen; uint32_t type; };
+struct fuse_direntplus_wire {
+    struct fuse_entry_out entry_out;
+    struct fuse_dirent_wire dirent;
+};
 
 static void
 fuseAttrToCommon(const struct fuse_attr *fa, struct virtiofs_attr *out)
@@ -209,6 +265,7 @@ fuseAttrToCommon(const struct fuse_attr *fa, struct virtiofs_attr *out)
     out->nlink      = fa->nlink ? fa->nlink : 1;
     out->uid        = fa->uid;
     out->gid        = fa->gid;
+    out->rdev       = fa->rdev;
     out->blksize    = fa->blksize ? fa->blksize : 4096;
     out->atime_sec  = (int64_t)fa->atime;
     out->atime_nsec = (int32_t)fa->atimensec;
@@ -221,35 +278,41 @@ fuseAttrToCommon(const struct fuse_attr *fa, struct virtiofs_attr *out)
 /* ---- 9P2000.L protocol definitions ---- */
 enum {
     VIRTIO_9P_F_MOUNT_TAG = (1u << 0),
-    P9_RLERROR   = 7,
-    P9_TSTATFS   = 8,   P9_RSTATFS   = 9,
-    P9_TLOPEN    = 12,  P9_RLOPEN    = 13,
-    P9_TLCREATE  = 14,  P9_RLCREATE  = 15,
-    P9_TGETATTR  = 24,  P9_RGETATTR  = 25,
-    P9_TSETATTR  = 26,  P9_RSETATTR  = 27,
-    P9_TREADDIR  = 40,  P9_RREADDIR  = 41,
-    P9_TFSYNC    = 50,  P9_RFSYNC    = 51,
-    P9_TMKDIR    = 72,  P9_RMKDIR    = 73,
-    P9_TRENAMEAT = 74,  P9_RRENAMEAT = 75,
-    P9_TUNLINKAT = 76,  P9_RUNLINKAT = 77,
-    P9_TVERSION  = 100, P9_RVERSION  = 101,
-    P9_TATTACH   = 104, P9_RATTACH   = 105,
-    P9_TWALK     = 110, P9_RWALK     = 111,
-    P9_TREAD     = 116, P9_RREAD     = 117,
-    P9_TWRITE    = 118, P9_RWRITE    = 119,
-    P9_TCLUNK    = 120, P9_RCLUNK    = 121,
+    P9_RLERROR      = 7,
+    P9_TSTATFS      = 8,   P9_RSTATFS      = 9,
+    P9_TLOPEN       = 12,  P9_RLOPEN       = 13,
+    P9_TLCREATE     = 14,  P9_RLCREATE     = 15,
+    P9_TSYMLINK     = 16,  P9_RSYMLINK     = 17,
+    P9_TMKNOD       = 18,  P9_RMKNOD       = 19,
+    P9_TREADLINK    = 22,  P9_RREADLINK    = 23,
+    P9_TGETATTR     = 24,  P9_RGETATTR     = 25,
+    P9_TSETATTR     = 26,  P9_RSETATTR     = 27,
+    P9_TXATTRWALK   = 30,  P9_RXATTRWALK   = 31,
+    P9_TXATTRCREATE = 32,  P9_RXATTRCREATE = 33,
+    P9_TREADDIR     = 40,  P9_RREADDIR     = 41,
+    P9_TFSYNC       = 50,  P9_RFSYNC       = 51,
+    P9_TLINK        = 70,  P9_RLINK        = 71,
+    P9_TMKDIR       = 72,  P9_RMKDIR       = 73,
+    P9_TRENAMEAT    = 74,  P9_RRENAMEAT    = 75,
+    P9_TUNLINKAT    = 76,  P9_RUNLINKAT    = 77,
+    P9_TVERSION     = 100, P9_RVERSION     = 101,
+    P9_TATTACH      = 104, P9_RATTACH      = 105,
+    P9_TWALK        = 110, P9_RWALK        = 111,
+    P9_TREAD        = 116, P9_RREAD        = 117,
+    P9_TWRITE       = 118, P9_RWRITE       = 119,
+    P9_TCLUNK       = 120, P9_RCLUNK       = 121,
 };
 
-#define P9_NOFID       0xffffffffu
-#define P9_NOTAG       0xffffu
-#define P9_GETATTR_BASIC 0x000007ffULL
-#define P9_AT_REMOVEDIR  0x200u
-#define P9_SETATTR_MODE  0x00000001u
-#define P9_SETATTR_UID   0x00000002u
-#define P9_SETATTR_GID   0x00000004u
-#define P9_SETATTR_SIZE  0x00000008u
-#define P9_SETATTR_ATIME 0x00000010u
-#define P9_SETATTR_MTIME 0x00000020u
+#define P9_NOFID             0xffffffffu
+#define P9_NOTAG             0xffffu
+#define P9_GETATTR_BASIC     0x000007ffULL
+#define P9_AT_REMOVEDIR      0x200u
+#define P9_SETATTR_MODE      0x00000001u
+#define P9_SETATTR_UID       0x00000002u
+#define P9_SETATTR_GID       0x00000004u
+#define P9_SETATTR_SIZE      0x00000008u
+#define P9_SETATTR_ATIME     0x00000010u
+#define P9_SETATTR_MTIME     0x00000020u
 #define P9_SETATTR_ATIME_SET 0x00000080u
 #define P9_SETATTR_MTIME_SET 0x00000100u
 
@@ -258,8 +321,11 @@ static uint32_t
 darwinOpenFlagsToLinux(uint32_t f)
 {
     uint32_t out = f & O_ACCMODE; /* O_RDONLY=0, O_WRONLY=1, O_RDWR=2 match */
-    if (f & O_APPEND) out |= 02000u; /* Linux O_APPEND */
-    if (f & O_TRUNC)  out |= 01000u; /* Linux O_TRUNC */
+    if (f & O_CREAT)    out |= 0100u;  /* Linux O_CREAT */
+    if (f & O_EXCL)     out |= 0200u;  /* Linux O_EXCL */
+    if (f & O_TRUNC)    out |= 01000u; /* Linux O_TRUNC */
+    if (f & O_APPEND)   out |= 02000u; /* Linux O_APPEND */
+    if (f & O_NONBLOCK) out |= 04000u; /* Linux O_NONBLOCK */
     return out;
 }
 
@@ -324,6 +390,7 @@ IOVirtIOFS::start(IOService *provider)
     fRespPhys = fRespBuf->getPhysicalAddress();
 
     fFuseUnique = 1;
+    fFuseFlags  = 0;
     fP9Msize    = 131072u;
     fP9Tag      = 1;
     fNextFid    = 2; /* fid 1 is root */
@@ -345,11 +412,22 @@ IOVirtIOFS::start(IOService *provider)
             break;
         }
     }
-    if (!g_vfsRegistered) {
-        if (virtiofs_vfs_register() == 0)
-            g_vfsRegistered = true;
+    bool needArmVfs = false;
+    if (!g_vfsRegistered && !g_vfsNotifyArmed) {
+        g_vfsNotifyArmed = true;
+        needArmVfs = true;
     }
     IOLockUnlock(g_regLock);
+
+    if (needArmVfs) {
+        OSDictionary *bsdMatch = resourceMatching("IOBSD");
+        if (bsdMatch) {
+            g_bsdNotifier = addMatchingNotification(gIOPublishNotification,
+                                                    bsdMatch,
+                                                    &virtiofsOnBSDPublished,
+                                                    NULL, NULL, 0);
+        }
+    }
 
     IOLog("IOVirtIOFS: attached %s tag='%s' (devId=0x%04x, root=%llu)\n",
           fProto == kProtoVirtIOFS ? "virtio-fs(FUSE)" : "virtio-9p(9P2000.L)",
@@ -438,13 +516,16 @@ IOVirtIOFS::initVirtIOFS()
     initIn.major = 7;
     initIn.minor = 31;
     initIn.max_readahead = kMaxIoChunk;
-    initIn.flags = 0;
+    initIn.flags = FUSE_ATOMIC_O_TRUNC | FUSE_DO_READDIRPLUS;
 
     uint32_t outLen = 0;
     IOLockLock(fIoLock);
     int err = fuseCall(FUSE_INIT, 0, &initIn, sizeof(initIn),
                        &initOut, sizeof(initOut), &outLen);
     IOLockUnlock(fIoLock);
+    if (err == 0) {
+        fFuseFlags = initOut.flags;
+    }
     return (err == 0);
 }
 
@@ -695,7 +776,7 @@ IOVirtIOFS::p9GetattrFid(uint32_t fid, struct virtiofs_attr *outAttr)
     outAttr->uid        = getU32(fRespVirt, &roff);
     outAttr->gid        = getU32(fRespVirt, &roff);
     outAttr->nlink      = (uint32_t)getU64(fRespVirt, &roff);
-    (void)getU64(fRespVirt, &roff); /* rdev */
+    outAttr->rdev       = (uint32_t)getU64(fRespVirt, &roff);
     outAttr->size       = getU64(fRespVirt, &roff);
     outAttr->blksize    = (uint32_t)getU64(fRespVirt, &roff);
     outAttr->blocks     = getU64(fRespVirt, &roff);
@@ -710,7 +791,7 @@ IOVirtIOFS::p9GetattrFid(uint32_t fid, struct virtiofs_attr *outAttr)
     return 0;
 }
 
-/* ---- Unified Operations ---- */
+/* ---- Unified Core Operations ---- */
 
 int
 IOVirtIOFS::opLookup(uint64_t parentId, const char *name,
@@ -1029,7 +1110,6 @@ IOVirtIOFS::opCreate(uint64_t parentId, const char *name, uint32_t mode,
             if (err != 0) {
                 p9Clunk(openFid);
             } else {
-                /* Also walk a clean un-opened node fid from parent */
                 uint32_t nodeFid = allocFid();
                 err = p9WalkClone((uint32_t)parentId, name, nodeFid);
                 if (err != 0) {
@@ -1121,13 +1201,35 @@ int
 IOVirtIOFS::opRename(uint64_t oldParentId, const char *oldName,
                      uint64_t newParentId, const char *newName)
 {
+    return opRename2(oldParentId, oldName, newParentId, newName, 0);
+}
+
+int
+IOVirtIOFS::opRename2(uint64_t oldParentId, const char *oldName,
+                      uint64_t newParentId, const char *newName, uint32_t flags)
+{
     IOLockLock(fIoLock);
     int err;
     if (fProto == kProtoVirtIOFS) {
-        uint8_t inBuf[sizeof(struct fuse_rename_in) + 520];
         size_t olen = strlen(oldName) + 1;
         size_t nlen = strlen(newName) + 1;
         if (olen + nlen > 520) { IOLockUnlock(fIoLock); return ENAMETOOLONG; }
+        if (flags != 0) {
+            uint8_t inBuf[sizeof(struct fuse_rename2_in) + 520];
+            struct fuse_rename2_in *r2 = (struct fuse_rename2_in *)inBuf;
+            r2->newdir = newParentId;
+            r2->flags  = flags;
+            r2->padding = 0;
+            memcpy(inBuf + sizeof(*r2), oldName, olen);
+            memcpy(inBuf + sizeof(*r2) + olen, newName, nlen);
+            err = fuseCall(FUSE_RENAME2, oldParentId, inBuf,
+                           (uint32_t)(sizeof(*r2) + olen + nlen), NULL, 0, NULL);
+            if (err != ENOSYS) {
+                IOLockUnlock(fIoLock);
+                return err;
+            }
+        }
+        uint8_t inBuf[sizeof(struct fuse_rename_in) + 520];
         struct fuse_rename_in *ri = (struct fuse_rename_in *)inBuf;
         ri->newdir = newParentId;
         memcpy(inBuf + sizeof(*ri), oldName, olen);
@@ -1160,11 +1262,11 @@ IOVirtIOFS::opReaddir(uint64_t dirId, uint64_t fh, uint64_t offset,
         memset(&in, 0, sizeof(in));
         in.fh = fh;
         in.offset = offset;
-        in.size = 16384;
+        in.size = 65536;
         uint32_t got = 0;
-        uint8_t *tmp = (uint8_t *)IOMalloc(16384);
+        uint8_t *tmp = (uint8_t *)IOMalloc(65536);
         if (!tmp) { IOLockUnlock(fIoLock); return ENOMEM; }
-        err = fuseCall(FUSE_READDIR, dirId, &in, sizeof(in), tmp, 16384, &got);
+        err = fuseCall(FUSE_READDIR, dirId, &in, sizeof(in), tmp, 65536, &got);
         if (err == 0) {
             uint32_t pos = 0;
             int cnt = 0;
@@ -1184,12 +1286,15 @@ IOVirtIOFS::opReaddir(uint64_t dirId, uint64_t fh, uint64_t offset,
             }
             *outCount = cnt;
         }
-        IOFree(tmp, 16384);
+        IOFree(tmp, 65536);
     } else {
+        uint32_t readSz = 65536u;
+        if (fP9Msize > 64 && readSz > fP9Msize - 32u)
+            readSz = fP9Msize - 32u;
         uint32_t off = 7;
         putU32(fReqVirt, &off, (uint32_t)fh);
         putU64(fReqVirt, &off, offset);
-        putU32(fReqVirt, &off, 16384u);
+        putU32(fReqVirt, &off, readSz);
         uint8_t rtype = 0;
         uint32_t rlen = 0;
         err = p9Call(P9_TREADDIR, off - 7, &rtype, &rlen);
@@ -1229,6 +1334,94 @@ IOVirtIOFS::opReaddir(uint64_t dirId, uint64_t fh, uint64_t offset,
 }
 
 int
+IOVirtIOFS::opReaddirPlus(uint64_t dirId, uint64_t fh, uint64_t offset, bool needAttrs,
+                          struct virtiofs_direntplus *entries, int maxEntries, int *outCount)
+{
+    *outCount = 0;
+    if (fProto == kProtoVirtIOFS) {
+        IOLockLock(fIoLock);
+        struct fuse_read_in in;
+        memset(&in, 0, sizeof(in));
+        in.fh = fh;
+        in.offset = offset;
+        in.size = 65536;
+        uint32_t got = 0;
+        uint8_t *tmp = (uint8_t *)IOMalloc(65536);
+        if (!tmp) { IOLockUnlock(fIoLock); return ENOMEM; }
+        int err = fuseCall(FUSE_READDIRPLUS, dirId, &in, sizeof(in), tmp, 65536, &got);
+        if (err == 0) {
+            uint32_t pos = 0;
+            int cnt = 0;
+            while (pos + sizeof(struct fuse_direntplus_wire) <= got && cnt < maxEntries) {
+                const struct fuse_direntplus_wire *dp = (const struct fuse_direntplus_wire *)(tmp + pos);
+                uint32_t entSize = (uint32_t)((sizeof(*dp) + dp->dirent.namelen + 7u) & ~7u);
+                if (pos + sizeof(*dp) + dp->dirent.namelen > got) break;
+                uint16_t nlen = (dp->dirent.namelen > 255) ? 255 : (uint16_t)dp->dirent.namelen;
+                entries[cnt].de.ino = dp->dirent.ino;
+                entries[cnt].de.off = dp->dirent.off;
+                entries[cnt].de.type = (uint8_t)dp->dirent.type;
+                entries[cnt].de.namelen = nlen;
+                memcpy(entries[cnt].de.name, tmp + pos + sizeof(*dp), nlen);
+                entries[cnt].de.name[nlen] = '\0';
+                entries[cnt].node_id = dp->entry_out.nodeid;
+                fuseAttrToCommon(&dp->entry_out.attr, &entries[cnt].attr);
+                entries[cnt].has_attr = (dp->entry_out.attr.ino != 0) ? 1 : 0;
+                /* Forget any server-side lookup ref since caller only inspects attrs */
+                if (dp->entry_out.nodeid != 0 && dp->entry_out.nodeid != fRootId && fHasHiprioVq) {
+                    struct fuse_in_header *fhdr = (struct fuse_in_header *)fReqVirt;
+                    memset(fhdr, 0, sizeof(*fhdr));
+                    fhdr->len    = (uint32_t)(sizeof(*fhdr) + sizeof(struct fuse_forget_in));
+                    fhdr->opcode = FUSE_FORGET;
+                    fhdr->unique = fFuseUnique++;
+                    fhdr->nodeid = dp->entry_out.nodeid;
+                    struct fuse_forget_in *fi = (struct fuse_forget_in *)(fReqVirt + sizeof(*fhdr));
+                    fi->nlookup = 1;
+                    submitSync(&fHiprioVq, fhdr->len, 0, NULL);
+                }
+                cnt++;
+                pos += entSize;
+            }
+            *outCount = cnt;
+            IOFree(tmp, 65536);
+            IOLockUnlock(fIoLock);
+            return 0;
+        }
+        IOFree(tmp, 65536);
+        IOLockUnlock(fIoLock);
+        if (err != ENOSYS)
+            return err;
+        /* Fall through to standard readdir if server doesn't support READDIRPLUS */
+    }
+
+    /* 9P2000.L (or FUSE fallback): single batched TREADDIR */
+    struct virtiofs_dirent *raw = (struct virtiofs_dirent *)IOMalloc(sizeof(*raw) * (size_t)maxEntries);
+    if (!raw) return ENOMEM;
+    int cnt = 0;
+    int err = opReaddir(dirId, fh, offset, raw, maxEntries, &cnt);
+    if (err == 0) {
+        for (int i = 0; i < cnt; i++) {
+            entries[i].de = raw[i];
+            entries[i].node_id = 0;
+            memset(&entries[i].attr, 0, sizeof(entries[i].attr));
+            entries[i].attr.ino = raw[i].ino;
+            entries[i].has_attr = 0;
+            if (needAttrs &&
+                !(raw[i].namelen == 1 && raw[i].name[0] == '.') &&
+                !(raw[i].namelen == 2 && raw[i].name[0] == '.' && raw[i].name[1] == '.')) {
+                uint64_t cid = 0;
+                if (opLookup(dirId, raw[i].name, &cid, &entries[i].attr) == 0) {
+                    entries[i].has_attr = 1;
+                    opForget(cid);
+                }
+            }
+        }
+        *outCount = cnt;
+    }
+    IOFree(raw, sizeof(*raw) * (size_t)maxEntries);
+    return err;
+}
+
+int
 IOVirtIOFS::opFsync(uint64_t nodeId, uint64_t fh)
 {
     IOLockLock(fIoLock);
@@ -1237,11 +1430,12 @@ IOVirtIOFS::opFsync(uint64_t nodeId, uint64_t fh)
         struct fuse_fsync_in in;
         memset(&in, 0, sizeof(in));
         in.fh = fh;
+        in.fsync_flags = 0; /* Full metadata + data sync */
         err = fuseCall(FUSE_FSYNC, nodeId, &in, sizeof(in), NULL, 0, NULL);
     } else {
         uint32_t off = 7;
         putU32(fReqVirt, &off, (uint32_t)fh);
-        putU32(fReqVirt, &off, 0u);
+        putU32(fReqVirt, &off, 0u); /* datasync = 0 */
         uint8_t rtype = 0;
         uint32_t rlen = 0;
         err = p9Call(P9_TFSYNC, off - 7, &rtype, &rlen);
@@ -1316,6 +1510,511 @@ IOVirtIOFS::opForget(uint64_t nodeId)
         p9Clunk((uint32_t)nodeId);
     }
     IOLockUnlock(fIoLock);
+}
+
+/* ---- Extended POSIX & FUSE 7.x Operations ---- */
+
+int
+IOVirtIOFS::opSymlink(uint64_t parentId, const char *name, const char *target,
+                      uint64_t *outId, struct virtiofs_attr *outAttr)
+{
+    IOLockLock(fIoLock);
+    int err;
+    if (fProto == kProtoVirtIOFS) {
+        size_t nlen = strlen(name) + 1;
+        size_t tlen = strlen(target) + 1;
+        if (nlen + tlen > 1536) { IOLockUnlock(fIoLock); return ENAMETOOLONG; }
+        uint8_t *inBuf = (uint8_t *)IOMalloc(nlen + tlen);
+        if (!inBuf) { IOLockUnlock(fIoLock); return ENOMEM; }
+        memcpy(inBuf, name, nlen);
+        memcpy(inBuf + nlen, target, tlen);
+        struct fuse_entry_out eo;
+        uint32_t outLen = 0;
+        err = fuseCall(FUSE_SYMLINK, parentId, inBuf, (uint32_t)(nlen + tlen),
+                       &eo, sizeof(eo), &outLen);
+        IOFree(inBuf, nlen + tlen);
+        if (err == 0) {
+            *outId = eo.nodeid;
+            fuseAttrToCommon(&eo.attr, outAttr);
+        }
+    } else {
+        uint32_t off = 7;
+        putU32(fReqVirt, &off, (uint32_t)parentId);
+        putP9Str(fReqVirt, &off, name);
+        putP9Str(fReqVirt, &off, target);
+        putU32(fReqVirt, &off, 0u); /* gid */
+        uint8_t rtype = 0;
+        uint32_t rlen = 0;
+        err = p9Call(P9_TSYMLINK, off - 7, &rtype, &rlen);
+        if (err == 0) {
+            uint32_t nodeFid = allocFid();
+            err = p9WalkClone((uint32_t)parentId, name, nodeFid);
+            if (err == 0) {
+                err = p9GetattrFid(nodeFid, outAttr);
+                if (err != 0) p9Clunk(nodeFid);
+                else *outId = nodeFid;
+            }
+        }
+    }
+    IOLockUnlock(fIoLock);
+    return err;
+}
+
+int
+IOVirtIOFS::opReadlink(uint64_t nodeId, char *buf, uint32_t bufCap, uint32_t *outLen)
+{
+    *outLen = 0;
+    IOLockLock(fIoLock);
+    int err;
+    if (fProto == kProtoVirtIOFS) {
+        uint32_t got = 0;
+        err = fuseCall(FUSE_READLINK, nodeId, NULL, 0, buf, bufCap, &got);
+        if (err == 0) *outLen = got;
+    } else {
+        uint32_t off = 7;
+        putU32(fReqVirt, &off, (uint32_t)nodeId);
+        uint8_t rtype = 0;
+        uint32_t rlen = 0;
+        err = p9Call(P9_TREADLINK, off - 7, &rtype, &rlen);
+        if (err == 0) {
+            if (rtype != P9_RREADLINK || rlen < 2) {
+                err = EIO;
+            } else {
+                uint32_t roff = 7;
+                uint16_t slen = getU16(fRespVirt, &roff);
+                if (slen > rlen - 2) slen = (uint16_t)(rlen - 2);
+                uint32_t cp = (slen < bufCap) ? slen : bufCap;
+                if (cp > 0) memcpy(buf, fRespVirt + roff, cp);
+                *outLen = cp;
+            }
+        }
+    }
+    IOLockUnlock(fIoLock);
+    return err;
+}
+
+int
+IOVirtIOFS::opLink(uint64_t nodeId, uint64_t newParentId, const char *newName,
+                   struct virtiofs_attr *outAttr)
+{
+    IOLockLock(fIoLock);
+    int err;
+    if (fProto == kProtoVirtIOFS) {
+        size_t nlen = strlen(newName) + 1;
+        if (nlen > 256) { IOLockUnlock(fIoLock); return ENAMETOOLONG; }
+        uint8_t inBuf[sizeof(struct fuse_link_in) + 256];
+        struct fuse_link_in *li = (struct fuse_link_in *)inBuf;
+        li->oldnodeid = nodeId;
+        memcpy(inBuf + sizeof(*li), newName, nlen);
+        struct fuse_entry_out eo;
+        uint32_t outLen = 0;
+        err = fuseCall(FUSE_LINK, newParentId, inBuf,
+                       (uint32_t)(sizeof(*li) + nlen), &eo, sizeof(eo), &outLen);
+        if (err == 0 && outAttr)
+            fuseAttrToCommon(&eo.attr, outAttr);
+    } else {
+        uint32_t off = 7;
+        putU32(fReqVirt, &off, (uint32_t)newParentId);
+        putU32(fReqVirt, &off, (uint32_t)nodeId);
+        putP9Str(fReqVirt, &off, newName);
+        uint8_t rtype = 0;
+        uint32_t rlen = 0;
+        err = p9Call(P9_TLINK, off - 7, &rtype, &rlen);
+        if (err == 0 && outAttr)
+            err = p9GetattrFid((uint32_t)nodeId, outAttr);
+    }
+    IOLockUnlock(fIoLock);
+    return err;
+}
+
+int
+IOVirtIOFS::opMknod(uint64_t parentId, const char *name, uint32_t mode, uint32_t rdev,
+                    uint64_t *outId, struct virtiofs_attr *outAttr)
+{
+    IOLockLock(fIoLock);
+    int err;
+    if (fProto == kProtoVirtIOFS) {
+        size_t nlen = strlen(name) + 1;
+        if (nlen > 256) { IOLockUnlock(fIoLock); return ENAMETOOLONG; }
+        uint8_t inBuf[sizeof(struct fuse_mknod_in) + 256];
+        struct fuse_mknod_in *mi = (struct fuse_mknod_in *)inBuf;
+        mi->mode = mode;
+        mi->rdev = rdev;
+        mi->umask = 0;
+        mi->padding = 0;
+        memcpy(inBuf + sizeof(*mi), name, nlen);
+        struct fuse_entry_out eo;
+        uint32_t outLen = 0;
+        err = fuseCall(FUSE_MKNOD, parentId, inBuf,
+                       (uint32_t)(sizeof(*mi) + nlen), &eo, sizeof(eo), &outLen);
+        if (err == 0) {
+            *outId = eo.nodeid;
+            fuseAttrToCommon(&eo.attr, outAttr);
+        }
+    } else {
+        uint32_t off = 7;
+        putU32(fReqVirt, &off, (uint32_t)parentId);
+        putP9Str(fReqVirt, &off, name);
+        putU32(fReqVirt, &off, mode);
+        putU32(fReqVirt, &off, (rdev >> 24) & 0xffu); /* major */
+        putU32(fReqVirt, &off, rdev & 0xffffffu);     /* minor */
+        putU32(fReqVirt, &off, 0u);                   /* gid */
+        uint8_t rtype = 0;
+        uint32_t rlen = 0;
+        err = p9Call(P9_TMKNOD, off - 7, &rtype, &rlen);
+        if (err == 0) {
+            uint32_t nodeFid = allocFid();
+            err = p9WalkClone((uint32_t)parentId, name, nodeFid);
+            if (err == 0) {
+                err = p9GetattrFid(nodeFid, outAttr);
+                if (err != 0) p9Clunk(nodeFid);
+                else *outId = nodeFid;
+            }
+        }
+    }
+    IOLockUnlock(fIoLock);
+    return err;
+}
+
+int
+IOVirtIOFS::opGetxattr(uint64_t nodeId, const char *name,
+                       void *buf, uint32_t bufCap, uint32_t *outSize)
+{
+    *outSize = 0;
+    IOLockLock(fIoLock);
+    int err;
+    if (fProto == kProtoVirtIOFS) {
+        size_t nlen = strlen(name) + 1;
+        if (nlen > 256) { IOLockUnlock(fIoLock); return ENAMETOOLONG; }
+        uint8_t inBuf[sizeof(struct fuse_getxattr_in) + 256];
+        struct fuse_getxattr_in *gi = (struct fuse_getxattr_in *)inBuf;
+        gi->size = buf ? bufCap : 0;
+        gi->padding = 0;
+        memcpy(inBuf + sizeof(*gi), name, nlen);
+        if (buf == NULL || bufCap == 0) {
+            struct fuse_getxattr_out go;
+            uint32_t got = 0;
+            err = fuseCall(FUSE_GETXATTR, nodeId, inBuf,
+                           (uint32_t)(sizeof(*gi) + nlen), &go, sizeof(go), &got);
+            if (err == 0) *outSize = go.size;
+        } else {
+            uint32_t got = 0;
+            err = fuseCall(FUSE_GETXATTR, nodeId, inBuf,
+                           (uint32_t)(sizeof(*gi) + nlen), buf, bufCap, &got);
+            if (err == 0) *outSize = got;
+        }
+    } else {
+        uint32_t xfid = allocFid();
+        uint32_t off = 7;
+        putU32(fReqVirt, &off, (uint32_t)nodeId);
+        putU32(fReqVirt, &off, xfid);
+        putP9Str(fReqVirt, &off, name);
+        uint8_t rtype = 0;
+        uint32_t rlen = 0;
+        err = p9Call(P9_TXATTRWALK, off - 7, &rtype, &rlen);
+        if (err == 0) {
+            if (rtype != P9_RXATTRWALK || rlen < 8) {
+                err = EIO;
+            } else {
+                uint32_t roff = 7;
+                uint64_t xsize = getU64(fRespVirt, &roff);
+                *outSize = (uint32_t)xsize;
+                if (buf != NULL) {
+                    if (bufCap < xsize) {
+                        err = ERANGE;
+                    } else if (xsize > 0) {
+                        uint64_t pos = 0;
+                        while (pos < xsize) {
+                            uint32_t chunk = (uint32_t)(xsize - pos);
+                            if (chunk > 65536u) chunk = 65536u;
+                            off = 7;
+                            putU32(fReqVirt, &off, xfid);
+                            putU64(fReqVirt, &off, pos);
+                            putU32(fReqVirt, &off, chunk);
+                            err = p9Call(P9_TREAD, off - 7, &rtype, &rlen);
+                            if (err != 0 || rtype != P9_RREAD || rlen < 4) {
+                                if (err == 0) err = EIO;
+                                break;
+                            }
+                            roff = 7;
+                            uint32_t cnt = getU32(fRespVirt, &roff);
+                            if (cnt == 0) break;
+                            if (cnt > chunk) cnt = chunk;
+                            memcpy((uint8_t *)buf + pos, fRespVirt + roff, cnt);
+                            pos += cnt;
+                        }
+                        if (err == 0) *outSize = (uint32_t)pos;
+                    }
+                }
+            }
+            p9Clunk(xfid);
+        }
+    }
+    IOLockUnlock(fIoLock);
+    return err;
+}
+
+int
+IOVirtIOFS::opSetxattr(uint64_t nodeId, const char *name,
+                       const void *val, uint32_t valLen, uint32_t flags)
+{
+    IOLockLock(fIoLock);
+    int err;
+    if (fProto == kProtoVirtIOFS) {
+        size_t nlen = strlen(name) + 1;
+        uint32_t inLen = (uint32_t)(sizeof(struct fuse_setxattr_in) + nlen + valLen);
+        if (inLen + sizeof(struct fuse_in_header) > kDmaBufSize) {
+            IOLockUnlock(fIoLock);
+            return E2BIG;
+        }
+        uint8_t *inBuf = (uint8_t *)IOMalloc(inLen);
+        if (!inBuf) { IOLockUnlock(fIoLock); return ENOMEM; }
+        struct fuse_setxattr_in *si = (struct fuse_setxattr_in *)inBuf;
+        si->size = valLen;
+        si->flags = flags;
+        memcpy(inBuf + sizeof(*si), name, nlen);
+        if (valLen > 0 && val)
+            memcpy(inBuf + sizeof(*si) + nlen, val, valLen);
+        err = fuseCall(FUSE_SETXATTR, nodeId, inBuf, inLen, NULL, 0, NULL);
+        IOFree(inBuf, inLen);
+    } else {
+        uint32_t xfid = allocFid();
+        err = p9WalkClone((uint32_t)nodeId, NULL, xfid);
+        if (err == 0) {
+            uint32_t off = 7;
+            putU32(fReqVirt, &off, xfid);
+            putP9Str(fReqVirt, &off, name);
+            putU64(fReqVirt, &off, (uint64_t)valLen);
+            putU32(fReqVirt, &off, flags);
+            uint8_t rtype = 0;
+            uint32_t rlen = 0;
+            err = p9Call(P9_TXATTRCREATE, off - 7, &rtype, &rlen);
+            if (err == 0 && valLen > 0 && val) {
+                uint64_t pos = 0;
+                while (pos < valLen) {
+                    uint32_t chunk = valLen - (uint32_t)pos;
+                    if (chunk > 65536u) chunk = 65536u;
+                    off = 7;
+                    putU32(fReqVirt, &off, xfid);
+                    putU64(fReqVirt, &off, pos);
+                    putU32(fReqVirt, &off, chunk);
+                    memcpy(fReqVirt + off, (const uint8_t *)val + pos, chunk);
+                    off += chunk;
+                    err = p9Call(P9_TWRITE, off - 7, &rtype, &rlen);
+                    if (err != 0) break;
+                    pos += chunk;
+                }
+            }
+            int cerr = p9Clunk(xfid);
+            if (err == 0) err = cerr;
+        }
+    }
+    IOLockUnlock(fIoLock);
+    return err;
+}
+
+int
+IOVirtIOFS::opListxattr(uint64_t nodeId, void *buf, uint32_t bufCap, uint32_t *outSize)
+{
+    *outSize = 0;
+    IOLockLock(fIoLock);
+    int err;
+    if (fProto == kProtoVirtIOFS) {
+        struct fuse_getxattr_in gi;
+        gi.size = buf ? bufCap : 0;
+        gi.padding = 0;
+        if (buf == NULL || bufCap == 0) {
+            struct fuse_getxattr_out go;
+            uint32_t got = 0;
+            err = fuseCall(FUSE_LISTXATTR, nodeId, &gi, sizeof(gi), &go, sizeof(go), &got);
+            if (err == 0) *outSize = go.size;
+        } else {
+            uint32_t got = 0;
+            err = fuseCall(FUSE_LISTXATTR, nodeId, &gi, sizeof(gi), buf, bufCap, &got);
+            if (err == 0) *outSize = got;
+        }
+    } else {
+        /* 9P2000.L: TXATTRWALK with empty name lists all xattrs */
+        uint32_t xfid = allocFid();
+        uint32_t off = 7;
+        putU32(fReqVirt, &off, (uint32_t)nodeId);
+        putU32(fReqVirt, &off, xfid);
+        putP9Str(fReqVirt, &off, "");
+        uint8_t rtype = 0;
+        uint32_t rlen = 0;
+        err = p9Call(P9_TXATTRWALK, off - 7, &rtype, &rlen);
+        if (err == 0) {
+            if (rtype != P9_RXATTRWALK || rlen < 8) {
+                err = EIO;
+            } else {
+                uint32_t roff = 7;
+                uint64_t xsize = getU64(fRespVirt, &roff);
+                *outSize = (uint32_t)xsize;
+                if (buf != NULL) {
+                    if (bufCap < xsize) {
+                        err = ERANGE;
+                    } else if (xsize > 0) {
+                        uint64_t pos = 0;
+                        while (pos < xsize) {
+                            uint32_t chunk = (uint32_t)(xsize - pos);
+                            if (chunk > 65536u) chunk = 65536u;
+                            off = 7;
+                            putU32(fReqVirt, &off, xfid);
+                            putU64(fReqVirt, &off, pos);
+                            putU32(fReqVirt, &off, chunk);
+                            err = p9Call(P9_TREAD, off - 7, &rtype, &rlen);
+                            if (err != 0 || rtype != P9_RREAD || rlen < 4) {
+                                if (err == 0) err = EIO;
+                                break;
+                            }
+                            roff = 7;
+                            uint32_t cnt = getU32(fRespVirt, &roff);
+                            if (cnt == 0) break;
+                            if (cnt > chunk) cnt = chunk;
+                            memcpy((uint8_t *)buf + pos, fRespVirt + roff, cnt);
+                            pos += cnt;
+                        }
+                        if (err == 0) *outSize = (uint32_t)pos;
+                    }
+                }
+            }
+            p9Clunk(xfid);
+        }
+    }
+    IOLockUnlock(fIoLock);
+    return err;
+}
+
+int
+IOVirtIOFS::opRemovexattr(uint64_t nodeId, const char *name)
+{
+    IOLockLock(fIoLock);
+    int err;
+    if (fProto == kProtoVirtIOFS) {
+        err = fuseCall(FUSE_REMOVEXATTR, nodeId, name,
+                       (uint32_t)strlen(name) + 1, NULL, 0, NULL);
+    } else {
+        /* 9P2000.L removes an xattr by TXATTRCREATE(size=0) + TCLUNK without write */
+        uint32_t xfid = allocFid();
+        err = p9WalkClone((uint32_t)nodeId, NULL, xfid);
+        if (err == 0) {
+            uint32_t off = 7;
+            putU32(fReqVirt, &off, xfid);
+            putP9Str(fReqVirt, &off, name);
+            putU64(fReqVirt, &off, 0ULL);
+            putU32(fReqVirt, &off, 0u);
+            uint8_t rtype = 0;
+            uint32_t rlen = 0;
+            err = p9Call(P9_TXATTRCREATE, off - 7, &rtype, &rlen);
+            int cerr = p9Clunk(xfid);
+            if (err == 0) err = cerr;
+        }
+    }
+    IOLockUnlock(fIoLock);
+    return err;
+}
+
+int
+IOVirtIOFS::opFallocate(uint64_t nodeId, uint64_t fh, uint64_t offset, uint64_t length, uint32_t mode)
+{
+    if (fProto == kProtoVirtIOFS) {
+        IOLockLock(fIoLock);
+        struct fuse_fallocate_in in;
+        in.fh = fh;
+        in.offset = offset;
+        in.length = length;
+        in.mode = mode;
+        in.padding = 0;
+        int err = fuseCall(FUSE_FALLOCATE, nodeId, &in, sizeof(in), NULL, 0, NULL);
+        IOLockUnlock(fIoLock);
+        return err;
+    }
+    /* 9P2000.L fallback: extend file size if needed */
+    struct virtiofs_attr cur;
+    int err = opGetattr(nodeId, &cur);
+    if (err != 0) return err;
+    uint64_t target = offset + length;
+    if (target > cur.size) {
+        struct virtiofs_attr na;
+        memset(&na, 0, sizeof(na));
+        na.size = target;
+        err = opSetattr(nodeId, VFS_SETATTR_SIZE, &na, NULL);
+    }
+    return err;
+}
+
+int
+IOVirtIOFS::opLseek(uint64_t nodeId, uint64_t fh, uint64_t offset, uint32_t whence, uint64_t *outOffset)
+{
+    if (fProto == kProtoVirtIOFS) {
+        IOLockLock(fIoLock);
+        struct fuse_lseek_in in;
+        struct fuse_lseek_out out;
+        in.fh = fh;
+        in.offset = offset;
+        in.whence = whence;
+        in.padding = 0;
+        uint32_t got = 0;
+        int err = fuseCall(FUSE_LSEEK, nodeId, &in, sizeof(in), &out, sizeof(out), &got);
+        IOLockUnlock(fIoLock);
+        if (err == 0 && outOffset) *outOffset = out.offset;
+        return err;
+    }
+    struct virtiofs_attr cur;
+    int err = opGetattr(nodeId, &cur);
+    if (err != 0) return err;
+    if (offset >= cur.size) return ENXIO;
+    if (outOffset) *outOffset = (whence == 4 /* SEEK_HOLE */) ? cur.size : offset;
+    return 0;
+}
+
+int
+IOVirtIOFS::opCopyFileRange(uint64_t srcId, uint64_t srcFh, uint64_t srcOff,
+                            uint64_t dstId, uint64_t dstFh, uint64_t dstOff,
+                            uint64_t len, uint64_t *outCopied)
+{
+    *outCopied = 0;
+    if (fProto == kProtoVirtIOFS) {
+        IOLockLock(fIoLock);
+        struct fuse_copy_file_range_in in;
+        in.fh_in = srcFh;
+        in.off_in = srcOff;
+        in.nodeid_out = dstId;
+        in.fh_out = dstFh;
+        in.off_out = dstOff;
+        in.len = len;
+        in.flags = 0;
+        struct fuse_write_out out;
+        uint32_t got = 0;
+        int err = fuseCall(FUSE_COPY_FILE_RANGE, srcId, &in, sizeof(in), &out, sizeof(out), &got);
+        IOLockUnlock(fIoLock);
+        if (err == 0) {
+            *outCopied = out.size;
+            return 0;
+        }
+        if (err != ENOSYS && err != EOPNOTSUPP)
+            return err;
+    }
+
+    /* Fallback chunked copy */
+    uint8_t *buf = (uint8_t *)IOMalloc(65536);
+    if (!buf) return ENOMEM;
+    uint64_t total = 0;
+    int err = 0;
+    while (total < len) {
+        uint32_t want = (uint32_t)((len - total > 65536) ? 65536 : (len - total));
+        uint32_t got = 0;
+        err = opRead(srcId, srcFh, srcOff + total, buf, want, &got);
+        if (err != 0 || got == 0) break;
+        uint32_t wr = 0;
+        err = opWrite(dstId, dstFh, dstOff + total, buf, got, &wr);
+        if (err != 0) break;
+        total += wr;
+        if (wr < got) break;
+    }
+    IOFree(buf, 65536);
+    *outCopied = total;
+    return err;
 }
 
 /* ---- C bridge exported to virtiofs_vfs.c ---- */
@@ -1393,8 +2092,14 @@ int virtiofs_op_mkdir(virtiofs_dev_t d, uint64_t p, const char *n, uint32_t mode
 int virtiofs_op_rename(virtiofs_dev_t d, uint64_t op, const char *on, uint64_t np, const char *nn)
 { return ((IOVirtIOFS *)d)->opRename(op, on, np, nn); }
 
+int virtiofs_op_rename2(virtiofs_dev_t d, uint64_t op, const char *on, uint64_t np, const char *nn, uint32_t fl)
+{ return ((IOVirtIOFS *)d)->opRename2(op, on, np, nn, fl); }
+
 int virtiofs_op_readdir(virtiofs_dev_t d, uint64_t id, uint64_t fh, uint64_t off, struct virtiofs_dirent *e, int maxe, int *cnt)
 { return ((IOVirtIOFS *)d)->opReaddir(id, fh, off, e, maxe, cnt); }
+
+int virtiofs_op_readdirplus(virtiofs_dev_t d, uint64_t id, uint64_t fh, uint64_t off, int need_attrs, struct virtiofs_direntplus *e, int maxe, int *cnt)
+{ return ((IOVirtIOFS *)d)->opReaddirPlus(id, fh, off, need_attrs != 0, e, maxe, cnt); }
 
 int virtiofs_op_fsync(virtiofs_dev_t d, uint64_t id, uint64_t fh)
 { return ((IOVirtIOFS *)d)->opFsync(id, fh); }
@@ -1404,5 +2109,39 @@ int virtiofs_op_statfs(virtiofs_dev_t d, struct virtiofs_statfs *st)
 
 void virtiofs_op_forget(virtiofs_dev_t d, uint64_t id)
 { ((IOVirtIOFS *)d)->opForget(id); }
+
+int virtiofs_op_symlink(virtiofs_dev_t d, uint64_t p, const char *n, const char *t, uint64_t *id, struct virtiofs_attr *a)
+{ return ((IOVirtIOFS *)d)->opSymlink(p, n, t, id, a); }
+
+int virtiofs_op_readlink(virtiofs_dev_t d, uint64_t id, char *buf, uint32_t cap, uint32_t *outl)
+{ return ((IOVirtIOFS *)d)->opReadlink(id, buf, cap, outl); }
+
+int virtiofs_op_link(virtiofs_dev_t d, uint64_t id, uint64_t np, const char *nn, struct virtiofs_attr *a)
+{ return ((IOVirtIOFS *)d)->opLink(id, np, nn, a); }
+
+int virtiofs_op_mknod(virtiofs_dev_t d, uint64_t p, const char *n, uint32_t mode, uint32_t rdev, uint64_t *id, struct virtiofs_attr *a)
+{ return ((IOVirtIOFS *)d)->opMknod(p, n, mode, rdev, id, a); }
+
+int virtiofs_op_getxattr(virtiofs_dev_t d, uint64_t id, const char *n, void *buf, uint32_t cap, uint32_t *outsz)
+{ return ((IOVirtIOFS *)d)->opGetxattr(id, n, buf, cap, outsz); }
+
+int virtiofs_op_setxattr(virtiofs_dev_t d, uint64_t id, const char *n, const void *val, uint32_t vlen, uint32_t fl)
+{ return ((IOVirtIOFS *)d)->opSetxattr(id, n, val, vlen, fl); }
+
+int virtiofs_op_listxattr(virtiofs_dev_t d, uint64_t id, void *buf, uint32_t cap, uint32_t *outsz)
+{ return ((IOVirtIOFS *)d)->opListxattr(id, buf, cap, outsz); }
+
+int virtiofs_op_removexattr(virtiofs_dev_t d, uint64_t id, const char *n)
+{ return ((IOVirtIOFS *)d)->opRemovexattr(id, n); }
+
+int virtiofs_op_fallocate(virtiofs_dev_t d, uint64_t id, uint64_t fh, uint64_t off, uint64_t len, uint32_t mode)
+{ return ((IOVirtIOFS *)d)->opFallocate(id, fh, off, len, mode); }
+
+int virtiofs_op_lseek(virtiofs_dev_t d, uint64_t id, uint64_t fh, uint64_t off, uint32_t whence, uint64_t *outOff)
+{ return ((IOVirtIOFS *)d)->opLseek(id, fh, off, whence, outOff); }
+
+int virtiofs_op_copy_file_range(virtiofs_dev_t d, uint64_t sid, uint64_t sfh, uint64_t soff,
+                                uint64_t did, uint64_t dfh, uint64_t doff, uint64_t len, uint64_t *copied)
+{ return ((IOVirtIOFS *)d)->opCopyFileRange(sid, sfh, soff, did, dfh, doff, len, copied); }
 
 } /* extern "C" */
