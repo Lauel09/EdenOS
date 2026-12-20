@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SecEden.h"
+#include "securityd_proto.h"
+#include "securityd_store.h"
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <pthread.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <errno.h>
 #include <unistd.h>
 #include <time.h>
@@ -15,6 +19,7 @@
 #define ERR_DUPLICATE -25299
 #define ERR_NO_SUCH_ATTR -25303
 #define EKKEY CFSTR("__eden_keydata")
+#define ROWID_KEY CFSTR("__eden_rowid")
 extern CFDataRef SecKeyCopyExternalRepresentation(SecKeyRef key, CFErrorRef *error);
 extern CFDataRef SecCertificateCopyData(SecCertificateRef certificate);
 #define ERR_NO_KEYCHAIN -25294
@@ -120,141 +125,458 @@ static char *default_keychain_path(void) {
     return r;
 }
 
-static int wr_u32(FILE *f, uint32_t v) { return fwrite(&v, 4, 1, f) == 1 ? 0 : -1; }
-static int wr_u64(FILE *f, uint64_t v) { return fwrite(&v, 8, 1, f) == 1 ? 0 : -1; }
-static int wr_bytes(FILE *f, const void *p, uint64_t n) { return (n == 0 || fwrite(p, 1, (size_t)n, f) == (size_t)n) ? 0 : -1; }
-static int rd_u32(FILE *f, uint32_t *v) { return fread(v, 4, 1, f) == 1 ? 0 : -1; }
-static int rd_u64(FILE *f, uint64_t *v) { return fread(v, 8, 1, f) == 1 ? 0 : -1; }
-static int rd_bytes(FILE *f, void *p, uint64_t n) { return (n == 0 || fread(p, 1, (size_t)n, f) == (size_t)n) ? 0 : -1; }
+/* ---- securityd IPC client + local encrypted SQLite3 fallback ---- */
+static void be_wr_u32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);  p[3] = (uint8_t)v;
+}
+static void be_wr_u64(uint8_t *p, uint64_t v) {
+    be_wr_u32(p, (uint32_t)(v >> 32));
+    be_wr_u32(p + 4, (uint32_t)(v & 0xffffffffu));
+}
+static uint32_t be_rd_u32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+static uint64_t be_rd_u64(const uint8_t *p) {
+    return ((uint64_t)be_rd_u32(p) << 32) | be_rd_u32(p + 4);
+}
+
+static bool secd_read_full(int fd, void *buf, size_t n) {
+    uint8_t *p = (uint8_t *)buf;
+    size_t got = 0;
+    while (got < n) {
+        ssize_t r = read(fd, p + got, n - got);
+        if (r < 0) { if (errno == EINTR) continue; return false; }
+        if (r == 0) return false;
+        got += (size_t)r;
+    }
+    return true;
+}
+static bool secd_write_full(int fd, const void *buf, size_t n) {
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t sent = 0;
+    while (sent < n) {
+        ssize_t w = write(fd, p + sent, n - sent);
+        if (w < 0) { if (errno == EINTR) continue; return false; }
+        if (w == 0) return false;
+        sent += (size_t)w;
+    }
+    return true;
+}
+
+static int secd_connect(void) {
+    char spath[1024];
+    const char *env = getenv("EDEN_SECURITYD_SOCK");
+    if (env && env[0]) {
+        snprintf(spath, sizeof spath, "%s", env);
+    } else {
+        const char *home = getenv("HOME");
+        if (!home || !home[0]) return -1;
+        snprintf(spath, sizeof spath, "%s/Library/Keychains/.securityd.sock", home);
+    }
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    if (strlen(spath) >= sizeof addr.sun_path) return -1;
+    strcpy(addr.sun_path, spath);
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+#ifdef SO_NOSIGPIPE
+    { int one = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one); }
+#endif
+    if (connect(fd, (struct sockaddr *)&addr, sizeof addr) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+/* Returns true if RPC completed over securityd socket, false if daemon unreachable. */
+static bool secd_rpc(uint32_t op, const uint8_t *req, uint32_t req_len,
+                     int32_t *status_out, uint8_t **resp_out, uint32_t *resp_len_out) {
+    int fd = secd_connect();
+    if (fd < 0) return false;
+    SecuritydHeader hdr;
+    hdr.magic = SECURITYD_PROTO_MAGIC;
+    hdr.version = SECURITYD_PROTO_VER;
+    hdr.op = op;
+    hdr.status = 0;
+    hdr.payload_len = req_len;
+    bool ok = secd_write_full(fd, &hdr, sizeof hdr) &&
+              (req_len == 0 || secd_write_full(fd, req, req_len));
+    if (ok) ok = secd_read_full(fd, &hdr, sizeof hdr) &&
+                 hdr.magic == SECURITYD_PROTO_MAGIC && hdr.version == SECURITYD_PROTO_VER &&
+                 hdr.payload_len <= 32 * 1024 * 1024;
+    uint8_t *resp = NULL;
+    if (ok && hdr.payload_len > 0) {
+        resp = malloc(hdr.payload_len);
+        if (!resp || !secd_read_full(fd, resp, hdr.payload_len)) {
+            free(resp); resp = NULL; ok = false;
+        }
+    }
+    close(fd);
+    if (!ok) return false;
+    if (status_out) *status_out = hdr.status;
+    if (resp_out) *resp_out = resp;
+    else free(resp);
+    if (resp_len_out) *resp_len_out = hdr.payload_len;
+    return true;
+}
+
+static int secd_pw_op(uint32_t op, const char *path, const char *pw, size_t pw_len) {
+    uint32_t plen = (uint32_t)strlen(path);
+    size_t tot = 4 + plen + 4 + (pw ? pw_len : 0);
+    uint8_t *buf = malloc(tot);
+    if (buf) {
+        size_t off = 0;
+        be_wr_u32(buf + off, plen); off += 4;
+        memcpy(buf + off, path, plen); off += plen;
+        if (pw) {
+            be_wr_u32(buf + off, (uint32_t)pw_len); off += 4;
+            if (pw_len) memcpy(buf + off, pw, pw_len);
+        } else {
+            be_wr_u32(buf + off, 0xffffffffu); off += 4;
+        }
+        int32_t st = -1;
+        bool sent = secd_rpc(op, buf, (uint32_t)tot, &st, NULL, NULL);
+        free(buf);
+        if (sent) return st;
+    }
+    if (op == SECD_OP_CREATE) return securityd_store_create(path, pw, pw_len);
+    if (op == SECD_OP_VERIFY_PW) return securityd_store_verify_password(path, pw, pw_len);
+    return securityd_store_unlock(path, pw, pw_len);
+}
+
+static int secd_create(const char *path, const char *pw, size_t pw_len) {
+    return secd_pw_op(SECD_OP_CREATE, path, pw, pw_len);
+}
+static int secd_verify_password(const char *path, const char *pw, size_t pw_len) {
+    return secd_pw_op(SECD_OP_VERIFY_PW, path, pw, pw_len);
+}
+static int secd_unlock(const char *path, const char *pw, size_t pw_len) {
+    return secd_pw_op(SECD_OP_UNLOCK, path, pw, pw_len);
+}
+static void secd_lock(const char *path) {
+    uint32_t plen = (uint32_t)strlen(path);
+    uint8_t *buf = malloc(4 + plen);
+    if (buf) {
+        be_wr_u32(buf, plen);
+        memcpy(buf + 4, path, plen);
+        int32_t st = 0;
+        bool sent = secd_rpc(SECD_OP_LOCK, buf, 4 + plen, &st, NULL, NULL);
+        free(buf);
+        if (sent) return;
+    }
+    securityd_store_lock(path);
+}
+
+static int secd_load_all(const char *path, SecuritydItemBlob **items_out, size_t *count_out) {
+    uint32_t plen = (uint32_t)strlen(path);
+    uint8_t *req = malloc(4 + plen);
+    if (req) {
+        be_wr_u32(req, plen);
+        memcpy(req + 4, path, plen);
+        int32_t st = -1;
+        uint8_t *resp = NULL;
+        uint32_t rlen = 0;
+        bool sent = secd_rpc(SECD_OP_LOAD_ALL, req, 4 + plen, &st, &resp, &rlen);
+        free(req);
+        if (sent) {
+            if (st != 0 || !resp || rlen < 4) { free(resp); *items_out = NULL; *count_out = 0; return st; }
+            uint32_t cnt = be_rd_u32(resp);
+            size_t off = 4;
+            SecuritydItemBlob *arr = cnt ? calloc(cnt, sizeof(SecuritydItemBlob)) : NULL;
+            uint32_t got = 0;
+            for (uint32_t i = 0; i < cnt; i++) {
+                if (off + 12 > rlen) break;
+                int64_t rid = (int64_t)be_rd_u64(resp + off); off += 8;
+                uint32_t dlen = be_rd_u32(resp + off); off += 4;
+                if (off + dlen > rlen) break;
+                uint8_t *cp = malloc(dlen ? dlen : 1);
+                if (!cp) break;
+                if (dlen) memcpy(cp, resp + off, dlen);
+                off += dlen;
+                arr[got].row_id = rid;
+                arr[got].data = cp;
+                arr[got].len = dlen;
+                got++;
+            }
+            free(resp);
+            *items_out = arr;
+            *count_out = got;
+            return 0;
+        }
+    }
+    return securityd_store_load_all(path, items_out, count_out);
+}
+
+static int secd_add_item(const char *path, const uint8_t *data, size_t len, int64_t *rid_out) {
+    uint32_t plen = (uint32_t)strlen(path);
+    size_t tot = 4 + plen + 4 + len;
+    uint8_t *req = malloc(tot);
+    if (req) {
+        size_t off = 0;
+        be_wr_u32(req + off, plen); off += 4;
+        memcpy(req + off, path, plen); off += plen;
+        be_wr_u32(req + off, (uint32_t)len); off += 4;
+        if (len) memcpy(req + off, data, len);
+        int32_t st = -1;
+        uint8_t *resp = NULL;
+        uint32_t rlen = 0;
+        bool sent = secd_rpc(SECD_OP_ADD_ITEM, req, (uint32_t)tot, &st, &resp, &rlen);
+        free(req);
+        if (sent) {
+            if (st == 0 && rid_out && resp && rlen >= 8) *rid_out = (int64_t)be_rd_u64(resp);
+            free(resp);
+            return st;
+        }
+    }
+    return securityd_store_add_item(path, data, len, rid_out);
+}
+
+static int secd_update_item(const char *path, int64_t rid, const uint8_t *data, size_t len) {
+    uint32_t plen = (uint32_t)strlen(path);
+    size_t tot = 4 + plen + 8 + 4 + len;
+    uint8_t *req = malloc(tot);
+    if (req) {
+        size_t off = 0;
+        be_wr_u32(req + off, plen); off += 4;
+        memcpy(req + off, path, plen); off += plen;
+        be_wr_u64(req + off, (uint64_t)rid); off += 8;
+        be_wr_u32(req + off, (uint32_t)len); off += 4;
+        if (len) memcpy(req + off, data, len);
+        int32_t st = -1;
+        bool sent = secd_rpc(SECD_OP_UPDATE_ITEM, req, (uint32_t)tot, &st, NULL, NULL);
+        free(req);
+        if (sent) return st;
+    }
+    return securityd_store_update_item(path, rid, data, len);
+}
+
+static int secd_delete_item(const char *path, int64_t rid) {
+    uint32_t plen = (uint32_t)strlen(path);
+    uint8_t *req = malloc(4 + plen + 8);
+    if (req) {
+        be_wr_u32(req, plen);
+        memcpy(req + 4, path, plen);
+        be_wr_u64(req + 4 + plen, (uint64_t)rid);
+        int32_t st = -1;
+        bool sent = secd_rpc(SECD_OP_DELETE_ITEM, req, 4 + plen + 8, &st, NULL, NULL);
+        free(req);
+        if (sent) return st;
+    }
+    return securityd_store_delete_item(path, rid);
+}
+
+static int secd_replace_all(const char *path, const uint8_t *const *datas, const size_t *lens, size_t count) {
+    uint32_t plen = (uint32_t)strlen(path);
+    size_t tot = 4 + plen + 4;
+    for (size_t i = 0; i < count; i++) tot += 4 + lens[i];
+    uint8_t *req = malloc(tot);
+    if (req) {
+        size_t off = 0;
+        be_wr_u32(req + off, plen); off += 4;
+        memcpy(req + off, path, plen); off += plen;
+        be_wr_u32(req + off, (uint32_t)count); off += 4;
+        for (size_t i = 0; i < count; i++) {
+            be_wr_u32(req + off, (uint32_t)lens[i]); off += 4;
+            if (lens[i]) { memcpy(req + off, datas[i], lens[i]); off += lens[i]; }
+        }
+        int32_t st = -1;
+        bool sent = secd_rpc(SECD_OP_REPLACE_ALL, req, (uint32_t)tot, &st, NULL, NULL);
+        free(req);
+        if (sent) return st;
+    }
+    return securityd_store_replace_all(path, datas, lens, count);
+}
+
+static int64_t item_rowid(CFDictionaryRef d) {
+    if (!d) return 0;
+    CFTypeRef v = CFDictionaryGetValue(d, ROWID_KEY);
+    if (!v || CFGetTypeID(v) != CFNumberGetTypeID()) return 0;
+    long long x = 0;
+    CFNumberGetValue((CFNumberRef)v, kCFNumberLongLongType, &x);
+    return (int64_t)x;
+}
+
+static bool buf_put(uint8_t **buf, size_t *len, size_t *cap, const void *p, size_t n) {
+    if (*len + n > *cap) {
+        size_t nc = (*len + n) * 2 + 128;
+        uint8_t *nb = realloc(*buf, nc);
+        if (!nb) return false;
+        *buf = nb;
+        *cap = nc;
+    }
+    if (n) memcpy(*buf + *len, p, n);
+    *len += n;
+    return true;
+}
+
+static bool serialize_item_dict(CFDictionaryRef d, uint8_t **out_buf, size_t *out_len) {
+    uint8_t *buf = NULL; size_t len = 0, cap = 0;
+    CFIndex cnt = CFDictionaryGetCount(d);
+    const void **ks = malloc(sizeof(void *) * (cnt ? cnt : 1));
+    const void **vs = malloc(sizeof(void *) * (cnt ? cnt : 1));
+    if (!ks || !vs) { free(ks); free(vs); return false; }
+    CFDictionaryGetKeysAndValues(d, ks, vs);
+    uint32_t real_cnt = 0;
+    for (CFIndex j = 0; j < cnt; j++) {
+        if (ks[j] && CFGetTypeID(ks[j]) == CFStringGetTypeID() &&
+            CFStringCompare((CFStringRef)ks[j], ROWID_KEY, 0) == kCFCompareEqualTo) continue;
+        CFTypeRef v = vs[j];
+        if (!v) continue;
+        CFTypeID vt = CFGetTypeID(v);
+        if (vt != CFStringGetTypeID() && vt != CFDataGetTypeID() && vt != CFNumberGetTypeID() &&
+            vt != CFBooleanGetTypeID() && vt != CFDateGetTypeID()) continue;
+        real_cnt++;
+    }
+    bool ok = buf_put(&buf, &len, &cap, &real_cnt, 4);
+    for (CFIndex j = 0; j < cnt && ok; j++) {
+        if (ks[j] && CFGetTypeID(ks[j]) == CFStringGetTypeID() &&
+            CFStringCompare((CFStringRef)ks[j], ROWID_KEY, 0) == kCFCompareEqualTo) continue;
+        CFTypeRef v = vs[j];
+        if (!v) continue;
+        CFTypeID vt = CFGetTypeID(v);
+        if (vt != CFStringGetTypeID() && vt != CFDataGetTypeID() && vt != CFNumberGetTypeID() &&
+            vt != CFBooleanGetTypeID() && vt != CFDateGetTypeID()) continue;
+        char kb[128];
+        CFIndex klen = 0;
+        if (CFGetTypeID(ks[j]) == CFStringGetTypeID()) {
+            klen = CFStringGetLength(ks[j]);
+            if (klen >= (CFIndex)sizeof kb) klen = sizeof kb - 1;
+            CFStringGetCString(ks[j], kb, klen + 1, kCFStringEncodingUTF8);
+            klen = (CFIndex)strlen(kb);
+        } else {
+            kb[0] = 0; klen = 0;
+        }
+        uint32_t kl32 = (uint32_t)klen;
+        ok = buf_put(&buf, &len, &cap, &kl32, 4) && buf_put(&buf, &len, &cap, kb, (size_t)klen);
+        if (!ok) break;
+        if (vt == CFStringGetTypeID()) {
+            char tag = 's';
+            CFIndex sl = CFStringGetLength(v);
+            char *tmp = malloc((size_t)sl * 4 + 4);
+            uint64_t bl = 0;
+            if (tmp) { CFStringGetCString(v, tmp, sl * 4 + 1, kCFStringEncodingUTF8); bl = (uint64_t)strlen(tmp); }
+            ok = buf_put(&buf, &len, &cap, &tag, 1) && buf_put(&buf, &len, &cap, &bl, 8) &&
+                 buf_put(&buf, &len, &cap, tmp ? tmp : "", (size_t)bl);
+            free(tmp);
+        } else if (vt == CFDataGetTypeID()) {
+            char tag = 'd';
+            uint64_t vl = (uint64_t)CFDataGetLength(v);
+            ok = buf_put(&buf, &len, &cap, &tag, 1) && buf_put(&buf, &len, &cap, &vl, 8) &&
+                 buf_put(&buf, &len, &cap, CFDataGetBytePtr(v), (size_t)vl);
+        } else if (vt == CFNumberGetTypeID()) {
+            char tag = 'n';
+            long long x = 0; CFNumberGetValue(v, kCFNumberLongLongType, &x);
+            uint64_t vl = 8;
+            ok = buf_put(&buf, &len, &cap, &tag, 1) && buf_put(&buf, &len, &cap, &vl, 8) &&
+                 buf_put(&buf, &len, &cap, &x, 8);
+        } else if (vt == CFBooleanGetTypeID()) {
+            char tag = 'b';
+            uint8_t bv = CFBooleanGetValue(v) ? 1 : 0;
+            uint64_t vl = 1;
+            ok = buf_put(&buf, &len, &cap, &tag, 1) && buf_put(&buf, &len, &cap, &vl, 8) &&
+                 buf_put(&buf, &len, &cap, &bv, 1);
+        } else if (vt == CFDateGetTypeID()) {
+            char tag = 't';
+            double dv = CFDateGetAbsoluteTime(v);
+            uint64_t vl = 8;
+            ok = buf_put(&buf, &len, &cap, &tag, 1) && buf_put(&buf, &len, &cap, &vl, 8) &&
+                 buf_put(&buf, &len, &cap, &dv, 8);
+        }
+    }
+    free(ks); free(vs);
+    if (!ok) { free(buf); return false; }
+    *out_buf = buf;
+    *out_len = len;
+    return true;
+}
+
+static CFMutableDictionaryRef deserialize_item_dict(const uint8_t *buf, size_t len, int64_t row_id) {
+    if (!buf || len < 4) return NULL;
+    size_t off = 0;
+    uint32_t cnt = 0;
+    memcpy(&cnt, buf + off, 4); off += 4;
+    CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!d) return NULL;
+    for (uint32_t j = 0; j < cnt; j++) {
+        if (off + 4 > len) break;
+        uint32_t klen = 0;
+        memcpy(&klen, buf + off, 4); off += 4;
+        if (off + klen + 1 + 8 > len) break;
+        char *kb = malloc(klen + 1);
+        if (!kb) break;
+        memcpy(kb, buf + off, klen); kb[klen] = 0; off += klen;
+        char tag = (char)buf[off++];
+        uint64_t vlen = 0;
+        memcpy(&vlen, buf + off, 8); off += 8;
+        if (off + vlen > len) { free(kb); break; }
+        const uint8_t *vb = buf + off;
+        off += (size_t)vlen;
+        CFStringRef key = CFStringCreateWithCString(kCFAllocatorDefault, kb, kCFStringEncodingUTF8);
+        CFTypeRef val = NULL;
+        if (tag == 's') {
+            char *tmp = malloc((size_t)vlen + 1);
+            if (tmp) {
+                memcpy(tmp, vb, (size_t)vlen); tmp[vlen] = 0;
+                val = CFStringCreateWithCString(kCFAllocatorDefault, tmp, kCFStringEncodingUTF8);
+                free(tmp);
+            }
+        } else if (tag == 'd') {
+            val = CFDataCreate(kCFAllocatorDefault, vb, (CFIndex)vlen);
+        } else if (tag == 'n') {
+            long long x = 0;
+            if (vlen >= 8) memcpy(&x, vb, 8);
+            val = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &x);
+        } else if (tag == 'b') {
+            val = (vlen && vb[0]) ? kCFBooleanTrue : kCFBooleanFalse;
+        } else if (tag == 't') {
+            double dv = 0;
+            if (vlen >= 8) memcpy(&dv, vb, 8);
+            val = CFDateCreate(kCFAllocatorDefault, dv);
+        }
+        if (key && val) CFDictionarySetValue(d, key, val);
+        if (key) CFRelease(key);
+        if (val && tag != 'b') CFRelease(val);
+        free(kb);
+    }
+    if (row_id > 0) {
+        long long r = (long long)row_id;
+        CFNumberRef rn = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &r);
+        if (rn) { CFDictionarySetValue(d, ROWID_KEY, rn); CFRelease(rn); }
+    }
+    return d;
+}
 
 static int save_store(const char *path, CFArrayRef items) {
     mkdir_parent(path);
-    FILE *f = fopen(path, "wb");
-    if (!f) return -1;
-    static const char magic[8] = {'E','D','E','N','K','C','0','1'};
-    int rc = wr_bytes(f, magic, 8);
     CFIndex n = items ? CFArrayGetCount(items) : 0;
-    if (wr_u32(f, (uint32_t)n)) rc = -1;
+    uint8_t **datas = calloc(n ? (size_t)n : 1, sizeof(uint8_t *));
+    size_t *lens = calloc(n ? (size_t)n : 1, sizeof(size_t));
+    if (!datas || !lens) { free(datas); free(lens); return -1; }
+    bool ok = true;
     for (CFIndex i = 0; i < n; i++) {
         CFDictionaryRef d = (CFDictionaryRef)CFArrayGetValueAtIndex(items, i);
-        CFIndex cnt = CFDictionaryGetCount(d);
-        if (wr_u32(f, (uint32_t)cnt)) rc = -1;
-        const void **ks = malloc(sizeof(void *) * (cnt ? cnt : 1));
-        const void **vs = malloc(sizeof(void *) * (cnt ? cnt : 1));
-        CFDictionaryGetKeysAndValues(d, ks, vs);
-        for (CFIndex j = 0; j < cnt; j++) {
-            char kb[128];
-            CFIndex klen = 0;
-            if (CFGetTypeID(ks[j]) == CFStringGetTypeID()) {
-                klen = CFStringGetLength(ks[j]);
-                if (klen >= (CFIndex)sizeof kb) klen = sizeof kb - 1;
-                CFStringGetCString(ks[j], kb, klen + 1, kCFStringEncodingUTF8);
-            } else {
-                kb[0] = 0; klen = 0;
-            }
-            if (wr_u32(f, (uint32_t)klen) || wr_bytes(f, kb, (uint64_t)klen)) rc = -1;
-            CFTypeRef v = vs[j];
-            char tag = '?';
-            uint64_t vlen = 0;
-            const uint8_t *vbytes = NULL;
-            uint8_t numbuf[8];
-            uint8_t boolbuf[1] = {0};
-            double dateval = 0;
-            if (v && CFGetTypeID(v) == CFStringGetTypeID()) {
-                tag = 's';
-                CFIndex sl = CFStringGetLength(v);
-                char *tmp = malloc(sl * 4 + 4);
-                CFIndex bl = 0;
-                if (tmp) {
-                    CFStringGetCString(v, tmp, sl * 4 + 1, kCFStringEncodingUTF8);
-                    bl = (CFIndex)strlen(tmp);
-                }
-                vbytes = (const uint8_t *)tmp; vlen = (uint64_t)bl;
-                if (fputc(tag, f) == EOF) rc = -1;
-                if (wr_u64(f, vlen) || wr_bytes(f, vbytes, vlen)) rc = -1;
-                free(tmp);
-                continue;
-            } else if (v && CFGetTypeID(v) == CFDataGetTypeID()) {
-                tag = 'd'; vlen = (uint64_t)CFDataGetLength(v); vbytes = CFDataGetBytePtr(v);
-            } else if (v && CFGetTypeID(v) == CFNumberGetTypeID()) {
-                tag = 'n';
-                long long x = 0;
-                CFNumberGetValue(v, kCFNumberLongLongType, &x);
-                memcpy(numbuf, &x, 8);
-                vbytes = numbuf; vlen = 8;
-            } else if (v && CFGetTypeID(v) == CFBooleanGetTypeID()) {
-                tag = 'b';
-                boolbuf[0] = CFBooleanGetValue(v) ? 1 : 0;
-                vbytes = boolbuf; vlen = 1;
-            } else if (v && CFGetTypeID(v) == CFDateGetTypeID()) {
-                tag = 't';
-                dateval = CFDateGetAbsoluteTime(v);
-                memcpy(numbuf, &dateval, 8);
-                vbytes = numbuf; vlen = 8;
-            } else {
-                continue;
-            }
-            if (fputc(tag, f) == EOF) rc = -1;
-            if (wr_u64(f, vlen) || wr_bytes(f, vbytes, vlen)) rc = -1;
-        }
-        free(ks); free(vs);
+        if (!serialize_item_dict(d, &datas[i], &lens[i])) { ok = false; break; }
     }
-    fclose(f);
+    int rc = ok ? secd_replace_all(path, (const uint8_t *const *)datas, lens, (size_t)n) : -1;
+    for (CFIndex i = 0; i < n; i++) free(datas[i]);
+    free(datas); free(lens);
     return rc;
 }
 
 static CFMutableArrayRef load_store(const char *path) {
-    FILE *f = fopen(path, "rb");
     CFMutableArrayRef items = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-    if (!f) return items;
-    char magic[8];
-    if (fread(magic, 1, 8, f) != 8 || memcmp(magic, "EDENKC01", 8) != 0) { fclose(f); return items; }
-    uint32_t n = 0;
-    if (rd_u32(f, &n)) { fclose(f); return items; }
-    for (uint32_t i = 0; i < n; i++) {
-        uint32_t cnt = 0;
-        if (rd_u32(f, &cnt)) break;
-        CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-        for (uint32_t j = 0; j < cnt; j++) {
-            uint32_t klen = 0;
-            if (rd_u32(f, &klen)) break;
-            char *kb = malloc(klen + 1);
-            if (rd_bytes(f, kb, klen)) { free(kb); break; }
-            kb[klen] = 0;
-            int tag = fgetc(f);
-            uint64_t vlen = 0;
-            if (tag == EOF || rd_u64(f, &vlen)) { free(kb); break; }
-            uint8_t *vb = malloc(vlen ? (size_t)vlen : 1);
-            if (rd_bytes(f, vb, (size_t)vlen)) { free(kb); free(vb); break; }
-            CFStringRef key = CFStringCreateWithCString(kCFAllocatorDefault, kb, kCFStringEncodingUTF8);
-            CFTypeRef val = NULL;
-            if (tag == 's') {
-                char *tmp = malloc((size_t)vlen + 1);
-                memcpy(tmp, vb, (size_t)vlen); tmp[vlen] = 0;
-                val = CFStringCreateWithCString(kCFAllocatorDefault, tmp, kCFStringEncodingUTF8);
-                free(tmp);
-            } else if (tag == 'd') {
-                val = CFDataCreate(kCFAllocatorDefault, vb, (CFIndex)vlen);
-            } else if (tag == 'n') {
-                long long x = 0;
-                if (vlen >= 8) memcpy(&x, vb, 8);
-                val = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &x);
-            } else if (tag == 'b') {
-                val = (vlen && vb[0]) ? kCFBooleanTrue : kCFBooleanFalse;
-            } else if (tag == 't') {
-                double dv = 0;
-                if (vlen >= 8) memcpy(&dv, vb, 8);
-                val = CFDateCreate(kCFAllocatorDefault, dv);
-            }
-            if (key && val) CFDictionarySetValue(d, key, val);
-            if (key) CFRelease(key);
-            if (val && tag != 'b') CFRelease(val);
-            free(kb); free(vb);
-        }
-        CFArrayAppendValue(items, d);
-        CFRelease(d);
+    if (!items) return NULL;
+    SecuritydItemBlob *blobs = NULL;
+    size_t count = 0;
+    if (secd_load_all(path, &blobs, &count) != 0) return items;
+    for (size_t i = 0; i < count; i++) {
+        CFMutableDictionaryRef d = deserialize_item_dict(blobs[i].data, blobs[i].len, blobs[i].row_id);
+        if (d) { CFArrayAppendValue(items, d); CFRelease(d); }
     }
-    fclose(f);
+    securityd_store_free_items(blobs, count);
     return items;
 }
 
@@ -327,22 +649,25 @@ static CFDataRef persistent_for(CFDictionaryRef item) {
     SerBuf b = {0, 0, 0};
     CFIndex cnt = CFDictionaryGetCount(item);
     const void **ks = malloc(sizeof(void *) * (cnt ? cnt : 1));
-    const void **vs = malloc(sizeof(void *) * (cnt ? cnt : 1));
-    CFDictionaryGetKeysAndValues(item, ks, vs);
-    qsort(ks, (size_t)cnt, sizeof(void *), key_cmp);
-    sb_u32(&b, (uint32_t)cnt);
+    CFDictionaryGetKeysAndValues(item, ks, NULL);
+    CFIndex n = 0;
     for (CFIndex i = 0; i < cnt; i++) {
+        if (ks[i] && CFGetTypeID(ks[i]) == CFStringGetTypeID() && cf_equal(ks[i], ROWID_KEY)) continue;
+        ks[n++] = ks[i];
+    }
+    qsort(ks, (size_t)n, sizeof(void *), key_cmp);
+    sb_u32(&b, (uint32_t)n);
+    for (CFIndex i = 0; i < n; i++) {
         char kb[128]; CFIndex klen = 0;
         if (CFGetTypeID(ks[i]) == CFStringGetTypeID()) {
             klen = CFStringGetLength(ks[i]);
             if (klen >= (CFIndex)sizeof kb) klen = sizeof kb - 1;
             CFStringGetCString(ks[i], kb, (CFIndex)klen + 1, kCFStringEncodingUTF8);
         }
-        const void *vv = vs[i];
-        for (CFIndex j = 0; j < cnt; j++) if (ks[j] == ks[i]) { vv = vs[j]; break; }
+        const void *vv = CFDictionaryGetValue(item, ks[i]);
         sb_u32(&b, (uint32_t)klen); sb_put(&b, kb, (size_t)klen); sb_value(&b, (CFTypeRef)vv);
     }
-    free(ks); free(vs);
+    free(ks);
     CFDataRef d = CFDataCreate(kCFAllocatorDefault, b.buf, (CFIndex)b.len);
     free(b.buf);
     return d;
@@ -362,13 +687,16 @@ static bool elem_matches_item(CFDictionaryRef item, CFTypeRef el) {
     if (t == SecKeychainItemGetTypeID()) {
         struct __SecKeychainItem *it = (struct __SecKeychainItem *)el;
         if (((struct __SecKeychainItem *)el)->magic != ITEM_MAGIC || !it->attrs) return false;
-        if (CFDictionaryGetCount(it->attrs) != CFDictionaryGetCount(item)) return false;
+        CFIndex c1 = CFDictionaryGetCount(it->attrs) - (CFDictionaryGetValue(it->attrs, ROWID_KEY) ? 1 : 0);
+        CFIndex c2 = CFDictionaryGetCount(item) - (CFDictionaryGetValue(item, ROWID_KEY) ? 1 : 0);
+        if (c1 != c2) return false;
         CFIndex cnt = CFDictionaryGetCount(it->attrs);
         const void **ks = malloc(sizeof(void *) * (cnt ? cnt : 1));
         const void **vs = malloc(sizeof(void *) * (cnt ? cnt : 1));
         CFDictionaryGetKeysAndValues(it->attrs, ks, vs);
         bool ok = true;
         for (CFIndex i = 0; i < cnt && ok; i++) {
+            if (ks[i] && CFGetTypeID(ks[i]) == CFStringGetTypeID() && cf_equal(ks[i], ROWID_KEY)) continue;
             CFTypeRef iv = CFDictionaryGetValue(item, (CFStringRef)ks[i]);
             if (!iv || !cf_equal(iv, vs[i])) ok = false;
         }
@@ -1036,10 +1364,20 @@ static OSStatus store_add(const char *path, CFMutableDictionaryRef stored, SecKe
     }
     free(ks); free(vs);
     if (dup) { CFRelease(items); return ERR_DUPLICATE; }
-    CFArrayAppendValue(items, stored);
-    int rc = save_store(path, items);
-    if (outRef) *outRef = item_new_with_path(stored, path);
     CFRelease(items);
+    uint8_t *blob = NULL; size_t blen = 0;
+    int rc = -1;
+    int64_t rid = 0;
+    if (serialize_item_dict(stored, &blob, &blen)) {
+        rc = secd_add_item(path, blob, blen, &rid);
+        free(blob);
+    }
+    if (rc == 0 && rid > 0) {
+        long long r = (long long)rid;
+        CFNumberRef rn = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &r);
+        if (rn) { CFDictionarySetValue(stored, ROWID_KEY, rn); CFRelease(rn); }
+    }
+    if (rc == 0 && outRef) *outRef = item_new_with_path(stored, path);
     return rc == 0 ? 0 : -36;
 }
 
@@ -1387,9 +1725,24 @@ OSStatus SecItemUpdate(CFDictionaryRef query, CFDictionaryRef attributesToUpdate
             }
             CFRelease(item);
         }
+        if (dupSt) { CFRelease(items); CFRelease(newItems); free(path); CFRelease(paths); free(ks); free(vs); if (converted) CFRelease(converted); if (convertedKey) CFRelease(convertedKey); if (urefKeyAttrs) CFRelease(urefKeyAttrs); return dupSt; }
+        if (storeAny) {
+            bool all_atomic = true;
+            for (CFIndex i = 0; i < CFArrayGetCount(items); i++) {
+                CFDictionaryRef orig = (CFDictionaryRef)CFArrayGetValueAtIndex(items, i);
+                CFDictionaryRef upd = (CFDictionaryRef)CFArrayGetValueAtIndex(newItems, i);
+                if (orig == upd) continue;
+                int64_t rid = item_rowid(orig);
+                if (rid <= 0) { all_atomic = false; break; }
+                uint8_t *blob = NULL; size_t blen = 0;
+                if (!serialize_item_dict(upd, &blob, &blen) || secd_update_item(path, rid, blob, blen) != 0) {
+                    free(blob); rc = -36; break;
+                }
+                free(blob);
+            }
+            if (!all_atomic && save_store(path, newItems)) rc = -36;
+        }
         CFRelease(items);
-        if (dupSt) { CFRelease(newItems); free(path); CFRelease(paths); free(ks); free(vs); if (converted) CFRelease(converted); if (convertedKey) CFRelease(convertedKey); if (urefKeyAttrs) CFRelease(urefKeyAttrs); return dupSt; }
-        if (storeAny && save_store(path, newItems)) rc = -36;
         CFRelease(newItems);
         free(path);
     }
@@ -1416,16 +1769,21 @@ OSStatus SecItemDelete(CFDictionaryRef query) {
         char *path = path_at(paths, pi);
         if (!path) continue;
         CFMutableArrayRef items = load_store(path);
-        bool storeAny = false;
+        bool need_full_save = false;
         for (CFIndex i = (CFIndex)CFArrayGetCount(items) - 1; i >= 0; i--) {
             CFDictionaryRef item = (CFDictionaryRef)CFArrayGetValueAtIndex(items, i);
             if (item_matches(item, query)) {
+                int64_t rid = item_rowid(item);
+                if (rid > 0) {
+                    if (secd_delete_item(path, rid) != 0) rc = -36;
+                } else {
+                    need_full_save = true;
+                }
                 CFArrayRemoveValueAtIndex(items, i);
-                storeAny = true;
                 any = true;
             }
         }
-        if (storeAny && save_store(path, items)) rc = -36;
+        if (need_full_save && save_store(path, items)) rc = -36;
         CFRelease(items);
         free(path);
     }
@@ -1493,11 +1851,8 @@ OSStatus SecKeychainCreate(const char *pathName, uint32_t passwordLength, const 
         return ERR_DUPLICATE_KEYCHAIN;
     }
     mkdir_parent(path);
-    CFMutableArrayRef empty = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-    int rc = save_store(path, empty);
-    CFRelease(empty);
+    int rc = secd_create(path, passwordLength ? (const char *)password : NULL, passwordLength);
     if (rc) { free(path); return -36; }
-    kc_write_password(path, passwordLength, password);
     *keychain = kc_new(path);
     free(path);
     return *keychain ? 0 : -36;
@@ -1516,6 +1871,7 @@ OSStatus SecKeychainGetStatus(SecKeychainRef keychain, SecKeychainStatus *status
 OSStatus SecKeychainLock(SecKeychainRef keychain) {
     if (!is_kc(keychain)) return ERR_PARAM;
     ((struct __SecKeychain *)keychain)->locked = true;
+    if (((struct __SecKeychain *)keychain)->path) secd_lock(((struct __SecKeychain *)keychain)->path);
     return 0;
 }
 OSStatus SecKeychainUnlock(SecKeychainRef keychain, uint32_t passwordLength, const void *password, bool usePassword) {
@@ -1523,6 +1879,9 @@ OSStatus SecKeychainUnlock(SecKeychainRef keychain, uint32_t passwordLength, con
     if (usePassword) {
         OSStatus st = kc_check_password(((struct __SecKeychain *)keychain)->path, passwordLength, password);
         if (st) return st;
+        secd_unlock(((struct __SecKeychain *)keychain)->path, (const char *)password, passwordLength);
+    } else if (((struct __SecKeychain *)keychain)->path) {
+        secd_unlock(((struct __SecKeychain *)keychain)->path, NULL, 0);
     }
     ((struct __SecKeychain *)keychain)->locked = false;
     return 0;
@@ -1838,8 +2197,7 @@ static SecKeychainRef kc_default(void) {
         if (p) {
             struct stat stb;
             if (stat(p, &stb) != 0) {
-                CFMutableArrayRef empty = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-                if (empty) { save_store(p, empty); CFRelease(empty); }
+                secd_create(p, NULL, 0);
             }
             g_default_kc = kc_new(p); free(p);
         }
@@ -1865,8 +2223,10 @@ static SecKeychainItemRef item_new_with_path(CFDictionaryRef dict, const char *p
     return it;
 }
 static CFIndex store_find_index(CFMutableArrayRef items, struct __SecKeychainItem *it) {
+    int64_t want_rid = it->attrs ? item_rowid(it->attrs) : 0;
     for (CFIndex i = 0; i < CFArrayGetCount(items); i++) {
         CFDictionaryRef d = (CFDictionaryRef)CFArrayGetValueAtIndex(items, i);
+        if (want_rid > 0 && item_rowid(d) == want_rid) return i;
         double u = uid_from_item(d);
         if (it->uid != 0 && u == it->uid) return i;
         if (it->uid == 0 && CFEqual(d, it->attrs)) return i;
@@ -1978,29 +2338,17 @@ static SecItemClass itemclass_from_class(CFStringRef cls) {
 }
 
 static OSStatus kc_check_password(const char *path, uint32_t len, const void *pw) {
-    char side[1100];
-    snprintf(side, sizeof side, "%s.pw", path);
-    FILE *f = fopen(side, "rb");
-    if (!f) return 0;
-    char hex[65] = {0};
-    size_t n = fread(hex, 1, 64, f);
-    fclose(f);
-    if (n != 64) return 0;
-    unsigned char d[32];
-    CC_SHA256(pw ? pw : "", len, d);
-    char want[65];
-    for (int i = 0; i < 32; i++) snprintf(want + i * 2, 3, "%02x", d[i]);
-    return memcmp(want, hex, 64) == 0 ? 0 : ERR_AUTH_FAILED;
+    if (!path) return 0;
+    struct stat stb;
+    if (stat(path, &stb) != 0) return 0;
+    int rc = secd_verify_password(path, pw ? (const char *)pw : "", len);
+    if (rc == -2) return ERR_AUTH_FAILED;
+    return 0;
 }
 static void kc_write_password(const char *path, uint32_t len, const void *pw) {
-    char side[1100];
-    snprintf(side, sizeof side, "%s.pw", path);
-    unsigned char d[32];
-    CC_SHA256(pw ? pw : "", len, d);
-    FILE *f = fopen(side, "wb");
-    if (!f) return;
-    for (int i = 0; i < 32; i++) fprintf(f, "%02x", d[i]);
-    fclose(f);
+    /* Salted PBKDF2-HMAC-SHA256 key verification is stored inside the encrypted SQLite3 DB;
+     * never create unsalted .pw sidecar files. */
+    (void)path; (void)len; (void)pw;
 }
 
 OSStatus SecKeychainCopyDefault(SecKeychainRef *keychain) {
@@ -2122,9 +2470,11 @@ OSStatus SecKeychainDelete(SecKeychainRef keychainOrArray) {
     if (!is_kc(keychainOrArray)) return ERR_INVALID_KEYCHAIN;
     const char *p = ((struct __SecKeychain *)keychainOrArray)->path;
     if (!p) return ERR_INVALID_KEYCHAIN;
+    secd_lock(p);
     char side[1100];
-    snprintf(side, sizeof side, "%s.pw", p);
-    unlink(side);
+    snprintf(side, sizeof side, "%s.pw", p); unlink(side);
+    snprintf(side, sizeof side, "%s-wal", p); unlink(side);
+    snprintf(side, sizeof side, "%s-shm", p); unlink(side);
     if (unlink(p) != 0 && errno != ENOENT) return -36;
     return 0;
 }
@@ -2348,7 +2698,9 @@ OSStatus SecKeychainItemModifyContent(SecKeychainItemRef itemRef, const SecKeych
     CFMutableArrayRef items = load_store(path);
     CFIndex idx = store_find_index(items, it);
     if (idx < 0) { CFRelease(items); return ERR_INVALID_ITEM; }
-    CFMutableDictionaryRef d = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, (CFDictionaryRef)CFArrayGetValueAtIndex(items, idx));
+    CFDictionaryRef orig = (CFDictionaryRef)CFArrayGetValueAtIndex(items, idx);
+    int64_t rid = item_rowid(orig);
+    CFMutableDictionaryRef d = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, orig);
     if (attrList) {
         for (uint32_t i = 0; i < attrList->count; i++) {
             uint32_t tag = attrList->attr[i].tag;
@@ -2365,8 +2717,17 @@ OSStatus SecKeychainItemModifyContent(SecKeychainItemRef itemRef, const SecKeych
     }
     CFDateRef now = CFDateCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent());
     if (now) { CFDictionarySetValue(d, kSecAttrModificationDate, now); CFDictionarySetValue(it->attrs, kSecAttrModificationDate, now); CFRelease(now); }
-    CFArraySetValueAtIndex(items, idx, d);
-    int rc = save_store(path, items);
+    int rc = 0;
+    if (rid > 0) {
+        uint8_t *blob = NULL; size_t blen = 0;
+        if (serialize_item_dict(d, &blob, &blen)) {
+            rc = secd_update_item(path, rid, blob, blen);
+            free(blob);
+        } else rc = -1;
+    } else {
+        CFArraySetValueAtIndex(items, idx, d);
+        rc = save_store(path, items);
+    }
     CFRelease(d);
     CFRelease(items);
     return rc ? -36 : 0;
@@ -2382,8 +2743,14 @@ OSStatus SecKeychainItemDelete(SecKeychainItemRef itemRef) {
     CFMutableArrayRef items = load_store(path);
     CFIndex idx = store_find_index(items, it);
     if (idx < 0) { CFRelease(items); return ERR_INVALID_ITEM; }
-    CFArrayRemoveValueAtIndex(items, idx);
-    int rc = save_store(path, items);
+    int64_t rid = item_rowid((CFDictionaryRef)CFArrayGetValueAtIndex(items, idx));
+    int rc = 0;
+    if (rid > 0) {
+        rc = secd_delete_item(path, rid);
+    } else {
+        CFArrayRemoveValueAtIndex(items, idx);
+        rc = save_store(path, items);
+    }
     CFRelease(items);
     return rc ? -36 : 0;
 }

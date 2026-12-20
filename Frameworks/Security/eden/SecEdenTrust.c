@@ -1,12 +1,21 @@
 #include "SecEden.h"
 #include "Security.h"
 #include <string.h>
+#include <strings.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <ctype.h>
 #include <pthread.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <arpa/inet.h>
+#include <openssl/x509.h>
+#include <openssl/x509_vfy.h>
+#include <openssl/pem.h>
+#include <openssl/bio.h>
+#include <openssl/ocsp.h>
+#include <openssl/evp.h>
 
 unsigned char *CC_SHA1(const void *data, uint32_t len, unsigned char *md);
 
@@ -90,6 +99,8 @@ static void trust_finalize(CFTypeRef cf) {
     if (t->exceptions) CFRelease(t->exceptions);
     if (t->pinningPolicyName) CFRelease(t->pinningPolicyName);
     if (t->trustedLogs) CFRelease(t->trustedLogs);
+    if (t->ocspResponses) CFRelease(t->ocspResponses);
+    if (t->tsRetained) CFRelease(t->tsRetained);
     free(t->chain);
 }
 
@@ -709,90 +720,163 @@ OSStatus SecTrustSetVerifyDate(SecTrustRef trust, CFDateRef date) {
     return 0;
 }
 
-static int b64val(int c) {
-    if (c >= 'A' && c <= 'Z') return c - 'A';
-    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-    if (c >= '0' && c <= '9') return c - '0' + 52;
-    if (c == '+') return 62;
-    if (c == '/') return 63;
-    return -1;
-}
-
 static pthread_mutex_t default_roots_lock = PTHREAD_MUTEX_INITIALIZER;
 static SecCertificateRef *default_roots_cache = NULL;
 static CFIndex default_roots_count = 0;
+static X509_STORE *default_x509_store = NULL;
 static bool default_roots_loaded = false;
 static time_t default_roots_mtime = 0;
 static off_t default_roots_size = 0;
+static char default_roots_path_used[512] = {0};
+
+static const char *resolve_ca_bundle_path(void) {
+    const char *env = getenv("EDEN_SSL_CERT_FILE");
+    if (env && env[0] && access(env, R_OK) == 0) return env;
+    if (access("/etc/ssl/cert.pem", R_OK) == 0) return "/etc/ssl/cert.pem";
+    if (access("/System/Library/OpenSSL/cert.pem", R_OK) == 0) return "/System/Library/OpenSSL/cert.pem";
+    if (access("/etc/ssl/certs/ca-certificates.crt", R_OK) == 0) return "/etc/ssl/certs/ca-certificates.crt";
+    return "/etc/ssl/cert.pem";
+}
 
 SecCertificateRef *sec_default_roots(CFIndex *count_out) {
     pthread_mutex_lock(&default_roots_lock);
+    const char *ca_path = resolve_ca_bundle_path();
     struct stat st;
-    bool have_stat = (stat("/etc/ssl/cert.pem", &st) == 0);
-    bool need_reload = !default_roots_loaded || (have_stat && (st.st_mtime != default_roots_mtime || st.st_size != default_roots_size));
+    bool have_stat = (stat(ca_path, &st) == 0);
+    bool path_changed = (strcmp(default_roots_path_used, ca_path) != 0);
+    bool need_reload = !default_roots_loaded || path_changed ||
+                       (have_stat && (st.st_mtime != default_roots_mtime || st.st_size != default_roots_size));
     if (need_reload) {
         default_roots_loaded = true;
+        snprintf(default_roots_path_used, sizeof default_roots_path_used, "%s", ca_path);
         if (default_roots_cache) {
             for (CFIndex i = 0; i < default_roots_count; i++) CFRelease(default_roots_cache[i]);
             free(default_roots_cache);
             default_roots_cache = NULL;
             default_roots_count = 0;
         }
-        FILE *f = fopen("/etc/ssl/cert.pem", "rb");
-        if (!f) {
+        if (default_x509_store) {
+            X509_STORE_free(default_x509_store);
+            default_x509_store = NULL;
+        }
+        BIO *bio = BIO_new_file(ca_path, "rb");
+        if (!bio) {
             sec_unimpl_once("default roots /etc/ssl/cert.pem missing");
         } else {
             if (have_stat) {
                 default_roots_mtime = st.st_mtime;
                 default_roots_size = st.st_size;
             }
-            fseek(f, 0, SEEK_END);
-            long sz = ftell(f);
-            fseek(f, 0, SEEK_SET);
-            if (sz > 0) {
-                char *pem = malloc(sz + 1);
-                if (pem && fread(pem, 1, sz, f) == (size_t)sz) {
-                    pem[sz] = 0;
-                    const char *p = pem;
-                    while ((p = strstr(p, "-----BEGIN CERTIFICATE-----")) != NULL) {
-                        p += strlen("-----BEGIN CERTIFICATE-----");
-                        const char *e = strstr(p, "-----END CERTIFICATE-----");
-                        if (!e) break;
-                        size_t cap = 8192, n = 0;
-                        uint8_t *der = malloc(cap);
-                        int acc = 0, nacc = 0;
-                        for (const char *q = p; q < e && der; q++) {
-                            int v = b64val((unsigned char)*q);
-                            if (v < 0) continue;
-                            acc = (acc << 6) | v;
-                            nacc += 6;
-                            if (nacc >= 8) {
-                                nacc -= 8;
-                                if (n >= cap) { cap *= 2; der = realloc(der, cap); if (!der) break; }
-                                der[n++] = (uint8_t)(acc >> nacc);
-                            }
-                        }
-                        if (der && n > 0) {
-                            SecCertificateRef c = sec_cert_create_from_bytes(der, n);
+            default_x509_store = X509_STORE_new();
+            X509 *x = NULL;
+            while ((x = PEM_read_bio_X509(bio, NULL, NULL, NULL)) != NULL) {
+                if (default_x509_store) X509_STORE_add_cert(default_x509_store, x);
+                int dlen = i2d_X509(x, NULL);
+                if (dlen > 0) {
+                    uint8_t *der = malloc((size_t)dlen);
+                    if (der) {
+                        uint8_t *p = der;
+                        if (i2d_X509(x, &p) == dlen) {
+                            SecCertificateRef c = sec_cert_create_from_bytes(der, (CFIndex)dlen);
                             if (c) {
-                                SecCertificateRef *nl = realloc(default_roots_cache, sizeof(SecCertificateRef) * (default_roots_count + 1));
+                                SecCertificateRef *nl = realloc(default_roots_cache, sizeof(SecCertificateRef) * (size_t)(default_roots_count + 1));
                                 if (nl) { default_roots_cache = nl; default_roots_cache[default_roots_count++] = c; }
                                 else CFRelease(c);
                             }
                         }
                         free(der);
-                        p = e + strlen("-----END CERTIFICATE-----");
                     }
                 }
-                free(pem);
+                X509_free(x);
             }
-            fclose(f);
+            BIO_free(bio);
         }
     }
     if (count_out) *count_out = default_roots_count;
     SecCertificateRef *res = default_roots_cache;
     pthread_mutex_unlock(&default_roots_lock);
     return res;
+}
+
+static CFMutableDictionaryRef ts_load(uint32_t domain);
+
+static int ts_parse_result(CFTypeRef settings) {
+    if (!settings) return 1;
+    if (CFGetTypeID(settings) == CFDictionaryGetTypeID()) {
+        CFTypeRef rv = CFDictionaryGetValue((CFDictionaryRef)settings, CFSTR("kSecTrustSettingsResult"));
+        if (!rv) return 1;
+        if (CFGetTypeID(rv) == CFNumberGetTypeID()) {
+            long v = 0;
+            CFNumberGetValue((CFNumberRef)rv, kCFNumberLongType, &v);
+            return (int)v;
+        }
+        return 1;
+    }
+    if (CFGetTypeID(settings) == CFArrayGetTypeID()) {
+        CFArrayRef arr = (CFArrayRef)settings;
+        CFIndex n = CFArrayGetCount(arr);
+        if (n == 0) return 1;
+        int best = 0;
+        for (CFIndex i = 0; i < n; i++) {
+            int r = ts_parse_result(CFArrayGetValueAtIndex(arr, i));
+            if (r == 3) return 3;
+            if (r == 1 || r == 2) best = r;
+        }
+        return best;
+    }
+    return 0;
+}
+
+static int ts_eval_cert(SecCertificateRef cert) {
+    if (!cert || !cert->der) return 0;
+    CFStringRef key = SecTrustSettingsCertHashStrFromCert(cert);
+    if (!key) return 0;
+    int res = 0;
+    for (uint32_t dom = 0; dom <= 1; dom++) {
+        CFMutableDictionaryRef db = ts_load(dom);
+        if (!db) continue;
+        CFTypeRef v = CFDictionaryGetValue(db, key);
+        if (v && CFGetTypeID(v) == CFDictionaryGetTypeID()) {
+            CFTypeRef ts = CFDictionaryGetValue((CFDictionaryRef)v, CFSTR("TrustSettings"));
+            res = ts_parse_result(ts);
+            CFRelease(db);
+            if (res != 0) break;
+        } else {
+            CFRelease(db);
+        }
+    }
+    CFRelease(key);
+    return res;
+}
+
+static CFArrayRef ts_copy_trusted_certs(void) {
+    CFMutableArrayRef out = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!out) return NULL;
+    for (uint32_t dom = 0; dom <= 1; dom++) {
+        CFMutableDictionaryRef db = ts_load(dom);
+        if (!db) continue;
+        CFIndex n = CFDictionaryGetCount(db);
+        if (n > 0) {
+            const void **vs = malloc(sizeof(void *) * (size_t)n);
+            if (vs) {
+                CFDictionaryGetKeysAndValues(db, NULL, vs);
+                for (CFIndex i = 0; i < n; i++) {
+                    CFTypeRef v = vs[i];
+                    if (!v || CFGetTypeID(v) != CFDictionaryGetTypeID()) continue;
+                    CFTypeRef ts = CFDictionaryGetValue((CFDictionaryRef)v, CFSTR("TrustSettings"));
+                    int r = ts_parse_result(ts);
+                    if (r != 1 && r != 2) continue;
+                    CFTypeRef der = CFDictionaryGetValue((CFDictionaryRef)v, CFSTR("Cert"));
+                    if (!der || CFGetTypeID(der) != CFDataGetTypeID()) continue;
+                    SecCertificateRef c = SecCertificateCreateWithData(kCFAllocatorDefault, (CFDataRef)der);
+                    if (c) { CFArrayAppendValue(out, c); CFRelease(c); }
+                }
+                free(vs);
+            }
+        }
+        CFRelease(db);
+    }
+    return out;
 }
 
 static bool der_in_anchors(SecTrustRef t, SecCertificateRef c, bool from_default) {
@@ -823,6 +907,7 @@ static void build_chain(SecTrustRef t) {
     free(t->chain);
     t->chain = NULL;
     t->chainCount = 0;
+    if (t->tsRetained) { CFRelease(t->tsRetained); t->tsRetained = NULL; }
     CFIndex cap = 0;
     CFIndex inputn = CFArrayGetCount(t->certs);
     if (inputn == 0) return;
@@ -830,20 +915,28 @@ static void build_chain(SecTrustRef t) {
     bool explicit_anchors = t->anchorsSet;
     CFIndex defn = 0;
     SecCertificateRef *defroots = use_default ? sec_default_roots(&defn) : NULL;
-    bool *used = calloc(inputn + defn + (t->anchors ? CFArrayGetCount(t->anchors) : 0) + 1, sizeof(bool));
+    CFArrayRef tsAnchors = use_default ? ts_copy_trusted_certs() : NULL;
+    t->tsRetained = tsAnchors;
+    CFIndex tsn = tsAnchors ? CFArrayGetCount(tsAnchors) : 0;
     CFIndex anchorn = t->anchors ? CFArrayGetCount(t->anchors) : 0;
-    CFIndex pooln = (inputn - 1) + anchorn + defn;
-    SecCertificateRef *pool = malloc(sizeof(SecCertificateRef) * (pooln ? pooln : 1));
-    bool *poolIsAnchor = calloc(pooln ? pooln : 1, sizeof(bool));
+    CFIndex pooln = (inputn - 1) + anchorn + tsn + defn;
+    bool *used = calloc((size_t)pooln + 2, sizeof(bool));
+    SecCertificateRef *pool = malloc(sizeof(SecCertificateRef) * (size_t)(pooln ? pooln : 1));
+    bool *poolIsAnchor = calloc((size_t)(pooln ? pooln : 1), sizeof(bool));
     CFIndex pi = 0;
     for (CFIndex i = 1; i < inputn; i++) pool[pi++] = (SecCertificateRef)CFArrayGetValueAtIndex(t->certs, i);
     if (t->anchors) for (CFIndex i = 0; i < anchorn; i++) { pool[pi] = (SecCertificateRef)CFArrayGetValueAtIndex(t->anchors, i); poolIsAnchor[pi] = true; pi++; }
+    if (tsAnchors) for (CFIndex i = 0; i < tsn; i++) { pool[pi] = (SecCertificateRef)CFArrayGetValueAtIndex(tsAnchors, i); poolIsAnchor[pi] = true; pi++; }
     if (use_default) for (CFIndex i = 0; i < defn; i++) { pool[pi] = defroots[i]; poolIsAnchor[pi] = true; pi++; }
     (void)explicit_anchors;
     cap = pooln + 1;
-    t->chain = malloc(sizeof(SecCertificateRef) * cap);
+    t->chain = malloc(sizeof(SecCertificateRef) * (size_t)cap);
     t->chain[t->chainCount++] = (SecCertificateRef)CFArrayGetValueAtIndex(t->certs, 0);
     if (der_in_anchors(t, t->chain[0], use_default)) t->chainComplete = true;
+    if (!t->chainComplete && use_default) {
+        int tsr = ts_eval_cert(t->chain[0]);
+        if (tsr == 1 || tsr == 2) t->chainComplete = true;
+    }
     if (!t->chainComplete && (t->options & 0x40u)) {
         SecCertificateRef leaf0 = t->chain[0];
         if (name_equal(leaf0->subject, leaf0->subjectLen, leaf0->issuer, leaf0->issuerLen) && sec_verify_signature(leaf0, leaf0)) t->chainComplete = true;
@@ -864,23 +957,147 @@ static void build_chain(SecTrustRef t) {
         used[found] = true;
         t->chain[t->chainCount++] = pool[found];
         if (poolIsAnchor[found] || der_in_anchors(t, pool[found], use_default)) t->chainComplete = true;
+        else if (use_default) {
+            int tsr = ts_eval_cert(pool[found]);
+            if (tsr == 1 || tsr == 2) t->chainComplete = true;
+        }
     }
     free(used); free(pool); free(poolIsAnchor);
 }
 
-static bool hostname_matches(const char *pat, const char *host) {
-    if (!pat || !host) return false;
-    if (pat[0] == '*' && pat[1] == '.') {
-        const char *suffix = pat + 1;
-        size_t hlen = strlen(host), slen = strlen(suffix);
-        if (hlen <= slen) return false;
-        if (strcasecmp(host + hlen - slen, suffix) != 0) return false;
-        const char *label_end = host + hlen - slen;
-        if (label_end == host) return false;
-        for (const char *p = host; p < label_end; p++) if (*p == '.') return false;
+static uint32_t puny_adapt(uint32_t delta, uint32_t numpoints, bool firsttime) {
+    delta = firsttime ? (delta / 700) : (delta >> 1);
+    delta += delta / numpoints;
+    uint32_t k = 0;
+    while (delta > 455) { delta /= 35; k += 36; }
+    return k + (36 * delta) / (delta + 38);
+}
+static char puny_digit(uint32_t d) { return (char)(d < 26 ? ('a' + d) : ('0' + (d - 26))); }
+
+static bool idna_label_to_ascii(const char *src, size_t slen, char *out, size_t cap) {
+    bool ascii = true;
+    for (size_t i = 0; i < slen; i++) {
+        if ((unsigned char)src[i] >= 0x80) { ascii = false; break; }
+    }
+    if (ascii) {
+        if (slen >= cap) return false;
+        for (size_t i = 0; i < slen; i++) out[i] = (char)tolower((unsigned char)src[i]);
+        out[slen] = 0;
         return true;
     }
-    return strcasecmp(pat, host) == 0;
+    uint32_t cps[256];
+    size_t ncp = 0;
+    size_t i = 0;
+    while (i < slen && ncp < 256) {
+        unsigned char b = (unsigned char)src[i];
+        uint32_t cp = 0;
+        if (b < 0x80) { cp = (uint32_t)tolower(b); i += 1; }
+        else if ((b & 0xE0) == 0xC0 && i + 1 < slen) { cp = ((uint32_t)(b & 0x1F) << 6) | (src[i + 1] & 0x3F); i += 2; }
+        else if ((b & 0xF0) == 0xE0 && i + 2 < slen) { cp = ((uint32_t)(b & 0x0F) << 12) | ((uint32_t)(src[i + 1] & 0x3F) << 6) | (src[i + 2] & 0x3F); i += 3; }
+        else if ((b & 0xF8) == 0xF0 && i + 3 < slen) { cp = ((uint32_t)(b & 0x07) << 18) | ((uint32_t)(src[i + 1] & 0x3F) << 12) | ((uint32_t)(src[i + 2] & 0x3F) << 6) | (src[i + 3] & 0x3F); i += 4; }
+        else return false;
+        cps[ncp++] = cp;
+    }
+    size_t pos = 0;
+    if (cap < 5) return false;
+    memcpy(out, "xn--", 4); pos = 4;
+    uint32_t bcount = 0;
+    for (size_t j = 0; j < ncp; j++) {
+        if (cps[j] < 0x80) {
+            if (pos + 1 >= cap) return false;
+            out[pos++] = (char)cps[j];
+            bcount++;
+        }
+    }
+    uint32_t h = bcount;
+    if (bcount > 0) {
+        if (pos + 1 >= cap) return false;
+        out[pos++] = '-';
+    }
+    uint32_t n = 128, delta = 0, bias = 72;
+    while (h < ncp) {
+        uint32_t m = 0x110000u;
+        for (size_t j = 0; j < ncp; j++) if (cps[j] >= n && cps[j] < m) m = cps[j];
+        if (m == 0x110000u) return false;
+        delta += (m - n) * (h + 1);
+        n = m;
+        for (size_t j = 0; j < ncp; j++) {
+            if (cps[j] < n) delta++;
+            else if (cps[j] == n) {
+                uint32_t q = delta;
+                for (uint32_t k = 36; ; k += 36) {
+                    uint32_t t = (k <= bias) ? 1 : (k >= bias + 26 ? 26 : k - bias);
+                    if (q < t) break;
+                    if (pos + 1 >= cap) return false;
+                    out[pos++] = puny_digit(t + (q - t) % (36 - t));
+                    q = (q - t) / (36 - t);
+                }
+                if (pos + 1 >= cap) return false;
+                out[pos++] = puny_digit(q);
+                bias = puny_adapt(delta, h + 1, h == bcount);
+                delta = 0;
+                h++;
+            }
+        }
+        delta++; n++;
+    }
+    out[pos] = 0;
+    return true;
+}
+
+static bool idna_to_ascii(const char *in, char *out, size_t cap) {
+    if (!in || !cap) return false;
+    size_t opos = 0;
+    const char *p = in;
+    while (*p) {
+        const char *dot = strchr(p, '.');
+        size_t llen = dot ? (size_t)(dot - p) : strlen(p);
+        char lbuf[256];
+        if (!idna_label_to_ascii(p, llen, lbuf, sizeof lbuf)) return false;
+        size_t alen = strlen(lbuf);
+        if (opos + alen + (dot ? 2 : 1) > cap) return false;
+        memcpy(out + opos, lbuf, alen);
+        opos += alen;
+        if (dot) { out[opos++] = '.'; p = dot + 1; }
+        else break;
+    }
+    out[opos] = 0;
+    return true;
+}
+
+static bool ip_literal_matches(const char *a, const char *b) {
+    char ba[128], bb[128];
+    size_t la = strlen(a), lb = strlen(b);
+    if (la >= 2 && a[0] == '[' && a[la - 1] == ']') { a++; la -= 2; }
+    if (lb >= 2 && b[0] == '[' && b[lb - 1] == ']') { b++; lb -= 2; }
+    if (la >= sizeof ba || lb >= sizeof bb) return false;
+    memcpy(ba, a, la); ba[la] = 0;
+    memcpy(bb, b, lb); bb[lb] = 0;
+    uint8_t addrA[16], addrB[16];
+    if (inet_pton(AF_INET, ba, addrA) == 1 && inet_pton(AF_INET, bb, addrB) == 1)
+        return memcmp(addrA, addrB, 4) == 0;
+    if (inet_pton(AF_INET6, ba, addrA) == 1 && inet_pton(AF_INET6, bb, addrB) == 1)
+        return memcmp(addrA, addrB, 16) == 0;
+    return false;
+}
+
+static bool hostname_matches(const char *pat, const char *host) {
+    if (!pat || !host) return false;
+    if (ip_literal_matches(pat, host)) return true;
+    char apat[512], ahost[512];
+    const char *p = idna_to_ascii(pat, apat, sizeof apat) ? apat : pat;
+    const char *h = idna_to_ascii(host, ahost, sizeof ahost) ? ahost : host;
+    if (p[0] == '*' && p[1] == '.') {
+        const char *suffix = p + 1;
+        size_t hlen = strlen(h), slen = strlen(suffix);
+        if (hlen <= slen) return false;
+        if (strcasecmp(h + hlen - slen, suffix) != 0) return false;
+        const char *label_end = h + hlen - slen;
+        if (label_end == h) return false;
+        for (const char *q = h; q < label_end; q++) if (*q == '.') return false;
+        return true;
+    }
+    return strcasecmp(p, h) == 0;
 }
 
 static void fail_trust(SecTrustRef t, OSStatus status, CFIndex result) {
@@ -1005,10 +1222,57 @@ static void evaluate_core(SecTrustRef t) {
                 bool ok = false;
                 for (int s = 0; s < leaf->sanCount; s++) if (hostname_matches(leaf->sanDns[s], p->hostname)) ok = true;
                 for (int s = 0; s < leaf->sanIpCount; s++) if (hostname_matches(leaf->sanIps[s], p->hostname)) ok = true;
-                if (!ok && leaf->sanCount == 0 && leaf->cn) ok = hostname_matches(leaf->cn, p->hostname);
+                if (!ok && leaf->sanCount == 0 && leaf->sanIpCount == 0 && leaf->cn) ok = hostname_matches(leaf->cn, p->hostname);
                 if (!ok) add_fail(t, 0, "SSLHostname", -2147408896, ERR_NAME_MISMATCH, SUBTYPE_NAME);
             }
         }
+    }
+    for (CFIndex ci = 0; ci < t->chainCount && ci < 16; ci++) {
+        if (ts_eval_cert(t->chain[ci]) == 3) {
+            add_fail(t, ci, "TrustSettingDeny", -2147408842, ERR_NOT_TRUSTED, SUBTYPE_BLOCKED);
+        }
+    }
+    if (t->ocspResponses && t->chainCount >= 1) {
+        SecCertificateRef leaf = t->chain[0];
+        SecCertificateRef issuer = t->chainCount >= 2 ? t->chain[1] : t->chain[0];
+        const uint8_t *lp = leaf && leaf->der ? CFDataGetBytePtr(leaf->der) : NULL;
+        const uint8_t *ip = issuer && issuer->der ? CFDataGetBytePtr(issuer->der) : NULL;
+        X509 *xleaf = lp ? d2i_X509(NULL, &lp, CFDataGetLength(leaf->der)) : NULL;
+        X509 *xiss = ip ? d2i_X509(NULL, &ip, CFDataGetLength(issuer->der)) : NULL;
+        if (xleaf && xiss) {
+            CFIndex oc = CFArrayGetCount(t->ocspResponses);
+            for (CFIndex oi = 0; oi < oc; oi++) {
+                CFTypeRef item = CFArrayGetValueAtIndex(t->ocspResponses, oi);
+                if (!item || CFGetTypeID(item) != CFDataGetTypeID()) continue;
+                const uint8_t *rp = CFDataGetBytePtr((CFDataRef)item);
+                OCSP_RESPONSE *resp = d2i_OCSP_RESPONSE(NULL, &rp, CFDataGetLength((CFDataRef)item));
+                if (!resp) continue;
+                if (OCSP_response_status(resp) == OCSP_RESPONSE_STATUS_SUCCESSFUL) {
+                    OCSP_BASICRESP *bs = OCSP_response_get1_basic(resp);
+                    if (bs) {
+                        const EVP_MD *mds[2] = { EVP_sha1(), EVP_sha256() };
+                        for (int m = 0; m < 2; m++) {
+                            OCSP_CERTID *cid = OCSP_cert_to_id(mds[m], xleaf, xiss);
+                            if (!cid) continue;
+                            int status = 0, reason = 0;
+                            ASN1_GENERALIZEDTIME *revtime = NULL, *thisupd = NULL, *nextupd = NULL;
+                            if (OCSP_resp_find_status(bs, cid, &status, &reason, &revtime, &thisupd, &nextupd)) {
+                                if (status == V_OCSP_CERTSTATUS_REVOKED) {
+                                    add_fail(t, 0, "Revocation", -2147409652, -67820, SUBTYPE_BLOCKED);
+                                }
+                                OCSP_CERTID_free(cid);
+                                break;
+                            }
+                            OCSP_CERTID_free(cid);
+                        }
+                        OCSP_BASICRESP_free(bs);
+                    }
+                }
+                OCSP_RESPONSE_free(resp);
+            }
+        }
+        if (xleaf) X509_free(xleaf);
+        if (xiss) X509_free(xiss);
     }
     int bestSubtype = 99;
     for (CFIndex ci = 0; ci < t->chainCount && ci < 16; ci++) {
@@ -1544,10 +1808,33 @@ OSStatus SecTrustSetOCSPResponse(SecTrustRef trust, CFDictionaryRef response) {
     if (!trust) return ERR_PARAM;
     struct __SecTrust *t = (struct __SecTrust *)trust;
     if (t->magic != SEC_MAGIC_TRUST && CFGetTypeID(trust) != SecTrustGetTypeID()) return ERR_PARAM;
+    if (t->ocspResponses) { CFRelease(t->ocspResponses); t->ocspResponses = NULL; }
+    t->evaluated = false;
     if (!response) return 0;
-    if (CFGetTypeID(response) == CFDataGetTypeID()) return 0;
-    if (CFGetTypeID(response) != CFDictionaryGetTypeID() || CFDictionaryGetCount(response) == 0) return ERR_PARAM;
-    sec_unimpl_once("SecTrustSetOCSPResponse revocation checking");
+    CFTypeID tid = CFGetTypeID(response);
+    if (tid == CFDataGetTypeID()) {
+        const void *vals[1] = { response };
+        t->ocspResponses = CFArrayCreate(kCFAllocatorDefault, vals, 1, &kCFTypeArrayCallBacks);
+        return 0;
+    }
+    if (tid == CFArrayGetTypeID()) {
+        t->ocspResponses = CFArrayCreateCopy(kCFAllocatorDefault, (CFArrayRef)response);
+        return 0;
+    }
+    if (tid != CFDictionaryGetTypeID() || CFDictionaryGetCount(response) == 0) return ERR_PARAM;
+    CFIndex n = CFDictionaryGetCount(response);
+    const void **vals = malloc(sizeof(void *) * (size_t)n);
+    CFMutableArrayRef arr = CFArrayCreateMutable(kCFAllocatorDefault, n, &kCFTypeArrayCallBacks);
+    if (vals && arr) {
+        CFDictionaryGetKeysAndValues(response, NULL, vals);
+        for (CFIndex i = 0; i < n; i++) {
+            if (vals[i] && CFGetTypeID(vals[i]) == CFDataGetTypeID()) CFArrayAppendValue(arr, vals[i]);
+        }
+        t->ocspResponses = arr;
+    } else if (arr) {
+        CFRelease(arr);
+    }
+    free(vals);
     return 0;
 }
 

@@ -5,13 +5,18 @@ FMWK_VERSION = A
 VERSION = 61901.80.25
 
 HEADERS = eden/Security.h
-SRCS = eden/SecEdenTrust.c eden/SecEdenX509.c eden/SecEdenCertExt.c eden/SecEdenPolicyConsts.c eden/SecEdenRSA.c eden/SecEdenEC.c eden/SecEdenKeys.c eden/SecEdenKeychain.c eden/SecEdenTLS.c eden/SecEdenCode.c eden/SecEdenAuthorization.c eden/SecEdenCMS.c eden/SecEdenCmsApi.c eden/SecEdenCertFind.c eden/SecEdenTransform.c eden/SecEdenTransformKinds.c eden/SecEdenTransformCrypto.c eden/SecEdenCssm.c eden/SecEdenConstants.c eden/SecEdenStubs.c eden/SecEdenOIDs.c eden/SecEdenAsn1.c eden/SecEdenImportExport.c eden/SecEdenB66Data.c eden/SecEdenB68Policy.c eden/SecEdenB70Asn1.c eden/SecEdenB71Signer.c eden/SecEdenB73Protocol.c eden/SecEdenB75Session.c eden/SecEdenB80Framework.c eden/SecEdenB83Cert.c
+SRCS = eden/SecEdenTrust.c eden/SecEdenX509.c eden/SecEdenCertExt.c eden/SecEdenPolicyConsts.c eden/SecEdenRSA.c eden/SecEdenEC.c eden/SecEdenKeys.c eden/SecEdenKeychain.c eden/SecEdenStore.c eden/SecEdenSqlite.c eden/SecEdenTLS.c eden/SecEdenCode.c eden/SecEdenAuthorization.c eden/SecEdenCMS.c eden/SecEdenCmsApi.c eden/SecEdenCertFind.c eden/SecEdenTransform.c eden/SecEdenTransformKinds.c eden/SecEdenTransformCrypto.c eden/SecEdenCssm.c eden/SecEdenConstants.c eden/SecEdenStubs.c eden/SecEdenOIDs.c eden/SecEdenAsn1.c eden/SecEdenImportExport.c eden/SecEdenB66Data.c eden/SecEdenB68Policy.c eden/SecEdenB70Asn1.c eden/SecEdenB71Signer.c eden/SecEdenB73Protocol.c eden/SecEdenB75Session.c eden/SecEdenB80Framework.c eden/SecEdenB83Cert.c
 
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
-CFLAGS = -O2 -fblocks -I${.CURDIR:H}/CoreFoundation
+CFLAGS = -O2 -fblocks -I${.CURDIR:H}/CoreFoundation \
+	-I${.CURDIR}/../../Services/securityd \
+	-I${.CURDIR}/../../contrib/sqlite3 \
+	-I${SYSROOT_DIR}/usr/include \
+	-DSQLITE_THREADSAFE=1 -DUSE_PREAD=1 -DHAVE_USLEEP=1
 LDFLAGS = -Wl,-current_version,61901.80.25 -Wl,-compatibility_version,1.0.0 \
+	-L${SYSROOT_DIR}/usr/lib -lssl -lcrypto \
 	-framework CoreFoundation -lSystem -lz
 
 _copy_headers: ${.CURDIR}/eden/Security.h

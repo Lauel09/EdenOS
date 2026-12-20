@@ -4,6 +4,10 @@
 #include <stdlib.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <Block.h>
+#include <openssl/evp.h>
+#include <openssl/rand.h>
+#include <openssl/crypto.h>
 
 unsigned char *CC_SHA1(const void *data, uint32_t len, unsigned char *md);
 unsigned char *CC_SHA224(const void *data, uint32_t len, unsigned char *md);
@@ -38,6 +42,9 @@ struct __SecKey {
     uint8_t *ecY;
     CFIndex ecCoordLen;
     uint8_t *ecPriv;
+    uint8_t *edPub;
+    uint8_t *edPriv;
+    CFIndex edLen;
     uint8_t *symKey;
     CFIndex symLen;
     int symBits;
@@ -66,8 +73,13 @@ static uint8_t *dupb(const uint8_t *p, CFIndex n) {
 
 static void key_finalize(CFTypeRef cf) {
     struct __SecKey *k = (struct __SecKey *)cf;
+    if (k->d && k->dLen > 0) OPENSSL_cleanse(k->d, (size_t)k->dLen);
+    if (k->ecPriv && k->ecCoordLen > 0) OPENSSL_cleanse(k->ecPriv, (size_t)k->ecCoordLen);
+    if (k->edPriv && k->edLen > 0) OPENSSL_cleanse(k->edPriv, (size_t)k->edLen);
+    if (k->symKey && k->symLen > 0) OPENSSL_cleanse(k->symKey, (size_t)k->symLen);
     free(k->n); free(k->e); free(k->d); free(k->p); free(k->q);
-    free(k->ecX); free(k->ecY); free(k->ecPriv); free(k->symKey);
+    free(k->ecX); free(k->ecY); free(k->ecPriv);
+    free(k->edPub); free(k->edPriv); free(k->symKey);
 }
 
 static Boolean key_equal(CFTypeRef a, CFTypeRef b) {
@@ -92,6 +104,13 @@ static Boolean key_equal(CFTypeRef a, CFTypeRef b) {
         if (x->symLen != y->symLen || x->symAlg != y->symAlg) return false;
         return !x->symLen || memcmp(x->symKey, y->symKey, (size_t)x->symLen) == 0;
     }
+    if (x->kind == 4 || x->kind == 5) {
+        if (x->edLen != y->edLen) return false;
+        if (x->edLen && x->edPub && y->edPub && memcmp(x->edPub, y->edPub, (size_t)x->edLen)) return false;
+        if ((x->edPriv == NULL) != (y->edPriv == NULL)) return false;
+        if (x->edPriv && memcmp(x->edPriv, y->edPriv, (size_t)x->edLen)) return false;
+        return true;
+    }
     return false;
 }
 
@@ -102,6 +121,7 @@ static CFHashCode key_hash(CFTypeRef cf) {
     if (k->kind == 1) { p = k->n; n = k->nLen; }
     else if (k->kind == 2) { p = k->ecX; n = k->ecCoordLen; }
     else if (k->kind == 3) { p = k->symKey; n = k->symLen; }
+    else if (k->kind == 4 || k->kind == 5) { p = k->edPub; n = k->edLen; }
     for (CFIndex i = 0; p && i < n; i++) h = h * 131 + p[i];
     return h;
 }
@@ -157,6 +177,14 @@ static SecKeyRef key_copy_public_inner(struct __SecKey *src) {
         k->ecX = dupb(src->ecX, src->ecCoordLen);
         k->ecY = dupb(src->ecY, src->ecCoordLen);
         if (!k->ecX || !k->ecY) { CFRelease(k); return NULL; }
+        return k;
+    }
+    if ((src->kind == 4 || src->kind == 5) && src->edPub && src->edLen == 32) {
+        k->kind = src->kind;
+        k->keyClass = 0;
+        k->edLen = 32;
+        k->edPub = dupb(src->edPub, 32);
+        if (!k->edPub) { CFRelease(k); return NULL; }
         return k;
     }
     CFRelease(k);
@@ -223,7 +251,8 @@ SecKeyRef SecKeyCopyPublicKey(SecKeyRef key) {
     if (!is_key_obj(key)) return NULL;
     struct __SecKey *k = (struct __SecKey *)key;
     /* Apple returns the same object when the key already is public. */
-    if ((k->kind == 1 && !k->d) || (k->kind == 2 && !k->ecPriv)) return (SecKeyRef)CFRetain(key);
+    if ((k->kind == 1 && !k->d) || (k->kind == 2 && !k->ecPriv) ||
+        ((k->kind == 4 || k->kind == 5) && !k->edPriv)) return (SecKeyRef)CFRetain(key);
     return key_copy_public_inner(k);
 }
 
@@ -273,6 +302,9 @@ SecKeyRef SecKeyCreateDuplicate(SecKeyRef key) {
     if (src->ecX) { dst->ecX = dupb(src->ecX, src->ecCoordLen); }
     if (src->ecY) { dst->ecY = dupb(src->ecY, src->ecCoordLen); }
     if (src->ecPriv) { dst->ecPriv = dupb(src->ecPriv, src->ecCoordLen); }
+    dst->edLen = src->edLen;
+    if (src->edPub) { dst->edPub = dupb(src->edPub, src->edLen); }
+    if (src->edPriv) { dst->edPriv = dupb(src->edPriv, src->edLen); }
     return k;
 }
 
@@ -397,6 +429,14 @@ CFDataRef SecKeyCopyExternalRepresentation(SecKeyRef key, CFErrorRef *error) {
         CFDataRef d = CFDataCreate(kCFAllocatorDefault, buf, total);
         free(buf);
         return d;
+    }
+    if (k->kind == 4 || k->kind == 5) {
+        if (k->keyClass == 1 && k->edPriv && k->edLen == 32) {
+            return CFDataCreate(kCFAllocatorDefault, k->edPriv, 32);
+        }
+        if (k->edPub && k->edLen == 32) {
+            return CFDataCreate(kCFAllocatorDefault, k->edPub, 32);
+        }
     }
     if (k->kind == 3) {
         if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -67747, NULL);
@@ -771,6 +811,30 @@ SecKeyRef SecKeyCreateWithData(CFDataRef keyData, CFDictionaryRef attributes, CF
             }
         }
     }
+    if (!k && len == 32 && ktype && (CFEqual(ktype, kSecAttrKeyTypeEd25519) || CFEqual(ktype, kSecAttrKeyTypeX25519))) {
+        int nid = CFEqual(ktype, kSecAttrKeyTypeEd25519) ? EVP_PKEY_ED25519 : EVP_PKEY_X25519;
+        int kind = (nid == EVP_PKEY_ED25519) ? 4 : 5;
+        EVP_PKEY *pkey = wantPriv
+            ? EVP_PKEY_new_raw_private_key(nid, NULL, data, 32)
+            : EVP_PKEY_new_raw_public_key(nid, NULL, data, 32);
+        if (pkey) {
+            uint8_t pub[32];
+            size_t publen = sizeof(pub);
+            if (EVP_PKEY_get_raw_public_key(pkey, pub, &publen) == 1 && publen == 32) {
+                k = key_new();
+                if (k) {
+                    struct __SecKey *kk = (struct __SecKey *)k;
+                    kk->kind = kind;
+                    kk->keyClass = wantPriv ? 1 : 0;
+                    kk->edLen = 32;
+                    kk->edPub = dupb(pub, 32);
+                    if (wantPriv) kk->edPriv = dupb(data, 32);
+                    if (!kk->edPub || (wantPriv && !kk->edPriv)) { CFRelease(k); k = NULL; }
+                }
+            }
+            EVP_PKEY_free(pkey);
+        }
+    }
     if (k) {
         /* The declared key type and class must describe the parsed key:
            the host rejects an EC key asked for as RSA (and vice versa) and
@@ -778,7 +842,9 @@ SecKeyRef SecKeyCreateWithData(CFDataRef keyData, CFDictionaryRef attributes, CF
         struct __SecKey *kk = (struct __SecKey *)k;
         bool typeMismatch =
             (ktype && str_has_prefix(ktype, "42") && kk->kind != 1) ||
-            (ktype && str_has_prefix(ktype, "73") && kk->kind != 2);
+            (ktype && str_has_prefix(ktype, "73") && kk->kind != 2) ||
+            (ktype && CFEqual(ktype, kSecAttrKeyTypeEd25519) && kk->kind != 4) ||
+            (ktype && CFEqual(ktype, kSecAttrKeyTypeX25519) && kk->kind != 5);
         if (typeMismatch || (wantPriv && kk->keyClass != 1)) { CFRelease(k); k = NULL; }
     }
     if (k) { ((struct __SecKey *)k)->permanent = true; key_registry_add(k); }
@@ -846,6 +912,39 @@ SecKeyRef SecKeyCreateRandomKey(CFDictionaryRef parameters, CFErrorRef *error) {
         }
         return k;
     }
+    if (ktype && (CFEqual(ktype, kSecAttrKeyTypeEd25519) || CFEqual(ktype, kSecAttrKeyTypeX25519))) {
+        int nid = CFEqual(ktype, kSecAttrKeyTypeEd25519) ? EVP_PKEY_ED25519 : EVP_PKEY_X25519;
+        int kind = (nid == EVP_PKEY_ED25519) ? 4 : 5;
+        EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_id(nid, NULL);
+        EVP_PKEY *pkey = NULL;
+        if (pctx && EVP_PKEY_keygen_init(pctx) == 1 && EVP_PKEY_keygen(pctx, &pkey) == 1 && pkey) {
+            uint8_t pub[32], priv[32];
+            size_t publen = sizeof(pub), privlen = sizeof(priv);
+            if (EVP_PKEY_get_raw_public_key(pkey, pub, &publen) == 1 && publen == 32 &&
+                EVP_PKEY_get_raw_private_key(pkey, priv, &privlen) == 1 && privlen == 32) {
+                SecKeyRef k = key_new();
+                if (k) {
+                    struct __SecKey *kk = (struct __SecKey *)k;
+                    kk->kind = kind;
+                    kk->keyClass = 1;
+                    kk->permanent = perm;
+                    kk->edLen = 32;
+                    kk->edPub = dupb(pub, 32);
+                    kk->edPriv = dupb(priv, 32);
+                    OPENSSL_cleanse(priv, sizeof(priv));
+                    EVP_PKEY_free(pkey);
+                    EVP_PKEY_CTX_free(pctx);
+                    if (!kk->edPub || !kk->edPriv) { CFRelease(k); return NULL; }
+                    return k;
+                }
+            }
+            OPENSSL_cleanse(priv, sizeof(priv));
+        }
+        EVP_PKEY_free(pkey);
+        EVP_PKEY_CTX_free(pctx);
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        return NULL;
+    }
     if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ktype ? ERR_UNIMPL : ERR_PARAM, NULL);
     return NULL;
 }
@@ -863,6 +962,9 @@ CFDictionaryRef SecKeyCopyAttributes(SecKeyRef key) {
     } else if (k->kind == 2) {
         bits = k->ecCurve == SEC_EC_P256 ? 256 : k->ecCurve == SEC_EC_P384 ? 384 : 521;
         CFDictionarySetValue(d, kSecAttrKeyType, kSecAttrKeyTypeEC);
+    } else if (k->kind == 4 || k->kind == 5) {
+        bits = 256;
+        CFDictionarySetValue(d, kSecAttrKeyType, k->kind == 4 ? kSecAttrKeyTypeEd25519 : kSecAttrKeyTypeX25519);
     } else if (k->kind == 3) {
         CFDictionarySetValue(d, kSecClass, kSecClassKey);
         CFNumberRef sbn = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongType, &(long){(long)k->symBits});
@@ -938,6 +1040,8 @@ CFDictionaryRef SecKeyCopyAttributes(SecKeyRef key) {
 typedef struct {
     int valid;
     int isEC;       /* ECDSA family */
+    int isEd25519;  /* Ed25519 / EdDSA */
+    int isX25519;   /* X25519 key exchange */
     int isECIES;
     int isECDH;
     int isEnc;      /* encryption family */
@@ -965,6 +1069,8 @@ static AlgInfo parse_alg(CFStringRef alg) {
     if (!CFStringGetCString(alg, buf, sizeof buf, kCFStringEncodingUTF8)) return a;
     a.hash = hash_from_name(buf);
     a.isEC = strstr(buf, ":ECDSA:") != NULL;
+    a.isEd25519 = strstr(buf, ":Ed25519") != NULL || strstr(buf, ":EdDSA") != NULL;
+    a.isX25519 = strstr(buf, ":X25519") != NULL;
     a.isECIES = strstr(buf, ":ECIES:") != NULL;
     a.isECDH = strstr(buf, ":keyexchange:") != NULL;
     a.isEnc = strstr(buf, ":encrypt:") != NULL;
@@ -972,13 +1078,14 @@ static AlgInfo parse_alg(CFStringRef alg) {
     a.isPSS = strstr(buf, ":PSS:") != NULL || strstr(buf, "digest-PSS:") != NULL;
     a.rfc4754 = strstr(buf, "RFC4754") != NULL;
     a.variableIV = strstr(buf, "AESGCM-KDFIV") != NULL;
-    if (!a.isEC && !a.isECIES && !a.isECDH && !a.isEnc && strstr(buf, ":sign:RSA:") == NULL) return a;
+    if (!a.isEC && !a.isEd25519 && !a.isX25519 && !a.isECIES && !a.isECDH && !a.isEnc && strstr(buf, ":sign:RSA:") == NULL) return a;
     if (strstr(buf, ":raw") != NULL && !a.isDigest) a.raw = 1;
     if (strcmp(buf, "algid:sign:RSA:digest-PKCS1v15") == 0) a.digestRaw = 1;
     if (a.isEC && a.isDigest && !a.hash) a.noHash = 1;
     if (a.isEC && strcmp(buf, "algid:sign:ECDSA:RFC4754") == 0) { a.isDigest = 1; a.noHash = 1; }
     a.valid = 1;
-    if (a.raw && !a.hash && !a.isDigest && !a.isEC) { /* raw RSA: ok */ }
+    if (a.isEd25519 || a.isX25519) { /* Ed25519 / X25519: ok */ }
+    else if (a.raw && !a.hash && !a.isDigest && !a.isEC) { /* raw RSA: ok */ }
     else if (!a.hash && !a.noHash && !a.raw && !a.digestRaw && !a.isEnc && !a.isECDH) a.valid = 0;
     return a;
 }
@@ -1105,6 +1212,19 @@ CFDataRef SecKeyCreateSignature(SecKeyRef key, SecKeyAlgorithm algorithm, CFData
     struct __SecKey *k = (struct __SecKey *)key;
     const uint8_t *dptr = CFDataGetBytePtr(dataToSign);
     CFIndex dlen = CFDataGetLength(dataToSign);
+    if (a.isEd25519) {
+        if (k->kind != 4 || !k->edPriv || k->edLen != 32) { set_err(error, ERR_PARAM); return NULL; }
+        EVP_PKEY *pkey = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, k->edPriv, 32);
+        EVP_MD_CTX *mctx = pkey ? EVP_MD_CTX_new() : NULL;
+        uint8_t sig[64];
+        size_t slen = sizeof(sig);
+        int ok = (mctx && EVP_DigestSignInit(mctx, NULL, NULL, NULL, pkey) == 1 &&
+                  EVP_DigestSign(mctx, sig, &slen, dptr, (size_t)dlen) == 1);
+        EVP_MD_CTX_free(mctx);
+        EVP_PKEY_free(pkey);
+        if (!ok) { set_err(error, ERR_PARAM); return NULL; }
+        return CFDataCreate(kCFAllocatorDefault, sig, (CFIndex)slen);
+    }
     if (!a.isEC) {
         if (k->kind != 1 || !k->d || !k->n) { set_err(error, ERR_PARAM); return NULL; }
         uint8_t *sig = malloc((size_t)(k->nLen ? k->nLen : 1));
@@ -1198,6 +1318,17 @@ Boolean SecKeyVerifySignature(SecKeyRef key, SecKeyAlgorithm algorithm, CFDataRe
     CFIndex dlen = CFDataGetLength(signedData);
     const uint8_t *sig = CFDataGetBytePtr(signature);
     CFIndex siglen = CFDataGetLength(signature);
+    if (a.isEd25519) {
+        if (k->kind != 4 || !k->edPub || k->edLen != 32) { set_err(error, ERR_PARAM); return false; }
+        EVP_PKEY *pkey = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL, k->edPub, 32);
+        EVP_MD_CTX *mctx = pkey ? EVP_MD_CTX_new() : NULL;
+        int ok = (mctx && EVP_DigestVerifyInit(mctx, NULL, NULL, NULL, pkey) == 1 &&
+                  EVP_DigestVerify(mctx, sig, (size_t)siglen, dptr, (size_t)dlen) == 1);
+        EVP_MD_CTX_free(mctx);
+        EVP_PKEY_free(pkey);
+        if (!ok) set_err(error, -67808);
+        return ok ? true : false;
+    }
     if (!a.isEC) {
         if (k->kind != 1 || !k->n || !k->e) { set_err(error, ERR_PARAM); return false; }
         int ok = 0;
@@ -1274,6 +1405,7 @@ size_t SecKeyGetBlockSize(SecKeyRef key) {
     struct __SecKey *k = (struct __SecKey *)key;
     if (k->kind == 1) return (size_t)k->nLen;
     if (k->kind == 2) return (size_t)k->ecCoordLen;
+    if (k->kind == 4 || k->kind == 5) return (size_t)k->edLen;
     if (k->kind == 3) return (k->symAlg == 1 || k->symAlg == 2) ? 8 : 16;
     return 0;
 }
@@ -1327,9 +1459,19 @@ Boolean SecKeyIsAlgorithmSupported(SecKeyRef key, SecKeyOperationType operation,
             case kSecKeyOperationTypeVerify: return ecSig && k->ecPriv == NULL;
             case kSecKeyOperationTypeEncrypt: return a.isECIES && k->keyClass == 0;
             case kSecKeyOperationTypeDecrypt: return a.isECIES && k->ecPriv != NULL;
-            case kSecKeyOperationTypeKeyExchange: return a.isECDH && k->ecPriv != NULL;
+            case kSecKeyOperationTypeKeyExchange: return a.isECDH && !a.isX25519 && k->ecPriv != NULL;
             default: return false;
         }
+    }
+    if (k->kind == 4) {
+        switch (operation) {
+            case kSecKeyOperationTypeSign: return a.isEd25519 && k->edPriv != NULL;
+            case kSecKeyOperationTypeVerify: return a.isEd25519 && k->edPub != NULL;
+            default: return false;
+        }
+    }
+    if (k->kind == 5) {
+        return operation == kSecKeyOperationTypeKeyExchange && a.isX25519 && k->edPriv != NULL;
     }
     return false;
 }
@@ -1364,6 +1506,27 @@ CFDataRef SecKeyCopyKeyExchangeResult(SecKeyRef privateKey, SecKeyAlgorithm algo
     }
     struct __SecKey *priv = (struct __SecKey *)privateKey;
     struct __SecKey *peer = (struct __SecKey *)publicKey;
+    if (a.isX25519 || priv->kind == 5) {
+        if (priv->kind != 5 || !priv->edPriv || peer->kind != 5 || !peer->edPub) {
+            set_err(error, ERR_PARAM);
+            return NULL;
+        }
+        EVP_PKEY *kp = EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, NULL, priv->edPriv, 32);
+        EVP_PKEY *pp = EVP_PKEY_new_raw_public_key(EVP_PKEY_X25519, NULL, peer->edPub, 32);
+        EVP_PKEY_CTX *dctx = kp ? EVP_PKEY_CTX_new(kp, NULL) : NULL;
+        uint8_t secret[32];
+        size_t slen = sizeof(secret);
+        int ok = (dctx && pp && EVP_PKEY_derive_init(dctx) == 1 &&
+                  EVP_PKEY_derive_set_peer(dctx, pp) == 1 &&
+                  EVP_PKEY_derive(dctx, secret, &slen) == 1 && slen == 32);
+        EVP_PKEY_CTX_free(dctx);
+        EVP_PKEY_free(pp);
+        EVP_PKEY_free(kp);
+        if (!ok) { set_err(error, ERR_PARAM); return NULL; }
+        CFDataRef r = CFDataCreate(kCFAllocatorDefault, secret, 32);
+        OPENSSL_cleanse(secret, sizeof(secret));
+        return r;
+    }
     if (priv->kind != 2 || !priv->ecPriv || peer->kind != 2 || !peer->ecX || !peer->ecY || peer->ecCurve != priv->ecCurve) {
         set_err(error, ERR_PARAM);
         return NULL;
@@ -1397,97 +1560,36 @@ CFDataRef SecKeyCopyKeyExchangeResult(SecKeyRef privateKey, SecKeyAlgorithm algo
     return r;
 }
 
-typedef void *CCCryptorRef;
-typedef int CCCryptorStatus;
-CCCryptorStatus CCCryptorCreateWithMode(int op, uint32_t mode, uint32_t alg, uint32_t padding, const void *iv, const void *key, size_t keyLength, const void *tweak, size_t tweakLength, int numRounds, uint32_t options, CCCryptorRef *cryptorRef);
-CCCryptorStatus CCCryptorUpdate(CCCryptorRef ref, const void *dataIn, size_t dataInLength, void *dataOut, size_t dataOutCapacity, size_t *dataOutMoved);
-CCCryptorStatus CCCryptorFinal(CCCryptorRef ref, void *dataOut, size_t dataOutCapacity, size_t *dataOutMoved);
-CCCryptorStatus CCCryptorRelease(CCCryptorRef ref);
-static int aes_ecb_crypt(const uint8_t *key, size_t klen, const uint8_t *in, uint8_t *out) {
-    CCCryptorRef ref = NULL;
-    CCCryptorStatus st = CCCryptorCreateWithMode(0, 1, 0, 0, NULL, key, klen, NULL, 0, 0, 0, &ref);
-    if (st != 0 || !ref) return 0;
-    size_t moved = 0, fimoved = 0;
-    st = CCCryptorUpdate(ref, in, 16, out, 16, &moved);
-    if (st == 0 && moved < 16) st = CCCryptorFinal(ref, out + moved, 16 - moved, &fimoved);
-    CCCryptorRelease(ref);
-    return st == 0;
-}
-static void ghash_mul(const uint8_t *x, const uint8_t *y, uint8_t *out) {
-    uint8_t z[16] = {0};
-    uint8_t v[16];
-    memcpy(v, y, 16);
-    for (int i = 0; i < 128; i++) {
-        int bit = (x[i / 8] >> (7 - (i % 8))) & 1;
-        if (bit) for (int j = 0; j < 16; j++) z[j] ^= v[j];
-        int lsb = v[15] & 1;
-        for (int j = 15; j > 0; j--) v[j] = (uint8_t)((v[j] >> 1) | (v[j - 1] << 7));
-        v[0] >>= 1;
-        if (lsb) v[0] ^= 0xe1;
-    }
-    memcpy(out, z, 16);
-}
-static void ghash_update(const uint8_t *h, const uint8_t *data, size_t len, uint8_t *y) {
-    size_t off = 0;
-    while (off < len) {
-        uint8_t block[16] = {0};
-        size_t take = len - off < 16 ? len - off : 16;
-        memcpy(block, data + off, take);
-        for (int i = 0; i < 16; i++) y[i] ^= block[i];
-        uint8_t out[16];
-        ghash_mul(y, h, out);
-        memcpy(y, out, 16);
-        off += take;
-    }
-}
-static void gcm_j0(const uint8_t *nonce, size_t nlen, uint8_t *j0) {
-    memset(j0, 0, 16);
-    if (nlen == 12) {
-        memcpy(j0, nonce, 12);
-        j0[15] = 1;
-    }
-}
 static int gcm_crypt(int encrypt, const uint8_t *key, size_t klen, const uint8_t *nonce, size_t nlen,
                      const uint8_t *in, size_t len, uint8_t *out, uint8_t *tag) {
-    uint8_t h[16] = {0};
-    if (!aes_ecb_crypt(key, klen, h, h)) return 0;
-    uint8_t j0[16];
-    if (nlen == 12) {
-        gcm_j0(nonce, nlen, j0);
+    const EVP_CIPHER *cipher = (klen == 16) ? EVP_aes_128_gcm() :
+                               (klen == 24) ? EVP_aes_192_gcm() :
+                               (klen == 32) ? EVP_aes_256_gcm() : NULL;
+    if (!cipher) return 0;
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    if (!ctx) return 0;
+    int ok = 0, outl = 0, finl = 0;
+    if (encrypt) {
+        if (EVP_EncryptInit_ex(ctx, cipher, NULL, NULL, NULL) == 1 &&
+            EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, (int)nlen, NULL) == 1 &&
+            EVP_EncryptInit_ex(ctx, NULL, NULL, key, nonce) == 1 &&
+            (len == 0 || EVP_EncryptUpdate(ctx, out, &outl, in, (int)len) == 1) &&
+            EVP_EncryptFinal_ex(ctx, out + outl, &finl) == 1 &&
+            EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, tag) == 1) {
+            ok = 1;
+        }
     } else {
-        /* GHASH-derived J0 for non-96-bit nonce (NIST SP 800-38D 7.2) */
-        uint8_t y[16] = {0};
-        ghash_update(h, nonce, nlen, y);
-        uint8_t lens[16] = {0};
-        uint64_t nbits = (uint64_t)nlen * 8;
-        for (int i = 0; i < 8; i++) lens[8 + i] = (uint8_t)(nbits >> (56 - 8 * i));
-        ghash_update(h, lens, 16, y);
-        memcpy(j0, y, 16);
+        if (EVP_DecryptInit_ex(ctx, cipher, NULL, NULL, NULL) == 1 &&
+            EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, (int)nlen, NULL) == 1 &&
+            EVP_DecryptInit_ex(ctx, NULL, NULL, key, nonce) == 1 &&
+            (len == 0 || EVP_DecryptUpdate(ctx, out, &outl, in, (int)len) == 1) &&
+            EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, 16, tag) == 1 &&
+            EVP_DecryptFinal_ex(ctx, out + outl, &finl) == 1) {
+            ok = 1;
+        }
     }
-    uint8_t y[16] = {0};
-    if (!encrypt) ghash_update(h, in, len, y);
-    uint8_t ctr0[16];
-    memcpy(ctr0, j0, 16);
-    size_t off = 0;
-    while (off < len) {
-        uint32_t ctr = ((uint32_t)ctr0[12] << 24) | ((uint32_t)ctr0[13] << 16) | ((uint32_t)ctr0[14] << 8) | ctr0[15];
-        ctr++;
-        ctr0[12] = (uint8_t)(ctr >> 24); ctr0[13] = (uint8_t)(ctr >> 16); ctr0[14] = (uint8_t)(ctr >> 8); ctr0[15] = (uint8_t)ctr;
-        uint8_t ks[16];
-        if (!aes_ecb_crypt(key, klen, ctr0, ks)) return 0;
-        size_t take = len - off < 16 ? len - off : 16;
-        for (size_t i = 0; i < take; i++) out[off + i] = (uint8_t)(in[off + i] ^ ks[i]);
-        off += take;
-    }
-    if (encrypt) ghash_update(h, out, len, y);
-    uint8_t lens[16] = {0};
-    uint64_t clen = (uint64_t)len * 8;
-    for (int i = 0; i < 8; i++) lens[8 + i] = (uint8_t)(clen >> (56 - 8 * i));
-    ghash_update(h, lens, 16, y);
-    uint8_t ej0[16];
-    if (!aes_ecb_crypt(key, klen, j0, ej0)) return 0;
-    for (int i = 0; i < 16; i++) tag[i] = (uint8_t)(ej0[i] ^ y[i]);
-    return 1;
+    EVP_CIPHER_CTX_free(ctx);
+    return ok;
 }
 
 static int mgf1(int code, const uint8_t *seed, CFIndex seedLen, uint8_t *out, CFIndex outLen) {
@@ -1641,8 +1743,8 @@ static CFDataRef ecies_decrypt(struct __SecKey *k, AlgInfo *a, CFDataRef ciphert
     uint8_t *out = malloc((size_t)(mlen ? mlen : 1));
     if (!out) return NULL;
     uint8_t tag[16];
+    memcpy(tag, cb + ephLen + mlen, 16);
     int ok = gcm_crypt(0, stream, 16, iv, 16, cb + ephLen, (size_t)mlen, out, tag);
-    if (ok) ok = memcmp(tag, cb + ephLen + mlen, 16) == 0;
     CFDataRef r = ok ? CFDataCreate(kCFAllocatorDefault, out, mlen) : NULL;
     free(out);
     return r;
@@ -1760,8 +1862,8 @@ CFDataRef SecKeyCreateDecryptedData(SecKeyRef key, SecKeyAlgorithm algorithm, CF
         if (!out) return NULL;
         uint8_t ivzero[12] = {0};
         uint8_t tag[16];
+        memcpy(tag, ct + clen - 16, 16);
         ok = gcm_crypt(0, aeskey, 16, ivzero, 12, ct + klen, (size_t)bodylen, out, tag);
-        if (ok) ok = memcmp(tag, ct + clen - 16, 16) == 0;
         CFDataRef r = ok ? CFDataCreate(kCFAllocatorDefault, out, bodylen) : NULL;
         free(out);
         if (!r) set_err(error, ERR_PARAM);
@@ -1890,8 +1992,26 @@ OSStatus SecKeyCopyPersistentRef(SecKeyRef key, CFDataRef *persistentRef) {
     if (!persistentRef) return ERR_PARAM;
     *persistentRef = NULL;
     if (!is_key_obj(key)) return ERR_PARAM;
-    sec_unimpl_once("SecKeyCopyPersistentRef");
-    return ERR_NOT_FOUND;
+    CFDataRef ext = SecKeyCopyExternalRepresentation(key, NULL);
+    uint8_t buf[36];
+    memcpy(buf, "EDKP", 4);
+    if (ext) {
+        unsigned int dlen = 0;
+        EVP_Digest(CFDataGetBytePtr(ext), (size_t)CFDataGetLength(ext), buf + 4, &dlen, EVP_sha256(), NULL);
+        CFRelease(ext);
+    } else {
+        struct __SecKey *k = (struct __SecKey *)key;
+        if (k->kind == 3 && k->symKey && k->symLen > 0) {
+            unsigned int dlen = 0;
+            EVP_Digest(k->symKey, (size_t)k->symLen, buf + 4, &dlen, EVP_sha256(), NULL);
+        } else {
+            uintptr_t ptr = (uintptr_t)key;
+            unsigned int dlen = 0;
+            EVP_Digest(&ptr, sizeof(ptr), buf + 4, &dlen, EVP_sha256(), NULL);
+        }
+    }
+    *persistentRef = CFDataCreate(kCFAllocatorDefault, buf, sizeof(buf));
+    return *persistentRef ? 0 : ERR_PARAM;
 }
 
 static void ad_set(CFMutableDictionaryRef d, const char *name, CFTypeRef v) {
@@ -2105,15 +2225,23 @@ OSStatus SecKeyGeneratePair(CFDictionaryRef parameters, SecKeyRef *publicKey, Se
 }
 
 void SecKeyGeneratePairAsync(CFDictionaryRef parameters, dispatch_queue_t deliveryQueue, SecKeyGeneratePairBlock result) {
-    (void)deliveryQueue;
-    SecKeyRef pub = NULL, priv = NULL;
-    CFErrorRef err = NULL;
-    OSStatus st = SecKeyGeneratePair(parameters, &pub, &priv);
-    if (st) err = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, st, NULL);
-    if (result) result(pub, priv, err);
-    if (err) CFRelease(err);
-    if (pub) CFRelease(pub);
-    if (priv) CFRelease(priv);
+    CFDictionaryRef paramsCopy = parameters ? CFDictionaryCreateCopy(kCFAllocatorDefault, parameters) : NULL;
+    SecKeyGeneratePairBlock blockCopy = result ? Block_copy(result) : NULL;
+    dispatch_queue_t target = deliveryQueue ? deliveryQueue : dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0);
+    dispatch_async(target, ^{
+        SecKeyRef pub = NULL, priv = NULL;
+        CFErrorRef err = NULL;
+        OSStatus st = SecKeyGeneratePair(paramsCopy, &pub, &priv);
+        if (st) err = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, st, NULL);
+        if (blockCopy) {
+            blockCopy(pub, priv, err);
+            Block_release(blockCopy);
+        }
+        if (err) CFRelease(err);
+        if (pub) CFRelease(pub);
+        if (priv) CFRelease(priv);
+        if (paramsCopy) CFRelease(paramsCopy);
+    });
 }
 
 static bool param_cfstring_eq(CFDictionaryRef params, CFStringRef key, CFStringRef value) {
@@ -2255,30 +2383,6 @@ OSStatus SecKeyGetCSSMKey(SecKeyRef key, const void **cssmKey) {
     return 0;
 }
 
-typedef unsigned char *(*eden_hash_fn)(const void *, uint32_t, unsigned char *);
-static unsigned char *eden_sha224(const void *d, uint32_t n, unsigned char *m) { return CC_SHA224(d, n, m); }
-static unsigned char *eden_sha384(const void *d, uint32_t n, unsigned char *m) { return CC_SHA384(d, n, m); }
-static unsigned char *eden_sha512(const void *d, uint32_t n, unsigned char *m) { return CC_SHA512(d, n, m); }
-static void eden_hmac(eden_hash_fn hash, uint32_t block, uint32_t outlen, const uint8_t *key, size_t keylen, const uint8_t *data, size_t datalen, uint8_t *out) {
-    uint8_t k0[128];
-    memset(k0, 0, sizeof(k0));
-    if (keylen > block) {
-        uint8_t kh[64];
-        hash(key, (uint32_t)keylen, kh);
-        memcpy(k0, kh, outlen);
-    } else if (keylen) memcpy(k0, key, keylen);
-    uint8_t *buf = malloc((size_t)block + (datalen > outlen ? datalen : outlen));
-    uint8_t inner[64];
-    if (!buf) return;
-    for (uint32_t i = 0; i < block; i++) buf[i] = (uint8_t)(k0[i] ^ 0x36);
-    memcpy(buf + block, data, datalen);
-    hash(buf, (uint32_t)(block + datalen), inner);
-    for (uint32_t i = 0; i < block; i++) buf[i] = (uint8_t)(k0[i] ^ 0x5c);
-    memcpy(buf + block, inner, outlen);
-    hash(buf, (uint32_t)(block + outlen), out);
-    free(buf);
-}
-
 SecKeyRef SecKeyDeriveFromPassword(CFStringRef password, CFDictionaryRef parameters, CFErrorRef *error) {
     if (error) *error = NULL;
     if (!password || !parameters) {
@@ -2305,15 +2409,15 @@ SecKeyRef SecKeyDeriveFromPassword(CFStringRef password, CFDictionaryRef paramet
         CFNumberGetValue(rn, kCFNumberLongType, &rv);
         if (rv > 0) rounds = rv;
     }
-    eden_hash_fn hash = (eden_hash_fn)CC_SHA256;
-    uint32_t block = 64, outlen = 32;
+    const EVP_MD *md = EVP_sha256();
     CFTypeRef prf = CFDictionaryGetValue(parameters, kSecAttrPRF);
     if (prf && CFGetTypeID(prf) == CFStringGetTypeID()) {
-        if (CFEqual(prf, kSecAttrPRFHmacAlgSHA224)) { hash = eden_sha224; outlen = 28; }
-        else if (CFEqual(prf, kSecAttrPRFHmacAlgSHA256)) { hash = (eden_hash_fn)CC_SHA256; outlen = 32; }
-        else if (CFEqual(prf, kSecAttrPRFHmacAlgSHA384)) { hash = eden_sha384; block = 128; outlen = 48; }
-        else if (CFEqual(prf, kSecAttrPRFHmacAlgSHA512)) { hash = eden_sha512; block = 128; outlen = 64; }
-        else if (!CFEqual(prf, kSecAttrPRFHmacAlgSHA1)) {
+        if (CFEqual(prf, kSecAttrPRFHmacAlgSHA1)) md = EVP_sha1();
+        else if (CFEqual(prf, kSecAttrPRFHmacAlgSHA224)) md = EVP_sha224();
+        else if (CFEqual(prf, kSecAttrPRFHmacAlgSHA256)) md = EVP_sha256();
+        else if (CFEqual(prf, kSecAttrPRFHmacAlgSHA384)) md = EVP_sha384();
+        else if (CFEqual(prf, kSecAttrPRFHmacAlgSHA512)) md = EVP_sha512();
+        else {
             if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
             return NULL;
         }
@@ -2323,49 +2427,97 @@ SecKeyRef SecKeyDeriveFromPassword(CFStringRef password, CFDictionaryRef paramet
     char *pw = malloc((size_t)(bufsz > 0 ? bufsz : 1));
     if (!pw) return NULL;
     if (!CFStringGetCString(password, pw, bufsz, kCFStringEncodingUTF8)) { free(pw); return NULL; }
-    size_t pwbytelen = strlen(pw);
-    const uint8_t *salt = CFDataGetBytePtr(saltv);
-    CFIndex saltlen = CFDataGetLength(saltv);
     uint8_t *derived = malloc((size_t)nbytes);
-    uint8_t *u = malloc(outlen);
-    uint8_t *t = malloc(outlen);
-    uint8_t *msg = malloc((size_t)saltlen + 4);
-    if (!derived || !u || !t || !msg) { free(pw); free(derived); free(u); free(t); free(msg); return NULL; }
-    size_t done = 0;
-    for (uint32_t blk = 1; done < (size_t)nbytes; blk++) {
-        if (saltlen) memcpy(msg, salt, (size_t)saltlen);
-        msg[saltlen + 0] = (uint8_t)(blk >> 24);
-        msg[saltlen + 1] = (uint8_t)(blk >> 16);
-        msg[saltlen + 2] = (uint8_t)(blk >> 8);
-        msg[saltlen + 3] = (uint8_t)blk;
-        eden_hmac(hash, block, outlen, (const uint8_t *)pw, pwbytelen, msg, (size_t)saltlen + 4, u);
-        memcpy(t, u, outlen);
-        for (long r = 1; r < rounds; r++) {
-            eden_hmac(hash, block, outlen, (const uint8_t *)pw, pwbytelen, u, outlen, u);
-            for (uint32_t i = 0; i < outlen; i++) t[i] ^= u[i];
-        }
-        size_t take = outlen < (size_t)nbytes - done ? outlen : (size_t)nbytes - done;
-        memcpy(derived + done, t, take);
-        done += take;
+    if (!derived) { OPENSSL_cleanse(pw, strlen(pw)); free(pw); return NULL; }
+    int ok = PKCS5_PBKDF2_HMAC(pw, (int)strlen(pw),
+                               CFDataGetBytePtr(saltv), (int)CFDataGetLength(saltv),
+                               (int)rounds, md, (int)nbytes, derived);
+    OPENSSL_cleanse(pw, strlen(pw));
+    free(pw);
+    if (ok != 1) {
+        OPENSSL_cleanse(derived, (size_t)nbytes);
+        free(derived);
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -67671, NULL);
+        return NULL;
     }
-    free(pw); free(u); free(t); free(msg);
     SecKeyRef k = sym_key_new(derived, nbytes, false, 0);
+    OPENSSL_cleanse(derived, (size_t)nbytes);
     free(derived);
     return k;
 }
 
-CFDataRef SecKeyWrapSymmetric(SecKeyRef keyToWrap, SecKeyRef wrappingKey, CFDictionaryRef parameters, CFErrorRef *error) {
-    (void)keyToWrap; (void)wrappingKey; (void)parameters;
-    sec_unimpl_once("SecKeyWrapSymmetric");
-    if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -4, NULL);
+static const EVP_CIPHER *aes_wrap_cipher_for_len(CFIndex klen) {
+    if (klen == 16) return EVP_aes_128_wrap();
+    if (klen == 24) return EVP_aes_192_wrap();
+    if (klen == 32) return EVP_aes_256_wrap();
     return NULL;
 }
 
+CFDataRef SecKeyWrapSymmetric(SecKeyRef keyToWrap, SecKeyRef wrappingKey, CFDictionaryRef parameters, CFErrorRef *error) {
+    (void)parameters;
+    if (error) *error = NULL;
+    if (!is_key_obj(keyToWrap) || !is_key_obj(wrappingKey)) {
+        set_err(error, ERR_PARAM);
+        return NULL;
+    }
+    struct __SecKey *kt = (struct __SecKey *)keyToWrap;
+    struct __SecKey *kw = (struct __SecKey *)wrappingKey;
+    if (kt->kind != 3 || !kt->symKey || kt->symLen < 16 || (kt->symLen % 8) != 0 ||
+        kw->kind != 3 || !kw->symKey) {
+        set_err(error, ERR_PARAM);
+        return NULL;
+    }
+    const EVP_CIPHER *cipher = aes_wrap_cipher_for_len(kw->symLen);
+    if (!cipher) { set_err(error, ERR_PARAM); return NULL; }
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    uint8_t *out = malloc((size_t)kt->symLen + 16);
+    CFDataRef res = NULL;
+    int outl = 0, finl = 0;
+    if (ctx && out) {
+        EVP_CIPHER_CTX_set_flags(ctx, EVP_CIPHER_CTX_FLAG_WRAP_ALLOW);
+        if (EVP_EncryptInit_ex(ctx, cipher, NULL, kw->symKey, NULL) == 1 &&
+            EVP_EncryptUpdate(ctx, out, &outl, kt->symKey, (int)kt->symLen) == 1 &&
+            EVP_EncryptFinal_ex(ctx, out + outl, &finl) == 1) {
+            res = CFDataCreate(kCFAllocatorDefault, out, (CFIndex)(outl + finl));
+        }
+    }
+    EVP_CIPHER_CTX_free(ctx);
+    free(out);
+    if (!res) set_err(error, -67808);
+    return res;
+}
+
 SecKeyRef SecKeyUnwrapSymmetric(CFDataRef *keyToUnwrap, SecKeyRef unwrappingKey, CFDictionaryRef parameters, CFErrorRef *error) {
-    (void)keyToUnwrap; (void)unwrappingKey; (void)parameters;
-    sec_unimpl_once("SecKeyUnwrapSymmetric");
-    if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -4, NULL);
-    return NULL;
+    (void)parameters;
+    if (error) *error = NULL;
+    if (!keyToUnwrap || !*keyToUnwrap || CFGetTypeID(*keyToUnwrap) != CFDataGetTypeID() || !is_key_obj(unwrappingKey)) {
+        set_err(error, ERR_PARAM);
+        return NULL;
+    }
+    struct __SecKey *kw = (struct __SecKey *)unwrappingKey;
+    CFIndex clen = CFDataGetLength(*keyToUnwrap);
+    if (kw->kind != 3 || !kw->symKey || clen < 24 || (clen % 8) != 0) {
+        set_err(error, ERR_PARAM);
+        return NULL;
+    }
+    const EVP_CIPHER *cipher = aes_wrap_cipher_for_len(kw->symLen);
+    if (!cipher) { set_err(error, ERR_PARAM); return NULL; }
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    uint8_t *out = malloc((size_t)clen);
+    SecKeyRef res = NULL;
+    int outl = 0, finl = 0;
+    if (ctx && out) {
+        EVP_CIPHER_CTX_set_flags(ctx, EVP_CIPHER_CTX_FLAG_WRAP_ALLOW);
+        if (EVP_DecryptInit_ex(ctx, cipher, NULL, kw->symKey, NULL) == 1 &&
+            EVP_DecryptUpdate(ctx, out, &outl, CFDataGetBytePtr(*keyToUnwrap), (int)clen) == 1 &&
+            EVP_DecryptFinal_ex(ctx, out + outl, &finl) == 1) {
+            res = sym_key_new(out, (CFIndex)(outl + finl), false, 0);
+        }
+    }
+    if (out) { OPENSSL_cleanse(out, (size_t)clen); free(out); }
+    EVP_CIPHER_CTX_free(ctx);
+    if (!res) set_err(error, -67808);
+    return res;
 }
 
 OSStatus SecKeyCreatePair(SecKeychainRef keychainRef, CSSM_ALGORITHMS algorithm, uint32_t keySizeInBits, CSSM_CC_HANDLE contextHandle, CSSM_KEYUSE publicKeyUsage, uint32_t publicKeyAttr, CSSM_KEYUSE privateKeyUsage, uint32_t privateKeyAttr, SecAccessRef initialAccess, SecKeyRef *publicKey, SecKeyRef *privateKey) {

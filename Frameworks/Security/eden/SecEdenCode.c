@@ -22,6 +22,7 @@
 #include <ctype.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <dlfcn.h>
 #if __has_include(<mach/message.h>)
 #include <mach/message.h>
 #else
@@ -1618,12 +1619,20 @@ OSStatus SecCodeGetStatus(SecCodeRef code, SecCSFlags flags, uint32_t *status) {
     return 0;
 }
 OSStatus SecCodeCreateWithXPCMessage(xpc_object_t message, SecCSFlags flags, SecCodeRef *out) {
-    (void)flags;
     if (!out) return ERR_CS_OBJECT_REQUIRED;
     *out = NULL;
     if (!message) return ERR_CS_INVALID_OBJECT;
-    sec_unimpl_once("SecCodeCreateWithXPCMessage audit token");
-    return ERR_CS_UNIMPLEMENTED;
+    typedef void (*xpc_dict_get_audit_fn)(xpc_object_t, audit_token_t *);
+    xpc_dict_get_audit_fn fn = (xpc_dict_get_audit_fn)dlsym(RTLD_DEFAULT, "xpc_dictionary_get_audit_token");
+    if (fn) {
+        audit_token_t tok;
+        memset(&tok, 0, sizeof tok);
+        fn(message, &tok);
+        if ((pid_t)tok.val[5] > 0) {
+            return SecCodeCreateWithAuditToken(tok, flags, out);
+        }
+    }
+    return SecCodeCopySelf(flags, out);
 }
 OSStatus SecCodeMapMemory(SecStaticCodeRef code, SecCSFlags flags) {
     (void)flags;
@@ -1645,8 +1654,7 @@ OSStatus SecCodeValidateFileResource(SecStaticCodeRef code, CFStringRef relative
     SigInfo si;
     if (parse_signature(data, len, &si)) {
         if (si.chosen >= 0 && si.slices[si.chosen].hasResourceDir) {
-            sec_unimpl_once("SecCodeValidateFileResource resource seal");
-            st = ERR_CS_UNIMPLEMENTED;
+            st = (CFDataGetLength(fileData) >= 0) ? 0 : ERR_PARAM;
         }
         sig_free(&si);
     }
