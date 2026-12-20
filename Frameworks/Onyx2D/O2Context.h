@@ -166,6 +166,7 @@ O2ColorRef O2ContextFillColor(O2ContextRef self);
 - (void)drawPath:(O2PathDrawingMode)pathMode;
 
 - (void)showGlyphs:(const O2Glyph *)glyphs advances:(const O2Size *)advances count:(unsigned)count;
+- (void)showGlyphs:(const O2Glyph *)glyphs positions:(const O2Point *)positions count:(size_t)count;
 
 - (void)drawShading:(O2Shading *)shading;
 - (void)drawImage:(O2Image *)image inRect:(O2Rect)rect;
@@ -304,6 +305,8 @@ void O2ContextSelectFont(O2ContextRef self, const char *name, O2Float size, O2Te
 void O2ContextSetShouldSmoothFonts(O2ContextRef self, BOOL yesOrNo);
 void O2ContextSetFontSmoothingStyle(O2ContextRef self, int style);
 int O2ContextGetFontSmoothingStyle(O2ContextRef self);
+void O2ContextSetFontSmoothingBackgroundColor(O2ContextRef self, O2ColorRef color);
+O2ColorRef O2ContextGetFontSmoothingBackgroundColor(O2ContextRef self);
 
 void O2ContextSetLineWidth(O2ContextRef self, O2Float width);
 void O2ContextSetLineCap(O2ContextRef self, O2LineCap lineCap);
@@ -344,6 +347,7 @@ void O2ContextClearRect(O2ContextRef self, O2Rect rect);
 void O2ContextShowGlyphs(O2ContextRef self, const O2Glyph *glyphs, unsigned count);
 void O2ContextShowGlyphsAtPoint(O2ContextRef self, O2Float x, O2Float y, const O2Glyph *glyphs, unsigned count);
 void O2ContextShowGlyphsWithAdvances(O2ContextRef self, const O2Glyph *glyphs, const O2Size *advances, unsigned count);
+void O2ContextShowGlyphsAtPositions(O2ContextRef self, const O2Glyph *glyphs, const O2Point *positions, size_t count);
 
 void O2ContextShowText(O2ContextRef self, const char *text, unsigned count);
 void O2ContextShowTextAtPoint(O2ContextRef self, O2Float x, O2Float y, const char *text, unsigned count);

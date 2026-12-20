@@ -227,22 +227,28 @@ LDFLAGS += ${.OBJDIR}/jpeg/libjpeg.a ${.OBJDIR}/png/libpng.a \
 .ORDER: libpng.a freetype
 lib${FRAMEWORK}.a: libjpeg.a libpng.a libtiff.a freetype
 
+_O2_ARCH = ${TARGET_ARCH:Uarm64}
+CFLAGS += -arch ${_O2_ARCH}
+LDFLAGS += -arch ${_O2_ARCH}
+
 libjpeg.a:
-	CFLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT}" \
-	    LDFLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD}" \
+	CFLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT}" \
+	    LDFLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD}" \
 	    cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_COMPILER=${CC} \
+	    -DCMAKE_OSX_ARCHITECTURES=${_O2_ARCH} \
 	    -DCMAKE_SYSTEM_NAME=Darwin \
 	    -DCMAKE_SYSROOT=${EDEN_SDKROOT} \
 	    -DCMAKE_SYSTEM_VERSION=${MACOS_VERSION_MIN} \
 	    -DCMAKE_SYSTEM_PROCESSOR=${CpuArch} \
 	    -S${ROOT_SOURCE_DIR}/BSD/lib/libjpeg -B${.OBJDIR}/jpeg
-	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL cmake --build ${.OBJDIR}/jpeg
+	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL cmake --build ${.OBJDIR}/jpeg -j 8
 
 libpng.a:
 	SDKROOT=${EDEN_SDKROOT} cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_COMPILER=${CC} \
-	    -DCMAKE_C_FLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
+	    -DCMAKE_OSX_ARCHITECTURES=${_O2_ARCH} \
+	    -DCMAKE_C_FLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 		-I${ROOT_SOURCE_DIR}/Libraries/zlib -fuse-ld=${LD}" \
-	    -DCMAKE_EXE_LINKER_FLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD}" \
+	    -DCMAKE_EXE_LINKER_FLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD}" \
 	    -DCMAKE_SYSTEM_NAME=Darwin \
 	    -DCMAKE_SYSROOT=${EDEN_SDKROOT} \
 	    -DCMAKE_SYSTEM_VERSION=${MACOS_VERSION_MIN} \
@@ -250,15 +256,16 @@ libpng.a:
 	    -DPNG_TOOLS=OFF -DPNG_SHARED=OFF -DPNG_TESTS=OFF \
 	    -DZLIB_ROOT=${ROOT_SOURCE_DIR}/Libraries/zlib \
 	    -S${ROOT_SOURCE_DIR}/BSD/lib/libpng -B${.OBJDIR}/png
-	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL cmake --build ${.OBJDIR}/png
+	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL cmake --build ${.OBJDIR}/png -j 8
 
 libtiff.a:
 	cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_COMPILER=${CC} -DCMAKE_CXX_COMPILER=${CXX} \
+	    -DCMAKE_OSX_ARCHITECTURES=${_O2_ARCH} \
 	    -DCMAKE_C_COMPILER_LINKER=${LD} \
-	    -DCMAKE_C_FLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
+	    -DCMAKE_C_FLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 		-I${ROOT_SOURCE_DIR}/Libraries/zlib -I${ROOT_SOURCE_DIR}/BSD/lib/libtiff" \
-	    -DCMAKE_CXX_FLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT}" \
-	    -DCMAKE_EXE_LINKER_FLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD}" \
+	    -DCMAKE_CXX_FLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT}" \
+	    -DCMAKE_EXE_LINKER_FLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD}" \
 	    -DCMAKE_SYSTEM_NAME=Darwin \
 	    -DCMAKE_SYSROOT=${EDEN_SDKROOT} \
 	    -DCMAKE_SYSTEM_VERSION=${MACOS_VERSION_MIN} \
@@ -266,7 +273,7 @@ libtiff.a:
 	    -DBUILD_SHARED_LIBS=OFF -Dtiff-tools=OFF -Dtiff-tests=OFF -Dtiff-contrib=OFF -Dtiff-docs=OFF \
 	    -Dwebp=OFF -Dlzma=OFF -Dzstd=OFF -Djbig=OFF -Dlerc=OFF -Dlibdeflate=OFF \
 	    -S${ROOT_SOURCE_DIR}/BSD/lib/libtiff -B${.OBJDIR}/tiff
-	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL cmake --build ${.OBJDIR}/tiff
+	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL cmake --build ${.OBJDIR}/tiff -j 8
 
 fmwk-install-hook:
 .for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/

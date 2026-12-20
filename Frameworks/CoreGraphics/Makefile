@@ -84,7 +84,8 @@ HEADERS= \
 	CoreText.h
 
 RESOURCES=Info.plist
-CFLAGS+= -I${.CURDIR:H}/OpenGL -I${.CURDIR:H} -I${.OBJDIR:H} -fblocks \
+_CG_ARCH = ${TARGET_ARCH:Uarm64}
+CFLAGS+= -arch ${_CG_ARCH} -I${.CURDIR:H}/OpenGL -I${.CURDIR:H} -I${.OBJDIR:H} -fblocks \
 	-I${.CURDIR}/Foundation/Headers -I${.OBJDIR} \
 	-I${ROOT_SOURCE_DIR}/CoreServices -Wno-implicit-function-declaration
 # Apple's CoreGraphics re-exports SkyLight (LC_LOAD_UPWARD_DYLIB); the CGS*
@@ -94,7 +95,7 @@ CFLAGS+= -I${.CURDIR:H}/OpenGL -I${.CURDIR:H} -I${.OBJDIR:H} -fblocks \
 # LC versions per SDK CoreGraphics.tbd (MacOSX26.2.sdk): cur 1965.2.3 compat 64.
 # No undefined GL symbols: CGLPixelSurface no longer calls CGLBindBuffer et al.
 # (absent from Apple's OpenGL; host CG imports none), so RTLD_NOW binds clean.
-LDFLAGS+= -Wl,-upward_library,${SYSROOT_DIR}/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight
+LDFLAGS+= -arch ${_CG_ARCH} -Wl,-upward_library,${SYSROOT_DIR}/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight
 LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework Onyx2D -framework ColorSync -framework Foundation -framework CoreFoundation \
 	-lobjc -lSystem \

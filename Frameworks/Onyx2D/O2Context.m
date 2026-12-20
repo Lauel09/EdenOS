@@ -35,7 +35,6 @@ static NSMutableArray *possibleContextClasses=nil;
     [possibleContextClasses addObject:@"O2Context_builtin"];
     [possibleContextClasses addObject:@"O2Context_builtin_gdi"];
     [possibleContextClasses addObject:@"O2Context_cairo"];
-    [possibleContextClasses addObject:@"O2Context_builtin_FT"];
     
     NSArray *allPaths=[[NSBundle bundleForClass:self] pathsForResourcesOfType:@"cgContext" inDirectory:nil];
     int      i,count=[allPaths count];
@@ -1071,6 +1070,20 @@ int O2ContextGetFontSmoothingStyle(O2ContextRef self) {
    return [O2ContextCurrentGState(self) fontSmoothingStyle];
 }
 
+void O2ContextSetFontSmoothingBackgroundColor(O2ContextRef self,O2ColorRef color) {
+   if(self==nil)
+    return;
+
+   O2GStateSetFontSmoothingBackgroundColor(O2ContextCurrentGState(self),color);
+}
+
+O2ColorRef O2ContextGetFontSmoothingBackgroundColor(O2ContextRef self) {
+   if(self==nil)
+    return NULL;
+
+   return O2GStateFontSmoothingBackgroundColor(O2ContextCurrentGState(self));
+}
+
 void O2ContextSetLineWidth(O2ContextRef self,O2Float width) {
    if(self==nil)
     return;
@@ -1310,11 +1323,30 @@ void O2ContextShowGlyphsAtPoint(O2ContextRef self,O2Float x,O2Float y,const O2Gl
 #endif
 }
 
+-(void)showGlyphs:(const O2Glyph *)glyphs positions:(const O2Point *)positions count:(size_t)count {
+   if(glyphs==NULL || positions==NULL || count==0)
+    return;
+   O2AffineTransform tm=O2ContextGetTextMatrix(self);
+   size_t i;
+   for(i=0;i<count;i++){
+    O2Float ux=(O2Float)(tm.a*positions[i].x+tm.c*positions[i].y+tm.tx);
+    O2Float uy=(O2Float)(tm.b*positions[i].x+tm.d*positions[i].y+tm.ty);
+    O2ContextShowGlyphsAtPoint(self,ux,uy,&glyphs[i],1);
+   }
+}
+
 void O2ContextShowGlyphsWithAdvances(O2ContextRef self,const O2Glyph *glyphs,const O2Size *advances,unsigned count) {
    if(self==nil)
     return;
 
    self->_showGlyphsFunction(self,NULL,glyphs,advances,count);
+}
+
+void O2ContextShowGlyphsAtPositions(O2ContextRef self,const O2Glyph *glyphs,const O2Point *positions,size_t count) {
+   if(self==nil || glyphs==NULL || positions==NULL || count==0)
+    return;
+
+   [self showGlyphs:glyphs positions:positions count:count];
 }
 
 void O2ContextDefaultShowText(O2ContextRef self,const char *text,unsigned length) {

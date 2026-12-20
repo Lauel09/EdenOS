@@ -45,6 +45,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _shouldSubpixelQuantizeFonts=YES;
    _shouldSmoothFonts=YES;
    _fontSmoothingStyle=16;
+   _fontSmoothingBackgroundColor=NULL;
+   _hasFontSmoothingBackgroundColor=NO;
    _renderingIntent=kO2RenderingIntentRelativeColorimetric;
    _antialiasingQuality=64;
 	_alpha = 1.;
@@ -77,6 +79,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [_fontState release];
    if(_dashLengths!=NULL)
     NSZoneFree(NULL,_dashLengths);
+   O2ColorRelease(_fontSmoothingBackgroundColor);
    O2ColorRelease(_shadowColor);
    O2GaussianKernelRelease(_shadowKernel);
    NSDeallocateObject(self);
@@ -110,6 +113,8 @@ O2GState *O2GStateCopyWithZone(O2GState *self,NSZone *zone) {
 	copy->_shouldSubpixelPositionFonts = self->_shouldSubpixelPositionFonts;
 	copy->_shouldSubpixelQuantizeFonts = self->_shouldSubpixelQuantizeFonts;
 	copy->_fontSmoothingStyle = self->_fontSmoothingStyle;
+	copy->_fontSmoothingBackgroundColor = O2ColorCreateCopy(self->_fontSmoothingBackgroundColor);
+	copy->_hasFontSmoothingBackgroundColor = self->_hasFontSmoothingBackgroundColor;
 	
    return copy;
 }
@@ -447,6 +452,19 @@ void O2GStateSetTextHorizontalScaling(O2GState *self,CGFloat value) {
 
 -(int)fontSmoothingStyle {
    return _fontSmoothingStyle;
+}
+
+void O2GStateSetFontSmoothingBackgroundColor(O2GState *self,O2ColorRef color) {
+   if(self==nil)
+    return;
+   O2ColorRef copy=(color!=NULL)?O2ColorCreateCopy(color):NULL;
+   O2ColorRelease(self->_fontSmoothingBackgroundColor);
+   self->_fontSmoothingBackgroundColor=copy;
+   self->_hasFontSmoothingBackgroundColor=(copy!=NULL);
+}
+
+O2ColorRef O2GStateFontSmoothingBackgroundColor(O2GState *self) {
+   return (self!=nil && self->_hasFontSmoothingBackgroundColor)?self->_fontSmoothingBackgroundColor:NULL;
 }
 
 void O2GStateSetLineWidth(O2GState *self,float width){

@@ -24,6 +24,7 @@ when redistributing any part of this tree.
 | `GNU/bin/dmidecode` | GPL-2.0 | `GNU/bin/dmidecode/LICENSE` |
 | `contrib/libarchive` | BSD-2-Clause | `contrib/libarchive/COPYING` |
 | `contrib/mandoc` | ISC-style (see file) | `contrib/mandoc/LICENSE` |
+| `Frameworks/Onyx2D/freetype` (FreeType 2.14.3) | FTL | `Frameworks/Onyx2D/freetype/_PROVENANCE`, `Frameworks/Onyx2D/freetype/docs/FTL.TXT` |
 | `Frameworks/Foundation`, `Frameworks/CoreFoundation.old`, `Frameworks/CoreServices` | Copyright-notice lists; per-file headers govern | `<dir>/LICENSE.txt` |
 | Eden-original code (files written in this fork, e.g. `tools/`, new kexts, Eden frameworks and probes) | MPL-2.0 | `LICENSES/MPL-2.0.txt`; `SPDX-License-Identifier: MPL-2.0` header |
 

@@ -42,6 +42,8 @@ extern "C" {
     int _textDrawingMode;
     BOOL _shouldSmoothFonts;
     int _fontSmoothingStyle;
+    O2ColorRef _fontSmoothingBackgroundColor;
+    BOOL _hasFontSmoothingBackgroundColor;
     float _lineWidth;
     O2LineCap _lineCap;
     O2LineJoin _lineJoin;
@@ -139,6 +141,8 @@ void O2GStateSetTextHorizontalScaling(O2GState *self, CGFloat value);
 - (void)setShouldSmoothFonts:(BOOL)yesOrNo;
 - (void)setFontSmoothingStyle:(int)style;
 - (int)fontSmoothingStyle;
+void O2GStateSetFontSmoothingBackgroundColor(O2GState *self, O2ColorRef color);
+O2ColorRef O2GStateFontSmoothingBackgroundColor(O2GState *self);
 
 void O2GStateSetLineWidth(O2GState *self, float width);
 void O2GStateSetLineCap(O2GState *self, int lineCap);

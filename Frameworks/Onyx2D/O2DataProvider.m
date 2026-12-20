@@ -104,16 +104,18 @@ static NSData *O2DataWithContentsOfFile(const char *path) {
 }
 
 -initWithFilename:(const char *)pathCString {
-// why doesn't O2DataProvider use CFString's, ugh
-   NSUInteger len=strlen(pathCString);
-   _path=[[[NSFileManager defaultManager] stringWithFileSystemRepresentation:pathCString length:len] copy];
-   _inputStream=[[NSInputStream inputStreamWithFileAtPath:_path] retain];
-   [_inputStream open];
-   _data=nil;
-   _isDirectAccess=NO;
-   _bytes=nil;
-   _length=0;
-   return self;
+   if (pathCString == NULL) {
+    [self release];
+    return nil;
+   }
+   NSData *data = O2DataWithContentsOfFile(pathCString);
+   if (data == nil) {
+    [self release];
+    return nil;
+   }
+   NSUInteger len = strlen(pathCString);
+   _path = [[[NSFileManager defaultManager] stringWithFileSystemRepresentation:pathCString length:len] copy];
+   return [self initWithData:data];
 }
 
 -initWithURL:(CFURLRef)url {

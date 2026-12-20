@@ -497,12 +497,7 @@ void CGContextShowGlyphsAtPoint(CGContextRef context,CGFloat x,CGFloat y,const C
 void CGContextShowGlyphsAtPositions(CGContextRef context,const CGGlyph *glyphs,const CGPoint *Lpositions,size_t count) {
    if (context == NULL || glyphs == NULL || Lpositions == NULL || count == 0)
       return;
-   CGAffineTransform tm = CGContextGetTextMatrix(context);
-   for (size_t i = 0; i < count; i++) {
-      CGFloat ux = tm.a * Lpositions[i].x + tm.c * Lpositions[i].y + tm.tx;
-      CGFloat uy = tm.b * Lpositions[i].x + tm.d * Lpositions[i].y + tm.ty;
-      O2ContextShowGlyphsAtPoint(context, (O2Float)ux, (O2Float)uy, &glyphs[i], 1);
-   }
+   O2ContextShowGlyphsAtPositions(context, glyphs, Lpositions, count);
 }
 
 void CGContextShowGlyphsWithAdvances(CGContextRef context,const CGGlyph *glyphs,const CGSize *advances,size_t count) {
@@ -662,6 +657,14 @@ void CGContextSetFontSmoothingStyle(CGContextRef context, int style) {
 
 int CGContextGetFontSmoothingStyle(CGContextRef context) {
     return O2ContextGetFontSmoothingStyle(context);
+}
+
+void CGContextSetFontSmoothingBackgroundColor(CGContextRef context, CGColorRef color) {
+    O2ContextSetFontSmoothingBackgroundColor(context, color);
+}
+
+CGColorRef CGContextGetFontSmoothingBackgroundColor(CGContextRef context) {
+    return O2ContextGetFontSmoothingBackgroundColor(context);
 }
 
 void CGContextSetAllowsFontSubpixelPositioning(CGContextRef context, bool yesOrNo) {

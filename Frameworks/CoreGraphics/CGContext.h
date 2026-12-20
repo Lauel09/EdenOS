@@ -229,6 +229,8 @@ COREGRAPHICS_EXPORT void CGContextSetAllowsFontSmoothing(CGContextRef context, b
 COREGRAPHICS_EXPORT bool CGContextGetAllowsFontSmoothing(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextSetFontSmoothingStyle(CGContextRef context, int style);
 COREGRAPHICS_EXPORT int CGContextGetFontSmoothingStyle(CGContextRef context);
+COREGRAPHICS_EXPORT void CGContextSetFontSmoothingBackgroundColor(CGContextRef context, CGColorRef color);
+COREGRAPHICS_EXPORT CGColorRef CGContextGetFontSmoothingBackgroundColor(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextSetAllowsFontSubpixelPositioning(CGContextRef context, bool yesOrNo);
 COREGRAPHICS_EXPORT bool CGContextGetAllowsFontSubpixelPositioning(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextSetAllowsFontSubpixelQuantization(CGContextRef context, bool yesOrNo);
