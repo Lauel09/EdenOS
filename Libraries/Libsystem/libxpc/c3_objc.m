@@ -81,3 +81,9 @@ static const char c3_xpc_object_key;
 }
 
 @end
+
+Class
+xpc_get_class4NSXPC(void)
+{
+	return [OS_xpc_object class];
+}

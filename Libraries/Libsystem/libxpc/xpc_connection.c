@@ -29,15 +29,30 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
+#include <dirent.h>
+#include <limits.h>
+#include <fcntl.h>
+#include <spawn.h>
 #include <mach-o/dyld.h>
 #include <sys/bsm/audit.h>
 #include <bsm/libbsm.h>
 #include <errno.h>
 #include <xpc/xpc.h>
+#include <xpc/launchd.h>
 #include <stdatomic.h>
 #include <pthread.h>
 #include <Block.h>
+#ifdef MACH
+#include <servers/bootstrap.h>
+#endif
 #include "xpc_internal.h"
+
+extern char **environ;
+extern int _xpc_pipe_interface_routine(xpc_pipe_t pipe, uint64_t routine,
+    xpc_object_t msg, xpc_object_t *reply, uint64_t flags);
+
+#define EDEN_B14_ROUTINE_SPAWN_XPC_SERVICE 0x340
 
 extern char *strstr(const char *, const char *);
 
@@ -421,8 +436,12 @@ xpc_connection_resume(xpc_connection_t xconn)
 	    conn->xc_parent == NULL &&
 	    !(conn->xc_flags & (XPC_CONNECTION_MACH_SERVICE_LISTENER |
 	    XPC_CONNECTION_INVALID_STATE))) {
-		if (transport->xt_lookup(conn->xc_name,
-		    &conn->xc_local_port, &conn->xc_remote_port) != 0) {
+		int lrc = transport->xt_lookup(conn->xc_name,
+		    &conn->xc_local_port, &conn->xc_remote_port);
+		if (lrc != 0)
+			lrc = _xpc_service_spawn_or_lookup(conn->xc_name,
+			    &conn->xc_local_port, &conn->xc_remote_port);
+		if (lrc != 0) {
 			conn->xc_flags |= XPC_CONNECTION_INVALID_STATE;
 			xpc_connection_set_invalidation_reason(conn,
 			    "failed at lookup with error 3 - No such process");
@@ -668,12 +687,77 @@ xpc_connection_interrupt_client(struct xpc_connection *client)
 	}
 }
 
+/* Watch a remote service's PID so that when launchd reclaims a MachServices
+ * receive right (via MACH_NOTIFY_PORT_DESTROYED) upon service crash/SIGKILL,
+ * the client connection still receives XPC_ERROR_CONNECTION_INTERRUPTED. */
+static void
+xpc_connection_watch_remote_pid(struct xpc_connection *conn, pid_t pid)
+{
+	dispatch_source_t old_src = NULL;
+	dispatch_source_t src;
+
+	if (conn == NULL || conn->xc_is_peer || conn->xc_listener != NULL ||
+	    (conn->xc_flags & XPC_CONNECTION_MACH_SERVICE_LISTENER) != 0)
+		return;
+	if (pid <= 1 || pid == getpid())
+		return;
+
+	pthread_mutex_lock(&xpc_conn_lock);
+	if ((conn->xc_flags & XPC_CONNECTION_CANCELLED) != 0) {
+		pthread_mutex_unlock(&xpc_conn_lock);
+		return;
+	}
+	if (conn->xc_proc_source != NULL && conn->xc_proc_pid == pid) {
+		pthread_mutex_unlock(&xpc_conn_lock);
+		return;
+	}
+	old_src = conn->xc_proc_source;
+	conn->xc_proc_source = NULL;
+
+	src = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,
+	    (uintptr_t)pid, DISPATCH_PROC_EXIT, conn->xc_target_queue);
+	if (src == NULL) {
+		pthread_mutex_unlock(&xpc_conn_lock);
+		if (old_src != NULL)
+			dispatch_source_cancel(old_src);
+		return;
+	}
+	conn->xc_proc_source = src;
+	conn->xc_proc_pid = pid;
+	xpc_retain((xpc_object_t)conn);
+	pthread_mutex_unlock(&xpc_conn_lock);
+
+	if (old_src != NULL)
+		dispatch_source_cancel(old_src);
+
+	dispatch_source_set_event_handler(src, ^{
+		bool should_fire = false;
+
+		pthread_mutex_lock(&xpc_conn_lock);
+		if (conn->xc_proc_source == src &&
+		    (conn->xc_flags & XPC_CONNECTION_CANCELLED) == 0) {
+			conn->xc_proc_source = NULL;
+			should_fire = true;
+		}
+		pthread_mutex_unlock(&xpc_conn_lock);
+		if (should_fire)
+			xpc_connection_interrupt_client(conn);
+		dispatch_source_cancel(src);
+	});
+	dispatch_source_set_cancel_handler(src, ^{
+		dispatch_release(src);
+		xpc_release((xpc_object_t)conn);
+	});
+	dispatch_resume(src);
+}
+
 void
 xpc_connection_cancel(xpc_connection_t connection)
 {
 	struct xpc_connection *conn;
 	struct xpc_connection **peers = NULL, **clients = NULL;
 	struct xpc_connection *p;
+	dispatch_source_t proc_src = NULL;
 	size_t npeers = 0, nclients = 0, i;
 
 	if (connection == NULL)
@@ -691,7 +775,11 @@ xpc_connection_cancel(xpc_connection_t connection)
 	}
 	conn->xc_flags |= XPC_CONNECTION_CANCELLED |
 	    XPC_CONNECTION_INVALID_STATE;
+	proc_src = conn->xc_proc_source;
+	conn->xc_proc_source = NULL;
 	pthread_mutex_unlock(&xpc_conn_lock);
+	if (proc_src != NULL)
+		dispatch_source_cancel(proc_src);
 	/* Host probe C113: an explicit cancel is recorded as the
 	 * invalidation reason (a prior lookup failure keeps its own). */
 	xpc_connection_set_invalidation_reason(conn,
@@ -823,22 +911,40 @@ xpc_connection_cancel(xpc_connection_t connection)
 	xpc_release(connection);
 }
 
-/* Release the source's reference when it is the only one left: cancelling
- * the source makes its cancel handler drop it (xpc_connection_destroy_peer). */
+/* Release the source references when they are the only ones left: cancelling
+ * the sources makes their cancel handlers drop them. */
 void
-xpc_connection_release_to_source(struct xpc_connection *conn)
+xpc_connection_release_to_source(struct xpc_connection *conn,
+    uint32_t remaining)
 {
+	dispatch_source_t proc_src = NULL;
+	uint32_t owned;
+
 	if (conn->xc_is_peer)
 		return;	/* a peer lives as long as its client, not its refs */
-	if (!conn->xc_source_active || conn->xc_recv_source == NULL)
-		return;
 	if (conn->xc_flags & XPC_CONNECTION_CANCELLED)
 		return;
-	if (conn->xc_source_suspended) {
-		dispatch_resume(conn->xc_recv_source);
-		conn->xc_source_suspended = false;
+
+	pthread_mutex_lock(&xpc_conn_lock);
+	owned = (conn->xc_source_active && conn->xc_recv_source != NULL ? 1U : 0U) +
+	    (conn->xc_proc_source != NULL ? 1U : 0U);
+	if (owned == 0 || remaining != owned) {
+		pthread_mutex_unlock(&xpc_conn_lock);
+		return;
 	}
-	dispatch_source_cancel(conn->xc_recv_source);
+	proc_src = conn->xc_proc_source;
+	conn->xc_proc_source = NULL;
+	pthread_mutex_unlock(&xpc_conn_lock);
+
+	if (proc_src != NULL)
+		dispatch_source_cancel(proc_src);
+	if (conn->xc_source_active && conn->xc_recv_source != NULL) {
+		if (conn->xc_source_suspended) {
+			dispatch_resume(conn->xc_recv_source);
+			conn->xc_source_suspended = false;
+		}
+		dispatch_source_cancel(conn->xc_recv_source);
+	}
 }
 
 void
@@ -1104,16 +1210,248 @@ xpc_endpoint_create(xpc_connection_t connection)
 	}
 }
 
+static int
+xpc_plist_get_string(const char *plist_path, const char *key, char *out, size_t out_sz)
+{
+	int fd;
+	char *buf;
+	ssize_t n;
+	char pat[256];
+	char *p, *s, *e;
+	size_t len;
+
+	if (plist_path == NULL || key == NULL || out == NULL || out_sz == 0)
+		return (-1);
+	fd = open(plist_path, O_RDONLY);
+	if (fd < 0)
+		return (-1);
+	buf = malloc(65536);
+	if (buf == NULL) {
+		close(fd);
+		return (-1);
+	}
+	n = read(fd, buf, 65535);
+	close(fd);
+	if (n <= 0) {
+		free(buf);
+		return (-1);
+	}
+	buf[n] = '\0';
+
+	snprintf(pat, sizeof(pat), "<key>%s</key>", key);
+	p = strstr(buf, pat);
+	if (p == NULL) {
+		free(buf);
+		return (-1);
+	}
+	p += strlen(pat);
+	s = strstr(p, "<string>");
+	if (s == NULL) {
+		free(buf);
+		return (-1);
+	}
+	s += strlen("<string>");
+	e = strstr(s, "</string>");
+	if (e == NULL) {
+		free(buf);
+		return (-1);
+	}
+	len = (size_t)(e - s);
+	if (len >= out_sz)
+		len = out_sz - 1;
+	memcpy(out, s, len);
+	out[len] = '\0';
+	free(buf);
+	return (0);
+}
+
+static int
+xpc_scan_services_dir(const char *dir_path, const char *service_name,
+    char *exec_out, size_t exec_sz)
+{
+	DIR *d;
+	struct dirent *de;
+
+	if (dir_path == NULL || dir_path[0] == '\0')
+		return (-1);
+	d = opendir(dir_path);
+	if (d == NULL)
+		return (-1);
+	while ((de = readdir(d)) != NULL) {
+		size_t nlen = strlen(de->d_name);
+		char plist_path[PATH_MAX];
+		char bundle_id[256];
+		char exec_name[256];
+
+		if (nlen < 5 || strcmp(de->d_name + nlen - 4, ".xpc") != 0)
+			continue;
+		snprintf(plist_path, sizeof(plist_path),
+		    "%s/%s/Contents/Info.plist", dir_path, de->d_name);
+		if (xpc_plist_get_string(plist_path, "CFBundleIdentifier",
+		    bundle_id, sizeof(bundle_id)) != 0)
+			continue;
+		if (strcmp(bundle_id, service_name) != 0)
+			continue;
+		if (xpc_plist_get_string(plist_path, "CFBundleExecutable",
+		    exec_name, sizeof(exec_name)) != 0 || exec_name[0] == '\0')
+			continue;
+		snprintf(exec_out, exec_sz, "%s/%s/Contents/MacOS/%s",
+		    dir_path, de->d_name, exec_name);
+		if (access(exec_out, X_OK) == 0) {
+			closedir(d);
+			return (0);
+		}
+	}
+	closedir(d);
+	return (-1);
+}
+
+static int
+xpc_find_service_executable(const char *service_name, char *exec_out, size_t exec_sz)
+{
+	const char *env_dirs = getenv("EDEN_XPC_SERVICES_DIR");
+	char exe_path[PATH_MAX];
+	char resolved[PATH_MAX];
+	uint32_t exe_size = sizeof(exe_path);
+
+	if (env_dirs != NULL && env_dirs[0] != '\0') {
+		char *copy = strdup(env_dirs);
+		if (copy != NULL) {
+			char *cur = copy;
+			while (*cur != '\0') {
+				char *sep = cur;
+				while (*sep != '\0' && *sep != ':')
+					sep++;
+				if (*sep == ':')
+					*sep++ = '\0';
+				if (xpc_scan_services_dir(cur, service_name,
+				    exec_out, exec_sz) == 0) {
+					free(copy);
+					return (0);
+				}
+				cur = sep;
+			}
+			free(copy);
+		}
+	}
+
+	if (_NSGetExecutablePath(exe_path, &exe_size) == 0) {
+		if (realpath(exe_path, resolved) == NULL)
+			strlcpy(resolved, exe_path, sizeof(resolved));
+		for (;;) {
+			size_t rlen = strlen(resolved);
+			char *p = NULL;
+			for (size_t i = rlen; i > 0; i--) {
+				if (resolved[i - 1] == '/') {
+					p = resolved + i - 1;
+					break;
+				}
+			}
+			if (p == NULL || p <= resolved)
+				break;
+			*p = '\0';
+			size_t dlen = strlen(resolved);
+			if (dlen > 4 && strcmp(resolved + dlen - 4, ".app") == 0) {
+				char svc_dir[PATH_MAX];
+				snprintf(svc_dir, sizeof(svc_dir),
+				    "%s/Contents/XPCServices", resolved);
+				if (xpc_scan_services_dir(svc_dir, service_name,
+				    exec_out, exec_sz) == 0)
+					return (0);
+			}
+		}
+	}
+	return (-1);
+}
+
+int
+_xpc_service_spawn_or_lookup(const char *name, xpc_port_t *local,
+    xpc_port_t *remote)
+{
+	struct xpc_transport *transport = xpc_get_transport();
+	char exec_path[PATH_MAX];
+	xpc_object_t req, reply = NULL;
+	int spawned = 0;
+
+	if (name == NULL || name[0] == '\0')
+		return (-1);
+	if (xpc_find_service_executable(name, exec_path, sizeof(exec_path)) != 0)
+		return (-1);
+
+	/* Prefer on-demand spawn via launchd (allocates MachServices port and
+	 * spawns executable with EDEN_XPC_SERVICE_NAME / XPC_SERVICE_NAME). */
+	req = xpc_dictionary_create(NULL, NULL, 0);
+	if (req != NULL) {
+		xpc_dictionary_set_string(req, "service", name);
+		xpc_dictionary_set_string(req, "executable", exec_path);
+		if (_xpc_pipe_interface_routine(NULL,
+		    EDEN_B14_ROUTINE_SPAWN_XPC_SERVICE, req, &reply, 0) == 0 &&
+		    reply != NULL) {
+			if (xpc_get_type(reply) == XPC_TYPE_DICTIONARY &&
+			    xpc_dictionary_get_int64(reply, "error") == 0)
+				spawned = 1;
+			xpc_release(reply);
+		}
+		xpc_release(req);
+	}
+
+	if (spawned) {
+		for (int i = 0; i < 200; i++) {
+			if (transport->xt_lookup(name, local, remote) == 0)
+				return (0);
+			usleep(50000);
+		}
+		return (-1);
+	}
+
+	/* Fallback when launchd is unavailable: direct posix_spawn + bootstrap
+	 * self-registration inside xpc_main(). */
+	{
+		pid_t pid = 0;
+		char *argv[2] = { exec_path, NULL };
+		size_t nenv = 0;
+		while (environ != NULL && environ[nenv] != NULL)
+			nenv++;
+		char **child_env = calloc(nenv + 4, sizeof(char *));
+		if (child_env != NULL) {
+			char env1[512], env2[512], env3[64];
+			snprintf(env1, sizeof(env1), "EDEN_XPC_SERVICE_NAME=%s", name);
+			snprintf(env2, sizeof(env2), "XPC_SERVICE_NAME=%s", name);
+			snprintf(env3, sizeof(env3), "EDEN_XPC_DIRECT_REGISTER=1");
+			for (size_t i = 0; i < nenv; i++)
+				child_env[i] = environ[i];
+			child_env[nenv] = env1;
+			child_env[nenv + 1] = env2;
+			child_env[nenv + 2] = env3;
+			child_env[nenv + 3] = NULL;
+			if (posix_spawn(&pid, exec_path, NULL, NULL, argv, child_env) == 0) {
+				free(child_env);
+				for (int i = 0; i < 200; i++) {
+					if (transport->xt_lookup(name, local, remote) == 0)
+						return (0);
+					usleep(50000);
+				}
+				return (-1);
+			}
+			free(child_env);
+		}
+	}
+	return (-1);
+}
+
 static bool
 xpc119_in_service_context(void)
 {
+	const char *esvc = getenv("EDEN_XPC_SERVICE_NAME");
 	const char *svc = getenv("XPC_SERVICE_NAME");
 	char exe_path[1024];
 	uint32_t exe_size = sizeof(exe_path);
 
+	if (esvc != NULL && esvc[0] != '\0' && strcmp(esvc, "0") != 0)
+		return (true);
 	/* "0" is the value launchd sets for ordinary processes (host
 	 * probe: xpc_is_xpcservice stays false there). */
-	if (svc != NULL && strcmp(svc, "0") != 0)
+	if (svc != NULL && svc[0] != '\0' && strcmp(svc, "0") != 0)
 		return (true);
 	return (_NSGetExecutablePath(exe_path, &exe_size) == 0 &&
 	    strstr(exe_path, ".xpc/") != NULL);
@@ -1132,20 +1470,76 @@ void
 xpc_main(xpc_connection_handler_t handler)
 {
 	bool in_service = xpc119_in_service_context();
+	const char *svc = getenv("EDEN_XPC_SERVICE_NAME");
+	char inferred_svc[256];
+	xpc_connection_t listener = NULL;
 
-	(void)handler;
-	/* Host probes (C117 explore12): a direct run (not launched by
-	 * launchd as a service) prints the message to stderr and
-	 * aborts, even with XPC_SERVICE_NAME set or inside a .xpc
-	 * bundle path. Eden has no launchd-service marker in libxpc;
-	 * the .xpc executable path / service env var stands in for
-	 * the launchd-spawned context so real services still enter
-	 * dispatch_main, while plain binaries match the host abort. */
 	if (!in_service) {
 		fprintf(stderr,
 		    "An XPC Service cannot be run directly.\n");
 		abort();
 	}
+
+	if (svc == NULL || svc[0] == '\0' || strcmp(svc, "0") == 0)
+		svc = getenv("XPC_SERVICE_NAME");
+	if (svc == NULL || svc[0] == '\0' || strcmp(svc, "0") == 0) {
+		char exe_path[PATH_MAX];
+		uint32_t exe_size = sizeof(exe_path);
+		if (_NSGetExecutablePath(exe_path, &exe_size) == 0) {
+			char *xpc_pos = strstr(exe_path, ".xpc/");
+			if (xpc_pos != NULL) {
+				char plist_path[PATH_MAX];
+				size_t prefix_len = (size_t)(xpc_pos - exe_path) + 4;
+				if (prefix_len + 24 < sizeof(plist_path)) {
+					memcpy(plist_path, exe_path, prefix_len);
+					memcpy(plist_path + prefix_len, "/Contents/Info.plist", 21);
+					if (xpc_plist_get_string(plist_path, "CFBundleIdentifier",
+					    inferred_svc, sizeof(inferred_svc)) == 0)
+						svc = inferred_svc;
+				}
+			}
+		}
+	}
+
+	if (svc != NULL && svc[0] != '\0') {
+		listener = xpc_connection_create_mach_service(svc, NULL,
+		    XPC_CONNECTION_MACH_SERVICE_LISTENER);
+#ifdef MACH
+		if (listener != NULL &&
+		    (((struct xpc_connection *)listener)->xc_flags &
+		    XPC_CONNECTION_INVALID_STATE)) {
+			/* Fallback: direct bootstrap registration when spawned
+			 * outside launchd's MachServices pre-registration. */
+			mach_port_t mp = MACH_PORT_NULL;
+			if (mach_port_allocate(mach_task_self(),
+			    MACH_PORT_RIGHT_RECEIVE, &mp) == KERN_SUCCESS &&
+			    mach_port_insert_right(mach_task_self(), mp, mp,
+			    MACH_MSG_TYPE_MAKE_SEND) == KERN_SUCCESS) {
+				if (bootstrap_register(bootstrap_port, (char *)svc, mp) == KERN_SUCCESS) {
+					struct xpc_connection *lc =
+					    (struct xpc_connection *)listener;
+					lc->xc_flags &= ~XPC_CONNECTION_INVALID_STATE;
+					lc->xc_local_port = (xpc_port_t)(uintptr_t)mp;
+				} else {
+					(void)mach_port_mod_refs(mach_task_self(), mp,
+					    MACH_PORT_RIGHT_RECEIVE, -1);
+					(void)mach_port_deallocate(mach_task_self(), mp);
+				}
+			}
+		}
+#endif
+	}
+
+	if (listener != NULL) {
+		xpc_connection_set_event_handler(listener, ^(xpc_object_t event) {
+			if (xpc_get_type(event) == XPC_TYPE_CONNECTION &&
+			    handler != NULL) {
+				handler((xpc_connection_t)event);
+			}
+		});
+		xpc_connection_resume(listener);
+	}
+
 	dispatch_main();
 }
 
@@ -1589,6 +1983,8 @@ xpc_connection_recv_message(void *context)
 	debugf("msg=%p, id=%lu", result, id);
 
 	conn->xc_creds = creds;
+	if (creds.xc_remote_pid > 1)
+		xpc_connection_watch_remote_pid(conn, creds.xc_remote_pid);
 
 	xpc_connection_dispatch_callback(conn, result, id);
 	/* The handler got a borrowed object; this is the receive path's own

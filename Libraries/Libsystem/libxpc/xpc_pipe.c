@@ -35,10 +35,71 @@ struct xpc_pipe_state {
 
 static pthread_mutex_t s_pipe_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct xpc_pipe_state *s_pipes;
-static mach_port_t g_pipe_remote = MACH_PORT_NULL;
-static mach_port_t g_pipe_local = MACH_PORT_NULL;
 extern xpc_object_t xpc_unpack(void *buf, size_t size, struct xpc_resource *res, size_t nres);
 xpc_pipe_t xpc_pipe_create_from_port(mach_port_t port, uint64_t flags);
+
+static mach_port_t
+xpc_pipe_alloc_reply_port(void)
+{
+    mach_port_t mp = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &mp) != KERN_SUCCESS)
+        return MACH_PORT_NULL;
+    if (mach_port_insert_right(mach_task_self(), mp, mp, MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS) {
+        (void)mach_port_mod_refs(mach_task_self(), mp, MACH_PORT_RIGHT_RECEIVE, -1);
+        return MACH_PORT_NULL;
+    }
+    return mp;
+}
+
+static pthread_once_t s_reply_key_once = PTHREAD_ONCE_INIT;
+static pthread_key_t s_reply_port_key;
+
+static void
+xpc_pipe_free_reply_port(mach_port_t mp)
+{
+    if (!MACH_PORT_VALID(mp))
+        return;
+    (void)mach_port_mod_refs(mach_task_self(), mp, MACH_PORT_RIGHT_RECEIVE, -1);
+    (void)mach_port_deallocate(mach_task_self(), mp);
+}
+
+static void
+xpc_pipe_reply_port_dtor(void *val)
+{
+    mach_port_t mp = (mach_port_t)(uintptr_t)val;
+    if (MACH_PORT_VALID(mp))
+        xpc_pipe_free_reply_port(mp);
+}
+
+static void
+xpc_pipe_init_reply_key(void)
+{
+    (void)pthread_key_create(&s_reply_port_key, xpc_pipe_reply_port_dtor);
+}
+
+static mach_port_t
+xpc_pipe_get_thread_reply_port(void)
+{
+    (void)pthread_once(&s_reply_key_once, xpc_pipe_init_reply_key);
+    mach_port_t mp = (mach_port_t)(uintptr_t)pthread_getspecific(s_reply_port_key);
+    if (MACH_PORT_VALID(mp))
+        return mp;
+    mp = xpc_pipe_alloc_reply_port();
+    if (MACH_PORT_VALID(mp))
+        (void)pthread_setspecific(s_reply_port_key, (void *)(uintptr_t)mp);
+    return mp;
+}
+
+static void
+xpc_pipe_reset_thread_reply_port(void)
+{
+    (void)pthread_once(&s_reply_key_once, xpc_pipe_init_reply_key);
+    mach_port_t mp = (mach_port_t)(uintptr_t)pthread_getspecific(s_reply_port_key);
+    if (MACH_PORT_VALID(mp)) {
+        (void)pthread_setspecific(s_reply_port_key, NULL);
+        xpc_pipe_free_reply_port(mp);
+    }
+}
 
 static struct xpc_pipe_state *
 xpc_pipe_state_find_nolock(xpc_pipe_t handle)
@@ -156,15 +217,18 @@ static xpc_pipe_t
 b14_default_pipe(void)
 {
 	static xpc_pipe_t pipe;
+	static pthread_mutex_t default_pipe_lock = PTHREAD_MUTEX_INITIALIZER;
 	mach_port_t sp = MACH_PORT_NULL;
 
-	if (pipe != NULL)
-		return pipe;
-	if (host_get_special_port(mach_host_self(), HOST_LOCAL_NODE,
-	    HOST_LAUNCHCTL_PORT, &sp) != KERN_SUCCESS || !MACH_PORT_VALID(sp))
-		sp = bootstrap_port;
-	if (MACH_PORT_VALID(sp))
-		pipe = xpc_pipe_create_from_port(sp, 0);
+	pthread_mutex_lock(&default_pipe_lock);
+	if (pipe == NULL) {
+		if (host_get_special_port(mach_host_self(), HOST_LOCAL_NODE,
+		    HOST_LAUNCHCTL_PORT, &sp) != KERN_SUCCESS || !MACH_PORT_VALID(sp))
+			sp = bootstrap_port;
+		if (MACH_PORT_VALID(sp))
+			pipe = xpc_pipe_create_from_port(sp, 0);
+	}
+	pthread_mutex_unlock(&default_pipe_lock);
 	return pipe;
 }
 
@@ -246,21 +310,42 @@ xpc_pipe_routine(xpc_pipe_t pipe, xpc_object_t msg, xpc_object_t *reply)
     if (is_mach) {
         static uint64_t next_id = 1;
         uint64_t id = __atomic_add_fetch(&next_id, 1, __ATOMIC_RELAXED);
-        xpc_port_t src;
-        uint64_t rid;
+        xpc_port_t src = NULL;
+        uint64_t rid = 0;
         struct xpc_credentials creds;
-        /* With a reply port the peer may build a reply for this message
-         * (xpc_dictionary_create_reply); the marker is wire state only. */
-        if (reply != NULL)
+        mach_port_t call_local = local;
+        int own_reply_port = 0;
+
+        /* Use an exclusive per-thread reply port so concurrent threads sharing
+         * the same xpc_pipe_t never race or steal each other's replies, and
+         * avoid per-call Mach port allocation churn. */
+        if (reply != NULL) {
+            call_local = xpc_pipe_get_thread_reply_port();
+            if (!MACH_PORT_VALID(call_local))
+                return ENOMEM;
+            own_reply_port = 1;
             ((struct xpc_object *)msg)->xo_flags |= _XPC_EXPECTS_REPLY;
-        int sret = xpc_pipe_send(msg, id, (xpc_port_t)local, (xpc_port_t)remote);
-        ((struct xpc_object *)msg)->xo_flags &= ~_XPC_EXPECTS_REPLY;
-        if (sret != 0)
+        }
+        int sret = xpc_pipe_send(msg, id, (xpc_port_t)(uintptr_t)call_local,
+            (xpc_port_t)(uintptr_t)remote);
+        if (reply != NULL)
+            ((struct xpc_object *)msg)->xo_flags &= ~_XPC_EXPECTS_REPLY;
+        if (sret != 0) {
+            if (own_reply_port)
+                xpc_pipe_reset_thread_reply_port();
             return EPIPE; /* host: dead service send reports EPIPE */
+        }
         if (reply == NULL)
             return 0;
-        if (xpc_pipe_receive((xpc_port_t)local, &src, reply, &rid, &creds) < 0 || *reply == NULL)
+        int rret = xpc_pipe_receive((xpc_port_t)(uintptr_t)call_local, &src,
+            reply, &rid, &creds);
+        if (MACH_PORT_VALID((mach_port_t)(uintptr_t)src))
+            (void)mach_port_deallocate(mach_task_self(),
+                (mach_port_t)(uintptr_t)src);
+        if (rret < 0 || *reply == NULL) {
+            xpc_pipe_reset_thread_reply_port();
             return EIO;
+        }
         return 0;
     }
 
@@ -371,25 +456,46 @@ _xpc_pipe_interface_routine(xpc_pipe_t pipe, uint64_t routine, xpc_object_t msg,
             payload = copy;
         }
     }
+    mach_port_t call_local = local;
+    int own_reply_port = 0;
+
+    if (reply != NULL) {
+        call_local = xpc_pipe_get_thread_reply_port();
+        if (!MACH_PORT_VALID(call_local)) {
+            if (payload != msg)
+                xpc_release(payload);
+            return ENOMEM;
+        }
+        own_reply_port = 1;
+    }
     id = __atomic_add_fetch(&next_id, 1, __ATOMIC_RELAXED);
-    b14_client_log("B14CLI routine send local=%x remote=%x id=%llu routine=%llu\n", local, remote, (unsigned long long)id, (unsigned long long)routine);
+    b14_client_log("B14CLI routine send local=%x remote=%x id=%llu routine=%llu\n", call_local, remote, (unsigned long long)id, (unsigned long long)routine);
     /* The peer may only build a reply for a message that asks for one
      * (xpc_dictionary_create_reply); the flag is wire state, not a
      * lasting property of the caller's object. */
     if (reply != NULL)
         ((struct xpc_object *)payload)->xo_flags |= _XPC_EXPECTS_REPLY;
-    ret = xpc_pipe_send(payload, id, (xpc_port_t)local, (xpc_port_t)remote);
-    ((struct xpc_object *)payload)->xo_flags &= ~_XPC_EXPECTS_REPLY;
+    ret = xpc_pipe_send(payload, id, (xpc_port_t)(uintptr_t)call_local,
+        (xpc_port_t)(uintptr_t)remote);
+    if (reply != NULL)
+        ((struct xpc_object *)payload)->xo_flags &= ~_XPC_EXPECTS_REPLY;
     if (payload != msg)
         xpc_release(payload);
     if (ret != 0) {
+        if (own_reply_port)
+            xpc_pipe_reset_thread_reply_port();
         b14_client_log("B14CLI routine send FAILED ret=%d errno=%d\n", ret, errno);
         return EIO;
     }
     if (reply == NULL)
         return 0;
-    ret = xpc_pipe_receive((xpc_port_t)local, &src, reply, &rid, &creds);
+    src = NULL;
+    ret = xpc_pipe_receive((xpc_port_t)(uintptr_t)call_local, &src, reply, &rid, &creds);
+    if (MACH_PORT_VALID((mach_port_t)(uintptr_t)src))
+        (void)mach_port_deallocate(mach_task_self(),
+            (mach_port_t)(uintptr_t)src);
     if (ret < 0 || *reply == NULL) {
+        xpc_pipe_reset_thread_reply_port();
         b14_client_log("B14CLI routine recv FAILED ret=%d\n", ret);
         return EIO;
     }
@@ -432,10 +538,26 @@ xpc_pipe_try_receive(mach_port_t ipc_port_set, xpc_object_t *request,
 		return ENOMEM;
 	}
 
-	mr = mach_msg(req, MACH_RCV_MSG | MACH_RCV_TIMEOUT |
+	mr = mach_msg(req, MACH_RCV_MSG | MACH_RCV_TIMEOUT | MACH_RCV_LARGE |
 	    MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT) |
 	    MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0),
 	    0, rcv_size, ipc_port_set, 1000, MACH_PORT_NULL);
+
+	if (mr == MACH_RCV_TOO_LARGE) {
+		rcv_size = req->msgh_size + sizeof(mach_msg_audit_trailer_t);
+		free(req);
+		free(rep);
+		req = calloc(1, rcv_size);
+		rep = calloc(1, rcv_size);
+		if (req == NULL || rep == NULL) {
+			ret = ENOMEM;
+			goto out;
+		}
+		mr = mach_msg(req, MACH_RCV_MSG | MACH_RCV_TIMEOUT | MACH_RCV_LARGE |
+		    MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT) |
+		    MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0),
+		    0, rcv_size, ipc_port_set, 1000, MACH_PORT_NULL);
+	}
 
 	if (mr == MACH_RCV_TIMED_OUT || mr == MACH_RCV_INTERRUPTED) {
 		ret = 1;
@@ -515,18 +637,16 @@ xpc_pipe_try_receive(mach_port_t ipc_port_set, xpc_object_t *request,
 					}
 					((struct xpc_object *)obj)->xo_flags |= _XPC_FROM_WIRE;
 					((struct xpc_object *)obj)->xo_wire_id = fh->id;
-					if (fh->spare[0] & 1)
+					if ((fh->spare[0] & 1) || MACH_PORT_VALID(req->msgh_remote_port))
 						((struct xpc_object *)obj)->xo_flags |= _XPC_EXPECTS_REPLY;
-					if (g_pipe_remote != MACH_PORT_NULL) {
-						mach_port_deallocate(mach_task_self(), g_pipe_remote);
-						g_pipe_remote = MACH_PORT_NULL;
-					}
-					g_pipe_remote = req->msgh_remote_port;
-					g_pipe_local = req->msgh_local_port;
+					((struct xpc_object *)obj)->xo_reply_port =
+					    (xpc_port_t)(uintptr_t)req->msgh_remote_port;
+					((struct xpc_object *)obj)->xo_reply_local =
+					    (xpc_port_t)(uintptr_t)req->msgh_local_port;
 					*request = obj;
 					*recvp = req->msgh_local_port;
-					/* Keep msgh_remote_port (moved to g_pipe_remote) and descriptor
-					 * ports (moved to obj); only skip mach_msg_destroy on unpack success. */
+					/* Keep msgh_remote_port (moved to obj->xo_reply_port) and
+					 * descriptor ports (moved to obj); skip mach_msg_destroy. */
 					ret = 0;
 					goto out;
 				}
@@ -575,14 +695,20 @@ out:
 int
 xpc_pipe_routine_reply(xpc_object_t reply)
 {
+	struct xpc_object *xo = (struct xpc_object *)reply;
+	mach_port_t rp, lp;
 	int rc;
 
-	if (reply == NULL || g_pipe_remote == MACH_PORT_NULL)
+	if (xo == NULL)
 		return EPIPE;
-	rc = xpc_pipe_send(reply, ((struct xpc_object *)reply)->xo_wire_id,
-	    (xpc_port_t)g_pipe_local, (xpc_port_t)g_pipe_remote);
-	mach_port_deallocate(mach_task_self(), g_pipe_remote);
-	g_pipe_remote = MACH_PORT_NULL;
+	rp = (mach_port_t)(uintptr_t)__atomic_exchange_n(&xo->xo_reply_port,
+	    (xpc_port_t)0, __ATOMIC_ACQ_REL);
+	lp = (mach_port_t)(uintptr_t)xo->xo_reply_local;
+	if (!MACH_PORT_VALID(rp))
+		return EPIPE;
+	rc = xpc_pipe_send(reply, xo->xo_wire_id,
+	    (xpc_port_t)(uintptr_t)lp, (xpc_port_t)(uintptr_t)rp);
+	(void)mach_port_deallocate(mach_task_self(), rp);
 	return rc != 0 ? EPIPE : 0;
 }
 

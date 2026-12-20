@@ -297,6 +297,7 @@ static const char * const b14_cmds[] = {
 #define B14_ROUTINE_BOOTOUT        0x321
 #define B14_ROUTINE_ENABLE         0x328
 #define B14_ROUTINE_DISABLE        0x329
+#define B14_ROUTINE_SPAWN_XPC_SERVICE 0x340
 
 static uint64_t
 b14_request_routine(xpc_object_t request)
@@ -653,6 +654,61 @@ b14_handle_routine(uint64_t routine, xpc_object_t request, xpc_object_t reply)
 		xpc_dictionary_set_int64(reply, "error",
 		    b14_set_enabled(request, routine == B14_ROUTINE_DISABLE));
 		return true;
+	case B14_ROUTINE_SPAWN_XPC_SERVICE: {
+		const char *service = xpc_dictionary_get_string(request, "service");
+		const char *executable = xpc_dictionary_get_string(request, "executable");
+		int err = 0;
+
+		if (service == NULL || service[0] == '\0' ||
+		    executable == NULL || executable[0] == '\0') {
+			xpc_dictionary_set_int64(reply, "error", EINVAL);
+			return true;
+		}
+		if (access(executable, X_OK) != 0) {
+			xpc_dictionary_set_int64(reply, "error", errno != 0 ? errno : ENOENT);
+			return true;
+		}
+
+		job_t j = job_find(NULL, service);
+		if (j == NULL) {
+			launch_data_t ld = launch_data_alloc(LAUNCH_DATA_DICTIONARY);
+			launch_data_t argv = launch_data_alloc(LAUNCH_DATA_ARRAY);
+			launch_data_t mach_svcs = launch_data_alloc(LAUNCH_DATA_DICTIONARY);
+			launch_data_t env = launch_data_alloc(LAUNCH_DATA_DICTIONARY);
+
+			if (ld == NULL || argv == NULL || mach_svcs == NULL || env == NULL) {
+				if (ld) launch_data_free(ld);
+				if (argv) launch_data_free(argv);
+				if (mach_svcs) launch_data_free(mach_svcs);
+				if (env) launch_data_free(env);
+				xpc_dictionary_set_int64(reply, "error", ENOMEM);
+				return true;
+			}
+
+			launch_data_array_set_index(argv, launch_data_new_string(executable), 0);
+			launch_data_dict_insert(mach_svcs, launch_data_new_bool(true), service);
+			launch_data_dict_insert(env, launch_data_new_string(service), "EDEN_XPC_SERVICE_NAME");
+			launch_data_dict_insert(env, launch_data_new_string(service), "XPC_SERVICE_NAME");
+
+			launch_data_dict_insert(ld, launch_data_new_string(service), LAUNCH_JOBKEY_LABEL);
+			launch_data_dict_insert(ld, launch_data_new_string(executable), LAUNCH_JOBKEY_PROGRAM);
+			launch_data_dict_insert(ld, argv, LAUNCH_JOBKEY_PROGRAMARGUMENTS);
+			launch_data_dict_insert(ld, mach_svcs, LAUNCH_JOBKEY_MACHSERVICES);
+			launch_data_dict_insert(ld, env, LAUNCH_JOBKEY_ENVIRONMENTVARIABLES);
+
+			j = job_import(ld);
+			launch_data_free(ld);
+			if (j == NULL)
+				err = errno != 0 ? errno : EIO;
+		}
+		if (j != NULL && err == 0) {
+			if (job_dispatch(j, true) == NULL)
+				err = errno != 0 ? errno : EIO;
+		}
+		b14_console_log("B14SPAWN_XPC service=%s exec=%s err=%d\n", service, executable, err);
+		xpc_dictionary_set_int64(reply, "error", (int64_t)err);
+		return true;
+	}
 	default:
 		return false;
 	}

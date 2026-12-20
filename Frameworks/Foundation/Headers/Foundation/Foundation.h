@@ -215,6 +215,7 @@
 #import <Foundation/NSXMLNode.h>
 #import <Foundation/NSXMLParser.h>
 #import <Foundation/NSXPCConnection.h>
+#import <Foundation/NSXPCListener.h>
 #import <Foundation/NSZone.h>
 
 #import <Foundation/NSScriptWhoseTests.h>

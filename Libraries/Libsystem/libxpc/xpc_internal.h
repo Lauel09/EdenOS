@@ -186,6 +186,8 @@ struct xpc_object {
 	void *			xo_remote_conn;	/* received message: the connection
 						 * that sent it (xpc_dictionary_get_
 						 * remote_connection) */
+	xpc_port_t		xo_reply_port;	/* per-message xpc_pipe reply port */
+	xpc_port_t		xo_reply_local;	/* per-message xpc_pipe local port */
 };
 
 struct xpc_dict_pair {
@@ -227,6 +229,8 @@ struct xpc_connection {
     xpc_port_t		xc_remote_port;
 	xpc_handler_t		xc_handler;
 	dispatch_source_t	xc_recv_source;
+	dispatch_source_t	xc_proc_source;	/* client: watches remote service PID exit */
+	pid_t			xc_proc_pid;
 	xpc_port_t		xc_notify_port;	/* peer: dead-name port of its client */
 	dispatch_queue_t	xc_send_queue;
 	dispatch_queue_t	xc_held_queue;	/* sends before first resume (C113) */
@@ -393,7 +397,7 @@ __private_extern__ int xpc_resource_list_add(struct xpc_resource_list *list,
 __private_extern__ void xpc_object_destroy(struct xpc_object *xo);
 __private_extern__ void xpc_connection_destroy(struct xpc_connection *conn);
 __private_extern__ void xpc_connection_release_to_source(
-    struct xpc_connection *conn);
+    struct xpc_connection *conn, uint32_t remaining);
 __private_extern__ void xpc_connection_recv_message(void *);
 __private_extern__ void xpc_connection_recv_mach_message(void *);
 __private_extern__ void *xpc_connection_new_peer(void *context,
@@ -403,6 +407,8 @@ __private_extern__ int xpc_pipe_send(xpc_object_t obj, uint64_t id,
     xpc_port_t local, xpc_port_t remote);
 __private_extern__ int xpc_pipe_receive(xpc_port_t local, xpc_port_t *remote,
     xpc_object_t *result, uint64_t *id, struct xpc_credentials *creds);
+int _xpc_service_spawn_or_lookup(const char *name, xpc_port_t *local,
+    xpc_port_t *remote);
 __private_extern__ xpc_object_t xpc_create_from_bplist(const uint8_t *buf,
     size_t length);
 

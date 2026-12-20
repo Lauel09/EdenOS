@@ -160,6 +160,22 @@ xpc_shmem_map(void *object, void **region)
 	return mapped_len;
 }
 
+#ifdef __MACH__
+mach_port_t
+_xpc_shmem_get_mach_port(xpc_object_t object)
+{
+	struct xpc_object *xo = object;
+	struct xpc_shmem_state *sh;
+
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_SHMEM)
+		return MACH_PORT_NULL;
+	sh = (struct xpc_shmem_state *)xo->xo_u.ptr;
+	if (sh == NULL)
+		return MACH_PORT_NULL;
+	return sh->port;
+}
+#endif
+
 /* Batch 7 SPIs — host probe D7-probe7.c. */
 int
 amfi_launch_constraint_set_spawnattr(void *attr, void *constraints)

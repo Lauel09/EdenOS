@@ -165,6 +165,15 @@ xpc_object_destroy(struct xpc_object *xo)
 	if (xo->xo_remote_conn != NULL)
 		xpc_release((xpc_object_t)xo->xo_remote_conn);
 
+#ifdef __MACH__
+	if (xo->xo_reply_port != NULL) {
+		mach_port_t rp = (mach_port_t)(uintptr_t)xo->xo_reply_port;
+		xo->xo_reply_port = NULL;
+		if (MACH_PORT_VALID(rp))
+			(void)mach_port_deallocate(mach_task_self(), rp);
+	}
+#endif
+
 	if (xo->xo_xpc_type == _XPC_TYPE_DICTIONARY)
 		xpc_dictionary_destroy(xo);
 
@@ -315,11 +324,12 @@ xpc_release(xpc_object_t obj)
 		return;
 	old = atomic_fetch_add(&xo->xo_refcnt, -1);
 	if (old > 1) {
-		/* Only the receive source's reference is left: cancel it
-		 * so its cancel handler drops the last one. */
-		if (old == 2 && xo->xo_xpc_type == _XPC_TYPE_CONNECTION)
+		/* Only source-owned references may be left: cancel them
+		 * so their cancel handlers drop the remaining refs. */
+		if ((old == 2 || old == 3) &&
+		    xo->xo_xpc_type == _XPC_TYPE_CONNECTION)
 			xpc_connection_release_to_source(
-			    (struct xpc_connection *)xo);
+			    (struct xpc_connection *)xo, old - 1);
 		return;
 	}
 

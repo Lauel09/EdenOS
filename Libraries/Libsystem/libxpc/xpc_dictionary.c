@@ -362,7 +362,7 @@ xpc2mpack_r(mpack_writer_t *writer, xpc_object_t obj,
 
 	case _XPC_TYPE_MACH_RECV:
 		xpc2mpack_resource(writer, XPC_MPACK_EXT_MACH_RECV,
-		    XPC_RESOURCE_PORT, MACH_MSG_TYPE_MOVE_SEND,
+		    XPC_RESOURCE_PORT, MACH_MSG_TYPE_MOVE_RECEIVE,
 		    xotmp->xo_port, 0, list);
 		break;
 
@@ -546,6 +546,9 @@ xpc_dictionary_create_reply(xpc_object_t original)
 	if (reply != NULL) {
 		reply->xo_flags |= _XPC_IS_REPLY;
 		reply->xo_wire_id = xo_orig->xo_wire_id;
+		reply->xo_reply_port = xo_orig->xo_reply_port;
+		reply->xo_reply_local = xo_orig->xo_reply_local;
+		xo_orig->xo_reply_port = NULL;
 		if (xo_orig->xo_remote_conn != NULL)
 			reply->xo_remote_conn = xpc_retain(
 			    (xpc_object_t)xo_orig->xo_remote_conn);
@@ -627,6 +630,25 @@ xpc_dictionary_copy_mach_send(xpc_object_t xdict, const char *key)
 	 * before returning it. */
 	kr = mach_port_mod_refs(mach_task_self(), port, right_type, 1);
 	return (kr == KERN_SUCCESS ? port : MACH_PORT_NULL);
+}
+
+mach_port_t
+_xpc_dictionary_extract_mach_send(xpc_object_t xdict, const char *key)
+{
+	return (xpc_dictionary_copy_mach_send(xdict, key));
+}
+
+mach_port_t
+_xpc_dictionary_extract_reply_port(xpc_object_t xdict)
+{
+	struct xpc_object *xo = xdict;
+	mach_port_t port;
+
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_DICTIONARY)
+		return (MACH_PORT_NULL);
+	port = (mach_port_t)(uintptr_t)xo->xo_reply_port;
+	xo->xo_reply_port = NULL;
+	return (port);
 }
 
 mach_port_t

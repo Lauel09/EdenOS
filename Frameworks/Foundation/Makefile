@@ -66,6 +66,7 @@ SRCS = 	NSFormatter.m \
 	NSRegularExpression.m \
 	NSDataDetector.m \
 	NSXPCConnection.m \
+	NSXPCListener.m \
 	NSAppleScript.m \
 	NSScript/NSScriptWhoseTests.m \
 	NSEnumerator.m \

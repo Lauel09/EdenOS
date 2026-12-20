@@ -98,6 +98,9 @@ mach_lookup(const char *name, xpc_port_t *local, xpc_port_t *remote)
 		 * port can never work (host: unknown name returns NULL). */
 		debugf("bootstrap_look_up failed kr=%d", kr);
 		mach_trace("B14MACH lookup name=%s kr=%d\n", name, kr);
+		(void)mach_port_mod_refs(mach_task_self(), mp,
+		    MACH_PORT_RIGHT_RECEIVE, -1);
+		(void)mach_port_deallocate(mach_task_self(), mp);
 		errno = EBUSY;
 		return (-1);
 	}
@@ -285,6 +288,12 @@ mach_send(xpc_port_t local, xpc_port_t remote, void *buf, size_t len,
 	kr = mach_msg_send(&cpx->header);
 	if (kr != KERN_SUCCESS) {
 		debugf("complex failed, kr=%d", kr);
+		for (i = 0; i < nres; i++) {
+			if (res[i].xr_type == XPC_RESOURCE_FD &&
+			    cpx->descs[i].name != MACH_PORT_NULL)
+				(void)mach_port_deallocate(mach_task_self(),
+				    cpx->descs[i].name);
+		}
 		err = (kr == KERN_INVALID_TASK) ? EPIPE : EINVAL;
 	}
 	free(cpx);

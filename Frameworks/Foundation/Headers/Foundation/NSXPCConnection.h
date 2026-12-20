@@ -33,8 +33,9 @@ enum {
 
 @end
 
-@interface NSXPCListenerEndpoint : NSObject <NSCoding> {
+@interface NSXPCListenerEndpoint : NSObject <NSSecureCoding> {
     id _targetObject;
+    void *_xpcEndpoint;
 }
 @end
 
@@ -51,7 +52,12 @@ enum {
     BOOL _invalidated;
     BOOL _suspended;
     unsigned int _machPort;
+    void *_xpcConnection;
+    void *_queue;
+    BOOL _isListenerPeer;
 }
+
++ (NSXPCConnection *)currentConnection;
 
 - (instancetype)initWithServiceName:(NSString *)serviceName;
 - (instancetype)initWithMachServiceName:(NSString *)name options:(NSXPCConnectionOptions)options;
@@ -74,6 +80,7 @@ enum {
 - (void)resume;
 - (void)suspend;
 - (void)invalidate;
+- (void)activate;
 
 @property (readonly) au_asid_t auditSessionIdentifier;
 @property (readonly) pid_t processIdentifier;
