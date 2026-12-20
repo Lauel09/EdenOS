@@ -1,59 +1,164 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /*
- * FSEvents.c - FSEventStream implementation for EdenOS.
+ * FSEvents.c - Thin FSEvents.framework client for EdenOS.
  *
- * Original implementation of the FSEvents API documented by Apple.  A stream
- * watches its paths with kqueue EVFILT_VNODE on each directory (recursively),
- * keeps a per-directory snapshot to derive file-level events, coalesces the
- * batch for the latency interval and delivers it on the client's dispatch
- * queue or run loop.
- *
- * There is no persistent per-volume event database (fseventsd) in EdenOS:
- * FSEventsCopyUUIDForDevice returns a per-boot UUID and history replay is
- * limited to the HistoryDone sentinel.
+ * Connects to /usr/libexec/fseventsd over /var/run/fseventsd.sock.
+ * Holds at most 1 UNIX socket FD per active FSEventStream (zero per-file
+ * kqueue descriptors, zero volume-unmount blocking).
  */
 
 #include "FSEvents.h"
+#include "../../CoreServices/fseventsd/fseventsd_proto.h"
 
-#include <sys/event.h>
-#include <sys/stat.h>
-#include <sys/mount.h>
-#include <fcntl.h>
-#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #include <CoreFoundation/CoreFoundation.h>
 
-#if defined(O_EVTONOTE)
-#define FS_OPEN_FLAGS (O_RDONLY | O_DIRECTORY | O_EVTONOTE | O_CLOEXEC)
-#else
-#define FS_OPEN_FLAGS (O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+#ifdef HOST_FSEVENTS_TEST
+#include <dirent.h>
+#include <sys/event.h>
 #endif
 
-#define FS_KQ_FLAGS \
-    (NOTE_WRITE | NOTE_EXTEND | NOTE_ATTRIB | NOTE_DELETE | NOTE_RENAME | NOTE_LINK)
+static const char *
+fsed_sock_path(void)
+{
+    const char *env = getenv("FSEVENTSD_SOCK");
+    return (env && env[0]) ? env : FSED_SOCK_PATH_DEFAULT;
+}
 
-typedef struct fs_entry_info {
-    uint64_t ino;
-    int64_t mtime;
-    int64_t size;
-    uint32_t mode;
-} fs_entry_info;
+static int
+write_all(int fd, const void *buf, size_t len)
+{
+    const uint8_t *p = (const uint8_t *)buf;
+    while (len > 0) {
+        ssize_t w = write(fd, p, len);
+        if (w < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        if (w == 0)
+            return -1;
+        p += (size_t)w;
+        len -= (size_t)w;
+    }
+    return 0;
+}
 
-typedef struct fs_dir {
+static int
+read_all(int fd, void *buf, size_t len)
+{
+    uint8_t *p = (uint8_t *)buf;
+    while (len > 0) {
+        ssize_t r = read(fd, p, len);
+        if (r < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        if (r == 0)
+            return -1;
+        p += (size_t)r;
+        len -= (size_t)r;
+    }
+    return 0;
+}
+
+static int
+connect_daemon(void)
+{
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0)
+        return -1;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+    struct sockaddr_un sun;
+    memset(&sun, 0, sizeof(sun));
+    sun.sun_family = AF_UNIX;
+    snprintf(sun.sun_path, sizeof(sun.sun_path), "%s", fsed_sock_path());
+    if (connect(fd, (struct sockaddr *)&sun, sizeof(sun)) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static int
+send_frame(int fd, uint16_t type, uint32_t seq, const void *payload, uint32_t len)
+{
+    fsed_hdr_t hdr;
+    hdr.magic   = FSED_MAGIC;
+    hdr.type    = type;
+    hdr.version = FSED_VERSION;
+    hdr.length  = len;
+    hdr.seq     = seq;
+    if (write_all(fd, &hdr, sizeof(hdr)) != 0)
+        return -1;
+    if (len > 0 && payload) {
+        if (write_all(fd, payload, len) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+static int
+recv_frame(int fd, fsed_hdr_t *hdr_out, uint8_t **payload_out)
+{
+    if (read_all(fd, hdr_out, sizeof(*hdr_out)) != 0)
+        return -1;
+    if (hdr_out->magic != FSED_MAGIC || hdr_out->length > FSED_MAX_PAYLOAD)
+        return -1;
+    *payload_out = NULL;
+    if (hdr_out->length > 0) {
+        uint8_t *buf = malloc(hdr_out->length);
+        if (!buf)
+            return -1;
+        if (read_all(fd, buf, hdr_out->length) != 0) {
+            free(buf);
+            return -1;
+        }
+        *payload_out = buf;
+    }
+    return 0;
+}
+
+/* =========================================================================
+ * Stream Structure & Delivery
+ * ========================================================================= */
+
+typedef struct {
+    size_t                   count;
+    char                   **paths;
+    FSEventStreamEventFlags *flags;
+    FSEventStreamEventId    *ids;
+    uint64_t                *file_ids;
+} fse_batch_t;
+
+#ifdef HOST_FSEVENTS_TEST
+typedef struct host_dir {
     char *path;
     int fd;
     int is_file;
     uint64_t ino;
     CFMutableDictionaryRef snapshot;
-    struct fs_dir *next;
-} fs_dir;
-
-#define FS_RENAME_TRACK_MAX 64
+    struct host_dir *next;
+} host_dir_t;
+#endif
 
 struct __FSEventStream {
     CFAllocatorRef allocator;
@@ -66,64 +171,242 @@ struct __FSEventStream {
     dev_t device;
     CFArrayRef exclusionPaths;
 
-    int kq;
-    dispatch_source_t kqSource;
-    dispatch_semaphore_t kqCancelSem;
+    int sock_fd;
+    dispatch_source_t readSource;
+    dispatch_semaphore_t cancelSem;
     dispatch_queue_t queue;
     dispatch_queue_t privateQueue;
     CFRunLoopRef runloop;
     CFStringRef runloopMode;
 
-    fs_dir *dirs;
-    uint64_t renamedInos[FS_RENAME_TRACK_MAX];
-    int renamedCount;
-
-    pthread_mutex_t lock;
-    pthread_mutex_t dlock;
-    CFMutableDictionaryRef pending;
-    int timerPending;
+    uint32_t nextSeq;
     int refcount;
     int started;
     int invalidated;
-
     FSEventStreamEventId lastEventId;
+
+#ifdef HOST_FSEVENTS_TEST
+    int host_fallback;
+    int host_kq;
+    host_dir_t *host_dirs;
+    pthread_mutex_t host_lock;
+#endif
 };
 
-static volatile uint64_t g_fs_event_id;
-
-static FSEventStreamEventId
-next_event_id(void)
+static void
+batch_free(fse_batch_t *b)
 {
-    return (FSEventStreamEventId)__sync_add_and_fetch(&g_fs_event_id, 1);
+    if (!b)
+        return;
+    for (size_t i = 0; i < b->count; i++)
+        free(b->paths[i]);
+    free(b->paths);
+    free(b->flags);
+    free(b->ids);
+    free(b->file_ids);
+    free(b);
 }
 
-static void deliver(dispatch_queue_t q, void *ctx);
-static void queue_delivery(FSEventStreamRef s);
-
-/* ------------------------------------------------------------------ */
-/* directory tree                                                      */
-
-static int
-path_is_excluded(FSEventStreamRef s, const char *path)
+static void
+invoke_callback(FSEventStreamRef s, fse_batch_t *b)
 {
-    if (!s->exclusionPaths || CFArrayGetCount(s->exclusionPaths) == 0)
-        return 0;
-    CFIndex i, n = CFArrayGetCount(s->exclusionPaths);
-    for (i = 0; i < n; i++) {
-        CFStringRef str = CFArrayGetValueAtIndex(s->exclusionPaths, i);
-        char buf[PATH_MAX];
-        if (!CFStringGetFileSystemRepresentation(str, buf, sizeof(buf)))
-            continue;
-        size_t elen = strlen(buf);
-        if (elen && strncmp(path, buf, elen) == 0 &&
-            (path[elen] == '\0' || path[elen] == '/'))
-            return 1;
+    if (!s || !b || b->count == 0) {
+        batch_free(b);
+        return;
     }
-    return 0;
+
+    int usetypes = (s->flags & kFSEventStreamCreateFlagUseCFTypes) != 0;
+    int extdata  = usetypes && ((s->flags & kFSEventStreamCreateFlagUseExtendedData) != 0);
+
+    for (size_t i = 0; i < b->count; i++) {
+        if (b->ids[i] != 0 && b->ids[i] > s->lastEventId)
+            s->lastEventId = b->ids[i];
+    }
+
+    if (usetypes) {
+        CFMutableArrayRef cfpaths = CFArrayCreateMutable(NULL, (CFIndex)b->count,
+                                                         &kCFTypeArrayCallBacks);
+        for (size_t i = 0; i < b->count; i++) {
+            CFStringRef pstr = CFStringCreateWithCString(NULL, b->paths[i],
+                                                         kCFStringEncodingUTF8);
+            if (!pstr)
+                pstr = CFSTR("");
+            if (extdata) {
+                CFMutableDictionaryRef dict = CFDictionaryCreateMutable(NULL, 0,
+                    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                CFDictionarySetValue(dict, kFSEventStreamEventExtendedDataPathKey, pstr);
+                if (b->file_ids[i] != 0) {
+                    int64_t fid = (int64_t)b->file_ids[i];
+                    CFNumberRef num = CFNumberCreate(NULL, kCFNumberSInt64Type, &fid);
+                    if (num) {
+                        CFDictionarySetValue(dict, kFSEventStreamEventExtendedFileIDKey, num);
+                        CFRelease(num);
+                    }
+                }
+                CFArrayAppendValue(cfpaths, dict);
+                CFRelease(dict);
+            } else {
+                CFArrayAppendValue(cfpaths, pstr);
+            }
+            CFRelease(pstr);
+        }
+        s->callback(s, s->context.info, b->count, (void *)cfpaths, b->flags, b->ids);
+        CFRelease(cfpaths);
+    } else {
+        s->callback(s, s->context.info, b->count, (void *)b->paths, b->flags, b->ids);
+    }
+
+    batch_free(b);
 }
+
+static void
+dispatch_batch(FSEventStreamRef s, fse_batch_t *b, int sync)
+{
+    if (!b || b->count == 0) {
+        batch_free(b);
+        return;
+    }
+
+    if (s->queue) {
+        if (sync) {
+            dispatch_sync(s->queue, ^{ invoke_callback(s, b); });
+        } else {
+            FSEventStreamRetain(s);
+            dispatch_async(s->queue, ^{
+                invoke_callback(s, b);
+                FSEventStreamRelease(s);
+            });
+        }
+    } else if (s->runloop && s->runloopMode) {
+        if (sync) {
+            invoke_callback(s, b);
+        } else {
+            CFRunLoopRef rl = (CFRunLoopRef)CFRetain(s->runloop);
+            CFStringRef mode = CFStringCreateCopy(NULL, s->runloopMode);
+            FSEventStreamRetain(s);
+            CFRunLoopPerformBlock(rl, mode, ^{
+                invoke_callback(s, b);
+                FSEventStreamRelease(s);
+            });
+            CFRunLoopWakeUp(rl);
+            CFRelease(mode);
+            CFRelease(rl);
+        }
+    } else {
+        invoke_callback(s, b);
+    }
+}
+
+static fse_batch_t *
+decode_event_batch(const uint8_t *payload, uint32_t len)
+{
+    if (len < sizeof(fsed_event_batch_hdr_t))
+        return NULL;
+    fsed_event_batch_hdr_t bh;
+    memcpy(&bh, payload, sizeof(bh));
+    if (bh.count == 0)
+        return NULL;
+
+    fse_batch_t *b = calloc(1, sizeof(*b));
+    if (!b)
+        return NULL;
+    b->paths    = calloc(bh.count, sizeof(char *));
+    b->flags    = calloc(bh.count, sizeof(FSEventStreamEventFlags));
+    b->ids      = calloc(bh.count, sizeof(FSEventStreamEventId));
+    b->file_ids = calloc(bh.count, sizeof(uint64_t));
+    if (!b->paths || !b->flags || !b->ids || !b->file_ids) {
+        batch_free(b);
+        return NULL;
+    }
+
+    size_t off = sizeof(bh);
+    for (uint32_t i = 0; i < bh.count; i++) {
+        if (off + sizeof(fsed_event_rec_t) > len)
+            break;
+        fsed_event_rec_t rec;
+        memcpy(&rec, payload + off, sizeof(rec));
+        off += sizeof(rec);
+        if (off + rec.path_len > len)
+            break;
+
+        char *p = malloc((size_t)rec.path_len + 1);
+        if (!p)
+            break;
+        memcpy(p, payload + off, rec.path_len);
+        p[rec.path_len] = '\0';
+        off += rec.path_len;
+
+        size_t idx = b->count++;
+        b->paths[idx]    = p;
+        b->flags[idx]    = rec.flags;
+        b->ids[idx]      = rec.event_id;
+        b->file_ids[idx] = rec.file_id;
+    }
+
+    if (b->count == 0) {
+        batch_free(b);
+        return NULL;
+    }
+    return b;
+}
+
+static void
+drain_daemon_socket(FSEventStreamRef s, int wait_for_flush, uint32_t flush_seq, int sync_deliver)
+{
+    while (s->sock_fd >= 0) {
+        if (!wait_for_flush) {
+            /* Check if bytes are available without blocking */
+            fd_set rfds;
+            FD_ZERO(&rfds);
+            FD_SET(s->sock_fd, &rfds);
+            struct timeval tv = { 0, 0 };
+            if (select(s->sock_fd + 1, &rfds, NULL, NULL, &tv) <= 0)
+                break;
+        }
+
+        fsed_hdr_t hdr;
+        uint8_t *payload = NULL;
+        if (recv_frame(s->sock_fd, &hdr, &payload) != 0)
+            break;
+
+        if (hdr.type == FSED_MSG_EVENT_BATCH && payload) {
+            fse_batch_t *b = decode_event_batch(payload, hdr.length);
+            free(payload);
+            if (b)
+                dispatch_batch(s, b, sync_deliver);
+        } else if (hdr.type == FSED_RESP_FLUSHED) {
+            if (payload && hdr.length >= sizeof(fsed_event_id_resp_t)) {
+                fsed_event_id_resp_t resp;
+                memcpy(&resp, payload, sizeof(resp));
+                if (resp.event_id > s->lastEventId)
+                    s->lastEventId = resp.event_id;
+            }
+            free(payload);
+            if (wait_for_flush && hdr.seq == flush_seq)
+                break;
+        } else {
+            free(payload);
+        }
+    }
+}
+
+/* =========================================================================
+ * macOS Host-Only Fallback (ONLY compiled under -DHOST_FSEVENTS_TEST when
+ * /var/run/fseventsd.sock is absent on a macOS host running unit probes).
+ * Never compiled into EdenOS FSEvents.framework!
+ * ========================================================================= */
+#ifdef HOST_FSEVENTS_TEST
+static uint64_t g_host_ev_id = 1;
+
+typedef struct {
+    uint64_t ino;
+    int64_t  mtime;
+    int64_t  size;
+    uint32_t mode;
+} host_entry_t;
 
 static CFMutableDictionaryRef
-snapshot_dir(const char *path)
+host_snapshot_dir(const char *path)
 {
     CFMutableDictionaryRef dict = CFDictionaryCreateMutable(NULL, 0,
         &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -140,259 +423,35 @@ snapshot_dir(const char *path)
             continue;
         if (lstat(full, &st) != 0)
             continue;
-        fs_entry_info info;
-        info.ino = (uint64_t)st.st_ino;
-        info.mtime = (int64_t)st.st_mtimespec.tv_sec * 1000000000LL +
-            st.st_mtimespec.tv_nsec;
-        info.size = (int64_t)st.st_size;
-        info.mode = (uint32_t)st.st_mode;
-        CFStringRef key = CFStringCreateWithCString(NULL, de->d_name,
-            kCFStringEncodingUTF8);
-        CFDataRef val = CFDataCreate(NULL, (const UInt8 *)&info, sizeof(info));
-        if (key && val)
-            CFDictionarySetValue(dict, key, val);
-        if (key)
-            CFRelease(key);
-        if (val)
-            CFRelease(val);
+        host_entry_t info = {
+            .ino   = (uint64_t)st.st_ino,
+            .mtime = (int64_t)st.st_mtimespec.tv_sec * 1000000000LL + st.st_mtimespec.tv_nsec,
+            .size  = (int64_t)st.st_size,
+            .mode  = (uint32_t)st.st_mode
+        };
+        CFStringRef k = CFStringCreateWithCString(NULL, de->d_name, kCFStringEncodingUTF8);
+        CFDataRef v = CFDataCreate(NULL, (const UInt8 *)&info, sizeof(info));
+        if (k && v) CFDictionarySetValue(dict, k, v);
+        if (k) CFRelease(k);
+        if (v) CFRelease(v);
     }
     closedir(d);
     return dict;
 }
 
-static fs_dir *
-find_dir(FSEventStreamRef s, const char *path)
-{
-    for (fs_dir *d = s->dirs; d; d = d->next)
-        if (strcmp(d->path, path) == 0)
-            return d;
-    return NULL;
-}
-
-static int
-dirs_contains(FSEventStreamRef s, fs_dir *target)
-{
-    for (fs_dir *d = s->dirs; d; d = d->next)
-        if (d == target)
-            return 1;
-    return 0;
-}
-
-static void remove_dir_tree(FSEventStreamRef s, const char *path);
-static void add_dir(FSEventStreamRef s, const char *path, int emit_existing);
-
 static void
-normalize_path(const char *in, char *out, size_t sz)
+host_add_node(FSEventStreamRef s, const char *path, int is_file)
 {
-    size_t len = strlen(in);
-    while (len > 1 && in[len - 1] == '/')
-        len--;
-    if (len >= sz)
-        len = sz - 1;
-    memcpy(out, in, len);
-    out[len] = '\0';
-}
-
-static void
-record_renamed_ino(FSEventStreamRef s, uint64_t ino)
-{
-    if (ino == 0)
-        return;
-    for (int i = 0; i < s->renamedCount; i++) {
-        if (s->renamedInos[i] == ino)
-            return;
-    }
-    if (s->renamedCount < FS_RENAME_TRACK_MAX)
-        s->renamedInos[s->renamedCount++] = ino;
-}
-
-static int
-is_renamed_ino(FSEventStreamRef s, uint64_t ino)
-{
-    if (ino == 0)
-        return 0;
-    for (int i = 0; i < s->renamedCount; i++) {
-        if (s->renamedInos[i] == ino)
-            return 1;
-    }
-    return 0;
-}
-
-static uint32_t
-type_flags(uint32_t mode)
-{
-    if (S_ISDIR(mode))
-        return kFSEventStreamEventFlagItemIsDir;
-    if (S_ISLNK(mode))
-        return kFSEventStreamEventFlagItemIsSymlink;
-    if (S_ISREG(mode))
-        return kFSEventStreamEventFlagItemIsFile;
-    return 0;
-}
-
-static void
-pending_add(FSEventStreamRef s, const char *path, uint32_t flags);
-
-static int
-snap_has_ino(CFDictionaryRef snap, uint64_t ino)
-{
-    if (!snap || ino == 0)
-        return 0;
-    CFIndex n = CFDictionaryGetCount(snap);
-    if (n <= 0)
-        return 0;
-    const void **vals = malloc(sizeof(void *) * (size_t)n);
-    if (!vals)
-        return 0;
-    CFDictionaryGetKeysAndValues(snap, NULL, vals);
-    int found = 0;
-    for (CFIndex i = 0; i < n; i++) {
-        const fs_entry_info *e = (const fs_entry_info *)(const void *)CFDataGetBytePtr(vals[i]);
-        if (e && e->ino == ino) {
-            found = 1;
-            break;
-        }
-    }
-    free(vals);
-    return found;
-}
-
-static void
-scan_dir(FSEventStreamRef s, fs_dir *d)
-{
-    CFMutableDictionaryRef snap = snapshot_dir(d->path);
-    const char *sep = (strcmp(d->path, "/") == 0) ? "" : "/";
-
-    if (d->snapshot && (s->flags & kFSEventStreamCreateFlagFileEvents)) {
-        CFIndex i, n = CFDictionaryGetCount(d->snapshot);
-        const void **keys = malloc(sizeof(void *) * (size_t)(n ? n : 1));
-        const void **vals = malloc(sizeof(void *) * (size_t)(n ? n : 1));
-        CFDictionaryGetKeysAndValues(d->snapshot, keys, vals);
-        char full[PATH_MAX];
-        for (i = 0; i < n; i++) {
-            CFStringRef name = keys[i];
-            const fs_entry_info *old = (const fs_entry_info *)(const void *)CFDataGetBytePtr(vals[i]);
-            CFDataRef nv = CFDictionaryGetValue(snap, name);
-            const fs_entry_info *cur = nv ? (const fs_entry_info *)(const void *)CFDataGetBytePtr(nv) : NULL;
-            char nbuf[PATH_MAX];
-            if (!CFStringGetFileSystemRepresentation(name, nbuf, sizeof(nbuf)))
-                continue;
-            if (snprintf(full, sizeof(full), "%s%s%s", d->path, sep, nbuf) >= (int)sizeof(full))
-                continue;
-            if (!cur) {
-                int renamed = is_renamed_ino(s, old->ino) || snap_has_ino(snap, old->ino);
-                if (renamed) {
-                    record_renamed_ino(s, old->ino);
-                    pending_add(s, full,
-                        kFSEventStreamEventFlagItemRenamed | type_flags(old->mode));
-                } else {
-                    pending_add(s, full,
-                        kFSEventStreamEventFlagItemRemoved | type_flags(old->mode));
-                }
-                remove_dir_tree(s, full);
-            } else if (cur->ino != old->ino) {
-                pending_add(s, full,
-                    kFSEventStreamEventFlagItemRenamed | type_flags(cur->mode));
-                remove_dir_tree(s, full);
-                if (!path_is_excluded(s, full))
-                    add_dir(s, full, 0);
-            } else if (cur->mode != old->mode || (cur->mtime != old->mtime &&
-                S_ISDIR(cur->mode))) {
-                pending_add(s, full,
-                    kFSEventStreamEventFlagItemInodeMetaMod |
-                    type_flags(cur->mode));
-            } else if (cur->mtime != old->mtime || cur->size != old->size) {
-                pending_add(s, full,
-                    kFSEventStreamEventFlagItemModified | type_flags(cur->mode));
-            }
-        }
-        free(keys);
-        free(vals);
-
-        n = CFDictionaryGetCount(snap);
-        keys = malloc(sizeof(void *) * (size_t)(n ? n : 1));
-        vals = malloc(sizeof(void *) * (size_t)(n ? n : 1));
-        CFDictionaryGetKeysAndValues(snap, keys, vals);
-        for (i = 0; i < n; i++) {
-            CFStringRef name = keys[i];
-            const fs_entry_info *cur = (const fs_entry_info *)(const void *)CFDataGetBytePtr(vals[i]);
-            if (CFDictionaryGetValue(d->snapshot, name))
-                continue;
-            char nbuf[PATH_MAX];
-            if (!CFStringGetFileSystemRepresentation(name, nbuf, sizeof(nbuf)))
-                continue;
-            if (snprintf(full, sizeof(full), "%s%s%s", d->path, sep, nbuf) >= (int)sizeof(full))
-                continue;
-            /* Same inode under a new name (same-dir or cross-dir): rename, not create. */
-            uint32_t flag = kFSEventStreamEventFlagItemCreated;
-            if (is_renamed_ino(s, cur->ino) || snap_has_ino(d->snapshot, cur->ino))
-                flag = kFSEventStreamEventFlagItemRenamed;
-            pending_add(s, full, flag | type_flags(cur->mode));
-        }
-        free(keys);
-        free(vals);
-    } else if (!(s->flags & kFSEventStreamCreateFlagFileEvents)) {
-        pending_add(s, d->path, kFSEventStreamEventFlagNone);
-    }
-
-    if (d->snapshot)
-        CFRelease(d->snapshot);
-    d->snapshot = snap;
-
-    /* Watch new subdirectories and files, emitting events for any children
-     * already created inside newly discovered subdirectories. */
-    CFIndex i, n = CFDictionaryGetCount(snap);
-    const void **keys = malloc(sizeof(void *) * (size_t)(n ? n : 1));
-    const void **vals = malloc(sizeof(void *) * (size_t)(n ? n : 1));
-    CFDictionaryGetKeysAndValues(snap, keys, vals);
-    for (i = 0; i < n; i++) {
-        char nbuf[PATH_MAX], full[PATH_MAX];
-        (void)vals;
-        if (!CFStringGetFileSystemRepresentation(keys[i], nbuf, sizeof(nbuf)))
-            continue;
-        if (snprintf(full, sizeof(full), "%s%s%s", d->path, sep, nbuf) >= (int)sizeof(full))
-            continue;
-        if (path_is_excluded(s, full))
-            continue;
-        if (!find_dir(s, full))
-            add_dir(s, full, 1);
-    }
-    free(keys);
-    free(vals);
-}
-
-/* Watch one path: a directory (recursively) or a regular file.  File watches
- * exist because a directory's kqueue notes do not fire when a file's contents
- * change in place. */
-static void
-add_dir(FSEventStreamRef s, const char *raw_path, int emit_existing)
-{
-    char path[PATH_MAX];
-    normalize_path(raw_path, path, sizeof(path));
-
-    struct stat st;
-    if (lstat(path, &st) != 0)
-        return;
-    int is_file = !S_ISDIR(st.st_mode);
-    if (is_file && !S_ISREG(st.st_mode))
-        return;
-
-    int fd = -1;
-    if (is_file) {
-#if defined(O_EVTONOTE)
-        fd = open(path, O_EVTONOTE | O_CLOEXEC);
-#endif
-        if (fd < 0)
-            fd = open(path, O_RDONLY | O_CLOEXEC);
-    } else {
-        fd = open(path, FS_OPEN_FLAGS);
-        if (fd < 0)
-            fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    }
+    int oflags = O_EVTONLY | O_CLOEXEC | (is_file ? 0 : O_DIRECTORY);
+    int fd = open(path, oflags);
     if (fd < 0)
         return;
-
-    fs_dir *d = calloc(1, sizeof(*d));
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        close(fd);
+        return;
+    }
+    host_dir_t *d = calloc(1, sizeof(*d));
     if (!d) {
         close(fd);
         return;
@@ -401,328 +460,151 @@ add_dir(FSEventStreamRef s, const char *raw_path, int emit_existing)
     d->fd = fd;
     d->is_file = is_file;
     d->ino = (uint64_t)st.st_ino;
+    d->snapshot = is_file ? NULL : host_snapshot_dir(path);
+    d->next = s->host_dirs;
+    s->host_dirs = d;
 
-    struct kevent kev;
-    EV_SET(&kev, (uintptr_t)fd, EVFILT_VNODE, EV_ADD | EV_CLEAR, FS_KQ_FLAGS,
-        0, d);
-    if (kevent(s->kq, &kev, 1, NULL, 0, NULL) != 0) {
-        free(d->path);
-        free(d);
-        close(fd);
-        return;
-    }
+    struct kevent ev;
+    EV_SET(&ev, (uintptr_t)fd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
+           NOTE_WRITE | NOTE_EXTEND | NOTE_ATTRIB | NOTE_DELETE | NOTE_RENAME | NOTE_LINK,
+           0, d);
+    kevent(s->host_kq, &ev, 1, NULL, 0, NULL);
 
-    d->snapshot = (!is_file && (s->flags & kFSEventStreamCreateFlagFileEvents))
-        ? snapshot_dir(path) : NULL;
-    d->next = s->dirs;
-    s->dirs = d;
-
-    if (is_file)
-        return;
-
-    /* Recurse into existing entries. */
-    DIR *dir = opendir(path);
-    if (!dir)
-        return;
-    const char *sep = (strcmp(path, "/") == 0) ? "" : "/";
-    struct dirent *de;
-    while ((de = readdir(dir)) != NULL) {
-        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
-            continue;
-        char full[PATH_MAX];
-        if (snprintf(full, sizeof(full), "%s%s%s", path, sep, de->d_name) >= (int)sizeof(full))
-            continue;
-        if (path_is_excluded(s, full))
-            continue;
-        if (emit_existing) {
-            struct stat cst;
-            if (lstat(full, &cst) == 0) {
-                if (s->flags & kFSEventStreamCreateFlagFileEvents) {
-                    uint32_t fl = is_renamed_ino(s, (uint64_t)cst.st_ino)
-                        ? kFSEventStreamEventFlagItemRenamed
-                        : kFSEventStreamEventFlagItemCreated;
-                    pending_add(s, full, fl | type_flags((uint32_t)cst.st_mode));
-                } else {
-                    pending_add(s, path, kFSEventStreamEventFlagNone);
+    if (!is_file) {
+        DIR *dir = opendir(path);
+        if (dir) {
+            struct dirent *de;
+            while ((de = readdir(dir)) != NULL) {
+                if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
+                    continue;
+                char full[PATH_MAX];
+                struct stat cst;
+                if (snprintf(full, sizeof(full), "%s/%s", path, de->d_name) >= (int)sizeof(full))
+                    continue;
+                if (lstat(full, &cst) == 0) {
+                    if (S_ISDIR(cst.st_mode)) host_add_node(s, full, 0);
+                    else if (S_ISREG(cst.st_mode)) host_add_node(s, full, 1);
                 }
             }
-        }
-        if (!find_dir(s, full))
-            add_dir(s, full, emit_existing);
-    }
-    closedir(dir);
-}
-
-static void
-remove_dir_tree(FSEventStreamRef s, const char *path)
-{
-    size_t len = strlen(path);
-    fs_dir **pp = &s->dirs;
-    while (*pp) {
-        fs_dir *d = *pp;
-        if (strncmp(d->path, path, len) == 0 &&
-            (d->path[len] == '\0' || d->path[len] == '/')) {
-            *pp = d->next;
-            struct kevent kev;
-            EV_SET(&kev, (uintptr_t)d->fd, EVFILT_VNODE, EV_DELETE, 0, 0, NULL);
-            kevent(s->kq, &kev, 1, NULL, 0, NULL);
-            close(d->fd);
-            if (d->snapshot)
-                CFRelease(d->snapshot);
-            free(d->path);
-            free(d);
-        } else {
-            pp = &d->next;
+            closedir(dir);
         }
     }
 }
 
 static void
-free_dirs(FSEventStreamRef s)
+host_free_dirs(FSEventStreamRef s)
 {
-    while (s->dirs) {
-        fs_dir *d = s->dirs;
-        s->dirs = d->next;
-        close(d->fd);
-        if (d->snapshot)
-            CFRelease(d->snapshot);
+    host_dir_t *d = s->host_dirs;
+    while (d) {
+        host_dir_t *nx = d->next;
+        if (d->fd >= 0) close(d->fd);
+        if (d->snapshot) CFRelease(d->snapshot);
         free(d->path);
         free(d);
+        d = nx;
     }
-}
-
-/* ------------------------------------------------------------------ */
-/* pending batch                                                       */
-
-static void
-pending_add(FSEventStreamRef s, const char *path, uint32_t flags)
-{
-    pthread_mutex_lock(&s->lock);
-    CFStringRef key = CFStringCreateWithCString(NULL, path, kCFStringEncodingUTF8);
-    if (key) {
-        CFNumberRef old = CFDictionaryGetValue(s->pending, key);
-        uint32_t merged = flags;
-        if (old) {
-            CFNumberGetValue(old, kCFNumberSInt32Type, &merged);
-            merged |= flags;
-        }
-        CFNumberRef num = CFNumberCreate(NULL, kCFNumberSInt32Type, &merged);
-        if (num) {
-            CFDictionarySetValue(s->pending, key, num);
-            CFRelease(num);
-        }
-        CFRelease(key);
-    }
-    int schedule = !s->timerPending;
-    s->timerPending = 1;
-    pthread_mutex_unlock(&s->lock);
-
-    if (!schedule)
-        return;
-
-    if ((s->flags & kFSEventStreamCreateFlagNoDefer) || s->latency <= 0.0) {
-        queue_delivery(s);
-        return;
-    }
-
-    FSEventStreamRetain(s);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-        (int64_t)(s->latency * NSEC_PER_SEC)),
-        s->privateQueue, ^{
-        queue_delivery(s);
-        FSEventStreamRelease(s);
-    });
+    s->host_dirs = NULL;
 }
 
 static void
-queue_delivery(FSEventStreamRef s)
+host_emit_one(FSEventStreamRef s, const char *path, FSEventStreamEventFlags fl,
+              uint64_t ino, int sync)
 {
-    FSEventStreamRetain(s);
-    if (s->queue)
-        dispatch_async(s->queue, ^{ deliver(s->queue, s); FSEventStreamRelease(s); });
-    else if (s->runloop && s->runloopMode) {
-        CFRunLoopPerformBlock(s->runloop, s->runloopMode, ^{
-            deliver(s->privateQueue, s);
-            FSEventStreamRelease(s);
-        });
-        CFRunLoopWakeUp(s->runloop);
-    } else {
-        dispatch_async(s->privateQueue, ^{
-            deliver(s->privateQueue, s);
-            FSEventStreamRelease(s);
-        });
-    }
+    fse_batch_t *b = calloc(1, sizeof(*b));
+    if (!b) return;
+    b->count    = 1;
+    b->paths    = calloc(1, sizeof(char *));
+    b->flags    = calloc(1, sizeof(FSEventStreamEventFlags));
+    b->ids      = calloc(1, sizeof(FSEventStreamEventId));
+    b->file_ids = calloc(1, sizeof(uint64_t));
+    b->paths[0]    = strdup(path);
+    b->flags[0]    = fl;
+    b->ids[0]      = __sync_add_and_fetch(&g_host_ev_id, 1);
+    b->file_ids[0] = ino;
+    dispatch_batch(s, b, sync);
 }
 
-/* ------------------------------------------------------------------ */
-/* delivery                                                            */
-
 static void
-deliver(dispatch_queue_t q, void *ctx)
+host_drain_kqueue(FSEventStreamRef s, int sync)
 {
-    FSEventStreamRef s = ctx;
-    CFDictionaryRef batch = NULL;
-
-    (void)q;
-    pthread_mutex_lock(&s->lock);
-    s->timerPending = 0;
-    if (CFDictionaryGetCount(s->pending) > 0) {
-        batch = CFDictionaryCreateCopy(NULL, s->pending);
-        CFDictionaryRemoveAllValues(s->pending);
-    }
-    pthread_mutex_unlock(&s->lock);
-
-    if (!batch)
-        return;
-
-    FSEventStreamRetain(s);
-
-    CFIndex i, n = CFDictionaryGetCount(batch);
-    const void **keys = malloc(sizeof(void *) * (size_t)(n ? n : 1));
-    const void **vals = malloc(sizeof(void *) * (size_t)(n ? n : 1));
-    CFDictionaryGetKeysAndValues(batch, keys, vals);
-
-    FSEventStreamEventFlags *flags = calloc((size_t)(n ? n : 1), sizeof(*flags));
-    FSEventStreamEventId *ids = calloc((size_t)(n ? n : 1), sizeof(*ids));
-    char **cpaths = calloc((size_t)(n ? n : 1), sizeof(char *));
-    CFMutableArrayRef cfpaths = CFArrayCreateMutable(NULL, n,
-        &kCFTypeArrayCallBacks);
-    int usetypes = (s->flags & kFSEventStreamCreateFlagUseCFTypes) != 0;
-    int extdata = usetypes &&
-        (s->flags & kFSEventStreamCreateFlagUseExtendedData) != 0;
-
-    for (i = 0; i < n; i++) {
-        char buf[PATH_MAX];
-        uint32_t f = 0;
-        CFNumberGetValue(vals[i], kCFNumberSInt32Type, &f);
-        flags[i] = f;
-        if (f & kFSEventStreamEventFlagRootChanged) {
-            ids[i] = 0;
-        } else {
-            ids[i] = next_event_id();
-            s->lastEventId = ids[i];
-        }
-        if (!CFStringGetFileSystemRepresentation(keys[i], buf, sizeof(buf)))
-            buf[0] = '\0';
-
-        if (extdata) {
-            CFStringRef path = keys[i];
-            CFMutableDictionaryRef dict = CFDictionaryCreateMutable(NULL, 0,
-                &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-            CFDictionarySetValue(dict, kFSEventStreamEventExtendedDataPathKey, path);
-            CFArrayAppendValue(cfpaths, dict);
-            CFRelease(dict);
-        } else if (usetypes) {
-            CFArrayAppendValue(cfpaths, keys[i]);
-        } else {
-            cpaths[i] = strdup(buf);
-        }
-    }
-
-    void *eventPaths;
-    if (usetypes)
-        eventPaths = (void *)cfpaths;
-    else
-        eventPaths = cpaths;
-
-    s->callback(s, s->context.info, (size_t)n, eventPaths, flags, ids);
-
-    for (i = 0; i < n; i++)
-        free(cpaths[i]);
-    free(cpaths);
-    free(flags);
-    free(ids);
-    CFRelease(cfpaths);
-    CFRelease(batch);
-    free(keys);
-    free(vals);
-
-    FSEventStreamRelease(s);
-}
-
-/* ------------------------------------------------------------------ */
-/* kqueue source                                                       */
-
-static void
-drain_kqueue(FSEventStreamRef s)
-{
-    struct kevent events[64];
-
-    pthread_mutex_lock(&s->dlock);
-    s->renamedCount = 0;
-    while (s->kq >= 0) {
+    struct kevent evs[64];
+    pthread_mutex_lock(&s->host_lock);
+    while (s->host_kq >= 0) {
         struct timespec zero = { 0, 0 };
-        int n = kevent(s->kq, NULL, 0, events, 64, &zero);
-        if (n <= 0)
-            break;
-        /* Pre-scan NOTE_RENAME so parent scan_dir sees renamed inodes first. */
+        int n = kevent(s->host_kq, NULL, 0, evs, 64, &zero);
+        if (n <= 0) break;
         for (int i = 0; i < n; i++) {
-            fs_dir *d = events[i].udata;
-            if (d && dirs_contains(s, d) && (events[i].fflags & NOTE_RENAME))
-                record_renamed_ino(s, d->ino);
-        }
-        for (int i = 0; i < n; i++) {
-            fs_dir *d = events[i].udata;
-            if (!d || !dirs_contains(s, d))
-                continue;
+            host_dir_t *d = (host_dir_t *)evs[i].udata;
+            if (!d) continue;
             if (d->is_file) {
                 uint32_t fl = kFSEventStreamEventFlagItemIsFile;
-                if (events[i].fflags & NOTE_RENAME)
-                    fl |= kFSEventStreamEventFlagItemRenamed;
-                else if (events[i].fflags & NOTE_DELETE)
-                    fl |= kFSEventStreamEventFlagItemRemoved;
-                if (events[i].fflags & (NOTE_WRITE | NOTE_EXTEND))
-                    fl |= kFSEventStreamEventFlagItemModified;
-                if (events[i].fflags & (NOTE_ATTRIB | NOTE_LINK))
-                    fl |= kFSEventStreamEventFlagItemInodeMetaMod;
-                if (s->flags & kFSEventStreamCreateFlagFileEvents) {
-                    pending_add(s, d->path, fl);
-                } else {
-                    char parent[PATH_MAX];
-                    char *slash;
-                    snprintf(parent, sizeof(parent), "%s", d->path);
-                    slash = strrchr(parent, '/');
-                    if (slash)
-                        *slash = '\0';
-                    pending_add(s, parent[0] ? parent : "/", kFSEventStreamEventFlagNone);
-                }
-                if (events[i].fflags & (NOTE_DELETE | NOTE_RENAME))
-                    remove_dir_tree(s, d->path);
+                if (evs[i].fflags & NOTE_RENAME) fl |= kFSEventStreamEventFlagItemRenamed;
+                else if (evs[i].fflags & NOTE_DELETE) fl |= kFSEventStreamEventFlagItemRemoved;
+                if (evs[i].fflags & (NOTE_WRITE | NOTE_EXTEND)) fl |= kFSEventStreamEventFlagItemModified;
+                if (evs[i].fflags & (NOTE_ATTRIB | NOTE_LINK)) fl |= kFSEventStreamEventFlagItemInodeMetaMod;
+                host_emit_one(s, d->path, fl, d->ino, sync);
                 continue;
             }
-            if (events[i].fflags & (NOTE_DELETE | NOTE_RENAME)) {
-                int isroot = 0;
-                CFIndex j, np = CFArrayGetCount(s->paths);
-                for (j = 0; j < np; j++) {
-                    char raw[PATH_MAX], buf[PATH_MAX];
-                    CFStringRef str = CFArrayGetValueAtIndex(s->paths, j);
-                    if (CFStringGetFileSystemRepresentation(str, raw, sizeof(raw))) {
-                        normalize_path(raw, buf, sizeof(buf));
-                        if (strcmp(buf, d->path) == 0) {
-                            isroot = 1;
-                            break;
+            CFMutableDictionaryRef cur = host_snapshot_dir(d->path);
+            CFMutableDictionaryRef old = d->snapshot;
+            CFIndex nc = CFDictionaryGetCount(cur);
+            if (nc > 0) {
+                const void **ks = calloc((size_t)nc, sizeof(void *));
+                const void **vs = calloc((size_t)nc, sizeof(void *));
+                CFDictionaryGetKeysAndValues(cur, ks, vs);
+                for (CFIndex j = 0; j < nc; j++) {
+                    char name[PATH_MAX], full[PATH_MAX];
+                    if (!CFStringGetCString((CFStringRef)ks[j], name, sizeof(name), kCFStringEncodingUTF8))
+                        continue;
+                    snprintf(full, sizeof(full), "%s/%s", d->path, name);
+                    host_entry_t ni;
+                    memcpy(&ni, CFDataGetBytePtr((CFDataRef)vs[j]), sizeof(ni));
+                    uint32_t tfl = S_ISDIR(ni.mode) ? kFSEventStreamEventFlagItemIsDir
+                                                    : kFSEventStreamEventFlagItemIsFile;
+                    CFDataRef ov = old ? (CFDataRef)CFDictionaryGetValue(old, ks[j]) : NULL;
+                    if (!ov) {
+                        /* Check if same inode existed under a different name -> rename */
+                        int renamed = 0;
+                        if (old) {
+                            CFIndex no = CFDictionaryGetCount(old);
+                            const void **oks = calloc((size_t)no, sizeof(void *));
+                            const void **ovs = calloc((size_t)no, sizeof(void *));
+                            CFDictionaryGetKeysAndValues(old, oks, ovs);
+                            for (CFIndex k = 0; k < no; k++) {
+                                host_entry_t oi;
+                                memcpy(&oi, CFDataGetBytePtr((CFDataRef)ovs[k]), sizeof(oi));
+                                if (oi.ino == ni.ino && !CFDictionaryContainsKey(cur, oks[k])) {
+                                    renamed = 1;
+                                    break;
+                                }
+                            }
+                            free(oks); free(ovs);
                         }
+                        host_emit_one(s, full,
+                            tfl | (renamed ? kFSEventStreamEventFlagItemRenamed : kFSEventStreamEventFlagItemCreated),
+                            ni.ino, sync);
+                        host_add_node(s, full, S_ISDIR(ni.mode) ? 0 : 1);
                     }
                 }
-                if (isroot && (s->flags & kFSEventStreamCreateFlagWatchRoot))
-                    pending_add(s, d->path, kFSEventStreamEventFlagRootChanged);
-                remove_dir_tree(s, d->path);
-            } else {
-                scan_dir(s, d);
+                free(ks); free(vs);
             }
+            if (old) CFRelease(old);
+            d->snapshot = cur;
         }
     }
-    pthread_mutex_unlock(&s->dlock);
+    pthread_mutex_unlock(&s->host_lock);
 }
+#endif
 
-/* ------------------------------------------------------------------ */
-/* public API                                                          */
+/* =========================================================================
+ * Public FSEvents.framework API
+ * ========================================================================= */
 
 static FSEventStreamRef
 stream_create(CFAllocatorRef allocator, FSEventStreamCallback callback,
-    FSEventStreamContext *context, dev_t device, CFArrayRef pathsToWatch,
-    FSEventStreamEventId sinceWhen, CFTimeInterval latency,
-    FSEventStreamCreateFlags flags)
+              FSEventStreamContext *context, dev_t device,
+              CFArrayRef pathsToWatch, FSEventStreamEventId sinceWhen,
+              CFTimeInterval latency, FSEventStreamCreateFlags flags)
 {
     if (!callback || !pathsToWatch || CFArrayGetCount(pathsToWatch) == 0)
         return NULL;
@@ -731,35 +613,35 @@ stream_create(CFAllocatorRef allocator, FSEventStreamCallback callback,
     if (!s)
         return NULL;
     s->allocator = allocator;
-    s->callback = callback;
+    s->callback  = callback;
     if (context) {
         s->context = *context;
         if (s->context.retain && s->context.info)
             s->context.info = (void *)s->context.retain(s->context.info);
     }
-    s->paths = CFArrayCreateCopy(NULL, pathsToWatch);
-    s->sinceWhen = sinceWhen;
-    s->latency = latency > 0 ? latency : 0.0;
-    s->flags = flags;
-    s->device = device;
-    s->refcount = 1;
-    s->kq = -1;
-    s->pending = CFDictionaryCreateMutable(NULL, 0,
-        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    s->privateQueue = dispatch_queue_create("com.eden.fsevents", NULL);
-    pthread_mutex_init(&s->lock, NULL);
-    pthread_mutex_init(&s->dlock, NULL);
+    s->paths        = CFArrayCreateCopy(NULL, pathsToWatch);
+    s->sinceWhen    = sinceWhen;
+    s->latency      = latency > 0.0 ? latency : 0.0;
+    s->flags        = flags;
+    s->device       = device;
+    s->sock_fd      = -1;
+    s->refcount     = 1;
+    s->privateQueue = dispatch_queue_create("com.eden.fsevents.client", DISPATCH_QUEUE_SERIAL);
+#ifdef HOST_FSEVENTS_TEST
+    s->host_kq      = -1;
+    pthread_mutex_init(&s->host_lock, NULL);
+#endif
     return s;
 }
 
 FSEventStreamRef
 FSEventStreamCreate(CFAllocatorRef allocator, FSEventStreamCallback callback,
-    FSEventStreamContext *context, CFArrayRef pathsToWatch,
-    FSEventStreamEventId sinceWhen, CFTimeInterval latency,
-    FSEventStreamCreateFlags flags)
+                    FSEventStreamContext *context, CFArrayRef pathsToWatch,
+                    FSEventStreamEventId sinceWhen, CFTimeInterval latency,
+                    FSEventStreamCreateFlags flags)
 {
     return stream_create(allocator, callback, context, 0, pathsToWatch,
-        sinceWhen, latency, flags);
+                         sinceWhen, latency, flags);
 }
 
 static char *
@@ -767,6 +649,10 @@ mount_point_for_device(dev_t dev)
 {
     struct statfs *mnt = NULL;
     int n = getmntinfo(&mnt, MNT_NOWAIT);
+    for (int i = 0; i < n; i++) {
+        if ((dev_t)mnt[i].f_fsid.val[0] == dev)
+            return strdup(mnt[i].f_mntonname);
+    }
     for (int i = 0; i < n; i++) {
         struct stat st;
         if (stat(mnt[i].f_mntonname, &st) == 0 && st.st_dev == dev)
@@ -777,24 +663,27 @@ mount_point_for_device(dev_t dev)
 
 FSEventStreamRef
 FSEventStreamCreateRelativeToDevice(CFAllocatorRef allocator,
-    FSEventStreamCallback callback, FSEventStreamContext *context,
-    dev_t deviceToWatch, CFArrayRef pathsToWatchRelativeToDevice,
-    FSEventStreamEventId sinceWhen, CFTimeInterval latency,
-    FSEventStreamCreateFlags flags)
+                                    FSEventStreamCallback callback,
+                                    FSEventStreamContext *context,
+                                    dev_t deviceToWatch,
+                                    CFArrayRef pathsToWatchRelativeToDevice,
+                                    FSEventStreamEventId sinceWhen,
+                                    CFTimeInterval latency,
+                                    FSEventStreamCreateFlags flags)
 {
     char *mount = mount_point_for_device(deviceToWatch);
     if (!mount)
         return NULL;
 
-    CFIndex i, n = CFArrayGetCount(pathsToWatchRelativeToDevice);
+    CFIndex n = CFArrayGetCount(pathsToWatchRelativeToDevice);
     CFMutableArrayRef abs = CFArrayCreateMutable(NULL, n, &kCFTypeArrayCallBacks);
-    for (i = 0; i < n; i++) {
-        CFStringRef rel = CFArrayGetValueAtIndex(pathsToWatchRelativeToDevice, i);
+    for (CFIndex i = 0; i < n; i++) {
+        CFStringRef rel = (CFStringRef)CFArrayGetValueAtIndex(pathsToWatchRelativeToDevice, i);
         char buf[PATH_MAX], full[PATH_MAX];
         if (!CFStringGetFileSystemRepresentation(rel, buf, sizeof(buf)))
             continue;
         if (snprintf(full, sizeof(full), "%s%s%s", mount,
-            buf[0] == '/' ? "" : "/", buf) >= (int)sizeof(full))
+                     buf[0] == '/' ? "" : "/", buf) >= (int)sizeof(full))
             continue;
         CFStringRef str = CFStringCreateWithCString(NULL, full, kCFStringEncodingUTF8);
         if (str) {
@@ -805,7 +694,7 @@ FSEventStreamCreateRelativeToDevice(CFAllocatorRef allocator,
     free(mount);
 
     FSEventStreamRef s = stream_create(allocator, callback, context,
-        deviceToWatch, abs, sinceWhen, latency, flags);
+                                       deviceToWatch, abs, sinceWhen, latency, flags);
     CFRelease(abs);
     return s;
 }
@@ -825,61 +714,54 @@ FSEventStreamRelease(FSEventStreamRef s)
     if (__sync_sub_and_fetch(&s->refcount, 1) > 0)
         return;
 
-    pthread_mutex_lock(&s->dlock);
-    free_dirs(s);
-    if (s->kq >= 0) {
-        close(s->kq);
-        s->kq = -1;
+    if (s->sock_fd >= 0) {
+        close(s->sock_fd);
+        s->sock_fd = -1;
     }
-    pthread_mutex_unlock(&s->dlock);
-    if (s->pending)
-        CFRelease(s->pending);
-    if (s->paths)
-        CFRelease(s->paths);
-    if (s->exclusionPaths)
-        CFRelease(s->exclusionPaths);
-    if (s->runloop)
-        CFRelease(s->runloop);
-    if (s->runloopMode)
-        CFRelease(s->runloopMode);
-    if (s->queue)
-        dispatch_release(s->queue);
-    if (s->privateQueue)
-        dispatch_release(s->privateQueue);
+#ifdef HOST_FSEVENTS_TEST
+    pthread_mutex_lock(&s->host_lock);
+    host_free_dirs(s);
+    if (s->host_kq >= 0) {
+        close(s->host_kq);
+        s->host_kq = -1;
+    }
+    pthread_mutex_unlock(&s->host_lock);
+    pthread_mutex_destroy(&s->host_lock);
+#endif
+    if (s->paths)          CFRelease(s->paths);
+    if (s->exclusionPaths) CFRelease(s->exclusionPaths);
+    if (s->runloop)        CFRelease(s->runloop);
+    if (s->runloopMode)    CFRelease(s->runloopMode);
+    if (s->queue)          dispatch_release(s->queue);
+    if (s->privateQueue)   dispatch_release(s->privateQueue);
     if (s->context.release && s->context.info)
         s->context.release(s->context.info);
-    pthread_mutex_destroy(&s->lock);
-    pthread_mutex_destroy(&s->dlock);
     free(s);
 }
 
 void
 FSEventStreamScheduleWithRunLoop(FSEventStreamRef s, CFRunLoopRef runLoop,
-    CFStringRef runLoopMode)
+                                 CFStringRef runLoopMode)
 {
     if (!s || !runLoop || !runLoopMode)
         return;
-    if (s->runloop)
-        CFRelease(s->runloop);
-    if (s->runloopMode)
-        CFRelease(s->runloopMode);
-    s->runloop = (CFRunLoopRef)CFRetain(runLoop);
+    if (s->runloop)     CFRelease(s->runloop);
+    if (s->runloopMode) CFRelease(s->runloopMode);
+    s->runloop     = (CFRunLoopRef)CFRetain(runLoop);
     s->runloopMode = CFStringCreateCopy(NULL, runLoopMode);
 }
 
 void
 FSEventStreamUnscheduleFromRunLoop(FSEventStreamRef s, CFRunLoopRef runLoop,
-    CFStringRef runLoopMode)
+                                   CFStringRef runLoopMode)
 {
     (void)runLoop;
     (void)runLoopMode;
     if (!s)
         return;
-    if (s->runloop)
-        CFRelease(s->runloop);
-    s->runloop = NULL;
-    if (s->runloopMode)
-        CFRelease(s->runloopMode);
+    if (s->runloop)     CFRelease(s->runloop);
+    if (s->runloopMode) CFRelease(s->runloopMode);
+    s->runloop     = NULL;
     s->runloopMode = NULL;
 }
 
@@ -903,6 +785,60 @@ FSEventStreamSetDispatchQueue(FSEventStreamRef s, dispatch_queue_t q)
     }
 }
 
+static uint8_t *
+build_subscribe_payload(FSEventStreamRef s, uint32_t *out_len)
+{
+    CFIndex np = s->paths ? CFArrayGetCount(s->paths) : 0;
+    CFIndex ne = s->exclusionPaths ? CFArrayGetCount(s->exclusionPaths) : 0;
+
+    size_t cap = sizeof(fsed_subscribe_req_t) + (size_t)(np + ne) * 256 + 64;
+    uint8_t *buf = malloc(cap);
+    if (!buf)
+        return NULL;
+
+    fsed_subscribe_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.since_when     = s->sinceWhen;
+    req.create_flags   = s->flags;
+    req.latency_ms     = (uint32_t)(s->latency * 1000.0);
+    req.device         = (int32_t)s->device;
+    req.client_pid     = (int32_t)getpid();
+    req.num_paths      = 0;
+    req.num_exclusions = 0;
+
+    size_t off = sizeof(req);
+    for (int pass = 0; pass < 2; pass++) {
+        CFArrayRef arr = (pass == 0) ? s->paths : s->exclusionPaths;
+        CFIndex n = arr ? CFArrayGetCount(arr) : 0;
+        for (CFIndex i = 0; i < n; i++) {
+            char pbuf[PATH_MAX];
+            CFStringRef str = (CFStringRef)CFArrayGetValueAtIndex(arr, i);
+            if (!CFStringGetFileSystemRepresentation(str, pbuf, sizeof(pbuf)))
+                continue;
+            uint16_t plen = (uint16_t)strlen(pbuf);
+            if (off + sizeof(plen) + plen > cap) {
+                cap = (off + sizeof(plen) + plen) * 2;
+                uint8_t *nb = realloc(buf, cap);
+                if (!nb) {
+                    free(buf);
+                    return NULL;
+                }
+                buf = nb;
+            }
+            memcpy(buf + off, &plen, sizeof(plen));
+            off += sizeof(plen);
+            memcpy(buf + off, pbuf, plen);
+            off += plen;
+            if (pass == 0) req.num_paths++;
+            else req.num_exclusions++;
+        }
+    }
+
+    memcpy(buf, &req, sizeof(req));
+    *out_len = (uint32_t)off;
+    return buf;
+}
+
 Boolean
 FSEventStreamStart(FSEventStreamRef s)
 {
@@ -911,70 +847,108 @@ FSEventStreamStart(FSEventStreamRef s)
     if (s->started)
         return true;
 
-    s->kq = kqueue();
-    if (s->kq < 0)
-        return false;
-
-    pthread_mutex_lock(&s->dlock);
-    CFIndex i, n = CFArrayGetCount(s->paths);
-    for (i = 0; i < n; i++) {
-        char buf[PATH_MAX];
-        CFStringRef str = CFArrayGetValueAtIndex(s->paths, i);
-        if (!CFStringGetFileSystemRepresentation(str, buf, sizeof(buf)))
-            continue;
-        if (path_is_excluded(s, buf))
-            continue;
-        add_dir(s, buf, 0);
-    }
-    int have_dirs = s->dirs != NULL;
-    if (!have_dirs) {
-        close(s->kq);
-        s->kq = -1;
-    }
-    pthread_mutex_unlock(&s->dlock);
-    if (!have_dirs)
-        return false;
-
-    s->kqCancelSem = dispatch_semaphore_create(0);
-    s->kqSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ,
-        (uintptr_t)s->kq, 0, s->privateQueue);
-    if (!s->kqSource) {
-        if (s->kqCancelSem) {
-            dispatch_release(s->kqCancelSem);
-            s->kqCancelSem = NULL;
+    int fd = connect_daemon();
+    if (fd < 0) {
+#ifdef HOST_FSEVENTS_TEST
+        /* Host-only fallback when running macOS host test without EdenOS fseventsd */
+        s->host_kq = kqueue();
+        if (s->host_kq < 0)
+            return false;
+        pthread_mutex_lock(&s->host_lock);
+        CFIndex n = CFArrayGetCount(s->paths);
+        for (CFIndex i = 0; i < n; i++) {
+            char pbuf[PATH_MAX];
+            CFStringRef str = (CFStringRef)CFArrayGetValueAtIndex(s->paths, i);
+            if (CFStringGetFileSystemRepresentation(str, pbuf, sizeof(pbuf)))
+                host_add_node(s, pbuf, 0);
         }
-        pthread_mutex_lock(&s->dlock);
-        free_dirs(s);
-        close(s->kq);
-        s->kq = -1;
-        pthread_mutex_unlock(&s->dlock);
+        pthread_mutex_unlock(&s->host_lock);
+        s->host_fallback = 1;
+        s->cancelSem = dispatch_semaphore_create(0);
+        s->readSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ,
+            (uintptr_t)s->host_kq, 0, s->privateQueue);
+        int kq_fd = s->host_kq;
+        dispatch_semaphore_t csem = s->cancelSem;
+        if (csem) dispatch_retain(csem);
+        FSEventStreamRetain(s);
+        dispatch_source_set_event_handler(s->readSource, ^{ host_drain_kqueue(s, 0); });
+        dispatch_source_set_cancel_handler(s->readSource, ^{
+            close(kq_fd);
+            if (csem) { dispatch_semaphore_signal(csem); dispatch_release(csem); }
+            FSEventStreamRelease(s);
+        });
+        dispatch_resume(s->readSource);
+        s->started = 1;
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    uint32_t plen = 0;
+    uint8_t *payload = build_subscribe_payload(s, &plen);
+    if (!payload) {
+        close(fd);
         return false;
     }
-    int kq_fd = s->kq;
-    dispatch_semaphore_t cancel_sem = s->kqCancelSem;
-    if (cancel_sem)
-        dispatch_retain(cancel_sem);
+
+    uint32_t seq = ++s->nextSeq;
+    int rc = send_frame(fd, FSED_REQ_SUBSCRIBE, seq, payload, plen);
+    free(payload);
+    if (rc != 0) {
+        close(fd);
+        return false;
+    }
+
+    fsed_hdr_t resp_hdr;
+    uint8_t *resp_payload = NULL;
+    if (recv_frame(fd, &resp_hdr, &resp_payload) != 0 ||
+        resp_hdr.type != FSED_RESP_SUBSCRIBED) {
+        free(resp_payload);
+        close(fd);
+        return false;
+    }
+    if (resp_payload && resp_hdr.length >= sizeof(fsed_event_id_resp_t)) {
+        fsed_event_id_resp_t r;
+        memcpy(&r, resp_payload, sizeof(r));
+        s->lastEventId = (s->sinceWhen == kFSEventStreamEventIdSinceNow)
+            ? r.event_id : s->sinceWhen;
+    }
+    free(resp_payload);
+
+    s->sock_fd   = fd;
+    s->cancelSem = dispatch_semaphore_create(0);
+    s->readSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ,
+        (uintptr_t)s->sock_fd, 0, s->privateQueue);
+    if (!s->readSource) {
+        if (s->cancelSem) {
+            dispatch_release(s->cancelSem);
+            s->cancelSem = NULL;
+        }
+        close(s->sock_fd);
+        s->sock_fd = -1;
+        return false;
+    }
+
+    int sock_fd = s->sock_fd;
+    dispatch_semaphore_t csem = s->cancelSem;
+    if (csem)
+        dispatch_retain(csem);
     FSEventStreamRetain(s);
-    dispatch_source_set_event_handler(s->kqSource, ^{ drain_kqueue(s); });
-    dispatch_source_set_cancel_handler(s->kqSource, ^{
-        close(kq_fd);
-        if (cancel_sem) {
-            dispatch_semaphore_signal(cancel_sem);
-            dispatch_release(cancel_sem);
+    dispatch_source_set_event_handler(s->readSource, ^{
+        drain_daemon_socket(s, 0, 0, 0);
+    });
+    dispatch_source_set_cancel_handler(s->readSource, ^{
+        close(sock_fd);
+        if (csem) {
+            dispatch_semaphore_signal(csem);
+            dispatch_release(csem);
         }
         FSEventStreamRelease(s);
     });
-    dispatch_resume(s->kqSource);
+    dispatch_resume(s->readSource);
 
     s->started = 1;
-    s->lastEventId = s->sinceWhen == kFSEventStreamEventIdSinceNow
-        ? next_event_id() : s->sinceWhen;
-
-    if (s->sinceWhen != kFSEventStreamEventIdSinceNow) {
-        /* No persistent event database: the historical batch is only the
-         * HistoryDone sentinel. */
-        pending_add(s, "/", kFSEventStreamEventFlagHistoryDone);
-    }
     return true;
 }
 
@@ -984,20 +958,27 @@ FSEventStreamStop(FSEventStreamRef s)
     if (!s || !s->started)
         return;
     s->started = 0;
-    pthread_mutex_lock(&s->dlock);
-    free_dirs(s);
-    s->kq = -1;
-    pthread_mutex_unlock(&s->dlock);
-    if (s->kqSource) {
-        dispatch_source_cancel(s->kqSource);
-        dispatch_release(s->kqSource);
-        s->kqSource = NULL;
+
+#ifdef HOST_FSEVENTS_TEST
+    if (s->host_fallback) {
+        pthread_mutex_lock(&s->host_lock);
+        host_free_dirs(s);
+        s->host_kq = -1;
+        pthread_mutex_unlock(&s->host_lock);
+        s->host_fallback = 0;
     }
-    if (s->kqCancelSem) {
-        dispatch_semaphore_wait(s->kqCancelSem,
+#endif
+    s->sock_fd = -1;
+    if (s->readSource) {
+        dispatch_source_cancel(s->readSource);
+        dispatch_release(s->readSource);
+        s->readSource = NULL;
+    }
+    if (s->cancelSem) {
+        dispatch_semaphore_wait(s->cancelSem,
             dispatch_time(DISPATCH_TIME_NOW, 2LL * NSEC_PER_SEC));
-        dispatch_release(s->kqCancelSem);
-        s->kqCancelSem = NULL;
+        dispatch_release(s->cancelSem);
+        s->cancelSem = NULL;
     }
 }
 
@@ -1027,9 +1008,21 @@ FSEventStreamFlushAsync(FSEventStreamRef s)
 {
     if (!s || !s->started)
         return;
+    FSEventStreamRetain(s);
     dispatch_async(s->privateQueue, ^{
-        drain_kqueue(s);
-        queue_delivery(s);
+#ifdef HOST_FSEVENTS_TEST
+        if (s->host_fallback) {
+            host_drain_kqueue(s, 0);
+            FSEventStreamRelease(s);
+            return;
+        }
+#endif
+        if (s->sock_fd >= 0) {
+            uint32_t seq = ++s->nextSeq;
+            if (send_frame(s->sock_fd, FSED_REQ_FLUSH, seq, NULL, 0) == 0)
+                drain_daemon_socket(s, 1, seq, 0);
+        }
+        FSEventStreamRelease(s);
     });
 }
 
@@ -1038,11 +1031,19 @@ FSEventStreamFlushSync(FSEventStreamRef s)
 {
     if (!s || !s->started)
         return;
-    dispatch_sync(s->privateQueue, ^{ drain_kqueue(s); });
-    if (s->queue)
-        dispatch_sync(s->queue, ^{ deliver(s->queue, s); });
-    else
-        deliver(s->privateQueue, s);
+    dispatch_sync(s->privateQueue, ^{
+#ifdef HOST_FSEVENTS_TEST
+        if (s->host_fallback) {
+            host_drain_kqueue(s, 1);
+            return;
+        }
+#endif
+        if (s->sock_fd >= 0) {
+            uint32_t seq = ++s->nextSeq;
+            if (send_frame(s->sock_fd, FSED_REQ_FLUSH, seq, NULL, 0) == 0)
+                drain_daemon_socket(s, 1, seq, 1);
+        }
+    });
 }
 
 FSEventStreamEventId
@@ -1095,58 +1096,109 @@ FSEventStreamShow(ConstFSEventStreamRef s)
     CFRelease(desc);
 }
 
+/* =========================================================================
+ * Device / Global Daemon RPCs
+ * ========================================================================= */
+
 FSEventStreamEventId
 FSEventsGetCurrentEventId(void)
 {
-    return (FSEventStreamEventId)g_fs_event_id;
+    int fd = connect_daemon();
+    if (fd < 0)
+        return 0;
+    FSEventStreamEventId eid = 0;
+    if (send_frame(fd, FSED_REQ_GET_CURRENT_ID, 1, NULL, 0) == 0) {
+        fsed_hdr_t hdr;
+        uint8_t *payload = NULL;
+        if (recv_frame(fd, &hdr, &payload) == 0 &&
+            hdr.type == FSED_RESP_EVENT_ID &&
+            payload && hdr.length >= sizeof(fsed_event_id_resp_t)) {
+            fsed_event_id_resp_t r;
+            memcpy(&r, payload, sizeof(r));
+            eid = r.event_id;
+        }
+        free(payload);
+    }
+    close(fd);
+    return eid;
 }
 
 CFUUIDRef
 FSEventsCopyUUIDForDevice(dev_t dev)
 {
-    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-    static CFMutableDictionaryRef uuids;
+    int fd = connect_daemon();
+    if (fd < 0)
+        return NULL;
     CFUUIDRef result = NULL;
-
-    pthread_mutex_lock(&lock);
-    if (!uuids)
-        uuids = CFDictionaryCreateMutable(NULL, 0,
-            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    CFNumberRef key = CFNumberCreate(NULL, kCFNumberLongLongType, &(int64_t){ (int64_t)dev });
-    if (key) {
-        result = (CFUUIDRef)CFDictionaryGetValue(uuids, key);
-        if (!result) {
-            result = CFUUIDCreate(NULL);
-            CFDictionarySetValue(uuids, key, result);
-            CFRelease(result);
+    fsed_dev_req_t req = { (int32_t)dev, 0 };
+    if (send_frame(fd, FSED_REQ_GET_DEV_UUID, 1, &req, sizeof(req)) == 0) {
+        fsed_hdr_t hdr;
+        uint8_t *payload = NULL;
+        if (recv_frame(fd, &hdr, &payload) == 0 &&
+            hdr.type == FSED_RESP_UUID &&
+            payload && hdr.length >= sizeof(fsed_uuid_resp_t)) {
+            fsed_uuid_resp_t r;
+            memcpy(&r, payload, sizeof(r));
+            CFUUIDBytes bytes;
+            memcpy(&bytes, r.uuid, 16);
+            result = CFUUIDCreateFromUUIDBytes(kCFAllocatorDefault, bytes);
         }
-        CFRetain(result);
-        CFRelease(key);
+        free(payload);
     }
-    pthread_mutex_unlock(&lock);
+    close(fd);
     return result;
 }
 
 FSEventStreamEventId
 FSEventsGetLastEventIdForDeviceBeforeTime(dev_t dev, CFAbsoluteTime time)
 {
-    /* No persistent history database: the only conservative answer is the
-     * current event id (no earlier events can be replayed). */
-    (void)dev;
-    (void)time;
-    return FSEventsGetCurrentEventId();
+    int fd = connect_daemon();
+    if (fd < 0)
+        return 0;
+    FSEventStreamEventId eid = 0;
+    fsed_time_req_t req;
+    req.dev       = (int32_t)dev;
+    req.reserved  = 0;
+    req.unix_time = time + 978307200.0; /* CFAbsoluteTime (2001) -> Unix epoch (1970) */
+    if (send_frame(fd, FSED_REQ_GET_LAST_ID_BEFORE_TIME, 1, &req, sizeof(req)) == 0) {
+        fsed_hdr_t hdr;
+        uint8_t *payload = NULL;
+        if (recv_frame(fd, &hdr, &payload) == 0 &&
+            hdr.type == FSED_RESP_EVENT_ID &&
+            payload && hdr.length >= sizeof(fsed_event_id_resp_t)) {
+            fsed_event_id_resp_t r;
+            memcpy(&r, payload, sizeof(r));
+            eid = r.event_id;
+        }
+        free(payload);
+    }
+    close(fd);
+    return eid;
 }
 
 int
 FSEventsPurgeEventsForDeviceUpToEventId(dev_t dev, FSEventStreamEventId eventId)
 {
-    static int logged;
-    (void)dev;
-    (void)eventId;
-    if (!logged) {
-        logged = 1;
-        fprintf(stderr, "[EDEN-UNIMPL] fsevents has no persistent event database; "
-            "FSEventsPurgeEventsForDeviceUpToEventId is a no-op\n");
+    int fd = connect_daemon();
+    if (fd < 0)
+        return -1;
+    int status = -1;
+    fsed_purge_req_t req;
+    req.dev            = (int32_t)dev;
+    req.reserved       = 0;
+    req.up_to_event_id = eventId;
+    if (send_frame(fd, FSED_REQ_PURGE_EVENTS, 1, &req, sizeof(req)) == 0) {
+        fsed_hdr_t hdr;
+        uint8_t *payload = NULL;
+        if (recv_frame(fd, &hdr, &payload) == 0 &&
+            hdr.type == FSED_RESP_OK &&
+            payload && hdr.length >= sizeof(fsed_status_resp_t)) {
+            fsed_status_resp_t r;
+            memcpy(&r, payload, sizeof(r));
+            status = r.status;
+        }
+        free(payload);
     }
-    return 0;
+    close(fd);
+    return status;
 }

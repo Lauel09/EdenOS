@@ -6,7 +6,7 @@ SUBDIR =
 SRCS = FSEvents.c
 HEADERS = FSEvents.h
 
-CFLAGS = -I${.CURDIR} -fblocks -Wno-nullability-completeness
+CFLAGS = -I${.CURDIR} -I${.CURDIR}/../../CoreServices/fseventsd -fblocks -Wno-nullability-completeness
 LDFLAGS = -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-Wl,-current_version,1407.0.0 -Wl,-compatibility_version,1.0.0 \
 	-framework CoreFoundation -lSystem
