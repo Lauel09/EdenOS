@@ -8,8 +8,47 @@ NSString *const SSDesktopPictureChangedNotification = @"com.apple.desktop.pictur
 
 static SSTheme *gCurrentTheme = nil;
 
+NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *tintColor) {
+    if (!symbolName || symbolName.length == 0) return nil;
+    if (![NSImage respondsToSelector:@selector(imageWithSystemSymbolName:accessibilityDescription:)]) {
+        return nil;
+    }
+    NSImage *base = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:symbolName];
+    if (!base) return nil;
+
+    if ([base respondsToSelector:@selector(imageWithSymbolConfiguration:)]) {
+        NSImageSymbolConfiguration *cfg =
+            [NSImageSymbolConfiguration configurationWithPointSize:pointSize
+                                                            weight:NSFontWeightMedium];
+        if (tintColor) {
+            SEL hierSel = NSSelectorFromString(@"configurationWithHierarchicalColor:");
+            if ([NSImageSymbolConfiguration respondsToSelector:hierSel]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+                NSImageSymbolConfiguration *colorCfg =
+                    [NSImageSymbolConfiguration performSelector:hierSel withObject:tintColor];
+#pragma clang diagnostic pop
+                if (colorCfg) {
+                    SEL applySel = NSSelectorFromString(@"configurationByApplyingConfiguration:");
+                    if ([cfg respondsToSelector:applySel]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+                        NSImageSymbolConfiguration *merged = [cfg performSelector:applySel withObject:colorCfg];
+#pragma clang diagnostic pop
+                        if (merged) cfg = merged;
+                    }
+                }
+            }
+        }
+        NSImage *configured = [base imageWithSymbolConfiguration:cfg];
+        if (configured) return configured;
+    }
+    return base;
+}
+
 @interface SSTheme ()
 @property (nonatomic, readwrite) BOOL dark;
+@property (nonatomic, readwrite, strong) NSAppearance *appearance;
 @property (nonatomic, readwrite, strong) NSColor *windowBackground;
 @property (nonatomic, readwrite, strong) NSColor *sidebarBackground;
 @property (nonatomic, readwrite, strong) NSColor *detailBackground;
@@ -47,35 +86,30 @@ static SSTheme *gCurrentTheme = nil;
 
 - (void)applyDark:(BOOL)dark {
     self.dark = dark;
-    if (dark) {
-        self.windowBackground      = [NSColor colorWithCalibratedRed:0.11 green:0.12 blue:0.14 alpha:1.0];
-        self.sidebarBackground     = [NSColor colorWithCalibratedRed:0.14 green:0.15 blue:0.18 alpha:1.0];
-        self.detailBackground      = [NSColor colorWithCalibratedRed:0.11 green:0.12 blue:0.14 alpha:1.0];
-        self.cardBackground        = [NSColor colorWithCalibratedRed:0.16 green:0.17 blue:0.20 alpha:1.0];
-        self.cardBorder            = [NSColor colorWithCalibratedRed:0.26 green:0.27 blue:0.31 alpha:1.0];
-        self.dividerColor          = [NSColor colorWithCalibratedRed:0.24 green:0.25 blue:0.29 alpha:1.0];
-        self.primaryText           = [NSColor colorWithCalibratedRed:0.94 green:0.95 blue:0.97 alpha:1.0];
-        self.secondaryText         = [NSColor colorWithCalibratedRed:0.64 green:0.67 blue:0.73 alpha:1.0];
-        self.accentColor           = [NSColor colorWithCalibratedRed:0.20 green:0.54 blue:0.98 alpha:1.0];
-        self.selectedRowBackground = [NSColor colorWithCalibratedRed:0.18 green:0.46 blue:0.88 alpha:1.0];
-        self.selectedRowText       = [NSColor whiteColor];
-        self.bannerBackground      = [NSColor colorWithCalibratedRed:0.26 green:0.21 blue:0.10 alpha:1.0];
-        self.bannerText            = [NSColor colorWithCalibratedRed:1.00 green:0.86 blue:0.52 alpha:1.0];
-    } else {
-        self.windowBackground      = [NSColor colorWithCalibratedRed:0.95 green:0.95 blue:0.97 alpha:1.0];
-        self.sidebarBackground     = [NSColor colorWithCalibratedRed:0.91 green:0.92 blue:0.94 alpha:1.0];
-        self.detailBackground      = [NSColor colorWithCalibratedRed:0.96 green:0.96 blue:0.97 alpha:1.0];
-        self.cardBackground        = [NSColor colorWithCalibratedRed:1.00 green:1.00 blue:1.00 alpha:1.0];
-        self.cardBorder            = [NSColor colorWithCalibratedRed:0.85 green:0.86 blue:0.89 alpha:1.0];
-        self.dividerColor          = [NSColor colorWithCalibratedRed:0.82 green:0.83 blue:0.86 alpha:1.0];
-        self.primaryText           = [NSColor colorWithCalibratedRed:0.11 green:0.12 blue:0.15 alpha:1.0];
-        self.secondaryText         = [NSColor colorWithCalibratedRed:0.40 green:0.42 blue:0.47 alpha:1.0];
-        self.accentColor           = [NSColor colorWithCalibratedRed:0.00 green:0.48 blue:1.00 alpha:1.0];
-        self.selectedRowBackground = [NSColor colorWithCalibratedRed:0.00 green:0.48 blue:1.00 alpha:1.0];
-        self.selectedRowText       = [NSColor whiteColor];
-        self.bannerBackground      = [NSColor colorWithCalibratedRed:1.00 green:0.95 blue:0.80 alpha:1.0];
-        self.bannerText            = [NSColor colorWithCalibratedRed:0.45 green:0.29 blue:0.00 alpha:1.0];
+    NSAppearance *app = [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
+    self.appearance = app;
+
+    if (app) {
+        [NSAppearance setCurrentAppearance:app];
+        if (NSApp) {
+            [NSApp setAppearance:app];
+        }
     }
+
+    /* Canonical semantic AppKit NSColor tokens — zero hardcoded RGB palette tables. */
+    self.windowBackground      = [NSColor windowBackgroundColor];
+    self.sidebarBackground     = [NSColor underPageBackgroundColor];
+    self.detailBackground      = [NSColor windowBackgroundColor];
+    self.cardBackground        = [NSColor controlBackgroundColor];
+    self.cardBorder            = [NSColor separatorColor];
+    self.dividerColor          = [NSColor separatorColor];
+    self.primaryText           = [NSColor labelColor];
+    self.secondaryText         = [NSColor secondaryLabelColor];
+    self.accentColor           = [NSColor controlAccentColor];
+    self.selectedRowBackground = [NSColor controlAccentColor];
+    self.selectedRowText       = [NSColor whiteColor];
+    self.bannerBackground      = [[NSColor systemOrangeColor] colorWithAlphaComponent:(dark ? 0.22 : 0.14)];
+    self.bannerText            = [NSColor labelColor];
 }
 
 + (instancetype)currentTheme {
@@ -86,9 +120,31 @@ static SSTheme *gCurrentTheme = nil;
     return gCurrentTheme;
 }
 
++ (NSAppearance *)currentAppearance {
+    return [self currentTheme].appearance;
+}
+
++ (void)applyAppearanceToWindow:(NSWindow *)window {
+    NSAppearance *app = [self currentAppearance];
+    if (!app) return;
+    [NSAppearance setCurrentAppearance:app];
+    if (NSApp) {
+        [NSApp setAppearance:app];
+    }
+    if (window) {
+        [window setAppearance:app];
+    }
+}
+
 + (void)refreshFromSystem {
     SSTheme *theme = [self currentTheme];
     [theme applyDark:[self isDarkMode]];
+    [[NSNotificationCenter defaultCenter] postNotificationName:SSThemeChangedNotification object:theme];
+}
+
++ (void)refreshWithExplicitDarkMode:(BOOL)dark {
+    SSTheme *theme = [self currentTheme];
+    [theme applyDark:dark];
     [[NSNotificationCenter defaultCenter] postNotificationName:SSThemeChangedNotification object:theme];
 }
 
@@ -100,28 +156,41 @@ static SSTheme *gCurrentTheme = nil;
     return YES;
 }
 
+- (BOOL)isOpaque {
+    return NO;
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
     NSRect bounds = [self bounds];
     if (self.fillColor) {
         [self.fillColor setFill];
         if (self.cornerRadius > 0.0) {
-            NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bounds, 0.5, 0.5)
+            NSRect inset = NSInsetRect(bounds, 0.5, 0.5);
+            NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:inset
                                                                  xRadius:self.cornerRadius
                                                                  yRadius:self.cornerRadius];
             [path fill];
             if (self.borderColor) {
                 [self.borderColor setStroke];
-                [path setLineWidth:1.0];
+                [path setLineWidth:(self.borderWidth > 0.0 ? self.borderWidth : 1.0)];
                 [path stroke];
             }
         } else {
-            NSRectFill(bounds);
+            NSRectFillUsingOperation(bounds, NSCompositingOperationSourceOver);
             if (self.borderColor) {
                 [self.borderColor setStroke];
                 NSFrameRect(bounds);
             }
         }
+    } else if (self.borderColor) {
+        NSRect inset = NSInsetRect(bounds, 0.5, 0.5);
+        NSBezierPath *path = (self.cornerRadius > 0.0)
+            ? [NSBezierPath bezierPathWithRoundedRect:inset xRadius:self.cornerRadius yRadius:self.cornerRadius]
+            : [NSBezierPath bezierPathWithRect:inset];
+        [self.borderColor setStroke];
+        [path setLineWidth:(self.borderWidth > 0.0 ? self.borderWidth : 1.0)];
+        [path stroke];
     }
 }
 

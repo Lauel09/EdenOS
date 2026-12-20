@@ -4,63 +4,95 @@
 #import "SSBackend.h"
 #import "SSTheme.h"
 
+static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.SelectPane";
+
 @implementation SSPaneDescriptor
 @end
 
-/* Sidebar row button with rounded colored icon badge + title */
-@interface SSSidebarRowView : NSView
-@property (nonatomic, copy) NSString *paneIdentifier;
-@property (nonatomic, copy) NSString *title;
-@property (nonatomic, copy) NSString *iconGlyph;
-@property (nonatomic, strong) NSColor *iconTint;
-@property (nonatomic, assign) BOOL selected;
+/* ---- Custom 1px Hairline SplitView (transparent over NSVisualEffectView) ---- */
+
+@interface SSSplitView : NSSplitView
+@end
+
+@implementation SSSplitView
+
+- (BOOL)isOpaque {
+    return NO;
+}
+
+- (CGFloat)dividerThickness {
+    return 1.0;
+}
+
+- (void)drawDividerInRect:(NSRect)rect {
+    [[NSColor separatorColor] setFill];
+    NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
+}
+
+@end
+
+/* ---- Sidebar User Profile Header (NON-FLIPPED for crisp avatar & typography) ---- */
+
+@interface SSSidebarProfileView : NSView
+@property (nonatomic, copy) NSString *fullName;
+@property (nonatomic, copy) NSString *subtitle;
+@property (nonatomic, copy) NSString *initials;
 @property (nonatomic, weak) id target;
 @property (nonatomic, assign) SEL action;
 @end
 
-@implementation SSSidebarRowView
+@implementation SSSidebarProfileView
 
-- (BOOL)isFlipped {
-    return YES;
+- (BOOL)isOpaque {
+    return NO;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
-    SSTheme *th = [SSTheme currentTheme];
     NSRect b = [self bounds];
 
-    if (self.selected) {
-        [th.selectedRowBackground setFill];
-        NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 8, 2)
-                                                           xRadius:7.0
-                                                           yRadius:7.0];
-        [bg fill];
-    }
+    /* Circular gradient avatar (36x36pt) */
+    CGFloat avSize = 36.0;
+    NSRect avRect = NSMakeRect(16.0, floor((b.size.height - avSize) * 0.5), avSize, avSize);
+    NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:avRect];
 
-    /* Colored icon badge */
-    NSRect iconRect = NSMakeRect(16, (b.size.height - 22.0) * 0.5, 22, 22);
-    NSBezierPath *iconPath = [NSBezierPath bezierPathWithRoundedRect:iconRect xRadius:5.0 yRadius:5.0];
-    [(self.iconTint ?: th.accentColor) setFill];
-    [iconPath fill];
+    NSColor *topCol = [NSColor controlAccentColor];
+    NSColor *botCol = [NSColor systemIndigoColor];
+    NSGradient *grad = [[NSGradient alloc] initWithStartingColor:topCol endingColor:botCol];
+    [grad drawInBezierPath:circle angle:-90.0];
 
-    NSDictionary *glyphAttrs = @{
-        NSFontAttributeName: [NSFont boldSystemFontOfSize:11.0],
+    /* Subtle rim around avatar */
+    [[[NSColor whiteColor] colorWithAlphaComponent:0.25] setStroke];
+    [circle setLineWidth:0.75];
+    [circle stroke];
+
+    /* Crisp white initials */
+    NSString *initTxt = self.initials.length ? self.initials : @"U";
+    NSDictionary *initAttrs = @{
+        NSFontAttributeName: [NSFont boldSystemFontOfSize:14.0],
         NSForegroundColorAttributeName: [NSColor whiteColor]
     };
-    NSString *g = self.iconGlyph ?: @"•";
-    NSSize gsz = [g sizeWithAttributes:glyphAttrs];
-    [g drawAtPoint:NSMakePoint(NSMidX(iconRect) - gsz.width * 0.5,
-                               NSMidY(iconRect) - gsz.height * 0.5)
-    withAttributes:glyphAttrs];
+    NSSize isz = [initTxt sizeWithAttributes:initAttrs];
+    [initTxt drawAtPoint:NSMakePoint(floor(NSMidX(avRect) - isz.width * 0.5),
+                                     floor(NSMidY(avRect) - isz.height * 0.5))
+          withAttributes:initAttrs];
 
-    NSDictionary *titleAttrs = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:13.0],
-        NSForegroundColorAttributeName: (self.selected ? th.selectedRowText : th.primaryText)
+    /* Name + "Local Account" subtitle */
+    CGFloat tx = NSMaxX(avRect) + 11.0;
+    CGFloat maxW = MAX(40.0, b.size.width - tx - 12.0);
+    NSString *name = self.fullName.length ? self.fullName : @"Eden User";
+    NSString *sub  = self.subtitle.length ? self.subtitle : @"Local Account";
+
+    NSDictionary *nameAttrs = @{
+        NSFontAttributeName: [NSFont boldSystemFontOfSize:13.0],
+        NSForegroundColorAttributeName: [NSColor labelColor]
     };
-    NSString *t = self.title ?: @"";
-    NSSize tsz = [t sizeWithAttributes:titleAttrs];
-    [t drawAtPoint:NSMakePoint(46.0, (b.size.height - tsz.height) * 0.5)
-    withAttributes:titleAttrs];
+    NSDictionary *subAttrs = @{
+        NSFontAttributeName: [NSFont systemFontOfSize:11.0],
+        NSForegroundColorAttributeName: [NSColor secondaryLabelColor]
+    };
+    [name drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) + 1.0, maxW, 18.0) withAttributes:nameAttrs];
+    [sub  drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) - 16.0, maxW, 16.0) withAttributes:subAttrs];
 }
 
 - (void)mouseDown:(NSEvent *)event {
@@ -75,11 +107,100 @@
 
 @end
 
+/* ---- Modern macOS Sidebar Row (NON-FLIPPED for upright vector NSImage symbols) ---- */
+
+@interface SSSidebarRowView : NSView
+@property (nonatomic, copy) NSString *paneIdentifier;
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, copy) NSString *symbolName;
+@property (nonatomic, copy) NSString *iconGlyph;
+@property (nonatomic, strong) NSColor *iconTint;
+@property (nonatomic, assign) BOOL selected;
+@property (nonatomic, weak) id target;
+@property (nonatomic, assign) SEL action;
+@end
+
+@implementation SSSidebarRowView
+
+- (BOOL)isOpaque {
+    return NO;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+
+    if (self.selected) {
+        NSRect pill = NSInsetRect(b, 10.0, 1.0);
+        NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:8.0 yRadius:8.0];
+        [[NSColor controlAccentColor] setFill];
+        [bg fill];
+    }
+
+    /* macOS rounded-square (20x20pt, 5pt radius) colored icon badge */
+    CGFloat badgeSize = 20.0;
+    NSRect badgeRect = NSMakeRect(18.0, floor((b.size.height - badgeSize) * 0.5), badgeSize, badgeSize);
+    NSBezierPath *badgePath = [NSBezierPath bezierPathWithRoundedRect:badgeRect xRadius:5.0 yRadius:5.0];
+    [(self.iconTint ?: [NSColor controlAccentColor]) setFill];
+    [badgePath fill];
+
+    if (self.selected) {
+        /* Subtle translucent white rim keeps blue badges crisp on the blue selection pill */
+        [[[NSColor whiteColor] colorWithAlphaComponent:0.40] setStroke];
+        [badgePath setLineWidth:0.75];
+        [badgePath stroke];
+    }
+
+    /* Crisp white vector system symbol from CoreGlyphs.bundle */
+    NSImage *sym = SSSystemSymbolImage(self.symbolName, 12.0, [NSColor whiteColor]);
+    if (sym) {
+        CGFloat symSize = 12.0;
+        NSRect symRect = NSMakeRect(floor(NSMidX(badgeRect) - symSize * 0.5),
+                                    floor(NSMidY(badgeRect) - symSize * 0.5),
+                                    symSize, symSize);
+        [sym drawInRect:symRect
+               fromRect:NSZeroRect
+              operation:NSCompositingOperationSourceOver
+               fraction:1.0];
+    }
+
+    /* Sidebar row title */
+    NSFont *titleFont = self.selected
+        ? [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium]
+        : [NSFont systemFontOfSize:13.0];
+    NSColor *titleColor = self.selected ? [NSColor whiteColor] : [NSColor labelColor];
+    NSDictionary *titleAttrs = @{
+        NSFontAttributeName: titleFont,
+        NSForegroundColorAttributeName: titleColor
+    };
+    NSString *t = self.title ?: @"";
+    NSSize tsz = [t sizeWithAttributes:titleAttrs];
+    CGFloat ty = floor((b.size.height - tsz.height) * 0.5);
+    [t drawAtPoint:NSMakePoint(47.0, ty) withAttributes:titleAttrs];
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    (void)event;
+    if (self.target && self.action) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [self.target performSelector:self.action withObject:self];
+#pragma clang diagnostic pop
+    }
+}
+
+@end
+
+/* ---- SSAppController ---- */
+
 @interface SSAppController ()
 @property (nonatomic, strong) NSWindow *window;
-@property (nonatomic, strong) NSSplitView *splitView;
-@property (nonatomic, strong) SSFlippedView *sidebarView;
+@property (nonatomic, strong) SSSplitView *splitView;
+@property (nonatomic, strong) NSVisualEffectView *sidebarEffectView;
+@property (nonatomic, strong) SSFlippedView *sidebarContentView;
 @property (nonatomic, strong) NSSearchField *searchField;
+@property (nonatomic, strong) SSSidebarProfileView *profileView;
+@property (nonatomic, strong) SSFlippedView *profileDivider;
 @property (nonatomic, strong) SSFlippedView *sidebarListView;
 @property (nonatomic, strong) NSScrollView *detailScrollView;
 
@@ -109,57 +230,64 @@
 - (void)_buildPaneCatalog {
     SSPaneDescriptor *pAbout = [[SSPaneDescriptor alloc] init];
     pAbout.identifier = @"about";
-    pAbout.title = @"General › About";
+    pAbout.title = @"General";
+    pAbout.symbolName = @"gearshape.fill";
     pAbout.iconGlyph = @"i";
-    pAbout.iconTint = [NSColor colorWithCalibratedRed:0.45 green:0.47 blue:0.52 alpha:1.0];
+    pAbout.iconTint = [NSColor systemGrayColor];
     pAbout.keywords = @[ @"general", @"about", @"hardware", @"cpu", @"memory", @"ram", @"storage", @"disk", @"kernel", @"version", @"architecture", @"model" ];
     pAbout.controllerClass = [SSAboutPaneController class];
 
     SSPaneDescriptor *pAppear = [[SSPaneDescriptor alloc] init];
     pAppear.identifier = @"appearance";
-    pAppear.title = @"Wallpaper & Appearance";
-    pAppear.iconGlyph = @"◐";
-    pAppear.iconTint = [NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.96 alpha:1.0];
+    pAppear.title = @"Appearance";
+    pAppear.symbolName = @"paintbrush";
+    pAppear.iconGlyph = @"A";
+    pAppear.iconTint = [NSColor systemIndigoColor];
     pAppear.keywords = @[ @"appearance", @"wallpaper", @"desktop", @"picture", @"theme", @"dark", @"light", @"mode", @"background" ];
     pAppear.controllerClass = [SSAppearancePaneController class];
 
     SSPaneDescriptor *pDisp = [[SSPaneDescriptor alloc] init];
     pDisp.identifier = @"displays";
     pDisp.title = @"Displays";
-    pDisp.iconGlyph = @"▭";
-    pDisp.iconTint = [NSColor colorWithCalibratedRed:0.10 green:0.46 blue:0.92 alpha:1.0];
+    pDisp.symbolName = @"display";
+    pDisp.iconGlyph = @"D";
+    pDisp.iconTint = [NSColor systemBlueColor];
     pDisp.keywords = @[ @"display", @"displays", @"screen", @"monitor", @"resolution", @"hidpi", @"retina", @"scale", @"refresh" ];
     pDisp.controllerClass = [SSDisplaysPaneController class];
 
     SSPaneDescriptor *pSound = [[SSPaneDescriptor alloc] init];
     pSound.identifier = @"sound";
     pSound.title = @"Sound";
-    pSound.iconGlyph = @"♪";
-    pSound.iconTint = [NSColor colorWithCalibratedRed:0.94 green:0.26 blue:0.36 alpha:1.0];
+    pSound.symbolName = @"speaker.wave.2.fill";
+    pSound.iconGlyph = @"S";
+    pSound.iconTint = [NSColor systemPinkColor];
     pSound.keywords = @[ @"sound", @"audio", @"volume", @"mute", @"speaker", @"output", @"coreaudio", @"alert", @"chime", @"decibel" ];
     pSound.controllerClass = [SSSoundPaneController class];
 
     SSPaneDescriptor *pNet = [[SSPaneDescriptor alloc] init];
     pNet.identifier = @"network";
     pNet.title = @"Network & Wi-Fi";
+    pNet.symbolName = @"wifi";
     pNet.iconGlyph = @"W";
-    pNet.iconTint = [NSColor colorWithCalibratedRed:0.16 green:0.50 blue:0.96 alpha:1.0];
+    pNet.iconTint = [NSColor systemBlueColor];
     pNet.keywords = @[ @"network", @"wifi", @"wi-fi", @"wireless", @"ethernet", @"en0", @"ip", @"ipv4", @"dns", @"router", @"resolv", @"ssid" ];
     pNet.controllerClass = [SSNetworkPaneController class];
 
     SSPaneDescriptor *pKB = [[SSPaneDescriptor alloc] init];
     pKB.identifier = @"keyboard";
     pKB.title = @"Keyboard & Mouse";
+    pKB.symbolName = @"keyboard";
     pKB.iconGlyph = @"K";
-    pKB.iconTint = [NSColor colorWithCalibratedRed:0.36 green:0.38 blue:0.44 alpha:1.0];
+    pKB.iconTint = [NSColor systemGrayColor];
     pKB.keywords = @[ @"keyboard", @"mouse", @"trackpad", @"hid", @"scroll", @"natural", @"pointer", @"tracking", @"speed", @"repeat", @"delay" ];
     pKB.controllerClass = [SSKeyboardMousePaneController class];
 
     SSPaneDescriptor *pUsers = [[SSPaneDescriptor alloc] init];
     pUsers.identifier = @"users";
     pUsers.title = @"Users & Login";
+    pUsers.symbolName = @"person.2";
     pUsers.iconGlyph = @"U";
-    pUsers.iconTint = [NSColor colorWithCalibratedRed:0.22 green:0.68 blue:0.42 alpha:1.0];
+    pUsers.iconTint = [NSColor systemGreenColor];
     pUsers.keywords = @[ @"users", @"user", @"account", @"login", @"password", @"autologin", @"uid", @"home", @"shell", @"auth" ];
     pUsers.controllerClass = [SSUsersPaneController class];
 
@@ -229,9 +357,14 @@
     [self selectPaneByNameOrURL:@"about"];
 }
 
+- (void)profileHeaderClicked:(id)sender {
+    (void)sender;
+    [self selectPaneByNameOrURL:@"users"];
+}
+
 - (void)_buildWindow {
     SSTheme *th = [SSTheme currentTheme];
-    NSRect winRect = NSMakeRect(120, 120, 840, 580);
+    NSRect winRect = NSMakeRect(120, 100, 860, 600);
     NSUInteger style = NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask | NSResizableWindowMask;
 
     self.window = [[NSWindow alloc] initWithContentRect:winRect
@@ -241,50 +374,80 @@
     [self.window setTitle:@"System Settings"];
     [self.window setMinSize:NSMakeSize(780, 540)];
     [self.window setDelegate:self];
+    [SSTheme applyAppearanceToWindow:self.window];
     [self.window setBackgroundColor:th.windowBackground];
 
     NSView *content = [self.window contentView];
     NSRect cb = [content bounds];
 
-    self.splitView = [[NSSplitView alloc] initWithFrame:cb];
+    self.splitView = [[SSSplitView alloc] initWithFrame:cb];
     [self.splitView setVertical:YES];
     [self.splitView setDividerStyle:NSSplitViewDividerStyleThin];
     [self.splitView setDelegate:self];
     [self.splitView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
 
-    /* Left sidebar (220pt) */
-    CGFloat sidebarW = 220.0;
-    self.sidebarView = [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 0, sidebarW, cb.size.height)];
-    self.sidebarView.fillColor = th.sidebarBackground;
-    [self.sidebarView setAutoresizingMask:NSViewHeightSizable];
+    /* Left frosted sidebar (236pt) powered by real NSVisualEffectView */
+    CGFloat sidebarW = 236.0;
+    self.sidebarEffectView = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, sidebarW, cb.size.height)];
+    [self.sidebarEffectView setMaterial:NSVisualEffectMaterialSidebar];
+    [self.sidebarEffectView setBlendingMode:NSVisualEffectBlendingModeBehindWindow];
+    [self.sidebarEffectView setState:NSVisualEffectStateFollowsWindowActiveState];
+    [self.sidebarEffectView setAutoresizingMask:NSViewHeightSizable];
 
-    self.searchField = [[NSSearchField alloc] initWithFrame:NSMakeRect(12, 14, sidebarW - 24, 26)];
+    /* Transparent flipped container inside sidebarEffectView for top-down layout */
+    self.sidebarContentView = [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 0, sidebarW, cb.size.height)];
+    self.sidebarContentView.fillColor = nil;
+    [self.sidebarContentView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+    [self.sidebarEffectView addSubview:self.sidebarContentView];
+
+    /* Search field pill */
+    self.searchField = [[NSSearchField alloc] initWithFrame:NSMakeRect(14, 14, sidebarW - 28, 26)];
+    [[self.searchField cell] setPlaceholderString:@"Search"];
     [self.searchField setAutoresizingMask:NSViewWidthSizable];
     [self.searchField setTarget:self];
     [self.searchField setAction:@selector(searchFieldChanged:)];
-    [self.sidebarView addSubview:self.searchField];
+    [self.sidebarContentView addSubview:self.searchField];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(searchTextDidChange:)
                                                  name:NSControlTextDidChangeNotification
                                                object:self.searchField];
 
-    self.sidebarListView = [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 52, sidebarW, cb.size.height - 52)];
-    self.sidebarListView.fillColor = th.sidebarBackground;
+    /* User profile header */
+    SSUserInfo *userInfo = [[SSBackend sharedBackend] currentUserInfo];
+    self.profileView = [[SSSidebarProfileView alloc] initWithFrame:NSMakeRect(0, 48, sidebarW, 52)];
+    self.profileView.fullName = userInfo.fullName.length ? userInfo.fullName : userInfo.username;
+    self.profileView.subtitle = @"Local Account";
+    self.profileView.initials = userInfo.initials;
+    self.profileView.target = self;
+    self.profileView.action = @selector(profileHeaderClicked:);
+    [self.profileView setAutoresizingMask:NSViewWidthSizable];
+    [self.sidebarContentView addSubview:self.profileView];
+
+    /* Subtle hairline divider under profile header */
+    self.profileDivider = [[SSFlippedView alloc] initWithFrame:NSMakeRect(14, 106, sidebarW - 28, 1)];
+    self.profileDivider.fillColor = [NSColor separatorColor];
+    [self.profileDivider setAutoresizingMask:NSViewWidthSizable];
+    [self.sidebarContentView addSubview:self.profileDivider];
+
+    /* Transparent sidebar list container */
+    self.sidebarListView = [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 114, sidebarW, cb.size.height - 114)];
+    self.sidebarListView.fillColor = nil;
     [self.sidebarListView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
-    [self.sidebarView addSubview:self.sidebarListView];
+    [self.sidebarContentView addSubview:self.sidebarListView];
 
     /* Right detail scroll view */
     CGFloat detailW = cb.size.width - sidebarW - 1.0;
     self.detailScrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(sidebarW + 1, 0, detailW, cb.size.height)];
     [self.detailScrollView setHasVerticalScroller:YES];
     [self.detailScrollView setHasHorizontalScroller:NO];
+    [self.detailScrollView setAutohidesScrollers:YES];
     [self.detailScrollView setBorderType:NSNoBorder];
     [self.detailScrollView setDrawsBackground:YES];
     [self.detailScrollView setBackgroundColor:th.detailBackground];
     [self.detailScrollView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
 
-    [self.splitView addSubview:self.sidebarView];
+    [self.splitView addSubview:self.sidebarEffectView];
     [self.splitView addSubview:self.detailScrollView];
     [self.splitView adjustSubviews];
     [content addSubview:self.splitView];
@@ -296,17 +459,18 @@
     NSArray *subs = [[self.sidebarListView subviews] copy];
     for (NSView *v in subs) [v removeFromSuperview];
 
-    SSTheme *th = [SSTheme currentTheme];
-    self.sidebarView.fillColor = th.sidebarBackground;
-    self.sidebarListView.fillColor = th.sidebarBackground;
+    self.sidebarContentView.fillColor = nil;
+    self.sidebarListView.fillColor = nil;
+    self.profileDivider.fillColor = [NSColor separatorColor];
 
     NSArray<SSPaneDescriptor *> *panes = [self filteredPanesForQuery:self.searchQuery];
     CGFloat w = self.sidebarListView.bounds.size.width;
-    CGFloat y = 4.0;
+    CGFloat y = 2.0;
     for (SSPaneDescriptor *p in panes) {
-        SSSidebarRowView *row = [[SSSidebarRowView alloc] initWithFrame:NSMakeRect(0, y, w, 34)];
+        SSSidebarRowView *row = [[SSSidebarRowView alloc] initWithFrame:NSMakeRect(0, y, w, 32)];
         row.paneIdentifier = p.identifier;
         row.title = p.title;
+        row.symbolName = p.symbolName;
         row.iconGlyph = p.iconGlyph;
         row.iconTint = p.iconTint;
         row.selected = ([p.identifier isEqualToString:self.currentPaneID]);
@@ -314,9 +478,11 @@
         row.action = @selector(sidebarRowClicked:);
         [row setAutoresizingMask:NSViewWidthSizable];
         [self.sidebarListView addSubview:row];
-        y += 36.0;
+        y += 35.0;
     }
     [self.sidebarListView setNeedsDisplay:YES];
+    [self.profileView setNeedsDisplay:YES];
+    [self.sidebarEffectView setNeedsDisplay:YES];
 }
 
 - (void)sidebarRowClicked:(SSSidebarRowView *)row {
@@ -342,8 +508,8 @@
     if (!ctrl) {
         for (SSPaneDescriptor *p in self.allPanes) {
             if ([p.identifier isEqualToString:paneID]) {
-                CGFloat detailW = self.detailScrollView ? self.detailScrollView.bounds.size.width : 580.0;
-                if (detailW < 400.0) detailW = 580.0;
+                CGFloat detailW = self.detailScrollView ? self.detailScrollView.bounds.size.width : 600.0;
+                if (detailW < 400.0) detailW = 600.0;
                 ctrl = [[p.controllerClass alloc] initWithWidth:detailW];
                 self.paneControllers[paneID] = ctrl;
                 break;
@@ -378,30 +544,90 @@
     [self.detailScrollView setDocumentView:paneView];
     [self.detailScrollView setBackgroundColor:[SSTheme currentTheme].detailBackground];
 
-    for (SSPaneDescriptor *p in self.allPanes) {
-        if ([p.identifier isEqualToString:targetID]) {
-            [self.window setTitle:[NSString stringWithFormat:@"System Settings — %@", p.title]];
-            break;
-        }
-    }
     [self _rebuildSidebarRows];
+    [self.window displayIfNeeded];
+    if (getenv("SS_VF6E_READY_MARKER")) {
+        printf("SS_VF6E_PANE_READY=%s\n", [self.currentPaneID UTF8String]);
+        fflush(stdout);
+    }
     return YES;
 }
 
+- (void)_wakeMainRunLoop {
+    if (!NSApp) return;
+    NSEvent *ev = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                     location:NSZeroPoint
+                                modifierFlags:0
+                                    timestamp:0
+                                 windowNumber:0
+                                      context:nil
+                                      subtype:0
+                                        data1:0
+                                        data2:0];
+    if (ev) {
+        [NSApp postEvent:ev atStart:NO];
+    }
+}
+
 - (void)_onDistributedThemeChanged:(NSNotification *)note {
-    (void)note;
-    [SSTheme refreshFromSystem];
+    NSString *style = nil;
+    if ([note.userInfo[@"AppleInterfaceStyle"] isKindOfClass:[NSString class]]) {
+        style = [(NSString *)note.userInfo[@"AppleInterfaceStyle"] copy];
+    }
+    dispatch_block_t work = ^{
+        if (style.length > 0) {
+            BOOL dark = ([style caseInsensitiveCompare:@"Dark"] == NSOrderedSame);
+            [SSTheme refreshWithExplicitDarkMode:dark];
+        } else {
+            [SSTheme refreshFromSystem];
+        }
+    };
+    if ([NSThread isMainThread]) {
+        work();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), work);
+        [self _wakeMainRunLoop];
+    }
+}
+
+- (void)_onDistributedSelectPane:(NSNotification *)note {
+    NSString *pane = nil;
+    if ([note.object isKindOfClass:[NSString class]]) {
+        pane = [(NSString *)note.object copy];
+    } else if ([note.userInfo[@"pane"] isKindOfClass:[NSString class]]) {
+        pane = [(NSString *)note.userInfo[@"pane"] copy];
+    }
+    if (pane.length > 0) {
+        if ([NSThread isMainThread]) {
+            [self selectPaneByNameOrURL:pane];
+        } else {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self selectPaneByNameOrURL:pane];
+            });
+            [self _wakeMainRunLoop];
+        }
+    }
 }
 
 - (void)_onLocalThemeChanged:(NSNotification *)note {
     (void)note;
     SSTheme *th = [SSTheme currentTheme];
+    [SSTheme applyAppearanceToWindow:self.window];
     [self.window setBackgroundColor:th.windowBackground];
     [self.detailScrollView setBackgroundColor:th.detailBackground];
     [self _rebuildSidebarRows];
     if (self.currentPaneID) {
         SSBasePaneController *cur = self.paneControllers[self.currentPaneID];
         [cur applyTheme];
+    }
+    [self.sidebarEffectView setNeedsDisplay:YES];
+    [self.splitView setNeedsDisplay:YES];
+    [[self.window contentView] setNeedsDisplay:YES];
+    [[[self.window contentView] superview] setNeedsDisplay:YES];
+    [self.window displayIfNeeded];
+    if (getenv("SS_VF6E_READY_MARKER")) {
+        printf("SS_VF6E_THEME_READY=%d\n", th.dark ? 1 : 0);
+        fflush(stdout);
     }
 }
 
@@ -430,7 +656,7 @@
 
 - (CGFloat)splitView:(NSSplitView *)splitView constrainMinCoordinate:(CGFloat)proposedMinimumPosition ofSubviewAt:(NSInteger)dividerIndex {
     (void)splitView; (void)dividerIndex;
-    return MAX(proposedMinimumPosition, 200.0);
+    return MAX(proposedMinimumPosition, 210.0);
 }
 
 - (CGFloat)splitView:(NSSplitView *)splitView constrainMaxCoordinate:(CGFloat)proposedMaximumPosition ofSubviewAt:(NSInteger)dividerIndex {
@@ -446,7 +672,7 @@
     NSView *right = subs[1];
     NSRect sb = [splitView bounds];
     CGFloat div = [splitView dividerThickness];
-    CGFloat leftW = MAX(200.0, MIN(260.0, left.frame.size.width > 0 ? left.frame.size.width : 220.0));
+    CGFloat leftW = MAX(210.0, MIN(270.0, left.frame.size.width > 0 ? left.frame.size.width : 236.0));
     [left setFrame:NSMakeRect(0, 0, leftW, sb.size.height)];
     [right setFrame:NSMakeRect(leftW + div, 0, MAX(300.0, sb.size.width - leftW - div), sb.size.height)];
 }
@@ -455,12 +681,17 @@
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
+    [SSTheme currentTheme];
     [self _buildMainMenu];
     [self _buildWindow];
 
     [[NSDistributedNotificationCenter defaultCenter] addObserver:self
                                                         selector:@selector(_onDistributedThemeChanged:)
                                                             name:SSAppleInterfaceThemeChangedNotification
+                                                          object:nil];
+    [[NSDistributedNotificationCenter defaultCenter] addObserver:self
+                                                        selector:@selector(_onDistributedSelectPane:)
+                                                            name:SSSelectPaneNotification
                                                           object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(_onLocalThemeChanged:)
@@ -475,8 +706,14 @@
     NSString *startPane = self.initialPaneIdentifier.length ? self.initialPaneIdentifier : @"about";
     [self selectPaneByNameOrURL:startPane];
     [self.window center];
-    [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+    [self.window makeKeyAndOrderFront:nil];
+    [self.window makeMainWindow];
+    [self.window displayIfNeeded];
+    if (getenv("SS_VF6E_READY_MARKER")) {
+        printf("SS_VF6E_LAUNCH_READY=%s\n", [self.currentPaneID UTF8String]);
+        fflush(stdout);
+    }
 
     if (self.smokeTestMode) {
         [self performSelector:@selector(_runSmokeTest) withObject:nil afterDelay:0.25];

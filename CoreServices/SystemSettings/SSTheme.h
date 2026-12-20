@@ -5,13 +5,20 @@ extern NSString *const SSThemeChangedNotification;
 extern NSString *const SSAppleInterfaceThemeChangedNotification;
 extern NSString *const SSDesktopPictureChangedNotification;
 
+/* Shared symbol loader with clean white/tinted support for macOS & EdenOS CoreGlyphs. */
+NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *tintColor);
+
 @interface SSTheme : NSObject
 
 + (instancetype)currentTheme;
 + (BOOL)isDarkMode;
 + (void)refreshFromSystem;
++ (void)refreshWithExplicitDarkMode:(BOOL)dark;
++ (NSAppearance *)currentAppearance;
++ (void)applyAppearanceToWindow:(NSWindow *)window;
 
 @property (nonatomic, readonly) BOOL dark;
+@property (nonatomic, readonly) NSAppearance *appearance;
 @property (nonatomic, readonly) NSColor *windowBackground;
 @property (nonatomic, readonly) NSColor *sidebarBackground;
 @property (nonatomic, readonly) NSColor *detailBackground;
@@ -28,9 +35,11 @@ extern NSString *const SSDesktopPictureChangedNotification;
 
 @end
 
-/* Flipped container view with themeable background and optional rounded card border. */
+/* Flipped container view with semantic background, optional rounded card border,
+   and transparent pass-through when fillColor is nil (for NSVisualEffectView). */
 @interface SSFlippedView : NSView
 @property (nonatomic, strong) NSColor *fillColor;
 @property (nonatomic, strong) NSColor *borderColor;
 @property (nonatomic, assign) CGFloat cornerRadius;
+@property (nonatomic, assign) CGFloat borderWidth;
 @end

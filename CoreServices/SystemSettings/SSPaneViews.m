@@ -5,15 +5,25 @@
 
 /* ---- Shared UI Helper Functions ---- */
 
-static NSTextField *SSMakeLabel(NSRect frame, NSString *text, CGFloat fontSize, BOOL bold, NSColor *color) {
+static NSFont *SSFont(CGFloat size, NSFontWeight weight) {
+    if ([NSFont respondsToSelector:@selector(systemFontOfSize:weight:)]) {
+        return [NSFont systemFontOfSize:size weight:weight];
+    }
+    return (weight >= NSFontWeightSemibold)
+        ? [NSFont boldSystemFontOfSize:size]
+        : [NSFont systemFontOfSize:size];
+}
+
+static NSTextField *SSMakeLabel(NSRect frame, NSString *text, CGFloat fontSize, NSFontWeight weight, NSColor *color) {
     NSTextField *tf = [[NSTextField alloc] initWithFrame:frame];
     [tf setBezeled:NO];
+    [tf setBordered:NO];
     [tf setDrawsBackground:NO];
     [tf setEditable:NO];
     [tf setSelectable:NO];
     [tf setStringValue:(text ?: @"")];
-    [tf setFont:(bold ? [NSFont boldSystemFontOfSize:fontSize] : [NSFont systemFontOfSize:fontSize])];
-    [tf setTextColor:color];
+    [tf setFont:SSFont(fontSize, weight)];
+    [tf setTextColor:(color ?: [NSColor labelColor])];
     return tf;
 }
 
@@ -23,31 +33,104 @@ static SSFlippedView *SSMakeCard(NSRect frame) {
     card.fillColor = th.cardBackground;
     card.borderColor = th.cardBorder;
     card.cornerRadius = 10.0;
+    card.borderWidth = 1.0;
     [card setAutoresizingMask:NSViewWidthSizable];
     return card;
 }
 
 static NSView *SSMakeSeparator(NSRect frame) {
     SSFlippedView *sep = [[SSFlippedView alloc] initWithFrame:frame];
-    sep.fillColor = [SSTheme currentTheme].dividerColor;
+    sep.fillColor = [NSColor separatorColor];
     [sep setAutoresizingMask:NSViewWidthSizable];
     return sep;
 }
 
+/* Cross-SDK pixel-accurate aligned label (avoids Apple SDK vs EdenOS NSTextAlignment enum swap) */
+@interface SSAlignedLabelView : NSView
+@property (nonatomic, copy) NSString *text;
+@property (nonatomic, strong) NSFont *font;
+@property (nonatomic, strong) NSColor *textColor;
+@property (nonatomic, assign) NSInteger alignMode; /* 0=left, 1=center, 2=right */
+- (void)setStringValue:(NSString *)str;
+@end
+
+@implementation SSAlignedLabelView
+
+- (BOOL)isOpaque {
+    return NO;
+}
+
+- (void)setStringValue:(NSString *)str {
+    self.text = str ?: @"";
+    [self setNeedsDisplay:YES];
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+    NSString *s = self.text ?: @"";
+    if (s.length == 0) return;
+    NSDictionary *attrs = @{
+        NSFontAttributeName: self.font ?: SSFont(13.0, NSFontWeightRegular),
+        NSForegroundColorAttributeName: self.textColor ?: [NSColor labelColor]
+    };
+    NSSize sz = [s sizeWithAttributes:attrs];
+    CGFloat x = 0.0;
+    if (self.alignMode == 1) {
+        x = floor((b.size.width - sz.width) * 0.5);
+    } else if (self.alignMode == 2) {
+        x = floor(b.size.width - sz.width);
+    }
+    if (x < 0.0) x = 0.0;
+    CGFloat y = floor((b.size.height - sz.height) * 0.5);
+    [s drawAtPoint:NSMakePoint(x, y) withAttributes:attrs];
+}
+
+@end
+
+static SSAlignedLabelView *SSMakeAlignedLabel(NSRect frame, NSString *text, CGFloat fontSize, NSFontWeight weight, NSColor *color, NSInteger alignMode) {
+    SSAlignedLabelView *lbl = [[SSAlignedLabelView alloc] initWithFrame:frame];
+    lbl.text = text ?: @"";
+    lbl.font = SSFont(fontSize, weight);
+    lbl.textColor = color ?: [NSColor labelColor];
+    lbl.alignMode = alignMode;
+    return lbl;
+}
+
 static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSString *key, NSString *value, BOOL addDivider) {
-    SSTheme *th = [SSTheme currentTheme];
-    NSTextField *k = SSMakeLabel(NSMakeRect(16, y + 9, 180, 18), key, 13.0, NO, th.primaryText);
-    NSTextField *v = SSMakeLabel(NSMakeRect(200, y + 9, cardW - 216, 18), value ?: @"—", 13.0, NO, th.secondaryText);
-    [v setAlignment:NSTextAlignmentRight];
+    NSTextField *k = SSMakeLabel(NSMakeRect(16, y + 10, 170, 20), key, 13.0, NSFontWeightRegular, [NSColor labelColor]);
+    SSAlignedLabelView *v = SSMakeAlignedLabel(NSMakeRect(190, y + 10, cardW - 206, 20), value ?: @"—", 13.0, NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
     [v setAutoresizingMask:NSViewWidthSizable];
     [card addSubview:k];
     [card addSubview:v];
     if (addDivider) {
-        [card addSubview:SSMakeSeparator(NSMakeRect(16, y + 36, cardW - 32, 1))];
+        [card addSubview:SSMakeSeparator(NSMakeRect(16, y + 39, cardW - 32, 1))];
     }
 }
 
-/* ---- Avatar Circle View ---- */
+@interface SSToggleSwitch : NSSwitch {
+    __weak id _ssTarget;
+    SEL _ssAction;
+}
+@end
+
+@implementation SSToggleSwitch
+- (id)target { return _ssTarget; }
+- (void)setTarget:(id)target { _ssTarget = target; }
+- (SEL)action { return _ssAction; }
+- (void)setAction:(SEL)action { _ssAction = action; }
+@end
+
+static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
+    NSSwitch *sw = [[SSToggleSwitch alloc] initWithFrame:frame];
+    [sw setState:(on ? NSControlStateValueOn : NSControlStateValueOff)];
+    [sw setTarget:target];
+    [sw setAction:action];
+    [sw setAutoresizingMask:NSViewMinXMargin];
+    return sw;
+}
+
+/* ---- Avatar Circle View (NON-FLIPPED) ---- */
 
 @interface SSAvatarView : NSView
 @property (nonatomic, copy) NSString *initials;
@@ -56,21 +139,299 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
 
 @implementation SSAvatarView
 
+- (BOOL)isOpaque {
+    return NO;
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
-    NSRect b = NSInsetRect([self bounds], 2, 2);
+    NSRect b = NSInsetRect([self bounds], 1, 1);
     NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:b];
-    [(self.circleColor ?: [SSTheme currentTheme].accentColor) setFill];
-    [circle fill];
+
+    NSColor *c1 = self.circleColor ?: [NSColor controlAccentColor];
+    NSColor *c2 = [NSColor systemIndigoColor];
+    NSGradient *grad = [[NSGradient alloc] initWithStartingColor:c1 endingColor:c2];
+    [grad drawInBezierPath:circle angle:-90.0];
+
+    [[[NSColor whiteColor] colorWithAlphaComponent:0.25] setStroke];
+    [circle setLineWidth:0.75];
+    [circle stroke];
 
     NSDictionary *attrs = @{
-        NSFontAttributeName: [NSFont boldSystemFontOfSize:22.0],
+        NSFontAttributeName: SSFont(b.size.height * 0.40, NSFontWeightSemibold),
         NSForegroundColorAttributeName: [NSColor whiteColor]
     };
-    NSString *txt = self.initials ?: @"U";
+    NSString *txt = self.initials.length ? self.initials : @"U";
     NSSize sz = [txt sizeWithAttributes:attrs];
-    NSPoint pt = NSMakePoint(NSMidX(b) - sz.width * 0.5, NSMidY(b) - sz.height * 0.5);
+    NSPoint pt = NSMakePoint(floor(NSMidX(b) - sz.width * 0.5), floor(NSMidY(b) - sz.height * 0.5));
     [txt drawAtPoint:pt withAttributes:attrs];
+}
+
+@end
+
+/* ---- About Emblem View (NON-FLIPPED for upright vector symbol) ---- */
+
+@interface SSAboutEmblemView : NSView
+@end
+
+@implementation SSAboutEmblemView
+
+- (BOOL)isOpaque {
+    return NO;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = NSInsetRect([self bounds], 1, 1);
+    NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:b xRadius:16.0 yRadius:16.0];
+    NSGradient *grad = [[NSGradient alloc] initWithStartingColor:[NSColor systemBlueColor]
+                                                     endingColor:[NSColor systemIndigoColor]];
+    [grad drawInBezierPath:bg angle:-65.0];
+
+    [[[NSColor whiteColor] colorWithAlphaComponent:0.28] setStroke];
+    [bg setLineWidth:1.0];
+    [bg stroke];
+
+    NSImage *sym = SSSystemSymbolImage(@"desktopcomputer", 32.0, [NSColor whiteColor]);
+    if (sym) {
+        CGFloat sz = 32.0;
+        NSRect r = NSMakeRect(floor(NSMidX(b) - sz * 0.5), floor(NSMidY(b) - sz * 0.5), sz, sz);
+        [sym drawInRect:r fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+    }
+}
+
+@end
+
+/* ---- Light / Dark Appearance Preview Thumbnail (NON-FLIPPED) ---- */
+
+@interface SSAppearanceSwatchView : NSView
+@property (nonatomic, assign) BOOL previewDark;
+@property (nonatomic, assign) BOOL selected;
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, weak) id target;
+@property (nonatomic, assign) SEL action;
+@end
+
+@implementation SSAppearanceSwatchView
+
+- (BOOL)isOpaque {
+    return NO;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+    NSRect thumb = NSMakeRect(5.0, 23.0, b.size.width - 10.0, b.size.height - 28.0);
+    NSBezierPath *clipPath = [NSBezierPath bezierPathWithRoundedRect:thumb xRadius:7.5 yRadius:7.5];
+
+    /* Crisp filled outer selection ring (immune to stroke clipping) */
+    if (self.selected) {
+        NSBezierPath *outerRing = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(thumb, -3.5, -3.5)
+                                                                  xRadius:10.5 yRadius:10.5];
+        [[NSColor controlAccentColor] setFill];
+        [outerRing fill];
+        NSBezierPath *innerGap = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(thumb, -1.25, -1.25)
+                                                                 xRadius:8.75 yRadius:8.75];
+        [[NSColor controlBackgroundColor] setFill];
+        [innerGap fill];
+    } else {
+        NSBezierPath *outerBorder = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(thumb, -1.0, -1.0)
+                                                                    xRadius:8.5 yRadius:8.5];
+        [[NSColor separatorColor] setFill];
+        [outerBorder fill];
+    }
+
+    [NSGraphicsContext saveGraphicsState];
+    [clipPath addClip];
+
+    /* Mini twilight desktop backdrop inside thumbnail */
+    NSGradient *sky = self.previewDark
+        ? [[NSGradient alloc] initWithColorsAndLocations:
+            [NSColor colorWithSRGBRed:0.10 green:0.13 blue:0.26 alpha:1.0], 0.0,
+            [NSColor colorWithSRGBRed:0.26 green:0.20 blue:0.34 alpha:1.0], 0.55,
+            [NSColor colorWithSRGBRed:0.46 green:0.26 blue:0.28 alpha:1.0], 1.0, nil]
+        : [[NSGradient alloc] initWithColorsAndLocations:
+            [NSColor colorWithSRGBRed:0.24 green:0.38 blue:0.64 alpha:1.0], 0.0,
+            [NSColor colorWithSRGBRed:0.62 green:0.54 blue:0.68 alpha:1.0], 0.55,
+            [NSColor colorWithSRGBRed:0.96 green:0.66 blue:0.44 alpha:1.0], 1.0, nil];
+    [sky drawInRect:thumb angle:-90.0];
+
+    /* Mini menu bar strip at top */
+    NSColor *mbCol = self.previewDark
+        ? [NSColor colorWithSRGBRed:0.12 green:0.13 blue:0.16 alpha:0.82]
+        : [NSColor colorWithSRGBRed:0.96 green:0.97 blue:0.99 alpha:0.82];
+    [mbCol setFill];
+    NSRectFillUsingOperation(NSMakeRect(thumb.origin.x, NSMaxY(thumb) - 7.0, thumb.size.width, 7.0),
+                             NSCompositingOperationSourceOver);
+
+    /* Mini macOS window inside thumbnail */
+    NSRect miniWin = NSMakeRect(thumb.origin.x + 12.0, thumb.origin.y + 6.0,
+                                thumb.size.width - 20.0, thumb.size.height - 19.0);
+    NSBezierPath *mwPath = [NSBezierPath bezierPathWithRoundedRect:miniWin xRadius:4.0 yRadius:4.0];
+    NSColor *winBg = self.previewDark
+        ? [NSColor colorWithSRGBRed:0.15 green:0.15 blue:0.17 alpha:0.96]
+        : [NSColor colorWithSRGBRed:0.98 green:0.98 blue:0.99 alpha:0.96];
+    [winBg setFill];
+    [mwPath fill];
+
+    /* Mini sidebar tint on left of mini-window */
+    [NSGraphicsContext saveGraphicsState];
+    [mwPath addClip];
+    NSColor *sideBg = self.previewDark
+        ? [NSColor colorWithSRGBRed:0.21 green:0.22 blue:0.26 alpha:0.92]
+        : [NSColor colorWithSRGBRed:0.91 green:0.92 blue:0.95 alpha:0.92];
+    [sideBg setFill];
+    NSRectFill(NSMakeRect(miniWin.origin.x, miniWin.origin.y, 20.0, miniWin.size.height));
+
+    /* Tiny traffic light dots */
+    NSArray<NSColor *> *dots = @[ [NSColor systemRedColor], [NSColor systemYellowColor], [NSColor systemGreenColor] ];
+    for (NSUInteger i = 0; i < 3; i++) {
+        [dots[i] setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(miniWin.origin.x + 4.0 + i * 5.0,
+                                                           NSMaxY(miniWin) - 7.0, 3.2, 3.2)] fill];
+    }
+
+    /* Tiny accent pill + content bars */
+    [[NSColor controlAccentColor] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(miniWin.origin.x + 3.0,
+                                                        NSMaxY(miniWin) - 16.0, 14.0, 4.5)
+                                     xRadius:2.0 yRadius:2.0] fill];
+
+    NSColor *barCol = self.previewDark
+        ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.20]
+        : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.12];
+    [barCol setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(miniWin.origin.x + 25.0,
+                                                        NSMaxY(miniWin) - 13.0, miniWin.size.width - 31.0, 4.0)
+                                     xRadius:2.0 yRadius:2.0] fill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(miniWin.origin.x + 25.0,
+                                                        NSMaxY(miniWin) - 21.0, miniWin.size.width - 41.0, 3.5)
+                                     xRadius:1.5 yRadius:1.5] fill];
+    [NSGraphicsContext restoreGraphicsState];
+    [NSGraphicsContext restoreGraphicsState];
+
+    /* Selection ring & hairline border drawn cleanly behind clipped thumbnail above */
+
+    /* Label underneath */
+    NSString *lbl = self.title ?: (self.previewDark ? @"Dark" : @"Light");
+    NSDictionary *attrs = @{
+        NSFontAttributeName: SSFont(12.0, self.selected ? NSFontWeightSemibold : NSFontWeightRegular),
+        NSForegroundColorAttributeName: (self.selected ? [NSColor labelColor] : [NSColor secondaryLabelColor])
+    };
+    NSSize lsz = [lbl sizeWithAttributes:attrs];
+    [lbl drawAtPoint:NSMakePoint(floor((b.size.width - lsz.width) * 0.5), 2.0) withAttributes:attrs];
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    (void)event;
+    if (self.target && self.action) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [self.target performSelector:self.action withObject:self];
+#pragma clang diagnostic pop
+    }
+}
+
+@end
+
+/* ---- Rounded Aspect-Fill Wallpaper Tile (NON-FLIPPED) ---- */
+
+@interface SSWallpaperTileView : NSView
+@property (nonatomic, strong) NSImage *thumbnail;
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, assign) BOOL selected;
+@property (nonatomic, assign) NSInteger tileTag;
+@property (nonatomic, weak) id target;
+@property (nonatomic, assign) SEL action;
+@end
+
+@implementation SSWallpaperTileView
+
+- (BOOL)isOpaque {
+    return NO;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+    NSRect imgRect = NSMakeRect(5.0, 24.0, b.size.width - 10.0, b.size.height - 29.0);
+    NSBezierPath *clipPath = [NSBezierPath bezierPathWithRoundedRect:imgRect xRadius:8.0 yRadius:8.0];
+
+    /* Crisp filled outer selection ring */
+    if (self.selected) {
+        NSBezierPath *outerRing = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(imgRect, -3.5, -3.5)
+                                                                  xRadius:11.0 yRadius:11.0];
+        [[NSColor controlAccentColor] setFill];
+        [outerRing fill];
+        NSBezierPath *innerGap = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(imgRect, -1.25, -1.25)
+                                                                 xRadius:9.0 yRadius:9.0];
+        [[NSColor controlBackgroundColor] setFill];
+        [innerGap fill];
+    } else {
+        NSBezierPath *outerBorder = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(imgRect, -1.0, -1.0)
+                                                                    xRadius:9.0 yRadius:9.0];
+        [[NSColor separatorColor] setFill];
+        [outerBorder fill];
+    }
+
+    [NSGraphicsContext saveGraphicsState];
+    [clipPath addClip];
+    [[NSColor underPageBackgroundColor] setFill];
+    NSRectFill(imgRect);
+
+    if (self.thumbnail && self.thumbnail.size.width > 0 && self.thumbnail.size.height > 0) {
+        /* Aspect-fill framing (crop excess without stretching) */
+        NSSize isz = self.thumbnail.size;
+        CGFloat scaleX = imgRect.size.width / isz.width;
+        CGFloat scaleY = imgRect.size.height / isz.height;
+        CGFloat scale = MAX(scaleX, scaleY);
+        CGFloat drawW = isz.width * scale;
+        CGFloat drawH = isz.height * scale;
+        NSRect drawRect = NSMakeRect(imgRect.origin.x + (imgRect.size.width - drawW) * 0.5,
+                                     imgRect.origin.y + (imgRect.size.height - drawH) * 0.5,
+                                     drawW, drawH);
+        [self.thumbnail drawInRect:drawRect
+                          fromRect:NSZeroRect
+                         operation:NSCompositingOperationSourceOver
+                          fraction:1.0];
+    }
+    [NSGraphicsContext restoreGraphicsState];
+
+    /* Checkmark badge overlay on selected tile */
+    if (self.selected) {
+        NSRect chkBg = NSMakeRect(NSMaxX(imgRect) - 25.0, NSMaxY(imgRect) - 25.0, 19.0, 19.0);
+        NSBezierPath *chkOuter = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(chkBg, -1.25, -1.25)];
+        [[NSColor whiteColor] setFill];
+        [chkOuter fill];
+        NSBezierPath *chkCircle = [NSBezierPath bezierPathWithOvalInRect:chkBg];
+        [[NSColor controlAccentColor] setFill];
+        [chkCircle fill];
+
+        NSImage *chkSym = SSSystemSymbolImage(@"checkmark", 10.0, [NSColor whiteColor]);
+        if (chkSym) {
+            NSRect sr = NSMakeRect(floor(NSMidX(chkBg) - 5.0), floor(NSMidY(chkBg) - 5.0), 10.0, 10.0);
+            [chkSym drawInRect:sr fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+        }
+    }
+
+    /* Caption below thumbnail */
+    NSString *lbl = self.title ?: @"Wallpaper";
+    NSDictionary *attrs = @{
+        NSFontAttributeName: SSFont(12.0, self.selected ? NSFontWeightSemibold : NSFontWeightRegular),
+        NSForegroundColorAttributeName: (self.selected ? [NSColor labelColor] : [NSColor secondaryLabelColor])
+    };
+    NSSize lsz = [lbl sizeWithAttributes:attrs];
+    [lbl drawAtPoint:NSMakePoint(floor((b.size.width - lsz.width) * 0.5), 3.0) withAttributes:attrs];
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    (void)event;
+    if (self.target && self.action) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [self.target performSelector:self.action withObject:self];
+#pragma clang diagnostic pop
+    }
 }
 
 @end
@@ -86,7 +447,7 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
 - (instancetype)initWithWidth:(CGFloat)width {
     self = [super init];
     if (self) {
-        _contentWidth = (width > 360.0) ? width : 540.0;
+        _contentWidth = (width > 360.0) ? width : 580.0;
         SSFlippedView *v = [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 0, _contentWidth, 560)];
         v.fillColor = [SSTheme currentTheme].detailBackground;
         [v setAutoresizingMask:NSViewWidthSizable];
@@ -116,18 +477,17 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
 }
 
 - (CGFloat)addHeaderToView:(SSFlippedView *)container title:(NSString *)title subtitle:(NSString *)subtitle {
-    SSTheme *th = [SSTheme currentTheme];
     CGFloat w = container.bounds.size.width;
-    NSTextField *t = SSMakeLabel(NSMakeRect(24, 20, w - 48, 28), title, 20.0, YES, th.primaryText);
+    NSTextField *t = SSMakeLabel(NSMakeRect(24, 18, w - 48, 28), title, 20.0, NSFontWeightSemibold, [NSColor labelColor]);
     [t setAutoresizingMask:NSViewWidthSizable];
     [container addSubview:t];
 
-    CGFloat y = 50.0;
+    CGFloat y = 52.0;
     if (subtitle.length > 0) {
-        NSTextField *s = SSMakeLabel(NSMakeRect(24, 48, w - 48, 18), subtitle, 12.0, NO, th.secondaryText);
+        NSTextField *s = SSMakeLabel(NSMakeRect(24, 48, w - 48, 18), subtitle, 11.5, NSFontWeightRegular, [NSColor secondaryLabelColor]);
         [s setAutoresizingMask:NSViewWidthSizable];
         [container addSubview:s];
-        y = 74.0;
+        y = 76.0;
     }
     return y;
 }
@@ -142,7 +502,7 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
 @end
 
 /* ========================================================================= */
-/* 1. General -> About Pane                                                  */
+/* 1. General -> About Pane (Centered macOS About Hero + Grouped Spec Card)  */
 /* ========================================================================= */
 
 @implementation SSAboutPaneController
@@ -150,57 +510,56 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
 - (void)rebuildUI {
     [self clearRootSubviews];
     SSFlippedView *root = (SSFlippedView *)self.rootView;
-    SSTheme *th = [SSTheme currentTheme];
-    root.fillColor = th.detailBackground;
+    root.fillColor = [SSTheme currentTheme].detailBackground;
 
     CGFloat w = root.bounds.size.width;
     CGFloat cardW = w - 48.0;
-    CGFloat y = [self addHeaderToView:root title:@"About" subtitle:@"Hardware, operating system, and storage overview"];
 
     SSAboutInfo *info = [[SSBackend sharedBackend] readAboutInfo];
 
-    /* Top hero card */
-    SSFlippedView *hero = SSMakeCard(NSMakeRect(24, y, cardW, 74));
-    SSAvatarView *badge = [[SSAvatarView alloc] initWithFrame:NSMakeRect(16, 13, 48, 48)];
-    badge.initials = @"E";
-    badge.circleColor = th.accentColor;
-    [hero addSubview:badge];
+    /* Centered modern macOS About emblem + title */
+    CGFloat y = 26.0;
+    SSAboutEmblemView *emblem = [[SSAboutEmblemView alloc] initWithFrame:NSMakeRect(floor((w - 64.0) * 0.5), y, 64.0, 64.0)];
+    [emblem setAutoresizingMask:(NSViewMinXMargin | NSViewMaxXMargin)];
+    [root addSubview:emblem];
+    y += 74.0;
 
-    NSTextField *osTitle = SSMakeLabel(NSMakeRect(76, 16, cardW - 92, 22),
-                                       [NSString stringWithFormat:@"%@ (%@)", info.osName, info.architecture],
-                                       16.0, YES, th.primaryText);
+    SSAlignedLabelView *osTitle = SSMakeAlignedLabel(NSMakeRect(24, y, cardW, 28),
+                                                     info.osName ?: @"EdenOS",
+                                                     20.0, NSFontWeightSemibold, [NSColor labelColor], 1);
     [osTitle setAutoresizingMask:NSViewWidthSizable];
-    [hero addSubview:osTitle];
+    [root addSubview:osTitle];
+    y += 28.0;
 
-    NSTextField *osSub = SSMakeLabel(NSMakeRect(76, 40, cardW - 92, 18),
-                                     [NSString stringWithFormat:@"Kernel %@ • Build %@ • %@",
-                                      info.osRelease, info.osVersion, info.hostname],
-                                     12.0, NO, th.secondaryText);
+    SSAlignedLabelView *osSub = SSMakeAlignedLabel(NSMakeRect(24, y, cardW, 18),
+                                                   [NSString stringWithFormat:@"Kernel %@ • %@ • %@",
+                                                    info.osRelease, info.architecture, info.hostname],
+                                                   11.5, NSFontWeightRegular, [NSColor secondaryLabelColor], 1);
     [osSub setAutoresizingMask:NSViewWidthSizable];
-    [hero addSubview:osSub];
-    [root addSubview:hero];
-    y += 90.0;
+    [root addSubview:osSub];
+    y += 32.0;
 
-    /* Hardware & Storage card */
+    /* Hardware & Storage grouped card */
     NSString *memStr = [SSBackend formatBytes:info.memoryBytes];
     NSString *cpuStr = [NSString stringWithFormat:@"%@ (%d cores)", info.cpuBrand, info.cpuCount];
     NSString *diskStr = [NSString stringWithFormat:@"%@ available of %@",
                          [SSBackend formatBytes:info.diskFreeBytes],
                          [SSBackend formatBytes:info.diskTotalBytes]];
 
-    CGFloat cardH = 37.0 * 6.0;
+    CGFloat rowH = 40.0;
+    CGFloat cardH = rowH * 6.0;
     SSFlippedView *specCard = SSMakeCard(NSMakeRect(24, y, cardW, cardH));
-    SSAddKeyValueRow(specCard, 0,     cardW, @"Model",        info.hwModel,        YES);
-    SSAddKeyValueRow(specCard, 37,    cardW, @"Processor",    cpuStr,              YES);
-    SSAddKeyValueRow(specCard, 74,    cardW, @"Architecture", info.architecture,   YES);
-    SSAddKeyValueRow(specCard, 111,   cardW, @"Memory",       memStr,              YES);
-    SSAddKeyValueRow(specCard, 148,   cardW, @"Storage (/)",  diskStr,             YES);
-    SSAddKeyValueRow(specCard, 185,   cardW, @"Display",      info.displaySummary, NO);
+    SSAddKeyValueRow(specCard, 0,          cardW, @"Model",        info.hwModel,        YES);
+    SSAddKeyValueRow(specCard, rowH * 1.0, cardW, @"Processor",    cpuStr,              YES);
+    SSAddKeyValueRow(specCard, rowH * 2.0, cardW, @"Architecture", info.architecture,   YES);
+    SSAddKeyValueRow(specCard, rowH * 3.0, cardW, @"Memory",       memStr,              YES);
+    SSAddKeyValueRow(specCard, rowH * 4.0, cardW, @"Storage (/)",  diskStr,             YES);
+    SSAddKeyValueRow(specCard, rowH * 5.0, cardW, @"Display",      info.displaySummary, NO);
     [root addSubview:specCard];
     y += cardH + 24.0;
 
     NSRect f = root.frame;
-    f.size.height = MAX(y, 520.0);
+    f.size.height = MAX(y, 540.0);
     root.frame = f;
 }
 
@@ -212,7 +571,8 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
 
 @interface SSAppearancePaneController ()
 @property (nonatomic, strong) NSArray<NSString *> *wallpaperPaths;
-@property (nonatomic, strong) NSTextField *statusLabel;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSImage *> *thumbnailCache;
+@property (nonatomic, strong) SSAlignedLabelView *statusLabel;
 @end
 
 @implementation SSAppearancePaneController
@@ -227,8 +587,8 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
     [[SSBackend sharedBackend] setDarkMode:YES];
 }
 
-- (void)selectWallpaperButton:(NSButton *)sender {
-    NSInteger idx = [sender tag];
+- (void)selectWallpaperTile:(SSWallpaperTileView *)sender {
+    NSInteger idx = sender.tileTag;
     if (idx < 0 || (NSUInteger)idx >= self.wallpaperPaths.count) return;
     NSString *path = self.wallpaperPaths[(NSUInteger)idx];
     [[SSBackend sharedBackend] setSelectedWallpaperPath:path];
@@ -238,65 +598,70 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
 - (void)rebuildUI {
     [self clearRootSubviews];
     SSFlippedView *root = (SSFlippedView *)self.rootView;
-    SSTheme *th = [SSTheme currentTheme];
-    root.fillColor = th.detailBackground;
+    root.fillColor = [SSTheme currentTheme].detailBackground;
 
     CGFloat w = root.bounds.size.width;
     CGFloat cardW = w - 48.0;
-    CGFloat y = [self addHeaderToView:root title:@"Wallpaper & Appearance"
+    CGFloat y = [self addHeaderToView:root title:@"Appearance"
                              subtitle:@"Choose Light or Dark appearance and desktop picture"];
 
     BOOL dark = [[SSBackend sharedBackend] isDarkMode];
 
-    /* Appearance card */
-    SSFlippedView *appCard = SSMakeCard(NSMakeRect(24, y, cardW, 88));
-    [appCard addSubview:SSMakeLabel(NSMakeRect(16, 14, 220, 18), @"Appearance", 13.0, YES, th.primaryText)];
-    [appCard addSubview:SSMakeLabel(NSMakeRect(16, 36, 260, 16),
-                                    dark ? @"Current: Dark Mode" : @"Current: Light Mode",
-                                    12.0, NO, th.secondaryText)];
+    /* Appearance Card with crisp Light & Dark visual preview thumbnails */
+    SSFlippedView *appCard = SSMakeCard(NSMakeRect(24, y, cardW, 108));
+    [appCard addSubview:SSMakeLabel(NSMakeRect(16, 28, 220, 20), @"Appearance", 13.0, NSFontWeightMedium, [NSColor labelColor])];
+    [appCard addSubview:SSMakeLabel(NSMakeRect(16, 50, 240, 18),
+                                    dark ? @"Dark interface with frosted glass" : @"Light interface with frosted glass",
+                                    11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
 
-    NSButton *lightBtn = [[NSButton alloc] initWithFrame:NSMakeRect(cardW - 196, 24, 86, 32)];
-    [lightBtn setTitle:(!dark ? @"✓ Light" : @"Light")];
-    [lightBtn setBezelStyle:NSRoundedBezelStyle];
-    [lightBtn setTarget:self];
-    [lightBtn setAction:@selector(selectLightMode:)];
-    [lightBtn setAutoresizingMask:NSViewMinXMargin];
-    [appCard addSubview:lightBtn];
+    CGFloat swatchW = 92.0;
+    CGFloat swatchH = 78.0;
+    SSAppearanceSwatchView *lightSwatch = [[SSAppearanceSwatchView alloc] initWithFrame:NSMakeRect(cardW - 16 - swatchW * 2 - 14, 15, swatchW, swatchH)];
+    lightSwatch.previewDark = NO;
+    lightSwatch.selected = !dark;
+    lightSwatch.title = @"Light";
+    lightSwatch.target = self;
+    lightSwatch.action = @selector(selectLightMode:);
+    [lightSwatch setAutoresizingMask:NSViewMinXMargin];
+    [appCard addSubview:lightSwatch];
 
-    NSButton *darkBtn = [[NSButton alloc] initWithFrame:NSMakeRect(cardW - 102, 24, 86, 32)];
-    [darkBtn setTitle:(dark ? @"✓ Dark" : @"Dark")];
-    [darkBtn setBezelStyle:NSRoundedBezelStyle];
-    [darkBtn setTarget:self];
-    [darkBtn setAction:@selector(selectDarkMode:)];
-    [darkBtn setAutoresizingMask:NSViewMinXMargin];
-    [appCard addSubview:darkBtn];
+    SSAppearanceSwatchView *darkSwatch = [[SSAppearanceSwatchView alloc] initWithFrame:NSMakeRect(cardW - 16 - swatchW, 15, swatchW, swatchH)];
+    darkSwatch.previewDark = YES;
+    darkSwatch.selected = dark;
+    darkSwatch.title = @"Dark";
+    darkSwatch.target = self;
+    darkSwatch.action = @selector(selectDarkMode:);
+    [darkSwatch setAutoresizingMask:NSViewMinXMargin];
+    [appCard addSubview:darkSwatch];
 
     [root addSubview:appCard];
-    y += 104.0;
+    y += 124.0;
 
-    /* Wallpaper grid card */
+    /* Desktop Pictures section header + rounded aspect-fill wallpaper grid */
     self.wallpaperPaths = [[SSBackend sharedBackend] availableWallpaperPaths];
     NSString *selected = [[SSBackend sharedBackend] selectedWallpaperPath];
+    NSString *selName = selected ? [[selected lastPathComponent] stringByDeletingPathExtension] : @"None";
+
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, 220, 20), @"Desktop Pictures", 13.0, NSFontWeightSemibold, [NSColor labelColor])];
+    self.statusLabel = SSMakeAlignedLabel(NSMakeRect(246, y + 2, cardW - 222, 18),
+                                          [NSString stringWithFormat:@"Selected: %@", selName],
+                                          11.0, NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
+    [self.statusLabel setAutoresizingMask:NSViewWidthSizable];
+    [root addSubview:self.statusLabel];
+    y += 26.0;
 
     NSUInteger cols = 2;
     NSUInteger rows = (self.wallpaperPaths.count + cols - 1) / cols;
     if (rows == 0) rows = 1;
-    CGFloat tileW = (cardW - 48.0) / 2.0;
+    CGFloat tileW = floor((cardW - 48.0) / 2.0);
     CGFloat tileH = 128.0;
-    CGFloat gridCardH = 56.0 + rows * (tileH + 14.0) + 16.0;
+    CGFloat gridCardH = 16.0 + rows * (tileH + 14.0) + 6.0;
 
     SSFlippedView *wpCard = SSMakeCard(NSMakeRect(24, y, cardW, gridCardH));
-    [wpCard addSubview:SSMakeLabel(NSMakeRect(16, 14, cardW - 32, 18), @"Desktop Pictures", 13.0, YES, th.primaryText)];
-    NSString *selName = selected ? [[selected lastPathComponent] stringByDeletingPathExtension] : @"None";
-    self.statusLabel = SSMakeLabel(NSMakeRect(16, 34, cardW - 32, 16),
-                                   [NSString stringWithFormat:@"Selected: %@", selName],
-                                   12.0, NO, th.secondaryText);
-    [wpCard addSubview:self.statusLabel];
-
     if (self.wallpaperPaths.count == 0) {
-        [wpCard addSubview:SSMakeLabel(NSMakeRect(16, 68, cardW - 32, 20),
+        [wpCard addSubview:SSMakeLabel(NSMakeRect(16, 20, cardW - 32, 20),
                                        @"No wallpapers found in /System/Library/Desktop Pictures",
-                                       12.0, NO, th.secondaryText)];
+                                       12.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
     } else {
         for (NSUInteger i = 0; i < self.wallpaperPaths.count; i++) {
             NSString *path = self.wallpaperPaths[i];
@@ -306,27 +671,23 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
             NSUInteger r = i / cols;
             NSUInteger c = i % cols;
             CGFloat tx = 16.0 + c * (tileW + 16.0);
-            CGFloat ty = 58.0 + r * (tileH + 14.0);
+            CGFloat ty = 16.0 + r * (tileH + 14.0);
 
-            SSFlippedView *tile = [[SSFlippedView alloc] initWithFrame:NSMakeRect(tx, ty, tileW, tileH)];
-            tile.fillColor = th.detailBackground;
-            tile.borderColor = isSel ? th.accentColor : th.cardBorder;
-            tile.cornerRadius = 8.0;
-
-            NSImageView *iv = [[NSImageView alloc] initWithFrame:NSMakeRect(6, 6, tileW - 12, 86)];
-            [iv setImageScaling:NSImageScaleAxesIndependently];
-            NSImage *thumb = [[SSBackend sharedBackend] thumbnailForWallpaperPath:path maxPixelSize:320];
-            if (thumb) [iv setImage:thumb];
-            [tile addSubview:iv];
-
-            NSButton *pickBtn = [[NSButton alloc] initWithFrame:NSMakeRect(6, 96, tileW - 12, 24)];
-            [pickBtn setTitle:(isSel ? [NSString stringWithFormat:@"✓ %@", title] : title)];
-            [pickBtn setBezelStyle:NSRoundedBezelStyle];
-            [pickBtn setTag:(NSInteger)i];
-            [pickBtn setTarget:self];
-            [pickBtn setAction:@selector(selectWallpaperButton:)];
-            [tile addSubview:pickBtn];
-
+            SSWallpaperTileView *tile = [[SSWallpaperTileView alloc] initWithFrame:NSMakeRect(tx, ty, tileW, tileH)];
+            if (!self.thumbnailCache) {
+                self.thumbnailCache = [NSMutableDictionary dictionary];
+            }
+            NSImage *thumb = self.thumbnailCache[path];
+            if (!thumb) {
+                thumb = [[SSBackend sharedBackend] thumbnailForWallpaperPath:path maxPixelSize:360];
+                if (thumb) self.thumbnailCache[path] = thumb;
+            }
+            tile.thumbnail = thumb;
+            tile.title = title;
+            tile.selected = isSel;
+            tile.tileTag = (NSInteger)i;
+            tile.target = self;
+            tile.action = @selector(selectWallpaperTile:);
             [wpCard addSubview:tile];
         }
     }
@@ -335,20 +696,20 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
     y += gridCardH + 24.0;
 
     NSRect f = root.frame;
-    f.size.height = MAX(y, 520.0);
+    f.size.height = MAX(y, 540.0);
     root.frame = f;
 }
 
 @end
 
 /* ========================================================================= */
-/* 3. Displays Pane (CoreGraphics + 15-second Revert Timer)                  */
+/* 3. Displays Pane (CoreGraphics + 15-second Revert Timer + NSSwitch)       */
 /* ========================================================================= */
 
 @interface SSDisplaysPaneController ()
 @property (nonatomic, strong) NSArray<SSDisplayModeInfo *> *modes;
 @property (nonatomic, assign) NSInteger selectedModeIndex;
-@property (nonatomic, strong) NSButton *hidpiCheckbox;
+@property (nonatomic, strong) NSSwitch *hidpiSwitch;
 @property (nonatomic, strong) NSTextField *statusLabel;
 @property (nonatomic, strong) SSFlippedView *revertBanner;
 @property (nonatomic, strong) NSTextField *revertLabel;
@@ -374,7 +735,7 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
 }
 
 - (void)willDisappear {
-    /* If user navigates away while unconfirmed, keep timer running so auto-revert still protects them. */
+    /* Keep auto-revert timer running if unconfirmed. */
 }
 
 - (void)_cancelRevertTimer {
@@ -441,6 +802,11 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
     [self rebuildUI];
 }
 
+- (void)hidpiSwitchToggled:(NSSwitch *)sender {
+    (void)sender;
+    /* State is read when Apply Display Mode is clicked. */
+}
+
 - (void)applySelectedDisplaySettings:(id)sender {
     (void)sender;
     NSInteger idx = self.selectedModeIndex;
@@ -451,7 +817,7 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
     double prevScale = [[SSBackend sharedBackend] displayScaleFactor];
 
     SSDisplayModeInfo *chosen = self.modes[(NSUInteger)idx];
-    double chosenScale = ([self.hidpiCheckbox state] == NSOnState) ? 2.0 : 1.0;
+    double chosenScale = ([self.hidpiSwitch state] == NSControlStateValueOn) ? 2.0 : 1.0;
 
     NSString *err = nil;
     [[SSBackend sharedBackend] applyDisplayMode:chosen error:&err];
@@ -472,39 +838,41 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
     CGFloat w = root.bounds.size.width;
     CGFloat cardW = w - 48.0;
     CGFloat y = [self addHeaderToView:root title:@"Displays"
-                             subtitle:@"Resolution, HiDPI scaling, and safe 15-second mode confirmation"];
+                             subtitle:@"Resolution, HiDPI Retina scaling, and safe 15-second mode confirmation"];
 
     if (self.isRevertTimerActive) {
-        SSFlippedView *banner = [[SSFlippedView alloc] initWithFrame:NSMakeRect(24, y, cardW, 74)];
+        SSFlippedView *banner = [[SSFlippedView alloc] initWithFrame:NSMakeRect(24, y, cardW, 78)];
         banner.fillColor = th.bannerBackground;
-        banner.borderColor = th.cardBorder;
-        banner.cornerRadius = 8.0;
+        banner.borderColor = [[NSColor systemOrangeColor] colorWithAlphaComponent:0.45];
+        banner.cornerRadius = 10.0;
+        banner.borderWidth = 1.0;
         [banner setAutoresizingMask:NSViewWidthSizable];
 
-        self.revertLabel = SSMakeLabel(NSMakeRect(14, 10, cardW - 28, 20),
+        self.revertLabel = SSMakeLabel(NSMakeRect(16, 12, cardW - 32, 20),
                                        [NSString stringWithFormat:@"Display settings changed. Reverting in %ld seconds unless confirmed.",
                                         (long)self.revertCountdownSeconds],
-                                       12.5, YES, th.bannerText);
+                                       12.5, NSFontWeightSemibold, th.bannerText);
         [self.revertLabel setAutoresizingMask:NSViewWidthSizable];
         [banner addSubview:self.revertLabel];
 
-        NSButton *keepBtn = [[NSButton alloc] initWithFrame:NSMakeRect(14, 38, 120, 26)];
+        NSButton *keepBtn = [[NSButton alloc] initWithFrame:NSMakeRect(16, 40, 124, 26)];
         [keepBtn setTitle:@"Keep Changes"];
-        [keepBtn setBezelStyle:NSRoundedBezelStyle];
+        [keepBtn setBezelStyle:NSBezelStyleRounded];
+        [keepBtn setKeyEquivalent:@"\r"];
         [keepBtn setTarget:self];
         [keepBtn setAction:@selector(confirmDisplayChange:)];
         [banner addSubview:keepBtn];
 
-        NSButton *revBtn = [[NSButton alloc] initWithFrame:NSMakeRect(144, 38, 110, 26)];
+        NSButton *revBtn = [[NSButton alloc] initWithFrame:NSMakeRect(150, 40, 112, 26)];
         [revBtn setTitle:@"Revert Now"];
-        [revBtn setBezelStyle:NSRoundedBezelStyle];
+        [revBtn setBezelStyle:NSBezelStyleRounded];
         [revBtn setTarget:self];
         [revBtn setAction:@selector(revertDisplayChange:)];
         [banner addSubview:revBtn];
 
         self.revertBanner = banner;
         [root addSubview:banner];
-        y += 88.0;
+        y += 92.0;
     }
 
     SSBackend *be = [SSBackend sharedBackend];
@@ -524,25 +892,27 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
         }
     }
 
-    SSFlippedView *infoCard = SSMakeCard(NSMakeRect(24, y, cardW, 74));
-    SSAddKeyValueRow(infoCard, 0, cardW, @"Active Display",
-                     [NSString stringWithFormat:@"Display #%u (%lu x %lu)",
+    SSFlippedView *infoCard = SSMakeCard(NSMakeRect(24, y, cardW, 80));
+    SSAddKeyValueRow(infoCard, 0,  cardW, @"Active Display",
+                     [NSString stringWithFormat:@"Display #%u (%lu × %lu)",
                       (unsigned)disp, (unsigned long)cur.width, (unsigned long)cur.height], YES);
-    SSAddKeyValueRow(infoCard, 37, cardW, @"Scale Factor",
-                     (scale >= 1.5) ? @"2.0x (HiDPI Retina)" : @"1.0x (Standard)", NO);
+    SSAddKeyValueRow(infoCard, 40, cardW, @"Scale Factor",
+                     (scale >= 1.5) ? @"2.0× (HiDPI Retina)" : @"1.0× (Standard)", NO);
     [root addSubview:infoCard];
-    y += 90.0;
+    y += 96.0;
 
-    CGFloat modeRowsH = MAX((NSUInteger)1, self.modes.count) * 30.0;
-    CGFloat ctrlH = 44.0 + modeRowsH + 86.0;
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Resolution & Scaling", 13.0, NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
+
+    CGFloat modeRowsH = MAX((NSUInteger)1, self.modes.count) * 32.0;
+    CGFloat ctrlH = 14.0 + modeRowsH + 102.0;
     SSFlippedView *ctrlCard = SSMakeCard(NSMakeRect(24, y, cardW, ctrlH));
-    [ctrlCard addSubview:SSMakeLabel(NSMakeRect(16, 12, cardW - 32, 20), @"Resolution", 13.0, YES, th.primaryText)];
 
     for (NSUInteger i = 0; i < self.modes.count; i++) {
         SSDisplayModeInfo *m = self.modes[i];
         BOOL isSel = ((NSInteger)i == self.selectedModeIndex);
-        NSButton *rowBtn = [[NSButton alloc] initWithFrame:NSMakeRect(16, 38 + i * 30.0, cardW - 32, 26)];
-        [rowBtn setBezelStyle:NSRoundedBezelStyle];
+        NSButton *rowBtn = [[NSButton alloc] initWithFrame:NSMakeRect(16, 12 + i * 32.0, cardW - 32, 26)];
+        [rowBtn setBezelStyle:NSBezelStyleRounded];
         [rowBtn setTitle:(isSel ? [NSString stringWithFormat:@"✓ %@", [m label]] : [m label])];
         [rowBtn setTag:(NSInteger)i];
         [rowBtn setTarget:self];
@@ -551,23 +921,33 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
         [ctrlCard addSubview:rowBtn];
     }
 
-    CGFloat bottomY = 44.0 + modeRowsH;
-    self.hidpiCheckbox = [[NSButton alloc] initWithFrame:NSMakeRect(16, bottomY, cardW - 32, 22)];
-    [self.hidpiCheckbox setButtonType:NSSwitchButton];
-    [self.hidpiCheckbox setTitle:@"Enable HiDPI (2x) Retina Scaling"];
-    [self.hidpiCheckbox setState:(scale >= 1.5 ? NSOnState : NSOffState)];
-    [ctrlCard addSubview:self.hidpiCheckbox];
+    CGFloat sepY = 18.0 + modeRowsH;
+    [ctrlCard addSubview:SSMakeSeparator(NSMakeRect(16, sepY, cardW - 32, 1))];
 
-    NSButton *applyBtn = [[NSButton alloc] initWithFrame:NSMakeRect(16, bottomY + 34.0, 160, 30)];
+    CGFloat swRowY = sepY + 10.0;
+    [ctrlCard addSubview:SSMakeLabel(NSMakeRect(16, swRowY + 2, cardW - 88, 20),
+                                     @"Enable HiDPI (2×) Retina Scaling",
+                                     13.0, NSFontWeightRegular, [NSColor labelColor])];
+    self.hidpiSwitch = SSMakeSwitch(NSMakeRect(cardW - 54, swRowY, 38, 22),
+                                    (scale >= 1.5),
+                                    self,
+                                    @selector(hidpiSwitchToggled:));
+    [ctrlCard addSubview:self.hidpiSwitch];
+
+    [ctrlCard addSubview:SSMakeSeparator(NSMakeRect(16, swRowY + 34, cardW - 32, 1))];
+
+    CGFloat btnY = swRowY + 46.0;
+    NSButton *applyBtn = [[NSButton alloc] initWithFrame:NSMakeRect(16, btnY, 160, 28)];
     [applyBtn setTitle:@"Apply Display Mode"];
-    [applyBtn setBezelStyle:NSRoundedBezelStyle];
+    [applyBtn setBezelStyle:NSBezelStyleRounded];
+    [applyBtn setKeyEquivalent:@"\r"];
     [applyBtn setTarget:self];
     [applyBtn setAction:@selector(applySelectedDisplaySettings:)];
     [ctrlCard addSubview:applyBtn];
 
-    self.statusLabel = SSMakeLabel(NSMakeRect(186, bottomY + 40.0, cardW - 202, 18),
+    self.statusLabel = SSMakeLabel(NSMakeRect(188, btnY + 5, cardW - 204, 18),
                                    @"Changes auto-revert in 15s if unconfirmed",
-                                   11.5, NO, th.secondaryText);
+                                   11.0, NSFontWeightRegular, [NSColor secondaryLabelColor]);
     [self.statusLabel setAutoresizingMask:NSViewWidthSizable];
     [ctrlCard addSubview:self.statusLabel];
 
@@ -575,20 +955,20 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
     y += ctrlH + 24.0;
 
     NSRect f = root.frame;
-    f.size.height = MAX(y, 520.0);
+    f.size.height = MAX(y, 540.0);
     root.frame = f;
 }
 
 @end
 
 /* ========================================================================= */
-/* 4. Sound Pane (CoreAudio HAL)                                             */
+/* 4. Sound Pane (CoreAudio HAL + NSSwitch)                                  */
 /* ========================================================================= */
 
 @interface SSSoundPaneController ()
 @property (nonatomic, strong) NSSlider *volumeSlider;
-@property (nonatomic, strong) NSTextField *volumeReadout;
-@property (nonatomic, strong) NSButton *muteCheckbox;
+@property (nonatomic, strong) SSAlignedLabelView *volumeReadout;
+@property (nonatomic, strong) NSSwitch *muteSwitch;
 @property (nonatomic, strong) NSTextField *soundStatusLabel;
 @end
 
@@ -608,10 +988,10 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
     float db = [be masterVolumeDecibels];
     BOOL muted = [be isMuted];
     if (self.volumeSlider) [self.volumeSlider setFloatValue:vol * 100.0f];
-    if (self.muteCheckbox) [self.muteCheckbox setState:(muted ? NSOnState : NSOffState)];
+    if (self.muteSwitch) [self.muteSwitch setState:(muted ? NSControlStateValueOn : NSControlStateValueOff)];
     if (self.volumeReadout) {
         [self.volumeReadout setStringValue:[NSString stringWithFormat:@"%d%% (%.1f dB)%@",
-                                            (int)roundf(vol * 100.0f), db, muted ? @" [Muted]" : @""]];
+                                            (int)roundf(vol * 100.0f), db, muted ? @" • Muted" : @""]];
     }
 }
 
@@ -621,8 +1001,8 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
     [self _updateVolumeReadout];
 }
 
-- (void)muteToggled:(NSButton *)sender {
-    BOOL muted = ([sender state] == NSOnState);
+- (void)muteToggled:(NSSwitch *)sender {
+    BOOL muted = ([sender state] == NSControlStateValueOn);
     [[SSBackend sharedBackend] setMuted:muted];
     [self _updateVolumeReadout];
 }
@@ -638,8 +1018,7 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
 - (void)rebuildUI {
     [self clearRootSubviews];
     SSFlippedView *root = (SSFlippedView *)self.rootView;
-    SSTheme *th = [SSTheme currentTheme];
-    root.fillColor = th.detailBackground;
+    root.fillColor = [SSTheme currentTheme].detailBackground;
 
     CGFloat w = root.bounds.size.width;
     CGFloat cardW = w - 48.0;
@@ -650,37 +1029,39 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
     NSArray<SSAudioDeviceInfo *> *devs = [be outputAudioDevices];
 
     /* Output devices card */
-    CGFloat devCardH = 44.0 + MAX((NSUInteger)1, devs.count) * 32.0;
-    SSFlippedView *devCard = SSMakeCard(NSMakeRect(24, y, cardW, devCardH));
-    [devCard addSubview:SSMakeLabel(NSMakeRect(16, 12, cardW - 32, 18), @"Output Devices", 13.0, YES, th.primaryText)];
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Output Devices", 13.0, NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
 
+    CGFloat devCardH = MAX((NSUInteger)1, devs.count) * 40.0;
+    SSFlippedView *devCard = SSMakeCard(NSMakeRect(24, y, cardW, devCardH));
     if (devs.count == 0) {
-        [devCard addSubview:SSMakeLabel(NSMakeRect(16, 40, cardW - 32, 18),
-                                        @"No CoreAudio output devices detected", 12.5, NO, th.secondaryText)];
+        [devCard addSubview:SSMakeLabel(NSMakeRect(16, 10, cardW - 32, 20),
+                                        @"No CoreAudio output devices detected",
+                                        13.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
     } else {
         for (NSUInteger i = 0; i < devs.count; i++) {
             SSAudioDeviceInfo *d = devs[i];
-            NSString *rowTxt = [NSString stringWithFormat:@"%@%@ (ID %u)",
-                                d.isDefaultOutput ? @"● " : @"○ ",
-                                d.name, (unsigned)d.deviceID];
-            [devCard addSubview:SSMakeLabel(NSMakeRect(16, 40 + i * 30, cardW - 32, 20),
-                                            rowTxt, 13.0, d.isDefaultOutput,
-                                            d.isDefaultOutput ? th.primaryText : th.secondaryText)];
+            NSString *val = d.isDefaultOutput
+                ? [NSString stringWithFormat:@"Default • ID %u", (unsigned)d.deviceID]
+                : [NSString stringWithFormat:@"ID %u", (unsigned)d.deviceID];
+            SSAddKeyValueRow(devCard, i * 40.0, cardW, d.name, val, (i + 1 < devs.count));
         }
     }
     [root addSubview:devCard];
-    y += devCardH + 16.0;
+    y += devCardH + 20.0;
 
     /* Volume & Mute card */
-    SSFlippedView *volCard = SSMakeCard(NSMakeRect(24, y, cardW, 154));
-    [volCard addSubview:SSMakeLabel(NSMakeRect(16, 14, 140, 18), @"Output Volume", 13.0, YES, th.primaryText)];
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Output Volume", 13.0, NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
 
-    self.volumeReadout = SSMakeLabel(NSMakeRect(160, 14, cardW - 176, 18), @"", 12.5, NO, th.secondaryText);
-    [self.volumeReadout setAlignment:NSTextAlignmentRight];
+    SSFlippedView *volCard = SSMakeCard(NSMakeRect(24, y, cardW, 166));
+    [volCard addSubview:SSMakeLabel(NSMakeRect(16, 14, 150, 20), @"Master Volume", 13.0, NSFontWeightRegular, [NSColor labelColor])];
+
+    self.volumeReadout = SSMakeAlignedLabel(NSMakeRect(170, 14, cardW - 186, 20), @"", 12.5, NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
     [self.volumeReadout setAutoresizingMask:NSViewWidthSizable];
     [volCard addSubview:self.volumeReadout];
 
-    self.volumeSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(16, 42, cardW - 32, 24)];
+    self.volumeSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(16, 40, cardW - 32, 24)];
     [self.volumeSlider setMinValue:0.0];
     [self.volumeSlider setMaxValue:100.0];
     [self.volumeSlider setContinuous:YES];
@@ -689,26 +1070,30 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
     [self.volumeSlider setAutoresizingMask:NSViewWidthSizable];
     [volCard addSubview:self.volumeSlider];
 
-    self.muteCheckbox = [[NSButton alloc] initWithFrame:NSMakeRect(16, 76, 160, 22)];
-    [self.muteCheckbox setButtonType:NSSwitchButton];
-    [self.muteCheckbox setTitle:@"Mute Output"];
-    [self.muteCheckbox setTarget:self];
-    [self.muteCheckbox setAction:@selector(muteToggled:)];
-    [volCard addSubview:self.muteCheckbox];
+    [volCard addSubview:SSMakeSeparator(NSMakeRect(16, 74, cardW - 32, 1))];
 
-    NSButton *testBtn = [[NSButton alloc] initWithFrame:NSMakeRect(16, 110, 150, 28)];
+    [volCard addSubview:SSMakeLabel(NSMakeRect(16, 86, cardW - 88, 20), @"Mute Output", 13.0, NSFontWeightRegular, [NSColor labelColor])];
+    self.muteSwitch = SSMakeSwitch(NSMakeRect(cardW - 54, 85, 38, 22),
+                                   NO,
+                                   self,
+                                   @selector(muteToggled:));
+    [volCard addSubview:self.muteSwitch];
+
+    [volCard addSubview:SSMakeSeparator(NSMakeRect(16, 118, cardW - 32, 1))];
+
+    NSButton *testBtn = [[NSButton alloc] initWithFrame:NSMakeRect(16, 128, 152, 28)];
     [testBtn setTitle:@"Test Alert Sound"];
-    [testBtn setBezelStyle:NSRoundedBezelStyle];
+    [testBtn setBezelStyle:NSBezelStyleRounded];
     [testBtn setTarget:self];
     [testBtn setAction:@selector(playTestSound:)];
     [volCard addSubview:testBtn];
 
-    self.soundStatusLabel = SSMakeLabel(NSMakeRect(178, 116, cardW - 194, 18), @"", 11.5, NO, th.secondaryText);
+    self.soundStatusLabel = SSMakeLabel(NSMakeRect(180, 134, cardW - 196, 18), @"", 11.0, NSFontWeightRegular, [NSColor secondaryLabelColor]);
     [self.soundStatusLabel setAutoresizingMask:NSViewWidthSizable];
     [volCard addSubview:self.soundStatusLabel];
 
     [root addSubview:volCard];
-    y += 178.0;
+    y += 190.0;
 
     [self _updateVolumeReadout];
 
@@ -718,7 +1103,7 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
     }];
 
     NSRect f = root.frame;
-    f.size.height = MAX(y, 520.0);
+    f.size.height = MAX(y, 540.0);
     root.frame = f;
 }
 
@@ -755,7 +1140,7 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     NSArray<NSString *> *domains = SSSplitCSVOrSpaces([self.searchDomainsField stringValue]);
     NSString *err = nil;
     BOOL ok = [[SSBackend sharedBackend] setDNSServers:servers searchDomains:domains error:&err];
-    [self.dnsStatusLabel setStringValue:ok ? @"Applied via SCDynamicStore -> /etc/resolv.conf." : (err ?: @"Failed to update DNS.")];
+    [self.dnsStatusLabel setStringValue:ok ? @"Applied via SCDynamicStore → /etc/resolv.conf." : (err ?: @"Failed to update DNS.")];
 }
 
 - (void)resetDNS:(id)sender {
@@ -794,8 +1179,7 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 - (void)rebuildUI {
     [self clearRootSubviews];
     SSFlippedView *root = (SSFlippedView *)self.rootView;
-    SSTheme *th = [SSTheme currentTheme];
-    root.fillColor = th.detailBackground;
+    root.fillColor = [SSTheme currentTheme].detailBackground;
 
     CGFloat w = root.bounds.size.width;
     CGFloat cardW = w - 48.0;
@@ -806,131 +1190,139 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     NSArray<SSNetInterfaceInfo *> *ifaces = [be activeNetworkInterfaces];
 
     /* Active Interfaces card */
-    CGFloat ifCardH = 44.0 + MAX((NSUInteger)1, ifaces.count) * 40.0;
-    SSFlippedView *ifCard = SSMakeCard(NSMakeRect(24, y, cardW, ifCardH));
-    [ifCard addSubview:SSMakeLabel(NSMakeRect(16, 12, cardW - 32, 18), @"Active Interfaces", 13.0, YES, th.primaryText)];
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Active Interfaces", 13.0, NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
 
+    CGFloat ifCardH = MAX((NSUInteger)1, ifaces.count) * 40.0;
+    SSFlippedView *ifCard = SSMakeCard(NSMakeRect(24, y, cardW, ifCardH));
     if (ifaces.count == 0) {
-        [ifCard addSubview:SSMakeLabel(NSMakeRect(16, 40, cardW - 32, 18), @"No active IPv4 interfaces", 12.5, NO, th.secondaryText)];
+        [ifCard addSubview:SSMakeLabel(NSMakeRect(16, 10, cardW - 32, 20), @"No active IPv4 interfaces", 13.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
     } else {
         for (NSUInteger i = 0; i < ifaces.count; i++) {
             SSNetInterfaceInfo *ni = ifaces[i];
-            NSString *val = [NSString stringWithFormat:@"%@  /  Mask %@  /  Router %@",
-                             ni.ipv4Address, ni.netmask, ni.router];
-            SSAddKeyValueRow(ifCard, 34.0 + i * 38.0, cardW,
-                             [NSString stringWithFormat:@"%@ (%@)", ni.name, ni.active ? @"Up" : @"Down"],
+            NSString *val = [NSString stringWithFormat:@"%@  •  Router %@", ni.ipv4Address, ni.router];
+            SSAddKeyValueRow(ifCard, i * 40.0, cardW,
+                             [NSString stringWithFormat:@"%@ (%@)", ni.name, ni.active ? @"Connected" : @"Inactive"],
                              val, (i + 1 < ifaces.count));
         }
     }
     [root addSubview:ifCard];
-    y += ifCardH + 16.0;
+    y += ifCardH + 20.0;
 
     /* DNS Configuration card */
-    SSFlippedView *dnsCard = SSMakeCard(NSMakeRect(24, y, cardW, 152));
-    [dnsCard addSubview:SSMakeLabel(NSMakeRect(16, 12, cardW - 32, 18), @"DNS Configuration (SystemConfiguration)", 13.0, YES, th.primaryText)];
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"DNS Configuration", 13.0, NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
 
-    [dnsCard addSubview:SSMakeLabel(NSMakeRect(16, 42, 120, 18), @"DNS Servers", 12.5, NO, th.primaryText)];
-    self.dnsServersField = [[NSTextField alloc] initWithFrame:NSMakeRect(140, 38, cardW - 156, 24)];
+    SSFlippedView *dnsCard = SSMakeCard(NSMakeRect(24, y, cardW, 136));
+    [dnsCard addSubview:SSMakeLabel(NSMakeRect(16, 16, 124, 20), @"DNS Servers", 13.0, NSFontWeightRegular, [NSColor labelColor])];
+    self.dnsServersField = [[NSTextField alloc] initWithFrame:NSMakeRect(144, 13, cardW - 160, 24)];
     [self.dnsServersField setStringValue:[[be dnsServers] componentsJoinedByString:@", "]];
     [self.dnsServersField setAutoresizingMask:NSViewWidthSizable];
     [dnsCard addSubview:self.dnsServersField];
 
-    [dnsCard addSubview:SSMakeLabel(NSMakeRect(16, 76, 120, 18), @"Search Domains", 12.5, NO, th.primaryText)];
-    self.searchDomainsField = [[NSTextField alloc] initWithFrame:NSMakeRect(140, 72, cardW - 156, 24)];
+    [dnsCard addSubview:SSMakeSeparator(NSMakeRect(16, 46, cardW - 32, 1))];
+
+    [dnsCard addSubview:SSMakeLabel(NSMakeRect(16, 58, 124, 20), @"Search Domains", 13.0, NSFontWeightRegular, [NSColor labelColor])];
+    self.searchDomainsField = [[NSTextField alloc] initWithFrame:NSMakeRect(144, 55, cardW - 160, 24)];
     [self.searchDomainsField setStringValue:[[be dnsSearchDomains] componentsJoinedByString:@", "]];
     [self.searchDomainsField setAutoresizingMask:NSViewWidthSizable];
     [dnsCard addSubview:self.searchDomainsField];
 
-    NSButton *applyDnsBtn = [[NSButton alloc] initWithFrame:NSMakeRect(16, 110, 110, 28)];
+    [dnsCard addSubview:SSMakeSeparator(NSMakeRect(16, 88, cardW - 32, 1))];
+
+    NSButton *applyDnsBtn = [[NSButton alloc] initWithFrame:NSMakeRect(16, 98, 108, 26)];
     [applyDnsBtn setTitle:@"Apply DNS"];
-    [applyDnsBtn setBezelStyle:NSRoundedBezelStyle];
+    [applyDnsBtn setBezelStyle:NSBezelStyleRounded];
+    [applyDnsBtn setKeyEquivalent:@"\r"];
     [applyDnsBtn setTarget:self];
     [applyDnsBtn setAction:@selector(applyDNS:)];
     [dnsCard addSubview:applyDnsBtn];
 
-    NSButton *resetDnsBtn = [[NSButton alloc] initWithFrame:NSMakeRect(134, 110, 124, 28)];
+    NSButton *resetDnsBtn = [[NSButton alloc] initWithFrame:NSMakeRect(132, 98, 126, 26)];
     [resetDnsBtn setTitle:@"Reset Automatic"];
-    [resetDnsBtn setBezelStyle:NSRoundedBezelStyle];
+    [resetDnsBtn setBezelStyle:NSBezelStyleRounded];
     [resetDnsBtn setTarget:self];
     [resetDnsBtn setAction:@selector(resetDNS:)];
     [dnsCard addSubview:resetDnsBtn];
 
-    self.dnsStatusLabel = SSMakeLabel(NSMakeRect(268, 116, cardW - 284, 18), @"", 11.5, NO, th.secondaryText);
+    self.dnsStatusLabel = SSMakeLabel(NSMakeRect(268, 103, cardW - 284, 18), @"", 11.0, NSFontWeightRegular, [NSColor secondaryLabelColor]);
     [self.dnsStatusLabel setAutoresizingMask:NSViewWidthSizable];
     [dnsCard addSubview:self.dnsStatusLabel];
 
     [root addSubview:dnsCard];
-    y += 168.0;
+    y += 156.0;
 
     /* Wi-Fi (CoreWLAN) card */
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Wi-Fi (CoreWLAN)", 13.0, NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
+
     SSWiFiStatus *wifi = [be readWiFiStatus];
-    SSFlippedView *wifiCard = SSMakeCard(NSMakeRect(24, y, cardW, wifi.available ? 150.0 : 80.0));
-    [wifiCard addSubview:SSMakeLabel(NSMakeRect(16, 12, cardW - 32, 18), @"Wi-Fi (CoreWLAN)", 13.0, YES, th.primaryText)];
-    self.wifiStatusLabel = SSMakeLabel(NSMakeRect(16, 38, cardW - 32, 18), wifi.statusText, 12.5, NO, th.secondaryText);
+    SSFlippedView *wifiCard = SSMakeCard(NSMakeRect(24, y, cardW, wifi.available ? 132.0 : 48.0));
+    self.wifiStatusLabel = SSMakeLabel(NSMakeRect(16, 14, cardW - 32, 20), wifi.statusText, 13.0, NSFontWeightRegular, [NSColor secondaryLabelColor]);
     [self.wifiStatusLabel setAutoresizingMask:NSViewWidthSizable];
     [wifiCard addSubview:self.wifiStatusLabel];
 
     if (wifi.available) {
-        self.wifiSSIDField = [[NSTextField alloc] initWithFrame:NSMakeRect(16, 68, 180, 24)];
+        [wifiCard addSubview:SSMakeSeparator(NSMakeRect(16, 44, cardW - 32, 1))];
+        self.wifiSSIDField = [[NSTextField alloc] initWithFrame:NSMakeRect(16, 54, 190, 24)];
         [self.wifiSSIDField setStringValue:(wifi.ssid ?: @"")];
         [wifiCard addSubview:self.wifiSSIDField];
 
-        self.wifiPassField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(206, 68, 160, 24)];
+        self.wifiPassField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(216, 54, 170, 24)];
         [wifiCard addSubview:self.wifiPassField];
 
-        NSButton *scanBtn = [[NSButton alloc] initWithFrame:NSMakeRect(16, 106, 110, 28)];
+        NSButton *scanBtn = [[NSButton alloc] initWithFrame:NSMakeRect(16, 92, 118, 26)];
         [scanBtn setTitle:@"Scan Networks"];
-        [scanBtn setBezelStyle:NSRoundedBezelStyle];
+        [scanBtn setBezelStyle:NSBezelStyleRounded];
         [scanBtn setTarget:self];
         [scanBtn setAction:@selector(scanWiFi:)];
         [wifiCard addSubview:scanBtn];
 
-        NSButton *joinBtn = [[NSButton alloc] initWithFrame:NSMakeRect(136, 106, 110, 28)];
+        NSButton *joinBtn = [[NSButton alloc] initWithFrame:NSMakeRect(144, 92, 114, 26)];
         [joinBtn setTitle:@"Join Network"];
-        [joinBtn setBezelStyle:NSRoundedBezelStyle];
+        [joinBtn setBezelStyle:NSBezelStyleRounded];
         [joinBtn setTarget:self];
         [joinBtn setAction:@selector(joinWiFi:)];
         [wifiCard addSubview:joinBtn];
     }
 
     [root addSubview:wifiCard];
-    y += (wifi.available ? 174.0 : 104.0);
+    y += (wifi.available ? 156.0 : 72.0);
 
     NSRect f = root.frame;
-    f.size.height = MAX(y, 520.0);
+    f.size.height = MAX(y, 540.0);
     root.frame = f;
 }
 
 @end
 
 /* ========================================================================= */
-/* 6. Keyboard & Mouse/Trackpad Pane (IOKit HID + NSGlobalDomain)            */
+/* 6. Keyboard & Mouse/Trackpad Pane (IOKit HID + NSSwitch)                  */
 /* ========================================================================= */
 
 @interface SSKeyboardMousePaneController ()
-@property (nonatomic, strong) NSButton *naturalScrollCheckbox;
+@property (nonatomic, strong) NSSwitch *naturalScrollSwitch;
 @property (nonatomic, strong) NSSlider *pointerSpeedSlider;
-@property (nonatomic, strong) NSTextField *pointerSpeedLabel;
+@property (nonatomic, strong) SSAlignedLabelView *pointerSpeedLabel;
 @property (nonatomic, strong) NSSlider *keyRepeatSlider;
-@property (nonatomic, strong) NSTextField *keyRepeatLabel;
+@property (nonatomic, strong) SSAlignedLabelView *keyRepeatLabel;
 @property (nonatomic, strong) NSSlider *delayRepeatSlider;
-@property (nonatomic, strong) NSTextField *delayRepeatLabel;
+@property (nonatomic, strong) SSAlignedLabelView *delayRepeatLabel;
 @end
 
 @implementation SSKeyboardMousePaneController
 
-- (void)naturalScrollToggled:(NSButton *)sender {
-    [[SSBackend sharedBackend] setNaturalScrollingEnabled:([sender state] == NSOnState)];
+- (void)naturalScrollToggled:(NSSwitch *)sender {
+    [[SSBackend sharedBackend] setNaturalScrollingEnabled:([sender state] == NSControlStateValueOn)];
 }
 
 - (void)pointerSpeedChanged:(NSSlider *)sender {
     double val = [sender doubleValue];
     [[SSBackend sharedBackend] setPointerTrackingSpeed:val];
-    [self.pointerSpeedLabel setStringValue:[NSString stringWithFormat:@"%.2fx", val]];
+    [self.pointerSpeedLabel setStringValue:[NSString stringWithFormat:@"%.2f×", val]];
 }
 
 - (void)keyRepeatChanged:(NSSlider *)sender {
-    /* Slider 15..150 ms (lower = faster repeat) */
     int64_t ms = (int64_t)llround([sender doubleValue]);
     [[SSBackend sharedBackend] setKeyRepeatNanoseconds:ms * 1000000LL];
     [self.keyRepeatLabel setStringValue:[NSString stringWithFormat:@"%lld ms", ms]];
@@ -945,8 +1337,7 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 - (void)rebuildUI {
     [self clearRootSubviews];
     SSFlippedView *root = (SSFlippedView *)self.rootView;
-    SSTheme *th = [SSTheme currentTheme];
-    root.fillColor = th.detailBackground;
+    root.fillColor = [SSTheme currentTheme].detailBackground;
 
     CGFloat w = root.bounds.size.width;
     CGFloat cardW = w - 48.0;
@@ -960,25 +1351,28 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     int64_t delayMs  = [be initialKeyRepeatNanoseconds] / 1000000LL;
 
     /* Mouse & Trackpad card */
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Mouse & Trackpad", 13.0, NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
+
     SSFlippedView *mouseCard = SSMakeCard(NSMakeRect(24, y, cardW, 134));
-    [mouseCard addSubview:SSMakeLabel(NSMakeRect(16, 12, cardW - 32, 18), @"Mouse & Trackpad", 13.0, YES, th.primaryText)];
+    [mouseCard addSubview:SSMakeLabel(NSMakeRect(16, 12, cardW - 88, 20), @"Natural Scrolling", 13.0, NSFontWeightRegular, [NSColor labelColor])];
+    [mouseCard addSubview:SSMakeLabel(NSMakeRect(16, 32, cardW - 88, 16), @"Content tracks finger movement", 11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+    self.naturalScrollSwitch = SSMakeSwitch(NSMakeRect(cardW - 54, 19, 38, 22),
+                                            natScroll,
+                                            self,
+                                            @selector(naturalScrollToggled:));
+    [mouseCard addSubview:self.naturalScrollSwitch];
 
-    self.naturalScrollCheckbox = [[NSButton alloc] initWithFrame:NSMakeRect(16, 40, cardW - 32, 22)];
-    [self.naturalScrollCheckbox setButtonType:NSSwitchButton];
-    [self.naturalScrollCheckbox setTitle:@"Natural Scrolling (content tracks finger movement)"];
-    [self.naturalScrollCheckbox setState:(natScroll ? NSOnState : NSOffState)];
-    [self.naturalScrollCheckbox setTarget:self];
-    [self.naturalScrollCheckbox setAction:@selector(naturalScrollToggled:)];
-    [mouseCard addSubview:self.naturalScrollCheckbox];
+    [mouseCard addSubview:SSMakeSeparator(NSMakeRect(16, 58, cardW - 32, 1))];
 
-    [mouseCard addSubview:SSMakeLabel(NSMakeRect(16, 74, 180, 18), @"Tracking / Pointer Speed", 12.5, NO, th.primaryText)];
-    self.pointerSpeedLabel = SSMakeLabel(NSMakeRect(200, 74, cardW - 216, 18),
-                                         [NSString stringWithFormat:@"%.2fx", ptrSpeed], 12.5, NO, th.secondaryText);
-    [self.pointerSpeedLabel setAlignment:NSTextAlignmentRight];
+    [mouseCard addSubview:SSMakeLabel(NSMakeRect(16, 68, 200, 20), @"Tracking Speed", 13.0, NSFontWeightRegular, [NSColor labelColor])];
+    self.pointerSpeedLabel = SSMakeAlignedLabel(NSMakeRect(220, 68, cardW - 236, 20),
+                                                [NSString stringWithFormat:@"%.2f×", ptrSpeed],
+                                                12.5, NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
     [self.pointerSpeedLabel setAutoresizingMask:NSViewWidthSizable];
     [mouseCard addSubview:self.pointerSpeedLabel];
 
-    self.pointerSpeedSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(16, 98, cardW - 32, 24)];
+    self.pointerSpeedSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(16, 94, cardW - 32, 24)];
     [self.pointerSpeedSlider setMinValue:0.25];
     [self.pointerSpeedSlider setMaxValue:3.0];
     [self.pointerSpeedSlider setDoubleValue:ptrSpeed];
@@ -988,20 +1382,21 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     [mouseCard addSubview:self.pointerSpeedSlider];
 
     [root addSubview:mouseCard];
-    y += 150.0;
+    y += 154.0;
 
     /* Keyboard card */
-    SSFlippedView *kbCard = SSMakeCard(NSMakeRect(24, y, cardW, 166));
-    [kbCard addSubview:SSMakeLabel(NSMakeRect(16, 12, cardW - 32, 18), @"Keyboard", 13.0, YES, th.primaryText)];
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Keyboard", 13.0, NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
 
-    [kbCard addSubview:SSMakeLabel(NSMakeRect(16, 42, 180, 18), @"Key Repeat Rate", 12.5, NO, th.primaryText)];
-    self.keyRepeatLabel = SSMakeLabel(NSMakeRect(200, 42, cardW - 216, 18),
-                                      [NSString stringWithFormat:@"%lld ms", keyRepMs], 12.5, NO, th.secondaryText);
-    [self.keyRepeatLabel setAlignment:NSTextAlignmentRight];
+    SSFlippedView *kbCard = SSMakeCard(NSMakeRect(24, y, cardW, 148));
+    [kbCard addSubview:SSMakeLabel(NSMakeRect(16, 14, 200, 20), @"Key Repeat Rate", 13.0, NSFontWeightRegular, [NSColor labelColor])];
+    self.keyRepeatLabel = SSMakeAlignedLabel(NSMakeRect(220, 14, cardW - 236, 20),
+                                             [NSString stringWithFormat:@"%lld ms", keyRepMs],
+                                             12.5, NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
     [self.keyRepeatLabel setAutoresizingMask:NSViewWidthSizable];
     [kbCard addSubview:self.keyRepeatLabel];
 
-    self.keyRepeatSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(16, 66, cardW - 32, 24)];
+    self.keyRepeatSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(16, 40, cardW - 32, 24)];
     [self.keyRepeatSlider setMinValue:15.0];
     [self.keyRepeatSlider setMaxValue:150.0];
     [self.keyRepeatSlider setDoubleValue:(double)keyRepMs];
@@ -1010,14 +1405,16 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     [self.keyRepeatSlider setAutoresizingMask:NSViewWidthSizable];
     [kbCard addSubview:self.keyRepeatSlider];
 
-    [kbCard addSubview:SSMakeLabel(NSMakeRect(16, 102, 180, 18), @"Delay Until Repeat", 12.5, NO, th.primaryText)];
-    self.delayRepeatLabel = SSMakeLabel(NSMakeRect(200, 102, cardW - 216, 18),
-                                        [NSString stringWithFormat:@"%lld ms", delayMs], 12.5, NO, th.secondaryText);
-    [self.delayRepeatLabel setAlignment:NSTextAlignmentRight];
+    [kbCard addSubview:SSMakeSeparator(NSMakeRect(16, 74, cardW - 32, 1))];
+
+    [kbCard addSubview:SSMakeLabel(NSMakeRect(16, 84, 200, 20), @"Delay Until Repeat", 13.0, NSFontWeightRegular, [NSColor labelColor])];
+    self.delayRepeatLabel = SSMakeAlignedLabel(NSMakeRect(220, 84, cardW - 236, 20),
+                                               [NSString stringWithFormat:@"%lld ms", delayMs],
+                                               12.5, NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
     [self.delayRepeatLabel setAutoresizingMask:NSViewWidthSizable];
     [kbCard addSubview:self.delayRepeatLabel];
 
-    self.delayRepeatSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(16, 126, cardW - 32, 24)];
+    self.delayRepeatSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(16, 110, cardW - 32, 24)];
     [self.delayRepeatSlider setMinValue:150.0];
     [self.delayRepeatSlider setMaxValue:1200.0];
     [self.delayRepeatSlider setDoubleValue:(double)delayMs];
@@ -1027,22 +1424,22 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     [kbCard addSubview:self.delayRepeatSlider];
 
     [root addSubview:kbCard];
-    y += 190.0;
+    y += 172.0;
 
     NSRect f = root.frame;
-    f.size.height = MAX(y, 520.0);
+    f.size.height = MAX(y, 540.0);
     root.frame = f;
 }
 
 @end
 
 /* ========================================================================= */
-/* 7. Users & Login Options Pane                                             */
+/* 7. Users & Login Options Pane (NSSwitch)                                  */
 /* ========================================================================= */
 
 @interface SSUsersPaneController ()
 @property (nonatomic, strong) SSUserInfo *userInfo;
-@property (nonatomic, strong) NSButton *autoLoginCheckbox;
+@property (nonatomic, strong) NSSwitch *autoLoginSwitch;
 @property (nonatomic, strong) NSTextField *userStatusLabel;
 @property (nonatomic, strong) NSWindow *pwSheet;
 @property (nonatomic, strong) NSSecureTextField *curPwField;
@@ -1053,8 +1450,8 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 
 @implementation SSUsersPaneController
 
-- (void)autoLoginToggled:(NSButton *)sender {
-    BOOL enable = ([sender state] == NSOnState);
+- (void)autoLoginToggled:(NSSwitch *)sender {
+    BOOL enable = ([sender state] == NSControlStateValueOn);
     NSString *err = nil;
     BOOL ok = [[SSBackend sharedBackend] setAutoLoginUser:(enable ? self.userInfo.username : nil) error:&err];
     if (ok) {
@@ -1062,7 +1459,7 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
             ? [NSString stringWithFormat:@"Automatic login enabled for %@.", self.userInfo.username]
             : @"Automatic login disabled."];
     } else {
-        [sender setState:(enable ? NSOffState : NSOnState)];
+        [sender setState:(enable ? NSControlStateValueOff : NSControlStateValueOn)];
         [self.userStatusLabel setStringValue:(err ?: @"Failed to update loginwindow.plist.")];
     }
 }
@@ -1070,46 +1467,48 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 - (void)openChangePasswordSheet:(id)sender {
     (void)sender;
     NSWindow *hostWin = [self.rootView window];
-    SSTheme *th = [SSTheme currentTheme];
 
-    NSWindow *sheet = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 380, 230)
+    NSWindow *sheet = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 392, 236)
                                                   styleMask:(NSTitledWindowMask | NSClosableWindowMask)
                                                     backing:NSBackingStoreBuffered
                                                       defer:NO];
     [sheet setTitle:@"Change Password"];
-    SSFlippedView *cv = [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 380, 230)];
-    cv.fillColor = th.windowBackground;
+    [SSTheme applyAppearanceToWindow:sheet];
+
+    SSFlippedView *cv = [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 392, 236)];
+    cv.fillColor = [NSColor windowBackgroundColor];
     [sheet setContentView:cv];
 
-    [cv addSubview:SSMakeLabel(NSMakeRect(20, 18, 340, 20),
+    [cv addSubview:SSMakeLabel(NSMakeRect(20, 18, 352, 22),
                                [NSString stringWithFormat:@"Update password for %@", self.userInfo.username],
-                               13.5, YES, th.primaryText)];
+                               14.0, NSFontWeightSemibold, [NSColor labelColor])];
 
-    [cv addSubview:SSMakeLabel(NSMakeRect(20, 52, 120, 18), @"Current Password", 12.0, NO, th.primaryText)];
-    self.curPwField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(148, 48, 212, 24)];
+    [cv addSubview:SSMakeLabel(NSMakeRect(20, 54, 126, 20), @"Current Password", 12.5, NSFontWeightRegular, [NSColor labelColor])];
+    self.curPwField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(152, 50, 220, 24)];
     [cv addSubview:self.curPwField];
 
-    [cv addSubview:SSMakeLabel(NSMakeRect(20, 88, 120, 18), @"New Password", 12.0, NO, th.primaryText)];
-    self.updatedPwField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(148, 84, 212, 24)];
+    [cv addSubview:SSMakeLabel(NSMakeRect(20, 90, 126, 20), @"New Password", 12.5, NSFontWeightRegular, [NSColor labelColor])];
+    self.updatedPwField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(152, 86, 220, 24)];
     [cv addSubview:self.updatedPwField];
 
-    [cv addSubview:SSMakeLabel(NSMakeRect(20, 124, 120, 18), @"Verify Password", 12.0, NO, th.primaryText)];
-    self.confirmPwField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(148, 120, 212, 24)];
+    [cv addSubview:SSMakeLabel(NSMakeRect(20, 126, 126, 20), @"Verify Password", 12.5, NSFontWeightRegular, [NSColor labelColor])];
+    self.confirmPwField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(152, 122, 220, 24)];
     [cv addSubview:self.confirmPwField];
 
-    self.pwSheetErrorLabel = SSMakeLabel(NSMakeRect(20, 154, 340, 18), @"", 11.5, NO, th.secondaryText);
+    self.pwSheetErrorLabel = SSMakeLabel(NSMakeRect(20, 156, 352, 18), @"", 11.0, NSFontWeightRegular, [NSColor secondaryLabelColor]);
     [cv addSubview:self.pwSheetErrorLabel];
 
-    NSButton *cancelBtn = [[NSButton alloc] initWithFrame:NSMakeRect(172, 184, 88, 28)];
+    NSButton *cancelBtn = [[NSButton alloc] initWithFrame:NSMakeRect(184, 188, 88, 28)];
     [cancelBtn setTitle:@"Cancel"];
-    [cancelBtn setBezelStyle:NSRoundedBezelStyle];
+    [cancelBtn setBezelStyle:NSBezelStyleRounded];
     [cancelBtn setTarget:self];
     [cancelBtn setAction:@selector(cancelPasswordSheet:)];
     [cv addSubview:cancelBtn];
 
-    NSButton *saveBtn = [[NSButton alloc] initWithFrame:NSMakeRect(268, 184, 92, 28)];
+    NSButton *saveBtn = [[NSButton alloc] initWithFrame:NSMakeRect(280, 188, 92, 28)];
     [saveBtn setTitle:@"Change"];
-    [saveBtn setBezelStyle:NSRoundedBezelStyle];
+    [saveBtn setBezelStyle:NSBezelStyleRounded];
+    [saveBtn setKeyEquivalent:@"\r"];
     [saveBtn setTarget:self];
     [saveBtn setAction:@selector(commitPasswordSheet:)];
     [cv addSubview:saveBtn];
@@ -1161,8 +1560,7 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 - (void)rebuildUI {
     [self clearRootSubviews];
     SSFlippedView *root = (SSFlippedView *)self.rootView;
-    SSTheme *th = [SSTheme currentTheme];
-    root.fillColor = th.detailBackground;
+    root.fillColor = [SSTheme currentTheme].detailBackground;
 
     CGFloat w = root.bounds.size.width;
     CGFloat cardW = w - 48.0;
@@ -1173,57 +1571,59 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     self.userInfo = [be currentUserInfo];
 
     /* User Profile card */
-    SSFlippedView *profileCard = SSMakeCard(NSMakeRect(24, y, cardW, 198));
-    SSAvatarView *avatar = [[SSAvatarView alloc] initWithFrame:NSMakeRect(16, 14, 54, 54)];
+    SSFlippedView *profileCard = SSMakeCard(NSMakeRect(24, y, cardW, 212));
+    SSAvatarView *avatar = [[SSAvatarView alloc] initWithFrame:NSMakeRect(16, 14, 52, 52)];
     avatar.initials = self.userInfo.initials;
-    avatar.circleColor = th.accentColor;
+    avatar.circleColor = [NSColor controlAccentColor];
     [profileCard addSubview:avatar];
 
-    [profileCard addSubview:SSMakeLabel(NSMakeRect(84, 18, cardW - 100, 22),
-                                        self.userInfo.fullName, 16.0, YES, th.primaryText)];
-    [profileCard addSubview:SSMakeLabel(NSMakeRect(84, 42, cardW - 100, 18),
-                                        [NSString stringWithFormat:@"@%@ • UID %u",
+    [profileCard addSubview:SSMakeLabel(NSMakeRect(82, 18, cardW - 98, 22),
+                                        self.userInfo.fullName, 16.0, NSFontWeightSemibold, [NSColor labelColor])];
+    [profileCard addSubview:SSMakeLabel(NSMakeRect(82, 42, cardW - 98, 18),
+                                        [NSString stringWithFormat:@"@%@ • UID %u • Local Account",
                                          self.userInfo.username, (unsigned)self.userInfo.uid],
-                                        12.5, NO, th.secondaryText)];
+                                        12.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
 
-    [profileCard addSubview:SSMakeSeparator(NSMakeRect(16, 80, cardW - 32, 1))];
-    SSAddKeyValueRow(profileCard, 84,  cardW, @"Home Directory", self.userInfo.homeDirectory, YES);
-    SSAddKeyValueRow(profileCard, 121, cardW, @"Login Shell",    self.userInfo.loginShell,    YES);
+    [profileCard addSubview:SSMakeSeparator(NSMakeRect(16, 78, cardW - 32, 1))];
+    SSAddKeyValueRow(profileCard, 80,  cardW, @"Home Directory", self.userInfo.homeDirectory, YES);
+    SSAddKeyValueRow(profileCard, 120, cardW, @"Login Shell",    self.userInfo.loginShell,    YES);
 
-    NSButton *pwBtn = [[NSButton alloc] initWithFrame:NSMakeRect(16, 162, 150, 28)];
+    NSButton *pwBtn = [[NSButton alloc] initWithFrame:NSMakeRect(16, 170, 152, 28)];
     [pwBtn setTitle:@"Change Password..."];
-    [pwBtn setBezelStyle:NSRoundedBezelStyle];
+    [pwBtn setBezelStyle:NSBezelStyleRounded];
     [pwBtn setTarget:self];
     [pwBtn setAction:@selector(openChangePasswordSheet:)];
     [profileCard addSubview:pwBtn];
 
     [root addSubview:profileCard];
-    y += 214.0;
+    y += 230.0;
 
     /* Login Options card */
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Login Options", 13.0, NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
+
     BOOL autoOn = [be isAutoLoginEnabledForUser:self.userInfo.username];
-    SSFlippedView *loginCard = SSMakeCard(NSMakeRect(24, y, cardW, 92));
-    [loginCard addSubview:SSMakeLabel(NSMakeRect(16, 12, cardW - 32, 18), @"Login Options", 13.0, YES, th.primaryText)];
-
-    self.autoLoginCheckbox = [[NSButton alloc] initWithFrame:NSMakeRect(16, 38, cardW - 32, 22)];
-    [self.autoLoginCheckbox setButtonType:NSSwitchButton];
-    [self.autoLoginCheckbox setTitle:[NSString stringWithFormat:@"Automatic Login as %@", self.userInfo.username]];
-    [self.autoLoginCheckbox setState:(autoOn ? NSOnState : NSOffState)];
-    [self.autoLoginCheckbox setTarget:self];
-    [self.autoLoginCheckbox setAction:@selector(autoLoginToggled:)];
-    [loginCard addSubview:self.autoLoginCheckbox];
-
-    self.userStatusLabel = SSMakeLabel(NSMakeRect(16, 66, cardW - 32, 16),
+    SSFlippedView *loginCard = SSMakeCard(NSMakeRect(24, y, cardW, 86));
+    [loginCard addSubview:SSMakeLabel(NSMakeRect(16, 12, cardW - 88, 20),
+                                      [NSString stringWithFormat:@"Automatic Login as %@", self.userInfo.username],
+                                      13.0, NSFontWeightRegular, [NSColor labelColor])];
+    self.userStatusLabel = SSMakeLabel(NSMakeRect(16, 34, cardW - 88, 18),
                                        @"Stored in /Library/Preferences/com.apple.loginwindow.plist",
-                                       11.5, NO, th.secondaryText);
+                                       11.0, NSFontWeightRegular, [NSColor secondaryLabelColor]);
     [self.userStatusLabel setAutoresizingMask:NSViewWidthSizable];
     [loginCard addSubview:self.userStatusLabel];
 
+    self.autoLoginSwitch = SSMakeSwitch(NSMakeRect(cardW - 54, 21, 38, 22),
+                                        autoOn,
+                                        self,
+                                        @selector(autoLoginToggled:));
+    [loginCard addSubview:self.autoLoginSwitch];
+
     [root addSubview:loginCard];
-    y += 116.0;
+    y += 110.0;
 
     NSRect f = root.frame;
-    f.size.height = MAX(y, 520.0);
+    f.size.height = MAX(y, 540.0);
     root.frame = f;
 }
 

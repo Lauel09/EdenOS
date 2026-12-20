@@ -4,6 +4,7 @@
 @interface SSPaneDescriptor : NSObject
 @property (nonatomic, copy) NSString *identifier;
 @property (nonatomic, copy) NSString *title;
+@property (nonatomic, copy) NSString *symbolName;
 @property (nonatomic, copy) NSString *iconGlyph;
 @property (nonatomic, strong) NSColor *iconTint;
 @property (nonatomic, strong) NSArray<NSString *> *keywords;
