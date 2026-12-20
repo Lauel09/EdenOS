@@ -37,32 +37,352 @@ typedef enum {
 } WizardStep;
 
 /* -------------------------------------------------------------------------- */
-/* UI Helpers & Custom Views                                                  */
+/* Shared Appearance, Semantic Tokens & Vector Symbol Helpers                 */
 /* -------------------------------------------------------------------------- */
+
+static BOOL inst_is_dark_mode(void) {
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication,
+                             kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFPropertyListRef val = CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"),
+                                                   kCFPreferencesAnyApplication,
+                                                   kCFPreferencesCurrentUser,
+                                                   kCFPreferencesAnyHost);
+    BOOL isDark = NO;
+    if (val != NULL) {
+        if (CFGetTypeID(val) == CFStringGetTypeID()) {
+            isDark = (CFStringCompare((CFStringRef)val, CFSTR("Dark"), kCFCompareCaseInsensitive) == kCFCompareEqualTo);
+        }
+        CFRelease(val);
+    }
+    return isDark;
+}
+
+/* EdenOS AppKit NSTextAlignment enum: Left=0, Right=1, Center=2 */
+static const NSTextAlignment kEdenCenterAlignment = (NSTextAlignment)2;
+
+static NSAppearance *inst_apply_appearance_dark(NSWindow *window, BOOL dark) {
+    NSAppearance *app = [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
+    if (app) {
+        [NSAppearance setCurrentAppearance:app];
+        if (NSApp) {
+            [NSApp setAppearance:app];
+        }
+        if (window) {
+            [window setAppearance:app];
+        }
+    }
+    return app;
+}
+
+static NSAppearance *inst_apply_appearance(NSWindow *window) {
+    return inst_apply_appearance_dark(window, inst_is_dark_mode());
+}
+
+static BOOL inst_view_is_dark(NSView *view) {
+    NSAppearance *eff = view ? [view effectiveAppearance] : [NSApp effectiveAppearance];
+    NSString *name = [eff name];
+    if (name && [name rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+        return YES;
+    }
+    return inst_is_dark_mode();
+}
+
+static NSImage *inst_symbol_image(NSString *symbolName, CGFloat pointSize, NSColor *tintColor) {
+    if (!symbolName || [symbolName length] == 0) return nil;
+    if (![NSImage respondsToSelector:@selector(imageWithSystemSymbolName:accessibilityDescription:)]) {
+        return nil;
+    }
+    NSImage *base = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:symbolName];
+    if (!base) return nil;
+    if ([base respondsToSelector:@selector(imageWithSymbolConfiguration:)]) {
+        Class cfgCls = NSClassFromString(@"NSImageSymbolConfiguration");
+        if (cfgCls && [cfgCls respondsToSelector:@selector(configurationWithPointSize:weight:)]) {
+            id cfg = [(id)cfgCls configurationWithPointSize:pointSize weight:(NSFontWeight)0.23];
+            if (tintColor) {
+                SEL hierSel = NSSelectorFromString(@"configurationWithHierarchicalColor:");
+                if ([cfgCls respondsToSelector:hierSel]) {
+                    id cCfg = [cfgCls performSelector:hierSel withObject:tintColor];
+                    SEL applySel = NSSelectorFromString(@"configurationByApplyingConfiguration:");
+                    if (cCfg && [cfg respondsToSelector:applySel]) {
+                        id merged = [cfg performSelector:applySel withObject:cCfg];
+                        if (merged) cfg = merged;
+                    }
+                }
+            }
+            NSImage *configured = [base imageWithSymbolConfiguration:(NSImageSymbolConfiguration *)cfg];
+            if (configured) return configured;
+        }
+    }
+    return base;
+}
+
+static void inst_set_needs_display_recursive(NSView *v) {
+    if (!v) return;
+    [v setNeedsDisplay:YES];
+    for (NSView *sub in [v subviews]) {
+        inst_set_needs_display_recursive(sub);
+    }
+}
+
+static NSFont *inst_font(CGFloat size, CGFloat weight) {
+    if ([NSFont respondsToSelector:@selector(systemFontOfSize:weight:)]) {
+        return [NSFont systemFontOfSize:size weight:(NSFontWeight)weight];
+    }
+    return (weight >= 0.25) ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size];
+}
+
+static NSColor *inst_color_alpha(NSColor *c, CGFloat alpha) {
+    if (!c) return [NSColor clearColor];
+    @try {
+        NSColor *rgb = [c colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+        if (rgb) return [rgb colorWithAlphaComponent:alpha];
+        return [c colorWithAlphaComponent:alpha];
+    } @catch (NSException *e) {
+        (void)e;
+        return [NSColor colorWithCalibratedWhite:0.5 alpha:alpha];
+    }
+}
+
+static NSColor *inst_separator_color(void) {
+    if ([NSColor respondsToSelector:@selector(separatorColor)]) {
+        return [NSColor separatorColor];
+    }
+    return inst_color_alpha([NSColor labelColor], 0.18);
+}
 
 static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, BOOL bold, NSTextAlignment align) {
     NSTextField *tf = [[NSTextField alloc] initWithFrame:frame];
     [tf setStringValue:text ?: @""];
     [tf setBezeled:NO];
+    [tf setBordered:NO];
     [tf setDrawsBackground:NO];
     [tf setEditable:NO];
     [tf setSelectable:NO];
     [tf setAlignment:align];
+    [tf setTextColor:[NSColor labelColor]];
     [tf setFont:(bold ? [NSFont boldSystemFontOfSize:fontSize] : [NSFont systemFontOfSize:fontSize])];
     return [tf autorelease];
 }
 
-@interface InstallerSidebarView : NSView
+/* -------------------------------------------------------------------------- */
+/* Custom Modern Views (Step Rail, Content Pane, Grouped Cards, Action Bar)   */
+/* -------------------------------------------------------------------------- */
+
+@interface InstallerStepRailView : NSView {
+    WizardStep _activeStep;
+}
+- (void)setActiveStep:(WizardStep)step;
 @end
 
-@implementation InstallerSidebarView
+@implementation InstallerStepRailView
+- (BOOL)isOpaque { return NO; }
+
+- (void)setActiveStep:(WizardStep)step {
+    _activeStep = step;
+    [self setNeedsDisplay:YES];
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
-    [super drawRect:dirtyRect];
+    (void)dirtyRect;
     NSRect b = [self bounds];
-    [[NSColor colorWithCalibratedRed:0.93 green:0.94 blue:0.96 alpha:1.0] setFill];
-    NSRectFill(b);
-    [[NSColor colorWithCalibratedRed:0.82 green:0.84 blue:0.87 alpha:1.0] setFill];
-    NSRectFill(NSMakeRect(b.size.width - 1.0, 0, 1.0, b.size.height));
+    BOOL dark = inst_view_is_dark(self);
+
+    /* Right-edge 1px vertical hairline separator */
+    [inst_separator_color() setFill];
+    NSRectFillUsingOperation(NSMakeRect(b.size.width - 1.0, 0.0, 1.0, b.size.height),
+                             NSCompositingOperationSourceOver);
+
+    /* Subtle section caption */
+    NSDictionary *capAttrs = @{
+        NSFontAttributeName: inst_font(11.0, 0.30),
+        NSForegroundColorAttributeName: [NSColor secondaryLabelColor]
+    };
+    [@"INSTALLATION" drawAtPoint:NSMakePoint(18.0, b.size.height - 34.0) withAttributes:capAttrs];
+
+    /* 4-Step vertical rail */
+    NSArray *stepNames = @[@"Introduction", @"Destination", @"Installation", @"Summary"];
+    CGFloat topY = b.size.height - 76.0;
+    CGFloat rowStep = 38.0;
+    CGFloat dotCenterX = 27.0;
+
+    /* Vertical connector segments between step indicators */
+    for (int i = 0; i < 3; i++) {
+        CGFloat cy0 = topY - (CGFloat)i * rowStep + 11.0;
+        CGFloat cy1 = topY - (CGFloat)(i + 1) * rowStep + 11.0;
+        NSColor *lineColor = (i < (int)_activeStep)
+            ? inst_color_alpha([NSColor systemGreenColor], 0.60)
+            : inst_color_alpha([NSColor secondaryLabelColor], dark ? 0.38 : 0.34);
+        [lineColor setFill];
+        NSRectFillUsingOperation(NSMakeRect(dotCenterX - 0.75, cy1 + 9.0, 1.5, (cy0 - cy1) - 18.0),
+                                 NSCompositingOperationSourceOver);
+    }
+
+    for (int i = 0; i < 4; i++) {
+        CGFloat rowY = topY - (CGFloat)i * rowStep;
+        CGFloat centerY = rowY + 11.0;
+        BOOL isDone = (i < (int)_activeStep);
+        BOOL isCurr = (i == (int)_activeStep);
+
+        if (isCurr) {
+            NSRect pill = NSMakeRect(10.0, rowY - 4.0, b.size.width - 22.0, 30.0);
+            NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:7.0 yRadius:7.0];
+            [inst_color_alpha([NSColor labelColor], dark ? 0.11 : 0.07) setFill];
+            [bp fill];
+        }
+
+        if (isDone) {
+            NSImage *chk = inst_symbol_image(@"checkmark.circle.fill", 16.0, [NSColor systemGreenColor]);
+            if (chk) {
+                [chk drawInRect:NSMakeRect(dotCenterX - 8.5, centerY - 8.5, 17.0, 17.0)
+                       fromRect:NSZeroRect
+                      operation:NSCompositingOperationSourceOver
+                       fraction:1.0];
+            }
+        } else if (isCurr) {
+            NSRect outer = NSMakeRect(dotCenterX - 7.5, centerY - 7.5, 15.0, 15.0);
+            NSBezierPath *op = [NSBezierPath bezierPathWithOvalInRect:outer];
+            [[NSColor controlAccentColor] setFill];
+            [op fill];
+            NSRect inner = NSMakeRect(dotCenterX - 2.5, centerY - 2.5, 5.0, 5.0);
+            NSBezierPath *ip = [NSBezierPath bezierPathWithOvalInRect:inner];
+            [[NSColor whiteColor] setFill];
+            [ip fill];
+        } else {
+            /* Upcoming step: crisp concentric hollow ring (filled outer + cutout inner for crisp Retina stroke) */
+            NSRect outer = NSMakeRect(dotCenterX - 6.5, centerY - 6.5, 13.0, 13.0);
+            NSBezierPath *op = [NSBezierPath bezierPathWithOvalInRect:outer];
+            [inst_color_alpha([NSColor secondaryLabelColor], dark ? 0.65 : 0.55) setFill];
+            [op fill];
+            NSRect inner = NSMakeRect(dotCenterX - 4.5, centerY - 4.5, 9.0, 9.0);
+            NSBezierPath *ip = [NSBezierPath bezierPathWithOvalInRect:inner];
+            [inst_color_alpha([NSColor windowBackgroundColor], dark ? 0.80 : 0.85) setFill];
+            [ip fill];
+        }
+
+        NSFont *lblFont = isCurr
+            ? inst_font(13.0, 0.30)
+            : inst_font(13.0, isDone ? 0.23 : 0.0);
+        NSColor *lblColor = (isCurr || isDone) ? [NSColor labelColor] : [NSColor secondaryLabelColor];
+        NSDictionary *attrs = @{
+            NSFontAttributeName: lblFont,
+            NSForegroundColorAttributeName: lblColor
+        };
+        NSString *name = [stepNames objectAtIndex:(NSUInteger)i];
+        NSSize sz = [name sizeWithAttributes:attrs];
+        [name drawAtPoint:NSMakePoint(44.0, floor(centerY - sz.height * 0.5) + 0.5) withAttributes:attrs];
+    }
+
+    /* Subtle package emblem watermark near bottom of sidebar */
+    NSColor *wmColor = inst_color_alpha([NSColor labelColor], dark ? 0.14 : 0.10);
+    NSImage *box = inst_symbol_image(@"shippingbox.fill", 48.0, wmColor);
+    if (box) {
+        [box drawInRect:NSMakeRect(floor((b.size.width - 52.0) * 0.5), 24.0, 52.0, 52.0)
+               fromRect:NSZeroRect
+              operation:NSCompositingOperationSourceOver
+               fraction:1.0];
+    }
+}
+@end
+
+@interface InstallerContentPaneView : NSView
+@end
+
+@implementation InstallerContentPaneView
+- (BOOL)isOpaque { return YES; }
+- (void)drawRect:(NSRect)dirtyRect {
+    [[NSColor windowBackgroundColor] setFill];
+    NSRectFill(dirtyRect);
+}
+@end
+
+@interface InstallerCardView : NSView {
+    NSString *_leadingSymbol;
+    BOOL _useAccentTile;
+}
+- (void)setLeadingSymbol:(NSString *)sym useAccentTile:(BOOL)accentTile;
+@end
+
+@implementation InstallerCardView
+- (void)dealloc {
+    [_leadingSymbol release];
+    [super dealloc];
+}
+- (BOOL)isOpaque { return NO; }
+- (void)setLeadingSymbol:(NSString *)sym useAccentTile:(BOOL)accentTile {
+    [_leadingSymbol release];
+    _leadingSymbol = [sym copy];
+    _useAccentTile = accentTile;
+    [self setNeedsDisplay:YES];
+}
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+    BOOL dark = inst_view_is_dark(self);
+
+    NSRect r = NSInsetRect(b, 0.5, 0.5);
+    NSBezierPath *card = [NSBezierPath bezierPathWithRoundedRect:r xRadius:10.0 yRadius:10.0];
+    [[NSColor controlBackgroundColor] setFill];
+    [card fill];
+
+    [inst_color_alpha(inst_separator_color(), dark ? 0.90 : 0.78) setStroke];
+    [card setLineWidth:1.0];
+    [card stroke];
+
+    if (_leadingSymbol && [_leadingSymbol length] > 0) {
+        CGFloat tile = 44.0;
+        NSRect tr = NSMakeRect(16.0, floor((b.size.height - tile) * 0.5), tile, tile);
+        NSColor *tint = _useAccentTile ? [NSColor controlAccentColor] : [NSColor systemGreenColor];
+        NSBezierPath *sq = [NSBezierPath bezierPathWithRoundedRect:tr xRadius:10.0 yRadius:10.0];
+        [inst_color_alpha(tint, dark ? 0.22 : 0.13) setFill];
+        [sq fill];
+        [inst_color_alpha(tint, dark ? 0.45 : 0.28) setStroke];
+        [sq setLineWidth:1.0];
+        [sq stroke];
+
+        NSImage *sym = inst_symbol_image(_leadingSymbol, 22.0, tint);
+        if (sym) {
+            [sym drawInRect:NSMakeRect(tr.origin.x + 10.0, tr.origin.y + 10.0, 24.0, 24.0)
+                   fromRect:NSZeroRect
+                  operation:NSCompositingOperationSourceOver
+                   fraction:1.0];
+        }
+    }
+}
+@end
+
+@interface InstallerSummaryBadgeView : NSView {
+    BOOL _success;
+}
+- (void)setSuccess:(BOOL)success;
+@end
+
+@implementation InstallerSummaryBadgeView
+- (BOOL)isOpaque { return NO; }
+- (void)setSuccess:(BOOL)success {
+    _success = success;
+    [self setNeedsDisplay:YES];
+}
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+    BOOL dark = inst_view_is_dark(self);
+    NSColor *tint = _success ? [NSColor systemGreenColor] : [NSColor systemRedColor];
+
+    CGFloat d = 56.0;
+    NSRect ring = NSMakeRect(floor((b.size.width - d) * 0.5), floor((b.size.height - d) * 0.5), d, d);
+    NSBezierPath *bg = [NSBezierPath bezierPathWithOvalInRect:ring];
+    [inst_color_alpha(tint, dark ? 0.20 : 0.12) setFill];
+    [bg fill];
+
+    NSString *symName = _success ? @"checkmark.circle.fill" : @"xmark.circle.fill";
+    NSImage *sym = inst_symbol_image(symName, 40.0, tint);
+    if (sym) {
+        [sym drawInRect:NSMakeRect(ring.origin.x + 8.0, ring.origin.y + 8.0, 40.0, 40.0)
+               fromRect:NSZeroRect
+              operation:NSCompositingOperationSourceOver
+               fraction:1.0];
+    }
 }
 @end
 
@@ -70,13 +390,15 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
 @end
 
 @implementation InstallerFooterBar
+- (BOOL)isOpaque { return YES; }
 - (void)drawRect:(NSRect)dirtyRect {
-    [super drawRect:dirtyRect];
+    (void)dirtyRect;
     NSRect b = [self bounds];
-    [[NSColor colorWithCalibratedRed:0.96 green:0.96 blue:0.97 alpha:1.0] setFill];
+    [[NSColor windowBackgroundColor] setFill];
     NSRectFill(b);
-    [[NSColor colorWithCalibratedRed:0.84 green:0.85 blue:0.88 alpha:1.0] setFill];
-    NSRectFill(NSMakeRect(0, b.size.height - 1.0, b.size.width, 1.0));
+    [inst_separator_color() setFill];
+    NSRectFillUsingOperation(NSMakeRect(0.0, b.size.height - 1.0, b.size.width, 1.0),
+                             NSCompositingOperationSourceOver);
 }
 @end
 
@@ -97,32 +419,37 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
     int _guiExitCode;
 
     NSWindow *_window;
-    InstallerSidebarView *_sidebar;
-    NSView *_contentHost;
+    NSView *_sidebarVEV;
+    InstallerStepRailView *_stepRail;
+    InstallerContentPaneView *_contentHost;
     InstallerFooterBar *_footerBar;
-
-    NSTextField *_stepMarkers[4];
-    NSTextField *_stepLabels[4];
     NSView *_stepViews[4];
 
     /* Step 1: Intro */
     NSTextField *_introTitle;
+    InstallerCardView *_introCard;
+    NSTextField *_introPkgTitle;
     NSTextField *_introMeta;
     NSTextField *_introWelcome;
 
     /* Step 2: Destination */
+    NSTextField *_destTitle;
+    NSTextField *_destSub;
+    InstallerCardView *_destCard;
     NSView *_volumeListHost;
     NSMutableArray *_volumeButtons;
     NSTextField *_destResolvedLabel;
 
     /* Step 3: Installation */
     NSTextField *_instHeadline;
+    InstallerCardView *_instCard;
     NSProgressIndicator *_progressBar;
     NSTextField *_instStatusLabel;
 
     /* Step 4: Summary */
-    NSTextField *_summaryBadge;
+    InstallerSummaryBadgeView *_summaryBadgeView;
     NSTextField *_summaryHeadline;
+    InstallerCardView *_summaryCard;
     NSTextField *_summaryDetail;
 
     /* Footer Buttons */
@@ -135,6 +462,7 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
 - (void)setSmokeExitSeconds:(double)secs;
 - (void)setAutoInstall:(BOOL)autoInstall;
 - (int)guiExitCode;
+- (void)systemThemeDidChange:(NSNotification *)note;
 @end
 
 @implementation InstallerController
@@ -150,6 +478,7 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
 }
 
 - (void)dealloc {
+    [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
     [_pendingPkgPath release];
     [_pkg release];
     [_volumes release];
@@ -184,25 +513,47 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
     return @"/";
 }
 
-- (void)refreshSidebar {
-    for (int i = 0; i < 4; i++) {
-        if (i < (int)_step) {
-            [_stepMarkers[i] setStringValue:@"✓"];
-            [_stepMarkers[i] setTextColor:[NSColor colorWithCalibratedRed:0.12 green:0.56 blue:0.25 alpha:1.0]];
-            [_stepLabels[i] setFont:[NSFont systemFontOfSize:13.0]];
-            [_stepLabels[i] setTextColor:[NSColor labelColor]];
-        } else if (i == (int)_step) {
-            [_stepMarkers[i] setStringValue:@"●"];
-            [_stepMarkers[i] setTextColor:[NSColor colorWithCalibratedRed:0.10 green:0.45 blue:0.92 alpha:1.0]];
-            [_stepLabels[i] setFont:[NSFont boldSystemFontOfSize:13.0]];
-            [_stepLabels[i] setTextColor:[NSColor labelColor]];
-        } else {
-            [_stepMarkers[i] setStringValue:@"○"];
-            [_stepMarkers[i] setTextColor:[NSColor secondaryLabelColor]];
-            [_stepLabels[i] setFont:[NSFont systemFontOfSize:13.0]];
-            [_stepLabels[i] setTextColor:[NSColor secondaryLabelColor]];
-        }
+- (void)applySemanticColors {
+    [_introTitle setTextColor:[NSColor labelColor]];
+    [_introPkgTitle setTextColor:[NSColor labelColor]];
+    [_introMeta setTextColor:[NSColor secondaryLabelColor]];
+    [_introWelcome setTextColor:[NSColor labelColor]];
+    [_destTitle setTextColor:[NSColor labelColor]];
+    [_destSub setTextColor:[NSColor secondaryLabelColor]];
+    [_destResolvedLabel setTextColor:[NSColor secondaryLabelColor]];
+    [_instHeadline setTextColor:[NSColor labelColor]];
+    [_instStatusLabel setTextColor:[NSColor secondaryLabelColor]];
+    [_summaryHeadline setTextColor:[NSColor labelColor]];
+    [_summaryDetail setTextColor:[NSColor labelColor]];
+}
+
+- (void)applyThemeModeDark:(NSNumber *)darkObj {
+    BOOL dark = darkObj ? [darkObj boolValue] : inst_is_dark_mode();
+    inst_apply_appearance_dark(_window, dark);
+    [self applySemanticColors];
+    if (_window) {
+        inst_set_needs_display_recursive([_window contentView]);
+        [[[_window contentView] superview] setNeedsDisplay:YES];
+        [_window displayIfNeeded];
     }
+}
+
+- (void)systemThemeDidChange:(NSNotification *)note {
+    NSNumber *darkObj = nil;
+    id styleObj = [note.userInfo objectForKey:@"AppleInterfaceStyle"];
+    if ([styleObj isKindOfClass:[NSString class]]) {
+        BOOL isDark = ([(NSString *)styleObj caseInsensitiveCompare:@"Dark"] == NSOrderedSame);
+        darkObj = [NSNumber numberWithBool:isDark];
+    }
+    if ([NSThread isMainThread]) {
+        [self applyThemeModeDark:darkObj];
+    } else {
+        [self performSelectorOnMainThread:@selector(applyThemeModeDark:) withObject:darkObj waitUntilDone:NO];
+    }
+}
+
+- (void)refreshSidebar {
+    [_stepRail setActiveStep:_step];
 }
 
 - (void)refreshButtonsAndStepView {
@@ -214,6 +565,7 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
     if (_step == WIZARD_STEP_INTRO) {
         [_backButton setHidden:YES];
         [_openAppButton setHidden:YES];
+        [_closeButton setFrame:NSMakeRect(20, 14, 88, 28)];
         [_closeButton setHidden:NO];
         [_closeButton setTitle:@"Close"];
         [_primaryButton setHidden:NO];
@@ -238,6 +590,7 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
     } else {
         [_backButton setHidden:YES];
         [_primaryButton setHidden:YES];
+        [_closeButton setFrame:NSMakeRect(322, 14, 96, 28)];
         [_closeButton setHidden:NO];
         [_closeButton setTitle:@"Close"];
         BOOL hasApp = (_installResult && _installResult->_success &&
@@ -274,12 +627,12 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
     _volumes = [PkgEnumerateVolumes() retain];
     _selectedVolumeIndex = 0;
 
-    CGFloat y = 164.0;
-    for (NSUInteger i = 0; i < [_volumes count] && y >= 10.0; i++) {
+    CGFloat y = 132.0;
+    for (NSUInteger i = 0; i < [_volumes count] && y >= 8.0; i++) {
         PkgVolumeInfo *v = [_volumes objectAtIndex:i];
         NSString *label = [NSString stringWithFormat:@"%@ (%@) — %@ available",
                            v->_name, v->_mountPath, PkgFormatBytes(v->_freeBytes)];
-        NSButton *btn = [[[NSButton alloc] initWithFrame:NSMakeRect(4, y, 400, 26)] autorelease];
+        NSButton *btn = [[[NSButton alloc] initWithFrame:NSMakeRect(12, y, 368, 24)] autorelease];
         [btn setButtonType:NSButtonTypeRadio];
         [btn setTitle:label];
         [btn setTag:(NSInteger)i];
@@ -288,121 +641,161 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
         [btn setAction:@selector(selectVolumeAction:)];
         [_volumeListHost addSubview:btn];
         [_volumeButtons addObject:btn];
-        y -= 32.0;
+        y -= 30.0;
     }
     [self updateDestinationLabel];
 }
 
 - (void)buildWindow {
-    NSRect frame = NSMakeRect(200, 180, 620, 440);
+    CGFloat winW = 620.0, winH = 440.0;
+    CGFloat sideW = 180.0, rightW = winW - sideW, footerH = 56.0;
+
+    NSRect screenRect = [[NSScreen mainScreen] visibleFrame];
+    if (screenRect.size.width < winW || screenRect.size.height < winH) {
+        screenRect = NSMakeRect(0, 0, 1280, 800);
+    }
+    CGFloat originX = floor(screenRect.origin.x + (screenRect.size.width - winW) * 0.5);
+    CGFloat originY = floor(screenRect.origin.y + (screenRect.size.height - winH) * 0.5);
+
     NSUInteger style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
-    _window = [[NSWindow alloc] initWithContentRect:frame
+    _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(originX, originY, winW, winH)
                                           styleMask:style
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
     [_window setTitle:_pkg ? [NSString stringWithFormat:@"Install %@", _pkg->_title] : @"Installer"];
     [_window setDelegate:self];
+    inst_apply_appearance(_window);
 
     NSView *root = [_window contentView];
 
-    /* Left Step-Tracker Sidebar (170x384 above footer) */
-    _sidebar = [[[InstallerSidebarView alloc] initWithFrame:NSMakeRect(0, 56, 170, 384)] autorelease];
-    NSTextField *sideTitle = make_label(NSMakeRect(18, 336, 134, 24), @"Install", 15.0, YES, NSTextAlignmentLeft);
-    [_sidebar addSubview:sideTitle];
-
-    NSArray *stepNames = @[@"Introduction", @"Destination", @"Installation", @"Summary"];
-    CGFloat sy = 290.0;
-    for (int i = 0; i < 4; i++) {
-        _stepMarkers[i] = make_label(NSMakeRect(18, sy, 18, 20), @"○", 13.0, YES, NSTextAlignmentCenter);
-        _stepLabels[i] = make_label(NSMakeRect(40, sy, 120, 20), [stepNames objectAtIndex:(NSUInteger)i], 13.0, NO, NSTextAlignmentLeft);
-        [_sidebar addSubview:_stepMarkers[i]];
-        [_sidebar addSubview:_stepLabels[i]];
-        sy -= 34.0;
+    /* Left Frosted NSVisualEffectView Sidebar (180x440 full height) */
+    Class vevCls = NSClassFromString(@"NSVisualEffectView");
+    if (!vevCls) vevCls = [NSView class];
+    _sidebarVEV = [[[vevCls alloc] initWithFrame:NSMakeRect(0, 0, sideW, winH)] autorelease];
+    if ([_sidebarVEV respondsToSelector:@selector(setMaterial:)]) {
+        [(NSVisualEffectView *)_sidebarVEV setMaterial:NSVisualEffectMaterialSidebar];
+        [(NSVisualEffectView *)_sidebarVEV setBlendingMode:NSVisualEffectBlendingModeBehindWindow];
+        [(NSVisualEffectView *)_sidebarVEV setState:NSVisualEffectStateFollowsWindowActiveState];
     }
-    [root addSubview:_sidebar];
+    [root addSubview:_sidebarVEV];
 
-    /* Right Content Host (450x384) */
-    _contentHost = [[[NSView alloc] initWithFrame:NSMakeRect(170, 56, 450, 384)] autorelease];
+    _stepRail = [[[InstallerStepRailView alloc] initWithFrame:NSMakeRect(0, 0, sideW, winH)] autorelease];
+    [_sidebarVEV addSubview:_stepRail];
+
+    /* Right Opaque Content Host (440x384 above action bar) */
+    _contentHost = [[[InstallerContentPaneView alloc] initWithFrame:NSMakeRect(sideW, footerH, rightW, winH - footerH)] autorelease];
     [root addSubview:_contentHost];
 
     /* --- Step 1: Introduction --- */
-    NSView *vIntro = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 450, 384)] autorelease];
-    _introTitle = make_label(NSMakeRect(24, 332, 402, 28), @"Welcome to Installer", 18.0, YES, NSTextAlignmentLeft);
-    _introMeta = make_label(NSMakeRect(24, 290, 402, 36), @"", 12.0, NO, NSTextAlignmentLeft);
-    [_introMeta setTextColor:[NSColor secondaryLabelColor]];
-    _introWelcome = make_label(NSMakeRect(24, 36, 402, 240), @"Select a .pkg or .mpkg installer package to begin.", 12.5, NO, NSTextAlignmentLeft);
+    NSView *vIntro = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, rightW, winH - footerH)] autorelease];
+    _introTitle = make_label(NSMakeRect(24, 330, rightW - 48, 30), @"Welcome to Installer", 20.0, YES, NSTextAlignmentLeft);
+    [_introTitle setFont:inst_font(20.0, 0.30)];
+
+    _introCard = [[[InstallerCardView alloc] initWithFrame:NSMakeRect(24, 240, rightW - 48, 76)] autorelease];
+    [_introCard setLeadingSymbol:@"shippingbox.fill" useAccentTile:YES];
+    _introPkgTitle = make_label(NSMakeRect(72, 40, rightW - 134, 20), @"Installer Package", 14.0, YES, NSTextAlignmentLeft);
+    [_introPkgTitle setFont:inst_font(14.0, 0.30)];
+    _introMeta = make_label(NSMakeRect(72, 16, rightW - 134, 20), @"Select a .pkg or .mpkg file to begin", 11.5, NO, NSTextAlignmentLeft);
+    [_introCard addSubview:_introPkgTitle];
+    [_introCard addSubview:_introMeta];
+
+    _introWelcome = make_label(NSMakeRect(24, 24, rightW - 48, 200),
+                               @"You will be guided through the steps necessary to install this software.",
+                               12.5, NO, NSTextAlignmentLeft);
     [vIntro addSubview:_introTitle];
-    [vIntro addSubview:_introMeta];
+    [vIntro addSubview:_introCard];
     [vIntro addSubview:_introWelcome];
     _stepViews[0] = vIntro;
     [_contentHost addSubview:vIntro];
 
     /* --- Step 2: Destination --- */
-    NSView *vDest = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 450, 384)] autorelease];
-    NSTextField *destTitle = make_label(NSMakeRect(24, 332, 402, 28), @"Select a Destination", 18.0, YES, NSTextAlignmentLeft);
-    NSTextField *destSub = make_label(NSMakeRect(24, 304, 402, 20), @"Select the disk where you want to install this software.", 12.5, NO, NSTextAlignmentLeft);
-    [destSub setTextColor:[NSColor secondaryLabelColor]];
-    _volumeListHost = [[[NSView alloc] initWithFrame:NSMakeRect(24, 96, 402, 196)] autorelease];
-    _destResolvedLabel = make_label(NSMakeRect(24, 42, 402, 24), @"Install location: /", 12.5, YES, NSTextAlignmentLeft);
-    [vDest addSubview:destTitle];
-    [vDest addSubview:destSub];
-    [vDest addSubview:_volumeListHost];
+    NSView *vDest = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, rightW, winH - footerH)] autorelease];
+    _destTitle = make_label(NSMakeRect(24, 330, rightW - 48, 30), @"Select a Destination", 20.0, YES, NSTextAlignmentLeft);
+    [_destTitle setFont:inst_font(20.0, 0.30)];
+    _destSub = make_label(NSMakeRect(24, 304, rightW - 48, 20),
+                          @"Select the disk where you want to install this software.",
+                          12.5, NO, NSTextAlignmentLeft);
+
+    _destCard = [[[InstallerCardView alloc] initWithFrame:NSMakeRect(24, 118, rightW - 48, 172)] autorelease];
+    _volumeListHost = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, rightW - 48, 172)] autorelease];
+    [_destCard addSubview:_volumeListHost];
+
+    _destResolvedLabel = make_label(NSMakeRect(24, 82, rightW - 48, 22), @"Install location: /", 12.0, YES, NSTextAlignmentLeft);
+    [_destResolvedLabel setFont:inst_font(12.0, 0.23)];
+
+    [vDest addSubview:_destTitle];
+    [vDest addSubview:_destSub];
+    [vDest addSubview:_destCard];
     [vDest addSubview:_destResolvedLabel];
     _stepViews[1] = vDest;
     [_contentHost addSubview:vDest];
 
     /* --- Step 3: Installation --- */
-    NSView *vInst = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 450, 384)] autorelease];
-    _instHeadline = make_label(NSMakeRect(24, 332, 402, 28), @"Installing Software", 18.0, YES, NSTextAlignmentLeft);
-    _progressBar = [[[NSProgressIndicator alloc] initWithFrame:NSMakeRect(24, 210, 402, 20)] autorelease];
+    NSView *vInst = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, rightW, winH - footerH)] autorelease];
+    _instHeadline = make_label(NSMakeRect(24, 330, rightW - 48, 30), @"Installing Software", 20.0, YES, NSTextAlignmentLeft);
+    [_instHeadline setFont:inst_font(20.0, 0.30)];
+
+    _instCard = [[[InstallerCardView alloc] initWithFrame:NSMakeRect(24, 178, rightW - 48, 124)] autorelease];
+    [_instCard setLeadingSymbol:@"shippingbox.fill" useAccentTile:YES];
+    _progressBar = [[[NSProgressIndicator alloc] initWithFrame:NSMakeRect(74, 62, rightW - 140, 12)] autorelease];
+    [_progressBar setStyle:NSProgressIndicatorStyleBar];
     [_progressBar setIndeterminate:NO];
     [_progressBar setMinValue:0.0];
     [_progressBar setMaxValue:100.0];
     [_progressBar setDoubleValue:0.0];
-    _instStatusLabel = make_label(NSMakeRect(24, 178, 402, 24), @"Preparing...", 12.5, NO, NSTextAlignmentLeft);
-    [_instStatusLabel setTextColor:[NSColor secondaryLabelColor]];
+    _instStatusLabel = make_label(NSMakeRect(74, 34, rightW - 140, 20), @"Preparing installation...", 12.0, NO, NSTextAlignmentLeft);
+    [_instCard addSubview:_progressBar];
+    [_instCard addSubview:_instStatusLabel];
+
     [vInst addSubview:_instHeadline];
-    [vInst addSubview:_progressBar];
-    [vInst addSubview:_instStatusLabel];
+    [vInst addSubview:_instCard];
     _stepViews[2] = vInst;
     [_contentHost addSubview:vInst];
 
     /* --- Step 4: Summary --- */
-    NSView *vDone = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 450, 384)] autorelease];
-    _summaryBadge = make_label(NSMakeRect(24, 300, 48, 48), @"✓", 36.0, YES, NSTextAlignmentCenter);
-    _summaryHeadline = make_label(NSMakeRect(76, 312, 350, 28), @"The installation was successful.", 17.0, YES, NSTextAlignmentLeft);
-    _summaryDetail = make_label(NSMakeRect(24, 60, 402, 224), @"", 12.5, NO, NSTextAlignmentLeft);
-    [vDone addSubview:_summaryBadge];
+    NSView *vDone = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, rightW, winH - footerH)] autorelease];
+    _summaryBadgeView = [[[InstallerSummaryBadgeView alloc] initWithFrame:NSMakeRect(floor((rightW - 64.0) * 0.5), 296, 64, 64)] autorelease];
+    [_summaryBadgeView setSuccess:YES];
+    _summaryHeadline = make_label(NSMakeRect(24, 258, rightW - 48, 28),
+                                  @"The installation was successful",
+                                  20.0, YES, kEdenCenterAlignment);
+    [_summaryHeadline setFont:inst_font(20.0, 0.30)];
+
+    _summaryCard = [[[InstallerCardView alloc] initWithFrame:NSMakeRect(24, 48, rightW - 48, 192)] autorelease];
+    _summaryDetail = make_label(NSMakeRect(16, 14, rightW - 80, 164), @"", 12.5, NO, NSTextAlignmentLeft);
+    [_summaryCard addSubview:_summaryDetail];
+
+    [vDone addSubview:_summaryBadgeView];
     [vDone addSubview:_summaryHeadline];
-    [vDone addSubview:_summaryDetail];
+    [vDone addSubview:_summaryCard];
     _stepViews[3] = vDone;
     [_contentHost addSubview:vDone];
 
-    /* Bottom Footer Bar (620x56) */
-    _footerBar = [[[InstallerFooterBar alloc] initWithFrame:NSMakeRect(0, 0, 620, 56)] autorelease];
+    /* Bottom Action Bar (440x56 under right content pane) */
+    _footerBar = [[[InstallerFooterBar alloc] initWithFrame:NSMakeRect(sideW, 0, rightW, footerH)] autorelease];
 
-    _backButton = [[[NSButton alloc] initWithFrame:NSMakeRect(396, 12, 96, 32)] autorelease];
-    [_backButton setTitle:@"Go Back"];
-    [_backButton setBezelStyle:NSBezelStyleRounded];
-    [_backButton setTarget:self];
-    [_backButton setAction:@selector(goBackAction:)];
-    [_footerBar addSubview:_backButton];
-
-    _openAppButton = [[[NSButton alloc] initWithFrame:NSMakeRect(386, 12, 106, 32)] autorelease];
-    [_openAppButton setTitle:@"Open App"];
-    [_openAppButton setBezelStyle:NSBezelStyleRounded];
-    [_openAppButton setTarget:self];
-    [_openAppButton setAction:@selector(openInstalledAppAction:)];
-    [_footerBar addSubview:_openAppButton];
-
-    _closeButton = [[[NSButton alloc] initWithFrame:NSMakeRect(18, 12, 92, 32)] autorelease];
+    _closeButton = [[[NSButton alloc] initWithFrame:NSMakeRect(20, 14, 88, 28)] autorelease];
     [_closeButton setTitle:@"Close"];
     [_closeButton setBezelStyle:NSBezelStyleRounded];
     [_closeButton setTarget:self];
     [_closeButton setAction:@selector(closeAction:)];
     [_footerBar addSubview:_closeButton];
 
-    _primaryButton = [[[NSButton alloc] initWithFrame:NSMakeRect(500, 12, 102, 32)] autorelease];
+    _backButton = [[[NSButton alloc] initWithFrame:NSMakeRect(216, 14, 96, 28)] autorelease];
+    [_backButton setTitle:@"Go Back"];
+    [_backButton setBezelStyle:NSBezelStyleRounded];
+    [_backButton setTarget:self];
+    [_backButton setAction:@selector(goBackAction:)];
+    [_footerBar addSubview:_backButton];
+
+    _openAppButton = [[[NSButton alloc] initWithFrame:NSMakeRect(204, 14, 108, 28)] autorelease];
+    [_openAppButton setTitle:@"Open App"];
+    [_openAppButton setBezelStyle:NSBezelStyleRounded];
+    [_openAppButton setTarget:self];
+    [_openAppButton setAction:@selector(openInstalledAppAction:)];
+    [_footerBar addSubview:_openAppButton];
+
+    _primaryButton = [[[NSButton alloc] initWithFrame:NSMakeRect(322, 14, 96, 28)] autorelease];
     [_primaryButton setTitle:@"Continue"];
     [_primaryButton setBezelStyle:NSBezelStyleRounded];
     [_primaryButton setKeyEquivalent:@"\r"];
@@ -412,9 +805,11 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
 
     [root addSubview:_footerBar];
 
+    [self applySemanticColors];
     [self populateVolumes];
     [self refreshButtonsAndStepView];
     [_window makeKeyAndOrderFront:nil];
+    [_window displayIfNeeded];
 }
 
 - (void)loadPackageAtPath:(NSString *)path {
@@ -434,22 +829,24 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
         [_window setTitle:[NSString stringWithFormat:@"Install %@", _pkg->_title]];
         [_introTitle setStringValue:[NSString stringWithFormat:@"Welcome to the %@ Installer", _pkg->_title]];
         NSString *kind = _pkg->_isDistribution ? @"Distribution Package" : @"Component Package";
+        [_introPkgTitle setStringValue:[NSString stringWithFormat:@"%@  ·  v%@", _pkg->_title, [_pkg primaryVersion]]];
         [_introMeta setStringValue:[NSString stringWithFormat:
-                                    @"%@  •  %@  •  v%@  •  %@",
+                                    @"%@  ·  %@  ·  %@",
                                     kind,
                                     [_pkg primaryIdentifier],
-                                    [_pkg primaryVersion],
                                     PkgFormatBytes(_pkg->_totalInstallKBytes * 1024ULL)]];
-        [_introWelcome setStringValue:_pkg->_welcomeText ?: @""];
+        [_introWelcome setStringValue:_pkg->_welcomeText ?: @"You will be guided through the steps necessary to install this software.\n\nClick Continue to choose a destination volume and begin installation."];
         [self updateDestinationLabel];
     } else {
         [_window setTitle:@"Installer"];
         [_introTitle setStringValue:@"Unable to Open Package"];
+        [_introPkgTitle setStringValue:@"Package Error"];
         [_introMeta setStringValue:path ?: @""];
         [_introWelcome setStringValue:err ?: @"The installer package could not be opened."];
     }
 
     _step = WIZARD_STEP_INTRO;
+    [self applySemanticColors];
     [self refreshButtonsAndStepView];
 }
 
@@ -465,7 +862,7 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
     if (_installing || !_pkg) return;
     _installing = YES;
     _step = WIZARD_STEP_INST;
-    [_instHeadline setStringValue:[NSString stringWithFormat:@"Installing %@...", _pkg->_title]];
+    [_instHeadline setStringValue:[NSString stringWithFormat:@"Installing %@", _pkg->_title]];
     [_progressBar setDoubleValue:0.0];
     [_instStatusLabel setStringValue:@"Preparing installation..."];
     [self refreshButtonsAndStepView];
@@ -490,9 +887,8 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
             _step = WIZARD_STEP_DONE;
 
             if (res->_success) {
-                [_summaryBadge setStringValue:@"✓"];
-                [_summaryBadge setTextColor:[NSColor colorWithCalibratedRed:0.12 green:0.56 blue:0.25 alpha:1.0]];
-                [_summaryHeadline setStringValue:@"The installation was successful."];
+                [_summaryBadgeView setSuccess:YES];
+                [_summaryHeadline setStringValue:@"The installation was successful"];
                 NSString *appLine = ([res->_installedAppPaths count] > 0)
                     ? [NSString stringWithFormat:@"\nInstalled Application: %@", [res->_installedAppPaths objectAtIndex:0]]
                     : @"";
@@ -508,14 +904,11 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
                                                 appLine,
                                                 rcptLine]];
             } else {
-                [_summaryBadge setStringValue:@"✕"];
-                [_summaryBadge setTextColor:[NSColor colorWithCalibratedRed:0.80 green:0.16 blue:0.16 alpha:1.0]];
-                [_summaryHeadline setStringValue:@"The installation failed."];
+                [_summaryBadgeView setSuccess:NO];
+                [_summaryHeadline setStringValue:@"The installation failed"];
                 [_summaryDetail setStringValue:res->_errorMessage ?: @"An unknown error occurred during installation."];
             }
 
-            /* Reposition Close button to bottom-right on Summary step */
-            [_closeButton setFrame:NSMakeRect(500, 12, 102, 32)];
             [self refreshButtonsAndStepView];
             if (_autoInstall) {
                 for (NSUInteger i = 0; i < [res->_receiptPaths count]; i++) {
@@ -612,6 +1005,12 @@ static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, B
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver:self
+           selector:@selector(systemThemeDidChange:)
+               name:@"AppleInterfaceThemeChangedNotification"
+             object:nil];
+
     if (_pendingPkgPath) {
         [self loadPackageAtPath:_pendingPkgPath];
     } else if (!_window) {

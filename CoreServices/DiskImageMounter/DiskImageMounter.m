@@ -633,16 +633,370 @@ static int da_unmount_bsd_device(const char *bsd_path) {
 @end
 
 /* -------------------------------------------------------------------------- */
-/* GUI: Applications Drop Target View                                         */
+/* GUI: Shared Appearance, Semantic Tokens & Vector Symbol Helpers            */
+/* -------------------------------------------------------------------------- */
+
+static BOOL dmg_is_dark_mode(void) {
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication,
+                             kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFPropertyListRef val = CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"),
+                                                   kCFPreferencesAnyApplication,
+                                                   kCFPreferencesCurrentUser,
+                                                   kCFPreferencesAnyHost);
+    BOOL isDark = NO;
+    if (val != NULL) {
+        if (CFGetTypeID(val) == CFStringGetTypeID()) {
+            isDark = (CFStringCompare((CFStringRef)val, CFSTR("Dark"), kCFCompareCaseInsensitive) == kCFCompareEqualTo);
+        }
+        CFRelease(val);
+    }
+    return isDark;
+}
+
+/* EdenOS AppKit NSTextAlignment enum: Left=0, Right=1, Center=2 */
+static const NSTextAlignment kEdenCenterAlignment = (NSTextAlignment)2;
+
+static NSAppearance *dmg_apply_appearance_dark(NSWindow *window, BOOL dark) {
+    NSAppearance *app = [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
+    if (app) {
+        [NSAppearance setCurrentAppearance:app];
+        if (NSApp) {
+            [NSApp setAppearance:app];
+        }
+        if (window) {
+            [window setAppearance:app];
+        }
+    }
+    return app;
+}
+
+static NSAppearance *dmg_apply_appearance(NSWindow *window) {
+    return dmg_apply_appearance_dark(window, dmg_is_dark_mode());
+}
+
+static BOOL dmg_view_is_dark(NSView *view) {
+    NSAppearance *eff = view ? [view effectiveAppearance] : [NSApp effectiveAppearance];
+    NSString *name = [eff name];
+    if (name && [name rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+        return YES;
+    }
+    return dmg_is_dark_mode();
+}
+
+static NSImage *dmg_symbol_image(NSString *symbolName, CGFloat pointSize, NSColor *tintColor) {
+    if (!symbolName || [symbolName length] == 0) return nil;
+    if (![NSImage respondsToSelector:@selector(imageWithSystemSymbolName:accessibilityDescription:)]) {
+        return nil;
+    }
+    NSImage *base = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:symbolName];
+    if (!base) return nil;
+    if ([base respondsToSelector:@selector(imageWithSymbolConfiguration:)]) {
+        Class cfgCls = NSClassFromString(@"NSImageSymbolConfiguration");
+        if (cfgCls && [cfgCls respondsToSelector:@selector(configurationWithPointSize:weight:)]) {
+            id cfg = [(id)cfgCls configurationWithPointSize:pointSize weight:(NSFontWeight)0.23];
+            if (tintColor) {
+                SEL hierSel = NSSelectorFromString(@"configurationWithHierarchicalColor:");
+                if ([cfgCls respondsToSelector:hierSel]) {
+                    id cCfg = [cfgCls performSelector:hierSel withObject:tintColor];
+                    SEL applySel = NSSelectorFromString(@"configurationByApplyingConfiguration:");
+                    if (cCfg && [cfg respondsToSelector:applySel]) {
+                        id merged = [cfg performSelector:applySel withObject:cCfg];
+                        if (merged) cfg = merged;
+                    }
+                }
+            }
+            NSImage *configured = [base imageWithSymbolConfiguration:(NSImageSymbolConfiguration *)cfg];
+            if (configured) return configured;
+        }
+    }
+    return base;
+}
+
+static NSImage *dmg_load_bundle_icon(NSString *appBundlePath) {
+    if (!appBundlePath || [appBundlePath length] == 0) return nil;
+    NSString *plistPath = [appBundlePath stringByAppendingPathComponent:@"Contents/Info.plist"];
+    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:plistPath];
+    NSString *iconName = [info objectForKey:@"CFBundleIconFile"];
+    if (!iconName || ![iconName isKindOfClass:[NSString class]] || [iconName length] == 0) {
+        iconName = [info objectForKey:@"CFBundleIconName"];
+    }
+    NSString *resDir = [appBundlePath stringByAppendingPathComponent:@"Contents/Resources"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (iconName && [iconName isKindOfClass:[NSString class]] && [iconName length] > 0) {
+        NSArray *candidates = @[
+            [resDir stringByAppendingPathComponent:iconName],
+            [resDir stringByAppendingPathComponent:[iconName stringByAppendingPathExtension:@"icns"]],
+            [resDir stringByAppendingPathComponent:[iconName stringByAppendingPathExtension:@"png"]]
+        ];
+        for (NSString *p in candidates) {
+            if ([fm fileExistsAtPath:p]) {
+                NSImage *img = [[[NSImage alloc] initWithContentsOfFile:p] autorelease];
+                if (img && [img size].width > 0 && [img size].height > 0) {
+                    return img;
+                }
+            }
+        }
+    }
+    NSBundle *b = [NSBundle bundleWithPath:appBundlePath];
+    if (b && iconName && [iconName isKindOfClass:[NSString class]]) {
+        NSString *p = [b pathForImageResource:iconName];
+        if (p) {
+            NSImage *img = [[[NSImage alloc] initWithContentsOfFile:p] autorelease];
+            if (img && [img size].width > 0 && [img size].height > 0) {
+                return img;
+            }
+        }
+    }
+    return nil;
+}
+
+static void dmg_set_needs_display_recursive(NSView *v) {
+    if (!v) return;
+    [v setNeedsDisplay:YES];
+    for (NSView *sub in [v subviews]) {
+        dmg_set_needs_display_recursive(sub);
+    }
+}
+
+static NSString *format_bytes(uint64_t bytes) {
+    if (bytes >= 1024ULL * 1024ULL) {
+        return [NSString stringWithFormat:@"%.1f MB", (double)bytes / (1024.0 * 1024.0)];
+    } else if (bytes >= 1024ULL) {
+        return [NSString stringWithFormat:@"%.1f KB", (double)bytes / 1024.0];
+    }
+    return [NSString stringWithFormat:@"%llu B", (unsigned long long)bytes];
+}
+
+static NSFont *dmg_font(CGFloat size, CGFloat weight) {
+    if ([NSFont respondsToSelector:@selector(systemFontOfSize:weight:)]) {
+        return [NSFont systemFontOfSize:size weight:(NSFontWeight)weight];
+    }
+    return (weight >= 0.25) ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size];
+}
+
+static NSColor *dmg_color_alpha(NSColor *c, CGFloat alpha) {
+    if (!c) return [NSColor clearColor];
+    @try {
+        NSColor *rgb = [c colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+        if (rgb) return [rgb colorWithAlphaComponent:alpha];
+        return [c colorWithAlphaComponent:alpha];
+    } @catch (NSException *e) {
+        (void)e;
+        return [NSColor colorWithCalibratedWhite:0.5 alpha:alpha];
+    }
+}
+
+static NSColor *dmg_separator_color(void) {
+    if ([NSColor respondsToSelector:@selector(separatorColor)]) {
+        return [NSColor separatorColor];
+    }
+    return dmg_color_alpha([NSColor labelColor], 0.18);
+}
+
+static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, BOOL bold, NSTextAlignment align) {
+    NSTextField *tf = [[NSTextField alloc] initWithFrame:frame];
+    [tf setStringValue:text ?: @""];
+    [tf setBezeled:NO];
+    [tf setBordered:NO];
+    [tf setDrawsBackground:NO];
+    [tf setEditable:NO];
+    [tf setSelectable:NO];
+    [tf setAlignment:align];
+    [tf setTextColor:[NSColor labelColor]];
+    [tf setFont:(bold ? [NSFont boldSystemFontOfSize:fontSize] : [NSFont systemFontOfSize:fontSize])];
+    return [tf autorelease];
+}
+
+/* -------------------------------------------------------------------------- */
+/* GUI: Custom Modern Views (App Icon Card, Arrow, Drop Well, Arch Pill)      */
 /* -------------------------------------------------------------------------- */
 
 @class DiskImageMounterController;
 
+@interface DMGDividerView : NSView
+@end
+
+@implementation DMGDividerView
+- (BOOL)isOpaque { return NO; }
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    [dmg_separator_color() setFill];
+    NSRectFillUsingOperation([self bounds], NSCompositingOperationSourceOver);
+}
+@end
+
+@interface DMGAppCardView : NSView {
+    NSImage *_bundleIcon;
+    BOOL _isPackage;
+}
+- (void)setBundleIcon:(NSImage *)icon;
+- (void)setIsPackage:(BOOL)isPkg;
+@end
+
+@implementation DMGAppCardView
+- (void)dealloc {
+    [_bundleIcon release];
+    [super dealloc];
+}
+- (BOOL)isOpaque { return NO; }
+- (void)setBundleIcon:(NSImage *)icon {
+    if (_bundleIcon != icon) {
+        [_bundleIcon release];
+        _bundleIcon = [icon retain];
+        [self setNeedsDisplay:YES];
+    }
+}
+- (void)setIsPackage:(BOOL)isPkg {
+    _isPackage = isPkg;
+    [self setNeedsDisplay:YES];
+}
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+    BOOL dark = dmg_view_is_dark(self);
+
+    NSRect cardRect = NSInsetRect(b, 0.5, 0.5);
+    NSBezierPath *card = [NSBezierPath bezierPathWithRoundedRect:cardRect xRadius:12.0 yRadius:12.0];
+    [dmg_color_alpha([NSColor controlBackgroundColor], dark ? 0.54 : 0.76) setFill];
+    [card fill];
+
+    [dmg_color_alpha(dmg_separator_color(), dark ? 0.85 : 0.70) setStroke];
+    [card setLineWidth:1.0];
+    [card stroke];
+
+    /* Centered 58x58 App/Package icon in upper half */
+    CGFloat iconDim = 58.0;
+    NSRect iconRect = NSMakeRect(floor((b.size.width - iconDim) * 0.5), b.size.height - iconDim - 18.0, iconDim, iconDim);
+    if (_bundleIcon) {
+        [_bundleIcon drawInRect:iconRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+    } else {
+        /* Authentic macOS squircle icon tile with crisp CoreGlyphs vector symbol */
+        NSBezierPath *squircle = [NSBezierPath bezierPathWithRoundedRect:iconRect xRadius:14.0 yRadius:14.0];
+        NSColor *accent = _isPackage ? [NSColor systemOrangeColor] : [NSColor controlAccentColor];
+        [dmg_color_alpha(accent, dark ? 0.24 : 0.14) setFill];
+        [squircle fill];
+        [dmg_color_alpha(accent, dark ? 0.50 : 0.32) setStroke];
+        [squircle setLineWidth:1.0];
+        [squircle stroke];
+
+        NSString *symName = _isPackage ? @"shippingbox.fill" : @"app.badge";
+        NSImage *sym = dmg_symbol_image(symName, 30.0, accent);
+        if (sym) {
+            NSRect symRect = NSMakeRect(iconRect.origin.x + 13.0, iconRect.origin.y + 13.0, 32.0, 32.0);
+            [sym drawInRect:symRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+        }
+    }
+}
+@end
+
+@interface DMGArrowView : NSView
+@end
+
+@implementation DMGArrowView
+- (BOOL)isOpaque { return NO; }
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+    BOOL dark = dmg_view_is_dark(self);
+
+    CGFloat d = 36.0;
+    NSRect pill = NSMakeRect(floor((b.size.width - d) * 0.5), floor((b.size.height - d) * 0.5), d, d);
+    NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:pill];
+    [dmg_color_alpha([NSColor controlBackgroundColor], dark ? 0.55 : 0.72) setFill];
+    [circle fill];
+    [dmg_color_alpha(dmg_separator_color(), dark ? 0.75 : 0.60) setStroke];
+    [circle setLineWidth:1.0];
+    [circle stroke];
+
+    NSImage *arrow = dmg_symbol_image(@"arrow.right", 18.0, [NSColor secondaryLabelColor]);
+    if (!arrow) arrow = dmg_symbol_image(@"chevron.right", 18.0, [NSColor secondaryLabelColor]);
+    if (arrow) {
+        NSRect ar = NSMakeRect(pill.origin.x + 9.0, pill.origin.y + 9.0, 18.0, 18.0);
+        [arrow drawInRect:ar fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:0.95];
+    }
+}
+@end
+
 @interface ApplicationsDropView : NSView {
     DiskImageMounterController *_controller;
     BOOL _highlighted;
+    BOOL _isPackageHandoff;
 }
 - (void)setController:(DiskImageMounterController *)ctrl;
+- (void)setIsPackageHandoff:(BOOL)isPkg;
+@end
+
+@interface DMGArchBadgeView : NSView {
+    NSString *_badgeText;
+    NSString *_symbolName;
+    int _tone; /* 0 = neutral, 1 = green, 2 = orange, 3 = accent */
+}
+- (void)setBadgeText:(NSString *)text symbolName:(NSString *)sym tone:(int)tone;
+@end
+
+@implementation DMGArchBadgeView
+- (void)dealloc {
+    [_badgeText release];
+    [_symbolName release];
+    [super dealloc];
+}
+- (BOOL)isOpaque { return NO; }
+- (void)setBadgeText:(NSString *)text symbolName:(NSString *)sym tone:(int)tone {
+    [_badgeText release];
+    _badgeText = [text copy];
+    [_symbolName release];
+    _symbolName = [sym copy];
+    _tone = tone;
+    [self setNeedsDisplay:YES];
+}
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    if (!_badgeText || [_badgeText length] == 0) return;
+    NSRect b = [self bounds];
+    BOOL dark = dmg_view_is_dark(self);
+
+    NSColor *tint = [NSColor secondaryLabelColor];
+    if (_tone == 1) tint = [NSColor systemGreenColor];
+    else if (_tone == 2) tint = [NSColor systemOrangeColor];
+    else if (_tone == 3) tint = [NSColor controlAccentColor];
+
+    NSDictionary *attrs = @{
+        NSFontAttributeName: dmg_font(11.0, 0.23),
+        NSForegroundColorAttributeName: (_tone == 0 ? [NSColor secondaryLabelColor] : tint)
+    };
+    NSSize textSz = [_badgeText sizeWithAttributes:attrs];
+    CGFloat iconW = _symbolName ? 13.0 : 0.0;
+    CGFloat gap = _symbolName ? 5.0 : 0.0;
+    CGFloat padX = 11.0;
+    CGFloat pillW = fmin(b.size.width - 4.0, ceil(textSz.width) + iconW + gap + padX * 2.0);
+    CGFloat pillH = 22.0;
+    NSRect pillRect = NSMakeRect(floor((b.size.width - pillW) * 0.5),
+                                 floor((b.size.height - pillH) * 0.5),
+                                 pillW, pillH);
+
+    NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(pillRect, 0.5, 0.5)
+                                                         xRadius:pillH * 0.5
+                                                         yRadius:pillH * 0.5];
+    [dmg_color_alpha(tint, dark ? 0.26 : 0.18) setFill];
+    [pill fill];
+    [dmg_color_alpha(tint, dark ? 0.55 : 0.38) setStroke];
+    [pill setLineWidth:1.0];
+    [pill stroke];
+
+    CGFloat curX = pillRect.origin.x + padX;
+    if (_symbolName) {
+        NSImage *sym = dmg_symbol_image(_symbolName, 12.0, tint);
+        if (sym) {
+            NSRect sr = NSMakeRect(curX, pillRect.origin.y + floor((pillH - 13.0) * 0.5), 13.0, 13.0);
+            [sym drawInRect:sr fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+        }
+        curX += iconW + gap;
+    }
+
+    CGFloat textY = pillRect.origin.y + floor((pillH - textSz.height) * 0.5) + 0.5;
+    [_badgeText drawAtPoint:NSMakePoint(curX, textY) withAttributes:attrs];
+}
 @end
 
 /* -------------------------------------------------------------------------- */
@@ -652,18 +1006,24 @@ static int da_unmount_bsd_device(const char *bsd_path) {
 @interface DiskImageMounterController : NSObject <NSApplicationDelegate, NSWindowDelegate> {
     MountedDMGSession *_session;
     NSWindow *_window;
+    NSView *_backdropView;
     NSTextField *_titleLabel;
     NSTextField *_subtitleLabel;
+    DMGAppCardView *_appCard;
     NSTextField *_appNameLabel;
     NSTextField *_appMetaLabel;
-    NSTextField *_archBadgeLabel;
+    DMGArrowView *_arrowView;
+    ApplicationsDropView *_dropTarget;
+    NSTextField *_appsTitleLabel;
+    NSTextField *_appsHintLabel;
+    DMGArchBadgeView *_archBadgeView;
     NSProgressIndicator *_progressBar;
     NSTextField *_statusLabel;
+    DMGDividerView *_footerDivider;
     NSButton *_installButton;
     NSButton *_openButton;
     NSButton *_pkgButton;
     NSButton *_ejectButton;
-    ApplicationsDropView *_dropTarget;
     NSString *_pendingOpenPath;
     BOOL _installing;
     BOOL _installed;
@@ -680,30 +1040,62 @@ static int da_unmount_bsd_device(const char *bsd_path) {
 - (void)openNestedPackage:(id)sender;
 - (void)ejectVolume:(id)sender;
 - (void)handleDroppedAppURL:(NSURL *)url;
+- (void)systemThemeDidChange:(NSNotification *)note;
 @end
 
 @implementation ApplicationsDropView
+
+- (BOOL)isOpaque { return NO; }
 
 - (void)setController:(DiskImageMounterController *)ctrl {
     _controller = ctrl;
 }
 
+- (void)setIsPackageHandoff:(BOOL)isPkg {
+    _isPackageHandoff = isPkg;
+    [self setNeedsDisplay:YES];
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
-    [super drawRect:dirtyRect];
-    NSRect bounds = [self bounds];
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+    BOOL dark = dmg_view_is_dark(self);
+
+    NSRect wellRect = NSInsetRect(b, _highlighted ? 1.5 : 0.5, _highlighted ? 1.5 : 0.5);
+    NSBezierPath *well = [NSBezierPath bezierPathWithRoundedRect:wellRect xRadius:12.0 yRadius:12.0];
     if (_highlighted) {
-        [[NSColor colorWithCalibratedRed:0.18 green:0.49 blue:0.96 alpha:0.18] setFill];
+        [dmg_color_alpha([NSColor controlAccentColor], dark ? 0.24 : 0.16) setFill];
     } else {
-        [[NSColor colorWithCalibratedRed:0.94 green:0.95 blue:0.97 alpha:1.0] setFill];
+        [dmg_color_alpha([NSColor controlBackgroundColor], dark ? 0.42 : 0.62) setFill];
     }
-    NSRectFill(bounds);
+    [well fill];
 
     if (_highlighted) {
-        [[NSColor colorWithCalibratedRed:0.18 green:0.49 blue:0.96 alpha:0.9] setStroke];
+        [[NSColor controlAccentColor] setStroke];
+        [well setLineWidth:2.0];
     } else {
-        [[NSColor colorWithCalibratedRed:0.78 green:0.80 blue:0.84 alpha:1.0] setStroke];
+        [dmg_color_alpha(dmg_separator_color(), dark ? 0.85 : 0.72) setStroke];
+        [well setLineWidth:1.0];
     }
-    NSFrameRectWithWidth(NSInsetRect(bounds, 1.0, 1.0), _highlighted ? 2.0 : 1.0);
+    [well stroke];
+
+    /* Centered 58x58 Applications folder / Installer icon tile */
+    CGFloat iconDim = 58.0;
+    NSRect iconRect = NSMakeRect(floor((b.size.width - iconDim) * 0.5), b.size.height - iconDim - 18.0, iconDim, iconDim);
+    NSBezierPath *squircle = [NSBezierPath bezierPathWithRoundedRect:iconRect xRadius:14.0 yRadius:14.0];
+    NSColor *accent = [NSColor controlAccentColor];
+    [dmg_color_alpha(accent, dark ? 0.22 : 0.13) setFill];
+    [squircle fill];
+    [dmg_color_alpha(accent, dark ? 0.46 : 0.30) setStroke];
+    [squircle setLineWidth:1.0];
+    [squircle stroke];
+
+    NSString *symName = _isPackageHandoff ? @"shippingbox.fill" : @"folder.fill";
+    NSImage *sym = dmg_symbol_image(symName, 30.0, accent);
+    if (sym) {
+        NSRect symRect = NSMakeRect(iconRect.origin.x + 13.0, iconRect.origin.y + 13.0, 32.0, 32.0);
+        [sym drawInRect:symRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+    }
 }
 
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
@@ -736,31 +1128,10 @@ static int da_unmount_bsd_device(const char *bsd_path) {
 
 @end
 
-static NSString *format_bytes(uint64_t bytes) {
-    if (bytes >= 1024ULL * 1024ULL) {
-        return [NSString stringWithFormat:@"%.1f MB", (double)bytes / (1024.0 * 1024.0)];
-    } else if (bytes >= 1024ULL) {
-        return [NSString stringWithFormat:@"%.1f KB", (double)bytes / 1024.0];
-    }
-    return [NSString stringWithFormat:@"%llu B", (unsigned long long)bytes];
-}
-
-static NSTextField *make_label(NSRect frame, NSString *text, CGFloat fontSize, BOOL bold, NSTextAlignment align) {
-    NSTextField *tf = [[NSTextField alloc] initWithFrame:frame];
-    [tf setStringValue:text ?: @""];
-    [tf setBezeled:NO];
-    [tf setDrawsBackground:NO];
-    [tf setEditable:NO];
-    [tf setSelectable:NO];
-    [tf setAlignment:align];
-    [tf setFont:(bold ? [NSFont boldSystemFontOfSize:fontSize] : [NSFont systemFontOfSize:fontSize])];
-    return [tf autorelease];
-}
-
 static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
     DiskImageMounterController *ctrl = (DiskImageMounterController *)ctx;
     double pct = (total > 0) ? ((double)copied * 100.0 / (double)total) : 100.0;
-    NSString *msg = [NSString stringWithFormat:@"Copying %@ of %@ (%d%%)",
+    NSString *msg = [NSString stringWithFormat:@"Copying %@ of %@ (%d%%)...",
                      format_bytes(copied), format_bytes(total), (int)pct];
     dispatch_async(dispatch_get_main_queue(), ^{
         [ctrl performSelector:@selector(updateProgressNumber:) withObject:[NSNumber numberWithDouble:pct]];
@@ -771,6 +1142,7 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
 @implementation DiskImageMounterController
 
 - (void)dealloc {
+    [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
     [_session release];
     [_window release];
     [_pendingOpenPath release];
@@ -802,141 +1174,231 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
     [_statusLabel setStringValue:text ?: @""];
 }
 
+- (void)applySemanticColors {
+    [_titleLabel setTextColor:[NSColor labelColor]];
+    [_subtitleLabel setTextColor:[NSColor secondaryLabelColor]];
+    [_appNameLabel setTextColor:[NSColor labelColor]];
+    [_appMetaLabel setTextColor:[NSColor secondaryLabelColor]];
+    [_appsTitleLabel setTextColor:[NSColor labelColor]];
+    [_appsHintLabel setTextColor:[NSColor secondaryLabelColor]];
+    [_statusLabel setTextColor:[NSColor secondaryLabelColor]];
+}
+
+- (void)applyThemeModeDark:(NSNumber *)darkObj {
+    BOOL dark = darkObj ? [darkObj boolValue] : dmg_is_dark_mode();
+    dmg_apply_appearance_dark(_window, dark);
+    [self applySemanticColors];
+    if (_window) {
+        dmg_set_needs_display_recursive([_window contentView]);
+        [[[_window contentView] superview] setNeedsDisplay:YES];
+        [_window displayIfNeeded];
+    }
+}
+
+- (void)systemThemeDidChange:(NSNotification *)note {
+    NSNumber *darkObj = nil;
+    id styleObj = [note.userInfo objectForKey:@"AppleInterfaceStyle"];
+    if ([styleObj isKindOfClass:[NSString class]]) {
+        BOOL isDark = ([(NSString *)styleObj caseInsensitiveCompare:@"Dark"] == NSOrderedSame);
+        darkObj = [NSNumber numberWithBool:isDark];
+    }
+    if ([NSThread isMainThread]) {
+        [self applyThemeModeDark:darkObj];
+    } else {
+        [self performSelectorOnMainThread:@selector(applyThemeModeDark:) withObject:darkObj waitUntilDone:NO];
+    }
+}
+
+- (void)configureArchBadge {
+    BOOL pkgOnly = (_session && !_session->_appBundlePath && _session->_pkgPath != nil);
+    if (_session && _session->_appBundlePath) {
+        const char *found = _session->_archResult.found_archs;
+        BOOL hasArm = (found && strstr(found, "arm64") != NULL);
+        BOOL hasX86 = (found && strstr(found, "x86_64") != NULL);
+        if (_session->_archResult.matches_host) {
+            NSString *label = nil;
+            if (hasArm && hasX86) {
+                label = @"Universal (arm64 + x86_64)";
+            } else if (hasArm) {
+                label = @"Apple Silicon (arm64)";
+            } else if (hasX86) {
+                label = @"Intel (x86_64)";
+            } else {
+                label = [NSString stringWithFormat:@"Native (%s)", found && found[0] ? found : _session->_archResult.expected_arch];
+            }
+            [_archBadgeView setBadgeText:label symbolName:@"checkmark.circle.fill" tone:1];
+        } else {
+            NSString *warn = (found && found[0])
+                ? [NSString stringWithFormat:@"Architecture Mismatch (%s)", found]
+                : @"Architecture Mismatch";
+            [_archBadgeView setBadgeText:warn symbolName:@"exclamationmark.triangle.fill" tone:2];
+        }
+    } else if (pkgOnly) {
+        [_archBadgeView setBadgeText:@"Installer Package — Ready for Installer.app"
+                          symbolName:@"shippingbox.fill"
+                                tone:3];
+    } else {
+        [_archBadgeView setBadgeText:@"No application bundle found on volume"
+                          symbolName:@"info.circle"
+                                tone:0];
+    }
+}
+
 - (void)buildWindow {
-    NSRect frame = NSMakeRect(220, 220, 540, 360);
+    CGFloat winW = 560.0, winH = 380.0;
+    NSRect screenRect = [[NSScreen mainScreen] visibleFrame];
+    if (screenRect.size.width < winW || screenRect.size.height < winH) {
+        screenRect = NSMakeRect(0, 0, 1280, 800);
+    }
+    CGFloat originX = floor(screenRect.origin.x + (screenRect.size.width - winW) * 0.5);
+    CGFloat originY = floor(screenRect.origin.y + (screenRect.size.height - winH) * 0.5);
+
     NSUInteger style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
-    _window = [[NSWindow alloc] initWithContentRect:frame
+    _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(originX, originY, winW, winH)
                                           styleMask:style
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
-    [_window setTitle:_session ? [NSString stringWithFormat:@"%@ — DiskImageMounter", _session->_volumeName]
+    [_window setTitle:_session ? [NSString stringWithFormat:@"%@", _session->_volumeName]
                                : @"DiskImageMounter"];
     [_window setDelegate:self];
+    dmg_apply_appearance(_window);
 
-    NSView *root = [_window contentView];
+    /* Full-window frosted NSVisualEffectView backdrop */
+    Class vevCls = NSClassFromString(@"NSVisualEffectView");
+    if (!vevCls) vevCls = [NSView class];
+    _backdropView = [[[vevCls alloc] initWithFrame:NSMakeRect(0, 0, winW, winH)] autorelease];
+    if ([_backdropView respondsToSelector:@selector(setMaterial:)]) {
+        [(NSVisualEffectView *)_backdropView setMaterial:NSVisualEffectMaterialWindowBackground];
+        [(NSVisualEffectView *)_backdropView setBlendingMode:NSVisualEffectBlendingModeBehindWindow];
+        [(NSVisualEffectView *)_backdropView setState:NSVisualEffectStateFollowsWindowActiveState];
+    }
+    [_window setContentView:_backdropView];
+
+    BOOL pkgOnly = (_session && !_session->_appBundlePath && _session->_pkgPath != nil);
 
     /* Header */
-    NSString *titleStr = _session && _session->_appName
+    NSString *titleStr = (_session && _session->_appName)
         ? [NSString stringWithFormat:@"Install %@", _session->_appName]
         : (_session ? _session->_volumeName : @"Disk Image Mounter");
-    _titleLabel = make_label(NSMakeRect(24, 308, 492, 28), titleStr, 18.0, YES, NSTextAlignmentLeft);
-    [root addSubview:_titleLabel];
+    _titleLabel = make_label(NSMakeRect(28, 332, winW - 56, 26), titleStr, 19.0, YES, kEdenCenterAlignment);
+    [_titleLabel setFont:dmg_font(19.0, 0.30)];
+    [_backdropView addSubview:_titleLabel];
 
-    NSString *subStr = _session
-        ? [NSString stringWithFormat:@"Volume: %@  (%@)", _session->_volumeName, _session->_mountPoint]
-        : @"Open a .dmg disk image to mount and install applications.";
-    _subtitleLabel = make_label(NSMakeRect(24, 286, 492, 18), subStr, 12.0, NO, NSTextAlignmentLeft);
-    [_subtitleLabel setTextColor:[NSColor secondaryLabelColor]];
-    [root addSubview:_subtitleLabel];
+    NSString *subStr = (_session && _session->_appBundlePath)
+        ? [NSString stringWithFormat:@"Drag %@ into Applications or click Install below", [_session->_appBundlePath lastPathComponent]]
+        : (_session ? [NSString stringWithFormat:@"Volume: %@  (%@)", _session->_volumeName, _session->_mountPoint]
+                    : @"Open a .dmg disk image to mount and install applications.");
+    _subtitleLabel = make_label(NSMakeRect(28, 308, winW - 56, 18), subStr, 12.0, NO, kEdenCenterAlignment);
+    [_backdropView addSubview:_subtitleLabel];
 
-    /* Left Card: Source .app or nested .pkg */
-    BOOL pkgOnly = (_session && !_session->_appBundlePath && _session->_pkgPath != nil);
-    NSView *appCard = [[[NSView alloc] initWithFrame:NSMakeRect(24, 152, 210, 120)] autorelease];
-    NSTextField *appIconText = make_label(NSMakeRect(0, 68, 210, 36), pkgOnly ? @"[ PKG ]" : @"[ APP ]", 20.0, YES, NSTextAlignmentCenter);
-    [appCard addSubview:appIconText];
+    /* Centered Visual Drop Zone: [App Icon Card]  ->  [Applications Folder Target] */
+    CGFloat cardW = 196.0, cardH = 140.0, arrowW = 64.0;
+    CGFloat zoneW = cardW + arrowW + cardW;
+    CGFloat zoneX = floor((winW - zoneW) * 0.5);
+    CGFloat zoneY = 154.0;
+
+    _appCard = [[[DMGAppCardView alloc] initWithFrame:NSMakeRect(zoneX, zoneY, cardW, cardH)] autorelease];
+    [_appCard setIsPackage:pkgOnly];
+    if (_session && _session->_appBundlePath) {
+        [_appCard setBundleIcon:dmg_load_bundle_icon(_session->_appBundlePath)];
+    }
 
     NSString *appDisplay = (_session && _session->_appBundlePath)
         ? [_session->_appBundlePath lastPathComponent]
         : (pkgOnly ? [_session->_pkgPath lastPathComponent] : @"No .app found");
-    _appNameLabel = make_label(NSMakeRect(8, 38, 194, 22), appDisplay, 14.0, YES, NSTextAlignmentCenter);
-    [appCard addSubview:_appNameLabel];
+    _appNameLabel = make_label(NSMakeRect(10, 36, cardW - 20, 20), appDisplay, 13.5, YES, kEdenCenterAlignment);
+    [_appNameLabel setFont:dmg_font(13.5, 0.30)];
+    [_appCard addSubview:_appNameLabel];
 
     NSString *metaDisplay = (_session && _session->_appBundlePath)
-        ? [NSString stringWithFormat:@"v%@ • %@", _session->_appVersion ?: @"1.0", format_bytes(_session->_appSizeBytes)]
-        : (pkgOnly ? @"Installer Package" : @"");
-    _appMetaLabel = make_label(NSMakeRect(8, 16, 194, 18), metaDisplay, 11.0, NO, NSTextAlignmentCenter);
-    [_appMetaLabel setTextColor:[NSColor secondaryLabelColor]];
-    [appCard addSubview:_appMetaLabel];
-    [root addSubview:appCard];
+        ? [NSString stringWithFormat:@"v%@  ·  %@", _session->_appVersion ?: @"1.0", format_bytes(_session->_appSizeBytes)]
+        : (pkgOnly ? @"Installer Package" : @"Empty volume");
+    _appMetaLabel = make_label(NSMakeRect(10, 16, cardW - 20, 16), metaDisplay, 11.0, NO, kEdenCenterAlignment);
+    [_appCard addSubview:_appMetaLabel];
+    [_backdropView addSubview:_appCard];
 
     /* Center Arrow */
-    NSTextField *arrow = make_label(NSMakeRect(240, 194, 60, 36), @"▸", 28.0, YES, NSTextAlignmentCenter);
-    [root addSubview:arrow];
+    _arrowView = [[[DMGArrowView alloc] initWithFrame:NSMakeRect(zoneX + cardW, zoneY + floor((cardH - 48.0) * 0.5), arrowW, 48.0)] autorelease];
+    [_backdropView addSubview:_arrowView];
 
-    /* Right Card: Applications Drop Target */
-    _dropTarget = [[[ApplicationsDropView alloc] initWithFrame:NSMakeRect(306, 152, 210, 120)] autorelease];
+    /* Right Card: Applications Drop Target Well */
+    _dropTarget = [[[ApplicationsDropView alloc] initWithFrame:NSMakeRect(zoneX + cardW + arrowW, zoneY, cardW, cardH)] autorelease];
     [_dropTarget setController:self];
+    [_dropTarget setIsPackageHandoff:pkgOnly];
     [_dropTarget registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
-    NSTextField *appsIcon = make_label(NSMakeRect(0, 68, 210, 36), pkgOnly ? @"[ Installer.app ]" : @"[ /Applications ]", 16.0, YES, NSTextAlignmentCenter);
-    NSTextField *appsTitle = make_label(NSMakeRect(8, 38, 194, 22), pkgOnly ? @"Package Installer" : @"Applications", 14.0, YES, NSTextAlignmentCenter);
-    NSTextField *appsHint = make_label(NSMakeRect(8, 16, 194, 18), pkgOnly ? @"Hands off to Installer.app" : @"Drop app here or click Install", 11.0, NO, NSTextAlignmentCenter);
-    [appsHint setTextColor:[NSColor secondaryLabelColor]];
-    [_dropTarget addSubview:appsIcon];
-    [_dropTarget addSubview:appsTitle];
-    [_dropTarget addSubview:appsHint];
-    [root addSubview:_dropTarget];
 
-    /* Mach-O Architecture Badge */
-    NSString *archMsg = @"";
-    NSColor *archColor = [NSColor secondaryLabelColor];
-    if (_session && _session->_appBundlePath) {
-        if (_session->_archResult.matches_host) {
-            archMsg = [NSString stringWithFormat:@"Native %s executable verified (%s)",
-                       _session->_archResult.expected_arch, _session->_archResult.found_archs];
-            archColor = [NSColor colorWithCalibratedRed:0.10 green:0.55 blue:0.24 alpha:1.0];
-        } else {
-            archMsg = [NSString stringWithFormat:@"Warning: %s",
-                       _session->_archResult.warning[0] ? _session->_archResult.warning : "Architecture mismatch"];
-            archColor = [NSColor colorWithCalibratedRed:0.80 green:0.42 blue:0.05 alpha:1.0];
-        }
-    } else if (pkgOnly) {
-        archMsg = @"Nested installer package detected — ready to hand off to Installer.app";
-        archColor = [NSColor colorWithCalibratedRed:0.10 green:0.45 blue:0.88 alpha:1.0];
-    }
-    _archBadgeLabel = make_label(NSMakeRect(24, 120, 492, 20), archMsg, 12.0, YES, NSTextAlignmentLeft);
-    [_archBadgeLabel setTextColor:archColor];
-    [root addSubview:_archBadgeLabel];
+    _appsTitleLabel = make_label(NSMakeRect(10, 36, cardW - 20, 20),
+                                 pkgOnly ? @"Installer.app" : @"Applications",
+                                 13.5, YES, kEdenCenterAlignment);
+    [_appsTitleLabel setFont:dmg_font(13.5, 0.30)];
+    _appsHintLabel = make_label(NSMakeRect(10, 16, cardW - 20, 16),
+                                pkgOnly ? @"Hands off to Installer" : @"Drop app here",
+                                11.0, NO, kEdenCenterAlignment);
+    [_dropTarget addSubview:_appsTitleLabel];
+    [_dropTarget addSubview:_appsHintLabel];
+    [_backdropView addSubview:_dropTarget];
 
-    /* Progress Bar + Status */
-    _progressBar = [[[NSProgressIndicator alloc] initWithFrame:NSMakeRect(24, 92, 492, 18)] autorelease];
+    /* Centered Architecture Badge Pill */
+    _archBadgeView = [[[DMGArchBadgeView alloc] initWithFrame:NSMakeRect(28, 118, winW - 56, 26)] autorelease];
+    [self configureArchBadge];
+    [_backdropView addSubview:_archBadgeView];
+
+    /* Progress Bar + Status Caption */
+    _progressBar = [[[NSProgressIndicator alloc] initWithFrame:NSMakeRect(28, 94, winW - 56, 12)] autorelease];
+    [_progressBar setStyle:NSProgressIndicatorStyleBar];
     [_progressBar setIndeterminate:NO];
     [_progressBar setMinValue:0.0];
     [_progressBar setMaxValue:100.0];
     [_progressBar setDoubleValue:0.0];
-    [root addSubview:_progressBar];
+    [_backdropView addSubview:_progressBar];
 
-    _statusLabel = make_label(NSMakeRect(24, 68, 492, 18),
-                              pkgOnly ? @"Ready to launch Installer.app." : @"Ready to install into /Applications.",
-                              11.5, NO, NSTextAlignmentLeft);
-    [_statusLabel setTextColor:[NSColor secondaryLabelColor]];
-    [root addSubview:_statusLabel];
+    _statusLabel = make_label(NSMakeRect(28, 70, winW - 56, 18),
+                              pkgOnly ? @"Ready to open package in Installer.app" : @"Ready to install into /Applications",
+                              11.5, NO, kEdenCenterAlignment);
+    [_backdropView addSubview:_statusLabel];
 
-    /* Action Buttons */
-    _ejectButton = [[[NSButton alloc] initWithFrame:NSMakeRect(24, 20, 96, 32)] autorelease];
+    /* Bottom Action Bar Divider + Buttons */
+    _footerDivider = [[[DMGDividerView alloc] initWithFrame:NSMakeRect(0, 58, winW, 1)] autorelease];
+    [_backdropView addSubview:_footerDivider];
+
+    _ejectButton = [[[NSButton alloc] initWithFrame:NSMakeRect(24, 15, 86, 28)] autorelease];
     [_ejectButton setTitle:@"Eject"];
     [_ejectButton setBezelStyle:NSBezelStyleRounded];
     [_ejectButton setTarget:self];
     [_ejectButton setAction:@selector(ejectVolume:)];
-    [root addSubview:_ejectButton];
+    [_backdropView addSubview:_ejectButton];
 
     if (_session && _session->_pkgPath) {
-        _pkgButton = [[[NSButton alloc] initWithFrame:NSMakeRect(130, 20, 178, 32)] autorelease];
+        _pkgButton = [[[NSButton alloc] initWithFrame:NSMakeRect(120, 15, 174, 28)] autorelease];
         [_pkgButton setTitle:@"Open Package Installer..."];
         [_pkgButton setBezelStyle:NSBezelStyleRounded];
         [_pkgButton setTarget:self];
         [_pkgButton setAction:@selector(openNestedPackage:)];
-        [root addSubview:_pkgButton];
+        [_backdropView addSubview:_pkgButton];
     }
 
-    _openButton = [[[NSButton alloc] initWithFrame:NSMakeRect(318, 20, 92, 32)] autorelease];
+    _openButton = [[[NSButton alloc] initWithFrame:NSMakeRect(winW - 24 - 182 - 10 - 82, 15, 82, 28)] autorelease];
     [_openButton setTitle:@"Open"];
     [_openButton setBezelStyle:NSBezelStyleRounded];
     [_openButton setTarget:self];
     [_openButton setAction:@selector(openInstalledApp:)];
     [_openButton setEnabled:NO];
-    [root addSubview:_openButton];
+    [_openButton setHidden:YES];
+    [_backdropView addSubview:_openButton];
 
-    _installButton = [[[NSButton alloc] initWithFrame:NSMakeRect(416, 20, 100, 32)] autorelease];
-    [_installButton setTitle:@"Install"];
+    _installButton = [[[NSButton alloc] initWithFrame:NSMakeRect(winW - 24 - 182, 15, 182, 28)] autorelease];
+    [_installButton setTitle:@"Install to Applications"];
     [_installButton setBezelStyle:NSBezelStyleRounded];
     [_installButton setKeyEquivalent:@"\r"];
     [_installButton setTarget:self];
     [_installButton setAction:@selector(startInstall:)];
     BOOL canInstallApp = (_session && _session->_appBundlePath != nil && _session->_archResult.matches_host);
     [_installButton setEnabled:canInstallApp];
-    [root addSubview:_installButton];
+    [_backdropView addSubview:_installButton];
 
+    [self applySemanticColors];
     [_window makeKeyAndOrderFront:nil];
+    [_window displayIfNeeded];
 }
 
 - (void)openDMGPath:(NSString *)path {
@@ -1017,6 +1479,12 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver:self
+           selector:@selector(systemThemeDidChange:)
+               name:@"AppleInterfaceThemeChangedNotification"
+             object:nil];
+
     if (_pendingOpenPath) {
         [self openDMGPath:_pendingOpenPath];
     } else if (!_window) {
@@ -1069,7 +1537,7 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
     }
     _installing = YES;
     [_installButton setEnabled:NO];
-    [_statusLabel setStringValue:@"Installing into /Applications..."];
+    [_statusLabel setStringValue:@"Copying to /Applications..."];
 
     NSString *srcApp = [_session->_appBundlePath copy];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
@@ -1097,8 +1565,9 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
                 [_session->_installedAppPath release];
                 _session->_installedAppPath = [destStr copy];
                 [_progressBar setDoubleValue:100.0];
-                [_statusLabel setStringValue:[NSString stringWithFormat:@"Installed %@ (LaunchServices rc=%d).",
-                                              [_session->_installedAppPath lastPathComponent], (int)ls_rc]];
+                [_statusLabel setStringValue:[NSString stringWithFormat:@"Installed %@ to /Applications",
+                                              [_session->_installedAppPath lastPathComponent]]];
+                [_openButton setHidden:NO];
                 [_openButton setEnabled:YES];
                 [_installButton setTitle:@"Installed"];
                 if (_autoInstall) {

@@ -13,18 +13,21 @@ BIN_REL = $(APP_REL)/Contents/MacOS/Installer
 PLIST_REL = $(APP_REL)/Contents/Info.plist
 
 COMMON_CFLAGS = -O2 -Wall -Wextra -Wno-deprecated-declarations -Wno-nullability-completeness \
-                -fno-objc-arc -fno-autolink -mmacosx-version-min=10.15 -isysroot "$(HOST_SDK)"
+                -fno-objc-arc -fno-autolink -mmacosx-version-min=11.0 -isysroot "$(HOST_SDK)"
 
-.PHONY: all arm64 amd64 verify clean
+.PHONY: all stage stage-arm64 stage-amd64 arm64 amd64 verify clean
 
 all: arm64 amd64
+stage: all
+stage-arm64: arm64
+stage-amd64: amd64
 
 arm64:
 	@mkdir -p "$(OBJ_DIR)/arm64" "$(SYSROOT_ARM64)/$(APP_REL)/Contents/MacOS"
 	clang -arch arm64 $(COMMON_CFLAGS) -std=c11 -c pkg_payload.c -o "$(OBJ_DIR)/arm64/pkg_payload.o"
 	clang -arch arm64 $(COMMON_CFLAGS) -c pkg_engine.m -o "$(OBJ_DIR)/arm64/pkg_engine.o"
 	clang -arch arm64 $(COMMON_CFLAGS) -c Installer.m -o "$(OBJ_DIR)/arm64/Installer.o"
-	clang -arch arm64 -mmacosx-version-min=10.15 -fno-autolink \
+	clang -arch arm64 -mmacosx-version-min=11.0 -fno-autolink \
 		-Wl,-syslibroot,"$(SYSROOT_ARM64)" \
 		-F"$(SYSROOT_ARM64)/System/Library/Frameworks" \
 		-F"$(SYSROOT_ARM64)/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks" \
@@ -45,7 +48,7 @@ amd64:
 	clang -arch x86_64 $(COMMON_CFLAGS) -std=c11 -c pkg_payload.c -o "$(OBJ_DIR)/amd64/pkg_payload.o"
 	clang -arch x86_64 $(COMMON_CFLAGS) -c pkg_engine.m -o "$(OBJ_DIR)/amd64/pkg_engine.o"
 	clang -arch x86_64 $(COMMON_CFLAGS) -c Installer.m -o "$(OBJ_DIR)/amd64/Installer.o"
-	clang -arch x86_64 -mmacosx-version-min=10.15 -fno-autolink \
+	clang -arch x86_64 -mmacosx-version-min=11.0 -fno-autolink \
 		-Wl,-syslibroot,"$(SYSROOT_AMD64)" \
 		-F"$(SYSROOT_AMD64)/System/Library/Frameworks" \
 		-F"$(SYSROOT_AMD64)/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks" \
