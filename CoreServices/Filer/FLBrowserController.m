@@ -1,0 +1,1529 @@
+// SPDX-License-Identifier: MPL-2.0
+// FLBrowserController.m -- Main Filer window controller (sidebar, toolbar, list/grid views, path/status bar).
+
+#import "FLBrowserController.h"
+#import "FLFileOps.h"
+#import "FLSidebarView.h"
+#import "FLInspectorPanel.h"
+#import <objc/message.h>
+#import <objc/runtime.h>
+#include <stdio.h>
+
+/* ABI-safe NSTableColumn width setter: EdenOS AppKit uses float, macOS SDK uses CGFloat (double). */
+static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
+    if (!col) return;
+    Method m = class_getInstanceMethod([col class], sel);
+    char argType[16] = {0};
+    if (m && method_getNumberOfArguments(m) >= 3) {
+        method_getArgumentType(m, 2, argType, sizeof(argType));
+    }
+    if (argType[0] == 'f') {
+        ((void (*)(id, SEL, float))objc_msgSend)(col, sel, (float)val);
+    } else {
+        ((void (*)(id, SEL, double))objc_msgSend)(col, sel, (double)val);
+    }
+}
+
+/* ---- Hairline 1px SplitView (transparent over frosted sidebar) ---- */
+
+@interface FLSplitView : NSSplitView
+@end
+
+@implementation FLSplitView
+- (BOOL)isOpaque { return NO; }
+- (CGFloat)dividerThickness { return 1.0; }
+- (void)drawDividerInRect:(NSRect)rect {
+    [[NSColor separatorColor] setFill];
+    NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
+}
+@end
+
+/* ---- Custom Name Cell (CoreGlyphs icon + truncated filename in NSTableView) ---- */
+
+@interface FLFileNameCell : NSTextFieldCell
+@property (nonatomic, strong, nullable) NSImage *iconImage;
+@end
+
+@implementation FLFileNameCell
+
+- (id)copyWithZone:(NSZone *)zone {
+    FLFileNameCell *copy = [super copyWithZone:zone];
+    copy.iconImage = self.iconImage;
+    return copy;
+}
+
+- (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
+    CGFloat iconSz = 16.0;
+    CGFloat textX = cellFrame.origin.x + 2.0;
+
+    if (self.iconImage) {
+        NSRect iconRect = NSMakeRect(cellFrame.origin.x + 2.0,
+                                     floor(cellFrame.origin.y + (cellFrame.size.height - iconSz) * 0.5),
+                                     iconSz, iconSz);
+        if ([self.iconImage respondsToSelector:@selector(drawInRect:fromRect:operation:fraction:respectFlipped:hints:)]) {
+            [self.iconImage drawInRect:iconRect
+                              fromRect:NSZeroRect
+                             operation:NSCompositingOperationSourceOver
+                              fraction:1.0
+                        respectFlipped:YES
+                                 hints:nil];
+        } else {
+            NSGraphicsContext *gc = [NSGraphicsContext currentContext];
+            [gc saveGraphicsState];
+            if ([controlView isFlipped]) {
+                NSAffineTransform *tx = [NSAffineTransform transform];
+                [tx translateXBy:0.0 yBy:(iconRect.origin.y * 2.0 + iconRect.size.height)];
+                [tx scaleXBy:1.0 yBy:-1.0];
+                [tx concat];
+            }
+            [self.iconImage drawInRect:iconRect
+                              fromRect:NSZeroRect
+                             operation:NSCompositingOperationSourceOver
+                              fraction:1.0];
+            [gc restoreGraphicsState];
+        }
+        textX = NSMaxX(iconRect) + 7.0;
+    }
+
+    NSRect textRect = NSMakeRect(textX,
+                                 cellFrame.origin.y,
+                                 MAX(10.0, NSMaxX(cellFrame) - textX - 4.0),
+                                 cellFrame.size.height);
+    [super drawInteriorWithFrame:textRect inView:controlView];
+}
+
+@end
+
+/* ---- Keyboard-aware NSTableView subclass ---- */
+
+@protocol FLFileTableKeyDelegate <NSObject>
+- (void)fileTableDidPressReturn;
+- (void)fileTableDidPressDelete;
+@end
+
+@interface FLFileTableView : NSTableView
+@property (nonatomic, weak, nullable) id<FLFileTableKeyDelegate> keyDelegate;
+@end
+
+@implementation FLFileTableView
+
+- (NSRange)columnsInRect:(NSRect)rect {
+    (void)rect;
+    return NSMakeRange(0, (NSUInteger)[self numberOfColumns]);
+}
+
+- (void)keyDown:(NSEvent *)event {
+    NSString *chars = [event charactersIgnoringModifiers];
+    unichar ch = (chars.length > 0) ? [chars characterAtIndex:0] : 0;
+    if (ch == '\r' || ch == '\n' || ch == 0x03) {
+        if ([self.keyDelegate respondsToSelector:@selector(fileTableDidPressReturn)]) {
+            [self.keyDelegate fileTableDidPressReturn];
+            return;
+        }
+    } else if ((ch == NSBackspaceCharacter || ch == NSDeleteCharacter) &&
+               (([event modifierFlags] & NSEventModifierFlagCommand) != 0)) {
+        if ([self.keyDelegate respondsToSelector:@selector(fileTableDidPressDelete)]) {
+            [self.keyDelegate fileTableDidPressDelete];
+            return;
+        }
+    }
+    [super keyDown:event];
+}
+
+@end
+
+/* ---- Crisp Non-Flipped Toolbar Icon Button ---- */
+
+@interface FLToolbarIconButton : NSView
+@property (nonatomic, copy) NSString *symbolName;
+@property (nonatomic, copy) NSString *tooltipText;
+@property (nonatomic, assign) BOOL enabled;
+@property (nonatomic, assign) BOOL destructive;
+@property (nonatomic, weak) id target;
+@property (nonatomic, assign) SEL action;
+@end
+
+@implementation FLToolbarIconButton
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        _enabled = YES;
+    }
+    return self;
+}
+
+- (BOOL)isOpaque { return NO; }
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+
+    /* Subtle rounded button plate */
+    NSRect plate = NSInsetRect(b, 0.5, 0.5);
+    NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:plate xRadius:6.0 yRadius:6.0];
+    NSColor *fill = [[NSColor controlBackgroundColor] colorWithAlphaComponent:self.enabled ? 0.65 : 0.30];
+    [fill setFill];
+    [bp fill];
+    [[[NSColor separatorColor] colorWithAlphaComponent:self.enabled ? 0.85 : 0.40] setStroke];
+    [bp setLineWidth:0.75];
+    [bp stroke];
+
+    NSColor *tint = self.enabled
+        ? (self.destructive ? [NSColor systemRedColor] : [NSColor labelColor])
+        : [NSColor tertiaryLabelColor];
+    NSImage *sym = FLSystemSymbolImage(self.symbolName, 14.0, tint);
+    if (sym) {
+        CGFloat sz = 15.0;
+        NSRect ir = NSMakeRect(floor((b.size.width - sz) * 0.5),
+                               floor((b.size.height - sz) * 0.5),
+                               sz, sz);
+        [sym drawInRect:ir
+               fromRect:NSZeroRect
+              operation:NSCompositingOperationSourceOver
+               fraction:self.enabled ? 1.0 : 0.45];
+    }
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    (void)event;
+    if (!self.enabled) return;
+    if (self.target && self.action) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [self.target performSelector:self.action withObject:self];
+#pragma clang diagnostic pop
+    }
+}
+
+@end
+
+/* ---- Top Toolbar Container (draws bottom hairline & title/count) ---- */
+
+@interface FLToolbarContentView : NSView
+@property (nonatomic, copy) NSString *folderTitle;
+@property (nonatomic, copy) NSString *itemCountText;
+@property (nonatomic, assign) CGFloat titleMinX;
+@property (nonatomic, assign) CGFloat titleMaxX;
+@end
+
+@implementation FLToolbarContentView
+
+- (BOOL)isOpaque { return NO; }
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+
+    /* Bottom 1px separator hairline */
+    [[NSColor separatorColor] setFill];
+    NSRectFillUsingOperation(NSMakeRect(0, 0, b.size.width, 1.0), NSCompositingOperationSourceOver);
+
+    CGFloat tx = self.titleMinX > 0 ? self.titleMinX : 82.0;
+    CGFloat maxX = self.titleMaxX > tx ? self.titleMaxX : (b.size.width - 360.0);
+    CGFloat tw = MAX(60.0, maxX - tx);
+
+    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+    [ps setLineBreakMode:NSLineBreakByTruncatingTail];
+
+    NSDictionary *titleAttrs = @{
+        NSFontAttributeName: [NSFont systemFontOfSize:14.0 weight:NSFontWeightSemibold],
+        NSForegroundColorAttributeName: [NSColor labelColor],
+        NSParagraphStyleAttributeName: ps,
+    };
+    NSDictionary *subAttrs = @{
+        NSFontAttributeName: [NSFont systemFontOfSize:11.0],
+        NSForegroundColorAttributeName: [NSColor secondaryLabelColor],
+        NSParagraphStyleAttributeName: ps,
+    };
+
+    NSString *t = self.folderTitle ?: @"Filer";
+    NSString *s = self.itemCountText ?: @"";
+    [t drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) - 1.0, tw, 19.0) withAttributes:titleAttrs];
+    [s drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) - 16.0, tw, 15.0) withAttributes:subAttrs];
+}
+
+@end
+
+/* ---- Icon Grid Tile (NON-FLIPPED so 40pt CoreGlyphs symbols render upright & crisp) ---- */
+
+@interface FLIconTileView : NSView
+@property (nonatomic, strong) FLFileItem *item;
+@property (nonatomic, assign) NSInteger index;
+@property (nonatomic, assign) BOOL selected;
+@property (nonatomic, weak) id target;
+@property (nonatomic, assign) SEL clickAction;
+@property (nonatomic, assign) SEL doubleClickAction;
+@end
+
+@implementation FLIconTileView
+
+- (BOOL)isOpaque { return NO; }
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+    if (!self.item) return;
+
+    /* Icon well (upper region) */
+    CGFloat wellW = 58.0, wellH = 54.0;
+    NSRect wellRect = NSMakeRect(floor((b.size.width - wellW) * 0.5),
+                                 b.size.height - wellH - 6.0,
+                                 wellW, wellH);
+
+    if (self.selected) {
+        NSBezierPath *wp = [NSBezierPath bezierPathWithRoundedRect:wellRect xRadius:10.0 yRadius:10.0];
+        [[[NSColor controlAccentColor] colorWithAlphaComponent:0.16] setFill];
+        [wp fill];
+        [[[NSColor controlAccentColor] colorWithAlphaComponent:0.45] setStroke];
+        [wp setLineWidth:1.0];
+        [wp stroke];
+    }
+
+    NSColor *tint = FLIconTintColor(self.item.iconCategory);
+    NSImage *sym = FLSystemSymbolImage(self.item.symbolName, 38.0, tint);
+    if (sym) {
+        CGFloat sz = 40.0;
+        NSRect ir = NSMakeRect(floor(NSMidX(wellRect) - sz * 0.5),
+                               floor(NSMidY(wellRect) - sz * 0.5),
+                               sz, sz);
+        [sym drawInRect:ir
+               fromRect:NSZeroRect
+              operation:NSCompositingOperationSourceOver
+               fraction:1.0];
+    }
+
+    /* Centered truncated label in lower region */
+    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+    [ps setAlignment:NSTextAlignmentCenter];
+    [ps setLineBreakMode:NSLineBreakByTruncatingTail];
+
+    NSFont *font = self.selected
+        ? [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium]
+        : [NSFont systemFontOfSize:11.5];
+    NSColor *fg = self.selected ? [NSColor whiteColor] : [NSColor labelColor];
+    NSDictionary *attrs = @{
+        NSFontAttributeName: font,
+        NSForegroundColorAttributeName: fg,
+        NSParagraphStyleAttributeName: ps,
+    };
+
+    NSString *name = self.item.name ?: @"";
+    NSSize textSz = [name sizeWithAttributes:attrs];
+    CGFloat maxLabelW = b.size.width - 10.0;
+    CGFloat pillW = MIN(maxLabelW, MAX(36.0, ceil(textSz.width) + 12.0));
+    CGFloat pillH = 19.0;
+    NSRect pillRect = NSMakeRect(floor((b.size.width - pillW) * 0.5), 8.0, pillW, pillH);
+
+    if (self.selected) {
+        NSBezierPath *lp = [NSBezierPath bezierPathWithRoundedRect:pillRect xRadius:5.0 yRadius:5.0];
+        [[NSColor selectedContentBackgroundColor] setFill];
+        [lp fill];
+    }
+
+    NSRect drawRect = NSMakeRect(pillRect.origin.x + 4.0,
+                                 pillRect.origin.y + floor((pillH - textSz.height) * 0.5),
+                                 pillRect.size.width - 8.0,
+                                 textSz.height + 2.0);
+    [name drawInRect:drawRect withAttributes:attrs];
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    if (self.target && self.clickAction) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [self.target performSelector:self.clickAction withObject:self];
+#pragma clang diagnostic pop
+    }
+    if ([event clickCount] >= 2 && self.target && self.doubleClickAction) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [self.target performSelector:self.doubleClickAction withObject:self];
+#pragma clang diagnostic pop
+    }
+}
+
+@end
+
+/* ---- Icon Grid Document View (flipped top-down flow of non-flipped FLIconTileView) ---- */
+
+@interface FLIconGridView : NSView
+@property (nonatomic, strong) NSArray<FLFileItem *> *items;
+@property (nonatomic, assign) NSInteger selectedIndex;
+@property (nonatomic, weak) id target;
+@property (nonatomic, assign) SEL selectionAction;
+@property (nonatomic, assign) SEL openAction;
+- (void)reloadGridForWidth:(CGFloat)containerWidth;
+@end
+
+@implementation FLIconGridView
+
+- (BOOL)isFlipped { return YES; }
+
+- (void)drawRect:(NSRect)dirtyRect {
+    [[NSColor controlBackgroundColor] setFill];
+    NSRectFill(dirtyRect);
+}
+
+- (void)reloadGridForWidth:(CGFloat)containerWidth {
+    NSArray *subs = [[self subviews] copy];
+    for (NSView *v in subs) [v removeFromSuperview];
+
+    CGFloat w = MAX(240.0, containerWidth);
+    CGFloat tileW = 108.0;
+    CGFloat tileH = 94.0;
+    CGFloat gapX = 10.0;
+    CGFloat gapY = 10.0;
+    CGFloat padX = 16.0;
+    CGFloat padY = 14.0;
+
+    NSInteger cols = MAX(1, (NSInteger)floor((w - padX * 2.0 + gapX) / (tileW + gapX)));
+    NSInteger count = (NSInteger)self.items.count;
+    NSInteger rows = (count > 0) ? ((count + cols - 1) / cols) : 1;
+    CGFloat totalH = MAX(320.0, padY * 2.0 + rows * tileH + MAX(0, rows - 1) * gapY);
+
+    [self setFrameSize:NSMakeSize(w, totalH)];
+
+    for (NSInteger i = 0; i < count; i++) {
+        NSInteger r = i / cols;
+        NSInteger c = i % cols;
+        CGFloat x = padX + c * (tileW + gapX);
+        CGFloat y = padY + r * (tileH + gapY);
+
+        FLIconTileView *tile = [[FLIconTileView alloc] initWithFrame:NSMakeRect(x, y, tileW, tileH)];
+        tile.item = self.items[(NSUInteger)i];
+        tile.index = i;
+        tile.selected = (i == self.selectedIndex);
+        tile.target = self;
+        tile.clickAction = @selector(_tileClicked:);
+        tile.doubleClickAction = @selector(_tileDoubleClicked:);
+        [self addSubview:tile];
+    }
+    [self setNeedsDisplay:YES];
+}
+
+- (void)setSelectedIndex:(NSInteger)selectedIndex {
+    _selectedIndex = selectedIndex;
+    for (NSView *v in self.subviews) {
+        if ([v isKindOfClass:[FLIconTileView class]]) {
+            FLIconTileView *t = (FLIconTileView *)v;
+            BOOL sel = (t.index == selectedIndex);
+            if (t.selected != sel) {
+                t.selected = sel;
+                [t setNeedsDisplay:YES];
+            }
+        }
+    }
+}
+
+- (void)_tileClicked:(FLIconTileView *)tile {
+    self.selectedIndex = tile.index;
+    if (self.target && self.selectionAction) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [self.target performSelector:self.selectionAction withObject:self];
+#pragma clang diagnostic pop
+    }
+}
+
+- (void)_tileDoubleClicked:(FLIconTileView *)tile {
+    self.selectedIndex = tile.index;
+    if (self.target && self.openAction) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [self.target performSelector:self.openAction withObject:self];
+#pragma clang diagnostic pop
+    }
+}
+
+@end
+
+/* ---- Clickable Breadcrumb Path Bar (NON-FLIPPED) ---- */
+
+@interface FLPathBarView : NSView
+@property (nonatomic, copy) NSString *currentPath;
+@property (nonatomic, weak) id target;
+@property (nonatomic, assign) SEL navigateAction;
+@property (nonatomic, copy, nullable) NSString *clickedPath;
+@end
+
+@interface FLPathBarView ()
+@property (nonatomic, strong) NSMutableArray<NSValue *> *segmentRects;
+@property (nonatomic, strong) NSMutableArray<NSString *> *segmentPaths;
+@end
+
+@implementation FLPathBarView
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        _segmentRects = [NSMutableArray array];
+        _segmentPaths = [NSMutableArray array];
+    }
+    return self;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+
+    [[NSColor windowBackgroundColor] setFill];
+    NSRectFill(b);
+
+    /* Top 1px separator */
+    [[NSColor separatorColor] setFill];
+    NSRectFillUsingOperation(NSMakeRect(0, b.size.height - 1.0, b.size.width, 1.0), NSCompositingOperationSourceOver);
+
+    [self.segmentRects removeAllObjects];
+    [self.segmentPaths removeAllObjects];
+
+    NSString *std = [(self.currentPath ?: @"/") stringByStandardizingPath];
+    NSMutableArray<NSString *> *parts = [NSMutableArray arrayWithObject:@"/"];
+    NSMutableArray<NSString *> *labels = [NSMutableArray arrayWithObject:@"Macintosh HD"];
+
+    if (![std isEqualToString:@"/"]) {
+        NSArray<NSString *> *comps = [std pathComponents];
+        NSString *acc = @"/";
+        for (NSString *c in comps) {
+            if ([c isEqualToString:@"/"] || c.length == 0) continue;
+            acc = [acc stringByAppendingPathComponent:c];
+            [parts addObject:acc];
+            [labels addObject:c];
+        }
+    }
+
+    CGFloat x = 12.0;
+    NSFont *font = [NSFont systemFontOfSize:11.5];
+    NSFont *lastFont = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
+    NSImage *chev = FLSystemSymbolImage(@"chevron.right", 9.0, [NSColor tertiaryLabelColor]);
+
+    for (NSUInteger i = 0; i < parts.count; i++) {
+        BOOL isLast = (i + 1 == parts.count);
+        NSString *symName = (i == 0) ? @"externaldrive" : @"folder.fill";
+        NSColor *iconCol = (i == 0) ? [NSColor secondaryLabelColor] : [NSColor systemBlueColor];
+        NSImage *icon = FLSystemSymbolImage(symName, 12.0, iconCol);
+
+        NSString *lbl = labels[i];
+        NSDictionary *attrs = @{
+            NSFontAttributeName: isLast ? lastFont : font,
+            NSForegroundColorAttributeName: isLast ? [NSColor labelColor] : [NSColor secondaryLabelColor],
+        };
+        NSSize sz = [lbl sizeWithAttributes:attrs];
+        CGFloat segW = (icon ? 16.0 : 0.0) + ceil(sz.width) + 6.0;
+        if (x + segW > b.size.width - 10.0) break;
+
+        NSRect segRect = NSMakeRect(x, 1.0, segW, b.size.height - 2.0);
+        [self.segmentRects addObject:[NSValue valueWithRect:segRect]];
+        [self.segmentPaths addObject:parts[i]];
+
+        if (icon) {
+            NSRect ir = NSMakeRect(x, floor((b.size.height - 12.0) * 0.5), 12.0, 12.0);
+            [icon drawInRect:ir fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+        }
+        CGFloat tx = x + (icon ? 16.0 : 0.0);
+        CGFloat ty = floor((b.size.height - sz.height) * 0.5);
+        [lbl drawAtPoint:NSMakePoint(tx, ty) withAttributes:attrs];
+
+        x += segW;
+        if (!isLast && chev && x + 14.0 < b.size.width - 10.0) {
+            NSRect cr = NSMakeRect(x + 1.0, floor((b.size.height - 9.0) * 0.5), 9.0, 9.0);
+            [chev drawInRect:cr fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:0.85];
+            x += 14.0;
+        }
+    }
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    NSPoint pt = [self convertPoint:[event locationInWindow] fromView:nil];
+    for (NSUInteger i = 0; i < self.segmentRects.count; i++) {
+        NSRect r = [self.segmentRects[i] rectValue];
+        if (NSPointInRect(pt, r)) {
+            self.clickedPath = self.segmentPaths[i];
+            if (self.target && self.navigateAction) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+                [self.target performSelector:self.navigateAction withObject:self];
+#pragma clang diagnostic pop
+            }
+            return;
+        }
+    }
+}
+
+@end
+
+/* ---- Bottom Status Bar (NON-FLIPPED) ---- */
+
+@interface FLStatusBarView : NSView
+@property (nonatomic, copy) NSString *statusText;
+@end
+
+@implementation FLStatusBarView
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+
+    [[NSColor underPageBackgroundColor] setFill];
+    NSRectFill(b);
+
+    [[NSColor separatorColor] setFill];
+    NSRectFillUsingOperation(NSMakeRect(0, b.size.height - 1.0, b.size.width, 1.0), NSCompositingOperationSourceOver);
+
+    NSDictionary *attrs = @{
+        NSFontAttributeName: [NSFont systemFontOfSize:11.0],
+        NSForegroundColorAttributeName: [NSColor secondaryLabelColor],
+    };
+    NSString *s = self.statusText ?: @"";
+    NSSize sz = [s sizeWithAttributes:attrs];
+    CGFloat tx = MAX(12.0, floor((b.size.width - sz.width) * 0.5));
+    CGFloat ty = floor((b.size.height - sz.height) * 0.5);
+    [s drawAtPoint:NSMakePoint(tx, ty) withAttributes:attrs];
+}
+
+@end
+
+/* ---- Drag-and-Drop Content Container ---- */
+
+@protocol FLDropTargetDelegate <NSObject>
+- (BOOL)handleDroppedFileURLs:(NSArray<NSURL *> *)urls;
+@end
+
+@interface FLDropContainerView : NSView
+@property (nonatomic, weak, nullable) id<FLDropTargetDelegate> dropDelegate;
+@end
+
+@implementation FLDropContainerView
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    NSPasteboard *pb = [sender draggingPasteboard];
+    if ([[pb types] containsObject:NSPasteboardTypeFileURL]) {
+        return NSDragOperationCopy;
+    }
+    return NSDragOperationNone;
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    NSPasteboard *pb = [sender draggingPasteboard];
+    if (![[pb types] containsObject:NSPasteboardTypeFileURL]) return NO;
+    NSArray *urls = [pb readObjectsForClasses:@[[NSURL class]] options:nil];
+    if (urls.count > 0 && [self.dropDelegate respondsToSelector:@selector(handleDroppedFileURLs:)]) {
+        return [self.dropDelegate handleDroppedFileURLs:urls];
+    }
+    return NO;
+}
+
+@end
+
+/* ========================================================================= */
+/* FLBrowserController                                                       */
+/* ========================================================================= */
+
+@interface FLBrowserController () <FLSidebarViewDelegate, FLFileTableKeyDelegate, FLDropTargetDelegate>
+
+@property (nonatomic, readwrite, strong) NSWindow *window;
+@property (nonatomic, readwrite, copy) NSString *currentPath;
+@property (nonatomic, readwrite, assign) FLViewMode viewMode;
+@property (nonatomic, readwrite, strong) NSArray<FLFileItem *> *displayedItems;
+
+@property (nonatomic, strong) NSArray<FLFileItem *> *allItems;
+@property (nonatomic, strong) NSMutableArray<NSString *> *history;
+@property (nonatomic, assign) NSInteger historyIndex;
+@property (nonatomic, assign) FLSortKey sortKey;
+@property (nonatomic, assign) BOOL sortAscending;
+@property (nonatomic, copy) NSString *searchQuery;
+
+@property (nonatomic, strong) FLSplitView *splitView;
+@property (nonatomic, strong) FLSidebarView *sidebarView;
+@property (nonatomic, strong) FLDropContainerView *rightContainer;
+
+/* Toolbar */
+@property (nonatomic, strong) NSVisualEffectView *toolbarEffectView;
+@property (nonatomic, strong) FLToolbarContentView *toolbarContent;
+@property (nonatomic, strong) FLToolbarIconButton *backButton;
+@property (nonatomic, strong) FLToolbarIconButton *forwardButton;
+@property (nonatomic, strong) NSSegmentedControl *viewModeControl;
+@property (nonatomic, strong) FLToolbarIconButton *createFolderButton;
+@property (nonatomic, strong) FLToolbarIconButton *infoButton;
+@property (nonatomic, strong) FLToolbarIconButton *trashButton;
+@property (nonatomic, strong) NSButton *emptyTrashButton;
+@property (nonatomic, strong) NSSearchField *searchField;
+
+/* Content views */
+@property (nonatomic, strong) NSScrollView *listScrollView;
+@property (nonatomic, strong) FLFileTableView *tableView;
+@property (nonatomic, strong) NSScrollView *gridScrollView;
+@property (nonatomic, strong) FLIconGridView *gridView;
+
+/* Bottom bars */
+@property (nonatomic, strong) FLPathBarView *pathBarView;
+@property (nonatomic, strong) FLStatusBarView *statusBarView;
+
+/* Inspector */
+@property (nonatomic, strong) FLInspectorPanel *inspectorPanel;
+
+@end
+
+@implementation FLBrowserController
+
+- (instancetype)initWithInitialPath:(nullable NSString *)initialPath {
+    self = [super init];
+    if (self) {
+        _history = [NSMutableArray array];
+        _historyIndex = -1;
+        _sortKey = FLSortKeyName;
+        _sortAscending = YES;
+        _viewMode = FLViewModeList;
+        _searchQuery = @"";
+        _allItems = @[];
+        _displayedItems = @[];
+        _inspectorPanel = [[FLInspectorPanel alloc] init];
+
+        NSString *start = (initialPath.length > 0) ? initialPath : @"/Applications";
+        if (![[NSFileManager defaultManager] fileExistsAtPath:start]) {
+            start = [FLFileModel homeDirectory];
+        }
+        [self _buildWindow];
+        [self navigateToPath:start pushHistory:YES];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)_buildWindow {
+    NSRect winRect = NSMakeRect(160, 118, 960, 584);
+    NSUInteger style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                       NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+
+    self.window = [[NSWindow alloc] initWithContentRect:winRect
+                                              styleMask:style
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+    [self.window setTitle:@"Filer"];
+    [self.window setMinSize:NSMakeSize(760, 480)];
+    [self.window setDelegate:self];
+    FLApplyAppearance(FLIsDarkMode(), self.window);
+    [self.window setBackgroundColor:[NSColor windowBackgroundColor]];
+    [self.window registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+
+    NSView *content = [self.window contentView];
+    NSRect cb = [content bounds];
+
+    self.splitView = [[FLSplitView alloc] initWithFrame:cb];
+    [self.splitView setVertical:YES];
+    [self.splitView setDividerStyle:NSSplitViewDividerStyleThin];
+    [self.splitView setDelegate:self];
+    [self.splitView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+
+    /* Left frosted sidebar (212pt) */
+    CGFloat sidebarW = 212.0;
+    self.sidebarView = [[FLSidebarView alloc] initWithFrame:NSMakeRect(0, 0, sidebarW, cb.size.height)];
+    self.sidebarView.delegate = self;
+    [self.sidebarView setAutoresizingMask:NSViewHeightSizable];
+
+    /* Right content container */
+    CGFloat rightW = cb.size.width - sidebarW - 1.0;
+    self.rightContainer = [[FLDropContainerView alloc] initWithFrame:NSMakeRect(sidebarW + 1.0, 0, rightW, cb.size.height)];
+    self.rightContainer.dropDelegate = self;
+    [self.rightContainer registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+    [self.rightContainer setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+
+    [self _buildToolbarInContainer:self.rightContainer];
+    [self _buildBottomBarsInContainer:self.rightContainer];
+    [self _buildContentViewsInContainer:self.rightContainer];
+
+    [self.splitView addSubview:self.sidebarView];
+    [self.splitView addSubview:self.rightContainer];
+    [self.splitView adjustSubviews];
+    [content addSubview:self.splitView];
+}
+
+- (void)_buildToolbarInContainer:(NSView *)container {
+    NSRect cb = [container bounds];
+    CGFloat tbH = 50.0;
+
+    self.toolbarEffectView = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, cb.size.height - tbH, cb.size.width, tbH)];
+    [self.toolbarEffectView setMaterial:NSVisualEffectMaterialHeaderView];
+    [self.toolbarEffectView setBlendingMode:NSVisualEffectBlendingModeWithinWindow];
+    [self.toolbarEffectView setState:NSVisualEffectStateFollowsWindowActiveState];
+    [self.toolbarEffectView setAutoresizingMask:(NSViewWidthSizable | NSViewMinYMargin)];
+
+    self.toolbarContent = [[FLToolbarContentView alloc] initWithFrame:[self.toolbarEffectView bounds]];
+    [self.toolbarContent setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+    [self.toolbarEffectView addSubview:self.toolbarContent];
+
+    /* Back & Forward buttons */
+    self.backButton = [[FLToolbarIconButton alloc] initWithFrame:NSMakeRect(12, 11, 28, 28)];
+    self.backButton.symbolName = @"chevron.left";
+    self.backButton.enabled = NO;
+    self.backButton.target = self;
+    self.backButton.action = @selector(goBack:);
+    [self.toolbarContent addSubview:self.backButton];
+
+    self.forwardButton = [[FLToolbarIconButton alloc] initWithFrame:NSMakeRect(44, 11, 28, 28)];
+    self.forwardButton.symbolName = @"chevron.right";
+    self.forwardButton.enabled = NO;
+    self.forwardButton.target = self;
+    self.forwardButton.action = @selector(goForward:);
+    [self.toolbarContent addSubview:self.forwardButton];
+
+    /* Right-side controls laid out from right to left */
+    CGFloat rightEdge = cb.size.width - 12.0;
+
+    /* Live search field */
+    CGFloat searchW = 166.0;
+    self.searchField = [[NSSearchField alloc] initWithFrame:NSMakeRect(rightEdge - searchW, 12, searchW, 26)];
+    [[self.searchField cell] setPlaceholderString:@"Filter"];
+    [self.searchField setAutoresizingMask:NSViewMinXMargin];
+    [self.searchField setTarget:self];
+    [self.searchField setAction:@selector(_searchFieldAction:)];
+    [self.toolbarContent addSubview:self.searchField];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(_searchTextDidChange:)
+                                                 name:NSControlTextDidChangeNotification
+                                               object:self.searchField];
+    rightEdge -= (searchW + 10.0);
+
+    /* Action buttons: Trash, Info, New Folder */
+    self.trashButton = [[FLToolbarIconButton alloc] initWithFrame:NSMakeRect(rightEdge - 28, 11, 28, 28)];
+    self.trashButton.symbolName = @"trash";
+    self.trashButton.destructive = YES;
+    self.trashButton.target = self;
+    self.trashButton.action = @selector(moveSelectedToTrash:);
+    [self.trashButton setAutoresizingMask:NSViewMinXMargin];
+    [self.toolbarContent addSubview:self.trashButton];
+    rightEdge -= 34.0;
+
+    self.infoButton = [[FLToolbarIconButton alloc] initWithFrame:NSMakeRect(rightEdge - 28, 11, 28, 28)];
+    self.infoButton.symbolName = @"info.circle";
+    self.infoButton.target = self;
+    self.infoButton.action = @selector(showGetInfo:);
+    [self.infoButton setAutoresizingMask:NSViewMinXMargin];
+    [self.toolbarContent addSubview:self.infoButton];
+    rightEdge -= 34.0;
+
+    self.createFolderButton = [[FLToolbarIconButton alloc] initWithFrame:NSMakeRect(rightEdge - 28, 11, 28, 28)];
+    self.createFolderButton.symbolName = @"folder.badge.plus";
+    self.createFolderButton.target = self;
+    self.createFolderButton.action = @selector(newFolder:);
+    [self.createFolderButton setAutoresizingMask:NSViewMinXMargin];
+    [self.toolbarContent addSubview:self.createFolderButton];
+    rightEdge -= 38.0;
+
+    /* View-mode NSSegmentedControl (List | Grid) */
+    CGFloat segW = 92.0;
+    self.viewModeControl = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(rightEdge - segW, 12, segW, 26)];
+    [self.viewModeControl setSegmentCount:2];
+    [self.viewModeControl setWidth:44.0 forSegment:0];
+    [self.viewModeControl setWidth:44.0 forSegment:1];
+    [self.viewModeControl setLabel:@"List" forSegment:0];
+    [self.viewModeControl setLabel:@"Grid" forSegment:1];
+    [self.viewModeControl setSelectedSegment:0];
+    [self.viewModeControl setTarget:self];
+    [self.viewModeControl setAction:@selector(_viewModeSegmentChanged:)];
+    [self.viewModeControl setAutoresizingMask:NSViewMinXMargin];
+    [self.toolbarContent addSubview:self.viewModeControl];
+    rightEdge -= (segW + 10.0);
+
+    /* Empty Trash button (hidden unless viewing ~/.Trash) */
+    self.emptyTrashButton = [[NSButton alloc] initWithFrame:NSMakeRect(rightEdge - 86, 12, 86, 26)];
+    [self.emptyTrashButton setTitle:@"Empty Trash"];
+    [self.emptyTrashButton setBezelStyle:NSBezelStyleRounded];
+    [self.emptyTrashButton setTarget:self];
+    [self.emptyTrashButton setAction:@selector(emptyTrash:)];
+    [self.emptyTrashButton setHidden:YES];
+    [self.emptyTrashButton setAutoresizingMask:NSViewMinXMargin];
+    [self.toolbarContent addSubview:self.emptyTrashButton];
+
+    self.toolbarContent.titleMinX = 82.0;
+    self.toolbarContent.titleMaxX = rightEdge - 8.0;
+
+    [container addSubview:self.toolbarEffectView];
+}
+
+- (void)_buildBottomBarsInContainer:(NSView *)container {
+    NSRect cb = [container bounds];
+
+    self.statusBarView = [[FLStatusBarView alloc] initWithFrame:NSMakeRect(0, 0, cb.size.width, 24.0)];
+    [self.statusBarView setAutoresizingMask:(NSViewWidthSizable | NSViewMaxYMargin)];
+    [container addSubview:self.statusBarView];
+
+    self.pathBarView = [[FLPathBarView alloc] initWithFrame:NSMakeRect(0, 24.0, cb.size.width, 26.0)];
+    self.pathBarView.target = self;
+    self.pathBarView.navigateAction = @selector(_pathBarClicked:);
+    [self.pathBarView setAutoresizingMask:(NSViewWidthSizable | NSViewMaxYMargin)];
+    [container addSubview:self.pathBarView];
+}
+
+- (void)_buildContentViewsInContainer:(NSView *)container {
+    NSRect cb = [container bounds];
+    CGFloat bottomH = 50.0;
+    CGFloat topH = 50.0;
+    NSRect contentRect = NSMakeRect(0, bottomH, cb.size.width, MAX(120.0, cb.size.height - topH - bottomH));
+
+    /* ---- List View (NSTableView) ---- */
+    self.listScrollView = [[NSScrollView alloc] initWithFrame:contentRect];
+    [self.listScrollView setHasVerticalScroller:YES];
+    [self.listScrollView setHasHorizontalScroller:NO];
+    [self.listScrollView setAutohidesScrollers:YES];
+    [self.listScrollView setBorderType:NSNoBorder];
+    [self.listScrollView setDrawsBackground:YES];
+    [self.listScrollView setBackgroundColor:[NSColor controlBackgroundColor]];
+    [self.listScrollView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+
+    self.tableView = [[FLFileTableView alloc] initWithFrame:[self.listScrollView bounds]];
+    self.tableView.keyDelegate = self;
+    [self.tableView setRowHeight:26.0];
+    [self.tableView setIntercellSpacing:NSMakeSize(6.0, 2.0)];
+    [self.tableView setUsesAlternatingRowBackgroundColors:YES];
+    [self.tableView setAllowsMultipleSelection:NO];
+    [self.tableView setAllowsColumnSelection:NO];
+    [self.tableView setAllowsColumnReordering:NO];
+    [self.tableView setBackgroundColor:[NSColor controlBackgroundColor]];
+    if ([self.tableView respondsToSelector:@selector(setStyle:)]) {
+        [self.tableView setStyle:NSTableViewStyleInset];
+    }
+
+    NSTableColumn *nameCol = [[NSTableColumn alloc] initWithIdentifier:@"name"];
+    [[nameCol headerCell] setStringValue:@"Name ▴"];
+    FLSetColumnFloatProp(nameCol, @selector(setMinWidth:), 160.0);
+    FLSetColumnFloatProp(nameCol, @selector(setWidth:), 270.0);
+    [nameCol setEditable:NO];
+    FLFileNameCell *nameCell = [[FLFileNameCell alloc] initTextCell:@""];
+    [nameCell setFont:[NSFont systemFontOfSize:13.0]];
+    [nameCell setLineBreakMode:NSLineBreakByTruncatingTail];
+    [nameCol setDataCell:nameCell];
+    [self.tableView addTableColumn:nameCol];
+
+    NSTableColumn *modCol = [[NSTableColumn alloc] initWithIdentifier:@"modified"];
+    [[modCol headerCell] setStringValue:@"Date Modified"];
+    FLSetColumnFloatProp(modCol, @selector(setMinWidth:), 120.0);
+    FLSetColumnFloatProp(modCol, @selector(setWidth:), 186.0);
+    [modCol setEditable:NO];
+    [[modCol dataCell] setFont:[NSFont systemFontOfSize:12.0]];
+    [[modCol dataCell] setLineBreakMode:NSLineBreakByTruncatingTail];
+    [self.tableView addTableColumn:modCol];
+
+    NSTableColumn *sizeCol = [[NSTableColumn alloc] initWithIdentifier:@"size"];
+    [[sizeCol headerCell] setStringValue:@"Size"];
+    FLSetColumnFloatProp(sizeCol, @selector(setMinWidth:), 64.0);
+    FLSetColumnFloatProp(sizeCol, @selector(setWidth:), 86.0);
+    [sizeCol setEditable:NO];
+    [[sizeCol dataCell] setFont:[NSFont systemFontOfSize:12.0]];
+    [[sizeCol dataCell] setAlignment:NSTextAlignmentRight];
+    [self.tableView addTableColumn:sizeCol];
+
+    NSTableColumn *kindCol = [[NSTableColumn alloc] initWithIdentifier:@"kind"];
+    [[kindCol headerCell] setStringValue:@"Kind"];
+    FLSetColumnFloatProp(kindCol, @selector(setMinWidth:), 80.0);
+    FLSetColumnFloatProp(kindCol, @selector(setWidth:), 164.0);
+    [kindCol setEditable:NO];
+    [[kindCol dataCell] setFont:[NSFont systemFontOfSize:12.0]];
+    [[kindCol dataCell] setLineBreakMode:NSLineBreakByTruncatingTail];
+    [self.tableView addTableColumn:kindCol];
+
+    [self.tableView setDataSource:self];
+    [self.tableView setDelegate:self];
+    [self.tableView setTarget:self];
+    [self.tableView setDoubleAction:@selector(openSelectedItem:)];
+    [self.listScrollView setDocumentView:self.tableView];
+    [container addSubview:self.listScrollView];
+
+    /* ---- Icon Grid View ---- */
+    self.gridScrollView = [[NSScrollView alloc] initWithFrame:contentRect];
+    [self.gridScrollView setHasVerticalScroller:YES];
+    [self.gridScrollView setHasHorizontalScroller:NO];
+    [self.gridScrollView setAutohidesScrollers:YES];
+    [self.gridScrollView setBorderType:NSNoBorder];
+    [self.gridScrollView setDrawsBackground:YES];
+    [self.gridScrollView setBackgroundColor:[NSColor controlBackgroundColor]];
+    [self.gridScrollView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+    [self.gridScrollView setHidden:YES];
+
+    self.gridView = [[FLIconGridView alloc] initWithFrame:NSMakeRect(0, 0, contentRect.size.width, contentRect.size.height)];
+    self.gridView.selectedIndex = -1;
+    self.gridView.target = self;
+    self.gridView.selectionAction = @selector(_gridSelectionChanged:);
+    self.gridView.openAction = @selector(openSelectedItem:);
+    [self.gridScrollView setDocumentView:self.gridView];
+    [container addSubview:self.gridScrollView];
+}
+
+- (void)_layoutTableColumns {
+    CGFloat avail = self.listScrollView.bounds.size.width - 28.0;
+    if (avail < 400.0) avail = 700.0;
+    CGFloat sizeW = 86.0;
+    CGFloat modW = 190.0;
+    CGFloat kindW = 152.0;
+    CGFloat nameW = MAX(180.0, avail - sizeW - modW - kindW);
+
+    NSTableColumn *nameCol = [self.tableView tableColumnWithIdentifier:@"name"];
+    NSTableColumn *modCol  = [self.tableView tableColumnWithIdentifier:@"modified"];
+    NSTableColumn *sizeCol = [self.tableView tableColumnWithIdentifier:@"size"];
+    NSTableColumn *kindCol = [self.tableView tableColumnWithIdentifier:@"kind"];
+
+    FLSetColumnFloatProp(nameCol, @selector(setWidth:), nameW);
+    FLSetColumnFloatProp(modCol,  @selector(setWidth:), modW);
+    FLSetColumnFloatProp(sizeCol, @selector(setWidth:), sizeW);
+    FLSetColumnFloatProp(kindCol, @selector(setWidth:), kindW);
+
+    [self.tableView tile];
+    [self.tableView setNeedsDisplay:YES];
+    [[self.tableView headerView] setNeedsDisplay:YES];
+}
+
+- (void)showWindow {
+    [self.window center];
+    NSRect f = [self.window frame];
+    if (f.origin.y < 116.0) {
+        f.origin.y = 116.0;
+        [self.window setFrame:f display:NO];
+    }
+    [self _layoutTableColumns];
+    [NSApp activateIgnoringOtherApps:YES];
+    [self.window makeKeyAndOrderFront:nil];
+    [self.window makeMainWindow];
+    if (self.displayedItems.count > 0) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+        [self.tableView reloadData];
+    }
+    [self.window displayIfNeeded];
+    [self _emitGateMarker:@"LAUNCH_READY" detail:self.currentPath];
+}
+
+- (void)_emitGateMarker:(NSString *)key detail:(NSString *)detail {
+    if (getenv("FILER_GATE_READY_MARKER")) {
+        fprintf(stderr, "FILER_%s=%s\n", [key UTF8String], [(detail ?: @"") UTF8String]);
+        fflush(stderr);
+    }
+}
+
+/* ========================================================================= */
+/* Navigation & Directory Loading                                            */
+/* ========================================================================= */
+
+- (void)navigateToPath:(NSString *)path pushHistory:(BOOL)pushHistory {
+    if (!path || path.length == 0) return;
+    NSString *std = [path stringByStandardizingPath];
+    BOOL isDir = NO;
+    if (![[NSFileManager defaultManager] fileExistsAtPath:std isDirectory:&isDir] || !isDir) {
+        return;
+    }
+
+    self.currentPath = std;
+    if (pushHistory) {
+        if (self.historyIndex >= 0 && self.historyIndex < (NSInteger)self.history.count - 1) {
+            NSRange tail = NSMakeRange((NSUInteger)(self.historyIndex + 1),
+                                       self.history.count - (NSUInteger)(self.historyIndex + 1));
+            [self.history removeObjectsInRange:tail];
+        }
+        if (self.history.count == 0 || ![[self.history lastObject] isEqualToString:std]) {
+            [self.history addObject:std];
+            self.historyIndex = (NSInteger)self.history.count - 1;
+        }
+    }
+
+    self.searchQuery = @"";
+    [self.searchField setStringValue:@""];
+    self.sidebarView.selectedPath = std;
+    self.pathBarView.currentPath = std;
+    [self.pathBarView setNeedsDisplay:YES];
+
+    NSString *title = [FLFileModel displayTitleForPath:std];
+    [self.window setTitle:[NSString stringWithFormat:@"Filer — %@", title]];
+    self.toolbarContent.folderTitle = title;
+
+    BOOL isTrash = [[std stringByStandardizingPath] isEqualToString:[[FLFileModel trashDirectory] stringByStandardizingPath]];
+    [self.emptyTrashButton setHidden:!isTrash];
+    self.toolbarContent.titleMaxX = self.viewModeControl.frame.origin.x - (isTrash ? 104.0 : 12.0);
+
+    [self _updateNavigationButtons];
+    [self reloadDirectory];
+    [self _emitGateMarker:@"NAV_READY" detail:std];
+}
+
+- (void)_updateNavigationButtons {
+    self.backButton.enabled = (self.historyIndex > 0);
+    self.forwardButton.enabled = (self.historyIndex >= 0 && self.historyIndex < (NSInteger)self.history.count - 1);
+    [self.backButton setNeedsDisplay:YES];
+    [self.forwardButton setNeedsDisplay:YES];
+}
+
+- (void)goBack:(nullable id)sender {
+    (void)sender;
+    if (self.historyIndex > 0) {
+        self.historyIndex--;
+        [self navigateToPath:self.history[(NSUInteger)self.historyIndex] pushHistory:NO];
+    }
+}
+
+- (void)goForward:(nullable id)sender {
+    (void)sender;
+    if (self.historyIndex >= 0 && self.historyIndex < (NSInteger)self.history.count - 1) {
+        self.historyIndex++;
+        [self navigateToPath:self.history[(NSUInteger)self.historyIndex] pushHistory:NO];
+    }
+}
+
+- (void)goEnclosingFolder:(nullable id)sender {
+    (void)sender;
+    if (!self.currentPath || [self.currentPath isEqualToString:@"/"]) return;
+    NSString *parent = [self.currentPath stringByDeletingLastPathComponent];
+    if (parent.length == 0) parent = @"/";
+    [self navigateToPath:parent pushHistory:YES];
+}
+
+- (void)reloadDirectory {
+    NSError *err = nil;
+    self.allItems = [FLFileModel contentsOfDirectoryAtPath:self.currentPath showHidden:NO error:&err];
+    [self _applyFilterAndSort];
+}
+
+- (void)_applyFilterAndSort {
+    NSArray<FLFileItem *> *filtered = [FLFileModel filterItems:self.allItems withQuery:self.searchQuery];
+    self.displayedItems = [FLFileModel sortItems:filtered byKey:self.sortKey ascending:self.sortAscending];
+
+    [self.tableView reloadData];
+    if (self.displayedItems.count > 0 && [self.tableView selectedRow] < 0) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    }
+
+    self.gridView.items = self.displayedItems;
+    NSInteger selIdx = [self.tableView selectedRow];
+    self.gridView.selectedIndex = (selIdx >= 0 && selIdx < (NSInteger)self.displayedItems.count) ? selIdx : -1;
+    [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
+
+    [self _updateStatusAndCounts];
+    [self.toolbarContent setNeedsDisplay:YES];
+}
+
+- (void)_updateStatusAndCounts {
+    NSUInteger n = self.displayedItems.count;
+    NSString *countStr = (n == 1) ? @"1 item" : [NSString stringWithFormat:@"%lu items", (unsigned long)n];
+    self.toolbarContent.itemCountText = countStr;
+
+    NSString *freeStr = [FLFileModel freeSpaceStringForPath:self.currentPath];
+    FLFileItem *sel = [self _selectedItem];
+    if (sel) {
+        self.statusBarView.statusText = [NSString stringWithFormat:@"1 of %@ selected  •  %@", countStr, freeStr];
+    } else {
+        self.statusBarView.statusText = [NSString stringWithFormat:@"%@, %@", countStr, freeStr];
+    }
+    [self.statusBarView setNeedsDisplay:YES];
+    [self.toolbarContent setNeedsDisplay:YES];
+}
+
+- (nullable FLFileItem *)_selectedItem {
+    NSInteger idx = (self.viewMode == FLViewModeList) ? [self.tableView selectedRow] : self.gridView.selectedIndex;
+    if (idx >= 0 && idx < (NSInteger)self.displayedItems.count) {
+        return self.displayedItems[(NSUInteger)idx];
+    }
+    return nil;
+}
+
+- (void)setViewMode:(FLViewMode)mode {
+    _viewMode = mode;
+    [self.viewModeControl setSelectedSegment:(mode == FLViewModeList ? 0 : 1)];
+    if (mode == FLViewModeList) {
+        [self.listScrollView setHidden:NO];
+        [self.gridScrollView setHidden:YES];
+        if (self.gridView.selectedIndex >= 0 && self.gridView.selectedIndex < (NSInteger)self.displayedItems.count) {
+            [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.gridView.selectedIndex]
+                        byExtendingSelection:NO];
+        }
+        [self.tableView reloadData];
+    } else {
+        [self.listScrollView setHidden:YES];
+        [self.gridScrollView setHidden:NO];
+        NSInteger r = [self.tableView selectedRow];
+        self.gridView.items = self.displayedItems;
+        self.gridView.selectedIndex = (r >= 0 && r < (NSInteger)self.displayedItems.count) ? r : (self.displayedItems.count > 0 ? 0 : -1);
+        [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
+    }
+    [self _updateStatusAndCounts];
+    [self.window displayIfNeeded];
+    [self _emitGateMarker:@"VIEW_READY" detail:(mode == FLViewModeList ? @"list" : @"grid")];
+}
+
+- (void)_viewModeSegmentChanged:(NSSegmentedControl *)sender {
+    [self setViewMode:([sender selectedSegment] == 1 ? FLViewModeGrid : FLViewModeList)];
+}
+
+- (void)setSearchQuery:(NSString *)query {
+    _searchQuery = [query copy] ?: @"";
+    if (![[self.searchField stringValue] isEqualToString:_searchQuery]) {
+        [self.searchField setStringValue:_searchQuery];
+    }
+    [self _applyFilterAndSort];
+    [self _emitGateMarker:@"SEARCH_READY" detail:[NSString stringWithFormat:@"%lu", (unsigned long)self.displayedItems.count]];
+}
+
+- (void)focusSearchField:(nullable id)sender {
+    (void)sender;
+    [self.window makeFirstResponder:self.searchField];
+}
+
+- (void)_searchFieldAction:(id)sender {
+    (void)sender;
+    _searchQuery = [[self.searchField stringValue] copy] ?: @"";
+    [self _applyFilterAndSort];
+}
+
+- (void)_searchTextDidChange:(NSNotification *)note {
+    (void)note;
+    _searchQuery = [[self.searchField stringValue] copy] ?: @"";
+    [self _applyFilterAndSort];
+}
+
+- (void)_pathBarClicked:(FLPathBarView *)bar {
+    if (bar.clickedPath.length > 0) {
+        [self navigateToPath:bar.clickedPath pushHistory:YES];
+    }
+}
+
+- (void)_gridSelectionChanged:(FLIconGridView *)grid {
+    if (grid.selectedIndex >= 0 && grid.selectedIndex < (NSInteger)self.displayedItems.count) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)grid.selectedIndex]
+                    byExtendingSelection:NO];
+    }
+    [self _updateStatusAndCounts];
+}
+
+/* ========================================================================= */
+/* File Actions                                                              */
+/* ========================================================================= */
+
+- (void)newFolder:(nullable id)sender {
+    (void)sender;
+    NSString *created = nil;
+    NSError *err = nil;
+    if ([FLFileOps createNewFolderInDirectory:self.currentPath baseName:@"untitled folder" createdPath:&created error:&err]) {
+        [self reloadDirectory];
+        [self _selectItemAtPath:created];
+    } else if (err) {
+        NSLog(@"Filer: New Folder error: %@", [err localizedDescription]);
+    }
+}
+
+- (void)_selectItemAtPath:(nullable NSString *)path {
+    if (!path) return;
+    for (NSUInteger i = 0; i < self.displayedItems.count; i++) {
+        if ([self.displayedItems[i].path isEqualToString:path]) {
+            [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:i] byExtendingSelection:NO];
+            [self.tableView scrollRowToVisible:(int)i];
+            self.gridView.selectedIndex = (NSInteger)i;
+            [self _updateStatusAndCounts];
+            break;
+        }
+    }
+}
+
+- (void)openSelectedItem:(nullable id)sender {
+    (void)sender;
+    FLFileItem *item = [self _selectedItem];
+    if (!item) return;
+
+    if (item.isDirectory && !item.isPackage) {
+        [self navigateToPath:item.path pushHistory:YES];
+        return;
+    }
+
+    NSError *err = nil;
+    if (![FLFileOps openItem:item error:&err] && err) {
+        NSLog(@"Filer: Open item failed: %@", [err localizedDescription]);
+    }
+}
+
+- (void)showGetInfo:(nullable id)sender {
+    (void)sender;
+    FLFileItem *item = [self _selectedItem];
+    if (!item) {
+        item = [FLFileItem itemWithPath:self.currentPath];
+    }
+    if (item) {
+        [self.inspectorPanel inspectItem:item relativeToWindow:self.window];
+        [self _emitGateMarker:@"INFO_READY" detail:item.name];
+    }
+}
+
+- (void)closeGetInfo:(nullable id)sender {
+    (void)sender;
+    [self.inspectorPanel closePanel];
+    [self _emitGateMarker:@"INFO_CLOSED" detail:@"1"];
+}
+
+- (void)renameSelectedItem:(nullable id)sender {
+    (void)sender;
+    FLFileItem *item = [self _selectedItem];
+    if (!item) return;
+
+    NSAlert *alert = [[NSAlert alloc] init];
+    [alert setMessageText:[NSString stringWithFormat:@"Rename \"%@\"", item.name]];
+    [alert setInformativeText:@"Enter a new name for this item:"];
+    [alert addButtonWithTitle:@"Rename"];
+    [alert addButtonWithTitle:@"Cancel"];
+
+    NSTextField *input = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)];
+    [input setStringValue:item.name];
+    [alert setAccessoryView:input];
+
+    if ([alert runModal] == NSAlertFirstButtonReturn) {
+        NSString *newName = [input stringValue];
+        NSString *newPath = nil;
+        NSError *err = nil;
+        if ([FLFileOps renameItemAtPath:item.path toNewName:newName newPath:&newPath error:&err]) {
+            [self reloadDirectory];
+            [self _selectItemAtPath:newPath];
+        } else if (err) {
+            NSLog(@"Filer: Rename error: %@", [err localizedDescription]);
+        }
+    }
+}
+
+- (void)duplicateSelectedItem:(nullable id)sender {
+    (void)sender;
+    FLFileItem *item = [self _selectedItem];
+    if (!item) return;
+    NSString *newPath = nil;
+    NSError *err = nil;
+    if ([FLFileOps duplicateItemAtPath:item.path newPath:&newPath error:&err]) {
+        [self reloadDirectory];
+        [self _selectItemAtPath:newPath];
+    }
+}
+
+- (void)copySelectedItem:(nullable id)sender {
+    (void)sender;
+    FLFileItem *item = [self _selectedItem];
+    if (!item) return;
+    [FLFileOps copyPathsToPasteboard:@[item.path] cut:NO];
+}
+
+- (void)cutSelectedItem:(nullable id)sender {
+    (void)sender;
+    FLFileItem *item = [self _selectedItem];
+    if (!item) return;
+    [FLFileOps copyPathsToPasteboard:@[item.path] cut:YES];
+}
+
+- (void)pasteItems:(nullable id)sender {
+    (void)sender;
+    NSArray<NSString *> *created = nil;
+    NSError *err = nil;
+    if ([FLFileOps pasteItemsIntoDirectory:self.currentPath createdPaths:&created error:&err]) {
+        [self reloadDirectory];
+        if (created.count > 0) [self _selectItemAtPath:created[0]];
+    }
+}
+
+- (void)moveSelectedToTrash:(nullable id)sender {
+    (void)sender;
+    FLFileItem *item = [self _selectedItem];
+    if (!item) return;
+    NSError *err = nil;
+    if ([FLFileOps moveItemToTrash:item.path trashedPath:NULL error:&err]) {
+        [self reloadDirectory];
+    }
+}
+
+- (void)emptyTrash:(nullable id)sender {
+    (void)sender;
+    NSError *err = nil;
+    if ([FLFileOps emptyTrashWithError:&err]) {
+        [self reloadDirectory];
+    }
+}
+
+/* ========================================================================= */
+/* Live Theme Application                                                    */
+/* ========================================================================= */
+
+- (void)applyThemeWithDarkMode:(BOOL)dark {
+    FLApplyAppearance(dark, self.window);
+    [self.window setBackgroundColor:[NSColor windowBackgroundColor]];
+    [self.listScrollView setBackgroundColor:[NSColor controlBackgroundColor]];
+    [self.tableView setBackgroundColor:[NSColor controlBackgroundColor]];
+    [self.gridScrollView setBackgroundColor:[NSColor controlBackgroundColor]];
+
+    [self.sidebarView applyTheme];
+    [self.toolbarEffectView setNeedsDisplay:YES];
+    [self.toolbarContent setNeedsDisplay:YES];
+    [self.backButton setNeedsDisplay:YES];
+    [self.forwardButton setNeedsDisplay:YES];
+    [self.createFolderButton setNeedsDisplay:YES];
+    [self.infoButton setNeedsDisplay:YES];
+    [self.trashButton setNeedsDisplay:YES];
+    [self.viewModeControl setNeedsDisplay:YES];
+    [self.searchField setNeedsDisplay:YES];
+    [self.pathBarView setNeedsDisplay:YES];
+    [self.statusBarView setNeedsDisplay:YES];
+    [self.tableView reloadData];
+    [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
+    [self.splitView setNeedsDisplay:YES];
+    [[self.window contentView] setNeedsDisplay:YES];
+    [[[self.window contentView] superview] setNeedsDisplay:YES];
+    [self.window displayIfNeeded];
+
+    if ([self.inspectorPanel isVisible]) {
+        [self.inspectorPanel applyTheme];
+    }
+    [self _emitGateMarker:@"THEME_READY" detail:(dark ? @"1" : @"0")];
+}
+
+/* ========================================================================= */
+/* Delegates: Sidebar, Table, Keyboard, SplitView, Drag & Drop               */
+/* ========================================================================= */
+
+- (void)sidebarView:(FLSidebarView *)sidebarView didSelectPath:(NSString *)path {
+    (void)sidebarView;
+    [self navigateToPath:path pushHistory:YES];
+}
+
+- (void)sidebarView:(FLSidebarView *)sidebarView didRequestEjectPath:(NSString *)path {
+    (void)sidebarView;
+    NSError *err = nil;
+    if ([FLFileOps ejectVolumeAtPath:path error:&err]) {
+        if ([self.currentPath hasPrefix:path]) {
+            [self navigateToPath:@"/" pushHistory:YES];
+        }
+        [self.sidebarView reloadSidebar];
+    } else if (err) {
+        NSLog(@"Filer: Eject failed for %@: %@", path, [err localizedDescription]);
+    }
+}
+
+- (void)fileTableDidPressReturn {
+    [self openSelectedItem:nil];
+}
+
+- (void)fileTableDidPressDelete {
+    [self moveSelectedToTrash:nil];
+}
+
+- (BOOL)handleDroppedFileURLs:(NSArray<NSURL *> *)urls {
+    NSArray<NSString *> *copied = nil;
+    NSError *err = nil;
+    BOOL ok = [FLFileOps copyDroppedURLs:urls intoDirectory:self.currentPath copiedPaths:&copied error:&err];
+    if (ok) {
+        [self reloadDirectory];
+        if (copied.count > 0) [self _selectItemAtPath:copied[0]];
+    }
+    return ok;
+}
+
+/* ---- NSTableViewDataSource & NSTableViewDelegate ---- */
+
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
+    (void)tableView;
+    return (NSInteger)self.displayedItems.count;
+}
+
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
+    (void)tableView;
+    if (row < 0 || row >= (NSInteger)self.displayedItems.count) return @"";
+    FLFileItem *item = self.displayedItems[(NSUInteger)row];
+    NSString *cid = [tableColumn identifier];
+    if ([cid isEqualToString:@"name"])     return item.name ?: @"";
+    if ([cid isEqualToString:@"modified"]) return [item formattedModifiedDate];
+    if ([cid isEqualToString:@"size"])     return [item formattedSize];
+    if ([cid isEqualToString:@"kind"])     return item.kind ?: @"";
+    return @"";
+}
+
+- (void)tableView:(NSTableView *)tableView willDisplayCell:(id)cell forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
+    if (row < 0 || row >= (NSInteger)self.displayedItems.count) return;
+    FLFileItem *item = self.displayedItems[(NSUInteger)row];
+    BOOL selected = [tableView isRowSelected:(int)row];
+    NSString *cid = [tableColumn identifier];
+
+    if ([cid isEqualToString:@"name"] && [cell isKindOfClass:[FLFileNameCell class]]) {
+        FLFileNameCell *nc = (FLFileNameCell *)cell;
+        NSColor *tint = selected ? [NSColor whiteColor] : FLIconTintColor(item.iconCategory);
+        nc.iconImage = FLSystemSymbolImage(item.symbolName, 15.0, tint);
+        [nc setTextColor:selected ? [NSColor whiteColor] : [NSColor labelColor]];
+    } else if ([cell isKindOfClass:[NSTextFieldCell class]]) {
+        [(NSTextFieldCell *)cell setTextColor:selected ? [NSColor whiteColor] : [NSColor secondaryLabelColor]];
+    }
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification *)notification {
+    (void)notification;
+    NSInteger r = [self.tableView selectedRow];
+    self.gridView.selectedIndex = r;
+    [self _updateStatusAndCounts];
+}
+
+- (void)tableView:(NSTableView *)tableView mouseDownInHeaderOfTableColumn:(NSTableColumn *)tableColumn {
+    (void)tableView;
+    NSString *cid = [tableColumn identifier];
+    FLSortKey nextKey = FLSortKeyName;
+    if ([cid isEqualToString:@"modified"]) nextKey = FLSortKeyDateModified;
+    else if ([cid isEqualToString:@"size"]) nextKey = FLSortKeySize;
+    else if ([cid isEqualToString:@"kind"]) nextKey = FLSortKeyKind;
+
+    if (nextKey == self.sortKey) {
+        self.sortAscending = !self.sortAscending;
+    } else {
+        self.sortKey = nextKey;
+        self.sortAscending = YES;
+    }
+
+    /* Update column header sort triangles */
+    NSArray<NSString *> *ids = @[@"name", @"modified", @"size", @"kind"];
+    NSArray<NSString *> *titles = @[@"Name", @"Date Modified", @"Size", @"Kind"];
+    for (NSUInteger i = 0; i < ids.count; i++) {
+        NSTableColumn *col = [self.tableView tableColumnWithIdentifier:ids[i]];
+        if (!col) continue;
+        if ((FLSortKey)i == self.sortKey) {
+            [[col headerCell] setStringValue:[NSString stringWithFormat:@"%@ %@",
+                                              titles[i], self.sortAscending ? @"▴" : @"▾"]];
+        } else {
+            [[col headerCell] setStringValue:titles[i]];
+        }
+    }
+    [self _applyFilterAndSort];
+}
+
+/* ---- NSSplitViewDelegate & NSWindowDelegate ---- */
+
+- (CGFloat)splitView:(NSSplitView *)splitView constrainMinCoordinate:(CGFloat)proposedMinimumPosition ofSubviewAt:(NSInteger)dividerIndex {
+    (void)splitView; (void)dividerIndex;
+    return MAX(proposedMinimumPosition, 180.0);
+}
+
+- (CGFloat)splitView:(NSSplitView *)splitView constrainMaxCoordinate:(CGFloat)proposedMaximumPosition ofSubviewAt:(NSInteger)dividerIndex {
+    (void)splitView; (void)dividerIndex;
+    return MIN(proposedMaximumPosition, 260.0);
+}
+
+- (void)splitView:(NSSplitView *)splitView resizeSubviewsWithOldSize:(NSSize)oldSize {
+    (void)oldSize;
+    NSArray *subs = [splitView subviews];
+    if (subs.count < 2) return;
+    NSView *left = subs[0];
+    NSView *right = subs[1];
+    NSRect sb = [splitView bounds];
+    CGFloat div = [splitView dividerThickness];
+    CGFloat leftW = MAX(180.0, MIN(260.0, left.frame.size.width > 0 ? left.frame.size.width : 212.0));
+    [left setFrame:NSMakeRect(0, 0, leftW, sb.size.height)];
+    [right setFrame:NSMakeRect(leftW + div, 0, MAX(360.0, sb.size.width - leftW - div), sb.size.height)];
+    [self _layoutTableColumns];
+    if (self.viewMode == FLViewModeGrid) {
+        [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
+    }
+}
+
+- (void)windowDidResize:(NSNotification *)notification {
+    (void)notification;
+    [self _layoutTableColumns];
+    if (self.viewMode == FLViewModeGrid) {
+        [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
+    }
+    self.toolbarContent.titleMaxX = self.viewModeControl.frame.origin.x - (self.emptyTrashButton.isHidden ? 12.0 : 104.0);
+    [self.toolbarContent setNeedsDisplay:YES];
+}
+
+@end

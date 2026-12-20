@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: MPL-2.0
+// FLSidebarView.m -- Frosted NSVisualEffectView sidebar + shared semantic theme & CoreGlyphs helpers.
+
+#import "FLSidebarView.h"
+#import <CoreFoundation/CoreFoundation.h>
+
+NSString *const FLThemeChangedNotification = @"FLThemeChangedNotification";
+NSString *const FLAppleInterfaceThemeChangedNotification = @"AppleInterfaceThemeChangedNotification";
+
+BOOL FLIsDarkMode(void) {
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication,
+                             kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFPropertyListRef val = CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"),
+                                                   kCFPreferencesAnyApplication,
+                                                   kCFPreferencesCurrentUser,
+                                                   kCFPreferencesAnyHost);
+    BOOL isDark = NO;
+    if (val != NULL) {
+        if (CFGetTypeID(val) == CFStringGetTypeID()) {
+            isDark = (CFStringCompare((CFStringRef)val, CFSTR("Dark"), kCFCompareCaseInsensitive) == kCFCompareEqualTo);
+        }
+        CFRelease(val);
+    }
+    return isDark;
+}
+
+void FLApplyAppearance(BOOL dark, NSWindow * _Nullable window) {
+    NSAppearance *app = [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
+    if (!app) return;
+    [NSAppearance setCurrentAppearance:app];
+    if (NSApp) {
+        [NSApp setAppearance:app];
+    }
+    if (window) {
+        [window setAppearance:app];
+    }
+}
+
+NSImage * _Nullable FLSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor * _Nullable tintColor) {
+    if (!symbolName || symbolName.length == 0) return nil;
+    if (![NSImage respondsToSelector:@selector(imageWithSystemSymbolName:accessibilityDescription:)]) {
+        return nil;
+    }
+    NSImage *base = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:symbolName];
+    if (!base) return nil;
+
+    if ([base respondsToSelector:@selector(imageWithSymbolConfiguration:)]) {
+        NSImageSymbolConfiguration *cfg =
+            [NSImageSymbolConfiguration configurationWithPointSize:pointSize
+                                                            weight:NSFontWeightMedium];
+        if (tintColor) {
+            SEL hierSel = NSSelectorFromString(@"configurationWithHierarchicalColor:");
+            if ([NSImageSymbolConfiguration respondsToSelector:hierSel]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+                NSImageSymbolConfiguration *colorCfg =
+                    [NSImageSymbolConfiguration performSelector:hierSel withObject:tintColor];
+#pragma clang diagnostic pop
+                if (colorCfg) {
+                    SEL applySel = NSSelectorFromString(@"configurationByApplyingConfiguration:");
+                    if ([cfg respondsToSelector:applySel]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+                        NSImageSymbolConfiguration *merged = [cfg performSelector:applySel withObject:colorCfg];
+#pragma clang diagnostic pop
+                        if (merged) cfg = merged;
+                    }
+                }
+            }
+        }
+        NSImage *configured = [base imageWithSymbolConfiguration:cfg];
+        if (configured) return configured;
+    }
+    return base;
+}
+
+NSColor *FLIconTintColor(FLIconCategory category) {
+    switch (category) {
+        case FLIconCategoryFolder:      return [NSColor systemBlueColor];
+        case FLIconCategoryApplication: return [NSColor controlAccentColor];
+        case FLIconCategoryDiskImage:   return [NSColor systemIndigoColor];
+        case FLIconCategoryPackage:     return [NSColor systemOrangeColor];
+        case FLIconCategoryArchive:     return [NSColor systemPurpleColor];
+        case FLIconCategoryText:        return [NSColor systemTealColor];
+        case FLIconCategoryExecutable:  return [NSColor systemGreenColor];
+        case FLIconCategoryVolume:      return [NSColor systemGrayColor];
+        case FLIconCategoryTrash:       return [NSColor secondaryLabelColor];
+        case FLIconCategoryDocument:
+        default:                        return [NSColor secondaryLabelColor];
+    }
+}
+
+/* ---- Non-flipped Section Header (clean 11pt semibold secondary label) ---- */
+
+@interface FLSidebarHeaderView : NSView
+@property (nonatomic, copy) NSString *title;
+@end
+
+@implementation FLSidebarHeaderView
+
+- (BOOL)isOpaque {
+    return NO;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+    NSDictionary *attrs = @{
+        NSFontAttributeName: [NSFont systemFontOfSize:11.0 weight:NSFontWeightSemibold],
+        NSForegroundColorAttributeName: [NSColor secondaryLabelColor],
+    };
+    NSString *t = self.title ?: @"";
+    NSSize sz = [t sizeWithAttributes:attrs];
+    CGFloat y = floor((b.size.height - sz.height) * 0.5);
+    [t drawAtPoint:NSMakePoint(16.0, y) withAttributes:attrs];
+}
+
+@end
+
+/* ---- Non-flipped Sidebar Row (upright CoreGlyphs vector symbols + inset rounded selection pill) ---- */
+
+@interface FLSidebarRowView : NSView
+@property (nonatomic, strong) FLSidebarItem *item;
+@property (nonatomic, assign) BOOL selected;
+@property (nonatomic, weak) id target;
+@property (nonatomic, assign) SEL selectAction;
+@property (nonatomic, assign) SEL ejectAction;
+@end
+
+@implementation FLSidebarRowView
+
+- (BOOL)isOpaque {
+    return NO;
+}
+
+- (NSRect)_ejectButtonRect {
+    NSRect b = [self bounds];
+    return NSMakeRect(b.size.width - 30.0, floor((b.size.height - 18.0) * 0.5), 18.0, 18.0);
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+
+    if (self.selected) {
+        NSRect pill = NSInsetRect(b, 8.0, 1.0);
+        NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:7.0 yRadius:7.0];
+        [[NSColor selectedContentBackgroundColor] setFill];
+        [bg fill];
+    }
+
+    /* Crisp 15pt CoreGlyphs vector symbol */
+    NSColor *iconColor = self.selected
+        ? [NSColor whiteColor]
+        : (self.item.isTrash ? [NSColor secondaryLabelColor] : [NSColor controlAccentColor]);
+    NSImage *sym = FLSystemSymbolImage(self.item.symbolName, 15.0, iconColor);
+    if (sym) {
+        CGFloat symSz = 16.0;
+        NSRect symRect = NSMakeRect(17.0, floor((b.size.height - symSz) * 0.5), symSz, symSz);
+        [sym drawInRect:symRect
+               fromRect:NSZeroRect
+              operation:NSCompositingOperationSourceOver
+               fraction:1.0];
+    }
+
+    /* Row label */
+    CGFloat rightPad = self.item.isEjectable ? 34.0 : 14.0;
+    CGFloat textX = 41.0;
+    CGFloat textW = MAX(20.0, b.size.width - textX - rightPad);
+
+    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+    [ps setLineBreakMode:NSLineBreakByTruncatingTail];
+    NSFont *font = self.selected
+        ? [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium]
+        : [NSFont systemFontOfSize:13.0];
+    NSColor *textColor = self.selected ? [NSColor whiteColor] : [NSColor labelColor];
+    NSDictionary *attrs = @{
+        NSFontAttributeName: font,
+        NSForegroundColorAttributeName: textColor,
+        NSParagraphStyleAttributeName: ps,
+    };
+
+    NSString *title = self.item.title ?: @"";
+    NSSize sz = [title sizeWithAttributes:attrs];
+    CGFloat ty = floor((b.size.height - sz.height) * 0.5);
+    [title drawInRect:NSMakeRect(textX, ty, textW, sz.height + 2.0) withAttributes:attrs];
+
+    /* Eject glyph for removable / DMG volumes */
+    if (self.item.isEjectable) {
+        NSRect er = [self _ejectButtonRect];
+        NSColor *ejColor = self.selected ? [NSColor whiteColor] : [NSColor secondaryLabelColor];
+        NSImage *ejSym = FLSystemSymbolImage(@"xmark.circle.fill", 12.0, ejColor);
+        if (ejSym) {
+            NSRect ir = NSMakeRect(floor(NSMidX(er) - 6.0), floor(NSMidY(er) - 6.0), 12.0, 12.0);
+            [ejSym drawInRect:ir
+                     fromRect:NSZeroRect
+                    operation:NSCompositingOperationSourceOver
+                     fraction:0.9];
+        }
+    }
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    NSPoint pt = [self convertPoint:[event locationInWindow] fromView:nil];
+    if (self.item.isEjectable && NSPointInRect(pt, [self _ejectButtonRect])) {
+        if (self.target && self.ejectAction) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+            [self.target performSelector:self.ejectAction withObject:self];
+#pragma clang diagnostic pop
+        }
+        return;
+    }
+    if (self.target && self.selectAction) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [self.target performSelector:self.selectAction withObject:self];
+#pragma clang diagnostic pop
+    }
+}
+
+@end
+
+/* ---- Flipped transparent container inside NSVisualEffectView for top-down layout ---- */
+
+@interface FLSidebarStackView : NSView
+@end
+
+@implementation FLSidebarStackView
+- (BOOL)isFlipped { return YES; }
+- (BOOL)isOpaque  { return NO; }
+@end
+
+/* ---- FLSidebarView ---- */
+
+@interface FLSidebarView ()
+@property (nonatomic, strong) FLSidebarStackView *stackView;
+@end
+
+@implementation FLSidebarView
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        [self setMaterial:NSVisualEffectMaterialSidebar];
+        [self setBlendingMode:NSVisualEffectBlendingModeBehindWindow];
+        [self setState:NSVisualEffectStateFollowsWindowActiveState];
+
+        _stackView = [[FLSidebarStackView alloc] initWithFrame:[self bounds]];
+        [_stackView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+        [self addSubview:_stackView];
+        [self reloadSidebar];
+    }
+    return self;
+}
+
+- (void)setSelectedPath:(NSString *)selectedPath {
+    _selectedPath = [selectedPath copy];
+    NSString *stdSel = [_selectedPath stringByStandardizingPath];
+    for (NSView *sub in self.stackView.subviews) {
+        if ([sub isKindOfClass:[FLSidebarRowView class]]) {
+            FLSidebarRowView *row = (FLSidebarRowView *)sub;
+            NSString *rowPath = [row.item.path stringByStandardizingPath];
+            BOOL match = (stdSel && rowPath && [stdSel isEqualToString:rowPath]);
+            if (row.selected != match) {
+                row.selected = match;
+                [row setNeedsDisplay:YES];
+            }
+        }
+    }
+}
+
+- (void)reloadSidebar {
+    NSArray *subs = [[self.stackView subviews] copy];
+    for (NSView *v in subs) [v removeFromSuperview];
+
+    CGFloat w = MAX(180.0, self.bounds.size.width);
+    CGFloat y = 12.0;
+
+    /* Favorites section */
+    FLSidebarHeaderView *favHdr = [[FLSidebarHeaderView alloc] initWithFrame:NSMakeRect(0, y, w, 20.0)];
+    favHdr.title = @"Favorites";
+    [favHdr setAutoresizingMask:NSViewWidthSizable];
+    [self.stackView addSubview:favHdr];
+    y += 22.0;
+
+    NSString *stdSel = [self.selectedPath stringByStandardizingPath];
+    NSArray<FLSidebarItem *> *favs = [FLFileModel favoriteSidebarItems];
+    for (FLSidebarItem *it in favs) {
+        FLSidebarRowView *row = [[FLSidebarRowView alloc] initWithFrame:NSMakeRect(0, y, w, 28.0)];
+        row.item = it;
+        row.selected = (stdSel && [[it.path stringByStandardizingPath] isEqualToString:stdSel]);
+        row.target = self;
+        row.selectAction = @selector(_rowClicked:);
+        row.ejectAction = @selector(_rowEjectClicked:);
+        [row setAutoresizingMask:NSViewWidthSizable];
+        [self.stackView addSubview:row];
+        y += 30.0;
+    }
+
+    y += 12.0;
+
+    /* Locations section */
+    FLSidebarHeaderView *locHdr = [[FLSidebarHeaderView alloc] initWithFrame:NSMakeRect(0, y, w, 20.0)];
+    locHdr.title = @"Locations";
+    [locHdr setAutoresizingMask:NSViewWidthSizable];
+    [self.stackView addSubview:locHdr];
+    y += 22.0;
+
+    NSArray<FLSidebarItem *> *locs = [FLFileModel locationSidebarItems];
+    for (FLSidebarItem *it in locs) {
+        FLSidebarRowView *row = [[FLSidebarRowView alloc] initWithFrame:NSMakeRect(0, y, w, 28.0)];
+        row.item = it;
+        row.selected = (stdSel && [[it.path stringByStandardizingPath] isEqualToString:stdSel]);
+        row.target = self;
+        row.selectAction = @selector(_rowClicked:);
+        row.ejectAction = @selector(_rowEjectClicked:);
+        [row setAutoresizingMask:NSViewWidthSizable];
+        [self.stackView addSubview:row];
+        y += 30.0;
+    }
+
+    [self applyTheme];
+}
+
+- (void)applyTheme {
+    [self setNeedsDisplay:YES];
+    for (NSView *v in self.stackView.subviews) {
+        [v setNeedsDisplay:YES];
+    }
+}
+
+- (void)_rowClicked:(FLSidebarRowView *)row {
+    if (!row.item.path) return;
+    self.selectedPath = row.item.path;
+    if ([self.delegate respondsToSelector:@selector(sidebarView:didSelectPath:)]) {
+        [self.delegate sidebarView:self didSelectPath:row.item.path];
+    }
+}
+
+- (void)_rowEjectClicked:(FLSidebarRowView *)row {
+    if (!row.item.path) return;
+    if ([self.delegate respondsToSelector:@selector(sidebarView:didRequestEjectPath:)]) {
+        [self.delegate sidebarView:self didRequestEjectPath:row.item.path];
+    }
+}
+
+@end
