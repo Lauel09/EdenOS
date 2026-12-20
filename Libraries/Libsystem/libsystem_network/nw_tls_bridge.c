@@ -13,68 +13,47 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 
-/* OpenSSL 3 ABI constants (stable across OpenSSL 3.x) */
-#define EDEN_SSL_VERIFY_NONE 0x00
-#define EDEN_SSL_ERROR_NONE 0
-#define EDEN_SSL_ERROR_SSL 1
-#define EDEN_SSL_ERROR_WANT_READ 2
-#define EDEN_SSL_ERROR_WANT_WRITE 3
-#define EDEN_SSL_ERROR_SYSCALL 5
-#define EDEN_SSL_ERROR_ZERO_RETURN 6
-#define EDEN_SSL_FILETYPE_PEM 1
-#define EDEN_SSL_CTRL_SET_TLSEXT_HOSTNAME 55
-#define EDEN_TLSEXT_NAMETYPE_host_name 0
-#define EDEN_SSL_CTRL_SET_MIN_PROTO_VERSION 123
-#define EDEN_SSL_CTRL_SET_MAX_PROTO_VERSION 124
+#include <openssl/ssl.h>
+#include <openssl/err.h>
+#include <openssl/x509.h>
+#include <openssl/ocsp.h>
+#include <openssl/pem.h>
+#include <openssl/evp.h>
+#include <openssl/rand.h>
+#include <openssl/param_build.h>
+#include <openssl/core_names.h>
 
-typedef void OSSL_METHOD;
-typedef void OSSL_CTX;
-typedef void OSSL_SSL;
-typedef void OSSL_X509;
-typedef void OSSL_STACK;
-typedef void OSSL_CIPHER;
+/* Mirror of Frameworks/Security/eden/SecEdenB73Protocol.c struct sec_protocol_options
+ * (verified by magic == 0x4237334Fu) so we can read alpn & peer_auth_required safely
+ * without modifying Frameworks/Security. */
+#define EDEN_SEC_PROTO_OPTS_MAGIC 0x4237334Fu
+struct _eden_sec_protocol_options_mirror {
+    struct {
+        uintptr_t _cfisa;
+        uint8_t _cfinfo[4];
+    } base;
+    uint32_t magic;
+    uint16_t min_version;
+    uint16_t max_version;
+    char *server_name;
+    char *alpn;
+    char *cert_pem_path;
+    char *key_pem_path;
+    void *local_identity;
+    bool peer_auth_required;
+    void *verify_block;
+    dispatch_queue_t verify_queue;
+};
 
+/* CoreFoundation / Security bridge (loaded from /System/Library/Frameworks — zero /usr/local) */
 typedef struct {
-    void *ssl_handle;
-    void *crypto_handle;
     void *cf_handle;
     void *sec_handle;
 
-    const OSSL_METHOD *(*TLS_client_method)(void);
-    const OSSL_METHOD *(*TLS_server_method)(void);
-    OSSL_CTX *(*SSL_CTX_new)(const OSSL_METHOD *);
-    void (*SSL_CTX_free)(OSSL_CTX *);
-    long (*SSL_CTX_ctrl)(OSSL_CTX *, int, long, void *);
-    void (*SSL_CTX_set_verify)(OSSL_CTX *, int, void *);
-    int (*SSL_CTX_use_certificate_chain_file)(OSSL_CTX *, const char *);
-    int (*SSL_CTX_use_PrivateKey_file)(OSSL_CTX *, const char *, int);
-    int (*SSL_CTX_check_private_key)(const OSSL_CTX *);
-
-    OSSL_SSL *(*SSL_new)(OSSL_CTX *);
-    void (*SSL_free)(OSSL_SSL *);
-    int (*SSL_set_fd)(OSSL_SSL *, int);
-    long (*SSL_ctrl)(OSSL_SSL *, int, long, void *);
-    int (*SSL_connect)(OSSL_SSL *);
-    int (*SSL_accept)(OSSL_SSL *);
-    int (*SSL_do_handshake)(OSSL_SSL *);
-    int (*SSL_read)(OSSL_SSL *, void *, int);
-    int (*SSL_write)(OSSL_SSL *, const void *, int);
-    int (*SSL_shutdown)(OSSL_SSL *);
-    int (*SSL_get_error)(const OSSL_SSL *, int);
-    int (*SSL_version)(const OSSL_SSL *);
-    const OSSL_CIPHER *(*SSL_get_current_cipher)(const OSSL_SSL *);
-    uint16_t (*SSL_CIPHER_get_protocol_id)(const OSSL_CIPHER *);
-    OSSL_X509 *(*SSL_get1_peer_certificate)(const OSSL_SSL *);
-    OSSL_X509 *(*SSL_get_peer_certificate)(const OSSL_SSL *);
-    OSSL_STACK *(*SSL_get_peer_cert_chain)(const OSSL_SSL *);
-    void (*X509_free)(OSSL_X509 *);
-    int (*i2d_X509)(const OSSL_X509 *, unsigned char **);
-    int (*OPENSSL_sk_num)(const OSSL_STACK *);
-    void *(*OPENSSL_sk_value)(const OSSL_STACK *, int);
-    void (*CRYPTO_free)(void *, const char *, int);
-
     /* CoreFoundation */
     void *(*CFDataCreate)(void *, const uint8_t *, long);
+    const uint8_t *(*CFDataGetBytePtr)(void *);
+    long (*CFDataGetLength)(void *);
     void *(*CFArrayCreateMutable)(void *, long, void *);
     void (*CFArrayAppendValue)(void *, const void *);
     void *(*CFStringCreateWithCString)(void *, const char *, uint32_t);
@@ -84,73 +63,106 @@ typedef struct {
 
     /* Security */
     void *(*SecCertificateCreateWithData)(void *, void *);
+    void *(*SecCertificateCopyData)(void *);
     void *(*SecPolicyCreateSSL)(uint8_t, void *);
     int32_t (*SecTrustCreateWithCertificates)(void *, void *, void **);
     bool (*SecTrustEvaluateWithError)(void *, void **);
+    int32_t (*SecTrustSetOCSPResponse)(void *, void *);
+    int32_t (*SecIdentityCopyCertificate)(void *, void **);
+    int32_t (*SecIdentityCopyPrivateKey)(void *, void **);
+    void *(*SecKeyCopyExternalRepresentation)(void *, void **);
+    void *(*sec_identity_copy_ref)(void *);
     void *(*sec_trust_create)(void *);
+    void *(*sec_retain)(void *);
     void (*sec_release)(void *);
     void (*_eden_sec_protocol_options_get_info)(sec_protocol_options_t, uint16_t *, uint16_t *,
         const char **, const char **, const char **, void **, void **, dispatch_queue_t *);
     sec_protocol_metadata_t (*_eden_sec_protocol_metadata_create)(uint16_t, uint16_t,
         const char *, const char *, void *);
-} tls_api_t;
+} cf_sec_api_t;
 
-static tls_api_t g_api;
+static cf_sec_api_t g_api;
 static pthread_once_t g_api_once = PTHREAD_ONCE_INIT;
 static int g_api_ok = 0;
 
+/* Process-wide server session ticket key (80 bytes for OpenSSL 3.x TLS 1.3 tickets) */
+static unsigned char g_server_ticket_key[80];
+static pthread_once_t g_ticket_key_once = PTHREAD_ONCE_INIT;
+
+static void _init_server_ticket_key(void) {
+    if (RAND_bytes(g_server_ticket_key, (int)sizeof(g_server_ticket_key)) != 1) {
+        memset(g_server_ticket_key, 0xA5, sizeof(g_server_ticket_key));
+    }
+}
+
+/* Thread-safe LRU TLS 1.3 client session ticket cache */
+#define NW_TLS_SESS_CACHE_SIZE 64
+struct nw_tls_cache_entry {
+    char key[256];
+    SSL_SESSION *sess;
+    uint64_t lru_tick;
+};
+
+static pthread_mutex_t g_sess_cache_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct nw_tls_cache_entry g_sess_cache[NW_TLS_SESS_CACHE_SIZE];
+static uint64_t g_sess_lru_counter = 0;
+
+static void _tls_cache_store(const char *key, SSL_SESSION *sess) {
+    if (!key || !key[0] || !sess) return;
+    pthread_mutex_lock(&g_sess_cache_lock);
+    int slot = -1;
+    uint64_t oldest = UINT64_MAX;
+    for (int i = 0; i < NW_TLS_SESS_CACHE_SIZE; i++) {
+        if (g_sess_cache[i].sess && strcmp(g_sess_cache[i].key, key) == 0) {
+            SSL_SESSION_free(g_sess_cache[i].sess);
+            g_sess_cache[i].sess = sess;
+            g_sess_cache[i].lru_tick = ++g_sess_lru_counter;
+            pthread_mutex_unlock(&g_sess_cache_lock);
+            return;
+        }
+        if (!g_sess_cache[i].sess && slot < 0) {
+            slot = i;
+        } else if (g_sess_cache[i].sess && g_sess_cache[i].lru_tick < oldest) {
+            oldest = g_sess_cache[i].lru_tick;
+            if (slot < 0) slot = i;
+        }
+    }
+    if (slot < 0) slot = 0;
+    if (g_sess_cache[slot].sess) SSL_SESSION_free(g_sess_cache[slot].sess);
+    strncpy(g_sess_cache[slot].key, key, sizeof(g_sess_cache[slot].key) - 1);
+    g_sess_cache[slot].key[sizeof(g_sess_cache[slot].key) - 1] = '\0';
+    g_sess_cache[slot].sess = sess;
+    g_sess_cache[slot].lru_tick = ++g_sess_lru_counter;
+    pthread_mutex_unlock(&g_sess_cache_lock);
+}
+
+static SSL_SESSION *_tls_cache_lookup(const char *key) {
+    if (!key || !key[0]) return NULL;
+    pthread_mutex_lock(&g_sess_cache_lock);
+    SSL_SESSION *found = NULL;
+    for (int i = 0; i < NW_TLS_SESS_CACHE_SIZE; i++) {
+        if (g_sess_cache[i].sess && strcmp(g_sess_cache[i].key, key) == 0) {
+            g_sess_cache[i].lru_tick = ++g_sess_lru_counter;
+            SSL_SESSION_up_ref(g_sess_cache[i].sess);
+            found = g_sess_cache[i].sess;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_sess_cache_lock);
+    return found;
+}
+
 static void _tls_load_once(void) {
-    g_api.crypto_handle = dlopen("/usr/local/lib/libcrypto.3.dylib", RTLD_LAZY | RTLD_GLOBAL);
-    if (!g_api.crypto_handle)
-        g_api.crypto_handle = dlopen("/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib", RTLD_LAZY | RTLD_GLOBAL);
-    g_api.ssl_handle = dlopen("/usr/local/lib/libssl.3.dylib", RTLD_LAZY | RTLD_LOCAL);
-    if (!g_api.ssl_handle)
-        g_api.ssl_handle = dlopen("/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib", RTLD_LAZY | RTLD_LOCAL);
     g_api.cf_handle = dlopen("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", RTLD_LAZY | RTLD_LOCAL);
     g_api.sec_handle = dlopen("/System/Library/Frameworks/Security.framework/Versions/A/Security", RTLD_LAZY | RTLD_LOCAL);
+    if (!g_api.cf_handle || !g_api.sec_handle) return;
 
-    if (!g_api.ssl_handle || !g_api.crypto_handle || !g_api.cf_handle || !g_api.sec_handle)
-        return;
-
-#define LOAD_SSL(name) g_api.name = dlsym(g_api.ssl_handle, #name)
-#define LOAD_CRY(name) g_api.name = dlsym(g_api.crypto_handle, #name)
 #define LOAD_CF(name)  g_api.name = dlsym(g_api.cf_handle, #name)
 #define LOAD_SEC(name) g_api.name = dlsym(g_api.sec_handle, #name)
 
-    LOAD_SSL(TLS_client_method);
-    LOAD_SSL(TLS_server_method);
-    LOAD_SSL(SSL_CTX_new);
-    LOAD_SSL(SSL_CTX_free);
-    LOAD_SSL(SSL_CTX_ctrl);
-    LOAD_SSL(SSL_CTX_set_verify);
-    LOAD_SSL(SSL_CTX_use_certificate_chain_file);
-    LOAD_SSL(SSL_CTX_use_PrivateKey_file);
-    LOAD_SSL(SSL_CTX_check_private_key);
-    LOAD_SSL(SSL_new);
-    LOAD_SSL(SSL_free);
-    LOAD_SSL(SSL_set_fd);
-    LOAD_SSL(SSL_ctrl);
-    LOAD_SSL(SSL_connect);
-    LOAD_SSL(SSL_accept);
-    LOAD_SSL(SSL_do_handshake);
-    LOAD_SSL(SSL_read);
-    LOAD_SSL(SSL_write);
-    LOAD_SSL(SSL_shutdown);
-    LOAD_SSL(SSL_get_error);
-    LOAD_SSL(SSL_version);
-    LOAD_SSL(SSL_get_current_cipher);
-    LOAD_SSL(SSL_CIPHER_get_protocol_id);
-    LOAD_SSL(SSL_get1_peer_certificate);
-    LOAD_SSL(SSL_get_peer_certificate);
-    LOAD_SSL(SSL_get_peer_cert_chain);
-
-    LOAD_CRY(X509_free);
-    LOAD_CRY(i2d_X509);
-    LOAD_CRY(OPENSSL_sk_num);
-    LOAD_CRY(OPENSSL_sk_value);
-    LOAD_CRY(CRYPTO_free);
-
     LOAD_CF(CFDataCreate);
+    LOAD_CF(CFDataGetBytePtr);
+    LOAD_CF(CFDataGetLength);
     LOAD_CF(CFArrayCreateMutable);
     LOAD_CF(CFArrayAppendValue);
     LOAD_CF(CFStringCreateWithCString);
@@ -159,22 +171,25 @@ static void _tls_load_once(void) {
     g_api.kCFTypeArrayCallBacks_ptr = dlsym(g_api.cf_handle, "kCFTypeArrayCallBacks");
 
     LOAD_SEC(SecCertificateCreateWithData);
+    LOAD_SEC(SecCertificateCopyData);
     LOAD_SEC(SecPolicyCreateSSL);
     LOAD_SEC(SecTrustCreateWithCertificates);
     LOAD_SEC(SecTrustEvaluateWithError);
+    LOAD_SEC(SecTrustSetOCSPResponse);
+    LOAD_SEC(SecIdentityCopyCertificate);
+    LOAD_SEC(SecIdentityCopyPrivateKey);
+    LOAD_SEC(SecKeyCopyExternalRepresentation);
+    LOAD_SEC(sec_identity_copy_ref);
     LOAD_SEC(sec_trust_create);
+    LOAD_SEC(sec_retain);
     LOAD_SEC(sec_release);
     LOAD_SEC(_eden_sec_protocol_options_get_info);
     LOAD_SEC(_eden_sec_protocol_metadata_create);
 
-#undef LOAD_SSL
-#undef LOAD_CRY
 #undef LOAD_CF
 #undef LOAD_SEC
 
-    if (g_api.TLS_client_method && g_api.SSL_CTX_new && g_api.SSL_new &&
-        g_api.SSL_set_fd && g_api.SSL_connect && g_api.SSL_read && g_api.SSL_write &&
-        g_api.SecTrustEvaluateWithError && g_api.SecTrustCreateWithCertificates &&
+    if (g_api.SecTrustEvaluateWithError && g_api.SecTrustCreateWithCertificates &&
         g_api.SecPolicyCreateSSL && g_api.SecCertificateCreateWithData) {
         g_api_ok = 1;
     }
@@ -185,27 +200,194 @@ int _nw_tls_load_libs(void) {
     return g_api_ok ? 0 : -1;
 }
 
+void _nw_tls_extract_sec_opts(sec_protocol_options_t sec_opts, nw_sec_opts_info_t *out) {
+    memset(out, 0, sizeof(*out));
+    out->min_version = TLS1_2_VERSION;
+    out->max_version = TLS1_3_VERSION;
+    if (!sec_opts) return;
+    _nw_tls_load_libs();
+
+    if (g_api._eden_sec_protocol_options_get_info) {
+        g_api._eden_sec_protocol_options_get_info(sec_opts,
+            &out->min_version, &out->max_version, &out->server_name,
+            &out->cert_pem_path, &out->key_pem_path, &out->local_identity,
+            &out->verify_block, &out->verify_queue);
+    }
+    const struct _eden_sec_protocol_options_mirror *m =
+        (const struct _eden_sec_protocol_options_mirror *)sec_opts;
+    if (m->magic == EDEN_SEC_PROTO_OPTS_MAGIC) {
+        out->alpn = m->alpn;
+        out->peer_auth_required = m->peer_auth_required;
+    }
+}
+
+/* Convert SecIdentityRef (or sec_identity_t) -> OpenSSL X509 + EVP_PKEY on SSL_CTX */
+static int _load_sec_identity_into_ctx(SSL_CTX *ctx, void *sec_ident) {
+    if (!ctx || !sec_ident || !g_api.SecIdentityCopyCertificate || !g_api.SecIdentityCopyPrivateKey ||
+        !g_api.SecCertificateCopyData || !g_api.SecKeyCopyExternalRepresentation ||
+        !g_api.CFDataGetBytePtr || !g_api.CFDataGetLength) {
+        return -1;
+    }
+    void *ident_ref = g_api.sec_identity_copy_ref ? g_api.sec_identity_copy_ref(sec_ident) : sec_ident;
+    if (!ident_ref) return -1;
+
+    void *cert_ref = NULL;
+    void *key_ref = NULL;
+    if (g_api.SecIdentityCopyCertificate(ident_ref, &cert_ref) != 0 || !cert_ref) {
+        if (g_api.sec_identity_copy_ref) g_api.CFRelease(ident_ref);
+        return -1;
+    }
+    if (g_api.SecIdentityCopyPrivateKey(ident_ref, &key_ref) != 0 || !key_ref) {
+        g_api.CFRelease(cert_ref);
+        if (g_api.sec_identity_copy_ref) g_api.CFRelease(ident_ref);
+        return -1;
+    }
+    if (g_api.sec_identity_copy_ref) g_api.CFRelease(ident_ref);
+
+    void *cert_data = g_api.SecCertificateCopyData(cert_ref);
+    void *key_data = g_api.SecKeyCopyExternalRepresentation(key_ref, NULL);
+    g_api.CFRelease(cert_ref);
+    g_api.CFRelease(key_ref);
+
+    if (!cert_data || !key_data) {
+        if (cert_data) g_api.CFRelease(cert_data);
+        if (key_data) g_api.CFRelease(key_data);
+        return -1;
+    }
+
+    const unsigned char *cp = g_api.CFDataGetBytePtr(cert_data);
+    long clen = g_api.CFDataGetLength(cert_data);
+    X509 *x509 = d2i_X509(NULL, &cp, clen);
+
+    const unsigned char *kp = g_api.CFDataGetBytePtr(key_data);
+    long klen = g_api.CFDataGetLength(key_data);
+    EVP_PKEY *pkey = d2i_AutoPrivateKey(NULL, &kp, klen);
+    if (!pkey && klen == 32) {
+        pkey = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL,
+            g_api.CFDataGetBytePtr(key_data), 32);
+    }
+
+    g_api.CFRelease(cert_data);
+    g_api.CFRelease(key_data);
+
+    int rc = -1;
+    if (x509 && pkey &&
+        SSL_CTX_use_certificate(ctx, x509) == 1 &&
+        SSL_CTX_use_PrivateKey(ctx, pkey) == 1 &&
+        SSL_CTX_check_private_key(ctx) == 1) {
+        rc = 0;
+    }
+    if (x509) X509_free(x509);
+    if (pkey) EVP_PKEY_free(pkey);
+    return rc;
+}
+
+int _nw_tls_configure_ssl_ctx_identity(void *ssl_ctx_void, const nw_sec_opts_info_t *info,
+    const char *cert_pem_fallback, const char *key_pem_fallback) {
+    SSL_CTX *ctx = (SSL_CTX *)ssl_ctx_void;
+    if (!ctx) return -1;
+
+    const char *cpath = (cert_pem_fallback && cert_pem_fallback[0]) ? cert_pem_fallback :
+                        (info && info->cert_pem_path ? info->cert_pem_path : NULL);
+    const char *kpath = (key_pem_fallback && key_pem_fallback[0]) ? key_pem_fallback :
+                        (info && info->key_pem_path ? info->key_pem_path : NULL);
+
+    if (cpath && kpath) {
+        if (SSL_CTX_use_certificate_chain_file(ctx, cpath) == 1 &&
+            SSL_CTX_use_PrivateKey_file(ctx, kpath, SSL_FILETYPE_PEM) == 1 &&
+            SSL_CTX_check_private_key(ctx) == 1) {
+            return 0;
+        }
+        return -1;
+    }
+    if (info && info->local_identity) {
+        return _load_sec_identity_into_ctx(ctx, info->local_identity);
+    }
+    return 1; /* no identity configured */
+}
+
+/* Parse comma-separated ALPN string ("h2,http/1.1") into wire-format length-prefixed buffer */
+static size_t _encode_alpn_wire(const char *alpn_csv, unsigned char *out, size_t out_cap) {
+    if (!alpn_csv || !alpn_csv[0] || !out) return 0;
+    size_t pos = 0;
+    const char *p = alpn_csv;
+    while (*p) {
+        while (*p == ' ' || *p == ',') p++;
+        if (!*p) break;
+        const char *end = p;
+        while (*end && *end != ',') end++;
+        size_t len = (size_t)(end - p);
+        while (len > 0 && p[len - 1] == ' ') len--;
+        if (len > 0 && len <= 255 && pos + 1 + len <= out_cap) {
+            out[pos++] = (unsigned char)len;
+            memcpy(out + pos, p, len);
+            pos += len;
+        }
+        p = end;
+    }
+    return pos;
+}
+
 struct nw_tls_session {
-    OSSL_CTX *ctx;
-    OSSL_SSL *ssl;
+    SSL_CTX *ctx;
+    SSL *ssl;
     bool is_server;
     bool verified;
+    bool peer_auth_required;
     char *hostname;
+    char *cache_key;
+    unsigned char alpn_wire[256];
+    size_t alpn_wire_len;
     nw_protocol_options_t tls_opts;
     sec_protocol_metadata_t sec_meta;
 };
 
-static void *_build_peer_cert_array(OSSL_SSL *ssl) {
+static int _server_alpn_select_cb(SSL *ssl, const unsigned char **out, unsigned char *outlen,
+    const unsigned char *in, unsigned int inlen, void *arg) {
+    (void)ssl;
+    nw_tls_session_t *s = (nw_tls_session_t *)arg;
+    if (!s || s->alpn_wire_len == 0) return SSL_TLSEXT_ERR_NOACK;
+    unsigned char *sel = NULL;
+    unsigned char sellen = 0;
+    if (SSL_select_next_proto(&sel, &sellen, s->alpn_wire, (unsigned int)s->alpn_wire_len,
+                              in, inlen) == OPENSSL_NPN_NEGOTIATED) {
+        *out = sel;
+        *outlen = sellen;
+        return SSL_TLSEXT_ERR_OK;
+    }
+    return SSL_TLSEXT_ERR_NOACK;
+}
+
+static int _client_new_session_cb(SSL *ssl, SSL_SESSION *sess) {
+    nw_tls_session_t *s = (nw_tls_session_t *)SSL_get_ex_data(ssl, 0);
+    if (s && s->cache_key && sess) {
+        SSL_SESSION *dup = SSL_SESSION_dup(sess);
+        if (dup) {
+            _tls_cache_store(s->cache_key, dup);
+        }
+    }
+    return 0; /* OpenSSL retains ownership of original sess */
+}
+
+/* Permissive OpenSSL verify callback for mTLS: allows cert chain through to SecTrust / verify_block,
+ * while SSL_VERIFY_FAIL_IF_NO_PEER_CERT still rejects missing client certificates at the TLS layer. */
+static int _mtls_defer_verify_cb(int preverify_ok, X509_STORE_CTX *xctx) {
+    (void)preverify_ok;
+    (void)xctx;
+    return 1;
+}
+
+static void *_build_peer_cert_array(SSL *ssl) {
     void *arr = g_api.CFArrayCreateMutable(NULL, 0, g_api.kCFTypeArrayCallBacks_ptr);
     if (!arr) return NULL;
-    OSSL_STACK *chain = g_api.SSL_get_peer_cert_chain ? g_api.SSL_get_peer_cert_chain(ssl) : NULL;
-    int n = (chain && g_api.OPENSSL_sk_num) ? g_api.OPENSSL_sk_num(chain) : 0;
+    STACK_OF(X509) *chain = SSL_get_peer_cert_chain(ssl);
+    int n = chain ? sk_X509_num(chain) : 0;
     if (n > 0) {
         for (int i = 0; i < n; i++) {
-            OSSL_X509 *x = (OSSL_X509 *)g_api.OPENSSL_sk_value(chain, i);
+            X509 *x = sk_X509_value(chain, i);
             if (!x) continue;
             unsigned char *der = NULL;
-            int der_len = g_api.i2d_X509(x, &der);
+            int der_len = i2d_X509(x, &der);
             if (der && der_len > 0) {
                 void *cfdata = g_api.CFDataCreate(NULL, der, (long)der_len);
                 if (cfdata) {
@@ -216,15 +398,14 @@ static void *_build_peer_cert_array(OSSL_SSL *ssl) {
                     }
                     g_api.CFRelease(cfdata);
                 }
-                g_api.CRYPTO_free(der, __FILE__, __LINE__);
+                OPENSSL_free(der);
             }
         }
     } else {
-        OSSL_X509 *leaf = g_api.SSL_get1_peer_certificate ? g_api.SSL_get1_peer_certificate(ssl)
-                        : (g_api.SSL_get_peer_certificate ? g_api.SSL_get_peer_certificate(ssl) : NULL);
+        X509 *leaf = SSL_get1_peer_certificate(ssl);
         if (leaf) {
             unsigned char *der = NULL;
-            int der_len = g_api.i2d_X509(leaf, &der);
+            int der_len = i2d_X509(leaf, &der);
             if (der && der_len > 0) {
                 void *cfdata = g_api.CFDataCreate(NULL, der, (long)der_len);
                 if (cfdata) {
@@ -235,12 +416,34 @@ static void *_build_peer_cert_array(OSSL_SSL *ssl) {
                     }
                     g_api.CFRelease(cfdata);
                 }
-                g_api.CRYPTO_free(der, __FILE__, __LINE__);
+                OPENSSL_free(der);
             }
-            if (g_api.SSL_get1_peer_certificate && g_api.X509_free) g_api.X509_free(leaf);
+            X509_free(leaf);
         }
     }
     return arr;
+}
+
+static void _populate_sec_metadata(nw_tls_session_t *sess, void *certs) {
+    if (sess->sec_meta) return;
+    uint16_t ver = (uint16_t)SSL_version(sess->ssl);
+    uint16_t cipher = 0;
+    const SSL_CIPHER *c = SSL_get_current_cipher(sess->ssl);
+    if (c) cipher = SSL_CIPHER_get_protocol_id(c);
+
+    char alpn_buf[128] = {0};
+    const unsigned char *alpn_p = NULL;
+    unsigned int alpn_len = 0;
+    SSL_get0_alpn_selected(sess->ssl, &alpn_p, &alpn_len);
+    if (alpn_p && alpn_len > 0 && alpn_len < sizeof(alpn_buf)) {
+        memcpy(alpn_buf, alpn_p, alpn_len);
+        alpn_buf[alpn_len] = '\0';
+    }
+
+    if (g_api._eden_sec_protocol_metadata_create) {
+        sess->sec_meta = g_api._eden_sec_protocol_metadata_create(
+            ver, cipher, sess->hostname, alpn_buf[0] ? alpn_buf : NULL, certs);
+    }
 }
 
 static int _verify_peer_with_sectrust(nw_tls_session_t *sess, int32_t *out_osstatus) {
@@ -251,18 +454,11 @@ static int _verify_peer_with_sectrust(nw_tls_session_t *sess, int32_t *out_ossta
         return -1;
     }
 
-    uint16_t ver = (uint16_t)g_api.SSL_version(sess->ssl);
-    uint16_t cipher = 0;
-    if (g_api.SSL_get_current_cipher && g_api.SSL_CIPHER_get_protocol_id) {
-        const OSSL_CIPHER *c = g_api.SSL_get_current_cipher(sess->ssl);
-        if (c) cipher = g_api.SSL_CIPHER_get_protocol_id(c);
-    }
-    if (g_api._eden_sec_protocol_metadata_create) {
-        sess->sec_meta = g_api._eden_sec_protocol_metadata_create(ver, cipher, sess->hostname, NULL, certs);
-    }
+    _populate_sec_metadata(sess, certs);
 
-    void *cfhost = sess->hostname ? g_api.CFStringCreateWithCString(NULL, sess->hostname, 0x08000100u) : NULL;
-    void *policy = g_api.SecPolicyCreateSSL(1, cfhost);
+    void *cfhost = (!sess->is_server && sess->hostname)
+        ? g_api.CFStringCreateWithCString(NULL, sess->hostname, 0x08000100u) : NULL;
+    void *policy = g_api.SecPolicyCreateSSL(sess->is_server ? 0 : 1, cfhost);
     if (cfhost) g_api.CFRelease(cfhost);
     if (!policy) {
         g_api.CFRelease(certs);
@@ -279,30 +475,44 @@ static int _verify_peer_with_sectrust(nw_tls_session_t *sess, int32_t *out_ossta
         return -1;
     }
 
-    /* Check custom verify_block if configured on sec_protocol_options */
-    void *verify_block = NULL;
-    dispatch_queue_t verify_queue = NULL;
-    if (sess->tls_opts && sess->tls_opts->sec_opts && g_api._eden_sec_protocol_options_get_info) {
-        g_api._eden_sec_protocol_options_get_info(sess->tls_opts->sec_opts,
-            NULL, NULL, NULL, NULL, NULL, NULL, &verify_block, &verify_queue);
+    /* Attach stapled OCSP response if present */
+    if (!sess->is_server && g_api.SecTrustSetOCSPResponse) {
+        const unsigned char *ocsp_der = NULL;
+        long ocsp_len = SSL_get_tlsext_status_ocsp_resp(sess->ssl, &ocsp_der);
+        if (ocsp_der && ocsp_len > 0) {
+            void *ocsp_data = g_api.CFDataCreate(NULL, ocsp_der, ocsp_len);
+            if (ocsp_data) {
+                g_api.SecTrustSetOCSPResponse(trust, ocsp_data);
+                g_api.CFRelease(ocsp_data);
+            }
+        }
     }
-    if (verify_block && g_api.sec_trust_create) {
+
+    /* Check custom verify_block if configured on sec_protocol_options */
+    nw_sec_opts_info_t info;
+    _nw_tls_extract_sec_opts(sess->tls_opts ? sess->tls_opts->sec_opts : NULL, &info);
+    if (info.verify_block && g_api.sec_trust_create) {
         typedef void (^v_complete_t)(bool);
         typedef void (^v_block_t)(sec_protocol_metadata_t, void *, v_complete_t);
-        v_block_t vb = (v_block_t)verify_block;
+        v_block_t vb = (v_block_t)info.verify_block;
         void *wrapped_trust = g_api.sec_trust_create(trust);
         dispatch_semaphore_t sem = dispatch_semaphore_create(0);
         __block bool accepted = false;
+        dispatch_retain(sem);
         v_complete_t done = ^(bool ok) {
             accepted = ok;
             dispatch_semaphore_signal(sem);
         };
-        if (verify_queue) {
-            dispatch_async(verify_queue, ^{ vb(sess->sec_meta, wrapped_trust, done); });
+        if (info.verify_queue) {
+            dispatch_async(info.verify_queue, ^{
+                vb(sess->sec_meta, wrapped_trust, done);
+                dispatch_release(sem);
+            });
         } else {
             vb(sess->sec_meta, wrapped_trust, done);
+            dispatch_release(sem);
         }
-        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 10LL * NSEC_PER_SEC));
+        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 15LL * NSEC_PER_SEC));
         dispatch_release(sem);
         if (wrapped_trust && g_api.sec_release) g_api.sec_release(wrapped_trust);
         g_api.CFRelease(trust);
@@ -340,72 +550,114 @@ nw_tls_session_t *_nw_tls_client_create(int fd, const char *hostname,
     s->is_server = false;
     s->tls_opts = tls_opts ? (nw_protocol_options_t)nw_retain(tls_opts) : NULL;
 
-    uint16_t min_ver = 0x0303, max_ver = 0x0304;
-    const char *opt_sni = NULL;
-    if (tls_opts && tls_opts->sec_opts && g_api._eden_sec_protocol_options_get_info) {
-        g_api._eden_sec_protocol_options_get_info(tls_opts->sec_opts,
-            &min_ver, &max_ver, &opt_sni, NULL, NULL, NULL, NULL, NULL);
-    }
-    const char *sni = (opt_sni && opt_sni[0]) ? opt_sni : hostname;
+    nw_sec_opts_info_t info;
+    _nw_tls_extract_sec_opts(tls_opts ? tls_opts->sec_opts : NULL, &info);
+
+    const char *sni = (info.server_name && info.server_name[0]) ? info.server_name : hostname;
     if (sni && sni[0]) s->hostname = strdup(sni);
 
-    s->ctx = g_api.SSL_CTX_new(g_api.TLS_client_method());
+    s->ctx = SSL_CTX_new(TLS_client_method());
     if (!s->ctx) { _nw_tls_destroy(s); return NULL; }
 
     /* OpenSSL transport only; X.509 trust is ALWAYS enforced via SecTrustEvaluateWithError */
-    g_api.SSL_CTX_set_verify(s->ctx, EDEN_SSL_VERIFY_NONE, NULL);
-    if (g_api.SSL_CTX_ctrl) {
-        if (min_ver) g_api.SSL_CTX_ctrl(s->ctx, EDEN_SSL_CTRL_SET_MIN_PROTO_VERSION, (long)min_ver, NULL);
-        if (max_ver) g_api.SSL_CTX_ctrl(s->ctx, EDEN_SSL_CTRL_SET_MAX_PROTO_VERSION, (long)max_ver, NULL);
+    SSL_CTX_set_verify(s->ctx, SSL_VERIFY_NONE, NULL);
+    SSL_CTX_set_min_proto_version(s->ctx, info.min_version ? info.min_version : TLS1_2_VERSION);
+    SSL_CTX_set_max_proto_version(s->ctx, info.max_version ? info.max_version : TLS1_3_VERSION);
+    SSL_CTX_set1_groups_list(s->ctx, "X25519:P-256:P-384");
+
+    /* Client mTLS identity if configured */
+    if (_nw_tls_configure_ssl_ctx_identity(s->ctx, &info, NULL, NULL) < 0) {
+        if (out_sec_err) *out_sec_err = -9800;
+        _nw_tls_destroy(s);
+        return NULL;
     }
 
-    s->ssl = g_api.SSL_new(s->ctx);
-    if (!s->ssl) { _nw_tls_destroy(s); return NULL; }
-    if (s->hostname && g_api.SSL_ctrl) {
-        g_api.SSL_ctrl(s->ssl, EDEN_SSL_CTRL_SET_TLSEXT_HOSTNAME, EDEN_TLSEXT_NAMETYPE_host_name, s->hostname);
+    /* ALPN */
+    if (info.alpn && info.alpn[0]) {
+        s->alpn_wire_len = _encode_alpn_wire(info.alpn, s->alpn_wire, sizeof(s->alpn_wire));
+        if (s->alpn_wire_len > 0) {
+            SSL_CTX_set_alpn_protos(s->ctx, s->alpn_wire, (unsigned int)s->alpn_wire_len);
+        }
     }
-    g_api.SSL_set_fd(s->ssl, fd);
+
+    /* Session resumption cache */
+    SSL_CTX_set_session_cache_mode(s->ctx, SSL_SESS_CACHE_CLIENT | SSL_SESS_CACHE_NO_INTERNAL);
+    SSL_CTX_sess_set_new_cb(s->ctx, _client_new_session_cb);
+
+    s->ssl = SSL_new(s->ctx);
+    if (!s->ssl) { _nw_tls_destroy(s); return NULL; }
+    SSL_set_ex_data(s->ssl, 0, s);
+
+    if (s->hostname) {
+        SSL_set_tlsext_host_name(s->ssl, s->hostname);
+        char ckey[256];
+        snprintf(ckey, sizeof(ckey), "%s|%s", s->hostname, info.alpn ? info.alpn : "");
+        s->cache_key = strdup(ckey);
+        SSL_SESSION *cached = _tls_cache_lookup(s->cache_key);
+        if (cached) {
+            SSL_set_session(s->ssl, cached);
+            SSL_SESSION_free(cached);
+        }
+    }
+
+    /* Request OCSP stapling */
+    SSL_set_tlsext_status_type(s->ssl, TLSEXT_STATUSTYPE_ocsp);
+
+    SSL_set_fd(s->ssl, fd);
     return s;
 }
 
 nw_tls_session_t *_nw_tls_server_create(int fd, nw_protocol_options_t tls_opts,
     const char *cert_pem_path, const char *key_pem_path, int32_t *out_sec_err) {
-    if (_nw_tls_load_libs() != 0 || !g_api.TLS_server_method) {
+    if (_nw_tls_load_libs() != 0) {
         if (out_sec_err) *out_sec_err = -26276;
         return NULL;
     }
+    pthread_once(&g_ticket_key_once, _init_server_ticket_key);
+
     nw_tls_session_t *s = calloc(1, sizeof(*s));
     if (!s) return NULL;
     s->is_server = true;
     s->tls_opts = tls_opts ? (nw_protocol_options_t)nw_retain(tls_opts) : NULL;
 
-    uint16_t min_ver = 0x0303, max_ver = 0x0304;
-    const char *opt_cert = NULL, *opt_key = NULL;
-    if (tls_opts && tls_opts->sec_opts && g_api._eden_sec_protocol_options_get_info) {
-        g_api._eden_sec_protocol_options_get_info(tls_opts->sec_opts,
-            &min_ver, &max_ver, NULL, &opt_cert, &opt_key, NULL, NULL, NULL);
-    }
-    const char *cpath = (cert_pem_path && cert_pem_path[0]) ? cert_pem_path : opt_cert;
-    const char *kpath = (key_pem_path && key_pem_path[0]) ? key_pem_path : opt_key;
+    nw_sec_opts_info_t info;
+    _nw_tls_extract_sec_opts(tls_opts ? tls_opts->sec_opts : NULL, &info);
+    s->peer_auth_required = info.peer_auth_required;
 
-    s->ctx = g_api.SSL_CTX_new(g_api.TLS_server_method());
+    s->ctx = SSL_CTX_new(TLS_server_method());
     if (!s->ctx) { _nw_tls_destroy(s); return NULL; }
-    if (g_api.SSL_CTX_ctrl) {
-        if (min_ver) g_api.SSL_CTX_ctrl(s->ctx, EDEN_SSL_CTRL_SET_MIN_PROTO_VERSION, (long)min_ver, NULL);
-        if (max_ver) g_api.SSL_CTX_ctrl(s->ctx, EDEN_SSL_CTRL_SET_MAX_PROTO_VERSION, (long)max_ver, NULL);
-    }
-    if (!cpath || !kpath ||
-        g_api.SSL_CTX_use_certificate_chain_file(s->ctx, cpath) != 1 ||
-        g_api.SSL_CTX_use_PrivateKey_file(s->ctx, kpath, EDEN_SSL_FILETYPE_PEM) != 1 ||
-        g_api.SSL_CTX_check_private_key(s->ctx) != 1) {
-        if (out_sec_err) *out_sec_err = -9800; /* errSSLProtocol */
+
+    SSL_CTX_set_min_proto_version(s->ctx, info.min_version ? info.min_version : TLS1_2_VERSION);
+    SSL_CTX_set_max_proto_version(s->ctx, info.max_version ? info.max_version : TLS1_3_VERSION);
+    SSL_CTX_set1_groups_list(s->ctx, "X25519:P-256:P-384");
+
+    /* Shared process-wide ticket keys for stateless TLS 1.3 resumption across accepted connections */
+    static const unsigned char sid_ctx[] = "EdenOS-NW-TLS";
+    SSL_CTX_set_session_id_context(s->ctx, sid_ctx, (unsigned int)sizeof(sid_ctx) - 1);
+    SSL_CTX_set_session_cache_mode(s->ctx, SSL_SESS_CACHE_SERVER | SSL_SESS_CACHE_NO_INTERNAL);
+    SSL_CTX_set_tlsext_ticket_keys(s->ctx, g_server_ticket_key, sizeof(g_server_ticket_key));
+    SSL_CTX_set_num_tickets(s->ctx, 2);
+
+    if (_nw_tls_configure_ssl_ctx_identity(s->ctx, &info, cert_pem_path, key_pem_path) != 0) {
+        if (out_sec_err) *out_sec_err = -9800;
         _nw_tls_destroy(s);
         return NULL;
     }
 
-    s->ssl = g_api.SSL_new(s->ctx);
+    if (info.alpn && info.alpn[0]) {
+        s->alpn_wire_len = _encode_alpn_wire(info.alpn, s->alpn_wire, sizeof(s->alpn_wire));
+        if (s->alpn_wire_len > 0) {
+            SSL_CTX_set_alpn_select_cb(s->ctx, _server_alpn_select_cb, s);
+        }
+    }
+
+    if (s->peer_auth_required) {
+        SSL_CTX_set_verify(s->ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, _mtls_defer_verify_cb);
+    }
+
+    s->ssl = SSL_new(s->ctx);
     if (!s->ssl) { _nw_tls_destroy(s); return NULL; }
-    g_api.SSL_set_fd(s->ssl, fd);
+    SSL_set_fd(s->ssl, fd);
     return s;
 }
 
@@ -415,79 +667,87 @@ int _nw_tls_handshake_step(nw_tls_session_t *sess, int32_t *out_err, nw_error_do
         if (out_err) *out_err = -9800;
         return -1;
     }
-    int r = sess->is_server ? g_api.SSL_accept(sess->ssl) : g_api.SSL_connect(sess->ssl);
+    int r = sess->is_server ? SSL_accept(sess->ssl) : SSL_connect(sess->ssl);
     if (r == 1) {
-        if (!sess->is_server && !sess->verified) {
-            int32_t sec_err = 0;
-            if (_verify_peer_with_sectrust(sess, &sec_err) != 0) {
-                g_api.SSL_shutdown(sess->ssl);
-                if (out_domain) *out_domain = nw_error_domain_tls;
-                if (out_err) *out_err = sec_err;
-                return -1;
+        if (!sess->verified) {
+            if (!sess->is_server || sess->peer_auth_required) {
+                int32_t sec_err = 0;
+                if (_verify_peer_with_sectrust(sess, &sec_err) != 0) {
+                    SSL_shutdown(sess->ssl);
+                    if (out_domain) *out_domain = nw_error_domain_tls;
+                    if (out_err) *out_err = sec_err;
+                    return -1;
+                }
+            } else {
+                _populate_sec_metadata(sess, NULL);
             }
             sess->verified = true;
         }
         return 0;
     }
-    int se = g_api.SSL_get_error(sess->ssl, r);
-    if (se == EDEN_SSL_ERROR_WANT_READ) return 1;
-    if (se == EDEN_SSL_ERROR_WANT_WRITE) return 2;
+    int se = SSL_get_error(sess->ssl, r);
+    if (se == SSL_ERROR_WANT_READ) return 1;
+    if (se == SSL_ERROR_WANT_WRITE) return 2;
     if (out_domain) *out_domain = nw_error_domain_tls;
-    if (out_err) *out_err = (se == EDEN_SSL_ERROR_SYSCALL && errno) ? errno : -9800;
-    if (se == EDEN_SSL_ERROR_SYSCALL && errno && out_domain) *out_domain = nw_error_domain_posix;
+    if (out_err) *out_err = (se == SSL_ERROR_SYSCALL && errno) ? errno : -9800;
+    if (se == SSL_ERROR_SYSCALL && errno && out_domain) *out_domain = nw_error_domain_posix;
     return -1;
 }
 
 ssize_t _nw_tls_read(nw_tls_session_t *sess, void *buf, size_t len) {
     if (!sess || !sess->ssl) return -1;
     if (len > 0x40000000u) len = 0x40000000u;
-    int r = g_api.SSL_read(sess->ssl, buf, (int)len);
+    int r = SSL_read(sess->ssl, buf, (int)len);
     if (r > 0) return (ssize_t)r;
-    int se = g_api.SSL_get_error(sess->ssl, r);
-    if (se == EDEN_SSL_ERROR_ZERO_RETURN) return 0;
-    if (se == EDEN_SSL_ERROR_WANT_READ) return -2;
-    if (se == EDEN_SSL_ERROR_WANT_WRITE) return -3;
+    int se = SSL_get_error(sess->ssl, r);
+    if (se == SSL_ERROR_ZERO_RETURN) return 0;
+    if (se == SSL_ERROR_WANT_READ) return -2;
+    if (se == SSL_ERROR_WANT_WRITE) return -3;
     return -1;
 }
 
 ssize_t _nw_tls_write(nw_tls_session_t *sess, const void *buf, size_t len) {
     if (!sess || !sess->ssl) return -1;
     if (len > 0x40000000u) len = 0x40000000u;
-    int r = g_api.SSL_write(sess->ssl, buf, (int)len);
+    int r = SSL_write(sess->ssl, buf, (int)len);
     if (r > 0) return (ssize_t)r;
-    int se = g_api.SSL_get_error(sess->ssl, r);
-    if (se == EDEN_SSL_ERROR_WANT_READ) return -2;
-    if (se == EDEN_SSL_ERROR_WANT_WRITE) return -3;
+    int se = SSL_get_error(sess->ssl, r);
+    if (se == SSL_ERROR_WANT_READ) return -2;
+    if (se == SSL_ERROR_WANT_WRITE) return -3;
     return -1;
 }
 
 uint16_t _nw_tls_get_version(nw_tls_session_t *sess) {
-    return (sess && sess->ssl && g_api.SSL_version) ? (uint16_t)g_api.SSL_version(sess->ssl) : 0;
+    return (sess && sess->ssl) ? (uint16_t)SSL_version(sess->ssl) : 0;
 }
 
 uint16_t _nw_tls_get_cipher(nw_tls_session_t *sess) {
-    if (!sess || !sess->ssl || !g_api.SSL_get_current_cipher || !g_api.SSL_CIPHER_get_protocol_id) return 0;
-    const OSSL_CIPHER *c = g_api.SSL_get_current_cipher(sess->ssl);
-    return c ? g_api.SSL_CIPHER_get_protocol_id(c) : 0;
+    if (!sess || !sess->ssl) return 0;
+    const SSL_CIPHER *c = SSL_get_current_cipher(sess->ssl);
+    return c ? SSL_CIPHER_get_protocol_id(c) : 0;
+}
+
+bool _nw_tls_is_session_resumed(nw_tls_session_t *sess) {
+    return (sess && sess->ssl) ? (SSL_session_reused(sess->ssl) == 1) : false;
 }
 
 sec_protocol_metadata_t _nw_tls_copy_sec_metadata(nw_tls_session_t *sess) {
     if (!sess || !sess->sec_meta) return NULL;
-    typedef void *(*sec_ret_fn)(void *);
-    sec_ret_fn p_ret = (sec_ret_fn)dlsym(g_api.sec_handle, "sec_retain");
-    return p_ret ? (sec_protocol_metadata_t)p_ret(sess->sec_meta) : sess->sec_meta;
+    return g_api.sec_retain ? (sec_protocol_metadata_t)g_api.sec_retain(sess->sec_meta) : sess->sec_meta;
 }
 
 void _nw_tls_destroy(nw_tls_session_t *sess) {
     if (!sess) return;
     if (sess->ssl) {
-        g_api.SSL_shutdown(sess->ssl);
-        g_api.SSL_free(sess->ssl);
+        SSL_set_ex_data(sess->ssl, 0, NULL);
+        SSL_shutdown(sess->ssl);
+        SSL_free(sess->ssl);
     }
-    if (sess->ctx) g_api.SSL_CTX_free(sess->ctx);
+    if (sess->ctx) SSL_CTX_free(sess->ctx);
     if (sess->sec_meta && g_api.sec_release) g_api.sec_release(sess->sec_meta);
     nw_release(sess->tls_opts);
     free(sess->hostname);
+    free(sess->cache_key);
     free(sess);
 }
 
@@ -617,7 +877,6 @@ int _eden_https_perform(const char *method, const char *host, uint16_t port,
         out->tls_version = _nw_tls_get_version(tls);
     }
 
-    /* Build HTTP/1.1 request */
     const char *m = (method && method[0]) ? method : "GET";
     const char *p = (path_and_query && path_and_query[0]) ? path_and_query : "/";
     bool default_port = (use_tls && port == 443) || (!use_tls && port == 80);
@@ -672,7 +931,6 @@ int _eden_https_perform(const char *method, const char *host, uint16_t port,
     }
     free(req);
 
-    /* Read HTTP response until EOF */
     size_t cap = 16384, total = 0;
     uint8_t *resp = malloc(cap);
     if (!resp) {
@@ -730,7 +988,6 @@ int _eden_https_perform(const char *method, const char *host, uint16_t port,
         out->raw_headers[hbytes] = 0;
         out->raw_headers_len = hbytes;
     }
-    /* Parse status line */
     const char *eol = strstr(out->raw_headers ? out->raw_headers : "", "\r\n");
     size_t sl_len = eol ? (size_t)(eol - out->raw_headers) : hbytes;
     out->status_line = strndup(out->raw_headers ? out->raw_headers : "", sl_len);

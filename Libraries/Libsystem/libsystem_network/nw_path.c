@@ -5,12 +5,76 @@
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <dlfcn.h>
 #include <ifaddrs.h>
+#include <sys/sysctl.h>
 #include <net/if.h>
 #include <net/route.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <Block.h>
+
+/* ---- Optional SystemConfiguration (configd) dynamic bridge ---- */
+
+typedef const void *nw_cf_ref_t;
+typedef void *nw_sc_store_t;
+typedef struct {
+    long version;
+    void *info;
+    const void *(*retain)(const void *info);
+    void (*release)(const void *info);
+    nw_cf_ref_t (*copyDescription)(const void *info);
+} nw_sc_context_t;
+typedef void (*nw_sc_callback_t)(nw_sc_store_t store, nw_cf_ref_t changedKeys, void *info);
+
+static pthread_once_t g_sc_once = PTHREAD_ONCE_INIT;
+static nw_sc_store_t (*p_SCDynamicStoreCreate)(nw_cf_ref_t, nw_cf_ref_t, nw_sc_callback_t, nw_sc_context_t *);
+static nw_cf_ref_t (*p_SCDynamicStoreCopyValue)(nw_sc_store_t, nw_cf_ref_t);
+static bool (*p_SCDynamicStoreSetNotificationKeys)(nw_sc_store_t, nw_cf_ref_t, nw_cf_ref_t);
+static bool (*p_SCDynamicStoreSetDispatchQueue)(nw_sc_store_t, dispatch_queue_t);
+static nw_cf_ref_t (*p_CFStringCreateWithCString)(nw_cf_ref_t, const char *, uint32_t);
+static nw_cf_ref_t (*p_CFArrayCreate)(nw_cf_ref_t, const void **, long, const void *);
+static void (*p_CFRelease)(nw_cf_ref_t);
+
+static void _sc_load_once(void) {
+    void *sc = dlopen("/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration",
+                      RTLD_LAZY | RTLD_LOCAL);
+    void *cf = dlopen("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+                      RTLD_LAZY | RTLD_LOCAL);
+    if (!sc || !cf) return;
+    p_SCDynamicStoreCreate = dlsym(sc, "SCDynamicStoreCreate");
+    p_SCDynamicStoreCopyValue = dlsym(sc, "SCDynamicStoreCopyValue");
+    p_SCDynamicStoreSetNotificationKeys = dlsym(sc, "SCDynamicStoreSetNotificationKeys");
+    p_SCDynamicStoreSetDispatchQueue = dlsym(sc, "SCDynamicStoreSetDispatchQueue");
+    p_CFStringCreateWithCString = dlsym(cf, "CFStringCreateWithCString");
+    p_CFArrayCreate = dlsym(cf, "CFArrayCreate");
+    p_CFRelease = dlsym(cf, "CFRelease");
+}
+
+static bool _sc_has_key(const char *key_cstr) {
+    pthread_once(&g_sc_once, _sc_load_once);
+    if (!p_SCDynamicStoreCreate || !p_SCDynamicStoreCopyValue ||
+        !p_CFStringCreateWithCString || !p_CFRelease) {
+        return false;
+    }
+    nw_cf_ref_t name = p_CFStringCreateWithCString(NULL, "nw_path_probe", 0x08000100u);
+    nw_cf_ref_t key = p_CFStringCreateWithCString(NULL, key_cstr, 0x08000100u);
+    bool found = false;
+    if (name && key) {
+        nw_sc_store_t store = p_SCDynamicStoreCreate(NULL, name, NULL, NULL);
+        if (store) {
+            nw_cf_ref_t val = p_SCDynamicStoreCopyValue(store, key);
+            if (val) {
+                found = true;
+                p_CFRelease(val);
+            }
+            p_CFRelease(store);
+        }
+    }
+    if (key) p_CFRelease(key);
+    if (name) p_CFRelease(name);
+    return found;
+}
 
 /* ---- nw_interface ---- */
 
@@ -67,6 +131,7 @@ static void _path_dispose(void *p) {
 }
 
 static bool _has_resolv_conf_dns(void) {
+    if (_sc_has_key("State:/Network/Global/DNS")) return true;
     FILE *f = fopen("/etc/resolv.conf", "r");
     if (!f) return false;
     char line[256];
@@ -81,9 +146,56 @@ static bool _has_resolv_conf_dns(void) {
     return found;
 }
 
+/* Check kernel routing table via PF_ROUTE sysctl for a valid UP route on one of
+ * our active interfaces. */
+static bool _has_valid_route_on_interfaces(nw_interface_t *ifaces, size_t count) {
+    if (!ifaces || count == 0) return false;
+
+    int mib[6] = { CTL_NET, PF_ROUTE, 0, 0, NET_RT_DUMP, 0 };
+    size_t needed = 0;
+    if (sysctl(mib, 6, NULL, &needed, NULL, 0) < 0 || needed == 0) {
+        /* Fallback to configd Global IPv4/IPv6 state if sysctl unavailable */
+        return _sc_has_key("State:/Network/Global/IPv4") ||
+               _sc_has_key("State:/Network/Global/IPv6");
+    }
+
+    uint8_t *buf = malloc(needed);
+    if (!buf) return false;
+    if (sysctl(mib, 6, buf, &needed, NULL, 0) < 0) {
+        free(buf);
+        return false;
+    }
+
+    bool found = false;
+    uint8_t *lim = buf + needed;
+    for (uint8_t *next = buf; next < lim; ) {
+        struct rt_msghdr *rtm = (struct rt_msghdr *)next;
+        if (rtm->rtm_msglen == 0) break;
+        next += rtm->rtm_msglen;
+
+        if (!(rtm->rtm_flags & RTF_UP)) continue;
+        if (rtm->rtm_flags & (RTF_REJECT | RTF_BLACKHOLE)) continue;
+
+        /* Match route's interface index against our active (non-loopback) interfaces */
+        uint32_t ridx = rtm->rtm_index;
+        for (size_t i = 0; i < count; i++) {
+            if (ifaces[i]->index == ridx) {
+                found = true;
+                break;
+            }
+        }
+        if (found) break;
+    }
+
+    free(buf);
+    return found;
+}
+
 nw_path_t _nw_path_snapshot_create(bool filter_type, nw_interface_type_t type_filter) {
     struct nw_path_s *path = _nw_alloc(sizeof(*path), NW_KIND_PATH, _path_dispose);
     if (!path) return NULL;
+
+    bool allow_loopback = (filter_type && type_filter == nw_interface_type_loopback);
 
     struct ifaddrs *ifap = NULL;
     if (getifaddrs(&ifap) == 0 && ifap) {
@@ -91,9 +203,24 @@ nw_path_t _nw_path_snapshot_create(bool filter_type, nw_interface_type_t type_fi
         path->interfaces = calloc(cap, sizeof(nw_interface_t));
         for (struct ifaddrs *ifa = ifap; ifa; ifa = ifa->ifa_next) {
             if (!ifa->ifa_name || !ifa->ifa_addr) continue;
-            if (!(ifa->ifa_flags & IFF_UP)) continue;
+
+            bool is_lo = (ifa->ifa_flags & IFF_LOOPBACK) != 0 ||
+                         strncmp(ifa->ifa_name, "lo", 2) == 0;
+            if (is_lo && !allow_loopback) continue;
+
+            /* Require IFF_UP | IFF_RUNNING for real interfaces; IFF_UP for explicit loopback */
+            unsigned int req_flags = is_lo ? IFF_UP : (IFF_UP | IFF_RUNNING);
+            if ((ifa->ifa_flags & req_flags) != req_flags) continue;
+
             int fam = ifa->ifa_addr->sa_family;
             if (fam != AF_INET && fam != AF_INET6) continue;
+
+            /* Skip IPv6 link-local (fe80::) when evaluating general internet connectivity
+             * unless loopback was explicitly requested */
+            if (fam == AF_INET6 && !allow_loopback) {
+                const struct sockaddr_in6 *s6 = (const struct sockaddr_in6 *)ifa->ifa_addr;
+                if (IN6_IS_ADDR_LINKLOCAL(&s6->sin6_addr)) continue;
+            }
 
             nw_interface_type_t itype = _classify_ifname(ifa->ifa_name, ifa->ifa_flags);
             if (filter_type && itype != type_filter) continue;
@@ -126,7 +253,12 @@ nw_path_t _nw_path_snapshot_create(bool filter_type, nw_interface_type_t type_fi
     path->has_dns = _has_resolv_conf_dns();
     path->is_expensive = false;
     path->is_constrained = false;
-    path->status = (path->interface_count > 0 && (path->has_ipv4 || path->has_ipv6))
+
+    bool has_route = allow_loopback
+        ? (path->interface_count > 0)
+        : _has_valid_route_on_interfaces(path->interfaces, path->interface_count);
+
+    path->status = (path->interface_count > 0 && (path->has_ipv4 || path->has_ipv6) && has_route)
                  ? nw_path_status_satisfied
                  : nw_path_status_unsatisfied;
     return path;
@@ -183,12 +315,26 @@ struct nw_path_monitor_s {
     nw_path_monitor_cancel_handler_t cancel_handler;
     int route_fd;
     dispatch_source_t route_src;
+    nw_sc_store_t sc_store;
     bool started;
     bool cancelled;
 };
 
+static void _deliver_path_update(nw_path_monitor_t m);
+
+static void _sc_store_changed_cb(nw_sc_store_t store, nw_cf_ref_t changedKeys, void *info) {
+    (void)store; (void)changedKeys;
+    nw_path_monitor_t m = (nw_path_monitor_t)info;
+    if (m) _deliver_path_update(m);
+}
+
 static void _path_monitor_dispose(void *p) {
     struct nw_path_monitor_s *m = (struct nw_path_monitor_s *)p;
+    if (m->sc_store) {
+        if (p_SCDynamicStoreSetDispatchQueue) p_SCDynamicStoreSetDispatchQueue(m->sc_store, NULL);
+        if (p_CFRelease) p_CFRelease(m->sc_store);
+        m->sc_store = NULL;
+    }
     if (m->route_src) {
         dispatch_source_cancel(m->route_src);
         dispatch_release(m->route_src);
@@ -279,7 +425,7 @@ void nw_path_monitor_start(nw_path_monitor_t monitor) {
     dispatch_queue_t q = monitor->queue;
     nw_retain(monitor);
 
-    /* Open PF_ROUTE socket to watch live routing/interface changes via kqueue/libdispatch */
+    /* 1. Open PF_ROUTE socket to watch live routing/interface changes via kqueue/libdispatch */
     int rfd = socket(PF_ROUTE, SOCK_RAW, 0);
     if (rfd >= 0) {
         int fl = fcntl(rfd, F_GETFL, 0);
@@ -304,6 +450,36 @@ void nw_path_monitor_start(nw_path_monitor_t monitor) {
             monitor->route_fd = -1;
         }
     }
+
+    /* 2. Subscribe to configd SCDynamicStore global network keys if available */
+    pthread_once(&g_sc_once, _sc_load_once);
+    if (p_SCDynamicStoreCreate && p_SCDynamicStoreSetNotificationKeys &&
+        p_SCDynamicStoreSetDispatchQueue && p_CFStringCreateWithCString &&
+        p_CFArrayCreate && p_CFRelease) {
+        nw_cf_ref_t name = p_CFStringCreateWithCString(NULL, "nw_path_monitor", 0x08000100u);
+        if (name) {
+            nw_sc_context_t ctx = { 0, monitor, NULL, NULL, NULL };
+            nw_sc_store_t store = p_SCDynamicStoreCreate(NULL, name, _sc_store_changed_cb, &ctx);
+            p_CFRelease(name);
+            if (store) {
+                nw_cf_ref_t k1 = p_CFStringCreateWithCString(NULL, "State:/Network/Global/IPv4", 0x08000100u);
+                nw_cf_ref_t k2 = p_CFStringCreateWithCString(NULL, "State:/Network/Global/IPv6", 0x08000100u);
+                nw_cf_ref_t k3 = p_CFStringCreateWithCString(NULL, "State:/Network/Global/DNS", 0x08000100u);
+                const void *keys[3] = { k1, k2, k3 };
+                nw_cf_ref_t arr = (k1 && k2 && k3) ? p_CFArrayCreate(NULL, keys, 3, NULL) : NULL;
+                if (arr) {
+                    p_SCDynamicStoreSetNotificationKeys(store, arr, NULL);
+                    p_CFRelease(arr);
+                }
+                if (k1) p_CFRelease(k1);
+                if (k2) p_CFRelease(k2);
+                if (k3) p_CFRelease(k3);
+                p_SCDynamicStoreSetDispatchQueue(store, q);
+                monitor->sc_store = store;
+            }
+        }
+    }
+
     pthread_mutex_unlock(&monitor->lock);
 
     dispatch_async(q, ^{
@@ -323,11 +499,17 @@ void nw_path_monitor_cancel(nw_path_monitor_t monitor) {
     dispatch_source_t src = monitor->route_src;
     monitor->route_src = NULL;
     monitor->route_fd = -1;
+    nw_sc_store_t sc = monitor->sc_store;
+    monitor->sc_store = NULL;
     nw_path_monitor_cancel_handler_t ch = monitor->cancel_handler ? Block_copy(monitor->cancel_handler) : NULL;
     dispatch_queue_t q = monitor->queue;
     if (q) dispatch_retain(q);
     pthread_mutex_unlock(&monitor->lock);
 
+    if (sc) {
+        if (p_SCDynamicStoreSetDispatchQueue) p_SCDynamicStoreSetDispatchQueue(sc, NULL);
+        if (p_CFRelease) p_CFRelease(sc);
+    }
     if (src) {
         dispatch_source_cancel(src);
         dispatch_release(src);

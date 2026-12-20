@@ -2,15 +2,18 @@
 SUBDIR =
 MK_WERROR = no
 LIB = system_network
-SRCS = nw_core.c nw_tls_bridge.c nw_path.c nw_connection.c
+SRCS = nw_core.c nw_tls_bridge.c nw_happy_eyeballs.c nw_ws.c nw_quic.c nw_browser.c nw_path.c nw_connection.c
 
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	-I${SYSROOT_DIR}/usr/include \
+	-I${.CURDIR}/../../../BSD/usr.sbin/mDNSResponder/mDNSShared \
 	-fblocks -Wno-nullability-completeness
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	-L${SYSROOT_DIR}/usr/lib \
 	-Wl,-current_version,1.0 -Wl,-compatibility_version,1.0.0 \
 	-umbrella System \
 	-Wl,-install_name,/usr/lib/system/libsystem_network.dylib \
-	-lSystem
+	-lssl -lcrypto -lcares -lngtcp2 -lngtcp2_crypto_ossl -lSystem
 
 all: ${.OBJDIR}/lib${LIB}.dylib
 
