@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <sys/param.h>
+#include <math.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSImageRep.h>
 #import <AppKit/NSBitmapImageRep.h>
@@ -198,6 +199,7 @@ NSImageName const NSImageNamePreferencesGeneral = @"NSPreferencesGeneral";
 - (NSColor *)hierarchicalColor { return _hierarchicalColor; }
 - (NSArray *)paletteColors { return _paletteColors; }
 - (BOOL)prefersMulticolor { return _prefersMulticolor; }
+- (BOOL)_edenHasWeight { return _hasWeight; }
 
 @end
 
@@ -241,37 +243,80 @@ static NSString *_edenFallbackSymbolForImageName(NSString *name, BOOL *outIsTemp
 static CGFloat _edenEffectiveSymbolPointSize(NSImageSymbolConfiguration *cfg) {
     CGFloat pt = (cfg && [cfg pointSize] > 0.0) ? [cfg pointSize] : 16.0;
     NSImageSymbolScale sc = cfg ? [cfg scale] : NSImageSymbolScaleMedium;
-    if (sc == NSImageSymbolScaleSmall) pt *= 0.85;
-    else if (sc == NSImageSymbolScaleLarge) pt *= 1.25;
+    if (sc == NSImageSymbolScaleSmall) pt *= 0.79;
+    else if (sc == NSImageSymbolScaleLarge) pt *= 1.29;
     if (pt < 8.0) pt = 8.0;
     return pt;
 }
 
-static NSColor *_edenTintColorForSymbolConfig(NSImageSymbolConfiguration *cfg) {
-    if (cfg == nil) return nil;
-    if ([cfg hierarchicalColor] != nil) return [cfg hierarchicalColor];
+static CUISymbolRenderMode _edenSymbolRenderMode(NSImageSymbolConfiguration *cfg,
+                                                 double outRGBA[12],
+                                                 size_t *outColorCount) {
+    if (outColorCount) *outColorCount = 0;
+    if (cfg == nil)
+        return CUISymbolRenderModeMonochrome;
+
     NSArray *pal = [cfg paletteColors];
     if (pal != nil && [pal count] > 0) {
-        id first = [pal objectAtIndex:0];
-        if ([first isKindOfClass:[NSColor class]]) return (NSColor *)first;
-    }
-    return nil;
-}
-
-static void _edenPopulateSymbolReps(NSImage *image, NSString *resolvedName, CGFloat ptSize, NSColor *tintColor) {
-    NSSize sz = NSMakeSize(ptSize, ptSize);
-    [image setSize:sz];
-    const double scales[2] = { 1.0, 2.0 };
-    for (int i = 0; i < 2; i++) {
-        CGImageRef cgImg = NULL;
-        if (tintColor != nil) {
-            NSColor *rgb = [tintColor colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+        size_t n = 0;
+        for (NSUInteger i = 0; i < [pal count] && n < 3; i++) {
+            id obj = [pal objectAtIndex:i];
+            if (![obj isKindOfClass:[NSColor class]]) continue;
+            NSColor *rgb = [(NSColor *)obj colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
             CGFloat r = 0.0, g = 0.0, b = 0.0, a = 1.0;
             if (rgb != nil) [rgb getRed:&r green:&g blue:&b alpha:&a];
-            cgImg = CUICopyTintedSystemSymbolImage((CFStringRef)resolvedName, (double)ptSize, scales[i], r, g, b, a);
-        } else {
-            cgImg = CUICopySystemSymbolImage((CFStringRef)resolvedName, (double)ptSize, scales[i]);
+            outRGBA[n * 4 + 0] = (double)r;
+            outRGBA[n * 4 + 1] = (double)g;
+            outRGBA[n * 4 + 2] = (double)b;
+            outRGBA[n * 4 + 3] = (double)a;
+            n++;
         }
+        if (n > 0) {
+            if (outColorCount) *outColorCount = n;
+            return CUISymbolRenderModePalette;
+        }
+    }
+
+    NSColor *hier = [cfg hierarchicalColor];
+    if (hier != nil) {
+        NSColor *rgb = [hier colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+        CGFloat r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+        if (rgb != nil) [rgb getRed:&r green:&g blue:&b alpha:&a];
+        outRGBA[0] = (double)r;
+        outRGBA[1] = (double)g;
+        outRGBA[2] = (double)b;
+        outRGBA[3] = (double)a;
+        if (outColorCount) *outColorCount = 1;
+        return CUISymbolRenderModeHierarchical;
+    }
+
+    if ([cfg prefersMulticolor])
+        return CUISymbolRenderModeMulticolor;
+
+    return CUISymbolRenderModeMonochrome;
+}
+
+static void _edenPopulateSymbolReps(NSImage *image,
+                                    NSString *resolvedName,
+                                    CGFloat ptSize,
+                                    NSImageSymbolConfiguration *cfg) {
+    NSSize sz = NSMakeSize(ptSize, ptSize);
+    [image setSize:sz];
+
+    double rgbaColors[12] = {0};
+    size_t colorCount = 0;
+    CUISymbolRenderMode renderMode = _edenSymbolRenderMode(cfg, rgbaColors, &colorCount);
+    double fontWeight = (cfg && [cfg _edenHasWeight]) ? (double)[cfg weight] : (double)NAN;
+
+    const double scales[2] = { 1.0, 2.0 };
+    for (int i = 0; i < 2; i++) {
+        CGImageRef cgImg = CUICopySystemSymbolImageEx((CFStringRef)resolvedName,
+                                                      (double)ptSize,
+                                                      scales[i],
+                                                      fontWeight,
+                                                      renderMode,
+                                                      colorCount > 0 ? rgbaColors : NULL,
+                                                      colorCount);
         if (cgImg != NULL) {
             NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithCGImage:cgImg] autorelease];
             if (rep != nil) {
@@ -467,14 +512,16 @@ static void _edenPopulateSymbolReps(NSImage *image, NSString *resolvedName, CGFl
        : [[configuration copy] autorelease];
 
    CGFloat ptSize = _edenEffectiveSymbolPointSize(merged);
-   NSColor *tintColor = _edenTintColorForSymbolConfig(merged);
+   double dummyRGBA[12];
+   size_t dummyCount = 0;
+   CUISymbolRenderMode renderMode = _edenSymbolRenderMode(merged, dummyRGBA, &dummyCount);
 
    NSImage *result = [[[NSImage alloc] initWithSize:NSMakeSize(ptSize, ptSize)] autorelease];
    result->_symbolName = [_symbolName copy];
    result->_symbolConfiguration = [merged retain];
    result->_accessibilityDescription = [_accessibilityDescription copy];
-   result->_isTemplate = (tintColor == nil) ? YES : NO;
-   _edenPopulateSymbolReps(result, _symbolName, ptSize, tintColor);
+   result->_isTemplate = (renderMode == CUISymbolRenderModeMonochrome) ? YES : NO;
+   _edenPopulateSymbolReps(result, _symbolName, ptSize, merged);
    return result;
 }
 
@@ -1169,17 +1216,30 @@ static void _edenPopulateSymbolReps(NSImage *image, NSString *resolvedName, CGFl
         if (_symbolName != nil && NSIsEmptyRect(source)) {
             CGContextRef ctx = NSCurrentGraphicsPort();
             if (ctx != NULL && rect.size.width > 0 && rect.size.height > 0) {
-                NSColor *tint = _edenTintColorForSymbolConfig(_symbolConfiguration);
-                if (tint == nil && _isTemplate) {
-                    tint = [NSColor labelColor];
+                double rgbaColors[12] = {0};
+                size_t colorCount = 0;
+                CUISymbolRenderMode renderMode = _edenSymbolRenderMode(_symbolConfiguration, rgbaColors, &colorCount);
+                if (renderMode == CUISymbolRenderModeMonochrome && _isTemplate) {
+                    NSColor *labelRgb = [[NSColor labelColor] colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+                    CGFloat r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+                    if (labelRgb != nil) [labelRgb getRed:&r green:&g blue:&b alpha:&a];
+                    rgbaColors[0] = (double)r;
+                    rgbaColors[1] = (double)g;
+                    rgbaColors[2] = (double)b;
+                    rgbaColors[3] = (double)a;
+                    colorCount = 1;
                 }
-                NSColor *rgb = tint ? [tint colorUsingColorSpaceName:NSCalibratedRGBColorSpace] : nil;
-                CGFloat r = 0.0, g = 0.0, b = 0.0, a = 1.0;
-                if (rgb != nil) [rgb getRed:&r green:&g blue:&b alpha:&a];
+                double fontWeight = (_symbolConfiguration && [_symbolConfiguration _edenHasWeight])
+                    ? (double)[_symbolConfiguration weight]
+                    : (double)NAN;
                 double ptSize = (double)MAX(rect.size.width, rect.size.height);
-                CGImageRef cgImg = (tint != nil)
-                    ? CUICopyTintedSystemSymbolImage((CFStringRef)_symbolName, ptSize, 2.0, r, g, b, a)
-                    : CUICopySystemSymbolImage((CFStringRef)_symbolName, ptSize, 2.0);
+                CGImageRef cgImg = CUICopySystemSymbolImageEx((CFStringRef)_symbolName,
+                                                              ptSize,
+                                                              2.0,
+                                                              fontWeight,
+                                                              renderMode,
+                                                              colorCount > 0 ? rgbaColors : NULL,
+                                                              colorCount);
                 if (cgImg != NULL) {
                     CGContextSaveGState(ctx);
                     if (CGContextSupportsGlobalAlpha(ctx))

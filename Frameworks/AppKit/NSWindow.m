@@ -65,6 +65,9 @@
 #import <AppKit/NSOpenGLView.h>
 #import <AppKit/NSDocument.h>
 #import <AppKit/NSVisualEffectView.h>
+#import <AppKit/NSAppearance.h>
+#import <AppKit/NSButton.h>
+#import <objc/runtime.h>
 #import <SkyLight/SkyLight.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import "O2Context_builtin_FT.h"
@@ -229,9 +232,30 @@ static char kWindowContentViewControllerKey;
    NSUnimplementedMethod();
 }
 
+static char kEdenStandardWindowButtonsKey;
+
 +(NSButton *)standardWindowButton:(NSWindowButton)button forStyleMask:(unsigned)styleMask {
-   NSUnimplementedMethod();
-   return nil;
+   NSButton *btn = [[[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 16, 16)] autorelease];
+   [btn setBordered:NO];
+   [btn setTitle:@""];
+   [btn setButtonType:NSMomentaryChangeButton];
+   switch (button) {
+      case NSWindowCloseButton:
+         [btn setAction:@selector(performClose:)];
+         [btn setEnabled:((styleMask & NSClosableWindowMask) != 0)];
+         break;
+      case NSWindowMiniaturizeButton:
+         [btn setAction:@selector(performMiniaturize:)];
+         [btn setEnabled:((styleMask & NSMiniaturizableWindowMask) != 0)];
+         break;
+      case NSWindowZoomButton:
+         [btn setAction:@selector(performZoom:)];
+         [btn setEnabled:((styleMask & NSResizableWindowMask) != 0)];
+         break;
+      default:
+         return nil;
+   }
+   return btn;
 }
 
 +(void)menuChanged:(NSMenu *)menu {
@@ -1565,8 +1589,26 @@ static char kEdenWindowBackingScaleKey;
 }
 
 -(NSButton *)standardWindowButton:(NSWindowButton)value {
-   NSUnimplementedMethod();
-   return nil;
+   if (value != NSWindowCloseButton &&
+       value != NSWindowMiniaturizeButton &&
+       value != NSWindowZoomButton)
+      return nil;
+
+   NSMutableDictionary *map = objc_getAssociatedObject(self, &kEdenStandardWindowButtonsKey);
+   if (map == nil) {
+      map = [NSMutableDictionary dictionaryWithCapacity:3];
+      objc_setAssociatedObject(self, &kEdenStandardWindowButtonsKey, map, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   NSNumber *key = [NSNumber numberWithInteger:(NSInteger)value];
+   NSButton *btn = [map objectForKey:key];
+   if (btn == nil) {
+      btn = [[self class] standardWindowButton:value forStyleMask:_styleMask];
+      if (btn != nil) {
+         [btn setTarget:self];
+         [map setObject:btn forKey:key];
+      }
+   }
+   return btn;
 }
 
 -(NSButtonCell *)defaultButtonCell {
@@ -3416,6 +3458,8 @@ static void _invalidateVEVSubtree(NSView *view) {
 }
 
 -(BOOL)_hasActiveBehindWindowVisualEffectView {
+    if (![NSAppearance _harmonyBackdropBlurEnabled])
+        return NO;
     return (_findActiveBehindWindowVEV(_backgroundView) != nil);
 }
 
@@ -3426,7 +3470,9 @@ static void _invalidateVEVSubtree(NSView *view) {
 -(void)_updateVisualEffectBackdrop {
     if (_slsConnection == 0 || _slsWindowID == 0)
         return;
-    NSVisualEffectView *vev = _findActiveBehindWindowVEV(_backgroundView);
+    NSVisualEffectView *vev = [NSAppearance _harmonyBackdropBlurEnabled]
+        ? _findActiveBehindWindowVEV(_backgroundView)
+        : nil;
     if (vev != nil) {
         int32_t slMat = SLBackdropMaterialSidebar;
         int32_t slApp = SLBackdropAppearanceAuto;

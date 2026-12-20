@@ -6,6 +6,7 @@
  */
 
 #import <AppKit/NSVisualEffectView.h>
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGraphics.h>
@@ -13,6 +14,7 @@
 #import <AppKit/NSImage.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindow-Private.h>
+#import <CoreUI/HarmonyTheme.h>
 #import <QuartzCore/CALayer.h>
 #import <SkyLight/SkyLight.h>
 #import <math.h>
@@ -141,6 +143,9 @@
     if (_blendingMode == NSVisualEffectBlendingModeWithinWindow) {
         return NO;
     }
+    if (![NSAppearance _harmonyBackdropBlurEnabled]) {
+        return YES;
+    }
     if ([self _isEffectivelyActive]) {
         return NO;
     }
@@ -188,10 +193,16 @@
                     cornerRadius:(float *)outCorner
                      tintOpacity:(float *)outTint {
     BOOL dark = [self _isDarkEffectiveAppearance];
+    CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
+    double winRadius = 10.0, menuRadius = 9.0, cardRadius = 10.0;
+    CUIHarmonyThemeGetMetric(family, "windowCornerRadius", &winRadius);
+    CUIHarmonyThemeGetMetric(family, "menuCornerRadius", &menuRadius);
+    CUIHarmonyThemeGetMetric(family, "cardCornerRadius", &cardRadius);
+
     int32_t slApp = dark ? SLBackdropAppearanceDark : SLBackdropAppearanceLight;
     int32_t slMat = SLBackdropMaterialSidebar;
     float blur = 24.0f;
-    float corner = 12.0f;
+    float corner = (float)winRadius;
     float tint = dark ? 0.54f : 0.58f;
 
     switch (_material) {
@@ -199,7 +210,7 @@
         case NSVisualEffectMaterialHeaderView:
             slMat = SLBackdropMaterialTitlebar;
             blur = 22.0f;
-            corner = 12.0f;
+            corner = (float)winRadius;
             tint = dark ? 0.62f : 0.68f;
             break;
 
@@ -207,7 +218,7 @@
         case NSVisualEffectMaterialToolTip:
             slMat = SLBackdropMaterialMenu;
             blur = 28.0f;
-            corner = 10.0f;
+            corner = (float)menuRadius;
             tint = dark ? 0.58f : 0.64f;
             break;
 
@@ -215,14 +226,14 @@
         case NSVisualEffectMaterialSheet:
             slMat = SLBackdropMaterialPopover;
             blur = 28.0f;
-            corner = 12.0f;
+            corner = (float)cardRadius;
             tint = dark ? 0.56f : 0.62f;
             break;
 
         case NSVisualEffectMaterialHUDWindow:
             slMat = SLBackdropMaterialHUDWindow;
             blur = 32.0f;
-            corner = 14.0f;
+            corner = (float)cardRadius;
             tint = dark ? 0.50f : 0.56f;
             break;
 
@@ -230,14 +241,14 @@
             slMat = SLBackdropMaterialHUDWindow;
             slApp = SLBackdropAppearanceDark;
             blur = 32.0f;
-            corner = 14.0f;
+            corner = (float)cardRadius;
             tint = 0.56f;
             break;
 
         case NSVisualEffectMaterialFullScreenUI:
             slMat = SLBackdropMaterialFullScreenUI;
             blur = 36.0f;
-            corner = 14.0f;
+            corner = (float)winRadius;
             tint = dark ? 0.54f : 0.58f;
             break;
 
@@ -254,7 +265,7 @@
         default:
             slMat = SLBackdropMaterialSidebar;
             blur = 24.0f;
-            corner = 12.0f;
+            corner = (float)winRadius;
             tint = dark ? 0.52f : 0.56f;
             break;
     }
@@ -345,34 +356,167 @@ static void _addRoundedRectPath(CGContextRef ctx, CGRect r, CGFloat radius) {
     CGContextClosePath(ctx);
 }
 
-- (void)_drawInactiveFallbackInContext:(CGContextRef)ctx bounds:(NSRect)bounds dark:(BOOL)dark {
-    CGFloat r, g, b;
+- (CUIHarmonyAppearance)_harmonyAppearanceForDrawing {
+    if (_material == NSVisualEffectMaterialDark ||
+        _material == NSVisualEffectMaterialUltraDark) {
+        return [NSAppearance _harmonyIncreaseContrastEnabled]
+            ? CUIHarmonyAppearanceHighContrastDark
+            : CUIHarmonyAppearanceDark;
+    }
+    if (_material == NSVisualEffectMaterialLight ||
+        _material == NSVisualEffectMaterialMediumLight) {
+        return [NSAppearance _harmonyIncreaseContrastEnabled]
+            ? CUIHarmonyAppearanceHighContrastLight
+            : CUIHarmonyAppearanceLight;
+    }
+    NSAppearance *eff = [self effectiveAppearance];
+    if (eff != nil)
+        return (CUIHarmonyAppearance)[eff _harmonyAppearanceCode];
+    return [self _isDarkEffectiveAppearance]
+        ? CUIHarmonyAppearanceDark
+        : CUIHarmonyAppearanceLight;
+}
+
+- (void)_drawSidebarSeamIfNeededInContext:(CGContextRef)ctx bounds:(NSRect)bounds {
+    NSWindow *win = [self window];
+    if (win == nil)
+        return;
+    NSRect winFrame = [win frame];
+    NSRect inWin = [self convertRect:bounds toView:nil];
+    if (NSMaxX(inWin) < winFrame.size.width - 2.0) {
+        CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
+        CUIHarmonyAppearance appCode = [self _harmonyAppearanceForDrawing];
+        CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
+        double sr = 0.0, sg = 0.0, sb = 0.0, sa = 0.16;
+        CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sr, &sg, &sb, &sa);
+        double bw = 1.0;
+        CUIHarmonyThemeGetMetric(family, "borderWidth", &bw);
+        CGFloat seamW = (bw >= 1.0) ? (CGFloat)bw : 1.0;
+        CGContextSaveGState(ctx);
+        CGContextSetRGBFillColor(ctx, sr, sg, sb, sa);
+        CGContextFillRect(ctx, CGRectMake(NSMaxX(bounds) - seamW, bounds.origin.y,
+                                          seamW, bounds.size.height));
+        CGContextRestoreGState(ctx);
+    }
+}
+
+- (void)_drawHarmonySurfaceInContext:(CGContextRef)ctx bounds:(NSRect)bounds {
+    CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
+    CUIHarmonyAppearance appCode = [self _harmonyAppearanceForDrawing];
+    CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
+
+    const char *token = "underPageBackgroundColor";
+    BOOL isFloating = NO;
+    BOOL isTitlebar = NO;
+
     switch (_material) {
+        case NSVisualEffectMaterialTitlebar:
+        case NSVisualEffectMaterialHeaderView:
+            token = "titlebarBackgroundColor";
+            isTitlebar = YES;
+            break;
         case NSVisualEffectMaterialPopover:
         case NSVisualEffectMaterialMenu:
         case NSVisualEffectMaterialHUDWindow:
         case NSVisualEffectMaterialSheet:
-            if (dark) { r = 46.0/255.0; g = 46.0/255.0; b = 50.0/255.0; }
-            else      { r = 242.0/255.0; g = 242.0/255.0; b = 246.0/255.0; }
+        case NSVisualEffectMaterialToolTip:
+            token = "menuBackgroundColor";
+            isFloating = YES;
+            break;
+        case NSVisualEffectMaterialWindowBackground:
+        case NSVisualEffectMaterialContentBackground:
+            token = "windowBackgroundColor";
             break;
         case NSVisualEffectMaterialSidebar:
+        case NSVisualEffectMaterialUnderWindowBackground:
+        case NSVisualEffectMaterialUnderPageBackground:
         default:
-            if (dark) { r = 40.0/255.0; g = 40.0/255.0; b = 44.0/255.0; }
-            else      { r = 236.0/255.0; g = 236.0/255.0; b = 240.0/255.0; }
+            token = "underPageBackgroundColor";
             break;
     }
-    CGContextSetRGBFillColor(ctx, r, g, b, 1.0);
+
+    double r = 0.94, g = 0.93, b = 0.92, a = 1.0;
+    CUIHarmonyThemeCopyColor(family, appCode, accent, token, &r, &g, &b, &a);
+    /* When blur is disabled, render crisp opaque Harmony elevated surfaces. */
+    if (_blendingMode == NSVisualEffectBlendingModeBehindWindow) {
+        a = 1.0;
+    } else if (a < 0.96) {
+        a = 0.96;
+    }
+
+    CGFloat radius = 0.0;
+    if ([self layer] != nil && [[self layer] cornerRadius] > 0.0) {
+        radius = [[self layer] cornerRadius];
+    } else if (isFloating) {
+        double mr = 9.0;
+        CUIHarmonyThemeGetMetric(family,
+            (_material == NSVisualEffectMaterialMenu || _material == NSVisualEffectMaterialToolTip)
+                ? "menuCornerRadius"
+                : "cardCornerRadius",
+            &mr);
+        radius = (CGFloat)mr;
+    }
+
+    CGContextSaveGState(ctx);
+    if (radius > 0.5) {
+        CGContextBeginPath(ctx);
+        _addRoundedRectPath(ctx, bounds, radius);
+        CGContextClip(ctx);
+    }
+    CGContextSetRGBFillColor(ctx, r, g, b, a);
     CGContextFillRect(ctx, bounds);
+    CGContextRestoreGState(ctx);
+
+    if (isFloating) {
+        double sr = 0.0, sg = 0.0, sb = 0.0, sa = 0.16;
+        double bw = 1.0;
+        CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sr, &sg, &sb, &sa);
+        CUIHarmonyThemeGetMetric(family, "borderWidth", &bw);
+        CGContextSaveGState(ctx);
+        CGRect inset = CGRectInset(bounds, 0.5, 0.5);
+        CGContextBeginPath(ctx);
+        _addRoundedRectPath(ctx, inset, fmax(0.0, radius - 0.5));
+        CGContextSetLineWidth(ctx, (CGFloat)fmax(bw, 0.5));
+        CGContextSetRGBStrokeColor(ctx, sr, sg, sb, sa);
+        CGContextStrokePath(ctx);
+        CGContextRestoreGState(ctx);
+    } else if (isTitlebar) {
+        double sr = 0.0, sg = 0.0, sb = 0.0, sa = 0.16;
+        CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sr, &sg, &sb, &sa);
+        CGContextSaveGState(ctx);
+        CGContextSetRGBFillColor(ctx, sr, sg, sb, sa);
+        CGContextFillRect(ctx, CGRectMake(bounds.origin.x, bounds.origin.y, bounds.size.width, 1.0));
+        CGContextRestoreGState(ctx);
+    } else {
+        [self _drawSidebarSeamIfNeededInContext:ctx bounds:bounds];
+    }
 }
 
 - (void)_drawWithinWindowFrostedInContext:(CGContextRef)ctx bounds:(NSRect)bounds dark:(BOOL)dark {
+    CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
+    CUIHarmonyAppearance appCode = [self _harmonyAppearanceForDrawing];
+    CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
+
     CGFloat radius = 0.0;
     if ([self layer] != nil && [[self layer] cornerRadius] > 0.0) {
         radius = [[self layer] cornerRadius];
     } else if (_material == NSVisualEffectMaterialMenu ||
                _material == NSVisualEffectMaterialPopover ||
                _material == NSVisualEffectMaterialHUDWindow) {
-        radius = 10.0;
+        double mr = 9.0;
+        CUIHarmonyThemeGetMetric(family, "menuCornerRadius", &mr);
+        radius = (CGFloat)mr;
+    }
+
+    double baseR = dark ? 0.15 : 0.96;
+    double baseG = dark ? 0.15 : 0.96;
+    double baseB = dark ? 0.16 : 0.96;
+    double baseA = 0.80;
+    CUIHarmonyThemeCopyColor(family, appCode, accent, "menuBackgroundColor",
+                             &baseR, &baseG, &baseB, &baseA);
+    baseA = (_material == NSVisualEffectMaterialHUDWindow) ? 0.82 : 0.76;
+    if (_emphasized) {
+        baseA = fmin(0.88, baseA + 0.06);
     }
 
     CGContextSaveGState(ctx);
@@ -382,18 +526,10 @@ static void _addRoundedRectPath(CGContextRef ctx, CGRect r, CGFloat radius) {
         CGContextClip(ctx);
     }
 
-    /* Translucent frosted tint over sibling views in the same window */
-    CGFloat baseR = dark ? 38.0/255.0 : 246.0/255.0;
-    CGFloat baseG = dark ? 40.0/255.0 : 247.0/255.0;
-    CGFloat baseB = dark ? 46.0/255.0 : 250.0/255.0;
-    CGFloat baseA = (_material == NSVisualEffectMaterialHUDWindow) ? 0.78 : 0.72;
-    if (_emphasized) {
-        baseA = fmin(0.86, baseA + 0.06);
-    }
     CGContextSetRGBFillColor(ctx, baseR, baseG, baseB, baseA);
     CGContextFillRect(ctx, bounds);
 
-    /* Subtle top-edge luminance sheen for glass depth */
+    /* Subtle top-edge luminance sheen when blur is opted in */
     CGFloat sheenH = fmin(bounds.size.height * 0.35, 36.0);
     CGRect topStrip = CGRectMake(bounds.origin.x, NSMaxY(bounds) - sheenH,
                                  bounds.size.width, sheenH);
@@ -401,17 +537,14 @@ static void _addRoundedRectPath(CGContextRef ctx, CGRect r, CGFloat radius) {
     CGContextFillRect(ctx, topStrip);
     CGContextRestoreGState(ctx);
 
-    /* Crisp 1px specular inner highlight + subtle outer hairline */
+    double sr = 0.0, sg = 0.0, sb = 0.0, sa = 0.16;
+    CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sr, &sg, &sb, &sa);
     CGContextSaveGState(ctx);
     CGRect inset = CGRectInset(bounds, 0.5, 0.5);
     CGContextBeginPath(ctx);
     _addRoundedRectPath(ctx, inset, fmax(0.0, radius - 0.5));
     CGContextSetLineWidth(ctx, 1.0);
-    if (dark) {
-        CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.18);
-    } else {
-        CGContextSetRGBStrokeColor(ctx, 0.0, 0.0, 0.0, 0.12);
-    }
+    CGContextSetRGBStrokeColor(ctx, sr, sg, sb, sa);
     CGContextStrokePath(ctx);
     CGContextRestoreGState(ctx);
 }
@@ -425,17 +558,15 @@ static void _addRoundedRectPath(CGContextRef ctx, CGRect r, CGFloat radius) {
     NSRect bounds = [self bounds];
     BOOL active = [self _isEffectivelyActive];
     BOOL dark = [self _isDarkEffectiveAppearance];
+    BOOL blurEnabled = [NSAppearance _harmonyBackdropBlurEnabled];
 
     if (_blendingMode == NSVisualEffectBlendingModeBehindWindow) {
-        if (active) {
-            /* Clear alpha=0 in our bounds so SkyLight's real blurred backdrop
-             * shows cleanly through the window's backing IOSurface without
-             * opaque white/grey overdraw from NSThemeFrame. */
+        if (active && blurEnabled) {
+            /* Opt-in backdrop blur enabled: clear alpha=0 in our bounds so
+             * SkyLight's blurred backdrop shows cleanly through the window. */
             CGContextClearRect(ctx, dirtyRect);
 
-            /* If a maskImage is set, clip/mask outer alpha region subtly. */
             if (_maskImage != nil) {
-                /* Preserve full clear inside bounds; maskImage bounds define active glass. */
                 CGSize ms = [_maskImage size];
                 if (ms.width > 0 && ms.height > 0) {
                     CGFloat mr = fmin(ms.width, ms.height) * 0.25;
@@ -457,50 +588,18 @@ static void _addRoundedRectPath(CGContextRef ctx, CGRect r, CGFloat radius) {
                                               bounds.size.width, 1.0));
             CGContextRestoreGState(ctx);
 
-            /* Split-view / sidebar seam: if this view covers a left sub-rect
-             * of its window, draw a crisp 1pt vertical separator on its right edge
-             * and a subtle 1px inner specular highlight beside it. */
-            NSWindow *win = [self window];
-            if (win != nil) {
-                NSRect winFrame = [win frame];
-                NSRect inWin = [self convertRect:bounds toView:nil];
-                if (NSMaxX(inWin) < winFrame.size.width - 2.0) {
-                    CGContextSaveGState(ctx);
-                    if (dark) {
-                        CGContextSetRGBFillColor(ctx, 0.0, 0.0, 0.0, 0.38);
-                    } else {
-                        CGContextSetRGBFillColor(ctx, 0.0, 0.0, 0.0, 0.11);
-                    }
-                    CGContextFillRect(ctx, CGRectMake(NSMaxX(bounds) - 1.0, bounds.origin.y,
-                                                      1.0, bounds.size.height));
-                    CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, dark ? 0.06 : 0.26);
-                    CGContextFillRect(ctx, CGRectMake(NSMaxX(bounds) - 2.0, bounds.origin.y,
-                                                      1.0, bounds.size.height));
-                    CGContextRestoreGState(ctx);
-                }
-            }
+            [self _drawSidebarSeamIfNeededInContext:ctx bounds:bounds];
         } else {
-            /* Inactive state: authentic macOS opaque fallback material */
-            [self _drawInactiveFallbackInContext:ctx bounds:bounds dark:dark];
-            NSWindow *win = [self window];
-            if (win != nil) {
-                NSRect winFrame = [win frame];
-                NSRect inWin = [self convertRect:bounds toView:nil];
-                if (NSMaxX(inWin) < winFrame.size.width - 2.0) {
-                    CGContextSaveGState(ctx);
-                    CGContextSetRGBFillColor(ctx, 0.0, 0.0, 0.0, dark ? 0.36 : 0.12);
-                    CGContextFillRect(ctx, CGRectMake(NSMaxX(bounds) - 1.0, bounds.origin.y,
-                                                      1.0, bounds.size.height));
-                    CGContextRestoreGState(ctx);
-                }
-            }
+            /* Default (EnableBackdropBlur=false) or inactive window:
+             * crisp opaque Harmony elevated surface from CoreUI tokens. */
+            [self _drawHarmonySurfaceInContext:ctx bounds:bounds];
         }
     } else {
         /* NSVisualEffectBlendingModeWithinWindow */
-        if (active) {
+        if (active && blurEnabled) {
             [self _drawWithinWindowFrostedInContext:ctx bounds:bounds dark:dark];
         } else {
-            [self _drawInactiveFallbackInContext:ctx bounds:bounds dark:dark];
+            [self _drawHarmonySurfaceInContext:ctx bounds:bounds];
         }
     }
 }

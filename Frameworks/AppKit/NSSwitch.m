@@ -6,28 +6,20 @@
 
 #import <sys/param.h>
 #import <AppKit/NSSwitch.h>
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSWindow.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <CoreUI/HarmonyTheme.h>
 
 static BOOL _edenSwitchIsDarkAppearance(void) {
-    Class cls = NSClassFromString(@"NSAppearance");
-    if (cls != Nil) {
-        id app = nil;
-        if ([cls respondsToSelector:@selector(currentDrawingAppearance)])
-            app = [cls performSelector:@selector(currentDrawingAppearance)];
-        if (app == nil && [cls respondsToSelector:@selector(currentAppearance)])
-            app = [cls performSelector:@selector(currentAppearance)];
-        if (app != nil && [app respondsToSelector:@selector(name)]) {
-            NSString *name = [app performSelector:@selector(name)];
-            if (name != nil && [name rangeOfString:@"Dark"].location != NSNotFound)
-                return YES;
-        }
-    }
-    return NO;
+    NSAppearance *app = [NSAppearance currentDrawingAppearance];
+    CUIHarmonyAppearance code = app ? (CUIHarmonyAppearance)[app _harmonyAppearanceCode]
+                                    : CUIHarmonyAppearanceLight;
+    return (code == CUIHarmonyAppearanceDark || code == CUIHarmonyAppearanceHighContrastDark);
 }
 
 @implementation NSSwitch
@@ -172,18 +164,16 @@ static BOOL _edenSwitchIsDarkAppearance(void) {
         [trackPath setLineWidth:0.75];
         [trackPath stroke];
     } else {
-        NSColor *offFill = dark
-            ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.16 * alphaMult]
-            : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.11 * alphaMult];
+        NSColor *offFill = [[NSColor unemphasizedSelectedContentBackgroundColor] colorWithAlphaComponent:0.55 * alphaMult];
         [offFill setFill];
         [trackPath fill];
 
-        /* Subtle top inner recess shadow */
-        NSColor *offBorder = dark
-            ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.16 * alphaMult]
-            : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.16 * alphaMult];
+        double bw = 0.75;
+        CUIHarmonyThemeGetMetric((CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily],
+                                 "borderWidth", &bw);
+        NSColor *offBorder = [[NSColor separatorColor] colorWithAlphaComponent:alphaMult];
         [offBorder setStroke];
-        [trackPath setLineWidth:0.75];
+        [trackPath setLineWidth:(CGFloat)MAX(bw, 0.75)];
         [trackPath stroke];
     }
 

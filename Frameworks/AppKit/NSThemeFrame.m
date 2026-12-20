@@ -22,52 +22,138 @@
  */
 
 #import <AppKit/NSThemeFrame.h>
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSFont.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSToolbarView.h>
 #import <AppKit/NSAttributedString.h>
+#import <CoreUI/HarmonyTheme.h>
 #import <Onyx2D/O2Context.h>
+#include <math.h>
 
 extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top,
     CGFloat *left, CGFloat *bottom, CGFloat *right);
 
 @implementation NSThemeFrame
 
-// all measurements in pixels
+// ABI-preserved constants; dynamic Harmony metrics are queried from CoreUI at draw time.
 const float NSWindowTitleHeight = 32;
 const float NSWindowEdgePad = 2;
 const float NSWindowCornerRadius = 8;
 const float NSWindowControlDiameter = 14;
 const float NSWindowControlSpacing = 10;
 
-static O2Image *wsClose, *wsCloseHover, *wsMini, *wsMiniHover;
-static O2Image *wsZoom, *wsZoomUp, *wsZoomDown;
+static void _harmonyAddRoundedRect(O2Context *ctx, CGRect r, CGFloat radius) {
+    if (radius <= 0.5) {
+        O2ContextAddRect(ctx, r);
+        return;
+    }
+    CGFloat maxR = fmin(r.size.width, r.size.height) * 0.5;
+    if (radius > maxR) radius = maxR;
+    CGFloat x0 = CGRectGetMinX(r), y0 = CGRectGetMinY(r);
+    CGFloat x1 = CGRectGetMaxX(r), y1 = CGRectGetMaxY(r);
+    O2ContextMoveToPoint(ctx, x0 + radius, y0);
+    O2ContextAddLineToPoint(ctx, x1 - radius, y0);
+    O2ContextAddArcToPoint(ctx, x1, y0, x1, y0 + radius, radius);
+    O2ContextAddLineToPoint(ctx, x1, y1 - radius);
+    O2ContextAddArcToPoint(ctx, x1, y1, x1 - radius, y1, radius);
+    O2ContextAddLineToPoint(ctx, x0 + radius, y1);
+    O2ContextAddArcToPoint(ctx, x0, y1, x0, y1 - radius, radius);
+    O2ContextAddLineToPoint(ctx, x0, y0 + radius);
+    O2ContextAddArcToPoint(ctx, x0, y0, x0 + radius, y0, radius);
+    O2ContextClosePath(ctx);
+}
+
+static void _drawHarmonyWindowControl(O2Context *ctx,
+                                      CGRect rect,
+                                      int kind, /* 0=close, 1=minimize, 2=zoom */
+                                      BOOL hovered,
+                                      BOOL keyWindow,
+                                      CUIHarmonyThemeFamily family,
+                                      CUIHarmonyAppearance appCode,
+                                      CUIHarmonyAccent accent) {
+    CGFloat rx = (family == CUIHarmonyThemeFamilyClassic) ? 3.0 : 4.5;
+    double fr = 0.0, fg = 0.0, fb = 0.0, fa = 0.08;
+    double sr = 0.0, sg = 0.0, sb = 0.0, sa = 0.16;
+    double gr = 0.25, gg = 0.25, gb = 0.28, ga = 1.0;
+
+    CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sr, &sg, &sb, &sa);
+
+    if (hovered) {
+        const char *hoverToken = (kind == 0) ? "windowControlCloseHover"
+                               : (kind == 1) ? "windowControlMinimizeHover"
+                                             : "windowControlZoomHover";
+        CUIHarmonyThemeCopyColor(family, appCode, accent, hoverToken, &fr, &fg, &fb, &fa);
+        gr = 1.0; gg = 1.0; gb = 1.0; ga = 1.0;
+    } else if (keyWindow) {
+        CUIHarmonyThemeCopyColor(family, appCode, accent, "windowControlIdleFill", &fr, &fg, &fb, &fa);
+        CUIHarmonyThemeCopyColor(family, appCode, accent, "windowControlIdleGlyph", &gr, &gg, &gb, &ga);
+    } else {
+        CUIHarmonyThemeCopyColor(family, appCode, accent, "windowControlIdleFill", &fr, &fg, &fb, &fa);
+        fa *= 0.55;
+        CUIHarmonyThemeCopyColor(family, appCode, accent, "tertiaryLabelColor", &gr, &gg, &gb, &ga);
+    }
+
+    /* Rounded-square control plate */
+    O2ContextSaveGState(ctx);
+    O2ContextBeginPath(ctx);
+    _harmonyAddRoundedRect(ctx, rect, rx);
+    O2ContextSetRGBFillColor(ctx, fr, fg, fb, fa);
+    O2ContextFillPath(ctx);
+
+    if (!hovered) {
+        O2ContextBeginPath(ctx);
+        _harmonyAddRoundedRect(ctx, CGRectInset(rect, 0.5, 0.5), fmax(0.5, rx - 0.5));
+        O2ContextSetLineWidth(ctx, 0.75);
+        O2ContextSetRGBStrokeColor(ctx, sr, sg, sb, keyWindow ? sa : sa * 0.65);
+        O2ContextStrokePath(ctx);
+    }
+
+    /* Crisp geometric glyph centered inside 16x16pt control */
+    CGFloat cx = CGRectGetMidX(rect);
+    CGFloat cy = CGRectGetMidY(rect);
+    O2ContextSetRGBStrokeColor(ctx, gr, gg, gb, ga);
+    O2ContextSetLineWidth(ctx, 1.35);
+    O2ContextSetLineCap(ctx, kO2LineCapRound);
+
+    if (kind == 0) {
+        /* Close: crisp X */
+        CGFloat d = 3.2;
+        O2ContextBeginPath(ctx);
+        O2ContextMoveToPoint(ctx, cx - d, cy - d);
+        O2ContextAddLineToPoint(ctx, cx + d, cy + d);
+        O2ContextMoveToPoint(ctx, cx + d, cy - d);
+        O2ContextAddLineToPoint(ctx, cx - d, cy + d);
+        O2ContextStrokePath(ctx);
+    } else if (kind == 1) {
+        /* Minimize: horizontal bar */
+        CGFloat d = 3.6;
+        O2ContextBeginPath(ctx);
+        O2ContextMoveToPoint(ctx, cx - d, cy);
+        O2ContextAddLineToPoint(ctx, cx + d, cy);
+        O2ContextStrokePath(ctx);
+    } else {
+        /* Zoom/Expand: clean geometric square / diagonal corners */
+        CGFloat d = 3.2;
+        O2ContextBeginPath(ctx);
+        O2ContextMoveToPoint(ctx, cx - d, cy + d - 2.2);
+        O2ContextAddLineToPoint(ctx, cx - d, cy + d);
+        O2ContextAddLineToPoint(ctx, cx - d + 2.2, cy + d);
+        O2ContextMoveToPoint(ctx, cx + d, cy - d + 2.2);
+        O2ContextAddLineToPoint(ctx, cx + d, cy - d);
+        O2ContextAddLineToPoint(ctx, cx + d - 2.2, cy - d);
+        O2ContextStrokePath(ctx);
+    }
+    O2ContextRestoreGState(ctx);
+}
 
 -initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
     pointer = NSZeroPoint;
-
-    // use singleton traffic light images
-    if(wsClose == nil) {
-        NSString *basepath = @"/System/Library/CoreServices/WindowServer.app/Contents/Resources";
-        NSString *path = [NSString stringWithFormat:@"%@/close.png", basepath];
-        wsClose = [[[NSBitmapImageRep alloc] initWithContentsOfFile:path] CGImage];
-        path = [NSString stringWithFormat:@"%@/closeHover.png", basepath];
-        wsCloseHover = [[[NSBitmapImageRep alloc] initWithContentsOfFile:path] CGImage];
-        path = [NSString stringWithFormat:@"%@/mini.png", basepath];
-        wsMini = [[[NSBitmapImageRep alloc] initWithContentsOfFile:path] CGImage];
-        path = [NSString stringWithFormat:@"%@/miniHover.png", basepath];
-        wsMiniHover = [[[NSBitmapImageRep alloc] initWithContentsOfFile:path] CGImage];
-        path = [NSString stringWithFormat:@"%@/zoom.png", basepath];
-        wsZoom = [[[NSBitmapImageRep alloc] initWithContentsOfFile:path] CGImage];
-        path = [NSString stringWithFormat:@"%@/zoomUpHover.png", basepath];
-        wsZoomUp = [[[NSBitmapImageRep alloc] initWithContentsOfFile:path] CGImage];
-        path = [NSString stringWithFormat:@"%@/zoomDownHover.png", basepath];
-        wsZoomDown = [[[NSBitmapImageRep alloc] initWithContentsOfFile:path] CGImage];
-    }
     return self;
 }
 
@@ -128,10 +214,28 @@ static O2Image *wsZoom, *wsZoomUp, *wsZoomDown;
     O2Context *_context = [[window graphicsContext] graphicsPort];
     BOOL hasBackdrop = [window _hasActiveBehindWindowVisualEffectView];
     NSAppearance *effApp = [window effectiveAppearance];
-    BOOL isDark = (effApp != nil && [[effApp name] rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location != NSNotFound);
+    CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
+    CUIHarmonyAppearance appCode = effApp
+        ? (CUIHarmonyAppearance)[effApp _harmonyAppearanceCode]
+        : CUIHarmonyAppearanceLight;
+    CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
+
+    double winRadius = NSWindowCornerRadius;
+    double titleFontSize = 13.0;
+    double borderW = 1.0;
+    CUIHarmonyThemeGetMetric(family, "windowCornerRadius", &winRadius);
+    CUIHarmonyThemeGetMetric(family, "titlebarFontSize", &titleFontSize);
+    CUIHarmonyThemeGetMetric(family, "borderWidth", &borderW);
+
+    double tbR = 0.94, tbG = 0.94, tbB = 0.93, tbA = 1.0;
+    double tbBotR = 0.90, tbBotG = 0.90, tbBotB = 0.89, tbBotA = 1.0;
+    double sepR = 0.0, sepG = 0.0, sepB = 0.0, sepA = 0.14;
+    CUIHarmonyThemeCopyColor(family, appCode, accent, "titlebarBackgroundColor", &tbR, &tbG, &tbB, &tbA);
+    CUIHarmonyThemeCopyColor(family, appCode, accent, "titlebarBottomColor", &tbBotR, &tbBotG, &tbBotB, &tbBotA);
+    CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sepR, &sepG, &sepB, &sepA);
 
     if (hasBackdrop) {
-        /* Preserve alpha=0 so SkyLight's real blurred backdrop shows cleanly
+        /* Preserve alpha=0 so SkyLight's opt-in blurred backdrop shows cleanly
          * through NSVisualEffectView regions without opaque overdraw. */
         O2ContextClearRect(_context, [self bounds]);
     } else {
@@ -148,113 +252,76 @@ static O2Image *wsZoom, *wsZoomUp, *wsZoomDown;
     if([[self window] isSheet])
         bounds.size.height += cheatSheet;
 
+    NSRect titleBarRect = NSMakeRect(0, _frame.size.height - NSWindowTitleHeight,
+                                     _frame.size.width, NSWindowTitleHeight);
+
     if (hasBackdrop) {
-        /* Translucent titlebar strip for backdrop-enabled windows: let SkyLight
-         * blur show through the top bar while keeping a crisp bottom hairline. */
-        NSRect titleBarRect = NSMakeRect(0, _frame.size.height - NSWindowTitleHeight,
-                                         _frame.size.width, NSWindowTitleHeight);
-        if (isDark) {
-            O2ContextSetRGBFillColor(_context, 0.14, 0.14, 0.16, 0.22);
-        } else {
-            O2ContextSetRGBFillColor(_context, 0.96, 0.96, 0.98, 0.24);
-        }
+        /* Translucent titlebar strip for opt-in backdrop-enabled windows */
+        O2ContextSetRGBFillColor(_context, tbR, tbG, tbB, 0.24);
         O2ContextFillRect(_context, titleBarRect);
-        if (isDark) {
-            O2ContextSetRGBFillColor(_context, 1.0, 1.0, 1.0, 0.08);
-        } else {
-            O2ContextSetRGBFillColor(_context, 0.0, 0.0, 0.0, 0.08);
-        }
+        O2ContextSetRGBFillColor(_context, sepR, sepG, sepB, sepA);
         O2ContextFillRect(_context, NSMakeRect(0, _frame.size.height - NSWindowTitleHeight,
-                                               _frame.size.width, 1.0));
+                                               _frame.size.width, (CGFloat)fmax(borderW, 1.0)));
     } else {
-        if (isDark) {
-            O2ContextSetRGBStrokeColor(_context, 0.22, 0.22, 0.24, 1.0);
-            O2ContextSetRGBFillColor(_context, 0.22, 0.22, 0.24, 1.0);
-        } else {
-            O2ContextSetGrayStrokeColor(_context, 0.92, 1);
-            O2ContextSetGrayFillColor(_context, 0.92, 1);
+        /* Harmony opaque titlebar surface with rounded top corners */
+        O2ContextSaveGState(_context);
+        O2ContextBeginPath(_context);
+        _harmonyAddRoundedRect(_context, _frame, (CGFloat)winRadius);
+        O2ContextClip(_context);
+
+        O2ContextSetRGBFillColor(_context, tbR, tbG, tbB, tbA);
+        O2ContextFillRect(_context, titleBarRect);
+
+        if (CUIHarmonyThemeSupportsClassicBevel(family)) {
+            /* Harmony Classic: subtle lower-half titlebar shading + crisp inner highlight */
+            NSRect lowerHalf = NSMakeRect(0, _frame.size.height - NSWindowTitleHeight,
+                                          _frame.size.width, NSWindowTitleHeight * 0.5);
+            O2ContextSetRGBFillColor(_context, tbBotR, tbBotG, tbBotB, 0.55);
+            O2ContextFillRect(_context, lowerHalf);
+            O2ContextSetRGBFillColor(_context, 1.0, 1.0, 1.0, 0.28);
+            O2ContextFillRect(_context, NSMakeRect(0, _frame.size.height - 1.0,
+                                                   _frame.size.width, 1.0));
         }
 
-        // let's round these corners
-        float radius = NSWindowCornerRadius;
-        O2ContextBeginPath(_context);
-        O2ContextMoveToPoint(_context, _frame.origin.x+radius, NSMaxY(_frame));
-        O2ContextAddArc(_context, _frame.origin.x + _frame.size.width - radius,
-            _frame.origin.y + _frame.size.height - radius, radius, 1.5708 /*radians*/,
-            0 /*radians*/, YES);
-        O2ContextAddLineToPoint(_context, _frame.origin.x + _frame.size.width,
-            _frame.origin.y);
-        O2ContextAddArc(_context, _frame.origin.x + _frame.size.width - radius,
-            _frame.origin.y + radius, radius, 6.28319 /*radians*/, 4.71239 /*radians*/,
-            YES);
-        O2ContextAddLineToPoint(_context, _frame.origin.x, _frame.origin.y);
-        O2ContextAddArc(_context, _frame.origin.x + radius, _frame.origin.y + radius,
-            radius, 4.71239, 3.14159, YES);
-        O2ContextAddLineToPoint(_context, _frame.origin.x,
-            _frame.origin.y + _frame.size.height);
-        O2ContextAddArc(_context, _frame.origin.x + radius, _frame.origin.y +
-            _frame.size.height - radius, radius, 3.14159, 1.5708, YES);
-        O2ContextAddLineToPoint(_context, _frame.origin.x, NSMaxY(_frame));
-        O2ContextClosePath(_context);
-        O2ContextFillPath(_context);
+        O2ContextSetRGBFillColor(_context, sepR, sepG, sepB, sepA);
+        O2ContextFillRect(_context, NSMakeRect(0, _frame.size.height - NSWindowTitleHeight,
+                                               _frame.size.width, (CGFloat)fmax(borderW, 1.0)));
+        O2ContextRestoreGState(_context);
     }
 
-    // window controls
-    CGRect button = NSMakeRect(NSWindowControlSpacing,
-        _frame.size.height - NSWindowTitleHeight / 2 - NSWindowControlDiameter / 2,
-        NSWindowControlDiameter, NSWindowControlDiameter);
+    /* EdenOS Harmony Geometric Window Controls (16x16pt rounded squares) */
+    const CGFloat ctrlSize = 16.0;
+    const CGFloat ctrlGap = 8.0;
+    CGRect button = NSMakeRect(10.0,
+        _frame.size.height - NSWindowTitleHeight * 0.5 - ctrlSize * 0.5,
+        ctrlSize, ctrlSize);
     _closeButtonRect = button;
-    button.origin.x += NSWindowControlSpacing + NSWindowControlDiameter;
+    button.origin.x += ctrlSize + ctrlGap;
     _miniButtonRect = button;
-    button.origin.x += NSWindowControlSpacing + NSWindowControlDiameter;
+    button.origin.x += ctrlSize + ctrlGap;
     _zoomButtonRect = button;
 
     controls = NSMakeRect(_closeButtonRect.origin.x, _closeButtonRect.origin.y,
-            3*NSWindowControlSpacing + 3*NSWindowControlDiameter, NSWindowControlDiameter);
+                          3.0 * ctrlSize + 2.0 * ctrlGap, ctrlSize);
 
-    if(NSPointInRect(pointer, controls)) {
-        [_context drawImage:wsCloseHover inRect:_closeButtonRect];
-        [_context drawImage:wsMiniHover inRect:_miniButtonRect];
-        [_context drawImage:wsZoomUp inRect:_zoomButtonRect];
-    } else {
-        [_context drawImage:wsClose inRect:_closeButtonRect];
-        [_context drawImage:wsMini inRect:_miniButtonRect];
-        [_context drawImage:wsZoom inRect:_zoomButtonRect];
-    }
+    BOOL keyWin = [window isKeyWindow];
+    BOOL closeHover = NSPointInRect(pointer, _closeButtonRect);
+    BOOL miniHover  = NSPointInRect(pointer, _miniButtonRect);
+    BOOL zoomHover  = NSPointInRect(pointer, _zoomButtonRect);
 
-    /* Apple: the traffic lights of a window that is not key are drawn
-     * desaturated (gray) instead of full red/yellow/green. Draw crisp
-     * circular dots (matching macOS) rather than square overlays. */
-    if(![[self window] isKeyWindow]) {
-        CGRect btns[3] = { _closeButtonRect, _miniButtonRect, _zoomButtonRect };
-        if (isDark) {
-            O2ContextSetRGBFillColor(_context, 0.36, 0.36, 0.39, 1.0);
-        } else {
-            O2ContextSetRGBFillColor(_context, 0.78, 0.78, 0.80, 1.0);
-        }
-        for (int i = 0; i < 3; i++) {
-            CGFloat cx = CGRectGetMidX(btns[i]);
-            CGFloat cy = CGRectGetMidY(btns[i]);
-            CGFloat r = (NSWindowControlDiameter * 0.5) - 0.5;
-            O2ContextBeginPath(_context);
-            O2ContextAddArc(_context, cx, cy, r, 0.0, 6.2831853, NO);
-            O2ContextClosePath(_context);
-            O2ContextFillPath(_context);
-        }
-    }
+    _drawHarmonyWindowControl(_context, _closeButtonRect, 0, closeHover, keyWin, family, appCode, accent);
+    _drawHarmonyWindowControl(_context, _miniButtonRect,  1, miniHover,  keyWin, family, appCode, accent);
+    _drawHarmonyWindowControl(_context, _zoomButtonRect,  2, zoomHover,  keyWin, family, appCode, accent);
 
     NSString *t = [[self window] title];
-    /* An empty title has no text to lay out; Apple still draws the frame and
-     * controls but skips the (empty) title glyph run. */
     if(t != nil && [t length] > 0) {
-        NSColor *titleColor = isDark ? [NSColor colorWithCalibratedRed:0.93 green:0.93 blue:0.95 alpha:1.0]
-                                     : [NSColor colorWithCalibratedRed:0.15 green:0.15 blue:0.17 alpha:1.0];
-        if (![window isKeyWindow]) {
-            titleColor = isDark ? [NSColor colorWithCalibratedRed:0.60 green:0.60 blue:0.64 alpha:1.0]
-                                : [NSColor colorWithCalibratedRed:0.45 green:0.45 blue:0.48 alpha:1.0];
-        }
+        double lr = 0.1, lg = 0.1, lb = 0.1, la = 1.0;
+        CUIHarmonyThemeCopyColor(family, appCode, accent,
+                                 keyWin ? "labelColor" : "secondaryLabelColor",
+                                 &lr, &lg, &lb, &la);
+        NSColor *titleColor = [NSColor colorWithSRGBRed:(CGFloat)lr green:(CGFloat)lg blue:(CGFloat)lb alpha:(CGFloat)la];
         NSDictionary *attrs = @{
-            NSFontAttributeName : [NSFont titleBarFontOfSize:13.0],
+            NSFontAttributeName : [NSFont titleBarFontOfSize:(CGFloat)titleFontSize],
             NSForegroundColorAttributeName : titleColor
         };
         NSAttributedString *title = [[NSAttributedString alloc] initWithString:t attributes:attrs];

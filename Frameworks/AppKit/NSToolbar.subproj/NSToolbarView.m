@@ -13,6 +13,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSDraggingManager.h>
 #import <AppKit/NSToolbarView.h>
+#import <AppKit/NSAppearance.h>
+#import <AppKit/NSColor.h>
+#import <CoreUI/HarmonyTheme.h>
 #import <AppKit/NSToolbar.h>
 #import <AppKit/NSToolbarItem.h>
 #import <AppKit/NSToolbarCustomizationView.h>
@@ -246,15 +249,35 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 -(void)drawRect:(NSRect)rect {
+   NSRect bounds = [self bounds];
+   NSAppearance *effApp = [self effectiveAppearance];
+   CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
+   CUIHarmonyAppearance appCode = effApp
+       ? (CUIHarmonyAppearance)[effApp _harmonyAppearanceCode]
+       : CUIHarmonyAppearanceLight;
+   CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
+
+   double r = 0.94, g = 0.94, b = 0.93, a = 1.0;
+   if (CUIHarmonyThemeCopyColor(family, appCode, accent, "titlebarBackgroundColor", &r, &g, &b, &a)) {
+       [[NSColor colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a] setFill];
+       NSRectFill(rect);
+   }
+   double sr = 0.0, sg = 0.0, sb = 0.0, sa = 0.14;
+   double bw = 1.0;
+   CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sr, &sg, &sb, &sa);
+   CUIHarmonyThemeGetMetric(family, "borderWidth", &bw);
+   [[NSColor colorWithSRGBRed:(CGFloat)sr green:(CGFloat)sg blue:(CGFloat)sb alpha:(CGFloat)sa] setFill];
+   NSRectFill(NSMakeRect(bounds.origin.x, bounds.origin.y, bounds.size.width, (CGFloat)(bw >= 1.0 ? bw : 1.0)));
+
    if(_overflow){
     NSSize imageSize=[[self overflowImage] size];
-    NSRect rect=[self overflowRect];
+    NSRect ovRect=[self overflowRect];
 
-    rect.origin.x+=(rect.size.width-imageSize.width)/2;
-    rect.origin.y+=(rect.size.height-imageSize.height)/2;
-    rect.size=imageSize;
+    ovRect.origin.x+=(ovRect.size.width-imageSize.width)/2;
+    ovRect.origin.y+=(ovRect.size.height-imageSize.height)/2;
+    ovRect.size=imageSize;
 
-    [[self overflowImage] drawInRect:rect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1.0];
+    [[self overflowImage] drawInRect:ovRect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1.0];
    }
 
 }

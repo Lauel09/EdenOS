@@ -8,6 +8,7 @@
  */
 
 #import "NSMenuView.h"
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSColor.h>
@@ -20,6 +21,7 @@
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSApplication.h>
+#import <CoreUI/HarmonyTheme.h>
 
 static const CGFloat NSMenuViewTopMargin = 2.0;
 static const CGFloat NSMenuViewBottomMargin = 2.0;
@@ -29,15 +31,8 @@ static const CGFloat NSMenuViewGutterWidth = 20.0;
 static const CGFloat NSMenuViewRightMargin = 20.0;
 static const CGFloat NSMenuViewKeyGap = 18.0;
 
-static NSColor *NSMenuViewColor(CGFloat r, CGFloat g, CGFloat b) {
-    return [NSColor colorWithCalibratedRed:r green:g blue:b alpha:1.0];
-}
-
 static NSColor *NSMenuViewSelectionColor(void) {
-    /* Apple: NSColor.selectedMenuItemColor, host probe out/A16/hostprobe.txt
-     * (0.2020 0.3643 0.9444).  Pinned rather than fetched from a catalog so
-     * an image without the System color list still draws the selection. */
-    return NSMenuViewColor(0.2020, 0.3643, 0.9444);
+    return [NSColor selectedContentBackgroundColor];
 }
 
 static NSFont *NSMenuViewFont(void) {
@@ -231,13 +226,27 @@ static NSString *NSMenuViewKeyDisplay(NSMenuItem *item) {
     NSFont *font = NSMenuViewFont();
     NSInteger i;
 
-    [NSMenuViewColor(0.98, 0.98, 0.98) setFill];
-    NSRectFill(bounds);
-    [NSMenuViewColor(0.55, 0.55, 0.55) setStroke];
-    /* Stroke the inset path so the 1 px hairline lands fully inside the
-     * bounds (NSFrameRect centers on the edge, giving 50% coverage). */
-    NSBezierPath *border = [NSBezierPath bezierPathWithRect:NSInsetRect(bounds, 0.5, 0.5)];
-    [border setLineWidth:1.0];
+    CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
+    double menuRadius = 9.0, ctrlRadius = 6.0, borderW = 1.0;
+    CUIHarmonyThemeGetMetric(family, "menuCornerRadius", &menuRadius);
+    CUIHarmonyThemeGetMetric(family, "controlCornerRadius", &ctrlRadius);
+    CUIHarmonyThemeGetMetric(family, "borderWidth", &borderW);
+
+    NSBezierPath *bgPath = [NSBezierPath bezierPathWithRoundedRect:bounds
+                                                           xRadius:(CGFloat)menuRadius
+                                                           yRadius:(CGFloat)menuRadius];
+    NSColor *menuBg = [NSColor menuBackgroundColor];
+    if (![NSAppearance _harmonyBackdropBlurEnabled]) {
+        menuBg = [menuBg colorWithAlphaComponent:1.0];
+    }
+    [menuBg setFill];
+    [bgPath fill];
+
+    [[NSColor separatorColor] setStroke];
+    NSBezierPath *border = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bounds, 0.5, 0.5)
+                                                           xRadius:(CGFloat)(menuRadius > 0.5 ? menuRadius - 0.5 : 0.0)
+                                                           yRadius:(CGFloat)(menuRadius > 0.5 ? menuRadius - 0.5 : 0.0)];
+    [border setLineWidth:(CGFloat)(borderW >= 0.5 ? borderW : 0.5)];
     [border stroke];
 
     for (i = 0; i < count; i++) {
@@ -246,7 +255,7 @@ static NSString *NSMenuViewKeyDisplay(NSMenuItem *item) {
 
         if ([item isSeparatorItem]) {
             CGFloat y = NSMinY(row) + NSHeight(row) * 0.5;
-            [NSMenuViewColor(0.75, 0.75, 0.75) setStroke];
+            [[NSColor separatorColor] setStroke];
             NSBezierPath *line = [NSBezierPath bezierPath];
             [line moveToPoint:NSMakePoint(NSMenuViewGutterWidth, y)];
             [line lineToPoint:NSMakePoint(NSMaxX(bounds) - NSMenuViewRightMargin, y)];
@@ -261,12 +270,16 @@ static NSString *NSMenuViewKeyDisplay(NSMenuItem *item) {
 
         if (selected) {
             [NSMenuViewSelectionColor() setFill];
-            NSRectFill(row);
-            textColor = [NSColor whiteColor];
+            NSRect selRect = NSInsetRect(row, 4.0, 1.0);
+            NSBezierPath *selPath = [NSBezierPath bezierPathWithRoundedRect:selRect
+                                                                    xRadius:(CGFloat)ctrlRadius
+                                                                    yRadius:(CGFloat)ctrlRadius];
+            [selPath fill];
+            textColor = [NSColor alternateSelectedControlTextColor];
         } else if (enabled) {
-            textColor = NSMenuViewColor(0.13, 0.13, 0.13);
+            textColor = [NSColor labelColor];
         } else {
-            textColor = NSMenuViewColor(0.55, 0.55, 0.55);
+            textColor = [NSColor tertiaryLabelColor];
         }
 
         if ([item state] == NSOnState)

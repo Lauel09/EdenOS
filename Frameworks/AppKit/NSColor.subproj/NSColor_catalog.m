@@ -9,6 +9,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSColor_catalog.h>
 #import <AppKit/NSColorList.h>
 #import <AppKit/NSGraphics.h>
+#import <AppKit/NSAppearance.h>
+#import <CoreUI/HarmonyTheme.h>
 
 @interface NSColor(NSAppKitPrivate)
 -(CGColorRef)CGColorRef;
@@ -57,129 +59,135 @@ NSColor *NSColorGetCatalogColor(NSString *catalogName,NSString *colorName);
    return [[[self alloc] initWithCatalogName:catalogName colorName:colorName color:color] autorelease];
 }
 
-static BOOL _edenCurrentAppearanceIsDark(void) {
-   Class cls = NSClassFromString(@"NSAppearance");
-   if (cls != Nil) {
-      id app = nil;
-      if ([cls respondsToSelector:@selector(currentDrawingAppearance)])
-         app = [cls performSelector:@selector(currentDrawingAppearance)];
-      if (app == nil && [cls respondsToSelector:@selector(currentAppearance)])
-         app = [cls performSelector:@selector(currentAppearance)];
-      if (app != nil && [app respondsToSelector:@selector(name)]) {
-         NSString *name = [app performSelector:@selector(name)];
-         if (name != nil && [name rangeOfString:@"Dark"].location != NSNotFound)
-            return YES;
-      }
-   }
-   return NO;
+static inline NSColor *_edenSRGB(double r, double g, double b, double a) {
+   return [NSColor colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a];
 }
 
-static inline NSColor *_edenRGBA(int r, int g, int b, int a) {
-   return [NSColor colorWithSRGBRed:r/255.0 green:g/255.0 blue:b/255.0 alpha:a/255.0];
+static NSColor *_edenHarmonyTokenColor(CUIHarmonyThemeFamily family,
+                                       CUIHarmonyAppearance appearance,
+                                       CUIHarmonyAccent accent,
+                                       const char *tokenName,
+                                       double alphaScale) {
+   double r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+   if (tokenName != NULL && CUIHarmonyThemeCopyColor(family, appearance, accent, tokenName, &r, &g, &b, &a)) {
+      return _edenSRGB(r, g, b, a * alphaScale);
+   }
+   return nil;
+}
+
+static NSColor *_edenHarmonyAccentPaletteColor(CUIHarmonyAccent accent,
+                                               CUIHarmonyAppearance appearance,
+                                               bool isFill) {
+   double r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+   if (CUIHarmonyThemeGetAccentColor(accent, appearance, isFill, &r, &g, &b, &a)) {
+      return _edenSRGB(r, g, b, a);
+   }
+   return nil;
 }
 
 -(NSColor *)_resolvedColor {
    if ([_catalogName isEqualToString:@"System"] && _colorName != nil) {
-      BOOL dark = _edenCurrentAppearanceIsDark();
+      NSAppearance *app = [NSAppearance currentDrawingAppearance];
+      CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
+      CUIHarmonyAppearance appearance = app ? (CUIHarmonyAppearance)[app _harmonyAppearanceCode]
+                                            : CUIHarmonyAppearanceLight;
+      CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
 
-      /* ---- Labels ---- */
-      if ([_colorName isEqualToString:@"labelColor"] ||
-          [_colorName isEqualToString:@"controlTextColor"] ||
+      /* 1. Direct token match in CoreUI HarmonyTheme (covers all primary
+       *    semantic tokens, active accent tokens, and system status colors). */
+      NSColor *direct = _edenHarmonyTokenColor(family, appearance, accent, [_colorName UTF8String], 1.0);
+      if (direct != nil)
+         return direct;
+
+      /* 2. Semantic aliases routed through CoreUI HarmonyTheme tokens. */
+      if ([_colorName isEqualToString:@"controlTextColor"] ||
           [_colorName isEqualToString:@"headerTextColor"] ||
           [_colorName isEqualToString:@"menuItemTextColor"] ||
-          [_colorName isEqualToString:@"windowFrameTextColor"])
-         return dark ? _edenRGBA(242, 242, 247, 255) : _edenRGBA(28, 28, 30, 255);
-      if ([_colorName isEqualToString:@"secondaryLabelColor"])
-         return dark ? _edenRGBA(162, 162, 168, 255) : _edenRGBA(110, 110, 115, 255);
-      if ([_colorName isEqualToString:@"tertiaryLabelColor"] ||
-          [_colorName isEqualToString:@"disabledControlTextColor"])
-         return dark ? _edenRGBA(114, 114, 120, 255) : _edenRGBA(158, 158, 164, 255);
-      if ([_colorName isEqualToString:@"quaternaryLabelColor"])
-         return dark ? _edenRGBA(78, 78, 82, 255)    : _edenRGBA(196, 196, 200, 255);
-      if ([_colorName isEqualToString:@"placeholderTextColor"])
-         return dark ? _edenRGBA(118, 118, 124, 255) : _edenRGBA(142, 142, 147, 255);
-      if ([_colorName isEqualToString:@"textColor"])
-         return dark ? _edenRGBA(255, 255, 255, 255) : _edenRGBA(0, 0, 0, 255);
-      if ([_colorName isEqualToString:@"selectedTextColor"] ||
-          [_colorName isEqualToString:@"selectedControlTextColor"])
-         return dark ? _edenRGBA(255, 255, 255, 255) : _edenRGBA(28, 28, 30, 255);
+          [_colorName isEqualToString:@"windowFrameTextColor"] ||
+          [_colorName isEqualToString:@"textColor"] ||
+          [_colorName isEqualToString:@"selectedTextColor"] ||
+          [_colorName isEqualToString:@"selectedControlTextColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "labelColor", 1.0);
+         if (c != nil) return c;
+      }
+      if ([_colorName isEqualToString:@"disabledControlTextColor"] ||
+          [_colorName isEqualToString:@"placeholderTextColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "tertiaryLabelColor", 1.0);
+         if (c != nil) return c;
+      }
+      if ([_colorName isEqualToString:@"quaternaryLabelColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "tertiaryLabelColor", 0.65);
+         if (c != nil) return c;
+      }
       if ([_colorName isEqualToString:@"alternateSelectedControlTextColor"] ||
-          [_colorName isEqualToString:@"selectedMenuItemTextColor"])
-         return _edenRGBA(255, 255, 255, 255);
-
-      /* ---- Backgrounds ---- */
-      if ([_colorName isEqualToString:@"windowBackgroundColor"])
-         return dark ? _edenRGBA(42, 42, 44, 255)    : _edenRGBA(236, 236, 236, 255);
-      if ([_colorName isEqualToString:@"underPageBackgroundColor"])
-         return dark ? _edenRGBA(30, 30, 32, 255)    : _edenRGBA(226, 226, 228, 255);
-      if ([_colorName isEqualToString:@"controlBackgroundColor"] ||
-          [_colorName isEqualToString:@"textBackgroundColor"] ||
-          [_colorName isEqualToString:@"headerColor"])
-         return dark ? _edenRGBA(30, 30, 32, 255)    : _edenRGBA(255, 255, 255, 255);
-      if ([_colorName isEqualToString:@"controlAlternatingRowColor"])
-         return dark ? _edenRGBA(40, 40, 43, 255)    : _edenRGBA(244, 245, 245, 255);
-      if ([_colorName isEqualToString:@"selectedContentBackgroundColor"] ||
-          [_colorName isEqualToString:@"alternateSelectedControlColor"] ||
-          [_colorName isEqualToString:@"selectedMenuItemColor"])
-         return dark ? _edenRGBA(0, 88, 208, 255)    : _edenRGBA(0, 99, 225, 255);
-      if ([_colorName isEqualToString:@"unemphasizedSelectedContentBackgroundColor"] ||
-          [_colorName isEqualToString:@"secondarySelectedControlColor"])
-         return dark ? _edenRGBA(70, 70, 72, 255)    : _edenRGBA(220, 220, 220, 255);
+          [_colorName isEqualToString:@"selectedMenuItemTextColor"]) {
+         return [NSColor whiteColor];
+      }
+      if ([_colorName isEqualToString:@"textBackgroundColor"] ||
+          [_colorName isEqualToString:@"headerColor"] ||
+          [_colorName isEqualToString:@"controlColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "controlBackgroundColor", 1.0);
+         if (c != nil) return c;
+      }
+      if ([_colorName isEqualToString:@"controlAlternatingRowColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "underPageBackgroundColor", 1.0);
+         if (c != nil) return c;
+      }
+      if ([_colorName isEqualToString:@"alternateSelectedControlColor"] ||
+          [_colorName isEqualToString:@"selectedMenuItemColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "selectedContentBackgroundColor", 1.0);
+         if (c != nil) return c;
+      }
+      if ([_colorName isEqualToString:@"secondarySelectedControlColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "unemphasizedSelectedContentBackgroundColor", 1.0);
+         if (c != nil) return c;
+      }
       if ([_colorName isEqualToString:@"selectedControlColor"] ||
-          [_colorName isEqualToString:@"selectedTextBackgroundColor"])
-         return dark ? _edenRGBA(63, 99, 139, 255)   : _edenRGBA(179, 215, 255, 255);
-      if ([_colorName isEqualToString:@"menuBackgroundColor"])
-         return dark ? _edenRGBA(44, 44, 46, 245)    : _edenRGBA(246, 246, 246, 245);
+          [_colorName isEqualToString:@"selectedTextBackgroundColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "selectedContentBackgroundColor", 0.30);
+         if (c != nil) return c;
+      }
+      if ([_colorName isEqualToString:@"gridColor"] ||
+          [_colorName isEqualToString:@"windowFrameColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "separatorColor", 1.0);
+         if (c != nil) return c;
+      }
+      if ([_colorName isEqualToString:@"controlShadowColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "separatorColor", 0.55);
+         if (c != nil) return c;
+      }
+      if ([_colorName isEqualToString:@"controlDarkShadowColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "separatorColor", 0.85);
+         if (c != nil) return c;
+      }
+      if ([_colorName isEqualToString:@"controlHighlightColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "controlBackgroundColor", 0.55);
+         if (c != nil) return c;
+      }
+      if ([_colorName isEqualToString:@"controlLightHighlightColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "controlBackgroundColor", 0.85);
+         if (c != nil) return c;
+      }
 
-      /* ---- Controls & Chrome ---- */
-      if ([_colorName isEqualToString:@"controlColor"])
-         return dark ? _edenRGBA(66, 66, 70, 255)    : _edenRGBA(255, 255, 255, 255);
-      if ([_colorName isEqualToString:@"controlAccentColor"])
-         return dark ? _edenRGBA(10, 132, 255, 255)  : _edenRGBA(0, 122, 255, 255);
-      if ([_colorName isEqualToString:@"separatorColor"])
-         return dark ? _edenRGBA(64, 64, 68, 255)    : _edenRGBA(209, 209, 214, 255);
-      if ([_colorName isEqualToString:@"gridColor"])
-         return dark ? _edenRGBA(58, 58, 62, 255)    : _edenRGBA(224, 224, 228, 255);
-      if ([_colorName isEqualToString:@"keyboardFocusIndicatorColor"])
-         return dark ? _edenRGBA(10, 132, 255, 140)  : _edenRGBA(0, 122, 255, 128);
-      if ([_colorName isEqualToString:@"windowFrameColor"])
-         return dark ? _edenRGBA(90, 90, 94, 255)    : _edenRGBA(170, 170, 170, 255);
-      if ([_colorName isEqualToString:@"controlShadowColor"])
-         return dark ? _edenRGBA(0, 0, 0, 90)        : _edenRGBA(0, 0, 0, 40);
-      if ([_colorName isEqualToString:@"controlDarkShadowColor"])
-         return dark ? _edenRGBA(0, 0, 0, 130)       : _edenRGBA(0, 0, 0, 64);
-      if ([_colorName isEqualToString:@"controlHighlightColor"])
-         return dark ? _edenRGBA(255, 255, 255, 38)  : _edenRGBA(255, 255, 255, 180);
-      if ([_colorName isEqualToString:@"controlLightHighlightColor"])
-         return dark ? _edenRGBA(255, 255, 255, 64)  : _edenRGBA(255, 255, 255, 255);
-
-      /* ---- System Palette (macOS Sequoia/Sonoma Light & Dark) ---- */
-      if ([_colorName isEqualToString:@"systemBlueColor"])
-         return dark ? _edenRGBA(10, 132, 255, 255)  : _edenRGBA(0, 122, 255, 255);
-      if ([_colorName isEqualToString:@"systemGreenColor"])
-         return dark ? _edenRGBA(50, 215, 75, 255)   : _edenRGBA(40, 205, 65, 255);
-      if ([_colorName isEqualToString:@"systemRedColor"])
-         return dark ? _edenRGBA(255, 69, 58, 255)   : _edenRGBA(255, 59, 48, 255);
-      if ([_colorName isEqualToString:@"systemOrangeColor"])
-         return dark ? _edenRGBA(255, 159, 10, 255)  : _edenRGBA(255, 149, 0, 255);
-      if ([_colorName isEqualToString:@"systemYellowColor"])
-         return dark ? _edenRGBA(255, 214, 10, 255)  : _edenRGBA(255, 204, 0, 255);
-      if ([_colorName isEqualToString:@"systemPurpleColor"])
-         return dark ? _edenRGBA(191, 90, 242, 255)  : _edenRGBA(175, 82, 222, 255);
-      if ([_colorName isEqualToString:@"systemPinkColor"])
-         return dark ? _edenRGBA(255, 55, 95, 255)   : _edenRGBA(255, 45, 85, 255);
+      /* 3. Extended system palette colors mapped via CoreUI Eden accents. */
       if ([_colorName isEqualToString:@"systemTealColor"])
-         return dark ? _edenRGBA(106, 196, 220, 255) : _edenRGBA(89, 173, 196, 255);
+         return _edenHarmonyAccentPaletteColor(CUIHarmonyAccentTeal, appearance, false);
       if ([_colorName isEqualToString:@"systemIndigoColor"])
-         return dark ? _edenRGBA(94, 92, 230, 255)   : _edenRGBA(88, 86, 214, 255);
+         return _edenHarmonyAccentPaletteColor(CUIHarmonyAccentIndigo, appearance, false);
       if ([_colorName isEqualToString:@"systemGrayColor"])
-         return dark ? _edenRGBA(152, 152, 157, 255) : _edenRGBA(142, 142, 147, 255);
+         return _edenHarmonyAccentPaletteColor(CUIHarmonyAccentGraphite, appearance, false);
+      if ([_colorName isEqualToString:@"systemYellowColor"])
+         return _edenHarmonyAccentPaletteColor(CUIHarmonyAccentAmber, appearance, false);
       if ([_colorName isEqualToString:@"systemBrownColor"])
-         return dark ? _edenRGBA(172, 142, 104, 255) : _edenRGBA(162, 132, 94, 255);
+         return _edenHarmonyAccentPaletteColor(CUIHarmonyAccentTerracotta, appearance, false);
       if ([_colorName isEqualToString:@"systemMintColor"])
-         return dark ? _edenRGBA(102, 212, 207, 255) : _edenRGBA(0, 199, 190, 255);
+         return _edenHarmonyAccentPaletteColor(CUIHarmonyAccentSage, appearance, false);
       if ([_colorName isEqualToString:@"systemCyanColor"])
-         return dark ? _edenRGBA(100, 210, 255, 255) : _edenRGBA(50, 173, 230, 255);
+         return _edenHarmonyAccentPaletteColor(CUIHarmonyAccentTeal, appearance, true);
+      if ([_colorName isEqualToString:@"systemPurpleColor"])
+         return _edenHarmonyAccentPaletteColor(CUIHarmonyAccentIndigo, appearance, true);
+      if ([_colorName isEqualToString:@"systemPinkColor"])
+         return _edenHarmonyTokenColor(family, appearance, accent, "systemRedColor", 1.0);
    }
    return _color;
 }

@@ -52,3 +52,14 @@ APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAccessibilityHighContrastVi
 - (NSAppearance *)effectiveAppearance;
 
 @end
+
+/* EdenOS Harmony theme-engine hooks (values match CoreUI CUIHarmony* enums). */
+@interface NSAppearance (EdenHarmony)
++ (void)_refreshSystemAppearance;
++ (NSAppearance *)_systemAppearance;
++ (NSInteger)_harmonyThemeFamily;
++ (NSInteger)_harmonyAccent;
++ (BOOL)_harmonyBackdropBlurEnabled;
++ (BOOL)_harmonyIncreaseContrastEnabled;
+- (NSInteger)_harmonyAppearanceCode;
+@end

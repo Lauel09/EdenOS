@@ -9,6 +9,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <sys/param.h>
 #import <objc/runtime.h>
 #import <AppKit/NSButtonCell.h>
+#import <AppKit/NSAppearance.h>
+#import <CoreUI/HarmonyTheme.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSAttributedString.h>
@@ -596,16 +598,17 @@ static char _edenButtonTypeAssocKey;
 }
 
 static BOOL _edenButtonCellAppearanceIsDark(void) {
-   Class cls = NSClassFromString(@"NSAppearance");
-   if (cls == Nil)
-    return NO;
-   id app = nil;
-   if ([cls respondsToSelector:@selector(currentDrawingAppearance)])
-    app = [cls performSelector:@selector(currentDrawingAppearance)];
-   if (app == nil && [cls respondsToSelector:@selector(currentAppearance)])
-    app = [cls performSelector:@selector(currentAppearance)];
-   NSString *name = [app respondsToSelector:@selector(name)] ? [app performSelector:@selector(name)] : nil;
-   return (name != nil && [name rangeOfString:@"Dark"].location != NSNotFound);
+   NSAppearance *app = [NSAppearance currentDrawingAppearance];
+   CUIHarmonyAppearance code = app ? (CUIHarmonyAppearance)[app _harmonyAppearanceCode]
+                                   : CUIHarmonyAppearanceLight;
+   return (code == CUIHarmonyAppearanceDark || code == CUIHarmonyAppearanceHighContrastDark);
+}
+
+static CGFloat _edenHarmonyControlCornerRadius(void) {
+   double r = 6.0;
+   CUIHarmonyThemeGetMetric((CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily],
+                            "controlCornerRadius", &r);
+   return (CGFloat)r;
 }
 
 -(BOOL)_isCheckboxButton {
@@ -846,7 +849,7 @@ static void drawRoundedBezel(CGContextRef context,CGRect frame){
       if ([self isBordered] && active) {
        BOOL dark = _edenButtonCellAppearanceIsDark();
        NSRect pill = NSInsetRect(frame, 1.0, 1.0);
-       CGFloat r = MIN(6.0, pill.size.height * 0.5);
+       CGFloat r = MIN(_edenHarmonyControlCornerRadius(), pill.size.height * 0.5);
        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:r yRadius:r];
        CGFloat alpha = [self isHighlighted] ? (dark ? 0.24 : 0.18) : (dark ? 0.16 : 0.11);
        [(dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:alpha] : [NSColor colorWithCalibratedWhite:0.0 alpha:alpha]) setFill];
@@ -868,7 +871,7 @@ static void drawRoundedBezel(CGContextRef context,CGRect frame){
        if ([self isHighlighted] || mouseInside) {
         BOOL dark = _edenButtonCellAppearanceIsDark();
         NSRect pill = NSInsetRect(frame, 0.5, 0.5);
-        CGFloat r = MIN(5.0, pill.size.height * 0.5);
+        CGFloat r = MIN(_edenHarmonyControlCornerRadius(), pill.size.height * 0.5);
         NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:r yRadius:r];
         CGFloat alpha = [self isHighlighted] ? (dark ? 0.18 : 0.12) : (dark ? 0.10 : 0.06);
         [(dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:alpha] : [NSColor colorWithCalibratedWhite:0.0 alpha:alpha]) setFill];

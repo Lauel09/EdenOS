@@ -45,6 +45,10 @@ extern void _objc_autoreleasePoolPrint(void);
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <CoreFoundation/CoreFoundation.h>
+#import <CoreUI/HarmonyTheme.h>
+#import <dispatch/dispatch.h>
+#import <notify.h>
+#import <os/lock.h>
 #import <pthread.h>
 
 #include <sys/types.h>
@@ -63,21 +67,85 @@ NSString *const NSAppearanceNameAccessibilityHighContrastDarkAqua = @"NSAppearan
 NSString *const NSAppearanceNameAccessibilityHighContrastVibrantLight = @"NSAppearanceNameAccessibilityHighContrastVibrantLight";
 NSString *const NSAppearanceNameAccessibilityHighContrastVibrantDark = @"NSAppearanceNameAccessibilityHighContrastVibrantDark";
 
-@interface NSAppearance (EdenPrivate)
-+ (NSAppearance *)_systemAppearance;
-+ (void)_refreshSystemAppearance;
-@end
+typedef struct _EdenAppearanceTLS {
+    NSAppearance *explicitAppearance;
+    NSAppearance **drawingStack;
+    size_t drawingDepth;
+    size_t drawingCap;
+} _EdenAppearanceTLS;
+
+static pthread_once_t sAppearanceKeyOnce = PTHREAD_ONCE_INIT;
+static pthread_key_t sAppearanceTLSKey;
+
+static void _edenAppearanceTLSDestructor(void *ptr) {
+    _EdenAppearanceTLS *tls = (_EdenAppearanceTLS *)ptr;
+    if (!tls) return;
+    [tls->explicitAppearance release];
+    for (size_t i = 0; i < tls->drawingDepth; i++) {
+        [tls->drawingStack[i] release];
+    }
+    free(tls->drawingStack);
+    free(tls);
+}
+
+static void _edenAppearanceInitKey(void) {
+    pthread_key_create(&sAppearanceTLSKey, _edenAppearanceTLSDestructor);
+}
+
+static _EdenAppearanceTLS *_edenAppearanceTLS(BOOL createIfMissing) {
+    pthread_once(&sAppearanceKeyOnce, _edenAppearanceInitKey);
+    _EdenAppearanceTLS *tls = (_EdenAppearanceTLS *)pthread_getspecific(sAppearanceTLSKey);
+    if (!tls && createIfMissing) {
+        tls = (_EdenAppearanceTLS *)calloc(1, sizeof(_EdenAppearanceTLS));
+        if (tls) {
+            pthread_setspecific(sAppearanceTLSKey, tls);
+        }
+    }
+    return tls;
+}
+
+static BOOL _edenReadBoolPref(CFStringRef key, CFStringRef appID, BOOL defaultVal, BOOL *outFound) {
+    if (outFound) *outFound = NO;
+    CFPropertyListRef val = CFPreferencesCopyAppValue(key, appID);
+    if (val == NULL) return defaultVal;
+    BOOL res = defaultVal;
+    if (CFGetTypeID(val) == CFBooleanGetTypeID()) {
+        res = CFBooleanGetValue((CFBooleanRef)val) ? YES : NO;
+        if (outFound) *outFound = YES;
+    } else if (CFGetTypeID(val) == CFNumberGetTypeID()) {
+        int iv = 0;
+        if (CFNumberGetValue((CFNumberRef)val, kCFNumberIntType, &iv)) {
+            res = (iv != 0);
+            if (outFound) *outFound = YES;
+        }
+    } else if (CFGetTypeID(val) == CFStringGetTypeID()) {
+        res = (CFStringCompare((CFStringRef)val, CFSTR("true"), kCFCompareCaseInsensitive) == kCFCompareEqualTo ||
+               CFStringCompare((CFStringRef)val, CFSTR("yes"), kCFCompareCaseInsensitive) == kCFCompareEqualTo ||
+               CFStringCompare((CFStringRef)val, CFSTR("1"), 0) == kCFCompareEqualTo);
+        if (outFound) *outFound = YES;
+    }
+    CFRelease(val);
+    return res;
+}
 
 @implementation NSAppearance
-static NSAppearance *sCurrentAppearance = nil;
-static BOOL sHasExplicitCurrentAppearance = NO;
+static os_unfair_lock sSystemAppearanceLock = OS_UNFAIR_LOCK_INIT;
 static BOOL sSystemAppearanceInitialized = NO;
 static BOOL sSystemAppearanceIsDark = NO;
+static BOOL sSystemIncreaseContrast = NO;
+static NSInteger sHarmonyThemeFamily = CUIHarmonyThemeFamilyModern;
+static NSInteger sHarmonyAccent = CUIHarmonyAccentTeal;
+static BOOL sHarmonyBackdropBlur = NO;
 static NSAppearance *sCachedAqua = nil;
 static NSAppearance *sCachedDarkAqua = nil;
+static NSAppearance *sCachedHCAqua = nil;
+static NSAppearance *sCachedHCDarkAqua = nil;
 
 + (void)_refreshSystemAppearance {
     CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
+    CFPreferencesAppSynchronize(CFSTR("org.edenos.Harmony"));
+    CFPreferencesAppSynchronize(CFSTR("com.apple.universalaccess"));
+
     CFPropertyListRef style = CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication);
     BOOL isDark = NO;
     if (style != NULL) {
@@ -86,23 +154,145 @@ static NSAppearance *sCachedDarkAqua = nil;
         }
         CFRelease(style);
     }
+
+    NSInteger family = CUIHarmonyThemeFamilyModern;
+    CFPropertyListRef famVal = CFPreferencesCopyAppValue(CFSTR("ThemeFamily"), CFSTR("org.edenos.Harmony"));
+    if (famVal != NULL) {
+        if (CFGetTypeID(famVal) == CFStringGetTypeID()) {
+            if (CFStringCompare((CFStringRef)famVal, CFSTR("Classic"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
+                family = CUIHarmonyThemeFamilyClassic;
+            }
+        }
+        CFRelease(famVal);
+    }
+
+    NSInteger accent = CUIHarmonyAccentTeal;
+    CFPropertyListRef accVal = CFPreferencesCopyAppValue(CFSTR("AccentColor"), CFSTR("org.edenos.Harmony"));
+    if (accVal != NULL) {
+        if (CFGetTypeID(accVal) == CFStringGetTypeID()) {
+            CFStringRef s = (CFStringRef)accVal;
+            if (CFStringCompare(s, CFSTR("Sage"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+                accent = CUIHarmonyAccentSage;
+            else if (CFStringCompare(s, CFSTR("Amber"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+                accent = CUIHarmonyAccentAmber;
+            else if (CFStringCompare(s, CFSTR("Terracotta"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+                accent = CUIHarmonyAccentTerracotta;
+            else if (CFStringCompare(s, CFSTR("Indigo"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+                accent = CUIHarmonyAccentIndigo;
+            else if (CFStringCompare(s, CFSTR("Graphite"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+                accent = CUIHarmonyAccentGraphite;
+            else
+                accent = CUIHarmonyAccentTeal;
+        }
+        CFRelease(accVal);
+    }
+
+    BOOL foundBlur = NO;
+    BOOL defaultBlur = CUIHarmonyThemeDefaultBackdropBlur() ? YES : NO;
+    BOOL blurEnabled = _edenReadBoolPref(CFSTR("EnableBackdropBlur"), CFSTR("org.edenos.Harmony"), defaultBlur, &foundBlur);
+    if (!foundBlur) {
+        blurEnabled = defaultBlur;
+    }
+
+    BOOL foundHC = NO;
+    BOOL increaseContrast = _edenReadBoolPref(CFSTR("IncreaseContrast"), CFSTR("org.edenos.Harmony"), NO, &foundHC);
+    if (!foundHC) {
+        increaseContrast = _edenReadBoolPref(CFSTR("increaseContrast"), CFSTR("com.apple.universalaccess"), NO, NULL);
+    }
+
+    os_unfair_lock_lock(&sSystemAppearanceLock);
     sSystemAppearanceIsDark = isDark;
+    sSystemIncreaseContrast = increaseContrast;
+    sHarmonyThemeFamily = family;
+    sHarmonyAccent = accent;
+    sHarmonyBackdropBlur = blurEnabled;
     sSystemAppearanceInitialized = YES;
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+}
+
++ (void)_ensureSystemAppearanceInitialized {
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    BOOL inited = sSystemAppearanceInitialized;
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+    if (!inited) {
+        [self _refreshSystemAppearance];
+    }
+}
+
++ (NSInteger)_harmonyThemeFamily {
+    [self _ensureSystemAppearanceInitialized];
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    NSInteger v = sHarmonyThemeFamily;
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+    return v;
+}
+
++ (NSInteger)_harmonyAccent {
+    [self _ensureSystemAppearanceInitialized];
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    NSInteger v = sHarmonyAccent;
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+    return v;
+}
+
++ (BOOL)_harmonyBackdropBlurEnabled {
+    [self _ensureSystemAppearanceInitialized];
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    BOOL v = sHarmonyBackdropBlur;
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+    return v;
+}
+
++ (BOOL)_harmonyIncreaseContrastEnabled {
+    [self _ensureSystemAppearanceInitialized];
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    BOOL v = sSystemIncreaseContrast;
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+    return v;
 }
 
 + (NSAppearance *)_systemAppearance {
-    if (!sSystemAppearanceInitialized) {
-        [self _refreshSystemAppearance];
-    }
-    if (sSystemAppearanceIsDark) {
-        if (sCachedDarkAqua == nil)
-            sCachedDarkAqua = [[self alloc] initWithName:NSAppearanceNameDarkAqua];
-        return sCachedDarkAqua;
+    [self _ensureSystemAppearanceInitialized];
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    BOOL isDark = sSystemAppearanceIsDark;
+    BOOL isHC = sSystemIncreaseContrast;
+    NSAppearance *result = nil;
+    if (isDark) {
+        if (isHC) {
+            if (sCachedHCDarkAqua == nil)
+                sCachedHCDarkAqua = [[self alloc] initWithName:NSAppearanceNameAccessibilityHighContrastDarkAqua];
+            result = sCachedHCDarkAqua;
+        } else {
+            if (sCachedDarkAqua == nil)
+                sCachedDarkAqua = [[self alloc] initWithName:NSAppearanceNameDarkAqua];
+            result = sCachedDarkAqua;
+        }
     } else {
-        if (sCachedAqua == nil)
-            sCachedAqua = [[self alloc] initWithName:NSAppearanceNameAqua];
-        return sCachedAqua;
+        if (isHC) {
+            if (sCachedHCAqua == nil)
+                sCachedHCAqua = [[self alloc] initWithName:NSAppearanceNameAccessibilityHighContrastAqua];
+            result = sCachedHCAqua;
+        } else {
+            if (sCachedAqua == nil)
+                sCachedAqua = [[self alloc] initWithName:NSAppearanceNameAqua];
+            result = sCachedAqua;
+        }
     }
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+    return result;
+}
+
+- (NSInteger)_harmonyAppearanceCode {
+    NSString *myName = [self name];
+    BOOL isDark = ([myName rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location != NSNotFound);
+    BOOL isHC = ([myName rangeOfString:@"HighContrast" options:NSCaseInsensitiveSearch].location != NSNotFound);
+    if (!isHC && [NSAppearance _harmonyIncreaseContrastEnabled]) {
+        isHC = YES;
+    }
+    if (isDark) {
+        return isHC ? CUIHarmonyAppearanceHighContrastDark : CUIHarmonyAppearanceDark;
+    }
+    return isHC ? CUIHarmonyAppearanceHighContrastLight : CUIHarmonyAppearanceLight;
 }
 
 - (instancetype)initWithName:(NSString *)name {
@@ -120,25 +310,30 @@ static NSAppearance *sCachedDarkAqua = nil;
     return [[[self alloc] initWithName:(name ? name : NSAppearanceNameAqua)] autorelease];
 }
 + (NSAppearance *)currentAppearance {
-    if (sHasExplicitCurrentAppearance && sCurrentAppearance != nil)
-        return sCurrentAppearance;
+    _EdenAppearanceTLS *tls = _edenAppearanceTLS(NO);
+    if (tls && tls->explicitAppearance != nil) {
+        return tls->explicitAppearance;
+    }
+    if (NSApp != nil) {
+        NSAppearance *appApp = [NSApp appearance];
+        if (appApp != nil) return appApp;
+    }
     return [self _systemAppearance];
 }
 + (NSAppearance *)currentDrawingAppearance {
+    _EdenAppearanceTLS *tls = _edenAppearanceTLS(NO);
+    if (tls && tls->drawingDepth > 0) {
+        return tls->drawingStack[tls->drawingDepth - 1];
+    }
     return [self currentAppearance];
 }
 + (void)setCurrentAppearance:(NSAppearance *)appearance {
-    if (appearance == nil) {
-        [sCurrentAppearance release];
-        sCurrentAppearance = nil;
-        sHasExplicitCurrentAppearance = NO;
-        return;
+    _EdenAppearanceTLS *tls = _edenAppearanceTLS(appearance != nil);
+    if (!tls) return;
+    if (tls->explicitAppearance != appearance) {
+        [tls->explicitAppearance release];
+        tls->explicitAppearance = [appearance retain];
     }
-    if (sCurrentAppearance != appearance) {
-        [sCurrentAppearance release];
-        sCurrentAppearance = [appearance retain];
-    }
-    sHasExplicitCurrentAppearance = YES;
 }
 - (NSString *)name {
     return _name ? _name : NSAppearanceNameAqua;
@@ -180,18 +375,30 @@ static NSAppearance *sCachedDarkAqua = nil;
 }
 - (void)performAsCurrentDrawingAppearance:(void (^)(void))block {
     if (!block) return;
-    NSAppearance *prev = sCurrentAppearance ? [sCurrentAppearance retain] : nil;
-    BOOL prevExplicit = sHasExplicitCurrentAppearance;
-    [NSAppearance setCurrentAppearance:self];
+    _EdenAppearanceTLS *tls = _edenAppearanceTLS(YES);
+    if (!tls) {
+        block();
+        return;
+    }
+    if (tls->drawingDepth >= tls->drawingCap) {
+        size_t newCap = tls->drawingCap ? (tls->drawingCap * 2) : 8;
+        NSAppearance **newStack = (NSAppearance **)realloc(tls->drawingStack, newCap * sizeof(NSAppearance *));
+        if (!newStack) {
+            block();
+            return;
+        }
+        tls->drawingStack = newStack;
+        tls->drawingCap = newCap;
+    }
+    tls->drawingStack[tls->drawingDepth++] = [self retain];
     @try {
         block();
     } @finally {
-        if (prevExplicit && prev != nil) {
-            [NSAppearance setCurrentAppearance:prev];
-        } else {
-            [NSAppearance setCurrentAppearance:nil];
+        if (tls->drawingDepth > 0) {
+            NSAppearance *popped = tls->drawingStack[--tls->drawingDepth];
+            tls->drawingStack[tls->drawingDepth] = nil;
+            [popped release];
         }
-        [prev release];
     }
 }
 @end
@@ -371,7 +578,6 @@ static void _edenAppearanceChangedCallback(CFNotificationCenterRef center,
 - (BOOL)isRestorable { return NO; }
 - (void)toggleFullScreen:(id)sender { (void)sender; }
 - (NSUInteger)occlusionState { return 2; /* NSWindowOcclusionStateVisible */ }
-- (id)standardWindowButton:(NSUInteger)b { (void)b; return nil; }
 @end
 
 @implementation NSView (EdenWinitCompat)
@@ -1021,6 +1227,37 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         CFSTR("AppleInterfaceThemeChangedNotification"),
         NULL,
         CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(
+        CFNotificationCenterGetDistributedCenter(),
+        self,
+        _edenAppearanceChangedCallback,
+        CFSTR("org.edenos.harmony.themeChanged"),
+        NULL,
+        CFNotificationSuspensionBehaviorDeliverImmediately);
+    {
+        static int sHarmonyNotifyToken = 0;
+        static int sAppleNotifyToken = 0;
+        if (sHarmonyNotifyToken == 0) {
+            NSApplication *appRef = self;
+            (void)notify_register_dispatch("org.edenos.harmony.themeChanged",
+                                           &sHarmonyNotifyToken,
+                                           dispatch_get_main_queue(),
+                                           ^(int token) {
+                (void)token;
+                _edenAppearanceChangedCallback(NULL, appRef, CFSTR("org.edenos.harmony.themeChanged"), NULL, NULL);
+            });
+        }
+        if (sAppleNotifyToken == 0) {
+            NSApplication *appRef = self;
+            (void)notify_register_dispatch("com.apple.Appearance.themeChanged",
+                                           &sAppleNotifyToken,
+                                           dispatch_get_main_queue(),
+                                           ^(int token) {
+                (void)token;
+                _edenAppearanceChangedCallback(NULL, appRef, CFSTR("com.apple.Appearance.themeChanged"), NULL, NULL);
+            });
+        }
+    }
     [self _showSplashImage];
     return NSApp;
 }
