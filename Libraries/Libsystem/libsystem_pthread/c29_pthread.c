@@ -32,8 +32,12 @@ typedef unsigned int pthread_key_t_c29;
 void
 pthread_jit_write_protect_np(int enabled)
 {
+	/*
+	 * P8-APP-1 (FREEDOM policy): Silent fast-path no-op.
+	 * V8/JSC invokes this thousands of times per second around JIT writes;
+	 * MAP_JIT pages are RWX under FREEDOM policy with no APRR/SPRR trap.
+	 */
 	(void)enabled;
-	EDEN_UNIMPL_LOG("libsystem_pthread", pthread_jit_write_protect_np);
 }
 
 int
@@ -47,8 +51,7 @@ pthread_jit_write_with_callback_np(int (*callback)(void *), void *ctx)
 void
 pthread_jit_write_freeze_callbacks_np(void)
 {
-	EDEN_UNIMPL_LOG("libsystem_pthread",
-	    pthread_jit_write_freeze_callbacks_np);
+	/* FREEDOM policy: silent no-op. */
 }
 
 int

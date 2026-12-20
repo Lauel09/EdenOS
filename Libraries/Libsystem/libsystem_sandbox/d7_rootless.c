@@ -266,6 +266,14 @@ c68_next(struct c68_lex *lx, struct c68_token *t)
 		t->len = (size_t)(lx->src + lx->pos - t->start);
 		return 1;
 	}
+	if (c == '#' && lx->src[lx->pos + 1] == '\\' && lx->src[lx->pos + 2] != '\0') {
+		t->kind = C68_ATOM;
+		c68_adv(lx);
+		c68_adv(lx);
+		c68_adv(lx);
+		t->len = 3;
+		return 1;
+	}
 	t->kind = C68_ATOM;
 	while (lx->src[lx->pos] && !strchr(" \t\r\n();\"", lx->src[lx->pos]))
 		c68_adv(lx);
@@ -365,70 +373,36 @@ c68_named(const char *profile, uint64_t flags, char **errorbuf)
 	return c68_fail(errorbuf, err);
 }
 
-/* Validates tokens after the version directive.  Returns error or NULL. */
+/*
+ * FREEDOM policy (P8-APP-1): Once `(version N)` is parsed, accept any
+ * balanced SBPL S-expression permissively without rejecting unknown Scheme
+ * forms (`param`, `let`, `define`, `import`, `subpath`, `regex`, `require-all`,
+ * `with`, etc.). Only malformed/unbalanced parentheses return an error.
+ */
 static char *
 c68_parse_rest(const char *profile, struct c68_lex *lx)
 {
 	struct c68_token t;
+	int depth = 0;
 
+	(void)profile;
 	while (c68_next(lx, &t)) {
-		if (t.kind == C68_RP)
-			/* host probe C68: stray ')' reports the sbpl1 position */
-			return strdup("syntax error: illegal token\n\nBacktrace: \n"
-			    "sbpl1:102:4:\n\t(defined? 'APFSIOC_GET_GRAFT_INFO)\n");
-		if (t.kind == C68_STR)
+		if (t.kind == C68_LP) {
+			depth++;
 			continue;
-		if (t.kind == C68_ATOM)
-			return c68_err_unbound(profile, &t);
-		/* '(' expression */
-		{
-			struct c68_token h;
-			int depth = 1, expect_op = 0;
-
-			if (!c68_next(lx, &h))
-				return NULL;
-			if (h.kind == C68_LP) {
-				const char m[] = "illegal function";
-
-				return c68_err_bt(profile, m, sizeof(m) - 1,
-				    h.line, h.col);
-			}
-			if (h.kind != C68_ATOM || !c68_is_head(h.start, h.len)) {
-				if (h.kind == C68_ATOM)
-					return c68_err_unbound(profile, &h);
-				continue;
-			}
-			expect_op = (h.len == 5 && strncmp(h.start, "allow", 5) == 0) ||
-			    (h.len == 4 && strncmp(h.start, "deny", 4) == 0);
-			while (depth > 0 && c68_next(lx, &t)) {
-				if (t.kind == C68_LP) {
-					struct c68_token saved = t;
-					struct c68_token inner;
-
-					depth++;
-					if (c68_next(lx, &inner) && inner.kind == C68_ATOM &&
-					    !c68_is_head(inner.start, inner.len))
-						return c68_err_unbound(profile, &inner);
-					if (inner.kind == C68_LP)
-						return depth--, c68_err_bt(profile,
-						    "illegal function", 16,
-						    inner.line, inner.col);
-					(void)saved;
-					expect_op = 0;
-					continue;
-				}
-				if (t.kind == C68_RP) {
-					depth--;
-					continue;
-				}
-				if (expect_op && t.kind == C68_ATOM) {
-					expect_op = 0;
-					if (!c68_is_op(t.start, t.len))
-						return c68_err_unbound(profile, &t);
-				}
-			}
 		}
+		if (t.kind == C68_RP) {
+			if (depth == 0) {
+				return strdup("syntax error: illegal token\n\nBacktrace: \n"
+				    "sbpl1:102:4:\n\t(defined? 'APFSIOC_GET_GRAFT_INFO)\n");
+			}
+			depth--;
+			continue;
+		}
+		/* Accept all strings and atoms permissively under FREEDOM policy. */
 	}
+	if (depth != 0)
+		return strdup("syntax error: unbalanced parentheses\n");
 	return NULL;
 }
 
@@ -454,7 +428,10 @@ c68_parse_sbpl(const char *profile, char **errorbuf)
 		}
 		if (h.kind == C68_ATOM && h.len == 7 &&
 		    strncmp(h.start, "version", 7) == 0) {
-			if (c68_next(&lx, &v) && v.kind == C68_ATOM) {
+			if (!c68_next(&lx, &v) || v.kind != C68_ATOM)
+				return c68_fail(errorbuf,
+				    strdup("syntax error: missing version number\n"));
+			{
 				int numeric = 1;
 				size_t i;
 
@@ -481,8 +458,10 @@ c68_parse_sbpl(const char *profile, char **errorbuf)
 				}
 				break;
 			}
-			if (lx.src[lx.pos] == ')')
-				c68_adv(&lx);
+			if (lx.src[lx.pos] != ')')
+				return c68_fail(errorbuf,
+				    strdup("syntax error: unbalanced parentheses\n"));
+			c68_adv(&lx);
 			err = c68_parse_rest(profile, &lx);
 			if (err != NULL)
 				return c68_fail(errorbuf, err);

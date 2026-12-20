@@ -98,7 +98,7 @@
 #define MAXUPRC         CHILD_MAX       /* max simultaneous processes */
 #define NCARGS          ARG_MAX         /* max bytes for an exec function */
 #define NGROUPS         NGROUPS_MAX     /* max number groups */
-#define NOFILE          256             /* default max open files per process */
+#define NOFILE          4096            /* default max open files per process (P8-APP-1) */
 #define NOGROUP         65535           /* marker for empty group set member */
 #define MAXHOSTNAMELEN  256             /* max hostname size */
 #define MAXDOMNAMELEN   256             /* maximum domain name length */

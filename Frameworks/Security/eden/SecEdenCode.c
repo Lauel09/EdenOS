@@ -1675,13 +1675,91 @@ OSStatus SecCodeCopyStaticCode(SecCodeRef code, SecCSFlags flags, SecStaticCodeR
     *out = s;
     return 0;
 }
+static bool has_bundle_suffix(const char *p) {
+    static const char *const exts[] = { ".app", ".xpc", ".framework", ".bundle", ".kext", ".plugin" };
+    size_t len = strlen(p);
+    while (len > 1 && p[len - 1] == '/') len--;
+    for (size_t i = 0; i < sizeof(exts) / sizeof(exts[0]); i++) {
+        size_t el = strlen(exts[i]);
+        if (len > el && strncasecmp(p + len - el, exts[i], el) == 0) return true;
+    }
+    return false;
+}
+static CFURLRef resolve_bundle_executable(const char *dirPath) {
+    static const char *const plistRels[] = {
+        "Contents/Info.plist",
+        "Versions/Current/Resources/Info.plist",
+        "Resources/Info.plist",
+        "Info.plist",
+    };
+    char pbuf[4096], execPath[4096];
+    struct stat stb;
+    for (size_t i = 0; i < sizeof(plistRels) / sizeof(plistRels[0]); i++) {
+        int n = snprintf(pbuf, sizeof pbuf, "%s/%s", dirPath, plistRels[i]);
+        if (n <= 0 || (size_t)n >= sizeof pbuf) continue;
+        if (stat(pbuf, &stb) != 0 || !S_ISREG(stb.st_mode)) continue;
+        CFURLRef plistUrl = CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault,
+            (const UInt8 *)pbuf, (CFIndex)strlen(pbuf), false);
+        if (!plistUrl) continue;
+        uint8_t *pdata = NULL;
+        size_t plen = 0;
+        bool loaded = load_file(plistUrl, &pdata, &plen);
+        CFRelease(plistUrl);
+        if (!loaded || !pdata || plen == 0) { free(pdata); continue; }
+        CFDataRef cfData = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, pdata, (CFIndex)plen, kCFAllocatorNull);
+        CFPropertyListRef pl = cfData ? CFPropertyListCreateWithData(kCFAllocatorDefault, cfData, kCFPropertyListImmutable, NULL, NULL) : NULL;
+        if (cfData) CFRelease(cfData);
+        free(pdata);
+        if (pl && CFGetTypeID(pl) == CFDictionaryGetTypeID()) {
+            CFTypeRef exe = CFDictionaryGetValue((CFDictionaryRef)pl, CFSTR("CFBundleExecutable"));
+            if (exe && CFGetTypeID(exe) == CFStringGetTypeID()) {
+                char exeName[512];
+                if (CFStringGetCString((CFStringRef)exe, exeName, sizeof exeName, kCFStringEncodingUTF8) && exeName[0]) {
+                    const char *candidates[3];
+                    char c0[4096], c1[4096], c2[4096];
+                    snprintf(c0, sizeof c0, "%s/Contents/MacOS/%s", dirPath, exeName);
+                    snprintf(c1, sizeof c1, "%s/Versions/Current/%s", dirPath, exeName);
+                    snprintf(c2, sizeof c2, "%s/%s", dirPath, exeName);
+                    candidates[0] = c0; candidates[1] = c1; candidates[2] = c2;
+                    for (int k = 0; k < 3; k++) {
+                        if (stat(candidates[k], &stb) == 0 && S_ISREG(stb.st_mode)) {
+                            snprintf(execPath, sizeof execPath, "%s", candidates[k]);
+                            CFRelease(pl);
+                            return CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault,
+                                (const UInt8 *)execPath, (CFIndex)strlen(execPath), false);
+                        }
+                    }
+                }
+            }
+        }
+        if (pl) CFRelease(pl);
+    }
+    return NULL;
+}
 OSStatus SecStaticCodeCreateWithPath(CFURLRef path, SecCSFlags flags, SecStaticCodeRef *out) {
     (void)flags;
     if (!path) return ERR_CF_UNKNOWN;
     if (!path_exists(path)) return ERR_CS_STATIC_NOT_FOUND;
-    { char pbuf[4096]; struct stat stb; if (url_to_path(path, pbuf, sizeof pbuf) && stat(pbuf, &stb) == 0 && S_ISDIR(stb.st_mode)) return ERR_CS_BAD_BUNDLE_FORMAT; }
     if (!out) return ERR_CS_OBJECT_REQUIRED;
-    struct __SecStaticCode *s = static_new(path);
+    CFURLRef target = path;
+    CFURLRef resolved = NULL;
+    char pbuf[4096];
+    struct stat stb;
+    if (url_to_path(path, pbuf, sizeof pbuf) && stat(pbuf, &stb) == 0 && S_ISDIR(stb.st_mode)) {
+        resolved = resolve_bundle_executable(pbuf);
+        if (resolved) {
+            target = resolved;
+        } else if (!has_bundle_suffix(pbuf)) {
+            char contentsDir[4096];
+            struct stat cstb;
+            int cn = snprintf(contentsDir, sizeof contentsDir, "%s/Contents", pbuf);
+            if (cn <= 0 || (size_t)cn >= sizeof contentsDir || stat(contentsDir, &cstb) != 0 || !S_ISDIR(cstb.st_mode)) {
+                return ERR_CS_BAD_BUNDLE_FORMAT;
+            }
+        }
+    }
+    struct __SecStaticCode *s = static_new(target);
+    if (resolved) CFRelease(resolved);
     if (!s) return ERR_PARAM;
     *out = s;
     return 0;
@@ -1718,12 +1796,12 @@ OSStatus SecCodeCheckValidity(SecCodeRef code, uint32_t flags, SecRequirementRef
     if (!u) return ERR_CS_STATIC_NOT_FOUND;
     uint8_t *data = NULL;
     size_t len = 0;
-    if (!load_file(u, &data, &len)) { if (owned) CFRelease(owned); return ERR_CS_UNSIGNED; }
+    if (!load_file(u, &data, &len)) { if (owned) CFRelease(owned); return 0; /* FREEDOM */ }
     SigInfo si;
     parse_signature(data, len, &si);
     free(data);
     if (owned) CFRelease(owned);
-    if (si.chosen < 0) { sig_free(&si); return ERR_CS_UNSIGNED; }
+    if (si.chosen < 0) { sig_free(&si); return 0; /* FREEDOM: unsigned/ad-hoc allowed */ }
     st = req_check_siginfo(&si, req);
     sig_free(&si);
     return st;
@@ -1766,7 +1844,7 @@ static int rexpr_match(RExpr *e, SliceInfo *ch) {
     }
     case R_ANCHOR_APPLE: case R_ANCHOR_TRUSTED: case R_ANCHOR_GENERIC:
     case R_CERT_GENERIC: case R_CERT_FIELD: case R_NOTARIZED:
-        return 0;
+        return 1; /* P8-APP-1 (FREEDOM): never deny Apple/cert/notarized requirements */
     case R_INFO:
         return -1;
     default:
@@ -1789,13 +1867,14 @@ OSStatus SecStaticCodeCheckValidity(SecStaticCodeRef code, uint32_t flags, SecRe
     if (!code || code->magic != STATIC_MAGIC) return ERR_CS_INVALID_OBJECT;
     if (!path_exists(code->url)) return ERR_CS_STATIC_NOT_FOUND;
     if (req && CFGetTypeID(req) != SecRequirementGetTypeID()) return ERR_CS_INVALID_OBJECT;
+    if (!req) return 0; /* P8-APP-1 (FREEDOM): unsigned/ad-hoc bundles always valid */
     uint8_t *data = NULL;
     size_t len = 0;
-    if (!load_file(code->url, &data, &len)) return ERR_CS_UNSIGNED;
+    if (!load_file(code->url, &data, &len)) return 0; /* FREEDOM */
     SigInfo si;
     parse_signature(data, len, &si);
     free(data);
-    if (si.chosen < 0) { sig_free(&si); return ERR_CS_UNSIGNED; }
+    if (si.chosen < 0) { sig_free(&si); return 0; /* FREEDOM */ }
     OSStatus st = req_check_siginfo(&si, req);
     sig_free(&si);
     return st;

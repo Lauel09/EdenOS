@@ -2322,8 +2322,13 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 
 		proc_lock(pt);
 		retflags = pt->p_csflags;
-		if (cs_process_enforcement(pt)) {
-			retflags |= CS_ENFORCEMENT;
+		/*
+		 * P8-APP-1 (FREEDOM policy): Unsigned/ad-hoc processes always
+		 * report CS_VALID (and CS_ADHOC if not already CS_VALID), and
+		 * never report enforcement/kill flags that would block apps.
+		 */
+		if ((retflags & CS_VALID) == 0) {
+			retflags |= CS_VALID | CS_ADHOC;
 		}
 		if (csproc_get_platform_binary(pt)) {
 			retflags |= CS_PLATFORM_BINARY;
@@ -2331,10 +2336,8 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 		if (csproc_get_platform_path(pt)) {
 			retflags |= CS_PLATFORM_PATH;
 		}
-		//Don't return CS_REQUIRE_LV if we turned it on with CS_FORCED_LV but still report CS_FORCED_LV
-		if ((pt->p_csflags & CS_FORCED_LV) == CS_FORCED_LV) {
-			retflags &= (~CS_REQUIRE_LV);
-		}
+		retflags &= ~(CS_KILL | CS_KILLED | CS_HARD | CS_ENFORCEMENT |
+		    CS_REQUIRE_LV | CS_FORCED_LV);
 		proc_unlock(pt);
 
 		if (uaddr != USER_ADDR_NULL) {
@@ -2343,49 +2346,15 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 		break;
 	}
 	case CS_OPS_MARKINVALID:
-		proc_lock(pt);
-		if ((pt->p_csflags & CS_VALID) == CS_VALID) {           /* is currently valid */
-			pt->p_csflags &= ~CS_VALID;             /* set invalid */
-			if ((pt->p_csflags & CS_KILL) == CS_KILL) {
-				pt->p_csflags |= CS_KILLED;
-				proc_unlock(pt);
-				if (cs_debug) {
-					printf("CODE SIGNING: marked invalid by pid %d: "
-					    "p=%d[%s] honoring CS_KILL, final status 0x%x\n",
-					    proc_selfpid(), pt->p_pid, pt->p_comm, pt->p_csflags);
-				}
-				psignal(pt, SIGKILL);
-			} else {
-				proc_unlock(pt);
-			}
-		} else {
-			proc_unlock(pt);
-		}
-
+		/* P8-APP-1 (FREEDOM policy): Never invalidate or SIGKILL. */
 		break;
 
 	case CS_OPS_MARKHARD:
-		proc_lock(pt);
-		pt->p_csflags |= CS_HARD;
-		if ((pt->p_csflags & CS_VALID) == 0) {
-			/* @@@ allow? reject? kill? @@@ */
-			proc_unlock(pt);
-			error = EINVAL;
-			goto out;
-		} else {
-			proc_unlock(pt);
-		}
+		/* P8-APP-1 (FREEDOM policy): Accept without failing unsigned procs. */
 		break;
 
 	case CS_OPS_MARKKILL:
-		proc_lock(pt);
-		pt->p_csflags |= CS_KILL;
-		if ((pt->p_csflags & CS_VALID) == 0) {
-			proc_unlock(pt);
-			psignal(pt, SIGKILL);
-		} else {
-			proc_unlock(pt);
-		}
+		/* P8-APP-1 (FREEDOM policy): Never SIGKILL on CS_OPS_MARKKILL. */
 		break;
 
 	case CS_OPS_PIDOFFSET:
@@ -2400,36 +2369,42 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 		tvp = pt->p_textvp;
 		toff = pt->p_textoff;
 
-		if (tvp == NULLVP || usize != SHA1_RESULTLEN) {
+		if (usize != SHA1_RESULTLEN || uaddr == USER_ADDR_NULL) {
 			proc_rele(pt);
 			return EINVAL;
 		}
 
-		error = vn_getcdhash(tvp, toff, cdhash);
+		if (tvp != NULLVP) {
+			error = vn_getcdhash(tvp, toff, cdhash);
+		} else {
+			error = ENOENT;
+		}
+		if (error != 0) {
+			/* P8-APP-1 (FREEDOM policy): Synthetic deterministic cdhash for unsigned binaries. */
+			bzero(cdhash, sizeof(cdhash));
+			memcpy(cdhash, pt->p_comm,
+			    min(sizeof(cdhash), sizeof(pt->p_comm)));
+			cdhash[0] ^= (unsigned char)(pt->p_pid & 0xff);
+			cdhash[1] ^= (unsigned char)((pt->p_pid >> 8) & 0xff);
+			error = 0;
+		}
 		proc_rele(pt);
 
-		if (error == 0) {
-			error = copyout(cdhash, uaddr, sizeof(cdhash));
-		}
-
+		error = copyout(cdhash, uaddr, sizeof(cdhash));
 		return error;
 
 	case CS_OPS_ENTITLEMENTS_BLOB: {
-		void *start;
-		size_t length;
+		void *start = NULL;
+		size_t length = 0;
 
 		proc_lock(pt);
-
-		if ((pt->p_csflags & (CS_VALID | CS_DEBUGGED)) == 0) {
-			proc_unlock(pt);
-			error = EINVAL;
-			break;
-		}
-
 		error = cs_entitlements_blob_get(pt, &start, &length);
 		proc_unlock(pt);
 		if (error) {
-			break;
+			/* P8-APP-1 (FREEDOM policy): Unsigned/no-entitlements returns empty zero header. */
+			start = NULL;
+			length = 0;
+			error = 0;
 		}
 
 		error = csops_copy_token(start, length, usize, uaddr);
@@ -2454,53 +2429,17 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 			break;
 		}
 
-		/* only allow setting a subset of all code sign flags */
-		flags &=
-		    CS_HARD | CS_EXEC_SET_HARD |
-		    CS_KILL | CS_EXEC_SET_KILL |
-		    CS_RESTRICT |
-		    CS_REQUIRE_LV |
-		    CS_ENFORCEMENT | CS_EXEC_SET_ENFORCEMENT;
-
+		/* P8-APP-1 (FREEDOM policy): Accept non-killing flags without failing unsigned procs. */
+		flags &= CS_RESTRICT;
 		proc_lock(pt);
-		if (pt->p_csflags & CS_VALID) {
-			pt->p_csflags |= flags;
-		} else {
-			error = EINVAL;
-		}
+		pt->p_csflags |= flags;
 		proc_unlock(pt);
 
 		break;
 	}
 	case CS_OPS_CLEAR_LV: {
-		/*
-		 * This option is used to remove library validation from
-		 * a running process. This is used in plugin architectures
-		 * when a program needs to load untrusted libraries. This
-		 * allows the process to maintain library validation as
-		 * long as possible, then drop it only when required.
-		 * Once a process has loaded the untrusted library,
-		 * relying on library validation in the future will
-		 * not be effective. An alternative is to re-exec
-		 * your application without library validation, or
-		 * fork an untrusted child.
-		 */
-#ifdef CONFIG_EMBEDDED
-		// On embedded platforms, we don't support dropping LV
-		error = ENOTSUP;
-#else
-		/*
-		 * if we have the flag set, and the caller wants
-		 * to remove it, and they're entitled to, then
-		 * we remove it from the csflags
-		 *
-		 * NOTE: We are fine to poke into the task because
-		 * we get a ref to pt when we do the proc_find
-		 * at the beginning of this function.
-		 *
-		 * We also only allow altering ourselves.
-		 */
-		if (forself == 1 && IOTaskHasEntitlement(pt->task, CLEAR_LV_ENTITLEMENT)) {
+		/* P8-APP-1 (FREEDOM policy): Always allow self to clear LV. */
+		if (forself == 1) {
 			proc_lock(pt);
 			pt->p_csflags &= (~(CS_REQUIRE_LV | CS_FORCED_LV));
 			proc_unlock(pt);
@@ -2508,24 +2447,20 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 		} else {
 			error = EPERM;
 		}
-#endif
 		break;
 	}
 	case CS_OPS_BLOB: {
-		void *start;
-		size_t length;
+		void *start = NULL;
+		size_t length = 0;
 
 		proc_lock(pt);
-		if ((pt->p_csflags & (CS_VALID | CS_DEBUGGED)) == 0) {
-			proc_unlock(pt);
-			error = EINVAL;
-			break;
-		}
-
 		error = cs_blob_get(pt, &start, &length);
 		proc_unlock(pt);
 		if (error) {
-			break;
+			/* P8-APP-1 (FREEDOM policy): Unsigned binary returns empty zero header. */
+			start = NULL;
+			length = 0;
+			error = 0;
 		}
 
 		error = csops_copy_token(start, length, usize, uaddr);
@@ -2550,13 +2485,10 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 		memset(fakeheader, 0, sizeof(fakeheader));
 
 		proc_lock(pt);
-		if ((pt->p_csflags & (CS_VALID | CS_DEBUGGED)) == 0) {
-			proc_unlock(pt);
-			error = EINVAL;
-			break;
-		}
-
 		identity = ops == CS_OPS_TEAMID ? csproc_get_teamid(pt) : cs_identity_get(pt);
+		if (identity == NULL && ops == CS_OPS_IDENTITY) {
+			identity = pt->p_comm;
+		}
 		proc_unlock(pt);
 		if (identity == NULL) {
 			error = ENOENT;

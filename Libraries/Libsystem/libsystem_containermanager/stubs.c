@@ -1,4 +1,97 @@
+#include <errno.h>
+#include <limits.h>
+#include <pwd.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "../eden_unimpl.h"
+
+/*
+ * P8-APP-1: FREEDOM container path helpers.
+ * Resolve per-identifier container directories under the user's Library and
+ * create them on demand (`mkdir -p`) without sandboxing/entitlement gates.
+ */
+static int
+cm_mkdir_p(const char *path, mode_t mode)
+{
+	char tmp[PATH_MAX];
+	size_t len;
+	char *p;
+
+	if (path == NULL || path[0] == '\0')
+		return -1;
+	len = strlen(path);
+	if (len >= sizeof(tmp))
+		return -1;
+	memcpy(tmp, path, len + 1);
+	if (len > 1 && tmp[len - 1] == '/')
+		tmp[len - 1] = '\0';
+	for (p = tmp + 1; *p != '\0'; p++) {
+		if (*p == '/') {
+			*p = '\0';
+			if (mkdir(tmp, mode) != 0 && errno != EEXIST)
+				return -1;
+			*p = '/';
+		}
+	}
+	if (mkdir(tmp, mode) != 0 && errno != EEXIST)
+		return -1;
+	return 0;
+}
+
+static const char *
+cm_home_dir(char *buf, size_t cap)
+{
+	const char *env_home = getenv("HOME");
+	struct passwd *pw;
+
+	if (env_home != NULL && env_home[0] == '/') {
+		snprintf(buf, cap, "%s", env_home);
+		return buf;
+	}
+	pw = getpwuid(getuid());
+	if (pw != NULL && pw->pw_dir != NULL && pw->pw_dir[0] == '/') {
+		snprintf(buf, cap, "%s", pw->pw_dir);
+		return buf;
+	}
+	snprintf(buf, cap, "%s", getuid() == 0 ? "/var/root" : "/tmp");
+	return buf;
+}
+
+static char *
+cm_make_container_path(const char *subdir, const char *identifier,
+    const char *suffix, uint64_t *error_out)
+{
+	char home[PATH_MAX];
+	char full[PATH_MAX];
+	int n;
+
+	if (identifier == NULL || identifier[0] == '\0' ||
+	    strchr(identifier, '/') != NULL || strstr(identifier, "..") != NULL) {
+		if (error_out != NULL)
+			*error_out = 21; /* CONTAINER_ERROR_INVALID_PARAMS */
+		return NULL;
+	}
+	cm_home_dir(home, sizeof(home));
+	if (suffix != NULL && suffix[0] != '\0')
+		n = snprintf(full, sizeof(full), "%s/Library/%s/%s/%s",
+		    home, subdir, identifier, suffix);
+	else
+		n = snprintf(full, sizeof(full), "%s/Library/%s/%s",
+		    home, subdir, identifier);
+	if (n < 0 || (size_t)n >= sizeof(full)) {
+		if (error_out != NULL)
+			*error_out = 21;
+		return NULL;
+	}
+	(void)cm_mkdir_p(full, 0755);
+	if (error_out != NULL)
+		*error_out = 0;
+	return strdup(full);
+}
 /* libsystem_containermanager stubs: host dyld_info export surface; functions return 0, data zero-filled. */
 unsigned char CMCONTAINERSEAM_DEFAULT[256];
 unsigned char CMDISPATCHSEAM_DEFAULT[256];
@@ -97,7 +190,10 @@ long container_copy_sandbox_token(void) { EDEN_UNIMPL_LOG("libsystem_containerma
 long container_copy_unlocalized_description(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_copy_unlocalized_description); return 0; }
 long container_create_merged_array(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_create_merged_array); return 0; }
 long container_create_or_lookup(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_create_or_lookup); return 0; }
-long container_create_or_lookup_app_group_path_by_app_group_identifier(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_create_or_lookup_app_group_path_by_app_group_identifier); return 0; }
+char *container_create_or_lookup_app_group_path_by_app_group_identifier(const char *identifier, void *unused_out) {
+	(void)unused_out;
+	return cm_make_container_path("Group Containers", identifier, NULL, NULL);
+}
 long container_create_or_lookup_app_group_paths(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_create_or_lookup_app_group_paths); return 0; }
 long container_create_or_lookup_app_group_paths_for_current_user(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_create_or_lookup_app_group_paths_for_current_user); return 0; }
 long container_create_or_lookup_app_group_paths_for_platform(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_create_or_lookup_app_group_paths_for_platform); return 0; }
@@ -357,8 +453,14 @@ long container_string_rom_destroy(void) { EDEN_UNIMPL_LOG("libsystem_containerma
 long container_string_rom_index_of(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_string_rom_index_of); return 0; }
 long container_string_rom_string_at_index(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_string_rom_string_at_index); return 0; }
 long container_subdirectories_for_class(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_subdirectories_for_class); return 0; }
-long container_system_group_path_for_identifier(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_system_group_path_for_identifier); return 0; }
-long container_system_path_for_identifier(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_system_path_for_identifier); return 0; }
+char *container_system_group_path_for_identifier(const char *persona, const char *identifier, uint64_t *error_out) {
+	(void)persona;
+	return cm_make_container_path("Group Containers", identifier, NULL, error_out);
+}
+char *container_system_path_for_identifier(const char *persona, const char *identifier, uint64_t *error_out) {
+	(void)persona;
+	return cm_make_container_path("Containers", identifier, "Data", error_out);
+}
 long container_test_set_locks_and_restart(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_test_set_locks_and_restart); return 0; }
 long container_traverse_directory(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_traverse_directory); return 0; }
 long container_traverse_node_copy(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_traverse_node_copy); return 0; }
