@@ -25,6 +25,17 @@ typedef struct ca_window_snapshot {
     int resizing;
     int menubar_extra;
     int traffic_hover;
+    int32_t backdrop_material;
+    int32_t backdrop_appearance;
+    float backdrop_blur_radius;
+    float backdrop_corner_radius;
+    float backdrop_tint_opacity;
+    int shadow_custom;
+    float shadow_std_dev;
+    float shadow_density;
+    int32_t shadow_offset_x;
+    int32_t shadow_offset_y;
+    int32_t shadow_flags;
     char title[CA_TITLE_MAX];
     IOSurfaceRef surface; /* retained by collector, released by compositor */
 } ca_window_snapshot_t;
@@ -111,6 +122,10 @@ int  ca_damage_has_pending(void);
 /* Compute full visual bounding box of a window (including titlebar, border, shadow). */
 void ca_window_visual_bounds(int32_t x, int32_t y, int32_t w, int32_t h,
                              int titled, ca_dirty_rect_t *out);
+
+/* Extended visual bounds including shadows for untitled/backdrop windows. */
+void ca_window_visual_bounds_ex(int32_t x, int32_t y, int32_t w, int32_t h,
+                                int titled, int has_shadow, ca_dirty_rect_t *out);
 
 /* Composite ONLY pending dirty bounding rect into /dev/fb.
  * Returns 1 if presented, 0 if no damage was pending (0 redundant presents). */

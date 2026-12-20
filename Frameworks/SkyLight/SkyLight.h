@@ -416,3 +416,30 @@ typedef struct SLSChoreographyStats {
 
 int SLSGetChoreographyStats(CGSConnectionID cid, SLSChoreographyStats *outStats);
 int SLSSessionReset(CGSConnectionID cid, uint32_t flags);
+
+/* Phase 7 P7-VF1: Compositor backdrop blur & vibrancy materials */
+typedef enum SLBackdropMaterial {
+    SLBackdropMaterialNone         = 0,
+    SLBackdropMaterialTitlebar     = 1,
+    SLBackdropMaterialMenu         = 2,
+    SLBackdropMaterialPopover      = 3,
+    SLBackdropMaterialSidebar      = 4,
+    SLBackdropMaterialHUDWindow    = 5,
+    SLBackdropMaterialDock         = 6,
+    SLBackdropMaterialFullScreenUI = 7
+} SLBackdropMaterial;
+
+typedef enum SLBackdropAppearance {
+    SLBackdropAppearanceAuto  = 0,
+    SLBackdropAppearanceLight = 1,
+    SLBackdropAppearanceDark  = 2
+} SLBackdropAppearance;
+
+int SLSWindowSetBackdropMaterial(CGSConnectionID cid, CGSWindowID wid,
+                                 int32_t material, int32_t appearance,
+                                 float blurRadius, float cornerRadius,
+                                 float tintOpacity);
+int SLSWindowGetBackdropMaterial(CGSConnectionID cid, CGSWindowID wid,
+                                 int32_t *outMaterial, int32_t *outAppearance,
+                                 float *outBlurRadius, float *outCornerRadius,
+                                 float *outTintOpacity);

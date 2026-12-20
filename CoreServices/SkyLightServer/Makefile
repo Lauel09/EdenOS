@@ -2,7 +2,7 @@ PROG = SkyLightServer
 MAN =
 MK_WERROR = no
 MK_PIE = no
-SRCS = SkyLightServer.c CARenderServerCore.c
+SRCS = SkyLightServer.c CARenderServerCore.c SLBackdropBlur.c
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${.CURDIR} -I${ROOT_SOURCE_DIR}/Frameworks -Wno-nullability-completeness
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \

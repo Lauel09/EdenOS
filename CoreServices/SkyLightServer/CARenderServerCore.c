@@ -8,6 +8,7 @@
  */
 #include "CARenderServerCore.h"
 #include "CARenderProto.h"
+#include "SLBackdropBlur.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -239,28 +240,36 @@ int ca_damage_has_pending(void)
     return v;
 }
 
-/* Visual bounds include titlebar, 1px hairline border, and pre-baked 9-slice drop shadow */
-#define CA_SHADOW_MARGIN_L 14
-#define CA_SHADOW_MARGIN_R 14
-#define CA_SHADOW_MARGIN_T 8
-#define CA_SHADOW_MARGIN_B 20
+/* Visual bounds include titlebar, 1px specular rim, and two-layer ambient+contact drop shadow */
+#define CA_SHADOW_MARGIN_L 48
+#define CA_SHADOW_MARGIN_R 48
+#define CA_SHADOW_MARGIN_T 32
+#define CA_SHADOW_MARGIN_B 60
+
+void ca_window_visual_bounds_ex(int32_t x, int32_t y, int32_t w, int32_t h,
+                                int titled, int has_shadow, ca_dirty_rect_t *out)
+{
+    if (out == NULL)
+        return;
+    int32_t top_y = titled ? (y - CA_TITLEBAR_HEIGHT) : y;
+    if (titled || has_shadow) {
+        int32_t smul = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
+        out->x0 = x - CA_SHADOW_MARGIN_L * smul;
+        out->y0 = top_y - CA_SHADOW_MARGIN_T * smul;
+        out->x1 = x + w + CA_SHADOW_MARGIN_R * smul;
+        out->y1 = y + h + CA_SHADOW_MARGIN_B * smul;
+    } else {
+        out->x0 = x;
+        out->y0 = top_y;
+        out->x1 = x + w;
+        out->y1 = y + h;
+    }
+}
 
 void ca_window_visual_bounds(int32_t x, int32_t y, int32_t w, int32_t h,
                              int titled, ca_dirty_rect_t *out)
 {
-    if (out == NULL)
-        return;
-    if (titled) {
-        out->x0 = x - CA_SHADOW_MARGIN_L;
-        out->y0 = y - CA_TITLEBAR_HEIGHT - CA_SHADOW_MARGIN_T;
-        out->x1 = x + w + CA_SHADOW_MARGIN_R;
-        out->y1 = y + h + CA_SHADOW_MARGIN_B;
-    } else {
-        out->x0 = x;
-        out->y0 = y;
-        out->x1 = x + w;
-        out->y1 = y + h;
-    }
+    ca_window_visual_bounds_ex(x, y, w, h, titled, titled, out);
 }
 
 /* FNV-1a 32-bit hash over sampled/full presented framebuffer for verification */
@@ -1777,92 +1786,72 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
     if (r > w / 2) r = w / 2;
     if (r > CA_TITLEBAR_HEIGHT) r = CA_TITLEBAR_HEIGHT;
 
-    /* 1. Pre-baked 9-slice soft drop shadow (stronger focused, subtler unfocused) */
-    draw_9slice_shadow_bgra(base, stride, full, x, tb_y, w, total_h, win->focused, lut);
+    (void)total_h;
+    /* Note: two-layer drop shadow & 1px specular rim are rendered around the
+     * full window frame in composite_single_rect_locked (P7-VF1). */
 
-    /* 2. 26px titlebar vertical gradient with pre-baked 10pt AA rounded top corners */
+    /* 2. 26px titlebar vertical gradient (opaque) or subtle vibrancy sheen (frosted) */
     struct ca_clip tb_clip = clip_intersect(full, (struct ca_clip){ x, tb_y, x + w, y });
-    uint8_t br, bg, bb;
-    if (dark_mode) {
-        br = win->focused ? 76 : 58;
-        bg = win->focused ? 80 : 62;
-        bb = win->focused ? 88 : 68;
-    } else {
-        br = win->focused ? 168 : 186;
-        bg = win->focused ? 174 : 192;
-        bb = win->focused ? 184 : 202;
-    }
-    for (int py = tb_clip.y0; py < tb_clip.y1; py++) {
-        int ty_rel = py - tb_y;
-        float t = (float)ty_rel / (float)(CA_TITLEBAR_HEIGHT - 1);
-        uint8_t tr, tg, tb;
-        if (dark_mode) {
-            if (win->focused) {
-                tr = (uint8_t)(60.0f - t * 14.0f);
-                tg = (uint8_t)(62.0f - t * 14.0f);
-                tb = (uint8_t)(68.0f - t * 14.0f);
-            } else {
-                tr = (uint8_t)(46.0f - t * 6.0f);
-                tg = (uint8_t)(48.0f - t * 6.0f);
-                tb = (uint8_t)(52.0f - t * 6.0f);
-            }
-        } else {
-            if (win->focused) {
-                tr = (uint8_t)(246.0f - t * 18.0f);
-                tg = (uint8_t)(248.0f - t * 17.0f);
-                tb = (uint8_t)(251.0f - t * 14.0f);
-            } else {
-                tr = (uint8_t)(232.0f - t * 10.0f);
-                tg = (uint8_t)(234.0f - t * 10.0f);
-                tb = (uint8_t)(238.0f - t * 10.0f);
-            }
-        }
-        uint32_t solid_px = (255u << 24) | ((uint32_t)tr << 16) | ((uint32_t)tg << 8) | (uint32_t)tb;
-        uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
-        if (ty_rel >= r) {
-            for (int px_x = tb_clip.x0; px_x < tb_clip.x1; px_x++)
-                row[px_x] = solid_px;
-        } else {
-            for (int px_x = tb_clip.x0; px_x < tb_clip.x1; px_x++) {
-                int lx = px_x - x;
-                int rx = (x + w - 1) - px_x;
-                uint8_t ca = 255;
-                uint8_t ba = 0;
-                if (lx < r) {
-                    ca = lut->corner_alpha[ty_rel][lx];
-                    ba = lut->corner_border[ty_rel][lx];
-                } else if (rx < r) {
-                    ca = lut->corner_alpha[ty_rel][rx];
-                    ba = lut->corner_border[ty_rel][rx];
+    int has_backdrop = (win->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
+                        win->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
+    if (!has_backdrop) {
+        for (int py = tb_clip.y0; py < tb_clip.y1; py++) {
+            int ty_rel = py - tb_y;
+            float t = (float)ty_rel / (float)(CA_TITLEBAR_HEIGHT - 1);
+            uint8_t tr, tg, tb;
+            if (dark_mode) {
+                if (win->focused) {
+                    tr = (uint8_t)(60.0f - t * 14.0f);
+                    tg = (uint8_t)(62.0f - t * 14.0f);
+                    tb = (uint8_t)(68.0f - t * 14.0f);
+                } else {
+                    tr = (uint8_t)(46.0f - t * 6.0f);
+                    tg = (uint8_t)(48.0f - t * 6.0f);
+                    tb = (uint8_t)(52.0f - t * 6.0f);
                 }
-                if (ca == 255 && ba == 0) {
+            } else {
+                if (win->focused) {
+                    tr = (uint8_t)(246.0f - t * 18.0f);
+                    tg = (uint8_t)(248.0f - t * 17.0f);
+                    tb = (uint8_t)(251.0f - t * 14.0f);
+                } else {
+                    tr = (uint8_t)(232.0f - t * 10.0f);
+                    tg = (uint8_t)(234.0f - t * 10.0f);
+                    tb = (uint8_t)(238.0f - t * 10.0f);
+                }
+            }
+            uint32_t solid_px = (255u << 24) | ((uint32_t)tr << 16) | ((uint32_t)tg << 8) | (uint32_t)tb;
+            uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
+            if (ty_rel >= r) {
+                for (int px_x = tb_clip.x0; px_x < tb_clip.x1; px_x++)
                     row[px_x] = solid_px;
-                } else if (ca > 0) {
-                    uint8_t sr = (uint8_t)(((uint32_t)tr * ca + 127u) / 255u);
-                    uint8_t sg = (uint8_t)(((uint32_t)tg * ca + 127u) / 255u);
-                    uint8_t sb = (uint8_t)(((uint32_t)tb * ca + 127u) / 255u);
-                    row[px_x] = blend_src_over_bgra(row[px_x], sr, sg, sb, ca);
-                    if (ba > 0) {
-                        uint8_t bsr = (uint8_t)(((uint32_t)br * ba + 127u) / 255u);
-                        uint8_t bsg = (uint8_t)(((uint32_t)bg * ba + 127u) / 255u);
-                        uint8_t bsb = (uint8_t)(((uint32_t)bb * ba + 127u) / 255u);
-                        row[px_x] = blend_src_over_bgra(row[px_x], bsr, bsg, bsb, ba);
+            } else {
+                for (int px_x = tb_clip.x0; px_x < tb_clip.x1; px_x++) {
+                    int lx = px_x - x;
+                    int rx = (x + w - 1) - px_x;
+                    uint8_t ca = 255;
+                    if (lx < r)
+                        ca = lut->corner_alpha[ty_rel][lx];
+                    else if (rx < r)
+                        ca = lut->corner_alpha[ty_rel][rx];
+                    if (ca == 255) {
+                        row[px_x] = solid_px;
+                    } else if (ca > 0) {
+                        uint8_t sr = (uint8_t)(((uint32_t)tr * ca + 127u) / 255u);
+                        uint8_t sg = (uint8_t)(((uint32_t)tg * ca + 127u) / 255u);
+                        uint8_t sb = (uint8_t)(((uint32_t)tb * ca + 127u) / 255u);
+                        row[px_x] = blend_src_over_bgra(row[px_x], sr, sg, sb, ca);
                     }
                 }
             }
         }
     }
-    /* Crisp hairline outer edges (inset past rounded corners) */
-    fill_solid_bgra(base, stride, full, x + r, tb_y, w - 2 * r, 1, br, bg, bb, 220);
-    fill_solid_bgra(base, stride, full, x - 1, tb_y + r, 1, total_h - 2 * r, br, bg, bb, 210);
-    fill_solid_bgra(base, stride, full, x + w, tb_y + r, 1, total_h - 2 * r, br, bg, bb, 210);
-    fill_solid_bgra(base, stride, full, x + r, y + h, w - 2 * r, 1, br, bg, bb, 210);
 
     /* Bottom titlebar separator */
     if (dark_mode)
-        fill_solid_bgra(base, stride, full, x, y - 1, w, 1, 24, 26, 30, 255);
+        fill_solid_bgra(base, stride, full, x, y - 1, w, 1, 255, 255, 255, has_backdrop ? 26 : 18);
     else
-        fill_solid_bgra(base, stride, full, x, y - 1, w, 1, 194, 198, 206, 255);
+        fill_solid_bgra(base, stride, full, x, y - 1, w, 1, 0, 0, 0, has_backdrop ? 22 : 34);
 
     /* 3. Authentic macOS traffic-light buttons:
      *    #FF5F57 Close, #FEBC2E Minimize, #28C840 Zoom (neutral gray when unfocused)
@@ -1913,14 +1902,14 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
     struct ca_clip text_clip = clip_intersect(tb_clip, (struct ca_clip){ x + 68, tb_y, x + w - 8, y });
     if (dark_mode) {
         if (win->focused)
-            draw_text_5x7(base, stride, text_clip, tx, ty, title, 1, 236, 240, 246, 1);
+            draw_text_5x7(base, stride, text_clip, tx, ty, title, 1, 240, 244, 250, 1);
         else
-            draw_text_5x7(base, stride, text_clip, tx, ty, title, 1, 138, 144, 154, 0);
+            draw_text_5x7(base, stride, text_clip, tx, ty, title, 1, 188, 194, 206, 0);
     } else {
         if (win->focused)
-            draw_text_5x7(base, stride, text_clip, tx, ty, title, 1, 28, 34, 44, 1);
+            draw_text_5x7(base, stride, text_clip, tx, ty, title, 1, 24, 30, 40, 1);
         else
-            draw_text_5x7(base, stride, text_clip, tx, ty, title, 1, 120, 128, 140, 0);
+            draw_text_5x7(base, stride, text_clip, tx, ty, title, 1, 90, 98, 112, 0);
     }
 
     /* Subtle live-resize highlight border when actively resizing */
@@ -1942,29 +1931,19 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
         return;
 
     int dark = (desk != NULL && desk->dark_mode);
-    /* Translucent frosted-glass 26px top menu bar alpha-blended over wallpaper */
-    int grad_y1 = bar.y1 < (mb_h - 1) ? bar.y1 : (mb_h - 1);
-    for (int y = bar.y0; y < grad_y1; y++) {
-        float t = (mb_h > 2) ? ((float)y / (float)(mb_h - 2)) : 0.0f;
-        uint32_t sr = dark ? (uint32_t)(34.0f - t * 6.0f) : (uint32_t)(248.0f - t * 14.0f);
-        uint32_t sg = dark ? (uint32_t)(38.0f - t * 6.0f) : (uint32_t)(250.0f - t * 12.0f);
-        uint32_t sb = dark ? (uint32_t)(46.0f - t * 6.0f) : (uint32_t)(255.0f - t * 8.0f);
-        uint32_t sa = (y == 0) ? 232u : 212u;
-        uint32_t inv = 255u - sa;
-        uint32_t *row = (uint32_t *)(base + (size_t)y * stride);
-        for (int x = bar.x0; x < bar.x1; x++) {
-            uint32_t dst = row[x];
-            uint32_t dr = (dst >> 16) & 0xffu;
-            uint32_t dg = (dst >> 8) & 0xffu;
-            uint32_t db = dst & 0xffu;
-            uint32_t or_ = (sr * sa + dr * inv) / 255u;
-            uint32_t og = (sg * sa + dg * inv) / 255u;
-            uint32_t ob = (sb * sa + db * inv) / 255u;
-            row[x] = (255u << 24) | (or_ << 16) | (og << 8) | ob;
-        }
+    /* Real separable frosted-glass Menu Bar backdrop blur + vibrancy (P7-VF1) */
+    sl_clip_rect_t mb_dirty = { bar.x0, bar.y0, bar.x1, bar.y1 };
+    sl_backdrop_apply_bgra(base, w, h, stride, mb_dirty,
+                           0xFFFF0001u,
+                           0, 0, (int32_t)w, mb_h,
+                           SL_BACKDROP_MATERIAL_MENU, dark,
+                           0.0f, 0.0f, -1.0f, 1.0f, g_disp.backing_scale);
+    if (mb_h >= 1) {
+        if (dark)
+            fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 255, 255, 255, 30);
+        else
+            fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 0, 0, 0, 26);
     }
-    if (mb_h >= 1)
-        fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 40, 56, 84, dark ? 140 : 72);
 
     /* Small geometric EdenOS diamond accent mark */
     int ecx = 14, ecy = mb_h / 2;
@@ -2038,45 +2017,28 @@ static void draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h,
     if (panel_w > (int)w - 40) panel_w = (int)w - 40;
     int px = ((int)w - panel_w) / 2;
     int py = ((int)h - panel_h) / 2;
-    struct ca_clip panel_outer = clip_intersect(clip, (struct ca_clip){ px - 14, py - 8, px + panel_w + 14, py + panel_h + 20 });
+    (void)lut;
+    struct ca_clip panel_outer = clip_intersect(clip, (struct ca_clip){ px - 46, py - 28, px + panel_w + 46, py + panel_h + 58 });
     if (panel_outer.x0 >= panel_outer.x1 || panel_outer.y0 >= panel_outer.y1)
         return;
 
-    /* Pre-baked 9-slice soft shadow behind frosted HUD */
-    draw_9slice_shadow_bgra(base, stride, clip, px, py, panel_w, panel_h, 1, lut);
+    sl_clip_rect_t hud_dirty = { clip.x0, clip.y0, clip.x1, clip.y1 };
+    float hud_cr = 16.0f * (g_disp.backing_scale >= 1.0f ? g_disp.backing_scale : 1.0f);
+    sl_backdrop_apply_bgra(base, w, h, stride, hud_dirty, 0xFFFF0002u,
+                           px, py, panel_w, panel_h,
+                           SL_BACKDROP_MATERIAL_HUD_WINDOW, 1,
+                           0.0f, hud_cr, -1.0f, 1.0f, g_disp.backing_scale);
+    sl_shadow_params_t hud_sh = { 1, 0, 0.0f, 0.0f, 0, 0, 0 };
+    sl_draw_two_layer_shadow_bgra(base, w, h, stride, hud_dirty,
+                                  px, py, panel_w, panel_h, hud_cr, &hud_sh, 1.0f,
+                                  g_disp.backing_scale);
+    sl_draw_specular_rim_bgra(base, w, h, stride, hud_dirty,
+                              px, py, panel_w, panel_h, hud_cr, 1, 1, 1.0f,
+                              g_disp.backing_scale);
 
     struct ca_clip panel = clip_intersect(clip, (struct ca_clip){ px, py, px + panel_w, py + panel_h });
     if (panel.x0 >= panel.x1 || panel.y0 >= panel.y1)
         return;
-
-    /* Rounded translucent frosted-glass HUD backdrop */
-    int r = lut->corner_r;
-    if (r > panel_h / 2) r = panel_h / 2;
-    for (int y = panel.y0; y < panel.y1; y++) {
-        int ty = y - py;
-        int by = (py + panel_h - 1) - y;
-        uint32_t *row = (uint32_t *)(base + (size_t)y * stride);
-        for (int x = panel.x0; x < panel.x1; x++) {
-            int lx = x - px;
-            int rx = (px + panel_w - 1) - x;
-            uint8_t ca = 255;
-            if (ty < r) {
-                if (lx < r) ca = lut->corner_alpha[ty][lx];
-                else if (rx < r) ca = lut->corner_alpha[ty][rx];
-            } else if (by < r) {
-                if (lx < r) ca = lut->corner_alpha[by][lx];
-                else if (rx < r) ca = lut->corner_alpha[by][rx];
-            }
-            if (ca == 0) continue;
-            uint8_t a = (uint8_t)(((uint32_t)224 * ca + 127u) / 255u);
-            uint8_t sr = (uint8_t)(((uint32_t)28 * a + 127u) / 255u);
-            uint8_t sg = (uint8_t)(((uint32_t)34 * a + 127u) / 255u);
-            uint8_t sb = (uint8_t)(((uint32_t)48 * a + 127u) / 255u);
-            row[x] = blend_src_over_bgra(row[x], sr, sg, sb, a);
-        }
-    }
-    fill_solid_bgra(base, stride, panel, px + r, py, panel_w - 2 * r, 1, 140, 160, 196, 220);
-    fill_solid_bgra(base, stride, panel, px + r, py + panel_h - 1, panel_w - 2 * r, 1, 140, 160, 196, 220);
 
     static const uint8_t kBadgeColors[6][3] = {
         { 46, 134, 238 }, { 236, 94, 78 }, { 46, 184, 114 },
@@ -2499,35 +2461,98 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
     draw_desktop_wallpaper_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, dirty);
 
     /* 2. Z-ordered windows intersecting dirty rect (excluding menubar extras) */
+    sl_clip_rect_t sl_dirty = { dirty.x0, dirty.y0, dirty.x1, dirty.y1 };
     for (size_t i = 0; i < nwins; i++) {
         if (wins[i].menubar_extra)
             continue;
+        int has_backdrop = (wins[i].backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
+                            wins[i].backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
+        int has_shadow = (wins[i].titled || has_backdrop ||
+                          (wins[i].shadow_custom && wins[i].shadow_std_dev > 0.0f &&
+                           wins[i].shadow_density > 0.0f));
         ca_dirty_rect_t wb;
-        ca_window_visual_bounds(wins[i].x, wins[i].y,
-                                wins[i].w, wins[i].h,
-                                wins[i].titled, &wb);
+        ca_window_visual_bounds_ex(wins[i].x, wins[i].y,
+                                   wins[i].w, wins[i].h,
+                                   wins[i].titled, has_shadow, &wb);
         struct ca_clip wclip = clip_intersect(
             dirty, (struct ca_clip){ wb.x0, wb.y0, wb.x1, wb.y1 });
         if (wclip.x0 >= wclip.x1 || wclip.y0 >= wclip.y1)
             continue;
 
+        int32_t fx = wins[i].x;
+        int32_t fy = wins[i].titled ? (wins[i].y - CA_TITLEBAR_HEIGHT) : wins[i].y;
+        int32_t fw = wins[i].w;
+        int32_t fh = wins[i].titled ? (wins[i].h + CA_TITLEBAR_HEIGHT) : wins[i].h;
+        float cr = sl_backdrop_resolve_corner_radius(wins[i].backdrop_material,
+                                                     wins[i].backdrop_corner_radius,
+                                                     wins[i].titled,
+                                                     g_disp.backing_scale);
+        int eff_dark = (wins[i].backdrop_appearance == SL_BACKDROP_APPEARANCE_LIGHT) ? 0 :
+                       (wins[i].backdrop_appearance == SL_BACKDROP_APPEARANCE_DARK)  ? 1 :
+                       desk->dark_mode;
+
+        /* A. Real separable backdrop blur + vibrancy + Light/Dark glass tint
+         *    (applied BEFORE this window's own drop shadow so the padded blur
+         *    ROI samples clean unshadowed background with zero self-shadow bleed). */
+        if (has_backdrop) {
+            sl_backdrop_apply_bgra(base, g_disp.width, g_disp.height,
+                                   (uint32_t)bpr, sl_dirty, wins[i].wid,
+                                   fx, fy, fw, fh,
+                                   wins[i].backdrop_material, eff_dark,
+                                   wins[i].backdrop_blur_radius, cr,
+                                   wins[i].backdrop_tint_opacity,
+                                   wins[i].alpha, g_disp.backing_scale);
+        }
+
+        /* B. Genuine two-layer soft drop shadow (masked strictly outside contour) */
+        if (has_shadow) {
+            sl_shadow_params_t sp;
+            sp.focused  = wins[i].focused;
+            sp.custom   = wins[i].shadow_custom;
+            sp.std_dev  = wins[i].shadow_std_dev;
+            sp.density  = wins[i].shadow_density;
+            sp.offset_x = wins[i].shadow_offset_x;
+            sp.offset_y = wins[i].shadow_offset_y;
+            sp.flags    = wins[i].shadow_flags;
+            sl_draw_two_layer_shadow_bgra(base, g_disp.width, g_disp.height,
+                                          (uint32_t)bpr, sl_dirty,
+                                          fx, fy, fw, fh, cr, &sp, wins[i].alpha,
+                                          g_disp.backing_scale);
+        }
+
+        /* C. Window titlebar chrome (for titled windows) */
         if (wins[i].titled)
-            draw_window_chrome_bgra(base, (uint32_t)bpr, dirty, &wins[i], desk->dark_mode, lut);
+            draw_window_chrome_bgra(base, (uint32_t)bpr, dirty, &wins[i], eff_dark, lut);
+
+        /* D. Window backing IOSurface with smooth AA SDF rounded corner clipping */
         struct ca_clip wr = {
             wins[i].x, wins[i].y,
             wins[i].x + wins[i].w, wins[i].y + wins[i].h
         };
         struct ca_clip clip = clip_intersect(dirty, wr);
-        if (wins[i].titled) {
-            blit_iosurface_ref_bgra_rounded(base, (uint32_t)bpr, clip,
-                                            wins[i].x, wins[i].y,
-                                            wins[i].w, wins[i].h,
-                                            wins[i].surface, wins[i].alpha, lut);
-        } else {
-            blit_iosurface_ref_bgra(base, (uint32_t)bpr, clip,
-                                    wins[i].x, wins[i].y,
-                                    wins[i].w, wins[i].h,
-                                    wins[i].surface, wins[i].alpha);
+        if (clip.x0 < clip.x1 && clip.y0 < clip.y1) {
+            if (cr > 0.5f) {
+                sl_clip_rect_t sc = { clip.x0, clip.y0, clip.x1, clip.y1 };
+                sl_blit_iosurface_rounded_bgra(base, (uint32_t)bpr, sc,
+                                               wins[i].x, wins[i].y,
+                                               wins[i].w, wins[i].h,
+                                               wins[i].surface, wins[i].alpha,
+                                               cr, wins[i].titled ? 0 : 1, 1);
+            } else {
+                blit_iosurface_ref_bgra(base, (uint32_t)bpr, clip,
+                                        wins[i].x, wins[i].y,
+                                        wins[i].w, wins[i].h,
+                                        wins[i].surface, wins[i].alpha);
+            }
+        }
+
+        /* E. Crisp 1px specular inner rim + subtle outer hairline */
+        if (has_backdrop || wins[i].titled) {
+            sl_draw_specular_rim_bgra(base, g_disp.width, g_disp.height,
+                                      (uint32_t)bpr, sl_dirty,
+                                      fx, fy, fw, fh, cr,
+                                      eff_dark, wins[i].focused, wins[i].alpha,
+                                      g_disp.backing_scale);
         }
     }
 

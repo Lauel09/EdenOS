@@ -161,6 +161,17 @@ struct swin {
     uint32_t resize_seq;
     int64_t resize_pin_until_ns;
     int menubar_extra;
+    int32_t backdrop_material;
+    int32_t backdrop_appearance;
+    float backdrop_blur_radius;
+    float backdrop_corner_radius;
+    float backdrop_tint_opacity;
+    int shadow_custom;
+    float shadow_std_dev;
+    float shadow_density;
+    int32_t shadow_offset_x;
+    int32_t shadow_offset_y;
+    int32_t shadow_flags;
     char title[CA_TITLE_MAX];
     IOSurfaceRef surface;      /* client IOSurface backing store (retained) */
 };
@@ -616,8 +627,10 @@ static void mark_win_dirty_locked(const struct swin *s)
 {
     if (s == NULL)
         return;
+    int has_shadow = (s->titled || s->backdrop_material > SL_BACKDROP_MATERIAL_NONE ||
+                      (s->shadow_custom && s->shadow_std_dev > 0.0f && s->shadow_density > 0.0f));
     ca_dirty_rect_t r;
-    ca_window_visual_bounds(s->x, s->y, s->w, s->h, s->titled, &r);
+    ca_window_visual_bounds_ex(s->x, s->y, s->w, s->h, s->titled, has_shadow, &r);
     ca_damage_mark_rect(r.x0, r.y0, r.x1, r.y1);
 }
 
@@ -1076,6 +1089,8 @@ static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h,
             g_wins[i].h = ht;
             g_wins[i].alpha = 1.0f;
             g_wins[i].opaque = 1;
+            g_wins[i].backdrop_corner_radius = -1.0f;
+            g_wins[i].backdrop_tint_opacity = -1.0f;
             break;
         }
     }
@@ -1132,6 +1147,17 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count)
             out[n].resizing = g_wins[i].live_resizing;
             out[n].menubar_extra = g_wins[i].menubar_extra;
             out[n].traffic_hover = (g_wins[i].wid == g_hover_traffic_wid) ? 1 : 0;
+            out[n].backdrop_material = g_wins[i].backdrop_material;
+            out[n].backdrop_appearance = g_wins[i].backdrop_appearance;
+            out[n].backdrop_blur_radius = g_wins[i].backdrop_blur_radius;
+            out[n].backdrop_corner_radius = g_wins[i].backdrop_corner_radius;
+            out[n].backdrop_tint_opacity = g_wins[i].backdrop_tint_opacity;
+            out[n].shadow_custom = g_wins[i].shadow_custom;
+            out[n].shadow_std_dev = g_wins[i].shadow_std_dev;
+            out[n].shadow_density = g_wins[i].shadow_density;
+            out[n].shadow_offset_x = g_wins[i].shadow_offset_x;
+            out[n].shadow_offset_y = g_wins[i].shadow_offset_y;
+            out[n].shadow_flags = g_wins[i].shadow_flags;
             memcpy(out[n].title, g_wins[i].title, CA_TITLE_MAX);
             out[n].title[CA_TITLE_MAX - 1] = '\0';
             out[n].surface = (IOSurfaceRef)CFRetain(g_wins[i].surface);
@@ -1641,6 +1667,131 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h)
     send_win_reply(reply_port, CA_MSG_WIN_SET_ATTRS, &rep);
 }
 
+static void handle_win_set_backdrop(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_win_set_backdrop_req_t *req = (ca_msg_win_set_backdrop_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    int dirty = 0;
+
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(req->wid);
+    if (s != NULL) {
+        mark_win_dirty_locked(s);
+        s->backdrop_material = req->material;
+        s->backdrop_appearance = req->appearance;
+        s->backdrop_blur_radius = req->blur_radius;
+        s->backdrop_corner_radius = req->corner_radius;
+        s->backdrop_tint_opacity = req->tint_opacity;
+        if (req->material > SL_BACKDROP_MATERIAL_NONE)
+            s->opaque = 0;
+        mark_win_dirty_locked(s);
+        if (s->onscreen && s->surface != NULL)
+            dirty = 1;
+        rep.status = 0;
+    } else {
+        rep.status = 1000;
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    if (dirty) {
+        ca_render_server_composite_dirty(&rep.present_seq,
+                                         &rep.frame_crc, NULL, NULL);
+    }
+    send_win_reply(reply_port, CA_MSG_WIN_SET_BACKDROP, &rep);
+}
+
+static void handle_win_get_backdrop(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_win_get_backdrop_req_t *req = (ca_msg_win_get_backdrop_req_t *)h;
+    ca_msg_win_get_backdrop_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(req->wid);
+    if (s != NULL) {
+        rep.status = 0;
+        rep.material = s->backdrop_material;
+        rep.appearance = s->backdrop_appearance;
+        rep.blur_radius = s->backdrop_blur_radius;
+        rep.corner_radius = s->backdrop_corner_radius;
+        rep.tint_opacity = s->backdrop_tint_opacity;
+    } else {
+        rep.status = 1000;
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    rep.header.msgh_size = sizeof(rep);
+    rep.header.msgh_remote_port = reply_port;
+    rep.header.msgh_local_port = MACH_PORT_NULL;
+    rep.header.msgh_id = CA_MSG_WIN_GET_BACKDROP + 100;
+    (void)mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
+                   MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
+}
+
+static void handle_win_set_shadow_rim(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_win_set_shadow_rim_req_t *req = (ca_msg_win_set_shadow_rim_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    int dirty = 0;
+
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(req->wid);
+    if (s != NULL) {
+        mark_win_dirty_locked(s);
+        s->shadow_custom = 1;
+        s->shadow_std_dev = req->std_dev;
+        s->shadow_density = req->density;
+        s->shadow_offset_x = req->offset_x;
+        s->shadow_offset_y = req->offset_y;
+        s->shadow_flags = req->flags;
+        mark_win_dirty_locked(s);
+        if (s->onscreen && s->surface != NULL)
+            dirty = 1;
+        rep.status = 0;
+    } else {
+        rep.status = 1000;
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    if (dirty) {
+        ca_render_server_composite_dirty(&rep.present_seq,
+                                         &rep.frame_crc, NULL, NULL);
+    }
+    send_win_reply(reply_port, CA_MSG_WIN_SET_SHADOW_RIM, &rep);
+}
+
+static void handle_win_get_shadow_rim(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    ca_msg_win_get_shadow_rim_req_t *req = (ca_msg_win_get_shadow_rim_req_t *)h;
+    ca_msg_win_get_shadow_rim_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(req->wid);
+    if (s != NULL) {
+        rep.status = 0;
+        rep.std_dev = s->shadow_std_dev;
+        rep.density = s->shadow_density;
+        rep.offset_x = s->shadow_offset_x;
+        rep.offset_y = s->shadow_offset_y;
+        rep.flags = s->shadow_flags;
+    } else {
+        rep.status = 1000;
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    rep.header.msgh_size = sizeof(rep);
+    rep.header.msgh_remote_port = reply_port;
+    rep.header.msgh_local_port = MACH_PORT_NULL;
+    rep.header.msgh_id = CA_MSG_WIN_GET_SHADOW_RIM + 100;
+    (void)mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
+                   MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
+}
+
 static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h)
 {
     ca_msg_win_flush_req_t *req = (ca_msg_win_flush_req_t *)h;
@@ -2134,7 +2285,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h)
         g_dock_h = req->h;
         break;
     case CA_WM_ACT_SET_APPEARANCE:
-        g_dark_mode = req->x ? 1 : 0;
+        g_dark_mode = (req->x || req->w) ? 1 : 0;
         ca_damage_mark_full();
         dirty = 1;
         break;
@@ -3241,6 +3392,18 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn)
         break;
     case CA_MSG_WIN_SET_ATTRS:
         handle_win_set_attrs(reply_port, h);
+        break;
+    case CA_MSG_WIN_SET_BACKDROP:
+        handle_win_set_backdrop(reply_port, h);
+        break;
+    case CA_MSG_WIN_GET_BACKDROP:
+        handle_win_get_backdrop(reply_port, h);
+        break;
+    case CA_MSG_WIN_SET_SHADOW_RIM:
+        handle_win_set_shadow_rim(reply_port, h);
+        break;
+    case CA_MSG_WIN_GET_SHADOW_RIM:
+        handle_win_get_shadow_rim(reply_port, h);
         break;
     case CA_MSG_WIN_FLUSH:
         handle_win_flush(reply_port, h);

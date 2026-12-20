@@ -1089,11 +1089,24 @@ int SLSClearWindowTags(CGSConnectionID cid, CGSWindowID wid,
 int SLSSetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
         CGFloat stdDev, CGFloat density, int offsetX, int offsetY, int flags)
 {
-    (void)cid; (void)stdDev; (void)density; (void)offsetX; (void)offsetY;
-    (void)flags;
-    /* host probe: an unknown window is a no-op returning success.  A real
-     * shadow parameter RPC is a cross-lane request to W1. */
-    return (sls_find(wid) == NULL) ? kSLSErrorSuccess : kSLSErrorSuccess;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorSuccess;
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL)
+        c = sls_conn_find(w->owner);
+    if (c == NULL)
+        return kSLSErrorSuccess;
+    ca_msg_win_set_shadow_rim_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.wid = wid;
+    req.std_dev = (float)stdDev;
+    req.density = (float)density;
+    req.offset_x = (int32_t)offsetX;
+    req.offset_y = (int32_t)offsetY;
+    req.flags = (int32_t)flags;
+    sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_SET_SHADOW_RIM, 0, NULL);
+    return kSLSErrorSuccess;
 }
 
 int SLSCopyWindowProperty(CGSConnectionID cid, CGSWindowID wid,
@@ -2235,12 +2248,32 @@ int SLSGetWindowBackingStoreOverrideResolution(CGSConnectionID cid, CGSWindowID 
 /* spec 6.1: five 32-bit out-pointers in integer registers. */
 int SLSGetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
         int *stdDev, int *density, int *offsetX, int *offsetY, int *flags)
-{ (void)cid;
-  if (sls_find(wid) == NULL)
-      return kSLSErrorFailure;          /* host probe: wid 0 -> 1000, no writes */
-  if (stdDev) *stdDev = 0; if (density) *density = 0;
-  if (offsetX) *offsetX = 0; if (offsetY) *offsetY = 0; if (flags) *flags = 0;
-  return kSLSErrorSuccess; }
+{
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;        /* host probe: wid 0 -> 1000, no writes */
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL)
+        c = sls_conn_find(w->owner);
+    if (c != NULL) {
+        ca_msg_win_get_shadow_rim_req_t req;
+        struct { ca_msg_win_get_shadow_rim_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
+        memset(&req, 0, sizeof(req));
+        req.wid = wid;
+        if (sls_raw_rpc(c->port[0], &req, sizeof(req), CA_MSG_WIN_GET_SHADOW_RIM,
+                        &rbuf, sizeof(rbuf)) == kSLSErrorSuccess && rbuf.rep.status == 0) {
+            if (stdDev)  *stdDev  = (int)rbuf.rep.std_dev;
+            if (density) *density = (int)rbuf.rep.density;
+            if (offsetX) *offsetX = (int)rbuf.rep.offset_x;
+            if (offsetY) *offsetY = (int)rbuf.rep.offset_y;
+            if (flags)   *flags   = (int)rbuf.rep.flags;
+            return kSLSErrorSuccess;
+        }
+    }
+    if (stdDev) *stdDev = 0; if (density) *density = 0;
+    if (offsetX) *offsetX = 0; if (offsetY) *offsetY = 0; if (flags) *flags = 0;
+    return kSLSErrorSuccess;
+}
 /* spec 6.2: 4 arguments (region pointer + by-value CGRect); 1000 for an
  * unmapped window. */
 int SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid, CGSRegionRef region,
@@ -2675,4 +2708,56 @@ int SLSSessionReset(CGSConnectionID cid, uint32_t flags)
 {
     return SLSWindowPerformWMAction(cid, 0, CA_WM_ACT_SESSION_RESET,
                                     (int32_t)flags, 0, NULL);
+}
+
+int SLSWindowSetBackdropMaterial(CGSConnectionID cid, CGSWindowID wid,
+                                 int32_t material, int32_t appearance,
+                                 float blurRadius, float cornerRadius,
+                                 float tintOpacity)
+{
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL)
+        c = sls_conn_find(w->owner);
+    if (c == NULL)
+        return kSLSErrorFailure;
+    ca_msg_win_set_backdrop_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.wid = wid;
+    req.material = material;
+    req.appearance = appearance;
+    req.blur_radius = blurRadius;
+    req.corner_radius = cornerRadius;
+    req.tint_opacity = tintOpacity;
+    return sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_SET_BACKDROP, 0, NULL);
+}
+
+int SLSWindowGetBackdropMaterial(CGSConnectionID cid, CGSWindowID wid,
+                                 int32_t *outMaterial, int32_t *outAppearance,
+                                 float *outBlurRadius, float *outCornerRadius,
+                                 float *outTintOpacity)
+{
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL)
+        c = sls_conn_find(w->owner);
+    if (c == NULL)
+        return kSLSErrorFailure;
+    ca_msg_win_get_backdrop_req_t req;
+    struct { ca_msg_win_get_backdrop_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
+    memset(&req, 0, sizeof(req));
+    req.wid = wid;
+    if (sls_raw_rpc(c->port[0], &req, sizeof(req), CA_MSG_WIN_GET_BACKDROP,
+                    &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
+        return kSLSErrorFailure;
+    if (outMaterial)     *outMaterial     = rbuf.rep.material;
+    if (outAppearance)   *outAppearance   = rbuf.rep.appearance;
+    if (outBlurRadius)   *outBlurRadius   = rbuf.rep.blur_radius;
+    if (outCornerRadius) *outCornerRadius = rbuf.rep.corner_radius;
+    if (outTintOpacity)  *outTintOpacity  = rbuf.rep.tint_opacity;
+    return kSLSErrorSuccess;
 }

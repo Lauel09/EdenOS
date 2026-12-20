@@ -43,6 +43,25 @@
 #define CA_MSG_WIN_ACTIVATE      50122
 #define CA_MSG_CURSOR_SET        50123
 #define CA_MSG_COMP_STATS        50124
+#define CA_MSG_WIN_SET_BACKDROP  50125
+#define CA_MSG_WIN_GET_BACKDROP  50126
+#define CA_MSG_WIN_SET_SHADOW_RIM 50127
+#define CA_MSG_WIN_GET_SHADOW_RIM 50128
+
+/* Backdrop vibrancy material presets (matching NSVisualEffectMaterial) */
+#define SL_BACKDROP_MATERIAL_NONE          0
+#define SL_BACKDROP_MATERIAL_TITLEBAR      1
+#define SL_BACKDROP_MATERIAL_MENU          2
+#define SL_BACKDROP_MATERIAL_POPOVER       3
+#define SL_BACKDROP_MATERIAL_SIDEBAR       4
+#define SL_BACKDROP_MATERIAL_HUD_WINDOW    5
+#define SL_BACKDROP_MATERIAL_DOCK          6
+#define SL_BACKDROP_MATERIAL_FULLSCREEN_UI 7
+
+/* Backdrop appearance modes */
+#define SL_BACKDROP_APPEARANCE_AUTO        0
+#define SL_BACKDROP_APPEARANCE_LIGHT       1
+#define SL_BACKDROP_APPEARANCE_DARK        2
 
 #define CA_WIN_ATTR_ALPHA        (1u << 0)
 #define CA_WIN_ATTR_LEVEL        (1u << 1)
@@ -492,5 +511,55 @@ typedef struct ca_msg_scale_notify {
     float             backing_scale;
     uint32_t          scale_changes;
 } ca_msg_scale_notify_t;
+
+typedef struct ca_msg_win_set_backdrop_req {
+    mach_msg_header_t header;
+    uint32_t          wid;
+    int32_t           material;
+    int32_t           appearance;
+    float             blur_radius;
+    float             corner_radius;
+    float             tint_opacity;
+} ca_msg_win_set_backdrop_req_t;
+
+typedef struct ca_msg_win_get_backdrop_req {
+    mach_msg_header_t header;
+    uint32_t          wid;
+} ca_msg_win_get_backdrop_req_t;
+
+typedef struct ca_msg_win_get_backdrop_rep {
+    mach_msg_header_t header;
+    int32_t           status;
+    int32_t           material;
+    int32_t           appearance;
+    float             blur_radius;
+    float             corner_radius;
+    float             tint_opacity;
+} ca_msg_win_get_backdrop_rep_t;
+
+typedef struct ca_msg_win_set_shadow_rim_req {
+    mach_msg_header_t header;
+    uint32_t          wid;
+    float             std_dev;
+    float             density;
+    int32_t           offset_x;
+    int32_t           offset_y;
+    int32_t           flags;
+} ca_msg_win_set_shadow_rim_req_t;
+
+typedef struct ca_msg_win_get_shadow_rim_req {
+    mach_msg_header_t header;
+    uint32_t          wid;
+} ca_msg_win_get_shadow_rim_req_t;
+
+typedef struct ca_msg_win_get_shadow_rim_rep {
+    mach_msg_header_t header;
+    int32_t           status;
+    float             std_dev;
+    float             density;
+    int32_t           offset_x;
+    int32_t           offset_y;
+    int32_t           flags;
+} ca_msg_win_get_shadow_rim_rep_t;
 
 #endif /* _CA_RENDER_PROTO_H_ */
