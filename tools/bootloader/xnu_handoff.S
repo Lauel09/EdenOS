@@ -29,12 +29,11 @@ xnu_handoff:
 
 	/* Copy the kernel segments on the high boot stack, still in 64-bit mode
 	 * with the firmware identity map active. */
-	movl	gHandoffRsp(%rip), %esp
+	movq	gHandoffRsp(%rip), %rsp
 	call	xnu_copy_kernel
 
-	/* XNU _pstart contract: EAX = physical address of boot_args.  A 32-bit
-	 * move zero-extends, and every address here is below 4 GiB.  The kernel
-	 * immediately moves EAX to EDI and switches to its own stack. */
-	movl	gHandoffBootArgs(%rip), %eax
-	movl	gHandoffEntry(%rip), %edx
+	/* XNU _pstart contract: RAX = physical address of boot_args.
+	 * Use full 64-bit loads so high physical addresses are never truncated. */
+	movq	gHandoffBootArgs(%rip), %rax
+	movq	gHandoffEntry(%rip), %rdx
 	jmp	*%rdx

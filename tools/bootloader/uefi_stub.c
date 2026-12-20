@@ -76,6 +76,8 @@ typedef struct {
     CHAR16 UnicodeChar;
 } EFI_INPUT_KEY;
 
+#include "edenboot_common.h"
+
 /* ---------------------------------------------------------------------- */
 /* Device paths (only what LoadImage needs)                                */
 /* ---------------------------------------------------------------------- */
@@ -139,6 +141,13 @@ _Static_assert(sizeof(EFI_LOADED_IMAGE_PROTOCOL) == 96,
 /* ---------------------------------------------------------------------- */
 /* Console output                                                          */
 /* ---------------------------------------------------------------------- */
+typedef struct EFI_SIMPLE_TEXT_INPUT_PROTOCOL EFI_SIMPLE_TEXT_INPUT;
+struct EFI_SIMPLE_TEXT_INPUT_PROTOCOL {
+    EFI_STATUS (EFIAPI *Reset)(EFI_SIMPLE_TEXT_INPUT *This, UINT8 ExtendedVerification);
+    EFI_STATUS (EFIAPI *ReadKeyStroke)(EFI_SIMPLE_TEXT_INPUT *This, EFI_INPUT_KEY *Key);
+    EFI_EVENT WaitForKey;
+};
+
 typedef struct EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL EFI_SIMPLE_TEXT_OUTPUT;
 
 struct EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL {
@@ -312,6 +321,43 @@ struct EFI_BOOT_SERVICES {
 };
 
 /* ---------------------------------------------------------------------- */
+/* Runtime services (UEFI 2.10 §8.2/§8.5: GetVariable/SetVariable/Reset)  */
+/* ---------------------------------------------------------------------- */
+#define EFI_VARIABLE_NON_VOLATILE        0x00000001u
+#define EFI_VARIABLE_BOOTSERVICE_ACCESS  0x00000002u
+#define EFI_VARIABLE_RUNTIME_ACCESS      0x00000004u
+
+typedef enum {
+    EfiResetCold,
+    EfiResetWarm,
+    EfiResetShutdown,
+    EfiResetPlatformSpecific
+} EFI_RESET_TYPE;
+
+typedef struct EFI_RUNTIME_SERVICES EFI_RUNTIME_SERVICES;
+struct EFI_RUNTIME_SERVICES {
+    EFI_TABLE_HEADER Hdr;
+    void *GetTime;
+    void *SetTime;
+    void *GetWakeupTime;
+    void *SetWakeupTime;
+    void *SetVirtualAddressMap;
+    void *ConvertPointer;
+    EFI_STATUS (EFIAPI *GetVariable)(const CHAR16 *VariableName,
+                                     const EFI_GUID *VendorGuid,
+                                     UINT32 *Attributes, UINTN *DataSize,
+                                     void *Data);
+    void *GetNextVariableName;
+    EFI_STATUS (EFIAPI *SetVariable)(const CHAR16 *VariableName,
+                                     const EFI_GUID *VendorGuid,
+                                     UINT32 Attributes, UINTN DataSize,
+                                     const void *Data);
+    void *GetNextHighMonotonicCount;
+    void (EFIAPI *ResetSystem)(EFI_RESET_TYPE ResetType, EFI_STATUS ResetStatus,
+                               UINTN DataSize, void *ResetData);
+};
+
+/* ---------------------------------------------------------------------- */
 /* System table                                                            */
 /* ---------------------------------------------------------------------- */
 typedef struct {
@@ -320,12 +366,12 @@ typedef struct {
     UINT32 FirmwareRevision;
     UINT32 Pad0;
     EFI_HANDLE ConsoleInHandle;
-    void *ConIn;
+    EFI_SIMPLE_TEXT_INPUT *ConIn;
     EFI_HANDLE ConsoleOutHandle;
     EFI_SIMPLE_TEXT_OUTPUT *ConOut;
     EFI_HANDLE StandardErrorHandle;
     EFI_SIMPLE_TEXT_OUTPUT *StdErr;
-    void *RuntimeServices;
+    EFI_RUNTIME_SERVICES *RuntimeServices;
     EFI_BOOT_SERVICES *BootServices;
     UINTN NumberOfTableEntries;
     void *ConfigurationTable;
@@ -803,10 +849,13 @@ struct EFI_FILE_PROTOCOL {
     EFI_STATUS (EFIAPI *Delete)(EFI_FILE *This);
     EFI_STATUS (EFIAPI *Read)(EFI_FILE *This, UINTN *BufferSize, void *Buffer);
     EFI_STATUS (EFIAPI *Write)(EFI_FILE *This, UINTN *BufferSize, const void *Buffer);
-    /* UEFI 2.x EFI_FILE_PROTOCOL member order (spec 13.5).  GetInfo/SetInfo/
-     * Flush follow and are unused here. */
     EFI_STATUS (EFIAPI *GetPosition)(EFI_FILE *This, UINT64 *Position);
     EFI_STATUS (EFIAPI *SetPosition)(EFI_FILE *This, UINT64 Position);
+    EFI_STATUS (EFIAPI *GetInfo)(EFI_FILE *This, const EFI_GUID *InformationType,
+                                 UINTN *BufferSize, void *Buffer);
+    EFI_STATUS (EFIAPI *SetInfo)(EFI_FILE *This, const EFI_GUID *InformationType,
+                                 UINTN BufferSize, void *Buffer);
+    EFI_STATUS (EFIAPI *Flush)(EFI_FILE *This);
 };
 
 struct EFI_SIMPLE_FILE_SYSTEM_PROTOCOL {
@@ -939,14 +988,18 @@ typedef struct {
 static EFI_SIMPLE_FILE_SYSTEM *gFs = 0;
 UINT32 gDTPhys = 0;
 UINT32 gDTSize = 0;
-UINT32 gHandoffEntry = 0;
-UINT32 gHandoffBootArgs = 0;
-UINT32 gHandoffRsp = 0;
+UINT64 gHandoffEntry = 0;
+UINT64 gHandoffBootArgs = 0;
+UINT64 gHandoffRsp = 0;
 static UINT8 *gBootDataStage = 0;
 static UINT64 gBootDataPhys = 0;
 static UINT64 gPostKernelEnd = 0;
 static UINT64 gLoaderImageBase = 0;
 static UINT64 gLoaderImageSize = 0;
+static edenboot_display_info_t gDisplayInfo;
+static edenboot_state_t gEdenState;
+static edenboot_decision_t gEdenDecision;
+static int gEdenHasPlist = 0;
 
 /* /chosen/memory-map "Driver-<hex>" value layout
  * (Kernel/xnu/libsa/bootstrap.cpp:582-589, 663-695). */
@@ -2440,24 +2493,32 @@ struct EFI_GRAPHICS_OUTPUT_PROTOCOL {
     EFI_STATUS (EFIAPI *Blt)(void);   /* unused; placeholder for layout */
     EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE *Mode;
 };
+typedef struct {
+    UINT32 SizeOfEdid;
+    UINT8 *Edid;
+} EFI_EDID_PROTOCOL;
+
 static EFI_GUID gGopProtocolGuid = {
     0x9042a9de, 0x23dc, 0x4a38, { 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a }
 };
+static EFI_GUID gEdidActiveGuid = EDENBOOT_EDID_ACTIVE_GUID_INIT;
+static EFI_GUID gEdidDiscoveredGuid = EDENBOOT_EDID_DISCOVERED_GUID_INIT;
 
-/* Fill boot_args.Video from the current EFI GOP mode.  If GOP is missing or
- * has no directly addressable linear framebuffer (PixelBltOnly), leave the
- * already-zeroed Video untouched so the old no-framebuffer behavior stands. */
+/* Fill boot_args.Video from EFI GOP with UEFI 2.10 QueryMode/SetMode and
+ * optional EDID 1.x preferred resolution selection.  Populates gDisplayInfo
+ * for /chosen/eden-display.  If GOP is missing or PixelBltOnly, leave Video
+ * zeroed so the old no-framebuffer behavior stands. */
 static void fill_video_from_gop(EFI_BOOT_SERVICES *bs, Boot_Video *video)
 {
     EFI_GRAPHICS_OUTPUT_PROTOCOL *gop = 0;
+    EFI_HANDLE gop_handle = 0;
     EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info;
     EFI_PHYSICAL_ADDRESS base;
     UINTN fb_size;
     UINT32 width, height, pitch;
+    UINT32 edid_w = 0, edid_h = 0;
+    int has_edid = 0;
 
-    /* LocateProtocol returns the first GOP, which on OVMF is often the
-     * console splitter's virtual one (PixelBltOnly, base 0).  Walk every
-     * GOP handle and keep the first with a real linear framebuffer. */
     if (bs != 0) {
         EFI_HANDLE *hv = 0;
         UINTN nh = 0, i;
@@ -2474,6 +2535,7 @@ static void fill_video_from_gop(EFI_BOOT_SERVICES *bs, Boot_Video *video)
                 if (g->Mode->FrameBufferBase != 0 &&
                     g->Mode->Info->PixelFormat != PixelBltOnly) {
                     gop = g;
+                    gop_handle = hv[i];
                     break;
                 }
             }
@@ -2483,6 +2545,75 @@ static void fill_video_from_gop(EFI_BOOT_SERVICES *bs, Boot_Video *video)
     if (gop == 0) {
         loader_log(LOG_WARN, "GOP has no linear framebuffer; boot_args.Video left zeroed");
         return;
+    }
+
+    /* Probe EDID (Active first, then Discovered) on the GOP handle. */
+    if (bs != 0 && gop_handle != 0) {
+        EFI_EDID_PROTOCOL *edid = 0;
+        if (EFI_ERROR(bs->HandleProtocol(gop_handle, &gEdidActiveGuid, (void **)&edid)) ||
+            !edid || !edid->Edid || edid->SizeOfEdid < 128) {
+            edid = 0;
+            if (EFI_ERROR(bs->HandleProtocol(gop_handle, &gEdidDiscoveredGuid, (void **)&edid)) ||
+                !edid || !edid->Edid || edid->SizeOfEdid < 128) {
+                edid = 0;
+            }
+        }
+        if (edid && edenboot_parse_edid_preferred(edid->Edid, edid->SizeOfEdid,
+                                                  &edid_w, &edid_h)) {
+            UINT32 copy_len = edid->SizeOfEdid > sizeof(gDisplayInfo.edid) ?
+                              (UINT32)sizeof(gDisplayInfo.edid) : edid->SizeOfEdid;
+            has_edid = 1;
+            gDisplayInfo.edid_len = copy_len;
+            bs->CopyMem(gDisplayInfo.edid, edid->Edid, copy_len);
+            loader_log(LOG_INFO, "EDID preferred mode %ux%u",
+                       (unsigned)edid_w, (unsigned)edid_h);
+        }
+    }
+
+    /* Enumerate GOP modes via QueryMode and select highest-scoring linear mode
+     * (preferring EDID native resolution when available). */
+    if (gop->QueryMode && gop->SetMode && gop->Mode->MaxMode > 1 && gop->Mode->MaxMode <= 256) {
+        UINT32 best_mode = gop->Mode->Mode;
+        UINT64 best_score = 0;
+        UINT32 m;
+
+        if (gop->Mode->Info) {
+            best_score = edenboot_score_gop_mode(
+                gop->Mode->Info->HorizontalResolution,
+                gop->Mode->Info->VerticalResolution,
+                (eb_u32)gop->Mode->Info->PixelFormat,
+                gop->Mode->Info->PixelInformation.RedMask,
+                gop->Mode->Info->PixelInformation.GreenMask,
+                gop->Mode->Info->PixelInformation.BlueMask,
+                edid_w, edid_h, 1);
+        }
+        for (m = 0; m < gop->Mode->MaxMode; m++) {
+            EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mi = 0;
+            UINTN mi_sz = 0;
+            if (!EFI_ERROR(gop->QueryMode(gop, m, &mi_sz, &mi)) && mi != 0) {
+                UINT64 sc = edenboot_score_gop_mode(
+                    mi->HorizontalResolution, mi->VerticalResolution,
+                    (eb_u32)mi->PixelFormat,
+                    mi->PixelInformation.RedMask,
+                    mi->PixelInformation.GreenMask,
+                    mi->PixelInformation.BlueMask,
+                    edid_w, edid_h, (m == gop->Mode->Mode) ? 1 : 0);
+                if (sc > best_score) {
+                    best_score = sc;
+                    best_mode = m;
+                }
+                bs->FreePool(mi);
+            }
+        }
+        if (best_mode != gop->Mode->Mode) {
+            EFI_STATUS sm = gop->SetMode(gop, best_mode);
+            if (!EFI_ERROR(sm)) {
+                loader_log(LOG_INFO, "GOP SetMode(%u) -> %ux%u",
+                           (unsigned)best_mode,
+                           (unsigned)gop->Mode->Info->HorizontalResolution,
+                           (unsigned)gop->Mode->Info->VerticalResolution);
+            }
+        }
     }
 
     info = gop->Mode->Info;
@@ -2495,6 +2626,26 @@ static void fill_video_from_gop(EFI_BOOT_SERVICES *bs, Boot_Video *video)
     if (width == 0 || height == 0 || pitch == 0) {
         loader_log(LOG_WARN, "GOP mode is empty; boot_args.Video left zeroed");
         return;
+    }
+
+    /* Populate /chosen/eden-display metadata. */
+    gDisplayInfo.valid = 1;
+    gDisplayInfo.fb_base = (UINT64)base;
+    gDisplayInfo.fb_size = (UINT64)fb_size;
+    gDisplayInfo.width = width;
+    gDisplayInfo.height = height;
+    gDisplayInfo.pitch = pitch;
+    gDisplayInfo.row_bytes = pitch * 4;
+    gDisplayInfo.bpp = 32;
+    gDisplayInfo.pixel_format = (UINT32)info->PixelFormat;
+    edenboot_fill_pixel_format(&gDisplayInfo, (UINT32)info->PixelFormat,
+                               info->PixelInformation.RedMask,
+                               info->PixelInformation.GreenMask,
+                               info->PixelInformation.BlueMask,
+                               info->PixelInformation.ReservedMask);
+    if (has_edid) {
+        gDisplayInfo.edid_pref_w = edid_w;
+        gDisplayInfo.edid_pref_h = edid_h;
     }
 
     /* XNU expects a 32-bpp RGBX linear framebuffer (v_depth=32,
@@ -2511,9 +2662,9 @@ static void fill_video_from_gop(EFI_BOOT_SERVICES *bs, Boot_Video *video)
     gFbWidth = width;
     gFbHeight = height;
 
-    loader_log(LOG_INFO, "GOP framebuffer base=0x%016llx size=%llu geometry=%ux%u pitch=%u",
+    loader_log(LOG_INFO, "GOP framebuffer base=0x%016llx size=%llu geometry=%ux%u pitch=%u fmt=%u",
                (UINT64)base, (UINT64)fb_size, (unsigned)width, (unsigned)height,
-               (unsigned)pitch);
+               (unsigned)pitch, (unsigned)info->PixelFormat);
 }
 
 static int ranges_overlap(UINT64 a0, UINT64 alen, UINT64 b0, UINT64 blen)
@@ -2802,12 +2953,177 @@ static int stage_boot_data_window(EFI_BOOT_SERVICES *bs, UINT64 kphys_base,
     return 0;
 }
 
+static UINT64 find_smbios_table(EFI_SYSTEM_TABLE *st, UINT32 *out_ver)
+{
+    static const EFI_GUID smbios3_guid = EDENBOOT_SMBIOS3_TABLE_GUID_INIT;
+    static const EFI_GUID smbios2_guid = EDENBOOT_SMBIOS_TABLE_GUID_INIT;
+    const EFI_CONFIGURATION_TABLE *ct;
+    UINT64 fallback = 0;
+    UINTN i;
+
+    if (out_ver) {
+        *out_ver = 0;
+    }
+    if (!st || !st->ConfigurationTable || !st->NumberOfTableEntries) {
+        return 0;
+    }
+    ct = (const EFI_CONFIGURATION_TABLE *)st->ConfigurationTable;
+    for (i = 0; i < st->NumberOfTableEntries; i++) {
+        if (guid_eq(&ct[i].VendorGuid, &smbios3_guid) && ct[i].VendorTable) {
+            if (out_ver) *out_ver = 3;
+            return (UINT64)(UINTN)ct[i].VendorTable;
+        }
+        if (!fallback && guid_eq(&ct[i].VendorGuid, &smbios2_guid) && ct[i].VendorTable) {
+            fallback = (UINT64)(UINTN)ct[i].VendorTable;
+        }
+    }
+    if (fallback && out_ver) {
+        *out_ver = 2;
+    }
+    return fallback;
+}
+
+static int write_esp_plist_x64(EFI_BOOT_SERVICES *bs, EFI_HANDLE dev_handle,
+                               const edenboot_state_t *state)
+{
+    static EFI_GUID sfs_guid = SIMPLE_FILE_SYSTEM_PROTOCOL_GUID;
+    EFI_SIMPLE_FILE_SYSTEM *fs = 0;
+    EFI_FILE *root = 0, *dir = 0, *f = 0;
+    static char xml[EDENBOOT_PLIST_MAX_BYTES];
+    eb_usize xml_len;
+    UINTN wlen;
+    EFI_STATUS stt;
+
+    if (!bs || !dev_handle || !state) return 0;
+    xml_len = edenboot_plist_serialize(state, xml, sizeof(xml));
+    if (xml_len == 0) return 0;
+
+    if (EFI_ERROR(bs->HandleProtocol(dev_handle, &sfs_guid, (void **)&fs)) || !fs) {
+        return 0;
+    }
+    if (EFI_ERROR(fs->OpenVolume(fs, &root)) || !root) {
+        return 0;
+    }
+    /* Ensure \EFI and \EFI\EDEN exist */
+    if (!EFI_ERROR(root->Open(root, &dir, (void *)u"\\EFI",
+                              EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE,
+                              EFI_FILE_DIRECTORY)) && dir) {
+        dir->Close(dir);
+        dir = 0;
+    }
+    if (!EFI_ERROR(root->Open(root, &dir, (void *)u"\\EFI\\EDEN",
+                              EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE,
+                              EFI_FILE_DIRECTORY)) && dir) {
+        dir->Close(dir);
+        dir = 0;
+    }
+    /* Remove existing plist first so shorter writes never leave trailing garbage */
+    if (!EFI_ERROR(root->Open(root, &f, (void *)u"\\EFI\\EDEN\\EdenBoot.plist",
+                              EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)) && f) {
+        f->Delete(f);
+        f = 0;
+    }
+    stt = root->Open(root, &f, (void *)u"\\EFI\\EDEN\\EdenBoot.plist",
+                     EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0);
+    if (EFI_ERROR(stt) || !f) {
+        root->Close(root);
+        return 0;
+    }
+    wlen = (UINTN)xml_len;
+    stt = f->Write(f, &wlen, xml);
+    if (!EFI_ERROR(stt) && f->Flush) {
+        f->Flush(f);
+    }
+    f->Close(f);
+    root->Close(root);
+    return (!EFI_ERROR(stt) && wlen == (UINTN)xml_len) ? 1 : 0;
+}
+
+static void mirror_nvram_state_x64(EFI_SYSTEM_TABLE *st, const edenboot_state_t *state)
+{
+    static const EFI_GUID eden_guid = EDENBOOT_STATE_GUID_INIT;
+    static const CHAR16 var_name[] = u"EdenBootState";
+    static char xml[EDENBOOT_PLIST_MAX_BYTES];
+    eb_usize xml_len;
+
+    if (!st || !st->RuntimeServices || !st->RuntimeServices->SetVariable || !state) {
+        return;
+    }
+    xml_len = edenboot_plist_serialize(state, xml, sizeof(xml));
+    if (xml_len == 0) return;
+    (void)st->RuntimeServices->SetVariable(
+        var_name, &eden_guid,
+        EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
+        (UINTN)xml_len, xml);
+}
+
+static void run_boot_picker_x64(EFI_SYSTEM_TABLE *st, edenboot_state_t *state,
+                                edenboot_decision_t *dec)
+{
+    EFI_INPUT_KEY key;
+    int open_menu = state->boot_menu_once ? 1 : 0;
+
+    if (!st || !st->ConIn || !st->ConIn->ReadKeyStroke) {
+        return;
+    }
+    while (!EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
+        if (key.ScanCode == 0x17 /* SCAN_ESC */ || key.UnicodeChar == L' ') {
+            open_menu = 1;
+        }
+    }
+    if (!open_menu) {
+        return;
+    }
+
+    say("\n=== EdenBoot Boot Picker ===\n");
+    say("  [1] Boot Slot A\n");
+    say("  [2] Boot Slot B\n");
+    say("  [3] Boot Recovery / Single-User (-s)\n");
+    say("  [Enter] Continue default\n");
+    say("Select: ");
+
+    for (;;) {
+        if (!EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
+            if (key.UnicodeChar == L'1') {
+                edenboot_apply_picker_choice(state, 'A', 0, dec);
+                state->boot_menu_once = 0;
+                dec->dirty = 1;
+                say("1 (Slot A)\n");
+                break;
+            } else if (key.UnicodeChar == L'2') {
+                edenboot_apply_picker_choice(state, 'B', 0, dec);
+                state->boot_menu_once = 0;
+                dec->dirty = 1;
+                say("2 (Slot B)\n");
+                break;
+            } else if (key.UnicodeChar == L'3') {
+                edenboot_apply_picker_choice(state, state->active_slot[0] ? state->active_slot[0] : 'A', 1, dec);
+                state->boot_menu_once = 0;
+                dec->dirty = 1;
+                say("3 (Recovery -s)\n");
+                break;
+            } else if (key.UnicodeChar == L'\r' || key.UnicodeChar == L'\n' ||
+                       key.ScanCode == 0x17) {
+                state->boot_menu_once = 0;
+                dec->dirty = 1;
+                say("default\n");
+                break;
+            }
+        }
+        if (st->BootServices && st->BootServices->Stall) {
+            st->BootServices->Stall(10000);
+        }
+    }
+}
+
 static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
                                 UINT64 kphys_base, UINT64 kphys_size)
 {
     UINT8 *buf, *p;
     UINT8 seed[XNU_RANDOM_SEED_SIZE];
     UINT64 rsdp_phys = find_acpi_rsdp(st);
+    UINT32 smbios_ver = 0;
+    UINT64 smbios_phys = find_smbios_table(st, &smbios_ver);
     const EFI_CONFIGURATION_TABLE *ct = 0;
     UINTN nct = 0, i;
     if (st && st->ConfigurationTable && st->NumberOfTableEntries) {
@@ -2819,6 +3135,9 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
         loader_log(LOG_INFO, "ACPI RSDP 0x%016llx", rsdp_phys);
     } else {
         loader_log(LOG_WARN, "no ACPI RSDP in EFI ConfigurationTable");
+    }
+    if (smbios_phys) {
+        loader_log(LOG_INFO, "SMBIOS v%u 0x%016llx", (unsigned)smbios_ver, smbios_phys);
     }
 
     if (!stage_boot_data_window(bs, kphys_base, kphys_size)) {
@@ -2851,10 +3170,21 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
      * /chosen/random-seed and zeroes its bytes in place.  boot-args is the
      * ESP \boot-args string, i.e. this loader's NVRAM boot-args analogue;
      * PD-main xnu-loader/src/devtree.c:835 publishes the same property. */
-    WU32(3); WU32(1);
-    WPROP_STR("name", "chosen");
-    WPROP_BYTES("random-seed", seed, sizeof(seed));
-    WPROP_BYTES("boot-args", gBootArgsFile, ascii_strlen(gBootArgsFile) + 1u);
+    {
+        UINT32 chosen_props = 3u;
+        if (smbios_phys) chosen_props++;
+        if (rsdp_phys) chosen_props++;
+        WU32(chosen_props); WU32(2); /* children: memory-map, eden-display */
+        WPROP_STR("name", "chosen");
+        WPROP_BYTES("random-seed", seed, sizeof(seed));
+        WPROP_BYTES("boot-args", gBootArgsFile, ascii_strlen(gBootArgsFile) + 1u);
+        if (smbios_phys) {
+            WPROP_U64("smbios-table", smbios_phys);
+        }
+        if (rsdp_phys) {
+            WPROP_U64("acpi-rsdp", rsdp_phys);
+        }
+    }
     /* memory-map: KLDBootstrap::readBooterExtensions (libsa/bootstrap.cpp:607)
      * reads "Driver-<hex>" _DeviceTreeBuffer entries here. */
     WU32(1u + (UINT32)gStagedKextCount + (gRamdiskSize ? 1u : 0u)); WU32(0);
@@ -2876,6 +3206,24 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
         if (i == 0) {
             loader_log(LOG_INFO, "E6-DRIVER count=%u first=%s",
                        (unsigned)gStagedKextCount, drv_name);
+        }
+    }
+    /* eden-display: GOP + EDID 1.x metadata for WindowServer / display drivers */
+    {
+        UINT32 dp = 8u + (gDisplayInfo.edid_len ? 3u : 0u);
+        WU32(dp); WU32(0);
+        WPROP_STR("name", "eden-display");
+        WPROP_U64("framebuffer-base", gDisplayInfo.fb_base);
+        WPROP_U64("framebuffer-size", gDisplayInfo.fb_size);
+        WPROP_U32("width", gDisplayInfo.width);
+        WPROP_U32("height", gDisplayInfo.height);
+        WPROP_U32("pixels-per-scanline", gDisplayInfo.pitch);
+        WPROP_U32("pixel-format", gDisplayInfo.pixel_format);
+        WPROP_U32("bits-per-pixel", gDisplayInfo.bpp);
+        if (gDisplayInfo.edid_len) {
+            WPROP_U32("edid-pref-width", gDisplayInfo.edid_pref_w);
+            WPROP_U32("edid-pref-height", gDisplayInfo.edid_pref_h);
+            WPROP_BYTES("edid", gDisplayInfo.edid, gDisplayInfo.edid_len);
         }
     }
 
@@ -2929,11 +3277,17 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
         int alias = 0;
         static const EFI_GUID acpi20_guid = EFI_ACPI_20_TABLE_GUID;
         static const EFI_GUID acpi10_guid = EFI_ACPI_TABLE_GUID;
+        static const EFI_GUID smbios3_guid = EDENBOOT_SMBIOS3_TABLE_GUID_INIT;
+        static const EFI_GUID smbios2_guid = EDENBOOT_SMBIOS_TABLE_GUID_INIT;
         format_guid_name(guid_name, &ct[i].VendorGuid);
         if (guid_eq(&ct[i].VendorGuid, &acpi20_guid)) {
             alias = 1;
         } else if (guid_eq(&ct[i].VendorGuid, &acpi10_guid)) {
             alias = 2;
+        } else if (guid_eq(&ct[i].VendorGuid, &smbios3_guid)) {
+            alias = 3;
+        } else if (guid_eq(&ct[i].VendorGuid, &smbios2_guid)) {
+            alias = 4;
         }
         WU32(alias ? 4u : 3u); WU32(0);
         WPROP_STR("name", guid_name);
@@ -2943,6 +3297,10 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
             WPROP_STR("alias", "ACPI_20");
         } else if (alias == 2) {
             WPROP_STR("alias", "ACPI");
+        } else if (alias == 3) {
+            WPROP_STR("alias", "SMBIOS3");
+        } else if (alias == 4) {
+            WPROP_STR("alias", "SMBIOS");
         }
     }
     if (nct) {
@@ -2979,12 +3337,11 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
 {
     UINT64 ba_phys = gBootDataPhys + XNU_BD_BA_OFF;
 
-    /* D2: guest-written boot-args probe marker.  A no-UART boot has no
-     * serial.log for a gate to read, so publish where build_boot_args() put
-     * the handoff block; tools/tests/D2-nouart-gate.sh reads CommandLine
-     * from there through the QEMU monitor.  0x6000 is unused conventional
-     * memory below the kernel's 1 MiB real-mode area. */
-    *(volatile UINT64 *)0x6000ULL = ba_phys;
+    /* D2: guest-written boot-args probe marker, gated behind eden_ci_probe=1
+     * so bare-metal hardware never writes blindly to physical address 0x6000. */
+    if (boot_args_file_has("eden_ci_probe=1")) {
+        *(volatile UINT64 *)0x6000ULL = ba_phys;
+    }
 
     UINT64 efistub_phys = gBootDataPhys + XNU_BD_EFISTUB_OFF;
     UINT64 map_phys = gBootDataPhys + XNU_BD_MEMMAP_OFF;
@@ -2994,8 +3351,10 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
     EFI_MEMORY_DESCRIPTOR *map = 0;
     UINT64 total_mem = 0;
     UINTN off, ndesc = 0;
+    UINT64 rt_min_page = ~0ULL;
+    UINT64 rt_max_page = 0;
+    int preserve_efi_rt = !boot_args_file_has("eden_efi_rt=0");
 
-    (void)st;
     (void)kphys_size;
 
     if (!gBootDataStage || !gBootDataPhys) {
@@ -3004,12 +3363,27 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
 
     ba = (boot_args_t *)(void *)(gBootDataStage + XNU_BD_BA_OFF);
     bs->SetMem(ba, sizeof(*ba), 0);
-    /* Zeroed EFI_SYSTEM_TABLE_64 stub inside [kaddr, kaddr+ksize): efi_init()
-     * (osfmk/i386/AT386/model_dep.c:376-379,554) dereferences
-     * ml_static_ptovirt(args->efiSystemTable), sees Hdr.Signature == 0, and
-     * leaves gPEEFISystemTable/gPEEFIRuntimeServices NULL cleanly
-     * (osfmk/i386/pal_routines.c:171, IOACPIFamily/EFINVRAM.cpp:126). */
+    /* Stage EFI_SYSTEM_TABLE_64 inside [kaddr, kaddr+ksize).  Unless
+     * eden_efi_rt=0 is set, copy the firmware's EFI_SYSTEM_TABLE with
+     * RuntimeServices cleared (no SetVirtualAddressMap) and a valid CRC32
+     * so XNU sees real firmware revision/vendor/config-table metadata without
+     * dereferencing unmapped runtime virtual pointers. */
     bs->SetMem(gBootDataStage + XNU_BD_EFISTUB_OFF, EFI_PAGE_SIZE, 0);
+    if (preserve_efi_rt && st && st->Hdr.HeaderSize >= sizeof(EFI_SYSTEM_TABLE) &&
+        st->Hdr.HeaderSize <= EFI_PAGE_SIZE) {
+        EFI_SYSTEM_TABLE *st_copy = (EFI_SYSTEM_TABLE *)(void *)(gBootDataStage + XNU_BD_EFISTUB_OFF);
+        bs->CopyMem(st_copy, st, sizeof(EFI_SYSTEM_TABLE));
+        st_copy->RuntimeServices = 0;
+        st_copy->BootServices = 0;
+        st_copy->Hdr.HeaderSize = (UINT32)sizeof(EFI_SYSTEM_TABLE);
+        st_copy->Hdr.CRC32 = 0;
+        if (bs->CalculateCrc32) {
+            UINT32 crc = 0;
+            if (!EFI_ERROR(bs->CalculateCrc32(st_copy, sizeof(EFI_SYSTEM_TABLE), &crc))) {
+                st_copy->Hdr.CRC32 = crc;
+            }
+        }
+    }
 
     /* D14: hand the EFI GOP linear framebuffer to the kernel via boot_args.
      * Leaving Video zeroed when GOP is absent preserves the old behavior. */
@@ -3063,6 +3437,10 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
             }
         }
         ba->CommandLine[i] = 0;
+        if (gEdenDecision.extra_boot_args[0]) {
+            edenboot_append_args(ba->CommandLine, BOOT_LINE_LENGTH,
+                                 gEdenDecision.extra_boot_args);
+        }
         loader_log(LOG_INFO, "kernel command line: %s", ba->CommandLine);
     }
     ba->MemoryMap = (UINT32)map_phys;
@@ -3103,6 +3481,14 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
             }
         }
         if (d->Attribute & EFI_MEMORY_RUNTIME) {
+            if (preserve_efi_rt &&
+                (d->Type == EfiRuntimeServicesCode || d->Type == EfiRuntimeServicesData) &&
+                d->NumberOfPages > 0) {
+                UINT64 p0 = d->PhysicalStart >> EFI_PAGE_SHIFT;
+                UINT64 p1 = p0 + d->NumberOfPages;
+                if (p0 < rt_min_page) rt_min_page = p0;
+                if (p1 > rt_max_page) rt_max_page = p1;
+            }
             /* Without SetVirtualAddressMap(), VirtualStart == 0 makes
              * efi_init() (model_dep.c:529-545) map runtime pages over
              * VM_MIN_KERNEL_ADDRESS (0xffffff8000000000), clobbering __HIB
@@ -3117,6 +3503,10 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
             }
             d->Attribute &= ~EFI_MEMORY_RUNTIME;
         }
+    }
+    if (preserve_efi_rt && rt_max_page > rt_min_page && rt_min_page < 0x100000000ULL) {
+        ba->efiRuntimeServicesPageStart = (UINT32)rt_min_page;
+        ba->efiRuntimeServicesPageCount = (UINT32)(rt_max_page - rt_min_page);
     }
     ba->PhysicalMemorySize = total_mem;
     loader_log(LOG_INFO, "memmap: %llu descriptors, %llu bytes/descriptor, "
@@ -3382,10 +3772,11 @@ static void handoff_to_xnu(EFI_BOOT_SERVICES *bs, EFI_HANDLE image_handle,
      * events need not. */
     {
         UINTN cap, attempt;
-        int stale_test = boot_args_file_has("ravyn_ebs_test=1");
+        int stale_test = boot_args_file_has("ravyn_ebs_test=1") ||
+                         boot_args_file_has("eden_ebs_test=1");
 
         bs->GetMemoryMap(&mapsize, 0, &key, &descsize, &descver);
-        cap = mapsize + 16 * descsize;
+        cap = mapsize + 64 * descsize;
         if (EFI_ERROR(bs->AllocatePool(EfiLoaderData, cap, (void **)&map))) {
             loader_log(LOG_ERROR, "handoff: cannot allocate the final memory-map buffer");
             return;
@@ -3422,9 +3813,9 @@ static void handoff_to_xnu(EFI_BOOT_SERVICES *bs, EFI_HANDLE image_handle,
     gBootServicesGone = 1;
     fb_mark(0, FB_MARK_GREEN);
     __asm__ volatile("cli");
-    gHandoffEntry = (UINT32)entry;
-    gHandoffBootArgs = boot_args_phys;
-    gHandoffRsp = (UINT32)rsp;
+    gHandoffEntry = entry;
+    gHandoffBootArgs = (UINT64)boot_args_phys;
+    gHandoffRsp = rsp;
     xnu_handoff();
     for (;;) { __asm__ volatile("hlt"); }
 }
@@ -3474,14 +3865,188 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
             !EFI_ERROR(bs->HandleProtocol(image_handle, &lifo_guid,
                                           (void **)&li)) && li) {
             UINTN k;
+            void *data = 0;
+            UINTN size = 0, data_pages = 0;
+            int loaded_from_ab = 0;
+
             gLoaderImageBase = li->ImageBase;
             gLoaderImageSize = li->ImageSize;
             loader_log(LOG_INFO, "image base 0x%016llx size %llu",
                        (UINT64)li->ImageBase, (UINT64)li->ImageSize);
-            for (k = 0; k < KERNEL_PATH_COUNT; k++) {
-                void *data = 0;
-                UINTN size = 0, data_pages = 0;
+
+            /* Load optional \boot-args early so eden_ebs_test=1 / eden_ci_probe=1
+             * and custom args are available for A/B resolution and handoff. */
+            {
+                void *args_buf = 0;
+                UINTN args_size = 0, args_pages = 0;
+                if (!EFI_ERROR(esp_read_file(bs, li->DeviceHandle,
+                                             L"boot-args", &args_buf,
+                                             &args_size, &args_pages)) &&
+                    args_buf && args_size) {
+                    UINTN n = args_size < sizeof(gBootArgsFile) - 1 ?
+                              args_size : sizeof(gBootArgsFile) - 1;
+                    UINTN i;
+                    for (i = 0; i < n; i++) {
+                        char c = ((char *)args_buf)[i];
+                        if (c == '\n' || c == '\r') {
+                            c = ' ';
+                        }
+                        gBootArgsFile[i] = c;
+                    }
+                    while (n > 0 && gBootArgsFile[n - 1] == ' ') {
+                        n--;
+                    }
+                    gBootArgsFile[n] = 0;
+                    gBootArgsFileLen = n;
+                    if (n) {
+                        loader_log(LOG_INFO, "ESP boot-args: %s", gBootArgsFile);
+                    }
+                }
+                if (args_buf && args_pages) {
+                    bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)args_buf, args_pages);
+                }
+            }
+
+            /* P8-HW-1: Load \EFI\EDEN\EdenBoot.plist and resolve A/B slot. */
+            edenboot_state_init(&gEdenState);
+            bs->SetMem(&gEdenDecision, sizeof(gEdenDecision), 0);
+            {
+                void *plist_buf = 0;
+                UINTN plist_size = 0, plist_pages = 0;
+                if (!EFI_ERROR(esp_read_file(bs, li->DeviceHandle,
+                                             L"\\EFI\\EDEN\\EdenBoot.plist",
+                                             &plist_buf, &plist_size, &plist_pages)) &&
+                    plist_buf && plist_size > 0) {
+                    if (edenboot_plist_parse((const char *)plist_buf, (eb_usize)plist_size,
+                                             &gEdenState)) {
+                        gEdenHasPlist = 1;
+                        loader_log(LOG_INFO, "EdenBoot.plist: active=%s pending=%s tries=%u",
+                                   gEdenState.active_slot,
+                                   gEdenState.pending_slot[0] ? gEdenState.pending_slot : "-",
+                                   (unsigned)gEdenState.tries_remaining);
+                    } else {
+                        loader_log(LOG_WARN, "EdenBoot.plist parse failed; using defaults");
+                    }
+                }
+                if (plist_buf && plist_pages) {
+                    bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)plist_buf, plist_pages);
+                }
+            }
+
+            if (gEdenHasPlist) {
+                edenboot_resolve_boot(&gEdenState, &gEdenDecision);
+                run_boot_picker_x64(st, &gEdenState, &gEdenDecision);
+                if (gEdenDecision.dirty) {
+                    if (write_esp_plist_x64(bs, li->DeviceHandle, &gEdenState)) {
+                        loader_log(LOG_INFO, "EdenBoot.plist updated on ESP");
+                    } else {
+                        loader_log(LOG_WARN, "EdenBoot.plist write failed on ESP");
+                    }
+                    mirror_nvram_state_x64(st, &gEdenState);
+                }
+                loader_log(LOG_INFO, "EdenBoot A/B: slot=%c path=%s args=[%s]",
+                           gEdenDecision.selected_slot ? gEdenDecision.selected_slot : '-',
+                           gEdenDecision.kernel_path_ascii,
+                           gEdenDecision.extra_boot_args);
+            }
+
+            /* Try A/B slot kernel first (with automatic rollback on missing or
+             * corrupt pending kernelcache). */
+            if (gEdenHasPlist && gEdenDecision.use_slot_path) {
+                int ab_attempt;
+                for (ab_attempt = 0; ab_attempt < 2; ab_attempt++) {
+                    CHAR16 wpath[128];
+                    UINTN wi = 0;
+                    UINT64 entry = 0, rsp = 0, kphys_base = 0, kphys_size = 0;
+                    int ok = 0, is_macho = 0;
+
+                    while (gEdenDecision.kernel_path_ascii[wi] && wi + 1 < 128) {
+                        wpath[wi] = (CHAR16)(unsigned char)gEdenDecision.kernel_path_ascii[wi];
+                        wi++;
+                    }
+                    wpath[wi] = 0;
+
+                    data = 0; size = 0; data_pages = 0;
+                    if (!EFI_ERROR(esp_read_file(bs, li->DeviceHandle, wpath,
+                                                 &data, &size, &data_pages)) &&
+                        data && size >= 4) {
+                        tried = 1;
+                        loader_log(LOG_INFO, "found %s (%llu bytes at 0x%016llx)",
+                                   gEdenDecision.kernel_path_ascii, (UINT64)size,
+                                   (UINT64)(UINTN)data);
+                        is_macho = (*(UINT32 *)data == MH_MAGIC_64);
+                        if (is_macho) {
+                            ok = load_macho_kernel_image(bs, data, size, &entry, &rsp,
+                                                         &kphys_base, &kphys_size);
+                        } else {
+                            ok = load_kernel_image(bs, data, size, &entry, &rsp,
+                                                   &kphys_base, &kphys_size);
+                        }
+                        if (ok) {
+                            loaded_from_ab = 1;
+                            if (is_macho) {
+                                stage_booter_kexts(bs, li->DeviceHandle);
+                                stage_ramdisk(bs, li->DeviceHandle);
+                                if (!build_device_tree(bs, st, kphys_base, kphys_size)) {
+                                    loader_log(LOG_ERROR, "no device tree, not handing off");
+                                    free_staged_kexts(bs);
+                                    bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)data, data_pages);
+                                    break;
+                                }
+                                UINT32 bargs = build_boot_args(bs, st, kphys_base, kphys_size);
+                                if (!bargs) {
+                                    loader_log(LOG_ERROR, "no boot_args, not handing off");
+                                    if (gBootDataStage) {
+                                        bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)gBootDataStage,
+                                                      (UINTN)(XNU_BOOT_DATA_SIZE >> EFI_PAGE_SHIFT));
+                                        gBootDataStage = 0;
+                                    }
+                                    free_staged_kexts(bs);
+                                    bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)data, data_pages);
+                                    break;
+                                }
+                                handoff_to_xnu(bs, image_handle, entry, bargs, rsp);
+                                if (gBootDataStage) {
+                                    bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)gBootDataStage,
+                                                  (UINTN)(XNU_BOOT_DATA_SIZE >> EFI_PAGE_SHIFT));
+                                    gBootDataStage = 0;
+                                }
+                                free_staged_kexts(bs);
+                                bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)data, data_pages);
+                            } else {
+                                bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)data, data_pages);
+                                if (write_bootinfo(bs)) {
+                                    handoff_to_kernel(bs, image_handle, entry, rsp);
+                                }
+                            }
+                            loader_log(LOG_ERROR, "handoff failed, falling back to shell");
+                            break;
+                        }
+                        bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)data, data_pages);
+                        data = 0;
+                    }
+
+                    /* Missing or invalid kernelcache: roll back if we were trying pending. */
+                    if (edenboot_rollback_on_load_failure(&gEdenState, &gEdenDecision)) {
+                        loader_log(LOG_WARN, "EdenBoot A/B: slot %c load failed, rolling back to slot %c (%s)",
+                                   gEdenDecision.rollback_from, gEdenDecision.selected_slot,
+                                   gEdenDecision.kernel_path_ascii);
+                        if (write_esp_plist_x64(bs, li->DeviceHandle, &gEdenState)) {
+                            loader_log(LOG_INFO, "EdenBoot.plist rollback persisted on ESP");
+                        }
+                        mirror_nvram_state_x64(st, &gEdenState);
+                        continue;
+                    }
+                    loader_log(LOG_WARN, "EdenBoot A/B: slot %c kernel unavailable; trying legacy paths",
+                               gEdenDecision.selected_slot);
+                    break;
+                }
+            }
+
+            /* Legacy kernel path fallback when no EdenBoot.plist or A/B path absent. */
+            for (k = 0; !loaded_from_ab && k < KERNEL_PATH_COUNT; k++) {
                 UINT64 entry = 0, rsp = 0;
+                data = 0; size = 0; data_pages = 0;
 
                 if (EFI_ERROR(esp_read_file(bs, li->DeviceHandle,
                                             gKernelPaths[k], &data, &size,
@@ -3500,41 +4065,6 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                     loader_log(LOG_INFO, "found %s (%llu bytes at 0x%016llx)",
                                name, (UINT64)size, (UINT64)(UINTN)data);
                 }
-                /* Load the optional \boot-args file once the ESP volume is
-                 * known; appended to the default command line below. */
-                if (gBootArgsFileLen == 0) {
-                    void *args_buf = 0;
-                    UINTN args_size = 0, args_pages = 0;
-                    if (!EFI_ERROR(esp_read_file(bs, li->DeviceHandle,
-                                                 L"boot-args", &args_buf,
-                                                 &args_size, &args_pages)) &&
-                        args_buf && args_size) {
-                        UINTN n = args_size < sizeof(gBootArgsFile) - 1 ?
-                                  args_size : sizeof(gBootArgsFile) - 1;
-                        UINTN i;
-                        for (i = 0; i < n; i++) {
-                            char c = ((char *)args_buf)[i];
-                            if (c == '\n' || c == '\r') {
-                                c = ' '; /* allow newline-terminated files */
-                            }
-                            gBootArgsFile[i] = c;
-                        }
-                        while (n > 0 && gBootArgsFile[n - 1] == ' ') {
-                            n--;
-                        }
-                        gBootArgsFile[n] = 0;
-                        gBootArgsFileLen = n;
-                        if (n) {
-                            loader_log(LOG_INFO, "ESP boot-args: %s", gBootArgsFile);
-                        }
-                    } else {
-                        gBootArgsFileLen = 0;
-                    }
-                    if (args_buf && args_pages) {
-                        bs->FreePages(
-                            (EFI_PHYSICAL_ADDRESS)(UINTN)args_buf, args_pages);
-                    }
-                }
                 {
                     UINT64 kphys_base = 0, kphys_size = 0;
                     int is_macho = (size >= 4 && *(UINT32 *)data == MH_MAGIC_64);
@@ -3548,10 +4078,6 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                     }
                     if (ok) {
                         if (is_macho) {
-                            /* Stage \System\Library\Extensions\*.kext (plus
-                             * PlugIns) and the boot-data window so the post-EBS
-                             * copy in xnu_handoff replays all of them into
-                             * [kaddr, kaddr+ksize). */
                             stage_booter_kexts(bs, li->DeviceHandle);
                             stage_ramdisk(bs, li->DeviceHandle);
                             if (!build_device_tree(bs, st, kphys_base, kphys_size)) {

@@ -22,6 +22,8 @@ OUT=${OUT:-"$HERE/BOOTAA64.EFI"}
 QUIET=${QUIET:-0}
 SRC="$HERE/uefi_stub_arm64.c"
 OBJ="$HERE/uefi_stub_arm64.o"
+CSRC="$HERE/edenboot_common.c"
+COBJ="$HERE/edenboot_common_arm64.o"
 HND="$HERE/xnu_handoff_arm64.S"
 HNDO="$HERE/xnu_handoff_arm64.o"
 
@@ -45,7 +47,7 @@ say() {
 have() { command -v "$1" >/dev/null 2>&1; }
 
 if [ "$clean" = 1 ]; then
-    rm -f "$OUT" "$OBJ" "$HNDO" "${OUT%.*}.pdb"
+    rm -f "$OUT" "$OBJ" "$COBJ" "$HNDO" "${OUT%.*}.pdb"
     say "build: cleaned $OUT"
     exit 0
 fi
@@ -99,11 +101,14 @@ if [ -n "${toolchain:-}" ]; then
     # shellcheck disable=SC2086  # deliberate word splitting of the flag list
     "$CC" -target aarch64-unknown-windows $COMMON_FLAGS -c -o "$OBJ" "$SRC" ||
         { printf 'build: compilation failed\n' >&2; exit 1; }
+    "$CC" -target aarch64-unknown-windows $COMMON_FLAGS -c -o "$COBJ" "$CSRC" ||
+        { printf 'build: common compilation failed\n' >&2; exit 1; }
     "$CC" -target aarch64-unknown-windows $COMMON_FLAGS -c -o "$HNDO" "$HND" ||
         { printf 'build: asm compilation failed\n' >&2; exit 1; }
     "$LD" -machine:arm64 -subsystem:efi_application -entry:EfiMain \
-        -nodefaultlib -nxcompat:no -out:"$OUT" "$OBJ" "$HNDO" ||
+        -nodefaultlib -nxcompat:no -out:"$OUT" "$OBJ" "$COBJ" "$HNDO" ||
         { printf 'build: link failed\n' >&2; exit 1; }
+    rm -f "$OBJ" "$COBJ" "$HNDO"
 else
     ZIG_BIN=$(find_zig) || ZIG_BIN=
     if [ -z "$ZIG_BIN" ]; then
@@ -116,13 +121,14 @@ else
     # shellcheck disable=SC2086
     "$ZIG_BIN" cc -target aarch64-windows $COMMON_FLAGS -c -o "$OBJ" "$SRC" ||
         { printf 'build: compilation failed\n' >&2; exit 1; }
+    "$ZIG_BIN" cc -target aarch64-windows $COMMON_FLAGS -c -o "$COBJ" "$CSRC" ||
+        { printf 'build: common compilation failed\n' >&2; exit 1; }
     "$ZIG_BIN" cc -target aarch64-windows $COMMON_FLAGS -c -o "$HNDO" "$HND" ||
         { printf 'build: asm compilation failed\n' >&2; exit 1; }
     "$ZIG_BIN" cc -target aarch64-windows -nostdlib \
-        -Wl,/subsystem:efi_application -o "$OUT" "$OBJ" "$HNDO" ||
+        -Wl,/subsystem:efi_application -o "$OUT" "$OBJ" "$COBJ" "$HNDO" ||
         { printf 'build: link failed\n' >&2; exit 1; }
-    rm -f "${OUT%.*}.pdb"
-    rm -f "$HNDO"
+    rm -f "${OUT%.*}.pdb" "$OBJ" "$COBJ" "$HNDO"
 fi
 
 [ -f "$OUT" ] || { printf 'build: linker produced no %s\n' "$OUT" >&2; exit 1; }

@@ -26,6 +26,8 @@ OUT=${OUT:-"$HERE/BOOTX64.EFI"}
 QUIET=${QUIET:-0}
 SRC="$HERE/uefi_stub.c"
 OBJ="$HERE/uefi_stub.o"
+CSRC="$HERE/edenboot_common.c"
+COBJ="$HERE/edenboot_common_x64.o"
 
 clean=0
 while [ $# -gt 0 ]; do
@@ -47,7 +49,7 @@ say() {
 have() { command -v "$1" >/dev/null 2>&1; }
 
 if [ "$clean" = 1 ]; then
-    rm -f "$OUT" "$OBJ"
+    rm -f "$OUT" "$OBJ" "$COBJ" "$HERE/xnu_handoff.o" "${OUT%.*}.pdb"
     say "build: cleaned $OUT"
     exit 0
 fi
@@ -106,6 +108,8 @@ if [ -n "${toolchain:-}" ]; then
     # shellcheck disable=SC2086  # deliberate word splitting of the flag list
     "$CC" -target x86_64-unknown-windows $COMMON_FLAGS -c -o "$OBJ" "$SRC" ||
         { printf 'build: compilation failed\n' >&2; exit 1; }
+    "$CC" -target x86_64-unknown-windows $COMMON_FLAGS -c -o "$COBJ" "$CSRC" ||
+        { printf 'build: common compilation failed\n' >&2; exit 1; }
     if [ -f "$HERE/xnu_handoff.S" ]; then
         "$CC" -target x86_64-unknown-windows $COMMON_FLAGS -c -o "$HERE/xnu_handoff.o" "$HERE/xnu_handoff.S" ||
             { printf 'build: asm compilation failed\n' >&2; exit 1; }
@@ -115,13 +119,14 @@ if [ -n "${toolchain:-}" ]; then
     # this script failed.
     if [ -f "$HERE/xnu_handoff.o" ]; then
         "$LD" -machine:x64 -subsystem:efi_application -entry:EfiMain \
-            -nodefaultlib -nxcompat:no -out:"$OUT" "$OBJ" "$HERE/xnu_handoff.o" ||
+            -nodefaultlib -nxcompat:no -out:"$OUT" "$OBJ" "$COBJ" "$HERE/xnu_handoff.o" ||
             { printf 'build: link failed\n' >&2; exit 1; }
     else
         "$LD" -machine:x64 -subsystem:efi_application -entry:EfiMain \
-            -nodefaultlib -nxcompat:no -out:"$OUT" "$OBJ" ||
+            -nodefaultlib -nxcompat:no -out:"$OUT" "$OBJ" "$COBJ" ||
             { printf 'build: link failed\n' >&2; exit 1; }
     fi
+    rm -f "$OBJ" "$COBJ" "$HERE/xnu_handoff.o"
 else
     ZIG_BIN=$(find_zig) || ZIG_BIN=
     if [ -z "$ZIG_BIN" ]; then
@@ -134,6 +139,8 @@ else
     # shellcheck disable=SC2086
     "$ZIG_BIN" cc -target x86_64-windows $COMMON_FLAGS -c -o "$OBJ" "$SRC" ||
         { printf 'build: compilation failed\n' >&2; exit 1; }
+    "$ZIG_BIN" cc -target x86_64-windows $COMMON_FLAGS -c -o "$COBJ" "$CSRC" ||
+        { printf 'build: common compilation failed\n' >&2; exit 1; }
     if [ -f "$HERE/xnu_handoff.S" ]; then
         "$ZIG_BIN" cc -target x86_64-windows $COMMON_FLAGS -c -o "$HERE/xnu_handoff.o" "$HERE/xnu_handoff.S" ||
             { printf 'build: asm compilation failed\n' >&2; exit 1; }
@@ -142,17 +149,16 @@ else
     # entry symbol EfiMain; /entry: is not accepted.
     if [ -f "$HERE/xnu_handoff.o" ]; then
         "$ZIG_BIN" cc -target x86_64-windows -nostdlib \
-            -Wl,/subsystem:efi_application -o "$OUT" "$OBJ" "$HERE/xnu_handoff.o" ||
+            -Wl,/subsystem:efi_application -o "$OUT" "$OBJ" "$COBJ" "$HERE/xnu_handoff.o" ||
             { printf 'build: link failed\n' >&2; exit 1; }
     else
         "$ZIG_BIN" cc -target x86_64-windows -nostdlib \
-            -Wl,/subsystem:efi_application -o "$OUT" "$OBJ" ||
+            -Wl,/subsystem:efi_application -o "$OUT" "$OBJ" "$COBJ" ||
             { printf 'build: link failed\n' >&2; exit 1; }
     fi
     # zig's COFF linker always writes a .pdb next to the image; it is a build
     # artefact of no use to firmware and must not land in the repository.
-    rm -f "${OUT%.*}.pdb"
-    rm -f "$HERE/xnu_handoff.o"
+    rm -f "${OUT%.*}.pdb" "$OBJ" "$COBJ" "$HERE/xnu_handoff.o"
 fi
 
 [ -f "$OUT" ] || { printf 'build: linker produced no %s\n' "$OUT" >&2; exit 1; }
