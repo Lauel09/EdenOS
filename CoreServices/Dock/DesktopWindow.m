@@ -30,7 +30,7 @@
 
 @implementation DesktopView
 // Block any clicks on the wallpaper so it doesn't flicker on redraw
-// This should just activate Finder eventually
+// This should just activate Atlas eventually
 -(void)mouseDown:(NSEvent *)event {
     NSLog(@"clickity click");
 }

@@ -48,6 +48,9 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 
 @interface SSTheme ()
 @property (nonatomic, readwrite) BOOL dark;
+@property (nonatomic, readwrite) NSInteger themeFamily;
+@property (nonatomic, readwrite) NSInteger accentIndex;
+@property (nonatomic, readwrite) BOOL backdropBlurEnabled;
 @property (nonatomic, readwrite, strong) NSAppearance *appearance;
 @property (nonatomic, readwrite, strong) NSColor *windowBackground;
 @property (nonatomic, readwrite, strong) NSColor *sidebarBackground;
@@ -67,25 +70,91 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 @implementation SSTheme
 
 + (BOOL)isDarkMode {
-    CFPreferencesSynchronize(kCFPreferencesAnyApplication,
-                             kCFPreferencesCurrentUser,
-                             kCFPreferencesAnyHost);
-    CFPropertyListRef val = CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"),
-                                                   kCFPreferencesAnyApplication,
-                                                   kCFPreferencesCurrentUser,
-                                                   kCFPreferencesAnyHost);
-    BOOL isDark = NO;
-    if (val != NULL) {
-        if (CFGetTypeID(val) == CFStringGetTypeID()) {
-            isDark = (CFStringCompare((CFStringRef)val, CFSTR("Dark"), kCFCompareCaseInsensitive) == kCFCompareEqualTo);
-        }
-        CFRelease(val);
+    SEL refSel = NSSelectorFromString(@"_refreshSystemAppearance");
+    if ([NSAppearance respondsToSelector:refSel]) {
+        ((void (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:refSel])([NSAppearance class], refSel);
     }
-    return isDark;
+    NSAppearance *app = nil;
+    SEL sysSel = NSSelectorFromString(@"_systemAppearance");
+    if ([NSAppearance respondsToSelector:sysSel]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        app = [NSAppearance performSelector:sysSel];
+#pragma clang diagnostic pop
+    }
+    if (!app && NSApp) app = [NSApp effectiveAppearance];
+    if (!app) app = [NSAppearance currentAppearance];
+    if (!app) return NO;
+    NSAppearanceName best = [app bestMatchFromAppearancesWithNames:@[
+        NSAppearanceNameAqua,
+        NSAppearanceNameDarkAqua
+    ]];
+    return [best isEqualToString:NSAppearanceNameDarkAqua];
+}
+
++ (NSInteger)harmonyThemeFamily {
+    SEL sel = NSSelectorFromString(@"_harmonyThemeFamily");
+    if ([NSAppearance respondsToSelector:sel]) {
+        return ((NSInteger (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:sel])([NSAppearance class], sel);
+    }
+    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("ThemeFamily"), CFSTR("org.edenos.Harmony"),
+                                                 kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    NSInteger fam = 0;
+    if (v) {
+        if (CFGetTypeID(v) == CFStringGetTypeID() &&
+            CFStringCompare((CFStringRef)v, CFSTR("Classic"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
+            fam = 1;
+        }
+        CFRelease(v);
+    }
+    return fam;
+}
+
++ (NSInteger)harmonyAccentColor {
+    SEL sel = NSSelectorFromString(@"_harmonyAccent");
+    if ([NSAppearance respondsToSelector:sel]) {
+        return ((NSInteger (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:sel])([NSAppearance class], sel);
+    }
+    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("AccentColor"), CFSTR("org.edenos.Harmony"),
+                                                 kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    NSInteger idx = 0;
+    if (v) {
+        if (CFGetTypeID(v) == CFStringGetTypeID()) {
+            CFStringRef s = (CFStringRef)v;
+            if (CFStringCompare(s, CFSTR("Sage"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) idx = 1;
+            else if (CFStringCompare(s, CFSTR("Amber"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) idx = 2;
+            else if (CFStringCompare(s, CFSTR("Terracotta"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) idx = 3;
+            else if (CFStringCompare(s, CFSTR("Indigo"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) idx = 4;
+            else if (CFStringCompare(s, CFSTR("Graphite"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) idx = 5;
+        }
+        CFRelease(v);
+    }
+    return idx;
+}
+
++ (BOOL)isBackdropBlurEnabled {
+    SEL sel = NSSelectorFromString(@"_harmonyBackdropBlurEnabled");
+    if ([NSAppearance respondsToSelector:sel]) {
+        return ((BOOL (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:sel])([NSAppearance class], sel);
+    }
+    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("EnableBackdropBlur"), CFSTR("org.edenos.Harmony"),
+                                                 kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    BOOL en = NO;
+    if (v) {
+        if (CFGetTypeID(v) == CFBooleanGetTypeID()) en = CFBooleanGetValue((CFBooleanRef)v) ? YES : NO;
+        CFRelease(v);
+    }
+    return en;
 }
 
 - (void)applyDark:(BOOL)dark {
     self.dark = dark;
+    self.themeFamily = [SSTheme harmonyThemeFamily];
+    self.accentIndex = [SSTheme harmonyAccentColor];
+    self.backdropBlurEnabled = [SSTheme isBackdropBlurEnabled];
     NSAppearance *app = [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
     self.appearance = app;
 
@@ -138,7 +207,17 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 
 + (void)refreshFromSystem {
     SSTheme *theme = [self currentTheme];
-    [theme applyDark:[self isDarkMode]];
+    BOOL newDark = [self isDarkMode];
+    NSInteger newFam = [self harmonyThemeFamily];
+    NSInteger newAcc = [self harmonyAccentColor];
+    BOOL newBlur = [self isBackdropBlurEnabled];
+    if (newDark == theme.dark &&
+        newFam == theme.themeFamily &&
+        newAcc == theme.accentIndex &&
+        newBlur == theme.backdropBlurEnabled) {
+        return;
+    }
+    [theme applyDark:newDark];
     [[NSNotificationCenter defaultCenter] postNotificationName:SSThemeChangedNotification object:theme];
 }
 

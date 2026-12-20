@@ -3,6 +3,7 @@
 #import "SSPaneViews.h"
 #import "SSBackend.h"
 #import "SSTheme.h"
+#import <notify.h>
 
 static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.SelectPane";
 
@@ -394,9 +395,9 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     [self.sidebarEffectView setState:NSVisualEffectStateFollowsWindowActiveState];
     [self.sidebarEffectView setAutoresizingMask:NSViewHeightSizable];
 
-    /* Transparent flipped container inside sidebarEffectView for top-down layout */
+    /* Flipped container inside sidebarEffectView for top-down layout */
     self.sidebarContentView = [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 0, sidebarW, cb.size.height)];
-    self.sidebarContentView.fillColor = nil;
+    self.sidebarContentView.fillColor = th.sidebarBackground;
     [self.sidebarContentView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
     [self.sidebarEffectView addSubview:self.sidebarContentView];
 
@@ -459,7 +460,8 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     NSArray *subs = [[self.sidebarListView subviews] copy];
     for (NSView *v in subs) [v removeFromSuperview];
 
-    self.sidebarContentView.fillColor = nil;
+    SSTheme *th = [SSTheme currentTheme];
+    self.sidebarContentView.fillColor = th.sidebarBackground;
     self.sidebarListView.fillColor = nil;
     self.profileDivider.fillColor = [NSColor separatorColor];
 
@@ -570,17 +572,9 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 }
 
 - (void)_onDistributedThemeChanged:(NSNotification *)note {
-    NSString *style = nil;
-    if ([note.userInfo[@"AppleInterfaceStyle"] isKindOfClass:[NSString class]]) {
-        style = [(NSString *)note.userInfo[@"AppleInterfaceStyle"] copy];
-    }
+    (void)note;
     dispatch_block_t work = ^{
-        if (style.length > 0) {
-            BOOL dark = ([style caseInsensitiveCompare:@"Dark"] == NSOrderedSame);
-            [SSTheme refreshWithExplicitDarkMode:dark];
-        } else {
-            [SSTheme refreshFromSystem];
-        }
+        [SSTheme refreshFromSystem];
     };
     if ([NSThread isMainThread]) {
         work();
@@ -689,6 +683,17 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
                                                         selector:@selector(_onDistributedThemeChanged:)
                                                             name:SSAppleInterfaceThemeChangedNotification
                                                           object:nil];
+    {
+        int harmonyTok = 0;
+        __weak SSAppController *weakSelf = self;
+        notify_register_dispatch("org.edenos.harmony.themeChanged",
+                                 &harmonyTok,
+                                 dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0),
+                                 ^(int token) {
+            (void)token;
+            [weakSelf _onDistributedThemeChanged:nil];
+        });
+    }
     [[NSDistributedNotificationCenter defaultCenter] addObserver:self
                                                         selector:@selector(_onDistributedSelectPane:)
                                                             name:SSSelectPaneNotification
@@ -706,6 +711,16 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     NSString *startPane = self.initialPaneIdentifier.length ? self.initialPaneIdentifier : @"about";
     [self selectPaneByNameOrURL:startPane];
     [self.window center];
+    {
+        const char *envX = getenv("SS_WINDOW_X");
+        const char *envY = getenv("SS_WINDOW_Y");
+        if ((envX && envX[0]) || (envY && envY[0])) {
+            NSRect f = [self.window frame];
+            if (envX && envX[0]) f.origin.x = (CGFloat)atof(envX);
+            if (envY && envY[0]) f.origin.y = (CGFloat)atof(envY);
+            [self.window setFrameOrigin:f.origin];
+        }
+    }
     [NSApp activateIgnoringOtherApps:YES];
     [self.window makeKeyAndOrderFront:nil];
     [self.window makeMainWindow];

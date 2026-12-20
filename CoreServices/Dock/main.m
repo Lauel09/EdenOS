@@ -9,7 +9,7 @@
  *  - Real SkyLight frosted glass backdrop materials (SLBackdropMaterialDock,
  *    SLBackdropMaterialMenu, SLBackdropMaterialPopover) with AA SDF rounded
  *    corners, 1px specular rims, and two-layer compositor shadows, synced live
- *    with AppleInterfaceStyle + AppleInterfaceThemeChangedNotification.
+ *    with SkyLight Harmony preferences + org.edenos.harmony.themeChanged.
  *  - High-resolution bundle icons (Assets.car / .icns) + macOS rounded-squircle
  *    icons with vertical lighting gradients, inner top specular highlight,
  *    soft drop shadows, and CoreUI vector system symbols (P7-VF3).
@@ -33,6 +33,7 @@
 #include <time.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <notify.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <mach/mach.h>
@@ -46,6 +47,9 @@
 #include <IOKit/hid/IOHIDEventSystemClientPrivate.h>
 #include <IOKit/hidsystem/IOHIDEventSystemClient.h>
 #include "SkyLight/SkyLight.h"
+#import <CoreUI/CoreUI.h>
+#import <CoreUI/HarmonyTheme.h>
+#import <CoreUI/CoreUISymbols.h>
 #include "CoreServices/LaunchServices/LaunchServices.h"
 #include "../SkyLightServer/CARenderProto.h"
 #include "DockIPC.h"
@@ -271,6 +275,8 @@ static CGSWindowID g_pill_wid = 0;
 static IOSurfaceRef g_pill_surf = NULL;
 static int g_pill_x = -1, g_pill_y = -1, g_pill_w = -1, g_pill_h = -1;
 static int g_pill_dark_applied = -1;
+static int g_pill_family_applied = -1;
+static int g_pill_blur_applied = -1;
 
 /* Dock Icon/Separator/Dot transparent overlay window (level 21, NO backdrop material) */
 static CGSWindowID g_wid = 0;
@@ -322,8 +328,11 @@ static int g_hover_active = 0;
 static int g_hover_local_x = -1;
 static int g_press_idx = -1;
 static int g_dark_mode = 0;
-static int g_last_pref_dark = -1;
 static int g_last_sls_dark = -1;
+static uint32_t g_harmony_family = CUIHarmonyThemeFamilyModern;
+static uint32_t g_harmony_accent = CUIHarmonyAccentTeal;
+static uint32_t g_harmony_blur = 0;
+static int g_harmony_notify_tok = -1;
 
 /* Launch bounce animation state */
 static int g_bounce_active = 0;
@@ -728,48 +737,16 @@ static dock_sym_entry_t *dock_load_symbol_locked(const char *sym_name, int pt_si
     return &g_sym_cache[slot];
 }
 
-/* ---- Appearance / Theme Sync (AppleInterfaceStyle) ---- */
+/* ---- Harmony Theme & Appearance Sync (SkyLight + org.edenos.harmony.themeChanged) ---- */
 
-static int dock_read_dark_mode_pref(void)
+static void dock_get_accent_rgb(uint8_t *out_r, uint8_t *out_g, uint8_t *out_b)
 {
-    int dark = -1;
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    const char *home = getenv("HOME");
-    if (!home || !home[0]) home = "/var/root";
-    char gpath[512];
-    snprintf(gpath, sizeof(gpath), "%s/Library/Preferences/.GlobalPreferences.plist", home);
-    NSDictionary *gp = [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithUTF8String:gpath]];
-    if (gp && [gp isKindOfClass:[NSDictionary class]]) {
-        id style = [gp objectForKey:@"AppleInterfaceStyle"];
-        if (style && [style isKindOfClass:[NSString class]]) {
-            const char *s = [(NSString *)style UTF8String];
-            dark = (s && strcasecmp(s, "Dark") == 0) ? 1 : 0;
-        } else {
-            dark = 0;
-        }
-    }
-    [pool release];
-    if (dark >= 0) return dark;
-
-    dark = 0;
-    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
-    CFPropertyListRef val = CFPreferencesCopyAppValue(
-        CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication);
-    if (!val) {
-        CFPreferencesAppSynchronize(CFSTR("NSGlobalDomain"));
-        val = CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"), CFSTR("NSGlobalDomain"));
-    }
-    if (val) {
-        if (CFGetTypeID(val) == CFStringGetTypeID()) {
-            char buf[32] = "";
-            if (CFStringGetCString((CFStringRef)val, buf, sizeof(buf), kCFStringEncodingUTF8)) {
-                if (strcasecmp(buf, "Dark") == 0)
-                    dark = 1;
-            }
-        }
-        CFRelease(val);
-    }
-    return dark;
+    double r = 0.059, g = 0.463, b = 0.431, a = 1.0;
+    CUIHarmonyAppearance app = g_dark_mode ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight;
+    (void)CUIHarmonyThemeGetAccentColor((CUIHarmonyAccent)g_harmony_accent, app, true, &r, &g, &b, &a);
+    if (out_r) *out_r = (uint8_t)(r * 255.0 + 0.5);
+    if (out_g) *out_g = (uint8_t)(g * 255.0 + 0.5);
+    if (out_b) *out_b = (uint8_t)(b * 255.0 + 0.5);
 }
 
 static int dock_query_sls_dark_mode(void)
@@ -799,24 +776,30 @@ static int dock_query_sls_dark_mode(void)
     return dark;
 }
 
-static int dock_resolve_dark_mode(void)
+static int dock_sync_harmony_state(int *out_dark, uint32_t *out_family,
+                                   uint32_t *out_accent, uint32_t *out_blur)
 {
-    int pref_dark = dock_read_dark_mode_pref();
-    int sls_dark = dock_query_sls_dark_mode();
-    if (g_last_pref_dark < 0) {
-        g_last_pref_dark = pref_dark;
-        g_last_sls_dark = sls_dark;
-        return (sls_dark >= 0) ? sls_dark : pref_dark;
+    int dark = dock_query_sls_dark_mode();
+    if (dark < 0) dark = g_dark_mode;
+    uint32_t fam = g_harmony_family;
+    uint32_t acc = g_harmony_accent;
+    uint32_t blur = g_harmony_blur;
+    if (g_cid != 0) {
+        SLHarmonyPreferences hp;
+        memset(&hp, 0, sizeof(hp));
+        if (SLSGetHarmonyPreferences(g_cid, &hp) == kSLSErrorSuccess) {
+            fam = hp.theme_family;
+            acc = hp.accent_color;
+            blur = hp.enable_backdrop_blur ? 1u : 0u;
+        }
     }
-    if (pref_dark != g_last_pref_dark) {
-        g_last_pref_dark = pref_dark;
-        return pref_dark;
-    }
-    if (sls_dark >= 0 && sls_dark != g_last_sls_dark) {
-        g_last_sls_dark = sls_dark;
-        return sls_dark;
-    }
-    return g_dark_mode;
+    int changed = (dark != g_dark_mode || fam != g_harmony_family ||
+                   acc != g_harmony_accent || blur != g_harmony_blur);
+    if (out_dark) *out_dark = dark;
+    if (out_family) *out_family = fam;
+    if (out_accent) *out_accent = acc;
+    if (out_blur) *out_blur = blur;
+    return changed;
 }
 
 static void dock_theme_changed_cb(CFNotificationCenterRef center,
@@ -826,16 +809,21 @@ static void dock_theme_changed_cb(CFNotificationCenterRef center,
                                   CFDictionaryRef userInfo)
 {
     (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
-    int dark = dock_read_dark_mode_pref();
-    g_last_pref_dark = dark;
+    int dark = g_dark_mode;
+    uint32_t fam = g_harmony_family, acc = g_harmony_accent, blur = g_harmony_blur;
+    (void)dock_sync_harmony_state(&dark, &fam, &acc, &blur);
     g_last_sls_dark = dark;
     pthread_mutex_lock(&g_lock);
     g_dark_mode = dark;
+    g_harmony_family = fam;
+    g_harmony_accent = acc;
+    g_harmony_blur = blur;
     dock_render_locked();
     if (g_ctx_open) dock_render_ctx_locked();
     if (g_stack_open) dock_render_stack_locked();
     pthread_mutex_unlock(&g_lock);
-    fprintf(stderr, "DOCK: appearance updated dark=%d\n", dark);
+    fprintf(stderr, "DOCK: Harmony theme updated dark=%d family=%u accent=%u blur=%u\n",
+            dark, fam, acc, blur);
 }
 
 /* ---- High-Res App Icons via LaunchServices (LSCopyIconForBundleURLWithInfo) ---- */
@@ -1338,9 +1326,15 @@ static void dock_init_pinned_apps_locked(void)
     [pool release];
 
     if (g_pinned_count == 0) {
-        /* Fresh boot default: Alacritty.app pinned first, then sorted /Applications bundles */
+        /* Fresh boot default: Alacritty.app pinned first, then EdenOS Atlas & System Settings, then /Applications */
         if (access("/Applications/Alacritty.app", F_OK) == 0)
             dock_add_pin_path_locked("/Applications/Alacritty.app");
+        if (access("/System/Library/CoreServices/Atlas.app", F_OK) == 0)
+            dock_add_pin_path_locked("/System/Library/CoreServices/Atlas.app");
+        if (access("/System/Applications/System Settings.app", F_OK) == 0)
+            dock_add_pin_path_locked("/System/Applications/System Settings.app");
+        else if (access("/System/Library/CoreServices/System Settings.app", F_OK) == 0)
+            dock_add_pin_path_locked("/System/Library/CoreServices/System Settings.app");
 
         char found[16][256];
         int nfound = 0;
@@ -1721,8 +1715,8 @@ static squircle_style_t dock_style_for_app(const char *name, const char *bundle_
     const char *n = name ? name : "";
     const char *b = bundle_id ? bundle_id : "";
 
-    if (strcasestr(n, "Filer") || strcasestr(n, "Finder") || strcasestr(b, "finder")) {
-        st = (squircle_style_t){ 78, 184, 255,  16, 112, 240,  255, 255, 255, "folder.fill", 0 };
+    if (strcasestr(n, "Atlas") || strcasestr(n, "Filer") || strcasestr(b, "finder")) {
+        st = (squircle_style_t){ 28, 152, 142,  15, 118, 110,  255, 255, 255, "folder.fill", 0 };
         return st;
     }
     if (strcasestr(n, "Terminal") || strcasestr(n, "Alacritty") || strcasestr(b, "terminal")) {
@@ -1757,7 +1751,7 @@ static squircle_style_t dock_style_for_app(const char *name, const char *bundle_
     return st;
 }
 
-/* Smooth Apple superellipse squircle SDF (n = 4.6) with vertical gradient,
+/* Smooth continuous squircle SDF (n = 4.6) with vertical gradient,
  * inner top specular highlight, subtle outer rim, drop shadow, and CoreUI symbol. */
 static void dock_draw_squircle_icon_locked(uint8_t *base, size_t bpr, int W, int H,
                                            int tx, int ty, int sz, int pressed,
@@ -1934,6 +1928,83 @@ static void dock_draw_squircle_icon_locked(uint8_t *base, size_t bpr, int W, int
     }
 }
 
+typedef struct dock_harmony_icon_entry {
+    int used;
+    char app_id[32];
+    uint32_t family;
+    int dim;
+    uint32_t *pixels; /* premultiplied BGRA */
+} dock_harmony_icon_entry_t;
+
+static dock_harmony_icon_entry_t g_harmony_icons[16];
+
+static const char *dock_harmony_icon_id(const char *name, const char *bundle_id)
+{
+    const char *n = name ? name : "";
+    const char *b = bundle_id ? bundle_id : "";
+    if (strcasestr(n, "Atlas") || strcasestr(n, "Filer") || strcasestr(b, "finder"))
+        return "atlas";
+    if (strcasestr(n, "Settings") || strcasestr(n, "Preferences") || strcasestr(b, "preferences"))
+        return "settings";
+    if (strcasestr(n, "Alacritty") || strcasestr(n, "Terminal") || strcasestr(n, "Console") || strcasestr(b, "terminal"))
+        return "console";
+    if (strcasestr(n, "Beacon") || strcasestr(n, "Browser"))
+        return "beacon";
+    if (strcasestr(n, "Pulse") || strcasestr(n, "Monitor") || strcasestr(n, "Activity"))
+        return "pulse";
+    if (strcasestr(n, "Disk"))
+        return "disk-utility";
+    if (strcasestr(n, "Installer"))
+        return "installer";
+    return NULL;
+}
+
+static dock_harmony_icon_entry_t *dock_load_harmony_icon_locked(const char *app_id, uint32_t family)
+{
+    if (!app_id || !app_id[0]) return NULL;
+    int empty = -1;
+    for (int i = 0; i < 16; i++) {
+        if (g_harmony_icons[i].used &&
+            g_harmony_icons[i].family == family &&
+            strcmp(g_harmony_icons[i].app_id, app_id) == 0)
+            return &g_harmony_icons[i];
+        if (!g_harmony_icons[i].used && empty < 0)
+            empty = i;
+    }
+
+    CFStringRef cfId = CFStringCreateWithCString(kCFAllocatorDefault, app_id, kCFStringEncodingUTF8);
+    if (!cfId) return NULL;
+    CGImageRef img = CUICopyHarmonyAppIcon(cfId, (CUIHarmonyThemeFamily)family, 64.0, 2.0);
+    CFRelease(cfId);
+    if (!img) return NULL;
+
+    int dim = DOCK_ICON_TEX_DIM;
+    uint32_t *pix = (uint32_t *)calloc((size_t)dim * (size_t)dim, sizeof(uint32_t));
+    if (!pix) {
+        CGImageRelease(img);
+        return NULL;
+    }
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(pix, (size_t)dim, (size_t)dim, 8, (size_t)dim * 4,
+                                             cs, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    if (ctx) {
+        CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)dim, (CGFloat)dim), img);
+        CGContextRelease(ctx);
+    }
+    if (cs) CGColorSpaceRelease(cs);
+    CGImageRelease(img);
+
+    int slot = (empty >= 0) ? empty : 15;
+    if (g_harmony_icons[slot].used && g_harmony_icons[slot].pixels)
+        free(g_harmony_icons[slot].pixels);
+    g_harmony_icons[slot].used = 1;
+    snprintf(g_harmony_icons[slot].app_id, sizeof(g_harmony_icons[slot].app_id), "%s", app_id);
+    g_harmony_icons[slot].family = family;
+    g_harmony_icons[slot].dim = dim;
+    g_harmony_icons[slot].pixels = pix;
+    return &g_harmony_icons[slot];
+}
+
 static void dock_draw_tile_icon_locked(uint8_t *base, size_t bpr, int W, int H,
                                        const dock_tile_t *t, int tx, int ty, int sz, int pressed)
 {
@@ -1943,7 +2014,22 @@ static void dock_draw_tile_icon_locked(uint8_t *base, size_t bpr, int W, int H,
         return;
     }
 
-    /* Real high-res bundle icon (Assets.car / CFBundleIconFile .icns / fallback .icns) */
+    /* 1. EdenOS CoreUI Harmony first-party app icon (Modern vs Classic) */
+    const char *hid = dock_harmony_icon_id(t->name, t->bundle_id);
+    if (hid != NULL) {
+        dock_harmony_icon_entry_t *hic = dock_load_harmony_icon_locked(hid, g_harmony_family);
+        if (hic && hic->pixels) {
+            int rad = (g_harmony_family == CUIHarmonyThemeFamilyClassic) ? (sz / 6) : (sz / 4);
+            fill_rrect(base, bpr, W, H, tx + 1, ty + 3, sz - 2, sz - 1, rad, 6, 10, 22, g_dark_mode ? 84 : 52);
+            dock_blit_premul_scaled(base, bpr, W, H, hic->pixels, hic->dim, hic->dim,
+                                    tx, ty, sz, sz);
+            if (pressed)
+                fill_rrect(base, bpr, W, H, tx, ty, sz, sz, rad, 10, 16, 28, 72);
+            return;
+        }
+    }
+
+    /* 2. Real high-res bundle icon (Assets.car / CFBundleIconFile .icns / fallback .icns) */
     dock_icon_entry_t *ic = t->app_path[0] ? dock_load_icon_locked(t->app_path) : NULL;
     if (ic != NULL && ic->source_kind >= 1 && ic->source_kind <= 3) {
         int rad = sz / 4;
@@ -1955,7 +2041,7 @@ static void dock_draw_tile_icon_locked(uint8_t *base, size_t bpr, int W, int H,
         return;
     }
 
-    /* High-craft macOS squircle + CoreUI vector symbol for built-in/generic apps */
+    /* 3. Squircle + CoreUI vector symbol for generic apps */
     squircle_style_t st = dock_style_for_app(t->name, t->bundle_id, t->kind);
     dock_draw_squircle_icon_locked(base, bpr, W, H, tx, ty, sz, pressed, &st);
 }
@@ -2015,7 +2101,9 @@ static void dock_update_tooltip_locked(int show, const char *text, int anchor_lo
             g_cid, g_tip_wid,
             SLBackdropMaterialPopover,
             g_dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight,
-            20.0f, 8.0f, -1.0f);
+            g_harmony_blur ? 20.0f : 0.0f,
+            (g_harmony_family == CUIHarmonyThemeFamilyClassic) ? 4.0f : 8.0f,
+            -1.0f);
         (void)SLSSetWindowShadowAndRimParameters(g_cid, g_tip_wid, 10.0, 0.28, 0, 3, 1);
     }
 
@@ -2048,8 +2136,9 @@ static void dock_render_locked(void)
     dock_compute_layout_locked();
 
     int W = g_dock_w, H = g_dock_h;
-    int pill_y = DOCK_PILL_Y;
-    int pill_h = DOCK_PILL_H;
+    int is_classic = (g_harmony_family == CUIHarmonyThemeFamilyClassic);
+    int pill_h = is_classic ? 56 : DOCK_PILL_H;
+    int pill_y = is_classic ? (DOCK_HEIGHT - pill_h) : DOCK_PILL_Y;
     int pill_x = 6;
     int pill_w = W - 12;
     if (g_tile_count > 0) {
@@ -2063,7 +2152,9 @@ static void dock_render_locked(void)
         }
     }
 
-    /* 1. Update tight SkyLight frosted-glass Dock pill window (g_pill_wid, level 19) */
+    /* 1. Update tight SkyLight Dock backdrop window (g_pill_wid, level 19):
+     *    Harmony Modern = floating capsule (16pt radius, 6pt bottom margin)
+     *    Harmony Classic = anchored bottom shelf (6pt radius, flush to screen bottom) */
     if (g_pill_wid != 0) {
         int abs_px = g_dock_x + pill_x;
         int abs_py = g_dock_y + pill_y;
@@ -2073,28 +2164,46 @@ static void dock_render_locked(void)
             dock_set_window_bounds(g_pill_wid, abs_px, abs_py, pill_w, pill_h);
             pill_dirty = 1;
         }
-        if (g_pill_dark_applied != g_dark_mode) {
+        if (g_pill_dark_applied != g_dark_mode ||
+            g_pill_family_applied != (int)g_harmony_family ||
+            g_pill_blur_applied != (int)g_harmony_blur) {
             g_pill_dark_applied = g_dark_mode;
+            g_pill_family_applied = (int)g_harmony_family;
+            g_pill_blur_applied = (int)g_harmony_blur;
+            float corner_r = is_classic ? 6.0f : 16.0f;
+            float blur_r = g_harmony_blur ? (is_classic ? 20.0f : 28.0f) : 0.0f;
             (void)SLSWindowSetBackdropMaterial(
                 g_cid, g_pill_wid,
                 SLBackdropMaterialDock,
                 g_dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight,
-                28.0f, 17.5f, -1.0f);
-            (void)SLSSetWindowShadowAndRimParameters(g_cid, g_pill_wid, 18.0, 0.34, 0, 6, 1);
+                blur_r, corner_r, -1.0f);
+            (void)SLSSetWindowShadowAndRimParameters(g_cid, g_pill_wid,
+                                                     is_classic ? 10.0 : 18.0,
+                                                     is_classic ? 0.24 : 0.34,
+                                                     0, is_classic ? 3 : 6, 1);
             pill_dirty = 1;
         }
         if (pill_dirty)
             dock_sls_flush(g_pill_wid, pill_w, pill_h);
     }
 
-    /* 2. Draw transparent overlay (icons, thin separators, running dots, badges) onto g_wid */
+    /* 2. Draw transparent overlay (icons, Classic bevel rim, thin separators, running indicators, badges) */
     if (IOSurfaceLock(g_surf, 0, NULL) != KERN_SUCCESS) return;
     uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_surf);
     size_t bpr = IOSurfaceGetBytesPerRow(g_surf);
     memset(base, 0, bpr * (size_t)H);
 
+    /* Harmony Classic: crisp 1px top specular bevel rim along the anchored shelf */
+    if (is_classic && pill_w > 16) {
+        fill_rrect(base, bpr, W, H, pill_x + 4, pill_y, pill_w - 8, 1, 0,
+                   255, 255, 255, g_dark_mode ? 72 : 160);
+    }
+
+    uint8_t acc_r = 15, acc_g = 118, acc_b = 110;
+    dock_get_accent_rgb(&acc_r, &acc_g, &acc_b);
+
     int prev_group = -1;
-    int baseline_y = pill_y + pill_h - 11; /* bottom of resting icons above running dots */
+    int baseline_y = pill_y + pill_h - (is_classic ? 9 : 11); /* bottom of resting icons above indicators */
     int tip_show = 0;
     const char *tip_text = NULL;
     int tip_anchor_x = 0;
@@ -2132,14 +2241,13 @@ static void dock_render_locked(void)
 
         dock_draw_tile_icon_locked(base, bpr, W, H, t, tx, ty, sz, pressed);
 
-        /* Crisp 4px glowing running-indicator dot centered below active apps */
+        /* Running-app indicator: Harmony Modern 6x3pt accent capsule vs Classic 4x4pt dot */
         if (t->is_running && t->kind != DOCK_TILE_STACK_APPS && t->kind != DOCK_TILE_STACK_DOWNLOADS) {
-            int dot_y = pill_y + pill_h - 5;
-            if (g_dark_mode) {
-                fill_circle(base, bpr, W, H, t->local_x, dot_y, 3.2f, 220, 232, 255, 58);
-                fill_circle(base, bpr, W, H, t->local_x, dot_y, 2.0f, 240, 246, 255, 242);
+            int dot_y = pill_y + pill_h - (is_classic ? 4 : 5);
+            if (!is_classic) {
+                fill_rrect(base, bpr, W, H, t->local_x - 3, dot_y - 1, 6, 3, 1, acc_r, acc_g, acc_b, 245);
             } else {
-                fill_circle(base, bpr, W, H, t->local_x, dot_y, 2.0f, 28, 34, 46, 218);
+                fill_circle(base, bpr, W, H, t->local_x, dot_y, 2.0f, acc_r, acc_g, acc_b, 245);
             }
         }
 
@@ -2177,12 +2285,14 @@ static void dock_render_ctx_locked(void)
 {
     if (!g_ctx_surf || g_ctx_wid == 0 || !g_ctx_open) return;
 
-    /* Sync frosted glass appearance + tight bounds */
+    /* Sync Harmony backdrop appearance + tight bounds */
+    float ctx_rad = (g_harmony_family == CUIHarmonyThemeFamilyClassic) ? 4.0f : 10.0f;
+    float ctx_blur = g_harmony_blur ? 22.0f : 0.0f;
     (void)SLSWindowSetBackdropMaterial(
         g_cid, g_ctx_wid,
         SLBackdropMaterialMenu,
         g_dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight,
-        22.0f, 10.0f, -1.0f);
+        ctx_blur, ctx_rad, -1.0f);
     (void)SLSSetWindowShadowAndRimParameters(g_cid, g_ctx_wid, 14.0, 0.32, 0, 5, 1);
 
     int W = g_ctx_w, H = g_ctx_h;
@@ -2203,9 +2313,8 @@ static void dock_render_ctx_locked(void)
     uint8_t sep_g = g_dark_mode ? 255 : 0;
     uint8_t sep_b = g_dark_mode ? 255 : 0;
     uint8_t sep_a = g_dark_mode ? 38  : 30;
-    uint8_t sel_r = g_dark_mode ? 10  : 0;
-    uint8_t sel_g = g_dark_mode ? 132 : 122;
-    uint8_t sel_b = 255;
+    uint8_t sel_r = 15, sel_g = 118, sel_b = 110;
+    dock_get_accent_rgb(&sel_r, &sel_g, &sel_b);
 
     for (int i = 0; i < g_ctx_item_count; i++) {
         dock_ctx_item_t *it = &g_ctx_items[i];
@@ -2412,7 +2521,9 @@ static void dock_render_stack_locked(void)
         g_cid, g_stack_wid,
         SLBackdropMaterialPopover,
         g_dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight,
-        24.0f, 14.0f, -1.0f);
+        g_harmony_blur ? 24.0f : 0.0f,
+        (g_harmony_family == CUIHarmonyThemeFamilyClassic) ? 6.0f : 14.0f,
+        -1.0f);
     (void)SLSSetWindowShadowAndRimParameters(g_cid, g_stack_wid, 18.0, 0.36, 0, 6, 1);
 
     int W = g_stack_w, H = g_stack_h;
@@ -2433,9 +2544,8 @@ static void dock_render_stack_locked(void)
     uint8_t sep_g = g_dark_mode ? 255 : 0;
     uint8_t sep_b = g_dark_mode ? 255 : 0;
     uint8_t sep_a = g_dark_mode ? 34  : 26;
-    uint8_t sel_r = g_dark_mode ? 10  : 0;
-    uint8_t sel_g = g_dark_mode ? 132 : 122;
-    uint8_t sel_b = 255;
+    uint8_t sel_r = 15, sel_g = 118, sel_b = 110;
+    dock_get_accent_rgb(&sel_r, &sel_g, &sel_b);
 
     /* Header title + subtle right-aligned item count */
     const char *sname = (g_stack_kind == DOCK_TILE_STACK_DOWNLOADS) ? "Downloads" : "Applications";
@@ -3243,8 +3353,10 @@ int main(int argc, char **argv)
         }
     }
 
-    /* Observe live Light/Dark appearance changes */
-    g_dark_mode = dock_read_dark_mode_pref();
+    /* Observe live Harmony theme changes via notify + distributed center */
+    (void)notify_register_check("org.edenos.harmony.themeChanged", &g_harmony_notify_tok);
+    (void)dock_sync_harmony_state(&g_dark_mode, &g_harmony_family, &g_harmony_accent, &g_harmony_blur);
+    g_last_sls_dark = g_dark_mode;
     CFNotificationCenterRef dist = CFNotificationCenterGetDistributedCenter();
     if (dist != NULL) {
         CFNotificationCenterAddObserver(
@@ -3307,11 +3419,18 @@ int main(int argc, char **argv)
             }
         }
 
-        /* Poll SkyLight window list, cursor-hover sanity & AppleInterfaceStyle every ~220ms */
+        /* Poll SkyLight window list, cursor-hover sanity & Harmony notifications every ~220ms */
         if (now_ms - last_poll_ms >= 220) {
             last_poll_ms = now_ms;
-            int cur_dark = dock_resolve_dark_mode();
-            int theme_changed = (cur_dark != g_dark_mode);
+            int harmony_notified = 0;
+            if (g_harmony_notify_tok >= 0) {
+                int chk = 0;
+                if (notify_check(g_harmony_notify_tok, &chk) == NOTIFY_STATUS_OK && chk)
+                    harmony_notified = 1;
+            }
+            int cur_dark = g_dark_mode;
+            uint32_t cur_fam = g_harmony_family, cur_acc = g_harmony_accent, cur_blur = g_harmony_blur;
+            int theme_changed = dock_sync_harmony_state(&cur_dark, &cur_fam, &cur_acc, &cur_blur) || harmony_notified;
 
             /* Guard against stuck magnification or stale tooltip after rapid pointer sweeps */
             int hover_cleared = 0;
@@ -3340,6 +3459,10 @@ int main(int argc, char **argv)
                 last_wl_hash = cur_hash;
                 pthread_mutex_lock(&g_lock);
                 g_dark_mode = cur_dark;
+                g_last_sls_dark = cur_dark;
+                g_harmony_family = cur_fam;
+                g_harmony_accent = cur_acc;
+                g_harmony_blur = cur_blur;
                 if (wl_ok) dock_rebuild_tiles_locked(&cur);
                 dock_render_locked();
                 if (g_ctx_open) dock_render_ctx_locked();

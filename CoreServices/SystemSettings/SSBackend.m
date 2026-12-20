@@ -14,6 +14,7 @@
 #import <math.h>
 #import <net/if.h>
 #import <netinet/in.h>
+#import <notify.h>
 #import <pwd.h>
 #import <signal.h>
 #import <stdatomic.h>
@@ -41,9 +42,19 @@ typedef Boolean   (*SS_IOHIDSetPropFn)(CFTypeRef, CFStringRef, CFTypeRef);
 typedef CFTypeRef (*SS_IOHIDCopyPropFn)(CFTypeRef, CFStringRef);
 
 /* Dynamic SkyLight compositor bindings (exported by EdenOS SkyLight.framework). */
+typedef struct SS_SLHarmonyPreferences {
+    uint32_t mask;
+    uint32_t theme_family;
+    uint32_t accent_color;
+    uint32_t enable_backdrop_blur;
+    uint32_t reduce_motion;
+    uint32_t increase_contrast;
+} SS_SLHarmonyPreferences;
+
 typedef int (*SS_SLSMainConnectionIDFn)(void);
 typedef int (*SS_SLSSetAppearanceModeFn)(int, int);
 typedef int (*SS_SLSSetDisplayBackingScaleFactorFn)(unsigned int, double);
+typedef int (*SS_SLSSetHarmonyPreferencesFn)(int, const SS_SLHarmonyPreferences *);
 
 static void *SSResolveSkyLightSymbol(const char *name) {
     void *sym = dlsym(RTLD_DEFAULT, name);
@@ -352,6 +363,34 @@ static NSString *SSSysctlString(const char *name) {
 /* 2. Wallpaper & Appearance                                                 */
 /* ========================================================================= */
 
+- (void)_pushHarmonyPrefsToCompositorWithMask:(uint32_t)mask
+                                  themeFamily:(uint32_t)family
+                                  accentColor:(uint32_t)accent
+                           enableBackdropBlur:(uint32_t)blur {
+    SS_SLSMainConnectionIDFn slsMain = (SS_SLSMainConnectionIDFn)SSResolveSkyLightSymbol("SLSMainConnectionID");
+    SS_SLSSetHarmonyPreferencesFn slsSetHarm =
+        (SS_SLSSetHarmonyPreferencesFn)SSResolveSkyLightSymbol("SLSSetHarmonyPreferences");
+    if (slsMain && slsSetHarm) {
+        int cid = slsMain();
+        if (cid != 0) {
+            SS_SLHarmonyPreferences prefs;
+            memset(&prefs, 0, sizeof(prefs));
+            prefs.mask = mask;
+            prefs.theme_family = family;
+            prefs.accent_color = accent;
+            prefs.enable_backdrop_blur = blur;
+            (void)slsSetHarm(cid, &prefs);
+        }
+    }
+    notify_post("org.edenos.harmony.themeChanged");
+    [[NSDistributedNotificationCenter defaultCenter]
+        postNotificationName:SSAppleInterfaceThemeChangedNotification
+                      object:nil
+                    userInfo:nil
+          deliverImmediately:YES];
+    [SSTheme refreshFromSystem];
+}
+
 - (BOOL)isDarkMode {
     return [SSTheme isDarkMode];
 }
@@ -374,13 +413,90 @@ static NSString *SSSysctlString(const char *name) {
             (void)slsSetApp(cid, dark ? 1 : 0);
         }
     }
+    notify_post("org.edenos.harmony.themeChanged");
     [[NSDistributedNotificationCenter defaultCenter]
         postNotificationName:SSAppleInterfaceThemeChangedNotification
                       object:nil
-                    userInfo:@{ @"AppleInterfaceStyle": dark ? @"Dark" : @"Light" }
+                    userInfo:nil
           deliverImmediately:YES];
     [SSTheme refreshFromSystem];
     return synced ? YES : YES;
+}
+
+- (NSInteger)harmonyThemeFamily {
+    return [SSTheme harmonyThemeFamily];
+}
+
+- (BOOL)setHarmonyThemeFamily:(NSInteger)family {
+    uint32_t clamped = (family == 1) ? 1u : 0u;
+    CFStringRef val = (clamped == 1u) ? CFSTR("Classic") : CFSTR("Modern");
+    CFPreferencesSetValue(CFSTR("ThemeFamily"),
+                          val,
+                          CFSTR("org.edenos.Harmony"),
+                          kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"),
+                             kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    [self _pushHarmonyPrefsToCompositorWithMask:(1u << 0)
+                                    themeFamily:clamped
+                                    accentColor:(uint32_t)[self harmonyAccentColor]
+                             enableBackdropBlur:[self isBackdropBlurEnabled] ? 1u : 0u];
+    return YES;
+}
+
+- (NSInteger)harmonyAccentColor {
+    return [SSTheme harmonyAccentColor];
+}
+
+- (BOOL)setHarmonyAccentColor:(NSInteger)accent {
+    static const CFStringRef kAccentNames[6] = {
+        CFSTR("Teal"), CFSTR("Sage"), CFSTR("Amber"),
+        CFSTR("Terracotta"), CFSTR("Indigo"), CFSTR("Graphite")
+    };
+    uint32_t clamped = (accent >= 0 && accent < 6) ? (uint32_t)accent : 0u;
+    CFPreferencesSetValue(CFSTR("AccentColor"),
+                          kAccentNames[clamped],
+                          CFSTR("org.edenos.Harmony"),
+                          kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"),
+                             kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    [self _pushHarmonyPrefsToCompositorWithMask:(1u << 1)
+                                    themeFamily:(uint32_t)[self harmonyThemeFamily]
+                                    accentColor:clamped
+                             enableBackdropBlur:[self isBackdropBlurEnabled] ? 1u : 0u];
+    return YES;
+}
+
+- (BOOL)isBackdropBlurEnabled {
+    return [SSTheme isBackdropBlurEnabled];
+}
+
+- (BOOL)setBackdropBlurEnabled:(BOOL)enabled {
+    CFPreferencesSetValue(CFSTR("EnableBackdropBlur"),
+                          enabled ? kCFBooleanTrue : kCFBooleanFalse,
+                          CFSTR("org.edenos.Harmony"),
+                          kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"),
+                             kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    /* Mirror com.apple.universalaccess.reduceTransparency for third-party macOS apps. */
+    CFPreferencesSetValue(CFSTR("reduceTransparency"),
+                          enabled ? kCFBooleanFalse : kCFBooleanTrue,
+                          CFSTR("com.apple.universalaccess"),
+                          kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("com.apple.universalaccess"),
+                             kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    [self _pushHarmonyPrefsToCompositorWithMask:(1u << 2)
+                                    themeFamily:(uint32_t)[self harmonyThemeFamily]
+                                    accentColor:(uint32_t)[self harmonyAccentColor]
+                             enableBackdropBlur:enabled ? 1u : 0u];
+    return YES;
 }
 
 - (NSArray<NSString *> *)availableWallpaperPaths {

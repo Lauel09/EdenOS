@@ -79,6 +79,12 @@
 /* 2. Wallpaper & Appearance */
 - (BOOL)isDarkMode;
 - (BOOL)setDarkMode:(BOOL)dark;
+- (NSInteger)harmonyThemeFamily;
+- (BOOL)setHarmonyThemeFamily:(NSInteger)family;
+- (NSInteger)harmonyAccentColor;
+- (BOOL)setHarmonyAccentColor:(NSInteger)accent;
+- (BOOL)isBackdropBlurEnabled;
+- (BOOL)setBackdropBlurEnabled:(BOOL)enabled;
 - (NSArray<NSString *> *)availableWallpaperPaths;
 - (NSString *)selectedWallpaperPath;
 - (BOOL)setSelectedWallpaperPath:(NSString *)path;

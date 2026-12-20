@@ -186,7 +186,7 @@ typedef struct sui_msg_query_ex_rep {
 /* Extended P7-T19 shell UX menu bar & mutual-exclusion opcodes (ABI-additive) */
 #define SUI_MSG_QUERY_UX          62009
 
-#define SUI_ACT_OPEN_MENU         8u   /* arg1 = top-level menu index (0=Apple, 1=App, 2..=File/Edit/...) */
+#define SUI_ACT_OPEN_MENU         8u   /* arg1 = top-level menu index (0=Eden, 1=App, 2..=File/Edit/...) */
 #define SUI_ACT_SCRUB_MENU        9u   /* arg1 = top-level menu index (atomic hover-scrub switch) */
 #define SUI_ACT_OPEN_SUBMENU      10u  /* arg1 = row index inside active menu */
 #define SUI_ACT_DISMISS_ALL       11u  /* dismiss any open menu, submenu, and popover */

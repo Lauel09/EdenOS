@@ -8,21 +8,30 @@ NSString *const FLThemeChangedNotification = @"FLThemeChangedNotification";
 NSString *const FLAppleInterfaceThemeChangedNotification = @"AppleInterfaceThemeChangedNotification";
 
 BOOL FLIsDarkMode(void) {
-    CFPreferencesSynchronize(kCFPreferencesAnyApplication,
-                             kCFPreferencesCurrentUser,
-                             kCFPreferencesAnyHost);
-    CFPropertyListRef val = CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"),
-                                                   kCFPreferencesAnyApplication,
-                                                   kCFPreferencesCurrentUser,
-                                                   kCFPreferencesAnyHost);
-    BOOL isDark = NO;
-    if (val != NULL) {
-        if (CFGetTypeID(val) == CFStringGetTypeID()) {
-            isDark = (CFStringCompare((CFStringRef)val, CFSTR("Dark"), kCFCompareCaseInsensitive) == kCFCompareEqualTo);
-        }
-        CFRelease(val);
+    SEL refSel = NSSelectorFromString(@"_refreshSystemAppearance");
+    if ([NSAppearance respondsToSelector:refSel]) {
+        ((void (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:refSel])([NSAppearance class], refSel);
     }
-    return isDark;
+    NSAppearance *app = nil;
+    SEL sysSel = NSSelectorFromString(@"_systemAppearance");
+    if ([NSAppearance respondsToSelector:sysSel]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        app = [NSAppearance performSelector:sysSel];
+#pragma clang diagnostic pop
+    }
+    if (!app && NSApp) {
+        app = [NSApp effectiveAppearance];
+    }
+    if (!app) {
+        app = [NSAppearance currentAppearance];
+    }
+    if (!app) return NO;
+    NSAppearanceName best = [app bestMatchFromAppearancesWithNames:@[
+        NSAppearanceNameAqua,
+        NSAppearanceNameDarkAqua
+    ]];
+    return [best isEqualToString:NSAppearanceNameDarkAqua];
 }
 
 void FLApplyAppearance(BOOL dark, NSWindow * _Nullable window) {

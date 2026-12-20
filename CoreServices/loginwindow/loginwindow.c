@@ -1263,10 +1263,15 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
     lw_win_set_level(carender, ui.wid, is_lock ? LW_SHIELDING_LEVEL : LW_LOGIN_LEVEL,
                      is_lock ? 0 : 1);
     if (is_lock) {
+        SLHarmonyPreferences hprefs;
+        memset(&hprefs, 0, sizeof(hprefs));
+        (void)SLSGetHarmonyPreferences(ui.cid, &hprefs);
+        float lock_blur = hprefs.enable_backdrop_blur ? 32.0f : 0.0f;
+        float lock_tint = hprefs.enable_backdrop_blur ? 0.42f : 0.58f;
         (void)SLSWindowSetBackdropMaterial(ui.cid, ui.wid,
                                            SLBackdropMaterialFullScreenUI,
                                            SLBackdropAppearanceDark,
-                                           32.0f, 0.0f, 0.42f);
+                                           lock_blur, 0.0f, lock_tint);
     } else {
         (void)SLSWindowSetBackdropMaterial(ui.cid, ui.wid,
                                            SLBackdropMaterialNone,

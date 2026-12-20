@@ -37,7 +37,7 @@ static NSString *FLFormatDateValue(NSDate *date) {
     item.path = path;
     NSString *name = [path lastPathComponent];
     if (name.length == 0 || [path isEqualToString:@"/"]) {
-        name = @"Macintosh HD";
+        name = @"EdenOS";
     }
     item.name = name;
     item.isHidden = [name hasPrefix:@"."];
@@ -196,7 +196,7 @@ static NSString *FLFormatDateValue(NSDate *date) {
 
 + (NSString *)displayTitleForPath:(NSString *)path {
     if (!path || path.length == 0 || [path isEqualToString:@"/"]) {
-        return @"Macintosh HD";
+        return @"EdenOS";
     }
     NSString *clean = [path stringByStandardizingPath];
     if ([clean isEqualToString:[self trashDirectory]]) {
@@ -250,7 +250,7 @@ static NSString *FLFormatDateValue(NSDate *date) {
 + (NSArray<FLSidebarItem *> *)locationSidebarItems {
     NSMutableArray<FLSidebarItem *> *items = [NSMutableArray array];
 
-    [items addObject:[FLSidebarItem itemWithTitle:@"Macintosh HD"
+    [items addObject:[FLSidebarItem itemWithTitle:@"EdenOS"
                                              path:@"/"
                                        symbolName:@"externaldrive"
                                           section:FLSidebarSectionLocations

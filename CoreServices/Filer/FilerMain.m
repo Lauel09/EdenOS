@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// FilerMain.m -- EdenOS native macOS Finder-equivalent file manager (Filer.app).
+// FilerMain.m -- EdenOS native Harmony file manager (Atlas.app).
 
 #import <Cocoa/Cocoa.h>
 #import "FLBrowserController.h"
@@ -40,21 +40,21 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
 - (void)_buildMainMenu {
     NSMenu *mainMenu = [[NSMenu alloc] initWithTitle:@"MainMenu"];
 
-    /* Filer menu */
-    NSMenuItem *appItem = [[NSMenuItem alloc] initWithTitle:@"Filer" action:NULL keyEquivalent:@""];
-    NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"Filer"];
-    [appMenu addItemWithTitle:@"About Filer" action:@selector(showAboutFiler:) keyEquivalent:@""];
+    /* Atlas menu */
+    NSMenuItem *appItem = [[NSMenuItem alloc] initWithTitle:@"Atlas" action:NULL keyEquivalent:@""];
+    NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"Atlas"];
+    [appMenu addItemWithTitle:@"About Atlas" action:@selector(showAboutFiler:) keyEquivalent:@""];
     [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:@"Empty Trash" action:@selector(menuEmptyTrash:) keyEquivalent:@""];
     [appMenu addItem:[NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle:@"Quit Filer" action:@selector(terminate:) keyEquivalent:@"q"];
+    [appMenu addItemWithTitle:@"Quit Atlas" action:@selector(terminate:) keyEquivalent:@"q"];
     [appItem setSubmenu:appMenu];
     [mainMenu addItem:appItem];
 
     /* File menu */
     NSMenuItem *fileItem = [[NSMenuItem alloc] initWithTitle:@"File" action:NULL keyEquivalent:@""];
     NSMenu *fileMenu = [[NSMenu alloc] initWithTitle:@"File"];
-    [fileMenu addItemWithTitle:@"New Filer Window" action:@selector(menuNewWindow:) keyEquivalent:@"n"];
+    [fileMenu addItemWithTitle:@"New Atlas Window" action:@selector(menuNewWindow:) keyEquivalent:@"n"];
     NSMenuItem *newFolderItem = [fileMenu addItemWithTitle:@"New Folder" action:@selector(menuNewFolder:) keyEquivalent:@"N"];
     [newFolderItem setKeyEquivalentModifierMask:(NSEventModifierFlagCommand | NSEventModifierFlagShift)];
     [fileMenu addItem:[NSMenuItem separatorItem]];
@@ -103,7 +103,7 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     [goMenu addItemWithTitle:@"Documents" action:@selector(menuGoDocuments:) keyEquivalent:@""];
     [goMenu addItemWithTitle:@"Downloads" action:@selector(menuGoDownloads:) keyEquivalent:@""];
     [goMenu addItemWithTitle:@"Home" action:@selector(menuGoHome:) keyEquivalent:@""];
-    [goMenu addItemWithTitle:@"Macintosh HD" action:@selector(menuGoRoot:) keyEquivalent:@""];
+    [goMenu addItemWithTitle:@"EdenOS" action:@selector(menuGoRoot:) keyEquivalent:@""];
     [goItem setSubmenu:goMenu];
     [mainMenu addItem:goItem];
 
@@ -123,8 +123,8 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
 - (void)showAboutFiler:(id)sender {
     (void)sender;
     NSAlert *a = [[NSAlert alloc] init];
-    [a setMessageText:@"Filer"];
-    [a setInformativeText:@"EdenOS Native File Manager\nVersion 14.0"];
+    [a setMessageText:@"Atlas"];
+    [a setInformativeText:@"EdenOS Harmony File Manager\nVersion 14.0"];
     [a runModal];
 }
 
@@ -175,14 +175,9 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
 }
 
 - (void)_onDistributedThemeChanged:(NSNotification *)note {
-    NSString *style = nil;
-    if ([note.userInfo[@"AppleInterfaceStyle"] isKindOfClass:[NSString class]]) {
-        style = [(NSString *)note.userInfo[@"AppleInterfaceStyle"] copy];
-    }
+    (void)note;
     dispatch_block_t work = ^{
-        BOOL dark = (style.length > 0)
-            ? ([style caseInsensitiveCompare:@"Dark"] == NSOrderedSame)
-            : FLIsDarkMode();
+        BOOL dark = FLIsDarkMode();
         for (FLBrowserController *c in self.controllers) {
             [c applyThemeWithDarkMode:dark];
         }

@@ -12,13 +12,19 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 
 + (instancetype)currentTheme;
 + (BOOL)isDarkMode;
++ (NSInteger)harmonyThemeFamily;
++ (NSInteger)harmonyAccentColor;
++ (BOOL)isBackdropBlurEnabled;
 + (void)refreshFromSystem;
 + (void)refreshWithExplicitDarkMode:(BOOL)dark;
 + (NSAppearance *)currentAppearance;
 + (void)applyAppearanceToWindow:(NSWindow *)window;
 
 @property (nonatomic, readonly) BOOL dark;
-@property (nonatomic, readonly) NSAppearance *appearance;
+@property (nonatomic, readonly) NSInteger themeFamily;
+@property (nonatomic, readonly) NSInteger accentIndex;
+@property (nonatomic, readonly) BOOL backdropBlurEnabled;
+@property (nonatomic, readonly, strong) NSAppearance *appearance;
 @property (nonatomic, readonly) NSColor *windowBackground;
 @property (nonatomic, readonly) NSColor *sidebarBackground;
 @property (nonatomic, readonly) NSColor *detailBackground;

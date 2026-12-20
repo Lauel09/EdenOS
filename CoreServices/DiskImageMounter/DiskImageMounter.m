@@ -637,21 +637,21 @@ static int da_unmount_bsd_device(const char *bsd_path) {
 /* -------------------------------------------------------------------------- */
 
 static BOOL dmg_is_dark_mode(void) {
-    CFPreferencesSynchronize(kCFPreferencesAnyApplication,
-                             kCFPreferencesCurrentUser,
-                             kCFPreferencesAnyHost);
-    CFPropertyListRef val = CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"),
-                                                   kCFPreferencesAnyApplication,
-                                                   kCFPreferencesCurrentUser,
-                                                   kCFPreferencesAnyHost);
-    BOOL isDark = NO;
-    if (val != NULL) {
-        if (CFGetTypeID(val) == CFStringGetTypeID()) {
-            isDark = (CFStringCompare((CFStringRef)val, CFSTR("Dark"), kCFCompareCaseInsensitive) == kCFCompareEqualTo);
-        }
-        CFRelease(val);
+    SEL refSel = NSSelectorFromString(@"_refreshSystemAppearance");
+    if ([NSAppearance respondsToSelector:refSel]) {
+        ((void (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:refSel])([NSAppearance class], refSel);
     }
-    return isDark;
+    NSAppearance *app = nil;
+    SEL sysSel = NSSelectorFromString(@"_systemAppearance");
+    if ([NSAppearance respondsToSelector:sysSel]) {
+        app = [NSAppearance performSelector:sysSel];
+    }
+    if (!app && NSApp) app = [NSApp effectiveAppearance];
+    if (!app) app = [NSAppearance currentAppearance];
+    if (!app) return NO;
+    NSAppearanceName best = [app bestMatchFromAppearancesWithNames:[NSArray arrayWithObjects:
+        NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
+    return [best isEqualToString:NSAppearanceNameDarkAqua];
 }
 
 /* EdenOS AppKit NSTextAlignment enum: Left=0, Right=1, Center=2 */
@@ -1196,16 +1196,11 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
 }
 
 - (void)systemThemeDidChange:(NSNotification *)note {
-    NSNumber *darkObj = nil;
-    id styleObj = [note.userInfo objectForKey:@"AppleInterfaceStyle"];
-    if ([styleObj isKindOfClass:[NSString class]]) {
-        BOOL isDark = ([(NSString *)styleObj caseInsensitiveCompare:@"Dark"] == NSOrderedSame);
-        darkObj = [NSNumber numberWithBool:isDark];
-    }
+    (void)note;
     if ([NSThread isMainThread]) {
-        [self applyThemeModeDark:darkObj];
+        [self applyThemeModeDark:nil];
     } else {
-        [self performSelectorOnMainThread:@selector(applyThemeModeDark:) withObject:darkObj waitUntilDone:NO];
+        [self performSelectorOnMainThread:@selector(applyThemeModeDark:) withObject:nil waitUntilDone:NO];
     }
 }
 
@@ -1220,9 +1215,9 @@ static void gui_progress_cb(uint64_t copied, uint64_t total, void *ctx) {
             if (hasArm && hasX86) {
                 label = @"Universal (arm64 + x86_64)";
             } else if (hasArm) {
-                label = @"Apple Silicon (arm64)";
+                label = @"EdenOS ARM64 (arm64)";
             } else if (hasX86) {
-                label = @"Intel (x86_64)";
+                label = @"EdenOS x86_64 (amd64)";
             } else {
                 label = [NSString stringWithFormat:@"Native (%s)", found && found[0] ? found : _session->_archResult.expected_arch];
             }

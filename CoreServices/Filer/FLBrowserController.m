@@ -479,7 +479,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
     NSString *std = [(self.currentPath ?: @"/") stringByStandardizingPath];
     NSMutableArray<NSString *> *parts = [NSMutableArray arrayWithObject:@"/"];
-    NSMutableArray<NSString *> *labels = [NSMutableArray arrayWithObject:@"Macintosh HD"];
+    NSMutableArray<NSString *> *labels = [NSMutableArray arrayWithObject:@"EdenOS"];
 
     if (![std isEqualToString:@"/"]) {
         NSArray<NSString *> *comps = [std pathComponents];
@@ -500,7 +500,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     for (NSUInteger i = 0; i < parts.count; i++) {
         BOOL isLast = (i + 1 == parts.count);
         NSString *symName = (i == 0) ? @"externaldrive" : @"folder.fill";
-        NSColor *iconCol = (i == 0) ? [NSColor secondaryLabelColor] : [NSColor systemBlueColor];
+        NSColor *iconCol = (i == 0) ? [NSColor secondaryLabelColor] : [NSColor controlAccentColor];
         NSImage *icon = FLSystemSymbolImage(symName, 12.0, iconCol);
 
         NSString *lbl = labels[i];
@@ -577,7 +577,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     NSString *s = self.statusText ?: @"";
     NSSize sz = [s sizeWithAttributes:attrs];
     CGFloat tx = MAX(12.0, floor((b.size.width - sz.width) * 0.5));
-    CGFloat ty = floor((b.size.height - sz.height) * 0.5);
+    CGFloat ty = floor((b.size.height - sz.height) * 0.5) + 1.0;
     [s drawAtPoint:NSMakePoint(tx, ty) withAttributes:attrs];
 }
 
@@ -694,7 +694,12 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 }
 
 - (void)_buildWindow {
-    NSRect winRect = NSMakeRect(160, 118, 960, 584);
+    CGFloat wx = 160.0, wy = 118.0;
+    const char *envX = getenv("ATLAS_WINDOW_X");
+    const char *envY = getenv("ATLAS_WINDOW_Y");
+    if (envX && envX[0]) wx = (CGFloat)atof(envX);
+    if (envY && envY[0]) wy = (CGFloat)atof(envY);
+    NSRect winRect = NSMakeRect(wx, wy, 960, 584);
     NSUInteger style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                        NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
 
@@ -702,7 +707,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
                                               styleMask:style
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
-    [self.window setTitle:@"Filer"];
+    [self.window setTitle:@"Atlas"];
     [self.window setMinSize:NSMakeSize(760, 480)];
     [self.window setDelegate:self];
     FLApplyAppearance(FLIsDarkMode(), self.window);
@@ -847,11 +852,11 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (void)_buildBottomBarsInContainer:(NSView *)container {
     NSRect cb = [container bounds];
 
-    self.statusBarView = [[FLStatusBarView alloc] initWithFrame:NSMakeRect(0, 0, cb.size.width, 24.0)];
+    self.statusBarView = [[FLStatusBarView alloc] initWithFrame:NSMakeRect(0, 0, cb.size.width, 26.0)];
     [self.statusBarView setAutoresizingMask:(NSViewWidthSizable | NSViewMaxYMargin)];
     [container addSubview:self.statusBarView];
 
-    self.pathBarView = [[FLPathBarView alloc] initWithFrame:NSMakeRect(0, 24.0, cb.size.width, 26.0)];
+    self.pathBarView = [[FLPathBarView alloc] initWithFrame:NSMakeRect(0, 26.0, cb.size.width, 26.0)];
     self.pathBarView.target = self;
     self.pathBarView.navigateAction = @selector(_pathBarClicked:);
     [self.pathBarView setAutoresizingMask:(NSViewWidthSizable | NSViewMaxYMargin)];
@@ -860,7 +865,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 - (void)_buildContentViewsInContainer:(NSView *)container {
     NSRect cb = [container bounds];
-    CGFloat bottomH = 50.0;
+    CGFloat bottomH = 52.0;
     CGFloat topH = 50.0;
     NSRect contentRect = NSMakeRect(0, bottomH, cb.size.width, MAX(120.0, cb.size.height - topH - bottomH));
 
@@ -1033,7 +1038,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.pathBarView setNeedsDisplay:YES];
 
     NSString *title = [FLFileModel displayTitleForPath:std];
-    [self.window setTitle:[NSString stringWithFormat:@"Filer — %@", title]];
+    [self.window setTitle:[NSString stringWithFormat:@"Atlas — %@", title]];
     self.toolbarContent.folderTitle = title;
 
     BOOL isTrash = [[std stringByStandardizingPath] isEqualToString:[[FLFileModel trashDirectory] stringByStandardizingPath]];

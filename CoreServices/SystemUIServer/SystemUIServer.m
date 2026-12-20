@@ -6,7 +6,7 @@
  *    with transparent premultiplied BGRA surfaces (zero opaque hacks)
  *  - CoreUI vector system symbols (CUICopyTintedSystemSymbolImage at 1x/2x Retina scale)
  *  - Crisp CoreText + CoreGraphics Retina typography with exact baseline centering & shortcut hints
- *  - Live Light / Dark theme awareness (AppleInterfaceStyle + AppleInterfaceThemeChangedNotification)
+ *  - Live Light / Dark & Harmony theme awareness (SkyLight Harmony prefs + org.edenos.harmony.themeChanged)
  *  - Interactive right-side status items & floating popovers wired to live P7-T7 backends:
  *      * Sound (CoreAudio HAL volume/mute + AudioObjectAddPropertyListener live sync)
  *      * Network / Wi-Fi (getifaddrs + SystemConfiguration DNS + CoreWLAN)
@@ -29,6 +29,8 @@
 #include <signal.h>
 #include <pthread.h>
 #include <dlfcn.h>
+#include <notify.h>
+#import <CoreUI/HarmonyTheme.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <arpa/inet.h>
@@ -124,7 +126,7 @@ static IOSurfaceRef g_submenu_surf = NULL;
 static int g_submenu_surf_h = 0;
 static sui_menubar_title_t g_mb_titles[SUI_MAX_MENUBAR_TITLES];
 static int g_mb_title_count = 0;
-static char g_mb_active_app[64] = "Finder";
+static char g_mb_active_app[64] = "Atlas";
 static char g_mb_active_menu[256] = "File  Edit  View  Window  Help";
 static int g_active_menu_idx = -1;
 static int g_menu_hover_row = -1;
@@ -164,8 +166,11 @@ static int g_hover_builtin = 0; /* 0=none, 1..4 = SUI_POPOVER_* */
 
 /* Live system state */
 static int g_dark_mode = 0;
-static int g_last_pref_dark = -1;
 static int g_last_sls_dark = -1;
+static uint32_t g_harmony_family = CUIHarmonyThemeFamilyModern;
+static uint32_t g_harmony_accent = CUIHarmonyAccentTeal;
+static uint32_t g_harmony_blur = 0;
+static int g_harmony_notify_tok = -1;
 static char g_clock_str[24] = "Sat 12:00 AM";
 static char g_date_str[48]  = "Saturday, January 1, 2026";
 static char g_tz_str[32]    = "UTC";
@@ -766,34 +771,47 @@ static int sui_draw_symbol_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
 
 /* ---- SkyLight Frosted Glass Material & Shadow Setup (P7-VF1) ---- */
 
+static void sui_get_accent_rgb(uint8_t *out_r, uint8_t *out_g, uint8_t *out_b)
+{
+    double r = 0.059, g = 0.463, b = 0.431, a = 1.0;
+    CUIHarmonyAppearance app = g_dark_mode ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight;
+    (void)CUIHarmonyThemeGetAccentColor((CUIHarmonyAccent)g_harmony_accent, app, true, &r, &g, &b, &a);
+    if (out_r) *out_r = (uint8_t)(r * 255.0 + 0.5);
+    if (out_g) *out_g = (uint8_t)(g * 255.0 + 0.5);
+    if (out_b) *out_b = (uint8_t)(b * 255.0 + 0.5);
+}
+
 static void sui_apply_window_materials_locked(void)
 {
     if (g_cid == 0) return;
     int32_t app = g_dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight;
+    float pop_rad = (g_harmony_family == CUIHarmonyThemeFamilyClassic) ? 5.0f : 11.0f;
+    float menu_rad = (g_harmony_family == CUIHarmonyThemeFamilyClassic) ? 4.0f : 9.0f;
+    float blur_r = g_harmony_blur ? 24.0f : 0.0f;
 
     if (g_wid != 0) {
         (void)SLSWindowSetBackdropMaterial(g_cid, g_wid,
                                            SLBackdropMaterialMenu, app,
-                                           0.0f, 0.0f, -1.0f);
+                                           blur_r, 0.0f, -1.0f);
     }
     if (g_pop_wid != 0) {
         (void)SLSWindowSetBackdropMaterial(g_cid, g_pop_wid,
                                            SLBackdropMaterialPopover, app,
-                                           0.0f, 11.0f, -1.0f);
+                                           blur_r, pop_rad, -1.0f);
         (void)SLSSetWindowShadowAndRimParameters(g_cid, g_pop_wid,
                                                  18.0, 0.42, 0, 8, 0);
     }
     if (g_menu_wid != 0) {
         (void)SLSWindowSetBackdropMaterial(g_cid, g_menu_wid,
                                            SLBackdropMaterialMenu, app,
-                                           0.0f, 9.0f, -1.0f);
+                                           blur_r, menu_rad, -1.0f);
         (void)SLSSetWindowShadowAndRimParameters(g_cid, g_menu_wid,
                                                  16.0, 0.38, 0, 6, 0);
     }
     if (g_submenu_wid != 0) {
         (void)SLSWindowSetBackdropMaterial(g_cid, g_submenu_wid,
                                            SLBackdropMaterialMenu, app,
-                                           0.0f, 9.0f, -1.0f);
+                                           blur_r, menu_rad, -1.0f);
         (void)SLSSetWindowShadowAndRimParameters(g_cid, g_submenu_wid,
                                                  16.0, 0.38, 0, 6, 0);
     }
@@ -823,49 +841,7 @@ static void sui_ensure_menu_surface_locked(CGSWindowID wid, IOSurfaceRef *io_sur
     }
 }
 
-/* ---- Appearance / Theme (AppleInterfaceStyle + Distributed Notification) ---- */
-
-static int sui_read_dark_mode_pref(void)
-{
-    int dark = -1;
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    const char *home = getenv("HOME");
-    if (!home || !home[0]) home = "/var/root";
-    char gpath[512];
-    snprintf(gpath, sizeof(gpath), "%s/Library/Preferences/.GlobalPreferences.plist", home);
-    NSDictionary *gp = [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithUTF8String:gpath]];
-    if (gp && [gp isKindOfClass:[NSDictionary class]]) {
-        id style = [gp objectForKey:@"AppleInterfaceStyle"];
-        if (style && [style isKindOfClass:[NSString class]]) {
-            const char *s = [(NSString *)style UTF8String];
-            dark = (s && strcasecmp(s, "Dark") == 0) ? 1 : 0;
-        } else {
-            dark = 0;
-        }
-    }
-    [pool release];
-    if (dark >= 0) return dark;
-
-    dark = 0;
-    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
-    CFPropertyListRef val = CFPreferencesCopyAppValue(
-        CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication);
-    if (!val) {
-        CFPreferencesAppSynchronize(CFSTR("NSGlobalDomain"));
-        val = CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"), CFSTR("NSGlobalDomain"));
-    }
-    if (val) {
-        if (CFGetTypeID(val) == CFStringGetTypeID()) {
-            char buf[32] = "";
-            if (CFStringGetCString((CFStringRef)val, buf, sizeof(buf), kCFStringEncodingUTF8)) {
-                if (strcasecmp(buf, "Dark") == 0)
-                    dark = 1;
-            }
-        }
-        CFRelease(val);
-    }
-    return dark;
-}
+/* ---- Appearance / Harmony Theme (SkyLight + org.edenos.harmony.themeChanged) ---- */
 
 static int sui_query_sls_dark_mode(void)
 {
@@ -894,26 +870,30 @@ static int sui_query_sls_dark_mode(void)
     return dark;
 }
 
-static int sui_resolve_dark_mode(int *out_push_sls)
+static int sui_sync_harmony_prefs(int *out_dark, uint32_t *out_family,
+                                  uint32_t *out_accent, uint32_t *out_blur)
 {
-    if (out_push_sls) *out_push_sls = 0;
-    int pref_dark = sui_read_dark_mode_pref();
-    int sls_dark = sui_query_sls_dark_mode();
-    if (g_last_pref_dark < 0) {
-        g_last_pref_dark = pref_dark;
-        g_last_sls_dark = sls_dark;
-        return (sls_dark >= 0) ? sls_dark : pref_dark;
+    int dark = sui_query_sls_dark_mode();
+    if (dark < 0) dark = g_dark_mode;
+    uint32_t fam = g_harmony_family;
+    uint32_t acc = g_harmony_accent;
+    uint32_t blur = g_harmony_blur;
+    if (g_cid != 0) {
+        SLHarmonyPreferences hp;
+        memset(&hp, 0, sizeof(hp));
+        if (SLSGetHarmonyPreferences(g_cid, &hp) == kSLSErrorSuccess) {
+            fam = hp.theme_family;
+            acc = hp.accent_color;
+            blur = hp.enable_backdrop_blur ? 1u : 0u;
+        }
     }
-    if (pref_dark != g_last_pref_dark) {
-        g_last_pref_dark = pref_dark;
-        if (out_push_sls) *out_push_sls = 1;
-        return pref_dark;
-    }
-    if (sls_dark >= 0 && sls_dark != g_last_sls_dark) {
-        g_last_sls_dark = sls_dark;
-        return sls_dark;
-    }
-    return g_dark_mode;
+    int changed = (dark != g_dark_mode || fam != g_harmony_family ||
+                   acc != g_harmony_accent || blur != g_harmony_blur);
+    if (out_dark) *out_dark = dark;
+    if (out_family) *out_family = fam;
+    if (out_accent) *out_accent = acc;
+    if (out_blur) *out_blur = blur;
+    return changed;
 }
 
 static void sui_apply_appearance_toggle(int new_dark)
@@ -931,7 +911,6 @@ static void sui_apply_appearance_toggle(int new_dark)
     if (g_cid != 0)
         (void)SLSSetAppearanceMode(g_cid, new_dark);
 
-    g_last_pref_dark = new_dark;
     g_last_sls_dark = new_dark;
 
     pthread_mutex_lock(&g_lock);
@@ -951,6 +930,7 @@ static void sui_apply_appearance_toggle(int new_dark)
         sui_render_submenu_locked();
     pthread_mutex_unlock(&g_lock);
 
+    notify_post("org.edenos.harmony.themeChanged");
     CFNotificationCenterRef dist = CFNotificationCenterGetDistributedCenter();
     if (dist != NULL) {
         CFNotificationCenterPostNotification(
@@ -968,13 +948,15 @@ static void sui_theme_changed_cb(CFNotificationCenterRef center,
                                  CFDictionaryRef userInfo)
 {
     (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
-    int dark = sui_read_dark_mode_pref();
-    if (g_cid != 0)
-        (void)SLSSetAppearanceMode(g_cid, dark);
-    g_last_pref_dark = dark;
+    int dark = g_dark_mode;
+    uint32_t fam = g_harmony_family, acc = g_harmony_accent, blur = g_harmony_blur;
+    (void)sui_sync_harmony_prefs(&dark, &fam, &acc, &blur);
     g_last_sls_dark = dark;
     pthread_mutex_lock(&g_lock);
     g_dark_mode = dark;
+    g_harmony_family = fam;
+    g_harmony_accent = acc;
+    g_harmony_blur = blur;
     g_theme_change_count++;
     sui_invalidate_sym_cache_locked();
     sui_apply_window_materials_locked();
@@ -986,7 +968,8 @@ static void sui_theme_changed_cb(CFNotificationCenterRef center,
     if (g_active_submenu_row >= 0)
         sui_render_submenu_locked();
     pthread_mutex_unlock(&g_lock);
-    fprintf(stderr, "SYSTEMUISERVER: observed AppleInterfaceThemeChangedNotification dark=%d\n", dark);
+    fprintf(stderr, "SYSTEMUISERVER: observed Harmony theme change dark=%d family=%u accent=%u blur=%u\n",
+            dark, fam, acc, blur);
 }
 
 /* ---- CoreAudio HAL Live Mixer & Property Listener ---- */
@@ -1234,13 +1217,14 @@ static void sui_refresh_system_status(int include_wifi_scan)
 {
     sui_refresh_clock_only();
 
-    /* 1. Theme (reconcile .GlobalPreferences + live SkyLightServer dark_mode) */
-    int push_sls = 0;
-    int dark = sui_resolve_dark_mode(&push_sls);
-    if (push_sls && g_cid != 0) {
-        (void)SLSSetAppearanceMode(g_cid, dark);
-        g_last_sls_dark = dark;
-    }
+    /* 1. Theme (sync live SkyLightServer Harmony state) */
+    int dark = g_dark_mode;
+    uint32_t fam = g_harmony_family, acc = g_harmony_accent, blur = g_harmony_blur;
+    (void)sui_sync_harmony_prefs(&dark, &fam, &acc, &blur);
+    g_last_sls_dark = dark;
+    g_harmony_family = fam;
+    g_harmony_accent = acc;
+    g_harmony_blur = blur;
 
     /* 2. Network / Wi-Fi (CoreWLAN + SystemConfiguration + getifaddrs) */
     int wifi = 0, net = 0, rssi = 0;
@@ -1740,9 +1724,8 @@ static void sui_render_locked(void)
         it->local_w = iw;
         if (do_draw) {
             int hovered = ((int)it->item_id == g_hover_item_id);
-            uint8_t acc_r = g_dark_mode ? 10 : 0;
-            uint8_t acc_g = g_dark_mode ? 132 : 122;
-            uint8_t acc_b = 255;
+            uint8_t acc_r = 15, acc_g = 118, acc_b = 110;
+            sui_get_accent_rgb(&acc_r, &acc_g, &acc_b);
             fill_rounded_rect_pt(base, bpr, W_px, H_px, rx, 3, iw, H - 6, 4.5f,
                                  hovered ? acc_r : hl_r, hovered ? acc_g : hl_g, hovered ? acc_b : hl_b,
                                  hovered ? 96 : (g_dark_mode ? 22 : 16));
@@ -1794,9 +1777,8 @@ static void sui_render_popover_locked(void)
     uint8_t card_g = g_dark_mode ? 255 : 0;
     uint8_t card_b = g_dark_mode ? 255 : 0;
     uint8_t card_a = g_dark_mode ? 28  : 18;
-    uint8_t acc_r = g_dark_mode ? 10  : 0;
-    uint8_t acc_g = g_dark_mode ? 132 : 122;
-    uint8_t acc_b = 255;
+    uint8_t acc_r = 15, acc_g = 118, acc_b = 110;
+    sui_get_accent_rgb(&acc_r, &acc_g, &acc_b);
 
     /* Subtle 1px translucent header divider */
     fill_rect_pt(base, bpr, W_px, H_px, 14, 36, W - 28, 1, sep_r, sep_g, sep_b, sep_a);
@@ -1933,8 +1915,8 @@ static void sui_render_popover_locked(void)
                          g_dark_mode ? 255 : fg_r, g_dark_mode ? 255 : fg_g, g_dark_mode ? 255 : fg_b, 255);
 
         fill_rect_pt(base, bpr, W_px, H_px, 14, 132, W - 28, 1, sep_r, sep_g, sep_b, sep_a);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 141, 16, "Updates NSGlobalDomain &", 11.0f, 0, sub_r, sub_g, sub_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 157, 16, "AppleInterfaceStyle live", 11.0f, 0, sub_r, sub_g, sub_b, 255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 141, 16, "Updates EdenOS Harmony", 11.0f, 0, sub_r, sub_g, sub_b, 255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 157, 16, "appearance & theme live", 11.0f, 0, sub_r, sub_g, sub_b, 255);
     } else if (g_active_popover == SUI_POPOVER_CLOCK) {
         sui_draw_symbol_pt(base, bpr, W_px, H_px, 22, 19, "clock", 15.5, fg_r, fg_g, fg_b, 255);
         sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Date & Time", 13.0f, 1, fg_r, fg_g, fg_b, 255);
@@ -1977,7 +1959,7 @@ static int sui_query_wm_active_menu(char *out_app, size_t app_sz,
                  sizeof(u.req), sizeof(u), reply, 200, MACH_PORT_NULL) == KERN_SUCCESS &&
         u.rep.status == 0) {
         if (out_app && app_sz > 0) {
-            const char *a = u.rep.active_app[0] ? u.rep.active_app : "Finder";
+            const char *a = u.rep.active_app[0] ? u.rep.active_app : "Atlas";
             strncpy(out_app, a, app_sz - 1);
             out_app[app_sz - 1] = '\0';
         }
@@ -1994,7 +1976,7 @@ static int sui_query_wm_active_menu(char *out_app, size_t app_sz,
 
 static void sui_sync_menubar_titles_locked(void)
 {
-    char app_buf[64] = "Finder";
+    char app_buf[64] = "Atlas";
     char menu_buf[256] = "File  Edit  View  Window  Help";
     if (sui_query_wm_active_menu(app_buf, sizeof(app_buf), menu_buf, sizeof(menu_buf)) == 0) {
         strncpy(g_mb_active_app, app_buf, sizeof(g_mb_active_app) - 1);
@@ -2004,15 +1986,15 @@ static void sui_sync_menubar_titles_locked(void)
     }
 
     g_mb_title_count = 0;
-    /* Index 0: Eden / Apple menu mark (matches CARenderServerCore.c x=2..26) */
-    snprintf(g_mb_titles[g_mb_title_count].title, sizeof(g_mb_titles[0].title), "Apple");
+    /* Index 0: Eden Leaf menu mark (matches CARenderServerCore.c x=2..26) */
+    snprintf(g_mb_titles[g_mb_title_count].title, sizeof(g_mb_titles[0].title), "EdenOS");
     g_mb_titles[g_mb_title_count].x = 2;
     g_mb_titles[g_mb_title_count].w = 24;
     g_mb_title_count++;
 
     /* Index 1: Active application menu (matches CARenderServerCore.c cur_x=28, 6px/char) */
     int cur_x = 28;
-    const char *app = g_mb_active_app[0] ? g_mb_active_app : "Finder";
+    const char *app = g_mb_active_app[0] ? g_mb_active_app : "Atlas";
     int app_w = (int)strlen(app) * 6;
     snprintf(g_mb_titles[g_mb_title_count].title, sizeof(g_mb_titles[0].title), "%.31s", app);
     g_mb_titles[g_mb_title_count].x = cur_x - 2;
@@ -2064,7 +2046,7 @@ static void sui_populate_menu_rows_locked(int idx)
     const char *title = (idx >= 0 && idx < g_mb_title_count) ? g_mb_titles[idx].title : "Menu";
 
     if (idx == 0) {
-        static const sui_menu_row_t kApple[] = {
+        static const sui_menu_row_t kEdenMenu[] = {
             {"About EdenOS", "", 0, 0, 1},
             {"", "", 1, 0, 0},
             {"System Settings...", "\xE2\x8C\x98,", 0, 0, 1},
@@ -2073,8 +2055,8 @@ static void sui_populate_menu_rows_locked(int idx)
             {"Sleep", "", 0, 0, 1},
             {"Restart...", "", 0, 0, 1},
         };
-        g_menu_row_count = (int)(sizeof(kApple) / sizeof(kApple[0]));
-        memcpy(g_menu_rows, kApple, sizeof(kApple));
+        g_menu_row_count = (int)(sizeof(kEdenMenu) / sizeof(kEdenMenu[0]));
+        memcpy(g_menu_rows, kEdenMenu, sizeof(kEdenMenu));
     } else if (idx == 1) {
         snprintf(g_menu_rows[0].label, sizeof(g_menu_rows[0].label), "About %.24s", title);
         g_menu_rows[0].enabled = 1;
@@ -2257,9 +2239,8 @@ static void sui_render_menu_rows_surface(IOSurfaceRef surf, CGSWindowID wid,
     uint8_t sep_g = g_dark_mode ? 255 : 0;
     uint8_t sep_b = g_dark_mode ? 255 : 0;
     uint8_t sep_a = g_dark_mode ? 34  : 28;
-    uint8_t acc_r = g_dark_mode ? 10  : 0;
-    uint8_t acc_g = g_dark_mode ? 132 : 122;
-    uint8_t acc_b = 255;
+    uint8_t acc_r = 15, acc_g = 118, acc_b = 110;
+    sui_get_accent_rgb(&acc_r, &acc_g, &acc_b);
 
     int y = SUI_MENU_PAD_Y;
     for (int i = 0; i < row_count; i++) {
@@ -3437,7 +3418,7 @@ int main(int argc, char **argv)
     if (!g_surf_attached) {
         fprintf(stderr, "SYSTEMUISERVER: sui_sls_set_surface failed; continuing with fallback surface\n");
     }
-    sui_sls_set_attrs(g_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_MENUBAR_EXTRA, 25, 1);
+    sui_sls_set_attrs(g_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_MENUBAR_EXTRA, 26, 1);
     SLSOrderWindow(g_cid, g_wid, kCGSOrderAbove, 0);
 
     /* Create reusable floating popover window (ordered out until clicked) */
@@ -3449,7 +3430,7 @@ int main(int argc, char **argv)
             g_pop_surf = sui_create_surface(SUI_POP_W * g_scale_i, SUI_POP_H * g_scale_i);
             if (g_pop_surf && sui_sls_set_surface(g_pop_wid, g_pop_surf) == 0) {
                 g_pop_surf_attached = 1;
-                sui_sls_set_attrs(g_pop_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 26, 0);
+                sui_sls_set_attrs(g_pop_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 27, 0);
                 SLSOrderWindow(g_cid, g_pop_wid, kCGSOrderOut, 0);
             }
         }
@@ -3466,7 +3447,7 @@ int main(int argc, char **argv)
                 g_menu_surf = sui_create_surface(SUI_MENU_W * g_scale_i, SUI_MENU_H * g_scale_i);
                 g_menu_surf_h = SUI_MENU_H;
                 if (g_menu_surf && sui_sls_set_surface(g_menu_wid, g_menu_surf) == 0) {
-                    sui_sls_set_attrs(g_menu_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 26, 0);
+                    sui_sls_set_attrs(g_menu_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 27, 0);
                     SLSOrderWindow(g_cid, g_menu_wid, kCGSOrderOut, 0);
                 }
             }
@@ -3491,14 +3472,26 @@ int main(int argc, char **argv)
     /* Initialize CoreGraphics / CoreText / CoreUI after SkyLight & IOSurface setup */
     sui_gfx_init();
 
-    /* Wire live CoreAudio property listeners + distributed theme observer */
+    /* Wire live CoreAudio property listeners + Harmony theme notifications */
     sui_init_audio_listeners();
+    (void)notify_register_check("org.edenos.harmony.themeChanged", &g_harmony_notify_tok);
     CFNotificationCenterRef dist = CFNotificationCenterGetDistributedCenter();
     if (dist != NULL) {
         CFNotificationCenterAddObserver(
             dist, NULL, sui_theme_changed_cb,
             CFSTR("AppleInterfaceThemeChangedNotification"),
             NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    }
+
+    {
+        int init_dark = 0;
+        uint32_t fam = CUIHarmonyThemeFamilyModern, acc = CUIHarmonyAccentTeal, blur = 0;
+        (void)sui_sync_harmony_prefs(&init_dark, &fam, &acc, &blur);
+        g_dark_mode = init_dark;
+        g_last_sls_dark = init_dark;
+        g_harmony_family = fam;
+        g_harmony_accent = acc;
+        g_harmony_blur = blur;
     }
 
     sui_refresh_system_status(0);
@@ -3542,16 +3535,23 @@ int main(int argc, char **argv)
         pthread_mutex_unlock(&g_lock);
 
         sui_refresh_clock_only();
-        int push_sls = 0;
-        int cur_dark = sui_resolve_dark_mode(&push_sls);
-        if (push_sls && g_cid != 0) {
-            (void)SLSSetAppearanceMode(g_cid, cur_dark);
-            g_last_sls_dark = cur_dark;
-        }
         int need_render = (strcmp(prev_clock, g_clock_str) != 0);
-        if (cur_dark != prev_dark) {
+        int harmony_notified = 0;
+        if (g_harmony_notify_tok >= 0) {
+            int chk = 0;
+            if (notify_check(g_harmony_notify_tok, &chk) == NOTIFY_STATUS_OK && chk)
+                harmony_notified = 1;
+        }
+        int cur_dark = g_dark_mode;
+        uint32_t cur_fam = g_harmony_family, cur_acc = g_harmony_accent, cur_blur = g_harmony_blur;
+        int harmony_changed = sui_sync_harmony_prefs(&cur_dark, &cur_fam, &cur_acc, &cur_blur);
+        if (harmony_notified || harmony_changed || cur_dark != prev_dark) {
             pthread_mutex_lock(&g_lock);
             g_dark_mode = cur_dark;
+            g_last_sls_dark = cur_dark;
+            g_harmony_family = cur_fam;
+            g_harmony_accent = cur_acc;
+            g_harmony_blur = cur_blur;
             g_theme_change_count++;
             sui_invalidate_sym_cache_locked();
             sui_apply_window_materials_locked();
@@ -3562,7 +3562,8 @@ int main(int argc, char **argv)
             if (g_active_submenu_row >= 0)
                 sui_render_submenu_locked();
             pthread_mutex_unlock(&g_lock);
-            fprintf(stderr, "SYSTEMUISERVER: synced live appearance dark=%d\n", cur_dark);
+            fprintf(stderr, "SYSTEMUISERVER: synced live Harmony state dark=%d family=%u accent=%u blur=%u\n",
+                    cur_dark, cur_fam, cur_acc, cur_blur);
             need_render = 1;
         }
 
