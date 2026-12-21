@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "activity.h"
+#include "log_internal.h"
 #include <objc/runtime.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -66,11 +67,23 @@ activity_create(const char *description, os_activity_t parent, os_activity_flag_
     activity->description = description ? strdup(description) : NULL;
     activity->parent = (flags & OS_ACTIVITY_FLAG_DETACHED) ? NULL : parent_activity;
     activity->flags = flags;
+
+    uint64_t parent_aid = activity->parent ? activity->parent->aid : 0;
+    _libtrace_emit_activity(activity->aid, parent_aid,
+        description ? description : "");
     return (os_activity_t)activity;
 }
 
 os_activity_t
 _os_activity_create(void *dso, const char *description, os_activity_t activity,
+    os_activity_flag_t flags)
+{
+    (void)dso;
+    return activity_create(description, activity, flags);
+}
+
+os_activity_t
+_os_activity_create_impl(void *dso, const char *description, os_activity_t activity,
     os_activity_flag_t flags)
 {
     (void)dso;
@@ -97,9 +110,6 @@ os_activity_scope_enter(os_activity_t activity, os_activity_scope_state_t state)
     struct os_activity_s *a = resolve(activity);
     if (!state)
         return;
-    /* Host probe: state keeps the entered aid and the previous current;
-     * leave restores the previous current only when the entered activity
-     * is still current (out-of-order leave is a no-op). */
     state->opaque[0] = a ? a->aid : 0;
     state->opaque[1] = (uint64_t)(uintptr_t)tls_current;
     tls_current = a;
@@ -162,8 +172,6 @@ _os_activity_start(void *dso, const char *description, os_activity_flag_t flags)
     (void)dso;
     (void)description;
     (void)flags;
-    /* Host probe: returns NULL and leaves the current activity unchanged,
-     * both outside and inside a scope. */
     return NULL;
 }
 
@@ -171,7 +179,6 @@ void
 os_activity_end(os_activity_t activity)
 {
     (void)activity;
-    /* Host probe: does not change a scope-entered current activity. */
 }
 
 unsigned int
@@ -190,12 +197,16 @@ void
 _os_activity_label_useraction(void *dso, const char *name)
 {
     (void)dso;
-    (void)name;
+    uint64_t parent_aid = 0;
+    uint64_t aid = os_activity_get_identifier(OS_ACTIVITY_CURRENT, &parent_aid);
+    _libtrace_emit_activity(aid, parent_aid, name ? name : "");
 }
 
 void
 _os_activity_set_breadcrumb(void *dso, const char *name)
 {
     (void)dso;
-    (void)name;
+    uint64_t parent_aid = 0;
+    uint64_t aid = os_activity_get_identifier(OS_ACTIVITY_CURRENT, &parent_aid);
+    _libtrace_emit_activity(aid, parent_aid, name ? name : "");
 }

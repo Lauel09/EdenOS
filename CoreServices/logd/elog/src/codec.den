@@ -1,26 +1,43 @@
 // SPDX-License-Identifier: MPL-2.0
-// Shared binary wire & journal record codec for EdenOS unified logging (elog).
+// Shared binary wire & journal record codec for EdenOS unified logging (elog v1 + v2).
 
 use std.fmt
 use std.strings
 
-pub const WIRE_VERSION: u8 = 1
-pub const HEADER_SIZE: int = 80
+pub const WIRE_VERSION_V1: u8 = 1
+pub const WIRE_VERSION: u8 = 2
+pub const HEADER_SIZE_V1: int = 80
+pub const HEADER_SIZE: int = 94
 pub const TRAILER_SIZE: int = 4
-pub const MIN_FRAME_SIZE: int = 84
+pub const MIN_FRAME_SIZE_V1: int = 84
+pub const MIN_FRAME_SIZE: int = 98
 pub const MAX_FRAME_SIZE: int = 8192
 pub const MAX_SUB_LEN: int = 255
 pub const MAX_CAT_LEN: int = 255
 pub const MAX_PROC_LEN: int = 255
 pub const MAX_MSG_LEN: int = 4096
+pub const MAX_SPNAME_LEN: int = 255
 
-pub const STATS_FRAME_SIZE: int = 120
+pub const FLAG_DROPPED_BEFORE: u8 = 0x01
+
+pub const SIGNPOST_TYPE_NONE: u8 = 0
+pub const SIGNPOST_TYPE_EVENT: u8 = 1
+pub const SIGNPOST_TYPE_BEGIN: u8 = 2
+pub const SIGNPOST_TYPE_END: u8 = 3
+
+pub const SIGNPOST_SCOPE_NONE: u8 = 0
+pub const SIGNPOST_SCOPE_THREAD: u8 = 1
+pub const SIGNPOST_SCOPE_PROCESS: u8 = 2
+pub const SIGNPOST_SCOPE_SYSTEM: u8 = 3
+
+pub const STATS_FRAME_SIZE: int = 156
 
 pub enum Source {
     Kernel
     OsLog
     Signpost
     Syslog
+    Activity
 }
 
 pub enum Level {
@@ -52,11 +69,16 @@ pub struct Record {
     pub source: Source
     pub level: Level
     pub activity_id: u64
+    pub parent_activity_id: u64
     pub signpost_id: u64
+    pub signpost_type: u8
+    pub signpost_scope: u8
+    pub dropped_before: u16
     pub subsystem: string
     pub category: string
     pub process: string
     pub message: string
+    pub signpost_name: string
 }
 
 pub struct Stats {
@@ -65,6 +87,7 @@ pub struct Stats {
     pub src_os_log: u64
     pub src_signpost: u64
     pub src_syslog: u64
+    pub src_activity: u64
     pub lvl_debug: u64
     pub lvl_info: u64
     pub lvl_default: u64
@@ -76,6 +99,7 @@ pub struct Stats {
     pub segment_bytes: u64
     pub segment_count: u64
     pub corrupt_count: u64
+    pub client_dropped: u64
 }
 
 impl Source {
@@ -85,6 +109,7 @@ impl Source {
             case .OsLog: 1
             case .Signpost: 2
             case .Syslog: 3
+            case .Activity: 4
         }
     }
 
@@ -94,6 +119,7 @@ impl Source {
             case .OsLog: "os_log"
             case .Signpost: "signpost"
             case .Syslog: "syslog"
+            case .Activity: "activity"
         }
     }
 
@@ -108,6 +134,7 @@ pub fn source_from_u8(v: u8) -> Result[Source, DecodeError] {
         case 1: .OsLog
         case 2: .Signpost
         case 3: .Syslog
+        case 4: .Activity
         default: Err(.BadSource(v))
     }
 }
@@ -125,6 +152,9 @@ pub fn parse_source(s: string) -> Option[Source] {
     }
     if low == "syslog" {
         return .Syslog
+    }
+    if low == "activity" {
+        return .Activity
     }
     return None
 }
@@ -184,6 +214,15 @@ pub fn parse_level(s: string) -> Option[Level] {
         return .Fault
     }
     return None
+}
+
+pub fn signpost_type_name(t: u8) -> string {
+    return switch t {
+        case 1: "event"
+        case 2: "begin"
+        case 3: "end"
+        default: "none"
+    }
 }
 
 impl DecodeError {
@@ -277,21 +316,23 @@ pub fn encode_record(rec: Record) -> [..]u8 {
     cat := clamp_str(rec.category, MAX_CAT_LEN)
     proc := clamp_str(rec.process, MAX_PROC_LEN)
     msg := clamp_str(rec.message, MAX_MSG_LEN)
+    spname := clamp_str(rec.signpost_name, MAX_SPNAME_LEN)
+    flags := if rec.dropped_before > 0 then FLAG_DROPPED_BEFORE else 0
 
-    mut out := list()
-    out.reserve(HEADER_SIZE + sub.len + cat.len + proc.len + msg.len + TRAILER_SIZE)
+    mut out := [..]u8{}
+    out.reserve(HEADER_SIZE + sub.len + cat.len + proc.len + msg.len + spname.len + TRAILER_SIZE)
 
-    // 0..8: magic "ELOG", version, flags, source, level
+    // 0..8: magic "ELOG", version=2, flags, source, level
     out.push(0x45)
     out.push(0x4C)
     out.push(0x4F)
     out.push(0x47)
     out.push(WIRE_VERSION)
-    out.push(0)
+    out.push(flags)
     out.push(rec.source.to_u8())
     out.push(rec.level.to_u8())
 
-    // 8..72: fixed numeric header
+    // 8..72: fixed numeric header (v1-compatible offsets)
     push_u64_le(mut out, rec.boot_id)
     push_u64_le(mut out, rec.seq)
     push_u64_le(mut out, rec.mono_ns)
@@ -302,17 +343,25 @@ pub fn encode_record(rec: Record) -> [..]u8 {
     push_u64_le(mut out, rec.activity_id)
     push_u64_le(mut out, rec.signpost_id)
 
-    // 72..80: string lengths
+    // 72..80: v1 string lengths
     push_u16_le(mut out, u16(sub.len))
     push_u16_le(mut out, u16(cat.len))
     push_u16_le(mut out, u16(proc.len))
     push_u16_le(mut out, u16(msg.len))
+
+    // 80..94: v2 extension header (14 bytes)
+    out.push(rec.signpost_type)
+    out.push(rec.signpost_scope)
+    push_u16_le(mut out, rec.dropped_before)
+    push_u64_le(mut out, rec.parent_activity_id)
+    push_u16_le(mut out, u16(spname.len))
 
     // Payload bytes
     out.append(sub)
     out.append(cat)
     out.append(proc)
     out.append(msg)
+    out.append(spname)
 
     // Trailer: CRC32 over header + payload
     c := crc32(out)
@@ -321,14 +370,14 @@ pub fn encode_record(rec: Record) -> [..]u8 {
 }
 
 pub fn decode_record(frame: []u8) -> Result[Record, DecodeError] {
-    if frame.len < MIN_FRAME_SIZE || frame.len > MAX_FRAME_SIZE {
+    if frame.len < MIN_FRAME_SIZE_V1 || frame.len > MAX_FRAME_SIZE {
         return Err(.Truncated)
     }
     if frame[0] != 0x45 || frame[1] != 0x4C || frame[2] != 0x4F || frame[3] != 0x47 {
         return Err(.BadMagic)
     }
     ver := frame[4]
-    if ver != WIRE_VERSION {
+    if ver != WIRE_VERSION_V1 && ver != WIRE_VERSION {
         return Err(.BadVersion(ver))
     }
     src := source_from_u8(frame[6])?
@@ -352,10 +401,66 @@ pub fn decode_record(frame: []u8) -> Result[Record, DecodeError] {
     if sub_len > MAX_SUB_LEN || cat_len > MAX_CAT_LEN || proc_len > MAX_PROC_LEN || msg_len > MAX_MSG_LEN {
         return Err(.LengthMismatch)
     }
+
+    if ver == WIRE_VERSION_V1 {
+        sub_end := HEADER_SIZE_V1 + sub_len
+        cat_end := sub_end + cat_len
+        proc_end := cat_end + proc_len
+        payload_end := proc_end + msg_len
+        if payload_end + TRAILER_SIZE != frame.len {
+            return Err(.LengthMismatch)
+        }
+        expected_crc := read_u32_le(frame, payload_end)
+        actual_crc := crc32(frame[0..payload_end])
+        if expected_crc != actual_crc {
+            return Err(.BadCrc(expected_crc, actual_crc))
+        }
+        sub := frame[HEADER_SIZE_V1..sub_end].raw_str().clone()
+        cat := frame[sub_end..cat_end].raw_str().clone()
+        proc := frame[cat_end..proc_end].raw_str().clone()
+        msg := frame[proc_end..payload_end].raw_str().clone()
+        return Record{
+            boot_id: boot_id,
+            seq: seq,
+            mono_ns: mono_ns,
+            wall_ns: wall_ns,
+            pid: pid,
+            tid: tid,
+            uid: uid,
+            source: src,
+            level: lvl,
+            activity_id: activity_id,
+            parent_activity_id: 0,
+            signpost_id: signpost_id,
+            signpost_type: 0,
+            signpost_scope: 0,
+            dropped_before: 0,
+            subsystem: own sub,
+            category: own cat,
+            process: own proc,
+            message: own msg,
+            signpost_name: "",
+        }
+    }
+
+    // ELOG v2
+    if frame.len < MIN_FRAME_SIZE {
+        return Err(.Truncated)
+    }
+    sp_type := frame[80]
+    sp_scope := frame[81]
+    dropped_before := read_u16_le(frame, 82)
+    parent_aid := read_u64_le(frame, 84)
+    spname_len := int(read_u16_le(frame, 92))
+    if spname_len > MAX_SPNAME_LEN {
+        return Err(.LengthMismatch)
+    }
+
     sub_end := HEADER_SIZE + sub_len
     cat_end := sub_end + cat_len
     proc_end := cat_end + proc_len
-    payload_end := proc_end + msg_len
+    msg_end := proc_end + msg_len
+    payload_end := msg_end + spname_len
     if payload_end + TRAILER_SIZE != frame.len {
         return Err(.LengthMismatch)
     }
@@ -369,7 +474,8 @@ pub fn decode_record(frame: []u8) -> Result[Record, DecodeError] {
     sub := frame[HEADER_SIZE..sub_end].raw_str().clone()
     cat := frame[sub_end..cat_end].raw_str().clone()
     proc := frame[cat_end..proc_end].raw_str().clone()
-    msg := frame[proc_end..payload_end].raw_str().clone()
+    msg := frame[proc_end..msg_end].raw_str().clone()
+    spname := frame[msg_end..payload_end].raw_str().clone()
 
     return Record{
         boot_id: boot_id,
@@ -382,23 +488,28 @@ pub fn decode_record(frame: []u8) -> Result[Record, DecodeError] {
         source: src,
         level: lvl,
         activity_id: activity_id,
+        parent_activity_id: parent_aid,
         signpost_id: signpost_id,
+        signpost_type: sp_type,
+        signpost_scope: sp_scope,
+        dropped_before: dropped_before,
         subsystem: own sub,
         category: own cat,
         process: own proc,
         message: own msg,
+        signpost_name: own spname,
     }
 }
 
 pub fn encode_stats(st: Stats) -> [..]u8 {
-    mut out := list()
-    out.reserve(STATS_FRAME_SIZE + 8)
+    mut out := [..]u8{}
+    out.reserve(STATS_FRAME_SIZE)
     // Magic "ELST"
     out.push(0x45)
     out.push(0x4C)
     out.push(0x53)
     out.push(0x54)
-    push_u32_le(mut out, 1)
+    push_u32_le(mut out, 2)
     push_u64_le(mut out, st.boot_id)
     push_u64_le(mut out, st.src_kernel)
     push_u64_le(mut out, st.src_os_log)
@@ -415,24 +526,53 @@ pub fn encode_stats(st: Stats) -> [..]u8 {
     push_u64_le(mut out, st.segment_bytes)
     push_u64_le(mut out, st.segment_count)
     push_u64_le(mut out, st.corrupt_count)
+    push_u64_le(mut out, st.src_activity)
+    push_u64_le(mut out, st.client_dropped)
     c := crc32(out)
     push_u32_le(mut out, c)
     return out
 }
 
 pub fn decode_stats(buf: []u8) -> Result[Stats, DecodeError] {
-    if buf.len != 140 {
+    if buf.len != 140 && buf.len != 156 {
         return Err(.Truncated)
     }
     if buf[0] != 0x45 || buf[1] != 0x4C || buf[2] != 0x53 || buf[3] != 0x54 {
         return Err(.BadMagic)
     }
     ver := read_u32_le(buf, 4)
-    if ver != 1 {
+    if ver == 1 && buf.len == 140 {
+        expected := read_u32_le(buf, 136)
+        actual := crc32(buf[0..136])
+        if expected != actual {
+            return Err(.BadCrc(expected, actual))
+        }
+        return Stats{
+            boot_id: read_u64_le(buf, 8),
+            src_kernel: read_u64_le(buf, 16),
+            src_os_log: read_u64_le(buf, 24),
+            src_signpost: read_u64_le(buf, 32),
+            src_syslog: read_u64_le(buf, 40),
+            src_activity: 0,
+            lvl_debug: read_u64_le(buf, 48),
+            lvl_info: read_u64_le(buf, 56),
+            lvl_default: read_u64_le(buf, 64),
+            lvl_error: read_u64_le(buf, 72),
+            lvl_fault: read_u64_le(buf, 80),
+            ring_bytes: read_u64_le(buf, 88),
+            ring_count: read_u64_le(buf, 96),
+            dropped_count: read_u64_le(buf, 104),
+            segment_bytes: read_u64_le(buf, 112),
+            segment_count: read_u64_le(buf, 120),
+            corrupt_count: read_u64_le(buf, 128),
+            client_dropped: 0,
+        }
+    }
+    if ver != 2 || buf.len != 156 {
         return Err(.BadVersion(u8(ver & 0xFF)))
     }
-    expected := read_u32_le(buf, 136)
-    actual := crc32(buf[0..136])
+    expected := read_u32_le(buf, 152)
+    actual := crc32(buf[0..152])
     if expected != actual {
         return Err(.BadCrc(expected, actual))
     }
@@ -442,6 +582,7 @@ pub fn decode_stats(buf: []u8) -> Result[Stats, DecodeError] {
         src_os_log: read_u64_le(buf, 24),
         src_signpost: read_u64_le(buf, 32),
         src_syslog: read_u64_le(buf, 40),
+        src_activity: read_u64_le(buf, 136),
         lvl_debug: read_u64_le(buf, 48),
         lvl_info: read_u64_le(buf, 56),
         lvl_default: read_u64_le(buf, 64),
@@ -453,12 +594,15 @@ pub fn decode_stats(buf: []u8) -> Result[Stats, DecodeError] {
         segment_bytes: read_u64_le(buf, 112),
         segment_count: read_u64_le(buf, 120),
         corrupt_count: read_u64_le(buf, 128),
+        client_dropped: read_u64_le(buf, 144),
     }
 }
 
 pub fn should_persist(src: Source, lvl: Level) -> bool {
     switch src {
-        case .Kernel:
+        case .Kernel, .Activity, .Syslog:
+            return true
+        case .Signpost:
             return true
         default:
             return switch lvl {
@@ -473,7 +617,7 @@ test "crc32 known vector" {
     test assert(got == 0xCBF4_3926)
 }
 
-test "record encode decode roundtrip and crc detection" {
+test "record v2 encode decode roundtrip and crc detection" {
     rec := Record{
         boot_id: 0x1122_3344_5566_7788,
         seq: 42,
@@ -482,28 +626,38 @@ test "record encode decode roundtrip and crc detection" {
         pid: 1234,
         tid: 5678,
         uid: 501,
-        source: .OsLog,
-        level: .Error,
+        source: .Signpost,
+        level: .Info,
         activity_id: 99,
+        parent_activity_id: 77,
         signpost_id: 7,
+        signpost_type: SIGNPOST_TYPE_BEGIN,
+        signpost_scope: SIGNPOST_SCOPE_PROCESS,
+        dropped_before: 12,
         subsystem: "com.eden.test",
         category: "net",
         process: "probe",
         message: "hello structured journal",
+        signpost_name: "fetch_tile",
     }
     mut frame := encode_record(rec)
     dec := decode_record(frame)?
     test assert(dec.boot_id == rec.boot_id)
     test assert(dec.seq == 42)
     test assert(dec.pid == 1234)
+    test assert(dec.parent_activity_id == 77)
+    test assert(dec.signpost_type == SIGNPOST_TYPE_BEGIN)
+    test assert(dec.signpost_scope == SIGNPOST_SCOPE_PROCESS)
+    test assert(dec.dropped_before == 12)
     test assert(dec.subsystem == "com.eden.test")
     test assert(dec.category == "net")
     test assert(dec.process == "probe")
     test assert(dec.message == "hello structured journal")
+    test assert(dec.signpost_name == "fetch_tile")
 
     // Flip a byte and verify CRC error
-    if frame.len > 85 {
-        frame[85] = frame[85] ^ 0x01
+    if frame.len > 98 {
+        frame[98] = frame[98] ^ 0x01
     }
     bad := decode_record(frame)
     test assert(bad.is_err())

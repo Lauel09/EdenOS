@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
-// Core logd daemon engine in strict Denim: ring buffer, klog parser, journal persistence, and stats.
+// Core logd daemon engine in strict Denim: O(1) 16 MiB circular ring, klog/syslog parsers, and stats.
 
 use elog
 use std.fs
-use std.path
 
-pub const MAX_RING_RECORDS: int = 2048
-pub const MAX_RING_BYTES: u64 = 2_097_152
+pub const MAX_RING_SLOTS: int = 65536
+pub const MAX_RING_BYTES: u64 = 16_777_216
 
 pub struct RingEntry {
     pub frame: [..]u8
@@ -16,11 +15,9 @@ pub struct Engine {
     pub boot_id: u64
     pub next_seq: u64
     pub journal_dir: string
-    pub seg_index: u32
-    pub seg_bytes: int >= 0
-    pub seg_max_bytes: int >= 4096
-    pub max_segments: int >= 1
     pub ring: [..]RingEntry
+    pub ring_head: int in 0..=65536
+    pub ring_count: int in 0..=65536
     pub ring_bytes: u64
     pub stats: elog.Stats
 }
@@ -35,6 +32,8 @@ fn bump_source(mut st: elog.Stats, src: elog.Source) {
             st.src_signpost = sat_inc(st.src_signpost)
         case .Syslog:
             st.src_syslog = sat_inc(st.src_syslog)
+        case .Activity:
+            st.src_activity = sat_inc(st.src_activity)
     }
 }
 
@@ -69,12 +68,13 @@ fn sat_add_u64(a: u64, b: u64) -> u64 {
 
 pub fn engine_init(journal_dir: string, boot_id: u64) -> Engine {
     _ := fs.mkdir_all(journal_dir)
-    mut st := elog.Stats{
+    st := elog.Stats{
         boot_id: boot_id,
         src_kernel: 0,
         src_os_log: 0,
         src_signpost: 0,
         src_syslog: 0,
+        src_activity: 0,
         lvl_debug: 0,
         lvl_info: 0,
         lvl_default: 0,
@@ -86,61 +86,43 @@ pub fn engine_init(journal_dir: string, boot_id: u64) -> Engine {
         segment_bytes: 0,
         segment_count: 0,
         corrupt_count: 0,
+        client_dropped: 0,
     }
-
-    mut ring := list()
-    mut ring_bytes := 0
-    mut next_seq := 1
-    mut cur_seg_index := 0
-    mut cur_seg_bytes := 0
-    mut found_cur_boot := false
-
-    segs := elog.list_segments(journal_dir)
-    for seg in segs {
-        res := elog.recover_segment_file(seg.path)
-        st.segment_count = sat_inc(st.segment_count)
-        st.segment_bytes = sat_add_u64(st.segment_bytes, u64(res.valid_end_offset))
-        st.corrupt_count = sat_add_u64(st.corrupt_count, res.corrupt_count)
-
-        if seg.boot_id == boot_id {
-            found_cur_boot = true
-            cur_seg_index = seg.seg_index
-            cur_seg_bytes = res.valid_end_offset
-            if res.last_seq >= next_seq && res.last_seq < u64.MAX {
-                next_seq = res.last_seq + 1
-            }
-            for rec in res.records {
-                bump_source(mut st, rec.source)
-                bump_level(mut st, rec.level)
-                f := elog.encode_record(rec)
-                flen := u64(f.len)
-                if ring.len < MAX_RING_RECORDS && flen <= MAX_RING_BYTES && ring_bytes <= MAX_RING_BYTES - flen {
-                    ring.push(RingEntry{frame: own f})
-                    ring_bytes = sat_add_u64(ring_bytes, flen)
-                }
-            }
-        }
-    }
-
-    if !found_cur_boot {
-        cur_seg_index = 0
-        cur_seg_bytes = 0
-    }
-
-    st.ring_bytes = ring_bytes
-    st.ring_count = u64(ring.len)
-
+    mut ring := [..]RingEntry{}
     return Engine{
         boot_id: boot_id,
-        next_seq: next_seq,
+        next_seq: 1,
         journal_dir: journal_dir.clone(),
-        seg_index: cur_seg_index,
-        seg_bytes: cur_seg_bytes,
-        seg_max_bytes: elog.DEFAULT_SEG_MAX_BYTES,
-        max_segments: elog.DEFAULT_MAX_SEGMENTS,
         ring: own ring,
-        ring_bytes: ring_bytes,
+        ring_head: 0,
+        ring_count: 0,
+        ring_bytes: 0,
         stats: st,
+    }
+}
+
+fn evict_oldest(mut eng: Engine) {
+    if eng.ring_count == 0 || eng.ring.len == 0 {
+        return
+    }
+    if eng.ring_head >= eng.ring.len {
+        eng.ring_head = 0
+    }
+    old_len := eng.ring[eng.ring_head].frame.len
+    if old_len > 0 {
+        ol := u64(old_len)
+        if eng.ring_bytes >= ol {
+            eng.ring_bytes -= ol
+        } else {
+            eng.ring_bytes = 0
+        }
+    }
+    eng.ring[eng.ring_head] = RingEntry{frame: [..]u8{}}
+    eng.ring_count -= 1
+    if eng.ring_head + 1 < eng.ring.len && eng.ring_head < MAX_RING_SLOTS {
+        eng.ring_head += 1
+    } else {
+        eng.ring_head = 0
     }
 }
 
@@ -149,67 +131,39 @@ fn push_ring(mut eng: Engine, frame: []u8) {
     if flen > MAX_RING_BYTES {
         return
     }
-    // Compact ring by dropping oldest half when record or byte cap is reached.
-    if eng.ring.len >= MAX_RING_RECORDS || eng.ring_bytes > MAX_RING_BYTES - flen {
-        mut kept := list()
-        mut new_bytes := 0
-        drop_n := eng.ring.len / 2
-        start := if drop_n > 0 then drop_n else 1
-        mut idx := start
-        for idx < eng.ring.len {
-            e_raw_len := eng.ring[idx].frame.len
-            if e_raw_len >= 0 && e_raw_len <= elog.MAX_FRAME_SIZE {
-                e_len := u64(e_raw_len)
-                if e_len <= MAX_RING_BYTES && new_bytes <= MAX_RING_BYTES - e_len {
-                    kept.push(eng.ring[idx].clone())
-                    new_bytes = sat_add_u64(new_bytes, e_len)
-                }
-            }
-            idx += 1
-        }
-        eng.ring = own kept
-        eng.ring_bytes = new_bytes
+    // O(1) amortized eviction from ring_head until byte and slot budgets are satisfied.
+    mut budget := eng.ring_count
+    for budget > 0 && eng.ring_count > 0 && (eng.ring_count >= MAX_RING_SLOTS || eng.ring_bytes > MAX_RING_BYTES - flen) {
+        evict_oldest(mut eng)
+        budget -= 1
     }
-    mut copy_buf := list()
-    copy_buf.append(frame)
-    if eng.ring_bytes <= MAX_RING_BYTES - flen {
-        eng.ring.push(RingEntry{frame: own copy_buf})
-        eng.ring_bytes = sat_add_u64(eng.ring_bytes, flen)
-    }
-    eng.stats.ring_bytes = eng.ring_bytes
-    eng.stats.ring_count = u64(eng.ring.len)
-}
 
-fn persist_frame(mut eng: Engine, frame: []u8) {
-    if frame.len < elog.MIN_FRAME_SIZE || frame.len > elog.MAX_FRAME_SIZE {
-        return
-    }
-    entry_bytes := frame.len + 4
-    if eng.seg_bytes > eng.seg_max_bytes - entry_bytes {
-        if eng.seg_index < u32.MAX {
-            eng.seg_index += 1
+    mut copy_buf := [..]u8{}
+    copy_buf.append(frame)
+
+    if eng.ring.len < MAX_RING_SLOTS && eng.ring_head == 0 && eng.ring_count == eng.ring.len {
+        eng.ring.push(RingEntry{frame: own copy_buf})
+        if eng.ring_count < MAX_RING_SLOTS {
+            eng.ring_count += 1
         }
-        eng.seg_bytes = 0
-        elog.prune_old_segments(eng.journal_dir, eng.max_segments)
-    }
-    seg_name := elog.format_seg_name(eng.boot_id, eng.seg_index)
-    seg_path := path.join(eng.journal_dir, seg_name)
-    is_new := !fs.exists(seg_path)
-    written := elog.append_frame_to_segment(seg_path, eng.boot_id, frame) or _ {
-        eng.stats.dropped_count = sat_inc(eng.stats.dropped_count)
-        return
-    }
-    if is_new {
-        eng.stats.segment_count = sat_inc(eng.stats.segment_count)
-        if eng.seg_bytes <= int.MAX - elog.SEG_HEADER_SIZE {
-            eng.seg_bytes += elog.SEG_HEADER_SIZE
+        eng.ring_bytes = sat_add_u64(eng.ring_bytes, flen)
+    } else if eng.ring.len > 0 {
+        cap := eng.ring.len
+        pos := (eng.ring_head + eng.ring_count) % cap
+        eng.ring[pos] = RingEntry{frame: own copy_buf}
+        if eng.ring_count < MAX_RING_SLOTS {
+            eng.ring_count += 1
         }
-        eng.stats.segment_bytes = sat_add_u64(eng.stats.segment_bytes, u64(elog.SEG_HEADER_SIZE))
+        eng.ring_bytes = sat_add_u64(eng.ring_bytes, flen)
+    } else {
+        eng.ring.push(RingEntry{frame: own copy_buf})
+        eng.ring_head = 0
+        eng.ring_count = 1
+        eng.ring_bytes = flen
     }
-    if eng.seg_bytes <= int.MAX - written {
-        eng.seg_bytes += written
-    }
-    eng.stats.segment_bytes = sat_add_u64(eng.stats.segment_bytes, u64(written))
+
+    eng.stats.ring_bytes = eng.ring_bytes
+    eng.stats.ring_count = u64(eng.ring_count)
 }
 
 fn ingest_record(mut eng: Engine, rec: elog.Record) -> [..]u8 {
@@ -221,11 +175,10 @@ fn ingest_record(mut eng: Engine, rec: elog.Record) -> [..]u8 {
     frame := elog.encode_record(stamped)
     bump_source(mut eng.stats, stamped.source)
     bump_level(mut eng.stats, stamped.level)
-    push_ring(mut eng, frame)
-
-    if elog.should_persist(stamped.source, stamped.level) {
-        persist_frame(mut eng, frame)
+    if stamped.dropped_before > 0 {
+        eng.stats.client_dropped = sat_add_u64(eng.stats.client_dropped, u64(stamped.dropped_before))
     }
+    push_ring(mut eng, frame)
     return frame
 }
 
@@ -243,7 +196,7 @@ pub fn engine_ingest_frame(mut eng: Engine, raw: []u8, mono_ns: u64, wall_ns: u6
             return ingest_record(mut eng, r)
         case Err(_):
             eng.stats.dropped_count = sat_inc(eng.stats.dropped_count)
-            return list()
+            return [..]u8{}
     }
 }
 
@@ -276,12 +229,12 @@ fn strip_klog_prefix(line: string) -> string {
 pub fn engine_ingest_klog(mut eng: Engine, line: string, mono_ns: u64, wall_ns: u64) -> [..]u8 {
     trimmed := line.trim()
     if trimmed.is_empty() {
-        return list()
+        return [..]u8{}
     }
     lvl := parse_klog_level(trimmed)
     msg := strip_klog_prefix(trimmed)
     if msg.is_empty() {
-        return list()
+        return [..]u8{}
     }
     rec := elog.Record{
         boot_id: eng.boot_id,
@@ -294,23 +247,70 @@ pub fn engine_ingest_klog(mut eng: Engine, line: string, mono_ns: u64, wall_ns: 
         source: .Kernel,
         level: lvl,
         activity_id: 0,
+        parent_activity_id: 0,
         signpost_id: 0,
+        signpost_type: 0,
+        signpost_scope: 0,
+        dropped_before: 0,
         subsystem: "com.apple.xnu",
         category: "klog",
         process: "kernel",
         message: msg.clone(),
+        signpost_name: "",
+    }
+    return ingest_record(mut eng, rec)
+}
+
+pub fn engine_ingest_syslog(mut eng: Engine, pri: u8, pid: u32, proc_name: string, msg: string, mono_ns: u64, wall_ns: u64) -> [..]u8 {
+    sev := pri & 7
+    lvl := switch sev {
+        case 0, 1, 2: elog.Level.Fault
+        case 3: .Error
+        case 4, 5: .Default
+        case 6: .Info
+        default: .Debug
+    }
+    pname := if proc_name.is_empty() then "syslog" else proc_name.clone()
+    rec := elog.Record{
+        boot_id: eng.boot_id,
+        seq: 0,
+        mono_ns: mono_ns,
+        wall_ns: wall_ns,
+        pid: pid,
+        tid: 0,
+        uid: 0,
+        source: .Syslog,
+        level: lvl,
+        activity_id: 0,
+        parent_activity_id: 0,
+        signpost_id: 0,
+        signpost_type: 0,
+        signpost_scope: 0,
+        dropped_before: 0,
+        subsystem: pname.clone(),
+        category: "syslog",
+        process: own pname,
+        message: msg.clone(),
+        signpost_name: "",
     }
     return ingest_record(mut eng, rec)
 }
 
 pub fn engine_dump_ring(eng: Engine) -> [..]u8 {
-    mut out := list()
-    for entry in eng.ring {
-        flen := entry.frame.len
-        if flen >= elog.MIN_FRAME_SIZE && flen <= elog.MAX_FRAME_SIZE {
+    mut out := [..]u8{}
+    cap := eng.ring.len
+    if cap == 0 || eng.ring_count == 0 {
+        return out
+    }
+    mut i := 0
+    for i < eng.ring_count {
+        idx := (eng.ring_head + i) % cap
+        flen := eng.ring[idx].frame.len
+        if flen >= elog.MIN_FRAME_SIZE_V1 && flen <= elog.MAX_FRAME_SIZE {
             elog.push_u32_le(mut out, u32(flen))
-            out.append(entry.frame)
+            out.append(eng.ring[idx].frame)
         }
+        i += 1
     }
     return out
 }
@@ -319,7 +319,7 @@ pub fn engine_dump_stats(eng: Engine) -> [..]u8 {
     return elog.encode_stats(eng.stats)
 }
 
-test "engine klog ingest, persistence, and restart recovery" {
+test "engine o1 ring, klog, syslog, and v2 fields" {
     dir := fs.make_temp_dir("eden_logd_test_")?
     defer {
         _ := fs.remove_all(dir)
@@ -329,8 +329,10 @@ test "engine klog ingest, persistence, and restart recovery" {
     f1 := engine_ingest_klog(mut eng, "<5>Darwin Kernel Version 24.0.0", 1000, 2000)
     test assert(f1.len >= elog.MIN_FRAME_SIZE)
 
-    // Ingest an os_log info (ring only) and os_log error (persisted)
-    r_info := elog.Record{
+    f_sys := engine_ingest_syslog(mut eng, 13, 42, "sshd", "Accepted publickey", 1050, 2050)
+    test assert(f_sys.len >= elog.MIN_FRAME_SIZE)
+
+    r_sp := elog.Record{
         boot_id: 0,
         seq: 0,
         mono_ns: 1100,
@@ -338,45 +340,25 @@ test "engine klog ingest, persistence, and restart recovery" {
         pid: 99,
         tid: 1,
         uid: 0,
-        source: .OsLog,
+        source: .Signpost,
         level: .Info,
-        activity_id: 0,
-        signpost_id: 0,
+        activity_id: 100,
+        parent_activity_id: 50,
+        signpost_id: 7,
+        signpost_type: elog.SIGNPOST_TYPE_BEGIN,
+        signpost_scope: elog.SIGNPOST_SCOPE_PROCESS,
+        dropped_before: 5,
         subsystem: "com.eden.test",
         category: "net",
         process: "probe",
-        message: "info msg",
+        message: "begin",
+        signpost_name: "req",
     }
-    f_info := engine_ingest_frame(mut eng, elog.encode_record(r_info), 1100, 2100)
-    test assert(f_info.len >= elog.MIN_FRAME_SIZE)
-
-    r_err := elog.Record{
-        boot_id: 0,
-        seq: 0,
-        mono_ns: 1200,
-        wall_ns: 2200,
-        pid: 99,
-        tid: 1,
-        uid: 0,
-        source: .OsLog,
-        level: .Error,
-        activity_id: 0,
-        signpost_id: 0,
-        subsystem: "com.eden.test",
-        category: "net",
-        process: "probe",
-        message: "error msg",
-    }
-    f_err := engine_ingest_frame(mut eng, elog.encode_record(r_err), 1200, 2200)
-    test assert(f_err.len >= elog.MIN_FRAME_SIZE)
+    f_sp := engine_ingest_frame(mut eng, elog.encode_record(r_sp), 1100, 2100)
+    test assert(f_sp.len >= elog.MIN_FRAME_SIZE)
     test assert(eng.stats.src_kernel == 1)
-    test assert(eng.stats.src_os_log == 2)
-    test assert(eng.stats.corrupt_count == 0)
-
-    // Simulate daemon restart on same boot_id: kernel + error records must survive
-    eng2 := engine_init(dir, boot)
-    test assert(eng2.stats.corrupt_count == 0)
-    test assert(eng2.stats.src_kernel == 1)
-    test assert(eng2.stats.src_os_log == 1)
-    test assert(eng2.next_seq == 4)
+    test assert(eng.stats.src_syslog == 1)
+    test assert(eng.stats.src_signpost == 1)
+    test assert(eng.stats.client_dropped == 5)
+    test assert(eng.ring_count == 3)
 }

@@ -16,7 +16,7 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 # request) so `bmake world` builds and installs them; bsdtar is /usr/bin/tar;
 # man/mandoc render the tools' man pages.
 SUBDIR = awk basename bsdtar cmp codesign comm cut dirname ditto du env false find fold grep head \
-         diff hexdump id install join killall logger lsbom man md5 mkbom mkfifo nc nice nl notifyutil paste \
+         diff hexdump id install join killall log logger lsbom man md5 mkbom mkfifo nc nice nl notifyutil paste \
          patch pkgbuild printenv printf productbuild rev security sed shasum sort split stat strings sw_vers \
          tail tee time touch tr true uname uniq wc which xargs xattr xxd yes
 # mandoc is a compiled leaf; keep it separate from the SCRIPTS-only man leaf.

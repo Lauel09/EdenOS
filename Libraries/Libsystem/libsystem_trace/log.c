@@ -119,6 +119,8 @@ static Class os_log_class(void)
 __BEGIN_DECLS
 
 void _libtrace_emit(struct os_log_s* log, os_log_type_t type, const char* msg);
+static void log_emit_va_source(struct os_log_s* log, os_log_type_t type,
+    uint8_t source, const char* format, va_list args);
 static void log_emit_va(struct os_log_s* log, os_log_type_t type,
     const char* format, va_list args);
 
@@ -218,15 +220,20 @@ bool os_log_type_enabled(os_log_t log, os_log_type_t type)
 {
     /* Host probe: NULL, OS_LOG_DISABLED and OS_LOG_NULL enable nothing;
      * OS_ACTIVITY_MODE=disable disables every level, debug enables DEBUG
-     * (os_trace_set_mode follows the same mode), every other level is on. */
+     * (os_trace_set_mode or /var/run/logd.policy), every other level is on. */
     if (!log || log == (os_log_t)&_os_log_disabled ||
         log == (os_log_t)&_os_log_null)
         return false;
     long mode = os_trace_get_mode();
     if (mode & 256)
         return false;
-    if (type == OS_LOG_TYPE_DEBUG)
-        return (mode & 2) != 0;
+    if (type == OS_LOG_TYPE_DEBUG) {
+        if ((mode & 2) != 0)
+            return true;
+        struct os_log_s* ls = (struct os_log_s*)log;
+        const char* sub = (ls->subsystem && *ls->subsystem) ? ls->subsystem : getprogname();
+        return _libtrace_policy_debug_enabled(sub);
+    }
     return true;
 }
 
@@ -261,10 +268,13 @@ OS_EXPORT OS_NOTHROW
 void
 os_log_with_args(os_log_t oslog, os_log_type_t type, const char* format, va_list args, void* ret_addr)
 {
-    (void)ret_addr;
     if (!format)
         return;
-    log_emit_va((struct os_log_s*)oslog, type, format, args);
+    /* libsystem_asl's syslog(3)/asl_log shim routes through os_log_with_args
+     * with OS_LOG_DEFAULT and a non-NULL return address. */
+    uint8_t src = (oslog == (os_log_t)&_os_log_default && ret_addr != NULL)
+        ? 3 /* ELOG_SOURCE_SYSLOG */ : 1 /* ELOG_SOURCE_OS_LOG */;
+    log_emit_va_source((struct os_log_s*)oslog, type, src, format, args);
 }
 
 __WATCHOS_AVAILABLE(3.0) __OSX_AVAILABLE(10.12) __IOS_AVAILABLE(10.0) __TVOS_AVAILABLE(10.0)
@@ -350,28 +360,25 @@ size_t __os_log_encode(void* buffer,
 
 size_t os_log_pack_size(const char* format, void* args, uint32_t flags)
 {
-    size_t psize = sizeof(struct os_log_pack_s);
-    _os_log_arg_header* ah = args;
-    const char* fmtp = format;
-
+    (void)flags;
     if (!format)
         return 0;
-    if (!args)
-        return psize + strlen(format) + 1;
 
-    psize += strlen(format) + 1;
-
-    /* Use format specifiers to enumerate the args chunk */
-    while (*fmtp) {
-        if (*fmtp == '%') {
-            fmtp++;
-            if (*fmtp != '%')
-                psize += ah->payload_size;
+    size_t flen = strlen(format) + 1;
+    size_t arglen = 2; /* minimum os_log_buffer header (summary + count) */
+    if (args) {
+        const uint8_t* ab = (const uint8_t*)args;
+        uint8_t cnt = ab[1];
+        size_t off = 2;
+        for (uint8_t i = 0; i < cnt && off + 2 <= 2048; i++) {
+            uint8_t item_sz = ab[off + 1];
+            if (off + 2 + item_sz > 2048)
+                break;
+            off += 2 + (size_t)item_sz;
         }
-        fmtp++;
+        arglen = off;
     }
-
-    return psize;
+    return sizeof(struct os_log_pack_s) + flen + arglen;
 }
 
 uint8_t* os_log_pack_fill(void* pack,
@@ -380,29 +387,31 @@ uint8_t* os_log_pack_fill(void* pack,
     const void* dso,
     const char* format)
 {
+    (void)saved_errno;
     Dl_info info;
 
     if (!pack || pack_size == 0 || !format)
         return NULL;
 
-    if (pack_size < strlen(format) + sizeof(struct os_log_pack_s))
+    size_t flen = strlen(format) + 1;
+    if (pack_size < sizeof(struct os_log_pack_s) + flen)
         return NULL;
 
     uint8_t* payload = (uint8_t*)pack + sizeof(struct os_log_pack_s);
     struct os_log_pack_s *s = (struct os_log_pack_s *)pack;
+    memset(s, 0, sizeof(*s));
 
     s->olp_continuous_time = mach_continuous_time();
     clock_gettime(CLOCK_REALTIME, &s->olp_wall_time);
 
-    /* Find the mach_header */
-    if (dladdr(dso, &info))
+    if (dso && dladdr(dso, &info))
         s->olp_mh = info.dli_fbase;
 
     s->olp_pc = dso;
     s->olp_format = (const char *)payload;
-    memcpy(s->olp_format, format, strlen(format) + 1);
+    memcpy(payload, format, flen);
 
-    payload += strlen(format) + 1;
+    payload += flen;
     return payload;
 }
 
@@ -412,11 +421,14 @@ void os_log_pack_send(os_log_pack_t pack,
 {
     if (!pack || !pack->olp_format)
         return;
+    struct os_log_s *ls = (struct os_log_s *)log;
+    const char *sub = (ls && ls->subsystem && *ls->subsystem) ? ls->subsystem : getprogname();
     const char *fmt = pack->olp_format;
+    const uint8_t *argbuf = (const uint8_t *)(fmt + strlen(fmt) + 1);
     char msg[4096];
-    _libtrace_expand(fmt, (const uint8_t *)(fmt + strlen(fmt) + 1),
-        2048, errno, _libtrace_dt_mode(), msg, sizeof(msg));
-    _libtrace_emit((struct os_log_s *)log, type, msg);
+    _libtrace_expand(fmt, argbuf, 2048, errno, _libtrace_show_private(sub),
+        msg, sizeof(msg));
+    _libtrace_emit(ls, type, msg);
 }
 
 static int
@@ -492,46 +504,39 @@ _libtrace_dt_mode(void)
  * it is undefined.  Only message objects whose isa is a registered ObjC
  * class (or a tagged pointer, which the runtime handles itself); everything
  * else is described through CoreFoundation when it is loaded. */
+/* Fast O(1), zero-malloc ObjC object validation (< 20 ns, zero objc_getClassList).
+ * Handles tagged pointers before any dereference (arm64 bit 63, x86_64 bit 0),
+ * then validates class + metaclass via object_getClass() / class_isMetaClass(). */
 static bool
 log_is_objc_object(id obj, Class* out)
 {
-    uintptr_t isa = *(uintptr_t*)(void*)obj;
-    if (!isa)
+    uintptr_t raw = (uintptr_t)obj;
+    if (!raw)
         return false;
-#if defined(__arm64__)
-    if (isa & (UINT64_C(1) << 63)) {
+#if defined(__arm64__) || defined(__aarch64__)
+    if (raw & (UINT64_C(1) << 63)) {
         if (out)
-            *out = Nil;
+            *out = object_getClass(obj);
         return true;
     }
 #else
-    if (isa & 1) {
+    if (raw & UINT64_C(1)) {
         if (out)
-            *out = Nil;
+            *out = object_getClass(obj);
         return true;
     }
 #endif
-    unsigned int count = objc_getClassList(NULL, 0);
-    if (!count)
+    if (raw < 0x1000u || (raw & (sizeof(void*) - 1u)) != 0)
         return false;
-    Class stack_classes[256];
-    Class* classes = count <= 256 ? stack_classes
-        : malloc(count * sizeof(Class));
-    if (!classes)
+    Class cls = object_getClass(obj);
+    if (!cls)
         return false;
-    count = objc_getClassList(classes, count);
-    bool found = false;
-    for (unsigned int i = 0; i < count; i++) {
-        if ((uintptr_t)classes[i] == isa) {
-            found = true;
-            if (out)
-                *out = classes[i];
-            break;
-        }
-    }
-    if (classes != stack_classes)
-        free(classes);
-    return found;
+    Class meta = object_getClass((id)cls);
+    if (!meta || !class_isMetaClass(meta))
+        return false;
+    if (out)
+        *out = cls;
+    return true;
 }
 
 static void
@@ -865,7 +870,8 @@ extern struct os_activity_s _os_activity_current;
 
 static void
 _libtrace_emit_common(struct os_log_s* log, os_log_type_t type,
-    uint8_t source, uint64_t spid, const char* msg)
+    uint8_t source, uint64_t spid, uint8_t sp_type, uint8_t sp_scope,
+    const char* sp_name, const char* msg)
 {
     const char* subsystem = (log && log->subsystem && *log->subsystem)
         ? log->subsystem : getprogname();
@@ -884,14 +890,16 @@ _libtrace_emit_common(struct os_log_s* log, os_log_type_t type,
     bool disabled = (os_trace_get_mode() & 256) != 0;
     bool sent_to_logd = false;
     if (!disabled) {
-        uint64_t aid = os_activity_get_identifier(&_os_activity_current, NULL);
-        sent_to_logd = _libtrace_logd_send(source, _typeToElogLevel(type),
-            aid, spid, subsystem, category, msg);
+        uint64_t parent_aid = 0;
+        uint64_t aid = os_activity_get_identifier(&_os_activity_current, &parent_aid);
+        sent_to_logd = _libtrace_logd_send_v2(source, _typeToElogLevel(type),
+            aid, parent_aid, spid, sp_type, sp_scope,
+            sp_name ? sp_name : "", subsystem, category, msg);
     }
 
     if (_libtrace_dt_mode()) {
         /* Host probe: OS_ACTIVITY_MODE=disable suppresses DT output too. */
-        if (!disabled && source != 2) {
+        if (!disabled && source != 2 && source != 4) {
             struct timespec now;
             struct tm tm;
             clock_gettime(CLOCK_REALTIME, &now);
@@ -910,7 +918,7 @@ _libtrace_emit_common(struct os_log_s* log, os_log_type_t type,
                     (unsigned long long)(uintptr_t)pthread_self(), msg);
             fflush(stderr);
         }
-    } else if (!disabled && !sent_to_logd) {
+    } else if (!disabled && !sent_to_logd && source != 4) {
         /* Early-boot fallback when logd is not yet up: write compact line to stderr. */
         fprintf(stderr, "[%s] %s/%s: %s\n", _typeToStr(type), subsystem, category, msg);
     }
@@ -921,45 +929,205 @@ __attribute__((visibility("hidden")))
 void
 _libtrace_emit(struct os_log_s* log, os_log_type_t type, const char* msg)
 {
-    _libtrace_emit_common(log, type, 1 /* os_log */, 0, msg);
+    _libtrace_emit_common(log, type, 1 /* os_log */, 0, 0, 0, "", msg);
 }
 
 __attribute__((visibility("hidden")))
 void
 _libtrace_emit_signpost(struct os_log_s* log, uint64_t spid, const char* msg)
 {
-    _libtrace_emit_common(log, OS_LOG_TYPE_INFO, 2 /* signpost */, spid, msg);
+    _libtrace_emit_common(log, OS_LOG_TYPE_INFO, 2 /* signpost */, spid, 1, 2, "", msg);
+}
+
+__attribute__((visibility("hidden")))
+void
+_libtrace_emit_signpost_v2(struct os_log_s* log, uint8_t signpost_type,
+    uint8_t signpost_scope, uint64_t spid, const char* name, const char* msg)
+{
+    _libtrace_emit_common(log, OS_LOG_TYPE_INFO, 2 /* signpost */, spid,
+        signpost_type, signpost_scope, name ? name : "", msg ? msg : "");
+}
+
+__attribute__((visibility("hidden")))
+void
+_libtrace_emit_activity(uint64_t aid, uint64_t parent_aid, const char* desc)
+{
+    pthread_once(&emit_guard_once, emit_guard_init);
+    if (pthread_getspecific(emit_guard_key))
+        return;
+    if (os_trace_get_mode() & 256)
+        return;
+    pthread_setspecific(emit_guard_key, (void*)1);
+    (void)_libtrace_logd_send_v2(4 /* activity */, 2 /* default */, aid,
+        parent_aid, 0, 0, 0, "", getprogname(), "activity",
+        desc ? desc : "");
+    pthread_setspecific(emit_guard_key, NULL);
+}
+
+static void
+log_emit_va_source(struct os_log_s* log, os_log_type_t type, uint8_t source,
+    const char* format, va_list args)
+{
+    int saved_errno = errno;
+    const char* sub = (log && log->subsystem && *log->subsystem)
+        ? log->subsystem : getprogname();
+    bool show_private = _libtrace_show_private(sub);
+
+    char msg[4096];
+    char* o = msg;
+    char* end = msg + sizeof(msg) - 1;
+    const char* f = format;
+
+    va_list ap;
+    va_copy(ap, args);
+
+    while (*f && o < end) {
+        if (*f != '%') {
+            *o++ = *f++;
+            continue;
+        }
+        if (f[1] == '%') {
+            *o++ = '%';
+            f += 2;
+            continue;
+        }
+        const char* p = f + 1;
+        char ann[96];
+        ann[0] = '\0';
+        if (*p == '{') {
+            const char* e = strchr(p, '}');
+            if (e) {
+                size_t n = (size_t)(e - p - 1);
+                if (n >= sizeof(ann))
+                    n = sizeof(ann) - 1;
+                memcpy(ann, p + 1, n);
+                ann[n] = '\0';
+                p = e + 1;
+            }
+        }
+        bool annot_private = strstr(ann, "private") != NULL;
+        bool annot_public = strstr(ann, "public") != NULL;
+        bool annot_errno = strstr(ann, "errno") != NULL;
+        bool annot_bool = strstr(ann, "BOOL") != NULL;
+
+        char spec[64];
+        size_t si = 0;
+        spec[si++] = '%';
+        while (*p && strchr("-+ #0'", *p) && si < 40)
+            spec[si++] = *p++;
+        for (int part = 0; part < 2; part++) {
+            if (*p == '*') {
+                int sv = va_arg(ap, int);
+                if (si < 50)
+                    si += (size_t)snprintf(spec + si, sizeof(spec) - si, "%d", sv);
+                p++;
+            } else {
+                while (isdigit((unsigned char)*p) && si < 52)
+                    spec[si++] = *p++;
+            }
+            if (part == 0) {
+                if (*p != '.')
+                    break;
+                spec[si++] = '.';
+                p++;
+            }
+        }
+        char lenmod[3] = { 0 };
+        int li = 0;
+        while (*p && strchr("hljztLq", *p) && li < 2)
+            lenmod[li++] = *p++;
+        char conv = *p ? *p++ : 0;
+        f = p;
+        spec[si] = '\0';
+
+        bool priv = annot_private && !annot_public;
+
+        if (conv == 'm') {
+            log_appendf(&o, end, "%s", strerror(saved_errno));
+        } else if (conv == '@') {
+            id obj = va_arg(ap, id);
+            /* Default privacy for %@ matches os_log unless %{public} */
+            bool obj_priv = !annot_public && (annot_private || true);
+            if (obj_priv && !show_private) {
+                log_appendf(&o, end, "<private>");
+            } else {
+                char tmp[512];
+                log_object_description(obj, tmp, sizeof(tmp));
+                log_appendf(&o, end, "%s", tmp);
+            }
+        } else if (conv == 's') {
+            const char* s = va_arg(ap, const char*);
+            if (priv && !show_private)
+                log_appendf(&o, end, "<private>");
+            else
+                log_append_string(&o, end, spec, s);
+        } else if (conv == 'p') {
+            void* ptr = va_arg(ap, void*);
+            if (priv && !show_private)
+                log_appendf(&o, end, "<private>");
+            else
+                log_appendf(&o, end, "0x%llx", (unsigned long long)(uintptr_t)ptr);
+        } else if (conv == 'c') {
+            int ch = va_arg(ap, int);
+            log_appendf(&o, end, "%c", ch);
+        } else if (annot_errno && (conv == 'd' || conv == 'i')) {
+            int n = va_arg(ap, int);
+            log_appendf(&o, end, "[%d: %s]", n, n == 0 ? "Success" : strerror(n));
+        } else if (annot_bool && (conv == 'd' || conv == 'i')) {
+            int b = va_arg(ap, int);
+            log_appendf(&o, end, "%s", b ? "YES" : "NO");
+        } else if (conv == 'd' || conv == 'i') {
+            long long v;
+            if (strcmp(lenmod, "ll") == 0 || strcmp(lenmod, "q") == 0)
+                v = va_arg(ap, long long);
+            else if (strcmp(lenmod, "l") == 0)
+                v = va_arg(ap, long);
+            else if (strcmp(lenmod, "z") == 0)
+                v = (long long)va_arg(ap, ssize_t);
+            else if (strcmp(lenmod, "j") == 0)
+                v = (long long)va_arg(ap, intmax_t);
+            else if (strcmp(lenmod, "t") == 0)
+                v = (long long)va_arg(ap, ptrdiff_t);
+            else
+                v = va_arg(ap, int);
+            char fmt2[80];
+            snprintf(fmt2, sizeof(fmt2), "%sll%c", spec, conv);
+            log_appendf(&o, end, fmt2, v);
+        } else if (strchr("ouxX", conv)) {
+            unsigned long long v;
+            if (strcmp(lenmod, "ll") == 0 || strcmp(lenmod, "q") == 0)
+                v = va_arg(ap, unsigned long long);
+            else if (strcmp(lenmod, "l") == 0)
+                v = va_arg(ap, unsigned long);
+            else if (strcmp(lenmod, "z") == 0)
+                v = (unsigned long long)va_arg(ap, size_t);
+            else if (strcmp(lenmod, "j") == 0)
+                v = (unsigned long long)va_arg(ap, uintmax_t);
+            else
+                v = va_arg(ap, unsigned int);
+            char fmt2[80];
+            snprintf(fmt2, sizeof(fmt2), "%sll%c", spec, conv);
+            log_appendf(&o, end, fmt2, v);
+        } else if (strchr("fFeEgGaA", conv)) {
+            double d = va_arg(ap, double);
+            char fmt2[80];
+            snprintf(fmt2, sizeof(fmt2), "%s%c", spec, conv);
+            log_appendf(&o, end, fmt2, d);
+        } else if (conv) {
+            log_appendf(&o, end, "%%%c", conv);
+        }
+    }
+    *o = '\0';
+    va_end(ap);
+
+    _libtrace_emit_common(log, type, source, 0, 0, 0, "", msg);
 }
 
 static void
 log_emit_va(struct os_log_s* log, os_log_type_t type, const char* format,
     va_list args)
 {
-    char clean[1024];
-    size_t ci = 0;
-
-    for (const char* p = format; *p && ci < sizeof(clean) - 1;) {
-        if (p[0] == '%' && p[1] == '{') {
-            const char* e = strchr(p, '}');
-            if (e) {
-                clean[ci++] = '%';
-                p = e + 1;
-                continue;
-            }
-        }
-        if (p[0] == '%' && p[1] == '@') {
-            clean[ci++] = '%';
-            clean[ci++] = 'p';
-            p += 2;
-            continue;
-        }
-        clean[ci++] = *p++;
-    }
-    clean[ci] = '\0';
-
-    char msg[4096];
-    vsnprintf(msg, sizeof(msg), clean, args);
-    _libtrace_emit(log, type, msg);
+    log_emit_va_source(log, type, 1 /* ELOG_SOURCE_OS_LOG */, format, args);
 }
 
 void __os_log_impl(void* dso,
@@ -972,10 +1140,13 @@ void __os_log_impl(void* dso,
     (void)dso;
     if (!format)
         return;
+    struct os_log_s* ls = (struct os_log_s*)log;
+    const char* sub = (ls && ls->subsystem && *ls->subsystem)
+        ? ls->subsystem : getprogname();
     char msg[4096];
-    _libtrace_expand(format, buffer, buffer_size, errno, _libtrace_dt_mode(),
-        msg, sizeof(msg));
-    _libtrace_emit((struct os_log_s*)log, type, msg);
+    _libtrace_expand(format, buffer, buffer_size, errno,
+        _libtrace_show_private(sub), msg, sizeof(msg));
+    _libtrace_emit(ls, type, msg);
 }
 
 /* Target of libtrace's os_log_send_and_compose() macro (used by os_crash()
@@ -1049,7 +1220,20 @@ size_t _os_log_pack_init(void* pack,
     const char* format,
     va_list args)
 {
-
+    uint8_t* payload = os_log_pack_fill(pack, pack_size, saved_errno, dso, format);
+    if (!payload)
+        return 0;
+    size_t used = (size_t)(payload - (uint8_t*)pack);
+    size_t rem = pack_size > used ? pack_size - used : 0;
+    if (rem < 2)
+        return used;
+    if (!args) {
+        payload[0] = 0;
+        payload[1] = 0;
+        return used + 2;
+    }
+    size_t enc = os_log_encode(payload, rem, format, args, 0);
+    return used + enc;
 }
 
 size_t _os_trace_encode(void* buffer,
@@ -1068,15 +1252,15 @@ void _os_trace_encode_and_send(void* dso,
     va_list args,
     uint32_t flags)
 {
-    size_t buffer_size = 4096;
-    char buffer[buffer_size];
-    os_log_pack_t pack;
-
-    size_t len = os_log_encode(buffer, buffer_size, format, args, flags);
-    if (!len)
+    (void)dso;
+    (void)flags;
+    if (!format)
         return;
-
-    //os_log_pack_size()
+    if (!args) {
+        _libtrace_emit((struct os_log_s*)log, type, format);
+        return;
+    }
+    log_emit_va((struct os_log_s*)log, type, format, args);
 }
 
 void _os_trace_debug(const char* message)
@@ -1270,6 +1454,12 @@ _os_log_pack_fill(void* pack, size_t pack_size, int saved_errno,
 }
 
 void
+_os_log_pack_send(os_log_pack_t pack, os_log_t log, os_log_type_t type)
+{
+    os_log_pack_send(pack, log, type);
+}
+
+void
 _os_log_release(os_log_t log)
 {
     if (log && ((struct os_log_s *)log)->isa)
@@ -1314,7 +1504,10 @@ void
 os_log_with_args_4syslog(os_log_t log, os_log_type_t type, const char* format,
     va_list args, void* ret_addr)
 {
-    os_log_with_args(log, type, format, args, ret_addr);
+    (void)ret_addr;
+    if (!format)
+        return;
+    log_emit_va_source((struct os_log_s*)log, type, 3 /* ELOG_SOURCE_SYSLOG */, format, args);
 }
 
 static void

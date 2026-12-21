@@ -48,4 +48,17 @@ os_activity_id_t os_activity_get_identifier(os_activity_t activity,
 unsigned int os_activity_get_active(os_activity_id_t *entries, unsigned int *count);
 void os_activity_end(os_activity_t activity);
 
+extern void *__dso_handle;
+
+#define os_activity_create(description, parent_activity, flags) \
+    _os_activity_create(&__dso_handle, (description), (parent_activity), (flags))
+#define os_activity_initiate(description, flags, activity_block) \
+    _os_activity_initiate(&__dso_handle, (description), (flags), (activity_block))
+#define os_activity_initiate_f(description, flags, context, function) \
+    _os_activity_initiate_f(&__dso_handle, (description), (flags), (context), (function))
+#define os_activity_label_useraction(name) \
+    _os_activity_label_useraction(&__dso_handle, (name))
+#define os_activity_set_breadcrumb(name) \
+    _os_activity_set_breadcrumb(&__dso_handle, (name))
+
 #endif

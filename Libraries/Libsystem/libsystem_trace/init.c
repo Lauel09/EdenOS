@@ -57,7 +57,6 @@ void _libtrace_init(void)
     }
     extern void _libtrace_install_nslog_hook(void);
     _libtrace_install_nslog_hook();
-    printf("initialized libsystem_trace: cf_handle=%p, pfunc=%p\n", cf_handle, _CFStringCreateWithCString);
 }
 
 

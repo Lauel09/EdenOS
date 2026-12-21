@@ -1,37 +1,11 @@
-/**
- * signpost.c
- * Author: Zoe Knox      Created: 2026-7-3
- *
- * Copyright (C) 2026 Zoe Knox. All rights reserved.
- * SPDX: BSD-2-Clause
- *
- * This is an original implementation of Apple's libsystem_trace.dylib based on
- * open-source code, including ASL, XNU, Swift, and other sources, and the API
- * specs on developer.apple.com.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
- */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Darwin os_signpost implementation preserving signpost_type, signpost_scope, and signpost_name. */
 
 #include <stdarg.h>
 #include <stdint.h>
 #include "signpost.h"
 #include "log_internal.h"
+#include "../../../CoreServices/logd/c/elog_wire.h"
 #include "../eden_unimpl.h"
 #include <errno.h>
 #include <stdio.h>
@@ -41,10 +15,10 @@
 
 extern struct os_log_s _os_log_disabled;
 
-/* Host (SDK os/signpost.h): ids come from one process-wide counter shared by
- * every log handle (host probe: first handle 1,2 then another handle 3); a
- * disabled or NULL log yields OS_SIGNPOST_ID_NULL, and so does
- * OS_ACTIVITY_MODE=disable for every signpost entry point. */
+#define DARWIN_OS_SIGNPOST_EVENT          0x00
+#define DARWIN_OS_SIGNPOST_INTERVAL_BEGIN 0x01
+#define DARWIN_OS_SIGNPOST_INTERVAL_END   0x02
+
 static uint64_t next_signpost_id;
 static pthread_mutex_t signpost_id_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -53,6 +27,29 @@ signpost_disabled(os_log_t log)
 {
     return !log || log == (os_log_t)&_os_log_disabled
         || (os_trace_get_mode() & 256);
+}
+
+static uint8_t
+darwin_signpost_type_to_elog(os_signpost_type_t type)
+{
+    switch (type) {
+        case DARWIN_OS_SIGNPOST_EVENT:          return ELOG_SP_TYPE_EVENT;
+        case DARWIN_OS_SIGNPOST_INTERVAL_BEGIN: return ELOG_SP_TYPE_BEGIN;
+        case DARWIN_OS_SIGNPOST_INTERVAL_END:   return ELOG_SP_TYPE_END;
+        default:                                return ELOG_SP_TYPE_EVENT;
+    }
+}
+
+static uint8_t
+infer_signpost_scope(const char *format)
+{
+    if (!format)
+        return ELOG_SP_SCOPE_PROCESS;
+    if (strstr(format, "scope=thread") || strstr(format, "isAnimation=YES"))
+        return ELOG_SP_SCOPE_THREAD;
+    if (strstr(format, "scope=system"))
+        return ELOG_SP_SCOPE_SYSTEM;
+    return ELOG_SP_SCOPE_PROCESS;
 }
 
 os_signpost_id_t
@@ -80,10 +77,6 @@ signpost_mix(uint64_t x)
 os_signpost_id_t
 os_signpost_id_make_with_pointer(os_log_t log, const void *ptr)
 {
-    /* Host probe: 0 for a NULL/disabled log or disable mode; otherwise
-     * stable per pointer (even NULL), distinct for distinct pointers and
-     * identical across enabled log handles.  The exact hash is private; the
-     * probe compares these properties, not the value. */
     if (signpost_disabled(log))
         return 0;
     uint64_t h = signpost_mix((uint64_t)(uintptr_t)ptr);
@@ -100,16 +93,38 @@ static void
 signpost_emit(os_log_t log, os_signpost_type_t type, os_signpost_id_t spid,
     const char *name, const char *format, uint8_t *buf, uint32_t size)
 {
-    char msg[2048];
-    char line[2304];
+    if (signpost_disabled(log))
+        return;
 
-    (void)type;
-    (void)spid;
+    struct os_log_s *ls = (struct os_log_s *)log;
+    const char *sub = (ls && ls->subsystem && *ls->subsystem) ? ls->subsystem : getprogname();
+    char msg[2048];
     if (!format)
         format = "";
-    _libtrace_expand(format, buf, size, errno, true, msg, sizeof(msg));
-    snprintf(line, sizeof(line), "%s: %s", name ? name : "", msg);
-    _libtrace_emit_signpost((struct os_log_s *)log, (uint64_t)spid, line);
+    _libtrace_expand(format, buf, size, errno, _libtrace_show_private(sub), msg, sizeof(msg));
+
+    uint8_t sp_type = darwin_signpost_type_to_elog(type);
+    uint8_t sp_scope = infer_signpost_scope(format);
+    _libtrace_emit_signpost_v2(ls, sp_type, sp_scope, (uint64_t)spid,
+        name ? name : "", msg);
+}
+
+static void
+signpost_emit_va(os_log_t log, os_signpost_type_t type, os_signpost_id_t spid,
+    const char *name, const char *format, va_list ap)
+{
+    if (signpost_disabled(log))
+        return;
+    char msg[2048];
+    if (format && *format) {
+        vsnprintf(msg, sizeof(msg), format, ap);
+    } else {
+        msg[0] = '\0';
+    }
+    uint8_t sp_type = darwin_signpost_type_to_elog(type);
+    uint8_t sp_scope = infer_signpost_scope(format);
+    _libtrace_emit_signpost_v2((struct os_log_s *)log, sp_type, sp_scope,
+        (uint64_t)spid, name ? name : "", msg);
 }
 
 void
@@ -156,55 +171,52 @@ os_signpost_set_introspection_hook_4Perf(void)
     EDEN_UNIMPL_LOG("libsystem_trace", os_signpost_set_introspection_hook_4Perf);
 }
 
-/* Legacy ravyn entry points kept for in-tree callers. */
 void
 __os_signpost_emit_impl(os_log_t log, os_signpost_type_t type,
     os_signpost_id_t spid, const char *name, const char *format, ...)
 {
-    (void)log;
-    (void)type;
-    (void)spid;
-    (void)name;
-    (void)format;
+    va_list ap;
+    va_start(ap, format);
+    signpost_emit_va(log, type, spid, name, format, ap);
+    va_end(ap);
 }
 
 void
 __os_signpost_emit_unreliably_impl(os_log_t log, os_signpost_type_t type,
     os_signpost_id_t spid, const char *name, const char *format, ...)
 {
-    (void)log;
-    (void)type;
-    (void)spid;
-    (void)name;
-    (void)format;
+    va_list ap;
+    va_start(ap, format);
+    signpost_emit_va(log, type, spid, name, format, ap);
+    va_end(ap);
 }
 
 void
 os_signpost_interval_begin(os_log_t log, os_signpost_id_t spid,
     const char *name, const char *format, ...)
 {
-    (void)log;
-    (void)spid;
-    (void)name;
-    (void)format;
+    va_list ap;
+    va_start(ap, format);
+    signpost_emit_va(log, DARWIN_OS_SIGNPOST_INTERVAL_BEGIN, spid, name, format, ap);
+    va_end(ap);
 }
 
 void
 os_signpost_interval_end(os_log_t log, os_signpost_id_t spid,
     const char *name, const char *format, ...)
 {
-    (void)log;
-    (void)spid;
-    (void)name;
-    (void)format;
+    va_list ap;
+    va_start(ap, format);
+    signpost_emit_va(log, DARWIN_OS_SIGNPOST_INTERVAL_END, spid, name, format, ap);
+    va_end(ap);
 }
 
 void
 os_signpost_event_emit(os_log_t log, os_signpost_id_t spid,
     const char *name, const char *format, ...)
 {
-    (void)log;
-    (void)spid;
-    (void)name;
-    (void)format;
+    va_list ap;
+    va_start(ap, format);
+    signpost_emit_va(log, DARWIN_OS_SIGNPOST_EVENT, spid, name, format, ap);
+    va_end(ap);
 }

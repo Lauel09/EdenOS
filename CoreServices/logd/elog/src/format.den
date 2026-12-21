@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Query filtering, duration parsing, and text/JSON formatting for EdenOS log records.
 
-use json
 use std.math
 use std.strings
 
@@ -99,55 +98,46 @@ pub fn matches_filter(rec: Record, flt: Filter) -> bool {
     return true
 }
 
+fn json_escape(s: string) -> string {
+    mut out := [..]u8{}
+    for b in []u8(s) {
+        switch b {
+            case '"':
+                out.push('\\')
+                out.push('"')
+            case '\\':
+                out.push('\\')
+                out.push('\\')
+            case '\n':
+                out.push('\\')
+                out.push('n')
+            case '\r':
+                out.push('\\')
+                out.push('r')
+            case '\t':
+                out.push('\\')
+                out.push('t')
+            default:
+                if b >= 0x20 {
+                    out.push(b)
+                }
+        }
+    }
+    return out.raw_str().clone()
+}
+
 pub fn format_record_json(rec: Record) -> string {
-    mut w := json.Writer.with_capacity(256) or json.Writer.new()
-    _ := w.begin_object()
-    _ := w.field_string("boot_id", "{rec.boot_id:016x}")
-    _ := w.field_u64("seq", rec.seq)
-    _ := w.field_u64("mono_ns", rec.mono_ns)
-    _ := w.field_u64("wall_ns", rec.wall_ns)
-    _ := w.field_u64("pid", u64(rec.pid))
-    _ := w.field_u64("tid", rec.tid)
-    _ := w.field_u64("uid", u64(rec.uid))
-    _ := w.field_string("source", rec.source.name())
-    _ := w.field_string("level", rec.level.name())
-    _ := w.field_u64("activity_id", rec.activity_id)
-    _ := w.field_u64("signpost_id", rec.signpost_id)
-    _ := w.field_string("subsystem", rec.subsystem)
-    _ := w.field_string("category", rec.category)
-    _ := w.field_string("process", rec.process)
-    _ := w.field_string("message", rec.message)
-    _ := w.end_object()
-    return w.finish()
+    sub := json_escape(rec.subsystem)
+    cat := json_escape(rec.category)
+    proc := json_escape(rec.process)
+    msg := json_escape(rec.message)
+    spn := json_escape(rec.signpost_name)
+    spt := signpost_type_name(rec.signpost_type)
+    return "\{\"boot_id\":\"{rec.boot_id:016x}\",\"seq\":{rec.seq},\"mono_ns\":{rec.mono_ns},\"wall_ns\":{rec.wall_ns},\"pid\":{rec.pid},\"tid\":{rec.tid},\"uid\":{rec.uid},\"source\":\"{rec.source}\",\"level\":\"{rec.level}\",\"activity_id\":{rec.activity_id},\"parent_activity_id\":{rec.parent_activity_id},\"signpost_id\":{rec.signpost_id},\"signpost_type\":\"{spt}\",\"signpost_name\":\"{spn}\",\"dropped_before\":{rec.dropped_before},\"subsystem\":\"{sub}\",\"category\":\"{cat}\",\"process\":\"{proc}\",\"message\":\"{msg}\"\}"
 }
 
 pub fn format_stats_json(st: Stats) -> string {
-    mut w := json.Writer.with_capacity(256) or json.Writer.new()
-    _ := w.begin_object()
-    _ := w.field_string("boot_id", "{st.boot_id:016x}")
-    _ := w.write_key("sources")
-    _ := w.begin_object()
-    _ := w.field_u64("kernel", st.src_kernel)
-    _ := w.field_u64("os_log", st.src_os_log)
-    _ := w.field_u64("signpost", st.src_signpost)
-    _ := w.field_u64("syslog", st.src_syslog)
-    _ := w.end_object()
-    _ := w.write_key("levels")
-    _ := w.begin_object()
-    _ := w.field_u64("debug", st.lvl_debug)
-    _ := w.field_u64("info", st.lvl_info)
-    _ := w.field_u64("default", st.lvl_default)
-    _ := w.field_u64("error", st.lvl_error)
-    _ := w.field_u64("fault", st.lvl_fault)
-    _ := w.end_object()
-    _ := w.field_u64("ring_bytes", st.ring_bytes)
-    _ := w.field_u64("ring_count", st.ring_count)
-    _ := w.field_u64("dropped_count", st.dropped_count)
-    _ := w.field_u64("segment_bytes", st.segment_bytes)
-    _ := w.field_u64("segment_count", st.segment_count)
-    _ := w.field_u64("corrupt_records", st.corrupt_count)
-    _ := w.end_object()
-    return w.finish()
+    return "\{\"boot_id\":\"{st.boot_id:016x}\",\"sources\":\{\"kernel\":{st.src_kernel},\"os_log\":{st.src_os_log},\"signpost\":{st.src_signpost},\"syslog\":{st.src_syslog},\"activity\":{st.src_activity}\},\"levels\":\{\"debug\":{st.lvl_debug},\"info\":{st.lvl_info},\"default\":{st.lvl_default},\"error\":{st.lvl_error},\"fault\":{st.lvl_fault}\},\"ring_bytes\":{st.ring_bytes},\"ring_count\":{st.ring_count},\"dropped_count\":{st.dropped_count},\"client_dropped\":{st.client_dropped},\"segment_bytes\":{st.segment_bytes},\"segment_count\":{st.segment_count},\"corrupt_records\":{st.corrupt_count}\}"
 }
 
 pub fn format_record_text(rec: Record) -> string {
@@ -155,7 +145,8 @@ pub fn format_record_text(rec: Record) -> string {
     usec := (rec.wall_ns % u64(1_000_000_000)) / u64(1000)
     proc_name := if rec.process.is_empty() then "unknown" else rec.process
     if rec.signpost_id != 0 {
-        return "{sec}.{usec:06} [{rec.source}/{rec.level}] {proc_name}[{rec.pid}:{rec.tid}] ({rec.subsystem}:{rec.category}) [spid={rec.signpost_id}] {rec.message}"
+        sp_t := signpost_type_name(rec.signpost_type)
+        return "{sec}.{usec:06} [{rec.source}/{rec.level}] {proc_name}[{rec.pid}:{rec.tid}] ({rec.subsystem}:{rec.category}) [spid={rec.signpost_id} type={sp_t} name={rec.signpost_name}] {rec.message}"
     }
     return "{sec}.{usec:06} [{rec.source}/{rec.level}] {proc_name}[{rec.pid}:{rec.tid}] ({rec.subsystem}:{rec.category}) {rec.message}"
 }
@@ -184,11 +175,16 @@ test "duration parsing and json formatting" {
         source: .OsLog,
         level: .Error,
         activity_id: 0,
+        parent_activity_id: 0,
         signpost_id: 0,
+        signpost_type: 0,
+        signpost_scope: 0,
+        dropped_before: 0,
         subsystem: "com.eden.test",
         category: "net",
         process: "demo",
         message: "err \"quoted\"\nline2",
+        signpost_name: "",
     }
     js := format_record_json(rec)
     test assert(js.contains("\"subsystem\":\"com.eden.test\""))

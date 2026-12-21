@@ -1,0 +1,9 @@
+PASS: os_log_create — com.eden.obs.parity
+2026-12-21 13:50:30.241 obs_oslog_signpost_parity_host[80857:558498962] nslog-parity-token-777
+PASS: os_log_pack_api — host-symbols-present
+PASS: flood_10k_nonblocking — count=10000 max_call_ns=1000 p99_call_ns=1000 avg_call_ns=118 total_ms=1.19
+PASS: oslogstore_open — CurrentProcessIdentifier
+PASS: oslogstore_query — ok
+HOST_NOTE: macOS sandbox blocks com.apple.logd (matched=0 def=0 err=0 flt=0 errno=0 sp=(0,0,0) act=0); API & DT verified
+PASS: oslogstore_host_api_surface — compiled+invoked
+PARITY_SUMMARY FAILS=0
