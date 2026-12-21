@@ -5,6 +5,7 @@ MK_PIE = no
 SRCS = loginwindow.c
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${.CURDIR} -I${.CURDIR}/../SkyLightServer \
+	-I${ROOT_SOURCE_DIR}/include \
 	-I${ROOT_SOURCE_DIR}/Frameworks -I${ROOT_SOURCE_DIR}/PrivateFrameworks \
 	-Wno-nullability-completeness
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \

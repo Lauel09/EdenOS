@@ -28,6 +28,7 @@ tier1 | P0-LIVE-2-o2font    | both | sh tools/tests/HB-P0-LIVE-2-o2font-gate.sh 
 tier1 | P8-FONT-4-appkit    | both | sh tools/tests/HB-P8-FONT-4-appkit-typography-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-1-swap-xts  | both | sh tools/tests/HB-P0-LIVE-1-swap-jetsam-gate.sh --arch {ARCH}
 tier1 | P7-T9-menubar-sui   | both | sh tools/tests/HB-P7-menubar-statusitem-gate.sh --arch {ARCH}
+tier1 | P7-T10-login-logout | both | sh tools/tests/HB-P7-login-logout-lifecycle-gate.sh --arch {ARCH}
 
 # --- Tier 2: Desktop Multi-Resolution Image Staging & Dry-Run Matrix ---
 tier2 | DESK-RES-1280-1x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 1280x800 --hidpi 1 --autologin --dry-run

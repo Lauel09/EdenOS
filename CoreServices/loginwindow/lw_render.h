@@ -55,14 +55,9 @@ lw_render_ctx_t *lw_render_create(int disp_w, int disp_h, int scale, int is_lock
 void lw_render_destroy(lw_render_ctx_t *r);
 
 /* Compute responsive macOS Sonoma/Sequoia layout rectangles in logical points. */
-void lw_render_compute_layout(int disp_w, int disp_h,
-                              lw_rect_t *r_clock,
-                              lw_rect_t *r_pass,
-                              lw_rect_t *r_submit,
-                              lw_rect_t *r_sleep,
-                              lw_rect_t *r_restart,
-                              lw_rect_t *r_shutdown,
-                              lw_rect_t *r_status);
+void lw_render_compute_layout(int disp_w, int disp_h, lw_rect_t *r_clock, lw_rect_t *r_pass,
+                              lw_rect_t *r_submit, lw_rect_t *r_sleep, lw_rect_t *r_restart,
+                              lw_rect_t *r_shutdown, lw_rect_t *r_status);
 
 /* Bake static backdrop layer (wallpaper or Lock Screen subtle scrim + top-right
  * status cluster + frosted avatar badge + user display name) once per screen. */
@@ -70,10 +65,8 @@ void lw_render_bake_static(lw_render_ctx_t *r, const lw_render_frame_params_t *p
 
 /* Composite dynamic regions (clock/date, password pill, error pill, power bar)
  * onto IOSurface BGRA8 buffer for logical dirty rect [rx0,ry0)..[rx1,ry1). */
-void lw_render_region(lw_render_ctx_t *r,
-                      uint8_t *surf_base, size_t surf_bpr,
-                      int surf_w_px, int surf_h_px,
-                      const lw_render_frame_params_t *p,
-                      int rx0, int ry0, int rx1, int ry1);
+void lw_render_region(lw_render_ctx_t *r, uint8_t *surf_base, size_t surf_bpr, int surf_w_px,
+                      int surf_h_px, const lw_render_frame_params_t *p, int rx0, int ry0, int rx1,
+                      int ry1);
 
 #endif /* _LW_RENDER_H_ */

@@ -195,11 +195,11 @@ ARCH_TAG="$arch_tag"
 
 echo "=== P7-T10 Guest Lifecycle Probe (\$ARCH_TAG) ==="
 
-# Wait up to 90s for loginwindow control socket & LOGIN state
+# Wait up to 90s for loginwindow control socket, LOGIN state & rendered login UI
 i=0
 ST=""
 while [ \$i -lt 180 ]; do
-    if [ -S /var/run/eden-loginwindow.sock ]; then
+    if [ -S /var/run/eden-loginwindow.sock ] && [ -f /tmp/loginwindow.ui ]; then
         ST=\$(\$PROBE --cmd STATUS 2>/dev/null || true)
         if echo "\$ST" | grep -q "state=LOGIN"; then
             break
@@ -323,7 +323,8 @@ if [ "\$C1_OK" -eq 1 ]; then
     ALIVE_WHILE_LOCKED=0
     kill -0 "\$USER_APP_PID" 2>/dev/null && ALIVE_WHILE_LOCKED=1
 
-    GOOD_UL=\$(\$PROBE --cmd "UNLOCK edenpass" 2>&1 || true)
+    # Verify P0-LIVE-14: valid password "eden" unlocks Lock Screen cleanly
+    GOOD_UL=\$(\$PROBE --cmd "UNLOCK eden" 2>&1 || true)
     echo "GOOD-UNLOCK-REPLY: \$GOOD_UL"
     i=0
     while [ \$i -lt 40 ]; do
