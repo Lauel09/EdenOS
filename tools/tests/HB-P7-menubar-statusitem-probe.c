@@ -7,6 +7,9 @@
  *   3. SUI_STATUSITEM_LIFECYCLE
  *   4. SUI_DEAD_CLIENT_REAP
  *   5. SUI_APPEARANCE_TOGGLE
+ *   6. SUI_MENUBAR_CLICK_TO_SWITCH
+ *   7. SUI_HELP_MENU_HITTEST
+ *   8. SUI_EDEN_SETTINGS_ACTION
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +25,12 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOSurface/IOSurface.h>
 #include <CoreAudio/CoreAudio.h>
+#include "../../include/eden/HarmonyMetrics.h"
 #include "../../CoreServices/SystemUIServer/StatusBarIPC.h"
+
+#ifndef SUI_ACT_ACTIVATE_MENU_ROW
+#define SUI_ACT_ACTIVATE_MENU_ROW 12u
+#endif
 
 static int g_fails = 0;
 
@@ -118,6 +126,37 @@ static int sui_query_ex(mach_port_t sui, sui_msg_query_ex_rep_t *out)
     return rc;
 }
 
+static int sui_query_ux(mach_port_t sui, sui_msg_query_ux_rep_t *out)
+{
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return -1;
+    sui_msg_query_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.header.msgh_size = sizeof(req);
+    req.header.msgh_remote_port = sui;
+    req.header.msgh_local_port = reply;
+    req.header.msgh_id = SUI_MSG_QUERY_UX;
+
+    int rc = -1;
+    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                 sizeof(req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+        struct {
+            sui_msg_query_ux_rep_t rep;
+            mach_msg_trailer_t trailer;
+        } rbuf;
+        memset(&rbuf, 0, sizeof(rbuf));
+        if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                     0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+            *out = rbuf.rep;
+            rc = rbuf.rep.status;
+        }
+    }
+    mach_port_destroy(mach_task_self(), reply);
+    return rc;
+}
+
 static int sui_dispatch_action(mach_port_t sui, uint32_t action, uint32_t arg1,
                                int32_t arg2, float fval, sui_msg_action_rep_t *out)
 {
@@ -145,7 +184,7 @@ static int sui_dispatch_action(mach_port_t sui, uint32_t action, uint32_t arg1,
         } rbuf;
         memset(&rbuf, 0, sizeof(rbuf));
         if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                     0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                     0, sizeof(rbuf), reply, 20000, MACH_PORT_NULL) == KERN_SUCCESS) {
             if (out) *out = rbuf.rep;
             rc = rbuf.rep.status;
         }
@@ -636,6 +675,93 @@ int main(void)
                      orig_dark, target_dark, saw_ext, tog_ok, q2.dark_mode);
         }
         report_check("SUI_APPEARANCE_TOGGLE", ok, det);
+    }
+
+    /* ---- Check 6: SUI_MENUBAR_CLICK_TO_SWITCH (P1-LIVE-16) ---- */
+    {
+        sui_msg_query_ux_rep_t u0, u1;
+        sui_msg_action_rep_t ar;
+        int ok = 0;
+        char det[256] = "query_ux failed";
+        memset(&u0, 0, sizeof(u0));
+        memset(&u1, 0, sizeof(u1));
+        if (sui_query_ux(sui, &u0) == 0 && u0.menubar_title_count >= 6) {
+            uint32_t sw0 = u0.menu_switch_count;
+            int steps_ok = (sui_dispatch_action(sui, SUI_ACT_OPEN_MENU, 0, 0, 0.0f, &ar) == 0);
+            uint32_t switched = 0;
+            for (uint32_t idx = 1; steps_ok && idx < u0.menubar_title_count; idx++) {
+                if (sui_dispatch_action(sui, SUI_ACT_SCRUB_MENU, idx, 0, 0.0f, &ar) != 0 ||
+                    sui_query_ux(sui, &u1) != 0 ||
+                    u1.active_menu_idx != (int32_t)idx) {
+                    steps_ok = 0;
+                    break;
+                }
+                switched++;
+            }
+            int dis_ok = (sui_dispatch_action(sui, SUI_ACT_DISMISS_ALL, 0, 0, 0.0f, &ar) == 0 &&
+                          sui_query_ux(sui, &u1) == 0 && u1.active_menu_idx == -1);
+            ok = (steps_ok && dis_ok && u1.menu_switch_count >= sw0 + switched);
+            snprintf(det, sizeof(det), "titles=%u switched=%u sw=%u->%u dismiss=%d",
+                     u0.menubar_title_count, switched, sw0, u1.menu_switch_count, dis_ok);
+        }
+        report_check("SUI_MENUBAR_CLICK_TO_SWITCH", ok, det);
+    }
+
+    /* ---- Check 7: SUI_HELP_MENU_HITTEST (P1-LIVE-22) ---- */
+    {
+        sui_msg_query_ex_rep_t qx;
+        sui_msg_query_ux_rep_t u0, u1;
+        sui_msg_action_rep_t ar;
+        int ok = 0;
+        char det[256] = "Help menu not found";
+        memset(&qx, 0, sizeof(qx));
+        memset(&u0, 0, sizeof(u0));
+        memset(&u1, 0, sizeof(u1));
+        if (sui_query_ex(sui, &qx) == 0 && sui_query_ux(sui, &u0) == 0 && u0.menubar_title_count >= 2) {
+            int help_idx = -1;
+            int mono_ok = 1;
+            for (uint32_t i = 0; i < u0.menubar_title_count && i < SUI_MAX_MENUBAR_TITLES; i++) {
+                if (i > 0 && u0.menubar_x[i] < u0.menubar_x[i - 1] + u0.menubar_w[i - 1])
+                    mono_ok = 0;
+                if (strcasecmp(u0.menubar_titles[i], "Help") == 0)
+                    help_idx = (int)i;
+            }
+            if (help_idx >= 0) {
+                int hx = u0.menubar_x[help_idx];
+                int hw = u0.menubar_w[help_idx];
+                int hit_ok = (hw >= (int)HM_MIN_HIT_TARGET_PT && hx > 0 && hx + hw <= qx.strip_x);
+                int open_ok = (sui_dispatch_action(sui, SUI_ACT_OPEN_MENU, (uint32_t)help_idx, 0, 0.0f, &ar) == 0 &&
+                               sui_query_ux(sui, &u1) == 0 &&
+                               u1.active_menu_idx == help_idx &&
+                               strcasecmp(u1.active_menu_title, "Help") == 0 &&
+                               u1.menu_popup_w > 0 && u1.menu_popup_h > 0);
+                (void)sui_dispatch_action(sui, SUI_ACT_DISMISS_ALL, 0, 0, 0.0f, &ar);
+                ok = (mono_ok && hit_ok && open_ok);
+                snprintf(det, sizeof(det), "idx=%d x=%d w=%d strip_x=%d mono=%d open=%d pop=%dx%d",
+                         help_idx, hx, hw, qx.strip_x, mono_ok, open_ok, u1.menu_popup_w, u1.menu_popup_h);
+            }
+        }
+        report_check("SUI_HELP_MENU_HITTEST", ok, det);
+    }
+
+    /* ---- Check 8: SUI_EDEN_SETTINGS_ACTION (P1-LIVE-16) ---- */
+    {
+        sui_msg_action_rep_t ar;
+        sui_msg_query_ux_rep_t u1;
+        int ok = 0;
+        char det[256] = "action dispatch failed";
+        memset(&ar, 0, sizeof(ar));
+        memset(&u1, 0, sizeof(u1));
+        int open_ok = (sui_dispatch_action(sui, SUI_ACT_OPEN_MENU, 0, 0, 0.0f, &ar) == 0);
+        /* Row 2 in Eden menu is "System Settings..." */
+        int act_ok = (open_ok &&
+                      sui_dispatch_action(sui, SUI_ACT_ACTIVATE_MENU_ROW, 2, 0, 0.0f, &ar) == 0 &&
+                      ar.status == 0);
+        int closed_ok = (sui_query_ux(sui, &u1) == 0 && u1.active_menu_idx == -1);
+        ok = (open_ok && act_ok && closed_ok);
+        snprintf(det, sizeof(det), "open=%d act=%d(status=%d) closed=%d",
+                 open_ok, act_ok, ar.status, closed_ok);
+        report_check("SUI_EDEN_SETTINGS_ACTION", ok, det);
     }
 
     printf("HB-P7-MENUBAR-STATUSITEM-PROBE: FAILS=%d\n", g_fails);

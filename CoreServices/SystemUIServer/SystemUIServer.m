@@ -27,6 +27,7 @@
 #include <time.h>
 #include <math.h>
 #include <signal.h>
+#include <spawn.h>
 #include <pthread.h>
 #include <dlfcn.h>
 #include <notify.h>
@@ -50,53 +51,59 @@
 #include <CoreAudio/CoreAudio.h>
 #include "SkyLight/SkyLight.h"
 #include "../SkyLightServer/CARenderProto.h"
+#include "../../include/eden/HarmonyMetrics.h"
 #include "StatusBarIPC.h"
 
+#ifndef SUI_ACT_ACTIVATE_MENU_ROW
+#define SUI_ACT_ACTIVATE_MENU_ROW 12u
+#endif
+
+extern char **environ;
 extern int SLSSetAppearanceMode(CGSConnectionID cid, int darkMode);
 
-#define SUI_STRIP_W      540
-#define SUI_STRIP_H      CA_MENUBAR_HEIGHT
-#define SUI_POP_W        268
+#define SUI_STRIP_W 540
+#define SUI_STRIP_H CA_MENUBAR_HEIGHT
+#define SUI_POP_W 268
 #define SUI_POP_H 192
-#define SUI_MENU_W       228
+#define SUI_MENU_W 228
 #define SUI_MENU_H 320
-#define SUI_SUBMENU_W    196
+#define SUI_SUBMENU_W 196
 #define SUI_SUBMENU_H 160
-#define SUI_MENU_ROW_H   24
-#define SUI_MENU_PAD_Y   7
+#define SUI_MENU_ROW_H 24
+#define SUI_MENU_PAD_Y 7
 #define SUI_MAX_MENU_ROWS 16
-#define SUI_MAX_SCAN     4
+#define SUI_MAX_SCAN 4
 
 typedef struct sui_menu_row {
     char label[40];
     char shortcut[16];
-    int  is_sep;
-    int  has_submenu;
-    int  enabled;
+    int is_sep;
+    int has_submenu;
+    int enabled;
 } sui_menu_row_t;
 
 typedef struct sui_menubar_title {
     char title[32];
-    int  x;
-    int  w;
+    int x;
+    int w;
 } sui_menubar_title_t;
 
 typedef struct sui_wifi_scan_entry {
     char ssid[48];
-    int  rssi;
+    int rssi;
 } sui_wifi_scan_entry_t;
 
 typedef struct sui_client_item {
-    int         used;
-    uint32_t    item_id;
-    int32_t     pid;
+    int used;
+    uint32_t item_id;
+    int32_t pid;
     mach_port_t callback_port;
-    float       length;
-    uint32_t    visible;
-    uint32_t    icon_surface_id;
-    char        title[SUI_TITLE_MAX];
-    int32_t     local_x; /* left edge inside strip */
-    int32_t     local_w;
+    float length;
+    uint32_t visible;
+    uint32_t icon_surface_id;
+    char title[SUI_TITLE_MAX];
+    int32_t local_x; /* left edge inside strip */
+    int32_t local_w;
 } sui_client_item_t;
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -140,6 +147,7 @@ static sui_menu_row_t g_submenu_rows[5];
 static int g_submenu_row_count = 0;
 static int g_menu_pressed_idx = -1; /* top-level menu index pressed on mouse-down */
 static int g_menu_opened_on_down = 0;
+static int g_menu_hover_scrubbed_idx = -1;
 static uint32_t g_menu_switch_count = 0;
 static uint32_t g_menu_flicker_order_outs = 0;
 static uint32_t g_dismiss_count = 0;
@@ -161,8 +169,8 @@ static int g_btn_sender_count = 0;
 /* Built-in item hit rects (local to strip, in points) */
 static int g_clock_x = 0, g_clock_w = 0;
 static int g_theme_x = 0, g_theme_w = 0;
-static int g_wifi_x  = 0, g_wifi_w  = 0;
-static int g_vol_x   = 0, g_vol_w   = 0;
+static int g_wifi_x = 0, g_wifi_w = 0;
+static int g_vol_x = 0, g_vol_w = 0;
 static int g_hover_item_id = 0;
 static int g_hover_builtin = 0; /* 0=none, 1..4 = SUI_POPOVER_* */
 
@@ -174,15 +182,15 @@ static uint32_t g_harmony_accent = CUIHarmonyAccentTeal;
 static uint32_t g_harmony_blur = 0;
 static int g_harmony_notify_tok = -1;
 static char g_clock_str[24] = "Sat 12:00 AM";
-static char g_date_str[48]  = "Saturday, January 1, 2026";
-static char g_tz_str[32]    = "UTC";
+static char g_date_str[48] = "Saturday, January 1, 2026";
+static char g_tz_str[32] = "UTC";
 static int g_wifi_up = 0;
 static int g_net_up = 0;
 static int g_wifi_rssi = 0;
 static char g_wifi_ssid[48] = "";
-static char g_ipv4_str[32]  = "Not Connected";
-static char g_if_name[16]   = "en0";
-static char g_dns_str[64]   = "None";
+static char g_ipv4_str[32] = "Not Connected";
+static char g_if_name[16] = "en0";
+static char g_dns_str[64] = "None";
 static sui_wifi_scan_entry_t g_wifi_scans[SUI_MAX_SCAN];
 static int g_wifi_scan_count = 0;
 
@@ -194,7 +202,10 @@ static uint32_t g_dead_reap_count = 0;
 static uint32_t g_theme_change_count = 0;
 static uint32_t g_audio_callback_count = 0;
 
-static void on_sig(int sig) { (void)sig; g_stop = 1; }
+static void on_sig(int sig) {
+    (void)sig;
+    g_stop = 1;
+}
 
 /* Forward declarations */
 static void sui_render_locked(void);
@@ -232,7 +243,8 @@ typedef struct sui_cg_affine {
     CGFloat a, b, c, d, tx, ty;
 } sui_cg_affine_t;
 
-#define SUI_CGBITMAP_BGRA_PREMUL (2u | (2u << 12)) /* kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little */
+#define SUI_CGBITMAP_BGRA_PREMUL                                                                   \
+    (2u | (2u << 12)) /* kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little */
 
 static struct {
     int inited;
@@ -241,7 +253,8 @@ static struct {
     sui_cg_cs_t rgb_cs;
     /* CoreGraphics */
     sui_cg_cs_t (*CGColorSpaceCreateDeviceRGB)(void);
-    sui_cg_ctx_t (*CGBitmapContextCreate)(void *, size_t, size_t, size_t, size_t, sui_cg_cs_t, uint32_t);
+    sui_cg_ctx_t (*CGBitmapContextCreate)(void *, size_t, size_t, size_t, size_t, sui_cg_cs_t,
+                                          uint32_t);
     void (*CGContextRelease)(sui_cg_ctx_t);
     void (*CGContextScaleCTM)(sui_cg_ctx_t, CGFloat, CGFloat);
     void (*CGContextTranslateCTM)(sui_cg_ctx_t, CGFloat, CGFloat);
@@ -261,6 +274,7 @@ static struct {
     CFDataRef (*CGDataProviderCopyData)(sui_cg_dp_t);
     /* CoreText */
     sui_ct_font_t (*CTFontCreateUIFontForLanguage)(uint32_t, CGFloat, CFStringRef);
+    sui_ct_font_t (*CTFontCreateWithName)(CFStringRef, CGFloat, const void *);
     CGFloat (*CTFontGetCapHeight)(sui_ct_font_t);
     CGFloat (*CTFontGetDescent)(sui_ct_font_t);
     sui_ct_line_t (*CTLineCreateWithAttributedString)(CFAttributedStringRef);
@@ -270,8 +284,10 @@ static struct {
     CFStringRef kCTFgColorAttr;
     /* CoreUI */
     bool (*CUISystemSymbolExists)(CFStringRef);
-    sui_cg_image_t (*CUICopyTintedSystemSymbolImage)(CFStringRef, double, double, double, double, double, double);
-    bool (*CUIHarmonyThemeGetAccentColor)(CUIHarmonyAccent, CUIHarmonyAppearance, bool, double *, double *, double *, double *);
+    sui_cg_image_t (*CUICopyTintedSystemSymbolImage)(CFStringRef, double, double, double, double,
+                                                     double, double);
+    bool (*CUIHarmonyThemeGetAccentColor)(CUIHarmonyAccent, CUIHarmonyAppearance, bool, double *,
+                                          double *, double *, double *);
     /* Cached UI fonts */
     sui_ct_font_t font_reg_11;
     sui_ct_font_t font_bold_11;
@@ -280,106 +296,145 @@ static struct {
     sui_ct_font_t font_reg_13;
     sui_ct_font_t font_bold_13;
     sui_ct_font_t font_bold_20;
+    /* Cached MenuBar fonts matching SLChromeRender.c (Inter-SemiBold / Inter-Medium) */
+    sui_ct_font_t font_mb_reg;
+    sui_ct_font_t font_mb_bold;
 } g_gfx;
 
-static void sui_gfx_init(void)
-{
-    if (g_gfx.inited) return;
+static void sui_gfx_init(void) {
+    if (g_gfx.inited)
+        return;
     g_gfx.inited = 1;
 
-    void *cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY | RTLD_LOCAL);
-    if (!cg) cg = dlopen("CoreGraphics", RTLD_LAZY | RTLD_LOCAL);
-    void *ct = dlopen("/System/Library/Frameworks/CoreText.framework/CoreText", RTLD_LAZY | RTLD_LOCAL);
-    if (!ct) ct = dlopen("CoreText", RTLD_LAZY | RTLD_LOCAL);
-    void *cui = dlopen("/System/Library/PrivateFrameworks/CoreUI.framework/CoreUI", RTLD_LAZY | RTLD_LOCAL);
-    if (!cui) cui = dlopen("CoreUI", RTLD_LAZY | RTLD_LOCAL);
+    void *cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+                      RTLD_LAZY | RTLD_LOCAL);
+    if (!cg)
+        cg = dlopen("CoreGraphics", RTLD_LAZY | RTLD_LOCAL);
+    void *ct =
+        dlopen("/System/Library/Frameworks/CoreText.framework/CoreText", RTLD_LAZY | RTLD_LOCAL);
+    if (!ct)
+        ct = dlopen("CoreText", RTLD_LAZY | RTLD_LOCAL);
+    void *cui =
+        dlopen("/System/Library/PrivateFrameworks/CoreUI.framework/CoreUI", RTLD_LAZY | RTLD_LOCAL);
+    if (!cui)
+        cui = dlopen("CoreUI", RTLD_LAZY | RTLD_LOCAL);
 
     if (cg) {
-        g_gfx.CGColorSpaceCreateDeviceRGB    = dlsym(cg, "CGColorSpaceCreateDeviceRGB");
-        g_gfx.CGBitmapContextCreate          = dlsym(cg, "CGBitmapContextCreate");
-        g_gfx.CGContextRelease               = dlsym(cg, "CGContextRelease");
-        g_gfx.CGContextScaleCTM              = dlsym(cg, "CGContextScaleCTM");
+        g_gfx.CGColorSpaceCreateDeviceRGB = dlsym(cg, "CGColorSpaceCreateDeviceRGB");
+        g_gfx.CGBitmapContextCreate = dlsym(cg, "CGBitmapContextCreate");
+        g_gfx.CGContextRelease = dlsym(cg, "CGContextRelease");
+        g_gfx.CGContextScaleCTM = dlsym(cg, "CGContextScaleCTM");
         g_gfx.CGContextTranslateCTM = dlsym(cg, "CGContextTranslateCTM");
-        g_gfx.CGContextSetTextMatrix         = dlsym(cg, "CGContextSetTextMatrix");
-        g_gfx.CGContextSetTextPosition       = dlsym(cg, "CGContextSetTextPosition");
+        g_gfx.CGContextSetTextMatrix = dlsym(cg, "CGContextSetTextMatrix");
+        g_gfx.CGContextSetTextPosition = dlsym(cg, "CGContextSetTextPosition");
         g_gfx.CGContextSetAllowsAntialiasing = dlsym(cg, "CGContextSetAllowsAntialiasing");
-        g_gfx.CGContextSetShouldAntialias    = dlsym(cg, "CGContextSetShouldAntialias");
-        g_gfx.CGContextSetAllowsFontSmoothing= dlsym(cg, "CGContextSetAllowsFontSmoothing");
-        g_gfx.CGContextSetShouldSmoothFonts  = dlsym(cg, "CGContextSetShouldSmoothFonts");
-        g_gfx.CGColorCreate                  = dlsym(cg, "CGColorCreate");
-        g_gfx.CGColorRelease                 = dlsym(cg, "CGColorRelease");
-        g_gfx.CGImageGetWidth                = dlsym(cg, "CGImageGetWidth");
-        g_gfx.CGImageGetHeight               = dlsym(cg, "CGImageGetHeight");
-        g_gfx.CGImageGetBytesPerRow          = dlsym(cg, "CGImageGetBytesPerRow");
-        g_gfx.CGImageGetDataProvider         = dlsym(cg, "CGImageGetDataProvider");
-        g_gfx.CGImageRelease                 = dlsym(cg, "CGImageRelease");
-        g_gfx.CGDataProviderCopyData         = dlsym(cg, "CGDataProviderCopyData");
+        g_gfx.CGContextSetShouldAntialias = dlsym(cg, "CGContextSetShouldAntialias");
+        g_gfx.CGContextSetAllowsFontSmoothing = dlsym(cg, "CGContextSetAllowsFontSmoothing");
+        g_gfx.CGContextSetShouldSmoothFonts = dlsym(cg, "CGContextSetShouldSmoothFonts");
+        g_gfx.CGColorCreate = dlsym(cg, "CGColorCreate");
+        g_gfx.CGColorRelease = dlsym(cg, "CGColorRelease");
+        g_gfx.CGImageGetWidth = dlsym(cg, "CGImageGetWidth");
+        g_gfx.CGImageGetHeight = dlsym(cg, "CGImageGetHeight");
+        g_gfx.CGImageGetBytesPerRow = dlsym(cg, "CGImageGetBytesPerRow");
+        g_gfx.CGImageGetDataProvider = dlsym(cg, "CGImageGetDataProvider");
+        g_gfx.CGImageRelease = dlsym(cg, "CGImageRelease");
+        g_gfx.CGDataProviderCopyData = dlsym(cg, "CGDataProviderCopyData");
         if (g_gfx.CGColorSpaceCreateDeviceRGB)
             g_gfx.rgb_cs = g_gfx.CGColorSpaceCreateDeviceRGB();
     }
 
     if (ct && g_gfx.rgb_cs) {
-        g_gfx.CTFontCreateUIFontForLanguage    = dlsym(ct, "CTFontCreateUIFontForLanguage");
-        g_gfx.CTFontGetCapHeight               = dlsym(ct, "CTFontGetCapHeight");
-        g_gfx.CTFontGetDescent                 = dlsym(ct, "CTFontGetDescent");
+        g_gfx.CTFontCreateUIFontForLanguage = dlsym(ct, "CTFontCreateUIFontForLanguage");
+        g_gfx.CTFontCreateWithName = dlsym(ct, "CTFontCreateWithName");
+        g_gfx.CTFontGetCapHeight = dlsym(ct, "CTFontGetCapHeight");
+        g_gfx.CTFontGetDescent = dlsym(ct, "CTFontGetDescent");
         g_gfx.CTLineCreateWithAttributedString = dlsym(ct, "CTLineCreateWithAttributedString");
-        g_gfx.CTLineDraw                       = dlsym(ct, "CTLineDraw");
-        g_gfx.CTLineGetTypographicBounds       = dlsym(ct, "CTLineGetTypographicBounds");
-        CFStringRef *pFontAttr  = (CFStringRef *)dlsym(ct, "kCTFontAttributeName");
+        g_gfx.CTLineDraw = dlsym(ct, "CTLineDraw");
+        g_gfx.CTLineGetTypographicBounds = dlsym(ct, "CTLineGetTypographicBounds");
+        CFStringRef *pFontAttr = (CFStringRef *)dlsym(ct, "kCTFontAttributeName");
         CFStringRef *pColorAttr = (CFStringRef *)dlsym(ct, "kCTForegroundColorAttributeName");
-        if (pFontAttr)  g_gfx.kCTFontAttr    = *pFontAttr;
-        if (pColorAttr) g_gfx.kCTFgColorAttr = *pColorAttr;
+        if (pFontAttr)
+            g_gfx.kCTFontAttr = *pFontAttr;
+        if (pColorAttr)
+            g_gfx.kCTFgColorAttr = *pColorAttr;
 
-        if (g_gfx.CGBitmapContextCreate && g_gfx.CGContextRelease &&
-            g_gfx.CGColorCreate && g_gfx.CGColorRelease &&
-            g_gfx.CTFontCreateUIFontForLanguage && g_gfx.CTLineCreateWithAttributedString &&
-            g_gfx.CTLineDraw && g_gfx.CTLineGetTypographicBounds &&
-            g_gfx.kCTFontAttr && g_gfx.kCTFgColorAttr) {
+        if (g_gfx.CGBitmapContextCreate && g_gfx.CGContextRelease && g_gfx.CGColorCreate &&
+            g_gfx.CGColorRelease && g_gfx.CTFontCreateUIFontForLanguage &&
+            g_gfx.CTLineCreateWithAttributedString && g_gfx.CTLineDraw &&
+            g_gfx.CTLineGetTypographicBounds && g_gfx.kCTFontAttr && g_gfx.kCTFgColorAttr) {
             /* 2 = kCTFontUIFontSystem (Regular), 3 = kCTFontUIFontEmphasizedSystem (Bold).
              * Create fonts at physical pixel size (pt * g_scale) so CTLineDraw runs with
              * an identity CTM (matching SLChromeRender.c) and never clips at 2x Retina. */
-            double fs = (g_scale >= 1.5) ? g_scale : 1.0;
-            g_gfx.font_reg_11  = g_gfx.CTFontCreateUIFontForLanguage(2, 11.0 * fs, NULL);
-            g_gfx.font_bold_11 = g_gfx.CTFontCreateUIFontForLanguage(3, 11.0 * fs, NULL);
-            g_gfx.font_reg_12  = g_gfx.CTFontCreateUIFontForLanguage(2, 12.0 * fs, NULL);
-            g_gfx.font_bold_12 = g_gfx.CTFontCreateUIFontForLanguage(3, 12.0 * fs, NULL);
-            g_gfx.font_reg_13  = g_gfx.CTFontCreateUIFontForLanguage(2, 13.0 * fs, NULL);
-            g_gfx.font_bold_13 = g_gfx.CTFontCreateUIFontForLanguage(3, 13.0 * fs, NULL);
-            g_gfx.font_bold_20 = g_gfx.CTFontCreateUIFontForLanguage(3, 20.0 * fs, NULL);
+            double fs = hm_clamp_scale(g_scale);
+            g_gfx.font_reg_11 =
+                g_gfx.CTFontCreateUIFontForLanguage(2, HM_FONT_CAPTION_PT * fs, NULL);
+            g_gfx.font_bold_11 =
+                g_gfx.CTFontCreateUIFontForLanguage(3, HM_FONT_CAPTION_PT * fs, NULL);
+            g_gfx.font_reg_12 = g_gfx.CTFontCreateUIFontForLanguage(2, HM_FONT_MONO_PT * fs, NULL);
+            g_gfx.font_bold_12 = g_gfx.CTFontCreateUIFontForLanguage(3, HM_FONT_MONO_PT * fs, NULL);
+            g_gfx.font_reg_13 =
+                g_gfx.CTFontCreateUIFontForLanguage(2, HM_FONT_MENUBAR_PT * fs, NULL);
+            g_gfx.font_bold_13 =
+                g_gfx.CTFontCreateUIFontForLanguage(3, HM_FONT_MENUBAR_PT * fs, NULL);
+            g_gfx.font_bold_20 =
+                g_gfx.CTFontCreateUIFontForLanguage(3, HM_FONT_TITLE2_PT * fs, NULL);
+            if (g_gfx.CTFontCreateWithName) {
+                g_gfx.font_mb_bold = g_gfx.CTFontCreateWithName(CFSTR("Inter-SemiBold"),
+                                                                HM_FONT_MENUBAR_PT * fs, NULL);
+                if (!g_gfx.font_mb_bold)
+                    g_gfx.font_mb_bold = g_gfx.CTFontCreateWithName(CFSTR("Helvetica-Bold"),
+                                                                    HM_FONT_MENUBAR_PT * fs, NULL);
+                g_gfx.font_mb_reg = g_gfx.CTFontCreateWithName(CFSTR("Inter-Medium"),
+                                                               HM_FONT_MENUBAR_PT * fs, NULL);
+                if (!g_gfx.font_mb_reg)
+                    g_gfx.font_mb_reg = g_gfx.CTFontCreateWithName(CFSTR("Helvetica"),
+                                                                   HM_FONT_MENUBAR_PT * fs, NULL);
+            }
+            if (!g_gfx.font_mb_bold)
+                g_gfx.font_mb_bold = g_gfx.font_bold_13;
+            if (!g_gfx.font_mb_reg)
+                g_gfx.font_mb_reg = g_gfx.font_reg_13;
             if (g_gfx.font_reg_13 && g_gfx.font_bold_13)
                 g_gfx.has_ct = 1;
         }
     }
 
-    if (cui && g_gfx.CGImageGetWidth && g_gfx.CGImageGetHeight &&
-        g_gfx.CGImageGetBytesPerRow && g_gfx.CGImageGetDataProvider &&
-        g_gfx.CGDataProviderCopyData && g_gfx.CGImageRelease) {
-        g_gfx.CUISystemSymbolExists          = dlsym(cui, "CUISystemSymbolExists");
+    if (cui && g_gfx.CGImageGetWidth && g_gfx.CGImageGetHeight && g_gfx.CGImageGetBytesPerRow &&
+        g_gfx.CGImageGetDataProvider && g_gfx.CGDataProviderCopyData && g_gfx.CGImageRelease) {
+        g_gfx.CUISystemSymbolExists = dlsym(cui, "CUISystemSymbolExists");
         g_gfx.CUICopyTintedSystemSymbolImage = dlsym(cui, "CUICopyTintedSystemSymbolImage");
-        g_gfx.CUIHarmonyThemeGetAccentColor  = dlsym(cui, "CUIHarmonyThemeGetAccentColor");
+        g_gfx.CUIHarmonyThemeGetAccentColor = dlsym(cui, "CUIHarmonyThemeGetAccentColor");
         if (g_gfx.CUISystemSymbolExists && g_gfx.CUICopyTintedSystemSymbolImage)
             g_gfx.has_cui = 1;
     }
 
-    fprintf(stderr, "SYSTEMUISERVER: gfx init has_ct=%d has_cui=%d scale=%.1f\n",
-            g_gfx.has_ct, g_gfx.has_cui, g_scale);
+    fprintf(stderr, "SYSTEMUISERVER: gfx init has_ct=%d has_cui=%d scale=%.1f\n", g_gfx.has_ct,
+            g_gfx.has_cui, g_scale);
 }
 
-static sui_ct_font_t sui_pick_font(float pt_size, int bold)
-{
-    if (pt_size >= 18.0f && g_gfx.font_bold_20) return g_gfx.font_bold_20;
-    if (pt_size >= 12.5f) return bold ? g_gfx.font_bold_13 : g_gfx.font_reg_13;
-    if (pt_size >= 11.5f) return bold ? g_gfx.font_bold_12 : g_gfx.font_reg_12;
-    return bold ? g_gfx.font_bold_11 : g_gfx.font_reg_11;
+static sui_ct_font_t sui_pick_font(float pt_size, int bold) {
+    sui_ct_font_t f = NULL;
+    if (pt_size >= 18.0f && g_gfx.font_bold_20)
+        f = g_gfx.font_bold_20;
+    else if (pt_size >= 12.5f)
+        f = bold ? g_gfx.font_bold_13 : g_gfx.font_reg_13;
+    else if (pt_size >= 11.5f)
+        f = bold ? g_gfx.font_bold_12 : g_gfx.font_reg_12;
+    else
+        f = bold ? g_gfx.font_bold_11 : g_gfx.font_reg_11;
+    if (!f)
+        f = bold ? g_gfx.font_bold_13 : g_gfx.font_reg_13;
+    if (!f)
+        f = g_gfx.font_reg_13 ? g_gfx.font_reg_13 : g_gfx.font_bold_13;
+    return f;
 }
 
 /* ---- Premultiplied BGRA Pixel Primitives (matching CARenderServerCore.c) ---- */
 
-static inline void sui_put_px_premul(uint8_t *base, size_t bpr, int W, int H,
-                                     int x, int y,
-                                     uint8_t sr, uint8_t sg, uint8_t sb, uint8_t sa)
-{
-    if (x < 0 || y < 0 || x >= W || y >= H || sa == 0) return;
+static inline void sui_put_px_premul(uint8_t *base, size_t bpr, int W, int H, int x, int y,
+                                     uint8_t sr, uint8_t sg, uint8_t sb, uint8_t sa) {
+    if (x < 0 || y < 0 || x >= W || y >= H || sa == 0)
+        return;
     uint32_t *dst = (uint32_t *)(base + (size_t)y * bpr) + x;
     if (sa == 255) {
         *dst = (255u << 24) | ((uint32_t)sr << 16) | ((uint32_t)sg << 8) | sb;
@@ -393,20 +448,24 @@ static inline void sui_put_px_premul(uint8_t *base, size_t bpr, int W, int H,
     }
     uint32_t inv = 255u - (uint32_t)sa;
     uint32_t or_ = (uint32_t)sr + (((d >> 16) & 0xffu) * inv + 127u) / 255u;
-    uint32_t og  = (uint32_t)sg + (((d >> 8)  & 0xffu) * inv + 127u) / 255u;
-    uint32_t ob  = (uint32_t)sb + ((d & 0xffu) * inv + 127u) / 255u;
-    uint32_t oa  = (uint32_t)sa + (da * inv + 127u) / 255u;
-    if (or_ > 255u) or_ = 255u;
-    if (og  > 255u) og  = 255u;
-    if (ob  > 255u) ob  = 255u;
-    if (oa  > 255u) oa  = 255u;
+    uint32_t og = (uint32_t)sg + (((d >> 8) & 0xffu) * inv + 127u) / 255u;
+    uint32_t ob = (uint32_t)sb + ((d & 0xffu) * inv + 127u) / 255u;
+    uint32_t oa = (uint32_t)sa + (da * inv + 127u) / 255u;
+    if (or_ > 255u)
+        or_ = 255u;
+    if (og > 255u)
+        og = 255u;
+    if (ob > 255u)
+        ob = 255u;
+    if (oa > 255u)
+        oa = 255u;
     *dst = (oa << 24) | (or_ << 16) | (og << 8) | ob;
 }
 
-static inline void sui_put_px(uint8_t *base, size_t bpr, int W, int H,
-                              int x, int y, uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
-    if (a == 0) return;
+static inline void sui_put_px(uint8_t *base, size_t bpr, int W, int H, int x, int y, uint8_t r,
+                              uint8_t g, uint8_t b, uint8_t a) {
+    if (a == 0)
+        return;
     if (a == 255) {
         sui_put_px_premul(base, bpr, W, H, x, y, r, g, b, 255);
     } else {
@@ -417,45 +476,49 @@ static inline void sui_put_px(uint8_t *base, size_t bpr, int W, int H,
     }
 }
 
-static void fill_rect_px(uint8_t *base, size_t bpr, int W, int H,
-                         int rx, int ry, int rw, int rh,
-                         uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
+static void fill_rect_px(uint8_t *base, size_t bpr, int W, int H, int rx, int ry, int rw, int rh,
+                         uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     for (int y = ry; y < ry + rh; y++)
         for (int x = rx; x < rx + rw; x++)
             sui_put_px(base, bpr, W, H, x, y, r, g, b, a);
 }
 
-static void fill_rect_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
-                         int rx, int ry, int rw, int rh,
-                         uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
+static void fill_rect_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int rx, int ry, int rw,
+                         int rh, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     int s = g_scale_i;
     fill_rect_px(base, bpr, W_px, H_px, rx * s, ry * s, rw * s, rh * s, r, g, b, a);
 }
 
-static void fill_rounded_rect_px(uint8_t *base, size_t bpr, int W, int H,
-                                 int rx, int ry, int rw, int rh, float rad,
-                                 uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
-    if (rw <= 0 || rh <= 0 || a == 0) return;
-    if (rad < 0.0f) rad = 0.0f;
-    if (rad * 2.0f > (float)rw) rad = (float)rw * 0.5f;
-    if (rad * 2.0f > (float)rh) rad = (float)rh * 0.5f;
+static void fill_rounded_rect_px(uint8_t *base, size_t bpr, int W, int H, int rx, int ry, int rw,
+                                 int rh, float rad, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    if (rw <= 0 || rh <= 0 || a == 0)
+        return;
+    if (rad < 0.0f)
+        rad = 0.0f;
+    if (rad * 2.0f > (float)rw)
+        rad = (float)rw * 0.5f;
+    if (rad * 2.0f > (float)rh)
+        rad = (float)rh * 0.5f;
     for (int y = 0; y < rh; y++) {
         for (int x = 0; x < rw; x++) {
             float dx = 0.0f, dy = 0.0f;
             float fx = (float)x + 0.5f;
             float fy = (float)y + 0.5f;
-            if (fx < rad) dx = rad - fx;
-            else if (fx > (float)rw - rad) dx = fx - ((float)rw - rad);
-            if (fy < rad) dy = rad - fy;
-            else if (fy > (float)rh - rad) dy = fy - ((float)rh - rad);
+            if (fx < rad)
+                dx = rad - fx;
+            else if (fx > (float)rw - rad)
+                dx = fx - ((float)rw - rad);
+            if (fy < rad)
+                dy = rad - fy;
+            else if (fy > (float)rh - rad)
+                dy = fy - ((float)rh - rad);
             if (dx > 0.0f && dy > 0.0f) {
                 float d = sqrtf(dx * dx + dy * dy);
                 float cov = rad - d + 0.5f;
-                if (cov <= 0.0f) continue;
-                if (cov > 1.0f) cov = 1.0f;
+                if (cov <= 0.0f)
+                    continue;
+                if (cov > 1.0f)
+                    cov = 1.0f;
                 uint8_t pa = (uint8_t)((float)a * cov + 0.5f);
                 sui_put_px(base, bpr, W, H, rx + x, ry + y, r, g, b, pa);
             } else {
@@ -465,82 +528,80 @@ static void fill_rounded_rect_px(uint8_t *base, size_t bpr, int W, int H,
     }
 }
 
-static void fill_rounded_rect_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
-                                 int rx, int ry, int rw, int rh, float rad_pt,
-                                 uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
+static void fill_rounded_rect_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int rx, int ry,
+                                 int rw, int rh, float rad_pt, uint8_t r, uint8_t g, uint8_t b,
+                                 uint8_t a) {
     int s = g_scale_i;
-    fill_rounded_rect_px(base, bpr, W_px, H_px,
-                         rx * s, ry * s, rw * s, rh * s, rad_pt * (float)s,
+    fill_rounded_rect_px(base, bpr, W_px, H_px, rx * s, ry * s, rw * s, rh * s, rad_pt * (float)s,
                          r, g, b, a);
 }
 
 /* ---- Clean 5x7 Fallback Font (used ONLY if CoreText fails to load) ---- */
 static const uint8_t kFont[96][7] = {
-    {0x00,0x00,0x00,0x00,0x00,0x00,0x00},{0x04,0x04,0x04,0x04,0x04,0x00,0x04},
-    {0x0A,0x0A,0x00,0x00,0x00,0x00,0x00},{0x0A,0x1F,0x0A,0x0A,0x1F,0x0A,0x00},
-    {0x04,0x0F,0x14,0x0E,0x05,0x1E,0x04},{0x18,0x19,0x02,0x04,0x08,0x13,0x03},
-    {0x0C,0x12,0x14,0x08,0x15,0x12,0x0D},{0x04,0x04,0x00,0x00,0x00,0x00,0x00},
-    {0x02,0x04,0x08,0x08,0x08,0x04,0x02},{0x08,0x04,0x02,0x02,0x02,0x04,0x08},
-    {0x00,0x04,0x15,0x0E,0x15,0x04,0x00},{0x00,0x04,0x04,0x1F,0x04,0x04,0x00},
-    {0x00,0x00,0x00,0x00,0x00,0x04,0x08},{0x00,0x00,0x00,0x1F,0x00,0x00,0x00},
-    {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C},{0x01,0x01,0x02,0x04,0x08,0x10,0x10},
-    {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E},{0x04,0x0C,0x04,0x04,0x04,0x04,0x0E},
-    {0x0E,0x11,0x01,0x06,0x08,0x10,0x1F},{0x0E,0x11,0x01,0x06,0x01,0x11,0x0E},
-    {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02},{0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E},
-    {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E},{0x1F,0x01,0x02,0x04,0x08,0x08,0x08},
-    {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E},{0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C},
-    {0x00,0x0C,0x0C,0x00,0x0C,0x0C,0x00},{0x00,0x0C,0x0C,0x00,0x0C,0x04,0x08},
-    {0x02,0x04,0x08,0x10,0x08,0x04,0x02},{0x00,0x00,0x1F,0x00,0x1F,0x00,0x00},
-    {0x08,0x04,0x02,0x01,0x02,0x04,0x08},{0x0E,0x11,0x01,0x06,0x04,0x00,0x04},
-    {0x0E,0x11,0x17,0x15,0x17,0x10,0x0E},{0x0E,0x11,0x11,0x1F,0x11,0x11,0x11},
-    {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E},{0x0E,0x11,0x10,0x10,0x10,0x11,0x0E},
-    {0x1C,0x12,0x11,0x11,0x11,0x12,0x1C},{0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F},
-    {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10},{0x0E,0x11,0x10,0x17,0x11,0x11,0x0F},
-    {0x11,0x11,0x11,0x1F,0x11,0x11,0x11},{0x0E,0x04,0x04,0x04,0x04,0x04,0x0E},
-    {0x07,0x02,0x02,0x02,0x02,0x12,0x0C},{0x11,0x12,0x14,0x18,0x14,0x12,0x11},
-    {0x10,0x10,0x10,0x10,0x10,0x10,0x1F},{0x11,0x1B,0x15,0x15,0x11,0x11,0x11},
-    {0x11,0x19,0x15,0x13,0x11,0x11,0x11},{0x0E,0x11,0x11,0x11,0x11,0x11,0x0E},
-    {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10},{0x0E,0x11,0x11,0x11,0x15,0x12,0x0D},
-    {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11},{0x0E,0x11,0x10,0x0E,0x01,0x11,0x0E},
-    {0x1F,0x04,0x04,0x04,0x04,0x04,0x04},{0x11,0x11,0x11,0x11,0x11,0x11,0x0E},
-    {0x11,0x11,0x11,0x11,0x11,0x0A,0x04},{0x11,0x11,0x11,0x15,0x15,0x1B,0x11},
-    {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11},{0x11,0x11,0x0A,0x04,0x04,0x04,0x04},
-    {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F},{0x0E,0x08,0x08,0x08,0x08,0x08,0x0E},
-    {0x10,0x10,0x08,0x04,0x02,0x01,0x01},{0x0E,0x02,0x02,0x02,0x02,0x02,0x0E},
-    {0x04,0x0A,0x11,0x00,0x00,0x00,0x00},{0x00,0x00,0x00,0x00,0x00,0x00,0x1F},
-    {0x08,0x04,0x00,0x00,0x00,0x00,0x00},{0x00,0x00,0x0E,0x01,0x0F,0x11,0x0F},
-    {0x10,0x10,0x1E,0x11,0x11,0x11,0x1E},{0x00,0x00,0x0E,0x10,0x10,0x11,0x0E},
-    {0x01,0x01,0x0F,0x11,0x11,0x11,0x0F},{0x00,0x00,0x0E,0x11,0x1F,0x10,0x0E},
-    {0x06,0x08,0x1C,0x08,0x08,0x08,0x08},{0x00,0x00,0x0F,0x11,0x0F,0x01,0x0E},
-    {0x10,0x10,0x1E,0x11,0x11,0x11,0x11},{0x04,0x00,0x0C,0x04,0x04,0x04,0x0E},
-    {0x02,0x00,0x06,0x02,0x02,0x12,0x0C},{0x10,0x10,0x12,0x14,0x18,0x14,0x12},
-    {0x0C,0x04,0x04,0x04,0x04,0x04,0x0E},{0x00,0x00,0x1A,0x15,0x15,0x15,0x15},
-    {0x00,0x00,0x1E,0x11,0x11,0x11,0x11},{0x00,0x00,0x0E,0x11,0x11,0x11,0x0E},
-    {0x00,0x00,0x1E,0x11,0x1E,0x10,0x10},{0x00,0x00,0x0F,0x11,0x0F,0x01,0x01},
-    {0x00,0x00,0x16,0x19,0x10,0x10,0x10},{0x00,0x00,0x0F,0x10,0x0E,0x01,0x1E},
-    {0x08,0x08,0x1C,0x08,0x08,0x09,0x06},{0x00,0x00,0x11,0x11,0x11,0x13,0x0D},
-    {0x00,0x00,0x11,0x11,0x11,0x0A,0x04},{0x00,0x00,0x11,0x11,0x15,0x15,0x0A},
-    {0x00,0x00,0x11,0x0A,0x04,0x0A,0x11},{0x00,0x00,0x11,0x11,0x0F,0x01,0x0E},
-    {0x00,0x00,0x1F,0x02,0x04,0x08,0x1F},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, {0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04},
+    {0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00}, {0x0A, 0x1F, 0x0A, 0x0A, 0x1F, 0x0A, 0x00},
+    {0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04}, {0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03},
+    {0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D}, {0x04, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00},
+    {0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02}, {0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08},
+    {0x00, 0x04, 0x15, 0x0E, 0x15, 0x04, 0x00}, {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x08}, {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C}, {0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10},
+    {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}, {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E},
+    {0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F}, {0x0E, 0x11, 0x01, 0x06, 0x01, 0x11, 0x0E},
+    {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}, {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E},
+    {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}, {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08},
+    {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}, {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C},
+    {0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00}, {0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x04, 0x08},
+    {0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02}, {0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00},
+    {0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08}, {0x0E, 0x11, 0x01, 0x06, 0x04, 0x00, 0x04},
+    {0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E}, {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},
+    {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E}, {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E},
+    {0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C}, {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F},
+    {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}, {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F},
+    {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}, {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E},
+    {0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C}, {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11},
+    {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F}, {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11},
+    {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11}, {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E},
+    {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10}, {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D},
+    {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11}, {0x0E, 0x11, 0x10, 0x0E, 0x01, 0x11, 0x0E},
+    {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}, {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E},
+    {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04}, {0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11},
+    {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}, {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04},
+    {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}, {0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E},
+    {0x10, 0x10, 0x08, 0x04, 0x02, 0x01, 0x01}, {0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E},
+    {0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00}, {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F},
+    {0x08, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00}, {0x00, 0x00, 0x0E, 0x01, 0x0F, 0x11, 0x0F},
+    {0x10, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x1E}, {0x00, 0x00, 0x0E, 0x10, 0x10, 0x11, 0x0E},
+    {0x01, 0x01, 0x0F, 0x11, 0x11, 0x11, 0x0F}, {0x00, 0x00, 0x0E, 0x11, 0x1F, 0x10, 0x0E},
+    {0x06, 0x08, 0x1C, 0x08, 0x08, 0x08, 0x08}, {0x00, 0x00, 0x0F, 0x11, 0x0F, 0x01, 0x0E},
+    {0x10, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x11}, {0x04, 0x00, 0x0C, 0x04, 0x04, 0x04, 0x0E},
+    {0x02, 0x00, 0x06, 0x02, 0x02, 0x12, 0x0C}, {0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12},
+    {0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}, {0x00, 0x00, 0x1A, 0x15, 0x15, 0x15, 0x15},
+    {0x00, 0x00, 0x1E, 0x11, 0x11, 0x11, 0x11}, {0x00, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E},
+    {0x00, 0x00, 0x1E, 0x11, 0x1E, 0x10, 0x10}, {0x00, 0x00, 0x0F, 0x11, 0x0F, 0x01, 0x01},
+    {0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10}, {0x00, 0x00, 0x0F, 0x10, 0x0E, 0x01, 0x1E},
+    {0x08, 0x08, 0x1C, 0x08, 0x08, 0x09, 0x06}, {0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x0D},
+    {0x00, 0x00, 0x11, 0x11, 0x11, 0x0A, 0x04}, {0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0A},
+    {0x00, 0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11}, {0x00, 0x00, 0x11, 0x11, 0x0F, 0x01, 0x0E},
+    {0x00, 0x00, 0x1F, 0x02, 0x04, 0x08, 0x1F},
 };
 
-static int sui_has_descender(unsigned char ch)
-{
+static int sui_has_descender(unsigned char ch) {
     return (ch == 'g' || ch == 'j' || ch == 'p' || ch == 'q' || ch == 'y' || ch == ',');
 }
 
-static void draw_text_fallback(uint8_t *base, size_t bpr, int W_px, int H_px,
-                               int x_pt, int box_y_pt, int box_h_pt, const char *s,
-                               uint8_t r, uint8_t g, uint8_t b, uint8_t a, int bold)
-{
-    if (!s || a == 0) return;
+static void draw_text_fallback(uint8_t *base, size_t bpr, int W_px, int H_px, int x_pt,
+                               int box_y_pt, int box_h_pt, const char *s, uint8_t r, uint8_t g,
+                               uint8_t b, uint8_t a, int bold) {
+    if (!s || a == 0)
+        return;
     int sc = g_scale_i;
     int cx = x_pt * sc;
     int y = (box_y_pt + (box_h_pt - 9) / 2) * sc;
     for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
         unsigned char ch = *p;
-        if (ch < 32 || ch > 122) ch = '?';
+        if (ch < 32 || ch > 122)
+            ch = '?';
         const uint8_t *rows = kFont[ch - 32];
         int dy_off = sui_has_descender(ch) ? (2 * sc) : 0;
         for (int row = 0; row < 7; row++) {
@@ -552,7 +613,8 @@ static void draw_text_fallback(uint8_t *base, size_t bpr, int W_px, int H_px,
                         for (int sx = 0; sx < sc; sx++) {
                             sui_put_px(base, bpr, W_px, H_px, px + sx, py + sy, r, g, b, a);
                             if (bold)
-                                sui_put_px(base, bpr, W_px, H_px, px + sx + 1, py + sy, r, g, b, (uint8_t)((a * 3) / 4));
+                                sui_put_px(base, bpr, W_px, H_px, px + sx + 1, py + sy, r, g, b,
+                                           (uint8_t)((a * 3) / 4));
                         }
                 }
             }
@@ -563,13 +625,11 @@ static void draw_text_fallback(uint8_t *base, size_t bpr, int W_px, int H_px,
 
 /* ---- CoreText + CoreGraphics Retina Typography ---- */
 
-static int sui_measure_text_pt(const char *s, float pt_size, int bold)
-{
-    if (!s || !s[0]) return 0;
-    if (!g_gfx.has_ct) return (int)strlen(s) * 6;
-
-    sui_ct_font_t font = sui_pick_font(pt_size, bold);
-    if (!font) return (int)strlen(s) * 6;
+static int sui_measure_font_text_pt(const char *s, sui_ct_font_t font) {
+    if (!s || !s[0])
+        return 0;
+    if (!g_gfx.has_ct || !font)
+        return (int)strlen(s) * 6;
 
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     CFStringRef cfStr = CFStringCreateWithCString(kCFAllocatorDefault, s, kCFStringEncodingUTF8);
@@ -578,33 +638,55 @@ static int sui_measure_text_pt(const char *s, float pt_size, int bold)
         return (int)strlen(s) * 6;
     }
 
-    const void *keys[1] = { g_gfx.kCTFontAttr };
-    const void *vals[1] = { font };
-    CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, keys, vals, 1,
-                                               &kCFTypeDictionaryKeyCallBacks,
-                                               &kCFTypeDictionaryValueCallBacks);
-    CFAttributedStringRef attrStr = CFAttributedStringCreate(kCFAllocatorDefault, cfStr, attrs);
+    const void *keys[1] = {g_gfx.kCTFontAttr};
+    const void *vals[1] = {font};
+    CFDictionaryRef attrs =
+        CFDictionaryCreate(kCFAllocatorDefault, keys, vals, 1, &kCFTypeDictionaryKeyCallBacks,
+                           &kCFTypeDictionaryValueCallBacks);
+    CFAttributedStringRef attrStr =
+        attrs ? CFAttributedStringCreate(kCFAllocatorDefault, cfStr, attrs) : NULL;
     sui_ct_line_t line = attrStr ? g_gfx.CTLineCreateWithAttributedString(attrStr) : NULL;
     double w = 0.0;
     if (line) {
         w = g_gfx.CTLineGetTypographicBounds(line, NULL, NULL, NULL);
         CFRelease(line);
     }
-    if (attrStr) CFRelease(attrStr);
-    if (attrs) CFRelease(attrs);
+    if (attrStr)
+        CFRelease(attrStr);
+    if (attrs)
+        CFRelease(attrs);
     CFRelease(cfStr);
     [pool release];
-    double sc = (g_scale_i > 1) ? (double)g_scale_i : 1.0;
-    return (int)ceil(w / sc);
+    return (int)ceil(hm_px_to_pt(w, g_scale));
+}
+
+static int sui_measure_text_pt(const char *s, float pt_size, int bold) {
+    if (!s || !s[0])
+        return 0;
+    if (!g_gfx.has_ct)
+        return (int)strlen(s) * 6;
+    return sui_measure_font_text_pt(s, sui_pick_font(pt_size, bold));
+}
+
+/* Measure top-bar title strings using the exact Inter-SemiBold/Inter-Medium
+ * fonts used by SkyLightServer (SLChromeRender.c / CARenderServerCore.c). */
+static int sui_measure_menubar_text_pt(const char *s, int bold) {
+    if (!s || !s[0])
+        return 0;
+    if (!g_gfx.has_ct)
+        return (int)strlen(s) * 7;
+    sui_ct_font_t font = bold ? g_gfx.font_mb_bold : g_gfx.font_mb_reg;
+    if (!font)
+        font = sui_pick_font((float)HM_FONT_MENUBAR_PT, bold);
+    return sui_measure_font_text_pt(s, font);
 }
 
 /* Draw UTF-8 string vertically centered in [box_y_pt, box_y_pt + box_h_pt] (top-down points) */
-static void sui_draw_text_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
-                             int x_pt, int box_y_pt, int box_h_pt,
-                             const char *s, float pt_size, int bold,
-                             uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
-    if (!s || !s[0] || a == 0) return;
+static void sui_draw_text_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int x_pt, int box_y_pt,
+                             int box_h_pt, const char *s, float pt_size, int bold, uint8_t r,
+                             uint8_t g, uint8_t b, uint8_t a) {
+    if (!s || !s[0] || a == 0)
+        return;
     if (!g_gfx.has_ct) {
         draw_text_fallback(base, bpr, W_px, H_px, x_pt, box_y_pt, box_h_pt, s, r, g, b, a, bold);
         return;
@@ -617,9 +699,8 @@ static void sui_draw_text_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
     }
 
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    sui_cg_ctx_t ctx = g_gfx.CGBitmapContextCreate(base, (size_t)W_px, (size_t)H_px,
-                                                   8, bpr, g_gfx.rgb_cs,
-                                                   SUI_CGBITMAP_BGRA_PREMUL);
+    sui_cg_ctx_t ctx = g_gfx.CGBitmapContextCreate(base, (size_t)W_px, (size_t)H_px, 8, bpr,
+                                                   g_gfx.rgb_cs, SUI_CGBITMAP_BGRA_PREMUL);
     if (!ctx) {
         [pool release];
         draw_text_fallback(base, bpr, W_px, H_px, x_pt, box_y_pt, box_h_pt, s, r, g, b, a, bold);
@@ -627,33 +708,38 @@ static void sui_draw_text_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
     }
 
     int sc = (g_scale_i > 1) ? g_scale_i : 1;
-    if (g_gfx.CGContextSetAllowsAntialiasing) g_gfx.CGContextSetAllowsAntialiasing(ctx, true);
-    if (g_gfx.CGContextSetShouldAntialias)    g_gfx.CGContextSetShouldAntialias(ctx, true);
-    if (g_gfx.CGContextSetAllowsFontSmoothing) g_gfx.CGContextSetAllowsFontSmoothing(ctx, true);
-    if (g_gfx.CGContextSetShouldSmoothFonts)  g_gfx.CGContextSetShouldSmoothFonts(ctx, true);
+    if (g_gfx.CGContextSetAllowsAntialiasing)
+        g_gfx.CGContextSetAllowsAntialiasing(ctx, true);
+    if (g_gfx.CGContextSetShouldAntialias)
+        g_gfx.CGContextSetShouldAntialias(ctx, true);
+    if (g_gfx.CGContextSetAllowsFontSmoothing)
+        g_gfx.CGContextSetAllowsFontSmoothing(ctx, true);
+    if (g_gfx.CGContextSetShouldSmoothFonts)
+        g_gfx.CGContextSetShouldSmoothFonts(ctx, true);
 
-    CGFloat rgba[4] = {
-        (CGFloat)r / 255.0, (CGFloat)g / 255.0,
-        (CGFloat)b / 255.0, (CGFloat)a / 255.0
-    };
+    CGFloat rgba[4] = {(CGFloat)r / 255.0, (CGFloat)g / 255.0, (CGFloat)b / 255.0,
+                       (CGFloat)a / 255.0};
     sui_cg_color_t color = g_gfx.CGColorCreate(g_gfx.rgb_cs, rgba);
     CFStringRef cfStr = CFStringCreateWithCString(kCFAllocatorDefault, s, kCFStringEncodingUTF8);
     if (cfStr && color) {
-        const void *keys[2] = { g_gfx.kCTFontAttr, g_gfx.kCTFgColorAttr };
-        const void *vals[2] = { font, color };
-        CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, keys, vals, 2,
-                                                   &kCFTypeDictionaryKeyCallBacks,
-                                                   &kCFTypeDictionaryValueCallBacks);
-        CFAttributedStringRef attrStr = CFAttributedStringCreate(kCFAllocatorDefault, cfStr, attrs);
+        const void *keys[2] = {g_gfx.kCTFontAttr, g_gfx.kCTFgColorAttr};
+        const void *vals[2] = {font, color};
+        CFDictionaryRef attrs =
+            CFDictionaryCreate(kCFAllocatorDefault, keys, vals, 2, &kCFTypeDictionaryKeyCallBacks,
+                               &kCFTypeDictionaryValueCallBacks);
+        CFAttributedStringRef attrStr =
+            attrs ? CFAttributedStringCreate(kCFAllocatorDefault, cfStr, attrs) : NULL;
         sui_ct_line_t line = attrStr ? g_gfx.CTLineCreateWithAttributedString(attrStr) : NULL;
         if (line) {
-            CGFloat capH = g_gfx.CTFontGetCapHeight ? g_gfx.CTFontGetCapHeight(font) : ((CGFloat)pt_size * (CGFloat)sc * 0.72);
+            CGFloat capH = g_gfx.CTFontGetCapHeight ? g_gfx.CTFontGetCapHeight(font)
+                                                    : ((CGFloat)pt_size * (CGFloat)sc * 0.72);
             CGFloat box_bottom_cg = (CGFloat)H_px - (CGFloat)((box_y_pt + box_h_pt) * sc);
-            CGFloat baseline_y = floor(box_bottom_cg + ((CGFloat)(box_h_pt * sc) - capH) * 0.5 + 0.5);
+            CGFloat baseline_y =
+                floor(box_bottom_cg + ((CGFloat)(box_h_pt * sc) - capH) * 0.5 + 0.5);
             if (g_gfx.CGContextTranslateCTM)
                 g_gfx.CGContextTranslateCTM(ctx, (CGFloat)(x_pt * sc), baseline_y);
             if (g_gfx.CGContextSetTextMatrix) {
-                sui_cg_affine_t id = { 1, 0, 0, 1, 0, 0 };
+                sui_cg_affine_t id = {1, 0, 0, 1, 0, 0};
                 g_gfx.CGContextSetTextMatrix(ctx, id);
             }
             if (g_gfx.CGContextSetTextPosition)
@@ -661,66 +747,67 @@ static void sui_draw_text_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
             g_gfx.CTLineDraw(line, ctx);
             CFRelease(line);
         }
-        if (attrStr) CFRelease(attrStr);
-        if (attrs) CFRelease(attrs);
+        if (attrStr)
+            CFRelease(attrStr);
+        if (attrs)
+            CFRelease(attrs);
     }
-    if (cfStr) CFRelease(cfStr);
-    if (color) g_gfx.CGColorRelease(color);
+    if (cfStr)
+        CFRelease(cfStr);
+    if (color)
+        g_gfx.CGColorRelease(color);
     g_gfx.CGContextRelease(ctx);
     [pool release];
 }
 
 /* Draw crisp geometric modifier glyphs (⌘ U+2318, ⇧ U+21E7) directly so menu
  * shortcuts never trigger CoreText's emoji/cascade font reload per render. */
-static void sui_stroke_box_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
-                              int x, int y, int w, int h,
-                              uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
-    if (w < 2 || h < 2) return;
+static void sui_stroke_box_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int x, int y, int w,
+                              int h, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    if (w < 2 || h < 2)
+        return;
     fill_rect_pt(base, bpr, W_px, H_px, x, y, w, 1, r, g, b, a);
     fill_rect_pt(base, bpr, W_px, H_px, x, y + h - 1, w, 1, r, g, b, a);
     fill_rect_pt(base, bpr, W_px, H_px, x, y + 1, 1, h - 2, r, g, b, a);
     fill_rect_pt(base, bpr, W_px, H_px, x + w - 1, y + 1, 1, h - 2, r, g, b, a);
 }
 
-static void sui_draw_command_glyph_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
-                                      int x_pt, int box_y_pt, int box_h_pt,
-                                      uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
+static void sui_draw_command_glyph_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int x_pt,
+                                      int box_y_pt, int box_h_pt, uint8_t r, uint8_t g, uint8_t b,
+                                      uint8_t a) {
     /* 9x9 pt Bowen knot centered vertically in box */
     int gy = box_y_pt + (box_h_pt - 9) / 2;
     /* Center 5x5 square (x+2..x+6, gy+2..gy+6) */
     sui_stroke_box_pt(base, bpr, W_px, H_px, x_pt + 2, gy + 2, 5, 5, r, g, b, a);
     /* Four 3x3 corner loops overlapping the corners of the center square */
-    sui_stroke_box_pt(base, bpr, W_px, H_px, x_pt,     gy,     3, 3, r, g, b, a);
-    sui_stroke_box_pt(base, bpr, W_px, H_px, x_pt + 6, gy,     3, 3, r, g, b, a);
-    sui_stroke_box_pt(base, bpr, W_px, H_px, x_pt,     gy + 6, 3, 3, r, g, b, a);
+    sui_stroke_box_pt(base, bpr, W_px, H_px, x_pt, gy, 3, 3, r, g, b, a);
+    sui_stroke_box_pt(base, bpr, W_px, H_px, x_pt + 6, gy, 3, 3, r, g, b, a);
+    sui_stroke_box_pt(base, bpr, W_px, H_px, x_pt, gy + 6, 3, 3, r, g, b, a);
     sui_stroke_box_pt(base, bpr, W_px, H_px, x_pt + 6, gy + 6, 3, 3, r, g, b, a);
 }
 
-static void sui_draw_shift_glyph_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
-                                    int x_pt, int box_y_pt, int box_h_pt,
-                                    uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
+static void sui_draw_shift_glyph_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int x_pt,
+                                    int box_y_pt, int box_h_pt, uint8_t r, uint8_t g, uint8_t b,
+                                    uint8_t a) {
     /* 9x9 pt hollow upward arrow centered vertically in box */
     int gy = box_y_pt + (box_h_pt - 9) / 2;
     /* Arrowhead chevron */
-    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 4, gy,     1, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 4, gy, 1, 1, r, g, b, a);
     fill_rect_pt(base, bpr, W_px, H_px, x_pt + 3, gy + 1, 1, 1, r, g, b, a);
     fill_rect_pt(base, bpr, W_px, H_px, x_pt + 5, gy + 1, 1, 1, r, g, b, a);
     fill_rect_pt(base, bpr, W_px, H_px, x_pt + 2, gy + 2, 1, 1, r, g, b, a);
     fill_rect_pt(base, bpr, W_px, H_px, x_pt + 6, gy + 2, 1, 1, r, g, b, a);
     fill_rect_pt(base, bpr, W_px, H_px, x_pt + 1, gy + 3, 1, 1, r, g, b, a);
     fill_rect_pt(base, bpr, W_px, H_px, x_pt + 7, gy + 3, 1, 1, r, g, b, a);
-    fill_rect_pt(base, bpr, W_px, H_px, x_pt,     gy + 4, 3, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt, gy + 4, 3, 1, r, g, b, a);
     fill_rect_pt(base, bpr, W_px, H_px, x_pt + 6, gy + 4, 3, 1, r, g, b, a);
     /* Stem */
     sui_stroke_box_pt(base, bpr, W_px, H_px, x_pt + 2, gy + 4, 5, 5, r, g, b, a);
 }
 
-static int sui_measure_shortcut_pt(const char *s, float pt_size)
-{
-    if (!s || !s[0]) return 0;
+static int sui_measure_shortcut_pt(const char *s, float pt_size) {
+    if (!s || !s[0])
+        return 0;
     int w = 0;
     const unsigned char *p = (const unsigned char *)s;
     while (*p) {
@@ -738,12 +825,11 @@ static int sui_measure_shortcut_pt(const char *s, float pt_size)
     return w;
 }
 
-static void sui_draw_shortcut_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
-                                 int x_pt, int box_y_pt, int box_h_pt,
-                                 const char *s, float pt_size,
-                                 uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
-    if (!s || !s[0] || a == 0) return;
+static void sui_draw_shortcut_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int x_pt,
+                                 int box_y_pt, int box_h_pt, const char *s, float pt_size,
+                                 uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    if (!s || !s[0] || a == 0)
+        return;
     int cx = x_pt;
     const unsigned char *p = (const unsigned char *)s;
     while (*p) {
@@ -756,8 +842,8 @@ static void sui_draw_shortcut_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
             cx += 11;
             p += 3;
         } else {
-            sui_draw_text_pt(base, bpr, W_px, H_px, cx, box_y_pt, box_h_pt,
-                             (const char *)p, pt_size, 0, r, g, b, a);
+            sui_draw_text_pt(base, bpr, W_px, H_px, cx, box_y_pt, box_h_pt, (const char *)p,
+                             pt_size, 0, r, g, b, a);
             break;
         }
     }
@@ -778,8 +864,7 @@ typedef struct sui_sym_cache_entry {
 static sui_sym_cache_entry_t g_sym_cache[64];
 static int g_sym_cache_next = 0;
 
-static void sui_invalidate_sym_cache_locked(void)
-{
+static void sui_invalidate_sym_cache_locked(void) {
     for (int i = 0; i < 64; i++) {
         if (g_sym_cache[i].rgba) {
             free(g_sym_cache[i].rgba);
@@ -790,16 +875,15 @@ static void sui_invalidate_sym_cache_locked(void)
     g_sym_cache_next = 0;
 }
 
-static void sui_blit_rgba_premul(uint8_t *base, size_t bpr, int W_px, int H_px,
-                                 int cx_pt, int cy_pt,
-                                 const uint8_t *src, size_t iw, size_t ih, size_t ibpr)
-{
+static void sui_blit_rgba_premul(uint8_t *base, size_t bpr, int W_px, int H_px, int cx_pt,
+                                 int cy_pt, const uint8_t *src, size_t iw, size_t ih, size_t ibpr) {
     int dx0 = cx_pt * g_scale_i - (int)(iw / 2);
     int dy0 = cy_pt * g_scale_i - (int)(ih / 2);
     for (size_t y = 0; y < ih; y++) {
         const uint8_t *srow = src + y * ibpr;
         int dy = dy0 + (int)y;
-        if (dy < 0 || dy >= H_px) continue;
+        if (dy < 0 || dy >= H_px)
+            continue;
         for (size_t x = 0; x < iw; x++) {
             uint8_t sr = srow[x * 4 + 0];
             uint8_t sg = srow[x * 4 + 1];
@@ -812,38 +896,38 @@ static void sui_blit_rgba_premul(uint8_t *base, size_t bpr, int W_px, int H_px,
     }
 }
 
-static int sui_draw_symbol_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
-                              int cx_pt, int cy_pt, const char *sym_name,
-                              double pt_size,
-                              uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
-    if (!g_gfx.has_cui || !sym_name || !sym_name[0] || a == 0) return 0;
+static int sui_draw_symbol_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int cx_pt, int cy_pt,
+                              const char *sym_name, double pt_size, uint8_t r, uint8_t g, uint8_t b,
+                              uint8_t a) {
+    if (!g_gfx.has_cui || !sym_name || !sym_name[0] || a == 0)
+        return 0;
 
     int pt_x10 = (int)(pt_size * 10.0 + 0.5);
     for (int i = 0; i < 64; i++) {
         sui_sym_cache_entry_t *e = &g_sym_cache[i];
-        if (e->used && e->pt_x10 == pt_x10 && e->scale_i == g_scale_i &&
-            e->r == r && e->g == g && e->b == b && e->a == a &&
-            strcmp(e->name, sym_name) == 0 && e->rgba) {
-            sui_blit_rgba_premul(base, bpr, W_px, H_px, cx_pt, cy_pt,
-                                 e->rgba, e->iw, e->ih, e->ibpr);
+        if (e->used && e->pt_x10 == pt_x10 && e->scale_i == g_scale_i && e->r == r && e->g == g &&
+            e->b == b && e->a == a && strcmp(e->name, sym_name) == 0 && e->rgba) {
+            sui_blit_rgba_premul(base, bpr, W_px, H_px, cx_pt, cy_pt, e->rgba, e->iw, e->ih,
+                                 e->ibpr);
             return 1;
         }
     }
 
-    CFStringRef cfName = CFStringCreateWithCString(kCFAllocatorDefault, sym_name, kCFStringEncodingUTF8);
-    if (!cfName) return 0;
+    CFStringRef cfName =
+        CFStringCreateWithCString(kCFAllocatorDefault, sym_name, kCFStringEncodingUTF8);
+    if (!cfName)
+        return 0;
     if (!g_gfx.CUISystemSymbolExists(cfName)) {
         CFRelease(cfName);
         return 0;
     }
 
-    sui_cg_image_t img = g_gfx.CUICopyTintedSystemSymbolImage(
-        cfName, pt_size, g_scale,
-        (double)r / 255.0, (double)g / 255.0,
-        (double)b / 255.0, (double)a / 255.0);
+    sui_cg_image_t img = g_gfx.CUICopyTintedSystemSymbolImage(cfName, pt_size, g_scale,
+                                                              (double)r / 255.0, (double)g / 255.0,
+                                                              (double)b / 255.0, (double)a / 255.0);
     CFRelease(cfName);
-    if (!img) return 0;
+    if (!img)
+        return 0;
 
     size_t iw = g_gfx.CGImageGetWidth(img);
     size_t ih = g_gfx.CGImageGetHeight(img);
@@ -852,25 +936,30 @@ static int sui_draw_symbol_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
     CFDataRef data = dp ? g_gfx.CGDataProviderCopyData(dp) : NULL;
     int drawn = 0;
 
-    if (data && iw > 0 && ih > 0) {
+    if (data && iw > 0 && ih > 0 && ibpr >= iw * 4) {
         const uint8_t *src = CFDataGetBytePtr(data);
         size_t slen = (size_t)CFDataGetLength(data);
         size_t need = ih * ibpr;
         if (src && slen >= need) {
-            sui_blit_rgba_premul(base, bpr, W_px, H_px, cx_pt, cy_pt,
-                                 src, iw, ih, ibpr);
+            sui_blit_rgba_premul(base, bpr, W_px, H_px, cx_pt, cy_pt, src, iw, ih, ibpr);
             uint8_t *copy = (uint8_t *)malloc(need);
             if (copy) {
                 memcpy(copy, src, need);
                 sui_sym_cache_entry_t *slot = &g_sym_cache[g_sym_cache_next];
                 g_sym_cache_next = (g_sym_cache_next + 1) % 64;
-                if (slot->rgba) free(slot->rgba);
+                if (slot->rgba)
+                    free(slot->rgba);
                 slot->used = 1;
                 snprintf(slot->name, sizeof(slot->name), "%s", sym_name);
                 slot->pt_x10 = pt_x10;
                 slot->scale_i = g_scale_i;
-                slot->r = r; slot->g = g; slot->b = b; slot->a = a;
-                slot->iw = iw; slot->ih = ih; slot->ibpr = ibpr;
+                slot->r = r;
+                slot->g = g;
+                slot->b = b;
+                slot->a = a;
+                slot->iw = iw;
+                slot->ih = ih;
+                slot->ibpr = ibpr;
                 slot->rgba = copy;
             }
             drawn = 1;
@@ -883,20 +972,23 @@ static int sui_draw_symbol_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
 
 /* ---- SkyLight Frosted Glass Material & Shadow Setup (P7-VF1) ---- */
 
-static void sui_get_accent_rgb(uint8_t *out_r, uint8_t *out_g, uint8_t *out_b)
-{
+static void sui_get_accent_rgb(uint8_t *out_r, uint8_t *out_g, uint8_t *out_b) {
     double r = 0.059, g = 0.463, b = 0.431, a = 1.0;
     CUIHarmonyAppearance app = g_dark_mode ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight;
     if (g_gfx.CUIHarmonyThemeGetAccentColor)
-        (void)g_gfx.CUIHarmonyThemeGetAccentColor((CUIHarmonyAccent)g_harmony_accent, app, true, &r, &g, &b, &a);
-    if (out_r) *out_r = (uint8_t)(r * 255.0 + 0.5);
-    if (out_g) *out_g = (uint8_t)(g * 255.0 + 0.5);
-    if (out_b) *out_b = (uint8_t)(b * 255.0 + 0.5);
+        (void)g_gfx.CUIHarmonyThemeGetAccentColor((CUIHarmonyAccent)g_harmony_accent, app, true, &r,
+                                                  &g, &b, &a);
+    if (out_r)
+        *out_r = (uint8_t)(r * 255.0 + 0.5);
+    if (out_g)
+        *out_g = (uint8_t)(g * 255.0 + 0.5);
+    if (out_b)
+        *out_b = (uint8_t)(b * 255.0 + 0.5);
 }
 
-static void sui_apply_window_materials_locked(void)
-{
-    if (g_cid == 0) return;
+static void sui_apply_window_materials_locked(void) {
+    if (g_cid == 0)
+        return;
     int32_t app = g_dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight;
     float sf = (float)g_scale_i;
     float pop_rad = ((g_harmony_family == CUIHarmonyThemeFamilyClassic) ? 5.0f : 11.0f) * sf;
@@ -904,62 +996,67 @@ static void sui_apply_window_materials_locked(void)
     float blur_r = (g_harmony_blur ? 24.0f : 0.0f) * sf;
 
     if (g_wid != 0) {
-        (void)SLSWindowSetBackdropMaterial(g_cid, g_wid,
-                                           SLBackdropMaterialMenu, app,
-                                           blur_r, 0.0f, -1.0f);
+        (void)SLSWindowSetBackdropMaterial(g_cid, g_wid, SLBackdropMaterialMenu, app, blur_r, 0.0f,
+                                           -1.0f);
     }
     if (g_pop_wid != 0) {
-        (void)SLSWindowSetBackdropMaterial(g_cid, g_pop_wid,
-                                           SLBackdropMaterialPopover, app,
-                                           blur_r, pop_rad, -1.0f);
-        (void)SLSSetWindowShadowAndRimParameters(g_cid, g_pop_wid,
-                                                 18.0 * sf, 0.42, 0, 8 * g_scale_i, 0);
+        (void)SLSWindowSetBackdropMaterial(g_cid, g_pop_wid, SLBackdropMaterialPopover, app, blur_r,
+                                           pop_rad, -1.0f);
+        (void)SLSSetWindowShadowAndRimParameters(g_cid, g_pop_wid, 18.0 * sf, 0.42, 0,
+                                                 8 * g_scale_i, 0);
     }
     if (g_menu_wid != 0) {
-        (void)SLSWindowSetBackdropMaterial(g_cid, g_menu_wid,
-                                           SLBackdropMaterialMenu, app,
-                                           blur_r, menu_rad, -1.0f);
-        (void)SLSSetWindowShadowAndRimParameters(g_cid, g_menu_wid,
-                                                 16.0 * sf, 0.38, 0, 6 * g_scale_i, 0);
+        (void)SLSWindowSetBackdropMaterial(g_cid, g_menu_wid, SLBackdropMaterialMenu, app, blur_r,
+                                           menu_rad, -1.0f);
+        (void)SLSSetWindowShadowAndRimParameters(g_cid, g_menu_wid, 16.0 * sf, 0.38, 0,
+                                                 6 * g_scale_i, 0);
     }
     if (g_submenu_wid != 0) {
-        (void)SLSWindowSetBackdropMaterial(g_cid, g_submenu_wid,
-                                           SLBackdropMaterialMenu, app,
+        (void)SLSWindowSetBackdropMaterial(g_cid, g_submenu_wid, SLBackdropMaterialMenu, app,
                                            blur_r, menu_rad, -1.0f);
-        (void)SLSSetWindowShadowAndRimParameters(g_cid, g_submenu_wid,
-                                                 16.0 * sf, 0.38, 0, 6 * g_scale_i, 0);
+        (void)SLSSetWindowShadowAndRimParameters(g_cid, g_submenu_wid, 16.0 * sf, 0.38, 0,
+                                                 6 * g_scale_i, 0);
     }
 }
 
 /* Resize menu/submenu window bounds + IOSurface tightly to exact menu height so
  * the compositor's frosted glass, drop shadow, and 1px specular rim hug tightly. */
-static void sui_ensure_menu_surface_locked(CGSWindowID wid, IOSurfaceRef *io_surf,
-                                           int *io_surf_h, int x, int y, int w, int h)
-{
-    if (wid == 0 || w <= 0 || h <= 0) return;
-    CGRect mr = CGRectMake(0, 0, (CGFloat)(w * g_scale_i), (CGFloat)(h * g_scale_i));
+static int sui_ensure_menu_surface_locked(CGSWindowID wid, IOSurfaceRef *io_surf, int *io_surf_h,
+                                          int x, int y, int w, int h) {
+    if (wid == 0 || !io_surf || !io_surf_h || w <= 0 || h <= 0)
+        return -1;
+    int w_px = (int)hm_pt_to_px((double)w, g_scale);
+    int h_px = (int)hm_pt_to_px((double)h, g_scale);
+    int x_px = (int)hm_pt_to_px((double)x, g_scale);
+    int y_px = (int)hm_pt_to_px((double)y, g_scale);
+    CGRect mr = CGRectMake(0, 0, (CGFloat)w_px, (CGFloat)h_px);
     CGSRegionRef rgn = NULL;
     if (SLSNewRegionWithRect(&mr, &rgn) == kSLSErrorSuccess && rgn) {
-        (void)SLSSetWindowShape(g_cid, wid, (float)(x * g_scale_i), (float)(y * g_scale_i), rgn);
+        (void)SLSSetWindowShape(g_cid, wid, (float)x_px, (float)y_px, rgn);
         SLSReleaseRegion(rgn);
     }
     if (!*io_surf || *io_surf_h != h) {
-        IOSurfaceRef ns = sui_create_surface(w * g_scale_i, h * g_scale_i);
+        IOSurfaceRef ns = sui_create_surface(w_px, h_px);
         if (ns && sui_sls_set_surface(wid, ns) == 0) {
-            if (*io_surf) CFRelease(*io_surf);
+            if (*io_surf)
+                CFRelease(*io_surf);
             *io_surf = ns;
             *io_surf_h = h;
         } else if (ns) {
             CFRelease(ns);
+            return -1;
+        } else {
+            return -1;
         }
     }
+    return (*io_surf != NULL && *io_surf_h == h) ? 0 : -1;
 }
 
 /* ---- Appearance / Harmony Theme (SkyLight + org.edenos.harmony.themeChanged) ---- */
 
-static int sui_query_sls_dark_mode(void)
-{
-    if (g_carender == MACH_PORT_NULL) return -1;
+static int sui_query_sls_dark_mode(void) {
+    if (g_carender == MACH_PORT_NULL)
+        return -1;
     mach_port_t reply = MACH_PORT_NULL;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
         return -1;
@@ -971,11 +1068,14 @@ static int sui_query_sls_dark_mode(void)
     req.header.msgh_local_port = reply;
     req.header.msgh_id = CA_MSG_COMP_STATS;
     int dark = -1;
-    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                 sizeof(req), 0, MACH_PORT_NULL, 500, MACH_PORT_NULL) == KERN_SUCCESS) {
-        union { ca_msg_comp_stats_rep_t rep; unsigned char raw[256]; } rbuf;
-        if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                     0, sizeof(rbuf), reply, 500, MACH_PORT_NULL) == KERN_SUCCESS &&
+    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
+                 500, MACH_PORT_NULL) == KERN_SUCCESS) {
+        union {
+            ca_msg_comp_stats_rep_t rep;
+            unsigned char raw[256];
+        } rbuf;
+        if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply, 500,
+                     MACH_PORT_NULL) == KERN_SUCCESS &&
             rbuf.rep.status == 0) {
             dark = rbuf.rep.dark_mode ? 1 : 0;
         }
@@ -984,11 +1084,11 @@ static int sui_query_sls_dark_mode(void)
     return dark;
 }
 
-static int sui_sync_harmony_prefs(int *out_dark, uint32_t *out_family,
-                                  uint32_t *out_accent, uint32_t *out_blur)
-{
+static int sui_sync_harmony_prefs(int *out_dark, uint32_t *out_family, uint32_t *out_accent,
+                                  uint32_t *out_blur) {
     int dark = sui_query_sls_dark_mode();
-    if (dark < 0) dark = g_dark_mode;
+    if (dark < 0)
+        dark = g_dark_mode;
     uint32_t fam = g_harmony_family;
     uint32_t acc = g_harmony_accent;
     uint32_t blur = g_harmony_blur;
@@ -1001,25 +1101,25 @@ static int sui_sync_harmony_prefs(int *out_dark, uint32_t *out_family,
             blur = hp.enable_backdrop_blur ? 1u : 0u;
         }
     }
-    int changed = (dark != g_dark_mode || fam != g_harmony_family ||
-                   acc != g_harmony_accent || blur != g_harmony_blur);
-    if (out_dark) *out_dark = dark;
-    if (out_family) *out_family = fam;
-    if (out_accent) *out_accent = acc;
-    if (out_blur) *out_blur = blur;
+    int changed = (dark != g_dark_mode || fam != g_harmony_family || acc != g_harmony_accent ||
+                   blur != g_harmony_blur);
+    if (out_dark)
+        *out_dark = dark;
+    if (out_family)
+        *out_family = fam;
+    if (out_accent)
+        *out_accent = acc;
+    if (out_blur)
+        *out_blur = blur;
     return changed;
 }
 
-static void sui_apply_appearance_toggle(int new_dark)
-{
+static void sui_apply_appearance_toggle(int new_dark) {
     new_dark = new_dark ? 1 : 0;
     CFTypeRef val = new_dark ? (CFTypeRef)CFSTR("Dark") : NULL;
-    CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), val,
-                          kCFPreferencesAnyApplication,
-                          kCFPreferencesCurrentUser,
-                          kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(kCFPreferencesAnyApplication,
-                             kCFPreferencesCurrentUser,
+    CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), val, kCFPreferencesAnyApplication,
+                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
 
     if (g_cid != 0)
@@ -1047,27 +1147,23 @@ static void sui_apply_appearance_toggle(int new_dark)
     notify_post("org.edenos.harmony.themeChanged");
     CFNotificationCenterRef dist = CFNotificationCenterGetDistributedCenter();
     if (dist != NULL) {
-        CFNotificationCenterPostNotification(
-            dist, CFSTR("AppleInterfaceThemeChangedNotification"),
-            NULL, NULL, true);
+        CFNotificationCenterPostNotification(dist, CFSTR("AppleInterfaceThemeChangedNotification"),
+                                             NULL, NULL, true);
     }
-    fprintf(stderr, "SYSTEMUISERVER: appearance switched to %s\n",
-            new_dark ? "Dark" : "Light");
+    fprintf(stderr, "SYSTEMUISERVER: appearance switched to %s\n", new_dark ? "Dark" : "Light");
 }
 
-static int sui_read_cf_dark_mode(void)
-{
-    CFPreferencesSynchronize(kCFPreferencesAnyApplication,
-                             kCFPreferencesCurrentUser,
+static int sui_read_cf_dark_mode(void) {
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
-    CFTypeRef val = CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"),
-                                           kCFPreferencesAnyApplication,
-                                           kCFPreferencesCurrentUser,
-                                           kCFPreferencesAnyHost);
+    CFTypeRef val =
+        CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication,
+                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     int dark = 0;
     if (val != NULL) {
         if (CFGetTypeID(val) == CFStringGetTypeID() &&
-            CFStringCompare((CFStringRef)val, CFSTR("Dark"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
+            CFStringCompare((CFStringRef)val, CFSTR("Dark"), kCFCompareCaseInsensitive) ==
+                kCFCompareEqualTo) {
             dark = 1;
         }
         CFRelease(val);
@@ -1075,18 +1171,18 @@ static int sui_read_cf_dark_mode(void)
     return dark;
 }
 
-static void sui_theme_changed_cb(CFNotificationCenterRef center,
-                                 void *observer,
-                                 CFNotificationName name,
-                                 const void *object,
-                                 CFDictionaryRef userInfo)
-{
-    (void)center; (void)observer; (void)object; (void)userInfo;
+static void sui_theme_changed_cb(CFNotificationCenterRef center, void *observer,
+                                 CFNotificationName name, const void *object,
+                                 CFDictionaryRef userInfo) {
+    (void)center;
+    (void)observer;
+    (void)object;
+    (void)userInfo;
     int dark = g_dark_mode;
     uint32_t fam = g_harmony_family, acc = g_harmony_accent, blur = g_harmony_blur;
     (void)sui_sync_harmony_prefs(&dark, &fam, &acc, &blur);
-    if (name != NULL &&
-        CFStringCompare(name, CFSTR("AppleInterfaceThemeChangedNotification"), 0) == kCFCompareEqualTo) {
+    if (name != NULL && CFStringCompare(name, CFSTR("AppleInterfaceThemeChangedNotification"), 0) ==
+                            kCFCompareEqualTo) {
         int cf_dark = sui_read_cf_dark_mode();
         if (cf_dark != dark) {
             dark = cf_dark;
@@ -1112,72 +1208,67 @@ static void sui_theme_changed_cb(CFNotificationCenterRef center,
         sui_render_submenu_locked();
     sui_write_ready_locked();
     pthread_mutex_unlock(&g_lock);
-    fprintf(stderr, "SYSTEMUISERVER: observed Harmony theme change dark=%d family=%u accent=%u blur=%u\n",
+    fprintf(stderr,
+            "SYSTEMUISERVER: observed Harmony theme change dark=%d family=%u accent=%u blur=%u\n",
             dark, fam, acc, blur);
 }
 
 /* ---- CoreAudio HAL Live Mixer & Property Listener ---- */
 
-static void sui_read_audio_state(AudioDeviceID dev, float *out_vol, int *out_muted)
-{
+static void sui_read_audio_state(AudioDeviceID dev, float *out_vol, int *out_muted) {
     float vol = 0.75f;
     int muted = 0;
     if (dev == kAudioObjectUnknown) {
         UInt32 sz = sizeof(dev);
-        AudioObjectPropertyAddress addr = {
-            kAudioHardwarePropertyDefaultOutputDevice,
-            kAudioObjectPropertyScopeGlobal,
-            kAudioObjectPropertyElementMain
-        };
-        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev) != noErr)
+        AudioObjectPropertyAddress addr = {kAudioHardwarePropertyDefaultOutputDevice,
+                                           kAudioObjectPropertyScopeGlobal,
+                                           kAudioObjectPropertyElementMain};
+        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev) !=
+            noErr)
             dev = kAudioObjectUnknown;
     }
     if (dev != kAudioObjectUnknown) {
         Float32 v = 0.75f;
         UInt32 sz = sizeof(v);
-        AudioObjectPropertyAddress vaddr = {
-            kAudioDevicePropertyVolumeScalar,
-            kAudioObjectPropertyScopeOutput,
-            kAudioObjectPropertyElementMain
-        };
+        AudioObjectPropertyAddress vaddr = {kAudioDevicePropertyVolumeScalar,
+                                            kAudioObjectPropertyScopeOutput,
+                                            kAudioObjectPropertyElementMain};
         if (AudioObjectGetPropertyData(dev, &vaddr, 0, NULL, &sz, &v) == noErr)
             vol = v;
         UInt32 m = 0;
         sz = sizeof(m);
-        AudioObjectPropertyAddress maddr = {
-            kAudioDevicePropertyMute,
-            kAudioObjectPropertyScopeOutput,
-            kAudioObjectPropertyElementMain
-        };
+        AudioObjectPropertyAddress maddr = {kAudioDevicePropertyMute,
+                                            kAudioObjectPropertyScopeOutput,
+                                            kAudioObjectPropertyElementMain};
         if (AudioObjectGetPropertyData(dev, &maddr, 0, NULL, &sz, &m) == noErr)
             muted = (m != 0) ? 1 : 0;
     }
-    if (out_vol) *out_vol = vol;
-    if (out_muted) *out_muted = muted;
+    if (out_vol)
+        *out_vol = vol;
+    if (out_muted)
+        *out_muted = muted;
 }
 
-static int sui_set_hal_volume(float vol)
-{
-    if (vol < 0.0f) vol = 0.0f;
-    if (vol > 1.0f) vol = 1.0f;
+static int sui_set_hal_volume(float vol) {
+    if (vol < 0.0f)
+        vol = 0.0f;
+    if (vol > 1.0f)
+        vol = 1.0f;
     AudioDeviceID dev = g_audio_dev;
     if (dev == kAudioObjectUnknown) {
         UInt32 sz = sizeof(dev);
-        AudioObjectPropertyAddress addr = {
-            kAudioHardwarePropertyDefaultOutputDevice,
-            kAudioObjectPropertyScopeGlobal,
-            kAudioObjectPropertyElementMain
-        };
-        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev) != noErr)
+        AudioObjectPropertyAddress addr = {kAudioHardwarePropertyDefaultOutputDevice,
+                                           kAudioObjectPropertyScopeGlobal,
+                                           kAudioObjectPropertyElementMain};
+        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev) !=
+            noErr)
             return -1;
         g_audio_dev = dev;
     }
     Float32 v = vol;
-    AudioObjectPropertyAddress vaddr = {
-        kAudioDevicePropertyVolumeScalar,
-        kAudioObjectPropertyScopeOutput,
-        kAudioObjectPropertyElementMain
-    };
+    AudioObjectPropertyAddress vaddr = {kAudioDevicePropertyVolumeScalar,
+                                        kAudioObjectPropertyScopeOutput,
+                                        kAudioObjectPropertyElementMain};
     OSStatus st = AudioObjectSetPropertyData(dev, &vaddr, 0, NULL, sizeof(v), &v);
     if (st == noErr) {
         pthread_mutex_lock(&g_lock);
@@ -1191,26 +1282,21 @@ static int sui_set_hal_volume(float vol)
     return -1;
 }
 
-static int sui_set_hal_mute(int muted)
-{
+static int sui_set_hal_mute(int muted) {
     AudioDeviceID dev = g_audio_dev;
     if (dev == kAudioObjectUnknown) {
         UInt32 sz = sizeof(dev);
-        AudioObjectPropertyAddress addr = {
-            kAudioHardwarePropertyDefaultOutputDevice,
-            kAudioObjectPropertyScopeGlobal,
-            kAudioObjectPropertyElementMain
-        };
-        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev) != noErr)
+        AudioObjectPropertyAddress addr = {kAudioHardwarePropertyDefaultOutputDevice,
+                                           kAudioObjectPropertyScopeGlobal,
+                                           kAudioObjectPropertyElementMain};
+        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev) !=
+            noErr)
             return -1;
         g_audio_dev = dev;
     }
     UInt32 m = muted ? 1u : 0u;
-    AudioObjectPropertyAddress maddr = {
-        kAudioDevicePropertyMute,
-        kAudioObjectPropertyScopeOutput,
-        kAudioObjectPropertyElementMain
-    };
+    AudioObjectPropertyAddress maddr = {kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput,
+                                        kAudioObjectPropertyElementMain};
     OSStatus st = AudioObjectSetPropertyData(dev, &maddr, 0, NULL, sizeof(m), &m);
     if (st == noErr) {
         pthread_mutex_lock(&g_lock);
@@ -1224,12 +1310,12 @@ static int sui_set_hal_mute(int muted)
     return -1;
 }
 
-static OSStatus sui_audio_prop_listener(AudioObjectID inObjectID,
-                                        UInt32 inNumberAddresses,
+static OSStatus sui_audio_prop_listener(AudioObjectID inObjectID, UInt32 inNumberAddresses,
                                         const AudioObjectPropertyAddress inAddresses[],
-                                        void *inClientData)
-{
-    (void)inNumberAddresses; (void)inAddresses; (void)inClientData;
+                                        void *inClientData) {
+    (void)inNumberAddresses;
+    (void)inAddresses;
+    (void)inClientData;
     float vol = 0.75f;
     int muted = 0;
     sui_read_audio_state(inObjectID, &vol, &muted);
@@ -1244,28 +1330,21 @@ static OSStatus sui_audio_prop_listener(AudioObjectID inObjectID,
     return noErr;
 }
 
-static void sui_init_audio_listeners(void)
-{
+static void sui_init_audio_listeners(void) {
     AudioDeviceID dev = kAudioObjectUnknown;
     UInt32 sz = sizeof(dev);
-    AudioObjectPropertyAddress addr = {
-        kAudioHardwarePropertyDefaultOutputDevice,
-        kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
-    };
+    AudioObjectPropertyAddress addr = {kAudioHardwarePropertyDefaultOutputDevice,
+                                       kAudioObjectPropertyScopeGlobal,
+                                       kAudioObjectPropertyElementMain};
     if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev) == noErr &&
         dev != kAudioObjectUnknown) {
         g_audio_dev = dev;
-        AudioObjectPropertyAddress vaddr = {
-            kAudioDevicePropertyVolumeScalar,
-            kAudioObjectPropertyScopeOutput,
-            kAudioObjectPropertyElementMain
-        };
-        AudioObjectPropertyAddress maddr = {
-            kAudioDevicePropertyMute,
-            kAudioObjectPropertyScopeOutput,
-            kAudioObjectPropertyElementMain
-        };
+        AudioObjectPropertyAddress vaddr = {kAudioDevicePropertyVolumeScalar,
+                                            kAudioObjectPropertyScopeOutput,
+                                            kAudioObjectPropertyElementMain};
+        AudioObjectPropertyAddress maddr = {kAudioDevicePropertyMute,
+                                            kAudioObjectPropertyScopeOutput,
+                                            kAudioObjectPropertyElementMain};
         (void)AudioObjectAddPropertyListener(dev, &vaddr, sui_audio_prop_listener, NULL);
         (void)AudioObjectAddPropertyListener(dev, &maddr, sui_audio_prop_listener, NULL);
     }
@@ -1273,21 +1352,18 @@ static void sui_init_audio_listeners(void)
 
 /* ---- System Status Readers (Clock, CoreWLAN/SystemConfiguration/DNS, CoreAudio, Theme) ---- */
 
-static void sui_read_dns_servers(char *out, size_t out_sz)
-{
+static void sui_read_dns_servers(char *out, size_t out_sz) {
     out[0] = '\0';
     SCDynamicStoreRef store = SCDynamicStoreCreate(NULL, CFSTR("SystemUIServer"), NULL, NULL);
     if (store != NULL) {
-        CFStringRef keys[2] = {
-            CFSTR("State:/Network/Global/DNS"),
-            CFSTR("Setup:/Network/Global/DNS")
-        };
+        CFStringRef keys[2] = {CFSTR("State:/Network/Global/DNS"),
+                               CFSTR("Setup:/Network/Global/DNS")};
         for (int k = 0; k < 2 && out[0] == '\0'; k++) {
             CFPropertyListRef pl = SCDynamicStoreCopyValue(store, keys[k]);
             if (pl != NULL) {
                 if (CFGetTypeID(pl) == CFDictionaryGetTypeID()) {
-                    CFArrayRef addrs = (CFArrayRef)CFDictionaryGetValue(
-                        (CFDictionaryRef)pl, CFSTR("ServerAddresses"));
+                    CFArrayRef addrs = (CFArrayRef)CFDictionaryGetValue((CFDictionaryRef)pl,
+                                                                        CFSTR("ServerAddresses"));
                     if (addrs != NULL && CFGetTypeID(addrs) == CFArrayGetTypeID()) {
                         CFIndex cnt = CFArrayGetCount(addrs);
                         for (CFIndex i = 0; i < cnt && i < 3; i++) {
@@ -1317,7 +1393,8 @@ static void sui_read_dns_servers(char *out, size_t out_sz)
                     if (out[0] != '\0')
                         strncat(out, ", ", out_sz - strlen(out) - 1);
                     strncat(out, ns, out_sz - strlen(out) - 1);
-                    if (strlen(out) > 42) break;
+                    if (strlen(out) > 42)
+                        break;
                 }
             }
             fclose(f);
@@ -1327,8 +1404,7 @@ static void sui_read_dns_servers(char *out, size_t out_sz)
         snprintf(out, out_sz, "None");
 }
 
-static void sui_refresh_clock_only(void)
-{
+static void sui_refresh_clock_only(void) {
     time_t now = time(NULL);
     struct tm tm_now;
     char cbuf[24], dbuf[48], tzbuf[32];
@@ -1336,7 +1412,8 @@ static void sui_refresh_clock_only(void)
         char daybuf[16];
         strftime(daybuf, sizeof(daybuf), "%a", &tm_now);
         int h12 = tm_now.tm_hour % 12;
-        if (h12 == 0) h12 = 12;
+        if (h12 == 0)
+            h12 = 12;
         const char *ampm = (tm_now.tm_hour >= 12) ? "PM" : "AM";
         snprintf(cbuf, sizeof(cbuf), "%s %02d:%02d %s", daybuf, h12, tm_now.tm_min, ampm);
         strftime(dbuf, sizeof(dbuf), "%A, %B %d, %Y", &tm_now);
@@ -1357,8 +1434,7 @@ static void sui_refresh_clock_only(void)
     pthread_mutex_unlock(&g_lock);
 }
 
-static void sui_refresh_system_status(int include_wifi_scan)
-{
+static void sui_refresh_system_status(int include_wifi_scan) {
     sui_refresh_clock_only();
 
     /* 1. Theme (sync live SkyLightServer Harmony state) */
@@ -1393,10 +1469,12 @@ static void sui_refresh_system_status(int include_wifi_scan)
             NSSet *nets = [iface scanForNetworksWithSSID:nil error:&err];
             if (nets != nil) {
                 for (CWNetwork *n in nets) {
-                    if (scan_cnt >= SUI_MAX_SCAN) break;
+                    if (scan_cnt >= SUI_MAX_SCAN)
+                        break;
                     NSString *s = [n ssid];
                     if (s != nil && [s length] > 0) {
-                        strncpy(scans[scan_cnt].ssid, [s UTF8String], sizeof(scans[scan_cnt].ssid) - 1);
+                        strncpy(scans[scan_cnt].ssid, [s UTF8String],
+                                sizeof(scans[scan_cnt].ssid) - 1);
                         scans[scan_cnt].ssid[sizeof(scans[scan_cnt].ssid) - 1] = '\0';
                         scans[scan_cnt].rssi = (int)[n rssiValue];
                         scan_cnt++;
@@ -1410,7 +1488,8 @@ static void sui_refresh_system_status(int include_wifi_scan)
     SCNetworkReachabilityRef reach = SCNetworkReachabilityCreateWithName(NULL, "localhost");
     if (reach != NULL) {
         SCNetworkReachabilityFlags flags = 0;
-        if (SCNetworkReachabilityGetFlags(reach, &flags) && (flags & kSCNetworkReachabilityFlagsReachable))
+        if (SCNetworkReachabilityGetFlags(reach, &flags) &&
+            (flags & kSCNetworkReachabilityFlagsReachable))
             net = 1;
         CFRelease(reach);
     }
@@ -1419,7 +1498,8 @@ static void sui_refresh_system_status(int include_wifi_scan)
     if (getifaddrs(&ifap) == 0 && ifap != NULL) {
         int found_en_ip = 0;
         for (struct ifaddrs *ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
-            if (!ifa->ifa_name) continue;
+            if (!ifa->ifa_name)
+                continue;
             int is_en = (strncmp(ifa->ifa_name, "en", 2) == 0);
             if (is_en && (ifa->ifa_flags & IFF_UP) && (ifa->ifa_flags & IFF_RUNNING)) {
                 net = 1;
@@ -1467,7 +1547,8 @@ static void sui_refresh_system_status(int include_wifi_scan)
     g_dns_str[sizeof(g_dns_str) - 1] = '\0';
     if (include_wifi_scan) {
         g_wifi_scan_count = scan_cnt;
-        for (int i = 0; i < scan_cnt; i++) g_wifi_scans[i] = scans[i];
+        for (int i = 0; i < scan_cnt; i++)
+            g_wifi_scans[i] = scans[i];
     }
     g_audio_muted = muted;
     g_audio_vol = vol;
@@ -1480,8 +1561,7 @@ static void sui_refresh_system_status(int include_wifi_scan)
 
 /* ---- SkyLightServer IPC helpers ---- */
 
-static IOSurfaceRef sui_create_surface(int w_px, int h_px)
-{
+static IOSurfaceRef sui_create_surface(int w_px, int h_px) {
     int bpe = 4, bpr = w_px * bpe, pf = (int)0x42475241;
     CFMutableDictionaryRef props = CFDictionaryCreateMutable(
         kCFAllocatorDefault, 5, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -1496,15 +1576,19 @@ static IOSurfaceRef sui_create_surface(int w_px, int h_px)
     CFDictionarySetValue(props, kIOSurfaceBytesPerRow, nBPR);
     CFDictionarySetValue(props, kIOSurfacePixelFormat, nPF);
     IOSurfaceRef s = IOSurfaceCreate(props);
-    CFRelease(nW); CFRelease(nH); CFRelease(nBPE); CFRelease(nBPR); CFRelease(nPF);
+    CFRelease(nW);
+    CFRelease(nH);
+    CFRelease(nBPE);
+    CFRelease(nBPR);
+    CFRelease(nPF);
     CFRelease(props);
     return s;
 }
 
-static int sui_sls_set_surface(uint32_t wid, IOSurfaceRef surf)
-{
+static int sui_sls_set_surface(uint32_t wid, IOSurfaceRef surf) {
     mach_port_t sport = IOSurfaceCreateMachPort(surf);
-    if (sport == MACH_PORT_NULL) return -1;
+    if (sport == MACH_PORT_NULL)
+        return -1;
     mach_port_t reply = MACH_PORT_NULL;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) {
         mach_port_deallocate(mach_task_self(), sport);
@@ -1513,7 +1597,7 @@ static int sui_sls_set_surface(uint32_t wid, IOSurfaceRef surf)
     ca_msg_win_set_surface_req_t req;
     memset(&req, 0, sizeof(req));
     req.header.msgh_bits = MACH_MSGH_BITS_COMPLEX |
-        MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+                           MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
     req.header.msgh_size = sizeof(req);
     req.header.msgh_remote_port = g_carender;
     req.header.msgh_local_port = reply;
@@ -1524,11 +1608,14 @@ static int sui_sls_set_surface(uint32_t wid, IOSurfaceRef surf)
     req.surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
     req.wid = wid;
     int rc = -1;
-    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                 sizeof(req), 0, MACH_PORT_NULL, 1000, MACH_PORT_NULL) == KERN_SUCCESS) {
-        union { ca_msg_win_rep_t rep; unsigned char raw[128]; } rbuf;
-        if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                     0, sizeof(rbuf), reply, 1000, MACH_PORT_NULL) == KERN_SUCCESS)
+    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
+                 1000, MACH_PORT_NULL) == KERN_SUCCESS) {
+        union {
+            ca_msg_win_rep_t rep;
+            unsigned char raw[128];
+        } rbuf;
+        if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply,
+                     1000, MACH_PORT_NULL) == KERN_SUCCESS)
             rc = rbuf.rep.status;
     }
     mach_port_destroy(mach_task_self(), reply);
@@ -1536,10 +1623,10 @@ static int sui_sls_set_surface(uint32_t wid, IOSurfaceRef surf)
     return rc;
 }
 
-static void sui_sls_set_attrs(uint32_t wid, uint32_t mask, int32_t level, uint32_t opaque)
-{
+static void sui_sls_set_attrs(uint32_t wid, uint32_t mask, int32_t level, uint32_t opaque) {
     mach_port_t reply = MACH_PORT_NULL;
-    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) return;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return;
     ca_msg_win_set_attrs_req_t req;
     memset(&req, 0, sizeof(req));
     req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
@@ -1551,19 +1638,22 @@ static void sui_sls_set_attrs(uint32_t wid, uint32_t mask, int32_t level, uint32
     req.mask = mask;
     req.level = level;
     req.opaque = opaque;
-    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                 sizeof(req), 0, MACH_PORT_NULL, 1000, MACH_PORT_NULL) == KERN_SUCCESS) {
-        union { ca_msg_win_rep_t rep; unsigned char raw[128]; } rbuf;
-        (void)mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                       0, sizeof(rbuf), reply, 1000, MACH_PORT_NULL);
+    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
+                 1000, MACH_PORT_NULL) == KERN_SUCCESS) {
+        union {
+            ca_msg_win_rep_t rep;
+            unsigned char raw[128];
+        } rbuf;
+        (void)mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply,
+                       1000, MACH_PORT_NULL);
     }
     mach_port_destroy(mach_task_self(), reply);
 }
 
-static void sui_sls_flush(uint32_t wid, int w, int h)
-{
+static void sui_sls_flush(uint32_t wid, int w, int h) {
     mach_port_t reply = MACH_PORT_NULL;
-    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) return;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return;
     ca_msg_win_flush_req_t req;
     memset(&req, 0, sizeof(req));
     req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
@@ -1574,21 +1664,23 @@ static void sui_sls_flush(uint32_t wid, int w, int h)
     req.wid = wid;
     req.dirty_w = w * g_scale_i;
     req.dirty_h = h * g_scale_i;
-    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                 sizeof(req), 0, MACH_PORT_NULL, 1000, MACH_PORT_NULL) == KERN_SUCCESS) {
-        union { ca_msg_win_rep_t rep; unsigned char raw[128]; } rbuf;
-        (void)mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                       0, sizeof(rbuf), reply, 1000, MACH_PORT_NULL);
+    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
+                 1000, MACH_PORT_NULL) == KERN_SUCCESS) {
+        union {
+            ca_msg_win_rep_t rep;
+            unsigned char raw[128];
+        } rbuf;
+        (void)mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply,
+                       1000, MACH_PORT_NULL);
     }
     mach_port_destroy(mach_task_self(), reply);
 }
 
 /* ---- Icon Drawing Helpers (CoreUI Vector Symbols + Safe Fallback) ---- */
 
-static void sui_draw_wifi_icon_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
-                                  int cx_pt, int cy_pt, double pt_size, int up,
-                                  uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
+static void sui_draw_wifi_icon_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int cx_pt,
+                                  int cy_pt, double pt_size, int up, uint8_t r, uint8_t g,
+                                  uint8_t b, uint8_t a) {
     const char *sym = up ? "wifi" : "wifi.slash";
     if (sui_draw_symbol_pt(base, bpr, W_px, H_px, cx_pt, cy_pt, sym, pt_size, r, g, b, a))
         return;
@@ -1601,48 +1693,50 @@ static void sui_draw_wifi_icon_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
                 sui_put_px(base, bpr, W_px, H_px, cx + dx, cy + dy, r, g, b, a);
 }
 
-static void sui_draw_volume_icon_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
-                                    int cx_pt, int cy_pt, double pt_size,
-                                    int muted, float vol,
-                                    uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
+static void sui_draw_volume_icon_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int cx_pt,
+                                    int cy_pt, double pt_size, int muted, float vol, uint8_t r,
+                                    uint8_t g, uint8_t b, uint8_t a) {
     const char *sym = "speaker.slash.fill";
     if (!muted) {
-        if (vol > 0.66f) sym = "speaker.wave.3.fill";
-        else if (vol > 0.33f) sym = "speaker.wave.2.fill";
-        else if (vol > 0.02f) sym = "speaker.wave.1.fill";
+        if (vol > 0.66f)
+            sym = "speaker.wave.3.fill";
+        else if (vol > 0.33f)
+            sym = "speaker.wave.2.fill";
+        else if (vol > 0.02f)
+            sym = "speaker.wave.1.fill";
     }
     if (sui_draw_symbol_pt(base, bpr, W_px, H_px, cx_pt, cy_pt, sym, pt_size, r, g, b, a))
         return;
     int sc = g_scale_i;
-    fill_rect_px(base, bpr, W_px, H_px, (cx_pt - 4) * sc, (cy_pt - 2) * sc, 4 * sc, 5 * sc, r, g, b, a);
+    fill_rect_px(base, bpr, W_px, H_px, (cx_pt - 4) * sc, (cy_pt - 2) * sc, 4 * sc, 5 * sc, r, g, b,
+                 a);
 }
 
-static void sui_draw_appearance_icon_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
-                                        int cx_pt, int cy_pt, double pt_size, int dark,
-                                        uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
+static void sui_draw_appearance_icon_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int cx_pt,
+                                        int cy_pt, double pt_size, int dark, uint8_t r, uint8_t g,
+                                        uint8_t b, uint8_t a) {
     const char *sym = dark ? "moon.fill" : "sun.max.fill";
     if (sui_draw_symbol_pt(base, bpr, W_px, H_px, cx_pt, cy_pt, sym, pt_size, r, g, b, a))
         return;
     int sc = g_scale_i;
-    fill_rounded_rect_px(base, bpr, W_px, H_px, (cx_pt - 5) * sc, (cy_pt - 5) * sc,
-                         10 * sc, 10 * sc, 5.0f * (float)sc, r, g, b, a);
+    fill_rounded_rect_px(base, bpr, W_px, H_px, (cx_pt - 5) * sc, (cy_pt - 5) * sc, 10 * sc,
+                         10 * sc, 5.0f * (float)sc, r, g, b, a);
 }
 
 /* Blit an optional client-provided IOSurfaceID icon scaled to 16x16 pt */
-static void sui_blit_surface_icon_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
-                                     int dx0_pt, int dy0_pt, uint32_t sid)
-{
-    if (sid == 0) return;
+static void sui_blit_surface_icon_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int dx0_pt,
+                                     int dy0_pt, uint32_t sid) {
+    if (sid == 0)
+        return;
     IOSurfaceRef icon = IOSurfaceLookup(sid);
-    if (!icon) return;
+    if (!icon)
+        return;
     if (IOSurfaceLock(icon, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS) {
         size_t iw = IOSurfaceGetWidth(icon);
         size_t ih = IOSurfaceGetHeight(icon);
         size_t ibpr = IOSurfaceGetBytesPerRow(icon);
         const uint8_t *ibase = (const uint8_t *)IOSurfaceGetBaseAddress(icon);
-        if (ibase && iw > 0 && ih > 0) {
+        if (ibase && iw > 0 && ih > 0 && ibpr >= iw * 4) {
             int tw = 16 * g_scale_i;
             int th = 16 * g_scale_i;
             int dx0 = dx0_pt * g_scale_i;
@@ -1669,8 +1763,7 @@ static void sui_blit_surface_icon_pt(uint8_t *base, size_t bpr, int W_px, int H_
 
 /* ---- Rendering: Menu Bar Strip & Popovers ---- */
 
-static int sui_collect_sorted_visible_items_locked(int out_indices[SUI_MAX_CLIENT_ITEMS])
-{
+static int sui_collect_sorted_visible_items_locked(int out_indices[SUI_MAX_CLIENT_ITEMS]) {
     int cnt = 0;
     for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
         if (g_items[i].used && g_items[i].visible)
@@ -1689,57 +1782,59 @@ static int sui_collect_sorted_visible_items_locked(int out_indices[SUI_MAX_CLIEN
     return cnt;
 }
 
-static void sui_write_ready_locked(void)
-{
+static void sui_write_ready_locked(void) {
     FILE *f = fopen("/tmp/systemuiserver.ready", "w");
-    if (!f) return;
-    uint32_t open_surf = ((g_active_menu_idx >= 0) ? 1u : 0u) +
-                         ((g_active_popover != SUI_POPOVER_NONE) ? 1u : 0u);
-    fprintf(f, "ready=1 pid=%d x=%d y=0 w=%d h=%d dark=%d scale=%.1f popover=%u menu=%d submenu=%d open_surfaces=%u clock=\"%s\" net=%d wifi=%d vol=%.2f muted=%d\n",
-            (int)getpid(), g_strip_x, SUI_STRIP_W, SUI_STRIP_H,
-            g_dark_mode, g_scale, g_active_popover, g_active_menu_idx, g_active_submenu_row,
-            open_surf, g_clock_str,
+    if (!f)
+        return;
+    uint32_t open_surf =
+        ((g_active_menu_idx >= 0) ? 1u : 0u) + ((g_active_popover != SUI_POPOVER_NONE) ? 1u : 0u);
+    fprintf(f,
+            "ready=1 pid=%d x=%d y=0 w=%d h=%d dark=%d scale=%.1f popover=%u menu=%d submenu=%d "
+            "open_surfaces=%u clock=\"%s\" net=%d wifi=%d vol=%.2f muted=%d\n",
+            (int)getpid(), g_strip_x, SUI_STRIP_W, SUI_STRIP_H, g_dark_mode, g_scale,
+            g_active_popover, g_active_menu_idx, g_active_submenu_row, open_surf, g_clock_str,
             g_net_up, g_wifi_up, g_audio_vol, g_audio_muted);
     for (int i = 0; i < g_mb_title_count; i++) {
-        fprintf(f, "menubar[%d]=%s cx=%d cy=%d x=%d w=%d\n",
-                i, g_mb_titles[i].title,
-                g_mb_titles[i].x + g_mb_titles[i].w / 2, SUI_STRIP_H / 2,
-                g_mb_titles[i].x, g_mb_titles[i].w);
+        fprintf(f, "menubar[%d]=%s cx=%d cy=%d x=%d w=%d\n", i, g_mb_titles[i].title,
+                g_mb_titles[i].x + g_mb_titles[i].w / 2, SUI_STRIP_H / 2, g_mb_titles[i].x,
+                g_mb_titles[i].w);
     }
     fprintf(f, "builtin sound_cx=%d net_cx=%d theme_cx=%d clock_cx=%d cy=%d\n",
-            g_strip_x + g_vol_x + g_vol_w / 2,
-            g_strip_x + g_wifi_x + g_wifi_w / 2,
-            g_strip_x + g_theme_x + g_theme_w / 2,
-            g_strip_x + g_clock_x + g_clock_w / 2,
+            g_strip_x + g_vol_x + g_vol_w / 2, g_strip_x + g_wifi_x + g_wifi_w / 2,
+            g_strip_x + g_theme_x + g_theme_w / 2, g_strip_x + g_clock_x + g_clock_w / 2,
             SUI_STRIP_H / 2);
     int order[SUI_MAX_CLIENT_ITEMS];
     int n = sui_collect_sorted_visible_items_locked(order);
     for (int k = 0; k < n; k++) {
         sui_client_item_t *it = &g_items[order[k]];
-        if (it->local_w <= 0) continue;
-        fprintf(f, "item[%u]=%s cx=%d cy=%d x=%d w=%d sid=%u\n",
-                it->item_id, it->title,
-                g_strip_x + it->local_x + it->local_w / 2,
-                SUI_STRIP_H / 2, g_strip_x + it->local_x, it->local_w,
-                it->icon_surface_id);
+        if (it->local_w <= 0)
+            continue;
+        fprintf(f, "item[%u]=%s cx=%d cy=%d x=%d w=%d sid=%u\n", it->item_id, it->title,
+                g_strip_x + it->local_x + it->local_w / 2, SUI_STRIP_H / 2, g_strip_x + it->local_x,
+                it->local_w, it->icon_surface_id);
     }
     fclose(f);
 }
 
-static void sui_render_locked(void)
-{
-    if (!g_surf) return;
+static void sui_render_locked(void) {
+    if (!g_surf)
+        return;
     int W = SUI_STRIP_W, H = SUI_STRIP_H;
     int do_draw = g_surf_attached;
     uint8_t *base = NULL;
     size_t bpr = 0;
     int W_px = 0, H_px = 0;
     if (do_draw) {
-        if (IOSurfaceLock(g_surf, 0, NULL) != KERN_SUCCESS) return;
+        if (IOSurfaceLock(g_surf, 0, NULL) != KERN_SUCCESS)
+            return;
         base = (uint8_t *)IOSurfaceGetBaseAddress(g_surf);
         bpr = IOSurfaceGetBytesPerRow(g_surf);
         W_px = (int)IOSurfaceGetWidth(g_surf);
         H_px = (int)IOSurfaceGetHeight(g_surf);
+        if (!base || bpr == 0 || W_px <= 0 || H_px <= 0) {
+            IOSurfaceUnlock(g_surf, 0, NULL);
+            return;
+        }
         /* Transparent surface so SkyLightServer's real frosted translucent menu bar
          * shows seamlessly beneath all CoreUI status icons and CoreText clock. */
         memset(base, 0, bpr * (size_t)H_px);
@@ -1758,58 +1853,59 @@ static void sui_render_locked(void)
     uint8_t hl_r = g_dark_mode ? 255 : 0;
     uint8_t hl_g = g_dark_mode ? 255 : 0;
     uint8_t hl_b = g_dark_mode ? 255 : 0;
-    uint8_t hl_a = g_dark_mode ? 36  : 24;
+    uint8_t hl_a = g_dark_mode ? 36 : 24;
     uint8_t act_a = g_dark_mode ? 58 : 42;
 
     int rx = W - 10;
 
     /* 1. Clock (DDD h:mm AM/PM, rightmost, crisp 13pt CoreText) */
-    int clock_tw = do_draw ? sui_measure_text_pt(g_clock_str, 13.0f, 0)
-                           : ((int)strlen(g_clock_str) * 7);
+    int clock_tw =
+        do_draw ? sui_measure_text_pt(g_clock_str, 13.0f, 0) : ((int)strlen(g_clock_str) * 7);
     int cw = clock_tw + 14;
-    if (cw < 84) cw = 84;
+    if (cw < 84)
+        cw = 84;
     rx -= cw;
-    g_clock_x = rx; g_clock_w = cw;
+    g_clock_x = rx;
+    g_clock_w = cw;
     if (do_draw) {
         if (g_active_popover == SUI_POPOVER_CLOCK || g_hover_builtin == SUI_POPOVER_CLOCK) {
-            fill_rounded_rect_pt(base, bpr, W_px, H_px, rx, 3, cw, H - 6, 4.5f,
-                                 hl_r, hl_g, hl_b,
+            fill_rounded_rect_pt(base, bpr, W_px, H_px, rx, 3, cw, H - 6, 4.5f, hl_r, hl_g, hl_b,
                                  g_active_popover == SUI_POPOVER_CLOCK ? act_a : hl_a);
         }
-        sui_draw_text_pt(base, bpr, W_px, H_px, rx + (cw - clock_tw) / 2, 0, H,
-                         g_clock_str, 13.0f, 0, fg_r, fg_g, fg_b, fg_a);
+        sui_draw_text_pt(base, bpr, W_px, H_px, rx + (cw - clock_tw) / 2, 0, H, g_clock_str, 13.0f,
+                         0, fg_r, fg_g, fg_b, fg_a);
     }
     rx -= 4;
 
     /* 2. Appearance Quick-Toggle (CoreUI moon.fill / sun.max.fill) */
     int aw = 28;
     rx -= aw;
-    g_theme_x = rx; g_theme_w = aw;
+    g_theme_x = rx;
+    g_theme_w = aw;
     if (do_draw) {
-        if (g_active_popover == SUI_POPOVER_APPEARANCE || g_hover_builtin == SUI_POPOVER_APPEARANCE) {
-            fill_rounded_rect_pt(base, bpr, W_px, H_px, rx, 3, aw, H - 6, 4.5f,
-                                 hl_r, hl_g, hl_b,
+        if (g_active_popover == SUI_POPOVER_APPEARANCE ||
+            g_hover_builtin == SUI_POPOVER_APPEARANCE) {
+            fill_rounded_rect_pt(base, bpr, W_px, H_px, rx, 3, aw, H - 6, 4.5f, hl_r, hl_g, hl_b,
                                  g_active_popover == SUI_POPOVER_APPEARANCE ? act_a : hl_a);
         }
-        sui_draw_appearance_icon_pt(base, bpr, W_px, H_px, rx + aw / 2, H / 2, 16.0,
-                                    g_dark_mode, fg_r, fg_g, fg_b, fg_a);
+        sui_draw_appearance_icon_pt(base, bpr, W_px, H_px, rx + aw / 2, H / 2, 16.0, g_dark_mode,
+                                    fg_r, fg_g, fg_b, fg_a);
     }
     rx -= 4;
 
     /* 3. Network / Wi-Fi Indicator (CoreUI wifi / wifi.slash) */
     int nw = 28;
     rx -= nw;
-    g_wifi_x = rx; g_wifi_w = nw;
+    g_wifi_x = rx;
+    g_wifi_w = nw;
     if (do_draw) {
         if (g_active_popover == SUI_POPOVER_NETWORK || g_hover_builtin == SUI_POPOVER_NETWORK) {
-            fill_rounded_rect_pt(base, bpr, W_px, H_px, rx, 3, nw, H - 6, 4.5f,
-                                 hl_r, hl_g, hl_b,
+            fill_rounded_rect_pt(base, bpr, W_px, H_px, rx, 3, nw, H - 6, 4.5f, hl_r, hl_g, hl_b,
                                  g_active_popover == SUI_POPOVER_NETWORK ? act_a : hl_a);
         }
         int net_active = (g_wifi_up || g_net_up);
         sui_draw_wifi_icon_pt(base, bpr, W_px, H_px, rx + nw / 2, H / 2, 16.5, net_active,
-                              net_active ? fg_r : dim_r,
-                              net_active ? fg_g : dim_g,
+                              net_active ? fg_r : dim_r, net_active ? fg_g : dim_g,
                               net_active ? fg_b : dim_b, net_active ? fg_a : 210);
     }
     rx -= 4;
@@ -1817,18 +1913,18 @@ static void sui_render_locked(void)
     /* 4. Sound / Volume Indicator (CoreUI speaker.wave.*.fill / speaker.slash.fill) */
     int vw = 28;
     rx -= vw;
-    g_vol_x = rx; g_vol_w = vw;
+    g_vol_x = rx;
+    g_vol_w = vw;
     if (do_draw) {
         if (g_active_popover == SUI_POPOVER_SOUND || g_hover_builtin == SUI_POPOVER_SOUND) {
-            fill_rounded_rect_pt(base, bpr, W_px, H_px, rx, 3, vw, H - 6, 4.5f,
-                                 hl_r, hl_g, hl_b,
+            fill_rounded_rect_pt(base, bpr, W_px, H_px, rx, 3, vw, H - 6, 4.5f, hl_r, hl_g, hl_b,
                                  g_active_popover == SUI_POPOVER_SOUND ? act_a : hl_a);
         }
         uint8_t ar = g_audio_muted ? (g_dark_mode ? 255 : 210) : fg_r;
-        uint8_t ag = g_audio_muted ? (g_dark_mode ? 105 : 58)  : fg_g;
-        uint8_t ab = g_audio_muted ? (g_dark_mode ? 97  : 58)  : fg_b;
-        sui_draw_volume_icon_pt(base, bpr, W_px, H_px, rx + vw / 2, H / 2, 16.5,
-                                g_audio_muted, g_audio_vol, ar, ag, ab, fg_a);
+        uint8_t ag = g_audio_muted ? (g_dark_mode ? 105 : 58) : fg_g;
+        uint8_t ab = g_audio_muted ? (g_dark_mode ? 97 : 58) : fg_b;
+        sui_draw_volume_icon_pt(base, bpr, W_px, H_px, rx + vw / 2, H / 2, 16.5, g_audio_muted,
+                                g_audio_vol, ar, ag, ab, fg_a);
     }
     rx -= 6;
 
@@ -1845,9 +1941,8 @@ static void sui_render_locked(void)
     if (visible_count > 0) {
         rx -= 2;
         if (do_draw) {
-            fill_rect_pt(base, bpr, W_px, H_px, rx, 6, 1, H - 12,
-                         g_dark_mode ? 255 : 20, g_dark_mode ? 255 : 24, g_dark_mode ? 255 : 32,
-                         g_dark_mode ? 54 : 44);
+            fill_rect_pt(base, bpr, W_px, H_px, rx, 6, 1, H - 12, g_dark_mode ? 255 : 20,
+                         g_dark_mode ? 255 : 24, g_dark_mode ? 255 : 32, g_dark_mode ? 54 : 44);
         }
         rx -= 7;
     }
@@ -1861,8 +1956,10 @@ static void sui_render_locked(void)
         int iw = (has_icon ? 20 : 0) + tw + 14;
         if (it->length > 0.0f && (int)it->length > iw)
             iw = (int)it->length;
-        if (iw < 26) iw = 26;
-        if (rx - iw < 4) break;
+        if (iw < 26)
+            iw = 26;
+        if (rx - iw < 4)
+            break;
         rx -= iw;
         it->local_x = rx;
         it->local_w = iw;
@@ -1871,16 +1968,17 @@ static void sui_render_locked(void)
             uint8_t acc_r = 15, acc_g = 118, acc_b = 110;
             sui_get_accent_rgb(&acc_r, &acc_g, &acc_b);
             fill_rounded_rect_pt(base, bpr, W_px, H_px, rx, 3, iw, H - 6, 4.5f,
-                                 hovered ? acc_r : hl_r, hovered ? acc_g : hl_g, hovered ? acc_b : hl_b,
-                                 hovered ? 96 : (g_dark_mode ? 22 : 16));
+                                 hovered ? acc_r : hl_r, hovered ? acc_g : hl_g,
+                                 hovered ? acc_b : hl_b, hovered ? 96 : (g_dark_mode ? 22 : 16));
             int content_x = rx + (iw - ((has_icon ? 20 : 0) + tw)) / 2;
             if (has_icon) {
-                sui_blit_surface_icon_pt(base, bpr, W_px, H_px, content_x, (H - 16) / 2, it->icon_surface_id);
+                sui_blit_surface_icon_pt(base, bpr, W_px, H_px, content_x, (H - 16) / 2,
+                                         it->icon_surface_id);
                 content_x += 20;
             }
             if (lbl[0])
-                sui_draw_text_pt(base, bpr, W_px, H_px, content_x, 0, H,
-                                 lbl, 12.0f, 0, fg_r, fg_g, fg_b, fg_a);
+                sui_draw_text_pt(base, bpr, W_px, H_px, content_x, 0, H, lbl, 12.0f, 0, fg_r, fg_g,
+                                 fg_b, fg_a);
         }
         rx -= 6;
     }
@@ -1892,14 +1990,20 @@ static void sui_render_locked(void)
     sui_write_ready_locked();
 }
 
-static void sui_render_popover_locked(void)
-{
-    if (!g_pop_surf || !g_pop_surf_attached || g_pop_wid == 0 || g_active_popover == SUI_POPOVER_NONE) return;
-    if (IOSurfaceLock(g_pop_surf, 0, NULL) != KERN_SUCCESS) return;
+static void sui_render_popover_locked(void) {
+    if (!g_pop_surf || !g_pop_surf_attached || g_pop_wid == 0 ||
+        g_active_popover == SUI_POPOVER_NONE)
+        return;
+    if (IOSurfaceLock(g_pop_surf, 0, NULL) != KERN_SUCCESS)
+        return;
     uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_pop_surf);
     size_t bpr = IOSurfaceGetBytesPerRow(g_pop_surf);
     int W_px = (int)IOSurfaceGetWidth(g_pop_surf);
     int H_px = (int)IOSurfaceGetHeight(g_pop_surf);
+    if (!base || bpr == 0 || W_px <= 0 || H_px <= 0) {
+        IOSurfaceUnlock(g_pop_surf, 0, NULL);
+        return;
+    }
     int W = SUI_POP_W, H = SUI_POP_H;
 
     /* Transparent surface: SkyLight compositor renders real frosted popover backdrop,
@@ -1907,20 +2011,20 @@ static void sui_render_popover_locked(void)
     memset(base, 0, bpr * (size_t)H_px);
 
     /* Semantic macOS Light / Dark tokens over frosted popover glass */
-    uint8_t fg_r  = g_dark_mode ? 255 : 18;
-    uint8_t fg_g  = g_dark_mode ? 255 : 22;
-    uint8_t fg_b  = g_dark_mode ? 255 : 30;
+    uint8_t fg_r = g_dark_mode ? 255 : 18;
+    uint8_t fg_g = g_dark_mode ? 255 : 22;
+    uint8_t fg_b = g_dark_mode ? 255 : 30;
     uint8_t sub_r = g_dark_mode ? 198 : 74;
     uint8_t sub_g = g_dark_mode ? 204 : 82;
     uint8_t sub_b = g_dark_mode ? 216 : 96;
     uint8_t sep_r = g_dark_mode ? 255 : 0;
     uint8_t sep_g = g_dark_mode ? 255 : 0;
     uint8_t sep_b = g_dark_mode ? 255 : 0;
-    uint8_t sep_a = g_dark_mode ? 34  : 28;
+    uint8_t sep_a = g_dark_mode ? 34 : 28;
     uint8_t card_r = g_dark_mode ? 255 : 0;
     uint8_t card_g = g_dark_mode ? 255 : 0;
     uint8_t card_b = g_dark_mode ? 255 : 0;
-    uint8_t card_a = g_dark_mode ? 28  : 18;
+    uint8_t card_a = g_dark_mode ? 28 : 18;
     uint8_t acc_r = 15, acc_g = 118, acc_b = 110;
     sui_get_accent_rgb(&acc_r, &acc_g, &acc_b);
 
@@ -1928,50 +2032,55 @@ static void sui_render_popover_locked(void)
     fill_rect_pt(base, bpr, W_px, H_px, 14, 36, W - 28, 1, sep_r, sep_g, sep_b, sep_a);
 
     if (g_active_popover == SUI_POPOVER_SOUND) {
-        sui_draw_volume_icon_pt(base, bpr, W_px, H_px, 22, 19, 15.5,
-                                g_audio_muted, g_audio_vol, fg_r, fg_g, fg_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Sound", 13.0f, 1, fg_r, fg_g, fg_b, 255);
+        sui_draw_volume_icon_pt(base, bpr, W_px, H_px, 22, 19, 15.5, g_audio_muted, g_audio_vol,
+                                fg_r, fg_g, fg_b, 255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Sound", 13.0f, 1, fg_r, fg_g, fg_b,
+                         255);
 
         char pct[24];
         snprintf(pct, sizeof(pct), "%d%%", g_audio_muted ? 0 : (int)llroundf(g_audio_vol * 100.0f));
         int pw = sui_measure_text_pt(pct, 12.0f, 0);
-        sui_draw_text_pt(base, bpr, W_px, H_px, W - 16 - pw, 8, 22, pct, 12.0f, 0, sub_r, sub_g, sub_b, 255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, W - 16 - pw, 8, 22, pct, 12.0f, 0, sub_r, sub_g,
+                         sub_b, 255);
 
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 44, 18, "Output Volume", 11.0f, 1, sub_r, sub_g, sub_b, 255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 44, 18, "Output Volume", 11.0f, 1, sub_r, sub_g,
+                         sub_b, 255);
 
         /* Modern macOS Control Center rounded slider track: x=18..250, y=70..78 */
         int sx = 18, sw = W - 36, sy = 70, sh = 8;
-        fill_rounded_rect_pt(base, bpr, W_px, H_px, sx, sy, sw, sh, 4.0f,
-                             card_r, card_g, card_b, g_dark_mode ? 42 : 34);
+        fill_rounded_rect_pt(base, bpr, W_px, H_px, sx, sy, sw, sh, 4.0f, card_r, card_g, card_b,
+                             g_dark_mode ? 42 : 34);
         float eff = g_audio_muted ? 0.0f : g_audio_vol;
-        if (eff < 0.0f) eff = 0.0f;
-        if (eff > 1.0f) eff = 1.0f;
+        if (eff < 0.0f)
+            eff = 0.0f;
+        if (eff > 1.0f)
+            eff = 1.0f;
         int fw = (int)llroundf((float)sw * eff);
         if (fw > 4)
-            fill_rounded_rect_pt(base, bpr, W_px, H_px, sx, sy, fw, sh, 4.0f,
-                                 acc_r, acc_g, acc_b, 255);
+            fill_rounded_rect_pt(base, bpr, W_px, H_px, sx, sy, fw, sh, 4.0f, acc_r, acc_g, acc_b,
+                                 255);
         /* Crisp circular white thumb with subtle dark shadow ring */
         int kx = sx + fw;
-        if (kx < sx + 8) kx = sx + 8;
-        if (kx > sx + sw - 8) kx = sx + sw - 8;
+        if (kx < sx + 8)
+            kx = sx + 8;
+        if (kx > sx + sw - 8)
+            kx = sx + sw - 8;
         fill_rounded_rect_pt(base, bpr, W_px, H_px, kx - 9, sy - 5, 18, 18, 9.0f, 0, 0, 0, 48);
-        fill_rounded_rect_pt(base, bpr, W_px, H_px, kx - 8, sy - 4, 16, 16, 8.0f, 255, 255, 255, 255);
+        fill_rounded_rect_pt(base, bpr, W_px, H_px, kx - 8, sy - 4, 16, 16, 8.0f, 255, 255, 255,
+                             255);
 
         /* Interactive Mute button: x=18..250, y=104..134 with subtle 1px border rim */
         if (!g_audio_muted) {
-            fill_rounded_rect_pt(base, bpr, W_px, H_px, 17, 103, W - 34, 32, 8.0f,
-                                 sep_r, sep_g, sep_b, g_dark_mode ? 34 : 26);
+            fill_rounded_rect_pt(base, bpr, W_px, H_px, 17, 103, W - 34, 32, 8.0f, sep_r, sep_g,
+                                 sep_b, g_dark_mode ? 34 : 26);
         }
         fill_rounded_rect_pt(base, bpr, W_px, H_px, 18, 104, W - 36, 30, 7.0f,
-                             g_audio_muted ? 226 : card_r,
-                             g_audio_muted ? 62  : card_g,
-                             g_audio_muted ? 66  : card_b,
-                             g_audio_muted ? 240 : card_a);
+                             g_audio_muted ? 226 : card_r, g_audio_muted ? 62 : card_g,
+                             g_audio_muted ? 66 : card_b, g_audio_muted ? 240 : card_a);
         const char *mlbl = g_audio_muted ? "Muted (Click to Unmute)" : "Mute Output";
         int mw = sui_measure_text_pt(mlbl, 12.0f, 1);
         sui_draw_text_pt(base, bpr, W_px, H_px, (W - mw) / 2, 104, 30, mlbl, 12.0f, 1,
-                         g_audio_muted ? 255 : fg_r,
-                         g_audio_muted ? 255 : fg_g,
+                         g_audio_muted ? 255 : fg_r, g_audio_muted ? 255 : fg_g,
                          g_audio_muted ? 255 : fg_b, 255);
 
         fill_rect_pt(base, bpr, W_px, H_px, 14, 142, W - 28, 1, sep_r, sep_g, sep_b, sep_a);
@@ -1988,19 +2097,16 @@ static void sui_render_popover_locked(void)
         /* Interactive Wi-Fi Power / Rescan pill: x=W-78..W-14, y=8..28 */
         const char *btn_lbl = g_wifi_up ? "Wi-Fi On" : "Rescan";
         fill_rounded_rect_pt(base, bpr, W_px, H_px, W - 78, 8, 64, 20, 10.0f,
-                             g_wifi_up ? acc_r : card_r,
-                             g_wifi_up ? acc_g : card_g,
-                             g_wifi_up ? acc_b : card_b,
-                             g_wifi_up ? 235 : card_a);
+                             g_wifi_up ? acc_r : card_r, g_wifi_up ? acc_g : card_g,
+                             g_wifi_up ? acc_b : card_b, g_wifi_up ? 235 : card_a);
         int btw = sui_measure_text_pt(btn_lbl, 11.0f, 1);
         sui_draw_text_pt(base, bpr, W_px, H_px, W - 78 + (64 - btw) / 2, 8, 20, btn_lbl, 11.0f, 1,
-                         g_wifi_up ? 255 : fg_r,
-                         g_wifi_up ? 255 : fg_g,
-                         g_wifi_up ? 255 : fg_b, 255);
+                         g_wifi_up ? 255 : fg_r, g_wifi_up ? 255 : fg_g, g_wifi_up ? 255 : fg_b,
+                         255);
 
         /* Active connection pill row */
-        fill_rounded_rect_pt(base, bpr, W_px, H_px, 12, 43, W - 24, 28, 7.0f,
-                             acc_r, acc_g, acc_b, up ? 235 : 44);
+        fill_rounded_rect_pt(base, bpr, W_px, H_px, 12, 43, W - 24, 28, 7.0f, acc_r, acc_g, acc_b,
+                             up ? 235 : 44);
         sui_draw_wifi_icon_pt(base, bpr, W_px, H_px, 26, 57, 13.0, up, up ? 255 : fg_r,
                               up ? 255 : fg_g, up ? 255 : fg_b, 255);
         char line[64];
@@ -2010,41 +2116,52 @@ static void sui_render_popover_locked(void)
             snprintf(line, sizeof(line), "Ethernet (%s)", g_if_name);
         else
             snprintf(line, sizeof(line), "No Active Connection");
-        sui_draw_text_pt(base, bpr, W_px, H_px, 39, 43, 28, line, 12.0f, 1,
-                         up ? 255 : fg_r, up ? 255 : fg_g, up ? 255 : fg_b, 255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 39, 43, 28, line, 12.0f, 1, up ? 255 : fg_r,
+                         up ? 255 : fg_g, up ? 255 : fg_b, 255);
         if (up) {
-            sui_draw_symbol_pt(base, bpr, W_px, H_px, W - 24, 57, "checkmark", 11.0, 255, 255, 255, 240);
+            sui_draw_symbol_pt(base, bpr, W_px, H_px, W - 24, 57, "checkmark", 11.0, 255, 255, 255,
+                               240);
         }
 
         snprintf(line, sizeof(line), "IPv4: %.28s", g_ipv4_str);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 77, 16, line, 11.0f, 0, sub_r, sub_g, sub_b, 255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 77, 16, line, 11.0f, 0, sub_r, sub_g, sub_b,
+                         255);
         snprintf(line, sizeof(line), "DNS: %.30s", g_dns_str);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 94, 16, line, 11.0f, 0, sub_r, sub_g, sub_b, 255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 94, 16, line, 11.0f, 0, sub_r, sub_g, sub_b,
+                         255);
 
         fill_rect_pt(base, bpr, W_px, H_px, 14, 114, W - 28, 1, sep_r, sep_g, sep_b, sep_a);
         if (g_wifi_scan_count > 0) {
-            sui_draw_text_pt(base, bpr, W_px, H_px, 16, 120, 16, "Other Networks", 11.0f, 1, sub_r, sub_g, sub_b, 255);
+            sui_draw_text_pt(base, bpr, W_px, H_px, 16, 120, 16, "Other Networks", 11.0f, 1, sub_r,
+                             sub_g, sub_b, 255);
             for (int i = 0; i < g_wifi_scan_count && i < 3; i++) {
                 int ry = 138 + i * 18;
-                sui_draw_symbol_pt(base, bpr, W_px, H_px, 24, ry + 8, "wifi", 11.0, fg_r, fg_g, fg_b, 220);
+                sui_draw_symbol_pt(base, bpr, W_px, H_px, 24, ry + 8, "wifi", 11.0, fg_r, fg_g,
+                                   fg_b, 220);
                 snprintf(line, sizeof(line), "%.20s", g_wifi_scans[i].ssid);
-                sui_draw_text_pt(base, bpr, W_px, H_px, 36, ry, 16, line, 12.0f, 0, fg_r, fg_g, fg_b, 255);
-                sui_draw_symbol_pt(base, bpr, W_px, H_px, W - 22, ry + 8, "lock.fill", 10.0, sub_r, sub_g, sub_b, 200);
+                sui_draw_text_pt(base, bpr, W_px, H_px, 36, ry, 16, line, 12.0f, 0, fg_r, fg_g,
+                                 fg_b, 255);
+                sui_draw_symbol_pt(base, bpr, W_px, H_px, W - 22, ry + 8, "lock.fill", 10.0, sub_r,
+                                   sub_g, sub_b, 200);
             }
         } else {
-            sui_draw_text_pt(base, bpr, W_px, H_px, 16, 120, 16, "Wi-Fi: No wireless adapter", 11.0f, 0, sub_r, sub_g, sub_b, 255);
-            sui_draw_text_pt(base, bpr, W_px, H_px, 16, 136, 16, "Using wired Ethernet interface", 11.0f, 0, sub_r, sub_g, sub_b, 220);
+            sui_draw_text_pt(base, bpr, W_px, H_px, 16, 120, 16, "Wi-Fi: No wireless adapter",
+                             11.0f, 0, sub_r, sub_g, sub_b, 255);
+            sui_draw_text_pt(base, bpr, W_px, H_px, 16, 136, 16, "Using wired Ethernet interface",
+                             11.0f, 0, sub_r, sub_g, sub_b, 220);
             /* Interactive Refresh / Scan button: x=18..W-18, y=156..182 */
-            fill_rounded_rect_pt(base, bpr, W_px, H_px, 18, 156, W - 36, 26, 7.0f,
-                                 card_r, card_g, card_b, card_a);
+            fill_rounded_rect_pt(base, bpr, W_px, H_px, 18, 156, W - 36, 26, 7.0f, card_r, card_g,
+                                 card_b, card_a);
             const char *rlbl = "Refresh Network Status";
             int rw = sui_measure_text_pt(rlbl, 11.0f, 1);
-            sui_draw_text_pt(base, bpr, W_px, H_px, (W - rw) / 2, 156, 26, rlbl, 11.0f, 1,
-                             fg_r, fg_g, fg_b, 255);
+            sui_draw_text_pt(base, bpr, W_px, H_px, (W - rw) / 2, 156, 26, rlbl, 11.0f, 1, fg_r,
+                             fg_g, fg_b, 255);
         }
     } else if (g_active_popover == SUI_POPOVER_APPEARANCE) {
-        sui_draw_appearance_icon_pt(base, bpr, W_px, H_px, 22, 19, 15.5, g_dark_mode, fg_r, fg_g, fg_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Appearance", 13.0f, 1, fg_r, fg_g, fg_b, 255);
+        sui_draw_appearance_icon_pt(base, bpr, W_px, H_px, 22, 19, 15.5, g_dark_mode, fg_r, fg_g,
+                                    fg_b, 255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Appearance", 13.0f, 1, fg_r, fg_g, fg_b,
+                         255);
         const char *mode = g_dark_mode ? "Dark" : "Light";
         int mw = sui_measure_text_pt(mode, 12.0f, 1);
         sui_draw_text_pt(base, bpr, W_px, H_px, W - 16 - mw, 8, 22, mode, 12.0f, 1, sub_r, sub_g,
@@ -2081,26 +2198,31 @@ static void sui_render_popover_locked(void)
                          sub_r, sub_g, sub_b, 255);
     } else if (g_active_popover == SUI_POPOVER_CLOCK) {
         sui_draw_symbol_pt(base, bpr, W_px, H_px, 22, 19, "clock", 15.5, fg_r, fg_g, fg_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Date & Time", 13.0f, 1, fg_r, fg_g, fg_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 48, 28, g_clock_str, 20.0f, 1, fg_r, fg_g, fg_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 84, 20, g_date_str, 12.0f, 0, fg_r, fg_g, fg_b, 240);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Date & Time", 13.0f, 1, fg_r, fg_g,
+                         fg_b, 255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 48, 28, g_clock_str, 20.0f, 1, fg_r, fg_g, fg_b,
+                         255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 84, 20, g_date_str, 12.0f, 0, fg_r, fg_g, fg_b,
+                         240);
         char tzline[48];
         snprintf(tzline, sizeof(tzline), "Timezone: %.28s", g_tz_str);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 110, 18, tzline, 11.0f, 0, sub_r, sub_g, sub_b, 255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 110, 18, tzline, 11.0f, 0, sub_r, sub_g, sub_b,
+                         255);
         fill_rect_pt(base, bpr, W_px, H_px, 14, 140, W - 28, 1, sep_r, sep_g, sep_b, sep_a);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 152, 18, "Press Esc or click outside to close", 11.0f, 0, sub_r, sub_g, sub_b, 210);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 152, 18, "Press Esc or click outside to close",
+                         11.0f, 0, sub_r, sub_g, sub_b, 210);
     }
 
     IOSurfaceUnlock(g_pop_surf, 0, NULL);
-    if (g_pop_surf_attached) sui_sls_flush(g_pop_wid, W, H);
+    if (g_pop_surf_attached)
+        sui_sls_flush(g_pop_wid, W, H);
 }
 
 /* ---- Top-Level Menu Bar Model, Dropdown & Submenu State Machine ---- */
 
-static int sui_query_wm_active_menu(char *out_app, size_t app_sz,
-                                    char *out_menu, size_t menu_sz)
-{
-    if (g_carender == MACH_PORT_NULL) return -1;
+static int sui_query_wm_active_menu(char *out_app, size_t app_sz, char *out_menu, size_t menu_sz) {
+    if (g_carender == MACH_PORT_NULL)
+        return -1;
     mach_port_t reply = MACH_PORT_NULL;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
         return -1;
@@ -2126,7 +2248,8 @@ static int sui_query_wm_active_menu(char *out_app, size_t app_sz,
             out_app[app_sz - 1] = '\0';
         }
         if (out_menu && menu_sz > 0) {
-            const char *m = u.rep.active_menu[0] ? u.rep.active_menu : "File  Edit  View  Window  Help";
+            const char *m =
+                u.rep.active_menu[0] ? u.rep.active_menu : "File   Edit   View   Window   Help";
             strncpy(out_menu, m, menu_sz - 1);
             out_menu[menu_sz - 1] = '\0';
         }
@@ -2136,8 +2259,7 @@ static int sui_query_wm_active_menu(char *out_app, size_t app_sz,
     return rc;
 }
 
-static void sui_sync_menubar_titles_locked(void)
-{
+static void sui_sync_menubar_titles_locked(void) {
     char app_buf[64] = "Atlas";
     char menu_buf[256] = "File   Edit   View   Window   Help";
     if (sui_query_wm_active_menu(app_buf, sizeof(app_buf), menu_buf, sizeof(menu_buf)) == 0) {
@@ -2147,39 +2269,57 @@ static void sui_sync_menubar_titles_locked(void)
         g_mb_active_menu[sizeof(g_mb_active_menu) - 1] = '\0';
     }
 
+    const int pad_xs = (int)HM_SPACING_XS_PT;
+    const int gap_lg = (int)HM_SPACING_LG_PT;
+    const int min_hit = (int)HM_MIN_HIT_TARGET_PT;
+
     g_mb_title_count = 0;
     /* Index 0: Eden Leaf menu mark (matches CARenderServerCore.c x=2..26 pt) */
     snprintf(g_mb_titles[g_mb_title_count].title, sizeof(g_mb_titles[0].title), "EdenOS");
     g_mb_titles[g_mb_title_count].x = 2;
-    g_mb_titles[g_mb_title_count].w = 24;
+    g_mb_titles[g_mb_title_count].w = (24 >= min_hit) ? 24 : min_hit;
     g_mb_title_count++;
 
-    /* Index 1: Active application menu (matches CARenderServerCore.c cur_x=28, +16 gap) */
-    int cur_x = 28;
+    /* Index 1: Active application menu (matches CARenderServerCore.c cur_x=28, +HM_SPACING_LG_PT gap) */
+    int cur_x = (int)HM_MENUBAR_HEIGHT_PT;
     const char *app = g_mb_active_app[0] ? g_mb_active_app : "Atlas";
-    int app_w = sui_measure_text_pt(app, 13.0f, 1);
-    if (app_w <= 0) app_w = (int)strlen(app) * 7;
+    int app_w = sui_measure_menubar_text_pt(app, 1);
+    if (app_w <= 0)
+        app_w = (int)strlen(app) * 7;
+    int app_box_w = app_w + pad_xs * 2;
+    if (app_box_w < min_hit)
+        app_box_w = min_hit;
+    int app_x = cur_x - 2;
+    int eden_end = g_mb_titles[0].x + g_mb_titles[0].w;
+    if (app_x < eden_end)
+        app_x = eden_end;
     snprintf(g_mb_titles[g_mb_title_count].title, sizeof(g_mb_titles[0].title), "%.31s", app);
-    g_mb_titles[g_mb_title_count].x = cur_x - 3;
-    g_mb_titles[g_mb_title_count].w = app_w + 8;
+    g_mb_titles[g_mb_title_count].x = app_x;
+    g_mb_titles[g_mb_title_count].w = app_box_w;
     g_mb_title_count++;
-    cur_x += app_w + 16;
+    cur_x += app_w + gap_lg;
 
-    /* Index 2..N: Measure actual CoreText prefix & token widths in active_menu so
-     * hit boxes align pixel-for-pixel with CARenderServerCore.c's rendered string. */
-    const char *menu_str = g_mb_active_menu[0] ? g_mb_active_menu : "File   Edit   View   Window   Help";
+    /* Index 2..N: Measure actual CoreText prefix & token widths using the exact
+     * Inter-Medium menubar font so hit boxes align with CARenderServerCore.c
+     * across Atlas, Alacritty, and System Settings at both 1x and 2x Retina. */
+    const char *menu_str =
+        g_mb_active_menu[0] ? g_mb_active_menu : "File   Edit   View   Window   Help";
     int menu_base_x = cur_x;
     const char *p = menu_str;
     while (*p && g_mb_title_count < SUI_MAX_MENUBAR_TITLES) {
-        while (*p == ' ') p++;
-        if (!*p) break;
+        while (*p == ' ')
+            p++;
+        if (!*p)
+            break;
         const char *start = p;
         while (*p) {
-            if (p[0] == ' ' && p[1] == ' ') break;
+            if (p[0] == ' ' && p[1] == ' ')
+                break;
             p++;
         }
         size_t len = (size_t)(p - start);
-        while (len > 0 && start[len - 1] == ' ') len--;
+        while (len > 0 && start[len - 1] == ' ')
+            len--;
         if (len > 0) {
             if (len >= sizeof(g_mb_titles[0].title))
                 len = sizeof(g_mb_titles[0].title) - 1;
@@ -2190,21 +2330,34 @@ static void sui_sync_menubar_titles_locked(void)
             size_t plen = (size_t)(start - menu_str);
             if (plen > 0) {
                 char pbuf[256];
-                if (plen >= sizeof(pbuf)) plen = sizeof(pbuf) - 1;
+                if (plen >= sizeof(pbuf))
+                    plen = sizeof(pbuf) - 1;
                 memcpy(pbuf, menu_str, plen);
                 pbuf[plen] = '\0';
-                prefix_w = sui_measure_text_pt(pbuf, 13.0f, 0);
+                prefix_w = sui_measure_menubar_text_pt(pbuf, 0);
             }
-            int tw = sui_measure_text_pt(g_mb_titles[g_mb_title_count].title, 13.0f, 0);
-            if (tw <= 0) tw = (int)len * 7;
+            int tw = sui_measure_menubar_text_pt(g_mb_titles[g_mb_title_count].title, 0);
+            if (tw <= 0)
+                tw = (int)len * 7;
 
-            int tx = menu_base_x + prefix_w - 4;
-            int tw_box = tw + 8;
-            int prev_end = g_mb_titles[g_mb_title_count - 1].x + g_mb_titles[g_mb_title_count - 1].w;
+            int tx = menu_base_x + prefix_w - pad_xs;
+            int tw_box = tw + pad_xs * 2;
+            if (tw_box < min_hit)
+                tw_box = min_hit;
+            int prev_end =
+                g_mb_titles[g_mb_title_count - 1].x + g_mb_titles[g_mb_title_count - 1].w;
             if (tx < prev_end) {
                 int d = prev_end - tx;
                 tx = prev_end;
-                if (tw_box > d + 4) tw_box -= d;
+                if (tw_box > d + pad_xs)
+                    tw_box -= d;
+                if (tw_box < min_hit)
+                    tw_box = min_hit;
+            }
+            if (g_strip_x > 0 && tx + tw_box > g_strip_x) {
+                tw_box = g_strip_x - tx;
+                if (tw_box < 0)
+                    tw_box = 0;
             }
             g_mb_titles[g_mb_title_count].x = tx;
             g_mb_titles[g_mb_title_count].w = tw_box;
@@ -2213,8 +2366,7 @@ static void sui_sync_menubar_titles_locked(void)
     }
 }
 
-static int sui_hit_menubar_title_locked(int sx, int sy)
-{
+static int sui_hit_menubar_title_locked(int sx, int sy) {
     if (sy < 0 || sy >= SUI_STRIP_H || sx < 0 || sx >= g_strip_x)
         return -1;
     for (int i = 0; i < g_mb_title_count; i++) {
@@ -2224,8 +2376,7 @@ static int sui_hit_menubar_title_locked(int sx, int sy)
     return -1;
 }
 
-static void sui_populate_menu_rows_locked(int idx)
-{
+static void sui_populate_menu_rows_locked(int idx) {
     g_menu_row_count = 0;
     memset(g_menu_rows, 0, sizeof(g_menu_rows));
     const char *title = (idx >= 0 && idx < g_mb_title_count) ? g_mb_titles[idx].title : "Menu";
@@ -2254,7 +2405,8 @@ static void sui_populate_menu_rows_locked(int idx)
         snprintf(g_menu_rows[2].shortcut, sizeof(g_menu_rows[2].shortcut), "\xE2\x8C\x98,");
         g_menu_rows[2].enabled = 1;
         snprintf(g_menu_rows[3].label, sizeof(g_menu_rows[3].label), "Services");
-        g_menu_rows[3].has_submenu = 1; g_menu_rows[3].enabled = 1;
+        g_menu_rows[3].has_submenu = 1;
+        g_menu_rows[3].enabled = 1;
         g_menu_rows[4].is_sep = 1;
         snprintf(g_menu_rows[5].label, sizeof(g_menu_rows[5].label), "Hide %.24s", title);
         snprintf(g_menu_rows[5].shortcut, sizeof(g_menu_rows[5].shortcut), "\xE2\x8C\x98H");
@@ -2296,8 +2448,14 @@ static void sui_populate_menu_rows_locked(int idx)
         memcpy(g_menu_rows, kEdit, sizeof(kEdit));
     } else if (strcasecmp(title, "View") == 0) {
         static const sui_menu_row_t kView[] = {
-            {"as Icons", "\xE2\x8C\x98""1", 0, 0, 1},
-            {"as List", "\xE2\x8C\x98""2", 0, 0, 1},
+            {"as Icons",
+             "\xE2\x8C\x98"
+             "1",
+             0, 0, 1},
+            {"as List",
+             "\xE2\x8C\x98"
+             "2",
+             0, 0, 1},
             {"Sort By", "", 0, 1, 1},
             {"", "", 1, 0, 0},
             {"Show Path Bar", "", 0, 0, 1},
@@ -2307,10 +2465,8 @@ static void sui_populate_menu_rows_locked(int idx)
         memcpy(g_menu_rows, kView, sizeof(kView));
     } else if (strcasecmp(title, "Window") == 0) {
         static const sui_menu_row_t kWin[] = {
-            {"Minimize", "\xE2\x8C\x98M", 0, 0, 1},
-            {"Zoom", "", 0, 0, 1},
-            {"Move & Resize", "", 0, 1, 1},
-            {"", "", 1, 0, 0},
+            {"Minimize", "\xE2\x8C\x98M", 0, 0, 1}, {"Zoom", "", 0, 0, 1},
+            {"Move & Resize", "", 0, 1, 1},         {"", "", 1, 0, 0},
             {"Bring All to Front", "", 0, 0, 1},
         };
         g_menu_row_count = (int)(sizeof(kWin) / sizeof(kWin[0]));
@@ -2329,13 +2485,13 @@ static void sui_populate_menu_rows_locked(int idx)
     int h = SUI_MENU_PAD_Y * 2;
     for (int i = 0; i < g_menu_row_count; i++)
         h += g_menu_rows[i].is_sep ? 9 : SUI_MENU_ROW_H;
-    if (h > SUI_MENU_H) h = SUI_MENU_H;
+    if (h > SUI_MENU_H)
+        h = SUI_MENU_H;
     g_menu_w = SUI_MENU_W;
     g_menu_h = h;
 }
 
-static void sui_populate_submenu_rows_locked(const char *parent_label)
-{
+static void sui_populate_submenu_rows_locked(const char *parent_label) {
     g_submenu_row_count = 0;
     memset(g_submenu_rows, 0, sizeof(g_submenu_rows));
     if (parent_label && strcasecmp(parent_label, "Recent Items") == 0) {
@@ -2346,7 +2502,9 @@ static void sui_populate_submenu_rows_locked(const char *parent_label)
         g_submenu_row_count = 3;
     } else if (parent_label && strcasecmp(parent_label, "Find") == 0) {
         snprintf(g_submenu_rows[0].label, sizeof(g_submenu_rows[0].label), "Find...");
-        snprintf(g_submenu_rows[0].shortcut, sizeof(g_submenu_rows[0].shortcut), "\xE2\x8C\x98" "F");
+        snprintf(g_submenu_rows[0].shortcut, sizeof(g_submenu_rows[0].shortcut),
+                 "\xE2\x8C\x98"
+                 "F");
         snprintf(g_submenu_rows[1].label, sizeof(g_submenu_rows[1].label), "Find Next");
         snprintf(g_submenu_rows[1].shortcut, sizeof(g_submenu_rows[1].shortcut), "\xE2\x8C\x98G");
         snprintf(g_submenu_rows[2].label, sizeof(g_submenu_rows[2].label), "Find Previous");
@@ -2366,24 +2524,23 @@ static void sui_populate_submenu_rows_locked(const char *parent_label)
         g_submenu_row_count = 3;
     }
     int h = SUI_MENU_PAD_Y * 2 + g_submenu_row_count * SUI_MENU_ROW_H;
-    if (h > SUI_SUBMENU_H) h = SUI_SUBMENU_H;
+    if (h > SUI_SUBMENU_H)
+        h = SUI_SUBMENU_H;
     g_submenu_w = SUI_SUBMENU_W;
     g_submenu_h = h;
 }
 
-static int sui_menu_row_y_locked(int row_idx)
-{
+static int sui_menu_row_y_locked(int row_idx) {
     int y = SUI_MENU_PAD_Y;
     for (int i = 0; i < row_idx && i < g_menu_row_count; i++)
         y += g_menu_rows[i].is_sep ? 9 : SUI_MENU_ROW_H;
     return y;
 }
 
-static int sui_hit_menu_row_locked(int sx, int sy)
-{
-    if (g_active_menu_idx < 0) return -1;
-    if (sx < g_menu_x || sx >= g_menu_x + g_menu_w ||
-        sy < g_menu_y || sy >= g_menu_y + g_menu_h)
+static int sui_hit_menu_row_locked(int sx, int sy) {
+    if (g_active_menu_idx < 0)
+        return -1;
+    if (sx < g_menu_x || sx >= g_menu_x + g_menu_w || sy < g_menu_y || sy >= g_menu_y + g_menu_h)
         return -1;
     int ly = sy - g_menu_y;
     int y = SUI_MENU_PAD_Y;
@@ -2396,36 +2553,41 @@ static int sui_hit_menu_row_locked(int sx, int sy)
     return -1;
 }
 
-static int sui_hit_submenu_row_locked(int sx, int sy)
-{
-    if (g_active_submenu_row < 0) return -1;
-    if (sx < g_submenu_x || sx >= g_submenu_x + g_submenu_w ||
-        sy < g_submenu_y || sy >= g_submenu_y + g_submenu_h)
+static int sui_hit_submenu_row_locked(int sx, int sy) {
+    if (g_active_submenu_row < 0)
+        return -1;
+    if (sx < g_submenu_x || sx >= g_submenu_x + g_submenu_w || sy < g_submenu_y ||
+        sy >= g_submenu_y + g_submenu_h)
         return -1;
     int ly = sy - g_submenu_y - SUI_MENU_PAD_Y;
-    if (ly < 0) return -1;
+    if (ly < 0)
+        return -1;
     int r = ly / SUI_MENU_ROW_H;
     return (r >= 0 && r < g_submenu_row_count) ? r : -1;
 }
 
-static void sui_render_menu_rows_surface(IOSurfaceRef surf, CGSWindowID wid,
-                                         int W, int H,
-                                         const sui_menu_row_t *rows, int row_count,
-                                         int hover_row, int active_sub_row)
-{
-    if (!surf || wid == 0 || W <= 0 || H <= 0) return;
-    if (IOSurfaceLock(surf, 0, NULL) != KERN_SUCCESS) return;
+static void sui_render_menu_rows_surface(IOSurfaceRef surf, CGSWindowID wid, int W, int H,
+                                         const sui_menu_row_t *rows, int row_count, int hover_row,
+                                         int active_sub_row) {
+    if (!surf || wid == 0 || W <= 0 || H <= 0)
+        return;
+    if (IOSurfaceLock(surf, 0, NULL) != KERN_SUCCESS)
+        return;
     uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(surf);
     size_t bpr = IOSurfaceGetBytesPerRow(surf);
     int W_px = (int)IOSurfaceGetWidth(surf);
     int H_px = (int)IOSurfaceGetHeight(surf);
+    if (!base || bpr == 0 || W_px <= 0 || H_px <= 0) {
+        IOSurfaceUnlock(surf, 0, NULL);
+        return;
+    }
 
     /* Transparent surface over SkyLight SLBackdropMaterialMenu frosted glass */
     memset(base, 0, bpr * (size_t)H_px);
 
-    uint8_t fg_r  = g_dark_mode ? 255 : 18;
-    uint8_t fg_g  = g_dark_mode ? 255 : 22;
-    uint8_t fg_b  = g_dark_mode ? 255 : 30;
+    uint8_t fg_r = g_dark_mode ? 255 : 18;
+    uint8_t fg_g = g_dark_mode ? 255 : 22;
+    uint8_t fg_b = g_dark_mode ? 255 : 30;
     uint8_t dim_r = g_dark_mode ? 172 : 92;
     uint8_t dim_g = g_dark_mode ? 178 : 98;
     uint8_t dim_b = g_dark_mode ? 190 : 110;
@@ -2435,7 +2597,7 @@ static void sui_render_menu_rows_surface(IOSurfaceRef surf, CGSWindowID wid,
     uint8_t sep_r = g_dark_mode ? 255 : 0;
     uint8_t sep_g = g_dark_mode ? 255 : 0;
     uint8_t sep_b = g_dark_mode ? 255 : 0;
-    uint8_t sep_a = g_dark_mode ? 34  : 28;
+    uint8_t sep_a = g_dark_mode ? 34 : 28;
     uint8_t acc_r = 15, acc_g = 118, acc_b = 110;
     sui_get_accent_rgb(&acc_r, &acc_g, &acc_b);
 
@@ -2456,13 +2618,13 @@ static void sui_render_menu_rows_surface(IOSurfaceRef surf, CGSWindowID wid,
         uint8_t tg = hov ? 255 : (en ? fg_g : dim_g);
         uint8_t tb = hov ? 255 : (en ? fg_b : dim_b);
         uint8_t ta = en ? 255 : 195;
-        sui_draw_text_pt(base, bpr, W_px, H_px, 14, y, SUI_MENU_ROW_H,
-                         rows[i].label, 13.0f, 0, tr, tg, tb, ta);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 14, y, SUI_MENU_ROW_H, rows[i].label, 13.0f, 0, tr,
+                         tg, tb, ta);
         if (rows[i].has_submenu) {
             if (!sui_draw_symbol_pt(base, bpr, W_px, H_px, W - 16, y + SUI_MENU_ROW_H / 2,
                                     "chevron.right", 12.5, tr, tg, tb, ta)) {
-                sui_draw_text_pt(base, bpr, W_px, H_px, W - 18, y, SUI_MENU_ROW_H,
-                                 ">", 12.0f, 1, tr, tg, tb, ta);
+                sui_draw_text_pt(base, bpr, W_px, H_px, W - 18, y, SUI_MENU_ROW_H, ">", 12.0f, 1,
+                                 tr, tg, tb, ta);
             }
         } else if (rows[i].shortcut[0]) {
             int kw = sui_measure_shortcut_pt(rows[i].shortcut, 12.0f);
@@ -2480,43 +2642,43 @@ static void sui_render_menu_rows_surface(IOSurfaceRef surf, CGSWindowID wid,
     sui_write_ready_locked();
 }
 
-static void sui_render_menu_locked(void)
-{
-    if (g_menu_wid == 0 || g_active_menu_idx < 0) return;
-    sui_ensure_menu_surface_locked(g_menu_wid, &g_menu_surf, &g_menu_surf_h,
-                                   g_menu_x, g_menu_y, g_menu_w, g_menu_h);
-    sui_render_menu_rows_surface(g_menu_surf, g_menu_wid, g_menu_w, g_menu_h,
-                                 g_menu_rows, g_menu_row_count,
-                                 g_menu_hover_row, g_active_submenu_row);
+static void sui_render_menu_locked(void) {
+    if (g_menu_wid == 0 || g_active_menu_idx < 0)
+        return;
+    if (sui_ensure_menu_surface_locked(g_menu_wid, &g_menu_surf, &g_menu_surf_h, g_menu_x, g_menu_y,
+                                       g_menu_w, g_menu_h) != 0)
+        return;
+    sui_render_menu_rows_surface(g_menu_surf, g_menu_wid, g_menu_w, g_menu_h, g_menu_rows,
+                                 g_menu_row_count, g_menu_hover_row, g_active_submenu_row);
 }
 
-static void sui_render_submenu_locked(void)
-{
-    if (g_submenu_wid == 0 || g_active_submenu_row < 0) return;
-    sui_ensure_menu_surface_locked(g_submenu_wid, &g_submenu_surf, &g_submenu_surf_h,
-                                   g_submenu_x, g_submenu_y, g_submenu_w, g_submenu_h);
+static void sui_render_submenu_locked(void) {
+    if (g_submenu_wid == 0 || g_active_submenu_row < 0)
+        return;
+    if (sui_ensure_menu_surface_locked(g_submenu_wid, &g_submenu_surf, &g_submenu_surf_h,
+                                       g_submenu_x, g_submenu_y, g_submenu_w, g_submenu_h) != 0)
+        return;
     sui_render_menu_rows_surface(g_submenu_surf, g_submenu_wid, g_submenu_w, g_submenu_h,
-                                 g_submenu_rows, g_submenu_row_count,
-                                 g_submenu_hover_row, -1);
+                                 g_submenu_rows, g_submenu_row_count, g_submenu_hover_row, -1);
 }
 
-static void sui_close_submenu_locked(void)
-{
-    if (g_active_submenu_row < 0) return;
+static void sui_close_submenu_locked(void) {
+    if (g_active_submenu_row < 0)
+        return;
     g_active_submenu_row = -1;
     g_submenu_hover_row = -1;
     if (g_submenu_wid != 0)
         SLSOrderWindow(g_cid, g_submenu_wid, kCGSOrderOut, 0);
 }
 
-static void sui_close_menu_locked(int count_dismiss)
-{
+static void sui_close_menu_locked(int count_dismiss) {
     int was_open = (g_active_menu_idx >= 0 || g_active_submenu_row >= 0);
     sui_close_submenu_locked();
     g_active_menu_idx = -1;
     g_menu_hover_row = -1;
     g_menu_pressed_idx = -1;
     g_menu_opened_on_down = 0;
+    g_menu_hover_scrubbed_idx = -1;
     if (was_open && g_menu_wid != 0)
         SLSOrderWindow(g_cid, g_menu_wid, kCGSOrderOut, 0);
     if (was_open && count_dismiss)
@@ -2525,8 +2687,61 @@ static void sui_close_menu_locked(int count_dismiss)
         sui_write_ready_locked();
 }
 
-static void sui_open_submenu_locked(int row_idx)
-{
+/* Launch a guest application asynchronously without blocking the HID/IPC loops.
+ * SIGCHLD is ignored in main() so spawned apps auto-reap with zero zombies. */
+static int sui_spawn_app_async(const char *const *candidates) {
+    if (!candidates)
+        return -1;
+    for (int i = 0; candidates[i] != NULL; i++) {
+        const char *path = candidates[i];
+        if (access(path, X_OK) != 0)
+            continue;
+        pid_t pid = 0;
+        char *argv[2] = {(char *)path, NULL};
+        int rc = posix_spawn(&pid, path, NULL, NULL, argv, environ);
+        if (rc == 0) {
+            fprintf(stderr, "SYSTEMUISERVER: launched '%s' pid=%d\n", path, (int)pid);
+            return 0;
+        }
+        fprintf(stderr, "SYSTEMUISERVER: posix_spawn('%s') failed rc=%d\n", path, rc);
+    }
+    return -1;
+}
+
+static int sui_execute_menu_action(int menu_idx, const char *label, int is_submenu) {
+    if (!label || !label[0])
+        return -1;
+    static const char *const kSystemSettingsPaths[] = {
+        "/System/Applications/System Settings.app/Contents/MacOS/System Settings",
+        "/Applications/System Settings.app/Contents/MacOS/System Settings",
+        "/System/Applications/SystemSettings.app/Contents/MacOS/SystemSettings",
+        "/Applications/SystemSettings.app/Contents/MacOS/SystemSettings", NULL};
+    static const char *const kAlacrittyPaths[] = {
+        "/Applications/Alacritty.app/Contents/MacOS/alacritty",
+        "/System/Applications/Alacritty.app/Contents/MacOS/alacritty", NULL};
+
+    if (!is_submenu && menu_idx == 0) {
+        if (strcmp(label, "System Settings...") == 0 || strcmp(label, "About This Eden") == 0) {
+            return sui_spawn_app_async(kSystemSettingsPaths);
+        }
+        if (strcmp(label, "Lock Screen") == 0) {
+            (void)notify_post("org.edenos.loginwindow.lockScreen");
+            (void)notify_post("org.edenos.screenlock");
+            fprintf(stderr, "SYSTEMUISERVER: posted Lock Screen notification\n");
+            return 0;
+        }
+    } else if (is_submenu) {
+        if (strcmp(label, "SystemSettings.app") == 0 || strcmp(label, "System Settings.app") == 0) {
+            return sui_spawn_app_async(kSystemSettingsPaths);
+        }
+        if (strcmp(label, "Alacritty.app") == 0) {
+            return sui_spawn_app_async(kAlacrittyPaths);
+        }
+    }
+    return 0;
+}
+
+static void sui_open_submenu_locked(int row_idx) {
     if (g_active_menu_idx < 0 || row_idx < 0 || row_idx >= g_menu_row_count) {
         sui_close_submenu_locked();
         return;
@@ -2535,17 +2750,20 @@ static void sui_open_submenu_locked(int row_idx)
         sui_close_submenu_locked();
         return;
     }
-    if (g_submenu_wid == 0) return;
+    if (g_submenu_wid == 0)
+        return;
 
     sui_populate_submenu_rows_locked(g_menu_rows[row_idx].label);
     int sx = g_menu_x + g_menu_w - 4;
     if (sx + g_submenu_w > g_disp_w - 8)
         sx = g_menu_x - g_submenu_w + 4;
-    if (sx < 4) sx = 4;
+    if (sx < 4)
+        sx = 4;
     int sy = g_menu_y + sui_menu_row_y_locked(row_idx) - SUI_MENU_PAD_Y;
     if (sy + g_submenu_h > g_disp_h - 8)
         sy = g_disp_h - g_submenu_h - 8;
-    if (sy < SUI_STRIP_H) sy = SUI_STRIP_H;
+    if (sy < SUI_STRIP_H)
+        sy = SUI_STRIP_H;
 
     int already_open = (g_active_submenu_row >= 0);
     g_active_submenu_row = row_idx;
@@ -2553,7 +2771,8 @@ static void sui_open_submenu_locked(int row_idx)
     g_submenu_x = sx;
     g_submenu_y = sy;
 
-    CGPoint pt = CGPointMake((CGFloat)(g_submenu_x * g_scale_i), (CGFloat)(g_submenu_y * g_scale_i));
+    CGPoint pt =
+        CGPointMake((CGFloat)(g_submenu_x * g_scale_i), (CGFloat)(g_submenu_y * g_scale_i));
     SLSMoveWindow(g_cid, g_submenu_wid, &pt);
     sui_render_submenu_locked();
     if (!already_open)
@@ -2561,8 +2780,7 @@ static void sui_open_submenu_locked(int row_idx)
     sui_render_menu_locked();
 }
 
-static void sui_open_or_scrub_menu_locked(int idx, int is_scrub)
-{
+static void sui_open_or_scrub_menu_locked(int idx, int is_scrub) {
     if (g_mb_title_count == 0)
         sui_sync_menubar_titles_locked();
     if (idx < 0 || idx >= g_mb_title_count || g_menu_wid == 0)
@@ -2584,8 +2802,10 @@ static void sui_open_or_scrub_menu_locked(int idx, int is_scrub)
     g_menu_hover_row = -1;
 
     int mx = g_mb_titles[idx].x;
-    if (mx + g_menu_w > g_disp_w - 8) mx = g_disp_w - g_menu_w - 8;
-    if (mx < 4) mx = 4;
+    if (mx + g_menu_w > g_disp_w - 8)
+        mx = g_disp_w - g_menu_w - 8;
+    if (mx < 4)
+        mx = 4;
     g_menu_x = mx;
     g_menu_y = SUI_STRIP_H + 2;
 
@@ -2599,21 +2819,20 @@ static void sui_open_or_scrub_menu_locked(int idx, int is_scrub)
         g_menu_switch_count++;
     }
     fprintf(stderr, "SYSTEMUISERVER: %s menu idx=%d title='%s' rect=(%d,%d %dx%d)\n",
-            was_open ? "scrubbed" : "opened", idx, g_mb_titles[idx].title,
-            g_menu_x, g_menu_y, g_menu_w, g_menu_h);
+            was_open ? "scrubbed" : "opened", idx, g_mb_titles[idx].title, g_menu_x, g_menu_y,
+            g_menu_w, g_menu_h);
 }
 
-static void sui_close_popover_locked(void)
-{
-    if (g_active_popover == SUI_POPOVER_NONE) return;
+static void sui_close_popover_locked(void) {
+    if (g_active_popover == SUI_POPOVER_NONE)
+        return;
     g_active_popover = SUI_POPOVER_NONE;
     if (g_pop_wid != 0)
         SLSOrderWindow(g_cid, g_pop_wid, kCGSOrderOut, 0);
     sui_render_locked();
 }
 
-static void sui_dismiss_all_locked(void)
-{
+static void sui_dismiss_all_locked(void) {
     int any = (g_active_menu_idx >= 0 || g_active_submenu_row >= 0 ||
                g_active_popover != SUI_POPOVER_NONE);
     sui_close_menu_locked(0);
@@ -2624,26 +2843,31 @@ static void sui_dismiss_all_locked(void)
     }
 }
 
-static void sui_open_popover_locked(uint32_t kind)
-{
+static void sui_open_popover_locked(uint32_t kind) {
     if (kind == SUI_POPOVER_NONE) {
         sui_close_popover_locked();
         return;
     }
-    if (g_pop_wid == 0 || !g_pop_surf) return;
+    if (g_pop_wid == 0 || !g_pop_surf)
+        return;
 
     /* Strict mutual exclusion: opening a status popover closes any open menu/submenu */
     if (g_active_menu_idx >= 0 || g_active_submenu_row >= 0)
         sui_close_menu_locked(0);
 
     int anchor_x = g_strip_x + g_clock_x + g_clock_w / 2;
-    if (kind == SUI_POPOVER_SOUND) anchor_x = g_strip_x + g_vol_x + g_vol_w / 2;
-    else if (kind == SUI_POPOVER_NETWORK) anchor_x = g_strip_x + g_wifi_x + g_wifi_w / 2;
-    else if (kind == SUI_POPOVER_APPEARANCE) anchor_x = g_strip_x + g_theme_x + g_theme_w / 2;
+    if (kind == SUI_POPOVER_SOUND)
+        anchor_x = g_strip_x + g_vol_x + g_vol_w / 2;
+    else if (kind == SUI_POPOVER_NETWORK)
+        anchor_x = g_strip_x + g_wifi_x + g_wifi_w / 2;
+    else if (kind == SUI_POPOVER_APPEARANCE)
+        anchor_x = g_strip_x + g_theme_x + g_theme_w / 2;
 
     int px = anchor_x - SUI_POP_W / 2;
-    if (px + SUI_POP_W > g_disp_w - 8) px = g_disp_w - SUI_POP_W - 8;
-    if (px < 8) px = 8;
+    if (px + SUI_POP_W > g_disp_w - 8)
+        px = g_disp_w - SUI_POP_W - 8;
+    if (px < 8)
+        px = 8;
     g_pop_x = px;
     g_pop_y = SUI_STRIP_H + 4;
     int was_open = (g_active_popover != SUI_POPOVER_NONE);
@@ -2668,10 +2892,10 @@ typedef struct sui_click_job {
     char title[SUI_TITLE_MAX];
 } sui_click_job_t;
 
-static void *sui_click_worker(void *arg)
-{
+static void *sui_click_worker(void *arg) {
     sui_click_job_t *job = (sui_click_job_t *)arg;
-    if (!job) return NULL;
+    if (!job)
+        return NULL;
     sui_msg_clicked_t msg;
     memset(&msg, 0, sizeof(msg));
     msg.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
@@ -2682,8 +2906,8 @@ static void *sui_click_worker(void *arg)
     msg.screen_x = job->sx;
     msg.screen_y = job->sy;
     msg.click_count = 1;
-    kern_return_t kr = mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                                sizeof(msg), 0, MACH_PORT_NULL, 100, MACH_PORT_NULL);
+    kern_return_t kr = mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(msg), 0,
+                                MACH_PORT_NULL, 100, MACH_PORT_NULL);
     fprintf(stderr, "SYSTEMUISERVER: clicked NSStatusItem id=%u title='%s' at (%d,%d) kr=%d\n",
             job->item_id, job->title, job->sx, job->sy, (int)kr);
     if (kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_INVALID_RIGHT) {
@@ -2697,10 +2921,10 @@ static void *sui_click_worker(void *arg)
     return NULL;
 }
 
-static void sui_dispatch_item_click(uint32_t item_id, mach_port_t cb_port,
-                                    const char *title, int sx, int sy)
-{
-    if (item_id == 0 || cb_port == MACH_PORT_NULL) return;
+static void sui_dispatch_item_click(uint32_t item_id, mach_port_t cb_port, const char *title,
+                                    int sx, int sy) {
+    if (item_id == 0 || cb_port == MACH_PORT_NULL)
+        return;
     sui_click_job_t *job = (sui_click_job_t *)calloc(1, sizeof(sui_click_job_t));
     if (!job) {
         mach_port_deallocate(mach_task_self(), cb_port);
@@ -2710,7 +2934,8 @@ static void sui_dispatch_item_click(uint32_t item_id, mach_port_t cb_port,
     job->cb_port = cb_port;
     job->sx = sx;
     job->sy = sy;
-    if (title) strncpy(job->title, title, SUI_TITLE_MAX - 1);
+    if (title)
+        strncpy(job->title, title, SUI_TITLE_MAX - 1);
     pthread_t th;
     if (pthread_create(&th, NULL, sui_click_worker, job) == 0)
         pthread_detach(th);
@@ -2720,14 +2945,15 @@ static void sui_dispatch_item_click(uint32_t item_id, mach_port_t cb_port,
 
 /* ---- com.apple.systemuiserver Mach IPC Server + MACH_NOTIFY_DEAD_NAME ---- */
 
-static int sui_add_item_locked(mach_port_t cb_port, int32_t pid, float length,
-                               uint32_t visible, const char *title,
-                               uint32_t icon_surface_id,
-                               uint32_t *out_id, int32_t *out_x, int32_t *out_w)
-{
+static int sui_add_item_locked(mach_port_t cb_port, int32_t pid, float length, uint32_t visible,
+                               const char *title, uint32_t icon_surface_id, uint32_t *out_id,
+                               int32_t *out_x, int32_t *out_w) {
     int slot = -1;
     for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
-        if (!g_items[i].used) { slot = i; break; }
+        if (!g_items[i].used) {
+            slot = i;
+            break;
+        }
     }
     if (slot < 0) {
         if (cb_port != MACH_PORT_NULL)
@@ -2737,9 +2963,9 @@ static int sui_add_item_locked(mach_port_t cb_port, int32_t pid, float length,
 
     if (cb_port != MACH_PORT_NULL && g_dead_port != MACH_PORT_NULL) {
         mach_port_t prev = MACH_PORT_NULL;
-        kern_return_t nkr = mach_port_request_notification(
-            mach_task_self(), cb_port, MACH_NOTIFY_DEAD_NAME, 0,
-            g_dead_port, MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
+        kern_return_t nkr =
+            mach_port_request_notification(mach_task_self(), cb_port, MACH_NOTIFY_DEAD_NAME, 0,
+                                           g_dead_port, MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
         if (prev != MACH_PORT_NULL)
             mach_port_deallocate(mach_task_self(), prev);
         if (nkr == KERN_INVALID_ARGUMENT) {
@@ -2757,7 +2983,8 @@ static int sui_add_item_locked(mach_port_t cb_port, int32_t pid, float length,
     it->length = length;
     it->visible = visible ? 1u : 0u;
     it->icon_surface_id = icon_surface_id;
-    if (title) strncpy(it->title, title, SUI_TITLE_MAX - 1);
+    if (title)
+        strncpy(it->title, title, SUI_TITLE_MAX - 1);
     sui_render_locked();
 
     *out_id = it->item_id;
@@ -2768,20 +2995,19 @@ static int sui_add_item_locked(mach_port_t cb_port, int32_t pid, float length,
     return 0;
 }
 
-static void sui_reap_item_by_id_locked(uint32_t item_id)
-{
+static void sui_reap_item_by_id_locked(uint32_t item_id) {
     for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
         if (g_items[i].used && g_items[i].item_id == item_id) {
-            fprintf(stderr, "SYSTEMUISERVER: reaped dead-send NSStatusItem id=%u pid=%d title='%s'\n",
+            fprintf(stderr,
+                    "SYSTEMUISERVER: reaped dead-send NSStatusItem id=%u pid=%d title='%s'\n",
                     g_items[i].item_id, g_items[i].pid, g_items[i].title);
             if ((uint32_t)g_hover_item_id == g_items[i].item_id)
                 g_hover_item_id = 0;
             if (g_items[i].callback_port != MACH_PORT_NULL) {
                 mach_port_t prev = MACH_PORT_NULL;
-                (void)mach_port_request_notification(
-                    mach_task_self(), g_items[i].callback_port,
-                    MACH_NOTIFY_DEAD_NAME, 0, MACH_PORT_NULL,
-                    MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
+                (void)mach_port_request_notification(mach_task_self(), g_items[i].callback_port,
+                                                     MACH_NOTIFY_DEAD_NAME, 0, MACH_PORT_NULL,
+                                                     MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
                 if (prev != MACH_PORT_NULL)
                     mach_port_deallocate(mach_task_self(), prev);
                 mach_port_deallocate(mach_task_self(), g_items[i].callback_port);
@@ -2794,8 +3020,7 @@ static void sui_reap_item_by_id_locked(uint32_t item_id)
     }
 }
 
-static void sui_reap_dead_port_locked(mach_port_t dead_port)
-{
+static void sui_reap_dead_port_locked(mach_port_t dead_port) {
     int reaped = 0;
     for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
         if (g_items[i].used && g_items[i].callback_port == dead_port) {
@@ -2814,8 +3039,7 @@ static void sui_reap_dead_port_locked(mach_port_t dead_port)
         sui_render_locked();
 }
 
-static void *sui_ipc_thread(void *arg)
-{
+static void *sui_ipc_thread(void *arg) {
     mach_port_t svc = *(mach_port_t *)arg;
     mach_port_t pset = MACH_PORT_NULL;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_PORT_SET, &pset) != KERN_SUCCESS)
@@ -2828,10 +3052,12 @@ static void *sui_ipc_thread(void *arg)
     while (!g_stop) {
         mach_msg_header_t *h = (mach_msg_header_t *)buf;
         memset(buf, 0, sizeof(buf));
-        kern_return_t kr = mach_msg(h, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                                    0, sizeof(buf), pset, 200, MACH_PORT_NULL);
-        if (kr == MACH_RCV_TIMED_OUT) continue;
-        if (kr != KERN_SUCCESS) break;
+        kern_return_t kr =
+            mach_msg(h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(buf), pset, 200, MACH_PORT_NULL);
+        if (kr == MACH_RCV_TIMED_OUT)
+            continue;
+        if (kr != KERN_SUCCESS)
+            break;
 
         NSAutoreleasePool *ipc_pool = [[NSAutoreleasePool alloc] init];
         if (h->msgh_id == MACH_NOTIFY_DEAD_NAME) {
@@ -2853,12 +3079,12 @@ static void *sui_ipc_thread(void *arg)
                 sid = ((sui_msg_add_ex_req_t *)h)->icon_surface_id;
 
             pthread_mutex_lock(&g_lock);
-            rep.status = sui_add_item_locked(
-                req->callback_port.name, req->pid, req->length,
-                req->visible, req->title, sid,
-                &rep.item_id, &rep.screen_x, &rep.screen_w);
+            rep.status =
+                sui_add_item_locked(req->callback_port.name, req->pid, req->length, req->visible,
+                                    req->title, sid, &rep.item_id, &rep.screen_x, &rep.screen_w);
             pthread_mutex_unlock(&g_lock);
-            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
+                     MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         } else if (h->msgh_id == SUI_MSG_UPDATE_ITEM || h->msgh_id == SUI_MSG_UPDATE_ITEM_EX) {
             sui_msg_update_req_t *req = (sui_msg_update_req_t *)h;
             sui_msg_update_rep_t rep;
@@ -2880,18 +3106,21 @@ static void *sui_ipc_thread(void *arg)
                     g_items[i].visible = req->visible ? 1u : 0u;
                     strncpy(g_items[i].title, req->title, SUI_TITLE_MAX - 1);
                     g_items[i].title[SUI_TITLE_MAX - 1] = '\0';
-                    if (has_ex) g_items[i].icon_surface_id = sid;
+                    if (has_ex)
+                        g_items[i].icon_surface_id = sid;
                     sui_render_locked();
                     rep.status = 0;
                     rep.screen_x = g_strip_x + g_items[i].local_x;
                     rep.screen_w = g_items[i].local_w;
-                    fprintf(stderr, "SYSTEMUISERVER: updated NSStatusItem id=%u title='%s' x=%d w=%d\n",
+                    fprintf(stderr,
+                            "SYSTEMUISERVER: updated NSStatusItem id=%u title='%s' x=%d w=%d\n",
                             g_items[i].item_id, g_items[i].title, rep.screen_x, rep.screen_w);
                     break;
                 }
             }
             pthread_mutex_unlock(&g_lock);
-            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
+                     MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         } else if (h->msgh_id == SUI_MSG_REMOVE_ITEM) {
             sui_msg_remove_req_t *req = (sui_msg_remove_req_t *)h;
             sui_msg_remove_rep_t rep;
@@ -2910,9 +3139,8 @@ static void *sui_ipc_thread(void *arg)
                     if (g_items[i].callback_port != MACH_PORT_NULL) {
                         mach_port_t prev = MACH_PORT_NULL;
                         (void)mach_port_request_notification(
-                            mach_task_self(), g_items[i].callback_port,
-                            MACH_NOTIFY_DEAD_NAME, 0, MACH_PORT_NULL,
-                            MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
+                            mach_task_self(), g_items[i].callback_port, MACH_NOTIFY_DEAD_NAME, 0,
+                            MACH_PORT_NULL, MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
                         if (prev != MACH_PORT_NULL)
                             mach_port_deallocate(mach_task_self(), prev);
                         mach_port_deallocate(mach_task_self(), g_items[i].callback_port);
@@ -2924,7 +3152,8 @@ static void *sui_ipc_thread(void *arg)
                 }
             }
             pthread_mutex_unlock(&g_lock);
-            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
+                     MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         } else if (h->msgh_id == SUI_MSG_QUERY) {
             sui_refresh_system_status(0);
             sui_msg_query_rep_t rep;
@@ -2946,7 +3175,8 @@ static void *sui_ipc_thread(void *arg)
             uint32_t n = 0;
             for (int k = 0; k < cnt; k++) {
                 sui_client_item_t *it = &g_items[order[k]];
-                if (it->local_w <= 0) continue;
+                if (it->local_w <= 0)
+                    continue;
                 rep.item_ids[n] = it->item_id;
                 rep.item_x[n] = g_strip_x + it->local_x;
                 rep.item_w[n] = it->local_w;
@@ -2955,7 +3185,8 @@ static void *sui_ipc_thread(void *arg)
             }
             rep.item_count = n;
             pthread_mutex_unlock(&g_lock);
-            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
+                     MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         } else if (h->msgh_id == SUI_MSG_QUERY_EX) {
             sui_refresh_system_status(0);
             sui_msg_query_ex_rep_t rep;
@@ -2989,7 +3220,8 @@ static void *sui_ipc_thread(void *arg)
             uint32_t n = 0;
             for (int k = 0; k < cnt; k++) {
                 sui_client_item_t *it = &g_items[order[k]];
-                if (it->local_w <= 0) continue;
+                if (it->local_w <= 0)
+                    continue;
                 rep.item_ids[n] = it->item_id;
                 rep.item_x[n] = g_strip_x + it->local_x;
                 rep.item_w[n] = it->local_w;
@@ -2999,7 +3231,8 @@ static void *sui_ipc_thread(void *arg)
             }
             rep.item_count = n;
             pthread_mutex_unlock(&g_lock);
-            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
+                     MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         } else if (h->msgh_id == SUI_MSG_QUERY_UX) {
             sui_msg_query_ux_rep_t rep;
             memset(&rep, 0, sizeof(rep));
@@ -3036,7 +3269,8 @@ static void *sui_ipc_thread(void *arg)
             if (g_active_menu_idx >= 0 && g_active_menu_idx < g_mb_title_count)
                 strncpy(rep.active_menu_title, g_mb_titles[g_active_menu_idx].title, 31);
             pthread_mutex_unlock(&g_lock);
-            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
+                     MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         } else if (h->msgh_id == SUI_MSG_DISPATCH_ACTION) {
             sui_msg_action_req_t *req = (sui_msg_action_req_t *)h;
             sui_msg_action_rep_t rep;
@@ -3123,8 +3357,7 @@ static void *sui_ipc_thread(void *arg)
             } else if (req->action == SUI_ACT_OPEN_SUBMENU) {
                 pthread_mutex_lock(&g_lock);
                 if (g_active_menu_idx >= 0 && (int)req->arg1 >= 0 &&
-                    (int)req->arg1 < g_menu_row_count &&
-                    g_menu_rows[req->arg1].has_submenu) {
+                    (int)req->arg1 < g_menu_row_count && g_menu_rows[req->arg1].has_submenu) {
                     sui_open_submenu_locked((int)req->arg1);
                 } else {
                     rep.status = -1;
@@ -3134,6 +3367,25 @@ static void *sui_ipc_thread(void *arg)
                 pthread_mutex_lock(&g_lock);
                 sui_dismiss_all_locked();
                 pthread_mutex_unlock(&g_lock);
+            } else if (req->action == SUI_ACT_ACTIVATE_MENU_ROW) {
+                char act_label[40] = "";
+                int act_menu = -1;
+                pthread_mutex_lock(&g_lock);
+                int row = (int)req->arg1;
+                if (g_active_menu_idx >= 0 && row >= 0 && row < g_menu_row_count &&
+                    !g_menu_rows[row].is_sep && g_menu_rows[row].enabled &&
+                    !g_menu_rows[row].has_submenu) {
+                    act_menu = g_active_menu_idx;
+                    strncpy(act_label, g_menu_rows[row].label, sizeof(act_label) - 1);
+                    act_label[sizeof(act_label) - 1] = '\0';
+                    fprintf(stderr, "SYSTEMUISERVER: ipc activated menu item='%s'\n", act_label);
+                    sui_close_menu_locked(1);
+                } else {
+                    rep.status = -1;
+                }
+                pthread_mutex_unlock(&g_lock);
+                if (act_menu >= 0 && act_label[0])
+                    rep.status = sui_execute_menu_action(act_menu, act_label, 0);
             } else {
                 rep.status = -1;
             }
@@ -3144,7 +3396,8 @@ static void *sui_ipc_thread(void *arg)
             rep.audio_muted = g_audio_muted;
             rep.audio_volume = g_audio_vol;
             pthread_mutex_unlock(&g_lock);
-            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
+                     MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         }
         [ipc_pool release];
     }
@@ -3154,15 +3407,19 @@ static void *sui_ipc_thread(void *arg)
 
 /* ---- Pointer & Keyboard HID Routing ---- */
 
-static uint32_t sui_combine_buttons(uint64_t sid, uint32_t mask)
-{
+static uint32_t sui_combine_buttons(uint64_t sid, uint32_t mask) {
     int idx = -1;
     for (int i = 0; i < g_btn_sender_count; i++) {
-        if (g_btn_senders[i] == sid) { idx = i; break; }
+        if (g_btn_senders[i] == sid) {
+            idx = i;
+            break;
+        }
     }
     if (idx < 0) {
-        if (g_btn_sender_count < 4) idx = g_btn_sender_count++;
-        else idx = 0;
+        if (g_btn_sender_count < 4)
+            idx = g_btn_sender_count++;
+        else
+            idx = 0;
         g_btn_senders[idx] = sid;
     }
     g_btn_masks[idx] = mask;
@@ -3172,9 +3429,9 @@ static uint32_t sui_combine_buttons(uint64_t sid, uint32_t mask)
     return combined;
 }
 
-static int sui_query_cursor(int *out_x, int *out_y)
-{
-    if (g_carender == MACH_PORT_NULL) return -1;
+static int sui_query_cursor(int *out_x, int *out_y) {
+    if (g_carender == MACH_PORT_NULL)
+        return -1;
     mach_port_t reply = MACH_PORT_NULL;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
         return -1;
@@ -3203,15 +3460,16 @@ static int sui_query_cursor(int *out_x, int *out_y)
     return rc;
 }
 
-static void sui_handle_popover_click(int px, int py)
-{
+static void sui_handle_popover_click(int px, int py) {
     uint32_t pop = g_active_popover;
     if (pop == SUI_POPOVER_SOUND) {
         /* Volume slider hit box: x=14..254, y=62..90 */
         if (px >= 14 && px <= SUI_POP_W - 14 && py >= 62 && py <= 90) {
             float frac = (float)(px - 18) / (float)(SUI_POP_W - 36);
-            if (frac < 0.0f) frac = 0.0f;
-            if (frac > 1.0f) frac = 1.0f;
+            if (frac < 0.0f)
+                frac = 0.0f;
+            if (frac > 1.0f)
+                frac = 1.0f;
             if (g_audio_muted && frac > 0.01f)
                 sui_set_hal_mute(0);
             sui_set_hal_volume(frac);
@@ -3247,13 +3505,16 @@ static void sui_handle_popover_click(int px, int py)
         } else if (px >= 12 && px <= SUI_POP_W - 12 && py >= 43 && py <= 71) {
             /* Active connection row: refresh live link/IP status */
             hit_action = 1;
-        } else if (g_wifi_scan_count > 0 && px >= 14 && px <= SUI_POP_W - 14 && py >= 136 && py < 136 + 3 * 18) {
+        } else if (g_wifi_scan_count > 0 && px >= 14 && px <= SUI_POP_W - 14 && py >= 136 &&
+                   py < 136 + 3 * 18) {
             int idx = (py - 136) / 18;
             if (idx >= 0 && idx < g_wifi_scan_count) {
-                fprintf(stderr, "SYSTEMUISERVER: Wi-Fi scan row clicked ssid='%s'\n", g_wifi_scans[idx].ssid);
+                fprintf(stderr, "SYSTEMUISERVER: Wi-Fi scan row clicked ssid='%s'\n",
+                        g_wifi_scans[idx].ssid);
                 hit_action = 1;
             }
-        } else if (g_wifi_scan_count == 0 && px >= 18 && px <= SUI_POP_W - 18 && py >= 154 && py <= 184) {
+        } else if (g_wifi_scan_count == 0 && px >= 18 && px <= SUI_POP_W - 18 && py >= 154 &&
+                   py <= 184) {
             /* Refresh Network Status button */
             hit_action = 1;
         }
@@ -3268,14 +3529,14 @@ static void sui_handle_popover_click(int px, int py)
     }
 }
 
-static void sui_hid_cb_impl(IOHIDEventRef event)
-{
-    if (!event) return;
+static void sui_hid_cb_impl(IOHIDEventRef event) {
+    if (!event)
+        return;
 
     uint32_t etype = (uint32_t)IOHIDEventGetType(event);
     if (etype == kIOHIDEventTypeKeyboard) {
         int64_t usage = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardUsage);
-        int64_t down  = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardDown);
+        int64_t down = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardDown);
         /* Escape key (HID Usage 0x29) dismisses any open menu, submenu, and popover cleanly */
         if (usage == 0x29 && down != 0) {
             pthread_mutex_lock(&g_lock);
@@ -3285,7 +3546,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event)
         return;
     }
 
-    if (etype != kIOHIDEventTypePointer) return;
+    if (etype != kIOHIDEventTypePointer)
+        return;
 
     double rx = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerX);
     double ry = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerY);
@@ -3297,58 +3559,85 @@ static void sui_hid_cb_impl(IOHIDEventRef event)
     } else if (rx != 0.0 || ry != 0.0) {
         g_cur_x += (int)llround(rx / g_scale);
         g_cur_y += (int)llround(ry / g_scale);
-        if (g_cur_x < 0) g_cur_x = 0;
-        if (g_cur_y < 0) g_cur_y = 0;
-        if (g_cur_x >= g_disp_w) g_cur_x = g_disp_w - 1;
-        if (g_cur_y >= g_disp_h) g_cur_y = g_disp_h - 1;
+        if (g_cur_x < 0)
+            g_cur_x = 0;
+        if (g_cur_y < 0)
+            g_cur_y = 0;
+        if (g_cur_x >= g_disp_w)
+            g_cur_x = g_disp_w - 1;
+        if (g_cur_y >= g_disp_h)
+            g_cur_y = g_disp_h - 1;
     }
     uint32_t combined = sui_combine_buttons(sid, btn);
-    int left_down  = (combined & 1u) && !(g_prev_btn & 1u);
-    int left_drag  = (combined & 1u) && (g_prev_btn & 1u);
-    int left_up    = !(combined & 1u) && (g_prev_btn & 1u);
+    int left_down = (combined & 1u) && !(g_prev_btn & 1u);
+    int left_drag = (combined & 1u) && (g_prev_btn & 1u);
+    int left_up = !(combined & 1u) && (g_prev_btn & 1u);
     int right_down = (combined & 2u) && !(g_prev_btn & 2u);
     g_prev_btn = combined;
 
     if (right_down) {
         pthread_mutex_lock(&g_lock);
-        if (g_active_menu_idx >= 0 || g_active_submenu_row >= 0 || g_active_popover != SUI_POPOVER_NONE)
+        if (g_active_menu_idx >= 0 || g_active_submenu_row >= 0 ||
+            g_active_popover != SUI_POPOVER_NONE)
             sui_dismiss_all_locked();
         pthread_mutex_unlock(&g_lock);
         return;
     }
 
-    if (left_drag && g_active_popover == SUI_POPOVER_SOUND) {
-        int qx = g_cur_x, qy = g_cur_y;
-        if (sui_query_cursor(&qx, &qy) == 0) {
-            g_cur_x = qx;
-            g_cur_y = qy;
+    if (left_drag) {
+        pthread_mutex_lock(&g_lock);
+        int is_sound_pop = (g_active_popover == SUI_POPOVER_SOUND);
+        int pop_x = g_pop_x;
+        int pop_y = g_pop_y;
+        int muted = g_audio_muted;
+        pthread_mutex_unlock(&g_lock);
+        if (is_sound_pop) {
+            int qx = g_cur_x, qy = g_cur_y;
+            if (sui_query_cursor(&qx, &qy) == 0) {
+                g_cur_x = qx;
+                g_cur_y = qy;
+            }
+            int px = g_cur_x - pop_x;
+            int py = g_cur_y - pop_y;
+            if (px >= 14 && px <= SUI_POP_W - 14 && py >= 56 && py <= 96) {
+                float frac = (float)(px - 18) / (float)(SUI_POP_W - 36);
+                if (frac < 0.0f)
+                    frac = 0.0f;
+                if (frac > 1.0f)
+                    frac = 1.0f;
+                if (muted && frac > 0.01f)
+                    sui_set_hal_mute(0);
+                sui_set_hal_volume(frac);
+            }
+            return;
         }
-        int px = g_cur_x - g_pop_x;
-        int py = g_cur_y - g_pop_y;
-        if (px >= 14 && px <= SUI_POP_W - 14 && py >= 56 && py <= 96) {
-            float frac = (float)(px - 18) / (float)(SUI_POP_W - 36);
-            if (frac < 0.0f) frac = 0.0f;
-            if (frac > 1.0f) frac = 1.0f;
-            if (g_audio_muted && frac > 0.01f)
-                sui_set_hal_mute(0);
-            sui_set_hal_volume(frac);
-        }
-        return;
     }
 
     if (left_up) {
+        char act_label[40] = "";
+        int act_menu_idx = -1;
+        int act_is_sub = 0;
         pthread_mutex_lock(&g_lock);
         if (g_active_menu_idx >= 0) {
             int sub_r = sui_hit_submenu_row_locked(g_cur_x, g_cur_y);
             int menu_r = sui_hit_menu_row_locked(g_cur_x, g_cur_y);
             int mb_idx = sui_hit_menubar_title_locked(g_cur_x, g_cur_y);
             if (sub_r >= 0) {
-                fprintf(stderr, "SYSTEMUISERVER: activated submenu item='%s'\n",
-                        g_submenu_rows[sub_r].label);
+                if (g_submenu_rows[sub_r].enabled) {
+                    act_menu_idx = g_active_menu_idx;
+                    act_is_sub = 1;
+                    strncpy(act_label, g_submenu_rows[sub_r].label, sizeof(act_label) - 1);
+                    act_label[sizeof(act_label) - 1] = '\0';
+                    fprintf(stderr, "SYSTEMUISERVER: activated submenu item='%s'\n", act_label);
+                }
                 sui_close_menu_locked(1);
             } else if (menu_r >= 0 && !g_menu_rows[menu_r].has_submenu) {
-                fprintf(stderr, "SYSTEMUISERVER: activated menu item='%s'\n",
-                        g_menu_rows[menu_r].label);
+                if (g_menu_rows[menu_r].enabled) {
+                    act_menu_idx = g_active_menu_idx;
+                    strncpy(act_label, g_menu_rows[menu_r].label, sizeof(act_label) - 1);
+                    act_label[sizeof(act_label) - 1] = '\0';
+                    fprintf(stderr, "SYSTEMUISERVER: activated menu item='%s'\n", act_label);
+                }
                 sui_close_menu_locked(1);
             } else if (mb_idx >= 0 && mb_idx == g_menu_pressed_idx && g_menu_opened_on_down) {
                 /* Click-release on the title that just opened the menu: keep menu open */
@@ -3359,18 +3648,22 @@ static void sui_hid_cb_impl(IOHIDEventRef event)
             g_menu_opened_on_down = 0;
         }
         pthread_mutex_unlock(&g_lock);
+        if (act_menu_idx >= 0 && act_label[0])
+            (void)sui_execute_menu_action(act_menu_idx, act_label, act_is_sub);
         return;
     }
 
     if (!left_down) {
+        pthread_mutex_lock(&g_lock);
         if (g_active_menu_idx >= 0) {
-            pthread_mutex_lock(&g_lock);
             int mb_idx = sui_hit_menubar_title_locked(g_cur_x, g_cur_y);
             if (mb_idx >= 0 && mb_idx != g_active_menu_idx) {
+                g_menu_hover_scrubbed_idx = mb_idx;
                 sui_open_or_scrub_menu_locked(mb_idx, 1);
-            } else if (g_active_submenu_row >= 0 &&
-                       g_cur_x >= g_submenu_x && g_cur_x < g_submenu_x + g_submenu_w &&
-                       g_cur_y >= g_submenu_y && g_cur_y < g_submenu_y + g_submenu_h) {
+            } else if (g_active_submenu_row >= 0 && g_cur_x >= g_submenu_x &&
+                       g_cur_x < g_submenu_x + g_submenu_w && g_cur_y >= g_submenu_y &&
+                       g_cur_y < g_submenu_y + g_submenu_h) {
+                g_menu_hover_scrubbed_idx = -1;
                 int sr = sui_hit_submenu_row_locked(g_cur_x, g_cur_y);
                 if (sr != g_submenu_hover_row) {
                     g_submenu_hover_row = sr;
@@ -3378,6 +3671,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event)
                 }
             } else {
                 int mr = sui_hit_menu_row_locked(g_cur_x, g_cur_y);
+                if (mr >= 0)
+                    g_menu_hover_scrubbed_idx = -1;
                 if (mr != g_menu_hover_row) {
                     g_menu_hover_row = mr;
                     if (mr >= 0 && g_menu_rows[mr].has_submenu) {
@@ -3397,16 +3692,19 @@ static void sui_hid_cb_impl(IOHIDEventRef event)
         int new_hover = 0, new_builtin = 0;
         if (g_cur_y < SUI_STRIP_H && g_cur_x >= g_strip_x) {
             int lx = g_cur_x - g_strip_x;
-            pthread_mutex_lock(&g_lock);
-            if (lx >= g_clock_x && lx < g_clock_x + g_clock_w) new_builtin = SUI_POPOVER_CLOCK;
-            else if (lx >= g_theme_x && lx < g_theme_x + g_theme_w) new_builtin = SUI_POPOVER_APPEARANCE;
-            else if (lx >= g_wifi_x && lx < g_wifi_x + g_wifi_w) new_builtin = SUI_POPOVER_NETWORK;
-            else if (lx >= g_vol_x && lx < g_vol_x + g_vol_w) new_builtin = SUI_POPOVER_SOUND;
+            if (lx >= g_clock_x && lx < g_clock_x + g_clock_w)
+                new_builtin = SUI_POPOVER_CLOCK;
+            else if (lx >= g_theme_x && lx < g_theme_x + g_theme_w)
+                new_builtin = SUI_POPOVER_APPEARANCE;
+            else if (lx >= g_wifi_x && lx < g_wifi_x + g_wifi_w)
+                new_builtin = SUI_POPOVER_NETWORK;
+            else if (lx >= g_vol_x && lx < g_vol_x + g_vol_w)
+                new_builtin = SUI_POPOVER_SOUND;
             else {
                 for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
                     sui_client_item_t *it = &g_items[i];
-                    if (it->used && it->visible && it->local_w > 0 &&
-                        lx >= it->local_x && lx < it->local_x + it->local_w) {
+                    if (it->used && it->visible && it->local_w > 0 && lx >= it->local_x &&
+                        lx < it->local_x + it->local_w) {
                         new_hover = (int)it->item_id;
                         break;
                     }
@@ -3417,14 +3715,12 @@ static void sui_hid_cb_impl(IOHIDEventRef event)
                 g_hover_builtin = new_builtin;
                 sui_render_locked();
             }
-            pthread_mutex_unlock(&g_lock);
         } else if (g_hover_item_id != 0 || g_hover_builtin != 0) {
-            pthread_mutex_lock(&g_lock);
             g_hover_item_id = 0;
             g_hover_builtin = 0;
             sui_render_locked();
-            pthread_mutex_unlock(&g_lock);
         }
+        pthread_mutex_unlock(&g_lock);
         return;
     }
 
@@ -3434,58 +3730,98 @@ static void sui_hid_cb_impl(IOHIDEventRef event)
         g_cur_y = qy;
     }
 
-    if (g_active_menu_idx >= 0) {
+    {
+        char act_label[40] = "";
+        int act_menu_idx = -1;
+        int act_is_sub = 0;
+        int menu_handled = 0;
         pthread_mutex_lock(&g_lock);
-        int sub_r = sui_hit_submenu_row_locked(g_cur_x, g_cur_y);
-        if (sub_r >= 0) {
-            fprintf(stderr, "SYSTEMUISERVER: clicked submenu item='%s'\n",
-                    g_submenu_rows[sub_r].label);
-            sui_close_menu_locked(1);
-            pthread_mutex_unlock(&g_lock);
-            return;
-        }
-        int menu_r = sui_hit_menu_row_locked(g_cur_x, g_cur_y);
-        if (menu_r >= 0) {
-            if (g_menu_rows[menu_r].has_submenu) {
-                sui_open_submenu_locked(menu_r);
-            } else {
-                fprintf(stderr, "SYSTEMUISERVER: clicked menu item='%s'\n",
-                        g_menu_rows[menu_r].label);
+        if (g_active_menu_idx >= 0) {
+            int sub_r = sui_hit_submenu_row_locked(g_cur_x, g_cur_y);
+            if (sub_r >= 0) {
+                if (g_submenu_rows[sub_r].enabled) {
+                    act_menu_idx = g_active_menu_idx;
+                    act_is_sub = 1;
+                    strncpy(act_label, g_submenu_rows[sub_r].label, sizeof(act_label) - 1);
+                    act_label[sizeof(act_label) - 1] = '\0';
+                    fprintf(stderr, "SYSTEMUISERVER: clicked submenu item='%s'\n", act_label);
+                }
                 sui_close_menu_locked(1);
-            }
-            pthread_mutex_unlock(&g_lock);
-            return;
-        }
-        int mb_idx = sui_hit_menubar_title_locked(g_cur_x, g_cur_y);
-        if (mb_idx >= 0) {
-            if (mb_idx == g_active_menu_idx) {
-                sui_close_menu_locked(1);
+                menu_handled = 1;
             } else {
-                g_menu_pressed_idx = mb_idx;
-                g_menu_opened_on_down = 1;
-                sui_open_or_scrub_menu_locked(mb_idx, 1);
+                int menu_r = sui_hit_menu_row_locked(g_cur_x, g_cur_y);
+                if (menu_r >= 0) {
+                    if (g_menu_rows[menu_r].has_submenu) {
+                        sui_open_submenu_locked(menu_r);
+                    } else {
+                        if (g_menu_rows[menu_r].enabled) {
+                            act_menu_idx = g_active_menu_idx;
+                            strncpy(act_label, g_menu_rows[menu_r].label, sizeof(act_label) - 1);
+                            act_label[sizeof(act_label) - 1] = '\0';
+                            fprintf(stderr, "SYSTEMUISERVER: clicked menu item='%s'\n", act_label);
+                        }
+                        sui_close_menu_locked(1);
+                    }
+                    menu_handled = 1;
+                } else {
+                    int mb_idx = sui_hit_menubar_title_locked(g_cur_x, g_cur_y);
+                    if (mb_idx >= 0) {
+                        if (mb_idx == g_active_menu_idx) {
+                            if (mb_idx == g_menu_hover_scrubbed_idx) {
+                                /* Pointer hovered onto adjacent title and clicked: keep switched menu open */
+                                g_menu_hover_scrubbed_idx = -1;
+                                g_menu_pressed_idx = mb_idx;
+                                g_menu_opened_on_down = 1;
+                            } else {
+                                sui_close_menu_locked(1);
+                            }
+                        } else {
+                            g_menu_hover_scrubbed_idx = -1;
+                            g_menu_pressed_idx = mb_idx;
+                            g_menu_opened_on_down = 1;
+                            sui_open_or_scrub_menu_locked(mb_idx, 1);
+                        }
+                        menu_handled = 1;
+                    } else {
+                        sui_close_menu_locked(1);
+                        if (g_cur_y >= SUI_STRIP_H || g_cur_x < g_strip_x)
+                            menu_handled = 1;
+                    }
+                }
             }
-            pthread_mutex_unlock(&g_lock);
-            return;
         }
-        sui_close_menu_locked(1);
         pthread_mutex_unlock(&g_lock);
-        if (g_cur_y >= SUI_STRIP_H || g_cur_x < g_strip_x)
+        if (act_menu_idx >= 0 && act_label[0])
+            (void)sui_execute_menu_action(act_menu_idx, act_label, act_is_sub);
+        if (menu_handled)
             return;
     }
 
-    if (g_active_popover != SUI_POPOVER_NONE) {
-        if (g_cur_x >= g_pop_x && g_cur_x < g_pop_x + SUI_POP_W &&
-            g_cur_y >= g_pop_y && g_cur_y < g_pop_y + SUI_POP_H) {
-            sui_handle_popover_click(g_cur_x - g_pop_x, g_cur_y - g_pop_y);
+    {
+        int pop_click = 0;
+        int pop_dismiss_ret = 0;
+        int pop_lx = 0, pop_ly = 0;
+        pthread_mutex_lock(&g_lock);
+        if (g_active_popover != SUI_POPOVER_NONE) {
+            if (g_cur_x >= g_pop_x && g_cur_x < g_pop_x + SUI_POP_W && g_cur_y >= g_pop_y &&
+                g_cur_y < g_pop_y + SUI_POP_H) {
+                pop_click = 1;
+                pop_lx = g_cur_x - g_pop_x;
+                pop_ly = g_cur_y - g_pop_y;
+            } else {
+                sui_close_popover_locked();
+                g_dismiss_count++;
+                sui_write_ready_locked();
+                if (g_cur_y >= SUI_STRIP_H)
+                    pop_dismiss_ret = 1;
+            }
+        }
+        pthread_mutex_unlock(&g_lock);
+        if (pop_click) {
+            sui_handle_popover_click(pop_lx, pop_ly);
             return;
         }
-        pthread_mutex_lock(&g_lock);
-        sui_close_popover_locked();
-        g_dismiss_count++;
-        sui_write_ready_locked();
-        pthread_mutex_unlock(&g_lock);
-        if (g_cur_y >= SUI_STRIP_H)
+        if (pop_dismiss_ret)
             return;
     }
 
@@ -3514,26 +3850,35 @@ static void sui_hid_cb_impl(IOHIDEventRef event)
 
     pthread_mutex_lock(&g_lock);
     if (lx >= g_vol_x && lx < g_vol_x + g_vol_w) {
-        if (g_active_popover == SUI_POPOVER_SOUND) close_only = 1;
-        else target_pop = SUI_POPOVER_SOUND;
+        if (g_active_popover == SUI_POPOVER_SOUND)
+            close_only = 1;
+        else
+            target_pop = SUI_POPOVER_SOUND;
     } else if (lx >= g_wifi_x && lx < g_wifi_x + g_wifi_w) {
-        if (g_active_popover == SUI_POPOVER_NETWORK) close_only = 1;
-        else target_pop = SUI_POPOVER_NETWORK;
+        if (g_active_popover == SUI_POPOVER_NETWORK)
+            close_only = 1;
+        else
+            target_pop = SUI_POPOVER_NETWORK;
     } else if (lx >= g_theme_x && lx < g_theme_x + g_theme_w) {
-        if (g_active_popover == SUI_POPOVER_APPEARANCE) close_only = 1;
-        else target_pop = SUI_POPOVER_APPEARANCE;
+        if (g_active_popover == SUI_POPOVER_APPEARANCE)
+            close_only = 1;
+        else
+            target_pop = SUI_POPOVER_APPEARANCE;
     } else if (lx >= g_clock_x && lx < g_clock_x + g_clock_w) {
-        if (g_active_popover == SUI_POPOVER_CLOCK) close_only = 1;
-        else target_pop = SUI_POPOVER_CLOCK;
+        if (g_active_popover == SUI_POPOVER_CLOCK)
+            close_only = 1;
+        else
+            target_pop = SUI_POPOVER_CLOCK;
     } else {
         sui_dismiss_all_locked();
         for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
             sui_client_item_t *it = &g_items[i];
-            if (!it->used || !it->visible || it->local_w <= 0) continue;
+            if (!it->used || !it->visible || it->local_w <= 0)
+                continue;
             if (lx >= it->local_x && lx < it->local_x + it->local_w &&
                 it->callback_port != MACH_PORT_NULL) {
-                if (mach_port_mod_refs(mach_task_self(), it->callback_port,
-                                       MACH_PORT_RIGHT_SEND, 1) == KERN_SUCCESS) {
+                if (mach_port_mod_refs(mach_task_self(), it->callback_port, MACH_PORT_RIGHT_SEND,
+                                       1) == KERN_SUCCESS) {
                     hit_id = it->item_id;
                     cb_port = it->callback_port;
                     strncpy(hit_title, it->title, SUI_TITLE_MAX - 1);
@@ -3557,24 +3902,27 @@ static void sui_hid_cb_impl(IOHIDEventRef event)
         sui_dispatch_item_click(hit_id, cb_port, hit_title, g_cur_x, g_cur_y);
 }
 
-static void sui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event)
-{
-    (void)target; (void)refcon; (void)sender;
+static void sui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) {
+    (void)target;
+    (void)refcon;
+    (void)sender;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     sui_hid_cb_impl(event);
     [pool release];
 }
 
-int main(int argc, char **argv)
-{
-    (void)argc; (void)argv;
+int main(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
     setvbuf(stderr, NULL, _IONBF, 0);
     signal(SIGPIPE, SIG_IGN);
+    signal(SIGCHLD, SIG_IGN);
     signal(SIGTERM, on_sig);
     signal(SIGINT, on_sig);
 
     for (int i = 0; i < 150 && !g_stop; i++) {
-        if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &g_carender) == KERN_SUCCESS &&
+        if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &g_carender) ==
+                KERN_SUCCESS &&
             g_carender != MACH_PORT_NULL)
             break;
         usleep(200000);
@@ -3589,7 +3937,8 @@ int main(int argc, char **argv)
         if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &svc) == KERN_SUCCESS) {
             mach_port_insert_right(mach_task_self(), svc, svc, MACH_MSG_TYPE_MAKE_SEND);
             kern_return_t kr = bootstrap_register(bootstrap_port, EDEN_SUI_SERVICE_NAME, svc);
-            fprintf(stderr, "SYSTEMUISERVER: registered %s kr=%d port=%u\n", EDEN_SUI_SERVICE_NAME, (int)kr, svc);
+            fprintf(stderr, "SYSTEMUISERVER: registered %s kr=%d port=%u\n", EDEN_SUI_SERVICE_NAME,
+                    (int)kr, svc);
         }
     } else {
         fprintf(stderr, "SYSTEMUISERVER: checked in %s port=%u\n", EDEN_SUI_SERVICE_NAME, svc);
@@ -3606,13 +3955,15 @@ int main(int argc, char **argv)
         } u;
         memset(&u, 0, sizeof(u));
         mach_port_t rp = mig_get_reply_port();
-        u.req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+        u.req.header.msgh_bits =
+            MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
         u.req.header.msgh_size = sizeof(u.req);
         u.req.header.msgh_remote_port = g_carender;
         u.req.header.msgh_local_port = rp;
         u.req.header.msgh_id = CA_MSG_DESKTOP_CONTROL;
         u.req.action = CA_DESKTOP_ACT_QUERY;
-        if (mach_msg(&u.req.header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
+        if (mach_msg(&u.req.header,
+                     MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
                      sizeof(u.req), sizeof(u), rp, 2000, MACH_PORT_NULL) == KERN_SUCCESS &&
             u.rep.disp_width > 0 && u.rep.disp_height > 0) {
             g_disp_w_px = (int)u.rep.disp_width;
@@ -3621,20 +3972,21 @@ int main(int argc, char **argv)
     }
 
     double backing_scale = 1.0;
-    if (SLSGetDisplayBackingScaleFactor(0, &backing_scale) == kSLSErrorSuccess && backing_scale >= 1.5) {
-        g_scale = 2.0;
-        g_scale_i = 2;
+    if (SLSGetDisplayBackingScaleFactor(0, &backing_scale) == kSLSErrorSuccess &&
+        backing_scale >= 1.5) {
+        g_scale = hm_clamp_scale(2.0);
     } else {
-        g_scale = 1.0;
-        g_scale_i = 1;
+        g_scale = hm_clamp_scale(1.0);
     }
+    g_scale_i = (int)llround(g_scale);
 
     /* Keep all internal layout & hit-test coordinates in logical points;
      * scale to physical pixels at the SkyLight window/shape/move/flush boundary. */
-    g_disp_w = g_disp_w_px / g_scale_i;
-    g_disp_h = g_disp_h_px / g_scale_i;
+    g_disp_w = (int)llround(hm_px_to_pt((double)g_disp_w_px, g_scale));
+    g_disp_h = (int)llround(hm_px_to_pt((double)g_disp_h_px, g_scale));
     g_strip_x = g_disp_w - SUI_STRIP_W;
-    if (g_strip_x < 0) g_strip_x = 0;
+    if (g_strip_x < 0)
+        g_strip_x = 0;
 
     /* Create menu bar strip window (retry briefly if SkyLightServer is busy on first frame) */
     CGRect localR = CGRectMake(0, 0, SUI_STRIP_W * g_scale_i, SUI_STRIP_H * g_scale_i);
@@ -3642,7 +3994,9 @@ int main(int argc, char **argv)
         g_cid = SLSMainConnectionID();
         CGSRegionRef rgn = NULL;
         if (g_cid != 0 && SLSNewRegionWithRect(&localR, &rgn) == kSLSErrorSuccess && rgn) {
-            if (SLSNewWindow(g_cid, 2, (float)(g_strip_x * g_scale_i), 0.0f, rgn, &g_wid) == kSLSErrorSuccess && g_wid != 0) {
+            if (SLSNewWindow(g_cid, 2, (float)(g_strip_x * g_scale_i), 0.0f, rgn, &g_wid) ==
+                    kSLSErrorSuccess &&
+                g_wid != 0) {
                 SLSReleaseRegion(rgn);
                 break;
             }
@@ -3651,13 +4005,17 @@ int main(int argc, char **argv)
         usleep(200000);
     }
     if (g_cid == 0 || g_wid == 0) {
-        fprintf(stderr, "SYSTEMUISERVER: SLSNewWindow failed (cid=%u wid=%u); exiting\n", g_cid, g_wid);
+        fprintf(stderr, "SYSTEMUISERVER: SLSNewWindow failed (cid=%u wid=%u); exiting\n", g_cid,
+                g_wid);
         return 1;
     }
 
     g_surf_attached = 0;
     for (int attempt = 0; attempt < 6 && !g_stop; attempt++) {
-        if (g_surf) { CFRelease(g_surf); g_surf = NULL; }
+        if (g_surf) {
+            CFRelease(g_surf);
+            g_surf = NULL;
+        }
         g_surf = sui_create_surface(SUI_STRIP_W * g_scale_i, SUI_STRIP_H * g_scale_i);
         if (g_surf && sui_sls_set_surface(g_wid, g_surf) == 0) {
             g_surf_attached = 1;
@@ -3681,8 +4039,10 @@ int main(int argc, char **argv)
     CGRect popR = CGRectMake(0, 0, SUI_POP_W * g_scale_i, SUI_POP_H * g_scale_i);
     CGSRegionRef prgn = NULL;
     if (SLSNewRegionWithRect(&popR, &prgn) == kSLSErrorSuccess && prgn) {
-        if (SLSNewWindow(g_cid, 2, (float)((g_disp_w - SUI_POP_W - 8) * g_scale_i), (float)((SUI_STRIP_H + 4) * g_scale_i),
-                         prgn, &g_pop_wid) == kSLSErrorSuccess && g_pop_wid != 0) {
+        if (SLSNewWindow(g_cid, 2, (float)((g_disp_w - SUI_POP_W - 8) * g_scale_i),
+                         (float)((SUI_STRIP_H + 4) * g_scale_i), prgn,
+                         &g_pop_wid) == kSLSErrorSuccess &&
+            g_pop_wid != 0) {
             g_pop_surf = sui_create_surface(SUI_POP_W * g_scale_i, SUI_POP_H * g_scale_i);
             if (g_pop_surf && sui_sls_set_surface(g_pop_wid, g_pop_surf) == 0) {
                 g_pop_surf_attached = 1;
@@ -3698,8 +4058,10 @@ int main(int argc, char **argv)
         CGRect menuR = CGRectMake(0, 0, SUI_MENU_W * g_scale_i, SUI_MENU_H * g_scale_i);
         CGSRegionRef mrgn = NULL;
         if (SLSNewRegionWithRect(&menuR, &mrgn) == kSLSErrorSuccess && mrgn) {
-            if (SLSNewWindow(g_cid, 2, (float)(4 * g_scale_i), (float)((SUI_STRIP_H + 2) * g_scale_i),
-                             mrgn, &g_menu_wid) == kSLSErrorSuccess && g_menu_wid != 0) {
+            if (SLSNewWindow(g_cid, 2, (float)(4 * g_scale_i),
+                             (float)((SUI_STRIP_H + 2) * g_scale_i), mrgn,
+                             &g_menu_wid) == kSLSErrorSuccess &&
+                g_menu_wid != 0) {
                 g_menu_surf = sui_create_surface(SUI_MENU_W * g_scale_i, SUI_MENU_H * g_scale_i);
                 g_menu_surf_h = SUI_MENU_H;
                 if (g_menu_surf && sui_sls_set_surface(g_menu_wid, g_menu_surf) == 0) {
@@ -3712,9 +4074,12 @@ int main(int argc, char **argv)
         CGRect subR = CGRectMake(0, 0, SUI_SUBMENU_W * g_scale_i, SUI_SUBMENU_H * g_scale_i);
         CGSRegionRef srgn = NULL;
         if (SLSNewRegionWithRect(&subR, &srgn) == kSLSErrorSuccess && srgn) {
-            if (SLSNewWindow(g_cid, 2, (float)(200 * g_scale_i), (float)((SUI_STRIP_H + 2) * g_scale_i),
-                             srgn, &g_submenu_wid) == kSLSErrorSuccess && g_submenu_wid != 0) {
-                g_submenu_surf = sui_create_surface(SUI_SUBMENU_W * g_scale_i, SUI_SUBMENU_H * g_scale_i);
+            if (SLSNewWindow(g_cid, 2, (float)(200 * g_scale_i),
+                             (float)((SUI_STRIP_H + 2) * g_scale_i), srgn,
+                             &g_submenu_wid) == kSLSErrorSuccess &&
+                g_submenu_wid != 0) {
+                g_submenu_surf =
+                    sui_create_surface(SUI_SUBMENU_W * g_scale_i, SUI_SUBMENU_H * g_scale_i);
                 g_submenu_surf_h = SUI_SUBMENU_H;
                 if (g_submenu_surf && sui_sls_set_surface(g_submenu_wid, g_submenu_surf) == 0) {
                     sui_sls_set_attrs(g_submenu_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 27, 0);
@@ -3733,10 +4098,9 @@ int main(int argc, char **argv)
     (void)notify_register_check("org.edenos.harmony.themeChanged", &g_harmony_notify_tok);
     CFNotificationCenterRef dist = CFNotificationCenterGetDistributedCenter();
     if (dist != NULL) {
-        CFNotificationCenterAddObserver(
-            dist, NULL, sui_theme_changed_cb,
-            CFSTR("AppleInterfaceThemeChangedNotification"),
-            NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+        CFNotificationCenterAddObserver(dist, NULL, sui_theme_changed_cb,
+                                        CFSTR("AppleInterfaceThemeChangedNotification"), NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
     }
 
     {
@@ -3757,9 +4121,11 @@ int main(int argc, char **argv)
     sui_render_locked();
     pthread_mutex_unlock(&g_lock);
 
-    fprintf(stderr, "SYSTEMUISERVER: ready pid=%d strip=(%d,0 %dx%d) scale=%.1f dark=%d clock=\"%s\" net=%d wifi=%d vol=%.2f menus=%d\n",
-            (int)getpid(), g_strip_x, SUI_STRIP_W, SUI_STRIP_H, g_scale,
-            g_dark_mode, g_clock_str, g_net_up, g_wifi_up, g_audio_vol, g_mb_title_count);
+    fprintf(stderr,
+            "SYSTEMUISERVER: ready pid=%d strip=(%d,0 %dx%d) scale=%.1f dark=%d clock=\"%s\" "
+            "net=%d wifi=%d vol=%.2f menus=%d\n",
+            (int)getpid(), g_strip_x, SUI_STRIP_W, SUI_STRIP_H, g_scale, g_dark_mode, g_clock_str,
+            g_net_up, g_wifi_up, g_audio_vol, g_mb_title_count);
 
     pthread_t ipc_th;
     if (svc != MACH_PORT_NULL) {
@@ -3771,7 +4137,8 @@ int main(int argc, char **argv)
         kCFAllocatorDefault, kIOHIDEventSystemClientTypeMonitor, NULL);
     if (hid != NULL) {
         IOHIDEventSystemClientRegisterEventCallback(hid, sui_hid_cb, NULL, NULL);
-        IOHIDEventSystemClientScheduleWithRunLoop(hid, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode);
+        IOHIDEventSystemClientScheduleWithRunLoop(hid, CFRunLoopGetCurrent(),
+                                                  kCFRunLoopDefaultMode);
     }
 
     /* Minute-boundary clock update loop (no busy-polling) */
@@ -3780,7 +4147,8 @@ int main(int argc, char **argv)
         NSAutoreleasePool *loop_pool = [[NSAutoreleasePool alloc] init];
         time_t now = time(NULL);
         int secs_to_min = 60 - (int)(now % 60);
-        if (secs_to_min <= 0 || secs_to_min > 60) secs_to_min = 60;
+        if (secs_to_min <= 0 || secs_to_min > 60)
+            secs_to_min = 60;
         double wait_s = (secs_to_min < 1) ? (double)secs_to_min : 0.25;
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, wait_s, false);
         if (g_stop) {
@@ -3822,8 +4190,10 @@ int main(int argc, char **argv)
             if (g_active_submenu_row >= 0)
                 sui_render_submenu_locked();
             pthread_mutex_unlock(&g_lock);
-            fprintf(stderr, "SYSTEMUISERVER: synced live Harmony state dark=%d family=%u accent=%u blur=%u\n",
-                    cur_dark, cur_fam, cur_acc, cur_blur);
+            fprintf(
+                stderr,
+                "SYSTEMUISERVER: synced live Harmony state dark=%d family=%u accent=%u blur=%u\n",
+                cur_dark, cur_fam, cur_acc, cur_blur);
             need_render = 1;
         }
 
@@ -3870,15 +4240,24 @@ int main(int argc, char **argv)
         [loop_pool release];
     }
 
-    if (hid != NULL) CFRelease(hid);
-    if (g_submenu_wid != 0) SLSOrderWindow(g_cid, g_submenu_wid, kCGSOrderOut, 0);
-    if (g_submenu_surf) CFRelease(g_submenu_surf);
-    if (g_menu_wid != 0) SLSOrderWindow(g_cid, g_menu_wid, kCGSOrderOut, 0);
-    if (g_menu_surf) CFRelease(g_menu_surf);
-    if (g_pop_wid != 0) SLSOrderWindow(g_cid, g_pop_wid, kCGSOrderOut, 0);
-    if (g_pop_surf) CFRelease(g_pop_surf);
+    if (hid != NULL)
+        CFRelease(hid);
+    if (g_submenu_wid != 0)
+        SLSOrderWindow(g_cid, g_submenu_wid, kCGSOrderOut, 0);
+    if (g_submenu_surf)
+        CFRelease(g_submenu_surf);
+    if (g_menu_wid != 0)
+        SLSOrderWindow(g_cid, g_menu_wid, kCGSOrderOut, 0);
+    if (g_menu_surf)
+        CFRelease(g_menu_surf);
+    if (g_pop_wid != 0)
+        SLSOrderWindow(g_cid, g_pop_wid, kCGSOrderOut, 0);
+    if (g_pop_surf)
+        CFRelease(g_pop_surf);
     SLSOrderWindow(g_cid, g_wid, kCGSOrderOut, 0);
-    if (g_surf) CFRelease(g_surf);
-    if (g_dead_port != MACH_PORT_NULL) mach_port_destroy(mach_task_self(), g_dead_port);
+    if (g_surf)
+        CFRelease(g_surf);
+    if (g_dead_port != MACH_PORT_NULL)
+        mach_port_destroy(mach_task_self(), g_dead_port);
     return 0;
 }

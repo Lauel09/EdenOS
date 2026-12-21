@@ -13,7 +13,7 @@ Updated: 2026-12-21. **Director & workers: read this file + `HARD-BLOCKERS.md` +
 Dispatch these **first** whenever a slot is free:
 1. **`P0-LIVE-8`** — `amd64` `SkyLightServer`/`loginwindow` display-ready race (`disp=0x0` -> `1280x800` fallback on `1920x1080`; `IOSurfaceRoot`/`set_surface` half DONE).
 2. **`P0-LIVE-6` + `P0-LIVE-14`** — `loginwindow` Lock Screen pointer shielding & valid `eden` password unlock (`QA-01`, `QA-33`).
-3. **`P0-LIVE-12` (`QA-31` + `QA-45`)** — Top-bar Eden/App/File menu click `SIGSEGV` across frontmost & background apps (`SystemUIServer`/`AppKit`).
+3. **`P0-LIVE-12` (`QA-31` + `QA-45` + `QA-46`)** — Top-bar Eden/App/File/Clock click `SIGSEGV` (`SystemUIServer` half DONE; confirm cross-app `AppKit` half with Slot #2).
 4. **`P0-LIVE-5` + `P0-LIVE-15`** — `Alacritty.app` blank window / `Cmd+C` dual `SIGSEGV` (`QA-37`) + stop staging test harnesses in `/Applications` (`P0-LIVE-5a` Dock filter DONE).
 5. **`P0-LIVE-11`** — Resolution- & HiDPI-independent desktop across `1280x800@1x`, `1920x1080@1x`, `2560x1600@2x` (`arm64` + `amd64`).
 
