@@ -13,7 +13,10 @@
 #import <ifaddrs.h>
 #import <math.h>
 #import <net/if.h>
+#import <net/if_media.h>
 #import <netinet/in.h>
+#import <sys/ioctl.h>
+#import <sys/socket.h>
 #import <notify.h>
 #import <pwd.h>
 #import <signal.h>
@@ -780,20 +783,46 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
 }
 
 - (BOOL)applyDisplayMode:(SSDisplayModeInfo *)mode error:(NSString **)outError {
-    if (!mode) {
+    if (!mode || mode.width == 0 || mode.height == 0) {
         if (outError)
             *outError = @"Invalid display mode.";
         return NO;
     }
     CGDirectDisplayID disp = [self mainDisplayID];
     BOOL applied = YES;
-    if (mode.hasNativeMode && mode.nativeMode != NULL) {
-        CGError err = CGDisplaySetDisplayMode(disp, mode.nativeMode, NULL);
-        if (err != kCGErrorSuccess) {
-            applied = NO;
-            if (outError) {
-                *outError = [NSString
-                    stringWithFormat:@"CGDisplaySetDisplayMode returned error %d", (int)err];
+    if (disp != kCGNullDirectDisplay) {
+        CGDisplayModeRef targetNative = NULL;
+        BOOL ownedTarget = NO;
+        if (mode.hasNativeMode && mode.nativeMode != NULL) {
+            targetNative = mode.nativeMode;
+        } else {
+            CFArrayRef allModes = CGDisplayCopyAllDisplayModes(disp, NULL);
+            if (allModes) {
+                CFIndex n = CFArrayGetCount(allModes);
+                for (CFIndex i = 0; i < n; i++) {
+                    CGDisplayModeRef cand = (CGDisplayModeRef)CFArrayGetValueAtIndex(allModes, i);
+                    if (cand && CGDisplayModeGetWidth(cand) == mode.width &&
+                        CGDisplayModeGetHeight(cand) == mode.height) {
+                        targetNative = CGDisplayModeRetain(cand);
+                        ownedTarget = YES;
+                        break;
+                    }
+                }
+                CFRelease(allModes);
+            }
+        }
+        if (targetNative != NULL) {
+            CGError err = CGDisplaySetDisplayMode(disp, targetNative, NULL);
+            if (err != kCGErrorSuccess) {
+                applied = NO;
+                if (outError) {
+                    *outError = [NSString
+                        stringWithFormat:@"Display mode not supported by hardware (error %d)",
+                                         (int)err];
+                }
+            }
+            if (ownedTarget) {
+                CGDisplayModeRelease(targetNative);
             }
         }
     }
@@ -1128,36 +1157,144 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
     return router;
 }
 
+static BOOL SSIsLinkMediaActive(const char *ifname) {
+    if (!ifname || ifname[0] == '\0')
+        return NO;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0)
+        return NO;
+    struct ifmediareq ifmr;
+    memset(&ifmr, 0, sizeof(ifmr));
+    strlcpy(ifmr.ifm_name, ifname, sizeof(ifmr.ifm_name));
+    BOOL active = NO;
+    if (ioctl(fd, SIOCGIFMEDIA, &ifmr) == 0) {
+        if ((ifmr.ifm_status & IFM_AVALID) && (ifmr.ifm_status & IFM_ACTIVE)) {
+            active = YES;
+        }
+    }
+    close(fd);
+    return active;
+}
+
+static BOOL SSIsPhysicalInterfaceName(NSString *name) {
+    return ([name hasPrefix:@"en"] || [name hasPrefix:@"eth"] || [name hasPrefix:@"wlan"]);
+}
+
 - (NSArray<SSNetInterfaceInfo *> *)activeNetworkInterfaces {
-    NSMutableArray<SSNetInterfaceInfo *> *result = [NSMutableArray array];
-    NSString *router = [self globalRouterAddress];
+    NSMutableDictionary<NSString *, SSNetInterfaceInfo *> *byName =
+        [NSMutableDictionary dictionary];
+    NSString *globalRouter = [self globalRouterAddress];
+    SCDynamicStoreRef store =
+        SCDynamicStoreCreate(kCFAllocatorDefault, CFSTR("SystemSettings"), NULL, NULL);
 
     struct ifaddrs *ifap = NULL;
     if (getifaddrs(&ifap) == 0 && ifap != NULL) {
         for (struct ifaddrs *ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
-            if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET)
+            if (!ifa->ifa_name || !ifa->ifa_addr)
                 continue;
-            if (!ifa->ifa_name)
+            NSString *name = [NSString stringWithUTF8String:ifa->ifa_name];
+            if (name.length == 0)
                 continue;
-            char ipBuf[INET_ADDRSTRLEN] = {0};
-            char maskBuf[INET_ADDRSTRLEN] = {0};
-            struct sockaddr_in *sin = (struct sockaddr_in *)ifa->ifa_addr;
-            inet_ntop(AF_INET, &sin->sin_addr, ipBuf, sizeof(ipBuf));
-            if (ifa->ifa_netmask && ifa->ifa_netmask->sa_family == AF_INET) {
-                struct sockaddr_in *smask = (struct sockaddr_in *)ifa->ifa_netmask;
-                inet_ntop(AF_INET, &smask->sin_addr, maskBuf, sizeof(maskBuf));
+            sa_family_t fam = ifa->ifa_addr->sa_family;
+            BOOL isPhysical = SSIsPhysicalInterfaceName(name);
+            if (fam != AF_INET && !(fam == AF_LINK && isPhysical)) {
+                continue;
             }
-            SSNetInterfaceInfo *info = [[SSNetInterfaceInfo alloc] init];
-            info.name = [NSString stringWithUTF8String:ifa->ifa_name];
-            info.ipv4Address = [NSString stringWithUTF8String:ipBuf];
-            info.netmask = maskBuf[0] ? [NSString stringWithUTF8String:maskBuf] : @"255.255.255.0";
-            info.router = [info.name hasPrefix:@"lo"] ? @"—" : router;
-            info.active = ((ifa->ifa_flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING));
-            [result addObject:info];
+
+            SSNetInterfaceInfo *info = byName[name];
+            if (!info) {
+                info = [[SSNetInterfaceInfo alloc] init];
+                info.name = name;
+                info.ipv4Address = @"No IPv4 assigned";
+                info.netmask = @"—";
+                info.router = [name hasPrefix:@"lo"] ? @"—" : globalRouter;
+                info.active = NO;
+                byName[name] = info;
+            }
+
+            if ((ifa->ifa_flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING)) {
+                info.active = YES;
+            }
+            if (isPhysical && !info.active && SSIsLinkMediaActive(ifa->ifa_name)) {
+                info.active = YES;
+            }
+
+            if (fam == AF_INET) {
+                char ipBuf[INET_ADDRSTRLEN] = {0};
+                char maskBuf[INET_ADDRSTRLEN] = {0};
+                struct sockaddr_in *sin = (struct sockaddr_in *)ifa->ifa_addr;
+                if (inet_ntop(AF_INET, &sin->sin_addr, ipBuf, sizeof(ipBuf)) && ipBuf[0]) {
+                    info.ipv4Address = [NSString stringWithUTF8String:ipBuf];
+                }
+                if (ifa->ifa_netmask && ifa->ifa_netmask->sa_family == AF_INET) {
+                    struct sockaddr_in *smask = (struct sockaddr_in *)ifa->ifa_netmask;
+                    if (inet_ntop(AF_INET, &smask->sin_addr, maskBuf, sizeof(maskBuf)) &&
+                        maskBuf[0]) {
+                        info.netmask = [NSString stringWithUTF8String:maskBuf];
+                    }
+                }
+                if ([info.netmask isEqualToString:@"—"]) {
+                    info.netmask = @"255.255.255.0";
+                }
+            }
         }
         freeifaddrs(ifap);
     }
-    return result;
+
+    /* Enrich any physical interface lacking AF_INET from SCDynamicStore if available. */
+    if (store) {
+        for (NSString *name in byName) {
+            SSNetInterfaceInfo *info = byName[name];
+            if ([name hasPrefix:@"lo"])
+                continue;
+            NSString *scKey = [NSString stringWithFormat:@"State:/Network/Interface/%@/IPv4", name];
+            CFStringRef cfKey = SSCFStringCreateFromNS(scKey);
+            if (cfKey) {
+                CFPropertyListRef scVal = SCDynamicStoreCopyValue(store, cfKey);
+                CFRelease(cfKey);
+                if (scVal) {
+                    if (CFGetTypeID(scVal) == CFDictionaryGetTypeID()) {
+                        if ([info.ipv4Address hasPrefix:@"No IPv4"]) {
+                            CFTypeRef addrs =
+                                CFDictionaryGetValue((CFDictionaryRef)scVal, CFSTR("Addresses"));
+                            NSArray<NSString *> *list =
+                                (addrs && CFGetTypeID(addrs) == CFArrayGetTypeID())
+                                    ? SSNSStringArrayFromCF((CFArrayRef)addrs)
+                                    : @[];
+                            if (list.count > 0) {
+                                info.ipv4Address = list[0];
+                                info.active = YES;
+                            }
+                        }
+                        CFTypeRef rVal =
+                            CFDictionaryGetValue((CFDictionaryRef)scVal, CFSTR("Router"));
+                        if (rVal && CFGetTypeID(rVal) == CFStringGetTypeID()) {
+                            NSString *r = SSNSStringFromCF((CFStringRef)rVal);
+                            if (r.length > 0)
+                                info.router = r;
+                        }
+                    }
+                    CFRelease(scVal);
+                }
+            }
+        }
+        CFRelease(store);
+    }
+
+    NSArray<SSNetInterfaceInfo *> *sorted =
+        [[byName allValues] sortedArrayUsingComparator:^NSComparisonResult(SSNetInterfaceInfo *a,
+                                                                           SSNetInterfaceInfo *b) {
+            BOOL aLo = [a.name hasPrefix:@"lo"];
+            BOOL bLo = [b.name hasPrefix:@"lo"];
+            if (aLo != bLo)
+                return aLo ? NSOrderedDescending : NSOrderedAscending;
+            BOOL aPhys = SSIsPhysicalInterfaceName(a.name);
+            BOOL bPhys = SSIsPhysicalInterfaceName(b.name);
+            if (aPhys != bPhys)
+                return aPhys ? NSOrderedAscending : NSOrderedDescending;
+            return [a.name compare:b.name options:NSNumericSearch];
+        }];
+    return sorted;
 }
 
 - (NSDictionary *)_readDNSDictionary {
@@ -2097,6 +2234,66 @@ static int SSRunEdenAuth(NSArray<NSString *> *args, NSString *stdinPassword, NSS
         return NO;
     }
     return YES;
+}
+
+/* ========================================================================= */
+/* 8. Privacy & Security (Opt-In by default — all OFF unless enabled)        */
+/* ========================================================================= */
+
+- (BOOL)_harmonyOptInBoolForKey:(CFStringRef)key {
+    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFPropertyListRef val = CFPreferencesCopyValue(
+        key, CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    BOOL enabled = NO;
+    if (val) {
+        if (CFGetTypeID(val) == CFBooleanGetTypeID()) {
+            enabled = CFBooleanGetValue((CFBooleanRef)val) ? YES : NO;
+        }
+        CFRelease(val);
+    }
+    return enabled;
+}
+
+- (BOOL)_setHarmonyOptInBool:(BOOL)enabled forKey:(CFStringRef)key {
+    CFPreferencesSetValue(key, enabled ? kCFBooleanTrue : kCFBooleanFalse,
+                          CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    return YES;
+}
+
+- (BOOL)isLocalAIEnabled {
+    return [self _harmonyOptInBoolForKey:CFSTR("EnableLocalAI")];
+}
+
+- (BOOL)setLocalAIEnabled:(BOOL)enabled {
+    return [self _setHarmonyOptInBool:enabled forKey:CFSTR("EnableLocalAI")];
+}
+
+- (BOOL)isLocationServicesEnabled {
+    return [self _harmonyOptInBoolForKey:CFSTR("EnableLocationServices")];
+}
+
+- (BOOL)setLocationServicesEnabled:(BOOL)enabled {
+    return [self _setHarmonyOptInBool:enabled forKey:CFSTR("EnableLocationServices")];
+}
+
+- (BOOL)isDiagnosticsTelemetryEnabled {
+    return [self _harmonyOptInBoolForKey:CFSTR("EnableDiagnosticsTelemetry")];
+}
+
+- (BOOL)setDiagnosticsTelemetryEnabled:(BOOL)enabled {
+    return [self _setHarmonyOptInBool:enabled forKey:CFSTR("EnableDiagnosticsTelemetry")];
+}
+
+- (BOOL)isCloudSyncEnabled {
+    return [self _harmonyOptInBoolForKey:CFSTR("EnableCloudSync")];
+}
+
+- (BOOL)setCloudSyncEnabled:(BOOL)enabled {
+    return [self _setHarmonyOptInBool:enabled forKey:CFSTR("EnableCloudSync")];
 }
 
 @end

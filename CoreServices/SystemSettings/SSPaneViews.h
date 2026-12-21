@@ -43,3 +43,6 @@
 
 @interface SSUsersPaneController : SSBasePaneController
 @end
+
+@interface SSPrivacyPaneController : SSBasePaneController
+@end

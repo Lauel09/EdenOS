@@ -143,4 +143,14 @@
                   newPassword:(NSString *)newPassword
                         error:(NSString **)outError;
 
+/* 8. Privacy & Security (Opt-In by default — all OFF unless explicitly enabled) */
+- (BOOL)isLocalAIEnabled;
+- (BOOL)setLocalAIEnabled:(BOOL)enabled;
+- (BOOL)isLocationServicesEnabled;
+- (BOOL)setLocationServicesEnabled:(BOOL)enabled;
+- (BOOL)isDiagnosticsTelemetryEnabled;
+- (BOOL)setDiagnosticsTelemetryEnabled:(BOOL)enabled;
+- (BOOL)isCloudSyncEnabled;
+- (BOOL)setCloudSyncEnabled:(BOOL)enabled;
+
 @end

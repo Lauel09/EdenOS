@@ -247,7 +247,7 @@ PY
     forbid "Zero kernel panics" "panic\(|Kernel panic|Debugger called:"
     check  "Zero ReportCrash corpses" "^CRASH_COUNT=0$"
     check  "GUI shell window + minSize 780x540" "^SS_GUI_SMOKE_WINDOW=PASS"
-    check  "GUI shell all 7 panes + URL scheme" "^SS_GUI_SMOKE_PANES=PASS count=7/7"
+    check  "GUI shell all 8 panes + URL scheme" "^SS_GUI_SMOKE_PANES=PASS count=8/8"
     check  "GUI shell live search filter" "^SS_GUI_SMOKE_SEARCH=PASS"
     check  "GUI shell 15s revert timer" "^SS_GUI_SMOKE_REVERT_TIMER=PASS"
     check  "GUI smoke exit code 0" "^GUI_SMOKE_RC=0$"
@@ -257,12 +257,15 @@ PY
     check  "Pane 2: Wallpaper pref roundtrip" "PASS  WALLPAPER_PREF_ROUNDTRIP"
     check  "Pane 3: Displays mode enum" "PASS  DISPLAYS_MODE_ENUM"
     check  "Pane 3: Displays HiDPI & 15s revert" "PASS  DISPLAYS_HIDPI_AND_15S_REVERT"
+    check  "Pane 3: Displays Apply Mode non-crash" "PASS  DISPLAYS_APPLY_MODE_NO_CRASH"
     check  "Pane 4: Sound CoreAudio roundtrip" "PASS  SOUND_COREAUDIO_ROUNDTRIP"
     check  "Pane 5: Network interfaces & Wi-Fi" "PASS  NETWORK_INTERFACES_AND_WIFI"
+    check  "Pane 5: Network en0 enumerated" "PASS  NETWORK_EN0_ENUM"
     check  "Pane 5: Network DNS->resolv.conf roundtrip" "PASS  NETWORK_DNS_RESOLV_ROUNDTRIP"
     check  "Pane 6: HID settings roundtrip (eden-hidd)" "PASS  HID_SETTINGS_ROUNDTRIP"
     check  "Pane 7: Users identity" "PASS  USERS_IDENTITY"
     check  "Pane 7: Users autoLoginUser & eden-auth" "PASS  USERS_AUTOLOGIN_AND_EDEN_AUTH"
+    check  "Pane 8: Privacy & Security defaults OFF" "PASS  PRIVACY_OPT_IN_DEFAULTS_OFF"
     check  "Probe overall ALL PASS" "HB-P7-SYSTEM-SETTINGS-PROBE: FAILS=0 \(ALL PASS\)"
     check  "Probe exit code 0" "^PROBE_RC=0$"
     return "$fails"
@@ -290,7 +293,9 @@ run_arm64() {
         -device ahci,id=ahci0 \
         -drive "if=none,id=root,format=raw,file=$dir/system-settings.hfs.img" \
         -device ide-hd,drive=root,bus=ahci0.0 \
-        -device virtio-rng-device -snapshot -display none \
+        -device virtio-rng-device \
+        -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
+        -snapshot -display none \
         -serial stdio -monitor none -no-reboot || true
     release_bootslot
 
@@ -320,6 +325,7 @@ run_amd64() {
     run_qemu_guest amd64 "$dir/serial.log" "$dir/qemu.stderr" "$AMD64_TIMEOUT" \
         qemu-system-x86_64 -M q35 -cpu Penryn -m 2G -accel tcg \
         -device virtio-rng-pci \
+        -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
         -drive "file=$dir/system-settings.esp.img,format=raw,file.locking=off" \
         -drive "file=$dir/system-settings.hfs.img,format=raw,file.locking=off" \
         -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64" \

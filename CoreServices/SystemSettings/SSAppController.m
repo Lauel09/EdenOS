@@ -331,7 +331,19 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     ];
     pUsers.controllerClass = [SSUsersPaneController class];
 
-    self.allPanes = @[ pAbout, pAppear, pDisp, pSound, pNet, pKB, pUsers ];
+    SSPaneDescriptor *pPrivacy = [[SSPaneDescriptor alloc] init];
+    pPrivacy.identifier = @"privacy";
+    pPrivacy.title = @"Privacy & Security";
+    pPrivacy.symbolName = @"lock.fill";
+    pPrivacy.iconGlyph = @"P";
+    pPrivacy.iconTint = [NSColor systemBlueColor];
+    pPrivacy.keywords = @[
+        @"privacy", @"security", @"ai", @"foundationmodels", @"on-device", @"location",
+        @"diagnostics", @"telemetry", @"cloud", @"sync", @"opt-in"
+    ];
+    pPrivacy.controllerClass = [SSPrivacyPaneController class];
+
+    self.allPanes = @[ pAbout, pAppear, pDisp, pSound, pNet, pKB, pUsers, pPrivacy ];
 }
 
 - (NSString *)_normalizePaneID:(NSString *)raw {
@@ -361,6 +373,10 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
         return @"keyboard";
     if ([s containsString:@"user"] || [s containsString:@"account"] || [s containsString:@"login"])
         return @"users";
+    if ([s containsString:@"privacy"] || [s containsString:@"security"] ||
+        [s containsString:@"telemetry"] || [s containsString:@"location"] ||
+        [s containsString:@"cloud"])
+        return @"privacy";
     return @"about";
 }
 
@@ -851,14 +867,15 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     if (!winOk)
         fails++;
 
-    /* 2. Exercise all 7 panes via pane name + URL scheme */
+    /* 2. Exercise all 8 panes via pane name + URL scheme */
     NSArray<NSString *> *targets = @[
         @"about", @"x-apple.systempreferences:com.apple.preference.appearance",
         @"x-apple.systempreferences:com.apple.preference.displays",
         @"x-apple.systempreferences:com.apple.preference.sound",
         @"x-apple.systempreferences:com.apple.preference.network",
         @"x-apple.systempreferences:com.apple.preference.keyboard",
-        @"x-apple.systempreferences:com.apple.preference.users"
+        @"x-apple.systempreferences:com.apple.preference.users",
+        @"x-apple.systempreferences:com.apple.preference.security"
     ];
     int panesBuilt = 0;
     for (NSString *t in targets) {
@@ -866,18 +883,20 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
             panesBuilt++;
         }
     }
-    printf("SS_GUI_SMOKE_PANES=%s count=%d/7\n", (panesBuilt == 7) ? "PASS" : "FAIL", panesBuilt);
-    if (panesBuilt != 7)
+    printf("SS_GUI_SMOKE_PANES=%s count=%d/8\n", (panesBuilt == 8) ? "PASS" : "FAIL", panesBuilt);
+    if (panesBuilt != 8)
         fails++;
 
     /* 3. Exercise live search filtering */
     NSArray *dnsMatches = [self filteredPanesForQuery:@"dns"];
     NSArray *volMatches = [self filteredPanesForQuery:@"volume"];
     NSArray *hidMatches = [self filteredPanesForQuery:@"scroll"];
-    BOOL searchOk = (dnsMatches.count == 1 && volMatches.count == 1 && hidMatches.count == 1);
-    printf("SS_GUI_SMOKE_SEARCH=%s dns=%lu vol=%lu hid=%lu\n", searchOk ? "PASS" : "FAIL",
+    NSArray *privMatches = [self filteredPanesForQuery:@"telemetry"];
+    BOOL searchOk = (dnsMatches.count == 1 && volMatches.count == 1 && hidMatches.count == 1 &&
+                     privMatches.count == 1);
+    printf("SS_GUI_SMOKE_SEARCH=%s dns=%lu vol=%lu hid=%lu priv=%lu\n", searchOk ? "PASS" : "FAIL",
            (unsigned long)dnsMatches.count, (unsigned long)volMatches.count,
-           (unsigned long)hidMatches.count);
+           (unsigned long)hidMatches.count, (unsigned long)privMatches.count);
     if (!searchOk)
         fails++;
 

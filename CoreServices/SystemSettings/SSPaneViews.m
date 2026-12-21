@@ -1060,6 +1060,7 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 @property (nonatomic, assign) NSInteger selectedModeIndex;
 @property (nonatomic, strong) NSSwitch *hidpiSwitch;
 @property (nonatomic, strong) NSTextField *statusLabel;
+@property (nonatomic, copy) NSString *pendingStatusMessage;
 @property (nonatomic, strong) SSFlippedView *revertBanner;
 @property (nonatomic, strong) NSTextField *revertLabel;
 @property (nonatomic, strong) NSTimer *revertTimer;
@@ -1102,16 +1103,20 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     self.previousScale = prevScale;
     self.revertCountdownSeconds = 15;
     self.isRevertTimerActive = YES;
-    self.revertTimer = [NSTimer scheduledTimerWithTimeInterval:1.0
-                                                        target:self
-                                                      selector:@selector(_onRevertTick:)
-                                                      userInfo:nil
-                                                       repeats:YES];
-    [self rebuildUI];
+    NSTimer *timer = [NSTimer timerWithTimeInterval:1.0
+                                             target:self
+                                           selector:@selector(_onRevertTick:)
+                                           userInfo:nil
+                                            repeats:YES];
+    self.revertTimer = timer;
+    [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+    [self scheduleRebuildUI];
 }
 
 - (void)_onRevertTick:(NSTimer *)timer {
     (void)timer;
+    if (!self.isRevertTimerActive)
+        return;
     self.revertCountdownSeconds -= 1;
     if (self.revertCountdownSeconds <= 0) {
         [self revertDisplayChange:nil];
@@ -1127,7 +1132,8 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     (void)sender;
     [self _cancelRevertTimer];
     self.previousMode = nil;
-    [self rebuildUI];
+    self.pendingStatusMessage = @"Display settings confirmed.";
+    [self scheduleRebuildUI];
 }
 
 - (void)revertDisplayChange:(id)sender {
@@ -1143,7 +1149,8 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         [[SSBackend sharedBackend] setDisplayScaleFactor:prevScale];
     }
     self.selectedModeIndex = -1;
-    [self rebuildUI];
+    self.pendingStatusMessage = @"Reverted to previous display settings.";
+    [self scheduleRebuildUI];
 }
 
 - (void)selectResolutionRow:(NSButton *)sender {
@@ -1151,7 +1158,7 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     if (idx < 0 || (NSUInteger)idx >= self.modes.count)
         return;
     self.selectedModeIndex = idx;
-    [self rebuildUI];
+    [self scheduleRebuildUI];
 }
 
 - (void)hidpiSwitchToggled:(NSSwitch *)sender {
@@ -1161,26 +1168,30 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 
 - (void)applySelectedDisplaySettings:(id)sender {
     (void)sender;
+    if (self.modes.count == 0)
+        return;
     NSInteger idx = self.selectedModeIndex;
     if (idx < 0 || (NSUInteger)idx >= self.modes.count)
         idx = 0;
-    if (self.modes.count == 0)
-        return;
+
+    SSDisplayModeInfo *chosen = self.modes[(NSUInteger)idx];
+    double chosenScale =
+        (self.hidpiSwitch && [self.hidpiSwitch state] == NSControlStateValueOn) ? 2.0 : 1.0;
 
     SSDisplayModeInfo *prevMode = [[SSBackend sharedBackend] currentDisplayMode];
     double prevScale = [[SSBackend sharedBackend] displayScaleFactor];
 
-    SSDisplayModeInfo *chosen = self.modes[(NSUInteger)idx];
-    double chosenScale = ([self.hidpiSwitch state] == NSControlStateValueOn) ? 2.0 : 1.0;
-
     NSString *err = nil;
-    [[SSBackend sharedBackend] applyDisplayMode:chosen error:&err];
+    BOOL ok = [[SSBackend sharedBackend] applyDisplayMode:chosen error:&err];
     [[SSBackend sharedBackend] setDisplayScaleFactor:chosenScale];
 
-    [self triggerRevertTimerForPreviousMode:prevMode previousScale:prevScale];
-    if (err && self.statusLabel) {
-        [self.statusLabel setStringValue:err];
+    if (!ok && err.length > 0) {
+        self.pendingStatusMessage = err;
+    } else {
+        self.pendingStatusMessage =
+            [NSString stringWithFormat:@"Applied %@. Confirm within 15s.", [chosen label]];
     }
+    [self triggerRevertTimerForPreviousMode:prevMode previousScale:prevScale];
 }
 
 - (void)rebuildUI {
@@ -1305,8 +1316,10 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     [applyBtn setAction:@selector(applySelectedDisplaySettings:)];
     [ctrlCard addSubview:applyBtn];
 
-    self.statusLabel = SSMakeLabel(NSMakeRect(188, btnY + 5, cardW - 204, 18),
-                                   @"Changes auto-revert in 15s if unconfirmed", 11.0,
+    NSString *statusMsg = self.pendingStatusMessage.length
+                              ? self.pendingStatusMessage
+                              : @"Changes auto-revert in 15s if unconfirmed";
+    self.statusLabel = SSMakeLabel(NSMakeRect(188, btnY + 5, cardW - 204, 18), statusMsg, 11.0,
                                    NSFontWeightRegular, [NSColor secondaryLabelColor]);
     [self.statusLabel setAutoresizingMask:NSViewWidthSizable];
     [ctrlCard addSubview:self.statusLabel];
@@ -1488,6 +1501,7 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 @property (nonatomic, strong) NSTextField *dnsServersField;
 @property (nonatomic, strong) NSTextField *searchDomainsField;
 @property (nonatomic, strong) NSTextField *dnsStatusLabel;
+@property (nonatomic, copy) NSString *pendingDNSStatus;
 @property (nonatomic, strong) NSTextField *wifiStatusLabel;
 @property (nonatomic, strong) NSTextField *wifiSSIDField;
 @property (nonatomic, strong) NSSecureTextField *wifiPassField;
@@ -1513,8 +1527,9 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     NSArray<NSString *> *domains = SSSplitCSVOrSpaces([self.searchDomainsField stringValue]);
     NSString *err = nil;
     BOOL ok = [[SSBackend sharedBackend] setDNSServers:servers searchDomains:domains error:&err];
-    [self.dnsStatusLabel setStringValue:ok ? @"Applied via SCDynamicStore → /etc/resolv.conf."
-                                           : (err ?: @"Failed to update DNS.")];
+    self.pendingDNSStatus =
+        ok ? @"Applied via SCDynamicStore → /etc/resolv.conf." : (err ?: @"Failed to update DNS.");
+    [self.dnsStatusLabel setStringValue:self.pendingDNSStatus];
 }
 
 - (void)resetDNS:(id)sender {
@@ -1522,10 +1537,11 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     NSString *err = nil;
     BOOL ok = [[SSBackend sharedBackend] resetDNSToAutomaticWithError:&err];
     if (ok) {
-        [self rebuildUI];
-        [self.dnsStatusLabel setStringValue:@"Reset DNS to automatic configuration."];
+        self.pendingDNSStatus = @"Reset DNS to automatic configuration.";
+        [self scheduleRebuildUI];
     } else {
-        [self.dnsStatusLabel setStringValue:(err ?: @"Failed to reset DNS.")];
+        self.pendingDNSStatus = (err ?: @"Failed to reset DNS.");
+        [self.dnsStatusLabel setStringValue:self.pendingDNSStatus];
     }
 }
 
@@ -1576,14 +1592,16 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     CGFloat ifCardH = MAX((NSUInteger)1, ifaces.count) * 40.0;
     SSFlippedView *ifCard = SSMakeCard(NSMakeRect(24, y, cardW, ifCardH));
     if (ifaces.count == 0) {
-        [ifCard
-            addSubview:SSMakeLabel(NSMakeRect(16, 10, cardW - 32, 20), @"No active IPv4 interfaces",
-                                   13.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+        [ifCard addSubview:SSMakeLabel(NSMakeRect(16, 10, cardW - 32, 20), @"No active interfaces",
+                                       13.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
     } else {
         for (NSUInteger i = 0; i < ifaces.count; i++) {
             SSNetInterfaceInfo *ni = ifaces[i];
+            BOOL hasIP = (ni.ipv4Address.length > 0 && ![ni.ipv4Address hasPrefix:@"No IPv4"]);
             NSString *val =
-                [NSString stringWithFormat:@"%@  •  Router %@", ni.ipv4Address, ni.router];
+                (hasIP && ni.router.length > 0 && ![ni.router isEqualToString:@"—"])
+                    ? [NSString stringWithFormat:@"%@  •  Router %@", ni.ipv4Address, ni.router]
+                    : (ni.ipv4Address ?: @"No IPv4 assigned");
             SSAddKeyValueRow(ifCard, i * 40.0, cardW,
                              [NSString stringWithFormat:@"%@ (%@)", ni.name,
                                                         ni.active ? @"Connected" : @"Inactive"],
@@ -1633,8 +1651,9 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     [resetDnsBtn setAction:@selector(resetDNS:)];
     [dnsCard addSubview:resetDnsBtn];
 
-    self.dnsStatusLabel = SSMakeLabel(NSMakeRect(268, 103, cardW - 284, 18), @"", 11.0,
-                                      NSFontWeightRegular, [NSColor secondaryLabelColor]);
+    self.dnsStatusLabel =
+        SSMakeLabel(NSMakeRect(268, 103, cardW - 284, 18), self.pendingDNSStatus ?: @"", 11.0,
+                    NSFontWeightRegular, [NSColor secondaryLabelColor]);
     [self.dnsStatusLabel setAutoresizingMask:NSViewWidthSizable];
     [dnsCard addSubview:self.dnsStatusLabel];
 
@@ -2041,6 +2060,148 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 
     [root addSubview:loginCard];
     y += 110.0;
+
+    NSRect f = root.frame;
+    f.size.height = MAX(y, 540.0);
+    root.frame = f;
+}
+
+@end
+
+/* ========================================================================= */
+/* 8. Privacy & Security Pane (Opt-In by Default — Zero Lockdown/Phone-Home) */
+/* ========================================================================= */
+
+@interface SSPrivacyPaneController ()
+@property (nonatomic, strong) NSSwitch *aiSwitch;
+@property (nonatomic, strong) NSSwitch *locationSwitch;
+@property (nonatomic, strong) NSSwitch *telemetrySwitch;
+@property (nonatomic, strong) NSSwitch *cloudSyncSwitch;
+@end
+
+@implementation SSPrivacyPaneController
+
+- (void)toggleLocalAI:(NSSwitch *)sender {
+    BOOL enabled = ([sender state] == NSControlStateValueOn);
+    [[SSBackend sharedBackend] setLocalAIEnabled:enabled];
+    [self scheduleRebuildUI];
+}
+
+- (void)toggleLocationServices:(NSSwitch *)sender {
+    BOOL enabled = ([sender state] == NSControlStateValueOn);
+    [[SSBackend sharedBackend] setLocationServicesEnabled:enabled];
+    [self scheduleRebuildUI];
+}
+
+- (void)toggleDiagnosticsTelemetry:(NSSwitch *)sender {
+    BOOL enabled = ([sender state] == NSControlStateValueOn);
+    [[SSBackend sharedBackend] setDiagnosticsTelemetryEnabled:enabled];
+    [self scheduleRebuildUI];
+}
+
+- (void)toggleCloudSync:(NSSwitch *)sender {
+    BOOL enabled = ([sender state] == NSControlStateValueOn);
+    [[SSBackend sharedBackend] setCloudSyncEnabled:enabled];
+    [self scheduleRebuildUI];
+}
+
+- (void)rebuildUI {
+    [self clearRootSubviews];
+    SSFlippedView *root = (SSFlippedView *)self.rootView;
+    root.fillColor = [SSTheme currentTheme].detailBackground;
+
+    CGFloat w = root.bounds.size.width;
+    CGFloat cardW = w - 48.0;
+    CGFloat y = [self
+        addHeaderToView:root
+                  title:@"Privacy & Security"
+               subtitle:@"Opt-in by default — all AI, location, telemetry, and cloud services "
+                        @"stay off unless you enable them"];
+
+    SSBackend *be = [SSBackend sharedBackend];
+    BOOL aiOn = [be isLocalAIEnabled];
+    BOOL locOn = [be isLocationServicesEnabled];
+    BOOL telOn = [be isDiagnosticsTelemetryEnabled];
+    BOOL cloudOn = [be isCloudSyncEnabled];
+
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Optional Services (Opt-In)", 13.0,
+                                 NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
+
+    CGFloat rowH = 66.0;
+    CGFloat cardH = rowH * 4.0;
+    SSFlippedView *card = SSMakeCard(NSMakeRect(24, y, cardW, cardH));
+
+    /* Row 0: AI & FoundationModels (Local/On-Device) */
+    [card addSubview:SSMakeLabel(NSMakeRect(16, 12, cardW - 88, 20),
+                                 @"AI & FoundationModels (Local/On-Device)", 13.0,
+                                 NSFontWeightMedium, [NSColor labelColor])];
+    [card addSubview:SSMakeLabel(NSMakeRect(16, 34, cardW - 88, 18),
+                                 aiOn ? @"Local on-device inference enabled (no cloud prompts)"
+                                      : @"Off by default. Zero background models or cloud prompts.",
+                                 11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+    self.aiSwitch =
+        SSMakeSwitch(NSMakeRect(cardW - 54, 22, 38, 22), aiOn, self, @selector(toggleLocalAI:));
+    [card addSubview:self.aiSwitch];
+    [card addSubview:SSMakeSeparator(NSMakeRect(16, rowH - 1.0, cardW - 32, 1))];
+
+    /* Row 1: Location Services */
+    CGFloat r1 = rowH;
+    [card addSubview:SSMakeLabel(NSMakeRect(16, r1 + 12, cardW - 88, 20), @"Location Services",
+                                 13.0, NSFontWeightMedium, [NSColor labelColor])];
+    [card
+        addSubview:SSMakeLabel(NSMakeRect(16, r1 + 34, cardW - 88, 18),
+                               locOn ? @"Apps may request device location with your permission"
+                                     : @"Off by default. No app or service accesses your location.",
+                               11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+    self.locationSwitch = SSMakeSwitch(NSMakeRect(cardW - 54, r1 + 22, 38, 22), locOn, self,
+                                       @selector(toggleLocationServices:));
+    [card addSubview:self.locationSwitch];
+    [card addSubview:SSMakeSeparator(NSMakeRect(16, r1 + rowH - 1.0, cardW - 32, 1))];
+
+    /* Row 2: Diagnostics & Telemetry */
+    CGFloat r2 = rowH * 2.0;
+    [card
+        addSubview:SSMakeLabel(NSMakeRect(16, r2 + 12, cardW - 88, 20), @"Diagnostics & Telemetry",
+                               13.0, NSFontWeightMedium, [NSColor labelColor])];
+    [card
+        addSubview:SSMakeLabel(
+                       NSMakeRect(16, r2 + 34, cardW - 88, 18),
+                       telOn ? @"Opted in to share anonymized diagnostic summaries"
+                             : @"Off by default. Zero crash or analytics uploads; logs stay local.",
+                       11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+    self.telemetrySwitch = SSMakeSwitch(NSMakeRect(cardW - 54, r2 + 22, 38, 22), telOn, self,
+                                        @selector(toggleDiagnosticsTelemetry:));
+    [card addSubview:self.telemetrySwitch];
+    [card addSubview:SSMakeSeparator(NSMakeRect(16, r2 + rowH - 1.0, cardW - 32, 1))];
+
+    /* Row 3: Cloud Sync */
+    CGFloat r3 = rowH * 3.0;
+    [card addSubview:SSMakeLabel(NSMakeRect(16, r3 + 12, cardW - 88, 20), @"Cloud Sync", 13.0,
+                                 NSFontWeightMedium, [NSColor labelColor])];
+    [card addSubview:SSMakeLabel(
+                         NSMakeRect(16, r3 + 34, cardW - 88, 18),
+                         cloudOn
+                             ? @"Opted in to sync preferences and files across devices"
+                             : @"Off by default. All settings and data stay local to this device.",
+                         11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+    self.cloudSyncSwitch = SSMakeSwitch(NSMakeRect(cardW - 54, r3 + 22, 38, 22), cloudOn, self,
+                                        @selector(toggleCloudSync:));
+    [card addSubview:self.cloudSyncSwitch];
+
+    [root addSubview:card];
+    y += cardH + 20.0;
+
+    NSInteger enabledCount = (aiOn ? 1 : 0) + (locOn ? 1 : 0) + (telOn ? 1 : 0) + (cloudOn ? 1 : 0);
+    SSFlippedView *postureCard = SSMakeCard(NSMakeRect(24, y, cardW, 44));
+    SSAddKeyValueRow(
+        postureCard, 2, cardW, @"Privacy Posture",
+        (enabledCount == 0)
+            ? @"All optional services off (zero phone-home)"
+            : [NSString stringWithFormat:@"%ld of 4 opt-in services enabled", (long)enabledCount],
+        NO);
+    [root addSubview:postureCard];
+    y += 68.0;
 
     NSRect f = root.frame;
     f.size.height = MAX(y, 540.0);

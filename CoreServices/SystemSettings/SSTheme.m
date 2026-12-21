@@ -3,18 +3,23 @@
 #import <CoreFoundation/CoreFoundation.h>
 
 NSString *const SSThemeChangedNotification = @"SSThemeChangedNotification";
-NSString *const SSAppleInterfaceThemeChangedNotification = @"AppleInterfaceThemeChangedNotification";
+NSString *const SSAppleInterfaceThemeChangedNotification =
+    @"AppleInterfaceThemeChangedNotification";
 NSString *const SSDesktopPictureChangedNotification = @"com.apple.desktop.pictureChanged";
 
 static SSTheme *gCurrentTheme = nil;
 
 NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *tintColor) {
-    if (!symbolName || symbolName.length == 0) return nil;
-    if (![NSImage respondsToSelector:@selector(imageWithSystemSymbolName:accessibilityDescription:)]) {
+    if (!symbolName || symbolName.length == 0)
+        return nil;
+    if (![NSImage
+            respondsToSelector:@selector(imageWithSystemSymbolName:accessibilityDescription:)]) {
         return nil;
     }
-    NSImage *base = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:symbolName];
-    if (!base) return nil;
+    NSImage *base = [NSImage imageWithSystemSymbolName:symbolName
+                              accessibilityDescription:symbolName];
+    if (!base)
+        return nil;
 
     if ([base respondsToSelector:@selector(imageWithSymbolConfiguration:)]) {
         NSImageSymbolConfiguration *cfg =
@@ -33,15 +38,18 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
                     if ([cfg respondsToSelector:applySel]) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-                        NSImageSymbolConfiguration *merged = [cfg performSelector:applySel withObject:colorCfg];
+                        NSImageSymbolConfiguration *merged = [cfg performSelector:applySel
+                                                                       withObject:colorCfg];
 #pragma clang diagnostic pop
-                        if (merged) cfg = merged;
+                        if (merged)
+                            cfg = merged;
                     }
                 }
             }
         }
         NSImage *configured = [base imageWithSymbolConfiguration:cfg];
-        if (configured) return configured;
+        if (configured)
+            return configured;
     }
     return base;
 }
@@ -72,7 +80,8 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 + (BOOL)isDarkMode {
     SEL refSel = NSSelectorFromString(@"_refreshSystemAppearance");
     if ([NSAppearance respondsToSelector:refSel]) {
-        ((void (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:refSel])([NSAppearance class], refSel);
+        ((void (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:refSel])(
+            [NSAppearance class], refSel);
     }
     NSAppearance *app = nil;
     SEL sysSel = NSSelectorFromString(@"_systemAppearance");
@@ -82,28 +91,32 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
         app = [NSAppearance performSelector:sysSel];
 #pragma clang diagnostic pop
     }
-    if (!app && NSApp) app = [NSApp effectiveAppearance];
-    if (!app) app = [NSAppearance currentAppearance];
-    if (!app) return NO;
-    NSAppearanceName best = [app bestMatchFromAppearancesWithNames:@[
-        NSAppearanceNameAqua,
-        NSAppearanceNameDarkAqua
-    ]];
+    if (!app && NSApp)
+        app = [NSApp effectiveAppearance];
+    if (!app)
+        app = [NSAppearance currentAppearance];
+    if (!app)
+        return NO;
+    NSAppearanceName best =
+        [app bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
     return [best isEqualToString:NSAppearanceNameDarkAqua];
 }
 
 + (NSInteger)harmonyThemeFamily {
     SEL sel = NSSelectorFromString(@"_harmonyThemeFamily");
     if ([NSAppearance respondsToSelector:sel]) {
-        return ((NSInteger (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:sel])([NSAppearance class], sel);
+        return ((NSInteger (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:sel])(
+            [NSAppearance class], sel);
     }
-    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
     CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("ThemeFamily"), CFSTR("org.edenos.Harmony"),
                                                  kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     NSInteger fam = 0;
     if (v) {
         if (CFGetTypeID(v) == CFStringGetTypeID() &&
-            CFStringCompare((CFStringRef)v, CFSTR("Classic"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
+            CFStringCompare((CFStringRef)v, CFSTR("Classic"), kCFCompareCaseInsensitive) ==
+                kCFCompareEqualTo) {
             fam = 1;
         }
         CFRelease(v);
@@ -114,20 +127,31 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 + (NSInteger)harmonyAccentColor {
     SEL sel = NSSelectorFromString(@"_harmonyAccent");
     if ([NSAppearance respondsToSelector:sel]) {
-        return ((NSInteger (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:sel])([NSAppearance class], sel);
+        return ((NSInteger (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:sel])(
+            [NSAppearance class], sel);
     }
-    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
     CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("AccentColor"), CFSTR("org.edenos.Harmony"),
                                                  kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     NSInteger idx = 0;
     if (v) {
         if (CFGetTypeID(v) == CFStringGetTypeID()) {
             CFStringRef s = (CFStringRef)v;
-            if (CFStringCompare(s, CFSTR("Sage"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) idx = 1;
-            else if (CFStringCompare(s, CFSTR("Amber"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) idx = 2;
-            else if (CFStringCompare(s, CFSTR("Terracotta"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) idx = 3;
-            else if (CFStringCompare(s, CFSTR("Indigo"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) idx = 4;
-            else if (CFStringCompare(s, CFSTR("Graphite"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) idx = 5;
+            if (CFStringCompare(s, CFSTR("Sage"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+                idx = 1;
+            else if (CFStringCompare(s, CFSTR("Amber"), kCFCompareCaseInsensitive) ==
+                     kCFCompareEqualTo)
+                idx = 2;
+            else if (CFStringCompare(s, CFSTR("Terracotta"), kCFCompareCaseInsensitive) ==
+                     kCFCompareEqualTo)
+                idx = 3;
+            else if (CFStringCompare(s, CFSTR("Indigo"), kCFCompareCaseInsensitive) ==
+                     kCFCompareEqualTo)
+                idx = 4;
+            else if (CFStringCompare(s, CFSTR("Graphite"), kCFCompareCaseInsensitive) ==
+                     kCFCompareEqualTo)
+                idx = 5;
         }
         CFRelease(v);
     }
@@ -137,14 +161,18 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 + (BOOL)isBackdropBlurEnabled {
     SEL sel = NSSelectorFromString(@"_harmonyBackdropBlurEnabled");
     if ([NSAppearance respondsToSelector:sel]) {
-        return ((BOOL (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:sel])([NSAppearance class], sel);
+        return ((BOOL (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:sel])(
+            [NSAppearance class], sel);
     }
-    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("EnableBackdropBlur"), CFSTR("org.edenos.Harmony"),
-                                                 kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFPropertyListRef v =
+        CFPreferencesCopyValue(CFSTR("EnableBackdropBlur"), CFSTR("org.edenos.Harmony"),
+                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     BOOL en = NO;
     if (v) {
-        if (CFGetTypeID(v) == CFBooleanGetTypeID()) en = CFBooleanGetValue((CFBooleanRef)v) ? YES : NO;
+        if (CFGetTypeID(v) == CFBooleanGetTypeID())
+            en = CFBooleanGetValue((CFBooleanRef)v) ? YES : NO;
         CFRelease(v);
     }
     return en;
@@ -155,7 +183,8 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
     self.themeFamily = [SSTheme harmonyThemeFamily];
     self.accentIndex = [SSTheme harmonyAccentColor];
     self.backdropBlurEnabled = [SSTheme isBackdropBlurEnabled];
-    NSAppearance *app = [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
+    NSAppearance *app =
+        [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
     self.appearance = app;
 
     if (app) {
@@ -166,19 +195,20 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
     }
 
     /* Canonical semantic AppKit NSColor tokens — zero hardcoded RGB palette tables. */
-    self.windowBackground      = [NSColor windowBackgroundColor];
-    self.sidebarBackground     = [NSColor underPageBackgroundColor];
-    self.detailBackground      = [NSColor windowBackgroundColor];
-    self.cardBackground        = [NSColor controlBackgroundColor];
-    self.cardBorder            = [NSColor separatorColor];
-    self.dividerColor          = [NSColor separatorColor];
-    self.primaryText           = [NSColor labelColor];
-    self.secondaryText         = [NSColor secondaryLabelColor];
-    self.accentColor           = [NSColor controlAccentColor];
+    self.windowBackground = [NSColor windowBackgroundColor];
+    self.sidebarBackground = [NSColor underPageBackgroundColor];
+    self.detailBackground = [NSColor windowBackgroundColor];
+    self.cardBackground = [NSColor controlBackgroundColor];
+    self.cardBorder = [NSColor separatorColor];
+    self.dividerColor = [NSColor separatorColor];
+    self.primaryText = [NSColor labelColor];
+    self.secondaryText = [NSColor secondaryLabelColor];
+    self.accentColor = [NSColor controlAccentColor];
     self.selectedRowBackground = [NSColor controlAccentColor];
-    self.selectedRowText       = [NSColor whiteColor];
-    self.bannerBackground      = [[NSColor systemOrangeColor] colorWithAlphaComponent:(dark ? 0.22 : 0.14)];
-    self.bannerText            = [NSColor labelColor];
+    self.selectedRowText = [NSColor whiteColor];
+    self.bannerBackground =
+        [[NSColor systemOrangeColor] colorWithAlphaComponent:(dark ? 0.22 : 0.14)];
+    self.bannerText = [NSColor labelColor];
 }
 
 + (instancetype)currentTheme {
@@ -195,7 +225,8 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 
 + (void)applyAppearanceToWindow:(NSWindow *)window {
     NSAppearance *app = [self currentAppearance];
-    if (!app) return;
+    if (!app)
+        return;
     [NSAppearance setCurrentAppearance:app];
     if (NSApp) {
         [NSApp setAppearance:app];
@@ -217,14 +248,13 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
     NSInteger newFam = [self harmonyThemeFamily];
     NSInteger newAcc = [self harmonyAccentColor];
     BOOL newBlur = [self isBackdropBlurEnabled];
-    if (newDark == theme.dark &&
-        newFam == theme.themeFamily &&
-        newAcc == theme.accentIndex &&
+    if (newDark == theme.dark && newFam == theme.themeFamily && newAcc == theme.accentIndex &&
         newBlur == theme.backdropBlurEnabled) {
         return;
     }
     [theme applyDark:newDark];
-    [[NSNotificationCenter defaultCenter] postNotificationName:SSThemeChangedNotification object:theme];
+    [[NSNotificationCenter defaultCenter] postNotificationName:SSThemeChangedNotification
+                                                        object:theme];
 }
 
 + (void)refreshWithExplicitDarkMode:(BOOL)dark {
@@ -236,7 +266,8 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
     }
     SSTheme *theme = [self currentTheme];
     [theme applyDark:dark];
-    [[NSNotificationCenter defaultCenter] postNotificationName:SSThemeChangedNotification object:theme];
+    [[NSNotificationCenter defaultCenter] postNotificationName:SSThemeChangedNotification
+                                                        object:theme];
 }
 
 @end
@@ -277,8 +308,10 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
     } else if (self.borderColor) {
         NSRect inset = NSInsetRect(bounds, 0.5, 0.5);
         NSBezierPath *path = (self.cornerRadius > 0.0)
-            ? [NSBezierPath bezierPathWithRoundedRect:inset xRadius:self.cornerRadius yRadius:self.cornerRadius]
-            : [NSBezierPath bezierPathWithRect:inset];
+                                 ? [NSBezierPath bezierPathWithRoundedRect:inset
+                                                                   xRadius:self.cornerRadius
+                                                                   yRadius:self.cornerRadius]
+                                 : [NSBezierPath bezierPathWithRect:inset];
         [self.borderColor setStroke];
         [path setLineWidth:(self.borderWidth > 0.0 ? self.borderWidth : 1.0)];
         [path stroke];

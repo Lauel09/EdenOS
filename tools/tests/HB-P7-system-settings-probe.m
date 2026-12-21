@@ -10,6 +10,7 @@
 #import "SSPaneViews.h"
 
 #include <math.h>
+#include <net/if.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -160,6 +161,29 @@ int main(int argc, const char *argv[]) {
                    [NSString stringWithFormat:@"started=%d stopped=%d", timerActive ? 1 : 0, timerStopped ? 1 : 0]);
 #endif
 
+        /* Exercise Apply Display Mode non-crash path (1280x800 + confirm/revert) */
+        SSDisplayModeInfo *mode1280 = nil;
+        for (SSDisplayModeInfo *m in modes) {
+            if (m.width == 1280 && m.height == 800) { mode1280 = m; break; }
+        }
+        if (!mode1280 && modes.count > 0) mode1280 = modes[0];
+        NSString *applyErr = nil;
+        BOOL applyReturned = NO;
+        if (mode1280) {
+#ifdef EDEN_GUEST
+            (void)[be applyDisplayMode:mode1280 error:&applyErr];
+            (void)[be applyDisplayMode:curMode error:nil];
+#endif
+            [dispCtrl reloadData];
+            [dispCtrl triggerRevertTimerForPreviousMode:curMode previousScale:origScale];
+            [dispCtrl confirmDisplayChange:nil];
+            applyReturned = (!dispCtrl.isRevertTimerActive);
+        }
+        check_item(applyReturned,
+                   "DISPLAYS_APPLY_MODE_NO_CRASH",
+                   [NSString stringWithFormat:@"mode=%@ err=%@",
+                    mode1280 ? [mode1280 label] : @"none", applyErr ?: @"none"]);
+
         /* 4. Sound (CoreAudio HAL) */
         printf("=== [4/7] Sound (CoreAudio HAL) ===\n");
         NSArray<SSAudioDeviceInfo *> *audioDevs = [be outputAudioDevices];
@@ -199,12 +223,24 @@ int main(int argc, const char *argv[]) {
 #endif
 
         /* 5. Network & Wi-Fi */
-        printf("=== [5/7] Network & Wi-Fi ===\n");
+        printf("=== [5/8] Network & Wi-Fi ===\n");
         NSArray<SSNetInterfaceInfo *> *ifaces = [be activeNetworkInterfaces];
         SSWiFiStatus *wifi = [be readWiFiStatus];
         check_item(ifaces.count >= 1 && wifi != nil && wifi.statusText.length > 0,
                    "NETWORK_INTERFACES_AND_WIFI",
                    [NSString stringWithFormat:@"ifaces=%lu wifi='%@'", (unsigned long)ifaces.count, wifi.statusText]);
+        BOOL kernelHasEn0 = (if_nametoindex("en0") != 0);
+        BOOL hasEn0 = NO;
+        NSMutableArray<NSString *> *ifNames = [NSMutableArray array];
+        for (SSNetInterfaceInfo *ni in ifaces) {
+            [ifNames addObject:[NSString stringWithFormat:@"%@(%@)", ni.name, ni.ipv4Address ?: @"?"]];
+            if ([ni.name isEqualToString:@"en0"]) hasEn0 = YES;
+        }
+        BOOL en0Ok = kernelHasEn0 ? hasEn0 : (ifaces.count >= 1);
+        check_item(en0Ok, "NETWORK_EN0_ENUM",
+                   [NSString stringWithFormat:@"kernelEn0=%d en0=%d list=[%@]",
+                    kernelHasEn0 ? 1 : 0, hasEn0 ? 1 : 0,
+                    [ifNames componentsJoinedByString:@", "]]);
 
 #ifdef EDEN_GUEST
         NSString *dnsErr = nil;
@@ -301,6 +337,37 @@ int main(int argc, const char *argv[]) {
                    "USERS_AUTOLOGIN_AND_EDEN_AUTH",
                    [NSString stringWithFormat:@"on=%d/%d off=%d/%d edenAuth=%d",
                     setOn ? 1 : 0, readOn ? 1 : 0, setOff ? 1 : 0, readOff ? 1 : 0, authBinOk ? 1 : 0]);
+
+        /* 8. Privacy & Security (Opt-In by default: ALL OFF) */
+        printf("=== [8/8] Privacy & Security ===\n");
+        BOOL defAI = [be isLocalAIEnabled];
+        BOOL defLoc = [be isLocationServicesEnabled];
+        BOOL defTel = [be isDiagnosticsTelemetryEnabled];
+        BOOL defCloud = [be isCloudSyncEnabled];
+        BOOL allDefaultOff = (!defAI && !defLoc && !defTel && !defCloud);
+#ifdef EDEN_GUEST
+        [be setLocalAIEnabled:YES];
+        [be setLocationServicesEnabled:YES];
+        [be setDiagnosticsTelemetryEnabled:YES];
+        [be setCloudSyncEnabled:YES];
+        BOOL allToggledOn = ([be isLocalAIEnabled] && [be isLocationServicesEnabled] &&
+                             [be isDiagnosticsTelemetryEnabled] && [be isCloudSyncEnabled]);
+        [be setLocalAIEnabled:NO];
+        [be setLocationServicesEnabled:NO];
+        [be setDiagnosticsTelemetryEnabled:NO];
+        [be setCloudSyncEnabled:NO];
+        BOOL allRestoredOff = (![be isLocalAIEnabled] && ![be isLocationServicesEnabled] &&
+                               ![be isDiagnosticsTelemetryEnabled] && ![be isCloudSyncEnabled]);
+        check_item(allDefaultOff && allToggledOn && allRestoredOff,
+                   "PRIVACY_OPT_IN_DEFAULTS_OFF",
+                   [NSString stringWithFormat:@"defOff=%d on=%d restoredOff=%d",
+                    allDefaultOff ? 1 : 0, allToggledOn ? 1 : 0, allRestoredOff ? 1 : 0]);
+#else
+        check_item(allDefaultOff,
+                   "PRIVACY_OPT_IN_DEFAULTS_OFF",
+                   [NSString stringWithFormat:@"ai=%d loc=%d tel=%d cloud=%d",
+                    defAI ? 1 : 0, defLoc ? 1 : 0, defTel ? 1 : 0, defCloud ? 1 : 0]);
+#endif
 
         printf("HB-P7-SYSTEM-SETTINGS-PROBE: FAILS=%d (%s)\n",
                g_fails, g_fails == 0 ? "ALL PASS" : "FAILED");
