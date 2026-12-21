@@ -39,6 +39,9 @@ SRCS = \
     NSClipView.m \
     NSCollectionView/NSCollectionView.m \
     NSCollectionView/NSCollectionViewItem.m \
+    NSCollectionView/NSCollectionViewLayout.m \
+    NSCollectionView/NSCollectionViewFlowLayout.m \
+    NSCollectionView/NSCollectionViewCompositionalLayout.m \
     NSColor.subproj/NSColor.m \
     NSColor.subproj/NSColor_CGColor.m \
     NSColor.subproj/NSColor_catalog.m \
@@ -73,6 +76,7 @@ SRCS = \
     NSCustomImageRep.m \
     NSDatePicker.m \
     NSDatePickerCell.m \
+    NSDiffableDataSource.m \
     NSDisplay.m \
     NSDockTile.m \
     NSDocument.m \
@@ -205,8 +209,10 @@ SRCS = \
     NSSystemInfoPanel/NSSystemInfoPanel.m \
     NSTabView.m \
     NSTabViewItem.m \
+    NSTableCellView.m \
     NSTableColumn.m \
     NSTableCornerView.m \
+    NSTableRowView.m \
     NSTableHeaderCell.m \
     NSTableHeaderView.m \
     NSTableView.m \
@@ -320,6 +326,9 @@ HEADERS = \
     NSClipView.h \
     NSCollectionView/NSCollectionView.h \
     NSCollectionView/NSCollectionViewItem.h \
+    NSCollectionView/NSCollectionViewLayout.h \
+    NSCollectionView/NSCollectionViewFlowLayout.h \
+    NSCollectionView/NSCollectionViewCompositionalLayout.h \
     NSColor.subproj/NSColor.h \
     NSColor.subproj/NSColor_CGColor.h \
     NSColor.subproj/NSColor_catalog.h \
@@ -355,6 +364,7 @@ HEADERS = \
     NSCustomImageRep.h \
     NSDatePicker.h \
     NSDatePickerCell.h \
+    NSDiffableDataSource.h \
     NSDisplay.h \
     NSDockTile.h \
     NSDocument.h \
@@ -489,8 +499,10 @@ HEADERS = \
     NSSystemInfoPanel/NSSystemInfoPanel.h \
     NSTabView.h \
     NSTabViewItem.h \
+    NSTableCellView.h \
     NSTableColumn.h \
     NSTableCornerView.h \
+    NSTableRowView.h \
     NSTableHeaderCell.h \
     NSTableHeaderView.h \
     NSTableView.h \
@@ -621,6 +633,10 @@ CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${ROOT_SOURCE_DIR}/Libraries/zlib \
 	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-D_BuildingFramework -DFREETYPE_PRESENT -pthread
+
+CFLAGS.NSDiffableDataSource.m += -O2
+CFLAGS.NSTableView.m += -O2
+OBJCFLAGS += ${CFLAGS.${.IMPSRC:T}}
 
 # LC versions per SDK AppKit.tbd: cur 2685.10.108 compat 45.  Re-exports
 # Foundation, ApplicationServices, UIFoundation, and CoreAutoLayout.

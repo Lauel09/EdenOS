@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/Foundation.h>
+#import <AppKit/NSTableCellView.h>
 
 @class NSTableView, NSCell;
 
@@ -15,57 +16,76 @@ enum {
     NSTableColumnAutoresizingMask = 0x01,
     NSTableColumnUserResizingMask = 0x02,
 };
+typedef NSUInteger NSTableColumnResizingOptions;
 
-@interface NSTableColumn : NSObject {
+@interface NSTableColumn : NSObject <NSCoding, NSUserInterfaceItemIdentification> {
     id _identifier;
     NSTableView *_tableView;
     NSCell *_headerCell;
     NSCell *_dataCell;
     NSString *_headerToolTip;
-    float _width;
-    float _minWidth;
-    float _maxWidth;
+    CGFloat _width;
+    CGFloat _minWidth;
+    CGFloat _maxWidth;
     BOOL _isResizable;
     BOOL _isEditable;
+    BOOL _isHidden;
     NSUInteger _resizingMask;
     NSSortDescriptor *_sortDescriptorPrototype;
 }
 
-- initWithIdentifier:identifier;
+@property (copy) NSUserInterfaceItemIdentifier identifier;
+@property (assign) NSTableView *tableView;
+@property CGFloat width;
+@property CGFloat minWidth;
+@property CGFloat maxWidth;
+@property (copy) NSString *title;
+@property (retain) id headerCell;
+@property (getter=isEditable) BOOL editable;
+@property (getter=isHidden) BOOL hidden;
+@property NSTableColumnResizingOptions resizingMask;
+@property (copy) NSString *headerToolTip;
+@property (copy) NSSortDescriptor *sortDescriptorPrototype;
 
-- identifier;
+- (id)initWithIdentifier:(NSUserInterfaceItemIdentifier)identifier;
+
+- (NSUserInterfaceItemIdentifier)identifier;
 - (NSTableView *)tableView;
 - (id)headerCell;
 - (id)dataCell;
 - (NSString *)headerToolTip;
+- (NSString *)title;
 
-- (float)width;
-- (float)minWidth;
-- (float)maxWidth;
+- (CGFloat)width;
+- (CGFloat)minWidth;
+- (CGFloat)maxWidth;
 - (BOOL)isResizable;
 - (BOOL)isEditable;
+- (BOOL)isHidden;
 - (NSUInteger)resizingMask;
 
-- (void)setIdentifier:identifier;
+- (void)setIdentifier:(NSUserInterfaceItemIdentifier)identifier;
 - (void)setTableView:(NSTableView *)tableView;
 - (void)setHeaderCell:(NSCell *)cell;
 - (void)setDataCell:(NSCell *)cell;
 - (void)setHeaderToolTip:(NSString *)value;
+- (void)setTitle:(NSString *)title;
 
-- (void)setWidth:(float)width;
-- (void)setMinWidth:(float)width;
-- (void)setMaxWidth:(float)width;
+- (void)setWidth:(CGFloat)width;
+- (void)setMinWidth:(CGFloat)width;
+- (void)setMaxWidth:(CGFloat)width;
 - (void)setResizable:(BOOL)flag;
 - (void)setEditable:(BOOL)flag;
+- (void)setHidden:(BOOL)flag;
 - (void)setResizingMask:(NSUInteger)value;
 
-- (NSCell *)dataCellForRow:(int)row;
+- (NSCell *)dataCellForRow:(NSInteger)row;
 
 - (NSSortDescriptor *)sortDescriptorPrototype;
 - (void)setSortDescriptorPrototype:(NSSortDescriptor *)value;
 
 // internal
-- (void)prepareCell:(id)cell inRow:(int)row;
+- (void)prepareCell:(id)cell inRow:(NSInteger)row;
 - (void)_boundValuesChanged;
 - (void)_sort;
 

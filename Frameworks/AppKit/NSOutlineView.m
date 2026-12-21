@@ -1,4 +1,5 @@
 /* Copyright (c) 2006-2007 Christopher J. W. Lloyd <cjwl@objc.net>
+                 2026 EdenOS Contributors (View-based NSOutlineView, Harmony disclosure chevrons, 64-bit ABI)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
@@ -12,6 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSBezierPath.h>
 #import <AppKit/NSImageCell.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <AppKit/NSTableColumn.h>
@@ -21,122 +23,146 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
 
-NSString * const NSOutlineViewItemWillExpandNotification=@"NSOutlineViewItemWillExpandNotification";
-NSString * const NSOutlineViewItemDidExpandNotification=@"NSOutlineViewItemDidExpandNotification";
-NSString * const NSOutlineViewItemWillCollapseNotification=@"NSOutlineViewItemWillCollapseNotification";
-NSString * const NSOutlineViewItemDidCollapseNotification=@"NSOutlineViewItemDidCollapseNotification";
+NSString *const NSOutlineViewItemWillExpandNotification = @"NSOutlineViewItemWillExpandNotification";
+NSString *const NSOutlineViewItemDidExpandNotification = @"NSOutlineViewItemDidExpandNotification";
+NSString *const NSOutlineViewItemWillCollapseNotification = @"NSOutlineViewItemWillCollapseNotification";
+NSString *const NSOutlineViewItemDidCollapseNotification = @"NSOutlineViewItemDidCollapseNotification";
 
-NSString * const NSOutlineViewColumnDidMoveNotification=@"NSOutlineViewColumnDidMoveNotification";
-NSString * const NSOutlineViewColumnDidResizeNotification=@"NSOutlineViewColumnDidResizeNotification";
+NSString *const NSOutlineViewColumnDidMoveNotification = @"NSOutlineViewColumnDidMoveNotification";
+NSString *const NSOutlineViewColumnDidResizeNotification = @"NSOutlineViewColumnDidResizeNotification";
 
-NSString * const NSOutlineViewSelectionDidChangeNotification=@"NSOutlineViewSelectionDidChangeNotification";
-NSString * const NSOutlineViewSelectionIsChangingNotification=@"NSOutlineViewSelectionIsChangingNotification";
+NSString *const NSOutlineViewSelectionDidChangeNotification = @"NSOutlineViewSelectionDidChangeNotification";
+NSString *const NSOutlineViewSelectionIsChangingNotification = @"NSOutlineViewSelectionIsChangingNotification";
 
-// We probably don't want this public, but NSOutlineView needs it, and it would prove invaluable to
-// other subclasses of NSTableView.
-@interface NSTableView(NSTableView_notifications)
-
--(BOOL)delegateShouldSelectTableColumn:(NSTableColumn *)tableColumn ;
--(BOOL)delegateShouldSelectRow:(int)row;
--(BOOL)delegateShouldEditTableColumn:(NSTableColumn *)tableColumn row:(int)row;
--(BOOL)delegateSelectionShouldChange;
--(void)noteSelectionIsChanging;
--(void)noteSelectionDidChange;
--(void)noteColumnDidResizeWithOldWidth:(float)oldWidth;
--(id)dataSourceObjectValueForTableColumn:(NSTableColumn *)tableColumn row:(int)row;
--(BOOL)dataSourceCanSetObjectValue;
--(void)dataSourceSetObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn row:(int)row;
-
--(void)drawHighlightedSelectionForColumn:(int)column row:(int)row inRect:(NSRect)rect;
-
+/* Clean Harmony vector disclosure chevron view for view-based NSOutlineView rows */
+@interface _EdenOutlineDisclosureView : NSView {
+    NSOutlineView *_outlineView;
+    id _item;
+    BOOL _expanded;
+    NSBackgroundStyle _backgroundStyle;
+}
+- (id)initWithFrame:(NSRect)frame outlineView:(NSOutlineView *)ov item:(id)item expanded:(BOOL)expanded;
+- (void)setBackgroundStyle:(NSBackgroundStyle)style;
 @end
 
-@implementation NSOutlineView
+@implementation _EdenOutlineDisclosureView
 
-static inline BOOL isItemExpanded(NSOutlineView *self,id item){
-   return (BOOL)((unsigned)NSMapGet(self->_itemToExpansionState, item));
-}
-
-static inline NSInteger numberOfChildrenOfItemAndReload(NSOutlineView *self,id item,BOOL reload){
-   NSInteger result;
-
-   if(!reload)
-    result=(int)NSMapGet(self->_itemToNumberOfChildren,item);
-   else {
-    result=[self->_dataSource outlineView:self numberOfChildrenOfItem:item];
-
-    NSMapInsert(self->_itemToNumberOfChildren,item,(void *)result);
-   }
-
-   return result;
-}
-
-static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
-#if 1
-   //NSLog(@"%s %d",__FILE__,__LINE__);
-   id result=[self->_dataSource outlineView:self child:index ofItem:item];
-
-   //NSLog(@"item %@ child %d = %@",item,index,result);
-
-   return result;
-#else // broken
-   if(item==nil)
-    return [self->_dataSource outlineView:self child:index ofItem:item];
-   else {
-    int row=(int)NSMapGet(self->_itemToRow,item);
-
-    return (id)NSMapGet(self->_rowToItem,(void *)(row+1+index));
-   }
-#endif
-}
-
--(void)encodeWithCoder:(NSCoder *)coder {
-    NSUnimplementedMethod();
-}
-
--(void)invalidateRowCache {
-    _numberOfCachedRows = 0;
-}
-
--initWithCoder:(NSCoder *)coder {
-   [super initWithCoder:coder];
-
-   if([coder allowsKeyedCoding]){
-    NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
-
-    _rowToItem=NSCreateMapTable(NSIntegerMapKeyCallBacks, NSNonOwnedPointerMapValueCallBacks, 0);
-    _itemToRow = NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSIntegerMapValueCallBacks, 0);
-    _itemToParent=NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSNonOwnedPointerMapValueCallBacks, 0);
-    _itemToLevel = NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSIntegerMapValueCallBacks, 0);
-    _itemToExpansionState = NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSIntegerMapValueCallBacks, 0);
-    _itemToNumberOfChildren = NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSIntegerMapValueCallBacks, 0);
-
-    _markerCell = [[NSButtonCell alloc] initImageCell:nil];
-    [_markerCell setBezelStyle:NSDisclosureBezelStyle];
-
-    [self setIndentationPerLevel:_standardRowHeight];   // square it off
-
-    [self setIndentationMarkerFollowsCell:YES];
-    [self setAutoresizesOutlineColumn:YES];
-    [self setAutosaveExpandedItems:NO];
-
-    _editingCellPadding = 10.0;
-
-    [self invalidateRowCache];
-
-    _outlineTableColumn=[[[self tableColumns] objectAtIndex:0] retain];
-   }
-    else {
-        [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] is not implemented for coder %@",[self class],sel_getName(_cmd),coder];
+- (id)initWithFrame:(NSRect)frame outlineView:(NSOutlineView *)ov item:(id)item expanded:(BOOL)expanded {
+    self = [super initWithFrame:frame];
+    if (self != nil) {
+        _outlineView = ov;
+        _item = item;
+        _expanded = expanded;
+        _backgroundStyle = NSBackgroundStyleNormal;
     }
     return self;
 }
 
--(id)initWithFrame:(NSRect)frame {
-   [super initWithFrame:frame];
+- (BOOL)isFlipped {
+    return YES;
+}
+
+- (void)setBackgroundStyle:(NSBackgroundStyle)style {
+    if (_backgroundStyle != style) {
+        _backgroundStyle = style;
+        [self setNeedsDisplay:YES];
+    }
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+    CGFloat cx = b.origin.x + b.size.width * 0.5;
+    CGFloat cy = b.origin.y + b.size.height * 0.5;
+    CGFloat r = 3.2;
+
+    NSColor *strokeColor = (_backgroundStyle == NSBackgroundStyleEmphasized)
+        ? [NSColor whiteColor]
+        : [NSColor secondaryLabelColor];
+    [strokeColor setStroke];
+
+    NSBezierPath *chevron = [NSBezierPath bezierPath];
+    [chevron setLineWidth:1.5];
+    [chevron setLineCapStyle:NSRoundLineCapStyle];
+    [chevron setLineJoinStyle:NSRoundLineJoinStyle];
+
+    if (_expanded) {
+        /* Down-pointing chevron */
+        [chevron moveToPoint:NSMakePoint(cx - r, cy - r * 0.45)];
+        [chevron lineToPoint:NSMakePoint(cx, cy + r * 0.55)];
+        [chevron lineToPoint:NSMakePoint(cx + r, cy - r * 0.45)];
+    } else {
+        /* Right-pointing chevron */
+        [chevron moveToPoint:NSMakePoint(cx - r * 0.45, cy - r)];
+        [chevron lineToPoint:NSMakePoint(cx + r * 0.55, cy)];
+        [chevron lineToPoint:NSMakePoint(cx - r * 0.45, cy + r)];
+    }
+    [chevron stroke];
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    (void)event;
+    if (_outlineView != nil && _item != nil) {
+        if ([_outlineView isItemExpanded:_item]) {
+            [_outlineView collapseItem:_item];
+        } else {
+            [_outlineView expandItem:_item];
+        }
+    }
+}
+
+@end
+
+@interface NSTableView (NSTableView_notifications)
+- (BOOL)delegateShouldSelectTableColumn:(NSTableColumn *)tableColumn;
+- (BOOL)delegateShouldSelectRow:(NSInteger)row;
+- (BOOL)delegateShouldEditTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+- (BOOL)delegateSelectionShouldChange;
+- (void)noteSelectionIsChanging;
+- (void)noteSelectionDidChange;
+- (void)noteColumnDidResizeWithOldWidth:(CGFloat)oldWidth;
+- (id)dataSourceObjectValueForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+- (BOOL)dataSourceCanSetObjectValue;
+- (void)dataSourceSetObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+- (void)drawHighlightedSelectionForColumn:(NSInteger)column row:(NSInteger)row inRect:(NSRect)rect;
+@end
+
+@implementation NSOutlineView
+
+static inline BOOL isItemExpanded(NSOutlineView *self, id item) {
+    return (NSMapGet(self->_itemToExpansionState, item) != NULL) ? YES : NO;
+}
+
+static inline NSInteger numberOfChildrenOfItemAndReload(NSOutlineView *self, id item, BOOL reload) {
+    NSInteger result;
+    if (!reload) {
+        result = (NSInteger)(intptr_t)NSMapGet(self->_itemToNumberOfChildren, item);
+    } else {
+        if (self->_dataSource != nil &&
+            [self->_dataSource respondsToSelector:@selector(outlineView:numberOfChildrenOfItem:)]) {
+            result = [self->_dataSource outlineView:self numberOfChildrenOfItem:item];
+            if (result < 0) result = 0;
+        } else {
+            result = 0;
+        }
+        NSMapInsert(self->_itemToNumberOfChildren, item, (void *)(intptr_t)result);
+    }
+    return result;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    NSUnimplementedMethod();
+}
+
+- (void)invalidateRowCache {
+    _numberOfCachedRows = 0;
+    _rowCacheValid = NO;
+}
+
+- (void)_initOutlineMaps {
     _rowToItem = NSCreateMapTable(NSIntegerMapKeyCallBacks, NSNonOwnedPointerMapValueCallBacks, 0);
     _itemToRow = NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSIntegerMapValueCallBacks, 0);
-    _itemToParent=NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSNonOwnedPointerMapValueCallBacks, 0);
+    _itemToParent = NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSNonOwnedPointerMapValueCallBacks, 0);
     _itemToLevel = NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSIntegerMapValueCallBacks, 0);
     _itemToExpansionState = NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSIntegerMapValueCallBacks, 0);
     _itemToNumberOfChildren = NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSIntegerMapValueCallBacks, 0);
@@ -144,20 +170,38 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
     _markerCell = [[NSButtonCell alloc] initImageCell:nil];
     [_markerCell setBezelStyle:NSDisclosureBezelStyle];
 
-    [self setIndentationPerLevel:_standardRowHeight];   // square it off
-
+    [self setIndentationPerLevel:12.0];
     [self setIndentationMarkerFollowsCell:YES];
     [self setAutoresizesOutlineColumn:YES];
     [self setAutosaveExpandedItems:NO];
-
+    _stronglyReferencesItems = NO;
     _editingCellPadding = 10.0;
 
     [self invalidateRowCache];
+}
 
+- (id)initWithCoder:(NSCoder *)coder {
+    [super initWithCoder:coder];
+
+    if ([coder allowsKeyedCoding]) {
+        [self _initOutlineMaps];
+        if ([[self tableColumns] count] > 0) {
+            _outlineTableColumn = [[[self tableColumns] objectAtIndex:0] retain];
+        }
+    } else {
+        [NSException raise:NSInvalidArgumentException
+                    format:@"-[%@ %s] is not implemented for coder %@", [self class], sel_getName(_cmd), coder];
+    }
     return self;
 }
 
--(void)dealloc {
+- (id)initWithFrame:(NSRect)frame {
+    [super initWithFrame:frame];
+    [self _initOutlineMaps];
+    return self;
+}
+
+- (void)dealloc {
     NSFreeMapTable(_rowToItem);
     NSFreeMapTable(_itemToRow);
     NSFreeMapTable(_itemToParent);
@@ -171,105 +215,141 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
     [super dealloc];
 }
 
-- (NSTableColumn *)outlineTableColumn
-{
+- (NSTableColumn *)outlineTableColumn {
+    if (_outlineTableColumn == nil && [_tableColumns count] > 0)
+        return [_tableColumns objectAtIndex:0];
     return _outlineTableColumn;
 }
 
--itemAtRow:(int)row {
-    return (id)NSMapGet(_rowToItem, (void *)row);
+- (id)itemAtRow:(NSInteger)row {
+    if (!_rowCacheValid)
+        [self loadRootItem];
+    if (row < 0 || row >= _numberOfCachedRows)
+        return nil;
+    return (id)NSMapGet(_rowToItem, (void *)(intptr_t)row);
 }
 
--(int)rowForItem:(id)item {
-    return (int)NSMapGet(_itemToRow, item);
+- (NSInteger)rowForItem:(id)item {
+    if (item == nil)
+        return -1;
+    if (!_rowCacheValid)
+        [self loadRootItem];
+    void *origKey = NULL;
+    void *val = NULL;
+    if (NSMapMember(_itemToRow, item, &origKey, &val)) {
+        return (NSInteger)(intptr_t)val;
+    }
+    return -1;
 }
 
--parentForItem:item {
-    return NSMapGet(_itemToParent, item);
+- (id)parentForItem:(id)item {
+    if (!_rowCacheValid)
+        [self loadRootItem];
+    return (id)NSMapGet(_itemToParent, item);
 }
 
-- (BOOL)isExpandable:(id)item
-{
-    return [_dataSource outlineView:self isItemExpandable:item];
+- (BOOL)isExpandable:(id)item {
+    if (item == nil)
+        return YES;
+    if (_dataSource != nil && [_dataSource respondsToSelector:@selector(outlineView:isItemExpandable:)])
+        return [_dataSource outlineView:self isItemExpandable:item];
+    return NO;
 }
 
--(int)levelForItem:(id)item {
-    unsigned level = (unsigned)NSMapGet(_itemToLevel, item);
-    return level;
+- (NSInteger)levelForItem:(id)item {
+    if (item == nil)
+        return -1;
+    if (!_rowCacheValid)
+        [self loadRootItem];
+    return (NSInteger)(intptr_t)NSMapGet(_itemToLevel, item);
 }
 
--(int)levelForRow:(int)row {
-    return [self levelForItem:[self itemAtRow:row]];
+- (NSInteger)levelForRow:(NSInteger)row {
+    id item = [self itemAtRow:row];
+    return (item != nil) ? [self levelForItem:item] : 0;
 }
 
-- (BOOL)isItemExpanded:(id)item
-{
-    return isItemExpanded(self,item);
+- (BOOL)isItemExpanded:(id)item {
+    if (item == nil)
+        return YES;
+    return isItemExpanded(self, item);
 }
 
--(float)indentationPerLevel {
+- (CGFloat)indentationPerLevel {
     return _indentationPerLevel;
 }
 
-- (BOOL)autoresizesOutlineColumn
-{
+- (BOOL)autoresizesOutlineColumn {
     return _autoresizesOutlineColumn;
 }
 
-- (BOOL)indentationMarkerFollowsCell
-{
+- (BOOL)indentationMarkerFollowsCell {
     return _indentationMarkerFollowsCell;
 }
 
--(BOOL)autosaveExpandedItems {
+- (BOOL)autosaveExpandedItems {
     return _autosaveExpandedItems;
 }
 
-- (void)setOutlineTableColumn:(NSTableColumn *)tableColumn
-{
-    [_outlineTableColumn release];
-    _outlineTableColumn = [tableColumn retain];
+- (BOOL)stronglyReferencesItems {
+    return _stronglyReferencesItems;
 }
 
--(void)setIndentationPerLevel:(float)value {
+- (void)setOutlineTableColumn:(NSTableColumn *)tableColumn {
+    [tableColumn retain];
+    [_outlineTableColumn release];
+    _outlineTableColumn = tableColumn;
+}
+
+- (void)setIndentationPerLevel:(CGFloat)value {
     _indentationPerLevel = value;
 }
 
-- (void)setAutoresizesOutlineColumn:(BOOL)flag
-{
+- (void)setAutoresizesOutlineColumn:(BOOL)flag {
     _autoresizesOutlineColumn = flag;
 }
 
-- (void)setIndentationMarkerFollowsCell:(BOOL)flag
-{
+- (void)setIndentationMarkerFollowsCell:(BOOL)flag {
     _indentationMarkerFollowsCell = flag;
 }
 
--(void)setAutosaveExpandedItems:(BOOL)flag {
+- (void)setAutosaveExpandedItems:(BOOL)flag {
     _autosaveExpandedItems = flag;
 }
 
--(BOOL)_delayResizeButExpandItem:(id)item expandChildren:(BOOL)expandChildren {
-   BOOL noteNumberOfRowsChanged=NO;
+- (void)setStronglyReferencesItems:(BOOL)flag {
+    _stronglyReferencesItems = flag;
+}
+
+- (BOOL)_delayResizeButExpandItem:(id)item expandChildren:(BOOL)expandChildren {
+    if (item == nil) {
+        if (expandChildren) {
+            NSInteger count = numberOfChildrenOfItemAndReload(self, nil, YES);
+            for (NSInteger i = 0; i < count; i++) {
+                id child = [_dataSource outlineView:self child:i ofItem:nil];
+                [self _delayResizeButExpandItem:child expandChildren:YES];
+            }
+        }
+        return YES;
+    }
+
+    if (![self isExpandable:item])
+        return YES;
+
     BOOL expandThisItem = YES;
-
-    if(![self isExpandable:item])
-     return YES;
-
-    if ([_delegate respondsToSelector:@selector(outlineView:shouldExpandItem:)])
+    if ([_delegate respondsToSelector:@selector(outlineView:shouldExpandItem:)]) {
         if ([_delegate outlineView:self shouldExpandItem:item] == NO)
             expandThisItem = NO;
+    }
 
     if (expandThisItem) {
-        NSDictionary *userInfo=[NSDictionary dictionaryWithObjectsAndKeys:item,@"NSObject",nil];
+        NSDictionary *userInfo = [NSDictionary dictionaryWithObjectsAndKeys:item, @"NSObject", nil];
         [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewItemWillExpandNotification
                                                             object:self
                                                           userInfo:userInfo];
 
-        NSMapInsert(_itemToExpansionState, item, (void *)YES);
-
+        NSMapInsert(_itemToExpansionState, item, (void *)(intptr_t)1);
         [self invalidateRowCache];
-        noteNumberOfRowsChanged=YES;
 
         [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewItemDidExpandNotification
                                                             object:self
@@ -277,99 +357,117 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
     }
 
     if (expandChildren) {
-        int i,numberOfChildren=numberOfChildrenOfItemAndReload(self,item,YES);
-
-        for (i = 0; i < numberOfChildren; ++i) {
+        NSInteger numberOfChildren = numberOfChildrenOfItemAndReload(self, item, YES);
+        for (NSInteger i = 0; i < numberOfChildren; ++i) {
             id child = [_dataSource outlineView:self child:i ofItem:item];
-
-            if([self _delayResizeButExpandItem:child expandChildren:YES])
-             noteNumberOfRowsChanged=YES;
+            [self _delayResizeButExpandItem:child expandChildren:YES];
         }
     }
 
     return YES;
 }
 
--_objectValueForTableColumn:(NSTableColumn *)column byItem:(id)item {
-   if([_dataSource respondsToSelector:@selector(outlineView:objectValueForTableColumn:byItem:)])
-    return [_dataSource outlineView:self objectValueForTableColumn:column byItem:item];
-
-// FIXME: Does it actually send this to the delegate too?
-   if([_delegate respondsToSelector:@selector(outlineView:objectValueForTableColumn:byItem:)])
-   return [_delegate outlineView:self objectValueForTableColumn:column byItem:item];
-
-   return nil;
+- (id)_objectValueForTableColumn:(NSTableColumn *)column byItem:(id)item {
+    if ([_dataSource respondsToSelector:@selector(outlineView:objectValueForTableColumn:byItem:)])
+        return [_dataSource outlineView:self objectValueForTableColumn:column byItem:item];
+    if ([_delegate respondsToSelector:@selector(outlineView:objectValueForTableColumn:byItem:)])
+        return [_delegate outlineView:self objectValueForTableColumn:column byItem:item];
+    return nil;
 }
 
--(void)_tightenUpColumn:(NSTableColumn *)column forItem:(id)item {
-   float minWidth=[column width],width;
-   int   rootLevel=[self levelForItem:item];
-   NSInteger   i=[self rowForItem:item]+1,numberOfRows=[self numberOfRows];
+- (void)_tightenUpColumn:(NSTableColumn *)column forItem:(id)item {
+    if ([self _isViewBased] || column == nil)
+        return;
+    CGFloat minWidth = [column width], width;
+    NSInteger rootLevel = [self levelForItem:item];
+    NSInteger i = [self rowForItem:item] + 1, numberOfRows = [self numberOfRows];
 
-   for(;i<numberOfRows;i++) {
-    NSCell *dataCell=[column dataCellForRow:i];
-    id      item=[self itemAtRow:i];
-    int     level=[self levelForItem:item];
+    for (; i < numberOfRows; i++) {
+        NSCell *dataCell = [column dataCellForRow:i];
+        id rowItem = [self itemAtRow:i];
+        NSInteger level = [self levelForItem:rowItem];
 
-    if(level<=rootLevel)
-     break;
+        if (level <= rootLevel)
+            break;
 
-    id objectValue=[self _objectValueForTableColumn:column byItem:item];
-    if(objectValue!=nil)
-     [dataCell setObjectValue:objectValue];
+        id objectValue = [self _objectValueForTableColumn:column byItem:rowItem];
+        if (objectValue != nil)
+            [dataCell setObjectValue:objectValue];
 
-    width=[[dataCell attributedStringValue] size].width+level*_indentationPerLevel;
+        width = [[dataCell attributedStringValue] size].width + level * _indentationPerLevel;
+        if (width > minWidth)
+            minWidth = width;
+    }
+    width = [[[column headerCell] attributedStringValue] size].width;
+    if (width > minWidth)
+        minWidth = width;
 
-    if(width>minWidth)
-     minWidth=width;
-   }
-   width = [[[column headerCell] attributedStringValue] size].width;
-   if(width>minWidth)
-    minWidth=width;
-
-   [column setMinWidth:minWidth];
+    [column setMinWidth:minWidth];
 }
 
--(void)_tightenUpColumn:(NSTableColumn *)column {
-   [self _tightenUpColumn:column forItem:[self itemAtRow:0]];
+- (void)_tightenUpColumn:(NSTableColumn *)column {
+    [self _tightenUpColumn:column forItem:[self itemAtRow:0]];
 }
-
 
 - (void)expandItem:(id)item expandChildren:(BOOL)expandChildren {
-   if([self _delayResizeButExpandItem:item expandChildren:expandChildren]){
-    [self noteNumberOfRowsChanged];
-    if(_autoresizesOutlineColumn){
-     [self _tightenUpColumn: _outlineTableColumn forItem:item];
-     if([_outlineTableColumn width]<[_outlineTableColumn minWidth])
-      [_outlineTableColumn setWidth:[_outlineTableColumn minWidth]];
+    if ([self _delayResizeButExpandItem:item expandChildren:expandChildren]) {
+        [self _resetMapTables];
+        [self invalidateRowCache];
+        if ([self _isViewBased])
+            [self _recycleAllRowViews];
+        [self noteNumberOfRowsChanged];
+        if (_autoresizesOutlineColumn && ![self _isViewBased]) {
+            NSTableColumn *col = [self outlineTableColumn];
+            [self _tightenUpColumn:col forItem:item];
+            if ([col width] < [col minWidth])
+                [col setWidth:[col minWidth]];
+        }
+        [self setNeedsDisplay:YES];
     }
-    [self setNeedsDisplay:YES];
-   }
 }
 
-- (void)expandItem:(id)item
-{
+- (void)expandItem:(id)item {
     [self expandItem:item expandChildren:NO];
 }
 
-- (void)collapseItem:(id)item collapseChildren:(BOOL)collapseChildren
-{
-    BOOL collapseThisItem = YES;
+- (void)collapseItem:(id)item collapseChildren:(BOOL)collapseChildren {
+    if (item == nil) {
+        if (collapseChildren) {
+            NSInteger count = numberOfChildrenOfItemAndReload(self, nil, YES);
+            for (NSInteger i = 0; i < count; i++) {
+                id child = [_dataSource outlineView:self child:i ofItem:nil];
+                [self collapseItem:child collapseChildren:YES];
+            }
+        }
+        return;
+    }
 
-    if ([_delegate respondsToSelector:@selector(outlineView:shouldCollapseItem:)])
+    BOOL collapseThisItem = YES;
+    if ([_delegate respondsToSelector:@selector(outlineView:shouldCollapseItem:)]) {
         if ([_delegate outlineView:self shouldCollapseItem:item] == NO)
             collapseThisItem = NO;
+    }
+
+    if (collapseChildren) {
+        NSInteger numberOfChildren = numberOfChildrenOfItemAndReload(self, item, YES);
+        for (NSInteger i = 0; i < numberOfChildren; ++i) {
+            id child = [_dataSource outlineView:self child:i ofItem:item];
+            if (isItemExpanded(self, child))
+                [self collapseItem:child collapseChildren:YES];
+        }
+    }
 
     if (collapseThisItem) {
-        NSDictionary *userInfo = [NSDictionary dictionaryWithObjectsAndKeys:
-            item, @"NSObject", nil];
+        NSDictionary *userInfo = [NSDictionary dictionaryWithObjectsAndKeys:item, @"NSObject", nil];
         [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewItemWillCollapseNotification
                                                             object:self
                                                           userInfo:userInfo];
 
-        NSMapInsert(_itemToExpansionState, item, (void *)NO);
-
+        NSMapRemove(_itemToExpansionState, item);
+        [self _resetMapTables];
         [self invalidateRowCache];
+        if ([self _isViewBased])
+            [self _recycleAllRowViews];
         [self noteNumberOfRowsChanged];
 
         [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewItemDidCollapseNotification
@@ -377,18 +475,8 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
                                                           userInfo:userInfo];
     }
 
-    if (collapseChildren) {
-        int i,numberOfChildren=numberOfChildrenOfItemAndReload(self,item,YES);
-
-        for (i = 0; i < numberOfChildren; ++i) {
-            id child = [_dataSource outlineView:self child:i ofItem:item];
-
-            [self collapseItem:child collapseChildren:YES];
-        }
-    }
-
-    if (_autoresizesOutlineColumn){
-     [self _tightenUpColumn: _outlineTableColumn];
+    if (_autoresizesOutlineColumn && ![self _isViewBased]) {
+        [self _tightenUpColumn:[self outlineTableColumn]];
     }
     [self setNeedsDisplay:YES];
 }
@@ -397,299 +485,364 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
     [self collapseItem:item collapseChildren:NO];
 }
 
--(void)_resetMapTables {
+- (void)_resetMapTables {
     NSResetMapTable(_rowToItem);
     NSResetMapTable(_itemToRow);
     NSResetMapTable(_itemToParent);
     NSResetMapTable(_itemToLevel);
-   // NSResetMapTable(_itemToExpansionState);
     NSResetMapTable(_itemToNumberOfChildren);
 }
 
--(void)reloadData {
-   [self _resetMapTables];
-   [self invalidateRowCache];
-   [super reloadData];
+- (void)reloadData {
+    [self _resetMapTables];
+    [self invalidateRowCache];
+    [super reloadData];
 }
 
 - (void)reloadItem:(id)item reloadChildren:(BOOL)reloadChildren {
+    (void)item;
+    (void)reloadChildren;
     [self _resetMapTables];
     [self invalidateRowCache];
+    if ([self _isViewBased])
+        [self _recycleAllRowViews];
     [self noteNumberOfRowsChanged];
     [self setNeedsDisplay:YES];
 }
 
--(void)reloadItem:(id)item {
+- (void)reloadItem:(id)item {
     [self reloadItem:item reloadChildren:NO];
 }
 
--(void)setDropItem:(id)item dropChildIndex:(int)index {
-    NSUnimplementedMethod();
+- (void)insertItemsAtIndexes:(NSIndexSet *)indexes inParent:(id)parent withAnimation:(NSTableViewAnimationOptions)animationOptions {
+    (void)indexes;
+    (void)parent;
+    (void)animationOptions;
+    [self reloadItem:parent reloadChildren:YES];
 }
 
--(BOOL)shouldCollapseAutoExpandedItemsForDeposited:(BOOL)collapse {
-    if (collapse)
-        return NO;
-
-    return YES;
+- (void)removeItemsAtIndexes:(NSIndexSet *)indexes inParent:(id)parent withAnimation:(NSTableViewAnimationOptions)animationOptions {
+    (void)indexes;
+    (void)parent;
+    (void)animationOptions;
+    [self reloadItem:parent reloadChildren:YES];
 }
 
+- (void)moveItemAtIndex:(NSInteger)fromIndex inParent:(id)oldParent toIndex:(NSInteger)toIndex inParent:(id)newParent {
+    (void)fromIndex;
+    (void)oldParent;
+    (void)toIndex;
+    (void)newParent;
+    [self reloadData];
+}
 
-// override for new outline-related selectors.
-// FIX: Cocoa checks for selectors as they are needed, see -[NSTableView setDataSource].
--(void)setDataSource:dataSource {
+- (void)setDropItem:(id)item dropChildIndex:(NSInteger)index {
+    (void)item;
+    (void)index;
+}
+
+- (BOOL)shouldCollapseAutoExpandedItemsForDeposited:(BOOL)collapse {
+    return !collapse;
+}
+
+/* Modern macOS view-based NSOutlineView data sources only need child/isItemExpandable/numberOfChildrenOfItem. */
+- (void)setDataSource:(id)dataSource {
     SEL requiredSelectors[] = {
         @selector(outlineView:child:ofItem:),
         @selector(outlineView:isItemExpandable:),
         @selector(outlineView:numberOfChildrenOfItem:),
-        @selector(outlineView:objectValueForTableColumn:byItem:),
-        NULL};
-    int i;
+        NULL
+    };
 
-    for (i = 0; requiredSelectors[i] != NULL; ++i)
-        if (dataSource!=nil && ![dataSource respondsToSelector:requiredSelectors[i]])
+    for (int i = 0; requiredSelectors[i] != NULL; ++i) {
+        if (dataSource != nil && ![dataSource respondsToSelector:requiredSelectors[i]]) {
             [NSException raise:NSInternalInconsistencyException
                         format:@"NSOutlineView dataSource does not respond to %@", NSStringFromSelector(requiredSelectors[i])];
+        }
+    }
 
-    _dataSource=dataSource;
+    _dataSource = dataSource;
+    [self _resetMapTables];
+    [self invalidateRowCache];
+    [self tile];
 }
 
--(void)setDelegate:delegate {
+- (void)setDelegate:(id)delegate {
     struct {
         NSString *name;
         SEL selector;
-    } notes [] = {
-      { NSOutlineViewItemWillExpandNotification, @selector(outlineViewItemWillExpand:) },
-      { NSOutlineViewItemDidExpandNotification, @selector(outlineViewItemDidExpand:) },
-      { NSOutlineViewItemWillCollapseNotification, @selector(outlineViewItemWillCollapse:) },
-      { NSOutlineViewItemDidCollapseNotification, @selector(outlineViewItemDidCollapse:) },
-      { NSOutlineViewColumnDidMoveNotification, @selector(outlineViewColumnDidMove:) },
-      { NSOutlineViewColumnDidResizeNotification, @selector(outlineViewColumnDidResize:) },
-      { NSOutlineViewSelectionIsChangingNotification, @selector(outlineViewSelectionIsChanging:) },
-      { NSOutlineViewSelectionDidChangeNotification, @selector(outlineViewSelectionDidChange:) },
-      { nil, NULL }
+    } notes[] = {
+        { NSOutlineViewItemWillExpandNotification, @selector(outlineViewItemWillExpand:) },
+        { NSOutlineViewItemDidExpandNotification, @selector(outlineViewItemDidExpand:) },
+        { NSOutlineViewItemWillCollapseNotification, @selector(outlineViewItemWillCollapse:) },
+        { NSOutlineViewItemDidCollapseNotification, @selector(outlineViewItemDidCollapse:) },
+        { NSOutlineViewColumnDidMoveNotification, @selector(outlineViewColumnDidMove:) },
+        { NSOutlineViewColumnDidResizeNotification, @selector(outlineViewColumnDidResize:) },
+        { NSOutlineViewSelectionIsChangingNotification, @selector(outlineViewSelectionIsChanging:) },
+        { NSOutlineViewSelectionDidChangeNotification, @selector(outlineViewSelectionDidChange:) },
+        { nil, NULL }
     };
-    int i;
 
-    if (_delegate != nil)
-        for (i = 0; notes[i].name != nil; ++i)
+    if (_delegate != nil) {
+        for (int i = 0; notes[i].name != nil; ++i)
             [[NSNotificationCenter defaultCenter] removeObserver:_delegate name:notes[i].name object:self];
+    }
 
-    _delegate=delegate;
+    _delegate = delegate;
 
-    for (i = 0; notes[i].name != nil; ++i)
+    for (int i = 0; notes[i].name != nil; ++i) {
         if ([_delegate respondsToSelector:notes[i].selector])
             [[NSNotificationCenter defaultCenter] addObserver:_delegate
                                                      selector:notes[i].selector
                                                          name:notes[i].name
                                                        object:self];
-}
-
-static void loadItemIntoMapTables(NSOutlineView *self,id item,unsigned *rowCountPtr,unsigned recursionLevel,NSHashTable *removeItems){
-    int i,numberOfChildren=numberOfChildrenOfItemAndReload(self,item,YES);
-
-    for (i = 0; i < numberOfChildren; ++i) {
-        id child = [self->_dataSource outlineView:self child:i ofItem:item];
-
-        NSHashRemove(removeItems,child);
-
-     //   NSLog(@"got child %@ for row %d, level %d", child, *rowCountPtr, recursionLevel);
-
-        NSMapInsert(self->_rowToItem, (void *)(*rowCountPtr), child);
-        NSMapInsert(self->_itemToRow, child, (void *)(*rowCountPtr));
-        NSMapInsert(self->_itemToParent, child, item);
-        NSMapInsert(self->_itemToLevel, child, (void *)recursionLevel);
-
-        (*rowCountPtr)++;
-
-       if(isItemExpanded(self,child))
-        loadItemIntoMapTables(self,child,rowCountPtr,recursionLevel+1,removeItems);
     }
 }
 
--(void)loadRootItem {
-   NSHashTable    *removeItems=NSCreateHashTable(NSNonOwnedPointerHashCallBacks,0);
+#pragma mark - View-Based NSOutlineView Hooks
 
-   {
-    NSMapEnumerator state=NSEnumerateMapTable(_itemToExpansionState);
-    void           *key,*value;
-
-    while(NSNextMapEnumeratorPair(&state,&key,&value))
-     NSHashInsert(removeItems,key);
-   }
-
-   loadItemIntoMapTables(self,nil,&_numberOfCachedRows,0,removeItems);
-
-   {
-    NSHashEnumerator state=NSEnumerateHashTable(removeItems);
-    void            *key;
-
-    while((key= NSNextHashEnumeratorItem(&state))!=NULL)
-     NSMapRemove(_itemToExpansionState,key);
-
-   }
+- (BOOL)_isViewBased {
+    return (_delegate != nil &&
+            [_delegate respondsToSelector:@selector(outlineView:viewForTableColumn:item:)]);
 }
 
--(NSInteger)numberOfRows {
-   if (_numberOfCachedRows == 0) {
-    [self loadRootItem];
-   }
-
-   return _numberOfCachedRows;
+- (BOOL)_isGroupRow:(NSInteger)row {
+    id item = [self itemAtRow:row];
+    if (item != nil && _delegate != nil && [_delegate respondsToSelector:@selector(outlineView:isGroupItem:)]) {
+        return [_delegate outlineView:self isGroupItem:item];
+    }
+    return [super _isGroupRow:row];
 }
 
--(NSRect)frameOfOutlineCellAtRow:(NSInteger)row {
-   NSInteger column=[_tableColumns indexOfObjectIdenticalTo:_outlineTableColumn];
-   NSRect    result=[super frameOfCellAtColumn:column row:row];
-   NSInteger level=[self levelForRow:row];
-    float indentPixels = level * _indentationPerLevel;
+- (NSTableRowView *)_makeRowViewForRow:(NSInteger)row {
+    id item = [self itemAtRow:row];
+    if (item != nil && _delegate != nil && [_delegate respondsToSelector:@selector(outlineView:rowViewForItem:)]) {
+        NSTableRowView *rv = [_delegate outlineView:self rowViewForItem:item];
+        if (rv != nil)
+            return rv;
+    }
+    return [super _makeRowViewForRow:row];
+}
 
-   result.size.width = indentPixels;
+- (NSView *)_makeCellViewForColumn:(NSTableColumn *)column row:(NSInteger)row {
+    id item = [self itemAtRow:row];
+    if (item != nil && _delegate != nil && [_delegate respondsToSelector:@selector(outlineView:viewForTableColumn:item:)]) {
+        return [_delegate outlineView:self viewForTableColumn:column item:item];
+    }
+    return [super _makeCellViewForColumn:column row:row];
+}
 
+- (void)_configureCellView:(NSView *)cellView inRowView:(NSTableRowView *)rowView forColumn:(NSInteger)colIndex row:(NSInteger)row {
+    NSTableColumn *col = (colIndex >= 0 && colIndex < (NSInteger)[_tableColumns count])
+        ? [_tableColumns objectAtIndex:(NSUInteger)colIndex] : nil;
+    if (col != [self outlineTableColumn])
+        return;
+
+    id item = [self itemAtRow:row];
+    if (item == nil)
+        return;
+
+    NSInteger level = [self levelForItem:item];
+    CGFloat indentX = (CGFloat)level * _indentationPerLevel;
+    CGFloat chevronW = 14.0;
+    NSRect cellFrame = [cellView frame];
+    CGFloat baseX = MAX(6.0, cellFrame.origin.x - 4.0);
+
+    if ([self isExpandable:item]) {
+        CGFloat discX = baseX + (_indentationMarkerFollowsCell ? indentX : 0.0);
+        NSRect discFrame = NSMakeRect(discX, 0.0, chevronW, cellFrame.size.height);
+        _EdenOutlineDisclosureView *disc = [[_EdenOutlineDisclosureView alloc] initWithFrame:discFrame
+                                                                                 outlineView:self
+                                                                                        item:item
+                                                                                    expanded:isItemExpanded(self, item)];
+        [disc setBackgroundStyle:[rowView interiorBackgroundStyle]];
+        [rowView addSubview:disc];
+        [disc release];
+    }
+
+    CGFloat origRight = cellFrame.origin.x + cellFrame.size.width;
+    CGFloat totalShift = indentX + chevronW;
+    cellFrame.origin.x = baseX + totalShift;
+    cellFrame.size.width = MAX(0.0, origRight - cellFrame.origin.x);
+    [cellView setFrame:cellFrame];
+}
+
+static void loadItemIntoMapTables(NSOutlineView *self, id item, NSInteger *rowCountPtr, NSInteger recursionLevel, NSHashTable *removeItems) {
+    NSInteger numberOfChildren = numberOfChildrenOfItemAndReload(self, item, YES);
+
+    for (NSInteger i = 0; i < numberOfChildren; ++i) {
+        id child = [self->_dataSource outlineView:self child:i ofItem:item];
+        if (child == nil)
+            continue;
+
+        NSHashRemove(removeItems, child);
+
+        NSMapInsert(self->_rowToItem, (void *)(intptr_t)(*rowCountPtr), child);
+        NSMapInsert(self->_itemToRow, child, (void *)(intptr_t)(*rowCountPtr));
+        NSMapInsert(self->_itemToParent, child, item);
+        NSMapInsert(self->_itemToLevel, child, (void *)(intptr_t)recursionLevel);
+
+        (*rowCountPtr)++;
+
+        if (isItemExpanded(self, child))
+            loadItemIntoMapTables(self, child, rowCountPtr, recursionLevel + 1, removeItems);
+    }
+}
+
+- (void)loadRootItem {
+    _numberOfCachedRows = 0;
+    if (_dataSource == nil) {
+        _rowCacheValid = YES;
+        return;
+    }
+
+    NSHashTable *removeItems = NSCreateHashTable(NSNonOwnedPointerHashCallBacks, 0);
+    {
+        NSMapEnumerator state = NSEnumerateMapTable(_itemToExpansionState);
+        void *key, *value;
+        while (NSNextMapEnumeratorPair(&state, &key, &value))
+            NSHashInsert(removeItems, key);
+    }
+
+    loadItemIntoMapTables(self, nil, &_numberOfCachedRows, 0, removeItems);
+
+    {
+        NSHashEnumerator state = NSEnumerateHashTable(removeItems);
+        void *key;
+        while ((key = NSNextHashEnumeratorItem(&state)) != NULL)
+            NSMapRemove(_itemToExpansionState, key);
+    }
+    NSFreeHashTable(removeItems);
+    _rowCacheValid = YES;
+}
+
+- (NSInteger)numberOfRows {
+    if (!_rowCacheValid) {
+        [self loadRootItem];
+    }
+    return _numberOfCachedRows;
+}
+
+- (NSRect)frameOfOutlineCellAtRow:(NSInteger)row {
+    NSTableColumn *outlineCol = [self outlineTableColumn];
+    NSInteger column = (outlineCol != nil) ? (NSInteger)[_tableColumns indexOfObjectIdenticalTo:outlineCol] : 0;
+    if (column == NSNotFound || column >= (NSInteger)[_tableColumns count])
+        return NSZeroRect;
+    NSRect result = [super frameOfCellAtColumn:column row:row];
+    NSInteger level = [self levelForRow:row];
+    CGFloat indentPixels = (CGFloat)level * _indentationPerLevel;
+
+    if ([self _usesInsetPillSelection] && column == 0) {
+        result.origin.x += 10.0;
+    }
     if (_indentationMarkerFollowsCell)
-    result.origin.x += result.size.width;
+        result.origin.x += indentPixels;
 
-   result.size.width = _indentationPerLevel;
-
-   return result;
+    result.size.width = MAX(_indentationPerLevel, 18.0);
+    return result;
 }
 
-- (NSRect)_adjustedFrameOfCellAtColumn:(int)column row:(int)row objectValue:(id)objectValue {
+- (NSRect)_adjustedFrameOfCellAtColumn:(NSInteger)column row:(NSInteger)row objectValue:(id)objectValue {
+    (void)objectValue;
     NSRect cellRect = [super frameOfCellAtColumn:column row:row];
-    NSTableColumn *tableColumn = [_tableColumns objectAtIndex:column];
+    NSTableColumn *tableColumn = [_tableColumns objectAtIndex:(NSUInteger)column];
 
-    if (tableColumn == _outlineTableColumn) {
+    if (tableColumn == [self outlineTableColumn]) {
         NSCell *dataCell = [tableColumn dataCellForRow:row];
-        float indentPixels = [self levelForRow:row] * _indentationPerLevel;
-        float cellWidth;
+        CGFloat indentPixels = (CGFloat)[self levelForRow:row] * _indentationPerLevel;
+        CGFloat cellWidth;
 
         cellRect.origin.x += (indentPixels + _standardRowHeight) + _intercellSpacing.width;
 
-
-        // instead, give the delegate an opportunity to provide the cell width. (i was keying on attributed
-        // string value width, but this broke when i tried to use an NSBrowserCell, naturally..
-
-        if([_delegate respondsToSelector:@selector(outlineView:widthOfCell:forTableColumn:byItem:)]){
-         cellWidth = [_delegate outlineView:self widthOfCell:dataCell forTableColumn:tableColumn byItem:[self itemAtRow:row]] + _intercellSpacing.width;
-        }
-        else {
-#if 1
-         // this is more NSTableView-ish behavior.
-         cellWidth=cellRect.size.width -(indentPixels + _standardRowHeight);
-#else
-         [dataCell setObjectValue:objectValue];
-
-         cellWidth=[dataCell cellSize].width + _intercellSpacing.width;
-#endif
+        if ([_delegate respondsToSelector:@selector(outlineView:widthOfCell:forTableColumn:byItem:)]) {
+            cellWidth = [_delegate outlineView:self widthOfCell:dataCell forTableColumn:tableColumn byItem:[self itemAtRow:row]] + _intercellSpacing.width;
+        } else {
+            cellWidth = cellRect.size.width - (indentPixels + _standardRowHeight);
         }
 
-        // since we shrink the cell frame to fit the title, when editing occurs, we need to pad
-        // the frame slightly so that the entire title will be visible in the editing cell
-        // (space permitting in the column)
         if (column == _editedColumn && row == _editedRow)
             cellWidth += _editingCellPadding;
 
-        cellRect.size.width = MIN(cellWidth, cellRect.size.width - (indentPixels + _standardRowHeight));
+        cellRect.size.width = MIN(cellWidth, MAX(0.0, cellRect.size.width - (indentPixels + _standardRowHeight)));
     }
 
     return cellRect;
 }
 
--(NSRect)frameOfCellAtColumn:(int)column row:(int)row {
-   NSTableColumn *tableColumn=[_tableColumns objectAtIndex:column];
-
-   if(tableColumn ==_outlineTableColumn){
-    id objectValue=[self _objectValueForTableColumn:tableColumn byItem:[self itemAtRow:row]];
-
-    if(objectValue!=nil)
-    return [self _adjustedFrameOfCellAtColumn:column row:row objectValue:objectValue];
-   }
-
-   return [super frameOfCellAtColumn:column row:row];
+- (NSRect)frameOfCellAtColumn:(NSInteger)column row:(NSInteger)row {
+    if (column < 0 || column >= (NSInteger)[_tableColumns count])
+        return NSZeroRect;
+    NSTableColumn *tableColumn = [_tableColumns objectAtIndex:(NSUInteger)column];
+    if (tableColumn == [self outlineTableColumn] && ![self _isViewBased]) {
+        id objectValue = [self _objectValueForTableColumn:tableColumn byItem:[self itemAtRow:row]];
+        if (objectValue != nil)
+            return [self _adjustedFrameOfCellAtColumn:column row:row objectValue:objectValue];
+    }
+    return [super frameOfCellAtColumn:column row:row];
 }
 
--(void)drawHighlightedSelectionForColumn:(int)column row:(int)row inRect:(NSRect)rect
-{
+- (void)drawHighlightedSelectionForColumn:(NSInteger)column row:(NSInteger)row inRect:(NSRect)rect {
     [super drawHighlightedSelectionForColumn:column row:row inRect:rect];
 }
 
--(void)_drawGridForItem:(id)item style:(NSGraphicsStyle *)style level:(int)level {
-    /* Modern macOS outline views use vector disclosure chevrons without 1999 tree connector lines. */
+- (void)_drawGridForItem:(id)item style:(NSGraphicsStyle *)style level:(NSInteger)level {
+    (void)item; (void)style; (void)level;
 }
 
--(void)drawGridInClipRect:(NSRect)clipRect {
+- (void)drawGridInClipRect:(NSRect)clipRect {
     [super drawGridInClipRect:clipRect];
 }
 
--(NSCell *)preparedCellAtColumn:(NSInteger)columnNumber row:(NSInteger)row {
-   NSTableColumn *column = [_tableColumns objectAtIndex:columnNumber];
-   NSCell *result=[super preparedCellAtColumn:columnNumber row:row];
+- (NSCell *)preparedCellAtColumn:(NSInteger)columnNumber row:(NSInteger)row {
+    NSTableColumn *column = [_tableColumns objectAtIndex:(NSUInteger)columnNumber];
+    NSCell *result = [super preparedCellAtColumn:columnNumber row:row];
 
-   if ([_delegate respondsToSelector:@selector(outlineView:willDisplayCell:forTableColumn:item:)])
-    [_delegate outlineView:self willDisplayCell:result forTableColumn:column item:[self itemAtRow:row]];
+    if ([_delegate respondsToSelector:@selector(outlineView:willDisplayCell:forTableColumn:item:)])
+        [_delegate outlineView:self willDisplayCell:result forTableColumn:column item:[self itemAtRow:row]];
 
-   return result;
+    return result;
 }
 
--(void)drawRow:(int)row clipRect:(NSRect)rect {
-// FIXME: This should be changed to just call super, then draw the markers
-// But there are some fine differences with _adjustedFrame in NSTableView
+- (void)drawRow:(NSInteger)row clipRect:(NSRect)rect {
     NSRange visibleColumns = [self columnsInRect:rect];
-    NSInteger drawThisColumn = visibleColumns.location;
+    NSInteger drawThisColumn = (NSInteger)visibleColumns.location;
 
     if (row < 0 || row >= [self numberOfRows])
         [NSException raise:NSInvalidArgumentException format:@"invalid row in drawRow:clipRect:"];
 
-   for(;drawThisColumn < NSMaxRange(visibleColumns);drawThisColumn++) {
+    for (; drawThisColumn < (NSInteger)NSMaxRange(visibleColumns); drawThisColumn++) {
+        if (row == _editedRow && drawThisColumn == _editedColumn && _editingCell != nil) {
+            [_backgroundColor setFill];
+            NSRectFill(_editingBorder);
+            [_editingCell setControlView:self];
+            [_editingCell drawWithFrame:_editingFrame inView:self];
+            if ([_editingCell focusRingType] != NSFocusRingTypeNone) {
+                [[NSColor keyboardFocusIndicatorColor] setStroke];
+                NSFrameRectWithWidth(_editingBorder, 2.0);
+            }
+        } else {
+            NSCell *dataCell = [self preparedCellAtColumn:drawThisColumn row:row];
+            [dataCell drawWithFrame:[self frameOfCellAtColumn:drawThisColumn row:row] inView:self];
+        }
 
-    if(row == _editedRow && drawThisColumn == _editedColumn && _editingCell!=nil){
-     [_backgroundColor setFill];
-     NSRectFill(_editingBorder);
-     [_editingCell setControlView:self];
-     [_editingCell drawWithFrame:_editingFrame inView:self];
-     if ([_editingCell focusRingType] != NSFocusRingTypeNone){
-      [[NSColor keyboardFocusIndicatorColor] setStroke];
-      NSFrameRectWithWidth(_editingBorder, 2.0);
-     }
-    }
-    else {
-     NSCell *dataCell=[self preparedCellAtColumn:drawThisColumn row:row];
-     [dataCell drawWithFrame:[self frameOfCellAtColumn:drawThisColumn row:row] inView:self];
-    }
-
-// Marker cell is drawn after data cell so it is on top
-
-    NSTableColumn *column = [_tableColumns objectAtIndex:drawThisColumn];
-
-            // special outline behavior. we indent the entire cell so as not to rely on a custom
-            // NSCell class (who knows what you might want in the outline view?)
-    if (column == _outlineTableColumn) {
-     id item = [self itemAtRow:row];
-
-                if ([self isExpandable:item]) {
-      NSRect outlineCellFrame=[self frameOfOutlineCellAtRow:row];
-
-      if(!NSIsEmptyRect(outlineCellFrame)){
-                    if (isItemExpanded(self,item))
-                        [_markerCell setState:NSOnState];
-                    else
-                        [_markerCell setState:NSOffState];
-
+        NSTableColumn *column = [_tableColumns objectAtIndex:(NSUInteger)drawThisColumn];
+        if (column == [self outlineTableColumn]) {
+            id item = [self itemAtRow:row];
+            if ([self isExpandable:item]) {
+                NSRect outlineCellFrame = [self frameOfOutlineCellAtRow:row];
+                if (!NSIsEmptyRect(outlineCellFrame)) {
+                    [_markerCell setState:isItemExpanded(self, item) ? NSOnState : NSOffState];
                     if ([_delegate respondsToSelector:@selector(outlineView:willDisplayOutlineCell:forTableColumn:item:)])
                         [_delegate outlineView:self willDisplayOutlineCell:_markerCell forTableColumn:column item:item];
-
                     [_markerCell setControlView:self];
-       [_markerCell drawWithFrame:outlineCellFrame inView:self];
+                    [_markerCell drawWithFrame:outlineCellFrame inView:self];
                 }
             }
         }
-
     }
 }
 
-// intercept mouse clicks destined for the "dead space" in the indented area or the triangle.
-// proper adjustment of the highlighted area in the outline column is performed elsewhere.
--(void)mouseDown:(NSEvent *)event {
+- (void)mouseDown:(NSEvent *)event {
     NSPoint location = [self convertPoint:[event locationInWindow] fromView:nil];
 
     _clickedColumn = [self columnAtPoint:location];
@@ -697,13 +850,13 @@ static void loadItemIntoMapTables(NSOutlineView *self,id item,unsigned *rowCount
     _clickedItem = [self itemAtRow:_clickedRow];
 
     if (_clickedColumn >= 0 && _clickedRow >= 0 &&
-        [_tableColumns objectAtIndex:_clickedColumn] == _outlineTableColumn) {
+        _clickedColumn < (NSInteger)[_tableColumns count] &&
+        [_tableColumns objectAtIndex:(NSUInteger)_clickedColumn] == [self outlineTableColumn]) {
         if (NSPointInRect(location, [self frameOfOutlineCellAtRow:_clickedRow]) && [self isExpandable:_clickedItem]) {
-            if (isItemExpanded(self,_clickedItem) == NO)
+            if (!isItemExpanded(self, _clickedItem))
                 [self expandItem:_clickedItem];
             else
                 [self collapseItem:_clickedItem];
-
             return;
         }
     }
@@ -711,77 +864,62 @@ static void loadItemIntoMapTables(NSOutlineView *self,id item,unsigned *rowCount
     [super mouseDown:event];
 }
 
-//
-// NSTableColumn delegate override methods
-//
--(BOOL)delegateShouldSelectTableColumn:(NSTableColumn *)tableColumn {
+- (BOOL)delegateShouldSelectTableColumn:(NSTableColumn *)tableColumn {
     if ([_delegate respondsToSelector:@selector(outlineView:shouldSelectTableColumn:)])
         return [_delegate outlineView:self shouldSelectTableColumn:tableColumn];
-
     return YES;
 }
 
--(BOOL)delegateShouldSelectRow:(int)row
-{
+- (BOOL)delegateShouldSelectRow:(NSInteger)row {
+    if ([self _isGroupRow:row])
+        return NO;
     if ([_delegate respondsToSelector:@selector(outlineView:shouldSelectItem:)])
         return [_delegate outlineView:self shouldSelectItem:[self itemAtRow:row]];
-
     return YES;
 }
 
-- (BOOL)delegateShouldEditTableColumn:(NSTableColumn *)tableColumn row:(int)row
-{
+- (BOOL)delegateShouldEditTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
     if ([_delegate respondsToSelector:@selector(outlineView:shouldEditTableColumn:item:)])
         return [_delegate outlineView:self shouldEditTableColumn:tableColumn item:[self itemAtRow:row]];
-
     return YES;
 }
 
--(BOOL)delegateSelectionShouldChange
-{
+- (BOOL)delegateSelectionShouldChange {
     if ([_delegate respondsToSelector:@selector(selectionShouldChangeInOutlineView:)])
         return [_delegate selectionShouldChangeInOutlineView:self];
-
     return YES;
 }
 
--(void)noteSelectionIsChanging {
-    [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewSelectionIsChangingNotification
-                                                        object:self];
+- (void)noteSelectionIsChanging {
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewSelectionIsChangingNotification object:self];
 }
 
--(void)noteSelectionDidChange {
-    [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewSelectionDidChangeNotification
-                                                        object:self];
+- (void)noteSelectionDidChange {
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewSelectionDidChangeNotification object:self];
 }
 
--(void)noteColumnDidResizeWithOldWidth:(float)oldWidth
-{
+- (void)noteColumnDidResizeWithOldWidth:(CGFloat)oldWidth {
     [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewColumnDidResizeNotification
-            object:self
-            userInfo:[NSDictionary dictionaryWithObjectsAndKeys:
-                [NSNumber numberWithFloat:oldWidth], @"NSOldWidth", nil]];
+                                                        object:self
+                                                      userInfo:[NSDictionary dictionaryWithObjectsAndKeys:
+                                                                [NSNumber numberWithDouble:(double)oldWidth], @"NSOldWidth", nil]];
 }
 
--(BOOL)dataSourceCanSetObjectValue
-{
+- (BOOL)dataSourceCanSetObjectValue {
     return [_dataSource respondsToSelector:@selector(outlineView:setObjectValue:forTableColumn:byItem:)];
 }
 
--(void)dataSourceSetObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn row:(int)row
-{
+- (void)dataSourceSetObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
     [_dataSource outlineView:self setObjectValue:object forTableColumn:tableColumn byItem:[self itemAtRow:row]];
 }
 
--(id)dataSourceObjectValueForTableColumn:(NSTableColumn *)tableColumn row:(int)row
-{
+- (id)dataSourceObjectValueForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
     return [_dataSource outlineView:self objectValueForTableColumn:tableColumn byItem:[self itemAtRow:row]];
 }
 
--(void)_willDisplayCell:(NSCell *)cell forTableColumn:(NSTableColumn *)column row:(int)row {
-   if([_delegate respondsToSelector:@selector(outlineView:willDisplayCell:forTableColumn:item:)])
-    [_delegate outlineView:self willDisplayCell:cell forTableColumn:column item:[self itemAtRow:row]];
+- (void)_willDisplayCell:(NSCell *)cell forTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    if ([_delegate respondsToSelector:@selector(outlineView:willDisplayCell:forTableColumn:item:)])
+        [_delegate outlineView:self willDisplayCell:cell forTableColumn:column item:[self itemAtRow:row]];
 }
-
 
 @end

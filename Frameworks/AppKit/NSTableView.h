@@ -1,5 +1,6 @@
 /* Copyright (c) 2006-2007 Christopher J. W. Lloyd
                  2009 Markus Hitter <mah@jump-ing.de>
+                 2026 EdenOS Contributors (View-based NSTableView, 64-bit ABI, O(log N) row cache)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
@@ -7,35 +8,12 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-/*
- * Subclassing notes:
- *
- * NSTableView maintains a cache for the height of each of the rows,
- * even if this array is set to all equal values by sending -setRowHeight.
- * To make sure your subclass does not invalidate this cache you have three choices:
- *
- * 1. Don't override -noteNumberOfRowsChanged or -noteHeightOfRowsWithIndexesChanged:
- *    and send them to self where appropriate (and let the cache do it's work).
- *
- * 2. Override -noteNumberOfRowsChanged, but send something like
- *      [super noteHeightOfRowsWithIndexesChanged:[NSIndexSet
- *          indexSetWithIndexesInRange:NSMakeRange(0, <rowCount>)]];
- *    each time the number of rows has changed. Or, send it to
- *    super before doing any size calculations.
- *
- *    If overriding -noteHeightOfRowsWithIndexesChanged:, send
- *    that to super before doing any display size calculations.
- *
- * 3. Override -noteNumberOfRowsChanged, but also override -rectOfRow:,
- *    -rectOfColumn:, -rowInRect:, -columnsInRect:, -setRowHeight:,
- *    -frameOfCellAtColumn:row: and -noteHeightOfRowsWithIndexesChanged:,
- *    i.e. replace everything using the cache.
- */
-
 #import <AppKit/NSControl.h>
 #import <AppKit/NSDragging.h>
+#import <AppKit/NSTableCellView.h>
+#import <AppKit/NSTableRowView.h>
 
-@class NSTableHeaderView, NSTableColumn;
+@class NSTableHeaderView, NSTableColumn, NSNib;
 
 APPKIT_EXPORT NSString *const NSTableViewSelectionIsChangingNotification;
 APPKIT_EXPORT NSString *const NSTableViewSelectionDidChangeNotification;
@@ -43,17 +21,11 @@ APPKIT_EXPORT NSString *const NSTableViewColumnDidMoveNotification;
 APPKIT_EXPORT NSString *const NSTableViewColumnDidResizeNotification;
 
 enum {
-    NSTableViewGridNone,
-    NSTableViewSolidVerticalGridLineMask,
-    NSTableViewSolidHorizontalGridLineMask
+    NSTableViewGridNone = 0,
+    NSTableViewSolidVerticalGridLineMask = 1 << 0,
+    NSTableViewSolidHorizontalGridLineMask = 1 << 1,
+    NSTableViewDashedHorizontalGridLineMask = 1 << 3
 };
-
-enum {
-    NSTableViewSelectionHighlightStyleNone = -1,
-    NSTableViewSelectionHighlightStyleRegular = 0,
-    NSTableViewSelectionHighlightStyleSourceList = 1,
-};
-typedef NSInteger NSTableViewSelectionHighlightStyle;
 
 enum {
     NSTableViewStyleAutomatic = 0,
@@ -69,6 +41,19 @@ typedef enum {
     NSTableViewDropAbove
 } NSTableViewDropOperation;
 
+typedef NS_OPTIONS(NSUInteger, NSTableViewAnimationOptions) {
+    NSTableViewAnimationEffectNone = 0x0,
+    NSTableViewAnimationEffectFade = 0x1,
+    NSTableViewAnimationEffectGap = 0x2,
+    NSTableViewAnimationSlideUp = 0x10,
+    NSTableViewAnimationSlideDown = 0x20,
+    NSTableViewAnimationSlideLeft = 0x30,
+    NSTableViewAnimationSlideRight = 0x40
+};
+
+@protocol NSTableViewDataSource;
+@protocol NSTableViewDelegate;
+
 @interface NSTableView : NSControl {
     id _target;
     SEL _action;
@@ -82,8 +67,11 @@ typedef enum {
     NSMutableArray *_tableColumns;
 
     NSInteger _rowHeightsCount;
-    float *_rowHeights;
-    float _standardRowHeight;
+    NSInteger _rowHeightsCapacity;
+    CGFloat *_rowHeights;
+    CGFloat *_rowOrigins;
+    BOOL _rowOriginsValid;
+    CGFloat _standardRowHeight;
     NSColor *_backgroundColor;
     NSColor *_gridColor;
     BOOL _allowsColumnReordering;
@@ -101,15 +89,50 @@ typedef enum {
     // temp ivars
     NSMutableArray *_selectedColumns;
     NSIndexSet *_selectedRowIndexes;
-    int _clickedColumn, _clickedRow;
-    int _editedColumn, _editedRow;
+    NSInteger _clickedColumn, _clickedRow;
+    NSInteger _editedColumn, _editedRow;
     NSInteger _numberOfRows;
     id _editingCell;
     NSRect _editingFrame, _editingBorder;
     NSArray *_sortDescriptors;
 
-    int _draggingRow;
+    NSInteger _draggingRow;
+
+    // View-based table state
+    NSMutableDictionary *_registeredNibs;
+    NSMutableDictionary *_reusePool;
+    NSMutableArray *_rowViewReusePool;
+    NSMutableDictionary *_visibleRowViews;
+    NSTableRowView *_floatingGroupRowView;
+    NSInteger _floatingGroupRowIndex;
+    BOOL _usesAutomaticRowHeights;
+    BOOL _floatsGroupRows;
+    NSTableViewRowSizeStyle _rowSizeStyle;
+    NSInteger _updateNesting;
+    BOOL _inLayoutVisibleRows;
+    NSClipView *_observedClipView;
 }
+
+@property (assign) id<NSTableViewDataSource> dataSource;
+@property (assign) id<NSTableViewDelegate> delegate;
+@property CGFloat rowHeight;
+@property NSSize intercellSpacing;
+@property (copy) NSColor *backgroundColor;
+@property (copy) NSColor *gridColor;
+@property BOOL usesAlternatingRowBackgroundColors;
+@property NSTableViewSelectionHighlightStyle selectionHighlightStyle;
+@property NSTableViewStyle style;
+@property (readonly) NSTableViewStyle effectiveStyle;
+@property BOOL usesAutomaticRowHeights;
+@property BOOL floatsGroupRows;
+@property NSTableViewRowSizeStyle rowSizeStyle;
+@property BOOL allowsMultipleSelection;
+@property BOOL allowsEmptySelection;
+@property BOOL allowsColumnSelection;
+@property BOOL allowsColumnReordering;
+@property BOOL allowsColumnResizing;
+@property (readonly) NSInteger numberOfRows;
+@property (readonly) NSInteger numberOfColumns;
 
 - (SEL)doubleAction;
 
@@ -141,24 +164,31 @@ typedef enum {
 - (NSTableViewStyle)effectiveStyle;
 - (void)setStyle:(NSTableViewStyle)style;
 
+- (BOOL)usesAutomaticRowHeights;
+- (void)setUsesAutomaticRowHeights:(BOOL)flag;
+- (BOOL)floatsGroupRows;
+- (void)setFloatsGroupRows:(BOOL)flag;
+- (NSTableViewRowSizeStyle)rowSizeStyle;
+- (void)setRowSizeStyle:(NSTableViewRowSizeStyle)style;
+
 - (NSInteger)numberOfRows;
-- (NSUInteger)numberOfColumns;
+- (NSInteger)numberOfColumns;
 - (NSArray *)tableColumns;
-- (NSInteger)columnWithIdentifier:(id)identifier;
-- (NSTableColumn *)tableColumnWithIdentifier:identifier;
+- (NSInteger)columnWithIdentifier:(NSUserInterfaceItemIdentifier)identifier;
+- (NSTableColumn *)tableColumnWithIdentifier:(NSUserInterfaceItemIdentifier)identifier;
 
 - (NSRect)rectOfRow:(NSInteger)row;
 - (NSRect)rectOfColumn:(NSInteger)column;
 - (NSRange)rowsInRect:(NSRect)rect;
 - (NSRange)columnsInRect:(NSRect)rect;
-- (int)rowAtPoint:(NSPoint)point;
-- (int)columnAtPoint:(NSPoint)point;
-- (NSRect)frameOfCellAtColumn:(int)column row:(int)row;
+- (NSInteger)rowAtPoint:(NSPoint)point;
+- (NSInteger)columnAtPoint:(NSPoint)point;
+- (NSRect)frameOfCellAtColumn:(NSInteger)column row:(NSInteger)row;
 
 - (void)setDoubleAction:(SEL)action;
 
-- (void)setDataSource:dataSource;
-- (void)setDelegate:delegate;
+- (void)setDataSource:(id)dataSource;
+- (void)setDelegate:(id)delegate;
 
 - (void)setHeaderView:(NSTableHeaderView *)headerView;
 - (void)setCornerView:(NSView *)view;
@@ -186,43 +216,44 @@ typedef enum {
 - (void)removeTableColumn:(NSTableColumn *)column;
 - (void)moveColumn:(NSInteger)columnIndex toColumn:(NSInteger)newIndex;
 
-- (int)editedRow;
-- (int)editedColumn;
-- (void)editColumn:(int)column row:(int)row withEvent:(NSEvent *)event select:(BOOL)select;
+- (NSInteger)editedRow;
+- (NSInteger)editedColumn;
+- (void)editColumn:(NSInteger)column row:(NSInteger)row withEvent:(NSEvent *)event select:(BOOL)select;
 
-- (int)clickedRow;
-- (int)clickedColumn;
-- (int)selectedRow;
-- (int)selectedColumn;
-- (int)numberOfSelectedRows;
-- (int)numberOfSelectedColumns;
-- (BOOL)isColumnSelected:(int)row;
-- (BOOL)isRowSelected:(int)row;
+- (NSInteger)clickedRow;
+- (NSInteger)clickedColumn;
+- (NSInteger)selectedRow;
+- (NSInteger)selectedColumn;
+- (NSInteger)numberOfSelectedRows;
+- (NSInteger)numberOfSelectedColumns;
+- (BOOL)isColumnSelected:(NSInteger)column;
+- (BOOL)isRowSelected:(NSInteger)row;
 - (NSEnumerator *)selectedRowEnumerator;
 - (NSEnumerator *)selectedColumnEnumerator;
 - (NSIndexSet *)selectedColumnIndexes;
 
-- (void)selectRow:(int)row byExtendingSelection:(BOOL)extend;
-- (void)selectColumn:(int)column byExtendingSelection:(BOOL)extend;
-- (void)deselectRow:(int)row;
-- (void)deselectColumn:(int)column;
+- (void)selectRow:(NSInteger)row byExtendingSelection:(BOOL)extend;
+- (void)selectColumn:(NSInteger)column byExtendingSelection:(BOOL)extend;
+- (void)deselectRow:(NSInteger)row;
+- (void)deselectColumn:(NSInteger)column;
 
-- (void)selectAll:sender;
-- (void)deselectAll:sender;
+- (void)selectAll:(id)sender;
+- (void)deselectAll:(id)sender;
 
-- (void)scrollRowToVisible:(int)index;
-- (void)scrollColumnToVisible:(int)index;
+- (void)scrollRowToVisible:(NSInteger)index;
+- (void)scrollColumnToVisible:(NSInteger)index;
 
 - (void)noteNumberOfRowsChanged;
 - (void)noteHeightOfRowsWithIndexesChanged:(NSIndexSet *)indexSet;
 - (void)reloadData;
+- (void)reloadDataForRowIndexes:(NSIndexSet *)rowIndexes columnIndexes:(NSIndexSet *)columnIndexes;
 - (void)tile;
 
 - (void)sizeLastColumnToFit;
 
 - (void)highlightSelectionInClipRect:(NSRect)rect;
 
-- (void)drawRow:(int)row clipRect:(NSRect)rect;
+- (void)drawRow:(NSInteger)row clipRect:(NSRect)rect;
 - (void)drawBackgroundInClipRect:(NSRect)rect;
 - (void)drawGridInClipRect:(NSRect)rect;
 - (NSCell *)preparedCellAtColumn:(NSInteger)columnNumber row:(NSInteger)row;
@@ -232,25 +263,87 @@ typedef enum {
 
 - (NSArray *)sortDescriptors;
 - (void)setSortDescriptors:(NSArray *)value;
+
+/* Modern View-Based TableView APIs (macOS 10.7+) */
+- (void)registerNib:(NSNib *)nib forIdentifier:(NSUserInterfaceItemIdentifier)identifier;
+- (NSDictionary *)registeredNibsByIdentifier;
+- (id)makeViewWithIdentifier:(NSUserInterfaceItemIdentifier)identifier owner:(id)owner;
+- (id)viewAtColumn:(NSInteger)column row:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary;
+- (NSTableRowView *)rowViewAtRow:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary;
+- (void)enumerateAvailableRowViewsUsingBlock:(void (^)(NSTableRowView *rowView, NSInteger row))handler;
+- (NSInteger)rowForView:(NSView *)view;
+- (NSInteger)columnForView:(NSView *)view;
+
+/* Animated Batch Updates */
+- (void)beginUpdates;
+- (void)endUpdates;
+- (void)insertRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSTableViewAnimationOptions)animationOptions;
+- (void)removeRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSTableViewAnimationOptions)animationOptions;
+- (void)moveRowAtIndex:(NSInteger)oldIndex toIndex:(NSInteger)newIndex;
+
+/* Subclass hooks for NSOutlineView */
+- (BOOL)_isViewBased;
+- (BOOL)_isGroupRow:(NSInteger)row;
+- (NSTableRowView *)_makeRowViewForRow:(NSInteger)row;
+- (NSView *)_makeCellViewForColumn:(NSTableColumn *)column row:(NSInteger)row;
+- (void)_configureCellView:(NSView *)cellView inRowView:(NSTableRowView *)rowView forColumn:(NSInteger)colIndex row:(NSInteger)row;
+- (void)_layoutVisibleRowViews;
+- (void)_recycleAllRowViews;
+
+@end
+
+@protocol NSTableViewDataSource <NSObject>
+@optional
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView;
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+- (void)tableView:(NSTableView *)tableView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+- (BOOL)tableView:(NSTableView *)tableView writeRowsWithIndexes:(NSIndexSet *)indexes toPasteboard:(NSPasteboard *)pasteboard;
+- (NSDragOperation)tableView:(NSTableView *)tableView validateDrop:(id<NSDraggingInfo>)draggingInfo proposedRow:(NSInteger)proposedRow proposedDropOperation:(NSTableViewDropOperation)dropOperation;
+- (BOOL)tableView:(NSTableView *)tableView acceptDrop:(id<NSDraggingInfo>)draggingInfo row:(NSInteger)row dropOperation:(NSTableViewDropOperation)dropOperation;
+@end
+
+@protocol NSTableViewDelegate <NSObject>
+@optional
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+- (NSTableRowView *)tableView:(NSTableView *)tableView rowViewForRow:(NSInteger)row;
+- (void)tableView:(NSTableView *)tableView didAddRowView:(NSTableRowView *)rowView forRow:(NSInteger)row;
+- (void)tableView:(NSTableView *)tableView didRemoveRowView:(NSTableRowView *)rowView forRow:(NSInteger)row;
+- (BOOL)tableView:(NSTableView *)tableView isGroupRow:(NSInteger)row;
+- (BOOL)tableView:(NSTableView *)tableView shouldEditTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+- (BOOL)selectionShouldChangeInTableView:(NSTableView *)tableView;
+- (CGFloat)tableView:(NSTableView *)tableView heightOfRow:(NSInteger)row;
+- (BOOL)tableView:(NSTableView *)tableView shouldSelectRow:(NSInteger)row;
+- (BOOL)tableView:(NSTableView *)tableView shouldSelectTableColumn:(NSTableColumn *)tableColumn;
+- (void)tableView:(NSTableView *)tableView mouseDownInHeaderOfTableColumn:(NSTableColumn *)tableColumn;
+- (void)tableView:(NSTableView *)tableView willDisplayCell:(id)cell forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+- (void)tableViewSelectionIsChanging:(NSNotification *)note;
+- (void)tableViewSelectionDidChange:(NSNotification *)note;
+- (void)tableViewColumnDidMove:(NSNotification *)note;
+- (void)tableViewColumnDidResize:(NSNotification *)note;
 @end
 
 @interface NSObject (NSTableView_dataSource)
-- (int)numberOfRowsInTableView:(NSTableView *)tableView;
-- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)tableColumn row:(int)row;
-- (void)tableView:(NSTableView *)tableView setObjectValue:object forTableColumn:(NSTableColumn *)tableColumn row:(int)row;
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView;
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+- (void)tableView:(NSTableView *)tableView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
 - (BOOL)tableView:(NSTableView *)tableView writeRowsWithIndexes:(NSIndexSet *)indexes toPasteboard:(NSPasteboard *)pasteboard;
-- (NSDragOperation)tableView:(NSTableView *)tableView validateDrop:(id<NSDraggingInfo>)draggingInfo proposedRow:(int)proposedRow proposedDropOperation:(NSTableViewDropOperation)dropOperation;
-- (BOOL)tableView:(NSTableView *)tableView acceptDrop:(id<NSDraggingInfo>)draggingInfo row:(int)row dropOperation:(NSTableViewDropOperation)dropOperation;
+- (NSDragOperation)tableView:(NSTableView *)tableView validateDrop:(id<NSDraggingInfo>)draggingInfo proposedRow:(NSInteger)proposedRow proposedDropOperation:(NSTableViewDropOperation)dropOperation;
+- (BOOL)tableView:(NSTableView *)tableView acceptDrop:(id<NSDraggingInfo>)draggingInfo row:(NSInteger)row dropOperation:(NSTableViewDropOperation)dropOperation;
 @end
 
 @interface NSObject (NSTableView_delegate)
-- (BOOL)tableView:(NSTableView *)tableView shouldEditTableColumn:(NSTableColumn *)tableColumn row:(int)row;
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+- (NSTableRowView *)tableView:(NSTableView *)tableView rowViewForRow:(NSInteger)row;
+- (void)tableView:(NSTableView *)tableView didAddRowView:(NSTableRowView *)rowView forRow:(NSInteger)row;
+- (void)tableView:(NSTableView *)tableView didRemoveRowView:(NSTableRowView *)rowView forRow:(NSInteger)row;
+- (BOOL)tableView:(NSTableView *)tableView isGroupRow:(NSInteger)row;
+- (BOOL)tableView:(NSTableView *)tableView shouldEditTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
 - (BOOL)selectionShouldChangeInTableView:(NSTableView *)tableView;
-- (float)tableView:(NSTableView *)tableView heightOfRow:(int)row;
-- (BOOL)tableView:(NSTableView *)tableView shouldSelectRow:(int)row;
+- (CGFloat)tableView:(NSTableView *)tableView heightOfRow:(NSInteger)row;
+- (BOOL)tableView:(NSTableView *)tableView shouldSelectRow:(NSInteger)row;
 - (BOOL)tableView:(NSTableView *)tableView shouldSelectTableColumn:(NSTableColumn *)tableColumn;
 - (void)tableView:(NSTableView *)tableView mouseDownInHeaderOfTableColumn:(NSTableColumn *)tableColumn;
-- (void)tableView:(NSTableView *)tableView willDisplayCell:cell forTableColumn:(NSTableColumn *)tableColumn row:(int)row;
+- (void)tableView:(NSTableView *)tableView willDisplayCell:(id)cell forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
 @end
 
 @interface NSObject (NSTableView_notifications)
