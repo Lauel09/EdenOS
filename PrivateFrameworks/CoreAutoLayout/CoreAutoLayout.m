@@ -1,30 +1,87 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * CoreAutoLayout.m -- Clean-room Objective-C CoreAutoLayout implementation.
+ * CoreAutoLayout.m -- Objective-C CoreAutoLayout implementation backed by
+ * upstream starwing/amoeba (via cal_amoeba_bridge.c).
  *
- * Wires NSISEngine / NSISVariable / NSISLinearExpression to the C11
- * lexicographic Cassowary simplex solver (cassowary.c), and implements
- * NSLayoutAnchor, NSLayoutXAxisAnchor, NSLayoutYAxisAnchor, NSLayoutDimension,
- * and NSLayoutConstraint (incl. VFL parser, NIBArchive NSCoding, live
- * constant updates, and deterministic infeasibility logging).
+ * Implements:
+ *   - NSISVariable, NSISLinearExpression, NSISEngine
+ *   - NSLayoutAnchor, NSLayoutXAxisAnchor, NSLayoutYAxisAnchor, NSLayoutDimension
+ *   - _NSDistanceLayoutDimension, NSLayoutPoint, NSLayoutRect
+ *   - NSLayoutConstraint (RTL Leading/Trailing, real First/LastBaseline, VFL, NSCoding)
+ *   - NSContentSizeLayoutConstraint, NSIBPrototypingLayoutConstraint,
+ *     NSAutoresizingMaskLayoutConstraint
  */
 
 #import "CoreAutoLayout.h"
-#include "cassowary.h"
 
 #include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* ---- Internal C bridge to starwing/amoeba (cal_amoeba_bridge.c) ---- */
+
+#define CAL_ZERO_TOL          1e-9
+#define CAL_PRIORITY_REQUIRED 1000.0f
+#define CAL_VAR_NONE          0u
+#define CAL_CONSTRAINT_NONE   0u
+
+typedef struct cal_solver cal_solver_t;
+typedef uint32_t cal_var_t;
+typedef uint32_t cal_constraint_t;
+
+typedef enum {
+    CAL_OK = 0,
+    CAL_ERR_UNSATISFIABLE = 1,
+    CAL_ERR_UNBOUNDED = 2,
+    CAL_ERR_INVALID = 3,
+    CAL_ERR_NOMEM = 4
+} cal_status_t;
+
+typedef enum {
+    CAL_LEQ = -1,
+    CAL_EQ  =  0,
+    CAL_GEQ =  1
+} cal_rel_t;
+
+typedef struct {
+    cal_var_t var;
+    double    coeff;
+} cal_term_t;
+
+extern cal_solver_t *cal_solver_create(void);
+extern void          cal_solver_destroy(cal_solver_t *s);
+extern void          cal_solver_reset(cal_solver_t *s);
+extern cal_var_t     cal_var_create(cal_solver_t *s);
+extern int           cal_var_exists(const cal_solver_t *s, cal_var_t v);
+extern double        cal_var_value(cal_solver_t *s, cal_var_t v);
+extern cal_status_t  cal_add_constraint(cal_solver_t *s,
+                                        const cal_term_t *terms,
+                                        size_t term_count,
+                                        double constant,
+                                        cal_rel_t rel,
+                                        float priority,
+                                        cal_constraint_t *out_cid);
+extern cal_status_t  cal_remove_constraint(cal_solver_t *s, cal_constraint_t cid);
+extern cal_status_t  cal_update_constant(cal_solver_t *s, cal_constraint_t cid, double new_constant);
+extern cal_status_t  cal_add_edit_var(cal_solver_t *s, cal_var_t v, float priority);
+extern cal_status_t  cal_suggest_value(cal_solver_t *s, cal_var_t v, double value);
+extern cal_status_t  cal_remove_edit_var(cal_solver_t *s, cal_var_t v);
+extern cal_status_t  cal_add_stay(cal_solver_t *s, cal_var_t v, float priority, cal_constraint_t *out_cid);
+extern cal_status_t  cal_optimize(cal_solver_t *s);
+extern uint64_t      cal_pivot_count(const cal_solver_t *s);
+extern size_t        cal_constraint_count(const cal_solver_t *s);
+extern const char   *cal_last_error(const cal_solver_t *s);
 
 const double CoreAutoLayoutVersionNumber = 34.0;
 const unsigned char CoreAutoLayoutVersionString[] = "@(#)PROGRAM:CoreAutoLayout  PROJECT:CoreAutoLayout-34\n";
 const double NSISEpsilon = 1e-8;
 NSString *const NSLayoutErrorDomain = @"NSLayoutErrorDomain";
 
-/* Standard Aqua symbolic spacings (Docs/specs/macos-compat-audit.md §2.3.C) */
+/* Standard Aqua symbolic spacings */
 static const CGFloat kCALStandardSiblingSpacing   = 8.0;
 static const CGFloat kCALStandardSuperviewSpacing = 20.0;
 
@@ -68,7 +125,7 @@ static uint32_t gNextVarID = 1;
 @implementation NSISLinearExpression {
     NSMutableArray *_vars;
     NSMutableArray *_coeffs;
-    double                          _constant;
+    double          _constant;
 }
 
 @synthesize constant = _constant;
@@ -92,7 +149,7 @@ static uint32_t gNextVarID = 1;
                               constant:(double)constant {
     NSISLinearExpression *e = [[self alloc] init];
     e.constant = constant;
-    if (variable && fabs(coefficient) > CAS_ZERO_TOL) {
+    if (variable && fabs(coefficient) > CAL_ZERO_TOL) {
         [e addVariable:variable coefficient:coefficient];
     }
     return e;
@@ -108,16 +165,16 @@ static uint32_t gNextVarID = 1;
 
 - (void)incrementConstant:(double)delta {
     _constant += delta;
-    if (fabs(_constant) <= CAS_ZERO_TOL) _constant = 0.0;
+    if (fabs(_constant) <= CAL_ZERO_TOL) _constant = 0.0;
 }
 
 - (void)addVariable:(NSISVariable *)variable coefficient:(double)coefficient {
-    if (!variable || fabs(coefficient) <= CAS_ZERO_TOL) return;
+    if (!variable || fabs(coefficient) <= CAL_ZERO_TOL) return;
     NSUInteger count = _vars.count;
     for (NSUInteger i = 0; i < count; i++) {
         if (_vars[i] == variable) {
             double nc = [_coeffs[i] doubleValue] + coefficient;
-            if (fabs(nc) <= CAS_ZERO_TOL) {
+            if (fabs(nc) <= CAL_ZERO_TOL) {
                 [_vars removeObjectAtIndex:i];
                 [_coeffs removeObjectAtIndex:i];
             } else {
@@ -131,7 +188,7 @@ static uint32_t gNextVarID = 1;
 }
 
 - (void)addExpression:(NSISLinearExpression *)other times:(double)multiplier {
-    if (!other || fabs(multiplier) <= CAS_ZERO_TOL) return;
+    if (!other || fabs(multiplier) <= CAL_ZERO_TOL) return;
     [self incrementConstant:other->_constant * multiplier];
     NSUInteger count = other->_vars.count;
     for (NSUInteger i = 0; i < count; i++) {
@@ -141,7 +198,7 @@ static uint32_t gNextVarID = 1;
 }
 
 - (void)multiplyBy:(double)factor {
-    if (fabs(factor) <= CAS_ZERO_TOL) {
+    if (fabs(factor) <= CAL_ZERO_TOL) {
         _constant = 0.0;
         [_vars removeAllObjects];
         [_coeffs removeAllObjects];
@@ -188,10 +245,25 @@ static uint32_t gNextVarID = 1;
     NSISVariable *minY;
     NSISVariable *width;
     NSISVariable *height;
+    cal_var_t     cvMinX;
+    cal_var_t     cvMinY;
+    cal_var_t     cvWidth;
+    cal_var_t     cvHeight;
 }
 @end
 
 @implementation _CALItemVars
+@end
+
+@interface _CALConstraintMeta : NSObject {
+@public
+    cal_constraint_t cid;
+    NSLayoutPriority priority;
+    NSMutableArray  *vars;
+}
+@end
+
+@implementation _CALConstraintMeta
 @end
 
 /* ========================================================================= */
@@ -199,12 +271,13 @@ static uint32_t gNextVarID = 1;
 /* ========================================================================= */
 
 @implementation NSISEngine {
-    cas_solver_t                    *_solver;
-    NSMapTable     *_varToCas;
-    NSMapTable     *_markerToCid;
+    cal_solver_t   *_solver;
+    NSMapTable     *_varToCal;
+    NSMapTable     *_markerToMeta;
+    NSMapTable     *_editVars;
     NSMapTable     *_itemVars;
     NSMutableArray *_infeasibilityLog;
-    BOOL                             _logsInfeasibilityToStderr;
+    BOOL            _logsInfeasibilityToStderr;
 }
 
 @synthesize logsInfeasibilityToStderr = _logsInfeasibilityToStderr;
@@ -212,11 +285,13 @@ static uint32_t gNextVarID = 1;
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _solver = cas_solver_create();
-        _varToCas = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality
+        _solver = cal_solver_create();
+        _varToCal = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality
                                           valueOptions:NSPointerFunctionsStrongMemory];
-        _markerToCid = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality
-                                             valueOptions:NSPointerFunctionsStrongMemory];
+        _markerToMeta = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality
+                                              valueOptions:NSPointerFunctionsStrongMemory];
+        _editVars = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality
+                                          valueOptions:NSPointerFunctionsStrongMemory];
         _itemVars = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality
                                           valueOptions:NSPointerFunctionsStrongMemory];
         _infeasibilityLog = [[NSMutableArray alloc] init];
@@ -227,41 +302,42 @@ static uint32_t gNextVarID = 1;
 
 - (void)dealloc {
     if (_solver) {
-        cas_solver_destroy(_solver);
+        cal_solver_destroy(_solver);
         _solver = NULL;
     }
 }
 
 - (void)reset {
-    cas_solver_reset(_solver);
-    [_varToCas removeAllObjects];
-    [_markerToCid removeAllObjects];
+    cal_solver_reset(_solver);
+    [_varToCal removeAllObjects];
+    [_markerToMeta removeAllObjects];
+    [_editVars removeAllObjects];
     [_itemVars removeAllObjects];
     [_infeasibilityLog removeAllObjects];
 }
 
 - (uint64_t)pivotCount {
-    return cas_pivot_count(_solver);
+    return cal_pivot_count(_solver);
 }
 
 - (NSUInteger)constraintCount {
-    return (NSUInteger)cas_constraint_count(_solver);
+    return (NSUInteger)cal_constraint_count(_solver);
 }
 
 - (NSArray *)unsatisfiabilityLog {
     return [_infeasibilityLog copy];
 }
 
-- (cas_var_t)_ensureCasVar:(NSISVariable *)variable {
-    if (!variable) return CAS_VAR_NONE;
-    NSNumber *boxed = [_varToCas objectForKey:variable];
-    if (boxed) return (cas_var_t)[boxed unsignedIntValue];
-    cas_var_t cv = cas_var_create(_solver);
-    if (cv == CAS_VAR_NONE) return CAS_VAR_NONE;
-    [_varToCas setObject:@(cv) forKey:variable];
+- (cal_var_t)_ensureCalVar:(NSISVariable *)variable {
+    if (!variable) return CAL_VAR_NONE;
+    NSNumber *boxed = [_varToCal objectForKey:variable];
+    if (boxed) return (cal_var_t)[boxed unsignedIntValue];
+    cal_var_t cv = cal_var_create(_solver);
+    if (cv == CAL_VAR_NONE) return CAL_VAR_NONE;
+    [_varToCal setObject:@(cv) forKey:variable];
     if (variable.valueRestriction == NSISVariableRestrictionNonNegative) {
-        cas_term_t t = { cv, 1.0 };
-        cas_add_constraint(_solver, &t, 1, 0.0, CAS_GEQ, CAS_PRIORITY_REQUIRED, NULL);
+        cal_term_t t = { cv, 1.0 };
+        cal_add_constraint(_solver, &t, 1, 0.0, CAL_GEQ, CAL_PRIORITY_REQUIRED, NULL);
     }
     return cv;
 }
@@ -273,7 +349,7 @@ static uint32_t gNextVarID = 1;
 - (NSISVariable *)createVariableWithName:(NSString *)name
                         valueRestriction:(NSISVariableValueRestriction)restriction {
     NSISVariable *v = [NSISVariable variableWithName:name valueRestriction:restriction];
-    [self _ensureCasVar:v];
+    [self _ensureCalVar:v];
     return v;
 }
 
@@ -285,14 +361,14 @@ static uint32_t gNextVarID = 1;
 
 - (BOOL)hasValue:(double *)outValue forVariable:(NSISVariable *)variable {
     if (!variable) return NO;
-    NSNumber *boxed = [_varToCas objectForKey:variable];
+    NSNumber *boxed = [_varToCal objectForKey:variable];
     if (!boxed) {
         if (outValue) *outValue = 0.0;
         return NO;
     }
-    cas_var_t cv = (cas_var_t)[boxed unsignedIntValue];
-    if (!cas_var_exists(_solver, cv)) return NO;
-    if (outValue) *outValue = cas_var_value(_solver, cv);
+    cal_var_t cv = (cal_var_t)[boxed unsignedIntValue];
+    if (!cal_var_exists(_solver, cv)) return NO;
+    if (outValue) *outValue = cal_var_value(_solver, cv);
     return YES;
 }
 
@@ -313,38 +389,66 @@ static uint32_t gNextVarID = 1;
     if (!marker || !expression) return NO;
     if (priority <= 0.0f) return NO;
 
+    /* If marker already installed, replace cleanly */
+    if ([_markerToMeta objectForKey:marker]) {
+        [self removeConstraintWithMarker:marker];
+    }
+
     NSUInteger n = [expression variableCount];
-    cas_term_t *terms = n ? (cas_term_t *)calloc(n, sizeof(cas_term_t)) : NULL;
+    cal_term_t *terms = n ? (cal_term_t *)calloc(n, sizeof(cal_term_t)) : NULL;
+    NSMutableArray *exprVars = [NSMutableArray arrayWithCapacity:n];
     __block size_t idx = 0;
     [expression enumerateVariablesAndCoefficientsUsingBlock:^(NSISVariable *var, double coeff, BOOL *stop) {
         (void)stop;
-        cas_var_t cv = [self _ensureCasVar:var];
-        if (cv != CAS_VAR_NONE) {
+        cal_var_t cv = [self _ensureCalVar:var];
+        if (cv != CAL_VAR_NONE) {
             terms[idx].var = cv;
             terms[idx].coeff = coeff;
             idx++;
+            [exprVars addObject:var];
         }
     }];
 
-    cas_rel_t crel = (relation == NSLayoutRelationLessThanOrEqual) ? CAS_LEQ
-                   : (relation == NSLayoutRelationGreaterThanOrEqual) ? CAS_GEQ
-                   : CAS_EQ;
-    cas_constraint_t cid = CAS_CONSTRAINT_NONE;
-    cas_status_t st = cas_add_constraint(_solver, terms, idx, expression.constant, crel, priority, &cid);
+    cal_rel_t crel = (relation == NSLayoutRelationLessThanOrEqual) ? CAL_LEQ
+                   : (relation == NSLayoutRelationGreaterThanOrEqual) ? CAL_GEQ
+                   : CAL_EQ;
+    cal_constraint_t cid = CAL_CONSTRAINT_NONE;
+    cal_status_t st = cal_add_constraint(_solver, terms, idx, expression.constant, crel, priority, &cid);
     free(terms);
 
-    if (st != CAS_OK) {
-        NSString *err = [NSString stringWithUTF8String:cas_last_error(_solver)];
+    if (st != CAL_OK) {
+        NSString *err = [NSString stringWithUTF8String:cal_last_error(_solver)];
         if (err.length == 0) err = [NSString stringWithFormat:@"solver status %d", (int)st];
         [self _recordInfeasibility:err marker:marker];
         if (outConflicts) {
             NSMutableArray *conflicts = [NSMutableArray arrayWithObject:marker];
+            /* Collect required constraints touching the same variables */
+            NSEnumerator *keyEnum = [_markerToMeta keyEnumerator];
+            id existingMarker = nil;
+            while ((existingMarker = [keyEnum nextObject]) != nil) {
+                _CALConstraintMeta *meta = [_markerToMeta objectForKey:existingMarker];
+                if (!meta || meta->priority < NSLayoutPriorityRequired) continue;
+                BOOL shares = NO;
+                for (NSISVariable *v in exprVars) {
+                    if ([meta->vars indexOfObjectIdenticalTo:v] != NSNotFound) {
+                        shares = YES;
+                        break;
+                    }
+                }
+                if (shares) {
+                    [conflicts addObject:existingMarker];
+                }
+            }
             *outConflicts = conflicts;
         }
         return NO;
     }
 
-    [_markerToCid setObject:@(cid) forKey:marker];
+    _CALConstraintMeta *meta = [[_CALConstraintMeta alloc] init];
+    meta->cid = cid;
+    meta->priority = priority;
+    meta->vars = exprVars;
+    [_markerToMeta setObject:meta forKey:marker];
     return YES;
 }
 
@@ -360,21 +464,20 @@ static uint32_t gNextVarID = 1;
 
 - (BOOL)removeConstraintWithMarker:(id)marker {
     if (!marker) return NO;
-    NSNumber *boxed = [_markerToCid objectForKey:marker];
-    if (!boxed) return NO;
-    cas_constraint_t cid = (cas_constraint_t)[boxed unsignedIntValue];
-    [_markerToCid removeObjectForKey:marker];
-    return cas_remove_constraint(_solver, cid) == CAS_OK;
+    _CALConstraintMeta *meta = [_markerToMeta objectForKey:marker];
+    if (!meta) return NO;
+    cal_constraint_t cid = meta->cid;
+    [_markerToMeta removeObjectForKey:marker];
+    return cal_remove_constraint(_solver, cid) == CAL_OK;
 }
 
 - (BOOL)updateConstant:(double)newConstant forConstraintWithMarker:(id)marker {
     if (!marker) return NO;
-    NSNumber *boxed = [_markerToCid objectForKey:marker];
-    if (!boxed) return NO;
-    cas_constraint_t cid = (cas_constraint_t)[boxed unsignedIntValue];
-    cas_status_t st = cas_update_constant(_solver, cid, newConstant);
-    if (st != CAS_OK) {
-        NSString *err = [NSString stringWithUTF8String:cas_last_error(_solver)];
+    _CALConstraintMeta *meta = [_markerToMeta objectForKey:marker];
+    if (!meta) return NO;
+    cal_status_t st = cal_update_constant(_solver, meta->cid, newConstant);
+    if (st != CAL_OK) {
+        NSString *err = [NSString stringWithUTF8String:cal_last_error(_solver)];
         [self _recordInfeasibility:err marker:marker];
         return NO;
     }
@@ -382,38 +485,56 @@ static uint32_t gNextVarID = 1;
 }
 
 - (BOOL)addEditVariable:(NSISVariable *)variable priority:(NSLayoutPriority)priority {
-    cas_var_t cv = [self _ensureCasVar:variable];
-    if (cv == CAS_VAR_NONE) return NO;
-    return cas_add_edit_var(_solver, cv, priority) == CAS_OK;
+    cal_var_t cv = [self _ensureCalVar:variable];
+    if (cv == CAL_VAR_NONE) return NO;
+    if (cal_add_edit_var(_solver, cv, priority) == CAL_OK) {
+        [_editVars setObject:@(priority) forKey:variable];
+        return YES;
+    }
+    return NO;
 }
 
 - (BOOL)suggestValue:(double)value forEditVariable:(NSISVariable *)variable {
-    cas_var_t cv = [self _ensureCasVar:variable];
-    if (cv == CAS_VAR_NONE) return NO;
-    return cas_suggest_value(_solver, cv, value) == CAS_OK;
+    cal_var_t cv = [self _ensureCalVar:variable];
+    if (cv == CAL_VAR_NONE) return NO;
+    return cal_suggest_value(_solver, cv, value) == CAL_OK;
 }
 
 - (BOOL)removeEditVariable:(NSISVariable *)variable {
-    NSNumber *boxed = [_varToCas objectForKey:variable];
+    if (!variable) return NO;
+    NSNumber *boxed = [_varToCal objectForKey:variable];
+    [_editVars removeObjectForKey:variable];
     if (!boxed) return NO;
-    return cas_remove_edit_var(_solver, (cas_var_t)[boxed unsignedIntValue]) == CAS_OK;
+    return cal_remove_edit_var(_solver, (cal_var_t)[boxed unsignedIntValue]) == CAL_OK;
+}
+
+- (BOOL)hasEditVariable:(NSISVariable *)variable {
+    if (!variable) return NO;
+    return [_editVars objectForKey:variable] != nil;
 }
 
 - (BOOL)addStayVariable:(NSISVariable *)variable
                priority:(NSLayoutPriority)priority
                  marker:(id)marker {
     if (!variable || !marker) return NO;
-    cas_var_t cv = [self _ensureCasVar:variable];
-    if (cv == CAS_VAR_NONE) return NO;
-    cas_constraint_t cid = CAS_CONSTRAINT_NONE;
-    cas_status_t st = cas_add_stay(_solver, cv, priority, &cid);
-    if (st != CAS_OK) return NO;
-    [_markerToCid setObject:@(cid) forKey:marker];
+    if ([_markerToMeta objectForKey:marker]) {
+        [self removeConstraintWithMarker:marker];
+    }
+    cal_var_t cv = [self _ensureCalVar:variable];
+    if (cv == CAL_VAR_NONE) return NO;
+    cal_constraint_t cid = CAL_CONSTRAINT_NONE;
+    cal_status_t st = cal_add_stay(_solver, cv, priority, &cid);
+    if (st != CAL_OK) return NO;
+    _CALConstraintMeta *meta = [[_CALConstraintMeta alloc] init];
+    meta->cid = cid;
+    meta->priority = priority;
+    meta->vars = [NSMutableArray arrayWithObject:variable];
+    [_markerToMeta setObject:meta forKey:marker];
     return YES;
 }
 
 - (BOOL)optimize {
-    return cas_optimize(_solver) == CAS_OK;
+    return cal_optimize(_solver) == CAL_OK;
 }
 
 /* ---- Per-item geometry variables ---- */
@@ -430,6 +551,10 @@ static uint32_t gNextVarID = 1;
                              valueRestriction:NSISVariableRestrictionNonNegative];
     iv->height = [self createVariableWithName:[tag stringByAppendingString:@".height"]
                              valueRestriction:NSISVariableRestrictionNonNegative];
+    iv->cvMinX   = [self _ensureCalVar:iv->minX];
+    iv->cvMinY   = [self _ensureCalVar:iv->minY];
+    iv->cvWidth  = [self _ensureCalVar:iv->width];
+    iv->cvHeight = [self _ensureCalVar:iv->height];
     [_itemVars setObject:iv forKey:item];
     return iv;
 }
@@ -464,6 +589,13 @@ static uint32_t gNextVarID = 1;
 
 - (NSRect)solvedFrameForItem:(id)item {
     if (!item) return NSZeroRect;
+    _CALItemVars *iv = [_itemVars objectForKey:item];
+    if (iv != nil) {
+        return NSMakeRect((CGFloat)cal_var_value(_solver, iv->cvMinX),
+                          (CGFloat)cal_var_value(_solver, iv->cvMinY),
+                          (CGFloat)cal_var_value(_solver, iv->cvWidth),
+                          (CGFloat)cal_var_value(_solver, iv->cvHeight));
+    }
     double x = [self valueForVariable:[self minXVariableForItem:item]];
     double y = [self valueForVariable:[self minYVariableForItem:item]];
     double w = [self valueForVariable:[self widthVariableForItem:item]];
@@ -542,11 +674,185 @@ static uint32_t gNextVarID = 1;
         BOOL ok2 = [self updateConstant:-(double)constraint.constant forConstraintWithMarker:compKey];
         return ok1 || ok2;
     }
-    /* Normalized expression is: first - multiplier * second - constant {==,<=,>=} 0 */
-    return [self updateConstant:-(double)constraint.constant forConstraintWithMarker:constraint];
+    NSISLinearExpression *expr = [constraint nsis_linearExpressionInEngine:self];
+    double newConst = expr ? expr.constant : -(double)constraint.constant;
+    return [self updateConstant:newConst forConstraintWithMarker:constraint];
 }
 
 @end
+
+/* ========================================================================= */
+/* Helpers: RTL direction & baseline resolution                              */
+/* ========================================================================= */
+
+static id cal_view_for_item(id item) {
+    if (!item) return nil;
+    SEL owningSel = NSSelectorFromString(@"owningView");
+    if ([item respondsToSelector:owningSel]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        id ov = [item performSelector:owningSel];
+#pragma clang diagnostic pop
+        if (ov) return ov;
+    }
+    return item;
+}
+
+static BOOL cal_is_descendant(id child, id ancestor) {
+    if (!child || !ancestor) return NO;
+    id cur = cal_view_for_item(child);
+    id anc = cal_view_for_item(ancestor);
+    SEL svSel = NSSelectorFromString(@"superview");
+    while (cur) {
+        if (cur == anc) return YES;
+        if (![cur respondsToSelector:svSel]) break;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        cur = [cur performSelector:svSel];
+#pragma clang diagnostic pop
+    }
+    return NO;
+}
+
+static id cal_common_ancestor(id item1, id item2) {
+    id v1 = cal_view_for_item(item1);
+    id v2 = cal_view_for_item(item2);
+    if (!v1) return v2;
+    if (!v2 || v1 == v2) return v1;
+    SEL svSel = NSSelectorFromString(@"superview");
+    id a = v1;
+    while (a) {
+        id b = v2;
+        while (b) {
+            if (a == b) return a;
+            if (![b respondsToSelector:svSel]) break;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+            b = [b performSelector:svSel];
+#pragma clang diagnostic pop
+        }
+        if (![a respondsToSelector:svSel]) break;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        a = [a performSelector:svSel];
+#pragma clang diagnostic pop
+    }
+    return v1;
+}
+
+static BOOL cal_item_is_rtl(id item) {
+    id v = cal_view_for_item(item);
+    if (!v) return NO;
+    if ([v respondsToSelector:@selector(userInterfaceLayoutDirection)]) {
+        return [(id<NSLayoutItem>)v userInterfaceLayoutDirection] == 1;
+    }
+    return NO;
+}
+
+static BOOL cal_attr_is_directional(NSLayoutAttribute attr) {
+    return (attr == NSLayoutAttributeLeading || attr == NSLayoutAttributeTrailing);
+}
+
+static BOOL cal_constraint_is_rtl(id firstItem, NSLayoutAttribute attr1,
+                                  id secondItem, NSLayoutAttribute attr2) {
+    if (!cal_attr_is_directional(attr1) && !cal_attr_is_directional(attr2)) {
+        return NO;
+    }
+    id ctx = nil;
+    if (firstItem && secondItem) {
+        if (cal_is_descendant(firstItem, secondItem)) {
+            ctx = secondItem;
+        } else if (cal_is_descendant(secondItem, firstItem)) {
+            ctx = firstItem;
+        } else {
+            ctx = cal_common_ancestor(firstItem, secondItem);
+        }
+    } else {
+        ctx = firstItem ?: secondItem;
+    }
+    return cal_item_is_rtl(ctx);
+}
+
+static void add_attribute_to_expr(NSISLinearExpression *expr,
+                                  NSISEngine *engine,
+                                  id item,
+                                  NSLayoutAttribute attr,
+                                  double scale,
+                                  BOOL rtlMirror) {
+    if (!item || attr == NSLayoutAttributeNotAnAttribute || fabs(scale) <= CAL_ZERO_TOL) return;
+    switch (attr) {
+        case NSLayoutAttributeLeft:
+            [expr addVariable:[engine minXVariableForItem:item] coefficient:scale];
+            break;
+        case NSLayoutAttributeRight:
+            [expr addVariable:[engine minXVariableForItem:item] coefficient:scale];
+            [expr addVariable:[engine widthVariableForItem:item] coefficient:scale];
+            break;
+        case NSLayoutAttributeLeading:
+            if (rtlMirror) {
+                /* Mirrored x-axis: leading_rtl = -(minX + width) */
+                [expr addVariable:[engine minXVariableForItem:item] coefficient:-scale];
+                [expr addVariable:[engine widthVariableForItem:item] coefficient:-scale];
+            } else {
+                [expr addVariable:[engine minXVariableForItem:item] coefficient:scale];
+            }
+            break;
+        case NSLayoutAttributeTrailing:
+            if (rtlMirror) {
+                /* Mirrored x-axis: trailing_rtl = -minX */
+                [expr addVariable:[engine minXVariableForItem:item] coefficient:-scale];
+            } else {
+                [expr addVariable:[engine minXVariableForItem:item] coefficient:scale];
+                [expr addVariable:[engine widthVariableForItem:item] coefficient:scale];
+            }
+            break;
+        case NSLayoutAttributeTop:
+            [expr addVariable:[engine minYVariableForItem:item] coefficient:scale];
+            break;
+        case NSLayoutAttributeFirstBaseline: {
+            [expr addVariable:[engine minYVariableForItem:item] coefficient:scale];
+            if ([item respondsToSelector:@selector(firstBaselineOffsetFromTop)]) {
+                double off = (double)[(id<NSLayoutItem>)item firstBaselineOffsetFromTop];
+                [expr incrementConstant:off * scale];
+            }
+            break;
+        }
+        case NSLayoutAttributeBottom:
+            [expr addVariable:[engine minYVariableForItem:item] coefficient:scale];
+            [expr addVariable:[engine heightVariableForItem:item] coefficient:scale];
+            break;
+        case NSLayoutAttributeLastBaseline: {
+            [expr addVariable:[engine minYVariableForItem:item] coefficient:scale];
+            [expr addVariable:[engine heightVariableForItem:item] coefficient:scale];
+            if ([item respondsToSelector:@selector(lastBaselineOffsetFromBottom)]) {
+                double off = (double)[(id<NSLayoutItem>)item lastBaselineOffsetFromBottom];
+                [expr incrementConstant:-off * scale];
+            }
+            break;
+        }
+        case NSLayoutAttributeWidth:
+            [expr addVariable:[engine widthVariableForItem:item] coefficient:scale];
+            break;
+        case NSLayoutAttributeHeight:
+            [expr addVariable:[engine heightVariableForItem:item] coefficient:scale];
+            break;
+        case NSLayoutAttributeCenterX:
+            if (rtlMirror) {
+                [expr addVariable:[engine minXVariableForItem:item] coefficient:-scale];
+                [expr addVariable:[engine widthVariableForItem:item] coefficient:-0.5 * scale];
+            } else {
+                [expr addVariable:[engine minXVariableForItem:item] coefficient:scale];
+                [expr addVariable:[engine widthVariableForItem:item] coefficient:0.5 * scale];
+            }
+            break;
+        case NSLayoutAttributeCenterY:
+            [expr addVariable:[engine minYVariableForItem:item] coefficient:scale];
+            [expr addVariable:[engine heightVariableForItem:item] coefficient:0.5 * scale];
+            break;
+        default:
+            break;
+    }
+}
 
 /* ========================================================================= */
 /* NSLayoutAnchor hierarchy                                                  */
@@ -649,10 +955,7 @@ static uint32_t gNextVarID = 1;
 @implementation NSLayoutXAxisAnchor
 
 - (NSLayoutDimension *)anchorWithOffsetToAnchor:(NSLayoutXAxisAnchor *)otherAnchor {
-    (void)otherAnchor;
-    return [NSLayoutDimension anchorWithItem:self.item
-                                   attribute:NSLayoutAttributeWidth
-                                        name:@"offset"];
+    return [_NSDistanceLayoutDimension distanceFromAnchor:self toAnchor:otherAnchor];
 }
 
 - (NSLayoutConstraint *)constraintEqualToSystemSpacingAfterAnchor:(NSLayoutXAxisAnchor *)anchor
@@ -675,10 +978,7 @@ static uint32_t gNextVarID = 1;
 @implementation NSLayoutYAxisAnchor
 
 - (NSLayoutDimension *)anchorWithOffsetToAnchor:(NSLayoutYAxisAnchor *)otherAnchor {
-    (void)otherAnchor;
-    return [NSLayoutDimension anchorWithItem:self.item
-                                   attribute:NSLayoutAttributeHeight
-                                        name:@"offset"];
+    return [_NSDistanceLayoutDimension distanceFromAnchor:self toAnchor:otherAnchor];
 }
 
 - (NSLayoutConstraint *)constraintEqualToSystemSpacingBelowAnchor:(NSLayoutYAxisAnchor *)anchor
@@ -775,6 +1075,236 @@ static uint32_t gNextVarID = 1;
 @end
 
 /* ========================================================================= */
+/* _NSDistanceLayoutDimension                                                */
+/* ========================================================================= */
+
+@implementation _NSDistanceLayoutDimension {
+    NSLayoutAnchor *_minuend;
+    NSLayoutAnchor *_subtrahend;
+}
+
+@synthesize minuend = _minuend;
+@synthesize subtrahend = _subtrahend;
+
++ (instancetype)distanceFromAnchor:(NSLayoutAnchor *)subtrahend toAnchor:(NSLayoutAnchor *)minuend {
+    _NSDistanceLayoutDimension *d = [[self alloc] init];
+    d->_minuend = minuend;
+    d->_subtrahend = subtrahend;
+    d.item = minuend.item;
+    d.attribute = minuend.attribute;
+    d.name = @"distance";
+    return d;
+}
+
+- (NSLayoutConstraint *)constraintEqualToConstant:(CGFloat)c {
+    return [NSLayoutConstraint constraintWithItem:_minuend.item
+                                        attribute:_minuend.attribute
+                                        relatedBy:NSLayoutRelationEqual
+                                           toItem:_subtrahend.item
+                                        attribute:_subtrahend.attribute
+                                       multiplier:1.0
+                                         constant:c];
+}
+
+- (NSLayoutConstraint *)constraintGreaterThanOrEqualToConstant:(CGFloat)c {
+    return [NSLayoutConstraint constraintWithItem:_minuend.item
+                                        attribute:_minuend.attribute
+                                        relatedBy:NSLayoutRelationGreaterThanOrEqual
+                                           toItem:_subtrahend.item
+                                        attribute:_subtrahend.attribute
+                                       multiplier:1.0
+                                         constant:c];
+}
+
+- (NSLayoutConstraint *)constraintLessThanOrEqualToConstant:(CGFloat)c {
+    return [NSLayoutConstraint constraintWithItem:_minuend.item
+                                        attribute:_minuend.attribute
+                                        relatedBy:NSLayoutRelationLessThanOrEqual
+                                           toItem:_subtrahend.item
+                                        attribute:_subtrahend.attribute
+                                       multiplier:1.0
+                                         constant:c];
+}
+
+@end
+
+/* ========================================================================= */
+/* NSLayoutPoint & NSLayoutRect                                              */
+/* ========================================================================= */
+
+@implementation NSLayoutPoint {
+    NSLayoutXAxisAnchor *_xAxisAnchor;
+    NSLayoutYAxisAnchor *_yAxisAnchor;
+}
+
+@synthesize xAxisAnchor = _xAxisAnchor;
+@synthesize yAxisAnchor = _yAxisAnchor;
+
++ (instancetype)layoutPointWithXAxisAnchor:(NSLayoutXAxisAnchor *)xAxisAnchor
+                               yAxisAnchor:(NSLayoutYAxisAnchor *)yAxisAnchor {
+    NSLayoutPoint *p = [[self alloc] init];
+    p->_xAxisAnchor = xAxisAnchor;
+    p->_yAxisAnchor = yAxisAnchor;
+    return p;
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    return [[self class] layoutPointWithXAxisAnchor:_xAxisAnchor yAxisAnchor:_yAxisAnchor];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) {
+        _xAxisAnchor = [coder decodeObjectForKey:@"NSLayoutPoint_x"];
+        _yAxisAnchor = [coder decodeObjectForKey:@"NSLayoutPoint_y"];
+    }
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if (_xAxisAnchor) [coder encodeObject:_xAxisAnchor forKey:@"NSLayoutPoint_x"];
+    if (_yAxisAnchor) [coder encodeObject:_yAxisAnchor forKey:@"NSLayoutPoint_y"];
+}
+
+- (NSLayoutPoint *)pointByOffsettingWithXOffset:(CGFloat)xOffset yOffset:(CGFloat)yOffset {
+    (void)xOffset; (void)yOffset;
+    return [self copy];
+}
+
+- (NSPoint)valueInItem:(id)item {
+    (void)item;
+    return NSZeroPoint;
+}
+
+- (NSArray *)constraintsEqualToLayoutPoint:(NSLayoutPoint *)otherPoint {
+    if (!otherPoint || !_xAxisAnchor || !_yAxisAnchor) return @[];
+    return @[
+        [_xAxisAnchor constraintEqualToAnchor:otherPoint.xAxisAnchor],
+        [_yAxisAnchor constraintEqualToAnchor:otherPoint.yAxisAnchor]
+    ];
+}
+
+@end
+
+@implementation NSLayoutRect {
+    NSLayoutXAxisAnchor *_leadingAnchor;
+    NSLayoutYAxisAnchor *_topAnchor;
+    NSLayoutXAxisAnchor *_trailingAnchor;
+    NSLayoutYAxisAnchor *_bottomAnchor;
+    NSLayoutDimension   *_widthAnchor;
+    NSLayoutDimension   *_heightAnchor;
+    NSLayoutXAxisAnchor *_centerXAnchor;
+    NSLayoutYAxisAnchor *_centerYAnchor;
+}
+
+@synthesize leadingAnchor = _leadingAnchor;
+@synthesize topAnchor = _topAnchor;
+@synthesize trailingAnchor = _trailingAnchor;
+@synthesize bottomAnchor = _bottomAnchor;
+@synthesize widthAnchor = _widthAnchor;
+@synthesize heightAnchor = _heightAnchor;
+@synthesize centerXAnchor = _centerXAnchor;
+@synthesize centerYAnchor = _centerYAnchor;
+
++ (instancetype)layoutRectWithLeadingAnchor:(NSLayoutXAxisAnchor *)leadingAnchor
+                                  topAnchor:(NSLayoutYAxisAnchor *)topAnchor
+                                widthAnchor:(NSLayoutDimension *)widthAnchor
+                               heightAnchor:(NSLayoutDimension *)heightAnchor {
+    NSLayoutRect *r = [[self alloc] init];
+    r->_leadingAnchor = leadingAnchor;
+    r->_topAnchor = topAnchor;
+    r->_widthAnchor = widthAnchor;
+    r->_heightAnchor = heightAnchor;
+    id item = leadingAnchor.item ?: topAnchor.item;
+    r->_trailingAnchor = [NSLayoutXAxisAnchor anchorWithItem:item attribute:NSLayoutAttributeTrailing name:@"trailing"];
+    r->_bottomAnchor = [NSLayoutYAxisAnchor anchorWithItem:item attribute:NSLayoutAttributeBottom name:@"bottom"];
+    r->_centerXAnchor = [NSLayoutXAxisAnchor anchorWithItem:item attribute:NSLayoutAttributeCenterX name:@"centerX"];
+    r->_centerYAnchor = [NSLayoutYAxisAnchor anchorWithItem:item attribute:NSLayoutAttributeCenterY name:@"centerY"];
+    return r;
+}
+
++ (instancetype)layoutRectWithLeadingAnchor:(NSLayoutXAxisAnchor *)leadingAnchor
+                                  topAnchor:(NSLayoutYAxisAnchor *)topAnchor
+                             trailingAnchor:(NSLayoutXAxisAnchor *)trailingAnchor
+                               bottomAnchor:(NSLayoutYAxisAnchor *)bottomAnchor {
+    NSLayoutRect *r = [[self alloc] init];
+    r->_leadingAnchor = leadingAnchor;
+    r->_topAnchor = topAnchor;
+    r->_trailingAnchor = trailingAnchor;
+    r->_bottomAnchor = bottomAnchor;
+    id item = leadingAnchor.item ?: topAnchor.item;
+    r->_widthAnchor = [NSLayoutDimension anchorWithItem:item attribute:NSLayoutAttributeWidth name:@"width"];
+    r->_heightAnchor = [NSLayoutDimension anchorWithItem:item attribute:NSLayoutAttributeHeight name:@"height"];
+    r->_centerXAnchor = [NSLayoutXAxisAnchor anchorWithItem:item attribute:NSLayoutAttributeCenterX name:@"centerX"];
+    r->_centerYAnchor = [NSLayoutYAxisAnchor anchorWithItem:item attribute:NSLayoutAttributeCenterY name:@"centerY"];
+    return r;
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    return [[self class] layoutRectWithLeadingAnchor:_leadingAnchor
+                                           topAnchor:_topAnchor
+                                         widthAnchor:_widthAnchor
+                                        heightAnchor:_heightAnchor];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) {
+        _leadingAnchor = [coder decodeObjectForKey:@"NSLayoutRect_leading"];
+        _topAnchor = [coder decodeObjectForKey:@"NSLayoutRect_top"];
+        _widthAnchor = [coder decodeObjectForKey:@"NSLayoutRect_width"];
+        _heightAnchor = [coder decodeObjectForKey:@"NSLayoutRect_height"];
+    }
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if (_leadingAnchor) [coder encodeObject:_leadingAnchor forKey:@"NSLayoutRect_leading"];
+    if (_topAnchor) [coder encodeObject:_topAnchor forKey:@"NSLayoutRect_top"];
+    if (_widthAnchor) [coder encodeObject:_widthAnchor forKey:@"NSLayoutRect_width"];
+    if (_heightAnchor) [coder encodeObject:_heightAnchor forKey:@"NSLayoutRect_height"];
+}
+
+- (NSLayoutPoint *)topLeadingPoint {
+    return [NSLayoutPoint layoutPointWithXAxisAnchor:_leadingAnchor yAxisAnchor:_topAnchor];
+}
+
+- (NSLayoutPoint *)bottomTrailingPoint {
+    return [NSLayoutPoint layoutPointWithXAxisAnchor:_trailingAnchor yAxisAnchor:_bottomAnchor];
+}
+
+- (NSLayoutPoint *)centerPoint {
+    return [NSLayoutPoint layoutPointWithXAxisAnchor:_centerXAnchor yAxisAnchor:_centerYAnchor];
+}
+
+- (NSRect)valueInItem:(id)item {
+    (void)item;
+    return NSZeroRect;
+}
+
+- (NSArray *)constraintsEqualToLayoutRect:(NSLayoutRect *)otherRect {
+    if (!otherRect) return @[];
+    NSMutableArray *res = [NSMutableArray arrayWithCapacity:4];
+    if (_leadingAnchor && otherRect.leadingAnchor) [res addObject:[_leadingAnchor constraintEqualToAnchor:otherRect.leadingAnchor]];
+    if (_topAnchor && otherRect.topAnchor)         [res addObject:[_topAnchor constraintEqualToAnchor:otherRect.topAnchor]];
+    if (_widthAnchor && otherRect.widthAnchor)     [res addObject:[_widthAnchor constraintEqualToAnchor:otherRect.widthAnchor]];
+    if (_heightAnchor && otherRect.heightAnchor)   [res addObject:[_heightAnchor constraintEqualToAnchor:otherRect.heightAnchor]];
+    return res;
+}
+
+- (NSArray *)constraintsContainingLayoutRect:(NSLayoutRect *)otherRect {
+    if (!otherRect) return @[];
+    NSMutableArray *res = [NSMutableArray arrayWithCapacity:4];
+    if (_leadingAnchor && otherRect.leadingAnchor)   [res addObject:[otherRect.leadingAnchor constraintGreaterThanOrEqualToAnchor:_leadingAnchor]];
+    if (_topAnchor && otherRect.topAnchor)           [res addObject:[otherRect.topAnchor constraintGreaterThanOrEqualToAnchor:_topAnchor]];
+    if (_trailingAnchor && otherRect.trailingAnchor) [res addObject:[_trailingAnchor constraintGreaterThanOrEqualToAnchor:otherRect.trailingAnchor]];
+    if (_bottomAnchor && otherRect.bottomAnchor)     [res addObject:[_bottomAnchor constraintGreaterThanOrEqualToAnchor:otherRect.bottomAnchor]];
+    return res;
+}
+
+@end
+
+/* ========================================================================= */
 /* NSLayoutConstraint                                                        */
 /* ========================================================================= */
 
@@ -799,50 +1329,6 @@ NSDictionary *_NSDictionaryOfVariableBindings(
     }
     va_end(ap);
     return [dict copy];
-}
-
-static void add_attribute_to_expr(NSISLinearExpression *expr,
-                                  NSISEngine *engine,
-                                  id item,
-                                  NSLayoutAttribute attr,
-                                  double scale) {
-    if (!item || attr == NSLayoutAttributeNotAnAttribute || fabs(scale) <= CAS_ZERO_TOL) return;
-    switch (attr) {
-        case NSLayoutAttributeLeft:
-        case NSLayoutAttributeLeading:
-            [expr addVariable:[engine minXVariableForItem:item] coefficient:scale];
-            break;
-        case NSLayoutAttributeRight:
-        case NSLayoutAttributeTrailing:
-            [expr addVariable:[engine minXVariableForItem:item] coefficient:scale];
-            [expr addVariable:[engine widthVariableForItem:item] coefficient:scale];
-            break;
-        case NSLayoutAttributeTop:
-        case NSLayoutAttributeFirstBaseline:
-            [expr addVariable:[engine minYVariableForItem:item] coefficient:scale];
-            break;
-        case NSLayoutAttributeBottom:
-        case NSLayoutAttributeLastBaseline:
-            [expr addVariable:[engine minYVariableForItem:item] coefficient:scale];
-            [expr addVariable:[engine heightVariableForItem:item] coefficient:scale];
-            break;
-        case NSLayoutAttributeWidth:
-            [expr addVariable:[engine widthVariableForItem:item] coefficient:scale];
-            break;
-        case NSLayoutAttributeHeight:
-            [expr addVariable:[engine heightVariableForItem:item] coefficient:scale];
-            break;
-        case NSLayoutAttributeCenterX:
-            [expr addVariable:[engine minXVariableForItem:item] coefficient:scale];
-            [expr addVariable:[engine widthVariableForItem:item] coefficient:0.5 * scale];
-            break;
-        case NSLayoutAttributeCenterY:
-            [expr addVariable:[engine minYVariableForItem:item] coefficient:scale];
-            [expr addVariable:[engine heightVariableForItem:item] coefficient:0.5 * scale];
-            break;
-        default:
-            break;
-    }
 }
 
 static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
@@ -994,11 +1480,20 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
 }
 
 - (void)setConstant:(CGFloat)constant {
-    if (fabs((double)(_constant - constant)) <= CAS_ZERO_TOL) return;
+    if (fabs((double)(_constant - constant)) <= CAL_ZERO_TOL) return;
     _constant = constant;
     NSISEngine *eng = _engine;
     if (eng) {
         [eng updateConstantForLayoutConstraint:self];
+    }
+    /* Notify owning view subtree that layout needs to be re-applied */
+    SEL dirtySel = NSSelectorFromString(@"_edenConstraintConstantDidChange:");
+    id target = cal_view_for_item(_firstItem) ?: cal_view_for_item(_secondItem);
+    if (target && [target respondsToSelector:dirtySel]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [target performSelector:dirtySel withObject:self];
+#pragma clang diagnostic pop
     }
 }
 
@@ -1015,10 +1510,12 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
     SEL hookSel = active ? NSSelectorFromString(@"_edenInstallConstraint:")
                          : NSSelectorFromString(@"_edenUninstallConstraint:");
     id target = nil;
-    if (_firstItem && [_firstItem respondsToSelector:hookSel]) {
-        target = _firstItem;
-    } else if (_secondItem && [_secondItem respondsToSelector:hookSel]) {
-        target = _secondItem;
+    id v1 = cal_view_for_item(_firstItem);
+    id v2 = cal_view_for_item(_secondItem);
+    if (v1 && [v1 respondsToSelector:hookSel]) {
+        target = v1;
+    } else if (v2 && [v2 respondsToSelector:hookSel]) {
+        target = v2;
     }
     if (target) {
 #pragma clang diagnostic push
@@ -1043,12 +1540,13 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
 - (nullable NSISLinearExpression *)nsis_linearExpressionInEngine:(NSISEngine *)engine {
     if (!engine || !_firstItem || _firstAttribute == NSLayoutAttributeNotAnAttribute) return nil;
     NSISLinearExpression *expr = [NSISLinearExpression expression];
+    BOOL rtlMirror = cal_constraint_is_rtl(_firstItem, _firstAttribute, _secondItem, _secondAttribute);
     /* firstItem.firstAttr - multiplier * secondItem.secondAttr - constant {==,<=,>=} 0 */
-    add_attribute_to_expr(expr, engine, _firstItem, _firstAttribute, 1.0);
+    add_attribute_to_expr(expr, engine, _firstItem, _firstAttribute, 1.0, rtlMirror);
     if (_secondItem && _secondAttribute != NSLayoutAttributeNotAnAttribute) {
-        add_attribute_to_expr(expr, engine, _secondItem, _secondAttribute, -(double)_multiplier);
+        add_attribute_to_expr(expr, engine, _secondItem, _secondAttribute, -(double)_multiplier, rtlMirror);
     }
-    expr.constant = -(double)_constant;
+    [expr incrementConstant:-(double)_constant];
     return expr;
 }
 
@@ -1097,9 +1595,15 @@ static double vfl_parse_number(const char **pp, NSDictionary *metrics, BOOL *ok)
     NSLayoutAttribute leadAttr  = vertical ? NSLayoutAttributeTop : NSLayoutAttributeLeading;
     NSLayoutAttribute trailAttr = vertical ? NSLayoutAttributeBottom : NSLayoutAttributeTrailing;
     NSLayoutAttribute sizeAttr  = vertical ? NSLayoutAttributeHeight : NSLayoutAttributeWidth;
-    if (!vertical && (opts & NSLayoutFormatDirectionMask) == NSLayoutFormatDirectionLeftToRight) {
-        leadAttr = NSLayoutAttributeLeft;
-        trailAttr = NSLayoutAttributeRight;
+    if (!vertical) {
+        NSUInteger dir = opts & NSLayoutFormatDirectionMask;
+        if (dir == NSLayoutFormatDirectionLeftToRight) {
+            leadAttr = NSLayoutAttributeLeft;
+            trailAttr = NSLayoutAttributeRight;
+        } else if (dir == NSLayoutFormatDirectionRightToLeft) {
+            leadAttr = NSLayoutAttributeRight;
+            trailAttr = NSLayoutAttributeLeft;
+        }
     }
 
     id superview = views[@"|"];
@@ -1232,7 +1736,6 @@ static double vfl_parse_number(const char **pp, NSDictionary *metrics, BOOL *ok)
                     c.priority = pendingPrio;
                     [out addObject:c];
 
-                    /* Alignment options across siblings */
                     NSUInteger alignMask = opts & NSLayoutFormatAlignmentMask;
                     for (NSLayoutAttribute a = NSLayoutAttributeLeft; a <= NSLayoutAttributeFirstBaseline; a++) {
                         if (alignMask & (1UL << a)) {
@@ -1281,6 +1784,16 @@ static double vfl_parse_number(const char **pp, NSDictionary *metrics, BOOL *ok)
             _identifier ? [NSString stringWithFormat:@" '%@'", _identifier] : @""];
 }
 
+@end
+
+/* ========================================================================= */
+/* SDK ABI Subclasses                                                        */
+/* ========================================================================= */
+
+@implementation NSIBPrototypingLayoutConstraint
+@end
+
+@implementation NSAutoresizingMaskLayoutConstraint
 @end
 
 /* ========================================================================= */

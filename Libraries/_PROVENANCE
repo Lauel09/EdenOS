@@ -16,3 +16,6 @@ Tag: dyld-1066.8
 Imported from icu4c-78.3-sources.tgz
 - ICU (SPDX:Unicode-3.0)
 
+Imported from GitHub: starwing/amoeba.git
+Commit: 9b1aacd47cdcea5d5af1bf2a960f3ab3be8ffaec
+- amoeba/amoeba.h (SPDX:MIT)

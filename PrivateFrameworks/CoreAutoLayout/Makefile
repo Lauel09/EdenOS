@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-# CoreAutoLayout.framework -- Clean-room Cassowary Auto Layout math core (P3-AUTOLAYOUT)
+# CoreAutoLayout.framework -- Cassowary Auto Layout math core over starwing/amoeba (P8-APPKIT-1)
 
 FRAMEWORK = CoreAutoLayout
 FMWK_VERSION = A
@@ -9,11 +9,11 @@ SUBDIR =
 MK_WERROR = no
 MK_INSTALLLIB = no
 
-SRCS = cassowary.c CoreAutoLayout.m
-HEADERS = CoreAutoLayout.h cassowary.h
+SRCS = cal_amoeba_bridge.c CoreAutoLayout.m
+HEADERS = CoreAutoLayout.h
 RESOURCES = Info.plist
 
-CFLAGS += -I${.CURDIR} -fobjc-arc -fblocks -Wall -Wextra -Wno-unused-parameter
+CFLAGS += -I${.CURDIR} -I${ROOT_SOURCE_DIR}/Libraries/amoeba -fobjc-arc -fblocks -Wall -Wextra -Wno-unused-parameter
 LDFLAGS += -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework Foundation -framework CoreFoundation -lobjc -lSystem \
 	-Wl,-current_version,34.0 -Wl,-compatibility_version,1.0

@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * CoreAutoLayout.h -- Clean-room Apple-compatible Auto Layout math core.
+ * CoreAutoLayout.h -- Apple-compatible Auto Layout math core backed by
+ * upstream starwing/amoeba (MIT, AM_USE_DOUBLE).
  *
  * Public API and ABI surface for PrivateFrameworks/CoreAutoLayout.framework:
  *   - NSISVariable, NSISLinearExpression, NSISEngine (Cassowary simplex solver)
  *   - NSLayoutAnchor, NSLayoutXAxisAnchor, NSLayoutYAxisAnchor, NSLayoutDimension
- *   - NSLayoutConstraint (value/relation/multiplier/constant/priority, VFL, NSCoding)
+ *   - _NSDistanceLayoutDimension, NSLayoutPoint, NSLayoutRect
+ *   - NSLayoutConstraint, NSContentSizeLayoutConstraint,
+ *     NSIBPrototypingLayoutConstraint, NSAutoresizingMaskLayoutConstraint
  *
  * Enum values, priority constants, and method signatures match the macOS SDK
  * (SDK: AppKit/NSLayoutConstraint.h, AppKit/NSLayoutAnchor.h, CoreAutoLayout.tbd).
@@ -160,7 +163,8 @@ CAL_EXTERN
 
 /*
  * Optional protocol for layout items (NSView, NSLayoutGuide, or lightweight
- * layout containers) to supply their minX/minY/width/height NSISVariables.
+ * layout containers) to supply their minX/minY/width/height NSISVariables,
+ * layout direction, and baseline offsets.
  */
 @protocol NSLayoutItem <NSObject>
 @optional
@@ -168,6 +172,9 @@ CAL_EXTERN
 - (NSISVariable *)nsis_minYVariableInEngine:(NSISEngine *)engine;
 - (NSISVariable *)nsis_widthVariableInEngine:(NSISEngine *)engine;
 - (NSISVariable *)nsis_heightVariableInEngine:(NSISEngine *)engine;
+- (NSInteger)userInterfaceLayoutDirection;
+- (CGFloat)firstBaselineOffsetFromTop;
+- (CGFloat)lastBaselineOffsetFromBottom;
 @end
 
 CAL_EXTERN
@@ -191,8 +198,8 @@ CAL_EXTERN
 /*
  * Add/remove linear constraints: expression {<=, ==, >=} 0 at priority (1..1000).
  * Marker is an arbitrary opaque key (typically the NSLayoutConstraint or an NSISVariable).
- * Returns YES on success; on required infeasibility logs deterministically and returns NO
- * without corrupting the existing tableau.
+ * Returns YES on success; on required infeasibility rolls back atomically, logs
+ * deterministically, populates outConflicts if non-NULL, and returns NO.
  */
 - (BOOL)tryToAddConstraintWithMarker:(id)marker
                           expression:(NSISLinearExpression *)expression
@@ -211,6 +218,7 @@ CAL_EXTERN
 - (BOOL)addEditVariable:(NSISVariable *)variable priority:(NSLayoutPriority)priority;
 - (BOOL)suggestValue:(double)value forEditVariable:(NSISVariable *)variable;
 - (BOOL)removeEditVariable:(NSISVariable *)variable;
+- (BOOL)hasEditVariable:(NSISVariable *)variable;
 - (BOOL)addStayVariable:(NSISVariable *)variable
                priority:(NSLayoutPriority)priority
                  marker:(id)marker;
@@ -298,6 +306,63 @@ CAL_EXTERN
 
 @end
 
+/* ---- _NSDistanceLayoutDimension, NSLayoutPoint, NSLayoutRect (CoreAutoLayout.tbd) ---- */
+
+CAL_EXTERN
+@interface _NSDistanceLayoutDimension : NSLayoutDimension
+
+@property (nonatomic, readonly, strong) NSLayoutAnchor *minuend;
+@property (nonatomic, readonly, strong) NSLayoutAnchor *subtrahend;
+
++ (instancetype)distanceFromAnchor:(NSLayoutAnchor *)subtrahend toAnchor:(NSLayoutAnchor *)minuend;
+
+@end
+
+CAL_EXTERN
+@interface NSLayoutPoint : NSObject <NSCopying, NSCoding>
+
+@property (nonatomic, readonly, strong) NSLayoutXAxisAnchor *xAxisAnchor;
+@property (nonatomic, readonly, strong) NSLayoutYAxisAnchor *yAxisAnchor;
+
++ (instancetype)layoutPointWithXAxisAnchor:(NSLayoutXAxisAnchor *)xAxisAnchor
+                               yAxisAnchor:(NSLayoutYAxisAnchor *)yAxisAnchor;
+- (NSLayoutPoint *)pointByOffsettingWithXOffset:(CGFloat)xOffset yOffset:(CGFloat)yOffset;
+- (NSPoint)valueInItem:(id)item;
+- (NSArray *)constraintsEqualToLayoutPoint:(NSLayoutPoint *)otherPoint;
+
+@end
+
+CAL_EXTERN
+@interface NSLayoutRect : NSObject <NSCopying, NSCoding>
+
+@property (nonatomic, readonly, strong) NSLayoutXAxisAnchor *leadingAnchor;
+@property (nonatomic, readonly, strong) NSLayoutYAxisAnchor *topAnchor;
+@property (nonatomic, readonly, strong) NSLayoutXAxisAnchor *trailingAnchor;
+@property (nonatomic, readonly, strong) NSLayoutYAxisAnchor *bottomAnchor;
+@property (nonatomic, readonly, strong) NSLayoutDimension *widthAnchor;
+@property (nonatomic, readonly, strong) NSLayoutDimension *heightAnchor;
+@property (nonatomic, readonly, strong) NSLayoutXAxisAnchor *centerXAnchor;
+@property (nonatomic, readonly, strong) NSLayoutYAxisAnchor *centerYAnchor;
+@property (nonatomic, readonly, strong) NSLayoutPoint *topLeadingPoint;
+@property (nonatomic, readonly, strong) NSLayoutPoint *bottomTrailingPoint;
+@property (nonatomic, readonly, strong) NSLayoutPoint *centerPoint;
+
++ (instancetype)layoutRectWithLeadingAnchor:(NSLayoutXAxisAnchor *)leadingAnchor
+                                  topAnchor:(NSLayoutYAxisAnchor *)topAnchor
+                                widthAnchor:(NSLayoutDimension *)widthAnchor
+                               heightAnchor:(NSLayoutDimension *)heightAnchor;
+
++ (instancetype)layoutRectWithLeadingAnchor:(NSLayoutXAxisAnchor *)leadingAnchor
+                                  topAnchor:(NSLayoutYAxisAnchor *)topAnchor
+                             trailingAnchor:(NSLayoutXAxisAnchor *)trailingAnchor
+                               bottomAnchor:(NSLayoutYAxisAnchor *)bottomAnchor;
+
+- (NSRect)valueInItem:(id)item;
+- (NSArray *)constraintsEqualToLayoutRect:(NSLayoutRect *)otherRect;
+- (NSArray *)constraintsContainingLayoutRect:(NSLayoutRect *)otherRect;
+
+@end
+
 /* ---- NSLayoutConstraint (SDK: AppKit/NSLayoutConstraint.h) ---- */
 
 #ifndef NSDictionaryOfVariableBindings
@@ -347,6 +412,16 @@ CAL_EXTERN
 /* Build the normalized linear expression (lhs - rhs = 0) inside `engine` */
 - (nullable NSISLinearExpression *)nsis_linearExpressionInEngine:(NSISEngine *)engine;
 
+@end
+
+/* ---- SDK ABI Subclasses: NSIBPrototypingLayoutConstraint, NSAutoresizingMaskLayoutConstraint ---- */
+
+CAL_EXTERN
+@interface NSIBPrototypingLayoutConstraint : NSLayoutConstraint
+@end
+
+CAL_EXTERN
+@interface NSAutoresizingMaskLayoutConstraint : NSLayoutConstraint
 @end
 
 /* ---- Intrinsic Content Size (Hugging & Compression Resistance) ---- */

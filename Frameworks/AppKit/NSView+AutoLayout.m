@@ -1,95 +1,546 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * NSView+AutoLayout.m -- Cassowary Auto Layout pass wired into AppKit NSView.
+ * NSView+AutoLayout.m -- Persistent NSISEngine & 3-pass AppKit Auto Layout (MRC).
+ *
+ * Architecture:
+ *   - A single persistent NSISEngine is lazily owned by the window's contentView
+ *     (or the highest ancestor NSView for off-window subtrees) and cleaned up on
+ *     teardown/dealloc.
+ *   - All views and NSLayoutGuides in the subtree share root-relative top-down
+ *     coordinates inside the persistent engine, enabling arbitrary cross-hierarchy
+ *     constraints (grandchild-to-root, cousins, layout guides).
+ *   - True 3-pass layout cycle:
+ *       Pass 1: updateConstraintsForSubtreeIfNeeded (bottom-up)
+ *       Pass 2: layoutSubtreeIfNeeded (solve + top-down frame application,
+ *               respecting alignmentRectInsets and isFlipped)
+ *       Pass 3: displayIfNeeded (driven by NSWindow)
+ *   - Live resize updates root width/height via persistent NSISEngine edit
+ *     variables (am_suggest) with zero constraint rebuilds.
+ *   - fittingSize solves an isolated temporary engine with
+ *     NSLayoutPriorityFittingSizeCompression (50.0f) without mutating live frames.
  */
 
 #import <AppKit/NSView+AutoLayout.h>
+#import <AppKit/NSLayoutGuide.h>
 #import <AppKit/NSWindow.h>
-#import <AppKit/NSControl.h>
-#import <AppKit/NSButton.h>
-#import <AppKit/NSTextField.h>
-#import <AppKit/NSCell.h>
 #import <objc/runtime.h>
 #include <math.h>
 
-@interface _NSViewAutoLayoutState : NSObject {
+/* Associated-object keys */
+static char kEdenConstraintsKey;
+static char kEdenTranslatesKey;
+static char kEdenLayoutDirKey;
+static char kEdenHuggingHKey;
+static char kEdenHuggingVKey;
+static char kEdenCompHKey;
+static char kEdenCompVKey;
+static char kEdenNeedsLayoutKey;
+static char kEdenNeedsUpdateConstraintsKey;
+static char kEdenEngineStateKey;
+static char kEdenAnchorsKey;
+
+/* ========================================================================= */
+/* Persistent root layout engine state                                       */
+/* ========================================================================= */
+
+@interface _EdenLayoutEngineState : NSObject {
 @public
-    BOOL translatesAutoresizingMaskIntoConstraints;
-    BOOL needsLayout;
-    BOOL needsUpdateConstraints;
-    BOOL hasSolvedOnce;
-    BOOL inLayout;
-    BOOL inUpdateConstraints;
-    NSRect lastSolvedBounds;
-    NSMutableArray *constraints;
-    NSLayoutPriority hHugging;
-    NSLayoutPriority vHugging;
-    NSLayoutPriority hCompression;
-    NSLayoutPriority vCompression;
+    NSISEngine       *engine;
+    NSISVariable     *rootMinXVar;
+    NSISVariable     *rootMinYVar;
+    NSISVariable     *rootWidthVar;
+    NSISVariable     *rootHeightVar;
+    BOOL              rootVarsInstalled;
+    NSSize            lastRootSize;
+    NSMutableArray   *installedConstraints;      /* explicit NSLayoutConstraints in engine */
+    NSMutableArray   *installedAutoresizing;     /* synthesized NSAutoresizingMaskLayoutConstraints */
+    NSMutableArray   *installedIntrinsicViews;   /* non-retaining pointer values (NSValue) */
+    NSUInteger        lastSubtreeViewCount;
+    NSUInteger        lastSubtreeConstraintCount;
+    BOOL              structureDirty;
+    BOOL              solving;
 }
 @end
 
-@implementation _NSViewAutoLayoutState
+@implementation _EdenLayoutEngineState
+
 - (instancetype)init {
     self = [super init];
-    if (self) {
-        translatesAutoresizingMaskIntoConstraints = YES;
-        needsLayout = NO;
-        needsUpdateConstraints = NO;
-        hasSolvedOnce = NO;
-        lastSolvedBounds = NSZeroRect;
-        constraints = [[NSMutableArray alloc] init];
-        hHugging = NSLayoutPriorityDefaultLow;
-        vHugging = NSLayoutPriorityDefaultLow;
-        hCompression = NSLayoutPriorityDefaultHigh;
-        vCompression = NSLayoutPriorityDefaultHigh;
+    if (self != nil) {
+        engine = [[NSISEngine alloc] init];
+        installedConstraints = [[NSMutableArray alloc] init];
+        installedAutoresizing = [[NSMutableArray alloc] init];
+        installedIntrinsicViews = [[NSMutableArray alloc] init];
+        lastRootSize = NSMakeSize(-1.0, -1.0);
+        structureDirty = YES;
+        solving = NO;
     }
     return self;
 }
+
 - (void)dealloc {
-    [constraints release];
+    [engine release];
+    [installedConstraints release];
+    [installedAutoresizing release];
+    [installedIntrinsicViews release];
     [super dealloc];
 }
+
 @end
 
-static const char kALStateKey = 0;
+/* ========================================================================= */
+/* Helpers                                                                   */
+/* ========================================================================= */
 
-static _NSViewAutoLayoutState *al_state(NSView *view, BOOL create) {
-    _NSViewAutoLayoutState *st = objc_getAssociatedObject(view, &kALStateKey);
-    if (!st && create) {
-        st = [[_NSViewAutoLayoutState alloc] init];
-        objc_setAssociatedObject(view, &kALStateKey, st, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [st release];
-    }
-    return st;
+static NSView *_edenViewForItem(id item) {
+    if (item == nil) return nil;
+    if ([item isKindOfClass:[NSView class]]) return (NSView *)item;
+    if ([item isKindOfClass:[NSLayoutGuide class]]) return [(NSLayoutGuide *)item owningView];
+    return nil;
 }
+
+static NSView *_edenCommonAncestor(NSView *v1, NSView *v2) {
+    if (v1 == nil) return v2;
+    if (v2 == nil || v1 == v2) return v1;
+    NSView *a = v1;
+    while (a != nil) {
+        NSView *b = v2;
+        while (b != nil) {
+            if (a == b) return a;
+            b = [b superview];
+        }
+        a = [a superview];
+    }
+    return v1;
+}
+
+static BOOL _edenItemInSet(id item, NSSet *viewSet) {
+    if (item == nil) return YES;
+    NSView *v = _edenViewForItem(item);
+    return (v != nil && [viewSet containsObject:v]);
+}
+
+static void _edenCollectSubtree(NSView *view, NSMutableArray *viewsOut, NSMutableArray *constraintsOut) {
+    if (view == nil) return;
+    [viewsOut addObject:view];
+    NSArray *cs = objc_getAssociatedObject(view, &kEdenConstraintsKey);
+    if (cs != nil && [cs count] > 0) {
+        [constraintsOut addObjectsFromArray:cs];
+    }
+    NSArray *subs = [view subviews];
+    for (NSUInteger i = 0, n = [subs count]; i < n; i++) {
+        _edenCollectSubtree([subs objectAtIndex:i], viewsOut, constraintsOut);
+    }
+}
+
+/*
+ * Synthesize real NSAutoresizingMaskLayoutConstraint constraints for a child
+ * view whose translatesAutoresizingMaskIntoConstraints == YES inside its
+ * superview `parent`. Coordinates are expressed in terms of parent's edges
+ * and dimensions so resizing parent moves/scales the child accurately.
+ */
+static void _edenSynthesizeAutoresizingForView(NSView *child, NSView *parent, NSMutableArray *outList) {
+    if (child == nil || parent == nil) return;
+    NSRect parentBounds = [parent bounds];
+    CGFloat pW = parentBounds.size.width;
+    CGFloat pH = parentBounds.size.height;
+    NSRect f = [child alignmentRectForFrame:[child frame]];
+    NSUInteger mask = [child autoresizingMask];
+
+    CGFloat leftMargin  = f.origin.x;
+    CGFloat w           = f.size.width;
+    CGFloat rightMargin = pW - (f.origin.x + w);
+
+    BOOL flexL = (mask & NSViewMinXMargin) != 0;
+    BOOL flexW = (mask & NSViewWidthSizable) != 0;
+    BOOL flexR = (mask & NSViewMaxXMargin) != 0;
+
+    if (!flexL && !flexW) {
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeLeft
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeLeft
+                                                                       multiplier:1.0
+                                                                         constant:leftMargin]];
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeWidth
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:nil
+                                                                        attribute:NSLayoutAttributeNotAnAttribute
+                                                                       multiplier:1.0
+                                                                         constant:w]];
+    } else if (!flexL && flexW && !flexR) {
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeLeft
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeLeft
+                                                                       multiplier:1.0
+                                                                         constant:leftMargin]];
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeRight
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeRight
+                                                                       multiplier:1.0
+                                                                         constant:-rightMargin]];
+    } else if (flexL && !flexW && !flexR) {
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeRight
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeRight
+                                                                       multiplier:1.0
+                                                                         constant:-rightMargin]];
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeWidth
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:nil
+                                                                        attribute:NSLayoutAttributeNotAnAttribute
+                                                                       multiplier:1.0
+                                                                         constant:w]];
+    } else if (!flexL && flexW && flexR) {
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeLeft
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeLeft
+                                                                       multiplier:1.0
+                                                                         constant:leftMargin]];
+        CGFloat denom = pW - leftMargin;
+        CGFloat ratio = (denom > 1e-6) ? (w / denom) : 1.0;
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeWidth
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeWidth
+                                                                       multiplier:ratio
+                                                                         constant:-ratio * leftMargin]];
+    } else if (flexL && flexW && !flexR) {
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeRight
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeRight
+                                                                       multiplier:1.0
+                                                                         constant:-rightMargin]];
+        CGFloat denom = pW - rightMargin;
+        CGFloat ratio = (denom > 1e-6) ? (w / denom) : 1.0;
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeWidth
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeWidth
+                                                                       multiplier:ratio
+                                                                         constant:-ratio * rightMargin]];
+    } else if (flexL && !flexW && flexR) {
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeWidth
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:nil
+                                                                        attribute:NSLayoutAttributeNotAnAttribute
+                                                                       multiplier:1.0
+                                                                         constant:w]];
+        CGFloat flexSum = leftMargin + rightMargin;
+        CGFloat ratio = (flexSum > 1e-6) ? (leftMargin / flexSum) : 0.5;
+        /* child.left = parent.left + ratio * (parent.width - w) */
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeCenterX
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeRight
+                                                                       multiplier:(pW > 1e-6 ? ((leftMargin + 0.5 * w) / pW) : 0.5)
+                                                                         constant:0.0]];
+        (void)ratio;
+    } else {
+        /* flexL && flexW && flexR: all proportional */
+        CGFloat wRatio = (pW > 1e-6) ? (w / pW) : 1.0;
+        CGFloat xRatio = (pW > 1e-6) ? ((leftMargin + 0.5 * w) / pW) : 0.5;
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeWidth
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeWidth
+                                                                       multiplier:wRatio
+                                                                         constant:0.0]];
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeCenterX
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeRight
+                                                                       multiplier:xRatio
+                                                                         constant:0.0]];
+    }
+
+    /* Vertical axis (convert to top-down respecting parent.isFlipped) */
+    BOOL flipped = [parent isFlipped];
+    CGFloat h = f.size.height;
+    CGFloat topMargin    = flipped ? f.origin.y : (pH - (f.origin.y + h));
+    CGFloat bottomMargin = flipped ? (pH - (f.origin.y + h)) : f.origin.y;
+    BOOL flexTop    = flipped ? ((mask & NSViewMinYMargin) != 0) : ((mask & NSViewMaxYMargin) != 0);
+    BOOL flexBottom = flipped ? ((mask & NSViewMaxYMargin) != 0) : ((mask & NSViewMinYMargin) != 0);
+    BOOL flexH      = (mask & NSViewHeightSizable) != 0;
+
+    if (!flexTop && !flexH) {
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeTop
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeTop
+                                                                       multiplier:1.0
+                                                                         constant:topMargin]];
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeHeight
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:nil
+                                                                        attribute:NSLayoutAttributeNotAnAttribute
+                                                                       multiplier:1.0
+                                                                         constant:h]];
+    } else if (!flexTop && flexH && !flexBottom) {
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeTop
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeTop
+                                                                       multiplier:1.0
+                                                                         constant:topMargin]];
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeBottom
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeBottom
+                                                                       multiplier:1.0
+                                                                         constant:-bottomMargin]];
+    } else if (flexTop && !flexH && !flexBottom) {
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeBottom
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeBottom
+                                                                       multiplier:1.0
+                                                                         constant:-bottomMargin]];
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeHeight
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:nil
+                                                                        attribute:NSLayoutAttributeNotAnAttribute
+                                                                       multiplier:1.0
+                                                                         constant:h]];
+    } else if (!flexTop && flexH && flexBottom) {
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeTop
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeTop
+                                                                       multiplier:1.0
+                                                                         constant:topMargin]];
+        CGFloat denom = pH - topMargin;
+        CGFloat ratio = (denom > 1e-6) ? (h / denom) : 1.0;
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeHeight
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeHeight
+                                                                       multiplier:ratio
+                                                                         constant:-ratio * topMargin]];
+    } else if (flexTop && flexH && !flexBottom) {
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeBottom
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeBottom
+                                                                       multiplier:1.0
+                                                                         constant:-bottomMargin]];
+        CGFloat denom = pH - bottomMargin;
+        CGFloat ratio = (denom > 1e-6) ? (h / denom) : 1.0;
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeHeight
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeHeight
+                                                                       multiplier:ratio
+                                                                         constant:-ratio * bottomMargin]];
+    } else if (flexTop && !flexH && flexBottom) {
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeHeight
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:nil
+                                                                        attribute:NSLayoutAttributeNotAnAttribute
+                                                                       multiplier:1.0
+                                                                         constant:h]];
+        CGFloat yRatio = (pH > 1e-6) ? ((topMargin + 0.5 * h) / pH) : 0.5;
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeCenterY
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeBottom
+                                                                       multiplier:yRatio
+                                                                         constant:0.0]];
+    } else {
+        CGFloat hRatio = (pH > 1e-6) ? (h / pH) : 1.0;
+        CGFloat yRatio = (pH > 1e-6) ? ((topMargin + 0.5 * h) / pH) : 0.5;
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeHeight
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeHeight
+                                                                       multiplier:hRatio
+                                                                         constant:0.0]];
+        [outList addObject:[NSAutoresizingMaskLayoutConstraint constraintWithItem:child
+                                                                        attribute:NSLayoutAttributeCenterY
+                                                                        relatedBy:NSLayoutRelationEqual
+                                                                           toItem:parent
+                                                                        attribute:NSLayoutAttributeBottom
+                                                                       multiplier:yRatio
+                                                                         constant:0.0]];
+    }
+}
+
+/* ========================================================================= */
+/* NSView (NSAutoLayout)                                                     */
+/* ========================================================================= */
 
 @implementation NSView (NSAutoLayout)
 
+/* ---- Layout engine root discovery ---- */
+
+- (NSView *)_edenLayoutEngineRoot {
+    NSWindow *win = [self window];
+    NSView *content = (win != nil) ? [win contentView] : nil;
+    if (content != nil) {
+        NSView *cur = self;
+        while (cur != nil) {
+            if (cur == content) return content;
+            cur = [cur superview];
+        }
+    }
+    NSView *top = self;
+    while ([top superview] != nil) {
+        top = [top superview];
+    }
+    return top;
+}
+
+- (_EdenLayoutEngineState *)_edenEngineStateCreate:(BOOL)create {
+    NSView *root = [self _edenLayoutEngineRoot];
+    _EdenLayoutEngineState *state = objc_getAssociatedObject(root, &kEdenEngineStateKey);
+    if (state == nil && create) {
+        state = [[[_EdenLayoutEngineState alloc] init] autorelease];
+        objc_setAssociatedObject(root, &kEdenEngineStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return state;
+}
+
+- (NSISEngine *)_edenLayoutEngine {
+    _EdenLayoutEngineState *state = [self _edenEngineStateCreate:NO];
+    return state ? state->engine : nil;
+}
+
+- (void)_edenMarkEngineStructureDirty {
+    _EdenLayoutEngineState *state = [self _edenEngineStateCreate:NO];
+    if (state != nil) {
+        state->structureDirty = YES;
+    }
+}
+
+- (void)_edenTeardownLayoutEngine {
+    objc_setAssociatedObject(self, &kEdenEngineStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+/* ---- Translates autoresizing mask ---- */
+
 - (BOOL)translatesAutoresizingMaskIntoConstraints {
-    _NSViewAutoLayoutState *st = al_state(self, NO);
-    return st ? st->translatesAutoresizingMaskIntoConstraints : YES;
+    NSNumber *v = objc_getAssociatedObject(self, &kEdenTranslatesKey);
+    return (v != nil) ? [v boolValue] : YES;
 }
 
 - (void)setTranslatesAutoresizingMaskIntoConstraints:(BOOL)flag {
-    _NSViewAutoLayoutState *st = al_state(self, YES);
-    st->translatesAutoresizingMaskIntoConstraints = flag ? YES : NO;
+    if ([self translatesAutoresizingMaskIntoConstraints] == flag) return;
+    objc_setAssociatedObject(self, &kEdenTranslatesKey,
+                             [NSNumber numberWithBool:flag],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _edenMarkEngineStructureDirty];
     [self setNeedsLayout:YES];
     [[self superview] setNeedsLayout:YES];
 }
 
+/* ---- Layout direction (RTL / LTR) ---- */
+
+- (NSUserInterfaceLayoutDirection)userInterfaceLayoutDirection {
+    NSNumber *v = objc_getAssociatedObject(self, &kEdenLayoutDirKey);
+    if (v != nil) {
+        return (NSUserInterfaceLayoutDirection)[v integerValue];
+    }
+    NSView *sv = [self superview];
+    if (sv != nil) {
+        return [sv userInterfaceLayoutDirection];
+    }
+    return NSUserInterfaceLayoutDirectionLeftToRight;
+}
+
+- (void)setUserInterfaceLayoutDirection:(NSUserInterfaceLayoutDirection)direction {
+    objc_setAssociatedObject(self, &kEdenLayoutDirKey,
+                             [NSNumber numberWithInteger:(NSInteger)direction],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _edenMarkEngineStructureDirty];
+    [self setNeedsLayout:YES];
+}
+
+/* ---- Alignment rect & baselines ---- */
+
+- (NSEdgeInsets)alignmentRectInsets {
+    return (NSEdgeInsets){0.0, 0.0, 0.0, 0.0};
+}
+
+- (NSRect)alignmentRectForFrame:(NSRect)frame {
+    NSEdgeInsets ins = [self alignmentRectInsets];
+    return NSMakeRect(frame.origin.x + ins.left,
+                      frame.origin.y + ins.bottom,
+                      frame.size.width - ins.left - ins.right,
+                      frame.size.height - ins.top - ins.bottom);
+}
+
+- (NSRect)frameForAlignmentRect:(NSRect)alignmentRect {
+    NSEdgeInsets ins = [self alignmentRectInsets];
+    return NSMakeRect(alignmentRect.origin.x - ins.left,
+                      alignmentRect.origin.y - ins.bottom,
+                      alignmentRect.size.width + ins.left + ins.right,
+                      alignmentRect.size.height + ins.top + ins.bottom);
+}
+
+- (CGFloat)firstBaselineOffsetFromTop {
+    return 0.0;
+}
+
+- (CGFloat)lastBaselineOffsetFromBottom {
+    return 0.0;
+}
+
+/* ---- Constraints storage ---- */
+
+- (NSMutableArray *)_edenMutableConstraintsCreate:(BOOL)create {
+    NSMutableArray *list = objc_getAssociatedObject(self, &kEdenConstraintsKey);
+    if (list == nil && create) {
+        list = [NSMutableArray array];
+        objc_setAssociatedObject(self, &kEdenConstraintsKey, list, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return list;
+}
+
 - (NSArray *)constraints {
-    _NSViewAutoLayoutState *st = al_state(self, NO);
-    return st ? [NSArray arrayWithArray:st->constraints] : [NSArray array];
+    NSMutableArray *list = [self _edenMutableConstraintsCreate:NO];
+    return list ? [NSArray arrayWithArray:list] : [NSArray array];
 }
 
 - (void)addConstraint:(NSLayoutConstraint *)constraint {
-    if (!constraint) return;
-    _NSViewAutoLayoutState *st = al_state(self, YES);
-    if ([st->constraints indexOfObjectIdenticalTo:constraint] == NSNotFound) {
-        [st->constraints addObject:constraint];
+    if (constraint == nil) return;
+    NSMutableArray *list = [self _edenMutableConstraintsCreate:YES];
+    if ([list indexOfObjectIdenticalTo:constraint] == NSNotFound) {
+        [list addObject:constraint];
+        [self _edenMarkEngineStructureDirty];
+        [self setNeedsLayout:YES];
     }
-    [self setNeedsLayout:YES];
 }
 
 - (void)addConstraints:(NSArray *)constraints {
@@ -99,394 +550,589 @@ static _NSViewAutoLayoutState *al_state(NSView *view, BOOL create) {
 }
 
 - (void)removeConstraint:(NSLayoutConstraint *)constraint {
-    if (!constraint) return;
-    _NSViewAutoLayoutState *st = al_state(self, NO);
-    if (st) {
-        [st->constraints removeObjectIdenticalTo:constraint];
-        [self setNeedsLayout:YES];
+    if (constraint == nil) return;
+    NSMutableArray *list = [self _edenMutableConstraintsCreate:NO];
+    if (list != nil) {
+        NSUInteger idx = [list indexOfObjectIdenticalTo:constraint];
+        if (idx != NSNotFound) {
+            [list removeObjectAtIndex:idx];
+            _EdenLayoutEngineState *state = [self _edenEngineStateCreate:NO];
+            if (state != nil) {
+                [state->engine removeLayoutConstraint:constraint];
+                [state->installedConstraints removeObjectIdenticalTo:constraint];
+                state->structureDirty = YES;
+            }
+            [self setNeedsLayout:YES];
+        }
     }
 }
 
 - (void)removeConstraints:(NSArray *)constraints {
-    for (NSLayoutConstraint *c in constraints) {
+    NSArray *copy = [constraints copy];
+    for (NSLayoutConstraint *c in copy) {
         [self removeConstraint:c];
     }
-}
-
-/* ---- Common ancestor & NSLayoutConstraint.active hooks ---- */
-
-- (NSView *)_edenCommonAncestorWithView:(NSView *)other {
-    if (!other || other == self) return self;
-    NSView *a = self;
-    while (a) {
-        NSView *b = other;
-        while (b) {
-            if (a == b) return a;
-            b = [b superview];
-        }
-        a = [a superview];
-    }
-    return nil;
+    [copy release];
 }
 
 - (void)_edenInstallConstraint:(NSLayoutConstraint *)constraint {
-    if (!constraint) return;
-    id first = [constraint firstItem];
-    id second = [constraint secondItem];
-    NSView *host = nil;
-    if ([first isKindOfClass:[NSView class]] && [second isKindOfClass:[NSView class]]) {
-        host = [(NSView *)first _edenCommonAncestorWithView:(NSView *)second];
-    } else if ([first isKindOfClass:[NSView class]]) {
-        host = (NSView *)first;
-        /* Single-item width/height constraint: also mark superview for layout */
-        [[host superview] setNeedsLayout:YES];
-    } else if ([second isKindOfClass:[NSView class]]) {
-        host = (NSView *)second;
-        [[host superview] setNeedsLayout:YES];
-    }
-    if (host) {
-        [host addConstraint:constraint];
-    }
+    if (constraint == nil) return;
+    NSView *v1 = _edenViewForItem(constraint.firstItem);
+    NSView *v2 = _edenViewForItem(constraint.secondItem);
+    NSView *host = _edenCommonAncestor(v1, v2);
+    if (host == nil) host = self;
+    [host addConstraint:constraint];
 }
 
 - (void)_edenUninstallConstraint:(NSLayoutConstraint *)constraint {
-    if (!constraint) return;
-    id first = [constraint firstItem];
-    id second = [constraint secondItem];
-    NSView *host = nil;
-    if ([first isKindOfClass:[NSView class]] && [second isKindOfClass:[NSView class]]) {
-        host = [(NSView *)first _edenCommonAncestorWithView:(NSView *)second];
-    } else if ([first isKindOfClass:[NSView class]]) {
-        host = (NSView *)first;
-    } else if ([second isKindOfClass:[NSView class]]) {
-        host = (NSView *)second;
-    }
-    if (host) {
+    if (constraint == nil) return;
+    NSView *v1 = _edenViewForItem(constraint.firstItem);
+    NSView *v2 = _edenViewForItem(constraint.secondItem);
+    NSView *host = _edenCommonAncestor(v1, v2);
+    if (host != nil) {
         [host removeConstraint:constraint];
     }
+    [self removeConstraint:constraint];
+    /* Also remove from any ancestor if reparented after install */
+    NSView *cur = [self superview];
+    while (cur != nil) {
+        [cur removeConstraint:constraint];
+        cur = [cur superview];
+    }
 }
 
-/* ---- NSLayoutAnchor properties ---- */
-
-- (NSLayoutXAxisAnchor *)leadingAnchor {
-    return [NSLayoutXAxisAnchor anchorWithItem:self attribute:NSLayoutAttributeLeading name:@"leading"];
-}
-- (NSLayoutXAxisAnchor *)trailingAnchor {
-    return [NSLayoutXAxisAnchor anchorWithItem:self attribute:NSLayoutAttributeTrailing name:@"trailing"];
-}
-- (NSLayoutXAxisAnchor *)leftAnchor {
-    return [NSLayoutXAxisAnchor anchorWithItem:self attribute:NSLayoutAttributeLeft name:@"left"];
-}
-- (NSLayoutXAxisAnchor *)rightAnchor {
-    return [NSLayoutXAxisAnchor anchorWithItem:self attribute:NSLayoutAttributeRight name:@"right"];
-}
-- (NSLayoutYAxisAnchor *)topAnchor {
-    return [NSLayoutYAxisAnchor anchorWithItem:self attribute:NSLayoutAttributeTop name:@"top"];
-}
-- (NSLayoutYAxisAnchor *)bottomAnchor {
-    return [NSLayoutYAxisAnchor anchorWithItem:self attribute:NSLayoutAttributeBottom name:@"bottom"];
-}
-- (NSLayoutDimension *)widthAnchor {
-    return [NSLayoutDimension anchorWithItem:self attribute:NSLayoutAttributeWidth name:@"width"];
-}
-- (NSLayoutDimension *)heightAnchor {
-    return [NSLayoutDimension anchorWithItem:self attribute:NSLayoutAttributeHeight name:@"height"];
-}
-- (NSLayoutXAxisAnchor *)centerXAnchor {
-    return [NSLayoutXAxisAnchor anchorWithItem:self attribute:NSLayoutAttributeCenterX name:@"centerX"];
-}
-- (NSLayoutYAxisAnchor *)centerYAnchor {
-    return [NSLayoutYAxisAnchor anchorWithItem:self attribute:NSLayoutAttributeCenterY name:@"centerY"];
-}
-- (NSLayoutYAxisAnchor *)firstBaselineAnchor {
-    return [NSLayoutYAxisAnchor anchorWithItem:self attribute:NSLayoutAttributeFirstBaseline name:@"firstBaseline"];
-}
-- (NSLayoutYAxisAnchor *)lastBaselineAnchor {
-    return [NSLayoutYAxisAnchor anchorWithItem:self attribute:NSLayoutAttributeLastBaseline name:@"lastBaseline"];
+- (void)_edenConstraintConstantDidChange:(NSLayoutConstraint *)constraint {
+    (void)constraint;
+    [self setNeedsLayout:YES];
+    [[self _edenLayoutEngineRoot] setNeedsLayout:YES];
 }
 
-/* ---- Intrinsic content size & priorities ---- */
+- (void)_edenLayoutGuidesDidChange {
+    [self _edenMarkEngineStructureDirty];
+    [self setNeedsLayout:YES];
+}
+
+/* ---- Layout Anchors ---- */
+
+- (id)_edenAnchorForAttribute:(NSLayoutAttribute)attr cls:(Class)cls name:(NSString *)name {
+    NSMutableDictionary *map = objc_getAssociatedObject(self, &kEdenAnchorsKey);
+    if (map == nil) {
+        map = [NSMutableDictionary dictionaryWithCapacity:12];
+        objc_setAssociatedObject(self, &kEdenAnchorsKey, map, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSNumber *key = [NSNumber numberWithInteger:(NSInteger)attr];
+    id a = [map objectForKey:key];
+    if (a == nil) {
+        a = [cls anchorWithItem:self attribute:attr name:name];
+        [map setObject:a forKey:key];
+    }
+    return a;
+}
+
+- (NSLayoutXAxisAnchor *)leadingAnchor       { return [self _edenAnchorForAttribute:NSLayoutAttributeLeading       cls:[NSLayoutXAxisAnchor class] name:@"leading"]; }
+- (NSLayoutXAxisAnchor *)trailingAnchor      { return [self _edenAnchorForAttribute:NSLayoutAttributeTrailing      cls:[NSLayoutXAxisAnchor class] name:@"trailing"]; }
+- (NSLayoutXAxisAnchor *)leftAnchor          { return [self _edenAnchorForAttribute:NSLayoutAttributeLeft          cls:[NSLayoutXAxisAnchor class] name:@"left"]; }
+- (NSLayoutXAxisAnchor *)rightAnchor         { return [self _edenAnchorForAttribute:NSLayoutAttributeRight         cls:[NSLayoutXAxisAnchor class] name:@"right"]; }
+- (NSLayoutYAxisAnchor *)topAnchor           { return [self _edenAnchorForAttribute:NSLayoutAttributeTop           cls:[NSLayoutYAxisAnchor class] name:@"top"]; }
+- (NSLayoutYAxisAnchor *)bottomAnchor        { return [self _edenAnchorForAttribute:NSLayoutAttributeBottom        cls:[NSLayoutYAxisAnchor class] name:@"bottom"]; }
+- (NSLayoutDimension *)widthAnchor           { return [self _edenAnchorForAttribute:NSLayoutAttributeWidth         cls:[NSLayoutDimension class]   name:@"width"]; }
+- (NSLayoutDimension *)heightAnchor          { return [self _edenAnchorForAttribute:NSLayoutAttributeHeight        cls:[NSLayoutDimension class]   name:@"height"]; }
+- (NSLayoutXAxisAnchor *)centerXAnchor       { return [self _edenAnchorForAttribute:NSLayoutAttributeCenterX       cls:[NSLayoutXAxisAnchor class] name:@"centerX"]; }
+- (NSLayoutYAxisAnchor *)centerYAnchor       { return [self _edenAnchorForAttribute:NSLayoutAttributeCenterY       cls:[NSLayoutYAxisAnchor class] name:@"centerY"]; }
+- (NSLayoutYAxisAnchor *)firstBaselineAnchor { return [self _edenAnchorForAttribute:NSLayoutAttributeFirstBaseline cls:[NSLayoutYAxisAnchor class] name:@"firstBaseline"]; }
+- (NSLayoutYAxisAnchor *)lastBaselineAnchor  { return [self _edenAnchorForAttribute:NSLayoutAttributeLastBaseline  cls:[NSLayoutYAxisAnchor class] name:@"lastBaseline"]; }
+
+/* ---- Intrinsic Content Size & Hugging / Compression Resistance ---- */
 
 - (NSSize)intrinsicContentSize {
-    if ([self isKindOfClass:[NSControl class]]) {
-        NSCell *cell = [(NSControl *)self cell];
-        if (cell) {
-            NSSize sz = [cell cellSize];
-            if (sz.width > 0.0 && sz.height > 0.0 && sz.width < 10000.0 && sz.height < 10000.0) {
-                return sz;
-            }
-        }
-        if ([self isKindOfClass:[NSButton class]]) {
-            return NSMakeSize(80.0, 28.0);
-        }
-        if ([self isKindOfClass:[NSTextField class]]) {
-            return NSMakeSize(120.0, 22.0);
-        }
-    }
     return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
 }
 
 - (void)invalidateIntrinsicContentSize {
+    [self _edenMarkEngineStructureDirty];
     [self setNeedsLayout:YES];
     [[self superview] setNeedsLayout:YES];
 }
 
 - (NSLayoutPriority)contentHuggingPriorityForOrientation:(NSLayoutConstraintOrientation)orientation {
-    _NSViewAutoLayoutState *st = al_state(self, NO);
-    if (!st) return NSLayoutPriorityDefaultLow;
-    return (orientation == NSLayoutConstraintOrientationHorizontal) ? st->hHugging : st->vHugging;
+    const void *key = (orientation == NSLayoutConstraintOrientationHorizontal) ? &kEdenHuggingHKey : &kEdenHuggingVKey;
+    NSNumber *n = objc_getAssociatedObject(self, key);
+    return (n != nil) ? [n floatValue] : NSLayoutPriorityDefaultLow;
 }
 
 - (void)setContentHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
-    _NSViewAutoLayoutState *st = al_state(self, YES);
-    if (orientation == NSLayoutConstraintOrientationHorizontal) st->hHugging = priority;
-    else st->vHugging = priority;
+    const void *key = (orientation == NSLayoutConstraintOrientationHorizontal) ? &kEdenHuggingHKey : &kEdenHuggingVKey;
+    objc_setAssociatedObject(self, key, [NSNumber numberWithFloat:priority], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _edenMarkEngineStructureDirty];
     [self setNeedsLayout:YES];
 }
 
 - (NSLayoutPriority)contentCompressionResistancePriorityForOrientation:(NSLayoutConstraintOrientation)orientation {
-    _NSViewAutoLayoutState *st = al_state(self, NO);
-    if (!st) return NSLayoutPriorityDefaultHigh;
-    return (orientation == NSLayoutConstraintOrientationHorizontal) ? st->hCompression : st->vCompression;
+    const void *key = (orientation == NSLayoutConstraintOrientationHorizontal) ? &kEdenCompHKey : &kEdenCompVKey;
+    NSNumber *n = objc_getAssociatedObject(self, key);
+    return (n != nil) ? [n floatValue] : NSLayoutPriorityDefaultHigh;
 }
 
 - (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
-    _NSViewAutoLayoutState *st = al_state(self, YES);
-    if (orientation == NSLayoutConstraintOrientationHorizontal) st->hCompression = priority;
-    else st->vCompression = priority;
+    const void *key = (orientation == NSLayoutConstraintOrientationHorizontal) ? &kEdenCompHKey : &kEdenCompVKey;
+    objc_setAssociatedObject(self, key, [NSNumber numberWithFloat:priority], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _edenMarkEngineStructureDirty];
     [self setNeedsLayout:YES];
 }
 
-/* ---- Layout invalidation & Cassowary solver pass ---- */
+/* ---- Layout Cycle Flags ---- */
 
 - (BOOL)needsLayout {
-    _NSViewAutoLayoutState *st = al_state(self, NO);
-    return st ? st->needsLayout : NO;
+    NSNumber *n = objc_getAssociatedObject(self, &kEdenNeedsLayoutKey);
+    return (n != nil) ? [n boolValue] : NO;
 }
 
 - (void)setNeedsLayout:(BOOL)flag {
-    _NSViewAutoLayoutState *st = al_state(self, flag);
-    if (st) st->needsLayout = flag ? YES : NO;
+    objc_setAssociatedObject(self, &kEdenNeedsLayoutKey,
+                             [NSNumber numberWithBool:flag],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (flag) {
-        [[self window] setViewsNeedDisplay:YES];
+        NSWindow *w = [self window];
+        if (w != nil) [w setViewsNeedDisplay:YES];
     }
 }
 
 - (BOOL)needsUpdateConstraints {
-    _NSViewAutoLayoutState *st = al_state(self, NO);
-    return st ? st->needsUpdateConstraints : NO;
+    NSNumber *n = objc_getAssociatedObject(self, &kEdenNeedsUpdateConstraintsKey);
+    return (n != nil) ? [n boolValue] : NO;
 }
 
 - (void)setNeedsUpdateConstraints:(BOOL)flag {
-    _NSViewAutoLayoutState *st = al_state(self, flag);
-    if (st) st->needsUpdateConstraints = flag ? YES : NO;
-    if (flag) [self setNeedsLayout:YES];
+    objc_setAssociatedObject(self, &kEdenNeedsUpdateConstraintsKey,
+                             [NSNumber numberWithBool:flag],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (flag) {
+        [self _edenMarkEngineStructureDirty];
+        [self setNeedsLayout:YES];
+    }
 }
 
 - (void)updateConstraints {
-    _NSViewAutoLayoutState *st = al_state(self, NO);
-    if (st) st->needsUpdateConstraints = NO;
+    [self setNeedsUpdateConstraints:NO];
 }
 
 - (void)updateConstraintsIfNeeded {
-    static int s_updateConstraintsDepth = 0;
-    if (s_updateConstraintsDepth > 128) return;
-    _NSViewAutoLayoutState *st = al_state(self, NO);
-    if (st && st->inUpdateConstraints) return;
-    if (st) st->inUpdateConstraints = YES;
-    s_updateConstraintsDepth++;
-
-    NSArray *subs = [[self subviews] copy];
-    for (NSView *sub in subs) {
-        if (sub != self) [sub updateConstraintsIfNeeded];
-    }
-    [subs release];
-
-    st = al_state(self, NO);
-    if (st && st->needsUpdateConstraints) {
-        st->needsUpdateConstraints = NO;
+    if ([self needsUpdateConstraints]) {
         [self updateConstraints];
     }
-    s_updateConstraintsDepth--;
-    st = al_state(self, NO);
-    if (st) st->inUpdateConstraints = NO;
 }
 
-- (BOOL)_edenHasAutoLayoutWork {
-    _NSViewAutoLayoutState *st = al_state(self, NO);
-    if (st && [st->constraints count] > 0) return YES;
-    for (NSView *sub in [self subviews]) {
-        if (![sub translatesAutoresizingMaskIntoConstraints]) return YES;
-        _NSViewAutoLayoutState *sst = al_state(sub, NO);
-        if (sst && [sst->constraints count] > 0) return YES;
+/* Pass 1: bottom-up constraint update */
+- (void)updateConstraintsForSubtreeIfNeeded {
+    NSArray *subs = [[self subviews] copy];
+    for (NSUInteger i = 0, n = [subs count]; i < n; i++) {
+        [[subs objectAtIndex:i] updateConstraintsForSubtreeIfNeeded];
+    }
+    [subs release];
+    [self updateConstraintsIfNeeded];
+}
+
+/* ---- Persistent Engine Sync & Solve ---- */
+
+- (BOOL)_edenSubtreeUsesAutoLayout:(NSArray *)views constraints:(NSArray *)constraints {
+    if ([constraints count] > 0) return YES;
+    for (NSUInteger i = 0, n = [views count]; i < n; i++) {
+        NSView *v = [views objectAtIndex:i];
+        if (![v translatesAutoresizingMaskIntoConstraints]) return YES;
+        if ([[v layoutGuides] count] > 0) return YES;
     }
     return NO;
 }
 
-static void pin_var(NSISEngine *engine, NSISVariable *var, double val, NSString *marker) {
-    NSISLinearExpression *expr = [NSISLinearExpression expressionWithVariable:var
-                                                                  coefficient:1.0
-                                                                     constant:-val];
-    [engine tryToAddConstraintWithMarker:marker
-                              expression:expr
-                                relation:NSLayoutRelationEqual
-                                priority:NSLayoutPriorityRequired
-            mutuallyExclusiveConstraints:NULL];
+- (void)_edenEnsureRootEditVarsInState:(_EdenLayoutEngineState *)state forSize:(NSSize)alignSize {
+    NSISEngine *engine = state->engine;
+    if (!state->rootVarsInstalled) {
+        state->rootMinXVar   = [engine minXVariableForItem:self];
+        state->rootMinYVar   = [engine minYVariableForItem:self];
+        state->rootWidthVar  = [engine widthVariableForItem:self];
+        state->rootHeightVar = [engine heightVariableForItem:self];
+
+        [engine tryToAddConstraintWithMarker:@"eden-root-minX"
+                                  expression:[NSISLinearExpression expressionWithVariable:state->rootMinXVar coefficient:1.0 constant:0.0]
+                                    relation:NSLayoutRelationEqual
+                                    priority:NSLayoutPriorityRequired
+                mutuallyExclusiveConstraints:NULL];
+        [engine tryToAddConstraintWithMarker:@"eden-root-minY"
+                                  expression:[NSISLinearExpression expressionWithVariable:state->rootMinYVar coefficient:1.0 constant:0.0]
+                                    relation:NSLayoutRelationEqual
+                                    priority:NSLayoutPriorityRequired
+                mutuallyExclusiveConstraints:NULL];
+
+        [engine addEditVariable:state->rootWidthVar priority:NSLayoutPriorityRequired];
+        [engine addEditVariable:state->rootHeightVar priority:NSLayoutPriorityRequired];
+        state->rootVarsInstalled = YES;
+    }
+
+    if (fabs(alignSize.width - state->lastRootSize.width) > 1e-9 ||
+        fabs(alignSize.height - state->lastRootSize.height) > 1e-9) {
+        [engine suggestValue:(double)alignSize.width forEditVariable:state->rootWidthVar];
+        [engine suggestValue:(double)alignSize.height forEditVariable:state->rootHeightVar];
+        state->lastRootSize = alignSize;
+    }
 }
 
-- (void)_edenSolveAutoLayout {
-    if (![self _edenHasAutoLayoutWork]) return;
+- (void)_edenReconcileEngineState:(_EdenLayoutEngineState *)state
+                            views:(NSArray *)views
+                      constraints:(NSArray *)constraints {
+    NSISEngine *engine = state->engine;
+    NSSet *viewSet = [NSSet setWithArray:views];
 
-    NSRect bounds = [self bounds];
-    CGFloat superW = bounds.size.width;
-    CGFloat superH = bounds.size.height;
-    if (superW <= 0.0 || superH <= 0.0) return;
+    /* 1. Remove explicit constraints no longer in subtree */
+    NSSet *wantedConstraints = [NSSet setWithArray:constraints];
+    NSMutableArray *toRemove = [NSMutableArray array];
+    for (NSUInteger i = 0, n = [state->installedConstraints count]; i < n; i++) {
+        NSLayoutConstraint *c = [state->installedConstraints objectAtIndex:i];
+        if (![wantedConstraints containsObject:c]) {
+            [toRemove addObject:c];
+        }
+    }
+    for (NSUInteger i = 0, n = [toRemove count]; i < n; i++) {
+        NSLayoutConstraint *c = [toRemove objectAtIndex:i];
+        [engine removeLayoutConstraint:c];
+        [state->installedConstraints removeObjectIdenticalTo:c];
+    }
 
-    NSISEngine *engine = [[NSISEngine alloc] init];
-    [engine setLogsInfeasibilityToStderr:NO];
+    /* 2. Remove old synthesized autoresizing constraints (rebuilt cleanly) */
+    for (NSUInteger i = 0, n = [state->installedAutoresizing count]; i < n; i++) {
+        [engine removeLayoutConstraint:[state->installedAutoresizing objectAtIndex:i]];
+    }
+    [state->installedAutoresizing removeAllObjects];
 
-    /* Pin container bounds in top-down coordinate space: (0, 0, superW, superH) */
-    pin_var(engine, [engine minXVariableForItem:self],   0.0,    @"self.minX");
-    pin_var(engine, [engine minYVariableForItem:self],   0.0,    @"self.minY");
-    pin_var(engine, [engine widthVariableForItem:self],  superW, @"self.width");
-    pin_var(engine, [engine heightVariableForItem:self], superH, @"self.height");
+    /* 3. Remove old intrinsic content size constraints */
+    for (NSUInteger i = 0, n = [state->installedIntrinsicViews count]; i < n; i++) {
+        id item = [[state->installedIntrinsicViews objectAtIndex:i] pointerValue];
+        [engine removeIntrinsicContentSizeForItem:item];
+    }
+    [state->installedIntrinsicViews removeAllObjects];
 
-    BOOL flipped = [self isFlipped];
-    NSArray *subviews = [self subviews];
+    /* 4. Add new explicit constraints whose items are inside this subtree */
+    NSSet *alreadyInstalled = [NSSet setWithArray:state->installedConstraints];
+    for (NSUInteger i = 0, n = [constraints count]; i < n; i++) {
+        NSLayoutConstraint *c = [constraints objectAtIndex:i];
+        if ([alreadyInstalled containsObject:c]) continue;
+        if (!_edenItemInSet(c.firstItem, viewSet) || !_edenItemInSet(c.secondItem, viewSet)) {
+            continue;
+        }
+        [engine addLayoutConstraint:c];
+        [state->installedConstraints addObject:c];
+    }
 
-    /* Add intrinsic content size or pinned frame for each direct subview */
-    for (NSView *sub in subviews) {
-        if ([sub translatesAutoresizingMaskIntoConstraints]) {
-            NSRect sf = [sub frame];
-            double topY = flipped ? sf.origin.y : (superH - (sf.origin.y + sf.size.height));
-            NSString *tag = [NSString stringWithFormat:@"pin-%p", sub];
-            pin_var(engine, [engine minXVariableForItem:sub],   sf.origin.x,  [tag stringByAppendingString:@".x"]);
-            pin_var(engine, [engine minYVariableForItem:sub],   topY,         [tag stringByAppendingString:@".y"]);
-            pin_var(engine, [engine widthVariableForItem:sub],  sf.size.width, [tag stringByAppendingString:@".w"]);
-            pin_var(engine, [engine heightVariableForItem:sub], sf.size.height,[tag stringByAppendingString:@".h"]);
-        } else {
-            NSSize intr = [sub intrinsicContentSize];
+    /* 5. Synthesize autoresizing mask constraints & intrinsic content sizes */
+    for (NSUInteger i = 0, n = [views count]; i < n; i++) {
+        NSView *v = [views objectAtIndex:i];
+        if (v != self && [v translatesAutoresizingMaskIntoConstraints]) {
+            NSView *parent = [v superview];
+            if (parent != nil && [viewSet containsObject:parent]) {
+                NSMutableArray *autoCs = [NSMutableArray arrayWithCapacity:4];
+                _edenSynthesizeAutoresizingForView(v, parent, autoCs);
+                for (NSUInteger j = 0, m = [autoCs count]; j < m; j++) {
+                    NSLayoutConstraint *ac = [autoCs objectAtIndex:j];
+                    [engine addLayoutConstraint:ac];
+                    [state->installedAutoresizing addObject:ac];
+                }
+            }
+        } else if (![v translatesAutoresizingMaskIntoConstraints]) {
+            NSSize intr = [v intrinsicContentSize];
             if (intr.width != NSViewNoIntrinsicMetric || intr.height != NSViewNoIntrinsicMetric) {
                 [engine addIntrinsicContentSize:intr
-                                        forItem:sub
-                      horizontalHuggingPriority:[sub contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationHorizontal]
-                        verticalHuggingPriority:[sub contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationVertical]
-                horizontalCompressionResistancePriority:[sub contentCompressionResistancePriorityForOrientation:NSLayoutConstraintOrientationHorizontal]
-                  verticalCompressionResistancePriority:[sub contentCompressionResistancePriorityForOrientation:NSLayoutConstraintOrientationVertical]];
+                                        forItem:v
+                      horizontalHuggingPriority:[v contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationHorizontal]
+                        verticalHuggingPriority:[v contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationVertical]
+          horizontalCompressionResistancePriority:[v contentCompressionResistancePriorityForOrientation:NSLayoutConstraintOrientationHorizontal]
+            verticalCompressionResistancePriority:[v contentCompressionResistancePriorityForOrientation:NSLayoutConstraintOrientationVertical]];
+                [state->installedIntrinsicViews addObject:[NSValue valueWithPointer:v]];
             }
         }
     }
 
-    /* Install container's constraints */
-    _NSViewAutoLayoutState *selfState = al_state(self, NO);
-    if (selfState) {
-        for (NSLayoutConstraint *c in selfState->constraints) {
-            [engine addLayoutConstraint:c];
-        }
+    state->lastSubtreeViewCount = [views count];
+    state->lastSubtreeConstraintCount = [constraints count];
+    state->structureDirty = NO;
+}
+
+- (void)_edenApplySolvedFramesFromEngine:(NSISEngine *)engine myAlignInRoot:(NSRect)myAlignInRoot {
+    NSEdgeInsets myInsets = [self alignmentRectInsets];
+    BOOL myFlipped = [self isFlipped];
+    CGFloat myBoundsH = [self bounds].size.height;
+
+    /* Update any NSLayoutGuides owned by self */
+    NSArray *guides = [self layoutGuides];
+    NSUInteger gn = [guides count];
+    for (NSUInteger i = 0; i < gn; i++) {
+        NSLayoutGuide *g = [guides objectAtIndex:i];
+        NSRect gRoot = [engine solvedFrameForItem:g];
+        CGFloat gx = (gRoot.origin.x - myAlignInRoot.origin.x) + myInsets.left;
+        CGFloat gTop = (gRoot.origin.y - myAlignInRoot.origin.y) + myInsets.top;
+        CGFloat gw = (gRoot.size.width > 0.0) ? gRoot.size.width : 0.0;
+        CGFloat gh = (gRoot.size.height > 0.0) ? gRoot.size.height : 0.0;
+        CGFloat gy = myFlipped ? gTop : (myBoundsH - gTop - gh);
+        [g _edenSetSolvedFrame:NSMakeRect(gx, gy, gw, gh)];
     }
 
-    /* Also install single-view (self-sizing) constraints stored directly on each subview */
-    for (NSView *sub in subviews) {
-        _NSViewAutoLayoutState *sst = al_state(sub, NO);
-        if (!sst) continue;
-        for (NSLayoutConstraint *c in sst->constraints) {
-            id item1 = [c firstItem];
-            id item2 = [c secondItem];
-            if (item1 == sub && (item2 == nil || item2 == sub)) {
-                [engine addLayoutConstraint:c];
+    /* Apply frames to direct subviews, then recurse top-down */
+    NSArray *subs = [self subviews];
+    for (NSUInteger i = 0, n = [subs count]; i < n; i++) {
+        NSView *sub = [subs objectAtIndex:i];
+        NSRect sRoot = [engine solvedFrameForItem:sub];
+        if (![sub translatesAutoresizingMaskIntoConstraints]) {
+            NSEdgeInsets sInsets = [sub alignmentRectInsets];
+            CGFloat alignX   = (sRoot.origin.x - myAlignInRoot.origin.x) + myInsets.left;
+            CGFloat alignTop = (sRoot.origin.y - myAlignInRoot.origin.y) + myInsets.top;
+            CGFloat alignW   = (sRoot.size.width > 0.0) ? sRoot.size.width : 0.0;
+            CGFloat alignH   = (sRoot.size.height > 0.0) ? sRoot.size.height : 0.0;
+
+            CGFloat frameX   = alignX - sInsets.left;
+            CGFloat frameTop = alignTop - sInsets.top;
+            CGFloat frameW   = alignW + sInsets.left + sInsets.right;
+            CGFloat frameH   = alignH + sInsets.top + sInsets.bottom;
+            CGFloat frameY   = myFlipped ? frameTop : (myBoundsH - frameTop - frameH);
+
+            CGFloat minX = round(frameX);
+            CGFloat maxX = round(frameX + frameW);
+            CGFloat minY = round(frameY);
+            CGFloat maxY = round(frameY + frameH);
+            NSRect newFrame = NSMakeRect(minX, minY,
+                                         (maxX > minX) ? (maxX - minX) : 0.0,
+                                         (maxY > minY) ? (maxY - minY) : 0.0);
+            NSRect oldFrame = [sub frame];
+            if (fabs(newFrame.origin.x - oldFrame.origin.x) > 1e-6 ||
+                fabs(newFrame.origin.y - oldFrame.origin.y) > 1e-6 ||
+                fabs(newFrame.size.width - oldFrame.size.width) > 1e-6 ||
+                fabs(newFrame.size.height - oldFrame.size.height) > 1e-6) {
+                [sub setFrame:newFrame];
             }
         }
+        [sub _edenApplySolvedFramesFromEngine:engine myAlignInRoot:sRoot];
     }
-
-    [engine optimize];
-
-    /* Apply solved frames to Auto Layout subviews (converting top-down -> AppKit coords) */
-    for (NSView *sub in subviews) {
-        if ([sub translatesAutoresizingMaskIntoConstraints]) continue;
-        NSRect solved = [engine solvedFrameForItem:sub];
-        CGFloat x = solved.origin.x;
-        CGFloat w = solved.size.width;
-        CGFloat h = solved.size.height;
-        if (w < 0.0) w = 0.0;
-        if (h < 0.0) h = 0.0;
-        CGFloat y = flipped ? solved.origin.y : (superH - (solved.origin.y + h));
-        /* Snap tiny floating-point noise */
-        if (fabs(x - round(x)) < 1e-4) x = round(x);
-        if (fabs(y - round(y)) < 1e-4) y = round(y);
-        if (fabs(w - round(w)) < 1e-4) w = round(w);
-        if (fabs(h - round(h)) < 1e-4) h = round(h);
-        NSRect newFrame = NSMakeRect(x, y, w, h);
-        if (!NSEqualRects([sub frame], newFrame)) {
-            [sub setFrame:newFrame];
-            [sub setNeedsDisplay:YES];
-        }
-    }
-
-    [engine release];
 }
 
-- (BOOL)_edenNeedsLayoutCheck {
-    return [self _edenHasAutoLayoutWork];
+- (void)_edenSolvePersistentEngine {
+    NSView *root = [self _edenLayoutEngineRoot];
+    _EdenLayoutEngineState *state = [root _edenEngineStateCreate:NO];
+    if (state != nil && state->solving) return;
+
+    NSMutableArray *views = [NSMutableArray array];
+    NSMutableArray *constraints = [NSMutableArray array];
+    _edenCollectSubtree(root, views, constraints);
+
+    if (![root _edenSubtreeUsesAutoLayout:views constraints:constraints]) {
+        return;
+    }
+
+    if (state == nil) {
+        state = [root _edenEngineStateCreate:YES];
+    }
+
+    state->solving = YES;
+    NSRect rootAlign = [root alignmentRectForFrame:[root bounds]];
+    [root _edenEnsureRootEditVarsInState:state forSize:rootAlign.size];
+
+    if (state->structureDirty ||
+        [views count] != state->lastSubtreeViewCount ||
+        [constraints count] != state->lastSubtreeConstraintCount) {
+        [root _edenReconcileEngineState:state views:views constraints:constraints];
+    }
+
+    [state->engine optimize];
+    NSRect rootSolved = [state->engine solvedFrameForItem:root];
+    [root _edenApplySolvedFramesFromEngine:state->engine myAlignInRoot:rootSolved];
+    state->solving = NO;
 }
+
+/* Fast-path incremental live resize via persistent edit variables (am_suggest) */
+- (void)_edenLiveResizeToSize:(NSSize)newSize {
+    NSView *root = [self _edenLayoutEngineRoot];
+    _EdenLayoutEngineState *state = [root _edenEngineStateCreate:NO];
+    if (state == nil || !state->rootVarsInstalled || state->structureDirty) {
+        [root layoutSubtreeIfNeeded];
+        return;
+    }
+    if (state->solving) return;
+
+    state->solving = YES;
+    NSEdgeInsets rootIns = [root alignmentRectInsets];
+    NSSize alignSize = NSMakeSize(newSize.width - rootIns.left - rootIns.right,
+                                  newSize.height - rootIns.top - rootIns.bottom);
+    [root _edenEnsureRootEditVarsInState:state forSize:alignSize];
+    [state->engine optimize];
+    NSRect rootSolved = [state->engine solvedFrameForItem:root];
+    [root _edenApplySolvedFramesFromEngine:state->engine myAlignInRoot:rootSolved];
+    state->solving = NO;
+}
+
+/* ---- Pass 2: layout & layoutSubtreeIfNeeded ---- */
 
 - (void)layout {
-    _NSViewAutoLayoutState *st = al_state(self, YES);
-    if (st) {
-        st->needsLayout = NO;
-        st->hasSolvedOnce = YES;
-        st->lastSolvedBounds = [self bounds];
+    [self setNeedsLayout:NO];
+}
+
+- (void)_edenRunCustomLayoutTopDown {
+    if ([self needsLayout]) {
+        [self layout];
     }
-    [self _edenSolveAutoLayout];
-    st = al_state(self, NO);
-    if (st) {
-        st->lastSolvedBounds = [self bounds];
+    NSArray *subs = [[self subviews] copy];
+    for (NSUInteger i = 0, n = [subs count]; i < n; i++) {
+        [[subs objectAtIndex:i] _edenRunCustomLayoutTopDown];
     }
+    [subs release];
 }
 
 - (void)layoutSubtreeIfNeeded {
-    static int s_layoutDepth = 0;
-    if (s_layoutDepth > 128) return;
-    _NSViewAutoLayoutState *st = al_state(self, NO);
-    if (st && st->inLayout) return;
-    if (st) st->inLayout = YES;
-    s_layoutDepth++;
+    NSView *root = [self _edenLayoutEngineRoot];
 
-    [self updateConstraintsIfNeeded];
-    st = al_state(self, NO);
-    NSRect curBounds = [self bounds];
-    BOOL needSolve = (st && st->needsLayout);
-    if (!needSolve && [self _edenNeedsLayoutCheck]) {
-        if (!st || !st->hasSolvedOnce || !NSEqualRects(st->lastSolvedBounds, curBounds)) {
-            needSolve = YES;
-        }
-    }
-    if (needSolve) {
-        st = al_state(self, YES);
-        st->inLayout = YES;
-        st->needsLayout = NO;
-        st->hasSolvedOnce = YES;
-        st->lastSolvedBounds = curBounds;
-        [self layout];
-    }
+    /* Pass 1: bottom-up updateConstraints */
+    [root updateConstraintsForSubtreeIfNeeded];
 
-    NSArray *subs = [[self subviews] copy];
-    for (NSView *sub in subs) {
-        if (sub != self) [sub layoutSubtreeIfNeeded];
-    }
-    [subs release];
+    /* Pass 2a: solve persistent NSISEngine and apply frames top-down */
+    [root _edenSolvePersistentEngine];
 
-    s_layoutDepth--;
-    st = al_state(self, NO);
-    if (st) st->inLayout = NO;
+    /* Pass 2b: invoke custom -layout overrides top-down */
+    [self _edenRunCustomLayoutTopDown];
 }
 
+/* ---- fittingSize (isolated temporary engine, FittingSizeCompression = 50.0f) ---- */
+
 - (NSSize)fittingSize {
-    [self layoutSubtreeIfNeeded];
-    NSSize intr = [self intrinsicContentSize];
-    if (intr.width != NSViewNoIntrinsicMetric && intr.height != NSViewNoIntrinsicMetric) {
-        return intr;
+    [self updateConstraintsForSubtreeIfNeeded];
+
+    NSMutableArray *views = [NSMutableArray array];
+    NSMutableArray *constraints = [NSMutableArray array];
+    _edenCollectSubtree(self, views, constraints);
+
+    if (![self _edenSubtreeUsesAutoLayout:views constraints:constraints]) {
+        NSSize intr = [self intrinsicContentSize];
+        if (intr.width != NSViewNoIntrinsicMetric && intr.height != NSViewNoIntrinsicMetric) {
+            return intr;
+        }
+        return [self frame].size;
     }
-    return [self frame].size;
+
+    NSISEngine *tmp = [[NSISEngine alloc] init];
+    tmp.logsInfeasibilityToStderr = NO;
+
+    /* Pin self origin at (0, 0) */
+    NSISVariable *xVar = [tmp minXVariableForItem:self];
+    NSISVariable *yVar = [tmp minYVariableForItem:self];
+    NSISVariable *wVar = [tmp widthVariableForItem:self];
+    NSISVariable *hVar = [tmp heightVariableForItem:self];
+
+    [tmp tryToAddConstraintWithMarker:@"fit-minX"
+                           expression:[NSISLinearExpression expressionWithVariable:xVar coefficient:1.0 constant:0.0]
+                             relation:NSLayoutRelationEqual
+                             priority:NSLayoutPriorityRequired
+         mutuallyExclusiveConstraints:NULL];
+    [tmp tryToAddConstraintWithMarker:@"fit-minY"
+                           expression:[NSISLinearExpression expressionWithVariable:yVar coefficient:1.0 constant:0.0]
+                             relation:NSLayoutRelationEqual
+                             priority:NSLayoutPriorityRequired
+         mutuallyExclusiveConstraints:NULL];
+
+    /* Compress width & height at NSLayoutPriorityFittingSizeCompression (50.0f) */
+    [tmp tryToAddConstraintWithMarker:@"fit-compress-w"
+                           expression:[NSISLinearExpression expressionWithVariable:wVar coefficient:1.0 constant:0.0]
+                             relation:NSLayoutRelationEqual
+                             priority:NSLayoutPriorityFittingSizeCompression
+         mutuallyExclusiveConstraints:NULL];
+    [tmp tryToAddConstraintWithMarker:@"fit-compress-h"
+                           expression:[NSISLinearExpression expressionWithVariable:hVar coefficient:1.0 constant:0.0]
+                             relation:NSLayoutRelationEqual
+                             priority:NSLayoutPriorityFittingSizeCompression
+         mutuallyExclusiveConstraints:NULL];
+
+    NSSet *viewSet = [NSSet setWithArray:views];
+    for (NSUInteger i = 0, n = [constraints count]; i < n; i++) {
+        NSLayoutConstraint *c = [constraints objectAtIndex:i];
+        if (!_edenItemInSet(c.firstItem, viewSet) || !_edenItemInSet(c.secondItem, viewSet)) {
+            continue;
+        }
+        /* Do not overwrite c.engine (keep live engine pointer intact) */
+        NSISEngine *savedEng = c.engine;
+        [tmp addLayoutConstraint:c];
+        c.engine = savedEng;
+    }
+
+    for (NSUInteger i = 0, n = [views count]; i < n; i++) {
+        NSView *v = [views objectAtIndex:i];
+        if (v != self && [v translatesAutoresizingMaskIntoConstraints]) {
+            NSView *parent = [v superview];
+            if (parent != nil && [viewSet containsObject:parent]) {
+                NSMutableArray *autoCs = [NSMutableArray arrayWithCapacity:4];
+                _edenSynthesizeAutoresizingForView(v, parent, autoCs);
+                for (NSUInteger j = 0, m = [autoCs count]; j < m; j++) {
+                    [tmp addLayoutConstraint:[autoCs objectAtIndex:j]];
+                }
+            }
+        } else if (![v translatesAutoresizingMaskIntoConstraints] || v == self) {
+            NSSize intr = [v intrinsicContentSize];
+            if (intr.width != NSViewNoIntrinsicMetric || intr.height != NSViewNoIntrinsicMetric) {
+                [tmp addIntrinsicContentSize:intr
+                                     forItem:v
+                   horizontalHuggingPriority:[v contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationHorizontal]
+                     verticalHuggingPriority:[v contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationVertical]
+       horizontalCompressionResistancePriority:[v contentCompressionResistancePriorityForOrientation:NSLayoutConstraintOrientationHorizontal]
+         verticalCompressionResistancePriority:[v contentCompressionResistancePriorityForOrientation:NSLayoutConstraintOrientationVertical]];
+            }
+        }
+    }
+
+    [tmp optimize];
+    double w = [tmp valueForVariable:wVar];
+    double h = [tmp valueForVariable:hVar];
+    [tmp release];
+
+    if (w < 0.0) w = 0.0;
+    if (h < 0.0) h = 0.0;
+    NSEdgeInsets ins = [self alignmentRectInsets];
+    return NSMakeSize((CGFloat)(w + ins.left + ins.right),
+                      (CGFloat)(h + ins.top + ins.bottom));
+}
+
+/* ---- Introspection ---- */
+
+static BOOL _edenAttrInOrientation(NSLayoutAttribute attr, NSLayoutConstraintOrientation orientation) {
+    if (orientation == NSLayoutConstraintOrientationHorizontal) {
+        return (attr == NSLayoutAttributeLeft ||
+                attr == NSLayoutAttributeRight ||
+                attr == NSLayoutAttributeLeading ||
+                attr == NSLayoutAttributeTrailing ||
+                attr == NSLayoutAttributeWidth ||
+                attr == NSLayoutAttributeCenterX);
+    }
+    return (attr == NSLayoutAttributeTop ||
+            attr == NSLayoutAttributeBottom ||
+            attr == NSLayoutAttributeHeight ||
+            attr == NSLayoutAttributeCenterY ||
+            attr == NSLayoutAttributeFirstBaseline ||
+            attr == NSLayoutAttributeLastBaseline);
+}
+
+- (NSArray *)constraintsAffectingLayoutForOrientation:(NSLayoutConstraintOrientation)orientation {
+    NSMutableArray *res = [NSMutableArray array];
+    NSView *cur = self;
+    while (cur != nil) {
+        for (NSLayoutConstraint *c in [cur constraints]) {
+            BOOL match = (c.firstItem == self && _edenAttrInOrientation(c.firstAttribute, orientation)) ||
+                         (c.secondItem == self && _edenAttrInOrientation(c.secondAttribute, orientation));
+            if (match) [res addObject:c];
+        }
+        cur = [cur superview];
+    }
+    return res;
+}
+
+- (BOOL)hasAmbiguousLayout {
+    if ([self translatesAutoresizingMaskIntoConstraints]) return NO;
+    NSSize intr = [self intrinsicContentSize];
+    NSUInteger hCount = [[self constraintsAffectingLayoutForOrientation:NSLayoutConstraintOrientationHorizontal] count]
+                        + (intr.width != NSViewNoIntrinsicMetric ? 1 : 0);
+    NSUInteger vCount = [[self constraintsAffectingLayoutForOrientation:NSLayoutConstraintOrientationVertical] count]
+                        + (intr.height != NSViewNoIntrinsicMetric ? 1 : 0);
+    return (hCount < 2 || vCount < 2);
 }
 
 @end
