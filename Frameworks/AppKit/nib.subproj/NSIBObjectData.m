@@ -27,8 +27,11 @@
 #import <Foundation/NSDebug.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSKeyedUnarchiver.h>
+#import <CoreAutoLayout/CoreAutoLayout.h>
 #import "NSCustomObject.h"
+#import "NSNibBindingConnector.h"
 #import <AppKit/NSNibConnector.h>
+#import <AppKit/NSNibOutletConnector.h>
 #import <AppKit/NSFontManager.h>
 #import <AppKit/NSNib.h>
 #import <AppKit/NSMenu.h>
@@ -56,7 +59,7 @@
 		NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
 		NSMutableDictionary  *nameTable=[NSMutableDictionary
 										 dictionaryWithDictionary:[[keyed delegate] externalNameTable]];
-		int                   i,count;
+		NSInteger             i,count;
 		id                    owner;
 		
 		if((owner=[nameTable objectForKey:NSNibOwner])!=nil)
@@ -93,7 +96,7 @@
 		_namesKeys=namedObjects;
 		
 		_fileOwner=[[keyed decodeObjectForKey:@"NSRoot"] retain];
-		if([_fileOwner isKindOfClass:[NSCustomObject class]]) {
+		if(owner != nil && [_fileOwner isKindOfClass:[NSCustomObject class]]) {
 			if (_fileOwner != owner) {
 				id formerFileOwner = [_fileOwner autorelease];
 				_fileOwner = [owner retain];
@@ -118,23 +121,26 @@
 		
 		
 		// Replace any custom object with the real thing - and update anything tracking them
-		for(int i = [_objectsValues count] - 1; i >= 0; i--) {
-			id  aValue = [_objectsValues objectAtIndex:i];
-			if (aValue == owner) {
-				id  aKey = [_objectsKeys objectAtIndex:i];
+		id rootRef = (owner != nil) ? owner : _fileOwner;
+		for(NSInteger j = (NSInteger)[_objectsValues count] - 1; j >= 0; j--) {
+			id  aValue = [_objectsValues objectAtIndex:j];
+			if (rootRef != nil && aValue == rootRef) {
+				id  aKey = [_objectsKeys objectAtIndex:j];
 				if([aKey isKindOfClass:[NSCustomObject class]]) {
 					id replacement = [aKey createCustomInstance];
-					// Tell the decoder we are now using that - that will notify the Nib object
-					[keyed replaceObject:aKey withObject:replacement];
-					// Update the connections
-					[self replaceObject:aKey withObject:replacement];
-					
-					if (![_objectsKeys isKindOfClass:[NSMutableArray class]]) {
-						[_objectsKeys autorelease];
-						_objectsKeys = [_objectsKeys mutableCopy];
-					}					
-					[(NSMutableArray *)_objectsKeys replaceObjectAtIndex:i withObject:replacement];
-					[replacement release];
+					if (replacement != nil) {
+						// Tell the decoder we are now using that - that will notify the Nib object
+						[keyed replaceObject:aKey withObject:replacement];
+						// Update the connections
+						[self replaceObject:aKey withObject:replacement];
+						
+						if (![_objectsKeys isKindOfClass:[NSMutableArray class]]) {
+							[_objectsKeys autorelease];
+							_objectsKeys = [_objectsKeys mutableCopy];
+						}
+						[(NSMutableArray *)_objectsKeys replaceObjectAtIndex:j withObject:replacement];
+						[replacement release];
+					}
 				}
 			}
 		}
@@ -169,7 +175,7 @@
 }
 
 -(NSMenu *)mainMenu {
-	for(int i = [_objectsValues count] - 1; i >= 0; i--){
+	for(NSInteger i = (NSInteger)[_objectsValues count] - 1; i >= 0; i--){
 		id  aValue = [_objectsValues objectAtIndex:i];
 		if (aValue == _fileOwner) {
 			id  aKey = [_objectsKeys objectAtIndex:i];
@@ -182,29 +188,52 @@
 }
 
 -(void)replaceObject:oldObject withObject:newObject {
-	int i,count=[_connections count];
+	NSUInteger i,count=[_connections count];
 	for(i=0;i<count;i++)
 		[[_connections objectAtIndex:i] replaceObject:oldObject withObject:newObject];
-	
-	
 }
 
 -(void)establishConnections {
-	int i,count=[_connections count];
+	NSUInteger i,count=[_connections count];
 	
+	/* macOS nib-wiring order: outlets first, then target/action & other
+	 * connectors, then KVO bindings last (so bindings can traverse outlets). */
 	for(i=0;i<count;i++){
+		id conn=[_connections objectAtIndex:i];
+		if(![conn isKindOfClass:[NSNibOutletConnector class]]) continue;
 		NS_DURING
-		[[_connections objectAtIndex:i] establishConnection];
+		[conn establishConnection];
 		NS_HANDLER
 		if(NSDebugEnabled)
-			NSLog(@"Exception during -establishConnection %@",localException);
+			NSLog(@"Exception during outlet -establishConnection %@",localException);
+		NS_ENDHANDLER
+	}
+	for(i=0;i<count;i++){
+		id conn=[_connections objectAtIndex:i];
+		if([conn isKindOfClass:[NSNibOutletConnector class]] ||
+		   [conn isKindOfClass:[NSNibBindingConnector class]]) continue;
+		NS_DURING
+		[conn establishConnection];
+		NS_HANDLER
+		if(NSDebugEnabled)
+			NSLog(@"Exception during connector -establishConnection %@",localException);
+		NS_ENDHANDLER
+	}
+	for(i=0;i<count;i++){
+		id conn=[_connections objectAtIndex:i];
+		if(![conn isKindOfClass:[NSNibBindingConnector class]]) continue;
+		NS_DURING
+		[conn establishConnection];
+		NS_HANDLER
+		if(NSDebugEnabled)
+			NSLog(@"Exception during binding -establishConnection %@",localException);
 		NS_ENDHANDLER
 	}
 }
 
 -(void)buildConnectionsWithNameTable:(NSDictionary *)nameTable {
 	id owner=[nameTable objectForKey:NSNibOwner];
-	if (_fileOwner != owner) {
+	if (owner != nil && _fileOwner != owner) {
 		[self replaceObject:_fileOwner withObject:owner];
 		id formerOwner = [_fileOwner autorelease];
 		_fileOwner=[owner retain];
@@ -213,7 +242,7 @@
 			[_objectsValues autorelease];
 			_objectsValues = [_objectsValues mutableCopy];
 		}
-		for(int i = [_objectsValues count] - 1; i >= 0; i--){
+		for(NSInteger i = (NSInteger)[_objectsValues count] - 1; i >= 0; i--){
 			id  aValue = [_objectsValues objectAtIndex:i];
 			if (aValue == formerOwner) {
 				[(NSMutableArray *)_objectsValues replaceObjectAtIndex:i withObject:_fileOwner];
@@ -221,6 +250,24 @@
 		}
 	}
 	[self establishConnections];
+}
+
+-(void)activateArchivedConstraints:(NSArray *)constraints {
+	if ([constraints count] == 0)
+		return;
+
+	NSMutableArray *valid = [NSMutableArray arrayWithCapacity:[constraints count]];
+	for (id item in constraints) {
+		if (![item isKindOfClass:[NSLayoutConstraint class]])
+			continue;
+		NSLayoutConstraint *c = (NSLayoutConstraint *)item;
+		if ([c firstItem] == nil && [c secondItem] == nil)
+			continue;
+		[valid addObject:c];
+	}
+	if ([valid count] > 0) {
+		[NSLayoutConstraint activateConstraints:valid];
+	}
 }
 
 /*!
@@ -233,7 +280,7 @@
 	NSInteger           i;
 	NSMutableArray      *topLevelObjects;
 	
-	for(i = [_objectsValues count] - 1; i >= 0; i--){
+	for(i = (NSInteger)[_objectsValues count] - 1; i >= 0; i--){
 		id  eachObject = [_objectsValues objectAtIndex:i];
 		
 		if(eachObject == _fileOwner)

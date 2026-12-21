@@ -28,7 +28,7 @@ Dispatch these **first** whenever a slot is free:
 | **1b** | **`P8-FONT-4`** | Delete legacy `AppKit/{KTFont_FT,O2Font_FT,O2Context_builtin_FT}.*`, route `NSWindow` -> `O2Context_builtin`, `13pt` defaults, typography gate | After `P8-FONT-3` |
 | **2** | **`P8-SUI-4`** | Close Stage 4 SwiftUI to 100%: SDK `.swiftinterface`/`.swiftmodule`/`.tbd` + `2x` Retina Light/Dark visual & ABI parity gate (`Docs/research/swiftui-combine-attributegraph-architecture.md`) | Unblocked |
 | **3** | **`P8-WEB-2..4`** | Real upstream WPE WebKit 2.54+ (`WPEPlatform-Eden` `IOSurface` -> `WKWPEBridge.mm` -> ANGLE Vulkan + media), replacing `WKHTMLDOM`/`WKLayoutRender`/`WKJSBridge` (`Docs/research/webkit-wkwebview-architecture.md`) | After `P8-FONT-3` |
-| **4** | **`P8-APPKIT-1,3,4`** | `amoeba` Cassowary Auto Layout (`1`), unified NIB/Storyboard (`3`), Harmony chrome (`4`); **`P8-APPKIT-2` DONE** (`Docs/research/appkit-autolayout-modern-views-nib-architecture.md`) | Unblocked (strictly 1 slot in `Frameworks/AppKit` at a time!) |
+| **4** | **`P8-APPKIT-1,3b,4`** | `amoeba` Cassowary Auto Layout (`1`), Storyboard/Scene segues (`3b`), Harmony chrome (`4`); **`P8-APPKIT-2` & `P8-APPKIT-3a` DONE** (`Docs/research/appkit-autolayout-modern-views-nib-architecture.md`) | Unblocked (strictly 1 slot in `Frameworks/AppKit` at a time!) |
 | **5** | **`P8-FND-2..5` / `P8-CG-3..4`** | Direct AppKit/SwiftUI/WebKit Foundation & CoreGraphics foundations (`P8-FND-1` DONE `47ecdf8a7`; `P8-CG-2` DONE `24e78323d`; `CLEANUP-upstream-auth-dir` DONE `c67d18379`) | Overflow only if 0–4 are occupied |
 
 ---

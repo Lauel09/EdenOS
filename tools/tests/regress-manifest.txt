@@ -1,13 +1,18 @@
 # SPDX-License-Identifier: MPL-2.0
 # EdenOS Permanent Regression Manifest (read by tools/tests/eden-regress.sh)
 #
-# Format: <tier> | <id> | <arch-scope: both|arm64|amd64> | <command relative to EdenOS repo>
+# Format: <tier> | <id> | <arch-scope: host|both|arm64|amd64> | <command relative to EdenOS repo>
 #
 # Policy (LiberNT-grade regression floor):
 #   - Every landed milestone or bug fix registers its permanent regression gate here.
+#   - Tier 0 (tier0): instant (<5s) compile-time macOS SDK ABI parity & host ASan/UBSan unit floor.
 #   - Tier 1 (tier1): fast headless kernel/libSystem/framework gates (must stay 100% green).
 #   - Tier 2 (tier2): desktop/GUI/multi-resolution & unmodified-app smoke checks.
 #   - Lines starting with '#' or blank lines are ignored.
+
+# --- Tier 0: Instant Compile-Time macOS SDK ABI Parity & Host ASan/UBSan Unit Floor ---
+tier0 | ABI-DARWIN-SDK      | both | sh tools/tests/abi-check.sh --arch {ARCH}
+tier0 | UNIT-HARMONY-DIAG   | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/harmony/metrics_and_diag_test.c -- -Iinclude -std=c11
 
 # --- Tier 1: Core Kernel, Libsystem, Foundation, Graphics, Media, Observability ---
 tier1 | P8-PERF-1-boot      | both | sh tools/tests/HB-P8-PERF-1-boot-latency-gate.sh --arch {ARCH}
@@ -17,6 +22,7 @@ tier1 | P8-CG-2-blend-simd  | both | sh tools/tests/HB-P8-CG-2-blend-shadow-gate
 tier1 | P8-IMG-3-imageio    | both | sh tools/tests/HB-P8-IMG-3-imageio-codecs-gate.sh --arch {ARCH}
 tier1 | P8-OBS-4-kdebug     | both | sh tools/tests/HB-P8-OBS-4-kdebug-telemetry-gate.sh --arch {ARCH}
 tier1 | P8-APPKIT-2-views   | both | sh tools/tests/HB-P8-APPKIT-2-dataviews-gate.sh --arch {ARCH}
+tier1 | P8-APPKIT-3a-nib    | both | sh tools/tests/HB-P8-APPKIT-3a-nib-gate.sh --arch {ARCH}
 
 # --- Tier 2: Desktop Multi-Resolution Image Staging & Dry-Run Matrix ---
 tier2 | DESK-RES-1280-1x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 1280x800 --hidpi 1 --autologin --dry-run

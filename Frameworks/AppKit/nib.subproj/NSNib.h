@@ -18,6 +18,7 @@ APPKIT_EXPORT NSString *const NSNibTopLevelObjects;
     NSData *_data;
     NSMutableArray *_allObjects;
     NSDictionary *_nameTable;
+    NSBundle *_bundle;
 }
 
 /* NIBArchive spec 2: select the component file inside a .nib directory.
@@ -27,6 +28,7 @@ APPKIT_EXPORT NSString *const NSNibTopLevelObjects;
 - initWithContentsOfFile:(NSString *)path;
 - initWithContentsOfURL:(NSURL *)url;
 - initWithNibNamed:(NSString *)name bundle:(NSBundle *)bundle;
+- (instancetype)initWithNibData:(NSData *)nibData bundle:(NSBundle *)bundle;
 
 - (BOOL)instantiateNibWithExternalNameTable:(NSDictionary *)nameTable;
 - (BOOL)instantiateNibWithOwner:owner topLevelObjects:(NSArray **)objects;

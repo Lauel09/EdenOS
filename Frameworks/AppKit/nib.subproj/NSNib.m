@@ -14,6 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSTableCornerView.h>
+#import <CoreAutoLayout/CoreAutoLayout.h>
 #import "NSIBObjectData.h"
 #import "NSNibHelpConnector.h"
 #import "NSCustomObject.h"
@@ -98,12 +99,34 @@ NSString * const NSNibTopLevelObjects=@"NSNibTopLevelObjects";
     return nil;
    }
    
-   return [self initWithContentsOfFile:path];
+   self = [self initWithContentsOfFile:path];
+   if(self != nil)
+    _bundle = [bundle retain];
+   return self;
+}
+
+-(instancetype)initWithNibData:(NSData *)nibData bundle:(NSBundle *)bundle {
+   NIBDEBUG(@"initWithNibData: (%lu bytes) bundle: %@", (unsigned long)[nibData length], bundle);
+
+   if(nibData == nil || [nibData length] == 0){
+    [self release];
+    return nil;
+   }
+
+   self = [super init];
+   if(self == nil)
+    return nil;
+
+   _data = [nibData copy];
+   _allObjects = [NSMutableArray new];
+   _bundle = [(bundle != nil ? bundle : [NSBundle mainBundle]) retain];
+   return self;
 }
 
 -(void)dealloc {
    [_data release];
    [_allObjects release];
+   [_bundle release];
    [super dealloc];
 }
 
@@ -130,18 +153,21 @@ NSString * const NSNibTopLevelObjects=@"NSNibTopLevelObjects";
     NIBDEBUG(@"instantiateNibWithExternalNameTable: %@", nameTable);
     
    NSAutoreleasePool *pool=[NSAutoreleasePool new];
+   [_allObjects removeAllObjects];
    _nameTable=[nameTable retain];
-    id                 unarchiver;
-    NSIBObjectData    *objectData;
-    int                i,count;
+    id                 unarchiver = nil;
+    NSIBObjectData    *objectData = nil;
+    NSUInteger         i,count;
     NSMenu            *menu;
     NSArray           *topLevelObjects;
     
-    if([UINibDecoder isNibArchiveData:_data]){
-       unarchiver=[[[UINibDecoder alloc] initForReadingWithData:_data] autorelease];
-       [unarchiver setDelegate:self];
-    } else if([NSNibArchiveDecoder isNibArchiveData:_data]){
+    if([NSNibArchiveDecoder isNibArchiveData:_data]){
        unarchiver=[[[NSNibArchiveDecoder alloc] initWithData:_data] autorelease];
+       if(unarchiver == nil && [UINibDecoder isNibArchiveData:_data])
+          unarchiver=[[[UINibDecoder alloc] initForReadingWithData:_data] autorelease];
+       [unarchiver setDelegate:self];
+    } else if([UINibDecoder isNibArchiveData:_data]){
+       unarchiver=[[[UINibDecoder alloc] initForReadingWithData:_data] autorelease];
        [unarchiver setDelegate:self];
     } else {
        unarchiver=[[[NSKeyedUnarchiver alloc] initForReadingWithData:_data] autorelease];
@@ -153,6 +179,29 @@ NSString * const NSNibTopLevelObjects=@"NSNibTopLevelObjects";
     
     objectData=[unarchiver decodeObjectForKey:@"IB.objectdata"];
     [objectData buildConnectionsWithNameTable:_nameTable];
+
+    /* Activate archived Auto Layout constraints post-decode BEFORE awakeFromNib
+     * fires, matching macOS AppKit nib-loading lifecycle order. */
+    NSMutableArray *constraintsToActivate = [NSMutableArray array];
+    if([unarchiver respondsToSelector:@selector(archivedConstraints)]){
+       NSArray *decodedConstraints = [unarchiver archivedConstraints];
+       for(id c in decodedConstraints){
+          if([c isKindOfClass:[NSLayoutConstraint class]] &&
+             [constraintsToActivate indexOfObjectIdenticalTo:c] == NSNotFound){
+             [constraintsToActivate addObject:c];
+          }
+       }
+    }
+    for(id obj in _allObjects){
+       if([obj isKindOfClass:[NSLayoutConstraint class]] &&
+          [constraintsToActivate indexOfObjectIdenticalTo:obj] == NSNotFound){
+          [constraintsToActivate addObject:obj];
+       }
+    }
+    if([constraintsToActivate count] > 0){
+       [objectData activateArchivedConstraints:constraintsToActivate];
+    }
+
 	if((menu=[objectData mainMenu])!=nil) {
 		// Rename the first item to have the application name.
 		if ([menu numberOfItems] > 0) {
@@ -174,9 +223,6 @@ NSString * const NSNibTopLevelObjects=@"NSNibTopLevelObjects";
     if([_nameTable objectForKey:NSNibTopLevelObjects]) {
         [[_nameTable objectForKey:NSNibTopLevelObjects] setArray:topLevelObjects];
 	}
-    
-    // We do not need to add the objects from nameTable to allObjects as they get put into the uid->object table already
-    // Do we send awakeFromNib to objects in the nameTable *not* present in the nib ?
 
     count=[_allObjects count];
 
@@ -208,17 +254,22 @@ NSString * const NSNibTopLevelObjects=@"NSNibTopLevelObjects";
 
     NIBDEBUG(@"instantiateNibWithOwner: %@ topLevelObjects: ", owner);
 
-    NSMutableArray   *topLevelObjects = (objects != NULL ? [[NSMutableArray alloc] init] : nil);
-   NSDictionary     *nameTable=[NSDictionary dictionaryWithObjectsAndKeys:owner, NSNibOwner, topLevelObjects, NSNibTopLevelObjects, nil];
-   BOOL             result = [self instantiateNibWithExternalNameTable:nameTable];
+    NSMutableArray      *topLevelObjects = (objects != NULL ? [[NSMutableArray alloc] init] : nil);
+    NSMutableDictionary *nameTable = [NSMutableDictionary dictionary];
+    if(owner != nil)
+        [nameTable setObject:owner forKey:NSNibOwner];
+    if(topLevelObjects != nil)
+        [nameTable setObject:topLevelObjects forKey:NSNibTopLevelObjects];
+
+    BOOL result = [self instantiateNibWithExternalNameTable:nameTable];
    
-   if(objects != NULL){
-       if(result)
-           *objects = [NSArray arrayWithArray:topLevelObjects];
-       [topLevelObjects release];
-   }
+    if(objects != NULL){
+        if(result)
+            *objects = [NSArray arrayWithArray:topLevelObjects];
+        [topLevelObjects release];
+    }
    
-   return result;
+    return result;
 }
 
 -(BOOL)instantiateWithOwner:owner topLevelObjects:(NSArray **)objects {

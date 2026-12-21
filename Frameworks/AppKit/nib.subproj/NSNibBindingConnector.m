@@ -7,6 +7,8 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSNibBindingConnector.h"
 #import "../NSKeyValueBinding/NSObject+BindingSupport.h"
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSValueTransformer.h>
 
 @implementation NSNibBindingConnector
 -(void)dealloc
@@ -21,9 +23,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 {
     if((self = [super initWithCoder:coder]))
     {
-        int version=[coder decodeIntForKey:@"NSNibBindingConnectorVersion"];
-        if(version != 2)
-            [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] unknown connector version %i",[self class],sel_getName(_cmd), version];
+        if([coder containsValueForKey:@"NSNibBindingConnectorVersion"]) {
+            int version=[coder decodeIntForKey:@"NSNibBindingConnectorVersion"];
+            if(version != 2)
+                [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] unknown connector version %i",[self class],sel_getName(_cmd), version];
+        }
 
         _binding=[[coder decodeObjectForKey:@"NSBinding"] retain];
         _keyPath=[[coder decodeObjectForKey:@"NSKeyPath"] retain];
@@ -37,8 +41,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)establishConnection
 {
-    //NSLog(@"binding between %@.%@ and %@.%@ options=%@", [_source className], _binding, [_destination className], _keyPath,_options);
+    if(_source == nil || _destination == nil || [_binding length] == 0)
+        return;
 
-    [_source bind:_binding toObject:_destination withKeyPath:_keyPath options:_options];
+    NSDictionary *resolvedOptions = _options;
+    if([_options isKindOfClass:[NSDictionary class]]) {
+        NSString *vtName = [_options objectForKey:NSValueTransformerNameBindingOption];
+        id existingVT = [_options objectForKey:NSValueTransformerBindingOption];
+        if([vtName isKindOfClass:[NSString class]] && [vtName length] > 0 && existingVT == nil) {
+            NSValueTransformer *vt = [NSValueTransformer valueTransformerForName:vtName];
+            if(vt != nil) {
+                NSMutableDictionary *mut = [NSMutableDictionary dictionaryWithDictionary:_options];
+                [mut setObject:vt forKey:NSValueTransformerBindingOption];
+                resolvedOptions = mut;
+            }
+        }
+    }
+
+    [_source bind:_binding toObject:_destination withKeyPath:_keyPath options:resolvedOptions];
 }
 @end

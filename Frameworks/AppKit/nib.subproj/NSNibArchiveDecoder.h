@@ -6,7 +6,7 @@
 #import <Foundation/NSGeometry.h>
 #include "D1NibArchiveCore.h"
 
-@class NSData, NSString, NSMutableDictionary, NSMutableArray;
+@class NSData, NSString, NSSet, NSArray, NSMutableDictionary, NSMutableArray;
 
 @interface NSNibArchiveDecoder : NSCoder {
 @private
@@ -14,7 +14,9 @@
     D1Archive _archive;
     NSMutableDictionary *_cache;
     NSMutableArray *_stack;
+    NSMutableArray *_archivedConstraints;
     id _delegate;
+    BOOL _requiresSecureCoding;
 }
 
 + (BOOL)isNibArchiveData:(NSData *)data;
@@ -25,9 +27,15 @@
 - (id)delegate;
 - (void)setDelegate:(id)delegate;
 - (void)replaceObject:(id)oldObject withObject:(id)newObject;
+- (NSArray *)archivedConstraints;
 
-/* NSCoder keyed API (implemented directly; NSNibArchiveDecoder is not an
- * NSCoder subclass so it never inherits non-keyed behaviour). */
+/* NSSecureCoding support */
+- (BOOL)requiresSecureCoding;
+- (void)setRequiresSecureCoding:(BOOL)flag;
+- (id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key;
+- (id)decodeObjectOfClasses:(NSSet *)classes forKey:(NSString *)key;
+
+/* NSCoder keyed API */
 - (BOOL)allowsKeyedCoding;
 - (BOOL)containsValueForKey:(NSString *)key;
 - (id)decodeObjectForKey:(NSString *)key;
