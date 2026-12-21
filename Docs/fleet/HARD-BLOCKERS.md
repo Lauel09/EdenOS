@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-21 (`main` + `QA-DESKTOP-6` triage `QA-34..36`).
+Updated: 2026-12-21 (`main` + `QA-DESKTOP-7` triage `QA-37..39`).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
@@ -11,7 +11,7 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P0-LIVE-2` (Global Text Y-Coordinate / Flip Bug + Legacy AppKit `O2Font_FT` Bypass):**
   - *(O2Font half FIXED: `O2Font_freetype` now matches `Inter-SemiBold` & variable-font `wght` with 0 warnings on both arches.)* Remaining AppKit root cause: `Frameworks/AppKit/Makefile:293` / `O2Font_FT.m:19` / `NSFont.m:383` compile legacy FontConfig-backed `O2Font_FT` instead of `O2Font_freetype`, and `O2Context_builtin_FT.m:516,535` rasterizes at 1× while advancing by 2× `scaleFactor`.
 - **`P0-LIVE-3` (Top Bar Popover Controls & Missing `amd64` Status Icons):**
-  - *(QA-DESKTOP-5/6 progress on `arm64`: status-item hit-testing, Clock + Date&Time popover, Sound slider drag `100%->23%`, and live Appearance popover `Dark` tile now WORK.)* Remaining: Sound `Mute Output` button on `arm64`; top-right status icons missing on `amd64` due to `P0-LIVE-8`.
+  - *(QA-DESKTOP-5..7 on `arm64`: status-item hit-testing, Clock + Date&Time popover, Sound slider + `Mute Output`, and live Appearance `Dark` tile all WORK.)* Remaining: top-right status icons missing on `amd64` due to `P0-LIVE-8`.
 - **`P0-LIVE-5` (Dock App Cleanup + `Alacritty` Blank Window & App `SIGSEGV`/`SIGABRT` Crashes):**
   - *(P0-LIVE-5a Dock/stack harness filter FIXED.)* Remaining: `Alacritty.app` opens as a blank black window / 1/4-quadrant at 2x and crashes (`SIGSEGV`/`SIGABRT`); stop staging internal test-gate harnesses (`HBStatusApp.app`, `HB-L5-StoryboardGate.app`, `HBPhase4Cocoa.app`, `WMAlpha.app`, `WMBeta.app`) into `/Applications` in image build scripts.
 - **`P0-LIVE-6` (`QA-01`, Lock Screen Fails to Block Pointer Input — Security Bypass, `arm64`):**
@@ -30,6 +30,8 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
   - Selecting `1280 x 800 (60 Hz)` moves the checkmark, but clicking `Apply Display Mode` immediately crashes `System Settings` (`SIGSEGV`, `.ips` written) without resizing the display.
 - **`P0-LIVE-14` (`QA-33`, Lock Screen Rejects Valid Password `eden`, `arm64`):**
   - Lock Screen (`Ctrl+Cmd+Q`) rejects valid password `eden` (`LOGINWINDOW: auth failed (locked) for user=eden`) even after clearing the field + `Enter`/`→`, permanently locking the session.
+- **`P0-LIVE-15` (`QA-37`, `Cmd+C` in `Alacritty` Simultaneously `SIGSEGV`-Crashes Both `Alacritty` & `Atlas`, `arm64`):**
+  - Pressing `Cmd+C` (`meta-c`) in `Alacritty` while `Atlas` is open simultaneously crashes BOTH `alacritty` and `Atlas` (`SIGSEGV`, `.ips` written) and blocks clipboard copy/paste.
 
 ## P1 / P2 — Live QEMU Desktop QA-DESKTOP-2..5 Findings (2026-12-21)
 - **`P1-LIVE-1` (`QA-06`, `CoreServices/loginwindow`):** Lock Screen text (`"Eden User"`, `"Enter Password"`, `"Enter your password to unlock"`) misaligned ~800px to far right edge and clipped; failed auth overdraws `"Incorrect password"` over existing text while menu bar still displays raw process name `loginwindow`.
@@ -54,6 +56,8 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P1-LIVE-18` (`QA-34`, `tools/qemu/eden-desktop.sh` / `CoreServices/SkyLightServer`, `arm64`):** `--preset 1280x800 --hidpi 1 --reuse-img` on a 2x-staged image ignores `virtio-gpu-pci xres=1280,yres=800` and boots `2560x1600@2x` (baked `EDEN_HIDPI=2` / `/etc/eden-display-mode` overrides scanout; fresh 1x stage boots `1280x800@1x`).
 - **`P1-LIVE-19` (`QA-35`, `Alacritty` / `Frameworks/AppKit`, `arm64`):** At `2560x1600@2x`, Alacritty renders its black viewport in only the top-left 1/4 quadrant (`~400x300px`) of its `802x632` window while the remaining 3/4 stays bright white even in live Dark Mode (fills full window at `1280x800@1x` and `amd64`).
 - **`P2-LIVE-5` (`QA-36`, `CoreServices/Dock`, `arm64`):** Opening overlapping AppKit windows (`Alacritty` + `Atlas` + `Settings` + `Cmd+N`) multiplies 5–6 duplicate generic blank-window Dock tiles (drops to 3 on `Cmd+W`).
+- **`P1-LIVE-20` (`QA-38`, `IOHIDSystem` / `login` / `Alacritty`, `arm64`):** GUI typing in `Alacritty` leaks raw keystrokes into the serial console `login:` TTY (`Login incorrect`), and `Alacritty` prompt omits username (`@localhost root %`) with top line clipped by titlebar.
+- **`P2-LIVE-6` (`QA-39`, `CoreServices/SkyLightServer`, `arm64`):** Initial cursor at `1920x1080@1x` is hardcoded to `cursor=640,400` (`1280x800` center) instead of `960,540` (`P0-LIVE-11` multi-res defect).
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
