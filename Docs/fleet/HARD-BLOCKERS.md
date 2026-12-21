@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-21 (`main` @ `d22a12a31` + `QA-DESKTOP-3`).
+Updated: 2026-12-21 (`main` @ `5d94c704e` + `QA-DESKTOP-4`).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
@@ -30,7 +30,7 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
   - Observed live with default `sh tools/qemu/eden-desktop.sh --autologin` (`2560x1600 @ 2x HiDPI`): fonts break, UI elements/windows render tiny and misplaced while cursor coordinates stay right, and apps fail to behave properly.
   - The entire desktop stack (`SkyLightServer`, `AppKit`, `Onyx2D`/`CoreText`, `SystemUIServer`, `Dock`, `loginwindow`, `Atlas`, `System Settings`, `Alacritty`) MUST be cleanly resolution- and backing-scale-independent — zero hardcoded `1280`/`1920` pixel coordinates, zero fixed-width Dock overflow, consistent logical-point vs physical-pixel geometry, font scaling, and pointer hit-testing across **any sensible resolution & scale** (`1280x800@1x`, `1920x1080@1x`, `2560x1600@2x`, and arbitrary `--res WxH` at `1x`/`2x`). Verify live via `earzu-qemu-mcp` on at least `1280x800@1x`, `1920x1080@1x`, and `2560x1600@2x` (both `arm64` HVF and `amd64` TCG).
 
-## P1 / P2 — Live QEMU Desktop QA-DESKTOP-2 & QA-DESKTOP-3 Findings (2026-12-21)
+## P1 / P2 — Live QEMU Desktop QA-DESKTOP-2..4 Findings (2026-12-21)
 - **`P1-LIVE-1` (`QA-06`, `CoreServices/loginwindow`):** Lock Screen text (`"Eden User"`, `"Enter Password"`, `"Enter your password to unlock"`) misaligned ~800px to far right edge and clipped; failed auth overdraws `"Incorrect password"` over existing text while menu bar still displays raw process name `loginwindow`.
 - **`P1-LIVE-2` (`QA-07`, `CoreServices/Filer` / `Atlas.app`):** Titlebar overdraws new directory name directly on top of old title without clearing (`AtAtlas — ApEdenOSns`).
 - **`P1-LIVE-3` (`QA-08`, `Applications/` + `CoreServices/SkyLightServer`):** `Beacon.app` and `Pulse.app` are not staged in desktop images; `Cmd+Space` (Beacon) and `Cmd+Tab` switcher HUD are non-functional (`Cmd+Tab` coincided with `alacritty` `SIGABRT` on `arm64`).
@@ -39,8 +39,16 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P1-LIVE-6` (`QA-16`, `CoreServices/Filer` / `Atlas.app`, `arm64`):** Pressing `Cmd+W` in `Atlas` crashes it with `SIGSEGV` (`ReportCrash` `.ips` written) instead of cleanly closing the window.
 - **`P1-LIVE-7` (`QA-17`, `CoreServices/SystemUIServer` / `Frameworks/AppKit`, `arm64`):** Menu dropdowns drop labels & shortcut keys (`Edit` shows blank `Undo`/`Redo`/`Cut`/`Select All` and bare `Cmd` glyphs without letters; `Help` top item clipped).
 - **`P1-LIVE-8` (`QA-18`, `CoreServices/Dock`, `arm64`):** Running app tiles show generic/duplicate blank-window icons and clicking `Settings` fails to raise it; `/Applications` stack lists only 3 apps with mismatched icons vs 6 in `Atlas` `/Applications`.
+- **`P1-LIVE-9` (`QA-20`, `CoreServices/Filer` / `Atlas.app`, `arm64`):** Right-click context menu is dead on both file items and empty space despite HID events reaching the guest.
+- **`P1-LIVE-10` (`QA-21`, `CoreServices/Filer` / `Atlas.app`, `arm64`):** Scroll-wheel in long directories (`/usr/bin`) and Down-arrow keyboard selection are non-responsive; table column headers are missing until entering `/usr/bin`.
+- **`P1-LIVE-11` (`QA-22`, `CoreServices/Filer` / `Atlas.app`, `arm64`):** Search/Filter field clipboard (`Cmd+A`/`Cmd+C`/`Cmd+V`) pastes nothing, and clearing the filter blanks the entire file list with stale bottom-row text bleed.
+- **`P1-LIVE-12` (`QA-23`, `CoreServices/Filer` / `Atlas.app`, `arm64`):** `Cmd+N` new Atlas window renders a corrupted list (2 rows, clips `"Unix Executable"` to `"Unix Executab"`, repeats orphaned `"le"` down 15 blank rows).
+- **`P1-LIVE-13` (`QA-24`, `CoreServices/SystemSettings`, `arm64`):** Missing `Privacy & Security` pane (only 7 panes exist) — no opt-in UI toggles for AI/FoundationModels, Location Services, Telemetry, or Cloud Sync.
+- **`P1-LIVE-14` (`QA-25`, `CoreServices/SystemSettings` + `SkyLightServer`, `arm64`):** Single-clicks in System Settings sidebar bleed through to `Atlas` underneath, and sidebar hit-testing is vertically offset (clicking Appearance hits Displays).
+- **`P1-LIVE-15` (`QA-27`, `CoreServices/SkyLightServer`, `arm64`):** Window titlebar drag is non-responsive on both System Settings and Atlas (dragging titlebar moves neither window).
 - **`P2-LIVE-1` (`QA-13` + `QA-14` + `QA-15`):** Stale white menu-bar ghosting right of `Help` on app switch + Alacritty titlebar baseline misalignment; ~2x excessive inter-word spacing in `System Settings` & app labels; Dark Mode OFF toggle switch track nearly invisible against dark card background.
 - **`P2-LIVE-2` (`QA-19`, `CoreServices/SystemUIServer`, `arm64`):** Popover label/layout regressions: Appearance header stays `"Light"` (white-on-light invisible) after toggling Dark and tiles overlap `"Updates EdenOS Harmony"`; Sound `"Mute Output"` label displaced above slider with blank button; Wi-Fi header shows `"DNS:..."` and active row is unlabeled.
+- **`P2-LIVE-3` (`QA-26`, `CoreServices/SystemSettings`, `arm64`):** `Network & Wi-Fi` pane omits `en0` (lists only `lo` Connected despite attached `virtio-net-pci` SLIRP NIC).
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
