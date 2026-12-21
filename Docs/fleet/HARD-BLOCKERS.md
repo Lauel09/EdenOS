@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-21 (`main` + `QA-DESKTOP-11` triage `QA-52..53`).
+Updated: 2026-12-22 (`main` + `QA-DESKTOP-12` triage `QA-54..57`).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
@@ -37,13 +37,15 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P1-LIVE-20` (`QA-38`, `IOHIDSystem` / `login` / `Alacritty`, `arm64`):** GUI typing in `Alacritty` leaks raw keystrokes into the serial console `login:` TTY (`Login incorrect`), and `Alacritty` prompt omits username (`@localhost root %`) with top line clipped by titlebar.
 - **`P2-LIVE-6` (`QA-39`, `CoreServices/SkyLightServer`, `arm64`):** Initial cursor at `1920x1080@1x` is hardcoded to `cursor=640,400` (`1280x800` center) instead of `960,540` (`P0-LIVE-11` multi-res defect).
 - **`P1-LIVE-21` (`QA-40`, `CoreServices/Filer` + `CoreServices/SkyLightServer`, `arm64` 2x):** Clicking Atlas Zoom (`⤢`) expands Atlas to full `2560x1600` (`y=0..1600`), trapping its titlebar & close/min/zoom buttons behind the `y=0..52` top menu bar (unreachable) and extending the status bar behind the Dock (must clamp zoomed frame to `hm_work_area_pt`).
-- **`P1-LIVE-23` (`QA-42`, `CoreServices/Dock` + `CoreServices/SkyLightServer`, `arm64` 2x):** Clicking the running `Alacritty` Dock tile switches the menu bar to `alacritty` and shows its tooltip, but fails to raise the `Alacritty` window above `System Settings`/`Atlas`.
+- **`P1-LIVE-23` (`QA-42` + `QA-55`, `CoreServices/Dock` + `CoreServices/SkyLightServer`, `arm64` 2x):** Clicking Dock tiles for running apps (`Alacritty` or `System Settings`) switches the menu bar / shows tooltip, but fails to raise the window above `Atlas`/`System Settings`.
 - **`P1-LIVE-24` (`QA-44`, `CoreServices/Dock` + `CoreServices/SystemUIServer`, `amd64` TCG `1920x1080`):** When `disp=0x0` (`QA-03`), Dock (`x~475..800, y~725..788`) and status strip (`x~1070..1270`) fall back to hardcoded `1280x800` geometry on `1920x1080`, overlapping `Alacritty` (also violates `P0-LIVE-11`).
 - **`P1-LIVE-25` (`QA-48`, `Frameworks/AppKit`, `arm64`):** `Ctrl` modifier is dropped in `Alacritty` (`Ctrl+L` types `'l'`, `Ctrl+C` types `'c'`).
 - **`P1-LIVE-26` (`QA-50`, `CoreServices/Filer`, `arm64`):** `Atlas` Grid view clips the left characters of all item labels in both Light & Dark modes.
 - **`P2-LIVE-9` (`QA-49`, `BSD/usr.bin` / image staging, `arm64`):** `uptime` command is missing from the desktop image (`zsh: command not found`).
 - **`P1-LIVE-27` (`QA-53`, `CoreServices/SkyLightServer`, `arm64` 2x):** Clicking the exposed titlebar of an unfocused background window (`Alacritty`) logs `wm drag-start`/`drag-end` without `wm focus-raise`, leaving the window buried behind `System Settings`.
 - **`P2-LIVE-10` (`QA-52`, `CoreServices/Filer`, `arm64` 2x):** Unfocused selected row in Atlas Light Mode renders white text on pale beige highlight (`#D5CEC3`), reducing legibility until focused.
+- **`P1-LIVE-28` (`QA-54`, `CoreServices/SystemSettings`, `arm64` 2x):** `System Settings -> Displays` misreports `Scale Factor "1.0x (Standard)"` & `"Enable HiDPI (2x)" OFF` even when `SkyLightServer` boots `scale=2.0`.
+- **`P2-LIVE-11` (`QA-57`, `tools/qemu/eden-desktop.sh`):** `--print-mcp-args` sets `HEADLESS=1`, so omitting `--preset 2560x1600 --hidpi 2` silently stages `1920x1080@1x` instead of Retina `2x`.
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
