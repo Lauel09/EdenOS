@@ -115,13 +115,17 @@ ls /mnt/hostshare
 
 ## Interactive Agent GUI Testing (`earzu-qemu-mcp`)
 
-Agents with `earzu-qemu-mcp` configured in `~/.gemini/config/mcp_config.json` can interactively boot, see, click, drag, and inspect EdenOS without brittle hardcoded QMP scripts:
+The repository ships portable project-level MCP configs (`.mcp.json`, `.gemini/settings.json`, and `opencode.json`) so any contributor or agent client can interactively boot, see, click, drag, and inspect EdenOS without brittle hardcoded QMP scripts:
 
-1. Prepare the image and emit exact `qemu_boot` arguments:
+1. One-time host setup (installs `earzu-qemu-mcp` via `uv` or `pipx` and checks QEMU):
+   ```sh
+   sh tools/qemu/setup-qemu-mcp.sh
+   ```
+2. Prepare the image and emit exact `qemu_boot` arguments:
    ```sh
    sh tools/qemu/eden-desktop.sh --arch arm64 --reuse-img --prepare-img --print-mcp-args
    ```
-2. Boot via `qemu_boot(...)` (with `auto_tablet=false` and `max_runtime_s=300`), then run the interactive verification loop:
+3. Boot via `qemu_boot(...)` (with `auto_tablet=false` and `max_runtime_s=300`), then run the interactive verification loop:
    - `qemu_wait_serial` for `loginwindow` / `SkyLightServer` / `Dock`
    - `qemu_qmp(command="query-mice")` to confirm an active absolute pointer
    - `qemu_screenshot` (PNG) → `qemu_click` / `qemu_drag` / `qemu_type` (with `screenshot={"wait_stable": true}`)

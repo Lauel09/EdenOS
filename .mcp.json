@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "earzu-qemu-mcp": {
+      "command": "earzu-qemu-mcp",
+      "args": []
+    }
+  }
+}

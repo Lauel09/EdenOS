@@ -1,0 +1,13 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "earzu-qemu-mcp": {
+        "type": "local",
+        "command": [
+          "earzu-qemu-mcp"
+        ]
+      }
+    }
+  }
+}
