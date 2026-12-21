@@ -833,7 +833,8 @@ CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef l
         "JetBrainsMono-Regular",
         "LiberationSerif-Regular",
         "DejaVuSans",
-        "EdenColorEmoji",
+        "NotoSansSymbols2-Regular",
+        "Noto Color Emoji",
     };
     CFStringRef selfPS = font ? CTFontCopyPostScriptName(font) : NULL;
     CGFloat sz = font ? CTFontGetSize(font) : 12.0;

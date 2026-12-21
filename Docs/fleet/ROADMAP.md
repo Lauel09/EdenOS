@@ -283,14 +283,24 @@ Before committing any slot, verify `lipo -archs` (`arm64` only in `../build/sysr
 *Queued for fleet / smarter-model execution after Phase 7 Desktop Gold reaches 100% (dual-arch `arm64` + `amd64`). Note: `HB-L2-swift6-dyld` (Swift 6.2 runtime + `dyld` Foundation overlay) is already DONE.*
 
 ### Phase 8 Live Status Snapshot (Updated 2026-12-21)
-*Tracks landed `P8-*` work packages on `main` (25 tickets DONE; Stage 12 complete) vs. remaining tickets and immediately unblocked next waves.*
+*Tracks landed `P8-*` work packages on `main` (25+ tickets DONE; Stage 12 & Stage 20 complete) vs. remaining tickets and immediately unblocked next waves.*
 
-> **P0 TOP PRIORITY (Live QEMU Interactive Desktop Regressions — see `Docs/fleet/HARD-BLOCKERS.md`):** Before advancing new Phase 8 feature waves, fleet must clear **`P0-DESK-1`** (`2560x1600@2x` boot instead of blurry `1280x800@2x`), **`P0-DESK-2`** (real arrow hardware cursor replacing `IOVirtIOGPU` placeholder triangle, reliable mouse input, working window titlebar dragging, titled/draggable `Alacritty`), **`P0-DESK-3`** (`SIGSEGV far=0x10` crash storm in `Atlas`/Filer, `System Settings`, `Alacritty`, `HB-L5-Storyboard`), **`P0-DESK-4`** (`eden-ipconfigd` DHCP tight-loop spam + lag spikes), and **`P0-INFRA-QEMU-MCP`** (`EarzuChan/EarzuQemuMcp` integration for real interactive GUI testing — see `Docs/fleet/notes/qemu-mcp-integration.md`) on both `arm64` + `amd64`.
+> **DIRECTOR PRIORITY DIRECTIVE (2026-12-21):**
+> - **Research FROZEN:** Slot #6 (research-only) is **frozen/paused** — do **not** open new research tracks (52 tracks already specced).
+> - **Code-writing cap:** Limit active code-writing models to **5 max**.
+> - **100% Focus on Track A (Modern macOS App & Desktop Parity):** Pause Track B (self-hosted developer toolchain `P8-DEV-2..4`) and Track C (bare-metal bring-up/Wi-Fi `P8-HW-2..5` / `P8-PERIPH-*`) until directed otherwise. Pour all coding capacity into:
+>   1. **`P8-FONT-2` → `P8-FONT-3` → `P8-FONT-4`** (AGPL font cleanup, permissive variable/COLRv1 font stack, HarfBuzz 14.4 + CoreText, delete legacy `AppKit/*_FT` — directly unblocks WebKit).
+>   2. **`P8-SUI-4`** (close Stage 4 SwiftUI to 100% with SDK interfaces + `2x` Retina visual & ABI parity gate).
+>   3. **`P8-WEB-2` → `P8-WEB-3` → `P8-WEB-4`** (real upstream WPE WebKit 2.54+ replacing hand-rolled `WKHTMLDOM`/`WKLayoutRender`/`WKJSBridge`).
+>   4. **`P8-APPKIT-1` → `P8-APPKIT-4`** (persistent `amoeba` Cassowary Auto Layout, view-based `NSTableView`/`NSOutlineView` + `NSCollectionView`, unified `NIBArchive`/Storyboard, modern shell chrome).
+>   5. **`CLEANUP-upstream-auth-dir`** (Heimdal + OpenLDAP upstream replacement, unblocked sidecar).
+
+> **P0 TOP PRIORITY (Live QEMU Interactive Desktop Regressions — CLOSED 2026-12-21):** `P0-DESK-1..4` and `P0-INFRA-QEMU-MCP` are all landed and verified dual-arch on `main`. Use `earzu-qemu-mcp` as the default for all Track A interactive GUI verification.
 
 | Stage | Track | Landed (`DONE` on `main`) | Remaining | Next Unblocked Now |
 |---|---|---|---|---|
 | **Stage 3** | Native OS Apps | `P8-T1` (`Filer.app`) | Activity Monitor, Disk Utility, Console | Activity Monitor, Disk Utility, Console |
-| **Stage 3.5** | Font Rendering & License Hygiene | `P8-FONT-1` | `P8-FONT-2`, `P8-FONT-3`, `P8-FONT-4` | `P8-FONT-2` |
+| **Stage 3.5** | Font Rendering & License Hygiene | `P8-FONT-1`, `P8-FONT-2` | `P8-FONT-3`, `P8-FONT-4` | `P8-FONT-3` |
 | **Stage 3.6** | GPU Compositor & Metal (`Venus`) | `P8-GPU-1`, `P8-GPU-2`, `P8-GPU-4` | `P8-GPU-3` | `P8-GPU-3` |
 | **Stage 4** | SwiftUI / Combine / Observation / AG | `P8-SUI-1` | `P8-SUI-2`, `P8-SUI-3`, `P8-SUI-4` | `P8-SUI-2` |
 | **Stage 5** | CoreAudio & AVFoundation / VideoToolbox | `P8-MEDIA-1`, `P8-MEDIA-2` | `P8-MEDIA-3`, `P8-MEDIA-4` | `P8-MEDIA-3` |

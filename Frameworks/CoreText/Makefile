@@ -74,7 +74,7 @@ fontdata:
 	mkdir -p ${SYSROOT_DIR}/private/etc/fonts ${SYSROOT_DIR}/System/Library/Fonts \
 	    ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/Resources/Fonts
 	cp -f ${.CURDIR}/fonts.conf.eden ${SYSROOT_DIR}/private/etc/fonts/fonts.conf
-.for f in Inter-Medium.ttf NimbusSans-Regular.ttf NimbusRoman-Regular.ttf
+.for f in InterVariable.ttf LiberationSans-Regular.ttf LiberationSerif-Regular.ttf
 	cp -f ${ROOT_SOURCE_DIR}/SystemLibrary/Fonts/TTF/${f} ${SYSROOT_DIR}/System/Library/Fonts/
 	cp -f ${ROOT_SOURCE_DIR}/SystemLibrary/Fonts/TTF/${f} \
 	    ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/Resources/Fonts/

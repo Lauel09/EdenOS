@@ -750,29 +750,41 @@ static NSString *O2FontNormalizedName(NSString *name) {
 }
 
 static NSString *O2FontFamilyAlias(NSString *normalized) {
-   if([normalized hasPrefix:@"helvetica"] || [normalized hasPrefix:@"arial"])
-    return @"nimbussans";
-   if([normalized hasPrefix:@"times"] || [normalized hasPrefix:@"newyork"] ||
-      [normalized hasPrefix:@"georgia"] || [normalized hasPrefix:@"uiserif"] ||
+   if([normalized hasPrefix:@"helvetica"] || [normalized hasPrefix:@"arial"] ||
+      [normalized hasPrefix:@"nimbussans"] || [normalized hasPrefix:@"liberationsans"])
+    return @"liberationsans";
+   if([normalized hasPrefix:@"newyork"] || [normalized hasPrefix:@"uiserif"] ||
+      [normalized hasPrefix:@"sourceserif"])
+    return @"sourceserif4";
+   if([normalized hasPrefix:@"times"] || [normalized hasPrefix:@"georgia"] ||
+      [normalized hasPrefix:@"nimbusroman"] || [normalized hasPrefix:@"liberationserif"] ||
       [normalized isEqualToString:@"serif"])
     return @"liberationserif";
-   if([normalized hasPrefix:@"courier"])
+   if([normalized hasPrefix:@"courier"] || [normalized hasPrefix:@"nimbusmono"] ||
+      [normalized hasPrefix:@"liberationmono"])
     return @"liberationmono";
    if([normalized hasPrefix:@".applesystemuifontmonospaced"] ||
       [normalized hasPrefix:@"menlo"] || [normalized hasPrefix:@"monaco"] ||
       [normalized hasPrefix:@"sfmono"] || [normalized hasPrefix:@"andalemono"] ||
-      [normalized hasPrefix:@"uimonospace"] || [normalized isEqualToString:@"monospace"])
+      [normalized hasPrefix:@"uimonospace"] || [normalized isEqualToString:@"monospace"] ||
+      [normalized hasPrefix:@"jetbrainsmono"])
     return @"jetbrainsmono";
    if([normalized hasPrefix:@"applecoloremoji"] || [normalized hasPrefix:@"edencoloremoji"] ||
-      [normalized hasPrefix:@"notocoloremoji"] || [normalized isEqualToString:@"emoji"])
-    return @"edencoloremoji";
+      [normalized hasPrefix:@"notocoloremoji"] || [normalized hasPrefix:@"notocolrv1"] ||
+      [normalized isEqualToString:@"emoji"])
+    return @"notocolrv1";
+   if([normalized hasPrefix:@"dejavusansmono"])
+    return @"dejavusansmono";
    if([normalized hasPrefix:@"dejavusans"])
     return @"dejavusans";
+   if([normalized hasPrefix:@"notosanssymbols"])
+    return @"notosanssymbols2";
    if([normalized hasPrefix:@".applesystemuifont"] || [normalized hasPrefix:@".sfns"] ||
       [normalized hasPrefix:@".sfui"] || [normalized hasPrefix:@"sfpro"] ||
       [normalized hasPrefix:@"sanfrancisco"] || [normalized hasPrefix:@"lucidagrande"] ||
       [normalized hasPrefix:@"geneva"] || [normalized hasPrefix:@"systemui"] ||
-      [normalized hasPrefix:@"uisansserif"] || [normalized isEqualToString:@"sansserif"])
+      [normalized hasPrefix:@"uisansserif"] || [normalized isEqualToString:@"sansserif"] ||
+      [normalized hasPrefix:@"inter"])
     return @"inter";
    return normalized;
 }
