@@ -18,7 +18,8 @@ int main(int argc, const char *argv[]) {
 
         for (int i = 1; i < argc; i++) {
             NSString *arg = [NSString stringWithUTF8String:argv[i]];
-            if (([arg isEqualToString:@"--pane"] || [arg isEqualToString:@"--url"]) && i + 1 < argc) {
+            if (([arg isEqualToString:@"--pane"] || [arg isEqualToString:@"--url"]) &&
+                i + 1 < argc) {
                 controller.initialPaneIdentifier = [NSString stringWithUTF8String:argv[++i]];
             } else if ([arg hasPrefix:@"--pane="]) {
                 controller.initialPaneIdentifier = [arg substringFromIndex:7];

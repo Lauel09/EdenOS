@@ -114,7 +114,7 @@ run_host_checks() {
     /usr/bin/clang -arch arm64 -O2 -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations \
         -mmacosx-version-min=11.0 -isysroot "$APPLE_SDK" \
         -I"$SS_DIR" \
-        "$PROBE_SRC" "$SS_DIR/SSTheme.m" "$SS_DIR/SSBackend.m" "$SS_DIR/SSPaneViews.m" \
+        "$PROBE_SRC" "$SS_DIR/SSTheme.m" "$SS_DIR/SSBackend.m" "$SS_DIR/SSPaneViews.m" "$SS_DIR/SSAppController.m" \
         -framework Cocoa -framework CoreFoundation -framework CoreGraphics \
         -framework CoreAudio -framework SystemConfiguration -framework CoreWLAN \
         -framework IOKit -framework Security -framework ImageIO -framework QuartzCore \
@@ -133,7 +133,7 @@ stage_for_arch() {
     /usr/bin/clang -arch "$clang_arch" -O2 -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations \
         -DEDEN_GUEST=1 -mmacosx-version-min=11.0 -isysroot "$APPLE_SDK" \
         -I"$SS_DIR" \
-        "$PROBE_SRC" "$SS_DIR/SSTheme.m" "$SS_DIR/SSBackend.m" "$SS_DIR/SSPaneViews.m" \
+        "$PROBE_SRC" "$SS_DIR/SSTheme.m" "$SS_DIR/SSBackend.m" "$SS_DIR/SSPaneViews.m" "$SS_DIR/SSAppController.m" \
         -framework Cocoa -framework CoreFoundation -framework CoreGraphics \
         -framework CoreAudio -framework SystemConfiguration -framework CoreWLAN \
         -framework IOKit -framework Security -framework ImageIO -framework QuartzCore \
@@ -250,6 +250,7 @@ PY
     check  "GUI shell all 8 panes + URL scheme" "^SS_GUI_SMOKE_PANES=PASS count=8/8"
     check  "GUI shell live search filter" "^SS_GUI_SMOKE_SEARCH=PASS"
     check  "GUI shell 15s revert timer" "^SS_GUI_SMOKE_REVERT_TIMER=PASS"
+    check  "GUI shell sidebar 8-row hit-test" "^SS_GUI_SMOKE_SIDEBAR_HITTEST=PASS"
     check  "GUI smoke exit code 0" "^GUI_SMOKE_RC=0$"
     check  "Pane 1: About sysctl/statvfs" "PASS  ABOUT_SYSCTL_STATVFS"
     check  "Pane 2: Wallpapers staged & thumbnail" "PASS  WALLPAPER_STAGED_AND_THUMBNAIL"
@@ -266,6 +267,7 @@ PY
     check  "Pane 7: Users identity" "PASS  USERS_IDENTITY"
     check  "Pane 7: Users autoLoginUser & eden-auth" "PASS  USERS_AUTOLOGIN_AND_EDEN_AUTH"
     check  "Pane 8: Privacy & Security defaults OFF" "PASS  PRIVACY_OPT_IN_DEFAULTS_OFF"
+    check  "Sidebar 8-row hit-test (1x & 2x)" "PASS  SIDEBAR_8ROW_HITTEST"
     check  "Probe overall ALL PASS" "HB-P7-SYSTEM-SETTINGS-PROBE: FAILS=0 \(ALL PASS\)"
     check  "Probe exit code 0" "^PROBE_RC=0$"
     return "$fails"

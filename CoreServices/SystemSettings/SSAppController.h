@@ -19,6 +19,11 @@
 - (BOOL)selectPaneByNameOrURL:(NSString *)paneOrURL;
 - (NSArray<SSPaneDescriptor *> *)filteredPanesForQuery:(NSString *)query;
 - (NSString *)activePaneIdentifier;
+- (NSWindow *)mainWindow;
+- (NSArray<NSView *> *)sidebarRowViews;
+- (NSString *)paneIdentifierForSidebarRowView:(NSView *)rowView;
+- (NSView *)hitTestWindowPoint:(NSPoint)windowPoint;
+- (BOOL)verifySidebarRowHitTesting;
 - (int)runSmokeTestSync;
 
 @end

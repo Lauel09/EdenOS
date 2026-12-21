@@ -22,6 +22,15 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     return NO;
 }
 
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    (void)event;
+}
+
 - (CGFloat)dividerThickness {
     return 1.0;
 }
@@ -99,6 +108,11 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
         withAttributes:subAttrs];
 }
 
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
+
 - (void)mouseDown:(NSEvent *)event {
     (void)event;
     id target = self.target;
@@ -109,6 +123,18 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
         [target performSelector:action withObject:self];
 #pragma clang diagnostic pop
     }
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    (void)event;
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    (void)event;
+}
+
+- (void)rightMouseUp:(NSEvent *)event {
+    (void)event;
 }
 
 @end
@@ -184,6 +210,11 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     [t drawAtPoint:NSMakePoint(47.0, ty) withAttributes:titleAttrs];
 }
 
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
+
 - (void)mouseDown:(NSEvent *)event {
     (void)event;
     id target = self.target;
@@ -194,6 +225,18 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
         [target performSelector:action withObject:self];
 #pragma clang diagnostic pop
     }
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    (void)event;
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    (void)event;
+}
+
+- (void)rightMouseUp:(NSEvent *)event {
+    (void)event;
 }
 
 @end
@@ -437,6 +480,7 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     dispatch_async(dispatch_get_main_queue(), ^{
         [weakSelf selectPaneByNameOrURL:@"users"];
     });
+    [self _wakeMainRunLoop];
 }
 
 - (void)_buildWindow {
@@ -578,6 +622,7 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     dispatch_async(dispatch_get_main_queue(), ^{
         [weakSelf selectPaneByNameOrURL:paneID];
     });
+    [self _wakeMainRunLoop];
 }
 
 - (void)searchFieldChanged:(id)sender {
@@ -785,6 +830,15 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     [left setFrame:NSMakeRect(0, 0, leftW, sb.size.height)];
     [right setFrame:NSMakeRect(leftW + div, 0, MAX(300.0, sb.size.width - leftW - div),
                                sb.size.height)];
+    if (self.sidebarContentView) {
+        [self.sidebarContentView setFrame:NSMakeRect(0, 0, leftW, sb.size.height)];
+    }
+    if (self.profileDivider) {
+        [self.profileDivider setFrame:NSMakeRect(14, 106, MAX(0.0, leftW - 28.0), 1)];
+    }
+    if (self.sidebarListView) {
+        [self.sidebarListView setFrame:NSMakeRect(0, 114, leftW, MAX(0.0, sb.size.height - 114.0))];
+    }
 }
 
 /* ---- NSApplicationDelegate ---- */
@@ -914,13 +968,84 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     if (!(timerStarted && timerStopped))
         fails++;
 
-    /* 5. Exercise live theme notification re-application */
+    /* 5. Verify deterministic 8-row sidebar center hit-testing */
+    BOOL hitOk = [self verifySidebarRowHitTesting];
+    printf("SS_GUI_SMOKE_SIDEBAR_HITTEST=%s\n", hitOk ? "PASS" : "FAIL");
+    if (!hitOk)
+        fails++;
+
+    /* 6. Exercise live theme notification re-application */
     [self _onDistributedThemeChanged:nil];
     printf("SS_GUI_SMOKE_THEME=PASS dark=%d\n", [SSTheme currentTheme].dark ? 1 : 0);
 
     printf("SS_GUI_SMOKE_RESULT=%s FAILS=%d\n", (fails == 0) ? "PASS" : "FAIL", fails);
     fflush(stdout);
     return fails == 0 ? 0 : 1;
+}
+
+- (NSWindow *)mainWindow {
+    if (!self.window) {
+        [self _buildWindow];
+    }
+    return self.window;
+}
+
+- (NSArray<NSView *> *)sidebarRowViews {
+    if (!self.window) {
+        [self _buildWindow];
+    }
+    return [[self.sidebarListView subviews] copy] ?: @[];
+}
+
+- (NSString *)paneIdentifierForSidebarRowView:(NSView *)rowView {
+    if ([rowView isKindOfClass:[SSSidebarRowView class]]) {
+        return ((SSSidebarRowView *)rowView).paneIdentifier;
+    }
+    return nil;
+}
+
+- (NSView *)hitTestWindowPoint:(NSPoint)windowPoint {
+    if (!self.window) {
+        [self _buildWindow];
+    }
+    NSView *content = [self.window contentView];
+    if (!content)
+        return nil;
+    NSPoint inSuper = [content superview]
+                          ? [[content superview] convertPoint:windowPoint fromView:nil]
+                          : windowPoint;
+    return [content hitTest:inSuper];
+}
+
+- (BOOL)verifySidebarRowHitTesting {
+    if (!self.window) {
+        [self _buildWindow];
+    }
+    NSArray<NSString *> *expected = @[
+        @"about", @"appearance", @"displays", @"sound", @"network", @"keyboard", @"users",
+        @"privacy"
+    ];
+    NSArray<NSView *> *rows = [self sidebarRowViews];
+    if (rows.count != expected.count)
+        return NO;
+    CGFloat prevY = 1e9;
+    for (NSUInteger i = 0; i < rows.count; i++) {
+        NSView *row = rows[i];
+        NSRect b = [row bounds];
+        NSPoint center = NSMakePoint(NSMidX(b), NSMidY(b));
+        NSPoint winPt = [row convertPoint:center toView:nil];
+        if (i > 0 && fabs((prevY - winPt.y) - 35.0) > 0.5) {
+            return NO;
+        }
+        prevY = winPt.y;
+        NSView *hit = [self hitTestWindowPoint:winPt];
+        if (hit != row)
+            return NO;
+        NSString *pid = [self paneIdentifierForSidebarRowView:hit];
+        if (![pid isEqualToString:expected[i]])
+            return NO;
+    }
+    return YES;
 }
 
 - (void)_runSmokeTest {

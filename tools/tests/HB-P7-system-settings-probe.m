@@ -5,6 +5,7 @@
  */
 
 #import <Cocoa/Cocoa.h>
+#import "SSAppController.h"
 #import "SSTheme.h"
 #import "SSBackend.h"
 #import "SSPaneViews.h"
@@ -368,6 +369,74 @@ int main(int argc, const char *argv[]) {
                    [NSString stringWithFormat:@"ai=%d loc=%d tel=%d cloud=%d",
                     defAI ? 1 : 0, defLoc ? 1 : 0, defTel ? 1 : 0, defCloud ? 1 : 0]);
 #endif
+
+        /* 9. Sidebar 8-Row Visual-Center Hit-Testing (1x & 2x + Resize) */
+        printf("=== [9/9] Sidebar 8-Row Visual-Center Hit-Testing ===\n");
+        [NSApplication sharedApplication];
+        SSAppController *appCtrl = [[SSAppController alloc] init];
+        NSWindow *win = [appCtrl mainWindow];
+        [appCtrl selectPaneByNameOrURL:@"about"];
+        NSArray<NSString *> *wantPanes = @[
+            @"about", @"appearance", @"displays", @"sound",
+            @"network", @"keyboard", @"users", @"privacy"
+        ];
+        int exactHits = 0;
+        int exactSelects = 0;
+        int scaleHits2x = 0;
+        BOOL pitchOk = YES;
+        NSArray<NSView *> *rows = [appCtrl sidebarRowViews];
+        CGFloat prevWinY = 1e9;
+        for (NSUInteger i = 0; i < wantPanes.count && i < rows.count; i++) {
+            NSArray<NSView *> *curRows = [appCtrl sidebarRowViews];
+            if (i >= curRows.count) {
+                pitchOk = NO;
+                break;
+            }
+            NSView *row = curRows[i];
+            NSRect b = [row bounds];
+            NSPoint center = NSMakePoint(NSMidX(b), NSMidY(b));
+            NSPoint winPt = [row convertPoint:center toView:nil];
+            if (i > 0 && fabs((prevWinY - winPt.y) - 35.0) > 0.5) {
+                pitchOk = NO;
+            }
+            prevWinY = winPt.y;
+
+            NSView *hit1x = [appCtrl hitTestWindowPoint:winPt];
+            NSString *pid1x = [appCtrl paneIdentifierForSidebarRowView:hit1x];
+            if (hit1x == row && [pid1x isEqualToString:wantPanes[i]]) {
+                exactHits++;
+            }
+
+            /* Verify 2x backing-scale pixel-rounded center maps back to the exact same row */
+            NSPoint winPt2x = NSMakePoint(floor(winPt.x * 2.0 + 0.5) / 2.0,
+                                          floor(winPt.y * 2.0 + 0.5) / 2.0);
+            NSView *hit2x = [appCtrl hitTestWindowPoint:winPt2x];
+            NSString *pid2x = [appCtrl paneIdentifierForSidebarRowView:hit2x];
+            if (hit2x == row && [pid2x isEqualToString:wantPanes[i]]) {
+                scaleHits2x++;
+            }
+
+            /* Exercise acceptsFirstMouse + mouseDown + mouseUp and drain main queue */
+            if ([hit1x acceptsFirstMouse:nil]) {
+                [hit1x mouseDown:nil];
+                [hit1x mouseUp:nil];
+            }
+            [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+            if ([[appCtrl activePaneIdentifier] isEqualToString:wantPanes[i]]) {
+                exactSelects++;
+            }
+        }
+        /* Verify hit-testing stays exact after window resize */
+        [win setContentSize:NSMakeSize(960.0, 720.0)];
+        BOOL resizeHitOk = [appCtrl verifySidebarRowHitTesting];
+        [win setContentSize:NSMakeSize(860.0, 600.0)];
+        BOOL restoreHitOk = [appCtrl verifySidebarRowHitTesting];
+        BOOL sidebarOk = (rows.count == 8 && pitchOk && exactHits == 8 && scaleHits2x == 8 &&
+                          exactSelects == 8 && resizeHitOk && restoreHitOk);
+        check_item(sidebarOk, "SIDEBAR_8ROW_HITTEST",
+                   [NSString stringWithFormat:@"rows=%lu pitch=%d hit1x=%d/8 hit2x=%d/8 sel=%d/8 resize=%d/%d",
+                    (unsigned long)rows.count, pitchOk ? 1 : 0, exactHits, scaleHits2x,
+                    exactSelects, resizeHitOk ? 1 : 0, restoreHitOk ? 1 : 0]);
 
         printf("HB-P7-SYSTEM-SETTINGS-PROBE: FAILS=%d (%s)\n",
                g_fails, g_fails == 0 ? "ALL PASS" : "FAILED");

@@ -441,6 +441,11 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         withAttributes:attrs];
 }
 
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
+
 - (void)mouseDown:(NSEvent *)event {
     (void)event;
     id target = self.target;
@@ -451,6 +456,18 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         [target performSelector:action withObject:self];
 #pragma clang diagnostic pop
     }
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    (void)event;
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    (void)event;
+}
+
+- (void)rightMouseUp:(NSEvent *)event {
+    (void)event;
 }
 
 @end
@@ -561,6 +578,11 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         withAttributes:attrs];
 }
 
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
+
 - (void)mouseDown:(NSEvent *)event {
     (void)event;
     id target = self.target;
@@ -571,6 +593,18 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         [target performSelector:action withObject:self];
 #pragma clang diagnostic pop
     }
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    (void)event;
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    (void)event;
+}
+
+- (void)rightMouseUp:(NSEvent *)event {
+    (void)event;
 }
 
 @end
@@ -620,6 +654,20 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         [strongSelf.rootView setNeedsDisplay:YES];
         [[strongSelf.rootView window] displayIfNeeded];
     });
+    if (NSApp) {
+        NSEvent *ev = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                         location:NSZeroPoint
+                                    modifierFlags:0
+                                        timestamp:0
+                                     windowNumber:0
+                                          context:nil
+                                          subtype:0
+                                            data1:0
+                                            data2:0];
+        if (ev) {
+            [NSApp postEvent:ev atStart:NO];
+        }
+    }
 }
 
 - (void)reloadData {
@@ -788,6 +836,11 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         withAttributes:attrs];
 }
 
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
+
 - (void)mouseDown:(NSEvent *)event {
     (void)event;
     id target = self.target;
@@ -798,6 +851,18 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         [target performSelector:action withObject:self];
 #pragma clang diagnostic pop
     }
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    (void)event;
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    (void)event;
+}
+
+- (void)rightMouseUp:(NSEvent *)event {
+    (void)event;
 }
 
 @end

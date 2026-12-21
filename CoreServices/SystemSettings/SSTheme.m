@@ -282,6 +282,27 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
     return NO;
 }
 
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    (void)event;
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    (void)event;
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    (void)event;
+}
+
+- (void)rightMouseUp:(NSEvent *)event {
+    (void)event;
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
     NSRect bounds = [self bounds];
