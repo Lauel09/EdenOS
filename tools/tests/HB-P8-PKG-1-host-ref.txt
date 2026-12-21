@@ -1,0 +1,36 @@
+# HB-P8-PKG-1 host macOS reference output (2026-12-21T07:41:10Z)
+## xar -tf p8-pkg-1-host.pkg
+Bom
+Payload
+PackageInfo
+## lsbom -fls Bom
+./._usr
+./usr/._local
+./usr/local/._bin
+./usr/local/._share
+./usr/local/bin/._apple-demo
+./usr/local/bin/._apple-demo-hl
+./usr/local/bin/._apple-demo-sl
+./usr/local/bin/apple-demo
+./usr/local/bin/apple-demo-hl
+./usr/local/bin/apple-demo-sl
+./usr/local/share/._apple-blob.bin
+./usr/local/share/apple-blob.bin
+## lsbom -p fMUGs Bom
+.	drwxr-xr-x 	root	wheel	
+./._usr	drwxr-xr-x 	root	wheel	0
+./usr	drwxr-xr-x 	root	wheel	
+./usr/._local	drwxr-xr-x 	root	wheel	0
+./usr/local	drwxr-xr-x 	root	wheel	
+./usr/local/._bin	drwxr-xr-x 	root	wheel	0
+./usr/local/._share	drwxr-xr-x 	root	wheel	0
+./usr/local/bin	drwxr-xr-x 	root	wheel	
+./usr/local/bin/._apple-demo	-rwxr-xr-x 	root	wheel	0
+./usr/local/bin/._apple-demo-hl	-rwxr-xr-x 	root	wheel	0
+./usr/local/bin/._apple-demo-sl	lrwxr-xr-x 	root	wheel	0
+./usr/local/bin/apple-demo	-rwxr-xr-x 	root	wheel	29
+./usr/local/bin/apple-demo-hl	-rwxr-xr-x 	root	wheel	29
+./usr/local/bin/apple-demo-sl	lrwxr-xr-x 	root	wheel	10
+./usr/local/share	drwxr-xr-x 	root	wheel	
+./usr/local/share/._apple-blob.bin	-rw-r--r-- 	root	wheel	0
+./usr/local/share/apple-blob.bin	-rw-r--r-- 	root	wheel	524288
