@@ -8,10 +8,98 @@
 #import <QuartzCore/CADisplayLink.h>
 #import <CoreVideo/CVDisplayLink.h>
 #import <objc/message.h>
+#import <mach/mach_time.h>
+#import <fcntl.h>
+#import <math.h>
 #import <pthread.h>
+#import <stdatomic.h>
 #import <stdlib.h>
+#import <sys/mman.h>
+#import <unistd.h>
 
 const CAFrameRateRange CAFrameRateRangeDefault = { 0.0f, 0.0f, 0.0f };
+
+/* P8-PERF-3: Compositor shared vblank page published by SkyLightServer
+ * (CARenderServerCore.c:vblank_publish_present_locked). */
+#define EDEN_DISPLAY_VBLANK_PATH  "/tmp/.eden_display_vblank"
+#define EDEN_DISPLAY_VBLANK_MAGIC 0x45445642564C4E4BULL /* "EDVBVLNK" */
+
+typedef struct eden_vblank_page {
+    uint64_t         magic;
+    _Atomic uint64_t seq;
+    _Atomic uint64_t host_time;
+    _Atomic uint64_t refresh_ns;
+} eden_vblank_page_t;
+
+static pthread_mutex_t g_vblank_map_lock = PTHREAD_MUTEX_INITIALIZER;
+static const eden_vblank_page_t *g_vblank_page = NULL;
+static mach_timebase_info_data_t g_vblank_tb = { 0, 0 };
+
+static CFTimeInterval _CADisplayLinkHostTimeToSeconds(uint64_t hostTime)
+{
+    if (g_vblank_tb.denom == 0) {
+        mach_timebase_info_data_t tb = { 1, 1 };
+        (void)mach_timebase_info(&tb);
+        if (tb.numer == 0) tb.numer = 1;
+        if (tb.denom == 0) tb.denom = 1;
+        g_vblank_tb = tb;
+    }
+    return ((double)hostTime * (double)g_vblank_tb.numer) /
+           ((double)g_vblank_tb.denom * 1e9);
+}
+
+static const eden_vblank_page_t *_CADisplayLinkVblankPage(void)
+{
+    const eden_vblank_page_t *p = g_vblank_page;
+    if (p != NULL) {
+        return p;
+    }
+    pthread_mutex_lock(&g_vblank_map_lock);
+    if (g_vblank_page == NULL) {
+        int fd = open(EDEN_DISPLAY_VBLANK_PATH, O_RDONLY);
+        if (fd >= 0) {
+            void *m = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, 0);
+            close(fd);
+            if (m != MAP_FAILED) {
+                const eden_vblank_page_t *vp = (const eden_vblank_page_t *)m;
+                if (vp->magic == EDEN_DISPLAY_VBLANK_MAGIC) {
+                    g_vblank_page = vp;
+                } else {
+                    munmap(m, 4096);
+                }
+            }
+        }
+    }
+    p = g_vblank_page;
+    pthread_mutex_unlock(&g_vblank_map_lock);
+    return p;
+}
+
+static BOOL _CADisplayLinkReadVblank(uint64_t *outHostTime,
+                                     uint64_t *outRefreshNs,
+                                     uint64_t *outSeq)
+{
+    const eden_vblank_page_t *vp = _CADisplayLinkVblankPage();
+    if (vp == NULL || vp->magic != EDEN_DISPLAY_VBLANK_MAGIC) {
+        return NO;
+    }
+    uint64_t s1 = atomic_load_explicit(&vp->seq, memory_order_acquire);
+    uint64_t ht = atomic_load_explicit(&vp->host_time, memory_order_relaxed);
+    uint64_t rns = atomic_load_explicit(&vp->refresh_ns, memory_order_relaxed);
+    uint64_t s2 = atomic_load_explicit(&vp->seq, memory_order_acquire);
+    if (s1 != s2) {
+        ht = atomic_load_explicit(&vp->host_time, memory_order_relaxed);
+        rns = atomic_load_explicit(&vp->refresh_ns, memory_order_relaxed);
+        s1 = s2;
+    }
+    if (rns < 1000000ULL || rns > 100000000ULL) {
+        return NO;
+    }
+    if (outHostTime) *outHostTime = ht;
+    if (outRefreshNs) *outRefreshNs = rns;
+    if (outSeq) *outSeq = s1;
+    return YES;
+}
 
 typedef struct _CADisplayLinkRunLoopReg {
     NSRunLoop *nsRunLoop;
@@ -91,7 +179,7 @@ static CFStringRef _CADisplayLinkCFModeForNSMode(NSString *mode)
         pthread_mutex_init(&_lock, NULL);
         _target = [target retain];
         _selector = sel;
-        _duration = 1.0 / 60.0;
+        _duration = 0.0;
         _timestamp = 0.0;
         _targetTimestamp = 0.0;
         _lastDeliveredTime = 0.0;
@@ -105,14 +193,24 @@ static CFStringRef _CADisplayLinkCFModeForNSMode(NSString *mode)
         _regCount = 0;
         _regCap = 0;
 
+        uint64_t vbHost = 0, vbRefreshNs = 0, vbSeq = 0;
+        if (_CADisplayLinkReadVblank(&vbHost, &vbRefreshNs, &vbSeq)) {
+            _duration = (CFTimeInterval)vbRefreshNs / 1e9;
+        }
+
         CVDisplayLinkRef link = NULL;
         if (CVDisplayLinkCreateWithActiveCGDisplays(&link) == kCVReturnSuccess && link != NULL) {
-            CVTime nominal = CVDisplayLinkGetNominalOutputVideoRefreshPeriod(link);
-            if (!(nominal.flags & kCVTimeIsIndefinite) && nominal.timeScale > 0 && nominal.timeValue > 0) {
-                _duration = (CFTimeInterval)nominal.timeValue / (CFTimeInterval)nominal.timeScale;
+            if (_duration <= 0.0) {
+                CVTime nominal = CVDisplayLinkGetNominalOutputVideoRefreshPeriod(link);
+                if (!(nominal.flags & kCVTimeIsIndefinite) && nominal.timeScale > 0 && nominal.timeValue > 0) {
+                    _duration = (CFTimeInterval)nominal.timeValue / (CFTimeInterval)nominal.timeScale;
+                }
             }
             CVDisplayLinkSetOutputCallback(link, _CADisplayLinkCVCallback, self);
             _cvLink = link;
+        }
+        if (_duration <= 0.0) {
+            _duration = 1.0 / 60.0;
         }
     }
     return self;
@@ -296,16 +394,27 @@ static CFStringRef _CADisplayLinkCFModeForNSMode(NSString *mode)
 - (void)_handleCVDisplayLinkTickWithNow:(const CVTimeStamp *)inNow
                              outputTime:(const CVTimeStamp *)inOutputTime
 {
-    (void)inNow;
-    (void)inOutputTime;
-
     CFTimeInterval now = CACurrentMediaTime();
+    uint64_t vbHost = 0, vbRefreshNs = 0, vbSeq = 0;
+    BOOL hasVblank = _CADisplayLinkReadVblank(&vbHost, &vbRefreshNs, &vbSeq);
 
     pthread_mutex_lock(&_lock);
     if (_invalidated || _paused || _regCount == 0) {
         pthread_mutex_unlock(&_lock);
         return;
     }
+
+    /* Refresh native display period from compositor vblank page or CVTimeStamp */
+    if (hasVblank && vbRefreshNs >= 1000000ULL && vbRefreshNs <= 100000000ULL) {
+        _duration = (CFTimeInterval)vbRefreshNs / 1e9;
+    } else if (inOutputTime != NULL && inOutputTime->videoTimeScale > 0 && inOutputTime->videoRefreshPeriod > 0) {
+        CFTimeInterval cvDur = (CFTimeInterval)inOutputTime->videoRefreshPeriod / (CFTimeInterval)inOutputTime->videoTimeScale;
+        if (cvDur >= 0.001 && cvDur <= 0.1) {
+            _duration = cvDur;
+        }
+    }
+    CFTimeInterval nativeDur = (_duration > 0.0) ? _duration : (1.0 / 60.0);
+    double nativeFPS = 1.0 / nativeDur;
 
     double desiredFPS = 0.0;
     if (_preferredFrameRateRange.preferred > 0.0f) {
@@ -314,7 +423,7 @@ static CFStringRef _CADisplayLinkCFModeForNSMode(NSString *mode)
         desiredFPS = (double)_preferredFramesPerSecond;
     }
 
-    if (desiredFPS > 0.0 && desiredFPS < 59.0 && _lastDeliveredTime > 0.0) {
+    if (desiredFPS > 0.0 && desiredFPS < (nativeFPS - 1.0) && _lastDeliveredTime > 0.0) {
         CFTimeInterval minInterval = (1.0 / desiredFPS) * 0.85;
         if ((now - _lastDeliveredTime) < minInterval) {
             pthread_mutex_unlock(&_lock);
@@ -322,15 +431,36 @@ static CFStringRef _CADisplayLinkCFModeForNSMode(NSString *mode)
         }
     }
 
-    if (now <= _timestamp) {
-        now = _timestamp + 1e-6;
+    /* Phase-align timestamp to compositor vblank grid to avoid beat-frequency jitter */
+    CFTimeInterval alignedTs = now;
+    if (hasVblank && vbHost > 0) {
+        CFTimeInterval vbSec = _CADisplayLinkHostTimeToSeconds(vbHost);
+        if (vbSec > 0.0 && fabs(now - vbSec) < 60.0) {
+            if (now >= vbSec) {
+                double steps = floor((now - vbSec) / nativeDur);
+                alignedTs = vbSec + steps * nativeDur;
+            } else {
+                alignedTs = vbSec;
+            }
+        }
+    } else if (inNow != NULL && (inNow->flags & kCVTimeStampHostTimeValid) && inNow->hostTime > 0) {
+        alignedTs = _CADisplayLinkHostTimeToSeconds(inNow->hostTime);
     }
-    CFTimeInterval dur = (_duration > 0.0) ? _duration : (1.0 / 60.0);
-    if (desiredFPS > 0.0 && desiredFPS < 60.0) {
-        dur = 1.0 / desiredFPS;
+
+    if (alignedTs <= _timestamp) {
+        alignedTs = _timestamp + 1e-6;
     }
-    _timestamp = now;
-    _targetTimestamp = now + dur;
+    CFTimeInterval stepDur = nativeDur;
+    if (desiredFPS > 0.0 && desiredFPS < nativeFPS) {
+        stepDur = 1.0 / desiredFPS;
+    }
+    _timestamp = alignedTs;
+    if (!hasVblank && inOutputTime != NULL && (inOutputTime->flags & kCVTimeStampHostTimeValid) && inOutputTime->hostTime > 0) {
+        CFTimeInterval outSec = _CADisplayLinkHostTimeToSeconds(inOutputTime->hostTime);
+        _targetTimestamp = (outSec > alignedTs) ? outSec : (alignedTs + stepDur);
+    } else {
+        _targetTimestamp = alignedTs + stepDur;
+    }
 
     if (_pendingDispatch) {
         CFRunLoopRef wakeCF = _regs[0].cfRunLoop;
@@ -462,6 +592,9 @@ static CFStringRef _CADisplayLinkCFModeForNSMode(NSString *mode)
     pthread_mutex_lock(&_lock);
     if (_paused != paused) {
         _paused = paused;
+        if (paused) {
+            _pendingDispatch = NO;
+        }
         [self _updateCVLinkRunningLocked];
     }
     pthread_mutex_unlock(&_lock);
@@ -486,11 +619,14 @@ static CFStringRef _CADisplayLinkCFModeForNSMode(NSString *mode)
 {
     pthread_mutex_lock(&_lock);
     NSInteger fps = _preferredFramesPerSecond;
+    CFTimeInterval dur = _duration;
     pthread_mutex_unlock(&_lock);
-    if (fps <= 0 || fps >= 60) {
+    NSInteger nominalFPS = (dur > 0.0) ? (NSInteger)llround(1.0 / dur) : 60;
+    if (nominalFPS <= 0) nominalFPS = 60;
+    if (fps <= 0 || fps >= nominalFPS) {
         return 1;
     }
-    return 60 / fps;
+    return nominalFPS / fps;
 }
 
 - (void)setFrameInterval:(NSInteger)frameInterval
@@ -498,7 +634,12 @@ static CFStringRef _CADisplayLinkCFModeForNSMode(NSString *mode)
     if (frameInterval <= 1) {
         [self setPreferredFramesPerSecond:0];
     } else {
-        NSInteger fps = 60 / frameInterval;
+        pthread_mutex_lock(&_lock);
+        CFTimeInterval dur = _duration;
+        pthread_mutex_unlock(&_lock);
+        NSInteger nominalFPS = (dur > 0.0) ? (NSInteger)llround(1.0 / dur) : 60;
+        if (nominalFPS <= 0) nominalFPS = 60;
+        NSInteger fps = nominalFPS / frameInterval;
         [self setPreferredFramesPerSecond:(fps > 0 ? fps : 1)];
     }
 }
