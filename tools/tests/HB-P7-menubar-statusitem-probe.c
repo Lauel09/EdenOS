@@ -378,9 +378,18 @@ int main(void)
     {
         sui_msg_query_rep_t q;
         sui_msg_query_ex_rep_t qx;
+        memset(&q, 0, sizeof(q));
+        memset(&qx, 0, sizeof(qx));
         float hvol = -1.0f;
         int hmut = -1;
-        int qok = (sui_query(sui, &q) == 0 && sui_query_ex(sui, &qx) == 0);
+        int qok = 0;
+        for (int attempt = 0; attempt < 30; attempt++) {
+            if (sui_query(sui, &q) == 0 && sui_query_ex(sui, &qx) == 0 && qx.clock_str[0] != '\0') {
+                qok = 1;
+                break;
+            }
+            usleep(500000);
+        }
         int hok = (dev != kAudioObjectUnknown && hal_get_audio(dev, &hvol, &hmut) == 0);
         int clk_ok = (strlen(qx.clock_str) >= 9 && qx.clock_str[3] == ' ' && qx.clock_str[6] == ':');
         int net_ok = (qx.ipv4_str[0] != '\0' && qx.dns_str[0] != '\0');
