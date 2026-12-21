@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-21 (`main` @ `8cd952b1b` + `P8-ACCEL-4`).
+Updated: 2026-12-21 (`main` @ `d22a12a31` + `QA-DESKTOP-3`).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
@@ -20,20 +20,24 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
   - While `loginwindow` Lock Screen is active (`Ctrl+Cmd+Q`, `level=2147483629`), pointer clicks pass straight through to underlying apps (e.g., switching `Atlas.app` sidebar from `EdenOS` to `Applications`). Lock Screen must capture/block all pointer and keyboard input to underlying windows and shield desktop content.
 - **`P0-LIVE-7` (`QA-02`, `System Settings` `SIGSEGV` on Live Appearance/Theme Toggle, `arm64`):**
   - Toggling `Appearance` (`Dark` → `Classic` → `Light` → `Modern`) crashes `System Settings` (`SIGSEGV`, `ReportCrash` `.ips` written). Must survive repeated live Light/Dark + Modern/Classic toggles cleanly.
-- **`P0-LIVE-8` (`QA-03`, `amd64` `SkyLightServer` `set_surface` Port Lookup Failures Break Menus, Status Icons & Apps):**
-  - On `amd64` TCG, `W6SKY set_surface wid=256/260 lookup port=... failed` and `LOGINWINDOW: desktop session ready st=-1 disp=0x0` leave top-right status icons (Sound/Wi-Fi/Sun), Eden menu, `System Settings`, `Atlas`, and Lock Screen (`Ctrl+Cmd+Q`) non-rendering/broken. Restore full `amd64` parity with `arm64`.
+- **`P0-LIVE-8` (`QA-03`, `amd64` `SkyLightServer` `set_surface` Port Lookup Failures Break Menus, Status Icons, Dock & Apps):**
+  - On `amd64` TCG, `W6SKY set_surface wid=256..260 lookup port=... failed` (9 failures in `QA-DESKTOP-3`) and `LOGINWINDOW: desktop session ready st=-1 disp=0x0` leave top-right status icons (Sound/Wi-Fi/Sun), Eden menu, entire Dock, `System Settings`, `Atlas`, and Lock Screen (`Ctrl+Cmd+Q`) non-rendering/broken (only top bar + clock + wallpaper render; compositor stalls at ~350ms avg / 1.83s p99). Restore full `amd64` parity with `arm64`.
 - **`P0-LIVE-9` (`QA-04`, Global Missing ASCII Digits `0–8` in CoreText/AppKit Label Rendering, `arm64`):**
   - Digits `0–8` fail to render in `NSTextField` labels across `System Settings` (`Kernel . . • arm`, `Memory GB`, `Storage (/) MB available of . GB`) and `Atlas` (`Dec , at :... bytes`), while `9` renders sporadically and digits work in `NSButton`/editable fields. Fix glyph/shaping lookup so all ASCII digits `0–9` render reliably everywhere.
 - **`P0-LIVE-10` (`QA-05`, Top-Left Eden Menu Severely Clipped, Ghosted & Missing Core Items, `arm64` + `amd64`):**
   - Clicking top-left Eden menu shows clipped `"Recent Items"`, blank highlight bar, ghosted white-on-white app-menu text overlapping `"Sleep >"`/`"Restart..."`, and is missing `About This Eden`, `System Settings...`, `Lock Screen`, `Log Out`, and `Shut Down...`.
 
-## P1 / P2 — Live QEMU Desktop QA-DESKTOP-2 Findings (2026-12-21)
+## P1 / P2 — Live QEMU Desktop QA-DESKTOP-2 & QA-DESKTOP-3 Findings (2026-12-21)
 - **`P1-LIVE-1` (`QA-06`, `CoreServices/loginwindow`):** Lock Screen text (`"Eden User"`, `"Enter Password"`, `"Enter your password to unlock"`) misaligned ~800px to far right edge and clipped; failed auth overdraws `"Incorrect password"` over existing text while menu bar still displays raw process name `loginwindow`.
 - **`P1-LIVE-2` (`QA-07`, `CoreServices/Filer` / `Atlas.app`):** Titlebar overdraws new directory name directly on top of old title without clearing (`AtAtlas — ApEdenOSns`).
 - **`P1-LIVE-3` (`QA-08`, `Applications/` + `CoreServices/SkyLightServer`):** `Beacon.app` and `Pulse.app` are not staged in desktop images; `Cmd+Space` (Beacon) and `Cmd+Tab` switcher HUD are non-functional (`Cmd+Tab` coincided with `alacritty` `SIGABRT` on `arm64`).
 - **`P1-LIVE-4` (`QA-09` + `QA-10`, `CoreServices/Dock` + `CoreServices/SkyLightServer`):** Multi-window corner resize & chrome minimize non-responsive on Atlas; Dock fixed `820px` width overflows and clips rightmost tile when running apps are added; Dock hover/magnification & click targets off-by-one (`N` hits/magnifies `N+1`).
 - **`P1-LIVE-5` (`QA-11` + `QA-12`, `CoreServices/SystemSettings` + `tools/mkimage.sh`):** IP/branding violations in `System Settings → General` (`Apple processor`, `ravynOS ARM`) and HFS volume label (`vol:RAVYNOS`); `Users & Login` displays `root` (`/var/root`, autologin OFF) instead of active `eden` (UID 501) autologin session and leaks `com.apple.loginwindow.plist` path.
+- **`P1-LIVE-6` (`QA-16`, `CoreServices/Filer` / `Atlas.app`, `arm64`):** Pressing `Cmd+W` in `Atlas` crashes it with `SIGSEGV` (`ReportCrash` `.ips` written) instead of cleanly closing the window.
+- **`P1-LIVE-7` (`QA-17`, `CoreServices/SystemUIServer` / `Frameworks/AppKit`, `arm64`):** Menu dropdowns drop labels & shortcut keys (`Edit` shows blank `Undo`/`Redo`/`Cut`/`Select All` and bare `Cmd` glyphs without letters; `Help` top item clipped).
+- **`P1-LIVE-8` (`QA-18`, `CoreServices/Dock`, `arm64`):** Running app tiles show generic/duplicate blank-window icons and clicking `Settings` fails to raise it; `/Applications` stack lists only 3 apps with mismatched icons vs 6 in `Atlas` `/Applications`.
 - **`P2-LIVE-1` (`QA-13` + `QA-14` + `QA-15`):** Stale white menu-bar ghosting right of `Help` on app switch + Alacritty titlebar baseline misalignment; ~2x excessive inter-word spacing in `System Settings` & app labels; Dark Mode OFF toggle switch track nearly invisible against dark card background.
+- **`P2-LIVE-2` (`QA-19`, `CoreServices/SystemUIServer`, `arm64`):** Popover label/layout regressions: Appearance header stays `"Light"` (white-on-light invisible) after toggling Dark and tiles overlap `"Updates EdenOS Harmony"`; Sound `"Mute Output"` label displaced above slider with blank button; Wi-Fi header shows `"DNS:..."` and active row is unlabeled.
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
