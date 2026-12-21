@@ -252,8 +252,10 @@ SRCS = \
     NSTreeNode.m \
     NSView.m \
     NSView+AutoLayout.m \
+    NSView+LayoutHosting.m \
     NSViewBackingLayer.m \
     NSViewController.m \
+    NSViewController+Hosting.m \
     NSVisualEffectView.m \
     NSWindow-Drag.m \
     NSWindow.m \
@@ -536,8 +538,10 @@ HEADERS = \
     NSUserInterfaceValidation.h \
     NSView.h \
     NSView+AutoLayout.h \
+    NSView+LayoutHosting.h \
     NSViewBackingLayer.h \
     NSViewController.h \
+    NSViewController+Hosting.h \
     NSVisualEffectView.h \
     NSWindow-Drag.h \
     NSWindow-Private.h \

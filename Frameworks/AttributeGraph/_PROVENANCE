@@ -1,0 +1,16 @@
+SPDX-License-Identifier: MPL-2.0
+
+Component: AttributeGraph.framework (OpenAttributeGraph MIT)
+Upstream Repository: https://github.com/OpenSwiftUIProject/OpenAttributeGraph
+Upstream Commit: c24d9e33b08e1b10c5c1f2e7d169c04fb3d7972d
+Upstream License: MIT License (Copyright (c) 2023-2026 Kyle-Ye)
+Local Directory: Frameworks/AttributeGraph/OpenAttributeGraph/
+EdenOS Glue License: MPL-2.0 (Info.plist, AGSymbolAliases.c, tools/build-attributegraph.sh)
+
+Notes:
+- Real upstream OpenSwiftUIProject/OpenAttributeGraph C++20 engine (OpenAttributeGraphCxx,
+  Platform, Utilities) + Swift module (OpenAttributeGraph) + OpenAttributeGraphShims
+  bound exclusively to the MIT OpenAttributeGraph C++20 engine.
+- Zero DarwinPrivateFrameworks usage; zero GPL/AGPL code.
+- Staged as /System/Library/PrivateFrameworks/AttributeGraph.framework/Versions/A/AttributeGraph
+  with Apple-compatible module name AttributeGraph and AGGraph*/AGSubgraph* C symbol aliases.
