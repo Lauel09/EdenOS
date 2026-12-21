@@ -15,6 +15,7 @@ typedef NS_ENUM(NSInteger, FLViewMode) {
 @property (nonatomic, readonly, copy) NSString *currentPath;
 @property (nonatomic, readonly, assign) FLViewMode viewMode;
 @property (nonatomic, readonly, strong) NSArray<FLFileItem *> *displayedItems;
+@property (nonatomic, copy, nullable) void (^onWindowWillClose)(FLBrowserController *controller);
 
 - (instancetype)initWithInitialPath:(nullable NSString *)initialPath;
 - (void)showWindow;

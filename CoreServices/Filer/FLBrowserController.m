@@ -237,7 +237,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         NSParagraphStyleAttributeName: ps,
     };
 
-    NSString *t = self.folderTitle ?: @"Filer";
+    NSString *t = self.folderTitle ?: @"Atlas";
     NSString *s = self.itemCountText ?: @"";
     [t drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) - 1.0, tw, 19.0) withAttributes:titleAttrs];
     [s drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) - 16.0, tw, 15.0) withAttributes:subAttrs];
@@ -661,6 +661,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 /* Inspector */
 @property (nonatomic, strong) FLInspectorPanel *inspectorPanel;
+@property (nonatomic, assign) BOOL isClosing;
 
 @end
 
@@ -691,6 +692,9 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    if (_window) {
+        [_window setDelegate:nil];
+    }
 }
 
 - (void)_buildWindow {
@@ -707,6 +711,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
                                               styleMask:style
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
+    [self.window setReleasedWhenClosed:NO];
     [self.window setTitle:@"Atlas"];
     [self.window setMinSize:NSMakeSize(760, 480)];
     [self.window setDelegate:self];
@@ -1006,12 +1011,42 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     }
 }
 
+- (void)_clearTitlebarBacking {
+    if (!self.window || self.isClosing) return;
+    NSView *themeFrame = [[self.window contentView] superview];
+    if (themeFrame && [self.window isVisible] && [themeFrame lockFocusIfCanDraw]) {
+        NSRect tb = [themeFrame bounds];
+        CGFloat titleH = 34.0;
+        NSRect titleBarRect = NSMakeRect(0.0, MAX(0.0, tb.size.height - titleH),
+                                         tb.size.width, MIN(titleH, tb.size.height));
+        CGContextRef ctx = (CGContextRef)[[NSGraphicsContext currentContext] graphicsPort];
+        if (ctx) {
+            CGContextClearRect(ctx, NSRectToCGRect(titleBarRect));
+        }
+        [themeFrame unlockFocus];
+    }
+}
+
+- (void)_invalidateTitlebarAndChrome {
+    if (!self.window || self.isClosing) return;
+    [self _clearTitlebarBacking];
+    NSView *themeFrame = [[self.window contentView] superview];
+    if (themeFrame) {
+        [themeFrame setNeedsDisplay:YES];
+    }
+    [self.toolbarEffectView setNeedsDisplay:YES];
+    [self.toolbarContent setNeedsDisplay:YES];
+    if ([self.window isVisible]) {
+        [self.window display];
+    }
+}
+
 /* ========================================================================= */
 /* Navigation & Directory Loading                                            */
 /* ========================================================================= */
 
 - (void)navigateToPath:(NSString *)path pushHistory:(BOOL)pushHistory {
-    if (!path || path.length == 0) return;
+    if (!path || path.length == 0 || self.isClosing) return;
     NSString *std = [path stringByStandardizingPath];
     BOOL isDir = NO;
     if (![[NSFileManager defaultManager] fileExistsAtPath:std isDirectory:&isDir] || !isDir) {
@@ -1038,6 +1073,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.pathBarView setNeedsDisplay:YES];
 
     NSString *title = [FLFileModel displayTitleForPath:std];
+    [self _clearTitlebarBacking];
     [self.window setTitle:[NSString stringWithFormat:@"Atlas — %@", title]];
     self.toolbarContent.folderTitle = title;
 
@@ -1047,6 +1083,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
     [self _updateNavigationButtons];
     [self reloadDirectory];
+    [self _invalidateTitlebarAndChrome];
     [self _emitGateMarker:@"NAV_READY" detail:std];
 }
 
@@ -1102,6 +1139,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
 
     [self _updateStatusAndCounts];
+    [self.toolbarEffectView setNeedsDisplay:YES];
     [self.toolbarContent setNeedsDisplay:YES];
 }
 
@@ -1118,6 +1156,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         self.statusBarView.statusText = [NSString stringWithFormat:@"%@, %@", countStr, freeStr];
     }
     [self.statusBarView setNeedsDisplay:YES];
+    [self.toolbarEffectView setNeedsDisplay:YES];
     [self.toolbarContent setNeedsDisplay:YES];
 }
 
@@ -1347,6 +1386,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 /* ========================================================================= */
 
 - (void)applyThemeWithDarkMode:(BOOL)dark {
+    if (!self.window || self.isClosing) return;
+    [self _clearTitlebarBacking];
     FLApplyAppearance(dark, self.window);
     [self.window setBackgroundColor:[NSColor windowBackgroundColor]];
     [self.listScrollView setBackgroundColor:[NSColor controlBackgroundColor]];
@@ -1369,8 +1410,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
     [self.splitView setNeedsDisplay:YES];
     [[self.window contentView] setNeedsDisplay:YES];
-    [[[self.window contentView] superview] setNeedsDisplay:YES];
-    [self.window displayIfNeeded];
+    [self _invalidateTitlebarAndChrome];
 
     if ([self.inspectorPanel isVisible]) {
         [self.inspectorPanel applyTheme];
@@ -1523,12 +1563,58 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 - (void)windowDidResize:(NSNotification *)notification {
     (void)notification;
+    if (self.isClosing) return;
     [self _layoutTableColumns];
     if (self.viewMode == FLViewModeGrid) {
         [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
     }
     self.toolbarContent.titleMaxX = self.viewModeControl.frame.origin.x - (self.emptyTrashButton.isHidden ? 12.0 : 104.0);
-    [self.toolbarContent setNeedsDisplay:YES];
+    [self _invalidateTitlebarAndChrome];
+}
+
+- (void)windowWillClose:(NSNotification *)notification {
+    (void)notification;
+    if (self.isClosing) return;
+    self.isClosing = YES;
+
+    [self.inspectorPanel closePanel];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+
+    if (self.window) {
+        [self.window endEditingFor:nil];
+        [self.window makeFirstResponder:nil];
+        [self.window setDelegate:nil];
+    }
+
+    [self.splitView setDelegate:nil];
+    self.sidebarView.delegate = nil;
+    self.rightContainer.dropDelegate = nil;
+    [self.tableView setDataSource:nil];
+    [self.tableView setDelegate:nil];
+    [self.tableView setTarget:nil];
+    self.tableView.keyDelegate = nil;
+    self.gridView.target = nil;
+    self.pathBarView.target = nil;
+    [self.searchField setTarget:nil];
+    [self.viewModeControl setTarget:nil];
+    [self.emptyTrashButton setTarget:nil];
+    self.backButton.target = nil;
+    self.forwardButton.target = nil;
+    self.createFolderButton.target = nil;
+    self.infoButton.target = nil;
+    self.trashButton.target = nil;
+
+    void (^cb)(FLBrowserController *) = [self.onWindowWillClose copy];
+    self.onWindowWillClose = nil;
+
+    /* Keep NSWindow alive until -[NSWindow close] completes its post-notification
+     * SkyLight teardown, then detach controller & release on next runloop turn. */
+    NSWindow *closingWindow = self.window;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (cb) cb(self);
+        self.window = nil;
+        (void)closingWindow;
+    });
 }
 
 @end

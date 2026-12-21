@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-21 (`main` @ `5d94c704e` + `QA-DESKTOP-4`).
+Updated: 2026-12-21 (`main` + `P1-LIVE-2`/`P1-LIVE-6` closed).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
@@ -32,11 +32,9 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 
 ## P1 / P2 — Live QEMU Desktop QA-DESKTOP-2..4 Findings (2026-12-21)
 - **`P1-LIVE-1` (`QA-06`, `CoreServices/loginwindow`):** Lock Screen text (`"Eden User"`, `"Enter Password"`, `"Enter your password to unlock"`) misaligned ~800px to far right edge and clipped; failed auth overdraws `"Incorrect password"` over existing text while menu bar still displays raw process name `loginwindow`.
-- **`P1-LIVE-2` (`QA-07`, `CoreServices/Filer` / `Atlas.app`):** Titlebar overdraws new directory name directly on top of old title without clearing (`AtAtlas — ApEdenOSns`).
 - **`P1-LIVE-3` (`QA-08`, `Applications/` + `CoreServices/SkyLightServer`):** `Beacon.app` and `Pulse.app` are not staged in desktop images; `Cmd+Space` (Beacon) and `Cmd+Tab` switcher HUD are non-functional (`Cmd+Tab` coincided with `alacritty` `SIGABRT` on `arm64`).
 - **`P1-LIVE-4` (`QA-09` + `QA-10`, `CoreServices/Dock` + `CoreServices/SkyLightServer`):** Multi-window corner resize & chrome minimize non-responsive on Atlas; Dock fixed `820px` width overflows and clips rightmost tile when running apps are added; Dock hover/magnification & click targets off-by-one (`N` hits/magnifies `N+1`).
 - **`P1-LIVE-5` (`QA-11` + `QA-12`, `CoreServices/SystemSettings` + `tools/mkimage.sh`):** IP/branding violations in `System Settings → General` (`Apple processor`, `ravynOS ARM`) and HFS volume label (`vol:RAVYNOS`); `Users & Login` displays `root` (`/var/root`, autologin OFF) instead of active `eden` (UID 501) autologin session and leaks `com.apple.loginwindow.plist` path.
-- **`P1-LIVE-6` (`QA-16`, `CoreServices/Filer` / `Atlas.app`, `arm64`):** Pressing `Cmd+W` in `Atlas` crashes it with `SIGSEGV` (`ReportCrash` `.ips` written) instead of cleanly closing the window.
 - **`P1-LIVE-7` (`QA-17`, `CoreServices/SystemUIServer` / `Frameworks/AppKit`, `arm64`):** Menu dropdowns drop labels & shortcut keys (`Edit` shows blank `Undo`/`Redo`/`Cut`/`Select All` and bare `Cmd` glyphs without letters; `Help` top item clipped).
 - **`P1-LIVE-8` (`QA-18`, `CoreServices/Dock`, `arm64`):** Running app tiles show generic/duplicate blank-window icons and clicking `Settings` fails to raise it; `/Applications` stack lists only 3 apps with mismatched icons vs 6 in `Atlas` `/Applications`.
 - **`P1-LIVE-9` (`QA-20`, `CoreServices/Filer` / `Atlas.app`, `arm64`):** Right-click context menu is dead on both file items and empty space despite HID events reaching the guest.
@@ -62,6 +60,7 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`git push origin main`:** Push accumulated local commits whenever network/host permissions are available.
 
 ## Recently Closed (2026-12-17 → 2026-12-21, verified on `main`)
+- `P1-LIVE-2` + `P1-LIVE-6` (`CoreServices/Filer` / `Atlas.app`): Fixed titlebar overdraw on directory navigation/theme changes (`_clearTitlebarBacking` + `_invalidateTitlebarAndChrome` in `FLBrowserController.m`/`FLInspectorPanel.m`) and `Cmd+W` `SIGSEGV` crash (`setReleasedWhenClosed:NO`, deferred main-queue teardown & controller untracking in `FilerMain.m`; dual-arch `verify-code.sh`/`verify-bin.sh` PASS `0` leaks/`0` AVX, `arm64` HVF Light+Dark `2x` Retina + `Cmd+W`/`Cmd+N` PASS `0` panics/crashes). *(Residual AppKit follow-up noted: `NSWindow -setTitle:` / `NSThemeFrame` backing clear & default `_releaseWhenClosed` ARC safety.)*
 - `P0-INFRA-QEMU-MCP`: Installed `EarzuChan/EarzuQemuMcp` (`v0.2.0`, MIT) via `uv tool install`, wired into Antigravity CLI/Desktop/IDE + Gemini CLI + OpenCode MCP configs, added `tools/qemu/eden-desktop.sh --prepare-img --print-mcp-args` (`arm64` HVF + `amd64` TCG, `auto_tablet=false`, `virtio-tablet-pci` sole pointer, `max_runtime_s=300`), updated `Docs/DESKTOP-QUICKSTART.md` / `AGENTS.md` / `tools/fleet/preamble.txt` / fleet prompts, and passed dual-arch `arm64` + `amd64` interactive MCP boot → screenshot → click → drag → serial-check → clean-stop smoke test
 - `P8-PERF-2`: Dual-arch XNU VM compressor (`vm_compressor_mode=4`, `CMODE_HYB` WKdm+LZ4 on both `arm64` + `amd64`), `encrypted_swap`, clean R/O root fallback to `mode=2`, `CONFIG_VNODES=16384`, and desktop Jetsam `JETSAM_PRIORITY_BACKGROUND` cap (`arm64` HVF `150.06 MiB` idle RSS / `64,584` pages compressed + `amd64` TCG `216.24 MiB` idle RSS / `70,366` pages compressed, writable + R/O fallback `FAILS=0`, `0` panics/corpses, `0` AVX/AVX2/FMA on `amd64`)
 - `P8-IMG-2`: Standalone `/System/Library/Frameworks/PDFKit.framework` (`MPL-2.0`) dynamically backed by upstream `PDFium` (`/usr/lib/libpdfium.dylib`, `BSD-3-Clause`/`Apache-2.0`), `Quartz.framework` compatibility symlink, bounded `512x512` `<= 32 MiB` LRU tile cache, Harmony Light/Dark `PDFView` + `PDFThumbnailView` (`2`-pass `2x` Retina QMP PNG visual critique verified), dual-arch `arm64` HVF + `amd64` TCG `-cpu Penryn` `9/9 PASS` (`FAILS=0`, `0` panics/corpses/leaks, `0` AVX/AVX2/FMA on `amd64`)

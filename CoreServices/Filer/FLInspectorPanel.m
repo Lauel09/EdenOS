@@ -219,6 +219,13 @@
     [self.panel displayIfNeeded];
 }
 
+- (void)dealloc {
+    if (_panel) {
+        [_panel setDelegate:nil];
+        [_panel orderOut:nil];
+    }
+}
+
 - (void)closePanel {
     if (self.panel) {
         [self.panel orderOut:nil];
@@ -233,11 +240,28 @@
     if (!self.panel) return;
     FLApplyAppearance(FLIsDarkMode(), self.panel);
     [self.panel setBackgroundColor:[NSColor windowBackgroundColor]];
+    NSView *themeFrame = [[self.panel contentView] superview];
+    if (themeFrame) {
+        if ([self.panel isVisible] && [themeFrame lockFocusIfCanDraw]) {
+            NSRect tb = [themeFrame bounds];
+            CGFloat titleH = 34.0;
+            NSRect titleBarRect = NSMakeRect(0.0, MAX(0.0, tb.size.height - titleH),
+                                             tb.size.width, MIN(titleH, tb.size.height));
+            CGContextRef ctx = (CGContextRef)[[NSGraphicsContext currentContext] graphicsPort];
+            if (ctx) {
+                CGContextClearRect(ctx, NSRectToCGRect(titleBarRect));
+            }
+            [themeFrame unlockFocus];
+        }
+        [themeFrame setNeedsDisplay:YES];
+    }
     [self.headerEffect setNeedsDisplay:YES];
     [self.headerView setNeedsDisplay:YES];
     [self.cardView setNeedsDisplay:YES];
     [[self.panel contentView] setNeedsDisplay:YES];
-    [self.panel displayIfNeeded];
+    if ([self.panel isVisible]) {
+        [self.panel display];
+    }
 }
 
 @end

@@ -128,10 +128,22 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     [a runModal];
 }
 
+- (FLBrowserController *)_createAndTrackControllerWithPath:(nullable NSString *)path {
+    FLBrowserController *c = [[FLBrowserController alloc] initWithInitialPath:path];
+    __weak typeof(self) weakSelf = self;
+    c.onWindowWillClose = ^(FLBrowserController *closed) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf && closed) {
+            [strongSelf.controllers removeObjectIdenticalTo:closed];
+        }
+    };
+    [self.controllers addObject:c];
+    return c;
+}
+
 - (void)menuNewWindow:(id)sender {
     (void)sender;
-    FLBrowserController *c = [[FLBrowserController alloc] initWithInitialPath:[self activeController].currentPath ?: @"/Applications"];
-    [self.controllers addObject:c];
+    FLBrowserController *c = [self _createAndTrackControllerWithPath:[self activeController].currentPath ?: @"/Applications"];
     [c showWindow];
 }
 
@@ -178,7 +190,7 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     (void)note;
     dispatch_block_t work = ^{
         BOOL dark = FLIsDarkMode();
-        for (FLBrowserController *c in self.controllers) {
+        for (FLBrowserController *c in [self.controllers copy]) {
             [c applyThemeWithDarkMode:dark];
         }
     };
@@ -299,8 +311,7 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
                                                             name:FLControlNotification
                                                           object:nil];
 
-    FLBrowserController *ctrl = [[FLBrowserController alloc] initWithInitialPath:self.initialPath];
-    [self.controllers addObject:ctrl];
+    FLBrowserController *ctrl = [self _createAndTrackControllerWithPath:self.initialPath];
     if (self.initialViewMode != FLViewModeList) {
         [ctrl setViewMode:self.initialViewMode];
     }
@@ -309,6 +320,14 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
     (void)sender;
+    return NO;
+}
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
+    (void)sender;
+    if (!flag || self.controllers.count == 0) {
+        [self menuNewWindow:nil];
+    }
     return YES;
 }
 
