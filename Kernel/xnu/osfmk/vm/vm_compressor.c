@@ -114,7 +114,7 @@ boolean_t validate_c_segs = TRUE;
 #if CONFIG_EMBEDDED
 
 #if CONFIG_FREEZE
-int             vm_compressor_mode = VM_PAGER_FREEZER_DEFAULT;
+int             vm_compressor_mode = VM_PAGER_COMPRESSOR_WITH_SWAP;
 
 void            *freezer_chead; /* The chead used to track c_segs allocated for the exclusive use of holding just one task's compressed memory.*/
 char            *freezer_compressor_scratch_buf = NULL;
@@ -122,10 +122,10 @@ char            *freezer_compressor_scratch_buf = NULL;
 extern int      c_freezer_swapout_page_count;      /* This count keeps track of the # of compressed pages holding just one task's compressed memory on the swapout queue. This count is used during each freeze i.e. on a per-task basis.*/
 
 #else /* CONFIG_FREEZE */
-int             vm_compressor_mode = VM_PAGER_NOT_CONFIGURED;
+int             vm_compressor_mode = VM_PAGER_COMPRESSOR_WITH_SWAP;
 #endif /* CONFIG_FREEZE */
 
-int             vm_scale = 1;
+int             vm_scale = 16;
 
 #else /* CONFIG_EMBEDDED */
 int             vm_compressor_mode = VM_PAGER_COMPRESSOR_WITH_SWAP;
@@ -185,8 +185,27 @@ union c_segu {
 
 
 
+#if defined(__arm__) || defined(__arm64__)
 #define C_SLOT_PACK_PTR(ptr)            (((uintptr_t)ptr - (uintptr_t) KERNEL_PMAP_HEAP_RANGE_START) >> 2)
 #define C_SLOT_UNPACK_PTR(cslot)        ((uintptr_t)(cslot->c_packed_ptr << 2) + (uintptr_t) KERNEL_PMAP_HEAP_RANGE_START)
+#define C_SLOT_GET_CODEC(cslot)         ((uint16_t)(cslot)->c_codec)
+#define C_SLOT_SET_CODEC(cslot, codec)  ((cslot)->c_codec = (codec))
+#define C_SLOT_UPDATE_PTR(cslot, ptr)   ((cslot)->c_packed_ptr = C_SLOT_PACK_PTR(ptr))
+#else
+#define C_SLOT_CODEC_BIT                (1ULL << 35)
+#define C_SLOT_PTR_MASK                 (C_SLOT_CODEC_BIT - 1ULL)
+#define C_SLOT_PACK_PTR(ptr)            ((((uintptr_t)(ptr) - (uintptr_t) KERNEL_PMAP_HEAP_RANGE_START) >> 2) & C_SLOT_PTR_MASK)
+#define C_SLOT_UNPACK_PTR(cslot)        ((uintptr_t)((((uint64_t)(cslot)->c_packed_ptr) & C_SLOT_PTR_MASK) << 2) + (uintptr_t) KERNEL_PMAP_HEAP_RANGE_START)
+#define C_SLOT_GET_CODEC(cslot)         ((uint16_t)(((cslot)->c_packed_ptr & C_SLOT_CODEC_BIT) ? CCLZ4 : CCWK))
+#define C_SLOT_SET_CODEC(cslot, codec)  do { \
+	if ((codec) == CCLZ4) { (cslot)->c_packed_ptr |= C_SLOT_CODEC_BIT; } \
+	else { (cslot)->c_packed_ptr &= ~C_SLOT_CODEC_BIT; } \
+} while (0)
+#define C_SLOT_UPDATE_PTR(cslot, ptr)   do { \
+	uint64_t _cbit = (cslot)->c_packed_ptr & C_SLOT_CODEC_BIT; \
+	(cslot)->c_packed_ptr = C_SLOT_PACK_PTR(ptr) | _cbit; \
+} while (0)
+#endif
 
 
 uint32_t        c_segment_count = 0;
@@ -650,7 +669,7 @@ vm_compressor_init(void)
 	compressor_pool_max_size = C_SEG_MAX_LIMIT;
 	compressor_pool_max_size *= C_SEG_BUFSIZE;
 
-#if !CONFIG_EMBEDDED
+#if !CONFIG_EMBEDDED || (defined(__arm64__) && !defined(XNU_TARGET_OS_WATCH))
 
 	if (vm_compression_limit == 0) {
 		if (max_mem <= (4ULL * 1024ULL * 1024ULL * 1024ULL)) {
@@ -3614,7 +3633,6 @@ retry:
 	int max_csize_adj = (max_csize - 4);
 
 	if (vm_compressor_algorithm() != VM_COMPRESSOR_DEFAULT_CODEC) {
-#if defined(__arm__) || defined(__arm64__)
 		uint16_t ccodec = CINVALID;
 
 		if (max_csize >= C_SEG_OFFSET_ALIGNMENT_BOUNDARY) {
@@ -3631,12 +3649,9 @@ retry:
 			c_size = -1;
 		}
 		assert(ccodec == CCWK || ccodec == CCLZ4);
-		cs->c_codec = ccodec;
-#endif
+		C_SLOT_SET_CODEC(cs, ccodec);
 	} else {
-#if defined(__arm__) || defined(__arm64__)
-		cs->c_codec = CCWK;
-#endif
+		C_SLOT_SET_CODEC(cs, CCWK);
 #if defined(__arm64__)
 		__unreachable_ok_push
 		if (PAGE_SIZE == 4096) {
@@ -4006,11 +4021,9 @@ bypass_busy_check:
 			}
 
 			if (vm_compressor_algorithm() != VM_COMPRESSOR_DEFAULT_CODEC) {
-#if defined(__arm__) || defined(__arm64__)
-				uint16_t c_codec = cs->c_codec;
+				uint16_t c_codec = C_SLOT_GET_CODEC(cs);
 				metadecompressor((const uint8_t *) &c_seg->c_store.c_buffer[cs->c_offset],
 				    (uint8_t *)dst, c_size, c_codec, (void *)scratch_buf);
-#endif
 			} else {
 #if defined(__arm64__)
 				__unreachable_ok_push
@@ -4309,7 +4322,7 @@ Retry:
 	c_indx = src_slot->s_cindx;
 	cs = C_SEG_SLOT_FROM_INDEX(c_seg, c_indx);
 	/* point the c_slot back to dst_slot instead of src_slot */
-	cs->c_packed_ptr = C_SLOT_PACK_PTR(dst_slot);
+	C_SLOT_UPDATE_PTR(cs, dst_slot);
 	/* transfer */
 	*dst_slot_p = *src_slot_p;
 	*src_slot_p = 0;

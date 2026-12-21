@@ -877,7 +877,7 @@ roundToNearestMB(uint32_t in)
 static int memorystatus_cmd_increase_jetsam_task_limit(pid_t pid, uint32_t byte_increase);
 #endif
 
-int32_t max_kill_priority = JETSAM_PRIORITY_MAX;
+int32_t max_kill_priority = JETSAM_PRIORITY_BACKGROUND;
 
 #else /* CONFIG_JETSAM */
 
@@ -885,7 +885,7 @@ uint64_t memorystatus_available_pages = (uint64_t)-1;
 uint64_t memorystatus_available_pages_pressure = (uint64_t)-1;
 uint64_t memorystatus_available_pages_critical = (uint64_t)-1;
 
-int32_t max_kill_priority = JETSAM_PRIORITY_IDLE;
+int32_t max_kill_priority = JETSAM_PRIORITY_BACKGROUND;
 #endif /* CONFIG_JETSAM */
 
 #if DEVELOPMENT || DEBUG
@@ -3836,6 +3836,9 @@ memorystatus_act_aggressive(uint32_t cause, os_reason_t jetsam_reason, int *jld_
 			jld_priority_band_max = memorystatus_jld_eval_aggressive_priority_band_max;
 		}
 	}
+	if (jld_priority_band_max > max_kill_priority) {
+		jld_priority_band_max = max_kill_priority;
+	}
 
 	/* Visit elevated processes first */
 	while (elevated_bucket_count) {
@@ -4060,6 +4063,15 @@ memorystatus_thread(void *param __unused, wait_result_t wr __unused)
 			}
 
 			if (!jetsam_thread->limit_to_low_bands && memorystatus_avail_pages_below_critical()) {
+				/*
+				 * On desktop systems where max_kill_priority is capped below
+				 * JETSAM_PRIORITY_MAX or compressor/swap headroom is active,
+				 * yield cleanly instead of panicking with "no victim!".
+				 */
+				if (max_kill_priority < JETSAM_PRIORITY_MAX ||
+				    VM_CONFIG_COMPRESSOR_IS_ACTIVE) {
+					goto done;
+				}
 				/*
 				 * Still under pressure and unable to kill a process - panic
 				 */

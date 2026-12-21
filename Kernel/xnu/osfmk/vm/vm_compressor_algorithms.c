@@ -427,11 +427,9 @@ vm_compressor_algorithm(void)
 void
 vm_compressor_algorithm_init(void)
 {
-	vm_compressor_mode_t new_codec = VM_COMPRESSOR_DEFAULT_CODEC;
+	vm_compressor_mode_t new_codec = CMODE_HYB;
 
 #if defined(__arm64__)
-	new_codec = CMODE_HYB;
-
 	if (PAGE_SIZE == 16384) {
 		vmctune.lz4_threshold = 12288;
 	}
@@ -442,7 +440,6 @@ vm_compressor_algorithm_init(void)
 	    (new_codec == CMODE_LZ4) || (new_codec == CMODE_HYB)),
 	    "Invalid VM compression codec: %u", new_codec);
 
-#if defined(__arm__) || defined(__arm64__)
 	uint32_t tmpc;
 	if (PE_parse_boot_argn("-vm_compressor_wk", &tmpc, sizeof(tmpc))) {
 		new_codec = VM_COMPRESSOR_DEFAULT_CODEC;
@@ -451,5 +448,4 @@ vm_compressor_algorithm_init(void)
 	}
 
 	vm_compressor_current_codec = new_codec;
-#endif /* arm/arm64 */
 }

@@ -540,6 +540,16 @@ vm_compaction_swapper_do_init(void)
 			}
 #endif
 			vm_swapfile_close((uint64_t)pathname, vp);
+		} else {
+			/*
+			 * /private/var/vm is unavailable or read-only (e.g. live ISO).
+			 * Cleanly degrade to compressor-only mode without hanging,
+			 * panicking, or spamming swapfile creation retries.
+			 */
+			vm_compressor_mode = VM_PAGER_COMPRESSOR_NO_SWAP;
+			vm_swapfile_can_be_created = FALSE;
+			printf("vm_compressor: /private/var/vm unavailable or read-only, degrading vm_compressor_mode to %d\n",
+			    vm_compressor_mode);
 		}
 		kfree(pathname, namelen);
 
@@ -689,7 +699,8 @@ vm_swapfile_create_thread(void)
 			break;
 		}
 
-		if (compressor_store_stop_compaction == TRUE) {
+		if (compressor_store_stop_compaction == TRUE ||
+		    vm_compressor_mode != VM_PAGER_COMPRESSOR_WITH_SWAP) {
 			break;
 		}
 
@@ -1263,6 +1274,9 @@ vm_swap_create_file()
 	 * the trigger to do the init
 	 */
 	vm_compaction_swapper_do_init();
+	if (vm_compressor_mode != VM_PAGER_COMPRESSOR_WITH_SWAP) {
+		return FALSE;
+	}
 
 	/*
 	 * Any swapfile structure ready for re-use?
@@ -1303,6 +1317,10 @@ vm_swap_create_file()
 		if (swap_file_reuse == FALSE) {
 			kfree(swf->swp_path, swf->swp_pathlen);
 			kfree(swf, sizeof *swf);
+		}
+		if (vm_num_swap_files == 0) {
+			vm_compressor_mode = VM_PAGER_COMPRESSOR_NO_SWAP;
+			vm_swapfile_can_be_created = FALSE;
 		}
 		return FALSE;
 	}
