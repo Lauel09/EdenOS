@@ -29,6 +29,8 @@
 
 @class O2Shading;
 
+#define O2_GRADIENT_LUT_SIZE 1024
+
 typedef struct {
     O2Float offset;
     O2argb32f color32f;
@@ -43,11 +45,38 @@ typedef struct {
 
     size_t _numberOfColorStops;
     GradientStop *_colorStops;
+
+    O2argb8u  _lut8u[O2_GRADIENT_LUT_SIZE];
+    O2argb32f _lut32f[O2_GRADIENT_LUT_SIZE];
+    BOOL      _hasLUT;
 }
 
 O2argb32f O2PaintIntegrateColorRamp(O2Paint_ramp *self, O2Float gmin, O2Float gmax);
 O2argb32f O2PaintColorRamp(O2Paint_ramp *self, O2Float gradient, O2Float rho, int *skip);
 
 - initWithShading:(O2Shading *)shading deviceTransform:(O2AffineTransform)deviceTransform numberOfSamples:(int)numberOfSamples;
+
+- initWithStartPoint:(O2Point)startPoint
+            endPoint:(O2Point)endPoint
+         extendStart:(BOOL)extendStart
+           extendEnd:(BOOL)extendEnd
+     deviceTransform:(O2AffineTransform)deviceTransform
+           stopCount:(size_t)stopCount
+       stopLocations:(const O2Float *)locations
+          stopColors:(const O2argb32f *)unpremulColors;
+
+@end
+
+@interface O2Paint_conicGradient : O2Paint_ramp {
+    O2Point _center;
+    O2Float _angle;
+}
+
+- initWithCenter:(O2Point)center
+           angle:(O2Float)angle
+ deviceTransform:(O2AffineTransform)deviceTransform
+       stopCount:(size_t)stopCount
+   stopLocations:(const O2Float *)locations
+      stopColors:(const O2argb32f *)unpremulColors;
 
 @end

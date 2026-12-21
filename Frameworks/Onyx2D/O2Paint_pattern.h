@@ -27,12 +27,33 @@
  *-------------------------------------------------------------------*/
 
 #import <Onyx2D/O2Paint.h>
+#import <Onyx2D/O2Pattern.h>
+
+@class O2Surface;
 
 @interface O2Paint_pattern : O2Paint {
     O2Image *_image;
     O2Size _phase;
+    O2Point _boundsOrigin;
+    O2Float _xStep;
+    O2Float _yStep;
+    BOOL _isStencil;
+    O2argb32f _stencilColor;
+    O2argb8u _stencilColor8u;
 }
 
 - initWithImage:(O2Image *)image surfaceToPaintTransform:(O2AffineTransform)xform phase:(O2Size)phase;
+
+- initWithImage:(O2Image *)image
+surfaceToPatternTransform:(O2AffineTransform)surfaceToPattern
+   boundsOrigin:(O2Point)boundsOrigin
+          xStep:(O2Float)xStep
+          yStep:(O2Float)yStep
+      isStencil:(BOOL)isStencil
+   stencilColor:(O2argb32f)stencilColor;
+
+/* Thread-safe bounded tile cache keyed by O2PatternRef. */
++ (O2Surface *)cachedSurfaceForPattern:(O2PatternRef)pattern;
++ (void)cacheSurface:(O2Surface *)surface forPattern:(O2PatternRef)pattern;
 
 @end

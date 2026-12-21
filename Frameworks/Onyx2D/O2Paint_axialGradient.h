@@ -35,4 +35,13 @@
 
 - initWithShading:(O2Shading *)shading deviceTransform:(O2AffineTransform)deviceTransform;
 
+- initWithStartPoint:(O2Point)startPoint
+            endPoint:(O2Point)endPoint
+         extendStart:(BOOL)extendStart
+           extendEnd:(BOOL)extendEnd
+     deviceTransform:(O2AffineTransform)deviceTransform
+           stopCount:(size_t)stopCount
+       stopLocations:(const O2Float *)locations
+          stopColors:(const O2argb32f *)unpremulColors;
+
 @end

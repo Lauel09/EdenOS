@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2007 The Khronos Group Inc.
+ * Copyright (c) 2026 EdenOS Contributors (P8-FONT-1, P8-CG-1)
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and /or associated documentation files
@@ -37,21 +38,550 @@
 #include <string.h>
 #include FT_OUTLINE_H
 #endif
-#import "VGPath.h"
 #import <Onyx2D/O2Paint_image.h>
 #import <Onyx2D/O2Paint_color.h>
+#import <Onyx2D/O2Paint_ramp.h>
 #import <Onyx2D/O2Paint_axialGradient.h>
 #import <Onyx2D/O2Paint_radialGradient.h>
 #import <Onyx2D/O2Paint_pattern.h>
+#import <Onyx2D/O2ClipMask.h>
 #import "O2ClipState.h"
 #import "O2ClipPhase.h"
 #import <Onyx2D/O2Shading.h>
 
+#include "plutovg.h"
+#include "plutovg-ft-raster.h"
+#include "plutovg-ft-stroker.h"
+#include "plutovg-ft-math.h"
+
 #define MAX_SAMPLES     COVERAGE_MULTIPLIER
+#define O2_SPAN_CHUNK   256
 
 void O2DContextClipAndFillEdges(O2Context_builtin *self,int fillRuleMask);
 
 @implementation O2Context_builtin
+
+/* =========================================================================
+ * P8-CG-1: In-Tree PlutoVG ftgrays Analytic 256-Level AA Rasterizer &
+ * Unified Stroked-Path Outline Engine
+ * ========================================================================= */
+
+typedef struct {
+    PVG_FT_Outline outline;
+    int pointsCap;
+    int contoursCap;
+} O2FTOutlineBuf;
+
+static void O2FTOutlineInit(O2FTOutlineBuf *buf) {
+    memset(buf, 0, sizeof(*buf));
+}
+
+static void O2FTOutlineFree(O2FTOutlineBuf *buf) {
+    free(buf->outline.points);
+    free(buf->outline.tags);
+    free(buf->outline.contours);
+    free(buf->outline.contours_flag);
+    memset(buf, 0, sizeof(*buf));
+}
+
+static BOOL O2FTOutlineEnsurePoints(O2FTOutlineBuf *buf, int add) {
+    int need = buf->outline.n_points + add;
+    if (need <= buf->pointsCap)
+        return YES;
+    int newCap = (buf->pointsCap == 0) ? 64 : buf->pointsCap;
+    while (newCap < need)
+        newCap *= 2;
+    PVG_FT_Vector *np = (PVG_FT_Vector *)realloc(buf->outline.points, (size_t)newCap * sizeof(PVG_FT_Vector));
+    char *nt = (char *)realloc(buf->outline.tags, (size_t)newCap * sizeof(char));
+    if (np == NULL || nt == NULL) {
+        if (np != NULL) buf->outline.points = np;
+        if (nt != NULL) buf->outline.tags = nt;
+        return NO;
+    }
+    buf->outline.points = np;
+    buf->outline.tags = nt;
+    buf->pointsCap = newCap;
+    return YES;
+}
+
+static BOOL O2FTOutlineEnsureContours(O2FTOutlineBuf *buf, int add) {
+    int need = buf->outline.n_contours + add;
+    if (need <= buf->contoursCap)
+        return YES;
+    int newCap = (buf->contoursCap == 0) ? 16 : buf->contoursCap;
+    while (newCap < need)
+        newCap *= 2;
+    int *nc = (int *)realloc(buf->outline.contours, (size_t)newCap * sizeof(int));
+    char *nf = (char *)realloc(buf->outline.contours_flag, (size_t)newCap * sizeof(char));
+    if (nc == NULL || nf == NULL) {
+        if (nc != NULL) buf->outline.contours = nc;
+        if (nf != NULL) buf->outline.contours_flag = nf;
+        return NO;
+    }
+    buf->outline.contours = nc;
+    buf->outline.contours_flag = nf;
+    buf->contoursCap = newCap;
+    return YES;
+}
+
+static inline PVG_FT_Pos O2FTCoord(float v) {
+    /* Clamp to safe 26.6 fixed-point range to prevent overflow on extreme coords. */
+    if (!isfinite(v))
+        return 0;
+    if (v > 32767.0f) v = 32767.0f;
+    if (v < -32767.0f) v = -32767.0f;
+    return (PVG_FT_Pos)lrintf(v * 64.0f);
+}
+
+static void O2FTOutlineAddPoint(O2FTOutlineBuf *buf, float x, float y, char tag) {
+    if (!O2FTOutlineEnsurePoints(buf, 1))
+        return;
+    int idx = buf->outline.n_points++;
+    buf->outline.points[idx].x = O2FTCoord(x);
+    buf->outline.points[idx].y = O2FTCoord(y);
+    buf->outline.tags[idx] = tag;
+}
+
+static void O2FTOutlineEndContour(O2FTOutlineBuf *buf, char openFlag) {
+    if (!O2FTOutlineEnsureContours(buf, 1))
+        return;
+    int c = buf->outline.n_contours++;
+    buf->outline.contours[c] = buf->outline.n_points - 1;
+    buf->outline.contours_flag[c] = openFlag;
+}
+
+static plutovg_path_t *O2CreatePlutoVGPathFromO2Path(O2Path *path, O2AffineTransform xform) {
+    plutovg_path_t *pvg = plutovg_path_create();
+    if (pvg == NULL || path == nil)
+        return pvg;
+
+    unsigned count = O2PathNumberOfElements(path);
+    const unsigned char *elems = O2PathElements(path);
+    const O2Point *pts = O2PathPoints(path);
+    unsigned pi = 0;
+
+    for (unsigned i = 0; i < count; i++) {
+        switch ((O2PathElementType)elems[i]) {
+            case kO2PathElementMoveToPoint: {
+                O2Point p0 = O2PointApplyAffineTransform(pts[pi++], xform);
+                plutovg_path_move_to(pvg, p0.x, p0.y);
+                break;
+            }
+            case kO2PathElementAddLineToPoint: {
+                O2Point p0 = O2PointApplyAffineTransform(pts[pi++], xform);
+                plutovg_path_line_to(pvg, p0.x, p0.y);
+                break;
+            }
+            case kO2PathElementAddQuadCurveToPoint: {
+                O2Point p0 = O2PointApplyAffineTransform(pts[pi++], xform);
+                O2Point p1 = O2PointApplyAffineTransform(pts[pi++], xform);
+                plutovg_path_quad_to(pvg, p0.x, p0.y, p1.x, p1.y);
+                break;
+            }
+            case kO2PathElementAddCurveToPoint: {
+                O2Point p0 = O2PointApplyAffineTransform(pts[pi++], xform);
+                O2Point p1 = O2PointApplyAffineTransform(pts[pi++], xform);
+                O2Point p2 = O2PointApplyAffineTransform(pts[pi++], xform);
+                plutovg_path_cubic_to(pvg, p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
+                break;
+            }
+            case kO2PathElementCloseSubpath:
+                plutovg_path_close(pvg);
+                break;
+        }
+    }
+    return pvg;
+}
+
+static void O2PlutoVGPathToFTOutline(const plutovg_path_t *path, O2FTOutlineBuf *buf, BOOL evenOdd) {
+    plutovg_path_iterator_t it;
+    plutovg_path_iterator_init(&it, path);
+    plutovg_point_t pts[3];
+    int contourStart = -1;
+
+    while (plutovg_path_iterator_has_next(&it)) {
+        plutovg_path_command_t cmd = plutovg_path_iterator_next(&it, pts);
+        switch (cmd) {
+            case PLUTOVG_PATH_COMMAND_MOVE_TO:
+                if (contourStart >= 0 && buf->outline.n_points > contourStart)
+                    O2FTOutlineEndContour(buf, 1); /* open */
+                contourStart = buf->outline.n_points;
+                O2FTOutlineAddPoint(buf, pts[0].x, pts[0].y, PVG_FT_CURVE_TAG_ON);
+                break;
+            case PLUTOVG_PATH_COMMAND_LINE_TO:
+                if (contourStart < 0)
+                    contourStart = buf->outline.n_points;
+                O2FTOutlineAddPoint(buf, pts[0].x, pts[0].y, PVG_FT_CURVE_TAG_ON);
+                break;
+            case PLUTOVG_PATH_COMMAND_CUBIC_TO:
+                if (contourStart < 0)
+                    contourStart = buf->outline.n_points;
+                O2FTOutlineAddPoint(buf, pts[0].x, pts[0].y, PVG_FT_CURVE_TAG_CUBIC);
+                O2FTOutlineAddPoint(buf, pts[1].x, pts[1].y, PVG_FT_CURVE_TAG_CUBIC);
+                O2FTOutlineAddPoint(buf, pts[2].x, pts[2].y, PVG_FT_CURVE_TAG_ON);
+                break;
+            case PLUTOVG_PATH_COMMAND_CLOSE:
+                if (contourStart >= 0 && buf->outline.n_points > contourStart)
+                    O2FTOutlineEndContour(buf, 0); /* closed */
+                contourStart = -1;
+                break;
+        }
+    }
+
+    if (contourStart >= 0 && buf->outline.n_points > contourStart)
+        O2FTOutlineEndContour(buf, 1); /* open */
+
+    buf->outline.flags = evenOdd ? PVG_FT_OUTLINE_EVEN_ODD_FILL : PVG_FT_OUTLINE_NONE;
+}
+
+static BOOL O2BuildStrokedFTOutline(O2Path *basePath,
+                                    O2GState *gState,
+                                    O2AffineTransform outTransform,
+                                    O2FTOutlineBuf *outBuf) {
+    if (basePath == nil || O2PathIsEmpty(basePath) || gState->_lineWidth <= 0.0f)
+        return NO;
+
+    /* Choose a working scale so 26.6 fixed-point stroker operates at >= device resolution. */
+    float sx = hypotf(outTransform.a, outTransform.b);
+    float sy = hypotf(outTransform.c, outTransform.d);
+    float strokeScale = fmaxf(1.0f, fmaxf(sx, sy));
+
+    O2AffineTransform baseToUser = O2AffineTransformInvert(gState->_userSpaceTransform);
+    O2AffineTransform baseToWork = O2AffineTransformConcat(baseToUser, O2AffineTransformMakeScale(strokeScale, strokeScale));
+
+    plutovg_path_t *workPath = O2CreatePlutoVGPathFromO2Path(basePath, baseToWork);
+    if (workPath == NULL)
+        return NO;
+
+    plutovg_path_t *dashedPath = NULL;
+    const plutovg_path_t *srcPath = workPath;
+    if (gState->_dashLengthsCount > 0 && gState->_dashLengths != NULL) {
+        int nd = gState->_dashLengthsCount;
+        float stackDashes[32];
+        float *scaledDashes = (nd <= 32) ? stackDashes : (float *)malloc((size_t)nd * sizeof(float));
+        if (scaledDashes != NULL) {
+            float sum = 0.0f;
+            for (int i = 0; i < nd; i++) {
+                float v = gState->_dashLengths[i] * strokeScale;
+                if (v < 0.0f) v = 0.0f;
+                scaledDashes[i] = v;
+                sum += v;
+            }
+            if (sum > 1e-6f) {
+                dashedPath = plutovg_path_clone_dashed(workPath, gState->_dashPhase * strokeScale, scaledDashes, nd);
+                if (dashedPath != NULL)
+                    srcPath = dashedPath;
+            }
+            if (scaledDashes != stackDashes)
+                free(scaledDashes);
+        }
+    }
+
+    O2FTOutlineBuf workOutline;
+    O2FTOutlineInit(&workOutline);
+    O2PlutoVGPathToFTOutline(srcPath, &workOutline, NO);
+
+    if (dashedPath != NULL)
+        plutovg_path_destroy(dashedPath);
+    plutovg_path_destroy(workPath);
+
+    if (workOutline.outline.n_points == 0 || workOutline.outline.n_contours == 0) {
+        O2FTOutlineFree(&workOutline);
+        return NO;
+    }
+
+    PVG_FT_Stroker stroker = NULL;
+    if (PVG_FT_Stroker_New(&stroker) != 0 || stroker == NULL) {
+        O2FTOutlineFree(&workOutline);
+        return NO;
+    }
+
+    PVG_FT_Stroker_LineCap ftCap = PVG_FT_STROKER_LINECAP_BUTT;
+    switch (gState->_lineCap) {
+        case kO2LineCapRound:  ftCap = PVG_FT_STROKER_LINECAP_ROUND; break;
+        case kO2LineCapSquare: ftCap = PVG_FT_STROKER_LINECAP_SQUARE; break;
+        case kO2LineCapButt:
+        default:               ftCap = PVG_FT_STROKER_LINECAP_BUTT; break;
+    }
+
+    PVG_FT_Stroker_LineJoin ftJoin = PVG_FT_STROKER_LINEJOIN_MITER_FIXED;
+    switch (gState->_lineJoin) {
+        case kO2LineJoinRound: ftJoin = PVG_FT_STROKER_LINEJOIN_ROUND; break;
+        case kO2LineJoinBevel: ftJoin = PVG_FT_STROKER_LINEJOIN_BEVEL; break;
+        case kO2LineJoinMiter:
+        default:               ftJoin = PVG_FT_STROKER_LINEJOIN_MITER_FIXED; break;
+    }
+
+    PVG_FT_Fixed ftRadius = (PVG_FT_Fixed)lrintf((gState->_lineWidth * 0.5f * strokeScale) * 64.0f);
+    PVG_FT_Fixed ftMiter = (PVG_FT_Fixed)lrintf(fmaxf(gState->_miterLimit, 1.0f) * 65536.0f);
+
+    PVG_FT_Stroker_Set(stroker, ftRadius, ftCap, ftJoin, ftMiter);
+    PVG_FT_Error err = PVG_FT_Stroker_ParseOutline(stroker, &workOutline.outline);
+    O2FTOutlineFree(&workOutline);
+
+    if (err != 0) {
+        PVG_FT_Stroker_Done(stroker);
+        return NO;
+    }
+
+    PVG_FT_UInt numPoints = 0, numContours = 0;
+    PVG_FT_Stroker_GetCounts(stroker, &numPoints, &numContours);
+    if (numPoints == 0 || numContours == 0) {
+        PVG_FT_Stroker_Done(stroker);
+        return NO;
+    }
+
+    if (!O2FTOutlineEnsurePoints(outBuf, (int)numPoints) ||
+        !O2FTOutlineEnsureContours(outBuf, (int)numContours)) {
+        PVG_FT_Stroker_Done(stroker);
+        return NO;
+    }
+
+    outBuf->outline.n_points = 0;
+    outBuf->outline.n_contours = 0;
+    PVG_FT_Stroker_Export(stroker, &outBuf->outline);
+    PVG_FT_Stroker_Done(stroker);
+
+    /* Transform exported points from scaled user space to destination space. */
+    float invScale = 1.0f / (64.0f * strokeScale);
+    for (int i = 0; i < outBuf->outline.n_points; i++) {
+        float ux = (float)outBuf->outline.points[i].x * invScale;
+        float uy = (float)outBuf->outline.points[i].y * invScale;
+        O2Point dp = O2PointApplyAffineTransform(O2PointMake(ux, uy), outTransform);
+        outBuf->outline.points[i].x = O2FTCoord(dp.x);
+        outBuf->outline.points[i].y = O2FTCoord(dp.y);
+    }
+    for (int c = 0; c < outBuf->outline.n_contours; c++)
+        outBuf->outline.contours_flag[c] = 0;
+    outBuf->outline.flags = PVG_FT_OUTLINE_NONE;
+    return YES;
+}
+
+static void O2AppendFTOutlineToMutablePath(const PVG_FT_Outline *outline, O2MutablePath *dst) {
+    if (outline == NULL || dst == nil || outline->n_contours <= 0)
+        return;
+
+    const float inv64 = 1.0f / 64.0f;
+    int first = 0;
+    for (int c = 0; c < outline->n_contours; c++) {
+        int last = outline->contours[c];
+        if (last < first || last >= outline->n_points) {
+            first = last + 1;
+            continue;
+        }
+        int n = last - first + 1;
+        if (n < 2) {
+            first = last + 1;
+            continue;
+        }
+
+        O2Point startPt = O2PointMake(outline->points[first].x * inv64,
+                                      outline->points[first].y * inv64);
+        O2PathMoveToPoint(dst, NULL, startPt.x, startPt.y);
+
+        int idx = first + 1;
+        while (idx <= last) {
+            char tag = PVG_FT_CURVE_TAG(outline->tags[idx]);
+            if (tag == PVG_FT_CURVE_TAG_ON) {
+                O2Point p = O2PointMake(outline->points[idx].x * inv64,
+                                        outline->points[idx].y * inv64);
+                O2PathAddLineToPoint(dst, NULL, p.x, p.y);
+                idx++;
+            } else if (tag == PVG_FT_CURVE_TAG_CUBIC && idx + 1 <= last) {
+                O2Point c1 = O2PointMake(outline->points[idx].x * inv64,
+                                         outline->points[idx].y * inv64);
+                O2Point c2 = O2PointMake(outline->points[idx + 1].x * inv64,
+                                         outline->points[idx + 1].y * inv64);
+                O2Point endPt = (idx + 2 <= last)
+                    ? O2PointMake(outline->points[idx + 2].x * inv64,
+                                  outline->points[idx + 2].y * inv64)
+                    : startPt;
+                O2PathAddCurveToPoint(dst, NULL, c1.x, c1.y, c2.x, c2.y, endPt.x, endPt.y);
+                idx += 3;
+            } else if (tag == PVG_FT_CURVE_TAG_CONIC) {
+                O2Point ctrl = O2PointMake(outline->points[idx].x * inv64,
+                                           outline->points[idx].y * inv64);
+                O2Point endPt;
+                if (idx + 1 <= last && PVG_FT_CURVE_TAG(outline->tags[idx + 1]) == PVG_FT_CURVE_TAG_ON) {
+                    endPt = O2PointMake(outline->points[idx + 1].x * inv64,
+                                        outline->points[idx + 1].y * inv64);
+                    idx += 2;
+                } else if (idx + 1 <= last) {
+                    O2Point nextCtrl = O2PointMake(outline->points[idx + 1].x * inv64,
+                                                   outline->points[idx + 1].y * inv64);
+                    endPt = O2PointMake(0.5f * (ctrl.x + nextCtrl.x), 0.5f * (ctrl.y + nextCtrl.y));
+                    idx += 1;
+                } else {
+                    endPt = startPt;
+                    idx += 1;
+                }
+                O2PathAddQuadCurveToPoint(dst, NULL, ctrl.x, ctrl.y, endPt.x, endPt.y);
+            } else {
+                idx++;
+            }
+        }
+        O2PathCloseSubpath(dst);
+        first = last + 1;
+    }
+}
+
+typedef struct {
+    O2Context_builtin *context;
+    O2Surface         *surface;
+    O2ClipMask        *clipMask;
+    O2Paint           *paint;
+    BOOL               alias;
+} O2FTDrawSpanContext;
+
+static void O2FTDrawSpanCallback(int count, const PVG_FT_Span *spans, void *user) {
+    O2FTDrawSpanContext *ctx = (O2FTDrawSpanContext *)user;
+    O2Context_builtin *self = ctx->context;
+    O2Surface *surface = ctx->surface;
+    O2ClipMask *clipMask = ctx->clipMask;
+    O2Paint *paint = ctx->paint;
+    BOOL alias = ctx->alias;
+
+    for (int i = 0; i < count; i++) {
+        uint8_t rawCov = spans[i].coverage;
+        if (rawCov == 0)
+            continue;
+        if (alias) {
+            if (rawCov < 128)
+                continue;
+            rawCov = 255;
+        }
+        /* Map ftgrays 0..255 coverage to Onyx2D 0..256 coverage (255 -> 256). */
+        int cov256 = (int)rawCov + (rawCov >> 7);
+        self->_writeCoverageFunction(surface, (O2Surface *)clipMask, paint,
+                                     spans[i].x, spans[i].y, cov256, spans[i].len,
+                                     self->_blendFunction);
+    }
+}
+
+typedef struct {
+    O2ClipMask *clipMask;
+    BOOL        alias;
+} O2FTClipSpanContext;
+
+static void O2FTClipSpanCallback(int count, const PVG_FT_Span *spans, void *user) {
+    O2FTClipSpanContext *ctx = (O2FTClipSpanContext *)user;
+    O2ClipMask *mask = ctx->clipMask;
+    BOOL alias = ctx->alias;
+    for (int i = 0; i < count; i++) {
+        uint8_t cov = spans[i].coverage;
+        if (cov == 0)
+            continue;
+        if (alias) {
+            if (cov < 128)
+                continue;
+            cov = 255;
+        }
+        O2ClipMaskAppendSpan(mask, spans[i].x, spans[i].y, spans[i].len, cov);
+    }
+}
+
+static void O2RasterizeFTOutline(O2Context_builtin *self, PVG_FT_Outline *outline) {
+    if (self->_clipIsEmpty || self->_vpwidth <= 0 || self->_vpheight <= 0)
+        return;
+    if (outline == NULL || outline->n_points == 0 || outline->n_contours == 0)
+        return;
+
+    O2Surface *surface = ([self->_layerStack count] > 0)
+        ? O2LayerGetSurface([self->_layerStack lastObject])
+        : self->_surface;
+
+    O2FTDrawSpanContext spanCtx;
+    spanCtx.context = self;
+    spanCtx.surface = surface;
+    spanCtx.clipMask = self->_clipMask;
+    spanCtx.paint = self->_paint;
+    spanCtx.alias = (self->alias != 0);
+
+    PVG_FT_Raster_Params params;
+    memset(&params, 0, sizeof(params));
+    params.source = outline;
+    params.flags = PVG_FT_RASTER_FLAG_DIRECT | PVG_FT_RASTER_FLAG_AA | PVG_FT_RASTER_FLAG_CLIP;
+    params.gray_spans = O2FTDrawSpanCallback;
+    params.user = &spanCtx;
+    params.clip_box.xMin = self->_vpx;
+    params.clip_box.yMin = self->_vpy;
+    params.clip_box.xMax = self->_vpx + self->_vpwidth;
+    params.clip_box.yMax = self->_vpy + self->_vpheight;
+
+    PVG_FT_Raster_Render(&params);
+}
+
+static void O2FillViewportWithCurrentPaint(O2Context_builtin *self) {
+    if (self->_clipIsEmpty || self->_vpwidth <= 0 || self->_vpheight <= 0)
+        return;
+
+    O2Surface *surface = ([self->_layerStack count] > 0)
+        ? O2LayerGetSurface([self->_layerStack lastObject])
+        : self->_surface;
+
+    int x0 = self->_vpx;
+    int y0 = self->_vpy;
+    int w = self->_vpwidth;
+    int y1 = y0 + self->_vpheight;
+
+    for (int y = y0; y < y1; y++) {
+        self->_writeCoverageFunction(surface, (O2Surface *)self->_clipMask, self->_paint,
+                                     x0, y, 256, w, self->_blendFunction);
+    }
+}
+
+static BOOL O2TryFastFillAxisAlignedRect(O2Context_builtin *self, O2Path *path, O2AffineTransform xform) {
+    /* Only bypass full rasterization when transform is axis-aligned (no rotation/shear). */
+    if (fabsf(xform.b) > 1e-5f || fabsf(xform.c) > 1e-5f)
+        return NO;
+
+    O2Rect r;
+    if (!O2PathIsRect(path, &r))
+        return NO;
+
+    O2Point p0 = O2PointApplyAffineTransform(r.origin, xform);
+    O2Point p1 = O2PointApplyAffineTransform(O2PointMake(r.origin.x + r.size.width, r.origin.y + r.size.height), xform);
+
+    float fx0 = fminf(p0.x, p1.x);
+    float fx1 = fmaxf(p0.x, p1.x);
+    float fy0 = fminf(p0.y, p1.y);
+    float fy1 = fmaxf(p0.y, p1.y);
+
+    if (!self->alias) {
+        /* Require integer device coordinates for exact AA-equivalent fast bypass. */
+        if (fabsf(fx0 - roundf(fx0)) > 1e-4f || fabsf(fx1 - roundf(fx1)) > 1e-4f ||
+            fabsf(fy0 - roundf(fy0)) > 1e-4f || fabsf(fy1 - roundf(fy1)) > 1e-4f)
+            return NO;
+    }
+
+    int ix0 = (int)lrintf(fx0);
+    int ix1 = (int)lrintf(fx1);
+    int iy0 = (int)lrintf(fy0);
+    int iy1 = (int)lrintf(fy1);
+
+    int vx0 = self->_vpx;
+    int vy0 = self->_vpy;
+    int vx1 = vx0 + self->_vpwidth;
+    int vy1 = vy0 + self->_vpheight;
+
+    if (ix0 < vx0) ix0 = vx0;
+    if (iy0 < vy0) iy0 = vy0;
+    if (ix1 > vx1) ix1 = vx1;
+    if (iy1 > vy1) iy1 = vy1;
+    if (ix0 >= ix1 || iy0 >= iy1)
+        return YES;
+
+    O2Surface *surface = ([self->_layerStack count] > 0)
+        ? O2LayerGetSurface([self->_layerStack lastObject])
+        : self->_surface;
+    int len = ix1 - ix0;
+
+    for (int y = iy0; y < iy1; y++) {
+        self->_writeCoverageFunction(surface, (O2Surface *)self->_clipMask, self->_paint,
+                                     ix0, y, 256, len, self->_blendFunction);
+    }
+    return YES;
+}
 
 +(BOOL)canInitBitmap {
    return YES;
@@ -67,25 +597,23 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self,int fillRuleMask);
 }
 
 -(void)reallocateForSurface {
-   size_t width=O2ImageGetWidth(_surface);
-   
-   if(self->_winding!=NULL)
+   /* Analytic PlutoVG ftgrays rasterizer needs no per-surface Hammersley winding buffers. */
+   if(self->_winding!=NULL){
     free(self->_winding);
-    // +1 is so we can modify the the next winding value without a bounds check
-    self->_winding=calloc((width*MAX_SAMPLES)+1,sizeof(int));
-   if(self->_increase!=NULL)
+    self->_winding=NULL;
+   }
+   if(self->_increase!=NULL){
     free(self->_increase);
-    self->_increase=malloc(width*sizeof(int));
-    int i;
-    for(i=0;i<width;i++)
-     self->_increase[i]=INT_MAX;
+    self->_increase=NULL;
+   }
 }
-
 
 -initWithSurface:(O2Surface *)surface flipped:(BOOL)flipped {
    [super initWithSurface:surface flipped:flipped];
         
    _clipContext=nil;
+   _clipMask=nil;
+   _clipIsEmpty=NO;
    
    O2PaintRef paint=[[O2Paint_color alloc] initWithGray:0 alpha:1 surfaceToPaintTransform:O2AffineTransformIdentity];
 
@@ -96,17 +624,19 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self,int fillRuleMask);
    _vpwidth=self->_vpheight=0;
    
    _edgeCount=0;
-   _edgeCapacity=256;
-   _edges=NSZoneMalloc(NULL,self->_edgeCapacity*sizeof(Edge *));
-   _sortCache=NSZoneMalloc(NULL,(self->_edgeCapacity/2 + 1)*sizeof(Edge *));
+   _edgeCapacity=0;
+   _edges=NULL;
+   _sortCache=NULL;
+   _winding=NULL;
+   _increase=NULL;
    
    sampleSizeShift=0;
    numSamples=0;
    samplesWeight=0;
-   samplesX=NSZoneMalloc(NULL,MAX_SAMPLES*sizeof(O2Float));
+   samplesX=NULL;
+   alias=0;
 
-   O2RasterizerSetViewport(self,0,0,O2ImageGetWidth(_surface),O2ImageGetHeight(_surface));
-   [self reallocateForSurface];
+   O2RasterizerSetViewport(self,0,0,(int)O2ImageGetWidth(_surface),(int)O2ImageGetHeight(_surface));
    return self;
 }
 
@@ -127,19 +657,18 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self,int fillRuleMask);
 
 -(void)dealloc {
    [_clipContext release];
+   [_clipMask release];
    [_paint release];
    
    if(_edges!=NULL){
     int i;
     for(i=0;i<_edgeCount;i++)
      NSZoneFree(NULL,_edges[i]);
-
     NSZoneFree(NULL,_edges);
    }
    if(_sortCache!=NULL)
     NSZoneFree(NULL,_sortCache);
-
-   if(_winding!=NULL) 
+   if(_winding!=NULL)
     free(_winding);
    if(_increase!=NULL)
     free(_increase);
@@ -156,7 +685,7 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self,int fillRuleMask);
 -(void)setWidth:(size_t)width height:(size_t)height reallocateOnlyIfRequired:(BOOL)roir {
    [_surface setWidth:width height:height reallocateOnlyIfRequired:roir];
    [self reallocateForSurface];
-   O2RasterizerSetViewport(self,0,0,O2ImageGetWidth(_surface),O2ImageGetHeight(_surface));
+   O2RasterizerSetViewport(self,0,0,(int)O2ImageGetWidth(_surface),(int)O2ImageGetHeight(_surface));
    O2AffineTransform flip={1,0,0,-1,0,O2ImageGetHeight(_surface)};
    O2GStateSetDeviceSpaceCTM(O2ContextCurrentGState(self),flip);
 }
@@ -180,11 +709,6 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self,int fillRuleMask);
    O2LayerRelease(layer);
    O2ContextSaveGState(self);
 	
-	/**
-	 * From Cocoa doc :
-	 * graphics state parameters remain unchanged except for alpha (which is set to 1), shadow (which is turned off), blend mode (which is set to normal), 
-	 * and other parameters that affect the final composite.
-	 */
 	O2GStateSetBlendMode(O2ContextCurrentGState(self), kO2BlendModeNormal);
 	[O2ContextCurrentGState(self) setShadowOffset:O2SizeZero blur:0. color:nil];
 	O2GStateSetAlpha(O2ContextCurrentGState(self), 1.);
@@ -196,9 +720,6 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self,int fillRuleMask);
    O2ContextClipToRect(self,rect);
 }
 
-/* Hard shadow (blur 0): tint the layer by the shadow colour and let the
-   caller draw it at the offset.  The host draws a sharp shadow here (F67
-   probe), not a Gaussian one. */
 static void O2CompositeHardShadow(O2Surface *dst,O2Surface *src,O2ColorRef color) {
    size_t width=O2ImageGetWidth(src),height=O2ImageGetHeight(src);
    size_t count=O2ColorGetNumberOfComponents(color);
@@ -247,6 +768,7 @@ static void O2CompositeHardShadow(O2Surface *dst,O2Surface *src,O2ColorRef color
     O2SurfaceGaussianBlur(shadow,O2LayerGetSurface(layer),kernel,shadowColor);
     O2ContextDrawImage(self,O2RectMake(shadowOffset.width,shadowOffset.height,size.width,size.height),shadow);
     O2ContextRestoreGState(self);
+    [shadow release];
     O2GaussianKernelRelease(kernel);
     O2ColorRelease(shadowColor);
    }
@@ -260,6 +782,7 @@ static void O2CompositeHardShadow(O2Surface *dst,O2Surface *src,O2ColorRef color
     O2CompositeHardShadow(shadow,O2LayerGetSurface(layer),shadowColor);
     O2ContextDrawImage(self,O2RectMake(shadowOffset.width,shadowOffset.height,size.width,size.height),shadow);
     O2ContextRestoreGState(self);
+    [shadow release];
     O2ColorRelease(shadowColor);
    }
 
@@ -272,21 +795,46 @@ static void O2CompositeHardShadow(O2Surface *dst,O2Surface *src,O2ColorRef color
 }
 
 void O2ContextDeviceClipReset_builtin(O2Context_builtin *self){
-   O2RasterizerSetViewport(self,0,0,O2ImageGetWidth(self->_surface),O2ImageGetHeight(self->_surface));
+   O2RasterizerSetViewport(self,0,0,(int)O2ImageGetWidth(self->_surface),(int)O2ImageGetHeight(self->_surface));
+}
+
+ONYX2D_STATIC void O2ContextClipViewportToRect(O2Context_builtin *self, O2Rect rect) {
+   int vx0 = self->_vpx;
+   int vy0 = self->_vpy;
+   int vx1 = vx0 + self->_vpwidth;
+   int vy1 = vy0 + self->_vpheight;
+
+   float fx0 = fminf(rect.origin.x, rect.origin.x + rect.size.width);
+   float fx1 = fmaxf(rect.origin.x, rect.origin.x + rect.size.width);
+   float fy0 = fminf(rect.origin.y, rect.origin.y + rect.size.height);
+   float fy1 = fmaxf(rect.origin.y, rect.origin.y + rect.size.height);
+
+   int rx0 = (int)floorf(fx0);
+   int ry0 = (int)floorf(fy0);
+   int rx1 = (int)ceilf(fx1);
+   int ry1 = (int)ceilf(fy1);
+
+   if (rx0 > vx0) vx0 = rx0;
+   if (ry0 > vy0) vy0 = ry0;
+   if (rx1 < vx1) vx1 = rx1;
+   if (ry1 < vy1) vy1 = ry1;
+
+   if (vx1 <= vx0 || vy1 <= vy0) {
+    self->_vpx = 0;
+    self->_vpy = 0;
+    self->_vpwidth = 0;
+    self->_vpheight = 0;
+   } else {
+    self->_vpx = vx0;
+    self->_vpy = vy0;
+    self->_vpwidth = vx1 - vx0;
+    self->_vpheight = vy1 - vy0;
+   }
 }
 
 ONYX2D_STATIC void O2ContextClipViewportToPath(O2Context_builtin *self,O2Path *path) {
-   O2Rect viewport=O2RectMake(self->_vpx,self->_vpy,self->_vpwidth,self->_vpheight);
-   O2Rect rect=O2PathGetBoundingBox(path);
-    
-   rect=O2RectIntegral(rect);
-    
-   viewport=O2RectIntersection(viewport,rect);
-
-   self->_vpx=viewport.origin.x;
-   self->_vpy=viewport.origin.y;
-   self->_vpwidth=viewport.size.width;
-   self->_vpheight=viewport.size.height;
+   O2Rect rect = O2PathGetBoundingBox(path);
+   O2ContextClipViewportToRect(self, rect);
 }
 
 void O2ContextDeviceClipToNonZeroPath_builtin(O2Context_builtin *self,O2Path *path){
@@ -314,149 +862,198 @@ static uint8_t O2SampleMaskGray(O2Image *image,int x,int y) {
    return value;
 }
 
-static void O2RenderClipMaskSurface(O2Surface *surface,O2Image *mask,O2Rect rect,O2AffineTransform transform) {
-   size_t width=O2ImageGetWidth(surface),height=O2ImageGetHeight(surface);
+static void O2RenderImageMaskToClipMask(O2ClipMask *clipMask, O2Image *mask, O2Rect rect, O2AffineTransform transform,
+                                        int vx0, int vy0, int vw, int vh) {
    int imageWidth=(int)O2ImageGetWidth(mask),imageHeight=(int)O2ImageGetHeight(mask);
-   O2AffineTransform inverse=O2AffineTransformInvert(transform);
-   O2argb8u *row=__builtin_alloca(width*sizeof(O2argb8u));
-   size_t x,y;
-
-   if(imageWidth<=0 || imageHeight<=0 || rect.size.width<=0 || rect.size.height<=0)
+   if(imageWidth<=0 || imageHeight<=0 || rect.size.width<=0 || rect.size.height<=0 || vw<=0 || vh<=0)
     return;
 
-   for(y=0;y<height;y++){
-    for(x=0;x<width;x++){
+   O2AffineTransform inverse=O2AffineTransformInvert(transform);
+   int vx1=vx0+vw;
+   int vy1=vy0+vh;
+
+   for(int y=vy0;y<vy1;y++){
+    for(int x=vx0;x<vx1;x++){
      O2Point userPoint=O2PointApplyAffineTransform(O2PointMake((O2Float)x+0.5f,(O2Float)y+0.5f),inverse);
-     double fx,fy;
-     int x0,y0;
-     double tx,ty,top,bottom,value;
-     uint8_t gray;
-
      if(userPoint.x<(double)rect.origin.x || userPoint.x>=(double)(rect.origin.x+rect.size.width) ||
-        userPoint.y<(double)rect.origin.y || userPoint.y>=(double)(rect.origin.y+rect.size.height)){
-      row[x].a=0; row[x].r=0; row[x].g=0; row[x].b=0;
+        userPoint.y<(double)rect.origin.y || userPoint.y>=(double)(rect.origin.y+rect.size.height))
       continue;
-     }
-     fx=((double)userPoint.x-(double)rect.origin.x)/(double)rect.size.width*(double)imageWidth-0.5;
-     fy=(double)imageHeight-1.0-(((double)userPoint.y-(double)rect.origin.y)/(double)rect.size.height*(double)imageHeight-0.5);
-     x0=(int)floor(fx);y0=(int)floor(fy);
-     tx=fx-(double)x0;ty=fy-(double)y0;
-     top=(double)O2SampleMaskGray(mask,x0,y0)*(1.0-tx)+(double)O2SampleMaskGray(mask,x0+1,y0)*tx;
-     bottom=(double)O2SampleMaskGray(mask,x0,y0+1)*(1.0-tx)+(double)O2SampleMaskGray(mask,x0+1,y0+1)*tx;
-     value=top*(1.0-ty)+bottom*ty;
-     gray=(uint8_t)(value+0.5);
 
-     row[x].a=gray; row[x].r=gray; row[x].g=gray; row[x].b=gray;
+     double fx=((double)userPoint.x-(double)rect.origin.x)/(double)rect.size.width*(double)imageWidth-0.5;
+     double fy=(double)imageHeight-1.0-(((double)userPoint.y-(double)rect.origin.y)/(double)rect.size.height*(double)imageHeight-0.5);
+     int x0=(int)floor(fx),y0=(int)floor(fy);
+     double tx=fx-(double)x0,ty=fy-(double)y0;
+     double top=(double)O2SampleMaskGray(mask,x0,y0)*(1.0-tx)+(double)O2SampleMaskGray(mask,x0+1,y0)*tx;
+     double bottom=(double)O2SampleMaskGray(mask,x0,y0+1)*(1.0-tx)+(double)O2SampleMaskGray(mask,x0+1,y0+1)*tx;
+     uint8_t gray=(uint8_t)(top*(1.0-ty)+bottom*ty+0.5);
+     if(gray>0)
+      O2ClipMaskAppendSpan(clipMask,x,y,1,gray);
     }
-    O2SurfaceWriteSpan_argb8u_PRE(surface,0,(int)y,row,(int)width);
    }
+}
+
+static inline BOOL O2RectIsIntegerAligned(O2Rect r) {
+   return (fabsf(r.origin.x - roundf(r.origin.x)) < 1e-4f &&
+           fabsf(r.origin.y - roundf(r.origin.y)) < 1e-4f &&
+           fabsf(r.size.width - roundf(r.size.width)) < 1e-4f &&
+           fabsf(r.size.height - roundf(r.size.height)) < 1e-4f);
 }
 
 -(void)clipToState:(O2ClipState *)clipState {
    O2GState *gState=O2ContextCurrentGState(self);
-   NSArray *phases=[O2GStateClipState(gState) clipPhases];
-   int      i,count=[phases count];
-
-   O2ContextDeviceClipReset_builtin(self);
-
-   for(i=0;i<count;i++){
-    O2ClipPhase *phase=[phases objectAtIndex:i];
-    O2Path       *path;
-
-    switch(O2ClipPhasePhaseType(phase)){
-
-     case O2ClipPhaseNonZeroPath:;
-      path=O2ClipPhaseObject(phase);
-   O2ContextDeviceClipToNonZeroPath_builtin(self,path);
-      break;
-
-     case O2ClipPhaseEOPath:;
-      path=O2ClipPhaseObject(phase);
-   O2ContextDeviceClipToEvenOddPath_builtin(self,path);
-      break;
-
-     case O2ClipPhaseMask:
-      break;
-}
-
-   }
+   O2ClipState *state=(clipState!=nil)?clipState:O2GStateClipState(gState);
+   NSArray *phases=[state clipPhases];
+   NSUInteger count=[phases count];
 
    [_clipContext release];
    _clipContext=nil;
-   if(count>0){
-    O2Surface *maskSurface=[self createSurfaceWithWidth:O2ImageGetWidth(_surface) height:O2ImageGetHeight(_surface)];
-    size_t mw=O2ImageGetWidth(_surface), mh=O2ImageGetHeight(_surface);
+   [_clipMask release];
+   _clipMask=nil;
+   _clipIsEmpty=NO;
 
-    _clipContext=[[O2Context_builtin alloc] initWithSurface:maskSurface flipped:YES];
-    [maskSurface release];
-    for(i=0;i<count;i++){
-     O2ClipPhase *phase=[phases objectAtIndex:i];
+   O2ContextDeviceClipReset_builtin(self);
 
-     if(O2ClipPhasePhaseType(phase)==O2ClipPhaseMask){
-      O2Surface *phaseSurface=[self createSurfaceWithWidth:mw height:mh];
-      O2argb8u *phBuf=__builtin_alloca(mw*sizeof(O2argb8u));
-      O2argb8u *outBuf=__builtin_alloca(mw*sizeof(O2argb8u));
-      size_t x,y;
+   if(count==0)
+    return;
 
-      O2RenderClipMaskSurface(phaseSurface,(O2Image *)O2ClipPhaseObject(phase),O2ClipPhaseRect(phase),O2ClipPhaseTransform(phase));
-      for(y=0;y<mh;y++){
-       O2argb8u *ph=phaseSurface->_read_argb8u(phaseSurface,0,(int)y,phBuf,(int)mw);
-       O2argb8u *msk=maskSurface->_read_argb8u(maskSurface,0,(int)y,outBuf,(int)mw);
+   BOOL shouldAA = O2ContextAllowsAntialiasing(self) && gState->_shouldAntialias;
+   BOOL needsMask = NO;
 
-       if(ph==NULL) ph=phBuf;
-       if(msk==NULL) msk=outBuf;
-       for(x=0;x<mw;x++){
-        unsigned a=(i==0)?(unsigned)ph[x].a:(unsigned)((unsigned)msk[x].a*ph[x].a/255);
-
-        outBuf[x].a=a; outBuf[x].r=a; outBuf[x].g=a; outBuf[x].b=a;
-       }
-       O2SurfaceWriteSpan_argb8u_PRE(maskSurface,0,(int)y,outBuf,(int)mw);
+   /* Pass 1: Tighten device viewport across all clip phases and determine Tier 0 vs Tier 1. */
+   for(NSUInteger i=0;i<count;i++){
+    O2ClipPhase *phase=[phases objectAtIndex:i];
+    switch(O2ClipPhasePhaseType(phase)){
+     case O2ClipPhaseNonZeroPath:
+     case O2ClipPhaseEOPath: {
+      O2Path *path=O2ClipPhaseObject(phase);
+      O2Rect r;
+      if(O2PathIsRect(path,&r)){
+       O2ContextClipViewportToRect(self,r);
+       if(shouldAA && !O2RectIsIntegerAligned(r))
+        needsMask=YES;
+      } else {
+       O2ContextClipViewportToPath(self,path);
+       needsMask=YES;
       }
-      [phaseSurface release];
-      continue;
+      break;
      }
-
-     O2Context_builtin *targetCtx=_clipContext;
-     O2Surface *targetSurface=maskSurface;
-
-     if(i>0){
-      O2Surface *phaseSurface=[self createSurfaceWithWidth:mw height:mh];
-
-      targetCtx=[[O2Context_builtin alloc] initWithSurface:phaseSurface flipped:YES];
-      [phaseSurface release];
-      targetSurface=phaseSurface;
-     }
-     O2ContextSetShouldAntialias(targetCtx,O2ContextCurrentGState(self)->_shouldAntialias);
-     O2ContextSetRGBFillColor(targetCtx,1,1,1,1);
-     O2ContextSetBlendMode(targetCtx,kO2BlendModeNormal);
-     O2ContextAddPath(targetCtx,O2ClipPhaseObject(phase));
-     if(O2ClipPhasePhaseType(phase)==O2ClipPhaseEOPath)
-      O2ContextEOFillPath(targetCtx);
-     else
-      O2ContextFillPath(targetCtx);
-     if(i>0){
-      size_t x,y;
-      O2argb8u *mskBuf=__builtin_alloca(mw*sizeof(O2argb8u));
-      O2argb8u *phBuf=__builtin_alloca(mw*sizeof(O2argb8u));
-      O2argb8u *outBuf=__builtin_alloca(mw*sizeof(O2argb8u));
-
-      for(y=0;y<mh;y++){
-       O2argb8u *msk=maskSurface->_read_argb8u(maskSurface,0,y,mskBuf,mw);
-       O2argb8u *ph=targetSurface->_read_argb8u(targetSurface,0,y,phBuf,mw);
-
-       if(msk==NULL) msk=mskBuf;
-       if(ph==NULL) ph=phBuf;
-       for(x=0;x<mw;x++){
-        unsigned a=(unsigned)((unsigned)msk[x].a*ph[x].a/255);
-
-        outBuf[x].a=a; outBuf[x].r=a; outBuf[x].g=a; outBuf[x].b=a;
-       }
-       O2SurfaceWriteSpan_argb8u_PRE(maskSurface,0,y,outBuf,mw);
-      }
-      [targetCtx release];
+     case O2ClipPhaseMask: {
+      needsMask=YES;
+      break;
      }
     }
+    if(_vpwidth<=0 || _vpheight<=0){
+     _clipIsEmpty=YES;
+     return;
+    }
    }
+
+   /* Tier 0 (Rect-Clip Fast Path): ZERO clip mask memory allocated! */
+   if(!needsMask)
+    return;
+
+   /* Tier 1 (Compact 8-Bit RLE O2ClipMask): intersect non-trivial clip phases in tight viewport. */
+   for(NSUInteger i=0;i<count;i++){
+    O2ClipPhase *phase=[phases objectAtIndex:i];
+    O2ClipPhaseType ptype=O2ClipPhasePhaseType(phase);
+
+    if(ptype==O2ClipPhaseNonZeroPath || ptype==O2ClipPhaseEOPath){
+     O2Path *path=O2ClipPhaseObject(phase);
+     O2Rect r;
+     /* Skip integer-aligned rect phases already enforced exactly by the viewport. */
+     if(O2PathIsRect(path,&r) && (!shouldAA || O2RectIsIntegerAligned(r)))
+      continue;
+
+     O2ClipMask *phaseMask=[[O2ClipMask alloc] initWithBoundsX:_vpx y:_vpy width:_vpwidth height:_vpheight];
+     plutovg_path_t *pvg=O2CreatePlutoVGPathFromO2Path(path,O2AffineTransformIdentity);
+     if(pvg!=NULL){
+      O2FTOutlineBuf obuf;
+      O2FTOutlineInit(&obuf);
+      O2PlutoVGPathToFTOutline(pvg,&obuf,(ptype==O2ClipPhaseEOPath));
+      plutovg_path_destroy(pvg);
+
+      if(obuf.outline.n_points>0 && obuf.outline.n_contours>0){
+       O2FTClipSpanContext cctx;
+       cctx.clipMask=phaseMask;
+       cctx.alias=!shouldAA;
+
+       PVG_FT_Raster_Params params;
+       memset(&params,0,sizeof(params));
+       params.source=&obuf.outline;
+       params.flags=PVG_FT_RASTER_FLAG_DIRECT|PVG_FT_RASTER_FLAG_AA|PVG_FT_RASTER_FLAG_CLIP;
+       params.gray_spans=O2FTClipSpanCallback;
+       params.user=&cctx;
+       params.clip_box.xMin=_vpx;
+       params.clip_box.yMin=_vpy;
+       params.clip_box.xMax=_vpx+_vpwidth;
+       params.clip_box.yMax=_vpy+_vpheight;
+       PVG_FT_Raster_Render(&params);
+      }
+      O2FTOutlineFree(&obuf);
+     }
+     O2ClipMaskFinalizeAndTighten(phaseMask);
+
+     if(_clipMask==nil){
+      _clipMask=phaseMask;
+     } else {
+      O2ClipMaskIntersectWithMask(_clipMask,phaseMask);
+      [phaseMask release];
+     }
+    } else if(ptype==O2ClipPhaseMask){
+     O2ClipMask *phaseMask=[[O2ClipMask alloc] initWithBoundsX:_vpx y:_vpy width:_vpwidth height:_vpheight];
+     O2RenderImageMaskToClipMask(phaseMask,(O2Image *)O2ClipPhaseObject(phase),
+                                 O2ClipPhaseRect(phase),O2ClipPhaseTransform(phase),
+                                 _vpx,_vpy,_vpwidth,_vpheight);
+     O2ClipMaskFinalizeAndTighten(phaseMask);
+
+     if(_clipMask==nil){
+      _clipMask=phaseMask;
+     } else {
+      O2ClipMaskIntersectWithMask(_clipMask,phaseMask);
+      [phaseMask release];
+     }
+    }
+
+    if(O2ClipMaskIsEmpty(_clipMask)){
+     [_clipMask release];
+     _clipMask=nil;
+     _vpwidth=0;
+     _vpheight=0;
+     _clipIsEmpty=YES;
+     return;
+    }
+
+    /* Tighten viewport to active RLE mask bounds for subsequent phases & draws. */
+    _vpx=_clipMask->_x;
+    _vpy=_clipMask->_y;
+    _vpwidth=_clipMask->_width;
+    _vpheight=_clipMask->_height;
+   }
+}
+
+ONYX2D_STATIC O2argb32f O2ExtractUnpremulColor32f(O2ColorRef color, O2ColorSpaceRef surfaceSpace) {
+   if(color==nil)
+    return O2argb32fInit(0,0,0,1);
+   size_t count=O2ColorGetNumberOfComponents(color);
+   const float *components=O2ColorGetComponents(color);
+   O2Float converted[8];
+
+   if(surfaceSpace!=NULL &&
+      O2ColorSpaceConvertComponents(O2ColorGetColorSpace(color),components,count,surfaceSpace,converted,8)){
+    BOOL hasAlpha=count>O2ColorSpaceGetNumberOfComponents(O2ColorGetColorSpace(color));
+    components=converted;
+    count=O2ColorSpaceGetNumberOfComponents(surfaceSpace)+(hasAlpha?1:0);
+   }
+   if(count==2)
+    return O2argb32fInit(components[0],components[0],components[0],components[1]);
+   if(count==4)
+    return O2argb32fInit(components[0],components[1],components[2],components[3]);
+   if(count==5)
+    return O2argb32fInit((1.0f-components[0])*(1.0f-components[3]),
+                         (1.0f-components[1])*(1.0f-components[3]),
+                         (1.0f-components[2])*(1.0f-components[3]),
+                         components[4]);
+   return O2argb32fInit(0,0,0,1);
 }
 
 ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self,O2ColorRef color,O2AffineTransform surfaceToPaintMatrix){
@@ -465,27 +1062,59 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self,O2ColorRef color,O
    
    if(pattern!=NULL){
     O2GState        *gState=O2ContextCurrentGState(self);
-    O2Size           size=[pattern bounds].size;
-    O2Surface       *surface=[self createSurfaceWithWidth:size.width height:size.height];
-    O2BitmapContext *context=[[object_getClass(self) alloc] initWithSurface:surface flipped:NO];
+    O2Rect           bounds=[pattern bounds];
+    O2Float          bx=floorf(bounds.origin.x);
+    O2Float          by=floorf(bounds.origin.y);
+    int              bw=(int)ceilf(bounds.origin.x+bounds.size.width)-(int)bx;
+    int              bh=(int)ceilf(bounds.origin.y+bounds.size.height)-(int)by;
+    if(bw<1) bw=1;
+    if(bh<1) bh=1;
+    if(bw>4096) bw=4096;
+    if(bh>4096) bh=4096;
 
-    O2ContextClearRect(context,O2RectMake(0,0,size.width,size.height));
-// do save/restore? probably pointless
-    if(![pattern isColored]){
+    /* Look up cached pattern tile surface before invoking pattern callback. */
+    O2Surface *surface=[O2Paint_pattern cachedSurfaceForPattern:pattern];
+    if(surface==nil){
+     surface=[self createSurfaceWithWidth:(size_t)bw height:(size_t)bh];
+     O2BitmapContext *context=[[object_getClass(self) alloc] initWithSurface:surface flipped:NO];
+     O2ContextClearRect(context,O2RectMake(0,0,(O2Float)bw,(O2Float)bh));
+     if(bx!=0.0f || by!=0.0f)
+      O2ContextTranslateCTM(context,-bx,-by);
+     if(![pattern isColored]){
+      /* Render stencil alpha with opaque white default; O2Paint_pattern tints alpha. */
+      O2ContextSetRGBFillColor(context,1,1,1,1);
+      O2ContextSetRGBStrokeColor(context,1,1,1,1);
+     }
+     [pattern drawInContext:context];
+     O2ContextRelease(context);
+     [O2Paint_pattern cacheSurface:surface forPattern:pattern];
+    }
+
+    /* Pattern matrix maps pattern space -> base/user space, shifted by pattern phase,
+       then mapped to device surface via gState->_deviceSpaceTransform. */
+    O2Size phase=O2GStatePatternPhase(gState);
+    O2AffineTransform p2u=O2AffineTransformConcat([pattern matrix],O2AffineTransformMakeTranslation(phase.width,phase.height));
+    O2AffineTransform p2s=O2AffineTransformConcat(p2u,gState->_deviceSpaceTransform);
+    O2AffineTransform s2p=O2AffineTransformInvert(p2s);
+
+    BOOL isStencil=![pattern isColored];
+    O2argb32f stencilColor=O2argb32fInit(1,1,1,1);
+    if(isStencil){
      O2ColorSpaceRef base=[O2ColorGetColorSpace(color) baseColorSpace];
-
      if(base!=NULL){
       O2ColorRef baseColor=O2ColorCreate(base,O2ColorGetComponents(color));
-
-      O2ContextSetFillColorWithColor(context,baseColor);
+      stencilColor=O2ExtractUnpremulColor32f(baseColor,O2ImageGetColorSpace([(O2BitmapContext *)self surface]));
       O2ColorRelease(baseColor);
      }
     }
-    [pattern drawInContext:context];
-    
-    result=[[O2Paint_pattern alloc] initWithImage:surface surfaceToPaintTransform:surfaceToPaintMatrix phase:O2GStatePatternPhase(gState)];
-    
-    O2ContextRelease(context);
+
+    result=[[O2Paint_pattern alloc] initWithImage:surface
+                        surfaceToPatternTransform:s2p
+                                     boundsOrigin:O2PointMake(bx,by)
+                                            xStep:[pattern xstep]
+                                            yStep:[pattern ystep]
+                                        isStencil:isStencil
+                                     stencilColor:stencilColor];
     [surface release];
    }
    else {
@@ -505,9 +1134,6 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self,O2ColorRef color,O
      result=[[O2Paint_color alloc] initWithGray:components[0]  alpha:components[1] surfaceToPaintTransform:surfaceToPaintMatrix];
     else if(count==5 && (O2ColorSpaceGetModel(surfaceSpace)==kO2ColorSpaceModelCMYK ||
                          O2ColorSpaceGetModel(O2ColorGetColorSpace(color))==kO2ColorSpaceModelCMYK))
-     /* CMYK components reach the RGB paint pipeline as (1-c)(1-k) etc.;
-        the CMYK surface writer converts back (host profile conversion
-        differs in detail, F86 var lines). */
      result=[[O2Paint_color alloc] initWithRed:(1-components[0])*(1-components[3]) green:(1-components[1])*(1-components[3]) blue:(1-components[2])*(1-components[3]) alpha:components[4] surfaceToPaintTransform:surfaceToPaintMatrix];
     else if(count==4)
      result=[[O2Paint_color alloc] initWithRed:components[0] green:components[1] blue:components[2] alpha:components[3] surfaceToPaintTransform:surfaceToPaintMatrix];
@@ -516,59 +1142,75 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self,O2ColorRef color,O
    }
     
    return result;
+}
+
+-(void)replacePathWithStrokedPath {
+   O2GState *gState=O2ContextCurrentGState(self);
+   if(_path==nil || O2PathIsEmpty(_path) || gState->_lineWidth<=0.0f){
+    O2PathReset(_path);
+    return;
    }
+
+   O2FTOutlineBuf stroked;
+   O2FTOutlineInit(&stroked);
+   /* Output outline in base space (_userSpaceTransform) to match O2Context._path convention. */
+   BOOL ok=O2BuildStrokedFTOutline(_path,gState,gState->_userSpaceTransform,&stroked);
+   O2PathReset(_path);
+   if(ok)
+    O2AppendFTOutlineToMutablePath(&stroked.outline,_path);
+   O2FTOutlineFree(&stroked);
+}
 
 -(void)drawPath:(O2PathDrawingMode)drawingMode {
    O2GState *gState=O2ContextCurrentGState(self);
-   
-   O2RasterizerSetShouldAntialias(self,gState->_shouldAntialias,gState->_antialiasingQuality);
+   if(_clipIsEmpty || _vpwidth<=0 || _vpheight<=0 || _path==nil || O2PathIsEmpty(_path)){
+    O2PathReset(_path);
+    return;
+   }
 
-/* Path construction is affected by the CTM, and the stroke pen is affected by the CTM , this means path points and the stroke can be affected by different transforms as the CTM can change during path construction and before stroking. For example, creation of transformed shapes which are drawn using an untransformed pen. The current tesselator expects everything to be in user coordinates and it tesselates from there into device space, but the path points are already in base coordinates. So, path points are brought from base coordinates into the active coordinate space using an inverted transform and then everything is tesselated using the CTM into device space.  */
- 
+   BOOL effectiveAA = O2ContextAllowsAntialiasing(self) && gState->_shouldAntialias;
+   O2RasterizerSetShouldAntialias(self,effectiveAA,gState->_antialiasingQuality);
+
    O2AffineTransform userToSurfaceMatrix=gState->_deviceSpaceTransform;
-
-   O2PathApplyTransform(_path,O2AffineTransformInvert(gState->_userSpaceTransform));
-   VGPath *vgPath=[[VGPath alloc] initWithKGPath:_path];
+   O2AffineTransform baseToSurfaceMatrix=O2AffineTransformConcat(O2AffineTransformInvert(gState->_userSpaceTransform),userToSurfaceMatrix);
 
    if(drawingMode!=kO2PathStroke){
-    O2AffineTransform surfaceToPaintMatrix =userToSurfaceMatrix;//context->m_pathUserToSurface * context->m_fillPaintToUser;
-    
-    surfaceToPaintMatrix=O2AffineTransformInvert(surfaceToPaintMatrix);
-
+    O2AffineTransform surfaceToPaintMatrix=O2AffineTransformInvert(userToSurfaceMatrix);
     O2Paint *paint=paintFromColor(self,gState->_fillColor,surfaceToPaintMatrix);
-
     O2ContextSetupPaintAndBlendMode(self,paint,gState->_blendMode);
     O2PaintRelease(paint);
-    
-     VGPathFill(vgPath,userToSurfaceMatrix,self);
-                
-     VGFillRuleMask fillRule=(drawingMode==kO2PathFill || drawingMode==kO2PathFillStroke)?VG_NON_ZERO:VG_EVEN_ODD;
-                
-     O2DContextClipAndFillEdges(self,fillRule);
+
+    /* Fast path: sharp axis-aligned integer rect bypasses full path tessellation. */
+    if(!O2TryFastFillAxisAlignedRect(self,_path,baseToSurfaceMatrix)){
+     plutovg_path_t *pvg=O2CreatePlutoVGPathFromO2Path(_path,baseToSurfaceMatrix);
+     if(pvg!=NULL){
+      O2FTOutlineBuf obuf;
+      O2FTOutlineInit(&obuf);
+      BOOL evenOdd=(drawingMode==kO2PathEOFill || drawingMode==kO2PathEOFillStroke);
+      O2PlutoVGPathToFTOutline(pvg,&obuf,evenOdd);
+      plutovg_path_destroy(pvg);
+      O2RasterizeFTOutline(self,&obuf.outline);
+      O2FTOutlineFree(&obuf);
+     }
+    }
    }
 
    if(drawingMode>=kO2PathStroke){
     if(gState->_lineWidth > 0.0f){
-     O2AffineTransform surfaceToPaintMatrix=userToSurfaceMatrix;// = context->m_pathUserToSurface * context->m_strokePaintToUser;
-
-     surfaceToPaintMatrix=O2AffineTransformInvert(surfaceToPaintMatrix);
-
+     O2AffineTransform surfaceToPaintMatrix=O2AffineTransformInvert(userToSurfaceMatrix);
      O2Paint *paint=paintFromColor(self,gState->_strokeColor,surfaceToPaintMatrix);
      O2ContextSetupPaintAndBlendMode(self,paint,gState->_blendMode);
      O2PaintRelease(paint);
-     
-      O2RasterizerClear(self);
-                                 
-      VGPathStroke(vgPath,userToSurfaceMatrix, self, gState->_dashLengths,gState->_dashLengthsCount, gState->_dashPhase, YES /* context->m_strokeDashPhaseReset ? YES : NO*/,
-        gState->_lineWidth, gState->_lineCap,  gState->_lineJoin, RI_MAX(gState->_miterLimit, 1.0f));
 
-      O2DContextClipAndFillEdges(self,VG_NON_ZERO);
+     O2FTOutlineBuf stroked;
+     O2FTOutlineInit(&stroked);
+     if(O2BuildStrokedFTOutline(_path,gState,userToSurfaceMatrix,&stroked))
+      O2RasterizeFTOutline(self,&stroked.outline);
+     O2FTOutlineFree(&stroked);
     }
    }
 
    O2ContextSetPaint(self,nil);
-   [vgPath release];
-   O2RasterizerClear(self);
    O2PathReset(_path);
 }
 
@@ -708,12 +1350,9 @@ static void O2InitGlyphCacheShards(void) {
 }
 
 static void O2InitDualPolarityLUTs(void) {
-   /* Calibrated dual-polarity coverage exponents for gamma=2.0 linear-light
-      compositing: achieves <= 0.15 px Light/Dark FWHM symmetry on both opaque
-      and frosted-glass (d.a == 0) surfaces while matching macOS CoreText FWHM. */
    static const double kBeta[2][4] = {
-    { 0.86, 0.78, 0.70, 0.62 }, /* polarity 0: DarkOnLight */
-    { 1.72, 1.66, 1.60, 1.50 }  /* polarity 1: LightOnDark */
+    { 0.86, 0.78, 0.70, 0.62 },
+    { 1.72, 1.66, 1.60, 1.50 }
    };
    static const double kFgEnd[2] = { 0.11, 0.96 };
    static const double kBgEnd[2] = { 0.96, 0.11 };
@@ -822,7 +1461,6 @@ void O2GlyphCacheInvalidateFace(FT_Face face) {
 static void O2GlyphCacheEvictGlobalToCap(size_t needBytes) {
    unsigned s,setIdx,w;
    size_t target=(needBytes<O2_GLYPH_CACHE_MAX_BYTES)?(O2_GLYPH_CACHE_MAX_BYTES-needBytes):0;
-   /* Evict oldest entries across shards one shard at a time (never holding two locks). */
    int pass;
    for(pass=0;pass<4 && __atomic_load_n(&gO2GlyphCacheBytes,__ATOMIC_RELAXED)>target;pass++){
     for(s=0;s<O2_GLYPH_CACHE_SHARDS && __atomic_load_n(&gO2GlyphCacheBytes,__ATOMIC_RELAXED)>target;s++){
@@ -902,7 +1540,6 @@ static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
    O2GlyphCacheSet *set=&gO2GlyphSets[setIdx];
    unsigned w;
 
-   /* 1. Fast O(1) 4-way lookup under shard lock only. */
    pthread_mutex_lock(&gO2GlyphShardLocks[shard]);
    for(w=0;w<O2_GLYPH_CACHE_WAYS;w++){
     O2GlyphCacheSlot *slot=&set->ways[w];
@@ -915,7 +1552,6 @@ static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
    }
    pthread_mutex_unlock(&gO2GlyphShardLocks[shard]);
 
-   /* 2. Cache miss: rasterize under per-font _faceLock (ZERO shard locks held). */
    FT_Face face=O2FontFreeTypeFace(font);
    pthread_mutex_t *faceLock=O2FontFreeTypeFaceLock(font);
    if(face==NULL || faceLock==NULL)
@@ -962,7 +1598,6 @@ static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
     FT_Int32 loadFlags=FT_LOAD_NO_HINTING|FT_LOAD_NO_AUTOHINT|FT_LOAD_NO_BITMAP;
     err=FT_Load_Glyph(face,key->glyph_id,loadFlags);
     if(err!=0 && face->num_fixed_sizes>0){
-     /* Fallback for bitmap-only fonts */
      err=FT_Load_Glyph(face,key->glyph_id,FT_LOAD_COLOR|FT_LOAD_RENDER);
     }
     if(err!=0){
@@ -979,8 +1614,6 @@ static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
       double ppem=(double)key->px_size_y_26_6/64.0;
       double dEm=O2TrueTypeDarkenEm1000(ppem);
       if(dEm>0.0 && ms>0.0){
-       /* dEm is in 1/10000 em (matching FreeType Adobe CFF darkening-parameters
-          units: 325 = 0.0325 em, yielding ~0.37 px = 24/64 at 13pt @ 2x). */
        dx_26_6=(FT_Pos)(llround(ms*(dEm/10000.0)*ppem*64.0*0.5)*2);
        dy_26_6=dx_26_6/3;
       }
@@ -1027,7 +1660,6 @@ static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
    }
    pthread_mutex_unlock(faceLock);
 
-   /* Prepare caller's snapshot before inserting into cache. */
    outSnap->width=rWidth;
    outSnap->rows=rRows;
    outSnap->pitch=rPitch;
@@ -1050,7 +1682,6 @@ static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
     outSnap->buffer=outSnap->heapBuf;
    }
 
-   /* 3. Enforce 32 MiB hard cap and insert into 4-way set under shard lock. */
    if(renderedLen>O2_GLYPH_CACHE_MAX_BYTES){
     free(renderedBuf);
     return YES;
@@ -1059,7 +1690,6 @@ static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
     O2GlyphCacheEvictGlobalToCap(renderedLen);
 
    pthread_mutex_lock(&gO2GlyphShardLocks[shard]);
-   /* Re-check if another thread inserted the same key while we rasterized. */
    for(w=0;w<O2_GLYPH_CACHE_WAYS;w++){
     O2GlyphCacheSlot *existing=&set->ways[w];
     if(existing->inUse && O2GlyphKeysEqual(&existing->key,key)){
@@ -1069,7 +1699,6 @@ static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
      return YES;
     }
    }
-   /* Choose empty way or LRU victim way. */
    unsigned victim=0;
    uint64_t oldest=UINT64_MAX;
    for(w=0;w<O2_GLYPH_CACHE_WAYS;w++){
@@ -1105,7 +1734,7 @@ static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
    return YES;
 }
 
-static void O2BlitCachedGlyph(O2Surface *surface,O2Image *mask,int vpx,int vpy,int vpw,int vph,
+static void O2BlitCachedGlyph(O2Surface *surface,O2ClipMask *clipMask,int vpx,int vpy,int vpw,int vph,
                               const O2GlyphSnapshot *g,int dstX0,int dstY0,
                               uint32_t fgR8,uint32_t fgG8,uint32_t fgB8,uint32_t fgA255,
                               uint32_t globalAlpha255,int lutStyle,
@@ -1119,9 +1748,8 @@ static void O2BlitCachedGlyph(O2Surface *surface,O2Image *mask,int vpx,int vpy,i
    if(xMin>=xMax || yMin>=yMax)
     return;
 
-   int spanLen=xMax-xMin;
-   O2argb8u *tmpRow=__builtin_alloca((size_t)spanLen*sizeof(O2argb8u));
-   uint8_t  *maskRow=(mask!=NULL)?__builtin_alloca((size_t)spanLen):NULL;
+   O2argb8u tmpRow[O2_SPAN_CHUNK];
+   uint8_t  maskRow[O2_SPAN_CHUNK];
 
    pthread_once(&gO2LutOnce,O2InitDualPolarityLUTs);
    uint32_t fgLin12_R=gSrgb8ToLin12[fgR8];
@@ -1129,92 +1757,96 @@ static void O2BlitCachedGlyph(O2Surface *surface,O2Image *mask,int vpx,int vpy,i
    uint32_t fgLin12_B=gSrgb8ToLin12[fgB8];
    uint32_t lumFg=(54u*fgR8+183u*fgG8+19u*fgB8)>>8;
 
-   int y;
-   for(y=yMin;y<yMax;y++){
+   for(int y=yMin;y<yMax;y++){
     int srcY=y-dstY0;
     const uint8_t *srcLine=g->buffer+(size_t)srcY*(size_t)g->pitch;
-    O2argb8u *direct=surface->_read_argb8u(surface,xMin,y,tmpRow,spanLen);
-    O2argb8u *dst=(direct!=NULL)?direct:tmpRow;
+    int curX=xMin;
+    while(curX<xMax){
+     int chunk=xMax-curX;
+     if(chunk>O2_SPAN_CHUNK) chunk=O2_SPAN_CHUNK;
 
-    if(mask!=NULL)
-     O2Image_read_a8u(mask,xMin,y,maskRow,spanLen);
+     O2argb8u *direct=surface->_read_argb8u(surface,curX,y,tmpRow,chunk);
+     O2argb8u *dst=(direct!=NULL)?direct:tmpRow;
 
-    if(g->pixelMode==FT_PIXEL_MODE_BGRA){
-     int c;
-     for(c=0;c<spanLen;c++){
-      int srcX=(xMin-dstX0)+c;
-      const uint8_t *px=srcLine+srcX*4;
-      unsigned sB=px[0],sG=px[1],sR=px[2],sA=px[3];
-      if(sA==0) continue;
-      unsigned scaleA=globalAlpha255;
-      if(maskRow!=NULL) scaleA=(scaleA*maskRow[c]+127u)/255u;
-      if(scaleA<255u){
-       sB=(sB*scaleA+127u)/255u;
-       sG=(sG*scaleA+127u)/255u;
-       sR=(sR*scaleA+127u)/255u;
-       sA=(sA*scaleA+127u)/255u;
-      }
-      unsigned invA=255u-sA;
-      dst[c].a=(uint8_t)(sA+(dst[c].a*invA+127u)/255u);
-      dst[c].r=(uint8_t)(sR+(dst[c].r*invA+127u)/255u);
-      dst[c].g=(uint8_t)(sG+(dst[c].g*invA+127u)/255u);
-      dst[c].b=(uint8_t)(sB+(dst[c].b*invA+127u)/255u);
-     }
-    } else if(g->pixelMode==FT_PIXEL_MODE_GRAY || g->pixelMode==FT_PIXEL_MODE_MONO){
-     int c;
-     for(c=0;c<spanLen;c++){
-      int srcX=(xMin-dstX0)+c;
-      uint8_t rawCov;
-      if(g->pixelMode==FT_PIXEL_MODE_GRAY)
-       rawCov=srcLine[srcX];
-      else
-       rawCov=((srcLine[srcX>>3]>>(7-(srcX&7)))&1)?255u:0u;
-      if(rawCov==0) continue;
+     if(clipMask!=nil)
+      O2ClipMaskReadSpan_a8u(clipMask,curX,y,maskRow,chunk);
 
-      uint32_t effA=fgA255;
-      if(maskRow!=NULL) effA=(effA*maskRow[c]+127u)/255u;
-      if(effA==0) continue;
-
-      O2argb8u d=dst[c];
-      if(d.a==255u){
-       uint32_t lumBg=(54u*d.r+183u*d.g+19u*d.b)>>8;
-       int polarity=(lumFg>lumBg)?1:0;
-       uint32_t ca=(gLinearCovLUT[polarity][lutStyle][rawCov]*effA+127u)/255u;
-       if(ca==0) continue;
-       uint32_t inv=255u-ca;
-       dst[c].r=gLin12ToSrgb8[(fgLin12_R*ca+gSrgb8ToLin12[d.r]*inv+127u)/255u];
-       dst[c].g=gLin12ToSrgb8[(fgLin12_G*ca+gSrgb8ToLin12[d.g]*inv+127u)/255u];
-       dst[c].b=gLin12ToSrgb8[(fgLin12_B*ca+gSrgb8ToLin12[d.b]*inv+127u)/255u];
-       dst[c].a=255u;
-      } else {
-       uint32_t lumBg;
-       if(hasSmoothingBg){
-        lumBg=smoothingBgLum;
-       } else if(d.a>=128u){
-        uint32_t halfA=d.a>>1;
-        uint32_t ur=(d.r*255u+halfA)/d.a; if(ur>255u) ur=255u;
-        uint32_t ug=(d.g*255u+halfA)/d.a; if(ug>255u) ug=255u;
-        uint32_t ub=(d.b*255u+halfA)/d.a; if(ub>255u) ub=255u;
-        lumBg=(54u*ur+183u*ug+19u*ub)>>8;
-       } else {
-        lumBg=(lumFg>128u)?30u:235u;
+     if(g->pixelMode==FT_PIXEL_MODE_BGRA){
+      for(int c=0;c<chunk;c++){
+       int srcX=(curX-dstX0)+c;
+       const uint8_t *px=srcLine+srcX*4;
+       unsigned sB=px[0],sG=px[1],sR=px[2],sA=px[3];
+       if(sA==0) continue;
+       unsigned scaleA=globalAlpha255;
+       if(clipMask!=nil) scaleA=(scaleA*maskRow[c]+127u)/255u;
+       if(scaleA<255u){
+        sB=(sB*scaleA+127u)/255u;
+        sG=(sG*scaleA+127u)/255u;
+        sR=(sR*scaleA+127u)/255u;
+        sA=(sA*scaleA+127u)/255u;
        }
-       int polarity=(lumFg>lumBg)?1:0;
-       uint32_t sa=(gPreBlendSrgbCovLUT[polarity][lutStyle][rawCov]*effA+127u)/255u;
-       if(sa==0) continue;
-       uint32_t sr=(fgR8*sa+127u)/255u;
-       uint32_t sg=(fgG8*sa+127u)/255u;
-       uint32_t sb=(fgB8*sa+127u)/255u;
-       uint32_t inv=255u-sa;
-       dst[c].a=(uint8_t)(sa+(d.a*inv+127u)/255u);
-       dst[c].r=(uint8_t)(sr+(d.r*inv+127u)/255u);
-       dst[c].g=(uint8_t)(sg+(d.g*inv+127u)/255u);
-       dst[c].b=(uint8_t)(sb+(d.b*inv+127u)/255u);
+       unsigned invA=255u-sA;
+       dst[c].a=(uint8_t)(sA+(dst[c].a*invA+127u)/255u);
+       dst[c].r=(uint8_t)(sR+(dst[c].r*invA+127u)/255u);
+       dst[c].g=(uint8_t)(sG+(dst[c].g*invA+127u)/255u);
+       dst[c].b=(uint8_t)(sB+(dst[c].b*invA+127u)/255u);
+      }
+     } else if(g->pixelMode==FT_PIXEL_MODE_GRAY || g->pixelMode==FT_PIXEL_MODE_MONO){
+      for(int c=0;c<chunk;c++){
+       int srcX=(curX-dstX0)+c;
+       uint8_t rawCov;
+       if(g->pixelMode==FT_PIXEL_MODE_GRAY)
+        rawCov=srcLine[srcX];
+       else
+        rawCov=((srcLine[srcX>>3]>>(7-(srcX&7)))&1)?255u:0u;
+       if(rawCov==0) continue;
+
+       uint32_t effA=fgA255;
+       if(clipMask!=nil) effA=(effA*maskRow[c]+127u)/255u;
+       if(effA==0) continue;
+
+       O2argb8u d=dst[c];
+       if(d.a==255u){
+        uint32_t lumBg=(54u*d.r+183u*d.g+19u*d.b)>>8;
+        int polarity=(lumFg>lumBg)?1:0;
+        uint32_t ca=(gLinearCovLUT[polarity][lutStyle][rawCov]*effA+127u)/255u;
+        if(ca==0) continue;
+        uint32_t inv=255u-ca;
+        dst[c].r=gLin12ToSrgb8[(fgLin12_R*ca+gSrgb8ToLin12[d.r]*inv+127u)/255u];
+        dst[c].g=gLin12ToSrgb8[(fgLin12_G*ca+gSrgb8ToLin12[d.g]*inv+127u)/255u];
+        dst[c].b=gLin12ToSrgb8[(fgLin12_B*ca+gSrgb8ToLin12[d.b]*inv+127u)/255u];
+        dst[c].a=255u;
+       } else {
+        uint32_t lumBg;
+        if(hasSmoothingBg){
+         lumBg=smoothingBgLum;
+        } else if(d.a>=128u){
+         uint32_t halfA=d.a>>1;
+         uint32_t ur=(d.r*255u+halfA)/d.a; if(ur>255u) ur=255u;
+         uint32_t ug=(d.g*255u+halfA)/d.a; if(ug>255u) ug=255u;
+         uint32_t ub=(d.b*255u+halfA)/d.a; if(ub>255u) ub=255u;
+         lumBg=(54u*ur+183u*ug+19u*ub)>>8;
+        } else {
+         lumBg=(lumFg>128u)?30u:235u;
+        }
+        int polarity=(lumFg>lumBg)?1:0;
+        uint32_t sa=(gPreBlendSrgbCovLUT[polarity][lutStyle][rawCov]*effA+127u)/255u;
+        if(sa==0) continue;
+        uint32_t sr=(fgR8*sa+127u)/255u;
+        uint32_t sg=(fgG8*sa+127u)/255u;
+        uint32_t sb=(fgB8*sa+127u)/255u;
+        uint32_t inv=255u-sa;
+        dst[c].a=(uint8_t)(sa+(d.a*inv+127u)/255u);
+        dst[c].r=(uint8_t)(sr+(d.r*inv+127u)/255u);
+        dst[c].g=(uint8_t)(sg+(d.g*inv+127u)/255u);
+        dst[c].b=(uint8_t)(sb+(d.b*inv+127u)/255u);
+       }
       }
      }
+     if(direct==NULL)
+      O2SurfaceWriteSpan_argb8u_PRE(surface,curX,y,dst,chunk);
+     curX+=chunk;
     }
-    if(direct==NULL)
-     O2SurfaceWriteSpan_argb8u_PRE(surface,xMin,y,dst,spanLen);
    }
 }
 
@@ -1240,19 +1872,22 @@ static void O2ExtractColorRGBA8(O2ColorRef color,O2ColorSpaceRef surfaceSpace,
 }
 
 typedef struct {
-   O2Surface *targetSurface;
-   O2Image   *mask;
-   uint32_t   fgR8,fgG8,fgB8,fgA255,globalAlpha255;
-   int32_t    sizeX26_6,sizeY26_6;
-   int        lutStyle;
-   uint8_t    rasterFlags;
-   BOOL       effectiveSubpixelPos;
-   BOOL       hasSmoothingBg;
-   uint32_t   smoothingBgLum;
+   O2Surface  *targetSurface;
+   O2ClipMask *clipMask;
+   uint32_t    fgR8,fgG8,fgB8,fgA255,globalAlpha255;
+   int32_t     sizeX26_6,sizeY26_6;
+   int         lutStyle;
+   uint8_t     rasterFlags;
+   BOOL        effectiveSubpixelPos;
+   BOOL        hasSmoothingBg;
+   uint32_t    smoothingBgLum;
 } O2FastGlyphBatchParams;
 
 static BOOL O2PrepareFastGlyphBatch(O2Context_builtin *self,O2GState *gState,O2Font_freetype *font,
                                     O2AffineTransform glyphToSurface,O2FastGlyphBatchParams *out) {
+   if(self->_clipIsEmpty || self->_vpwidth<=0 || self->_vpheight<=0)
+    return NO;
+
    O2Float pointSize=O2GStatePointSize(gState);
    O2Surface *targetSurface=([self->_layerStack count]>0)?O2LayerGetSurface([self->_layerStack lastObject]):self->_surface;
    double scaleX=glyphToSurface.a;
@@ -1279,7 +1914,7 @@ static BOOL O2PrepareFastGlyphBatch(O2Context_builtin *self,O2GState *gState,O2F
    out->fgA255=(uint32_t)lrintf(RI_CLAMP(fgA*globalAlpha,0.0f,1.0f)*255.0f);
 
    out->targetSurface=targetSurface;
-   out->mask=(self->_clipContext!=nil)?self->_clipContext->_surface:nil;
+   out->clipMask=self->_clipMask;
    out->sizeX26_6=(int32_t)llround(pointSize*scaleX*64.0);
    out->sizeY26_6=(int32_t)llround(pointSize*scaleY*64.0);
 
@@ -1293,16 +1928,16 @@ static BOOL O2PrepareFastGlyphBatch(O2Context_builtin *self,O2GState *gState,O2F
    if(effectiveAntialias){
     if(!effectiveSmooth || style==0){
      lutStyle=0;
-     darkenMode=1; /* 0.55x base linear-light compensation */
+     darkenMode=1;
     } else if(style==1){
      lutStyle=1;
-     darkenMode=2; /* 0.85x Light smoothing */
+     darkenMode=2;
     } else if(style==3){
      lutStyle=3;
-     darkenMode=4; /* 1.25x Strong smoothing */
+     darkenMode=4;
     } else {
      lutStyle=2;
-     darkenMode=3; /* 1.00x Medium default (style 2 / 16) */
+     darkenMode=3;
     }
    }
    out->lutStyle=lutStyle;
@@ -1393,7 +2028,7 @@ static inline void O2QuantizeSubpixelX(double fx,BOOL subpixelPos,int *outIx,uin
        if(snap.width>0 && snap.rows>0){
         int dstX0=ix+snap.left;
         int dstY0=(int)floor(fy+0.5)-snap.top;
-        O2BlitCachedGlyph(bp.targetSurface,bp.mask,self->_vpx,self->_vpy,self->_vpwidth,self->_vpheight,
+        O2BlitCachedGlyph(bp.targetSurface,bp.clipMask,self->_vpx,self->_vpy,self->_vpwidth,self->_vpheight,
                           &snap,dstX0,dstY0,bp.fgR8,bp.fgG8,bp.fgB8,bp.fgA255,
                           bp.globalAlpha255,bp.lutStyle,bp.hasSmoothingBg,bp.smoothingBgLum);
        }
@@ -1473,7 +2108,6 @@ static inline void O2QuantizeSubpixelX(double fx,BOOL subpixelPos,int *outIx,uin
      case kO2TextClip: draws=NO; clips=YES; break;
      default: {
       static int warned=0;
-
       draws=NO;
       if(!warned){
        warned=1;
@@ -1510,7 +2144,7 @@ static inline void O2QuantizeSubpixelX(double fx,BOOL subpixelPos,int *outIx,uin
        if(snap.width>0 && snap.rows>0){
         int dstX0=ix+snap.left;
         int dstY0=(int)floor(fy+0.5)-snap.top;
-        O2BlitCachedGlyph(bp.targetSurface,bp.mask,self->_vpx,self->_vpy,self->_vpwidth,self->_vpheight,
+        O2BlitCachedGlyph(bp.targetSurface,bp.clipMask,self->_vpx,self->_vpy,self->_vpwidth,self->_vpheight,
                           &snap,dstX0,dstY0,bp.fgR8,bp.fgG8,bp.fgB8,bp.fgA255,
                           bp.globalAlpha255,bp.lutStyle,bp.hasSmoothingBg,bp.smoothingBgLum);
        }
@@ -1525,12 +2159,10 @@ static inline void O2QuantizeSubpixelX(double fx,BOOL subpixelPos,int *outIx,uin
      for(i=0;i<count;i++){
       O2AffineTransform textMatrix=O2ContextGetTextMatrix(self);
       O2AffineTransform transform=O2AffineTransformMakeScale(pointSize/unitsPerEm,pointSize/unitsPerEm);
-
       transform=O2AffineTransformConcat(transform,textMatrix);
 
       if(FT_Load_Glyph(face,glyphs[i],FT_LOAD_NO_HINTING|FT_LOAD_NO_AUTOHINT|FT_LOAD_NO_BITMAP)==0){
        O2GlyphOutline outline;
-
        outline.context=self;
        outline.transform=transform;
        outline.current=O2PointMake(0,0);
@@ -1542,11 +2174,8 @@ static inline void O2QuantizeSubpixelX(double fx,BOOL subpixelPos,int *outIx,uin
 
      if(clips && !O2PathIsEmpty(_path)){
       O2MutablePathRef savedPath=O2PathCreateMutableCopy(_path);
-
-      if(draws)
-       [self drawPath:pathMode];
-      else
-       O2PathReset(_path);
+      if(draws) [self drawPath:pathMode];
+      else O2PathReset(_path);
       [_path release];
       _path=savedPath;
       O2ContextClip(self);
@@ -1569,9 +2198,11 @@ static inline void O2QuantizeSubpixelX(double fx,BOOL subpixelPos,int *outIx,uin
 }
 
 -(void)drawShading:(O2Shading *)shading {
-   O2GState    *gState=O2ContextCurrentGState(self);
-   O2ClipState *clipState=O2GStateClipState(gState);
-   O2Paint         *paint;
+   if(_clipIsEmpty || _vpwidth<=0 || _vpheight<=0)
+    return;
+
+   O2GState *gState=O2ContextCurrentGState(self);
+   O2Paint  *paint=nil;
 
    O2RasterizerSetShouldAntialias(self,gState->_shouldAntialias,gState->_antialiasingQuality);
 
@@ -1579,861 +2210,372 @@ static inline void O2QuantizeSubpixelX(double fx,BOOL subpixelPos,int *outIx,uin
     paint=[[O2Paint_axialGradient alloc] initWithShading:shading deviceTransform:gState->_deviceSpaceTransform];
    else
     paint=[[O2Paint_radialGradient alloc] initWithShading:shading deviceTransform:gState->_deviceSpaceTransform];
-  
+
+   if(paint==nil)
+    return;
+
    O2ContextSetupPaintAndBlendMode(self,paint,gState->_blendMode);
    O2PaintRelease(paint);
- 
-   switch(O2ClipStateGetType(clipState)){
-   
-    case O2ClipStateTypeOnePath:
-    case O2ClipStateTypeOneRectOnePath:;
-     VGPath *vgPath=[[VGPath alloc] initWithKGPath:O2ClipStateOnePath(clipState)];
-     VGPathFill(vgPath,O2AffineTransformIdentity,self);
-     break;
-    
-    default:
-    case O2ClipStateTypeNone:     
-    case O2ClipStateTypeOneRect:
-    case O2ClipStateTypeOneRectManyPaths:
-    case O2ClipStateTypeManyPaths:
-    case O2ClipStateTypeManyPathsAndMasks:
-   O2DContextAddEdge(self,O2PointMake(0,0), O2PointMake(0,O2ImageGetHeight(_surface)));
-   O2DContextAddEdge(self,O2PointMake(O2ImageGetWidth(_surface),0), O2PointMake(O2ImageGetWidth(_surface),O2ImageGetHeight(_surface)));
-     break;
-   }
 
-   O2DContextClipAndFillEdges(self,VG_NON_ZERO);
+   O2FillViewportWithCurrentPaint(self);
    O2ContextSetPaint(self,nil);
-   O2RasterizerClear(self);
+}
+
+void O2ContextDrawLinearGradient_builtin(O2Context_builtin *self,
+                                         O2Point start, O2Point end,
+                                         BOOL extendStart, BOOL extendEnd,
+                                         size_t stopCount,
+                                         const O2Float *locations,
+                                         const O2argb32f *unpremulColors) {
+   if(self==nil || self->_clipIsEmpty || self->_vpwidth<=0 || self->_vpheight<=0)
+    return;
+
+   O2GState *gState=O2ContextCurrentGState(self);
+   O2Paint *paint=[[O2Paint_axialGradient alloc] initWithStartPoint:start
+                                                           endPoint:end
+                                                        extendStart:extendStart
+                                                          extendEnd:extendEnd
+                                                    deviceTransform:gState->_deviceSpaceTransform
+                                                          stopCount:stopCount
+                                                      stopLocations:locations
+                                                         stopColors:unpremulColors];
+   if(paint==nil)
+    return;
+
+   O2ContextSetupPaintAndBlendMode(self,paint,gState->_blendMode);
+   O2PaintRelease(paint);
+
+   O2FillViewportWithCurrentPaint(self);
+   O2ContextSetPaint(self,nil);
+}
+
+void O2ContextDrawRadialGradient_builtin(O2Context_builtin *self,
+                                         O2Point start, O2Float startRadius,
+                                         O2Point end, O2Float endRadius,
+                                         BOOL extendStart, BOOL extendEnd,
+                                         size_t stopCount,
+                                         const O2Float *locations,
+                                         const O2argb32f *unpremulColors) {
+   if(self==nil || self->_clipIsEmpty || self->_vpwidth<=0 || self->_vpheight<=0)
+    return;
+
+   O2GState *gState=O2ContextCurrentGState(self);
+   O2Paint *paint=[[O2Paint_radialGradient alloc] initWithStartPoint:start
+                                                         startRadius:startRadius
+                                                            endPoint:end
+                                                           endRadius:endRadius
+                                                         extendStart:extendStart
+                                                           extendEnd:extendEnd
+                                                     deviceTransform:gState->_deviceSpaceTransform
+                                                           stopCount:stopCount
+                                                       stopLocations:locations
+                                                          stopColors:unpremulColors];
+   if(paint==nil)
+    return;
+
+   O2ContextSetupPaintAndBlendMode(self,paint,gState->_blendMode);
+   O2PaintRelease(paint);
+
+   O2FillViewportWithCurrentPaint(self);
+   O2ContextSetPaint(self,nil);
+}
+
+void O2ContextDrawConicGradient_builtin(O2Context_builtin *self,
+                                        O2Point center, O2Float angle,
+                                        size_t stopCount,
+                                        const O2Float *locations,
+                                        const O2argb32f *unpremulColors) {
+   if(self==nil || self->_clipIsEmpty || self->_vpwidth<=0 || self->_vpheight<=0)
+    return;
+
+   O2GState *gState=O2ContextCurrentGState(self);
+   O2Paint *paint=[[O2Paint_conicGradient alloc] initWithCenter:center
+                                                          angle:angle
+                                                deviceTransform:gState->_deviceSpaceTransform
+                                                      stopCount:stopCount
+                                                  stopLocations:locations
+                                                     stopColors:unpremulColors];
+   if(paint==nil)
+    return;
+
+   O2ContextSetupPaintAndBlendMode(self,paint,gState->_blendMode);
+   O2PaintRelease(paint);
+
+   O2FillViewportWithCurrentPaint(self);
+   O2ContextSetPaint(self,nil);
 }
 
 static inline O2AffineTransform createImageToSurfaceTransform(O2ImageRef image,O2Rect rect,O2AffineTransform deviceTransform){
    O2AffineTransform result=O2AffineTransformMakeTranslation(rect.origin.x,rect.origin.y);
-   
    result=O2AffineTransformScale(result,rect.size.width/(O2Float)O2ImageGetWidth(image),rect.size.height/(O2Float)O2ImageGetHeight(image));
    result=O2AffineTransformConcat(result,deviceTransform);
    
    O2AffineTransform i2u=O2AffineTransformMakeTranslation(0,O2ImageGetHeight(image));
    i2u=O2AffineTransformScale(i2u,1,-1);
-
    result=O2AffineTransformConcat(i2u,result);
-
    return result;
 }
 
 -(void)drawImage:(O2Image *)image inRect:(O2Rect)rect {
+   if(_clipIsEmpty || _vpwidth<=0 || _vpheight<=0 || image==nil)
+    return;
+
    O2GState  *gState=O2ContextCurrentGState(self);
    O2ImageRef softMask=O2ImageGetMask(image);
         
    O2AffineTransform imageToSurface=createImageToSurfaceTransform(image,rect,gState->_deviceSpaceTransform);
-   O2AffineTransform maskToSurface;
-   
-   if(softMask==NULL)
-    maskToSurface=O2AffineTransformIdentity;
-   else
-    maskToSurface=createImageToSurfaceTransform(softMask,rect,gState->_deviceSpaceTransform);
+   O2AffineTransform maskToSurface=(softMask==NULL)?O2AffineTransformIdentity:createImageToSurfaceTransform(softMask,rect,gState->_deviceSpaceTransform);
 
-		//transform image corners into the surface space
-   O2Point p0=O2PointMake(0, 0);
-   O2Point p1=O2PointMake(0, (O2Float)O2ImageGetHeight(image));
-   O2Point p2=O2PointMake((O2Float)O2ImageGetWidth(image), (O2Float)O2ImageGetHeight(image));
-   O2Point p3=O2PointMake((O2Float)O2ImageGetWidth(image), 0);
-   p0 = O2PointApplyAffineTransform(p0,imageToSurface);
-   p1 = O2PointApplyAffineTransform(p1,imageToSurface);
-   p2 = O2PointApplyAffineTransform(p2,imageToSurface);
-   p3 = O2PointApplyAffineTransform(p3,imageToSurface);
+   O2Point p0=O2PointApplyAffineTransform(O2PointMake(0, 0),imageToSurface);
+   O2Point p1=O2PointApplyAffineTransform(O2PointMake(0, (O2Float)O2ImageGetHeight(image)),imageToSurface);
+   O2Point p2=O2PointApplyAffineTransform(O2PointMake((O2Float)O2ImageGetWidth(image), (O2Float)O2ImageGetHeight(image)),imageToSurface);
+   O2Point p3=O2PointApplyAffineTransform(O2PointMake((O2Float)O2ImageGetWidth(image), 0),imageToSurface);
 
+   O2RasterizerSetShouldAntialias(self,O2ContextAllowsAntialiasing(self) && gState->_shouldAntialias,gState->_antialiasingQuality);
 
-   O2RasterizerSetShouldAntialias(self,gState->_shouldAntialias,gState->_antialiasingQuality);
-
- // FIX, adjustable, do we even need this ??
-   O2AffineTransform fillPaintToUser=O2AffineTransformIdentity;
-
-   O2AffineTransform surfaceToPaintMatrix = O2AffineTransformConcat(imageToSurface,fillPaintToUser);
-        
-   surfaceToPaintMatrix=O2AffineTransformInvert(surfaceToPaintMatrix);
-
+   O2AffineTransform surfaceToPaintMatrix=O2AffineTransformInvert(imageToSurface);
    O2Paint *paint=paintFromColor(self,gState->_fillColor,surfaceToPaintMatrix);
-   O2InterpolationQuality iq;
-   if(gState->_interpolationQuality==kO2InterpolationDefault)
-    iq=kO2InterpolationLow;
-   else
-    iq=gState->_interpolationQuality;
+   O2InterpolationQuality iq=(gState->_interpolationQuality==kO2InterpolationDefault)?kO2InterpolationLow:gState->_interpolationQuality;
 
    O2Paint *imagePaint=[[O2Paint_image allocWithZone:NULL] initWithImage:image mask:softMask mode:VG_DRAW_IMAGE_NORMAL paint:paint interpolationQuality:iq surfaceToImage:O2AffineTransformInvert(imageToSurface) surfaceToMask:O2AffineTransformInvert(maskToSurface)];
         
    O2ContextSetupPaintAndBlendMode(self,imagePaint,gState->_blendMode);
-   
    O2PaintRelease(paint);
    O2PaintRelease(imagePaint);
 
-
-   O2DContextAddEdge(self,p0, p1);
-   O2DContextAddEdge(self,p1, p2);
-   O2DContextAddEdge(self,p2, p3);
-   O2DContextAddEdge(self,p3, p0);
-   O2DContextClipAndFillEdges(self,VG_EVEN_ODD);
+   O2FTOutlineBuf quad;
+   O2FTOutlineInit(&quad);
+   O2FTOutlineAddPoint(&quad,p0.x,p0.y,PVG_FT_CURVE_TAG_ON);
+   O2FTOutlineAddPoint(&quad,p1.x,p1.y,PVG_FT_CURVE_TAG_ON);
+   O2FTOutlineAddPoint(&quad,p2.x,p2.y,PVG_FT_CURVE_TAG_ON);
+   O2FTOutlineAddPoint(&quad,p3.x,p3.y,PVG_FT_CURVE_TAG_ON);
+   O2FTOutlineEndContour(&quad,0);
+   quad.outline.flags=PVG_FT_OUTLINE_NONE;
+   O2RasterizeFTOutline(self,&quad.outline);
+   O2FTOutlineFree(&quad);
 
    O2ContextSetPaint(self,nil);
-
-   O2RasterizerClear(self);
 }
 
 -(void)drawLayer:(O2LayerRef)layer inRect:(O2Rect)rect {
    O2ImageRef image=O2LayerGetSurface(layer);
-   
    [self drawImage:image inRect:rect];
 }
 
 void O2RasterizerSetViewport(O2Context_builtin *self,int x,int y,int width,int height) {
-	RI_ASSERT(vpwidth >= 0 && vpheight >= 0);
-    self->_vpx=x;
-    self->_vpy=y;
-    self->_vpwidth=width;
-    self->_vpheight=height;
+   RI_ASSERT(width >= 0 && height >= 0);
+   self->_vpx=x;
+   self->_vpy=y;
+   self->_vpwidth=width;
+   self->_vpheight=height;
 }
 
 void O2RasterizerClear(O2Context_builtin *self) {
    int i;
    for(i=0;i<self->_edgeCount;i++)
     NSZoneFree(NULL,self->_edges[i]);
-    
-   self->_edgeCount=0;   
+   self->_edgeCount=0;
 }
 
 void O2DContextAddEdge(O2Context_builtin *self,const O2Point v0, const O2Point v1) {
-
-	if(v0.y == v1.y)
-		return;	//skip horizontal edges (they don't affect rasterization since we scan horizontally)
-
-    if(v0.y<self->_vpy && v1.y<self->_vpy)  // ignore below miny
-     return;
-    
-    int MaxY=self->_vpy+self->_vpheight;
-    
-    if(v0.y>=MaxY && v1.y>=MaxY) // ignore above maxy
-     return;
-         
-	Edge *edge=NSZoneMalloc(NULL,sizeof(Edge));
-    if(self->_edgeCount+1>=self->_edgeCapacity){
-     self->_edgeCapacity*=2;
-     self->_edges=NSZoneRealloc(NULL,self->_edges,self->_edgeCapacity*sizeof(Edge *));
-     self->_sortCache=NSZoneRealloc(NULL,self->_sortCache,(self->_edgeCapacity/2 + 1)*sizeof(Edge *));
-    }
-    self->_edges[self->_edgeCount]=edge;
-    self->_edgeCount++;
-    
-    if(v0.y < v1.y){	//edge is going upward
-        edge->v0 = v0;
-        edge->v1 = v1;
-        edge->direction = 1;
-    }
-    else {	//edge is going downward
-        edge->v0 = v1;
-        edge->v1 = v0;
-        edge->direction = -1;
-    }
-
-    edge->next=NULL;
-}
-
-// Returns a radical inverse of a given integer for Hammersley point set.
-ONYX2D_STATIC double radicalInverseBase2(unsigned int i)
-{
-	if( i == 0 )
-		return 0.0;
-	double p = 0.0;
-	double f = 0.5f;
-	double ff = f;
-    unsigned int j;
-	for(j=0;j<32;j++)
-	{
-		if( i & (1<<j) )
-			p += f;
-		f *= ff;
-	}
-	return p;
+   (void)self; (void)v0; (void)v1;
 }
 
 void O2RasterizerSetShouldAntialias(O2Context_builtin *self,BOOL antialias,int quality) {
    quality=RI_INT_CLAMP(quality,1,MAX_SAMPLES);
-   
    self->alias=(!antialias || quality==1)?YES:NO;
-   
-#if 0
-   {
-    self->numSamples=1;
-			self->samplesX[0] = 0.5;
-			self->samplesInitialY = 0.5;
-			self->samplesDeltaY = 0;
-			self->samplesWeight = MAX_SAMPLES;
-   }
-   else
-#endif   
-   
-   if(self->numSamples==quality)
-    return;
-    
-   int shift;
-   int numberOfSamples=1;
-
-   for(shift=0;numberOfSamples<quality;shift++)
-    numberOfSamples<<=1;
-
-// quality is a hint and may not match the number of samples, recheck for optimization
-   if(self->numSamples==numberOfSamples)
-    return;
-    
-   self->sampleSizeShift=shift;
-   self->numSamples = numberOfSamples;
-
-   self->samplesInitialY = ((O2Float)(0.5f)) / (O2Float)numberOfSamples;
-   self->samplesDeltaY = ((O2Float)(1.0f)) / (O2Float)numberOfSamples;
-
-   int i;
-   for(i=0;i<numberOfSamples;i++){
-    self->samplesX[i] = (O2Float)radicalInverseBase2(i);
-    self->samplesWeight=MAX_SAMPLES/numberOfSamples;
-   }
+   self->numSamples=256;
 }
 
 ONYX2D_STATIC void O2ApplyCoverageAndMaskToSpan_largb32f_PRE(O2argb32f *dst,int icoverage,O2Float *mask,O2argb32f *src,int length){
-   int i;
-   
-   for(i=0;i<length;i++){
+   O2Float coverage=zeroToOneFromCoverage(icoverage);
+   for(int i=0;i<length;i++){
     O2argb32f r=src[i];
     O2argb32f d=dst[i];
-    O2Float coverage=zeroToOneFromCoverage(icoverage);
     O2Float cov=mask[i]*coverage;
-     
     dst[i]=O2argb32fAdd(O2argb32fMultiplyByFloat(r , cov) , O2argb32fMultiplyByFloat(d , (1.0f - cov)));
    }
 }
 
 ONYX2D_STATIC void O2ApplyCoverageToSpan_largb32f_PRE(O2argb32f *dst,int icoverage,O2argb32f *src,int length){
-   int i;
    O2Float coverage=zeroToOneFromCoverage(icoverage);
-   
-   for(i=0;i<length;i++){
+   for(int i=0;i<length;i++){
     O2argb32f r=src[i];
     O2argb32f d=dst[i];
-     
     dst[i]=O2argb32fAdd(O2argb32fMultiplyByFloat(r , coverage) , O2argb32fMultiplyByFloat(d , (1.0f - coverage)));
    }
 }
-         
-   
-/* Paint functions can selectively paint or not paint at all, e.g. gradients with extend turned off, they do this by returning a negative chunk for a pixels which aren't generated and positive chunk for pixels that are. We need to make sure we cover the entire span so we loop until the span is complete.
- */
-ONYX2D_STATIC_INLINE void O2RasterizeWriteCoverageSpan8888_Normal(O2Surface *surface,O2Surface *mask,O2Paint *paint,int x, int y,int coverage,int length,O2BlendSpan_argb8u blendFunction) {
-    O2argb8u *dst=__builtin_alloca(length*sizeof(O2argb8u));
-    O2argb8u *direct=surface->_read_argb8u(surface,x,y,dst,length);
-   
-    if(direct!=NULL)
-     dst=direct;
-     
-    O2argb8u *src=__builtin_alloca(length*sizeof(O2argb8u));
-    
-    while(YES){
-     int chunk=O2PaintReadSpan_argb8u_PRE(paint,x,y,src,length);
-           
-     if(chunk<0) // skip
+
+/* Chunked span writers (ZERO __builtin_alloca, works seamlessly with Tier-0 NULL mask
+   and Tier-1 O2ClipMask RLE spans). */
+ONYX2D_STATIC void O2RasterizeWriteCoverageSpan8888_Normal(O2Surface *surface,O2Surface *maskObj,O2Paint *paint,int x, int y,int coverage,int length,O2BlendSpan_argb8u blendFunction) {
+   (void)blendFunction;
+   O2ClipMask *clipMask=(O2ClipMask *)maskObj;
+   O2argb8u dstBuf[O2_SPAN_CHUNK];
+   O2argb8u srcBuf[O2_SPAN_CHUNK];
+   uint8_t  maskBuf[O2_SPAN_CHUNK];
+
+   while(length>0){
+    int spanLen=(length>O2_SPAN_CHUNK)?O2_SPAN_CHUNK:length;
+    O2argb8u *direct=surface->_read_argb8u(surface,x,y,dstBuf,spanLen);
+    O2argb8u *dst=(direct!=NULL)?direct:dstBuf;
+    O2argb8u *src=srcBuf;
+    int rem=spanLen;
+    int curX=x;
+
+    while(rem>0){
+     int chunk=O2PaintReadSpan_argb8u_PRE(paint,curX,y,src,rem);
+     if(chunk<0){
       chunk=-chunk;
-     else if(mask!=NULL){
-      uint8_t maskSpan[chunk];
-      int mi;
-
-      O2Image_read_a8u(mask,x,y,maskSpan,chunk);
-      for(mi=0;mi<chunk;mi++)
-       O2argb8u_sover_by_coverage(src+mi,dst+mi,coverage*maskSpan[mi]/255,1);
-      if(direct==NULL)
-       O2SurfaceWriteSpan_argb8u_PRE(surface,x,y,dst,chunk);
-     }
-     else {
-      O2argb8u_sover_by_coverage(src,dst,coverage,chunk);
-
-      if(direct==NULL){
-   	 //write result to the destination surface
-       O2SurfaceWriteSpan_argb8u_PRE(surface,x,y,dst,chunk);
+     } else if(clipMask!=nil){
+      O2ClipMaskReadSpan_a8u(clipMask,curX,y,maskBuf,chunk);
+      for(int mi=0;mi<chunk;mi++){
+       if(maskBuf[mi]>0)
+        O2argb8u_sover_by_coverage(src+mi,dst+mi,(unsigned)((coverage*(int)maskBuf[mi]+127)/255),1);
       }
+      if(direct==NULL)
+       O2SurfaceWriteSpan_argb8u_PRE(surface,curX,y,dst,chunk);
+     } else {
+      O2argb8u_sover_by_coverage(src,dst,(unsigned)coverage,chunk);
+      if(direct==NULL)
+       O2SurfaceWriteSpan_argb8u_PRE(surface,curX,y,dst,chunk);
      }
-     length-=chunk;
-     if(length==0)
-      break;
-      
-     x+=chunk;
+     rem-=chunk;
+     curX+=chunk;
      src+=chunk;
      dst+=chunk;
     }
+
+    x+=spanLen;
+    length-=spanLen;
+   }
 }
 
+ONYX2D_STATIC void O2RasterizeWriteCoverageSpan8888_Copy(O2Surface *surface,O2Surface *maskObj,O2Paint *paint,int x, int y,int coverage,int length,O2BlendSpan_argb8u blendFunction) {
+   (void)blendFunction;
+   O2ClipMask *clipMask=(O2ClipMask *)maskObj;
+   O2argb8u dstBuf[O2_SPAN_CHUNK];
+   O2argb8u srcBuf[O2_SPAN_CHUNK];
+   uint8_t  maskBuf[O2_SPAN_CHUNK];
 
-ONYX2D_STATIC_INLINE void O2RasterizeWriteCoverageSpan8888_Copy(O2Surface *surface,O2Surface *mask,O2Paint *paint,int x, int y,int coverage,int length,O2BlendSpan_argb8u blendFunction) {
-   O2argb8u *dst=__builtin_alloca(length*sizeof(O2argb8u));
-   O2argb8u *direct=surface->_read_argb8u(surface,x,y,dst,length);
-   
-   if(direct!=NULL)
-    dst=direct;
-     
-   O2argb8u *src=__builtin_alloca(length*sizeof(O2argb8u));
-    
-   while(YES){
-    int chunk=O2PaintReadSpan_argb8u_PRE(paint,x,y,src,length);
-           
-    if(chunk<0) // skip
-     chunk=-chunk;
-     else if(mask!=NULL){
-      uint8_t maskSpan[chunk];
-      int mi;
+   while(length>0){
+    int spanLen=(length>O2_SPAN_CHUNK)?O2_SPAN_CHUNK:length;
+    O2argb8u *direct=surface->_read_argb8u(surface,x,y,dstBuf,spanLen);
+    O2argb8u *dst=(direct!=NULL)?direct:dstBuf;
+    O2argb8u *src=srcBuf;
+    int rem=spanLen;
+    int curX=x;
 
-      O2Image_read_a8u(mask,x,y,maskSpan,chunk);
-      for(mi=0;mi<chunk;mi++)
-       O2argb8u_copy_by_coverage(src+mi,dst+mi,coverage*maskSpan[mi]/255,1);
+    while(rem>0){
+     int chunk=O2PaintReadSpan_argb8u_PRE(paint,curX,y,src,rem);
+     if(chunk<0){
+      chunk=-chunk;
+     } else if(clipMask!=nil){
+      O2ClipMaskReadSpan_a8u(clipMask,curX,y,maskBuf,chunk);
+      for(int mi=0;mi<chunk;mi++){
+       if(maskBuf[mi]>0)
+        O2argb8u_copy_by_coverage(src+mi,dst+mi,(unsigned)((coverage*(int)maskBuf[mi]+127)/255),1);
+      }
       if(direct==NULL)
-       O2SurfaceWriteSpan_argb8u_PRE(surface,x,y,dst,chunk);
+       O2SurfaceWriteSpan_argb8u_PRE(surface,curX,y,dst,chunk);
+     } else {
+      O2argb8u_copy_by_coverage(src,dst,(unsigned)coverage,chunk);
+      if(direct==NULL)
+       O2SurfaceWriteSpan_argb8u_PRE(surface,curX,y,dst,chunk);
      }
-    else {
-     O2argb8u_copy_by_coverage(src,dst,coverage,chunk);
-
-     if(direct==NULL){
-     //write result to the destination surface
-      O2SurfaceWriteSpan_argb8u_PRE(surface,x,y,dst,chunk);
-     }
-    }
-    
-    length-=chunk;
-    if(length==0)
-     break;
-      
-    x+=chunk;
-    src+=chunk;
-    dst+=chunk;
-   }
-}
-
-ONYX2D_STATIC_INLINE void O2RasterizeWriteCoverageSpan8888(O2Surface *surface,O2Surface *mask,O2Paint *paint,int x, int y,int coverage,int length,O2BlendSpan_argb8u blendFunction) {
-   O2argb8u *dst=__builtin_alloca(length*sizeof(O2argb8u));
-   O2argb8u *direct=surface->_read_argb8u(surface,x,y,dst,length);
-   
-   if(direct!=NULL)
-    dst=direct;
-     
-   O2argb8u *src=__builtin_alloca(length*sizeof(O2argb8u));
-   
-   while(YES){
-    int chunk=O2PaintReadSpan_argb8u_PRE(paint,x,y,src,length);
-
-    if(chunk<0) // skip
-     chunk=-chunk;
-    else {
-     blendFunction(src,dst,chunk);
-    
-     //apply masking
-     if(mask==NULL)
-      O2ApplyCoverageToSpan_largb8u_PRE(dst,coverage,src,chunk);
-     else {
-      uint8_t maskSpan[chunk];
-     
-      O2Image_read_a8u(mask,x,y,maskSpan,chunk);
-      O2ApplyCoverageAndMaskToSpan_largb8u_PRE(dst,coverage,maskSpan,src,chunk);
-     }
-
-     if(direct==NULL){
-      //write result to the destination surface
-      O2SurfaceWriteSpan_argb8u_PRE(surface,x,y,dst,chunk);
-     }
-    }
-    
-    length-=chunk;
-    if(length==0)
-     break;
-      
-    x+=chunk;
-    src+=chunk;
-    dst+=chunk;
-   }
-}
-
-ONYX2D_STATIC_INLINE void O2RasterizeWriteCoverageSpanffff(O2Surface *surface,O2Surface *mask,O2Paint *paint,int x, int y,int coverage,int length,O2BlendSpan_argb32f blendFunction) {
-   O2argb32f *dst=__builtin_alloca(length*sizeof(O2argb32f));
-   O2argb32f *direct=O2Image_read_argb32f(surface,x,y,dst,length);
-
-   if(direct!=NULL)
-    dst=direct;
-
-   O2argb32f *src=__builtin_alloca(length*sizeof(O2argb32f));
-
-   while(YES){
-    int chunk=O2PaintReadSpan_largb32f_PRE(paint,x,y,src,length);
-    
-    if(chunk<0) // skip
-     chunk=-chunk;
-    else {
-     blendFunction(src,dst,chunk);
-    
-     //apply masking
- 	 if(mask==NULL)
-      O2ApplyCoverageToSpan_largb32f_PRE(dst,coverage,src,chunk);
-     else {
-      O2Float maskSpan[length];
-     
-      O2ImageReadSpan_Af_MASK(mask,x,y,maskSpan,chunk);
-      O2ApplyCoverageAndMaskToSpan_largb32f_PRE(dst,coverage,maskSpan,src,chunk);
-     }
-    
-     if(direct==NULL){
-  	 //write result to the destination surface
-      O2SurfaceWriteSpan_largb32f_PRE(surface,x,y,dst,chunk);
-     }
+     rem-=chunk;
+     curX+=chunk;
+     src+=chunk;
+     dst+=chunk;
     }
 
-    length-=chunk;
-    if(length==0)
-     break;
-      
-    x+=chunk;
-    src+=chunk;
-    dst+=chunk;
+    x+=spanLen;
+    length-=spanLen;
    }
 }
 
-ONYX2D_STATIC_INLINE void sortEdgesByMinY(Edge **edges,int count,Edge **B){
-  int h, i, j, k, l, m, n = count;
-  Edge  *A;
+ONYX2D_STATIC void O2RasterizeWriteCoverageSpan8888(O2Surface *surface,O2Surface *maskObj,O2Paint *paint,int x, int y,int coverage,int length,O2BlendSpan_argb8u blendFunction) {
+   O2ClipMask *clipMask=(O2ClipMask *)maskObj;
+   O2argb8u dstBuf[O2_SPAN_CHUNK];
+   O2argb8u srcBuf[O2_SPAN_CHUNK];
+   uint8_t  maskBuf[O2_SPAN_CHUNK];
 
-  for (h = 1; h < n; h += h)
-  {
-     for (m = n - 1 - h; m >= 0; m -= h + h)
-     {
-        l = m - h + 1;
-        if (l < 0)
-           l = 0;
+   while(length>0){
+    int spanLen=(length>O2_SPAN_CHUNK)?O2_SPAN_CHUNK:length;
+    O2argb8u *direct=surface->_read_argb8u(surface,x,y,dstBuf,spanLen);
+    O2argb8u *dst=(direct!=NULL)?direct:dstBuf;
+    O2argb8u *src=srcBuf;
+    int rem=spanLen;
+    int curX=x;
 
-        for (i = 0, j = l; j <= m; i++, j++)
-           B[i] = edges[j];
-
-        for (i = 0, k = l; k < j && j <= m + h; k++)
-        {
-           A = edges[j];
-           if (A->v0.y>B[i]->v0.y)
-              edges[k] = B[i++];
-           else
-           {
-              edges[k] = A;
-              j++;
-           }
-        }
-
-        while (k < j)
-           edges[k++] = B[i++];
-     }
-  }
-}
-
-ONYX2D_STATIC_INLINE void initEdgeForAET(O2Context_builtin *self,Edge *edge,int scany){
-   //compute edge min and max x-coordinates for this scanline
-   
-   O2Point vd = Vector2Subtract(edge->v1,edge->v0);
-   O2Float wl = 1.0f /vd.y;
-   edge->vdxwl=vd.x*wl;
-
-   if(edge->v0.x<edge->v1.x){
-    edge->isVertical=0;
-    edge->bminx=edge->v0.x;
-    edge->bmaxx=edge->v1.x;
-   }
-   else {
-    edge->isVertical=(edge->v0.x==edge->v1.x)?1:0;
-    edge->bminx=edge->v1.x;
-    edge->bmaxx=edge->v0.x;
-   }
-       
-   edge->sxPre = edge->v0.x-(edge->v0.y*edge->vdxwl);
-   edge->exPre=edge->sxPre;
-   edge->sxPre+=(scany-1)*edge->vdxwl;
-   edge->exPre+=(scany+1)*edge->vdxwl;
-
-   O2Float autosx = RI_CLAMP(edge->sxPre, edge->bminx, edge->bmaxx);
-   O2Float autoex  = RI_CLAMP(edge->exPre, edge->bminx, edge->bmaxx); 
-   O2Float minx=RI_MIN(autosx,autoex);
-      
-   edge->minx = MAX(self->_vpx,minx);
-   edge->samples=NSZoneMalloc(NULL,sizeof(O2Float)*self->numSamples);
-   
-   O2Float *pre=edge->samples;
-   int      i,numberOfSamples=self->numSamples;
-   O2Float  sampleY=self->samplesInitialY;
-   O2Float  deltaY=self->samplesDeltaY;
-   O2Float *samplesX=self->samplesX;
-       
-   O2Float  normalX=edge->v0.y-edge->v1.y;
-   O2Float  normalY=edge->v0.x-edge->v1.x;
-   O2Float min=0,max=0;
-       
-   for(i=0;i<numberOfSamples;sampleY+=deltaY,samplesX++,i++){
-    O2Float value=sampleY*normalY-*samplesX*normalX;
-        
-    *pre++ = value;
-        
-    if(i==0)
-     min=max=value;
-    else {
-     min=MIN(min,value);
-     max=MAX(max,value);
-    }
-   }
-   edge->minSample=min;
-   edge->maxSample=max;
-}
-
-ONYX2D_STATIC_INLINE void incrementEdgeForAET(Edge *edge,int vpx){
-   edge->sxPre+= edge->vdxwl;
-   edge->exPre+= edge->vdxwl;
-   
-   O2Float autosx=RI_CLAMP(edge->sxPre, edge->bminx, edge->bmaxx);
-   O2Float autoex=RI_CLAMP(edge->exPre, edge->bminx, edge->bmaxx); 
-   O2Float minx=RI_MIN(autosx,autoex);
-      
-   edge->minx = MAX(vpx,minx);
-}
-
-ONYX2D_STATIC_INLINE void removeEdgeFromAET(Edge *edge){
-   NSZoneFree(NULL,edge->samples);
-}
-
-typedef struct CoverageNode {
-   struct CoverageNode *next;
-   int scanx;
-   int coverage;
-   int length;
-} CoverageNode;
-
-void O2DContextFillEdgesOnSurface(O2Context_builtin *self,O2Surface *surface,O2Image *mask,O2Paint *paint,int fillRuleMask) {
-   int    edgeCount=self->_edgeCount;
-   Edge **edges=self->_edges;
-      
-   CoverageNode *freeCoverage=NULL;
-   CoverageNode *currentCoverage=NULL;
-   
-   sortEdgesByMinY(edges,edgeCount,self->_sortCache);
-
-   int ylimit=self->_vpy+self->_vpheight;
-   int xlimit=self->_vpx+self->_vpwidth;
-
-   Edge *activeRoot=NULL;
-   int nextAvailableEdge=0;
-
-   int scany;
-
-   int *winding=self->_winding;
-   int  numberOfSamples=self->numSamples;
-   int  shiftNumberOfSamples=self->sampleSizeShift;
-   int  totalActiveEdges=0;
-   int  totalActiveVerticalEdgesFullCoverage=0;
-   
-   for(scany=self->_vpy;scany<ylimit;scany++){
-    Edge *edge,*previous=NULL;
-    int   unchangedActiveEdges=1;
-    
-    // increment and remove edges out of range
-    for(edge=activeRoot;edge!=NULL;edge=edge->next){
-     if(edge->v1.y>scany){
-      incrementEdgeForAET(edge,self->_vpx);
-      previous=edge;
-      
-      if(edge->isVertical){
-       if(edge->v0.y<scany && edge->v1.y>=(scany+1)){
-        if(!edge->isFullCoverage){
-         edge->isFullCoverage=1;
-         unchangedActiveEdges=0;
-         totalActiveVerticalEdgesFullCoverage++;
-        }
-       }
-       else {
-        if(edge->isFullCoverage){
-         edge->isFullCoverage=0;
-         unchangedActiveEdges=0;
-         totalActiveVerticalEdgesFullCoverage--;
-        }
-       }
+    while(rem>0){
+     int chunk=O2PaintReadSpan_argb8u_PRE(paint,curX,y,src,rem);
+     if(chunk<0){
+      chunk=-chunk;
+     } else {
+      blendFunction(src,dst,chunk);
+      if(clipMask==nil){
+       O2ApplyCoverageToSpan_largb8u_PRE(dst,coverage,src,chunk);
+      } else {
+       O2ClipMaskReadSpan_a8u(clipMask,curX,y,maskBuf,chunk);
+       O2ApplyCoverageAndMaskToSpan_largb8u_PRE(dst,coverage,maskBuf,src,chunk);
       }
+      if(direct==NULL)
+       O2SurfaceWriteSpan_argb8u_PRE(surface,curX,y,dst,chunk);
      }
-     else {
-      unchangedActiveEdges=0;
-      
-      totalActiveEdges--;
-      if(edge->isVertical && edge->isFullCoverage)
-       totalActiveVerticalEdgesFullCoverage--;
-      
-      removeEdgeFromAET(edge);
-      if(previous==NULL)
-       activeRoot=edge->next;
-      else
-       previous->next=edge->next;
-     }
+     rem-=chunk;
+     curX+=chunk;
+     src+=chunk;
+     dst+=chunk;
     }
 
-     // load more available edges
-    for(;nextAvailableEdge<edgeCount;nextAvailableEdge++){
-     edge=edges[nextAvailableEdge];
-        
-     if(edge->v0.y>=(scany+1))
-      break;
-     
-     unchangedActiveEdges=0;
-     edge->next=activeRoot;
-     activeRoot=edge;
-     initEdgeForAET(self,edge,scany);
-     totalActiveEdges++;
-     
-     if(edge->isVertical){
-      if(edge->v0.y<scany && edge->v1.y>=(scany+1)){
-       edge->isFullCoverage=1;
-       totalActiveVerticalEdgesFullCoverage++;
-      }
-      else {
-       edge->isFullCoverage=0;
-      }
-     }
-    }
-
-    if(unchangedActiveEdges){
-     if(activeRoot==NULL && nextAvailableEdge==edgeCount)
-      break;
-      
-     if(totalActiveVerticalEdgesFullCoverage==totalActiveEdges){
-      CoverageNode *node;
-      
-      for(node=currentCoverage;node!=NULL;node=node->next){
-#if 0
-       if(node->scanx<self->_vpx || node->scanx+node->length>xlimit || scany>=ylimit || scany<self->_vpy){
-        NSLog(@"drawing out of viewport, node %d %d %d",node->scanx,scany,node->length);
-        NSLog(@"viewport=%d %d %d %d",self->_vpx,self->_vpy,self->_vpwidth,self->_vpheight);
-        NSLog(@"xlimit=%d,ylimit=%d",xlimit,ylimit);
-        }
-#endif
-       self->_writeCoverageFunction(surface,mask,paint,node->scanx,scany,node->coverage,node->length,self->_blendFunction);
-      }
-      continue;
-     }
-    }
-    
-    int minx=xlimit,maxx=0;
-    int *increase=self->_increase;
-
-    for(edge=activeRoot;edge!=NULL;edge=edge->next){
-     if(edge->minx>=xlimit){
-      maxx=MAX(maxx,xlimit);
-      continue;
-     }
-
-     O2Float  deltaY=self->samplesDeltaY;
-     O2Float  scanFloatY=scany+self->samplesInitialY;
-     O2Float  v0y=edge->v0.y;
-     O2Float  v1y=edge->v1.y;
-
-     int      belowY=0;
-     int      aboveY;
-       
-     for(;scanFloatY<v0y && belowY<numberOfSamples;scanFloatY+=deltaY)
-      belowY++;
-
-     if(scany+1<v1y)
-      aboveY=numberOfSamples;
-     else {
-      aboveY=belowY;
-      for(;scanFloatY<v1y && aboveY<numberOfSamples;scanFloatY+=deltaY)
-       aboveY++;
-     }
-      
-      // it is possible for the edge to be inside the scanline a tiny bit and below/above first/last sample, skip it
-     if(aboveY-belowY==0)
-      continue;
-
-     int direction=edge->direction;
-     int scanx=edge->minx;
-       
-     minx=MIN(minx,scanx);
-
-     O2Float normalX=edge->v0.y-edge->v1.y;
-     O2Float normalY=edge->v0.x-edge->v1.x;
-     O2Float pcxnormal=(scanx-edge->v0.x)*normalX-(scany-edge->v0.y)*normalY;
-        
-     int *windptr=winding+(scanx<<shiftNumberOfSamples);
-            
-     O2Float *pre=edge->samples;
-            
-     for(;;pcxnormal+=normalX,windptr+=numberOfSamples){
-      /*
-        Some edges do have pcxnormal>edge->maxSample when the normalX is less than zero
-        we should be able to eliminate that condition prior to the loop to avoid an iteration.
-        
-        For now they just end up in the general loop
-       */
-       
-      if(increase[scanx]==INT_MAX)
-       increase[scanx]=0;
-                       
-      if(pcxnormal<=edge->minSample){
-        windptr[belowY]+=direction;
-                                   
-        if(aboveY!=numberOfSamples)
-         windptr[aboveY]-=direction;
-        else if(belowY==0){
-         increase[scanx]+=direction;
-         break;
-        }
-       }
-       else {
-        int idx=belowY;
-
-         while(idx<aboveY){
-          if(pcxnormal<=pre[idx]){
-           windptr[idx]+=direction;
-           windptr[idx+1]-=direction;
-          }
-                         
-          idx++;
-         }
-          
-        if(aboveY==numberOfSamples){
-         // if we overwrote past the last value, undo it, this is cheaper than not writing it
-         if(pcxnormal<=pre[idx-1])
-          windptr[idx]+=direction;
-        }
-       }
-
-      scanx++;
-      if(scanx==xlimit)
-       break;
-     }
-
-     maxx=MAX(maxx,scanx);
-
-    }        
-    minx=MAX(self->_vpx,minx);
-    maxx=MIN(xlimit,maxx+1);
-        
-    int *maxAdvance=increase+maxx;
-
-    increase+=minx;
-    for(;increase<maxAdvance;increase++)               
-     if(*increase!=INT_MAX){
-      break;
-     }
-         
- 	int accum=0;
-
-    int *windptr=winding+((increase-self->_increase)<<shiftNumberOfSamples);
-    int *windend=windptr+numberOfSamples;
-    
-    CoverageNode *node;
-    for(node=currentCoverage;node!=NULL;){
-     CoverageNode *next=node->next;
-     node->next=freeCoverage;
-     freeCoverage=node;
-     node=next;
-    }
-    currentCoverage=NULL;    
-
-    for(;increase<maxAdvance;){
-     int total=accum;
-     int coverage=0;
-
-     if(fillRuleMask==1){
-      do{       
-       total+=*windptr;
-       
-       coverage+=(total&0x01);
-
-       *windptr++=0;
-      }while(windptr<windend);
-     }
-     else {
-      do{
-       total+=*windptr;
-       
-       coverage+=total?1:0;
-
-       *windptr++=0;
-      }while(windptr<windend);
-     }
-
-     int *advance=increase+1;
-     for(;advance<maxAdvance;advance++)
-      if(*advance!=INT_MAX){
-       break;
-      }
-
-	    if(coverage>0){
-
-      if(self->alias)
-       coverage=256;
-      else
-       coverage*=self->samplesWeight;
-      
-      int scanx=increase-self->_increase;
-      
-      CoverageNode *node;
-      
-      if(freeCoverage==NULL)
-       node=NSZoneMalloc(NULL,sizeof(CoverageNode));
-      else {
-       node=freeCoverage;
-       freeCoverage=freeCoverage->next;
-      }
-      node->next=currentCoverage;
-      currentCoverage=node;
-      node->scanx=scanx;
-      node->coverage=coverage;
-      node->length=(advance-increase);
-     }
-     
-     windend+=(advance-increase)<<shiftNumberOfSamples;
-     windptr=windend-numberOfSamples;
-
-     accum+=*increase;
-     *increase=INT_MAX;
-     increase=advance;
-    }
-    
-    for(node=currentCoverage;node!=NULL;node=node->next){
-#if 0
-#warning viewport assert enabled
-       if(node->scanx<self->_vpx || node->scanx+node->length>xlimit || scany>=ylimit || scany<self->_vpy){
-        NSLog(@"drawing out of viewport, node %d %d %d",node->scanx,scany,node->length);
-        NSLog(@"viewport=%d %d %d %d",self->_vpx,self->_vpy,self->_vpwidth,self->_vpheight);
-        NSLog(@"xlimit=%d,ylimit=%d",xlimit,ylimit);
-        }
-#endif
-     self->_writeCoverageFunction(surface,mask,paint,node->scanx,scany,node->coverage,node->length,self->_blendFunction);
-    }
+    x+=spanLen;
+    length-=spanLen;
    }
-      
-   for(;activeRoot!=NULL;activeRoot=activeRoot->next)
-    removeEdgeFromAET(activeRoot);
+}
 
-   CoverageNode *node,*next;
-   for(node=freeCoverage;node!=NULL;node=next){
-    next=node->next;
-    NSZoneFree(NULL,node);
-   }
-   for(node=currentCoverage;node!=NULL;node=next){
-    next=node->next;
-    NSZoneFree(NULL,node);    
+ONYX2D_STATIC void O2RasterizeWriteCoverageSpanffff(O2Surface *surface,O2Surface *maskObj,O2Paint *paint,int x, int y,int coverage,int length,O2BlendSpan_argb32f blendFunction) {
+   O2ClipMask *clipMask=(O2ClipMask *)maskObj;
+   O2argb32f dstBuf[O2_SPAN_CHUNK];
+   O2argb32f srcBuf[O2_SPAN_CHUNK];
+   O2Float   maskBuf[O2_SPAN_CHUNK];
+
+   while(length>0){
+    int spanLen=(length>O2_SPAN_CHUNK)?O2_SPAN_CHUNK:length;
+    O2argb32f *direct=O2Image_read_argb32f(surface,x,y,dstBuf,spanLen);
+    O2argb32f *dst=(direct!=NULL)?direct:dstBuf;
+    O2argb32f *src=srcBuf;
+    int rem=spanLen;
+    int curX=x;
+
+    while(rem>0){
+     int chunk=O2PaintReadSpan_largb32f_PRE(paint,curX,y,src,rem);
+     if(chunk<0){
+      chunk=-chunk;
+     } else {
+      blendFunction(src,dst,chunk);
+      if(clipMask==nil){
+       O2ApplyCoverageToSpan_largb32f_PRE(dst,coverage,src,chunk);
+      } else {
+       O2ClipMaskReadSpan_af(clipMask,curX,y,maskBuf,chunk);
+       O2ApplyCoverageAndMaskToSpan_largb32f_PRE(dst,coverage,maskBuf,src,chunk);
+      }
+      if(direct==NULL)
+       O2SurfaceWriteSpan_largb32f_PRE(surface,curX,y,dst,chunk);
+     }
+     rem-=chunk;
+     curX+=chunk;
+     src+=chunk;
+     dst+=chunk;
+    }
+
+    x+=spanLen;
+    length-=spanLen;
    }
 }
 
 void O2DContextClipAndFillEdges(O2Context_builtin *self,int fillRuleMask){
-   O2Image *mask=(self->_clipContext!=nil)?self->_clipContext->_surface:nil;
-   O2Surface *surface;
-   
-   if([self->_layerStack count]>0)
-    surface=O2LayerGetSurface([self->_layerStack lastObject]);
-   else
-    surface=self->_surface;
-    
-   O2DContextFillEdgesOnSurface(self,surface,mask,self->_paint,fillRuleMask);
+   (void)self; (void)fillRuleMask;
 }
 
 void O2ContextSetupPaintAndBlendMode(O2Context_builtin *self,O2PaintRef paint,O2BlendMode blendMode) {
@@ -2450,123 +2592,95 @@ void O2ContextSetupPaintAndBlendMode(O2Context_builtin *self,O2PaintRef paint,O2
     blendMode=kO2BlendModeCopy;
    
    switch(blendMode){
-   
     case kO2BlendModeNormal:
      self->_blend_argb8u_PRE=O2BlendSpanNormal_8888;
      self->_blend_argb32f_PRE=O2BlendSpanNormal_ffff;
      self->_writeCoverage_argb8u_PRE=O2RasterizeWriteCoverageSpan8888_Normal;
      break;
-     
-	case kO2BlendModeMultiply:
+    case kO2BlendModeMultiply:
      self->_blend_argb32f_PRE=O2BlendSpanMultiply_ffff;
      break;
-     
-	case kO2BlendModeScreen:
+    case kO2BlendModeScreen:
      self->_blend_argb32f_PRE=O2BlendSpanScreen_ffff;
-	 break;
-
-	case kO2BlendModeOverlay:
+     break;
+    case kO2BlendModeOverlay:
      self->_blend_argb32f_PRE=O2BlendSpanOverlay_ffff;
      break;
-        
-	case kO2BlendModeDarken:
+    case kO2BlendModeDarken:
      self->_blend_argb32f_PRE=O2BlendSpanDarken_ffff;
      break;
-
-	case kO2BlendModeLighten:
+    case kO2BlendModeLighten:
      self->_blend_argb32f_PRE=O2BlendSpanLighten_ffff;
      break;
-
-	case kO2BlendModeColorDodge:
+    case kO2BlendModeColorDodge:
      self->_blend_argb32f_PRE=O2BlendSpanColorDodge_ffff;
      break;
-        
-	case kO2BlendModeColorBurn:
+    case kO2BlendModeColorBurn:
      self->_blend_argb32f_PRE=O2BlendSpanColorBurn_ffff;
      break;
-        
-	case kO2BlendModeHardLight:
+    case kO2BlendModeHardLight:
      self->_blend_argb32f_PRE=O2BlendSpanHardLight_ffff;
      break;
-        
-	case kO2BlendModeSoftLight:
+    case kO2BlendModeSoftLight:
      self->_blend_argb32f_PRE=O2BlendSpanSoftLight_ffff;
      break;
-        
-	case kO2BlendModeDifference:
+    case kO2BlendModeDifference:
      self->_blend_argb32f_PRE=O2BlendSpanDifference_ffff;
      break;
-        
-	case kO2BlendModeExclusion:
+    case kO2BlendModeExclusion:
      self->_blend_argb32f_PRE=O2BlendSpanExclusion_ffff;
      break;
-        
-	case kO2BlendModeHue:
+    case kO2BlendModeHue:
      self->_blend_argb32f_PRE=O2BlendSpanHue_ffff;
-     break; 
-        
-	case kO2BlendModeSaturation:
+     break;
+    case kO2BlendModeSaturation:
      self->_blend_argb32f_PRE=O2BlendSpanSaturation_ffff;
      break;
-        
-	case kO2BlendModeColor:
+    case kO2BlendModeColor:
      self->_blend_argb32f_PRE=O2BlendSpanColor_ffff;
      break;
-        
-	case kO2BlendModeLuminosity:
+    case kO2BlendModeLuminosity:
      self->_blend_argb32f_PRE=O2BlendSpanLuminosity_ffff;
      break;
-        
-	case kO2BlendModeClear:
+    case kO2BlendModeClear:
      self->_blend_argb8u_PRE=O2BlendSpanClear_8888;
      self->_blend_argb32f_PRE=O2BlendSpanClear_ffff;
      break;
-
-	case kO2BlendModeCopy:
+    case kO2BlendModeCopy:
      self->_blend_argb8u_PRE=O2BlendSpanCopy_8888;
      self->_blend_argb32f_PRE=O2BlendSpanCopy_ffff;
      self->_writeCoverage_argb8u_PRE=O2RasterizeWriteCoverageSpan8888_Copy;
      break;
-
-	case kO2BlendModeSourceIn:
+    case kO2BlendModeSourceIn:
      self->_blend_argb8u_PRE=O2BlendSpanSourceIn_8888;
      self->_blend_argb32f_PRE=O2BlendSpanSourceIn_ffff;
      break;
-
-	case kO2BlendModeSourceOut:
+    case kO2BlendModeSourceOut:
      self->_blend_argb32f_PRE=O2BlendSpanSourceOut_ffff;
      break;
-
-	case kO2BlendModeSourceAtop:
+    case kO2BlendModeSourceAtop:
      self->_blend_argb32f_PRE=O2BlendSpanSourceAtop_ffff;
      break;
-
-	case kO2BlendModeDestinationOver:
+    case kO2BlendModeDestinationOver:
      self->_blend_argb32f_PRE=O2BlendSpanDestinationOver_ffff;
      break;
-
-	case kO2BlendModeDestinationIn:
+    case kO2BlendModeDestinationIn:
      self->_blend_argb32f_PRE=O2BlendSpanDestinationIn_ffff;
      break;
-
-	case kO2BlendModeDestinationOut:
+    case kO2BlendModeDestinationOut:
      self->_blend_argb32f_PRE=O2BlendSpanDestinationOut_ffff;
      break;
-
-	case kO2BlendModeDestinationAtop:
+    case kO2BlendModeDestinationAtop:
      self->_blend_argb32f_PRE=O2BlendSpanDestinationAtop_ffff;
      break;
-
-	case kO2BlendModeXOR:
+    case kO2BlendModeXOR:
      self->_blend_argb8u_PRE=O2BlendSpanXOR_8888;
      self->_blend_argb32f_PRE=O2BlendSpanXOR_ffff;
      break;
-
-	case kO2BlendModePlusDarker:
+    case kO2BlendModePlusDarker:
      self->_blend_argb32f_PRE=O2BlendSpanPlusDarker_ffff;
      break;
-
-	case kO2BlendModePlusLighter:
+    case kO2BlendModePlusLighter:
      self->_blend_argb8u_PRE=O2BlendSpanPlusLighter_8888;
      self->_blend_argb32f_PRE=O2BlendSpanPlusLighter_ffff;
      break;
@@ -2601,6 +2715,5 @@ void O2ContextSetPaint(O2Context_builtin *self,O2PaintRef paint) {
    O2PaintRelease(self->_paint);
    self->_paint=paint;
 }
-
 
 @end

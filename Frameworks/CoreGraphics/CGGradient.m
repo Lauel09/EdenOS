@@ -1,11 +1,8 @@
 /* CoreGraphics CGGradient.
  *
- * Apple: CGGradientCreateWithColorComponents returns an opaque CGGradientRef
- * holding the caller's CGFloat components and locations (evenly spaced from 0
- * to 1 when locations is NULL).  The ravyn stub returned NULL for every call,
- * so a Mac binary could not create a gradient at all.  This is an original
- * implementation of the public API: scalar CGFloat values are copied, never
- * reinterpreted as Onyx2D's float.  No Apple binary was inspected.
+ * P8-CG-1: Span-level 1024-entry LUT linear, radial (two-circle quadratic),
+ * and conic gradients routed directly into Onyx2D's O2Context_builtin span
+ * pipeline, replacing the legacy 1x1 CGContextFillRect loop.
  */
 #import <CoreFoundation/CFArray.h>
 #import <CoreGraphics/CGGradient.h>
@@ -15,6 +12,8 @@
 #import <CoreGraphics/CGContext.h>
 #import <CoreGraphics/CGBitmapContext.h>
 #import <CoreGraphics/CGAffineTransform.h>
+#import <Onyx2D/O2Context_builtin.h>
+#import <Onyx2D/O2ColorSpace.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -30,7 +29,7 @@
 @end
 
 @implementation CGGradient
--(void)dealloc {
+- (void)dealloc {
     if (_colorSpace != NULL) CFRelease(_colorSpace);
     if (_components != NULL) free(_components);
     if (_locations != NULL) free(_locations);
@@ -63,27 +62,97 @@ CGGradientRef CGGradientCreateWithColorComponents(CGColorSpaceRef colorSpace,
     return (CGGradientRef)self;
 }
 
+static void CGGradientColorToRGBA(CGColorRef color, CGFloat outRGBA[4]) {
+    outRGBA[0] = 0.0; outRGBA[1] = 0.0; outRGBA[2] = 0.0; outRGBA[3] = 1.0;
+    if (color == NULL)
+        return;
+    size_t n = CGColorGetNumberOfComponents(color);
+    const CGFloat *c = CGColorGetComponents(color);
+    if (c == NULL || n == 0)
+        return;
+    if (n == 2) {
+        outRGBA[0] = c[0]; outRGBA[1] = c[0]; outRGBA[2] = c[0]; outRGBA[3] = c[1];
+    } else if (n == 4) {
+        outRGBA[0] = c[0]; outRGBA[1] = c[1]; outRGBA[2] = c[2]; outRGBA[3] = c[3];
+    } else if (n == 5) {
+        CGFloat w = 1.0 - c[3];
+        outRGBA[0] = (c[0] > w) ? 0.0 : (w - c[0]);
+        outRGBA[1] = (c[1] > w) ? 0.0 : (w - c[1]);
+        outRGBA[2] = (c[2] > w) ? 0.0 : (w - c[2]);
+        outRGBA[3] = c[4];
+    } else {
+        outRGBA[0] = c[0]; outRGBA[1] = c[0]; outRGBA[2] = c[0]; outRGBA[3] = c[n - 1];
+    }
+}
+
 CGGradientRef CGGradientCreateWithColors(CGColorSpaceRef colorSpace,
         CFArrayRef colors, const CGFloat locations[]) {
-    CFIndex i, count = CFArrayGetCount(colors);
-    size_t numberOfComponents = CGColorSpaceGetNumberOfComponents(colorSpace) + 1;
-    CGFloat components[count * numberOfComponents];
+    if (colors == NULL)
+        return NULL;
+    CFIndex count = CFArrayGetCount(colors);
+    if (count <= 0)
+        return NULL;
 
-    for (i = 0; i < count; i++) {
-        CGColorRef color = (CGColorRef)CFArrayGetValueAtIndex(colors, i);
-        size_t check = CGColorGetNumberOfComponents(color);
-        size_t j;
-        if (check == numberOfComponents) {
-            const CGFloat *copy = CGColorGetComponents(color);
-            for (j = 0; j < numberOfComponents; j++)
-                components[i * numberOfComponents + j] = copy[j];
-        } else {
-            NSLog(@"CGGradientCreateWithColors, color spaces don't match, conversion not implemented");
-            for (j = 0; j < numberOfComponents; j++)
-                components[i * numberOfComponents + j] = 0;
+    CGColorSpaceRef targetSpace = colorSpace;
+    BOOL releaseSpace = NO;
+    if (targetSpace == NULL) {
+        CGColorRef first = (CGColorRef)CFArrayGetValueAtIndex(colors, 0);
+        targetSpace = (first != NULL) ? CGColorGetColorSpace(first) : NULL;
+        if (targetSpace == NULL) {
+            targetSpace = CGColorSpaceCreateDeviceRGB();
+            releaseSpace = YES;
         }
     }
-    return CGGradientCreateWithColorComponents(colorSpace, components, locations, (size_t)count);
+
+    size_t numberOfComponents = CGColorSpaceGetNumberOfComponents(targetSpace) + 1;
+    CGFloat *components = (CGFloat *)calloc((size_t)count * numberOfComponents, sizeof(CGFloat));
+    if (components == NULL) {
+        if (releaseSpace) CGColorSpaceRelease(targetSpace);
+        return NULL;
+    }
+
+    for (CFIndex i = 0; i < count; i++) {
+        CGColorRef color = (CGColorRef)CFArrayGetValueAtIndex(colors, i);
+        size_t check = (color != NULL) ? CGColorGetNumberOfComponents(color) : 0;
+        CGFloat *dst = components + (size_t)i * numberOfComponents;
+
+        if (color != NULL && check == numberOfComponents &&
+            CGColorGetColorSpace(color) == targetSpace) {
+            const CGFloat *copy = CGColorGetComponents(color);
+            for (size_t j = 0; j < numberOfComponents; j++)
+                dst[j] = copy[j];
+        } else {
+            /* Convert into target color space via normalized RGBA. */
+            CGFloat rgba[4];
+            CGGradientColorToRGBA(color, rgba);
+            if (numberOfComponents == 2) {
+                dst[0] = 0.2126 * rgba[0] + 0.7152 * rgba[1] + 0.0722 * rgba[2];
+                dst[1] = rgba[3];
+            } else if (numberOfComponents == 4) {
+                dst[0] = rgba[0]; dst[1] = rgba[1]; dst[2] = rgba[2]; dst[3] = rgba[3];
+            } else if (numberOfComponents == 5) {
+                CGFloat k = 1.0 - fmax(rgba[0], fmax(rgba[1], rgba[2]));
+                if (k >= 1.0 - 1e-6) {
+                    dst[0] = 0.0; dst[1] = 0.0; dst[2] = 0.0; dst[3] = 1.0;
+                } else {
+                    dst[0] = (1.0 - rgba[0] - k) / (1.0 - k);
+                    dst[1] = (1.0 - rgba[1] - k) / (1.0 - k);
+                    dst[2] = (1.0 - rgba[2] - k) / (1.0 - k);
+                    dst[3] = k;
+                }
+                dst[4] = rgba[3];
+            } else {
+                for (size_t j = 0; j + 1 < numberOfComponents; j++)
+                    dst[j] = (j < 3) ? rgba[j] : 0.0;
+                dst[numberOfComponents - 1] = rgba[3];
+            }
+        }
+    }
+
+    CGGradientRef grad = CGGradientCreateWithColorComponents(targetSpace, components, locations, (size_t)count);
+    free(components);
+    if (releaseSpace) CGColorSpaceRelease(targetSpace);
+    return grad;
 }
 
 void CGGradientRelease(CGGradientRef self) {
@@ -96,187 +165,128 @@ CGGradientRef CGGradientRetain(CGGradientRef self) {
     return (CGGradientRef)CFRetain(self);
 }
 
-/* Gradient drawing (Apple: CGContextDrawLinearGradient draws the gradient
-   between the two points, clipped to the current clipping area; locations
-   before the first / after the last stop are transparent unless the
-   corresponding kCGGradientDraws* option extends the end colors).
-   Original implementation: interpolate stop colors in the gradient's color
-   space and fill device-space pixels (strips when axis-aligned), which the
-   current clip then bounds.  CTM is reset to identity under save/restore so
-   pixel positions are device pixels regardless of user-space transform. */
-
-static int Z2GradientColor(CGGradient *g, CGFloat t, CGFloat *out) {
-    if (t < g->_locations[0]) t = g->_locations[0];
-    if (t > g->_locations[g->_count - 1]) t = g->_locations[g->_count - 1];
-    if (g->_count == 1) {
-        memcpy(out, g->_components, g->_componentsPerColor * sizeof(CGFloat));
-        return 1;
-    }
-    size_t i = 0;
-    while (i + 1 < g->_count && t > g->_locations[i + 1]) i++;
-    CGFloat t0 = g->_locations[i], t1 = g->_locations[i + 1];
-    CGFloat f = (t1 > t0) ? (t - t0) / (t1 - t0) : 0;
-    for (size_t c = 0; c < g->_componentsPerColor; c++)
-        out[c] = g->_components[i * g->_componentsPerColor + c] * (1 - f)
-               + g->_components[(i + 1) * g->_componentsPerColor + c] * f;
-    return 1;
-}
-
-static void Z2DeviceBounds(CGContextRef ctx, CGFloat *x0, CGFloat *y0, CGFloat *x1, CGFloat *y1) {
-    /* Onyx2D's CGContextGetClipBoundingBox is unimplemented (returns zero),
-       so an empty clip box falls back to a superset of the drawable area;
-       the real clip is still enforced by the rasterizer on every fill. */
-    CGRect clip = CGContextGetClipBoundingBox(ctx); /* user space */
-    CGAffineTransform m = CGContextGetCTM(ctx);
-    CGFloat mnx = 1e30, mny = 1e30, mxx = -1e30, mxy = -1e30;
-    if (clip.size.width > 0 && clip.size.height > 0) {
-        CGPoint pts[4] = { clip.origin,
-            CGPointMake(clip.origin.x + clip.size.width, clip.origin.y),
-            CGPointMake(clip.origin.x, clip.origin.y + clip.size.height),
-            CGPointMake(clip.origin.x + clip.size.width, clip.origin.y + clip.size.height) };
-        for (int i = 0; i < 4; i++) {
-            CGPoint d = CGPointApplyAffineTransform(pts[i], m);
-            if (d.x < mnx) mnx = d.x; if (d.x > mxx) mxx = d.x;
-            if (d.y < mny) mny = d.y; if (d.y > mxy) mxy = d.y;
+static void CGGradientPrepareStops(CGGradient *g,
+                                   O2Float *outLocs,
+                                   O2argb32f *outColors,
+                                   size_t count) {
+    size_t nc = g->_componentsPerColor;
+    for (size_t i = 0; i < count; i++) {
+        outLocs[i] = (O2Float)g->_locations[i];
+        const CGFloat *c = g->_components + i * nc;
+        O2Float r = 0.0f, gr = 0.0f, b = 0.0f, a = 1.0f;
+        if (nc == 2) {
+            r = gr = b = (O2Float)c[0];
+            a = (O2Float)c[1];
+        } else if (nc == 4) {
+            r = (O2Float)c[0];
+            gr = (O2Float)c[1];
+            b = (O2Float)c[2];
+            a = (O2Float)c[3];
+        } else if (nc == 5) {
+            O2Float w = 1.0f - (O2Float)c[3];
+            r = ((O2Float)c[0] > w) ? 0.0f : (w - (O2Float)c[0]);
+            gr = ((O2Float)c[1] > w) ? 0.0f : (w - (O2Float)c[1]);
+            b = ((O2Float)c[2] > w) ? 0.0f : (w - (O2Float)c[2]);
+            a = (O2Float)c[4];
+        } else if (nc >= 1) {
+            r = gr = b = (O2Float)c[0];
+            a = (nc > 1) ? (O2Float)c[nc - 1] : 1.0f;
         }
+        outColors[i] = O2argb32fInit(r, gr, b, a);
     }
-    if (CGContextIsBitmapContext(ctx)) {
-        CGFloat w = (CGFloat)CGBitmapContextGetWidth(ctx), h = (CGFloat)CGBitmapContextGetHeight(ctx);
-        if (mnx == 1e30) { mnx = 0; mny = 0; mxx = w; mxy = h; }
-        if (mnx < 0) mnx = 0; if (mny < 0) mny = 0;
-        if (mxx > w) mxx = w; if (mxy > h) mxy = h;
-    } else if (mnx == 1e30) {
-        mnx = 0; mny = 0; mxx = 0; mxy = 0;
-    }
-    *x0 = mnx; *y0 = mny; *x1 = mxx; *y1 = mxy;
 }
 
 void CGContextDrawLinearGradient(CGContextRef ctx, CGGradientRef grad, CGPoint start, CGPoint end,
                                  CGGradientDrawingOptions options) {
     CGGradient *g = (CGGradient *)grad;
-    if (!ctx || !g || g->_count == 0) return;
-    CGAffineTransform m = CGContextGetCTM(ctx);
-    CGPoint ds = CGPointApplyAffineTransform(start, m);
-    CGPoint de = CGPointApplyAffineTransform(end, m);
-    CGFloat dx = de.x - ds.x, dy = de.y - ds.y;
-    CGFloat len = sqrt(dx*dx + dy*dy);
-    if (len == 0) return;
-    CGFloat ux = dx / len, uy = dy / len;
-    CGFloat x0, y0, x1, y1; Z2DeviceBounds(ctx, &x0, &y0, &x1, &y1);
-    int ix0 = (int)floor(x0), iy0 = (int)floor(y0), ix1 = (int)ceil(x1), iy1 = (int)ceil(y1);
-    CGFloat comps[16]; unsigned ncomp = g->_componentsPerColor > 16 ? 16 : g->_componentsPerColor;
-    CGContextSaveGState(ctx);
-    CGContextSetCTM(ctx, CGAffineTransformIdentity);
-    CGContextSetFillColorSpace(ctx, g->_colorSpace);
-    CGContextSetShouldAntialias(ctx, false);
-    int axisAligned = (uy == 0 || ux == 0);
-    if (axisAligned) {
-        /* one strip per device pixel along the axis */
-        if (ux != 0) {
-            for (int x = ix0; x < ix1; x++) {
-                CGFloat px = x + 0.5;
-                CGFloat t = ((px - ds.x) * ux + ((y0+y1)/2 - ds.y) * uy) / len;
-                if (t < g->_locations[0] && !(options & kCGGradientDrawsBeforeStartLocation)) continue;
-                if (t > g->_locations[g->_count-1] && !(options & kCGGradientDrawsAfterEndLocation)) continue;
-                if (!Z2GradientColor(g, t, comps)) continue;
-                CGContextSetFillColor(ctx, comps);
-                CGContextFillRect(ctx, CGRectMake(x, y0, 1, y1 - y0));
-            }
-        } else {
-            for (int y = iy0; y < iy1; y++) {
-                CGFloat py = y + 0.5;
-                CGFloat t = ((x0+x1)/2 - ds.x) * ux + (py - ds.y) * uy;
-                t /= len;
-                if (t < g->_locations[0] && !(options & kCGGradientDrawsBeforeStartLocation)) continue;
-                if (t > g->_locations[g->_count-1] && !(options & kCGGradientDrawsAfterEndLocation)) continue;
-                if (!Z2GradientColor(g, t, comps)) continue;
-                CGContextSetFillColor(ctx, comps);
-                CGContextFillRect(ctx, CGRectMake(x0, y, x1 - x0, 1));
-            }
-        }
-    } else {
-        for (int y = iy0; y < iy1; y++) for (int x = ix0; x < ix1; x++) {
-            CGFloat px = x + 0.5, py = y + 0.5;
-            CGFloat t = ((px - ds.x) * ux + (py - ds.y) * uy) / len;
-            if (t < g->_locations[0] && !(options & kCGGradientDrawsBeforeStartLocation)) continue;
-            if (t > g->_locations[g->_count-1] && !(options & kCGGradientDrawsAfterEndLocation)) continue;
-            if (!Z2GradientColor(g, t, comps)) continue;
-            CGContextSetFillColor(ctx, comps);
-            CGContextFillRect(ctx, CGRectMake(x, y, 1, 1));
-        }
+    if (!ctx || !g || g->_count == 0)
+        return;
+
+    size_t count = g->_count;
+    O2Float stackLocs[32];
+    O2argb32f stackColors[32];
+    O2Float *locs = (count <= 32) ? stackLocs : (O2Float *)malloc(count * sizeof(O2Float));
+    O2argb32f *colors = (count <= 32) ? stackColors : (O2argb32f *)malloc(count * sizeof(O2argb32f));
+    if (locs == NULL || colors == NULL) {
+        if (locs != stackLocs) free(locs);
+        if (colors != stackColors) free(colors);
+        return;
     }
-    (void)ncomp;
-    CGContextRestoreGState(ctx);
+    CGGradientPrepareStops(g, locs, colors, count);
+
+    id ctxObj = (id)ctx;
+    if ([ctxObj isKindOfClass:[O2Context_builtin class]]) {
+        O2ContextDrawLinearGradient_builtin((O2Context_builtin *)ctxObj,
+                                            O2PointMake((O2Float)start.x, (O2Float)start.y),
+                                            O2PointMake((O2Float)end.x, (O2Float)end.y),
+                                            (options & kCGGradientDrawsBeforeStartLocation) != 0,
+                                            (options & kCGGradientDrawsAfterEndLocation) != 0,
+                                            count, locs, colors);
+    }
+
+    if (locs != stackLocs) free(locs);
+    if (colors != stackColors) free(colors);
 }
 
 void CGContextDrawRadialGradient(CGContextRef ctx, CGGradientRef grad, CGPoint start, CGFloat startRadius,
                                  CGPoint end, CGFloat endRadius, CGGradientDrawingOptions options) {
     CGGradient *g = (CGGradient *)grad;
-    if (!ctx || !g || g->_count == 0) return;
-    CGAffineTransform m = CGContextGetCTM(ctx);
-    CGPoint ds = CGPointApplyAffineTransform(start, m);
-    CGPoint de = CGPointApplyAffineTransform(end, m);
-    /* device-space radii scale by average CTM scale */
-    CGFloat sx = sqrt(m.a*m.a + m.b*m.b), sy = sqrt(m.c*m.c + m.d*m.d);
-    CGFloat scale = (sx + sy) / 2; if (scale == 0) scale = 1;
-    CGFloat r0 = startRadius * scale, r1 = endRadius * scale;
-    CGFloat Dx = de.x - ds.x, Dy = de.y - ds.y, dr = r1 - r0;
-    CGFloat x0, y0, x1, y1; Z2DeviceBounds(ctx, &x0, &y0, &x1, &y1);
-    int ix0 = (int)floor(x0), iy0 = (int)floor(y0), ix1 = (int)ceil(x1), iy1 = (int)ceil(y1);
-    CGFloat comps[16];
-    CGContextSaveGState(ctx);
-    CGContextSetCTM(ctx, CGAffineTransformIdentity);
-    CGContextSetFillColorSpace(ctx, g->_colorSpace);
-    CGContextSetShouldAntialias(ctx, false);
-    for (int y = iy0; y < iy1; y++) for (int x = ix0; x < ix1; x++) {
-        CGFloat px = x + 0.5, py = y + 0.5;
-        CGFloat ex = px - ds.x, ey = py - ds.y;
-        /* solve |E - tD| = r0 + t dr for t */
-        CGFloat A = Dx*Dx + Dy*Dy - dr*dr;
-        CGFloat B = -2 * (ex*Dx + ey*Dy) - 2 * r0 * dr;
-        CGFloat C = ex*ex + ey*ey - r0*r0;
-        CGFloat t;
-        if (fabs(A) < 1e-12) { if (fabs(B) < 1e-12) continue; t = -C / B; }
-        else {
-            CGFloat disc = B*B - 4*A*C; if (disc < 0) continue;
-            CGFloat sq = sqrt(disc);
-            CGFloat t1 = (-B + sq) / (2*A), t2 = (-B - sq) / (2*A);
-            t = (t1 >= 0 && (t1 <= t2 || t2 < 0)) ? t1 : t2;
-            if (t < 0) t = t1 >= 0 ? t1 : t2;
-        }
-        if (t < g->_locations[0] && !(options & kCGGradientDrawsBeforeStartLocation)) continue;
-        if (t > g->_locations[g->_count-1] && !(options & kCGGradientDrawsAfterEndLocation)) continue;
-        if (!Z2GradientColor(g, t, comps)) continue;
-        CGContextSetFillColor(ctx, comps);
-        CGContextFillRect(ctx, CGRectMake(x, y, 1, 1));
+    if (!ctx || !g || g->_count == 0)
+        return;
+
+    size_t count = g->_count;
+    O2Float stackLocs[32];
+    O2argb32f stackColors[32];
+    O2Float *locs = (count <= 32) ? stackLocs : (O2Float *)malloc(count * sizeof(O2Float));
+    O2argb32f *colors = (count <= 32) ? stackColors : (O2argb32f *)malloc(count * sizeof(O2argb32f));
+    if (locs == NULL || colors == NULL) {
+        if (locs != stackLocs) free(locs);
+        if (colors != stackColors) free(colors);
+        return;
     }
-    CGContextRestoreGState(ctx);
+    CGGradientPrepareStops(g, locs, colors, count);
+
+    id ctxObj = (id)ctx;
+    if ([ctxObj isKindOfClass:[O2Context_builtin class]]) {
+        O2ContextDrawRadialGradient_builtin((O2Context_builtin *)ctxObj,
+                                            O2PointMake((O2Float)start.x, (O2Float)start.y),
+                                            (O2Float)startRadius,
+                                            O2PointMake((O2Float)end.x, (O2Float)end.y),
+                                            (O2Float)endRadius,
+                                            (options & kCGGradientDrawsBeforeStartLocation) != 0,
+                                            (options & kCGGradientDrawsAfterEndLocation) != 0,
+                                            count, locs, colors);
+    }
+
+    if (locs != stackLocs) free(locs);
+    if (colors != stackColors) free(colors);
 }
 
-/* SDK: CGContext.h (macOS 14+).  Angle 0 is the positive x axis and grows
-   toward positive y; the gradient locations span the full turn.  Same
-   per-pixel device-space evaluation as the radial sweep above. */
 void CGContextDrawConicGradient(CGContextRef ctx, CGGradientRef grad, CGPoint center, CGFloat angle) {
     CGGradient *g = (CGGradient *)grad;
-    if (!ctx || !g || g->_count == 0) return;
-    CGAffineTransform m = CGContextGetCTM(ctx);
-    CGPoint dc = CGPointApplyAffineTransform(center, m);
-    CGFloat x0, y0, x1, y1; Z2DeviceBounds(ctx, &x0, &y0, &x1, &y1);
-    int ix0 = (int)floor(x0), iy0 = (int)floor(y0), ix1 = (int)ceil(x1), iy1 = (int)ceil(y1);
-    CGFloat comps[16];
-    CGContextSaveGState(ctx);
-    CGContextSetCTM(ctx, CGAffineTransformIdentity);
-    CGContextSetFillColorSpace(ctx, g->_colorSpace);
-    CGContextSetShouldAntialias(ctx, false);
-    for (int y = iy0; y < iy1; y++) for (int x = ix0; x < ix1; x++) {
-        CGFloat px = x + 0.5, py = y + 0.5;
-        CGFloat t = atan2(py - dc.y, px - dc.x) - angle;
-        while (t < 0) t += 2 * M_PI;
-        while (t >= 2 * M_PI) t -= 2 * M_PI;
-        t /= (2 * M_PI);
-        if (!Z2GradientColor(g, t, comps)) continue;
-        CGContextSetFillColor(ctx, comps);
-        CGContextFillRect(ctx, CGRectMake(x, y, 1, 1));
+    if (!ctx || !g || g->_count == 0)
+        return;
+
+    size_t count = g->_count;
+    O2Float stackLocs[32];
+    O2argb32f stackColors[32];
+    O2Float *locs = (count <= 32) ? stackLocs : (O2Float *)malloc(count * sizeof(O2Float));
+    O2argb32f *colors = (count <= 32) ? stackColors : (O2argb32f *)malloc(count * sizeof(O2argb32f));
+    if (locs == NULL || colors == NULL) {
+        if (locs != stackLocs) free(locs);
+        if (colors != stackColors) free(colors);
+        return;
     }
-    CGContextRestoreGState(ctx);
+    CGGradientPrepareStops(g, locs, colors, count);
+
+    id ctxObj = (id)ctx;
+    if ([ctxObj isKindOfClass:[O2Context_builtin class]]) {
+        O2ContextDrawConicGradient_builtin((O2Context_builtin *)ctxObj,
+                                           O2PointMake((O2Float)center.x, (O2Float)center.y),
+                                           (O2Float)angle,
+                                           count, locs, colors);
+    }
+
+    if (locs != stackLocs) free(locs);
+    if (colors != stackColors) free(colors);
 }

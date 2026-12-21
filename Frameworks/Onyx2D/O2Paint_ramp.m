@@ -29,6 +29,8 @@
 #import <Onyx2D/O2Shading.h>
 #import <Onyx2D/O2ColorSpace.h>
 #import <Onyx2D/O2Function.h>
+#include <math.h>
+#include <stdlib.h>
 
 @implementation O2Paint_ramp
 
@@ -47,12 +49,21 @@ ONYX2D_STATIC_INLINE void RGBAToRGBA(float *input,float *output){
 }
 
 ONYX2D_STATIC_INLINE void CMYKAToRGBA(float *input,float *output){
-   float white=1-input[3];
+   float white=1.0f-input[3];
    
-   output[0]=(input[0]>white)?0:white-input[0];
-   output[1]=(input[1]>white)?0:white-input[1];
-   output[2]=(input[2]>white)?0:white-input[2];
+   output[0]=(input[0]>white)?0.0f:white-input[0];
+   output[1]=(input[1]>white)?0.0f:white-input[1];
+   output[2]=(input[2]>white)?0.0f:white-input[2];
    output[3]=input[4];
+}
+
+ONYX2D_STATIC_INLINE O2argb8u O2argb8uRoundedFrom32f(O2argb32f c) {
+   O2argb8u out;
+   out.r=(uint8_t)lrintf(RI_CLAMP(c.r,0.0f,1.0f)*255.0f);
+   out.g=(uint8_t)lrintf(RI_CLAMP(c.g,0.0f,1.0f)*255.0f);
+   out.b=(uint8_t)lrintf(RI_CLAMP(c.b,0.0f,1.0f)*255.0f);
+   out.a=(uint8_t)lrintf(RI_CLAMP(c.a,0.0f,1.0f)*255.0f);
+   return out;
 }
 
 -initWithShading:(O2Shading *)shading deviceTransform:(O2AffineTransform)deviceTransform numberOfSamples:(int)numberOfSamples {
@@ -66,9 +77,15 @@ ONYX2D_STATIC_INLINE void CMYKAToRGBA(float *input,float *output){
    O2Function      *function=[shading function];
    O2ColorSpace    *colorSpace=O2ShadingColorSpace(shading);
    O2ColorSpaceModel colorSpaceType=[colorSpace type];
-   float            output[O2ColorSpaceGetNumberOfComponents(colorSpace)+1];
+   size_t           nComp=O2ColorSpaceGetNumberOfComponents(colorSpace);
+   float            output[16];
    void           (*outputToRGBA)(float *,float *);
    float            rgba[4];
+
+   if(nComp+1>16){
+    [self release];
+    return nil;
+   }
 
    switch(colorSpaceType){
 
@@ -86,30 +103,111 @@ ONYX2D_STATIC_INLINE void CMYKAToRGBA(float *input,float *output){
      
     default:
      NSLog(@"shading can't deal with colorspace %@",colorSpace);
+     [self release];
      return nil;
    }
 
-   _numberOfColorStops=numberOfSamples;
-   
+   (void)numberOfSamples;
+   _numberOfColorStops=O2_GRADIENT_LUT_SIZE;
    _colorStops=NSZoneMalloc(NULL,_numberOfColorStops*sizeof(GradientStop));
-   int i;
-   
    isOpaque=TRUE;
    
-   for(i=0;i<_numberOfColorStops;i++){
-    _colorStops[i].offset=(O2Float)i/(O2Float)(_numberOfColorStops-1);
-
-// FIXME: This assumes range=0..1, we need to map this to the functions range
-
-    O2FunctionEvaluate(function,_colorStops[i].offset,output);
+   for(int i=0;i<O2_GRADIENT_LUT_SIZE;i++){
+    O2Float t=(O2Float)i/(O2Float)(O2_GRADIENT_LUT_SIZE-1);
+    output[nComp]=1.0f;
+    O2FunctionEvaluate(function,t,output);
     outputToRGBA(output,rgba);
     
+    rgba[0]=RI_CLAMP(rgba[0],0.0f,1.0f);
+    rgba[1]=RI_CLAMP(rgba[1],0.0f,1.0f);
+    rgba[2]=RI_CLAMP(rgba[2],0.0f,1.0f);
+    rgba[3]=RI_CLAMP(rgba[3],0.0f,1.0f);
+
     if(rgba[3]<1.0f)
      isOpaque=FALSE;
      
-    _colorStops[i].color32f=O2argb32fPremultiply(O2argb32fInit(rgba[0],rgba[1],rgba[2],rgba[3]));
-    _colorStops[i].color8u=O2argb8uFromO2argb32f(_colorStops[i].color32f);
+    O2argb32f pre=O2argb32fPremultiply(O2argb32fInit(rgba[0],rgba[1],rgba[2],rgba[3]));
+    O2argb8u  pre8=O2argb8uRoundedFrom32f(pre);
+    _lut32f[i]=pre;
+    _lut8u[i]=pre8;
+    _colorStops[i].offset=t;
+    _colorStops[i].color32f=pre;
+    _colorStops[i].color8u=pre8;
    }
+   _hasLUT=YES;
+
+   return self;
+}
+
+-initWithStartPoint:(O2Point)startPoint
+           endPoint:(O2Point)endPoint
+        extendStart:(BOOL)extendStart
+          extendEnd:(BOOL)extendEnd
+    deviceTransform:(O2AffineTransform)deviceTransform
+          stopCount:(size_t)stopCount
+      stopLocations:(const O2Float *)locations
+         stopColors:(const O2argb32f *)unpremulColors {
+   O2PaintInitWithTransform(self,O2AffineTransformInvert(deviceTransform));
+
+   _startPoint=startPoint;
+   _endPoint=endPoint;
+   _extendStart=extendStart;
+   _extendEnd=extendEnd;
+   _numberOfColorStops=0;
+   _colorStops=NULL;
+   isOpaque=TRUE;
+
+   if(stopCount==0 || unpremulColors==NULL){
+    for(int i=0;i<O2_GRADIENT_LUT_SIZE;i++){
+     _lut32f[i]=O2argb32fInit(0,0,0,0);
+     _lut8u[i]=(O2argb8u){ .r = 0, .g = 0, .b = 0, .a = 0 };
+    }
+    isOpaque=FALSE;
+    _hasLUT=YES;
+    return self;
+   }
+
+   for(size_t s=0;s<stopCount;s++){
+    if(unpremulColors[s].a < 1.0f - 1e-6f){
+     isOpaque=FALSE;
+     break;
+    }
+   }
+
+   /* Precompute 1024-entry LUT by linearly interpolating unpremultiplied RGBA
+      between adjacent stops (matching CoreGraphics) and then premultiplying. */
+   for(int k=0;k<O2_GRADIENT_LUT_SIZE;k++){
+    O2Float t=(O2Float)k/(O2Float)(O2_GRADIENT_LUT_SIZE-1);
+    O2argb32f c;
+
+    if(stopCount==1 || t<=locations[0]){
+     c=unpremulColors[0];
+    } else if(t>=locations[stopCount-1]){
+     c=unpremulColors[stopCount-1];
+    } else {
+     size_t idx=0;
+     while(idx+1<stopCount && t>locations[idx+1])
+      idx++;
+     O2Float t0=locations[idx];
+     O2Float t1=locations[idx+1];
+     O2Float f=(t1>t0)?((t-t0)/(t1-t0)):0.0f;
+     O2Float inv=1.0f-f;
+     c.r=unpremulColors[idx].r*inv + unpremulColors[idx+1].r*f;
+     c.g=unpremulColors[idx].g*inv + unpremulColors[idx+1].g*f;
+     c.b=unpremulColors[idx].b*inv + unpremulColors[idx+1].b*f;
+     c.a=unpremulColors[idx].a*inv + unpremulColors[idx+1].a*f;
+    }
+
+    c.r=RI_CLAMP(c.r,0.0f,1.0f);
+    c.g=RI_CLAMP(c.g,0.0f,1.0f);
+    c.b=RI_CLAMP(c.b,0.0f,1.0f);
+    c.a=RI_CLAMP(c.a,0.0f,1.0f);
+
+    O2argb32f pre=O2argb32fPremultiply(c);
+    _lut32f[k]=pre;
+    _lut8u[k]=O2argb8uRoundedFrom32f(pre);
+   }
+   _hasLUT=YES;
 
    return self;
 }
@@ -121,113 +219,140 @@ ONYX2D_STATIC_INLINE void CMYKAToRGBA(float *input,float *output){
    [super dealloc];
 }
 
-/*-------------------------------------------------------------------*//*!
-* \brief	Returns the average color within an offset range in the color ramp.
-* \param	
-* \return	
-* \note		
-*//*-------------------------------------------------------------------*/
-
 ONYX2D_STATIC_INLINE O2argb32f readStopColor(GradientStop *colorRampStops, int i) {
-	return  colorRampStops[i].color32f;
+   return colorRampStops[i].color32f;
 }
 
 O2argb32f O2PaintIntegrateColorRamp(O2Paint_ramp *self,O2Float gmin, O2Float gmax) { 
-	O2argb32f c=O2argb32fInit(0,0,0,0);
-    
-	if(gmin == 1.0f || gmax == 0.0f)
-		return c;
+   O2argb32f c=O2argb32fInit(0,0,0,0);
+   if(self->_colorStops==NULL || self->_numberOfColorStops<2)
+    return c;
+   if(gmin == 1.0f || gmax == 0.0f)
+    return c;
 
    int i=RI_FLOOR_TO_INT(gmin*(self->_numberOfColorStops-1));
-   
-   for(;i<self->_numberOfColorStops-1;i++) {
+   for(;i<(int)self->_numberOfColorStops-1;i++) {
     if(gmin >= self->_colorStops[i].offset && gmin < self->_colorStops[i+1].offset) {
      O2Float s = self->_colorStops[i].offset;
      O2Float e = self->_colorStops[i+1].offset;
-     RI_ASSERT(s < e);
-     O2Float g = (gmin - s) / (e - s);
-
+     O2Float g = (e > s) ? ((gmin - s) / (e - s)) : 0.0f;
      O2argb32f sc = readStopColor(self->_colorStops, i);
      O2argb32f ec = readStopColor(self->_colorStops, i+1);
      O2argb32f rc = O2argb32fAdd(O2argb32fMultiplyByFloat(sc, (1.0f-g)),O2argb32fMultiplyByFloat(ec , g));
-
-     //subtract the average color from the start of the stop to gmin
      c=O2argb32fSubtract(c,O2argb32fMultiplyByFloat(O2argb32fAdd(sc,rc) , 0.5f*(gmin - s)));
      break;
-		  }
+    }
    }
 
-	for(;i<self->_numberOfColorStops-1;i++) {
-		O2Float s = self->_colorStops[i].offset;
-		O2Float e = self->_colorStops[i+1].offset;
-		RI_ASSERT(s <= e);
-
-		O2argb32f sc = readStopColor(self->_colorStops, i);
-		O2argb32f ec = readStopColor(self->_colorStops, i+1);
-
-		//average of the stop
-		c=O2argb32fAdd(c , O2argb32fMultiplyByFloat(O2argb32fAdd(sc , ec), 0.5f*(e-s)));
-
-		if(gmax >= self->_colorStops[i].offset && gmax < self->_colorStops[i+1].offset) {
-			O2Float g = (gmax - s) / (e - s);
-			O2argb32f rc = O2argb32fAdd(O2argb32fMultiplyByFloat(sc , (1.0f-g)),O2argb32fMultiplyByFloat( ec , g));
-
-			//subtract the average color from gmax to the end of the stop
-			c=O2argb32fSubtract(c,O2argb32fMultiplyByFloat(O2argb32fAdd(rc , ec) , 0.5f*(e - gmax)));
-			break;
-		}
-	}
-
-	return c;
-}
-
-// We already sample a lot, this is excessive
-O2argb32f O2PaintColorRamp(O2Paint_ramp *self,O2Float gradient, O2Float rho,int *skip)  {
-	RI_ASSERT(self);
-	RI_ASSERT(rho >= 0.0f);
-
-	O2argb32f c=O2argb32fInit(0,0,0,0);
-
-	if(rho == 0.0f) {	//filter size is zero or gradient is degenerate
-
-			gradient = RI_CLAMP(gradient, 0.0f, 1.0f);
-
-        int i;
-		for(i=0;i<self->_numberOfColorStops-1;i++) {
-			if(gradient >= self->_colorStops[i].offset && gradient < self->_colorStops[i+1].offset)
-			{
-				O2Float s = self->_colorStops[i].offset;
-				O2Float e = self->_colorStops[i+1].offset;
-				RI_ASSERT(s < e);
-				O2Float g = RI_CLAMP((gradient - s) / (e - s), 0.0f, 1.0f);	//clamp needed due to numerical inaccuracies
-
-				O2argb32f sc = readStopColor(self->_colorStops, i);
-				O2argb32f ec = readStopColor(self->_colorStops, i+1);
-				return O2argb32fAdd(O2argb32fMultiplyByFloat(sc , (1.0f-g)) , O2argb32fMultiplyByFloat(ec , g));	//return interpolated value
-			}
-		}
-		return readStopColor(self->_colorStops, self->_numberOfColorStops-1);
-	}
-
-	O2Float gmin = gradient - rho*0.5f;			//filter starting from the gradient point (if starts earlier, radial gradient center will be an average of the first and the last stop, which doesn't look good)
-	O2Float gmax = gradient + rho*0.5f;
-
-    if(gmin<0.0f){
-     *skip=0;
-    c=O2argb32fMultiplyByFloat(readStopColor(self->_colorStops, 0), (RI_MIN(gmax, 0.0f) - gmin));
+   for(;i<(int)self->_numberOfColorStops-1;i++) {
+    O2Float s = self->_colorStops[i].offset;
+    O2Float e = self->_colorStops[i+1].offset;
+    O2argb32f sc = readStopColor(self->_colorStops, i);
+    O2argb32f ec = readStopColor(self->_colorStops, i+1);
+    c=O2argb32fAdd(c , O2argb32fMultiplyByFloat(O2argb32fAdd(sc , ec), 0.5f*(e-s)));
+    if(gmax >= self->_colorStops[i].offset && gmax < self->_colorStops[i+1].offset) {
+     O2Float g = (e > s) ? ((gmax - s) / (e - s)) : 0.0f;
+     O2argb32f rc = O2argb32fAdd(O2argb32fMultiplyByFloat(sc , (1.0f-g)),O2argb32fMultiplyByFloat( ec , g));
+     c=O2argb32fSubtract(c,O2argb32fMultiplyByFloat(O2argb32fAdd(rc , ec) , 0.5f*(e - gmax)));
+     break;
     }
-    if(gmax>1.0f){
-     *skip=0;
-    c=O2argb32fMultiplyByFloat(readStopColor(self->_colorStops, self->_numberOfColorStops-1) , (gmax - RI_MAX(gmin, 1.0f)));
-    }
-
-		gmin = RI_CLAMP(gmin, 0.0f, 1.0f);
-		gmax = RI_CLAMP(gmax, 0.0f, 1.0f);
-		c=O2argb32fAdd(c, O2PaintIntegrateColorRamp(self,gmin, gmax));
-		c=O2argb32fMultiplyByFloat(c , 1.0f/rho);
-		c=O2argb32fClamp(c);	//clamp needed due to numerical inaccuracies
+   }
 
    return c;
+}
+
+O2argb32f O2PaintColorRamp(O2Paint_ramp *self,O2Float gradient, O2Float rho,int *skip)  {
+   (void)rho;
+   if(gradient < 0.0f){
+    if(!self->_extendStart){
+     *skip=1;
+     return O2argb32fInit(0,0,0,0);
+    }
+    return self->_lut32f[0];
+   }
+   if(gradient > 1.0f){
+    if(!self->_extendEnd){
+     *skip=1;
+     return O2argb32fInit(0,0,0,0);
+    }
+    return self->_lut32f[O2_GRADIENT_LUT_SIZE-1];
+   }
+   int idx=(int)(gradient*(O2Float)(O2_GRADIENT_LUT_SIZE-1)+0.5f);
+   if(idx<0) idx=0;
+   if(idx>=O2_GRADIENT_LUT_SIZE) idx=O2_GRADIENT_LUT_SIZE-1;
+   return self->_lut32f[idx];
+}
+
+@end
+
+@implementation O2Paint_conicGradient
+
+ONYX2D_STATIC int conic_span_largb8u_PRE(O2Paint *selfX,int x,int y,O2argb8u *span,int length) {
+   O2Paint_conicGradient *self=(O2Paint_conicGradient *)selfX;
+   O2Point p=O2PointApplyAffineTransform(O2PointMake((O2Float)x+0.5f,(O2Float)y+0.5f),self->m_surfaceToPaintMatrix);
+   O2Size  d=O2SizeApplyAffineTransform(O2SizeMake(1.0f,0.0f),self->m_surfaceToPaintMatrix);
+   O2Float px=p.x-self->_center.x;
+   O2Float py=p.y-self->_center.y;
+   const O2Float invTwoPi=(O2Float)(1.0/(2.0*M_PI));
+   const O2Float twoPi=(O2Float)(2.0*M_PI);
+
+   for(int i=0;i<length;i++,px+=d.width,py+=d.height){
+    O2Float a=atan2f(py,px)-self->_angle;
+    while(a<0.0f) a+=twoPi;
+    while(a>=twoPi) a-=twoPi;
+    O2Float t=a*invTwoPi;
+    int idx=(int)(t*(O2Float)(O2_GRADIENT_LUT_SIZE-1)+0.5f);
+    if(idx<0) idx=0;
+    if(idx>=O2_GRADIENT_LUT_SIZE) idx=O2_GRADIENT_LUT_SIZE-1;
+    span[i]=self->_lut8u[idx];
+   }
+   return length;
+}
+
+ONYX2D_STATIC int conic_span_largb32f_PRE(O2Paint *selfX,int x,int y,O2argb32f *span,int length) {
+   O2Paint_conicGradient *self=(O2Paint_conicGradient *)selfX;
+   O2Point p=O2PointApplyAffineTransform(O2PointMake((O2Float)x+0.5f,(O2Float)y+0.5f),self->m_surfaceToPaintMatrix);
+   O2Size  d=O2SizeApplyAffineTransform(O2SizeMake(1.0f,0.0f),self->m_surfaceToPaintMatrix);
+   O2Float px=p.x-self->_center.x;
+   O2Float py=p.y-self->_center.y;
+   const O2Float invTwoPi=(O2Float)(1.0/(2.0*M_PI));
+   const O2Float twoPi=(O2Float)(2.0*M_PI);
+
+   for(int i=0;i<length;i++,px+=d.width,py+=d.height){
+    O2Float a=atan2f(py,px)-self->_angle;
+    while(a<0.0f) a+=twoPi;
+    while(a>=twoPi) a-=twoPi;
+    O2Float t=a*invTwoPi;
+    int idx=(int)(t*(O2Float)(O2_GRADIENT_LUT_SIZE-1)+0.5f);
+    if(idx<0) idx=0;
+    if(idx>=O2_GRADIENT_LUT_SIZE) idx=O2_GRADIENT_LUT_SIZE-1;
+    span[i]=self->_lut32f[idx];
+   }
+   return length;
+}
+
+-initWithCenter:(O2Point)center
+          angle:(O2Float)angle
+deviceTransform:(O2AffineTransform)deviceTransform
+      stopCount:(size_t)stopCount
+  stopLocations:(const O2Float *)locations
+     stopColors:(const O2argb32f *)unpremulColors {
+   self=[super initWithStartPoint:center
+                         endPoint:center
+                      extendStart:YES
+                        extendEnd:YES
+                  deviceTransform:deviceTransform
+                        stopCount:stopCount
+                    stopLocations:locations
+                       stopColors:unpremulColors];
+   if(self==nil)
+    return nil;
+
+   _center=center;
+   _angle=angle;
+   _paint_largb8u_PRE=conic_span_largb8u_PRE;
+   _paint_largb32f_PRE=conic_span_largb32f_PRE;
+   return self;
 }
 
 @end

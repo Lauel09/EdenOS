@@ -35,7 +35,7 @@
 extern "C" {
 #endif
 
-@class O2Paint;
+@class O2Paint, O2ClipMask;
 
 typedef enum {
     // These are winding masks, do not change value
@@ -96,9 +96,14 @@ typedef void (*O2WriteCoverage_argb8u)(O2Surface *surface, O2Surface *mask, O2Pa
     O2Float samplesInitialY;
     O2Float samplesDeltaY;
     int alias;
+
+    /* P8-CG-1: Tier-1 compact 8-bit RLE clip mask (nil for Tier-0 rect-only clips) */
+    O2ClipMask *_clipMask;
+    BOOL _clipIsEmpty;
 }
 
 - (void)setWidth:(size_t)width height:(size_t)height reallocateOnlyIfRequired:(BOOL)roir;
+- (void)replacePathWithStrokedPath;
 
 void O2RasterizerDealloc(O2Context_builtin *self);
 void O2RasterizerSetViewport(O2Context_builtin *self, int x, int y, int vpwidth, int vpheight);
@@ -116,6 +121,28 @@ void O2ContextDeviceClipToNonZeroPath_builtin(O2Context_builtin *self, O2Path *p
 void O2ContextDeviceClipToEvenOddPath_builtin(O2Context_builtin *self, O2Path *path);
 
 void O2argb8u_sover_by_coverage(O2argb8u *src, O2argb8u *dst, unsigned coverage, int length);
+
+/* P8-CG-1: Span-level 1024-entry LUT gradient entry points for CoreGraphics/CGGradient.m */
+void O2ContextDrawLinearGradient_builtin(O2Context_builtin *self,
+                                         O2Point start, O2Point end,
+                                         BOOL extendStart, BOOL extendEnd,
+                                         size_t stopCount,
+                                         const O2Float *locations,
+                                         const O2argb32f *unpremulColors);
+
+void O2ContextDrawRadialGradient_builtin(O2Context_builtin *self,
+                                         O2Point start, O2Float startRadius,
+                                         O2Point end, O2Float endRadius,
+                                         BOOL extendStart, BOOL extendEnd,
+                                         size_t stopCount,
+                                         const O2Float *locations,
+                                         const O2argb32f *unpremulColors);
+
+void O2ContextDrawConicGradient_builtin(O2Context_builtin *self,
+                                        O2Point center, O2Float angle,
+                                        size_t stopCount,
+                                        const O2Float *locations,
+                                        const O2argb32f *unpremulColors);
 
 @end
 

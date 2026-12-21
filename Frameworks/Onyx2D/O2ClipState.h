@@ -31,6 +31,8 @@ O2ClipState *O2ClipStateCreateCopy(O2ClipState *self);
 void O2ClipStateReset(O2ClipState *self);
 
 O2Path *O2ClipStateOnePath(O2ClipState *self);
+O2Rect O2ClipStateOneRect(O2ClipState *self);
+BOOL O2ClipStateIsRectOnly(O2ClipState *self);
 
 O2Rect O2ClipStateIntegralRect(O2ClipState *self);
 O2ClipMask *O2ClipStateIntegralMask(O2ClipState *self);
