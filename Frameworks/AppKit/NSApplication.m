@@ -619,6 +619,7 @@ static void _edenAppearanceChangedCallback(CFNotificationCenterRef center,
 #include <time.h>
 
 #import <SkyLight/SkyLight.h>
+#include "../../CoreServices/SkyLightServer/CARenderProto.h"
 #import "NSMenu.subproj/NSMenuBarView.h"
 #include <IOKit/hid/IOHIDEventTypes.h>
 #include <IOKit/hid/IOHIDEventFieldDefs.h>
@@ -743,10 +744,26 @@ typedef struct {
     uint32_t btn;
 } AppKitHIDSenderBtn;
 
+typedef struct AppKitSkyLightWinInfo {
+    uint32_t wid;
+    int32_t x;
+    int32_t y;
+    int32_t w;
+    int32_t h;
+    int32_t level;
+    uint32_t onscreen;
+    uint32_t minimized;
+    uint32_t titled;
+    uint64_t z_order;
+} AppKitSkyLightWinInfo;
+
 typedef struct {
     NSApplication *app;
     NSDisplay *display;
     IOHIDEventSystemClientRef client;
+    mach_port_t caPort;
+    mach_port_t caReplyPort;
+    uint32_t capturedWinNum;
     BOOL curInitialized;
     double curX;
     double curY;
@@ -762,6 +779,246 @@ typedef struct {
     uint64_t mouseSenders[16];
     int mouseSenderCount;
 } AppKitHIDState;
+
+static os_unfair_lock sWindowsLock = OS_UNFAIR_LOCK_INIT;
+
+__attribute__((visibility("default")))
+uint32_t _appkit_topmost_wid_at_point(double x, double y, double backingScale,
+                                      const AppKitSkyLightWinInfo *wins, uint32_t count) {
+    if (wins == NULL || count == 0)
+        return 0;
+    double scale = (backingScale > 0.0) ? backingScale : 1.0;
+    double tbH = (double)CA_TITLEBAR_HEIGHT * scale;
+    uint32_t bestWid = 0;
+    int32_t bestLevel = INT32_MIN;
+    uint64_t bestZ = 0;
+    BOOL found = NO;
+    for (uint32_t i = 0; i < count; i++) {
+        const AppKitSkyLightWinInfo *w = &wins[i];
+        if (w->wid == 0 || !w->onscreen || w->minimized)
+            continue;
+        double topY = w->titled ? ((double)w->y - tbH) : (double)w->y;
+        double botY = (double)w->y + (double)w->h;
+        double leftX = (double)w->x;
+        double rightX = (double)w->x + (double)w->w;
+        if (x >= leftX && x < rightX && y >= topY && y < botY) {
+            if (!found || w->level > bestLevel ||
+                (w->level == bestLevel && w->z_order >= bestZ)) {
+                bestWid = w->wid;
+                bestLevel = w->level;
+                bestZ = w->z_order;
+                found = YES;
+            }
+        }
+    }
+    return bestWid;
+}
+
+__attribute__((visibility("default")))
+BOOL _appkit_should_deliver_pointer(double x, double y, double backingScale,
+                                    BOOL shieldActive, BOOL processOwnsShield,
+                                    uint32_t capturedWid,
+                                    const AppKitSkyLightWinInfo *wins, uint32_t count,
+                                    BOOL (^ownsWid)(uint32_t wid),
+                                    uint32_t *outTargetWid) {
+    if (outTargetWid)
+        *outTargetWid = 0;
+    if (shieldActive && !processOwnsShield)
+        return NO;
+    if (capturedWid != 0) {
+        if (ownsWid != NULL && ownsWid(capturedWid)) {
+            if (outTargetWid)
+                *outTargetWid = capturedWid;
+            return YES;
+        }
+        return NO;
+    }
+    double scale = (backingScale > 0.0) ? backingScale : 1.0;
+    double menuBarH = (double)CA_MENUBAR_HEIGHT * scale;
+    if (y < menuBarH && !processOwnsShield)
+        return NO;
+    uint32_t topWid = _appkit_topmost_wid_at_point(x, y, scale, wins, count);
+    if (topWid != 0) {
+        if (ownsWid != NULL && ownsWid(topWid)) {
+            if (outTargetWid)
+                *outTargetWid = topWid;
+            return YES;
+        }
+        return NO;
+    }
+    return NO;
+}
+
+__attribute__((visibility("default")))
+BOOL _appkit_should_deliver_keyboard(BOOL shieldActive, BOOL processOwnsShield,
+                                     BOOL switcherActive, uint32_t focusedWid,
+                                     BOOL (^ownsWid)(uint32_t wid)) {
+    if (shieldActive && !processOwnsShield)
+        return NO;
+    if (switcherActive)
+        return NO;
+    if (focusedWid == 0)
+        return NO;
+    return (ownsWid != NULL) ? ownsWid(focusedWid) : NO;
+}
+
+static mach_port_t appkit_ca_ensure_port(AppKitHIDState *st) {
+    if (st == NULL)
+        return MACH_PORT_NULL;
+    if (st->caPort != MACH_PORT_NULL)
+        return st->caPort;
+    mach_port_t port = MACH_PORT_NULL;
+    if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &port) == KERN_SUCCESS &&
+        port != MACH_PORT_NULL) {
+        st->caPort = port;
+    }
+    return st->caPort;
+}
+
+static BOOL appkit_ca_rpc(AppKitHIDState *st, mach_msg_header_t *req, mach_msg_size_t reqSize,
+                          mach_msg_header_t *rep, mach_msg_size_t repBufSize,
+                          mach_msg_id_t msgId) {
+    mach_port_t srv = appkit_ca_ensure_port(st);
+    if (srv == MACH_PORT_NULL)
+        return NO;
+    if (st->caReplyPort == MACH_PORT_NULL) {
+        if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
+                               &st->caReplyPort) != KERN_SUCCESS) {
+            st->caReplyPort = MACH_PORT_NULL;
+            return NO;
+        }
+    }
+    req->msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req->msgh_size = reqSize;
+    req->msgh_remote_port = srv;
+    req->msgh_local_port = st->caReplyPort;
+    req->msgh_id = msgId;
+    kern_return_t kr = mach_msg(req, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                                reqSize, 0, MACH_PORT_NULL, 100, MACH_PORT_NULL);
+    if (kr != KERN_SUCCESS) {
+        if (kr == MACH_SEND_INVALID_DEST) {
+            mach_port_deallocate(mach_task_self(), st->caPort);
+            st->caPort = MACH_PORT_NULL;
+        }
+        return NO;
+    }
+    kr = mach_msg(rep, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                  0, repBufSize, st->caReplyPort, 100, MACH_PORT_NULL);
+    if (kr != KERN_SUCCESS) {
+        mach_port_destroy(mach_task_self(), st->caReplyPort);
+        st->caReplyPort = MACH_PORT_NULL;
+        return NO;
+    }
+    return YES;
+}
+
+static BOOL appkit_ca_query_stats(AppKitHIDState *st, BOOL *outShield, double *outScale) {
+    ca_msg_comp_stats_req_t req;
+    struct {
+        ca_msg_comp_stats_rep_t rep;
+        mach_msg_trailer_t trailer;
+    } rcv;
+    memset(&req, 0, sizeof(req));
+    memset(&rcv, 0, sizeof(rcv));
+    if (!appkit_ca_rpc(st, &req.header, sizeof(req), &rcv.rep.header, sizeof(rcv),
+                       CA_MSG_COMP_STATS) || rcv.rep.status != 0)
+        return NO;
+    if (outShield)
+        *outShield = (rcv.rep.shield_active != 0);
+    if (outScale)
+        *outScale = (rcv.rep.backing_scale > 0.0f) ? (double)rcv.rep.backing_scale : 1.0;
+    return YES;
+}
+
+static BOOL appkit_ca_query_wm(AppKitHIDState *st, uint32_t *outFocusedWid,
+                               BOOL *outSwitcherActive, double *outScale) {
+    ca_msg_wm_query_req_t req;
+    struct {
+        ca_msg_wm_query_rep_t rep;
+        mach_msg_trailer_t trailer;
+    } rcv;
+    memset(&req, 0, sizeof(req));
+    memset(&rcv, 0, sizeof(rcv));
+    if (!appkit_ca_rpc(st, &req.header, sizeof(req), &rcv.rep.header, sizeof(rcv),
+                       CA_MSG_WM_QUERY) || rcv.rep.status != 0)
+        return NO;
+    if (outFocusedWid)
+        *outFocusedWid = rcv.rep.focused_wid;
+    if (outSwitcherActive)
+        *outSwitcherActive = (rcv.rep.switcher_active != 0);
+    if (outScale && rcv.rep.backing_scale > 0.0f)
+        *outScale = (double)rcv.rep.backing_scale;
+    return YES;
+}
+
+static BOOL appkit_ca_query_windows_at_point(AppKitHIDState *st, double x, double y,
+                                             double backingScale,
+                                             AppKitSkyLightWinInfo *outWins,
+                                             uint32_t *outCount) {
+    ca_msg_win_list_req_t req;
+    struct {
+        ca_msg_win_list_rep_t rep;
+        mach_msg_trailer_t trailer;
+    } rcv;
+    memset(&req, 0, sizeof(req));
+    memset(&rcv, 0, sizeof(rcv));
+    if (!appkit_ca_rpc(st, &req.header, sizeof(req), &rcv.rep.header, sizeof(rcv),
+                       CA_MSG_WIN_LIST) || rcv.rep.status != 0)
+        return NO;
+    uint32_t n = rcv.rep.count;
+    if (n > CA_WIN_LIST_MAX)
+        n = CA_WIN_LIST_MAX;
+    double scale = (backingScale > 0.0) ? backingScale : 1.0;
+    double tbH = (double)CA_TITLEBAR_HEIGHT * scale;
+    uint32_t hitCount = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const ca_win_info_t *src = &rcv.rep.wins[i];
+        AppKitSkyLightWinInfo *dst = &outWins[i];
+        dst->wid = src->wid;
+        dst->x = src->x;
+        dst->y = src->y;
+        dst->w = src->w;
+        dst->h = src->h;
+        dst->level = src->level;
+        dst->onscreen = src->onscreen;
+        dst->minimized = src->minimized;
+        dst->titled = src->titled;
+        dst->z_order = (uint64_t)(i + 1);
+        if (src->wid != 0 && src->onscreen && !src->minimized) {
+            double topY = src->titled ? ((double)src->y - tbH) : (double)src->y;
+            if (x >= (double)src->x && x < (double)src->x + (double)src->w &&
+                y >= topY && y < (double)src->y + (double)src->h) {
+                hitCount++;
+            }
+        }
+    }
+    if (hitCount >= 2) {
+        for (uint32_t i = 0; i < n; i++) {
+            AppKitSkyLightWinInfo *w = &outWins[i];
+            if (w->wid == 0 || !w->onscreen || w->minimized)
+                continue;
+            double topY = w->titled ? ((double)w->y - tbH) : (double)w->y;
+            if (x >= (double)w->x && x < (double)w->x + (double)w->w &&
+                y >= topY && y < (double)w->y + (double)w->h) {
+                ca_msg_win_get_state_req_t sreq;
+                struct {
+                    ca_msg_win_state_rep_t rep;
+                    mach_msg_trailer_t trailer;
+                } srcv;
+                memset(&sreq, 0, sizeof(sreq));
+                memset(&srcv, 0, sizeof(srcv));
+                sreq.wid = w->wid;
+                if (appkit_ca_rpc(st, &sreq.header, sizeof(sreq),
+                                  &srcv.rep.header, sizeof(srcv),
+                                  CA_MSG_WIN_GET_STATE) && srcv.rep.status == 0) {
+                    w->z_order = srcv.rep.z_order;
+                }
+            }
+        }
+    }
+    *outCount = n;
+    return YES;
+}
 
 static uint32_t appkit_hid_combine_buttons(AppKitHIDState *st, uint64_t sid, uint32_t btn) {
     int slot = -1;
@@ -889,6 +1146,41 @@ static void appkit_hid_map_usage(uint32_t usage, BOOL shift, unsigned short *out
 
 static int g_trace_pointer = 0;
 
+-(BOOL)_ownsShieldingWindow {
+    os_unfair_lock_lock(&sWindowsLock);
+    NSArray *wins = [NSArray arrayWithArray:_windows];
+    os_unfair_lock_unlock(&sWindowsLock);
+    for (NSWindow *w in wins) {
+        if ([w isVisible] && [w level] >= CA_SHIELDING_WINDOW_LEVEL)
+            return YES;
+    }
+    return NO;
+}
+
+-(NSWindow *)_highLevelPopupWindowAtScreenPoint:(NSPoint)screenPt {
+    os_unfair_lock_lock(&sWindowsLock);
+    NSArray *wins = [NSArray arrayWithArray:_windows];
+    os_unfair_lock_unlock(&sWindowsLock);
+    NSWindow *best = nil;
+    NSInteger bestLevel = 19;
+    unsigned bestSeq = 0;
+    for (NSInteger i = (NSInteger)[wins count] - 1; i >= 0; i--) {
+        NSWindow *w = [wins objectAtIndex:i];
+        if (w == _menuBarWindow || ![w isVisible] || [w ignoresMouseEvents])
+            continue;
+        NSInteger lvl = [w level];
+        if (lvl >= 20 && NSPointInRect(screenPt, [w frame])) {
+            unsigned seq = [w _orderSeq];
+            if (best == nil || lvl > bestLevel || (lvl == bestLevel && seq > bestSeq)) {
+                best = w;
+                bestLevel = lvl;
+                bestSeq = seq;
+            }
+        }
+    }
+    return best;
+}
+
 -(NSWindow *)_windowForScreenPoint:(NSPoint)screenPt {
     if(_menuBarWindow != nil && [_menuBarWindow isVisible] &&
        NSPointInRect(screenPt, [_menuBarWindow frame])) {
@@ -898,7 +1190,9 @@ static int g_trace_pointer = 0;
     NSInteger bestLevel = NSIntegerMin;
     unsigned bestSeq = 0;
     BOOL trace = g_trace_pointer;
+    os_unfair_lock_lock(&sWindowsLock);
     NSArray *wins = [NSArray arrayWithArray:_windows];
+    os_unfair_lock_unlock(&sWindowsLock);
     for(NSInteger i = (NSInteger)[wins count] - 1; i >= 0; i--) {
         NSWindow *w = [wins objectAtIndex:i];
         if(![w isVisible] || [w ignoresMouseEvents])
@@ -985,89 +1279,139 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         [disp _setMouseLocation:screenPt];
 
         uint32_t prev = st->prevBtnMask;
+        st->prevBtnMask = btnMask;
         int btnTransition = (((prev ^ btnMask) & 3) != 0);
         g_trace_pointer = btnTransition && (getenv("W10_TRACE") != NULL);
-        NSWindow *win = [app _windowForScreenPoint:screenPt];
-        if(g_trace_pointer)
-            NSLog(@"W10TRACE hit screen=%d,%d win=%d key=%d main=%d",
-                  (int)screenPt.x, (int)screenPt.y, win ? [win windowNumber] : -1,
-                  [app keyWindow] ? [[app keyWindow] windowNumber] : -1,
-                  [app mainWindow] ? [[app mainWindow] windowNumber] : -1);
+
+        BOOL shieldActive = NO;
+        double backingScale = 1.0;
+        BOOL processOwnsShield = [app _ownsShieldingWindow];
+        BOOL haveSL = appkit_ca_query_stats(st, &shieldActive, &backingScale);
+        NSWindow *win = nil;
+        BOOL deliver = NO;
+
+        if (haveSL) {
+            AppKitSkyLightWinInfo slWins[CA_WIN_LIST_MAX];
+            uint32_t slCount = 0;
+            BOOL haveList = appkit_ca_query_windows_at_point(st, st->curX, st->curY,
+                                                             backingScale, slWins, &slCount);
+            if (shieldActive && !processOwnsShield) {
+                st->capturedWinNum = 0;
+                deliver = NO;
+            } else if (haveList) {
+                uint32_t targetWid = 0;
+                uint32_t activeCapture = ((prev & 3) != 0) ? st->capturedWinNum : 0;
+                BOOL (^ownsWid)(uint32_t) = ^BOOL(uint32_t wid) {
+                    NSWindow *owned = [app windowWithWindowNumber:(NSInteger)wid];
+                    return (owned != nil && owned != app->_menuBarWindow);
+                };
+                deliver = _appkit_should_deliver_pointer(st->curX, st->curY, backingScale,
+                                                         shieldActive, processOwnsShield,
+                                                         activeCapture, slWins, slCount,
+                                                         ownsWid, &targetWid);
+                if (deliver && targetWid != 0) {
+                    win = [app windowWithWindowNumber:(NSInteger)targetWid];
+                    if (win == nil)
+                        deliver = NO;
+                } else if (!deliver && activeCapture == 0 &&
+                           (st->curY >= (double)CA_MENUBAR_HEIGHT * backingScale || processOwnsShield)) {
+                    NSWindow *popup = [app _highLevelPopupWindowAtScreenPoint:screenPt];
+                    if (popup != nil) {
+                        win = popup;
+                        targetWid = (uint32_t)[popup windowNumber];
+                        deliver = YES;
+                    }
+                }
+                if (!(prev & 3) && (btnMask & 3)) {
+                    st->capturedWinNum = deliver ? targetWid : 0;
+                } else if ((btnMask & 3) == 0) {
+                    st->capturedWinNum = 0;
+                }
+            } else {
+                st->capturedWinNum = 0;
+                deliver = NO;
+            }
+        } else {
+            win = [app _windowForScreenPoint:screenPt];
+            deliver = (win != nil);
+        }
+
+        if (g_trace_pointer)
+            NSLog(@"W10TRACE hit screen=%d,%d deliver=%d win=%d shield=%d cap=%u",
+                  (int)screenPt.x, (int)screenPt.y, (int)deliver,
+                  win ? [win windowNumber] : -1, (int)shieldActive, st->capturedWinNum);
         g_trace_pointer = 0;
-        if(win == nil) win = [app keyWindow];
-        if(win == nil) win = [app mainWindow];
-        NSPoint loc = (win != nil)
-            ? NSMakePoint(screenPt.x - [win frame].origin.x, screenPt.y - [win frame].origin.y)
-            : screenPt;
 
-        st->prevBtnMask = btnMask;
+        if (deliver && win != nil) {
+            NSPoint loc = NSMakePoint(screenPt.x - [win frame].origin.x,
+                                      screenPt.y - [win frame].origin.y);
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            NSTimeInterval now = (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
 
-        struct timespec ts;
-        clock_gettime(CLOCK_MONOTONIC, &ts);
-        NSTimeInterval now = (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
-
-        if(!(prev & 1) && (btnMask & 1)) {
-            if((now - st->lastClickTime) > [disp doubleClickInterval])
-                st->clickCount = 1;
-            else
-                st->clickCount++;
-            st->lastClickTime = now;
-            NSEvent *e = [NSEvent mouseEventWithType:NSLeftMouseDown
-                                            location:loc
-                                       modifierFlags:st->modFlags
-                                              window:win
-                                          clickCount:st->clickCount
-                                              deltaX:dx
-                                              deltaY:dy];
-            [disp postEvent:e atStart:NO];
-            posted = YES;
-        } else if((prev & 1) && !(btnMask & 1)) {
-            NSEvent *e = [NSEvent mouseEventWithType:NSLeftMouseUp
-                                            location:loc
-                                       modifierFlags:st->modFlags
-                                              window:win
-                                          clickCount:st->clickCount
-                                              deltaX:dx
-                                              deltaY:dy];
-            [disp postEvent:e atStart:NO];
-            posted = YES;
-        } else if(!(prev & 2) && (btnMask & 2)) {
-            if((now - st->lastRightClickTime) > [disp doubleClickInterval])
-                st->rightClickCount = 1;
-            else
-                st->rightClickCount++;
-            st->lastRightClickTime = now;
-            NSEvent *e = [NSEvent mouseEventWithType:NSRightMouseDown
-                                            location:loc
-                                       modifierFlags:st->modFlags
-                                              window:win
-                                          clickCount:st->rightClickCount
-                                              deltaX:dx
-                                              deltaY:dy];
-            [disp postEvent:e atStart:NO];
-            posted = YES;
-        } else if((prev & 2) && !(btnMask & 2)) {
-            NSEvent *e = [NSEvent mouseEventWithType:NSRightMouseUp
-                                            location:loc
-                                       modifierFlags:st->modFlags
-                                              window:win
-                                          clickCount:st->rightClickCount
-                                              deltaX:dx
-                                              deltaY:dy];
-            [disp postEvent:e atStart:NO];
-            posted = YES;
-        } else if(dx != 0.0 || dy != 0.0) {
-            NSEventType mt = (btnMask & 1) ? NSLeftMouseDragged :
-                             ((btnMask & 2) ? NSRightMouseDragged : NSMouseMoved);
-            NSEvent *e = [NSEvent mouseEventWithType:mt
-                                            location:loc
-                                       modifierFlags:st->modFlags
-                                              window:win
-                                          clickCount:0
-                                              deltaX:dx
-                                              deltaY:dy];
-            [disp postEvent:e atStart:NO];
-            posted = YES;
+            if(!(prev & 1) && (btnMask & 1)) {
+                if((now - st->lastClickTime) > [disp doubleClickInterval])
+                    st->clickCount = 1;
+                else
+                    st->clickCount++;
+                st->lastClickTime = now;
+                NSEvent *e = [NSEvent mouseEventWithType:NSLeftMouseDown
+                                                location:loc
+                                           modifierFlags:st->modFlags
+                                                  window:win
+                                              clickCount:st->clickCount
+                                                  deltaX:dx
+                                                  deltaY:dy];
+                [disp postEvent:e atStart:NO];
+                posted = YES;
+            } else if((prev & 1) && !(btnMask & 1)) {
+                NSEvent *e = [NSEvent mouseEventWithType:NSLeftMouseUp
+                                                location:loc
+                                           modifierFlags:st->modFlags
+                                                  window:win
+                                              clickCount:st->clickCount
+                                                  deltaX:dx
+                                                  deltaY:dy];
+                [disp postEvent:e atStart:NO];
+                posted = YES;
+            } else if(!(prev & 2) && (btnMask & 2)) {
+                if((now - st->lastRightClickTime) > [disp doubleClickInterval])
+                    st->rightClickCount = 1;
+                else
+                    st->rightClickCount++;
+                st->lastRightClickTime = now;
+                NSEvent *e = [NSEvent mouseEventWithType:NSRightMouseDown
+                                                location:loc
+                                           modifierFlags:st->modFlags
+                                                  window:win
+                                              clickCount:st->rightClickCount
+                                                  deltaX:dx
+                                                  deltaY:dy];
+                [disp postEvent:e atStart:NO];
+                posted = YES;
+            } else if((prev & 2) && !(btnMask & 2)) {
+                NSEvent *e = [NSEvent mouseEventWithType:NSRightMouseUp
+                                                location:loc
+                                           modifierFlags:st->modFlags
+                                                  window:win
+                                              clickCount:st->rightClickCount
+                                                  deltaX:dx
+                                                  deltaY:dy];
+                [disp postEvent:e atStart:NO];
+                posted = YES;
+            } else if(dx != 0.0 || dy != 0.0) {
+                NSEventType mt = (btnMask & 1) ? NSLeftMouseDragged :
+                                 ((btnMask & 2) ? NSRightMouseDragged : NSMouseMoved);
+                NSEvent *e = [NSEvent mouseEventWithType:mt
+                                                location:loc
+                                           modifierFlags:st->modFlags
+                                                  window:win
+                                              clickCount:0
+                                                  deltaX:dx
+                                                  deltaY:dy];
+                [disp postEvent:e atStart:NO];
+                posted = YES;
+            }
         }
     } else if(type == kIOHIDEventTypeKeyboard) {
         CFIndex page = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardUsagePage);
@@ -1082,53 +1426,88 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                 case 0xE3: case 0xE7: modBit = NSCommandKeyMask; break;
                 default: break;
             }
-            NSWindow *win = [app keyWindow];
-            if(win == nil) win = [app mainWindow];
-            if(win == nil) {
-                NSArray *wins = [app windows];
-                for(NSUInteger i = 0; i < [wins count]; i++) {
-                    NSWindow *cand = [wins objectAtIndex:i];
-                    if([cand isVisible] && [cand canBecomeKeyWindow]) {
-                        win = cand;
-                        break;
-                    }
-                }
-            }
             if(modBit != 0) {
                 if(down)
                     st->modFlags |= modBit;
                 else
                     st->modFlags &= ~modBit;
                 [disp _setModifierFlags:st->modFlags];
-                NSEvent *e = [NSEvent keyEventWithType:NSFlagsChanged
-                                              location:NSZeroPoint
-                                         modifierFlags:st->modFlags
-                                                window:win
-                                            characters:@""
-                           charactersIgnoringModifiers:@""
-                                             isARepeat:NO
-                                               keyCode:0];
-                [disp postEvent:e atStart:NO];
-                posted = YES;
+            }
+
+            BOOL shieldActive = NO;
+            double backingScale = 1.0;
+            uint32_t focusedWid = 0;
+            BOOL switcherActive = NO;
+            BOOL processOwnsShield = [app _ownsShieldingWindow];
+            BOOL haveSL = appkit_ca_query_stats(st, &shieldActive, &backingScale) &&
+                          appkit_ca_query_wm(st, &focusedWid, &switcherActive, &backingScale);
+
+            NSWindow *win = nil;
+            BOOL deliverKey = NO;
+            if (haveSL) {
+                BOOL (^ownsWid)(uint32_t) = ^BOOL(uint32_t wid) {
+                    NSWindow *owned = [app windowWithWindowNumber:(NSInteger)wid];
+                    return (owned != nil && owned != app->_menuBarWindow);
+                };
+                deliverKey = _appkit_should_deliver_keyboard(shieldActive, processOwnsShield,
+                                                             switcherActive, focusedWid, ownsWid);
+                if (deliverKey) {
+                    win = [app windowWithWindowNumber:(NSInteger)focusedWid];
+                    if (win == nil && processOwnsShield)
+                        win = [app keyWindow];
+                    if (win == nil)
+                        deliverKey = NO;
+                }
             } else {
-                unsigned short kc = 0;
-                char ch = 0, chIg = 0;
-                BOOL shift = (st->modFlags & NSShiftKeyMask) != 0;
-                appkit_hid_map_usage((uint32_t)usage, shift, &kc, &ch, &chIg);
-                char s1[2] = { ch, 0 };
-                char s2[2] = { chIg, 0 };
-                NSString *chars = ch ? [NSString stringWithUTF8String:s1] : @"";
-                NSString *charsIg = chIg ? [NSString stringWithUTF8String:s2] : @"";
-                NSEvent *e = [NSEvent keyEventWithType:(down ? NSKeyDown : NSKeyUp)
-                                              location:NSZeroPoint
-                                         modifierFlags:st->modFlags
-                                                window:win
-                                            characters:chars
-                           charactersIgnoringModifiers:charsIg
-                                             isARepeat:NO
-                                               keyCode:kc];
-                [disp postEvent:e atStart:NO];
-                posted = YES;
+                win = [app keyWindow];
+                if(win == nil) win = [app mainWindow];
+                if(win == nil) {
+                    os_unfair_lock_lock(&sWindowsLock);
+                    NSArray *wins = [NSArray arrayWithArray:app->_windows];
+                    os_unfair_lock_unlock(&sWindowsLock);
+                    for(NSUInteger i = 0; i < [wins count]; i++) {
+                        NSWindow *cand = [wins objectAtIndex:i];
+                        if([cand isVisible] && [cand canBecomeKeyWindow]) {
+                            win = cand;
+                            break;
+                        }
+                    }
+                }
+                deliverKey = (win != nil);
+            }
+
+            if (deliverKey && win != nil) {
+                if(modBit != 0) {
+                    NSEvent *e = [NSEvent keyEventWithType:NSFlagsChanged
+                                                  location:NSZeroPoint
+                                             modifierFlags:st->modFlags
+                                                    window:win
+                                                characters:@""
+                               charactersIgnoringModifiers:@""
+                                                 isARepeat:NO
+                                                   keyCode:0];
+                    [disp postEvent:e atStart:NO];
+                    posted = YES;
+                } else {
+                    unsigned short kc = 0;
+                    char ch = 0, chIg = 0;
+                    BOOL shift = (st->modFlags & NSShiftKeyMask) != 0;
+                    appkit_hid_map_usage((uint32_t)usage, shift, &kc, &ch, &chIg);
+                    char s1[2] = { ch, 0 };
+                    char s2[2] = { chIg, 0 };
+                    NSString *chars = ch ? [NSString stringWithUTF8String:s1] : @"";
+                    NSString *charsIg = chIg ? [NSString stringWithUTF8String:s2] : @"";
+                    NSEvent *e = [NSEvent keyEventWithType:(down ? NSKeyDown : NSKeyUp)
+                                                  location:NSZeroPoint
+                                             modifierFlags:st->modFlags
+                                                    window:win
+                                                characters:chars
+                               charactersIgnoringModifiers:charsIg
+                                                 isARepeat:NO
+                                                   keyCode:kc];
+                    [disp postEvent:e atStart:NO];
+                    posted = YES;
+                }
             }
         }
     }
@@ -1296,16 +1675,19 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
    if(_menuBarWindow != nil && (uint32_t)[_menuBarWindow windowNumber] == (uint32_t)number)
     return _menuBarWindow;
 
-   int i,count=[_windows count];
-
-   for(i=0;i<count;i++){
-    NSWindow *check=[_windows objectAtIndex:i];
-
-    if((uint32_t)[check windowNumber]==(uint32_t)number)
-     return check;
+   NSWindow *found = nil;
+   os_unfair_lock_lock(&sWindowsLock);
+   NSUInteger count = [_windows count];
+   for(NSUInteger i = 0; i < count; i++){
+    NSWindow *check = [_windows objectAtIndex:i];
+    if((uint32_t)[check windowNumber] == (uint32_t)number) {
+     found = [check retain];
+     break;
+    }
    }
+   os_unfair_lock_unlock(&sWindowsLock);
 
-   return nil;
+   return [found autorelease];
 }
 
 -(NSMenu *)mainMenu {
@@ -1758,25 +2140,29 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 }
 
 -(void)_checkForReleasedWindows {
-   int  count=[_windows count];
-
-   while(--count>=0){
-    NSWindow *check=[_windows objectAtIndex:count];
-
-    if([check retainCount]==1){
-
-        // Use the setters here - give a chance to the observer to notice something happened
-        if(check==_keyWindow) {
-            [self _setKeyWindow:nil];
-        }
-
-        if(check==_mainWindow) {
-            [self _setMainWindow:nil];
-        }
-
-     [_windows removeObjectAtIndex:count];
+   NSMutableArray *toRelease = nil;
+   os_unfair_lock_lock(&sWindowsLock);
+   int count = (int)[_windows count];
+   while(--count >= 0){
+    NSWindow *check = [_windows objectAtIndex:(NSUInteger)count];
+    if([check retainCount] == 1){
+     if(toRelease == nil)
+      toRelease = [[NSMutableArray alloc] init];
+     [toRelease addObject:check];
+     [_windows removeObjectAtIndex:(NSUInteger)count];
+    }
    }
-}
+   os_unfair_lock_unlock(&sWindowsLock);
+
+   if(toRelease != nil) {
+    for(NSWindow *check in toRelease) {
+     if(check == _keyWindow)
+      [self _setKeyWindow:nil];
+     if(check == _mainWindow)
+      [self _setMainWindow:nil];
+    }
+    [toRelease release];
+   }
 }
 
 -(void)_checkForTerminate {
@@ -2633,11 +3019,19 @@ standardAboutPanel] retain];
 }
 
 -(void)_addWindow:(NSWindow *)window {
+   if(window == nil)
+    return;
+   os_unfair_lock_lock(&sWindowsLock);
    [_windows addObject:window];
+   os_unfair_lock_unlock(&sWindowsLock);
 }
 
 -(void)_removeWindow:(NSWindow *)window {
-    [_windows removeObject:window];
+   if(window == nil)
+    return;
+   os_unfair_lock_lock(&sWindowsLock);
+   [_windows removeObject:window];
+   os_unfair_lock_unlock(&sWindowsLock);
 }
 
 -(void)_windowWillBecomeActive:(NSWindow *)window {

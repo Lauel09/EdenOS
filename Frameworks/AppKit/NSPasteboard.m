@@ -95,10 +95,12 @@ NSPasteboardReadingOptionKey const NSPasteboardURLReadingFileURLsOnlyKey = @"NSP
     mach_port_t _svcPort;
     BOOL _svcOpened;
     BOOL _isUnique;
+    pthread_mutex_t _lock;
 }
 - (instancetype)initWithName:(NSString *)name;
 @end
 
+static pthread_mutex_t sPasteboardsLock = PTHREAD_MUTEX_INITIALIZER;
 static NSMutableDictionary *sPasteboards = nil;
 
 /* Process-wide lazy promise callback server (P8-DSK-1) */
@@ -536,6 +538,11 @@ static NSString *_edenNormalizeType(NSString *type) {
         _changeCount = 1;
         _svcPort = MACH_PORT_NULL;
         _svcOpened = NO;
+        pthread_mutexattr_t attr;
+        pthread_mutexattr_init(&attr);
+        pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+        pthread_mutex_init(&_lock, &attr);
+        pthread_mutexattr_destroy(&attr);
     }
     return self;
 }
@@ -545,6 +552,7 @@ static NSString *_edenNormalizeType(NSString *type) {
         mach_port_deallocate(mach_task_self(), _svcPort);
         _svcPort = MACH_PORT_NULL;
     }
+    pthread_mutex_destroy(&_lock);
     [_name release];
     [_canonicalName release];
     [_dataByType release];
@@ -609,8 +617,10 @@ static NSString *_edenNormalizeType(NSString *type) {
         (void)pboard_call(_svcPort, &req, NULL, 0, &rep, NULL, NULL);
     }
     _edenClearPromisesForBoard(_canonicalName);
+    pthread_mutex_lock(&sPasteboardsLock);
     if (sPasteboards && _name)
         [sPasteboards removeObjectForKey:_name];
+    pthread_mutex_unlock(&sPasteboardsLock);
 }
 
 - (BOOL)_setDropDestinationURL:(NSURL *)url {
@@ -708,7 +718,7 @@ static NSString *_edenNormalizeType(NSString *type) {
                             const char *s = (const char *)(buf + off);
                             size_t slen = strnlen(s, len - off);
                             if (slen > 0) {
-                                NSString *uti = [NSString stringWithUTF8String:s];
+                                NSString *uti = [[[NSString alloc] initWithBytes:s length:slen encoding:NSUTF8StringEncoding] autorelease];
                                 if (uti != nil) {
                                     if (![result containsObject:uti])
                                         [result addObject:uti];
@@ -875,7 +885,7 @@ static NSString *_edenNormalizeType(NSString *type) {
 }
 
 - (BOOL)setString:(NSString *)string forType:(NSString *)type {
-    if (!string)
+    if (!string || !type)
         return NO;
     NSData *data = [string dataUsingEncoding:NSUTF8StringEncoding];
     return [self setData:data forType:type];
@@ -933,6 +943,7 @@ static NSString *_edenNormalizeType(NSString *type) {
     if (!objects || [objects count] == 0)
         return NO;
 
+    pthread_mutex_lock(&_lock);
     BOOL connected = [self _ensurePboardConnected];
     if (connected) {
         /* Ensure we own the board if not already cleared */
@@ -941,7 +952,11 @@ static NSString *_edenNormalizeType(NSString *type) {
         if (pboard_client_sync(_svcPort, [_canonicalName UTF8String], _changeCount, &cc, &sflags) == PB_OK) {
             if ((sflags & PB_SYNC_CLIENT_IS_OWNER) == 0) {
                 [self clearContents];
+                connected = [self _ensurePboardConnected];
             }
+        } else {
+            [self _resetConnection];
+            connected = NO;
         }
     }
 
@@ -1076,6 +1091,7 @@ static NSString *_edenNormalizeType(NSString *type) {
             }
         }
     }
+    pthread_mutex_unlock(&_lock);
     return wrote;
 }
 
@@ -1144,14 +1160,16 @@ static NSString *_edenNormalizeType(NSString *type) {
 + (NSPasteboard *)_edenPasteboardWithName:(NSString *)name {
     if (!name)
         name = NSGeneralPboard;
+    pthread_mutex_lock(&sPasteboardsLock);
     if (!sPasteboards)
         sPasteboards = [[NSMutableDictionary alloc] init];
-    NSPasteboard *pb = [sPasteboards objectForKey:name];
+    NSPasteboard *pb = [[sPasteboards objectForKey:name] retain];
     if (!pb) {
-        pb = [[[_EdenPasteboard alloc] initWithName:name] autorelease];
+        pb = [[_EdenPasteboard alloc] initWithName:name];
         [sPasteboards setObject:pb forKey:name];
     }
-    return pb;
+    pthread_mutex_unlock(&sPasteboardsLock);
+    return [pb autorelease];
 }
 
 +(NSPasteboard *)generalPasteboard {
@@ -1235,6 +1253,8 @@ static NSString *_edenNormalizeType(NSString *type) {
 -(int)addTypes:(NSArray *)types owner:(id)owner { (void)types; (void)owner; return 0; }
 -(BOOL)setData:(NSData *)data forType:(NSString *)type { (void)data; (void)type; return NO; }
 -(BOOL)setString:(NSString *)string forType:(NSString *)type {
+   if (!string || !type)
+       return NO;
    NSData *data=[string dataUsingEncoding:NSUTF8StringEncoding];
    return [self setData:data forType:type];
 }

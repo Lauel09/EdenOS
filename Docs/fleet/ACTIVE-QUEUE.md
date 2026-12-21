@@ -11,11 +11,11 @@ Updated: 2026-12-21. **Director & workers: read this file + `HARD-BLOCKERS.md` +
 
 ## Priority 0 — Live QEMU Desktop & Kernel Blockers (`Docs/fleet/HARD-BLOCKERS.md`)
 Dispatch these **first** whenever a slot is free:
-1. **`P0-LIVE-8`** — `amd64` `SkyLightServer`/`loginwindow` display-ready race (`disp=0x0` -> `1280x800` fallback on `1920x1080`; `IOSurfaceRoot`/`set_surface` half DONE).
-2. **`P0-LIVE-6`** — Lock Screen pointer shielding (`loginwindow` half + `P0-LIVE-14`/`P1-LIVE-1` DONE; `AppKit` global HID monitor half in Slot #2).
-3. **`P0-LIVE-12` (`QA-31` + `QA-45` + `QA-46`)** — Top-bar Eden/App/File/Clock click `SIGSEGV` (`SystemUIServer` half DONE; confirm cross-app `AppKit` half with Slot #2).
-4. **`P0-LIVE-5` + `P0-LIVE-15`** — `Alacritty.app` blank window / `Cmd+C` dual `SIGSEGV` (`QA-37`) + stop staging test harnesses in `/Applications` (`P0-LIVE-5a` Dock filter DONE).
-5. **`P0-LIVE-11`** — Resolution- & HiDPI-independent desktop across `1280x800@1x`, `1920x1080@1x`, `2560x1600@2x` (`arm64` + `amd64`).
+1. **`P0-LIVE-8`** — `amd64` `SkyLightServer`/`loginwindow` display-ready race (`disp=0x0` -> `1280x800` fallback on `1920x1080`; `IOSurfaceRoot`/`set_surface` half DONE; `loginwindow` & `SystemUIServer` halves in flight).
+2. **`P0-LIVE-12` (`QA-31` + `QA-45` + `QA-46`)** — Top-bar Eden/App/File/Clock click `SIGSEGV` (`SystemUIServer` & `AppKit` halves DONE; confirm in next live QA sweep).
+3. **`P0-LIVE-5`** — `Alacritty.app` blank/1/4-quadrant window & stop staging test harnesses in `/Applications` (`P0-LIVE-5a` Dock filter & `P0-LIVE-15` `Cmd+C` dual `SIGSEGV` DONE).
+4. **`P0-LIVE-11`** — Resolution- & HiDPI-independent desktop across `1280x800@1x`, `1920x1080@1x`, `2560x1600@2x` (`arm64` + `amd64`).
+5. **`P0-LIVE-16` (`QA-51`)** — `Atlas` `SIGSEGV` navigating `EdenOS -> usr` after Dark Mode `Grid -> List` switch.
 
 ---
 

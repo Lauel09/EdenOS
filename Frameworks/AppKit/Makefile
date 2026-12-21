@@ -107,6 +107,7 @@ SRCS = \
     NSGlyphInfo.m \
     NSGradient.m \
     NSGraphics.m \
+    NSGridView.m \
     NSGraphicsContext.m \
     NSHelpManager.m \
     NSAssetCatalog.m \
@@ -131,6 +132,7 @@ SRCS = \
     NSKeyboardBinding/NSKeyboardBinding.m \
     NSKeyboardBinding/NSKeyBindingManager.m \
     NSKeyboardBinding/NSKeyboardBindingManager.m \
+    NSLayoutGuide.m \
     NSLevelIndicator.m \
     NSLevelIndicatorCell.m \
     NSMatrix.m \
@@ -394,6 +396,7 @@ HEADERS = \
     NSGlyphInfo.h \
     NSGradient.h \
     NSGraphics.h \
+    NSGridView.h \
     NSGraphicsContext.h \
     NSGraphicsContextFunctions.h \
     NSHelpManager.h \
@@ -417,6 +420,7 @@ HEADERS = \
     NSKeyboardBinding/NSKeyboardBinding.h \
     NSKeyboardBinding/NSKeyBindingManager.h \
     NSKeyboardBinding/NSKeyboardBindingManager.h \
+    NSLayoutGuide.h \
     NSLevelIndicator.h \
     NSMatrix.h \
     NSLevelIndicatorCell.h \
