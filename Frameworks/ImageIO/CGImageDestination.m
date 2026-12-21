@@ -10,6 +10,8 @@
 #import <ImageIO/CGImageDestination.h>
 #import <ImageIO/CGImageSource.h>
 #import <ImageIO/CGImageMetadata.h>
+#import "IIOCodecs.h"
+#import "IIOIptcParser.h"
 #include "../../Libraries/Libsystem/eden_unimpl.h"
 #include "ShareICCData.h"
 #include "F151AdobePNGProfile.h"
@@ -36,6 +38,7 @@
 
 static const char *const kDestTypeIds[] = {
     "public.jpeg", "public.png", "com.compuserve.gif", "public.tiff",
+    "org.webmproject.webp",
     "public.jpeg-2000", "com.apple.atx", "org.khronos.ktx", "org.khronos.ktx2",
     "org.khronos.astc", "com.microsoft.dds", "public.heic", "public.heics",
     "public.avif", "com.microsoft.ico", "com.microsoft.bmp", "com.apple.icns",
@@ -970,7 +973,7 @@ static BOOL write_gif2(CFMutableDataRef out, gifframe *frames, int nframes, cons
 /* ---------- JPEG post-processing ---------- */
 static BOOL transform_jpeg(CFMutableDataRef out, CFDataRef in, uint32_t imgW, uint32_t imgH, BOOL hasDPI, int orientation, BOOL sRGB,
                            const f84exifextra *extra, const unsigned char *thumb, uint32_t thumbLen, CFDataRef xmpPacket,
-                           CFDataRef icc, BOOL hasProps)
+                           CFDataRef iptcApp13, CFDataRef icc, BOOL hasProps)
 {
     const unsigned char *p = CFDataGetBytePtr(in);
     CFIndex len = CFDataGetLength(in);
@@ -1016,6 +1019,12 @@ static BOOL transform_jpeg(CFMutableDataRef out, CFDataRef in, uint32_t imgW, ui
         buf_append(app1, mh, 4);
         buf_append(app1, xmpHdr, sizeof(xmpHdr));
         buf_append(app1, CFDataGetBytePtr(xmpPacket), CFDataGetLength(xmpPacket));
+    }
+    if (iptcApp13 && CFDataGetLength(iptcApp13) > 0 && CFDataGetLength(iptcApp13) < 65530) {
+        CFIndex pl = CFDataGetLength(iptcApp13);
+        unsigned char mh[4] = {0xFF, 0xED, (unsigned char)((pl + 2) >> 8), (unsigned char)(pl + 2)};
+        buf_append(app1, mh, 4);
+        buf_append(app1, CFDataGetBytePtr(iptcApp13), pl);
     }
     /* Host (F151): APP2 ICC_PROFILE for every profiled space except
        sRGB-named; sRGB/DeviceRGB JPEGs carry no APP2. */
@@ -1121,7 +1130,7 @@ static BOOL transform_jpeg(CFMutableDataRef out, CFDataRef in, uint32_t imgW, ui
 
 /* ---------- destination wrapper ---------- */
 enum { F29SINK_DATA = 0, F29SINK_CONSUMER = 1, F29SINK_URL = 2 };
-enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
+enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3, F29MODE_WEBP = 4, F29MODE_EXR = 5 };
 
 @interface _F84PixFrame : NSObject {
     @public
@@ -1181,9 +1190,20 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
     f84exifextra _jpegExtra;
     BOOL _jpegHasExtra;
     CFDataRef _jpegXMP;
+    CFDataRef _jpegIPTC;
     CFDataRef _jpegICC;
     O2ImageDestinationRef _tiffDest;
     CFDictionaryRef _tiffProps;
+    CGImageRef _tiffWebpImage;
+    float _tiffWebpQuality;
+    CFDataRef _tiffWebpICC;
+    CFMutableArrayRef _webpImages;
+    NSMutableArray *_webpDelays;
+    float _webpQuality;
+    BOOL _webpLossless;
+    CFDataRef _webpICC;
+    CFDataRef _webpXMP;
+    CGImageRef _exrImage;
 }
 - (BOOL)sinkPut:(CFMutableDataRef)data;
 @end
@@ -1206,8 +1226,16 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
     if (_uti) CFRelease(_uti);
     if (_thumbData) CFRelease(_thumbData);
     if (_jpegXMP) CFRelease(_jpegXMP);
+    if (_jpegIPTC) CFRelease(_jpegIPTC);
     if (_jpegICC) CFRelease(_jpegICC);
     if (_tiffProps) CFRelease(_tiffProps);
+    if (_tiffWebpImage) CGImageRelease(_tiffWebpImage);
+    if (_tiffWebpICC) CFRelease(_tiffWebpICC);
+    if (_webpImages) CFRelease(_webpImages);
+    [_webpDelays release];
+    if (_webpICC) CFRelease(_webpICC);
+    if (_webpXMP) CFRelease(_webpXMP);
+    if (_exrImage) CGImageRelease(_exrImage);
     [_tiffDest release];
     [_urlPath release];
     if (_setProps) CFRelease(_setProps);
@@ -1277,6 +1305,13 @@ static _F29ImageDestination *new_dest(int mode, int sinkKind, CFTypeRef sink, CF
     } else if (mode == F29MODE_TIFF) {
         self->_temp = CFDataCreateMutable(NULL, 0);
         self->_tiffDest = O2ImageDestinationCreateWithData(self->_temp, CFSTR("public.tiff"), count, options);
+        self->_tiffWebpQuality = 0.85f;
+    } else if (mode == F29MODE_WEBP) {
+        self->_webpImages = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        self->_webpDelays = [[NSMutableArray alloc] init];
+        self->_webpQuality = 0.80f;
+    } else if (mode == F29MODE_EXR) {
+        /* single HDR image */
     } else {
         self->_gifFramesData = [[NSMutableArray alloc] init];
         self->_gifFramesDims = [[NSMutableArray alloc] init];
@@ -1615,16 +1650,18 @@ static CFTypeRef dict_get_equal(CFDictionaryRef d, CFStringRef key)
     if (v) return v;
     CFIndex n = CFDictionaryGetCount(d);
     if (n <= 0 || n > 4096) return NULL;
-    const void **keys = malloc(sizeof(void *) * n);
-    if (!keys) return NULL;
-    CFDictionaryGetKeysAndValues(d, keys, NULL);
+    const void **keys = malloc(sizeof(void *) * (size_t)n);
+    const void **vals = malloc(sizeof(void *) * (size_t)n);
+    if (!keys || !vals) { free(keys); free(vals); return NULL; }
+    CFDictionaryGetKeysAndValues(d, keys, vals);
     CFTypeRef found = NULL;
     for (CFIndex i = 0; i < n; i++)
         if (keys[i] && CFGetTypeID(keys[i]) == CFStringGetTypeID() && CFEqual(keys[i], key)) {
-            found = CFDictionaryGetValue(d, keys[i]);
+            found = vals[i];
             break;
         }
     free(keys);
+    free(vals);
     return found;
 }
 
@@ -1724,6 +1761,13 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
         w->_jpegSRGB = color_space_is_srgb(CGImageGetColorSpace(img));
         if (w->_jpegICC) { CFRelease(w->_jpegICC); w->_jpegICC = NULL; }
         if (CGImageGetColorSpace(img)) w->_jpegICC = CGColorSpaceCopyICCData(CGImageGetColorSpace(img));
+        if (props && CFGetTypeID(props) == CFDictionaryGetTypeID()) {
+            CFDictionaryRef iptcD = (CFDictionaryRef)CFDictionaryGetValue(props, CFSTR("{IPTC}"));
+            if (iptcD && CFGetTypeID(iptcD) == CFDictionaryGetTypeID()) {
+                if (w->_jpegIPTC) { CFRelease(w->_jpegIPTC); w->_jpegIPTC = NULL; }
+                w->_jpegIPTC = _iio_serialize_iptc_app13(iptcD);
+            }
+        }
         w->_jpegHasProps = (props != NULL && CFGetTypeID(props) == CFDictionaryGetTypeID() && CFDictionaryGetCount(props) > 0);
         w->_jpegOrientation = metaOrientation > 0 ? metaOrientation : orientation_from_props(props, w);
         if (metaExtra) { w->_jpegExtra = *metaExtra; w->_jpegHasExtra = YES; }
@@ -1746,7 +1790,23 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
             }
         }
     } else if (w->_mode == F29MODE_TIFF) {
-        if (w->_tiffDest) {
+        BOOL wantWebpTiff = NO;
+        if (props && CFGetTypeID(props) == CFDictionaryGetTypeID()) {
+            CFDictionaryRef td = (CFDictionaryRef)CFDictionaryGetValue(props, CFSTR("{TIFF}"));
+            if (td && CFGetTypeID(td) == CFDictionaryGetTypeID()) {
+                CFNumberRef cn = (CFNumberRef)CFDictionaryGetValue(td, CFSTR("Compression"));
+                int cv = 0;
+                if (cn && CFNumberGetValue(cn, kCFNumberIntType, &cv) && (cv == 50001 || cv == 34927)) wantWebpTiff = YES;
+            }
+        }
+        if (wantWebpTiff) {
+            if (w->_tiffWebpImage) CGImageRelease(w->_tiffWebpImage);
+            w->_tiffWebpImage = CGImageRetain(img);
+            if (w->_tiffWebpICC) { CFRelease(w->_tiffWebpICC); w->_tiffWebpICC = NULL; }
+            if (CGImageGetColorSpace(img)) w->_tiffWebpICC = CGColorSpaceCopyICCData(CGImageGetColorSpace(img));
+            CFNumberRef qn = props ? (CFNumberRef)CFDictionaryGetValue(props, kCGImageDestinationLossyCompressionQuality) : NULL;
+            if (qn) CFNumberGetValue(qn, kCFNumberFloatType, &w->_tiffWebpQuality);
+        } else if (w->_tiffDest) {
             /* Host (F151): TIFF tag 8773 carries the space profile.
                Hand it to the Onyx2D encoder via the properties dict. */
             CFDataRef tiffICC = CGImageGetColorSpace(img) ? CGColorSpaceCopyICCData(CGImageGetColorSpace(img)) : NULL;
@@ -1773,6 +1833,33 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
                 O2ImageDestinationAddImage(w->_tiffDest, (O2ImageRef)img, props);
             }
         }
+    } else if (w->_mode == F29MODE_WEBP) {
+        if (w->_webpImages) {
+            CFArrayAppendValue(w->_webpImages, img);
+            double delay = 0.1;
+            if (props && CFGetTypeID(props) == CFDictionaryGetTypeID()) {
+                CFDictionaryRef wd = (CFDictionaryRef)CFDictionaryGetValue(props, CFSTR("{WebP}"));
+                if (wd && CFGetTypeID(wd) == CFDictionaryGetTypeID()) {
+                    CFNumberRef dn = (CFNumberRef)CFDictionaryGetValue(wd, CFSTR("UnclampedDelayTime"));
+                    if (!dn) dn = (CFNumberRef)CFDictionaryGetValue(wd, CFSTR("DelayTime"));
+                    if (dn) CFNumberGetValue(dn, kCFNumberDoubleType, &delay);
+                }
+                CFNumberRef qn = (CFNumberRef)CFDictionaryGetValue(props, kCGImageDestinationLossyCompressionQuality);
+                if (qn) {
+                    float q = 0.8f;
+                    CFNumberGetValue(qn, kCFNumberFloatType, &q);
+                    w->_webpQuality = q;
+                    if (q >= 1.0f) w->_webpLossless = YES;
+                }
+            }
+            [w->_webpDelays addObject:[NSNumber numberWithDouble:delay]];
+            if (!w->_webpICC && CGImageGetColorSpace(img)) {
+                w->_webpICC = CGColorSpaceCopyICCData(CGImageGetColorSpace(img));
+            }
+        }
+    } else if (w->_mode == F29MODE_EXR) {
+        if (w->_exrImage) CGImageRelease(w->_exrImage);
+        w->_exrImage = CGImageRetain(img);
     } else if (w->_mode == F29MODE_GIF) {
         /* GIF cannot store orientation: the host bakes it into the pixels. */
         int go = orientation_from_props(props, w);
@@ -1827,6 +1914,8 @@ CGImageDestinationRef CGImageDestinationCreateWithData(CFMutableDataRef data, CF
     if (uti_is(type, "public.jpeg")) return (CGImageDestinationRef)new_dest(F29MODE_JPEG, F29SINK_DATA, data, NULL, type, imageCount, options);
     if (uti_is(type, "com.compuserve.gif")) return (CGImageDestinationRef)new_dest(F29MODE_GIF, F29SINK_DATA, data, NULL, type, imageCount, options);
     if (uti_is(type, "public.tiff")) return (CGImageDestinationRef)new_dest(F29MODE_TIFF, F29SINK_DATA, data, NULL, type, imageCount, options);
+    if (uti_is(type, "org.webmproject.webp")) return (CGImageDestinationRef)new_dest(F29MODE_WEBP, F29SINK_DATA, data, NULL, type, imageCount, options);
+    if (uti_is(type, "com.ilm.openexr-image")) return (CGImageDestinationRef)new_dest(F29MODE_EXR, F29SINK_DATA, data, NULL, type, imageCount, options);
     return (CGImageDestinationRef)O2ImageDestinationCreateWithData(data, type, imageCount, options);
 }
 
@@ -1837,6 +1926,8 @@ CGImageDestinationRef CGImageDestinationCreateWithDataConsumer(CGDataConsumerRef
     if (uti_is(type, "public.jpeg")) return (CGImageDestinationRef)new_dest(F29MODE_JPEG, F29SINK_CONSUMER, consumer, NULL, type, imageCount, options);
     if (uti_is(type, "com.compuserve.gif")) return (CGImageDestinationRef)new_dest(F29MODE_GIF, F29SINK_CONSUMER, consumer, NULL, type, imageCount, options);
     if (uti_is(type, "public.tiff")) return (CGImageDestinationRef)new_dest(F29MODE_TIFF, F29SINK_CONSUMER, consumer, NULL, type, imageCount, options);
+    if (uti_is(type, "org.webmproject.webp")) return (CGImageDestinationRef)new_dest(F29MODE_WEBP, F29SINK_CONSUMER, consumer, NULL, type, imageCount, options);
+    if (uti_is(type, "com.ilm.openexr-image")) return (CGImageDestinationRef)new_dest(F29MODE_EXR, F29SINK_CONSUMER, consumer, NULL, type, imageCount, options);
     return (CGImageDestinationRef)O2ImageDestinationCreateWithDataConsumer((O2DataConsumerRef)consumer, type, imageCount, options);
 }
 
@@ -1847,6 +1938,8 @@ CGImageDestinationRef CGImageDestinationCreateWithURL(CFURLRef url, CFStringRef 
     if (uti_is(type, "public.jpeg")) return (CGImageDestinationRef)new_dest(F29MODE_JPEG, F29SINK_URL, NULL, url, type, imageCount, options);
     if (uti_is(type, "com.compuserve.gif")) return (CGImageDestinationRef)new_dest(F29MODE_GIF, F29SINK_URL, NULL, url, type, imageCount, options);
     if (uti_is(type, "public.tiff")) return (CGImageDestinationRef)new_dest(F29MODE_TIFF, F29SINK_URL, NULL, url, type, imageCount, options);
+    if (uti_is(type, "org.webmproject.webp")) return (CGImageDestinationRef)new_dest(F29MODE_WEBP, F29SINK_URL, NULL, url, type, imageCount, options);
+    if (uti_is(type, "com.ilm.openexr-image")) return (CGImageDestinationRef)new_dest(F29MODE_EXR, F29SINK_URL, NULL, url, type, imageCount, options);
     return (CGImageDestinationRef)O2ImageDestinationCreateWithURL(url, type, imageCount, options);
 }
 
@@ -2029,17 +2122,61 @@ bool CGImageDestinationFinalize(CGImageDestinationRef dst)
             thumbLen = (uint32_t)CFDataGetLength(w->_thumbData);
         }
         if (transform_jpeg(out, w->_temp, w->_firstW, w->_firstH, hasDPI, w->_jpegOrientation, w->_jpegSRGB,
-                           w->_jpegHasExtra ? &w->_jpegExtra : NULL, thumb, thumbLen, w->_jpegXMP, w->_jpegICC, w->_jpegHasProps)) {
+                           w->_jpegHasExtra ? &w->_jpegExtra : NULL, thumb, thumbLen, w->_jpegXMP, w->_jpegIPTC, w->_jpegICC, w->_jpegHasProps)) {
             ok = [w sinkPut:out];
         } else ok = NO;
         CFRelease(out);
     } else if (w->_mode == F29MODE_TIFF) {
-        if (w->_tiffDest && O2ImageDestinationFinalize(w->_tiffDest)) {
+        if (w->_tiffWebpImage) {
+            CFDataRef encoded = _iio_tiff_encode_webp(w->_tiffWebpImage, w->_tiffWebpQuality, w->_tiffWebpICC);
+            if (encoded) {
+                CFMutableDataRef md = CFDataCreateMutableCopy(NULL, 0, encoded);
+                ok = md ? [w sinkPut:md] : NO;
+                if (md) CFRelease(md);
+                CFRelease(encoded);
+            } else ok = NO;
+        } else if (w->_tiffDest && O2ImageDestinationFinalize(w->_tiffDest)) {
             /* Single-page TIFF only: the IFD chain rebuild keeps the strips
                before IFD0 and cannot carry further pages. */
             CFMutableDataRef patched = (w->_tiffProps && w->_added == 1) ? f96_tiff_add_metadata(w->_temp, w->_tiffProps) : NULL;
             if (patched) { CFRelease(w->_temp); w->_temp = patched; }
             ok = [w sinkPut:w->_temp];
+        } else ok = NO;
+    } else if (w->_mode == F29MODE_WEBP) {
+        CFIndex nf = w->_webpImages ? CFArrayGetCount(w->_webpImages) : 0;
+        if (nf > 0) {
+            CGImageRef *imgs = (CGImageRef *)malloc(sizeof(CGImageRef) * (size_t)nf);
+            double *delays = (double *)malloc(sizeof(double) * (size_t)nf);
+            for (CFIndex i = 0; i < nf; i++) {
+                imgs[i] = (CGImageRef)CFArrayGetValueAtIndex(w->_webpImages, i);
+                delays[i] = (i < (CFIndex)[w->_webpDelays count]) ? [[w->_webpDelays objectAtIndex:(NSUInteger)i] doubleValue] : 0.1;
+            }
+            int loopCount = 0;
+            if (w->_setProps) {
+                CFDictionaryRef wd = (CFDictionaryRef)dict_get_equal(w->_setProps, CFSTR("{WebP}"));
+                if (wd && CFGetTypeID(wd) == CFDictionaryGetTypeID()) {
+                    CFNumberRef ln = (CFNumberRef)dict_get_equal(wd, CFSTR("LoopCount"));
+                    if (ln) CFNumberGetValue(ln, kCFNumberIntType, &loopCount);
+                }
+            }
+            CFDataRef encoded = _iio_webp_encode_frames(imgs, delays, (size_t)nf, w->_webpQuality, w->_webpLossless, loopCount, w->_webpICC, NULL, w->_webpXMP);
+            free(imgs); free(delays);
+            if (encoded) {
+                CFMutableDataRef md = CFDataCreateMutableCopy(NULL, 0, encoded);
+                ok = md ? [w sinkPut:md] : NO;
+                if (md) CFRelease(md);
+                CFRelease(encoded);
+            } else ok = NO;
+        } else ok = NO;
+    } else if (w->_mode == F29MODE_EXR) {
+        if (w->_exrImage) {
+            CFDataRef encoded = _iio_exr_encode_image(w->_exrImage);
+            if (encoded) {
+                CFMutableDataRef md = CFDataCreateMutableCopy(NULL, 0, encoded);
+                ok = md ? [w sinkPut:md] : NO;
+                if (md) CFRelease(md);
+                CFRelease(encoded);
+            } else ok = NO;
         } else ok = NO;
     } else if (w->_mode == F29MODE_GIF) {
         int nf = (int)[w->_gifFramesData count];
@@ -2096,9 +2233,23 @@ bool CGImageDestinationFinalize(CGImageDestinationRef dst)
 void CGImageDestinationAddImageAndMetadata(CGImageDestinationRef dst, CGImageRef image, CGImageMetadataRef metadata, CFDictionaryRef options)
 {
     if (dest_is_wrapper(dst)) {
+        _F29ImageDestination *w = (_F29ImageDestination *)dst;
+        if (metadata) {
+            CFDataRef xmp = CGImageMetadataCreateXMPData(metadata, NULL);
+            if (xmp) {
+                if (w->_mode == F29MODE_JPEG) {
+                    if (w->_jpegXMP) CFRelease(w->_jpegXMP);
+                    w->_jpegXMP = CFRetain(xmp);
+                } else if (w->_mode == F29MODE_WEBP) {
+                    if (w->_webpXMP) CFRelease(w->_webpXMP);
+                    w->_webpXMP = CFRetain(xmp);
+                }
+                CFRelease(xmp);
+            }
+        }
         f84exifextra extra;
         int orient = f84_extra_from_metadata(metadata, &extra);
-        dest_add_image_meta((_F29ImageDestination *)dst, image, options, metadata ? &extra : NULL, orient);
+        dest_add_image_meta(w, image, options, metadata ? &extra : NULL, orient);
         return;
     }
     if (dst && image) {
@@ -2115,8 +2266,22 @@ void CGImageDestinationAddImageWithMetadata(CGImageDestinationRef dst, CGImageRe
 void CGImageDestinationAddImageFromSourceWithMetadata(CGImageDestinationRef dst, CGImageSourceRef source, size_t index, CGImageMetadataRef metadata, CFDictionaryRef options)
 {
     if (dest_is_wrapper(dst)) {
+        _F29ImageDestination *w = (_F29ImageDestination *)dst;
         CGImageRef img = CGImageSourceCreateImageAtIndex(source, index, NULL);
         if (img) {
+            if (metadata) {
+                CFDataRef xmp = CGImageMetadataCreateXMPData(metadata, NULL);
+                if (xmp) {
+                    if (w->_mode == F29MODE_JPEG) {
+                        if (w->_jpegXMP) CFRelease(w->_jpegXMP);
+                        w->_jpegXMP = CFRetain(xmp);
+                    } else if (w->_mode == F29MODE_WEBP) {
+                        if (w->_webpXMP) CFRelease(w->_webpXMP);
+                        w->_webpXMP = CFRetain(xmp);
+                    }
+                    CFRelease(xmp);
+                }
+            }
             /* Host probe: nil metadata keeps the source's own properties
                (orientation, DateTimeOriginal). */
             CFDictionaryRef sp = metadata ? NULL : CGImageSourceCopyPropertiesAtIndex(source, index, NULL);
@@ -2127,7 +2292,7 @@ void CGImageDestinationAddImageFromSourceWithMetadata(CGImageDestinationRef dst,
             }
             f84exifextra extra;
             int orient = f84_extra_from_metadata(metadata, &extra);
-            dest_add_image_meta((_F29ImageDestination *)dst, img, merged ? (CFDictionaryRef)merged : options, metadata ? &extra : NULL, orient);
+            dest_add_image_meta(w, img, merged ? (CFDictionaryRef)merged : options, metadata ? &extra : NULL, orient);
             if (merged) [merged release];
             if (sp) CFRelease(sp);
             CGImageRelease(img);

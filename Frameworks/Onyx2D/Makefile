@@ -273,7 +273,8 @@ libtiff.a:
 	    -DCMAKE_SYSTEM_VERSION=${MACOS_VERSION_MIN} \
 	    -DCMAKE_SYSTEM_PROCESSOR=${CpuArch} \
 	    -DBUILD_SHARED_LIBS=OFF -Dtiff-tools=OFF -Dtiff-tests=OFF -Dtiff-contrib=OFF -Dtiff-docs=OFF \
-	    -Dwebp=OFF -Dlzma=OFF -Dzstd=OFF -Djbig=OFF -Dlerc=OFF -Dlibdeflate=OFF \
+	    -Dwebp=ON -DWebP_INCLUDE_DIR=${SYSROOT_DIR}/usr/include -DWebP_LIBRARY=${SYSROOT_DIR}/usr/lib/libwebp.dylib \
+	    -Dlzma=OFF -Dzstd=OFF -Djbig=OFF -Dlerc=OFF -Dlibdeflate=OFF \
 	    -S${ROOT_SOURCE_DIR}/BSD/lib/libtiff -B${.OBJDIR}/tiff
 	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL cmake --build ${.OBJDIR}/tiff -j 8
 

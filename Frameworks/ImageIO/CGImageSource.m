@@ -7,6 +7,10 @@
    image format normalization (PNG colour type, GIF transparency). */
 #import <ImageIO/CGImageSource.h>
 #import <ImageIO/CGImageProperties.h>
+#import "IIOCodecs.h"
+#import "IIOExifParser.h"
+#import "IIOIptcParser.h"
+#import "IIOXmpMetadata.h"
 #import <CoreGraphics/CGImage.h>
 #import <CoreGraphics/CGColorSpace.h>
 #import <CoreGraphics/CGDataProvider.h>
@@ -1490,6 +1494,9 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
                      (p[0] == 'M' && p[1] == 'M' && p[2] == 0 && p[3] == 42))) t = CFSTR("public.tiff");
     else if (len >= 2 && p[0] == 'B' && p[1] == 'M') t = CFSTR("com.microsoft.bmp");
     else if (_eden_icns_sniff(p, len)) t = CFSTR("com.apple.icns");
+    else if (_iio_is_webp(p, (size_t)len)) t = CFSTR("org.webmproject.webp");
+    else if (_iio_is_avif(p, (size_t)len)) t = CFSTR("public.avif");
+    else if (_iio_is_exr(p, (size_t)len)) t = CFSTR("com.ilm.openexr-image");
     return t;
 }
 
@@ -1531,7 +1538,12 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     _dirty = NO;
     [_src release]; _src = nil;
     if (!_data || CFDataGetLength(_data) == 0) return;
-    if (_sigType && CFEqual(_sigType, CFSTR("com.apple.icns"))) return;
+    if (_sigType && (CFEqual(_sigType, CFSTR("com.apple.icns")) ||
+                     CFEqual(_sigType, CFSTR("org.webmproject.webp")) ||
+                     CFEqual(_sigType, CFSTR("public.avif")) ||
+                     CFEqual(_sigType, CFSTR("com.ilm.openexr-image")))) return;
+    if (_sigType && CFEqual(_sigType, CFSTR("public.tiff")) &&
+        _iio_tiff_uses_webp(CFDataGetBytePtr(_data), (size_t)CFDataGetLength(_data))) return;
     CFMutableDataRef buf = CFDataCreateMutable(NULL, 0);
     CFDataAppendBytes(buf, CFDataGetBytePtr(_data), CFDataGetLength(_data));
     append_synthetic_iend_if_png(buf);
@@ -1549,8 +1561,16 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     [self rebuild];
     if (_jpegWedge) return 0;
     if (f96_type_blocked(_data)) return 0;
-    if (_sigType && CFEqual(_sigType, CFSTR("com.apple.icns")) && _data)
-        return _eden_icns_count(CFDataGetBytePtr(_data), CFDataGetLength(_data));
+    if (_sigType && _data) {
+        const uint8_t *bp = CFDataGetBytePtr(_data);
+        size_t blen = (size_t)CFDataGetLength(_data);
+        if (CFEqual(_sigType, CFSTR("com.apple.icns"))) return _eden_icns_count(bp, (CFIndex)blen);
+        if (CFEqual(_sigType, CFSTR("org.webmproject.webp"))) return (unsigned)_iio_webp_count(bp, blen);
+        if (CFEqual(_sigType, CFSTR("public.avif"))) return (unsigned)_iio_avif_count(bp, blen);
+        if (CFEqual(_sigType, CFSTR("com.ilm.openexr-image"))) return (unsigned)_iio_exr_count(bp, blen);
+        if (CFEqual(_sigType, CFSTR("public.tiff")) && _iio_tiff_uses_webp(bp, blen))
+            return (unsigned)_iio_tiff_count(bp, blen);
+    }
     if (_incremental && !_final && f96_is_gif_type(_sigType)) return (unsigned)f96_gif_avail_frames(_data);
     if (_incremental && !_sigType) return 0;
     if (_data) {
@@ -1578,8 +1598,16 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
 - (BOOL)canDecodeAtIndex:(unsigned)index
 {
     if (_jpegWedge) return NO;
-    if (_sigType && CFEqual(_sigType, CFSTR("com.apple.icns")) && _data)
-        return index < _eden_icns_count(CFDataGetBytePtr(_data), CFDataGetLength(_data));
+    if (_sigType && _data) {
+        const uint8_t *bp = CFDataGetBytePtr(_data);
+        size_t blen = (size_t)CFDataGetLength(_data);
+        if (CFEqual(_sigType, CFSTR("com.apple.icns"))) return index < _eden_icns_count(bp, (CFIndex)blen);
+        if (CFEqual(_sigType, CFSTR("org.webmproject.webp"))) return index < _iio_webp_count(bp, blen);
+        if (CFEqual(_sigType, CFSTR("public.avif"))) return index < _iio_avif_count(bp, blen);
+        if (CFEqual(_sigType, CFSTR("com.ilm.openexr-image"))) return index < _iio_exr_count(bp, blen);
+        if (CFEqual(_sigType, CFSTR("public.tiff")) && _iio_tiff_uses_webp(bp, blen))
+            return index < _iio_tiff_count(bp, blen);
+    }
     if (_incremental && !_final && f96_is_gif_type(_sigType) && index >= (unsigned)f96_gif_avail_frames(_data)) return NO;
     if (_decodedTried && _decodedIndex == index) return _decodedOK;
     _decodedTried = YES; _decodedIndex = index; _decodedOK = NO;
@@ -1657,8 +1685,15 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
 - (CFDictionaryRef)copyPropertiesAtIndex:(unsigned)index options:(CFDictionaryRef)options
 {
     [self rebuild];
-    if (_sigType && CFEqual(_sigType, CFSTR("com.apple.icns")) && _data) {
-        return _eden_icns_copy_properties(CFDataGetBytePtr(_data), CFDataGetLength(_data), index);
+    if (_sigType && _data) {
+        const uint8_t *bp = CFDataGetBytePtr(_data);
+        size_t blen = (size_t)CFDataGetLength(_data);
+        if (CFEqual(_sigType, CFSTR("com.apple.icns"))) return _eden_icns_copy_properties(bp, (CFIndex)blen, index);
+        if (CFEqual(_sigType, CFSTR("org.webmproject.webp"))) return _iio_webp_copy_properties(bp, blen, index, NO);
+        if (CFEqual(_sigType, CFSTR("public.avif"))) return _iio_avif_copy_properties(bp, blen, index, NO);
+        if (CFEqual(_sigType, CFSTR("com.ilm.openexr-image"))) return _iio_exr_copy_properties(bp, blen, index, NO);
+        if (CFEqual(_sigType, CFSTR("public.tiff")) && _iio_tiff_uses_webp(bp, blen))
+            return _iio_tiff_copy_properties(bp, blen, index, NO);
     }
     apnginfo ai; BOOL isApng = NO;
     if (_data) {
@@ -1822,8 +1857,15 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
 - (CGImageRef)createImageAtIndex:(unsigned)index options:(CFDictionaryRef)options normalize:(BOOL)normalize
 {
     if (_jpegWedge) return nil;
-    if (_sigType && CFEqual(_sigType, CFSTR("com.apple.icns")) && _data) {
-        return _eden_icns_create_image(CFDataGetBytePtr(_data), CFDataGetLength(_data), index);
+    if (_sigType && _data) {
+        const uint8_t *bp = CFDataGetBytePtr(_data);
+        size_t blen = (size_t)CFDataGetLength(_data);
+        if (CFEqual(_sigType, CFSTR("com.apple.icns"))) return _eden_icns_create_image(bp, (CFIndex)blen, index);
+        if (CFEqual(_sigType, CFSTR("org.webmproject.webp"))) return _iio_webp_create_image(bp, blen, index);
+        if (CFEqual(_sigType, CFSTR("public.avif"))) return _iio_avif_create_image(bp, blen, index);
+        if (CFEqual(_sigType, CFSTR("com.ilm.openexr-image"))) return _iio_exr_create_image(bp, blen, index);
+        if (CFEqual(_sigType, CFSTR("public.tiff")) && _iio_tiff_uses_webp(bp, blen))
+            return _iio_tiff_create_image(bp, blen, index);
     }
     if (_incremental && !_final && f96_is_gif_type(_sigType) && index >= (unsigned)f96_gif_avail_frames(_data)) return nil;
     /* Truncated streams the host reports as undecodable: never hand
@@ -2129,6 +2171,18 @@ static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
     } else if (type && [(NSString *)type isEqualToString:@"public.jpeg"]) {
         if (fileLevel || index != 0) goto done;
         jpeginfo info; parse_jpeg(bytes, len, &info);
+        {
+            CFMutableDictionaryRef iptc = _iio_extract_jpeg_iptc_dict(bytes, (size_t)len);
+            if (iptc) {
+                [m setObject:(NSDictionary *)iptc forKey:@"{IPTC}"];
+                CFRelease(iptc);
+            }
+            const uint8_t *exifTiff = NULL;
+            size_t exifLen = 0;
+            if (_iio_extract_jpeg_exif(bytes, (size_t)len, &exifTiff, &exifLen)) {
+                _iio_merge_exif_into_properties(exifTiff, exifLen, (CFMutableDictionaryRef)m);
+            }
+        }
         if (info.hasSOF) {
             if (![m objectForKey:@"PixelWidth"]) [m setObject:[NSNumber numberWithUnsignedInt:info.width] forKey:@"PixelWidth"];
             if (![m objectForKey:@"PixelHeight"]) [m setObject:[NSNumber numberWithUnsignedInt:info.height] forKey:@"PixelHeight"];
@@ -3022,7 +3076,7 @@ CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef source, size_t i
 {
     _F29ImageSource *w = as_wrapper(source);
     int maxpx = 0;
-    BOOL always = NO, transform = NO;
+    BOOL always = NO, ifAbsent = NO, transform = NO;
     if (options) {
         CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(options, kCGImageSourceThumbnailMaxPixelSize);
         if (n) {
@@ -3030,7 +3084,29 @@ CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef source, size_t i
             if (maxpx < 0) maxpx = 0; /* host: negative max behaves as unscaled */
         }
         always = CFDictionaryGetValue(options, kCGImageSourceCreateThumbnailFromImageAlways) == kCFBooleanTrue;
+        ifAbsent = CFDictionaryGetValue(options, kCGImageSourceCreateThumbnailFromImageIfAbsent) == kCFBooleanTrue;
         transform = CFDictionaryGetValue(options, kCGImageSourceCreateThumbnailWithTransform) == kCFBooleanTrue;
+    }
+    /* Fast path: libjpeg-turbo IDCT subsampled decode (1/2, 1/4, 1/8) for JPEG thumbnails */
+    if (w && w->_data && w->_sigType && CFEqual(w->_sigType, CFSTR("public.jpeg")) &&
+        index == 0 && maxpx > 0 && (always || ifAbsent || maxpx > 0)) {
+        const uint8_t *jbytes = CFDataGetBytePtr(w->_data);
+        size_t jlen = (size_t)CFDataGetLength(w->_data);
+        int orient = 1;
+        if (transform) {
+            const uint8_t *et = NULL;
+            size_t el = 0;
+            if (_iio_extract_jpeg_exif(jbytes, jlen, &et, &el)) {
+                CFMutableDictionaryRef td = NULL;
+                if (_iio_parse_exif_tiff_block(et, el, &td, NULL, NULL) && td) {
+                    CFNumberRef on = (CFNumberRef)CFDictionaryGetValue(td, CFSTR("Orientation"));
+                    if (on) CFNumberGetValue(on, kCFNumberIntType, &orient);
+                    CFRelease(td);
+                }
+            }
+        }
+        CGImageRef out = _iio_jpeg_decode_idct_thumbnail(jbytes, jlen, maxpx, transform ? orient : 1);
+        if (out) return out;
     }
     CGImageRef img = CGImageSourceCreateImageAtIndex(source, index, NULL);
     if (!img) return NULL;
@@ -3122,9 +3198,12 @@ int32_t CGImageSourceCanAnimate(CGImageSourceRef source)
 {
     _F29ImageSource *w = as_wrapper(source);
     if (!w || !w->_data || CFDataGetLength(w->_data) == 0) return -4;
-    /* Host: 0 for the animation-capable containers (GIF, PNG), -4 otherwise. */
+    /* Host: 0 for animation-capable containers (GIF, PNG, WebP, AVIF/AVIS), -4 otherwise. */
     if (w->_sigType && ([(NSString *)w->_sigType isEqualToString:@"com.compuserve.gif"] ||
-                        [(NSString *)w->_sigType isEqualToString:@"public.png"])) return 0;
+                        [(NSString *)w->_sigType isEqualToString:@"public.png"] ||
+                        [(NSString *)w->_sigType isEqualToString:@"org.webmproject.webp"] ||
+                        [(NSString *)w->_sigType isEqualToString:@"public.avif"] ||
+                        [(NSString *)w->_sigType isEqualToString:@"public.avis"])) return 0;
     return -4;
 }
 
@@ -3455,10 +3534,39 @@ CGImageMetadataRef CGImageSourceCopyMetadataAtIndex(CGImageSourceRef source, siz
         if (type && [(NSString *)type isEqualToString:@"public.jpeg"]) {
             jpeginfo ji; parse_jpeg(bytes, len, &ji);
             if (ji.hasExif) ti = ji.exif;
+            size_t jpos = 2;
+            while (jpos + 4 <= (size_t)len && bytes[jpos] == 0xFF) {
+                uint8_t mk = bytes[jpos + 1];
+                if (mk == 0xFF) { jpos++; continue; }
+                if (mk == 0xDA || mk == 0xD9) break;
+                if (mk == 0x01 || (mk >= 0xD0 && mk <= 0xD8)) { jpos += 2; continue; }
+                uint16_t sl = (uint16_t)(((uint16_t)bytes[jpos + 2] << 8) | bytes[jpos + 3]);
+                if (sl < 2 || jpos + 2 + sl > (size_t)len) break;
+                if (mk == 0xE1 && sl > 31 && memcmp(bytes + jpos + 4, "http://ns.adobe.com/xap/1.0/\0", 29) == 0) {
+                    pngXMP = bytes + jpos + 4 + 29;
+                    pngXMPLen = (uint32_t)(sl - 2 - 29);
+                    break;
+                }
+                jpos += 2 + sl;
+            }
         } else if (type && [(NSString *)type isEqualToString:@"public.png"]) {
             pnginfo pi; parse_png(bytes, len, &pi);
             if (index == 0 && pi.exif) parse_tiff(pi.exif, pi.exifLen, &ti);
             if (index == 0 && pi.xmp) { pngXMP = pi.xmp; pngXMPLen = pi.xmpLen; }
+        } else if (type && [(NSString *)type isEqualToString:@"org.webmproject.webp"]) {
+            CFDataRef wx = _iio_webp_copy_xmp(bytes, (size_t)len);
+            if (wx) {
+                CGImageMetadataRef xm = CGImageMetadataCreateFromXMPData(wx);
+                CFRelease(wx);
+                if (xm) return xm;
+            }
+        } else if (type && [(NSString *)type isEqualToString:@"public.avif"]) {
+            CFDataRef ax = _iio_avif_copy_xmp(bytes, (size_t)len);
+            if (ax) {
+                CGImageMetadataRef xm = CGImageMetadataCreateFromXMPData(ax);
+                CFRelease(ax);
+                if (xm) return xm;
+            }
         } else if (type && [(NSString *)type isEqualToString:@"public.tiff"]) {
             tiffinfo pages[16];
             int np = parse_tiff_pages(bytes, (uint32_t)len, pages, 16);
@@ -5486,81 +5594,7 @@ static _F84MetaTag *f92_tagFromNode(f92xnode *node, f92nsscope *sc, BOOL *failed
 
 CGImageMetadataRef CGImageMetadataCreateFromXMPData(CFDataRef data)
 {
-    if (!data) return NULL;
-    CFIndex len = CFDataGetLength(data);
-    if (len < 10) return NULL;
-    const unsigned char *bytes = CFDataGetBytePtr(data);
-    if (memcmp(bytes, "<x:xmpmeta", 10) != 0) return NULL;
-    f92xparse x = { (const char *)bytes, (const char *)bytes + len, NO };
-    f92xnode *root = f92_xparseElem(&x);
-    if (x.failed || !root) { if (root) f92_xnodeFree(root); return NULL; }
-    char rp[256], rl[512];
-    f92_xsplitQName(root->qname, rp, sizeof rp, rl, sizeof rl);
-    if (strcmp(rl, "xmpmeta") != 0) { f92_xnodeFree(root); return NULL; }
-    _F84Metadata *md = [[_F84Metadata alloc] init];
-    BOOL failed = NO;
-    int added = 0;
-    f92nsscope sc = { NULL, 0, 0 };
-    f92_nsPush(&sc, root);
-    for (int i = 0; i < root->nkids && !failed; i++) {
-        f92xnode *rdf = root->kids[i];
-        char qp[256], ql[512];
-        f92_xsplitQName(rdf->qname, qp, sizeof qp, ql, sizeof ql);
-        if (strcmp(ql, "RDF") != 0) continue;
-        int savedR = sc.n;
-        f92_nsPush(&sc, rdf);
-        for (int j = 0; j < rdf->nkids && !failed; j++) {
-            f92xnode *desc = rdf->kids[j];
-            char dp[256], dl[512];
-            f92_xsplitQName(desc->qname, dp, sizeof dp, dl, sizeof dl);
-            if (strcmp(dl, "Description") != 0) continue;
-            int savedD = sc.n;
-            f92_nsPush(&sc, desc);
-            /* register packet namespaces */
-            for (int k = savedR; k < sc.n; k++) {
-                CFStringRef pfx = f84_cstr(sc.ents[k].prefix);
-                CFStringRef uri = f84_cstr(sc.ents[k].uri);
-                if (pfx && uri && sc.ents[k].prefix[0]) {
-                    if (![md->_prefixToNS objectForKey:(id)pfx]) [md->_prefixToNS setObject:(id)uri forKey:(id)pfx];
-                    if (![md->_nsToPrefixEver objectForKey:(id)uri]) [md->_nsToPrefixEver setObject:(id)pfx forKey:(id)uri];
-                }
-                if (pfx) CFRelease(pfx);
-                if (uri) CFRelease(uri);
-            }
-            for (int a = 0; a < desc->nattrs; a++) {
-                const char *aqn = desc->attrs[a].qname;
-                if (!strncmp(aqn, "xmlns", 5) || !strcmp(aqn, "rdf:about")) continue;
-                char ap[256], al[512];
-                f92_xsplitQName(aqn, ap, sizeof ap, al, sizeof al);
-                if (!ap[0]) continue;
-                const char *auri = f92_nsLookup(&sc, ap);
-                if (!auri) { failed = YES; break; }
-                if (desc->attrs[a].value[0] == 0) continue;
-                CFStringRef av = f84_cstr(desc->attrs[a].value);
-                CFStringRef ans = f84_cstr(auri);
-                CFStringRef apx = f84_cstr(ap);
-                CFStringRef anm = f84_cstr(al);
-                _F84MetaTag *ft = [[_F84MetaTag alloc] initWithNS:ans prefix:apx name:anm type:kCGImageMetadataTypeString value:av];
-                if (av) CFRelease(av); if (ans) CFRelease(ans); if (apx) CFRelease(apx);
-                if (ft) { [md->_tags addObject:ft]; [ft release]; added++; }
-                if (anm) CFRelease(anm);
-            }
-            for (int c = 0; c < desc->nkids && !failed; c++) {
-                _F84MetaTag *ft = f92_tagFromNode(desc->kids[c], &sc, &failed);
-                if (ft) { [md->_tags addObject:ft]; [ft release]; added++; }
-            }
-            f92_nsPop(&sc, savedD);
-        }
-        f92_nsPop(&sc, savedR);
-    }
-    /* scope leftovers are freed below via pop-to-0 pattern */
-    while (sc.n > 0) { sc.n--; free(sc.ents[sc.n].prefix); free(sc.ents[sc.n].uri); }
-    free(sc.ents);
-    f92_xnodeFree(root);
-    if (failed || added == 0) { [md release]; return NULL; }
-    _F84MetaTag *synth = [[_F84MetaTag alloc] initWithNS:kF92NSIIO prefix:(CFStringRef)@"iio" name:(CFStringRef)@"hasXMP" type:kCGImageMetadataTypeString value:(CFStringRef)@"True"];
-    if (synth) { [md->_tags addObject:synth]; [synth release]; }
-    return (CGImageMetadataRef)md;
+    return _iio_xmp_create_metadata_from_data(data);
 }
 
 /* ---------- enumeration ---------- */

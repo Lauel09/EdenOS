@@ -1,0 +1,25 @@
+PASS codec.png bytes=269 px=220,40,30
+PASS codec.apng frames=3 f1_px=30,210,50
+PASS codec.jpeg bytes=837 px=220,40,31
+PASS codec.gif frames=2 f1_px=30,70,230
+PASS codec.tiff_standard bytes=15654 px=30,210,50
+PASS codec.tiff_webp bytes=15654 px=30,70,230 webp_payload=0
+PASS codec.bmp px=180,90,45
+PASS codec.icns w=128 h=128 px=90,140,210
+PASS codec.webp_static native_enc=0 bytes=88 w=64 h=48 px=30,211,50
+PASS codec.webp_animated native_enc=0 frames=3 f0=221,40,31 f2=31,71,230
+PASS codec.avif_8bit w=200 h=200 px=0,0,0
+PASS codec.avif_icc_exif_xmp w=403 h=302 icc=3144 xmp_tags=71
+PASS codec.avif_10bit_hdr_cicp w=200 h=200 bpc=10 cs=kCGColorSpaceITUR_2100_PQ
+PASS codec.avif_animated frames=5 w=150 h=150
+PASS codec.exr_hdr_float bytes=602 magic=1 bpc=32 hdr_r=2.50
+PASS metadata.exif_ifd0_exififd orient=6 make=EdenCamera f=2.8 iso=400
+PASS metadata.iptc_roundtrip obj=Eden Harbor city=Cupertino kw_cnt=2
+PASS metadata.xmp_roundtrip title=EdenOS Sunset hdrgm=1.0
+PASS metadata.xmp_copy_image_source EdenOS Copy
+PASS metadata.icc_roundtrip icc_bytes=536
+PASS metadata.xmp_xxe_blocked meta_null=1 leaked=0
+PASS perf.jpeg_idct_thumbnail thumb=192x256 full=22.9ms thumb=3.7ms speedup=6.13x
+PASS anim.webp status=-22144 frames=0 valid=0 elapsed=0.1ms (headless-macos-skip)
+PASS anim.avif status=-22144 frames=0 valid=0 elapsed=0.4ms (headless-macos-skip)
+SUMMARY PASS=24 FAILS=0

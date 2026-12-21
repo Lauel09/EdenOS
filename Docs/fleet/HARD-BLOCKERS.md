@@ -1,14 +1,9 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-21 (`main` @ `2787a72cc`).
+Updated: 2026-12-21 (`main` @ `572883220` + `P8-IMG-3`).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Urgent Infrastructure
-- **`P8-IMG-3` — Finish `ImageIO.framework` Codecs (`perf.jpeg_idct_thumbnail`) & Dual-Arch Gate:**
-  - **Current state (uncommitted in working tree):** Host macOS reference **24/24 PASS**; `arm64` guest **23/24 PASS** (`crash_corpses=0`, binary hygiene clean). All codec/EXIF/IPTC/XMP/WebP/AVIF/EXR fixes are already in place across `Frameworks/ImageIO/{CGImageAnimation.m,CGImageDestination.m,CGImageSource.m,Makefile,IIOCodecs.{h,m},IIOExifParser.{h,m},IIOIptcParser.{h,m},IIOXmpMetadata.{h,m}}`, `Frameworks/Onyx2D/Makefile`, `contrib/{libavif,libwebp,tinyexr}/`, `tools/build-imageio-codecs.sh`, and `tools/tests/HB-P8-IMG-3-*`.
-  - **Only remaining failure:** `perf.jpeg_idct_thumbnail` (`thumb=192x256`, `full=123.0ms`, `thumb=59.3ms`, `speedup=2.08x` vs required `>= 4.0x`).
-  - **Root-cause hint:** `tools/build-imageio-codecs.sh` builds `BSD/lib/libjpeg` (`libjpeg-turbo`) with `-DWITH_SIMD=OFF` (so `sysroot/usr/lib/libjpeg.a` has no `jsimd_*` symbols, unlike `Onyx2D`'s SIMD `libjpeg.a`). Profile where the 59ms goes inside `_iio_jpeg_decode_idct_thumbnail` / `CGImageSourceCreateThumbnailAtIndex` and enable SIMD (`-DWITH_SIMD=ON` or reuse SIMD `libjpeg`) / optimize the thumbnail path so speedup hits `>= 4.0x`.
-  - **Gate:** `SKIP_UPSTREAM=1 sh tools/tests/HB-P8-IMG-3-imageio-codecs-gate.sh --arch both` (`arm64` + `amd64`, 24/24 PASS, `crash_corpses=0`).
 - **`P0-INFRA-QEMU-MCP` — Integrate `EarzuChan/EarzuQemuMcp` for Agent-Driven Interactive GUI Testing:**
   - **Why:** Scripted QMP gates missed `P0-DESK-1..4` (triangle cursor, blurry scaling, dead drags, click-to-crash apps). `EarzuChan/EarzuQemuMcp` (MIT, fork of `0xmortuex/qemu-mcp`) provides pixel-accurate `qemu_click`, interpolated `qemu_drag`, `qemu_scroll`, `qemu_screenshot` (PNG/JPEG crop+scale + `wait_stable`), `qemu_wait_serial`/`qemu_serial`, and `qemu_qmp`.
   - **Required Work & Gate:** Follow `Docs/fleet/notes/qemu-mcp-integration.md` — install `earzu-qemu-mcp` in an isolated tool env, wire it into Antigravity (`agy`) / fleet MCP config, add a `tools/qemu/eden-desktop.sh` helper outputting exact `qemu_boot` args (`auto_tablet=false` with EdenOS `virtio-tablet-pci`, `max_runtime_s` guard) for both `arm64` HVF and `amd64`, and pass an end-to-end interactive boot → screenshot → click → drag → serial-check → clean-stop smoke test.
@@ -25,6 +20,8 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`git push origin main`:** Push accumulated local commits whenever network/host permissions are available.
 
 ## Recently Closed (2026-12-17 → 2026-12-21, verified on `main`)
+- `P8-IMG-3`: `ImageIO.framework` upstream codecs (`libtiff`+WebP, `libwebp`, `libavif`->`dav1d`, `tinyexr`->`zlib`, `libxml2` XMP, `libjpeg-turbo` IDCT thumbnails `31.72x` arm64 / `60.69x` amd64, EXIF/IPTC/XMP/ICC/cICP, animated WebP/AVIF — dual-arch `24/24 PASS`, `0` panics/corpses)
+- `572883220`: `P8-OBS-3` `ReportCrash` `.ips` JSON v2 + `kcdata` + `CoreSymbolication` + `/usr/bin/spindump` (dual-arch PASS)
 - `fb29cf60e` / `fffe80a37`: `P0-DESK-1..4` (`2560x1600@2x` HiDPI, Harmony cursor/drag, SLIRP DHCP backoff, AppKit `SIGSEGV far=0x10` & 324 MB/s clip-surface jetsam storm fixes — dual-arch PASS)
 - `7537585e5` / `5c70a1de7`: `P8-MEDIA-3/4` AudioToolbox, CoreMedia, AVFoundation, VideoToolbox & CoreVideo IOSurface pool over FFmpeg/dav1d/opus (dual-arch PASS)
 - `1143c89a4`: `P8-NET-4` NSURLSession, CFNetwork, HTTP/2+HTTP/3 over libcurl 8.24 + OpenSSL 3.5 (dual-arch PASS)

@@ -51,8 +51,12 @@ static double f84_frame_delay(CGImageSourceRef source, size_t index)
     if (p) {
         CFDictionaryRef sub = (CFDictionaryRef)CFDictionaryGetValue(p, CFSTR("{GIF}"));
         if (!sub) sub = (CFDictionaryRef)CFDictionaryGetValue(p, CFSTR("{PNG}"));
+        if (!sub) sub = (CFDictionaryRef)CFDictionaryGetValue(p, CFSTR("{WebP}"));
+        if (!sub) sub = (CFDictionaryRef)CFDictionaryGetValue(p, CFSTR("{AVIF}"));
+        if (!sub) sub = (CFDictionaryRef)CFDictionaryGetValue(p, CFSTR("{HEICS}"));
         if (sub) {
-            CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(sub, CFSTR("DelayTime"));
+            CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(sub, CFSTR("UnclampedDelayTime"));
+            if (!n) n = (CFNumberRef)CFDictionaryGetValue(sub, CFSTR("DelayTime"));
             if (n) CFNumberGetValue(n, kCFNumberDoubleType, &delay);
         }
         CFRelease(p);
