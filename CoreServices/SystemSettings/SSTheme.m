@@ -206,6 +206,12 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 }
 
 + (void)refreshFromSystem {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self refreshFromSystem];
+        });
+        return;
+    }
     SSTheme *theme = [self currentTheme];
     BOOL newDark = [self isDarkMode];
     NSInteger newFam = [self harmonyThemeFamily];
@@ -222,6 +228,12 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 }
 
 + (void)refreshWithExplicitDarkMode:(BOOL)dark {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self refreshWithExplicitDarkMode:dark];
+        });
+        return;
+    }
     SSTheme *theme = [self currentTheme];
     [theme applyDark:dark];
     [[NSNotificationCenter defaultCenter] postNotificationName:SSThemeChangedNotification object:theme];

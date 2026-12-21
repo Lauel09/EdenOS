@@ -4,6 +4,7 @@
 #import "SSBackend.h"
 #import "SSTheme.h"
 #import <notify.h>
+#import <stdatomic.h>
 
 static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.SelectPane";
 
@@ -70,8 +71,8 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     /* Crisp white initials */
     NSString *initTxt = self.initials.length ? self.initials : @"U";
     NSDictionary *initAttrs = @{
-        NSFontAttributeName: [NSFont boldSystemFontOfSize:14.0],
-        NSForegroundColorAttributeName: [NSColor whiteColor]
+        NSFontAttributeName : [NSFont boldSystemFontOfSize:14.0],
+        NSForegroundColorAttributeName : [NSColor whiteColor]
     };
     NSSize isz = [initTxt sizeWithAttributes:initAttrs];
     [initTxt drawAtPoint:NSMakePoint(floor(NSMidX(avRect) - isz.width * 0.5),
@@ -82,26 +83,30 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     CGFloat tx = NSMaxX(avRect) + 11.0;
     CGFloat maxW = MAX(40.0, b.size.width - tx - 12.0);
     NSString *name = self.fullName.length ? self.fullName : @"Eden User";
-    NSString *sub  = self.subtitle.length ? self.subtitle : @"Local Account";
+    NSString *sub = self.subtitle.length ? self.subtitle : @"Local Account";
 
     NSDictionary *nameAttrs = @{
-        NSFontAttributeName: [NSFont boldSystemFontOfSize:13.0],
-        NSForegroundColorAttributeName: [NSColor labelColor]
+        NSFontAttributeName : [NSFont boldSystemFontOfSize:13.0],
+        NSForegroundColorAttributeName : [NSColor labelColor]
     };
     NSDictionary *subAttrs = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:11.0],
-        NSForegroundColorAttributeName: [NSColor secondaryLabelColor]
+        NSFontAttributeName : [NSFont systemFontOfSize:11.0],
+        NSForegroundColorAttributeName : [NSColor secondaryLabelColor]
     };
-    [name drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) + 1.0, maxW, 18.0) withAttributes:nameAttrs];
-    [sub  drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) - 16.0, maxW, 16.0) withAttributes:subAttrs];
+    [name drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) + 1.0, maxW, 18.0)
+        withAttributes:nameAttrs];
+    [sub drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) - 16.0, maxW, 16.0)
+        withAttributes:subAttrs];
 }
 
 - (void)mouseDown:(NSEvent *)event {
     (void)event;
-    if (self.target && self.action) {
+    id target = self.target;
+    SEL action = self.action;
+    if (target && action) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        [self.target performSelector:self.action withObject:self];
+        [target performSelector:action withObject:self];
 #pragma clang diagnostic pop
     }
 }
@@ -140,8 +145,11 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
     /* macOS rounded-square (20x20pt, 5pt radius) colored icon badge */
     CGFloat badgeSize = 20.0;
-    NSRect badgeRect = NSMakeRect(18.0, floor((b.size.height - badgeSize) * 0.5), badgeSize, badgeSize);
-    NSBezierPath *badgePath = [NSBezierPath bezierPathWithRoundedRect:badgeRect xRadius:5.0 yRadius:5.0];
+    NSRect badgeRect =
+        NSMakeRect(18.0, floor((b.size.height - badgeSize) * 0.5), badgeSize, badgeSize);
+    NSBezierPath *badgePath = [NSBezierPath bezierPathWithRoundedRect:badgeRect
+                                                              xRadius:5.0
+                                                              yRadius:5.0];
     [(self.iconTint ?: [NSColor controlAccentColor]) setFill];
     [badgePath fill];
 
@@ -157,8 +165,7 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     if (sym) {
         CGFloat symSize = 12.0;
         NSRect symRect = NSMakeRect(floor(NSMidX(badgeRect) - symSize * 0.5),
-                                    floor(NSMidY(badgeRect) - symSize * 0.5),
-                                    symSize, symSize);
+                                    floor(NSMidY(badgeRect) - symSize * 0.5), symSize, symSize);
         [sym drawInRect:symRect
                fromRect:NSZeroRect
               operation:NSCompositingOperationSourceOver
@@ -166,14 +173,11 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     }
 
     /* Sidebar row title */
-    NSFont *titleFont = self.selected
-        ? [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium]
-        : [NSFont systemFontOfSize:13.0];
+    NSFont *titleFont = self.selected ? [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium]
+                                      : [NSFont systemFontOfSize:13.0];
     NSColor *titleColor = self.selected ? [NSColor whiteColor] : [NSColor labelColor];
-    NSDictionary *titleAttrs = @{
-        NSFontAttributeName: titleFont,
-        NSForegroundColorAttributeName: titleColor
-    };
+    NSDictionary *titleAttrs =
+        @{NSFontAttributeName : titleFont, NSForegroundColorAttributeName : titleColor};
     NSString *t = self.title ?: @"";
     NSSize tsz = [t sizeWithAttributes:titleAttrs];
     CGFloat ty = floor((b.size.height - tsz.height) * 0.5);
@@ -182,10 +186,12 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
 - (void)mouseDown:(NSEvent *)event {
     (void)event;
-    if (self.target && self.action) {
+    id target = self.target;
+    SEL action = self.action;
+    if (target && action) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        [self.target performSelector:self.action withObject:self];
+        [target performSelector:action withObject:self];
 #pragma clang diagnostic pop
     }
 }
@@ -194,7 +200,11 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
 /* ---- SSAppController ---- */
 
-@interface SSAppController ()
+@interface SSAppController () {
+    int _harmonyNotifyToken;
+    atomic_bool _distributedThemeRefreshPending;
+    atomic_bool _localThemeApplyPending;
+}
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) SSSplitView *splitView;
 @property (nonatomic, strong) NSVisualEffectView *sidebarEffectView;
@@ -206,7 +216,8 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 @property (nonatomic, strong) NSScrollView *detailScrollView;
 
 @property (nonatomic, strong) NSArray<SSPaneDescriptor *> *allPanes;
-@property (nonatomic, strong) NSMutableDictionary<NSString *, SSBasePaneController *> *paneControllers;
+@property (nonatomic, strong)
+    NSMutableDictionary<NSString *, SSBasePaneController *> *paneControllers;
 @property (nonatomic, copy) NSString *currentPaneID;
 @property (nonatomic, copy) NSString *searchQuery;
 @end
@@ -216,6 +227,9 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 - (instancetype)init {
     self = [super init];
     if (self) {
+        _harmonyNotifyToken = -1;
+        atomic_init(&_distributedThemeRefreshPending, false);
+        atomic_init(&_localThemeApplyPending, false);
         _paneControllers = [NSMutableDictionary dictionary];
         _searchQuery = @"";
         [self _buildPaneCatalog];
@@ -224,6 +238,10 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 }
 
 - (void)dealloc {
+    if (_harmonyNotifyToken != -1) {
+        notify_cancel(_harmonyNotifyToken);
+        _harmonyNotifyToken = -1;
+    }
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
 }
@@ -235,7 +253,10 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     pAbout.symbolName = @"gearshape.fill";
     pAbout.iconGlyph = @"i";
     pAbout.iconTint = [NSColor systemGrayColor];
-    pAbout.keywords = @[ @"general", @"about", @"hardware", @"cpu", @"memory", @"ram", @"storage", @"disk", @"kernel", @"version", @"architecture", @"model" ];
+    pAbout.keywords = @[
+        @"general", @"about", @"hardware", @"cpu", @"memory", @"ram", @"storage", @"disk",
+        @"kernel", @"version", @"architecture", @"model"
+    ];
     pAbout.controllerClass = [SSAboutPaneController class];
 
     SSPaneDescriptor *pAppear = [[SSPaneDescriptor alloc] init];
@@ -244,7 +265,10 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     pAppear.symbolName = @"paintbrush";
     pAppear.iconGlyph = @"A";
     pAppear.iconTint = [NSColor systemIndigoColor];
-    pAppear.keywords = @[ @"appearance", @"wallpaper", @"desktop", @"picture", @"theme", @"dark", @"light", @"mode", @"background" ];
+    pAppear.keywords = @[
+        @"appearance", @"wallpaper", @"desktop", @"picture", @"theme", @"dark", @"light", @"mode",
+        @"background"
+    ];
     pAppear.controllerClass = [SSAppearancePaneController class];
 
     SSPaneDescriptor *pDisp = [[SSPaneDescriptor alloc] init];
@@ -253,7 +277,10 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     pDisp.symbolName = @"display";
     pDisp.iconGlyph = @"D";
     pDisp.iconTint = [NSColor systemBlueColor];
-    pDisp.keywords = @[ @"display", @"displays", @"screen", @"monitor", @"resolution", @"hidpi", @"retina", @"scale", @"refresh" ];
+    pDisp.keywords = @[
+        @"display", @"displays", @"screen", @"monitor", @"resolution", @"hidpi", @"retina",
+        @"scale", @"refresh"
+    ];
     pDisp.controllerClass = [SSDisplaysPaneController class];
 
     SSPaneDescriptor *pSound = [[SSPaneDescriptor alloc] init];
@@ -262,7 +289,10 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     pSound.symbolName = @"speaker.wave.2.fill";
     pSound.iconGlyph = @"S";
     pSound.iconTint = [NSColor systemPinkColor];
-    pSound.keywords = @[ @"sound", @"audio", @"volume", @"mute", @"speaker", @"output", @"coreaudio", @"alert", @"chime", @"decibel" ];
+    pSound.keywords = @[
+        @"sound", @"audio", @"volume", @"mute", @"speaker", @"output", @"coreaudio", @"alert",
+        @"chime", @"decibel"
+    ];
     pSound.controllerClass = [SSSoundPaneController class];
 
     SSPaneDescriptor *pNet = [[SSPaneDescriptor alloc] init];
@@ -271,7 +301,10 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     pNet.symbolName = @"wifi";
     pNet.iconGlyph = @"W";
     pNet.iconTint = [NSColor systemBlueColor];
-    pNet.keywords = @[ @"network", @"wifi", @"wi-fi", @"wireless", @"ethernet", @"en0", @"ip", @"ipv4", @"dns", @"router", @"resolv", @"ssid" ];
+    pNet.keywords = @[
+        @"network", @"wifi", @"wi-fi", @"wireless", @"ethernet", @"en0", @"ip", @"ipv4", @"dns",
+        @"router", @"resolv", @"ssid"
+    ];
     pNet.controllerClass = [SSNetworkPaneController class];
 
     SSPaneDescriptor *pKB = [[SSPaneDescriptor alloc] init];
@@ -280,7 +313,10 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     pKB.symbolName = @"keyboard";
     pKB.iconGlyph = @"K";
     pKB.iconTint = [NSColor systemGrayColor];
-    pKB.keywords = @[ @"keyboard", @"mouse", @"trackpad", @"hid", @"scroll", @"natural", @"pointer", @"tracking", @"speed", @"repeat", @"delay" ];
+    pKB.keywords = @[
+        @"keyboard", @"mouse", @"trackpad", @"hid", @"scroll", @"natural", @"pointer", @"tracking",
+        @"speed", @"repeat", @"delay"
+    ];
     pKB.controllerClass = [SSKeyboardMousePaneController class];
 
     SSPaneDescriptor *pUsers = [[SSPaneDescriptor alloc] init];
@@ -289,37 +325,56 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     pUsers.symbolName = @"person.2";
     pUsers.iconGlyph = @"U";
     pUsers.iconTint = [NSColor systemGreenColor];
-    pUsers.keywords = @[ @"users", @"user", @"account", @"login", @"password", @"autologin", @"uid", @"home", @"shell", @"auth" ];
+    pUsers.keywords = @[
+        @"users", @"user", @"account", @"login", @"password", @"autologin", @"uid", @"home",
+        @"shell", @"auth"
+    ];
     pUsers.controllerClass = [SSUsersPaneController class];
 
     self.allPanes = @[ pAbout, pAppear, pDisp, pSound, pNet, pKB, pUsers ];
 }
 
 - (NSString *)_normalizePaneID:(NSString *)raw {
-    if (!raw || raw.length == 0) return @"about";
-    NSString *s = [[raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+    if (!raw || raw.length == 0)
+        return @"about";
+    NSString *s =
+        [[raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+            lowercaseString];
 
     /* Handle x-apple.systempreferences:com.apple.preference.* URLs */
     if ([s hasPrefix:@"x-apple.systempreferences:"]) {
         s = [s substringFromIndex:[@"x-apple.systempreferences:" length]];
     }
-    if ([s containsString:@"about"] || [s containsString:@"general"]) return @"about";
-    if ([s containsString:@"appearance"] || [s containsString:@"wallpaper"] || [s containsString:@"desktop"]) return @"appearance";
-    if ([s containsString:@"display"] || [s containsString:@"screen"]) return @"displays";
-    if ([s containsString:@"sound"] || [s containsString:@"audio"]) return @"sound";
-    if ([s containsString:@"network"] || [s containsString:@"wifi"] || [s containsString:@"wi-fi"]) return @"network";
-    if ([s containsString:@"keyboard"] || [s containsString:@"mouse"] || [s containsString:@"trackpad"] || [s containsString:@"hid"]) return @"keyboard";
-    if ([s containsString:@"user"] || [s containsString:@"account"] || [s containsString:@"login"]) return @"users";
+    if ([s containsString:@"about"] || [s containsString:@"general"])
+        return @"about";
+    if ([s containsString:@"appearance"] || [s containsString:@"wallpaper"] ||
+        [s containsString:@"desktop"])
+        return @"appearance";
+    if ([s containsString:@"display"] || [s containsString:@"screen"])
+        return @"displays";
+    if ([s containsString:@"sound"] || [s containsString:@"audio"])
+        return @"sound";
+    if ([s containsString:@"network"] || [s containsString:@"wifi"] || [s containsString:@"wi-fi"])
+        return @"network";
+    if ([s containsString:@"keyboard"] || [s containsString:@"mouse"] ||
+        [s containsString:@"trackpad"] || [s containsString:@"hid"])
+        return @"keyboard";
+    if ([s containsString:@"user"] || [s containsString:@"account"] || [s containsString:@"login"])
+        return @"users";
     return @"about";
 }
 
 - (NSArray<SSPaneDescriptor *> *)filteredPanesForQuery:(NSString *)query {
-    NSString *q = [[query ?: @"" stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
-    if (q.length == 0) return self.allPanes;
+    NSString *q = [[query ?: @""
+        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+        lowercaseString];
+    if (q.length == 0)
+        return self.allPanes;
 
     NSMutableArray<SSPaneDescriptor *> *matches = [NSMutableArray array];
     for (SSPaneDescriptor *p in self.allPanes) {
-        if ([[p.title lowercaseString] containsString:q] || [[p.identifier lowercaseString] containsString:q]) {
+        if ([[p.title lowercaseString] containsString:q] ||
+            [[p.identifier lowercaseString] containsString:q]) {
             [matches addObject:p];
             continue;
         }
@@ -339,7 +394,9 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
 - (void)_buildMainMenu {
     NSMenu *mainMenu = [[NSMenu alloc] initWithTitle:@"MainMenu"];
-    NSMenuItem *appItem = [[NSMenuItem alloc] initWithTitle:@"System Settings" action:NULL keyEquivalent:@""];
+    NSMenuItem *appItem = [[NSMenuItem alloc] initWithTitle:@"System Settings"
+                                                     action:NULL
+                                              keyEquivalent:@""];
     NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"System Settings"];
     [appMenu addItemWithTitle:@"About System Settings"
                        action:@selector(showAboutPane:)
@@ -360,13 +417,17 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
 - (void)profileHeaderClicked:(id)sender {
     (void)sender;
-    [self selectPaneByNameOrURL:@"users"];
+    __weak SSAppController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf selectPaneByNameOrURL:@"users"];
+    });
 }
 
 - (void)_buildWindow {
     SSTheme *th = [SSTheme currentTheme];
     NSRect winRect = NSMakeRect(120, 100, 860, 600);
-    NSUInteger style = NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask | NSResizableWindowMask;
+    NSUInteger style = NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask |
+                       NSResizableWindowMask;
 
     self.window = [[NSWindow alloc] initWithContentRect:winRect
                                               styleMask:style
@@ -389,14 +450,16 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
     /* Left frosted sidebar (236pt) powered by real NSVisualEffectView */
     CGFloat sidebarW = 236.0;
-    self.sidebarEffectView = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, sidebarW, cb.size.height)];
+    self.sidebarEffectView =
+        [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, sidebarW, cb.size.height)];
     [self.sidebarEffectView setMaterial:NSVisualEffectMaterialSidebar];
     [self.sidebarEffectView setBlendingMode:NSVisualEffectBlendingModeBehindWindow];
     [self.sidebarEffectView setState:NSVisualEffectStateFollowsWindowActiveState];
     [self.sidebarEffectView setAutoresizingMask:NSViewHeightSizable];
 
     /* Flipped container inside sidebarEffectView for top-down layout */
-    self.sidebarContentView = [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 0, sidebarW, cb.size.height)];
+    self.sidebarContentView =
+        [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 0, sidebarW, cb.size.height)];
     self.sidebarContentView.fillColor = th.sidebarBackground;
     [self.sidebarContentView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
     [self.sidebarEffectView addSubview:self.sidebarContentView];
@@ -426,20 +489,23 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     [self.sidebarContentView addSubview:self.profileView];
 
     /* Subtle hairline divider under profile header */
-    self.profileDivider = [[SSFlippedView alloc] initWithFrame:NSMakeRect(14, 106, sidebarW - 28, 1)];
+    self.profileDivider =
+        [[SSFlippedView alloc] initWithFrame:NSMakeRect(14, 106, sidebarW - 28, 1)];
     self.profileDivider.fillColor = [NSColor separatorColor];
     [self.profileDivider setAutoresizingMask:NSViewWidthSizable];
     [self.sidebarContentView addSubview:self.profileDivider];
 
     /* Transparent sidebar list container */
-    self.sidebarListView = [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 114, sidebarW, cb.size.height - 114)];
+    self.sidebarListView =
+        [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 114, sidebarW, cb.size.height - 114)];
     self.sidebarListView.fillColor = nil;
     [self.sidebarListView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
     [self.sidebarContentView addSubview:self.sidebarListView];
 
     /* Right detail scroll view */
     CGFloat detailW = cb.size.width - sidebarW - 1.0;
-    self.detailScrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(sidebarW + 1, 0, detailW, cb.size.height)];
+    self.detailScrollView =
+        [[NSScrollView alloc] initWithFrame:NSMakeRect(sidebarW + 1, 0, detailW, cb.size.height)];
     [self.detailScrollView setHasVerticalScroller:YES];
     [self.detailScrollView setHasHorizontalScroller:NO];
     [self.detailScrollView setAutohidesScrollers:YES];
@@ -458,7 +524,8 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
 - (void)_rebuildSidebarRows {
     NSArray *subs = [[self.sidebarListView subviews] copy];
-    for (NSView *v in subs) [v removeFromSuperview];
+    for (NSView *v in subs)
+        [v removeFromSuperview];
 
     SSTheme *th = [SSTheme currentTheme];
     self.sidebarContentView.fillColor = th.sidebarBackground;
@@ -488,9 +555,13 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 }
 
 - (void)sidebarRowClicked:(SSSidebarRowView *)row {
-    if (row.paneIdentifier) {
-        [self selectPaneByNameOrURL:row.paneIdentifier];
-    }
+    NSString *paneID = [row.paneIdentifier copy];
+    if (paneID.length == 0)
+        return;
+    __weak SSAppController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf selectPaneByNameOrURL:paneID];
+    });
 }
 
 - (void)searchFieldChanged:(id)sender {
@@ -510,8 +581,10 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     if (!ctrl) {
         for (SSPaneDescriptor *p in self.allPanes) {
             if ([p.identifier isEqualToString:paneID]) {
-                CGFloat detailW = self.detailScrollView ? self.detailScrollView.bounds.size.width : 600.0;
-                if (detailW < 400.0) detailW = 600.0;
+                CGFloat detailW =
+                    self.detailScrollView ? self.detailScrollView.bounds.size.width : 600.0;
+                if (detailW < 400.0)
+                    detailW = 600.0;
                 ctrl = [[p.controllerClass alloc] initWithWidth:detailW];
                 self.paneControllers[paneID] = ctrl;
                 break;
@@ -531,7 +604,8 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     }
 
     SSBasePaneController *ctrl = [self _controllerForPaneID:targetID];
-    if (!ctrl) return NO;
+    if (!ctrl)
+        return NO;
 
     self.currentPaneID = targetID;
     [ctrl reloadData];
@@ -556,7 +630,8 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 }
 
 - (void)_wakeMainRunLoop {
-    if (!NSApp) return;
+    if (!NSApp)
+        return;
     NSEvent *ev = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
                                      location:NSZeroPoint
                                 modifierFlags:0
@@ -573,15 +648,18 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
 - (void)_onDistributedThemeChanged:(NSNotification *)note {
     (void)note;
-    dispatch_block_t work = ^{
-        [SSTheme refreshFromSystem];
-    };
-    if ([NSThread isMainThread]) {
-        work();
-    } else {
-        dispatch_async(dispatch_get_main_queue(), work);
-        [self _wakeMainRunLoop];
+    if (atomic_exchange(&_distributedThemeRefreshPending, true)) {
+        return;
     }
+    __weak SSAppController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        SSAppController *strongSelf = weakSelf;
+        if (!strongSelf)
+            return;
+        atomic_store(&strongSelf->_distributedThemeRefreshPending, false);
+        [SSTheme refreshFromSystem];
+    });
+    [self _wakeMainRunLoop];
 }
 
 - (void)_onDistributedSelectPane:(NSNotification *)note {
@@ -592,19 +670,15 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
         pane = [(NSString *)note.userInfo[@"pane"] copy];
     }
     if (pane.length > 0) {
-        if ([NSThread isMainThread]) {
-            [self selectPaneByNameOrURL:pane];
-        } else {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [self selectPaneByNameOrURL:pane];
-            });
-            [self _wakeMainRunLoop];
-        }
+        __weak SSAppController *weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf selectPaneByNameOrURL:pane];
+        });
+        [self _wakeMainRunLoop];
     }
 }
 
-- (void)_onLocalThemeChanged:(NSNotification *)note {
-    (void)note;
+- (void)_applyLocalThemeChangeNow {
     SSTheme *th = [SSTheme currentTheme];
     [SSTheme applyAppearanceToWindow:self.window];
     [self.window setBackgroundColor:th.windowBackground];
@@ -625,9 +699,26 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     }
 }
 
+- (void)_onLocalThemeChanged:(NSNotification *)note {
+    (void)note;
+    if (atomic_exchange(&_localThemeApplyPending, true)) {
+        return;
+    }
+    __weak SSAppController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        SSAppController *strongSelf = weakSelf;
+        if (!strongSelf)
+            return;
+        atomic_store(&strongSelf->_localThemeApplyPending, false);
+        [strongSelf _applyLocalThemeChangeNow];
+    });
+    [self _wakeMainRunLoop];
+}
+
 /* ---- URL Scheme handling ---- */
 
-- (void)handleGetURLEvent:(NSAppleEventDescriptor *)event withReplyEvent:(NSAppleEventDescriptor *)replyEvent {
+- (void)handleGetURLEvent:(NSAppleEventDescriptor *)event
+           withReplyEvent:(NSAppleEventDescriptor *)replyEvent {
     (void)replyEvent;
     NSString *urlStr = [[event paramDescriptorForKeyword:keyDirectObject] stringValue];
     if (urlStr.length > 0) {
@@ -648,27 +739,36 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
 /* ---- NSSplitViewDelegate ---- */
 
-- (CGFloat)splitView:(NSSplitView *)splitView constrainMinCoordinate:(CGFloat)proposedMinimumPosition ofSubviewAt:(NSInteger)dividerIndex {
-    (void)splitView; (void)dividerIndex;
+- (CGFloat)splitView:(NSSplitView *)splitView
+    constrainMinCoordinate:(CGFloat)proposedMinimumPosition
+               ofSubviewAt:(NSInteger)dividerIndex {
+    (void)splitView;
+    (void)dividerIndex;
     return MAX(proposedMinimumPosition, 210.0);
 }
 
-- (CGFloat)splitView:(NSSplitView *)splitView constrainMaxCoordinate:(CGFloat)proposedMaximumPosition ofSubviewAt:(NSInteger)dividerIndex {
-    (void)splitView; (void)dividerIndex;
+- (CGFloat)splitView:(NSSplitView *)splitView
+    constrainMaxCoordinate:(CGFloat)proposedMaximumPosition
+               ofSubviewAt:(NSInteger)dividerIndex {
+    (void)splitView;
+    (void)dividerIndex;
     return MIN(proposedMaximumPosition, 280.0);
 }
 
 - (void)splitView:(NSSplitView *)splitView resizeSubviewsWithOldSize:(NSSize)oldSize {
     (void)oldSize;
     NSArray *subs = [splitView subviews];
-    if (subs.count < 2) return;
+    if (subs.count < 2)
+        return;
     NSView *left = subs[0];
     NSView *right = subs[1];
     NSRect sb = [splitView bounds];
     CGFloat div = [splitView dividerThickness];
-    CGFloat leftW = MAX(210.0, MIN(270.0, left.frame.size.width > 0 ? left.frame.size.width : 236.0));
+    CGFloat leftW =
+        MAX(210.0, MIN(270.0, left.frame.size.width > 0 ? left.frame.size.width : 236.0));
     [left setFrame:NSMakeRect(0, 0, leftW, sb.size.height)];
-    [right setFrame:NSMakeRect(leftW + div, 0, MAX(300.0, sb.size.width - leftW - div), sb.size.height)];
+    [right setFrame:NSMakeRect(leftW + div, 0, MAX(300.0, sb.size.width - leftW - div),
+                               sb.size.height)];
 }
 
 /* ---- NSApplicationDelegate ---- */
@@ -679,34 +779,34 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     [self _buildMainMenu];
     [self _buildWindow];
 
-    [[NSDistributedNotificationCenter defaultCenter] addObserver:self
-                                                        selector:@selector(_onDistributedThemeChanged:)
-                                                            name:SSAppleInterfaceThemeChangedNotification
-                                                          object:nil];
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver:self
+           selector:@selector(_onDistributedThemeChanged:)
+               name:SSAppleInterfaceThemeChangedNotification
+             object:nil];
     {
-        int harmonyTok = 0;
         __weak SSAppController *weakSelf = self;
-        notify_register_dispatch("org.edenos.harmony.themeChanged",
-                                 &harmonyTok,
-                                 dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0),
-                                 ^(int token) {
-            (void)token;
-            [weakSelf _onDistributedThemeChanged:nil];
-        });
+        notify_register_dispatch("org.edenos.harmony.themeChanged", &_harmonyNotifyToken,
+                                 dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(int token) {
+                                     (void)token;
+                                     [weakSelf _onDistributedThemeChanged:nil];
+                                 });
     }
-    [[NSDistributedNotificationCenter defaultCenter] addObserver:self
-                                                        selector:@selector(_onDistributedSelectPane:)
-                                                            name:SSSelectPaneNotification
-                                                          object:nil];
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver:self
+           selector:@selector(_onDistributedSelectPane:)
+               name:SSSelectPaneNotification
+             object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(_onLocalThemeChanged:)
                                                  name:SSThemeChangedNotification
                                                object:nil];
 
-    [[NSAppleEventManager sharedAppleEventManager] setEventHandler:self
-                                                       andSelector:@selector(handleGetURLEvent:withReplyEvent:)
-                                                     forEventClass:kInternetEventClass
-                                                        andEventID:kAEGetURL];
+    [[NSAppleEventManager sharedAppleEventManager]
+        setEventHandler:self
+            andSelector:@selector(handleGetURLEvent:withReplyEvent:)
+          forEventClass:kInternetEventClass
+             andEventID:kAEGetURL];
 
     NSString *startPane = self.initialPaneIdentifier.length ? self.initialPaneIdentifier : @"about";
     [self selectPaneByNameOrURL:startPane];
@@ -716,8 +816,10 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
         const char *envY = getenv("SS_WINDOW_Y");
         if ((envX && envX[0]) || (envY && envY[0])) {
             NSRect f = [self.window frame];
-            if (envX && envX[0]) f.origin.x = (CGFloat)atof(envX);
-            if (envY && envY[0]) f.origin.y = (CGFloat)atof(envY);
+            if (envX && envX[0])
+                f.origin.x = (CGFloat)atof(envX);
+            if (envY && envY[0])
+                f.origin.y = (CGFloat)atof(envY);
             [self.window setFrameOrigin:f.origin];
         }
     }
@@ -743,14 +845,15 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
     /* 1. Verify window minSize >= 780x540 and split view */
     NSSize ms = [self.window minSize];
-    BOOL winOk = (self.window != nil && ms.width >= 780.0 && ms.height >= 540.0 && self.splitView != nil);
+    BOOL winOk =
+        (self.window != nil && ms.width >= 780.0 && ms.height >= 540.0 && self.splitView != nil);
     printf("SS_GUI_SMOKE_WINDOW=%s min=%.0fx%.0f\n", winOk ? "PASS" : "FAIL", ms.width, ms.height);
-    if (!winOk) fails++;
+    if (!winOk)
+        fails++;
 
     /* 2. Exercise all 7 panes via pane name + URL scheme */
     NSArray<NSString *> *targets = @[
-        @"about",
-        @"x-apple.systempreferences:com.apple.preference.appearance",
+        @"about", @"x-apple.systempreferences:com.apple.preference.appearance",
         @"x-apple.systempreferences:com.apple.preference.displays",
         @"x-apple.systempreferences:com.apple.preference.sound",
         @"x-apple.systempreferences:com.apple.preference.network",
@@ -764,31 +867,33 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
         }
     }
     printf("SS_GUI_SMOKE_PANES=%s count=%d/7\n", (panesBuilt == 7) ? "PASS" : "FAIL", panesBuilt);
-    if (panesBuilt != 7) fails++;
+    if (panesBuilt != 7)
+        fails++;
 
     /* 3. Exercise live search filtering */
     NSArray *dnsMatches = [self filteredPanesForQuery:@"dns"];
     NSArray *volMatches = [self filteredPanesForQuery:@"volume"];
     NSArray *hidMatches = [self filteredPanesForQuery:@"scroll"];
     BOOL searchOk = (dnsMatches.count == 1 && volMatches.count == 1 && hidMatches.count == 1);
-    printf("SS_GUI_SMOKE_SEARCH=%s dns=%lu vol=%lu hid=%lu\n",
-           searchOk ? "PASS" : "FAIL",
-           (unsigned long)dnsMatches.count,
-           (unsigned long)volMatches.count,
+    printf("SS_GUI_SMOKE_SEARCH=%s dns=%lu vol=%lu hid=%lu\n", searchOk ? "PASS" : "FAIL",
+           (unsigned long)dnsMatches.count, (unsigned long)volMatches.count,
            (unsigned long)hidMatches.count);
-    if (!searchOk) fails++;
+    if (!searchOk)
+        fails++;
 
     /* 4. Exercise Displays 15-second revert timer start + clean confirm/cancel */
     [self selectPaneByNameOrURL:@"displays"];
-    SSDisplaysPaneController *dispCtrl = (SSDisplaysPaneController *)self.paneControllers[@"displays"];
+    SSDisplaysPaneController *dispCtrl =
+        (SSDisplaysPaneController *)self.paneControllers[@"displays"];
     [dispCtrl triggerRevertTimerForPreviousMode:nil previousScale:1.0];
     BOOL timerStarted = (dispCtrl.isRevertTimerActive && dispCtrl.revertCountdownSeconds == 15);
     [dispCtrl confirmDisplayChange:nil];
     BOOL timerStopped = (!dispCtrl.isRevertTimerActive);
     printf("SS_GUI_SMOKE_REVERT_TIMER=%s started=%d stopped=%d\n",
-           (timerStarted && timerStopped) ? "PASS" : "FAIL",
-           timerStarted ? 1 : 0, timerStopped ? 1 : 0);
-    if (!(timerStarted && timerStopped)) fails++;
+           (timerStarted && timerStopped) ? "PASS" : "FAIL", timerStarted ? 1 : 0,
+           timerStopped ? 1 : 0);
+    if (!(timerStarted && timerStopped))
+        fails++;
 
     /* 5. Exercise live theme notification re-application */
     [self _onDistributedThemeChanged:nil];
@@ -806,12 +911,15 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
+    if (_harmonyNotifyToken != -1) {
+        notify_cancel(_harmonyNotifyToken);
+        _harmonyNotifyToken = -1;
+    }
     [[SSBackend sharedBackend] stopAudioPropertyListener];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
     CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
-    CFPreferencesSynchronize(kCFPreferencesAnyApplication,
-                             kCFPreferencesCurrentUser,
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
 }
 
