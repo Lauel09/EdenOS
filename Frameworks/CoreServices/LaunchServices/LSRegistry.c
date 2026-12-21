@@ -911,18 +911,20 @@ typedef struct {
 } uti_map_t;
 
 static const uti_map_t kUTIMap[] = {
-    { "txt",  "text/plain",               "public.plain-text" },
-    { "text", "text/plain",               "public.plain-text" },
-    { "html", "text/html",                "public.html" },
-    { "htm",  "text/html",                "public.html" },
-    { "json", "application/json",         "public.json" },
-    { "xml",  "application/xml",          "public.xml" },
-    { "plist","application/x-plist",      "com.apple.property-list" },
-    { "pdf",  "application/pdf",          "com.adobe.pdf" },
-    { "png",  "image/png",                "public.png" },
-    { "jpg",  "image/jpeg",               "public.jpeg" },
-    { "jpeg", "image/jpeg",               "public.jpeg" },
-    { "app",  "application/octet-stream", "com.apple.application-bundle" },
+    { "txt",  "text/plain",                          "public.plain-text" },
+    { "text", "text/plain",                          "public.plain-text" },
+    { "html", "text/html",                           "public.html" },
+    { "htm",  "text/html",                           "public.html" },
+    { "json", "application/json",                    "public.json" },
+    { "xml",  "application/xml",                     "public.xml" },
+    { "plist","application/x-plist",                 "com.apple.property-list" },
+    { "pdf",  "application/pdf",                     "com.adobe.pdf" },
+    { "png",  "image/png",                           "public.png" },
+    { "jpg",  "image/jpeg",                          "public.jpeg" },
+    { "jpeg", "image/jpeg",                          "public.jpeg" },
+    { "app",  "application/octet-stream",            "com.apple.application-bundle" },
+    { "pkg",  "application/x-newton-compatible-pkg", "com.apple.installer-package-archive" },
+    { "mpkg", "application/x-newton-compatible-pkg", "com.apple.installer-meta-package" },
     { NULL, NULL, NULL }
 };
 
@@ -991,6 +993,20 @@ Boolean UTTypeConformsTo(CFStringRef inUTI, CFStringRef inConformsToUTI) {
     }
     if (strcasecmp(u1, "public.utf8-plain-text") == 0 &&
         (strcasecmp(u2, "public.plain-text") == 0 || strcasecmp(u2, "public.text") == 0)) {
+        return true;
+    }
+    if (strcasecmp(u1, "com.apple.installer-package-archive") == 0 &&
+        (strcasecmp(u2, "public.archive") == 0 ||
+         strcasecmp(u2, "com.apple.installer-package") == 0)) {
+        return true;
+    }
+    if (strcasecmp(u1, "com.apple.installer-meta-package") == 0 &&
+        (strcasecmp(u2, "com.apple.package") == 0 ||
+         strcasecmp(u2, "public.package") == 0 ||
+         strcasecmp(u2, "public.directory") == 0 ||
+         strcasecmp(u2, "public.archive") == 0 ||
+         strcasecmp(u2, "com.apple.installer-package") == 0 ||
+         strcasecmp(u2, "com.apple.installer-package-archive") == 0)) {
         return true;
     }
     return false;

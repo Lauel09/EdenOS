@@ -5,6 +5,6 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -fuse-ld=${LD}
 .export CFLAGS LDFLAGS MK_TESTS
 
-SUBDIR = ifconfig sysctl syslogd notifyd edenslotctl
+SUBDIR = ifconfig sysctl syslogd notifyd edenslotctl installer pkgutil
 
 .include <bsd.subdir.mk>
