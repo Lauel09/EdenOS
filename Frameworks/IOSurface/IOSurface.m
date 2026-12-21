@@ -701,6 +701,7 @@ static io_connect_t Z2Conn(void) {
     if (z2Conn && pid == z2ConnPid) return z2Conn;
     if (z2Conn) { mach_port_deallocate(mach_task_self(), z2Conn); z2Conn = 0; z2ConnPid = 0; }
     io_service_t svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOSurfaceRoot"));
+    if (!svc) svc = IORegistryEntryFromPath(kIOMainPortDefault, "IOService:/IOResources/IOSurfaceRoot");
     if (!svc) return 0;
     kern_return_t kr = IOServiceOpen(svc, mach_task_self(), 0, &z2Conn);
     IOObjectRelease(svc);
@@ -741,8 +742,7 @@ static int Z2KernelMap(__IOSurface *s) {
     if (!c) return 0;
     mach_vm_address_t addr = 0;
     mach_vm_size_t sz = 0;
-    kern_return_t kr = IOConnectMapMemory64(c, (uint32_t)s->_kid, mach_task_self(), &addr, &sz, kIOMapAnywhere);
-    if (kr != KERN_SUCCESS) return 0;
+    if (IOConnectMapMemory64(c, (uint32_t)s->_kid, mach_task_self(), &addr, &sz, kIOMapAnywhere) != KERN_SUCCESS) return 0;
     s->_map = (void *)addr;
     s->_mapSize = (size_t)sz;
     s->_buf = (unsigned char *)addr;
