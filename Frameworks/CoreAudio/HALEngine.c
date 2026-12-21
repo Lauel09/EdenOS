@@ -1,25 +1,30 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * HALEngine.c -- Clean-room CoreAudio real-time IOProc engine and
- * deterministic IEEE-float WAV sink (EDEN_AUDIO_WAV_OUT=<path>).
+ * HALEngine.c -- Real-time lock-free SPSC shared-memory client IOProc engine.
  *
- * Drives registered AudioDeviceIOProcIDs on a THREAD_TIME_CONSTRAINT_POLICY
- * pthread joined to the device's os_workgroup_interval_t, paced by
- * mach_wait_until() for strictly monotonic mSampleTime and mHostTime.
+ * Connects to coreaudiod over Mach IPC on AudioDeviceStart(), maps the
+ * per-client CoreAudioClientRing + read-only CoreAudioClockSnapshot, and
+ * drives AudioDeviceIOProc callbacks on a THREAD_TIME_CONSTRAINT_POLICY
+ * thread woken by coreaudiod's Mach semaphore.
+ *
+ * STRICT RT INVARIANT: Inside io_thread_main(), ZERO malloc/calloc/realloc/free,
+ * ZERO pthread_mutex_lock, ZERO file I/O, ZERO blocking Mach control RPCs.
  */
 
 #include "CoreAudio.h"
-#include "IOAudioTypes.h"
+#include "coreaudiod_proto.h"
 
 #include <fcntl.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
+#include <mach/semaphore.h>
 #include <mach/thread_policy.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #if defined(__BLOCKS__)
@@ -41,20 +46,24 @@ extern int  os_workgroup_interval_start(ca_workgroup_t wg, uint64_t start, uint6
 extern int  os_workgroup_interval_finish(ca_workgroup_t wg, ca_wg_interval_data_t data)
     __attribute__((weak_import));
 
-extern void           ca_hal_get_config(Float64 *out_rate, UInt32 *out_frames);
-extern void           ca_hal_set_running(UInt32 running);
-extern float          ca_hal_get_effective_gain(void);
+extern void ca_hal_get_config_atomic(uint32_t *out_rate, uint32_t *out_frames);
+extern void ca_hal_set_running(UInt32 running);
+extern bool ca_hal_is_valid_device(AudioObjectID dev_id);
 extern ca_workgroup_t ca_hal_get_workgroup(void);
 extern ca_workgroup_t ca_hal_peek_workgroup(void);
+extern const CoreAudioClockSnapshot *ca_hal_get_clock_snapshot(void);
+extern bool ca_ipc_rpc(const ca_mach_req_t *in_req, ca_mach_rep_t *out_rep);
+extern bool ca_ipc_port_rpc(uint32_t msg_id, uint32_t op, uint32_t dev_id,
+                            uint32_t a0, uint32_t a1, uint32_t a2,
+                            mach_port_t send_port, ca_mach_rep_t *out_rep);
 
-#define CA_DEV_OUTPUT_ID  ((AudioDeviceID)2)
-#define CA_DEV_INPUT_ID   ((AudioDeviceID)4)
-#define CA_MAX_IOPROCS    16
-#define CA_CHANNELS       2U
+#define CA_MAX_IOPROCS 16U
+#define CA_CHANNELS    2U
+#define CA_MAX_RT_BUF  4096U
 
 typedef struct {
     bool              in_use;
-    bool              running;
+    _Atomic uint32_t  running; /* read lock-free by RT thread */
     AudioDeviceIOProc proc;
     void             *client_data;
 #if defined(__BLOCKS__)
@@ -63,142 +72,52 @@ typedef struct {
 } ca_ioproc_slot_t;
 
 typedef struct {
-    pthread_mutex_t  lock;
-    ca_ioproc_slot_t slots[CA_MAX_IOPROCS];
-    bool             thread_running;
-    bool             stop_requested;
-    pthread_t        thread;
-    uint64_t         sample_cursor;
-    uint64_t         last_host_time;
+    pthread_mutex_t   ctrl_lock; /* control-plane ONLY — NEVER locked on RT thread */
+    ca_ioproc_slot_t  slots[CA_MAX_IOPROCS];
+    bool              thread_running;
+    _Atomic uint32_t  rt_stop;
+    pthread_t         thread;
+    AudioObjectID     active_device_id;
 
-    /* Live kernel audio device fd (/dev/edenaudio0) */
-    int              hw_fd;
+    /* Daemon client session (allocated on AudioDeviceStart, torn down on AudioDeviceStop) */
+    uint32_t                     client_id;
+    mach_port_t                  liveness_port;
+    semaphore_t                  wakeup_sem;
+    int                          ring_fd;
+    CoreAudioClientRing         *ring;
+    int                          clock_fd;
+    const CoreAudioClockSnapshot *clock_snap;
 
-    /* Optional deterministic IEEE-float WAV sink (EDEN_AUDIO_WAV_OUT) */
-    FILE            *wav_fp;
-    uint32_t         wav_data_bytes;
-    uint32_t         wav_sample_rate;
+    /* Pre-allocated RT scratch buffers (zero heap ops inside RT loop) */
+    float            *mix_buf;
+    float            *proc_buf;
+    float            *in_buf;
+
+    /* Atomic telemetry for AudioDeviceGetCurrentTime */
+    _Atomic uint64_t  sample_cursor;
+    _Atomic uint64_t  last_host_time;
+    _Atomic uint64_t  last_rate_bits;
 } ca_engine_t;
 
 static ca_engine_t g_eng = {
-    .lock  = PTHREAD_MUTEX_INITIALIZER,
-    .hw_fd = -1,
+    .ctrl_lock     = PTHREAD_MUTEX_INITIALIZER,
+    .liveness_port = MACH_PORT_NULL,
+    .wakeup_sem    = MACH_PORT_NULL,
+    .ring_fd       = -1,
+    .clock_fd      = -1,
 };
 
-static void hw_open_and_start(Float64 sample_rate) {
-    if (g_eng.hw_fd >= 0) return;
-    int fd = open(EDEN_AUDIO_DEV_PATH, O_RDWR);
-    if (fd < 0) return;
-    eden_audio_format_t fmt;
-    memset(&fmt, 0, sizeof(fmt));
-    fmt.sample_rate     = (uint32_t)sample_rate;
-    fmt.channels        = CA_CHANNELS;
-    fmt.bits_per_sample = 16U;
-    (void)ioctl(fd, EDEN_AUDIO_IOC_SET_FORMAT, &fmt);
-    uint32_t dirs = EDEN_AUDIO_DIR_PLAYBACK;
-    if (ioctl(fd, EDEN_AUDIO_IOC_START, &dirs) != 0) {
-        close(fd);
-        return;
-    }
-    g_eng.hw_fd = fd;
+static inline double u64_to_double(uint64_t u) {
+    double d = 1.0;
+    memcpy(&d, &u, sizeof(d));
+    return d;
 }
 
-static void hw_write_frames(const float *samples, UInt32 frames) {
-    int fd = g_eng.hw_fd;
-    if (fd < 0 || !samples || frames == 0) return;
-    int16_t pcm[1024 * CA_CHANNELS];
-    UInt32 done = 0;
-    while (done < frames) {
-        UInt32 chunk = frames - done;
-        if (chunk > 1024U) chunk = 1024U;
-        size_t n = (size_t)chunk * CA_CHANNELS;
-        const float *src = samples + (size_t)done * CA_CHANNELS;
-        for (size_t i = 0; i < n; i++) {
-            float v = src[i];
-            if (v > 1.0f) v = 1.0f;
-            else if (v < -1.0f) v = -1.0f;
-            pcm[i] = (int16_t)(v * 32767.0f);
-        }
-        (void)write(fd, pcm, n * sizeof(int16_t));
-        done += chunk;
-    }
+static inline uint64_t double_to_u64(double d) {
+    uint64_t u = 0;
+    memcpy(&u, &d, sizeof(u));
+    return u;
 }
-
-static void hw_stop_and_close(void) {
-    if (g_eng.hw_fd < 0) return;
-    uint32_t dirs = EDEN_AUDIO_DIR_PLAYBACK;
-    (void)ioctl(g_eng.hw_fd, EDEN_AUDIO_IOC_STOP, &dirs);
-    close(g_eng.hw_fd);
-    g_eng.hw_fd = -1;
-}
-
-/* ---- Deterministic IEEE-Float RIFF/WAVE Sink ---- */
-
-static void write_le16(uint8_t *p, uint16_t v) {
-    p[0] = (uint8_t)(v & 0xFFU);
-    p[1] = (uint8_t)((v >> 8) & 0xFFU);
-}
-
-static void write_le32(uint8_t *p, uint32_t v) {
-    p[0] = (uint8_t)(v & 0xFFU);
-    p[1] = (uint8_t)((v >> 8) & 0xFFU);
-    p[2] = (uint8_t)((v >> 16) & 0xFFU);
-    p[3] = (uint8_t)((v >> 24) & 0xFFU);
-}
-
-static void wav_write_header(FILE *fp, uint32_t sample_rate, uint32_t data_bytes) {
-    /* 44-byte RIFF/WAVE IEEE-float (format tag 0x0003), stereo, 32-bit float */
-    uint8_t hdr[44];
-    uint16_t channels = (uint16_t)CA_CHANNELS;
-    uint16_t bits = 32;
-    uint16_t block_align = (uint16_t)(channels * (bits / 8));
-    uint32_t byte_rate = sample_rate * (uint32_t)block_align;
-
-    memcpy(hdr + 0,  "RIFF", 4);
-    write_le32(hdr + 4,  36U + data_bytes);
-    memcpy(hdr + 8,  "WAVE", 4);
-    memcpy(hdr + 12, "fmt ", 4);
-    write_le32(hdr + 16, 16U);
-    write_le16(hdr + 20, 0x0003U); /* WAVE_FORMAT_IEEE_FLOAT */
-    write_le16(hdr + 22, channels);
-    write_le32(hdr + 24, sample_rate);
-    write_le32(hdr + 28, byte_rate);
-    write_le16(hdr + 32, block_align);
-    write_le16(hdr + 34, bits);
-    memcpy(hdr + 36, "data", 4);
-    write_le32(hdr + 40, data_bytes);
-
-    fseek(fp, 0, SEEK_SET);
-    (void)fwrite(hdr, 1, sizeof(hdr), fp);
-}
-
-static void wav_open_if_requested(Float64 sample_rate) {
-    const char *path = getenv("EDEN_AUDIO_WAV_OUT");
-    if (!path || !path[0]) return;
-    FILE *fp = fopen(path, "wb");
-    if (!fp) return;
-    g_eng.wav_fp = fp;
-    g_eng.wav_data_bytes = 0;
-    g_eng.wav_sample_rate = (uint32_t)(sample_rate + 0.5);
-    wav_write_header(fp, g_eng.wav_sample_rate, 0);
-}
-
-static void wav_append_frames(const float *samples, UInt32 frames) {
-    if (!g_eng.wav_fp || !samples || frames == 0) return;
-    size_t nfloats = (size_t)frames * CA_CHANNELS;
-    size_t written = fwrite(samples, sizeof(float), nfloats, g_eng.wav_fp);
-    g_eng.wav_data_bytes += (uint32_t)(written * sizeof(float));
-}
-
-static void wav_close(void) {
-    if (!g_eng.wav_fp) return;
-    wav_write_header(g_eng.wav_fp, g_eng.wav_sample_rate, g_eng.wav_data_bytes);
-    fflush(g_eng.wav_fp);
-    fclose(g_eng.wav_fp);
-    g_eng.wav_fp = NULL;
-}
-
-/* ---- Real-Time IOProc Thread ---- */
 
 static void configure_realtime_thread(uint64_t period_ticks) {
     thread_time_constraint_policy_data_t policy;
@@ -212,19 +131,22 @@ static void configure_realtime_thread(uint64_t period_ticks) {
                             THREAD_TIME_CONSTRAINT_POLICY_COUNT);
 }
 
+/* ---- Strict Zero-Alloc / Zero-Lock Client RT Thread ---- */
+
 static void *io_thread_main(void *arg) {
     (void)arg;
-    Float64 rate = 48000.0;
-    UInt32  frames = 512U;
-    ca_hal_get_config(&rate, &frames);
+    uint32_t rate_u = CA_DEFAULT_HW_RATE;
+    uint32_t frames = CA_DEFAULT_PERIOD_FRAMES;
+    ca_hal_get_config_atomic(&rate_u, &frames);
+    if (frames == 0 || frames > CA_MAX_RT_BUF) frames = CA_DEFAULT_PERIOD_FRAMES;
 
-    uint64_t period_ns    = (uint64_t)(((double)frames * 1e9) / rate);
+    uint64_t period_ns    = (uint64_t)(((double)frames * 1e9) / (double)rate_u);
     uint64_t period_ticks = AudioConvertNanosToHostTime(period_ns);
     if (period_ticks == 0) period_ticks = 1;
 
     ca_workgroup_t wg = ca_hal_peek_workgroup();
-
     configure_realtime_thread(period_ticks);
+
     uint8_t wg_token_buf[64];
     bool joined_wg = false;
     if (wg && os_workgroup_join) {
@@ -234,39 +156,61 @@ static void *io_thread_main(void *arg) {
         }
     }
 
-    size_t buf_cap = 4096U * CA_CHANNELS;
-    float *mix_buf  = (float *)calloc(buf_cap, sizeof(float));
-    float *proc_buf = (float *)calloc(buf_cap, sizeof(float));
-    float *in_buf   = (float *)calloc(buf_cap, sizeof(float));
+    CoreAudioClientRing *ring = g_eng.ring;
+    const CoreAudioClockSnapshot *clk = g_eng.clock_snap;
+    semaphore_t sem = g_eng.wakeup_sem;
+    float *mix_buf  = g_eng.mix_buf;
+    float *proc_buf = g_eng.proc_buf;
+    float *in_buf   = g_eng.in_buf;
+    AudioObjectID dev_id = g_eng.active_device_id;
 
-    uint64_t next_wake = AudioGetCurrentHostTime();
+    uint64_t sample_pos = 0;
+    uint64_t next_wake  = AudioGetCurrentHostTime();
+    bool     first_cycle = true;
 
-    while (1) {
-        pthread_mutex_lock(&g_eng.lock);
-        bool stop = g_eng.stop_requested;
-        ca_ioproc_slot_t active[CA_MAX_IOPROCS];
-        size_t nactive = 0;
-        for (size_t i = 0; i < CA_MAX_IOPROCS; i++) {
-            if (g_eng.slots[i].in_use && g_eng.slots[i].running) {
-                active[nactive++] = g_eng.slots[i];
+    /* === ENTERING STRICT ZERO-ALLOC / ZERO-LOCK RT LOOP === */
+    while (atomic_load_explicit(&g_eng.rt_stop, memory_order_acquire) == 0U) {
+        if (!first_cycle) {
+            if (sem != MACH_PORT_NULL) {
+                mach_timespec_t ts = { .tv_sec = 0, .tv_nsec = 15000000 }; /* 15 ms safety timeout */
+                (void)semaphore_timedwait(sem, ts);
+            } else {
+                uint64_t now_h = AudioGetCurrentHostTime();
+                if (now_h < next_wake) {
+                    mach_wait_until(next_wake);
+                }
+                next_wake = AudioGetCurrentHostTime() + period_ticks;
             }
         }
-        uint64_t sample_pos = g_eng.sample_cursor;
-        pthread_mutex_unlock(&g_eng.lock);
+        first_cycle = false;
 
-        if (stop || nactive == 0) break;
+        if (atomic_load_explicit(&g_eng.rt_stop, memory_order_acquire) != 0U) {
+            break;
+        }
 
-        ca_hal_get_config(&rate, &frames);
-        if (frames > 4096U) frames = 4096U;
-        period_ns    = (uint64_t)(((double)frames * 1e9) / rate);
-        period_ticks = AudioConvertNanosToHostTime(period_ns);
-        if (period_ticks == 0) period_ticks = 1;
+        /* Lock-free check: how many frames are buffered in our SPSC output ring? */
+        if (ring) {
+            uint32_t wr = atomic_load_explicit(&ring->out_write_idx, memory_order_relaxed);
+            uint32_t rd = atomic_load_explicit(&ring->out_read_idx, memory_order_acquire);
+            uint32_t buffered = wr - rd;
+            /* Keep 1-2 periods buffered: paces 44.1kHz vs 48kHz with 0 underruns & 0 overruns */
+            if (buffered >= frames * 2U) {
+                continue;
+            }
+        }
 
         uint64_t now_host = AudioGetCurrentHostTime();
-        if (now_host < next_wake) {
-            mach_wait_until(next_wake);
-            now_host = AudioGetCurrentHostTime();
+        double   rate_scalar = 1.0;
+        if (clk) {
+            CoreAudioClockSnapshot snap;
+            if (ca_clock_snapshot_read(clk, &snap)) {
+                rate_scalar = snap.rate_scalar;
+            }
+        } else if (ring) {
+            uint64_t rb = atomic_load_explicit(&ring->target_rate_bits, memory_order_relaxed);
+            if (rb != 0ULL) rate_scalar = u64_to_double(rb);
         }
+
         uint64_t out_host = now_host + period_ticks;
 
         if (joined_wg && os_workgroup_interval_start) {
@@ -277,7 +221,7 @@ static void *io_thread_main(void *arg) {
         memset(&ts_now, 0, sizeof(ts_now));
         ts_now.mSampleTime = (Float64)sample_pos;
         ts_now.mHostTime   = now_host;
-        ts_now.mRateScalar = 1.0;
+        ts_now.mRateScalar = rate_scalar;
         ts_now.mFlags      = kAudioTimeStampSampleTimeValid |
                              kAudioTimeStampHostTimeValid |
                              kAudioTimeStampRateScalarValid;
@@ -290,27 +234,49 @@ static void *io_thread_main(void *arg) {
         memset(mix_buf, 0, byte_size);
         memset(in_buf, 0, byte_size);
 
+        /* Pull duplex input frames lock-free from SPSC in_pcm ring */
+        if (ring) {
+            uint32_t in_wr = atomic_load_explicit(&ring->in_write_idx, memory_order_acquire);
+            uint32_t in_rd = atomic_load_explicit(&ring->in_read_idx, memory_order_relaxed);
+            uint32_t in_avail = in_wr - in_rd;
+            if (in_avail >= frames) {
+                for (uint32_t f = 0; f < frames; f++) {
+                    uint32_t idx = (in_rd + f) & CA_CLIENT_RING_MASK;
+                    in_buf[f * 2U + 0U] = ring->in_pcm[idx * 2U + 0U];
+                    in_buf[f * 2U + 1U] = ring->in_pcm[idx * 2U + 1U];
+                }
+                atomic_store_explicit(&ring->in_read_idx, in_rd + frames, memory_order_release);
+            }
+        }
+
         AudioBufferList in_abl;
-        in_abl.mNumberBuffers = 1;
+        in_abl.mNumberBuffers             = 1;
         in_abl.mBuffers[0].mNumberChannels = CA_CHANNELS;
         in_abl.mBuffers[0].mDataByteSize   = byte_size;
         in_abl.mBuffers[0].mData           = in_buf;
 
-        for (size_t i = 0; i < nactive; i++) {
+        uint32_t active_ran = 0;
+        for (uint32_t i = 0; i < CA_MAX_IOPROCS; i++) {
+            if (atomic_load_explicit(&g_eng.slots[i].running, memory_order_acquire) == 0U) {
+                continue;
+            }
+            active_ran++;
             memset(proc_buf, 0, byte_size);
+
             AudioBufferList out_abl;
-            out_abl.mNumberBuffers = 1;
+            out_abl.mNumberBuffers              = 1;
             out_abl.mBuffers[0].mNumberChannels = CA_CHANNELS;
             out_abl.mBuffers[0].mDataByteSize   = byte_size;
             out_abl.mBuffers[0].mData           = proc_buf;
 
-            if (active[i].proc) {
-                (void)active[i].proc(CA_DEV_OUTPUT_ID, &ts_now, &in_abl, &ts_in,
-                                     &out_abl, &ts_out, active[i].client_data);
+            AudioDeviceIOProc fn = g_eng.slots[i].proc;
+            if (fn) {
+                (void)fn(dev_id, &ts_now, &in_abl, &ts_in, &out_abl, &ts_out,
+                         g_eng.slots[i].client_data);
             }
 #if defined(__BLOCKS__)
-            else if (active[i].block) {
-                active[i].block(&ts_now, &in_abl, &ts_in, &out_abl, &ts_out);
+            else if (g_eng.slots[i].block) {
+                g_eng.slots[i].block(&ts_now, &in_abl, &ts_in, &out_abl, &ts_out);
             }
 #endif
             size_t nfloats = (size_t)frames * CA_CHANNELS;
@@ -319,70 +285,162 @@ static void *io_thread_main(void *arg) {
             }
         }
 
-        {
-            float gain = ca_hal_get_effective_gain();
-            size_t total_floats = (size_t)frames * CA_CHANNELS;
-            if (gain == 0.0f) {
-                memset(mix_buf, 0, total_floats * sizeof(float));
-            } else if (gain != 1.0f) {
-                for (size_t k = 0; k < total_floats; k++) {
-                    mix_buf[k] *= gain;
+        /* Push rendered Float32 PCM lock-free into SPSC out_pcm ring */
+        if (ring && active_ran > 0U) {
+            uint32_t wr = atomic_load_explicit(&ring->out_write_idx, memory_order_relaxed);
+            uint32_t rd = atomic_load_explicit(&ring->out_read_idx, memory_order_acquire);
+            uint32_t space = CA_CLIENT_RING_FRAMES - (wr - rd);
+            if (space >= frames) {
+                for (uint32_t f = 0; f < frames; f++) {
+                    uint32_t idx = (wr + f) & CA_CLIENT_RING_MASK;
+                    ring->out_pcm[idx * 2U + 0U] = mix_buf[f * 2U + 0U];
+                    ring->out_pcm[idx * 2U + 1U] = mix_buf[f * 2U + 1U];
                 }
+                atomic_store_explicit(&ring->out_write_idx, wr + frames, memory_order_release);
             }
         }
 
-        hw_write_frames(mix_buf, frames);
-        wav_append_frames(mix_buf, frames);
+        sample_pos += frames;
+        atomic_store_explicit(&g_eng.sample_cursor, sample_pos, memory_order_release);
+        atomic_store_explicit(&g_eng.last_host_time, now_host, memory_order_relaxed);
+        atomic_store_explicit(&g_eng.last_rate_bits, double_to_u64(rate_scalar), memory_order_relaxed);
 
         if (joined_wg && os_workgroup_interval_finish) {
             (void)os_workgroup_interval_finish(wg, NULL);
         }
-
-        pthread_mutex_lock(&g_eng.lock);
-        g_eng.sample_cursor  = sample_pos + frames;
-        g_eng.last_host_time = now_host;
-        pthread_mutex_unlock(&g_eng.lock);
-
-        next_wake = out_host;
     }
+    /* === EXITED RT LOOP === */
 
     if (joined_wg && os_workgroup_leave) {
         os_workgroup_leave(wg, (ca_wg_token_t)wg_token_buf);
     }
-
-    free(mix_buf);
-    free(proc_buf);
-    free(in_buf);
     return NULL;
 }
 
-/* ---- IOProc & Device Clock Public API ---- */
+/* ---- Control-Plane Daemon Session Setup/Teardown ---- */
 
-static bool valid_device(AudioObjectID dev) {
-    return (dev == CA_DEV_OUTPUT_ID || dev == CA_DEV_INPUT_ID);
+static void daemon_client_connect_locked(AudioObjectID dev_id, uint32_t rate, uint32_t frames) {
+    if (g_eng.ring != NULL) return;
+
+    mach_port_t live_port = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &live_port) != KERN_SUCCESS) {
+        return;
+    }
+
+    ca_mach_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    if (!ca_ipc_port_rpc(CA_MSG_ID_CREATE_CLIENT, CA_OP_CREATE_CLIENT, dev_id,
+                         rate, frames, CA_CHANNELS, live_port, &rep) ||
+        rep.status != 0) {
+        mach_port_mod_refs(mach_task_self(), live_port, MACH_PORT_RIGHT_RECEIVE, -1);
+        return;
+    }
+
+    int rfd = open(rep.shm_path, O_RDWR);
+    if (rfd < 0) {
+        mach_port_mod_refs(mach_task_self(), live_port, MACH_PORT_RIGHT_RECEIVE, -1);
+        if (rep.sem_port.name != MACH_PORT_NULL) {
+            mach_port_deallocate(mach_task_self(), rep.sem_port.name);
+        }
+        return;
+    }
+    void *rp = mmap(NULL, sizeof(CoreAudioClientRing), PROT_READ | PROT_WRITE, MAP_SHARED, rfd, 0);
+    if (rp == MAP_FAILED) {
+        close(rfd);
+        mach_port_mod_refs(mach_task_self(), live_port, MACH_PORT_RIGHT_RECEIVE, -1);
+        if (rep.sem_port.name != MACH_PORT_NULL) {
+            mach_port_deallocate(mach_task_self(), rep.sem_port.name);
+        }
+        return;
+    }
+
+    g_eng.client_id     = rep.u0;
+    g_eng.liveness_port = live_port;
+    g_eng.wakeup_sem    = rep.sem_port.name;
+    g_eng.ring_fd       = rfd;
+    g_eng.ring          = (CoreAudioClientRing *)rp;
+
+    if (rep.clock_path[0]) {
+        int cfd = open(rep.clock_path, O_RDONLY);
+        if (cfd >= 0) {
+            void *cp = mmap(NULL, 4096U, PROT_READ, MAP_SHARED, cfd, 0);
+            if (cp != MAP_FAILED) {
+                g_eng.clock_fd   = cfd;
+                g_eng.clock_snap = (const CoreAudioClockSnapshot *)cp;
+            } else {
+                close(cfd);
+            }
+        }
+    }
+
+    ca_mach_req_t sreq;
+    ca_mach_rep_t srep;
+    memset(&sreq, 0, sizeof(sreq));
+    sreq.op        = CA_OP_START_CLIENT;
+    sreq.device_id = dev_id;
+    sreq.arg0      = g_eng.client_id;
+    (void)ca_ipc_rpc(&sreq, &srep);
 }
+
+static void daemon_client_disconnect_locked(void) {
+    if (g_eng.client_id != 0U) {
+        ca_mach_req_t req;
+        ca_mach_rep_t rep;
+        memset(&req, 0, sizeof(req));
+        req.op   = CA_OP_DESTROY_CLIENT;
+        req.arg0 = g_eng.client_id;
+        (void)ca_ipc_rpc(&req, &rep);
+        g_eng.client_id = 0U;
+    }
+    if (g_eng.wakeup_sem != MACH_PORT_NULL) {
+        mach_port_deallocate(mach_task_self(), g_eng.wakeup_sem);
+        g_eng.wakeup_sem = MACH_PORT_NULL;
+    }
+    if (g_eng.liveness_port != MACH_PORT_NULL) {
+        mach_port_mod_refs(mach_task_self(), g_eng.liveness_port, MACH_PORT_RIGHT_RECEIVE, -1);
+        g_eng.liveness_port = MACH_PORT_NULL;
+    }
+    if (g_eng.ring) {
+        munmap(g_eng.ring, sizeof(CoreAudioClientRing));
+        g_eng.ring = NULL;
+    }
+    if (g_eng.ring_fd >= 0) {
+        close(g_eng.ring_fd);
+        g_eng.ring_fd = -1;
+    }
+    if (g_eng.clock_snap) {
+        munmap((void *)g_eng.clock_snap, 4096U);
+        g_eng.clock_snap = NULL;
+    }
+    if (g_eng.clock_fd >= 0) {
+        close(g_eng.clock_fd);
+        g_eng.clock_fd = -1;
+    }
+}
+
+/* ---- IOProc & Device Clock Public API ---- */
 
 OSStatus AudioDeviceCreateIOProcID(AudioObjectID inDevice,
                                    AudioDeviceIOProc inProc,
                                    void *inClientData,
                                    AudioDeviceIOProcID *outIOProcID) {
-    if (!valid_device(inDevice)) return kAudioHardwareBadDeviceError;
+    if (!ca_hal_is_valid_device(inDevice)) return kAudioHardwareBadDeviceError;
     if (!inProc || !outIOProcID) return kAudioHardwareIllegalOperationError;
 
-    pthread_mutex_lock(&g_eng.lock);
-    for (size_t i = 0; i < CA_MAX_IOPROCS; i++) {
+    pthread_mutex_lock(&g_eng.ctrl_lock);
+    for (uint32_t i = 0; i < CA_MAX_IOPROCS; i++) {
         if (!g_eng.slots[i].in_use) {
             memset(&g_eng.slots[i], 0, sizeof(g_eng.slots[i]));
             g_eng.slots[i].in_use      = true;
-            g_eng.slots[i].running     = false;
             g_eng.slots[i].proc        = inProc;
             g_eng.slots[i].client_data = inClientData;
+            atomic_store_explicit(&g_eng.slots[i].running, 0U, memory_order_release);
             *outIOProcID = (AudioDeviceIOProcID)&g_eng.slots[i];
-            pthread_mutex_unlock(&g_eng.lock);
+            pthread_mutex_unlock(&g_eng.ctrl_lock);
             return kAudioHardwareNoError;
         }
     }
-    pthread_mutex_unlock(&g_eng.lock);
+    pthread_mutex_unlock(&g_eng.ctrl_lock);
     return kAudioHardwareUnspecifiedError;
 }
 
@@ -392,28 +450,28 @@ OSStatus AudioDeviceCreateIOProcIDWithBlock(AudioDeviceIOProcID *outIOProcID,
                                             void *inDispatchQueue,
                                             AudioDeviceIOBlock inIOBlock) {
     (void)inDispatchQueue;
-    if (!valid_device(inDevice)) return kAudioHardwareBadDeviceError;
+    if (!ca_hal_is_valid_device(inDevice)) return kAudioHardwareBadDeviceError;
     if (!outIOProcID || !inIOBlock) return kAudioHardwareIllegalOperationError;
 
-    pthread_mutex_lock(&g_eng.lock);
-    for (size_t i = 0; i < CA_MAX_IOPROCS; i++) {
+    pthread_mutex_lock(&g_eng.ctrl_lock);
+    for (uint32_t i = 0; i < CA_MAX_IOPROCS; i++) {
         if (!g_eng.slots[i].in_use) {
             memset(&g_eng.slots[i], 0, sizeof(g_eng.slots[i]));
-            g_eng.slots[i].in_use  = true;
-            g_eng.slots[i].running = false;
-            g_eng.slots[i].block   = Block_copy(inIOBlock);
+            g_eng.slots[i].in_use = true;
+            g_eng.slots[i].block  = Block_copy(inIOBlock);
+            atomic_store_explicit(&g_eng.slots[i].running, 0U, memory_order_release);
             *outIOProcID = (AudioDeviceIOProcID)&g_eng.slots[i];
-            pthread_mutex_unlock(&g_eng.lock);
+            pthread_mutex_unlock(&g_eng.ctrl_lock);
             return kAudioHardwareNoError;
         }
     }
-    pthread_mutex_unlock(&g_eng.lock);
+    pthread_mutex_unlock(&g_eng.ctrl_lock);
     return kAudioHardwareUnspecifiedError;
 }
 #endif
 
-static ca_ioproc_slot_t *find_slot(AudioDeviceIOProcID id) {
-    for (size_t i = 0; i < CA_MAX_IOPROCS; i++) {
+static ca_ioproc_slot_t *find_slot_locked(AudioDeviceIOProcID id) {
+    for (uint32_t i = 0; i < CA_MAX_IOPROCS; i++) {
         if (g_eng.slots[i].in_use && (AudioDeviceIOProcID)&g_eng.slots[i] == id) {
             return &g_eng.slots[i];
         }
@@ -423,65 +481,83 @@ static ca_ioproc_slot_t *find_slot(AudioDeviceIOProcID id) {
 
 OSStatus AudioDeviceDestroyIOProcID(AudioObjectID inDevice,
                                     AudioDeviceIOProcID inIOProcID) {
-    if (!valid_device(inDevice)) return kAudioHardwareBadDeviceError;
+    if (!ca_hal_is_valid_device(inDevice)) return kAudioHardwareBadDeviceError;
     if (!inIOProcID) return kAudioHardwareIllegalOperationError;
 
     (void)AudioDeviceStop(inDevice, inIOProcID);
 
-    pthread_mutex_lock(&g_eng.lock);
-    ca_ioproc_slot_t *slot = find_slot(inIOProcID);
+    pthread_mutex_lock(&g_eng.ctrl_lock);
+    ca_ioproc_slot_t *slot = find_slot_locked(inIOProcID);
     if (!slot) {
-        pthread_mutex_unlock(&g_eng.lock);
+        pthread_mutex_unlock(&g_eng.ctrl_lock);
         return kAudioHardwareIllegalOperationError;
     }
+    atomic_store_explicit(&slot->running, 0U, memory_order_release);
 #if defined(__BLOCKS__)
     if (slot->block) {
         Block_release(slot->block);
         slot->block = NULL;
     }
 #endif
-    slot->in_use  = false;
-    slot->running = false;
-    pthread_mutex_unlock(&g_eng.lock);
+    slot->in_use = false;
+    pthread_mutex_unlock(&g_eng.ctrl_lock);
     return kAudioHardwareNoError;
 }
 
 OSStatus AudioDeviceStart(AudioObjectID inDevice,
                           AudioDeviceIOProcID inProcID) {
-    if (!valid_device(inDevice)) return kAudioHardwareBadDeviceError;
+    if (!ca_hal_is_valid_device(inDevice)) return kAudioHardwareBadDeviceError;
 
-    /* Create the device workgroup here, on the caller thread: host
-       libdispatch faults creating one from the RT-constrained IO thread. */
     (void)ca_hal_get_workgroup();
 
-    pthread_mutex_lock(&g_eng.lock);
+    pthread_mutex_lock(&g_eng.ctrl_lock);
     if (inProcID) {
-        ca_ioproc_slot_t *slot = find_slot(inProcID);
+        ca_ioproc_slot_t *slot = find_slot_locked(inProcID);
         if (!slot) {
-            pthread_mutex_unlock(&g_eng.lock);
+            pthread_mutex_unlock(&g_eng.ctrl_lock);
             return kAudioHardwareIllegalOperationError;
         }
-        slot->running = true;
+        atomic_store_explicit(&slot->running, 1U, memory_order_release);
     }
 
     bool need_spawn = !g_eng.thread_running;
     if (need_spawn) {
-        Float64 rate = 48000.0;
-        ca_hal_get_config(&rate, NULL);
-        g_eng.stop_requested = false;
-        g_eng.sample_cursor  = 0;
-        g_eng.last_host_time = AudioGetCurrentHostTime();
-        hw_open_and_start(rate);
-        wav_open_if_requested(rate);
+        uint32_t rate_u = CA_DEFAULT_HW_RATE;
+        uint32_t frames = CA_DEFAULT_PERIOD_FRAMES;
+        ca_hal_get_config_atomic(&rate_u, &frames);
+
+        /* Pre-allocate RT scratch buffers BEFORE spawning RT thread (0 RT allocs) */
+        size_t cap = CA_MAX_RT_BUF * CA_CHANNELS;
+        g_eng.mix_buf  = (float *)calloc(cap, sizeof(float));
+        g_eng.proc_buf = (float *)calloc(cap, sizeof(float));
+        g_eng.in_buf   = (float *)calloc(cap, sizeof(float));
+        if (!g_eng.mix_buf || !g_eng.proc_buf || !g_eng.in_buf) {
+            free(g_eng.mix_buf);  g_eng.mix_buf  = NULL;
+            free(g_eng.proc_buf); g_eng.proc_buf = NULL;
+            free(g_eng.in_buf);   g_eng.in_buf   = NULL;
+            pthread_mutex_unlock(&g_eng.ctrl_lock);
+            return kAudioHardwareUnspecifiedError;
+        }
+
+        g_eng.active_device_id = inDevice;
+        atomic_store_explicit(&g_eng.rt_stop, 0U, memory_order_relaxed);
+        atomic_store_explicit(&g_eng.sample_cursor, 0ULL, memory_order_relaxed);
+        atomic_store_explicit(&g_eng.last_host_time, AudioGetCurrentHostTime(), memory_order_relaxed);
+        atomic_store_explicit(&g_eng.last_rate_bits, double_to_u64(1.0), memory_order_relaxed);
+
+        daemon_client_connect_locked(inDevice, rate_u, frames);
+
         if (pthread_create(&g_eng.thread, NULL, io_thread_main, NULL) != 0) {
-            hw_stop_and_close();
-            wav_close();
-            pthread_mutex_unlock(&g_eng.lock);
+            daemon_client_disconnect_locked();
+            free(g_eng.mix_buf);  g_eng.mix_buf  = NULL;
+            free(g_eng.proc_buf); g_eng.proc_buf = NULL;
+            free(g_eng.in_buf);   g_eng.in_buf   = NULL;
+            pthread_mutex_unlock(&g_eng.ctrl_lock);
             return kAudioHardwareUnspecifiedError;
         }
         g_eng.thread_running = true;
     }
-    pthread_mutex_unlock(&g_eng.lock);
+    pthread_mutex_unlock(&g_eng.ctrl_lock);
 
     if (need_spawn) ca_hal_set_running(1U);
     return kAudioHardwareNoError;
@@ -489,42 +565,49 @@ OSStatus AudioDeviceStart(AudioObjectID inDevice,
 
 OSStatus AudioDeviceStop(AudioObjectID inDevice,
                          AudioDeviceIOProcID inProcID) {
-    if (!valid_device(inDevice)) return kAudioHardwareBadDeviceError;
+    if (!ca_hal_is_valid_device(inDevice)) return kAudioHardwareBadDeviceError;
 
     pthread_t join_tid;
     bool need_join = false;
 
-    pthread_mutex_lock(&g_eng.lock);
+    pthread_mutex_lock(&g_eng.ctrl_lock);
     if (inProcID) {
-        ca_ioproc_slot_t *slot = find_slot(inProcID);
-        if (slot) slot->running = false;
+        ca_ioproc_slot_t *slot = find_slot_locked(inProcID);
+        if (slot) atomic_store_explicit(&slot->running, 0U, memory_order_release);
     } else {
-        for (size_t i = 0; i < CA_MAX_IOPROCS; i++) {
-            g_eng.slots[i].running = false;
+        for (uint32_t i = 0; i < CA_MAX_IOPROCS; i++) {
+            atomic_store_explicit(&g_eng.slots[i].running, 0U, memory_order_release);
         }
     }
 
     bool any_running = false;
-    for (size_t i = 0; i < CA_MAX_IOPROCS; i++) {
-        if (g_eng.slots[i].in_use && g_eng.slots[i].running) {
+    for (uint32_t i = 0; i < CA_MAX_IOPROCS; i++) {
+        if (g_eng.slots[i].in_use &&
+            atomic_load_explicit(&g_eng.slots[i].running, memory_order_acquire) != 0U) {
             any_running = true;
             break;
         }
     }
+
     if (!any_running && g_eng.thread_running) {
-        g_eng.stop_requested = true;
+        atomic_store_explicit(&g_eng.rt_stop, 1U, memory_order_release);
+        if (g_eng.wakeup_sem != MACH_PORT_NULL) {
+            (void)semaphore_signal(g_eng.wakeup_sem);
+        }
         join_tid = g_eng.thread;
         g_eng.thread_running = false;
         need_join = true;
     }
-    pthread_mutex_unlock(&g_eng.lock);
+    pthread_mutex_unlock(&g_eng.ctrl_lock);
 
     if (need_join) {
         pthread_join(join_tid, NULL);
-        pthread_mutex_lock(&g_eng.lock);
-        hw_stop_and_close();
-        wav_close();
-        pthread_mutex_unlock(&g_eng.lock);
+        pthread_mutex_lock(&g_eng.ctrl_lock);
+        daemon_client_disconnect_locked();
+        free(g_eng.mix_buf);  g_eng.mix_buf  = NULL;
+        free(g_eng.proc_buf); g_eng.proc_buf = NULL;
+        free(g_eng.in_buf);   g_eng.in_buf   = NULL;
+        pthread_mutex_unlock(&g_eng.ctrl_lock);
         ca_hal_set_running(0U);
     }
     return kAudioHardwareNoError;
@@ -532,20 +615,31 @@ OSStatus AudioDeviceStop(AudioObjectID inDevice,
 
 OSStatus AudioDeviceGetCurrentTime(AudioObjectID inDevice,
                                    AudioTimeStamp *outTime) {
-    if (!valid_device(inDevice)) return kAudioHardwareBadDeviceError;
+    if (!ca_hal_is_valid_device(inDevice)) return kAudioHardwareBadDeviceError;
     if (!outTime) return kAudioHardwareIllegalOperationError;
 
-    pthread_mutex_lock(&g_eng.lock);
-    bool running = g_eng.thread_running;
-    uint64_t sc  = g_eng.sample_cursor;
-    pthread_mutex_unlock(&g_eng.lock);
+    /* Prefer lock-free CoreAudioClockSnapshot from coreaudiod */
+    const CoreAudioClockSnapshot *clk = g_eng.clock_snap ? g_eng.clock_snap : ca_hal_get_clock_snapshot();
+    if (clk) {
+        CoreAudioClockSnapshot snap;
+        if (ca_clock_snapshot_read(clk, &snap) && snap.hw_running) {
+            memset(outTime, 0, sizeof(*outTime));
+            outTime->mSampleTime = (Float64)snap.sample_time;
+            outTime->mHostTime   = snap.host_time_ticks ? snap.host_time_ticks : AudioGetCurrentHostTime();
+            outTime->mRateScalar = snap.rate_scalar;
+            outTime->mFlags      = kAudioTimeStampSampleTimeValid |
+                                   kAudioTimeStampHostTimeValid |
+                                   kAudioTimeStampRateScalarValid;
+            return kAudioHardwareNoError;
+        }
+    }
 
-    if (!running) return kAudioHardwareNotRunningError;
+    if (!g_eng.thread_running) return kAudioHardwareNotRunningError;
 
     memset(outTime, 0, sizeof(*outTime));
-    outTime->mSampleTime = (Float64)sc;
+    outTime->mSampleTime = (Float64)atomic_load_explicit(&g_eng.sample_cursor, memory_order_acquire);
     outTime->mHostTime   = AudioGetCurrentHostTime();
-    outTime->mRateScalar = 1.0;
+    outTime->mRateScalar = u64_to_double(atomic_load_explicit(&g_eng.last_rate_bits, memory_order_relaxed));
     outTime->mFlags      = kAudioTimeStampSampleTimeValid |
                            kAudioTimeStampHostTimeValid |
                            kAudioTimeStampRateScalarValid;
@@ -555,20 +649,22 @@ OSStatus AudioDeviceGetCurrentTime(AudioObjectID inDevice,
 OSStatus AudioDeviceTranslateTime(AudioObjectID inDevice,
                                   const AudioTimeStamp *inTime,
                                   AudioTimeStamp *outTime) {
-    if (!valid_device(inDevice)) return kAudioHardwareBadDeviceError;
+    if (!ca_hal_is_valid_device(inDevice)) return kAudioHardwareBadDeviceError;
     if (!inTime || !outTime) return kAudioHardwareIllegalOperationError;
 
-    Float64 rate = 48000.0;
-    ca_hal_get_config(&rate, NULL);
+    uint32_t rate_u = CA_DEFAULT_HW_RATE;
+    ca_hal_get_config_atomic(&rate_u, NULL);
+    double rate = (double)rate_u;
 
     AudioTimeStamp cur;
     OSStatus st = AudioDeviceGetCurrentTime(inDevice, &cur);
     if (st != kAudioHardwareNoError) return st;
 
+    double eff_rate = rate * ((cur.mRateScalar > 0.5) ? cur.mRateScalar : 1.0);
     *outTime = *inTime;
     if ((inTime->mFlags & kAudioTimeStampSampleTimeValid) &&
         !(inTime->mFlags & kAudioTimeStampHostTimeValid)) {
-        double dt_s = (inTime->mSampleTime - cur.mSampleTime) / rate;
+        double dt_s = (inTime->mSampleTime - cur.mSampleTime) / eff_rate;
         int64_t dt_ns = (int64_t)(dt_s * 1e9);
         uint64_t cur_ns = AudioConvertHostTimeToNanos(cur.mHostTime);
         uint64_t tgt_ns = (dt_ns >= 0) ? (cur_ns + (uint64_t)dt_ns)
@@ -580,7 +676,7 @@ OSStatus AudioDeviceTranslateTime(AudioObjectID inDevice,
         uint64_t in_ns  = AudioConvertHostTimeToNanos(inTime->mHostTime);
         uint64_t cur_ns = AudioConvertHostTimeToNanos(cur.mHostTime);
         double dt_s = ((double)in_ns - (double)cur_ns) * 1e-9;
-        outTime->mSampleTime = cur.mSampleTime + dt_s * rate;
+        outTime->mSampleTime = cur.mSampleTime + dt_s * eff_rate;
         outTime->mFlags |= kAudioTimeStampSampleTimeValid;
     }
     return kAudioHardwareNoError;

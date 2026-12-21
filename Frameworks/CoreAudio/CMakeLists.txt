@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-# CoreAudio.framework -- Clean-room CoreAudio HAL & real-time IOProc engine (P3-COREAUDIO-HAL)
+# CoreAudio.framework -- Multi-client Mach IPC CoreAudio HAL & lock-free RT IOProc engine (P8-MEDIA-2)
 
 add_framework_bundle(CoreAudio
     VERSION A
@@ -7,7 +7,10 @@ add_framework_bundle(CoreAudio
     HEADERS CoreAudio.h AudioHardware.h
 )
 
-target_include_directories(CoreAudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(CoreAudio PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Services/coreaudiod
+)
 target_sources(CoreAudio PRIVATE AudioHardware.c HALEngine.c)
 target_compile_options(CoreAudio PRIVATE
     -isysroot${EDEN_SDKROOT}

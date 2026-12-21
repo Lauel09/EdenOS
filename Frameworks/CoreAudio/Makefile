@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-# CoreAudio.framework -- Clean-room CoreAudio HAL & real-time IOProc engine (P3-COREAUDIO-HAL)
+# CoreAudio.framework -- Multi-client Mach IPC CoreAudio HAL & lock-free RT IOProc engine (P8-MEDIA-2)
 
 FRAMEWORK = CoreAudio
 FMWK_VERSION = A
@@ -13,7 +13,7 @@ SRCS = AudioHardware.c HALEngine.c
 HEADERS = CoreAudio.h AudioHardware.h
 RESOURCES = Info.plist
 
-CFLAGS += -I${.CURDIR} -I${.CURDIR}/../../Kernel/Extensions/IOAudioFamily -std=c11 -fblocks -Wall -Wextra -Wno-four-char-constants
+CFLAGS += -I${.CURDIR} -I${.CURDIR}/../../Services/coreaudiod -std=c11 -fblocks -Wall -Wextra -Wno-four-char-constants
 LDFLAGS += -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework CoreFoundation -lSystem \
 	-Wl,-current_version,5.0 -Wl,-compatibility_version,1.0

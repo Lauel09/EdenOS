@@ -185,10 +185,11 @@ enum {
 };
 
 enum {
-    kAudioObjectClassID       = 'aobj',
-    kAudioSystemObjectClassID = 'asys',
-    kAudioDeviceClassID       = 'adev',
-    kAudioStreamClassID       = 'astr'
+    kAudioObjectClassID          = 'aobj',
+    kAudioSystemObjectClassID    = 'asys',
+    kAudioDeviceClassID          = 'adev',
+    kAudioStreamClassID          = 'astr',
+    kAudioAggregateDeviceClassID = 'aagg'
 };
 
 enum {
@@ -202,8 +203,9 @@ enum {
 };
 
 enum {
-    kAudioDeviceTransportTypeBuiltIn = 'bltn',
-    kAudioDeviceTransportTypeVirtual = 'virt'
+    kAudioDeviceTransportTypeBuiltIn   = 'bltn',
+    kAudioDeviceTransportTypeVirtual   = 'virt',
+    kAudioDeviceTransportTypeAggregate = 'grup'
 };
 
 /* ---- Property Selectors ---- */
@@ -218,12 +220,12 @@ enum {
     kAudioObjectPropertyOwnedObjects  = 'ownd',
 
     /* System Object */
-    kAudioHardwarePropertyDevices                  = 'dev#',
-    kAudioHardwarePropertyDefaultInputDevice       = 'dIn ',
-    kAudioHardwarePropertyDefaultOutputDevice      = 'dOut',
+    kAudioHardwarePropertyDevices                   = 'dev#',
+    kAudioHardwarePropertyDefaultInputDevice        = 'dIn ',
+    kAudioHardwarePropertyDefaultOutputDevice       = 'dOut',
     kAudioHardwarePropertyDefaultSystemOutputDevice = 'sOut',
-    kAudioHardwarePropertyTranslateUIDToDevice     = 'uidd',
-    kAudioHardwarePropertyIsInitingOrExiting       = 'inot',
+    kAudioHardwarePropertyTranslateUIDToDevice      = 'uidd',
+    kAudioHardwarePropertyIsInitingOrExiting        = 'inot',
 
     /* AudioDevice */
     kAudioDevicePropertyDeviceUID                   = 'uid ',
@@ -263,6 +265,11 @@ enum {
     kAudioStreamPropertyAvailableVirtualFormats     = 'sfma',
     kAudioStreamPropertyAvailablePhysicalFormats    = 'pfta'
 };
+
+/* ---- Aggregate Device Dictionary Keys ---- */
+
+#define kAudioAggregateDeviceNameKey "name"
+#define kAudioAggregateDeviceUIDKey  "uid"
 
 /* ---- Callback Types ---- */
 
@@ -337,6 +344,15 @@ CA_EXTERN OSStatus AudioObjectRemovePropertyListener(
     const AudioObjectPropertyAddress *inAddress,
     AudioObjectPropertyListenerProc   inListener,
     void                             *inClientData);
+
+/* ---- Aggregate Device API ---- */
+
+CA_EXTERN OSStatus AudioHardwareCreateAggregateDevice(
+    CFDictionaryRef inDescription,
+    AudioObjectID  *outDeviceID);
+
+CA_EXTERN OSStatus AudioHardwareDestroyAggregateDevice(
+    AudioObjectID inDeviceID);
 
 /* ---- Legacy AudioHardware / AudioDevice Property API ---- */
 
