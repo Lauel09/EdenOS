@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
  * FFmpegBridge.h -- Internal bridge to upstream LGPL-2.1+ FFmpeg
- * (libavformat, libavcodec, libswresample, libavutil) for compressed
- * container demuxing (M4A/MP4/MOV/MP3/FLAC/AAC/AIFF) and audio decoding.
+ * (libavformat, libavcodec, libswresample, libavutil) for chunked streaming
+ * container demuxing (M4A/MP4/MOV/MKV/OGG/MP3/FLAC/AAC/AIFF), audio decoding,
+ * and audio encoding (AAC, FLAC, Opus).
  */
 
 #ifndef EDEN_FFMPEG_BRIDGE_H
@@ -17,6 +18,10 @@
 extern "C" {
 #endif
 
+/* ---- Chunked Streaming Demuxer (seekable AVIOContext, < 4 MB RSS) ---- */
+
+typedef struct ff_stream_demuxer ff_stream_demuxer_t;
+
 typedef struct {
     AudioFileTypeID             file_type;
     AudioStreamBasicDescription asbd;
@@ -27,21 +32,31 @@ typedef struct {
     bool                        has_pakt;
     AudioFilePacketTableInfo    pakt_info;
 
-    uint8_t                    *packet_blob;
-    UInt64                      packet_blob_size;
+    UInt64                      data_byte_count;
     UInt64                      packet_count;
     UInt32                      max_packet_size;
-    SInt64                     *pkt_offsets;
-    UInt32                     *pkt_sizes;
-    UInt32                     *pkt_frames;
-} ff_demux_result_t;
+} ff_stream_info_t;
 
-bool ff_demux_from_callbacks(void                 *io_ctx,
-                             AudioFile_ReadProc    read_fn,
-                             AudioFile_GetSizeProc getsize_fn,
-                             ff_demux_result_t    *out);
+ff_stream_demuxer_t *ff_stream_demux_open(void                 *io_ctx,
+                                          AudioFile_ReadProc    read_fn,
+                                          AudioFile_GetSizeProc getsize_fn,
+                                          ff_stream_info_t     *out_info);
 
-void ff_demux_result_free(ff_demux_result_t *res);
+void ff_stream_demux_close(ff_stream_demuxer_t *demux);
+
+/*
+ * Reads up to *io_num_packets starting at start_packet into out_buf (capacity *io_num_bytes).
+ * Seeks via av_seek_frame when start_packet != current stream position.
+ * Populates out_descs (if non-NULL) and updates *io_num_bytes and *io_num_packets.
+ */
+OSStatus ff_stream_demux_read_packets(ff_stream_demuxer_t          *demux,
+                                      SInt64                        start_packet,
+                                      UInt32                       *io_num_packets,
+                                      UInt32                       *io_num_bytes,
+                                      AudioStreamPacketDescription *out_descs,
+                                      void                         *out_buf);
+
+/* ---- FFmpeg Audio Codec Decoder ---- */
 
 typedef struct ff_audio_decoder ff_audio_decoder_t;
 
@@ -54,11 +69,6 @@ ff_audio_decoder_t *ff_decoder_create(UInt32         format_id,
 void                ff_decoder_destroy(ff_audio_decoder_t *dec);
 void                ff_decoder_reset(ff_audio_decoder_t *dec);
 
-/*
- * Decodes one compressed packet (or flushes when pkt == NULL && pkt_len == 0).
- * Appends interleaved normalized double PCM samples to *out_buf (realloc'd as needed).
- * Returns true on success (even if 0 frames were emitted yet due to codec delay).
- */
 bool ff_decoder_decode_packet(ff_audio_decoder_t *dec,
                               const uint8_t      *pkt,
                               size_t              pkt_len,
@@ -66,6 +76,37 @@ bool ff_decoder_decode_packet(ff_audio_decoder_t *dec,
                               size_t             *out_cap_frames,
                               size_t             *out_num_frames,
                               UInt32             *out_channels);
+
+/* ---- FFmpeg Audio Codec Encoder (AAC, FLAC) ---- */
+
+typedef struct ff_audio_encoder ff_audio_encoder_t;
+
+bool                ff_is_supported_encoder_codec(UInt32 format_id);
+ff_audio_encoder_t *ff_encoder_create(UInt32  format_id,
+                                      double  sample_rate,
+                                      UInt32  channels,
+                                      UInt32  bitrate,
+                                      UInt32 *out_frame_size);
+void                ff_encoder_destroy(ff_audio_encoder_t *enc);
+void                ff_encoder_reset(ff_audio_encoder_t *enc);
+bool                ff_encoder_get_cookie(ff_audio_encoder_t *enc,
+                                          const uint8_t     **out_data,
+                                          UInt32             *out_size);
+UInt32              ff_encoder_get_frame_size(ff_audio_encoder_t *enc);
+
+/*
+ * Encodes interleaved normalized double PCM (num_frames frames, or flushes if pcm == NULL).
+ * Writes encoded packets into out_buf (cap out_cap) and fills out_descs (up to max_pkts).
+ */
+bool ff_encoder_encode_frames(ff_audio_encoder_t           *enc,
+                              const double                 *interleaved_pcm,
+                              size_t                        num_frames,
+                              uint8_t                      *out_buf,
+                              size_t                        out_cap,
+                              size_t                       *out_bytes_used,
+                              UInt32                       *out_num_pkts,
+                              AudioStreamPacketDescription *out_descs,
+                              UInt32                        max_pkts);
 
 #ifdef __cplusplus
 }

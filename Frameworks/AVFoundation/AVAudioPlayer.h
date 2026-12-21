@@ -5,6 +5,14 @@
 #import <Foundation/Foundation.h>
 #import <AVFoundation/AVAudioFormat.h>
 
+@class AVAudioPlayer;
+
+@protocol AVAudioPlayerDelegate <NSObject>
+@optional
+- (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag;
+- (void)audioPlayerDecodeErrorDidOccur:(AVAudioPlayer *)player error:(NSError *)error;
+@end
+
 @interface AVAudioPlayer : NSObject
 
 - (instancetype)initWithContentsOfURL:(NSURL *)url error:(NSError **)outError;
@@ -15,6 +23,7 @@
 - (void)pause;
 - (void)stop;
 
+@property (weak) id<AVAudioPlayerDelegate> delegate;
 @property (readonly, getter=isPlaying) BOOL playing;
 @property (readonly) NSUInteger numberOfChannels;
 @property (readonly) NSTimeInterval duration;

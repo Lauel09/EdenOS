@@ -43,9 +43,10 @@ enum {
 };
 
 enum {
-    kAudioQueueProperty_IsRunning       = 'aqrn',
+    kAudioQueueProperty_IsRunning         = 'aqrn',
     kAudioQueueProperty_StreamDescription = 'aqft',
-    kAudioQueueProperty_CurrentDevice   = 'aqcd'
+    kAudioQueueProperty_CurrentDevice     = 'aqcd',
+    kAudioQueueProperty_MagicCookie       = 'aqmc'
 };
 
 enum {
@@ -89,9 +90,24 @@ AT_EXTERN OSStatus AudioQueueNewOutput(
     UInt32                             inFlags,
     AudioQueueRef                     *outAQ);
 
+AT_EXTERN OSStatus AudioQueueNewInput(
+    const AudioStreamBasicDescription *inFormat,
+    AudioQueueInputCallback            inCallbackProc,
+    void                              *inUserData,
+    CFRunLoopRef                       inCallbackRunLoop,
+    CFStringRef                        inCallbackRunLoopMode,
+    UInt32                             inFlags,
+    AudioQueueRef                     *outAQ);
+
 AT_EXTERN OSStatus AudioQueueAllocateBuffer(
     AudioQueueRef        inAQ,
     UInt32               inBufferByteSize,
+    AudioQueueBufferRef *outBuffer);
+
+AT_EXTERN OSStatus AudioQueueAllocateBufferWithPacketDescriptions(
+    AudioQueueRef        inAQ,
+    UInt32               inBufferByteSize,
+    UInt32               inNumberPacketDescriptions,
     AudioQueueBufferRef *outBuffer);
 
 AT_EXTERN OSStatus AudioQueueFreeBuffer(

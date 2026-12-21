@@ -162,7 +162,7 @@ struct OpaqueAudioFileID {
     bool                  has_channel_layout;
     AudioChannelLayout    channel_layout;
 
-    uint8_t              *ff_blob;         /* demuxed packet payload when backed by FFmpeg */
+    ff_stream_demuxer_t  *ff_stream;       /* chunked streaming demuxer when backed by FFmpeg */
 };
 
 static OSStatus af_read_exact(struct OpaqueAudioFileID *f, SInt64 pos, void *buf, UInt32 len) {
@@ -631,31 +631,23 @@ OSStatus AudioFileOpenWithCallbacks(void *inClientData,
     }
 
     if (st != noErr) {
-        /* Fall back to upstream LGPL FFmpeg libavformat demuxer (M4A/MP4/MOV/MP3/FLAC/AAC/AIFF) */
-        ff_demux_result_t res;
-        memset(&res, 0, sizeof(res));
-        if (ff_demux_from_callbacks(f->io_ctx, f->read_fn, f->getsize_fn, &res)) {
+        /* Fall back to upstream LGPL FFmpeg chunked streaming demuxer (M4A/MP4/MOV/MKV/OGG/MP3/FLAC/AAC/AIFF) */
+        ff_stream_info_t info;
+        memset(&info, 0, sizeof(info));
+        ff_stream_demuxer_t *sd = ff_stream_demux_open(f->io_ctx, f->read_fn, f->getsize_fn, &info);
+        if (sd) {
             free(f->magic_cookie);
-            free(f->pkt_offsets);
-            free(f->pkt_sizes);
-            free(f->pkt_frames);
-            free(f->ff_blob);
-
-            f->file_type         = res.file_type;
-            f->asbd              = res.asbd;
-            f->magic_cookie      = res.magic_cookie;
-            f->magic_cookie_size = res.magic_cookie_size;
-            f->has_pakt          = res.has_pakt;
-            f->pakt_info         = res.pakt_info;
-            f->ff_blob           = res.packet_blob;
+            f->file_type         = info.file_type;
+            f->asbd              = info.asbd;
+            f->magic_cookie      = info.magic_cookie;
+            f->magic_cookie_size = info.magic_cookie_size;
+            f->has_pakt          = info.has_pakt;
+            f->pakt_info         = info.pakt_info;
+            f->ff_stream         = sd;
             f->data_offset       = 0;
-            f->data_byte_count   = res.packet_blob_size;
-            f->packet_count      = res.packet_count;
-            f->max_packet_size   = res.max_packet_size;
-            f->pkt_offsets       = res.pkt_offsets;
-            f->pkt_sizes         = res.pkt_sizes;
-            f->pkt_frames        = res.pkt_frames;
-            f->pkt_cap           = (size_t)res.packet_count;
+            f->data_byte_count   = info.data_byte_count;
+            f->packet_count      = info.packet_count;
+            f->max_packet_size   = info.max_packet_size;
             st = noErr;
         }
     }
@@ -665,7 +657,7 @@ OSStatus AudioFileOpenWithCallbacks(void *inClientData,
         free(f->pkt_offsets);
         free(f->pkt_sizes);
         free(f->pkt_frames);
-        free(f->ff_blob);
+        if (f->ff_stream) ff_stream_demux_close(f->ff_stream);
         free(f);
         return st;
     }
@@ -807,6 +799,10 @@ OSStatus AudioFileClose(AudioFileID inAudioFile) {
         }
     }
 
+    if (f->ff_stream) {
+        ff_stream_demux_close(f->ff_stream);
+        f->ff_stream = NULL;
+    }
     if (f->owns_posix_ctx && f->io_ctx) {
         af_posix_ctx_t *pctx = (af_posix_ctx_t *)f->io_ctx;
         if (pctx->fd >= 0) close(pctx->fd);
@@ -816,7 +812,6 @@ OSStatus AudioFileClose(AudioFileID inAudioFile) {
     free(f->pkt_offsets);
     free(f->pkt_sizes);
     free(f->pkt_frames);
-    free(f->ff_blob);
     free(f);
     return st;
 }
@@ -953,10 +948,9 @@ OSStatus AudioFileReadBytes(AudioFileID inAudioFile,
     }
     UInt64 rem = f->data_byte_count - (UInt64)inStartingByte;
     UInt32 req = (*ioNumBytes <= rem) ? *ioNumBytes : (UInt32)rem;
-    if (f->ff_blob) {
-        if (req > 0) memcpy(outBuffer, f->ff_blob + inStartingByte, req);
-        *ioNumBytes = req;
-        return noErr;
+    if (f->ff_stream) {
+        *ioNumBytes = 0;
+        return kAudioFileOperationNotSupportedError;
     }
     UInt32 got = 0;
     OSStatus st = f->read_fn(f->io_ctx, f->data_offset + inStartingByte, req, outBuffer, &got);
@@ -1000,6 +994,11 @@ OSStatus AudioFileReadPacketData(AudioFileID inAudioFile,
     if (!inAudioFile || !ioNumBytes || !ioNumPackets || !outBuffer) return kAudioFileUnspecifiedError;
     struct OpaqueAudioFileID *f = inAudioFile;
     if (inStartingPacket < 0) return kAudioFileInvalidPacketOffsetError;
+    if (f->ff_stream) {
+        return ff_stream_demux_read_packets(f->ff_stream, inStartingPacket,
+                                            ioNumPackets, ioNumBytes,
+                                            outPacketDescriptions, outBuffer);
+    }
     if ((UInt64)inStartingPacket >= f->packet_count) {
         *ioNumBytes   = 0;
         *ioNumPackets = 0;

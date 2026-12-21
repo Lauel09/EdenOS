@@ -106,6 +106,19 @@ CM_EXPORT OSStatus CMSampleBufferInvalidate(CMSampleBufferRef sbuf);
 CM_EXPORT Boolean CMSampleBufferDataIsReady(CMSampleBufferRef sbuf);
 CM_EXPORT OSStatus CMSampleBufferSetDataReady(CMSampleBufferRef sbuf);
 
+CM_EXPORT CFArrayRef CMSampleBufferGetSampleAttachmentsArray(
+    CMSampleBufferRef sbuf,
+    Boolean createIfNecessary);
+
+CM_EXPORT const CFStringRef kCMSampleAttachmentKey_NotSync;
+CM_EXPORT const CFStringRef kCMSampleAttachmentKey_PartialSync;
+CM_EXPORT const CFStringRef kCMSampleAttachmentKey_HasRedundantCoding;
+CM_EXPORT const CFStringRef kCMSampleAttachmentKey_IsDependedOnByOthers;
+CM_EXPORT const CFStringRef kCMSampleAttachmentKey_DependsOnOthers;
+CM_EXPORT const CFStringRef kCMSampleAttachmentKey_EarlierDisplayTimesAllowed;
+CM_EXPORT const CFStringRef kCMSampleAttachmentKey_DisplayImmediately;
+CM_EXPORT const CFStringRef kCMSampleAttachmentKey_DoNotDisplay;
+
 #ifdef __cplusplus
 }
 #endif

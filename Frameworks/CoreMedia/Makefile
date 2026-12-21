@@ -14,7 +14,7 @@ SRCS = CMTime.c CMBlockBuffer.c CMFormatDescription.c CMSampleBuffer.c CMSync.c
 HEADERS = CoreMedia.h CMBase.h CMTime.h CMTimeRange.h CMBlockBuffer.h CMFormatDescription.h CMSampleBuffer.h CMSync.h
 RESOURCES = Info.plist
 
-CFLAGS += -I${.CURDIR} -I${.CURDIR}/.. -std=c11 -Wall -Wextra -Wno-four-char-constants
+CFLAGS += -I${.CURDIR} -I${.CURDIR}/.. -I${.CURDIR}/../../Services/coreaudiod -std=c11 -Wall -Wextra -Wno-four-char-constants
 LDFLAGS += -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework CoreFoundation -framework CoreAudio -framework CoreVideo -lm -lSystem \
 	-Wl,-current_version,3255.79.5 -Wl,-compatibility_version,1.0

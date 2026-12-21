@@ -10,11 +10,25 @@
 @class AVAudioEngine;
 @class AVAudioTime;
 
+typedef void (^AVAudioNodeTapBlock)(AVAudioPCMBuffer *buffer, AVAudioTime *when);
+
 typedef NS_OPTIONS(NSUInteger, AVAudioPlayerNodeBufferOptions) {
     AVAudioPlayerNodeBufferLoops          = 1UL << 0,
     AVAudioPlayerNodeBufferInterrupts     = 1UL << 1,
     AVAudioPlayerNodeBufferInterruptsAtLoop = 1UL << 2
 };
+
+@interface AVAudioTime : NSObject
+@property (nonatomic, readonly) uint64_t hostTime;
+@property (nonatomic, readonly) int64_t sampleTime;
+@property (nonatomic, readonly) double sampleRate;
+@property (nonatomic, readonly, getter=isHostTimeValid) BOOL hostTimeValid;
+@property (nonatomic, readonly, getter=isSampleTimeValid) BOOL sampleTimeValid;
++ (instancetype)timeWithSampleTime:(int64_t)sampleTime atRate:(double)sampleRate;
++ (instancetype)timeWithHostTime:(uint64_t)hostTime;
+- (instancetype)initWithSampleTime:(int64_t)sampleTime atRate:(double)sampleRate;
+- (instancetype)initWithHostTime:(uint64_t)hostTime;
+@end
 
 @interface AVAudioNode : NSObject
 
@@ -24,6 +38,11 @@ typedef NS_OPTIONS(NSUInteger, AVAudioPlayerNodeBufferOptions) {
 
 - (AVAudioFormat *)outputFormatForBus:(AVAudioNodeBus)bus;
 - (AVAudioFormat *)inputFormatForBus:(AVAudioNodeBus)bus;
+- (void)installTapOnBus:(AVAudioNodeBus)bus
+             bufferSize:(AVAudioFrameCount)bufferSize
+                 format:(AVAudioFormat *)format
+                  block:(AVAudioNodeTapBlock)tapBlock;
+- (void)removeTapOnBus:(AVAudioNodeBus)bus;
 - (void)reset;
 
 @end
@@ -33,6 +52,9 @@ typedef NS_OPTIONS(NSUInteger, AVAudioPlayerNodeBufferOptions) {
 @end
 
 @interface AVAudioOutputNode : AVAudioIONode
+@end
+
+@interface AVAudioInputNode : AVAudioIONode
 @end
 
 @interface AVAudioMixerNode : AVAudioNode
@@ -87,6 +109,7 @@ typedef NS_OPTIONS(NSUInteger, AVAudioPlayerNodeBufferOptions) {
 - (void)reset;
 
 @property (nonatomic, readonly) AVAudioOutputNode *outputNode;
+@property (nonatomic, readonly) AVAudioInputNode *inputNode;
 @property (nonatomic, readonly) AVAudioMixerNode *mainMixerNode;
 @property (nonatomic, readonly, getter=isRunning) BOOL running;
 @property (nonatomic, readonly, copy) NSSet *attachedNodes;

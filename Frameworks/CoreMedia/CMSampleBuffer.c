@@ -28,7 +28,17 @@ struct opaqueCMSampleBuffer {
     Boolean is_valid;
     CMSampleBufferMakeDataReadyCallback ready_cb;
     void *ready_refcon;
+    CFMutableArrayRef sample_attachments;
 };
+
+const CFStringRef kCMSampleAttachmentKey_NotSync                    = CFSTR("NotSync");
+const CFStringRef kCMSampleAttachmentKey_PartialSync                = CFSTR("PartialSync");
+const CFStringRef kCMSampleAttachmentKey_HasRedundantCoding         = CFSTR("HasRedundantCoding");
+const CFStringRef kCMSampleAttachmentKey_IsDependedOnByOthers       = CFSTR("IsDependedOnByOthers");
+const CFStringRef kCMSampleAttachmentKey_DependsOnOthers            = CFSTR("DependsOnOthers");
+const CFStringRef kCMSampleAttachmentKey_EarlierDisplayTimesAllowed = CFSTR("EarlierDisplayTimesAllowed");
+const CFStringRef kCMSampleAttachmentKey_DisplayImmediately         = CFSTR("DisplayImmediately");
+const CFStringRef kCMSampleAttachmentKey_DoNotDisplay               = CFSTR("DoNotDisplay");
 
 static pthread_once_t g_sb_once = PTHREAD_ONCE_INIT;
 static CFTypeID g_sb_type_id = _kCFRuntimeNotATypeID;
@@ -38,6 +48,7 @@ static void sb_finalize(CFTypeRef cf) {
     if (sb->data_buffer) CFRelease(sb->data_buffer);
     if (sb->image_buffer) CFRelease(sb->image_buffer);
     if (sb->format_desc) CFRelease(sb->format_desc);
+    if (sb->sample_attachments) CFRelease(sb->sample_attachments);
     free(sb->timings);
     free(sb->sizes);
 }
@@ -104,6 +115,7 @@ OSStatus CMSampleBufferCreate(
     sb->timings = NULL;
     sb->num_sizes = 0;
     sb->sizes = NULL;
+    sb->sample_attachments = NULL;
 
     if (numSampleTimingEntries > 0) {
         sb->timings = (CMSampleTimingInfo *)malloc(sizeof(CMSampleTimingInfo) * (size_t)numSampleTimingEntries);
@@ -270,4 +282,31 @@ OSStatus CMSampleBufferSetDataReady(CMSampleBufferRef sbuf) {
     if (!sbuf->is_valid) return kCMSampleBufferError_Invalidated;
     sbuf->data_ready = true;
     return noErr;
+}
+
+CFArrayRef CMSampleBufferGetSampleAttachmentsArray(
+    CMSampleBufferRef sbuf,
+    Boolean createIfNecessary)
+{
+    if (!sbuf || !sbuf->is_valid) return NULL;
+    if (!sbuf->sample_attachments && createIfNecessary) {
+        CMItemCount count = sbuf->num_samples > 0 ? sbuf->num_samples : 1;
+        CFMutableArrayRef arr = CFArrayCreateMutable(
+            kCFAllocatorDefault, (CFIndex)count, &kCFTypeArrayCallBacks);
+        if (!arr) return NULL;
+        for (CMItemCount i = 0; i < count; i++) {
+            CFMutableDictionaryRef dict = CFDictionaryCreateMutable(
+                kCFAllocatorDefault, 0,
+                &kCFTypeDictionaryKeyCallBacks,
+                &kCFTypeDictionaryValueCallBacks);
+            if (!dict) {
+                CFRelease(arr);
+                return NULL;
+            }
+            CFArrayAppendValue(arr, dict);
+            CFRelease(dict);
+        }
+        sbuf->sample_attachments = arr;
+    }
+    return sbuf->sample_attachments;
 }

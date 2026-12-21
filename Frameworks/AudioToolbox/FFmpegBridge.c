@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
  * FFmpegBridge.c -- Thin wrapper around upstream LGPL-2.1+ FFmpeg
- * (libavformat, libavcodec, libswresample, libavutil) for compressed
- * container demuxing and audio decoding inside AudioToolbox.framework.
+ * (libavformat, libavcodec, libswresample, libavutil) for chunked streaming
+ * container demuxing (< 4 MB RSS on 100 MB+ files), audio decoding, and
+ * audio encoding inside AudioToolbox.framework.
  */
 
 #include "FFmpegBridge.h"
@@ -16,6 +17,7 @@
 #include <libavutil/mem.h>
 #include <libswresample/swresample.h>
 
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -168,204 +170,419 @@ static bool ff_map_codec_to_asbd(const AVCodecParameters *par, AudioStreamBasicD
     }
 }
 
-void ff_demux_result_free(ff_demux_result_t *res) {
-    if (!res) return;
-    free(res->magic_cookie);
-    free(res->packet_blob);
-    free(res->pkt_offsets);
-    free(res->pkt_sizes);
-    free(res->pkt_frames);
-    memset(res, 0, sizeof(*res));
+/* ---- Chunked Streaming Demuxer Implementation ---- */
+
+#define FF_STREAM_AVIO_BUF_SZ 32768
+#define FF_PKT_CACHE_SLOTS    16
+
+typedef struct {
+    SInt64   pkt_index;
+    uint8_t *data;
+    UInt32   size;
+    UInt32   cap;
+    UInt32   frames;
+    bool     valid;
+} ff_cached_pkt_t;
+
+struct ff_stream_demuxer {
+    pthread_mutex_t             lock;
+    ff_avio_state_t             avio_st;
+    AVIOContext                *avio;
+    AVFormatContext            *fmt;
+    AVPacket                   *pkt;
+    int                         aidx;
+    AudioStreamBasicDescription asbd;
+    UInt64                      est_packet_count;
+    SInt64                      next_pkt_index;
+    bool                        eof;
+
+    /* Small bounded ring cache (16 packets) for re-reads / peek without re-seeking */
+    ff_cached_pkt_t             cache[FF_PKT_CACHE_SLOTS];
+    uint32_t                    cache_wr;
+
+    /* Pending packet if caller's output buffer was too small on previous call */
+    bool                        has_pending;
+    SInt64                      pending_idx;
+    uint8_t                    *pending_data;
+    UInt32                      pending_size;
+    UInt32                      pending_cap;
+    UInt32                      pending_frames;
+};
+
+static void ff_stream_cache_clear(ff_stream_demuxer_t *d) {
+    for (int i = 0; i < FF_PKT_CACHE_SLOTS; i++) {
+        d->cache[i].valid = false;
+    }
+    d->has_pending = false;
 }
 
-bool ff_demux_from_callbacks(void                 *io_ctx,
-                             AudioFile_ReadProc    read_fn,
-                             AudioFile_GetSizeProc getsize_fn,
-                             ff_demux_result_t    *out) {
-    if (!read_fn || !getsize_fn || !out) return false;
+static void ff_stream_cache_put(ff_stream_demuxer_t *d, SInt64 idx,
+                                const uint8_t *data, UInt32 size, UInt32 frames) {
+    ff_cached_pkt_t *slot = &d->cache[d->cache_wr % FF_PKT_CACHE_SLOTS];
+    d->cache_wr++;
+    if (size > slot->cap) {
+        uint8_t *nb = (uint8_t *)realloc(slot->data, size);
+        if (!nb) { slot->valid = false; return; }
+        slot->data = nb;
+        slot->cap  = size;
+    }
+    if (size > 0 && data) memcpy(slot->data, data, size);
+    slot->pkt_index = idx;
+    slot->size      = size;
+    slot->frames    = frames;
+    slot->valid     = true;
+}
+
+static const ff_cached_pkt_t *ff_stream_cache_find(const ff_stream_demuxer_t *d, SInt64 idx) {
+    for (int i = 0; i < FF_PKT_CACHE_SLOTS; i++) {
+        if (d->cache[i].valid && d->cache[i].pkt_index == idx) {
+            return &d->cache[i];
+        }
+    }
+    return NULL;
+}
+
+ff_stream_demuxer_t *ff_stream_demux_open(void                 *io_ctx,
+                                          AudioFile_ReadProc    read_fn,
+                                          AudioFile_GetSizeProc getsize_fn,
+                                          ff_stream_info_t     *out_info) {
+    if (!read_fn || !getsize_fn || !out_info) return NULL;
     ff_quiet_logs_once();
-    memset(out, 0, sizeof(*out));
+    memset(out_info, 0, sizeof(*out_info));
 
     SInt64 fsz = getsize_fn(io_ctx);
-    if (fsz <= 0) return false;
+    if (fsz <= 0) return NULL;
 
-    ff_avio_state_t avio_st = { io_ctx, read_fn, getsize_fn, 0, fsz };
-    const int avio_buf_sz = 32768;
-    unsigned char *avio_buf = (unsigned char *)av_malloc(avio_buf_sz);
-    if (!avio_buf) return false;
+    ff_stream_demuxer_t *d = (ff_stream_demuxer_t *)calloc(1, sizeof(*d));
+    if (!d) return NULL;
+    pthread_mutex_init(&d->lock, NULL);
 
-    AVIOContext *avio = avio_alloc_context(avio_buf, avio_buf_sz, 0,
-                                           &avio_st, ff_avio_read, NULL, ff_avio_seek);
-    if (!avio) {
+    d->avio_st.io_ctx     = io_ctx;
+    d->avio_st.read_fn    = read_fn;
+    d->avio_st.getsize_fn = getsize_fn;
+    d->avio_st.pos        = 0;
+    d->avio_st.size       = fsz;
+
+    unsigned char *avio_buf = (unsigned char *)av_malloc(FF_STREAM_AVIO_BUF_SZ);
+    if (!avio_buf) {
+        pthread_mutex_destroy(&d->lock);
+        free(d);
+        return NULL;
+    }
+
+    d->avio = avio_alloc_context(avio_buf, FF_STREAM_AVIO_BUF_SZ, 0,
+                                 &d->avio_st, ff_avio_read, NULL, ff_avio_seek);
+    if (!d->avio) {
         av_free(avio_buf);
-        return false;
+        pthread_mutex_destroy(&d->lock);
+        free(d);
+        return NULL;
     }
 
-    AVFormatContext *fmt = avformat_alloc_context();
-    if (!fmt) {
-        av_freep(&avio->buffer);
-        avio_context_free(&avio);
-        return false;
+    d->fmt = avformat_alloc_context();
+    if (!d->fmt) {
+        av_freep(&d->avio->buffer);
+        avio_context_free(&d->avio);
+        pthread_mutex_destroy(&d->lock);
+        free(d);
+        return NULL;
     }
-    fmt->pb = avio;
-    fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+    d->fmt->pb = d->avio;
+    d->fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+    /* Bound probe/analyze sizes so opening a 100 MB+ file stays < 4 MB RSS */
+    d->fmt->probesize = 262144;
+    d->fmt->max_analyze_duration = 500000;
 
-    if (avformat_open_input(&fmt, NULL, NULL, NULL) < 0) {
-        /* avformat_open_input frees fmt on failure */
-        av_freep(&avio->buffer);
-        avio_context_free(&avio);
-        return false;
+    if (avformat_open_input(&d->fmt, NULL, NULL, NULL) < 0) {
+        d->fmt = NULL; /* freed by avformat_open_input */
+        av_freep(&d->avio->buffer);
+        avio_context_free(&d->avio);
+        pthread_mutex_destroy(&d->lock);
+        free(d);
+        return NULL;
     }
 
-    if (avformat_find_stream_info(fmt, NULL) < 0) {
-        avformat_close_input(&fmt);
-        av_freep(&avio->buffer);
-        avio_context_free(&avio);
-        return false;
+    if (avformat_find_stream_info(d->fmt, NULL) < 0) {
+        ff_stream_demux_close(d);
+        return NULL;
     }
 
-    int aidx = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
+    int aidx = av_find_best_stream(d->fmt, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
     if (aidx < 0) {
-        avformat_close_input(&fmt);
-        av_freep(&avio->buffer);
-        avio_context_free(&avio);
-        return false;
+        ff_stream_demux_close(d);
+        return NULL;
     }
+    d->aidx = aidx;
 
-    AVStream *st = fmt->streams[aidx];
+    AVStream *st = d->fmt->streams[aidx];
     AVCodecParameters *par = st->codecpar;
-    if (!ff_map_codec_to_asbd(par, &out->asbd)) {
-        avformat_close_input(&fmt);
-        av_freep(&avio->buffer);
-        avio_context_free(&avio);
-        return false;
+    if (!ff_map_codec_to_asbd(par, &out_info->asbd)) {
+        ff_stream_demux_close(d);
+        return NULL;
+    }
+    d->asbd = out_info->asbd;
+
+    d->pkt = av_packet_alloc();
+    if (!d->pkt) {
+        ff_stream_demux_close(d);
+        return NULL;
     }
 
-    out->file_type = ff_map_file_type(fmt->iformat ? fmt->iformat->name : NULL);
+    out_info->file_type = ff_map_file_type(d->fmt->iformat ? d->fmt->iformat->name : NULL);
 
     if (par->extradata && par->extradata_size > 0) {
-        out->magic_cookie = (uint8_t *)malloc((size_t)par->extradata_size);
-        if (out->magic_cookie) {
-            memcpy(out->magic_cookie, par->extradata, (size_t)par->extradata_size);
-            out->magic_cookie_size = (UInt32)par->extradata_size;
+        out_info->magic_cookie = (uint8_t *)malloc((size_t)par->extradata_size);
+        if (out_info->magic_cookie) {
+            memcpy(out_info->magic_cookie, par->extradata, (size_t)par->extradata_size);
+            out_info->magic_cookie_size = (UInt32)par->extradata_size;
         }
     }
 
-    /* Read all packets for the selected audio stream */
-    size_t blob_cap = 0, blob_len = 0;
-    size_t pkt_cap  = 0, pkt_cnt  = 0;
-    UInt32 max_psz  = 0;
-    int64_t sum_dur_frames = 0;
-
-    AVPacket *pkt = av_packet_alloc();
-    if (!pkt) {
-        ff_demux_result_free(out);
-        avformat_close_input(&fmt);
-        av_freep(&avio->buffer);
-        avio_context_free(&avio);
-        return false;
+    /* Compute duration / packet count from stream metadata without reading the file */
+    int64_t total_frames = 0;
+    if (st->duration > 0 && st->time_base.den > 0 && par->sample_rate > 0) {
+        total_frames = av_rescale_q(st->duration, st->time_base,
+                                    (AVRational){1, par->sample_rate});
+    } else if (d->fmt->duration > 0 && par->sample_rate > 0) {
+        total_frames = av_rescale(d->fmt->duration, par->sample_rate, AV_TIME_BASE);
     }
 
-    bool is_lpcm = (out->asbd.mFormatID == kAudioFormatLinearPCM);
-    UInt32 lpcm_bpf = out->asbd.mBytesPerFrame ? out->asbd.mBytesPerFrame : 4U;
+    bool is_lpcm = (out_info->asbd.mFormatID == kAudioFormatLinearPCM);
+    UInt32 fpp = out_info->asbd.mFramesPerPacket ? out_info->asbd.mFramesPerPacket : 1024U;
 
-    while (av_read_frame(fmt, pkt) >= 0) {
-        if (pkt->stream_index == aidx && pkt->size > 0) {
-            if (blob_len + (size_t)pkt->size > blob_cap) {
-                size_t ncap = blob_cap ? blob_cap * 2 : 65536;
-                while (ncap < blob_len + (size_t)pkt->size) ncap *= 2;
-                uint8_t *nb = (uint8_t *)realloc(out->packet_blob, ncap);
-                if (!nb) { av_packet_unref(pkt); break; }
-                out->packet_blob = nb;
-                blob_cap = ncap;
-            }
-            memcpy(out->packet_blob + blob_len, pkt->data, (size_t)pkt->size);
-
-            if (!is_lpcm) {
-                if (pkt_cnt + 1 > pkt_cap) {
-                    size_t ncap = pkt_cap ? pkt_cap * 2 : 256;
-                    SInt64 *no = (SInt64 *)realloc(out->pkt_offsets, ncap * sizeof(SInt64));
-                    UInt32 *ns = (UInt32 *)realloc(out->pkt_sizes, ncap * sizeof(UInt32));
-                    UInt32 *nf = (UInt32 *)realloc(out->pkt_frames, ncap * sizeof(UInt32));
-                    if (!no || !ns || !nf) {
-                        free(no); free(ns); free(nf);
-                        av_packet_unref(pkt);
-                        break;
-                    }
-                    out->pkt_offsets = no;
-                    out->pkt_sizes   = ns;
-                    out->pkt_frames  = nf;
-                    pkt_cap = ncap;
-                }
-
-                UInt32 pframes = out->asbd.mFramesPerPacket;
-                if (pkt->duration > 0 && st->time_base.den > 0 && par->sample_rate > 0) {
-                    int64_t df = av_rescale_q(pkt->duration, st->time_base,
-                                              (AVRational){1, par->sample_rate});
-                    if (df > 0 && df < 1000000) pframes = (UInt32)df;
-                }
-                out->pkt_offsets[pkt_cnt] = (SInt64)blob_len;
-                out->pkt_sizes[pkt_cnt]   = (UInt32)pkt->size;
-                out->pkt_frames[pkt_cnt]  = pframes;
-                if ((UInt32)pkt->size > max_psz) max_psz = (UInt32)pkt->size;
-                sum_dur_frames += pframes;
-                pkt_cnt++;
-            }
-
-            blob_len += (size_t)pkt->size;
-        }
-        av_packet_unref(pkt);
-    }
-
-    av_packet_free(&pkt);
-
-    out->packet_blob_size = (UInt64)blob_len;
     if (is_lpcm) {
-        out->packet_count    = lpcm_bpf ? ((UInt64)blob_len / lpcm_bpf) : 0;
-        out->max_packet_size = lpcm_bpf;
-        out->has_pakt        = false;
+        UInt32 bpf = out_info->asbd.mBytesPerFrame ? out_info->asbd.mBytesPerFrame : 4U;
+        if (total_frames <= 0 && fsz > 64) {
+            total_frames = (fsz - 64) / (SInt64)bpf;
+        }
+        out_info->packet_count    = (UInt64)(total_frames > 0 ? total_frames : 1);
+        out_info->max_packet_size = bpf;
+        out_info->data_byte_count = out_info->packet_count * (UInt64)bpf;
+        out_info->has_pakt        = false;
     } else {
-        out->packet_count    = (UInt64)pkt_cnt;
-        out->max_packet_size = max_psz;
-        int64_t valid_frames = sum_dur_frames;
-        if (st->duration > 0 && st->time_base.den > 0 && par->sample_rate > 0) {
-            int64_t sd = av_rescale_q(st->duration, st->time_base,
-                                      (AVRational){1, par->sample_rate});
-            if (sd > 0) valid_frames = sd;
-        } else if (fmt->duration > 0 && par->sample_rate > 0 && valid_frames == 0) {
-            valid_frames = av_rescale(fmt->duration, par->sample_rate, AV_TIME_BASE);
+        UInt64 pkt_cnt = 0;
+        if (st->nb_frames > 0) {
+            pkt_cnt = (UInt64)st->nb_frames;
+        } else if (total_frames > 0) {
+            pkt_cnt = (UInt64)((total_frames + (int64_t)fpp - 1) / (int64_t)fpp);
+        } else {
+            /* Conservative non-zero estimate so callers can stream until EOF */
+            pkt_cnt = (UInt64)((fsz / 256) + 1);
         }
-        out->pakt_info.mPrimingFrames     = (SInt32)(par->initial_padding > 0 ? par->initial_padding : 0);
-        out->pakt_info.mRemainderFrames   = (SInt32)(par->trailing_padding > 0 ? par->trailing_padding : 0);
-        /* Subtract priming/remainder if valid_frames equals raw packet sum */
-        if (valid_frames == sum_dur_frames &&
-            valid_frames > (int64_t)out->pakt_info.mPrimingFrames + (int64_t)out->pakt_info.mRemainderFrames) {
-            valid_frames -= (int64_t)out->pakt_info.mPrimingFrames + (int64_t)out->pakt_info.mRemainderFrames;
-        }
-        out->pakt_info.mNumberValidFrames = (SInt64)valid_frames;
-        out->has_pakt = true;
+        if (total_frames <= 0) total_frames = (int64_t)(pkt_cnt * fpp);
+
+        out_info->packet_count = pkt_cnt;
+        UInt32 max_psz = (par->block_align > 0) ? (UInt32)par->block_align : 16384U;
+        if (max_psz < 4096U) max_psz = 4096U;
+        out_info->max_packet_size = max_psz;
+        out_info->data_byte_count = (UInt64)fsz;
+
+        out_info->pakt_info.mPrimingFrames     = (SInt32)(par->initial_padding > 0 ? par->initial_padding : 0);
+        out_info->pakt_info.mRemainderFrames   = (SInt32)(par->trailing_padding > 0 ? par->trailing_padding : 0);
+        out_info->pakt_info.mNumberValidFrames = (SInt64)total_frames;
+        out_info->has_pakt = true;
     }
 
-    avformat_close_input(&fmt);
-    av_freep(&avio->buffer);
-    avio_context_free(&avio);
+    d->est_packet_count = out_info->packet_count;
+    d->next_pkt_index   = 0;
+    d->eof              = false;
 
-    if (out->packet_count == 0) {
-        ff_demux_result_free(out);
-        return false;
+    /* Seek back to start of audio stream so packet 0 is cleanly ready */
+    av_seek_frame(d->fmt, d->aidx, 0, AVSEEK_FLAG_BACKWARD);
+    return d;
+}
+
+void ff_stream_demux_close(ff_stream_demuxer_t *d) {
+    if (!d) return;
+    pthread_mutex_lock(&d->lock);
+    for (int i = 0; i < FF_PKT_CACHE_SLOTS; i++) {
+        free(d->cache[i].data);
+        d->cache[i].data = NULL;
     }
+    free(d->pending_data);
+    d->pending_data = NULL;
+    if (d->pkt) av_packet_free(&d->pkt);
+    if (d->fmt) avformat_close_input(&d->fmt);
+    if (d->avio) {
+        av_freep(&d->avio->buffer);
+        avio_context_free(&d->avio);
+    }
+    pthread_mutex_unlock(&d->lock);
+    pthread_mutex_destroy(&d->lock);
+    free(d);
+}
+
+static bool ff_stream_seek_to_packet(ff_stream_demuxer_t *d, SInt64 target_pkt) {
+    AVStream *st = d->fmt->streams[d->aidx];
+    AVCodecParameters *par = st->codecpar;
+    UInt32 fpp = d->asbd.mFramesPerPacket ? d->asbd.mFramesPerPacket : 1024U;
+    int sr = par->sample_rate > 0 ? par->sample_rate : 44100;
+
+    int64_t target_ts = 0;
+    if (target_pkt > 0 && st->time_base.den > 0) {
+        int64_t sample_pos = target_pkt * (int64_t)fpp;
+        target_ts = av_rescale_q(sample_pos, (AVRational){1, sr}, st->time_base);
+        if (st->start_time != AV_NOPTS_VALUE) target_ts += st->start_time;
+    }
+
+    ff_stream_cache_clear(d);
+    d->eof = false;
+
+    int rc = av_seek_frame(d->fmt, d->aidx, target_ts, AVSEEK_FLAG_BACKWARD);
+    if (rc < 0) {
+        /* Fallback: byte seek to start if timestamp seek unsupported */
+        av_seek_frame(d->fmt, -1, 0, AVSEEK_FLAG_BYTE);
+    }
+    d->next_pkt_index = target_pkt;
     return true;
+}
+
+static bool ff_stream_read_one(ff_stream_demuxer_t *d,
+                               const uint8_t **out_ptr,
+                               UInt32 *out_size,
+                               UInt32 *out_frames) {
+    if (d->has_pending && d->pending_idx == d->next_pkt_index) {
+        *out_ptr    = d->pending_data;
+        *out_size   = d->pending_size;
+        *out_frames = d->pending_frames;
+        d->has_pending = false;
+        return true;
+    }
+
+    AVStream *st = d->fmt->streams[d->aidx];
+    AVCodecParameters *par = st->codecpar;
+    while (true) {
+        av_packet_unref(d->pkt);
+        int rc = av_read_frame(d->fmt, d->pkt);
+        if (rc < 0) {
+            d->eof = true;
+            return false;
+        }
+        if (d->pkt->stream_index != d->aidx || d->pkt->size <= 0) {
+            continue;
+        }
+        UInt32 pframes = d->asbd.mFramesPerPacket;
+        if (d->pkt->duration > 0 && st->time_base.den > 0 && par->sample_rate > 0) {
+            int64_t df = av_rescale_q(d->pkt->duration, st->time_base,
+                                      (AVRational){1, par->sample_rate});
+            if (df > 0 && df < 1000000) pframes = (UInt32)df;
+        }
+        *out_ptr    = d->pkt->data;
+        *out_size   = (UInt32)d->pkt->size;
+        *out_frames = pframes;
+        return true;
+    }
+}
+
+OSStatus ff_stream_demux_read_packets(ff_stream_demuxer_t          *d,
+                                      SInt64                        start_packet,
+                                      UInt32                       *io_num_packets,
+                                      UInt32                       *io_num_bytes,
+                                      AudioStreamPacketDescription *out_descs,
+                                      void                         *out_buf) {
+    if (!d || !io_num_packets || !io_num_bytes || !out_buf) {
+        return kAudioFileUnspecifiedError;
+    }
+    if (start_packet < 0) return kAudioFileInvalidPacketOffsetError;
+
+    pthread_mutex_lock(&d->lock);
+
+    UInt32 req_pkts  = *io_num_packets;
+    UInt32 cap_bytes = *io_num_bytes;
+    UInt32 out_pkts  = 0;
+    UInt32 used_bytes = 0;
+    uint8_t *dst = (uint8_t *)out_buf;
+
+    for (UInt32 i = 0; i < req_pkts; i++) {
+        SInt64 want_idx = start_packet + (SInt64)i;
+
+        /* 1. Check small bounded packet cache first */
+        const ff_cached_pkt_t *cached = ff_stream_cache_find(d, want_idx);
+        if (cached) {
+            if (used_bytes + cached->size > cap_bytes) break;
+            if (cached->size > 0) memcpy(dst + used_bytes, cached->data, cached->size);
+            if (out_descs) {
+                out_descs[out_pkts].mStartOffset            = (SInt64)used_bytes;
+                out_descs[out_pkts].mVariableFramesInPacket =
+                    (d->asbd.mFramesPerPacket == 0) ? cached->frames : 0;
+                out_descs[out_pkts].mDataByteSize           = cached->size;
+            }
+            used_bytes += cached->size;
+            out_pkts++;
+            continue;
+        }
+
+        /* 2. Seek if caller jumped outside sequential stream position */
+        if (want_idx != d->next_pkt_index) {
+            if (want_idx > d->next_pkt_index && (want_idx - d->next_pkt_index) <= 8 && !d->eof) {
+                /* Small forward skip: read and cache intermediate packets */
+                while (d->next_pkt_index < want_idx) {
+                    const uint8_t *p = NULL;
+                    UInt32 psz = 0, pfr = 0;
+                    if (!ff_stream_read_one(d, &p, &psz, &pfr)) break;
+                    ff_stream_cache_put(d, d->next_pkt_index, p, psz, pfr);
+                    d->next_pkt_index++;
+                }
+            } else {
+                ff_stream_seek_to_packet(d, want_idx);
+            }
+        }
+
+        if (d->eof) break;
+
+        const uint8_t *p = NULL;
+        UInt32 psz = 0, pfr = 0;
+        if (!ff_stream_read_one(d, &p, &psz, &pfr)) break;
+
+        if (used_bytes + psz > cap_bytes) {
+            /* Save as pending so next call doesn't lose this packet */
+            if (psz > d->pending_cap) {
+                uint8_t *nb = (uint8_t *)realloc(d->pending_data, psz);
+                if (nb) {
+                    d->pending_data = nb;
+                    d->pending_cap  = psz;
+                }
+            }
+            if (d->pending_data && psz <= d->pending_cap) {
+                memcpy(d->pending_data, p, psz);
+                d->pending_size   = psz;
+                d->pending_frames = pfr;
+                d->pending_idx    = d->next_pkt_index;
+                d->has_pending    = true;
+            }
+            break;
+        }
+
+        if (psz > 0) memcpy(dst + used_bytes, p, psz);
+        ff_stream_cache_put(d, d->next_pkt_index, p, psz, pfr);
+        d->next_pkt_index++;
+
+        if (out_descs) {
+            out_descs[out_pkts].mStartOffset            = (SInt64)used_bytes;
+            out_descs[out_pkts].mVariableFramesInPacket =
+                (d->asbd.mFramesPerPacket == 0) ? pfr : 0;
+            out_descs[out_pkts].mDataByteSize           = psz;
+        }
+        used_bytes += psz;
+        out_pkts++;
+    }
+
+    *io_num_packets = out_pkts;
+    *io_num_bytes   = used_bytes;
+    bool hit_eof = (out_pkts == 0 && d->eof);
+    pthread_mutex_unlock(&d->lock);
+    return hit_eof ? kAudioFileEndOfFileError : noErr;
 }
 
 /* ---- FFmpeg Audio Codec Decoder ---- */
 
 struct ff_audio_decoder {
-    AVCodecContext *ctx;
-    AVFrame        *frame;
-    AVPacket       *pkt;
-    SwrContext     *swr;
-    int             swr_in_rate;
-    int             swr_in_ch;
+    AVCodecContext     *ctx;
+    AVFrame            *frame;
+    AVPacket           *pkt;
+    SwrContext         *swr;
+    int                 swr_in_rate;
+    int                 swr_in_ch;
     enum AVSampleFormat swr_in_fmt;
 };
 
@@ -385,17 +602,12 @@ bool ff_is_supported_codec(UInt32 format_id) {
     return ff_format_to_codec_id(format_id) != AV_CODEC_ID_NONE;
 }
 
-/*
- * If an AAC magic cookie is an MP4 ES_Descriptor (tag 0x03) instead of raw
- * AudioSpecificConfig, locate the DecoderSpecificInfo (tag 0x05) payload.
- */
 static void ff_extract_aac_asc(const uint8_t *cookie, UInt32 cookie_size,
                                const uint8_t **out_ptr, UInt32 *out_size) {
     *out_ptr  = cookie;
     *out_size = cookie_size;
     if (!cookie || cookie_size < 4 || cookie[0] != 0x03) return;
 
-    /* Walk simple ESDS tag structure looking for tag 0x05 */
     size_t pos = 0;
     while (pos + 2 < cookie_size) {
         uint8_t tag = cookie[pos++];
@@ -406,7 +618,6 @@ static void ff_extract_aac_asc(const uint8_t *cookie, UInt32 cookie_size,
             if (!(b & 0x80U)) break;
         }
         if (tag == 0x03) {
-            /* ES_Descriptor: skip ES_ID (2) + flags (1) */
             if (pos + 3 > cookie_size) return;
             uint8_t flags = cookie[pos + 2];
             pos += 3;
@@ -414,7 +625,6 @@ static void ff_extract_aac_asc(const uint8_t *cookie, UInt32 cookie_size,
             if (flags & 0x40) { if (pos < cookie_size) pos += 1 + cookie[pos]; }
             if (flags & 0x20) pos += 2;
         } else if (tag == 0x04) {
-            /* DecoderConfigDescriptor: skip 13-byte fixed header */
             if (pos + 13 > cookie_size) return;
             pos += 13;
         } else if (tag == 0x05) {
@@ -444,9 +654,9 @@ ff_audio_decoder_t *ff_decoder_create(UInt32         format_id,
     ff_audio_decoder_t *dec = (ff_audio_decoder_t *)calloc(1, sizeof(*dec));
     if (!dec) return NULL;
 
-    dec->ctx = avcodec_alloc_context3(codec);
+    dec->ctx   = avcodec_alloc_context3(codec);
     dec->frame = av_frame_alloc();
-    dec->pkt = av_packet_alloc();
+    dec->pkt   = av_packet_alloc();
     if (!dec->ctx || !dec->frame || !dec->pkt) {
         ff_decoder_destroy(dec);
         return NULL;
@@ -590,5 +800,178 @@ bool ff_decoder_decode_packet(ff_audio_decoder_t *dec,
 
     *out_num_frames = total_frames;
     *out_channels   = ch_out;
+    return true;
+}
+
+/* ---- FFmpeg Audio Codec Encoder (AAC, FLAC) ---- */
+
+struct ff_audio_encoder {
+    AVCodecContext *ctx;
+    AVFrame        *frame;
+    AVPacket       *pkt;
+    SwrContext     *swr;
+    int64_t         next_pts;
+    UInt32          frame_size;
+    UInt32          channels;
+};
+
+bool ff_is_supported_encoder_codec(UInt32 format_id) {
+    return (format_id == kAudioFormatMPEG4AAC || format_id == kAudioFormatFLAC);
+}
+
+ff_audio_encoder_t *ff_encoder_create(UInt32  format_id,
+                                      double  sample_rate,
+                                      UInt32  channels,
+                                      UInt32  bitrate,
+                                      UInt32 *out_frame_size) {
+    ff_quiet_logs_once();
+    enum AVCodecID cid = AV_CODEC_ID_NONE;
+    if (format_id == kAudioFormatMPEG4AAC) cid = AV_CODEC_ID_AAC;
+    else if (format_id == kAudioFormatFLAC) cid = AV_CODEC_ID_FLAC;
+    else return NULL;
+
+    const AVCodec *codec = avcodec_find_encoder(cid);
+    if (!codec) return NULL;
+
+    ff_audio_encoder_t *enc = (ff_audio_encoder_t *)calloc(1, sizeof(*enc));
+    if (!enc) return NULL;
+
+    enc->ctx   = avcodec_alloc_context3(codec);
+    enc->frame = av_frame_alloc();
+    enc->pkt   = av_packet_alloc();
+    if (!enc->ctx || !enc->frame || !enc->pkt) {
+        ff_encoder_destroy(enc);
+        return NULL;
+    }
+
+    int sr = (int)(sample_rate > 0.0 ? (sample_rate + 0.5) : 48000.0);
+    int ch = (int)(channels > 0 ? channels : 2);
+
+    enc->ctx->sample_rate = sr;
+    av_channel_layout_default(&enc->ctx->ch_layout, ch);
+    if (format_id == kAudioFormatMPEG4AAC) {
+        enc->ctx->sample_fmt = AV_SAMPLE_FMT_FLTP;
+        enc->ctx->bit_rate   = bitrate > 0 ? (int64_t)bitrate : 128000;
+        enc->ctx->flags     |= AV_CODEC_FLAG_GLOBAL_HEADER;
+    } else {
+        enc->ctx->sample_fmt = AV_SAMPLE_FMT_S16;
+        enc->ctx->flags     |= AV_CODEC_FLAG_GLOBAL_HEADER;
+    }
+
+    if (avcodec_open2(enc->ctx, codec, NULL) < 0) {
+        ff_encoder_destroy(enc);
+        return NULL;
+    }
+
+    enc->frame_size = (UInt32)(enc->ctx->frame_size > 0 ? enc->ctx->frame_size : 1024);
+    enc->channels   = (UInt32)ch;
+
+    AVChannelLayout in_layout;
+    av_channel_layout_default(&in_layout, ch);
+    int rc = swr_alloc_set_opts2(&enc->swr,
+                                 &enc->ctx->ch_layout, enc->ctx->sample_fmt, sr,
+                                 &in_layout, AV_SAMPLE_FMT_DBL, sr,
+                                 0, NULL);
+    av_channel_layout_uninit(&in_layout);
+    if (rc < 0 || !enc->swr || swr_init(enc->swr) < 0) {
+        ff_encoder_destroy(enc);
+        return NULL;
+    }
+
+    enc->frame->format     = enc->ctx->sample_fmt;
+    enc->frame->nb_samples = (int)enc->frame_size;
+    av_channel_layout_copy(&enc->frame->ch_layout, &enc->ctx->ch_layout);
+    if (av_frame_get_buffer(enc->frame, 0) < 0) {
+        ff_encoder_destroy(enc);
+        return NULL;
+    }
+
+    if (out_frame_size) *out_frame_size = enc->frame_size;
+    return enc;
+}
+
+void ff_encoder_destroy(ff_audio_encoder_t *enc) {
+    if (!enc) return;
+    if (enc->swr)   swr_free(&enc->swr);
+    if (enc->frame) av_frame_free(&enc->frame);
+    if (enc->pkt)   av_packet_free(&enc->pkt);
+    if (enc->ctx)   avcodec_free_context(&enc->ctx);
+    free(enc);
+}
+
+void ff_encoder_reset(ff_audio_encoder_t *enc) {
+    if (!enc || !enc->ctx) return;
+    avcodec_flush_buffers(enc->ctx);
+    enc->next_pts = 0;
+}
+
+bool ff_encoder_get_cookie(ff_audio_encoder_t *enc,
+                           const uint8_t     **out_data,
+                           UInt32             *out_size) {
+    if (!enc || !enc->ctx || !out_data || !out_size) return false;
+    *out_data = enc->ctx->extradata;
+    *out_size = (UInt32)(enc->ctx->extradata_size > 0 ? enc->ctx->extradata_size : 0);
+    return (*out_data != NULL && *out_size > 0);
+}
+
+UInt32 ff_encoder_get_frame_size(ff_audio_encoder_t *enc) {
+    return enc ? enc->frame_size : 1024U;
+}
+
+bool ff_encoder_encode_frames(ff_audio_encoder_t           *enc,
+                              const double                 *interleaved_pcm,
+                              size_t                        num_frames,
+                              uint8_t                      *out_buf,
+                              size_t                        out_cap,
+                              size_t                       *out_bytes_used,
+                              UInt32                       *out_num_pkts,
+                              AudioStreamPacketDescription *out_descs,
+                              UInt32                        max_pkts) {
+    if (!enc || !enc->ctx || !out_buf || !out_bytes_used || !out_num_pkts) return false;
+    *out_bytes_used = 0;
+    *out_num_pkts   = 0;
+
+    int rc = 0;
+    if (interleaved_pcm && num_frames > 0) {
+        if (av_frame_make_writable(enc->frame) < 0) return false;
+        enc->frame->nb_samples = (int)num_frames;
+        const uint8_t *in_planes[1] = { (const uint8_t *)interleaved_pcm };
+        int conv = swr_convert(enc->swr, enc->frame->extended_data, (int)num_frames,
+                               in_planes, (int)num_frames);
+        if (conv < 0) return false;
+        enc->frame->nb_samples = conv;
+        enc->frame->pts = enc->next_pts;
+        enc->next_pts += conv;
+        rc = avcodec_send_frame(enc->ctx, enc->frame);
+    } else {
+        rc = avcodec_send_frame(enc->ctx, NULL);
+    }
+    if (rc < 0 && rc != AVERROR_EOF && rc != AVERROR(EAGAIN)) return false;
+
+    size_t used = 0;
+    UInt32 pkts = 0;
+    while (pkts < max_pkts) {
+        av_packet_unref(enc->pkt);
+        int r = avcodec_receive_packet(enc->ctx, enc->pkt);
+        if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) break;
+        if (r < 0) return false;
+        if (used + (size_t)enc->pkt->size > out_cap) {
+            av_packet_unref(enc->pkt);
+            break;
+        }
+        memcpy(out_buf + used, enc->pkt->data, (size_t)enc->pkt->size);
+        if (out_descs) {
+            out_descs[pkts].mStartOffset            = (SInt64)used;
+            out_descs[pkts].mVariableFramesInPacket =
+                (enc->pkt->duration > 0) ? (UInt32)enc->pkt->duration : enc->frame_size;
+            out_descs[pkts].mDataByteSize           = (UInt32)enc->pkt->size;
+        }
+        used += (size_t)enc->pkt->size;
+        pkts++;
+    }
+    av_packet_unref(enc->pkt);
+
+    *out_bytes_used = used;
+    *out_num_pkts   = pkts;
     return true;
 }

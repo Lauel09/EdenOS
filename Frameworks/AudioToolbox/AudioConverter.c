@@ -1,36 +1,41 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * AudioConverter.c -- Clean-room LPCM converter, channel mapper,
- * polyphase windowed-sinc / linear sample-rate resampler, and ALAC decoder
- * behind AudioConverterFillComplexBuffer.
+ * AudioConverter.c -- Upstream-backed LPCM converter, channel mapper,
+ * sample-rate converter (speexdsp for RT/medium/low + libsamplerate for
+ * High/Max quality), and compressed codec bridge (libopus, AAC, FLAC, ALAC).
  */
 
 #include "AudioToolbox.h"
 #include "ALACDecoder.h"
 #include "FFmpegBridge.h"
 
+#include <opus/opus.h>
+#include <samplerate.h>
+#include <speex/speex_resampler.h>
+
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
-#ifndef M_PI
-#define M_PI 3.14159265358979323846
-#endif
-
-#define AC_MAX_CHANNELS 8U
-#define AC_SINC_RADIUS  4  /* 8-tap Lanczos windowed sinc */
+#define AC_MAX_CHANNELS       8U
+#define AC_PREALLOC_FIFO_FR   16384U
+#define AC_PREALLOC_SRC_OUT   8192U
+#define AC_OPUS_MAX_FRAME_FR  5760U
 
 struct OpaqueAudioConverter {
     AudioStreamBasicDescription src;
     AudioStreamBasicDescription dst;
 
     UInt32   src_quality;
+    UInt32   src_complexity;
+    UInt32   encode_bitrate;
     SInt32  *channel_map;
     UInt32   channel_map_len;
 
     uint8_t *magic_cookie;
     UInt32   magic_cookie_size;
 
+    /* ALAC decode / encode */
     bool           is_alac;
     alac_decoder_t alac;
     int32_t       *alac_pcm;
@@ -41,17 +46,39 @@ struct OpaqueAudioConverter {
     uint8_t       *alac_enc_pcm;
     size_t         alac_enc_pcm_cap;
 
+    /* Opus decode / encode (upstream libopus) */
+    bool           is_opus_decode;
+    bool           is_opus_encode;
+    OpusDecoder   *opus_dec;
+    OpusEncoder   *opus_enc;
+    float         *opus_pcm;
+    size_t         opus_pcm_cap;
+
+    /* FFmpeg decode / encode (AAC, FLAC, MP3/MP2/MP1) */
     bool                is_ff_decode;
     ff_audio_decoder_t *ff_dec;
     bool                ff_flushed;
     double             *ff_tmp_buf;
     size_t              ff_tmp_cap;
 
-    /* Normalized double FIFO in source sample rate, channel-mapped to dst channels */
-    double  *fifo;
+    bool                is_ff_encode;
+    ff_audio_encoder_t *ff_enc;
+    bool                ff_enc_flushed;
+    double             *ff_enc_pcm;
+    size_t              ff_enc_pcm_cap;
+
+    /* Upstream SRC engines (speexdsp for RT/Med/Low, libsamplerate for High/Max) */
+    bool                 need_src;
+    bool                 use_libsamplerate;
+    SpeexResamplerState *speex_src;
+    SRC_STATE           *lsr_src;
+    float               *src_out_buf;
+    size_t               src_out_cap; /* in frames */
+
+    /* Pre-allocated normalized float FIFO in source sample rate, channel-mapped to dst channels */
+    float   *fifo;
     size_t   fifo_frames;
     size_t   fifo_cap;
-    double   resample_pos;
     bool     eof_reached;
 };
 
@@ -198,28 +225,80 @@ static UInt32 lpcm_sample_stride(const AudioStreamBasicDescription *fmt) {
     return (fmt->mBitsPerChannel + 7U) / 8U;
 }
 
-/* ---- FIFO management ---- */
+/* ---- Upstream Resampler Setup (speexdsp + libsamplerate) ---- */
+
+static void ac_src_teardown(struct OpaqueAudioConverter *ac) {
+    if (ac->speex_src) {
+        speex_resampler_destroy(ac->speex_src);
+        ac->speex_src = NULL;
+    }
+    if (ac->lsr_src) {
+        src_delete(ac->lsr_src);
+        ac->lsr_src = NULL;
+    }
+}
+
+static bool ac_src_configure(struct OpaqueAudioConverter *ac) {
+    ac_src_teardown(ac);
+    ac->need_src = (fabs(ac->src.mSampleRate - ac->dst.mSampleRate) >= 1e-6);
+    if (!ac->need_src) return true;
+
+    UInt32 out_ch = ac->dst.mChannelsPerFrame;
+    ac->use_libsamplerate = (ac->src_quality >= kAudioConverterQuality_High) ||
+                            (ac->src_complexity == kAudioConverterSampleRateConverterComplexity_Mastering);
+
+    if (ac->use_libsamplerate) {
+        int conv_type = (ac->src_quality >= kAudioConverterQuality_Max ||
+                         ac->src_complexity == kAudioConverterSampleRateConverterComplexity_Mastering)
+                        ? SRC_SINC_BEST_QUALITY
+                        : SRC_SINC_MEDIUM_QUALITY;
+        int err = 0;
+        ac->lsr_src = src_new(conv_type, (int)out_ch, &err);
+        if (!ac->lsr_src || err != 0) return false;
+    } else {
+        int spx_q = 9; /* RT high stopband attenuation (>95 dB) */
+        if (ac->src_quality <= kAudioConverterQuality_Min) spx_q = 4;
+        else if (ac->src_quality <= kAudioConverterQuality_Low) spx_q = 7;
+        else spx_q = 9;
+        int err = 0;
+        ac->speex_src = speex_resampler_init(out_ch,
+                                             (spx_uint32_t)(ac->src.mSampleRate + 0.5),
+                                             (spx_uint32_t)(ac->dst.mSampleRate + 0.5),
+                                             spx_q, &err);
+        if (!ac->speex_src || err != RESAMPLER_ERR_SUCCESS) return false;
+        speex_resampler_skip_zeros(ac->speex_src);
+    }
+
+    if (!ac->src_out_buf) {
+        ac->src_out_cap = AC_PREALLOC_SRC_OUT;
+        ac->src_out_buf = (float *)calloc(ac->src_out_cap * out_ch, sizeof(float));
+        if (!ac->src_out_buf) return false;
+    }
+    return true;
+}
+
+/* ---- FIFO management (pre-allocated for RT safety) ---- */
 
 static bool ac_fifo_reserve(struct OpaqueAudioConverter *ac, size_t add_frames) {
     UInt32 out_ch = ac->dst.mChannelsPerFrame;
     size_t need = ac->fifo_frames + add_frames;
     if (need <= ac->fifo_cap) return true;
-    size_t ncap = ac->fifo_cap ? ac->fifo_cap * 2 : 1024;
+    size_t ncap = ac->fifo_cap ? ac->fifo_cap * 2 : AC_PREALLOC_FIFO_FR;
     while (ncap < need) ncap *= 2;
-    double *nf = (double *)realloc(ac->fifo, ncap * out_ch * sizeof(double));
+    float *nf = (float *)realloc(ac->fifo, ncap * out_ch * sizeof(float));
     if (!nf) return false;
     ac->fifo = nf;
     ac->fifo_cap = ncap;
     return true;
 }
 
-static void ac_map_channels(const struct OpaqueAudioConverter *ac,
-                            const double *in_frame, UInt32 in_ch,
-                            double *out_frame, UInt32 out_ch) {
+static void ac_map_channels_f(const struct OpaqueAudioConverter *ac,
+                              const float *in_frame, UInt32 in_ch,
+                              float *out_frame, UInt32 out_ch) {
     if (ac->channel_map && ac->channel_map_len >= out_ch) {
         for (UInt32 oc = 0; oc < out_ch; oc++) {
             SInt32 src_idx = ac->channel_map[oc];
-            out_frame[oc] = (src_idx >= 0 && (UInt32)src_idx < in_ch) ? in_frame[src_idx] : 0.0;
+            out_frame[oc] = (src_idx >= 0 && (UInt32)src_idx < in_ch) ? in_frame[src_idx] : 0.0f;
         }
         return;
     }
@@ -228,12 +307,12 @@ static void ac_map_channels(const struct OpaqueAudioConverter *ac,
     } else if (in_ch == 1) {
         for (UInt32 c = 0; c < out_ch; c++) out_frame[c] = in_frame[0];
     } else if (out_ch == 1) {
-        double sum = 0.0;
+        float sum = 0.0f;
         for (UInt32 c = 0; c < in_ch; c++) sum += in_frame[c];
-        out_frame[0] = sum / (double)in_ch;
+        out_frame[0] = sum / (float)in_ch;
     } else {
         for (UInt32 c = 0; c < out_ch; c++) {
-            out_frame[c] = (c < in_ch) ? in_frame[c] : 0.0;
+            out_frame[c] = (c < in_ch) ? in_frame[c] : 0.0f;
         }
     }
 }
@@ -249,7 +328,7 @@ static bool ac_append_lpcm_abl(struct OpaqueAudioConverter *ac,
     bool non_inter = (ac->src.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
     UInt32 stride = lpcm_sample_stride(&ac->src);
 
-    double tmp_in[AC_MAX_CHANNELS];
+    float tmp_in[AC_MAX_CHANNELS];
     for (UInt32 f = 0; f < num_frames; f++) {
         for (UInt32 c = 0; c < in_ch; c++) {
             const uint8_t *sp = NULL;
@@ -262,10 +341,10 @@ static bool ac_append_lpcm_abl(struct OpaqueAudioConverter *ac,
                     sp = (const uint8_t *)abl->mBuffers[0].mData + (size_t)(f * in_ch + c) * stride;
                 }
             }
-            tmp_in[c] = sp ? lpcm_read_sample(sp, &ac->src) : 0.0;
+            tmp_in[c] = sp ? (float)lpcm_read_sample(sp, &ac->src) : 0.0f;
         }
-        ac_map_channels(ac, tmp_in, in_ch,
-                        ac->fifo + (ac->fifo_frames + f) * out_ch, out_ch);
+        ac_map_channels_f(ac, tmp_in, in_ch,
+                          ac->fifo + (ac->fifo_frames + f) * out_ch, out_ch);
     }
     ac->fifo_frames += num_frames;
     return true;
@@ -294,16 +373,35 @@ static bool ac_append_alac_packet(struct OpaqueAudioConverter *ac,
 
     double scale = (double)(1ULL << (ac->alac.cfg.bit_depth - 1U));
     UInt32 out_ch = ac->dst.mChannelsPerFrame;
-    double tmp_in[AC_MAX_CHANNELS];
+    float tmp_in[AC_MAX_CHANNELS];
 
     for (uint32_t f = 0; f < decoded; f++) {
         for (uint32_t c = 0; c < in_ch; c++) {
-            tmp_in[c] = (double)ac->alac_pcm[f * in_ch + c] / scale;
+            tmp_in[c] = (float)((double)ac->alac_pcm[f * in_ch + c] / scale);
         }
-        ac_map_channels(ac, tmp_in, in_ch,
-                        ac->fifo + (ac->fifo_frames + f) * out_ch, out_ch);
+        ac_map_channels_f(ac, tmp_in, in_ch,
+                          ac->fifo + (ac->fifo_frames + f) * out_ch, out_ch);
     }
     ac->fifo_frames += decoded;
+    return true;
+}
+
+static bool ac_append_opus_packet(struct OpaqueAudioConverter *ac,
+                                  const uint8_t *pkt, size_t pkt_len) {
+    if (!ac->opus_dec) return false;
+    UInt32 in_ch = ac->src.mChannelsPerFrame;
+    int decoded = opus_decode_float(ac->opus_dec, pkt, (opus_int32)pkt_len,
+                                    ac->opus_pcm, (int)AC_OPUS_MAX_FRAME_FR, 0);
+    if (decoded < 0) return false;
+    if (decoded == 0) return true;
+    if (!ac_fifo_reserve(ac, (size_t)decoded)) return false;
+
+    UInt32 out_ch = ac->dst.mChannelsPerFrame;
+    for (int f = 0; f < decoded; f++) {
+        ac_map_channels_f(ac, ac->opus_pcm + (size_t)f * in_ch, in_ch,
+                          ac->fifo + (ac->fifo_frames + (size_t)f) * out_ch, out_ch);
+    }
+    ac->fifo_frames += (size_t)decoded;
     return true;
 }
 
@@ -327,27 +425,22 @@ static bool ac_append_ff_packet(struct OpaqueAudioConverter *ac,
     if (!ac_fifo_reserve(ac, decoded)) return false;
 
     UInt32 out_ch = ac->dst.mChannelsPerFrame;
+    float tmp_in[AC_MAX_CHANNELS];
     for (size_t f = 0; f < decoded; f++) {
-        ac_map_channels(ac, ac->ff_tmp_buf + f * in_ch, in_ch,
-                        ac->fifo + (ac->fifo_frames + f) * out_ch, out_ch);
+        for (UInt32 c = 0; c < in_ch; c++) {
+            tmp_in[c] = (float)ac->ff_tmp_buf[f * in_ch + c];
+        }
+        ac_map_channels_f(ac, tmp_in, in_ch,
+                          ac->fifo + (ac->fifo_frames + f) * out_ch, out_ch);
     }
     ac->fifo_frames += decoded;
     return true;
 }
 
-/* ---- Output writer (LPCM + Lanczos/linear resampler) ---- */
-
-static double lanczos_sinc(double x, double a) {
-    if (fabs(x) < 1e-12) return 1.0;
-    if (fabs(x) >= a) return 0.0;
-    double px = M_PI * x;
-    return (sin(px) / px) * (sin(px / a) / (px / a));
-}
-
-static void ac_write_output_frame(const AudioStreamBasicDescription *dst,
-                                  AudioBufferList *out_abl,
-                                  UInt32 frame_idx,
-                                  const double *samples) {
+static void ac_write_output_frame_f(const AudioStreamBasicDescription *dst,
+                                    AudioBufferList *out_abl,
+                                    UInt32 frame_idx,
+                                    const float *samples) {
     UInt32 out_ch  = dst->mChannelsPerFrame;
     bool non_inter = (dst->mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
     UInt32 stride  = lpcm_sample_stride(dst);
@@ -363,7 +456,7 @@ static void ac_write_output_frame(const AudioStreamBasicDescription *dst,
                 dp = (uint8_t *)out_abl->mBuffers[0].mData + (size_t)(frame_idx * out_ch + c) * stride;
             }
         }
-        if (dp) lpcm_write_sample(dp, dst, samples[c]);
+        if (dp) lpcm_write_sample(dp, dst, (double)samples[c]);
     }
 }
 
@@ -379,12 +472,16 @@ OSStatus AudioConverterNew(const AudioStreamBasicDescription *inSourceFormat,
 
     bool src_lpcm = (inSourceFormat->mFormatID == kAudioFormatLinearPCM);
     bool src_alac = (inSourceFormat->mFormatID == kAudioFormatAppleLossless);
-    bool src_ff   = ff_is_supported_codec(inSourceFormat->mFormatID);
+    bool src_opus = (inSourceFormat->mFormatID == kAudioFormatOpus);
+    bool src_ff   = !src_opus && ff_is_supported_codec(inSourceFormat->mFormatID);
+
     bool dst_lpcm = (inDestinationFormat->mFormatID == kAudioFormatLinearPCM);
     bool dst_alac = (inDestinationFormat->mFormatID == kAudioFormatAppleLossless);
+    bool dst_opus = (inDestinationFormat->mFormatID == kAudioFormatOpus);
+    bool dst_ff   = ff_is_supported_encoder_codec(inDestinationFormat->mFormatID);
 
-    bool valid_pair = (dst_lpcm && (src_lpcm || src_alac || src_ff)) ||
-                      (src_lpcm && dst_alac);
+    bool valid_pair = (dst_lpcm && (src_lpcm || src_alac || src_opus || src_ff)) ||
+                      (src_lpcm && (dst_alac || dst_opus || dst_ff));
     if (!valid_pair) {
         return kAudioConverterErr_FormatNotSupported;
     }
@@ -401,10 +498,63 @@ OSStatus AudioConverterNew(const AudioStreamBasicDescription *inSourceFormat,
 
     ac->src            = *inSourceFormat;
     ac->dst            = *inDestinationFormat;
-    ac->src_quality    = kAudioConverterQuality_High;
+    ac->src_quality    = kAudioConverterQuality_Medium; /* RT speexdsp default; High/Max -> libsamplerate */
+    ac->src_complexity = kAudioConverterSampleRateConverterComplexity_Normal;
+    ac->encode_bitrate = 128000U;
     ac->is_alac        = src_alac;
     ac->is_alac_encode = dst_alac;
+    ac->is_opus_decode = src_opus;
+    ac->is_opus_encode = dst_opus;
     ac->is_ff_decode   = src_ff;
+    ac->is_ff_encode   = dst_ff;
+
+    if (dst_lpcm) {
+        ac->fifo_cap = AC_PREALLOC_FIFO_FR;
+        ac->fifo = (float *)calloc(ac->fifo_cap * ac->dst.mChannelsPerFrame, sizeof(float));
+        if (!ac->fifo) { free(ac); return kAudioConverterErr_UnspecifiedError; }
+        if (!ac_src_configure(ac)) {
+            AudioConverterDispose(ac);
+            return kAudioConverterErr_FormatNotSupported;
+        }
+    }
+
+    if (src_opus) {
+        int sr = (int)(ac->src.mSampleRate + 0.5);
+        int ch = (int)ac->src.mChannelsPerFrame;
+        int err = OPUS_OK;
+        ac->opus_dec = opus_decoder_create(sr, ch, &err);
+        if (!ac->opus_dec || err != OPUS_OK) {
+            AudioConverterDispose(ac);
+            return kAudioConverterErr_FormatNotSupported;
+        }
+        ac->opus_pcm_cap = (size_t)AC_OPUS_MAX_FRAME_FR * (size_t)ch;
+        ac->opus_pcm = (float *)calloc(ac->opus_pcm_cap, sizeof(float));
+        if (!ac->opus_pcm) {
+            AudioConverterDispose(ac);
+            return kAudioConverterErr_UnspecifiedError;
+        }
+    }
+
+    if (dst_opus) {
+        int sr = (int)(ac->dst.mSampleRate + 0.5);
+        int ch = (int)ac->dst.mChannelsPerFrame;
+        int err = OPUS_OK;
+        ac->opus_enc = opus_encoder_create(sr, ch, OPUS_APPLICATION_AUDIO, &err);
+        if (!ac->opus_enc || err != OPUS_OK) {
+            AudioConverterDispose(ac);
+            return kAudioConverterErr_FormatNotSupported;
+        }
+        opus_encoder_ctl(ac->opus_enc, OPUS_SET_BITRATE(ac->encode_bitrate));
+        if (ac->dst.mFramesPerPacket == 0) {
+            ac->dst.mFramesPerPacket = (UInt32)((sr * 20) / 1000); /* 20 ms */
+        }
+        ac->opus_pcm_cap = (size_t)ac->dst.mFramesPerPacket * (size_t)ch;
+        ac->opus_pcm = (float *)calloc(ac->opus_pcm_cap, sizeof(float));
+        if (!ac->opus_pcm) {
+            AudioConverterDispose(ac);
+            return kAudioConverterErr_UnspecifiedError;
+        }
+    }
 
     if (dst_alac) {
         uint32_t flen = inDestinationFormat->mFramesPerPacket ? inDestinationFormat->mFramesPerPacket : 4096U;
@@ -414,10 +564,29 @@ OSStatus AudioConverterNew(const AudioStreamBasicDescription *inSourceFormat,
                                (uint32_t)(inDestinationFormat->mSampleRate + 0.5),
                                inDestinationFormat->mChannelsPerFrame,
                                bits, flen)) {
-            free(ac);
+            AudioConverterDispose(ac);
             return kAudioConverterErr_FormatNotSupported;
         }
         ac->dst.mFramesPerPacket = flen;
+    }
+
+    if (dst_ff) {
+        UInt32 flen = 0;
+        ac->ff_enc = ff_encoder_create(inDestinationFormat->mFormatID,
+                                       inDestinationFormat->mSampleRate,
+                                       inDestinationFormat->mChannelsPerFrame,
+                                       ac->encode_bitrate, &flen);
+        if (!ac->ff_enc) {
+            AudioConverterDispose(ac);
+            return kAudioConverterErr_FormatNotSupported;
+        }
+        ac->dst.mFramesPerPacket = flen;
+        ac->ff_enc_pcm_cap = (size_t)flen * (size_t)ac->dst.mChannelsPerFrame;
+        ac->ff_enc_pcm = (double *)calloc(ac->ff_enc_pcm_cap, sizeof(double));
+        if (!ac->ff_enc_pcm) {
+            AudioConverterDispose(ac);
+            return kAudioConverterErr_UnspecifiedError;
+        }
     }
 
     *outAudioConverter = ac;
@@ -427,12 +596,19 @@ OSStatus AudioConverterNew(const AudioStreamBasicDescription *inSourceFormat,
 OSStatus AudioConverterDispose(AudioConverterRef inAudioConverter) {
     if (!inAudioConverter) return kAudioConverterErr_UnspecifiedError;
     struct OpaqueAudioConverter *ac = inAudioConverter;
+    ac_src_teardown(ac);
+    free(ac->src_out_buf);
     alac_decoder_free(&ac->alac);
     free(ac->alac_pcm);
     alac_encoder_free(&ac->alac_enc);
     free(ac->alac_enc_pcm);
+    if (ac->opus_dec) opus_decoder_destroy(ac->opus_dec);
+    if (ac->opus_enc) opus_encoder_destroy(ac->opus_enc);
+    free(ac->opus_pcm);
     ff_decoder_destroy(ac->ff_dec);
     free(ac->ff_tmp_buf);
+    ff_encoder_destroy(ac->ff_enc);
+    free(ac->ff_enc_pcm);
     free(ac->magic_cookie);
     free(ac->channel_map);
     free(ac->fifo);
@@ -443,11 +619,16 @@ OSStatus AudioConverterDispose(AudioConverterRef inAudioConverter) {
 OSStatus AudioConverterReset(AudioConverterRef inAudioConverter) {
     if (!inAudioConverter) return kAudioConverterErr_UnspecifiedError;
     struct OpaqueAudioConverter *ac = inAudioConverter;
-    ac->fifo_frames  = 0;
-    ac->resample_pos = 0.0;
-    ac->eof_reached  = false;
-    ac->ff_flushed   = false;
-    if (ac->ff_dec) ff_decoder_reset(ac->ff_dec);
+    ac->fifo_frames    = 0;
+    ac->eof_reached    = false;
+    ac->ff_flushed     = false;
+    ac->ff_enc_flushed = false;
+    if (ac->speex_src) speex_resampler_reset_mem(ac->speex_src);
+    if (ac->lsr_src)   src_reset(ac->lsr_src);
+    if (ac->opus_dec)  opus_decoder_ctl(ac->opus_dec, OPUS_RESET_STATE);
+    if (ac->opus_enc)  opus_encoder_ctl(ac->opus_enc, OPUS_RESET_STATE);
+    if (ac->ff_dec)    ff_decoder_reset(ac->ff_dec);
+    if (ac->ff_enc)    ff_encoder_reset(ac->ff_enc);
     return noErr;
 }
 
@@ -469,6 +650,8 @@ OSStatus AudioConverterGetPropertyInfo(AudioConverterRef inAudioConverter,
             sz = sizeof(UInt32);
             break;
         case kAudioConverterSampleRateConverterQuality:
+        case kAudioConverterSampleRateConverterComplexity:
+        case kAudioConverterEncodeBitRate:
             sz = sizeof(UInt32);
             wr = 1;
             break;
@@ -480,8 +663,16 @@ OSStatus AudioConverterGetPropertyInfo(AudioConverterRef inAudioConverter,
             wr = 1;
             break;
         case kAudioConverterCompressionMagicCookie:
-            if (!ac->is_alac_encode) return kAudioConverterErr_PropertyNotSupported;
-            sz = alac_encoder_get_magic_cookie_size(&ac->alac_enc);
+            if (ac->is_alac_encode) {
+                sz = alac_encoder_get_magic_cookie_size(&ac->alac_enc);
+            } else if (ac->is_ff_encode && ac->ff_enc) {
+                const uint8_t *cd = NULL;
+                UInt32 csz = 0;
+                if (!ff_encoder_get_cookie(ac->ff_enc, &cd, &csz)) return kAudioConverterErr_PropertyNotSupported;
+                sz = csz;
+            } else {
+                return kAudioConverterErr_PropertyNotSupported;
+            }
             break;
         case kAudioConverterChannelMap:
             sz = ac->channel_map_len * sizeof(SInt32);
@@ -520,6 +711,10 @@ OSStatus AudioConverterGetProperty(AudioConverterRef inAudioConverter,
             if (ac->is_alac_encode) {
                 UInt32 bps = (ac->alac_enc.bit_depth == 16) ? 2U : (ac->alac_enc.bit_depth == 24 || ac->alac_enc.bit_depth == 20) ? 3U : 4U;
                 *(UInt32 *)outPropertyData = ac->alac_enc.frame_length * ac->alac_enc.num_channels * bps + 1024U;
+            } else if (ac->is_opus_encode) {
+                *(UInt32 *)outPropertyData = 4096U;
+            } else if (ac->is_ff_encode) {
+                *(UInt32 *)outPropertyData = 16384U;
             } else {
                 *(UInt32 *)outPropertyData = ac->dst.mBytesPerPacket ? ac->dst.mBytesPerPacket
                                                                      : (ac->dst.mChannelsPerFrame * ((ac->dst.mBitsPerChannel + 7U) / 8U));
@@ -531,9 +726,22 @@ OSStatus AudioConverterGetProperty(AudioConverterRef inAudioConverter,
             *(UInt32 *)outPropertyData = ac->src_quality;
             *ioPropertyDataSize = sizeof(UInt32);
             return noErr;
+        case kAudioConverterSampleRateConverterComplexity:
+            if (*ioPropertyDataSize < sizeof(UInt32)) return kAudioConverterErr_BadPropertySizeError;
+            *(UInt32 *)outPropertyData = ac->src_complexity;
+            *ioPropertyDataSize = sizeof(UInt32);
+            return noErr;
+        case kAudioConverterEncodeBitRate:
+            if (*ioPropertyDataSize < sizeof(UInt32)) return kAudioConverterErr_BadPropertySizeError;
+            *(UInt32 *)outPropertyData = ac->encode_bitrate;
+            *ioPropertyDataSize = sizeof(UInt32);
+            return noErr;
         case kAudioConverterPrimeInfo: {
             if (*ioPropertyDataSize < sizeof(AudioConverterPrimeInfo)) return kAudioConverterErr_BadPropertySizeError;
             AudioConverterPrimeInfo pi = { 0, 0 };
+            if (ac->speex_src) {
+                pi.leadingFrames = (UInt32)speex_resampler_get_output_latency(ac->speex_src);
+            }
             *(AudioConverterPrimeInfo *)outPropertyData = pi;
             *ioPropertyDataSize = sizeof(pi);
             return noErr;
@@ -546,15 +754,26 @@ OSStatus AudioConverterGetProperty(AudioConverterRef inAudioConverter,
             *ioPropertyDataSize = ac->magic_cookie_size;
             return noErr;
         case kAudioConverterCompressionMagicCookie: {
-            if (!ac->is_alac_encode) return kAudioConverterErr_PropertyNotSupported;
-            UInt32 need = alac_encoder_get_magic_cookie_size(&ac->alac_enc);
-            if (*ioPropertyDataSize < need) return kAudioConverterErr_BadPropertySizeError;
-            UInt32 got = *ioPropertyDataSize;
-            if (!alac_encoder_get_magic_cookie(&ac->alac_enc, (uint8_t *)outPropertyData, &got)) {
-                return kAudioConverterErr_UnspecifiedError;
+            if (ac->is_alac_encode) {
+                UInt32 need = alac_encoder_get_magic_cookie_size(&ac->alac_enc);
+                if (*ioPropertyDataSize < need) return kAudioConverterErr_BadPropertySizeError;
+                UInt32 got = *ioPropertyDataSize;
+                if (!alac_encoder_get_magic_cookie(&ac->alac_enc, (uint8_t *)outPropertyData, &got)) {
+                    return kAudioConverterErr_UnspecifiedError;
+                }
+                *ioPropertyDataSize = got;
+                return noErr;
             }
-            *ioPropertyDataSize = got;
-            return noErr;
+            if (ac->is_ff_encode && ac->ff_enc) {
+                const uint8_t *cd = NULL;
+                UInt32 csz = 0;
+                if (!ff_encoder_get_cookie(ac->ff_enc, &cd, &csz)) return kAudioConverterErr_PropertyNotSupported;
+                if (*ioPropertyDataSize < csz) return kAudioConverterErr_BadPropertySizeError;
+                memcpy(outPropertyData, cd, csz);
+                *ioPropertyDataSize = csz;
+                return noErr;
+            }
+            return kAudioConverterErr_PropertyNotSupported;
         }
         case kAudioConverterChannelMap: {
             UInt32 need = ac->channel_map_len * sizeof(SInt32);
@@ -610,6 +829,23 @@ OSStatus AudioConverterSetProperty(AudioConverterRef inAudioConverter,
         case kAudioConverterSampleRateConverterQuality:
             if (inPropertyDataSize < sizeof(UInt32)) return kAudioConverterErr_BadPropertySizeError;
             ac->src_quality = *(const UInt32 *)inPropertyData;
+            if (ac->dst.mFormatID == kAudioFormatLinearPCM) {
+                if (!ac_src_configure(ac)) return kAudioConverterErr_FormatNotSupported;
+            }
+            return noErr;
+        case kAudioConverterSampleRateConverterComplexity:
+            if (inPropertyDataSize < sizeof(UInt32)) return kAudioConverterErr_BadPropertySizeError;
+            ac->src_complexity = *(const UInt32 *)inPropertyData;
+            if (ac->dst.mFormatID == kAudioFormatLinearPCM) {
+                if (!ac_src_configure(ac)) return kAudioConverterErr_FormatNotSupported;
+            }
+            return noErr;
+        case kAudioConverterEncodeBitRate:
+            if (inPropertyDataSize < sizeof(UInt32)) return kAudioConverterErr_BadPropertySizeError;
+            ac->encode_bitrate = *(const UInt32 *)inPropertyData;
+            if (ac->opus_enc) {
+                opus_encoder_ctl(ac->opus_enc, OPUS_SET_BITRATE(ac->encode_bitrate));
+            }
             return noErr;
         default:
             return kAudioConverterErr_PropertyNotSupported;
@@ -654,7 +890,10 @@ OSStatus AudioConverterConvertBuffer(AudioConverterRef inAudioConverter,
         return kAudioConverterErr_UnspecifiedError;
     }
     struct OpaqueAudioConverter *ac = inAudioConverter;
-    if (ac->is_alac || ac->is_alac_encode || ac->is_ff_decode) return kAudioConverterErr_OperationNotSupported;
+    if (ac->is_alac || ac->is_alac_encode || ac->is_opus_decode || ac->is_opus_encode ||
+        ac->is_ff_decode || ac->is_ff_encode) {
+        return kAudioConverterErr_OperationNotSupported;
+    }
 
     UInt32 in_bpf  = ac->src.mBytesPerFrame ? ac->src.mBytesPerFrame
                      : (ac->src.mChannelsPerFrame * ((ac->src.mBitsPerChannel + 7U) / 8U));
@@ -675,6 +914,60 @@ OSStatus AudioConverterConvertBuffer(AudioConverterRef inAudioConverter,
     return st;
 }
 
+/* Helper to pull `need_frames` of LPCM from input callback into interleaved float/double buffer */
+static OSStatus ac_pull_lpcm_for_encode(struct OpaqueAudioConverter *ac,
+                                        AudioConverterComplexInputDataProc inInputDataProc,
+                                        void *inUserData,
+                                        UInt32 need_frames,
+                                        UInt32 dst_ch,
+                                        float *out_f32,
+                                        double *out_f64,
+                                        UInt32 *out_got) {
+    UInt32 got_frames = 0;
+    bool in_non_inter = (ac->src.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
+    UInt32 stride = lpcm_sample_stride(&ac->src);
+
+    while (got_frames < need_frames && !ac->eof_reached) {
+        uint8_t abl_mem[sizeof(AudioBufferList) + AC_MAX_CHANNELS * sizeof(AudioBuffer)];
+        AudioBufferList *in_abl = (AudioBufferList *)abl_mem;
+        in_abl->mNumberBuffers = in_non_inter ? ac->src.mChannelsPerFrame : 1U;
+        for (UInt32 b = 0; b < in_abl->mNumberBuffers; b++) {
+            in_abl->mBuffers[b].mNumberChannels = in_non_inter ? 1U : ac->src.mChannelsPerFrame;
+            in_abl->mBuffers[b].mDataByteSize   = 0;
+            in_abl->mBuffers[b].mData           = NULL;
+        }
+        UInt32 in_pkts = need_frames - got_frames;
+        AudioStreamPacketDescription *pkt_desc = NULL;
+        OSStatus cb_st = inInputDataProc(ac, &in_pkts, in_abl, &pkt_desc, inUserData);
+        if (cb_st != noErr) { *out_got = got_frames; return cb_st; }
+        if (in_pkts == 0) { ac->eof_reached = true; break; }
+        if (in_pkts > need_frames - got_frames) in_pkts = need_frames - got_frames;
+
+        float tmp_in[AC_MAX_CHANNELS], tmp_out[AC_MAX_CHANNELS];
+        for (UInt32 f = 0; f < in_pkts; f++) {
+            for (UInt32 c = 0; c < ac->src.mChannelsPerFrame; c++) {
+                const uint8_t *sp = NULL;
+                if (in_non_inter) {
+                    if (c < in_abl->mNumberBuffers && in_abl->mBuffers[c].mData)
+                        sp = (const uint8_t *)in_abl->mBuffers[c].mData + (size_t)f * stride;
+                } else if (in_abl->mBuffers[0].mData) {
+                    sp = (const uint8_t *)in_abl->mBuffers[0].mData + (size_t)(f * ac->src.mChannelsPerFrame + c) * stride;
+                }
+                tmp_in[c] = sp ? (float)lpcm_read_sample(sp, &ac->src) : 0.0f;
+            }
+            ac_map_channels_f(ac, tmp_in, ac->src.mChannelsPerFrame, tmp_out, dst_ch);
+            for (UInt32 c = 0; c < dst_ch; c++) {
+                if (out_f32) out_f32[(size_t)(got_frames + f) * dst_ch + c] = tmp_out[c];
+                if (out_f64) out_f64[(size_t)(got_frames + f) * dst_ch + c] = (double)tmp_out[c];
+            }
+        }
+        got_frames += in_pkts;
+    }
+
+    *out_got = got_frames;
+    return noErr;
+}
+
 OSStatus AudioConverterFillComplexBuffer(AudioConverterRef inAudioConverter,
                                          AudioConverterComplexInputDataProc inInputDataProc,
                                          void *inInputDataProcUserData,
@@ -689,6 +982,107 @@ OSStatus AudioConverterFillComplexBuffer(AudioConverterRef inAudioConverter,
     UInt32 out_ch  = ac->dst.mChannelsPerFrame;
 
     if (req_out == 0) return noErr;
+    /* Returning 0 packets from inInputDataProc only ends the current fill call;
+     * callers (e.g. packet-by-packet decoders) may supply more data on the next call. */
+    ac->eof_reached = false;
+
+    /* ---- Opus Encode path (LPCM -> kAudioFormatOpus via libopus) ---- */
+    if (ac->is_opus_encode) {
+        if (outOutputData->mNumberBuffers < 1 || !outOutputData->mBuffers[0].mData) {
+            *ioOutputDataPacketSize = 0;
+            return kAudioConverterErr_UnspecifiedError;
+        }
+        uint8_t *out_base = (uint8_t *)outOutputData->mBuffers[0].mData;
+        UInt32   out_cap  = outOutputData->mBuffers[0].mDataByteSize;
+        UInt32   out_used = 0;
+        UInt32   produced = 0;
+        UInt32   flen     = ac->dst.mFramesPerPacket;
+
+        for (UInt32 p = 0; p < req_out && !ac->eof_reached; p++) {
+            UInt32 got = 0;
+            OSStatus st = ac_pull_lpcm_for_encode(ac, inInputDataProc, inInputDataProcUserData,
+                                                  flen, out_ch, ac->opus_pcm, NULL, &got);
+            if (st != noErr) { *ioOutputDataPacketSize = produced; return st; }
+            if (got == 0) break;
+            if (got < flen) {
+                memset(ac->opus_pcm + (size_t)got * out_ch, 0,
+                       (size_t)(flen - got) * out_ch * sizeof(float));
+            }
+            if (out_cap <= out_used) break;
+            opus_int32 nbytes = opus_encode_float(ac->opus_enc, ac->opus_pcm, (int)flen,
+                                                  out_base + out_used, (opus_int32)(out_cap - out_used));
+            if (nbytes < 0) {
+                *ioOutputDataPacketSize = produced;
+                outOutputData->mBuffers[0].mDataByteSize = out_used;
+                return (produced > 0) ? noErr : kAudioConverterErr_UnspecifiedError;
+            }
+            if (outPacketDescription) {
+                outPacketDescription[produced].mStartOffset            = (SInt64)out_used;
+                outPacketDescription[produced].mVariableFramesInPacket = flen;
+                outPacketDescription[produced].mDataByteSize           = (UInt32)nbytes;
+            }
+            out_used += (UInt32)nbytes;
+            produced++;
+        }
+        outOutputData->mBuffers[0].mDataByteSize = out_used;
+        *ioOutputDataPacketSize = produced;
+        return noErr;
+    }
+
+    /* ---- FFmpeg Encode path (LPCM -> AAC / FLAC) ---- */
+    if (ac->is_ff_encode) {
+        if (outOutputData->mNumberBuffers < 1 || !outOutputData->mBuffers[0].mData) {
+            *ioOutputDataPacketSize = 0;
+            return kAudioConverterErr_UnspecifiedError;
+        }
+        uint8_t *out_base = (uint8_t *)outOutputData->mBuffers[0].mData;
+        UInt32   out_cap  = outOutputData->mBuffers[0].mDataByteSize;
+        UInt32   out_used = 0;
+        UInt32   produced = 0;
+        UInt32   flen     = ff_encoder_get_frame_size(ac->ff_enc);
+
+        while (produced < req_out && !ac->ff_enc_flushed) {
+            UInt32 got = 0;
+            if (!ac->eof_reached) {
+                OSStatus st = ac_pull_lpcm_for_encode(ac, inInputDataProc, inInputDataProcUserData,
+                                                      flen, out_ch, NULL, ac->ff_enc_pcm, &got);
+                if (st != noErr) { *ioOutputDataPacketSize = produced; return st; }
+            }
+
+            size_t step_bytes = 0;
+            UInt32 step_pkts  = 0;
+            AudioStreamPacketDescription *desc_ptr = outPacketDescription ? (outPacketDescription + produced) : NULL;
+
+            if (got > 0) {
+                if (got < flen) {
+                    memset(ac->ff_enc_pcm + (size_t)got * out_ch, 0,
+                           (size_t)(flen - got) * out_ch * sizeof(double));
+                }
+                if (!ff_encoder_encode_frames(ac->ff_enc, ac->ff_enc_pcm, flen,
+                                              out_base + out_used, out_cap - out_used,
+                                              &step_bytes, &step_pkts, desc_ptr,
+                                              req_out - produced)) {
+                    break;
+                }
+            } else {
+                ac->ff_enc_flushed = true;
+                ff_encoder_encode_frames(ac->ff_enc, NULL, 0,
+                                         out_base + out_used, out_cap - out_used,
+                                         &step_bytes, &step_pkts, desc_ptr,
+                                         req_out - produced);
+            }
+            if (desc_ptr) {
+                for (UInt32 k = 0; k < step_pkts; k++) {
+                    desc_ptr[k].mStartOffset += (SInt64)out_used;
+                }
+            }
+            out_used += (UInt32)step_bytes;
+            produced += step_pkts;
+        }
+        outOutputData->mBuffers[0].mDataByteSize = out_used;
+        *ioOutputDataPacketSize = produced;
+        return noErr;
+    }
 
     /* ---- ALAC Encode path (LPCM -> kAudioFormatAppleLossless) ---- */
     if (ac->is_alac_encode) {
@@ -755,7 +1149,7 @@ OSStatus AudioConverterFillComplexBuffer(AudioConverterRef inAudioConverter,
                            (size_t)in_pkts * bpf);
                 } else {
                     UInt32 stride = lpcm_sample_stride(&ac->src);
-                    double tmp_in[AC_MAX_CHANNELS], tmp_out[AC_MAX_CHANNELS];
+                    float tmp_in[AC_MAX_CHANNELS], tmp_out[AC_MAX_CHANNELS];
                     for (UInt32 f = 0; f < in_pkts; f++) {
                         for (UInt32 c = 0; c < ac->src.mChannelsPerFrame; c++) {
                             const uint8_t *sp = NULL;
@@ -765,12 +1159,12 @@ OSStatus AudioConverterFillComplexBuffer(AudioConverterRef inAudioConverter,
                             } else if (in_abl->mBuffers[0].mData) {
                                 sp = (const uint8_t *)in_abl->mBuffers[0].mData + (size_t)(f * ac->src.mChannelsPerFrame + c) * stride;
                             }
-                            tmp_in[c] = sp ? lpcm_read_sample(sp, &ac->src) : 0.0;
+                            tmp_in[c] = sp ? (float)lpcm_read_sample(sp, &ac->src) : 0.0f;
                         }
-                        ac_map_channels(ac, tmp_in, ac->src.mChannelsPerFrame, tmp_out, ch);
+                        ac_map_channels_f(ac, tmp_in, ac->src.mChannelsPerFrame, tmp_out, ch);
                         uint8_t *dp = ac->alac_enc_pcm + (size_t)(got_frames + f) * bpf;
                         for (UInt32 c = 0; c < ch; c++) {
-                            lpcm_write_sample(dp + (size_t)c * bps, &enc_fmt, tmp_out[c]);
+                            lpcm_write_sample(dp + (size_t)c * bps, &enc_fmt, (double)tmp_out[c]);
                         }
                     }
                 }
@@ -801,148 +1195,157 @@ OSStatus AudioConverterFillComplexBuffer(AudioConverterRef inAudioConverter,
         return noErr;
     }
 
-    double ratio = ac->src.mSampleRate / ac->dst.mSampleRate;
-    bool same_rate = (fabs(ac->src.mSampleRate - ac->dst.mSampleRate) < 1e-6);
-    bool use_sinc  = (!same_rate && ac->src_quality >= kAudioConverterQuality_Medium);
-    size_t lookahead = same_rate ? 1 : (use_sinc ? (AC_SINC_RADIUS + 1) : 2);
-
-    /* Ensure we have enough source frames in FIFO */
-    while (!ac->eof_reached) {
-        double needed_end = same_rate
-            ? (double)req_out
-            : (ac->resample_pos + (double)req_out * ratio + (double)lookahead);
-        if ((double)ac->fifo_frames >= needed_end) break;
-
-        /* Build input AudioBufferList on stack */
-        uint8_t abl_mem[sizeof(AudioBufferList) + AC_MAX_CHANNELS * sizeof(AudioBuffer)];
-        AudioBufferList *in_abl = (AudioBufferList *)abl_mem;
-        bool is_compressed = (ac->is_alac || ac->is_ff_decode);
-        bool in_non_inter = (!is_compressed && (ac->src.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0);
-        in_abl->mNumberBuffers = in_non_inter ? ac->src.mChannelsPerFrame : 1U;
-        for (UInt32 b = 0; b < in_abl->mNumberBuffers; b++) {
-            in_abl->mBuffers[b].mNumberChannels = in_non_inter ? 1U : ac->src.mChannelsPerFrame;
-            in_abl->mBuffers[b].mDataByteSize   = 0;
-            in_abl->mBuffers[b].mData           = NULL;
-        }
-
-        UInt32 in_pkts = is_compressed ? 1U : 1024U;
-        AudioStreamPacketDescription *pkt_desc = NULL;
-        OSStatus cb_st = inInputDataProc(ac, &in_pkts, in_abl, &pkt_desc, inInputDataProcUserData);
-        if (cb_st != noErr) {
-            *ioOutputDataPacketSize = 0;
-            return cb_st;
-        }
-        if (in_pkts == 0) {
-            if (ac->is_ff_decode && !ac->ff_flushed && ac->ff_dec) {
-                ac->ff_flushed = true;
-                ac_append_ff_packet(ac, NULL, 0);
-            }
-            ac->eof_reached = true;
-            break;
-        }
-
-        if (ac->is_alac) {
-            const uint8_t *base = (const uint8_t *)in_abl->mBuffers[0].mData;
-            if (!base) { ac->eof_reached = true; break; }
-            for (UInt32 p = 0; p < in_pkts; p++) {
-                SInt64 off = pkt_desc ? pkt_desc[p].mStartOffset : 0;
-                UInt32 len = pkt_desc ? pkt_desc[p].mDataByteSize : in_abl->mBuffers[0].mDataByteSize;
-                if (!ac_append_alac_packet(ac, base + off, len)) {
-                    *ioOutputDataPacketSize = 0;
-                    return kAudioConverterErr_UnspecifiedError;
-                }
-            }
-        } else if (ac->is_ff_decode) {
-            const uint8_t *base = (const uint8_t *)in_abl->mBuffers[0].mData;
-            if (!base) { ac->eof_reached = true; break; }
-            for (UInt32 p = 0; p < in_pkts; p++) {
-                SInt64 off = pkt_desc ? pkt_desc[p].mStartOffset : 0;
-                UInt32 len = pkt_desc ? pkt_desc[p].mDataByteSize : in_abl->mBuffers[0].mDataByteSize;
-                if (!ac_append_ff_packet(ac, base + off, len)) {
-                    *ioOutputDataPacketSize = 0;
-                    return kAudioConverterErr_UnspecifiedError;
-                }
-            }
-        } else {
-            if (!ac_append_lpcm_abl(ac, in_abl, in_pkts)) {
-                *ioOutputDataPacketSize = 0;
-                return kAudioConverterErr_UnspecifiedError;
-            }
-        }
-    }
-
+    /* ---- Decode / LPCM + Upstream SRC path ---- */
+    double src_ratio = ac->dst.mSampleRate / ac->src.mSampleRate;
     UInt32 produced = 0;
-    if (same_rate) {
-        produced = (ac->fifo_frames < req_out) ? (UInt32)ac->fifo_frames : req_out;
-        for (UInt32 f = 0; f < produced; f++) {
-            ac_write_output_frame(&ac->dst, outOutputData, f, ac->fifo + (size_t)f * out_ch);
-        }
-        if (produced > 0 && produced < ac->fifo_frames) {
-            memmove(ac->fifo, ac->fifo + (size_t)produced * out_ch,
-                    (ac->fifo_frames - produced) * out_ch * sizeof(double));
-        }
-        ac->fifo_frames -= produced;
-    } else {
-        double out_sample[AC_MAX_CHANNELS];
-        double cutoff = (ratio > 1.0) ? (1.0 / ratio) : 1.0;
 
-        while (produced < req_out) {
-            if (ac->fifo_frames == 0) break;
-            if (!ac->eof_reached && ac->resample_pos + (double)lookahead >= (double)ac->fifo_frames) {
-                break;
-            }
-            if (ac->eof_reached && ac->resample_pos >= (double)ac->fifo_frames) {
-                break;
+    while (produced < req_out) {
+        /* Pull more source frames into FIFO when needed */
+        size_t min_fifo = ac->need_src
+            ? (size_t)ceil((double)(req_out - produced) / src_ratio) + 64U
+            : (size_t)(req_out - produced);
+        if (min_fifo < 256U && ac->need_src) min_fifo = 256U;
+
+        while (!ac->eof_reached && ac->fifo_frames < min_fifo) {
+            uint8_t abl_mem[sizeof(AudioBufferList) + AC_MAX_CHANNELS * sizeof(AudioBuffer)];
+            AudioBufferList *in_abl = (AudioBufferList *)abl_mem;
+            bool is_compressed = (ac->is_alac || ac->is_opus_decode || ac->is_ff_decode);
+            bool in_non_inter = (!is_compressed && (ac->src.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0);
+            in_abl->mNumberBuffers = in_non_inter ? ac->src.mChannelsPerFrame : 1U;
+            for (UInt32 b = 0; b < in_abl->mNumberBuffers; b++) {
+                in_abl->mBuffers[b].mNumberChannels = in_non_inter ? 1U : ac->src.mChannelsPerFrame;
+                in_abl->mBuffers[b].mDataByteSize   = 0;
+                in_abl->mBuffers[b].mData           = NULL;
             }
 
-            if (use_sinc) {
-                int64_t center = (int64_t)floor(ac->resample_pos);
-                for (UInt32 c = 0; c < out_ch; c++) out_sample[c] = 0.0;
-                double wsum = 0.0;
-                for (int k = -(AC_SINC_RADIUS - 1); k <= AC_SINC_RADIUS; k++) {
-                    int64_t idx = center + k;
-                    double x = (ac->resample_pos - (double)idx) * cutoff;
-                    double w = lanczos_sinc(x, (double)AC_SINC_RADIUS);
-                    wsum += w;
-                    int64_t cidx = idx;
-                    if (cidx < 0) cidx = 0;
-                    if ((size_t)cidx >= ac->fifo_frames) cidx = (int64_t)ac->fifo_frames - 1;
-                    const double *src_f = ac->fifo + (size_t)cidx * out_ch;
-                    for (UInt32 c = 0; c < out_ch; c++) {
-                        out_sample[c] += src_f[c] * w;
+            UInt32 in_pkts = is_compressed ? 1U : 1024U;
+            AudioStreamPacketDescription *pkt_desc = NULL;
+            OSStatus cb_st = inInputDataProc(ac, &in_pkts, in_abl, &pkt_desc, inInputDataProcUserData);
+            if (cb_st != noErr) {
+                *ioOutputDataPacketSize = produced;
+                return cb_st;
+            }
+            if (in_pkts == 0) {
+                if (ac->is_ff_decode && !ac->ff_flushed && ac->ff_dec &&
+                    produced == 0 && ac->fifo_frames == 0) {
+                    ac->ff_flushed = true;
+                    ac_append_ff_packet(ac, NULL, 0);
+                }
+                ac->eof_reached = true;
+                break;
+            }
+
+            if (ac->is_alac) {
+                const uint8_t *base = (const uint8_t *)in_abl->mBuffers[0].mData;
+                if (!base) { ac->eof_reached = true; break; }
+                for (UInt32 p = 0; p < in_pkts; p++) {
+                    SInt64 off = pkt_desc ? pkt_desc[p].mStartOffset : 0;
+                    UInt32 len = pkt_desc ? pkt_desc[p].mDataByteSize : in_abl->mBuffers[0].mDataByteSize;
+                    if (!ac_append_alac_packet(ac, base + off, len)) {
+                        *ioOutputDataPacketSize = produced;
+                        return kAudioConverterErr_UnspecifiedError;
                     }
                 }
-                if (fabs(wsum) > 1e-12) {
-                    for (UInt32 c = 0; c < out_ch; c++) out_sample[c] /= wsum;
+            } else if (ac->is_opus_decode) {
+                const uint8_t *base = (const uint8_t *)in_abl->mBuffers[0].mData;
+                if (!base) { ac->eof_reached = true; break; }
+                for (UInt32 p = 0; p < in_pkts; p++) {
+                    SInt64 off = pkt_desc ? pkt_desc[p].mStartOffset : 0;
+                    UInt32 len = pkt_desc ? pkt_desc[p].mDataByteSize : in_abl->mBuffers[0].mDataByteSize;
+                    if (!ac_append_opus_packet(ac, base + off, len)) {
+                        *ioOutputDataPacketSize = produced;
+                        return kAudioConverterErr_UnspecifiedError;
+                    }
+                }
+            } else if (ac->is_ff_decode) {
+                const uint8_t *base = (const uint8_t *)in_abl->mBuffers[0].mData;
+                if (!base) { ac->eof_reached = true; break; }
+                for (UInt32 p = 0; p < in_pkts; p++) {
+                    SInt64 off = pkt_desc ? pkt_desc[p].mStartOffset : 0;
+                    UInt32 len = pkt_desc ? pkt_desc[p].mDataByteSize : in_abl->mBuffers[0].mDataByteSize;
+                    if (!ac_append_ff_packet(ac, base + off, len)) {
+                        *ioOutputDataPacketSize = produced;
+                        return kAudioConverterErr_UnspecifiedError;
+                    }
                 }
             } else {
-                size_t i0 = (size_t)floor(ac->resample_pos);
-                size_t i1 = (i0 + 1 < ac->fifo_frames) ? (i0 + 1) : i0;
-                double frac = ac->resample_pos - (double)i0;
-                const double *f0 = ac->fifo + i0 * out_ch;
-                const double *f1 = ac->fifo + i1 * out_ch;
-                for (UInt32 c = 0; c < out_ch; c++) {
-                    out_sample[c] = f0[c] + (f1[c] - f0[c]) * frac;
+                if (!ac_append_lpcm_abl(ac, in_abl, in_pkts)) {
+                    *ioOutputDataPacketSize = produced;
+                    return kAudioConverterErr_UnspecifiedError;
                 }
             }
-
-            ac_write_output_frame(&ac->dst, outOutputData, produced, out_sample);
-            produced++;
-            ac->resample_pos += ratio;
         }
 
-        /* Compact consumed history while keeping AC_SINC_RADIUS frames behind resample_pos */
-        size_t keep_behind = use_sinc ? (size_t)AC_SINC_RADIUS : 1U;
-        size_t floor_pos = (size_t)floor(ac->resample_pos);
-        if (floor_pos > keep_behind) {
-            size_t drop = floor_pos - keep_behind;
-            if (drop > ac->fifo_frames) drop = ac->fifo_frames;
-            if (drop < ac->fifo_frames) {
-                memmove(ac->fifo, ac->fifo + drop * out_ch,
-                        (ac->fifo_frames - drop) * out_ch * sizeof(double));
+        if (!ac->need_src) {
+            UInt32 take = (ac->fifo_frames < (size_t)(req_out - produced))
+                          ? (UInt32)ac->fifo_frames : (req_out - produced);
+            if (take == 0) break;
+            for (UInt32 f = 0; f < take; f++) {
+                ac_write_output_frame_f(&ac->dst, outOutputData, produced + f,
+                                        ac->fifo + (size_t)f * out_ch);
             }
-            ac->fifo_frames -= drop;
-            ac->resample_pos -= (double)drop;
+            if (take < ac->fifo_frames) {
+                memmove(ac->fifo, ac->fifo + (size_t)take * out_ch,
+                        (ac->fifo_frames - take) * out_ch * sizeof(float));
+            }
+            ac->fifo_frames -= take;
+            produced += take;
+            if (ac->fifo_frames == 0 && ac->eof_reached) break;
+        } else {
+            UInt32 want = req_out - produced;
+            if (want > ac->src_out_cap) want = (UInt32)ac->src_out_cap;
+            if (ac->fifo_frames == 0 && !ac->eof_reached) break;
+
+            size_t in_consumed = 0;
+            UInt32 out_gen     = 0;
+
+            if (ac->use_libsamplerate && ac->lsr_src) {
+                SRC_DATA sd;
+                memset(&sd, 0, sizeof(sd));
+                sd.data_in       = ac->fifo;
+                sd.input_frames  = (long)ac->fifo_frames;
+                sd.data_out      = ac->src_out_buf;
+                sd.output_frames = (long)want;
+                sd.src_ratio     = src_ratio;
+                sd.end_of_input  = ac->eof_reached ? 1 : 0;
+                int err = src_process(ac->lsr_src, &sd);
+                if (err != 0) {
+                    *ioOutputDataPacketSize = produced;
+                    return kAudioConverterErr_UnspecifiedError;
+                }
+                in_consumed = (size_t)sd.input_frames_used;
+                out_gen     = (UInt32)sd.output_frames_gen;
+            } else if (ac->speex_src) {
+                if (ac->fifo_frames == 0) break;
+                spx_uint32_t in_len  = (spx_uint32_t)ac->fifo_frames;
+                spx_uint32_t out_len = (spx_uint32_t)want;
+                int err = speex_resampler_process_interleaved_float(ac->speex_src,
+                                                                    ac->fifo, &in_len,
+                                                                    ac->src_out_buf, &out_len);
+                if (err != RESAMPLER_ERR_SUCCESS) {
+                    *ioOutputDataPacketSize = produced;
+                    return kAudioConverterErr_UnspecifiedError;
+                }
+                in_consumed = (size_t)in_len;
+                out_gen     = (UInt32)out_len;
+            } else {
+                break;
+            }
+
+            if (in_consumed > 0) {
+                if (in_consumed < ac->fifo_frames) {
+                    memmove(ac->fifo, ac->fifo + in_consumed * out_ch,
+                            (ac->fifo_frames - in_consumed) * out_ch * sizeof(float));
+                }
+                ac->fifo_frames -= in_consumed;
+            }
+            for (UInt32 f = 0; f < out_gen; f++) {
+                ac_write_output_frame_f(&ac->dst, outOutputData, produced + f,
+                                        ac->src_out_buf + (size_t)f * out_ch);
+            }
+            produced += out_gen;
+
+            if (out_gen == 0 && (in_consumed == 0 || ac->eof_reached)) break;
         }
     }
 

@@ -263,9 +263,17 @@ enum {
     kAudioConverterCompressionMagicCookie             = 'cmgc',
     kAudioConverterChannelMap                         = 'chmp',
     kAudioConverterSampleRateConverterQuality         = 'srcq',
+    kAudioConverterSampleRateConverterComplexity      = 'srca',
+    kAudioConverterEncodeBitRate                      = 'brat',
     kAudioConverterPrimeInfo                          = 'prim',
     kAudioConverterCurrentInputStreamDescription      = 'acid',
     kAudioConverterCurrentOutputStreamDescription     = 'acod'
+};
+
+enum {
+    kAudioConverterSampleRateConverterComplexity_Linear    = 'line',
+    kAudioConverterSampleRateConverterComplexity_Normal    = 'norm',
+    kAudioConverterSampleRateConverterComplexity_Mastering = 'bats'
 };
 
 enum {
@@ -470,7 +478,13 @@ enum {
     kAudioUnitSubType_DefaultOutput     = 'def ',
     kAudioUnitSubType_SystemOutput      = 'sys ',
     kAudioUnitSubType_AUConverter       = 'conv',
+    kAudioUnitSubType_Varispeed         = 'vari',
     kAudioUnitSubType_MultiChannelMixer = 'mcmx'
+};
+
+enum {
+    kVarispeedParam_PlaybackRate  = 0,
+    kVarispeedParam_PlaybackCents = 1
 };
 
 enum {
@@ -622,6 +636,72 @@ AT_EXTERN OSStatus AudioUnitRender(
 
 AT_EXTERN OSStatus AudioOutputUnitStart(AudioUnit ci);
 AT_EXTERN OSStatus AudioOutputUnitStop(AudioUnit ci);
+
+AT_EXTERN OSStatus AudioUnitAddRenderNotify(
+    AudioUnit        inUnit,
+    AURenderCallback inProc,
+    void            *inProcUserData);
+
+AT_EXTERN OSStatus AudioUnitRemoveRenderNotify(
+    AudioUnit        inUnit,
+    AURenderCallback inProc,
+    void            *inProcUserData);
+
+/* ========================================================================
+ * 5. AUGraph API (SDK: AudioToolbox/AUGraph.h)
+ * ======================================================================== */
+
+typedef struct OpaqueAUGraph *AUGraph;
+typedef SInt32 AUNode;
+
+enum {
+    kAUGraphErr_NodeNotFound             = -10860,
+    kAUGraphErr_InvalidConnection        = -10861,
+    kAUGraphErr_OutputNodeErr            = -10862,
+    kAUGraphErr_CannotDoInCurrentContext = -10863,
+    kAUGraphErr_InvalidAudioUnit         = -10864
+};
+
+AT_EXTERN OSStatus NewAUGraph(AUGraph *outGraph);
+AT_EXTERN OSStatus DisposeAUGraph(AUGraph inGraph);
+AT_EXTERN OSStatus AUGraphAddNode(
+    AUGraph                          inGraph,
+    const AudioComponentDescription *inDescription,
+    AUNode                          *outNode);
+AT_EXTERN OSStatus AUGraphRemoveNode(AUGraph inGraph, AUNode inNode);
+AT_EXTERN OSStatus AUGraphGetNodeCount(AUGraph inGraph, UInt32 *outNumberOfNodes);
+AT_EXTERN OSStatus AUGraphGetIndNode(AUGraph inGraph, UInt32 inIndex, AUNode *outNode);
+AT_EXTERN OSStatus AUGraphNodeInfo(
+    AUGraph                    inGraph,
+    AUNode                     inNode,
+    AudioComponentDescription *outDescription,
+    AudioUnit                 *outAudioUnit);
+AT_EXTERN OSStatus AUGraphConnectNodeInput(
+    AUGraph inGraph,
+    AUNode  inSourceNode,
+    UInt32  inSourceOutputNumber,
+    AUNode  inDestNode,
+    UInt32  inDestInputNumber);
+AT_EXTERN OSStatus AUGraphDisconnectNodeInput(
+    AUGraph inGraph,
+    AUNode  inDestNode,
+    UInt32  inDestInputNumber);
+AT_EXTERN OSStatus AUGraphClearConnections(AUGraph inGraph);
+AT_EXTERN OSStatus AUGraphSetNodeInputCallback(
+    AUGraph                       inGraph,
+    AUNode                        inDestNode,
+    UInt32                        inDestInputNumber,
+    const AURenderCallbackStruct *inInputCallback);
+AT_EXTERN OSStatus AUGraphOpen(AUGraph inGraph);
+AT_EXTERN OSStatus AUGraphClose(AUGraph inGraph);
+AT_EXTERN OSStatus AUGraphInitialize(AUGraph inGraph);
+AT_EXTERN OSStatus AUGraphUninitialize(AUGraph inGraph);
+AT_EXTERN OSStatus AUGraphStart(AUGraph inGraph);
+AT_EXTERN OSStatus AUGraphStop(AUGraph inGraph);
+AT_EXTERN OSStatus AUGraphUpdate(AUGraph inGraph, Boolean *outIsUpdated);
+AT_EXTERN OSStatus AUGraphIsOpen(AUGraph inGraph, Boolean *outIsOpen);
+AT_EXTERN OSStatus AUGraphIsInitialized(AUGraph inGraph, Boolean *outIsInitialized);
+AT_EXTERN OSStatus AUGraphIsRunning(AUGraph inGraph, Boolean *outIsRunning);
 
 #if defined(__cplusplus)
 }
