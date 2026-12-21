@@ -17,8 +17,11 @@
 #import <CoreText/CTTextTab.h>
 #import <CoreText/CTInternal.h>
 #import "KTFont.h"
-#import "KTShaping.h"
+#import "KTHarfBuzz.h"
 #import <Onyx2D/O2Font.h>
+#include <unicode/ubidi.h>
+#include <unicode/uscript.h>
+#include <unicode/utf16.h>
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -119,92 +122,45 @@ static CTFontRef _EdenFontAt(_EdenCTLine *line, CFIndex index) {
 
 static void _EdenLevelsForString(NSString *string, int *levels, NSUInteger n);
 
-/* Arabic joining types (Unicode Joining_Type; ranges dumped from host ICU
-   u_getIntPropertyValue(UCHAR_JOINING_TYPE) over the Arabic blocks):
-   1=C (join causing), 2=D (dual joining), 3=L (left joining), 4=R (right
-   joining), 5=T (transparent); everything else is U (non-joining). */
-typedef struct { uint16_t lo, hi; unsigned char type; } _EdenJoiningRange;
-static const _EdenJoiningRange _EdenArabicJoiningTypes[] = {
-{0x0610,0x061A,5},{0x061C,0x061C,5},{0x0620,0x0620,2},{0x0622,0x0625,4},
-{0x0626,0x0626,2},{0x0627,0x0627,4},{0x0628,0x0628,2},{0x0629,0x0629,4},
-{0x062A,0x062E,2},{0x062F,0x0632,4},{0x0633,0x063F,2},{0x0640,0x0640,1},
-{0x0641,0x0647,2},{0x0648,0x0648,4},{0x0649,0x064A,2},{0x064B,0x065F,5},
-{0x066E,0x066F,2},{0x0670,0x0670,5},{0x0671,0x0673,4},{0x0675,0x0677,4},
-{0x0678,0x0687,2},{0x0688,0x0699,4},{0x069A,0x06BF,2},{0x06C0,0x06C0,4},
-{0x06C1,0x06C2,2},{0x06C3,0x06CB,4},{0x06CC,0x06CC,2},{0x06CD,0x06CD,4},
-{0x06CE,0x06CE,2},{0x06CF,0x06CF,4},{0x06D0,0x06D1,2},{0x06D2,0x06D3,4},
-{0x06D5,0x06D5,4},{0x06D6,0x06DC,5},{0x06DF,0x06E4,5},{0x06E7,0x06E8,5},
-{0x06EA,0x06ED,5},{0x06EE,0x06EF,4},{0x06FA,0x06FC,2},{0x06FF,0x06FF,2},
-{0x0750,0x0758,2},{0x0759,0x075B,4},{0x075C,0x076A,2},{0x076B,0x076C,4},
-{0x076D,0x0770,2},{0x0771,0x0771,4},{0x0772,0x0772,2},{0x0773,0x0774,4},
-{0x0775,0x0777,2},{0x0778,0x0779,4},{0x077A,0x077F,2},{0x0870,0x0882,4},
-{0x0883,0x0885,1},{0x0886,0x0886,2},{0x0889,0x088D,2},{0x088E,0x088E,4},
-{0x088F,0x088F,2},{0x0897,0x089F,5},{0x08A0,0x08A9,2},{0x08AA,0x08AC,4},
-{0x08AE,0x08AE,4},{0x08AF,0x08B0,2},{0x08B1,0x08B2,4},{0x08B3,0x08B8,2},
-{0x08B9,0x08B9,4},{0x08BA,0x08C8,2},{0x08CA,0x08E1,5},{0x08E3,0x08FF,5},
-{0x200D,0x200D,1},{0xFEFF,0xFEFF,5},
-};
-
-static unsigned _EdenJoiningType(unichar c) {
-    unsigned lo = 0, hi = (unsigned)(sizeof(_EdenArabicJoiningTypes) / sizeof(_EdenArabicJoiningTypes[0]));
-    while (lo < hi) {
-        unsigned mid = (lo + hi) / 2;
-        if (c < _EdenArabicJoiningTypes[mid].lo) hi = mid;
-        else if (c > _EdenArabicJoiningTypes[mid].hi) lo = mid + 1;
-        else return _EdenArabicJoiningTypes[mid].type;
-    }
-    return 0;
-}
-
-/* Joining type at an index of the whole string, 0 outside it. */
-static unsigned _EdenJoiningTypeAt(NSString *string, NSInteger index) {
-    if (index < 0 || (NSUInteger)index >= [string length]) return 0;
-    return _EdenJoiningType([string characterAtIndex:(NSUInteger)index]);
-}
-
-/* Per-position Arabic forms (KTGSUBForm*) for a same-font segment, in
-   logical order; transparent marks inherit their neighbours' connections
-   and get form Any. Joining looks past the segment into the rest of the
-   string, so a line made from a range keeps its neighbours' forms. Caller
-   frees. */
-static unsigned char *_EdenArabicForms(NSString *string, NSUInteger start, NSUInteger count) {
-    if (string == NULL || start + count > [string length]) return NULL;
-    unichar *chars = malloc(count * sizeof(unichar));
-    unsigned *types = malloc(count * sizeof(unsigned));
-    unsigned char *forms = malloc(count);
-    if (chars == NULL || types == NULL || forms == NULL) { free(chars); free(types); free(forms); return NULL; }
-    [string getCharacters:chars range:NSMakeRange(start, count)];
-    for (NSUInteger i = 0; i < count; i++) types[i] = _EdenJoiningType(chars[i]);
-    for (NSUInteger i = 0; i < count; i++) {
-        unsigned ct = types[i];
-        if (ct == 5) { forms[i] = KTGSUBFormAny; continue; }
-        NSInteger p = (NSInteger)i - 1;
-        while (p >= 0 && types[p] == 5) p--;
-        NSInteger q = (NSInteger)i + 1;
-        while (q < (NSInteger)count && types[q] == 5) q++;
-        unsigned pt = 0, nt = 0;
-        if (p >= 0) pt = types[p];
-        else {
-            NSInteger r = (NSInteger)start - 1;
-            while (_EdenJoiningTypeAt(string, r) == 5) r--;
-            pt = _EdenJoiningTypeAt(string, r);
+/* ICU UAX #24 script itemization over a UTF-16 buffer, resolving Common and
+   Inherited characters to their neighboring script so HarfBuzz shapes each
+   script run cleanly. */
+static void _EdenScriptsForUTF16(const unichar *chars, NSUInteger n, UScriptCode *scripts) {
+    if (n == 0 || scripts == NULL)
+        return;
+    for (NSUInteger i = 0; i < n; i++) {
+        UChar32 cp = chars[i];
+        NSUInteger step = 1;
+        if (U16_IS_LEAD(chars[i]) && i + 1 < n && U16_IS_TRAIL(chars[i + 1])) {
+            cp = U16_GET_SUPPLEMENTARY(chars[i], chars[i + 1]);
+            step = 2;
         }
-        if (q < (NSInteger)count) nt = types[q];
-        else {
-            NSInteger r = (NSInteger)(start + count);
-            while (_EdenJoiningTypeAt(string, r) == 5) r++;
-            nt = _EdenJoiningTypeAt(string, r);
-        }
-        BOOL joinsPrev = ((ct == 2 || ct == 4) && (pt == 2 || pt == 3 || pt == 1)) ||
-                         (ct == 1 && (pt == 2 || pt == 3));
-        BOOL joinsNext = ((ct == 2 || ct == 3) && (nt == 2 || nt == 4 || nt == 1)) ||
-                         (ct == 1 && (nt == 2 || nt == 4));
-        forms[i] = joinsPrev && joinsNext ? KTGSUBFormMedial
-                 : joinsPrev ? KTGSUBFormFinal
-                 : joinsNext ? KTGSUBFormInitial : KTGSUBFormIsolated;
+        UErrorCode err = U_ZERO_ERROR;
+        UScriptCode sc = uscript_getScript(cp, &err);
+        if (U_FAILURE(err) || sc == USCRIPT_INVALID_CODE)
+            sc = USCRIPT_COMMON;
+        scripts[i] = sc;
+        if (step == 2)
+            scripts[i + 1] = sc;
+        i += step - 1;
     }
-    free(chars); free(types);
-    return forms;
+    UScriptCode last = USCRIPT_INVALID_CODE;
+    for (NSUInteger i = 0; i < n; i++) {
+        if (scripts[i] != USCRIPT_COMMON && scripts[i] != USCRIPT_INHERITED) {
+            last = scripts[i];
+        } else if (last != USCRIPT_INVALID_CODE) {
+            scripts[i] = last;
+        }
+    }
+    UScriptCode next = USCRIPT_LATIN;
+    for (NSUInteger i = n; i > 0; i--) {
+        NSUInteger idx = i - 1;
+        if (scripts[idx] != USCRIPT_COMMON && scripts[idx] != USCRIPT_INHERITED) {
+            next = scripts[idx];
+        } else {
+            scripts[idx] = next;
+        }
+    }
 }
 
 /* kCTKernAttributeName of one character: NO when the key is absent (default
@@ -250,89 +206,6 @@ static CGFloat _EdenBaselineOffset(_EdenCTLine *line, NSUInteger index) {
     return _EdenBaselineOffsetOf(line->_attributed, index);
 }
 
-/* Shapes one same-font run: GSUB substitutions (a ligature shrinks the count,
-   a MultipleSubst grows it), then GPOS positioning ('kern', 'mark', 'mkmk')
-   and the kCTKernAttributeName tracking, skipped for a kern attribute of 0
-   (GPOS 'kern' is off as well, so the mark offsets are placed against the
-   unkerned pen). The caller owns count-entry temp buffers *glyphs/*clusters
-   (capacity *capacity, shared) and count-entry *adv/*offs/*attached; GSUB
-   growth may realloc any of them and the new pointers are stored back.
-   Returns the new count. */
-static unsigned _EdenShapeRun(_EdenCTLine *line, NSUInteger start, NSUInteger count,
-                              CGGlyph **glyphs, unsigned **clusters, unsigned *capacity,
-                              CGSize **adv, CGPoint **offs, unsigned char **attached) {
-    CTFontRef font = _EdenFontAt(line, (CFIndex)start);
-    if (font == NULL) font = line->_font;
-    if (font == NULL) return (unsigned)count;
-    unsigned upem = CTFontGetUnitsPerEm(font);
-    double size = (double)CTFontGetSize(font);
-    unsigned char *forms = _EdenArabicForms((NSString *)(line->_context ? line->_context : (CFStringRef)line->_string),
-                                           line->_context ? line->_contextOffset + start : start, count);
-    double *ligX = NULL;
-    unsigned char *ligAttached = NULL;
-    unsigned n = KTApplyGSUBGrowWithFormsEx([(KTFont *)font cgFont], glyphs, clusters, (unsigned)count,
-                                          capacity, _EdenLigatureLevel(line, start), forms, &ligX, &ligAttached);
-    free(forms);
-    unsigned advN = n, offsN = n, attachedN = n;
-    if (n > count) {
-        CGSize *newAdv = *adv ? realloc(*adv, n * sizeof(CGSize)) : NULL;
-        CGPoint *newOffs = offs && *offs ? realloc(*offs, n * sizeof(CGPoint)) : NULL;
-        unsigned char *newAttached = attached && *attached ? realloc(*attached, n) : NULL;
-        if (newAdv) { *adv = newAdv; memset(*adv + count, 0, (n - count) * sizeof(CGSize)); }
-        else { advN = (unsigned)count; fprintf(stderr, "[EDEN-UNIMPL] CTLine GSUB growth allocation failed\n"); }
-        if (newOffs) { *offs = newOffs; memset(*offs + count, 0, (n - count) * sizeof(CGPoint)); }
-        else offsN = (unsigned)count;
-        if (newAttached) { *attached = newAttached; memset(*attached + count, 0, n - count); }
-        else attachedN = (unsigned)count;
-    }
-    if (*adv) [(KTFont *)font getAdvancements:*adv forGlyphs:*glyphs count:advN];
-    KTGPOSAdjustment *adjustments = n > 0 ? calloc(n, sizeof(KTGPOSAdjustment)) : NULL;
-    if (adjustments) {
-        int kernEnabled = 1;
-        int rtl = 0;
-        NSUInteger slen = line->_string ? [line->_string length] : 0;
-        if (slen > 0 && start < slen) {
-            int *levels = malloc(slen * sizeof(int));
-            if (levels) { _EdenLevelsForString(line->_string, levels, slen); rtl = (levels[start] & 1) != 0; free(levels); }
-        }
-        KTGetGPOSAdjustmentsEx([(KTFont *)font cgFont], *glyphs, n, adjustments, kernEnabled, rtl);
-        for (unsigned i = 0; i < n; i++) {
-            double value;
-            BOOL explicitKern = _EdenKernValue(line, (*clusters)[i], &value);
-            /* Host matrix: a kern attribute of 0 on the FOLLOWING character
-               turns the pair kerning off; 0 on the character itself keeps the
-               pair before it (k0=0,k1=absent still kerns). */
-            if (i + 1 < n) {
-                double nextKern;
-                if (_EdenKernValue(line, (*clusters)[i + 1], &nextKern) && nextKern == 0)
-                    adjustments[i].xAdvance = 0;
-            }
-            /* Same association as KTFont -getAdvancements ((units * size) /
-               upem), so a mark advance of -hmtx cancels to +0 rather than
-               -epsilon (host: base=0.0000 for an attached mark). */
-            double delta = upem > 0 ? (double)adjustments[i].xAdvance * size / (double)upem : 0;
-            if (explicitKern && value != 0) delta += value;
-            if (*adv && i < advN) { (*adv)[i].width += (CGFloat)delta; (*adv)[i].height = 0; }
-            if (offs && *offs && i < offsN) {
-                (*offs)[i].x += (CGFloat)(upem > 0 ? (double)adjustments[i].xPlacement * size / (double)upem : 0);
-                (*offs)[i].y += (CGFloat)(upem > 0 ? (double)adjustments[i].yPlacement * size / (double)upem : 0);
-            }
-            if (attached && *attached && i < attachedN) (*attached)[i] = (unsigned char)(adjustments[i].xPlacement != 0 || adjustments[i].yPlacement != 0);
-            /* A mark skipped between ligature components is placed by GSUB at
-               its component boundary, unless GPOS positioning placed it. */
-            if (ligAttached && ligX && i < n && ligAttached[i] && !adjustments[i].attached) {
-                if (offs && *offs && i < offsN)
-                    (*offs)[i].x += (CGFloat)(upem > 0 ? ligX[i] * size / (double)upem : 0);
-                if (attached && *attached && i < attachedN) (*attached)[i] = 1;
-            }
-        }
-        free(adjustments);
-    }
-    free(ligX);
-    free(ligAttached);
-    return n;
-}
-
 static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph **glyphsOut, CGSize **advOut,
                                  CGPoint **offsOut, unsigned **clustersOut, NSUInteger *nOut, CGSize **charAdvOut,
                                  unsigned char **attachedOut, CGSize **charNomOut) {
@@ -350,9 +223,31 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
     CGSize *charAdv = calloc(n, sizeof(CGSize));
     CGSize *shapedAdv = calloc(n, sizeof(CGSize));
     unsigned char *attached = calloc(n, 1);
-    unsigned char *isLowSurrogate = calloc(n, 1);
-    if (chars && charGlyphs && charWidths && glyphs && glyphAdv && glyphOffs && clusters && charAdv && shapedAdv && attached && isLowSurrogate) {
+    int *bidiLevels = malloc(n * sizeof(int));
+    UScriptCode *scripts = malloc(n * sizeof(UScriptCode));
+    if (chars && charGlyphs && charWidths && glyphs && glyphAdv && glyphOffs && clusters &&
+        charAdv && shapedAdv && attached && bidiLevels && scripts) {
         [line->_string getCharacters:chars range:NSMakeRange(0, n)];
+        _EdenLevelsForString(line->_string, bidiLevels, n);
+        _EdenScriptsForUTF16(chars, n, scripts);
+
+        const unichar *fullUTF16 = chars;
+        NSUInteger fullLen = n;
+        NSUInteger ctxOffset = 0;
+        unichar *ctxBuf = NULL;
+        if (line->_context != NULL) {
+            CFIndex clen = CFStringGetLength(line->_context);
+            if (clen > 0 && line->_contextOffset + n <= (NSUInteger)clen) {
+                ctxBuf = malloc((size_t)clen * sizeof(unichar));
+                if (ctxBuf != NULL) {
+                    CFStringGetCharacters(line->_context, CFRangeMake(0, clen), ctxBuf);
+                    fullUTF16 = ctxBuf;
+                    fullLen = (NSUInteger)clen;
+                    ctxOffset = line->_contextOffset;
+                }
+            }
+        }
+
         for (NSUInteger i = 0; i < n; i++) {
             CTFontRef font = _EdenFontAt(line, (CFIndex)i);
             if (font == NULL) font = line->_font;
@@ -360,7 +255,6 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
             if (c >= 0xFE00 && c <= 0xFE0F) {
                 charGlyphs[i] = 0;
                 charWidths[i] = CGSizeZero;
-                isLowSurrogate[i] = 1;
                 continue;
             }
             if (c >= 0xD800 && c <= 0xDBFF && i + 1 < n &&
@@ -371,62 +265,90 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
                 [(KTFont *)font getAdvancements:&charWidths[i] forGlyphs:&charGlyphs[i] count:1];
                 charGlyphs[i + 1] = 0;
                 charWidths[i + 1] = CGSizeZero;
-                isLowSurrogate[i + 1] = 1;
                 i++;
                 continue;
             }
             [(KTFont *)font getGlyphs:&charGlyphs[i] forCharacters:&c length:1];
             [(KTFont *)font getAdvancements:&charWidths[i] forGlyphs:&charGlyphs[i] count:1];
-            /* Host layout gives a mandatory break the space glyph with a
-               zero advance (probe: newline/cr/ls/ps run glyph is the space
-               glyph, advance 0); the advance is zeroed below. */
             if (_EdenIsLineBreakChar(c)) {
                 unichar sp = ' ';
                 [(KTFont *)font getGlyphs:&charGlyphs[i] forCharacters:&sp length:1];
             }
         }
+
         NSUInteger m = 0, start = 0, glyphCapacity = n;
         while (start < n) {
             CTFontRef font = _EdenFontAt(line, (CFIndex)start);
             if (font == NULL) font = line->_font;
-            /* A run delegate is shaped on its own: Apple does not apply pair
-               positioning across it (host probe: 'b' before a delegate keeps
-               its unkerned advance even when the delegate char has the same
-               font). */
+            if (_EdenIsLineBreakChar(chars[start])) {
+                if (m + 1 > glyphCapacity) {
+                    NSUInteger newCap = glyphCapacity ? glyphCapacity * 2 : 16;
+                    CGGlyph *ng = realloc(glyphs, newCap * sizeof(CGGlyph));
+                    CGSize *na = realloc(glyphAdv, newCap * sizeof(CGSize));
+                    CGPoint *no = realloc(glyphOffs, newCap * sizeof(CGPoint));
+                    unsigned *nc = realloc(clusters, newCap * sizeof(unsigned));
+                    unsigned char *nat = realloc(attached, newCap);
+                    if (ng && na && no && nc && nat) {
+                        glyphs = ng;
+                        glyphAdv = na;
+                        glyphOffs = no;
+                        clusters = nc;
+                        attached = nat;
+                        glyphCapacity = newCap;
+                    }
+                }
+                if (m + 1 <= glyphCapacity) {
+                    glyphs[m] = charGlyphs[start];
+                    clusters[m] = (unsigned)start;
+                    glyphAdv[m] = CGSizeZero;
+                    glyphOffs[m] = CGPointZero;
+                    attached[m] = 0;
+                    m++;
+                }
+                start++;
+                continue;
+            }
             CFTypeRef startDel = line->_attributed ? CFAttributedStringGetAttribute(line->_attributed, (CFIndex)start, kCTRunDelegateAttributeName, NULL) : NULL;
             if (!_EdenCTRunDelegateIsDelegate(startDel)) startDel = NULL;
+            int startLevel = bidiLevels[start];
+            UScriptCode startScript = scripts[start];
+            double startKernVal = 0.0;
+            BOOL startExplicitKern = _EdenKernValue(line, start, &startKernVal);
+            int startLig = _EdenLigatureLevel(line, start);
+
             NSUInteger end = start + 1;
-            while (end < n && _EdenFontAt(line, (CFIndex)end) == font) {
+            while (end < n && !_EdenIsLineBreakChar(chars[end]) &&
+                   _EdenFontAt(line, (CFIndex)end) == font) {
                 if ((line->_breakAt > 0 && end == (NSUInteger)line->_breakAt) ||
                     (line->_breakAt2 > 0 && end == (NSUInteger)line->_breakAt2)) break;
+                if (bidiLevels[end] != startLevel || scripts[end] != startScript)
+                    break;
                 CFTypeRef d = line->_attributed ? CFAttributedStringGetAttribute(line->_attributed, (CFIndex)end, kCTRunDelegateAttributeName, NULL) : NULL;
                 if (!_EdenCTRunDelegateIsDelegate(d)) d = NULL;
                 if (d != startDel) break;
+                double endKernVal = 0.0;
+                BOOL endExplicitKern = _EdenKernValue(line, end, &endKernVal);
+                if (endExplicitKern != startExplicitKern ||
+                    (endExplicitKern && endKernVal != startKernVal))
+                    break;
+                if (_EdenLigatureLevel(line, end) != startLig)
+                    break;
                 end++;
             }
-            NSUInteger count = end - start;
-            /* Shape on temp buffers: GSUB growth (MultipleSubst) may expand
-               this run past count, which the shared line arrays cannot hold
-               in place. */
-            CGGlyph *runGlyphs = malloc(count * sizeof(CGGlyph));
-            unsigned *runClusters = malloc(count * sizeof(unsigned));
-            CGSize *runAdv = calloc(count, sizeof(CGSize));
-            CGPoint *runOffs = calloc(count, sizeof(CGPoint));
-            unsigned char *runAttached = calloc(count, 1);
-            unsigned runCapacity = (unsigned)count;
-            unsigned runCount = 0;
-            if (runGlyphs && runClusters && runAdv && runOffs && runAttached) {
-                NSUInteger actualCount = 0;
-                for (NSUInteger k = 0; k < count; k++) {
-                    if (isLowSurrogate[start + k]) continue;
-                    runGlyphs[actualCount] = charGlyphs[start + k];
-                    runClusters[actualCount] = (unsigned)(start + k);
-                    actualCount++;
-                }
-                if (actualCount > 0) {
-                    runCount = _EdenShapeRun(line, start, actualCount, &runGlyphs, &runClusters, &runCapacity,
-                                             &runAdv, &runOffs, &runAttached);
-                }
+
+            BOOL kernEnabled = !(startExplicitKern && startKernVal == 0.0);
+            double extraTracking = 0.0;
+            if (startExplicitKern) {
+                extraTracking = startKernVal;
+            } else if ([(KTFont *)font isUIFont]) {
+                extraTracking = (double)[(KTFont *)font uiTrackingPoints];
+            }
+            KTHBShapedRun shaped = {0};
+            if (KTHarfBuzzShapeRun((KTFont *)font, fullUTF16, fullLen, ctxOffset + start,
+                                   end - start, (startLevel & 1) != 0, startScript, startLig,
+                                   kernEnabled, extraTracking, &shaped) &&
+                shaped.count > 0) {
+                unsigned runCount = shaped.count;
                 if (m + runCount > glyphCapacity) {
                     NSUInteger newCapacity = glyphCapacity ? glyphCapacity * 2 : 16;
                     while (newCapacity < m + runCount) newCapacity *= 2;
@@ -446,21 +368,28 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
                         if (newClusters) clusters = newClusters;
                         if (newAttached) attached = newAttached;
                         runCount = glyphCapacity > m ? (unsigned)(glyphCapacity - m) : 0;
-                        fprintf(stderr, "[EDEN-UNIMPL] CTLine GSUB growth allocation failed\n");
                     }
                 }
-                if (m + runCount <= glyphCapacity) {
-                    memcpy(glyphs + m, runGlyphs, runCount * sizeof(CGGlyph));
-                    memcpy(clusters + m, runClusters, runCount * sizeof(unsigned));
-                    memcpy(glyphAdv + m, runAdv, runCount * sizeof(CGSize));
-                    memcpy(glyphOffs + m, runOffs, runCount * sizeof(CGPoint));
-                    memcpy(attached + m, runAttached, runCount);
-                    m += runCount;
+                for (unsigned k = 0; k < runCount; k++) {
+                    unsigned cl = shaped.clusters[k];
+                    if (cl >= (unsigned)ctxOffset)
+                        cl -= (unsigned)ctxOffset;
+                    if (cl < (unsigned)start)
+                        cl = (unsigned)start;
+                    if (cl >= (unsigned)end)
+                        cl = (unsigned)(end - 1);
+                    glyphs[m + k] = shaped.glyphs[k];
+                    clusters[m + k] = cl;
+                    glyphAdv[m + k] = shaped.advances[k];
+                    glyphOffs[m + k] = shaped.offsets[k];
+                    attached[m + k] = shaped.attached[k];
                 }
+                m += runCount;
+                KTHarfBuzzFreeShapedRun(&shaped);
             }
-            free(runGlyphs); free(runClusters); free(runAdv); free(runOffs); free(runAttached);
             start = end;
         }
+        free(ctxBuf);
         for (NSUInteger g = 0; g < m; g++) charAdv[clusters[g]].width += glyphAdv[g].width;
         memcpy(shapedAdv, charAdv, n * sizeof(CGSize));
         CGSize *adv = charAdv;
@@ -662,26 +591,46 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
             glyphAdv[g].width += delta;
             glyphAdv[g].height = 0;
         }
-        free(charGlyphs); free(shapedAdv); free(isLowSurrogate);
+        free(charGlyphs);
+        free(shapedAdv);
+        free(bidiLevels);
+        free(scripts);
         *charsOut = chars; *glyphsOut = glyphs; *advOut = glyphAdv; *offsOut = glyphOffs;
         *clustersOut = clusters; *nOut = m; *charAdvOut = adv; *attachedOut = attached; *charNomOut = charWidths;
         return;
     }
     free(chars); free(charGlyphs); free(charWidths); free(glyphs); free(glyphAdv); free(glyphOffs);
-    free(clusters); free(charAdv); free(shapedAdv); free(attached); free(isLowSurrogate);
+    free(clusters);
+    free(charAdv);
+    free(shapedAdv);
+    free(attached);
+    free(bidiLevels);
+    free(scripts);
 }
 
-/* Direction of the first strong character (a minimal bidi class subset:
-   Hebrew/Arabic/Syriac/Thaana/NKo are right-to-left). */
+/* Base direction of a string via ICU UAX #9 BiDi (ubidi_open/ubidi_setPara). */
 static BOOL _EdenStringIsRightToLeft(NSString *string) {
     NSUInteger n = [string length];
-    for (NSUInteger i = 0; i < n; i++) {
-        unichar c = [string characterAtIndex:i];
-        if ((c >= 0x0590 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFF))
-            return YES;
-        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) return NO;
+    if (n == 0)
+        return NO;
+    unichar stackBuf[256];
+    unichar *buf = n <= 256 ? stackBuf : malloc(n * sizeof(unichar));
+    if (buf == NULL)
+        return NO;
+    [string getCharacters:buf range:NSMakeRange(0, n)];
+    BOOL rtl = NO;
+    UBiDi *bidi = ubidi_open();
+    if (bidi != NULL) {
+        UErrorCode err = U_ZERO_ERROR;
+        ubidi_setPara(bidi, (const UChar *)buf, (int32_t)n, UBIDI_DEFAULT_LTR, NULL, &err);
+        if (U_SUCCESS(err)) {
+            rtl = (ubidi_getParaLevel(bidi) & 1) != 0;
+        }
+        ubidi_close(bidi);
     }
-    return NO;
+    if (buf != stackBuf)
+        free(buf);
+    return rtl;
 }
 
 /* Font for a ruby annotation's text, +1: the annotation's own font when it
@@ -724,25 +673,29 @@ static CGFloat _EdenRubyFontBoxWidth(CTFontRef font) {
     return units * CTFontGetSize(font) / 1024.0;
 }
 
-/* Minimal bidi model (host probe): the base direction is the first strong
-   character's; right-to-left characters get level 1, left-to-right characters
-   level 0 (level 2 when the base is RTL), and neutrals take the base level.
-   Full UBA neutral and number resolution is not implemented. */
-static BOOL _EdenCharIsRightToLeft(unichar c) {
-    return (c >= 0x0590 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFF);
-}
-
-static BOOL _EdenCharIsLeftToRight(unichar c) {
-    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
-}
-
+/* Full UAX #9 BiDi embedding levels via ICU ubidi_open/ubidi_setPara. */
 static void _EdenLevelsForString(NSString *string, int *levels, NSUInteger n) {
-    BOOL baseRTL = _EdenStringIsRightToLeft(string);
-    for (NSUInteger i = 0; i < n; i++) {
-        unichar c = [string characterAtIndex:i];
-        if (baseRTL) levels[i] = _EdenCharIsRightToLeft(c) ? 1 : (_EdenCharIsLeftToRight(c) ? 2 : 1);
-        else levels[i] = _EdenCharIsRightToLeft(c) ? 1 : 0;
+    if (n == 0 || levels == NULL)
+        return;
+    memset(levels, 0, n * sizeof(int));
+    unichar stackBuf[256];
+    unichar *buf = n <= 256 ? stackBuf : malloc(n * sizeof(unichar));
+    if (buf == NULL)
+        return;
+    [string getCharacters:buf range:NSMakeRange(0, n)];
+    UBiDi *bidi = ubidi_open();
+    if (bidi != NULL) {
+        UErrorCode err = U_ZERO_ERROR;
+        ubidi_setPara(bidi, (const UChar *)buf, (int32_t)n, UBIDI_DEFAULT_LTR, NULL, &err);
+        if (U_SUCCESS(err)) {
+            for (NSUInteger i = 0; i < n; i++) {
+                levels[i] = (int)ubidi_getLevelAt(bidi, (int32_t)i);
+            }
+        }
+        ubidi_close(bidi);
     }
+    if (buf != stackBuf)
+        free(buf);
 }
 
 /* Standard bidi run reordering (UBA rule L2). */
@@ -900,55 +853,135 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, CGPo
     line->_runs = array;
 }
 
+static uint32_t _EdenCodePointAt(NSString *s, NSUInteger i, NSUInteger count, NSUInteger *stepOut) {
+    unichar hi = [s characterAtIndex:i];
+    if (hi >= 0xD800 && hi <= 0xDBFF && i + 1 < count) {
+        unichar lo = [s characterAtIndex:i + 1];
+        if (lo >= 0xDC00 && lo <= 0xDFFF) {
+            if (stepOut)
+                *stepOut = 2;
+            return 0x10000u + (((uint32_t)(hi - 0xD800) << 10) | (uint32_t)(lo - 0xDC00));
+        }
+    }
+    if (stepOut)
+        *stepOut = 1;
+    return (uint32_t)hi;
+}
+
+static BOOL _EdenIsEmojiCodePoint(uint32_t cp) {
+    return (cp >= 0x1F000u && cp <= 0x1FAFFu) || (cp >= 0x2600u && cp <= 0x27BFu) ||
+           (cp >= 0x2300u && cp <= 0x23FFu) || (cp >= 0x1F1E6u && cp <= 0x1F1FFu);
+}
+
+static NSUInteger _EdenClusterEnd(NSString *s, NSUInteger i, NSUInteger count, BOOL *isEmojiOut) {
+    NSUInteger step = 1;
+    uint32_t cp = _EdenCodePointAt(s, i, count, &step);
+    NSUInteger end = i + step;
+    BOOL isEmoji = _EdenIsEmojiCodePoint(cp);
+
+    if (cp >= 0x1F1E6u && cp <= 0x1F1FFu && end < count) {
+        NSUInteger nstep = 1;
+        uint32_t ncp = _EdenCodePointAt(s, end, count, &nstep);
+        if (ncp >= 0x1F1E6u && ncp <= 0x1F1FFu) {
+            end += nstep;
+            isEmoji = YES;
+        }
+    }
+    while (end < count) {
+        NSUInteger nstep = 1;
+        uint32_t ncp = _EdenCodePointAt(s, end, count, &nstep);
+        if (ncp == 0xFE0Fu) {
+            end += nstep;
+            isEmoji = YES;
+            continue;
+        }
+        if ((ncp >= 0x1F3FBu && ncp <= 0x1F3FFu) || ncp == 0x20E3u ||
+            (ncp >= 0xE0020u && ncp <= 0xE007Fu)) {
+            end += nstep;
+            isEmoji = YES;
+            continue;
+        }
+        if (ncp == 0x200Du && end + nstep < count) {
+            end += nstep;
+            NSUInteger jstep = 1;
+            (void)_EdenCodePointAt(s, end, count, &jstep);
+            end += jstep;
+            isEmoji = YES;
+            continue;
+        }
+        break;
+    }
+    if (isEmojiOut)
+        *isEmojiOut = isEmoji;
+    return end;
+}
+
+CFAttributedStringRef _EdenCFAttributedStringSubstring(CFAttributedStringRef string, CFRange range);
+
 @implementation _EdenCTLine (Measure)
 /* Fills the run with logical-order glyphs/advances, then reverses them into
    visual order for a right-to-left run (host-measured: the RTL run reports
    decreasing string indices and left-to-right positions). */
 -(void)measure {
     NSUInteger count = [_string length];
-    /* Automatic global cascade fallback: resolve any glyph missing from its
-       base font via CTFontCreateForString so CTLine shaping and drawing
-       produce zero .notdef tofu boxes. */
     if (count > 0 && _font != NULL && _attributed != NULL) {
-        BOOL isNSAttr = (CFGetTypeID(_attributed) != CFAttributedStringGetTypeID());
         NSMutableAttributedString *nsMut = nil;
-        CFMutableAttributedStringRef cfMut = NULL;
-        for (NSUInteger i = 0; i < count; i++) {
-            unichar hi = [_string characterAtIndex:i];
-            NSUInteger step = 1;
-            uint32_t cp = hi;
-            if (hi >= 0xD800 && hi <= 0xDBFF && i + 1 < count) {
-                unichar lo = [_string characterAtIndex:i + 1];
-                if (lo >= 0xDC00 && lo <= 0xDFFF) {
-                    cp = 0x10000u + (((uint32_t)(hi - 0xD800) << 10) | (uint32_t)(lo - 0xDC00));
-                    step = 2;
-                }
+        for (NSUInteger i = 0; i < count;) {
+            NSUInteger firstStep = 1;
+            uint32_t cp = _EdenCodePointAt(_string, i, count, &firstStep);
+            if (cp < 0x20 || _EdenIsLineBreakChar((unichar)cp) || (cp >= 0xFE00 && cp <= 0xFE0F)) {
+                i += firstStep;
+                continue;
             }
-            if (cp < 0x20 || _EdenIsLineBreakChar(hi) || (cp >= 0xFE00 && cp <= 0xFE0F)) { i += step - 1; continue; }
+            BOOL isEmojiCluster = NO;
+            NSUInteger clusterEnd = _EdenClusterEnd(_string, i, count, &isEmojiCluster);
+            NSUInteger clusterLen = clusterEnd - i;
             CTFontRef baseFont = _EdenFontAt(self, (CFIndex)i);
             if (baseFont == NULL) baseFont = _font;
             O2Font *o2 = (O2Font *)[(KTFont *)baseFont cgFont];
-            if (o2 != nil && [o2 glyphForCodePoint:cp] == 0) {
-                CTFontRef fb = CTFontCreateForString(baseFont, (CFStringRef)_string, CFRangeMake((CFIndex)i, (CFIndex)step));
+            BOOL needsFallback = (o2 != nil && [o2 glyphForCodePoint:cp] == 0);
+            BOOL preferColorEmoji = (isEmojiCluster && !KTHarfBuzzFontHasColor((KTFont *)baseFont));
+            if (needsFallback || preferColorEmoji) {
+                CTFontRef fb = NULL;
+                if (preferColorEmoji) {
+                    CTFontRef emojiFont = CTFontCreateWithName(CFSTR("NotoColorEmoji"),
+                                                               CTFontGetSize(baseFont), NULL);
+                    if (emojiFont == NULL)
+                        emojiFont = CTFontCreateWithName(CFSTR("Noto Color Emoji"),
+                                                         CTFontGetSize(baseFont), NULL);
+                    if (emojiFont != NULL) {
+                        O2Font *eo2 = (O2Font *)[(KTFont *)emojiFont cgFont];
+                        if (eo2 != nil && [eo2 glyphForCodePoint:cp] != 0) {
+                            fb = emojiFont;
+                        } else {
+                            CFRelease(emojiFont);
+                        }
+                    }
+                }
+                if (fb == NULL && needsFallback) {
+                    fb = CTFontCreateForString(baseFont, (CFStringRef)_string,
+                                               CFRangeMake((CFIndex)i, (CFIndex)clusterLen));
+                }
                 if (fb != NULL) {
                     if (fb != baseFont) {
-                        if (isNSAttr) {
-                            if (nsMut == nil) nsMut = [(NSAttributedString *)_attributed mutableCopy];
-                            [nsMut addAttribute:(NSString *)kCTFontAttributeName value:(id)fb range:NSMakeRange(i, step)];
-                        } else {
-                            if (cfMut == NULL) cfMut = CFAttributedStringCreateMutableCopy(kCFAllocatorDefault, 0, _attributed);
-                            if (cfMut != NULL)
-                                CFAttributedStringSetAttribute(cfMut, CFRangeMake((CFIndex)i, (CFIndex)step), kCTFontAttributeName, fb);
+                        if (nsMut == nil) {
+                            nsMut = (NSMutableAttributedString *)_EdenCFAttributedStringSubstring(
+                                _attributed, CFRangeMake(0, (CFIndex)count));
+                        }
+                        if (nsMut != nil) {
+                            [nsMut addAttribute:(NSString *)kCTFontAttributeName
+                                          value:(id)fb
+                                          range:NSMakeRange(i, clusterLen)];
                         }
                     }
                     CFRelease(fb);
                 }
             }
-            i += step - 1;
+            i = clusterEnd;
         }
-        if (nsMut != nil || cfMut != NULL) {
+        if (nsMut != nil) {
             CFRelease(_attributed);
-            _attributed = nsMut != nil ? (CFAttributedStringRef)nsMut : cfMut;
+            _attributed = (CFAttributedStringRef)nsMut;
             if (_run) {
                 if (_run->_attributed) CFRelease(_run->_attributed);
                 _run->_attributed = (CFAttributedStringRef)CFRetain(_attributed);
@@ -1214,34 +1247,74 @@ CGFloat CTLineGetTypographicBounds(CTLineRef lineRef, CGFloat *ascent, CGFloat *
     return line->_width;
 }
 
+static void _EdenDrawRunGlyphs(CTFontRef font, const CGGlyph *glyphs, const CGPoint *positions,
+                               size_t count, CGContextRef ctx, CGColorRef fgColor,
+                               CGPoint basePos) {
+    if (font == NULL || glyphs == NULL || positions == NULL || count == 0 || ctx == NULL)
+        return;
+    KTFont *kt = (KTFont *)font;
+    CGPoint stackPos[128];
+    CGPoint *drawPos = count <= 128 ? stackPos : malloc(count * sizeof(CGPoint));
+    if (drawPos == NULL)
+        return;
+    for (size_t i = 0; i < count; i++) {
+        drawPos[i] = CGPointMake(basePos.x + positions[i].x, basePos.y + positions[i].y);
+    }
+    if (fgColor)
+        CGContextSetFillColorWithColor(ctx, fgColor);
+    CGFontRef cgFont = [kt cgFont];
+    if (cgFont)
+        CGContextSetFont(ctx, cgFont);
+    CGContextSetFontSize(ctx, CTFontGetSize(font));
+    if (!KTHarfBuzzFontHasColor(kt)) {
+        CGContextShowGlyphsAtPositions(ctx, glyphs, drawPos, count);
+    } else {
+        size_t batchStart = 0;
+        for (size_t i = 0; i < count; i++) {
+            if (KTHarfBuzzGlyphHasColorPaint(kt, glyphs[i])) {
+                if (i > batchStart) {
+                    CGContextShowGlyphsAtPositions(ctx, glyphs + batchStart, drawPos + batchStart,
+                                                   i - batchStart);
+                }
+                if (!KTHarfBuzzPaintGlyph(kt, glyphs[i], drawPos[i], ctx, fgColor)) {
+                    CGContextShowGlyphsAtPositions(ctx, &glyphs[i], &drawPos[i], 1);
+                }
+                batchStart = i + 1;
+            }
+        }
+        if (batchStart < count) {
+            CGContextShowGlyphsAtPositions(ctx, glyphs + batchStart, drawPos + batchStart,
+                                           count - batchStart);
+        }
+    }
+    if (drawPos != stackPos)
+        free(drawPos);
+}
+
 void CTLineDraw(CTLineRef lineRef, CGContextRef ctx) {
     _EdenCTLine *line = (_EdenCTLine *)lineRef;
     if (!line || !ctx || !line->_font) return;
     CFIndex runCount = line->_runs ? CFArrayGetCount(line->_runs) : 0;
+    CGPoint basePos = CGContextGetTextPosition(ctx);
     if (runCount <= 0) {
         _EdenCTRun *run = line->_run;
         NSUInteger n = run ? run->_glyphCount : 0;
-        if (n == 0 || run->_glyphs == NULL || run->_advances == NULL) return;
+        if (n == 0 || run->_glyphs == NULL || run->_positions == NULL)
+            return;
         CGContextSaveGState(ctx);
-        if (line->_color) CGContextSetFillColorWithColor(ctx, line->_color);
-        CGFontRef cgFont = [(KTFont *)line->_font cgFont];
-        if (cgFont) CGContextSetFont(ctx, cgFont);
-        CGContextSetFontSize(ctx, CTFontGetSize(line->_font));
-        CGContextShowGlyphsWithAdvances(ctx, run->_glyphs, run->_advances, (unsigned)n);
+        _EdenDrawRunGlyphs(line->_font, run->_glyphs, run->_positions, (size_t)n, ctx, line->_color,
+                           basePos);
     } else {
         CGContextSaveGState(ctx);
-        CGPoint basePos = CGContextGetTextPosition(ctx);
         for (CFIndex ri = 0; ri < runCount; ri++) {
             _EdenCTRun *run = (_EdenCTRun *)CFArrayGetValueAtIndex(line->_runs, ri);
-            if (run == NULL || run->_glyphCount == 0 || run->_glyphs == NULL || run->_advances == NULL) continue;
+            if (run == NULL || run->_glyphCount == 0 || run->_glyphs == NULL ||
+                run->_positions == NULL)
+                continue;
             CTFontRef rf = run->_font ? run->_font : line->_font;
             CGColorRef rc = run->_color ? run->_color : line->_color;
-            if (rc) CGContextSetFillColorWithColor(ctx, rc);
-            CGFontRef cgFont = [(KTFont *)rf cgFont];
-            if (cgFont) CGContextSetFont(ctx, cgFont);
-            CGContextSetFontSize(ctx, CTFontGetSize(rf));
-            CGContextSetTextPosition(ctx, basePos.x + run->_originX, basePos.y);
-            CGContextShowGlyphsWithAdvances(ctx, run->_glyphs, run->_advances, (unsigned)run->_glyphCount);
+            _EdenDrawRunGlyphs(rf, run->_glyphs, run->_positions, (size_t)run->_glyphCount, ctx, rc,
+                               basePos);
         }
     }
     /* Ruby annotations are drawn above (before) or below (after) the base
@@ -1672,18 +1745,15 @@ void CTRunGetBaseAdvancesAndOrigins(CTRunRef runRef, CFRange range, CGSize *adva
 
 void CTRunDraw(CTRunRef runRef, CGContextRef ctx, CFRange range) {
     _EdenCTRun *run = (_EdenCTRun *)runRef;
-    if (!run || !ctx || !run->_glyphs || !run->_publicAdvances || !run->_font) return;
+    if (!run || !ctx || !run->_glyphs || !run->_positions || !run->_font)
+        return;
     CFRange r;
     _EdenRunRangeFromStart(runRef, range, &r);
     if (r.length <= 0) return;
     CGContextSaveGState(ctx);
-    if (run->_color) CGContextSetFillColorWithColor(ctx, run->_color);
-    CGFontRef cgFont = [(KTFont *)run->_font cgFont];
-    if (cgFont) CGContextSetFont(ctx, cgFont);
-    CGContextSetFontSize(ctx, CTFontGetSize(run->_font));
-    if (run->_positions && r.location > 0)
-        CGContextTranslateCTM(ctx, run->_positions[r.location].x, run->_positions[r.location].y);
-    CGContextShowGlyphsWithAdvances(ctx, run->_glyphs + r.location, run->_publicAdvances + r.location, (unsigned)r.length);
+    CGPoint basePos = CGContextGetTextPosition(ctx);
+    _EdenDrawRunGlyphs(run->_font, run->_glyphs + r.location, run->_positions + r.location,
+                       (size_t)r.length, ctx, run->_color, basePos);
     CGContextRestoreGState(ctx);
 }
 
@@ -1705,7 +1775,7 @@ static int _EdenCharIsMark(_EdenCTLine *line, unichar *chars, NSUInteger i) {
     unichar c = chars[i];
     CGGlyph cg = 0;
     [(KTFont *)f getGlyphs:&cg forCharacters:&c length:1];
-    return KTGlyphIsMark([(KTFont *)f cgFont], cg);
+    return KTHarfBuzzGlyphIsMark([(KTFont *)f cgFont], cg);
 }
 
 static int _EdenGlyphIsMark(_EdenCTLine *line, CGGlyph *glyphs, unsigned *clusters, NSUInteger g) {
@@ -1713,7 +1783,7 @@ static int _EdenGlyphIsMark(_EdenCTLine *line, CGGlyph *glyphs, unsigned *cluste
     CTFontRef f = _EdenFontAt(line, (CFIndex)clusters[g]);
     if (f == NULL) f = line->_font;
     if (f == NULL) return 0;
-    return KTGlyphIsMark([(KTFont *)f cgFont], glyphs[g]);
+    return KTHarfBuzzGlyphIsMark([(KTFont *)f cgFont], glyphs[g]);
 }
 
 /* Nominal advance of the characters one glyph covers: the pre-GSUB character

@@ -13,7 +13,13 @@ enum {
     CGNullGlyph = 0x0
 };
 
+/* Spec Section 4.5: SFNS-calibrated tracking curve in /2048 em units for InterVariable UI fonts,
+   and continuous NSFontWeight/kCTFontWeightTrait (-0.80..+0.62) -> OpenType wght (100..900). */
+CGFloat KTUIFontTrackingUnits(CGFloat pointSize);
+double KTWeightTraitToWght(double weightTrait);
+
 @interface KTFont : NSObject {
+    CGFontRef _baseFont;
     CGFontRef _font;
     CGFloat _size;
     CGFloat _unitsPerEm;
@@ -21,6 +27,8 @@ enum {
     NSDictionary *_variation;
     NSString *_uiUsage;
     CGAffineTransform _matrix;
+    BOOL _isUIFont;
+    CGFloat _uiTrackingUnits;
 }
 
 - initWithFont:(CGFontRef)font size:(CGFloat)size;
@@ -63,5 +71,10 @@ enum {
 - (void)setVariation:(NSDictionary *)variation;
 - (NSString *)uiUsage;
 - (void)setUIUsage:(NSString *)usage;
+
+- (BOOL)isUIFont;
+- (void)setIsUIFont:(BOOL)isUIFont;
+- (CGFloat)uiTrackingUnits;
+- (CGFloat)uiTrackingPoints;
 
 @end

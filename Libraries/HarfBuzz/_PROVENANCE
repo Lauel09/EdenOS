@@ -1,0 +1,5 @@
+Upstream: HarfBuzz 14.4.0
+URL: https://github.com/harfbuzz/harfbuzz/releases/tag/14.4.0
+Tarball: https://github.com/harfbuzz/harfbuzz/releases/download/14.4.0/harfbuzz-14.4.0.tar.xz
+License: MIT (Old MIT; see COPYING)
+Notes: Amalgamated build (src/harfbuzz.cc + subset) for dual-arch EdenOS CoreText shaping (OpenType GSUB/GPOS, Apple AAT morx/kerx/trak, variable font HVAR/GPOS, and COLRv1 hb-paint).

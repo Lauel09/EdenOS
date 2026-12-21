@@ -7,7 +7,7 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
 SRCS = CTFont.m KTFont.m CTLine.m CTFontDescriptor.m CTFontTraits.m CTStringAttributes.m \
 	CTParagraphStyle.m CTTextTab.m CTGlyphInfo.m CTRunDelegate.m CTTypesetter.m CTFontCollection.m CTFontManager.m \
-	CTRubyAnnotation.m KTShaping.m
+	CTRubyAnnotation.m KTHarfBuzz.m
 HEADERS = CoreText.h CoreTextExport.h CTFont.h KTFont.h CTLine.h CTFrame.h CTFramesetter.h \
 	CTFontDescriptor.h CTFontTraits.h CTStringAttributes.h CTParagraphStyle.h CTTextTab.h \
 	CTGlyphInfo.h CTRunDelegate.h CTTypesetter.h CTFontCollection.h CTFontManager.h \
@@ -15,8 +15,9 @@ HEADERS = CoreText.h CoreTextExport.h CTFont.h KTFont.h CTLine.h CTFrame.h CTFra
 RESOURCES = Info.plist
 # LC versions per SDK CoreText.tbd (MacOSX26.2.sdk): cur 877.2, compat absent (=1).
 LDFLAGS = -F${SYSROOT_DIR}/System/Library/Frameworks \
+	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-framework Onyx2D -framework CoreGraphics -framework Foundation \
-	-framework CoreFoundation -L${SYSROOT_DIR}/usr/lib -lxml2 -lobjc \
+	-framework CoreFoundation -L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system -lharfbuzz -licucore -lobjc \
 	-Wl,-current_version,877.2 -Wl,-compatibility_version,1.0.0
 
 # fontconfig is built as a static library (libfontconfig.a, staged into the SDK
@@ -25,12 +26,10 @@ LDFLAGS = -F${SYSROOT_DIR}/System/Library/Frameworks \
 # Libraries/libiconv, and BSD/lib/liblzma in ${SYSROOT_DIR}/usr/lib.
 SUBDIR = fontconfig
 
-${FRAMEWORK}: fontconfig
-
 clean:
 	rm -f ${.OBJDIR}/*.o ${.OBJDIR}/*.pico
 
-CFLAGS = -I${.CURDIR:H}  -I${.CURDIR}/fontconfig/fontconfig
+CFLAGS = -I${.CURDIR:H} -I${SYSROOT_DIR}/usr/include/harfbuzz
 
 fontresources:
 	cp -fv ${.CURDIR}/fontconfig/conf.d/*.conf ${FRAMEWORK_DIR}/Versions/A/Resources/
@@ -64,7 +63,7 @@ fontresources:
 		${SYSROOT_DIR}/etc/fonts/conf.d/
 .endfor
 
-installresources: std_install_hook fontresources fontdata
+installresources: std_install_hook fontdata
 
 # fonts.conf at the built-in FONTCONFIG_PATH (/etc/fonts, i.e. private/etc/fonts,
 # which xnu-boot stages) plus a few TTFs.  xnu-boot does not stage

@@ -10,6 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreText/CTFontManager.h>
 #import <CoreText/CTInternal.h>
 #import "KTFont.h"
+#import "KTHarfBuzz.h"
 #import <Onyx2D/O2Font.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -454,6 +455,29 @@ static CTFontRef _EdenCreateFontForFamily(CFStringRef family, CTFontSymbolicTrai
     return (CTFontRef)font;
 }
 
+static BOOL _EdenDictHasAxis(NSDictionary *dict, uint32_t tag, NSString *nameKey) {
+    if (![dict isKindOfClass:[NSDictionary class]])
+        return NO;
+    if ([dict objectForKey:[NSNumber numberWithUnsignedInt:tag]] != nil)
+        return YES;
+    if ([dict objectForKey:[NSNumber numberWithInt:(int)tag]] != nil)
+        return YES;
+    if (nameKey != nil && [dict objectForKey:nameKey] != nil)
+        return YES;
+    return NO;
+}
+
+static BOOL _EdenFontHasFvar(CTFontRef font) {
+    if (font == NULL)
+        return NO;
+    CFDataRef fvar = CGFontCopyTableForTag([(KTFont *)font cgFont], 'fvar');
+    if (fvar != NULL) {
+        CFRelease(fvar);
+        return YES;
+    }
+    return NO;
+}
+
 CTFontRef CTFontCreateWithFontDescriptorAndOptions(CTFontDescriptorRef descriptor, CGFloat size, CGAffineTransform *matrix, CTFontOptions options) {
     _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)descriptor;
     if (desc == NULL) return NULL;
@@ -465,6 +489,10 @@ CTFontRef CTFontCreateWithFontDescriptorAndOptions(CTFontDescriptorRef descripto
         id s = [desc attributeForKey:kCTFontSizeAttribute];
         size = [s isKindOfClass:[NSNumber class]] ? [s doubleValue] : 12.0;
     }
+    CTFontSymbolicTraits symbolic = 0;
+    double weight = 0.0;
+    bool hasWeight = false;
+    _EdenDescriptorTraits(descriptor, &symbolic, &weight, &hasWeight);
     CTFontRef font = NULL;
     /* A descriptor copied from a font denotes that exact font, even when
        it is not installed under its PostScript name (data-provider fonts). */
@@ -476,12 +504,10 @@ CTFontRef CTFontCreateWithFontDescriptorAndOptions(CTFontDescriptorRef descripto
             id family = [desc attributeForKey:kCTFontFamilyNameAttribute];
             if (family == nil) family = [desc attributeForKey:kCTFontDisplayNameAttribute];
             if ([family isKindOfClass:[NSString class]]) {
-                CTFontSymbolicTraits symbolic = 0;
-                double weight = 0;
-                bool hasWeight = false;
-                _EdenDescriptorTraits(descriptor, &symbolic, &weight, &hasWeight);
-                if (!hasWeight) weight = (symbolic & kCTFontTraitBold) ? 0.4 : 0.0;
-                font = _EdenCreateFontForFamily((CFStringRef)family, symbolic, weight, size);
+                double resolvedWeight =
+                    hasWeight ? weight : ((symbolic & kCTFontTraitBold) ? 0.4 : 0.0);
+                font =
+                    _EdenCreateFontForFamily((CFStringRef)family, symbolic, resolvedWeight, size);
             }
         }
         if (font == NULL) {
@@ -495,7 +521,20 @@ CTFontRef CTFontCreateWithFontDescriptorAndOptions(CTFontDescriptorRef descripto
         [(KTFont *)font setMatrix:m];
     }
     id variation = [desc attributeForKey:kCTFontVariationAttribute];
-    if (font != NULL && [variation isKindOfClass:[NSDictionary class]]) [(KTFont *)font setVariation:variation];
+    NSDictionary *varDict =
+        [variation isKindOfClass:[NSDictionary class]] ? (NSDictionary *)variation : nil;
+    if (font != NULL && (hasWeight || (symbolic & kCTFontTraitBold)) && _EdenFontHasFvar(font) &&
+        !_EdenDictHasAxis(varDict, 'wght', @"Weight")) {
+        double effWeight = hasWeight ? weight : 0.4;
+        NSMutableDictionary *merged = [NSMutableDictionary dictionary];
+        if (varDict != nil)
+            [merged addEntriesFromDictionary:varDict];
+        [merged setObject:[NSNumber numberWithDouble:KTWeightTraitToWght(effWeight)]
+                   forKey:[NSNumber numberWithUnsignedInt:'wght']];
+        varDict = merged;
+    }
+    if (font != NULL && varDict != nil)
+        [(KTFont *)font setVariation:varDict];
     id usage = [desc attributeForKey:kCTFontDescriptorTextStyleAttribute];
     if (font != NULL && [usage isKindOfClass:[NSString class]]) [(KTFont *)font setUIUsage:usage];
     return font;
@@ -529,15 +568,28 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size, CGAffineT
         if (family) CFRelease(family);
         if (resolved != NULL) {
             [(KTFont *)resolved setMatrix:m];
+            if ([kt isUIFont])
+                [(KTFont *)resolved setIsUIFont:YES];
             NSDictionary *variation = [kt variation];
             id add = [attrDesc attributeForKey:kCTFontVariationAttribute];
-            if ([add isKindOfClass:[NSDictionary class]]) {
-                NSMutableDictionary *merged = [NSMutableDictionary dictionary];
-                if ([variation isKindOfClass:[NSDictionary class]]) [merged addEntriesFromDictionary:variation];
+            NSMutableDictionary *merged = [NSMutableDictionary dictionary];
+            if ([variation isKindOfClass:[NSDictionary class]])
+                [merged addEntriesFromDictionary:variation];
+            if ([add isKindOfClass:[NSDictionary class]])
                 [merged addEntriesFromDictionary:add];
-                variation = merged;
+            if ((hasWeight || (symbolic & kCTFontTraitBold)) && _EdenFontHasFvar(resolved) &&
+                !_EdenDictHasAxis(add, 'wght', @"Weight")) {
+                [merged setObject:[NSNumber numberWithDouble:KTWeightTraitToWght(weight)]
+                           forKey:[NSNumber numberWithUnsignedInt:'wght']];
             }
-            if ([variation isKindOfClass:[NSDictionary class]]) [(KTFont *)resolved setVariation:variation];
+            if ([kt isUIFont] && _EdenFontHasFvar(resolved) &&
+                !_EdenDictHasAxis(add, 'opsz', @"Optical Size")) {
+                CGFloat opsz = useSize < 14.0 ? 14.0 : (useSize > 32.0 ? 32.0 : useSize);
+                [merged setObject:[NSNumber numberWithDouble:(double)opsz]
+                           forKey:[NSNumber numberWithUnsignedInt:'opsz']];
+            }
+            if ([merged count] > 0)
+                [(KTFont *)resolved setVariation:merged];
             NSString *usage = [attrDesc attributeForKey:kCTFontDescriptorTextStyleAttribute];
             if (usage == nil) usage = [kt uiUsage];
             if ([usage isKindOfClass:[NSString class]]) [(KTFont *)resolved setUIUsage:usage];
@@ -549,15 +601,25 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size, CGAffineT
         if (cg != NULL) {
             KTFont *copy = [[KTFont alloc] initWithFont:cg size:useSize];
             [copy setMatrix:m];
+            if ([kt isUIFont])
+                [copy setIsUIFont:YES];
             NSDictionary *variation = [kt variation];
             id add = attrDesc ? [attrDesc attributeForKey:kCTFontVariationAttribute] : nil;
-            if ([add isKindOfClass:[NSDictionary class]]) {
-                NSMutableDictionary *merged = [NSMutableDictionary dictionary];
-                if ([variation isKindOfClass:[NSDictionary class]]) [merged addEntriesFromDictionary:variation];
+            NSMutableDictionary *merged = [NSMutableDictionary dictionary];
+            if ([variation isKindOfClass:[NSDictionary class]])
+                [merged addEntriesFromDictionary:variation];
+            if ([add isKindOfClass:[NSDictionary class]])
                 [merged addEntriesFromDictionary:add];
-                variation = merged;
+            if ([kt isUIFont] && _EdenFontHasFvar((CTFontRef)copy) &&
+                !_EdenDictHasAxis(add, 'opsz', @"Optical Size")) {
+                CGFloat opsz = useSize < 14.0 ? 14.0 : (useSize > 32.0 ? 32.0 : useSize);
+                [merged setObject:[NSNumber numberWithDouble:(double)opsz]
+                           forKey:[NSNumber numberWithUnsignedInt:'opsz']];
             }
-            if ([variation isKindOfClass:[NSDictionary class]]) [copy setVariation:variation];
+            if ([merged count] > 0)
+                [copy setVariation:merged];
+            if ([kt uiUsage] != nil)
+                [copy setUIUsage:[kt uiUsage]];
             return (CTFontRef)copy;
         }
     }
@@ -827,20 +889,27 @@ CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef l
     CFArrayRef cascade = desc ? (CFArrayRef)CTFontDescriptorCopyAttribute(desc, kCTFontCascadeListAttribute) : NULL;
     if (desc) CFRelease(desc);
     if (cascade) return cascade;
-    /* Deterministic global fallback cascade shared identically on arm64 and amd64. */
-    static const char *const kDefaultCascade[] = {
-        "Inter-Regular",
-        "JetBrainsMono-Regular",
-        "LiberationSerif-Regular",
-        "DejaVuSans",
-        "NotoSansSymbols2-Regular",
-        "Noto Color Emoji",
+    /* Deterministic global fallback cascade shared identically on arm64 and amd64.
+       Monospaced parent fonts (e.g. JetBrainsMono) MUST cascade to DejaVuSansMono
+       before proportional DejaVuSans so terminal Braille/box-drawing stays fixed-width. */
+    static const char *const kProportionalCascade[] = {
+        "Inter-Regular", "JetBrainsMono-Regular",    "LiberationSerif-Regular",
+        "DejaVuSans",    "NotoSansSymbols2-Regular", "Noto Color Emoji",
     };
+    static const char *const kMonoCascade[] = {
+        "JetBrainsMono-Regular",    "DejaVuSansMono",   "LiberationMono-Regular", "DejaVuSans",
+        "NotoSansSymbols2-Regular", "Noto Color Emoji",
+    };
+    BOOL isMono = font ? ((CTFontGetSymbolicTraits(font) & kCTFontTraitMonoSpace) != 0) : NO;
+    const char *const *cascadeNames = isMono ? kMonoCascade : kProportionalCascade;
+    size_t cascadeCount = isMono ? (sizeof(kMonoCascade) / sizeof(kMonoCascade[0]))
+                                 : (sizeof(kProportionalCascade) / sizeof(kProportionalCascade[0]));
     CFStringRef selfPS = font ? CTFontCopyPostScriptName(font) : NULL;
     CGFloat sz = font ? CTFontGetSize(font) : 12.0;
-    CFMutableArrayRef list = CFArrayCreateMutable(NULL, 5, &kCFTypeArrayCallBacks);
-    for (size_t i = 0; i < sizeof(kDefaultCascade) / sizeof(kDefaultCascade[0]); i++) {
-        CFStringRef ps = CFStringCreateWithCString(NULL, kDefaultCascade[i], kCFStringEncodingUTF8);
+    CFMutableArrayRef list =
+        CFArrayCreateMutable(NULL, (CFIndex)cascadeCount, &kCFTypeArrayCallBacks);
+    for (size_t i = 0; i < cascadeCount; i++) {
+        CFStringRef ps = CFStringCreateWithCString(NULL, cascadeNames[i], kCFStringEncodingUTF8);
         if (ps == NULL) continue;
         if (selfPS != NULL && CFEqual(selfPS, ps)) { CFRelease(ps); continue; }
         CTFontDescriptorRef d = CTFontDescriptorCreateWithNameAndSize(ps, sz);
@@ -946,7 +1015,8 @@ static BOOL _EdenFontCoversChars(CTFontRef font, const unichar *chars, CFIndex c
     if (o2 == nil) return NO;
     for (CFIndex i = 0; i < count; i++) {
         uint32_t cp = chars[i];
-        if (cp >= 0xFE00u && cp <= 0xFE0Fu) continue;
+        if ((cp >= 0xFE00u && cp <= 0xFE0Fu) || cp == 0x200Du || cp == 0x20E3u)
+            continue;
         if (cp >= 0xD800u && cp <= 0xDBFFu && i + 1 < count) {
             uint32_t lo = chars[i + 1];
             if (lo >= 0xDC00u && lo <= 0xDFFFu) {
@@ -1182,13 +1252,31 @@ CGFontRef CTFontCopyGraphicsFont(CTFontRef font, CTFontDescriptorRef *attributes
 
 void CTFontDrawGlyphs(CTFontRef font, const CGGlyph *glyphs, const CGPoint *positions, size_t count, CGContextRef context) {
     KTFont *kt = (KTFont *)font;
-    if (kt == NULL || context == NULL || glyphs == NULL || positions == NULL) return;
+    if (kt == NULL || context == NULL || glyphs == NULL || positions == NULL || count == 0)
+        return;
     CGContextSaveGState(context);
     CGContextSetFont(context, [kt cgFont]);
     CGContextSetFontSize(context, CTFontGetSize(font));
-    for (size_t i = 0; i < count; i++) {
-        CGContextSetTextPosition(context, positions[i].x, positions[i].y);
-        CGContextShowGlyphs(context, &glyphs[i], 1);
+    if (!KTHarfBuzzFontHasColor(kt)) {
+        CGContextShowGlyphsAtPositions(context, glyphs, positions, count);
+    } else {
+        size_t batchStart = 0;
+        for (size_t i = 0; i < count; i++) {
+            if (KTHarfBuzzGlyphHasColorPaint(kt, glyphs[i])) {
+                if (i > batchStart) {
+                    CGContextShowGlyphsAtPositions(context, glyphs + batchStart,
+                                                   positions + batchStart, i - batchStart);
+                }
+                if (!KTHarfBuzzPaintGlyph(kt, glyphs[i], positions[i], context, NULL)) {
+                    CGContextShowGlyphsAtPositions(context, &glyphs[i], &positions[i], 1);
+                }
+                batchStart = i + 1;
+            }
+        }
+        if (batchStart < count) {
+            CGContextShowGlyphsAtPositions(context, glyphs + batchStart, positions + batchStart,
+                                           count - batchStart);
+        }
     }
     CGContextRestoreGState(context);
 }
