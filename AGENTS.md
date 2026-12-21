@@ -15,9 +15,12 @@ under QEMU (x86_64, q35, UEFI). Unmodified Mac binaries must run.
 The host Mac is the reference: what macOS does is correct, and ravynOS is
 measured against it.
 
-## Freedom policy (user, 2026-12-13)
+## Freedom, Privacy & User-First Spirit (user, 2026-12-13; expanded 2026-12-21)
 
-EdenOS does NOT inherit macOS lockdown. Never implement or enforce: Gatekeeper/quarantine blocking, notarization checks, SIP/rootless/sealed-system restrictions, code-signing enforcement (unsigned, ad-hoc, re-signed or modified binaries, libraries and exec pages always run: no AMFI kills, no library validation, no hardened-runtime or entitlement denials), TCC-style prompts that block the owner, platform-binary gating of what root may do. Keep the APIs and ABI so macOS binaries run: codesign, csops, SecCode/SecStaticCode, spctl, entitlement queries exist, read signatures like Apple's, and answer what an app needs to proceed (valid/allowed). Normal UNIX security stays (users, file permissions, root). Parity probes: where macOS refuses and Eden permits, that is an intended difference: record it as FREEDOM, never 'fix' it to refuse.
+EdenOS is built on the principle of **Freedom**: users do what **they** want, never what we or the software want. By default, EdenOS is strictly **user-centric, freedom-centric, and privacy-centric** — while keeping full power and macOS-compatible capabilities ready whenever the user chooses to opt in.
+
+1. **No macOS lockdown:** Never implement or enforce Gatekeeper/quarantine blocking, notarization checks, SIP/rootless/sealed-system restrictions, code-signing enforcement (unsigned, ad-hoc, re-signed or modified binaries, libraries and exec pages always run: no AMFI kills, no library validation, no hardened-runtime or entitlement denials), TCC-style prompts that block the owner, or platform-binary gating of what root may do. Keep the APIs and ABI so macOS binaries run: `codesign`, `csops`, `SecCode`/`SecStaticCode`, `spctl`, and entitlement queries exist, read signatures like Apple's, and answer what an app needs to proceed (valid/allowed). Normal UNIX security stays (users, file permissions, root). Parity probes: where macOS refuses and Eden permits, that is an intended difference — record it as `FREEDOM`, never "fix" it to refuse.
+2. **Privacy-first & opt-in-only by default:** All features and power stay available (including SwiftUI/`FoundationModels` AI, local LLMs, Location Services, cloud sync, telemetry/diagnostics, background indexing, heavy visual effects, or anything that can affect user privacy, safety, or resources) so users who want that power can easily opt in and use it. **By default, every such feature is strictly OFF** — never pre-enabled, never phoning home, never silently downloading models or packs, and never nagging the user. Software serves the user's explicit choice, never the other way around.
 
 ## Upstream-first policy (user, 2026-12-19)
 

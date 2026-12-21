@@ -8,7 +8,7 @@ Read Docs/fleet/STATE.md first, then these. Protocol: [notes-protocol](notes-pro
 - [arm64-only](arm64-only-policy.md) — arm64 builds/boots; x86_64 at MAJOR milestones
 - [Portable](portable-any-machine.md) — amd64+arm64, real hw; no QEMU-only constants
 - [macOS binary compat](macos-binary-compat.md) — unmodified macOS binaries; Apple-exact WindowServer
-- [Freedom policy](freedom-policy.md) — no signing/Gatekeeper/SIP/TCC enforcement
+- [Freedom policy](freedom-policy.md) — user-first freedom & privacy: no signing/Gatekeeper/SIP/TCC lockdown, and all AI/location/privacy-sensitive features strictly OFF / opt-in by default
 - [License](eden-license.md) — MPL-2.0 for Eden-original files; SPDX headers
 - [xnu-12377](xnu-12377-move.md) — kernel move via patch stack; no KDK
 - [Denim](denim.md) — ~/denim; emit-C or host build; strict checks; xcode-select CLI

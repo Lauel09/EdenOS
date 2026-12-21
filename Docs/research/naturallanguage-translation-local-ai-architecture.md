@@ -4,7 +4,7 @@
 - **Date:** 2026-12-21
 - **Proposed Stage:** Stage 43 (`P8-NLP-1` .. `P8-NLP-4`) — follows Stage 42 (`Docs/fleet/ROADMAP.md:582`)
 - **Status:** Proposal for Director Sign-Off (no codebase or `ROADMAP.md` edits made)
-- **Core Policies:** Upstream-First, Zero GPL/LGPL/NC-Weights, Binary-Compatible Apple ABI (`arm64` + `amd64`), FREEDOM (100% offline, user-owned models, zero telemetry/entitlements), `P8-PERF-1` Zero-Idle Boot Discipline
+- **Core Policies:** Upstream-First, Zero GPL/LGPL/NC-Weights, Binary-Compatible Apple ABI (`arm64` + `amd64`), FREEDOM & Opt-In Privacy (strictly OFF / opt-in by default, 100% offline, user-owned models, zero telemetry/entitlements/nags/silent downloads), `P8-PERF-1` Zero-Idle Boot Discipline
 
 ---
 
@@ -146,9 +146,10 @@ Verified directly against the host macOS SDK `.tbd` stubs under `/Library/Develo
     - `JetsamProperties`: `JetsamPriority = 40` (below WindowServer/CoreServices, evictable under memory pressure), `InactiveHardMemoryLimit = 64` (MB), `ActiveSoftMemoryLimit` / `ActiveHardMemoryLimit` dynamically bounded (default cap `4096` MB on 16+ GB hosts, scaled down by boot-time or daemon self-check on low-RAM guests).
   - **Optional Local OpenAI-Compatible HTTP Endpoint:**
     - Disabled by default (`127.0.0.1:11435` opt-in via Settings / `defaults write org.edenos.modeld EnableLocalHTTP -bool true`), exposing `/v1/models`, `/v1/chat/completions`, and `/v1/embeddings` backed by the same `llama.cpp` engine — zero cloud telemetry, loopback-only.
-  - **FREEDOM Model Registry:**
+  - **FREEDOM & Opt-In-by-Default Policy:**
+    - **Strictly OFF by default:** Local AI (`FoundationModels` / `eden-modeld`) and downloadable model/translation packs are **disabled by default** (`SystemLanguageModel.default.availability` reports `.unavailable(.appleIntelligenceNotEnabled)` / opt-in disabled until the user explicitly enables it in Settings or via `eden-ai-ctl`, and `eden-modeld` never auto-starts or downloads anything in the background).
     - Directories: `/Library/Application Support/EdenAI/models/` and `~/Library/Application Support/EdenAI/models/`.
-    - Any standard `.gguf` (LLM/embeddings) or `.onnx` (classifier/tagger) dropped into either directory is automatically discovered via GGUF header metadata (no code-signing, no Apple ID, no entitlement check, no Private Cloud Compute). Users pick their default model freely in System Settings or via `eden-ai-ctl`.
+    - Any standard `.gguf` (LLM/embeddings) or `.onnx` (classifier/tagger) dropped into either directory is automatically discovered via GGUF header metadata once opted in (no code-signing, no Apple ID, no entitlement check, no Private Cloud Compute). Users pick their default model freely in System Settings or via `eden-ai-ctl`.
 
 ---
 

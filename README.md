@@ -12,6 +12,22 @@ rules in `AGENTS.md`. Everything written by the ravynOS authors
 keeps its original name and attribution; component license terms
 are indexed in [LICENSES.md](LICENSES.md).
 
+## Spirit & Philosophy
+
+EdenOS is a **user-first, freedom-centric, privacy-centric** operating system.
+We work on the principle of **Freedom**: users do what **they** want, rather
+than what we or the software want.
+
+- **Full power, no lockdown:** EdenOS does not inherit macOS lockdown
+  (no Gatekeeper/quarantine blocks, no SIP/sealed-system walls, no AMFI
+  code-signing kills, no TCC walls blocking the owner).
+- **Top privacy & opt-in-only by default:** All features and power stay
+  available — whether Location Services, SwiftUI/`FoundationModels` AI,
+  cloud sync, or anything else that can affect user privacy or safety —
+  so anyone who wants that power can easily opt in and use it. By default,
+  every such feature is **strictly off**: zero telemetry, zero forced AI,
+  zero silent downloads, and zero nagging.
+
 The upstream ravynOS fork README follows, kept as written:
 
 ---
