@@ -1,0 +1,7 @@
+PASS: abi.crashreporter_annotations_v5_layout
+PASS: abi.cr_set_get_crash_log_message
+PASS: macho.data_crash_info_section_present
+PASS: cs.create_with_pid
+PASS: cs.resolve_crash_leaf
+PASS: cs.resolve_spin_hot
+PARITY_SUMMARY PASS=6 FAIL=0

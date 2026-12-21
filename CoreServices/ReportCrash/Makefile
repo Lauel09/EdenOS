@@ -1,21 +1,60 @@
 # SPDX-License-Identifier: MPL-2.0
 # CoreServices/ReportCrash/Makefile
+# Dual-arch (arm64 + amd64) build for macOS-grade .ips JSON v2 ReportCrash daemon.
 
-CC ?= clang
-CFLAGS ?= -O2 -Wall -Wextra
-DESTDIR ?=
+ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
+BUILD ?= $(abspath $(ROOT)/../build)
+ARCH ?= arm64
 
-all: ReportCrash
+TC := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
+ifeq ($(wildcard $(TC)/usr/bin/clang),)
+TC := $(BUILD)/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+endif
 
-ReportCrash: ReportCrash.c
-	$(CC) $(CFLAGS) -o $@ ReportCrash.c -lSystem
+ifeq ($(ARCH),arm64)
+TARGET_TRIPLE := aarch64-apple-darwin19
+SYSROOT_DIR   := $(BUILD)/sysroot-arm64
+SDK_DIR       := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+ARCH_FLAGS    :=
+else ifeq ($(ARCH),amd64)
+TARGET_TRIPLE := x86_64-apple-darwin19
+SYSROOT_DIR   := $(BUILD)/sysroot-amd64
+SDK_DIR       := $(ROOT)/out/amd64-sdk
+ARCH_FLAGS    := -mno-avx -mno-avx2
+else
+$(error Unsupported ARCH=$(ARCH); use arm64 or amd64)
+endif
 
-install: ReportCrash
+CLANG := $(TC)/usr/bin/clang
+LD_PATH := $(TC)/usr/bin/ld64
+DESTDIR ?= $(SYSROOT_DIR)
+OUT_BIN := ReportCrash.$(ARCH)
+
+CFLAGS := --target=$(TARGET_TRIPLE) --sysroot=$(SDK_DIR) -mmacos-version-min=10.15 \
+          $(ARCH_FLAGS) -std=c11 -O2 -Wall -Wextra -Wno-nullability-completeness \
+          -I$(ROOT)/PrivateFrameworks/CoreSymbolication \
+          -I$(SDK_DIR)/usr/include
+
+LDFLAGS := --ld-path=$(LD_PATH) \
+           -F$(SYSROOT_DIR)/System/Library/PrivateFrameworks \
+           -F$(SYSROOT_DIR)/System/Library/Frameworks \
+           -L$(SDK_DIR)/usr/lib -L$(SYSROOT_DIR)/usr/lib
+
+LDLIBS := -framework CoreSymbolication -framework CoreFoundation -lSystem
+
+.PHONY: all install clean
+
+all: $(OUT_BIN)
+
+$(OUT_BIN): ReportCrash.c
+	MACOSX_DEPLOYMENT_TARGET= $(CLANG) $(CFLAGS) -o $@ ReportCrash.c $(LDFLAGS) $(LDLIBS)
+
+install: $(OUT_BIN)
 	install -d "$(DESTDIR)/System/Library/CoreServices"
 	install -d "$(DESTDIR)/System/Library/LaunchDaemons"
 	install -d "$(DESTDIR)/Library/Logs/DiagnosticReports"
-	install -m 0755 ReportCrash "$(DESTDIR)/System/Library/CoreServices/ReportCrash"
+	install -m 0755 $(OUT_BIN) "$(DESTDIR)/System/Library/CoreServices/ReportCrash"
 	install -m 0644 com.apple.ReportCrash.plist "$(DESTDIR)/System/Library/LaunchDaemons/com.apple.ReportCrash.plist"
 
 clean:
-	rm -f ReportCrash
+	rm -f ReportCrash ReportCrash.arm64 ReportCrash.amd64
