@@ -218,9 +218,11 @@ CFLAGS += -I${.CURDIR} -I${.CURDIR:H} -I${.CURDIR:H}/Foundation/Headers \
         -Wno-missing-method-return-type -Wno-missing-prototypes \
 	-Wno-implicit-function-declaration
 CFLAGS += -I${.CURDIR}/freetype/include \
+	-I${SYSROOT_DIR}/usr/include/pdfium \
 	-include${EDEN_SDKROOT}/usr/include/sys/param.h
 LDFLAGS += ${.OBJDIR}/jpeg/libjpeg.a ${.OBJDIR}/png/libpng.a \
 	${.OBJDIR}/tiff/libtiff/libtiff.a ${.OBJDIR}/freetype/libfreetype.a \
+	-L${SYSROOT_DIR}/usr/lib -lpdfium \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework CoreFoundation -framework Foundation -lz
 

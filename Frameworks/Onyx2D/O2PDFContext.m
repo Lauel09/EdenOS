@@ -187,7 +187,7 @@ static NSData *O2PDFObjectKey(NSData *key,unsigned number,unsigned generation,BO
    _xref=[[O2PDFxref alloc] initWithData:nil];
    [_xref setTrailer:[O2PDFDictionary pdfDictionary]];
 
-   [self appendCString:"%PDF-1.3\n"];
+   [self appendCString:"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n"];
 
    _info=[[O2PDFDictionary pdfDictionary] retain];
    [_info setObjectForKey:"Author" value:[O2PDFString pdfObjectWithString:NSFullUserName()]];
@@ -1057,20 +1057,29 @@ static O2PDFArray *rectArrayForAnnotation(O2Rect rect) {
    [self contentWithString:@"BT "];
 
    O2GState *state=O2ContextCurrentGState(self);
-   O2PDFObject *pdfObject=[O2GStateFont(state) encodeReferenceWithContext:self size:O2GStatePointSize(state)];
+   O2Font *font=O2GStateFont(state);
+   O2PDFObject *pdfObject=[font encodeReferenceWithContext:self size:O2GStatePointSize(state)];
    O2PDFObject *name=[self nameForResource:pdfObject inCategory:"Font"];
 
-   [self contentWithFormat:@"%@ %g Tf ",name,O2GStatePointSize(O2ContextCurrentGState(self))];
+   [self contentWithFormat:@"%@ %g Tf ",name,O2GStatePointSize(state)];
 
    O2AffineTransform matrix=O2ContextGetTextMatrix(self);
    [self contentWithFormat:@"%g %g %g %g %g %g Tm ",matrix.a,matrix.b,matrix.c,matrix.d,matrix.tx,matrix.ty];
 
-   unsigned char text[count];
-
-   [O2GStateFont(O2ContextCurrentGState(self)) getMacRomanBytes:text forGlyphs:glyphs length:count];
-
-   [self contentPDFStringWithBytes:text length:count];
-   [self contentWithString:@" Tj "];
+   if ([font pdfIsType0Font]) {
+      NSMutableString *hex=[NSMutableString stringWithCapacity:(count*4)+2];
+      [hex appendString:@"<"];
+      for (unsigned i=0; i<count; i++) {
+         [hex appendFormat:@"%04X", (unsigned)glyphs[i]];
+      }
+      [hex appendString:@"> Tj "];
+      [self contentWithString:hex];
+   } else {
+      unsigned char text[count];
+      [font getMacRomanBytes:text forGlyphs:glyphs length:count];
+      [self contentPDFStringWithBytes:text length:count];
+      [self contentWithString:@" Tj "];
+   }
 
    [self contentWithString:@"ET "];
    [self emitRestoreGState];

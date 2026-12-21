@@ -55,25 +55,12 @@ CGPDFDocumentRef CGPDFDocumentCreateWithURL(CFURLRef url) {
 }
 
 void CGPDFDocumentGetVersion(CGPDFDocumentRef self, int *majorVersion, int *minorVersion) {
-   O2PDFString *version = nil;
-   Ivar iv = class_getInstanceVariable([O2PDFDocument class], "_version");
-   if (iv != NULL)
-       version = object_getIvar((id)self, iv);
-   int major = 0, minor = 0;
-   if (version != nil) {
-       const unsigned char *bytes = O2PDFStringGetBytePtr(version);
-       size_t length = O2PDFStringGetLength(version);
-       char buf[16];
-       size_t n = length < sizeof buf - 1 ? length : sizeof buf - 1;
-       for (size_t i = 0; i < n; i++)
-           buf[i] = (char)bytes[i];
-       buf[n] = 0;
-       sscanf(buf, "%d.%d", &major, &minor);
+   if (self == NULL) {
+       if (majorVersion) *majorVersion = 0;
+       if (minorVersion) *minorVersion = 0;
+       return;
    }
-   if (majorVersion)
-       *majorVersion = major;
-   if (minorVersion)
-       *minorVersion = minor;
+   [(O2PDFDocument *)self getMajorVersion:majorVersion minorVersion:minorVersion];
 }
 
 const CFStringRef kCGPDFOutlineTitle=(CFStringRef)@"Title";
