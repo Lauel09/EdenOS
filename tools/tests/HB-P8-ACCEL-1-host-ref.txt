@@ -1,0 +1,57 @@
+# Host macOS Accelerate.framework reference output
+# Host: Darwin 25.0.0 arm64 / macOS 26.0
+
+=== HB-P8-ACCEL-1 probe (LEGACY_LP64) ===
+PASS [LEGACY_LP64] abi_int_size (sizeof(int_t)=4 expected=4)
+PASS [LEGACY_LP64] cblas_sgemm (rel_err=0.000e+00)
+PASS [LEGACY_LP64] cblas_dgemm (rel_err=0.000e+00)
+PASS [LEGACY_LP64] cblas_cgemm (rel_err=0.000e+00)
+PASS [LEGACY_LP64] cblas_zgemm (rel_err=0.000e+00)
+PASS [LEGACY_LP64] cblas_cdot_sub (cdotc=(-13.0,-24.0) cdotu=(-5.0,32.0))
+PASS [LEGACY_LP64] cblas_zdot_sub (zdotc=(-13.0,-24.0) zdotu=(-5.0,32.0))
+PASS [LEGACY_LP64] lapack_dgetrf_dgetrs (info=0/0 rel_err=8.108e-17)
+PASS [LEGACY_LP64] lapack_dpotrf (info=0 rel_err=3.942e-17)
+PASS [LEGACY_LP64] lapack_dgesdd (info=0 S=[26.8336,0.9347,0.2930] rel_err=6.684e-16)
+PASS [LEGACY_LP64] lapack_dsyevd (info=0 W=[1.4106,4.6576,7.5158,8.4161] rel_err=2.262e-16)
+PASS [LEGACY_LP64] lapack_dgeqrf_dorgqr (info=0/0 rel_err=2.047e-16)
+PASS [LEGACY_LP64] apple_blas_extensions (geadd_err=0.000e+00 axpby_err=0.000e+00)
+PASS [LEGACY_LP64] vdsp_vimage_smoke (dot=70.0 fft_err=1.79e-07 premul0=100 scale0=100)
+SUMMARY [LEGACY_LP64] PASS=14 FAIL=0
+
+=== HB-P8-ACCEL-1 probe (NEWLAPACK_LP64) ===
+PASS [NEWLAPACK_LP64] abi_int_size (sizeof(int_t)=4 expected=4)
+PASS [NEWLAPACK_LP64] cblas_sgemm (rel_err=0.000e+00)
+PASS [NEWLAPACK_LP64] cblas_dgemm (rel_err=0.000e+00)
+PASS [NEWLAPACK_LP64] cblas_cgemm (rel_err=0.000e+00)
+PASS [NEWLAPACK_LP64] cblas_zgemm (rel_err=0.000e+00)
+PASS [NEWLAPACK_LP64] fortran_dgemm (rel_err=0.000e+00)
+PASS [NEWLAPACK_LP64] cblas_cdot_sub (cdotc=(-13.0,-24.0) cdotu=(-5.0,32.0))
+PASS [NEWLAPACK_LP64] cblas_zdot_sub (zdotc=(-13.0,-24.0) zdotu=(-5.0,32.0))
+PASS [NEWLAPACK_LP64] fortran_complex_dot_f2c_abi (cc=(-13.0,-24.0) zc=(-13.0,-24.0) canaries=1)
+PASS [NEWLAPACK_LP64] lapack_dgetrf_dgetrs (info=0/0 rel_err=8.108e-17)
+PASS [NEWLAPACK_LP64] lapack_dpotrf (info=0 rel_err=3.942e-17)
+PASS [NEWLAPACK_LP64] lapack_dgesdd (info=0 S=[26.8336,0.9347,0.2930] rel_err=9.147e-16)
+PASS [NEWLAPACK_LP64] lapack_dsyevd (info=0 W=[1.4106,4.6576,7.5158,8.4161] rel_err=2.125e-16)
+PASS [NEWLAPACK_LP64] lapack_dgeqrf_dorgqr (info=0/0 rel_err=2.047e-16)
+PASS [NEWLAPACK_LP64] apple_blas_extensions (geadd_err=0.000e+00 axpby_err=0.000e+00)
+PASS [NEWLAPACK_LP64] vdsp_vimage_smoke (dot=70.0 fft_err=1.79e-07 premul0=100 scale0=100)
+SUMMARY [NEWLAPACK_LP64] PASS=16 FAIL=0
+
+=== HB-P8-ACCEL-1 probe (NEWLAPACK_ILP64) ===
+PASS [NEWLAPACK_ILP64] abi_int_size (sizeof(int_t)=8 expected=8)
+PASS [NEWLAPACK_ILP64] cblas_sgemm (rel_err=0.000e+00)
+PASS [NEWLAPACK_ILP64] cblas_dgemm (rel_err=0.000e+00)
+PASS [NEWLAPACK_ILP64] cblas_cgemm (rel_err=0.000e+00)
+PASS [NEWLAPACK_ILP64] cblas_zgemm (rel_err=0.000e+00)
+PASS [NEWLAPACK_ILP64] fortran_dgemm (rel_err=0.000e+00)
+PASS [NEWLAPACK_ILP64] cblas_cdot_sub (cdotc=(-13.0,-24.0) cdotu=(-5.0,32.0))
+PASS [NEWLAPACK_ILP64] cblas_zdot_sub (zdotc=(-13.0,-24.0) zdotu=(-5.0,32.0))
+PASS [NEWLAPACK_ILP64] fortran_complex_dot_f2c_abi (cc=(-13.0,-24.0) zc=(-13.0,-24.0) canaries=1)
+PASS [NEWLAPACK_ILP64] lapack_dgetrf_dgetrs (info=0/0 rel_err=8.108e-17)
+PASS [NEWLAPACK_ILP64] lapack_dpotrf (info=0 rel_err=3.942e-17)
+PASS [NEWLAPACK_ILP64] lapack_dgesdd (info=0 S=[26.8336,0.9347,0.2930] rel_err=9.147e-16)
+PASS [NEWLAPACK_ILP64] lapack_dsyevd (info=0 W=[1.4106,4.6576,7.5158,8.4161] rel_err=2.125e-16)
+PASS [NEWLAPACK_ILP64] lapack_dgeqrf_dorgqr (info=0/0 rel_err=2.047e-16)
+PASS [NEWLAPACK_ILP64] apple_blas_extensions (geadd_err=0.000e+00 axpby_err=0.000e+00)
+PASS [NEWLAPACK_ILP64] vdsp_vimage_smoke (dot=70.0 fft_err=1.79e-07 premul0=100 scale0=100)
+SUMMARY [NEWLAPACK_ILP64] PASS=16 FAIL=0

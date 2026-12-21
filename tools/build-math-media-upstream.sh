@@ -254,70 +254,148 @@ build_openblas_arch() {
     local ob_target="ARMV8"
     local min_ver="11.0"
     local cross_args=""
+    local extra_make=""
     if [ "$arch" = "amd64" ]; then
         clang_arch="x86_64"
-        ob_target="GENERIC"
+        ob_target="CORE2"
         min_ver="10.15"
         cross_args="CROSS=1"
+        extra_make="NO_AVX=1 NO_AVX2=1 NO_AVX512=1"
     fi
 
     local prefix="$THIRD_PARTY/math-media-$arch"
-    local work="$THIRD_PARTY/openblas-build-$arch"
+    local work_lp64="$THIRD_PARTY/openblas-build-${arch}-lp64"
+    local work_ilp64="$THIRD_PARTY/openblas-build-${arch}-ilp64"
 
     if [ "$CLEAN_BUILD" -eq 1 ]; then
-        rm -rf "$work" "$prefix/lib/libopenblas.a" "$prefix/include/openblas"
+        rm -rf "$work_lp64" "$work_ilp64" \
+            "$prefix/lib/libopenblas.a" \
+            "$prefix/lib/libopenblas_lp64.a" \
+            "$prefix/lib/libopenblas_ilp64.a" \
+            "$prefix/include/openblas"
     fi
 
-    if [ -f "$prefix/lib/libopenblas.a" ] && [ -f "$prefix/include/openblas/cblas.h" ]; then
-        local cur
-        cur=$(lipo -archs "$prefix/lib/libopenblas.a" 2>/dev/null || true)
-        if [ "$cur" = "$clang_arch" ]; then
-            echo "[openblas-$arch] Using existing libopenblas.a ($cur)"
-            return 0
+    local need_lp64=1
+    local need_ilp64=1
+    if [ -f "$prefix/lib/libopenblas_lp64.a" ] && [ -f "$prefix/include/openblas/cblas.h" ]; then
+        local cur_lp64
+        cur_lp64=$(lipo -archs "$prefix/lib/libopenblas_lp64.a" 2>/dev/null || true)
+        if [ "$cur_lp64" = "$clang_arch" ] && nm -gU "$prefix/lib/libopenblas_lp64.a" 2>/dev/null | grep -q " _dgesdd_$"; then
+            echo "[openblas-$arch] Using existing libopenblas_lp64.a ($cur_lp64, full C_LAPACK)"
+            need_lp64=0
+        fi
+    fi
+    if [ -f "$prefix/lib/libopenblas_ilp64.a" ]; then
+        local cur_ilp64
+        cur_ilp64=$(lipo -archs "$prefix/lib/libopenblas_ilp64.a" 2>/dev/null || true)
+        if [ "$cur_ilp64" = "$clang_arch" ] && nm -gU "$prefix/lib/libopenblas_ilp64.a" 2>/dev/null | grep -q " _dgesdd_64_$"; then
+            echo "[openblas-$arch] Using existing libopenblas_ilp64.a ($cur_ilp64, full C_LAPACK ILP64)"
+            need_ilp64=0
         fi
     fi
 
-    echo "[openblas-$arch] Building OpenBLAS ${OPENBLAS_VER} (TARGET=$ob_target, static CBLAS)..."
-    rm -rf "$work"
-    cp -cR "$OPENBLAS_SRC" "$work" 2>/dev/null || cp -R "$OPENBLAS_SRC" "$work"
-
-    local cc_cmd="/usr/bin/clang -arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -fno-common"
+    local cc_cmd="/usr/bin/clang -arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -fno-common -Wno-implicit-function-declaration -Wno-incompatible-pointer-types -Wno-deprecated-non-prototype"
     if [ "$arch" = "amd64" ]; then
         cc_cmd="$cc_cmd -mno-avx -mno-avx2"
     fi
 
-    (
-        cd "$work"
-        make -j"$JOBS" \
-            TARGET="$ob_target" \
-            BINARY=64 \
-            $cross_args \
-            HOSTCC=/usr/bin/clang \
-            CC="$cc_cmd" \
-            AR=/usr/bin/ar \
-            RANLIB=/usr/bin/ranlib \
-            NOFORTRAN=1 \
-            ONLY_CBLAS=1 \
-            NO_LAPACK=1 \
-            NO_LAPACKE=1 \
-            NO_SHARED=1 \
-            USE_THREAD=0 \
-            USE_OPENMP=0 \
-            NO_AFFINITY=1 \
-            NO_WARMUP=1 \
-            DYNAMIC_ARCH=0 \
-            libs
-    )
-
     mkdir -p "$prefix/lib" "$prefix/include/openblas"
-    cp -f "$work/libopenblas.a" "$prefix/lib/libopenblas.a"
-    cp -f "$work/cblas.h" "$prefix/include/openblas/cblas.h"
-    cp -f "$work/common.h" "$prefix/include/openblas/common.h" 2>/dev/null || true
-    if [ -f "$work/openblas_config.h" ]; then
-        cp -f "$work/openblas_config.h" "$prefix/include/openblas/openblas_config.h"
-    elif [ -f "$work/config.h" ]; then
-        cp -f "$work/config.h" "$prefix/include/openblas/openblas_config.h"
+
+    if [ "$need_lp64" -eq 1 ]; then
+        echo "[openblas-$arch] Pass 1 (LP64): Building OpenBLAS ${OPENBLAS_VER} (TARGET=$ob_target, C_LAPACK=1, libs+netlib)..."
+        rm -rf "$work_lp64"
+        cp -cR "$OPENBLAS_SRC" "$work_lp64" 2>/dev/null || cp -R "$OPENBLAS_SRC" "$work_lp64"
+        (
+            cd "$work_lp64"
+            make -j"$JOBS" \
+                TARGET="$ob_target" \
+                BINARY=64 \
+                $cross_args \
+                $extra_make \
+                HOSTCC=/usr/bin/clang \
+                CC="$cc_cmd" \
+                AR=/usr/bin/ar \
+                RANLIB=/usr/bin/ranlib \
+                NOFORTRAN=1 \
+                ONLY_CBLAS=0 \
+                NO_LAPACK=0 \
+                NO_LAPACKE=1 \
+                NO_SHARED=1 \
+                USE_THREAD=0 \
+                USE_OPENMP=0 \
+                NO_AFFINITY=1 \
+                NO_WARMUP=1 \
+                DYNAMIC_ARCH=0 \
+                INTERFACE64=0 \
+                libs netlib
+        )
+        cp -f "$work_lp64/libopenblas.a" "$prefix/lib/libopenblas_lp64.a"
+        /usr/bin/ranlib "$prefix/lib/libopenblas_lp64.a"
+        ln -sfn libopenblas_lp64.a "$prefix/lib/libopenblas.a"
+        cp -f "$work_lp64/cblas.h" "$prefix/include/openblas/cblas.h"
+        cp -f "$work_lp64/common.h" "$prefix/include/openblas/common.h" 2>/dev/null || true
+        if [ -f "$work_lp64/openblas_config.h" ]; then
+            cp -f "$work_lp64/openblas_config.h" "$prefix/include/openblas/openblas_config.h"
+        elif [ -f "$work_lp64/config.h" ]; then
+            cp -f "$work_lp64/config.h" "$prefix/include/openblas/openblas_config.h"
+        fi
+    else
+        ln -sfn libopenblas_lp64.a "$prefix/lib/libopenblas.a"
     fi
+
+    if [ "$need_ilp64" -eq 1 ]; then
+        echo "[openblas-$arch] Pass 2 (ILP64): Building OpenBLAS ${OPENBLAS_VER} (TARGET=$ob_target, INTERFACE64=1 SYMBOLSUFFIX=64_, C_LAPACK=1, libs+netlib)..."
+        rm -rf "$work_ilp64"
+        cp -cR "$OPENBLAS_SRC" "$work_ilp64" 2>/dev/null || cp -R "$OPENBLAS_SRC" "$work_ilp64"
+        (
+            cd "$work_ilp64"
+            make -j"$JOBS" \
+                TARGET="$ob_target" \
+                BINARY=64 \
+                $cross_args \
+                $extra_make \
+                HOSTCC=/usr/bin/clang \
+                CC="$cc_cmd" \
+                AR=/usr/bin/ar \
+                RANLIB=/usr/bin/ranlib \
+                NOFORTRAN=1 \
+                ONLY_CBLAS=0 \
+                NO_LAPACK=0 \
+                NO_LAPACKE=1 \
+                NO_SHARED=1 \
+                USE_THREAD=0 \
+                USE_OPENMP=0 \
+                NO_AFFINITY=1 \
+                NO_WARMUP=1 \
+                DYNAMIC_ARCH=0 \
+                INTERFACE64=1 \
+                SYMBOLSUFFIX=64_ \
+                libs netlib
+        )
+        local ilp64_raw="$work_ilp64/libopenblas64_.a"
+        [ -f "$ilp64_raw" ] || ilp64_raw="$work_ilp64/libopenblas.a"
+        local llvm_objcopy="$TOOLCHAIN/usr/bin/llvm-objcopy"
+        [ -x "$llvm_objcopy" ] || llvm_objcopy="/opt/homebrew/opt/llvm/bin/llvm-objcopy"
+        local redef_file="$work_ilp64/ilp64-redefine-syms.txt"
+        python3 - "$ilp64_raw" "$redef_file" << 'PYEOF'
+import subprocess, sys
+lib, out_path = sys.argv[1], sys.argv[2]
+out = subprocess.check_output(["nm", "-gU", lib], text=True, stderr=subprocess.DEVNULL)
+syms = set()
+for line in out.splitlines():
+    parts = line.split()
+    if len(parts) == 3 and parts[1] in ("T", "D", "S", "B", "C", "R", "A"):
+        syms.add(parts[2])
+with open(out_path, "w") as f:
+    for s in sorted(syms):
+        f.write(f"{s} {s}64_\n")
+PYEOF
+        "$llvm_objcopy" --redefine-syms="$redef_file" "$ilp64_raw" "$prefix/lib/libopenblas_ilp64.a"
+        /usr/bin/ranlib "$prefix/lib/libopenblas_ilp64.a"
+    fi
+
+    verify_static_arch "$prefix/lib/libopenblas_lp64.a" "$clang_arch"
+    verify_static_arch "$prefix/lib/libopenblas_ilp64.a" "$clang_arch"
     verify_static_arch "$prefix/lib/libopenblas.a" "$clang_arch"
 }
 

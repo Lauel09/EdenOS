@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#ifndef _ACCELERATE_H_
-#define _ACCELERATE_H_
+#ifndef __ACCELERATE__
+#define __ACCELERATE__
 
-#include <Accelerate/vDSP.h>
-#include <Accelerate/vImage.h>
-#include <Accelerate/cblas.h>
+#include <vecLib/vecLib.h>
+#include <vImage/vImage.h>
 
-#endif /* _ACCELERATE_H_ */
+#endif /* __ACCELERATE__ */
