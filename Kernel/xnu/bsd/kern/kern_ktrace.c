@@ -139,6 +139,28 @@ static void ktrace_set_invalid_owning_pid(void);
 int ktrace_root_set_owner_allowed = 0;
 
 /*
+ * EdenOS FREEDOM opt-in: when non-zero, allow wheel group (gid 0) members to
+ * read and configure ktrace without requiring root. Default 0 (opt-in).
+ */
+static int ktrace_allow_wheel = 0;
+
+static bool
+ktrace_cred_allowed(kauth_cred_t cred)
+{
+	if (kauth_cred_issuser(cred)) {
+		return true;
+	}
+	if (ktrace_allow_wheel != 0) {
+		int is_member = 0;
+		if (kauth_cred_getgid(cred) == 0 ||
+		    (kauth_cred_ismember_gid(cred, 0, &is_member) == 0 && is_member)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
  * If ktrace is guaranteed that it's the only thread running on the system
  * (e.g., during boot or wake) this flag disables locking requirements.
  */
@@ -257,7 +279,7 @@ ktrace_read_check(void)
 		return 0;
 	}
 
-	return kauth_cred_issuser(kauth_cred_get()) ? 0 : EPERM;
+	return ktrace_cred_allowed(kauth_cred_get()) ? 0 : EPERM;
 }
 
 /* If an owning process has exited, reset the ownership. */
@@ -311,7 +333,7 @@ ktrace_configure(uint32_t config_mask)
 
 	/* allow process to gain control when unowned or background */
 	if (ktrace_owning_unique_id == 0 || ktrace_state == KTRACE_STATE_BG) {
-		if (!kauth_cred_issuser(kauth_cred_get())) {
+		if (!ktrace_cred_allowed(kauth_cred_get())) {
 			return EPERM;
 		}
 
@@ -516,6 +538,13 @@ SYSCTL_STRING(_ktrace, OID_AUTO, configured_by, CTLFLAG_RD | CTLFLAG_LOCKED,
 SYSCTL_PROC(_ktrace, OID_AUTO, init_background, CTLFLAG_RW | CTLFLAG_LOCKED,
     (void *)SYSCTL_INIT_BACKGROUND, sizeof(int),
     ktrace_sysctl, "I", "initialize calling process as background");
+
+SYSCTL_NODE(_kern, OID_AUTO, ktrace, CTLFLAG_RW | CTLFLAG_LOCKED, 0,
+    "ktrace");
+
+SYSCTL_INT(_kern_ktrace, OID_AUTO, allow_wheel, CTLFLAG_RW | CTLFLAG_LOCKED,
+    &ktrace_allow_wheel, 0,
+    "Allow wheel group (gid 0) access to ktrace");
 
 static int
 ktrace_sysctl SYSCTL_HANDLER_ARGS

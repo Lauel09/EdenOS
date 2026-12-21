@@ -1,0 +1,4 @@
+PASS: abi.appsdbg_signpost_code
+PASS: trace_codes.fsystem_bsd_mach_present
+PASS: libedentelemetry.live_snapshot_nonzero
+PROBE_SUMMARY PASS=3 FAIL=0
