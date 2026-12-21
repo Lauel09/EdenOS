@@ -15,8 +15,16 @@ include(EdenFramework)
 include(EdenExternal)
 
 # ----------------------------------------------------------------------------
-# Layer 0: Version + Developer SDK skeleton (host tools / prebuilt toolchain)
+# Layer 0: Build stamp + Version + Developer SDK skeleton
 # ----------------------------------------------------------------------------
+add_custom_target(eden-buildstamp ALL
+    COMMAND sh "${CMAKE_SOURCE_DIR}/tools/build/gen-buildstamp.sh"
+        --arch "${EDEN_TARGET_ARCH}"
+        --out "${CMAKE_SOURCE_DIR}/include/eden/buildstamp.h"
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Stamping include/eden/buildstamp.h"
+    VERBATIM
+)
+
 eden_add_bmake_stage(eden-version
     STAGE_NAME version
     OUTPUTS "${EDEN_SYSROOT}/System/Library/CoreServices/SystemVersion.plist"

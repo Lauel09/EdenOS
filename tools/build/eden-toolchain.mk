@@ -62,15 +62,20 @@ EDEN_COMMON_CFLAGS := \
   -arch $(EDEN_CLANG_ARCH) \
   $(EDEN_CPU_FLAGS) \
   -mmacosx-version-min=$(EDEN_MACOS_VERSION_MIN) \
-  -isysroot $(EDEN_SYSROOT) \
+  -isysroot $(EDEN_SDKROOT) \
   -I$(EDEN_ROOT)/include
 
 EDEN_COMMON_LDFLAGS := \
   -target $(EDEN_TRIPLE) \
   -arch $(EDEN_CLANG_ARCH) \
-  -isysroot $(EDEN_SYSROOT) \
+  -isysroot $(EDEN_SDKROOT) \
   -L$(EDEN_SYSROOT)/usr/lib \
   -F$(EDEN_SYSROOT)/System/Library/Frameworks
+
+# Helper: stamp include/eden/buildstamp.h (branch, commit, arch, UTC)
+define eden-gen-buildstamp
+	sh $(EDEN_ROOT)/tools/build/gen-buildstamp.sh --arch $(EDEN_ARCH)
+endef
 
 # Helper: run verify-bin.sh on a built binary
 #   $(call eden-verify-bin,/path/to/binary)

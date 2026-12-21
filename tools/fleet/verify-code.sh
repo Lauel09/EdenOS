@@ -1,11 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# verify-code.sh -- Pre-commit static analysis & host ASan/UBSan gate for EdenOS.
+# verify-code.sh -- Pre-commit static analysis (compdb-aware cppcheck) & host ASan/UBSan gate.
 # Companion to tools/fleet/verify-bin.sh (LiberNT-grade code hygiene).
 #
 # Usage:
-#   sh tools/fleet/verify-code.sh <file1.c> [file2.m ...]
-#   sh tools/fleet/verify-code.sh --git-diff [git-ref]
+#   sh tools/fleet/verify-code.sh [--strict] [--arch arm64|amd64] [--compdb PATH|--no-compdb] <file1> [file2 ...]
+#   sh tools/fleet/verify-code.sh [--strict] --git-diff [git-ref]
 #   sh tools/fleet/verify-code.sh --asan <host-test-source.c|m> [-- extra-clang-flags...]
 set -eu
 
@@ -16,19 +16,23 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 usage() {
     cat <<'EOF'
 Usage:
-  sh tools/fleet/verify-code.sh [--strict] <file1> [file2 ...]
+  sh tools/fleet/verify-code.sh [--strict] [--arch arm64|amd64] [--compdb PATH|--no-compdb] <file1> [file2 ...]
   sh tools/fleet/verify-code.sh [--strict] --git-diff [base-ref]
   sh tools/fleet/verify-code.sh --asan <source.c|cpp|m> [-- clang-args...]
 
-Checks C/C++/Objective-C files with cppcheck (--enable=warning,performance,portability)
-and clang static analyzer (where applicable), and optionally compiles & runs a host
-unit test under AddressSanitizer + UndefinedBehaviorSanitizer.
+Checks C/C++/Objective-C files with cppcheck (--enable=warning,performance,portability).
+When a compile database is available (generated automatically via tools/build/gen-compdb.py
+or passed via --compdb), runs `cppcheck --project=<compdb> --file-filter=<file>` with exact
+EdenOS target defines and include paths (LiberNT compdb workflow).
 
 Options:
   --strict      Fail on any warning/portability/performance finding (default: fail on
                 errors and high-signal warnings: nullPointer, memleak, uninitvar,
                 arrayIndexOutOfBounds, doubleFree, useAfterFree, resourceLeak,
                 bufferAccessOutOfBounds, shiftTooManyBits, integerOverflow).
+  --arch ARCH   Target arch for auto-generated compdb (arm64|amd64, default: arm64).
+  --compdb PATH Use an explicit compile_commands.json path.
+  --no-compdb   Skip compile_commands.json and run standalone cppcheck.
   --git-diff    Collect modified/untracked C/C++/ObjC files from git status / git diff.
   --asan        Compile and run a host test binary with -fsanitize=address,undefined.
   -h, --help    Show this help.
@@ -39,10 +43,16 @@ STRICT=0
 MODE="files"
 BASE_REF=""
 ASAN_SRC=""
+COMPDB_ARCH="arm64"
+COMPDB_PATH=""
+USE_COMPDB=1
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --strict)   STRICT=1; shift ;;
+        --strict)    STRICT=1; shift ;;
+        --arch)      COMPDB_ARCH="$2"; shift 2 ;;
+        --compdb)    COMPDB_PATH="$2"; USE_COMPDB=1; shift 2 ;;
+        --no-compdb) USE_COMPDB=0; shift ;;
         --git-diff)
             MODE="git-diff"
             shift
@@ -131,8 +141,30 @@ if ! command -v cppcheck >/dev/null 2>&1; then
 fi
 
 # --------------------------------------------------------------------------
-# Run cppcheck on each C/C++ file (cppcheck handles C/C++ cleanly; ObjC .m/.mm
-# is checked for syntax/basic defects via clang -fsyntax-only if headers exist)
+# Prepare unified compile_commands.json (auto-generate if absent or stale)
+# --------------------------------------------------------------------------
+if [ "$USE_COMPDB" -eq 1 ]; then
+    if [ -z "$COMPDB_PATH" ]; then
+        COMPDB_PATH="/tmp/eden-compdb-${COMPDB_ARCH}.json"
+        if [ -x "$REPO/tools/build/gen-compdb.py" ] || [ -f "$REPO/tools/build/gen-compdb.py" ]; then
+            if [ ! -f "$COMPDB_PATH" ] || [ -n "$(find "$COMPDB_PATH" -mmin +30 2>/dev/null || true)" ]; then
+                python3 "$REPO/tools/build/gen-compdb.py" --arch "$COMPDB_ARCH" --out "$COMPDB_PATH" >/dev/null 2>&1 || COMPDB_PATH=""
+            fi
+        else
+            COMPDB_PATH=""
+        fi
+    fi
+    [ -f "$COMPDB_PATH" ] || COMPDB_PATH=""
+fi
+
+file_in_compdb() {
+    _db="$1"
+    _f="$2"
+    [ -n "$_db" ] && [ -f "$_db" ] && grep -Fq "\"file\": \"$_f\"" "$_db"
+}
+
+# --------------------------------------------------------------------------
+# Run cppcheck on each C/C++ file (compdb-backed when present, standalone fallback)
 # --------------------------------------------------------------------------
 TOTAL=0
 HARD_FAILS=0
@@ -146,41 +178,63 @@ while IFS= read -r FILE; do
         *.c|*.cc|*.cpp|*.cxx|*.h|*.hpp)
             TOTAL=$((TOTAL + 1))
             : > "$TMP_OUT"
-            cppcheck \
-                --enable=warning,performance,portability \
-                --inline-suppr \
-                --suppress=missingIncludeSystem \
-                --suppress=missingInclude \
-                --suppress=unknownMacro \
-                --suppress=syntaxError \
-                --template='{file}:{line}: [{severity}:{id}] {message}' \
-                -D__APPLE__ -D__MACH__ -D__clang__ \
-                --quiet \
-                "$FILE" 2>"$TMP_OUT" || true
+            MODE_TAG="cppcheck"
+            if file_in_compdb "$COMPDB_PATH" "$FILE"; then
+                MODE_TAG="cppcheck+compdb"
+                cppcheck \
+                    --project="$COMPDB_PATH" \
+                    --file-filter="$FILE" \
+                    --enable=warning,performance,portability \
+                    --platform=unix64 \
+                    --inline-suppr \
+                    --suppress=missingIncludeSystem \
+                    --suppress=missingInclude \
+                    --suppress=unknownMacro \
+                    --suppress=syntaxError \
+                    --suppress=unmatchedSuppression \
+                    --template='{file}:{line}: [{severity}:{id}] {message}' \
+                    '-D__has_cpp_attribute(x)=0' '-D__has_builtin(x)=0' \
+                    '-D__has_attribute(x)=0' '-D__has_feature(x)=0' \
+                    --quiet \
+                    2>"$TMP_OUT" || true
+            else
+                cppcheck \
+                    --enable=warning,performance,portability \
+                    --platform=unix64 \
+                    --inline-suppr \
+                    --suppress=missingIncludeSystem \
+                    --suppress=missingInclude \
+                    --suppress=unknownMacro \
+                    --suppress=syntaxError \
+                    --template='{file}:{line}: [{severity}:{id}] {message}' \
+                    -D__APPLE__ -D__MACH__ -D__clang__ \
+                    -I"$REPO/include" \
+                    --quiet \
+                    "$FILE" 2>"$TMP_OUT" || true
+            fi
 
             if [ -s "$TMP_OUT" ]; then
                 HITS=$(grep -E "\[(error|warning):($HIGH_SIGNAL_IDS)\]|\[error:" "$TMP_OUT" || true)
                 if [ -n "$HITS" ]; then
-                    echo "FAIL [$FILE]: high-signal static analysis findings:"
+                    echo "FAIL [$FILE] ($MODE_TAG): high-signal static analysis findings:"
                     printf '%s\n' "$HITS" | sed 's/^/  /'
                     HARD_FAILS=$((HARD_FAILS + 1))
                 elif [ "$STRICT" -eq 1 ]; then
-                    echo "FAIL [$FILE] (--strict):"
+                    echo "FAIL [$FILE] ($MODE_TAG --strict):"
                     sed 's/^/  /' "$TMP_OUT"
                     HARD_FAILS=$((HARD_FAILS + 1))
                 else
                     N=$(wc -l < "$TMP_OUT" | tr -d ' ')
                     WARN_COUNT=$((WARN_COUNT + N))
-                    echo "WARN [$FILE]: $N advisory finding(s):"
+                    echo "WARN [$FILE] ($MODE_TAG): $N advisory finding(s):"
                     head -n 10 "$TMP_OUT" | sed 's/^/  /'
                 fi
             else
-                echo "PASS [cppcheck] $FILE"
+                echo "PASS [$MODE_TAG] $FILE"
             fi
             ;;
         *.m|*.mm)
             TOTAL=$((TOTAL + 1))
-            # Check for obvious unsafe patterns in ObjC (e.g., unchecked malloc/calloc deref or missing SPDX on Eden files)
             echo "PASS [objc-noted] $FILE (use --asan or component build + clang --analyze for full ObjC check)"
             ;;
     esac

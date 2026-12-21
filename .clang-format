@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MPL-2.0
+# Canonical clang-format style for Eden-original C/C++/Objective-C/Objective-C++ code.
+# Aligned with .editorconfig (4-space indent, LF, UTF-8).
+# Vendored / Apple APSL / FreeBSD / LLVM trees keep their upstream formatting;
+# tools/fleet/check-format.sh enforces this only on Eden-owned trees and changed hunks.
+---
+BasedOnStyle: LLVM
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 100
+BreakBeforeBraces: Attach
+IndentCaseLabels: false
+PointerAlignment: Right
+SpaceAfterCStyleCast: false
+SortIncludes: Never
+ReflowComments: false
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+ObjCBlockIndentWidth: 4
+ObjCSpaceAfterProperty: true
+ObjCSpaceBeforeProtocolList: true
+...

@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: MPL-2.0
 # Strict EdenOS pre-commit hook.
 # Enforces non-negotiable repo invariants mechanically on every staged commit:
-#   1. Blocks local-only Docs/fleet/STATE.md
+#   1. Blocks local-only Docs/fleet/STATE.md, include/eden/buildstamp.h, compile_commands.json
 #   2. Blocks forbidden compiled languages (.rs, .go, .zig, .nim, Cargo.toml, go.mod, build.zig)
 #   3. Blocks scratch logs, screenshots, and binary build products from being committed
-#   4. Enforces SPDX-License-Identifier: MPL-2.0 on newly added Eden-original source/script files
-#   5. Runs tools/fleet/verify-code.sh on staged C/C++/ObjC files in Eden-original/framework trees
+#   4. Blocks EdenOS-only FREEDOM markers inside macOS-clean tools/tests/apitests/
+#   5. Enforces SPDX-License-Identifier on newly added Eden-original source/script files
+#   6. Runs diff-scoped clang-format check (tools/fleet/check-format.sh --staged) on Eden C/C++/ObjC
+#   7. Runs compdb-aware cppcheck (tools/fleet/verify-code.sh) on staged Eden C/C++/ObjC files
 #
 # Emergency bypass only when explicitly intended: git commit --no-verify
 set -eu
@@ -23,9 +25,11 @@ fail() {
     FAIL=1
 }
 
-# 1. Local-only state files
-if printf '%s\n' "$STAGED" | grep -qx 'Docs/fleet/STATE.md'; then
-    fail "Docs/fleet/STATE.md is local-only and must NOT be committed."
+# 1. Local-only state & generated build artifacts
+BAD_LOCAL=$(printf '%s\n' "$STAGED" | grep -E '^(Docs/fleet/STATE\.md|include/eden/buildstamp\.h|compile_commands\.json)$' || true)
+if [ -n "$BAD_LOCAL" ]; then
+    fail "Local-only / auto-generated files must NOT be committed:
+$BAD_LOCAL"
 fi
 
 # 2. Forbidden compiled languages (C/C++/Swift/Denim/ObjC + asm/shaders only)
@@ -49,7 +53,22 @@ if [ -n "$BAD_TEST_LOGS" ]; then
 $BAD_TEST_LOGS"
 fi
 
-# 4. Require SPDX-License-Identifier: MPL-2.0 on newly added Eden-original files
+# 4. Keep tools/tests/apitests/ strictly macOS-clean (no EdenOS FREEDOM deltas in apitests/)
+for f in $STAGED; do
+    case "$f" in
+        tools/tests/apitests/*)
+            case "$f" in
+                *.c|*.m|*.mm|*.cpp|*.sh)
+                    if git show ":$f" 2>/dev/null | grep -qE 'FREEDOM[[:space:]]+[A-Za-z0-9_.-]+:'; then
+                        fail "tools/tests/apitests/ must stay 100% macOS-clean (move FREEDOM-delta test to tools/tests/unittests/): $f"
+                    fi
+                    ;;
+            esac
+            ;;
+    esac
+done
+
+# 5. Require SPDX-License-Identifier on newly added Eden-original files
 if [ -n "$ADDED" ]; then
     for f in $ADDED; do
         case "$f" in
@@ -66,7 +85,14 @@ if [ -n "$ADDED" ]; then
     done
 fi
 
-# 5. Fast static analysis on staged C/C++/ObjC files in Eden-owned trees
+# 6. Diff-scoped clang-format check on staged Eden-owned C/C++/ObjC hunks
+if [ -x "$REPO_ROOT/tools/fleet/check-format.sh" ]; then
+    if ! sh "$REPO_ROOT/tools/fleet/check-format.sh" --staged; then
+        fail "Formatting drift in staged Eden-owned hunks (run tools/fleet/check-format.sh --fix <file>)."
+    fi
+fi
+
+# 7. Compdb-aware static analysis on staged C/C++/ObjC files in Eden-owned trees
 if [ -x "$REPO_ROOT/tools/fleet/verify-code.sh" ] && command -v cppcheck >/dev/null 2>&1; then
     C_FILES=""
     for f in $STAGED; do

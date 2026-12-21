@@ -30,7 +30,7 @@ usage() {
 Usage: sh tools/tests/eden-regress.sh [OPTIONS]
 
 Options:
-  --tier tier1|tier2|all   Which regression tier to run (default: tier1)
+  --tier tier0|tier1|tier2|all   Which regression tier to run (default: tier1)
   --arch arm64|amd64|both  Target architecture(s) (default: both)
   --filter SUBSTR          Only run entries whose ID contains SUBSTR
   --timeout SEC            Per-gate hard timeout in seconds (default: 600)
@@ -102,8 +102,14 @@ while IFS= read -r RAW || [ -n "$RAW" ]; do
         esac
     fi
 
-    for A in $ARCHES; do
-        if [ "$E_SCOPE" != "both" ] && [ "$E_SCOPE" != "$A" ]; then
+    if [ "$E_SCOPE" = "host" ]; then
+        RUN_ARCHES="host"
+    else
+        RUN_ARCHES="$ARCHES"
+    fi
+
+    for A in $RUN_ARCHES; do
+        if [ "$E_SCOPE" != "both" ] && [ "$E_SCOPE" != "host" ] && [ "$E_SCOPE" != "$A" ]; then
             continue
         fi
         CMD=$(printf '%s' "$E_CMD" | sed "s/{ARCH}/$A/g")

@@ -147,6 +147,10 @@ tools/tests/*.host.txt
 # Local-only fleet coordinator handoff snapshot
 Docs/fleet/STATE.md
 
+# Generated buildstamp & compile database
+/include/eden/buildstamp.h
+/compile_commands.json
+
 # Scratch test outputs (write test logs/screenshots to /tmp instead)
 /tools/tests/*.txt
 !/tools/tests/regress-manifest.txt
