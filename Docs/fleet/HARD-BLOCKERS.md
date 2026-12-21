@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-21 (`main` + `QA-DESKTOP-9` triage `QA-43..45`).
+Updated: 2026-12-21 (`main` + `QA-DESKTOP-10` triage `QA-46..51`).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
@@ -17,12 +17,14 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
   - Observed live with default `sh tools/qemu/eden-desktop.sh --autologin` (`2560x1600 @ 2x HiDPI`): fonts break, UI elements/windows (`Atlas`, `System Settings`) render at tiny 1x physical size with 1x-raster/2x-advance micro-glyphs while cursor coordinates stay right, and `Alacritty` renders in only the top-left 1/4 quadrant (`QA-35`), whereas a fresh `1280x800@1x` stage scales cleanly (see also `QA-34` `--reuse-img` scanout override).
   - The entire desktop stack (`SkyLightServer`, `AppKit`, `Onyx2D`/`CoreText`, `SystemUIServer`, `Dock`, `loginwindow`, `Atlas`, `System Settings`, `Alacritty`) MUST be cleanly resolution- and backing-scale-independent — zero hardcoded `1280`/`1920` pixel coordinates, zero fixed-width Dock overflow, consistent logical-point vs physical-pixel geometry, font scaling, and pointer hit-testing across **any sensible resolution & scale** (`1280x800@1x`, `1920x1080@1x`, `2560x1600@2x`, and arbitrary `--res WxH` at `1x`/`2x`). Verify live via `earzu-qemu-mcp` on at least `1280x800@1x`, `1920x1080@1x`, and `2560x1600@2x` (both `arm64` HVF and `amd64` TCG).
 
-- **`P0-LIVE-12` (`QA-31` + `QA-45`, `SIGSEGV` on Top-Bar Eden/App/File Menu Click Across Frontmost & Background Apps, `arm64`):**
-  - Clicking top-left Eden/App menu while `alacritty` or `Atlas` is frontmost triggers `SIGSEGV` (`QA-31`), and clicking top-bar `File` menu `(85,13)` while `Atlas` is frontmost simultaneously `SIGSEGV`-crashes BOTH `Atlas` and background `System Settings`, with the next click crashing `alacritty` (`QA-45`, 3 `.ips` files — cross-app blast radius across `SystemUIServer`/`AppKit`).
+- **`P0-LIVE-12` (`QA-31` + `QA-45` + `QA-46`, `SIGSEGV` on Top-Bar Eden/App/File/Clock Click Across Frontmost & Background Apps, `arm64`):**
+  - Clicking top-left Eden/App menu (`QA-31`), top-bar `File` menu (`QA-45`), or top-right Clock `(1220,13)` (`QA-46`) while `alacritty` or `Atlas` is frontmost `SIGSEGV`-crashes frontmost & background AppKit apps (`Atlas`, `System Settings`, `alacritty`, `.ips` written — cross-app blast radius across `SystemUIServer`/`AppKit`).
 - **`P0-LIVE-14` (`QA-33`, Lock Screen Rejects Valid Password `eden`, `arm64`):**
   - Lock Screen (`Ctrl+Cmd+Q`) rejects valid password `eden` (`LOGINWINDOW: auth failed (locked) for user=eden`) even after clearing the field + `Enter`/`→`, permanently locking the session.
-- **`P0-LIVE-15` (`QA-37`, `Cmd+C` in `Alacritty` Simultaneously `SIGSEGV`-Crashes Both `Alacritty` & `Atlas`, `arm64`):**
-  - Pressing `Cmd+C` (`meta-c`) in `Alacritty` while `Atlas` is open simultaneously crashes BOTH `alacritty` and `Atlas` (`SIGSEGV`, `.ips` written) and blocks clipboard copy/paste.
+- **`P0-LIVE-15` (`QA-37`, `Cmd+C`/`Cmd+I` in `Alacritty` `SIGSEGV`-Crashes `Alacritty` & `Atlas`, `arm64`):**
+  - Pressing `Cmd+C` (`meta-c`) in `Alacritty` while `Atlas` is open simultaneously crashes BOTH `alacritty` and `Atlas` (`SIGSEGV`, `.ips` written) and blocks clipboard copy/paste; `Cmd+I` in `Alacritty` also `SIGSEGV`-crashes `alacritty`.
+- **`P0-LIVE-16` (`QA-51`, `Atlas` `SIGSEGV` Navigating `EdenOS -> usr` After Dark Mode `Grid -> List` Switch, `arm64`):**
+  - After switching to Dark Mode and toggling `Grid -> List` in `Atlas.app`, navigating `EdenOS -> usr` triggers `SIGSEGV` (`.ips` written).
 
 ## P1 / P2 — Live QEMU Desktop QA-DESKTOP-2..5 Findings (2026-12-21)
 - **`P1-LIVE-1` (`QA-06`, `CoreServices/loginwindow`):** Lock Screen text (`"Eden User"`, `"Enter Password"`, `"Enter your password to unlock"`) misaligned ~800px to far right edge and clipped; failed auth overdraws `"Incorrect password"` over existing text while menu bar still displays raw process name `loginwindow`.
@@ -50,6 +52,10 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P1-LIVE-23` (`QA-42`, `CoreServices/Dock` + `CoreServices/SkyLightServer`, `arm64` 2x):** Clicking the running `Alacritty` Dock tile switches the menu bar to `alacritty` and shows its tooltip, but fails to raise the `Alacritty` window above `System Settings`/`Atlas`.
 - **`P1-LIVE-24` (`QA-44`, `CoreServices/Dock` + `CoreServices/SystemUIServer`, `amd64` TCG `1920x1080`):** When `disp=0x0` (`QA-03`), Dock (`x~475..800, y~725..788`) and status strip (`x~1070..1270`) fall back to hardcoded `1280x800` geometry on `1920x1080`, overlapping `Alacritty` (also violates `P0-LIVE-11`).
 - **`P2-LIVE-7` (`QA-43`, `CoreServices/Filer`, `arm64` 1x+2x):** `Atlas` toolbar `"6 items"` label splits — `"6"` renders under `Applications` while `"items"` is displaced ~260px right, colliding behind the `List|Grid` toggle.
+- **`P1-LIVE-25` (`QA-48`, `Frameworks/AppKit`, `arm64`):** `Ctrl` modifier is dropped in `Alacritty` (`Ctrl+L` types `'l'`, `Ctrl+C` types `'c'`).
+- **`P1-LIVE-26` (`QA-50`, `CoreServices/Filer`, `arm64`):** `Atlas` Grid view clips the left characters of all item labels in both Light & Dark modes.
+- **`P2-LIVE-8` (`QA-47`, `CoreServices/SystemUIServer`, `arm64`):** Dismissing the Clock popover via `Escape` leaves the top-bar Clock highlight pill stuck active.
+- **`P2-LIVE-9` (`QA-49`, `BSD/usr.bin` / image staging, `arm64`):** `uptime` command is missing from the desktop image (`zsh: command not found`).
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
