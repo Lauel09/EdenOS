@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-21 (`main` + `P0-LIVE-2` O2Font half closed).
+Updated: 2026-12-21 (`main` + `QA-DESKTOP-5` triage `QA-28..33`).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
@@ -10,8 +10,8 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
   - Fix `_xts_start` / encrypted-swap crypto dispatch, hunt down the desktop RAM/surface leak causing the Jetsam storm, and ensure adequate free space on staged desktop HFS+ images.
 - **`P0-LIVE-2` (Global Text Y-Coordinate / Flip Bug + Legacy AppKit `O2Font_FT` Bypass):**
   - *(O2Font half FIXED: `O2Font_freetype` now matches `Inter-SemiBold` & variable-font `wght` with 0 warnings on both arches.)* Remaining AppKit root cause: `Frameworks/AppKit/Makefile:293` / `O2Font_FT.m:19` / `NSFont.m:383` compile legacy FontConfig-backed `O2Font_FT` instead of `O2Font_freetype`, and `O2Context_builtin_FT.m:516,535` rasterizes at 1× while advancing by 2× `scaleFactor`.
-- **`P0-LIVE-3` (Top Bar Status-Item Hit-Testing + Broken Light, Wi-Fi & Sound Popovers/Controls + Missing Clock):**
-  - Clicking **Wi-Fi** opens **Sound** (off-by-one status-item routing); clicking `View` opens `Window` items; Light/Dark, Wi-Fi, and Sound controls broken end-to-end; top-right clock missing on `arm64` (inverted on `amd64`: clock visible, status icons missing due to `P0-LIVE-8`).
+- **`P0-LIVE-3` (Top Bar Popover Controls & Missing `amd64` Status Icons):**
+  - *(QA-DESKTOP-5 partial fix on `arm64`: status-item hit-testing, Clock + Date&Time popover, and Sound slider drag `100%->23%` now WORK.)* Remaining: Sound `Mute Output` button and Appearance popover `Dark` tile remain non-responsive on `arm64`; top-right status icons missing on `amd64` due to `P0-LIVE-8`.
 - **`P0-LIVE-5` (Dock App Cleanup + `Alacritty` Blank Window & App `SIGSEGV`/`SIGABRT` Crashes):**
   - `Alacritty.app` opens as a blank black window and crashes (`SIGSEGV`/`SIGABRT`). Internal test-gate harnesses (`HBStatusApp.app`, `HB-L5-StoryboardGate.app`, `HBPhase4Cocoa.app`, `WMAlpha.app`, `WMBeta.app`) clutter `/Applications` and the Dock (11 tiles) and crash when launched.
 - **`P0-LIVE-6` (`QA-01`, Lock Screen Fails to Block Pointer Input — Security Bypass, `arm64`):**
@@ -26,7 +26,14 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
   - Observed live with default `sh tools/qemu/eden-desktop.sh --autologin` (`2560x1600 @ 2x HiDPI`): fonts break, UI elements/windows render tiny and misplaced while cursor coordinates stay right, and apps fail to behave properly.
   - The entire desktop stack (`SkyLightServer`, `AppKit`, `Onyx2D`/`CoreText`, `SystemUIServer`, `Dock`, `loginwindow`, `Atlas`, `System Settings`, `Alacritty`) MUST be cleanly resolution- and backing-scale-independent — zero hardcoded `1280`/`1920` pixel coordinates, zero fixed-width Dock overflow, consistent logical-point vs physical-pixel geometry, font scaling, and pointer hit-testing across **any sensible resolution & scale** (`1280x800@1x`, `1920x1080@1x`, `2560x1600@2x`, and arbitrary `--res WxH` at `1x`/`2x`). Verify live via `earzu-qemu-mcp` on at least `1280x800@1x`, `1920x1080@1x`, and `2560x1600@2x` (both `arm64` HVF and `amd64` TCG).
 
-## P1 / P2 — Live QEMU Desktop QA-DESKTOP-2..4 Findings (2026-12-21)
+- **`P0-LIVE-12` (`QA-31`, `SIGSEGV` on Top-Left Eden/App Menu Click While `alacritty` or `Atlas` is Frontmost, `arm64`):**
+  - Clicking top-left Eden/App menu while `alacritty` or `Atlas` is frontmost triggers `SIGSEGV` (`ReportCrash` `.ips` written).
+- **`P0-LIVE-13` (`QA-32`, `System Settings -> Displays` `Apply Display Mode` `SIGSEGV`, `arm64`):**
+  - Selecting `1280 x 800 (60 Hz)` moves the checkmark, but clicking `Apply Display Mode` immediately crashes `System Settings` (`SIGSEGV`, `.ips` written) without resizing the display.
+- **`P0-LIVE-14` (`QA-33`, Lock Screen Rejects Valid Password `eden`, `arm64`):**
+  - Lock Screen (`Ctrl+Cmd+Q`) rejects valid password `eden` (`LOGINWINDOW: auth failed (locked) for user=eden`) even after clearing the field + `Enter`/`→`, permanently locking the session.
+
+## P1 / P2 — Live QEMU Desktop QA-DESKTOP-2..5 Findings (2026-12-21)
 - **`P1-LIVE-1` (`QA-06`, `CoreServices/loginwindow`):** Lock Screen text (`"Eden User"`, `"Enter Password"`, `"Enter your password to unlock"`) misaligned ~800px to far right edge and clipped; failed auth overdraws `"Incorrect password"` over existing text while menu bar still displays raw process name `loginwindow`.
 - **`P1-LIVE-3` (`QA-08`, `Applications/` + `CoreServices/SkyLightServer`):** `Beacon.app` and `Pulse.app` are not staged in desktop images; `Cmd+Space` (Beacon) and `Cmd+Tab` switcher HUD are non-functional (`Cmd+Tab` coincided with `alacritty` `SIGABRT` on `arm64`).
 - **`P1-LIVE-4` (`QA-09` + `QA-10`, `CoreServices/Dock` + `CoreServices/SkyLightServer`):** Multi-window corner resize & chrome minimize non-responsive on Atlas; Dock fixed `820px` width overflows and clips rightmost tile when running apps are added; Dock hover/magnification & click targets off-by-one (`N` hits/magnifies `N+1`).
@@ -42,6 +49,10 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P1-LIVE-15` (`QA-27`, `CoreServices/SkyLightServer`, `arm64`):** Window titlebar drag is non-responsive on both System Settings and Atlas (dragging titlebar moves neither window).
 - **`P2-LIVE-1` (`QA-13` + `QA-14` + `QA-15`):** Stale white menu-bar ghosting right of `Help` on app switch + Alacritty titlebar baseline misalignment; ~2x excessive inter-word spacing in `System Settings` & app labels; Dark Mode OFF toggle switch track nearly invisible against dark card background.
 - **`P2-LIVE-3` (`QA-26`, `CoreServices/SystemSettings`, `arm64`):** `Network & Wi-Fi` pane omits `en0` (lists only `lo` Connected despite attached `virtio-net-pci` SLIRP NIC).
+
+- **`P1-LIVE-16` (`QA-28`, `CoreServices/SystemUIServer`, `arm64`):** Menu-bar click-to-switch broken: clicking an adjacent top-bar menu while one is open (Eden->App, File->Edit, View->Window) closes the menu instead of switching; Eden menu `System Settings...` click does not launch `System Settings`.
+- **`P1-LIVE-17` (`QA-30`, `CoreServices/SystemUIServer`, `arm64`):** Wi-Fi popover reports `Ethernet (en0)` with `IPv4: 127.0.0.1` loopback instead of SLIRP DHCP IPv4; clicking `Refresh Network Status` dismisses the popover.
+- **`P2-LIVE-4` (`QA-29`, `CoreServices/SystemUIServer`, `arm64`):** Sound & Wi-Fi top-bar + popover header icons render as tiny 5×5/3×3 black squares/dots instead of speaker/Wi-Fi glyphs.
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
