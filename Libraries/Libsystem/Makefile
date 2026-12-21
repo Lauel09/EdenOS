@@ -73,7 +73,7 @@ SUBDIR = copyfile removefile liblaunch libdispatch libsystem_blocks libsystem_ke
 	libsystem_coreservices libsystem_sandbox libquarantine libsystem_featureflags CommonCrypto \
 	libsystem_containermanager libsystem_collections libsystem_configuration \
 	libsystem_networkextension libsystem_eligibility libsystem_symptoms libsystem_secinit \
-	libsystem_extension libsystem_kmod libsystem_mach libsystem_network \
+	libsystem_extension libsystem_kmod libsystem_mach libresolv libsystem_network \
 	libsystem_telemetry libsystem_oslog libsystem_sysctl libsystem_trust \
 	libsystem_util libsystem_voucher \
 	libunc libkeymgr libkxld libcorecrypto libcorecrypto_noasm \
@@ -108,6 +108,8 @@ all_subdir_${DIRPRFX}$d: ${.OBJDIR}/config.${CpuArch}.normal.h
 
 lib${LIB}.dylib: ${SUBDIR_DEPS}
 ${.OBJDIR}/lib${LIB}.dylib: ${SUBDIR_DEPS}
+# c-ares, linked by libsystem_network, needs libresolv in the sysroot.
+all_subdir_${DIRPRFX}libsystem_network: all_subdir_${DIRPRFX}libresolv
 .endif
 
 .for s in ${SRCS}

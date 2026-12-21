@@ -108,6 +108,7 @@ LDFLAGS = --target=${CpuArch}-apple-darwin --sysroot=${EDEN_SDKROOT} \
 	-Wl,-upward-lxpc -Wl,-upward-lc++ \
 	-Wl,-upward-lsystem_blocks -Wl,-upward-lsystem_kernel \
 	-Wl,-upward-ldispatch -Wl,-upward-lcompiler_rt \
+	${.CURDIR}/libSystem-crypto.tbd \
 	${CRLIB}
 
 all: lib${LIB}.dylib

@@ -55,9 +55,9 @@ if [ ! -d "${SDK}/usr/include" ]; then
 fi
 mkdir -p ${SDK}/usr/lib ${SDK}/usr/local/lib/kernel ${OBJ}
 # CLT clang runtimes are fat (x86_64+arm64+arm64e): stage the arm64 slices as-is.
-cp -f /Library/Developer/CommandLineTools/usr/lib/clang/17/lib/darwin/libclang_rt.osx.a \
+cp -f "$("${HOST_CC:-clang}" --print-resource-dir)"/lib/darwin/libclang_rt.osx.a \
   ${SDK}/usr/lib/libclang_rt.osx.a
-cp -f /Library/Developer/CommandLineTools/usr/lib/clang/17/lib/darwin/libclang_rt.cc_kext.a \
+cp -f "$("${HOST_CC:-clang}" --print-resource-dir)"/lib/darwin/libclang_rt.cc_kext.a \
   ${SDK}/usr/local/lib/kernel/libcc_kext.a
 
 export PATH="${TC}/usr/bin:${PATH}"

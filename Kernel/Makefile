@@ -125,9 +125,9 @@ libclang_rt_profile: installhdrs .PHONY
 
 compiler_rt: .PHONY
 	mkdir -p ${EDEN_SDKROOT}/usr/lib ${EDEN_SDKROOT}/usr/local/lib/kernel
-	cp -f /Library/Developer/CommandLineTools/usr/lib/clang/17/lib/darwin/libclang_rt.osx.a \
+	cp -f $$(${HOST_CC:Uclang} --print-resource-dir)/lib/darwin/libclang_rt.osx.a \
 	  ${EDEN_SDKROOT}/usr/lib/libclang_rt.osx.a
-	cp -f /Library/Developer/CommandLineTools/usr/lib/clang/17/lib/darwin/libclang_rt.cc_kext.a \
+	cp -f $$(${HOST_CC:Uclang} --print-resource-dir)/lib/darwin/libclang_rt.cc_kext.a \
 	  ${EDEN_SDKROOT}/usr/local/lib/kernel/libcc_kext.a
 
 xnu_all: xnu_devdir installhdrs libfirehose_kernel compiler_rt libclang_rt_profile

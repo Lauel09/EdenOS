@@ -67,6 +67,11 @@ chmod 755 "$SYS/usr/lib/libxml2.2.dylib" "$SDK/usr/lib/libxml2.2.dylib"
 ln -sf libxml2.2.dylib "$SYS/usr/lib/libxml2.dylib"
 ln -sf libxml2.2.dylib "$SDK/usr/lib/libxml2.dylib"
 
+for dest in "$SYS" "$SDK"; do
+  mkdir -p "$dest/usr/include/libxml2/libxml"
+  cp -f "$SRC"/include/libxml/*.h "$dest/usr/include/libxml2/libxml/"
+done
+
 echo "C2-libxml2: install name/versions:"
 otool -L "$SYS/usr/lib/libxml2.2.dylib" | head -3
 echo "C2-libxml2: export count $(nm -gU "$SYS/usr/lib/libxml2.2.dylib" | grep -c ' T \| D \| B ' || true)"

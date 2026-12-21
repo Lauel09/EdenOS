@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # BSD/usr.bin/sc_usage/Makefile
 
+MK_WERROR = no
 PROG = sc_usage
 SRCS = sc_usage.c
 MAN =

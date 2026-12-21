@@ -40,6 +40,10 @@ PIEFLAG?=-fpie
 	    ${CXXFLAGS:C/^-fstack-protector.*$//:C/^-fstack-clash-protection.*$//:C/^-fsanitize.*$//} \
 	    -c ${.IMPSRC} -o ${.TARGET}
 
+.m.pieo:
+	${OBJC} ${PIEFLAG} -DPIC ${OBJCFLAGS} -c ${.IMPSRC} -o ${.TARGET}
+	${CTFCONVERT_CMD}
+
 .cc.pieo .C.pieo .cpp.pieo .cxx.pieo:
 	${CXX} ${PIEFLAG} ${SHARED_CXXFLAGS} ${CXXFLAGS} \
 	    -c ${.IMPSRC} -o ${.TARGET}

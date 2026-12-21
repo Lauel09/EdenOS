@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # BSD/usr.bin/sysdiagnose/Makefile
 
+MK_WERROR = no
 PROG = sysdiagnose
 SRCS = sysdiagnose.c
 MAN =

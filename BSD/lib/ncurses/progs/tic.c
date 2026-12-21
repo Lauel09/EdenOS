@@ -2078,7 +2078,7 @@ check_params(const TERMTYPE2 *tp, const char *name, const char *value, int exten
     if (actual >= 0) {
 	char *p_is_s[NUM_PARM];
 	int popcount;
-	int analyzed = _nc_tparm_analyze(NULL, value, p_is_s, &popcount);
+	int analyzed = _nc_tparm_analyze(value, p_is_s, &popcount);
 	if (analyzed < popcount) {
 	    analyzed = popcount;
 	}
@@ -2266,7 +2266,7 @@ check_1_infotocap(const char *name, NCURSES_CONST char *value, int count)
 
     _nc_reset_tparm(NULL);
     expect = tparm_type(name);
-    nparam = _nc_tparm_analyze(NULL, value, p_is_s, &ignored);
+    nparam = _nc_tparm_analyze(value, p_is_s, &ignored);
     actual = guess_tparm_type(nparam, p_is_s);
 
     if (expect != actual) {
@@ -3016,7 +3016,7 @@ check_ANSI_cap(const char *value, int nparams, char final)
     if (VALID_STRING(value) && csi_length(value) > 0) {
 	char *p_is_s[NUM_PARM];
 	int popcount;
-	int analyzed = _nc_tparm_analyze(NULL, value, p_is_s, &popcount);
+	int analyzed = _nc_tparm_analyze(value, p_is_s, &popcount);
 	if (analyzed < popcount) {
 	    analyzed = popcount;
 	}

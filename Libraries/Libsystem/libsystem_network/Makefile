@@ -15,6 +15,14 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-install_name,/usr/lib/system/libsystem_network.dylib \
 	-lssl -lcrypto -lcares -lngtcp2 -lngtcp2_crypto_ossl -lSystem
 
+# OpenSSL, c-ares and friends must be in the sysroot before compiling.
+.if !exists(${SYSROOT_DIR}/usr/lib/libcares.2.dylib)
+NET_CRYPTO_ARCH = ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+.BEGIN:
+	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" EDEN_SDKROOT=${EDEN_SDKROOT} \
+	    bash ${ROOT_SOURCE_DIR}/tools/build-net-crypto-upstream.sh --arch ${NET_CRYPTO_ARCH}
+.endif
+
 all: ${.OBJDIR}/lib${LIB}.dylib
 
 ${.OBJDIR}/lib${LIB}.dylib: lib${LIB}.a

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 MK_WERROR = no
 PROG = mount_apfs
+MAN=
 SRCS = mount_apfs.c
 
 CFLAGS += --sysroot=${EDEN_SDKROOT} -std=c11 -O2 -Wall -Wextra -Wno-sign-compare \

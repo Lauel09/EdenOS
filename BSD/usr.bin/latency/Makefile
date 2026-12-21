@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # BSD/usr.bin/latency/Makefile
 
+MK_WERROR = no
 PROG = latency
 SRCS = latency.c
 MAN =

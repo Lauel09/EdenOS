@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # BSD/usr.bin/powermetrics/Makefile
 
+MK_WERROR = no
 PROG = powermetrics
 SRCS = powermetrics.c
 MAN =

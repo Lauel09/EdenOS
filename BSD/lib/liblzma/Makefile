@@ -63,5 +63,13 @@ lib${LIB}.${MAJOR}.dylib: lib${LIB}.a
 	    -Wl,-install_name,/usr/lib/lib${LIB}.${MAJOR}.dylib
 	mkdir -p ${SYSROOT_DIR}/usr/lib
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/lib${LIB}.${MAJOR}.dylib
+.for dest in ${SYSROOT_DIR} ${EDEN_SDKROOT}
+	mkdir -p ${dest}/usr/include/lzma
+	cp -f ${.CURDIR}/api/lzma.h ${dest}/usr/include/
+	cp -f ${.CURDIR}/api/lzma/*.h ${dest}/usr/include/lzma/
+	mkdir -p ${dest}/usr/lib
+	cp -f ${.TARGET} ${dest}/usr/lib/lib${LIB}.${MAJOR}.dylib
+	ln -sfn lib${LIB}.${MAJOR}.dylib ${dest}/usr/lib/lib${LIB}.dylib
+.endfor
 
 .include <bsd.lib.mk>

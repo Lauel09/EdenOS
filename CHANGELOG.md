@@ -1,3 +1,4 @@
+## 2026-12-22 - build: arm64 sysroot builds without hand-made files where hooked (toolchain bootstrap, on-demand dependencies incl. JavaScriptCore, LaunchServices, PackageKit, added kexts and framework nodes); incremental PASS and serial-login boot; empty-folder, Linux, x86_64 and desktop not verified
 ## 2026-12-18 - W10 gate PASS: W-appkit-widgets (NSCursor shapes, NSTableView/NSOutlineView data source+wheel+selection, NSAlert/file panels/sheet, NSTextView pasteboard; cold GUI boot PASS r11 1/1, qmp driver ALL CHECKS PASS)
 ## 2026-12-18 - B129 gate PASS: B-corpus-cli-100 (100 unmodified arm64 CLIs, one non-trivial case each; warm PASS 1/1, SUMMARY pass=100 diff=0 missing=0; CORPUS-CLI-100-PASS marker)
 ## 2026-12-18 - F176 gate PASS: F-corevideo-accelerate (CoreVideo CVPixelBuffer/CVDisplayLink + Accelerate vDSP/vImage/cblas C subset; warm PASS r1 1/1, host golden 47 lines 0 bad)

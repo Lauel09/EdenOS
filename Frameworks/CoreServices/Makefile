@@ -74,6 +74,24 @@ fmwk-install-hook:
 
 CS_SUBFW_REL = System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks
 
+# LaunchServices is a real library (registry and icon cache), not a stub.
+LS_REL = ${CS_SUBFW_REL}/LaunchServices.framework
+LS_SRCS = ${.CURDIR}/LaunchServices/LSRegistry.c ${.CURDIR}/LaunchServices/LSIconCache.c
+_stage_launchservices: .PHONY
+	@mkdir -p ${.OBJDIR}
+	${CC} -shared -dylib --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	    -I${.CURDIR}/LaunchServices -I${.CURDIR} -F${SYSROOT_DIR}/System/Library/Frameworks \
+	    ${LS_SRCS} -framework CoreFoundation ${SYSROOT_DIR}/usr/lib/libSystem.B.dylib \
+	    -Wl,-install_name,/${LS_REL}/Versions/A/LaunchServices \
+	    -Wl,-current_version,1141.1.0 -Wl,-compatibility_version,1.0.0 \
+	    --ld-path=${LD} -o ${.OBJDIR}/LaunchServices.dylib
+.for _base in ${EDEN_SDKROOT} ${SYSROOT_DIR}
+	mkdir -p ${_base}/${LS_REL}/Versions/A
+	cp -f ${.OBJDIR}/LaunchServices.dylib ${_base}/${LS_REL}/Versions/A/LaunchServices
+	ln -sfn A ${_base}/${LS_REL}/Versions/Current
+	ln -sfn Versions/A/LaunchServices ${_base}/${LS_REL}/LaunchServices
+.endfor
+
 # Stub versions are the host's LC_ID_DYLIB values (B19 probe, 2026-12-14);
 # a matching .version stamp means the staged stub is current, and a dylib
 # with no stamp is a real framework (FSEvents) that must never be replaced.
@@ -117,8 +135,6 @@ _stage_subframework_stubs: .PHONY
 	  "/${CS_SUBFW_REL}/DictionaryServices.framework/Versions/A/DictionaryServices" 372.0.0 1.0.0; \
 	stage_stub FSEvents "${CS_SUBFW_REL}/FSEvents.framework" \
 	  "/${CS_SUBFW_REL}/FSEvents.framework/Versions/A/FSEvents" 1407.0.0 1.0.0; \
-	stage_stub LaunchServices "${CS_SUBFW_REL}/LaunchServices.framework" \
-	  "/${CS_SUBFW_REL}/LaunchServices.framework/Versions/A/LaunchServices" 1141.1.0 1.0.0; \
 	stage_stub Metadata "${CS_SUBFW_REL}/Metadata.framework" \
 	  "/${CS_SUBFW_REL}/Metadata.framework/Versions/A/Metadata" 2393.255.0 1.0.0; \
 	stage_stub OSServices "${CS_SUBFW_REL}/OSServices.framework" \
@@ -131,4 +147,4 @@ _stage_subframework_stubs: .PHONY
 .include <rvn.framework.mk>
 .include <bsd.subdir.mk>
 
-${FRAMEWORK}: _stage_subframework_stubs
+${FRAMEWORK}: _stage_subframework_stubs _stage_launchservices

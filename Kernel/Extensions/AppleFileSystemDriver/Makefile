@@ -38,6 +38,7 @@ CFLAGS := ${CFLAGS:N*EXTERNAL_HEADERS*}
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 # XNU_KERNEL_PRIVATE + CONFIG_EMBEDDED match the embedded BCM2837 kernel build (OSMetaClass.h:161): vtable padding 0.
 CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED -DXNU_KERNEL_PRIVATE \
+	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/eden-arm64-private.h \
 	-include IOKit/IOInterrupts.h
 LDFLAGS += --target=aarch64-apple-darwin19
 .endif

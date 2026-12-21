@@ -19,6 +19,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
+. "$ROOT/tools/build/host-tools.sh"
 THIRD_PARTY="$BUILD_ROOT/third_party"
 TARBALL_DIR="$THIRD_PARTY/tarballs"
 HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
@@ -698,8 +699,8 @@ build_dav1d_arch() {
 c = '$EDEN_CC'
 ar = '$EDEN_AR'
 strip = '/usr/bin/strip'
-nasm = '/opt/homebrew/bin/nasm'
-pkgconfig = '/opt/homebrew/bin/pkg-config'
+nasm = '$(command -v nasm || echo nasm)'
+pkgconfig = '$(command -v pkg-config)'
 
 [built-in options]
 c_args = ['-target', '$triple', '-arch', '$clang_arch', '-isysroot', '$sdk', '-mmacos-version-min=10.15', $extra_c_args '-O2']
@@ -879,7 +880,7 @@ build_ffmpeg_arch() {
             --host-cc="/usr/bin/clang" \
             --ar="$EDEN_AR" \
             --ranlib="$EDEN_RANLIB" \
-            --pkg-config="/opt/homebrew/bin/pkg-config" \
+            --pkg-config="$(command -v pkg-config)" \
             --extra-cflags="$extra_cflags" \
             --extra-ldflags="$extra_ldflags" \
             ${extra_cfg[@]+"${extra_cfg[@]}"} \

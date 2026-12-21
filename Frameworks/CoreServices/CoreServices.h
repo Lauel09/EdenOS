@@ -171,10 +171,14 @@ typedef struct UTCDateTime {
     UInt16 fraction;
 } UTCDateTime;
 
+/* <hfs/hfs_unistr.h> defines the same type; share its guard. */
+#ifndef _HFSUNISTR255_DEFINED_
+#define _HFSUNISTR255_DEFINED_
 typedef struct HFSUniStr255 {
     UInt16 length;
     UniChar unicode[255];
 } HFSUniStr255;
+#endif
 
 typedef struct FSPermissionInfo {
     UInt32 userID;

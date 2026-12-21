@@ -12,7 +12,8 @@
 # Usage: tools/build-jsc-upstream.sh [--arch arm64|amd64|both] [--clean]
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+CCACHE=$(command -v ccache || true)
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
@@ -203,8 +204,8 @@ build_arch() {
             -DCMAKE_OSX_SYSROOT="$HOST_SDK" \
             -DCMAKE_C_COMPILER=/usr/bin/clang \
             -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_C_COMPILER_LAUNCHER="$CCACHE" \
+            -DCMAKE_CXX_COMPILER_LAUNCHER="$CCACHE" \
             -DCMAKE_C_FLAGS="$c_flags" \
             -DCMAKE_CXX_FLAGS="$cxx_flags" \
             -DICU_INCLUDE_DIRS="$sysroot/usr/include" \

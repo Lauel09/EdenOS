@@ -7,6 +7,13 @@ RESOURCES = Info.plist
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 CFLAGS += -I${ROOT_SOURCE_DIR}/contrib/lcms2/include
+# Third-party libraries this framework links must be built first.
+.if !exists(${SYSROOT_DIR}/usr/lib/liblcms2.a)
+.BEGIN:
+	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
+	    bash ${ROOT_SOURCE_DIR}/contrib/lcms2/build-lcms2.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+.endif
+
 LDFLAGS = ${SYSROOT_DIR}/usr/lib/liblcms2.a -lSystem -framework CoreFoundation -Wl,-compatibility_version,1.0.0 -Wl,-current_version,3813.2.2
 
 fmwk-install-hook:

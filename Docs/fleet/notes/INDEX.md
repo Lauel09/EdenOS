@@ -17,3 +17,5 @@ Read Docs/fleet/STATE.md first, then these. Protocol: [notes-protocol](notes-pro
 - [Hardware drivers](drivers.md) — port/adapt proven BSD/ISC/IOKit drivers (IntelMausi, OpenBSD net80211/iwm/iwx/re) instead of reinventing bare-metal NIC quirks
 - [Docs minimal](docs-minimal.md) — no code in md, CHANGELOG per commit
 - [Clean when not needed](clean-when-not-needed.md) — delete stale outputs; keep baselines
+- [Rename to EdenOS](rename-to-edenos.md) — remaining ravynOS names go eventually; own change
+- [Portable build](portable-build.md) — clean-clone build state and remaining gaps

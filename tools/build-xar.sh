@@ -57,7 +57,10 @@ esac
 fetch_source() {
     mkdir -p "$UPSTREAM_DIR"
     if [ ! -f "$XAR_SRC/lib/archive.c" ]; then
-        if [ -f "$ROOT/Developer/Default.xctoolchain/xar/lib/archive.c" ]; then
+        # pkgbuild/productbuild need xar_signature_new_extended; an older
+        # in-tree copy does not have it.
+        if grep -q xar_signature_new_extended \
+                "$ROOT/Developer/Default.xctoolchain/xar/include/xar.h" 2>/dev/null; then
             echo "[fetch] Using in-tree Apple OSS xar at Developer/Default.xctoolchain/xar"
             XAR_SRC="$ROOT/Developer/Default.xctoolchain/xar"
             return
@@ -348,6 +351,12 @@ int32_t xar_lzma_toheap_in(xar_t x, xar_file_t f, xar_prop_t p, void **in, size_
     *inlen = offset;
     return 0;
 }
+
+int xar_lzma_is_compressed(void *in, size_t inlen) {
+    if (!in || inlen < 6)
+        return 0;
+    return memcmp(in, "\xfd\x37zXZ\x00", 6) == 0;
+}
 EOF
 
     # OpenSSL 3.5 CMS/X.509 signature verification helper inside libxar.1.dylib
@@ -395,7 +404,9 @@ int xar_signature_verify_cms_ossl(xar_signature_t sig, int *out_cert_count) {
 }
 EOF
 
-    sed 's/@XAR_VERSION@/1.8dev/g' "$XAR_SRC/include/xar.h.in" > "$gen_inc/xar.h"
+    local xar_h="$XAR_SRC/include/xar.h.in"
+    [ -f "$xar_h" ] || xar_h="$XAR_SRC/include/xar.h"  # in-tree copy ships it generated
+    sed 's/@XAR_VERSION@/1.8dev/g' "$xar_h" > "$gen_inc/xar.h"
     cp -f "$gen_inc/xar.h" "$gen_inc/xar/xar.h"
 
     local cflags="-arch ${clang_arch} -isysroot ${HOST_SDK} -mmacosx-version-min=10.15 -O2 -fPIC ${extra_flags}"

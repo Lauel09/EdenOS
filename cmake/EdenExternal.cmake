@@ -5,6 +5,9 @@
 
 include(CMakeParseArguments)
 
+find_program(EDEN_HOST_CC clang REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+find_program(EDEN_HOST_CXX clang++ REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+
 function(eden_add_bmake_stage TARGET_NAME)
     cmake_parse_arguments(BM
         "HOST_STAGE"
@@ -48,8 +51,8 @@ function(eden_add_bmake_stage TARGET_NAME)
         "SYSROOT_DIR=${EDEN_SYSROOT}"
         "EDEN_SDKROOT=${EDEN_SDKROOT}"
         "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
-        "HOST_CC=/usr/bin/clang"
-        "HOST_CXX=/usr/bin/clang++"
+        "HOST_CC=${EDEN_HOST_CC}"
+        "HOST_CXX=${EDEN_HOST_CXX}"
         "LLVM_VERSION_MAJOR=${EDEN_LLVM_MAJOR}"
         "LLVM_VERSION_MINOR=${EDEN_LLVM_MINOR}"
         "LLVM_VERSION_PATCH=${EDEN_LLVM_PATCH}"
