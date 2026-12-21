@@ -2,6 +2,7 @@
  * Copyright (C) 2026 Zoe Knox. All rights reserved.
  * Portions Copyright (c) 1999-2003 Apple Computer, Inc. All Rights
  * Reserved.
+ * Portions Copyright (c) 2026 EdenOS Project. All rights reserved.
  *
  * This file contains Original Code and/or Modifications of Original Code
  * as defined in and that are subject to the Apple Public Source License
@@ -9,18 +10,6 @@
  * compliance with the License. Please obtain a copy of the License at
  * http://www.opensource.apple.com/apsl/ and read it before using this
  * file.
- *
- * The Original Code and all software distributed under the License are
- * distributed on an 'AS IS' basis, WITHOUT WARRANTY OF ANY KIND, EITHER
- * EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES,
- * INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE, QUIET ENJOYMENT OR NON-INFRINGEMENT.
- * Please see the License for the specific language governing rights and
- * limitations under the License.
- *
- * This file was modified by William Kent in 2017 to support the PureDarwin
- * project, and extensively modified by Zoe Knox in 2026 to support ravynOS.
- * This notice is included in support of clause 2.2(b) of the License.
  */
 
 #ifndef _IOKIT_APPLEI386PLATFORM_H
@@ -30,10 +19,14 @@
 #include <IOKit/acpi/IOACPIPlatformDevice.h>
 #include <IOKit/acpi/IOACPITypes.h>
 
-#include "ACPICPU.h"
+#include "acpi_arch.h"
+
+#if defined(__i386__) || defined(__x86_64__)
 #include "ACPIPCIBridge.h"
+#include "arch/i386/ACPICPU.h"
 #include "PICShared.h"
 #include "AppleAPIC.h"
+#endif
 
 #define PE_VERBOSE 1
 
@@ -87,7 +80,6 @@ struct MADT
     MADT_Record records[1];
 } __attribute__((packed));
 
-
 enum {
 	kIRQAvailable   = 0,
 	kIRQExclusive   = 1,
@@ -134,19 +126,17 @@ class ACPIPlatformExpert : public IOACPIPlatformExpert {
 
  private:
     const char *RSDP_SIGNATURE = "RSD PTR";
-    
+
     const OSSymbol *_interruptControllerName;
     OSArray * cpuArray = NULL;
+#if defined(__i386__) || defined(__x86_64__)
     AppleAPIC * _apic = NULL;
-    /* Raw tables from the XSDT, keyed by the four-byte ACPI signature.
-     * getACPITableData() is the public accessor used by IOACPIPlatformDevice
-     * (SDK: IOKit/acpi/IOACPIPlatformExpert.h); ravyn previously returned
-     * NULL for every request. */
+#endif
     OSDictionary * _acpiTables = NULL;
+    uint64_t _rsdpPhys = 0;
+    bool _uacpiReady = false;
+    uint32_t _uacpiDeviceCount = 0;
 
-    /* E5: FADT event blocks (spec: ACPI 6.x section 4.8, FADT fields at
-     * 0x2e/0x30/0x34/0x38/0x50/0x58/0x5c) and the map from an ACPI event to
-     * the interrupt event source index returned to leaf kexts. */
     struct E5FADT {
         UInt16 sciInt;
         UInt32 smiCmd;
@@ -175,9 +165,6 @@ class ACPIPlatformExpert : public IOACPIPlatformExpert {
     IOService * _e5SCINub = NULL;
     bool _e5SCIEnabled = false;
     UInt32 _e5SCICount = 0;
-    /* SDK IOACPIPlatformExpert.h:108-119: address-space handlers registered
-     * by leaf kexts; a NULL device key matches every caller of the platform
-     * wide read/write methods (which carry no device argument). */
     struct E5SpaceHandler {
         IOACPIPlatformDevice *device;
         IOACPIAddressSpaceID  spaceID;
@@ -188,9 +175,9 @@ class ACPIPlatformExpert : public IOACPIPlatformExpert {
 
     void PE_Log(const char *fmt, ...);
     bool parseACPI(IOService *provider);
+    bool initUACPI(void);
+    void enumerateUACPINamespace(void);
     bool cacheACPITable(const char *name, const void *bytes, UInt32 length);
-    /* E5 test path: boot-arg "e5addr=1" exercises readAddressSpace/
-     * writeAddressSpace against FADT PM_TMR_BLK, CMOS RTC and RSDP RAM. */
     void runAddressSpaceSelfTest(void);
     void runAddressSpaceHandlerSelfTest(void);
     void runGlobalLockSelfTest(void);
@@ -201,12 +188,14 @@ class ACPIPlatformExpert : public IOACPIPlatformExpert {
     static void e5SCIHandler(OSObject *target, void *refCon,
                              IOService *nub, int source);
     void runGPESelfTest(void);
-    /* Publish the SMBIOS type 1 UUID through XNU's IOPlatformUUID contract
-     * (Apple: xnu-10.15.6/iokit/Kernel/IOPlatformExpert.cpp:1410-1414). */
     void publishPlatformUUID(void);
-    void parseAPIC(void * table, IOService * nub);
-    void parseFADT(void * table, IOService * nub);
-    void parseMCFG(void * table, IOService * nub);
+    void parseAPIC(void * table, UInt32 length, IOService * nub);
+    void parseFADT(void * table, UInt32 length, IOService * nub);
+    void parseMCFG(void * table, UInt32 length, IOService * nub);
+    void parseGTDT(void * table, UInt32 length, IOService * nub);
+    void parseDMAR(void * table, UInt32 length, IOService * nub);
+    void parseIVRS(void * table, UInt32 length, IOService * nub);
+    void parseIORT(void * table, UInt32 length, IOService * nub);
     static int handlePEHaltRestart(unsigned int type);
     IOService * createNub(OSDictionary *dict);
     bool compareNubName( const IOService * nub, OSString * name, OSString ** matched ) const;
@@ -280,8 +269,6 @@ protected:
 
     virtual const char * deleteList( void );
 
-    /* The calendar clock: XNU's IOKitInitializeTime() reads it through the
-     * platform expert, whose default returns 0 (boots started in 1970). */
     virtual long getGMTTimeOfDay( void ) APPLE_KEXT_OVERRIDE;
     virtual void setGMTTimeOfDay( long secs ) APPLE_KEXT_OVERRIDE;
     virtual const char * excludeList( void );

@@ -24,6 +24,7 @@
 #include <IOKit/acpi/IOACPIPlatformDevice.h>
 #include <IOKit/acpi/IOACPIPlatformExpert.h>
 #include "IOACPIInlineIO.h"
+#include "acpi_arch.h"
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
@@ -586,66 +587,39 @@ IOReturn IOACPIPlatformDevice::setPowerState( unsigned long stateIndex,
 
 UInt32 IOACPIPlatformDevice::ioRead32( UInt16 offset, IOMemoryMap * map )
 {
-    UInt32  value;
-    UInt16  base = 0;
-
-    if (map) base = map->getPhysicalAddress();
-
-    value = inl( base + offset );
-
-    return (value);
+    UInt16 base = map ? (UInt16)map->getPhysicalAddress() : 0;
+    return acpi_arch_io_read32( (UInt16)(base + offset) );
 }
 
 UInt16 IOACPIPlatformDevice::ioRead16( UInt16 offset, IOMemoryMap * map )
 {
-    UInt16  value;
-    UInt16  base = 0;
-
-    if (map) base = map->getPhysicalAddress();
-
-    value = inw( base + offset );
-
-    return (value);
+    UInt16 base = map ? (UInt16)map->getPhysicalAddress() : 0;
+    return acpi_arch_io_read16( (UInt16)(base + offset) );
 }
 
 UInt8 IOACPIPlatformDevice::ioRead8( UInt16 offset, IOMemoryMap * map )
 {
-    UInt32  value;
-    UInt16  base = 0;
-
-    if (map) base = map->getPhysicalAddress();
-
-    value = inb( base + offset );
-
-    return (value);
+    UInt16 base = map ? (UInt16)map->getPhysicalAddress() : 0;
+    return acpi_arch_io_read8( (UInt16)(base + offset) );
 }
 
 void IOACPIPlatformDevice::ioWrite32( UInt16 offset, UInt32 value,
                                       IOMemoryMap * map )
 {
-    UInt16 base = 0;
-
-    if (map) base = map->getPhysicalAddress();
-
-    outl( base + offset, value );
+    UInt16 base = map ? (UInt16)map->getPhysicalAddress() : 0;
+    acpi_arch_io_write32( (UInt16)(base + offset), value );
 }
 
 void IOACPIPlatformDevice::ioWrite16( UInt16 offset, UInt16 value,
                                       IOMemoryMap * map )
 {
-    UInt16 base = 0;
-
-    if (map) base = map->getPhysicalAddress();
-
-    outw( base + offset, value );
+    UInt16 base = map ? (UInt16)map->getPhysicalAddress() : 0;
+    acpi_arch_io_write16( (UInt16)(base + offset), value );
 }
 
 void IOACPIPlatformDevice::ioWrite8( UInt16 offset, UInt8 value,
                                      IOMemoryMap * map )
 {
-    UInt16 base = 0;
-
-    if (map) base = map->getPhysicalAddress();
-
-    outb( base + offset, value );
+    UInt16 base = map ? (UInt16)map->getPhysicalAddress() : 0;
+    acpi_arch_io_write8( (UInt16)(base + offset), value );
 }

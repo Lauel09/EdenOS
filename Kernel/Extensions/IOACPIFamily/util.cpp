@@ -1,6 +1,7 @@
 /*
  * Copyright (C) 2026 Zoe Knox. All rights reserved.
- * 
+ * Portions Copyright (c) 2026 EdenOS Project. All rights reserved.
+ *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
  * in the Software without restriction, including without limitation the rights
@@ -21,17 +22,11 @@
  */
 
 #include "ACPIPlatformExpert.h"
-#include "AppleAPIC.h"
+#include "acpi_tables_parser.h"
+#include "acpi_arch.h"
 #include <IOKit/IODeviceTreeSupport.h>
 #include <pexpert/pexpert.h>
-
-typedef struct {
-    uint64_t baseAddress;
-    uint16_t segmentGroup;
-    uint8_t startBus;
-    uint8_t endBus;
-    uint32_t reserved;
-} __attribute__((packed)) ACPI_MCFG;
+#include <string.h>
 
 typedef struct {
     uint8_t  maxBusNum;
@@ -55,7 +50,7 @@ ACPIPlatformExpert::PE_Log(const char * fmt, ...)
 {
     char    buffer[1024];
     va_list args;
-    
+
     va_start(args, fmt);
     vsnprintf(buffer, sizeof(buffer) - 1, fmt, args);
     va_end(args);
@@ -63,235 +58,377 @@ ACPIPlatformExpert::PE_Log(const char * fmt, ...)
 }
 
 void
-ACPIPlatformExpert::parseAPIC(void * table, IOService * nub)
+ACPIPlatformExpert::parseAPIC(void * table, UInt32 length, IOService * nub)
 {
-    struct LAPIC_RECORD {
-        uint8_t  type;
-        uint8_t  length;
-        uint8_t  proc_id;
-        uint8_t  lapic_id;
-        uint32_t flags;
-    } __attribute__((packed));
-
-    struct IOAPIC_RECORD {
-        uint8_t  type;
-        uint8_t  length;
-        uint8_t  io_apic_id;
-        uint8_t  reserved;
-        uint32_t address;
-        uint32_t gsi_base;
-    } __attribute__((packed));
-
-    struct ISO_RECORD {
-        uint8_t  type;
-        uint8_t  length;
-        uint8_t  bus;
-        uint8_t  source;
-        uint32_t gsi;
-        uint16_t flags;
-    } __attribute__((packed));
-
-    /* Processor Local x2APIC (ACPI 4.0+, MADT type 9). Firmware on hybrid parts
-     * (Meteor Lake and later) describes processors this way rather than type 0. */
-    struct X2APIC_RECORD {
-        uint8_t  type;
-        uint8_t  length;
-        uint16_t reserved;
-        uint32_t x2apic_id;
-        uint32_t flags;
-        uint32_t acpi_uid;
-    } __attribute__((packed));
-
-    char          buf[64];
-    struct MADT * madt = (struct MADT *) table;
-    MADT_Record * rec = madt->records;
-    int           index = 0;
-    OSArray     * intrOverrides = NULL;
-    OSArray     * intrSources = NULL;
-    
-    PE_Log("parseAPIC(%p, %p) flags %p",
-           table, madt->lapicAddress, madt->flags);
-
-    intrOverrides = OSArray::withCapacity(20);
-    intrSources = OSArray::withCapacity(20);
-    if (!intrOverrides || !intrSources) {
-        PE_Log("Failed to create interrupt arrays!");
-        return; /* and panic */
+    acpi_parsed_madt_t *parsed = static_cast<acpi_parsed_madt_t *>(
+        IOMalloc(sizeof(acpi_parsed_madt_t)));
+    if (!parsed) {
+        PE_Log("parseAPIC: OOM for acpi_parsed_madt_t");
+        return;
+    }
+    if (!acpi_parse_madt(table, length, parsed)) {
+        IOFree(parsed, sizeof(acpi_parsed_madt_t));
+        PE_Log("parseAPIC: invalid MADT (len=%u)", (unsigned)length);
+        return;
     }
 
-    cpuArray = OSArray::withCapacity(32);
+    PE_Log("parseAPIC: lapic=0x%llx flags=0x%x lapics=%zu ioapics=%zu isos=%zu gicc=%zu gicd=%d gicr=%zu its=%zu",
+           (unsigned long long)parsed->lapic_address, parsed->flags,
+           parsed->lapic_count, parsed->ioapic_count, parsed->iso_count,
+           parsed->gicc_count, parsed->gicd.present ? 1 : 0,
+           parsed->gicr_count, parsed->gic_its_count);
+
+    setProperty("acpi-lapic-address", parsed->lapic_address, 64);
+    setProperty("acpi-madt-flags", parsed->flags, 32);
+    setProperty("acpi-cpu-count", static_cast<uint64_t>(parsed->lapic_count + parsed->gicc_count), 32);
+    setProperty("acpi-ioapic-count", static_cast<uint64_t>(parsed->ioapic_count), 32);
+    setProperty("acpi-iso-count", static_cast<uint64_t>(parsed->iso_count), 32);
+
+    if (parsed->gicd.present) {
+        setProperty("acpi-gicd-base", parsed->gicd.base_address, 64);
+        setProperty("acpi-gic-version", parsed->gicd.gic_version, 32);
+    }
+    if (parsed->gicc_count > 0) {
+        setProperty("acpi-gicc-count", static_cast<uint64_t>(parsed->gicc_count), 32);
+    }
+    if (parsed->gicr_count > 0) {
+        setProperty("acpi-gicr-count", static_cast<uint64_t>(parsed->gicr_count), 32);
+        setProperty("acpi-gicr-base", parsed->gicrs[0].discovery_base, 64);
+    }
+    if (parsed->gic_its_count > 0) {
+        setProperty("acpi-gic-its-count", static_cast<uint64_t>(parsed->gic_its_count), 32);
+        setProperty("acpi-gic-its-base", parsed->gic_its[0].base_address, 64);
+    }
+
+    OSArray * intrOverrides = OSArray::withCapacity(20);
     if (!cpuArray) {
-        PE_Log("Failed to create CPU array!");
-        intrOverrides->release();
-        intrSources->release();
-        return; /* and panic */
+        cpuArray = OSArray::withCapacity(32);
     }
 
-    /* Firmware may list the same processor as both a type 0 and a type 9 record.
-     * The convention (matching Linux) is that type 9 wins only above ID 254, so
-     * we need to know whether any type 0 record exists before walking. */
+    char buf[64];
+    int index = 0;
+    uint32_t bootApicId = 0;
+    bool haveBootApicId = false;
+
+    /* Check if legacy type-0 LAPIC entries exist (x2APIC < 255 deduplication). */
     bool haveLegacyLapics = false;
-    for (MADT_Record * scan = madt->records;
-         (uint64_t)scan < ((uint64_t)madt + madt->length) && scan->length != 0;
-         scan = (MADT_Record *) ((uint64_t)scan + scan->length)) {
-        if (scan->type == 0) {
+    for (size_t i = 0; i < parsed->lapic_count; ++i) {
+        if (!parsed->lapics[i].is_x2apic) {
             haveLegacyLapics = true;
             break;
         }
     }
 
-    while ((uint64_t)rec < ((uint64_t)madt + madt->length)) {
-        if (rec->length == 0) {
-            rec = (MADT_Record *) ((uint64_t)rec + sizeof(MADT_Record));
+    for (size_t i = 0; i < parsed->lapic_count; ++i) {
+        const auto &l = parsed->lapics[i];
+        if ((l.flags & 0x3U) == 0) {
+            continue;
         }
-
-        switch (rec->type) {
-            case 0:   /* Local APIC */
-            case 9: { /* Local x2APIC */
-                uint32_t apic_id, proc_id;
-
-                if (rec->type == 0) {
-                    struct LAPIC_RECORD * lr = (struct LAPIC_RECORD *) rec;
-                    apic_id = lr->lapic_id;
-                    proc_id = lr->proc_id;
-                } else {
-                    struct X2APIC_RECORD * xr = (struct X2APIC_RECORD *) rec;
-
-                    if (rec->length < sizeof(*xr)) {
-                        PE_Log("Malformed MADT x2APIC record, length %d", rec->length);
-                        break;
-                    }
-                    /* Unlike type 0 above, x2APIC tables are routinely padded with
-                     * disabled entries, so the enabled flag has to be honoured. */
-                    if (!(xr->flags & 1u) || xr->x2apic_id == 0xFFFFFFFFu) {
-                        break;
-                    }
-                    if (xr->x2apic_id < 0xFFu && haveLegacyLapics) {
-                        break; /* already described by a type 0 record */
-                    }
-                    apic_id = xr->x2apic_id;
-                    proc_id = xr->acpi_uid;
-                }
-
-                ncpus++;
-                OSDictionary * dict = OSDictionary::withCapacity(7);
-
-                dict->setObject("device_type", OSString::withCString("processor"));
-                dict->setObject("compatible", OSString::withCString("processor"));
-                dict->setObject("apic-id", OSNumber::withNumber(apic_id, 32));
-                dict->setObject("processor-id", OSNumber::withNumber(proc_id, 32));
-                dict->setObject("cpu-number", OSNumber::withNumber(index, 32));
-
-                sprintf(buf, "cpu@%d", index++);
-                dict->setObject("name", OSString::withCString(buf));
-                dict->setObject("location", OSNumber::withNumber(madt->lapicAddress, 32));
-                IOService * aNub = createNub(dict);
-                if (aNub) {
-                    cpuArray->setObject(aNub);
-                    aNub->attach(nub);
-                    aNub->registerService();
-                    aNub->release();
-                }
-                dict->release();
-                break;
+        if (l.is_x2apic) {
+            if (l.apic_id == 0xFFFFFFFFU) {
+                continue;
             }
-            case 1: { /* I/O APIC */
-                struct IOAPIC_RECORD *apic = (struct IOAPIC_RECORD *) rec;
-                OSDictionary * dict = OSDictionary::withCapacity(7);
-
-                dict->setObject("device_type", OSString::withCString("io-apic"));
-
-                dict->setObject("Destination APIC ID",
-                                OSNumber::withNumber(0ULL, 32)); // LAPIC 0
-                dict->setObject("Base Vector Number",
-                                OSNumber::withNumber(apic->gsi_base + 0x40, 32));
-                dict->setObject("Physical Address",
-                                OSNumber::withNumber(apic->address, 32));
-
-                sprintf(buf, "io-apic@%d", apic->io_apic_id);
-                dict->setObject("InterruptControllerName", OSSymbol::withCString(buf));
-                dict->setObject("name", OSString::withCString(buf));
-                dict->setObject("compatible", OSString::withCString("io-apic"));
-
-                IOService * aNub = createNub(dict);
-                if (aNub) {
-                    setupAPIC(aNub);
-                    aNub->attach(nub);
-                    aNub->registerService();
-                    aNub->release();
-                }
-                dict->release();
-                break;
-            }
-            case 2: { /* Interrupt Source Override */
-                struct ISO_RECORD *iso = (struct ISO_RECORD *) rec;
-                OSDictionary * dict = OSDictionary::withCapacity(4);
-                dict->setObject("bus", OSNumber::withNumber(iso->bus, 32));
-                dict->setObject("source", OSNumber::withNumber(iso->source, 32));
-                dict->setObject("gsi", OSNumber::withNumber(iso->gsi, 32));
-                dict->setObject("flags", OSNumber::withNumber(iso->flags, 32));
-                intrOverrides->setObject(dict);
-                dict->release();
-                break;
-            }
-            case 4: { /* LAPIC NMI */
-                uint32_t v = *(uint32_t *) ((uint64_t)rec + sizeof(MADT_Record));
-                uint32_t acpi_id = (v & 0xff000000) >> 24;
-                uint32_t flags = (v & 0x00ffff00) >> 8;
-                uint32_t lint = (v & 0xff);
-                OSDictionary * dict = OSDictionary::withCapacity(3);
-                dict->setObject("acpi-id", OSNumber::withNumber(acpi_id, 32));
-                dict->setObject("flags", OSNumber::withNumber(flags, 32));
-                dict->setObject("lint", OSNumber::withNumber(lint, 32));
-                intrSources->setObject(dict);
-                dict->release();
-                break;
+            if (l.apic_id < 0xFFU && haveLegacyLapics) {
+                continue;
             }
         }
-        
-        rec = (MADT_Record *) ((uint64_t)rec + rec->length);
+        if (!haveBootApicId) {
+            bootApicId = l.apic_id;
+            haveBootApicId = true;
+        }
+#if defined(__i386__) || defined(__x86_64__)
+        ncpus++;
+#endif
+
+        OSDictionary * dict = OSDictionary::withCapacity(8);
+        if (!dict) continue;
+        OSString *dt = OSString::withCString("processor");
+        OSString *cp = OSString::withCString("processor");
+        OSNumber *aid = OSNumber::withNumber(l.apic_id, 32);
+        OSNumber *pid = OSNumber::withNumber(l.acpi_uid, 32);
+        OSNumber *cnum = OSNumber::withNumber(index, 32);
+        snprintf(buf, sizeof(buf), "cpu@%d", index++);
+        OSString *nm = OSString::withCString(buf);
+        OSNumber *loc = OSNumber::withNumber(parsed->lapic_address, 64);
+
+        if (dt)   { dict->setObject("device_type", dt); dt->release(); }
+        if (cp)   { dict->setObject("compatible", cp); cp->release(); }
+        if (aid)  { dict->setObject("apic-id", aid); aid->release(); }
+        if (pid)  { dict->setObject("processor-id", pid); pid->release(); }
+        if (cnum) { dict->setObject("cpu-number", cnum); cnum->release(); }
+        if (nm)   { dict->setObject("name", nm); nm->release(); }
+        if (loc)  { dict->setObject("location", loc); loc->release(); }
+
+        IOService * aNub = createNub(dict);
+        if (aNub) {
+            if (cpuArray) cpuArray->setObject(aNub);
+            aNub->attach(nub);
+            aNub->registerService();
+            aNub->release();
+        }
+        dict->release();
     }
 
-    this->setProperty("interrupt-overrides", intrOverrides);
-    this->setProperty("interrupt-sources", intrSources);
+    /* Dynamically register every IOAPIC discovered in MADT (no hardcoded io-apic@0). */
+    for (size_t i = 0; i < parsed->ioapic_count; ++i) {
+        const auto &apic = parsed->ioapics[i];
+        OSDictionary * dict = OSDictionary::withCapacity(8);
+        if (!dict) continue;
+
+        snprintf(buf, sizeof(buf), "io-apic@%u", (unsigned)apic.ioapic_id);
+        if (i == 0) {
+            if (_interruptControllerName) {
+                _interruptControllerName->release();
+            }
+            _interruptControllerName = OSSymbol::withCString(buf);
+        }
+
+        OSString *dt = OSString::withCString("io-apic");
+        OSNumber *dest = OSNumber::withNumber(bootApicId, 32);
+        OSNumber *baseVec = OSNumber::withNumber(apic.gsi_base + 0x40, 32);
+        OSNumber *paddr = OSNumber::withNumber(apic.ioapic_addr, 32);
+        const OSSymbol *icSym = OSSymbol::withCString(buf);
+        OSString *nm = OSString::withCString(buf);
+        OSString *cp = OSString::withCString("io-apic");
+
+        if (dt)      { dict->setObject("device_type", dt); dt->release(); }
+        if (dest)    { dict->setObject("Destination APIC ID", dest); dest->release(); }
+        if (baseVec) { dict->setObject("Base Vector Number", baseVec); baseVec->release(); }
+        if (paddr)   { dict->setObject("Physical Address", paddr); paddr->release(); }
+        if (icSym)   { dict->setObject("InterruptControllerName", icSym); icSym->release(); }
+        if (nm)      { dict->setObject("name", nm); nm->release(); }
+        if (cp)      { dict->setObject("compatible", cp); cp->release(); }
+
+        IOService * aNub = createNub(dict);
+        if (aNub) {
+            setupAPIC(aNub);
+            aNub->attach(nub);
+            aNub->registerService();
+            aNub->release();
+        }
+        dict->release();
+    }
+
+    for (size_t i = 0; i < parsed->iso_count; ++i) {
+        const auto &iso = parsed->isos[i];
+        OSDictionary * dict = OSDictionary::withCapacity(4);
+        if (!dict) continue;
+        OSNumber *b = OSNumber::withNumber(iso.bus, 32);
+        OSNumber *s = OSNumber::withNumber(iso.source_irq, 32);
+        OSNumber *g = OSNumber::withNumber(iso.gsi, 32);
+        OSNumber *f = OSNumber::withNumber(iso.flags, 32);
+        if (b) { dict->setObject("bus", b); b->release(); }
+        if (s) { dict->setObject("source", s); s->release(); }
+        if (g) { dict->setObject("gsi", g); g->release(); }
+        if (f) { dict->setObject("flags", f); f->release(); }
+        if (intrOverrides) intrOverrides->setObject(dict);
+        dict->release();
+    }
+
+    if (intrOverrides) {
+        this->setProperty("interrupt-overrides", intrOverrides);
+        intrOverrides->release();
+    }
+    IOFree(parsed, sizeof(acpi_parsed_madt_t));
 }
 
 void
-ACPIPlatformExpert::parseMCFG(void * table, IOService * nub)
+ACPIPlatformExpert::parseFADT(void * table, UInt32 length, IOService * nub)
 {
-    PE_Log("parseMCFG(%p, %p)", table, nub);
+    acpi_parsed_fadt_t fadt;
+    if (!acpi_parse_fadt(table, length, &fadt)) {
+        PE_Log("parseFADT: invalid FADT (len=%u)", (unsigned)length);
+        return;
+    }
 
-    ACPI_MCFG * entry = (ACPI_MCFG *) ((uint64_t)table
-            + sizeof(struct XSDT) + sizeof(uint64_t) /* reserved field */);
+    PE_Log("parseFADT: rev=%u pm1a_cnt=0x%x pm1b_cnt=0x%x reset_sup=%d reset=0x%llx(sp=%u,val=0x%x) arm_boot=0x%x dsdt=0x%llx",
+           (unsigned)fadt.revision, fadt.pm1a_cnt_blk, fadt.pm1b_cnt_blk,
+           fadt.reset_reg_supported ? 1 : 0,
+           (unsigned long long)fadt.reset_reg.address,
+           (unsigned)fadt.reset_reg.address_space_id,
+           (unsigned)fadt.reset_value, (unsigned)fadt.arm_boot_arch,
+           (unsigned long long)fadt.dsdt_phys);
 
-    int count = (((struct XSDT *)table)->length
-                    - sizeof(struct XSDT) - sizeof(uint64_t)) / sizeof(ACPI_MCFG);
+    if (nub) {
+        nub->setProperty("acpi-pm1a-cnt-blk", fadt.pm1a_cnt_blk, 32);
+        nub->setProperty("acpi-pm1b-cnt-blk", fadt.pm1b_cnt_blk, 32);
+        nub->setProperty("acpi-sci-int", fadt.sci_int, 32);
+        nub->setProperty("acpi-reset-supported",
+                         fadt.reset_reg_supported ? kOSBooleanTrue : kOSBooleanFalse);
+        if (fadt.reset_reg_supported) {
+            nub->setProperty("acpi-reset-reg", fadt.reset_reg.address, 64);
+            nub->setProperty("acpi-reset-space", fadt.reset_reg.address_space_id, 32);
+            nub->setProperty("acpi-reset-value", fadt.reset_value, 32);
+        }
+        nub->setProperty("acpi-arm-boot-arch", fadt.arm_boot_arch, 32);
+        nub->setProperty("acpi-psci-compliant",
+                         (fadt.arm_boot_arch & 0x1U) ? kOSBooleanTrue : kOSBooleanFalse);
+        nub->setProperty("acpi-psci-use-hvc",
+                         (fadt.arm_boot_arch & 0x2U) ? kOSBooleanTrue : kOSBooleanFalse);
+    }
 
-    // FIXME: handle multiple entries
+    struct acpi_power_params pp;
+    memset(&pp, 0, sizeof(pp));
+    pp.pm1a_cnt_blk = fadt.pm1a_cnt_blk;
+    pp.pm1b_cnt_blk = fadt.pm1b_cnt_blk;
+    pp.reset_reg_addr = fadt.reset_reg.address;
+    pp.reset_reg_space = fadt.reset_reg.address_space_id;
+    pp.reset_value = fadt.reset_value;
+    pp.reset_supported = fadt.reset_reg_supported;
+    pp.arm_boot_arch = fadt.arm_boot_arch;
+    acpi_arch_set_power_params(&pp);
+}
 
+void
+ACPIPlatformExpert::parseMCFG(void * table, UInt32 length, IOService * nub)
+{
+    acpi_mcfg_entry_t entries[16];
+    size_t count = acpi_parse_mcfg(table, length, entries, 16);
+    PE_Log("parseMCFG(%p, len=%u) entries=%zu", table, (unsigned)length, count);
+    if (count == 0) {
+        return;
+    }
+
+    OSArray *segArray = OSArray::withCapacity(static_cast<unsigned int>(count));
+    for (size_t i = 0; i < count; ++i) {
+        const auto &e = entries[i];
+        acpi_arch_register_ecam(e.segment_group, e.start_bus, e.end_bus, e.base_address);
+        PE_Log("  MCFG[%zu]: seg=%u base=0x%llx bus=%u..%u",
+               i, (unsigned)e.segment_group, (unsigned long long)e.base_address,
+               (unsigned)e.start_bus, (unsigned)e.end_bus);
+
+        if (segArray) {
+            OSDictionary *sd = OSDictionary::withCapacity(4);
+            if (sd) {
+                OSNumber *base = OSNumber::withNumber(e.base_address, 64);
+                OSNumber *seg  = OSNumber::withNumber(e.segment_group, 32);
+                OSNumber *sb   = OSNumber::withNumber(e.start_bus, 32);
+                OSNumber *eb   = OSNumber::withNumber(e.end_bus, 32);
+                if (base) { sd->setObject("base-address", base); base->release(); }
+                if (seg)  { sd->setObject("segment-group", seg); seg->release(); }
+                if (sb)   { sd->setObject("start-bus", sb); sb->release(); }
+                if (eb)   { sd->setObject("end-bus", eb); eb->release(); }
+                segArray->setObject(sd);
+                sd->release();
+            }
+        }
+    }
+
+    /* Publish full multi-entry MCFG properties on the platform expert. */
+    if (nub) {
+        nub->setProperty("acpi-mcfg-base", entries[0].base_address, 64);
+        nub->setProperty("acpi-mcfg-start-bus", entries[0].start_bus, 32);
+        nub->setProperty("acpi-mcfg-end-bus", entries[0].end_bus, 32);
+        nub->setProperty("start-bus", entries[0].start_bus, 32);
+        nub->setProperty("end-bus", entries[0].end_bus, 32);
+        nub->setProperty("acpi-mcfg-segment-count", static_cast<uint64_t>(count), 32);
+        if (segArray) {
+            nub->setProperty("acpi-mcfg-segments", segArray);
+        }
+    }
+
+    /* Create PCI root nub with both legacy pci-bus-info and full ECAM MCFG properties. */
     PCI_bus_info_t businfo = {0};
-    businfo.maxBusNum = entry[0].endBus;
-    businfo.majorVersion = 3; // PCI 3.0.. is it true? who knows.
+    businfo.maxBusNum = entries[0].end_bus;
+    businfo.majorVersion = 3;
     businfo.u_bus.s.configMethod1 = true;
     businfo.u_bus.s.configMethod2 = true;
 
-    OSDictionary * dict = OSDictionary::withCapacity(8);
-    dict->setObject("compatible", OSString::withCString("pci"));
-    dict->setObject("name", OSString::withCString("pci"));
-    dict->setObject("device_type", OSString::withCString("pci"));
-    dict->setObject("pci-bus-info", 
-                OSData::withBytes(&businfo, sizeof(businfo)));
+    OSDictionary * dict = OSDictionary::withCapacity(12);
+    if (dict) {
+        OSString *cp = OSString::withCString("pci");
+        OSString *nm = OSString::withCString("pci");
+        OSString *dt = OSString::withCString("pci");
+        OSData *pbi = OSData::withBytes(&businfo, sizeof(businfo));
+        OSData *mcfgBaseData = OSData::withBytes(&entries[0].base_address, sizeof(uint64_t));
+        uint32_t sb32 = entries[0].start_bus;
+        uint32_t eb32 = entries[0].end_bus;
+        OSData *sbData = OSData::withBytes(&sb32, sizeof(sb32));
+        OSData *ebData = OSData::withBytes(&eb32, sizeof(eb32));
+        OSNumber *sbNum = OSNumber::withNumber(sb32, 32);
+        OSNumber *ebNum = OSNumber::withNumber(eb32, 32);
 
-    IOService *aNub = createNub(dict);
+        if (cp)           { dict->setObject("compatible", cp); cp->release(); }
+        if (nm)           { dict->setObject("name", nm); nm->release(); }
+        if (dt)           { dict->setObject("device_type", dt); dt->release(); }
+        if (pbi)          { dict->setObject("pci-bus-info", pbi); pbi->release(); }
+        if (mcfgBaseData) { dict->setObject("acpi-mcfg-base", mcfgBaseData); mcfgBaseData->release(); }
+        if (sbData)       { dict->setObject("acpi-mcfg-start-bus", sbData); sbData->release(); }
+        if (ebData)       { dict->setObject("acpi-mcfg-end-bus", ebData); ebData->release(); }
+        if (sbNum)        { dict->setObject("start-bus", sbNum); sbNum->release(); }
+        if (ebNum)        { dict->setObject("end-bus", ebNum); ebNum->release(); }
+        if (segArray)     { dict->setObject("acpi-mcfg-segments", segArray); }
 
-    if (!aNub)
+        IOService *aNub = createNub(dict);
+        if (aNub) {
+            aNub->setName("pci");
+            aNub->attach(nub);
+            aNub->registerService();
+            aNub->release();
+        }
+        dict->release();
+    }
+
+    if (segArray) {
+        segArray->release();
+    }
+}
+
+void
+ACPIPlatformExpert::parseGTDT(void * table, UInt32 length, IOService * nub)
+{
+    acpi_parsed_gtdt_t gtdt;
+    if (!acpi_parse_gtdt(table, length, &gtdt) || !nub) {
         return;
+    }
+    nub->setProperty("acpi-gtdt-cnt-control-base", gtdt.cnt_control_base, 64);
+    nub->setProperty("acpi-gtdt-nonsecure-el1-gsiv", gtdt.nonsecure_el1_gsiv, 32);
+    nub->setProperty("acpi-gtdt-virtual-el1-gsiv", gtdt.virtual_el1_gsiv, 32);
+    nub->setProperty("acpi-gtdt-el2-gsiv", gtdt.el2_gsiv, 32);
+}
 
-    aNub->setName("pci");
-    aNub->attach(nub);
-    aNub->registerService();
-    aNub->release();
-    dict->release();
+void
+ACPIPlatformExpert::parseDMAR(void * table, UInt32 length, IOService * nub)
+{
+    acpi_parsed_dmar_t dmar;
+    if (!acpi_parse_dmar(table, length, &dmar) || !nub) {
+        return;
+    }
+    nub->setProperty("acpi-dmar-haw", dmar.host_address_width, 32);
+    nub->setProperty("acpi-dmar-drhd-count", dmar.drhd_count, 32);
+    nub->setProperty("acpi-dmar-rmrr-count", dmar.rmrr_count, 32);
+    if (dmar.first_drhd_base != 0) {
+        nub->setProperty("acpi-dmar-drhd-base", dmar.first_drhd_base, 64);
+    }
+}
+
+void
+ACPIPlatformExpert::parseIVRS(void * table, UInt32 length, IOService * nub)
+{
+    acpi_parsed_ivrs_t ivrs;
+    if (!acpi_parse_ivrs(table, length, &ivrs) || !nub) {
+        return;
+    }
+    nub->setProperty("acpi-ivrs-ivhd-count", ivrs.ivhd_count, 32);
+    nub->setProperty("acpi-ivrs-ivmd-count", ivrs.ivmd_count, 32);
+    if (ivrs.first_ivhd_base != 0) {
+        nub->setProperty("acpi-ivrs-ivhd-base", ivrs.first_ivhd_base, 64);
+    }
+}
+
+void
+ACPIPlatformExpert::parseIORT(void * table, UInt32 length, IOService * nub)
+{
+    acpi_parsed_iort_t iort;
+    if (!acpi_parse_iort(table, length, &iort) || !nub) {
+        return;
+    }
+    nub->setProperty("acpi-iort-node-count", iort.node_count, 32);
+    nub->setProperty("acpi-iort-smmuv3-count", iort.smmu_v3_count, 32);
+    nub->setProperty("acpi-iort-its-group-count", iort.its_group_count, 32);
+    if (iort.first_smmu_base != 0) {
+        nub->setProperty("acpi-iort-smmu-base", iort.first_smmu_base, 64);
+    }
 }
 
 const char * ACPIPlatformExpert::deleteList( void )

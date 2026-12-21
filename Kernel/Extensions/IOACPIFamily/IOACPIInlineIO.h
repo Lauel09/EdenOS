@@ -1,28 +1,110 @@
 /*
- * Copyright (c) 2003-2007 Apple Inc. All Rights Reserved.
+ * Copyright (c) 2026 EdenOS Project. All rights reserved.
  *
- * @APPLE_LICENSE_HEADER_START@
- * 
- * The contents of this file constitute Original Code as defined in and
- * are subject to the Apple Public Source License Version 1.1 (the
- * "License").  You may not use this file except in compliance with the
- * License.  Please obtain a copy of the License at
- * http://www.apple.com/publicsource and read it before using this file.
- * 
- * This Original Code and all software distributed under the License are
- * distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY KIND, EITHER
- * EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES,
- * INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE OR NON-INFRINGEMENT.  Please see the
- * License for the specific language governing rights and limitations
- * under the License.
- * 
- * @APPLE_LICENSE_HEADER_END@
+ * Arch-neutral inline I/O helpers for IOACPIPlatformDevice.
+ * Uses x86 port I/O on i386/x86_64 and safe MMIO/no-op fallbacks on arm64.
  */
 
-#ifndef __IOKIT_IOACPIINLINEIO_H
-#define __IOKIT_IOACPIINLINEIO_H
+#ifndef _IOACPIFAMILY_IOACPIINLINEIO_H
+#define _IOACPIFAMILY_IOACPIINLINEIO_H
 
+#include <IOKit/IOMemoryDescriptor.h>
+
+#if defined(__i386__) || defined(__x86_64__)
 #include <architecture/i386/pio.h>
+#endif
 
-#endif /* !__IOKIT_IOACPIINLINEIO_H */
+static inline void
+ioWrite32( UInt16 offset, UInt32 value, IOMemoryMap * map )
+{
+    if (map) {
+        volatile UInt32 *p = (volatile UInt32 *)(map->getVirtualAddress() + offset);
+        *p = value;
+        return;
+    }
+#if defined(__i386__) || defined(__x86_64__)
+    outl(offset, value);
+#else
+    (void)offset;
+    (void)value;
+#endif
+}
+
+static inline void
+ioWrite16( UInt16 offset, UInt16 value, IOMemoryMap * map )
+{
+    if (map) {
+        volatile UInt16 *p = (volatile UInt16 *)(map->getVirtualAddress() + offset);
+        *p = value;
+        return;
+    }
+#if defined(__i386__) || defined(__x86_64__)
+    outw(offset, value);
+#else
+    (void)offset;
+    (void)value;
+#endif
+}
+
+static inline void
+ioWrite8( UInt16 offset, UInt8 value, IOMemoryMap * map )
+{
+    if (map) {
+        volatile UInt8 *p = (volatile UInt8 *)(map->getVirtualAddress() + offset);
+        *p = value;
+        return;
+    }
+#if defined(__i386__) || defined(__x86_64__)
+    outb(offset, value);
+#else
+    (void)offset;
+    (void)value;
+#endif
+}
+
+static inline UInt32
+ioRead32( UInt16 offset, IOMemoryMap * map )
+{
+    if (map) {
+        volatile UInt32 *p = (volatile UInt32 *)(map->getVirtualAddress() + offset);
+        return *p;
+    }
+#if defined(__i386__) || defined(__x86_64__)
+    return inl(offset);
+#else
+    (void)offset;
+    return 0xFFFFFFFFU;
+#endif
+}
+
+static inline UInt16
+ioRead16( UInt16 offset, IOMemoryMap * map )
+{
+    if (map) {
+        volatile UInt16 *p = (volatile UInt16 *)(map->getVirtualAddress() + offset);
+        return *p;
+    }
+#if defined(__i386__) || defined(__x86_64__)
+    return inw(offset);
+#else
+    (void)offset;
+    return 0xFFFFU;
+#endif
+}
+
+static inline UInt8
+ioRead8( UInt16 offset, IOMemoryMap * map )
+{
+    if (map) {
+        volatile UInt8 *p = (volatile UInt8 *)(map->getVirtualAddress() + offset);
+        return *p;
+    }
+#if defined(__i386__) || defined(__x86_64__)
+    return inb(offset);
+#else
+    (void)offset;
+    return 0xFFU;
+#endif
+}
+
+#endif /* _IOACPIFAMILY_IOACPIINLINEIO_H */

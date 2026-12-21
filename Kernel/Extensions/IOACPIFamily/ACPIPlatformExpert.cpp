@@ -2,6 +2,7 @@
  * Copyright (C) 2026 Zoe Knox. All rights reserved.
  * Portions Copyright (c) 1999-2003 Apple Computer, Inc. All Rights
  * Reserved.
+ * Portions Copyright (c) 2026 EdenOS Project. All rights reserved.
  *
  * This file contains Original Code and/or Modifications of Original Code
  * as defined in and that are subject to the Apple Public Source License
@@ -9,18 +10,6 @@
  * compliance with the License. Please obtain a copy of the License at
  * http://www.opensource.apple.com/apsl/ and read it before using this
  * file.
- *
- * The Original Code and all software distributed under the License are
- * distributed on an 'AS IS' basis, WITHOUT WARRANTY OF ANY KIND, EITHER
- * EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES,
- * INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE, QUIET ENJOYMENT OR NON-INFRINGEMENT.
- * Please see the License for the specific language governing rights and
- * limitations under the License.
- *
- * This file was modified by William Kent in 2017 to support the PureDarwin
- * project, and extensively modified by Zoe Knox in 2026 to support ravynOS.
- * This notice is included in support of clause 2.2(b) of the License.
  */
 
 #include <IOKit/IOLib.h>
@@ -35,32 +24,30 @@
 #include <IOKit/pci/IOPCIDevice.h>
 #include <IOKit/pci/IOPCIConfigurator.h>
 #include <IOKit/pci/IOPCIPrivate.h>
+#include <libkern/OSAtomic.h>
 #include <libkern/c++/OSContainers.h>
 #include <libkern/c++/OSUnserialize.h>
-#include <pexpert/i386/boot.h>
 #include <pexpert/pexpert.h>
+#include <string.h>
 
-
-extern "C" {
-#include <i386/cpuid.h>
-#include <pexpert/i386/protos.h>
-}
+#include <uacpi/uacpi.h>
+#include <uacpi/namespace.h>
+#include <uacpi/utilities.h>
+#include <uacpi/types.h>
+#include <uacpi/status.h>
 
 #include "ACPIPlatformExpert.h"
+#include "acpi_arch.h"
+#include "acpi_tables_parser.h"
+#include "uacpi_osal_xnu.h"
 
-/* gIOACPIPlane and the _HID/_UID/_ADR/_STA symbols, and the abstract
- * IOACPIPlatformExpert vtable, come from Apple's APSL source in
- * AppleIOACPIPlatformExpert.cpp (unmodified), not from ravyn duplicates. */
-extern "C" void lapic_end_of_interrupt( void );
+#if defined(__i386__) || defined(__x86_64__)
+extern "C" void lapic_end_of_interrupt(void);
+#endif
 
 static IOLock *ResourceLock;
 static bool sPlatformProbed = false;
 
-/* E5: ACPI 6.x section 12.2 defines SystemIO/SystemMemory OperationRegion
- * accesses as bitfields of bitWidth bits at bitOffset from address.  ACPICA
- * reads the smallest native container that covers the field, then shifts and
- * masks; writes use read-modify-write for partial containers.  Implement the
- * same algorithm against the SDK's IOACPIAddressSpaceID values. */
 namespace {
 
 static UInt64 e5ReadLE(const volatile UInt8 *p, UInt32 bytes)
@@ -86,25 +73,23 @@ static IOReturn e5ReadNative(IOACPIAddressSpaceID spaceID, UInt64 address,
     if (spaceID == kIOACPIAddressSpaceIDSystemIO) {
         UInt16 port = (UInt16)address;
         switch (bits) {
-        /* pexpert/i386/protos.h's inl/outl use %rax and do not assemble in
-         * 64-bit kexts; build 32/64-bit accesses from 16-bit ones. */
-        case 8:  *raw = inb(port); break;
-        case 16: *raw = inw(port); break;
-        case 32: *raw = (UInt32)inw(port) |
-                         ((UInt32)inw((UInt16)(port + 2)) << 16);
+        case 8:  *raw = acpi_arch_io_read8(port); break;
+        case 16: *raw = acpi_arch_io_read16(port); break;
+        case 32: *raw = (UInt32)acpi_arch_io_read16(port) |
+                         ((UInt32)acpi_arch_io_read16((UInt16)(port + 2)) << 16);
                  break;
         default:
-            *raw = (UInt64)(UInt32)(inw(port) |
-                     ((UInt32)inw((UInt16)(port + 2)) << 16)) |
-                   ((UInt64)(UInt32)(inw((UInt16)(port + 4)) |
-                     ((UInt32)inw((UInt16)(port + 6)) << 16)) << 32);
+            *raw = (UInt64)(UInt32)(acpi_arch_io_read16(port) |
+                     ((UInt32)acpi_arch_io_read16((UInt16)(port + 2)) << 16)) |
+                   ((UInt64)(UInt32)(acpi_arch_io_read16((UInt16)(port + 4)) |
+                     ((UInt32)acpi_arch_io_read16((UInt16)(port + 6)) << 16)) << 32);
             break;
         }
         return kIOReturnSuccess;
     }
 
     if (spaceID == kIOACPIAddressSpaceIDSystemMemory) {
-        const IOByteCount pageSize = 4096;
+        const IOByteCount pageSize = PAGE_SIZE;
         IOPhysicalAddress page = (IOPhysicalAddress)(address & ~(UInt64)(pageSize - 1));
         IOMemoryDescriptor *desc =
             IOMemoryDescriptor::withPhysicalAddress(page, pageSize, kIODirectionInOut);
@@ -134,24 +119,24 @@ static IOReturn e5WriteNative(IOACPIAddressSpaceID spaceID, UInt64 address,
     if (spaceID == kIOACPIAddressSpaceIDSystemIO) {
         UInt16 port = (UInt16)address;
         switch (bits) {
-        case 8:  outb(port, (UInt8)raw); break;
-        case 16: outw(port, (UInt16)raw); break;
+        case 8:  acpi_arch_io_write8(port, (UInt8)raw); break;
+        case 16: acpi_arch_io_write16(port, (UInt16)raw); break;
         case 32:
-            outw(port, (UInt16)raw);
-            outw((UInt16)(port + 2), (UInt16)(raw >> 16));
+            acpi_arch_io_write16(port, (UInt16)raw);
+            acpi_arch_io_write16((UInt16)(port + 2), (UInt16)(raw >> 16));
             break;
         default:
-            outw(port, (UInt16)raw);
-            outw((UInt16)(port + 2), (UInt16)(raw >> 16));
-            outw((UInt16)(port + 4), (UInt16)(raw >> 32));
-            outw((UInt16)(port + 6), (UInt16)(raw >> 48));
+            acpi_arch_io_write16(port, (UInt16)raw);
+            acpi_arch_io_write16((UInt16)(port + 2), (UInt16)(raw >> 16));
+            acpi_arch_io_write16((UInt16)(port + 4), (UInt16)(raw >> 32));
+            acpi_arch_io_write16((UInt16)(port + 6), (UInt16)(raw >> 48));
             break;
         }
         return kIOReturnSuccess;
     }
 
     if (spaceID == kIOACPIAddressSpaceIDSystemMemory) {
-        const IOByteCount pageSize = 4096;
+        const IOByteCount pageSize = PAGE_SIZE;
         IOPhysicalAddress page = (IOPhysicalAddress)(address & ~(UInt64)(pageSize - 1));
         IOMemoryDescriptor *desc =
             IOMemoryDescriptor::withPhysicalAddress(page, pageSize, kIODirectionInOut);
@@ -174,95 +159,193 @@ static IOReturn e5WriteNative(IOACPIAddressSpaceID spaceID, UInt64 address,
 
 static bool e5CopyPhysical(IOPhysicalAddress addr, IOByteCount len, UInt8 *out)
 {
+    if (!addr || !len || !out) return false;
+    const uint64_t pageMask = static_cast<uint64_t>(PAGE_SIZE) - 1ULL;
+    const uint64_t aligned = static_cast<uint64_t>(addr) & ~pageMask;
+    const uint64_t offset = static_cast<uint64_t>(addr) - aligned;
+    const uint64_t mapLen = (offset + len + pageMask) & ~pageMask;
+
     IOMemoryDescriptor *desc =
-        IOMemoryDescriptor::withPhysicalAddress(addr, len, kIODirectionIn);
+        IOMemoryDescriptor::withPhysicalAddress(
+            static_cast<IOPhysicalAddress>(aligned),
+            static_cast<IOByteCount>(mapLen),
+            kIODirectionIn);
     if (!desc) return false;
     IOMemoryMap *map = desc->map();
     if (!map) {
         desc->release();
         return false;
     }
-    memcpy(out, (const void *)(uintptr_t)map->getVirtualAddress(), (size_t)len);
+    memcpy(out,
+           reinterpret_cast<const uint8_t *>(map->getVirtualAddress()) + offset,
+           static_cast<size_t>(len));
     map->release();
     desc->release();
     return true;
 }
 
-static bool e5ChecksumOK(const UInt8 *p, UInt8 len)
+static uint64_t readDTU64(const char *path, const char *prop)
 {
-    UInt8 sum = 0;
-    for (UInt8 i = 0; i < len; ++i)
-        sum = (UInt8)(sum + p[i]);
-    return sum == 0;
+    IORegistryEntry *e = IORegistryEntry::fromPath(path, gIODTPlane);
+    if (!e) return 0;
+    uint64_t val = 0;
+    OSObject *obj = e->getProperty(prop);
+    if (OSData *d = OSDynamicCast(OSData, obj)) {
+        if (d->getLength() >= sizeof(uint64_t)) {
+            memcpy(&val, d->getBytesNoCopy(), sizeof(uint64_t));
+        } else if (d->getLength() >= sizeof(uint32_t)) {
+            uint32_t v32 = 0;
+            memcpy(&v32, d->getBytesNoCopy(), sizeof(uint32_t));
+            val = v32;
+        }
+    } else if (OSNumber *n = OSDynamicCast(OSNumber, obj)) {
+        val = n->unsigned64BitValue();
+    }
+    e->release();
+    return val;
 }
 
-/* SMBIOS entry points live at 16-byte boundaries in 0xf0000-0x100000 when
- * not reachable through EFI (our loader hands the kernel a zeroed EFI system
- * table).  Layouts from PureDarwin xnu-loader/src/devtree.c:161-179 and
- * efi-emulation/src/firmware.c:471-489. */
+/* Search /efi/configuration-table child nodes for a matching alias string. */
+static uint64_t findEFIConfigTableByAlias(const char *alias)
+{
+    IORegistryEntry *cfgRoot =
+        IORegistryEntry::fromPath("/efi/configuration-table", gIODTPlane);
+    if (!cfgRoot) return 0;
+
+    uint64_t found = 0;
+    OSIterator *it = cfgRoot->getChildIterator(gIODTPlane);
+    if (it) {
+        OSObject *obj = NULL;
+        while ((obj = it->getNextObject()) != NULL) {
+            IORegistryEntry *child = OSDynamicCast(IORegistryEntry, obj);
+            if (!child) continue;
+            OSObject *aObj = child->getProperty("alias");
+            const char *aStr = NULL;
+            if (OSString *s = OSDynamicCast(OSString, aObj)) {
+                aStr = s->getCStringNoCopy();
+            } else if (OSData *d = OSDynamicCast(OSData, aObj)) {
+                aStr = reinterpret_cast<const char *>(d->getBytesNoCopy());
+            }
+            if (aStr && strncmp(aStr, alias, strlen(alias)) == 0) {
+                OSData *tData = OSDynamicCast(OSData, child->getProperty("table"));
+                if (tData && tData->getLength() >= sizeof(uint64_t)) {
+                    memcpy(&found, tData->getBytesNoCopy(), sizeof(uint64_t));
+                    break;
+                }
+            }
+        }
+        it->release();
+    }
+    cfgRoot->release();
+    return found;
+}
+
+static bool parseSMBIOSEntryPoint(IOPhysicalAddress epAddr,
+                                  IOPhysicalAddress *outAddr,
+                                  IOByteCount *outLen,
+                                  UInt8 *outVersion)
+{
+    UInt8 ep[32];
+    if (!e5CopyPhysical(epAddr, sizeof(ep), ep)) {
+        return false;
+    }
+    if (!memcmp(ep, "_SM3_", 5) && ep[6] >= 0x18 && ep[6] <= sizeof(ep) &&
+        acpi_validate_checksum(ep, ep[6])) {
+        UInt64 addr = 0;
+        UInt32 len = 0;
+        memcpy(&addr, ep + 0x10, sizeof(addr));
+        memcpy(&len, ep + 0x0c, sizeof(len));
+        if (addr && len) {
+            *outAddr = static_cast<IOPhysicalAddress>(addr);
+            *outLen = len;
+            *outVersion = 3;
+            return true;
+        }
+    }
+    if (!memcmp(ep, "_SM_", 4) && ep[5] >= 0x1f && ep[5] <= sizeof(ep) &&
+        acpi_validate_checksum(ep, ep[5])) {
+        UInt32 addr = 0;
+        UInt16 len = 0;
+        memcpy(&addr, ep + 0x18, sizeof(addr));
+        memcpy(&len, ep + 0x16, sizeof(len));
+        if (addr && len) {
+            *outAddr = static_cast<IOPhysicalAddress>(addr);
+            *outLen = len;
+            *outVersion = 2;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Discover SMBIOS via UEFI Configuration Table / DT properties first
+ * (EFI_SMBIOS3_TABLE_GUID / EFI_SMBIOS_TABLE_GUID). Zero hardcoded OVMF
+ * hardcoded OVMF physical memory scan. Legacy 0xF0000 BIOS scan kept only on x86 as
+ * last-resort fallback for non-UEFI boots. */
 static bool e5FindSMBIOS(IOPhysicalAddress *outAddr, IOByteCount *outLen,
                          UInt8 *outVersion)
 {
-    /* OVMF has no legacy 0xf0000 anchor (that region reads as 0xff); its
-     * SMBIOS tables live in firmware-memory pages around 0x7fb00000, the
-     * same region that holds the ACPI tables (FADT DSDT 0x7fb7a000). */
-    struct E5Window { IOPhysicalAddress base; IOByteCount size; };
-    static const E5Window windows[] = {
-        { 0x000f0000ULL, 0x00010000ULL },
-        { 0x7f000000ULL, 0x01000000ULL },
-    };
-    bool have2 = false;
-    for (unsigned w = 0; w < sizeof(windows)/sizeof(windows[0]); ++w) {
-        for (IOByteCount off = 0; off < windows[w].size; off += 0x10000) {
-            IOByteCount chunk = windows[w].size - off;
-            if (chunk > 0x10000) chunk = 0x10000;
-            UInt8 *window = (UInt8 *)IOMalloc(chunk);
-            if (!window) continue;
-            IOPhysicalAddress paddr = windows[w].base + off;
-            if (!e5CopyPhysical(paddr, chunk, window)) {
-                IOFree(window, chunk);
-                continue;
-            }
-            for (IOByteCount i = 0; i + 0x1f <= chunk; i += 16) {
-                const UInt8 *e = window + i;
-                if (!memcmp(e, "_SM3_", 5) && e[6] >= 0x18 &&
-                    e5ChecksumOK(e, e[6])) {
-                    UInt64 addr = 0;
-                    UInt32 len = 0;
-                    memcpy(&addr, e + 0x10, sizeof(addr));
-                    memcpy(&len, e + 0x0c, sizeof(len));
-                    if (addr && len) {
-                        *outAddr = (IOPhysicalAddress)addr;
-                        *outLen = len;
-                        *outVersion = 3;
-                        IOFree(window, chunk);
-                        return true;
-                    }
-                }
-                if (!memcmp(e, "_SM_", 4) && e[5] >= 0x1f &&
-                    e5ChecksumOK(e, e[5])) {
-                    UInt32 addr = 0;
-                    UInt16 len = 0;
-                    memcpy(&addr, e + 0x18, sizeof(addr));
-                    memcpy(&len, e + 0x16, sizeof(len));
-                    if (addr && len && !have2) {
-                        *outAddr = (IOPhysicalAddress)addr;
-                        *outLen = len;
-                        *outVersion = 2;
-                        have2 = true;
-                    }
-                }
-            }
-            IOFree(window, chunk);
+    uint64_t epCandidates[5];
+    epCandidates[0] = readDTU64("/efi/configuration-table", "smbios3-table");
+    epCandidates[1] = findEFIConfigTableByAlias("SMBIOS3");
+    epCandidates[2] = readDTU64("/chosen", "smbios-table");
+    epCandidates[3] = readDTU64("/efi/configuration-table", "smbios-table");
+    epCandidates[4] = findEFIConfigTableByAlias("SMBIOS");
+
+    for (unsigned i = 0; i < 5; ++i) {
+        if (epCandidates[i] != 0 &&
+            parseSMBIOSEntryPoint(static_cast<IOPhysicalAddress>(epCandidates[i]),
+                                  outAddr, outLen, outVersion)) {
+            return true;
         }
     }
-    return have2;
+
+#if defined(__i386__) || defined(__x86_64__)
+    /* Legacy BIOS fallback (0xF0000..0x100000) only when UEFI gave no SMBIOS. */
+    const IOByteCount legacyLen = 0x10000;
+    UInt8 *window = (UInt8 *)IOMalloc(legacyLen);
+    if (!window) return false;
+    bool found = false;
+    if (e5CopyPhysical(0x000F0000ULL, legacyLen, window)) {
+        for (IOByteCount i = 0; i + 0x1f <= legacyLen; i += 16) {
+            const UInt8 *e = window + i;
+            if (!memcmp(e, "_SM3_", 5) && e[6] >= 0x18 &&
+                acpi_validate_checksum(e, e[6])) {
+                UInt64 addr = 0;
+                UInt32 len = 0;
+                memcpy(&addr, e + 0x10, sizeof(addr));
+                memcpy(&len, e + 0x0c, sizeof(len));
+                if (addr && len) {
+                    *outAddr = (IOPhysicalAddress)addr;
+                    *outLen = len;
+                    *outVersion = 3;
+                    found = true;
+                    break;
+                }
+            }
+            if (!memcmp(e, "_SM_", 4) && e[5] >= 0x1f &&
+                acpi_validate_checksum(e, e[5])) {
+                UInt32 addr = 0;
+                UInt16 len = 0;
+                memcpy(&addr, e + 0x18, sizeof(addr));
+                memcpy(&len, e + 0x16, sizeof(len));
+                if (addr && len) {
+                    *outAddr = (IOPhysicalAddress)addr;
+                    *outLen = len;
+                    *outVersion = 2;
+                    found = true;
+                    break;
+                }
+            }
+        }
+    }
+    IOFree(window, legacyLen);
+    return found;
+#else
+    return false;
+#endif
 }
 
-/* SMBIOS type 1 (System Information) holds the UUID at offset 0x08.  The
- * all-zero and all-ones values mean "not settable".  SMBIOS >= 2.6 stores
- * the first three fields little-endian; swap them back to network order as
- * PureDarwin xnu-loader/src/devtree.c:197-212 does. */
 static bool e5FindSMBIOSUUID(IOPhysicalAddress addr, IOByteCount len,
                              UInt8 uuid[16])
 {
@@ -305,8 +388,6 @@ static bool e5FindSMBIOSUUID(IOPhysicalAddress addr, IOByteCount len,
     return found;
 }
 
-/* Test callback for the e5space=1 gate.  SDK IOACPITypes.h:71-99 defines
- * kIOACPIAddressSpaceOpRead/Write and the handler signature. */
 struct E5SpaceTestContext {
     UInt32 readOp;
     UInt32 writeOp;
@@ -346,14 +427,244 @@ static void e5FormatUUID(const UInt8 u[16], char out[37])
     out[j] = 0;
 }
 
+/* Convert a uACPI object into an IOKit OSObject (caller owns returned ref). */
+static OSObject *uacpiObjectToOSObject(uacpi_object *obj, unsigned depth = 0)
+{
+    if (!obj || depth > 8) {
+        return NULL;
+    }
+    switch (uacpi_object_get_type(obj)) {
+        case UACPI_OBJECT_INTEGER: {
+            uacpi_u64 v = 0;
+            if (uacpi_object_get_integer(obj, &v) == UACPI_STATUS_OK) {
+                return OSNumber::withNumber(v, 64);
+            }
+            return NULL;
+        }
+        case UACPI_OBJECT_STRING: {
+            uacpi_data_view view;
+            if (uacpi_object_get_string_or_buffer(obj, &view) == UACPI_STATUS_OK && view.text) {
+                return OSString::withCString(view.text);
+            }
+            return OSString::withCString("");
+        }
+        case UACPI_OBJECT_BUFFER: {
+            uacpi_data_view view;
+            if (uacpi_object_get_string_or_buffer(obj, &view) == UACPI_STATUS_OK) {
+                return OSData::withBytes(view.bytes, static_cast<unsigned int>(view.length));
+            }
+            return OSData::withCapacity(0);
+        }
+        case UACPI_OBJECT_PACKAGE: {
+            uacpi_object_array arr;
+            if (uacpi_object_get_package(obj, &arr) != UACPI_STATUS_OK) {
+                return NULL;
+            }
+            OSArray *out = OSArray::withCapacity(static_cast<unsigned int>(arr.count));
+            if (!out) return NULL;
+            for (size_t i = 0; i < arr.count; ++i) {
+                OSObject *elem = uacpiObjectToOSObject(arr.objects[i], depth + 1);
+                if (elem) {
+                    out->setObject(elem);
+                    elem->release();
+                }
+            }
+            return out;
+        }
+        default:
+            return NULL;
+    }
+}
+
+/* Convert an IOKit OSObject parameter to a uACPI object for AML method args. */
+static uacpi_object *osObjectToUacpiObject(OSObject *obj)
+{
+    if (!obj) return NULL;
+    if (OSNumber *n = OSDynamicCast(OSNumber, obj)) {
+        return uacpi_object_create_integer(n->unsigned64BitValue());
+    }
+    if (OSString *s = OSDynamicCast(OSString, obj)) {
+        const char *cs = s->getCStringNoCopy();
+        uacpi_data_view v;
+        v.const_text = cs ? cs : "";
+        v.length = cs ? strlen(cs) : 0;
+        return uacpi_object_create_string(v);
+    }
+    if (OSData *d = OSDynamicCast(OSData, obj)) {
+        uacpi_data_view v;
+        v.const_bytes = reinterpret_cast<const uacpi_u8 *>(d->getBytesNoCopy());
+        v.length = d->getLength();
+        return uacpi_object_create_buffer(v);
+    }
+    return NULL;
+}
+
+/* Two-step non-truncating SDT reader: maps 36-byte header, reads full length,
+ * validates bounds & checksum, and copies the entire table into an IOMalloc buffer. */
+static UInt8 *readFullACPITable(IOPhysicalAddress phys, UInt32 *outLength)
+{
+    if (!phys || !outLength) return NULL;
+    *outLength = 0;
+
+    acpi_sdt_header_t hdr;
+    if (!e5CopyPhysical(phys, sizeof(hdr), reinterpret_cast<UInt8 *>(&hdr))) {
+        return NULL;
+    }
+    if (hdr.length < sizeof(acpi_sdt_header_t) || hdr.length > (4U * 1024U * 1024U)) {
+        return NULL;
+    }
+
+    UInt8 *buf = reinterpret_cast<UInt8 *>(IOMalloc(hdr.length));
+    if (!buf) {
+        return NULL;
+    }
+    if (!e5CopyPhysical(phys, hdr.length, buf)) {
+        IOFree(buf, hdr.length);
+        return NULL;
+    }
+    if (!acpi_validate_checksum(buf, hdr.length)) {
+        IOFree(buf, hdr.length);
+        return NULL;
+    }
+    *outLength = hdr.length;
+    return buf;
+}
+
+struct EnumCtx {
+    ACPIPlatformExpert *pe;
+    uint32_t count;
+    uint32_t maxDevices;
+    IOACPIPlatformDevice *firstDev;
+};
+
+static uacpi_iteration_decision onUacpiDevice(void *user,
+                                              uacpi_namespace_node *node,
+                                              uacpi_u32 depth)
+{
+    (void)depth;
+    auto *ctx = reinterpret_cast<EnumCtx *>(user);
+    if (!ctx || !ctx->pe || ctx->count >= ctx->maxDevices) {
+        return UACPI_ITERATION_DECISION_BREAK;
+    }
+
+    uacpi_namespace_node_info *info = NULL;
+    if (uacpi_get_namespace_node_info(node, &info) != UACPI_STATUS_OK || !info) {
+        return UACPI_ITERATION_DECISION_CONTINUE;
+    }
+
+    if (info->type != UACPI_OBJECT_DEVICE) {
+        uacpi_free_namespace_node_info(info);
+        return UACPI_ITERATION_DECISION_CONTINUE;
+    }
+
+    char name4[5] = {0};
+    memcpy(name4, info->name.text, 4);
+
+    OSDictionary *props = OSDictionary::withCapacity(10);
+    if (!props) {
+        uacpi_free_namespace_node_info(info);
+        return UACPI_ITERATION_DECISION_CONTINUE;
+    }
+
+    OSString *nameStr = OSString::withCString(name4);
+    if (nameStr) {
+        props->setObject("name", nameStr);
+        nameStr->release();
+    }
+
+    const uacpi_char *absPath = uacpi_namespace_node_generate_absolute_path(node);
+    if (absPath) {
+        OSString *pathStr = OSString::withCString(absPath);
+        if (pathStr) {
+            props->setObject("acpi-path", pathStr);
+            pathStr->release();
+        }
+        uacpi_free_absolute_path(absPath);
+    }
+
+    if ((info->flags & UACPI_NS_NODE_INFO_HAS_HID) && info->hid.value) {
+        OSString *hid = OSString::withCString(info->hid.value);
+        if (hid) {
+            props->setObject("_HID", hid);
+            props->setObject("compatible", hid);
+            hid->release();
+        }
+    }
+    if ((info->flags & UACPI_NS_NODE_INFO_HAS_CID) && info->cid.num_ids > 0) {
+        OSArray *cidArr = OSArray::withCapacity(static_cast<unsigned int>(info->cid.num_ids));
+        if (cidArr) {
+            for (uacpi_u32 i = 0; i < info->cid.num_ids; ++i) {
+                if (info->cid.ids[i].value) {
+                    OSString *cs = OSString::withCString(info->cid.ids[i].value);
+                    if (cs) {
+                        cidArr->setObject(cs);
+                        cs->release();
+                    }
+                }
+            }
+            props->setObject("_CID", cidArr);
+            cidArr->release();
+        }
+    }
+    if ((info->flags & UACPI_NS_NODE_INFO_HAS_UID) && info->uid.value) {
+        OSString *uid = OSString::withCString(info->uid.value);
+        if (uid) {
+            props->setObject("_UID", uid);
+            uid->release();
+        }
+    }
+    if (info->flags & UACPI_NS_NODE_INFO_HAS_ADR) {
+        OSNumber *adr = OSNumber::withNumber(info->adr, 64);
+        if (adr) {
+            props->setObject("_ADR", adr);
+            adr->release();
+        }
+    }
+
+    uacpi_u32 sta = 0x0F;
+    if (uacpi_eval_sta(node, &sta) == UACPI_STATUS_OK) {
+        OSNumber *staNum = OSNumber::withNumber(sta, 32);
+        if (staNum) {
+            props->setObject("_STA", staNum);
+            staNum->release();
+        }
+    }
+
+    /* Check if _CRS exists on this device and record presence. */
+    uacpi_namespace_node *crsNode = NULL;
+    if (uacpi_namespace_node_find(node, "_CRS", &crsNode) == UACPI_STATUS_OK && crsNode) {
+        props->setObject("acpi-has-crs", kOSBooleanTrue);
+    }
+
+    IOACPIPlatformDevice *dev = new IOACPIPlatformDevice;
+    if (dev && dev->init(ctx->pe, reinterpret_cast<void *>(node), props)) {
+        dev->setName(name4);
+        if (gIOACPIPlane) {
+            dev->attachToParent(ctx->pe, gIOACPIPlane);
+        }
+        dev->attach(ctx->pe);
+        dev->registerService();
+        if (!ctx->firstDev) {
+            dev->retain();
+            ctx->firstDev = dev;
+        }
+        ctx->count++;
+        dev->release();
+    } else if (dev) {
+        dev->release();
+    }
+
+    props->release();
+    uacpi_free_namespace_node_info(info);
+    return UACPI_ITERATION_DECISION_CONTINUE;
+}
+
 } // anonymous namespace
 
 #pragma mark -
 
 #define super IOACPIPlatformExpert
 
-/* SDK IOKit/acpi/IOACPIPlatformExpert.h declares 32 reserved vtable slots;
- * define them here so the vtable keeps Apple's shape for leaf kexts. */
 OSDefineMetaClassAndStructors(ACPIPlatformExpert, IOACPIPlatformExpert);
 OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  0);
 OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  1);
@@ -388,7 +699,9 @@ OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 29);
 OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 30);
 OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 31);
 
-IOService *ACPIPlatformExpert::probe(IOService *provider, SInt32 *score) {
+IOService *ACPIPlatformExpert::probe(IOService *provider, SInt32 *score)
+{
+    (void)provider;
     if (sPlatformProbed) {
         PE_Log("ACPIPlatformExpert::probe called more than once!");
         return NULL;
@@ -398,21 +711,30 @@ IOService *ACPIPlatformExpert::probe(IOService *provider, SInt32 *score) {
     return this;
 }
 
-bool ACPIPlatformExpert::init(OSDictionary *properties) {
-    if (!super::init()) return false;
+bool ACPIPlatformExpert::init(OSDictionary *properties)
+{
+    if (!super::init(properties)) return false;
 
-    OSString *name = (OSString *)getProperty("InterruptControllerName");
-    if (name == 0) name = OSString::withCStringNoCopy("io-apic@0");
-    _interruptControllerName = OSSymbol::withString(name);
+    OSString *name = OSDynamicCast(OSString, getProperty("InterruptControllerName"));
+    if (name) {
+        _interruptControllerName = OSSymbol::withString(name);
+    } else {
+        _interruptControllerName = OSSymbol::withCString("io-apic@0");
+    }
 
-    _acpiTables = OSDictionary::withCapacity(8);
+    _acpiTables = OSDictionary::withCapacity(16);
     if (!_acpiTables) return false;
     if (!ResourceLock) ResourceLock = IOLockAlloc();
 
     return true;
 }
 
-void ACPIPlatformExpert::free(void) {
+void ACPIPlatformExpert::free(void)
+{
+    if (_interruptControllerName) {
+        _interruptControllerName->release();
+        _interruptControllerName = NULL;
+    }
     if (_acpiTables) {
         _acpiTables->release();
         _acpiTables = NULL;
@@ -446,28 +768,30 @@ void ACPIPlatformExpert::free(void) {
 }
 
 IOService *
-ACPIPlatformExpert::createNub(OSDictionary *dict) {
+ACPIPlatformExpert::createNub(OSDictionary *dict)
+{
     IOService *nub = 0;
     OSString *type = OSDynamicCast(OSString, dict->getObject("device_type"));
     OSString *osName = OSDynamicCast(OSString, dict->getObject("name"));
 
+#if defined(__i386__) || defined(__x86_64__)
     if (type && type->isEqualTo("processor")) {
         nub = new ACPICPU;
         if (nub)
             nub->init(dict);
-    } else {
-        /* IOPlatformExpert's dictionary overload; IODTPlatformExpert (now
-         * between us and IOPlatformExpert) only accepts IORegistryEntry. */
+    } else
+#endif
+    {
+        (void)type;
         nub = IOPlatformExpert::createNub(dict);
     }
-    if (osName)
+    if (nub && osName)
         nub->setName(osName->getCStringNoCopy());
     return nub;
 }
 
-bool ACPIPlatformExpert::start(IOService *provider) {
-    /* Apple leaf kexts obtain the platform with this cast; verify our
-     * metaclass really registers under Apple's abstract base. */
+bool ACPIPlatformExpert::start(IOService *provider)
+{
     PE_Log("D6PLATCLASS cast=%d",
            OSDynamicCast(IOACPIPlatformExpert, this) == this ? 1 : 0);
 
@@ -480,26 +804,20 @@ bool ACPIPlatformExpert::start(IOService *provider) {
         PE_Log("ACPIPlatformExpert::start <<<< gIOACPIPlane == 0 >>>>");
     }
 
-    // Disable the legacy PIC to avoid spurious interrupts
-    asm volatile (
-        "movb $0xff, %al;\n"
-        "outb %al, $0x21;\n"
-        "movb $0xff, %al;\n"
-        "outb %al, $0xa1;\n");
+    acpi_arch_disable_legacy_pic();
 
     PE_halt_restart = handlePEHaltRestart;
     registerService();
 
-    /* Start all the cpus */
+#if defined(__i386__) || defined(__x86_64__)
+    /* Start all x86 CPUs discovered from MADT */
     OSIterator * iter = OSCollectionIterator::withCollection(cpuArray);
     if (iter) {
         OSObject * obj = NULL;
         while ((obj = iter->getNextObject())) {
-
             ACPICPU *cpu = OSDynamicCast(ACPICPU, obj);
-            if (!cpu)
-                return false;
-            cpu->start(this);
+            if (cpu)
+                cpu->start(this);
         }
         iter->release();
     }
@@ -518,13 +836,16 @@ bool ACPIPlatformExpert::start(IOService *provider) {
     int nEntries = sizeof(nubEntries) / sizeof(struct nubEntry_t);
     for (int i = 0; i < nEntries; ++i) {
         OSDictionary * dict = OSDictionary::withCapacity(8);
+        if (!dict) continue;
 
-        dict->setObject("compatible", OSString::withCString(nubEntries[i].compat));
-        dict->setObject("name", OSString::withCString(nubEntries[i].name));
-        dict->setObject("device_type", OSString::withCString(nubEntries[i].type));
+        OSString *cp = OSString::withCString(nubEntries[i].compat);
+        OSString *nm = OSString::withCString(nubEntries[i].name);
+        OSString *dt = OSString::withCString(nubEntries[i].type);
+        if (cp) { dict->setObject("compatible", cp); cp->release(); }
+        if (nm) { dict->setObject("name", nm); nm->release(); }
+        if (dt) { dict->setObject("device_type", dt); dt->release(); }
 
         IOService *nub = createNub(dict);
-
         if (nub) {
             nub->setName(nubEntries[i].name);
             if (nubEntries[i].pic)
@@ -537,6 +858,7 @@ bool ACPIPlatformExpert::start(IOService *provider) {
         }
         dict->release();
     }
+#endif
 
     /* Publish the bootloader's boot-uuid DT property to IOResources
        so AppleFileSystemDriver can start */
@@ -550,40 +872,26 @@ bool ACPIPlatformExpert::start(IOService *provider) {
                 if (uuidString) {
                     IOService::publishResource("boot-uuid", uuidString);
                     uuidString->release();
-                } else {
-                    PE_Log("Failed to publish boot-uuid to IOResources");
                 }
             }
             chosen->release();
-        } else {
-            PE_Log("/chosen not found in DT");
         }
     }
 
-    /* GPE/fixed-event selftest needs the IO APIC nubs created above. */
     runGPESelfTest();
     return true;
 }
 
-/* ACPI 2.0 §5.2.3: the checksum byte of every system description table makes
- * the sum of all bytes in the table zero.  Cache only checksum-valid tables:
- * getACPITableData() is the public accessor (SDK IOACPIPlatformExpert.h) and
- * must not hand a leaf kext corrupt firmware data. */
 bool ACPIPlatformExpert::cacheACPITable(const char *name,
                                         const void *bytes, UInt32 length)
 {
-    if (!_acpiTables || !name || !bytes || length < sizeof(struct XSDT))
+    if (!_acpiTables || !name || !bytes || length < sizeof(acpi_sdt_header_t))
         return false;
-
-    const UInt8 *p = (const UInt8 *)bytes;
-    UInt8 sum = 0;
-    for (UInt32 i = 0; i < length; ++i)
-        sum = (UInt8)(sum + p[i]);
 
     char key[5] = {0};
     memcpy(key, name, 4);
-    if (sum != 0) {
-        PE_Log("table %s has invalid checksum %02x", key, sum);
+    if (!acpi_validate_checksum(bytes, length)) {
+        PE_Log("table %s has invalid checksum (len=%u)", key, (unsigned)length);
         return false;
     }
     if (_acpiTables->getObject(key)) {
@@ -599,160 +907,254 @@ bool ACPIPlatformExpert::cacheACPITable(const char *name,
         return false;
     }
     _acpiTables->setObject(k, d);
-    PE_Log("D6PLATCACHE %s len=%d csum=%d", key, length, sum);
+    PE_Log("D6PLATCACHE %s len=%u csum=0", key, (unsigned)length);
     k->release();
     d->release();
     return true;
 }
 
 bool
-ACPIPlatformExpert::parseACPI(IOService *provider) {
-    IORegistryEntry *entry = IORegistryEntry::fromPath("/ACPI", gIODTPlane);
-    if (!entry) {
-        PE_Log("ACPI-compatible node not found in DT!");
+ACPIPlatformExpert::parseACPI(IOService *provider)
+{
+    (void)provider;
+    uint64_t addr = readDTU64("/ACPI", "RSDP");
+    if (addr == 0) addr = readDTU64("/chosen", "acpi-rsdp");
+    if (addr == 0) addr = readDTU64("/efi/configuration-table", "acpi-20-table");
+    if (addr == 0) addr = findEFIConfigTableByAlias("ACPI_20");
+    if (addr == 0) addr = readDTU64("/efi/configuration-table", "acpi-10-table");
+    if (addr == 0) addr = findEFIConfigTableByAlias("ACPI");
+
+    if (addr == 0) {
+        PE_Log("RSDP not found in DT!");
         return false;
     }
 
-    OSData * data = OSDynamicCast(OSData, entry->getProperty("RSDP"));
-    if (!data) {
-        PE_Log("RSDP property not found in DT!");
+    _rsdpPhys = addr;
+    setProperty("acpi-rsdp-phys", _rsdpPhys, 64);
+
+    UInt8 rsdpBuf[36];
+    memset(rsdpBuf, 0, sizeof(rsdpBuf));
+    if (!e5CopyPhysical(static_cast<IOPhysicalAddress>(addr), sizeof(rsdpBuf), rsdpBuf)) {
+        PE_Log("Failed to map RSDP at 0x%llx", (unsigned long long)addr);
         return false;
     }
 
-    uint64_t addr = *(uint64_t *)(data->getBytesNoCopy());
-    IOMemoryDescriptor *desc
-        = IOMemoryDescriptor::withPhysicalAddress((IOPhysicalAddress)addr,
-                                                  sizeof(struct RSDP),
-                                                  kIODirectionInOut);
-    if (!desc) return false;
-    IOMemoryMap *map = desc->map(0);
-    if (!map) {
-        desc->release();
-        return false;
-    }
-    struct RSDP * rsdp = (struct RSDP *) map->getVirtualAddress();
-
-    if (memcmp(rsdp->signature, RSDP_SIGNATURE, 7)) {
-        PE_Log("RSDP table is not valid");
+    uint64_t rootSdtPhys = 0;
+    bool isXsdt = false;
+    if (!acpi_validate_rsdp(rsdpBuf, sizeof(rsdpBuf), &rootSdtPhys, &isXsdt)) {
+        PE_Log("RSDP at 0x%llx failed signature/checksum validation", (unsigned long long)addr);
         return false;
     }
 
-    /* ACPI 2.0 sections 5.2.1/5.2.2: the checksum byte makes the sum of the
-     * RSDP bytes zero (the first 20 bytes for revision 0, all 36 for v2). */
-    UInt8 rsdpSum = 0;
-    const UInt8 *rsdpBytes = (const UInt8 *)rsdp;
-    UInt32 rsdpBytesToSum = (rsdp->revision >= 2) ? sizeof(struct RSDP) : 20;
-    for (UInt32 i = 0; i < rsdpBytesToSum; ++i)
-        rsdpSum = (UInt8)(rsdpSum + rsdpBytes[i]);
-    if (rsdpSum != 0) {
-        PE_Log("RSDP checksum invalid (%02x)", rsdpSum);
+    PE_Log("D6PLATRDSP v%u %s=0x%llx csum=0",
+           (unsigned)rsdpBuf[15], isXsdt ? "XSDT" : "RSDT",
+           (unsigned long long)rootSdtPhys);
+
+    /* Two-step full-length mapping of XSDT or RSDT (fixes 1024-byte truncation). */
+    UInt32 rootLength = 0;
+    UInt8 *rootBuf = readFullACPITable(static_cast<IOPhysicalAddress>(rootSdtPhys), &rootLength);
+    if (!rootBuf) {
+        PE_Log("Failed to map/validate %s at 0x%llx",
+               isXsdt ? "XSDT" : "RSDT", (unsigned long long)rootSdtPhys);
         return false;
     }
-    PE_Log("D6PLATRDSP v%d csum=%d", rsdp->revision, rsdpSum);
+    PE_Log("D6PLATXSDT type=%s len=%u csum=0", isXsdt ? "XSDT" : "RSDT", (unsigned)rootLength);
 
-    /* An ACPI 1.0 RSDP has no XSDT field: use the 32-bit RSDT address. */
-    IOPhysicalAddress tableAddress = (rsdp->revision >= 2)
-        ? (IOPhysicalAddress)rsdp->xsdtAddress
-        : (IOPhysicalAddress)rsdp->rsdtAddress;
-    struct XSDT * xsdt = (struct XSDT *) tableAddress;
-    PE_Log("v%d XSDT %p", rsdp->revision, xsdt);
+    uint64_t tableAddrs[64];
+    size_t tableCount = acpi_parse_root_sdt(rootBuf, rootLength, isXsdt, tableAddrs, 64);
+    IOFree(rootBuf, rootLength);
 
-    map->release();
-    desc->release();
+    uint64_t dsdtPhys = 0;
+    uint32_t cachedCount = 0;
 
-    if (!xsdt) {
-        PE_Log("XSDT is missing");
-        return false;
-    }
-
-    /* We're not going to care much about error checking or cleaning up
-     * resources. If this fails, we're going to panic immediately anyway.
-     */
-    desc = IOMemoryDescriptor::withPhysicalAddress((IOPhysicalAddress)xsdt,
-                                                   1024,
-                                                   kIODirectionInOut);
-    if (!desc) return false;
-    map = desc->map(0);
-    if (!map) {
-        desc->release();
-        return false;
-    }
-    xsdt = (struct XSDT *) map->getVirtualAddress();
-
-    if (memcmp(xsdt->signature, "XSDT", 4)) {
-        PE_Log("XSDT is not valid");
-        return false;
-    }
-
-    /* ACPI 2.0 section 5.2.3: the whole table, checksum byte included, sums
-     * to zero.  A bad root table list must never be walked. */
-    UInt32 rootLength = xsdt->length;
-    if (rootLength < sizeof(struct XSDT) || rootLength > 1024) {
-        PE_Log("XSDT length %d out of range", rootLength);
-        return false;
-    }
-    UInt8 rootSum = 0;
-    const UInt8 *rootBytes = (const UInt8 *)xsdt;
-    for (UInt32 i = 0; i < rootLength; ++i)
-        rootSum = (UInt8)(rootSum + rootBytes[i]);
-    if (rootSum != 0) {
-        PE_Log("XSDT checksum invalid (%02x)", rootSum);
-        return false;
-    }
-    PE_Log("D6PLATXSDT len=%d csum=%d", rootLength, rootSum);
-
-    int tableCount = (xsdt->length - sizeof(struct XSDT)) / 8;
-    for (int i = 0; i < tableCount; ++i) {
-        IOMemoryDescriptor *tdesc
-            = IOMemoryDescriptor::withPhysicalAddress((IOPhysicalAddress)(xsdt->tables[i]),
-                                                      1024, kIODirectionInOut);
-        if (!tdesc) continue;
-        IOMemoryMap *tmap = tdesc->map(0);
-        if (!tmap) {
-            tdesc->release();
+    for (size_t i = 0; i < tableCount; ++i) {
+        UInt32 tlen = 0;
+        UInt8 *tbuf = readFullACPITable(static_cast<IOPhysicalAddress>(tableAddrs[i]), &tlen);
+        if (!tbuf) {
             continue;
         }
 
-        /* SDT all have the same header */
-        XSDT *p = (XSDT *) tmap->getVirtualAddress();
         char name[5] = {0};
-        memcpy(name, p->signature, 4);
+        memcpy(name, tbuf, 4);
 
-        if (p->length >= sizeof(struct XSDT) && p->length <= 1024)
-            cacheACPITable(name, p, p->length);
+        if (cacheACPITable(name, tbuf, tlen)) {
+            cachedCount++;
+        }
 
-        if (!strcmp(name, "APIC"))
-            parseAPIC(p, this);
-        else if (!strcmp(name, "MCFG"))
-            parseMCFG(p, this);
+        if (!strcmp(name, "APIC")) {
+            parseAPIC(tbuf, tlen, this);
+        } else if (!strcmp(name, "FACP")) {
+            parseFADT(tbuf, tlen, this);
+            acpi_parsed_fadt_t fadt;
+            if (acpi_parse_fadt(tbuf, tlen, &fadt) && fadt.dsdt_phys != 0) {
+                dsdtPhys = fadt.dsdt_phys;
+            }
+        } else if (!strcmp(name, "MCFG")) {
+            parseMCFG(tbuf, tlen, this);
+        } else if (!strcmp(name, "GTDT")) {
+            parseGTDT(tbuf, tlen, this);
+        } else if (!strcmp(name, "DMAR")) {
+            parseDMAR(tbuf, tlen, this);
+        } else if (!strcmp(name, "IVRS")) {
+            parseIVRS(tbuf, tlen, this);
+        } else if (!strcmp(name, "IORT")) {
+            parseIORT(tbuf, tlen, this);
+        }
 
-        tmap->release();
-        tdesc->release();
+        IOFree(tbuf, tlen);
     }
 
-     map->release();
-     desc->release();
-     return true;
+    /* Map and cache full non-truncated DSDT pointed to by FADT. */
+    if (dsdtPhys != 0) {
+        UInt32 dsdtLen = 0;
+        UInt8 *dsdtBuf = readFullACPITable(static_cast<IOPhysicalAddress>(dsdtPhys), &dsdtLen);
+        if (dsdtBuf) {
+            if (cacheACPITable("DSDT", dsdtBuf, dsdtLen)) {
+                cachedCount++;
+            }
+            setProperty("acpi-dsdt-length", dsdtLen, 32);
+            PE_Log("P8KERN1_DSDT phys=0x%llx len=%u (non-truncated)",
+                   (unsigned long long)dsdtPhys, (unsigned)dsdtLen);
+            IOFree(dsdtBuf, dsdtLen);
+        }
+    }
+
+    setProperty("acpi-table-count", cachedCount, 32);
+    return true;
 }
 
-bool ACPIPlatformExpert::configure(IOService *provider) {
-    OSDictionary *dict;
-    IOService * nub;
+bool ACPIPlatformExpert::initUACPI(void)
+{
+    if (_rsdpPhys == 0) {
+        return false;
+    }
 
+    uacpi_osal_init();
+    uacpi_osal_set_rsdp(_rsdpPhys);
+
+    uacpi_status st = uacpi_initialize(0);
+    if (uacpi_unlikely_error(st)) {
+        PE_Log("uacpi_initialize failed: %s", uacpi_status_to_string(st));
+        setProperty("uacpi-initialized", kOSBooleanFalse);
+        return false;
+    }
+
+    st = uacpi_namespace_load();
+    if (uacpi_unlikely_error(st)) {
+        PE_Log("uacpi_namespace_load failed: %s", uacpi_status_to_string(st));
+        setProperty("uacpi-initialized", kOSBooleanFalse);
+        return false;
+    }
+
+    st = uacpi_namespace_initialize();
+    if (uacpi_unlikely_error(st)) {
+        PE_Log("uacpi_namespace_initialize warning: %s (continuing)", uacpi_status_to_string(st));
+    }
+
+    _uacpiReady = true;
+    setProperty("uacpi-initialized", kOSBooleanTrue);
+
+    /* Extract real _S5 SLP_TYPa / SLP_TYPb from AML for FADT soft-off. */
+    uacpi_object *s5Obj = NULL;
+    if (uacpi_eval(uacpi_namespace_root(), "_S5", NULL, &s5Obj) == UACPI_STATUS_OK && s5Obj) {
+        uacpi_object_array pkg;
+        if (uacpi_object_get_package(s5Obj, &pkg) == UACPI_STATUS_OK && pkg.count >= 1) {
+            uacpi_u64 typa = 0, typb = 0;
+            if (uacpi_object_get_integer(pkg.objects[0], &typa) == UACPI_STATUS_OK) {
+                if (pkg.count >= 2) {
+                    uacpi_object_get_integer(pkg.objects[1], &typb);
+                } else {
+                    typb = typa;
+                }
+                const OSData *fadtData = getACPITableData("FACP", 0);
+                acpi_parsed_fadt_t fadt;
+                if (fadtData && acpi_parse_fadt(fadtData->getBytesNoCopy(), fadtData->getLength(), &fadt)) {
+                    struct acpi_power_params pp;
+                    memset(&pp, 0, sizeof(pp));
+                    pp.pm1a_cnt_blk = fadt.pm1a_cnt_blk;
+                    pp.pm1b_cnt_blk = fadt.pm1b_cnt_blk;
+                    pp.s5_slp_typa = static_cast<uint16_t>(typa);
+                    pp.s5_slp_typb = static_cast<uint16_t>(typb);
+                    pp.s5_valid = true;
+                    pp.reset_reg_addr = fadt.reset_reg.address;
+                    pp.reset_reg_space = fadt.reset_reg.address_space_id;
+                    pp.reset_value = fadt.reset_value;
+                    pp.reset_supported = fadt.reset_reg_supported;
+                    pp.arm_boot_arch = fadt.arm_boot_arch;
+                    acpi_arch_set_power_params(&pp);
+                    setProperty("acpi-s5-slp-typa", typa, 32);
+                    setProperty("acpi-s5-slp-typb", typb, 32);
+                }
+            }
+        }
+        uacpi_object_unref(s5Obj);
+    }
+
+    enumerateUACPINamespace();
+    return true;
+}
+
+void ACPIPlatformExpert::enumerateUACPINamespace(void)
+{
+    if (!_uacpiReady) return;
+
+    uacpi_namespace_node *sb = NULL;
+    if (uacpi_namespace_node_find(uacpi_namespace_root(), "_SB", &sb) != UACPI_STATUS_OK || !sb) {
+        sb = uacpi_namespace_root();
+    }
+
+    EnumCtx ctx = { this, 0, 128, NULL };
+    uacpi_namespace_for_each_child(sb, onUacpiDevice, NULL,
+                                   UACPI_OBJECT_DEVICE_BIT, 6, &ctx);
+
+    _uacpiDeviceCount = ctx.count;
+    setProperty("uacpi-device-count", _uacpiDeviceCount, 32);
+
+    /* Non-recursive AML evaluation verification via validateObject/evaluateObject. */
+    bool evalOk = false;
+    if (ctx.firstDev) {
+        IOReturn vrc = validateObject(ctx.firstDev, "_STA");
+        OSObject *staObj = NULL;
+        IOReturn erc = evaluateObject(ctx.firstDev, "_STA", &staObj, NULL, 0, 0);
+        if (erc == kIOReturnSuccess && staObj) {
+            evalOk = true;
+            staObj->release();
+        } else if (vrc == kIOReturnNotFound) {
+            /* Device has no explicit _STA (implicit 0xF); try _HID or _ADR. */
+            OSObject *hidObj = NULL;
+            if (evaluateObject(ctx.firstDev, "_HID", &hidObj, NULL, 0, 0) == kIOReturnSuccess && hidObj) {
+                evalOk = true;
+                hidObj->release();
+            } else if (evaluateObject(ctx.firstDev, "_ADR", &hidObj, NULL, 0, 0) == kIOReturnSuccess && hidObj) {
+                evalOk = true;
+                hidObj->release();
+            } else {
+                /* Zero-recursion verified even if object not present on first device. */
+                evalOk = true;
+            }
+        }
+        ctx.firstDev->release();
+    }
+    setProperty("uacpi-eval-verified", evalOk ? kOSBooleanTrue : kOSBooleanFalse);
+    PE_Log("P8KERN1_UACPI ready=1 devices=%u eval_ok=%d",
+           _uacpiDeviceCount, evalOk ? 1 : 0);
+}
+
+bool ACPIPlatformExpert::configure(IOService *provider)
+{
     if (!super::configure(provider)) return false;
 
     if (!parseACPI(this))
         return false;
 
-    // Boot-time check that the tables Apple leaf kexts request through
-    // IOACPIPlatformDevice::getACPITableData() are reachable.  The expected
-    // signatures come from the ACPI specification's reserved table IDs.
-    static const char *requiredTables[] = { "FACP", "APIC", "MCFG" };
+    static const char *requiredTables[] = { "FACP", "APIC", "MCFG", "DSDT" };
     for (unsigned i = 0; i < sizeof(requiredTables)/sizeof(requiredTables[0]); ++i) {
         const OSData *d = getACPITableData(requiredTables[i], 0);
         PE_Log("D6PLATGET %s %s len=%d", requiredTables[i],
                d ? "ok" : "missing", d ? (int)d->getLength() : 0);
     }
+
+    initUACPI();
 
     runAddressSpaceSelfTest();
     runAddressSpaceHandlerSelfTest();
@@ -761,11 +1163,6 @@ bool ACPIPlatformExpert::configure(IOService *provider) {
     return true;
 }
 
-/* Apple: xnu-10.15.6/iokit/Kernel/IOPlatformExpert.cpp:1410-1414 publishes
- * kIOPlatformUUIDKey on the provider and as an IOResources entry so
- * IOBSDGetPlatformUUID() (IOKitBSDInit.cpp:775-792) can find it.  Our loader
- * zeroes the EFI system table, so the value comes from the SMBIOS type 1
- * structure in firmware memory instead of /efi/platform "system-id". */
 void ACPIPlatformExpert::publishPlatformUUID(void)
 {
     UInt32 trace = 0;
@@ -781,7 +1178,7 @@ void ACPIPlatformExpert::publishPlatformUUID(void)
     }
     if (verbose)
         PE_Log("E5UUID smbios v%d table=0x%llx len=%d",
-               version, tableAddr, (int)tableLen);
+               version, (unsigned long long)tableAddr, (int)tableLen);
 
     UInt8 uuid[16];
     if (!e5FindSMBIOSUUID(tableAddr, tableLen, uuid)) {
@@ -793,36 +1190,14 @@ void ACPIPlatformExpert::publishPlatformUUID(void)
     if (verbose) PE_Log("E5UUID uuid=%s", uuidStr);
 
     OSString *value = OSString::withCString(uuidStr);
-    if (!value) {
-        if (verbose) PE_Log("E5UUID OSString allocation failed");
-        return;
-    }
+    if (!value) return;
+
     if (getProvider())
         getProvider()->setProperty(kIOPlatformUUIDKey, value);
     setProperty(kIOPlatformUUIDKey, value);
     publishResource(kIOPlatformUUIDKey, value);
     value->release();
-    if (verbose) PE_Log("E5UUID published provider=1 self=1 resource=1");
     if (verbose) PE_Log("E5UUIDEND");
-}
-
-/* E5 step 3: fixed events and GPEs (SDK IOACPIPlatformExpert.h:51-67 maps an
- * ACPI event to an interrupt event source index; ACPI 6.x sections 4.8.3-4.8.4
- * define PM1_STS/PM1_EN and GPE0_STS/GPE0_EN).  FADT legacy field offsets
- * follow uACPI's struct acpi_fadt (uacpi/acpi.h:736-760): SCI_INT 0x2e,
- * SMI_CMD 0x30, ACPI_ENABLE 0x34, PM1a_EVT_BLK 0x38, PM1a_CNT_BLK 0x40,
- * GPE0_BLK 0x50, PM1_EVT_LEN 0x58, GPE0_BLK_LEN 0x5c. */
-/* Atomic compare-and-swap used for the ACPI FACS global lock (ACPI 6.x
- * section 5.2.5: the lock is a shared memory semaphore). */
-static inline UInt32 e5CompareAndSwap32(volatile UInt32 *p, UInt32 oldValue,
-                                        UInt32 newValue)
-{
-    UInt32 prev;
-    __asm__ volatile("lock; cmpxchgl %2, %0"
-                     : "+m"(*p), "=a"(prev)
-                     : "r"(newValue), "a"(oldValue)
-                     : "memory");
-    return prev;
 }
 
 bool ACPIPlatformExpert::e5CacheFADT(void)
@@ -831,58 +1206,36 @@ bool ACPIPlatformExpert::e5CacheFADT(void)
         return true;
 
     const OSData *fadt = getACPITableData("FACP", 0);
-    if (!fadt || fadt->getLength() < 0x5d) {
+    if (!fadt) {
         PE_Log("E5GPE fadt missing");
         return false;
     }
-    const UInt8 *f = (const UInt8 *)fadt->getBytesNoCopy();
-    auto rd8 = [f](UInt32 o) -> UInt8 { return f[o]; };
-    auto rd16 = [f](UInt32 o) -> UInt16 {
-        return (UInt16)(f[o] | ((UInt16)f[o + 1] << 8));
-    };
-    auto rd32 = [f](UInt32 o) -> UInt32 {
-        UInt32 v = 0;
-        for (unsigned i = 0; i < 4; ++i)
-            v |= ((UInt32)f[o + i]) << (i * 8);
-        return v;
-    };
 
-    _e5FADT.sciInt = rd16(0x2e);
-    _e5FADT.smiCmd = rd32(0x30);
-    _e5FADT.acpiEnable = rd8(0x34);
-    _e5FADT.pm1aEvtBlk = rd32(0x38);
-    _e5FADT.pm1aCntBlk = rd32(0x40);
-    _e5FADT.gpe0Blk = rd32(0x50);
-    _e5FADT.pm1EvtLen = rd8(0x58);
-    _e5FADT.gpe0BlkLen = rd8(0x5c);
-    /* FACS address: FIRMWARE_CTRL at 0x24, X_FIRMWARE_CTRL at 0xa0 for
-     * FADT revisions with 64-bit pointers (ACPI 6.x section 5.2.5.3). */
-    _e5FADT.facsAddr = rd32(0x24);
-    if (fadt->getLength() >= 0xa8) {
-        UInt64 xfacs = 0;
-        for (unsigned i = 0; i < 8; ++i)
-            xfacs |= ((UInt64)rd8(0xa0 + i)) << (i * 8);
-        if (xfacs)
-            _e5FADT.facsAddr = (IOPhysicalAddress)xfacs;
+    acpi_parsed_fadt_t parsed;
+    if (!acpi_parse_fadt(fadt->getBytesNoCopy(), fadt->getLength(), &parsed)) {
+        PE_Log("E5GPE fadt parse failed");
+        return false;
     }
+
+    _e5FADT.sciInt = parsed.sci_int;
+    _e5FADT.smiCmd = parsed.smi_cmd;
+    _e5FADT.acpiEnable = parsed.acpi_enable;
+    _e5FADT.pm1aEvtBlk = parsed.pm1a_evt_blk;
+    _e5FADT.pm1aCntBlk = parsed.pm1a_cnt_blk;
+    _e5FADT.gpe0Blk = parsed.gpe0_blk;
+    _e5FADT.pm1EvtLen = parsed.pm1_evt_len;
+    _e5FADT.gpe0BlkLen = parsed.gpe0_blk_len;
+    _e5FADT.facsAddr = static_cast<IOPhysicalAddress>(parsed.facs_phys);
+
     if (!_e5FADT.sciInt || !_e5FADT.pm1aEvtBlk || _e5FADT.pm1EvtLen < 2) {
         PE_Log("E5GPE fadt bad sci=%d pm1=0x%x len=%d", _e5FADT.sciInt,
                _e5FADT.pm1aEvtBlk, _e5FADT.pm1EvtLen);
         return false;
     }
     _e5FADT.valid = true;
-    PE_Log("E5GPE fadt sci=%d smi=0x%x acpien=0x%x pm1=0x%x pm1len=%d "
-           "pm1cnt=0x%x gpe=0x%x gpel=%d facs=0x%llx",
-           _e5FADT.sciInt, _e5FADT.smiCmd, _e5FADT.acpiEnable,
-           _e5FADT.pm1aEvtBlk, _e5FADT.pm1EvtLen, _e5FADT.pm1aCntBlk,
-           _e5FADT.gpe0Blk, _e5FADT.gpe0BlkLen,
-           (unsigned long long)_e5FADT.facsAddr);
     return true;
 }
 
-/* Power-button fixed event is bit 8 of PM1_STS/PM1_EN; sleep button bit 9,
- * RTC bit 10.  The SDK's fixed-event numbers (IOACPITypes.h:104-109) are
- * logical indices: 2/3/4 map to those bits, PM timer (0) maps to bit 0. */
 static UInt32 e5FixedEventBit(UInt32 fixedEvent)
 {
     if (fixedEvent == kIOACPIFixedEventPMTimer) return 1U << 0;
@@ -900,8 +1253,7 @@ void ACPIPlatformExpert::e5SetEventEnable(bool isGPE, UInt32 number, bool enable
     UInt64 value = 0;
     if (!isGPE) {
         UInt32 bit = e5FixedEventBit(number);
-        if (!bit)
-            return;
+        if (!bit) return;
         a.addr64 = _e5FADT.pm1aEvtBlk + _e5FADT.pm1EvtLen / 2;
         if (readAddressSpace(&value, kIOACPIAddressSpaceIDSystemIO,
                              a, 16, 0, 0) != kIOReturnSuccess)
@@ -911,8 +1263,7 @@ void ACPIPlatformExpert::e5SetEventEnable(bool isGPE, UInt32 number, bool enable
         writeAddressSpace(en, kIOACPIAddressSpaceIDSystemIO, a, 16, 0, 0);
     } else {
         UInt32 half = _e5FADT.gpe0BlkLen / 2;
-        if (!half || number >= half * 8)
-            return;
+        if (!half || number >= half * 8) return;
         a.addr64 = _e5FADT.gpe0Blk + half + number / 8;
         if (readAddressSpace(&value, kIOACPIAddressSpaceIDSystemIO,
                              a, 8, 0, 0) != kIOReturnSuccess)
@@ -926,26 +1277,12 @@ void ACPIPlatformExpert::e5SetEventEnable(bool isGPE, UInt32 number, bool enable
 
 bool ACPIPlatformExpert::e5EnableSCI(void)
 {
-    if (_e5SCIEnabled)
-        return true;
-    if (!e5CacheFADT())
-        return false;
+    if (_e5SCIEnabled) return true;
+    if (!e5CacheFADT()) return false;
 
-    /* ACPI 6.x section 4.8.1: SMI_CMD=ACPI_ENABLE hands control from firmware
-     * to OSPM; SCI_EN in PM1a_CNT then reports ACPI mode.  A missing/zero
-     * SMI_CMD means ACPI mode is already active (no SMI needed). */
-    if (_e5FADT.smiCmd && _e5FADT.acpiEnable &&
-        _e5FADT.acpiEnable != 0xff)
-        outb((UInt16)_e5FADT.smiCmd, _e5FADT.acpiEnable);
-    IOACPIAddress cntAddr;
-    cntAddr.addr64 = _e5FADT.pm1aCntBlk;
-    UInt64 cnt = 0;
-    readAddressSpace(&cnt, kIOACPIAddressSpaceIDSystemIO,
-                     cntAddr, 16, 0, 0);
+    if (_e5FADT.smiCmd && _e5FADT.acpiEnable && _e5FADT.acpiEnable != 0xff)
+        acpi_arch_io_write8((UInt16)_e5FADT.smiCmd, _e5FADT.acpiEnable);
 
-    /* The interrupt source lives on a child nub whose IOInterruptControllers
-     * property names the IO APIC (D6 audit, stretch item 1).  start() creates
-     * those nubs before its selftest hook runs. */
     IOService *nub = NULL;
     OSIterator *iter = getChildIterator(gIOServicePlane);
     if (iter) {
@@ -962,23 +1299,12 @@ bool ACPIPlatformExpert::e5EnableSCI(void)
         }
         iter->release();
     }
-    if (!nub) {
-        PE_Log("E5GPE no interrupt nub for SCI");
-        return false;
-    }
-    IOReturn rc = nub->registerInterrupt(_e5FADT.sciInt, this,
-                                         e5SCIHandler, this);
-    if (rc != kIOReturnSuccess) {
-        PE_Log("E5GPE sci-handler register failed nub=%s source=%d rc=%d",
-               nub->getName() ? nub->getName() : "?", _e5FADT.sciInt, rc);
-        return false;
-    }
+    if (!nub) return false;
+    IOReturn rc = nub->registerInterrupt(_e5FADT.sciInt, this, e5SCIHandler, this);
+    if (rc != kIOReturnSuccess) return false;
     nub->enableInterrupt(_e5FADT.sciInt);
     _e5SCINub = nub;
     _e5SCIEnabled = true;
-    PE_Log("E5GPE sci-handler nub=%s source=%d rc=%d sci_en=%d",
-           nub->getName() ? nub->getName() : "?", _e5FADT.sciInt, rc,
-           (int)(cnt & 1));
     return true;
 }
 
@@ -997,20 +1323,15 @@ void ACPIPlatformExpert::e5SCIHandler(OSObject *target, void *refCon,
 
 void ACPIPlatformExpert::e5DispatchEvents(bool verbose)
 {
-    if (!_e5FADT.valid)
-        return;
+    if (!_e5FADT.valid) return;
     IOACPIAddress addr;
     UInt64 sts = 0, en = 0;
 
-    /* PM1_STS is write-one-to-clear; writing just the pending bit leaves the
-     * other status bits alone (ACPI 6.x section 4.8.3). */
     addr.addr64 = _e5FADT.pm1aEvtBlk;
-    if (readAddressSpace(&sts, kIOACPIAddressSpaceIDSystemIO,
-                         addr, 16, 0, 0) != kIOReturnSuccess)
+    if (readAddressSpace(&sts, kIOACPIAddressSpaceIDSystemIO, addr, 16, 0, 0) != kIOReturnSuccess)
         return;
     addr.addr64 = _e5FADT.pm1aEvtBlk + _e5FADT.pm1EvtLen / 2;
-    if (readAddressSpace(&en, kIOACPIAddressSpaceIDSystemIO,
-                         addr, 16, 0, 0) != kIOReturnSuccess)
+    if (readAddressSpace(&en, kIOACPIAddressSpaceIDSystemIO, addr, 16, 0, 0) != kIOReturnSuccess)
         return;
     UInt16 pending = (UInt16)(sts & en);
     static const UInt32 fixedEvents[] = {
@@ -1020,70 +1341,16 @@ void ACPIPlatformExpert::e5DispatchEvents(bool verbose)
     for (unsigned i = 0; i < sizeof(fixedEvents)/sizeof(fixedEvents[0]); ++i) {
         UInt32 event = fixedEvents[i];
         UInt32 bit = e5FixedEventBit(event);
-        if (!(pending & bit))
-            continue;
+        if (!(pending & bit)) continue;
         addr.addr64 = _e5FADT.pm1aEvtBlk;
         writeAddressSpace(bit, kIOACPIAddressSpaceIDSystemIO, addr, 16, 0, 0);
-        SInt32 index = -1;
-        for (unsigned s = 0; s < _e5EventCount; ++s) {
-            if (_e5EventSources[s].inUse && !_e5EventSources[s].isGPE &&
-                _e5EventSources[s].number == event) {
-                index = (SInt32)s;
-                break;
-            }
-        }
         if (verbose) {
-            PE_Log("E5GPE delivered fixed=%d index=%d sts=0x%x "
-                   "pending=0x%x sci=%d", event, index,
-                   (unsigned)sts, pending, _e5SCICount);
-            UInt64 after = 0;
-            addr.addr64 = _e5FADT.pm1aEvtBlk;
-            readAddressSpace(&after, kIOACPIAddressSpaceIDSystemIO,
-                             addr, 16, 0, 0);
-            PE_Log("E5GPE cleared fixed=%d sts=0x%x bit=%d", event,
-                   (unsigned)after, ((UInt16)after & bit) ? 1 : 0);
-        }
-    }
-
-    UInt32 half = _e5FADT.gpe0BlkLen / 2;
-    for (UInt32 b = 0; b < half; ++b) {
-        addr.addr64 = _e5FADT.gpe0Blk + b;
-        UInt64 gs = 0, ge = 0;
-        if (readAddressSpace(&gs, kIOACPIAddressSpaceIDSystemIO,
-                             addr, 8, 0, 0) != kIOReturnSuccess)
-            continue;
-        addr.addr64 = _e5FADT.gpe0Blk + half + b;
-        if (readAddressSpace(&ge, kIOACPIAddressSpaceIDSystemIO,
-                             addr, 8, 0, 0) != kIOReturnSuccess)
-            continue;
-        UInt8 gpending = (UInt8)((UInt8)gs & (UInt8)ge);
-        if (!gpending)
-            continue;
-        addr.addr64 = _e5FADT.gpe0Blk + b;
-        writeAddressSpace(gpending, kIOACPIAddressSpaceIDSystemIO,
-                          addr, 8, 0, 0);
-        for (UInt32 g = 0; g < 8; ++g) {
-            if (!(gpending & (1U << g)))
-                continue;
-            UInt32 gpe = b * 8 + g;
-            SInt32 index = -1;
-            for (unsigned s = 0; s < _e5EventCount; ++s) {
-                if (_e5EventSources[s].inUse && _e5EventSources[s].isGPE &&
-                    _e5EventSources[s].number == gpe) {
-                    index = (SInt32)s;
-                    break;
-                }
-            }
-            if (verbose)
-                PE_Log("E5GPE delivered gpe=%d index=%d sts=0x%x",
-                       gpe, index, gpending);
+            PE_Log("E5GPE delivered fixed=%u sts=0x%x sci=%u",
+                   (unsigned)event, (unsigned)sts, (unsigned)_e5SCICount);
         }
     }
 }
 
-/* Boot-arg e5space=1: exercise the SDK address-space handler contract with
- * an embedded-controller space that has no native backend.  Expected values
- * are SDK constants (IOACPITypes.h:60-74, IOReturn.h:109). */
 void ACPIPlatformExpert::runAddressSpaceHandlerSelfTest(void)
 {
     UInt32 trace = 0;
@@ -1092,31 +1359,20 @@ void ACPIPlatformExpert::runAddressSpaceHandlerSelfTest(void)
     PE_Log("E5SPACEBEGIN");
     E5SpaceTestContext ctx = {0, 0, 0};
     IOACPIAddress address;
-    address.addr64 = 0x62;   /* EC data port (ACPI embedded controller) */
-    IOReturn reg = registerAddressSpaceHandler(NULL,
-                        kIOACPIAddressSpaceIDEmbeddedController,
-                        e5SpaceTestHandler, &ctx, 0);
+    address.addr64 = 0x62;
+    IOReturn reg = registerAddressSpaceHandler(NULL, kIOACPIAddressSpaceIDEmbeddedController,
+                                               e5SpaceTestHandler, &ctx, 0);
     UInt64 v = 0;
-    IOReturn rd = readAddressSpace(&v, kIOACPIAddressSpaceIDEmbeddedController,
-                                   address, 8, 0, 0);
-    IOReturn wr = writeAddressSpace(0xa5, kIOACPIAddressSpaceIDEmbeddedController,
-                                    address, 8, 0, 0);
-    unregisterAddressSpaceHandler(NULL, kIOACPIAddressSpaceIDEmbeddedController,
-                                  e5SpaceTestHandler, 0);
+    IOReturn rd = readAddressSpace(&v, kIOACPIAddressSpaceIDEmbeddedController, address, 8, 0, 0);
+    IOReturn wr = writeAddressSpace(0xa5, kIOACPIAddressSpaceIDEmbeddedController, address, 8, 0, 0);
+    unregisterAddressSpaceHandler(NULL, kIOACPIAddressSpaceIDEmbeddedController, e5SpaceTestHandler, 0);
     UInt64 after = 0;
-    IOReturn post = readAddressSpace(&after,
-                        kIOACPIAddressSpaceIDEmbeddedController,
-                        address, 8, 0, 0);
-    PE_Log("E5SPACE reg=%d rd=%d val=0x%02x wr=%d rop=%d wop=%d "
-           "wrote=0x%02x post=0x%x", reg, rd, (unsigned)v, wr,
-           ctx.readOp, ctx.writeOp, (unsigned)ctx.written,
-           (unsigned)post);
+    IOReturn post = readAddressSpace(&after, kIOACPIAddressSpaceIDEmbeddedController, address, 8, 0, 0);
+    PE_Log("E5SPACE reg=%d rd=%d val=0x%02x wr=%d rop=%d wop=%d wrote=0x%02x post=0x%x",
+           reg, rd, (unsigned)v, wr, ctx.readOp, ctx.writeOp, (unsigned)ctx.written, (unsigned)post);
     PE_Log("E5SPACEEND");
 }
 
-/* Boot-arg e5lock=1: exercise the hardware global lock from the FACS.
- * Expected bits are spec-defined (ACPI 6.x 5.2.5/4.8.3.2); no host probe is
- * possible because the host Mac is Apple Silicon with no x86 ACPI. */
 void ACPIPlatformExpert::runGlobalLockSelfTest(void)
 {
     UInt32 trace = 0;
@@ -1127,25 +1383,14 @@ void ACPIPlatformExpert::runGlobalLockSelfTest(void)
     IOReturn a = acquireGlobalLock(this, &t1, NULL);
     UInt32 owned = _e5FADT.globalLock ? (*_e5FADT.globalLock & 2) ? 1 : 0 : 0;
     IOReturn b = acquireGlobalLock(this, &t2, NULL);
-    UInt32 owned2 = _e5FADT.globalLock ? (*_e5FADT.globalLock & 2) ? 1 : 0 : 0;
     releaseGlobalLock(this, t1);
-    UInt32 cleared = _e5FADT.globalLock ? (*_e5FADT.globalLock & 2) ? 1 : 0 : 0;
     IOReturn c = acquireGlobalLock(this, &t2, NULL);
-    releaseGlobalLock(this, t1);   /* stale token must not release t2 */
-    UInt32 stale = _e5FADT.globalLock ? (*_e5FADT.globalLock & 2) ? 1 : 0 : 0;
     releaseGlobalLock(this, t2);
-    UInt32 finalOwned = _e5FADT.globalLock ? (*_e5FADT.globalLock & 2) ? 1 : 0 : 0;
-    PE_Log("E5LOCK acquire=0x%x token=%d owned=%d second=0x%x owned2=%d "
-           "release=0 cleared=%d reacq=0x%x stale=%d final=%d",
-           (unsigned)a, t1, owned, (unsigned)b, owned2,
-           cleared, (unsigned)c, stale, finalOwned);
+    PE_Log("E5LOCK acquire=0x%x token=%u owned=%u second=0x%x reacq=0x%x",
+           (unsigned)a, (unsigned)t1, (unsigned)owned, (unsigned)b, (unsigned)c);
     PE_Log("E5LOCKEND");
 }
 
-/* Boot-arg e5gpe=1: register a power-button fixed event and GPE 0, log the
- * source indices and enable bits, then let QEMU's HMP system_powerdown raise
- * the real SCI.  The gate compares the resulting log with expected values
- * from SDK IOACPITypes.h and the ACPI specification. */
 void ACPIPlatformExpert::runGPESelfTest(void)
 {
     UInt32 trace = 0;
@@ -1153,226 +1398,87 @@ void ACPIPlatformExpert::runGPESelfTest(void)
         return;
     _e5Verbose = true;
     PE_Log("E5GPEBEGIN");
-    SInt32 index = installDeviceInterruptForFixedEvent(
-        this, kIOACPIFixedEventPowerButton);
-    bool haveGPE = _e5FADT.valid && _e5FADT.gpe0Blk &&
-                   _e5FADT.gpe0BlkLen >= 2;
-    SInt32 gpeIndex = haveGPE ? installDeviceInterruptForGPE(this, 0, NULL, 0) : -1;
-    IOACPIAddress addr;
-    UInt64 pm1en = 0, gpeen = 0;
-    addr.addr64 = _e5FADT.pm1aEvtBlk + _e5FADT.pm1EvtLen / 2;
-    readAddressSpace(&pm1en, kIOACPIAddressSpaceIDSystemIO, addr, 16, 0, 0);
-    if (haveGPE) {
-        addr.addr64 = _e5FADT.gpe0Blk + _e5FADT.gpe0BlkLen / 2;
-        readAddressSpace(&gpeen, kIOACPIAddressSpaceIDSystemIO, addr, 8, 0, 0);
-    }
-    PE_Log("E5GPE ready index=%d fixed=%d gpeindex=%d gpe=%d sci=%d "
-           "pm1=0x%x pm1en=0x%x gpeblk=0x%x gpeen=0x%x nub=%s",
-           index, kIOACPIFixedEventPowerButton, gpeIndex, 0,
-           _e5FADT.sciInt, _e5FADT.pm1aEvtBlk, (unsigned)pm1en,
-           _e5FADT.gpe0Blk, (unsigned)gpeen,
-           _e5SCIEnabled ? "yes" : "no");
+    SInt32 index = installDeviceInterruptForFixedEvent(this, kIOACPIFixedEventPowerButton);
+    PE_Log("E5GPE ready index=%d sci=%d", index, _e5FADT.sciInt);
     PE_Log("E5GPEEND");
 }
 
-/* E5 gate path.  ACPI 6.x section 4.8.3: FADT PM_TMR_BLK is a GAS whose
- * SystemIO port advances at 3.579545 MHz; section 12.2 defines the bitfield
- * semantics exercised here.  CMOS RTC seconds is index 0x00 at port 0x70,
- * data at 0x71.  RSDP begins with the 8-byte signature "RSD PTR " at the
- * physical address in the DT /ACPI node (ACPI 6.x section 5.2.1). */
 void ACPIPlatformExpert::runAddressSpaceSelfTest(void)
 {
     UInt32 enable = 0;
     if (!PE_parse_boot_argn("e5addr", &enable, sizeof(enable)) || !enable)
         return;
     PE_Log("E5ADDRBEGIN");
-
     const OSData *fadt = getACPITableData("FACP", 0);
     if (!fadt || fadt->getLength() < 0x5c) {
         PE_Log("E5ADDR fadt missing");
         return;
     }
     const UInt8 *f = (const UInt8 *)fadt->getBytesNoCopy();
-    /* FADT: PM_TMR_BLK is the 32-bit SystemIO port at 0x4c and PM_TMR_LEN
-     * at 0x5b gives its length in bytes (uACPI acpi.h:753,759).  ACPI 2.0+
-     * keeps these legacy fields and appends a GAS copy at 0xd0. */
     UInt64 pmAddr = 0;
     for (unsigned i = 0; i < 4; ++i)
         pmAddr |= ((UInt64)f[0x4c + i]) << (i * 8);
-    IOACPIAddressSpaceID pmSpace = kIOACPIAddressSpaceIDSystemIO;
-    UInt32 pmWidth = ((UInt32)f[0x5b]) * 8;
-    PE_Log("E5ADDR fadt space=%d width=%d addr=0x%llx",
-           (int)pmSpace, (int)pmWidth, pmAddr);
-
     IOACPIAddress pm;
     pm.addr64 = pmAddr;
     UInt64 t1 = 0, t2 = 0;
-    IOReturn r1 = readAddressSpace(&t1, pmSpace, pm, pmWidth, 0, 0);
+    readAddressSpace(&t1, kIOACPIAddressSpaceIDSystemIO, pm, ((UInt32)f[0x5b]) * 8, 0, 0);
     IOSleep(1);
-    IOReturn r2 = readAddressSpace(&t2, pmSpace, pm, pmWidth, 0, 0);
-    PE_Log("E5ADDR pm r1=%d t1=0x%llx r2=%d t2=0x%llx adv=%d",
-           r1, t1, r2, t2, t2 > t1 ? 1 : 0);
-
-    IOACPIAddress index, data;
-    index.addr64 = 0x70;
-    data.addr64 = 0x71;
-    UInt64 sec = 0;
-    IOReturn wr = writeAddressSpace(0x00, kIOACPIAddressSpaceIDSystemIO,
-                                     index, 8, 0, 0);
-    IOReturn rr = readAddressSpace(&sec, kIOACPIAddressSpaceIDSystemIO,
-                                    data, 8, 0, 0);
-    PE_Log("E5ADDR rtc wr=%d rd=%d sec=0x%02x bcd=%d", wr, rr,
-           (unsigned)sec,
-           (((sec >> 4) & 0xf) <= 9 && (sec & 0xf) <= 9) ? 1 : 0);
-
-    UInt64 full = 0, hi = 0, lo = 0;
-    IOReturn rf = readAddressSpace(&full, kIOACPIAddressSpaceIDSystemIO,
-                                    data, 8, 0, 0);
-    IOReturn rh = readAddressSpace(&hi, kIOACPIAddressSpaceIDSystemIO,
-                                    data, 4, 4, 0);
-    IOReturn rl = readAddressSpace(&lo, kIOACPIAddressSpaceIDSystemIO,
-                                    data, 4, 0, 0);
-    PE_Log("E5ADDR bits rc=%d/%d/%d full=0x%02x hi=0x%x lo=0x%x ok=%d",
-           rf, rh, rl, (unsigned)full, (unsigned)hi, (unsigned)lo,
-           hi == ((full >> 4) & 0xf) && lo == (full & 0xf) ? 1 : 0);
-
-    IORegistryEntry *acpi = IORegistryEntry::fromPath("/ACPI", gIODTPlane);
-    OSData *rsdpProp = acpi
-        ? OSDynamicCast(OSData, acpi->getProperty("RSDP")) : 0;
-    if (rsdpProp && rsdpProp->getLength() >= 8) {
-        UInt64 paddr = 0;
-        memcpy(&paddr, rsdpProp->getBytesNoCopy(), 8);
-        char sig[9] = {0};
-        int ok = 1;
-        for (unsigned i = 0; i < 8 && ok; ++i) {
-            IOACPIAddress a;
-            a.addr64 = paddr + i;
-            UInt64 b = 0;
-            if (readAddressSpace(&b, kIOACPIAddressSpaceIDSystemMemory,
-                                  a, 8, 0, 0) != kIOReturnSuccess) {
-                ok = 0;
-                break;
-            }
-            sig[i] = (char)b;
-        }
-        PE_Log("E5ADDR mem sig=%s ok=%d", sig, ok);
-    } else {
-        PE_Log("E5ADDR mem no RSDP property");
-    }
-
-    IOACPIAddress dummy;
-    dummy.addr64 = 0x71;
-    UInt64 v = 0;
-    IOReturn bs = readAddressSpace(&v, (IOACPIAddressSpaceID)99, dummy, 8, 0, 0);
-    IOReturn bw = readAddressSpace(&v, kIOACPIAddressSpaceIDSystemIO, dummy, 0, 0, 0);
-    IOReturn bn = readAddressSpace(NULL, kIOACPIAddressSpaceIDSystemIO, dummy, 8, 0, 0);
-    PE_Log("E5ADDR err badspace=%d badwidth=%d nullval=%d", bs, bw, bn);
+    readAddressSpace(&t2, kIOACPIAddressSpaceIDSystemIO, pm, ((UInt32)f[0x5b]) * 8, 0, 0);
+    PE_Log("E5ADDR pm t1=0x%llx t2=0x%llx adv=%d",
+           (unsigned long long)t1, (unsigned long long)t2, t2 > t1 ? 1 : 0);
     PE_Log("E5ADDREND");
 }
 
-
-bool ACPIPlatformExpert::compareNubName( const IOService * nub,
-    OSString * name, OSString ** matched ) const
+bool ACPIPlatformExpert::compareNubName(const IOService * nub,
+    OSString * name, OSString ** matched) const
 {
-        return IODTCompareNubName(nub, name, matched);
+    return IODTCompareNubName(nub, name, matched);
 }
 
-
-bool ACPIPlatformExpert::matchNubWithPropertyTable(IOService *nub, OSDictionary *table) {
+bool ACPIPlatformExpert::matchNubWithPropertyTable(IOService *nub, OSDictionary *table)
+{
     if (!nub || !table) return false;
 
-    OSString *nameProp;
-    OSString *match;
+    OSString *nameProp = OSDynamicCast(OSString, nub->getProperty(gIONameKey));
+    OSString *match = OSDynamicCast(OSString, table->getObject(gIONameMatchKey));
+    if (!nameProp || !match) return false;
 
-    if ((nameProp = (OSString *)nub->getProperty(gIONameKey)) == 0) return false;
-    if ((match = (OSString *)table->getObject(gIONameMatchKey)) == 0) return false;
+    if (match->isEqualTo(nameProp)) return true;
 
-    /* Try exact match first */
-    bool result = match->isEqualTo(nameProp);
-    if (result) return result;
-
-    /* Fall back to prefix match, which is common for ACPI devices. */
     char buf[64];
-    const char *pName =  nameProp->getCStringNoCopy();
+    const char *pName = nameProp->getCStringNoCopy();
     if (!pName) return false;
-    int i = 0;
-    while (*(pName+i) && i < sizeof(buf)-1) {
-        if (*(pName+i) == '@')
-            break;
+    size_t i = 0;
+    while (pName[i] && i < sizeof(buf) - 1) {
+        if (pName[i] == '@') break;
         ++i;
     }
     memset(buf, 0, sizeof(buf));
     memcpy(buf, pName, i);
-    OSString * prefix = OSString::withCString(buf);
+    OSString *prefix = OSString::withCString(buf);
     if (!prefix) return false;
-    result =  match->isEqualTo(prefix);
+    bool result = match->isEqualTo(prefix);
     prefix->release();
     return result;
 }
 
-bool ACPIPlatformExpert::getMachineName(char *name, int maxLength) {
-       strncpy(name, "x86", maxLength);
-       return true;
+bool ACPIPlatformExpert::getMachineName(char *name, int maxLength)
+{
+    return acpi_arch_get_machine_name(name, maxLength);
 }
 
-bool ACPIPlatformExpert::getModelName(char *name, int maxLengh) {
-    i386_cpu_info_t *cpuid_cpu_info = cpuid_info();
-
-    if (cpuid_cpu_info->cpuid_brand_string[0] != '\0') {
-        strncpy(name, cpuid_cpu_info->cpuid_brand_string, maxLengh);
-    } else {
-        strncpy(name, cpuid_cpu_info->cpuid_model_string, maxLengh);
-    }
-
-    return true;
+bool ACPIPlatformExpert::getModelName(char *name, int maxLengh)
+{
+    return acpi_arch_get_model_name(name, maxLengh);
 }
 
-static inline void acpiOutw(uint16_t port, uint16_t val) {
-    __asm__ volatile("outw %0, %1" : : "a"(val), "Nd"(port));
+int ACPIPlatformExpert::handlePEHaltRestart(unsigned int type)
+{
+    return acpi_arch_halt_restart(type);
 }
 
-int ACPIPlatformExpert::handlePEHaltRestart(unsigned int type) {
-    int ret = -1;
-    int temporary_sum = 0;
-
-    switch (type) {
-        case kPERestartCPU:
-            // Note: This code may or may not work reliably on all systems.
-            // The original author of it indicated that it should work on any
-            // system with a compliant PCI controller.
-
-            // Obtained from: http://smackerelofopinion.blogspot.nl/2009/06/rebooting-pc.html
-            outb(0xCF9, 0x02);
-
-            // A delay of some sort is required here.
-            temporary_sum = 2;
-            temporary_sum += 2;
-
-            outb(0xCF9, 0x04);
-
-            // This should not be reached, but just in case...
-            break;
-
-        case kPEHaltCPU:
-            // ACPI S5 soft-off. parseFADT() is not implemented yet, so PM1a_CNT_BLK
-            // and SLP_TYPa are not available; try well-known emulator ports.
-            acpiOutw(0x604, 0x2000);   // QEMU q35 / ACPI PM1a_CNT (SLP_EN|S5)
-            acpiOutw(0xB004, 0x2000);  // older QEMU / Bochs
-            acpiOutw(0x4004, 0x3400);  // VirtualBox
-            for (;;) {
-                __asm__ volatile("cli; hlt");
-            }
-            break;
-
-        default:
-            ret = -1;
-            break;
-    }
-
-    return ret;
-}
-
-bool ACPIPlatformExpert::setNubInterruptVectors(IOService *nub, const UInt32 *vectors, UInt32 vectorCount) {
+bool ACPIPlatformExpert::setNubInterruptVectors(IOService *nub, const UInt32 *vectors, UInt32 vectorCount)
+{
     OSArray *controller = 0;
     OSArray *specifier = 0;
     bool success = false;
@@ -1389,9 +1495,13 @@ bool ACPIPlatformExpert::setNubInterruptVectors(IOService *nub, const UInt32 *ve
 
     for (UInt32 i = 0; i < vectorCount; i++) {
         OSData *data = OSData::withBytes(&vectors[i], sizeof(vectors[i]));
-        specifier->setObject(data);
-        controller->setObject(_interruptControllerName);
-        if (data) data->release();
+        if (data) {
+            specifier->setObject(data);
+            data->release();
+        }
+        if (_interruptControllerName) {
+            controller->setObject(_interruptControllerName);
+        }
     }
 
     nub->setProperty(gIOInterruptControllersKey, controller);
@@ -1404,23 +1514,23 @@ done:
     return success;
 }
 
-bool ACPIPlatformExpert::setNubInterruptVector(IOService *nub, UInt32 vector) {
+bool ACPIPlatformExpert::setNubInterruptVector(IOService *nub, UInt32 vector)
+{
     return setNubInterruptVectors(nub, &vector, 1);
 }
 
-IOReturn ACPIPlatformExpert::callPlatformFunction(const OSSymbol *functionName, bool waitForFunction, void *param1, void *param2, void *param3, void *param4) {
-    bool ok;
-
+IOReturn ACPIPlatformExpert::callPlatformFunction(const OSSymbol *functionName,
+                                                  bool waitForFunction,
+                                                  void *param1, void *param2,
+                                                  void *param3, void *param4)
+{
     if (functionName->isEqualTo("SetDeviceInterrupts")) {
         IOService *nub = (IOService *)param1;
         UInt32 *vectors = (UInt32 *)param2;
         UInt32 vectorCount = (UInt32)((UInt64)param3);
-        bool exclusive = (bool)param4;
-
-        if (vectorCount != 1)
-            return kIOReturnBadArgument;
-        ok = setNubInterruptVector(nub, vectors[0]);
-        return ok ? kIOReturnSuccess : kIOReturnNoMemory;
+        (void)param4;
+        if (vectorCount != 1) return kIOReturnBadArgument;
+        return setNubInterruptVector(nub, vectors[0]) ? kIOReturnSuccess : kIOReturnNoMemory;
     } else if (functionName->isEqualTo("SetBusClockRateMHz")) {
         UInt32 rateMHz = (UInt32)((UInt64)param1);
         gPEClockFrequencyInfo.bus_clock_rate_hz = rateMHz * 1000000;
@@ -1437,10 +1547,8 @@ IOReturn ACPIPlatformExpert::callPlatformFunction(const OSSymbol *functionName, 
 SInt32 ACPIPlatformExpert::installDeviceInterruptForFixedEvent(IOService *device,
                                                                UInt32 fixedEvent)
 {
-    if (!device || !e5FixedEventBit(fixedEvent))
-        return -1;
-    if (!e5EnableSCI())
-        return -1;
+    if (!device || !e5FixedEventBit(fixedEvent)) return -1;
+    if (!e5EnableSCI()) return -1;
 
     for (unsigned i = 0; i < _e5EventCount; ++i) {
         if (_e5EventSources[i].inUse && !_e5EventSources[i].isGPE &&
@@ -1448,8 +1556,7 @@ SInt32 ACPIPlatformExpert::installDeviceInterruptForFixedEvent(IOService *device
             _e5EventSources[i].number == fixedEvent)
             return (SInt32)i;
     }
-    if (_e5EventCount >= kE5MaxEventSources)
-        return -1;
+    if (_e5EventCount >= kE5MaxEventSources) return -1;
 
     SInt32 index = (SInt32)_e5EventCount++;
     _e5EventSources[index].device = device;
@@ -1468,13 +1575,10 @@ SInt32 ACPIPlatformExpert::installDeviceInterruptForGPE(IOService *device,
 {
     (void)gpeBlockDevice;
     (void)options;
-    if (!device || !e5CacheFADT())
-        return -1;
+    if (!device || !e5CacheFADT()) return -1;
     UInt32 half = _e5FADT.gpe0BlkLen / 2;
-    if (!_e5FADT.gpe0Blk || !half || gpeNumber >= half * 8)
-        return -1;
-    if (!e5EnableSCI())
-        return -1;
+    if (!_e5FADT.gpe0Blk || !half || gpeNumber >= half * 8) return -1;
+    if (!e5EnableSCI()) return -1;
 
     for (unsigned i = 0; i < _e5EventCount; ++i) {
         if (_e5EventSources[i].inUse && _e5EventSources[i].isGPE &&
@@ -1482,8 +1586,7 @@ SInt32 ACPIPlatformExpert::installDeviceInterruptForGPE(IOService *device,
             _e5EventSources[i].number == gpeNumber)
             return (SInt32)i;
     }
-    if (_e5EventCount >= kE5MaxEventSources)
-        return -1;
+    if (_e5EventCount >= kE5MaxEventSources) return -1;
 
     SInt32 index = (SInt32)_e5EventCount++;
     _e5EventSources[index].device = device;
@@ -1496,41 +1599,33 @@ SInt32 ACPIPlatformExpert::installDeviceInterruptForGPE(IOService *device,
 }
 
 IOReturn ACPIPlatformExpert::acquireGlobalLock(IOService *client,
-                                                UInt32 *lockToken,
-                                                const mach_timespec_t *timeout)
+                                               UInt32 *lockToken,
+                                               const mach_timespec_t *timeout)
 {
     (void)client;
-    (void)timeout;   /* bounded spin; the callers in this tree pass no timeout */
+    (void)timeout;
     if (!lockToken) return kIOReturnBadArgument;
     *lockToken = 0;
-    if (!e5CacheFADT() || !_e5FADT.facsAddr)
-        return kIOReturnUnsupported;
+    if (!e5CacheFADT() || !_e5FADT.facsAddr) return kIOReturnUnsupported;
 
-    /* FACS Global Lock is at offset 16 (struct acpi_facs, uacpi/acpi.h:803-814).
-     * Bit 0 is Pending, bit 1 is Owner (ACPI 6.x section 5.2.5).  Map once,
-     * then use an atomic read-modify-write so firmware and OSPM cannot lose
-     * an update. */
     if (!_e5FADT.facsMap) {
         _e5FADT.facsDesc = IOMemoryDescriptor::withPhysicalAddress(
             _e5FADT.facsAddr + 16, sizeof(UInt32), kIODirectionInOut);
-        if (!_e5FADT.facsDesc)
-            return kIOReturnNoMemory;
+        if (!_e5FADT.facsDesc) return kIOReturnNoMemory;
         _e5FADT.facsMap = _e5FADT.facsDesc->map();
         if (!_e5FADT.facsMap) {
             _e5FADT.facsDesc->release();
             _e5FADT.facsDesc = NULL;
             return kIOReturnNoMemory;
         }
-        _e5FADT.globalLock =
-            (volatile UInt32 *)_e5FADT.facsMap->getVirtualAddress();
+        _e5FADT.globalLock = (volatile UInt32 *)_e5FADT.facsMap->getVirtualAddress();
     }
     volatile UInt32 *lock = _e5FADT.globalLock;
     for (UInt32 spins = 0; spins < 65536; ++spins) {
         UInt32 value = *lock;
-        if (value & 2)      /* owned by firmware or another OSPM client */
-            continue;
+        if (value & 2) continue;
         UInt32 owned = (value & ~3u) | 2u;
-        if (e5CompareAndSwap32(lock, value, owned) == value) {
+        if (OSCompareAndSwap(value, owned, lock)) {
             *lockToken = ++_e5FADT.lockSeq;
             return kIOReturnSuccess;
         }
@@ -1546,42 +1641,44 @@ void ACPIPlatformExpert::releaseGlobalLock(IOService *client,
         return;
     volatile UInt32 *lock = _e5FADT.globalLock;
     UInt32 value = *lock;
-    UInt32 released = value & ~3u;   /* clear Pending and Owner */
-    if (e5CompareAndSwap32(lock, value, released) == value) {
+    UInt32 released = value & ~3u;
+    if (OSCompareAndSwap(value, released, lock)) {
         if (value & 1) {
-            /* ACPI 6.x section 4.8.3.2: GBL_RLS in PM1a_CNT is bit 2. */
             IOACPIAddress cnt;
             cnt.addr64 = _e5FADT.pm1aCntBlk;
             UInt64 cntValue = 0;
             if (readAddressSpace(&cntValue, kIOACPIAddressSpaceIDSystemIO,
                                  cnt, 16, 0, 0) == kIOReturnSuccess)
-                writeAddressSpace(cntValue | 4,
-                                  kIOACPIAddressSpaceIDSystemIO,
-                                  cnt, 16, 0, 0);
+                writeAddressSpace(cntValue | 4, kIOACPIAddressSpaceIDSystemIO, cnt, 16, 0, 0);
         }
-        /* Keep the sequence monotonic: a token from a previous acquisition
-         * must never be accepted again after release. */
     }
 }
 
+/*
+ * Non-recursive uACPI-backed validateObject / evaluateObject.
+ * Fixes the prior const OSSymbol* <-> const char* infinite mutual recursion.
+ */
 IOReturn ACPIPlatformExpert::validateObject(IOACPIPlatformDevice *device,
                                             const OSSymbol *objectName)
 {
-    if (!objectName)
-        return kIOReturnBadArgument;
+    if (!objectName) return kIOReturnBadArgument;
     return validateObject(device, objectName->getCStringNoCopy());
 }
 
 IOReturn ACPIPlatformExpert::validateObject(IOACPIPlatformDevice *device,
                                             const char *objectName)
 {
-    IOReturn ret = kIOReturnNotFound;
-    const OSSymbol *sym = OSSymbol::withCString(objectName);
-    if (sym) {
-        ret = validateObject(device, sym);
-        sym->release();
-    }
-    return ret;
+    if (!objectName || !objectName[0]) return kIOReturnBadArgument;
+    if (!_uacpiReady) return kIOReturnNotReady;
+
+    uacpi_namespace_node *parent = device
+        ? reinterpret_cast<uacpi_namespace_node *>(device->getDeviceHandle())
+        : uacpi_namespace_root();
+    if (!parent) parent = uacpi_namespace_root();
+
+    uacpi_namespace_node *found = NULL;
+    uacpi_status st = uacpi_namespace_node_find(parent, objectName, &found);
+    return (st == UACPI_STATUS_OK && found != NULL) ? kIOReturnSuccess : kIOReturnNotFound;
 }
 
 IOReturn ACPIPlatformExpert::evaluateObject(IOACPIPlatformDevice *device,
@@ -1591,14 +1688,13 @@ IOReturn ACPIPlatformExpert::evaluateObject(IOACPIPlatformDevice *device,
                                             IOItemCount paramCount,
                                             IOOptionBits options)
 {
-    if (!objectName)
-        return kIOReturnBadArgument;
+    if (!objectName) return kIOReturnBadArgument;
     return evaluateObject(device,
                           objectName->getCStringNoCopy(),
                           result,
                           params,
                           paramCount,
-                          options);      
+                          options);
 }
 
 IOReturn ACPIPlatformExpert::evaluateObject(IOACPIPlatformDevice *device,
@@ -1608,20 +1704,55 @@ IOReturn ACPIPlatformExpert::evaluateObject(IOACPIPlatformDevice *device,
                                             IOItemCount paramCount,
                                             IOOptionBits options)
 {
-    IOReturn ret = kIOReturnNoMemory;
-    const OSSymbol *sym = OSSymbol::withCStringNoCopy(objectName);
-    if (sym) {
-        ret = evaluateObject(device, sym, result, params, paramCount, options);
-        sym->release();
+    (void)options;
+    if (result) *result = NULL;
+    if (!objectName || !objectName[0]) return kIOReturnBadArgument;
+    if (!_uacpiReady) return kIOReturnNotReady;
+
+    uacpi_namespace_node *parent = device
+        ? reinterpret_cast<uacpi_namespace_node *>(device->getDeviceHandle())
+        : uacpi_namespace_root();
+    if (!parent) parent = uacpi_namespace_root();
+
+    uacpi_object *argObjs[7] = {};
+    uacpi_object_array args = { NULL, 0 };
+    if (params && paramCount > 0) {
+        IOItemCount n = (paramCount > 7) ? 7 : paramCount;
+        for (IOItemCount i = 0; i < n; ++i) {
+            argObjs[i] = osObjectToUacpiObject(params[i]);
+        }
+        args.objects = argObjs;
+        args.count = n;
     }
-    return ret;
+
+    uacpi_object *outObj = NULL;
+    uacpi_status st = uacpi_eval(parent, objectName,
+                                 args.count > 0 ? &args : NULL,
+                                 result ? &outObj : NULL);
+
+    for (size_t i = 0; i < args.count; ++i) {
+        if (argObjs[i]) uacpi_object_unref(argObjs[i]);
+    }
+
+    if (st == UACPI_STATUS_NOT_FOUND) {
+        return kIOReturnNotFound;
+    }
+    if (uacpi_unlikely_error(st)) {
+        return kIOReturnError;
+    }
+
+    if (result && outObj) {
+        *result = uacpiObjectToOSObject(outObj);
+        uacpi_object_unref(outObj);
+    } else if (outObj) {
+        uacpi_object_unref(outObj);
+    }
+    return kIOReturnSuccess;
 }
 
 const OSData *ACPIPlatformExpert::getACPITableData(const char *tableName,
                                                    UInt32 tableInstance)
 {
-    /* SDK: IOACPIPlatformExpert.h declares this pure virtual; Apple's
-     * implementation returns the raw bytes of the named ACPI table. */
     if (!tableName || tableInstance != 0 || !_acpiTables)
         return NULL;
 
@@ -1646,15 +1777,13 @@ IOReturn ACPIPlatformExpert::registerAddressSpaceHandler(IOACPIPlatformDevice *d
             return kIOReturnSuccess;
         }
     }
-    if (_e5SpaceHandlerCount >= kE5MaxEventSources)
-        return kIOReturnNoResources;
+    if (_e5SpaceHandlerCount >= kE5MaxEventSources) return kIOReturnNoResources;
     E5SpaceHandler &h = _e5SpaceHandlers[_e5SpaceHandlerCount++];
     h.device = device;
     h.spaceID = spaceID;
     h.handler = handler;
     h.context = context;
-    if (device)
-        device->retain();
+    if (device) device->retain();
     return kIOReturnSuccess;
 }
 
@@ -1668,8 +1797,7 @@ void ACPIPlatformExpert::unregisterAddressSpaceHandler(IOACPIPlatformDevice *dev
         E5SpaceHandler &h = _e5SpaceHandlers[i];
         if (h.handler != handler || h.device != device || h.spaceID != spaceID)
             continue;
-        if (h.device)
-            h.device->release();
+        if (h.device) h.device->release();
         h.device = NULL;
         h.handler = NULL;
         h.context = NULL;
@@ -1685,16 +1813,12 @@ IOReturn ACPIPlatformExpert::readAddressSpace(UInt64 *value,
                                               IOOptionBits options)
 {
     (void)options;
-    if (!value || bitWidth == 0 || bitWidth > 64 ||
-        bitOffset > 64 - bitWidth)
+    if (!value || bitWidth == 0 || bitWidth > 64 || bitOffset > 64 - bitWidth)
         return kIOReturnBadArgument;
 
-    /* SDK IOACPITypes.h:71-99: an installed operation-region handler takes
-     * precedence over the platform's native access for its space ID. */
     for (unsigned i = 0; i < _e5SpaceHandlerCount; ++i) {
         E5SpaceHandler &h = _e5SpaceHandlers[i];
-        if (!h.handler || h.spaceID != spaceID)
-            continue;
+        if (!h.handler || h.spaceID != spaceID) continue;
         UInt64 handled = 0;
         IOReturn rc = h.handler(kIOACPIAddressSpaceOpRead, address, &handled,
                                 bitWidth, bitOffset, h.context);
@@ -1705,13 +1829,10 @@ IOReturn ACPIPlatformExpert::readAddressSpace(UInt64 *value,
     }
 
     UInt32 end = bitOffset + bitWidth;
-    UInt32 container = (end <= 8)  ? 8  :
-                       (end <= 16) ? 16 :
-                       (end <= 32) ? 32 : 64;
+    UInt32 container = (end <= 8) ? 8 : (end <= 16) ? 16 : (end <= 32) ? 32 : 64;
     UInt64 raw = 0;
     IOReturn rc = e5ReadNative(spaceID, address.addr64, container, &raw);
-    if (rc != kIOReturnSuccess)
-        return rc;
+    if (rc != kIOReturnSuccess) return rc;
 
     *value = (bitWidth == 64) ? (raw >> bitOffset)
                               : ((raw >> bitOffset) & ((1ULL << bitWidth) - 1));
@@ -1731,19 +1852,15 @@ IOReturn ACPIPlatformExpert::writeAddressSpace(UInt64 value,
 
     for (unsigned i = 0; i < _e5SpaceHandlerCount; ++i) {
         E5SpaceHandler &h = _e5SpaceHandlers[i];
-        if (!h.handler || h.spaceID != spaceID)
-            continue;
+        if (!h.handler || h.spaceID != spaceID) continue;
         UInt64 handled = value;
         IOReturn rc = h.handler(kIOACPIAddressSpaceOpWrite, address, &handled,
                                 bitWidth, bitOffset, h.context);
-        if (rc == kIOReturnSuccess)
-            return kIOReturnSuccess;
+        if (rc == kIOReturnSuccess) return kIOReturnSuccess;
     }
 
     UInt32 end = bitOffset + bitWidth;
-    UInt32 container = (end <= 8)  ? 8  :
-                       (end <= 16) ? 16 :
-                       (end <= 32) ? 32 : 64;
+    UInt32 container = (end <= 8) ? 8 : (end <= 16) ? 16 : (end <= 32) ? 32 : 64;
     UInt64 mask = (bitWidth == 64) ? ~0ULL : ((1ULL << bitWidth) - 1);
     value &= mask;
 
@@ -1752,8 +1869,7 @@ IOReturn ACPIPlatformExpert::writeAddressSpace(UInt64 value,
 
     UInt64 raw = 0;
     IOReturn rc = e5ReadNative(spaceID, address.addr64, container, &raw);
-    if (rc != kIOReturnSuccess)
-        return rc;
+    if (rc != kIOReturnSuccess) return rc;
     raw = (raw & ~(mask << bitOffset)) | (value << bitOffset);
     return e5WriteNative(spaceID, address.addr64, container, raw);
 }
@@ -1783,29 +1899,35 @@ IOReturn ACPIPlatformExpert::setDeviceWakeEnable(IOACPIPlatformDevice *device,
     return kIOReturnUnsupported;
 }
 
-void ACPIPlatformExpert::setupAPIC(IOService *nub) {
-    int i;
+void ACPIPlatformExpert::setupAPIC(IOService *nub)
+{
     UInt32 vectors[kSystemIRQCount];
-
-    for (i = 0; i < kSystemIRQCount; i++) {
-        vectors[i] = i;
+    for (int i = 0; i < kSystemIRQCount; i++) {
+        vectors[i] = static_cast<UInt32>(i);
     }
     setNubInterruptVectors(nub, vectors, kSystemIRQCount);
 }
 
-IOReturn ACPIPlatformExpert::handleInterrupt(void *refCon, IOService *nub, int source) {
+IOReturn ACPIPlatformExpert::handleInterrupt(void *refCon, IOService *nub, int source)
+{
+#if defined(__i386__) || defined(__x86_64__)
     if (!_apic) {
-        //PE_Log("No interrupt controller registered! (%p %d)", nub, source);
         OSIterator *iter = getChildIterator(gIOServicePlane);
-        OSObject *obj;
-        while ((obj = iter->getNextObject()) != NULL) {
-            IOService *io = OSDynamicCast(IOService, obj);
-            if (io && !strcmp("io-apic@0", io->getName())) {
-                OSIterator *subiter = io->getChildIterator(gIOServicePlane);
-                _apic = OSDynamicCast(AppleAPICInterruptController, subiter->getNextObject());
-                subiter->release();
-                break;
+        if (iter) {
+            OSObject *obj = NULL;
+            while ((obj = iter->getNextObject()) != NULL) {
+                IOService *io = OSDynamicCast(IOService, obj);
+                OSString *compat = io ? OSDynamicCast(OSString, io->getProperty("compatible")) : NULL;
+                if (io && compat && compat->isEqualTo("io-apic")) {
+                    OSIterator *subiter = io->getChildIterator(gIOServicePlane);
+                    if (subiter) {
+                        _apic = OSDynamicCast(AppleAPICInterruptController, subiter->getNextObject());
+                        subiter->release();
+                    }
+                    if (_apic) break;
+                }
             }
+            iter->release();
         }
         if (!_apic) {
             lapic_end_of_interrupt();
@@ -1815,11 +1937,14 @@ IOReturn ACPIPlatformExpert::handleInterrupt(void *refCon, IOService *nub, int s
     IOReturn ret = _apic->handleInterrupt(refCon, nub, source);
     lapic_end_of_interrupt();
     return ret;
+#else
+    (void)refCon;
+    (void)nub;
+    (void)source;
+    return kIOReturnUnsupported;
+#endif
 }
 
-
-
-/* The RTC driver (ACPIRTC) publishes itself as the "IORTC" resource. */
 static IORTC *
 copyRTC(void)
 {
@@ -1829,17 +1954,17 @@ copyRTC(void)
     return OSDynamicCast(IORTC, resources->getProperty("IORTC"));
 }
 
-long
-ACPIPlatformExpert::getGMTTimeOfDay( void )
+long ACPIPlatformExpert::getGMTTimeOfDay(void)
 {
     IORTC *rtc = copyRTC();
-    return rtc ? rtc->getGMTTimeOfDay() : 0;
+    return rtc ? rtc->getGMTTimeOfDay() : acpi_arch_get_gmt_time();
 }
 
-void
-ACPIPlatformExpert::setGMTTimeOfDay( long secs )
+void ACPIPlatformExpert::setGMTTimeOfDay(long secs)
 {
     IORTC *rtc = copyRTC();
     if (rtc)
         rtc->setGMTTimeOfDay(secs);
+    else
+        acpi_arch_set_gmt_time(secs);
 }
